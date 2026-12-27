@@ -4,13 +4,15 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <GraphicsTypes/IndexFormat.h>
 #include <GraphicsTypes/VertexFormat.h>
+#include <Mesh/Common/MeshCluster.h>
 #include <MeshTools/StaticMeshPacking.h>
 #include <Platform/Memory.h>
 #include <TestSupport/Test.h>
 
 // 정적 메시 쿠킹 LOD 패킹 시험이다(Docs/Design/MeshAnimationAssets 5.3절·5.5.2절 1): 배치 순서와 16
 // byte 정렬, 위치·tangent 기저(w = 1, 법선 w = 쌍법선 부호)·UV 쌍(half 반올림·float)·색(sRGB, BGRA·
-// RGBA, 모두 흰색이면 없음)·index(16·32비트 경계)·섹션 플래그 byte, 결정성, 검증 통과.
+// RGBA, 모두 흰색이면 없음)·index(16·32비트 경계)·삼각형 묶음 상자·섹션 플래그 byte, 결정성, 검증
+// 통과.
 using namespace rocks;
 namespace static_mesh_packing_tests_file {
 
@@ -71,6 +73,7 @@ bool Validates(Allocator& allocator, StaticMeshRenderLod& lod, Span<const uint8>
     copy.colors = lod.colors;
     copy.indexFormat = lod.indexFormat;
     copy.indices = lod.indices;
+    copy.clusters = lod.clusters;
     if (!copy.texCoords.TryAppend(lod.texCoords.View()) ||
         !copy.sections.TryAppend(lod.sections.View()) || !data.lods.TryPushBack(Move(copy))) {
         return false;
@@ -82,6 +85,13 @@ bool Validates(Allocator& allocator, StaticMeshRenderLod& lod, Span<const uint8>
 
 bool Aligned(const MeshRenderStream& stream) noexcept {
     return stream.offset % MeshRenderStreamAlignment == 0;
+}
+
+// 묶음 cluster 상자의 값 하나(최소 xyz, 최대 xyz 순)다.
+float ClusterValue(Span<const uint8> bytes, const StaticMeshRenderLod& lod, usize cluster,
+                   usize value) noexcept {
+    return platform::BitCast<float>(LoadLittleEndian<uint32>(
+        bytes.Data() + lod.clusters.offset + cluster * MeshClusterBytes + value * sizeof(float)));
 }
 
 } // namespace
@@ -115,7 +125,14 @@ TEST(StaticMeshPacking_DefaultLayout) {
     CHECK(lod.indexFormat == graphics::IndexFormatNumber(IndexFormat::UInt16) &&
           lod.indices.vertexFormat == MeshRenderStreamNone && lod.indices.byteSize == 6 &&
           Aligned(lod.indices));
-    CHECK(bytes.Size() == lod.indices.offset + lod.indices.byteSize);
+    // 삼각형 하나라 묶음 상자 하나((0, 0, −2)~(2, 4, 0))가 index 뒤에 온다.
+    CHECK(lod.clusters.vertexFormat == MeshRenderStreamNone &&
+          lod.clusters.byteSize == MeshClusterBytes && Aligned(lod.clusters) &&
+          lod.clusters.offset >= lod.indices.offset + lod.indices.byteSize);
+    CHECK(bytes.Size() == lod.clusters.offset + lod.clusters.byteSize);
+    CHECK(ClusterValue(bytes.View(), lod, 0, 2) == -2.0f &&
+          ClusterValue(bytes.View(), lod, 0, 3) == 2.0f &&
+          ClusterValue(bytes.View(), lod, 0, 4) == 4.0f);
     // 정렬 사이 byte는 0이다(위치 36 → 48).
     for (usize at = 36; at < 48; ++at) {
         CHECK(bytes[at] == 0);
@@ -225,6 +242,39 @@ TEST(StaticMeshPacking_IndexWidth) {
     }
 }
 
+// 묶음은 섹션마다 앞에서부터 MeshClusterTriangles개씩이고 섹션을 넘지 않는다. 남은 삼각형도 묶음
+// 하나다.
+TEST(StaticMeshPacking_ClustersPerSection) {
+    SystemAllocator allocator;
+    StaticMeshBuildResult built(allocator);
+    constexpr uint32 FirstTriangles = MeshClusterTriangles + 1;
+    constexpr uint32 SecondTriangles = 2;
+    Fill(built, (FirstTriangles + SecondTriangles) * 3, 1, false);
+    built.sections[0].triangleCount = FirstTriangles;
+    built.sections[0].maxVertex = FirstTriangles * 3 - 1;
+    MeshBuildSection second;
+    second.firstIndex = FirstTriangles * 3;
+    second.triangleCount = SecondTriangles;
+    second.minVertex = FirstTriangles * 3;
+    second.maxVertex = (FirstTriangles + SecondTriangles) * 3 - 1;
+    REQUIRE(built.sections.TryPushBack(second));
+    Array<uint8> bytes(allocator);
+    StaticMeshRenderLod lod(allocator);
+    REQUIRE(
+        PackStaticMeshLod(built, MeshBuildSettings{}, {}, MeshColorFormat::Bgra8Unorm, bytes, lod));
+    REQUIRE(lod.clusters.byteSize == 3 * MeshClusterBytes);
+    // 정점 x가 정점 번호라 상자의 x 범위가 묶음의 정점 범위다.
+    const uint32 firsts[] = {0, MeshClusterTriangles * 3, FirstTriangles * 3};
+    const uint32 lasts[] = {MeshClusterTriangles * 3 - 1, FirstTriangles * 3 - 1,
+                            (FirstTriangles + SecondTriangles) * 3 - 1};
+    for (usize cluster = 0; cluster < 3; ++cluster) {
+        CHECK(ClusterValue(bytes.View(), lod, cluster, 0) == static_cast<float>(firsts[cluster]));
+        CHECK(ClusterValue(bytes.View(), lod, cluster, 3) == static_cast<float>(lasts[cluster]));
+    }
+
+    CHECK(Validates(allocator, lod, bytes.View()));
+}
+
 // 정점 0개(모든 삼각형이 퇴화)도 정상 배치다. 같은 입력이면 같은 byte다.
 TEST(StaticMeshPacking_EmptyAndDeterministic) {
     SystemAllocator allocator;
@@ -236,7 +286,7 @@ TEST(StaticMeshPacking_EmptyAndDeterministic) {
     REQUIRE(
         PackStaticMeshLod(empty, MeshBuildSettings{}, {}, MeshColorFormat::Bgra8Unorm, none, lod));
     CHECK(lod.vertexCount == 0 && lod.positions.byteSize == 0 && lod.indices.byteSize == 0 &&
-          lod.sections.Size() == 1);
+          lod.clusters.byteSize == 0 && lod.sections.Size() == 1);
     CHECK(Validates(allocator, lod, none.View()));
 
     StaticMeshBuildResult built(allocator);

@@ -1,4 +1,5 @@
 #include "SandboxGame.h"
+#include "LightingRoomShowcase.h"
 #include "MaterialShowcase.h"
 #include "MaterialShowcaseTourCamera.h"
 #include "SandboxPadSettings.h"
@@ -6,6 +7,14 @@
 #include "SandboxSpawn.h"
 #include "SandboxTestAssets.h"
 #include "SandboxWorldPanel.h"
+#include "SkyCarrierHud.h"
+#include "SkyCarrierMotion.h"
+#include "SkyCarrierRadio.h"
+#include "SkyCarrierShowcase.h"
+#include "SkyCarrierSound.h"
+#include "SkyCarrierTour.h"
+#include "SkyCarrierTrack.h"
+#include "SkyCarrierTunnelScene.h"
 #include "SourceShowcase.h"
 #include "SourceShowcases.h"
 
@@ -441,8 +450,19 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
     }
 
     if (game.showcase == SandboxShowcase::Materials) {
-        return PopulateMaterialShowcase(world, game.showcaseTour, game.sky, game.showcaseFocus,
-                                        game.showcaseRecolor, game.showcaseMaterials);
+        return PopulateMaterialShowcase(world, game.showcaseTour, game.showcaseTourStart, game.sky,
+                                        game.showcaseFocus, game.showcaseRecolor,
+                                        game.showcaseMaterials);
+    }
+
+    if (game.showcase == SandboxShowcase::SkyCarrier) {
+        return PopulateSkyCarrier(world, game.showcaseTour, game.showcaseTourStart,
+                                  game.showcaseFocus, game.showcaseWaitStart);
+    }
+
+    if (game.showcase == SandboxShowcase::LightingRoom) {
+        return PopulateLightingRoom(world, game.showcaseTour, game.showcaseTourStart,
+                                    game.showcaseFocus);
     }
 
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
@@ -528,9 +548,10 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
 } // namespace
 
 SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowcase selected,
-                         bool startTour, SandboxSky selectedSky, const char* focusExhibit) noexcept
+                         bool startTour, SandboxSky selectedSky, const char* focusExhibit,
+                         double tourStart) noexcept
     : previewMesh(mesh), previewPlacement(placement), showcase(selected), showcaseTour(startTour),
-      sky(selectedSky), showcaseFocus(focusExhibit) {
+      showcaseTourStart(tourStart), sky(selectedSky), showcaseFocus(focusExhibit) {
     worldSubsystems[0] = rocks::PhysicsWorldSubsystem::Type();
     worldSubsystems[1] = rocks::AudioWorldSubsystem::Type();
     worldSubsystems[2] = rocks::ComponentAssetLoader::Type();
@@ -577,7 +598,50 @@ Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {
 
     // 머티리얼 쇼케이스 자동 투어 카메라(Docs/Design/MaterialSystem 20.12절)다.
     auto tour = RegisterNativeClass<MaterialShowcaseTourCamera>(types);
-    return tour ? Result<void>::Success() : Result<void>::Failure(tour.Error());
+    if (!tour) {
+        return Result<void>::Failure(tour.Error());
+    }
+
+    // 공중 항모 데모(Docs/Design/SkyCarrierDemo.ko.md)의 움직임과 소리, 배경음악, 화면 글자, 투어
+    // 카메라다.
+    auto motion = RegisterNativeClass<SkyCarrierMotion>(types);
+    if (!motion) {
+        return Result<void>::Failure(motion.Error());
+    }
+
+    auto carrierSound = RegisterNativeClass<SkyCarrierSound>(types);
+    if (!carrierSound) {
+        return Result<void>::Failure(carrierSound.Error());
+    }
+
+    auto carrierHud = RegisterNativeClass<SkyCarrierHud>(types);
+    if (!carrierHud) {
+        return Result<void>::Failure(carrierHud.Error());
+    }
+
+    auto carrierTrack = RegisterNativeClass<SkyCarrierTrack>(types);
+    if (!carrierTrack) {
+        return Result<void>::Failure(carrierTrack.Error());
+    }
+
+    auto carrierRadio = RegisterNativeClass<SkyCarrierRadio>(types);
+    if (!carrierRadio) {
+        return Result<void>::Failure(carrierRadio.Error());
+    }
+
+    auto carrierTunnel = RegisterNativeClass<SkyCarrierTunnel>(types);
+    if (!carrierTunnel) {
+        return Result<void>::Failure(carrierTunnel.Error());
+    }
+
+    // 조명 확인용 방(Docs/Design/LightingRoom.ko.md)의 투어 카메라다.
+    auto roomTour = RegisterNativeClass<LightingRoomTourCamera>(types);
+    if (!roomTour) {
+        return Result<void>::Failure(roomTour.Error());
+    }
+
+    auto carrierTour = RegisterNativeClass<SkyCarrierTourCamera>(types);
+    return carrierTour ? Result<void>::Success() : Result<void>::Failure(carrierTour.Error());
 }
 
 } // namespace sandbox

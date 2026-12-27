@@ -161,8 +161,7 @@ usize ReportMeshFile(StringView subject, StringView path, const MeshFile& file,
 Result<void> DescribeMeshInput(const MeshFile& file, bool record,
                                MeshLodImportInput& input) noexcept {
     const mesh_import::InterchangeMesh& mesh = file.mesh;
-    input.recomputeNormals =
-        mesh.missingNormals || LacksAttribute(mesh.source, MeshAttributeName::Normal);
+    input.recomputeNormals = LacksAttribute(mesh.source, MeshAttributeName::Normal);
     input.recomputeTangents = input.recomputeNormals || mesh.missingTangents ||
                               LacksAttribute(mesh.source, MeshAttributeName::Tangent);
     if (!record) {

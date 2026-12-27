@@ -49,11 +49,14 @@ float2 DistortionBufferUvOffset(float2 viewportOffset) {
     return viewportOffset * renderSize * invBufferSize;
 }
 
-// FOV·화면비 보정과 보정 계수를 곱한다(UE DistortionParameters.zw × (fudge, −fudge) × FovFix).
+// FOV·화면비 보정과 보정 계수를 곱한다(UE DistortionParameters.zw × (fudge, −fudge) × FovFix). 크기는
+// 렌더 크기가 아니라 출력 크기다(UE SetupDistortionParams의 UnscaledViewRect): 렌더 배율이 달라도
+// 화면에서 휘는 거리가 같다.
 float2 DistortionFovFix(float2 bufferUvOffset) {
     const float invTanHalfFov = viewToClip[0][0];
-    const float ratio = renderSize.x / renderSize.y;
-    return bufferUvOffset * renderSize * float2(DistortionOffsetFudge, -DistortionOffsetFudge) *
+    const float2 outputSize = renderSize * resolutionFraction.y;
+    const float ratio = outputSize.x / outputSize.y;
+    return bufferUvOffset * outputSize * float2(DistortionOffsetFudge, -DistortionOffsetFudge) *
            float2(invTanHalfFov, ratio * invTanHalfFov);
 }
 

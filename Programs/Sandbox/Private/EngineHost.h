@@ -79,6 +79,24 @@ struct EngineHostOptions {
     const char* mapPath = nullptr;
     // 쇼케이스 자동 투어로 시작한다(`--showcase-tour` — Docs/Design/MaterialSystem 20.12절).
     bool showcaseTour = false;
+    // 투어를 시작하는 시각(초)이다(`--showcase-tour-start <seconds>` — 뒤쪽 장면 확인용).
+    rocks::uint64 showcaseTourStart = 0;
+    // 공중 항모 데모의 투어가 시작 단추를 기다린다(`--showcase-wait-start`).
+    bool showcaseWaitStart = false;
+    // 공중 항모 데모의 그래픽스 옵션창을 이 탭(1–6)으로 연 채 시작한다(`--graphics-menu <1-6>` —
+    // capture에도 보인다). 0이면 닫힌 채다.
+    rocks::uint32 graphicsMenu = 0;
+    // 그래픽스 옵션의 값을 하나씩 적용해 보고 끝낸다(`--graphics-options-check` —
+    // SkyCarrierGraphicsCheck). 하나라도 적용되지 않으면 실행 실패다.
+    bool graphicsOptionsCheck = false;
+    // 시작할 때 고를 그래픽스 옵션이다(`--graphics-choice "<옵션>=<값>"` — 옵션창에 보이는 이름,
+    // 여러 번 줄 수 있다). 없는 이름이면 실행 실패다. 문자열은 명령줄 인자 수명이다.
+    static constexpr rocks::usize MaxGraphicsChoices = 8;
+    const char* graphicsChoices[MaxGraphicsChoices] = {};
+    rocks::usize graphicsChoiceCount = 0;
+    // 장면 대신 Radia가 보는 것을 그린다(`--radia-view <1-13>` — RenderData ViewDesc.h
+    // RadiaVisualization의 값, 예: 3 = surface cache의 빛, 9 = 직접광). 0이면 장면이다.
+    rocks::uint32 radiaView = 0;
     // 이 전시물(머티리얼 이름 — 예 MI_WaterClear) 앞에서 시작한다(`--showcase-focus <name>` —
     // Docs/Design/MaterialSystem 20.23절). null이면 전경 시작점이다. 문자열은 명령줄 인자 수명이다.
     const char* showcaseFocus = nullptr;
@@ -91,6 +109,9 @@ struct EngineHostOptions {
     // 자동 노출·Time 머티리얼이 프레임 수로만 정해져 capture가 기계 속도에 흔들리지 않게). 게임
     // HUD의 UI 시계도 같은 시간으로 흐른다.
     bool fixedFrameDelta = false;
+    // 고정 프레임 시간의 초당 장수다(`--fixed-frame-rate <N>`). 느린 기계에서 보이는 결함을 그
+    // 속도로 되풀이해 볼 때 낮춘다.
+    rocks::uint32 fixedFrameRate = 60;
     // Engine branch 설정 파일(JSON)이다. 엔진 층 파일 다음 Project 층으로 읽는다(log.*는 "Settings"
     // 섹션). null이면 읽지 않는다.
     const char* configPath = nullptr;
@@ -134,6 +155,18 @@ struct EngineHostOptions {
     // 경로와 frames가 있어야 한다). 상태 패널은 끄고, captureFrame 번째 프레임부터 매 프레임
     // capture해 실행 뒤 마지막 것을 RGBA8 PNG로 쓴다(쓰지 못하면 실행 실패).
     const char* capturePath = nullptr;
+    // 엔진의 최종 소리를 captureAudioSeconds초 녹음할 float WAV 경로다(`--capture-audio <wav>
+    // --capture-audio-seconds N` — AudioEngineSubsystem::StartOutputCapture). 오디오 장치가
+    // 준비되면 시작하고 파일을 쓴 뒤 엔진을 끝낸다. 시작하지 못했거나 그 전에 끝나면 실행 실패다.
+    const char* captureAudioPath = nullptr;
+    // captureFrame 번째 프레임(기본 1)부터 마지막 프레임까지 창 화면을 이어 쓸 파일의
+    // 경로다(`--capture-video <path>`). 머리말 없는 RGBA8(위 행부터)이라 1080p 1초가 약 0.5 GB이고
+    // 인코더가 창 크기를 따로 받는다. fixedFrameDelta와 함께 쓰므로 그리는 속도와 상관없이 초당
+    // 60장이다.
+    const char* captureVideoPath = nullptr;
+    // 테두리 없이 화면 전체를 쓴다(`--fullscreen`).
+    bool fullscreen = false;
+    rocks::uint64 captureAudioSeconds = 0;
     // 0이면 frames − 1번째 프레임이다(`--capture-frame N`).
     rocks::uint64 captureFrame = 0;
     // 0이 아니면 쇼케이스 머티리얼 셰이더 공급이 가라앉은 프레임 S의 이 수만큼 뒤(S + K)에

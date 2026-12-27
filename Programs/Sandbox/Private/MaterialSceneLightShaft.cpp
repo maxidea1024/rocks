@@ -33,7 +33,10 @@ constexpr double SceneLsRelativeTolerance = 0.03;
 constexpr double SceneLsMismatchRatio = 0.01;
 // 가림이 보였다고 볼 가장 어두운 가림 값 상한과 bloom이 보였다고 볼 최대 가산 하한이다.
 constexpr double SceneLsVisibleOcclusion = 0.5;
-constexpr double SceneLsVisibleBloom = 0.01;
+constexpr double SceneLsVisibleBloom = 0.1;
+// bloom 배율이다. 기본값(0.2)이면 bloom 전체가 절대 허용 오차의 몇 배뿐이라 미리 흐림이 빠져도
+// 드러나지 않는다(40.5g절). 20배면 빠지거나 축이 틀릴 때 불일치가 한도의 네 배를 넘는다.
+constexpr float SceneLsBloomScale = 4.0f;
 // TAA run 대조 허용 오차(상대 — jitter·Gaussian 필터 차이)와 허용 불일치 비율이다(40.5h절 LS1c).
 constexpr double SceneLsTemporalRelativeTolerance = 0.05;
 constexpr double SceneLsTemporalMismatchRatio = 0.02;
@@ -135,6 +138,13 @@ bool SceneLsBlur(const rocks::render::LightShaftParameters& parameters, rocks::u
     return true;
 }
 
+// bloom 미리 흐림을 가로·세로로 돌린다(CPU 참조).
+bool SceneLsPrefilter(rocks::render::LightShaftImage& image, rocks::Allocator& allocator) noexcept {
+    rocks::render::LightShaftImage wide(allocator);
+    return rocks::render::LightShaftPrefilter(image, false, wide).IsOk() &&
+           rocks::render::LightShaftPrefilter(wide, true, image).IsOk();
+}
+
 // view UV(픽셀 중심)를 다운샘플 결과의 bilinear 안전 범위로 잘라 읽는다.
 rocks::Vec3d SceneLsSample(const rocks::render::LightShaftParameters& parameters,
                            const rocks::render::LightShaftImage& image, rocks::int32 x,
@@ -171,6 +181,7 @@ rocks::render::RenderLightDesc LightShaftSceneSun(LightShaftSceneMode mode) noex
                                 mode == LightShaftSceneMode::TemporalOff ||
                                 mode == LightShaftSceneMode::LocalFogOcclusion;
     light.lightShaftBloom = both || mode == LightShaftSceneMode::Bloom;
+    light.bloomScale = mode == LightShaftSceneMode::Bloom ? SceneLsBloomScale : light.bloomScale;
     if (mode == LightShaftSceneMode::Behind) {
         light.lightShaftOverrideToLight = SceneLsBehindToLight.TryNormalize().Value();
     }
@@ -287,14 +298,20 @@ void CheckLightShaftScene(const LightShaftSceneReadback (&runs)[LightShaftSceneR
     // (3) bloom: bloom run − 끔 run = CPU bloom.
     const rocks::render::LightShaftParameters bloomParameters =
         bloomed.blooms.IsEmpty() ? rocks::render::LightShaftParameters{} : bloomed.blooms[0];
+    const auto referenceBloom = [&](bool prefilter, rocks::render::LightShaftImage& out) noexcept {
+        return bloomParameters.visible &&
+               rocks::render::LightShaftDownsampleBloom(bloomParameters, offColors.View(),
+                                                        depths.View(), size, out)
+                   .IsOk() &&
+               (!prefilter || SceneLsPrefilter(out, allocator)) &&
+               SceneLsBlur(bloomParameters, bloomed.blurPasses, bloomed.firstPassDistance, out,
+                           allocator);
+    };
     rocks::render::LightShaftImage bloom(allocator);
-    const bool bloomReady = bloomParameters.visible &&
-                            rocks::render::LightShaftDownsampleBloom(
-                                bloomParameters, offColors.View(), depths.View(), size, bloom)
-                                .IsOk() &&
-                            SceneLsBlur(bloomParameters, bloomed.blurPasses,
-                                        bloomed.firstPassDistance, bloom, allocator);
+    rocks::render::LightShaftImage rawBloom(allocator);
+    const bool bloomReady = referenceBloom(true, bloom) && referenceBloom(false, rawBloom);
     rocks::uint32 bloomMismatches = 0;
+    rocks::uint32 rawBloomMismatches = 0;
     double brightest = 0.0;
     for (rocks::int32 y = 0; bloomReady && y < size.y; ++y) {
         for (rocks::int32 x = 0; x < size.x; ++x) {
@@ -304,12 +321,18 @@ void CheckLightShaftScene(const LightShaftSceneReadback (&runs)[LightShaftSceneR
             brightest = rocks::math::Max(brightest, expected.x);
             bloomMismatches +=
                 SceneLsNear(added.x, expected.x) && SceneLsNear(added.z, expected.z) ? 0u : 1u;
+            const rocks::Vec3d raw = SceneLsSample(bloomParameters, rawBloom, x, y, size);
+            rawBloomMismatches +=
+                SceneLsNear(added.x, raw.x) && SceneLsNear(added.z, raw.z) ? 0u : 1u;
         }
     }
 
-    check(bloomReady && brightest > SceneLsVisibleBloom &&
-              bloomMismatches <= static_cast<rocks::uint32>(count * SceneLsMismatchRatio),
+    const auto bloomLimit = static_cast<rocks::uint32>(count * SceneLsMismatchRatio);
+    check(bloomReady && brightest > SceneLsVisibleBloom && bloomMismatches <= bloomLimit,
           "scene LS bloom adds the blurred scene color like the CPU reference");
+    // 미리 흐림이 없는 참조와는 달라야 한다. 같으면 이 장면이 미리 흐림을 시험하지 못한다.
+    check(bloomReady && rawBloomMismatches > bloomLimit,
+          "scene LS bloom differs from the CPU reference without the prefilter");
     // TAA run(40.5h절 LS1c): 프레임마다 쓴 history 수와 가림 run 셋째 프레임 하늘 픽셀(정지 장면 —
     // jitter 필터 값이 TAA 없는 CPU 참조와 넓은 허용 오차 안)이다.
     const LightShaftSceneReadback& temporalOn = runs[6];
@@ -356,8 +379,8 @@ void CheckLightShaftScene(const LightShaftSceneReadback (&runs)[LightShaftSceneR
            temporalOcclusionMismatches, temporalOffMismatches);
     printf(
         "    scene LS: sky pixels %u, darkest occlusion %.4f, occlusion mismatches %u, brightest "
-        "bloom %.4f, bloom mismatches %u\n",
-        skyPixels, darkest, occlusionMismatches, brightest, bloomMismatches);
+        "bloom %.4f, bloom mismatches %u (without the prefilter %u)\n",
+        skyPixels, darkest, occlusionMismatches, brightest, bloomMismatches, rawBloomMismatches);
     // (6) 지역 안개 run(개정 451): 비주입 LFV는 광선 축 가림 뒤에 얹어 가림 켬·끔이 byte 같다.
     const LightShaftSceneReadback& localOccluded = runs[10];
     const LightShaftSceneReadback& localFog = runs[11];

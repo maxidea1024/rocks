@@ -9065,6 +9065,11 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     // run마다 고른다.
     desc.volumetricCloud.applyFogLate = mode != VolumetricCloudSceneMode::CloudFogInTrace;
     desc.volumetricCloud.applyFogOnAllPixel = mode == VolumetricCloudSceneMode::CloudFogAllPixel;
+    if (mode == VolumetricCloudSceneMode::CloudFogLateNoDisable ||
+        mode == VolumetricCloudSceneMode::CloudTemporalNoDisable) {
+        desc.volumetricCloud.minDistanceKmToDisableDisocclusion = 0.0f;
+    }
+
     // 실시간 capture run(44.5f절 VC6d1)은 먼 sky light 표본을 끈다(구름이 직전 capture SH를 읽지
     // 않아 CPU 층 참조·프레임 사이 대조가 그대로 맞는다).
     const bool realTimeCapture = VolumetricCloudSceneRealTimeCapture(mode);
@@ -9200,7 +9205,19 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                                      Mat4d::Translation(VolumetricCloudSceneCasterCenter);
     instances[1].desc.actorWorldPosition = VolumetricCloudSceneCasterCenter;
     instances[1].desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
-    usize instanceCount = VolumetricCloudSceneOpaqueCaster(mode) ? 2 : 1;
+    const render::RenderMaterialId backingMaterial = MaterialIdOf(TestMaterial::UnlitConstant);
+    if (cloudOnTranslucent) {
+        // 판 뒤 화면 반쪽을 막는 불투명 상자다(그림자는 드리우지 않는다).
+        instances[1].desc.localToWorld =
+            Mat4d::Scale(VolumetricCloudSceneCloudBackingHalf * (1.0 / SimpleSceneCubeHalf)) *
+            Mat4d::Translation(VolumetricCloudSceneCloudBackingCenter);
+        instances[1].desc.actorWorldPosition = VolumetricCloudSceneCloudBackingCenter;
+        instances[1].desc.flags = render::RenderInstanceVisible;
+        instances[1].desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(&backingMaterial, 1);
+    }
+
+    usize instanceCount = VolumetricCloudSceneOpaqueCaster(mode) || cloudOnTranslucent ? 2 : 1;
     instanceCount = atmosphere ? 0 : instanceCount;
     // local 광원 run(44.5h절 VC7b)은 층 아래 point light를 더한다.
     render::RenderLightDesc localLight;
@@ -9387,6 +9404,12 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         if (frameIndex > 0) {
             framePacket.changes =
                 skyCapture && frameIndex == 1 ? cloudChanges : render::SceneChangeList{};
+            if (last && mode == VolumetricCloudSceneMode::CloudTemporalGone) {
+                framePacket.changes.volumetricCloudChanged = true;
+                framePacket.changes.volumetricCloud = packet.changes.volumetricCloud;
+                framePacket.changes.volumetricCloud.layerBottomAltitudeKm =
+                    VolumetricCloudSceneGoneBottomKm;
+            }
         }
 
         render::RenderGraphDesc graphDesc;
@@ -9534,7 +9557,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                 out.present &&
                 ReadExported(device, handles, exported[1], texels * 8, out.cloudColor) &&
                 ReadExported(device, handles, exported[2], texels * depthBytes, out.cloudDepth) &&
-                (!out.minMax || RepackCloudDepthMinMax(out.cloudDepth, nullptr));
+                (!out.minMax || RepackCloudDepthMinMax(out.cloudDepth, &out.cloudDepthMinMax));
         }
 
         // 시간 run: 렌더러가 history로 export한 마지막 재구성 결과를 읽는다(렌더러 소유 handle).
@@ -21691,6 +21714,13 @@ bool ReadVoxelSceneResources(graphics::Device& device, render::RenderHandleTable
                                         voxel.pageTable.Size() * sizeof(uint32)))
                .IsOk() &&
            device.ReadTexture(radiance.Value(), 0, 0, voxel.radiance.View()).IsOk();
+    // 전파가 있으면 직접 주입 R₀도 읽는다(36.4c절 VC5).
+    if (read && !info.directRadianceAtlas.IsNull()) {
+        auto direct = handles.Texture(info.directRadianceAtlas);
+        read = direct && voxel.directRadiance.TryResize(texels * 8) &&
+               device.ReadTexture(direct.Value(), 0, 0, voxel.directRadiance.View()).IsOk();
+    }
+
     for (uint32 level = 0; read && level < settings.levels; ++level) {
         voxel.origins[level] = info.clipmap->WindowOrigin(level);
     }
@@ -21709,13 +21739,21 @@ const Vec3d VoxelRelightSceneBoxB(300.0, 80.0, -50.0);
 const Vec3d VoxelRelightSceneBoxBMoved(300.0, 140.0, -50.0);
 const Vec3d VoxelRelightSceneSunToward(-0.4, 0.3, 1.0);
 constexpr double VoxelRelightSceneSunLevel = 3.0;
+// 상자와 함께 옮기는 붉은 point 광원이다(cm, 반경이 바닥 일부에만 닿는다).
+const Vec3d VoxelRelightSceneLamp(300.0, -150.0, 20.0);
+const Vec3d VoxelRelightSceneLampMoved(300.0, 150.0, 40.0);
+constexpr double VoxelRelightSceneLampRadius = 180.0;
+constexpr double VoxelRelightSceneLampLevel = 40000.0;
+// 동적 run의 광원은 같은 광도의 rect다(반 크기 cm — 36.10절, 주입의 면적과 cos을 CPU와 견준다).
+constexpr float VoxelRelightSceneLampHalfWidth = 20.0f;
+constexpr float VoxelRelightSceneLampHalfHeight = 10.0f;
 
 void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                           render::ShaderSet& projectShaders,
                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
                           const MaterialMesh& cube, const MaterialMesh& plane, bool movableBox,
-                          Array<render::RenderHandle>& removals,
+                          uint32 bounces, Array<render::RenderHandle>& removals,
                           VoxelRelightSceneReadback& out) noexcept {
     out.movable = movableBox;
     render::VoxelConeTracingSettings& settings = out.settings;
@@ -21725,10 +21763,11 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
     settings.brickPoolResolution = 128;
     settings.brickUpdatesPerFrame = 512;
     settings.integrationMode = 1;
-    settings.bounces = 1;
+    settings.bounces = bounces;
     settings.temporalFilter = false;
+    settings.halfResolution = false;
     settings.translucencyVolume = false;
-    settings.relightBudget = VoxelRelightSceneBudget;
+    settings.relightBudget = bounces > 1 ? VoxelRelightSceneBounceBudget : VoxelRelightSceneBudget;
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
@@ -21801,7 +21840,24 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
                       .Value();
     sun.color =
         Vec3d(VoxelRelightSceneSunLevel, VoxelRelightSceneSunLevel, VoxelRelightSceneSunLevel);
-    const render::RenderLightAdd lights[] = {{render::RenderLightId{SlotHandle{0, 1}}, sun}};
+    render::RenderLightDesc lamp;
+    lamp.position = VoxelRelightSceneLamp;
+    lamp.attenuationRadius = VoxelRelightSceneLampRadius;
+    lamp.color = Vec3d(VoxelRelightSceneLampLevel, 0.0, 0.0);
+    if (movableBox) {
+        lamp.kind = render::RenderLightKind::Rect;
+        lamp.sourceRadius = VoxelRelightSceneLampHalfWidth;
+        lamp.sourceLength = VoxelRelightSceneLampHalfHeight;
+        lamp.color.x /= 4.0 * lamp.sourceRadius * lamp.sourceLength;
+    }
+
+    const render::RenderLightAdd lights[] = {{render::RenderLightId{SlotHandle{0, 1}}, sun},
+                                             {render::RenderLightId{SlotHandle{1, 1}}, lamp}};
+    render::RenderLightTransform movedLamp;
+    movedLamp.id = lights[1].id;
+    movedLamp.position = VoxelRelightSceneLampMoved;
+    movedLamp.direction = lamp.direction;
+    movedLamp.tangent = lamp.tangent;
     render::RenderInstanceTransform moved;
     moved.id = instances[2].id;
     moved.localToWorld = Mat4d::Translation(VoxelRelightSceneBoxBMoved);
@@ -21826,9 +21882,11 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, 3);
-            packet.changes.lightAdds = Span<const render::RenderLightAdd>(lights, 1);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(lights, 2);
         } else if (step == VoxelRelightSceneMoveFrame) {
             packet.changes.transforms = Span<const render::RenderInstanceTransform>(&moved, 1);
+            packet.changes.lightTransforms =
+                Span<const render::RenderLightTransform>(&movedLamp, 1);
         }
 
         render::RenderGraphDesc graphDesc;
@@ -21871,12 +21929,12 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
         if (ok && step == VoxelRelightSceneMoveFrame) {
             out.movedUpdates = static_cast<uint32>(info.updates.Size());
             for (const render::VoxelPageUpdate& update : info.updates) {
-                out.movedDynamicUpdates +=
-                    update.brick >= render::VoxelDynamicFirstBrick(settings) ? 1u : 0u;
+                out.movedDynamicUpdates += update.layer == render::VoxelLayer::Dynamic ? 1u : 0u;
             }
         }
 
-        const bool drained = ok && step > VoxelRelightSceneMoveFrame && info.relightPending == 0;
+        const bool drained = ok && step > VoxelRelightSceneMoveFrame && info.relightPending == 0 &&
+                             info.relightRounds == 0;
         if (drained) {
             // 대기가 비었다: 이 프레임의 voxel 자원을 읽는다(장면 V와 같은 readback).
             VoxelSceneViewReadback& voxel = out.voxel;
@@ -24375,8 +24433,14 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 }
             }
 
-            Check(read && !voxel.lights.IsEmpty(),
-                  "scene V direct frame voxel radiance reads back");
+            // 모드 0은 opacity만 읽어 radiance를 만들지 않는다(36.7.1절 VC8a).
+            if (out.voxelSettings.integrationMode == 0) {
+                Check(info.radianceAtlas.IsNull(),
+                      "scene V occlusion mode allocates no voxel radiance");
+            } else {
+                Check(read && !voxel.lights.IsEmpty(),
+                      "scene V direct frame voxel radiance reads back");
+            }
         }
 
         if (ok && voxelScene && frame == lastFrame) {
@@ -26121,6 +26185,8 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
     render::DistortionView distortionView;
     distortionView.renderWidth = SceneSize;
     distortionView.renderHeight = SceneSize;
+    distortionView.outputWidth = SceneSize;
+    distortionView.outputHeight = SceneSize;
     distortionView.bufferWidth = SceneSize;
     distortionView.bufferHeight = SceneSize;
     distortionView.viewToClip00 = view.viewToClip.m[0];
@@ -29361,7 +29427,7 @@ ROCKS_NOINLINE void RunVolumetricCloudFogScenes(
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
-        VolumetricCloudSceneReadback(allocator)};
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator)};
     const VolumetricCloudSceneMode fogModes[] = {VolumetricCloudSceneMode::CloudFogTrace,
                                                  VolumetricCloudSceneMode::CloudFogAllPixel,
                                                  VolumetricCloudSceneMode::CloudFogLate,
@@ -29374,7 +29440,8 @@ ROCKS_NOINLINE void RunVolumetricCloudFogScenes(
                                                  VolumetricCloudSceneMode::CloudLocalFogNotInto,
                                                  VolumetricCloudSceneMode::NoCloudVolumetricFog,
                                                  VolumetricCloudSceneMode::NoCloudLocalFogInto,
-                                                 VolumetricCloudSceneMode::NoCloudLocalFogNotInto};
+                                                 VolumetricCloudSceneMode::NoCloudLocalFogNotInto,
+                                                 VolumetricCloudSceneMode::CloudFogLateNoDisable};
     static_assert(sizeof(fogModes) / sizeof(fogModes[0]) == VolumetricCloudFogSceneRunCount);
     RunVolumetricCloudSceneModes(target, fogModes, fogRuns);
 
@@ -29624,7 +29691,7 @@ RunVolumetricCloudRealTimeCaptureScenes(const VolumetricCloudSceneTarget& target
 }
 
 // 장면 CL(볼륨 구름 — 44.5b절 VC2·44.5c절 VC3)과 장면 CS(구름 그림자 — 44.5d절 VC4)를 그려
-// 대조한다: 구름 run 넷, 맵 run 아홉, 표면 run 여섯, 정점 run 여섯, 반투명 안개 run 셋, 대기 run
+// 대조한다: 구름 run 여섯, 맵 run 아홉, 표면 run 여섯, 정점 run 여섯, 반투명 안개 run 셋, 대기 run
 // 셋이다.
 // readback(view·대기 값을 담아 크다) 배열은 이 함수 frame에만 있다(부르는 쪽 frame에 남지 않게
 // ROCKS_NOINLINE).
@@ -29639,10 +29706,14 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
         device, allocator, handles, engineShaders, projectShaders, slots, content, cube, removals};
     VolumetricCloudSceneReadback cloudRuns[] = {
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator)};
-    const VolumetricCloudSceneMode cloudModes[] = {
-        VolumetricCloudSceneMode::NoCloud, VolumetricCloudSceneMode::Cloud,
-        VolumetricCloudSceneMode::CloudTilted, VolumetricCloudSceneMode::CloudTemporal};
+    const VolumetricCloudSceneMode cloudModes[] = {VolumetricCloudSceneMode::NoCloud,
+                                                   VolumetricCloudSceneMode::Cloud,
+                                                   VolumetricCloudSceneMode::CloudTilted,
+                                                   VolumetricCloudSceneMode::CloudTemporal,
+                                                   VolumetricCloudSceneMode::CloudTemporalNoDisable,
+                                                   VolumetricCloudSceneMode::CloudTemporalGone};
     static_assert(sizeof(cloudModes) / sizeof(cloudModes[0]) == VolumetricCloudSceneRunCount);
     RunVolumetricCloudSceneModes(target, cloudModes, cloudRuns);
 
@@ -29815,6 +29886,8 @@ RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& 
     run->voxelSettings.bounces = 2;
     // 시간 필터(36.4e절 VC7b)는 따로 run이 본다(아래 run들은 한 프레임 참조와 대조한다).
     run->voxelSettings.temporalFilter = false;
+    // 반 해상도 추적(36.7.6절 VC8d)도 따로 run이 본다.
+    run->voxelSettings.halfResolution = false;
     RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
                          cube,
                          Span<const SceneInstance>(ContactShadowTranslucentInstances,
@@ -29919,6 +29992,17 @@ RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& 
                                                    ContactShadowTranslucentBackgroundCount),
                          false, false, removals, *temporal);
     CheckVoxelTemporalScene(name, *temporal, &Check);
+    // 반 해상도 추적(36.7.6절 VC8d): 화면 해상도 run의 값에서 만든 기대와 대조한다.
+    UniquePtr<ShadingModelSceneReadback> half = NewSceneReadback(allocator);
+    half->kind = ShadingModelSceneKind::VoxelConeTracing;
+    half->voxelSettings = run->voxelSettings;
+    half->voxelSettings.halfResolution = true;
+    RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
+                         cube,
+                         Span<const SceneInstance>(ContactShadowTranslucentInstances,
+                                                   ContactShadowTranslucentBackgroundCount),
+                         false, false, removals, *half);
+    CheckVoxelHalfResolutionScene(name, *half, *run, &Check);
 }
 
 // 장면 G holdout 판(46.5절 HO2)을 그려 대조한다: DefaultLit 큐브에 holdout 플래그를 달고 (a) 지원
@@ -31344,13 +31428,18 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             // 빈 프레임의 radiance가 CPU 주입 참조와 맞는다.
             if (meshes && testContent) {
                 // 정적 run과 동적 run(옮기는 상자가 Movable — 36.6c절 BW5c)이다.
-                const bool movableRuns[] = {false, true};
-                for (const bool movableBox : movableRuns) {
+                // 셋째는 전파 run(bounce 2 — 36.7.7절)이다.
+                struct RelightRun {
+                    bool movable;
+                    uint32 bounces;
+                };
+                const RelightRun relightRuns[] = {{false, 1}, {true, 1}, {false, 2}};
+                for (const RelightRun& relight : relightRuns) {
                     VoxelRelightSceneReadback relightRun(allocator);
                     RunVoxelRelightScene(device, allocator, handles, *resources.Shaders(),
                                          *resources.ProjectShaders(),
                                          cooked.Host().SharedConstantSlots(), content, cube, plane,
-                                         movableBox, removals, relightRun);
+                                         relight.movable, relight.bounces, removals, relightRun);
                     CheckVoxelRelightScene(name, relightRun, &Check);
                 }
             }
