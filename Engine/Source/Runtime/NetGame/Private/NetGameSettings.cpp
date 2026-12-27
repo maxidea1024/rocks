@@ -63,6 +63,11 @@ constinit CVar<int32> MaxTokensVar =
         .Range(0, 65'535)
         .Clamp()
         .ConsoleReadOnly();
+constinit CVar<bool> SkipUntouchedVar =
+    cvar::Var("net.repl.skip_untouched", Defaults.skipUntouched)
+        .Help("Do not send actors placed in a level while they are as they were saved. Turn it off "
+              "to find out whether a client loaded other values than the server. Applies to "
+              "worlds opened afterwards.");
 constinit CVar<int32> MaxNewNamesVar =
     cvar::Var("net.repl.max_new_names", static_cast<int32>(Defaults.maxNewNames))
         .Help("Names a client takes from a server that this process did not know. A server that "
@@ -70,6 +75,12 @@ constinit CVar<int32> MaxNewNamesVar =
         .Range(1, 16'777'216)
         .Clamp()
         .ConsoleReadOnly();
+constinit CVar<int32> AssetWaitWarnVar =
+    cvar::Var("net.repl.asset_wait_warn", static_cast<int32>(Defaults.assetWaitWarnMs))
+        .Help("Milliseconds after which a client warns that a prefab the server spawned from is "
+              "still loading.")
+        .Range(0, 3'600'000)
+        .Clamp();
 constinit CVar<bool> RecordGuardsVar =
     cvar::Var("net.debug.record_guards", false)
         .Help("Mark the length of every replicated record so that a serializer that reads less or "
@@ -110,11 +121,11 @@ constinit CVar<bool> FieldStatsVar =
 } // namespace
 
 Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
-    auto registered =
-        context.Register(ServerPortVar, AllowUnverifiedPlayersVar, TrustAnyKeyVar, ServerNameVar,
-                         PlayerNameVar, ConnectVar, OverlayVar, MaxObjectsVar, MaxGroupsVar,
-                         MaxTokensVar, MaxNewNamesVar, RecordGuardsVar, ChecksumVar, VerifyDirtyVar,
-                         WarnClientWriteVar, LogApplyVar, FieldStatsVar);
+    auto registered = context.Register(
+        ServerPortVar, AllowUnverifiedPlayersVar, TrustAnyKeyVar, ServerNameVar, PlayerNameVar,
+        ConnectVar, OverlayVar, MaxObjectsVar, MaxGroupsVar, MaxTokensVar, SkipUntouchedVar,
+        MaxNewNamesVar, AssetWaitWarnVar, RecordGuardsVar, ChecksumVar, VerifyDirtyVar,
+        WarnClientWriteVar, LogApplyVar, FieldStatsVar);
     if (!registered) {
         return registered;
     }
@@ -162,7 +173,9 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.maxObjects = static_cast<uint32>(MaxObjectsVar.Get());
     settings.maxGroups = static_cast<uint32>(MaxGroupsVar.Get());
     settings.maxTokens = static_cast<uint32>(MaxTokensVar.Get());
+    settings.skipUntouched = SkipUntouchedVar.Get();
     settings.maxNewNames = static_cast<uint32>(MaxNewNamesVar.Get());
+    settings.assetWaitWarnMs = static_cast<uint32>(AssetWaitWarnVar.Get());
     return settings;
 }
 

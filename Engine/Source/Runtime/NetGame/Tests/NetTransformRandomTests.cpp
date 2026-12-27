@@ -282,7 +282,7 @@ void RandomScene::Note() noexcept {
                                              MountOf(world, parent)};
             shape.component = placement.target == NetPlacementTarget::Part ? placement.part.Handle()
                               : placement.target == NetPlacementTarget::Declared
-                                  ? declared[placement.declared]
+                                  ? declared[placement.declared - 1]
                                   : RootOf(world, parent);
             shape.grips = placement.socket != Name{};
         }

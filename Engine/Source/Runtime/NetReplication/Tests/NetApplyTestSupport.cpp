@@ -25,6 +25,10 @@ StringView NameOf(HostCall call) noexcept {
         return "destroyPart";
     case HostCall::Detach:
         return "detach";
+    case HostCall::Bind:
+        return "bind";
+    case HostCall::Unbind:
+        return "unbind";
     case HostCall::SetRole:
         return "role";
     case HostCall::RoleChanged:

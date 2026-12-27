@@ -25,6 +25,11 @@ struct SavedActorArrival {
     // 참이면 부모 없는 루트를 rootWorld에 둔다.
     bool placeRoot = false;
     Transform rootWorld;
+    // 저장된 값이나 자리가 하나라도 있어 레벨의 처음 상태와 다르다. 레벨을 따로 로드한 클라이언트는
+    // 이 Actor를 처음부터 받아야 한다(World::PlacedNetActors).
+    bool restored = false;
+    // removed인 Actor를 없앤 것을 클라이언트도 알아야 했다(OnActorDestroyed의 onClients).
+    bool replicated = false;
 };
 
 // 게임이 만든 prefab 인스턴스 하나다(WorldSaveSource::OnPrefabSpawned).
@@ -87,9 +92,10 @@ public:
     virtual void OnPrefabSpawned(World& world, const SpawnedPrefabInstance& spawned) noexcept = 0;
 
     // 게임이 레벨이 준 actor의 파괴를 요청했다. 값은 아직 읽을 수 있다. 깨우거나 켜다가 실패해
-    // 되돌리는 파괴는 부르지 않는다.
-    virtual void OnActorDestroyed(World& world, ObjectHandle actor,
-                                  const Guid& entity) noexcept = 0;
+    // 되돌리는 파괴는 부르지 않는다. onClients는 클라이언트에도 알릴 것인지다
+    // (World::TellsClientsOfDestroy). 저장했다가 SavedActorArrival::replicated로 돌려준다.
+    virtual void OnActorDestroyed(World& world, ObjectHandle actor, const Guid& entity,
+                                  bool onClients) noexcept = 0;
 
 protected:
     ~WorldSaveSource() = default;

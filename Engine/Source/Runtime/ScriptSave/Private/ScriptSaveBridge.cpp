@@ -309,7 +309,16 @@ sparks::VmFaultKind ScriptSaveBridge::CallCaptureWorld(ObjectHandle data,
     WorldSaveSubsystem* const worldSave =
         world != nullptr ? world->GetSubsystem<WorldSaveSubsystem>() : nullptr;
     if (worldSave == nullptr) {
-        ReportMissingWorldSave();
+        if (world != nullptr && !world->HasAuthority()) {
+            // 모듈이 빠진 것이 아니다. 클라이언트의 World에는 저장 관리자를 만들지 않는다.
+            Log::Warning(LogScriptSave,
+                         "The state of World {World} was not captured because this is a client; "
+                         "only the server has the state. Check HasAuthority first",
+                         world->Name());
+        } else {
+            ReportMissingWorldSave();
+        }
+
         call.Scalars()[0] = sparks::VmErrorResultCode(sparks::VmScriptError::Failed);
         return sparks::VmFaultKind::None;
     }

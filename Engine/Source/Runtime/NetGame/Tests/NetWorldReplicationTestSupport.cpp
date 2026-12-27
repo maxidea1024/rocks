@@ -35,12 +35,28 @@ GameLogCounter::GameLogCounter(Allocator& allocator) noexcept : logs_(allocator,
 
 Result<void> GameLogCounter::Write(const LogEvent& event) noexcept {
     const bool ours = event.category == StringView("NetGame");
+    if (ours && event.level == LogLevel::Warning && !expectedText.IsEmpty() &&
+        event.message.Contains(expectedText, StringComparison::CaseSensitive)) {
+        ++expected;
+        return Result<void>::Success();
+    }
+
     warnings += ours && event.level == LogLevel::Warning;
     errors += ours && event.level == LogLevel::Error;
     const bool below = event.category == StringView("NetRepl");
     replicationErrors += below && event.level == LogLevel::Error;
     replicationWarnings += below && event.level == LogLevel::Warning;
     replicationNotes += below && event.level == LogLevel::Info;
+    if ((ours || below) && (event.level == LogLevel::Warning || event.level == LogLevel::Error)) {
+        const usize size = event.message.ByteCount() < sizeof(last) - 1 ? event.message.ByteCount()
+                                                                        : sizeof(last) - 1;
+        for (usize index = 0; index < size; ++index) {
+            last[index] = event.message.Data()[index];
+        }
+
+        last[size] = '\0';
+    }
+
     return Result<void>::Success();
 }
 
@@ -82,7 +98,8 @@ WorldTypeSet::~WorldTypeSet() {
 }
 
 ServerWorld::ServerWorld(const NetServerReplicationDesc& options, bool open,
-                         Span<const WorldSubsystemType> subsystems, WorldTypes set) noexcept
+                         Span<const WorldSubsystemType> subsystems, WorldTypes set,
+                         WorldSaveSource* save) noexcept
     : types(allocator), modules(types, allocator), typeSet(types, modules, allocator, set),
       desc(options) {
     REQUIRE(TryRegisterNetReplicationStats());
@@ -93,10 +110,11 @@ ServerWorld::ServerWorld(const NetServerReplicationDesc& options, bool open,
     worldDesc.timeStep = {WorldStep, 0.25, 8};
     worldDesc.objects.names = &names;
     worldDesc.subsystems = subsystems;
-    auto made = UniquePtr<World>::TryMake(allocator, allocator, types, worldDesc);
+    auto made = UniquePtr<World>::TryMake(allocator, objects, types, worldDesc);
     REQUIRE(made);
     world = Move(made.Value());
     REQUIRE(world->Initialize());
+    REQUIRE(world->SetSaveSource(save));
     REQUIRE(world->BeginPlay());
     if (open) {
         REQUIRE(Open());
@@ -105,6 +123,7 @@ ServerWorld::ServerWorld(const NetServerReplicationDesc& options, bool open,
 
 ServerWorld::~ServerWorld() {
     failing.DisableFailure();
+    objects.DisableFailure();
     replication.Reset();
     if (world) {
         CHECK(world->Shutdown());
@@ -115,7 +134,7 @@ ServerWorld::~ServerWorld() {
 }
 
 Result<void> ServerWorld::Open() noexcept {
-    auto made = UniquePtr<NetWorldReplication>::TryMake(NetAllocator(), *world, nullptr);
+    auto made = UniquePtr<NetWorldReplication>::TryMake(NetAllocator(), *world, &stats);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }

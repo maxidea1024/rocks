@@ -42,7 +42,7 @@ PlaceRig::~PlaceRig() {
     client.host.onCall = nullptr;
 }
 
-uint32 PlaceRig::Add(uint32 parent, int32 value) noexcept {
+uint32 PlaceRig::Add(uint32 parent, int32 value, const NetObjectOrigin& origin) noexcept {
     Served served;
     served.root = server.Make<Writer>();
     served.place = server.Make<Refs>();
@@ -56,8 +56,8 @@ uint32 PlaceRig::Add(uint32 parent, int32 value) noexcept {
     Move(label, parent, value);
     Served& made = served_[label - 1];
     const NetBasePart parts[] = {{.object = made.place.Handle()}, {.object = made.limb.Handle()}};
-    auto id = server.replication.Register({.root = made.root.Handle(), .subobjects = parts},
-                                          server.context);
+    auto id = server.replication.Register(
+        {.root = made.root.Handle(), .subobjects = parts, .origin = origin}, server.context);
     CHECK(id);
     made.id = id ? id.Value() : NetObjectId{};
     return label;
