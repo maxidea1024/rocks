@@ -73,6 +73,8 @@
 | Debug는 되는데 Release만 쓰지 않는 필드로 컴파일되지 않는다 | 7.6 |
 | 빌드가 `worker.log`를 다른 프로세스가 쓴다며 멈춘다 | 7.7 |
 | 데모는 되는데 다른 프로젝트 쿠킹이 D3D11 셰이더에서 실패한다 | 7.8 |
+| `CVar ... read on a thread without a snapshot binding`으로 시험이나 에디터가 끝난다 | 7.9 |
+| 단일 실행 파일은 되는데 EngineModular만 `constexpr` 오류로 컴파일되지 않는다 | 7.10 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -444,6 +446,20 @@
 - **원인:** FXC는 분기 안에서 return하는 함수의 결과를 초기화 안 된 값으로 본다. 엔진 셰이더는 경고도 오류다. D3D12만 쿠킹하는 프로젝트에서는 드러나지 않는다.
 - **고침:** 결과 변수를 하나 두고 끝에서 한 번만 return한다.
 - **빨리 알아채는 법:** 엔진 셰이더를 고쳤으면 D3D11까지 쿠킹하는 `TestContent`를 push 전에 쿠킹한다.
+
+### 7.9 `CVar ... read on a thread without a snapshot binding`으로 시험이나 에디터가 끝난다
+
+- **증상:** `CVar 'render.skeletal_mesh.lod_bias' read on a thread without a snapshot binding`을 남기고 프로세스가 끝난다. 뒤에 있던 시험은 돌지 않는다.
+- **원인:** CVar는 설정 snapshot을 묶은 스레드에서만 읽을 수 있다. 메시 에디터의 미리 보기 시험은 설정 없이 컴포넌트를 만든다. 그 경로에서 컴포넌트가 CVar를 바로 읽었다.
+- **고침:** 설정 없이도 불리는 함수는 묶였는지 먼저 보고, 아니면 기본값을 쓴다. `skinned_mesh_settings::LodBias()`와 `render_lod_settings`의 함수가 그 예다.
+- **아니었던 것:** 작은 시험 실행 파일에서만 나는 환경 문제로 보았다. 정식 EditorTests에서도 같은 곳에서 끝났다.
+
+### 7.10 단일 실행 파일은 되는데 EngineModular만 `constexpr` 오류로 컴파일되지 않는다
+
+- **증상:** `constexpr variable ... must be initialized by a constant expression`. `EngineTests`와 `EditorTests`는 같은 소스를 컴파일한다.
+- **원인:** EngineModular는 모듈을 DLL로 나눈다. 다른 DLL 함수의 주소(`&GeneratedType<T>::Schema` 등)는 로드할 때 정해지므로 상수식이 아니다.
+- **고침:** 그 주소를 담는 표를 `inline constexpr` 대신 `inline const`로 둔다.
+- **빨리 알아채는 법:** 다른 모듈의 함수 주소를 담는 표를 헤더에 더했으면 EngineModular도 한 번 빌드한다.
 
 ## 3. 항목을 더하는 방법
 
