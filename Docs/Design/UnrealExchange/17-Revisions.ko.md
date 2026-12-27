@@ -85,3 +85,4 @@
 - 개정 85(2026-12-26): Blend Space의 편집기 전용 값(미리 보기 메시, 바탕 클립, 축의 분석 설정, 표본의 `bIncludeInAnalyseAll`)을 옮긴다(23장). 추출의 `data`에 키 셋을 더했고, 없는 묶음은 기본값으로 읽는다. 임포터 `unreal_blend_space`의 판이 2다.
 - 개정 86(2026-12-26): Substrate 프로젝트의 `BLEND_TranslucentColoredTransmittance`를 같은 값으로 옮긴다(8.8절 3번). 렌더러가 색 투과를 그리게 되어 경고를 지웠다. 머티리얼과 인스턴스 임포터 버전을 올렸다.
 - 개정 87(2026-12-27): 머티리얼 설정 표가 변위를 옮긴다(8.7절 7번, MaterialSystem 개정 197): `bEnableTessellation`·`DisplacementScaling`·`bEnableDisplacementFade`·`DisplacementFadeRange` → `traits.displacement`(행 묶음 `displacement`). 옮김 82, 버림 29, 필드 없음 38이다.
+- 개정 88(2026-12-28): 정적 메시의 `NaniteSettings.DisplacementMaps`를 `StaticMesh::displacementMaps`로 옮긴다(5.5절 4번, Polyte 9.8절). 정적 메시 임포터 버전 3.

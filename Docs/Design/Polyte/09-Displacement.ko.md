@@ -193,7 +193,7 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 
 - 순서는 LOD 0 빌드 → 나누고 밀기 → 계층 → 자르기 → 대체 메시다. 계층보다 앞이므로 cluster 형식은 그대로다.
 - **대체 메시는 늘 새로 만든다.** 설정이 줄이지 않는 메시도 민 결과를 LOD 0에 넣는다(PYD66). 그러지 않으면 Polyte를 쓰지 않는 장치에서 밀기 전 모양이 보인다.
-- 메시의 bounds는 민 메시의 것과 합친다. 거리장, 카드, 충돌, LOD 1 이하는 밀기 전 메시다(UE와 같다).
+- 메시의 bounds는 민 메시의 것과 합친다. 쿠킹하지 않은 메시의 bounds를 답하는 곳(`StaticMeshBoundsHook`)은 텍스처를 읽지 않으므로 밀기 전의 것이다. 거리장, 카드, 충돌, LOD 1 이하는 밀기 전 메시다(UE와 같다).
 - 너겟 키에 슬롯마다 텍스처 원본의 정체성(raw hash), 형식, 크기, 주소 방식, `magnitude`, `center`를 더하고 `displacementUvChannel`을 더한다. 배열이 비었으면 아무것도 더하지 않아 지금의 키가 그대로다.
 - 텍스처는 Build 의존이다. 텍스처의 원본이 바뀌면 메시를 다시 쿠킹하고, 쿠킹한 메시에는 텍스처 참조가 남지 않는다.
 - 원본이 없는 텍스처와 2D가 아닌 텍스처는 `InvalidSource`로 실패한다. 조용히 0으로 두지 않는다.
@@ -236,5 +236,5 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 | PY12d(끝) | 셰이딩, velocity |
 | PY12e(코드 끝, 실행 전) | 장면 PY의 변위 그림(9.9절), 시험 콘텐츠(`TestContent/Sources/Polyte`) |
 | PY12f1(코드 끝, 시험 통과) | 높이 지도와 적응형 나누기(`PolyteBuild`), 시험 |
-| PY12f2 | `StaticMesh::displacementMaps`, 쿠킹과 키, 편집기 표시, UE 교환 임포트 |
+| PY12f2(코드 끝, 시험 실행 전) | `StaticMesh::displacementMaps`, 쿠킹과 키, 편집기 표시(배열을 그대로 보인다), UE 교환 임포트 |
 | PY12f3 | 장면 PY에 구운 변위 그림 |

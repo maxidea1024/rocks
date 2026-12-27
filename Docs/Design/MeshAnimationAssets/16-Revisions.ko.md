@@ -58,3 +58,4 @@
 - 개정 52(2026-12-25): MeshEditor MX9g3(물리 세션) — 임포트 명세 `SkeletalMeshImportSpec::curves`(6.7.3절 5). 스켈레톤과 함께 쓰는 `InternCurveInfos`·`MergeCurveInfos`(`AnimationTools/CurveInfoImport.h`)를 더했다.
 - 개정 53(2026-12-26): 애니메이션 블렌드 — 11장: 진단 `InvalidAnimationBlend`, `AnimationBlendNotPlayable`.
 - 개정 54(2026-12-26): 후처리 그래프(AnimationGraph AG7c) — 6.3절: `SkeletalMesh::postProcessGraph`, `postProcessMaxLod`.
+- 개정 55(2026-12-28): 빌드할 때 굽는 변위(Polyte PY12f2) — 5.1절: `StaticMesh::displacementMaps`, 5.5.3절: 임포트 명세의 `displacementMaps`.

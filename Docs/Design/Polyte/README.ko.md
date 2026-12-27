@@ -1,6 +1,6 @@
 # Polyte 설계
 
-기준일: 2026-12-28, 개정 34. 상태: **PY1–PY11 구현**. PY12(변위 tessellation, [9장](09-Displacement.ko.md))를 만드는 중이다. 단계는 [7장](07-StagesTests.ko.md)이다.
+기준일: 2026-12-28, 개정 36. 상태: **PY1–PY11 구현**. PY12(변위 tessellation, [9장](09-Displacement.ko.md))를 만드는 중이다. 단계는 [7장](07-StagesTests.ko.md)이다.
 
 Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메시를 작은 삼각형 묶음(cluster)의 계층으로 쿠킹하고, 실행할 때 화면에서 약 1픽셀 오차가 되는 cluster만 GPU가 골라 visibility buffer에 그린 뒤 머티리얼을 픽셀 단위로 평가한다. 삼각형 수가 화면 해상도에 묶이고, LOD를 사람이 만들지 않으며, 메모리는 보이는 만큼만 쓴다.
 
@@ -59,3 +59,4 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | 33 | 2026-12-28 | PY12d 구현 반영: 찾은 길이만큼 세 꼭짓점을 밀어 보통 삼각형의 식으로 셰이딩, 앞뒤는 밀기 전 삼각형 |
 | 34 | 2026-12-28 | PY12e: 장면 PY의 변위 그림은 상수 변위 대신 CPU에서 나눠 민 메시와 대조한다(9.9절). 변위를 끈 그림이 다른지도 본다 |
 | 35 | 2026-12-28 | PY12f 상세(9.8절)와 f1–f3으로 나눔: 메시의 변위 텍스처 배열, 높이의 범위 질의, 적응형 나누기, 대체 메시와 bounds, 너겟 키(PYD64–PYD66) |
+| 36 | 2026-12-28 | PY12f2 구현 반영: 진단 `PolyteDisplacement`(3장), 쿠킹 전 bounds의 한계, UE 교환이 `DisplacementMaps`를 옮긴다(UnrealExchange 개정 88) |
