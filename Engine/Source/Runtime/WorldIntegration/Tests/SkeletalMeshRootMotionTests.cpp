@@ -28,8 +28,10 @@ public:
 protected:
     void OnTransformUpdated() noexcept override {
         if (mesh != nullptr) {
-            CHECK(mesh->IsPlayingRootMotion());
+            // 옮기는 데 쓰는 움직임의 재생이 보이고, 거절한 진행은 목록을 바꾸지 않는다.
+            CHECK(mesh->IsPlayingRootMotion() && mesh->RootMotionSources().Size() == 1);
             refused += mesh->AdvanceRootMotion(0.25) ? 0 : 1;
+            CHECK(mesh->RootMotionSources().Size() == 1);
         }
     }
 };

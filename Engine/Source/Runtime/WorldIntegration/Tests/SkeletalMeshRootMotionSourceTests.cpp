@@ -1,8 +1,10 @@
 #include "RootMotionRig.h"
 
 #include <Animation/RootMotionMode.generated.h>
+#include <AnimationRuntime/Composition/AnimationCompositionBoneScratch.h>
 #include <AnimationRuntime/Composition/AnimationCompositionExtraction.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionSource.h>
+#include <AnimationRuntime/RootMotionAccumulator.h>
 
 #include <Base/InitializerList.h>
 
@@ -59,6 +61,26 @@ SeenSources ReadSources(Rig& rig) noexcept {
         return true;
     }));
     return seen;
+}
+
+// 목록이 내놓은 움직임과 맞는지다. 움직임이 없으면 비어 있고, 있으면 순서대로 이어 붙인 값이다.
+bool MatchesMotion(const SkeletalMeshComponent& mesh,
+                   const Optional<Transform3f>& motion) noexcept {
+    const auto sources = mesh.RootMotionSources();
+    if (!motion) {
+        return sources.IsEmpty();
+    }
+
+    RootMotionAccumulator sum;
+    for (const AnimationCompositionRootMotionSource& source : sources) {
+        sum.Accumulate(source.motion);
+    }
+
+    const Vec3 at = sum.Transform().translation;
+    const float turn = Dot(sum.Transform().rotation, motion->rotation);
+    return !sources.IsEmpty() && Near(at.x, motion->translation.x, Tolerance) &&
+           Near(at.y, motion->translation.y, Tolerance) &&
+           Near(at.z, motion->translation.z, Tolerance) && Near(math::Abs(turn), 1.0f, Tolerance);
 }
 
 bool IsEntry(const SeenSource& entry, Handle handle, float begin, float end) noexcept {
@@ -128,6 +150,144 @@ TEST(SkeletalMeshRootMotionSources_Mover) {
     seen = ReadSources(rig);
     REQUIRE(seen.count == 1);
     CHECK(IsEntry(seen.entries[0], handle, 1.25f, 1.375f));
+}
+
+// 고정 tick으로 도는 예측처럼 컴포넌트의 Tick 없이 잇달아 진행하면 마지막 진행의 것만 있다. 앞
+// 진행의 이벤트 처리기가 재생을 멈추면 움직임도 목록도 없다.
+TEST(SkeletalMeshRootMotionSources_BackToBack) {
+    MoverRig rig;
+    REQUIRE(rig.ready);
+    const MutableComposition data = rig.Moving();
+    REQUIRE(data && rig.AddEvent(data, "stop", 0.625f, 0.0f, false) && rig.Apply(Attack, data));
+    const Handle handle = rig.Play(Attack);
+    REQUIRE(!handle.IsNull());
+    REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        SkeletalMeshComponent* target = &c;
+        return c.clipEvent
+            .TryAddLambda([target](WeakObjectRef<SkeletalMeshComponent>,
+                                   const SkeletalMeshClipEvent& event) noexcept {
+                CHECK(target->StopAnimationComposition(event.composition).IsOk());
+            })
+            .IsOk();
+    }));
+    for (const float begin : {0.0f, 0.25f, 0.5f}) {
+        CHECK(Near(rig.Advance(0.25), Speed * 0.25f, Tolerance));
+        const SeenSources seen = ReadSources(rig);
+        REQUIRE(seen.count == 1);
+        CHECK(IsEntry(seen.entries[0], handle, begin, begin + 0.25f));
+    }
+
+    CHECK(rig.Advance(0.25) < 0.0f && ReadSources(rig).count == 0);
+}
+
+// 갖고 있는 동안 재생을 멈추면 보이지 않다가, 다음 재생의 움직임과 함께 나온다.
+TEST(SkeletalMeshRootMotionSources_KeptAcrossStop) {
+    MoverRig rig;
+    REQUIRE(rig.ready && rig.Apply(Attack, rig.Moving()));
+    const Handle first = rig.Play(Attack);
+    REQUIRE(!first.IsNull() && rig.Tick(0.25));
+    REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        return c.StopAnimationComposition(first).IsOk();
+    }));
+    CHECK(rig.Advance(0.25) < 0.0f && ReadSources(rig).count == 0);
+    const Handle second = rig.Play(Attack);
+    REQUIRE(!second.IsNull());
+    CHECK(Near(rig.Advance(0.25), Speed * 0.5f, Tolerance));
+    const SeenSources seen = ReadSources(rig);
+    REQUIRE(seen.count == 2);
+    CHECK(IsEntry(seen.entries[0], first, 0.0f, 0.25f));
+    CHECK(IsEntry(seen.entries[1], second, 0.0f, 0.25f));
+}
+
+// 도는 root motion에서도 항목을 순서대로 이어 붙이면 내놓은 움직임이다.
+TEST(SkeletalMeshRootMotionSources_Turning) {
+    MoverRig rig;
+    REQUIRE(rig.ready);
+    const MutableComposition data = rig.Moving();
+    REQUIRE(data);
+    Array<Quat>& keys = EditClip(data->clips[0]).playback.tracks[Root].rotation;
+    keys.Clear();
+    REQUIRE(keys.TryPushBack(Quat::Identity()) &&
+            keys.TryPushBack(Quat::FromUnitAxisAngle(Vec3::Up(), math::Pi<float> / 2.0f)) &&
+            rig.Apply(Attack, data) && !rig.Play(Attack).IsNull() && rig.Tick(0.5));
+    CHECK(rig.With([](SkeletalMeshComponent& c) noexcept {
+        const Optional<Transform3f> motion = c.AdvanceRootMotion(0.75);
+        return motion && c.RootMotionSources().Size() == 2 && motion->rotation.z > 0.1f &&
+               MatchesMotion(c, motion);
+    }));
+}
+
+// 즉시 이벤트의 처리기가 상태를 바꿔도 목록은 내놓은 움직임과 맞는다.
+TEST(SkeletalMeshRootMotionSources_HandlerChanges) {
+    enum class Change : uint8 {
+        Stop,
+        Restart,
+        Mode,
+        Mesh,
+        Leader
+    };
+    for (const Change change :
+         {Change::Stop, Change::Restart, Change::Mode, Change::Mesh, Change::Leader}) {
+        MoverRig rig;
+        REQUIRE(rig.ready);
+        const ObjectHandle leader = rig.fixture.AddMesh();
+        const MutableComposition data = rig.Moving();
+        REQUIRE(!leader.IsNull() && data && rig.AddEvent(data, "combo", 0.25f, 0.0f, true) &&
+                rig.Apply(Attack, data) && !rig.Play(Attack).IsNull());
+        uint32 calls = 0;
+        REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+            SkeletalMeshComponent* target = &c;
+            return c.clipEvent
+                .TryAddLambda([&, target](WeakObjectRef<SkeletalMeshComponent>,
+                                          const SkeletalMeshClipEvent& event) noexcept {
+                    if (++calls > 1) {
+                        return;
+                    }
+
+                    switch (change) {
+                    case Change::Stop:
+                        CHECK(target->StopAnimationComposition(event.composition).IsOk());
+                        break;
+                    case Change::Restart:
+                        CHECK(!rig.Play(Attack).IsNull());
+                        break;
+                    case Change::Mode:
+                        target->SetRootMotionMode(Mode::None);
+                        break;
+                    case Change::Mesh:
+                        target->ClearLoadedSkinnedMesh();
+                        break;
+                    case Change::Leader:
+                        CHECK(target->SetLeaderPoseComponent(leader).IsOk());
+                        break;
+                    }
+                })
+                .IsOk();
+        }));
+        CHECK(rig.With([](SkeletalMeshComponent& c) noexcept {
+            return MatchesMotion(c, c.AdvanceRootMotion(0.5));
+        }));
+        CHECK(calls >= 1);
+        // 다음 진행도 맞는다.
+        REQUIRE(rig.Tick(0.5));
+        CHECK(rig.With([](SkeletalMeshComponent& c) noexcept {
+            return MatchesMotion(c, c.AdvanceRootMotion(0.125));
+        }));
+    }
+}
+
+// Everything에서는 root를 덮지 않는 레이어의 재생도 목록에 있다. 내놓은 움직임에 그 몫은 없다.
+TEST(SkeletalMeshRootMotionSources_NoShare) {
+    MotionRig rig;
+    REQUIRE(rig.ready && rig.Apply(Attack, rig.Moving("UpperBody")) &&
+            rig.SetLayers({{"UpperBody", "arm"}}));
+    rig.SetMode(Mode::Everything);
+    const Handle handle = rig.Play(Attack);
+    REQUIRE(!handle.IsNull() && rig.Tick(0.5));
+    CHECK(rig.IsActorAt(0.0f));
+    const SeenSources seen = ReadSources(rig);
+    REQUIRE(seen.count == 1);
+    CHECK(IsEntry(seen.entries[0], handle, 0.0f, 0.5f));
 }
 
 // 컴포넌트가 이동보다 먼저 Tick한 프레임에는 그 Tick의 재생이다. 다시 부르면 비어 있다.
@@ -221,7 +381,9 @@ TEST(SkeletalMeshRootMotionSources_Released) {
         if (destroys) {
             REQUIRE(rig.fixture.world->DestroyComponent(rig.component));
             REQUIRE(rig.fixture.world->Tick(0.0));
-            CHECK(data.UseCount() == 1);
+            // 컴포넌트의 메모리는 아직 회수되지 않았고 끝난 재생이 자료를 쥐고 있다. 목록과 등록한
+            // 컴포지션은 놓았다.
+            CHECK(data.UseCount() == playing - 1);
             continue;
         }
 
@@ -255,6 +417,52 @@ TEST(SkeletalMeshRootMotionSources_NotTheMover) {
     CHECK(ReadSources(rig).count == 1);
 }
 
+// 목록의 자료로 구한 한 순간의 본 변환은, 재생을 그 위치에 두고 root를 고정하지 않은 자세와
+// 같다(8.7절).
+TEST(SkeletalMeshRootMotionSources_BoneTransform) {
+    MotionRig rig;
+    REQUIRE(rig.ready && rig.Apply(Attack, rig.Moving()));
+    rig.SetMode(Mode::AnimationCompositionsOnly);
+    REQUIRE(!rig.Play(Attack).IsNull());
+    AnimationCompositionBoneScratch scratch(rig.fixture.allocator);
+    // 첫 진행 뒤에는 블렌드 인이 끝나 있다.
+    constexpr double Step = 0.5;
+    for (const float position : {0.5f, 1.0f, 1.5f}) {
+        rig.SetMode(Mode::AnimationCompositionsOnly);
+        REQUIRE(rig.Tick(Step));
+        CHECK(rig.With([&](SkeletalMeshComponent& c) noexcept {
+            const auto sources = c.RootMotionSources();
+            const SkinnedMeshShared* mesh = c.LoadedSkinnedMesh();
+            if (sources.Size() != 1 || mesh == nullptr) {
+                return false;
+            }
+
+            const auto data = sources[0].data;
+            const auto binding = sources[0].binding;
+            c.SetRootMotionMode(Mode::None);
+            const uint16 bones[] = {Root, Arm};
+            Transform3f played[2];
+            if (!c.EvaluateAnimationBones(bones, played) ||
+                !Near(played[0].translation.x, position * Speed, Tolerance)) {
+                return false;
+            }
+
+            for (usize index = 0; index < 2; ++index) {
+                const auto found = ExtractAnimationCompositionBoneTransform(
+                    mesh->bones, *data, *binding, position, false, bones[index], scratch);
+                if (!found ||
+                    !Near(found.Value().translation.x, played[index].translation.x, Tolerance) ||
+                    !Near(found.Value().translation.y, played[index].translation.y, Tolerance) ||
+                    !Near(found.Value().translation.z, played[index].translation.z, Tolerance)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }));
+    }
+}
+
 // AnimationCompositionsOnly에서 어느 할당이 실패해도 Actor가 움직인 거리는 목록의 합과 같다.
 TEST(SkeletalMeshRootMotionSources_AllocationFailures) {
     constexpr uint64 MaxAttempts = 256;
@@ -276,6 +484,31 @@ TEST(SkeletalMeshRootMotionSources_AllocationFailures) {
         dropped += seen.count == 0 ? 1 : 0;
         REQUIRE(rig.Tick(0.25));
         CHECK(ReadSources(rig).count == 1);
+    }
+
+    CHECK(finished && dropped > 0);
+}
+
+// 갖고 있던 움직임에 더하는 진행에서 할당이 실패하면 이번 항목만 빠지고, 목록은 움직임과 맞는다.
+TEST(SkeletalMeshRootMotionSources_KeptAllocationFailures) {
+    constexpr uint64 MaxAttempts = 256;
+    bool finished = false;
+    uint32 dropped = 0;
+    for (uint64 attempt = 1; attempt <= MaxAttempts && !finished; ++attempt) {
+        MoverRig rig;
+        REQUIRE(rig.ready && rig.Apply(Attack, rig.Moving()) && !rig.Play(Attack).IsNull() &&
+                rig.Tick(0.25));
+        NFailAllocator& allocator = rig.fixture.worldAllocator;
+        allocator.FailOnAttempt(attempt);
+        const bool matches = rig.With([](SkeletalMeshComponent& c) noexcept {
+            return MatchesMotion(c, c.AdvanceRootMotion(0.25));
+        });
+        finished = allocator.Attempts() < attempt;
+        allocator.DisableFailure();
+        CHECK(matches);
+        const usize count = ReadSources(rig).count;
+        CHECK(count == 1 || count == 2);
+        dropped += count == 1 ? 1 : 0;
     }
 
     CHECK(finished && dropped > 0);

@@ -238,6 +238,7 @@ TEST(CompositionRootMotionSources_AllocationFailure) {
             const Optional<Transform3f> motion = player.CombinedRootMotion();
             CHECK(motion.HasValue() == (list.Size() == 1));
             CHECK(Near(SumOf(list.View()), TravelOf(motion), MotionTolerance));
+            CHECK(!motion || IsConsistent(list.View()[0]));
             dropped += motion ? 0 : 1;
             const auto status = player.Find(handle);
             CHECK(status && status->position == 0.5f);
@@ -264,8 +265,8 @@ TEST(CompositionRootMotionSources_AllocationFailure) {
         }
     }
 
-    // 재생기의 범위, 목록의 항목과 범위가 저마다 한 번은 실패했다.
-    CHECK(dropped >= 3 && attempt <= MaxAttempts);
+    // 지나간 범위, 움직임을 낸 범위, 목록의 항목, 목록의 범위가 저마다 한 번은 실패했다.
+    CHECK(dropped >= 4 && attempt <= MaxAttempts);
 }
 
 } // namespace composition_root_motion_source_tests_file
