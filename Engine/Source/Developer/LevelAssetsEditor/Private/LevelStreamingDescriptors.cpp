@@ -1,5 +1,7 @@
 #include "LevelStreamingDescriptors.h"
 
+#include "LevelStreamingAssetBounds.h"
+
 #include <Base/Compiler.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashMap.h>
@@ -95,11 +97,12 @@ struct ActorFacts {
 class DescriptorBuilder {
 public:
     DescriptorBuilder(Allocator& allocator, World& world, ObjectHandle level, AssetId asset,
-                      const AssetTypeHookTable* hooks, LevelStreamingDraft& out) noexcept
+                      const AssetTypeHookTable* hooks, LevelStreamingAssetBounds& assetBounds,
+                      LevelStreamingDraft& out) noexcept
         : allocator_(allocator), world_(world), registry_(world.Objects()), access_(world.Access()),
-          level_(level), asset_(asset), hooks_(hooks), out_(out), actors_(allocator),
-          spawned_(allocator), targets_(allocator), rowActors_(allocator), actorRows_(allocator),
-          placementRows_(allocator), boxes_(allocator) {
+          level_(level), asset_(asset), hooks_(hooks), assetBounds_(assetBounds), out_(out),
+          actors_(allocator), spawned_(allocator), targets_(allocator), rowActors_(allocator),
+          actorRows_(allocator), placementRows_(allocator), boxes_(allocator) {
     }
 
     Result<void> Build() noexcept {
@@ -327,14 +330,22 @@ private:
 
         return world_.With<SceneComponent>(
             component, [&](SceneComponent& scene) noexcept -> Result<void> {
-                ComponentBounds bounds = scene.Bounds();
-                if (levelMoved_) {
-                    auto placed = scene.TryWorldTransform();
-                    if (placed) {
-                        bounds = scene.CalcBounds(RemoveLevelTransformFrom(
-                            levelTransform_, placed.Value(), LevelTransformParts::All()));
-                    } else {
-                        // TRS로 나눌 수 없는 Transform(shear)은 월드 상자를 옮긴다(더 넓은 상자).
+                ComponentBounds bounds;
+                auto placed = scene.TryWorldTransform();
+                if (levelMoved_ && placed) {
+                    const Transform at = RemoveLevelTransformFrom(levelTransform_, placed.Value(),
+                                                                  LevelTransformParts::All());
+                    if (!scene.TryBoundsFromAssets(at, assetBounds_, bounds)) {
+                        bounds = scene.CalcBounds(at);
+                    }
+                } else {
+                    if (!scene.TryWorldBoundsFromAssets(assetBounds_, bounds)) {
+                        bounds = scene.Bounds();
+                    }
+
+                    if (levelMoved_) {
+                        // TRS로 나눌 수 없는 Transform(shear)은 월드 상자를 옮긴다(더 넓은
+                        // 상자).
                         auto inverse = levelTransform_.ToMatrix().TryInverse();
                         if (!inverse) {
                             return Result<void>::Failure(inverse.Error());
@@ -742,6 +753,7 @@ private:
     ObjectHandle level_;
     AssetId asset_;
     const AssetTypeHookTable* hooks_;
+    LevelStreamingAssetBounds& assetBounds_;
     LevelStreamingDraft& out_;
     Transform levelTransform_ = Transform::Identity();
     bool levelMoved_ = false;
@@ -757,18 +769,103 @@ private:
     Guid firstUnplaced_;
 };
 
+// level의 Component가 크기를 기다리는 에셋을 bounds에 모은다. EditorOnly Component는 행에 들지
+// 않으므로 묻지 않는다.
+Result<void> GatherAssetBounds(Allocator& allocator, World& world, ObjectHandle level,
+                               LevelStreamingAssetBounds& bounds) noexcept {
+    Array<ObjectHandle> actors(allocator);
+    auto listed = world.With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
+        if (auto copied = actors.TryAppend(owner.Actors()); !copied) {
+            return copied;
+        }
+
+        return actors.TryAppend(owner.SpawnedActors());
+    });
+    if (!listed) {
+        return listed;
+    }
+
+    ObjectRegistry& registry = world.Objects();
+    const ObjectAccessContext access = world.Access();
+    Array<ObjectHandle> components(allocator);
+    for (const ObjectHandle actor : actors) {
+        if (actor.IsNull()) {
+            continue;
+        }
+
+        components.Clear();
+        auto copied = world.With<Actor>(
+            actor, [&](Actor& owner) noexcept { return components.TryAppend(owner.Components()); });
+        if (!copied) {
+            return copied;
+        }
+
+        for (const ObjectHandle component : components) {
+            if (component.IsNull()) {
+                continue;
+            }
+
+            auto type = registry.AcquireType(access, component);
+            if (!type) {
+                return Result<void>::Failure(type.Error());
+            }
+
+            if (!type.Value().IsA(ObjectTypeIdOf<SceneComponent>())) {
+                continue;
+            }
+
+            auto stripped = IsUnderEditorOnlyClass(registry, access, component);
+            if (!stripped) {
+                return Result<void>::Failure(stripped.Error());
+            }
+
+            if (stripped.Value()) {
+                continue;
+            }
+
+            auto asked = world.With<SceneComponent>(component, [&](SceneComponent& scene) noexcept {
+                ComponentBounds ignored;
+                (void)scene.TryWorldBoundsFromAssets(bounds, ignored);
+                return Result<void>::Success();
+            });
+            if (!asked) {
+                return asked;
+            }
+        }
+    }
+
+    return bounds.GatherResult();
+}
+
 } // namespace level_streaming
 
 Result<void> DraftLevelStreaming(Allocator& allocator, World& world, ObjectHandle level,
-                                 AssetId asset, const AssetTypeHookTable* hooks,
+                                 AssetId asset, EditorPackageSet& packages,
+                                 const AssetTypeHookTable* hooks,
                                  LevelStreamingDraft& out) noexcept {
     out.enabled = false;
     out.descriptors.Clear();
     out.layers.Clear();
     out.embeddedLevels.Clear();
     out.standaloneLevels.Clear();
+    LevelStreamingAssetBounds assetBounds(allocator);
+    {
+        ObjectAccessScope scope(world.Access());
+        if (auto gathered =
+                level_streaming::GatherAssetBounds(allocator, world, level, assetBounds);
+            !gathered) {
+            return gathered;
+        }
+    }
+
+    // 에셋 객체와 World 객체를 빌리는 범위를 겹치지 않는다.
+    if (auto read = assetBounds.Read(packages, hooks, asset); !read) {
+        return read;
+    }
+
     ObjectAccessScope scope(world.Access());
-    level_streaming::DescriptorBuilder builder(allocator, world, level, asset, hooks, out);
+    level_streaming::DescriptorBuilder builder(allocator, world, level, asset, hooks, assetBounds,
+                                               out);
     return builder.Build();
 }
 

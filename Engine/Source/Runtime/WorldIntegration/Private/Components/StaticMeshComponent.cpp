@@ -17,6 +17,7 @@
 #include <Platform/Memory.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/ComponentAssetBoundsSource.h>
 #include <World/ComponentValueChecks.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -1183,26 +1184,56 @@ Result<void> StaticMeshComponent::SetStreamingDistanceMultiplier(float multiplie
 }
 
 ComponentBounds StaticMeshComponent::CalcBounds(const Transform& world) const noexcept {
-    ComponentBounds local;
-    if (!TryLocalBounds(local)) {
-        return MeshComponent::CalcBounds(world);
-    }
-
-    return TransformComponentBounds(local, world.ToMatrix());
+    return loadedMeshInfo_ ? CalcMeshBounds(world, loadedMesh_.bounds)
+                           : MeshComponent::CalcBounds(world);
 }
 
-bool StaticMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
-    if (!loadedMeshInfo_) {
+bool StaticMeshComponent::TryBoundsFromAssets(const Transform& world,
+                                              ComponentAssetBoundsSource& source,
+                                              ComponentBounds& bounds) const noexcept {
+    ComponentBounds mesh;
+    if (!FindWaitedMeshBounds(source, mesh)) {
         return false;
     }
 
+    bounds = CalcMeshBounds(world, mesh);
+    return true;
+}
+
+bool StaticMeshComponent::FindWaitedMeshBounds(ComponentAssetBoundsSource& source,
+                                               ComponentBounds& mesh) const noexcept {
+    return !loadedMeshInfo_ && !staticMesh_.asset.IsNull() && source.Find(staticMesh_.asset, mesh);
+}
+
+ComponentBounds StaticMeshComponent::CalcMeshBounds(const Transform& world,
+                                                    const ComponentBounds& mesh) const noexcept {
+    return TransformComponentBounds(ScaledMeshBounds(mesh), world.ToMatrix());
+}
+
+bool StaticMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
+    return loadedMeshInfo_ && TryLocalMeshBounds(loadedMesh_.bounds, local);
+}
+
+bool StaticMeshComponent::TryLocalBoundsFromAssets(ComponentAssetBoundsSource& source,
+                                                   ComponentBounds& local) const noexcept {
+    ComponentBounds mesh;
+    return FindWaitedMeshBounds(source, mesh) && TryLocalMeshBounds(mesh, local);
+}
+
+bool StaticMeshComponent::TryLocalMeshBounds(const ComponentBounds& mesh,
+                                             ComponentBounds& local) const noexcept {
+    local = ScaledMeshBounds(mesh);
+    return true;
+}
+
+ComponentBounds StaticMeshComponent::ScaledMeshBounds(const ComponentBounds& mesh) const noexcept {
     // UE는 TransformBy 뒤 extent·반지름에 BoundsScale을 곱한다. 두 변환이 extent에 선형이므로 지역
     // 값에 먼저 곱해도 같다(30.3절).
     const double scale = static_cast<double>(boundsScale_);
-    local = loadedMesh_.bounds;
-    local.boxExtent = local.boxExtent * scale;
-    local.sphereRadius = local.sphereRadius * scale;
-    return true;
+    ComponentBounds scaled = mesh;
+    scaled.boxExtent = scaled.boxExtent * scale;
+    scaled.sphereRadius = scaled.sphereRadius * scale;
+    return scaled;
 }
 
 } // namespace rocks

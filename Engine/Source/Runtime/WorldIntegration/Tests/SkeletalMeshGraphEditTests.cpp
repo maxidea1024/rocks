@@ -283,7 +283,8 @@ TEST(SkeletalMeshGraphEdit_KeepsAStartValueEditMadeInsideANotification) {
     {
         NotifiedEdit nested(rig.target, "initialParameters",
                             [&]() noexcept { return rig.EditSeed(4); });
-        REQUIRE(rig.SetInitialSpeed(1.0f));
+        // 속도가 1이면 이벤트가 든 클립의 비중이 0이라 이벤트가 나오지 않는다.
+        REQUIRE(rig.SetInitialSpeed(0.0f));
         CHECK(nested.Edited());
     }
 

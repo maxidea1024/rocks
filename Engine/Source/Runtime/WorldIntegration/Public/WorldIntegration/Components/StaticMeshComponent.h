@@ -349,6 +349,10 @@ public:
     // 점).
     ComponentBounds CalcBounds(const Transform& world) const noexcept override;
 
+    // 메시 정보가 없고 메시를 골랐으면 메시의 지역 bounds를 source에 묻는다.
+    bool TryBoundsFromAssets(const Transform& world, ComponentAssetBoundsSource& source,
+                             ComponentBounds& bounds) const noexcept override;
+
     // --- 텍스처 스트리밍 ---
 
     bool IgnoresInstanceForTextureStreaming() const noexcept {
@@ -389,6 +393,19 @@ protected:
     // 로드 정보의 확장 bounds × boundsScale이다(UE CalcBounds — StaticMeshComponent.cpp:662).
     // 정보가 없으면 거짓(위치의 점).
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
+    bool TryLocalBoundsFromAssets(ComponentAssetBoundsSource& source,
+                                  ComponentBounds& local) const noexcept override;
+
+    // 메시의 지역 bounds mesh(boundsScale을 곱하기 전)를 Component의 지역 bounds로 옮겨 local에
+    // 쓰고 참이다. 기본은 boundsScale을 곱한다. 상자 하나로 옮길 수 없는 파생(인스턴스)은 거짓을
+    // 내고 CalcMeshBounds만 쓴다. TryLocalBounds와 TryLocalBoundsFromAssets가 함께 쓴다.
+    virtual bool TryLocalMeshBounds(const ComponentBounds& mesh,
+                                    ComponentBounds& local) const noexcept;
+
+    // 메시의 지역 bounds mesh(boundsScale을 곱하기 전)로 월드 경계를 계산한다. CalcBounds와
+    // TryBoundsFromAssets가 함께 쓴다. 메시를 다르게 놓는 파생(인스턴스)이 재정의한다.
+    virtual ComponentBounds CalcMeshBounds(const Transform& world,
+                                           const ComponentBounds& mesh) const noexcept;
 
     // Render 상태(23.7절 RS0b4b — UE CreateRenderState_Concurrent·SendRenderTransform_Concurrent):
     // 보이면 월드 렌더 장면에 프리미티브로 넣고, 변환은 표지만 세운다.
@@ -425,6 +442,13 @@ protected:
 #endif
 
 private:
+    // 고른 메시의 정보가 아직 없으면 지역 bounds를 source에 물어 mesh에 쓰고 참이다.
+    bool FindWaitedMeshBounds(ComponentAssetBoundsSource& source,
+                              ComponentBounds& mesh) const noexcept;
+
+    // 지역 bounds의 크기에 boundsScale을 곱한 값이다.
+    ComponentBounds ScaledMeshBounds(const ComponentBounds& mesh) const noexcept;
+
     // 메시 참조다. 리플렉션 쓰기(인스펙터·레벨 에디터 배치·prefab override)는 setter를 지나고
     // undo는 Apply로 메시를 다시 요청한다(33.3절 1 ERD168 — 실행 중 API는 SetStaticMesh).
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "RestartMeshLoad", Name = "staticMesh", Edit,
