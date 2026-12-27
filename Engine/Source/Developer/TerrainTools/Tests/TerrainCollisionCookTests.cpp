@@ -328,8 +328,7 @@ struct CookScene {
     }
 
     Result<ContentHash> Key(const LevelComponentCookInput& input) noexcept {
-        Array<uint8> buffer(TerrainAllocator());
-        NuggetKeyWriter writer(buffer);
+        NuggetKeyWriter writer;
         ObjectAccessScope scope(input.access);
         if (auto written = cooker.WriteComponentKey(writer, input); !written) {
             return Result<ContentHash>::Failure(written.Error());
@@ -586,8 +585,7 @@ TEST(TerrainTools_CookedCollisionFollowsMaterials) {
 
     // 형상을 만드는 설정은 레벨 키에 든다.
     const auto levelKey = [&]() noexcept {
-        Array<uint8> buffer(TerrainAllocator());
-        NuggetKeyWriter writer(buffer);
+        NuggetKeyWriter writer;
         auto entry = scene.assets.project.index.FindById(FixedId(CookGrassId));
         CHECK(entry &&
               scene.cooker.WriteLevelKey(writer, *entry.Value(), scene.assets.project.index));
@@ -720,8 +718,7 @@ TEST(TerrainTools_CookedCollisionEmbeddedKeyFollowsMaterials) {
     }
 
     const auto keyOf = [&]() noexcept {
-        Array<uint8> buffer(TerrainAllocator());
-        NuggetKeyWriter writer(buffer);
+        NuggetKeyWriter writer;
         CHECK(scene.cooker.WriteEmbeddedLevelKey(writer, level, scene.assets.project.index));
         auto key = writer.Finish();
         CHECK(key);

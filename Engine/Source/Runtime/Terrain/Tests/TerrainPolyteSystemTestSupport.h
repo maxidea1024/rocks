@@ -119,6 +119,15 @@ struct PolyteRig {
                                Vec3d(PolyteScale, PolyteScale, PolyteScale));
     }
 
+    // 닫힌 World의 요청은 에셋 관리자가 다음 Pump에 놓는다. 그 callback이 World 할당기의 메모리를
+    // 쥐고 있으므로 할당기보다 먼저 비운다.
+    ~PolyteRig() {
+        rig.fixture.world.Reset();
+        if (manager.manager) {
+            CHECK(manager.Pump());
+        }
+    }
+
     // proxy를 빌려 부른다. 추론한 반환형이라 쓰는 함수보다 앞에 둔다.
     template <class Function>
     auto OnProxy(ObjectHandle proxy, Function&& function) noexcept {
@@ -386,6 +395,8 @@ struct PolyteRig {
 
     // 메시를 다 읽은 것처럼 한다.
     bool FinishLoading(const PolyteShown& shown, bool hasPolyte) noexcept {
+        // 읽기가 끝나면 기다리는 요청이 없다.
+        GetWorld().GetSubsystem<ComponentAssetLoader>()->ReleaseAll(shown.component);
         StaticMeshLoadInfo info(TerrainAllocator());
         info.hasPolyte = hasPolyte;
         return GetWorld()

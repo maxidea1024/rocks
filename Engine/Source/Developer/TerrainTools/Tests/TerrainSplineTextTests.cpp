@@ -199,7 +199,7 @@ TEST(TerrainTools_SplineTextRoundTrip) {
     const auto empty =
         TerrainSplineText::Write(TerrainSplineNetwork(), world.Objects(), world.Access());
     REQUIRE(empty);
-    CHECK(empty.Value().View() == "{\"terrainSplines\":2,\"points\":[],\"segments\":[]}");
+    CHECK(empty.Value().View() == "{\"terrainSplines\":2,\"points\":[],\"segments\":[]}\n");
 }
 
 // 점과 segment의 메시, socket, 재질, 설정도 그대로 돌아온다(8.13.3절).

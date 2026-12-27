@@ -158,8 +158,11 @@ TEST(TerrainPolyteChoice_ReplacedMaterialsKeepTheHeightmap) {
     REQUIRE(bench.ready && bench.DrawsPolyte());
     RenderMaterialTable& materials = bench.scene.materials.table;
     renderer_test::TestMaterialContext& context = bench.scene.materials.context;
+    // 렌더러처럼 바뀐 판정을 장면에 옮긴다.
     const auto refresh = [&]() noexcept {
         materials.SetContext(&context.context);
+        bench.scene.scene.ApplyMaterialChanges(materials, true);
+        materials.ClearChanged();
         return bench.scene.Apply();
     };
     const auto rowDraws = [&]() noexcept {

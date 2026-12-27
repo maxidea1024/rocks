@@ -20,10 +20,11 @@ namespace {
 constexpr uint16 PatchTopHeight = 32868;
 constexpr usize PatchPaintCount = 3;
 
-// 맨 위에 kind의 layer를 만든다(실패하면 빈 Guid와 시험 실패).
+// 맨 위에 kind의 layer를 그 종류의 기본 이름으로 만든다(실패하면 빈 Guid와 시험 실패).
 Guid PatchCreate(OpsScene& scene, TypeId kind, TerrainChangeSink& sink) noexcept {
     TerrainSettings settings(TerrainAllocator());
-    auto made = CreateTerrainEditLayer(scene.GetWorld(), scene.owner, kind, Name{}, settings, sink);
+    auto made =
+        CreateTerrainEditLayer(scene.GetWorld(), scene.owner, kind, NullOpt, settings, sink);
     CHECK(made);
     return made ? made.Value() : Guid{};
 }

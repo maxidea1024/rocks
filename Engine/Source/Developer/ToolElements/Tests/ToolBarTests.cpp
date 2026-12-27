@@ -366,6 +366,7 @@ TEST(ToolElements_MenuToolTipFollowsDescribe) {
 // 키가 아닌 조작의 글은 단축키 칸에 보이고, 단축키보다 앞선다.
 TEST(ToolElements_MenuEntryShowsKeybindingText) {
     ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
     Allocator* labels = &fixture.bench.allocator;
     SharedPtr<TextShaper> shaper = fixture.bench.shaper;
     auto context = SharedPtr<MenuContext>::TryMake(
@@ -1364,9 +1365,12 @@ TEST(ToolElements_ToolBarNextBlockLabelVisibility) {
     CHECK(toolbar.BlockAt(2)->labelVisibility.Value());
     CHECK(!toolbar.BlockAt(3)->labelVisibility);
     CHECK(!toolbar.BlockAt(4)->labelVisibility);
-    const auto label = [&toolbar](usize index) noexcept {
+    // 보이지 않는 글자도 레이블은 만들고 접어 둔다.
+    const auto label = [&toolbar](usize index) noexcept -> TextLabel* {
         Element* element = toolbar.BlockElement(index);
-        return element != nullptr ? FindToolBarLabel(*element) : nullptr;
+        TextLabel* found = element != nullptr ? FindToolBarLabel(*element) : nullptr;
+        return found != nullptr && found->GetVisibility() != Visibility::Collapsed ? found
+                                                                                   : nullptr;
     };
     CHECK(label(0) == nullptr);
     REQUIRE(label(2) != nullptr);

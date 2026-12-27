@@ -4,6 +4,7 @@
 // 만들고, component가 그리는 요소를 모은다.
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ConstructionContext.h>
 #include <Object/ObjectAccessContext.h>
@@ -17,12 +18,29 @@
 
 namespace rocks::test::terrain_spline {
 
-// component의 하위 객체를 하나 만든다(목록에 넣지 않는다). 실패하면 null이다.
+// component의 하위 객체를 비어 있는 이름으로 하나 만든다(목록에 넣지 않는다). 실패하면 null이다.
 template <class T>
 ObjectHandle MakeSplineObject(World& world, ObjectHandle component) noexcept {
+    StringBuilder<> name(TerrainAllocator());
+    for (uint32 number = 0;; ++number) {
+        name.Clear();
+        if (!name.TryAppendFormat("SplineObject_{}", number)) {
+            return {};
+        }
+
+        const auto taken = world.Objects().IsNameTaken(world.Access(), component, name.View());
+        if (!taken) {
+            return {};
+        }
+
+        if (!taken.Value()) {
+            break;
+        }
+    }
+
     ObjectAccessScope scope(world.Access());
     ConstructionContext construction(world.Objects(), world.Access());
-    if (!construction.Create<T>(TypeIdOf<T>(), component)) {
+    if (!construction.Create<T>(TypeIdOf<T>(), component, name.View())) {
         return {};
     }
 

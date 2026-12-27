@@ -1294,6 +1294,7 @@ TEST(ToolElements_PropertyGridEditConditionWhenReadOnly) {
 
     bench.source.notesToggleToolTip = Text::FromValue("Overrides the note");
     REQUIRE(bench.grid->Refresh());
+    bench.Frame(0);
     notes = bench.PropertyRow(NotesKey);
     REQUIRE(notes && notes->EditCondition());
     CHECK(notes->EditCondition()->HasToolTip());

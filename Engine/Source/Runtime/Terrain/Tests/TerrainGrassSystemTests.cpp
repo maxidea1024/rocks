@@ -279,10 +279,10 @@ TEST(Terrain_GrassStaysOutOfExclusionBoxes) {
     CHECK(grass.VisibleInstances() == 3 * GrassInstances - GrassInstances / 2);
     CHECK(grass.Shown().Size() == 3);
 
-    REQUIRE(grass.Console("terrain.grass.ignore_exclude_boxes 1"));
+    REQUIRE(grass.Console("terrain.grass.ignore_exclude_boxes true"));
     REQUIRE(grass.Tick(3));
     CHECK(grass.VisibleInstances() == 3 * GrassInstances);
-    REQUIRE(grass.Console("terrain.grass.ignore_exclude_boxes 0"));
+    REQUIRE(grass.Console("terrain.grass.ignore_exclude_boxes false"));
     REQUIRE(grass.Tick(3));
     CHECK(grass.VisibleInstances() == 3 * GrassInstances - GrassInstances / 2);
 
@@ -353,10 +353,10 @@ TEST(Terrain_GrassTurnsOffAndOn) {
     REQUIRE(grass.Tick(3));
     CHECK(grass.VisibleInstances() == GrassInstances);
 
-    REQUIRE(grass.Console("terrain.grass.enable 0"));
+    REQUIRE(grass.Console("terrain.grass.enable false"));
     REQUIRE(grass.Tick());
     CHECK(grass.Shown().IsEmpty() && grass.Actor().IsNull());
-    REQUIRE(grass.Console("terrain.grass.enable 1"));
+    REQUIRE(grass.Console("terrain.grass.enable true"));
     REQUIRE(grass.Tick(3));
     CHECK(grass.VisibleInstances() == GrassInstances);
 }
@@ -365,7 +365,7 @@ TEST(Terrain_GrassTurnsOffAndOn) {
 TEST(Terrain_GrassUsesTheOverrides) {
     GrassRig grass;
     REQUIRE(grass.Start(OneBase));
-    REQUIRE(grass.SetType(CloverId, GrassDensity * 4.0f, GrassCull));
+    REQUIRE(grass.SetType(CloverId, GrassDensity / 4.0f, GrassCull));
     REQUIRE(grass.LookFrom(NearView));
     REQUIRE(grass.Tick(2));
     REQUIRE(grass.VisibleInstances() == GrassInstances);
@@ -392,15 +392,15 @@ TEST(Terrain_GrassUsesTheOverrides) {
     // 새 종류가 다 놓일 때까지 앞의 종류를 보인다.
     CHECK(grass.VisibleInstances() == GrassInstances);
     REQUIRE(grass.Tick(3));
-    CHECK(grass.VisibleInstances() == 4 * GrassInstances);
+    CHECK(grass.VisibleInstances() == GrassInstances / 4);
 
     REQUIRE(setOverride({}));
     REQUIRE(grass.Tick(2));
     CHECK(grass.Shown().IsEmpty());
 }
 
-// 모두 지우고 처음부터 다시 만든다. 편집한 종류는 버리고 저장된 에셋을 다시 읽는다: 이 World에는
-// 에셋 관리자가 없으므로 읽지 못했다고 한 번 알린다.
+// 모두 지우고 처음부터 다시 만든다. 열린 종류는 편집하던 값으로 다시 놓는다. 닫은 종류는 저장된
+// 에셋을 읽는다: 이 World에는 에셋 관리자가 없으므로 읽지 못했다고 한 번 알린다.
 TEST(Terrain_GrassFlushStartsOver) {
     GrassRig grass;
     REQUIRE(grass.Start(OneBase));
@@ -408,6 +408,11 @@ TEST(Terrain_GrassFlushStartsOver) {
     REQUIRE(grass.Tick(2));
     REQUIRE(grass.VisibleInstances() == GrassInstances);
     CHECK(grass.rig.logs.Warnings() == 0);
+    REQUIRE(grass.Console("terrain.grass.flush"));
+    REQUIRE(grass.Tick(4));
+    CHECK(grass.VisibleInstances() == GrassInstances && grass.rig.logs.Warnings() == 0);
+
+    grass.types.Close(MeadowId);
     REQUIRE(grass.Console("terrain.grass.flush"));
     REQUIRE(grass.Tick(4));
     CHECK(grass.Shown().IsEmpty() && grass.rig.logs.Warnings() == 1);
