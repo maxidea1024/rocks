@@ -236,6 +236,7 @@ Result<void> ShapeOf(const CookedMesh& cooked, StaticMeshRenderData& out) noexce
         lod.colors = source.lod.colors;
         lod.indexFormat = source.lod.indexFormat;
         lod.indices = source.lod.indices;
+        lod.clusters = source.lod.clusters;
         if (auto copied = lod.texCoords.TryAppend(source.lod.texCoords.View()); !copied) {
             return copied;
         }
@@ -273,6 +274,7 @@ void StripStreams(StaticMeshRenderLod& lod) noexcept {
     lod.tangentBasis = MeshRenderStream{};
     lod.colors = MeshRenderStream{};
     lod.indices = MeshRenderStream{};
+    lod.clusters = MeshRenderStream{};
     lod.indexFormat = 0;
     lod.texCoords.Clear();
 }
@@ -512,6 +514,7 @@ Result<void> WriteStaticMeshNuggetHeader(const StaticMeshRenderData& renderData,
 
         mesh_cook::PutHeaderLodStreams(writer, lod);
         mesh_cook::PutHeaderLodIndices(writer, lod);
+        mesh_cook::PutHeaderStream(writer, lod.clusters);
     }
 
     writer.WriteU32LE(static_cast<uint32>(physics.convexBytes.Size()));
@@ -581,6 +584,8 @@ Result<void> ReadStaticMeshNuggetHeader(Span<const uint8> bytes, StaticMeshRende
         if (auto read = mesh_cook::ReadHeaderLodIndices(reader, lod); !read) {
             return read;
         }
+
+        mesh_cook::ReadHeaderStream(reader, lod.clusters);
 
         (void)out.lods.TryPushBack(Move(lod));
     }

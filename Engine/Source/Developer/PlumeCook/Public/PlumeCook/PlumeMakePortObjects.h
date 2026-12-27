@@ -22,6 +22,10 @@ class ObjectRegistry;
 // - 검사하는 주인: 시스템, 활성 slot 이미터 판, Object 근원 origin이 가리킨 이미터 slot·스크립트
 //   판(한 번씩 — 처리기 스크립트는 비활성 slot에도 있다).
 //   주인마다 PlumeCheckPortDefaults를 한 번 부르고 진단을 out.issues에 더한다.
+// - 렌더러 정보 포트 사본(RendererInfoPortBase 하위)은 가리키는 렌더러가 시스템
+//   (owners.FindSystem)의 활성 slot 고른 판 렌더러인지 본다(PlumeRendererInSystem — 09.14-
+//   Pu8f3RendererInfoPorts.ko.md 9.14.6절). 아니면 out.rendererIssues에 더하고 함수는 성공한다
+//   (쿠킹이 Error로 바꾼다). 참조가 깨졌으면 그 빌리기 오류로 실패한다.
 //
 // 사용 예:
 //   PlumePortObjects objects(allocator);

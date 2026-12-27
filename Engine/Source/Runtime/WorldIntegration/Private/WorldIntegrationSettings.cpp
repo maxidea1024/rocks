@@ -10,6 +10,15 @@
 
 namespace rocks {
 
+namespace {
+
+// CVar는 설정 문맥이 묶인 스레드에서만 읽는다.
+bool CanReadSettings() noexcept {
+    return config::detail::CurrentBinding().snapshot != nullptr;
+}
+
+} // namespace
+
 namespace skinned_mesh_settings {
 
 constinit CVar<int32> LodBiasVar =
@@ -21,6 +30,10 @@ constinit CVar<float> MorphTargetMaxBlendWeightVar =
     cvar::Var("render.morph_target.max_blend_weight", DefaultMorphTargetMaxBlendWeight)
         .Help("Largest morph target weight magnitude; larger weights are clamped (UE "
               "r.MorphTarget.MaxBlendWeight).");
+
+int32 LodBias() noexcept {
+    return CanReadSettings() ? LodBiasVar.Get() : DefaultLodBias;
+}
 
 } // namespace skinned_mesh_settings
 

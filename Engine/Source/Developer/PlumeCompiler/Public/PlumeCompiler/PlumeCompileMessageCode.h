@@ -156,10 +156,16 @@ enum class PlumeCompileMessageCode : uint16 {
     // 포트 매개변수 이름): 읽는데 쓰는 곳이 없음, 한 이름에 다른 근원 둘, 묶음 고리(PUD261).
     PortParameterUnwritten,
     PortParameterAssignedTwice,
-    PortParameterBindingCycle
+    PortParameterBindingCycle,
+    // 포트 class 선언
+    // 제한(Docs/Design/Plume/09-DataPorts/09.14-Pu8f3RendererInfoPorts.ko.md 9.14.4절 — subject는
+    // 선언·매개변수 이름, PUD298): User 선언을 받지 않는 class의 User 선언, System 이름공간을 받지
+    // 않는 class 값의 System. 쓰기나 입자 스크립트의 System. 읽기.
+    PortUserParameterNotAllowed,
+    PortNamespaceNotAllowed
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 103;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 105;
 
 // code의 영어 문구 틀(Loc 원문 — ICU 서식이라 따옴표로 싼 '{Name}'은 ''{Name}''로 쓰여 있다)이다.
 // 표시용이 아니다(화면 문구는 FormatPlumeCompileMessage). 모르는 값이면 빈 문자열이다.

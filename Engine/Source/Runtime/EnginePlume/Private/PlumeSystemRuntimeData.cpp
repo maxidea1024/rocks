@@ -405,14 +405,28 @@ Result<void> RuntimeMeshReaders(const PlumeCompiledSystemData& compiled, StringV
     return Result<void>::Success();
 }
 
-// 포트 근원 하나의 실행 객체를 만든다(9.10.7절). 객체 없음·class 다름은 CorruptData다.
+// 포트 근원 하나의 실행 객체를 만든다(9.10.7절). 객체 없음·class 다름은 CorruptData다. 렌더러 정보
+// 포트가 메시 경계를 읽도록 렌더러 경계와 같은 찾기를, 경고 이름으로 "{시스템} port {번호}"를
+// 넘긴다 (09.14절 9.14.3 — warnedMeshes는 실행 설정 읽기 하나의 포트 경고 묶음).
 Result<UniquePtr<PlumePortRuntime>> RuntimePort(const PlumeSystemRuntimeInput& input,
                                                 const PlumeCompiledPortSourceData& source,
-                                                usize index, ObjectHandle object) noexcept {
+                                                usize index, ObjectHandle object,
+                                                Array<ObjectHandle>& warnedMeshes) noexcept {
     using PortResult = Result<UniquePtr<PlumePortRuntime>>;
     ErrorCode error = ErrorCode::CorruptData;
     if (!object.IsNull()) {
-        auto made = PlumeMakePortRuntime(*input.registry, *input.access, object, source.type);
+        StringBuilder<> label(warnedMeshes.GetAllocator());
+        if (!label.TryAppendFormat("{} port {}", input.name, index)) {
+            return PortResult::Failure(ErrorCode::OutOfMemory);
+        }
+
+        PlumePortRuntimeSource portSource;
+        portSource.registry = input.registry;
+        portSource.access = input.access;
+        portSource.meshBounds = input.meshBounds;
+        portSource.warnedMeshes = &warnedMeshes;
+        portSource.label = label.View();
+        auto made = PlumeMakePortRuntime(portSource, object, source.type);
         if (made) {
             return made;
         }
@@ -460,10 +474,11 @@ Result<void> RuntimePorts(const PlumeSystem& system, const PlumeCompiledSystemDa
         return reserved;
     }
 
+    Array<ObjectHandle> warnedMeshes(out.portRuntimes.GetAllocator());
     for (usize index = 0; index < count; ++index) {
         const PlumeCompiledPortSourceData& source = compiled.portSources[index];
         if (source.kind == PlumePortSourceKind::Object) {
-            auto made = RuntimePort(input, source, index, objects[index]);
+            auto made = RuntimePort(input, source, index, objects[index], warnedMeshes);
             if (!made) {
                 return Result<void>::Failure(made.Error());
             }
@@ -486,7 +501,7 @@ Result<void> RuntimePorts(const PlumeSystem& system, const PlumeCompiledSystemDa
             return Result<void>::Failure(object.Error());
         }
 
-        auto made = RuntimePort(input, source, index, object.Value());
+        auto made = RuntimePort(input, source, index, object.Value(), warnedMeshes);
         if (!made) {
             return Result<void>::Failure(made.Error());
         }

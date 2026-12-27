@@ -393,15 +393,15 @@ bool VmLibrary::Deferred(StringView name) noexcept {
     // (`CVars.Find<int>`)는 떼고 본다.
     constexpr StringView Names[] = {
 
-        "Time.Delta",        "Time.FixedDelta",      "Time.UiDelta",     "Time.GameSeconds",
-        "Time.Frame",        "Time.Dilation",        "Time.SetDilation", "Assets.LoadAll",
-        "Assets.Find",       "LoadRequest.Progress", "Tag.Find",         "TagSet.Has",
-        "TagSet.HasAny",     "TagSet.HasAll",        "TagSet.Add",       "TagSet.Remove",
-        "InputAction.Value", "InputAction.Find",     "Text.Find",        "CVars.Find",
-        "CVarRef.Value",     "Settings.Get",         "Soft.Load",        "Saves.New",
-        "Saves.Load",        "Saves.LoadOrNew",      "Saves.Save",       "Saves.SaveAndForget",
-        "Saves.Exists",      "Saves.Delete",         "Saves.List",       "Saves.CaptureWorld",
-        "Saves.RestoreWorld"};
+        "Time.Delta",         "Time.FixedDelta",      "Time.UiDelta",     "Time.GameSeconds",
+        "Time.Frame",         "Time.Dilation",        "Time.SetDilation", "Assets.LoadAll",
+        "Assets.Find",        "LoadRequest.Progress", "Tag.Find",         "TagSet.Has",
+        "TagSet.HasAny",      "TagSet.HasAll",        "TagSet.Add",       "TagSet.Remove",
+        "InputAction.Value",  "InputAction.Find",     "Text.Find",        "CVars.Find",
+        "CVarRef.Value",      "Settings.Get",         "Soft.Load",        "Saves.New",
+        "Saves.Load",         "Saves.LoadOrNew",      "Saves.Save",       "Saves.SaveAndForget",
+        "Saves.Exists",       "Saves.Delete",         "Saves.List",       "Saves.CaptureWorld",
+        "Saves.RestoreWorld", "Text.ToUpper",         "Text.ToLower"};
     usize end = name.ByteCount();
     for (usize index = 0; index < name.ByteCount() && end == name.ByteCount(); ++index) {
         end = name.Data()[index] == '<' ? index : end;

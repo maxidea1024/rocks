@@ -1150,6 +1150,12 @@ public:
     // 사용 예:
     //   if (registry.IsClosed()) { return Result<Ticket>::Failure(ErrorCode::ShuttingDown); }
     bool IsClosed() const noexcept;
+    // 편집 World의 스크립트 호출 구간(EditorScriptScope)이 열려 있는지다. 스크립트 host가 편집
+    // 모드에서 재정의 호출을 받을지 정할 때 읽는다. 소유 스레드에서만 부른다.
+    bool InEditorScriptScope() const noexcept {
+        return editorScriptScopes_ != 0;
+    }
+
     ObjectStats Stats() const noexcept;
     // 잠금 안에서 호출자 버퍼에 스냅샷을 복사한다. 할당하지 않으며 용량 부족 시 부분 기록하지
     // 않는다.
@@ -1163,6 +1169,7 @@ public:
 
 private:
     friend class ConstructionContext;
+    friend class EditorScriptScope;
     friend class Object;
     friend Result<void> detail::RetainRoot(ObjectRegistry*, ObjectHandle) noexcept;
     friend ROCKS_OBJECTRUNTIME_API void detail::ReleaseRoot(ObjectRegistry*, ObjectHandle) noexcept;
@@ -1921,6 +1928,8 @@ private:
     // 소유 스레드만).
     EditObservers* editObservers_ = nullptr;
     uint32 interactiveEdits_ = 0;
+    // 열린 EditorScriptScope 수다(소유 스레드만).
+    uint32 editorScriptScopes_ = 0;
     bool applyingUndo_ = false;
     // 마지막으로 낸 편집 일련번호다(NextEditSerial).
     uint64 editSerial_ = 0;

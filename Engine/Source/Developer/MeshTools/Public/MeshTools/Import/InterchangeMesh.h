@@ -48,14 +48,17 @@ struct ROCKS_MESHTOOLS_API InterchangeMesh {
                             Span<const float> weights) noexcept;
 
     bool discardedAttributes = false;
-    bool missingNormals = false;
     bool missingTangents = false;
+    // 파일에 법선이 없는 부분이 있어 리더가 평면 법선을 만들었다.
+    bool generatedNormals = false;
     MeshSource source;
     HashMap<uint64, uint32> edges;
     Result<void> Triangle(uint32 a, uint32 b, uint32 c, uint32 group = 0) noexcept;
 };
 
-// 원본의 행벡터 좌표를 엔진 축과 cm 단위로 옮기는 기저 행렬이다.
+// 원본의 행벡터 좌표를 엔진 축과 cm 단위로 옮기는 기저 행렬이다(UE와 같은 축 — Y 위는
+// (x, z, y), Z 위는 (x, -y, z)). 행렬식이 음수라 오른손 원본의 index 순서는 그대로 둔다.
+// 근거: Docs/Design/MeshInterchangeAppearance.ko.md의 좌표와 정점 속성 규칙.
 ROCKS_MESHTOOLS_API Mat4d InterchangeBasis(bool zUp, double centimeters) noexcept;
 
 // 바인드 변환의 아핀 마지막 열을 보존한다. 투영·특이 행렬은 실패한다.

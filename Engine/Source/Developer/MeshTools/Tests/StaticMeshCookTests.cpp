@@ -392,6 +392,8 @@ constexpr uint16 HeaderSlotA = 3;
 constexpr uint16 HeaderSlotB = 7;
 constexpr usize HeaderSlotTailBytes = 4 + 2 * 2;
 constexpr usize HeaderPhysicsTailBytes = 4 + 2 * 8 + 8 + 1 + HeaderSlotTailBytes;
+// 마지막 LOD의 섹션 뒤에 오는 삼각형 묶음 구간(형식·시작·크기)과 물리 꼬리의 byte 수다.
+constexpr usize HeaderSectionTailBytes = 4 + 8 + 8 + HeaderPhysicsTailBytes;
 constexpr usize HeaderConvexCountHighByte = 3;
 // LOD 하나의 축소 오차와 그 부호 bit가 있는 byte 자리다(고정부 — 버전·LOD 수·bounds 7 double·경고
 // 수 — 와 경고 하나 뒤).
@@ -408,6 +410,7 @@ TEST(StaticMeshCook_NuggetHeader) {
     lod.vertexCount = 4;
     lod.data.rawBytes = 128;
     lod.positions = MeshRenderStream{3, 0, 48};
+    lod.clusters = MeshRenderStream{MeshRenderStreamNone, 112, 24};
     REQUIRE(lod.texCoords.TryPushBack(MeshRenderStream{14, 80, 32}));
     MeshRenderSection section;
     section.triangleCount = 2;
@@ -451,6 +454,7 @@ TEST(StaticMeshCook_NuggetHeader) {
     CHECK(readPhysics.triangleSlots[0] == HeaderSlotA &&
           readPhysics.triangleSlots[1] == HeaderSlotB);
     CHECK(readWarnings[0].code == AssetDiagnosticCode::MaterialSlotFallback);
+    CHECK(read.lods[0].clusters.offset == 112 && read.lods[0].clusters.byteSize == 24);
     CHECK(read.box.min.z == -3.0 && read.sphereRadius == 4.0 && read.lods[0].vertexCount == 4 &&
           read.lods[0].data.rawBytes == 128 && read.lods[0].texCoords.Size() == 1 &&
           read.lods[0].texCoords[0].offset == 80 && read.lods[0].sections[0].forceOpaque &&
@@ -484,7 +488,7 @@ TEST(StaticMeshCook_NuggetHeader) {
               back.recomputeTangentsVertexMaskChannel == tangent.channel);
     }
 
-    // 손상: 버전(판 1 포함), LOD 수(9), 마지막 byte 더함·뺌, 섹션 접선 부호 5(물리 꼬리 앞 마지막
+    // 손상: 버전(판 1 포함), LOD 수(9), 마지막 byte 더함·뺌, 섹션 접선 부호 5(묶음 구간 앞 마지막
     // byte), 그 앞 섹션 flag 2, convex 수 상한 초과, 삼각형 기대 flag 2, 슬롯 수 상한 초과.
     auto rejects = [&](void (*mutate)(Array<uint8>&) noexcept) noexcept {
         Array<uint8> broken(allocator);
@@ -505,8 +509,8 @@ TEST(StaticMeshCook_NuggetHeader) {
     CHECK(rejects([](Array<uint8>& b) noexcept { b[HeaderDeviationSignByte] |= 0x80; }));
     CHECK(rejects([](Array<uint8>& b) noexcept { (void)b.TryPushBack(0); }));
     CHECK(rejects([](Array<uint8>& b) noexcept { (void)b.TryPopBack(); }));
-    CHECK(rejects([](Array<uint8>& b) noexcept { b[b.Size() - HeaderPhysicsTailBytes - 1] = 5; }));
-    CHECK(rejects([](Array<uint8>& b) noexcept { b[b.Size() - HeaderPhysicsTailBytes - 2] = 2; }));
+    CHECK(rejects([](Array<uint8>& b) noexcept { b[b.Size() - HeaderSectionTailBytes - 1] = 5; }));
+    CHECK(rejects([](Array<uint8>& b) noexcept { b[b.Size() - HeaderSectionTailBytes - 2] = 2; }));
     CHECK(rejects([](Array<uint8>& b) noexcept {
         b[b.Size() - HeaderPhysicsTailBytes + HeaderConvexCountHighByte] = 0xff;
     }));

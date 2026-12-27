@@ -57,18 +57,23 @@ inline constexpr uint32 PlumeFixtureOtherValueVersion = 1;
 // NotFound다.
 ROCKS_PLUMETESTFIXTURES_API const PlumePortClassDesc& PlumeFixtureTickPortDesc() noexcept;
 
+// PlumeFixtureRefreshPort 서술이다: Tick 서술과 같고(함수·데이터 크기·실행 객체) 멤버 핀은
+// "Refresh", 실행 bit에 RefreshInPlace를 더한다(9.13.5절 — 값만 바꾼 User 포트의 제자리 갱신).
+ROCKS_PLUMETESTFIXTURES_API const PlumePortClassDesc& PlumeFixtureRefreshPortDesc() noexcept;
+
 // 이 모듈의 리플렉션 타입(시험 포트들)을 등록한다. Plume 타입이 먼저 등록돼 있어야 한다.
 ROCKS_PLUMETESTFIXTURES_API Result<void>
 RegisterPlumeTestFixturesTypes(ModuleRegistration& registration) noexcept;
 
-// 시험 포트 셋(Fixture·Other·Tick)을 포트 등록표에 넣고(프로세스에 한 번 — 다시 불러도 같은 타입)
-// 세 타입을 돌려준다.
+// 시험 포트 넷(Fixture·Other·Tick·Refresh)을 포트 등록표에 넣고(프로세스에 한 번 — 다시 불러도
+// 같은 타입) 네 타입을 돌려준다.
 // 자기 임시 타입 등록표(Plume·이 모듈 타입)로 class를 검사하므로 PlumeSchemaCatalog 등록 전에
 // 부른다(catalog가 등록 때 핀 타입 표를 만든다). 실패하면 platform::Fatal이다.
 struct PlumeFixturePortTypes {
     PlumeTypeId port;
     PlumeTypeId other;
     PlumeTypeId tick;
+    PlumeTypeId refresh;
 };
 
 ROCKS_PLUMETESTFIXTURES_API PlumeFixturePortTypes PlumeEnsureFixturePorts() noexcept;

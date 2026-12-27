@@ -1,5 +1,6 @@
 #include "CookedSelfTestShaders.h"
 
+#include <AssetRuntime/ContentSignature.h>
 #include <AssetRuntime/CookedManifest.h>
 #include <Core/FileRead.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -35,11 +36,26 @@ SystemAllocator& CookedAllocator() noexcept {
 constexpr char TestContentProject[] = "Programs/Sandbox/TestContent";
 constexpr char ClearCoatNormalProject[] = "Programs/Sandbox/TestContentClearCoatNormal";
 constexpr char ForwardSsrProject[] = "Programs/Sandbox/TestContentForwardSsr";
+constexpr char SkyCarrierProject[] = "Programs/Sandbox/SkyCarrierContent";
 constexpr char LayeredProject[] = "Programs/Sandbox/TestContentLayered";
 constexpr char RepositoryFromEngine[] = "/../";
 constexpr char ProjectCookedFolder[] = "/Saved/Cooked/";
 
-// 프로젝트(저장소 루트 기준)의 실행 프로파일 쿠킹 루트를 root에 둔다. 매니페스트가 없으면 false다.
+// root 바로 아래에 name 파일이 있는지다.
+bool HasCookFile(const String& root, StringView name) noexcept {
+    String path(root.GetAllocator());
+    if (!path.TryAppend(root.View()) || !path.TryAppend("/") || !path.TryAppend(name)) {
+        return false;
+    }
+
+    bool exists = false;
+    return platform::PhysicalFileSystem().FileExists(path.CStr(), path.View().ByteCount(),
+                                                     exists) &&
+           exists;
+}
+
+// 프로젝트(저장소 루트 기준)의 실행 프로파일 쿠킹 루트를 root에 둔다. 서명 봉투와
+// 매니페스트가 모두 없으면 false다(배포 묶음은 봉투만 있을 수 있다).
 bool FindProjectCook(const char* project, String& root) noexcept {
     char engine[CookedPathBytes];
     auto found = FindEngineDirectory(Span<char>(engine));
@@ -55,16 +71,7 @@ bool FindProjectCook(const char* project, String& root) noexcept {
         return false;
     }
 
-    String manifest(root.GetAllocator());
-    if (!manifest.TryAppend(root.View()) || !manifest.TryAppend("/") ||
-        !manifest.TryAppend(CookedManifestFileName)) {
-        return false;
-    }
-
-    bool exists = false;
-    return platform::PhysicalFileSystem().FileExists(manifest.CStr(), manifest.View().ByteCount(),
-                                                     exists) &&
-           exists;
+    return HasCookFile(root, ContentEnvelopeFileName) || HasCookFile(root, CookedManifestFileName);
 }
 
 } // namespace
@@ -79,6 +86,10 @@ bool FindClearCoatNormalCook(String& root) noexcept {
 
 bool FindForwardSsrCook(String& root) noexcept {
     return FindProjectCook(ForwardSsrProject, root);
+}
+
+bool FindSkyCarrierCook(String& root) noexcept {
+    return FindProjectCook(SkyCarrierProject, root);
 }
 
 bool FindLayeredCook(String& root) noexcept {
@@ -239,8 +250,9 @@ void CookedSelfTestShaders::Prepare(const char* project) noexcept {
     AssetDiagnostic failure;
     auto manifest = ReadCookedManifest(allocator_, bytes.View(), &failure);
     if (!manifest) {
-        snprintf(reason_, sizeof(reason_), "the engine cooked manifest is invalid (%s)",
-                 AssetDiagnosticName(failure.code));
+        snprintf(reason_, sizeof(reason_), "the cooked manifest is invalid (%s), cook again: %.*s",
+                 AssetDiagnosticName(failure.code), static_cast<int>(path.View().ByteCount()),
+                 path.View().Data());
         return;
     }
 

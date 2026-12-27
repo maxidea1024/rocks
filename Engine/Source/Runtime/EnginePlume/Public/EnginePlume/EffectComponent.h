@@ -34,6 +34,8 @@
 #include <Plume/PlumePortRuntime.h>
 #include <Plume/PlumeStoredParameter.h>
 #include <Plume/PlumeSystem.h>
+#include <Plume/PlumeUserPortChange.h>
+#include <Plume/PlumeUserPortView.h>
 #include <Plume/PlumeTypeId.h>
 #include <World/SceneComponent.h>
 
@@ -68,9 +70,17 @@ class PlumeWorldSubsystem;
 class StaticMesh;
 struct ComponentAssetReady;
 
+namespace detail {
+struct EffectArrayPortAccess;
+}
+
 ROCKS_CLASS(DisplayName = "Effect", Category = "Effects")
 class ROCKS_ENGINEPLUME_API EffectComponent final : public SceneComponent {
     ROCKS_GENERATED_BODY()
+
+    // 배열 포트 게임 API(EffectArrayPorts.h — Docs/Design/Plume/09-DataPorts/
+    // 09.13-Pu8f2ArrayPorts.ko.md 9.13.6절)가 검사·읽기·설정 한 길을 부른다.
+    friend struct detail::EffectArrayPortAccess;
 
 public:
     explicit EffectComponent(Allocator& allocator) noexcept;
@@ -605,9 +615,40 @@ private:
     // 못하면 Warning 뒤 인스턴스를 지우고 놓는다(해제 뒤 사용 막기).
     void RetirePortRuntime(UniquePtr<PlumePortRuntime> runtime) noexcept;
     // User 포트 테이블을 지금 실행 설정으로 다시 만든다: User 근원마다 같은 이름(대소문자 무시)의
-    // override 실행 객체, 없으면 실행 설정 기본값이다. 바뀌었으면 현재 인스턴스에 주고,
-    // 그 뒤 보류 목록을 놓는다. 옛 실행 설정의 인스턴스가 남아 있으면 아무것도 하지 않는다.
-    void ApplyUserPorts() noexcept;
+    // override 실행 객체, 없으면 실행 설정 기본값이다. 바뀌었으면 현재 인스턴스에 change와 함께
+    // 주고(9.13.5절 — 같은 override 객체의 값만 바꿨으면 ValuesOnly), 그 뒤 보류 목록을 놓는다.
+    // 옛 실행 설정의 인스턴스가 남아 있으면 아무것도 하지 않는다. 적용 중(완료 알림 처리기)에 다시
+    // 불리면 다시 맞춤만 표시하고, 바깥 적용이 끝난 뒤 처음부터 다시 맞춘다(보류는 마지막 적용
+    // 뒤에만 놓는다 — PUD297).
+    void ApplyUserPorts(PlumeUserPortChange change = PlumeUserPortChange::Replace) noexcept;
+    // ApplyUserPorts 한 번의 본체다. 보류 목록을 놓아도 되면 참이다.
+    bool ApplyUserPortTable(PlumeUserPortChange change) noexcept;
+    // override 사본 하나를 새로 만든다(이름 intern·기본 객체 복사·표 자리 잡기 — 표와 영속 필드에는
+    // 아직 넣지 않는다). interned에 이름을 둔다. 실패면 만든 사본을 버렸다.
+    Result<ObjectHandle> NewUserPortCopy(const PlumeSimUserParameter& declared, TypeId objectType,
+                                         Name& interned) noexcept;
+    // NewUserPortCopy로 만든 사본을 영속 필드·이름 표·실행 객체 표에 더한다(자리는 잡혀 있다).
+    // 실패면 아무것도 더하지 않는다(사본은 부르는 쪽이 버린다).
+    Result<void> AddUserPortCopy(ObjectHandle made, Name name,
+                                 UniquePtr<PlumePortRuntime> runtime) noexcept;
+    // ---- 배열 포트 게임 API(EffectArrayPorts.cpp — 9.13.6절) ----
+    // 객체 values와 context의 새 배열을 맞바꾼다(다시 부르면 되돌린다).
+    using UserPortValueSwap = Result<void> (*)(World& world, ObjectHandle object,
+                                               void* context) noexcept;
+    // 검사 차례(9.13.6절): World 밖 WrongContext, set이면 편집기 World WrongContext(부를 때마다
+    // Warning), 실행 설정 없음 InvalidArgument, 선언 없음 NotFound, 포트 class가 portType이 아님
+    // TypeMismatch, 스크립트가 쓰지 않는 선언 NotFound. 맞으면 선언이다.
+    Result<const PlumeSimUserParameter*> FindArrayUserPort(StringView name, TypeId portType,
+                                                           bool set) const noexcept;
+    // 지금 읽기 배열의 실행 상태다: CurrentInstance가 있으면 그 User 근원(UserPortData), 없으면
+    // 그 이름의 override 실행 객체, 그것도 없으면 실행 설정 기본 User 포트다.
+    Result<PlumeUserPortView> ArrayUserPortView(const PlumeSimUserParameter& declared,
+                                                TypeId portType) const noexcept;
+    // 설정 한 길의 3–6단계다(9.13.6절): override가 없으면 사본을 만들고, swap으로 값을 맞바꾸고,
+    // 실행 객체를 만든 뒤 표에 넣고 ApplyUserPorts(ValuesOnly)를 한 번 부른다. 실패면 맞바꿈을
+    // 되돌리고 만든 사본을 버린다(아무것도 바뀌지 않는다).
+    Result<void> ReplaceUserPortValues(const PlumeSimUserParameter& declared, TypeId portType,
+                                       UserPortValueSwap swap, void* context) noexcept;
     static void OnObjectReady(const ComponentAssetReady& ready) noexcept;
     // 활성 때 소유 Actor 속도다(못 읽으면 경고 뒤 0 — warmup 첫 tick용, PUD176).
     Vec3d ActivationOwnerVelocity() const noexcept;
@@ -700,6 +741,11 @@ private:
     // 뗐지만 도는 인스턴스(옛 실행 설정의 인스턴스 포함)가 아직 쓸 수 있는 실행 객체다
     // (테이블을 바꾼 뒤·그 인스턴스가 없어진 뒤 ApplyUserPorts가 놓는다).
     ROCKS_NATIVE() Array<UniquePtr<PlumePortRuntime>> retiredUserPorts_;
+    // ApplyUserPorts 적용 중인가, 적용 중에 다시 불렸는가와 그 이유(둘 가운데 Replace가 있으면
+    // Replace)다(PUD297).
+    ROCKS_NATIVE() bool applyingUserPorts_ = false;
+    ROCKS_NATIVE() bool reapplyUserPorts_ = false;
+    ROCKS_NATIVE() PlumeUserPortChange reapplyUserPortChange_ = PlumeUserPortChange::ValuesOnly;
     // 보조 tick이 마지막으로 돈 World 프레임 번호 + 1이다(0은 아직 — 한 프레임 두 번 막기).
     ROCKS_NATIVE() uint64 soloTickFrame_ = 0;
     // 보조 tick을 건 Plume phase다(World에 걸려 있을 때만 뜻이 있다 — 걸림은

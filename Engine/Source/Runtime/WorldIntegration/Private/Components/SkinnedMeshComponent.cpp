@@ -21,6 +21,7 @@
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Component.generated.h>
+#include <World/ComponentAssetBoundsSource.h>
 #include <World/ComponentValueChecks.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -802,8 +803,8 @@ bool SkinnedMeshComponent::UpdateLodStatusInternal(int32 leaderLod,
             } else if (parentLod >= 0) {
                 next = MinLodIndex(MaxLodIndex(parentLod, maxFirstLodInAttachmentTree), maxLod);
             } else if (desiredLodFromRender_ != NoRenderLod) {
-                next = ClampLodIndex(
-                    desiredLodFromRender_ + skinned_mesh_settings::LodBiasVar.Get(), 0, maxLod);
+                next = ClampLodIndex(desiredLodFromRender_ + skinned_mesh_settings::LodBias(), 0,
+                                     maxLod);
             } else {
                 next = ClampLodIndex(old, minLod, maxLod);
             }
@@ -850,7 +851,7 @@ int32 SkinnedMeshComponent::DesiredSyncLod() const noexcept {
         return -1;
     }
 
-    return desiredLodFromRender_ + skinned_mesh_settings::LodBiasVar.Get();
+    return desiredLodFromRender_ + skinned_mesh_settings::LodBias();
 }
 
 void SkinnedMeshComponent::SetSyncLod(int32 lod) noexcept {
@@ -1313,34 +1314,87 @@ AssetId SkinnedMeshComponent::MeshSlotMaterial(uint32 slot) const noexcept {
 }
 
 bool SkinnedMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
-    // follower는 leader 갈래가 월드 변환으로 계산하므로 CalcBounds로 넘긴다.
-    if (!loaded_ || includeComponentLocationIntoBounds_ || !leader_.IsNull()) {
+    if (!loaded_ || !UsesLocalMeshBounds()) {
         return false;
     }
 
-    // UE는 TransformBy 뒤 extent·반지름에 BoundsScale을 곱한다. 두 변환이 extent에 선형이므로 지역
-    // 값에 먼저 곱해도 같다(30.3절).
-    const double scale = static_cast<double>(boundsScale_);
-    local = loaded_->bounds;
-    local.boxExtent = local.boxExtent * scale;
-    local.sphereRadius = local.sphereRadius * scale;
+    local = ScaledMeshBounds(loaded_->bounds);
     return true;
 }
 
+bool SkinnedMeshComponent::TryLocalBoundsFromAssets(ComponentAssetBoundsSource& source,
+                                                    ComponentBounds& local) const noexcept {
+    ComponentBounds mesh;
+    if (loaded_ || !UsesLocalMeshBounds() || !FindMeshBounds(&source, mesh)) {
+        return false;
+    }
+
+    local = ScaledMeshBounds(mesh);
+    return true;
+}
+
+bool SkinnedMeshComponent::UsesLocalMeshBounds() const noexcept {
+    // follower는 leader 갈래가 월드 변환으로 계산하므로 CalcBounds로 넘긴다.
+    return !includeComponentLocationIntoBounds_ && leader_.IsNull();
+}
+
+ComponentBounds SkinnedMeshComponent::ScaledMeshBounds(const ComponentBounds& mesh) const noexcept {
+    // UE는 TransformBy 뒤 extent·반지름에 BoundsScale을 곱한다. 두 변환이 extent에 선형이므로 지역
+    // 값에 먼저 곱해도 같다(30.3절).
+    const double scale = static_cast<double>(boundsScale_);
+    ComponentBounds scaled = mesh;
+    scaled.boxExtent = scaled.boxExtent * scale;
+    scaled.sphereRadius = scaled.sphereRadius * scale;
+    return scaled;
+}
+
 ComponentBounds SkinnedMeshComponent::CalcBounds(const Transform& world) const noexcept {
+    return CalcSkinnedBounds(world, nullptr);
+}
+
+bool SkinnedMeshComponent::TryBoundsFromAssets(const Transform& world,
+                                               ComponentAssetBoundsSource& source,
+                                               ComponentBounds& bounds) const noexcept {
+    bool waits = WaitsForMesh();
+    if (!waits && !leader_.IsNull() && HasWorld()) {
+        auto leaderWaits = GetWorld().With<SkinnedMeshComponent>(
+            leader_, [](SkinnedMeshComponent& leader) noexcept { return leader.WaitsForMesh(); });
+        waits = leaderWaits && leaderWaits.Value();
+    }
+
+    if (!waits) {
+        return false;
+    }
+
+    bounds = CalcSkinnedBounds(world, &source);
+    return true;
+}
+
+bool SkinnedMeshComponent::WaitsForMesh() const noexcept {
+    return !loaded_ && !skinnedAsset_.asset.IsNull();
+}
+
+bool SkinnedMeshComponent::FindMeshBounds(ComponentAssetBoundsSource* source,
+                                          ComponentBounds& out) const noexcept {
+    if (loaded_) {
+        out = loaded_->bounds;
+        return true;
+    }
+
+    return source != nullptr && WaitsForMesh() && source->Find(skinnedAsset_.asset, out);
+}
+
+ComponentBounds
+SkinnedMeshComponent::CalcSkinnedBounds(const Transform& world,
+                                        ComponentAssetBoundsSource* source) const noexcept {
     // 사본이 없으면 위치의 점이다(UE CalcMeshBound 끝 — 그 뒤 위치 상자 합치기는 같다).
     ComponentBounds mesh = MeshComponent::CalcBounds(world);
-    if (TryLeaderBounds(world, mesh)) {
+    ComponentBounds local;
+    if (TryLeaderBounds(world, source, mesh)) {
         // UE CalcMeshBound 끝의 BoundsScale은 leader 갈래에도 곱한다.
-        const double scale = static_cast<double>(boundsScale_);
-        mesh.boxExtent = mesh.boxExtent * scale;
-        mesh.sphereRadius = mesh.sphereRadius * scale;
-    } else if (loaded_) {
-        const double scale = static_cast<double>(boundsScale_);
-        ComponentBounds local = loaded_->bounds;
-        local.boxExtent = local.boxExtent * scale;
-        local.sphereRadius = local.sphereRadius * scale;
-        mesh = TransformComponentBounds(local, world.ToMatrix());
+        mesh = ScaledMeshBounds(mesh);
+    } else if (FindMeshBounds(source, local)) {
+        mesh = TransformComponentBounds(ScaledMeshBounds(local), world.ToMatrix());
     }
 
     if (!includeComponentLocationIntoBounds_) {

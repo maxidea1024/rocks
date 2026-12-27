@@ -129,7 +129,8 @@ TEST(SkeletonRetargetColumn_ContextMenu) {
     bench.OpenMenu(*bench.Bone("spine"));
     CHECK(
         bench.MenuItems().View() ==
-        StringView("Copy Bone Names|Add Socket|Paste Sockets|Paste Sockets To Selected Bone|Add "
+        StringView("Copy Bone Names|Reset Bone Transforms|Add Socket|Paste Sockets|Paste Sockets "
+                   "To Selected Bone|Add "
                    "Virtual Bone|Recursively Set Translation Retargeting Skeleton|Recursively Set "
                    "Translation Retargeting Animation|Recursively Set Translation Retargeting "
                    "AnimationScaled|Recursively Set Translation Retargeting "

@@ -185,8 +185,10 @@ TEST(SourceCodeLauncher_FindsAnExistingVisualStudioOrNothing) {
         return;
     }
 
+    // NotReady는 vswhere가 상한 안에 끝나지 않은 것이다(다른 일이 CPU를 다 쓰는 컴퓨터). 이때도
+    // devenv는 비어 있어야 한다. vswhere의 실패 종료(DependencyFailed)는 시험 실패다.
     if (!found) {
-        CHECK(found.Error() == ErrorCode::NotFound);
+        CHECK(found.Error() == ErrorCode::NotFound || found.Error() == ErrorCode::NotReady);
         CHECK(devenv.IsEmpty());
         return;
     }

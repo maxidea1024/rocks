@@ -360,6 +360,8 @@ TI3(2026-11-24): `input::TouchGestureRecognizer`(Input 모듈 — Gameplay 없�
 
 TI7(2026-12-25 확인): 라우팅과 소비는 UiToolkit UW·UG2 단계에서 구현됐다(5.4절). 시험은 UiFramework `ButtonInteractionTests`·`TouchPanTests`·`DragDropTests`·`ListViewTests`와 UiWorld `GameViewportTests`·`WorldWidgetHardwareInputTests`다.
 
+TI6c(2026-12-27 화면 확인): Sandbox를 `--hidden-window --hud --set=input.always_show_touch_controls=true`로 띄워 엔진 기본 에셋의 스틱 둘이 5.3절의 자리에 그려지는 것을 캡처로 확인했다. 터치 조작은 게임 UI가 있어야 붙으므로 Sandbox에는 `--hud`가 필요하다. 실제 기기에서의 확인은 TI5의 APK가 나온 뒤에 한다.
+
 ## 7. Rocks 이름 대응
 
 | UE | Rocks |

@@ -18,7 +18,8 @@
 // ScriptRuntime EI5b3b 시험이다(Docs/Design/ScriptRuntime/19-EI5b.ko.md 23.2절 b-D5–b-D8): 내장
 // `Loc` 공급자(원문 언어 해석 결과 — 인자 없음·정수·부호 없는 정수·실수·string·Text·null Text·중첩·
 // plural, 번역은 키 id), 같은 키·원문의 패턴 공유, 손상 글자·인자 표의 링크 거부 사유, `Text.Find`
-// (스크립트 키·C++ 키·등록부 키·없는 키·키 문법 밖), Text 버퍼의 해제(host 값 장부).
+// (스크립트 키·C++ 키·등록부 키·없는 키·키 문법 밖), 대소문자 바꾸기(23.15절 — 언어 규칙·`Loc`
+// 인자·빈 문구·거듭 부르기), Text 버퍼의 해제(host 값 장부).
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 namespace script_text_tests_file {
@@ -68,6 +69,32 @@ fn Pass(t: Text): Text {
 }
 )";
 
+constexpr StringView CaseProgram = R"(fn Upper(t: Text): Text {
+    return t.ToUpper();
+}
+
+fn Lower(t: Text): Text {
+    return t.ToLower();
+}
+
+fn Heading(): Text {
+    return Loc("ScriptText.Title", "Title").ToUpper();
+}
+
+fn Line(): Text {
+    return Loc("ScriptText.Line", "<{Inner}>", Inner: Heading());
+}
+
+fn Repeated(t: Text, times: int): Text {
+    var shown = t;
+    for (_ in 0..<times) {
+        shown = shown.ToUpper();
+    }
+
+    return shown;
+}
+)";
+
 // runtime 하나다. 실패한 REQUIRE로 빠져나가도 runtime 소멸 전에 instance를 뗀다.
 struct Scene {
     explicit Scene(Allocator& allocator) noexcept
@@ -114,9 +141,11 @@ struct Scene {
         return runtime.Session().Execution();
     }
 
-    // name(scalars·buffers)을 불러 반환 Text를 원문 언어로 푼다(null은 "<none>"). 실패는 "<fail>".
+    // name(scalars·buffers)을 불러 반환 Text를 context(없으면 원문 언어)로 푼다(null은 "<none>").
+    // 부르기 실패는 "<fail>", 풀기 실패는 "<unresolved>"다.
     String Resolved(Allocator& allocator, StringView name, Span<const uint64> scalars = {},
-                    Span<sparks::VmBuffer* const> buffers = {}) noexcept {
+                    Span<sparks::VmBuffer* const> buffers = {},
+                    const TextContextSnapshot* context = nullptr) noexcept {
         String out(allocator);
         auto called = runtime.Session().CallFunction(*linked, FunctionNamed(*module, name), scalars,
                                                      {}, buffers);
@@ -131,8 +160,12 @@ struct Scene {
             static_cast<void>(out.TryAssign("<kind>"));
         } else if (text == nullptr) {
             static_cast<void>(out.TryAssign("<none>"));
-        } else if (auto resolved = ResolveText(*text, TextContextSnapshot::Source()); resolved) {
+        } else if (auto resolved = ResolveText(
+                       *text, context != nullptr ? *context : TextContextSnapshot::Source());
+                   resolved) {
             static_cast<void>(out.TryAssign(resolved.Value().value.View()));
+        } else {
+            static_cast<void>(out.TryAssign("<unresolved>"));
         }
 
         Execution().ReleaseReturned();
@@ -317,6 +350,91 @@ TEST(ScriptText_BindRefusesBrokenLiterals) {
     }
 
     CHECK(scene.runtime.Host().LocPatternCount() == 0);
+}
+
+// `text.ToUpper()`·`ToLower()`: 글자로 굳히지 않는다. 같은 값을 다른 언어로 풀면 그 언어의
+// 규칙이고, 번역이 있으면 번역을 바꾼다. `Loc`의 인자가 되고 빈 문구는 빈 문구다. 거듭 부른 문구도
+// 한도까지 풀리며, 한도를 넘어도 버퍼는 모두 풀린다.
+TEST(ScriptText_CaseMappingFollowsTheLanguage) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.registered);
+    StringBuilder<256> reason(allocator);
+    if (!scene.Add(CaseProgram, reason)) {
+        FailWith("link", reason.View());
+    }
+
+    REQUIRE(scene.linked != nullptr);
+    const Text title = Text::FromValue("Title");
+    auto buffer = scene.runtime.Host().TextBufferOf(scene.Execution(), title);
+    REQUIRE(buffer);
+    REQUIRE(buffer.Value() != nullptr);
+    sparks::VmBuffer* const given[] = {buffer.Value()};
+    CHECK(scene.Resolved(allocator, "Upper", {}, given).View() == StringView("TITLE"));
+    CHECK(scene.Resolved(allocator, "Lower", {}, given).View() == StringView("title"));
+    CHECK(scene.Resolved(allocator, "Heading").View() == StringView("TITLE"));
+    CHECK(scene.Resolved(allocator, "Line").View() == StringView("<TITLE>"));
+
+    // 터키어: i의 대문자는 İ이고, 번역이 있는 문구는 번역을 바꾼다.
+    const CatalogEntry translation[] = {
+        {CodeKeyTextId("ScriptText.Title"), CodeTextSourceRevision("Title"), "Bilgi"}};
+    auto catalog = CatalogSnapshot::Create("tr", 1, {translation, 1});
+    REQUIRE(catalog);
+    auto turkish = TextContextSnapshot::Create(CultureTag::Parse(catalog.Value().Culture()).Value(),
+                                               Span<const CatalogSnapshot>(&catalog.Value(), 1));
+    REQUIRE(turkish);
+    CHECK(scene.Resolved(allocator, "Upper", {}, given, &turkish.Value()).View() ==
+          StringView("T\xC4\xB0TLE"));
+    CHECK(scene.Resolved(allocator, "Heading", {}, {}, &turkish.Value()).View() ==
+          StringView("B\xC4\xB0LG\xC4\xB0"));
+
+    // 빈 문구(null)는 fault가 아니라 빈 문구다.
+    sparks::VmBuffer* const none[] = {nullptr};
+    CHECK(scene.Resolved(allocator, "Upper", {}, none).View() == StringView("<none>"));
+    CHECK(scene.Resolved(allocator, "Lower", {}, none).View() == StringView("<none>"));
+
+    const uint64 few[] = {20};
+    const uint64 many[] = {2000};
+    CHECK(scene.Resolved(allocator, "Repeated", few, given).View() == StringView("TITLE"));
+    CHECK(scene.Resolved(allocator, "Repeated", many, given).View() == StringView("<unresolved>"));
+    scene.Execution().Release(buffer.Value());
+    CHECK(scene.Execution().LiveTexts() == 0);
+    CHECK(scene.Execution().LiveBuffers() == 0);
+}
+
+// 서술자가 다른 Text 함수는 링크가 거부한다(바이트코드를 믿지 않는다).
+TEST(ScriptText_CaseFunctionsRefuseOtherShapes) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.registered);
+    struct Case {
+        StringView name;
+        StringView descriptor;
+        bool accepted;
+    };
+    const Case cases[] = {
+        {"Text.ToUpper", "zb1>zb1", true}, {"Text.ToLower", "zb1>zb1", true},
+        {"Text.Find", "s>?<zb1>", true},   {"Text.ToUpper", "s>s", false},
+        {"Text.ToLower", "zb1>s", false},  {"Text.ToUpper", "s>?<zb1>", false},
+        {"Text.Find", "zb1>zb1", false},
+    };
+    for (const Case& entry : cases) {
+        sparks::VmBindRequest request;
+        request.kind = sparks::BytecodeRefKind::LanguageFunction;
+        request.name = entry.name;
+        request.descriptor = entry.descriptor;
+        StringBuilder<256> reason(allocator);
+        const bool bound = static_cast<bool>(scene.runtime.Host().Bind(request, reason));
+        if (bound != entry.accepted) {
+            FailWith("descriptor", entry.descriptor);
+        }
+
+        CHECK(bound == entry.accepted);
+        const bool explained =
+            reason.View().Find("unknown Text function shape", StringComparison::CaseSensitive) !=
+            StringView::NotFound;
+        CHECK(explained == !entry.accepted);
+    }
 }
 
 } // namespace script_text_tests_file

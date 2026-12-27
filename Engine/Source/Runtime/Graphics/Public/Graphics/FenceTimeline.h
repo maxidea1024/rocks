@@ -64,6 +64,9 @@ protected:
 //   있으므로 모든 제출이 끝난 뒤에 소멸시킨다).
 class ROCKS_GRAPHICS_API FenceTimeline {
 public:
+    // 관찰 목록의 상한이다. 관찰 스레드가 한 번에 쥐는 token은 이 수를 넘지 않는다.
+    static constexpr usize MaxPendingSubmissions = 64;
+
     FenceTimeline(Allocator& allocator, uint64 deviceEpoch, QueueKind queue) noexcept;
     ~FenceTimeline() noexcept;
 
@@ -133,8 +136,6 @@ private:
         uint64 value = 0;
         void* token = nullptr;
     };
-
-    static constexpr usize MaxPendingSubmissions = 64;
 
     static void RunWatcher(void* raw) noexcept;
     Result<void> CheckPoint(GpuFencePoint point) const noexcept;

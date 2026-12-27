@@ -56,8 +56,8 @@ public:
     // 설치된 최신 Visual Studio의 devenv 전체 경로를 devenv에 담는다(vswhere `-latest -property
     // productPath` — 정식판만, Preview는 찾지 않는다). vswhere를 최대 10 s 동기로 기다리므로 이
     // 스레드가 멈춘다. 오류: vswhere 없음·출력 없음·파일 없음 NotFound, 10 s 안에 끝나지
-    // 않음(끝낸다)· 실패 종료 DependencyFailed, 지원하지 않는 플랫폼 Unsupported, 담기 실패
-    // OutOfMemory.
+    // 않음(vswhere를 끝낸다 — 컴퓨터가 바쁠 때이며 다시 부르면 될 수 있다) NotReady, vswhere의 실패
+    // 종료 DependencyFailed, 지원하지 않는 플랫폼 Unsupported, 담기 실패 OutOfMemory.
     virtual Result<void> FindVisualStudio(String& devenv) noexcept = 0;
 
     // 실행 중인 Visual Studio에서 path를 열고 line·column(1부터)으로 옮긴다(UE
