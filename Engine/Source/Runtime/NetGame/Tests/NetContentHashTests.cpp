@@ -40,7 +40,15 @@ struct CookedGame {
     CookedGame(const char* tag, NetMode mode) noexcept
         : disk(tag), settings(rocks::test::config::DevelopmentRules()), table(mode) {
         REQUIRE(disk.Write());
-        cooked = SessionHashOf(disk.scene.manifest.contentHash);
+        // 이 장면에는 레벨도 prefab도 없다. 해시가 있는 에셋 하나를 만든다.
+        CookedManifest& manifest = disk.scene.manifest;
+        REQUIRE(!manifest.entries.IsEmpty());
+        manifest.entries[0].contentHash.bytes[0] = 1;
+        manifest.contentHash = ComputeCookedContentHash(manifest);
+        Array<uint8> bytes(NetAllocator());
+        REQUIRE(WriteCookedManifest(NetAllocator(), manifest, bytes));
+        REQUIRE(disk.WriteManifestBytes(bytes.View()));
+        cooked = SessionHashOf(manifest.contentHash);
         config::ConfigContext& context = settings.Context();
         RegisterSettings(context);
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "net.dev.trust_any_key",
@@ -107,17 +115,11 @@ TEST(NetContentHash_ClientSendsTheCookedManifest) {
     REQUIRE(table.Host().TryConnect(table.connect));
     CHECK(table.RunUntilState(NetHostState::Playing));
     // 거절될 때 무엇이 다른지 가릴 요약도 싣는다.
-    uint32 hashed = 0;
-    for (const CookedManifestEntry& entry : game.disk.scene.manifest.entries) {
-        hashed += entry.contentHash == ContentHash{} ? 0U : 1U;
-    }
-
-    REQUIRE(hashed > 0);
     uint32 players = 0;
     table.server.session.ForEachPlayer([&](NetSessionPlayer& player) noexcept {
         ++players;
         const NetContentSummary& sent = player.Request().content;
-        CHECK(sent.assetCount == (ROCKS_BUILD_RELEASE == 0 ? hashed : 0U));
+        CHECK(sent.assetCount == (ROCKS_BUILD_RELEASE == 0 ? 1U : 0U));
         CHECK((sent.assetsHash != 0) == (ROCKS_BUILD_RELEASE == 0));
     });
     CHECK(players == 1);

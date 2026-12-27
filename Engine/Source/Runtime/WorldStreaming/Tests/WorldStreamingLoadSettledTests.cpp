@@ -121,6 +121,8 @@ TEST(WorldStreamingLoadSettled_NamesAFewCells) {
 
     CHECK((view.StartsWith("streaming cells c") && view.EndsWith(" and 2 more")));
     CHECK(separators == 2);
+    // 한 번에 읽는 셀의 수에 한도가 있어 남은 셀은 앞의 것이 끝난 뒤에 읽기 시작한다.
+    scene.control.instant = true;
     for (CellControl::Cell& cell : scene.control.cells) {
         cell.ready = cell.pending;
     }

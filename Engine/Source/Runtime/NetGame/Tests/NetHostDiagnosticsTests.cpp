@@ -27,6 +27,23 @@ StringView AfterThreeLines(StringView text) noexcept {
     return text;
 }
 
+// 다르면 처음 다른 줄을 찍는다.
+bool SameLines(StringView left, StringView right) noexcept {
+    while (!left.IsEmpty() || !right.IsEmpty()) {
+        StringView one = left;
+        StringView other = right;
+        left = one.Split("\n", one, left) ? left : StringView();
+        right = other.Split("\n", other, right) ? right : StringView();
+        if (!(one == other)) {
+            printf("  \"%.*s\" is not \"%.*s\"\n", static_cast<int>(one.ByteCount()), one.Data(),
+                   static_cast<int>(other.ByteCount()), other.Data());
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // "wrote <경로>\n"의 파일을 읽는다.
 void ReadWritten(StringView answer, StringBuilderBase& out) noexcept {
     REQUIRE((answer.StartsWith("wrote ") && answer.EndsWith("\n")));
@@ -261,7 +278,7 @@ TEST(NetHostDiagnostics_ClientWritesTheSameState) {
     StringBuilder<1024> sent(NetAllocator());
     CHECK(server.Server().DescribeState(game.world.link, 1, sent));
     CHECK(Has(sent.View(), "not confirmed: none\n"));
-    CHECK(AfterThreeLines(sent.View()) == AfterThreeLines(received.View()));
+    CHECK(SameLines(AfterThreeLines(sent.View()), AfterThreeLines(received.View())));
     CHECK(Has(received.View(), " score = 31\n"));
     CHECK(Has(answer.Dump(host, 1), "only the server knows about connections"));
     CHECK(Has(answer.Object(host, "ReplicatedActor", 1), "only the server knows"));

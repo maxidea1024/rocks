@@ -196,7 +196,7 @@ TEST(NetServerStart_WaitsForLevelsBothSidesHave) {
     lobby.Enter();
     World& client = *lobby.view.client.world;
     REQUIRE(!shared.Open(client, here).IsNull());
-    const ObjectHandle other = unknown.Open(client, here, {.serverContent = true});
+    const ObjectHandle other = unknown.Open(client, here, {.cell = 7, .serverContent = true});
     REQUIRE(!other.IsNull());
     // 그동안 받은 것은 레벨 밖의 것뿐이다.
     lobby.Run(Second);

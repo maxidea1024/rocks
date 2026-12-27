@@ -689,6 +689,18 @@ void PlayerController::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
     }
 
     Controller::OnFrameworkEndPlay(reason);
+    // Pawn을 놓으며 적은 자리까지 새 PlayerController가 이어받는다(41.2절).
+    auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
+    if (gameplay != nullptr && hasStreamingOrigin_ && world.IsEndedForRegeneration(Handle())) {
+        auto saved = gameplay->regeneratedControllers_.TryPushBack(
+            detail::PlayerControllerRecord{Handle(), streamingOrigin_});
+        if (!saved) {
+            Log::Warning(LogGameplay,
+                         "A player controller lost its streaming origin in regeneration ({Error})",
+                         ErrorCodeName(saved.Error()));
+        }
+    }
+
     // 에셋 컨텍스트 lease는 World 파괴 안에서 놓는다(AssetSystem 11.8절 6 — 5.4절).
     ReleaseInputAssets();
     ClearPlayer();

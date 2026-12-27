@@ -29,7 +29,10 @@ constexpr const char* StartCalls[] = {"controller.received", "game.joined", "paw
 class JoinWatcher final : public GameInstanceSubsystem {
 public:
     void OnPlayerJoined(GameInstance&, World& world, ObjectHandle controller) noexcept override {
-        PlayLog::Note(world, "game.joined", controller);
+        // 접속이 끝나고 연 World가 없앤 World의 주소를 다시 쓸 수 있다. 그 로그인은 적지 않는다.
+        if (!world.HasAuthority()) {
+            PlayLog::Note(world, "game.joined", controller);
+        }
     }
 };
 
@@ -136,8 +139,10 @@ struct Match {
     // 서버가 prefab에서 만들었다고 알리는 객체다.
     NetObjectId SpawnFrom(const Guid& prefab, TypeId type, bool owned = false) noexcept {
         ServerWorld& server = game.world.server;
-        const ObjectHandle actor = server.Spawn(type, false);
-        // 복제하지 않는 새 Actor를 World의 복제가 본 뒤에 따로 등록한다.
+        const ObjectHandle actor = server.SpawnDeferred(type, false);
+        // 스스로 복제를 켜는 타입도 World의 복제가 아니라 시험이 등록한다.
+        CHECK(server.SetReplicated(actor, false));
+        CHECK(server.world->FinishSpawning(actor));
         Run(2);
         auto id = server.Server().Register(
             {.root = actor, .owner = owned ? game.world.link : 0, .origin = {.prefab = prefab}},
@@ -500,7 +505,7 @@ TEST(NetClientStart_FollowsRemadeControllers) {
 // 시작한 뒤에 서버가 PlayerController를 없애면 접속은 이어지고, 새것이 올 때까지 그렇다고 알린다.
 TEST(NetClientStart_ReportsALostController) {
     GameLogCounter logs(NetAllocator());
-    logs.noteText = "The player controller has been gone for ";
+    logs.expectedText = "The player controller has been gone for ";
     Match match;
     (void)match.game.SpawnGameState();
     match.Login();
@@ -511,16 +516,16 @@ TEST(NetClientStart_ReportsALostController) {
     match.Settle();
     CHECK(match.Says("  the player controller is gone; waits for a new one\n"));
     match.Run(9 * Second);
-    CHECK((logs.notes == 0 && logs.warnings == 0));
+    CHECK((logs.expected == 0 && logs.warnings == 0));
     match.Run(2 * Second);
-    CHECK((logs.notes == 1 && match.HasStarted()));
+    CHECK((logs.expected == 1 && logs.warnings == 0 && match.HasStarted()));
 
     match.Login();
     match.Settle();
     CHECK(match.Linked() == match.game.Remote(match.controller));
     CHECK(!match.Says("is gone"));
     match.Run(12 * Second);
-    CHECK((logs.notes == 1 && logs.errors == 0));
+    CHECK((logs.expected == 1 && logs.warnings == 0 && logs.errors == 0));
 }
 
 // 참가를 알리는 동안 게임이 접속을 끊거나 다른 World를 열어도 된다.
