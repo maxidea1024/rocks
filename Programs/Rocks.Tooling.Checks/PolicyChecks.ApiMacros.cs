@@ -165,7 +165,12 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/ProductCookProcessors/Private/CookTagDictionary.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadMotorMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadSlotTable.h",
-        // 시험이 iOS·Mac 입력 대응 표를 Windows에서 직접 푼다.
+        // 시험이 iOS·Mac·Android 입력 변환을 Windows에서 직접 푼다.
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/AndroidInputMapping.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/AndroidKeyConverter.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/AndroidPadState.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/AndroidPointerConverter.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/AndroidTextComposer.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/IosInputMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/MacInputMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/ModifierLatch.h",

@@ -134,6 +134,29 @@ internal static class PackageTextTests
             ExpectFailure(broken, name, "Game.json5");
         }
 
+        // 쓰임은 원문 언어 파일만 갖고 값은 하나다. 도구 문구 파일의 문구도 묶음에 쓴다.
+        void Use(string culture, string use, string? expected)
+        {
+            string localization = Fresh();
+            string entry = culture == "en" ? Source("Game.AppName", Quoted) : Entry("Game.AppName", "새", Quoted);
+            Directory.CreateDirectory(Path.Combine(localization, culture));
+            File.WriteAllText(Path.Combine(localization, culture, "Game.json5"),
+                $"{{ format: 1, culture: \"{culture}\", domain: \"Game\", use: {use}, texts: {{ {entry} }} }}");
+            if (expected is not null)
+            {
+                ExpectFailure(localization, name, expected);
+                return;
+            }
+
+            Write(localization, "ko", "Game", Entry("Game.AppName", "새", Quoted));
+            Require(PackageTextTranslations.Read(localization, name).GetValueOrDefault("ko") == "새", "a package text of a tool module must keep its translation");
+        }
+
+        Use("en", "\"tools\"", null);
+        Use("en", "\"game\"", "'use' must be 'tools'");
+        Use("en", "1", "Game.json5");
+        Use("ko", "\"tools\"", "unknown file field 'use'");
+
         // 두 파일의 같은 키는 한쪽만 쓸 수 있는 번역이어도 오류다.
         string twice = Fresh();
         Write(twice, "ko", "A", Entry("Game.AppName", "하나", Quoted));

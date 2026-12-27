@@ -78,8 +78,15 @@
 | 빌드가 `worker.log`를 다른 프로세스가 쓴다며 멈춘다 | 7.7 |
 | 데모는 되는데 다른 프로젝트 쿠킹이 D3D11 셰이더에서 실패한다 | 7.8 |
 | 에디터 화면에서 에셋 이름이 비어 나온다 | 7.9 |
-| 증분 빌드인데 거의 전부 다시 컴파일된다 | 7.10 |
-| 빌드가 시작하자마자 도구 DLL을 쓸 수 없다며 멈춘다 | 7.11 |
+| 새로 빌드한 앱이 시작하자마자 `TypeSetMismatch`로 끝난다 | 7.10 |
+| `dotnet build`가 "Determining projects to restore..."에서 멈춘다 | 7.11 |
+| 창을 여는 시험이 원격 데스크톱을 끊은 뒤 실패한다 | 7.12 |
+| Android 앱이 뜨자마자 꺼진다 | 7.13 |
+| Android에서 화면이 검고 터치가 오지 않는다 | 7.14 |
+| 증분 빌드인데 거의 전부 다시 컴파일된다 | 7.15 |
+| 빌드가 시작하자마자 도구 DLL을 쓸 수 없다며 멈춘다 | 7.16 |
+| 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
+| 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -470,18 +477,59 @@
 - **고침:** 이름은 `AssetIndex::FindById`로 찾은 경로의 마지막 부분을 쓴다. 오디오 에디터는 `ReadAssetName`(`EditorAudio/Private/EditorAssetName.h`)을 쓴다.
 - **스펙:** [오디오 3.65.4절](../Design/AudioSystem/03-Design/03.65-Au13SyncProfilesAndCurves.ko.md)
 
-### 7.10 증분 빌드인데 거의 전부 다시 컴파일된다
+### 7.10 새로 빌드한 앱이 시작하자마자 `TypeSetMismatch`로 끝난다
+
+- **증상:** `engine shader set: TypeSetMismatch (shader library was cooked for a different shader type set than this executable registers)`. UiDemo는 종료 코드 2로 끝났다.
+- **원인:** 병합한 변경이 엔진 셰이더 타입 목록을 바꿨는데 쿠킹 결과는 옛것이다. `.rsf`, `.rsh`가 그대로여도 생긴다.
+- **고침:** 같은 커밋으로 Commandlet을 빌드하고, 엔진과 그 앱의 프로젝트를 다시 쿠킹한다. 옛 Commandlet으로 쿠킹하면 같은 오류가 난다.
+- **주의:** 앱이 실패하면 스냅샷 폴더에 옛 그림이 남아 비교 결과가 "차이 0"으로 나온다. 찍기 전에 폴더를 비우고 종료 코드부터 본다.
+
+### 7.11 `dotnet build`가 "Determining projects to restore..."에서 멈춘다
+
+- **증상:** 로그가 그 줄에서 10분 넘게 그대로다. CPU 시간이 늘지 않고 자식 프로세스와 연결도 없다.
+- **원인:** 모른다(2026-12-27에 한 번). 그 프로세스만 멈추고 `-nodeReuse:false`로 다시 돌리니 39초에 끝났지만, 이 옵션 덕분인지는 확인하지 않았다.
+- **주의:** `dotnet build-server shutdown`은 다른 worktree의 빌드에도 영향을 준다. 스크립트에서는 `timeout`을 걸어 둔다. 또 생기면 멈추기 전에 덤프를 남긴다.
+
+### 7.12 창을 여는 시험이 원격 데스크톱을 끊은 뒤 실패한다
+
+- **증상:** Sandbox의 HUD 시험과 월드 화면 시험이 장치 손실이나 시간 초과로 실패한다. "Shaders startup step"은 NOT RUN이 된다.
+- **원인:** 연결이 끊기면 화면 출력이 막힌다. 코드 회귀가 아니다.
+- **고침:** 원격 데스크톱을 연결한 상태에서 다시 돌려 확인한다.
+
+### 7.13 Android 앱이 뜨자마자 꺼진다
+
+- **증상:** Rocks 로그가 한 줄도 없다. `adb logcat -b crash`에 `UnsatisfiedLinkError … cannot locate symbol`이 있다.
+- **원인:** 공개 함수의 Android 정의가 빠졌다. 공유 라이브러리 링크는 빠진 심볼을 알리지 않았다.
+- **고침:** 정의를 더한다. APK 링크에 `-z defs`를 넣어 이제 링크 오류가 된다.
+
+### 7.14 Android에서 화면이 검고 터치가 오지 않는다
+
+- **조건:** 키와 패드는 온다. `adb shell dumpsys input`에서 앱 창의 `touchableRegion`이 `<empty>`다.
+- **원인:** 렌더가 시작하지 못해(쿠킹한 Android 셰이더 없음) 창에 그림이 한 번도 올라오지 않았다.
+- **고침:** 입력만 볼 때는 `--no-render --log-input`으로 띄운다.
+
+### 7.15 증분 빌드인데 거의 전부 다시 컴파일된다
 
 - **조건:** 두 타깃을 같은 `NativeOutput` 폴더로 번갈아 빌드한다. 타깃 매크로(`ROCKS_WITH_EDITOR` 등)의 값이 서로 다를 때만 생긴다.
 - **원인:** 오브젝트 경로와 `native-cache.json`의 작업 이름에 타깃이 들어 있지 않다. 한 타깃이 다른 타깃의 오브젝트를 덮어쓰므로, 다음에 빌드하는 타깃은 명령줄이 다르다고 보고 모두 다시 컴파일한다. EngineTests와 Commandlet은 `ROCKS_WITH_EDITOR=0`이고 EditorTests는 1이다.
 - **고침:** 매크로가 다른 타깃에는 폴더를 따로 준다(예: `-p:NativeOutput=out/acm2`와 `-p:NativeOutput=out/acm2-editor`). EngineTests와 Commandlet은 한 폴더를 같이 써도 된다.
 - **확인한 방법:** 마지막 `Native build:` 줄의 `executed`를 본다. 시험 파일 둘을 고친 뒤의 증분이 두 타깃 모두 `executed=3`이었다. 처음부터 빌드하면 12,000이 넘는다.
 
-### 7.11 빌드가 시작하자마자 도구 DLL을 쓸 수 없다며 멈춘다
+### 7.16 빌드가 시작하자마자 도구 DLL을 쓸 수 없다며 멈춘다
 
 - **증상:** `Building the Rocks tools failed`와 함께 `CS2012: Cannot open '…/Rocks.Tooling.Checks.dll' for writing`이나 `MSB3027: Could not copy '…/Rocks.MetaCompiler.dll'`.
 - **원인:** 빌드는 먼저 `out/dotnet`에 C# 도구를 빌드한다. 같은 worktree에서 도구 프로젝트를 빌드하거나 `--plan-only`를 돌리고 있으면 그 DLL이 잡혀 있다. 출력 폴더(`NativeOutput`)를 나눠도 도구는 같은 자리를 쓴다.
 - **고침:** 나란히 돌리던 검사를 멈추고 빌드를 다시 시작한다. 검사는 빌드 로그에 `Rocks metadata`나 `Native build:` 줄이 나온 뒤에 시작한다.
+
+### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
+
+- **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.
+- **고침:** `PanelWidgetContent.cpp`가 처음 붙일 때와 같은 길로 배치를 넣는다. 시험은 `PanelSlotDefaultsTests.cpp`에 있다.
+
+### 8.2 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다
+
+- **원인:** 새 머티리얼이 준비될 때까지 장면은 앞 머티리얼로 그리는데, 앞 머티리얼에서 렌더 타깃을 먼저 뺐다. 부모의 새 판을 기다리는 동안 바뀐 값도 보내지 않았다.
+- **고침:** `WorldWidgetComponent`가 앞 머티리얼에도 지금 타깃을 넣고, 장면이 더 그리지 않을 때 뺀다. 기다리는 동안 바뀐 값은 옛 판에 보낸다.
 
 ## 3. 항목을 더하는 방법
 
