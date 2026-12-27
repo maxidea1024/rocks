@@ -12,7 +12,7 @@ namespace rocks::net::test::net_player_session_tests_file {
 
 using namespace net_game;
 using namespace player;
-using detail::ReceivedPlayTestAccess;
+using rocks::detail::ReceivedPlayTestAccess;
 
 namespace {
 
@@ -305,11 +305,29 @@ TEST(NetPlayerSession_ServerRegenerationsAreFollowed) {
                                            PawnOf(lobby.Server(), controller),
                                            lobby.GameStateThere()};
             const ObjectHandle old = lobby.Remote(view, actors[target]);
-            REQUIRE((!old.IsNull() && !Regenerate(lobby, actors[target]).IsNull()));
+            REQUIRE(!old.IsNull());
+            const ObjectHandle fresh = Regenerate(lobby, actors[target]);
+            REQUIRE(!fresh.IsNull());
             lobby.Settle();
             CHECK(!view.client.IsLive(old));
             const ObjectHandle now = ControllerAt(lobby.table, 0);
-            CHECK((now == controller) == (target != 0));
+            CHECK(now == (target == 0 ? fresh : controller));
+            CHECK(GameplayOf(view).ReceivedPlayerController() == lobby.Remote(view, now));
+            if (begun && target == 0) {
+                // f2에서는 NetHost가 새것을 잇는다.
+                BeginHere(view);
+            }
+
+            if (target == 0 || target == 2) {
+                // PlayerController나 Pawn을 다시 만들면 조종은 풀린 채다(EngineRuntime 41.6절).
+                const ObjectHandle pawn = target == 2 ? fresh : actors[2];
+                CHECK(PawnOf(lobby.Server(), now).IsNull());
+                CHECK(ControllerOf(here, lobby.Remote(view, pawn)).IsNull());
+                CHECK(lobby.Server().With<Controller>(
+                    now, [pawn](Controller& value) noexcept { CHECK(value.Possess(pawn)); }));
+                lobby.Settle();
+            }
+
             CHECK(IsLinked(lobby, view, now));
             CHECK(GameplayOf(view).Controllers().Size() == 1);
             const Facts seen = FactsOf(here, lobby.Remote(view, StateOf(lobby.Server(), now)));
@@ -319,11 +337,6 @@ TEST(NetPlayerSession_ServerRegenerationsAreFollowed) {
                 here, GameplayOf(view).GameStateHandle(), [](GameState& value) noexcept {
                     return value.HasBegunPlay() && value.PlayerStates().Size() == 1;
                 }));
-            if (begun && target == 0) {
-                // f2에서는 NetHost가 새것을 잇는다.
-                BeginHere(view);
-            }
-
             const ObjectHandle body = lobby.Remote(view, PawnOf(lobby.Server(), now));
             CHECK(InputOf(here, body).IsNull() != begun);
         }

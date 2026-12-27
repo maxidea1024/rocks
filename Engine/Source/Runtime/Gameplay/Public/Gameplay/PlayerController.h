@@ -494,6 +494,9 @@ private:
     void AnnouncePossession() noexcept;
     void AnnounceRelease() noexcept;
     void AnnounceControl(ObjectHandle previous, ObjectHandle pawn) noexcept;
+    // ticket번째로 알리는 pawn을 계속 알려도 되는지다. hook이 조종을 바꾸거나 둘 가운데 하나를
+    // 없앴으면 거짓이다.
+    bool IsAnnouncing(uint32 ticket, ObjectHandle pawn) const noexcept;
 
     // 붙은 ControllerComponent를 기억한다(등록·해제 때 컴포넌트가 부른다 —
     // Docs/Design/ModularGameplay 2.3절). 오류: 할당 실패.
@@ -630,7 +633,7 @@ private:
     // 이어 둔 Pawn과, 게임에 조종한다고 알린 Pawn이다.
     ROCKS_NATIVE() ObjectHandle linkedPawn_;
     ROCKS_NATIVE() ObjectHandle announcedPawn_;
-    // 지금 끝나는 중이라고 Pawn이 알려 왔다.
+    // 끝나는 중이라고 알려 온 Pawn이다. 그것을 놓는 동안만 있다.
     ROCKS_NATIVE() ObjectHandle endingPawn_;
     ROCKS_NATIVE() uint16 announcedCount_ = 0;
     // announcedPawn_이 바뀔 때마다 는다. hook 뒤에 달라졌으면 남은 hook을 부르지 않는다.

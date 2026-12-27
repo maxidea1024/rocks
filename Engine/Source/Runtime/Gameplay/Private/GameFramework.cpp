@@ -724,8 +724,13 @@ Result<void> GameState::OnFrameworkPostAwake() noexcept {
         }
     }
 
+    return CollectPlayerStates();
+}
+
+Result<void> GameState::CollectPlayerStates() noexcept {
     // 이미 있는 PlayerState를 Spawn 순번으로 모은다(UE GameStateBase.cpp:54–75 — UE는 순회 순서).
-    // 새 GameState라 목록은 비어 있다.
+    World& world = GetWorld();
+    playerStates_.Clear();
     Result<void> collected = Result<void>::Success();
     world.ForEachActor([&](ObjectHandle actor) noexcept {
         if (!collected || !IsLiveActor(world, actor)) {
@@ -761,6 +766,20 @@ Result<void> GameState::OnFrameworkPostAwake() noexcept {
     return Result<void>::Success();
 }
 
+void GameplayWorldSubsystem::ChooseReceivedGameState(ObjectHandle ending) noexcept {
+    world_->ForEachActor([&](ObjectHandle actor) noexcept {
+        if (actor == ending || !gameState_.IsNull() || !IsLiveActor(*world_, actor)) {
+            return;
+        }
+
+        auto collected = world_->With<GameState>(
+            actor, [](GameState& state) noexcept { return state.CollectPlayerStates(); });
+        if (collected) {
+            gameState_ = actor;
+        }
+    });
+}
+
 void GameState::OnFrameworkEndPlay(EndPlayReason) noexcept {
     World& world = GetWorld();
     auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
@@ -768,11 +787,15 @@ void GameState::OnFrameworkEndPlay(EndPlayReason) noexcept {
         return;
     }
 
-    if (gameplay->gameState_ == Handle()) {
+    const ObjectHandle self = Handle();
+    if (gameplay->gameState_ == self) {
         gameplay->gameState_ = {};
+        if (!world.HasAuthority()) {
+            // 서버가 다시 만들었고 옛것인 이쪽이 더 늦게 왔을 수 있다. 가려졌던 새것을 쓴다.
+            gameplay->ChooseReceivedGameState(self);
+        }
     }
 
-    const ObjectHandle self = Handle();
     if (world.IsEndedForRegeneration(self)) {
         // 새 객체가 RemapRegenerationHandles에서 가져간다.
         gameplay->regeneratedGameState_ = {self, DirectorType(), hasBegunPlay_, matchStarted_};

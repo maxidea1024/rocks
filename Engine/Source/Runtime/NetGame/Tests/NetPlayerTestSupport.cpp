@@ -10,9 +10,10 @@
 
 namespace rocks::net::test::player {
 
-using detail::ReceivedPlayTestAccess;
+using rocks::detail::ReceivedPlayTestAccess;
 
 PlayLog* PlayLog::first_ = nullptr;
+bool PlayedController::makesState = true;
 
 PlayLog::PlayLog(World& world) noexcept : world_(&world), next_(first_) {
     first_ = this;

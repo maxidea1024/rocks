@@ -143,6 +143,8 @@ private:
     // 받은 것 중 번호가 가장 큰 PlayerController를 고르고, 바뀌었으면 옛것의 연결을 푼다. 한번 고른
     // 번호보다 작은 것으로 돌아가지 않는다.
     void ChooseReceivedController() noexcept;
+    // 쓰던 GameState(ending)가 없어졌다. 받은 것이 더 있으면 그것을 쓴다.
+    void ChooseReceivedGameState(ObjectHandle ending) noexcept;
 
     // 엔진 단계 CameraUpdate 콜백이다.
     static Result<void> UpdateCameras(World& world, const TickContext& context,

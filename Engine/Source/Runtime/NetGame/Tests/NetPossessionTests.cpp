@@ -10,7 +10,7 @@
 namespace rocks::net::test::net_possession_tests_file {
 
 using namespace player;
-using detail::ReceivedPlayTestAccess;
+using rocks::detail::ReceivedPlayTestAccess;
 
 namespace {
 
@@ -448,6 +448,13 @@ TEST(NetPossession_TheNewestControllerWins) {
             game.Settle();
             CHECK(game.IsLinked(pawn));
             CHECK(log.count == (told ? 3u : 0u));
+            const bool playing = begun && arrival == Arrival::OldLate;
+            log.Clear();
+            if (playing) {
+                game.Begin();
+                CHECK(log.Is(TakeCalls));
+            }
+
             if (arrival == Arrival::OldLate) {
                 REQUIRE(game.link.server.SetReplicated(old, true));
                 // 옛것도 이 연결의 것이다.
@@ -457,8 +464,11 @@ TEST(NetPossession_TheNewestControllerWins) {
                 CHECK(game.IsLinked(pawn));
             }
 
-            log.Clear();
-            game.Begin();
+            if (!playing) {
+                CHECK(log.count == 0);
+                game.Begin();
+            }
+
             CHECK(log.Is(TakeCalls));
             if (arrival != Arrival::GoneFirst) {
                 REQUIRE(game.Server().DestroyActor(old));
@@ -482,13 +492,13 @@ TEST(NetPossession_NeverGoesBackToAnOlderController) {
     REQUIRE(game.link.server.SetOwner(old, fresh));
     game.Settle();
     CHECK(game.Mine() == game.Remote(fresh));
-    // 둘 다 이 연결에 남아 있는 채로 새것만 거둔다.
+    // 옛것이 이 연결에 남아 있는 채로 새것만 거둔다.
+    game.controller = old;
     REQUIRE(game.link.server.SetReplicated(fresh, false));
     game.Settle();
+    REQUIRE((!game.Remote(old).IsNull() && game.Remote(fresh).IsNull()));
     CHECK(game.Mine().IsNull());
-    if (!game.Remote(old).IsNull()) {
-        CHECK(ControllerOf(game.Client(), game.Remote(pawn)).IsNull());
-    }
+    CHECK(ControllerOf(game.Client(), game.Remote(pawn)).IsNull());
 
     PlayerLink unnumbered;
     unnumbered.controller = unnumbered.LoginOther();
@@ -535,66 +545,74 @@ TEST(NetPossession_ControlStartsClean) {
     CHECK(ViewTargetOf(game.Client(), mine) == game.Remote(first));
 }
 
-// 게임이 알림 안에서 Pawn을 없애면 남은 알림 대신 놓기가 온다.
-TEST(NetPossession_HooksMayDestroyThePawn) {
-    for (const char* const hook : {"pawn.controller", "pawn.restart", "pawn.input"}) {
-        PlayerLink game;
-        PlayLog log(game.Client());
-        const ObjectHandle controller = game.Login();
-        const ObjectHandle pawn = game.SpawnPawn();
-        game.Possess(controller, pawn);
-        game.Settle();
-        const char* wanted = hook;
-        log.user = &wanted;
-        log.react = [](World& world, const PlayCall& call, void* user) noexcept {
-            const char*& target = *static_cast<const char**>(user);
-            if (target != nullptr && strcmp(call.hook, target) == 0) {
-                target = nullptr;
-                CHECK(world.DestroyActor(call.self));
-            }
-        };
-        game.Begin();
-        REQUIRE(game.link.Step());
-        CHECK(wanted == nullptr);
-        CHECK((log.Count("pawn.controller") == 2 && log.Count("controller.new") == 1));
-        CHECK(log.Count("controller.changed") == 1);
-        const PlayCall& last = log.calls[log.count - 1];
-        CHECK((strcmp(last.hook, "controller.changed") == 0 && last.second.IsNull()));
-        CHECK(PhaseOf(game.Client(), game.Mine()) == ControllerState::Inactive);
-    }
-}
+// 게임이 알림 안에서 Pawn이나 PlayerController를 없앤다. 잡는 중이면 거기서 그치고 놓기가 한 벌
+// 오며, 놓는 중이면 그 놓기를 끝까지 알리고 다시 알리지 않는다.
+TEST(NetPossession_HooksMayDestroyEitherSide) {
+    constexpr uint32 Takes = 5;
+    constexpr uint32 Releases = 3;
+    for (const bool pawnDies : {true, false}) {
+        for (uint32 step = 0; step < Takes + Releases; ++step) {
+            const bool taking = step < Takes;
+            PlayerLink game;
+            PlayLog log(game.Client());
+            const ObjectHandle controller = game.Login();
+            const ObjectHandle pawn = game.SpawnPawn();
+            game.Possess(controller, pawn);
+            game.Settle();
+            const ObjectHandle mine = game.Mine();
+            const ObjectHandle body = game.Remote(pawn);
 
-// 게임이 알림 안에서 PlayerController를 없앤다. 잡은 것은 모두 놓은 것으로 끝난다.
-TEST(NetPossession_HooksMayDestroyTheController) {
-    for (const char* const hook : {"pawn.controller", "pawn.restart", "pawn.input",
-                                   "controller.new", "controller.changed"}) {
-        PlayerLink game;
-        PlayLog log(game.Client());
-        const ObjectHandle controller = game.Login();
-        const ObjectHandle pawn = game.SpawnPawn();
-        game.Possess(controller, pawn);
-        game.Settle();
+            struct Aim {
+                const char* hook;
+                ObjectHandle target;
+            } aim{taking ? TakeCalls[step] : ReleaseCalls[step - Takes], pawnDies ? body : mine};
+            const auto react = [](World& world, const PlayCall& call, void* user) noexcept {
+                Aim& wanted = *static_cast<Aim*>(user);
+                if (wanted.hook != nullptr && strcmp(call.hook, wanted.hook) == 0) {
+                    wanted.hook = nullptr;
+                    CHECK(world.DestroyActor(wanted.target));
+                }
+            };
+            log.user = &aim;
+            if (taking) {
+                log.react = react;
+                game.Begin();
+                REQUIRE(game.link.Step());
+                const char* expected[Takes + Releases];
+                uint32 count = 0;
+                for (uint32 index = 0; index <= step; ++index) {
+                    expected[count++] = TakeCalls[index];
+                }
 
-        struct Aim {
-            const char* hook;
-            ObjectHandle controller;
-        } aim{hook, game.Mine()};
-        log.user = &aim;
-        log.react = [](World& world, const PlayCall& call, void* user) noexcept {
-            Aim& target = *static_cast<Aim*>(user);
-            if (target.hook != nullptr && strcmp(call.hook, target.hook) == 0) {
-                target.hook = nullptr;
-                CHECK(world.DestroyActor(target.controller));
+                for (const char* const hook : ReleaseCalls) {
+                    expected[count++] = hook;
+                }
+
+                CHECK(log.Is(Span<const char* const>(expected, count)));
+            } else {
+                game.Begin();
+                log.Clear();
+                log.react = react;
+                game.Possess(controller, {});
+                game.Settle();
+                CHECK(log.Is(ReleaseCalls));
             }
-        };
-        game.Begin();
-        REQUIRE(game.link.Step());
-        CHECK((aim.hook == nullptr && log.Count("pawn.controller") == 2));
-        const ObjectHandle body = game.Remote(pawn);
-        REQUIRE(game.link.client.IsLive(body));
-        CHECK(
-            (ControllerOf(game.Client(), body).IsNull() && InputOf(game.Client(), body).IsNull()));
-        CHECK(game.Mine().IsNull());
+
+            CHECK((aim.hook == nullptr && !game.link.client.IsLive(aim.target)));
+            if (pawnDies) {
+                CHECK(game.Mine() == mine);
+                CHECK(PhaseOf(game.Client(), mine) == ControllerState::Inactive);
+            } else {
+                REQUIRE(game.link.client.IsLive(body));
+                CHECK((game.Mine().IsNull() && ControllerOf(game.Client(), body).IsNull()));
+                CHECK(InputOf(game.Client(), body).IsNull());
+            }
+
+            // 뒤에 오는 것이 알림을 되살리지 않는다.
+            log.Clear();
+            game.Settle();
+            CHECK(log.count == 0);
+        }
     }
 }
 
@@ -631,6 +649,198 @@ TEST(NetPossession_EndlessChangesAreCut) {
     game.Possess(controller, third);
     game.Settle();
     CHECK((game.IsLinked(third) && log.Is(MoveCalls)));
+}
+
+// 서버가 복제를 껐다 켜면 같은 PlayerController가 같은 번호로 다시 온다. 이쪽에는 새 객체다.
+TEST(NetPossession_TheSameControllerComesBack) {
+    PlayerLink game;
+    PlayLog log(game.Client());
+    const ObjectHandle controller = game.Login();
+    const ObjectHandle pawn = game.SpawnPawn();
+    game.Possess(controller, pawn);
+    game.Settle();
+    game.Begin();
+    for (uint32 round = 0; round < 2; ++round) {
+        const ObjectHandle before = game.Mine();
+        log.Clear();
+        REQUIRE(game.link.server.SetReplicated(controller, false));
+        game.Settle();
+        CHECK((log.Is(ReleaseCalls) && game.Mine().IsNull() && !game.link.client.IsLive(before)));
+        CHECK(ControllerOf(game.Client(), game.Remote(pawn)).IsNull());
+        log.Clear();
+        REQUIRE(game.link.server.SetReplicated(controller, true));
+        game.Settle();
+        CHECK((game.IsLinked(pawn) && game.Mine() != before && log.count == 0));
+        game.Begin();
+        CHECK(log.Is(TakeCalls));
+    }
+}
+
+// 이쪽의 Pawn이 살아 있는 채로 떨어지면 놓은 것이고, 서버가 다시 잡으면 다시 잡는다.
+TEST(NetPossession_ALivePawnLetsGoAndIsTakenAgain) {
+    PlayerLink game;
+    PlayLog log(game.Client());
+    const ObjectHandle controller = game.Login();
+    const ObjectHandle pawn = game.SpawnPawn();
+    game.Possess(controller, pawn);
+    game.Settle();
+    game.Begin();
+    log.Clear();
+    const ObjectHandle body = game.Remote(pawn);
+    CHECK(game.Client().With<PlayedPawn>(body, [](PlayedPawn& value) noexcept { value.LetGo(); }));
+    CHECK((log.Is(ReleaseCalls) && ControllerOf(game.Client(), body).IsNull()));
+    CHECK((InputOf(game.Client(), body).IsNull() && game.link.client.IsLive(body)));
+    CHECK(PhaseOf(game.Client(), game.Mine()) == ControllerState::Inactive);
+    log.Clear();
+    game.Possess(controller, pawn);
+    game.Settle();
+    CHECK((log.Is(TakeCalls) && game.IsLinked(pawn)));
+    CHECK(PhaseOf(game.Client(), game.Mine()) == ControllerState::Playing);
+}
+
+// PlayerState가 없는 PlayerController도 잇고 알린다.
+TEST(NetPossession_ControllersWithoutAPlayerState) {
+    PlayerLink game;
+    PlayLog log(game.Client());
+    PlayedController::makesState = false;
+    const ObjectHandle controller = game.Login();
+    PlayedController::makesState = true;
+    REQUIRE(StateOf(game.Server(), controller).IsNull());
+    const ObjectHandle pawn = game.SpawnPawn();
+    game.Possess(controller, pawn);
+    game.Settle();
+    game.Begin();
+    World& here = game.Client();
+    const ObjectHandle mine = game.Mine();
+    const ObjectHandle body = game.Remote(pawn);
+    REQUIRE((mine == game.Remote(controller) && !body.IsNull()));
+    CHECK((PawnOf(here, mine) == body && ControllerOf(here, body) == mine));
+    CHECK((StateOf(here, mine).IsNull() && PawnStateOf(here, body).IsNull()));
+    CHECK(log.Is(TakeCalls));
+    log.Clear();
+    game.Possess(controller, {});
+    game.Settle();
+    CHECK((log.Is(ReleaseCalls) && ControllerOf(here, body).IsNull()));
+}
+
+// 새 Pawn이 아직 이 연결에 오지 않는 것이면 옛것을 놓고, 온 뒤에 잡는다.
+TEST(NetPossession_ThePawnArrivesIntoScopeLater) {
+    PlayerLink game;
+    PlayLog log(game.Client());
+    const ObjectHandle controller = game.Login();
+    const ObjectHandle first = game.SpawnPawn();
+    game.Possess(controller, first);
+    game.Settle();
+    game.Begin();
+    auto hidden = game.link.server.Server().AddGroup("Hidden");
+    REQUIRE(hidden);
+    const ObjectHandle second = game.SpawnPawn();
+    REQUIRE(game.link.server.replication->SetActorGroup(second, hidden.Value()));
+    log.Clear();
+    game.Possess(controller, second);
+    game.Settle();
+    REQUIRE(game.Remote(second).IsNull());
+    CHECK((log.Is(ReleaseCalls) && ControllerOf(game.Client(), game.Remote(first)).IsNull()));
+
+    log.Clear();
+    REQUIRE(game.link.server.Server().SetGroupMember(hidden.Value(), game.link.connection, true));
+    game.Settle();
+    CHECK((log.Is(TakeCalls) && game.IsLinked(second)));
+
+    // 다시 나가면 이쪽에서는 Pawn이 없어진 것이다.
+    log.Clear();
+    REQUIRE(game.link.server.Server().SetGroupMember(hidden.Value(), game.link.connection, false));
+    game.Settle();
+    CHECK((log.Is(ReleaseCalls) && game.Remote(second).IsNull() && !game.Mine().IsNull()));
+}
+
+// 누가 조종하는지(SyncPlayer)가 조종보다 늦게 가도 잇는 것과 알림은 같다.
+TEST(NetPossession_ControlOfTheConnectionMayComeLater) {
+    PlayerLink game;
+    PlayLog log(game.Client());
+    const ObjectHandle controller = game.Login();
+    game.Settle();
+    game.Begin();
+    const ObjectHandle pawns[] = {game.SpawnPawn(), game.SpawnPawn()};
+    for (const ObjectHandle pawn : pawns) {
+        log.Clear();
+        CHECK(game.Server().With<Controller>(
+            controller, [pawn](Controller& value) noexcept { CHECK(value.Possess(pawn)); }));
+        for (uint32 step = 0; step < 4; ++step) {
+            REQUIRE(game.link.Step());
+        }
+
+        CHECK((game.IsLinked(pawn) && log.Count("pawn.restart") == 1));
+        const uint32 told = log.count;
+        game.Settle();
+        CHECK((game.IsLinked(pawn) && log.count == told));
+    }
+}
+
+// 서버가 GameState를 다시 만들었는데 옛것이 더 늦게 왔다 없어진다. 남은 새것과 목록을 쓴다.
+TEST(NetPossession_AnOldGameStateDoesNotTakeTheNewOneAway) {
+    PlayerLink game;
+    const ObjectHandle old = SpawnGameState(game);
+    REQUIRE(game.link.server.SetReplicated(old, false));
+    const ObjectHandle controller = game.Login();
+    const ObjectHandle fresh = SpawnGameState(game);
+    game.Settle();
+    const ObjectHandle kept = game.Remote(fresh);
+    REQUIRE((!kept.IsNull() && game.Remote(old).IsNull()));
+    CHECK(game.Gameplay().GameStateHandle() == kept);
+
+    REQUIRE(game.link.server.SetReplicated(old, true));
+    game.Settle();
+    REQUIRE(!game.Remote(old).IsNull());
+    // 옛것이 쓰이는 동안 사람이 하나 더 온다.
+    const ObjectHandle other = game.LoginOther();
+    game.Settle();
+    REQUIRE(game.Server().DestroyActor(old));
+    game.Settle();
+    CHECK(game.Gameplay().GameStateHandle() == kept);
+    const ObjectHandle states[] = {game.Remote(StateOf(game.Server(), controller)),
+                                   game.Remote(StateOf(game.Server(), other))};
+    CHECK(Read<GameState>(game.Client(), kept, [&](GameState& value) noexcept {
+        const auto listed = value.PlayerStates();
+        return listed.Size() == 2 && (listed[0] == states[0] || listed[1] == states[0]) &&
+               (listed[0] == states[1] || listed[1] == states[1]);
+    }));
+
+    REQUIRE(game.Server().DestroyActor(fresh));
+    game.Settle();
+    CHECK(game.Gameplay().GameStateHandle().IsNull());
+}
+
+// 받은 hasBegunPlay는 서버의 값이다. 이쪽에서 시작하지 못해도 그대로다.
+TEST(NetPossession_AFailedStartKeepsWhatTheServerSaid) {
+    PlayerLink game;
+    const ObjectHandle match = SpawnGameState(game);
+    CHECK(game.Server().With<GameState>(match, [](GameState& value) noexcept {
+        ReceivedPlayTestAccess::SetHasBegunPlay(value, true);
+    }));
+    game.Settle();
+    CHECK(Read<GameState>(game.Client(), game.Remote(match), [](GameState& value) noexcept {
+        // 이 World는 이미 돌고 있어 시작시킬 수 없다.
+        const auto started = value.HandleBeginPlay();
+        return !started && started.Error() == ErrorCode::WrongContext && value.HasBegunPlay() &&
+               !value.HasMatchStarted();
+    }));
+}
+
+// 엔진 클래스가 누구에게 가는지다. 게임이 바꾸지 않으면 이대로다.
+TEST(NetPossession_TheClassesSayWhoReceivesThem) {
+    PlayerLink game;
+    const ObjectHandle controller = game.Login();
+    const auto check = [&](ObjectHandle actor, NetFilterKind filter, bool transform) noexcept {
+        CHECK(Read<Actor>(game.Server(), actor, [&](Actor& value) noexcept {
+            const ActorReplication& set = value.Replication();
+            return set.enabled && set.filter == filter && set.replicateTransform == transform;
+        }));
+    };
+    check(controller, NetFilterKind::OwnerOnly, false);
+    check(StateOf(game.Server(), controller), NetFilterKind::Always, false);
+    check(SpawnGameState(game), NetFilterKind::Always, false);
+    check(game.SpawnPawn(), NetFilterKind::Spatial, true);
 }
 
 } // namespace rocks::net::test::net_possession_tests_file

@@ -1,6 +1,6 @@
 # 게임 네트워킹
 
-기준일: 2026-12-27 · 개정 93 · 상태: **구현 중(NW1–NW5·NW6a–NW6d 끝, NW6e 구현 중)**
+기준일: 2026-12-28 · 개정 94 · 상태: **구현 중(NW1–NW5·NW6a–NW6d 끝, NW6e 구현 중)**
 
 서버 권한 멀티플레이를 위한 전송·복제·RPC·예측·매치메이킹과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
 
@@ -176,3 +176,4 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 
 | 91 | 2026-12-27 | NW6f의 스펙(새 6g장)과 설계 리뷰 반영: 프레임워크 클래스의 필드와 기본값, 잇기와 알리기, 클라이언트의 시작과 시작 자리, 서버의 초기 집합, schema와 콘텐츠 해시, 불일치 진단, 결정 NWD93–NWD97 |
 | 92 | 2026-12-27 | NW6f 스펙의 두 번째 리뷰 반영: PlayerController가 둘일 때 고르는 번호, 서버와 같은 알리기 순서(새 hook 없음), 초기 집합에서 빠지는 길의 표, 로딩이 끝났는지 묻는 `World::IsLoadSettled`, 저장의 기준을 덮는 기본값 지문, 에셋마다의 `contentHash`, 결정 NWD98·NWD99 |
 | 93 | 2026-12-27 | NW6f1을 구현하며 정한 것(6.63·6.65절): 재생성 때 옮기는 값, 이름과 계정 ID의 상한, 작은 번호의 PlayerController로 돌아가지 않음, 놓기가 정하는 `ControllerState`, 같은 Pawn을 다시 조종할 때의 hook |
+| 94 | 2026-12-28 | NW6f1 코드 리뷰 반영(6.63·6.65절): 같은 번호로 다시 온 PlayerController, 옛 PlayerController에서 `Player`를 떼기, 알리는 중에 없어진 Pawn과 PlayerController, 쓰던 GameState가 없어졌을 때 고르는 것, `directorType`의 클래스 조건, `net.player` |

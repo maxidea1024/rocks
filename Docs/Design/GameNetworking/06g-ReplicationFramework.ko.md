@@ -45,7 +45,8 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 
 - **`Pawn::controller`는 보내지 않는다.** 남의 Controller는 받는 쪽에 없고, 자기 것은 `Controller::pawn`이 알려 준다. UE는 양쪽을 다 보내 어느 쪽이 먼저 오는지에 따라 길이 갈린다(`Pawn.cpp` `OnRep_Controller`의 주석이 그 문제를 적는다). 한쪽만 보내면 이어지는 길이 하나다.
 - **`matchStarted`는 보내지 않는다.** 이쪽 World가 시작하며 스스로 세운다(UE도 `OnRep_ReplicatedHasBegunPlay`에서 이쪽의 `NotifyMatchStarted`를 부른다). 그러려면 이쪽의 시작도 GameState를 거쳐야 한다(6.66절).
-- **GameState의 PlayerState 목록은 보내지 않는다.** 받은 PlayerState가 스스로 들어간다. GameState가 나중에 오면 `OnFrameworkPostAwake`가 이미 있는 것을 모은다. 순서는 이쪽의 Spawn 순서라 서버와 다를 수 있다. 순서가 필요하면 `playerId`로 정렬한다.
+- **GameState의 PlayerState 목록은 보내지 않는다.** 받은 PlayerState가 스스로 들어간다. GameState가 나중에 오면 `OnFrameworkPostAwake`가 이미 있는 것을 모은다. 순서는 이쪽의 Spawn 순서라 서버와 다를 수 있다. 순서가 필요하면 `playerId`로 정렬한다. 서버가 GameState를 다시 만들었을 때 옛것이 새것보다 늦게 생겼다 없어질 수 있다. 쓰던 GameState가 없어지면 남은 받은 것을 쓰고 목록을 다시 모은다.
+- **`directorType`의 클래스는 두 쪽에 있어야 한다.** GameDirector의 파생 클래스를 서버 전용 모듈에 두면 접속마다 모르는 클래스라는 Error가 남고 값은 비어 있다.
 - **계정 ID는 본인에게만 보낸다.** UE의 `UniqueId`는 모두에게 간다. 계정 ID는 밖의 서비스에서 사람을 찾는 열쇠라, 필요한 게임이 스스로 필드를 두어 보내게 한다.
 - **간직하는 PlayerState**(엔진 런타임 44.12절)는 복제를 끄지 않는다. `inactive`를 받은 쪽이 GameState 목록에서 빼고, 거짓이 되면 다시 넣는다. 끄고 켜면 받는 쪽 객체가 없어졌다 새로 생겨 게임이 쥔 handle이 끊긴다. 많아도 16개다.
 - 지금 이 필드들은 `ROCKS_NATIVE` handle이다. 복제하려면 리플렉션 필드여야 하므로 `ROCKS_PROPERTY(Transient, ReadOnly, Replicated, …)`로 바꾸고 참조는 `WeakObjectRef`로 둔다. 저장과 prefab에는 들어가지 않는다. 재생성은 `Transient` 필드를 옮기지 않으므로 41장의 값 옮기기는 그대로 둔다. 다른 객체의 참조는 엔진의 참조 교체가 먼저 옮겼을 수 있어, `RemapRegenerationHandles`는 아직 옛것일 때만 바꾸고 바뀌었다고 알린다. `possessCount`는 옮기지 않는다. 새 PlayerController는 받는 쪽에서도 새 객체다. `playerSerial`은 새 번호를 적는다.
@@ -76,10 +77,10 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 - `linkedPawn`: 연결과 Tick 간선을 이어 둔 Pawn.
 - `announced`: 게임에 조종한다고 알린 Pawn과 그때의 `possessCount`.
 
-**고른 PlayerController.** 서버가 PlayerController를 재생성하면 옛것의 파괴와 새것의 생성이 다른 레코드라 둘이 함께 있는 때가 있다. 살아 있는 것 중 `playerSerial`이 가장 큰 것 하나만 고른다. 0은 고르지 않는다. 한번 고른 번호보다 작은 것으로 돌아가지도 않는다. 새것이 먼저 없어지고 옛것의 파괴가 늦게 올 때 옛것을 잠깐 다시 잇지 않게 한다. 도착 순서나 "먼저 이은 것"으로 정하지 않으므로 둘 사이를 오가지 않고, 옛것이 에셋을 기다리다 늦게 생겨도 새것이 남는다.
+**고른 PlayerController.** 서버가 PlayerController를 재생성하면 옛것의 파괴와 새것의 생성이 다른 레코드라 둘이 함께 있는 때가 있다. 살아 있는 것 중 `playerSerial`이 가장 큰 것 하나만 고른다. 0은 고르지 않는다. 한번 고른 번호보다 작은 것으로 돌아가지도 않는다. 새것이 먼저 없어지고 옛것의 파괴가 늦게 올 때 옛것을 잠깐 다시 잇지 않게 한다. 도착 순서나 "먼저 이은 것"으로 정하지 않으므로 둘 사이를 오가지 않고, 옛것이 에셋을 기다리다 늦게 생겨도 새것이 남는다. 고른 것이 이쪽에 없을 때는 같은 번호도 고른다. 서버가 복제를 껐다 켜면 같은 PlayerController가 같은 번호로 다시 온다.
 
 - 고르지 않은 PlayerController는 아무것도 잇지 않고 알리지 않는다. 늦게 온 `pawn` 알림도 무시한다.
-- 고른 것이 바뀌면 옛것의 연결과 알림을 먼저 끝까지 푼 뒤(아래의 놓기) 새것을 잇는다. 그래서 새것이 입력 컴포넌트를 다시 만들고, 그 Pawn에는 조종이 바뀐 것과 같은 hook이 온다. 옛 PlayerController의 입력 스택에 묶인 컴포넌트를 물려받지 않는다.
+- 고른 것이 바뀌면 옛것의 연결과 알림을 먼저 끝까지 푼 뒤(아래의 놓기) 새것을 잇는다. 그래서 새것이 입력 컴포넌트를 다시 만들고, 그 Pawn에는 조종이 바뀐 것과 같은 hook이 온다. 옛 PlayerController의 입력 스택에 묶인 컴포넌트를 물려받지 않는다. 옛것은 `Player`에서도 떼어(`ClearPlayer`), 파괴가 늦게 와도 같은 입력을 둘이 받지 않는다.
 - PlayerController가 아닌 Controller는 복제하지 않으므로 고를 일이 없다.
 
 **잇기.** 받은 `pawn`이 `linkedPawn`과 다르면 바로 한다. World가 시작하기 전에도 한다. 게임 코드를 부르지 않는다.
@@ -99,7 +100,8 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 - **BeginPlay를 기다리지 않는다.** 서버의 `RestartPlayer`도 Pawn을 만든 직후 조종하므로 `OnRestart`가 Pawn의 `OnStart`보다 먼저다. 클라이언트에서만 뒤로 미루면 `OnRestart`에서 정한 값을 `OnStart`가 읽는 게임이 클라이언트에서만 틀린다. `OnReplicated`는 한 묶음의 새 객체를 모두 끝낸 뒤에 오므로(6c장) `OnAwake`가 끝나지 않은 Pawn에 부르는 일은 없다. 처음 접속에서는 `PlayerStart`를 기다리므로 `OnStart`가 먼저일 수 있다. `OnRestart` 주석에 "접속 중에 잡은 첫 Pawn은 `OnStart` 뒤에 올 수 있다"를 적는다.
 - **부르는 때.** Controller의 `pawn`·`possessCount`·`playerSerial`이 바뀌었다는 `OnReplicated`, 고른 것이 바뀐 때, `Player`와 이은 때, 이어 둔 Pawn이 이쪽에서 파괴되는 때(`PawnPendingDestroy`)다. 언제 불러도 할 일이 없으면 아무 일도 없다. 마지막 것이 없으면 클라이언트의 게임 코드가 받은 Pawn을 없앴을 때 필드가 그대로라 놓기가 오지 않는다. 서버가 없앴거나 범위를 벗어난 것은 받은 참조가 null로 다시 쓰여 알림이 온다.
 - **hook 안의 변화.** hook마다 대상을 handle로 다시 찾는다. `announced`나 `linkedPawn`이 시작할 때 적은 값과 달라졌거나 자신이 고른 것이 아니게 됐으면 남은 hook을 부르지 않는다. 안에서 다시 불린 `LinkReplicated`는 잇기만 하고 표시를 남긴다. 바깥의 것이 끝난 뒤 다시 본다. 되풀이는 여덟 번까지이고 넘으면 Error를 남기고 다음 알림을 기다린다.
-- **살아 있지 않은 대상.** 파괴를 기다리거나 끝나는 중인 Pawn은 null로 본다. 이쪽이 없앤 뒤에도 필드에는 옛 handle이 남아 있다.
+- **살아 있지 않은 대상.** 파괴를 기다리거나 끝나는 중인 Pawn은 null로 본다. 이쪽이 없앤 뒤에도 필드에는 옛 handle이 남아 있다. 파괴는 frame의 정리 단계까지 미뤄지므로, 잡기의 hook이 Pawn이나 자신을 없애면 남은 hook을 바로 그치고 놓기는 정리할 때 한 번 온다. Pawn이 스스로 떨어졌다는 말(`DetachFromControllerPendingDestroy`)은 그때의 놓기에만 쓰고 남기지 않는다. 살아 있는 Pawn이면 서버가 다시 잡게 할 수 있다.
+- **놓기의 hook이 조종을 또 바꾸면** 그 놓기를 끝까지 알리고, 다음 잡기의 `OnPossessedPawnChanged`는 앞이 null이다. 이미 null로 바뀌었다고 알렸기 때문이다.
 - **같은 Pawn을 놓았다 다시 조종.** 두 송신 사이에 일어나면 `pawn`의 값은 그대로다. `possessCount`가 달라 놓기와 잡기가 한 번씩 온다. 그 사이에 여러 번 일어난 것은 하나로 보인다.
 - `Pawn`의 `playerState`는 Pawn이 스스로 `OnReplicated`에서 처리한다: PlayerState의 `pawn`(이쪽의 거꾸로 찾는 handle)을 자신으로 적는다. 옛 PlayerState의 것이 자신일 때만 비운다. 그래서 두 Pawn이 한 frame에 PlayerState를 주고받아도 알림의 순서와 상관없이 결과가 같다.
 - **역할.** 이 연결이 조종하는 Pawn은 `Controlling`, 아니면 `Observing`이다(6.14절). 역할은 소유에서 나오므로 `Controller::pawn`과 다른 frame에 바뀔 수 있다. 역할만 바뀌면 `OnRoleChanged`(6c장의 알림 7)만 부르고, 조종이 바뀌었다는 알림은 위에서만 한다. 둘을 하나로 묶으면 늦은 쪽을 기다리는 상태가 하나 더 생긴다.

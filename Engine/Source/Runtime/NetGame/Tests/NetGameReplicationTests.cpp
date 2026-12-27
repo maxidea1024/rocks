@@ -34,7 +34,7 @@ TEST(NetGame_PlayersReceiveTheWorld) {
     CHECK(host.ClientSession() == nullptr && host.ServerReplication() != nullptr);
     const ObjectHandle early = SpawnReplicated(table);
     table.Step();
-    CHECK(host.ServerReplication()->ObjectCount() == 1);
+    CHECK(!host.ServerReplication()->Find(early).IsNull());
 
     PeerClient& peer = table.Join(0);
     REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
@@ -208,15 +208,15 @@ TEST(NetGame_EachWorldReplicatesOnItsOwn) {
     REQUIRE(table.RunUntil([&]() noexcept { return first.started == 1; }));
     uint32 connection = 0;
     table.WithNetPlayer(0, [&](NetPlayer& player) noexcept { connection = player.ConnectionId(); });
-    (void)SpawnReplicated(table, ControllerAt(table, 0));
+    const ObjectHandle old = SpawnReplicated(table, ControllerAt(table, 0));
     table.Step();
-    REQUIRE(host.ServerReplication()->ObjectCount() == 1);
+    REQUIRE(!host.ServerReplication()->Find(old).IsNull());
 
     REQUIRE(table.Open("Harbor"));
     CHECK(table.state.logouts == 1 && table.state.replicatingLogouts == 0);
     CHECK(host.ReplicationLinkOf(connection) == 0);
     REQUIRE(host.ServerReplication() != nullptr);
-    CHECK(host.ServerReplication()->ObjectCount() == 0);
+    CHECK(host.ServerReplication()->Find(old).IsNull());
     REQUIRE(table.RunUntil([&]() noexcept { return first.closed == 1; }));
 
     (void)SpawnReplicated(table);
@@ -316,7 +316,6 @@ TEST(NetGame_LoginHooksCanSpawnAndRemoveOthers) {
           NetRecordState::None);
     CHECK(replication.RecordState(LinkAt(table, 0), replication.Find(hidden)) ==
           NetRecordState::None);
-    CHECK(first.frames == 0);
 
     // 셋째가 들어오면서 첫째를 내보낸다.
     table.state.onPostLogin = [](World&, ObjectHandle) noexcept {

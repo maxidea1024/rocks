@@ -550,6 +550,37 @@ TEST(PlayerSession_RemoteLoginLinksThePlayerAndLogoutRemovesThePawn) {
     CHECK(fixture.Logout(ObjectHandle{}).Error() == ErrorCode::StaleHandle);
 }
 
+// PlayerState가 받지 못할 긴 이름과 계정은 접속 값부터 거절하고, 있던 값은 그대로다.
+TEST(PlayerSession_JoinInfoHasLimits) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    char text[PlayerState::MaxAccountIdBytes + 1];
+    for (char& letter : text) {
+        letter = 'n';
+    }
+
+    const auto fits = [&](usize account, usize name) noexcept {
+        return !fixture.Join(StringView(text, account), StringView(text, name)).IsNull();
+    };
+    CHECK(fits(PlayerState::MaxAccountIdBytes, PlayerState::MaxNameBytes));
+    CHECK(!fits(PlayerState::MaxAccountIdBytes + 1, 1));
+    CHECK(!fits(1, PlayerState::MaxNameBytes + 1));
+
+    const ObjectHandle player = fixture.Join("acct-1", "Mina");
+    REQUIRE(!player.IsNull());
+    auto kept = fixture.With([&](GameInstance& game) noexcept {
+        return game.WithPlayer(player, [&](Player& value) noexcept {
+            PlayerJoinInfo info;
+            info.accountId = "acct-2";
+            info.displayName = StringView(text, PlayerState::MaxNameBytes + 1);
+            CHECK(value.SetJoinInfo(info).Error() == ErrorCode::InvalidArgument);
+            return value.JoinInfo().accountId == StringView("acct-1") &&
+                   value.JoinInfo().displayName == StringView("Mina");
+        });
+    });
+    CHECK((kept && kept.Value()));
+}
+
 // 로그인할 수 없는 때(World 없음·Director 없음)와 실패한 로그인의 되돌리기다.
 TEST(PlayerSession_LoginRefusalsLeaveNothingBehind) {
     Fixture fixture;

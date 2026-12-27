@@ -28,8 +28,14 @@ void GameplayWorldSubsystem::ChooseReceivedController() noexcept {
     for (const ObjectHandle controller : controllers_) {
         const auto serial = world_->With<PlayerController>(
             controller, [](PlayerController& value) noexcept { return value.playerSerial_; });
-        if (serial && serial.Value() > receivedSerial_ &&
-            received_possession::IsLive(*world_, controller)) {
+        if (!serial || !received_possession::IsLive(*world_, controller)) {
+            continue;
+        }
+
+        // 고른 것이 없어졌다가 같은 객체로 다시 올 수 있다(서버가 복제를 껐다 켰다).
+        const bool returned =
+            chosen.IsNull() && receivedSerial_ != 0 && serial.Value() == receivedSerial_;
+        if (serial.Value() > receivedSerial_ || returned) {
             chosen = controller;
             receivedSerial_ = serial.Value();
         }
@@ -41,9 +47,12 @@ void GameplayWorldSubsystem::ChooseReceivedController() noexcept {
 
     const ObjectHandle previous = receivedController_;
     receivedController_ = chosen;
-    // 새것이 잇기 전에 옛것을 끝까지 푼다. 같은 Pawn이면 입력 컴포넌트를 새것이 다시 만든다.
-    (void)world_->With<PlayerController>(
-        previous, [](PlayerController& value) noexcept { value.ReleaseReplicated(); });
+    // 새것이 잇기 전에 옛것을 끝까지 푼다. 같은 Pawn이면 입력 컴포넌트를 새것이 다시 만든다. 옛것이
+    // 남아 있는 동안 같은 입력을 함께 받지 않게 이쪽 사람도 뗀다.
+    (void)world_->With<PlayerController>(previous, [](PlayerController& value) noexcept {
+        value.ReleaseReplicated();
+        value.ClearPlayer();
+    });
 }
 
 void PlayerController::SetPlayerSerial(uint32 serial) noexcept {
@@ -67,13 +76,10 @@ void PlayerController::LinkReplicated(ObjectHandle ending) noexcept {
         return;
     }
 
-    if (!ending.IsNull()) {
-        endingPawn_ = ending;
-    }
-
     gameplay->ChooseReceivedController();
     const ObjectHandle chosen = gameplay->receivedController_;
     if (chosen == Handle()) {
+        endingPawn_ = ending.IsNull() ? endingPawn_ : ending;
         SyncPossession();
     } else {
         (void)world.With<PlayerController>(
@@ -142,6 +148,14 @@ void PlayerController::SyncPossession() noexcept {
 
     resyncPossession_ = false;
     syncingPossession_ = false;
+    // 끝나는 중이라는 말은 이번에만 듣는다. 살아 있는 Pawn이 스스로 떨어진 것이면 서버가 다시 잡게
+    // 할 수 있다.
+    endingPawn_ = {};
+}
+
+bool PlayerController::IsAnnouncing(uint32 ticket, ObjectHandle pawn) const noexcept {
+    return announceTicket_ == ticket && linkedPawn_ == pawn && ReceivedPawn() == pawn &&
+           received_possession::IsLive(GetWorld(), Handle());
 }
 
 void PlayerController::AnnouncePossession() noexcept {
@@ -153,9 +167,8 @@ void PlayerController::AnnouncePossession() noexcept {
 
     const uint32 ticket = announceTicket_ + (previous.IsNull() ? 0 : 1);
     AnnounceRelease();
-    // hook이 이 PlayerController를 끝냈거나 Pawn을 바꿨으면 다음 차례가 새 값으로 한다.
-    if (pawn.IsNull() || !playerReady_ || !HasPlayer() || announceTicket_ != ticket ||
-        linkedPawn_ != pawn) {
+    // hook이 이 PlayerController나 Pawn을 없앴거나 조종을 바꿨으면 다음 차례가 새 값으로 한다.
+    if (pawn.IsNull() || !playerReady_ || !HasPlayer() || !IsAnnouncing(ticket, pawn)) {
         return;
     }
 
@@ -191,28 +204,26 @@ void PlayerController::AnnounceControl(ObjectHandle previous, ObjectHandle pawn)
     announcedPawn_ = pawn;
     announcedCount_ = possessCount_;
     const uint32 ticket = ++announceTicket_;
-    const auto current = [&]() noexcept {
-        return announceTicket_ == ticket && linkedPawn_ == pawn;
-    };
     const ObjectHandle self = Handle();
     (void)GetWorld().With<Pawn>(pawn, [self](Pawn& value) noexcept {
         value.controller_ = self; // 놓기가 비웠을 수 있다
         value.OnControllerChanged({}, self);
     });
-    if (current()) {
+    if (IsAnnouncing(ticket, pawn)) {
         RestartPawn(pawn);
     }
 
-    if (current()) {
+    if (IsAnnouncing(ticket, pawn)) {
         BeginControl(pawn);
     }
 
+    // hook이 Pawn이나 자신을 없앴으면 남은 것을 부르지 않는다. 놓기는 끝날 때 온다.
     // 같은 Pawn을 다시 잡은 것은 서버의 Possess도 바뀐 것으로 알리지 않는다.
-    if (current() && previous != pawn) {
+    if (IsAnnouncing(ticket, pawn) && previous != pawn) {
         OnNewPawn(pawn);
     }
 
-    if (current() && previous != pawn) {
+    if (IsAnnouncing(ticket, pawn) && previous != pawn) {
         OnPossessedPawnChanged(previous, pawn);
     }
 }

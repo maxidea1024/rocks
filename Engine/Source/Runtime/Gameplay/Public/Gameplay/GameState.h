@@ -90,6 +90,8 @@ private:
     // 붙은 GameStateComponent에 OnGameStarted를 부른다(Docs/Design/ModularGameplay 2.3절).
     void NotifyGameStarted() noexcept;
 
+    // 살아 있는 PlayerState를 Spawn 순번으로 다시 모은다. 오류: 할당 실패.
+    Result<void> CollectPlayerStates() noexcept;
     void SetDirectorType(TypeId type) noexcept;
     // 서버의 게임이 시작했다. 이쪽 World도 시작하게 하고, 이미 시작했으면 경기 시작만 맞춘다.
     void OnHasBegunPlayReplicated() noexcept;

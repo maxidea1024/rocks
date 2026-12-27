@@ -70,6 +70,11 @@ public:
         autoPossessAi = AutoPossessAi::Disabled;
     }
 
+    // 살아 있는 채로 조종에서 떨어진다.
+    void LetGo() noexcept {
+        DetachFromControllerPendingDestroy();
+    }
+
     void OnStart() noexcept override {
         PlayLog::Note(GetWorld(), "pawn.start", Handle());
     }
@@ -102,7 +107,11 @@ class PlayedController final : public PlayerController {
 
 public:
     explicit PlayedController(Allocator& allocator) noexcept : PlayerController(allocator) {
+        wantsPlayerState = makesState;
     }
+
+    // 거짓인 동안 만든 것은 PlayerState가 없다.
+    static bool makesState;
 
 protected:
     void OnNewPawn(ObjectHandle pawn) noexcept override {
