@@ -69,6 +69,7 @@ void WriteCreate(NetBitWriter& bits, const NetSchemaTable& table, uint32 index, 
     bits.WriteBits(generation, NetObjectId::GenerationBits);
     bits.WriteBool(false); // 소유
     bits.WriteBool(false); // 조종
+    bits.WriteBool(false); // 출처
     bits.WriteBounded(schemas.Size() - 1, NetMaxObjectParts - 1);
     for (const uint32 schema : schemas) {
         bits.WriteBounded(schema, table.Count() - 1);

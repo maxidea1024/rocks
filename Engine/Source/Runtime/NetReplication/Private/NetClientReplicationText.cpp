@@ -1,6 +1,7 @@
 #include "NetClientReferences.h"
 #include "NetCompareReferences.h"
 #include "NetFieldChange.h"
+#include "NetOriginWire.h"
 #include "NetStateTextParts.h"
 #include "NetSumReferences.h"
 
@@ -15,6 +16,19 @@ NetObjectId NetClientReplication::IdAt(uint32 index) const noexcept {
     const Slot* slot = index != 0 ? SlotAt(index) : nullptr;
     return slot != nullptr && !slot->parts.IsEmpty() ? NetObjectId(index, slot->generation)
                                                      : NetObjectId{};
+}
+
+usize NetClientReplication::CountWaitingFor(const Guid& prefab) const noexcept {
+    usize count = 0;
+    for (const uint32 index : queue_) {
+        const Slot* slot = FindSlot(index);
+        count += slot != nullptr && slot->waitingAsset && slot->origin &&
+                         slot->origin->Get().prefab == prefab
+                     ? 1
+                     : 0;
+    }
+
+    return count;
 }
 
 void NetClientReplication::DescribeWait(const Slot& slot, uint64 nowNs,
@@ -33,6 +47,14 @@ void NetClientReplication::DescribeWait(const Slot& slot, uint64 nowNs,
         return;
     case WaitReason::Create:
         out.AppendFormat("  could not be created for {:.1f} s\n", seconds);
+        return;
+    case WaitReason::Asset:
+        out.AppendFormat("  waits for its prefab to load for {:.1f} s\n", seconds);
+        return;
+    case WaitReason::Entity:
+        out.AppendFormat("  waits for {:.1f} s for an earlier object with its entity ID to be "
+                         "destroyed\n",
+                         seconds);
         return;
     case WaitReason::Write:
         out.AppendFormat("  some values could not be written for {:.1f} s\n", seconds);
@@ -98,9 +120,10 @@ void NetClientReplication::DescribePart(const Slot& slot, usize number,
 
     out.Append("\n");
     NetFieldMask lost;
-    uses_.VisitTargets(part.ref, [&lost](uint32 field, const NetReferenceTarget& target) noexcept {
+    NetFieldMask lostPlaced;
+    uses_.VisitTargets(part.ref, [&](uint32 field, const NetReferenceTarget& target) noexcept {
         if (target.missing) {
-            lost.Set(field);
+            (target.placed ? lostPlaced : lost).Set(field);
         }
     });
     const NetAudience audience = slot.controlling ? NetAudience::Controller : NetAudience::Observer;
@@ -124,6 +147,7 @@ void NetClientReplication::DescribePart(const Slot& slot, usize number,
             NetTextNotes notes(out);
             notes.AddIf(store_.DirtyFields(part.ref).Test(field), "not written yet");
             notes.AddIf(lost.Test(field), "refers to an object that is not here");
+            notes.AddIf(lostPlaced.Test(field), "refers to a level object that is not here");
         }
 
         out.Append("\n");
@@ -155,12 +179,25 @@ Result<void> NetClientReplication::DescribeObject(NetObjectId id,
         return out.TryAppend("  the server stopped replicating it and left it here\n");
     }
 
+    if (slot.stale) {
+        return out.TryAppend("  placed in a level, but it does not exist here; what the server "
+                             "sends for it is dropped\n");
+    }
+
+    if (slot.level != 0) {
+        AppendQuoted(out.Append("  placed in level "), levels_.NameOf(slot.level));
+        out.Append(IsAsPlaced(slot) ? "; no value has been received, so it is as it was placed\n"
+                                    : "\n");
+    }
+
     out.AppendFormat("  role {}, owned {}, created {}, started {}\n",
                      slot.controlling ? "Controlling" : "Observing", YesNo(slot.owned),
                      YesNo(slot.spawned), YesNo(slot.finished));
+    AppendOrigin(out, OriginOf(slot.origin));
     if (slot.discarded) {
-        out.Append("  discarded: it could not be created or started here; later values are only "
-                   "kept in the state\n");
+        out.AppendFormat("  discarded: it could not be created or started here ({}); later values "
+                         "are only kept in the state\n",
+                         ErrorCodeName(slot.discardError));
     }
 
     if (slot.detaching) {
@@ -192,6 +229,25 @@ Result<void> NetClientReplication::DescribeObject(NetObjectId id,
     return out.Status();
 }
 
+bool NetClientReplication::IsAsPlaced(NetObjectId id) const noexcept {
+    const Slot* slot = FindSlot(id.Index());
+    return slot != nullptr && slot->generation == id.Generation() && IsAsPlaced(*slot);
+}
+
+bool NetClientReplication::IsAsPlaced(const Slot& slot) const noexcept {
+    for (const Part& part : slot.parts) {
+        if (part.ref.IsValid()) {
+            for (const uint32 revision : store_.FieldRevisions(part.ref)) {
+                if (revision != 0) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return slot.level != 0;
+}
+
 Result<void> NetClientReplication::DescribeState(StringBuilderBase& out) const noexcept {
     out.AppendFormat("client\nrevision {}, server tick {}, {} objects\nending:", lastRevision_,
                      lastServerTick_, liveCount_);
@@ -214,6 +270,11 @@ Result<void> NetClientReplication::DescribeState(StringBuilderBase& out) const n
         AppendStateObject(out, NetObjectId(index, slot->generation),
                           store_.Type(slot->parts[0].ref)->Schema().Name(), slot->owned,
                           slot->controlling);
+        if (IsAsPlaced(*slot)) {
+            out.Append(StateAsPlaced);
+            continue;
+        }
+
         for (usize number = 0; number < slot->parts.Size(); ++number) {
             const Part& part = slot->parts[number];
             if (!part.ref.IsValid()) {

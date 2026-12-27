@@ -16,7 +16,9 @@
 // <World/Private/WorldInternal.h>로 판정 함수를 직접 본다.
 namespace rocks {
 struct ActorAdoptGroup;
+struct ActorAdoptLink;
 struct ComponentAnchorFrame;
+struct PrefabAdoption;
 } // namespace rocks
 
 namespace rocks::detail {
@@ -103,11 +105,19 @@ struct ActorBatch {
     bool inspectMembership = false;
     // 레벨이 준 Actor들이다(레벨 본문이나 배치 prefab — ActorRecord::fromLevel).
     bool fromLevel = false;
+    // 레벨 본문이다(AdoptLevel). 명단을 적을지를 이 묶음에서 정한다(World::KeepsNetRoster).
+    bool levelBody = false;
     // 복제로 받은 Actor들이다(ActorAdoptOptions::received).
     bool received = false;
     // Entity ID가 이번 spawn에 새로 낸 난수에서 왔다(ActorAdoptOptions::freshIds).
     bool freshIds = false;
+    // prefab으로 만든 인스턴스면 그 출처와 배치 번호다(ActorAdoptOptions::prefabParts).
+    const PrefabAdoption* prefab = nullptr;
+    // 묶음의 객체가 담은 연결이다(ActorAdoptOptions::entityLinks).
+    Span<const ActorAdoptLink> links;
     Span<const Guid> entityIds;
+    // ActorAdoptOptions::standsFor다.
+    Span<const Guid> standsFor;
     Span<const ActorAdoptGroup> groups;
     // Actor마다 앵커 frame이다(ActorAdoptOptions::rootFrames — 비면 모두 항등).
     Span<const ComponentAnchorFrame> rootFrames;
@@ -121,6 +131,8 @@ struct ActorBatch {
     uint32 firstPosition = 0;
     // 끊거나 비운 항목 수다(LevelAdoption::droppedEntries).
     uint32 droppedEntries = 0;
+    // 모르는 타입이라 빈 원소가 된 Actor와 component의 수다(LevelRosterState::skippedObjects).
+    uint32 skippedObjects = 0;
     // components에 LightComponent가 있다(World::LightRevision을 올린다).
     bool hasLight = false;
     Array<BatchActor> actors;
@@ -128,6 +140,12 @@ struct ActorBatch {
     // slot → actors·components 색인이다(중복·부착 부모 조회).
     HashMap<uint32, uint32> actorSlots;
     HashMap<uint32, uint32> componentIndex;
+    // 명단에 넣었는지와, 이 묶음의 것이 시작하는 자리다(World::RecordPlacedNetActors).
+    bool inRoster = false;
+    usize firstRosterActor = 0;
+    usize firstRosterPart = 0;
+    usize firstDormantActor = 0;
+    usize firstDormantPart = 0;
     // RecordActorBatch가 만든 Actor 레코드 자리다(되돌리기).
     Array<SlotHandle> createdSlots;
 };

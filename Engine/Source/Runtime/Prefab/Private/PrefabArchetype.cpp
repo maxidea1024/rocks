@@ -56,6 +56,7 @@ PrefabArchetype::PrefabArchetype(Allocator& allocator) noexcept
       aliases_(allocator), aliasIndex_(allocator), aliasNext_(allocator), pathAliases_(allocator),
       pathAliasIndex_(allocator), pathAliasNext_(allocator), pathAliasTargetIndex_(allocator),
       pathAliasTargetNext_(allocator), pathAliasHeads_(allocator), roots_(allocator),
+      nodeRoots_(allocator), rootComponents_(allocator), rootComponentStarts_(allocator),
       issues_(allocator), layered_(allocator), leases_(allocator), types_(allocator) {
 }
 
@@ -1199,6 +1200,11 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
         }
     }
 
+    archetype.asset_ = asset;
+    if (auto built = archetype.BuildNetTables(allocator, types, table); !built) {
+        return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, built.Error(), asset);
+    }
+
     // 그래프 import 타입(16.38.1절 E5 1): 그 원형 노드의 객체 타입이다. 선언 subobject 노드는 소유
     // 노드 타입의 subobject 표로 푼다(소유 노드는 앞 노드라 노드 순서로 한 번 걸으면 된다).
     if (importing) {
@@ -1522,7 +1528,6 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
         }
     }
 
-    archetype.asset_ = asset;
     archetype.variantBase_ = parts.variantBase;
     archetype.resolvedRevision_ = parts.resolvedRevision;
     archetype.configuration_ = parts.configuration;

@@ -19,6 +19,14 @@ inline ObjectHandle RootOf(World& world, ObjectHandle actor) noexcept {
     return root ? root.Value() : ObjectHandle{};
 }
 
+// 받은 배치를 쓸 루트다. 없애기로 한 루트는 정리될 때까지 남아 있지만 곧 비므로 null로 본다.
+// Actor가 함께 없어지는 중이면 그대로 준다.
+inline ObjectHandle LastingRootOf(World& world, ObjectHandle actor) noexcept {
+    const ObjectHandle root = RootOf(world, actor);
+    return world.IsDestroyRequested(root) && !world.IsDestroyRequested(actor) ? ObjectHandle{}
+                                                                              : root;
+}
+
 inline void DetachInPlace(World& world, ObjectHandle component) noexcept {
     (void)world.With<SceneComponent>(component,
                                      [](SceneComponent& scene) noexcept { scene.DetachInPlace(); });

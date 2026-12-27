@@ -148,6 +148,57 @@ TEST(NetGame_FailedLoginsLeaveNoReplicationLink) {
     CHECK(LinkAt(table, 0) == 1);
 }
 
+// 그룹을 쓰는 Actor는 그 그룹에 든 사람에게만 간다. 게임은 NetHost로 바꾼다.
+TEST(NetGame_GroupsChooseWhoReceives) {
+    Table table(NetMode::DedicatedServer);
+    REQUIRE(table.Start());
+    NetHost& host = table.Host();
+    PeerClient& first = table.Join(0);
+    REQUIRE(table.RunUntil([&]() noexcept { return first.started == 1; }));
+    PeerClient& second = table.Join(1);
+    REQUIRE(table.RunUntil([&]() noexcept { return second.started == 1; }));
+    NetServerReplication& replication = *host.ServerReplication();
+    auto red = replication.AddGroup("Red");
+    REQUIRE(red);
+    const uint32 in = LinkAt(table, 0);
+    const uint32 out = LinkAt(table, 1);
+    REQUIRE(replication.SetGroupMember(red.Value(), in, true));
+
+    const ObjectHandle flag = SpawnReplicated(table);
+    REQUIRE(host.SetActorGroup(flag, red.Value()));
+    table.Step();
+    REQUIRE(RunUntilSettled(table, in));
+    REQUIRE(RunUntilSettled(table, out));
+    const auto reaches = [&](uint32 link) noexcept {
+        return replication.RecordState(link, replication.Find(flag)) != NetRecordState::None;
+    };
+    CHECK(reaches(in) && !reaches(out));
+
+    // 쓰는 것이 있는 동안에는 없앨 수 없다.
+    auto busy = host.RemoveGroup(red.Value());
+    CHECK((!busy && busy.Error() == ErrorCode::Busy));
+    REQUIRE(host.SetActorGroup(flag, {}));
+    REQUIRE(host.RemoveGroup(red.Value()));
+    auto gone = host.RemoveGroup(red.Value());
+    CHECK((!gone && gone.Error() == ErrorCode::InvalidArgument));
+    auto unknown = host.SetActorGroup(flag, red.Value());
+    CHECK((!unknown && unknown.Error() == ErrorCode::InvalidArgument));
+    table.Step();
+    REQUIRE(RunUntilSettled(table, out));
+    CHECK(reaches(in) && reaches(out));
+
+    REQUIRE(table.Current()->DestroyActor(flag));
+    auto missing = host.SetActorGroup(flag, {});
+    CHECK((!missing && missing.Error() == ErrorCode::NotFound));
+
+    // 복제하는 World가 없다.
+    REQUIRE(table.engine->DestroyWorld(table.Current(), EndPlayReason::Quit));
+    auto early = host.SetActorGroup(flag, {});
+    CHECK((!early && early.Error() == ErrorCode::NotReady));
+    early = host.RemoveGroup(red.Value());
+    CHECK((!early && early.Error() == ErrorCode::NotReady));
+}
+
 // World가 바뀌면 복제도 새것이다. 옛 World의 정리와 로그아웃은 복제하지 않는다.
 TEST(NetGame_EachWorldReplicatesOnItsOwn) {
     Table table(NetMode::DedicatedServer);

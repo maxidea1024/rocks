@@ -24,7 +24,7 @@ using WorldRestoreCallback = Function<void(Result<void>)>;
 //
 // Restore는 저장에서 상태를 복사하고, 게임이 만들었던 prefab을 미리 올린다. 끝나면 콜백이 온다. 그
 // 뒤 처음 여는 World가 상태를 가져가고, 자기 주 레벨의 것이 있으면 그대로 되돌린다. 없으면 평범하게
-// 열린다. 이미 열린 World는 바뀌지 않는다.
+// 열린다. 이미 열린 World는 바뀌지 않는다. 클라이언트 World를 열면 경고를 남기고 버린다.
 //
 // 호스트 연결(EngineAssetsSubsystem보다 뒤에 둔다):
 //   const EngineSubsystemType subsystems[] = {EngineAssetsSubsystemType(),
@@ -65,13 +65,18 @@ public:
     // 넘어간다.
     //
     // 오류(콜백은 부르지 않고 앞선 Restore도 그대로다): 빈 콜백 InvalidArgument, 상태의 형식이
-    // 틀리면 CorruptData, 더 새로운 게임이 담은 상태면 Unsupported, 종료 중 ShuttingDown, 할당
+    // 틀리면 CorruptData, 다른 버전의 형식이면 Unsupported, 종료 중 ShuttingDown, 할당
     // 실패.
     Result<void> Restore(const SaveData& data, WorldRestoreCallback&& callback) noexcept;
 
     // 앞선 Restore를 없던 일로 한다. 끝나지 않았으면 그 콜백이 다음 프레임에 Cancelled를 받는다.
     // 없으면 아무것도 하지 않는다.
     void CancelRestore() noexcept;
+
+    // Restore가 prefab을 올리는 중이거나 결과를 아직 전하지 않았는지다.
+    bool IsRestoring() const noexcept {
+        return loading_.Get() != nullptr;
+    }
 
     // 끝난 Restore를 아직 어느 World도 가져가지 않았는지다.
     bool HasPendingState() const noexcept {

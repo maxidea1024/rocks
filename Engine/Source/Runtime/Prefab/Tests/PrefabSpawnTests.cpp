@@ -80,7 +80,7 @@ public:
     void OnPrefabSpawned(World&, const SpawnedPrefabInstance&) noexcept override {
     }
 
-    void OnActorDestroyed(World&, ObjectHandle, const Guid&) noexcept override {
+    void OnActorDestroyed(World&, ObjectHandle, const Guid&, bool) noexcept override {
     }
 };
 

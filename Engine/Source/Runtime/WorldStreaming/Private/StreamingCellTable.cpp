@@ -144,6 +144,7 @@ void StreamingCellTable::RemoveLevel(World& world, uint32 cell) noexcept {
     const ObjectHandle level = cells_[cell].level;
     cells_[cell].level = {};
     cells_[cell].leaving = level;
+    cells_[cell].reload = false;
     cells_[cell].state = StreamingCellState::Unloaded;
     ++stats_.deactivatedCells;
     ROCKS_TRACE_MARK("Streaming cell {} is removed", infos_[cell].name.View());
@@ -167,10 +168,10 @@ void StreamingCellTable::Release(World& world, const StreamingCellSelection& wan
                 cells_[cell].state = StreamingCellState::Unloaded;
                 cells_[cell].error = ErrorCode::None;
             }
-        } else if (demand.target == StreamingCellTarget::Loaded &&
-                   state == StreamingCellState::Activated) {
+        } else if (state == StreamingCellState::Activated &&
+                   (demand.target == StreamingCellTarget::Loaded || cells_[cell].reload)) {
             // 편입한 Actor는 되돌릴 수 없어 새로 준비한다. 옛 Level이 에셋을 쥔 동안 먼저 걸어야
-            // 에셋을 다시 읽지 않는다.
+            // 에셋을 다시 읽지 않는다. 다시 올리는 셀은 옛 Level이 정리된 뒤에 편입한다.
             StartCell(cell, PriorityOf(demand));
             const StreamingCellState next = cells_[cell].state;
             RemoveLevel(world, cell);
@@ -448,6 +449,17 @@ StreamingCellTable::Rate(const StreamingCellSelection& wanted,
     return worst;
 }
 
+bool StreamingCellTable::RequestReload(ObjectHandle level) noexcept {
+    for (const uint32 cell : tracked_) {
+        if (cells_[cell].state == StreamingCellState::Activated && cells_[cell].level == level) {
+            cells_[cell].reload = true;
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void StreamingCellTable::OnLevelChanged(World& world, ObjectHandle level,
                                         LevelChange change) noexcept {
     const auto streamed = world.GetLevelStreamingCell(level);
@@ -468,6 +480,7 @@ void StreamingCellTable::OnLevelChanged(World& world, ObjectHandle level,
         // 게임 코드가 셀 Level을 직접 내렸다. 아직 바라면 다시 읽는다.
         cell.level = {};
         cell.leaving = level;
+        cell.reload = false;
         cell.state = StreamingCellState::Unloaded;
         ++stats_.deactivatedCells;
     }

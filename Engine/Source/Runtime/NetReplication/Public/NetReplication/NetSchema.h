@@ -93,6 +93,9 @@ struct NetSchemaSource {
     StringView name{};
     // 기반의 필드가 앞, 자기 필드가 선언 순서로 뒤다. 이 순서가 필드 번호다.
     Span<const NetValueShape> fields{};
+    // 이 타입의 객체 참조는 복제하는 객체만 가리킨다. 복제하지 않는 것은 레벨에 저장된 것이어도
+    // null이다. 붙은 부모처럼, 대상의 자리가 두 쪽에서 같아야 뜻이 있는 필드에 쓴다.
+    bool numberedObjects = false;
 };
 
 // 양자화하거나 객체에 쓴 값이 가리킨 대상 하나다(NetReferenceIndex).
@@ -106,9 +109,16 @@ struct NetReferenceTarget {
         return reference.object.value | uint64{reference.part} << 32;
     }
 
+    // KeyOf(NetObjectReference)에 준 part다.
+    static uint32 PartOf(uint64 key) noexcept {
+        return static_cast<uint32>(key >> 32);
+    }
+
     uint64 key = 0;
-    // 아직 번호가 없거나(권한 쪽) 객체가 없어(받는 쪽) null이 되었다.
+    // 아직 가리킬 수 없거나(권한 쪽) 객체가 없어(받는 쪽) null이 되었다.
     bool missing = false;
+    // 받는 쪽에서, 번호가 아니라 레벨에 저장된 이름으로 가리켰다.
+    bool placed = false;
 
     friend constexpr bool operator==(const NetReferenceTarget&,
                                      const NetReferenceTarget&) noexcept = default;
