@@ -276,7 +276,7 @@ dotnet msbuild Rocks.proj -t:Test -p:RocksPlatform=android -p:AndroidAbi=x86_64
 
 iOS(2026-12-06): Xcode iOS SDK로 교차 빌드한다(`-p:RocksPlatform=ios [-p:IosSdk=simulator|device]`, 기본 시뮬레이터, iOS 17.0 이상 arm64). 앱은 UIKit 호스트(`UIApplicationMain` + UIScene, 게임 스레드에서 본문 — `RunMainThreadHost`)로 돌고, 창은 하나의 전체 화면이며 백그라운드 진입은 Android 창 파괴와 같은 surface-lost handshake로 렌더를 멈춘다. 실행 중 시뮬레이터 여부는 매크로가 아니라 `platform::RunsInSimulator()`(`Platform/Simulator.h`)로 묻는다 — 쿠킹 프로필 `IOS`·`IOSSimulator` 선택에 쓴다. 자식 프로세스·디렉터리 감시는 시뮬레이터에서도 Unsupported다(기기 계약과 같게 — IosPlatform ND4). 시뮬레이터에서 Sandbox(엔진 창·쿠킹 엔진 셰이더)와 UiDemo(self-test 통과)를 돌렸고, 기기는 빌드·링크까지 확인했다(서명은 사용자의 Apple Development 인증서와 프로필이 필요하다). 자세한 결과와 남은 일은 [iOS 실행 기반](IosPlatform.ko.md) 14절이다.
 
-Android 창·입력(UE처럼 NativeActivity 상속 액티비티와 `android_native_app_glue`, 터치·마우스·키·패드·뒤로 가기)은 아직 없다(`PlatformWindow`는 Android에서 Unsupported). 설계는 [Android 실행 기반](AndroidPlatform.ko.md)(앱 진입·창·수명·APK)과 [터치 입력](TouchInput.ko.md) 4.2절(입력 변환)이다. macOS 창·입력은 [macOS 실행 기반](MacPlatform.ko.md)이다.
+Android 창·입력은 플랫폼 `NativeActivity`와 전체 화면 창 하나로 구현했다(`PlatformWindow/Private/Android`). 설계는 [Android 실행 기반](AndroidPlatform.ko.md)(앱 진입·창·수명·APK)과 [터치 입력](TouchInput.ko.md) 4.2절(입력 변환)이다. macOS 창·입력은 [macOS 실행 기반](MacPlatform.ko.md)이다.
 
 ## 플랫폼 선택과 실패 정책
 
@@ -322,6 +322,10 @@ Android 창·입력(UE처럼 NativeActivity 상속 액티비티와 `android_nati
 UE 5.8은 `FCoreDelegates`의 `ApplicationWillDeactivateDelegate`·`ApplicationHasReactivatedDelegate`·`ApplicationWillEnterBackgroundDelegate`·`ApplicationHasEnteredForegroundDelegate`·`GetApplicationWillTerminateDelegate`(`Engine/Source/Runtime/Core/Public/Misc/CoreDelegates.h:349–366`)로 알리고, Android 오디오 포커스는 `GameActivity`의 `onAudioFocusChange`(`Engine/Build/Android/Java/src/com/epicgames/unreal/GameActivity.java.template:5074`)가 받는다.
 
 - 이벤트: `platform::AppLifecycleEvent { Activated, Deactivated, EnteredBackground, EnteredForeground, WillTerminate, AudioFocusLost, AudioFocusLostTransient, AudioFocusDuck, AudioFocusGained, LowMemory }`. `LowMemory`는 Android `APP_CMD_LOW_MEMORY`다([Android 실행 기반](AndroidPlatform.ko.md) 4절, 2026-11-24 추가). Android 창 생성·파괴(`APP_CMD_INIT_WINDOW`·`TERM_WINDOW`)는 수명 이벤트가 아니라 창 신호이며 같은 문서 4절이 정한다.
+- 창 신호(TouchInput TI5b): 창 생성·파괴는 수명 이벤트와 순서나 유무를 맞추지 않는다. 배경으로 가면 보통 수명 이벤트 다음에 창이 사라지지만, 화면을 끄거나 다른 앱이 덮으면 한쪽만 올 수 있다. 그래서 수명 이벤트를 받고 swapchain을 놓거나, 창 신호를 받고 앱을 멈추지 않는다.
+  - 창 파괴는 `Window::ConsumeSurfaceLost`가 알린다. 게임 스레드는 렌더가 surface를 놓은 뒤 `AcknowledgeSurfaceLost`를 부른다. OS 콜백이 그때까지 기다린다(Android는 최대 4초).
+  - 창 생성은 `ConsumeResize`가 true인 것으로 안다(크기가 같아도 true). 창이 없는 동안 `IsMinimized`가 true다.
+  - Android와 iOS가 같은 계약을 쓴다. 데스크톱 창은 surface를 잃지 않는다.
 - 전달: OS 콜백 스레드는 고정 크기 큐에 넣기만 한다. 엔진 호스트가 `PumpEvents`에서 게임 스레드로 꺼내 전달한다. UE처럼 OS 스레드에서 delegate를 바로 부르지 않는다(콜백 안에서 게임 상태를 만지지 않게). 큐가 차면 같은 묶음(활성, 배경, 포커스, 메모리, 종료)의 마지막 것만 남기고 합친 수를 센다. 활성과 배경은 상태가 바뀔 때만 넣는다.
 - Windows·macOS: 앱의 어느 창도 포커스가 없으면 `Deactivated`, 하나라도 얻으면 `Activated`(`WM_ACTIVATEAPP`·`NSApplicationDidResignActiveNotification`/`DidBecomeActive`). 백그라운드·오디오 포커스 이벤트는 없다.
 - Android: `onPause`·`onResume` → `EnteredBackground`·`EnteredForeground`, `onWindowFocusChanged` → `Activated`·`Deactivated`, `onLowMemory` → `LowMemory`, `onDestroy` → `WillTerminate`, `AudioManager` 포커스 변경 → 오디오 포커스 이벤트(요청한 동안만 — 오디오 3.62.6절).
