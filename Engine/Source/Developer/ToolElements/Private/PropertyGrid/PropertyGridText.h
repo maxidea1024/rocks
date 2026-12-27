@@ -22,11 +22,6 @@ Result<SharedPtr<TextLabel>> MakeGridLabel(Allocator& allocator,
                                            const SharedPtr<TextShaper>& shaper, const Text& text,
                                            Typeface typeface, ColorRef color) noexcept;
 
-// label의 글자에서 낱말들(대소문자 무시)이 맞은 구간을 강조한다(35.4절 — Rocks 추가). 낱말이 없으면
-// 강조를 지운다.
-Result<void> HighlightWords(TextLabel& label, Allocator& allocator,
-                            Span<const String> words) noexcept;
-
 // 행 이름 label에 검색 강조를 건다. 묶인 이름이면 host의 문맥으로 먼저 푼다(같은 글자면 셰이핑하지
 // 않는다 — label 자신의 문맥 훅도 같은 글자라 다시 셰이핑하지 않아 강조가 남는다). host가 null이면
 // 강조만 건다(붙은 뒤 행의 ApplyTextContext가 다시 부른다). 오류는 풀기·셰이핑·할당 실패다.

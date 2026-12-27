@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
@@ -30,6 +31,11 @@ public:
     }
 
     bool Matches(StringView name) const noexcept;
+
+    // 나눈 낱말이다(맞은 구간의 강조에 쓴다). 다음 TryAssign까지 유효하다.
+    Span<const String> Words() const noexcept {
+        return words_.View();
+    }
 
 private:
     Array<String> words_;
