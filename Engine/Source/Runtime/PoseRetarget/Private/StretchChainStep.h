@@ -25,6 +25,8 @@ public:
     Result<UniquePtr<RetargetStep>> CloneUnbound(Allocator& allocator) const noexcept override;
     Result<bool> Bind(RetargetBindContext& context) noexcept override;
     Result<UniquePtr<RetargetStepWork>> CreateWork(Allocator& allocator) const noexcept override;
+    Result<UniquePtr<RetargetDrivenSettings>>
+    CreateDrivenSettings(Allocator& allocator) const noexcept override;
     bool Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept override;
 
 private:

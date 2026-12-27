@@ -21,6 +21,9 @@ struct RetargetResult {
     // step이 찾았으나 입력에 없는 첫 커브다. 비어 있으면 모두 있다. 커브가 없는 클립도 있으므로
     // 잘못이 아닐 수 있다. 편집기와 디버그 표시가 보여 준다.
     Name missingCurve = {};
+    // 켠 프로필이 찾았으나 입력에 없는 첫 게임 값이다. 종류가 다르거나 쓸 수 없는 값도 없는 것이다.
+    // 그 칸은 프로필의 value나 에셋의 값을 썼다.
+    Name missingGameValue = {};
 };
 
 } // namespace rocks

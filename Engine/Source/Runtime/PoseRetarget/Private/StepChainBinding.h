@@ -23,8 +23,8 @@ struct StepChainBinding {
 
 // 켜진 사슬마다 설정을 붙여 out에 담는다. 부모 쪽의 사슬이 앞이다. 같은 사슬을 두 번 적으면 앞의
 // 것을 쓴다. prepare(settings)는 값을 범위에 맞추고, 유한하지 않은 값이 있으면 거짓을 준다.
-// needsSource(settings)가 참인데 짝지은 원본 사슬이 없거나, 본이 하나인 사슬은 알리고 뺀다. 오류:
-// OutOfMemory.
+// needsSource(settings)가 참인데 짝지은 원본 사슬이 없거나, 본이 하나인 사슬은 알리고 뺀다. 매
+// 프레임 바뀌는 칸이 있는 줄은 꺼져 있어도 넣고, 꺼진 프레임은 Run이 본다. 오류: OutOfMemory.
 template <class Settings, class Prepare, class NeedsSource>
 Result<void> BindStepChains(RetargetBindContext& context, const Array<Settings>& listed,
                             Prepare&& prepare, NeedsSource&& needsSource,
@@ -39,7 +39,7 @@ Result<void> BindStepChains(RetargetBindContext& context, const Array<Settings>&
             isRepeated = isRepeated || listed[before].chain == name;
         }
 
-        if (isRepeated || !made.settings.isEnabled) {
+        if (isRepeated || (!made.settings.isEnabled && !context.IsRowDriven(name))) {
             continue;
         }
 

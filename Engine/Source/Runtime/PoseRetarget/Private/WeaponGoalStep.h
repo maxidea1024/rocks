@@ -19,11 +19,13 @@ public:
 
     Result<UniquePtr<RetargetGoalStep>> CloneUnbound(Allocator& allocator) const noexcept override;
     Result<bool> Bind(RetargetGoalBindContext& context) noexcept override;
+    Result<UniquePtr<RetargetDrivenSettings>>
+    CreateDrivenSettings(Allocator& allocator) const noexcept override;
     bool MoveBones(RetargetFrame& frame, RetargetStepWork& work) const noexcept override;
     void Run(RetargetGoalFrame& frame, RetargetStepWork& work) const noexcept override;
 
 private:
-    // 크기를 정하는 본과 그 크기다.
+    // 크기를 정하는 본과 리타깃 pose에서의 크기다.
     struct ScaledBone {
         uint32 bone = 0;
         Vec3d scale = Vec3d::One();
@@ -33,13 +35,11 @@ private:
     struct Hand {
         uint32 goal = 0;
         int32 ikBone = -1;
-        double alpha = 0.0;
     };
 
     Result<void> BindScaledBones(RetargetGoalBindContext& context, int32 gun) noexcept;
     // bone에 놓인 목표를 찾는다. 없으면 까닭을 적고 섞지 않는 손을 준다.
-    static Hand BindHand(RetargetGoalBindContext& context, uint32 bone, int32 ikBone,
-                         double alpha) noexcept;
+    static Hand BindHand(RetargetGoalBindContext& context, uint32 bone, int32 ikBone) noexcept;
 
     bool SnapsGun() const noexcept {
         return gunBone_ >= 0;
@@ -52,6 +52,7 @@ private:
     int32 gunBone_ = -1;
     uint32 leftHand_ = 0;
     uint32 rightHand_ = 0;
+    // 왼손, 오른손이다.
     Hand hands_[2];
 };
 

@@ -28,6 +28,8 @@ public:
     Result<UniquePtr<RetargetStep>> CloneUnbound(Allocator& allocator) const noexcept override;
     Result<bool> Bind(RetargetBindContext& context) noexcept override;
     Result<UniquePtr<RetargetStepWork>> CreateWork(Allocator& allocator) const noexcept override;
+    Result<UniquePtr<RetargetDrivenSettings>>
+    CreateDrivenSettings(Allocator& allocator) const noexcept override;
     bool Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept override;
 
 private:
@@ -49,7 +51,8 @@ private:
 
     static Result<void> BindPair(const RetargetBindContext& context, Pair& pair) noexcept;
     // 사슬 하나를 옮긴다. 옮기지 못하면 거짓이다.
-    static bool RunPair(const Pair& pair, RetargetFrame& frame, ChainRetargetWork& work) noexcept;
+    static bool RunPair(const Pair& pair, const RetargetChainSettings& settings,
+                        RetargetFrame& frame, ChainRetargetWork& work) noexcept;
 
     Array<RetargetChainSettings> settings_;
     Array<Pair> pairs_;

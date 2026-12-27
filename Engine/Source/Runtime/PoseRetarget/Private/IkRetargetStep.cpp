@@ -1,6 +1,7 @@
 #include "GoalChainBinding.h"
 #include "GoalSettingValues.h"
 #include "IkRetargetStep.h"
+#include "StepDrivers.h"
 #include "StepMemory.h"
 
 #include <Base/InitializerList.h>
@@ -9,10 +10,19 @@
 #include <IkRig/IkGoal.h>
 #include <IkRig/IkMath.h>
 #include <Object/Object.h>
+#include <PoseRetarget/RetargetDrivenCopy.h>
+#include <PoseRetarget/RetargetIkChainSettings.generated.h>
 
 namespace rocks {
 
 namespace {
+
+using IkDriven = RetargetDrivenCopy<RetargetNoSettings, RetargetIkChainSettings>;
+
+bool PrepareIkChain(RetargetIkChainSettings& settings) noexcept {
+    return goal_settings::ClampAlphas({&settings.positionAlpha, &settings.rotationAlpha,
+                                       &settings.goalPositionAlpha, &settings.goalRotationAlpha});
+}
 
 // 목표의 번호다. 없으면 −1이다.
 int32 FindGoalBone(Span<const IkGoalBone> goals, Name goal) noexcept {
@@ -65,8 +75,8 @@ Result<UniquePtr<RetargetStep>> IkRetargetStep::CloneUnbound(Allocator& allocato
         }
 
         ROCKS_ASSERT(cloned.Value().Get() != nullptr);
-        if (auto added =
-                steps.TryPushBack(GoalStep{entry.index, entry.lodLimit, Move(cloned.Value())});
+        if (auto added = steps.TryPushBack(
+                GoalStep{entry.index, entry.lodLimit, Move(cloned.Value()), entry.drivers});
             !added) {
             return Made::Failure(added.Error());
         }
@@ -140,9 +150,7 @@ Result<void> IkRetargetStep::BindChains(RetargetBindContext& context) noexcept {
         }
 
         // 쓰지 못하는 설정의 사슬도 목표는 끈다. 남겨 두면 본의 자리에 붙들린다.
-        if (!goal_settings::ClampAlphas({&settings.positionAlpha, &settings.rotationAlpha,
-                                         &settings.goalPositionAlpha,
-                                         &settings.goalRotationAlpha})) {
+        if (!PrepareIkChain(settings)) {
             context.Report(RetargetBindIssue::Kind::InvalidSetting, name);
             settings = {};
             settings.isEnabled = false;
@@ -186,7 +194,7 @@ Result<void> IkRetargetStep::BindGoalSteps(RetargetBindContext& context) noexcep
     for (GoalStep& entry : steps_) {
         const usize firstIssue = context.IssueCount();
         RetargetGoalBindContext goalContext(context, chains_.View(), binding_->GoalBones(),
-                                            entry.index);
+                                            entry.index, entry.drivers.Get());
         auto bound = entry.step->Bind(goalContext);
         if (!bound) {
             return Result<void>::Failure(bound.Error());
@@ -224,22 +232,35 @@ IkRetargetStep::CreateWork(Allocator& allocator) const noexcept {
     }
 
     for (const GoalStep& entry : steps_) {
-        auto stepWork = entry.step->CreateWork(allocator);
+        auto stepWork = retarget_detail::CreateStepWork(entry, allocator);
         if (!stepWork) {
             return Made::Failure(stepWork.Error());
         }
 
-        ROCKS_ASSERT(stepWork.Value().Get() != nullptr);
         if (auto added = work.stepWorks.TryPushBack(Move(stepWork.Value())); !added) {
             return Made::Failure(added.Error());
         }
     }
 
+    if (auto sized = work.isRunning.TryResize(steps_.Size()); !sized) {
+        return Made::Failure(sized.Error());
+    }
+
     return Made::Success(Move(made.Value()));
+}
+
+Result<UniquePtr<RetargetDrivenSettings>>
+IkRetargetStep::CreateDrivenSettings(Allocator& allocator) const noexcept {
+    return IkDriven::Make({}, nullptr, chainSettings_, PrepareIkChain, allocator);
 }
 
 bool IkRetargetStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept {
     IkRetargetWork& own = static_cast<IkRetargetWork&>(work);
+    for (usize index = 0; index < steps_.Size(); ++index) {
+        own.isRunning[index] =
+            retarget_detail::PrepareStepWork(steps_[index], frame, *own.stepWorks[index]);
+    }
+
     const bool isMoved = MoveGoalBones(frame, own);
     if (!frame.isIkEnabled) {
         // 쉬는 동안의 움직임을 보지 못했으므로, 다시 풀 때는 새로 시작한다.
@@ -254,14 +275,11 @@ bool IkRetargetStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noe
                                 .deltaSeconds = frame.deltaSeconds,
                                 .curves = frame.curves,
                                 .componentMotion = frame.componentMotion};
-    MakeGoals(goalFrame);
+    MakeGoals(goalFrame, own);
     for (usize index = 0; index < steps_.Size(); ++index) {
-        if (IsPastLodLimit(frame.lod, steps_[index].lodLimit)) {
-            own.stepWorks[index]->Forget();
-            continue;
+        if (own.isRunning[index]) {
+            steps_[index].step->Run(goalFrame, *own.stepWorks[index]);
         }
-
-        steps_[index].step->Run(goalFrame, *own.stepWorks[index]);
     }
 
     if (frame.missingCurve == Name{}) {
@@ -269,7 +287,8 @@ bool IkRetargetStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noe
     }
 
     for (usize index = 0; index < chains_.Size(); ++index) {
-        const RetargetIkChainSettings& settings = chainSettings_[index];
+        const RetargetIkChainSettings& settings =
+            IkDriven::RowOf(own, index, chainSettings_[index]);
         if (settings.overridesGoalAlpha) {
             RetargetGoal& goal = own.goals[chains_[index].GoalIndex()];
             goal.positionAlpha = settings.goalPositionAlpha;
@@ -301,7 +320,7 @@ void IkRetargetStep::CarryMemory(const RetargetStep& before, RetargetStepWork& b
 bool IkRetargetStep::MoveGoalBones(RetargetFrame& frame, IkRetargetWork& work) const noexcept {
     bool isMoved = true;
     for (usize index = 0; index < steps_.Size(); ++index) {
-        if (!IsPastLodLimit(frame.lod, steps_[index].lodLimit)) {
+        if (work.isRunning[index]) {
             isMoved = steps_[index].step->MoveBones(frame, *work.stepWorks[index]) && isMoved;
         }
     }
@@ -312,7 +331,7 @@ bool IkRetargetStep::MoveGoalBones(RetargetFrame& frame, IkRetargetWork& work) c
 bool IkRetargetStep::FinishGoalSteps(RetargetFrame& frame, IkRetargetWork& work) const noexcept {
     bool isMoved = true;
     for (usize index = 0; index < steps_.Size(); ++index) {
-        if (!IsPastLodLimit(frame.lod, steps_[index].lodLimit)) {
+        if (work.isRunning[index]) {
             isMoved =
                 steps_[index].step->Finish(frame, work.goals.View(), *work.stepWorks[index]) &&
                 isMoved;
@@ -322,7 +341,8 @@ bool IkRetargetStep::FinishGoalSteps(RetargetFrame& frame, IkRetargetWork& work)
     return isMoved;
 }
 
-void IkRetargetStep::MakeGoals(RetargetGoalFrame& frame) const noexcept {
+void IkRetargetStep::MakeGoals(RetargetGoalFrame& frame,
+                               const IkRetargetWork& work) const noexcept {
     const Span<const IkGoalBone> bones = binding_->GoalBones();
     for (usize index = 0; index < bones.Size(); ++index) {
         RetargetGoal& goal = frame.goals[index];
@@ -337,7 +357,8 @@ void IkRetargetStep::MakeGoals(RetargetGoalFrame& frame) const noexcept {
 
     for (usize index = 0; index < chains_.Size(); ++index) {
         const RetargetGoalChain& chain = chains_[index];
-        const RetargetIkChainSettings& settings = chainSettings_[index];
+        const RetargetIkChainSettings& settings =
+            IkDriven::RowOf(work, index, chainSettings_[index]);
         RetargetGoal& goal = frame.goals[chain.GoalIndex()];
         if (!settings.isEnabled || !frame.target.IsEvaluated(chain.Target().Bones()[0])) {
             goal.isEnabled = false;

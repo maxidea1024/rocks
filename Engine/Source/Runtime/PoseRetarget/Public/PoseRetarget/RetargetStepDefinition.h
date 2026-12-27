@@ -9,6 +9,7 @@
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
 #include <Object/ObjectHandle.h>
+#include <PoseRetarget/RetargetDrivenFieldList.h>
 #include <PoseRetarget/RetargetStep.h>
 
 namespace rocks {
@@ -69,6 +70,12 @@ public:
     virtual Result<void> EditChains(RetargetChainEdit& edit) noexcept {
         (void)edit;
         return Result<void>::Success();
+    }
+
+    // 프로필이 커브나 게임 값에 이을 수 있는 칸이다. 적은 칸은 만든 step의 CreateDrivenSettings가
+    // 받아야 한다. 글자는 정적이어야 한다. isEnabled는 적지 않아도 이을 수 있다.
+    virtual RetargetDrivenFieldList DrivenFields() const noexcept {
+        return {};
     }
 
     // 안에 든 목표 step(RetargetGoalStepDefinition)이다. 검사가 이름과 칸을 보고, 편집 함수가

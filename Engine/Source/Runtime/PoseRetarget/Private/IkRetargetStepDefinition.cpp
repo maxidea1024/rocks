@@ -27,8 +27,10 @@ IkRetargetStepDefinition::CreateStep(RetargetStepCreateContext& context) const n
         const uint32 number = static_cast<uint32>(index);
         auto created = retarget_detail::CreateFromDefinition<RetargetGoalStepDefinition>(
             context, definitions[index], number,
-            [&](int32 lod, UniquePtr<RetargetGoalStep> step) noexcept {
-                return made.TryPushBack(IkRetargetStep::GoalStep{number, lod, Move(step)});
+            [&](int32 lod, UniquePtr<RetargetGoalStep> step,
+                SharedPtr<const RetargetStepDrivers> drivers) noexcept {
+                return made.TryPushBack(
+                    IkRetargetStep::GoalStep{number, lod, Move(step), Move(drivers)});
             });
         if (!created) {
             return Made::Failure(created.Error());
@@ -44,6 +46,13 @@ void IkRetargetStepDefinition::Validate(RetargetValidateContext& context) const 
     if (!rig.Handle().IsNull()) {
         context.NeedRig("rig", rig.Handle());
     }
+}
+
+RetargetDrivenFieldList IkRetargetStepDefinition::DrivenFields() const noexcept {
+    static constexpr StringView Row[] = {"isEnabled",         "positionAlpha",
+                                         "rotationAlpha",     "overridesGoalAlpha",
+                                         "goalPositionAlpha", "goalRotationAlpha"};
+    return {{}, Row};
 }
 
 Result<void> IkRetargetStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {

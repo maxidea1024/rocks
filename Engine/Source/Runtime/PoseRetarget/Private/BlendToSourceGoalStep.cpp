@@ -4,10 +4,20 @@
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <IkRig/IkMath.h>
+#include <PoseRetarget/BlendToSourceGoalSettings.generated.h>
+#include <PoseRetarget/BlendToSourceGoalStepSettings.generated.h>
+#include <PoseRetarget/RetargetDrivenCopy.h>
 
 namespace rocks {
 
 namespace {
+
+using BlendToSourceDriven =
+    RetargetDrivenCopy<BlendToSourceGoalStepSettings, BlendToSourceGoalSettings>;
+
+bool PrepareBlendToSourceStep(BlendToSourceGoalStepSettings& settings) noexcept {
+    return goal_settings::ClampAlphas({&settings.alpha});
+}
 
 bool PrepareBlendToSource(BlendToSourceGoalSettings& settings) noexcept {
     return goal_settings::ClampAlphas(
@@ -46,12 +56,12 @@ BlendToSourceGoalStep::CloneUnbound(Allocator& allocator) const noexcept {
 }
 
 Result<bool> BlendToSourceGoalStep::Bind(RetargetGoalBindContext& context) noexcept {
-    if (!goal_settings::ClampAlphas({&settings_.alpha})) {
+    if (!PrepareBlendToSourceStep(settings_)) {
         context.Report(RetargetBindIssue::Kind::InvalidSetting);
         return Result<bool>::Success(false);
     }
 
-    if (settings_.alpha <= 0.0f) {
+    if (settings_.alpha <= 0.0f && !context.IsDriven()) {
         return Result<bool>::Success(false);
     }
 
@@ -64,17 +74,30 @@ Result<bool> BlendToSourceGoalStep::Bind(RetargetGoalBindContext& context) noexc
     return Result<bool>::Success(!chains_.IsEmpty());
 }
 
-void BlendToSourceGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork&) const noexcept {
-    for (const GoalChainBinding<BlendToSourceGoalSettings>& entry : chains_) {
-        const BlendToSourceGoalSettings& settings = entry.settings;
+Result<UniquePtr<RetargetDrivenSettings>>
+BlendToSourceGoalStep::CreateDrivenSettings(Allocator& allocator) const noexcept {
+    return BlendToSourceDriven::Make(settings_, PrepareBlendToSourceStep, chains_,
+                                     PrepareBlendToSource, allocator);
+}
+
+void BlendToSourceGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork& work) const noexcept {
+    const BlendToSourceGoalStepSettings& step = BlendToSourceDriven::StepOf(work, settings_);
+    if (step.alpha <= 0.0f) {
+        return;
+    }
+
+    for (usize index = 0; index < chains_.Size(); ++index) {
+        const GoalChainBinding<BlendToSourceGoalSettings>& entry = chains_[index];
+        const BlendToSourceGoalSettings& settings =
+            BlendToSourceDriven::RowOf(work, index, entry.settings);
         const RetargetGoalChain& chain = *entry.chain;
         RetargetGoal& goal = frame.goals[chain.GoalIndex()];
-        if (!goal.isEnabled) {
+        if (!goal.isEnabled || !BlendsToSource(settings)) {
             continue;
         }
 
         const double alpha =
-            static_cast<double>(settings_.alpha) * static_cast<double>(settings.blendToSource);
+            static_cast<double>(step.alpha) * static_cast<double>(settings.blendToSource);
         const Vec3d source = chain.SourceEnd(frame).translation +
                              frame.pelvis.correction * frame.pelvis.ikFollow *
                                  static_cast<double>(settings.pelvisOffsetAlpha);

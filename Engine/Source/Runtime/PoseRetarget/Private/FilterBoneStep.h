@@ -24,6 +24,8 @@ public:
     Result<UniquePtr<RetargetStep>> CloneUnbound(Allocator& allocator) const noexcept override;
     Result<bool> Bind(RetargetBindContext& context) noexcept override;
     Result<UniquePtr<RetargetStepWork>> CreateWork(Allocator& allocator) const noexcept override;
+    Result<UniquePtr<RetargetDrivenSettings>>
+    CreateDrivenSettings(Allocator& allocator) const noexcept override;
     bool Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept override;
     const void* MemoryKind() const noexcept override;
     void CarryMemory(const RetargetStep& before, RetargetStepWork& beforeWork,
@@ -31,7 +33,6 @@ public:
 
 private:
     FilterBoneSettings settings_;
-    OneEuroSettings filter_;
     // 부모가 자식보다 앞이고, 같은 본은 하나다.
     Array<uint32> bones_;
 };

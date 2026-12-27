@@ -10,6 +10,9 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
 #include <PoseRetarget/RetargetBuildOptions.h>
+#include <PoseRetarget/RetargetCurve.h>
+#include <PoseRetarget/RetargetGameValue.h>
+#include <PoseRetarget/RetargetGameValueKind.h>
 #include <PoseRetarget/RetargetProfile.h>
 #include <PoseRetarget/RetargetTemplate.h>
 
@@ -50,9 +53,18 @@ public:
     // steps의 모든 step에 종류를 딴 이름을 붙인다. 예: Pelvis, IK, Floor.
     void NameSteps(const AllRetargetSteps& steps) noexcept;
 
-    // 여러 프레임을 돌려 모든 프레임의 결과를 이어 담는다. 같은 made면 결과가 같다. 실패하면
-    // 비어 있다.
-    Array<Transform3f> Play(const SharedPtr<const RetargetTemplate>& made) noexcept;
+    // field를 커브나 게임 값에 잇는다. value를 비우면 이은 것만 적는다.
+    void Drive(uint32 profile, StringView step, StringView chain, StringView field,
+               StringView curve, StringView gameValue, StringView value = {}) noexcept;
+
+    // 에셋의 게임 값의 목록에 더한다.
+    Name AddGameValue(StringView name, RetargetGameValueKind kind) noexcept;
+
+    // 여러 프레임을 돌려 모든 프레임의 결과를 이어 담는다. 같은 made면 결과가 같다.
+    // curves(넷까지)와 gameValues는 모든 프레임에 준다. 실패하면 비어 있다.
+    Array<Transform3f> Play(const SharedPtr<const RetargetTemplate>& made,
+                            Span<const RetargetCurve> curves = {},
+                            Span<const RetargetGameValue> gameValues = {}) noexcept;
 };
 
 // 모든 본의 값이 bit까지 같은지다. 비어 있으면 거짓이다.

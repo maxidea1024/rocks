@@ -5,6 +5,8 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <PoseRetarget/RetargetDrivenCopy.h>
+#include <PoseRetarget/StretchChainSettings.generated.h>
 
 namespace rocks {
 
@@ -12,6 +14,18 @@ namespace {
 
 // 사슬이 이보다 짧으면 늘일 방향이 없다(cm).
 constexpr double MinimumStretchedLength = 1.0e-4;
+
+using StretchDriven = RetargetDrivenCopy<RetargetNoSettings, StretchChainSettings>;
+
+bool PrepareStretch(StretchChainSettings& settings) noexcept {
+    return goal_settings::ClampAlphas({&settings.matchSourceLength}) &&
+           goal_settings::ClampToFloor({&settings.lengthScale}, 0.0f);
+}
+
+bool StretchesChain(const StretchChainSettings& settings) noexcept {
+    return settings.isEnabled &&
+           (settings.matchSourceLength != 0.0f || settings.lengthScale != 1.0f);
+}
 
 } // namespace
 
@@ -38,13 +52,10 @@ StretchChainStep::CloneUnbound(Allocator& allocator) const noexcept {
 Result<bool> StretchChainStep::Bind(RetargetBindContext& context) noexcept {
     target_ = &context.Target();
     if (auto bound = BindStepChains(
-            context, settings_.chains,
-            [](StretchChainSettings& settings) noexcept {
-                return goal_settings::ClampAlphas({&settings.matchSourceLength}) &&
-                       goal_settings::ClampToFloor({&settings.lengthScale}, 0.0f);
-            },
-            [](const StretchChainSettings& settings) noexcept {
-                return settings.matchSourceLength > 0.0f;
+            context, settings_.chains, PrepareStretch,
+            [&](const StretchChainSettings& settings) noexcept {
+                return settings.matchSourceLength > 0.0f ||
+                       context.IsDriven(settings.chain, "matchSourceLength");
             },
             chains_);
         !bound) {
@@ -53,7 +64,7 @@ Result<bool> StretchChainStep::Bind(RetargetBindContext& context) noexcept {
 
     for (usize index = chains_.Size(); index > 0; --index) {
         const StretchChainSettings& settings = chains_[index - 1].settings;
-        if (settings.matchSourceLength == 0.0f && settings.lengthScale == 1.0f) {
+        if (!StretchesChain(settings) && !context.IsRowDriven(settings.chain)) {
             if (auto removed = chains_.TryRemoveAt(index - 1, 1); !removed) {
                 return Result<bool>::Failure(removed.Error());
             }
@@ -91,11 +102,22 @@ double StretchChainStep::TargetLength(const IkPose& pose, const RetargetChain& c
     return length + leftOut * (rest > MinimumStretchedLength ? length / rest : 1.0);
 }
 
+Result<UniquePtr<RetargetDrivenSettings>>
+StretchChainStep::CreateDrivenSettings(Allocator& allocator) const noexcept {
+    return StretchDriven::Make({}, nullptr, chains_, PrepareStretch, allocator);
+}
+
 bool StretchChainStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept {
     ChainMoveWork& own = static_cast<ChainMoveWork&>(work);
     IkPose& pose = frame.target;
     bool isMoved = true;
-    for (const StepChainBinding<StretchChainSettings>& entry : chains_) {
+    for (usize index = 0; index < chains_.Size(); ++index) {
+        const StepChainBinding<StretchChainSettings>& entry = chains_[index];
+        const StretchChainSettings& settings = StretchDriven::RowOf(work, index, entry.settings);
+        if (!StretchesChain(settings)) {
+            continue;
+        }
+
         const Span<const uint32> bones = entry.target->Bones();
         const usize count = EvaluatedLinks(pose, bones);
         const double length = TargetLength(pose, *entry.target, count);
@@ -104,7 +126,7 @@ bool StretchChainStep::Run(RetargetFrame& frame, RetargetStepWork& work) const n
         }
 
         double wanted = length;
-        if (entry.settings.matchSourceLength > 0.0f) {
+        if (settings.matchSourceLength > 0.0f) {
             double sourceLength = 0.0;
             const Span<const uint32> sourceBones = entry.source->Bones();
             for (usize link = 1; link < sourceBones.Size(); ++link) {
@@ -112,11 +134,10 @@ bool StretchChainStep::Run(RetargetFrame& frame, RetargetStepWork& work) const n
                                          frame.source[sourceBones[link]].translation);
             }
 
-            wanted +=
-                (sourceLength - length) * static_cast<double>(entry.settings.matchSourceLength);
+            wanted += (sourceLength - length) * static_cast<double>(settings.matchSourceLength);
         }
 
-        const double scale = wanted / length * static_cast<double>(entry.settings.lengthScale);
+        const double scale = wanted / length * static_cast<double>(settings.lengthScale);
         own.positions[0] = pose.Component(bones[0]).translation;
         own.rotations[0] = pose.Component(bones[0]).rotation;
         for (usize link = 1; link < count; ++link) {

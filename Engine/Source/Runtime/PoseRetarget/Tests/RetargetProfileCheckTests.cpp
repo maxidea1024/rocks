@@ -177,6 +177,137 @@ TEST(RetargetProfileCheck_FindsWrongOverrides) {
     CHECK(scene.ready);
 }
 
+// 커브와 게임 값에 이은 줄에서 어느 칸이 틀렸는지 알린다.
+TEST(RetargetProfileCheck_FindsWrongDrivers) {
+    RetargetProfileScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    scene.NameSteps(steps);
+    (void)scene.AddGameValue("number", RetargetGameValueKind::Number);
+    (void)scene.AddGameValue("flag", RetargetGameValueKind::Bool);
+    (void)scene.AddGameValue("vector", RetargetGameValueKind::Vector);
+    (void)scene.AddGameValue("rotation", RetargetGameValueKind::Rotation);
+    const uint32 profile = scene.AddProfile("Driven");
+    REQUIRE(scene.ready);
+    constexpr Kind Fine = Kind::MissingRig;
+    const struct {
+        StringView step;
+        StringView chain;
+        StringView field;
+        StringView curve;
+        StringView gameValue;
+        StringView value;
+        Kind kind;
+        StringView place = {};
+    } cases[] = {
+        {"Pelvis", "", "settings.rotationAlpha", "c", "number", "1", Fine},
+        {"Pelvis", "", "settings.rotationAlpha", "c", "", "", Fine},
+        {"Pelvis", "", "settings.localOffset", "", "vector", "", Fine},
+        {"Pelvis", "", "settings.localOffset.y", "c", "number", "2", Fine},
+        {"Pelvis", "", "settings.localRotationOffset", "", "rotation", "", Fine},
+        {"Pelvis", "", "settings.usesGroundFalloff", "c", "flag", "", Fine},
+        {"Pelvis", "", "isEnabled", "c", "flag", "false", Fine},
+        {"Chains", "arm_l", "isEnabled", "c", "flag", "", Fine},
+        {"Chains", "", "settings.chains[0].rotationAlpha", "c", "number", "", Fine},
+        {"Goal", "arm_l", "offset", "", "vector", "", Fine},
+        // 매 프레임 바꿀 수 없는 칸이다.
+        {"Pelvis", "", "settings.scaleHorizontal", "c", "", "", Kind::UndrivableField, "field"},
+        {"Pelvis", "", "lodLimit", "c", "", "", Kind::UndrivableField, "field"},
+        {"Pelvis", "", "name", "c", "", "", Kind::UndrivableField, "field"},
+        {"Pelvis", "", "settings", "", "vector", "", Kind::UndrivableField, "field"},
+        {"Pelvis", "", "settings.sourceBone", "c", "", "", Kind::UndrivableField, "field"},
+        // 회전의 성분 하나를 바꾸면 회전이 아니게 된다.
+        {"Pelvis", "", "settings.localRotationOffset.x", "c", "", "", Kind::UndrivableField,
+         "field"},
+        {"Chains", "arm_l", "rotationMode", "c", "", "", Kind::UndrivableField, "field"},
+        {"Chains", "arm_l", "chain", "c", "", "", Kind::UndrivableField, "field"},
+        {"Chains", "", "settings.chains", "c", "", "", Kind::UndrivableField, "field"},
+        {"Chains", "", "settings.chains[0]", "c", "", "", Kind::UndrivableField, "field"},
+        {"Floor", "leg_r", "foot.toe", "c", "", "", Kind::UndrivableField, "field"},
+        {"Floor", "", "settings.toes[0].length", "c", "", "", Kind::UndrivableField, "field"},
+        {"Copy", "", "settings.excludedBones[0]", "c", "", "", Kind::UndrivableField, "field"},
+        {"Pelvis", "", "settings.missing", "c", "", "", Kind::UnknownField, "field"},
+        {"Chains", "", "settings.chains[5].rotationAlpha", "c", "", "", Kind::UnknownField,
+         "field"},
+        {"Chains", "tail", "rotationAlpha", "c", "", "", Kind::UnknownChainRow, "chain"},
+        // 커브는 수 하나다.
+        {"Pelvis", "", "settings.localOffset", "c", "vector", "", Kind::MismatchedCurve, "curve"},
+        {"Pelvis", "", "settings.localRotationOffset", "c", "", "", Kind::MismatchedCurve, "curve"},
+        {"Pelvis", "", "settings.rotationAlpha", "c", "unknown", "", Kind::UnknownGameValue,
+         "gameValue"},
+        {"Pelvis", "", "settings.rotationAlpha", "", "flag", "", Kind::MismatchedGameValue,
+         "gameValue"},
+        {"Pelvis", "", "settings.usesGroundFalloff", "", "number", "", Kind::MismatchedGameValue,
+         "gameValue"},
+        {"Pelvis", "", "settings.localOffset", "", "number", "", Kind::MismatchedGameValue,
+         "gameValue"},
+        {"Pelvis", "", "settings.localOffset.x", "", "vector", "", Kind::MismatchedGameValue,
+         "gameValue"},
+        {"Pelvis", "", "settings.localRotationOffset", "", "vector", "", Kind::MismatchedGameValue,
+         "gameValue"},
+        {"Pelvis", "", "isEnabled", "", "number", "", Kind::MismatchedGameValue, "gameValue"},
+        // 이은 칸의 value도 맞아야 한다.
+        {"Pelvis", "", "settings.rotationAlpha", "c", "", "high", Kind::InvalidValue, "value"},
+        {"Pelvis", "", "settings.localOffset", "", "vector", "{}", Kind::LockedField, "field"},
+    };
+    for (const auto& one : cases) {
+        scene.Profile(profile).overrides.Clear();
+        scene.Drive(profile, one.step, one.chain, one.field, one.curve, one.gameValue, one.value);
+        REQUIRE(scene.ready);
+        StringBuilder<64> path(scene.env.allocator);
+        path.AppendFormat("profiles[0].overrides[0].{}", one.place);
+        CHECK(one.kind == Fine ? Finds(scene, {}) : Finds(scene, {{one.kind, path.View()}}));
+    }
+
+    CHECK(scene.ready);
+}
+
+TEST(RetargetProfileCheck_FindsWrongGameValues) {
+    RetargetProfileScene scene;
+    auto* const lift = scene.AddStep<TestLiftStepDefinition>();
+    REQUIRE(scene.ready);
+    lift->name = scene.Intern("Lift");
+    lift->bone = scene.Intern("head");
+    (void)scene.AddGameValue("a", RetargetGameValueKind::Number);
+    (void)scene.AddGameValue("", RetargetGameValueKind::Number);
+    (void)scene.AddGameValue("A", RetargetGameValueKind::Vector);
+    (void)scene.AddGameValue("", RetargetGameValueKind::Number);
+    // 겹친 이름은 앞의 것의 종류다.
+    scene.Drive(scene.AddProfile("Driven"), "Lift", "", "height", "", "a");
+    REQUIRE(scene.ready);
+    CHECK((Finds(scene, {{Kind::EmptyGameValueName, "gameValues[1].name"},
+                         {Kind::RepeatedGameValueName, "gameValues[2].name"},
+                         {Kind::EmptyGameValueName, "gameValues[3].name"}})));
+    CHECK(scene.ready);
+}
+
+// 켜는 값을 이은 step은 꺼 두었어도 언제 돌지 모르므로 본다.
+TEST(RetargetProfileCheck_LooksIntoStepsThatMayTurnOn) {
+    RetargetProfileScene scene;
+    auto* const ik = scene.AddStep<IkRetargetStepDefinition>();
+    REQUIRE(scene.ready);
+    auto* const goal = scene.AddGoalStep<TestLiftGoalStepDefinition>(0);
+    REQUIRE(scene.ready);
+    ik->name = scene.Intern("IK");
+    goal->name = scene.Intern("Goal");
+    ik->isEnabled = goal->isEnabled = false;
+    goal->height = platform::PlatformMath::QuietNaN<float>();
+    const uint32 onlyGoal = scene.AddProfile("GoalStep");
+    const uint32 both = scene.AddProfile("Both", "GoalStep");
+    scene.Drive(onlyGoal, "Goal", "", "isEnabled", "on", "");
+    REQUIRE(scene.ready);
+    CHECK(Finds(scene, {}));
+    scene.Drive(both, "IK", "", "isEnabled", "on", "");
+    REQUIRE(scene.ready);
+    CHECK((Finds(scene, {{Kind::InvalidSetting, "height", both, 0, 0}})));
+
+    // 뒤에서 이음을 지우고 끄면 돌지 않는다.
+    scene.Override(both, "IK", "", "isEnabled", "false");
+    REQUIRE(scene.ready);
+    CHECK(Finds(scene, {}));
+    CHECK(scene.ready);
+}
+
 // 프로필을 켜서 step에 새로 생기는 잘못만 알린다.
 TEST(RetargetProfileCheck_FindsNewProblemsOfTheSteps) {
     RetargetProfileScene scene;

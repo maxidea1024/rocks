@@ -63,6 +63,7 @@ public:
         }
 
         RetargetValidateContext context(ScopeOf());
+        CheckGameValues(context, retarget.gameValues.View());
         CheckSourceScale(context, retarget.sourceScale);
         CheckCurves(context, retarget.curves);
         return context.Finish();
@@ -231,6 +232,24 @@ private:
             if (map.sourceChain != Name{}) {
                 context.NeedChain({"chainMap", index, "sourceChain"}, map.sourceChain,
                                   RetargetSide::Source);
+            }
+        }
+    }
+
+    static void CheckGameValues(RetargetValidateContext& context,
+                                Span<const RetargetGameValueInfo> values) noexcept {
+        for (usize index = 0; index < values.Size(); ++index) {
+            const RetargetFieldPath field("gameValues", index, "name");
+            if (values[index].name == Name{}) {
+                context.Add(CheckIssue::EmptyGameValueName, field);
+                continue;
+            }
+
+            for (const RetargetGameValueInfo& before : values.Left(index)) {
+                if (before.name == values[index].name) {
+                    context.Add(CheckIssue::RepeatedGameValueName, field);
+                    break;
+                }
             }
         }
     }
@@ -425,7 +444,7 @@ private:
 
     // 정의 하나를 프로필의 값을 쓰기 전과 쓴 뒤에 본 것이다.
     struct StepStates {
-        // 켜져 있는지다. 목표 step은 그것을 담은 step도 켜져 있어야 한다.
+        // 켜져 있거나 매 프레임 켜질 수 있는지다. 목표 step은 그것을 담은 step도 그래야 한다.
         bool before = true;
         bool after = true;
     };
@@ -511,8 +530,8 @@ private:
     CompareCopy(ObjectHandle handle, const Definition& definition, const RetargetProfileSet& active,
                 uint32 profile, const RetargetValidateContext::Input& scope, StepStates& states,
                 Array<PoseRetargetIssue>& before, Array<PoseRetargetIssue>& after) noexcept {
-        RetargetStepCopy copy(assets_, access_, out_.GetAllocator());
-        auto made = copy.Make(asset_, handle);
+        RetargetStepCopy copy(assets_, access_, active.GameValues(), out_.GetAllocator());
+        auto made = copy.Make(asset_, handle, definition.DrivenFields());
         // 앞의 프로필은 parent다. 그 잘못은 parent를 볼 때 적는다.
         const Span<const uint32> parents = active.Active().Left(active.Active().Size() - 1);
         for (usize index = 0; made && index < parents.Size(); ++index) {
@@ -538,7 +557,9 @@ private:
             return context.Finish();
         }
 
-        if (auto checked = ValidateInto(*changed.Value(), scope, states.before, before); !checked) {
+        if (auto checked = ValidateInto(*changed.Value(), scope, states.before, before,
+                                        copy.Drivers().enabled.IsDriven());
+            !checked) {
             return checked;
         }
 
@@ -562,7 +583,9 @@ private:
             made = AddNewIssues(out_, rejected);
         }
 
-        return made ? ValidateInto(*changed.Value(), scope, states.after, after) : Move(made);
+        return made ? ValidateInto(*changed.Value(), scope, states.after, after,
+                                   copy.Drivers().enabled.IsDriven())
+                    : Move(made);
     }
 
     static void AddOverrideIssue(RetargetValidateContext& context, RetargetFieldPath field,
@@ -586,16 +609,32 @@ private:
             field.itemField = "value";
             context.Add(CheckIssue::InvalidValue, field);
             break;
+        case RetargetStepCopy::Problem::UndrivableField:
+            field.itemField = "field";
+            context.Add(CheckIssue::UndrivableField, field);
+            break;
+        case RetargetStepCopy::Problem::MismatchedCurve:
+            field.itemField = "curve";
+            context.Add(CheckIssue::MismatchedCurve, field);
+            break;
+        case RetargetStepCopy::Problem::UnknownGameValue:
+            field.itemField = "gameValue";
+            context.Add(CheckIssue::UnknownGameValue, field);
+            break;
+        case RetargetStepCopy::Problem::MismatchedGameValue:
+            field.itemField = "gameValue";
+            context.Add(CheckIssue::MismatchedGameValue, field);
+            break;
         }
     }
 
-    // definition이 켜져 있으면 그 잘못을 out에 담는다. isOn에는 담은 step이 켜져 있는지를 주고
-    // definition도 켜져 있는지를 받는다.
+    // definition이 켜져 있거나 켜질 수 있으면(isDriven) 그 잘못을 out에 담는다. isOn에는 담은
+    // step이 그런지를 주고 definition도 그런지를 받는다.
     template <class Definition>
-    static Result<void> ValidateInto(const Definition& definition,
-                                     const RetargetValidateContext::Input& scope, bool& isOn,
-                                     Array<PoseRetargetIssue>& out) noexcept {
-        isOn = isOn && definition.isEnabled;
+    static Result<void>
+    ValidateInto(const Definition& definition, const RetargetValidateContext::Input& scope,
+                 bool& isOn, Array<PoseRetargetIssue>& out, bool isDriven = false) noexcept {
+        isOn = isOn && (definition.isEnabled || isDriven);
         if (!isOn) {
             return Result<void>::Success();
         }
@@ -744,6 +783,18 @@ const char* DescribePoseRetargetIssue(PoseRetargetIssue::Kind kind) noexcept {
         return "a profile can't change the field";
     case CheckIssue::InvalidValue:
         return "the text is not a value of the field";
+    case CheckIssue::EmptyGameValueName:
+        return "the game value has no name";
+    case CheckIssue::RepeatedGameValueName:
+        return "an earlier game value has the same name";
+    case CheckIssue::UnknownGameValue:
+        return "the game value is not in the list";
+    case CheckIssue::UndrivableField:
+        return "the field can't change every frame";
+    case CheckIssue::MismatchedCurve:
+        return "a curve can only drive a number or a switch";
+    case CheckIssue::MismatchedGameValue:
+        return "the game value has a different kind than the field";
     case CheckIssue::UncopiedStep:
         return "the step can't be copied, so the profile doesn't change it";
     }

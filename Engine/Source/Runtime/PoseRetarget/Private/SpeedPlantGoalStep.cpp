@@ -8,6 +8,9 @@
 #include <Core/Optional.h>
 #include <Object/Object.h>
 #include <PoseRetarget/RetargetCurve.h>
+#include <PoseRetarget/RetargetDrivenCopy.h>
+#include <PoseRetarget/SpeedPlantGoalSettings.generated.h>
+#include <PoseRetarget/SpeedPlantGoalStepSettings.generated.h>
 
 namespace rocks {
 
@@ -16,6 +19,12 @@ namespace {
 constexpr float MinimumSpringStrength = 0.1f;
 constexpr float MinimumTimeToMaxSpeedMs = 1.0f;
 constexpr float MinimumArrivalSpeedGain = 0.001f;
+
+using PlantDriven = RetargetDrivenCopy<SpeedPlantGoalStepSettings, SpeedPlantGoalSettings>;
+
+bool PreparePlantGoal(SpeedPlantGoalSettings& settings) noexcept {
+    return goal_settings::ClampAlphas({&settings.alpha});
+}
 
 bool PreparePlantSettings(SpeedPlantGoalStepSettings& settings) noexcept {
     return goal_settings::ClampAlphas({&settings.alpha}) &&
@@ -66,21 +75,29 @@ Result<bool> SpeedPlantGoalStep::Bind(RetargetGoalBindContext& context) noexcept
         return Result<bool>::Success(false);
     }
 
-    if (settings_.alpha <= 0.0f) {
+    if (settings_.alpha <= 0.0f && !context.IsDriven()) {
         return Result<bool>::Success(false);
     }
 
     if (auto bound = BindGoalChains(
-            context, settings_.chains,
-            [](SpeedPlantGoalSettings& settings) noexcept {
-                return goal_settings::ClampAlphas({&settings.alpha});
-            },
+            context, settings_.chains, PreparePlantGoal,
             [](const SpeedPlantGoalSettings& settings) noexcept {
                 return settings.speedCurve != Name{} && settings.alpha > 0.0f;
             },
             chains_);
         !bound) {
         return Result<bool>::Failure(bound.Error());
+    }
+
+    // 속도 커브가 없는 줄은 세기가 바뀌어도 할 일이 없다.
+    for (usize index = chains_.Size(); index-- > 0;) {
+        if (chains_[index].settings.speedCurve != Name{}) {
+            continue;
+        }
+
+        if (auto removed = chains_.TryRemoveAt(index, 1); !removed) {
+            return Result<bool>::Failure(removed.Error());
+        }
     }
 
     return Result<bool>::Success(!chains_.IsEmpty());
@@ -101,7 +118,13 @@ SpeedPlantGoalStep::CreateWork(Allocator& allocator) const noexcept {
     return Made::Success(Move(made.Value()));
 }
 
+Result<UniquePtr<RetargetDrivenSettings>>
+SpeedPlantGoalStep::CreateDrivenSettings(Allocator& allocator) const noexcept {
+    return PlantDriven::Make(settings_, PreparePlantSettings, chains_, PreparePlantGoal, allocator);
+}
+
 void SpeedPlantGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork& work) const noexcept {
+    const SpeedPlantGoalStepSettings& step = PlantDriven::StepOf(work, settings_);
     Array<PlantedGoal>& memories = static_cast<SpeedPlantGoalWork&>(work).goals;
     for (usize index = 0; index < chains_.Size(); ++index) {
         const GoalChainBinding<SpeedPlantGoalSettings>& entry = chains_[index];
@@ -118,7 +141,7 @@ void SpeedPlantGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork& work) c
         }
 
         if (frame.deltaSeconds > 0.0) {
-            memory.Advance(settings_,
+            memory.Advance(step,
                            {.position = goal.position,
                             .rotation = goal.rotation,
                             .speed = speed.HasValue()
@@ -128,10 +151,11 @@ void SpeedPlantGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork& work) c
                             .deltaSeconds = frame.deltaSeconds});
         }
 
+        const float alpha = PlantDriven::RowOf(work, index, entry.settings).alpha;
         if (memory.IsStarted()) {
             goal.position = Lerp(goal.position, memory.Position(),
-                                 memory.Weight() * static_cast<double>(settings_.alpha) *
-                                     static_cast<double>(entry.settings.alpha));
+                                 memory.Weight() * static_cast<double>(step.alpha) *
+                                     static_cast<double>(alpha));
         }
     }
 }

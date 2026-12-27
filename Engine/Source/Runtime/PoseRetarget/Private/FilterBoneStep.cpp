@@ -7,8 +7,23 @@
 #include <Core/Move.h>
 #include <IkRig/IkMath.h>
 #include <Object/Object.h>
+#include <PoseRetarget/FilterBoneSettings.generated.h>
+#include <PoseRetarget/RetargetDrivenCopy.h>
 
 namespace rocks {
+
+namespace {
+
+using FilterDriven = RetargetDrivenCopy<FilterBoneSettings>;
+
+bool PrepareFilterBones(FilterBoneSettings& settings) noexcept {
+    return goal_settings::ClampAlphas({&settings.alpha}) &&
+           goal_settings::ClampToFloor({&settings.cutoffFrequency, &settings.responsiveness,
+                                        &settings.velocityCutoffFrequency},
+                                       0.0f);
+}
+
+} // namespace
 
 Result<UniquePtr<RetargetStep>> FilterBoneStep::Make(const FilterBoneSettings& settings,
                                                      Allocator& allocator) noexcept {
@@ -35,21 +50,15 @@ Result<UniquePtr<RetargetStep>> FilterBoneStep::CloneUnbound(Allocator& allocato
 }
 
 Result<bool> FilterBoneStep::Bind(RetargetBindContext& context) noexcept {
-    if (!goal_settings::ClampAlphas({&settings_.alpha}) ||
-        !goal_settings::ClampToFloor({&settings_.cutoffFrequency, &settings_.responsiveness,
-                                      &settings_.velocityCutoffFrequency},
-                                     0.0f)) {
+    if (!PrepareFilterBones(settings_)) {
         context.Report(RetargetBindIssue::Kind::InvalidSetting);
         return Result<bool>::Success(false);
     }
 
-    if (settings_.alpha <= 0.0f) {
+    if (settings_.alpha <= 0.0f && !context.IsDriven()) {
         return Result<bool>::Success(false);
     }
 
-    filter_ = {.cutoffFrequency = static_cast<double>(settings_.cutoffFrequency),
-               .responsiveness = static_cast<double>(settings_.responsiveness),
-               .velocityCutoffFrequency = static_cast<double>(settings_.velocityCutoffFrequency)};
     for (const Name name : settings_.bones) {
         const int32 bone = context.FindBone(name, RetargetSide::Target);
         bool isListed = bone < 0;
@@ -85,7 +94,17 @@ FilterBoneStep::CreateWork(Allocator& allocator) const noexcept {
     return Made::Success(Move(made.Value()));
 }
 
+Result<UniquePtr<RetargetDrivenSettings>>
+FilterBoneStep::CreateDrivenSettings(Allocator& allocator) const noexcept {
+    return FilterDriven::Make(settings_, PrepareFilterBones, allocator);
+}
+
 bool FilterBoneStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept {
+    const FilterBoneSettings& settings = FilterDriven::StepOf(work, settings_);
+    const OneEuroSettings filter{.cutoffFrequency = static_cast<double>(settings.cutoffFrequency),
+                                 .responsiveness = static_cast<double>(settings.responsiveness),
+                                 .velocityCutoffFrequency =
+                                     static_cast<double>(settings.velocityCutoffFrequency)};
     Array<OneEuroRotationFilter>& filters = static_cast<FilterBoneWork&>(work).filters;
     IkPose& pose = frame.target;
     bool isMoved = true;
@@ -98,9 +117,14 @@ bool FilterBoneStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noe
 
         Transform3d component = pose.Component(bone);
         const Quatd filtered =
-            filters[index].Update(component.rotation, frame.deltaSeconds, filter_);
+            filters[index].Update(component.rotation, frame.deltaSeconds, filter);
+        // 세기가 0인 동안에도 기억은 따라간다. 세기가 올라갈 때 튀지 않는다.
+        if (settings.alpha <= 0.0f) {
+            continue;
+        }
+
         component.rotation = ik_math::BlendRotation(component.rotation, filtered,
-                                                    static_cast<double>(settings_.alpha));
+                                                    static_cast<double>(settings.alpha));
         isMoved = pose.MoveBone(bone, component) && isMoved;
     }
 

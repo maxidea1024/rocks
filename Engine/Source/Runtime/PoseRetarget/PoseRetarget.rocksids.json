@@ -885,6 +885,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PoseRetarget::gameValues",
+      "id": "5e5eb12964c5466798fcac449784b4cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PoseRetarget::profiles",
       "id": "cf8ec3c3e96c450d9d23b060da83d1ff",
       "aliases": [],
@@ -1046,6 +1053,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RetargetGameValueInfo::kind",
+      "id": "b753f91a4ebc44babb1573fd3b327e03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetGameValueInfo::name",
+      "id": "a0452d1e8b874f66bc9410631c52ab1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RetargetGoalStepDefinition::isEnabled",
       "id": "578d99fe5adc4a18bebc6448ae68e058",
       "aliases": [],
@@ -1123,8 +1144,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RetargetOverride::curve",
+      "id": "a652ada9e8714e599c45a43ae75c2a6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RetargetOverride::field",
       "id": "2b9bc47acef74736b76df2333284407b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetOverride::gameValue",
+      "id": "961d2c6919144286bb9c310f9b9a4897",
       "aliases": [],
       "retired": false
     },
@@ -2035,6 +2070,20 @@
       "kind": "type",
       "name": "rocks::RetargetForwardAxis",
       "id": "50e1a7e08c1f457aa57fae3bf5008319",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RetargetGameValueInfo",
+      "id": "1c2e5855f5d245c7934b03c5e14069fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RetargetGameValueKind",
+      "id": "892b2ab9aa3a4f3ab810802d6d44d998",
       "aliases": [],
       "retired": false
     },

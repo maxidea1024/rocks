@@ -15,6 +15,7 @@
 #include <PoseRetarget/RetargetChainPair.h>
 #include <PoseRetarget/RetargetSide.h>
 #include <PoseRetarget/RetargetSkeleton.h>
+#include <PoseRetarget/RetargetStepDrivers.h>
 
 namespace rocks {
 
@@ -36,6 +37,8 @@ public:
         Optional<uint32> placedPelvis = {};
         // 이미 만든 연결이다(RetargetBindInput).
         Span<const SharedPtr<const RetargetBinding>> siblings = {};
+        // 이 step에서 매 프레임 바뀌는 칸이다. 없으면 nullptr이다.
+        const RetargetStepDrivers* drivers = nullptr;
     };
 
     // issues와 ikRigs는 지금 만드는 연결의 것이다.
@@ -43,7 +46,8 @@ public:
                         Array<SharedPtr<const IkRigBinding>>& ikRigs) noexcept
         : source_(input.source), target_(input.target), targetMesh_(input.targetMesh),
           pairs_(input.pairs), step_(input.step), issues_(issues), firstIssue_(issues.Size()),
-          siblings_(input.siblings), ikRigs_(ikRigs), placedPelvis_(input.placedPelvis) {
+          siblings_(input.siblings), ikRigs_(ikRigs), placedPelvis_(input.placedPelvis),
+          drivers_(input.drivers) {
     }
 
     const RetargetSkeleton& Source() const noexcept {
@@ -57,6 +61,22 @@ public:
     // 짝지은 사슬이다. 도는 차례다(2.3절).
     Span<const RetargetChainPair> ChainPairs() const noexcept {
         return pairs_;
+    }
+
+    // 이 step의 설정에 매 프레임 바뀌는 칸이 있는지다. 있으면 지금 값으로 할 일이 없어도 쉬지
+    // 않는다. 할 일이 없는 프레임은 Run이 본다.
+    bool IsDriven() const noexcept {
+        return drivers_ != nullptr && !drivers_->fields.IsEmpty();
+    }
+
+    // settings.chains에서 chain의 줄에 있는지다. 있으면 그 줄을 빼지 않는다.
+    bool IsRowDriven(Name chain) const noexcept {
+        return drivers_ != nullptr && drivers_->HasRow(chain);
+    }
+
+    // 그 칸이 바뀌는지다. chain이 비었으면 field는 정의에서 시작한다. 예: settings.alpha.
+    bool IsDriven(Name chain, StringView field) const noexcept {
+        return drivers_ != nullptr && drivers_->HasField(chain, field);
     }
 
     // rig를 대상 메시에 연결한다. 같은 rig를 이미 연결했으면 그것이다. 이 연결에서 앞의 step이
@@ -124,6 +144,7 @@ private:
     Array<SharedPtr<const IkRigBinding>>& ikRigs_;
     Optional<Vec3d> pelvisScale_;
     Optional<uint32> placedPelvis_;
+    const RetargetStepDrivers* drivers_;
     bool isOutOfMemory_ = false;
 };
 

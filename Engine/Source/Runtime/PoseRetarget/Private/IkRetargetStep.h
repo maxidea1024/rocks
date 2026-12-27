@@ -15,6 +15,7 @@
 #include <PoseRetarget/RetargetIkChainSettings.h>
 #include <PoseRetarget/RetargetLodLimit.h>
 #include <PoseRetarget/RetargetStep.h>
+#include <PoseRetarget/RetargetStepDrivers.h>
 
 namespace rocks {
 
@@ -28,6 +29,8 @@ public:
         uint32 index = 0;
         int32 lodLimit = EveryRetargetLod;
         UniquePtr<RetargetGoalStep> step;
+        // 매 프레임 바뀌는 칸이다. 없으면 비어 있다.
+        SharedPtr<const RetargetStepDrivers> drivers = {};
     };
 
     // settings를 복사한 step이다. rig와 steps의 칸은 비어 있지 않아야 한다. 오류: OutOfMemory.
@@ -42,6 +45,8 @@ public:
     Result<UniquePtr<RetargetStep>> CloneUnbound(Allocator& allocator) const noexcept override;
     Result<bool> Bind(RetargetBindContext& context) noexcept override;
     Result<UniquePtr<RetargetStepWork>> CreateWork(Allocator& allocator) const noexcept override;
+    Result<UniquePtr<RetargetDrivenSettings>>
+    CreateDrivenSettings(Allocator& allocator) const noexcept override;
     bool Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept override;
     const void* MemoryKind() const noexcept override;
     void CarryMemory(const RetargetStep& before, RetargetStepWork& beforeWork,
@@ -53,7 +58,7 @@ private:
     Result<void> BindGoalSteps(RetargetBindContext& context) noexcept;
     bool MoveGoalBones(RetargetFrame& frame, IkRetargetWork& work) const noexcept;
     bool FinishGoalSteps(RetargetFrame& frame, IkRetargetWork& work) const noexcept;
-    void MakeGoals(RetargetGoalFrame& frame) const noexcept;
+    void MakeGoals(RetargetGoalFrame& frame, const IkRetargetWork& work) const noexcept;
     bool Solve(RetargetFrame& frame, IkRetargetWork& work) const noexcept;
 
     Allocator* allocator_;

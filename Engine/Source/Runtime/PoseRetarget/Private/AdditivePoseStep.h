@@ -25,12 +25,14 @@ public:
 
     Result<UniquePtr<RetargetStep>> CloneUnbound(Allocator& allocator) const noexcept override;
     Result<bool> Bind(RetargetBindContext& context) noexcept override;
+    Result<UniquePtr<RetargetDrivenSettings>>
+    CreateDrivenSettings(Allocator& allocator) const noexcept override;
     bool Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept override;
 
 private:
     struct Bone {
         uint32 bone = 0;
-        // 본의 축으로 더 돌리는 회전이다. 세기를 곱한 것이다.
+        // 본의 축으로 더 돌리는 회전이다.
         Quatd rotation = Quatd::Identity();
     };
 
@@ -38,9 +40,8 @@ private:
     RetargetPose pose_;
     // 부모가 자식보다 앞이고, 같은 본은 하나다.
     Array<Bone> bones_;
+    // pose_.pelvisOffset만큼 옮기는 골반이다. 옮기지 않으면 −1이다.
     int32 pelvis_ = -1;
-    // 메시의 축으로 옮기는 거리다(cm). 세기를 곱한 것이다.
-    Vec3d pelvisOffset_ = Vec3d::Zero();
 };
 
 } // namespace rocks

@@ -29,6 +29,8 @@ public:
 
     Result<UniquePtr<RetargetGoalStep>> CloneUnbound(Allocator& allocator) const noexcept override;
     Result<bool> Bind(RetargetGoalBindContext& context) noexcept override;
+    Result<UniquePtr<RetargetDrivenSettings>>
+    CreateDrivenSettings(Allocator& allocator) const noexcept override;
     void Run(RetargetGoalFrame& frame, RetargetStepWork& work) const noexcept override;
 
 private:
@@ -48,10 +50,13 @@ private:
         double side = 0.0;
     };
 
-    bool PrepareSettings() noexcept;
-    bool WarpsGoals() const noexcept;
-    BodyMotion FindBody(const RetargetGoalFrame& frame) const noexcept;
-    BodyMotion FindBodyFromGoals(const RetargetGoalFrame& frame) const noexcept;
+    BodyMotion FindBody(const RetargetGoalFrame& frame,
+                        const RetargetStepWork& work) const noexcept;
+    BodyMotion FindBodyFromGoals(const RetargetGoalFrame& frame,
+                                 const RetargetStepWork& work) const noexcept;
+    // chains_[index]의 목표를 미는지다.
+    bool UsesGoal(const RetargetGoalFrame& frame, const RetargetStepWork& work,
+                  usize index) const noexcept;
     BodyMotion FindBodyFromChain(const RetargetGoalFrame& frame) const noexcept;
     BodyMotion FindBodyFromBone(const IkPose& pose, uint32 bone) const noexcept;
 

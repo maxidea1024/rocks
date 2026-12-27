@@ -15,10 +15,13 @@ namespace rocks {
 // 연결한 step보다 오래 살므로 step이 가리켜도 된다.
 class ROCKS_POSERETARGET_API RetargetGoalBindContext {
 public:
-    // goalStep은 IK step의 목표 step 목록에서의 번호다.
+    // goalStep은 IK step의 목표 step 목록에서의 번호다. drivers는 이 목표 step에서 매 프레임 바뀌는
+    // 칸이고, 없으면 nullptr이다.
     RetargetGoalBindContext(RetargetBindContext& context, Span<const RetargetGoalChain> chains,
-                            Span<const IkGoalBone> goalBones, uint32 goalStep) noexcept
-        : context_(context), chains_(chains), goalBones_(goalBones), goalStep_(goalStep) {
+                            Span<const IkGoalBone> goalBones, uint32 goalStep,
+                            const RetargetStepDrivers* drivers = nullptr) noexcept
+        : context_(context), chains_(chains), goalBones_(goalBones), goalStep_(goalStep),
+          drivers_(drivers) {
     }
 
     const RetargetSkeleton& Source() const noexcept {
@@ -39,6 +42,22 @@ public:
         return goalBones_;
     }
 
+    // 이 step의 설정에 매 프레임 바뀌는 칸이 있는지다. 있으면 지금 값으로 할 일이 없어도 쉬지
+    // 않는다. 할 일이 없는 프레임은 Run이 본다.
+    bool IsDriven() const noexcept {
+        return drivers_ != nullptr && !drivers_->fields.IsEmpty();
+    }
+
+    // settings.chains에서 chain의 줄에 있는지다. 있으면 그 줄을 빼지 않는다.
+    bool IsRowDriven(Name chain) const noexcept {
+        return drivers_ != nullptr && drivers_->HasRow(chain);
+    }
+
+    // 그 칸이 바뀌는지다. chain이 비었으면 field는 정의에서 시작한다. 예: settings.alpha.
+    bool IsDriven(Name chain, StringView field) const noexcept {
+        return drivers_ != nullptr && drivers_->HasField(chain, field);
+    }
+
     // 쓰지 못한 것을 적는다.
     void Report(RetargetBindIssue::Kind kind, Name name = {}) noexcept;
 
@@ -50,6 +69,7 @@ private:
     Span<const RetargetGoalChain> chains_;
     Span<const IkGoalBone> goalBones_;
     uint32 goalStep_;
+    const RetargetStepDrivers* drivers_;
 };
 
 } // namespace rocks

@@ -24,6 +24,8 @@ public:
 
     Result<UniquePtr<RetargetGoalStep>> CloneUnbound(Allocator& allocator) const noexcept override;
     Result<bool> Bind(RetargetGoalBindContext& context) noexcept override;
+    Result<UniquePtr<RetargetDrivenSettings>>
+    CreateDrivenSettings(Allocator& allocator) const noexcept override;
     void Run(RetargetGoalFrame& frame, RetargetStepWork& work) const noexcept override;
 
 private:

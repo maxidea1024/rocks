@@ -5,6 +5,8 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <IkRig/IkMath.h>
+#include <PoseRetarget/ChainGoalSettings.generated.h>
+#include <PoseRetarget/RetargetDrivenCopy.h>
 
 namespace rocks {
 
@@ -12,6 +14,8 @@ namespace {
 
 // 사슬의 시작에서 목표까지의 거리를 늘이는 가장 큰 비율이다.
 constexpr float MaximumChainExtension = 5.0f;
+
+using ChainGoalDriven = RetargetDrivenCopy<RetargetNoSettings, ChainGoalSettings>;
 
 bool PrepareChainGoal(ChainGoalSettings& settings) noexcept {
     if (!goal_settings::ClampToFloor({&settings.scaleVertical, &settings.extension}, 0.0f)) {
@@ -93,15 +97,22 @@ Result<bool> ChainGoalStep::Bind(RetargetGoalBindContext& context) noexcept {
     return Result<bool>::Success(!chains_.IsEmpty());
 }
 
-void ChainGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork&) const noexcept {
-    for (const GoalChainBinding<ChainGoalSettings>& entry : chains_) {
+Result<UniquePtr<RetargetDrivenSettings>>
+ChainGoalStep::CreateDrivenSettings(Allocator& allocator) const noexcept {
+    return ChainGoalDriven::Make({}, nullptr, chains_, PrepareChainGoal, allocator);
+}
+
+void ChainGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork& work) const noexcept {
+    for (usize index = 0; index < chains_.Size(); ++index) {
+        const GoalChainBinding<ChainGoalSettings>& entry = chains_[index];
+        const ChainGoalSettings& settings = ChainGoalDriven::RowOf(work, index, entry.settings);
         RetargetGoal& goal = frame.goals[entry.chain->GoalIndex()];
-        if (!goal.isEnabled || !entry.chain->HasBasePosition()) {
+        if (!goal.isEnabled || !settings.isEnabled || !entry.chain->HasBasePosition()) {
             continue;
         }
 
-        goal.rotation = MakeGoalRotation(entry.settings, *entry.chain, frame);
-        goal.position = MakeGoalPosition(entry.settings, *entry.chain, frame, goal.rotation);
+        goal.rotation = MakeGoalRotation(settings, *entry.chain, frame);
+        goal.position = MakeGoalPosition(settings, *entry.chain, frame, goal.rotation);
     }
 }
 

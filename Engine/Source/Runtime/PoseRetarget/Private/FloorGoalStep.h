@@ -28,6 +28,8 @@ public:
     Result<UniquePtr<RetargetGoalStep>> CloneUnbound(Allocator& allocator) const noexcept override;
     Result<bool> Bind(RetargetGoalBindContext& context) noexcept override;
     Result<UniquePtr<RetargetStepWork>> CreateWork(Allocator& allocator) const noexcept override;
+    Result<UniquePtr<RetargetDrivenSettings>>
+    CreateDrivenSettings(Allocator& allocator) const noexcept override;
     void Run(RetargetGoalFrame& frame, RetargetStepWork& work) const noexcept override;
     bool Finish(RetargetFrame& frame, Span<const RetargetGoal> goals,
                 RetargetStepWork& work) const noexcept override;
@@ -61,7 +63,6 @@ private:
     Foot MeasureFoot(const RetargetGoalBindContext& context,
                      const GoalChainBinding<FloorGoalSettings>& entry) const noexcept;
     Result<void> BindToes(RetargetGoalBindContext& context) noexcept;
-    double WeightAt(double sourceHeight) const noexcept;
 
     FloorGoalStepSettings settings_;
     Array<GoalChainBinding<FloorGoalSettings>> chains_;

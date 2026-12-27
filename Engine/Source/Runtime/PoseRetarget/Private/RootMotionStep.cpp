@@ -5,8 +5,21 @@
 #include <Core/Move.h>
 #include <Core/Optional.h>
 #include <IkRig/IkMath.h>
+#include <PoseRetarget/RetargetDrivenCopy.h>
+#include <PoseRetarget/RootMotionStepSettings.generated.h>
 
 namespace rocks {
+
+namespace {
+
+using RootMotionDriven = RetargetDrivenCopy<RootMotionStepSettings>;
+
+bool PrepareRootMotion(RootMotionStepSettings& settings) noexcept {
+    return settings.globalOffset.IsFinite() &&
+           goal_settings::Normalize(settings.globalRotationOffset);
+}
+
+} // namespace
 
 Result<UniquePtr<RetargetStep>> RootMotionStep::Make(const RootMotionStepSettings& settings,
                                                      Allocator& allocator) noexcept {
@@ -20,8 +33,7 @@ Result<UniquePtr<RetargetStep>> RootMotionStep::CloneUnbound(Allocator& allocato
 }
 
 Result<bool> RootMotionStep::Bind(RetargetBindContext& context) noexcept {
-    if (!settings_.globalOffset.IsFinite() ||
-        !goal_settings::Normalize(settings_.globalRotationOffset)) {
+    if (!PrepareRootMotion(settings_)) {
         context.Report(RetargetBindIssue::Kind::InvalidSetting);
         return Result<bool>::Success(false);
     }
@@ -134,7 +146,13 @@ RootMotionStep::CreateWork(Allocator& allocator) const noexcept {
     return Made::Success(Move(made.Value()));
 }
 
-Transform3d RootMotionStep::MakeRoot(const RetargetFrame& frame) const noexcept {
+Result<UniquePtr<RetargetDrivenSettings>>
+RootMotionStep::CreateDrivenSettings(Allocator& allocator) const noexcept {
+    return RootMotionDriven::Make(settings_, PrepareRootMotion, allocator);
+}
+
+Transform3d RootMotionStep::MakeRoot(const RootMotionStepSettings& settings,
+                                     const RetargetFrame& frame) const noexcept {
     // 원본의 루트가 리타깃 pose에서 움직인 것이다.
     Vec3d moved = Vec3d::Zero();
     if (ReadsSource()) {
@@ -145,11 +163,10 @@ Transform3d RootMotionStep::MakeRoot(const RetargetFrame& frame) const noexcept 
     Quatd rotation = root_.rotation;
     if (FollowsPelvis()) {
         const Transform3d& pelvis = frame.target.Component(pelvis_.index);
-        const Quatd turn = settings_.turnsWithPelvis
-                               ? pelvis.rotation * pelvis_.rotation.Conjugate()
-                               : Quatd::Identity();
+        const Quatd turn = settings.turnsWithPelvis ? pelvis.rotation * pelvis_.rotation.Conjugate()
+                                                    : Quatd::Identity();
         const Vec3d offset =
-            settings_.keepsPelvisOffset ? root_.position - pelvis_.position : Vec3d::Zero();
+            settings.keepsPelvisOffset ? root_.position - pelvis_.position : Vec3d::Zero();
         const Vec3d under = pelvis.translation + turn.RotateVector(offset);
         position = Vec3d(under.x, under.y, position.z);
         rotation = turn * rotation;
@@ -158,13 +175,13 @@ Transform3d RootMotionStep::MakeRoot(const RetargetFrame& frame) const noexcept 
             frame.source[source_.index].rotation * source_.rotation.Conjugate() * root_.rotation;
     }
 
-    if (settings_.height == RootHeightSource::Ground) {
+    if (settings.height == RootHeightSource::Ground) {
         position.z = 0.0;
     }
 
-    const Quatd& globalTurn = settings_.globalRotationOffset;
+    const Quatd& globalTurn = settings.globalRotationOffset;
     return Transform3d(ik_math::Renormalize(globalTurn * rotation),
-                       globalTurn.RotateVector(position) + Vec3d(settings_.globalOffset),
+                       globalTurn.RotateVector(position) + Vec3d(settings.globalOffset),
                        Vec3d::One());
 }
 
@@ -174,7 +191,7 @@ bool RootMotionStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noe
         return true;
     }
 
-    Transform3d made = MakeRoot(frame);
+    Transform3d made = MakeRoot(RootMotionDriven::StepOf(work, settings_), frame);
     made.scale = pose.Component(root_.index).scale;
     if (!settings_.movesOtherChildren) {
         return pose.MoveBoneOnly(root_.index, made);

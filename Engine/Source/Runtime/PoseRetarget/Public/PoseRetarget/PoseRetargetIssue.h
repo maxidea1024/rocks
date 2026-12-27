@@ -64,6 +64,18 @@ struct PoseRetargetIssue {
         LockedField,
         // 그 칸의 값으로 읽지 못하는 글자이거나, 그 값을 담은 구조체가 받지 않는 값이다.
         InvalidValue,
+        // 게임 값의 이름이 비었다.
+        EmptyGameValueName,
+        // 앞의 게임 값과 이름이 같다. 앞의 것을 쓴다.
+        RepeatedGameValueName,
+        // gameValues에 없는 게임 값이다.
+        UnknownGameValue,
+        // 커브나 게임 값에 이을 수 없는 칸이다.
+        UndrivableField,
+        // 커브를 이을 수 없는 칸이다. 벡터와 회전 전체에는 게임 값만 잇는다.
+        MismatchedCurve,
+        // 칸이 받지 않는 종류의 게임 값이다.
+        MismatchedGameValue,
         // 프로필의 값을 쓸 사본을 만들지 못한다. 거의 언제나 step이 지운 객체를 가리킬 때다.
         // 프로필의 값은 쓰지 않는다.
         UncopiedStep,

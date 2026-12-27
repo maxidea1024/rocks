@@ -53,8 +53,9 @@ public:
     bool HasOverrides(uint32 profile, Name step) const noexcept;
 
     // name인 step의 사본을 만들고 켠 프로필의 값을 모두 쓴다. 쓰지 못하는 값은 건너뛴다. 검사가
-    // 알린다. 오류: RetargetStepCopy의 것.
-    Result<void> MakeCopy(RetargetStepCopy& copy, ObjectHandle step, Name name) const noexcept;
+    // 알린다. drivable은 정의의 DrivenFields다. 오류: RetargetStepCopy의 것.
+    Result<void> MakeCopy(RetargetStepCopy& copy, ObjectHandle step, Name name,
+                          const RetargetDrivenFieldList& drivable) const noexcept;
 
     // profile이 name인 step에 적은 값을 copy에 차례로 쓴다. 값마다 written(번호, 까닭)을 부른다.
     template <class Written>
@@ -75,6 +76,10 @@ public:
         }
 
         return Result<void>::Success();
+    }
+
+    Span<const RetargetGameValueInfo> GameValues() const noexcept {
+        return retarget_.gameValues.View();
     }
 
     ObjectHandle Asset() const noexcept {

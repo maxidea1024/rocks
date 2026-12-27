@@ -468,6 +468,13 @@ TEST(PoseRetargetTemplate_ReportsMissingMemory) {
     scene.Override(child, "Missing", "", "isEnabled", "true");
     steps.goal->name = scene.Intern("Goal");
     scene.Override(child, "Goal", "arm_l", "offset.z", "3");
+    // 이은 줄과, 이름이 틀린 게임 값도 같은 길을 지난다.
+    (void)scene.AddGameValue("aim", RetargetGameValueKind::Vector);
+    (void)scene.AddGameValue("", RetargetGameValueKind::Vector);
+    scene.Drive(child, "Goal", "arm_l", "offset", "", "aim");
+    scene.Drive(child, "Goal", "", "isEnabled", "goal", "", "false");
+    scene.Drive(child, "Goal", "arm_l", "extension", "", "aim");
+    scene.Override(child, "Goal", "", "settings.chains[0].offset.y", "1");
     REQUIRE(scene.ready);
     const RigWarnings warnings;
     REQUIRE(warnings.ready);
@@ -520,7 +527,8 @@ TEST(PoseRetargetAsset_KeepsValuesThroughSaving) {
         profile.isActiveByDefault = profile.changesSourcePose = true;
         profile.sourcePose = profile.targetPose = scene.Intern("bent");
         scene.Override(armed, "Gun", "", "isEnabled", "true");
-        scene.Override(armed, "Pole", "arm_l", "angleOffset", "5");
+        scene.Drive(armed, "Pole", "arm_l", "angleOffset", "bend", "aim", "5");
+        (void)scene.AddGameValue("aim", RetargetGameValueKind::Number);
         scene.Link<IkRetargetStepDefinition>(scene.StepHandle(All::Ik), steps.ik->rig,
                                              scene.assets[RetargetAssetScene::SourcePackage]);
         REQUIRE(scene.ready);
@@ -558,6 +566,7 @@ TEST(PoseRetargetAsset_KeepsValuesThroughSaving) {
         CHECK(Same(loaded->sourceScale, retarget.sourceScale));
         CHECK(Same(loaded->curves, retarget.curves));
         CHECK(Same(loaded->profiles, retarget.profiles) && loaded->profiles.Size() == 1);
+        CHECK(Same(loaded->gameValues, retarget.gameValues) && loaded->gameValues.Size() == 1);
         const auto same = [&](ObjectHandle handle, const auto& original) noexcept {
             using Definition = RemoveCvRefT<decltype(original)>;
             const auto* const read = asset_test::Pointer<Definition>(target, handle);

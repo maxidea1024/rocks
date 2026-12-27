@@ -34,8 +34,15 @@ inline bool ClampToFloor(std::initializer_list<float*> values, float minimum) no
     return true;
 }
 
-// 길이를 1로 맞춘다. 맞출 수 없으면 거짓이다.
+// 길이의 제곱이 1에서 이만큼 안이면 이미 맞춘 것이다. 배정밀도로 한 번 맞추면 이 안에 든다.
+inline constexpr double UnitLengthTolerance = 1.0e-14;
+
+// 길이를 1로 맞춘다. 맞출 수 없으면 거짓이다. 맞춘 것을 다시 맞춰도 바뀌지 않는다.
 inline bool Normalize(Quatd& rotation) noexcept {
+    if (math::Abs(Dot(rotation, rotation) - 1.0) <= UnitLengthTolerance) {
+        return true;
+    }
+
     auto normalized = rotation.TryNormalize();
     if (!normalized) {
         return false;

@@ -28,6 +28,8 @@ public:
     Result<UniquePtr<RetargetStep>> CloneUnbound(Allocator& allocator) const noexcept override;
     Result<bool> Bind(RetargetBindContext& context) noexcept override;
     Result<UniquePtr<RetargetStepWork>> CreateWork(Allocator& allocator) const noexcept override;
+    Result<UniquePtr<RetargetDrivenSettings>>
+    CreateDrivenSettings(Allocator& allocator) const noexcept override;
     bool Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept override;
 
 private:
@@ -48,7 +50,8 @@ private:
 
     Result<void> FindHeldBones(const RetargetBindContext& context, int32 pelvis) noexcept;
     // 새 루트다. 크기는 1이다.
-    Transform3d MakeRoot(const RetargetFrame& frame) const noexcept;
+    Transform3d MakeRoot(const RootMotionStepSettings& settings,
+                         const RetargetFrame& frame) const noexcept;
 
     RootMotionStepSettings settings_;
     Bone source_;

@@ -50,6 +50,21 @@ void ChainGoalStepDefinition::Validate(RetargetValidateContext& context) const n
     context.Check("settings", settings);
 }
 
+RetargetDrivenFieldList ChainGoalStepDefinition::DrivenFields() const noexcept {
+    static constexpr StringView Row[] = {"isEnabled",
+                                         "blendToSource",
+                                         "blendToSourceTranslation",
+                                         "blendToSourceRotation",
+                                         "blendToSourceWeights",
+                                         "appliesPelvisOffset",
+                                         "offset",
+                                         "localOffset",
+                                         "rotationOffset",
+                                         "scaleVertical",
+                                         "extension"};
+    return {{}, Row};
+}
+
 Result<void> ChainGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
     return edit.Rows(settings.chains, RetargetChainRows::MappedWithGoal);
 }
@@ -61,6 +76,13 @@ BlendToSourceGoalStepDefinition::CreateStep(RetargetStepCreateContext& context) 
 
 void BlendToSourceGoalStepDefinition::Validate(RetargetValidateContext& context) const noexcept {
     context.Check("settings", settings);
+}
+
+RetargetDrivenFieldList BlendToSourceGoalStepDefinition::DrivenFields() const noexcept {
+    static constexpr StringView Step[] = {"settings.alpha"};
+    static constexpr StringView Row[] = {"blendToSource", "translationAlpha", "rotationAlpha",
+                                         "translationWeights", "pelvisOffsetAlpha"};
+    return {Step, Row};
 }
 
 Result<void> BlendToSourceGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
@@ -76,6 +98,14 @@ void OffsetGoalStepDefinition::Validate(RetargetValidateContext& context) const 
     context.Check("settings", settings);
 }
 
+RetargetDrivenFieldList OffsetGoalStepDefinition::DrivenFields() const noexcept {
+    static constexpr StringView Step[] = {"settings.alpha", "settings.translationAlpha",
+                                          "settings.rotationAlpha"};
+    static constexpr StringView Row[] = {"alpha", "globalOffset", "localOffset",
+                                         "globalRotationOffset", "localRotationOffset"};
+    return {Step, Row};
+}
+
 Result<void> OffsetGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
     return edit.Rows(settings.chains, RetargetChainRows::WithGoal);
 }
@@ -87,6 +117,12 @@ ScaleGoalStepDefinition::CreateStep(RetargetStepCreateContext& context) const no
 
 void ScaleGoalStepDefinition::Validate(RetargetValidateContext& context) const noexcept {
     context.Check("settings", settings);
+}
+
+RetargetDrivenFieldList ScaleGoalStepDefinition::DrivenFields() const noexcept {
+    static constexpr StringView Step[] = {"settings.alpha"};
+    static constexpr StringView Row[] = {"scaleVertical", "scaleHorizontal", "scaleAlongChain"};
+    return {Step, Row};
 }
 
 Result<void> ScaleGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
@@ -112,6 +148,13 @@ void WeaponGoalStepDefinition::Validate(RetargetValidateContext& context) const 
     if (snaps || settings.rightIkHandBone != Name{}) {
         context.NeedBone("settings.rightHandBone", settings.rightHandBone);
     }
+}
+
+RetargetDrivenFieldList WeaponGoalStepDefinition::DrivenFields() const noexcept {
+    static constexpr StringView Step[] = {"settings.alpha", "settings.weaponScale",
+                                          "settings.gunHandAlpha", "settings.leftHandAlpha",
+                                          "settings.rightHandAlpha"};
+    return {Step, {}};
 }
 
 Result<void> WeaponGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
@@ -164,6 +207,13 @@ void StrideWarpGoalStepDefinition::Validate(RetargetValidateContext& context) co
     }
 }
 
+RetargetDrivenFieldList StrideWarpGoalStepDefinition::DrivenFields() const noexcept {
+    static constexpr StringView Step[] = {"settings.alpha", "settings.warpForwards",
+                                          "settings.sidewaysOffset", "settings.warpSplay"};
+    static constexpr StringView Row[] = {"isEnabled", "alpha"};
+    return {Step, Row};
+}
+
 Result<void> StrideWarpGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
     edit.Chain(settings.directionChain);
     return edit.Rows(settings.chains, RetargetChainRows::MappedWithGoal);
@@ -176,6 +226,19 @@ SpeedPlantGoalStepDefinition::CreateStep(RetargetStepCreateContext& context) con
 
 void SpeedPlantGoalStepDefinition::Validate(RetargetValidateContext& context) const noexcept {
     context.Check("settings", settings);
+}
+
+RetargetDrivenFieldList SpeedPlantGoalStepDefinition::DrivenFields() const noexcept {
+    static constexpr StringView Step[] = {"settings.alpha",
+                                          "settings.speedThreshold",
+                                          "settings.unplantDistance",
+                                          "settings.unplantAngle",
+                                          "settings.springStrength",
+                                          "settings.maxBlendSpeed",
+                                          "settings.timeToMaxSpeedMs",
+                                          "settings.arrivalSpeedGain"};
+    static constexpr StringView Row[] = {"alpha"};
+    return {Step, Row};
 }
 
 Result<void> SpeedPlantGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
@@ -198,6 +261,20 @@ void FloorGoalStepDefinition::Validate(RetargetValidateContext& context) const n
                                "the chain of the toe is not in the chain list");
         }
     }
+}
+
+RetargetDrivenFieldList FloorGoalStepDefinition::DrivenFields() const noexcept {
+    static constexpr StringView Step[] = {"settings.alpha", "settings.heightFalloffOffset",
+                                          "settings.heightFalloffDistance"};
+    static constexpr StringView Row[] = {"isEnabled",
+                                         "alpha",
+                                         "maintainHeightOffset",
+                                         "usesFoot",
+                                         "toeAlpha",
+                                         "toeCutoffFrequency",
+                                         "toeResponsiveness",
+                                         "toeVelocityCutoffFrequency"};
+    return {Step, Row};
 }
 
 Result<void> FloorGoalStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {

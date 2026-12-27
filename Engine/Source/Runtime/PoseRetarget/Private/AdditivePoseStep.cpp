@@ -5,8 +5,20 @@
 #include <Core/Algorithms.h>
 #include <Core/Move.h>
 #include <IkRig/IkMath.h>
+#include <PoseRetarget/AdditivePoseSettings.generated.h>
+#include <PoseRetarget/RetargetDrivenCopy.h>
 
 namespace rocks {
+
+namespace {
+
+using AdditiveDriven = RetargetDrivenCopy<AdditivePoseSettings>;
+
+bool PrepareAdditivePose(AdditivePoseSettings& settings) noexcept {
+    return goal_settings::ClampAlphas({&settings.alpha});
+}
+
+} // namespace
 
 Result<UniquePtr<RetargetStep>> AdditivePoseStep::Make(const AdditivePoseSettings& settings,
                                                        const RetargetPose& pose,
@@ -35,13 +47,12 @@ AdditivePoseStep::CloneUnbound(Allocator& allocator) const noexcept {
 
 Result<bool> AdditivePoseStep::Bind(RetargetBindContext& context) noexcept {
     using Issue = RetargetBindIssue::Kind;
-    if (!goal_settings::ClampAlphas({&settings_.alpha})) {
+    if (!PrepareAdditivePose(settings_)) {
         context.Report(Issue::InvalidSetting);
         return Result<bool>::Success(false);
     }
 
-    const double alpha = static_cast<double>(settings_.alpha);
-    if (alpha <= 0.0) {
+    if (settings_.alpha <= 0.0f && !context.IsDriven()) {
         return Result<bool>::Success(false);
     }
 
@@ -49,7 +60,6 @@ Result<bool> AdditivePoseStep::Bind(RetargetBindContext& context) noexcept {
         context.Report(Issue::InvalidSetting, context.Target().PelvisBone());
     } else if (pose_.pelvisOffset != Vec3::Zero()) {
         pelvis_ = context.FindBone(context.Target().PelvisBone(), RetargetSide::Target);
-        pelvisOffset_ = Vec3d(pose_.pelvisOffset) * alpha;
     }
 
     for (const RetargetBoneRotation& turned : pose_.rotations) {
@@ -65,7 +75,6 @@ Result<bool> AdditivePoseStep::Bind(RetargetBindContext& context) noexcept {
             continue;
         }
 
-        made.rotation = ik_math::BlendRotation(Quatd::Identity(), made.rotation, alpha);
         bool isListed = false;
         for (Bone& before : bones_) {
             if (before.bone == made.bone) {
@@ -89,13 +98,23 @@ Result<bool> AdditivePoseStep::Bind(RetargetBindContext& context) noexcept {
     return Result<bool>::Success(pelvis_ >= 0 || !bones_.IsEmpty());
 }
 
-bool AdditivePoseStep::Run(RetargetFrame& frame, RetargetStepWork&) const noexcept {
+Result<UniquePtr<RetargetDrivenSettings>>
+AdditivePoseStep::CreateDrivenSettings(Allocator& allocator) const noexcept {
+    return AdditiveDriven::Make(settings_, PrepareAdditivePose, allocator);
+}
+
+bool AdditivePoseStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept {
+    const double alpha = static_cast<double>(AdditiveDriven::StepOf(work, settings_).alpha);
+    if (alpha <= 0.0) {
+        return true;
+    }
+
     IkPose& pose = frame.target;
     bool isMoved = true;
     if (pelvis_ >= 0 && pose.IsEvaluated(static_cast<uint32>(pelvis_))) {
         const uint32 pelvis = static_cast<uint32>(pelvis_);
         Transform3d component = pose.Component(pelvis);
-        component.translation += pelvisOffset_;
+        component.translation += Vec3d(pose_.pelvisOffset) * alpha;
         isMoved = pose.MoveBone(pelvis, component);
     }
 
@@ -105,7 +124,8 @@ bool AdditivePoseStep::Run(RetargetFrame& frame, RetargetStepWork&) const noexce
         }
 
         Transform3d component = pose.Component(turned.bone);
-        component.rotation = ik_math::Renormalize(component.rotation * turned.rotation);
+        const Quatd added = ik_math::BlendRotation(Quatd::Identity(), turned.rotation, alpha);
+        component.rotation = ik_math::Renormalize(component.rotation * added);
         isMoved = pose.MoveBone(turned.bone, component) && isMoved;
     }
 

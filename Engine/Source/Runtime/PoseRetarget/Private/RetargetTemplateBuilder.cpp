@@ -255,8 +255,10 @@ Result<void> RetargetTemplateBuilder::AddSteps(Span<const ObjectHandle> definiti
         step_ = static_cast<uint32>(index);
         auto created = retarget_detail::CreateFromDefinition<RetargetStepDefinition>(
             *this, definitions[index], PoseRetargetIssue::None,
-            [&](int32 lod, UniquePtr<RetargetStep> step) noexcept {
-                return output_->steps.TryPushBack(RetargetTemplate::Step{step_, lod, Move(step)});
+            [&](int32 lod, UniquePtr<RetargetStep> step,
+                SharedPtr<const RetargetStepDrivers> drivers) noexcept {
+                return output_->steps.TryPushBack(
+                    RetargetTemplate::Step{step_, lod, Move(step), Move(drivers)});
             });
         if (!created) {
             return created;

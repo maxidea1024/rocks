@@ -55,6 +55,19 @@ void PelvisRetargetStepDefinition::Validate(RetargetValidateContext& context) co
     context.NeedBoneOrPelvis("settings.targetBone", settings.targetBone, RetargetSide::Target);
 }
 
+RetargetDrivenFieldList PelvisRetargetStepDefinition::DrivenFields() const noexcept {
+    static constexpr StringView Step[] = {
+        "settings.blendToAbsolute",      "settings.rotationAlpha",
+        "settings.localRotationOffset",  "settings.globalRotationOffset",
+        "settings.translationAlpha",     "settings.localOffset",
+        "settings.globalOffset",         "settings.blendToSource",
+        "settings.blendToSourceWeights", "settings.floorConstraintWeight",
+        "settings.sourceCrotchOffset",   "settings.targetCrotchOffset",
+        "settings.usesGroundFalloff",    "settings.groundFalloffPercent",
+        "settings.affectIkHorizontal",   "settings.affectIkVertical"};
+    return {Step, {}};
+}
+
 Result<UniquePtr<RetargetStep>>
 ChainRetargetStepDefinition::CreateStep(RetargetStepCreateContext& context) const noexcept {
     return ChainRetargetStep::Make(settings.chains.View(), context.GetAllocator());
@@ -62,6 +75,11 @@ ChainRetargetStepDefinition::CreateStep(RetargetStepCreateContext& context) cons
 
 void ChainRetargetStepDefinition::Validate(RetargetValidateContext& context) const noexcept {
     context.Check("settings", settings);
+}
+
+RetargetDrivenFieldList ChainRetargetStepDefinition::DrivenFields() const noexcept {
+    static constexpr StringView Row[] = {"isEnabled", "rotationAlpha", "translationAlpha"};
+    return {{}, Row};
 }
 
 Result<void> ChainRetargetStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
@@ -77,6 +95,11 @@ void StretchChainStepDefinition::Validate(RetargetValidateContext& context) cons
     context.Check("settings", settings);
 }
 
+RetargetDrivenFieldList StretchChainStepDefinition::DrivenFields() const noexcept {
+    static constexpr StringView Row[] = {"isEnabled", "matchSourceLength", "lengthScale"};
+    return {{}, Row};
+}
+
 Result<void> StretchChainStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
     return edit.Rows(settings.chains, RetargetChainRows::All);
 }
@@ -88,6 +111,12 @@ AlignPoleStepDefinition::CreateStep(RetargetStepCreateContext& context) const no
 
 void AlignPoleStepDefinition::Validate(RetargetValidateContext& context) const noexcept {
     context.Check("settings", settings);
+}
+
+RetargetDrivenFieldList AlignPoleStepDefinition::DrivenFields() const noexcept {
+    static constexpr StringView Step[] = {"settings.alpha"};
+    static constexpr StringView Row[] = {"isEnabled", "alpha", "angleOffset", "keepsOffset"};
+    return {Step, Row};
 }
 
 Result<void> AlignPoleStepDefinition::EditChains(RetargetChainEdit& edit) noexcept {
@@ -110,6 +139,13 @@ void PinBoneStepDefinition::Validate(RetargetValidateContext& context) const noe
         settings.fromSide == RetargetSide::Source) {
         context.AddProblem("settings.copiesScale", "the source has no scale to copy");
     }
+}
+
+RetargetDrivenFieldList PinBoneStepDefinition::DrivenFields() const noexcept {
+    static constexpr StringView Step[] = {"settings.movesChildren",        "settings.localOffset",
+                                          "settings.localRotationOffset",  "settings.globalOffset",
+                                          "settings.globalRotationOffset", "settings.scaleOffset"};
+    return {Step, {}};
 }
 
 Result<UniquePtr<RetargetStep>>
@@ -136,6 +172,13 @@ void FilterBoneStepDefinition::Validate(RetargetValidateContext& context) const 
     }
 }
 
+RetargetDrivenFieldList FilterBoneStepDefinition::DrivenFields() const noexcept {
+    static constexpr StringView Step[] = {"settings.alpha", "settings.cutoffFrequency",
+                                          "settings.responsiveness",
+                                          "settings.velocityCutoffFrequency"};
+    return {Step, {}};
+}
+
 Result<UniquePtr<RetargetStep>>
 RootMotionStepDefinition::CreateStep(RetargetStepCreateContext& context) const noexcept {
     return RootMotionStep::Make(settings, context.GetAllocator());
@@ -155,6 +198,12 @@ void RootMotionStepDefinition::Validate(RetargetValidateContext& context) const 
     }
 }
 
+RetargetDrivenFieldList RootMotionStepDefinition::DrivenFields() const noexcept {
+    static constexpr StringView Step[] = {"settings.turnsWithPelvis", "settings.keepsPelvisOffset",
+                                          "settings.globalOffset", "settings.globalRotationOffset"};
+    return {Step, {}};
+}
+
 Result<UniquePtr<RetargetStep>>
 AdditivePoseStepDefinition::CreateStep(RetargetStepCreateContext& context) const noexcept {
     // 이름을 비운 step은 할 일이 없어 연결할 때 쉰다. 없는 pose를 적은 step은 뺀다.
@@ -170,6 +219,11 @@ void AdditivePoseStepDefinition::Validate(RetargetValidateContext& context) cons
     if (settings.pose != Name{}) {
         context.NeedPose("settings.pose", settings.pose);
     }
+}
+
+RetargetDrivenFieldList AdditivePoseStepDefinition::DrivenFields() const noexcept {
+    static constexpr StringView Step[] = {"settings.alpha"};
+    return {Step, {}};
 }
 
 } // namespace rocks

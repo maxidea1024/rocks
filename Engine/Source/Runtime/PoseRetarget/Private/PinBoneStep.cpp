@@ -3,6 +3,9 @@
 
 #include <Core/Move.h>
 #include <IkRig/IkMath.h>
+#include <PoseRetarget/PinBonePair.generated.h>
+#include <PoseRetarget/PinBoneSettings.generated.h>
+#include <PoseRetarget/RetargetDrivenCopy.h>
 
 namespace rocks {
 
@@ -10,6 +13,15 @@ namespace {
 
 // 리타깃 pose에서 뼈가 이보다 짧으면 늘어난 비율을 잴 수 없다(cm).
 constexpr double MinimumPinLength = 1.0e-4;
+
+using PinDriven = RetargetDrivenCopy<PinBoneSettings>;
+
+bool PreparePins(PinBoneSettings& settings) noexcept {
+    return settings.localOffset.IsFinite() && settings.globalOffset.IsFinite() &&
+           settings.scaleOffset.IsFinite() &&
+           goal_settings::Normalize(settings.localRotationOffset) &&
+           goal_settings::Normalize(settings.globalRotationOffset);
+}
 
 } // namespace
 
@@ -46,10 +58,7 @@ Result<UniquePtr<RetargetStep>> PinBoneStep::CloneUnbound(Allocator& allocator) 
 }
 
 Result<bool> PinBoneStep::Bind(RetargetBindContext& context) noexcept {
-    if (!settings_.localOffset.IsFinite() || !settings_.globalOffset.IsFinite() ||
-        !settings_.scaleOffset.IsFinite() ||
-        !goal_settings::Normalize(settings_.localRotationOffset) ||
-        !goal_settings::Normalize(settings_.globalRotationOffset)) {
+    if (!PreparePins(settings_)) {
         context.Report(RetargetBindIssue::Kind::InvalidSetting);
         return Result<bool>::Success(false);
     }
@@ -152,7 +161,13 @@ Vec3d PinBoneStep::MakePosition(const RetargetFrame& frame, const Pin& pin) cons
                : frame.target.Component(static_cast<uint32>(pin.toParent)).translation + bone;
 }
 
-bool PinBoneStep::Run(RetargetFrame& frame, RetargetStepWork&) const noexcept {
+Result<UniquePtr<RetargetDrivenSettings>>
+PinBoneStep::CreateDrivenSettings(Allocator& allocator) const noexcept {
+    return PinDriven::Make(settings_, PreparePins, allocator);
+}
+
+bool PinBoneStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept {
+    const PinBoneSettings& settings = PinDriven::StepOf(work, settings_);
     IkPose& pose = frame.target;
     bool isMoved = true;
     for (const Pin& pin : pins_) {
@@ -162,29 +177,29 @@ bool PinBoneStep::Run(RetargetFrame& frame, RetargetStepWork&) const noexcept {
 
         const Transform3d from = FromTransform(frame, static_cast<int32>(pin.from));
         Quatd rotation = from.rotation;
-        if (settings_.rotationMode == PinRotationMode::RotationWithOffset) {
+        if (settings.rotationMode == PinRotationMode::RotationWithOffset) {
             rotation = rotation * pin.rotationOffset;
         }
 
         const Vec3d position =
-            MakePosition(frame, pin) + rotation.RotateVector(Vec3d(settings_.localOffset));
+            MakePosition(frame, pin) + rotation.RotateVector(Vec3d(settings.localOffset));
         Transform3d made = pose.Component(pin.to);
-        if (settings_.copiesTranslation) {
-            made.translation = settings_.globalRotationOffset.RotateVector(position) +
-                               Vec3d(settings_.globalOffset);
+        if (settings.copiesTranslation) {
+            made.translation =
+                settings.globalRotationOffset.RotateVector(position) + Vec3d(settings.globalOffset);
         }
 
-        if (settings_.copiesRotation) {
-            made.rotation = ik_math::Renormalize(settings_.globalRotationOffset * rotation *
-                                                 settings_.localRotationOffset);
+        if (settings.copiesRotation) {
+            made.rotation = ik_math::Renormalize(settings.globalRotationOffset * rotation *
+                                                 settings.localRotationOffset);
         }
 
-        if (settings_.copiesScale && !ReadsSource()) {
-            made.scale = from.scale * Vec3d(settings_.scaleOffset);
+        if (settings.copiesScale && !ReadsSource()) {
+            made.scale = from.scale * Vec3d(settings.scaleOffset);
         }
 
-        isMoved = (settings_.movesChildren ? pose.MoveBone(pin.to, made)
-                                           : pose.MoveBoneOnly(pin.to, made)) &&
+        isMoved = (settings.movesChildren ? pose.MoveBone(pin.to, made)
+                                          : pose.MoveBoneOnly(pin.to, made)) &&
                   isMoved;
     }
 

@@ -6,4 +6,9 @@ Result<UniquePtr<RetargetStepWork>> RetargetStep::CreateWork(Allocator& allocato
     return UniquePtr<RetargetStepWork>::TryMake(allocator);
 }
 
+Result<UniquePtr<RetargetDrivenSettings>>
+RetargetStep::CreateDrivenSettings(Allocator&) const noexcept {
+    return Result<UniquePtr<RetargetDrivenSettings>>::Success({});
+}
+
 } // namespace rocks

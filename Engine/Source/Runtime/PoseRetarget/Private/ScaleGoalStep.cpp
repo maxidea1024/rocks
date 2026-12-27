@@ -3,10 +3,19 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
+#include <PoseRetarget/RetargetDrivenCopy.h>
+#include <PoseRetarget/ScaleGoalSettings.generated.h>
+#include <PoseRetarget/ScaleGoalStepSettings.generated.h>
 
 namespace rocks {
 
 namespace {
+
+using ScaleGoalDriven = RetargetDrivenCopy<ScaleGoalStepSettings, ScaleGoalSettings>;
+
+bool PrepareScaleGoalStep(ScaleGoalStepSettings& settings) noexcept {
+    return goal_settings::ClampAlphas({&settings.alpha});
+}
 
 bool PrepareScaleGoal(ScaleGoalSettings& settings) noexcept {
     return goal_settings::ClampToFloor(
@@ -43,12 +52,12 @@ ScaleGoalStep::CloneUnbound(Allocator& allocator) const noexcept {
 }
 
 Result<bool> ScaleGoalStep::Bind(RetargetGoalBindContext& context) noexcept {
-    if (!goal_settings::ClampAlphas({&settings_.alpha})) {
+    if (!PrepareScaleGoalStep(settings_)) {
         context.Report(RetargetBindIssue::Kind::InvalidSetting);
         return Result<bool>::Success(false);
     }
 
-    if (settings_.alpha <= 0.0f) {
+    if (settings_.alpha <= 0.0f && !context.IsDriven()) {
         return Result<bool>::Success(false);
     }
 
@@ -61,11 +70,23 @@ Result<bool> ScaleGoalStep::Bind(RetargetGoalBindContext& context) noexcept {
     return Result<bool>::Success(!chains_.IsEmpty());
 }
 
-void ScaleGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork&) const noexcept {
-    for (const GoalChainBinding<ScaleGoalSettings>& entry : chains_) {
-        const ScaleGoalSettings& settings = entry.settings;
+Result<UniquePtr<RetargetDrivenSettings>>
+ScaleGoalStep::CreateDrivenSettings(Allocator& allocator) const noexcept {
+    return ScaleGoalDriven::Make(settings_, PrepareScaleGoalStep, chains_, PrepareScaleGoal,
+                                 allocator);
+}
+
+void ScaleGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork& work) const noexcept {
+    const ScaleGoalStepSettings& step = ScaleGoalDriven::StepOf(work, settings_);
+    if (step.alpha <= 0.0f) {
+        return;
+    }
+
+    for (usize index = 0; index < chains_.Size(); ++index) {
+        const GoalChainBinding<ScaleGoalSettings>& entry = chains_[index];
+        const ScaleGoalSettings& settings = ScaleGoalDriven::RowOf(work, index, entry.settings);
         RetargetGoal& goal = frame.goals[entry.chain->GoalIndex()];
-        if (!goal.isEnabled) {
+        if (!goal.isEnabled || !ScalesGoal(settings)) {
             continue;
         }
 
@@ -75,7 +96,7 @@ void ScaleGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork&) const noexc
         const Vec3d start = frame.target.Component(entry.chain->Target().Bones()[0]).translation;
         const Vec3d extended =
             start + (scaled - start) * static_cast<double>(settings.scaleAlongChain);
-        goal.position = Lerp(goal.position, extended, static_cast<double>(settings_.alpha));
+        goal.position = Lerp(goal.position, extended, static_cast<double>(step.alpha));
     }
 }
 

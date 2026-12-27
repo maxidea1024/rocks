@@ -15,6 +15,7 @@
 #include <PoseRetarget/RetargetChainPair.h>
 #include <PoseRetarget/RetargetSkeleton.h>
 #include <PoseRetarget/RetargetStep.h>
+#include <PoseRetarget/RetargetStepDrivers.h>
 #include <PoseRetarget/RetargetTemplate.h>
 
 namespace rocks {
@@ -31,6 +32,8 @@ public:
         uint32 index = 0;
         int32 lodLimit = RetargetTemplate::Step::EveryLod;
         UniquePtr<const RetargetStep> step;
+        // 실행 사본의 것이다.
+        SharedPtr<const RetargetStepDrivers> drivers = {};
     };
 
     RetargetBinding(SharedPtr<const RetargetTemplate> retarget, Allocator& allocator) noexcept;

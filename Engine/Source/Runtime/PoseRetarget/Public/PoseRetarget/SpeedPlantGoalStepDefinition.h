@@ -21,6 +21,7 @@ public:
     Result<UniquePtr<RetargetGoalStep>>
     CreateStep(RetargetStepCreateContext& context) const noexcept override;
     void Validate(RetargetValidateContext& context) const noexcept override;
+    RetargetDrivenFieldList DrivenFields() const noexcept override;
     Result<void> EditChains(RetargetChainEdit& edit) noexcept override;
 
     ROCKS_PROPERTY(Edit, Category = "Settings") SpeedPlantGoalStepSettings settings;

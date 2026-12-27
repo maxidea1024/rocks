@@ -8,7 +8,8 @@
 
 namespace rocks::pose_retarget_fixture {
 
-// 게임이 만드는 것과 같은 방식으로 만든 step이다. bone을 위로 height만큼 올린다.
+// 게임이 만드는 것과 같은 방식으로 만든 step이다. bone을 위로 height만큼 settings.count번 올리고
+// settings.offset과 앞으로 settings.range.minimum만큼 옮긴다.
 ROCKS_CLASS()
 class ROCKS_POSERETARGETTESTFIXTURES_API TestLiftStepDefinition final
     : public RetargetStepDefinition {
@@ -22,6 +23,7 @@ public:
     Result<UniquePtr<RetargetStep>>
     CreateStep(RetargetStepCreateContext& context) const noexcept override;
     void Validate(RetargetValidateContext& context) const noexcept override;
+    RetargetDrivenFieldList DrivenFields() const noexcept override;
     Result<void> EditChains(RetargetChainEdit& edit) noexcept override;
 
     ROCKS_PROPERTY(Edit, Category = "Lift") Name bone;

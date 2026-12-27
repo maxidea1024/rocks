@@ -4,6 +4,7 @@
 #include "RetargetStepCopy.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
@@ -12,6 +13,7 @@
 #include <PoseRetarget/PoseRetarget.h>
 #include <PoseRetarget/PoseRetargetIssue.h>
 #include <PoseRetarget/RetargetStepCreateContext.h>
+#include <PoseRetarget/RetargetStepDrivers.h>
 
 // 리타깃 에셋을 읽는 두 곳(검사와 실행 사본)이 함께 쓰는 것이다(Docs/Design/PoseRetarget 5.1절).
 namespace rocks::retarget_detail {
@@ -62,21 +64,25 @@ void WarnProfilesNotUsed(const RetargetStepCreateContext& context, uint32 goalSt
                          ErrorCode error) noexcept;
 
 // 켠 프로필이 definition에 값을 적었으면 그 값을 쓴 사본을, 아니면 definition을 use에 준다. 사본을
-// 만들지 못하면 경고하고 definition을 준다. 오류: OutOfMemory, use의 오류.
+// 만들지 못하면 경고하고 definition을 준다. use의 둘째 인자는 매 프레임 바뀌는
+// 칸(RetargetStepDrivers*) 이고, 없으면 nullptr이다. 오류: OutOfMemory, use의 오류.
 template <class Definition, class Use>
 Result<void> UseWithProfiles(RetargetStepCreateContext& context, ObjectHandle handle,
                              uint32 goalStep, const Definition& definition, Use&& use) noexcept {
     const RetargetProfileSet* const profiles = context.Profiles();
     if (profiles == nullptr || !profiles->HasOverrides(definition.name)) {
-        return use(definition);
+        return use(definition, nullptr);
     }
 
-    RetargetStepCopy copy(context.Assets(), context.Access(), context.GetAllocator());
-    auto made = profiles->MakeCopy(copy, handle, definition.name);
+    RetargetStepCopy copy(context.Assets(), context.Access(), profiles->GameValues(),
+                          context.GetAllocator());
+    auto made = profiles->MakeCopy(copy, handle, definition.name, definition.DrivenFields());
     if (made) {
         auto changed = copy.Get<Definition>();
         if (changed) {
-            return use(*changed.Value());
+            RetargetStepDrivers& drivers = copy.Drivers();
+            drivers.isEnabled = changed.Value()->isEnabled;
+            return use(*changed.Value(), drivers.IsEmpty() ? nullptr : &drivers);
         }
 
         made = Result<void>::Failure(changed.Error());
@@ -87,18 +93,19 @@ Result<void> UseWithProfiles(RetargetStepCreateContext& context, ObjectHandle ha
     }
 
     WarnProfilesNotUsed(context, goalStep, made.Error());
-    return use(definition);
+    return use(definition, nullptr);
 }
 
-// 정의 하나로 step을 만들어 add(LOD, step)에 준다. Definition은 step이거나 목표 step이다. 꺼졌거나
-// 만들지 못한 것은 건너뛴다. 오류: OutOfMemory, add의 오류.
+// 정의 하나로 step을 만들어 add(LOD, step, 매 프레임 바뀌는 칸)에 준다. Definition은 step이거나
+// 목표 step이다. 만들지 못한 것과, 꺼져 있고 켜질 일도 없는 것은 건너뛴다. 오류: OutOfMemory, add의
+// 오류.
 template <class Definition, class Add>
 Result<void> CreateFromDefinition(RetargetStepCreateContext& context, ObjectHandle handle,
                                   uint32 goalStep, Add&& add) noexcept {
     ErrorCode error = ErrorCode::None;
     bool isRead = false;
-    const auto create = [&](const Definition& definition) noexcept {
-        if (!definition.isEnabled) {
+    const auto create = [&](const Definition& definition, RetargetStepDrivers* drivers) noexcept {
+        if (!definition.isEnabled && (drivers == nullptr || !drivers->enabled.IsDriven())) {
             return Result<void>::Success();
         }
 
@@ -113,7 +120,18 @@ Result<void> CreateFromDefinition(RetargetStepCreateContext& context, ObjectHand
             return Result<void>::Success();
         }
 
-        return add(definition.lodLimit, Move(made.Value()));
+        SharedPtr<const RetargetStepDrivers> shared;
+        if (drivers != nullptr) {
+            auto kept =
+                SharedPtr<RetargetStepDrivers>::TryMake(context.GetAllocator(), Move(*drivers));
+            if (!kept) {
+                return Result<void>::Failure(kept.Error());
+            }
+
+            shared = Move(kept.Value());
+        }
+
+        return add(definition.lodLimit, Move(made.Value()), Move(shared));
     };
     auto read = ReadRetargetObject<Definition>(context.Assets(), context.Access(), handle, isRead,
                                                [&](const Definition& definition) noexcept {

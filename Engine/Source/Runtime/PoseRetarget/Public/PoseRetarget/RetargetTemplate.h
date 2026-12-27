@@ -11,6 +11,7 @@
 #include <PoseRetarget/RetargetRig.h>
 #include <PoseRetarget/RetargetSourceScale.h>
 #include <PoseRetarget/RetargetStep.h>
+#include <PoseRetarget/RetargetStepDrivers.h>
 
 namespace rocks {
 
@@ -26,6 +27,8 @@ struct RetargetTemplate {
         int32 lodLimit = EveryLod;
         // 메시에 연결하지 않은 step이다. CloneUnbound로 복사해 쓴다.
         UniquePtr<const RetargetStep> step;
+        // 매 프레임 바뀌는 칸이다. 없으면 비어 있다.
+        SharedPtr<const RetargetStepDrivers> drivers = {};
     };
 
     explicit RetargetTemplate(Allocator& allocator) noexcept

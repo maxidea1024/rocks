@@ -13,7 +13,7 @@ namespace rocks {
 class IkRetargetWork final : public RetargetStepWork {
 public:
     explicit IkRetargetWork(Allocator& allocator) noexcept
-        : state(allocator), goals(allocator), stepWorks(allocator) {
+        : state(allocator), goals(allocator), stepWorks(allocator), isRunning(allocator) {
     }
 
     void Forget() noexcept override {
@@ -28,6 +28,8 @@ public:
     Array<RetargetGoal> goals;
     // 도는 목표 step과 같은 차례다.
     Array<UniquePtr<RetargetStepWork>> stepWorks;
+    // 그 목표 step이 이번 프레임에 도는지다.
+    Array<bool> isRunning;
 };
 
 } // namespace rocks

@@ -7,6 +7,11 @@ RetargetGoalStep::CreateWork(Allocator& allocator) const noexcept {
     return UniquePtr<RetargetStepWork>::TryMake(allocator);
 }
 
+Result<UniquePtr<RetargetDrivenSettings>>
+RetargetGoalStep::CreateDrivenSettings(Allocator&) const noexcept {
+    return Result<UniquePtr<RetargetDrivenSettings>>::Success({});
+}
+
 bool RetargetGoalStep::MoveBones(RetargetFrame&, RetargetStepWork&) const noexcept {
     return true;
 }

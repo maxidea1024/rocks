@@ -102,9 +102,9 @@ bool RetargetProfileSet::HasOverrides(uint32 profile, Name step) const noexcept 
     return false;
 }
 
-Result<void> RetargetProfileSet::MakeCopy(RetargetStepCopy& copy, ObjectHandle step,
-                                          Name name) const noexcept {
-    if (auto made = copy.Make(asset_, step); !made) {
+Result<void> RetargetProfileSet::MakeCopy(RetargetStepCopy& copy, ObjectHandle step, Name name,
+                                          const RetargetDrivenFieldList& drivable) const noexcept {
+    if (auto made = copy.Make(asset_, step, drivable); !made) {
         return made;
     }
 

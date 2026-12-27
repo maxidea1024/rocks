@@ -1,3 +1,4 @@
+#include "StepDrivers.h"
 #include "StepMemory.h"
 
 #include <Core/Assert.h>
@@ -86,12 +87,11 @@ Result<void> RetargetRunner::Connect(SharedPtr<const RetargetBinding> binding,
 
     Array<UniquePtr<RetargetStepWork>> works(*allocator_);
     for (const RetargetBinding::Step& entry : binding->Steps()) {
-        auto work = entry.step->CreateWork(*allocator_);
+        auto work = retarget_detail::CreateStepWork(entry, *allocator_);
         if (!work) {
             return Result<void>::Failure(work.Error());
         }
 
-        ROCKS_ASSERT(work.Value().Get() != nullptr);
         if (auto added = works.TryPushBack(Move(work.Value())); !added) {
             return added;
         }
@@ -139,24 +139,21 @@ RetargetResult RetargetRunner::RunLoaded(const RetargetInput& input,
                         .deltaSeconds = ReadTime(input.deltaSeconds, result),
                         .curves = input.curves,
                         .componentMotion = ReadMotion(input.componentMotion, result),
+                        .gameValues = input.gameValues,
                         .lod = input.lod,
                         .isIkEnabled = input.isIkEnabled};
     const Span<const RetargetBinding::Step> steps = binding_->Steps();
     for (usize index = 0; index < steps.Size(); ++index) {
         const RetargetBinding::Step& entry = steps[index];
-        if (IsPastLodLimit(input.lod, entry.lodLimit)) {
-            // 쉬는 동안의 움직임을 보지 못했으므로, 다시 돌 때는 새로 시작한다.
-            works_[index]->Forget();
-            continue;
-        }
-
-        if (!entry.step->Run(frame, *works_[index]) &&
+        const bool isRunning = retarget_detail::PrepareStepWork(entry, frame, *works_[index]);
+        if (isRunning && !entry.step->Run(frame, *works_[index]) &&
             result.rejectedStep == RetargetResult::None) {
             result.rejectedStep = entry.index;
         }
     }
 
     result.missingCurve = frame.missingCurve;
+    result.missingGameValue = frame.missingGameValue;
     target_.Store(targetLocal);
     return result;
 }

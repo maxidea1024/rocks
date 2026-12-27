@@ -5,6 +5,8 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <IkRig/IkMath.h>
+#include <PoseRetarget/RetargetChainSettings.generated.h>
+#include <PoseRetarget/RetargetDrivenCopy.h>
 
 namespace rocks {
 
@@ -18,6 +20,17 @@ constexpr double MinimumOrientLength = 0.1;
 constexpr double MinimumDirectionLength = 1.0e-8;
 // 원본의 선에 맞추려면 두 사슬 모두 본이 이만큼 있어야 한다.
 constexpr usize MinimumFitBones = 3;
+
+using ChainDriven = RetargetDrivenCopy<RetargetNoSettings, RetargetChainSettings>;
+
+// 세기는 1을 넘거나 음수여도 된다.
+bool IsUsableChain(const RetargetChainSettings& settings) noexcept {
+    return math::IsFinite(settings.rotationAlpha) && math::IsFinite(settings.translationAlpha);
+}
+
+bool PrepareChain(RetargetChainSettings& settings) noexcept {
+    return IsUsableChain(settings);
+}
 
 // 크기를 빼고 회전의 길이를 1로 맞춘다. 기준 pose는 float라 길이가 조금씩 어긋나 있고, 곱할수록
 // 쌓여 뼈의 길이까지 바꾼다.
@@ -215,7 +228,7 @@ Result<bool> ChainRetargetStep::Bind(RetargetBindContext& context) noexcept {
     // 메시에서 풀리지 않은 사슬은 뼈대를 풀 때 이미 알렸으므로, 메시마다 다시 알리지 않도록 값만
     // 검사한다.
     for (const RetargetChainSettings& settings : settings_) {
-        if (!math::IsFinite(settings.rotationAlpha) || !math::IsFinite(settings.translationAlpha)) {
+        if (!IsUsableChain(settings)) {
             context.Report(RetargetBindIssue::Kind::InvalidSetting, settings.chain);
         }
     }
@@ -229,8 +242,7 @@ Result<bool> ChainRetargetStep::Bind(RetargetBindContext& context) noexcept {
             pair.settings = *settings;
         }
 
-        if (!math::IsFinite(pair.settings.rotationAlpha) ||
-            !math::IsFinite(pair.settings.translationAlpha)) {
+        if (!IsUsableChain(pair.settings)) {
             continue;
         }
 
@@ -385,17 +397,25 @@ ChainRetargetStep::CreateWork(Allocator& allocator) const noexcept {
     return Made::Success(Move(made.Value()));
 }
 
+Result<UniquePtr<RetargetDrivenSettings>>
+ChainRetargetStep::CreateDrivenSettings(Allocator& allocator) const noexcept {
+    return ChainDriven::Make({}, nullptr, pairs_, PrepareChain, allocator);
+}
+
 bool ChainRetargetStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept {
     bool isMoved = true;
-    for (const Pair& pair : pairs_) {
-        isMoved = RunPair(pair, frame, static_cast<ChainRetargetWork&>(work)) && isMoved;
+    for (usize index = 0; index < pairs_.Size(); ++index) {
+        const Pair& pair = pairs_[index];
+        isMoved = RunPair(pair, ChainDriven::RowOf(work, index, pair.settings), frame,
+                          static_cast<ChainRetargetWork&>(work)) &&
+                  isMoved;
     }
 
     return isMoved;
 }
 
-bool ChainRetargetStep::RunPair(const Pair& pair, RetargetFrame& frame,
-                                ChainRetargetWork& work) noexcept {
+bool ChainRetargetStep::RunPair(const Pair& pair, const RetargetChainSettings& settings,
+                                RetargetFrame& frame, ChainRetargetWork& work) noexcept {
     const Span<const uint32> sourceBones = pair.source->Bones();
     const Span<const uint32> targetBones = pair.target->Bones();
     IkPose& pose = frame.target;
@@ -423,7 +443,7 @@ bool ChainRetargetStep::RunPair(const Pair& pair, RetargetFrame& frame,
     }
 
     const double sourceLength = CurrentLength(*pair.source, frame.source);
-    const ChainPass pass{pair.settings,     *pair.source,
+    const ChainPass pass{settings,          *pair.source,
                          frame.source,      moved,
                          movedParent,       StretchOf(sourceLength, pair.source->Length()),
                          frame.pelvis.scale};
@@ -433,7 +453,7 @@ bool ChainRetargetStep::RunPair(const Pair& pair, RetargetFrame& frame,
     for (usize index = 0; index < targetBones.Size(); ++index) {
         const ChainRetargetLink& link = pair.links[index];
         Transform3d bone = Transform3d::MultiplyDiscardShear(link.rest, *madeParent);
-        if (pair.settings.isEnabled) {
+        if (settings.isEnabled) {
             const Quatd rotation = MakeChainRotation(pass, link, *madeParent, bone);
             bone.translation = MakeChainPosition(pass, link, index == 0, *madeParent, bone);
             bone.rotation = ik_math::Renormalize(rotation);
@@ -443,11 +463,11 @@ bool ChainRetargetStep::RunPair(const Pair& pair, RetargetFrame& frame,
         madeParent = &made[index];
     }
 
-    if (pair.settings.isEnabled) {
-        if (FitsToLine(pair.settings.rotationMode) && sourceBones.Size() >= MinimumFitBones &&
+    if (settings.isEnabled) {
+        if (FitsToLine(settings.rotationMode) && sourceBones.Size() >= MinimumFitBones &&
             targetBones.Size() >= MinimumFitBones) {
             double scale = 1.0;
-            if (pair.settings.rotationMode == RetargetRotationMode::MatchScaledChain) {
+            if (settings.rotationMode == RetargetRotationMode::MatchScaledChain) {
                 double targetLength = 0.0;
                 for (usize index = 1; index < made.Size(); ++index) {
                     targetLength += Distance(made[index - 1].translation, made[index].translation);
@@ -465,7 +485,7 @@ bool ChainRetargetStep::RunPair(const Pair& pair, RetargetFrame& frame,
             retarget_detail::FitChainToLine(line, made);
         }
 
-        BlendWithRest(pair.settings, parent, pair.links.View(), made);
+        BlendWithRest(settings, parent, pair.links.View(), made);
     }
 
     usize count = 0;

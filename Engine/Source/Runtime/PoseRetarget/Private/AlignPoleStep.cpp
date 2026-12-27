@@ -7,6 +7,9 @@
 #include <Core/Math/Quaternion.h>
 #include <Core/Move.h>
 #include <IkRig/IkMath.h>
+#include <PoseRetarget/AlignPoleSettings.generated.h>
+#include <PoseRetarget/AlignPoleStepSettings.generated.h>
+#include <PoseRetarget/RetargetDrivenCopy.h>
 
 namespace rocks {
 
@@ -17,6 +20,20 @@ constexpr double MinimumPoleLength = 1.0e-4;
 // 사슬이 이보다 덜 굽었으면(본이 사슬 축에서 벗어난 거리를 사슬의 폭으로 나눈 것) 굽는 축을 믿을 수
 // 없다.
 constexpr double MinimumBend = 0.01;
+
+using AlignPoleDriven = RetargetDrivenCopy<AlignPoleStepSettings, AlignPoleSettings>;
+
+bool PrepareAlignPole(AlignPoleStepSettings& settings) noexcept {
+    return goal_settings::ClampAlphas({&settings.alpha});
+}
+
+bool PrepareAlignPoleChain(AlignPoleSettings& settings) noexcept {
+    return goal_settings::ClampAlphas({&settings.alpha}) && math::IsFinite(settings.angleOffset);
+}
+
+bool AlignsPole(const AlignPoleSettings& settings) noexcept {
+    return settings.isEnabled && (settings.alpha > 0.0f || settings.angleOffset != 0.0f);
+}
 
 // direction에서 axis(단위) 쪽의 성분을 뺀 것이다.
 Vec3d AcrossAxis(const Vec3d& direction, const Vec3d& axis) noexcept {
@@ -133,22 +150,18 @@ Optional<AlignPoleStep::Pole> AlignPoleStep::ChoosePole(const Line& source, cons
 }
 
 Result<bool> AlignPoleStep::Bind(RetargetBindContext& context) noexcept {
-    if (!goal_settings::ClampAlphas({&settings_.alpha})) {
+    if (!PrepareAlignPole(settings_)) {
         context.Report(RetargetBindIssue::Kind::InvalidSetting);
         return Result<bool>::Success(false);
     }
 
-    if (settings_.alpha <= 0.0f) {
+    if (settings_.alpha <= 0.0f && !context.IsDriven()) {
         return Result<bool>::Success(false);
     }
 
     Array<StepChainBinding<AlignPoleSettings>> found(chains_.GetAllocator());
     if (auto bound = BindStepChains(
-            context, settings_.chains,
-            [](AlignPoleSettings& settings) noexcept {
-                return goal_settings::ClampAlphas({&settings.alpha}) &&
-                       math::IsFinite(settings.angleOffset);
-            },
+            context, settings_.chains, PrepareAlignPoleChain,
             [](const AlignPoleSettings&) noexcept { return true; }, found);
         !bound) {
         return Result<bool>::Failure(bound.Error());
@@ -168,7 +181,7 @@ Result<bool> AlignPoleStep::Bind(RetargetBindContext& context) noexcept {
             continue;
         }
 
-        if (entry.settings.alpha <= 0.0f && entry.settings.angleOffset == 0.0f) {
+        if (!AlignsPole(entry.settings) && !context.IsRowDriven(entry.settings.chain)) {
             continue;
         }
 
@@ -188,12 +201,28 @@ Result<UniquePtr<RetargetStepWork>> AlignPoleStep::CreateWork(Allocator& allocat
     return ChainMoveWork::Make(LongestStepChain(chains_), allocator);
 }
 
+Result<UniquePtr<RetargetDrivenSettings>>
+AlignPoleStep::CreateDrivenSettings(Allocator& allocator) const noexcept {
+    return AlignPoleDriven::Make(settings_, PrepareAlignPole, chains_, PrepareAlignPoleChain,
+                                 allocator);
+}
+
 bool AlignPoleStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept {
     ChainMoveWork& own = static_cast<ChainMoveWork&>(work);
+    const AlignPoleStepSettings& step = AlignPoleDriven::StepOf(work, settings_);
+    if (step.alpha <= 0.0f) {
+        return true;
+    }
+
     IkPose& pose = frame.target;
     bool isMoved = true;
     for (usize index = 0; index < chains_.Size(); ++index) {
         const StepChainBinding<AlignPoleSettings>& entry = chains_[index];
+        const AlignPoleSettings& settings = AlignPoleDriven::RowOf(work, index, entry.settings);
+        if (!AlignsPole(settings)) {
+            continue;
+        }
+
         const Span<const uint32> bones = entry.target->Bones();
         const Span<const uint32> sourceBones = entry.source->Bones();
         if (!pose.IsEvaluated(bones.Last())) {
@@ -210,13 +239,12 @@ bool AlignPoleStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noex
         }
 
         const double wanted = math::UnwindRadians(
-            angle.Value() + (entry.settings.keepsOffset ? 0.0 : poles_[index].restAngle));
-        const double offset =
-            math::DegreesToRadians(static_cast<double>(entry.settings.angleOffset));
+            angle.Value() + (settings.keepsOffset ? 0.0 : poles_[index].restAngle));
+        const double offset = math::DegreesToRadians(static_cast<double>(settings.angleOffset));
         const Quatd turn =
             Quatd::FromUnitAxisAngle(ik_math::SafeNormal(target.span),
-                                     (wanted * static_cast<double>(entry.settings.alpha) + offset) *
-                                         static_cast<double>(settings_.alpha));
+                                     (wanted * static_cast<double>(settings.alpha) + offset) *
+                                         static_cast<double>(step.alpha));
         // 끝 본은 축 위에 있다. 회전까지 그대로 두어 손과 발이 제자리에 남게 한다.
         const usize last = bones.Size() - 1;
         for (usize link = 0; link <= last; ++link) {

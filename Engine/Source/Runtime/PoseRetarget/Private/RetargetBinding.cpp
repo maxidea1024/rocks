@@ -156,7 +156,7 @@ Result<void> RetargetBinding::BindSteps(const RetargetBindInput& input,
 
         ROCKS_ASSERT(cloned.Value().Get() != nullptr);
         RetargetBindContext context({source_, target_, input.target, pairs_.View(), listed.index,
-                                     placedPelvis, input.siblings},
+                                     placedPelvis, input.siblings, listed.drivers.Get()},
                                     issues_, ikRigs_);
         auto bound = cloned.Value()->Bind(context);
         if (!bound) {
@@ -178,8 +178,8 @@ Result<void> RetargetBinding::BindSteps(const RetargetBindInput& input,
 
         placedPelvis = context.PlacedPelvis();
 
-        if (auto added =
-                steps_.TryPushBack(Step{listed.index, listed.lodLimit, Move(cloned.Value())});
+        if (auto added = steps_.TryPushBack(
+                Step{listed.index, listed.lodLimit, Move(cloned.Value()), listed.drivers});
             !added) {
             return added;
         }

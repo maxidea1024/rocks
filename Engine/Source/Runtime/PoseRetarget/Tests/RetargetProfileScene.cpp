@@ -29,6 +29,25 @@ void RetargetProfileScene::Override(uint32 profile, StringView step, StringView 
             Profile(profile).overrides.TryPushBack(Move(change)).IsOk();
 }
 
+void RetargetProfileScene::Drive(uint32 profile, StringView step, StringView chain,
+                                 StringView field, StringView curve, StringView gameValue,
+                                 StringView value) noexcept {
+    Override(profile, step, chain, field, value);
+    if (ready) {
+        RetargetOverride& change = Profile(profile).overrides.Last();
+        change.curve = Intern(curve);
+        change.gameValue = Intern(gameValue);
+    }
+}
+
+Name RetargetProfileScene::AddGameValue(StringView name, RetargetGameValueKind kind) noexcept {
+    RetargetGameValueInfo info;
+    info.name = Intern(name);
+    info.kind = kind;
+    ready = ready && Retarget().gameValues.TryPushBack(info).IsOk();
+    return info.name;
+}
+
 SharedPtr<const RetargetTemplate>
 RetargetProfileScene::BuildWith(std::initializer_list<StringView> names,
                                 bool warnsIssues) noexcept {
@@ -72,8 +91,9 @@ void RetargetProfileScene::NameSteps(const AllRetargetSteps& steps) noexcept {
     steps.floor->name = Intern("Floor");
 }
 
-Array<Transform3f>
-RetargetProfileScene::Play(const SharedPtr<const RetargetTemplate>& made) noexcept {
+Array<Transform3f> RetargetProfileScene::Play(const SharedPtr<const RetargetTemplate>& made,
+                                              Span<const RetargetCurve> curves,
+                                              Span<const RetargetGameValue> gameValues) noexcept {
     constexpr uint32 FrameCount = 6;
     Array<Transform3f> frames(env.allocator);
     const auto binding = made.Get() != nullptr ? BindTo(made) : SharedPtr<const RetargetBinding>();
@@ -86,16 +106,27 @@ RetargetProfileScene::Play(const SharedPtr<const RetargetTemplate>& made) noexce
     }
 
     RandomStream random(77);
-    RetargetCurve curve{Intern("speed_l"), 0.0f};
+    constexpr usize MaxCurves = 5;
+    RetargetCurve given[MaxCurves] = {{Intern("speed_l"), 0.0f}};
+    if (curves.Size() >= MaxCurves) {
+        ready = false;
+        return Array<Transform3f>(env.allocator);
+    }
+
+    for (usize index = 0; index < curves.Size(); ++index) {
+        given[index + 1] = curves[index];
+    }
+
     for (uint32 frame = 0; frame < FrameCount; ++frame) {
         body.source.ResetPose();
         PoseBody(body.source, random, 0.4, 10.0);
         const Array<Transform3f> component = body.source.PoseComponent();
-        curve.value = frame % 4 < 2 ? 0.0f : 100.0f;
+        given[0].value = frame % 4 < 2 ? 0.0f : 100.0f;
         RetargetInput input;
         input.source = component.View();
         input.deltaSeconds = 1.0 / 30.0;
-        input.curves = {&curve, 1};
+        input.curves = {given, curves.Size() + 1};
+        input.gameValues = gameValues;
         ready =
             ready && runner.Run(input, frames.View().Slice(frame * bones, bones)).rejectedStep ==
                          RetargetResult::None;

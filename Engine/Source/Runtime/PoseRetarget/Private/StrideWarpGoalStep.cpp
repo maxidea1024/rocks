@@ -5,6 +5,9 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <PoseRetarget/RetargetDrivenCopy.h>
+#include <PoseRetarget/StrideWarpGoalSettings.generated.h>
+#include <PoseRetarget/StrideWarpGoalStepSettings.generated.h>
 
 namespace rocks {
 
@@ -12,6 +15,19 @@ namespace {
 
 // 가운데 선에서 이만큼 안에 있는 목표는 옆으로 밀지 않는다(cm). 머리와 꼬리다.
 constexpr double StrideCenterWidth = 1.0;
+
+using StrideDriven = RetargetDrivenCopy<StrideWarpGoalStepSettings, StrideWarpGoalSettings>;
+
+bool PrepareStride(StrideWarpGoalStepSettings& settings) noexcept {
+    return goal_settings::ClampAlphas({&settings.alpha}) &&
+           goal_settings::ClampToFloor({&settings.warpForwards, &settings.warpSplay}, 0.0f) &&
+           math::IsFinite(settings.sidewaysOffset);
+}
+
+bool WarpsGoals(const StrideWarpGoalStepSettings& settings) noexcept {
+    return settings.alpha > 0.0f && (settings.warpForwards != 1.0f ||
+                                     settings.sidewaysOffset != 0.0f || settings.warpSplay != 1.0f);
+}
 
 bool PrepareStrideGoal(StrideWarpGoalSettings& settings) noexcept {
     return goal_settings::ClampAlphas({&settings.alpha});
@@ -48,25 +64,13 @@ StrideWarpGoalStep::CloneUnbound(Allocator& allocator) const noexcept {
     return Make(settings_, allocator);
 }
 
-bool StrideWarpGoalStep::PrepareSettings() noexcept {
-    return goal_settings::ClampAlphas({&settings_.alpha}) &&
-           goal_settings::ClampToFloor({&settings_.warpForwards, &settings_.warpSplay}, 0.0f) &&
-           math::IsFinite(settings_.sidewaysOffset);
-}
-
-bool StrideWarpGoalStep::WarpsGoals() const noexcept {
-    return settings_.alpha > 0.0f &&
-           (settings_.warpForwards != 1.0f || settings_.sidewaysOffset != 0.0f ||
-            settings_.warpSplay != 1.0f);
-}
-
 Result<bool> StrideWarpGoalStep::Bind(RetargetGoalBindContext& context) noexcept {
-    if (!PrepareSettings()) {
+    if (!PrepareStride(settings_)) {
         context.Report(RetargetBindIssue::Kind::InvalidSetting);
         return Result<bool>::Success(false);
     }
 
-    if (!WarpsGoals()) {
+    if (!WarpsGoals(settings_) && !context.IsDriven()) {
         return Result<bool>::Success(false);
     }
 
@@ -107,13 +111,26 @@ Result<bool> StrideWarpGoalStep::Bind(RetargetGoalBindContext& context) noexcept
     return Result<bool>::Success(!chains_.IsEmpty());
 }
 
+Result<UniquePtr<RetargetDrivenSettings>>
+StrideWarpGoalStep::CreateDrivenSettings(Allocator& allocator) const noexcept {
+    return StrideDriven::Make(settings_, PrepareStride, chains_, PrepareStrideGoal, allocator);
+}
+
+bool StrideWarpGoalStep::UsesGoal(const RetargetGoalFrame& frame, const RetargetStepWork& work,
+                                  usize index) const noexcept {
+    const GoalChainBinding<StrideWarpGoalSettings>& entry = chains_[index];
+    return frame.goals[entry.chain->GoalIndex()].isEnabled &&
+           StrideDriven::RowOf(work, index, entry.settings).isEnabled;
+}
+
 StrideWarpGoalStep::BodyMotion
-StrideWarpGoalStep::FindBodyFromGoals(const RetargetGoalFrame& frame) const noexcept {
+StrideWarpGoalStep::FindBodyFromGoals(const RetargetGoalFrame& frame,
+                                      const RetargetStepWork& work) const noexcept {
     BodyMotion body;
     double count = 0.0;
     for (usize index = 0; index < chains_.Size(); ++index) {
         const RetargetGoal& goal = frame.goals[chains_[index].chain->GoalIndex()];
-        if (goal.isEnabled) {
+        if (UsesGoal(frame, work, index)) {
             body.startCenter += ground_math::Flat(starts_[index].position);
             body.center += ground_math::Flat(goal.position);
             count += 1.0;
@@ -131,7 +148,7 @@ StrideWarpGoalStep::FindBodyFromGoals(const RetargetGoalFrame& frame) const noex
     double along = 0.0;
     for (usize index = 0; index < chains_.Size(); ++index) {
         const RetargetGoal& goal = frame.goals[chains_[index].chain->GoalIndex()];
-        if (!goal.isEnabled) {
+        if (!UsesGoal(frame, work, index)) {
             continue;
         }
 
@@ -203,7 +220,8 @@ StrideWarpGoalStep::FindBodyFromChain(const RetargetGoalFrame& frame) const noex
 }
 
 StrideWarpGoalStep::BodyMotion
-StrideWarpGoalStep::FindBody(const RetargetGoalFrame& frame) const noexcept {
+StrideWarpGoalStep::FindBody(const RetargetGoalFrame& frame,
+                             const RetargetStepWork& work) const noexcept {
     switch (settings_.directionSource) {
     case StrideDirectionSource::Chain:
         return FindBodyFromChain(frame);
@@ -211,12 +229,17 @@ StrideWarpGoalStep::FindBody(const RetargetGoalFrame& frame) const noexcept {
         return FindBodyFromBone(frame.target, 0);
     case StrideDirectionSource::Goals:
     default:
-        return FindBodyFromGoals(frame);
+        return FindBodyFromGoals(frame, work);
     }
 }
 
-void StrideWarpGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork&) const noexcept {
-    const BodyMotion body = FindBody(frame);
+void StrideWarpGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork& work) const noexcept {
+    const StrideWarpGoalStepSettings& step = StrideDriven::StepOf(work, settings_);
+    if (!WarpsGoals(step)) {
+        return;
+    }
+
+    const BodyMotion body = FindBody(frame, work);
     if (!body.isKnown) {
         return;
     }
@@ -226,7 +249,7 @@ void StrideWarpGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork&) const 
     for (usize index = 0; index < chains_.Size(); ++index) {
         const GoalChainBinding<StrideWarpGoalSettings>& entry = chains_[index];
         RetargetGoal& goal = frame.goals[entry.chain->GoalIndex()];
-        if (!goal.isEnabled) {
+        if (!UsesGoal(frame, work, index)) {
             continue;
         }
 
@@ -234,13 +257,14 @@ void StrideWarpGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork&) const 
         const Vec3d stand = body.center + body.turn.RotateVector(start.position - body.startCenter);
         Vec3d warped = goal.position;
         warped += forward * (Dot(goal.position - stand, forward) *
-                             (static_cast<double>(settings_.warpForwards) - 1.0));
-        warped += side * (static_cast<double>(settings_.sidewaysOffset) * start.side);
-        warped += ground_math::Flat(warped - body.center) *
-                  (static_cast<double>(settings_.warpSplay) - 1.0);
+                             (static_cast<double>(step.warpForwards) - 1.0));
+        warped += side * (static_cast<double>(step.sidewaysOffset) * start.side);
+        warped +=
+            ground_math::Flat(warped - body.center) * (static_cast<double>(step.warpSplay) - 1.0);
         goal.position =
             Lerp(goal.position, warped,
-                 static_cast<double>(settings_.alpha) * static_cast<double>(entry.settings.alpha));
+                 static_cast<double>(step.alpha) *
+                     static_cast<double>(StrideDriven::RowOf(work, index, entry.settings).alpha));
     }
 }
 

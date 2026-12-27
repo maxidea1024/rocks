@@ -20,6 +20,7 @@ public:
     Result<UniquePtr<RetargetGoalStep>>
     CreateStep(RetargetStepCreateContext& context) const noexcept override;
     void Validate(RetargetValidateContext& context) const noexcept override;
+    RetargetDrivenFieldList DrivenFields() const noexcept override;
 
     ROCKS_PROPERTY(Edit, Category = "Lift", Units = "Centimeters") float height = 10.0f;
     ROCKS_PROPERTY(Edit, Category = "Lift") TestStepCreation creation = TestStepCreation::Works;

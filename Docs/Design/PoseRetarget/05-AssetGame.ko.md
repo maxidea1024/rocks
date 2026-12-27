@@ -177,6 +177,7 @@ Result<void> EditChains(RetargetChainEdit& edit) noexcept override {
 | `chain` | 적으면 `field`는 그 사슬의 줄에 있는 칸이다(`settings.chains`) | `leg_l` |
 | `field` | 칸의 경로. `chain`을 비우면 정의에서 시작한다 | `positionAlpha`, `settings.alpha`, `isEnabled` |
 | `value` | 값. 명령줄과 같은 표기다(`asset-set`) | `0.5`, `off`, `CopyLocal` |
+| `curve`, `gameValue` | 매 프레임 값을 주는 커브나 게임 값(RTG4d). 비우면 `value`를 쓴다 | `hand_ik`, `Aim` |
 
 - UE는 사슬의 줄을 번호로 적어서(`Chains[0]`) 줄이 바뀌면 다른 사슬의 값이 바뀐다. 우리는 이름으로 적는다(RTD20).
 - 켤 프로필을 적은 차례대로 덮는다. 프로필마다 `parent`를 거슬러 올라가 먼 것부터 켠다. 이미 켠 프로필은 다시 켜지 않는다. 같은 칸은 뒤의 것이 이긴다. 이름이 같은 step이 여럿이면 모두 바꾼다.
@@ -259,9 +260,78 @@ runner.SwitchProfiles(binding.Value());                     // 캐릭터마다. 
 
 ### 매 프레임 바뀌는 값(RTG4d)
 
-- `overrides[]`에 `value` 대신 커브의 이름이나 게임 값의 이름을 적는다. 이을 수 있는 칸은 수, 참·거짓, 벡터다. 연결을 다시 해야 하는 칸(본, 사슬, 방식)은 이을 수 없고 검사가 알린다. 전체 비율에 드는 칸(`scaleHorizontal`, `scaleVertical`)도 연결할 때 정하므로 이을 수 없다.
-- 값은 `RetargetInput`으로 매 프레임 준다. 연결한 step은 캐릭터가 함께 쓰므로 바뀌는 설정은 `RetargetStepWork`에 둔다: 칸이 이어진 step만 설정의 사본을 work에 만들고, 실행기가 `Run` 앞에서 사본에 값을 써 넣고 연결할 때와 같은 범위로 다듬는다. `Run`은 사본이 있으면 그것을 읽는다. 프로필을 바꿀 때 이 사본은 잇지 않는다. 새 연결의 값이 있기 때문이다.
-- 칸이 이어진 step은 지금 값으로 할 일이 없어도 쉬지 않고 사슬도 빼지 않는다. 지금은 연결할 때 세기가 0인 step과 기본값인 사슬을 뺀다. 이어진 칸이 있는지를 연결 문맥으로 알린다. 연결할 때 값을 곱해 두는 곳(무기의 크기와 손의 세기)은 `Run`에서 구하도록 바꾼다.
+프로필의 칸을 커브나 게임 값에 잇는다. 예: 재장전 클립의 커브로 왼손의 IK를 서서히 끄기, 조준 정도에 따라 무기 쪽 손의 세기 바꾸기. UE `FRetargetOpPropertyOverride`의 `BoundCurveName`과 `BoundVariableName`이다.
+
+```
+PoseRetarget
+  gameValues[]      이름, 종류(Number, Bool, Vector, Rotation)
+  profiles[].overrides[]
+    step, chain, field, value       앞과 같다
+    curve           원본이나 대상의 커브 이름
+    gameValue       gameValues[]에 적은 이름
+```
+
+```cpp
+RetargetInput input;
+input.curves = curves;
+const RetargetGameValue values[] = {RetargetGameValue::Number(names.aim, aimAmount),
+                                    RetargetGameValue::Vector(names.recoil, recoil)};
+input.gameValues = values;
+runner.Run(input, targetLocal);
+```
+
+**무엇을 쓰는가**
+
+- 매 프레임 커브, 게임 값, `value`의 차례로 찾아 처음 있는 것을 쓴다. `value`도 비웠으면 앞의 프로필이나 에셋에 적힌 값이다(RTD25). UE는 커브가 없는 프레임에 마지막 값을 계속 쓰고, 한 번도 없었으면 0을 쓴다. 그러면 어느 클립을 먼저 틀었는지에 따라 결과가 달라진다.
+- 없는 것: 목록에 없는 이름, 유한하지 않은 값, 길이가 0인 회전, 적은 종류와 다른 종류로 준 게임 값.
+- 같은 이름이 둘이면 앞의 것이다. 앞의 것이 유한하지 않으면 없는 것이다(2.8절과 같다).
+- 게임이 주지 않은 첫 게임 값의 이름은 결과의 `missingGameValue`에 적는다. 없는 커브는 적지 않는다. 커브가 없는 클립이 흔하고, 그때 쓸 값이 있기 때문이다.
+- 커브는 수와 참·거짓 칸에 잇는다. 참·거짓은 0.5보다 크면 참이고, 정수는 반올림한다.
+- 게임 값은 종류가 같은 칸에 잇는다. `Vector`와 `Rotation`은 벡터와 회전 칸 전체(`settings.localOffset`)에, `Number`는 수 칸이나 벡터의 성분(`settings.localOffset.z`)에 잇는다. 회전의 성분에는 잇지 않는다.
+- 값은 연결할 때와 같은 범위로 맞춘다. 여러 값을 함께 쓴 설정이 쓸 수 없는 것이 되면(예: 성분을 섞어 길이가 0이 된 회전) 그 step의 이어진 칸은 모두 그 프레임에 `value`를 쓴다.
+- 뒤에 켠 프로필이 이긴다. 뒤의 것이 같은 칸에 값만 적었으면 앞의 이음은 사라진다. 벡터를 통째로 이은 뒤에 한 성분만 다시 적으면 그 성분만 바뀐다.
+- 줄 하나에 잘못이 있으면 그 줄 전체를 쓰지 않는다. `value`만 쓰는 일은 없다.
+- 벡터와 회전을 통째로 이은 줄은 `value`를 비운다. 글자로는 성분마다 적기 때문이다. 주지 않은 프레임에 쓸 값은 성분마다 다른 줄에 먼저 적는다.
+
+**이을 수 있는 칸**
+
+모든 step과 목표 step의 `isEnabled`와, 정의가 `DrivenFields()`에 적은 칸이다. 끄면 LOD로 쉬는 것과 같다: 기억을 지우고, 다시 켜면 새로 시작한다. 연결할 때 이미 쓰인 칸은 매 프레임 바꿀 수 없다.
+
+| step | 이을 수 있는 칸 | 이을 수 없는 수와 참·거짓 |
+|---|---|---|
+| 골반 | 아래를 뺀 모든 수, 벡터, 회전, `usesGroundFalloff` | `scaleHorizontal`, `scaleVertical` — 전체 비율은 연결할 때 정한다(3.1절) |
+| 사슬 | 줄의 `isEnabled`, `rotationAlpha`, `translationAlpha` | — |
+| IK | 줄의 모든 수와 참·거짓 | — |
+| 늘이기, 무릎 방향 | 줄과 step의 모든 수와 참·거짓 | — |
+| 핀 | 네 offset, `scaleOffset`, `movesChildren` | `copiesTranslation`, `copiesRotation`, `copiesScale` — 연결할 때 떨어진 자리를 잰다 |
+| 본 필터, pose 더하기 | 모든 수 | — |
+| 루트 모션 | `turnsWithPelvis`, `keepsPelvisOffset`, 두 offset | `movesOtherChildren` — 제자리에 둘 본을 연결할 때 찾는다 |
+| 사슬 목표, 섞기, 옮기기, 곱하기, 보폭 | 줄과 step의 모든 수, 벡터, 회전, 참·거짓 | — |
+| 무기 | 네 세기와 `weaponScale` | `scalesWeapon`, `snapsIkHandGun`, `reportsMissingBones` — 본을 연결할 때 찾는다 |
+| 발 고정 | step의 모든 수, 줄의 `alpha` | — |
+| 바닥 | step의 모든 수, 줄에서 `foot`을 뺀 모든 수와 참·거짓 | `foot.*`, `toes[]`의 모든 수 — 발의 모양은 연결할 때 잰다 |
+
+- 이름, 열거형, 글자, `lodLimit`에는 이을 수 없다.
+- 다른 모듈의 step은 정의가 `DrivenFields()`에 칸을 적고, 실행용 step이 `CreateDrivenSettings`를 만든다. 둘을 만들지 않으면 `isEnabled`만 이을 수 있다.
+
+**어디에 두는가**(RTD24)
+
+- 연결한 step은 캐릭터가 함께 쓰므로 고치지 않는다. 이어진 칸이 있는 step만 캐릭터의 `RetargetStepWork`에 설정의 사본(`RetargetDrivenSettings`)을 둔다. 실행기가 step을 돌리기 전에 값을 쓰고 범위를 맞춘다. `Run`은 사본이 있으면 그것을, 없으면 함께 쓰는 설정을 읽는다. 이은 칸이 없으면 드는 것이 없다.
+- 이어진 칸이 있는 step은 지금 값으로 할 일이 없어도 연결할 때 쉬지 않고 사슬도 빼지 않는다. 언제 켜질지 모르기 때문이다. 연결 문맥의 `IsDriven()`이 알린다. 할 일이 없는지는 `Run`이 본다.
+- 꺼 둔 step도 `isEnabled`가 이어져 있으면 만든다.
+- 프로필을 바꾸면 새 연결의 사본을 새로 만든다. 사본은 이어지는 기억이 아니다. 발 고정과 필터의 기억은 앞과 같이 잇는다.
+- 발 고정과 필터는 세기가 0인 동안에도 기억을 바꾼다. 세기가 올라갈 때 튀지 않는다.
+
+**검사가 더 찾는 것**
+
+| 까닭 | 칸 |
+|---|---|
+| 이름이 없거나 앞과 겹친 게임 값 | `gameValues[1].name` |
+| `gameValues[]`에 없는 게임 값 | `profiles[1].overrides[2].gameValue` |
+| 매 프레임 바꿀 수 없는 칸 | `profiles[1].overrides[2].field` |
+| 칸이 받지 않는 종류의 커브나 게임 값 | `profiles[1].overrides[2].curve`, `.gameValue` |
+
+`isEnabled`를 이은 step은 꺼져 있어도 칸을 검사한다. 커브의 이름이 맞는지는 볼 수 없다. 클립마다 다르기 때문이다.
 
 ## 5.3 그래프 노드(RTG5)
 
@@ -271,6 +341,7 @@ runner.SwitchProfiles(binding.Value());                     // 캐릭터마다. 
 | `sourceMode` | 부모 메시 | 부모 메시, 정한 메시, 입력 pose |
 | `sourceMesh` | — | "정한 메시"일 때 |
 | `profiles[]` | 없음 | 켤 프로필 |
+| `gameValues[]` | 없음 | 에셋의 `gameValues[]`마다 핀 하나. 잇지 않은 핀의 값은 주지 않는다 |
 | `lodLimit`, `ikLodLimit` | −1, −1 | 뒤의 것은 IK만 끈다(`RetargetInput::isIkEnabled` — 4.1절) |
 
 - 원본 메시의 pose는 그 메시가 이번 프레임의 평가를 끝낸 뒤에 읽는다. 대상이 원본을 먼저 끝나야 할 것으로 잡는다. UE는 그 순서를 사용자가 맞추게 해서 한 프레임 늦는 일이 흔하다. 어떻게 잡을지는 AnimationComposition 세션의 그래프가 들어온 뒤 정한다.
@@ -296,6 +367,7 @@ UE `IK Retargeter Editor`의 구성을 따른다: 두 메시를 나란히 두는
 - 리타깃 pose 편집: 본을 골라 돌리고 여러 pose를 만들고 이름을 바꾼다. 자동 맞추기 방식은 넷이다: 사슬의 방향끼리, 메시의 모양끼리, 본의 local 축, component 축. 바닥에 맞추기도 있다.
 - rig 자동 만들기: 사람 뼈대의 본 이름으로 사슬과 골반을 만들고 전신 솔버를 넣는다(UE `IKRigAutoCharacterizer`, `IKRigAutoFBIK`).
 - 고른 step만 켜 보기, step마다 걸린 시간.
+- 프로필: 칸을 고르고 값, 커브, 게임 값을 적는다. 게임 값의 이름을 바꾸면 모든 프로필에서 함께 바꾼다. 미리 보기에서 게임 값을 손으로 준다.
 
 ## 5.6 시험
 
@@ -306,6 +378,7 @@ UE `IK Retargeter Editor`의 구성을 따른다: 두 메시를 나란히 두는
 - 에셋: 모든 step을 넣은 에셋으로 만든 것과, 같은 설정으로 손으로 만든 것의 결과가 여러 프레임 동안 bit까지 같다. 정의마다 틀린 값과 이름을 하나씩 넣어 까닭과 자리를 확인한다. 다른 모듈(`PoseRetargetTestFixtures`)의 step과 목표 step도 같은 길로 만든다.
 - 기준 pose에 크기가 있는 뼈대, 원본에 움직이는 크기가 있는 pose.
 - 연결 하나를 두 캐릭터가 두 스레드에서 함께 쓴다.
+- 이은 값: 정의가 적은 모든 칸에서, 커브로 준 값과 `value`에 글자로 적은 값의 결과가 bit까지 같다. 세기가 0인 채로 연결한 뒤에 올려도 같다. 리플렉션으로 모든 수와 참·거짓 칸을 돌며, 이을 수 있는지가 표와 같은지 본다.
 - 프로필 바꾸기: 값이 같은 두 조합 사이를 프레임마다 오가도, 바꾸지 않은 것과 결과가 bit까지 같다(모든 step). 한 발의 고정만 끄면 다른 발의 결과가 그대로다.
 
 ## 5.7 측정(RTG7)

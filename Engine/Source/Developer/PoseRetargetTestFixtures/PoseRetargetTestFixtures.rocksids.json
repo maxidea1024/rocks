@@ -31,6 +31,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::pose_retarget_fixture::TestLiftSettings::count",
+      "id": "a57fe49067bd4db8bf51055c9395865c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::pose_retarget_fixture::TestLiftSettings::needsPose",
       "id": "668a30dccda24d1aaadbd2c0c96fcb70",
       "aliases": [],

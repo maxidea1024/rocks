@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <PoseRetarget/RetargetBindContext.h>
 #include <PoseRetarget/RetargetFrame.h>
+#include <PoseRetarget/RetargetDrivenSettings.h>
 #include <PoseRetarget/RetargetStepWork.h>
 
 namespace rocks {
@@ -35,6 +36,12 @@ public:
 
     // Bind가 참을 준 뒤에 부른다. 기억이 없는 step은 고치지 않아도 된다. 오류: OutOfMemory.
     virtual Result<UniquePtr<RetargetStepWork>> CreateWork(Allocator& allocator) const noexcept;
+
+    // 매 프레임 바뀌는 칸이 있을 때 쓸 설정의 사본이다(RetargetDrivenCopy). Bind가 참을 준 뒤에
+    // 캐릭터마다 부른다. 정의가 DrivenFields에 칸을 적었으면 비어 있지 않은 것을 준다(어기면
+    // 단언). 적지 않는 step은 고치지 않는다. 오류: OutOfMemory.
+    virtual Result<UniquePtr<RetargetDrivenSettings>>
+    CreateDrivenSettings(Allocator& allocator) const noexcept;
 
     // 대상의 pose를 고친다. 이번 pose가 계산하지 않는 본은 건너뛴다. 할당하지 않는다. work는 이
     // step의 CreateWork가 만든 것이어야 한다. work와 frame이 다르면 여러 스레드에서 함께 불러도

@@ -9,10 +9,34 @@
 #include <Core/Move.h>
 #include <IkRig/IkMath.h>
 #include <Object/Object.h>
+#include <PoseRetarget/FloorFootSettings.generated.h>
+#include <PoseRetarget/FloorGoalSettings.generated.h>
+#include <PoseRetarget/FloorGoalStepSettings.generated.h>
+#include <PoseRetarget/FloorToeSettings.generated.h>
+#include <PoseRetarget/RetargetDrivenCopy.h>
 
 namespace rocks {
 
 namespace {
+
+using FloorDriven = RetargetDrivenCopy<FloorGoalStepSettings, FloorGoalSettings>;
+
+bool PrepareFloor(FloorGoalStepSettings& settings) noexcept {
+    return goal_settings::ClampAlphas({&settings.alpha}) &&
+           goal_settings::ClampToFloor(
+               {&settings.heightFalloffOffset, &settings.heightFalloffDistance}, 0.0f);
+}
+
+// 원본의 발이 바닥에서 sourceHeight만큼 높을 때 높이를 맞추는 정도다.
+double FloorWeightAt(const FloorGoalStepSettings& settings, double sourceHeight) noexcept {
+    const double above = sourceHeight - static_cast<double>(settings.heightFalloffOffset);
+    if (above <= 0.0) {
+        return 1.0;
+    }
+
+    const double distance = static_cast<double>(settings.heightFalloffDistance);
+    return above < distance ? 1.0 - above / distance : 0.0;
+}
 
 bool PrepareFloorGoal(FloorGoalSettings& settings) noexcept {
     FloorFootSettings& foot = settings.foot;
@@ -57,14 +81,12 @@ FloorGoalStep::CloneUnbound(Allocator& allocator) const noexcept {
 }
 
 Result<bool> FloorGoalStep::Bind(RetargetGoalBindContext& context) noexcept {
-    if (!goal_settings::ClampAlphas({&settings_.alpha}) ||
-        !goal_settings::ClampToFloor(
-            {&settings_.heightFalloffOffset, &settings_.heightFalloffDistance}, 0.0f)) {
+    if (!PrepareFloor(settings_)) {
         context.Report(RetargetBindIssue::Kind::InvalidSetting);
         return Result<bool>::Success(false);
     }
 
-    if (settings_.alpha <= 0.0f) {
+    if (settings_.alpha <= 0.0f && !context.IsDriven()) {
         return Result<bool>::Success(false);
     }
 
@@ -146,7 +168,8 @@ Result<void> FloorGoalStep::BindToes(RetargetGoalBindContext& context) noexcept 
         }
 
         // 꺼 둔 사슬의 발가락이다.
-        if (chain == chains_.Size() || chains_[chain].settings.toeAlpha <= 0.0f) {
+        if (chain == chains_.Size() ||
+            (chains_[chain].settings.toeAlpha <= 0.0f && !context.IsRowDriven(settings.chain))) {
             continue;
         }
 
@@ -196,33 +219,33 @@ Result<UniquePtr<RetargetStepWork>> FloorGoalStep::CreateWork(Allocator& allocat
     return Made::Success(Move(made.Value()));
 }
 
-double FloorGoalStep::WeightAt(double sourceHeight) const noexcept {
-    const double above = sourceHeight - static_cast<double>(settings_.heightFalloffOffset);
-    if (above <= 0.0) {
-        return 1.0;
-    }
-
-    const double distance = static_cast<double>(settings_.heightFalloffDistance);
-    return above < distance ? 1.0 - above / distance : 0.0;
+Result<UniquePtr<RetargetDrivenSettings>>
+FloorGoalStep::CreateDrivenSettings(Allocator& allocator) const noexcept {
+    return FloorDriven::Make(settings_, PrepareFloor, chains_, PrepareFloorGoal, allocator);
 }
 
-void FloorGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork&) const noexcept {
+void FloorGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork& work) const noexcept {
+    const FloorGoalStepSettings& step = FloorDriven::StepOf(work, settings_);
     for (usize index = 0; index < chains_.Size(); ++index) {
         const GoalChainBinding<FloorGoalSettings>& entry = chains_[index];
+        const FloorGoalSettings& settings = FloorDriven::RowOf(work, index, entry.settings);
         RetargetGoal& goal = frame.goals[entry.chain->GoalIndex()];
-        if (!goal.isEnabled) {
+        if (!goal.isEnabled || !settings.isEnabled) {
             continue;
         }
 
         const Foot& foot = feet_[index];
-        const double alpha =
-            static_cast<double>(settings_.alpha) * static_cast<double>(entry.settings.alpha);
+        const double alpha = static_cast<double>(step.alpha) * static_cast<double>(settings.alpha);
+        if (alpha <= 0.0) {
+            continue;
+        }
+
         // 바닥 아래로 내려간 원본의 발은 바닥에 있는 것으로 본다.
         const double height = math::Max(entry.chain->SourceEnd(frame).translation.z, 0.0);
         const double wanted =
-            height + foot.heightOffset * static_cast<double>(entry.settings.maintainHeightOffset);
-        goal.position.z += (wanted - goal.position.z) * (WeightAt(height) * alpha);
-        if (!entry.settings.usesFoot) {
+            height + foot.heightOffset * static_cast<double>(settings.maintainHeightOffset);
+        goal.position.z += (wanted - goal.position.z) * (FloorWeightAt(step, height) * alpha);
+        if (!settings.usesFoot) {
             continue;
         }
 
@@ -237,13 +260,16 @@ void FloorGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork&) const noexc
 
 bool FloorGoalStep::Finish(RetargetFrame& frame, Span<const RetargetGoal> goals,
                            RetargetStepWork& work) const noexcept {
+    const FloorGoalStepSettings& step = FloorDriven::StepOf(work, settings_);
     Array<OneEuroFilter>& angles = static_cast<FloorGoalWork&>(work).toeAngles;
     IkPose& pose = frame.target;
     bool isMoved = true;
     for (usize index = 0; index < toes_.Size(); ++index) {
         const Toe& toe = toes_[index];
         const GoalChainBinding<FloorGoalSettings>& entry = chains_[toe.chain];
-        if (!goals[entry.chain->GoalIndex()].isEnabled || !pose.IsEvaluated(toe.bone)) {
+        const FloorGoalSettings& settings = FloorDriven::RowOf(work, toe.chain, entry.settings);
+        if (!settings.isEnabled || !goals[entry.chain->GoalIndex()].isEnabled ||
+            !pose.IsEvaluated(toe.bone)) {
             angles[index].Forget();
             continue;
         }
@@ -253,14 +279,12 @@ bool FloorGoalStep::Finish(RetargetFrame& frame, Span<const RetargetGoal> goals,
         const double lift = floor_math::ToeLiftAngle(
             component.translation, component.translation + component.rotation.RotateVector(toe.end),
             axis);
-        const FloorGoalSettings& settings = entry.settings;
         const OneEuroSettings filter{
             .cutoffFrequency = static_cast<double>(settings.toeCutoffFrequency),
             .responsiveness = static_cast<double>(settings.toeResponsiveness),
             .velocityCutoffFrequency = static_cast<double>(settings.toeVelocityCutoffFrequency)};
         const double angle = angles[index].Update(lift, frame.deltaSeconds, filter) *
-                             static_cast<double>(settings_.alpha) *
-                             static_cast<double>(settings.alpha) *
+                             static_cast<double>(step.alpha) * static_cast<double>(settings.alpha) *
                              static_cast<double>(settings.toeAlpha);
         if (angle == 0.0) {
             continue;

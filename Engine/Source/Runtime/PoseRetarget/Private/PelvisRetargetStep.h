@@ -18,6 +18,8 @@ public:
 
     Result<UniquePtr<RetargetStep>> CloneUnbound(Allocator& allocator) const noexcept override;
     Result<bool> Bind(RetargetBindContext& context) noexcept override;
+    Result<UniquePtr<RetargetDrivenSettings>>
+    CreateDrivenSettings(Allocator& allocator) const noexcept override;
     bool Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept override;
 
 private:
@@ -28,11 +30,12 @@ private:
         Quatd rotation;
     };
 
-    Quatd MakeRotation(const Quatd& source) const noexcept;
+    Quatd MakeRotation(const PelvisRetargetSettings& settings, const Quatd& source) const noexcept;
     // 비율로 옮긴 자리다. 바닥 맞추기까지 한다.
-    Vec3d MovePosition(const Vec3d& source) const noexcept;
+    Vec3d MovePosition(const PelvisRetargetSettings& settings, const Vec3d& source) const noexcept;
     // 가랑이의 높이를 맞춘 골반의 높이다. height는 맞추기 전의 높이다.
-    double ConstrainHeight(double sourceHeight, double height) const noexcept;
+    double ConstrainHeight(const PelvisRetargetSettings& settings, double sourceHeight,
+                           double height) const noexcept;
 
     PelvisRetargetSettings settings_;
     Bone source_;
