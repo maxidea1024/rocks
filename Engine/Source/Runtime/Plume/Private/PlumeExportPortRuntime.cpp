@@ -15,10 +15,12 @@
 #include <Object/SoftObjectRef.h>
 #include <Platform/Fatal.h>
 #include <Plume/IPlumeParticleCallbackHandler.generated.h>
+#include <Plume/PlumeBasicParticleData.generated.h>
 #include <Plume/PlumeLimits.h>
 #include <Plume/PlumeObjectSpace.h>
 #include <Plume/PlumeParameterStore.h>
 #include <Plume/PlumePortDeferredCalls.h>
+#include <Plume/PlumeSystem.generated.h>
 #include <Plume/PlumeSystem.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <Plume/PlumeTypeId.h>

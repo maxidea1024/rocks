@@ -13,10 +13,13 @@
 #include <Plume/ParticleReadPort.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeCompiledSystemData.h>
+#include <Plume/PlumeDataPort.generated.h>
+#include <Plume/PlumeDataPort.h>
 #include <Plume/PlumeEmitterBindingMode.h>
 #include <Plume/PlumeGraphPortDefault.generated.h>
 #include <Plume/PlumeGraphPortDefault.h>
 #include <Plume/PlumePortDefaultObjects.h>
+#include <PlumeSchema/PlumePortDefaults.h>
 #include <PlumeTestFixtures/PlumeFixturePort.generated.h>
 #include <PlumeTestFixtures/PlumeFixturePort.h>
 

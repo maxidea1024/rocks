@@ -325,8 +325,9 @@ TEST(PlumeExportPort_Functions) {
         withSpecifier.specifiers = Span<const PlumeCompiledSpecifierData>(&specifier, 1);
         const PlumePortBindInfo extraInput = ExportInfo(function, ExportInputs + 1);
         const PlumePortBindInfo extraOutput = ExportInfo(function, ExportInputs, ExportOutputs + 1);
-        for (const PlumePortBindInfo* wrong :
-             {&wrongVersion, &withSpecifier, &extraInput, &extraOutput}) {
+        const PlumePortBindInfo* const wrongs[] = {&wrongVersion, &withSpecifier, &extraInput,
+                                                   &extraOutput};
+        for (const PlumePortBindInfo* wrong : wrongs) {
             auto bound = runtime.Value()->Bind(*wrong, block.state);
             CHECK((!bound && bound.Error() == ErrorCode::NotFound));
         }

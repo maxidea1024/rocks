@@ -153,20 +153,20 @@ bool KeyMatches(StringView key, StringView name) noexcept {
         return false;
     }
 
-    usize at = KeyPrefix.Size();
-    for (usize index = 0; index < name.Size(); ++index) {
-        if (name[index] == ' ') {
+    usize at = KeyPrefix.ByteCount();
+    for (usize index = 0; index < name.ByteCount(); ++index) {
+        if (name.Data()[index] == ' ') {
             continue;
         }
 
-        if (at >= key.Size() || key[at] != name[index]) {
+        if (at >= key.ByteCount() || key.Data()[at] != name.Data()[index]) {
             return false;
         }
 
         ++at;
     }
 
-    return at == key.Size();
+    return at == key.ByteCount();
 }
 
 // 함수 번호마다 항목 하나(속성 함수는 AttributeValue)를 가진 인스턴스 데이터를 만든다.

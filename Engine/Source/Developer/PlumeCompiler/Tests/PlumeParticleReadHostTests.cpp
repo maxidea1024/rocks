@@ -71,7 +71,6 @@ constexpr int32 FirstSpawnIndex = 0;
 // ID 표 밖 ID index다.
 constexpr int32 FarIdIndex = 1 << 20;
 constexpr int32 NoSource = -1;
-constexpr uint32 IdComponents = 2;
 constexpr uint32 QuatW = 3;
 
 // A 생성이 쓰는 값이다(Particles.I는 Engine.ExecIndex). 압축(half)이면 시험이 A 열에서 읽은
