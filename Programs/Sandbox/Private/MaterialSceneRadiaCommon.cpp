@@ -172,6 +172,10 @@ Mat4d RadiaSceneTransform(uint32 object) noexcept {
            Mat4d::Translation(ObjectCenters[object]);
 }
 
+Vec3d RadiaSceneHalfSize(uint32 object) noexcept {
+    return ObjectHalves[object];
+}
+
 render::RenderLightDesc RadiaSceneSun() noexcept {
     render::RenderLightDesc light;
     light.kind = render::RenderLightKind::Directional;

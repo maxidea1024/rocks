@@ -41,6 +41,7 @@
 #include "MaterialSceneRadiaHitLighting.h"
 #include "MaterialSceneRadiaLeak.h"
 #include "MaterialSceneRadiaSmoke.h"
+#include "MaterialSceneRadiaTerrain.h"
 #include "MaterialSceneRadiaWorldProbes.h"
 #include "MaterialSceneRadiaLighting.h"
 #include "MaterialSceneRayHit.h"
@@ -11906,6 +11907,34 @@ void RunSuperResolutionScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 평평한 지형(TerrainSceneFlatDesc)은 LOD마다 같은 머티리얼을 쓴다.
+constexpr uint8 FlatTerrainLods[TerrainSceneLastLod + 1] = {};
+
+// 평평한 지형의 heightmap을 만들어 잇는다. 실패하면 null이다.
+render::RenderHandle MakeFlatTerrainHeightmap(graphics::Device& device,
+                                              render::RenderHandleTable& handles,
+                                              Allocator& allocator) noexcept {
+    Array<uint8> pixels(allocator);
+    auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+    if (!handle) {
+        return render::RenderHandle{};
+    }
+
+    auto texture = FillTerrainSceneFlatHeightmap(pixels)
+                       ? device.CreateTexture(TerrainSceneHeightmapDesc(), pixels.View())
+                       : Result<graphics::TextureHandle>::Failure(ErrorCode::OutOfMemory);
+    if (texture && handles.BindTexture(handle.Value(), texture.Value())) {
+        return handle.Value();
+    }
+
+    if (texture) {
+        device.Retire(texture.Value());
+    }
+
+    AbandonHandle(handles, handle.Value());
+    return render::RenderHandle{};
+}
+
 // 장면 CD(custom depth·stencil — 51.9.5절 PP6b)다: 벽에 가린 상자들의 custom depth를 view 넷으로 세
 // 프레임 그리고, 벽 앞 반투명 판이 읽어 낸 값을 장면 색으로 대조한다. MSAA 판은 Forward+ view만
 // 표본이 여럿이다.
@@ -11937,14 +11966,19 @@ void RunCustomDepthScene(graphics::Device& device, Allocator& allocator,
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene CD renderer opens with its material context");
+    renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+    const render::RenderHandle heightmap = MakeFlatTerrainHeightmap(device, handles, allocator);
+    Check(!heightmap.IsNull(), "scene CD creates its heightmap");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
         for (const render::RenderHandle handle : closed) {
             RetireHandle(device, handles, handle, removals);
         }
+
+        RetireHandle(device, handles, heightmap, removals);
     };
-    if (!opened) {
+    if (!opened || heightmap.IsNull()) {
         close();
         return;
     }
@@ -11975,6 +12009,17 @@ void RunCustomDepthScene(graphics::Device& device, Allocator& allocator,
         instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&materials[index], 1);
     }
 
+    const render::RenderMaterialId terrainMaterial = MaterialIdOf(TestMaterial::UnlitConstant);
+    render::RenderTerrainAdd terrain;
+    terrain.id = render::RenderTerrainId{SlotHandle{0, 1}};
+    terrain.desc = TerrainSceneFlatDesc(
+        heightmap, Span<const render::RenderMaterialId>(&terrainMaterial, 1), FlatTerrainLods);
+    PlaceTerrainSceneUpright(CustomDepthSceneTerrainCenter,
+                             CustomDepthSceneTerrainSize / TerrainSceneComponentQuads,
+                             terrain.desc);
+    terrain.desc.renderCustomDepth = true;
+    terrain.desc.customDepthStencilValue = CustomDepthSceneTerrainStencil;
+
     render::ViewDesc views[CustomDepthSceneViewCount];
     for (uint32 index = 0; index < CustomDepthSceneViewCount; ++index) {
         views[index] = MakeCustomDepthSceneView(static_cast<CustomDepthSceneView>(index));
@@ -11993,6 +12038,7 @@ void RunCustomDepthScene(graphics::Device& device, Allocator& allocator,
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.adds =
                 Span<const render::RenderInstanceAdd>(instances, CustomDepthSceneObjectCount);
+            packet.changes.terrainAdds = Span<const render::RenderTerrainAdd>(&terrain, 1);
         }
 
         render::RenderGraphDesc graphDesc;
@@ -13719,7 +13765,7 @@ void RunRadiaLightingScene(graphics::Device& device, Allocator& allocator,
                            render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                            render::ShaderSet& projectShaders,
                            const render::SharedConstantSlotTable& slots, LoadedContent& content,
-                           const MaterialMesh& cube,
+                           const MaterialMesh& cube, radia_test::RadiaRoomFloor floor,
                            Array<render::RenderHandle>& removals) noexcept {
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
@@ -13740,14 +13786,25 @@ void RunRadiaLightingScene(graphics::Device& device, Allocator& allocator,
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene RL renderer opens with its material context");
+    const bool terrainFloor = floor == radia_test::RadiaRoomFloor::Terrain;
+    render::RenderHandle heightmap;
+    if (terrainFloor) {
+        printf("    scene GT: scene RL on a terrain floor\n");
+        renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+        heightmap = MakeFlatTerrainHeightmap(device, handles, allocator);
+        Check(!heightmap.IsNull(), "scene GT creates its heightmap");
+    }
+
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
         for (const render::RenderHandle handle : closed) {
             RetireHandle(device, handles, handle, removals);
         }
+
+        RetireHandle(device, handles, heightmap, removals);
     };
-    if (!opened) {
+    if (!opened || (terrainFloor && heightmap.IsNull())) {
         close();
         return;
     }
@@ -13784,8 +13841,15 @@ void RunRadiaLightingScene(graphics::Device& device, Allocator& allocator,
 
     const render::RenderLightAdd lightAdds[] = {
         {render::RenderLightId{SlotHandle{0, 1}}, radia_test::RadiaSceneSun()}};
+    const Span<const render::RenderMaterialId> terrainMaterials(&material, 1);
+    render::RenderTerrainAdd terrains[2];
+    terrains[0].id = render::RenderTerrainId{SlotHandle{0, 1}};
+    terrains[0].desc = RadiaTerrainFloor(heightmap, terrainMaterials, FlatTerrainLods);
+    terrains[1].id = render::RenderTerrainId{SlotHandle{1, 1}};
+    terrains[1].desc = RadiaTerrainCanopy(heightmap, terrainMaterials, FlatTerrainLods);
+    bool hasCanopy = false;
     Array<uint8> image(allocator);
-    for (uint32 index = 0; index < RadiaLightingSceneFrames(); ++index) {
+    for (uint32 index = 0; index < RadiaLightingSceneFrames(floor); ++index) {
         const uint64 frame = FirstFrame + 1 + index;
         const RadiaLightingSceneStep step = RadiaLightingSceneStepOf(index);
         const bool compares = step.compares;
@@ -13803,8 +13867,17 @@ void RunRadiaLightingScene(graphics::Device& device, Allocator& allocator,
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
-            packet.changes.adds = instances;
+            // 지형 바닥이면 바닥 상자를 넣지 않는다.
+            static_assert(radia_test::RadiaSceneFloor == 0);
+            const uint32 firstInstance = terrainFloor ? 1 : 0;
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(
+                instances + firstInstance, RadiaLightingSceneObjects - firstInstance);
+            packet.changes.terrainAdds =
+                Span<const render::RenderTerrainAdd>(terrains, terrainFloor ? 1 : 0);
             packet.changes.lightAdds = lightAdds;
+        } else if (step.canopy && !hasCanopy) {
+            packet.changes.terrainAdds = Span<const render::RenderTerrainAdd>(&terrains[1], 1);
+            hasCanopy = true;
         }
 
         render::RenderGraphDesc graphDesc;
@@ -14872,6 +14945,7 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
                          render::ShaderSet& projectShaders,
                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
                          const MaterialMesh& cube, render::RenderPath path,
+                         radia_test::RadiaRoomFloor floor,
                          Array<render::RenderHandle>& removals) noexcept {
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
@@ -14894,14 +14968,25 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene RG renderer opens with its material context");
+    const bool terrainFloor = floor == radia_test::RadiaRoomFloor::Terrain;
+    render::RenderHandle heightmap;
+    if (terrainFloor) {
+        printf("    scene GT: scene RG on a terrain floor\n");
+        renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+        heightmap = MakeFlatTerrainHeightmap(device, handles, allocator);
+        Check(!heightmap.IsNull(), "scene GT creates its heightmap");
+    }
+
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
         for (const render::RenderHandle handle : closed) {
             RetireHandle(device, handles, handle, removals);
         }
+
+        RetireHandle(device, handles, heightmap, removals);
     };
-    if (!opened) {
+    if (!opened || (terrainFloor && heightmap.IsNull())) {
         close();
         return;
     }
@@ -14917,7 +15002,7 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
     renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
     const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
     renderer.SetRaySceneCaps(rayCaps);
-    const RadiaGatherSceneRays rays{rayCaps.supported, rayCaps.hitMaterials};
+    const RadiaGatherSceneRays rays{rayCaps.supported, rayCaps.hitMaterials, floor};
     printf("    scene RG traces %s\n", rays.traces ? "rays" : "distance fields");
     Check(gpu.RadiaSurfaces().IsOpen(), "scene RG the surface cache shaders are cooked");
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
@@ -14969,6 +15054,10 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
     skyLight.source = render::RenderSkyLightSource::SpecifiedCubemap;
     skyLight.cubemap = render::RenderTextureRef{skyCube ? skyCube.Value().slot : SlotHandle{}};
     skyLight.cubemapMips = SpecifiedCaptureCubeMips;
+    render::RenderTerrainAdd terrain;
+    terrain.id = render::RenderTerrainId{SlotHandle{0, 1}};
+    terrain.desc = RadiaTerrainFloor(heightmap, Span<const render::RenderMaterialId>(&material, 1),
+                                     FlatTerrainLods);
     // 거울 바닥이다(M_SsrMirror).
     const render::RenderMaterialId mirror = MaterialIdOf(TestMaterial::SsrMirror);
     RadiaGatherSceneImages images(allocator);
@@ -14995,7 +15084,13 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
-            packet.changes.adds = instances;
+            // 지형 바닥이면 바닥 상자를 넣지 않는다.
+            static_assert(radia_test::RadiaSceneFloor == 0);
+            const uint32 firstInstance = terrainFloor ? 1 : 0;
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(
+                instances + firstInstance, radia_test::RadiaSceneObjects - firstInstance);
+            packet.changes.terrainAdds =
+                Span<const render::RenderTerrainAdd>(&terrain, terrainFloor ? 1 : 0);
             packet.changes.lightAdds = lightAdds;
         } else if (step.sun != last.sun) {
             packet.changes.lightRemoves = Span<const render::RenderLightId>(&lightAdds[0].id, 1);
@@ -15006,11 +15101,11 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
             packet.changes.skyLight = step.sky ? skyLight : render::RenderSkyLightDesc{};
         }
 
-        const render::RenderMaterialAssignment floor{instances[radia_test::RadiaSceneFloor].id, 0,
-                                                     step.mirrorFloor ? mirror : material};
+        const render::RenderMaterialAssignment floorMaterial{
+            instances[radia_test::RadiaSceneFloor].id, 0, step.mirrorFloor ? mirror : material};
         if (step.mirrorFloor != last.mirrorFloor) {
             packet.changes.materialAssignments =
-                Span<const render::RenderMaterialAssignment>(&floor, 1);
+                Span<const render::RenderMaterialAssignment>(&floorMaterial, 1);
         }
 
         const bool hasBox = RadiaTranslucencyHasBox(step.translucency);
@@ -33089,18 +33184,30 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                content, removals);
 #endif
 
-                // 장면 RL(surface cache 조명과 표본 — 37.5j절 6).
-                RunRadiaLightingScene(device, allocator, handles, *resources.Shaders(),
-                                      *resources.ProjectShaders(),
-                                      cooked.Host().SharedConstantSlots(), content, cube, removals);
+                // 장면 RL(surface cache 조명과 표본 — 37.5j절 6)과, 바닥이 지형인 장면 GT(37.5s절
+                // 7)다.
+                const radia_test::RadiaRoomFloor radiaFloors[] = {
+                    radia_test::RadiaRoomFloor::Mesh, radia_test::RadiaRoomFloor::Terrain};
+                for (const radia_test::RadiaRoomFloor floor : radiaFloors) {
+                    RunRadiaLightingScene(device, allocator, handles, *resources.Shaders(),
+                                          *resources.ProjectShaders(),
+                                          cooked.Host().SharedConstantSlots(), content, cube, floor,
+                                          removals);
+                }
 
                 // 장면 RG(화면 probe의 확산 간접광 — 37.5m절 8): 두 렌더 경로다.
                 for (const render::RenderPath gatherPath : skyPaths) {
                     RunRadiaGatherScene(device, allocator, handles, *resources.Shaders(),
                                         *resources.ProjectShaders(),
                                         cooked.Host().SharedConstantSlots(), content, cube,
-                                        gatherPath, removals);
+                                        gatherPath, radia_test::RadiaRoomFloor::Mesh, removals);
                 }
+
+                // 장면 GT의 화면 간접광(37.5s절 7).
+                RunRadiaGatherScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube,
+                    render::RenderPath::Deferred, radia_test::RadiaRoomFloor::Terrain, removals);
 
                 // 장면 RK(얇은 벽으로 막은 방의 빛샘 — RayScene 6.3절).
                 RunRadiaLeakScene(device, allocator, handles, *resources.Shaders(),

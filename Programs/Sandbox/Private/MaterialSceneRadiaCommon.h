@@ -33,7 +33,15 @@ inline constexpr double RadiaSceneMirrorRoughness = 0.05;
 inline constexpr rocks::uint32 RadiaGatherImageRoughRow = 2;
 rocks::uint32 RadiaGatherImageOcclusionRow(rocks::render::RenderPath path) noexcept;
 
+// 방의 바닥을 무엇으로 두는가다. 윗면은 같다.
+enum class RadiaRoomFloor : rocks::uint8 {
+    Mesh,
+    // 평평한 지형이다(장면 GT — MaterialSceneRadiaTerrain.h).
+    Terrain
+};
+
 rocks::Mat4d RadiaSceneTransform(rocks::uint32 object) noexcept;
+rocks::Vec3d RadiaSceneHalfSize(rocks::uint32 object) noexcept;
 rocks::render::RenderLightDesc RadiaSceneSun() noexcept;
 // 세 물체와 상자의 그림자가 보이는 카메라다. 시간 AA와 화면 효과를 끄고 노출은 1이다.
 rocks::render::ViewDesc MakeRadiaSceneView(rocks::IntVec2 size) noexcept;
