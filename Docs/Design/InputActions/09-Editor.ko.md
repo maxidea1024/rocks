@@ -34,7 +34,7 @@
   - 필드 하나를 고치는 일은 Inspector의 보통 행이 한다(되돌리기·복사·편집 조건·Transaction 제목이 그대로다).
   - 여러 필드를 함께 고치는 일(9.4절 액션 바꾸기, 9.6절 커브 에셋)은 `EditCommands::EditFields` 하나로 한다. undo 하나로 묶인다.
 
-**필드 선언 변경.** `EditFields`는 편집할 수 있게 노출한 필드만 받는다. `InputContext::actions`·`curveAssets`, `InputAction::curveAssets`, `HapticEffectAsset::curveAssets`에 `Edit`를 준다. 화면에서는 배치가 숨긴다(`HideField`). 이 목록을 일반 Details에서 고치면 slot 번호나 하위 객체 액션이 조용히 어긋난다. 그래서 `Edit`는 숨기는 배치와 같은 커밋에서 준다(`actions`는 IA6c4, `curveAssets`는 IA6c5). 배치 없이 이 에셋을 여는 창은 두지 않는다.
+**숨은 필드.** `InputContext::actions`·`curveAssets`, `InputAction::curveAssets`, `HapticEffectAsset::curveAssets`에는 `Edit`를 주지 않는다. `EditFields`는 여러 필드를 함께 고치는 명령이면 노출하지 않은 필드도 받으므로 편집 계층은 이 목록을 `data`와 한 명령으로 고친다. 일반 Details에는 나오지 않으므로 slot 번호나 하위 객체 액션이 어긋날 길이 없고, 배치가 따로 숨길 것도 없다.
 
 ### 9.3 에셋 종류와 만들기
 
@@ -76,7 +76,7 @@ Mapping Profile Overrides
 9. **펼친 행**: 트리거, 모디파이어, 액션의 트리거·모디파이어(읽기 전용, 비면 보이지 않는다), `settingBehavior`, `mappingSettings` 차례다. 앞의 둘과 뒤의 둘은 필드 경로 행(`InspectorCustomRow::field`)이라 배열 편집이 그대로 된다. 액션의 행은 다른 패키지의 객체라 필드 경로 행을 쓸 수 없다. 배치가 요약 글을 만든다(예: "Hold (0.5 s), Released").
 10. **순서와 뜻**: 바인딩 순서는 같은 키를 나누는 규칙(4.2절)에 쓰이므로 순서 바꾸기는 보이는 것만 바꾸는 일이 아니다. UE와 같다.
 
-**`actions` 맞추기**: 바인딩은 액션을 실효 id로 적고 액션 객체는 `actions`가 붙잡는다(2.7절). 모든 매핑 편집은 끝에 같은 함수를 부른다(`SyncContextActions`).
+**`actions` 맞추기**: 바인딩은 액션을 실효 id로 적고 액션 객체는 `actions`가 붙잡는다(2.7절). 모든 매핑 편집(`InputContextEditing`)은 `data`와 `actions`를 한 명령으로 고치고 끝에 같은 함수를 부른다(`SyncContextActions`). 더할 액션은 편집을 시작하기 전에 연다.
 - 바인딩(기본·프로필)이 가리키는 액션이 `actions`에 없으면 더하고, 아무 바인딩도 가리키지 않는 원소와 중복은 뺀다. 남는 원소의 순서는 그대로다.
 - 하위 객체 액션(대표 에셋이 아닌 것)은 가리키는 바인딩이 없어도 빼지 않는다. 빼면 객체를 잃는다.
 - 이 함수는 객체를 만지지 않는 순수 계산(`ContextActionPlan` — 남길 원소 번호와 더할 액션 id)과 쓰기로 나눈다. 계산을 따로 시험한다. 같은 객체의 되풀이와 null 원소도 뺀다. chord 대상만으로는 남기지 않는다(바인딩이 없는 액션은 평가되지 않아 결과가 같다).
@@ -167,8 +167,8 @@ Mapping Profile Overrides
 | IA6c1 | 데이터: 실효 id 규칙(9.9절), `ChordBlocker` 숨김(숨김 값의 이름 표시 포함), 순수 계산(`InputBindingGroups`·`InputBindingOrder`·`ContextActionPlan`·`CurveSlotPlan` — 모듈 `EditorInputActions`) | 대표·하위 객체·코드 객체의 실효 id, 복제한 액션·컨텍스트·진동의 id가 다름, 하위 객체 액션이 든 컨텍스트 복제 뒤 모으기, 계산마다 빈 입력·중복·하위 객체·프로필만 가리키는 액션·두 칸 넘는 옮기기 |
 | IA6c2 (코드 끝, 2026-12-28 — `InputEditorRegistration`, 창 확인은 IA6c7) | 모듈, 종류 셋과 만들기, 창 셋, 아이콘, 고른 액션으로 컨텍스트 만들기 | 등록·해제 순서와 실패 되돌리기, 만든 에셋의 내용, 이름 겹침, 섞인 선택, 셸 테이블과 겹치지 않음 |
 | IA6c3 | `InputKeyCatalog`·`InputKeyBox` | 모든 `InputKeySlotCount` 키가 목록에 한 번씩, 이름이 비지 않고 겹치지 않음, 검색 낱말·따옴표, 듣기(키·버튼·휠·패드 버튼·축 임계·포커스 잃음·다시 누름·터치·읽기 전용·누르고 있는 키·이미 열린 접점), 모르는 이름, 여러 값 |
-| IA6c4 | 매핑 배치(9.4절), `actions`의 `Edit` | 규칙 1–10마다 양성·음성, undo·redo 뒤 화면과 `actions`, 프로필 매핑, 합쳐짐 알림, 액션 이름 변경 |
-| IA6c5 | Chord Action·커브 에셋 칸(`curveAssets`의 `Edit`), 매핑 이름 검사 | 실효 id 쓰기, 하위 객체 id 표시, slot 쓰기·비우기·번호 당기기, 모디파이어를 지운 뒤 정리, 이름 겹침·길이·자기 이름 |
+| IA6c4 | IA6c4a 매핑 편집 계층(`InputContextEditing` — 코드 끝, 2026-12-28), IA6c4b 매핑 배치(9.4절) | 규칙 1–10마다 양성·음성, undo·redo 뒤 화면과 `actions`, 프로필 매핑, 합쳐짐 알림, 액션 이름 변경 |
+| IA6c5 | Chord Action·커브 에셋 칸, 매핑 이름 검사 | 실효 id 쓰기, 하위 객체 id 표시, slot 쓰기·비우기·번호 당기기, 모디파이어를 지운 뒤 정리, 이름 겹침·길이·자기 이름 |
 | IA6c6 | 진동 재생 | 재생·멈춤·바꿔 틀기·끝남·포커스 잃음의 모터 값 시간열(패드 대역), 패드 없음 알림, 저장하지 않은 값 |
 | IA6c7 | 화면 확인 | 창 셋의 self-test와 스냅숏(밝은·어두운 테마), UE 화면과 견주기 |
 

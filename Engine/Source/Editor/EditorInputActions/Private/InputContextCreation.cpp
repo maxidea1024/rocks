@@ -4,6 +4,8 @@
 
 #include "InputContextCreation.h"
 
+#include "InputActionAssets.h"
+
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -14,9 +16,9 @@
 #include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
 #include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <InputActions/InputBinding.h>
 #include <InputActions/InputAction.generated.h>
 #include <InputActions/InputAction.h>
-#include <InputActions/InputBinding.h>
 #include <InputActions/InputContext.generated.h>
 #include <InputActions/InputContext.h>
 #include <Object/NativeClass.h>
@@ -42,30 +44,6 @@ bool HasAction(Span<const ContextAction> actions, AssetId id) noexcept {
     }
 
     return false;
-}
-
-// id의 대표 에셋을 연다. 입력 액션이 아니면 TypeMismatch다.
-Result<ObjectHandle> OpenInputAction(EditorPackageSet& packages, AssetId id) noexcept {
-    using Opened = Result<ObjectHandle>;
-    auto package = packages.Open(id);
-    if (!package) {
-        return Opened::Failure(package.Error());
-    }
-
-    ObjectRegistry& registry = packages.Registry();
-    auto object = registry.FindChild(packages.Access(), package.Value(), StringView());
-    if (!object) {
-        return Opened::Failure(object.Error());
-    }
-
-    const auto type = registry.AcquireType(packages.Access(), object.Value());
-    if (!type) {
-        return Opened::Failure(type.Error());
-    }
-
-    return type.Value().IsA(ObjectTypeIdOf<input::InputAction>())
-               ? Opened::Success(object.Value())
-               : Opened::Failure(ErrorCode::TypeMismatch);
 }
 
 Result<void> FillContext(const AssetCreateInitArgs& args,
