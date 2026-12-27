@@ -6,6 +6,8 @@
 #include <Core/Text/Name.h>
 #include <Plume/PlumeCompiledPortSourceData.h>
 #include <Plume/PlumeInterpolatedSpawnMode.h>
+#include <Plume/PlumePortClassFlags.h>
+#include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumePortSourceKind.h>
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeUserNamespace.h>
@@ -140,6 +142,15 @@ struct PortsSourceKey {
 // 형식 스크립트 차례에서 입자 생성은 같은 이미터 입자 갱신의 바로 앞 칸이다(9.9.4절).
 constexpr usize PortsSpawnBeforeUpdate = 1;
 
+// 인스턴스 이름공간 앞부분이다(9.14.4절 — System 이름공간 제한).
+constexpr StringView PortsSystemPrefix = "System.";
+
+// type이 flag를 켠 포트 class 타입인가(포트 타입이 아니면 거짓 — 9.14.4절).
+bool PortsTypeHasFlag(PlumeTypeId type, PlumePortClassFlags flag) noexcept {
+    const PlumePortClassDesc* desc = PlumePortRegistry::Find(type);
+    return desc != nullptr && HasPlumePortClassFlag(desc->classFlags, flag);
+}
+
 // PortsFind의 "없음"이다.
 constexpr usize PortsNoIndex = NumericLimits<usize>::Max();
 
@@ -182,6 +193,74 @@ Result<void> PortsNameMessage(NamePool& names, PlumeCompiledSystem& result, usiz
     return PortsAddMessage(result, first, code, lease.Value().View(), at);
 }
 
+// name 항목을 막고 code 메시지를 낸다(9.14.4절 — 막힌 이름은 뒤 포트 메시지를 내지 않는다, 9.9.2절
+// 3단계). 이미 막힌 이름이면 아무 일도 없다.
+Result<void> PortsBlockName(NamePool& names, PlumeCompiledSystem& result, usize first,
+                            PlumeCompileMessageCode code, Name name, const PortsScript& at,
+                            Array<PortsEntry>& entries) noexcept {
+    auto index = PortsEntryOf(entries, name);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+
+    PortsEntry& entry = entries[index.Value()];
+    if (entry.blocked) {
+        return Result<void>::Success();
+    }
+
+    entry.blocked = true;
+    return PortsNameMessage(names, result, first, code, name, at);
+}
+
+// name이 System. 이름인가.
+Result<bool> PortsIsSystemName(NamePool& names, Name name) noexcept {
+    auto lease = names.Acquire(name);
+    if (!lease) {
+        return Result<bool>::Failure(lease.Error());
+    }
+
+    // 이름은 ASCII 대소문자를 무시해 비교한다(Name 규칙).
+    const StringView text = lease.Value().View();
+    return Result<bool>::Success(
+        text.ByteCount() >= PortsSystemPrefix.ByteCount() &&
+        EqualsIgnoringAsciiCase(text.SliceBytes(0, PortsSystemPrefix.ByteCount()),
+                                PortsSystemPrefix));
+}
+
+// 9.14.4절 읽기 검사: System 이름공간을 받지 않는 class의 값을 System. 이름으로 읽는 Parameter
+// 원소는 시스템·입자 스크립트 모두 PortNamespaceNotAllowed이고 그 이름을 막는다(자리는 읽은
+// 스크립트 — UE는 그 타입의 System 변수를 아예 막는다).
+Result<void> PortsCheckSystemReads(NamePool& names, Span<const PortsScript> scripts, usize first,
+                                   PlumeCompiledSystem& result,
+                                   Array<PortsEntry>& entries) noexcept {
+    for (usize script = 0; script < scripts.Size(); ++script) {
+        for (const PlumeCompiledPort& port : scripts[script].script->ports) {
+            if (port.kind != PlumeCompiledPortKind::Parameter ||
+                !PortsTypeHasFlag(port.type, PlumePortClassFlags::NoSystemParameter)) {
+                continue;
+            }
+
+            auto system = PortsIsSystemName(names, port.mapRead);
+            if (!system) {
+                return Result<void>::Failure(system.Error());
+            }
+
+            if (!system.Value()) {
+                continue;
+            }
+
+            if (auto blocked = PortsBlockName(names, result, first,
+                                              PlumeCompileMessageCode::PortNamespaceNotAllowed,
+                                              port.mapRead, scripts[script], entries);
+                !blocked) {
+                return blocked;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 9.9.2절 모으기 1–3: User 선언, 시스템 스크립트 원소의 mapWrites(형식 차례·쓴 차례). 겹침은
 // PortParameterAssignedTwice(둘째 자리)이고 그 이름을 막는다. bindings는 묶음을 만든 차례다.
 Result<void> PortsCollect(const PlumeSystemCompileRequest& request, NamePool& names,
@@ -196,6 +275,20 @@ Result<void> PortsCollect(const PlumeSystemCompileRequest& request, NamePool& na
         }
 
         if (!declName.Value().View().StartsWith(PlumeUserPrefix)) {
+            continue;
+        }
+
+        // User 선언을 받지 않는 class 타입이면 읽지 않아도 오류다(선언이 컴포넌트 override 자리를
+        // 만든다 — 9.14.4절, 자리는 시스템 생성).
+        if (PortsTypeHasFlag(request.userParameters[decl].type,
+                             PlumePortClassFlags::NoUserParameter)) {
+            if (auto blocked = PortsBlockName(
+                    names, result, first, PlumeCompileMessageCode::PortUserParameterNotAllowed,
+                    request.userParameters[decl].name, scripts[0], entries);
+                !blocked) {
+                return blocked;
+            }
+
             continue;
         }
 
@@ -217,9 +310,32 @@ Result<void> PortsCollect(const PlumeSystemCompileRequest& request, NamePool& na
         for (usize element = 0; element < ports.Size(); ++element) {
             const PlumeCompiledPort& port = ports[element];
             const bool node = port.kind == PlumeCompiledPortKind::Node;
+            const bool noSystem =
+                PortsTypeHasFlag(port.type, PlumePortClassFlags::NoSystemParameter);
             for (const Name write : port.mapWrites) {
                 if (!node && write == port.mapRead) {
                     continue;
+                }
+
+                // System 이름공간을 받지 않는 class 값의 System. 쓰기다(9.14.4절 — 자리는 쓴
+                // 스크립트).
+                if (noSystem) {
+                    auto system = PortsIsSystemName(names, write);
+                    if (!system) {
+                        return Result<void>::Failure(system.Error());
+                    }
+
+                    if (system.Value()) {
+                        if (auto blocked =
+                                PortsBlockName(names, result, first,
+                                               PlumeCompileMessageCode::PortNamespaceNotAllowed,
+                                               write, scripts[script], entries);
+                            !blocked) {
+                            return blocked;
+                        }
+
+                        continue;
+                    }
                 }
 
                 auto index = PortsEntryOf(entries, write);
@@ -268,7 +384,7 @@ Result<void> PortsCollect(const PlumeSystemCompileRequest& request, NamePool& na
         }
     }
 
-    return Result<void>::Success();
+    return PortsCheckSystemReads(names, scripts, first, result, entries);
 }
 
 // 9.9.2절 모으기 4: 묶음마다 사슬 끝(terminal)을 정한다. 고리 하나에 PortParameterBindingCycle

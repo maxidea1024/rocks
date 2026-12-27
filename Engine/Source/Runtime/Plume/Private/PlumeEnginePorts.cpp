@@ -6,6 +6,7 @@
 #include "PlumeEmitterPropertiesInstance.h"
 #include "PlumeEmitterPropertiesPortNames.h"
 #include "PlumeEnginePorts.h"
+#include "PlumeRendererInfoPortNames.h"
 
 #include <Base/TypeTraits.h>
 #include <Core/Text/StringView.h>
@@ -28,10 +29,14 @@
 #include <Plume/CurlNoisePort.generated.h>
 #include <Plume/CurvePort.generated.h>
 #include <Plume/EmitterPropertiesPort.generated.h>
+#include <Plume/MeshRendererInfoPort.generated.h>
 #include <Plume/PlumeDataPort.h>
+#include <Plume/PlumeEngineTypes.h>
+#include <Plume/PlumePortClassFlags.h>
 #include <Plume/PlumePortArgument.h>
 #include <Plume/PlumePortFunction.h>
 #include <Plume/PlumePortRoles.h>
+#include <Plume/SpriteRendererInfoPort.generated.h>
 #include <Plume/Vector2CurvePort.generated.h>
 #include <Plume/Vector4CurvePort.generated.h>
 #include <Plume/VectorCurvePort.generated.h>
@@ -219,8 +224,156 @@ constexpr PlumePortFunction EmitterPropertiesFunctions[] = {
                                PlumePortFunctionFlags::RequiresSerial},
 };
 
+namespace renderer_info = plume_renderer_info_port;
+
+constexpr PlumePortText SubUvBlendText{"Plume.RendererInfoPort.BlendEnabled",
+                                       "True if sub image blending is enabled on the renderer"};
+constexpr PlumePortText SubUvSizeText{"Plume.RendererInfoPort.SubImageSize",
+                                      "Sub image columns and rows of the renderer"};
+
+constexpr PlumePortArgument SubUvOutputs[] = {
+    {"BlendEnabled", "bool", SubUvBlendText, {}, {}},
+    {"SubImageSize", "vec2", SubUvSizeText, {}, {}},
+};
+
+constexpr PlumePortArgument SpriteValidOutputs[] = {
+    {"IsValid",
+     "bool",
+     {"Plume.SpriteRendererInfoPort.IsValid", "True if a sprite renderer is selected"},
+     {},
+     {}},
+};
+
+constexpr PlumePortArgument SpriteSourceModeOutputs[] = {
+    {"SourceMode",
+     PlumeRendererSourceModeTypeName,
+     {"Plume.SpriteRendererInfoPort.SourceMode", "Source mode of the sprite renderer"},
+     {},
+     {}},
+};
+
+constexpr PlumePortArgument SpriteAlignmentOutputs[] = {
+    {"Alignment",
+     PlumeSpriteAlignmentTypeName,
+     {"Plume.SpriteRendererInfoPort.Alignment", "Alignment of the sprite renderer"},
+     {},
+     {}},
+};
+
+constexpr PlumePortArgument SpriteFacingOutputs[] = {
+    {"FacingMode",
+     PlumeSpriteFacingTypeName,
+     {"Plume.SpriteRendererInfoPort.FacingMode", "Facing mode of the sprite renderer"},
+     {},
+     {}},
+};
+
+constexpr PlumePortFunction RendererInfoRead(StringView name, Span<const PlumePortArgument> inputs,
+                                             Span<const PlumePortArgument> outputs,
+                                             PlumePortText description, uint32 version) noexcept {
+    return PlumePortFunction{.name = name,
+                             .inputs = inputs,
+                             .outputs = outputs,
+                             .specifiers = {},
+                             .description = description,
+                             .experimentalMessage = {},
+                             .version = version,
+                             .targets = PlumePortTargets::Cpu,
+                             .roles = 0,
+                             .flags = PlumePortFunctionFlags::Member};
+}
+
+// 설명 글은 UE에 없어 Rocks가 쓴 영어다(UE 서명에 Description이 없다).
+constexpr PlumePortFunction SpriteRendererInfoFunctions[] = {
+    RendererInfoRead(renderer_info::IsValid, {}, SpriteValidOutputs,
+                     {"Plume.SpriteRendererInfoPort.IsValidFunction",
+                      "Returns true if a sprite renderer is selected"},
+                     renderer_info::SpriteFunctionVersion),
+    RendererInfoRead(renderer_info::GetSourceMode, {}, SpriteSourceModeOutputs,
+                     {"Plume.SpriteRendererInfoPort.GetSourceMode",
+                      "Returns the source mode of the sprite renderer"},
+                     renderer_info::SpriteFunctionVersion),
+    RendererInfoRead(renderer_info::GetAlignment, {}, SpriteAlignmentOutputs,
+                     {"Plume.SpriteRendererInfoPort.GetAlignment",
+                      "Returns the alignment of the sprite renderer"},
+                     renderer_info::SpriteFunctionVersion),
+    RendererInfoRead(renderer_info::GetFacingMode, {}, SpriteFacingOutputs,
+                     {"Plume.SpriteRendererInfoPort.GetFacingMode",
+                      "Returns the facing mode of the sprite renderer"},
+                     renderer_info::SpriteFunctionVersion),
+    RendererInfoRead(renderer_info::GetSubUVDetails, {}, SubUvOutputs,
+                     {"Plume.SpriteRendererInfoPort.GetSubUVDetails",
+                      "Returns the sub image settings of the sprite renderer"},
+                     renderer_info::SpriteFunctionVersion),
+};
+
+constexpr PlumePortArgument MeshCountOutputs[] = {
+    {"OutNumMeshes",
+     "int",
+     {"Plume.MeshRendererInfoPort.OutNumMeshes", "Number of meshes on the mesh renderer"},
+     {},
+     {}},
+};
+
+constexpr PlumePortArgument MeshBoundsInputs[] = {
+    {"MeshIndex",
+     "int",
+     {"Plume.MeshRendererInfoPort.MeshIndex", "Mesh index, clamped to the valid range"},
+     {},
+     {}},
+};
+
+constexpr PlumePortArgument MeshBoundsOutputs[] = {
+    {"OutMinBounds",
+     "vec3",
+     {"Plume.MeshRendererInfoPort.OutMinBounds", "Local minimum of the mesh bounds"},
+     {},
+     {}},
+    {"OutMaxBounds",
+     "vec3",
+     {"Plume.MeshRendererInfoPort.OutMaxBounds", "Local maximum of the mesh bounds"},
+     {},
+     {}},
+    {"OutSize", "vec3", {"Plume.MeshRendererInfoPort.OutSize", "Size of the mesh bounds"}, {}, {}},
+};
+
+// GetNumMeshes·GetMeshLocalBounds 설명은 UE 원문이다(NiagaraDataInterfaceMeshRendererInfo.cpp).
+constexpr PlumePortFunction MeshRendererInfoFunctions[] = {
+    RendererInfoRead(renderer_info::GetNumMeshes, {}, MeshCountOutputs,
+                     {"Plume.MeshRendererInfoPort.GetNumMeshes",
+                      "Retrieves the number of meshes on the mesh renderer by index, or -1 if the "
+                      "index is invalid."},
+                     renderer_info::MeshFunctionVersion),
+    RendererInfoRead(renderer_info::GetMeshLocalBounds, MeshBoundsInputs, MeshBoundsOutputs,
+                     {"Plume.MeshRendererInfoPort.GetMeshLocalBounds",
+                      "Retrieves the local bounds of the specified mesh's vertices."},
+                     renderer_info::MeshFunctionVersion),
+    RendererInfoRead(renderer_info::GetSubUVDetails, {}, SubUvOutputs,
+                     {"Plume.MeshRendererInfoPort.GetSubUVDetails",
+                      "Returns the sub image settings of the mesh renderer"},
+                     renderer_info::MeshFunctionVersion),
+};
+
+// mesh 렌더러 정보 포트 판 올림이다(9.14.5절 — UE UpgradeFunctionCall). 세 함수 모두 판 1로 올리고
+// 이름은 그대로다. GetMeshLocalBounds의 OutSize 핀은 새 서술로 핀을 다시 맞출 때 생긴다. UE는
+// GetMeshLocalBounds일 때만 참을 돌려주지만 거짓이면 노드가 NoUpgrade로 남으므로 셋 모두 참이다.
+Result<bool> UpgradeMeshRendererInfoCall(StringView function, uint32 from,
+                                         PlumePortCallUpgrade& edit) noexcept {
+    (void)edit;
+    if (from >= renderer_info::MeshFunctionVersion) {
+        return Result<bool>::Success(false);
+    }
+
+    const bool known = function == renderer_info::GetNumMeshes ||
+                       function == renderer_info::GetMeshLocalBounds ||
+                       function == renderer_info::GetSubUVDetails;
+    return Result<bool>::Success(known);
+}
+
 // 엔진 포트는 모두 값만 바꾼 override를 그 근원만 다시 만들어 반영한다(PUD290 — 9.13.5절).
 constexpr PlumePortRuntimeFlags RefreshInPlace = PlumePortRuntimeFlags::RefreshInPlace;
+// 인스턴스 데이터가 없는 포트의 instanceDataSize다(렌더러 정보 포트 — 9.14.3절).
+constexpr uint32 NoInstanceData = 0;
 
 namespace array_names = plume_array_port;
 namespace array_signatures = detail::plume_array_signatures;
@@ -288,7 +441,8 @@ template <class Port>
 constexpr PlumePortClassDesc
 EngineDesc(StringView memberPinName, Span<const PlumePortFunction> functions,
            uint32 instanceDataSize = 0, PlumePortRuntimeFlags runtime = RefreshInPlace,
-           PlumePortUpgradeFunction upgrade = nullptr) noexcept {
+           PlumePortUpgradeFunction upgrade = nullptr,
+           PlumePortClassFlags classFlags = PlumePortClassFlags::None) noexcept {
     static_assert(IsBaseOfV<PlumeDataPort, Port>, "an engine port derives from PlumeDataPort");
     static_assert(!IsAbstractV<Port>, "an engine port class is concrete");
     return PlumePortClassDesc{.objectType = TypeIdOf<Port>(),
@@ -297,7 +451,8 @@ EngineDesc(StringView memberPinName, Span<const PlumePortFunction> functions,
                               .targets = PlumePortTargets::Cpu,
                               .upgrade = upgrade,
                               .instanceDataSize = instanceDataSize,
-                              .runtime = runtime};
+                              .runtime = runtime,
+                              .classFlags = classFlags};
 }
 
 template <class Port>
@@ -337,6 +492,15 @@ constexpr EnginePort EnginePortTable[] = {
     {EngineDesc<EmitterPropertiesPort>(emitter_properties::MemberPin, EmitterPropertiesFunctions,
                                        static_cast<uint32>(sizeof(PlumeEmitterPropertiesInstance))),
      emitter_properties::Type},
+    {EngineDesc<SpriteRendererInfoPort>(renderer_info::SpriteMemberPin, SpriteRendererInfoFunctions,
+                                        NoInstanceData, RefreshInPlace, nullptr,
+                                        PlumePortClassFlags::NoUserParameter |
+                                            PlumePortClassFlags::NoSystemParameter),
+     renderer_info::SpriteType},
+    {EngineDesc<MeshRendererInfoPort>(renderer_info::MeshMemberPin, MeshRendererInfoFunctions,
+                                      NoInstanceData, RefreshInPlace, &UpgradeMeshRendererInfoCall,
+                                      PlumePortClassFlags::NoUserParameter),
+     renderer_info::MeshType},
     {ArrayDesc<FloatArrayPort>(
          array_signatures::ArraySignatures<array_signatures::FloatValue>::Functions()),
      array_names::FloatType},

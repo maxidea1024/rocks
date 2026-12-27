@@ -15,7 +15,22 @@ Result<UniquePtr<PlumePortRuntime>> PlumeMakePortRuntime(ObjectRegistry& registr
                                                          const ObjectAccessContext& access,
                                                          ObjectHandle port,
                                                          PlumeTypeId type) noexcept {
+    PlumePortRuntimeSource source;
+    source.registry = &registry;
+    source.access = &access;
+    return PlumeMakePortRuntime(source, port, type);
+}
+
+Result<UniquePtr<PlumePortRuntime>> PlumeMakePortRuntime(const PlumePortRuntimeSource& source,
+                                                         ObjectHandle port,
+                                                         PlumeTypeId type) noexcept {
     using MakeResult = Result<UniquePtr<PlumePortRuntime>>;
+    if (source.registry == nullptr || source.access == nullptr) {
+        return MakeResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ObjectRegistry& registry = *source.registry;
+    const ObjectAccessContext& access = *source.access;
     if (port.IsNull()) {
         return MakeResult::Failure(ErrorCode::InvalidArgument);
     }
@@ -44,9 +59,6 @@ Result<UniquePtr<PlumePortRuntime>> PlumeMakePortRuntime(ObjectRegistry& registr
         return MakeResult::Failure(value.Error());
     }
 
-    PlumePortRuntimeSource source;
-    source.registry = &registry;
-    source.access = &access;
     return value.Value()->MakeRuntime(source);
 }
 

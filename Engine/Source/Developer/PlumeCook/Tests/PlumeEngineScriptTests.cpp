@@ -41,22 +41,23 @@ constexpr AssetId EngineScriptUnknownId{Guid{0x504c434f4f4b554eull, 1}};
 // 06.12.24절 PU4f5c + System State 5 — System Change State 5, 06.12.25절 PU4f5d).
 constexpr usize EngineScriptCallNodes = 199;
 // 데이터 포트 함수 호출(스크립트 없이 함수 이름·포트 타입 — 06.12.17절 PU4f2d3·06.12.19절)의
-// 함수·포트 타입 쌍과 쌍마다의 호출 수다(포트 타입은 엔진 포트 class 이름, 대응 class가 아직 없는
-// 렌더러 정보는 dataPort — 09.11절 개정 154). Initialize Particle 메시 수 2, Shape Location Lathe
-// 곡선 2와 Scale Sprite Size Uniform Curve 1과 SubUV Animation Curve·재생 배율 커브 2와 Emitter
-// State 생성 수 배율 커브 1, Scale Color 커브 1, Scale Sprite Size Non-Uniform Curve 1, SubUV
-// Animation 렌더러 정보 4(Sprite·Mesh 각 2 — 둘 다 dataPort라 한 쌍)다.
+// 함수·포트 타입 쌍과 쌍마다의 호출 수다(포트 타입은 엔진 포트 class 이름 — 렌더러 정보는 PU8f3부터
+// SpriteRendererInfoPort·MeshRendererInfoPort, 09.14.8절). Initialize Particle 메시 수 2, Shape
+// Location Lathe 곡선 2와 Scale Sprite Size Uniform Curve 1과 SubUV Animation Curve·재생 배율 커브
+// 2와 Emitter State 생성 수 배율 커브 1, Scale Color 커브 1, Scale Sprite Size Non-Uniform Curve 1,
+// SubUV Animation 렌더러 정보 4(Sprite·Mesh 각 2 — 두 쌍)다.
 struct EngineScriptPort {
     StringView function;
     StringView portType;
     usize calls;
 };
 
-constexpr EngineScriptPort EngineScriptPorts[] = {{"GetNumMeshes", "dataPort", 2},
+constexpr EngineScriptPort EngineScriptPorts[] = {{"GetNumMeshes", "MeshRendererInfoPort", 2},
                                                   {"SampleCurve", "CurvePort", 6},
                                                   {"SampleColorCurve", "ColorCurvePort", 1},
                                                   {"SampleVector2DCurve", "Vector2CurvePort", 1},
-                                                  {"GetSubUVDetails", "dataPort", 4}};
+                                                  {"GetSubUVDetails", "SpriteRendererInfoPort", 2},
+                                                  {"GetSubUVDetails", "MeshRendererInfoPort", 2}};
 constexpr usize EngineScriptPortCount = sizeof(EngineScriptPorts) / sizeof(EngineScriptPorts[0]);
 
 // ids에 id가 이미 있는가(없으면 더한다).

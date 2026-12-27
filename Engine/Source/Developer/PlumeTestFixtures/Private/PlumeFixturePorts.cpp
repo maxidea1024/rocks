@@ -361,7 +361,8 @@ const PlumePortClassDesc& PlumeFixturePortDesc() noexcept {
                                          .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
                                          .upgrade = plume_fixture_ports::FixtureUpgrade,
                                          .instanceDataSize = 0,
-                                         .runtime = PlumePortRuntimeFlags::None};
+                                         .runtime = PlumePortRuntimeFlags::None,
+                                         .classFlags = PlumePortClassFlags::None};
     return desc;
 }
 
@@ -372,7 +373,8 @@ const PlumePortClassDesc& PlumeFixtureOtherPortDesc() noexcept {
                                          .targets = PlumePortTargets::Cpu,
                                          .upgrade = nullptr,
                                          .instanceDataSize = 0,
-                                         .runtime = PlumePortRuntimeFlags::None};
+                                         .runtime = PlumePortRuntimeFlags::None,
+                                         .classFlags = PlumePortClassFlags::None};
     return desc;
 }
 
@@ -385,7 +387,8 @@ const PlumePortClassDesc& PlumeFixtureTickPortDesc() noexcept {
                                          .instanceDataSize = PlumeFixtureTickDataSize,
                                          .runtime = PlumePortRuntimeFlags::PreTick |
                                                     PlumePortRuntimeFlags::PostTick |
-                                                    PlumePortRuntimeFlags::TickGroups};
+                                                    PlumePortRuntimeFlags::TickGroups,
+                                         .classFlags = PlumePortClassFlags::None};
     return desc;
 }
 
@@ -398,7 +401,8 @@ const PlumePortClassDesc& PlumeFixtureRefreshPortDesc() noexcept {
         .upgrade = nullptr,
         .instanceDataSize = PlumeFixtureTickDataSize,
         .runtime = PlumePortRuntimeFlags::PreTick | PlumePortRuntimeFlags::PostTick |
-                   PlumePortRuntimeFlags::TickGroups | PlumePortRuntimeFlags::RefreshInPlace};
+                   PlumePortRuntimeFlags::TickGroups | PlumePortRuntimeFlags::RefreshInPlace,
+        .classFlags = PlumePortClassFlags::None};
     return desc;
 }
 

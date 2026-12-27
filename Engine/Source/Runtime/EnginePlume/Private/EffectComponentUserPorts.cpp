@@ -396,7 +396,7 @@ EffectComponent::CopyDefaultUserPort(const PlumeSimUserParameter& declared,
         }
 
         const PlumePortCopySource from{assets, assetAccess, source.Value()};
-        const PlumePortCopyTarget to{objects, world.Access(), made.Value().Handle()};
+        const PlumePortCopyTarget to{objects, world.Access(), made.Value().Handle(), nullptr};
         if (auto copied = PlumeCopyPort(from, to); !copied) {
             error = copied.Error();
         }

@@ -49,10 +49,16 @@ PATH = "Test/Graph"
 INPUT = "NiagaraNodeInput_0"
 CURVE_DI = "/Script/Niagara.NiagaraDataInterfaceCurve"
 VECTOR2_CURVE_DI = "/Script/Niagara.NiagaraDataInterfaceVector2DCurve"
-MESH_INFO_DI = "/Script/Niagara.NiagaraDataInterfaceMeshRendererInfo"
+# 아직 포트 대응이 없는 DI(dataPort 막힘 예 — PU8f3에서 렌더러 정보 DI가 대응을 얻어 바꿈).
+UNMAPPED_DI = "/Script/Niagara.NiagaraDataInterfaceStaticMesh"
 CURL_NOISE_DI = "/Script/Niagara.NiagaraDataInterfaceCurlNoise"
 EMITTER_PROPERTIES_DI = "/Script/Niagara.NiagaraDataInterfaceEmitterProperties"
 EMITTER_BINDING = "NiagaraDataInterfaceEmitterBinding"
+SPRITE_RENDERER_INFO = "NiagaraDataInterfaceSpriteRendererInfo"
+MESH_RENDERER_INFO = "NiagaraDataInterfaceMeshRendererInfo"
+SPRITE_RENDERER_INFO_DI = f"/Script/Niagara.{SPRITE_RENDERER_INFO}"
+MESH_RENDERER_INFO_DI = f"/Script/Niagara.{MESH_RENDERER_INFO}"
+RENDERER_PATH = "NiagaraSystem_0.NiagaraSpriteRendererProperties_0"
 CURL_GOLDEN_HEADER = HERE.parent.parent / "Engine/Source/Runtime/Plume/Tests/PlumeCurlNoiseGoldens.h"
 UINT32_MAX = 0xFFFFFFFF
 # UE MAX_flt(FRealCurve 기본 DefaultValue)다.
@@ -671,8 +677,8 @@ def test_curve_class_mapping():
                 or find(document, INPUT)["properties"]["value"]["type"] != port
                 or luts[0]["lut"]["values"] != [0] * len(fields)):
             return False
-    mesh = run([curve_input(INPUT, None, MESH_INFO_DI)])
-    return (find(mesh, INPUT)["properties"]["value"]["type"] == "dataPort" and "portDefaults" not in mesh["version"]
+    unmapped = run([curve_input(INPUT, None, UNMAPPED_DI)])
+    return (find(unmapped, INPUT)["properties"]["value"]["type"] == "dataPort" and "portDefaults" not in unmapped["version"]
             and curve_fails({}, "does not match the input type", "NiagaraDataInterfaceVector2DCurve", CURVE_DI))
 
 
@@ -684,7 +690,7 @@ def test_curve_port_call_types():
                                                        pin("Value", "out", FLOAT)],
                     {"Signature": {"Name": "SampleCurve"}, "FunctionScript": {}, "FunctionDisplayName": "Call"})
     document = run([curve_input(INPUT, "Di", CURVE_DI), call(CURVE_DI)], [curve_di(INPUT, "Di", {})])
-    blocked = run([curve_input(INPUT, None, MESH_INFO_DI), call(MESH_INFO_DI)])
+    blocked = run([curve_input(INPUT, None, UNMAPPED_DI), call(UNMAPPED_DI)])
     value = find(document, "Call")["properties"]["value"]
     # 데이터만 쓰는 포트(09.12.6 PU8f1)도 portType·DI 핀 타입이 포트 class다.
     data_ports = []
@@ -715,10 +721,10 @@ def test_curve_same_name_inputs():
 
 def test_curve_rejected_subobjects():
     # CurveAsset이 있거나, 대응 없는 DI 하위 객체이거나, DI 하위 객체 없는 커브 Input이면 ConvertError다.
-    mesh = curve_input(INPUT, "Di", MESH_INFO_DI)
+    unmapped = curve_input(INPUT, "Di", UNMAPPED_DI)
     return (curve_fails({"CurveAsset": {"ref": "/Game/Curves.Lathe"}}, "CurveAsset is set")
             and curve_graph({"CurveAsset": {"ref": ""}})[0]["version"]["portDefaults"][0]["class"] == "CurvePort"
-            and raises([mesh], "no port rule", [curve_di(INPUT, "Di", {}, "NiagaraDataInterfaceMeshRendererInfo")])
+            and raises([unmapped], "no port rule", [curve_di(INPUT, "Di", {}, "NiagaraDataInterfaceStaticMesh")])
             and raises([curve_input(INPUT, None)], "has no data interface object")
             and raises([curve_input(INPUT, "Missing")], "is not an export"))
 
@@ -808,6 +814,59 @@ def test_data_port_mapping():
     ]
     blocked = raises([curve_input(INPUT, None, CURL_NOISE_DI)], "has no data interface object")
     return all(checks) and blocked
+
+
+def test_renderer_info_port_mapping():
+    # 렌더러 정보 DI 둘(09.14.11 PU8f3): 칸이 없거나 None이거나 빈 참조면 빈 참조(속성 없음), 객체 경로는 PU20 몫이라
+    # ConvertError(PUD303), 참조가 아닌 값·모르는 칸도 ConvertError다.
+    def entry(props, cls, ref):
+        document, _, luts = curve_graph(props, cls, ref)
+        if luts:
+            return None
+        return document["version"]["portDefaults"][0]
+
+    def fails(props, text, cls, ref):
+        return curve_fails(props, text, cls, ref)
+
+    sprite = (SPRITE_RENDERER_INFO, SPRITE_RENDERER_INFO_DI)
+    mesh = (MESH_RENDERER_INFO, MESH_RENDERER_INFO_DI)
+    checks = [
+        entry({}, *sprite)["class"] == "SpriteRendererInfoPort",
+        entry({}, *sprite)["properties"] == {},
+        entry({"SpriteRenderer": None}, *sprite)["properties"] == {},
+        entry({"SpriteRenderer": {"ref": ""}}, *sprite)["properties"] == {},
+        entry({}, *mesh)["class"] == "MeshRendererInfoPort",
+        entry({"MeshRenderer": {"ref": ""}}, *mesh)["properties"] == {},
+        fails({"SpriteRenderer": {"ref": RENDERER_PATH}}, "cannot be carried", *sprite),
+        fails({"MeshRenderer": {"ref": RENDERER_PATH}}, "cannot be carried", *mesh),
+        fails({"SpriteRenderer": "Renderer"}, "not an object reference", *sprite),
+        fails({"MeshRenderer": {"ref": "", "extra": 1}}, "not an object reference", *mesh),
+        # 다른 DI의 칸 이름은 모르는 칸이다.
+        fails({"MeshRenderer": None}, f"unknown {SPRITE_RENDERER_INFO} fields", *sprite),
+        fails({"SpriteRenderer": None}, f"unknown {MESH_RENDERER_INFO} fields", *mesh),
+        fails({}, "does not match the input type", SPRITE_RENDERER_INFO, MESH_RENDERER_INFO_DI),
+    ]
+    return all(checks)
+
+
+def test_renderer_info_enums():
+    # 렌더러 정보 출력 enum 셋(09.14.2 PU8f3): UE 타입 → Plume 엔진 enum, UE C++ 항목 차례가 Rocks 엔진 enum
+    # 테이블의 값과 이름 그대로 맞는다.
+    rocks = load_rocks_enums(ENGINE)
+    pairs = [("ENiagaraRendererSourceDataMode", "PlumeRendererSourceMode"),
+             ("ENiagaraSpriteAlignment", "PlumeSpriteAlignment"),
+             ("ENiagaraSpriteFacingMode", "PlumeSpriteFacing")]
+    enums = Enums(None, ENGINE)
+    checks = []
+    for ue, plume in pairs:
+        checks.append(ue2plume.rocks_type(f"/Script/Niagara.{ue}") == plume)
+        names = ue2plume.NATIVE_ENUMS[ue]
+        checks.append(rocks[plume] == dict(enumerate(names)))
+        checks.extend(enums.value(f"/Script/Niagara.{ue}", name) == index for index, name in enumerate(names))
+    # 단언 수: enum마다 타입 대응·테이블 대조 둘과 항목마다 값 하나(항목 2·4·6).
+    per_enum = 2
+    item_counts = [2, 4, 6]
+    return all(checks) and len(checks) == per_enum * len(pairs) + sum(item_counts)
 
 
 def array_di(cls):
@@ -924,6 +983,7 @@ TESTS = [test_output_tag, test_output_tag_map_pins, test_op_static, test_select_
          test_nested_module_alias, test_rich_curve_key_read, test_curve_omitted_defaults, test_curve_written_fields,
          test_curve_value_rules, test_curve_class_mapping, test_curve_port_call_types, test_curve_same_name_inputs,
          test_curve_rejected_subobjects, test_ue_luts_header, test_ue_luts_full_list, test_data_port_mapping,
+         test_renderer_info_port_mapping, test_renderer_info_enums,
          test_array_port_mapping, test_matrix_native_read, test_port_call_function_version,
          test_curl_noise_golden_header]
 

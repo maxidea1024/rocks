@@ -137,6 +137,11 @@ struct SystemCookShape {
     // 0보다 크면 slot A 이미터 갱신이 Emitter.Info 생성 정보(프레임마다 이 수)를 쓴다(PU8d2b 쿠킹
     // 실행 시험 — 09.10-Pu8dPortRuntime.ko.md 9.10.9절). 0이면 생성하지 않는다.
     int32 spawnCount = 0;
+    // 입자 갱신이 sprite 포트 Input SpriteInfo(spriteInfoNode)의 IsValid·GetSubUVDetails를
+    // Particles.InfoValid·InfoSubImage에, mesh 포트 Input MeshInfo(meshInfoNode)의 GetNumMeshes·
+    // GetMeshLocalBounds(번호 0)를 Particles.InfoCount·InfoSize에 쓰는가다(PU8f3 렌더러 정보 쿠킹
+    // 시험 — 09.14-Pu8f3RendererInfoPorts.ko.md 9.14.12절). 렌더러와 기본값 원소는 시험이 둔다.
+    bool rendererInfoPort = false;
 };
 
 inline constexpr StringView SystemCookObjectThingName = "User.Thing";
@@ -159,6 +164,13 @@ inline constexpr StringView SystemCookCurveUserName = "User.Cv";
 inline constexpr StringView SystemCookCurvePortTypeName = "CurvePort";
 inline constexpr StringView SystemCookCurveMemberPin = "Curve";
 inline constexpr StringView SystemCookUnusedArrayName = "User.Unused";
+// PU8f3 렌더러 정보 포트 모양의 이름이다(9.14.1절 — 멤버 핀은 UE 첫 입력 이름).
+inline constexpr StringView SystemCookSpriteInfoName = "SpriteInfo";
+inline constexpr StringView SystemCookMeshInfoName = "MeshInfo";
+inline constexpr StringView SystemCookSpriteInfoTypeName = "SpriteRendererInfoPort";
+inline constexpr StringView SystemCookMeshInfoTypeName = "MeshRendererInfoPort";
+inline constexpr StringView SystemCookSpriteInfoMemberPin = "SpriteRendererInfo";
+inline constexpr StringView SystemCookMeshInfoMemberPin = "MeshRendererInfo";
 
 // 등록된 Plume 포트 타입이다(없으면 Fatal — 엔진 포트는 Plume 모듈이 등록한다).
 inline PlumeTypeId SystemCookPortType(StringView name) noexcept {
@@ -449,7 +461,7 @@ struct SystemCookScene {
 
         emitterMapNode = emitterDoc.map;
         particleUpdateNode = emitterDoc.particleUpdate;
-        if (shape.emitterPort || shape.userPort || shape.userCurvePort) {
+        if (shape.emitterPort || shape.userPort || shape.userCurvePort || shape.rendererInfoPort) {
             Guid front = emitterDoc.map;
             StringView frontPin = "Output";
             if (shape.emitterPort) {
@@ -514,6 +526,10 @@ struct SystemCookScene {
                 emitterDoc.doc.Connect(front, frontPin, set, "Source");
                 front = set;
                 frontPin = "Dest";
+            }
+
+            if (shape.rendererInfoPort) {
+                RendererInfoReads(emitterDoc.doc, front, frontPin);
             }
 
             emitterDoc.doc.Connect(front, frontPin, emitterDoc.particleUpdate, "Source");
@@ -593,9 +609,36 @@ struct SystemCookScene {
         }
 
         if (shape.systemPort || shape.emitterPort || shape.modulePort || shape.userPort ||
-            shape.userCurvePort || shape.secondEmitter) {
+            shape.userCurvePort || shape.secondEmitter || shape.rendererInfoPort) {
             At<PlumeSystem>(system).cookOptions.trimAttributesOnCook = false;
         }
+    }
+
+    // 렌더러 정보 포트 Input 둘의 읽기를 front 사슬 끝에 잇는다(SystemCookShape::rendererInfoPort).
+    void RendererInfoReads(ScriptDoc& doc, Guid& front, StringView& frontPin) noexcept {
+        spriteInfoNode = PortInput(doc, SystemCookSpriteInfoName, SystemCookSpriteInfoTypeName);
+        meshInfoNode = PortInput(doc, SystemCookMeshInfoName, SystemCookMeshInfoTypeName);
+        const PlumeTypeId sprite = SystemCookPortType(SystemCookSpriteInfoTypeName);
+        const PlumeTypeId mesh = SystemCookPortType(SystemCookMeshInfoTypeName);
+        const Guid valid = PortCall(doc, sprite, "IsValid");
+        const Guid subUv = PortCall(doc, sprite, "GetSubUVDetails");
+        const Guid count = PortCall(doc, mesh, "GetNumMeshes");
+        const Guid bounds = PortCall(doc, mesh, "GetMeshLocalBounds");
+        const Guid set = doc.MapSet({{"Particles.InfoValid", "bool"},
+                                     {"Particles.InfoSubImage", "vec2"},
+                                     {"Particles.InfoCount", "int"},
+                                     {"Particles.InfoSize", "vec3"}});
+        doc.Connect(spriteInfoNode, "Output", valid, SystemCookSpriteInfoMemberPin);
+        doc.Connect(spriteInfoNode, "Output", subUv, SystemCookSpriteInfoMemberPin);
+        doc.Connect(meshInfoNode, "Output", count, SystemCookMeshInfoMemberPin);
+        doc.Connect(meshInfoNode, "Output", bounds, SystemCookMeshInfoMemberPin);
+        doc.Connect(valid, "IsValid", set, "Particles.InfoValid");
+        doc.Connect(subUv, "SubImageSize", set, "Particles.InfoSubImage");
+        doc.Connect(count, "OutNumMeshes", set, "Particles.InfoCount");
+        doc.Connect(bounds, "OutSize", set, "Particles.InfoSize");
+        doc.Connect(front, frontPin, set, "Source");
+        front = set;
+        frontPin = "Dest";
     }
 
     // 둘째 이미터 slot B를 더한다(SystemCookShape::secondEmitter).
@@ -750,6 +793,9 @@ struct SystemCookScene {
     Guid emitterBareNode{};
     Guid emitterUnusedNode{};
     Guid modulePortNode{};
+    // PU8f3 렌더러 정보 포트 Input 노드 id다(rendererInfoPort 모양이 아니면 빈 id).
+    Guid spriteInfoNode{};
+    Guid meshInfoNode{};
     Guid emitterMapNode{};
     Guid particleUpdateNode{};
     MemoryBulkSource bulk;

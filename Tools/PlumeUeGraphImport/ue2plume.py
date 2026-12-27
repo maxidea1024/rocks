@@ -92,6 +92,10 @@ UE_ENUMS = {
     "ENiagara_EmitterStateOptions": "PlumeEmitterStateOptions",
     "ENiagara_InfiniteLoopDuration": "PlumeInfiniteLoopDuration",
     "ENiagaraSystemInactiveMode": "PlumeSystemInactiveMode",
+    # 렌더러 정보 포트 출력 enum(09.14.2 PU8f3 — 엔진 enum 테이블).
+    "ENiagaraRendererSourceDataMode": "PlumeRendererSourceMode",
+    "ENiagaraSpriteAlignment": "PlumeSpriteAlignment",
+    "ENiagaraSpriteFacingMode": "PlumeSpriteFacing",
 }
 # 패키지가 없는 UE C++ enum의 항목 이름(차례 = 값): NiagaraTypes.h 582·632, NiagaraCommon.h 1173·1189.
 NATIVE_ENUMS = {
@@ -103,6 +107,11 @@ NATIVE_ENUMS = {
     "ENiagaraExecutionStateSource": ["Scalability", "Internal", "Owner", "InternalCompletion"],
     "ENiagaraExecutionStateManagement": ["Awaken", "SleepAndLetParticlesFinish", "SleepAndClearParticles",
                                          "KillImmediately", "KillAfterParticlesFinish"],
+    # NiagaraCommon.h 1332(소스 모드)·NiagaraSpriteRendererProperties.h(정렬·facing — 09.14.2 PU8f3).
+    "ENiagaraRendererSourceDataMode": ["Particles", "Emitter"],
+    "ENiagaraSpriteAlignment": ["Unaligned", "VelocityAligned", "CustomAlignment", "Automatic"],
+    "ENiagaraSpriteFacingMode": ["FaceCamera", "FaceCameraPlane", "CustomFacingVector", "FaceCameraPosition",
+                                 "FaceCameraDistanceBlend", "Automatic"],
 }
 # C++로 옮긴 옛 콘텐츠 enum의 기본값 문자열 대응(DefaultNiagara.ini EnumRedirects ValueChanges — UE
 # UEnum::GetIndexByNameString이 CoreRedirects로 푼다, 06.12.24 PUD126): C++ enum 이름 → {옛 이름: 항목}.
@@ -152,7 +161,12 @@ CURVE_PORTS = {
 CURVE_PORT_CLASSES = {item[0] for item in CURVE_PORTS.values()}
 # 데이터만 쓰는 DI class → Rocks 포트 class(09.12.6 PU8f1). 칸 변환은 convert_data_port다.
 DATA_PORTS = {"NiagaraDataInterfaceCurlNoise": "CurlNoisePort",
-              "NiagaraDataInterfaceEmitterProperties": "EmitterPropertiesPort"}
+              "NiagaraDataInterfaceEmitterProperties": "EmitterPropertiesPort",
+              "NiagaraDataInterfaceSpriteRendererInfo": "SpriteRendererInfoPort",
+              "NiagaraDataInterfaceMeshRendererInfo": "MeshRendererInfoPort"}
+# 렌더러 정보 DI class → 렌더러 참조 UE 칸(09.14.11 PU8f3). 스크립트 원본은 렌더러가 없어 빈 참조만 옮긴다.
+RENDERER_INFO_FIELDS = {"NiagaraDataInterfaceSpriteRendererInfo": "SpriteRenderer",
+                        "NiagaraDataInterfaceMeshRendererInfo": "MeshRenderer"}
 # 배열 DI class → (Rocks 포트 class, UE 값 칸, 원소 꼴)(09.13.8 PU8f2). 꼴은 convert_array_element가 읽는다.
 ARRAY_PORTS = {
     "NiagaraDataInterfaceArrayFloat": ("FloatArrayPort", "FloatData", "float"),
@@ -426,8 +440,9 @@ def convert_array_port(di_class, props, where):
 
 
 def convert_data_port(di_class, props, where):
-    """데이터만 쓰는 DI 하위 객체 → (포트 class, 리플렉션 JSON 속성)(09.12.6 PU8f1, 배열은 09.13.8 PU8f2).
-    생략된 태그는 UE 기본값(Seed 0, BindingMode Other, EmitterName 빈 이름)이고 모르는 칸은 ConvertError다."""
+    """데이터만 쓰는 DI 하위 객체 → (포트 class, 리플렉션 JSON 속성)(09.12.6 PU8f1, 배열은 09.13.8 PU8f2,
+    렌더러 정보는 09.14.11 PU8f3). 생략된 태그는 UE 기본값(Seed 0, BindingMode Other, EmitterName 빈 이름,
+    빈 렌더러 참조)이고 모르는 칸과 렌더러 객체 경로는 ConvertError다."""
     if di_class in ARRAY_PORTS:
         return convert_array_port(di_class, props, where)
     port = DATA_PORTS[di_class]
@@ -439,6 +454,19 @@ def convert_data_port(di_class, props, where):
         if not isinstance(seed, int) or isinstance(seed, bool) or not 0 <= seed < UINT32_LIMIT:
             raise ConvertError(f"{where}.Seed: {seed!r} is not a uint32")
         return port, {"seed": seed}
+    if di_class in RENDERER_INFO_FIELDS:
+        field = RENDERER_INFO_FIELDS[di_class]
+        unknown = set(props) - {field}
+        if unknown:
+            raise ConvertError(f"{where}: unknown {di_class} fields {sorted(unknown)}")
+        renderer = props.get(field)
+        if renderer is not None and (not isinstance(renderer, dict) or set(renderer) != {"ref"}):
+            raise ConvertError(f"{where}.{field}: not an object reference")
+        if renderer is not None and renderer["ref"]:
+            # 렌더러 객체 대응은 시스템 변환(PU20)이 정한다. 경로를 조용히 버리지 않는다(PUD303).
+            raise ConvertError(f"{where}.{field}: renderer {renderer['ref']!r} cannot be carried "
+                               "(renderer references are converted with systems, PU20)")
+        return port, {}
     unknown = set(props) - {"EmitterBinding"}
     if unknown:
         raise ConvertError(f"{where}: unknown {di_class} fields {sorted(unknown)}")

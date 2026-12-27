@@ -164,6 +164,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshRendererInfoPort::meshRenderer",
+      "id": "dca73132166147ec879b5ebf8eee79df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeAssetVersion::id",
       "id": "5a802ccfd76946e1970876f5e1847bcc",
       "aliases": [],
@@ -3097,6 +3104,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SpriteRendererInfoPort::spriteRenderer",
+      "id": "9dc2f39f1d7a427498b91fa0502ce38a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::UInt8ArrayPort::values",
       "id": "9e2c8aa7830449fba1540298ec77a194",
       "aliases": [],
@@ -3274,6 +3288,13 @@
       "kind": "type",
       "name": "rocks::MatrixArrayPort",
       "id": "7d10a8f8c2ae4244a8437b22a38b92a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshRendererInfoPort",
+      "id": "0d9e7fcf2c8d4b13803fdc10582efc2b",
       "aliases": [],
       "retired": false
     },
@@ -3946,6 +3967,20 @@
       "kind": "type",
       "name": "rocks::QuatArrayPort",
       "id": "4e48c83137c74d328108d852369bb8e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RendererInfoPortBase",
+      "id": "afb80a95cff64d41b1f418d380be4db3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SpriteRendererInfoPort",
+      "id": "bb7b45805cdc480bbbebce1b190bcdcd",
       "aliases": [],
       "retired": false
     },

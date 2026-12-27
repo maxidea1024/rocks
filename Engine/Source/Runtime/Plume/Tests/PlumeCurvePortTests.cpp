@@ -730,7 +730,7 @@ TEST(PlumeCurvePort_CopyAndRuntime) {
 
     REQUIRE(port.exposedName.TryAssign(OtherExposedName).IsOk());
     ObjectRegistry& registry = scene.Registry();
-    const PlumePortCopyTarget target{registry, registry.OwnerAccess(), ObjectHandle{}};
+    const PlumePortCopyTarget target{registry, registry.OwnerAccess(), ObjectHandle{}, nullptr};
     for (uint64 attempt = 1;; ++attempt) {
         CurvePort destination(failing);
         failing.FailOnAttempt(attempt);

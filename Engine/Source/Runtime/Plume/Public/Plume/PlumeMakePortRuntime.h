@@ -4,6 +4,7 @@
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 #include <Plume/PlumePortRuntime.h>
+#include <Plume/PlumePortRuntimeSource.h>
 #include <Plume/PlumeTypeId.h>
 
 namespace rocks {
@@ -27,6 +28,23 @@ struct ObjectAccessContext;
 // 스레드: registry 소유 스레드다.
 ROCKS_PLUME_API Result<UniquePtr<PlumePortRuntime>>
 PlumeMakePortRuntime(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle port,
+                     PlumeTypeId type) noexcept;
+
+// 위와 같되 읽기 문맥 전체(메시 경계 찾기·경고 묶음·글 이름 — 09.14-Pu8f3RendererInfoPorts.ko.md
+// 9.14.3절)를 받는다. source.registry·source.access로 port를 빌리고 source를 MakeRuntime에 그대로
+// 넘긴다. 실행 설정 읽기가 쓴다(렌더러 정보 포트가 메시 경계를 읽는다).
+//
+// 사용 예:
+//   PlumePortRuntimeSource source;
+//   source.registry = &registry;
+//   source.access = &access;
+//   source.meshBounds = &lookup;
+//   source.warnedMeshes = &warned;
+//   auto runtime = PlumeMakePortRuntime(source, handle, type);
+//
+// 오류: source.registry·source.access null InvalidArgument, 위 판과 같은 오류.
+ROCKS_PLUME_API Result<UniquePtr<PlumePortRuntime>>
+PlumeMakePortRuntime(const PlumePortRuntimeSource& source, ObjectHandle port,
                      PlumeTypeId type) noexcept;
 
 } // namespace rocks
