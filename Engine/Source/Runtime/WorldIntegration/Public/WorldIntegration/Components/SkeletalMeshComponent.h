@@ -583,7 +583,8 @@ public:
 
     // 렌더에 넘길 천 값을 out에 채운다(UE GetUpdateClothSimulationData_AnyThread — 13.5.4절, 게임
     // 스레드). 묶인 follower는 leader 결과·자기 섞기 무게, 묶이지 않고 진행이 켜진 컴포넌트는 자기
-    // 결과·섞기 무게다. 그 밖이거나 결과가 없으면 results가 비고 blendWeight는 0이다.
+    // 결과·섞기 무게다. 그 밖이거나 결과가 없거나 결과 주인에 천 인스턴스가 없으면(천을 지움, 천
+    // 없는 메시) results가 비고 blendWeight는 0이다.
     // componentToWorld는 늘 컴포넌트 → 월드(scale 포함)다. out의 이전 내용은 지운다.
     // 오류: 할당 실패(OutOfMemory — results를 비우고 blendWeight 0).
     //
@@ -654,6 +655,8 @@ public:
     // 메시 bounds(기반)에 천 인스턴스 bounds를 더한다(UE CalcBounds·AddClothingBounds —
     // 13.3.10절). 천 결과를 되돌리면 bounds를 다시 잰다.
     ComponentBounds CalcBounds(const Transform& world) const noexcept override;
+    bool TryBoundsFromAssets(const Transform& world, ComponentAssetBoundsSource& source,
+                             ComponentBounds& bounds) const noexcept override;
 
     // 기반 지역 bounds가 있으면 천 인스턴스 bounds를 지역 공간에서 더한다(UE
     // a.CacheLocalSpaceBounds 기본 1 — 지역 bounds에 AddClothingBounds(Identity)).

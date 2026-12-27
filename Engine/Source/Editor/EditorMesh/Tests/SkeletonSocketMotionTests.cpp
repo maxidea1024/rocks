@@ -17,6 +17,7 @@ using namespace rocks;
 namespace skeleton_socket_motion_tests_file {
 
 using editor::EditorViewportGizmoDelta;
+using editor::MoveBoneOffset;
 using editor::MoveBoneSocket;
 using editor::ShareBoneSocketValues;
 using editor::SocketField;
@@ -103,6 +104,44 @@ TEST(SkeletonSocketMotion_Scales) {
     CHECK(moved.relativeScale.Equals(Vec3d(2.0, -2.0, -1.5), MotionTolerance));
     CHECK(moved.relativeLocation == start.relativeLocation &&
           moved.relativeRotation == start.relativeRotation);
+}
+
+// 본에 더한 자세도 메시 공간에서 끈 만큼 움직이고 돈다. base가 돌거나 커지거나 뒤집혀 있어도
+// 같다. 크기는 본의 축마다 비를 곱한다.
+TEST(SkeletonBoneMotion_MovesInMeshSpace) {
+    const Vec3d scales[] = {Vec3d(1.0, 1.0, 1.0), Vec3d(2.0, 0.5, 4.0), Vec3d(-1.0, 2.0, -3.0)};
+    const Vec3d wanted(7.0, -4.0, 5.0);
+    const Transform start(TurnAbout(Vec3d(0.8, 0.6, 0.0), 25.0), Vec3d(1.0, 2.0, 3.0),
+                          Vec3d(1.0, 2.0, -3.0));
+    for (const Vec3d& scale : scales) {
+        const Transform base(TurnAbout(Vec3d(0.6, 0.0, 0.8), 70.0), Vec3d(5.0, 6.0, 7.0), scale);
+        const Transform moved = MoveBoneOffset(start, base, {.translation = wanted});
+        CHECK(OutOf(base, moved.translation - start.translation).Equals(wanted, MotionTolerance));
+        CHECK(moved.rotation == start.rotation && moved.scale == start.scale);
+        const Transform sized = MoveBoneOffset(start, base, {.scale = Vec3d(2.0, -1.0, 0.5)});
+        CHECK(sized.scale.Equals(Vec3d(2.0, -2.0, -1.5), MotionTolerance) &&
+              sized.translation == start.translation && sized.rotation == start.rotation);
+    }
+
+    // 배율이 0인 축으로는 움직이지 않는다.
+    const Transform flat(Quatd::Identity(), Vec3d(), Vec3d(1.0, 0.0, 1.0));
+    CHECK(MoveBoneOffset(start, flat, {.translation = wanted})
+              .translation.Equals(Vec3d(8.0, 2.0, 8.0), MotionTolerance));
+
+    const Vec3d mirrors[] = {Vec3d(1.0, 1.0, 1.0), Vec3d(-1.0, 1.0, 1.0), Vec3d(1.0, -1.0, -1.0),
+                             Vec3d(-1.0, -1.0, -1.0)};
+    const Quatd turn = TurnAbout(Vec3d(0.0, 0.6, 0.8), 40.0);
+    for (const Vec3d& scale : mirrors) {
+        const Transform base(TurnAbout(Vec3d(0.6, 0.0, 0.8), 70.0), Vec3d(5.0, 6.0, 7.0), scale);
+        const Transform turned = MoveBoneOffset(start, base, {.rotation = turn});
+        CHECK(OutOf(base, turned.rotation.GetAxisX())
+                  .Equals(turn.RotateVector(OutOf(base, start.rotation.GetAxisX())),
+                          MotionTolerance));
+        CHECK(OutOf(base, turned.rotation.GetAxisZ())
+                  .Equals(turn.RotateVector(OutOf(base, start.rotation.GetAxisZ())),
+                          MotionTolerance));
+        CHECK(turned.translation == start.translation && turned.scale == start.scale);
+    }
 }
 
 // 같은 값만 남고 다른 값은 빈다. 하나라도 기본값이 아니면 되돌릴 수 있다.
