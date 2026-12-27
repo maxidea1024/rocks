@@ -17,6 +17,8 @@
 #include <Material/MaterialFunction.h>
 #include <Material/MaterialModule.h>
 #include <MaterialCook/MaterialCookCatalog.h>
+#include <MaterialSchema/MaterialAssetReference.generated.h>
+#include <MaterialSchema/MaterialAssetReference.h>
 #include <MaterialSchema/MaterialPinType.h>
 #include <MaterialSchema/Nodes/Functions/FunctionsNodeEnums.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionsNodeEnums.h>
@@ -39,6 +41,8 @@ using material::MaterialPinType;
 inline constexpr Guid LibraryGraph{0x4c49, 1};
 inline constexpr Guid LibraryInput{0x4c49, 2};
 inline constexpr Guid LibraryOutput{0x4c49, 3};
+// 호출 노드 id의 앞부분이다(뒤는 부르는 함수).
+inline constexpr uint64 LibraryCallSeed = 0x4c4aull;
 
 struct LibraryBench {
     LibraryBench() noexcept
@@ -137,6 +141,36 @@ struct LibraryBench {
         node.typeSchemaVersion = 1;
         return written && bytes && node.properties.bytes.TryAppend(bytes.Value().View()).IsOk() &&
                graph.nodes.TryPushBack(Move(node)).IsOk();
+    }
+
+    // 함수 id가 target을 부르게 하고 저장한다.
+    bool AddCall(uint64 id, uint64 target) noexcept {
+        const TypeSchema& reference = GeneratedType<material::MaterialAssetReference>::Schema();
+        const Name type = Intern("Material.FunctionCall");
+        NodePropertyWriter called(env.allocator, reference);
+        NodePropertyWriter writer(env.allocator, catalog.Catalog().Find(type)->propertiesSchema());
+        if (!called.WriteGuid("assetId", FixedId(target).value)) {
+            return false;
+        }
+
+        auto record = called.Finish();
+        if (!record || !writer.WriteRecord("materialFunction", reference, record.Value().View())) {
+            return false;
+        }
+
+        auto bytes = writer.Finish();
+        bool added = false;
+        return bytes &&
+               Edit(id,
+                    [&](MaterialFunction& value) noexcept {
+                        GraphNode node(set->Registry().ObjectAllocator());
+                        node.id = Guid{LibraryCallSeed, target};
+                        node.type = type;
+                        node.typeSchemaVersion = 1;
+                        added = node.properties.bytes.TryAppend(bytes.Value().View()) &&
+                                value.graph.graphs[0].nodes.TryPushBack(Move(node));
+                    }) &&
+               added;
     }
 
     Name Intern(StringView text) noexcept {

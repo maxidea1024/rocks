@@ -1,4 +1,4 @@
-// 셸 명령 시험이다(Docs/Design/RocksStrata 53.5절): 등록 규칙, 토큰, 부르기, 레벨 열기와 저장.
+// 셸 명령 시험이다(Docs/Design/RocksStrata 55.5절): 등록 규칙, 토큰, 부르기, 레벨 열기와 저장.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA

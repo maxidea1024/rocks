@@ -14,7 +14,7 @@
 
 #include "ClassPickerTypesFixture.h"
 
-// 고를 수 있는 클래스 모으기의 시험이다(Docs/Design/RocksStrata 54.3절).
+// 고를 수 있는 클래스 모으기의 시험이다(Docs/Design/RocksStrata 56.3절).
 namespace rocks::editor {
 
 namespace {

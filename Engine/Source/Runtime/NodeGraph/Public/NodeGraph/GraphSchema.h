@@ -5,6 +5,7 @@
 #include <Core/Text/StringView.h>
 #include <Core/Text/String.h>
 #include <NodeGraph/GraphDocument.h>
+#include <NodeGraph/GraphIdMapping.h>
 #include <NodeGraph/GraphMenu.h>
 #include <NodeGraph/GraphMenuSink.h>
 #include <NodeGraph/GraphPinValue.h>
@@ -21,6 +22,7 @@ class SemanticNodeWriter;
 class GraphCommandList;
 class GraphIdSource;
 struct GraphDiagnosticList;
+struct GraphNodeTitle;
 
 // 붙여넣기 판정이다(9.4절).
 enum class PasteDecision : uint8 {
@@ -129,6 +131,16 @@ public:
     virtual PasteDecision CanPasteNode(const GraphReadView& view,
                                        const GraphNode& node) const noexcept;
 
+    // 붙인 노드가 문서에 들어가기 전에 속성을 고친다(9.4절 GD-V147 — 겹치지 않아야 하는
+    // 이름·식별자, 함께 붙인 노드를 가리키는 필드. UE PostCopyNode). view는 붙이기 전 문서이고
+    // nodes[i]는 ids[i]의 새 노드다(조각 순서, id는 이미 새 것). 고칠 수 있는 것은
+    // properties뿐이다. 새 식별자는 source에서 받는다. 속성을 읽지 못한 노드는 그대로 둔다. 기본은
+    // 아무것도 고치지 않는다. 오류: 할당 실패·새 id 실패(붙여넣기 전체가 실패한다).
+    virtual Result<void> AdjustPastedNodes(const GraphReadView& view,
+                                           Span<const GraphIdMapping> ids, GraphIdSource& source,
+                                           Allocator& allocator,
+                                           Span<GraphNode> nodes) const noexcept;
+
     // 같은 문서 붙여넣기에서 바깥 간선(조각 노드와 밖 노드 사이)을 다시 이을지다. 기본은 거짓(끊기
     // — UE와 같다)이다.
     virtual bool AllowExternalEdgeReconnect() const noexcept;
@@ -180,6 +192,21 @@ public:
                                                 Allocator& allocator,
                                                 Array<uint8>& out) const noexcept;
 
+    // 핀에서 끌어 만드는 새 노드의 속성을 그 핀 from에 맞춘다(Docs/Design/NodeGraph 11.4.7절
+    // GD-V151). properties는 WriteNewNodeProperties가 쓴 Record이고, 고쳐도 같은 schema의
+    // Record여야 한다. 받는 형을 속성으로 정하는 노드(머티리얼의 함수 입력)가 재정의한다. 메뉴를
+    // 거르는 시험 노드에도 부르므로, 맞춘 뒤에 이을 수 있는 종류가 메뉴에 나온다. 기본은 그대로
+    // 둔다.
+    //
+    // 사용 예(도메인 재정의):
+    //   if (type.type != inputType_) { return Result<void>::Success(); }
+    //   ... from.type에 맞는 값을 properties에 쓴다 ...
+    //
+    // 오류: Record 읽기·쓰기, 할당 실패. 실패하면 properties 내용은 정해지지 않는다.
+    virtual Result<void> FitNewNodeToPin(const NodeTypeDescriptor& type, const PinDescriptor& from,
+                                         Allocator& allocator,
+                                         Array<uint8>& properties) const noexcept;
+
     // type 노드의 속성 가운데 노드마다 따로 정하는 최상위 필드 이름이다(저장 식별자, 겹치지 않는
     // 이름). 새 노드의 값이라는 기준이 없으므로 속성 편집 화면이 되돌리기에서 뺀다(Docs/Design/
     // MaterialEditor MED23). 돌려준 배열과 글은 schema 등록 동안 산다. 기본은 없음이다.
@@ -195,18 +222,20 @@ public:
     // 동안 산다. 기본은 늘 빈 문구다.
     virtual StringView ConnectReasonMessage(uint32 reasonCode) const noexcept;
 
-    // node의 제목을 out에 쓴다(먼저 비운다). 비운 채면 화면은 종류의 메뉴 이름을 쓴다(기본). 이름이
-    // 있는 노드(입력·변수 등)가 그 이름을 보일 때 재정의한다(UE UEdGraphNode::GetNodeTitle).
-    // 동기·빠름(노드를 채울 때마다 부른다). allocator는 임시 할당이다.
+    // node의 제목을 out에 쓴다(먼저 비운다). 이름을 비운 채면 화면은 종류의 메뉴 이름을 쓴다(기본).
+    // 이름이나 값이 있는 노드(입력·변수·상수 등)가 그것을 보일 때 재정의한다(UE
+    // UEdGraphNode::GetNodeTitle). view는 node가 든 문서다(다른 노드의 이름을 보이는 노드가
+    // 읽는다). 동기·빠름(노드를 채울 때마다 부른다). allocator는 임시 할당이다.
     //
     // 사용 예(도메인 재정의):
     //   auto reader = NodePropertyReader::Open(allocator, node.properties.bytes.View(), schema);
     //   auto name = reader.Value().ReadText("name");
-    //   return out.TryAssign(name.Value());
+    //   return out.name.TryAssign(name.Value());
     //
     // 오류: 할당 실패. 읽을 수 없는 속성은 오류가 아니라 빈 제목이다.
-    virtual Result<void> DescribeNodeTitle(const GraphNode& node, Allocator& allocator,
-                                           String& out) const noexcept;
+    virtual Result<void> DescribeNodeTitle(const GraphReadView& view, const GraphNode& node,
+                                           Allocator& allocator,
+                                           GraphNodeTitle& out) const noexcept;
 
     // 핀 타입 id의 저장 이름을 out에 쓴다(10장 — 접은 그래프 경계 핀 GraphBoundaryPin.type). 저장
     // 이름은 세션마다 같아야 한다. 기본은 표 이름(PinTypes)이고, 표 밖 id(UnresolvedPinType 포함)면

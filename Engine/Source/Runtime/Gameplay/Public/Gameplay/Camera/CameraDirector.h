@@ -176,7 +176,8 @@ public:
 
     // 화면을 그릴 시점이다. 장면을 그리는 호스트는 View()가 아니라 이것을 읽는다. 켜거나 끈
     // 프레임과 그다음 프레임에는 cameraCut이 참이다. 프레임 사이에 바꿔도 다음 화면이 알게 한다.
-    // HasOutputOverride가 참이면 호스트는 FadeAmount를 그리지 않는다.
+    // 게임 카메라의 cameraCut은 카메라를 갱신한 그 프레임에만 참이다(World가 멈춰도 이어지지
+    // 않는다). HasOutputOverride가 참이면 호스트는 FadeAmount를 그리지 않는다.
     CameraView OutputView() const noexcept;
 
     // 거리로 고르는 그리기(광원 fade — Docs/Design/Renderer 53.4절)의 거리 배율이다: OutputView의

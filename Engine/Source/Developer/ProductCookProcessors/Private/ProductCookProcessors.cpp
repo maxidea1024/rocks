@@ -262,6 +262,12 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered =
+            RegisterMaterialFunctionCookProcessor(&processors.materialFunction, table);
+        !registered) {
+        return registered;
+    }
+
     if (auto registered = table.AddDerivedGenerator(processors.terrainCombination); !registered) {
         return registered;
     }

@@ -20,9 +20,9 @@ InspectorEntryAssetValue::InspectorEntryAssetValue(Allocator& allocator,
                                                    const InspectorAssetContext& context,
                                                    TypeId allowedType, bool allowClear,
                                                    Delegate<bool()>&& enabled,
-                                                   Delegate<bool(AssetId)>&& filter) noexcept
+                                                   Delegate<bool(AssetId)>&& accepts) noexcept
     : allocator_(allocator), context_(context), allowedType_(allowedType), allowClear_(allowClear),
-      enabled_(Move(enabled)), filter_(Move(filter)) {
+      enabled_(Move(enabled)), accepts_(Move(accepts)) {
 }
 
 bool InspectorEntryAssetValue::IsReadOnly() const noexcept {
@@ -144,13 +144,18 @@ Result<TypeLease> InspectorEntryAssetValue::Expected() const noexcept {
 
 InspectorAssetTarget
 InspectorEntryAssetValue::TargetFor(const Result<TypeLease>& expected) const noexcept {
-    return InspectorAssetTarget{.context = context_,
+    InspectorAssetTarget target{.context = context_,
                                 .types = Types(),
                                 .meta = nullptr,
                                 .expected = expected,
                                 .name = EntryLogName,
-                                .allocator = allocator_,
-                                .filter = &filter_};
+                                .allocator = allocator_};
+    if (accepts_.IsBound()) {
+        target.accepts = Delegate<bool(AssetId)>::CreateLambda(
+            [this](AssetId asset) noexcept { return accepts_.Execute(asset); });
+    }
+
+    return target;
 }
 
 Result<InspectorEntryParts> MakeInspectorEntryParts(Allocator& allocator, const InspectorRowUi& ui,

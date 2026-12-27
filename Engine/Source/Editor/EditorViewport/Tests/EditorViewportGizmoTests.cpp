@@ -1,6 +1,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
+#include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportGizmo.h>
 #include <EditorViewport/EditorViewportGizmoDrag.h>
 #include <EditorViewport/EditorViewportProjection.h>
@@ -106,6 +107,49 @@ TEST(EditorViewport_GizmoProjectionRoundTrip) {
     EditorViewportCamera wide;
     wide.fovDegrees = 180.0;
     CHECK(!EditorViewportProjection::Make(wide, GizmoTestSize));
+}
+
+TEST(EditorViewport_ProjectionMatrixMatchesPixels) {
+    EditorViewportCamera camera;
+    camera.perspective.location = Vec3d(120.0, -340.0, 560.0);
+    const auto matches = [](const EditorViewportProjection& projection) noexcept {
+        const Mat4d matrix = projection.ViewProjection();
+        const Vec2d pixels[] = {Vec2d(400.0, 300.0), Vec2d(10.0, 20.0), Vec2d(790.0, 580.0)};
+        for (const Vec2d& pixel : pixels) {
+            const Ray<double> ray = projection.PixelToRay(pixel);
+            const Vec4d clip =
+                matrix.TransformVector4(Vec4d::Point(ray.origin + ray.direction * 750.0));
+            if (!(clip.w > 0.0)) {
+                return false;
+            }
+
+            const Vec2d back((clip.x / clip.w + 1.0) * 0.5 * GizmoTestSize.x,
+                             (1.0 - clip.y / clip.w) * 0.5 * GizmoTestSize.y);
+            if (!NearPixel(back, pixel, 1.0e-4)) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    auto perspective = EditorViewportProjection::Make(camera, GizmoTestSize);
+    REQUIRE(perspective);
+    CHECK(matches(*perspective));
+
+    // 원근의 w는 앞 거리다. 눈 뒤 점은 음수다.
+    const Vec3d ahead = camera.perspective.location + perspective->Axes().forward * 200.0;
+    const Vec3d behind = camera.perspective.location - perspective->Axes().forward * 200.0;
+    const Mat4d matrix = perspective->ViewProjection();
+    CHECK(math::Abs(matrix.TransformVector4(Vec4d::Point(ahead)).w - 200.0) <= 1.0e-9);
+    CHECK(math::Abs(matrix.TransformVector4(Vec4d::Point(behind)).w + 200.0) <= 1.0e-9);
+
+    // 직교는 보기 종류마다 같은 픽셀이다.
+    for (const editor::EditorViewportTypeCommand& command : editor::EditorViewportTypeCommands) {
+        camera.type = command.type;
+        auto projection = EditorViewportProjection::Make(camera, GizmoTestSize);
+        REQUIRE(projection);
+        CHECK(matches(*projection));
+    }
 }
 
 TEST(EditorViewport_GizmoConstantScreenSize) {

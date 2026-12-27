@@ -88,12 +88,12 @@
 - 종료 코드는 0 성공(할 일이 없던 것 포함), 1 실패, 2 사용법 오류다.
 - 하나라도 만들지 못하면 만든 것은 저장하고, 못 만든 component를 표준 오류에 16줄까지 까닭과 함께 쓰고 1로 끝난다. 까닭은 숨김, 머티리얼을 읽을 수 없거나 저장하지 않음, 그리기 실패(로그), 아직 그리지 못함이다. 레벨을 저장하는 동안 마저 만든 것은 만든 수에 든다.
 - 읽기 전용 레벨은 열기만 하고 1로 끝난다.
-- 장면을 그리는 명령이다([RocksStrata 53.3.1절](../RocksStrata/53-ShellCommandlets.ko.md)). 그래픽 장치를 열 수 없으면 레벨을 열지 않고 1로 끝난다. 엔진 셰이더를 처음 컴파일하는 기계에서는 시작이 오래 걸린다.
+- 장면을 그리는 명령이다([RocksStrata 55.3.1절](../RocksStrata/55-ShellCommandlets.ko.md)). 그래픽 장치를 열 수 없으면 레벨을 열지 않고 1로 끝난다. 엔진 셰이더를 처음 컴파일하는 기계에서는 시작이 오래 걸린다.
 
 **그리는 쪽(TN11d2).** `TerrainSceneGrassRenderer`(`TerrainEditor/Grass/`)가 `TerrainGrassMapRenderer`를 렌더 장면(`World::GetRenderTerrainScene`)의 grass map 요청으로 구현한다. 모듈이 하나를 갖고 모든 편집 World에 쓴다.
 
 - `IsAvailable`: 장면 렌더 서비스가 있고 World가 렌더 연결에 붙어 있다.
-- `Begin`: component가 렌더 장면에 있으면 `RequestGrassMap`을 부르고 번호를 준다. component가 다시 보내기를 기다리는 중이거나 장면이 저장된 머티리얼을 아직 다 받지 않았으면(`ShellSceneContent` — RocksStrata 53.3.1절) 번호를 주고 결과를 `NotReady`로 둔다. 그대로 그리면 옛 값으로 그린 map이 새 키를 갖는다. 그 밖에 장면에 없으면(숨김, heightmap 없음, 보내기 실패) `NotFound`다.
+- `Begin`: component가 렌더 장면에 있으면 `RequestGrassMap`을 부르고 번호를 준다. component가 다시 보내기를 기다리는 중이거나 장면이 저장된 머티리얼을 아직 다 받지 않았으면(`ShellSceneContent` — RocksStrata 55.3.1절) 번호를 주고 결과를 `NotReady`로 둔다. 그대로 그리면 옛 값으로 그린 map이 새 키를 갖는다. 그 밖에 장면에 없으면(숨김, heightmap 없음, 보내기 실패) `NotFound`다.
 - `Wait`: World의 미룬 변경을 처리하고 장면을 한 걸음 진행한다(`ShellSceneRendering::Advance`). 결과가 나오지 않고 돌아올 수 있다: 셰이더를 컴파일하는 동안에도 사람이 취소할 수 있어야 한다.
 - `Take`: World마다 따로 꺼낸다. 여러 World의 builder가 렌더러 하나를 함께 쓴다.
 - `LoadingCount`: 장면이 아직 읽거나 컴파일하는 것(셰이더, 텍스처, 메시, 저장된 새 내용)의 수다. 0이 아닐 때의 `NotReady`는 다시 시도한 수에 넣지 않는다. 지형 머티리얼 하나의 컴파일이 256번보다 오래 걸린다.
@@ -136,7 +136,7 @@ seed는 이름 키, grass type 에셋의 id, component 자리, 구역, variety �
 
 **카메라.** 지난 프레임에 그린 view의 위치를 쓴다(UE `ViewLocationsRenderedLastFrame`). Rocks World에는 이 값이 없으므로 `World::ViewLocations()`를 더한다. `RenderSceneSubsystem`이 프레임을 만들 때 채운다(반사 capture와 썸네일 view는 넣지 않는다). 게임과 에디터 viewport가 같은 길이다. view가 없으면 아무것도 만들거나 버리지 않는다.
 
-**에디터.** 편집 World도 `UpdateEditorFrame`에서 subsystem을 Tick한다(`WorldSubsystem::TickInEditor()`, EngineRuntime 16.9절). `TerrainWorldSubsystem`이 켠다. 놓을 것이나 도는 작업이 남았으면 `NeedsEditorFrame()`이 참이라 화면이 가만히 있어도 다 놓일 때까지 프레임이 돈다. 편집 World도 작업 스레드를 갖는다(셸이 만든다 — [RocksStrata 24장](../RocksStrata/24-LevelOutliner.ko.md) 세부 15).
+**에디터.** 편집 World도 `UpdateEditorFrame`에서 subsystem을 Tick한다(`WorldSubsystem::TickInEditor()`, EngineRuntime 16.9절). `TerrainWorldSubsystem`이 켠다. 놓을 것이나 도는 작업이 남았으면 `WantsEditorFrame()`이 참이라 화면이 가만히 있어도 다 놓일 때까지 프레임이 돈다. 편집 World도 작업 스레드를 갖는다(셸이 만든다 — [RocksStrata 24장](../RocksStrata/24-LevelOutliner.ko.md) 세부 15).
 
 **항목.** 구역의 묶음 하나는 (component, grass 이름, variety 번호)다. 종류를 읽는 동안에는 있던 것을 둔다. 종류를 읽지 못하면 지우고, `terrain.grass.flush`까지 다시 읽지 않는다. Halton 배치의 시작 번호는 같은 종류 안의 앞 Halton variety 후보 수를 더한 값이다.
 
@@ -180,7 +180,7 @@ seed는 이름 키, grass type 에셋의 id, component 자리, 구역, variety �
 | TN11e1 | 머티리얼 해시와 이름 읽기, 종류 테이블 저장, 쿠킹, `TerrainGrassTypeCookProcessor` | TN11c, TN12a2 |
 | TN11d1 | `TerrainGrassBuilder`(그리기 요청은 interface 뒤에 둔다): 견주기, 가까운 순서, 멈춤, 다시 시도, 저장 전 완성 | TN11e1 |
 | TN11e2 | `terrain-grass` 명령, 에디터 화면(6.8.5절)(2026-12-25 구현, 미빌드) | TN11d1 |
-| TN11d2 | TNR10 연결(`TerrainSceneGrassRenderer`, `ShellSceneRendering::Advance`), 창 없는 명령의 장면(RocksStrata 53.3.1절), 우선 모드 연결, "nothing reads" Warning 지우기(2026-12-26 구현, 미빌드) | TN11d1, TNR10, `render-fu13` |
+| TN11d2 | TNR10 연결(`TerrainSceneGrassRenderer`, `ShellSceneRendering::Advance`), 창 없는 명령의 장면(RocksStrata 55.3.1절), 우선 모드 연결, "nothing reads" Warning 지우기(2026-12-26 구현, 미빌드) | TN11d1, TNR10, `render-fu13` |
 
 TN11f는 `ULandscapeGrassType` 교환이다(2026-12-25 구현, 미빌드): UE 추출과 Rocks 임포터이고 선행은 TN11a다. 설계는 [UnrealExchange 23장](../UnrealExchange/23-GrassType.ko.md)이다.
 

@@ -42,6 +42,7 @@
 머티리얼 캐시의 추가 규칙:
 
 - 텍스처 표가 가리키는 텍스처가 `PublishNext`로 바뀌면, 머티리얼은 새로 로드하지 않고 desc의 텍스처 칸만 새 handle로 다시 채운다. `refilledMaterials`로 알린다.
+- 편집기가 아직 적용하지 않은 수 기본값(`SetDraftDefaults`)도 새 판 없이 desc의 값만 바꾸고 `refilledMaterials`로 알린다([MaterialEditor 15.9절](../MaterialEditor/15-InstancesAndFunctions.ko.md) MED116).
 - 바뀐 텍스처의 차원이 다르면(2D → 배열) 그 칸을 비우고 Warning을 남긴다. 옛 셰이더는 옛 차원으로 읽는다. 머티리얼의 새 판이 오면 새 handle로 그린다.
 - 텍스처를 저장하면 AssetManager가 그 텍스처를 가리키는 머티리얼도 지난 판으로 만든다(22.9절 EPS13). 텍스처가 먼저 바뀌어 위 규칙으로 보이고, 머티리얼은 그다음에 바뀐다.
 - `Next` 머티리얼은 쓰는 텍스처가 새 판을 준비하는 동안(`TextureRenderInfo::refreshing`) Ready가 되지 않는다. 새 셰이더가 옛 차원의 텍스처를 읽는 프레임이 없다. 처음 보이는 머티리얼은 기다리지 않고 그 칸을 비워 두었다가 텍스처가 바뀔 때 채운다. 연결이 첫 머티리얼을 기다리므로 여기서 막으면 화면 전체가 멈춘다. 비워 둔 칸은 그 텍스처의 새 판이 실패해도 채운다(옛 텍스처를 쓴다).

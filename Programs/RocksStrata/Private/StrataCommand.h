@@ -13,7 +13,7 @@ class ApplicationContext;
 //
 // - 호스트에 든 명령 `text-sync`(Localization LZ5a2d2b — 메타데이터 문구까지 번역 파일을 맞춘다):
 //   리플렉션 모듈을 시작하고 타입 등록기를 붙인 뒤 부른다. 셸은 싣지 않는다.
-// - 기능 모듈이 셸 확장으로 등록한 명령(Docs/Design/RocksStrata 53장 — 예: `terrain-import`): 셸과
+// - 기능 모듈이 셸 확장으로 등록한 명령(Docs/Design/RocksStrata 55장 — 예: `terrain-import`): 셸과
 //   기능 모듈을 싣고 EditorShell::RunCommandlet으로 부른다.
 //
 // 사용 예(Main.cpp Run 맨 앞):

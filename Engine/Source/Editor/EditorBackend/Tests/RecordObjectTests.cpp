@@ -409,6 +409,59 @@ TEST(ObjectCapture_AllocationFailures) {
     CHECK(fixture.NestCount() == 1 && !fixture.Dirty());
 }
 
+// 뜬 내용을 다른 객체에 써도 사본은 남는다. 할당이 실패하면 둘 다 그대로다.
+TEST(ObjectCapture_CopiesToAnotherObject) {
+    SystemAllocator allocator;
+    test::NFailAllocator failing(allocator);
+    Fixture fixture(failing);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    REQUIRE(fixture.AddNest(1));
+    ObjectCapture capture;
+    auto other = fixture.registry.NewObject<AssignNestHolder>(fixture.access,
+                                                              TypeIdOf<AssignNestHolder>(), {}, {});
+    REQUIRE(other);
+    const ObjectHandle copy = other.Value().Handle();
+    CHECK(ErrorOf(history.CopyCapture(capture, copy)) == ErrorCode::InvalidArgument);
+    REQUIRE(history.CaptureObject(fixture.holder, capture));
+    CHECK(ErrorOf(history.CopyCapture(capture, fixture.holder)) == ErrorCode::InvalidArgument);
+    CHECK(ErrorOf(history.CopyCapture(capture, fixture.refused)) != ErrorCode::None);
+    CHECK(!capture.IsEmpty());
+    {
+        TransactionScope scope(history, "Edit");
+        REQUIRE(history.RecordObject(fixture.holder));
+        REQUIRE(fixture.AddNest(2));
+    }
+
+    const auto countOf = [&fixture](ObjectHandle object) noexcept {
+        auto borrowed = fixture.registry.Resolve<AssignNestHolder>(fixture.access, object);
+        auto value = borrowed ? borrowed.Value().Get()
+                              : Result<AssignNestHolder*>::Failure(borrowed.Error());
+        return value ? value.Value()->nests.Size() : MaxSize;
+    };
+    uint64 attempt = 1;
+    for (; attempt <= MaxAttempts; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        auto copied = history.CopyCapture(capture, copy);
+        failing.DisableFailure();
+        if (copied) {
+            break;
+        }
+
+        REQUIRE(copied.Error() == ErrorCode::OutOfMemory);
+        REQUIRE(!capture.IsEmpty() && countOf(copy) == 0);
+    }
+
+    REQUIRE(attempt > 1 && attempt <= MaxAttempts);
+    CHECK(countOf(copy) == 1 && fixture.NestCount() == 2);
+    CHECK(capture.Object() == fixture.holder && history.UndoCount() == 1);
+    // 한 번 더 써도 같고, 사본은 여전히 되쓸 수 있다.
+    REQUIRE(history.CopyCapture(capture, copy));
+    CHECK(countOf(copy) == 1);
+    REQUIRE(history.RestoreObject(capture, "Discard"));
+    CHECK(fixture.NestCount() == 1 && !fixture.Dirty() && countOf(copy) == 1);
+}
+
 // 할당 실패마다 Transaction·dirty·객체가 그대로이고, 실패가 없어지는 회차의 기록은 온전하다.
 // 삼켜진 할당 실패(기록은 성공인데 패키지 기록이 빠짐)도 실패로 본다.
 TEST(RecordObject_AllocationFailures) {

@@ -25,6 +25,10 @@ Result<void> Window::SetClientSize(uint32, uint32) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
+Result<void> Window::SetClientArea(const IntRect&) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
 Result<void> Window::CenterOn(const Window&) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }

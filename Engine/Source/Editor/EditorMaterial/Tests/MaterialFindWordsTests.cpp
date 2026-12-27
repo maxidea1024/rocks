@@ -146,7 +146,7 @@ bool HasText(const GraphFindWords& words, StringView text) noexcept {
 
 } // namespace
 
-// 노드마다 다른 이름과 가리키는 에셋의 이름이다. 재경유를 쓰는 노드는 선언 노드의 이름이다.
+// 노드마다 다른 이름과 가리키는 에셋의 이름이다.
 TEST(MaterialFindWords_NamesAndAssets) {
     FindWordsBench find;
     REQUIRE(find.ok);
@@ -161,16 +161,17 @@ TEST(MaterialFindWords_NamesAndAssets) {
     REQUIRE(find.Add(UsageNode, "Material.NamedRerouteUsage", find.Usage(DeclarationNode)));
     REQUIRE(find.Add(LostUsageNode, "Material.NamedRerouteUsage", find.Usage(BrokenNode)));
 
-    CHECK(find.Describe(ScalarNode).name.View() == "Glow");
+    CHECK(HasText(find.Describe(ScalarNode), "glow"));
     const GraphFindWords texture = find.Describe(TextureNode);
-    CHECK(texture.name.IsEmpty() && HasText(texture, "t_normal"));
+    CHECK(HasText(texture, "t_normal"));
     const GraphFindWords call = find.Describe(CallNode);
-    CHECK(call.name.View() == "MF_First");
-    CHECK(find.Describe(DeclarationNode).name.View() == "Shared Wire");
-    CHECK(find.Describe(UsageNode).name.View() == "Shared Wire");
-    CHECK(find.Describe(LostUsageNode).name.IsEmpty());
+    CHECK(HasText(call, "mf_first"));
+    CHECK(HasText(find.Describe(DeclarationNode), "sharedwire"));
+    // 사용 노드의 이름은 제목에서 찾는다.
+    CHECK(find.Describe(UsageNode).text.View().IsEmpty());
+    CHECK(find.Describe(LostUsageNode).text.View().IsEmpty());
     const GraphFindWords constant = find.Describe(ConstantNode);
-    CHECK(constant.name.IsEmpty() && constant.text.View().IsEmpty());
+    CHECK(constant.text.View().IsEmpty());
 }
 
 // 모듈이 등록한 노드의 배열 원소가 가리키는 에셋도 이름으로 찾는다. 빈 참조는 넘어간다.
@@ -226,7 +227,7 @@ TEST(MaterialFindWords_ElementReferences) {
     REQUIRE(node.properties.bytes.TryAppend(properties.Value().View()));
     GraphFindWords out(allocator);
     CHECK(find.words->Describe(view, *view.FindGraph(NodeAssetsGraph), node, out));
-    CHECK(out.name.IsEmpty() && HasText(out, "t_normal") && HasText(out, "t_mask"));
+    CHECK(HasText(out, "t_normal") && HasText(out, "t_mask"));
 }
 
 // 읽지 못하는 속성은 찾기를 멈추지 않는다.
@@ -243,7 +244,7 @@ TEST(MaterialFindWords_BrokenPropertiesAreSkipped) {
 
     GraphFindWords out(find.bench.env.allocator);
     CHECK(find.words->Describe(view, *view.FindGraph(NodeAssetsGraph), node, out));
-    CHECK(out.name.IsEmpty() && out.text.View().IsEmpty());
+    CHECK(out.text.View().IsEmpty());
 }
 
 // 함수 안의 이름을 찾는다. 두 단계 안도 찾고, 서로 부르는 함수에서도 끝난다. 읽지 못하는 함수와

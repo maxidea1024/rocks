@@ -732,15 +732,12 @@ void World::RunEditorTickableSubsystems() noexcept {
     }
 }
 
-bool World::HasPendingFrameUpdates() const noexcept {
-    if (HasDeferredEditEffects() || deferredChanges_.Size() != 0 ||
-        systemStateUpdates_.Size() != 0 || destroyComponents_.Size() != 0 ||
-        destroyActors_.Size() != 0) {
-        return true;
-    }
-
+bool World::SubsystemsWantEditorFrame() const noexcept {
+    const bool paused = IsFramePaused();
     for (const WorldSubsystem* subsystem : tickables_) {
-        if (subsystem->TickInEditor() && subsystem->NeedsEditorFrame()) {
+        // 돌지 않을 것의 요청을 세면 편집기가 쉬지 못한다.
+        if (subsystem->TickInEditor() && (!paused || subsystem->TickWhenPaused()) &&
+            subsystem->WantsEditorFrame()) {
             return true;
         }
     }

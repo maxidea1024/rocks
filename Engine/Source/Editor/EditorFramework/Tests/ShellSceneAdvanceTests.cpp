@@ -1,4 +1,4 @@
-// 프레임 루프 밖의 장면 진행 시험이다(Docs/Design/RocksStrata 53.3.1절): 연결이 없을 때, 에셋 갱신,
+// 프레임 루프 밖의 장면 진행 시험이다(Docs/Design/RocksStrata 55.3.1절): 연결이 없을 때, 에셋 갱신,
 // 안에서 다시 부르기, picking 답과 시험 프레임을 다음 Frame까지 두기.
 #include "TexturePreviewTestBench.h"
 

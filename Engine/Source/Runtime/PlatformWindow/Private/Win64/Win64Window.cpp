@@ -1651,6 +1651,29 @@ public:
         return Result<void>::Success();
     }
 
+    Result<void> SetClientArea(const IntRect& area) noexcept override {
+        if (area.max.x <= area.min.x || area.max.y <= area.min.y) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        RECT placed = {area.min.x, area.min.y, area.max.x, area.max.y};
+        if (!customFrame_) {
+            const UINT windowDpi = GetDpiForWindow(window_);
+            const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(window_, GWL_STYLE));
+            if (!AdjustWindowRectExForDpi(&placed, style, FALSE, 0,
+                                          windowDpi != 0 ? windowDpi : USER_DEFAULT_SCREEN_DPI)) {
+                return Result<void>::Failure(ErrorCode::DependencyFailed);
+            }
+        }
+
+        if (!SetWindowPos(window_, nullptr, placed.left, placed.top, placed.right - placed.left,
+                          placed.bottom - placed.top, SWP_NOZORDER | SWP_NOACTIVATE)) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        return Result<void>::Success();
+    }
+
     Result<void> CenterOn(const Window& other) noexcept override {
         const HWND target = static_cast<HWND>(other.NativeHandle().window);
         RECT own{};

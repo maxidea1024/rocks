@@ -515,6 +515,8 @@ private:
         // 스플라인 메시의 곡선이 바뀌었고(MarkSplineMeshDirty), 이번 packet에 실었다.
         bool splineDirty = false;
         bool splineInFlight = false;
+        // 메시를 잡지 못한 오류를 로그에 남겼다.
+        bool meshErrorReported = false;
         // 이전 변환 지우기 요청(ResetSceneVelocity)과 이번 packet에 실은 것이다.
         bool velocityReset = false;
         bool velocityResetInFlight = false;
@@ -775,7 +777,8 @@ private:
     void DropInstance(uint32 index) noexcept;
     // 컴포넌트가 놓은 옛 인스턴스를 다음 Prepare까지 맡아 둔다.
     void HoldInstance(uint32 index) noexcept;
-    // 컴포넌트가 지금 쥔 메시 판이다(로더가 없으면 null — held도 null).
+    // 컴포넌트가 지금 쥔 메시 판이다(로더가 없으면 null — held도 null). 연결의 렌더 자원이 다른
+    // AssetManager를 쓰면 null이다: 캐시가 자기 manager에 id로 요청한다.
     const AssetLease* MeshLeaseOf(ObjectHandle component) const noexcept;
     AssetId MeshAssetOf(ObjectHandle component) const noexcept;
     // 이 인스턴스가 컴포넌트가 지금 쥔 메시 판을 그리는가다. 아니면 새 메시의 pose·천을 보내지

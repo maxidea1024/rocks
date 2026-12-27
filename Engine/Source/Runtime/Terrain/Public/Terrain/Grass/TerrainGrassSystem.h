@@ -92,7 +92,7 @@ private:
     // 렌더 연결이 없는 프레임이다. 있는 것은 그대로 두고, 그동안의 알림은 다음 Tick에 색인 전체를
     // 다시 읽어 맞춘다.
     void Idle() noexcept;
-    // 다음 프레임에 할 일이 남았는지다(WorldSubsystem::NeedsEditorFrame).
+    // 다음 프레임에 할 일이 남았는지다(WorldSubsystem::WantsEditorFrame).
     bool HasPendingWork() const noexcept;
 
     // 지형의 world 변환이다(TerrainWorldSubsystem::FrameOf).

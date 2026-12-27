@@ -152,6 +152,7 @@ PlayerController Tick의 회전 갱신(UE `UpdateRotation`)이 지금의 "contro
 - `View()`는 이번 프레임 결과, `LastFrameView()`는 그 앞 결과다(UE `CameraCachePrivate`·`LastFrameCameraCachePrivate`, `FillCameraCache` — `PCM:1047–1063`). 같은 프레임(`GameClock::FrameIndex`)에 두 번 갱신하면 직전 값은 앞 프레임 것을 지킨다(UE는 World 시간으로 같은 판정).
 - 전환 시작의 나가는 view는 직전 갱신의 고정용 view(`OnUpdateView` 전 값, 37.3절 4단계)다. `UpdateCamera`를 한 번도 하지 않았으면 기본값(원점)이다(UE와 같다).
 - `SetCameraCutThisFrame()`(UE `SetGameCameraCutThisFrame`): 표지를 세운다. 다음 `UpdateCamera`가 결과 `cameraCut`에 옮기고 표지를 내린다(ERD99). view target 전환 자체는 cut을 세우지 않는다(UE와 같다 — 순간 이동처럼 필요한 쪽이 부른다).
+- 일시 정지한 World는 `UpdateCamera`를 부르지 않는다. 그동안 `OutputView()`는 지난 view를 `cameraCut`을 내린 채 돌려준다. 화면은 계속 그려지므로, 내리지 않으면 프레임마다 끊긴 것으로 보아 잔상 누적과 노출이 다시 시작된다.
 
 - **화면용 시점.** 디버그 카메라처럼 게임은 그대로 두고 화면만 다른 자리에서 볼 때 쓴다. `SetOutputOverride(view)`로 두고 `ClearOutputOverride()`로 뺀다. 화면을 그리는 쪽은 `OutputView()`를 읽는다. 두지 않았으면 `View()`와 같다. 두거나 뺀 프레임과 다음 프레임에는 `cameraCut`이 참이다. 둔 동안 `LodDistanceFactor()`와 `CollectPostProcessLayers()`도 그 시점의 것이고, 화면을 그리는 쪽은 fade를 적용하지 않는다(`HasOutputOverride()`). `View()`와 `PlayerViewPoint`는 바뀌지 않는다. 까닭은 [게임플레이 디버거 5.3절](../GameplayDebugger/05-CameraAndGameUi.ko.md)에 있다.
 

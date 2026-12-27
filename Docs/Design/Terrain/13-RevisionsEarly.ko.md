@@ -200,7 +200,7 @@
 - 개정 184(2026-12-24): TN7g2를 구현했다(8.9.8절). 높이 파일 쓰기(PNG, RAW와 크기 파일), 높이 한 장을 edit layer에 넣는 계산(`ImportTerrainHeights`), 지형 전체의 높이를 한 장으로 읽는 계산(`ReadTerrainLayerHeights`, `ReadTerrainMergedHeights`)이다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
 - 개정 185(2026-12-24): TN7g3을 구현했다(8.9.8절). Manage 탭의 Import/Export 도구다: 파일을 놓는 gizmo와 그림, 크기를 묻는 창, 바뀐 파일을 다시 읽기, 작업 스레드에서 쓰는 `TerrainHeightWriter`, 저장 창, 패널의 줄과 알림이다. New의 미리 보기와 선 긋기를 `TerrainPreviewLines`로 함께 쓴다. 알림이 여럿일 때의 순서와, 병합하지 못한 것이 남은 지형의 병합 높이를 내보내지 않는 것을 적었다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
 - 개정 186(2026-12-24): TN7g4를 구현했다(8.9.8절 "상자의 파일"). Copy/Paste 상자로 높이 파일을 읽고(`MakeTerrainRegionClip`) 복사본의 높이를 파일로 쓴다(`ReadTerrainRegionHeights`, `TerrainRegionFile`). 가져올 때 상자의 크기를 파일에 맞춰 바꾼다고 적은 것은 UE와 달라 고쳤다: 상자는 그대로고 파일을 맞춘다. 패널의 묶음 "Gizmo Import / Export"와 줄의 차례(단추, 묶음, 설정)를 적었고, 차례가 어긋나 있던 시험을 고쳤다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
-- 개정 187(2026-12-24): TN7g5를 구현했다(8.9.8절 "명령줄"). `RocksStrata --run=terrain-import`와 `--run=terrain-export`가 창 없이 레벨을 열어 높이 파일을 넣고 꺼낸다. 에디터 기능 모듈이 명령을 등록하는 길을 셸에 만들었다(RocksStrata 53장). 편집 모드와 명령은 `ApplyTerrainHeights`, `ReadTerrainExportHeights`, `ReachesTerrain`, `TerrainLayerBlock`, `CollectTerrainChoices`, `TerrainHeightReading`의 `Open`과 `Read`를 함께 쓴다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 187(2026-12-24): TN7g5를 구현했다(8.9.8절 "명령줄"). `RocksStrata --run=terrain-import`와 `--run=terrain-export`가 창 없이 레벨을 열어 높이 파일을 넣고 꺼낸다. 에디터 기능 모듈이 명령을 등록하는 길을 셸에 만들었다(RocksStrata 55장). 편집 모드와 명령은 `ApplyTerrainHeights`, `ReadTerrainExportHeights`, `ReachesTerrain`, `TerrainLayerBlock`, `CollectTerrainChoices`, `TerrainHeightReading`의 `Open`과 `Read`를 함께 쓴다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
 - 개정 188(2026-12-24): TN7g 리뷰 반영. 빈 칸이 있는 지형의 마지막 정점 줄이 그 정점을 갖지 않은 component를 읽어 Resize와 내보내기가 틀린 높이를 쓰던 것을 고쳤다. `terrain-import`의 자리를 지형의 최소 모서리에서 세고 범위를 두었다. 높이 파일과 크기 파일을 모두 임시 파일에 쓴 뒤에 바꾼다(Core `AtomicFileReplacement`). 다시 읽은 뒤 넣지 못한 때와 병합이 끝나지 않은 때를 알린다. 같은 이름의 `.raw`와 `.r16`이 크기 파일을 함께 쓰는 규칙을 적었다.
 - 개정 189(2026-12-24): TN8을 설계했다(8.10절, 파일 `08-PaintTools.ko.md`). 다섯 단계로 나눈다. UE 5.8의 배타 칠은 합을 255로 맞추는 계산이 아니라 같은 섞기 묶음의 다른 layer에 거는 반대 방향의 붓이라 5.6절과 8.4절을 고쳤다. 목표 값으로 칠하는 값은 목표에 닿을 때까지 움직인다(UE는 버림 때문에 멈춘다). component의 허용 목록은 도구를 켤 때 지형 전체를 고치지 않고 칠할 때 같은 Transaction에서 채운다.
 - 개정 190(2026-12-24): TN8a를 구현했다. 막힌 component의 정점은 쓰기 전에 읽은 값으로 되돌린다. 그래서 칠 제한 셋이 모두 칸 경계에서 갈라지지 않고 `WriteWeights`는 바꾸지 않는다. 붓 자리에 펜 압력을 더해 Sculpt와 칠하기의 세기에 곱한다. 높이와 weight의 빈 칸 채우기와 누른 자리 읽기를 한 코드로 모았다.
@@ -238,7 +238,7 @@
   - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
 - 개정 198(2026-12-24): TN9b와 TN9c를 구현하고 단계마다 리뷰를 반영했다(8.11절). TN9a 리뷰도 반영했다.
   - TN9a 리뷰: 고른 edit layer를 지형마다 기억한다.
-  - TN9b: 지형 패널의 Edit Layers 묶음 — 줄, 메뉴, 끌어 옮기기, 알파, 안내. Create의 종류는 새 `ClassPickerDialog`(RocksStrata 54장)로 고른다. 레벨 객체를 Inspector에 보이는 요청은 51장 개정 10이다.
+  - TN9b: 지형 패널의 Edit Layers 묶음 — 줄, 메뉴, 끌어 옮기기, 알파, 안내. Create의 종류는 새 `ClassPickerDialog`(RocksStrata 56장)로 고른다. 레벨 객체를 Inspector에 보이는 요청은 51장 개정 10이다.
   - TN9c: `FindOrCreateEditLayer`와 자리를 고르는 창.
   - TN9c 리뷰: 고른 layer가 없을 때 새 layer를 맨 아래에 두면 쓰던 layer가 바뀌던 것을 고쳤다. 창이 열린 동안 다시 부르면 앞의 `done`은 새 요청을 마친 뒤에 온다.
   - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

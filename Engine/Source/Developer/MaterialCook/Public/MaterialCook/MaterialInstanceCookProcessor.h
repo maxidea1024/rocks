@@ -51,6 +51,13 @@ public:
         return materials_->WriteDerivedKey(writer, entry, index);
     }
 
+    // 레이어 함수와 부모의 판정이다(Material 처리기와 같다).
+    CookDependencyRule
+    ClassifyBuildDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                            const AssetIndexEntry& target) const noexcept override {
+        return materials_->ClassifyBuildDependency(entry, profile, target);
+    }
+
     // 오류: MaterialCookProcessor::CookInstance와 같다.
     Result<void> Cook(CookContext& context) const noexcept override {
         return materials_->CookInstance(context);

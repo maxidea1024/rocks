@@ -147,6 +147,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 | 9 | RM1a 리뷰 반영(15.13절): 열린 편집이 있으면 구간 열기 Busy, 지금 없는(hold) 대상은 다시 묶지 않음 |
 | 8 | RM1 설계 교차검증 반영(15.13절): 다시 묶기는 값 형 레코드가 같을 때만(배치가 바뀐 값은 버림 — 변환은 RM2), 값 상자 안 weak 교체, ended는 값 대상 빼기·참조 null·루트만 비우기, 있음 고정 놓고 다시 잡기, `StructuralStep::RemapObjects` 순수 가상, 셸 순서에 `NotifyFrameEnd`, 입력 검사(to 중복·to가 from에), `HoldBusy` 뺌(모달 프레임은 셸 일을 돌리지 않음), Prune 미루기 대신 문서 Bump 미루기, handle 자리 목록 |
 | 11 | 객체를 떠 두고 되쓰기 `CaptureObject`·`RestoreObject`(15.14절 — 머티리얼 편집기 ME6a) |
+| 12 | 뜬 내용을 다른 객체에 쓰기 `CopyCapture`(15.14절 6 — 머티리얼 편집기 ME9d2) |
 
 ### 15.11 UE와 다른 점(요약)
 
@@ -231,4 +232,5 @@ UE 근거: `UTransBuffer::OnObjectsReinstanced`(`Editor/UnrealEd/Private/EditorT
 3. **dirty는 19.3절 fence 그대로다.** 뜬 때 깨끗했고 그 뒤 저장하지 않았으면 깨끗해진다. 아니면 dirty다. undo하면 되쓰기 전의 dirty로 돌아온다.
 4. **실패.** 되쓰지 못하면 객체·기록부(redo 목록 포함)·dirty·사본이 모두 그대로다. 사본은 성공했을 때만 빈다.
 5. **reload.** 사본은 `RemapObjects`의 대상이 아니다. 뜬 객체가 바뀌었으면 되쓰기가 오류로 끝난다. 지금 쓰는 쪽(머티리얼·머티리얼 함수)은 Sparks 형이 아니라 바뀌지 않는다.
-6. **시험(EditorTests `ObjectCapture_`).** 여러 번 고친 뒤 되쓰기와 undo·redo 왕복, 뜬 때의 dirty와 그 뒤 저장, 거부(빈 사본·열린 Transaction·기록할 수 없는 필드·끝난 객체 — redo 목록이 남음), 할당 실패마다 그대로인지.
+6. **`CopyCapture(ObjectCapture&, to)`(개정 12).** 뜬 내용을 다른 임시 객체에도 쓴다. 다른 편집기가 붙잡은 에셋의 적용한 판을 읽을 때 쓴다([MaterialEditor 15장](../MaterialEditor/15-InstancesAndFunctions.ko.md) MED118). 상자는 복사할 수 없으므로 `AssignDetachedValues`로 값을 to에 옮긴 뒤 to에서 다시 뜬다. 기록과 통지는 없다. 다시 뜨지 못하면 옮긴 값을 되돌린다.
+7. **시험(EditorTests `ObjectCapture_`).** 여러 번 고친 뒤 되쓰기와 undo·redo 왕복, 뜬 때의 dirty와 그 뒤 저장, 거부(빈 사본·열린 Transaction·기록할 수 없는 필드·끝난 객체 — redo 목록이 남음), 할당 실패마다 그대로인지.

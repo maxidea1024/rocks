@@ -216,8 +216,13 @@ public:
             }
         }
 
+        String typeName(allocator_);
+        if (auto named = nodegraph::ReadGraphNodeTypeName(input_.view, node, typeName); !named) {
+            return named;
+        }
+
         if (terms != nullptr) {
-            auto matched = MatchNode(node, content, words, *terms, entry.item);
+            auto matched = MatchNode(node, content, typeName.View(), words, *terms, entry.item);
             if (!matched || !matched.Value()) {
                 return matched ? Result<void>::Success() : Result<void>::Failure(matched.Error());
             }
@@ -234,8 +239,16 @@ public:
 
         entry.item.graph = graph.id;
         entry.item.id = node.id;
+        shown_.Clear();
+        if (auto resolved = input_.resolve.Execute(content.title, shown_); !resolved) {
+            return resolved;
+        }
+
+        if (!(shown_.View() == typeName.View())) {
+            entry.item.typeName = Text::FromValue(typeName.View());
+        }
+
         entry.item.title = Move(content.title);
-        entry.item.name = Move(words.name);
         entry.item.position = layout != nullptr ? layout->position : Vec2{};
         return AddEntry(Move(entry));
     }
@@ -296,20 +309,24 @@ private:
     }
 
     Result<bool> MatchNode(const nodegraph::GraphNode& node, const GraphNodeContent& content,
-                           const GraphFindWords& words, const GraphFindTerms& terms,
-                           GraphFindItem& item) noexcept {
+                           StringView typeName, const GraphFindWords& words,
+                           const GraphFindTerms& terms, GraphFindItem& item) noexcept {
         text_.Clear();
         auto written = AddText(content.title);
+        if (written) {
+            written = AddText(content.titleDetails);
+        }
+
+        if (written) {
+            written = text_.Add(typeName);
+        }
+
         if (written) {
             written = AddText(content.typeText);
         }
 
         if (written) {
             written = AddText(content.bubble);
-        }
-
-        if (written) {
-            written = text_.Add(words.name.View());
         }
 
         if (written) {
@@ -401,20 +418,19 @@ private:
     }
 
     Result<void> AddEntry(FindEntry&& entry) noexcept {
-        shown_.Clear();
-        auto resolved = input_.resolve.Execute(entry.item.title, shown_);
-        if (!resolved) {
-            return resolved;
-        }
-
         StringBuilder<> folded(allocator_);
-        for (const StringView part : {entry.item.name.View(), shown_.View()}) {
-            if (auto fold = TrySimpleCaseFold(part, folded); !fold) {
+        for (const Text* part : {&entry.item.title, &entry.item.typeName}) {
+            shown_.Clear();
+            if (auto resolved = input_.resolve.Execute(*part, shown_); !resolved) {
+                return resolved;
+            }
+
+            if (auto fold = TrySimpleCaseFold(shown_.View(), folded); !fold) {
                 return fold;
             }
 
-            // 이름의 끝을 나눠야 "A"가 "Ab"보다 앞선다.
-            if (!part.IsEmpty()) {
+            // 제목의 끝을 나눠야 "A"가 "Ab"보다 앞선다.
+            if (!shown_.IsEmpty()) {
                 if (auto ended = folded.TryAppend("\n"); !ended) {
                     return ended;
                 }

@@ -495,6 +495,13 @@ public:
     // 41.3절 내용에 맞춘 모달 창). 크기 이벤트는 평소처럼 ConsumeResize로 온다. 0이면
     // InvalidArgument, OS 실패는 DependencyFailed, 지원하지 않는 플랫폼은 Unsupported다.
     virtual Result<void> SetClientSize(uint32 width, uint32 height) noexcept;
+    // client 영역을 바탕 화면의 area에 맞춘다(물리 픽셀 — 창 DPI로 바꾸지 않는다, UE
+    // FGenericWindow::ReshapeWindow). 크기 이벤트는 평소처럼 ConsumeResize로 온다. 빈 영역이면
+    // InvalidArgument, OS 실패는 DependencyFailed, 지원하지 않는 플랫폼은 Unsupported다.
+    //
+    // 사용 예(내용이 정확히 1280×720 픽셀인 창):
+    //   (void)window.SetClientArea(IntRect{at, {at.x + 1280, at.y + 720}});
+    virtual Result<void> SetClientArea(const IntRect& area) noexcept;
     // other 창 가운데에 창 전체를 놓는다(other 모니터의 작업 영역으로 줄이고 그 안으로 밀어 넣는다
     // — 41.3절, other가 최소화돼 있으면 그 모니터 가운데). other에 native 창이 없으면
     // InvalidArgument, OS 실패는 DependencyFailed, 지원하지 않는 플랫폼은 Unsupported다.

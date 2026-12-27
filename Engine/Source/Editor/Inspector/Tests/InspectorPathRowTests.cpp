@@ -20,8 +20,9 @@
 
 // Inspector 필드 경로 행·고급 펼침 시험이다(Docs/Design/RocksStrata 29장 ST6d 세부 9 ST6d7): 배열
 // 원소 멤버·struct 경로 행의 읽기·쓰기·되돌리기·복사·실행 취소, 묶음 안 순서와 이름·검색 글, 숨긴
-// 필드, enabled와 EnableIf·ShowIf, 키와 persistId, 대상마다 다른 원소 수, 원소 수가 바뀔 때, 오류와
-// Warning, InstancedStruct 안(ST6d9), SetShowAdvanced, struct 필드 펼치기(ST6d10).
+// 필드, 묶음 안 묶음과 자식 행 이름과 끌기 범위(ST6d12), enabled와 EnableIf·ShowIf, 키와 persistId,
+// 대상마다 다른 원소 수, 원소 수가 바뀔 때, 오류와 Warning, InstancedStruct 안(ST6d9),
+// SetShowAdvanced, struct 필드 펼치기(ST6d10).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -63,6 +64,8 @@ struct RowSpec {
     bool advanced = false;
     // 값 칸을 배치가 만든다.
     bool hasOwnCell = false;
+    Span<const ObjectHandle> objects{};
+    uint32* doubleClicks = nullptr;
 };
 
 // 표대로 행을 만드는 배치다: rows는 범주 LOD의 맨 위 행, children은 그 범주 묶음 Group의 자식이다.
@@ -103,6 +106,12 @@ struct PathLayout {
         row.tag = spec.tag;
         row.field = spec.field;
         row.advanced = spec.advanced;
+        row.objects = spec.objects;
+        if (uint32* const clicks = spec.doubleClicks; clicks != nullptr) {
+            row.onDoubleClicked =
+                Delegate<void()>::CreateLambda([clicks]() noexcept { ++*clicks; });
+        }
+
         row.enabled = Delegate<bool()>::CreateRaw(this, &PathLayout::Enabled);
         row.visible = Delegate<bool()>::CreateRaw(this, &PathLayout::Shown);
         if (!spec.name.IsEmpty()) {
@@ -482,6 +491,94 @@ TEST(InspectorPathRow_GroupNamesAndHiddenField) {
     CHECK(RowKey(source, "LOD/Rare") == 0u);
 }
 
+// 묶음 안 묶음은 바깥 묶음의 행 뒤에 온다. 자식 행 이름은 준 것까지만 바뀐다. 끌기 범위는 준 행만
+// 있다. 바깥 묶음을 숨기면 안쪽도 없다(ST6d12).
+TEST(InspectorPathRow_NestedGroupsAndCells) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorPathProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    AddEntries(fixture, probe, 1);
+    struct NestedLayout {
+        Result<void> Customize(InspectorLayoutBuilder& layout) noexcept {
+            InspectorCustomRow sizes[1];
+            sizes[0].tag = "Size";
+            sizes[0].field = "single.size";
+            sizes[0].slider = editor::InspectorSliderRange{.low = -2.0, .high = 3.0};
+            InspectorCustomGroup outer;
+            outer.tag = "Outer";
+            outer.name = Text::FromValue("Outer");
+            outer.rows = sizes;
+            missingParent = Add(layout, "Early", "Outer", {});
+            if (auto added = layout.AddCustomGroup("LOD", Move(outer)); !added) {
+                return added;
+            }
+
+            InspectorCustomRow limits[1];
+            Text names[] = {Text::FromValue("Lowest")};
+            limits[0].tag = "Limits";
+            limits[0].field = "single.limits";
+            limits[0].childNames = names;
+            CHECK(Add(layout, "Inner", "Outer", limits) == ErrorCode::None);
+            CHECK(Add(layout, "Deep", "Inner", {}) == ErrorCode::None);
+            repeatedGroup = Add(layout, "Inner", "Deep", {});
+            repeatedRow = Add(layout, "Size", "Outer", {});
+            return Result<void>::Success();
+        }
+
+        static ErrorCode Add(InspectorLayoutBuilder& layout, StringView tag, StringView parent,
+                             Span<InspectorCustomRow> rows) noexcept {
+            InspectorCustomGroup group;
+            group.tag = tag;
+            group.parent = parent;
+            group.name = Text::FromValue(tag);
+            group.rows = rows;
+            auto added = layout.AddCustomGroup("LOD", Move(group));
+            return added ? ErrorCode::None : added.Error();
+        }
+
+        ErrorCode missingParent = ErrorCode::None;
+        ErrorCode repeatedGroup = ErrorCode::None;
+        ErrorCode repeatedRow = ErrorCode::None;
+    } layout;
+    const InspectorInstanceLayout instances[] = {
+        {.type = GeneratedType<InspectorPathProbeComponent>::Id(),
+         .customize = Delegate<Result<void>(InspectorLayoutBuilder&)>::CreateRaw(
+             &layout, &NestedLayout::Customize)}};
+    InspectorSource source(fixture.allocator);
+    source.SetInstanceLayouts(instances);
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    CHECK(layout.missingParent == ErrorCode::NotFound);
+    CHECK(layout.repeatedGroup == ErrorCode::AlreadyExists);
+    CHECK(layout.repeatedRow == ErrorCode::AlreadyExists);
+
+    const uint64 outer = RowKey(source, "LOD/Outer");
+    const uint64 inner = RowKey(source, "LOD/Outer/Inner");
+    const uint64 size = RowKey(source, "LOD/Outer/Size");
+    REQUIRE(outer != 0u && inner != 0u && size != 0u);
+    REQUIRE(source.ChildCount(outer) == 2u);
+    CHECK(source.ChildKey(outer, 0) == size);
+    CHECK(source.ChildKey(outer, 1) == inner);
+    const uint64 limits = RowKey(source, "LOD/Inner/Limits");
+    REQUIRE(limits != 0u);
+    REQUIRE(source.ChildCount(inner) == 2u);
+    CHECK(source.ChildKey(inner, 0) == limits);
+    CHECK(source.ChildKey(inner, 1) == RowKey(source, "LOD/Inner/Deep"));
+
+    // low, step, high, ratio다(노출되지 않은 internal은 없다).
+    REQUIRE(source.ChildCount(limits) == 4u);
+    CHECK(Describe(source, source.ChildKey(limits, 0)).displayName.text.SourcePattern() ==
+          StringView("Lowest"));
+    CHECK(Describe(source, source.ChildKey(limits, 1)).displayName.text.SourcePattern() !=
+          StringView("Lowest"));
+
+    const auto slider = source.Handle(size).RowSliderRange();
+    REQUIRE(slider.HasValue());
+    CHECK(slider->low == -2.0 && slider->high == 3.0);
+    CHECK(!source.Handle(limits).RowSliderRange().HasValue());
+}
+
 // enabled가 거짓이면 행과 자식이 꺼지고 쓰기·되돌리기를 거절한다. EnableIf와 함께(AND) 보고,
 // ShowIf가 거짓이면 조용히 숨는다.
 TEST(InspectorPathRow_EnabledAndConditions) {
@@ -800,6 +897,107 @@ TEST(InspectorPathRow_InvalidPaths) {
     CHECK(setup.source.ChildCount(RowKey(setup.source, "LOD/Group")) == 1u);
 }
 
+// objects를 준 행은 보기 대상이 아니라 그 객체들의 필드다: 읽기·쓰기·되돌리기·실행 취소가 그
+// 객체에만 가고, 같은 필드의 보기 대상 행과 키가 다르다. 문서에 없는 객체뿐이면 그 행만 없다.
+TEST(InspectorPathRow_OwnObjects) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle shown = fixture.MakeProbe<InspectorPathProbeComponent>();
+    const ObjectHandle first = fixture.MakeProbe<InspectorPathProbeComponent>();
+    const ObjectHandle second = fixture.MakeProbe<InspectorPathProbeComponent>();
+    REQUIRE(!shown.IsNull() && !first.IsNull() && !second.IsNull());
+    AddEntries(fixture, second, 1);
+    const auto plain = [&](ObjectHandle probe) noexcept {
+        int32 value = 0;
+        WithPaths(fixture, probe,
+                  [&](InspectorPathProbeComponent& probed) noexcept { value = probed.plain; });
+        return value;
+    };
+    const ObjectHandle one[] = {first};
+    const ObjectHandle both[] = {first, second};
+    const ObjectHandle entry[] = {second};
+    const ObjectHandle missing[] = {ObjectHandle{}};
+    const RowSpec rows[] = {{.tag = "Shown", .field = "plain"},
+                            {.tag = "One", .field = "plain", .objects = one},
+                            {.tag = "Both", .field = "plain", .objects = both},
+                            {.tag = "Entry", .field = "entries[0].size", .objects = entry},
+                            {.tag = "Missing", .field = "plain", .objects = missing}};
+    PathLayout layout{.rows = rows, .children = Span<const RowSpec>(rows, 2)};
+    SourceSetup setup(fixture, layout);
+    InspectorSource& source = setup.source;
+    const ObjectHandle targets[] = {shown};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    const uint64 own = RowKey(source, "LOD/One");
+    const uint64 all = RowKey(source, "LOD/Both");
+    const uint64 child = RowKey(source, "LOD/Group/One");
+    REQUIRE(own != 0u && all != 0u && child != 0u);
+    CHECK(own != RowKey(source, "LOD/Shown"));
+    CHECK(RowKey(source, "LOD/Missing") == 0u);
+
+    REQUIRE(source.Handle(own).Set(Int32Value(fixture.allocator, 31)).IsOk());
+    CHECK(plain(first) == 31 && plain(second) == 5 && plain(shown) == 5);
+    source.ReadValues();
+    CHECK(Describe(source, own).differsFromDefault);
+    CHECK(!Describe(source, RowKey(source, "LOD/Shown")).differsFromDefault);
+    FieldValue read(fixture.allocator);
+    REQUIRE(source.ReadField(child, read).IsOk());
+    CHECK(read.signedInteger == 31);
+    auto mixed = source.ReadField(all, read);
+    CHECK(mixed.IsOk() && mixed.Value() == editor::InspectorValueState::Multiple);
+
+    REQUIRE(source.Handle(all).Set(Int32Value(fixture.allocator, 32)).IsOk());
+    CHECK(plain(first) == 32 && plain(second) == 32 && plain(shown) == 5);
+    REQUIRE(fixture.commands.Undo(UndoHeader(fixture)).IsSuccess());
+    CHECK(plain(first) == 31 && plain(second) == 5);
+    source.ReadValues();
+    source.OnResetToDefault(own);
+    CHECK(plain(first) == 5);
+
+    // 배열을 지나는 경로도 제 대상의 원소 수를 본다.
+    REQUIRE(RowKey(source, "LOD/Entry") != 0u);
+    REQUIRE(
+        source.Handle(RowKey(source, "LOD/Entry")).Set(FloatValue(fixture.allocator, 3.0f)).IsOk());
+    CHECK(EntrySize(fixture, second, 0) == 3.0f);
+    DeleteElsewhere(fixture, second, 0);
+    source.ReadValues();
+    CHECK(source.StructureChanged());
+    REQUIRE(source.Rebuild().IsOk());
+    CHECK(RowKey(source, "LOD/Entry") == 0u);
+    CHECK(RowKey(source, "LOD/One") == own);
+}
+
+// 두 번 누르기는 그 행과 자식 행에서 그 행의 콜백을 부른다. 받는 행이 없는 배치는 받지 않는다.
+TEST(InspectorPathRow_DoubleClick) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorPathProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    uint32 plain = 0;
+    uint32 limits = 0;
+    const RowSpec rows[] = {{.tag = "Plain", .field = "plain", .doubleClicks = &plain},
+                            {.tag = "Limits", .field = "single.limits", .doubleClicks = &limits},
+                            {.tag = "Other", .field = "rare"}};
+    PathLayout layout{.rows = rows};
+    SourceSetup setup(fixture, layout);
+    InspectorSource& source = setup.source;
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    CHECK(source.TakesDoubleClicks());
+    source.DoubleClick(RowKey(source, "LOD/Plain"));
+    CHECK(plain == 1 && limits == 0);
+    source.DoubleClick(RowKey(source, "LOD/Limits/low"));
+    CHECK(plain == 1 && limits == 1);
+    source.DoubleClick(RowKey(source, "LOD/Other"));
+    source.DoubleClick(RowKey(source, "Paths/plain"));
+    source.DoubleClick(RowKey(source, "LOD"));
+    source.DoubleClick(0);
+    CHECK(plain == 1 && limits == 1);
+
+    layout.rows = Span<const RowSpec>(&rows[2], 1);
+    REQUIRE(source.Rebuild().IsOk());
+    CHECK(!source.TakesDoubleClicks());
+}
+
 // ST6d9: InstancedStruct 필드를 지나는 경로는 지금 담긴 struct의 멤버로 풀린다. 그 안의 struct
 // 멤버와 배열 원소 멤버도 보통 행처럼 읽고 쓰고 실행 취소한다. 바깥 필드를 숨겨도 행은 보이고, 바깥
 // 필드가 보기 전용이면 행도 그렇다.
@@ -958,6 +1156,20 @@ TEST(InspectorPathRow_BuilderRules) {
     items[0].execute = Delegate<void()>::CreateLambda(act);
     row.menuItems = items;
     CHECK(errorOf(Move(row)) == ErrorCode::InvalidArgument);
+    // 끌기 범위와 자식 이름은 경로 행만 받는다.
+    row = InspectorCustomRow{};
+    row.tag = "Plain";
+    row.name = Text::FromValue("Plain");
+    row.makeValue = InspectorRowFactory::CreateLambda(blank);
+    row.slider = editor::InspectorSliderRange{.low = 0.0, .high = 1.0};
+    CHECK(layout.AddCustomRow("LOD", Move(row)).Error() == ErrorCode::InvalidArgument);
+    row.slider = {};
+    Text names[] = {Text::FromValue("X")};
+    row.childNames = names;
+    CHECK(layout.AddCustomRow("LOD", Move(row)).Error() == ErrorCode::InvalidArgument);
+    row.childNames = {};
+    row.hidesToggle = true;
+    CHECK(layout.AddCustomRow("LOD", Move(row)).Error() == ErrorCode::InvalidArgument);
     CHECK(layout.Customs().IsEmpty());
 
     CHECK(errorOf(InspectorCustomRow{}) == ErrorCode::None);

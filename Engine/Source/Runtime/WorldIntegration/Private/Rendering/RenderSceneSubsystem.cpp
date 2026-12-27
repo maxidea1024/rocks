@@ -420,7 +420,12 @@ void RenderSceneSubsystem::HoldInstance(uint32 index) noexcept {
 
 const AssetLease* RenderSceneSubsystem::MeshLeaseOf(ObjectHandle component) const noexcept {
     const auto* loader = world_ != nullptr ? world_->GetSubsystem<ComponentAssetLoader>() : nullptr;
-    return loader != nullptr ? loader->FindLease(component, ComponentMeshAssetSlot) : nullptr;
+    AssetManager* manager = loader != nullptr ? loader->Manager() : nullptr;
+    if (manager == nullptr || connection_ == nullptr || !connection_->UsesAssetManager(*manager)) {
+        return nullptr;
+    }
+
+    return loader->FindLease(component, ComponentMeshAssetSlot);
 }
 
 AssetId RenderSceneSubsystem::MeshAssetOf(ObjectHandle component) const noexcept {
@@ -1355,6 +1360,14 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         if (!primitive.meshUsed) {
             auto used = connection_->UseMesh(mesh, held);
             if (!used) {
+                // 다음 프레임에 다시 잡는다(할당 실패·id 한도는 풀릴 수 있다).
+                if (!primitive.meshErrorReported) {
+                    primitive.meshErrorReported = true;
+                    Log::Error(LogRenderScene,
+                               "A mesh primitive could not use its mesh {Asset} LOD {Lod}: {Error}",
+                               mesh.asset, mesh.lod, ErrorCodeName(used.Error()));
+                }
+
                 return;
             }
 

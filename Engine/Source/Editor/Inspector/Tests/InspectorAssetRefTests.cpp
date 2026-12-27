@@ -16,6 +16,7 @@
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <Inspector/InspectorAssetReferenceCell.h>
+#include <Inspector/InspectorLayoutBuilder.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Localization/Loc.h>
 #include <UiCore/DragEvent.h>
@@ -90,6 +91,10 @@ public:
     }
 
     Result<void> ImportInto(StringView) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    Result<void> BeginCreate(editor::AssetInlineCreateArgs&&) noexcept override {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
@@ -651,6 +656,81 @@ TEST(InspectorAssetRef_StructCell) {
     line = MakeLine(scene.fixture, source, LinkRow, cell);
     REQUIRE(line != nullptr && MenuOf(*line) != nullptr);
     CHECK(MenuOf(*line)->CheckDrop(FixedId(AnchorId)).Error() == ErrorCode::TypeMismatch);
+    CHECK(setup.editors.UnregisterOwner("Tests") == 1);
+}
+
+// 배치가 줄에 준 조건은 형식이 맞는 에셋을 더 좁힌다(29장 ST6d13): 필드 행의 후보, struct 에셋
+// 칸의 끌어 놓기와 Use Selected. 필드 경로 행이 아니면 줄 수 없다.
+TEST(InspectorAssetRef_RowNarrowsAssets) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.fixture.allocator;
+    ErrorCode plainRow = ErrorCode::None;
+    const editor::InspectorInstanceLayout instances[] = {
+        {.type = GeneratedType<CommandShapeProbeComponent>::Id(),
+         .customize = Delegate<Result<void>(editor::InspectorLayoutBuilder&)>::CreateLambda(
+             [&plainRow](editor::InspectorLayoutBuilder& layout) noexcept {
+                 const auto onlyZeta = [](AssetId asset) noexcept {
+                     return asset == FixedId(ZetaBoltId);
+                 };
+                 editor::InspectorCustomRow plain;
+                 plain.tag = "Plain";
+                 plain.name = Text::FromValue("Plain");
+                 plain.makeValue =
+                     editor::InspectorRowFactory::CreateLambda([](Allocator&) noexcept {
+                         return Result<SharedPtr<ui::Element>>::Success({});
+                     });
+                 plain.acceptsAsset = Delegate<bool(AssetId)>::CreateLambda(onlyZeta);
+                 plainRow = layout.AddCustomRow("Assets", Move(plain)).Error();
+                 editor::InspectorCustomRow icon;
+                 icon.tag = "Icon";
+                 icon.field = "anyAsset";
+                 icon.acceptsAsset = Delegate<bool(AssetId)>::CreateLambda(onlyZeta);
+                 if (auto added = layout.AddCustomRow("Assets", Move(icon)); !added) {
+                     return added;
+                 }
+
+                 editor::InspectorCustomRow link;
+                 link.tag = "Link";
+                 link.field = "link";
+                 link.acceptsAsset = Delegate<bool(AssetId)>::CreateLambda(onlyZeta);
+                 return layout.AddCustomRow("Asset Link", Move(link));
+             })}};
+    InspectorSource source(allocator);
+    source.SetInstanceLayouts(instances);
+    const ObjectHandle one[] = {scene.first};
+    REQUIRE(scene.Target(source, one));
+    CHECK(plainRow == ErrorCode::InvalidArgument);
+    CellSetup setup(scene.fixture, source);
+    REQUIRE(setup.ready);
+    REQUIRE(setup.editors
+                .RegisterStruct(GeneratedType<world_fixture::CommandShapeAssetLink>::Id(), "Tests",
+                                &MakeLinkCell, {.showMembers = false})
+                .IsOk());
+
+    const uint64 icon = source.FindKey("CommandShapeProbeComponent/Assets/Icon");
+    REQUIRE(icon != 0);
+    Array<InspectorAssetChoice> choices(allocator);
+    REQUIRE(source.Handle(icon).AssetChoices(choices).IsOk());
+    REQUIRE(choices.Size() == 1);
+    CHECK(choices[0].asset == FixedId(ZetaBoltId));
+    auto rejected = source.Handle(icon).AcceptsAsset(FixedId(AnchorId));
+    CHECK(rejected.IsOk() && !rejected.Value());
+
+    SharedPtr<ui::Element> cell;
+    ui::StackPanel* line =
+        MakeLine(scene.fixture, source, "CommandShapeProbeComponent/Asset Link/Link", cell);
+    REQUIRE(line != nullptr && MenuOf(*line) != nullptr);
+    editor::InspectorAssetMenu& menu = *MenuOf(*line);
+    CHECK(menu.CheckDrop(FixedId(AnchorId)).Error() == ErrorCode::TypeMismatch);
+    CHECK(menu.CheckDrop(FixedId(ZetaBoltId)).IsOk());
+    // 조건에 맞는 첫 선택을 쓴다.
+    REQUIRE(scene.browser.Pick({AnchorId, ZetaBoltId}));
+    menu.UseSelected();
+    CHECK(menu.Label().SourcePattern() == StringView("Bolt"));
+    REQUIRE(scene.browser.Pick({AnchorId}));
+    menu.UseSelected();
+    CHECK(menu.Label().SourcePattern() == StringView("Bolt"));
     CHECK(setup.editors.UnregisterOwner("Tests") == 1);
 }
 

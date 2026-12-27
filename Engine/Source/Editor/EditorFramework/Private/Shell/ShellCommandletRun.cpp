@@ -38,7 +38,7 @@ namespace {
 // 명령을 부르기 전에 실패한 종료 코드다(40.14절 6).
 constexpr int32 ShellCommandletFailed = 1;
 
-// 장면을 그리는 명령의 장치, 렌더 lane, 장면 렌더 서비스다(53.3.1절). 멤버의 역순으로 닫힌다.
+// 장면을 그리는 명령의 장치, 렌더 lane, 장면 렌더 서비스다(55.3.1절). 멤버의 역순으로 닫힌다.
 struct CommandletSceneRendering {
     UniquePtr<graphics::Device> device;
     UniquePtr<ShellRenderLane> lane;

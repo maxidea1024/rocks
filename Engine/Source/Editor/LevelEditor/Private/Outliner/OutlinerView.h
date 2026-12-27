@@ -12,7 +12,7 @@
 #include <Core/Optional.h>
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <EditorBackend/Selection/SelectionListener.h>
-#include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
+#include <EditorBackend/WorldEditing/EditorWorldSourceListener.h>
 #include <EditorFramework/DragDrop/EditorDropHint.h>
 #include <EditorFramework/Style/ClassIconCache.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
@@ -47,6 +47,7 @@ class EditorAssetSession;
 class EditorCommands;
 class EditorLevelSession;
 class EditorModeManager;
+class EditorWorldSource;
 class LevelViewportTracker;
 class MenuRegistry;
 class OutlinerDragOperation;
@@ -124,10 +125,10 @@ inline constexpr TextLiteral OutlinerCurrentFolderToolTipText =
 // `LevelEditor.Outliner.ContextMenu`를 이 본체(문맥 객체)와 범위 목록(명령 항목)으로 채운다
 // (25장 STD82, 26장 STD89 — 동적 묶음은 FillMenuSection).
 //
-// 수명: session은 이 본체보다 오래 산다(셸이 독 영역보다 먼저 만든다 — PanelContext::levels).
-// 소멸자가 구독을 푼다. UI 스레드 전용이다.
+// 수명: session과 worldSource는 이 본체보다 오래 산다(셸이 독 영역보다 먼저 만든다 —
+// PanelContext::levels). 소멸자가 구독을 푼다. UI 스레드 전용이다.
 class OutlinerView final : public ui::Element,
-                           private EditorLevelSessionListener,
+                           private EditorWorldSourceListener,
                            private DocumentListener,
                            private SelectionListener {
     ROCKS_UI_ELEMENT(OutlinerView, ui::Element)
@@ -137,7 +138,9 @@ public:
     static constexpr StringView MenuContextName = "OutlinerView";
 
     // assets는 STD70 self-test가 레벨을 만들 때만 쓴다(없어도 된다 — 그때 그 검사가 실패한다).
-    OutlinerView(Allocator& allocator, EditorLevelSession& session,
+    // session은 편집 레벨이다(레벨 이름과 패키지). worldSource는 목록에 보이고 고칠 World다(54장
+    // STD371 — 편집 레벨이면 session과 같다).
+    OutlinerView(Allocator& allocator, EditorLevelSession& session, EditorWorldSource& worldSource,
                  SharedPtr<ui::TextShaper> shaper, EditorAssetSession* assets = nullptr) noexcept;
     ~OutlinerView() noexcept override;
 
@@ -295,7 +298,8 @@ public:
     bool OnDrop(const ui::DragEvent& event) noexcept override;
 
 private:
-    void OnLevelChanged(EditorLevelSession& session) noexcept override;
+    void OnWorldReleasing(EditorWorldSource& source) noexcept override;
+    void OnWorldChanged(EditorWorldSource& source) noexcept override;
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
     // 임시 숨김이 바뀌었다(명령·undo·redo — 눈 칸과 보임 정렬을 다시 맞춘다).
     void OnVisibilityChanged(const EditDocument& document) noexcept override;
@@ -318,6 +322,7 @@ private:
     bool CheckEmptyArea() const noexcept;
     // 지금 레벨 문서(revision·선택)를 구독한다(앞 문서는 이미 닫혔다 — 풀지 않고 잊는다).
     void WatchDocument() noexcept;
+    void StopWatchingDocument() noexcept;
     // 프레임 타이머를 건다(이미 있으면 그대로). 화면 트리에 붙지 않았으면 NotReady다.
     Result<void> StartFrameWork() noexcept;
     void RunFrameWork() noexcept;
@@ -516,6 +521,7 @@ private:
 
     Allocator& allocator_;
     EditorLevelSession& session_;
+    EditorWorldSource& worldSource_;
     EditorAssetSession* assets_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     OutlinerModel model_;

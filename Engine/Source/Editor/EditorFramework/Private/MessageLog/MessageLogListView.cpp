@@ -77,7 +77,7 @@ Result<void> MessageLogListView::Initialize(MessageLogListViewArgs&& args) noexc
     auto rows = SharedPtr<MessageLogMessageSource>::TryMake(allocator_, *this);
     auto content = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
     auto bar = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    auto rowMenu = SharedPtr<ui::MenuAnchor>::TryMake(allocator_, allocator_);
+    auto rowMenu = ui::MenuAnchor::MakeContextAnchor(allocator_);
     auto status = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
     if (!rows || !content || !bar || !rowMenu || !status) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -153,7 +153,7 @@ Result<void> MessageLogListView::Initialize(MessageLogListViewArgs&& args) noexc
         Delegate<void(uint64)>::CreateLambda([this](uint64 key) noexcept {
             const usize row = RowOf(key);
             if (EnsureCurrent() && row < VisibleCount()) {
-                OpenMessage(VisibleMessage(row));
+                OpenMessage(VisibleMessage(row), true);
             }
         }));
     initialized_ = true;
@@ -422,14 +422,19 @@ void MessageLogListView::OpenSelected() noexcept {
     }
 }
 
-void MessageLogListView::OpenMessage(usize message) noexcept {
+void MessageLogListView::OpenMessage(usize message, bool isDoubleClick) noexcept {
     MessageLogListing* listing = Listing();
     if (listing == nullptr || !IsCurrent() || message >= listing->Count()) {
         return;
     }
 
     if (listing->CanOpen(message)) {
-        listing->Open(message);
+        if (isDoubleClick) {
+            listing->OpenDoubleClicked(message);
+        } else {
+            listing->Open(message);
+        }
+
         return;
     }
 
@@ -489,15 +494,25 @@ Result<SharedPtr<ui::Element>> MessageLogListView::MakeRowMenu() noexcept {
              return self->IsCurrent() && !self->messages_->SelectedKeys().IsEmpty();
          })});
     MessageLogListing* listing = Listing();
-    Text openLabel = listing != nullptr ? listing->OpenLabel() : Text();
+    Array<usize> selected(allocator_);
+    const bool hasSelected = SelectedMessages(selected) && !selected.IsEmpty();
+    // 열 수 있는 것이 없으면 꺼진 항목이 첫 메시지의 이름을 쓴다.
+    Text openLabel = listing != nullptr && hasSelected ? listing->OpenLabel(selected[0]) : Text();
+    for (usize at = 0; listing != nullptr && hasSelected && at < selected.Size(); ++at) {
+        // OpenSelected가 여는 메시지다.
+        if (CanOpenMessage(*listing, selected[at])) {
+            openLabel = listing->OpenLabel(selected[at]);
+            break;
+        }
+    }
+
     menu.AddEntry(
         openLabel.IsValid() ? Move(openLabel) : Text(MessageLogOpenSourceText),
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->OpenSelected(); }),
          .canExecute = Delegate<bool()>::CreateLambda(
              [self]() noexcept { return self->CanOpenSelected(); })});
     // listing 항목(예: Retire ID)은 고른 메시지가 있을 때 뒤에 단다(d3-D1).
-    Array<usize> selected(allocator_);
-    if (listing != nullptr && SelectedMessages(selected) && !selected.IsEmpty()) {
+    if (listing != nullptr && hasSelected) {
         listing->AddRowMenuEntries(menu, selected.View());
     }
 

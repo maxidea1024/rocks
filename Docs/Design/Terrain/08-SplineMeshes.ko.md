@@ -167,7 +167,7 @@ UE는 만든 컴포넌트를 지형 Actor의 spline component에 붙이고, Worl
 - **점을 옮기거나 돌리면** 걸음마다 고른 점에 이어진 연결을 모두 다시 고른다(`SetConnections(점, 참)` — ST:1660). 메시가 없는 점도 접선의 부호를 다시 고른다. Alt 끌기로 만든 점도 같다. 점을 더하거나 이을 때는 `Join`이 이미 고른다. R, T, End는 다시 고르지 않는다(UE와 같다).
 - **새 점은 메시를 받지 않는다**(`bCopyMeshToNewControlPoint`의 기본값은 꺼짐). Alt 끌기로 만든 점도 같다.
 - **접선 손잡이**는 연결 자리에서 socket의 앞쪽으로 놓인다(ST:1575). socket에 붙은 끝의 길이는 늘 양수다.
-- **Inspector.** 값은 묶음 "Terrain Spline Meshes"에 있다. 이름과 툴팁은 UE의 것에서 "Landscape"만 바꾼다. segment의 "Start"와 "End" 아래의 "Socket Name"은 그 점 메시의 socket을 고르는 목록이다(UE는 이름을 적는 칸이다. 배치가 주는 후보 — RocksStrata 29장 ST6d12).
+- **Inspector.** 값은 묶음 "Terrain Spline Meshes"에 있다. 이름과 툴팁은 UE의 것에서 "Landscape"만 바꾼다. segment의 "Start"와 "End" 아래의 "Socket Name"은 그 점 메시의 socket을 고르는 목록이다(UE는 이름을 적는 칸이다. 배치가 주는 후보 — RocksStrata 29장 ST6d15).
   - segment를 여럿 골랐으면 모든 점의 메시에 있는 이름만 낸다.
   - 맨 앞은 "None"이다. 메시에 socket이 없거나 메시가 없을 때의 값이고, socket이 있는데 고르면 가장 맞는 것을 다시 고른다(UE에서 이름을 지운 것과 같다).
   - 지금 이름이 목록에 없으면 까닭을 붙여 맨 앞에 보인다: "(missing)", 점에 메시가 없으면 "(no mesh)", 메시를 읽지 못했으면 "(mesh not loaded)".

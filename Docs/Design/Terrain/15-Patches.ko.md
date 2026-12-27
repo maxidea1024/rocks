@@ -259,7 +259,7 @@ static Result<void> Rebind(World& world, ObjectHandle oldTerrain, Span<const Gui
 Inspector와 선택 표시는 엔진의 공용 기능을 넓혀 쓰고, 지형은 무엇을 보일지만 준다(TND39). 지형만의 칸이나 그리기 경로는 없다.
 
 - **넣기.** 컴포넌트 더하기 메뉴의 Terrain 묶음에 "Terrain Circle Height Patch"와 "Terrain Texture Patch"가 나온다.
-- **지형 고르기.** `terrain`은 레벨의 지형 Actor를 고르는 행이다(RocksStrata 29장 ST6d13, `AllowedTypes = "rocks::Terrain"`). region은 고를 수 없다. 로드되지 않은 레벨의 지형이면 "Not Loaded"다.
+- **지형 고르기.** `terrain`은 레벨의 지형 Actor를 고르는 행이다(RocksStrata 29장 ST6d16, `AllowedTypes = "rocks::Terrain"`). region은 고를 수 없다. 로드되지 않은 레벨의 지형이면 "Not Loaded"다.
 - **지형을 바꾼 뒤.** 사용자가 `terrain`을 바꾸면 `editLayer`가 같은 편집에서 따라간다(UE `SetLandscape`). undo 하나로 둘 다 돌아간다.
 
   | 새 값 | `editLayer` |

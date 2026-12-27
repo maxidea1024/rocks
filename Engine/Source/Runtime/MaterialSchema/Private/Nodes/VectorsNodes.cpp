@@ -1,6 +1,7 @@
 #include "MaterialBuiltinNodes.h"
 
 #include "MaterialDynamicPins.h"
+#include "MaterialNodeTitles.h"
 #include <MaterialSchema/Nodes/Vectors/ActorPositionProperties.generated.h>
 #include <MaterialSchema/Nodes/Vectors/ActorPositionProperties.h>
 #include <MaterialSchema/Nodes/Vectors/BoundsProperties.generated.h>
@@ -120,12 +121,14 @@ constexpr MaterialNodeDefinition VectorsDefinitions[] = {
         .Menu("Camera Vector", "Vectors", "Vectors CameraVectorWS", "Camera Vector.")
         .Features(ToMask(MaterialContextFeature::View)),
     MaterialNode("Material.ObjectPosition")
+        .Title(&OriginPositionTitle)
         .Properties(&GeneratedType<ObjectPositionProperties>::Schema)
         .Pins(ObjectPositionPins)
         .Menu("Object Position", "Vectors", "Vectors Coordinates ObjectPositionWS",
               "Object Position.")
         .Features(ToMask(MaterialContextFeature::Primitive)),
     MaterialNode("Material.ActorPosition")
+        .Title(&OriginPositionTitle)
         .Properties(&GeneratedType<ActorPositionProperties>::Schema)
         .Pins(ActorPositionPins)
         .Menu("Actor Position", "Vectors", "Vectors Coordinates ActorPositionWS", "Actor Position.")
@@ -143,6 +146,7 @@ constexpr MaterialNodeDefinition VectorsDefinitions[] = {
         .Menu("Object Local Bounds", "Vectors", "Vectors", "Object Local Bounds.")
         .Features(ToMask(MaterialContextFeature::Primitive)),
     MaterialNode("Material.Bounds")
+        .Title(&BoundsTitle)
         .Properties(&GeneratedType<BoundsProperties>::Schema)
         .Pins(BoundsPins)
         .Menu("Bounds", "Vectors", "Vectors", "Bounds.")
@@ -181,11 +185,13 @@ constexpr MaterialNodeDefinition VectorsDefinitions[] = {
         .Menu("Light Vector", "Vectors", "Vectors", "Light Vector.")
         .Features(ToMask(MaterialContextFeature::Light)),
     MaterialNode("Material.TransformVector")
+        .Title(&TransformVectorTitle)
         .Properties(&GeneratedType<TransformVectorProperties>::Schema)
         .Pins(TransformVectorPins)
         .Menu("Transform Vector", "Vectors", "Vectors Transform", "Transform Vector.")
         .Features(ToMask(MaterialContextFeature::Vertex)),
     MaterialNode("Material.TransformPosition")
+        .Title(&TransformPositionTitle)
         .Properties(&GeneratedType<TransformPositionProperties>::Schema)
         .Pins(TransformPositionPins)
         .DynamicPins(&TransformPositionDynamicPins)

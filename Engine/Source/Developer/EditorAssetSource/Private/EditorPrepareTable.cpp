@@ -97,7 +97,7 @@ private:
 
         for (const PackageDependencyEntry& dependency : entry.dependencies) {
             const CookDependencyReach reach = CookDependencyFollowed(
-                classifier.Value(), &impl_.profile, entry, dependency, false);
+                classifier.Value(), &impl_.profile, entry, dependency, false, impl_.config.index);
             if (reach == CookDependencyReach::None) {
                 continue;
             }

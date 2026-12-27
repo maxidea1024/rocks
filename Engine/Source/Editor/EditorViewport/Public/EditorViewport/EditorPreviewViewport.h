@@ -11,6 +11,7 @@
 #include <EditorFramework/DragDrop/EditorDropHint.h>
 #include <EditorFramework/Rendering/SceneViewProvider.h>
 #include <EditorFramework/Rendering/SceneViewRegistration.h>
+#include <EditorViewport/EditorPreviewAlert.h>
 #include <EditorViewport/EditorViewportInteraction.h>
 #include <EditorViewport/EditorViewportToolbar.h>
 #include <Localization/Text.h>
@@ -38,6 +39,7 @@ class EditorPreviewViewportTool;
 class EditorViewportModuleApi;
 class EditorViewportView;
 class MenuRegistry;
+class PreviewAlertStrip;
 class SceneViewRegistry;
 class ShellMenuToolBar;
 class ShellSceneRendering;
@@ -254,6 +256,9 @@ public:
     // 툴바 아래에 가로로 긴 띠를 두고 글을 가운데에 쓴다(예: 머티리얼 대신 보이는 노드의 이름). 이
     // 화면이 무엇을 보이는지 알리는 글이라 안내 글이 있어도 남는다. 빈 글이면 지운다.
     void SetBanner(Text&& text) noexcept;
+    // 띠 아래에 고칠 것을 알리는 경고 띠를 둔다(예: 머티리얼 인스턴스의 셰이더 오류). SetBanner의
+    // 글처럼 안내 글이 있어도 남는다. message가 비면 지운다.
+    void SetAlert(EditorPreviewAlert&& alert) noexcept;
     // 장면은 그려지지만 보여 줄 것(머티리얼 셰이더 등)이 아직 준비 중인가다. 참이면 앞 그림이
     // 있어도 "Preparing preview..."를 보인다. 기본은 거짓이다.
     void SetPreparing(bool preparing) noexcept;
@@ -281,6 +286,7 @@ public:
     bool IsNoticeShown() const noexcept;
     bool IsCornerTextShown() const noexcept;
     bool IsBannerShown() const noexcept;
+    bool IsAlertShown() const noexcept;
 
     // 다음 프레임에 툴바를 다시 짓는다(에셋 편집기가 더한 묶음의 글·아이콘·켜짐이 바뀐 뒤 —
     // 머티리얼 미리보기의 도형 아이콘, 메시 미리보기의 LOD). 아직 툴바가 없으면 무동작이다(지을 때
@@ -422,6 +428,9 @@ private:
     void SetCorner(CornerBox& corner, Text&& text) noexcept;
     void UpdateCornerVisibility(CornerBox& corner) noexcept;
     Result<void> BuildBanner() noexcept;
+    Result<void> BuildAlert() noexcept;
+    // 보이는 띠들을 툴바 아래에 차례로 놓고 그 아래 끝을 준다.
+    Result<float> ArrangeStrips(const ui::Geometry& geometry, float top) noexcept;
     // 보이는 두 상자를 top 아래에 놓는다.
     Result<void> ArrangeCorners(const ui::Geometry& geometry, float top) noexcept;
 
@@ -450,6 +459,7 @@ private:
     CornerBox cornerText_{};
     SharedPtr<ui::Frame> banner_{};
     SharedPtr<ui::TextLabel> bannerLabel_{};
+    UniquePtr<PreviewAlertStrip> alert_;
     SharedPtr<ui::CommandList> commands_{};
     ui::MenuFill showMenu_{};
     EditorViewportToolbarTarget toolbarTarget_{};

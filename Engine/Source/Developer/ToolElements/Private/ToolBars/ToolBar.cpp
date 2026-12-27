@@ -676,7 +676,7 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
         case ToolBarBlockKind::Button:
         case ToolBarBlockKind::Toggle: {
             if (block->command && commands_) {
-                menu.AddCommand(*block->command, *commands_, block->check, block->icon);
+                menu.AddCommand(*block->command, *commands_, block->check, block->ShownIcon());
                 break;
             }
 

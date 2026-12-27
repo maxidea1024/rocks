@@ -139,7 +139,7 @@
   - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
 - 개정 223(2026-12-25): TN12b3을 구현했다(9.8.5절).
   - New와 Resize에 "Region Grid Size" 줄을 두고, 미리보기 상자에 region의 선을 그린다. 격자만 바꾸면 `ChangeTerrainGridSize` 하나이고, component 선택은 undo와 redo를 따라온다.
-  - Inspector의 region 속성: 상속 필드는 잠그고 까닭을 툴팁에 보인다. 덮어쓰기 가능 필드는 체크 상자로 여닫는다. Inspector에 그 자리를 새로 만들었다(RocksStrata 29장 ST6d11). 그러면서 타입의 `CanEdit`가 거부한 줄은 어느 타입에서나 잠긴 모양이 되었다. 앞에는 고칠 수 있는 모양이었고 쓰기만 실패했다.
+  - Inspector의 region 속성: 상속 필드는 잠그고 까닭을 툴팁에 보인다. 덮어쓰기 가능 필드는 체크 상자로 여닫는다. Inspector에 그 자리를 새로 만들었다(RocksStrata 29장 ST6d14). 그러면서 타입의 `CanEdit`가 거부한 줄은 어느 타입에서나 잠긴 모양이 되었다. 앞에는 고칠 수 있는 모양이었고 쓰기만 실패했다.
   - "Information" 줄은 고른 Actor 자신의 값이다. 지형이 바뀌면 보이는 동안 따라온다.
   - Outliner는 region을 지형 아래에 보인다(RocksStrata 24장 개정 11).
   - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
@@ -178,7 +178,7 @@
   - 시험: 구역 경계, Halton 구역, 부드러운 법선, 음수와 비균등 scale의 기울기, 공간 순서의 상자 넓이, 손상된 map.
   - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
 - 개정 230(2026-12-25): TN11c 구현.
-  - World 기반(c1): 편집 World가 subsystem을 Tick하고 지운 Actor를 정리한다(EngineRuntime 16.9절). 저장하지 않는 임시 Actor(17.3절), `World::ViewLocations`, Outliner에 나오지 않는 Actor(RocksStrata 24장).
+  - World 기반(c1): 편집 World가 subsystem을 Tick하고 지운 Actor를 정리한다(EngineRuntime 16.10절). 저장하지 않는 임시 Actor(17.3절), `World::ViewLocations`, Outliner에 나오지 않는 Actor(RocksStrata 24장).
   - grass 수명(c2–c4, 6.8.4절): `TerrainGrassSystem`, `TerrainGrassActor`, `GrassInstancedStaticMeshComponent`, `terrain.grass.*` CVar 12개와 명령 `terrain.grass.flush`, `Terrain::SetGrassEnabled`.
   - 설계에서 바꾼 것: 컴포넌트는 지형 Actor가 아니라 지형 Actor마다 하나인 임시 Actor에 붙는다. 제외 상자 함수는 `TerrainWorldSubsystem::Grass()`에 있다.
   - 뒤로 넘긴 것: 장치 상한과 picking 제외(CM6a4b), 에디터의 우선 모드 연결(TN11d).
@@ -187,7 +187,7 @@
   - 구역마다 도는 작업은 하나다. 도는 동안 입력이 바뀌면 끝난 결과를 먼저 넣고 다시 놓는다. 앞의 규칙(버리기)으로는 제외 상자가 프레임마다 움직이는 동안 화면이 멈췄다.
   - 제외 상자가 닿은 구역은 지형의 위치와 회전도 입력이다. 지형을 옮기면 치운 자리가 따라 움직이던 것을 고쳤다.
   - Movable인 지형을 게임 중에 따라간다. 앞에서는 grass의 root가 늘 Static이라 움직이지 못했다.
-  - 편집 World의 작업 스레드(RocksStrata 24장 세부 15)와 `WorldSubsystem::NeedsEditorFrame`(EngineRuntime 16.9절). 앞에서는 에디터가 배치를 UI 스레드에서 계산했고, 화면이 쉬면 남은 grass가 놓이지 않았다.
+  - 편집 World의 작업 스레드(RocksStrata 24장 세부 15)와 `WorldSubsystem::WantsEditorFrame`(EngineRuntime 16.10절). 앞에서는 에디터가 배치를 UI 스레드에서 계산했고, 화면이 쉬면 남은 grass가 놓이지 않았다.
   - 조명 굽기와 다시 구울 물체 수가 임시 Actor를 건너뛴다(`World::IsTransientActor`, EngineRuntime 17.3절, Ignis 14.8.4절).
   - 렌더가 없는 World가 바뀐 component를 끝없이 적던 것, 먼 component의 구역까지 모두 보던 것, 지형의 자리를 얻지 못한 Tick에 grass를 지우던 것을 고쳤다.
   - 시험: `TerrainGrassInputTests.cpp`(붙들어 둔 작업 스레드, 움직이는 상자와 지형, 이동성, 렌더 다시 붙이기, 에디터 프레임, Halton variety 둘, Level 내림, 에셋 읽기).
@@ -332,7 +332,7 @@
   - 높이의 반올림을 담기와 섞기의 짝으로 나눴다(`TerrainPatchHeightRounding`). 반 칸에 놓인 패치와 음수 scale.Z에서 한 칸이 달라졌다.
   - 해상도를 줄였다는 Warning은 담은 뒤에만 남긴다. 담은 weight 패치가 없으면 패치 전체의 alpha를 그대로 둔다.
 - 개정 255(2026-12-25): TN15d의 설계 — 패치의 화면(15.11절, TND39).
-  - 지형을 고르는 행과 edit layer 목록은 Inspector의 공용 기능을 넓혀 만든다(RocksStrata 29장 ST6d13, 18.6절 `SetEntityReference`, EditorMetadata 2.6절).
+  - 지형을 고르는 행과 edit layer 목록은 Inspector의 공용 기능을 넓혀 만든다(RocksStrata 29장 ST6d16, 18.6절 `SetEntityReference`, EditorMetadata 2.6절).
   - 지형을 바꾸면 같은 편집에서 layer가 따라간다. 패치 layer가 없는 지형이면 Transaction이 닫힐 때 만든다.
   - 단추 셋, 선택 사각형, 붙지 않은 패치의 알림.
 - 개정 256(2026-12-25): 15.9·15.11절 TN15d 구현과 리뷰 반영.
@@ -343,7 +343,7 @@
 - 개정 257(2026-12-25): 14.4.1절 — 부모 머티리얼과 텍스처의 새 판을 런타임 머티리얼에 잇는다(RocksStrata 49장의 새 판 교체와 합침).
 - 개정 258(2026-12-25): 8.9.7절 — 영역을 붙일 때 이름만 있는 칠 layer에 복사본의 layer info를 넣는다(TN8이 맡았던 남은 일). 병합에서 바뀐 정점의 개발용 표시는 만들지 않는다(TND40).
 - 개정 259(2026-12-26): 6.8.4절 — TN11c에서 미룬 둘. 컴포넌트 하나의 인스턴스 수를 장치가 담는 수의 1/4 아래로 자르고(`TerrainGrassConsoleValues::LimitedTo`), grass를 에디터 picking에서 뺀다(`PrimitiveComponent::SetSelectable`, 렌더러 49.4절). 인스턴스 컴포넌트가 장면에 연결되어(EngineRuntime 43.12절 CM6a4b) grass가 화면에 나온다. 빌드와 시험 실행은 다음 묶음이다.
-- 개정 260(2026-12-26): 6.8.2절 TN11d2 — 렌더 장면으로 grass map을 그린다(`TerrainSceneGrassRenderer`). `terrain-grass`가 창 없이 장면을 연다(RocksStrata 53.3.1절). 장면이 저장된 머티리얼을 다 받기 전에는 그리지 않고, 장치를 잃거나 결과가 오지 않으면 그만둔다. 지형 편집 모드가 grass 만들기를 우선하고, 머티리얼의 "읽는 곳이 없음" Warning을 지웠다. 빌드와 시험 실행은 다음 묶음이다.
+- 개정 260(2026-12-26): 6.8.2절 TN11d2 — 렌더 장면으로 grass map을 그린다(`TerrainSceneGrassRenderer`). `terrain-grass`가 창 없이 장면을 연다(RocksStrata 55.3.1절). 장면이 저장된 머티리얼을 다 받기 전에는 그리지 않고, 장치를 잃거나 결과가 오지 않으면 그만둔다. 지형 편집 모드가 grass 만들기를 우선하고, 머티리얼의 "읽는 곳이 없음" Warning을 지웠다. 빌드와 시험 실행은 다음 묶음이다.
 - 개정 261(2026-12-26): 8.10.5절, 14.5.2절 TN8d3 — 칠 layer의 썸네일(TND41). layer 하나만 칠한 파생 머티리얼을 Strata 썸네일 서비스가 구에 그린다. 번역기가 weight 1로 정한 layer(`FullLayerWeight`)를 상수로 접는다. 빌드와 시험 실행은 다음 묶음이다.
 - 개정 262(2026-12-26): 4.7절 TN15e 설계 — 머티리얼로 만드는 충돌(TND42). 물리 머티리얼 출력과 World Position Offset을 grass map과 한 번에 그려 충돌에 넣는다. 설계 리뷰를 반영했다: 충돌의 낡음은 생성 키가 아니라 값의 해시로 보고, 쓰는 물리 머티리얼을 리플렉션 필드로 두어 게임에 쿠킹되게 하고, 지형 속성 둘을 component 너겟 키에 넣고, 안에 든 레벨의 물리 머티리얼을 바깥 레벨의 키에 넣는다.
 - 개정 263(2026-12-26): 16장 TN15f 설계 — Polyte 지형(TND43–TND46). 지형 묶음의 메시를 레벨을 Build 원본으로 하는 파생 정적 메시로 만들고, heightmap 경로와의 전환은 렌더러가 view와 묶음마다 정한다. 저장된 높이의 해시가 다르면 쓰지 않는다.

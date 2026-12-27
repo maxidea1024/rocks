@@ -38,6 +38,7 @@ Result<void> PropertyGridCategoryRow::Bind(PropertyGrid& grid, const PropertyGri
     }
 
     ClearStack(*stack_);
+    header_.Reset();
     // 범주 이름은 원본의 Text다(메타데이터 범주 — 언어를 바꾸면 다시 푼다, Docs/Design/Localization
     // 6.2절 "LZ5a3 구현 규칙").
     auto name = MakeGridLabel(allocator, grid.SharedShaper(), node.item.displayName.text,
@@ -69,6 +70,9 @@ Result<void> PropertyGridCategoryRow::Bind(PropertyGrid& grid, const PropertyGri
     if (built && header.Value()) {
         built = stack_->TryAddSlot(
             header.Value(), {.rule = StackSizeRule::Fill, .alignment = StackAlignment::Center});
+        if (built) {
+            header_ = header.Value();
+        }
     }
 
     highlightName_ = !grid.SearchWords().IsEmpty() && node.matched;
@@ -86,6 +90,7 @@ void PropertyGridCategoryRow::Unbind() noexcept {
     }
 
     name_.Reset();
+    header_.Reset();
     highlightName_ = false;
     PropertyGridRow::Unbind();
 }
@@ -132,6 +137,22 @@ PointerReply PropertyGridCategoryRow::OnPointerEvent(const PointerEvent& event) 
     }
 
     return PropertyGridRow::OnPointerEvent(event);
+}
+
+DragOverReply PropertyGridCategoryRow::OnDragOver(const DragEvent& event) noexcept {
+    return header_ ? header_->OnDragOver(event) : PropertyGridRow::OnDragOver(event);
+}
+
+void PropertyGridCategoryRow::OnDragLeave(const DragEvent& event) noexcept {
+    if (header_) {
+        header_->OnDragLeave(event);
+    }
+
+    PropertyGridRow::OnDragLeave(event);
+}
+
+bool PropertyGridCategoryRow::OnDrop(const DragEvent& event) noexcept {
+    return header_ ? header_->OnDrop(event) : PropertyGridRow::OnDrop(event);
 }
 
 AccessibleRole PropertyGridCategoryRow::GetAccessibleRole() const noexcept {

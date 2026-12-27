@@ -9,6 +9,9 @@
 #include <Material/EngineMaterialIds.h>
 #include <Platform/Memory.h>
 #include <RenderBase/CookedTexture.h>
+#include <RenderBase/EngineShaderHost.h>
+#include <RenderBase/ShaderSet.h>
+#include <ShaderCore/ShaderFormatTypes.h>
 #include <RenderData/SceneBufferLimits.h>
 #include <World/World.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
@@ -567,6 +570,10 @@ void RenderSceneConnection::RetireLaneTexture(render::RenderHandle texture) noex
         Log::Warning(LogRenderSceneConnection, "Lane texture could not be retired: {Error}",
                      ErrorCodeName(retired.Error()));
     }
+}
+
+bool RenderSceneConnection::UsesAssetManager(const AssetManager& manager) const noexcept {
+    return resources_.UsesAssetManager(manager);
 }
 
 bool RenderSceneConnection::FindMesh(const RenderMeshKey& mesh,
@@ -1384,6 +1391,21 @@ bool RenderSceneConnection::IsWaitingForMaterialShaders() const noexcept {
 uint32 RenderSceneConnection::MaxSceneInstances() const noexcept {
     const graphics::DeviceLimits& limits = lane_.Caps().limits;
     return render::SceneInstanceLimit(limits.texelBufferElements, limits.bufferBytes);
+}
+
+uint64 RenderSceneConnection::ShaderLibraryRevision() const noexcept {
+    const render::ShaderProvider* provider =
+        shaderHost_ != nullptr ? shaderHost_->Provider() : nullptr;
+    if (provider == nullptr ||
+        shaderHost_->ProjectBundles().Source() != render::ProjectBundleSource::Provider) {
+        return 0;
+    }
+
+    char format[shader::MaxShaderFormatIdBytes];
+    shaderHost_->ProjectBundles().CopyFormatId(format);
+    // 둘 다 오르기만 하므로 합도 어느 한쪽이 바뀔 때마다 오른다.
+    return provider->LibraryRevision(StringView(format), shader::ShaderLibraryKind::Engine) +
+           provider->LibraryRevision(StringView(format), shader::ShaderLibraryKind::Project);
 }
 
 bool RenderSceneConnection::IsReady() const noexcept {

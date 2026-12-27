@@ -33,6 +33,108 @@
 // 연결은 RS1·CR16이다.
 namespace rocks {
 
+namespace {
+
+// data의 index번부터 values를 쓴다. 모자란 앞쪽은 0으로 채운다. 값이 바뀌었는지를 준다. 실패하면
+// data는 그대로다. values는 data의 일부여도 된다.
+Result<bool> WriteCustomPrimitiveData(Array<float>& data, usize index,
+                                      Span<const float> values) noexcept {
+    constexpr usize Limit = PrimitiveComponent::MaxCustomPrimitiveDataFloats;
+    if (index > Limit || values.Size() > Limit - index) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // data가 자라면 values가 가리키는 자리가 사라질 수 있어 먼저 옮겨 둔다.
+    float copied[Limit];
+    for (usize at = 0; at < values.Size(); ++at) {
+        if (!math::IsFinite(values[at])) {
+            return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        copied[at] = values[at];
+    }
+
+    const usize end = values.IsEmpty() ? 0 : index + values.Size();
+    bool changed = data.Size() < end;
+    if (changed) {
+        if (auto reserved = data.TryReserve(end); !reserved) {
+            return Result<bool>::Failure(reserved.Error());
+        }
+
+        while (data.Size() < end) {
+            // 자리를 잡아 두어 실패하지 않는다.
+            if (auto added = data.TryPushBack(0.0f); !added) {
+                return Result<bool>::Failure(added.Error());
+            }
+        }
+    }
+
+    for (usize at = 0; at < values.Size(); ++at) {
+        changed = changed || data[index + at] != copied[at];
+        data[index + at] = copied[at];
+    }
+
+    return Result<bool>::Success(changed);
+}
+
+} // namespace
+
+Result<void> PrimitiveComponent::SetCustomPrimitiveData(usize index,
+                                                        Span<const float> values) noexcept {
+    if (!hasCustomPrimitiveDataOverride_) {
+        customPrimitiveDataOverride_.Clear();
+        if (auto copied = customPrimitiveDataOverride_.TryAppend(DefaultCustomPrimitiveData());
+            !copied) {
+            return copied;
+        }
+    }
+
+    auto written = WriteCustomPrimitiveData(customPrimitiveDataOverride_, index, values);
+    if (!written) {
+        return Result<void>::Failure(written.Error());
+    }
+
+    hasCustomPrimitiveDataOverride_ = hasCustomPrimitiveDataOverride_ || !values.IsEmpty();
+    if (written.Value()) {
+        MarkRenderStateDirtyIfPresent();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrimitiveComponent::SetDefaultCustomPrimitiveData(usize index,
+                                                               Span<const float> values) noexcept {
+    auto written = WriteCustomPrimitiveData(customPrimitiveData_, index, values);
+    if (!written) {
+        return Result<void>::Failure(written.Error());
+    }
+
+    if (!written.Value()) {
+        return Result<void>::Success();
+    }
+
+    DropCustomPrimitiveDataOverride();
+    MarkRenderStateDirtyIfPresent();
+    return NotifyChanged<&PrimitiveComponent::customPrimitiveData_>();
+}
+
+void PrimitiveComponent::ResetCustomPrimitiveData() noexcept {
+    if (hasCustomPrimitiveDataOverride_) {
+        DropCustomPrimitiveDataOverride();
+        MarkRenderStateDirtyIfPresent();
+    }
+}
+
+void PrimitiveComponent::DropCustomPrimitiveDataOverride() noexcept {
+    hasCustomPrimitiveDataOverride_ = false;
+    customPrimitiveDataOverride_.Clear();
+}
+
+void PrimitiveComponent::OnCustomPrimitiveDataAssigned() noexcept {
+    DropCustomPrimitiveDataOverride();
+    DeferEditEffect(EditEffect::Render);
+}
+
 Result<void> PrimitiveComponent::SetMinDrawDistance(float distance) noexcept {
     if (!component_checks::NonNegative(distance)) {
         return component_checks::Invalid();

@@ -2,7 +2,7 @@
 #include "ReferenceValueEditor.h"
 
 // 객체를 가리키는 값 칸이다(객체 참조와 엔티티 참조 — Docs/Design/RocksStrata 29장 ST6b3d 세부 4,
-// ST6d13. UE SPropertyMenuActorPicker·
+// ST6d16. UE SPropertyMenuActorPicker·
 // SPropertyEditorAsset의 Actor 모양: 콤보, Use Selected, Select Actor in the viewport).
 namespace rocks::editor {
 

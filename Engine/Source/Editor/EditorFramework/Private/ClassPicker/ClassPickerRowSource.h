@@ -6,7 +6,7 @@ namespace rocks::editor {
 
 class ClassPickerList;
 
-// 클래스 고르기 목록의 줄 소스다(Docs/Design/RocksStrata 54.4절). 키는 ClassPickerList::KeyAt이다.
+// 클래스 고르기 목록의 줄 소스다(Docs/Design/RocksStrata 56.4절). 키는 ClassPickerList::KeyAt이다.
 // UI 스레드 전용이다.
 class ClassPickerRowSource final : public ui::TableRowSource {
 public:

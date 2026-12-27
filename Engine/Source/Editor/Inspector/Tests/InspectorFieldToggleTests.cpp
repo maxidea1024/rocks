@@ -12,7 +12,7 @@
 #include <UiFramework/Layout/Overlay.h>
 #include <WorldTestFixtures/CommandFixture.generated.h>
 
-// 필드 행의 잠금과 배치가 여닫는 체크 상자 시험이다(Docs/Design/RocksStrata 29장 ST6d11 — 창
+// 필드 행의 잠금과 배치가 여닫는 체크 상자 시험이다(Docs/Design/RocksStrata 29장 ST6d14 — 창
 // 없이): 타입의 CanEdit가 거부한 행은 읽기 전용이다, 상자의 세 상태, 잠긴 행에서도 상자와
 // 되돌리기가 불린다, 안내는 설정 화면 hook의 안내 뒤다, 마지막 기록이 이긴다.
 #if ROCKS_WITH_EDITOR_DATA

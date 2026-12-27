@@ -20,7 +20,7 @@ struct ClassChoice;
 // 줄 높이다(컴포넌트 더하기 목록과 같다).
 inline constexpr float ClassPickerRowHeight = 22.0f;
 
-// 클래스 고르기 목록의 줄이다(Docs/Design/RocksStrata 54.4절): [클래스 아이콘] [이름]. 목록이 줄을
+// 클래스 고르기 목록의 줄이다(Docs/Design/RocksStrata 56.4절): [클래스 아이콘] [이름]. 목록이 줄을
 // 다시 쓰므로 Bind가 클래스를 바꾼다. 고른 줄의 바탕은 목록이 칠한다. UI 스레드 전용이다.
 class ClassPickerRow final : public ui::Element {
     ROCKS_UI_ELEMENT(ClassPickerRow, ui::Element)

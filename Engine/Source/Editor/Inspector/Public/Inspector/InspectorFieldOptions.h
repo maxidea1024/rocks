@@ -8,8 +8,8 @@
 
 namespace rocks::editor {
 
-// 배치가 String·Name·Guid 필드 하나에 주는 후보 목록이다(Docs/Design/RocksStrata 29장 ST6d12,
-// Guid는 ST6d13). 후보가
+// 배치가 String·Name·Guid 필드 하나에 주는 후보 목록이다(Docs/Design/RocksStrata 29장 ST6d15,
+// Guid는 ST6d16). 후보가
 // 다른 에셋에 있어 필드의 타입이 후보 함수(Options)로 낼 수 없을 때 쓴다.
 // InspectorLayoutBuilder::SetFieldOptions에 넘긴다.
 //

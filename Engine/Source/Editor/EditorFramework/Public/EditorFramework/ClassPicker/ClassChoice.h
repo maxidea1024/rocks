@@ -6,7 +6,7 @@
 
 namespace rocks::editor {
 
-// 고를 수 있는 클래스 하나다(Docs/Design/RocksStrata 54.3절 — CollectClassChoices).
+// 고를 수 있는 클래스 하나다(Docs/Design/RocksStrata 56.3절 — CollectClassChoices).
 struct ClassChoice {
     TypeId type{};
     // 표시 이름이다.

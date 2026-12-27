@@ -9,6 +9,10 @@
 #include <CurveAssets/ColorCurveAsset.h>
 #include <CurveAtlas/ColorCurveAtlas.generated.h>
 #include <CurveAtlas/ColorCurveAtlas.h>
+#include <EditorMaterial/MaterialInstanceObject.generated.h>
+#include <EditorMaterial/MaterialInstanceObject.h>
+#include <EditorMaterial/MaterialParameterObject.generated.h>
+#include <EditorMaterial/MaterialParameterObject.h>
 #include <Inspector/InspectorAssetReferenceCell.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Material/Material.generated.h>
@@ -66,9 +70,10 @@ using material::MaterialNodeDefinition;
 constexpr StringView ReferenceAssetMember = "assetId";
 constexpr StringView ReferenceClassMember = "expectedClass";
 constexpr StringView PreviewMeshField = "mesh";
+constexpr StringView InstancePreviewMeshField = "previewMesh";
 
 // 노드 정의가 역할로 선언하지 않는 참조 필드 하나다(머티리얼 에셋의 필드, 역할을 선언할 수 없는
-// 배열, 쿠킹 입력이 아닌 곡선).
+// 배열, 쿠킹 입력이 아닌 곡선, 인스턴스 창의 대리 객체).
 struct ReferenceField {
     const TypeSchema& (*schema)() noexcept;
     StringView field;
@@ -186,6 +191,25 @@ Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
          GeneratedType<MaterialBase>::Id()},
         {&GeneratedType<MaterialInstance>::Schema, "virtualizedGeometryOverride",
          GeneratedType<MaterialBase>::Id()},
+        {&GeneratedType<MaterialInstanceObject>::Schema, "parent",
+         GeneratedType<MaterialBase>::Id()},
+        {&GeneratedType<MaterialInstanceObject>::Schema, "physicalMaterial",
+         GeneratedType<PhysicalMaterial>::Id()},
+        {&GeneratedType<MaterialInstanceObject>::Schema, "subsurfaceProfile",
+         GeneratedType<SubsurfaceProfile>::Id()},
+        {&GeneratedType<MaterialInstanceObject>::Schema, "toonProfile",
+         GeneratedType<ToonProfile>::Id()},
+        {&GeneratedType<MaterialInstanceObject>::Schema, "polyteMaterial",
+         GeneratedType<MaterialBase>::Id()},
+        {&GeneratedType<MaterialInstanceObject>::Schema, InstancePreviewMeshField,
+         GeneratedType<Asset>::Id()},
+        {&GeneratedType<MaterialInstanceObject>::Schema, "functionParent",
+         GeneratedType<MaterialFunctionBase>::Id()},
+        {&GeneratedType<MaterialParameterObject>::Schema, "texture", GeneratedType<Texture>::Id()},
+        {&GeneratedType<MaterialParameterObject>::Schema, "sparseVolumeTexture",
+         GeneratedType<SparseVolumeTexture>::Id()},
+        {&GeneratedType<MaterialParameterObject>::Schema, "curve",
+         GeneratedType<ColorCurveAsset>::Id()},
     };
     for (const ReferenceField& entry : fields) {
         if (IsField(entry.schema(), entry.field, field)) {
@@ -200,9 +224,10 @@ const FieldEditorMeta* MaterialReferenceFilters(const Guid& field) noexcept {
     static const Guid meshes[] = {GeneratedType<StaticMesh>::Id(),
                                   GeneratedType<SkeletalMesh>::Id()};
     static const FieldEditorMeta filters{.allowedTypes = Span<const Guid>(meshes)};
-    return IsField(GeneratedType<MaterialPreviewSettings>::Schema(), PreviewMeshField, field)
-               ? &filters
-               : nullptr;
+    const bool takesMesh =
+        IsField(GeneratedType<MaterialPreviewSettings>::Schema(), PreviewMeshField, field) ||
+        IsField(GeneratedType<MaterialInstanceObject>::Schema(), InstancePreviewMeshField, field);
+    return takesMesh ? &filters : nullptr;
 }
 
 Result<void> RegisterMaterialReferenceCell(InspectorValueEditors& editors) noexcept {

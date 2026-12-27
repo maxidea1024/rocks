@@ -53,6 +53,26 @@ bool PropertyWriterFitsSigned(ValueKind kind, int64 value) noexcept {
     }
 }
 
+// 두 필드의 값을 wire 그대로 옮길 수 있는지다.
+bool PropertyWriterSameType(const FieldSchema& from, const FieldSchema& to) noexcept {
+    const auto same = [](const ValueType& left, const ValueType& right) noexcept {
+        return left.kind == right.kind && left.type == right.type;
+    };
+    return from.value.kind != ValueKind::Opaque && same(from.value, to.value) &&
+           same(from.element, to.element) && same(from.key, to.key) &&
+           from.maxElements <= to.maxElements;
+}
+
+bool PropertyWriterHasName(Span<const StringView> names, StringView name) noexcept {
+    for (const StringView candidate : names) {
+        if (candidate == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 NodePropertyWriter::NodePropertyWriter(Allocator& allocator, const TypeSchema& schema) noexcept
@@ -417,6 +437,39 @@ Result<void> NodePropertyWriter::CopyField(StringView field, NodePropertyReader&
     }
 
     return Store(index.Value(), found.Value()->wireType, found.Value()->payload);
+}
+
+Result<void> NodePropertyWriter::CopyMatchingFields(NodePropertyReader& source,
+                                                    Span<const StringView> except) noexcept {
+    if (source.StoredVersion() != source.Schema().version) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    for (const FieldSchema& from : source.Schema().fields) {
+        const StringView name(from.name.Data(), from.name.Size());
+        const auto index = Prepare(name);
+        // 이 종류에 없거나 이미 쓴 필드다.
+        if (!index || PropertyWriterHasName(except, name) ||
+            !PropertyWriterSameType(from, schema_->fields[index.Value()])) {
+            continue;
+        }
+
+        auto found = source.Find(name);
+        if (!found) {
+            return Result<void>::Failure(found.Error());
+        }
+
+        if (!found.Value()) {
+            continue;
+        }
+
+        if (auto stored = Store(index.Value(), found.Value()->wireType, found.Value()->payload);
+            !stored) {
+            return stored;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<Array<uint8>> NodePropertyWriter::Finish() const noexcept {

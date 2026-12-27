@@ -3,9 +3,10 @@
 #include "GraphNodeLayer.h"
 #include "GraphOverlayLayer.h"
 #include "GraphViewClipboard.h"
-#include "GraphWireLayer.h"
 #include "GraphViewLog.h"
+#include "GraphWireLayer.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -20,6 +21,7 @@
 #include <UiCore/PaintList.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/PlainLabel.h>
 
 namespace rocks::editor {
 
@@ -112,14 +114,15 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), defaultVisuals_(allocator),
       diagnostics_(allocator), nodes_(allocator), dirtyNodes_(allocator), edgeOps_(allocator),
       loggedPinFailures_(allocator), staleWireNodes_(allocator), staleLookNodes_(allocator),
-      states_(allocator), gridLines_(allocator), selection_(allocator), preview_(allocator),
-      commentSelection_(allocator), commentPreview_(allocator), shownSelection_(allocator),
-      dragNodes_(allocator), dragComments_(allocator), connectPins_(allocator),
-      connectChecks_(allocator), connectMessages_(allocator), connectTexts_(allocator),
-      connectDimmed_(allocator), menuPins_(allocator), menuEntries_(allocator),
-      contextLinks_(allocator), contextLinkNodes_(allocator), contextBreakLabels_(allocator),
-      contextJumpLabels_(allocator), contextStraightenLabels_(allocator),
-      selectionScratch_(allocator), platform_(GraphViewClipboard()), loggedPinValues_(allocator) {
+      fadedItems_(allocator), unusedNodes_(allocator), states_(allocator), gridLines_(allocator),
+      selection_(allocator), preview_(allocator), commentSelection_(allocator),
+      commentPreview_(allocator), shownSelection_(allocator), dragNodes_(allocator),
+      dragComments_(allocator), connectPins_(allocator), connectChecks_(allocator),
+      connectMessages_(allocator), connectTexts_(allocator), connectDimmed_(allocator),
+      menuPins_(allocator), menuEntries_(allocator), contextLinks_(allocator),
+      contextLinkNodes_(allocator), contextBreakLabels_(allocator), contextJumpLabels_(allocator),
+      contextStraightenLabels_(allocator), selectionScratch_(allocator),
+      platform_(GraphViewClipboard()), loggedPinValues_(allocator) {
     SetClipToBounds(true);
     // 주석 층이 맨 아래다(GD-V90 — 격자 위, 연결선 아래).
     auto comments = SharedPtr<GraphCommentLayer>::TryMake(allocator, allocator, shaper_);
@@ -182,41 +185,38 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
 
     overlayLayer_ = overlay.Value();
     // 노드 생성 메뉴 자리 anchor다(맨 뒤 자식 — 보이지 않고 누름을 받지 않는다, 11.4.7절 GD-V49).
-    auto anchor = ui::MenuAnchor::MakeContextAnchor(allocator);
-    if (!anchor) {
-        Log::Error(LogGraphView, "A graph canvas could not create its node menu anchor ({Error})",
-                   ErrorCodeName(anchor.Error()));
-        return;
-    }
-
-    anchor.Value()->SetMenuFactory(
-        ui::MenuAnchor::MenuFactory::CreateRaw(this, &GraphCanvas::MakeActionMenu));
-    if (auto added = TryAddChild(anchor.Value()); !added) {
-        Log::Error(LogGraphView, "A graph canvas could not attach its node menu anchor ({Error})",
-                   ErrorCodeName(added.Error()));
-        return;
-    }
-
-    actionAnchor_ = anchor.Value();
+    actionAnchor_ = AddMenuAnchor(
+        ui::MenuAnchor::MenuFactory::CreateRaw(this, &GraphCanvas::MakeActionMenu), "node menu");
     // 노드·핀 문맥 메뉴 자리 anchor다(노드 생성 메뉴와 따로 — 11.4.7절 NG5e2b).
-    auto context = ui::MenuAnchor::MakeContextAnchor(allocator);
-    if (!context) {
-        Log::Error(LogGraphView,
-                   "A graph canvas could not create its context menu anchor ({Error})",
-                   ErrorCodeName(context.Error()));
-        return;
+    contextAnchor_ =
+        AddMenuAnchor(ui::MenuAnchor::MenuFactory::CreateRaw(this, &GraphCanvas::MakeContextMenu),
+                      "context menu");
+    // 호스트 팝업 자리 anchor다(OpenPopup — 11.4.7절 GD-V145).
+    popupAnchor_ = AddMenuAnchor(
+        ui::MenuAnchor::MenuFactory::CreateRaw(this, &GraphCanvas::TakePopup), "popup");
+    if (popupAnchor_.Get() != nullptr) {
+        popupAnchor_->SetOnOpenChanged(
+            Delegate<void(bool)>::CreateRaw(this, &GraphCanvas::OnPopupOpenChanged));
+    }
+}
+
+SharedPtr<ui::MenuAnchor> GraphCanvas::AddMenuAnchor(ui::MenuAnchor::MenuFactory&& factory,
+                                                     StringView what) noexcept {
+    auto anchor = ui::MenuAnchor::MakeContextAnchor(allocator_);
+    if (!anchor) {
+        Log::Error(LogGraphView, "A graph canvas could not create its {Menu} anchor ({Error})",
+                   what, ErrorCodeName(anchor.Error()));
+        return {};
     }
 
-    context.Value()->SetMenuFactory(
-        ui::MenuAnchor::MenuFactory::CreateRaw(this, &GraphCanvas::MakeContextMenu));
-    if (auto added = TryAddChild(context.Value()); !added) {
-        Log::Error(LogGraphView,
-                   "A graph canvas could not attach its context menu anchor ({Error})",
-                   ErrorCodeName(added.Error()));
-        return;
+    anchor.Value()->SetMenuFactory(Move(factory));
+    if (auto added = TryAddChild(anchor.Value()); !added) {
+        Log::Error(LogGraphView, "A graph canvas could not attach its {Menu} anchor ({Error})",
+                   what, ErrorCodeName(added.Error()));
+        return {};
     }
 
-    contextAnchor_ = context.Value();
+    return Move(anchor.Value());
 }
 
 GraphCanvas::~GraphCanvas() noexcept {
@@ -244,12 +244,11 @@ GraphCanvas::~GraphCanvas() noexcept {
         model_->RemoveListener(*this);
     }
 
-    if (actionAnchor_.Get() != nullptr) {
-        actionAnchor_->DisconnectMenu();
-    }
-
-    if (contextAnchor_.Get() != nullptr) {
-        contextAnchor_->DisconnectMenu();
+    for (const SharedPtr<ui::MenuAnchor>* anchor :
+         {&actionAnchor_, &contextAnchor_, &popupAnchor_}) {
+        if (anchor->Get() != nullptr) {
+            (*anchor)->DisconnectMenu();
+        }
     }
 }
 
@@ -260,15 +259,18 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     CloseCommentRename(true, CommentRenameFocused());
     ClearSelection();
     SetMarkedPin({});
-    // 메뉴 항목은 옛 문서·등록표를 빌린다.
+    // 메뉴 항목은 옛 문서·등록표를 빌린다. 팝업은 옛 그래프의 것이다.
     CloseActionMenu();
     CloseContextMenu();
+    ClosePopup();
     if (model_.Get() != nullptr) {
         model_->RemoveListener(*this);
     }
 
     model_ = SharedPtr<GraphViewModel>();
     states_.Clear();
+    fadedItems_.Clear();
+    unusedNodes_.Clear();
     graph_ = Guid{};
     view_ = GraphViewTransform{};
     fitPending_ = false;
@@ -342,6 +344,7 @@ Result<void> GraphCanvas::SetGraph(Guid graph) noexcept {
     SetMarkedPin({});
     CloseActionMenu();
     CloseContextMenu();
+    ClosePopup();
     jumpPending_.Reset();
     fitSelectionPending_ = false;
     pastePoint_.Reset();
@@ -426,17 +429,14 @@ Vec2 GraphCanvas::ComputeDesiredSize(float) const noexcept {
 Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
     SetGeometry(geometry);
     // 메뉴 자리 anchor는 원점에 크기 0이다(지점은 OpenAt이 준다 — UiToolkit 26.9절).
-    if (actionAnchor_.Get() != nullptr) {
-        if (auto placed =
-                actionAnchor_->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
-            !placed) {
-            return placed;
+    for (const SharedPtr<ui::MenuAnchor>* anchor :
+         {&actionAnchor_, &contextAnchor_, &popupAnchor_}) {
+        if (anchor->Get() == nullptr) {
+            continue;
         }
-    }
 
-    if (contextAnchor_.Get() != nullptr) {
         if (auto placed =
-                contextAnchor_->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
+                (*anchor)->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
             !placed) {
             return placed;
         }
@@ -571,6 +571,33 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
 
     overlayLayer_->SetMarquee(marquee);
     return overlayLayer_->Arrange(geometry.MakeChild(geometry.size, {}, {}, {}));
+}
+
+void GraphCanvas::SetCornerText(const Text& text) noexcept {
+    if (overlayLayer_.Get() == nullptr) {
+        return;
+    }
+
+    SharedPtr<ui::TextLabel> label;
+    if (!text.IsEmpty()) {
+        auto made = ui::MakeStyledLabel(allocator_, shaper_, text, GraphCornerTextFont);
+        if (!made) {
+            Log::Warning(LogGraphView, "A graph canvas could not create its corner text ({Error})",
+                         ErrorCodeName(made.Error()));
+        } else {
+            label = Move(made.Value());
+            label->SetColor(GraphCornerTextColor);
+        }
+    }
+
+    if (auto placed = overlayLayer_->SetCorner(label); !placed) {
+        Log::Warning(LogGraphView, "A graph canvas could not attach its corner text ({Error})",
+                     ErrorCodeName(placed.Error()));
+    }
+}
+
+const ui::TextLabel* GraphCanvas::CornerLabel() const noexcept {
+    return overlayLayer_.Get() != nullptr ? overlayLayer_->Corner().Get() : nullptr;
 }
 
 Result<void> GraphCanvas::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
@@ -807,6 +834,7 @@ void GraphCanvas::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool)
 void GraphCanvas::OnModelClosed() noexcept {
     CloseActionMenu();
     CloseContextMenu();
+    ClosePopup();
     // 연결 drag는 끝낸다(이을 문서가 없다 — capture는 버튼을 뗄 때 놓는다).
     if (leftGesture_ == LeftGesture::Connect) {
         Log::Info(LogGraphView,
@@ -897,6 +925,7 @@ void GraphCanvas::ResolveGraph() noexcept {
     // 메뉴도 닫는다.
     CloseActionMenu();
     CloseContextMenu();
+    ClosePopup();
     states_.Remove(graph_);
     graph_ = Guid{};
     if (next == Guid{}) {
@@ -1045,6 +1074,35 @@ void GraphCanvas::SetWireShape(GraphWireShape shape) noexcept {
     InvalidatePaint();
 }
 
+Result<void> GraphCanvas::SetUnusedNodes(Span<const Guid> nodes) noexcept {
+    HashSet<Guid> next(allocator_);
+    if (auto reserved = next.Reserve(nodes.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const Guid& node : nodes) {
+        if (auto added = next.Add(Guid(node)); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    // 바뀐 노드만 다시 채운다. 다른 노드의 입력 중인 칸은 그대로다.
+    for (const Guid& node : unusedNodes_) {
+        if (!next.Contains(node)) {
+            MarkNodeDirty(node, GraphNodeDirtyFill);
+        }
+    }
+
+    for (const Guid& node : next) {
+        if (!unusedNodes_.Contains(node)) {
+            MarkNodeDirty(node, GraphNodeDirtyFill);
+        }
+    }
+
+    unusedNodes_ = Move(next);
+    return Result<void>::Success();
+}
+
 Result<void>
 GraphCanvas::SetDiagnostics(Span<const nodegraph::GraphDiagnostic> diagnostics) noexcept {
     HashMap<Guid, DiagnosticMark> next(allocator_);
@@ -1179,6 +1237,18 @@ bool GraphCanvas::HitTestNodes(Vec2 panelPoint, GraphHit& hit) const noexcept {
 
     if (layout.hasPreviewButton && BoxContains(layout.previewButton, local)) {
         hit.kind = GraphHitKind::PreviewButton;
+    }
+
+    if (layout.hasMenuButton && BoxContains(layout.menuButton, local)) {
+        hit.kind = GraphHitKind::MenuButton;
+    }
+
+    if (layout.addInput.isShown && BoxContains(layout.addInput.box, local)) {
+        hit.kind = GraphHitKind::AddInputButton;
+    }
+
+    if (layout.addOutput.isShown && BoxContains(layout.addOutput.box, local)) {
+        hit.kind = GraphHitKind::AddOutputButton;
     }
 
     return true;
@@ -1864,6 +1934,7 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
     entry.element->SetGraphPosition(layout != nullptr ? layout->position : Vec2{});
     entry.element->SetSelected(ShownSelected(node.id));
     entry.element->SetPreviewed(node.id == previewedNode_);
+    (void)entry.element->SetRenderOpacity(IsFaded(node.id) ? GraphFadedOpacity : 1.0f);
     entry.showAdvanced = layout != nullptr && layout->showAdvanced;
     entry.collapsed = layout == nullptr || layout->collapsed;
     entry.bubbleVisible = layout != nullptr && layout->bubbleVisible;
@@ -1888,7 +1959,10 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
                                       model_.Get() == nullptr || model_->IsReadOnly(),
                                       pinPresenter_.Get(),
                                       bodySource_.Get(),
-                                      onPreviewNode_.IsBound()};
+                                      onPreviewNode_.IsBound(),
+                                      IsUnused(node.id),
+                                      controls_.Get(),
+                                      innerPins_.Get()};
     GraphNodeContent content(allocator_);
     if (auto built = BuildGraphNodeContent(allocator_, input, content); !built) {
         // 부른 쪽(SyncNodes)이 로그를 남기고 다음 배치에서 전부 다시 만든다.
@@ -1897,6 +1971,7 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
 
     LogPinValueIssues(content);
     entry.element->SetPinValueHost(this, platform_);
+    entry.element->SetInnerPinHost(this);
 
     if (content.issue == GraphNodeIssue::PinsFailed && !loggedPinFailures_.Contains(node.id)) {
         (void)loggedPinFailures_.Insert(Guid(node.id), true);

@@ -37,7 +37,7 @@ constexpr StringView StrataCommandProjectArgument = "--project=";
 // 옵션 인자 접두다. 이것으로 시작하지 않는 인자는 Launch가 푼 프로젝트 위치 인자다(Launch
 // StartProject와 같은 규칙).
 constexpr StringView StrataCommandOptionPrefix = "--";
-// 설정 대입 인자 접두다. 기능 모듈의 명령에서는 `--graphics=`와 함께 호스트가 쓴다(53.3절).
+// 설정 대입 인자 접두다. 기능 모듈의 명령에서는 `--graphics=`와 함께 호스트가 쓴다(55.3절).
 constexpr StringView StrataCommandSetArgument = "--set=";
 // 모르는 명령 오류에 싣는 명령 이름 목록의 처음 크기다(넘치면 할당한다).
 constexpr usize StrataCommandNamesBytes = 256;
@@ -275,7 +275,7 @@ EditorShell* LoadCommandShell(ModuleLoader& modules) noexcept {
     return shell;
 }
 
-// 장면을 그리는 명령의 그래픽 backend를 싣고 셰이더 타입 등록을 닫는다(53.3절 6). 까닭은 Error
+// 장면을 그리는 명령의 그래픽 backend를 싣고 셰이더 타입 등록을 닫는다(55.3절 6). 까닭은 Error
 // 로그에 있다.
 bool PrepareCommandGraphics(ModuleLoader& modules, graphics::Backend backend,
                             StrataGraphicsBackends& backends,
@@ -285,7 +285,7 @@ bool PrepareCommandGraphics(ModuleLoader& modules, graphics::Backend backend,
            static_cast<bool>(shaderHost.Freeze());
 }
 
-// 기능 모듈이 등록한 명령을 셸로 돌린다(53.3절).
+// 기능 모듈이 등록한 명령을 셸로 돌린다(55.3절).
 int RunShellCommand(launch::ApplicationContext& context, StringView name,
                     Array<StringView>& args) noexcept {
     Allocator& allocator = context.DefaultAllocator();

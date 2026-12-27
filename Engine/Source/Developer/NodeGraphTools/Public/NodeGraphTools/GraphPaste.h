@@ -2,6 +2,7 @@
 
 #include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphDiagnostic.h>
+#include <NodeGraph/GraphIdMapping.h>
 #include <NodeGraph/GraphIdSource.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <NodeGraphTools/GraphText.h>
@@ -46,12 +47,6 @@ enum class GraphPasteCode : uint32 {
     // 노드 데이터가 InsertNode 규칙을 어긴다(키 None·중복, 고아 핀 방향·가림, 재경유의 고아 핀,
     // 활성 상태, 입력 기본값이 현재 입력 핀이 아님, 대상 그래프에서 핀 계산 실패).
     NodeData
-};
-
-// 옛 id → 새 id다.
-struct GraphIdMapping {
-    Guid from;
-    Guid to;
 };
 
 // 붙여넣기 옵션이다. targetAsset은 대상 문서의 에셋 id(조각의 sourceAsset과 같고 0이 아니면 같은

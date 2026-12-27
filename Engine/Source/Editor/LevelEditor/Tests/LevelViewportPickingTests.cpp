@@ -1258,8 +1258,8 @@ TEST(LevelSelectionOutline_FollowsDocumentEdits) {
     CHECK(outline.Marked().Size() == 1);
 }
 
-// 레벨이 바뀜: 옛 World·문서가 구독이 걸린 채 부서진 뒤 대상 없이 걸면 옛 문서를 건드리지 않고
-// 잊는다. 새 레벨에 걸면 그 선택만 표시한다(옛 컴포넌트에 None을 보내지 않는다).
+// 레벨이 바뀜: 옛 World·문서를 부수기 전에 푼다. 부서진 뒤에는 옛 컴포넌트에 아무것도 보내지
+// 않고, 새 레벨에 걸면 그 선택만 표시한다.
 TEST(LevelSelectionOutline_ForgetsClosedLevel) {
     SystemAllocator allocator;
     LevelSelectionOutline outline(allocator);
@@ -1274,6 +1274,8 @@ TEST(LevelSelectionOutline_ForgetsClosedLevel) {
         REQUIRE(outline.Bind(closed.world.Get(), closed.document.Get()));
         closed.Click(EditorViewportButton::Left, NoKeys, 0);
         REQUIRE(outline.Marked().Size() == 1);
+        outline.Unbind();
+        CHECK(outline.Marked().IsEmpty());
     }
 
     sent = 0;

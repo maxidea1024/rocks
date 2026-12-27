@@ -45,6 +45,10 @@ struct MenuEntryRecord {
         return action.describe.IsBound() ? action.describe.Execute() : Text();
     }
 
+    bool IsShown(const MenuFillContext& context) noexcept {
+        return !isShown.IsBound() || isShown.Execute(context);
+    }
+
     uint64 owner = 0;
     String name;
     MenuEntryKind kind = MenuEntryKind::Action;
@@ -60,6 +64,8 @@ struct MenuEntryRecord {
     bool downArrow = true;
     // 툴바에서 앞 단추의 선택지 콤보다(MenuEntryDesc::settingsCombo).
     bool settingsCombo = false;
+    // MenuEntryDesc::isShown이다.
+    Delegate<bool(const MenuFillContext&)> isShown{};
     StoredInsert insert;
 };
 

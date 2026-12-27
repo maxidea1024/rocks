@@ -7,7 +7,7 @@
 #include <World/EntityRef.h>
 #include <World/World.h>
 
-// 저장되는 객체 참조를 지금의 World에서 풀기(Docs/Design/RocksStrata 29장 ST6d13).
+// 저장되는 객체 참조를 지금의 World에서 풀기(Docs/Design/RocksStrata 29장 ST6d16).
 namespace rocks::editor {
 
 ObjectHandle LevelOfReferrer(World& world, ObjectHandle object) noexcept {

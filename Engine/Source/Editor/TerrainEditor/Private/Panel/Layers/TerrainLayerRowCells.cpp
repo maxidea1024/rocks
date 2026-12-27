@@ -232,9 +232,10 @@ Result<void> TerrainLayerRow::MakeAssetLine(ui::VerticalStack& lines) noexcept {
          }),
          .onChanged = Delegate<void(AssetId)>::CreateLambda(
              [commands, layer](AssetId asset) noexcept { commands->Assign(layer, asset); }),
-         .filter = Delegate<bool(AssetId)>::CreateLambda([commands, layer](AssetId asset) noexcept {
-             return commands->CanAssign(layer, asset);
-         })});
+         .accepts =
+             Delegate<bool(AssetId)>::CreateLambda([commands, layer](AssetId asset) noexcept {
+                 return commands->CanAssign(layer, asset);
+             })});
     auto create = MakeTerrainLayerIconButton(allocator_, row.shaper, ui::icons::PlusCircle,
                                              Text(RowCreateTip));
     auto remove =

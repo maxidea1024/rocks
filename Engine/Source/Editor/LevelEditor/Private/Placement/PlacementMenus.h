@@ -11,6 +11,7 @@
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/Menus/MenuOwnerToken.h>
+#include <Object/AssetId.h>
 
 namespace rocks::ui {
 
@@ -33,7 +34,8 @@ inline constexpr StringView OutlinerPlaceActorsSection = "PlaceActors";
 // "Place Actor")를 더한다. 묶음은 채우기 문맥의 LevelEditorMenuContext로 레벨·타입·설정·Tryout을
 // 찾는다. 항목은 열린 레벨이 있고 Tryout 중이 아닐 때 켜지고, 누르면 그 레벨의 지금 viewport
 // 앞(없으면 원점 — RocksStrata 37.12절 8)에 놓고(범위 "Create Actor") Recent 앞에 넣는다.
-// LevelEditor 모듈이 하나를 쥔다(남긴 이름 집합·배치 설정).
+// 뷰포트에 끌어 놓은 에셋도 Recent 앞에 넣는다(36.3절 25). LevelEditor 모듈이 하나를 쥔다(남긴
+// 이름 집합·배치 설정).
 //
 // 사용 예(모듈 Startup):
 //   (void)placement.Register(shell->Menus(), menus);   // menus는 모듈 메뉴 소유자 토큰
@@ -70,6 +72,23 @@ public:
                                     TypeId type, StringView assetPath,
                                     const Vec3d& location) noexcept;
 
+    // id 에셋을 놓는다(36.3절 25 — 에셋 종류가 등록한 Actor와 필드, label 바탕은 지금 이름). 찾지
+    // 못했거나 놓을 수 없는 종류면 Warning 뒤 놓지 않는다(Rejected·InvalidValue).
+    static CommandResult PlaceAsset(Allocator& allocator, const LevelEditorMenuContext& context,
+                                    AssetId id, const Vec3d& location) noexcept;
+
+    // 끌어 놓은 에셋을 놓은 순서대로 Recent 앞에 넣는다(UE DropObjectsAtCoordinates →
+    // AddToRecentlyPlaced — 마지막 것이 맨 앞이다). 기본 도형은 메뉴와 같은 경로로 적어 한 항목으로
+    // 남는다. 실패는 Warning이다.
+    void RememberDroppedAssets(const LevelEditorMenuContext& context,
+                               Span<const AssetId> assets) noexcept;
+
+    // 지금 보일 수 있는 최근 배치 항목 전부로 out을 덮어쓴다(앞이 최근 — 메뉴는 앞
+    // PlacementRecentVisible개만 둔다). 문맥에 타입 등록부가 있어야 한다(없으면 NotReady).
+    // 오류: PlacementCatalog::Collect와 같다.
+    Result<void> RecentItems(const LevelEditorMenuContext& context,
+                             Array<PlacementItem>& out) noexcept;
+
     // 메뉴 배치 위치를 정할 지금 viewport를 단다(37.12절 8 — null이면 원점). tracker는 이 객체보다
     // 오래 산다(모듈 멤버).
     void SetViewports(const LevelViewportTracker* tracker) noexcept {
@@ -94,11 +113,13 @@ private:
                               PlacementCategory category) noexcept;
     Result<void> AddItems(ui::MenuBuilder& menu, const LevelEditorMenuContext& context,
                           Span<const PlacementItem> items) noexcept;
-    // 메뉴 항목 동작이다(실패는 Warning, 성공이면 Recent 앞에 넣는다 — asset이 있으면 PlaceAsset과
-    // 그 경로, 없으면 타입과 도구 이름).
-    void PlaceFromMenu(const LevelEditorMenuContext& context, TypeId type,
-                       StringView asset) noexcept;
-    void RememberPlaced(const LevelEditorMenuContext& context, StringView typeName) noexcept;
+    // 메뉴 항목 동작이다(실패는 Warning, 성공이면 Recent 앞에 넣는다 — assetId가 있으면 그 에셋,
+    // asset이 있으면 그 경로, 없으면 타입과 도구 이름).
+    void PlaceFromMenu(const LevelEditorMenuContext& context, TypeId type, StringView asset,
+                       AssetId assetId) noexcept;
+    // placed를 차례로 Recent 앞에 넣고 설정을 한 번 쓴다.
+    void RememberPlaced(const LevelEditorMenuContext& context,
+                        Span<const StringView> placed) noexcept;
     // 최근 배치 이름을 out 끝에 복사한다.
     Result<void> ReadRecent(const LevelEditorMenuContext& context, Array<String>& out) noexcept;
     // 문맥 설정에 배치 설정을 붙인다(붙었으면 참 — 부른 쪽이 Release한다).

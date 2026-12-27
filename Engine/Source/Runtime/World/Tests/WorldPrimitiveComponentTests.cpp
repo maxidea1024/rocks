@@ -3,7 +3,10 @@
 #include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <Meta/TypeSchema.h>
+#include <Object/EditObjects.h>
+#include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Collision/BodySettings.generated.h>
 #include <Collision/CollisionSettings.generated.h>
@@ -304,6 +307,132 @@ TEST(Primitive_SettersValidateWithoutMobility) {
     REQUIRE(world.Shutdown());
 }
 
+// 24.3.11절: 머티리얼이 읽을 값 — 기본값과 실행 중 값, 상한과 비유한, 0으로 채움, 되돌리기.
+TEST(Primitive_CustomPrimitiveData) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    ObjectHandle actor;
+    const ObjectHandle box = fixture.Add<BoxComponent>(actor);
+    REQUIRE(!box.IsNull());
+    auto checked = world.With<BoxComponent>(box, [](BoxComponent& shape) noexcept {
+        constexpr usize Limit = PrimitiveComponent::MaxCustomPrimitiveDataFloats;
+        CHECK(shape.CustomPrimitiveData().IsEmpty() &&
+              shape.DefaultCustomPrimitiveData().IsEmpty());
+        // 앞의 빈 번호는 0이다.
+        const float defaults[] = {1.0f, 2.0f};
+        CHECK(shape.SetDefaultCustomPrimitiveData(2, Span<const float>(defaults, 2)));
+        Span<const float> read = shape.CustomPrimitiveData();
+        CHECK(read.Size() == 4 && read[0] == 0.0f && read[1] == 0.0f && read[2] == 1.0f &&
+              read[3] == 2.0f);
+
+        // 실행 중 값은 기본값에서 시작하고 기본값을 바꾸지 않는다.
+        CHECK(shape.SetCustomPrimitiveDataFloat(3, 5.0f));
+        read = shape.CustomPrimitiveData();
+        CHECK(read.Size() == 4 && read[2] == 1.0f && read[3] == 5.0f);
+        CHECK(shape.DefaultCustomPrimitiveData()[3] == 2.0f);
+        shape.ResetCustomPrimitiveData();
+        CHECK(shape.CustomPrimitiveData()[3] == 2.0f);
+
+        // 상한과 비유한 값은 거부하고 값은 그대로다.
+        const float two[] = {7.0f, 8.0f};
+        const float bad[] = {7.0f, NAN};
+        CHECK(ErrorOf(shape.SetCustomPrimitiveDataFloat(Limit, 1.0f)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(shape.SetCustomPrimitiveData(Limit - 1, Span<const float>(two, 2))) ==
+              ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(shape.SetCustomPrimitiveData(0, Span<const float>(bad, 2))) ==
+              ErrorCode::InvalidArgument);
+        CHECK(shape.CustomPrimitiveData().Size() == 4 && shape.CustomPrimitiveData()[0] == 0.0f);
+        CHECK(shape.SetCustomPrimitiveData(Limit - 2, Span<const float>(two, 2)));
+        CHECK(shape.CustomPrimitiveData().Size() == Limit &&
+              shape.CustomPrimitiveData()[Limit - 1] == 8.0f);
+
+        // 기본값을 고치면 실행 중 값을 버린다(UE와 같다). 빈 목록은 아무것도 하지 않는다.
+        CHECK(shape.SetDefaultCustomPrimitiveData(0, Span<const float>(two, 1)));
+        read = shape.CustomPrimitiveData();
+        CHECK(read.Size() == 4 && read[0] == 7.0f && read[3] == 2.0f);
+        CHECK(shape.SetCustomPrimitiveData(0, {}));
+        CHECK(shape.CustomPrimitiveData().Size() == 4);
+
+        // 같은 기본값을 다시 쓰면 실행 중 값은 그대로다.
+        CHECK(shape.SetCustomPrimitiveDataFloat(1, 9.0f));
+        CHECK(shape.SetDefaultCustomPrimitiveData(0, Span<const float>(two, 1)));
+        CHECK(shape.CustomPrimitiveData()[1] == 9.0f);
+
+        // 자기 값을 넘겨도 된다(배열이 자라며 옮겨 간다).
+        CHECK(shape.SetDefaultCustomPrimitiveData(Limit - 4, shape.DefaultCustomPrimitiveData()));
+        read = shape.CustomPrimitiveData();
+        CHECK(read.Size() == Limit && read[0] == 7.0f && read[Limit - 4] == 7.0f &&
+              read[Limit - 1] == 2.0f);
+    });
+    CHECK(checked);
+    REQUIRE(world.Shutdown());
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+
+// 24.3.11절: 기본값은 Details의 길로 고친다. 편집과 실행 취소가 실행 중 값을 버리고 Render 다시
+// 보내기를 미룬다.
+TEST(Primitive_CustomPrimitiveDataEdit) {
+    Fixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    ObjectHandle actor;
+    const ObjectHandle box = fixture.Add<BoxComponent>(actor);
+    REQUIRE(!box.IsNull());
+    const auto prepare = [](BoxComponent& shape) noexcept {
+        const float defaults[] = {1.0f, 2.0f};
+        const auto set = shape.SetDefaultCustomPrimitiveData(0, Span<const float>(defaults, 2));
+        return set ? shape.SetCustomPrimitiveDataFloat(0, 9.0f)
+                   : Result<void>::Failure(set.Error());
+    };
+    REQUIRE(world.With<BoxComponent>(box, prepare));
+    world.FlushDeferredEditEffects();
+    const auto check = [&](float first, float second) noexcept {
+        CHECK(world.With<BoxComponent>(box, [&](BoxComponent& shape) noexcept {
+            const Span<const float> read = shape.CustomPrimitiveData();
+            CHECK(read.Size() == 2 && read[0] == first && read[1] == second);
+        }));
+    };
+    check(9.0f, 2.0f);
+
+    auto type = fixture.types.Acquire(ObjectTypeIdOf<BoxComponent>());
+    PropertyPathBuffer path;
+    REQUIRE(type);
+    REQUIRE(ParsePropertyPath(type.Value(), StringView("customPrimitiveData[1]"), path));
+    const Guid field = path.View().steps[0].fieldId;
+    DetachedValue before(world.Objects().ObjectAllocator());
+    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), box, field, before));
+    FieldValue written(fixture.allocator);
+    written.kind = ValueKind::Float32;
+    written.float32 = 4.0f;
+    const ObjectHandle objects[] = {box};
+    REQUIRE(EditField(world.Objects(), world.Access(), objects, path.View(), written,
+                      EditChangeKind::Committed, EditOrigin::User));
+    CHECK(world.DeferredEditEffectCount() == 1);
+    check(1.0f, 4.0f);
+    world.FlushDeferredEditEffects();
+    CHECK(world.DeferredEditEffectCount() == 0);
+
+    REQUIRE(world.With<BoxComponent>(box, [](BoxComponent& shape) noexcept {
+        return shape.SetCustomPrimitiveDataFloat(0, 9.0f);
+    }));
+    const Guid fields[] = {field};
+    DetachedValue* const boxes[] = {&before};
+    const UndoTarget targets[] = {
+        {box, Span<const Guid>(fields, 1), Span<DetachedValue* const>(boxes, 1)}};
+    REQUIRE(ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(targets, 1)));
+    CHECK(world.DeferredEditEffectCount() == 1);
+    check(1.0f, 2.0f);
+    world.FlushDeferredEditEffects();
+    REQUIRE(world.Shutdown());
+}
+
+#endif
+
 // 24.3.4절: 충돌 profile 이름 — 클래스 기본, override, 기본과 같은 이름은 빈 값.
 TEST(Primitive_CollisionProfileName) {
     Fixture fixture;
@@ -540,13 +669,13 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
     // ER 31.4절·물리 이벤트 PH4e 포함). Primitive가 53(bodySettings 포함 — CD2, 물리 이벤트
     // PH4e·PH5d, returnMaterialOnMove PH7b3, traceComplexOnMove, multiBodyOverlap PH9c), 68(내비
     // 관여 canEverAffectNavigation — Navigation 4.6절 NV2a 포함), 69(alwaysCreatePhysicsState —
-    // PhysicsModule 9.9.10절), 71(접촉 쌍 시작·끝 — PhysicsModule 5.4.1절 PH10)과 간접광
-    // 플래그 둘(affectIndirectLightingWhileHidden·emissiveLightSource), 복제 표지
-    // 둘(replicated·replicateTransform), selectable·fillCollisionUnderneathForNavigation·
-    // visibleInRayTracing 셋, Shape가 4(동적 장애물 area — Navigation NV3c 포함),
-    // Box·Sphere 가 1, Capsule이 2를 더한다. Trigger Actor는 선언 root 1이다(Prefab 10.7절). 에디터
-    // 데이터 빌드는 Actor에 편집 전용 필드가 넷 더 있다(label — LevelPackage 6.1절,
-    // runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절).
+    // PhysicsModule 9.9.10절), 71(접촉 쌍 시작·끝 — PhysicsModule 5.4.1절 PH10), 간접광 플래그
+    // 둘(affectIndirectLightingWhileHidden·emissiveLightSource), 복제 마커
+    // 둘(replicated·replicateTransform), customPrimitiveData(24.3.11절),
+    // selectable·fillCollisionUnderneathForNavigation·visibleInRayTracing 셋, Shape가 4(동적 장애물
+    // area — Navigation NV3c 포함), Box·Sphere 가 1, Capsule이 2를 더한다. Trigger Actor는 선언
+    // root 1이다(Prefab 10.7절). 에디터 데이터 빌드는 Actor에 편집 전용 필드가 넷 더 있다(label —
+    // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 5 : 0;
     // Primitive 굽기 필드(Docs/Design/Ignis 14.8.1절 IG3a): lightmapType 하나와 에디터 데이터
     // 빌드의 EditorOnly lightBakeSettings.
@@ -556,15 +685,15 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<PrimitiveComponent>(), ObjectTypeIdOf<SceneComponent>(),
-         83 + PrimitiveBakeFields + ComponentEditorFields, true},
+         84 + PrimitiveBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<ShapeComponent>(), ObjectTypeIdOf<PrimitiveComponent>(),
-         87 + PrimitiveBakeFields + ComponentEditorFields, true},
+         88 + PrimitiveBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<BoxComponent>(), ObjectTypeIdOf<ShapeComponent>(),
-         88 + PrimitiveBakeFields + ComponentEditorFields, false},
-        {ObjectTypeIdOf<SphereComponent>(), ObjectTypeIdOf<ShapeComponent>(),
-         88 + PrimitiveBakeFields + ComponentEditorFields, false},
-        {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(),
          89 + PrimitiveBakeFields + ComponentEditorFields, false},
+        {ObjectTypeIdOf<SphereComponent>(), ObjectTypeIdOf<ShapeComponent>(),
+         89 + PrimitiveBakeFields + ComponentEditorFields, false},
+        {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(),
+         90 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 20 + ActorEditorFields, true},
         {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 21 + ActorEditorFields,
          false},
@@ -604,6 +733,17 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
             }
 
             if (auto set = shape.SetDesiredMaxDrawDistance(1234.0f); !set) {
+                return set;
+            }
+
+            // 저장하는 것은 기본값이고, 실행 중 값은 저장하지 않는다(24.3.11절).
+            const float defaults[] = {0.25f, 0.5f};
+            if (auto set = shape.SetDefaultCustomPrimitiveData(1, Span<const float>(defaults, 2));
+                !set) {
+                return set;
+            }
+
+            if (auto set = shape.SetCustomPrimitiveDataFloat(0, 9.0f); !set) {
                 return set;
             }
 
@@ -749,6 +889,10 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
         CHECK(shape->CustomDepthStencilWriteMask() == RendererStencilMask::Mask8);
         CHECK(shape->CanCharacterStepUpOn() == CanBeCharacterBase::No);
         CHECK(shape->DesiredMaxDrawDistance() == 1234.0f);
+        // 실행 중에 정한 0번의 값은 저장되지 않는다.
+        const Span<const float> data = shape->DefaultCustomPrimitiveData();
+        CHECK(data.Size() == 3 && data[0] == 0.0f && data[1] == 0.25f && data[2] == 0.5f);
+        CHECK(shape->CustomPrimitiveData().Size() == 3 && shape->CustomPrimitiveData()[0] == 0.0f);
         CHECK(shape->LightmapType() == LightmapType::ForceSurface);
 #if ROCKS_WITH_EDITOR_DATA
         CHECK(shape->LightBakeSettings().shadowIndirectOnly);

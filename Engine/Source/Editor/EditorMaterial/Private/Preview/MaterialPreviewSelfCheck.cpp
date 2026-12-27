@@ -8,6 +8,7 @@
 
 #include "../Apply/MaterialApplyFlow.h"
 #include "../EditorMaterialLog.h"
+#include "../MaterialSelfCheckMenus.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/ScopeExit.h>
@@ -51,24 +52,6 @@ constexpr float MaterialPreviewMinimumChange = 0.003f;
 // 후처리는 구석을 조금 어둡게 하고 색온도를 조금 옮길 뿐이라 작은 차이도 센다(sRGB 8bit).
 constexpr int32 MaterialPreviewPostTolerance = 2;
 
-// 아이콘이 icon인 툴바 콤보를 찾는다(도형 콤보는 지금 도형의 아이콘을 보인다).
-ui::ToolBarComboButton* FindIconCombo(ui::Element& root, const ui::VectorImageKey& icon) noexcept {
-    if (auto* combo = ui::ElementCast<ui::ToolBarComboButton>(&root);
-        combo != nullptr && combo->Block() != nullptr && combo->Block()->icon == icon) {
-        return combo;
-    }
-
-    for (usize index = 0; index < root.ChildCount(); ++index) {
-        ui::Element* child = root.ChildAt(index);
-        ui::ToolBarComboButton* found = child != nullptr ? FindIconCombo(*child, icon) : nullptr;
-        if (found != nullptr) {
-            return found;
-        }
-    }
-
-    return nullptr;
-}
-
 // 그림이 앞 비교 뒤로 least 이상 바뀌었는가다. 비교 함수가 없으면 참이다.
 bool HasChanged(const PanelSelfCheckContext& context, float least) noexcept {
     return !context.imageChange.IsBound() || context.imageChange.Execute() >= least;
@@ -100,85 +83,6 @@ bool CaptureSlotMenu(ui::Element& viewport, MaterialPreviewShape shape,
     ui::MenuRow* slots = LastSubMenuRow(*combo->MenuContent());
     const bool shown = slots != nullptr && slots->Open() && context.drawFrames.Execute() &&
                        slots->IsOpen() && context.capture.Execute(MaterialPreviewSlotsCaptureName);
-    combo->Close();
-    return shown;
-}
-
-// combo가 폭이 모자라 넘침 메뉴로 들어간 툴바다(보이면 null).
-ui::ToolBar* FindOverflowingToolBar(ui::ToolBarComboButton& combo) noexcept {
-    ui::ToolBar* bar = nullptr;
-    for (ui::Element* parent = combo.Parent(); bar == nullptr && parent != nullptr;
-         parent = parent->Parent()) {
-        bar = ui::ElementCast<ui::ToolBar>(parent);
-    }
-
-    if (bar == nullptr) {
-        return nullptr;
-    }
-
-    for (usize index = 0; index < bar->BlockCount(); ++index) {
-        if (bar->BlockElement(index) == &combo && bar->IsBlockClipped(index)) {
-            return bar;
-        }
-    }
-
-    return nullptr;
-}
-
-// root 아래에서 아이콘이 icon인 하위 메뉴 줄을 찾는다.
-ui::MenuRow* FindIconRow(ui::Element& root, const ui::VectorImageKey& icon) noexcept {
-    if (auto* row = ui::ElementCast<ui::MenuRow>(&root);
-        row != nullptr && row->HasSubMenu() && row->Icon() == icon) {
-        return row;
-    }
-
-    for (usize index = 0; index < root.ChildCount(); ++index) {
-        ui::Element* child = root.ChildAt(index);
-        ui::MenuRow* found = child != nullptr ? FindIconRow(*child, icon) : nullptr;
-        if (found != nullptr) {
-            return found;
-        }
-    }
-
-    return nullptr;
-}
-
-// 넘침 메뉴에서 아이콘이 icon인 하위 메뉴까지 펼쳐 캡처한다.
-bool CaptureOverflowMenu(ui::ToolBar& bar, const ui::VectorImageKey& icon, StringView capture,
-                         const PanelSelfCheckContext& context) noexcept {
-    ui::ToolBarComboButton* overflow = bar.OverflowButton();
-    if (overflow == nullptr || !overflow->Open()) {
-        return false;
-    }
-
-    ui::MenuRow* row = context.drawFrames.Execute() && overflow->MenuContent() != nullptr
-                           ? FindIconRow(*overflow->MenuContent(), icon)
-                           : nullptr;
-    const bool shown = row != nullptr && !row->LabelText().IsEmpty() && row->Open() &&
-                       context.drawFrames.Execute() && row->IsOpen() &&
-                       context.capture.Execute(capture);
-    overflow->Close();
-    return shown;
-}
-
-// 아이콘이 icon인 툴바 메뉴를 펼쳐 캡처한다. 폭이 모자라면 넘침 메뉴에서 펼친다.
-bool CaptureToolBarMenu(ui::Element& root, const ui::VectorImageKey& icon, StringView capture,
-                        const PanelSelfCheckContext& context) noexcept {
-    ui::ToolBarComboButton* combo = FindIconCombo(root, icon);
-    if (combo == nullptr) {
-        return false;
-    }
-
-    if (ui::ToolBar* bar = FindOverflowingToolBar(*combo); bar != nullptr) {
-        return CaptureOverflowMenu(*bar, icon, capture, context);
-    }
-
-    if (!combo->Open()) {
-        return false;
-    }
-
-    const bool shown = context.drawFrames.Execute() && combo->MenuContent() != nullptr &&
-                       context.capture.Execute(capture);
     combo->Close();
     return shown;
 }
@@ -217,6 +121,11 @@ bool MaterialPreview::IsScreenUpdating() const noexcept {
            (applying_ != nullptr && applying_->IsUpdating());
 }
 
+bool MaterialPreview::HasFailedToShow() const noexcept {
+    return problem_ != MaterialPreviewProblem::None && !IsScreenUpdating() &&
+           !scenes_->IsContentLoading();
+}
+
 bool MaterialPreview::WaitUntilShown(const PanelSelfCheckContext& context) noexcept {
     const auto isShown = [this]() noexcept {
         MaterialRenderInfo info;
@@ -230,7 +139,7 @@ bool MaterialPreview::WaitUntilShown(const PanelSelfCheckContext& context) noexc
                !scenes_->IsContentLoading() && isMaterialReady;
     };
     if (DrawUntil([&]() noexcept { return DrawSelfCheckFrame(context); }, isShown,
-                  [this]() noexcept { return problem_ != MaterialPreviewProblem::None; })) {
+                  [this]() noexcept { return HasFailedToShow(); })) {
         return true;
     }
 
@@ -252,7 +161,7 @@ bool MaterialPreview::SelfCheckFlat(const PanelSelfCheckContext& context) noexce
                !scenes_->IsContentLoading();
     };
     if (!DrawUntil([&]() noexcept { return DrawSelfCheckFrame(context); }, isShown,
-                   [this]() noexcept { return problem_ != MaterialPreviewProblem::None; })) {
+                   [this]() noexcept { return HasFailedToShow(); })) {
         return false;
     }
 
@@ -268,8 +177,8 @@ bool MaterialPreview::SelfCheckFlat(const PanelSelfCheckContext& context) noexce
     const bool passed = DrawSelfCheckFrame(context) &&
                         HasChanged(context, MaterialPreviewMinimumChange) &&
                         context.capture.Execute(MaterialFlatCaptureName) &&
-                        CaptureToolBarMenu(*flat_->ToolBar().Root(), MaterialFlatViewIcon,
-                                           MaterialFlatMenuCaptureName, context);
+                        CaptureIconMenu(*flat_->ToolBar().Root(), MaterialFlatViewIcon,
+                                        MaterialFlatMenuCaptureName, context);
     flat_->ShowLook(before.background, before.showsBorder);
     return passed;
 }
@@ -414,8 +323,8 @@ bool MaterialPreview::SelfCheck(const PanelSelfCheckContext& context) noexcept {
                       HasChanged(context, 0.0f),
                   "the preview shows its material") &&
            expect(CaptureLightArrow(context), "turning the light shows its direction") &&
-           expect(CaptureToolBarMenu(*viewport_, panel_icons::PreviewScene,
-                                     MaterialPreviewMenuCaptureName, context),
+           expect(CaptureIconMenu(*viewport_, panel_icons::PreviewScene,
+                                  MaterialPreviewMenuCaptureName, context),
                   "the preview scene menu opens") &&
            expect(CheckPostProcessing(context), "post processing changes the picture") &&
            expect(showsShape(MaterialPreviewShape::Cube, MaterialPreviewCubeCaptureName),

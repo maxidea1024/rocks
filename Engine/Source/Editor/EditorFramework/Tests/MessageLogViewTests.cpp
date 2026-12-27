@@ -150,6 +150,21 @@ public:
         return showsEmptyText;
     }
 
+    bool CanOpen(usize index) const noexcept override {
+        (void)index;
+        return opensItself;
+    }
+
+    void Open(usize index) noexcept override {
+        opened = index;
+        ++opens;
+    }
+
+    void OpenDoubleClicked(usize index) noexcept override {
+        opened = index;
+        ++doubleClicks;
+    }
+
     // 메시지를 더하고 Version을 올린다.
     void Add(MessageLogMessageView message) noexcept {
         REQUIRE(messages.TryPushBack(message));
@@ -167,6 +182,11 @@ public:
     bool status = false;
     bool statusToolTip = false;
     bool showsEmptyText = true;
+    // 위치를 listing이 여는가와 그 요청이다.
+    bool opensItself = false;
+    usize opened = 0;
+    uint32 opens = 0;
+    uint32 doubleClicks = 0;
 };
 
 // listing 하나만 보이는 화면의 출처다.
@@ -622,6 +642,34 @@ TEST(MessageLogView_OpensSource) {
     REQUIRE(bare.view->List().SelectRow(0));
     bare.view->List().OpenSelected();
     CHECK(launcher.launches == 2);
+}
+
+// listing이 위치를 여는 메시지는 위치 글과 두 번 누르기를 따로 알린다.
+TEST(MessageLogView_ListingOpensItself) {
+    SystemAllocator allocator;
+    ViewBench bench(allocator);
+    TestListing listing(allocator);
+    AddThreeMessages(listing);
+    listing.opensItself = true;
+    REQUIRE(bench.registry.Register(FirstLogId, Text::FromValue("Sparks"), listing));
+    REQUIRE(bench.Make());
+    const auto press = [&](const ui::Geometry& at, Vec2 place, uint8 clicks) noexcept {
+        ui::PointerEvent down{ui::PointerEventType::Down, at.render.Apply(at.size * place)};
+        down.clickCount = clicks;
+        ui::PointerEvent up{ui::PointerEventType::Up, down.position};
+        return bench.app.RoutePointer(down).IsOk() && bench.app.RoutePointer(up).IsOk();
+    };
+
+    const MessageLogMessageRow* row = bench.Row(1);
+    REQUIRE(row != nullptr && press(row->LocationLabel()->GetGeometry(), {0.5f, 0.5f}, 1));
+    CHECK(listing.opens == 1 && listing.doubleClicks == 0 && listing.opened == 1);
+
+    // 위치 글이 아닌 왼쪽 끝이다.
+    row = bench.Row(2);
+    constexpr Vec2 RowStart{0.01f, 0.5f};
+    REQUIRE(row != nullptr && press(row->GetGeometry(), RowStart, 1) &&
+            press(row->GetGeometry(), RowStart, 2));
+    CHECK(listing.opens == 1 && listing.doubleClicks == 1 && listing.opened == 2);
 }
 
 // listing Version이 바뀌면 갱신이 목록을 다시 짓는다(직접 Refresh와 0.2 s 타이머). 바뀌지 않으면

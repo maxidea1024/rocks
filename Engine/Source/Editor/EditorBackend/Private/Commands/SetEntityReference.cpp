@@ -17,7 +17,7 @@
 #include <World/World.h>
 
 // 엔티티 참조 쓰기 명령이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.6절 명령 표, 29장
-// ST6d13).
+// ST6d16).
 namespace rocks::editor {
 
 namespace {

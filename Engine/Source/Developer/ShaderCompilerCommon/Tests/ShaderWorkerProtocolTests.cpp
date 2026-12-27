@@ -61,6 +61,8 @@ void FillRequest(ShaderWorkerRequest& request) noexcept {
         job.Value()->options.optimization = static_cast<uint8>(index);
         // 경고 오류 옵션(ShaderSystem 16.4절 SSD79, 메시지 버전 4)은 job마다 따로 간다.
         job.Value()->options.warningsAsErrors = index == 0;
+        // 명령 수 통계(ShaderSystem 16.3절 SSD103, 메시지 버전 6)도 job마다 따로 간다.
+        job.Value()->statistics = index == 1;
         CHECK(job.Value()->layout.TryAppend(bytes));
         if (index == 1) {
             auto first = job.Value()->hookArguments.TryEmplaceBack(allocator);
@@ -103,7 +105,7 @@ TEST(ShaderWorkerProtocol_RequestRoundTrips) {
               a.source.View() == b.source.View() && a.options.hlsl2021 == b.options.hlsl2021 &&
               a.options.optimization == b.options.optimization &&
               a.options.warningsAsErrors == b.options.warningsAsErrors &&
-              a.layout.Size() == b.layout.Size() &&
+              a.statistics == b.statistics && a.layout.Size() == b.layout.Size() &&
               a.hookArguments.Size() == b.hookArguments.Size());
     }
 

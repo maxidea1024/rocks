@@ -1,4 +1,4 @@
-// 명령이 쓸 레벨을 열고 저장한다(Docs/Design/RocksStrata 53.3절).
+// 명령이 쓸 레벨을 열고 저장한다(Docs/Design/RocksStrata 55.3절).
 #include <EditorFramework/Shell/ShellCommandletContext.h>
 #include <EditorFramework/Shell/ShellCommandletLevel.h>
 

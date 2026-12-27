@@ -8,6 +8,7 @@
 #include <Inspector/FieldHandle.h>
 #include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorClassLayout.h>
+#include <EditorBackend/Documents/FieldSuggestions.h>
 #include <EditorBackend/InspectorDefaultsProvider.h>
 #include <Inspector/InspectorEditGate.h>
 #include <Inspector/InspectorTargets.h>
@@ -152,6 +153,10 @@ public:
     const FieldSchema* FieldOf(uint64 key) const noexcept;
     Result<void> PathMetasOf(uint64 key, Array<const FieldEditorMeta*>& out) const noexcept;
     ValueType TypeOf(uint64 key) const noexcept;
+    Optional<InspectorSliderRange> RowSliderRange(uint64 key) const noexcept;
+    bool RowAcceptsAsset(uint64 key, AssetId asset) const noexcept;
+    // RowAcceptsAsset을 부르는 조건이다(InspectorAssetTarget::accepts).
+    Delegate<bool(AssetId)> RowAssetGate(uint64 key) const noexcept;
     Result<CommandResult> EditContainer(uint64 key, ContainerOp op) noexcept;
     Result<InspectorShape> ShapeOf(uint64 key) const noexcept;
     Result<uint32> PropertyBagCountOf(uint64 key) const noexcept;
@@ -161,8 +166,10 @@ public:
     Result<void> ClassChoices(uint64 key, Array<InspectorTypeChoice>& out) const noexcept;
     Result<Text> ClassName(uint64 key, TypeId type) const noexcept;
     Result<void> ValueOptions(uint64 key, Array<String>& out) const noexcept;
+    // 글 값 행의 필드에 문서가 제안하는 목록이다(없으면 null).
+    const FieldSuggestions* SuggestionsOf(uint64 key) const noexcept;
     // 마디가 후보 콤보 행인지다(String·Name 값 마디이고 필드에 후보 함수가 있거나, 배치가 후보를 준
-    // String·Name·Guid 값 마디 — LZ5e3, ST6d13).
+    // String·Name·Guid 값 마디 — LZ5e3, ST6d16).
     static bool HasValueOptions(const InspectorNode& node) noexcept;
     // 원소 수·모양이 바뀌었으면 표를 다시 짓는다(실패는 Warning).
     void RebuildIfChanged() noexcept;
@@ -171,7 +178,7 @@ public:
     InspectorValueFactory FieldFactoryOf(const InspectorNode& node) const noexcept;
     // 마디의 값 칸 공장이다(필드 공장, 없으면 등록부의 값 형식 공장 — 없으면 null).
     InspectorValueFactory FactoryOf(const InspectorNode& node) const noexcept;
-    // 마디가 엔티티 참조(SoftEntityId) 행인지다(29장 ST6d13 — 필드, 원소, Map 값).
+    // 마디가 엔티티 참조(SoftEntityId) 행인지다(29장 ST6d16 — 필드, 원소, Map 값).
     static bool IsEntityReference(const InspectorNode& node) noexcept;
     Result<InspectorReferenceValue> ReadReference(uint64 key) const noexcept;
     Result<CommandResult> WriteReference(uint64 key, ObjectHandle object) noexcept;
@@ -326,6 +333,11 @@ public:
     // 배치가 준 범주 머리 내용이다(29장 ST6d6 — SetCategoryHeader, 없으면 빈 값).
     Result<SharedPtr<ui::Element>> MakeCategoryHeader(const ui::PropertyGridItem& item,
                                                       Allocator& allocator) noexcept override;
+    // 두 번 누르기를 받는 사용자 정의 행(InspectorCustomRow::onDoubleClicked)이 있는지다.
+    bool TakesDoubleClicks() const noexcept;
+    // key 행이 두 번 눌렸다: 그 행이나 가장 가까운 조상의 기록이 받으면 부른다(없으면 아무 일도
+    // 없다).
+    void DoubleClick(uint64 key) noexcept;
     // 사용자 정의 행의 메뉴 항목을 더한다(29장 ST6d6 — 다른 행은 없음).
     void CustomMenuItems(uint64 key, ui::MenuBuilder& menu) noexcept override;
 
@@ -396,6 +408,9 @@ private:
     bool CanRunMenuItem(uint64 key, usize index) const noexcept;
     // 그 항목을 실행한다(실행할 수 없으면 Warning).
     void RunMenuItem(uint64 key, usize index) noexcept;
+    // 제 대상을 가진 경로 행마다 대상 묶음을 만들어 customs에 잇는다. 남은 대상이 없는 행은
+    // 숨긴다(Warning은 FillGroup이 남긴다). 오류는 할당·타입 조회 오류다.
+    Result<void> ResolveRowTargets(Array<InspectorBuildCustom>& customs) noexcept;
     // 사용자 정의 행 항목 서술이다(Describe 뒤 — 이름·검색 글자·활성·값 폭).
     void DescribeCustom(const InspectorNode& node, ui::PropertyGridItem& out) const noexcept;
     // 사용자 정의 행이 켜져 있는지다(editsTargets와 enabled). CustomCall 안에서 부른다.
@@ -409,6 +424,7 @@ private:
     class CustomCall;
     // 기록을 놓는다(호출 구간이 쥔 묶음은 그 구간이 끝날 때 사라진다).
     void ReleaseCustoms() noexcept;
+
     // 마지막 짓기의 기록이다(없으면 빈 목록).
     Span<const InspectorLayoutBuilder::Custom> Customs() const noexcept {
         if (!customs_) {
@@ -512,10 +528,10 @@ private:
     void ReadDefaults() noexcept;
     // 행 hook 상태를 읽는다(31장 세부 14 c1 — ReadValues 끝, hook이 없으면 모두 지운다).
     void ReadEditGate() noexcept;
-    // 필드 마디마다 대상 타입의 CanEdit에 묻는다(29장 ST6d11 — ReadValues 끝). 빌리지 못한 대상은
+    // 필드 마디마다 대상 타입의 CanEdit에 묻는다(29장 ST6d14 — ReadValues 끝). 빌리지 못한 대상은
     // 건너뛴다(값 읽기가 알린다).
     void ReadTypeLocks() noexcept;
-    // 배치의 체크 상자마다 상태를 묻는다(29장 ST6d11 — ReadConditions 앞).
+    // 배치의 체크 상자마다 상태를 묻는다(29장 ST6d14 — ReadConditions 앞).
     void ReadLayoutToggles() noexcept;
     // 배치의 체크 상자나 그 되돌리기를 지금 누를 수 있는지다: 편집 명령이 있고 필드 메타가 읽기
     // 전용이 아니며 필드의 EnableIf와 바깥 행이 켜져 있다. 타입의 CanEdit는 보지 않는다.

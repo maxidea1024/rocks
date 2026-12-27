@@ -33,7 +33,8 @@ ROCKS_WORLDINTEGRATION_API const char* MaterialRenderStateName(MaterialRenderSta
 struct MaterialRenderInfo {
     MaterialRenderState state = MaterialRenderState::Loading;
     // 판마다 다른 번호다(0은 항목이 없음). desc를 옮겨 만든 것(에디터의 UI 머티리얼 미리보기)이
-    // 새 판인지 안다. 텍스처만 새 판이 되면 그대로다.
+    // 새 판인지 안다. 저장하지 않은 기본값이 바뀌어도 새 번호다. 텍스처만 새 판이 되면
+    // 그대로다.
     uint64 version = 0;
     ErrorCode error = ErrorCode::None;
     const render::RenderMaterialDesc* desc = nullptr;

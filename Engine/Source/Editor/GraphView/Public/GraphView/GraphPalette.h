@@ -1,9 +1,12 @@
 #pragma once
 
+#include <Core/Delegate.h>
+#include <Core/Math/Color.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <GraphView/GraphActionKeyText.h>
+#include <Localization/Text.h>
 #include <NodeGraphTools/GraphActions.h>
 #include <UiCore/DragOperation.h>
 #include <UiCore/Element.h>
@@ -11,7 +14,10 @@
 
 namespace rocks::ui {
 
+class MenuAnchor;
+class MenuBuilder;
 class SearchBox;
+class TextLabel;
 class TextShaper;
 class TreeView;
 
@@ -41,6 +47,13 @@ class ROCKS_GRAPHVIEW_API GraphPalette final : public ui::Element {
     ROCKS_UI_ELEMENT(GraphPalette, Element)
 
 public:
+    // 항목 이름 앞에 보일 색이다(빈 값이면 색 칸이 없다).
+    using SwatchSource = Delegate<Optional<LinearColor>(const nodegraph::GraphActionEntry&)>;
+    using EntryHandler = Delegate<void(const nodegraph::GraphActionEntry&)>;
+    // 항목의 문맥 메뉴에 넣을 것을 더한다. 메뉴는 항목보다 오래 살 수 있으므로 항목이 아니라 필요한
+    // 값을 잡는다.
+    using EntryMenuHandler = Delegate<void(const nodegraph::GraphActionEntry&, ui::MenuBuilder&)>;
+
     GraphPalette(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept;
     ~GraphPalette() noexcept override;
 
@@ -73,6 +86,23 @@ public:
     // 보이는 행의 키 글자를 다시 묻는다(단축키가 바뀐 뒤).
     void RefreshKeyTexts() noexcept;
 
+    // 항목마다 이름 앞에 작은 색 칸을 두게 한다(GD-V148). 다음에 묶는 행부터 쓴다. 처리기가 쓰는
+    // 재료보다 이 요소가 오래 살면 먼저 비운다(아래 두 처리기도 같다).
+    void SetSwatchSource(SwatchSource&& source) noexcept;
+    // 항목을 두 번 눌렀을 때다(GD-V148). 분류는 부르지 않고 펼침만 바꾼다.
+    void SetOnEntryActivated(EntryHandler&& handler) noexcept;
+    // 항목을 오른쪽 버튼으로 누르면 여는 메뉴를 채운다(GD-V148). 없으면 메뉴가 없다.
+    void SetOnExtendEntryMenu(EntryMenuHandler&& handler) noexcept;
+    // 항목이 하나도 없을 때 검색 상자 아래에 흐리게 보일 글이다(빈 글이면 보이지 않는다). 오류:
+    // Initialize 전 NotReady, 셰이핑 오류.
+    Result<void> SetEmptyText(const Text& text) noexcept;
+
+    // index번째 항목의 메뉴를 창 좌표 window에 연다(오른쪽 버튼과 같다). 처리기가 없거나 범위
+    // 밖이거나 열지 못하면 거짓이다.
+    bool OpenEntryMenu(usize index, Vec2 window, uint32 user = 0) noexcept;
+    // 항목 메뉴다(Initialize 전이면 null).
+    ui::MenuAnchor* EntryMenu() const noexcept;
+
     // index번째 항목의 끌기 연산이다(행을 끌 때와 같다). 오류: 범위 밖 InvalidArgument, 할당 실패.
     Result<SharedPtr<ui::DragOperation>> MakeDrag(usize index) noexcept;
 
@@ -87,6 +117,7 @@ public:
     SharedPtr<ui::Element> FocusDelegate() const noexcept override;
     bool OnPreviewKeyChord(uint32 user, const input::InputEvent& event,
                            ui::KeyChord chord) noexcept override;
+    ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
 
@@ -95,6 +126,11 @@ private:
     Result<void> ClearEntries() noexcept;
     void OnSearchChanged(StringView text) noexcept;
     void OnItemDoubleClicked(uint64 key) noexcept;
+    // window(창 좌표)에 있는 행의 항목이다(분류나 빈 곳이면 비었다).
+    Optional<usize> EntryAtPoint(Vec2 window) const noexcept;
+    Result<SharedPtr<ui::Element>> MakeEntryMenu() noexcept;
+    // 항목이 있는지에 맞춰 빈 목록의 글을 보이거나 접는다.
+    void UpdateEmptyText() noexcept;
     ui::PointerReply OnRowDrag(uint64 key, const ui::PointerEvent& event) noexcept;
     // 검색어로 트리를 다시 만들고 모두 펼친다. 돌려주는 값은 점수가 가장 높은 항목의 키다(없으면
     // 0). 실패는 Warning을 남기고 목록을 비운다.
@@ -106,6 +142,13 @@ private:
     SharedPtr<GraphActionTree> actions_;
     SharedPtr<ui::SearchBox> searchBox_;
     SharedPtr<ui::TreeView> tree_;
+    SharedPtr<ui::TextLabel> empty_;
+    SharedPtr<ui::MenuAnchor> entryMenu_;
+    EntryHandler activated_;
+    EntryMenuHandler extendMenu_;
+    // 메뉴를 여는 항목이다(OpenEntryMenu가 여는 동안만 쓴다).
+    usize menuEntry_ = 0;
+    bool hasEmptyText_ = false;
     bool initialized_ = false;
 };
 
