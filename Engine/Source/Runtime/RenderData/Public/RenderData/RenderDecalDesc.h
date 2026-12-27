@@ -24,13 +24,15 @@ struct RenderDecalDesc {
     // 정렬 순서(작을수록 먼저 그려 아래에 깔린다 — UE SortOrder)다.
     int32 sortOrder = 0;
     // 화면 크기 fade 문턱(UE FadeScreenSize — 원근 view에서 화면 크기가 이 값 근처로 작아지면
-    // 흐려지고 사라진다, 0이면 끈다)이다.
+    // 흐려지고 사라진다, 0이면 끈다, 음수면 늘 보이지 않는다)이다.
     double fadeScreenSize = DefaultDecalFadeScreenSize;
-    // 수명 fade(UE bShouldFade·InitializeFadingParameters)다. fading이 참일 때만 쓴다: spawnTime은
-    // decal이 생긴 world 시간(초 — ViewDesc::time과 같은 시계), 나머지는 초다(지속 시간 0이면 그
-    // 방향 fade가 없다).
+    // 수명 fade(UE bShouldFade·InitializeFadingParameters)다. fading이 참일 때만 쓴다: 시작 시각
+    // 둘은 사라지기·나타나기를 세기 시작한 world 시간(초 — ViewDesc::time과 같은 시계), 나머지는
+    // 초다(지속 시간 0이면 그 방향 fade가 없다). 지연은 음수여도 된다(이미 그만큼 지난 상태다 —
+    // UE와 같다).
     bool fading = false;
-    double spawnTime = 0.0;
+    double fadeOutSpawnTime = 0.0;
+    double fadeInSpawnTime = 0.0;
     double fadeStartDelay = 0.0;
     double fadeDuration = 0.0;
     double fadeInStartDelay = 0.0;

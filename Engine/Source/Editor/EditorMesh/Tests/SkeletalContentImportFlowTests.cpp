@@ -346,7 +346,7 @@ bool AddFileMorph(Scene& scene, StringView name) noexcept {
     shape.Positions()[0].z += 5.0f;
     MeshSourceData staged(scene.Registry().ObjectAllocator());
     MeshLodImportFile file(scene.Registry().ObjectAllocator());
-    return WriteMorphShape(shape, name, false, source) &&
+    return WriteMorphShape(shape, name, MorphShapeNormals::Ignore, source) &&
            StageMeshSource(scene.assets.session.Packages(),
                            scene.bodyDoc->AsAssetDocument()->GetAssetId(), source,
                            *scene.Registry().Names(), staged) &&

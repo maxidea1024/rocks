@@ -71,6 +71,23 @@ struct RenderMeshSection {
     bool disabled = false;
 };
 
+// 삼각형 묶음 하나의 삼각형 수다(section의 마지막 묶음만 적을 수 있다 — Renderer 36.7.2절 VC8b).
+inline constexpr uint32 RenderMeshClusterTriangles = 128;
+// 렌더러가 상자 하나로 먼저 거르는 이어진 묶음의 수다.
+inline constexpr uint32 RenderMeshClustersPerGroup = 32;
+
+// 삼각형 묶음 하나의 local 상자다. section의 묶음 k는 index [firstIndex + k × 384, 다음 384개)다.
+struct RenderMeshCluster {
+    Vec3 min;
+    Vec3 max;
+};
+
+// 삼각형 수로 section의 묶음 수를 구한다.
+constexpr uint32 RenderMeshClusterCount(uint32 triangles) noexcept {
+    return triangles / RenderMeshClusterTriangles +
+           (triangles % RenderMeshClusterTriangles != 0 ? 1u : 0u);
+}
+
 // local bounds다(상자 중심·반 크기와 구 반지름 — 메시 에셋 bounds, cm).
 struct RenderLocalBounds {
     Vec3d center;
@@ -88,6 +105,9 @@ struct RenderMeshDesc {
     Span<const RenderVertexStreamDesc> streams;
     RenderIndexBufferDesc indices;
     Span<const RenderMeshSection> sections;
+    // section 순으로 이은 삼각형 묶음이다. 비우면 section 전체가 묶음 하나다(페이지·slice마다
+    // 겹치는 묶음만 그리는 voxel화가 전체를 그린다). 있으면 수가 section 묶음 수의 합이다.
+    Span<const RenderMeshCluster> clusters;
     RenderLocalBounds bounds;
     // UV 채널 수(0–8 — MeshDrawConstants.texCoordCount)다.
     uint32 texCoordCount = 0;

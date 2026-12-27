@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Renderer/Distortion.h>
 #include <TestSupport/Test.h>
@@ -19,6 +20,8 @@ render::DistortionView SquareView() noexcept {
     render::DistortionView view;
     view.renderWidth = ViewPixels;
     view.renderHeight = ViewPixels;
+    view.outputWidth = ViewPixels;
+    view.outputHeight = ViewPixels;
     view.bufferWidth = ViewPixels;
     view.bufferHeight = ViewPixels;
     view.viewToClip00 = 1.0;
@@ -79,6 +82,7 @@ TEST(Distortion_SubPixelOffsetIsClipped) {
 TEST(Distortion_AspectAndFieldOfView) {
     render::DistortionView view = SquareView();
     view.renderWidth = 512.0;
+    view.outputWidth = 512.0;
     view.bufferWidth = 512.0;
     view.viewToClip00 = 2.0;
     render::DistortionSurface surface;
@@ -88,6 +92,22 @@ TEST(Distortion_AspectAndFieldOfView) {
     // x: 0.25 × 512 × 0.00023 × 2, y: −0.25 × 256 × 0.00023 × (512/256) × 2.
     CHECK(Near(offset.offset.x, 0.25 * 512.0 * render::DistortionOffsetFudge * 2.0));
     CHECK(Near(offset.offset.y, -0.25 * 256.0 * render::DistortionOffsetFudge * 4.0));
+}
+
+TEST(Distortion_RenderScaleKeepsScreenOffset) {
+    // 렌더 배율만 바꾸면 화면 비율로 본 offset은 그대로다(UE UnscaledViewRect).
+    render::DistortionView view = SquareView();
+    render::DistortionSurface surface;
+    surface.method = material::RefractionMethod::Offset2D;
+    surface.data = Vec2d(0.5, -0.3);
+    for (const double scale : {0.5, 1.0, 2.0}) {
+        view.renderWidth = ViewPixels * scale;
+        view.renderHeight = ViewPixels * scale;
+        view.bufferWidth = view.renderWidth;
+        view.bufferHeight = view.renderHeight;
+        const render::DistortionOffset offset = render::ComputeDistortionOffset(surface, view);
+        CHECK(Near(offset.offset.x, 0.5 * Scale) && Near(offset.offset.y, 0.3 * Scale));
+    }
 }
 
 TEST(Distortion_DepthWeight) {

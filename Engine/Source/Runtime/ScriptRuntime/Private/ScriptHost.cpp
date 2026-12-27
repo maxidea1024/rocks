@@ -3046,6 +3046,12 @@ void ScriptHost::OnFault(const sparks::VmFault& fault, uint64 instance) noexcept
     StringView function;
     SiteNames(fault.module, fault.function, module, function);
     const StringView kind(sparks::VmFaultKindName(fault.kind));
+    if (fault.kind == sparks::VmFaultKind::ClockStopped) {
+        Log::Error(LogSparks,
+                   "Sparks code cannot wait or use Launch in an edited world, where game time "
+                   "does not advance (the fault below)");
+    }
+
     if (instance == 0) {
         Log::Error(LogSparks, SparksFaultNoObjectTemplate, kind, module, fault.location.line,
                    fault.location.column, function);

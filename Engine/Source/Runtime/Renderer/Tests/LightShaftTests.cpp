@@ -1,11 +1,21 @@
+#include <Base/InitializerList.h>
+#include <Config/ConfigContext.h>
+#include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/PlatformMath.h>
+#include <RenderBase/RenderLane.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/RendererFramePacket.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/LightShaft.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererSettings.h>
+#include <Renderer/RendererSystemSettings.h>
+#include <Renderer/TemporalAA.h>
+#include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
 // LS1a 시험이다(Docs/Design/Renderer 40.5g절): 셰이더 값(크기·종횡비·UV 범위·흐림 원점·광원 앞
@@ -23,6 +33,16 @@ constexpr double ShaftTolerance = 1.0e-9;
 constexpr int32 ShaftWideWidth = 512;
 constexpr int32 ShaftWideHeight = 256;
 constexpr int32 ShaftSquareSize = 64;
+// 빛무리 흔들림 시험: 다운샘플 크기, 원반 반지름(texel), 한 texel 안에서 옮기는 걸음 수, 재는
+// 거리의 시작과 수(texel), 미리 흐림이 없을 때 하한과 있을 때 상한(모의 계산 0.57·0.016)이다.
+constexpr int32 ShaftHaloSize = 128;
+constexpr double ShaftHaloDiscRadius = 1.5;
+constexpr uint32 ShaftHaloSteps = 4;
+constexpr double ShaftHaloFirstDistance = 15.0;
+constexpr uint32 ShaftHaloDistances = 35;
+constexpr double ShaftHaloRawWobble = 0.2;
+constexpr double ShaftHaloSteadyWobble = 0.05;
+constexpr double ShaftKernelTolerance = 1.0e-6;
 
 RenderView MakeShaftView(int32 width, int32 height) noexcept {
     render::ViewDesc desc;
@@ -94,6 +114,89 @@ TEST(Renderer_LightShaftParameters) {
     sun.direction = Vec3d(1.0, 0.3, 0.2).TryNormalize().Value();
     const LightShaftParameters corner = render::ComputeLightShaftParameters(wide, sun, 2);
     CHECK(corner.visible && corner.blurOrigin.x > 0.5 && corner.blurOrigin.y < 0.25);
+}
+
+// TAA jitter: 광선 축 TAA를 거치면 원점은 jitter와 무관하다(TAA 결과가 jitter 없는 자리에 있다).
+// 거치지 않으면 장면과 함께 jitter만큼 움직인다.
+TEST(Renderer_LightShaftOriginJitter) {
+    RenderView view = MakeShaftView(ShaftWideWidth, ShaftWideHeight);
+    const RenderLightDesc sun = MakeSun(Vec3d(1.0, 0.1, 0.1).TryNormalize().Value());
+    const LightShaftParameters still = render::ComputeLightShaftParameters(view, sun, 2, true);
+    REQUIRE(render::ApplyTemporalJitter(view, Vec2d(0.5, -0.25), 1, 8));
+    const LightShaftParameters temporal = render::ComputeLightShaftParameters(view, sun, 2, true);
+    CHECK(temporal.blurOrigin == still.blurOrigin);
+    const LightShaftParameters plain = render::ComputeLightShaftParameters(view, sun, 2, false);
+    CHECK(math::Abs(plain.blurOrigin.x - still.blurOrigin.x - 0.5 / ShaftWideWidth) < 1.0e-6);
+    CHECK(math::Abs(plain.blurOrigin.y - still.blurOrigin.y + 0.25 / ShaftWideHeight * 0.5) <
+          1.0e-6);
+}
+
+// 다운샘플 표본: 배율 2의 texel 하나는 장면 texel 2 × 2를 같은 몫으로 읽는다. 밝은 texel이 넷 중
+// 어디에 있어도 값이 같아야 한다(한쪽으로 치우치지 않는다).
+TEST(Renderer_LightShaftDownsampleTaps) {
+    SystemAllocator allocator;
+    const RenderView view = MakeShaftView(ShaftSquareSize, ShaftSquareSize);
+    const LightShaftParameters parameters =
+        render::ComputeLightShaftParameters(view, MakeSun(Vec3d(1.0, 0.0, 0.0)), 2);
+    const usize count = static_cast<usize>(ShaftSquareSize * ShaftSquareSize);
+    Array<Vec3d> colors(allocator);
+    Array<double> depths(allocator);
+    REQUIRE(colors.TryResize(count) && depths.TryResize(count));
+    for (double& depth : depths) {
+        depth = 100000.0;
+    }
+
+    LightShaftImage low(allocator);
+    double full = 0.0;
+    for (int32 tap = 0; tap < 5; ++tap) {
+        for (Vec3d& color : colors) {
+            color = tap == 4 ? Vec3d(1.0, 1.0, 1.0) : Vec3d();
+        }
+
+        if (tap < 4) {
+            colors[static_cast<usize>((32 + tap / 2) * ShaftSquareSize + 32 + tap % 2)] =
+                Vec3d(1.0, 1.0, 1.0);
+        }
+
+        REQUIRE(render::LightShaftDownsampleBloom(parameters, colors.View(), depths.View(),
+                                                  view.renderSize, low));
+        const double value = ShaftTexel(low, 16, 16).x;
+        CHECK(value > 0.0);
+        if (tap == 0) {
+            full = value * 4.0;
+        } else {
+            CHECK(ShaftNear(value, tap == 4 ? full : full * 0.25));
+        }
+    }
+}
+
+// 다운샘플 표본의 무게중심은 배율·크기와 상관없이 출력 texel 중심이다: 깊이가 가로로 고르게 느는
+// 장면이면 가림 mask가 그 texel 중심의 깊이다(어느 쪽으로 치우치면 반 픽셀만큼 다르다).
+TEST(Renderer_LightShaftDownsampleCentered) {
+    SystemAllocator allocator;
+    RenderLightDesc light = MakeSun(Vec3d(1.0, 0.0, 0.0));
+    light.occlusionDepthRange = 6400.0f;
+    for (const int32 size : {64, 63}) {
+        const RenderView view = MakeShaftView(size, size);
+        Array<double> depths(allocator);
+        REQUIRE(depths.TryResize(static_cast<usize>(size * size)));
+        for (int32 y = 0; y < size; ++y) {
+            for (int32 x = 0; x < size; ++x) {
+                depths[static_cast<usize>(y * size + x)] = (x + 0.5) * 100.0;
+            }
+        }
+
+        for (const uint32 factor : {2u, 3u, 4u, 8u}) {
+            const LightShaftParameters parameters =
+                render::ComputeLightShaftParameters(view, light, factor);
+            LightShaftImage low(allocator);
+            REQUIRE(render::LightShaftDownsampleOcclusion(parameters, depths.View(),
+                                                          view.renderSize, low));
+            const int32 center = low.size.x / 2;
+            const double expected = (center + 0.5) / low.size.x * size * 100.0 / 6400.0;
+            CHECK(ShaftNear(ShaftTexel(low, center, center).x, expected));
+        }
+    }
 }
 
 // 다운샘플(가림): 깊이 × 역범위를 0–1로 자른 값과 edge mask 중 큰 값이다. 가운데 texel은 깊이
@@ -212,6 +315,187 @@ TEST(Renderer_LightShaftRadialBlur) {
     CHECK(ShaftTexel(blurred, 22, 26).x == 0.0);
     REQUIRE(render::LightShaftRadialBlur(parameters, 0, 0.0, source, blurred));
     CHECK(ShaftNear(ShaftTexel(blurred, 22, 16).x, 12.0) && ShaftTexel(blurred, 28, 16).x == 0.0);
+}
+
+// 해 원반(반지름 1.5 texel)이 texel 안에서 움직일 때 해에서 같은 거리의 빛무리 밝기가 얼마나
+// 달라지는가다 (거리 15–50 texel에서 |값 − 평균| ÷ 평균의 최대). 할당 실패면 음수다.
+double ShaftHaloWobble(bool prefilter) noexcept {
+    SystemAllocator allocator;
+    const RenderView view = MakeShaftView(ShaftHaloSize * 2, ShaftHaloSize * 2);
+    LightShaftParameters parameters =
+        render::ComputeLightShaftParameters(view, MakeSun(Vec3d(1.0, 0.0, 0.0)), 2);
+    double values[ShaftHaloSteps][ShaftHaloDistances] = {};
+    for (uint32 step = 0; step < ShaftHaloSteps; ++step) {
+        const double center =
+            ShaftHaloSize * 0.5 + static_cast<double>(step) / static_cast<double>(ShaftHaloSteps);
+        const double middle = ShaftHaloSize * 0.5 + 0.5;
+        LightShaftImage image(allocator);
+        image.size = parameters.extent;
+        if (!image.texels.TryResize(static_cast<usize>(image.size.x * image.size.y))) {
+            return -1.0;
+        }
+
+        for (int32 y = 0; y < image.size.y; ++y) {
+            for (int32 x = 0; x < image.size.x; ++x) {
+                // 원반이 덮은 texel 면적을 4 × 4 표본으로 센다.
+                uint32 covered = 0;
+                for (uint32 tap = 0; tap < 16; ++tap) {
+                    const Vec2d offset(x + (tap % 4 + 0.5) * 0.25 - center,
+                                       y + (tap / 4 + 0.5) * 0.25 - middle);
+                    covered += offset.Length() < ShaftHaloDiscRadius ? 1u : 0u;
+                }
+
+                const double value = covered / 16.0;
+                image.texels[static_cast<usize>(y * image.size.x + x)] = Vec3d(value, value, value);
+            }
+        }
+
+        parameters.blurOrigin = Vec2d(center / ShaftHaloSize, middle / ShaftHaloSize);
+        LightShaftImage next(allocator);
+        if (prefilter && (!render::LightShaftPrefilter(image, false, next) ||
+                          !render::LightShaftPrefilter(next, true, image))) {
+            return -1.0;
+        }
+
+        LightShaftImage first(allocator);
+        LightShaftImage second(allocator);
+        LightShaftImage halo(allocator);
+        if (!render::LightShaftRadialBlur(parameters, 0, 0.1, image, first) ||
+            !render::LightShaftRadialBlur(parameters, 1, 0.1, first, second) ||
+            !render::LightShaftRadialBlur(parameters, 2, 0.1, second, halo)) {
+            return -1.0;
+        }
+
+        for (uint32 index = 0; index < ShaftHaloDistances; ++index) {
+            const double distance = ShaftHaloFirstDistance + static_cast<double>(index);
+            values[step][index] =
+                render::SampleLightShaftImage(
+                    halo, Vec2d((center + distance) / ShaftHaloSize, middle / ShaftHaloSize))
+                    .x;
+        }
+    }
+
+    double worst = 0.0;
+    for (uint32 index = 0; index < ShaftHaloDistances; ++index) {
+        double mean = 0.0;
+        for (uint32 step = 0; step < ShaftHaloSteps; ++step) {
+            mean += values[step][index] / static_cast<double>(ShaftHaloSteps);
+        }
+
+        for (uint32 step = 0; step < ShaftHaloSteps; ++step) {
+            worst = math::Max(worst, math::Abs(values[step][index] - mean) / mean);
+        }
+    }
+
+    return worst;
+}
+
+// 미리 흐림: 상수 영상은 그대로고(가중치 합 1), 한 점은 가로·세로로 표준 편차 2 texel Gaussian이
+// 된다.
+TEST(Renderer_LightShaftPrefilterKernel) {
+    SystemAllocator allocator;
+    LightShaftImage source(allocator);
+    source.size = IntVec2(32, 32);
+    REQUIRE(source.texels.TryResize(32 * 32));
+    for (Vec3d& texel : source.texels) {
+        texel = Vec3d(0.75, 0.5, 0.25);
+    }
+
+    LightShaftImage wide(allocator);
+    LightShaftImage smooth(allocator);
+    REQUIRE(render::LightShaftPrefilter(source, false, wide));
+    REQUIRE(render::LightShaftPrefilter(wide, true, smooth));
+    CHECK(math::Abs(ShaftTexel(smooth, 0, 0).x - 0.75) < ShaftKernelTolerance);
+    CHECK(math::Abs(ShaftTexel(smooth, 16, 9).z - 0.25) < ShaftKernelTolerance);
+    for (Vec3d& texel : source.texels) {
+        texel = Vec3d();
+    }
+
+    source.texels[16 * 32 + 16] = Vec3d(1.0, 1.0, 1.0);
+    REQUIRE(render::LightShaftPrefilter(source, false, wide));
+    REQUIRE(render::LightShaftPrefilter(wide, true, smooth));
+    const double peak = ShaftTexel(smooth, 16, 16).x;
+    // exp(−d² ÷ 8): 거리 2에서 0.60653, 대각선 (2, 2)에서 0.36788이다.
+    CHECK(math::Abs(ShaftTexel(smooth, 18, 16).x / peak - 0.60653066) < ShaftKernelTolerance);
+    CHECK(math::Abs(ShaftTexel(smooth, 16, 14).x / peak - 0.60653066) < ShaftKernelTolerance);
+    CHECK(math::Abs(ShaftTexel(smooth, 18, 18).x / peak - 0.36787944) < ShaftKernelTolerance);
+    CHECK(ShaftTexel(smooth, 23, 16).x == 0.0);
+}
+
+// 작은 해가 texel 안에서 움직여도 빛무리는 흔들리지 않는다(40.5g절 — 방사 흐림이 texel
+// 격자를 12배쯤 키운다). 미리 흐림이 없으면 크게 흔들리므로 시험이 결함을 볼 수 있다.
+TEST(Renderer_LightShaftHaloIsSteady) {
+    const double raw = ShaftHaloWobble(false);
+    const double steady = ShaftHaloWobble(true);
+    REQUIRE(raw >= 0.0 && steady >= 0.0);
+    CHECK(raw > ShaftHaloRawWobble);
+    CHECK(steady < ShaftHaloSteadyWobble);
+}
+
+// 호스트가 프레임마다 준 광선 축 설정이 다음 ApplyFrame의 view 결과에 실린다(40.5g절 설정 전달).
+// 주지 않으면 RendererDesc 값이다.
+TEST(Renderer_LightShaftSettingsReachViews) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.renderSize = IntVec2(ShaftWideWidth, ShaftWideHeight);
+    view.bufferSize = view.renderSize;
+    render::RenderLightAdd sun{render::RenderLightId{SlotHandle{0, 1}},
+                               MakeSun(Vec3d(1.0, 0.0, 0.0))};
+    sun.desc.lightShaftBloom = true;
+    sun.desc.tangent = Vec3d(0.0, 1.0, 0.0);
+    render::RendererFramePacket packet;
+    packet.scene = render::RenderSceneId{4, 1, 0};
+    packet.views = Span<const render::ViewDesc>(&view, 1);
+    packet.changes.lightAdds = Span<const render::RenderLightAdd>(&sun, 1);
+    REQUIRE(renderer.ApplyFrame(packet, 1));
+    REQUIRE(renderer.Views().Size() == 1);
+    REQUIRE(renderer.Views()[0].lightShaftBlooms.Size() == 1);
+    CHECK(renderer.Views()[0].lightShaftBlooms[0].extent == IntVec2(256, 128));
+    CHECK(renderer.Views()[0].lightShaftBlurPasses == render::LightShaftDefaultBlurPasses);
+
+    packet.changes = {};
+    render::RendererSystemSettings system;
+    render::LightShaftSettings& settings = system.lightShaft;
+    settings.downsampleFactor = 4;
+    settings.blurPasses = 1;
+    settings.firstPassDistance = 0.25f;
+    renderer.SetSystemSettings(system);
+    REQUIRE(renderer.ApplyFrame(packet, 2));
+    REQUIRE(renderer.Views()[0].lightShaftBlooms.Size() == 1);
+    CHECK(renderer.Views()[0].lightShaftBlooms[0].extent == IntVec2(128, 64));
+    CHECK(renderer.Views()[0].lightShaftBlurPasses == 1);
+    CHECK(renderer.Views()[0].lightShaftFirstPassDistance == 0.25f);
+
+    settings.enabled = false;
+    renderer.SetSystemSettings(system);
+    REQUIRE(renderer.ApplyFrame(packet, 3));
+    CHECK(renderer.Views()[0].lightShaftBlooms.IsEmpty());
+}
+
+// render.light_shaft.* 대입이 LightShaftSettingsFromCVars로 온다.
+TEST(Renderer_LightShaftSettingsFromCVars) {
+    test::config::ConfigFixture fixture(test::config::DevelopmentRules());
+    config::ConfigContext& context = fixture.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const assignments[][2] = {{"render.light_shaft.quality", "0"},
+                                          {"render.light_shaft.allow_taa", "0"},
+                                          {"render.light_shaft.downsample_factor", "4"},
+                                          {"render.light_shaft.blur_passes", "1"},
+                                          {"render.light_shaft.first_pass_distance", "0.25"}};
+    for (const auto& assignment : assignments) {
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                      assignment[1]));
+    }
+
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    const render::LightShaftSettings settings = render::LightShaftSettingsFromCVars();
+    CHECK(!settings.enabled && !settings.allowTemporalAntiAliasing);
+    CHECK(settings.downsampleFactor == 4 && settings.blurPasses == 1);
+    CHECK(settings.firstPassDistance == 0.25f);
 }
 
 // 가림 마무리: x = 0이면 원점 근처는 어둡기이고 원점에서 멀수록 1로 간다(saturate(0.2·거리)). x =

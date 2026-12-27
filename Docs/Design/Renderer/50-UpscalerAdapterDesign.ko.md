@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 50. 외부 업스케일러 어댑터 설계(2026-12-19, 개정 514 — 묶음 끝 쿠킹: D3D11 FSR 거르기, 개정 513 — UP3·UP4 리뷰 반영, 개정 502 — 장 신설·UP1 세부, 개정 503 — UP2 세부, 개정 504 — UP2b 구현 세부, 개정 505 — UP2c 세부, 개정 506 — UP2d 세부, 개정 507 — UP2e 등록, 개정 508 — UP3 세부, 개정 509 — UP3c 구현 메모, 개정 510 — UP3d 구현 메모, 개정 511 — UP4 세부)
+## 50. 외부 업스케일러 어댑터 설계(2026-12-19, 개정 514 — 묶음 끝 쿠킹: D3D11 FSR 거르기, 개정 513 — UP3·UP4 리뷰 반영, 개정 502 — 장 신설·UP1 세부, 개정 503 — UP2 세부, 개정 504 — UP2b 구현 세부, 개정 505 — UP2c 세부, 개정 506 — UP2d 세부, 개정 507 — UP2e 등록, 개정 508 — UP3 세부, 개정 509 — UP3c 구현 메모, 개정 510 — UP3d 구현 메모, 개정 511 — UP4 세부, 개정 802 — UP5 Ray Reconstruction 계획)
 
 계획 12.1절(U2 FSR, U3 DLSS·XeSS)과 29.8절 `Upscaler` interface가 남긴 외부 temporal 업스케일러를 들인다. UE 5.8 엔진은 TSR·TAA만 내장하고 FSR·DLSS·XeSS는 공급자 plugin이 `ITemporalUpscaler`(`R/PostProcess/TemporalUpscaler.h` — `FSceneViewFamily::SetTemporalUpscalerInterface`)로 temporal 자리를 바꾼다. Rocks는 같은 자리(29.9절 내장 TAA·TAAU 자리)를 `Upscaler` 구현으로 바꾼다. 이 장은 범위·결정·단계를 정하고 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40·44·47·48장과 같다).
 
@@ -23,7 +23,7 @@
 - **D3 jitter.** 엔진 jitter를 그대로 쓴다(29.9절 — upsampling Halton(2, 3), 표본 수 round(8 × 1 ÷ fraction²)). UE plugin도 엔진 jitter를 받고 SDK에 jitter·표본 수를 넘긴다. FSR의 `ffxFsr3UpscalerGetJitterPhaseCount`(버림)와는 표본 수가 1 다를 수 있으나 SDK는 받은 jitter로 계산하므로 맞을 필요가 없다. 어댑터에 넘길 때 부호·단위만 바꾼다(UP 단계 세부).
 - **D4 reactive·transparency mask.** FSR·DLSS·XeSS 모두 반투명·입자 자리를 알려 주는 mask를 받는다. Rocks는 불투명만 그린 장면 색 사본(반투명 전 — UE plugin `SceneColorPreAlpha`)을 어댑터가 원할 때만 만들고, FSR은 `GENERATE_REACTIVE` pass로 reactive를 만든다. DLSS는 `InBiasCurrentColorMask`에 같은 reactive를 준다. 머티리얼별 반응성(UE `bOutputsVelocity`·translucency reactive 머티리얼 출력)은 들이지 않는다(UE 5.8 엔진에 없다).
 - **D5 FSR 구현.** FFX GPU 헤더를 `Engine/Source/ThirdParty/FidelityFX/`에 들이고(MIT 파일만, 라이선스 파일과 출처 commit 기록 — 개정 503: Rocks 셰이더 규약 때문에 자원 선언 헤더는 Rocks 판으로 바꾸고 조건식 몇 줄을 패치한다, 50.6절 1·2), pass마다 Rocks 엔진 CS 타입과 `.rsf` 진입점(FFX `*_pass.hlsl`과 같은 정의 묶음)을 둔다. host는 FFX `ffx_fsr3upscaler.cpp`를 참조해 Rocks에서 다시 쓴다(상수 계산·자원 수명·dispatch 크기 — FFX backend interface를 들이지 않는다, 셰이더·파이프라인·자원은 Rocks 한 체계). 퍼뮤테이션: HDR 입력·저해상도 motion·jitter 든 motion·역 깊이·Lanczos LUT(FFX `FFX_FSR3UPSCALER_OPTION_*`), FP16 끔·wave 연산 끔(SPD `FFX_SPD_NO_WAVE_OPERATIONS` — 모든 backend에서 같은 결과). 대상 backend는 compute가 있는 전부(D3D11·D3D12·Vulkan·GLES 3.1 — GLES는 필요한 storage image 형식이 없으면 QueryCaps 거짓).
-- **D6 DLSS 구현.** NGX를 직접 부른다(Streamline은 swap chain을 가로채는 층이라 Rocks present 경로와 겹친다 — 들이지 않는다). 먼저 Graphics native interop(UP3a — D3D11·D3D12·Vulkan의 장치·명령 context·텍스처 native handle과 "외부 기록" 그래프 pass: 기록 전 상태 확정·기록 뒤 backend 상태 캐시 무효)을 둔다. SDK는 `Engine/Source/ThirdParty/NvidiaDlss/`(헤더·import lib·`nvngx_dlss.dll`, NVIDIA RTX SDK 라이선스 파일 — 재배포 조건과 표기 의무를 README에 적는다)다. NGX 초기화 값: 엔진 종류 `NVSDK_NGX_ENGINE_TYPE_CUSTOM`, project id = 프로젝트 설정의 GUID(없으면 DLSS 쓸 수 없음 — Warning), 기록 경로 = 로그 폴더. DLSS Ray Reconstruction·Frame Generation은 범위 밖이다.
+- **D6 DLSS 구현.** NGX를 직접 부른다(Streamline은 swap chain을 가로채는 층이라 Rocks present 경로와 겹친다 — 들이지 않는다). 먼저 Graphics native interop(UP3a — D3D11·D3D12·Vulkan의 장치·명령 context·텍스처 native handle과 "외부 기록" 그래프 pass: 기록 전 상태 확정·기록 뒤 backend 상태 캐시 무효)을 둔다. SDK는 `Engine/Source/ThirdParty/NvidiaDlss/`(헤더·import lib·`nvngx_dlss.dll`, NVIDIA RTX SDK 라이선스 파일 — 재배포 조건과 표기 의무를 README에 적는다)다. NGX 초기화 값: 엔진 종류 `NVSDK_NGX_ENGINE_TYPE_CUSTOM`, project id = 프로젝트 설정의 GUID(없으면 DLSS 쓸 수 없음 — Warning), 기록 경로 = 로그 폴더. DLSS Ray Reconstruction은 후속 단계 UP5(50.9절)다. DLSS Frame Generation은 범위 밖이다(프레임 생성은 55장).
 - **D7 XeSS 구현.** XeSS SDK(Intel Simplified Software License — 재배포 가능)를 `Engine/Source/ThirdParty/IntelXeSS/`에 두고 D3D12·Vulkan에서 UP3a interop으로 부른다. D3D11·GLES는 QueryCaps 거짓이다.
 - **D8 history.** 어댑터 history는 어댑터 소유(view id마다 — SDK context·FSR 내부 자원)다(UE는 view 상태에 두고 이름으로 맞춘다 — 방식이 바뀌면 버리는 뜻이 같다). view가 사라지거나 출력 크기·형식·퍼뮤테이션이 바뀌면 다시 만든다(UE plugin과 같다). 내장 TAA history(29.9절)와 겹쳐 만들지 않는다.
 - **D9 순서.** 공통 기반(UP1) → FSR(UP2) → interop·DLSS(UP3) → XeSS(UP4).
@@ -36,6 +36,7 @@
 | UP2 | FSR 3.1.6(50.6절): UP2a ThirdParty 반입·`/ThirdParty/FidelityFX` 셰이더 mount, UP2b Rocks 콜백·pass CS 타입, UP2c host(자원·상수·dispatch·(장면, view) context), UP2d 입력 준비(motion·노출)·반투명 전 사본·reactive·RCAS, UP2e 장면 run | UP1 |
 | UP3 | UP3a Graphics native interop·외부 기록 pass, UP3b DLSS(NGX 초기화·지원 질의·품질 모드·평가·해제) — 개정 508로 UP3a1·a2·b·c·d·e(50.7절) | UP1 |
 | UP4 | XeSS(D3D12·Vulkan) | UP3a |
+| UP5 | DLSS Ray Reconstruction(D3D12·Vulkan) — 계획만(50.9절) | UP3, `RayScene` 위의 RT 반사·GI |
 
 ### 50.4 완료 기준
 
@@ -168,3 +169,36 @@ FFX 원문을 읽고 정한 것이다(FFX/upscalers/fsr3 — `internal/ffx_fsr3u
 6. **UP4e run(묶음 끝).** 이 머신(GTX 1060 — DP4a, SM 6.4): `render.temporal_upscaler=3` D3D12·Vulkan 정지 장면 수렴(내장 TAAU 기준과 PSNR — FSR과 같은 문턱), rotate 잔상, 반투명 반응 mask, Vulkan 검증 오류 0(기능 사슬 — XeSS가 붙인 구조가 1.1 장치에서 유효한지), D3D11·GLES `Unsupported` Warning, 플러그인 끔 `NotRegistered`, `libxess.dll`을 치운 실행은 Info 사유와 `Unsupported`.
    - **run 결과(개정 517, 2026-12-20).** (1) Vulkan: XeSS가 요구 API 1.3을 알리고(Rocks 장치는 1.1) device 확장 질의도 실패(XeSS 결과 −1000)했는데 provider가 기능 사슬을 고쳐 GTX 1060 `vkCreateDevice`가 `VK_ERROR_FEATURE_NOT_PRESENT`로 실패했다 — Vulkan 장치 자체가 안 열렸다. 고침: XeSS 요구 API 판이 Rocks 판(1.1)보다 높으면 provider는 instance·device 확장을 내지 않고 Warning("XeSS is unsupported on Vulkan"), 기능 사슬은 직전 device 확장 질의가 성공했을 때만 고친다. 그래서 1.1 장치의 XeSS Vulkan은 `Unsupported`다(Rocks Vulkan 1.3 장치는 후속). 어댑터는 Vulkan이면 provider의 `VulkanDeviceReady`(장치 생성 때 XeSS가 기능 사슬을 고쳤다)가 참일 때만 지원이다 — 시험 context는 확장 없이도 만들어져 판정이 되지 않는다. (3) D3D12·Vulkan XeSS 평가가 외부 기록 열기에서 WrongContext였다: 창 프레임의 compute pass는 앞 raster 기록에 이어 써 attachment가 묶여 있다 — 50.7절 `BeginNativeCommands` 규칙을 고쳤다. (2) D3D12 FSR: 누적·mask 작업 텍스처(`R8Unorm`)가 clear 도우미 storage 형식 표에 없어 매 프레임 "could not clear its history or work textures (Unsupported)"였다 — EngineShaders 개정 13으로 r8 형식을 더했다. (4) graphics self-test가 끝에서 Fatal이었다: Sandbox `MakeRendererDesc`가 HO2의 boot 설정을 스냅샷 바인딩 없는 스레드에서 읽었다 — 기본값으로 되돌리고 RS-T6 목록에 더했다(46장). (5) 그 뒤 cooked textures 구간이 장치마다 80개 실패였다: TestContent 텍스처가 41개라 프레임 82개가 Sandbox capture 자리 64를 넘어 뒤 텍스처의 작은 mip 검사가 자리 0과 비교됐다 — 자리를 128로 늘리고 넘치면 이름 있는 실패 하나로 알린다. (6) 정책 검사: 두 플러그인의 구현을 `Private/Win64/`로 옮겼다(진입 `*UpscalerModule.cpp`만 `Private/` — D3D12Graphics와 같은 배치, 플랫폼 경계 규칙이 플러그인 모듈의 `Private/<플랫폼>/`도 native backend로 본다). NGX 헤더는 Windows 헤더 쌍 안에 두고 그 경고 억제는 `NvidiaDlssApi.h` 한 자리만 정책 예외다. redist·헤더·import 라이브러리만 가진 vendor SDK는 셰이더 도구 binary가 아니고(ShaderSystem 개정 87), XeSS의 `libxess.dll` 절대 경로 열기는 허용 목록에 있다. 플러그인을 거쳐서만 닿는 SDK 모듈은 쿠커 모듈 집합 대상이 아니다(BuildTargets 개정 47).
 7. **시험(UP4 단위).** Vulkan 기능 요청(4a), XeSS 비율 표(손 계산 다섯 — 1, 1/1.7, 1/2, 1/2.3, 1/3)·가장 가까운 모드(XeSS 행), ThirdParty manifest 해석(헤더·재배포·고지만 — link 없음도 받는다).
+
+### 50.9 UP5 계획: DLSS Ray Reconstruction(개정 802)
+
+아직 구현하지 않는다. `RayScene`(계획 14.4절) 위의 RT 반사·GI가 들어온 뒤에 시작한다(2026-12-26 사용자 승인). 이 절은 RT 설계가 미리 비워 둘 자리를 정한다. RT를 다 만든 뒤에 붙이면 디노이저 앞뒤를 다시 갈라야 하기 때문이다.
+
+근거: NVIDIA DLSS SDK v310.9.16의 `doc/DLSS-RR Integration Guide.pdf`(아래 절 번호는 이 문서)와 `include/nvsdk_ngx_defs_dlssd.h`. UE 5.8 엔진 본체에는 RR이 없고 공급자 plugin이 넣는다.
+
+**하는 일.** 노이즈가 남은 RT 신호의 디노이즈와 업스케일을 모델 하나로 한다. 켜면 DLSS Super Resolution을 대신한다(3.2절). 모든 RTX GPU에서 돌고, 최신 모델은 드라이버 580.00 이상이 필요하다(2장).
+
+**RT 설계가 비워 둘 자리**
+
+| 자리 | 까닭 |
+|---|---|
+| 디노이저를 건너뛰는 길: view가 RR을 쓰면 RT 반사·GI·그림자의 디노이저를 끄고 원신호를 장면 색에 합친다 | RR은 디노이즈하지 않은 색을 받는다(3.4.5절). 12.2절의 `IndirectDiffuse`·`IndirectSpecular`는 지금 "denoise 뒤"로만 정의되어 있다 |
+| 반사 광선의 적중 거리(1차 표면에서 적중점까지, cm, 하늘은 65504) | 반사 이동량을 직접 주지 않으면 필요하다(3.4.8·3.4.9절). 추적 pass만 아는 값이라 나중에 되살릴 수 없다 |
+| 독립 표본: 픽셀마다 다른 고품질 해시를 쓰는 선택지 | 체커보드 추적, 화면 공간 dither, 화면에서 되풀이되는 표본 무늬는 결과를 해친다(3.5절) |
+| 반투명을 그리기 전의 노이즈 있는 색 사본(선택 입력) | 입자 잔상을 줄인다(3.4.11절). D4의 사본과 같은 자리다 |
+
+**이미 있는 것에서 만드는 입력**(모두 render 해상도, sRGB 형식 불가): 확산 albedo(하늘 0.5), 시선 방향의 평균 반사율인 specular albedo(하늘 0), 월드 공간 법선(RGBA16F, w에 선형 roughness), 깊이, 이동 벡터, world→view·view→clip 행렬. Deferred는 GBuffer에서, Forward+는 보조 출력에서 만드는 준비 pass 하나를 둔다. 안내 버퍼에는 노이즈가 없어야 한다.
+
+**결정(권장안)**
+
+- 새 업스케일 방식이 아니라 DLSS의 켬/끔이다. CVar는 `render.dlss.ray_reconstruction`(기본 끔)이다. 방식이 `Dlss`이고, 장치가 지원하고, 그 view에 디노이즈 전의 RT 신호가 있을 때만 쓴다. 하나라도 아니면 엔진 디노이저와 DLSS Super Resolution으로 그리고, 켰는데 못 쓰는 이유를 Warning으로 한 번 남긴다.
+- 엔진 디노이저는 RR과 무관하게 필요하다. RTX가 아닌 GPU와 FSR·XeSS·TSR이 이것을 쓴다.
+- Radia·SVOTI만 쓰는 view에는 RR을 쓰지 않는다. 두 방식의 결과는 이미 공간·시간으로 거른 것이라 RR이 요구하는 독립 표본이 아니다.
+- backend는 RT가 되는 D3D12·Vulkan만이다. `nvngx_dlssd.dll`은 `nvngx_dlss.dll`과 같은 방식으로 다루고 저장소에 넣지 않는다.
+- DOF·motion blur·bloom은 지금처럼 RR 뒤 출력 해상도에서 한다(3.1절).
+
+**DLSS Super Resolution과 다른 점**: 동적 해상도를 지원하지 않는다(3.3절). 노출·자동 노출·선명도 입력이 없다(3.7절). jitter 표본은 32개 이상을 권한다(3.6절).
+
+**비용**(NVIDIA 표 3, Performance 모드, 기본 모델): RTX 3070에서 1920×1080 3.52 ms, 2560×1440 6.21 ms, 3840×2160 13.63 ms다. RTX 4070은 각각 1.33·2.28·4.96 ms다. 메모리는 RTX 30 계열에서 출력 해상도에 따라 160–584 MB다. 끄는 엔진 디노이저의 시간과 견주어 순비용을 잰다. RTX 30 계열의 4K에서는 화질을 위한 선택이지 빨라지는 기능이 아니다.
+
+**완료 기준**: 단위 시험은 고르기 표(방식·지원·RT 신호 유무)와 안내 버퍼 식이다. GPU 시험은 지원하지 않는 장치에서 끈 것과 같은 그림이 나오고 Warning이 한 번인지 본다. RTX에서는 수렴한 기준 영상과의 오차, 움직이는 반사의 잔상, 순비용을 잰다(이 개발 머신은 RTX가 아니라 사용자 확인이 필요하다). 데모 옵션 창에는 `Ray Reconstruction` 항목을 더하고, 못 쓰는 조합에서는 그 이유를 보인다.
