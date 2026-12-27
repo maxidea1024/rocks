@@ -88,6 +88,7 @@ TEST(RadiaTerrain_FollowsTheDistanceFieldList) {
     CHECK(terrains[0].row == 0 && terrains[0].gpuRow == bench.table.GpuRow(0));
     CHECK(!terrains[0].mirrored && !terrains[0].waiting);
     CHECK(terrains[0].bounds.min.z == -HeightExtent && terrains[0].bounds.max.z == HeightExtent);
+    CHECK(terrains[0].castShadow == bench.table.Desc(0).castShadow);
 
     // 내용이 바뀌면 값이 달라지고, 그대로면 같다.
     const uint64 stamp = terrains[0].contentStamp;
@@ -225,6 +226,18 @@ TEST(RadiaTerrain_WritesTheTablesAndTheDraws) {
     CHECK(hasBit(tables.MeshCards(), usize{index} * RadiaMeshCardsUint4Count,
                  RadiaMeshCardsUint4Count, RadiaMeshCardsHeightfield));
     CHECK(tables.Instances()[terrains[0].gpuRow] == index);
+
+    // 지형 목록에는 메시가 들지 않고, 그림자를 끄면 다음 갱신에 따라온다.
+    REQUIRE(tables.Heightfields().Size() == RadiaHeightfieldUints);
+    CHECK(tables.Heightfields()[RadiaHeightfieldCard] ==
+          (RadiaHeightfieldEntry | RadiaHeightfieldCastShadow | placed.firstCard));
+    CHECK(tables.Heightfields()[RadiaHeightfieldRow] == terrains[0].gpuRow);
+    terrains[0].castShadow = false;
+    REQUIRE(Update(bench, terrains));
+    REQUIRE(tables.Update(bench.radia, gpuScene));
+    REQUIRE(tables.Heightfields().Size() == RadiaHeightfieldUints);
+    CHECK(tables.Heightfields()[RadiaHeightfieldCard] ==
+          (RadiaHeightfieldEntry | placed.firstCard));
 
     // 재질 표나 LOD 블록이 없으면 다음 프레임에 다시 찍는다.
     RadiaCaptureDraws draws(bench.allocator);

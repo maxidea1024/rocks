@@ -59,6 +59,8 @@ struct RadiaMeshCards {
     bool terrain = false;
     // 지형의 GPU Scene 행이다(메시는 GpuScene::GpuRowOf(sceneRow)로 찾는다).
     uint32 terrainGpuRow = 0;
+    // 지형이 surface cache의 directional 그림자를 드리우는가다(메시는 거리장 객체의 값을 쓴다).
+    bool terrainCastsShadow = false;
     Vec3d origin;
     // 메시 X·Y·Z축의 world 방향(단위)과 배율이다.
     Vec3d axes[3];

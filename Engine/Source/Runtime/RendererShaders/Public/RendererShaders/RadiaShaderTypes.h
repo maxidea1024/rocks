@@ -158,6 +158,7 @@ inline constexpr char RadiaMeshCardsName[] = "radiaMeshCards";
 inline constexpr char RadiaPagesName[] = "radiaPages";
 inline constexpr char RadiaCardPagesName[] = "radiaCardPages";
 inline constexpr char RadiaInstancesName[] = "radiaInstances";
+inline constexpr char RadiaHeightfieldsName[] = "radiaHeightfields";
 inline constexpr char RadiaSampleInputsName[] = "radiaSampleInputs";
 inline constexpr char RadiaSampleResultsName[] = "radiaSampleResults";
 inline constexpr char RadiaPlacementCardsName[] = "radiaPlacementCards";

@@ -178,7 +178,8 @@ void ForEachChanged(bool all, uint32 count, Span<const ElementRange> dirty,
 
 RadiaSceneTables::RadiaSceneTables(Allocator& allocator) noexcept
     : cards_(allocator), meshCards_(allocator), pages_(allocator), cardPages_(allocator),
-      instances_(allocator), gpuRows_(allocator), dirtyInstances_(allocator) {
+      instances_(allocator), gpuRows_(allocator), heightfields_(allocator),
+      dirtyInstances_(allocator) {
 }
 
 Result<void> RadiaSceneTables::Update(const RadiaScene& radia, const GpuScene& gpuScene) noexcept {
@@ -189,6 +190,7 @@ Result<void> RadiaSceneTables::Update(const RadiaScene& radia, const GpuScene& g
         cardPages_.Clear();
         instances_.Clear();
         gpuRows_.Clear();
+        heightfields_.Clear();
         dirtyInstances_.Clear();
         all_ = true;
     }
@@ -236,7 +238,31 @@ Result<void> RadiaSceneTables::Refresh(const RadiaScene& radia, const GpuScene& 
         EncodePage(cache, index, pages_[index],
                    &cardPages_[usize{index} * RadiaCardPageUint4Count]);
     });
+    if (auto listed = UpdateHeightfields(radia); !listed) {
+        return listed;
+    }
+
     return UpdateInstances(radia, gpuScene);
+}
+
+Result<void> RadiaSceneTables::UpdateHeightfields(const RadiaScene& radia) noexcept {
+    heightfields_.Clear();
+    for (uint32 index = 0; index < radia.MeshCardsSlotCount(); ++index) {
+        if (!radia.HasMeshCards(index) || !radia.MeshCards(index).terrain) {
+            continue;
+        }
+
+        const RadiaMeshCards& placed = radia.MeshCards(index);
+        uint32 entry[RadiaHeightfieldUints] = {};
+        entry[RadiaHeightfieldCard] = RadiaHeightfieldEntry | placed.firstCard |
+                                      (placed.terrainCastsShadow ? RadiaHeightfieldCastShadow : 0u);
+        entry[RadiaHeightfieldRow] = placed.terrainGpuRow;
+        if (auto pushed = heightfields_.TryAppend(Span<const uint32>(entry)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> RadiaSceneTables::UpdateInstances(const RadiaScene& radia,

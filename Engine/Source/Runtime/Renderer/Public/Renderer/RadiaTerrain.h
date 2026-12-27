@@ -24,6 +24,8 @@ struct RadiaTerrain {
     Box<double> bounds;
     // local → world의 행렬식이 음수다.
     bool mirrored = false;
+    // surface cache의 directional 그림자를 드리운다(TerrainRenderDesc::castShadow).
+    bool castShadow = true;
     // 머티리얼을 기다리는 중이라 아직 찍을 수 없다.
     bool waiting = false;
     // 카드에 찍히는 내용(높이, 구멍, 머티리얼)이 바뀌면 달라지는 값이다.

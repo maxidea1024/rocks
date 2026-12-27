@@ -31,6 +31,7 @@ Result<void> BuildRadiaTerrains(const TerrainFieldScene& fields, const RenderTer
         terrain.localBounds = table.Desc(entry.row).localBounds;
         terrain.bounds = entry.bounds;
         terrain.mirrored = table.NegativeDeterminant(entry.row);
+        terrain.castShadow = table.Desc(entry.row).castShadow;
         terrain.contentStamp = table.Revision(entry.row);
         if (outcome == TerrainMaterialOutcome::Wait) {
             terrain.waiting = true;

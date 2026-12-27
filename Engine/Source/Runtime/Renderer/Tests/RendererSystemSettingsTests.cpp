@@ -268,6 +268,9 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.direct_lighting.shadow_bias", "2"));
     REQUIRE(Assign(context, "render.radia.direct_lighting.mesh_distance_fields", "false"));
     REQUIRE(Assign(context, "render.radia.direct_lighting.mesh_shadow_bias", "3"));
+    REQUIRE(Assign(context, "render.radia.direct_lighting.terrain_shadow_bias", "1.5"));
+    REQUIRE(Assign(context, "render.radia.trace.terrain_steps", "48"));
+    REQUIRE(Assign(context, "render.radia.trace.terrain_bias", "0.5"));
     REQUIRE(Assign(context, "render.radia.direct_lighting.shadow_tile_size", "400"));
     REQUIRE(Assign(context, "render.radia.direct_lighting.objects_per_shadow_tile", "64"));
     REQUIRE(Assign(context, "render.radia.lighting.frustum_distance", "-1"));
@@ -498,6 +501,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     radia.fixedResolution = 64;
     radia.keepUnusedFrames = 32;
     radia.terrainMargin = 25.0f;
+    radia.terrainTraceSteps = 48;
+    radia.terrainTraceBias = 0.5f;
     radia.recaptureEveryFrame = true;
     radia.placement = render::RadiaPlacementSettings{750.0f, 4, 2};
     radia.visualize = render::RadiaVisualizeSettings{0.0f, false};
@@ -506,8 +511,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     radia.cachedExposure = 3.0f;
     radia.traceDistanceScale = 0.5f;
     radia.layeredClosures = 2;
-    radia.lighting =
-        render::RadiaLightingSettings{false, 8.0f, 2.0f, false, 3.0f, 400.0f, 64, -1.0f, true};
+    radia.lighting = render::RadiaLightingSettings{false, 8.0f,   2.0f, false, 3.0f,
+                                                   1.5f,  400.0f, 64,   -1.0f, true};
     radia.radiosity = render::RadiaRadiositySettings{false, 16.0f, 2,    8,     2, false, 50.0f,
                                                      10.0f, 3.0f,  6.0f, false, 8, 1};
     radia.feedback = render::RadiaFeedbackSettings{false, 8, 0.5f, 4};

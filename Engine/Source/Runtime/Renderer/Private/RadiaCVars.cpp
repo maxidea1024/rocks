@@ -191,6 +191,26 @@ constinit CVar<float> MeshShadowBiasVar =
               "r.LumenScene.DirectLighting.MeshSDF.ShadowRayBias).")
         .Range(0.0f, 100.0f);
 
+constinit CVar<float> TerrainShadowBiasVar =
+    cvar::Var("render.radia.direct_lighting.terrain_shadow_bias",
+              Defaults.lighting.terrainShadowBias)
+        .Help("Length of the start of a shadow ray that ignores the terrain it leaves, in texels "
+              "of the terrain card (UE r.LumenScene.DirectLighting.Heightfield.ShadowRayBias, "
+              "which counts half texels).")
+        .Range(0.0f, 16.0f);
+
+constinit CVar<int32> TerrainTraceStepsVar =
+    cvar::Var("render.radia.trace.terrain_steps", static_cast<int32>(Defaults.terrainTraceSteps))
+        .Help("Steps of a ray across the card of a terrain component (UE "
+              "r.LumenScene.Heightfield.MaxTracingSteps).")
+        .Range(1, 256);
+
+constinit CVar<float> TerrainTraceBiasVar =
+    cvar::Var("render.radia.trace.terrain_bias", Defaults.terrainTraceBias)
+        .Help("Length of the start of an indirect ray that ignores the terrain it leaves, in "
+              "texels of the terrain card.")
+        .Range(0.0f, 16.0f);
+
 constinit CVar<float> ShadowTileSizeVar =
     cvar::Var("render.radia.direct_lighting.shadow_tile_size", Defaults.lighting.shadowTileSize)
         .Help("Target size, in centimeters, of the tiles that collect the shadow casters of a "
@@ -402,6 +422,7 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
         cvars::RecaptureEveryFrameVar, cvars::FreezeVar, cvars::DilationVar,
         cvars::CachedExposureVar, cvars::DirectLightingVar, cvars::DirectUpdateFactorVar,
         cvars::ShadowBiasVar, cvars::MeshDistanceFieldsVar, cvars::MeshShadowBiasVar,
+        cvars::TerrainShadowBiasVar, cvars::TerrainTraceStepsVar, cvars::TerrainTraceBiasVar,
         cvars::ShadowTileSizeVar, cvars::ObjectsPerShadowTileVar, cvars::LightingFrustumDistanceVar,
         cvars::LightingUpdateAllVar, cvars::TraceDistanceScaleVar, cvars::LayeredClosuresVar,
         cvars::RadiosityVar, cvars::RadiosityUpdateFactorVar, cvars::RadiosityProbeSpacingVar,
@@ -448,12 +469,15 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.lighting.shadowBias = cvars::ShadowBiasVar.Get();
     settings.lighting.meshDistanceFields = cvars::MeshDistanceFieldsVar.Get();
     settings.lighting.meshShadowBias = cvars::MeshShadowBiasVar.Get();
+    settings.lighting.terrainShadowBias = cvars::TerrainShadowBiasVar.Get();
     settings.lighting.shadowTileSize = cvars::ShadowTileSizeVar.Get();
     settings.lighting.objectsPerShadowTile =
         static_cast<uint32>(cvars::ObjectsPerShadowTileVar.Get());
     settings.lighting.frustumDistance = cvars::LightingFrustumDistanceVar.Get();
     settings.lighting.updateAll = cvars::LightingUpdateAllVar.Get();
     settings.traceDistanceScale = cvars::TraceDistanceScaleVar.Get();
+    settings.terrainTraceSteps = static_cast<uint32>(cvars::TerrainTraceStepsVar.Get());
+    settings.terrainTraceBias = cvars::TerrainTraceBiasVar.Get();
     settings.layeredClosures = static_cast<uint32>(cvars::LayeredClosuresVar.Get());
     settings.radiosity.enabled = cvars::RadiosityVar.Get();
     settings.feedback.enabled = cvars::FeedbackVar.Get();

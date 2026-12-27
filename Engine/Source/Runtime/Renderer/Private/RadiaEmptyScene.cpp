@@ -47,6 +47,8 @@ Result<void> CreateEmptyTables(RenderGraph& graph, RadiaSceneBinding& out) noexc
     out.cardPages = wide.Value();
     out.pages = pages.Value();
     out.instances = instances.Value();
+    // 수가 0이라 아무도 읽지 않지만 묶을 수는 있어야 한다.
+    out.heightfields = instances.Value();
     out.atlasSize = 1;
     return Result<void>::Success();
 }

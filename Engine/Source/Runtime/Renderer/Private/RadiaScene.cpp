@@ -479,6 +479,7 @@ Result<void> RadiaScene::UpdateTerrain(uint32 index, const RadiaTerrain& terrain
     }
 
     placed.terrainGpuRow = terrain.gpuRow;
+    placed.terrainCastsShadow = terrain.castShadow;
     const Vec3d origin = placed.origin;
     const Vec3d axes[3] = {placed.axes[0], placed.axes[1], placed.axes[2]};
     SetTransform(placed, terrain.localToWorld, placed.scale);
@@ -670,6 +671,7 @@ Result<void> RadiaScene::PlaceMeshCards(uint32 groupIndex, const RenderScene& sc
     placed.meshIndex = group.meshIndex;
     placed.terrain = terrain != nullptr;
     placed.terrainGpuRow = terrain != nullptr ? terrain->gpuRow : 0;
+    placed.terrainCastsShadow = terrain != nullptr && terrain->castShadow;
     placed.mirrored = terrain != nullptr ? terrain->mirrored : scene.NegativeDeterminant(row);
     placed.mostlyTwoSided = set != nullptr && set->mostlyTwoSided;
     placed.emissive = group.emissive;
