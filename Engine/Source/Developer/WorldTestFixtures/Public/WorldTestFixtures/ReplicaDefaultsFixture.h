@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <Object/ObjectRefs.h>

@@ -1,5 +1,7 @@
 #include <WorldTestFixtures/ReplicaDefaultsFixture.generated.h>
 
+#include <Base/Compiler.h>
+
 // 접속 해시 시험 대상의 처음 값이다(Docs/Design/GameNetworking 6.70절).
 namespace rocks::world_fixture {
 
