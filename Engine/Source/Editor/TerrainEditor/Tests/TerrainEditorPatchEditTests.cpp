@@ -116,8 +116,9 @@ TEST(TerrainEditorPatch_FollowsItsParentActor) {
     CHECK(scene.Shape() == moved);
 }
 
-// 다른 객체를 끄는 동안(Interactive 편집) 만든 패치도 그 Transaction이 닫힐 때 붙고 병합된다.
-TEST(TerrainEditorPatch_PlacedDuringDrag) {
+// 놓은 패치의 Transaction에서 다른 객체를 끌고(Interactive 편집) 있어도, 패치는 그 Transaction이
+// 닫힐 때 붙고 병합된다.
+TEST(TerrainEditorPatch_PlacedBeforeDrag) {
     PatchWatchScene scene;
     REQUIRE(scene.ready);
     World& world = scene.editor.GetWorld();
