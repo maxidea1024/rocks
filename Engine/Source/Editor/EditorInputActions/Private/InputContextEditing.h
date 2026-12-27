@@ -9,6 +9,7 @@
 #include <Base/Guid.h>
 #include <Base/NumericLimits.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
@@ -48,9 +49,9 @@ inline constexpr uint32 BaseInputMappings = NumericLimits<uint32>::Max();
 // 공통 오류: 재료가 모자라거나 없는 목록·번호 InvalidArgument, 편집 거부 PermissionDenied나 그
 // 까닭, 할당 실패. 실패하면 아무것도 바뀌지 않는다. 바뀔 것이 없으면 기록 없이 성공한다.
 
-// action의 매핑 하나를 끝에 더한다. 키는 비어 있다. action이 비면 액션이 빈 매핑이다. 그
-// 밖의 오류: 이 목록에 매핑이 없는 액션을 열지 못하면 그 오류다(이미 있는 묶음에는 액션 에셋이
-// 없어도 더한다).
+// action의 매핑 하나를 끝에 더한다. 키는 비어 있다. action이 비면 액션이 빈 매핑이다. 그 밖의
+// 오류: 이 목록에 매핑이 없는 액션을 열지 못하면 그 오류다(이미 있는 묶음에는 액션 에셋이 없어도
+// 더한다).
 Result<void> AddInputMapping(const InputContextEditTarget& target, uint32 list,
                              const Guid& action) noexcept;
 // 목록의 매핑을 모두 지운다.
@@ -58,6 +59,9 @@ Result<void> ClearInputMappings(const InputContextEditTarget& target, uint32 lis
 // index 매핑 하나를 지운다.
 Result<void> RemoveInputMapping(const InputContextEditTarget& target, uint32 list,
                                 uint32 index) noexcept;
+// index 매핑의 키를 바꾼다. key는 매핑에 적는 이름이다(InputKeyName — 비면 키 없음).
+Result<void> SetInputMappingKey(const InputContextEditTarget& target, uint32 list, uint32 index,
+                                StringView key) noexcept;
 // action의 매핑을 모두 지운다.
 Result<void> RemoveInputMappingGroup(const InputContextEditTarget& target, uint32 list,
                                      const Guid& action) noexcept;
@@ -73,6 +77,14 @@ Result<void> MoveInputMapping(const InputContextEditTarget& target, uint32 list,
 Result<void> MoveInputMappingGroup(const InputContextEditTarget& target, uint32 list,
                                    const Guid& moved, const Guid& onto,
                                    InputDropSide side) noexcept;
+
+// 이름과 매핑이 빈 프로필을 끝에 더한다.
+Result<void> AddInputMappingProfile(const InputContextEditTarget& target) noexcept;
+// profile번 프로필을 그 매핑과 함께 지운다.
+Result<void> RemoveInputMappingProfile(const InputContextEditTarget& target,
+                                       uint32 profile) noexcept;
+// 프로필을 모두 지운다.
+Result<void> ClearInputMappingProfiles(const InputContextEditTarget& target) noexcept;
 
 } // namespace rocks::editor
 

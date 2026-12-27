@@ -282,6 +282,45 @@ TEST(InputContextEditing_MovesMappingAndGroup) {
     CHECK(scene.BindingsAre({scene.jump, scene.fire}));
 }
 
+// 키를 바꾸고, 같은 키면 undo를 남기지 않는다.
+TEST(InputContextEditing_ChangesKey) {
+    AssetEnv env;
+    EditingScene scene(env);
+    REQUIRE(scene.ready);
+    REQUIRE(editor::SetInputMappingKey(scene.target, BaseInputMappings, 1, "SpaceBar"));
+    CHECK(scene.Bindings()[1].key.View() == "SpaceBar" && scene.Bindings()[0].key.IsEmpty());
+    REQUIRE(editor::SetInputMappingKey(scene.target, BaseInputMappings, 1, "SpaceBar"));
+    REQUIRE(scene.Undo());
+    CHECK(scene.Bindings()[1].key.IsEmpty());
+    CHECK(!scene.Undo());
+    const auto range = editor::SetInputMappingKey(scene.target, BaseInputMappings, 2, "SpaceBar");
+    CHECK(!range && range.Error() == ErrorCode::InvalidArgument);
+}
+
+// 프로필의 매핑만 쓰는 액션도 붙잡고, 프로필을 지우면 놓는다.
+TEST(InputContextEditing_ProfileMappingsHoldActions) {
+    AssetEnv env;
+    EditingScene scene(env);
+    REQUIRE(scene.ready);
+    REQUIRE(editor::AddInputMappingProfile(scene.target));
+    REQUIRE(scene.Context()->data.profileOverrides.Size() == 1u);
+    CHECK(scene.Context()->data.profileOverrides[0].profile.IsEmpty());
+    REQUIRE(editor::AddInputMapping(scene.target, 0, scene.aim));
+    CHECK(scene.Context()->data.profileOverrides[0].bindings.Size() == 1u);
+    CHECK(scene.BindingsAre({scene.jump, scene.fire}));
+    CHECK(scene.ActionsAre({scene.jump, scene.fire, scene.aim}));
+
+    const auto range = editor::RemoveInputMappingProfile(scene.target, 1);
+    CHECK(!range && range.Error() == ErrorCode::InvalidArgument);
+    REQUIRE(editor::RemoveInputMappingProfile(scene.target, 0));
+    CHECK(scene.ActionsAre({scene.jump, scene.fire}));
+    REQUIRE(scene.Undo());
+    CHECK(scene.ActionsAre({scene.jump, scene.fire, scene.aim}));
+    REQUIRE(editor::ClearInputMappingProfiles(scene.target));
+    CHECK(scene.Context()->data.profileOverrides.IsEmpty());
+    CHECK(scene.ActionsAre({scene.jump, scene.fire}));
+}
+
 // 바뀔 것이 없으면 성공하고 undo를 남기지 않는다. 없는 목록·번호와 빈 재료는 오류다.
 TEST(InputContextEditing_SkipsNoOpsAndRejectsBadTargets) {
     AssetEnv env;

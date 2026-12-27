@@ -15,6 +15,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -24,6 +25,7 @@
 #include <InputActions/InputBinding.h>
 #include <InputActions/InputContext.generated.h>
 #include <InputActions/InputContext.h>
+#include <InputActions/InputProfileBindings.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
 
@@ -34,8 +36,8 @@ namespace {
 constexpr StringView DataField = "data";
 constexpr StringView ActionsField = "actions";
 
-// 목록을 고치고 바뀌었는지 돌려준다.
-using MappingChange = Delegate<Result<bool>(Array<input::InputBinding>&)>;
+// 데이터를 고치고 바뀌었는지 돌려준다.
+using ContextChange = Delegate<Result<bool>(input::InputContextData&)>;
 
 // 바인딩이 가리킬 수 있는 연 액션 하나다.
 struct OpenedAction {
@@ -186,8 +188,8 @@ Result<Guid> FieldOf(const InputContextEditTarget& target, StringView name) noex
                   : Result<Guid>::Failure(parsed.Error());
 }
 
-Result<void> ApplyChange(const InputContextEditTarget& target, uint32 list, StringView title,
-                         Array<OpenedAction>& opened, const MappingChange& change) noexcept {
+Result<void> ApplyChange(const InputContextEditTarget& target, StringView title,
+                         Array<OpenedAction>& opened, const ContextChange& change) noexcept {
     if (target.packages == nullptr || target.document == nullptr || target.commands == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -212,12 +214,7 @@ Result<void> ApplyChange(const InputContextEditTarget& target, uint32 list, Stri
             return Result<bool>::Failure(context.Error());
         }
 
-        Array<input::InputBinding>* mappings = FindMappings(context.Value()->data, list);
-        if (mappings == nullptr) {
-            return Result<bool>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        Result<bool> changed = change.Execute(*mappings);
+        Result<bool> changed = change.Execute(context.Value()->data);
         if (!changed || !changed.Value()) {
             return changed;
         }
@@ -246,15 +243,35 @@ Result<void> ApplyChange(const InputContextEditTarget& target, uint32 list, Stri
                                                                  : result.error);
 }
 
+// 목록 하나를 고치는 change를 데이터를 고치는 변경으로 바꾼다. change는 실행될 때까지 산다.
+template <class Change>
+ContextChange OnMappings(uint32 list, const Change& change) noexcept {
+    return ContextChange::CreateLambda(
+        [list, &change](input::InputContextData& data) noexcept -> Result<bool> {
+            Array<input::InputBinding>* mappings = FindMappings(data, list);
+            return mappings != nullptr ? change(*mappings)
+                                       : Result<bool>::Failure(ErrorCode::InvalidArgument);
+        });
+}
+
 template <class Change>
 Result<void> EditMappings(const InputContextEditTarget& target, uint32 list, StringView title,
                           const Change& change) noexcept {
     SystemAllocator scratch;
     Array<OpenedAction> opened(scratch);
+    return ApplyChange(target, title, opened, OnMappings(list, change));
+}
+
+template <class Change>
+Result<void> EditProfiles(const InputContextEditTarget& target, StringView title,
+                          const Change& change) noexcept {
+    SystemAllocator scratch;
+    Array<OpenedAction> opened(scratch);
     return ApplyChange(
-        target, list, title, opened,
-        MappingChange::CreateLambda(
-            [&change](Array<input::InputBinding>& mappings) noexcept { return change(mappings); }));
+        target, title, opened,
+        ContextChange::CreateLambda([&change](input::InputContextData& data) noexcept {
+            return change(data.profileOverrides);
+        }));
 }
 
 } // namespace
@@ -288,10 +305,7 @@ Result<void> AddInputMapping(const InputContextEditTarget& target, uint32 list,
         auto added = mappings.TryPushBack(Move(binding));
         return added ? Result<bool>::Success(true) : Result<bool>::Failure(added.Error());
     };
-    return ApplyChange(
-        target, list, "Add Input Mapping", opened,
-        MappingChange::CreateLambda(
-            [&change](Array<input::InputBinding>& mappings) noexcept { return change(mappings); }));
+    return ApplyChange(target, "Add Input Mapping", opened, OnMappings(list, change));
 }
 
 Result<void> ClearInputMappings(const InputContextEditTarget& target, uint32 list) noexcept {
@@ -315,6 +329,25 @@ Result<void> RemoveInputMapping(const InputContextEditTarget& target, uint32 lis
                             return removed ? Result<bool>::Success(true)
                                            : Result<bool>::Failure(removed.Error());
                         });
+}
+
+Result<void> SetInputMappingKey(const InputContextEditTarget& target, uint32 list, uint32 index,
+                                StringView key) noexcept {
+    return EditMappings(
+        target, list, "Change Input Key",
+        [index, key](Array<input::InputBinding>& mappings) noexcept -> Result<bool> {
+            if (index >= mappings.Size()) {
+                return Result<bool>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            String& stored = mappings[index].key;
+            if (stored.View() == key) {
+                return Result<bool>::Success(false);
+            }
+
+            auto assigned = stored.TryAssign(key);
+            return assigned ? Result<bool>::Success(true) : Result<bool>::Failure(assigned.Error());
+        });
 }
 
 Result<void> RemoveInputMappingGroup(const InputContextEditTarget& target, uint32 list,
@@ -376,10 +409,7 @@ Result<bool> SetInputMappingAction(const InputContextEditTarget& target, uint32 
         combined = combined && changed;
         return Result<bool>::Success(changed);
     };
-    auto applied = ApplyChange(
-        target, list, "Change Input Action", opened,
-        MappingChange::CreateLambda(
-            [&change](Array<input::InputBinding>& mappings) noexcept { return change(mappings); }));
+    auto applied = ApplyChange(target, "Change Input Action", opened, OnMappings(list, change));
     return applied ? Result<bool>::Success(combined) : Result<bool>::Failure(applied.Error());
 }
 
@@ -397,6 +427,38 @@ Result<void> MoveInputMappingGroup(const InputContextEditTarget& target, uint32 
     return EditMappings(target, list, "Move Input Action Mappings",
                         [&](Array<input::InputBinding>& mappings) noexcept {
                             return TryMoveInputBindingGroup(mappings, moved, onto, side);
+                        });
+}
+
+Result<void> AddInputMappingProfile(const InputContextEditTarget& target) noexcept {
+    return EditProfiles(
+        target, "Add Mapping Profile Override",
+        [](Array<input::InputProfileBindings>& profiles) noexcept -> Result<bool> {
+            auto added = profiles.TryPushBack(input::InputProfileBindings(profiles.GetAllocator()));
+            return added ? Result<bool>::Success(true) : Result<bool>::Failure(added.Error());
+        });
+}
+
+Result<void> RemoveInputMappingProfile(const InputContextEditTarget& target,
+                                       uint32 profile) noexcept {
+    return EditProfiles(
+        target, "Remove Mapping Profile Override",
+        [profile](Array<input::InputProfileBindings>& profiles) noexcept -> Result<bool> {
+            if (profile >= profiles.Size()) {
+                return Result<bool>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            auto removed = profiles.TryRemoveAt(profile);
+            return removed ? Result<bool>::Success(true) : Result<bool>::Failure(removed.Error());
+        });
+}
+
+Result<void> ClearInputMappingProfiles(const InputContextEditTarget& target) noexcept {
+    return EditProfiles(target, "Clear Mapping Profile Overrides",
+                        [](Array<input::InputProfileBindings>& profiles) noexcept -> Result<bool> {
+                            const bool changed = !profiles.IsEmpty();
+                            profiles.Clear();
+                            return Result<bool>::Success(changed);
                         });
 }
 
