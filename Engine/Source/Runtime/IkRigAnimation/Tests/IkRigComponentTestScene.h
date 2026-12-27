@@ -73,6 +73,8 @@ struct ComponentScene {
         bool isPostProcess = false;
         // 거짓이면 그래프에 IK Rig 노드가 없다.
         bool hasIkNode = true;
+        // 있으면 World에 이 Subsystem도 둔다.
+        WorldSubsystemType (*extraSubsystem)() noexcept = nullptr;
     };
 
     ComponentScene() noexcept : ComponentScene(Options{}) {
@@ -80,15 +82,17 @@ struct ComponentScene {
 
     explicit ComponentScene(const Options& chosen) noexcept
         : assets(*this), settings(allocator, types), nodes(allocator), options(chosen) {
-        const WorldSubsystemType subsystems[] = {LineBatchSubsystem::Type(),
-                                                 DebugTextSubsystem::Type()};
+        const WorldSubsystemType subsystems[] = {
+            LineBatchSubsystem::Type(), DebugTextSubsystem::Type(),
+            options.extraSubsystem != nullptr ? options.extraSubsystem() : WorldSubsystemType{}};
         WorldDesc desc;
         desc.name = "IkRigComponent";
         desc.context = {0x494b5247434f4d50ull, 1};
         desc.timeStep = {FrameSeconds, 0.25, 8};
         desc.kind = options.kind;
         desc.objects.names = &assets.names;
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems);
+        desc.subsystems =
+            Span<const WorldSubsystemType>(subsystems, options.extraSubsystem != nullptr ? 3 : 2);
         ready = Step(registered.isReady) && Step(assets.ready) && Step(settings.ready) &&
                 Step(RegisterIkRigAnimationSettings(*settings.context)) &&
                 Step(settings.context->Sync()) && Step(RegisterBuiltInAnimationNodes(nodes)) &&

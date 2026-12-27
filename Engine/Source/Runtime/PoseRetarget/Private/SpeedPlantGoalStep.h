@@ -28,6 +28,8 @@ public:
     Result<UniquePtr<RetargetDrivenSettings>>
     CreateDrivenSettings(Allocator& allocator) const noexcept override;
     void Run(RetargetGoalFrame& frame, RetargetStepWork& work) const noexcept override;
+    void Describe(const RetargetStepWork& work,
+                  Span<RetargetRunInfo::Goal> goals) const noexcept override;
     const void* MemoryKind() const noexcept override;
     void CarryMemory(const RetargetGoalStep& before, RetargetStepWork& beforeWork,
                      RetargetStepWork& work) const noexcept override;

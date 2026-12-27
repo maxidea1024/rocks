@@ -169,4 +169,53 @@ constexpr AnimationNodeType SecondOffsetType(Span<const AnimationNodeAssetField>
     return type;
 }
 
+// --- 상태를 보이는 노드 ---
+
+struct OffsetView {
+    float x = 0.0f;
+    uint32 updates = 0;
+};
+
+// OffsetInput의 x를 기억하고 OffsetView로 보인다.
+class ShownOffsetNode {
+public:
+    // 참이면 갱신이 실패한다. 한 스레드에서만 쓴다.
+    static inline bool failsUpdate = false;
+
+    explicit ShownOffsetNode(Allocator&) noexcept {
+    }
+
+    void Reset() noexcept {
+        view_ = {};
+    }
+
+    Result<void> Update(AnimationUpdateContext&) noexcept {
+        ++view_.updates;
+        return failsUpdate ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                           : Result<void>::Success();
+    }
+
+    Result<void> Evaluate(AnimationEvaluateContext& context) noexcept {
+        const OffsetInput* const input = context.Options().inputs.Find<OffsetInput>();
+        view_.x = input != nullptr ? input->x : 0.0f;
+        return WriteOffsetPose(context, view_.x);
+    }
+
+    OffsetView Describe() const noexcept {
+        return view_;
+    }
+
+private:
+    OffsetView view_;
+};
+
+inline constexpr StringView ShownOffsetKey = "Test.ShownOffset";
+
+constexpr AnimationNodeType ShownOffsetType() noexcept {
+    AnimationNodeType type = animation_nodes::PoseNode<ShownOffsetNode>(
+        ShownOffsetKey, "Shown Offset", "Test", PoseOutput, AnimationPoseRule::Pose);
+    type.usesInputs = true;
+    return type;
+}
+
 } // namespace animation_node_probe

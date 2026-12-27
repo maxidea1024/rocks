@@ -1,56 +1,12 @@
 #include "RetargetWorldTestScene.h"
 
-#include <AnimationGraph/AnimationNodeInputs.h>
-#include <PoseRetargetAnimation/PoseRetargetInput.h>
+#include <Platform/PlatformMath.h>
+#include <WorldIntegration/Components/AnimationTickPrerequisites.h>
 
 // PoseRetargetComponent가 World의 메시에 주는 값의 시험이다(Docs/Design/PoseRetarget 5.3절).
 namespace pose_retarget_component_tests {
 
 using namespace pose_retarget_world_test;
-
-constexpr TargetOptions GivenMesh{.sourceMode = RetargetSourceMode::GivenMesh};
-
-// 대상의 Actor에 원본을 주는 컴포넌트가 있는 장면이다. 두 메시는 붙어 있지 않다.
-struct GivenScene : WorldScene {
-    explicit GivenScene(const TargetOptions& chosen = GivenMesh) noexcept : WorldScene(chosen) {
-        retarget = ready ? AddRetarget(OwnerOf(target)) : ObjectHandle{};
-        ready = ready && !retarget.IsNull();
-        if (ready) {
-            SetSource(retarget, body);
-        }
-    }
-
-    bool Gives(ObjectHandle component, ObjectHandle mesh) noexcept {
-        bool gives = false;
-        CHECK(world->With<SkeletalMeshComponent>(
-            mesh, [&](const SkeletalMeshComponent& toMesh) noexcept {
-                Change(component, [&](PoseRetargetComponent& c) noexcept {
-                    AnimationNodeInputs inputs;
-                    c.ProvideAnimationInputs(toMesh, inputs);
-                    gives = inputs.Find<PoseRetargetInput>() != nullptr;
-                });
-            }));
-        return gives;
-    }
-
-    void Move(ObjectHandle mesh, const Vec3d& place) noexcept {
-        CHECK(With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
-            return c.SetWorldLocationAndRotation(place, Quatd::Identity());
-        }));
-    }
-
-    // 대상이 mesh의 Tick을 기다리는지다. 기다리면 거꾸로는 걸 수 없다.
-    bool WaitsFor(ObjectHandle mesh) noexcept {
-        if (!world->AddTickPrerequisite({mesh}, {target})) {
-            return true;
-        }
-
-        CHECK(world->RemoveTickPrerequisite({mesh}, {target}));
-        return false;
-    }
-
-    ObjectHandle retarget;
-};
 
 // --- 메시 ---
 
@@ -139,6 +95,16 @@ TEST(PoseRetargetComponent_TheFirstComponentWins) {
     CHECK(scene.Follows(Places[0]));
     CHECK(logs.Warnings() == before + 1);
     CHECK(logs.Contains("another component gives it values first"));
+
+    // 쓰이지 않는 값 때문에 기다리지도 않는다.
+    const ObjectHandle unused = scene.AddMesh(scene.AddActor());
+    scene.SetSource(later, unused);
+    scene.Frame(2);
+    CHECK(!scene.WaitsFor(unused) && scene.WaitsFor(scene.body));
+    // 먼저 준 것이 없어지면 나중 것이 듣는다.
+    REQUIRE(scene.world->DestroyComponent(scene.retarget));
+    scene.Frame(2);
+    CHECK(scene.WaitsFor(unused) && !scene.WaitsFor(scene.body));
 }
 
 // 메시가 여럿을 따라가도 순환하지 않으면 모두 같은 프레임이다.
@@ -169,6 +135,65 @@ TEST(PoseRetargetComponent_SourcesMayFollowEachOther) {
     const auto before = logs.Warnings();
     scene.Frame(6);
     CHECK(logs.Warnings() == before + 1);
+}
+
+// 서로를 따르다 한쪽이 그만두면 남은 쪽은 다시 같은 프레임을 본다.
+TEST(PoseRetargetComponent_BrokenLoopsKeepTheOtherOrder) {
+    for (const bool breaksFirst : {false, true}) {
+        GivenScene scene;
+        REQUIRE(scene.ready);
+        const ObjectHandle second = scene.AddTarget(GivenMesh);
+        const ObjectHandle back = scene.AddRetarget(scene.OwnerOf(second));
+        scene.SetSource(scene.retarget, second);
+        scene.SetSource(back, scene.target);
+        scene.Frame(3);
+        const ObjectHandle rest = breaksFirst ? scene.retarget : back;
+        const ObjectHandle follower = breaksFirst ? second : scene.target;
+        const ObjectHandle leader = breaksFirst ? scene.target : second;
+        scene.SetSource(rest, scene.body);
+        scene.Frame(2);
+        CHECK(scene.Waits(follower, leader));
+        for (const Vec3d& place : Places) {
+            scene.MoveSource(place);
+            CHECK(IsNear(scene.Arm(leader), place + FollowStep::Shift));
+            CHECK(IsNear(scene.Arm(follower), place + FollowStep::Shift + FollowStep::Shift));
+        }
+    }
+}
+
+// 한 프레임에 따르는 쪽과 따라가는 쪽을 맞바꾸어도 순서가 따라온다.
+TEST(PoseRetargetComponent_TradesPlacesInOneFrame) {
+    GivenScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle second = scene.AddTarget(GivenMesh);
+    const ObjectHandle back = scene.AddRetarget(scene.OwnerOf(second));
+    scene.SetSource(scene.retarget, scene.body);
+    scene.SetSource(back, scene.target);
+    scene.Frame(2);
+    CHECK(scene.Waits(second, scene.target));
+    for (int turn = 0; turn < 4; ++turn) {
+        const bool isBack = turn % 2 == 0;
+        const ObjectHandle leader = isBack ? second : scene.target;
+        const ObjectHandle follower = isBack ? scene.target : second;
+        scene.SetSource(isBack ? back : scene.retarget, scene.body);
+        scene.SetSource(isBack ? scene.retarget : back, leader);
+        scene.Frame(2);
+        CHECK(scene.Waits(follower, leader) && !scene.Waits(leader, follower));
+        scene.MoveSource(Places[turn % 3]);
+        CHECK(IsNear(scene.Arm(follower), scene.Arm(leader) + FollowStep::Shift));
+    }
+}
+
+// 원본을 그만두고 그 원본을 대상에 붙이면, 이제 원본이 대상을 기다린다.
+TEST(PoseRetargetComponent_SourcesCanBeAttachedToTheTarget) {
+    GivenScene scene;
+    REQUIRE(scene.ready);
+    scene.Frame(2);
+    CHECK(scene.WaitsFor(scene.body));
+    scene.SetSource(scene.retarget, {});
+    REQUIRE(scene.Attach(scene.body, scene.target));
+    scene.Frame(2);
+    CHECK(scene.Waits(scene.body, scene.target) && !scene.WaitsFor(scene.body));
 }
 
 // 그래프를 멈추면 원본을 기다리지 않는다.
@@ -269,6 +294,57 @@ TEST(PoseRetargetComponent_BoneQueriesSeeTheCurves) {
         CHECK(scene.log.curves[0].name == scene.N("Smile"));
         CHECK(scene.log.curves[0].value == WorldScene::SmileValue);
     }
+}
+
+// 메시가 애니메이션 커브를 쓰지 않아도 본을 물은 답과 화면이 같은 커브를 본다.
+TEST(PoseRetargetComponent_BoneQueriesFollowTheCurveSetting) {
+    for (const bool isPostProcess : {false, true}) {
+        WorldScene scene(
+            {.isPostProcess = isPostProcess, .sourceMode = RetargetSourceMode::InputPose});
+        REQUIRE(scene.ready);
+        REQUIRE(
+            scene.With<SkeletalMeshComponent>(scene.target, [](SkeletalMeshComponent& c) noexcept {
+                c.SetAllowAnimCurveEvaluation(false);
+                return true;
+            }));
+        scene.Frame(2);
+        const usize shown = scene.log.curves.Size();
+        scene.log.curves.Clear();
+        const uint32 runs = scene.log.runs;
+        Transform3f at[1] = {Transform3f::Identity()};
+        const uint16 bones[] = {ArmBone};
+        REQUIRE(
+            scene.With<SkeletalMeshComponent>(scene.target, [&](SkeletalMeshComponent& c) noexcept {
+                return c.EvaluateAnimationBones(bones, at);
+            }));
+        CHECK(scene.log.runs == runs + 1);
+        CHECK(scene.log.curves.Size() == shown);
+    }
+}
+
+// --- 기다릴 컴포넌트의 목록 ---
+
+TEST(AnimationTickPrerequisites_KeepsDistinctComponents) {
+    AnimationTickPrerequisites list;
+    const auto handle = [](uint32 slot) noexcept {
+        ObjectHandle made;
+        made.registry = 1;
+        made.slot = slot;
+        made.generation = 1;
+        return made;
+    };
+    CHECK(list.Add(ObjectHandle{}) && list.Components().IsEmpty());
+    for (uint32 slot = 0; slot < AnimationTickPrerequisites::MaxComponents; ++slot) {
+        CHECK(list.Add(handle(slot)) && list.Add(handle(slot)));
+    }
+
+    CHECK(list.Components().Size() == AnimationTickPrerequisites::MaxComponents);
+    CHECK(!list.IsIncomplete());
+    // 이미 있는 것과 null은 자리가 없어도 된다.
+    CHECK(list.Add(handle(0)) && list.Add(ObjectHandle{}) && !list.IsIncomplete());
+    CHECK(!list.Add(handle(AnimationTickPrerequisites::MaxComponents)));
+    CHECK(list.IsIncomplete());
+    CHECK(list.Components().Size() == AnimationTickPrerequisites::MaxComponents);
 }
 
 } // namespace pose_retarget_component_tests

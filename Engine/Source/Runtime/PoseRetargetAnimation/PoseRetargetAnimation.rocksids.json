@@ -59,6 +59,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PoseRetargetComponent::drawsRetarget",
+      "id": "cad3d767edd146e29dd4fba563a0b678",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PoseRetargetComponent::retarget_",
       "id": "dacecb3414b14a74859aad799da90d35",
       "aliases": [],
@@ -138,6 +145,13 @@
       "kind": "function",
       "name": "rocks::PoseRetargetComponent::ScriptSetProfiles",
       "id": "98241944ceb5447596a2564df913a93f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PoseRetargetComponent::SetDrawsRetarget",
+      "id": "e04611e5f59f46b7a0696d350d29931e",
       "aliases": [],
       "retired": false
     },

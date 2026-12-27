@@ -17,4 +17,7 @@ RegisterPoseRetargetAnimationSettings(config::ConfigContext& context) noexcept;
 // 5.3절).
 bool IsPoseRetargetEnabled() noexcept;
 
+// 컴포넌트가 고르지 않은 메시까지 모두 그리는지다(CVar animation.pose_retarget.draw).
+bool DrawsAllPoseRetargets() noexcept;
+
 } // namespace rocks

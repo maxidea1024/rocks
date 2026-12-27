@@ -580,6 +580,14 @@ Result<void> SkeletalMeshComponent::EvaluateAnimationGraph(const SkinnedMeshShar
 
 void SkeletalMeshComponent::WaitForAnimationInputs(
     const AnimationTickPrerequisites& inputs) noexcept {
+    if (inputs.IsIncomplete() && !warnedTooManyInputs_) {
+        warnedTooManyInputs_ = true;
+        Log::Warning(skeletal_mesh_animation_graph::LogSkeletalMeshAnimationGraph,
+                     "Skinned mesh {Mesh} waits for only {Count} of the components that its "
+                     "animation graph reads; the others can be one frame late",
+                     GetSkinnedAsset().asset, AnimationTickPrerequisites::MaxComponents);
+    }
+
     World& world = GetWorld();
     const TickPoint self{Handle()};
     AnimationTickPrerequisites linkedInputs;

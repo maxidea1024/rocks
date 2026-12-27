@@ -1,4 +1,5 @@
 #include "PoseRetargetAnimationLog.h"
+#include "PoseRetargetDebugSubsystem.h"
 #include "RetargetVariantsShared.h"
 
 #include <AssetRuntime/AssetManager.h>
@@ -319,12 +320,20 @@ Result<void> PoseRetargetComponent::OnRegister() noexcept {
     }
 
     isActive_ = true;
+    if (auto* const debug = GetWorld().GetSubsystem<PoseRetargetDebugSubsystem>()) {
+        debug->Add(Handle());
+    }
+
     ReloadRetarget();
     return Result<void>::Success();
 }
 
 void PoseRetargetComponent::OnUnregister() noexcept {
     isActive_ = false;
+    if (auto* const debug = GetWorld().GetSubsystem<PoseRetargetDebugSubsystem>()) {
+        debug->Remove(Handle());
+    }
+
     ReleaseRetarget();
     // 붙든 메시와 사본을 놓는다.
     input_ = {};

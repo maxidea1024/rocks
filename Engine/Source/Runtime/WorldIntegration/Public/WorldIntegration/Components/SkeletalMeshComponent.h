@@ -3,6 +3,7 @@
 #include <Animation/AnimationClip.h>
 #include <Animation/Composition/AnimationCompositionHandle.h>
 #include <Animation/RootMotionMode.h>
+#include <AnimationGraph/AnimationDebugVisitor.h>
 #include <AnimationGraph/AnimationGraph.h>
 #include <AnimationGraph/AnimationStateChange.h>
 #include <AnimationGraph/AnimationTransitionRequestOptions.h>
@@ -1105,6 +1106,14 @@ public:
     //   if (mesh.CollectAnimationTrace(SkeletalMeshGraphRole::Main, trace_)) { ... }
     Result<void> CollectAnimationTrace(SkeletalMeshGraphRole role,
                                        AnimationGraphTrace& out) const noexcept;
+
+    // role의 그래프에서 마지막 갱신에 돈 노드 가운데 상태를 View로 보이는 것마다 visitor(view)를
+    // 부른다(AnimationGraphInstance::ForEachDebugView). 그 그래프가 돌지 않으면 부르지 않는다.
+    // view는 부르는 동안만 유효하고, 그동안 이 컴포넌트를 진행하거나 바꾸지 않는다.
+    template <typename View, typename Visitor>
+    void ForEachAnimationDebugView(SkeletalMeshGraphRole role, Visitor&& visitor) const noexcept {
+        VisitAnimationDebugViews(role, AnimationDebugVisitor::Of<View>(visitor));
+    }
 
     // 마지막 갱신에 그래프의 값이 가졌던 값이다(AnimationGraphInstance::TracedValue). graph는
     // CollectAnimationTrace가 준 graphs의 번호다. role의 그래프가 돌지 않거나, 그 갱신에 계산하지
@@ -2491,6 +2500,8 @@ private:
                                      const SkeletalMeshAnimationDescription& parts) const noexcept;
     // role의 재생이다. 돌고 있지 않으면 nullptr이다.
     const SkeletalMeshGraphPlayback* FindRunning(SkeletalMeshGraphRole role) const noexcept;
+    void VisitAnimationDebugViews(SkeletalMeshGraphRole role,
+                                  const AnimationDebugVisitor& visitor) const noexcept;
     // path의 상태 기계나 레이어가 있을 재생이다. 없으면 nullptr이다.
     SkeletalMeshGraphPlayback* FindPlayback(Name path) const noexcept;
     // 위와 같지만 재생 중일 때만 준다.
@@ -3118,6 +3129,8 @@ private:
     ROCKS_NATIVE() MulticastDelegate<void()> boneTransformsFinalized_;
     // Tick을 기다리는 컴포넌트들이다(WaitForAnimationInputs).
     ROCKS_NATIVE() AnimationTickPrerequisites waitedInputs_;
+    // 자리가 모자라 기다리지 못하는 컴포넌트가 있다고 알렸다.
+    ROCKS_NATIVE() bool warnedTooManyInputs_ = false;
     // PoseView가 준 본의 목록이다(FollowedBones).
     ROCKS_NATIVE() mutable Array<uint16> followedBones_;
 };

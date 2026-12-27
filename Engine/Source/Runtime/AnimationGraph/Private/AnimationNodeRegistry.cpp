@@ -151,7 +151,9 @@ bool IsPoseValid(AnimationNodeKind kind, const AnimationPoseFunctions& pose) noe
            isPose == (pose.update != nullptr) && isPose == (pose.evaluate != nullptr) &&
            (hasState || pose.requestInertialBlend == nullptr) &&
            (isPose || pose.makesInertialRequests == nullptr) &&
-           (isPose || pose.countsForRemainingTime == nullptr);
+           (isPose || pose.countsForRemainingTime == nullptr) &&
+           (hasState || pose.describe == nullptr) &&
+           (pose.describe == nullptr) == (pose.debugKey == nullptr);
 }
 
 // 노드의 함수가 설정을 읽는다면 종류가 그 설정을 만들어야 한다.

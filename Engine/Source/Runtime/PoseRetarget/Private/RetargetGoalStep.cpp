@@ -24,4 +24,8 @@ bool RetargetGoalStep::Finish(RetargetFrame&, Span<const RetargetGoal>,
     return true;
 }
 
+void RetargetGoalStep::Describe(const RetargetStepWork&,
+                                Span<RetargetRunInfo::Goal>) const noexcept {
+}
+
 } // namespace rocks

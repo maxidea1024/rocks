@@ -154,6 +154,11 @@ Result<void> SkeletalMeshComponent::EvaluateAnimationBones(Span<const uint16> bo
                                                   query.local.View(), query.curves)
                          : EvaluateLocalPose(*mesh, query.required, query.local.View(),
                                              query.component.View(), query.curves, usesBaseCurves);
+    // 화면의 자세와 같은 순서다(allowAnimCurveEvaluation은 후처리 앞의 커브만 막는다).
+    if (!allowAnimCurveEvaluation_) {
+        query.curves.Clear();
+    }
+
     if (evaluated && runsPostProcess) {
         evaluated = QueryPostProcess(*mesh, query.required, query.local.View(), query.curves);
     }

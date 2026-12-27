@@ -2,7 +2,9 @@
 
 #include <AnimationGraph/Tests/AnimationGraphPlayTestScene.h>
 #include <Core/Math/Rotator.h>
+#include <PoseRetarget/RetargetBindIssue.h>
 #include <PoseRetarget/RetargetFrame.h>
+#include <PoseRetarget/RetargetRunInfo.h>
 #include <PoseRetarget/RetargetStep.h>
 #include <PoseRetarget/RetargetTemplate.h>
 #include <PoseRetargetAnimation/AnimationPoseRetargetProperties.generated.h>
@@ -23,7 +25,8 @@ using namespace animation_graph_play_test;
 
 // FollowStep이 본 것이다. 한 스레드에서만 쓴다.
 struct FollowLog {
-    explicit FollowLog(Allocator& allocator) noexcept : values(allocator), curves(allocator) {
+    explicit FollowLog(Allocator& allocator) noexcept
+        : values(allocator), curves(allocator), shown(allocator) {
     }
 
     const RetargetGameValue* Value(Name name) const noexcept {
@@ -47,8 +50,15 @@ struct FollowLog {
     bool isIkEnabled = false;
     Array<RetargetGameValue> values;
     Array<RetargetCurve> curves;
-    // Run과 Bind가 줄 답이다.
+    // Run이 줄 답이다.
     bool succeeds = true;
+    // Run이 없다고 알릴 이름이다.
+    Name missingCurve;
+    Name missingGameValue;
+    // Describe가 더할 목표와 쉬는 까닭이다.
+    RetargetRunInfo shown;
+    // 거짓이면 Bind가 까닭 NoChains를 알리고 쉰다.
+    bool isBound = true;
 };
 
 // 대상의 본을 번호가 같은 원본의 본에서 Shift만큼 떨어진 자리에 두는 step이다. 실제 step의 계산은
@@ -70,9 +80,13 @@ public:
         return Make(log_, allocator);
     }
 
-    Result<bool> Bind(RetargetBindContext&) noexcept override {
+    Result<bool> Bind(RetargetBindContext& context) noexcept override {
         ++log_.binds;
-        return Result<bool>::Success(true);
+        if (!log_.isBound) {
+            context.Report(RetargetBindIssue::Kind::NoChains);
+        }
+
+        return Result<bool>::Success(log_.isBound);
     }
 
     Result<UniquePtr<RetargetStepWork>> CreateWork(Allocator& allocator) const noexcept override {
@@ -87,6 +101,8 @@ public:
         log_.motion = frame.componentMotion;
         log_.lod = frame.lod;
         log_.isIkEnabled = frame.isIkEnabled;
+        frame.missingCurve = log_.missingCurve;
+        frame.missingGameValue = log_.missingGameValue;
         log_.values.Clear();
         log_.curves.Clear();
         CHECK((log_.values.TryAppend(frame.gameValues) && log_.curves.TryAppend(frame.curves)));
@@ -99,6 +115,14 @@ public:
         }
 
         return log_.succeeds;
+    }
+
+    Result<void> Describe(const RetargetStepWork&, uint32,
+                          RetargetRunInfo& out) const noexcept override {
+        return out.goals.TryAppend(log_.shown.goals.View()) &&
+                       out.resting.TryAppend(log_.shown.resting.View())
+                   ? Result<void>::Success()
+                   : Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
 private:

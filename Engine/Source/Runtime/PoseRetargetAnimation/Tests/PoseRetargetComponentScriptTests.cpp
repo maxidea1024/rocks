@@ -31,6 +31,7 @@ constexpr StringView Schema =
   { "name": "SetSourceMesh", "id": @{PoseRetargetComponent:SetSourceMesh}, "parameters": [{"name": "mesh", "type": "SkeletalMeshComponent?"}] },
   { "name": "SetTargetMesh", "id": @{PoseRetargetComponent:SetTargetMesh}, "parameters": [{"name": "mesh", "type": "SkeletalMeshComponent?"}] },
   { "name": "SetGround", "id": @{PoseRetargetComponent:SetGround}, "parameters": [{"name": "ground", "type": "SceneComponent?"}] },
+  { "name": "SetDrawsRetarget", "id": @{PoseRetargetComponent:SetDrawsRetarget}, "parameters": [{"name": "draws", "type": "bool"}] },
   { "name": "IsRetargetLoadPending", "id": @{PoseRetargetComponent:IsRetargetLoadPending}, "returns": "bool" },
   { "name": "ResetProfiles", "id": @{PoseRetargetComponent:ResetProfiles}, "returns": "Result<void>" },
   { "name": "ClearGameValues", "id": @{PoseRetargetComponent:ClearGameValues} },
@@ -75,6 +76,7 @@ constexpr StringView Text =
         retarget.SetSourceMesh(Mesh);
         retarget.SetTargetMesh(Mesh);
         retarget.SetGround(Mesh);
+        retarget.SetDrawsRetarget(true);
     }
 }
 
@@ -87,6 +89,7 @@ class Releaser : Actor {
         retarget.SetSourceMesh(null);
         retarget.SetTargetMesh(null);
         retarget.SetGround(null);
+        retarget.SetDrawsRetarget(false);
     }
 }
 )spark";
@@ -243,6 +246,7 @@ TEST(PoseRetargetScript_GivesAndClearsValues) {
             CHECK(is(2, RetargetGameValue::Vector(nameOf("Aim"), Vec3d(1.0, 2.0, 3.0))));
             CHECK(is(3, RetargetGameValue::Rotation(nameOf("Lean"), Quatd(0.0, 0.0, 1.0, 0.0))));
             CHECK(c.sourceMesh.Handle() == scene.mesh && c.targetMesh.Handle() == scene.mesh);
+            CHECK(c.drawsRetarget);
         }));
     // 지우려고 찾은 이름은 pool에 넣지 않는다.
     CHECK(!scene.names.TryFind("NeverHeard"));
@@ -251,7 +255,7 @@ TEST(PoseRetargetScript_GivesAndClearsValues) {
     CHECK(scene.world->With<PoseRetargetComponent>(
         scene.retarget, [&](PoseRetargetComponent& c) noexcept {
             CHECK(c.GameValues().IsEmpty() && c.sourceMesh.Handle().IsNull());
-            CHECK(c.targetMesh.Handle().IsNull());
+            CHECK(c.targetMesh.Handle().IsNull() && !c.drawsRetarget);
         }));
 }
 

@@ -9,6 +9,7 @@
 #include <AnimationGraph/AnimationParameterState.h>
 #include <AnimationGraph/AnimationPlaybackRecord.h>
 #include <AnimationGraph/AnimationPoseBufferPool.h>
+#include <AnimationGraph/AnimationDebugVisitor.h>
 #include <AnimationGraph/AnimationStateChange.h>
 #include <AnimationGraph/AnimationStateWarning.h>
 #include <AnimationGraph/AnimationSyncPoint.h>
@@ -265,6 +266,21 @@ public:
     // 갱신에 계산했을 때만 있다. 갱신한 적이 없거나, 마지막 갱신이 실패했거나, 그런 자리가 없으면
     // 비어 있다. value는 도는 프로그램의 것이어야 뜻이 있다(AnimationGraphData::programHash).
     Optional<AnimationValueSlot> TracedValue(uint32 graph, AnimationValueRef value) const noexcept;
+
+    // 마지막 갱신에 돈 노드 가운데 상태를 View로 보이는 것마다 visitor(view)를 부른다(22.6절). 다른
+    // 모듈의 노드가 디버그 표시나 편집기에 자기 상태를 보이는 길이다. 불린 그래프와 지금 끼운
+    // 레이어도 본다. 갱신한 적이 없거나 마지막 갱신이 실패했으면 부르지 않는다. view는 부르는
+    // 동안만 유효하고, 그동안 그래프를 갱신하거나 평가하지 않는다.
+    //
+    //   instance.ForEachDebugView<PoseRetargetDebugView>(
+    //       [&](const PoseRetargetDebugView& view) noexcept { Draw(view); });
+    template <typename View, typename Visitor>
+    void ForEachDebugView(Visitor&& visitor) const noexcept {
+        VisitDebugViews(AnimationDebugVisitor::Of<View>(visitor));
+    }
+
+    // 위와 같다. 이 타입을 감춘 클래스가 자기 ForEachDebugView를 만들 때 쓴다.
+    void VisitDebugViews(const AnimationDebugVisitor& visitor) const noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 편집기가 도는 그래프를 바꾸는 함수다(21.7.4절). 다음 갱신에만 듣는다. 그 갱신에 상태 기계나

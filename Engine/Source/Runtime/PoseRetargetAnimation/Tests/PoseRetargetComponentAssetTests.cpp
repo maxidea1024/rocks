@@ -279,6 +279,28 @@ TEST(PoseRetargetComponentAsset_FallsBackToTheNode) {
     CHECK(logs.Warnings() >= before + 2);
 }
 
+// 읽는 중에 에셋을 바꾸면 마지막에 준 것만 쓴다.
+TEST(PoseRetargetComponentAsset_TheLastRequestWins) {
+    test::script_world::Logs logs;
+    AssetWorld scene;
+    REQUIRE(scene.ready);
+    const auto before = logs.Warnings();
+    const ObjectHandle emptied = scene.AddComponent();
+    REQUIRE(scene.Assign(emptied, RetargetNumber));
+    CHECK(scene.IsPending(emptied));
+    REQUIRE(scene.Assign(emptied, 0));
+    CHECK(!scene.IsPending(emptied));
+    // RigNumber는 다른 종류의 에셋이라, 다 읽으면 경고한다.
+    const ObjectHandle good = scene.AddComponent();
+    REQUIRE(scene.Assign(good, RigNumber));
+    CHECK(scene.IsPending(good));
+    REQUIRE(scene.Assign(good, RetargetNumber));
+    REQUIRE(scene.Settle());
+    CHECK((!scene.IsPending(good) && scene.LodOf(good) == AssetWorld::PlainLod));
+    CHECK(scene.LodOf(emptied) == AssetWorld::NoTemplate);
+    CHECK(logs.Warnings() == before);
+}
+
 // 에셋을 다시 저장하면 새 사본을 쓴다. 켠 프로필은 그대로다.
 TEST(PoseRetargetComponentAsset_FollowsTheNewVersion) {
     constexpr int32 NewLod = 7;

@@ -60,8 +60,9 @@ public:
 
     // --- 메시 ---
 
-    // 자세를 읽을 메시다. 그 Tick 뒤에 옮기므로 이번 프레임의 자세를 받는다. 비우거나 메시가
-    // 없어지면 옮기지 않는다. 원본인 메시에는 이 컴포넌트가 아무것도 주지 않는다.
+    // 자세를 읽을 메시다. 그 Tick 뒤에 옮기므로 이번 프레임의 자세를 받는다. 노드가 이 메시를 쓰지
+    // 않는 sourceMode여도 순서는 지킨다. 비우거나 메시가 없어지면 옮기지 않는다. 원본인 메시에는 이
+    // 컴포넌트가 아무것도 주지 않는다.
     ROCKS_FUNCTION(ScriptCallable)
     void SetSourceMesh(WeakObjectRef<SkeletalMeshComponent> mesh) noexcept;
 
@@ -119,6 +120,17 @@ public:
     ROCKS_FUNCTION(ScriptCallable)
     void SetGround(WeakObjectRef<SceneComponent> ground) noexcept;
 
+    // --- 디버그 표시 ---
+
+    // 이 컴포넌트가 값을 주는 메시의 두 뼈대, IK 목표, 쉬는 step을 그린다. 모든 캐릭터를 보려면
+    // 콘솔 변수 animation.pose_retarget.draw를 켠다. 디버그 그리기가 빠지는 빌드에서는 그리지
+    // 않는다.
+    ROCKS_FUNCTION(ScriptCallable) void SetDrawsRetarget(bool draws) noexcept;
+
+    // mesh가 targetMesh로 고른 메시인지다. mesh는 같은 Actor의 것이어야 한다. 먼저 준 다른
+    // 컴포넌트가 있으면 참이어도 쓰이지 않는다.
+    bool GivesTo(const SkeletalMeshComponent& mesh) const noexcept;
+
     void ProvideAnimationInputs(const SkeletalMeshComponent& mesh,
                                 AnimationNodeInputs& out) noexcept override;
     void ProvideTickPrerequisites(const SkeletalMeshComponent& mesh,
@@ -148,6 +160,10 @@ public:
                    Help = "Skeletal mesh that uses these values; empty gives them to every "
                           "skeletal mesh of the actor.")
     WeakObjectRef<SkeletalMeshComponent> targetMesh;
+    ROCKS_PROPERTY(Edit, Category = "Debug",
+                   Help = "Draws both skeletons, the IK goals and the resting steps of the meshes "
+                          "that use these values.")
+    bool drawsRetarget = false;
 
 protected:
     Result<void> OnRegister() noexcept override;
@@ -176,7 +192,6 @@ private:
     // 켤 프로필을 profiles로 바꾼다. nullptr이면 isActiveByDefault인 것이다.
     Result<void> ChangeProfiles(const Span<const Name>* profiles) noexcept;
 
-    bool GivesTo(const SkeletalMeshComponent& mesh) const noexcept;
     RetargetGameValue* FindGameValue(Name name) noexcept;
     Result<Name> InternName(StringView name) const noexcept;
     void WarnUnused(const SkeletalMeshComponent& mesh, const char* reason) noexcept;
@@ -202,6 +217,8 @@ private:
     ROCKS_NATIVE() PoseRetargetInput input_;
     ROCKS_NATIVE() bool choosesProfiles_ = false;
     ROCKS_NATIVE() bool isActive_ = false;
+    // 마지막 ProvideAnimationInputs에서 메시가 input_을 받았다.
+    ROCKS_NATIVE() bool isGiven_ = false;
     // 다른 컴포넌트가 먼저 주었다고 알렸다.
     ROCKS_NATIVE() bool warnedUnused_ = false;
 };

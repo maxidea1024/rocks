@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -30,6 +31,9 @@ public:
     Array<UniquePtr<RetargetStepWork>> stepWorks;
     // 그 목표 step이 이번 프레임에 도는지다.
     Array<bool> isRunning;
+    // 마지막 Run의 LOD와, 그때 IK를 풀었는지다. Describe가 읽는다.
+    uint32 lod = 0;
+    bool isSolved = false;
 };
 
 } // namespace rocks

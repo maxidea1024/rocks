@@ -43,7 +43,8 @@ bool HaveSameMeshes(const RetargetBinding& left, const RetargetBinding& right) n
 } // namespace
 
 RetargetRunner::RetargetRunner(Allocator& allocator) noexcept
-    : allocator_(&allocator), source_(allocator), target_(allocator), works_(allocator) {
+    : allocator_(&allocator), source_(allocator), target_(allocator), works_(allocator),
+      isRunning_(allocator) {
 }
 
 // 작업 메모리와 pose가 연결을 가리킬 수 있으므로, 앞의 연결은 마지막에 놓는다.
@@ -53,6 +54,10 @@ RetargetRunner& RetargetRunner::operator=(RetargetRunner&& other) noexcept {
         target_ = Move(other.target_);
         source_ = Move(other.source_);
         binding_ = Move(other.binding_);
+        isRunning_ = Move(other.isRunning_);
+        lastResult_ = other.lastResult_;
+        lastLod_ = other.lastLod_;
+        hasRun_ = other.hasRun_;
         allocator_ = other.allocator_;
     }
 
@@ -97,6 +102,11 @@ Result<void> RetargetRunner::Connect(SharedPtr<const RetargetBinding> binding,
         }
     }
 
+    Array<bool> isRunning(*allocator_);
+    if (auto sized = isRunning.TryResize(works.Size()); !sized) {
+        return sized;
+    }
+
     // 여기부터는 실패하지 않는다. 앞의 기억을 옮겨도 된다.
     if (keepsMemory && binding_.Get() != nullptr && HaveSameMeshes(*binding_, *binding)) {
         CarryStepMemory(binding_->Steps(), works_, binding->Steps(), works);
@@ -106,6 +116,8 @@ Result<void> RetargetRunner::Connect(SharedPtr<const RetargetBinding> binding,
     target_ = Move(target);
     source_ = Move(source);
     binding_ = Move(binding);
+    isRunning_ = Move(isRunning);
+    hasRun_ = false;
     return Result<void>::Success();
 }
 
@@ -146,6 +158,7 @@ RetargetResult RetargetRunner::RunLoaded(const RetargetInput& input,
     for (usize index = 0; index < steps.Size(); ++index) {
         const RetargetBinding::Step& entry = steps[index];
         const bool isRunning = retarget_detail::PrepareStepWork(entry, frame, *works_[index]);
+        isRunning_[index] = isRunning;
         if (isRunning && !entry.step->Run(frame, *works_[index]) &&
             result.rejectedStep == RetargetResult::None) {
             result.rejectedStep = entry.index;
@@ -155,7 +168,35 @@ RetargetResult RetargetRunner::RunLoaded(const RetargetInput& input,
     result.missingCurve = frame.missingCurve;
     result.missingGameValue = frame.missingGameValue;
     target_.Store(targetLocal);
+    lastResult_ = result;
+    lastLod_ = input.lod;
+    hasRun_ = true;
     return result;
+}
+
+Result<void> RetargetRunner::Describe(RetargetRunInfo& out) const noexcept {
+    out.Clear();
+    if (!hasRun_) {
+        return Result<void>::Success();
+    }
+
+    out.hasRun = true;
+    out.result = lastResult_;
+    const Span<const RetargetBinding::Step> steps = binding_->Steps();
+    for (usize index = 0; index < steps.Size(); ++index) {
+        const RetargetBinding::Step& entry = steps[index];
+        auto described =
+            isRunning_[index]
+                ? entry.step->Describe(*works_[index], entry.index, out)
+                : out.resting.TryPushBack(
+                      {.step = entry.index,
+                       .reason = retarget_detail::RestReasonOf(lastLod_, entry.lodLimit)});
+        if (!described) {
+            return described;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 void RetargetRunner::LoadSource(const RetargetInput& input, RetargetResult& result) noexcept {

@@ -1,5 +1,6 @@
 #include "PoseRetargetAnimationLog.h"
 #include "PoseRetargetAnimationSettings.h"
+#include "PoseRetargetDebugView.h"
 #include "PoseRetargetNodeSettings.h"
 #include "RetargetMeshBindings.h"
 
@@ -193,12 +194,29 @@ RetargetGameValue ReadValuePin(const AnimationUpdateContext& context,
     return RetargetGameValue::Number(pin.name, value.AsFloat());
 }
 
-// 원본의 자세다. component가 비어 있으면 옮길 것이 없다.
+// 옮기지 않는 까닭이다. 경고와 디버그 표시에 쓴다.
+constexpr const char* NotEvaluatedYet = "it has not been evaluated";
+constexpr const char* TurnedOff = "animation.pose_retarget.enabled is off";
+constexpr const char* PastLodLimit = "the mesh is past the LOD limit of the node";
+constexpr const char* NoSourceMesh = "no component gives it a source mesh";
+constexpr const char* NoParentMesh = "the mesh is not attached to a skeletal mesh";
+constexpr const char* SourceNotLoaded = "the source mesh is not loaded";
+constexpr const char* NotConnected = "it could not be connected to the source mesh";
+
+// 원본의 자세다.
 struct SourcePose {
     Span<const Transform3f> component;
     Span<const uint16> evaluated;
     const CurveSet* curves = nullptr;
+    // 옮길 것이 없는 까닭이다. 그때 나머지는 비어 있다.
+    const char* restReason = nullptr;
 };
+
+SourcePose Resting(const char* reason) noexcept {
+    SourcePose source;
+    source.restReason = reason;
+    return source;
+}
 
 // 캐릭터 하나의 리타깃이다.
 class Node {
@@ -275,13 +293,13 @@ public:
         AnimationPoseBuffer& result = *output.Value();
         const Span<const uint16> bones = context.Required().Evaluate();
         const auto* const given = context.Options().inputs.Find<PoseRetargetInput>();
-        SourcePose source;
-        if (IsRunning(settings)) {
-            source = settings.TakesInputPose() ? InputSource(context, shared, given, result)
-                                               : MeshSource(context, settings, shared, given);
+        const RetargetChoice retarget = shared.Choose(given);
+        const SourcePose source = FindSource(context, settings, shared, retarget, given, result);
+        if (!context.Options().isQuery) {
+            Remember(retarget, source.restReason);
         }
 
-        if (source.component.IsEmpty()) {
+        if (source.restReason != nullptr) {
             if (!settings.TakesInputPose()) {
                 ResetToReferencePose(context.Bones(), bones, result.Local());
             }
@@ -309,9 +327,33 @@ public:
                                                  : Result<void>::Success();
     }
 
+    PoseRetargetDebugView Describe() const noexcept {
+        return {.retarget = shown_.Get(), .runner = &runner_, .restReason = restReason_};
+    }
+
 private:
-    bool IsRunning(const Settings& settings) const noexcept {
-        return IsPoseRetargetEnabled() && !IsPastLod(settings.maxLod);
+    SourcePose FindSource(const AnimationEvaluateContext& context, const Settings& settings,
+                          const Shared& shared, const RetargetChoice& retarget,
+                          const PoseRetargetInput* given,
+                          const AnimationPoseBuffer& input) noexcept {
+        if (!IsPoseRetargetEnabled()) {
+            return Resting(TurnedOff);
+        }
+
+        if (IsPastLod(settings.maxLod)) {
+            return Resting(PastLodLimit);
+        }
+
+        return settings.TakesInputPose() ? InputSource(context, shared, retarget, input)
+                                         : MeshSource(context, settings, shared, retarget, given);
+    }
+
+    // 디버그 표시가 보일 것을 적는다. 다음 평가까지 에셋이 살아 있게 붙든다.
+    void Remember(const RetargetChoice& retarget, const char* restReason) noexcept {
+        restReason_ = restReason;
+        if (shown_.Get() != retarget.made.Get()) {
+            shown_ = retarget.made;
+        }
     }
 
     bool IsPastLod(int32 limit) const noexcept {
@@ -326,7 +368,7 @@ private:
     // 노드마다 한 번 알린다. 그래프를 시작하며 평가할 때는 아직 붙이거나 정하기 전일 수 있으므로,
     // 시간이 흐른 뒤에 본다. 원본은 노드의 설정이 정하므로 까닭은 하나뿐이다.
     void ReportNoSource(const AnimationEvaluateContext& context, const RetargetChoice& retarget,
-                        RetargetSourceMode mode) noexcept {
+                        const char* reason) noexcept {
         if (context.Options().isQuery || reportedNoSource_ || !(pendingSeconds_ > 0.0)) {
             return;
         }
@@ -334,17 +376,14 @@ private:
         reportedNoSource_ = true;
         Log::Warning(LogPoseRetargetAnimation,
                      "The pose retarget node with {Retarget} does not run: {Problem}",
-                     retarget.made->name.View(),
-                     mode == RetargetSourceMode::GivenMesh
-                         ? "no component gives it a source mesh"
-                         : "the mesh is not attached to a skeletal mesh");
+                     retarget.made->name.View(), reason);
     }
 
     SourcePose InputSource(const AnimationEvaluateContext& context, const Shared& shared,
-                           const PoseRetargetInput* given,
+                           const RetargetChoice& retarget,
                            const AnimationPoseBuffer& input) noexcept {
-        if (!Connect(context, shared, shared.Choose(given), {})) {
-            return {};
+        if (!Connect(context, shared, retarget, {})) {
+            return Resting(NotConnected);
         }
 
         const Span<const uint16> bones = context.Required().Evaluate();
@@ -353,10 +392,11 @@ private:
     }
 
     SourcePose MeshSource(const AnimationEvaluateContext& context, const Settings& settings,
-                          const Shared& shared, const PoseRetargetInput* given) noexcept {
-        const RetargetChoice retarget = shared.Choose(given);
+                          const Shared& shared, const RetargetChoice& retarget,
+                          const PoseRetargetInput* given) noexcept {
+        const bool takesGiven = settings.sourceMode == RetargetSourceMode::GivenMesh;
         const SkeletalMeshPoseView* pose = nullptr;
-        if (settings.sourceMode == RetargetSourceMode::GivenMesh) {
+        if (takesGiven) {
             pose = given != nullptr && given->hasSource ? &given->source : nullptr;
         } else if (const auto* const parent =
                        context.Options().inputs.Find<ParentMeshPoseInput>()) {
@@ -364,14 +404,18 @@ private:
         }
 
         if (pose == nullptr) {
-            ReportNoSource(context, retarget, settings.sourceMode);
-            return {};
+            const char* const reason = takesGiven ? NoSourceMesh : NoParentMesh;
+            ReportNoSource(context, retarget, reason);
+            return Resting(reason);
         }
 
         // 메시를 읽는 중인 것은 잘못이 아니다.
-        if (!pose->IsReady() || pose->component.IsEmpty() ||
-            !Connect(context, shared, retarget, pose->mesh)) {
-            return {};
+        if (!pose->IsReady() || pose->component.IsEmpty()) {
+            return Resting(SourceNotLoaded);
+        }
+
+        if (!Connect(context, shared, retarget, pose->mesh)) {
+            return Resting(NotConnected);
         }
 
         return {.component = pose->component, .evaluated = pose->evaluated, .curves = pose->curves};
@@ -557,6 +601,9 @@ private:
     SharedPtr<const SkinnedMeshShared> sourceMesh_;
     SharedPtr<const RetargetTemplate> retarget_;
     ObjectHandle asset_;
+    // 마지막 평가가 쓰려던 에셋과, 옮기지 않았으면 그 까닭이다(Describe).
+    SharedPtr<const RetargetTemplate> shown_;
+    const char* restReason_ = NotEvaluatedYet;
     // 입력 자세의 component 변환이다.
     Array<Transform3f> inputComponent_;
     // 마지막 갱신에서 읽은 핀의 값이다.

@@ -163,6 +163,15 @@ void SpeedPlantGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork& work) c
     }
 }
 
+void SpeedPlantGoalStep::Describe(const RetargetStepWork& work,
+                                  Span<RetargetRunInfo::Goal> goals) const noexcept {
+    const Array<PlantedGoal>& memories = static_cast<const SpeedPlantGoalWork&>(work).goals;
+    for (usize index = 0; index < chains_.Size(); ++index) {
+        RetargetRunInfo::Goal& goal = goals[chains_[index].chain->GoalIndex()];
+        goal.isPlanted = goal.isPlanted || (goal.isEnabled && memories[index].IsPlanted());
+    }
+}
+
 const void* SpeedPlantGoalStep::MemoryKind() const noexcept {
     return NativeTypeKey<SpeedPlantGoalStep>();
 }

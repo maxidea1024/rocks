@@ -10,6 +10,7 @@
 #include <PoseRetarget/RetargetDrivenSettings.h>
 #include <PoseRetarget/RetargetFrame.h>
 #include <PoseRetarget/RetargetLodLimit.h>
+#include <PoseRetarget/RetargetRunInfo.h>
 #include <PoseRetarget/RetargetStepDrivers.h>
 #include <PoseRetarget/RetargetStepWork.h>
 
@@ -72,6 +73,12 @@ bool PrepareStepWork(const Entry& entry, RetargetFrame& frame, RetargetStepWork&
     }
 
     return true;
+}
+
+// PrepareStepWork가 거짓을 준 까닭이다.
+constexpr RetargetRunInfo::RestReason RestReasonOf(uint32 lod, int32 lodLimit) noexcept {
+    return IsPastLodLimit(lod, lodLimit) ? RetargetRunInfo::RestReason::PastLod
+                                         : RetargetRunInfo::RestReason::TurnedOff;
 }
 
 } // namespace rocks::retarget_detail

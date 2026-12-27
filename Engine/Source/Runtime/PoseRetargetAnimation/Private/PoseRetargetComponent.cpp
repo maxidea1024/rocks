@@ -22,6 +22,9 @@ PoseRetargetComponent::~PoseRetargetComponent() noexcept = default;
 
 void PoseRetargetComponent::SetSourceMesh(WeakObjectRef<SkeletalMeshComponent> mesh) noexcept {
     sourceMesh = mesh;
+    // 다음에 줄 때까지 옛 메시의 자세를 붙들지 않는다.
+    input_.source = {};
+    input_.hasSource = false;
 }
 
 void PoseRetargetComponent::SetTargetMesh(WeakObjectRef<SkeletalMeshComponent> mesh) noexcept {
@@ -67,6 +70,10 @@ RetargetGameValue* PoseRetargetComponent::FindGameValue(Name name) noexcept {
     return nullptr;
 }
 
+void PoseRetargetComponent::SetDrawsRetarget(bool draws) noexcept {
+    drawsRetarget = draws;
+}
+
 // --- 그래프에 주기 ---
 
 bool PoseRetargetComponent::GivesTo(const SkeletalMeshComponent& mesh) const noexcept {
@@ -76,6 +83,7 @@ bool PoseRetargetComponent::GivesTo(const SkeletalMeshComponent& mesh) const noe
 
 void PoseRetargetComponent::ProvideAnimationInputs(const SkeletalMeshComponent& mesh,
                                                    AnimationNodeInputs& out) noexcept {
+    isGiven_ = false;
     if (!GivesTo(mesh)) {
         return;
     }
@@ -101,15 +109,17 @@ void PoseRetargetComponent::ProvideAnimationInputs(const SkeletalMeshComponent& 
     }
 
     const bool isTaken = out.Find<PoseRetargetInput>() != nullptr;
-    if (!out.Add(input_)) {
+    isGiven_ = out.Add(input_);
+    if (!isGiven_) {
         WarnUnused(mesh, isTaken ? "another component gives it values first"
                                  : "its components give too many kinds of input");
     }
 }
 
-void PoseRetargetComponent::ProvideTickPrerequisites(const SkeletalMeshComponent& mesh,
+void PoseRetargetComponent::ProvideTickPrerequisites(const SkeletalMeshComponent&,
                                                      AnimationTickPrerequisites& out) noexcept {
-    if (!GivesTo(mesh)) {
+    // 메시는 ProvideAnimationInputs 바로 뒤에 묻는다.
+    if (!isGiven_) {
         return;
     }
 

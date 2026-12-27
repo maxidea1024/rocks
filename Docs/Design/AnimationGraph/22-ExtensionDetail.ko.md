@@ -74,7 +74,7 @@ public:
 
 - 같은 타입을 두 컴포넌트가 주면 컴포넌트를 더한 순서로 앞의 것을 쓰고, `Add`가 거짓을 돌려준다. 컴포넌트가 한 번 알린다.
 - 평가할 때마다 찾으므로 중간에 더하거나 지운 컴포넌트도 바로 듣는다. UE의 IK 노드는 처음 한 번만 찾아, 나중에 더한 컴포넌트를 모른다.
-- 메시는 `ProvideTickPrerequisites`로 받은 컴포넌트와 붙은 부모 메시의 Tick을 자기 Tick의 선행으로 건다(`TickEdgeSource::Framework`). 다음 평가에서 목록에 없는 것은 푼다. 컴포넌트가 사라져도 따로 풀 것이 없다(AGD93). 처음 넣은 프레임에는 이미 정한 순서대로 돌므로 앞 프레임의 값일 수 있다.
+- 메시는 `ProvideTickPrerequisites`로 받은 컴포넌트와 붙은 부모 메시의 Tick을 자기 Tick의 선행으로 건다(`TickEdgeSource::Framework`). 선행은 여덟 개까지다. 넘으면 넘는 것은 기다리지 않고 메시마다 한 번 경고한다. `ProvideTickPrerequisites`는 `ProvideAnimationInputs` 바로 뒤에 부르므로, 컴포넌트는 준 값이 받아들여졌는지 알고 답한다. 다음 평가에서 목록에 없는 것은 푼다. 컴포넌트가 사라져도 따로 풀 것이 없다(AGD93). 처음 넣은 프레임에는 이미 정한 순서대로 돌므로 앞 프레임의 값일 수 있다.
 - 후처리 그래프도 자기 인스턴스의 `UsesInputs()`를 보고 같은 방법으로 받는다. 평가마다 따로 모으므로, 두 그래프가 모두 쓰면 컴포넌트는 한 프레임에 두 번 불린다. 본 자리의 질의도 따로 부른다. 컴포넌트는 그때마다 같은 값을 준다.
 - 질의 평가도 `componentToWorld`를 받는다. world 공간의 값을 쓰는 노드가 화면과 같은 자리를 답한다. 붙은 부모와 순간 이동 거리는 상태를 바꾸는 평가에만 있다.
 - 다른 본의 값으로 어떤 본을 옮기는 노드(IK, 리타깃)는 서술의 `needsEveryBone`을 참으로 둔다. `EvaluateAnimationBones`는 보통 물은 본과 조상만 계산하지만, 그래프나 후처리 그래프에 그런 노드가 있으면(`AnimationGraphInstance::NeedsEveryBone()`) LOD에서 빠진 본까지 모두 계산한다(AGD92).
@@ -100,3 +100,24 @@ public:
 - 경고의 종류는 `AnimationGraphWarningKind::NodeProblem`이다. `problem`은 정적인 영어 문장, `name`은 걸린 이름(없으면 빈 이름), `item`은 에셋 안의 번호(없으면 `NoItem`)다.
 - 스킨 메시 컴포넌트가 그래프를 연결할 때 다른 경고와 함께 로그에 한 번 적는다.
 - 재생할 수 없는 것은 경고가 아니라 오류다. `Bind`가 실패를 돌려준다. 예: 고른 에셋의 실행 자료가 다른 타입이다.
+
+## 22.6 노드의 상태를 들여다보기
+
+다른 모듈의 노드가 디버그 표시나 편집기에 자기 상태를 보이는 길이다. 그래프는 상태의 타입을 모른다. `CollectTrace`(20.3절)는 모든 노드에 있는 것만 모으므로, 노드마다 다른 것은 여기로 읽는다.
+
+```cpp
+// 노드
+PoseRetargetDebugView Describe() const noexcept;      // 있으면 AnimationPoseFunctionsOf가 표에 넣는다
+
+// 읽는 쪽
+mesh.ForEachAnimationDebugView<PoseRetargetDebugView>(
+    SkeletalMeshGraphRole::Main, [&](const PoseRetargetDebugView& view) noexcept { ... });
+```
+
+- 타입으로 고른다. 그 타입을 돌려주는 노드만 부르고, 없으면 한 번도 부르지 않는다. 타입의 키는 `TypeKeyOf`다. 다른 모듈이 읽는 타입에는 `ROCKS_DECLARE_NATIVE_TYPE_KEY`가 있어야 한다.
+- 마지막 갱신에 돈 노드만 부른다. 불린 그래프와 지금 끼운 레이어도 본다. 갱신한 적이 없거나 마지막 갱신이 실패했으면 부르지 않는다.
+- `AnimationGraphInstance::ForEachDebugView`가 본체이고, 컴포넌트의 함수는 도는 그래프의 것을 부른다. 받는 함수의 타입은 `AnimationDebugVisitor`가 감춘다. 그래서 컴포넌트의 헤더가 그래프의 헤더를 끌어오지 않는다. 후처리 그래프는 역할로 고른다.
+- 받은 값과 그 안의 포인터는 부르는 동안만 유효하다. 부르는 동안 그래프를 갱신하거나 평가하지 않는다. 읽지 않으면 비용이 없다(AGD94).
+- 상태가 없는 노드에는 `Describe`를 둘 수 없다.
+
+시험: 도는 노드와 돌지 않는 노드, 다른 타입, 불린 그래프와 레이어 안의 노드, 갱신 전, 실패한 갱신, `Reset` 뒤, 후처리 그래프.

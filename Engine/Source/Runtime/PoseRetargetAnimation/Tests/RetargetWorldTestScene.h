@@ -1,14 +1,17 @@
 #pragma once
 
 #include "../Private/PoseRetargetAnimationSettings.h"
+#include "../Private/PoseRetargetDebugSubsystem.h"
 #include "RetargetNodeTestScene.h"
 
+#include <AnimationGraph/AnimationNodeInputs.h>
 #include <AnimationGraph/Nodes/AnimationCurveModifyMode.h>
 #include <AnimationGraph/Nodes/AnimationModifyCurvesProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationModifyCurvesProperties.h>
 #include <IkRigAnimation/Tests/IkRigComponentTestScene.h>
 #include <PoseRetargetAnimation/PoseRetargetComponent.generated.h>
 #include <PoseRetargetAnimation/PoseRetargetComponent.h>
+#include <PoseRetargetAnimation/PoseRetargetInput.h>
 #include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
 
 // World에서 다른 메시의 자세를 옮겨 받는 시험이 함께 쓰는 장면이다(Docs/Design/PoseRetarget
@@ -25,12 +28,15 @@ struct TargetOptions {
     // 대상의 그래프를 후처리로 재생한다. 그러면 본 그래프는 없다.
     bool isPostProcess = false;
     RetargetSourceMode sourceMode = RetargetSourceMode::ParentMesh;
+    // 참이면 에셋에 켠 프로필 "Crouched"와 "Armed", 짝지은 사슬 "reach"가 있다.
+    bool hasDetails = false;
 };
 
 // 원본은 IK 목표로 arm을 마음대로 움직이는 메시(ComponentScene)이고, 대상은 그 자세를
 // FollowStep으로 받는 메시다. 대상을 먼저 만들므로 순서를 정하지 않으면 한 프레임 늦는다.
 struct WorldScene : ComponentScene {
-    explicit WorldScene(const TargetOptions& chosen = {}) noexcept : log(allocator) {
+    explicit WorldScene(const TargetOptions& chosen = {}) noexcept
+        : ComponentScene({.extraSubsystem = &PoseRetargetDebugSubsystem::Type}), log(allocator) {
         ready = ready && RegisterPoseRetargetAnimationTypes(registered.modules) &&
                 RegisterPoseRetargetAnimationSettings(*settings.context) &&
                 settings.context->Sync() &&
@@ -132,14 +138,40 @@ struct WorldScene : ComponentScene {
         });
     }
 
+    bool AddDetails(RetargetTemplate& retarget) noexcept {
+        IkRigChain chain;
+        chain.name = N("reach");
+        chain.startBone = N("root");
+        chain.endBone = N("arm");
+        RetargetChainMap map;
+        map.sourceChain = chain.name;
+        map.targetChain = chain.name;
+        return retarget.source.chains.TryPushBack(chain) &&
+               retarget.target.chains.TryPushBack(chain) && retarget.chainMap.TryPushBack(map) &&
+               retarget.profiles.TryPushBack(N("Crouched")) &&
+               retarget.profiles.TryPushBack(N("Armed"));
+    }
+
+    // 콘솔에서 line을 부른 것과 같다.
+    bool RunConsole(StringView line) noexcept {
+        config::ConfigContext& context = *settings.context;
+        if (!isStartupComplete) {
+            isStartupComplete = context.CompleteStartup().IsOk();
+        }
+
+        return isStartupComplete && context.ExecuteConsoleLine(line, {}).IsOk() &&
+               context.Sync().IsOk();
+    }
+
     // 출력 <- Pose Retarget이다. 자기 자세를 고치면 그 입력은 AddSmilingPose다.
     // 후처리면 입력 자세와 섞되 리타깃만 보인다.
     SharedPtr<const AnimationGraphShared> MakeTargetGraph(const TargetOptions& chosen) noexcept {
         auto made = SharedPtr<AnimationGraphShared>::TryMake(allocator, allocator);
         auto retarget = SharedPtr<RetargetTemplate>::TryMake(allocator, allocator);
         auto step = FollowStep::Make(log, allocator);
-        if (!made || !retarget || !step ||
-            !retarget.Value()->steps.TryPushBack({.step = Move(step.Value())})) {
+        if (!made || !retarget || !step || !retarget.Value()->name.TryAssign("HeroToGoblin") ||
+            !retarget.Value()->steps.TryPushBack({.step = Move(step.Value())}) ||
+            (chosen.hasDetails && !AddDetails(*retarget.Value()))) {
             return {};
         }
 
@@ -190,6 +222,7 @@ struct WorldScene : ComponentScene {
 
     static constexpr float SmileValue = 0.75f;
 
+    bool isStartupComplete = false;
     FollowLog log;
     SharedPtr<const AnimationGraphShared> targetGraph;
     ObjectHandle target;
@@ -200,5 +233,54 @@ struct WorldScene : ComponentScene {
 
 inline constexpr Vec3d Places[] = {Vec3d(12.0, 5.0, 7.0), Vec3d(-3.0, 8.0, 2.0),
                                    Vec3d(4.0, 0.0, -6.0)};
+
+inline constexpr TargetOptions GivenMesh{.sourceMode = RetargetSourceMode::GivenMesh};
+
+// 대상의 Actor에 원본을 주는 컴포넌트가 있는 장면이다. 두 메시는 붙어 있지 않다.
+struct GivenScene : WorldScene {
+    explicit GivenScene(const TargetOptions& chosen = GivenMesh) noexcept : WorldScene(chosen) {
+        retarget = ready ? AddRetarget(OwnerOf(target)) : ObjectHandle{};
+        ready = ready && !retarget.IsNull();
+        if (ready) {
+            SetSource(retarget, body);
+        }
+    }
+
+    bool Gives(ObjectHandle component, ObjectHandle mesh) noexcept {
+        bool gives = false;
+        CHECK(world->With<SkeletalMeshComponent>(
+            mesh, [&](const SkeletalMeshComponent& toMesh) noexcept {
+                Change(component, [&](PoseRetargetComponent& c) noexcept {
+                    AnimationNodeInputs inputs;
+                    c.ProvideAnimationInputs(toMesh, inputs);
+                    gives = inputs.Find<PoseRetargetInput>() != nullptr;
+                });
+            }));
+        return gives;
+    }
+
+    void Move(ObjectHandle mesh, const Vec3d& place) noexcept {
+        CHECK(With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
+            return c.SetWorldLocationAndRotation(place, Quatd::Identity());
+        }));
+    }
+
+    // 대상이 mesh의 Tick을 기다리는지다.
+    bool WaitsFor(ObjectHandle mesh) noexcept {
+        return Waits(target, mesh);
+    }
+
+    // follower가 mesh의 Tick을 기다리는지다. 기다리면 거꾸로는 걸 수 없다.
+    bool Waits(ObjectHandle follower, ObjectHandle mesh) noexcept {
+        if (!world->AddTickPrerequisite({mesh}, {follower})) {
+            return true;
+        }
+
+        CHECK(world->RemoveTickPrerequisite({mesh}, {follower}));
+        return false;
+    }
+
+    ObjectHandle retarget;
+};
 
 } // namespace pose_retarget_world_test
