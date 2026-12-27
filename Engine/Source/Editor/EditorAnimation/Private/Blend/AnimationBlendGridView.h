@@ -68,6 +68,7 @@ public:
         bool showsAxes = true;
     };
 
+    // 처리기는 그 처리기 안에서도 뗄 수 있다(빈 것을 준다). 그 안에서 다른 것으로 바꾸지는 못한다.
     using ChangedHandler = Delegate<void()>;
     using PreviewHandler = Delegate<void(Vec2d)>;
     // sample은 누른 표본이다. 빈 곳이면 비어 있다.
@@ -267,6 +268,9 @@ private:
     void SetPreviewByUser(Vec2d value) noexcept;
     // 끌기를 끝낸다. apply가 거짓이면 처음 자리로 돌아간다.
     void EndGesture(bool apply) noexcept;
+    // 다시 읽은 표본 가운데 앞에 고른 sample과 같은 것이다. 없으면 비어 있다. isSameCount는 표본의
+    // 수가 그대로인지다.
+    Optional<uint32> FindSame(const ShownSample& sample, bool isSameCount) const noexcept;
     // 읽은 표본의 번호인지다.
     bool IsSampleShown(const Optional<uint32>& sample) const noexcept;
     bool CanTakeDrop() const noexcept;

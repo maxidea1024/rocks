@@ -171,6 +171,7 @@ Result<void> PlaceAnimationBlendClips(AnimationBlendDraft& draft,
         const uint32 target = taken != AnimationBlendNoIndex ? taken : placement.sample;
         if (target < draft.Samples().Size()) {
             if (auto replaced = draft.ReplaceClip(target, placement.clips[0].clip); !replaced) {
+                out.failedClip = 0;
                 return replaced;
             }
 
@@ -186,8 +187,9 @@ Result<void> PlaceAnimationBlendClips(AnimationBlendDraft& draft,
     }
 
     out.firstAdded = static_cast<uint32>(draft.Samples().Size());
-    for (const AnimationBlendPlacedClip& clip : placement.clips) {
-        if (auto added = AddOne(draft, clip, position, out.blocker); !added) {
+    for (uint32 index = 0; index < placement.clips.Size(); ++index) {
+        if (auto added = AddOne(draft, placement.clips[index], position, out.blocker); !added) {
+            out.failedClip = index;
             return added;
         }
     }

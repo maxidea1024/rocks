@@ -31,7 +31,7 @@ struct AnimationBlendPlacement {
     uint32 sample = AnimationBlendNoIndex;
 };
 
-// 놓은 결과다. 번호는 모두 초안의 표본 번호다.
+// 놓은 결과다. failedClip이 아닌 번호는 초안의 표본 번호다.
 struct AnimationBlendPlaced {
     // 클립을 바꾼 표본이다. 더했으면 AnimationBlendNoIndex다.
     uint32 replaced = AnimationBlendNoIndex;
@@ -40,6 +40,8 @@ struct AnimationBlendPlaced {
     // AlreadyExists일 때 그 자리에 있던 표본이다. 함께 놓은 앞의 클립일 수도 있다(firstAdded부터의
     // 번호). 모르면 AnimationBlendNoIndex다.
     uint32 blocker = AnimationBlendNoIndex;
+    // 놓지 못한 클립의 번호다(clips 안). 클립의 탓이 아니면 AnimationBlendNoIndex다.
+    uint32 failedClip = AnimationBlendNoIndex;
 };
 
 // 클립을 초안에 놓고 마무리(Finish)한다. 하나를 표본 위에 놓으면(sample이거나 position과 같은

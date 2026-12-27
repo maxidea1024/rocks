@@ -50,13 +50,14 @@ constexpr TextLiteral NamedReasonText =
     Loc("AnimationBlendEditor.Drop.NamedReason", "{Name}: {Reason}",
         {.note = "Which of the dragged animations cannot be dropped, and why."});
 constexpr TextLiteral UnmeasuredText =
-    Loc("AnimationBlendEditor.Drop.Unmeasured", "{Name} was placed at the drop position. {Reason}",
-        {.note = "The animation could not be analyzed. Reason is a sentence."});
+    Loc("AnimationBlendEditor.Drop.Unmeasured",
+        "{Name} uses the drop position on an axis that could not be analyzed. {Reason}",
+        {.note = "Shown after the animation was dropped. Reason is a sentence."});
 constexpr TextLiteral UnmeasuredManyText =
     Loc("AnimationBlendEditor.Drop.UnmeasuredMany",
-        "{Count, plural, one {# animation was} other {# animations were}} placed at the drop "
-        "position. {Reason}",
-        {.note = "Some animations could not be analyzed. Reason is a sentence."});
+        "{Count, plural, one {# animation uses} other {# animations use}} the drop position on an "
+        "axis that could not be analyzed. {Reason}",
+        {.note = "Shown after the animations were dropped. Reason is a sentence."});
 
 // 논리 경로의 끝 이름이다.
 Text NameOf(Allocator& allocator, StringView path) noexcept {
@@ -85,13 +86,15 @@ Result<void> AnimationBlendDropTarget::Start(StartArgs&& args) noexcept {
     }
 
     args_ = Move(args);
+    // 알림이 창을 닫아 이 객체를 놓을 수 있다.
+    const SharedPtr<AnimationBlendDropTarget> self = SharedFromThis();
     using OverHandler = decltype(AnimationBlendGridDropHandler::over);
     using DropHandler = decltype(AnimationBlendGridDropHandler::drop);
     using LeaveHandler = decltype(AnimationBlendGridDropHandler::leave);
     args_.view->SetDropHandler(
-        {.over = OverHandler::CreateRaw(this, &AnimationBlendDropTarget::Over),
-         .drop = DropHandler::CreateRaw(this, &AnimationBlendDropTarget::Drop),
-         .leave = LeaveHandler::CreateRaw(this, &AnimationBlendDropTarget::Leave)});
+        {.over = OverHandler::CreateWeak(self, &AnimationBlendDropTarget::Over),
+         .drop = DropHandler::CreateWeak(self, &AnimationBlendDropTarget::Drop),
+         .leave = LeaveHandler::CreateWeak(self, &AnimationBlendDropTarget::Leave)});
     return Result<void>::Success();
 }
 
@@ -101,7 +104,12 @@ void AnimationBlendDropTarget::Stop() noexcept {
         args_.view->SetDropMarks({});
     }
 
-    args_ = {};
+    // onNotice 안에서 창을 닫을 수 있다. 실행 중인 것은 비울 수만 있다.
+    args_.onNotice.Unbind();
+    args_.view.Reset();
+    args_.edits = nullptr;
+    args_.measurements = nullptr;
+    args_.packages = nullptr;
     read_.Reset();
     clips_.Clear();
     placed_.Clear();
@@ -139,6 +147,8 @@ ui::DragOverReply AnimationBlendDropTarget::Over(const AnimationBlendDropSpot& s
 
 void AnimationBlendDropTarget::Leave(const ui::DragEvent& event) noexcept {
     isAccepted_ = false;
+    // 다시 들어오면 새로 읽는다. 그사이 고쳤을 수 있다.
+    read_.Reset();
     args_.view->SetDropMarks({});
     if (auto* const drag = ui::DragOperationCast<AssetDragOperation>(event.operation.Get())) {
         drag->SetVerdict(ui::DragOverReply::Unhandled);
@@ -171,8 +181,8 @@ bool AnimationBlendDropTarget::Drop(const AnimationBlendDropSpot& spot,
         AnimationBlendDraftEdit::CreateLambda([&](AnimationBlendDraft& draft) noexcept {
             return PlaceAnimationBlendClips(draft, plan.placement, placed);
         }));
-    // 실패는 edits가 알린다.
-    if (done && !plan.isReplacing) {
+    // 실패는 edits가 알린다. 그 알림들이 창을 닫았으면 더 알릴 곳이 없다.
+    if (done && !plan.isReplacing && args_.view) {
         NotifyUnmeasured();
     }
 
@@ -181,12 +191,20 @@ bool AnimationBlendDropTarget::Drop(const AnimationBlendDropSpot& spot,
 
 // ---- 읽기 ----
 
+Text AnimationBlendDropTarget::NamedReason(usize count, Text&& name, Text&& reason) noexcept {
+    return count > 1 ? animation_blend_drop_target::NamedReasonText.Format(
+                           {{"Name", Move(name)}, {"Reason", Move(reason)}})
+                     : Move(reason);
+}
+
 Text AnimationBlendDropTarget::FindTypeRefusal(const AssetDragOperation& drag) const noexcept {
+    using animation_blend_drop_target::NameOf;
     TypeRegistry& types = args_.packages->Registry().Types();
     for (const AssetDragItem& item : drag.Items()) {
         const auto isClip = types.IsA(item.type, ObjectTypeIdOf<AnimationClip>());
         if (item.asset.IsNull() || !isClip || !isClip.Value()) {
-            return AnimationBlendClipProblemText(AnimationBlendClipProblem::NotClip);
+            return NamedReason(drag.Items().Size(), NameOf(allocator_, item.path),
+                               AnimationBlendClipProblemText(AnimationBlendClipProblem::NotClip));
         }
     }
 
@@ -233,10 +251,7 @@ Result<void> AnimationBlendDropTarget::ReadClip(const AssetDragOperation& drag,
     }
 
     if (!reason.IsEmpty()) {
-        refusal_ =
-            drag.Items().Size() > 1
-                ? NamedReasonText.Format({{"Name", Move(clip.name)}, {"Reason", Move(reason)}})
-                : Move(reason);
+        refusal_ = NamedReason(drag.Items().Size(), Move(clip.name), Move(reason));
         return Result<void>::Success();
     }
 
@@ -326,9 +341,13 @@ AnimationBlendDropTarget::MakePlan(const AnimationBlendDropSpot& spot) noexcept 
             return done;
         }));
     if (!tried) {
-        plan.hint = tried.Error() == ErrorCode::AlreadyExists
-                        ? BlockedText(placed)
-                        : AnimationBlendEditErrorText(tried.Error());
+        Text reason = tried.Error() == ErrorCode::AlreadyExists
+                          ? BlockedText(placed)
+                          : AnimationBlendEditErrorText(tried.Error());
+        plan.hint =
+            placed.failedClip < clips_.Size()
+                ? NamedReason(clips_.Size(), clips_[placed.failedClip].name.Clone(), Move(reason))
+                : Move(reason);
         return plan;
     }
 

@@ -223,13 +223,14 @@ TEST(AnimationBlendPlacement_KeepsMeasuredValues) {
     const AnimationBlendPlacedClip taken[] = {Measured(First, 200.0f)};
     REQUIRE(scene.FillOne(axis, ViewOf(values)));
     CHECK(scene.Place(ViewOf(taken), Vec2(100.0f, 0.0f)).Error() == ErrorCode::AlreadyExists);
-    CHECK(scene.placed.blocker == 1);
+    CHECK(scene.placed.blocker == 1 && scene.placed.failedClip == 0);
 
     // 함께 놓은 앞의 클립에 막힐 수도 있다.
     const AnimationBlendPlacedClip twins[] = {Measured(First, 300.0f), Measured(Second, 300.0f)};
     REQUIRE(scene.FillOne(axis, ViewOf(values)));
     CHECK(scene.Place(ViewOf(twins), Vec2(100.0f, 0.0f)).Error() == ErrorCode::AlreadyExists);
     CHECK(scene.placed.firstAdded == 2 && scene.placed.blocker == 2);
+    CHECK(scene.placed.failedClip == 1);
 }
 
 // 붙이는 축이면 잰 값도 눈금에 붙이고, 감싸는 축이면 먼저 감싼다.

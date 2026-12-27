@@ -220,6 +220,45 @@ TEST(EditorAnimation_BlendCommandsRelease) {
     CHECK(!bench.View().Menu()->IsOpen() && bench.assets.edits.Samples().Size() == 2);
 }
 
+// Open Asset과 알림이 창을 닫아도 된다.
+TEST(EditorAnimation_BlendCommandsHandlersMayClose) {
+    const auto restart = [](BlendWindowBench& bench) noexcept {
+        bench.commands->Release();
+        auto made = SharedPtr<AnimationBlendGridCommands>::TryMake(bench.screen.allocator,
+                                                                   bench.screen.allocator);
+        auto args = bench.CommandArgs(&bench.shell.commands);
+        args.openAsset =
+            AnimationBlendGridCommands::AssetHandler::CreateLambda([&bench](AssetId clip) noexcept {
+                bench.opened = clip;
+                bench.CloseParts();
+            });
+        bench.commands = made ? made.Value() : SharedPtr<AnimationBlendGridCommands>();
+        return bench.commands && bench.commands->Start(Move(args));
+    };
+    {
+        BlendWindowBench bench;
+        REQUIRE(bench.ready && restart(bench));
+        const Vec2 run = bench.Place(300);
+        REQUIRE(bench.screen.Send(ui::PointerEventType::Down, run, input::MouseButton::Left, 2) &&
+                bench.screen.Up(run));
+        CHECK(bench.opened == FixedId(RunId) && !bench.commands);
+    }
+
+    {
+        BlendWindowBench bench;
+        REQUIRE(bench.ready && restart(bench) && bench.OpenMenu(bench.Place(300)));
+        REQUIRE(bench.Invoke("Open Asset"));
+        CHECK(bench.opened == FixedId(RunId) && !bench.commands);
+    }
+
+    BlendWindowBench bench;
+    REQUIRE(bench.ready && bench.screen.Click(bench.Place(300)));
+    bench.closesOnNotice = true;
+    TestClipboard::Get().failsWrite = true;
+    REQUIRE(bench.Control(input::Key::X));
+    CHECK(bench.notices == 1 && !bench.commands && bench.assets.edits.Samples().Size() == 2);
+}
+
 // 축 값 칸에서 누른 키는 표본의 명령이 아니다.
 TEST(EditorAnimation_BlendCommandsStayOutOfFields) {
     BlendWindowBench bench;
@@ -227,9 +266,11 @@ TEST(EditorAnimation_BlendCommandsStayOutOfFields) {
     ui::SpinBox& spin = *bench.grid->Fields()->Box(0)->Spin();
     const ui::Geometry& geometry = spin.GetGeometry();
     REQUIRE(bench.screen.Click(geometry.render.Apply(geometry.size * 0.5f)) && spin.IsEditing());
-    REQUIRE(bench.screen.Key(input::Key::Delete) && bench.Control(input::Key::X));
+    // 칸의 글을 자른다.
+    REQUIRE(bench.Control(input::Key::X) && bench.screen.Key(input::Key::Delete));
     CHECK(bench.assets.edits.Samples().Size() == 2);
-    CHECK(!IsAnimationBlendSampleText(TestClipboard::Get().text.View()));
+    CHECK(!TestClipboard::Get().text.IsEmpty() &&
+          !IsAnimationBlendSampleText(TestClipboard::Get().text.View()));
 }
 
 // 칸과 끌기가 에셋을 고치고, 되돌리면 칸의 값도 돌아온다.

@@ -7,7 +7,6 @@
 #include <Animation/Blend/AnimationBlendValidation.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
-#include <PlatformWindow/Clipboard.h>
 #include <UiCore/Styles/MetricStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Platform.h>
@@ -46,7 +45,8 @@ AnimationBlendGridFields::~AnimationBlendGridFields() noexcept {
     }
 }
 
-Result<void> AnimationBlendGridFields::Initialize(float fontSize) noexcept {
+Result<void> AnimationBlendGridFields::Initialize(float fontSize,
+                                                  const ui::Platform& platform) noexcept {
     if (fontSize_ > 0) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -57,7 +57,7 @@ Result<void> AnimationBlendGridFields::Initialize(float fontSize) noexcept {
 
     fontSize_ = fontSize;
     for (uint32 axis = 0; axis < AnimationBlendGridAxes; ++axis) {
-        if (auto made = MakeField(axis); !made) {
+        if (auto made = MakeField(axis, platform); !made) {
             return made;
         }
     }
@@ -71,10 +71,9 @@ Result<void> AnimationBlendGridFields::Initialize(float fontSize) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> AnimationBlendGridFields::MakeField(uint32 axis) noexcept {
+Result<void> AnimationBlendGridFields::MakeField(uint32 axis,
+                                                 const ui::Platform& platform) noexcept {
     using namespace animation_blend_grid_fields;
-    const ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,
-                                .writeClipboardText = &platform::WriteClipboardText};
     auto box = SharedPtr<ui::NumericEntryBox>::TryMake(allocator_, allocator_, shaper_, platform);
     auto label = ui::MakePlainLabel(allocator_, shaper_, Text::FromValue(StringView()), fontSize_);
     if (!box || !label) {

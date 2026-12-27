@@ -127,6 +127,7 @@ TEST(EditorAnimation_BlendGridPointerValue) {
     CHECK(isAt(100, 50));
     // 쓸 수 있는 축만 가운데로 간다.
     bench.blend.axes[0].max = bench.blend.axes[0].min;
+    bench.blend.hasIssue = true;
     ++bench.blend.revision;
     REQUIRE(bench.Refresh() && bench.MoveTo({GridBenchBase::Size.x + 50, 10}));
     CHECK(isAt(0, 0));
@@ -152,8 +153,18 @@ TEST(EditorAnimation_BlendGridKeepsSelectionOfSameSample) {
     bench.blend.samples[1].position = {500, -180};
     REQUIRE(change());
     CHECK(view.Selected() == Optional<uint32>(1));
-    // 앞의 표본이 없어지면 같은 번호가 다른 표본이다.
+    // 앞의 표본이 없어지면 번호가 밀린 표본을 따라간다.
+    const AnimationBlendSample first = bench.blend.samples[0];
     (void)bench.blend.samples.TryRemoveAt(0);
+    REQUIRE(change());
+    CHECK(view.Selected() == Optional<uint32>(0));
+    // 되돌린 앞의 표본이 같은 클립이어도 고른 것은 그대로다.
+    bench.blend.samples[0].clip = first.clip;
+    REQUIRE(change() && view.Selected() == Optional<uint32>(0));
+    REQUIRE(bench.blend.samples.TryInsert(first, 0) && change());
+    CHECK(view.Selected() == Optional<uint32>(1));
+    // 고른 표본이 없어지면 푼다.
+    (void)bench.blend.samples.TryRemoveAt(1);
     REQUIRE(change());
     CHECK(!view.Selected());
 }

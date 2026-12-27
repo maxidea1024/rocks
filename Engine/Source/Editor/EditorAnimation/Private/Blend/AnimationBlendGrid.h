@@ -5,6 +5,7 @@
 
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
+#include <UiFramework/Application/Platform.h>
 #include <UiFramework/Layout/StackPanel.h>
 
 namespace rocks::ui {
@@ -25,7 +26,8 @@ namespace rocks::editor {
 //
 // 사용 예:
 //   auto grid = SharedPtr<AnimationBlendGrid>::TryMake(allocator, allocator, shaper);
-//   (void)grid.Value()->Initialize({.source = &blend, .options = window.gridOptions});
+//   (void)grid.Value()->Initialize({.source = &blend, .options = window.gridOptions,
+//                                   .platform = window.platform});
 //   grid.Value()->SetOnOptionsChanged(...);        // 창이 기억한다
 //   grid.Value()->View().SetOnPreviewMoved(...);
 //   grid.Value()->SetSource(nullptr);              // 소스가 사라지기 전에
@@ -36,6 +38,8 @@ public:
     struct Args {
         AnimationBlendGridSource* source = nullptr;
         AnimationBlendGridOptions options{};
+        // 축 값 칸의 클립보드다. 없는 함수의 조작(복사, 붙이기)은 칸에서 되지 않는다.
+        ui::Platform platform{};
         bool readOnly = false;
     };
 
@@ -72,7 +76,7 @@ public:
     bool HasStretchOption() const noexcept;
 
 private:
-    Result<SharedPtr<ui::Element>> MakeToolRow() noexcept;
+    Result<SharedPtr<ui::Element>> MakeToolRow(const ui::Platform& platform) noexcept;
     bool IsOptionVisible(bool AnimationBlendGridOptions::* option) const noexcept;
     void SetOption(bool AnimationBlendGridOptions::* option, bool value) noexcept;
     void OnStateChanged() noexcept;

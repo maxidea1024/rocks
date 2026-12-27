@@ -13,6 +13,7 @@
 namespace rocks::ui {
 
 class NumericEntryBox;
+struct Platform;
 class TextLabel;
 class TextShaper;
 
@@ -31,7 +32,7 @@ class AnimationBlendGridSource;
 //
 // 사용 예:
 //   auto fields = SharedPtr<AnimationBlendGridFields>::TryMake(allocator, allocator, shaper);
-//   (void)fields.Value()->Initialize(ui::SmallFontSize);
+//   (void)fields.Value()->Initialize(ui::SmallFontSize, platform);
 //   fields.Value()->Show(&blend, view.Selected());   // 고른 표본이나 소스가 바뀔 때마다
 class AnimationBlendGridFields final : public ui::StackPanel {
     ROCKS_UI_ELEMENT(AnimationBlendGridFields, ui::StackPanel)
@@ -42,8 +43,9 @@ public:
     AnimationBlendGridFields(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept;
     ~AnimationBlendGridFields() noexcept override;
 
-    // 한 번만 부른다(AlreadyExists). 셰이퍼가 없거나 글꼴 크기가 양수가 아니면 InvalidArgument다.
-    Result<void> Initialize(float fontSize) noexcept;
+    // platform은 칸의 복사와 붙이기가 쓰는 클립보드다. 한 번만 부른다(AlreadyExists). 셰이퍼가
+    // 없거나 글꼴 크기가 양수가 아니면 InvalidArgument다.
+    Result<void> Initialize(float fontSize, const ui::Platform& platform) noexcept;
     // 보일 표본이다. 지금 값을 다시 읽는다. 칸을 끄는 동안 같은 표본이면 칸의 값을 건드리지 않고,
     // 다른 표본이면 끌기를 취소한다.
     void Show(AnimationBlendGridSource* source, const Optional<uint32>& sample) noexcept;
@@ -65,7 +67,7 @@ private:
         Optional<double> shown{};
     };
 
-    Result<void> MakeField(uint32 axis) noexcept;
+    Result<void> MakeField(uint32 axis, const ui::Platform& platform) noexcept;
     // isOther면 앞에 보인 것과 다른 표본이다. 치던 글을 버린다.
     Result<void> RefreshField(uint32 axis, bool isOther) noexcept;
     void Refresh(bool isOther = false) noexcept;

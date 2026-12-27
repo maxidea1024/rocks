@@ -65,7 +65,7 @@ Result<void> AnimationBlendGridCommands::Start(StartArgs&& args) noexcept {
     auto menu = keys ? MakeList(PasteSpot::Menu) : Result<SharedPtr<ui::CommandList>>::Success({});
     args_.shell = nullptr;
     if (!keys || !menu) {
-        args_ = {};
+        Release();
         return Result<void>::Failure(!keys ? keys.Error() : menu.Error());
     }
 
@@ -112,7 +112,15 @@ void AnimationBlendGridCommands::Release() noexcept {
         view.SetMenuFactory({});
     }
 
-    args_ = {};
+    // 이 처리기들 안에서 창을 닫을 수 있다. 실행 중인 것은 비울 수만 있다.
+    args_.openAsset.Unbind();
+    args_.browseAsset.Unbind();
+    args_.onNotice.Unbind();
+    args_.grid.Reset();
+    args_.shaper.Reset();
+    args_.edits = nullptr;
+    args_.shell = nullptr;
+    args_.platform = {};
     menuSample_.Reset();
     menuValue_.Reset();
 }

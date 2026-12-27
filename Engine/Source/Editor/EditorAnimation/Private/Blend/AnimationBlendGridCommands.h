@@ -67,7 +67,8 @@ public:
     // 화면에 키, 오른쪽 클릭, 두 번 누르기, 메뉴의 처리기를 단다. 오류: grid나 edits, shaper가
     // 없거나 읽기 전용인 화면 InvalidArgument, 두 번 AlreadyExists, 할당 실패.
     Result<void> Start(StartArgs&& args) noexcept;
-    // 처리기를 떼고 열린 메뉴를 닫는다. 그 뒤에는 모든 명령이 꺼진다.
+    // 처리기를 떼고 열린 메뉴를 닫는다. 그 뒤에는 모든 명령이 꺼진다. StartArgs의 처리기 안에서
+    // 불러도 된다(창을 닫는 Open Asset).
     void Release() noexcept;
 
     // command는 공용 편집 명령이다(GenericDeleteCommand 등).

@@ -26,17 +26,13 @@ bool Hovers(BlendWindowBench& bench, const SharedPtr<AssetDragOperation>& drag, 
 TEST(EditorAnimation_BlendDropStartRules) {
     BlendWindowBench bench;
     REQUIRE(bench.ready);
-    AnimationBlendDropTarget other(bench.assets.env.allocator);
-    CHECK(other.Start({}).Error() == ErrorCode::InvalidArgument);
-    const SharedPtr<AnimationBlendGridView> view(bench.grid, &bench.View());
-    CHECK(bench.drops
-              .Start({.edits = &bench.assets.edits,
-                      .measurements = &bench.measurements,
-                      .packages = &bench.assets.Packages(),
-                      .view = view})
-              .Error() == ErrorCode::AlreadyExists);
+    auto other = SharedPtr<AnimationBlendDropTarget>::TryMake(bench.screen.allocator,
+                                                              bench.screen.allocator);
+    REQUIRE(other);
+    CHECK(other.Value()->Start({}).Error() == ErrorCode::InvalidArgument);
+    CHECK(bench.drops->Start(bench.DropArgs()).Error() == ErrorCode::AlreadyExists);
     // 뗀 뒤에는 받지 않는다.
-    bench.drops.Stop();
+    bench.drops->Stop();
     const auto drag = bench.Drag(Jog());
     REQUIRE(drag);
     CHECK(!bench.Drop(drag, bench.Place(500)) && bench.assets.edits.Samples().Size() == 2);
@@ -115,6 +111,9 @@ TEST(EditorAnimation_BlendDropRefusals) {
     const AssetDragItem items[] = {Jog(), Sprint()};
     CHECK(refuses(Span<const AssetDragItem>(items, 2),
                   "Sprint: The animation clip uses a different skeleton."));
+    const AssetDragItem mixed[] = {Jog(), skeleton};
+    CHECK(refuses(Span<const AssetDragItem>(mixed, 2),
+                  "Hero: Only animation clips can be placed in the blend."));
     bench.assets.document->SetReadOnly(true);
     CHECK(refusesOne(Jog(), "The animation blend is read-only."));
     bench.assets.document->SetReadOnly(false);
@@ -160,6 +159,39 @@ TEST(EditorAnimation_BlendDropChecksAgain) {
           ShowsAs(bench.lastNotice, "The animation clip uses a different skeleton."));
 }
 
+// 거절한 클립을 고친 뒤 화면에 다시 들어오면 놓을 수 있다.
+TEST(EditorAnimation_BlendDropReadsAgainOnReturn) {
+    BlendWindowBench bench;
+    REQUIRE(bench.ready);
+    const auto setRate = [&](float rate) noexcept {
+        return bench.assets.Change<AnimationClip>(bench.assets.Asset(JogId),
+                                                  [rate](AnimationClip& clip) noexcept {
+                                                      clip.rateScale = rate;
+                                                      return true;
+                                                  });
+    };
+    REQUIRE(setRate(0.0f));
+    const auto drag = bench.Drag(Jog());
+    REQUIRE(drag);
+    const ui::DragEvent event = BlendWindowBench::EventAt(drag, bench.Place(500));
+    CHECK(bench.View().OnDragOver(event) == ui::DragOverReply::Reject);
+    bench.View().OnDragLeave(event);
+    REQUIRE(setRate(1.0f));
+    CHECK(bench.View().OnDragOver(event) == ui::DragOverReply::Accept);
+}
+
+// 알림이 창을 닫아도 된다. 놓은 것은 남는다.
+TEST(EditorAnimation_BlendDropNoticeMayClose) {
+    BlendWindowBench bench;
+    REQUIRE(bench.ready && bench.AnalyzeSpeed("missing"));
+    bench.closesOnNotice = true;
+    const auto drag = bench.Drag(Jog());
+    REQUIRE(drag && bench.Drop(drag, bench.Place(500), true));
+    CHECK(bench.notices == 1 && !bench.drops && bench.assets.Stored(2) == 500.0f);
+    CHECK(bench.View().OnDragOver(BlendWindowBench::EventAt(drag, bench.Place(100))) ==
+          ui::DragOverReply::Unhandled);
+}
+
 TEST(EditorAnimation_BlendDropUsesAnalysis) {
     BlendWindowBench bench;
     REQUIRE(bench.ready && bench.AnalyzeSpeed() && bench.SetSpeed(JogId, 150.0f));
@@ -199,7 +231,7 @@ TEST(EditorAnimation_BlendDropKeepsMeasuredPosition) {
     const auto both = bench.Drag(Span<const AssetDragItem>(items, 2));
     REQUIRE(both);
     CHECK(Hovers(bench, both, bench.Place(500), ui::DragOverReply::Reject,
-                 "Jog is already at the analyzed position."));
+                 "Sprint: Jog is already at the analyzed position."));
 }
 
 TEST(EditorAnimation_BlendDropReportsUnmeasured) {
@@ -208,16 +240,17 @@ TEST(EditorAnimation_BlendDropReportsUnmeasured) {
     REQUIRE(bench.Drop(bench.Drag(Jog()), bench.Place(500), true));
     CHECK(bench.assets.Stored(2) == 500.0f && bench.notices == 1);
     CHECK(ShowsAs(bench.lastNotice,
-                  "Jog was placed at the drop position. The bone or socket to analyze does not "
-                  "exist on the skeleton."));
+                  "Jog uses the drop position on an axis that could not be analyzed. The bone or "
+                  "socket to analyze does not exist on the skeleton."));
 
     REQUIRE(bench.assets.MakeClip("/Game/Sprint", SprintId));
     const AssetDragItem items[] = {Jog(), Sprint()};
     REQUIRE(bench.Drop(bench.Drag(Span<const AssetDragItem>(items, 2)), bench.Place(100), true));
     CHECK(bench.notices == 2 && bench.assets.edits.Samples().Size() == 5);
-    CHECK(ShowsAs(bench.lastNotice,
-                  "2 animations were placed at the drop position. The bone or socket to analyze "
-                  "does not exist on the skeleton."));
+    CHECK(ShowsAs(
+        bench.lastNotice,
+        "2 animations use the drop position on an axis that could not be analyzed. The bone "
+        "or socket to analyze does not exist on the skeleton."));
 
     // 클립만 바꾸면 자리와 관계없으므로 알리지 않는다.
     REQUIRE(bench.Drop(bench.Drag(Jog()), bench.Place(0)));

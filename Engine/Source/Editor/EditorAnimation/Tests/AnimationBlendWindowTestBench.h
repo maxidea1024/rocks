@@ -88,9 +88,7 @@ struct TestShellCommands {
 };
 
 struct BlendWindowBench {
-    BlendWindowBench() noexcept
-        : shell(assets.env.allocator), measurements(assets.env.allocator),
-          drops(assets.env.allocator) {
+    BlendWindowBench() noexcept : shell(assets.env.allocator), measurements(assets.env.allocator) {
         TestClipboard::Get().Reset();
         ready = assets.ready && shell.ready && Make();
     }
@@ -100,7 +98,10 @@ struct BlendWindowBench {
             commands->Release();
         }
 
-        drops.Stop();
+        if (drops) {
+            drops->Stop();
+        }
+
         measurements.Release();
         if (grid) {
             grid->SetSource(nullptr);
@@ -110,19 +111,22 @@ struct BlendWindowBench {
     bool Make() noexcept {
         auto madeGrid = SharedPtr<AnimationBlendGrid>::TryMake(screen.allocator, screen.allocator,
                                                                screen.MakeShaper());
-        if (!madeGrid || !madeGrid.Value()->Initialize({.source = &assets.edits})) {
+        if (!madeGrid ||
+            !madeGrid.Value()->Initialize({.source = &assets.edits, .platform = Clipboard()})) {
+            return false;
+        }
+
+        auto madeDrops =
+            SharedPtr<AnimationBlendDropTarget>::TryMake(screen.allocator, screen.allocator);
+        if (!madeDrops) {
             return false;
         }
 
         grid = madeGrid.Value();
+        drops = madeDrops.Value();
         measurements.Start(assets.Packages(), assets.Asset(BlendId));
-        return StartCommands(&shell.commands) &&
-               drops.Start({.edits = &assets.edits,
-                            .measurements = &measurements,
-                            .packages = &assets.Packages(),
-                            .view = SharedPtr<AnimationBlendGridView>(grid, &View()),
-                            .onNotice = Notice()}) &&
-               screen.SetRoot(grid) && Refresh();
+        return StartCommands(&shell.commands) && drops->Start(DropArgs()) && screen.SetRoot(grid) &&
+               Refresh();
     }
 
     bool StartCommands(const EditorCommands* set) noexcept {
@@ -136,13 +140,25 @@ struct BlendWindowBench {
         return commands->Start(CommandArgs(set)).IsOk();
     }
 
+    AnimationBlendDropTarget::StartArgs DropArgs() noexcept {
+        return {.edits = &assets.edits,
+                .measurements = &measurements,
+                .packages = &assets.Packages(),
+                .view = SharedPtr<AnimationBlendGridView>(grid, &View()),
+                .onNotice = Notice()};
+    }
+
+    static ui::Platform Clipboard() noexcept {
+        return {.readClipboardText = &TestClipboard::Read,
+                .writeClipboardText = &TestClipboard::Write};
+    }
+
     AnimationBlendGridCommands::StartArgs CommandArgs(const EditorCommands* set) noexcept {
         using AssetHandler = AnimationBlendGridCommands::AssetHandler;
         return {.grid = grid,
                 .edits = &assets.edits,
                 .shell = set,
-                .platform = {.readClipboardText = &TestClipboard::Read,
-                             .writeClipboardText = &TestClipboard::Write},
+                .platform = Clipboard(),
                 .shaper = screen.MakeShaper(),
                 .openAsset =
                     AssetHandler::CreateLambda([this](AssetId clip) noexcept { opened = clip; }),
@@ -155,7 +171,19 @@ struct BlendWindowBench {
         return Delegate<void(const Text&)>::CreateLambda([this](const Text& text) noexcept {
             ++notices;
             lastNotice = text.Clone();
+            // 알림이 창을 닫는 것과 같다.
+            if (closesOnNotice) {
+                CloseParts();
+            }
         });
+    }
+
+    // 창이 닫힐 때처럼 부품을 떼고 놓는다.
+    void CloseParts() noexcept {
+        commands->Release();
+        commands.Reset();
+        drops->Stop();
+        drops.Reset();
     }
 
     AnimationBlendGridView& View() const noexcept {
@@ -274,7 +302,7 @@ struct BlendWindowBench {
         return name && AddBones() &&
                assets.Change<AnimationBlend>(assets.Asset(BlendId),
                                              [&](AnimationBlend& blend) noexcept {
-                                                 if (blend.analysis.Size() != blend.axes.Size()) {
+                                                 if (!blend.analysis.TryResize(blend.axes.Size())) {
                                                      return false;
                                                  }
 
@@ -364,13 +392,14 @@ struct BlendWindowBench {
     GridBenchBase screen;
     TestShellCommands shell;
     AnimationBlendMeasurements measurements;
-    AnimationBlendDropTarget drops;
+    SharedPtr<AnimationBlendDropTarget> drops;
     SharedPtr<AnimationBlendGrid> grid;
     SharedPtr<AnimationBlendGridCommands> commands;
     AssetId opened{};
     AssetId browsed{};
     Text lastNotice;
     int32 notices = 0;
+    bool closesOnNotice = false;
     bool ready = false;
 };
 

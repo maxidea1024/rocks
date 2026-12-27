@@ -134,7 +134,7 @@ Result<void> AnimationBlendGrid::Initialize(const Args& args) noexcept {
         return TryAddSlot(view_, ui::Fill(1));
     }
 
-    auto row = MakeToolRow();
+    auto row = MakeToolRow(args.platform);
     auto status =
         ui::MakePlainLabel(allocator_, shaper_, HintText(view_->Hint()), ui::SmallFontSize);
     if (!row || !status) {
@@ -155,7 +155,8 @@ Result<void> AnimationBlendGrid::Initialize(const Args& args) noexcept {
     return Result<void>::Success();
 }
 
-Result<SharedPtr<ui::Element>> AnimationBlendGrid::MakeToolRow() noexcept {
+Result<SharedPtr<ui::Element>>
+AnimationBlendGrid::MakeToolRow(const ui::Platform& platform) noexcept {
     using namespace animation_blend_grid;
     using Made = Result<SharedPtr<ui::Element>>;
     ui::ToolBarBuilder bar(allocator_, shaper_, {}, ui::ToolBarKind::Slim);
@@ -181,7 +182,7 @@ Result<SharedPtr<ui::Element>> AnimationBlendGrid::MakeToolRow() noexcept {
         return Made::Failure(!toolBar ? toolBar.Error() : !fields ? fields.Error() : row.Error());
     }
 
-    auto ready = fields.Value()->Initialize(ui::SmallFontSize);
+    auto ready = fields.Value()->Initialize(ui::SmallFontSize, platform);
     if (ready) {
         ready = row.Value()->SetSpacing(RowGap);
     }

@@ -97,6 +97,16 @@ Text ShowNumber(double value) noexcept {
     return math::IsFinite(value) ? NumberText.Format({{"Value", value}}) : Text(UnknownText);
 }
 
+// 처리기를 바꾼다. 빈 것은 그 처리기가 실행되는 동안에도 뗄 수 있다.
+template <class Handler>
+void SetHandler(Handler& target, Handler&& handler) noexcept {
+    if (handler.IsBound()) {
+        target = Move(handler);
+    } else {
+        target.Unbind();
+    }
+}
+
 } // namespace animation_blend_grid_view
 
 AnimationBlendGridView::AnimationBlendGridView(Allocator& allocator,
@@ -230,31 +240,34 @@ const Optional<Vec2d>& AnimationBlendGridView::Preview() const noexcept {
 }
 
 void AnimationBlendGridView::SetOnPreviewMoved(PreviewHandler&& handler) noexcept {
-    onPreviewMoved_ = Move(handler);
+    animation_blend_grid_view::SetHandler(onPreviewMoved_, Move(handler));
 }
 
 void AnimationBlendGridView::SetOnSelectionChanged(ChangedHandler&& handler) noexcept {
-    onSelectionChanged_ = Move(handler);
+    animation_blend_grid_view::SetHandler(onSelectionChanged_, Move(handler));
 }
 
 void AnimationBlendGridView::SetOnStateChanged(ChangedHandler&& handler) noexcept {
-    onStateChanged_ = Move(handler);
+    animation_blend_grid_view::SetHandler(onStateChanged_, Move(handler));
 }
 
 void AnimationBlendGridView::SetOnRightClick(ClickHandler&& handler) noexcept {
-    onRightClick_ = Move(handler);
+    animation_blend_grid_view::SetHandler(onRightClick_, Move(handler));
 }
 
 void AnimationBlendGridView::SetOnDoubleClick(ClickHandler&& handler) noexcept {
-    onDoubleClick_ = Move(handler);
+    animation_blend_grid_view::SetHandler(onDoubleClick_, Move(handler));
 }
 
 void AnimationBlendGridView::SetOnKey(KeyHandler&& handler) noexcept {
-    onKey_ = Move(handler);
+    animation_blend_grid_view::SetHandler(onKey_, Move(handler));
 }
 
 void AnimationBlendGridView::SetDropHandler(AnimationBlendGridDropHandler&& handler) noexcept {
-    dropHandler_ = Move(handler);
+    using animation_blend_grid_view::SetHandler;
+    SetHandler(dropHandler_.over, Move(handler.over));
+    SetHandler(dropHandler_.drop, Move(handler.drop));
+    SetHandler(dropHandler_.leave, Move(handler.leave));
 }
 
 void AnimationBlendGridView::SetDropMarks(Span<const AnimationBlendDropMark> marks) noexcept {
@@ -379,7 +392,7 @@ void AnimationBlendGridView::Sync() noexcept {
         return;
     }
 
-    // 지우기나 되돌리기로 번호가 밀리면 고른 번호가 다른 표본이 된다.
+    const usize count = samples_.Size();
     const Optional<ShownSample> chosen = IsSampleShown(selected_)
                                              ? Optional<ShownSample>(samples_[*selected_])
                                              : Optional<ShownSample>{};
@@ -397,16 +410,16 @@ void AnimationBlendGridView::Sync() noexcept {
     // 배치를 기다리지 않는다. 같은 사건에서 바로 표본을 찾거나 값을 구할 수 있다.
     PlaceSamples();
     UpdateWeights();
-    const bool isKept =
-        IsSampleShown(selected_) && (!chosen || samples_[*selected_].clip == chosen->clip ||
-                                     samples_[*selected_].position == chosen->position);
-    if (selected_ && !isKept) {
-        // 끌던 표본이 밖에서 없어졌으면 옮길 것이 없다. 점을 끌고 있었으면 그대로 둔다.
+    const Optional<uint32> kept = chosen
+                                      ? FindSame(*chosen, samples_.Size() == count)
+                                      : (IsSampleShown(selected_) ? selected_ : Optional<uint32>{});
+    if (!(kept == selected_)) {
+        // 끌던 표본이 밖에서 없어졌거나 번호가 밀렸다. 점을 끌고 있었으면 그대로 둔다.
         if (gesture_ == Gesture::MoveSample || gesture_ == Gesture::PressSample) {
             EndGesture(false);
         }
 
-        ChangeSelection({});
+        ChangeSelection(kept);
     }
 
     if (hovered_.sample && !IsSampleShown(hovered_.sample)) {
@@ -415,6 +428,24 @@ void AnimationBlendGridView::Sync() noexcept {
 
     ViewChanged();
     StateChanged();
+}
+
+Optional<uint32> AnimationBlendGridView::FindSame(const ShownSample& sample,
+                                                  bool isSameCount) const noexcept {
+    // 수가 그대로면 번호도 그대로다. 클립을 바꾸거나 옮긴 것은 같은 표본이다.
+    if (isSameCount && (samples_[*selected_].clip == sample.clip ||
+                        samples_[*selected_].position == sample.position)) {
+        return selected_;
+    }
+
+    // 지우기, 더하기, 되돌리기로 번호가 밀렸다. 같은 클립을 쓰는 이웃과 헷갈리지 않게 둘 다 본다.
+    for (uint32 index = 0; index < samples_.Size(); ++index) {
+        if (samples_[index].clip == sample.clip && samples_[index].position == sample.position) {
+            return index;
+        }
+    }
+
+    return {};
 }
 
 Result<void> AnimationBlendGridView::ReadSource() noexcept {

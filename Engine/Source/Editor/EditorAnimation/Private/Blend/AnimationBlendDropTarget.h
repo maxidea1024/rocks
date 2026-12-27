@@ -39,14 +39,14 @@ class AssetDragOperation;
 // 자리를 화면에 표시하고, 할 일이나 놓을 수 없는 까닭을 끌기 장식에 적는다.
 //
 // 사용 예:
-//   AnimationBlendDropTarget drops(allocator);
-//   drops.Start({.edits = &edits, .measurements = &measurements, .packages = &packages,
-//                .view = view, .onNotice = notify});
+//   auto drops = SharedPtr<AnimationBlendDropTarget>::TryMake(allocator, allocator);
+//   (void)drops.Value()->Start({.edits = &edits, .measurements = &measurements,
+//                               .packages = &packages, .view = view, .onNotice = notify});
 //   ...
-//   drops.Stop();   // edits를 놓기 전에
+//   drops.Value()->Stop();   // edits를 놓기 전에
 //
 // UI 스레드 전용이다.
-class AnimationBlendDropTarget final {
+class AnimationBlendDropTarget final : public EnableSharedFromThis<AnimationBlendDropTarget> {
 public:
     using NoticeHandler = Delegate<void(const Text&)>;
 
@@ -68,7 +68,7 @@ public:
 
     // 화면의 끌기 처리기를 단다. 오류: 재료가 모자람 InvalidArgument, 두 번 AlreadyExists.
     Result<void> Start(StartArgs&& args) noexcept;
-    // 처리기를 떼고 재료를 놓는다.
+    // 처리기를 떼고 재료를 놓는다. onNotice 안에서 불러도 된다.
     void Stop() noexcept;
 
 private:
@@ -95,6 +95,8 @@ private:
     void ReadDragged(const AssetDragOperation& drag) noexcept;
     // 열지 않고 아는 까닭이다. 없으면 빈 Text다.
     Text FindTypeRefusal(const AssetDragOperation& drag) const noexcept;
+    // 여럿을 끌면 까닭 앞에 클립의 이름을 붙인다.
+    static Text NamedReason(usize count, Text&& name, Text&& reason) noexcept;
     Result<void> ReadClip(const AssetDragOperation& drag, usize item) noexcept;
     // 클립마다 분석이 있는 축을 잰다. 재지 못한 것은 unmeasured_에 센다.
     Result<void> MeasureClips() noexcept;
