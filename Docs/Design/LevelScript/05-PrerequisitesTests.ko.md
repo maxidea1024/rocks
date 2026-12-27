@@ -41,7 +41,7 @@
 | 파괴 | `LevelScript_DestroyActorRejected`, `LevelScript_ScriptRequestDestroyIgnoredAndReported`, `LevelScript_DestroyLevelCutsEdgeBeforeDestroy`(회수 확인), `LevelScript_BypassDestroyRepairedWithError`, `LevelScript_FaultKeepsEdge`, `LevelScript_R3ReloadRebindsEdge` |
 | 참조 | `LevelScript_RequiredObjectFieldIsS0413`, `LevelScript_CrossLevelReferenceRejected`, `LevelScript_CrossCellReferenceRejectedBeforeEntityRef`, `LevelReference_ExpandedPrefabNodeRoundTrip`, `LevelReference_RemovedPrefabNodeIsOrphaned` |
 | 물리 | `ActorEvent_TriggerEnteredAfterHookSameBatch`, `ActorEvent_NoSubscriberNoSlotTable`, `LevelScript_PhysicsHookIsS0801`, `LevelScript_ColliderFieldIsS0802` |
-| 편집기 | `LevelScriptPath_ConvertsLevelNameSegments`, `LevelScriptPath_CaseInsensitiveCollisionGetsSuffix`, `LevelScriptPath_NonAsciiAsksForName`, `LevelScriptCommand_AddReferenceSameLevelOnly`, `LevelScriptCommand_WaitsForCompileRevision`(시간 대기 없음), `LevelScriptTemplate_UsesDefaultLevelScriptClass`, `LevelScriptTemplate_CoreRejectsSparksBase` |
+| 편집기 | `LevelScriptPath_ConvertsLevelNameSegments`, `LevelScriptPath_CaseInsensitiveCollisionGetsSuffix`, `LevelScriptPath_NonAsciiAsksForName`, `LevelScriptCommand_AddReferenceSameLevelOnly`, `LevelScriptCommand_WaitsForTheCompiledClass`(시간 대기 없음), `LevelScriptTemplate_UsesDefaultLevelScriptClass`, `LevelScriptTemplate_CoreRejectsSparksBase` |
 | Tryout | `LevelScript_TryoutCopyRebindsInsideCopy`, `LevelScript_EditWorldRunsNoGameHooks` |
 
 ## 9. UE 대응표
