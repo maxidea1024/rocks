@@ -116,7 +116,7 @@ struct BoxSum {
     Vec3d maximum = Vec3d(-Far, -Far, -Far);
 };
 
-Vec3d ToDouble(const Vec3& value) noexcept {
+Vec3d ToGroupDouble(const Vec3& value) noexcept {
     return Vec3d(static_cast<double>(value.x), static_cast<double>(value.y),
                  static_cast<double>(value.z));
 }
@@ -648,8 +648,8 @@ void RenderInstanceGroup::MergeChunks() noexcept {
         }
 
         const InstanceChunk& box = chunks_[chunk];
-        relative.Add(ToDouble(box.relativeMin), ToDouble(box.relativeMax));
-        local.Add(ToDouble(box.localMin), ToDouble(box.localMax));
+        relative.Add(ToGroupDouble(box.relativeMin), ToGroupDouble(box.relativeMax));
+        local.Add(ToGroupDouble(box.localMin), ToGroupDouble(box.localMax));
     }
 
     relativeBounds_ = relative.Bounds();
