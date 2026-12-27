@@ -1,5 +1,7 @@
 #include "RetargetWorldTestScene.h"
 
+#include <Base/InitializerList.h>
+
 // World에서 다른 메시에 붙은 메시가 그 자세를 옮겨 받는지 본다(Docs/Design/PoseRetarget 5.3·5.6절).
 namespace pose_retarget_node_world_tests {
 

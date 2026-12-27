@@ -1,5 +1,6 @@
 #include "IkRigComponentTestScene.h"
 
+#include <Base/InitializerList.h>
 #include <Platform/PlatformMath.h>
 #include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
 

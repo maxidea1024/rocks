@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <AnimationGraphTools/Tests/AnimationGraphAssetTestScene.h>
 
 #include <AnimationGraph/AnimationGraphData.h>

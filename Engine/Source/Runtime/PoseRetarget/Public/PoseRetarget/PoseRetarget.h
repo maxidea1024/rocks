@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/Name.h>

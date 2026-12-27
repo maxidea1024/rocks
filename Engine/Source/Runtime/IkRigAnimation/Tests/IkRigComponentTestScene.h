@@ -4,9 +4,11 @@
 #include "../Private/IkRigAnimationSettings.h"
 #include "IkRigNodeTestScene.h"
 
+#include <Base/InitializerList.h>
 #include <AnimationGraph/AnimationGraph.generated.h>
 #include <AnimationGraph/Nodes/AnimationInputPoseProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationInputPoseProperties.h>
+#include <Core/Diagnostics/SourceLocation.h>
 #include <Core/Math/Color.h>
 #include <Core/Move.h>
 #include <IkRigAnimation/IkRigComponent.generated.h>
@@ -291,10 +293,9 @@ struct ComponentScene {
 private:
     // 준비의 한 단계다. 실패한 단계의 줄이 로그에 남는다.
     template <class T>
-    static bool Step(const T& done, const char* file = __builtin_FILE(),
-                     int line = __builtin_LINE()) noexcept {
+    static bool Step(const T& done, SourceLocation where = SourceLocation::Current()) noexcept {
         if (!done) {
-            printf("CHECK FAILED: scene step (%s:%d)\n", file, line);
+            printf("CHECK FAILED: scene step (%s:%u)\n", where.file, where.line);
         }
 
         return static_cast<bool>(done);

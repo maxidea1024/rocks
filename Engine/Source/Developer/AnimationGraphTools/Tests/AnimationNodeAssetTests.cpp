@@ -1,5 +1,6 @@
 #include "AnimationGraphCookTestScene.h"
 
+#include <Base/InitializerList.h>
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
 #include <AnimationGraph/AnimationNodePinList.h>

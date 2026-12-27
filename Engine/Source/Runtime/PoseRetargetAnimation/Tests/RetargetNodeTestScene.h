@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/InitializerList.h>
 #include <AnimationGraph/Tests/AnimationGraphPlayTestScene.h>
 #include <Core/Math/Rotator.h>
 #include <PoseRetarget/RetargetBindIssue.h>

@@ -1,5 +1,6 @@
 #include "RetargetWorldTestScene.h"
 
+#include <Base/InitializerList.h>
 #include <Platform/PlatformMath.h>
 #include <WorldIntegration/Components/AnimationTickPrerequisites.h>
 

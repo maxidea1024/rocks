@@ -1,5 +1,6 @@
 #include "../../PoseRetarget/Tests/RetargetProfileScene.h"
 
+#include <Base/InitializerList.h>
 #include <Ai/Tests/AiCookedSceneSupport.h>
 #include <AnimationGraph/AnimationNodeInputs.h>
 #include <IkRig/IkRig.generated.h>

@@ -1,5 +1,6 @@
 #include "ClipRetargetCommandScene.h"
 
+#include <Base/InitializerList.h>
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
 #include <Core/Build/BuildInfo.h>

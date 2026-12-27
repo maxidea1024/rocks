@@ -1,5 +1,6 @@
 #include <UnrealExchange/ExchangePoseRetarget.h>
 
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
 #include <IkRig/IkRig.generated.h>
