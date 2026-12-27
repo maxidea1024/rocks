@@ -10,15 +10,15 @@
 //
 // 사용 예:
 //   float3 colors[16];  // texel (x, y) = colors[y * 4 + x]
-//   Blocks[blockPosition] = CompressBc1Block(colors);   // RWTexture2D<uint2>
+//   Blocks[blockPosition] = SplitBlockWords(CompressBc1Block(colors));   // RGBA16Uint 텍스처
 #pragma once
 
 #include "/Engine/Private/Compute/BlockCompressionCommon.rsh"
 
 // 565 끝점의 채널마다 최댓값이다.
 static const float3 Bc565Levels = float3(31.0, 63.0, 31.0);
-// 주성분 축을 찾는 되풀이 수다.
-static const uint BcAxisIterations = 6u;
+// 주성분 축을 찾을 때 공분산 행렬을 제곱하는 횟수다(3이면 여덟 제곱).
+static const uint BcAxisSquarings = 3u;
 // 끝점을 최소제곱으로 고치는 횟수다.
 static const uint BcRefinements = 2u;
 // 두 끝점이 멀수록 장치마다 다른 보간 오차가 커진다(D3D는 1/3 지점의 3%까지 허용한다). 한 색 블록이
@@ -156,19 +156,24 @@ uint2 CompressBcColors(float3 source[16]) {
     float largest = max(diagonal.x, max(diagonal.y, diagonal.z));
     // 8 bit 값 하나도 다르지 않은 블록이다.
     if (largest > 1.0e-6) {
-        // 가장 넓은 채널의 행에서 시작하면 축과 직각이 아니다.
-        float3 axis = diagonal.x == largest
-                          ? float3(diagonal.x, cross.x, cross.y)
-                          : (diagonal.y == largest ? float3(cross.x, diagonal.y, cross.z)
-                                                   : float3(cross.y, cross.z, diagonal.z));
-        for (uint iteration = 0u; iteration < BcAxisIterations; ++iteration) {
-            axis /= max(abs(axis.x), max(abs(axis.y), abs(axis.z)));
-            axis = float3(dot(axis, float3(diagonal.x, cross.x, cross.y)),
-                          dot(axis, float3(cross.x, diagonal.y, cross.z)),
-                          dot(axis, float3(cross.y, cross.z, diagonal.z)));
+        // 행렬을 거듭 제곱하면 가장 큰 고윳값의 축만 남는다. 벡터 하나를 되풀이해 곱하면 시작한
+        // 벡터가 축과 직각인 블록(두 채널이 함께 변하고 나머지 하나가 따로 변할 때)에서 틀린다.
+        for (uint squaring = 0u; squaring < BcAxisSquarings; ++squaring) {
+            float scale = 1.0 / max(diagonal.x, max(diagonal.y, diagonal.z));
+            float3 d = diagonal * scale;
+            float3 c = cross * scale;
+            diagonal = d * d + float3(c.x * c.x + c.y * c.y, c.x * c.x + c.z * c.z,
+                                      c.y * c.y + c.z * c.z);
+            cross = float3(c.x * (d.x + d.y) + c.y * c.z, c.y * (d.x + d.z) + c.x * c.z,
+                           c.z * (d.y + d.z) + c.x * c.y);
         }
 
-        axis = normalize(axis);
+        largest = max(diagonal.x, max(diagonal.y, diagonal.z));
+        float3 axis = normalize(
+            diagonal.x == largest
+                ? float3(diagonal.x, cross.x, cross.y)
+                : (diagonal.y == largest ? float3(cross.x, diagonal.y, cross.z)
+                                         : float3(cross.y, cross.z, diagonal.z)));
         float nearest = 0.0;
         float farthest = 0.0;
         for (texel = 0u; texel < BlockTexels; ++texel) {

@@ -5,19 +5,21 @@
 // VirtualTextureUnpackBaseColorYCoCg와 같다.
 #pragma once
 
+#include "/Engine/Private/Color/ColorSpaces.rsh"
+
 // 색차 0의 자리다. 128/255는 8 bit 값으로 정확히 나타난다.
 static const float YCoCgChromaCenter = 128.0 / 255.0;
 // b에 (배율 − 1)을 적는 단위다. 5 bit 끝점의 한 눈금이고 배율 1·2·4가 모두 정확히 들어간다.
 static const float YCoCgScaleStep = 8.0 / 255.0;
 
-// 색 → (Y, Co + 가운데, Cg + 가운데)다. [0, 1]인 색의 결과는 모두 [0, 1]이다.
+// 색 → (Y, Co + 가운데, Cg + 가운데)다. [0, 1]인 색의 색차는 0.5/255까지 1을 넘을 수 있고(순수한 빨강과
+// 초록), 텍스처에 적을 때 잘린다.
 float3 EncodeYCoCg(float3 color) {
-    return float3(dot(color, float3(0.25, 0.5, 0.25)),
-                  dot(color, float3(0.5, 0.0, -0.5)) + YCoCgChromaCenter,
-                  dot(color, float3(-0.25, 0.5, -0.25)) + YCoCgChromaCenter);
+    return RgbToYCoCg(color) + float3(0.0, YCoCgChromaCenter, YCoCgChromaCenter);
 }
 
-// 가운데에서 가장 먼 색차의 거리로 고르는 배율(1·2·4)이다. 키운 색차가 [0, 1]을 넘지 않는다.
+// 가운데에서 가장 먼 색차의 거리로 고르는 배율(1·2·4)이다. 2와 4는 키운 색차가 [0, 1]을
+// 넘지 않을 때만 고른다.
 float ChooseYCoCgScale(float largestChroma) {
     if (largestChroma <= 31.75 / 255.0) {
         return 4.0;
@@ -30,6 +32,5 @@ float ChooseYCoCgScale(float largestChroma) {
 // 0을 적으면 된다.
 float3 DecodeScaledYCoCg(float4 packed) {
     float2 chroma = (packed.rg - YCoCgChromaCenter) / (packed.b / YCoCgScaleStep + 1.0);
-    return float3(packed.a + chroma.x - chroma.y, packed.a + chroma.y,
-                  packed.a - chroma.x - chroma.y);
+    return YCoCgToRgb(float3(packed.a, chroma));
 }

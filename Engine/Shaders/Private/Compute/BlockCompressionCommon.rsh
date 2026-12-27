@@ -1,7 +1,8 @@
 // GPU 블록 압축이 함께 쓰는 값이다(Docs/Design/VirtualTexture 4.1절). 블록은 텍스처의 4 × 4 texel이고
 // 배열의 y × 4 + x번이 texel (x, y)다. 결과는 메모리에 놓이는 차례의 32 bit word다: 8 byte 블록은
-// uint2, 16 byte 블록은 uint4이며 RG32Uint·RGBA32Uint 텍스처에 그대로 적는다. 그 텍스처의 texel 하나를
-// 압축 텍스처의 블록 하나로 복사한다(CommandContext::CopyTextureRegion).
+// uint2, 16 byte 블록은 uint4다. 16 byte 블록은 RGBA32Uint 텍스처에 그대로, 8 byte 블록은
+// SplitBlockWords로 나눠 RGBA16Uint 텍스처에 적는다. 그 텍스처의 texel 하나를 압축 텍스처의 블록 하나로
+// 복사한다(CommandContext::CopyTextureRegion).
 #pragma once
 
 #include "/Engine/Private/Color/ScaledYCoCg.rsh"
