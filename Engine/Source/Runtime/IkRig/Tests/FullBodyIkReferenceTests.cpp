@@ -17,7 +17,7 @@ using ik_test::RandomRotation;
 using ik_test::RandomVector;
 using ik_test::ReferenceRules;
 
-constexpr double BodyTolerance = 1.0e-4;
+constexpr double ReferenceTolerance = 1.0e-4;
 
 float RandomBetween(RandomStream& random, double minimum, double maximum) noexcept {
     return static_cast<float>(minimum + random.NextDouble01() * (maximum - minimum));
@@ -132,8 +132,8 @@ TEST(FullBodyIk_MatchesUnrealWithTheCorrections) {
         CHECK(rig.Solve() == IkSolveOutcome::Changed);
         CHECK(rig.ready && rig.IsConsistent(1.0e-3));
         for (uint32 bone = 0; bone < BodyBone::Count; ++bone) {
-            CHECK(NearPoint(rig.Position(bone), reference[bone].translation, BodyTolerance));
-            CHECK(NearRotation(rig.Rotation(bone), reference[bone].rotation, BodyTolerance));
+            CHECK(NearPoint(rig.Position(bone), reference[bone].translation, ReferenceTolerance));
+            CHECK(NearRotation(rig.Rotation(bone), reference[bone].rotation, ReferenceTolerance));
         }
     }
 }
@@ -163,8 +163,8 @@ TEST(FullBodyIk_FlippedLocksMatchUnreal) {
         rig.SolveReference(ReferenceRules::Corrected, reference);
         CHECK(rig.Solve() == IkSolveOutcome::Changed);
         for (uint32 bone = 0; bone < BodyBone::Count; ++bone) {
-            CHECK(NearPoint(rig.Position(bone), reference[bone].translation, BodyTolerance));
-            CHECK(NearRotation(rig.Rotation(bone), reference[bone].rotation, BodyTolerance));
+            CHECK(NearPoint(rig.Position(bone), reference[bone].translation, ReferenceTolerance));
+            CHECK(NearRotation(rig.Rotation(bone), reference[bone].rotation, ReferenceTolerance));
         }
     }
 }

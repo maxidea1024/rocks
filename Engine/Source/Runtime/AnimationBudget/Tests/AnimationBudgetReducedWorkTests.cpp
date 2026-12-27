@@ -23,10 +23,6 @@ void SetCosts(Crowd& crowd, float costMs) noexcept {
     }
 }
 
-} // namespace animation_budget_reduced_work_tests_file
-
-using namespace animation_budget_reduced_work_tests_file;
-
 TEST(AnimationBudgetReducedWork_StartsWithTheLeastImportant) {
     // 20개 × 0.09ms = 1.8 (1.5보다 크고 2보다 작다)
     Crowd crowd;
@@ -408,3 +404,5 @@ TEST(AnimationBudgetReducedWork_SilentComponentsAreNotCounted) {
     // 듣는 곳이 하나뿐이면 그것이 가장 덜 중요하지 않아도 줄인다.
     CHECK(crowd.stats.reducedWork == 1 && crowd[10].reducedWork);
 }
+
+} // namespace animation_budget_reduced_work_tests_file

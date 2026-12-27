@@ -18,10 +18,6 @@ AnimationBudgetMember Member(float significance, float costMs) noexcept {
     return member;
 }
 
-} // namespace animation_budget_group_tests_file
-
-using namespace animation_budget_group_tests_file;
-
 TEST(AnimationBudgetGroup_OneMemberKeepsItsValues) {
     AnimationBudgetMember member = Member(-3.0f, 0.2f);
     member.priority.neverSkip = true;
@@ -114,3 +110,5 @@ TEST(AnimationBudgetGroup_AttachedPartsDoNotStarveTheCrowd) {
     CHECK(crowd.stats.planned == 20 && crowd.stats.fullRate == 20);
     CHECK(crowd.stats.pressure < 1.0f);
 }
+
+} // namespace animation_budget_group_tests_file

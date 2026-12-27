@@ -16,10 +16,6 @@ float RandomBetween(RandomStream& random, float low, float high) noexcept {
     return low + (high - low) * static_cast<float>(random.NextDouble01());
 }
 
-} // namespace animation_budget_rate_tests_file
-
-using namespace animation_budget_rate_tests_file;
-
 TEST(AnimationBudgetRate_MatchesTheUnrealFormula) {
     RandomStream random(20261227);
     SystemAllocator allocator;
@@ -306,3 +302,5 @@ TEST(AnimationBudgetRate_ParametersAreClamped) {
     CHECK(low.reducedWorkPressure == 1.0f && low.aggressivePressure == 1.0f);
     CHECK(low.emergencyPressure == 1.0f && low.reducedWorkHysteresis == 0.0f);
 }
+
+} // namespace animation_budget_rate_tests_file
