@@ -125,6 +125,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 | LS4a | 이름 계산(`LevelScriptNames` — 4.8절 "생성 경로"의 구간 바꾸기, 예약 이름, 충돌 번호, 필드 이름). 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-27) |
 | LS4b | Outliner "레벨 스크립트" 항목과 Details 편집, 명령 거부(4.1절), 레벨 스크립트 제거 | Strata ME7–ME9 push |
 | LS4b1 | 되돌리기 기반: `World::DestroyLevelScript`·`RestoreLevelScript`, `SetLevelScriptRecorded`(아래). 화면을 모른다. LS4b보다 먼저 한다 | 끝(2026-12-27) |
+| LS4c1 | 새 파일의 내용(`LevelScriptSource` — 4.8절 "템플릿")과 기반 클래스 검사. 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-28) |
 | LS4c | 레벨 스크립트 열기: 템플릿 파일 만들기, 컴파일 완료 통지 뒤 `SetLevelScriptRecorded`, 편집기로 열기, 프로젝트 설정 `DefaultLevelScriptClass` | LS4b |
 | LS4d | 참조 추가와 이벤트 추가: LSP `sparks.levelScript.addReference`·`addEvent` | LS4c, Sparks 세션과 명령 형식 합의 |
 | LS4e | 창 self-test와 스냅숏 확인 | LS4d |
@@ -135,7 +136,8 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
   - `SetLevelScriptRecorded(history, world, level, scriptClass)`(EditorBackend): 옛것이 있으면 없애고 기록한 뒤 새것을 만들고 기록한다. `levelScript`는 `actors`와 같은 장부 간선이라 강한 참조 끊기에 넣지 않는다. 클래스는 아무것도 바꾸기 전에 검사한다(`World::CheckSetLevelScript`). 새것을 만들다가 실패하면 옛것을 없앤 기록이 Transaction에 남으므로, 다른 기록 진입점처럼 호출자가 Transaction을 취소해 되돌린다.
   - 기록 밖에서 다른 레벨 스크립트가 생긴 뒤의 undo·redo는 되살리기를 Warning과 함께 건너뛴다. Level에는 하나뿐이다. 오류로 두면 실행 취소가 그 자리에서 늘 멈춘다. 편집기는 늘 `SetLevelScriptRecorded`를 Transaction 안에서 부른다(LS4c의 컴파일 완료 뒤 만들기도 같다).
   - 옛것을 가리키던 강한 참조는 끊어 기록한다(액터 삭제와 같다). 새것으로 옮기지 않는다. 클래스가 다르면 맞는 참조인지 알 수 없다.
-- 같은 패키지의 최상위 선언, 그리고 Sparks가 이미 쓰는 타입 이름(`World`, `Actor` 등)은 클래스 이름 충돌로 본다. LS4c가 `PickLevelScriptName`의 질문에 넣는다.
+- 같은 패키지의 최상위 선언, 그리고 Sparks가 이미 쓰는 타입 이름(`World`, `Actor` 등)은 클래스 이름 충돌로 본다. LS4c가 `PickLevelScriptName`의 질문에 넣는다. 기반이 Sparks 클래스면 그 모듈의 최상위 선언도 넣는다. import가 그 이름을 모두 도입해 겹치면 컴파일되지 않는다(SL 3.4절).
+- **새 파일의 내용(LS4c1)**: 기반이 C++ 클래스면 import 줄이 없다. Sparks 클래스면 `import <경로>;` 줄과 빈 줄을 앞에 두고, 다른 패키지면 경로 앞에 패키지 이름을 붙인다. 쓸 수 없는 기반은 파일을 만들기 전에 까닭을 보이고 멈춘다: 대상 패키지가 core(4.8절), `open class`가 아님, 기반의 패키지가 대상 manifest의 `dependencies`에 없음. manifest를 대신 고치지 않는다.
 
 ### 11.11 시험(LS1)
 
