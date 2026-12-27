@@ -1,0 +1,64 @@
+// 히트에서 평가한 표면을 화면에 그리는 CS 둘이다(엔진 셰이더 타입 RayHitTraceViewCompute, RaySurfaceVisualizeCompute —
+// Docs/Design/RayScene 8.3.5절). 앞의 것이 픽셀마다 카메라 광선을 쏘아 히트 기록을 쓰고, 모으기와 평가가 끝난 뒤 뒤의 것이
+// 표면을 그린다. 표면이 없는 픽셀은 자홍색이다. 장면 색은 DistanceField/DistanceFieldVisualizeApply.rsf가 덮는다.
+// root 상수 RaySceneVisualizeRoot(C++ RaySceneVisualizeConstants): visualizeControl = (폭, 높이, RaySceneVisualize*, 0).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/RaySurfaceVisualizeParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RaySceneVisualizeConstants.rsh"
+#include "/Engine/Private/DistanceField/DistanceFieldViewRay.rsh"
+#include "/Engine/Private/RayTracing/RaySceneCommon.rsh"
+#include "/Engine/Private/RayTracing/RayHitRecord.rsh"
+#include "/Engine/Private/RayTracing/RaySurface.rsh"
+
+// 광선의 길이(cm)다.
+static const float RaySurfaceVisualizeRange = 1.0e7;
+
+uint RaySlotOf(uint2 pixel) {
+    return pixel.y * RaySceneVisualizeRoot.visualizeControl.x + pixel.x;
+}
+
+[numthreads(8, 8, 1)]
+void RayHitTraceViewCompute(uint3 threadId : SV_DispatchThreadID) {
+    if (any(threadId.xy >= RaySceneVisualizeRoot.visualizeControl.xy)) {
+        return;
+    }
+
+    const float2 pixel = float2(threadId.xy) + 0.5;
+    const DistanceFieldViewRay view = MakeDistanceFieldViewRay(pixel);
+    const DistanceFieldViewRay beside = MakeDistanceFieldViewRay(pixel + float2(1.0, 0.0));
+    const RayDesc ray = MakeRay(view.start, 0.0, view.direction, RaySurfaceVisualizeRange);
+    const RaySceneHit hit = TraceRayScene(ray, RAY_FLAG_NONE, RayMaskOpaque);
+    const float width =
+        length(beside.start - view.start + (beside.direction - view.direction) * hit.distanceAlong);
+    StoreRayHitRecord(rayHitsOutput, RaySlotOf(threadId.xy), MakeRayHitRecord(hit, view.direction, width));
+}
+
+[numthreads(8, 8, 1)]
+void RaySurfaceVisualizeCompute(uint3 threadId : SV_DispatchThreadID) {
+    if (any(threadId.xy >= RaySceneVisualizeRoot.visualizeControl.xy)) {
+        return;
+    }
+
+    const uint slot = RaySlotOf(threadId.xy);
+    const uint kind = RaySceneVisualizeRoot.visualizeControl.z;
+    float3 color = float3(0.0, 0.0, 0.0);
+    if (LoadRayHitRecord(rayHits, slot).found) {
+        const RaySurface surface = LoadRaySurface(raySurfaces, slot);
+        if (!surface.found) {
+            color = float3(1.0, 0.0, 1.0);
+        } else if (kind == RaySceneVisualizeSurfaceDiffuse) {
+            color = surface.diffuse;
+        } else if (kind == RaySceneVisualizeSurfaceSpecular) {
+            color = surface.f0;
+        } else if (kind == RaySceneVisualizeSurfaceRoughness) {
+            color = float3(surface.roughness, surface.roughness, surface.roughness);
+        } else if (kind == RaySceneVisualizeSurfaceNormal) {
+            color = surface.normal * 0.5 + 0.5;
+        } else {
+            color = surface.emissive;
+        }
+    }
+
+    raySceneVisualizeOutput[threadId.xy] = float4(color, 0.0);
+}

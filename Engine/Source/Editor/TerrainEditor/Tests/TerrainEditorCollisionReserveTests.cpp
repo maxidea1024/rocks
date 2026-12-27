@@ -563,7 +563,7 @@ TEST(TerrainEditor_CollisionReserveRegionUndo) {
 // layer info 변경(물리 재질·최소 weight)은 weight 전체 병합이 충돌 단계로 이어져 충돌 소스를 다시
 // 묻는다(새 코드 없이 — 4.6절 5). grass layer info를 칠 layer로 쓰는 지형(둘째)만 예약된다.
 TEST(TerrainEditor_CollisionReserveLayerInfo) {
-    EditorScene editor(OpsLayerCount, true, false);
+    EditorScene editor(OpsLayerCount, false, false);
     REQUIRE(editor.ready);
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
@@ -576,6 +576,7 @@ TEST(TerrainEditor_CollisionReserveLayerInfo) {
     ReserveCollisionTable table;
     TerrainEditorMerge merge(world, editor.History(), paint, table);
     REQUIRE(merge.Attach());
+    REQUIRE(scene.Subsystem().RequestFullMerge(ReserveGrassTerrainGuid, ReserveSettleKinds));
     ReserveSettle(editor, merge);
     const uint32 calls = table.layerCalls;
     REQUIRE(calls > 0u);

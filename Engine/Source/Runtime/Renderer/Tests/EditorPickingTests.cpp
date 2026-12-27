@@ -151,7 +151,7 @@ TEST(EditorPick_ClipPointAndRect) {
     CHECK(!render::ClipEditorPickRequest(rect, IntVec2(0, 100), region));
 }
 
-// 결과 높이는 머리 16 + 항목 × 2 texel을 담는 행 수(최소 1)다. 용량은 점이면 영역 픽셀 수,
+// 결과 높이는 머리 16 + 항목 × 3 texel을 담는 행 수(최소 1)다. 용량은 점이면 영역 픽셀 수,
 // 사각형이면 min(픽셀 수, GPU Scene 행 수), 거부면 0이다.
 TEST(EditorPick_ResultHeightAndCapacity) {
     const uint32 perFirstRow = (render::EditorPickResultWidth - render::EditorPickHeaderTexels) /
@@ -159,8 +159,13 @@ TEST(EditorPick_ResultHeightAndCapacity) {
     CHECK(render::EditorPickResultHeight(0) == 1);
     CHECK(render::EditorPickResultHeight(perFirstRow) == 1);
     CHECK(render::EditorPickResultHeight(perFirstRow + 1) == 2);
-    CHECK(render::EditorPickResultHeight(perFirstRow + 128) == 2);
-    CHECK(render::EditorPickResultHeight(perFirstRow + 129) == 3);
+    // 첫 행은 머리와 항목으로 꼭 맞게 차므로 뒤 행의 항목 수는 폭 / 항목 texel이다.
+    static_assert((render::EditorPickResultWidth - render::EditorPickHeaderTexels) %
+                      render::EditorPickEntryTexels ==
+                  0);
+    constexpr uint32 PerRow = render::EditorPickResultWidth / render::EditorPickEntryTexels;
+    CHECK(render::EditorPickResultHeight(perFirstRow + PerRow) == 2);
+    CHECK(render::EditorPickResultHeight(perFirstRow + PerRow + 1) == 3);
 
     EditorPickPlan plan;
     plan.status = EditorPickStatus::Ok;
@@ -238,13 +243,13 @@ TEST(EditorPick_EncodeDecodeRoundTrip) {
     CHECK(decoded.instances.IsEmpty() && decoded.elements.IsEmpty());
 }
 
-// 49.8절 형식 2: 머리에 판정 packet 프레임 번호(64 bit)가 있고, 요소 항목(generation
+// 49.8절: 헤더에 판정 packet 프레임 번호(64 bit)가 있고, 요소 항목(generation
 // EditorPickElementGeneration)은 elements로 간다. 점은 두 지도를 칸마다(요소 칸은 null 인스턴스,
 // 인스턴스 칸은 요소 0), 사각형은 인스턴스 집합 뒤 요소 집합이다. 요소 id 0·상한 밖은 쓰기가
 // InvalidArgument다.
-TEST(EditorPick_FormatTwoCarriesFrameAndElements) {
+TEST(EditorPick_CarriesFrameAndElements) {
     SystemAllocator allocator;
-    CHECK(render::EditorPickFormatVersion == 2);
+    CHECK(render::EditorPickFormatVersion == 4);
     CHECK(render::EditorPickElementGenerationValue == NumericLimits<uint32>::Max());
     CHECK(render::EditorPickMaxElementProxies == render::EditorPickMaxElementProxiesValue);
     EditorPickResult point(allocator);
@@ -303,8 +308,172 @@ TEST(EditorPick_FormatTwoCarriesFrameAndElements) {
     CHECK(!ragged && ragged.Error() == ErrorCode::InvalidArgument);
 }
 
+// 49.10절: 점 결과의 인스턴스 칸에 섹션 번호가 있다(빈 칸·요소 칸은 EditorPickNoSection,
+// 가장 큰 번호 65534). 섹션 자료 없이 써도 되고 풀면 칸마다 없음이다. 사각형 결과에는 섹션이 없다.
+// 쓰기는 칸 수 불일치, 인스턴스가 아닌 칸의 섹션, 상한 밖 섹션, 사각형의 섹션을 거부한다.
+TEST(EditorPick_CarriesSections) {
+    SystemAllocator allocator;
+    CHECK(render::EditorPickFormatVersion == 4);
+    constexpr uint32 LastSection = render::EditorPickMaxSectionValue - 1;
+    EditorPickResult point(allocator);
+    point.kind = EditorPickKind::Point;
+    point.size = IntVec2(4, 1);
+    const uint32 sections[] = {0, LastSection, render::EditorPickNoSection,
+                               render::EditorPickNoSection};
+    for (uint32 cell = 0; cell < 4; ++cell) {
+        REQUIRE(point.instances.TryPushBack(cell < 2 ? RenderInstanceId{SlotHandle{cell, 3}}
+                                                     : RenderInstanceId{}));
+        REQUIRE(point.elements.TryPushBack(cell == 3 ? 5u : 0u));
+        REQUIRE(point.sections.TryPushBack(sections[cell]));
+    }
+
+    Array<uint8> blob(allocator);
+    REQUIRE(render::EncodeEditorPickResult(point, blob));
+    EditorPickResult decoded(allocator);
+    REQUIRE(render::DecodeEditorPickResult(blob.View(), decoded));
+    REQUIRE(decoded.sections.Size() == 4 && decoded.instances.Size() == 4);
+    for (uint32 cell = 0; cell < 4; ++cell) {
+        CHECK(decoded.sections[cell] == sections[cell]);
+        CHECK(decoded.instances[cell] == point.instances[cell]);
+    }
+
+    CHECK(decoded.elements[3] == 5);
+
+    const auto rejects = [&](const EditorPickResult& result) noexcept {
+        Array<uint8> out(allocator);
+        auto encoded = render::EncodeEditorPickResult(result, out);
+        return !encoded && encoded.Error() == ErrorCode::InvalidArgument;
+    };
+    point.sections[2] = 1;
+    CHECK(rejects(point));
+    point.sections[2] = render::EditorPickNoSection;
+    point.sections[3] = 1;
+    CHECK(rejects(point));
+    point.sections[3] = render::EditorPickNoSection;
+    point.sections[0] = render::EditorPickMaxSectionValue;
+    CHECK(rejects(point));
+    point.sections[0] = 0;
+    REQUIRE(point.sections.TryPushBack(0u));
+    CHECK(rejects(point));
+    point.sections.Clear();
+    REQUIRE(render::EncodeEditorPickResult(point, blob));
+    REQUIRE(render::DecodeEditorPickResult(blob.View(), decoded));
+    REQUIRE(decoded.sections.Size() == 4);
+    CHECK(decoded.sections[0] == render::EditorPickNoSection);
+
+    EditorPickResult rect(allocator);
+    rect.kind = EditorPickKind::Rect;
+    rect.size = IntVec2(10, 10);
+    REQUIRE(rect.instances.TryPushBack(RenderInstanceId{SlotHandle{1, 1}}));
+    REQUIRE(render::EncodeEditorPickResult(rect, blob));
+    REQUIRE(render::DecodeEditorPickResult(blob.View(), decoded));
+    CHECK(decoded.sections.IsEmpty() && decoded.instances.Size() == 1);
+    REQUIRE(rect.sections.TryPushBack(0u));
+    CHECK(rejects(rect));
+}
+
+// 45.2.13절: 지형 항목(index bit 31)은 terrains로 간다. 점은 세 지도를 칸마다, 사각형은
+// 인스턴스·요소·지형 집합을 차례로 싣는다. 한 칸에 둘, null·마커 비트와 겹치는 지형 id, 칸 수가
+// 다른 지도는 쓰기가 거부하고, generation 0인 지형 항목은 읽기가 거부한다.
+TEST(EditorPick_CarriesTerrains) {
+    SystemAllocator allocator;
+    const auto terrainId = [](uint32 index, uint32 generation) noexcept {
+        return render::RenderTerrainId{SlotHandle{index, generation}};
+    };
+    const RenderInstanceId instance{SlotHandle{4, 9}};
+    EditorPickResult point(allocator);
+    point.request = 5;
+    point.kind = EditorPickKind::Point;
+    point.size = IntVec2(4, 1);
+    for (uint32 cell = 0; cell < 4; ++cell) {
+        REQUIRE(point.instances.TryPushBack(cell == 0 ? instance : RenderInstanceId{}));
+        REQUIRE(point.elements.TryPushBack(cell == 1 ? 7u : 0u));
+        REQUIRE(
+            point.terrains.TryPushBack(cell == 2 ? terrainId(0, 3) : render::RenderTerrainId{}));
+    }
+
+    Array<uint8> blob(allocator);
+    REQUIRE(render::EncodeEditorPickResult(point, blob));
+    EditorPickResult decoded(allocator);
+    REQUIRE(render::DecodeEditorPickResult(blob.View(), decoded));
+    REQUIRE((decoded.instances.Size() == 4 && decoded.elements.Size() == 4 &&
+             decoded.terrains.Size() == 4));
+    for (uint32 cell = 0; cell < 4; ++cell) {
+        CHECK(decoded.instances[cell] == point.instances[cell]);
+        CHECK(decoded.elements[cell] == point.elements[cell]);
+        CHECK(decoded.terrains[cell] == point.terrains[cell]);
+    }
+
+    // 섹션은 인스턴스 칸에만 실린다.
+    for (uint32 cell = 0; cell < 4; ++cell) {
+        REQUIRE(point.sections.TryPushBack(cell == 0 ? 6u : render::EditorPickNoSection));
+    }
+
+    REQUIRE(render::EncodeEditorPickResult(point, blob));
+    REQUIRE(render::DecodeEditorPickResult(blob.View(), decoded));
+    REQUIRE(decoded.sections.Size() == 4);
+    CHECK(decoded.sections[0] == 6 && decoded.sections[2] == render::EditorPickNoSection);
+    CHECK(decoded.terrains[2] == point.terrains[2]);
+    point.sections[2] = 0;
+    CHECK(render::EncodeEditorPickResult(point, blob).Error() == ErrorCode::InvalidArgument);
+    point.sections.Clear();
+
+    EditorPickResult rect(allocator);
+    rect.kind = EditorPickKind::Rect;
+    rect.size = IntVec2(10, 10);
+    REQUIRE(rect.instances.TryPushBack(instance));
+    REQUIRE(rect.elements.TryPushBack(2u));
+    REQUIRE(rect.elements.TryPushBack(3u));
+    REQUIRE(rect.terrains.TryPushBack(terrainId(1, 1)));
+    REQUIRE(rect.terrains.TryPushBack(terrainId(render::EditorPickTerrainMarker - 1, 2)));
+    REQUIRE(render::EncodeEditorPickResult(rect, blob));
+    REQUIRE(render::DecodeEditorPickResult(blob.View(), decoded));
+    REQUIRE((decoded.instances.Size() == 1 && decoded.elements.Size() == 2 &&
+             decoded.terrains.Size() == 2));
+    CHECK(decoded.instances[0] == instance && decoded.elements[1] == 3);
+    CHECK(decoded.terrains[0] == rect.terrains[0] && decoded.terrains[1] == rect.terrains[1]);
+
+    // 지형만 있는 사각형이다(앞 종류가 없다).
+    rect.instances.Clear();
+    rect.elements.Clear();
+    REQUIRE(render::EncodeEditorPickResult(rect, blob));
+    // generation 0인 지형 항목은 손상이다.
+    Array<uint8> broken(allocator);
+    REQUIRE(broken.TryAppend(blob.View()));
+    for (usize byte = 0; byte < 4; ++byte) {
+        broken[(render::EditorPickHeaderTexels + 1) * 4 + byte] = 0;
+    }
+
+    REQUIRE(render::DecodeEditorPickResult(blob.View(), decoded));
+    CHECK(decoded.instances.IsEmpty() && decoded.elements.IsEmpty() &&
+          decoded.terrains.Size() == 2);
+    CHECK(render::DecodeEditorPickResult(broken.View(), decoded).Error() == ErrorCode::CorruptData);
+
+    const auto rejects = [&](const EditorPickResult& result) noexcept {
+        auto encoded = render::EncodeEditorPickResult(result, blob);
+        return !encoded && encoded.Error() == ErrorCode::InvalidArgument;
+    };
+    rect.terrains[0] = render::RenderTerrainId{};
+    CHECK(rejects(rect));
+    rect.terrains[0] = terrainId(render::EditorPickTerrainMarker, 1);
+    CHECK(rejects(rect));
+    point.terrains[0] = terrainId(1, 1);
+    CHECK(rejects(point));
+    point.terrains[0] = render::RenderTerrainId{};
+    point.terrains[1] = terrainId(1, 1);
+    CHECK(rejects(point));
+    point.terrains[1] = render::RenderTerrainId{};
+    point.instances[1] = instance;
+    CHECK(rejects(point));
+    point.instances[1] = RenderInstanceId{};
+    CHECK(!rejects(point));
+    REQUIRE(point.terrains.TryPushBack(render::RenderTerrainId{}));
+    CHECK(rejects(point));
+}
+
 // 손상 blob은 CorruptData다: 빈 blob, 행 크기의 배수가 아닌 길이, magic·형식 번호 불일치, 범위 밖
-// 종류·상태, 길이를 넘는 항목 수, 점 지도 칸 수 불일치, 형식 1 blob(호환 없음), 요소 id 0·상한 밖.
+// 종류·상태, 길이를 넘는 항목 수, 점 지도 칸 수 불일치, 옛 형식 1–3 blob(호환 없음), 요소 id 0·상한
+// 밖, 상한 밖 섹션 값과 인스턴스가 아닌 칸(빈 칸·요소·지형)의 섹션.
 TEST(EditorPick_DecodeRejectsCorruptBlobs) {
     SystemAllocator allocator;
     EditorPickResult point(allocator);
@@ -346,8 +515,15 @@ TEST(EditorPick_DecodeRejectsCorruptBlobs) {
     CHECK(corruptAt(render::EditorPickHeaderCount, render::EditorPickResultWidth));
     CHECK(corruptAt(render::EditorPickHeaderSizeX, 2u));
     CHECK(corruptAt(render::EditorPickHeaderVersion, 1u));
+    CHECK(corruptAt(render::EditorPickHeaderVersion, 2u));
+    CHECK(corruptAt(render::EditorPickHeaderVersion, 3u));
     const usize entry = render::EditorPickHeaderTexels;
-    const auto corruptEntry = [&](uint32 index) noexcept -> bool {
+    CHECK(corruptAt(entry + 2, render::EditorPickMaxSectionValue + 1));
+    CHECK(!corruptAt(entry + 2, render::EditorPickMaxSectionValue));
+    // 항목을 (index, generation, section 값)으로 바꾼 blob을 거부하는가다.
+    const auto corruptEntry = [&](uint32 index, uint32 section = 0,
+                                  uint32 generation =
+                                      render::EditorPickElementGenerationValue) noexcept -> bool {
         Array<uint8> copy(allocator);
         if (!copy.TryResize(good.Size())) {
             return false;
@@ -357,8 +533,8 @@ TEST(EditorPick_DecodeRejectsCorruptBlobs) {
             copy[at] = good[at];
         }
 
-        const uint32 values[2] = {index, render::EditorPickElementGenerationValue};
-        for (usize texel = 0; texel < 2; ++texel) {
+        const uint32 values[3] = {index, generation, section};
+        for (usize texel = 0; texel < 3; ++texel) {
             for (usize byte = 0; byte < 4; ++byte) {
                 copy[(entry + texel) * 4 + byte] =
                     static_cast<uint8>((values[texel] >> (byte * 8)) & 0xFFu);
@@ -371,10 +547,15 @@ TEST(EditorPick_DecodeRejectsCorruptBlobs) {
     CHECK(corruptEntry(0u));
     CHECK(corruptEntry(render::EditorPickMaxElementProxies + 1));
     CHECK(!corruptEntry(1u));
+    CHECK(corruptEntry(1u, 1u));
+    CHECK(corruptEntry(0u, 1u, 0u));
+    CHECK(!corruptEntry(0u, 0u, 0u));
+    CHECK(!corruptEntry(render::EditorPickTerrainMarker | 1u, 0u, 1u));
+    CHECK(corruptEntry(render::EditorPickTerrainMarker | 1u, 1u, 1u));
 }
 
-// 49.5절: 선택 코드는 UE EditorSelection stencil 식이다 — 선택은 색 0·id 행 mod 28 + 4(예약 0–3
-// 위), 하위 선택은 색 1·id 행 mod 32, 둘 다면 하위 선택, 아니면 0이다.
+// 49.5절: 선택 코드는 UE EditorSelection stencil 식이다 — 선택은 색 0·id 번호 mod 28 + 4(예약 0–3
+// 위), 하위 선택은 색 1·id 번호 mod 32, 둘 다면 하위 선택, 아니면 0이다.
 TEST(EditorSelection_CodeMatchesUeStencilRule) {
     CHECK(render::EditorSelectionCode(0, true, false) == 4);
     CHECK(render::EditorSelectionCode(27, true, false) == 31);
@@ -382,9 +563,10 @@ TEST(EditorSelection_CodeMatchesUeStencilRule) {
     CHECK(render::EditorSelectionCode(33, false, true) == ((1u << 5) | 1u));
     CHECK(render::EditorSelectionCode(33, true, true) == ((1u << 5) | 1u));
     CHECK(render::EditorSelectionCode(7, false, false) == 0);
-    for (uint32 row = 0; row < 200; ++row) {
-        CHECK(render::EditorSelectionCode(row, true, false) >= render::EditorSelectionReservedIds);
-        CHECK(render::EditorSelectionCode(row, true, false) < render::EditorSelectionUniqueIds);
+    for (uint32 outline = 0; outline < 200; ++outline) {
+        const uint32 code = render::EditorSelectionCode(outline, true, false);
+        CHECK(code >= render::EditorSelectionReservedIds);
+        CHECK(code < render::EditorSelectionUniqueIds);
     }
 }
 
@@ -589,12 +771,31 @@ TEST(Renderer_EditorBatchesFollowSelectionAndMaterialRules) {
     CHECK(renderer.Views()[0].selectionBatches.IsEmpty());
     views[0].visualizeColorGrading = false;
 
+    // 고를 수 없는 인스턴스는 hit proxy에서만 빠진다. 선택 깊이와 base pass에는 남는다.
+    const auto drawn = [&renderer]() noexcept {
+        uint32 count = 0;
+        for (const render::InstanceBatch& batch : renderer.Views()[0].baseBatches) {
+            count += batch.count;
+        }
+
+        return count;
+    };
+    const uint32 baseCount = drawn();
+    const render::RenderInstanceFlagsUpdate unpickable[] = {
+        {adds[0].id, render::RenderInstanceVisible | render::RenderInstanceEditorSelected |
+                         render::RenderInstanceEditorUnpickable}};
+    packet.changes.flagUpdates = unpickable;
+    REQUIRE(renderer.ApplyFrame(packet, 4));
+    CHECK(CountOf(renderer.Views()[0].hitProxyBatches, render::MeshPass::HitProxy) == 1);
+    CHECK(CountOf(renderer.Views()[0].selectionBatches, render::MeshPass::EditorSelection) == 2);
+    CHECK(baseCount != 0 && drawn() == baseCount);
+
     // 선택을 풀면(플래그 갱신) 선택 깊이 묶음이 없다. 요청이 없으면 hit proxy도 없다.
     const render::RenderInstanceFlagsUpdate cleared[] = {
         {adds[0].id, render::RenderInstanceVisible}, {adds[2].id, render::RenderInstanceVisible}};
     packet.changes.flagUpdates = cleared;
     packet.editorPicks = Span<const EditorPickRequest>();
-    REQUIRE(renderer.ApplyFrame(packet, 4));
+    REQUIRE(renderer.ApplyFrame(packet, 5));
     CHECK(!renderer.Views()[0].editorSelection && !renderer.Views()[0].editorHitProxy);
     CHECK(renderer.Views()[0].selectionBatches.IsEmpty());
 }

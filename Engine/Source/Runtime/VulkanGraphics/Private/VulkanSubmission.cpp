@@ -371,6 +371,10 @@ void VulkanDevice::DestroyRetired(Retired& entry) noexcept {
         functions_.vkDestroyBufferView(device_, entry.bufferView, nullptr);
     }
 
+    if (entry.structure != VK_NULL_HANDLE) {
+        functions_.vkDestroyAccelerationStructureKHR(device_, entry.structure, nullptr);
+    }
+
     if (entry.view != VK_NULL_HANDLE) {
         functions_.vkDestroyImageView(device_, entry.view, nullptr);
     }
@@ -440,10 +444,19 @@ void VulkanDevice::ProcessRetired() noexcept {
         staging_->Reclaim(completed);
     }
 
+    // 회수한 순서대로 파괴한다. 목록에는 framebuffer·view가 그 원본 이미지보다 먼저 들어가므로,
+    // 뒤에서부터 파괴하면 살아 있는 view 밑에서 이미지와 메모리가 먼저 사라진다.
     bool idled = false;
-    for (usize index = retired_.Size(); index > 0; --index) {
-        Retired& entry = retired_[index - 1];
+    usize kept = 0;
+    for (usize index = 0; index < retired_.Size(); ++index) {
+        Retired& entry = retired_[index];
         if (entry.pending || entry.uploadPending || entry.fenceValue > completed) {
+            if (kept != index) {
+                retired_[kept] = Move(entry);
+                entry = {};
+            }
+
+            ++kept;
             continue;
         }
 
@@ -454,9 +467,10 @@ void VulkanDevice::ProcessRetired() noexcept {
         }
 
         DestroyRetired(entry);
-        auto removed = retired_.TryRemoveAtSwap(index - 1);
-        (void)removed;
     }
+
+    auto shrunk = retired_.TryRemoveAt(kept, retired_.Size() - kept);
+    (void)shrunk;
 }
 
 } // namespace rocks::graphics::vulkan

@@ -500,9 +500,10 @@ public:
     Mat4d RootBoneWorldMatrix() const noexcept;
 
     // 천 인스턴스를 지우고 다시 만든다(UE RecreateClothingActors — 13.3.5절). 등록된 컴포넌트가
-    // 물리 장면이 있는 Game·Tryout World에 있고 allowClothActors ∧ CVar physics.cloth.enabled이고
-    // 메시에 쓰이는 천이 있을 때만 만든다(아니면 지우기만 하고 성공이다). 만든 직후 결과는 비어
-    // 있고 첫 천 진행 뒤에 생긴다(13.3.5절 8). 등록·메시 교체는 이 함수를 스스로 부른다.
+    // 물리 장면이 있는 World(Editor World 제외 — Preview는 된다)에 있고 allowClothActors ∧ CVar
+    // physics.cloth.enabled이고 메시에 쓰이는 천이 있을 때만 만든다(아니면 지우기만 하고 성공이다).
+    // 만든 직후 결과는 비어 있고 첫 천 진행 뒤에 생긴다(13.3.5절 8). 등록·메시 교체는 이 함수를
+    // 스스로 부른다.
     //
     // 사용 예:
     //   mesh.SetAllowClothActors(true);
@@ -661,7 +662,7 @@ public:
     // --- morph override(38.9절 — UE SetMorphTarget) ---
 
     // 이름 target의 override 값을 넣거나 바꾼다. removeZeroWeight이고 |value| ≤
-    // MorphOverrideZeroWeight면 뺀다. 적용은 다음 Tick(RefreshMorphTargets)이다. 오류: None 이름·
+    // MorphOverrideZeroWeight면 뺀다. 적용은 다음 Tick(ApplyMorphTargets)이다. 오류: None 이름·
     // 비유한 값(InvalidArgument), 할당 실패(값 유지).
     // target은 메시를 읽은 Registry 이름 pool의 Name이어야 한다(본·소켓 Name API와 같은 계약 —
     // Name 비교는 pool을 구별하므로 다른 pool의 같은 원문은 어떤 target과도 맞지 않는다).
@@ -683,8 +684,19 @@ public:
     }
 
     // morph 가중치를 0으로 하고 override를 예측 LOD target에 쓴다(follower는 leader override 뒤
-    // 자기 override — 38.9절). disableMorphTarget면 0으로 둔다.
-    void RefreshMorphTargets() noexcept;
+    // 자기 override — 38.9절). disableMorphTarget면 0으로 둔다. 가중치가 달라졌으면 skinning을 다시
+    // 쓰게 표시하고 참이다.
+    bool RefreshMorphTargets() noexcept;
+
+    // RefreshMorphTargets를 부르고, 가중치가 달라졌으면 skinning을 다시 쓰게 해 렌더러가 새 값을
+    // 받게 한다(38.9절). Tick이 부른다. World가 멈춘 동안 값을 보여야 하는 쪽은 프레임마다 직접
+    // 부른다. frame은 World의 지금 프레임 번호다. 같은 프레임에 이미 쓴 skinning은 다시 쓰지
+    // 않는다.
+    //
+    // 사용 예(멈춘 미리보기 World):
+    //   (void)mesh.SetMorphTarget(smileName, 0.8f);
+    //   mesh.ApplyMorphTargets(world.LastStep().frameIndex);
+    void ApplyMorphTargets(uint64 frame) noexcept;
 
     // 기반 Tick(LOD·follower pose·skinning) 뒤 morph를 다시 쓴다(UE RefreshBoneTransforms 순서).
     void OnTick(const TickContext& context) noexcept override;
@@ -1076,7 +1088,8 @@ public:
     }
 
     // body가 시뮬레이션하는지와 섞기 무게다(UE FBodyInstance IsInstanceSimulatingPhysics·
-    // PhysicsBlendWeight — 9.1절 생성 규칙). 범위 밖이면 거짓·0이다.
+    // PhysicsBlendWeight — 9.1절 생성 규칙). 범위 밖이면 거짓·0이다. 이 컴포넌트가 서버가 위치를
+    // 정하는 루트면(IsRootMovedByServer) 켜 두었어도 시뮬레이션하지 않는다.
     bool IsBodySimulating(int32 body) const noexcept;
     float BodyBlendWeight(int32 body) const noexcept;
 
@@ -1570,6 +1583,11 @@ protected:
     // null이다.
     BodySettings* WeldBodySettings(PhysicsBodyHandle body) noexcept override;
     const BodySettings* WeldBodySettings(PhysicsBodyHandle body) const noexcept override;
+    // 루트가 아닌 mesh의 래그돌은 배치를 서버에서 받아도 돈다.
+    bool ServerHoldsBodies() const noexcept override {
+        return IsRootMovedByServer();
+    }
+
     // per-poly 모드(SkeletalMeshPerPolyPhysics.cpp — 9.9.1절 PH9e2b2)의 body 형상(쉬는 자세
     // deformable 삼각형 원소 하나, complex-as-simple — UE GetBodySetup), 삼각형 재질(슬롯 물리
     // 재질 — UE GetComplexPhysicalMaterials), 대체 재질(슬롯 0 — UE GetSimplePhysicalMaterial)이다.
@@ -1583,6 +1601,8 @@ protected:
     // per-poly 모드면 transform 따라가기로 body를 옮기지 않고(UE SkipPhysicsUpdate) body 결과를
     // 컴포넌트에 되돌리지 않는다(UE GetBodyInstance null).
     bool CouplesTransformWithBody() const noexcept override;
+    // 뼈 body마다 운동 종류를 다시 정한다. SetSimulatePhysics처럼 부모에서 떼지 않는다.
+    void OnMovedByServerChanged() noexcept override;
 
 private:
     // 이벤트를 내고 로드 통지를 받는다(Docs/Design/AnimationComposition 6.9절).
@@ -1601,6 +1621,8 @@ private:
     bool IsBodyBelow(const BodiesBelow& below, usize body) const noexcept;
     // body 하나를 전환한다(UE SetInstanceSimulatePhysics(b, false, true) — 표지·무게·운동 종류).
     void SetBodySimulate(usize body, bool simulate) noexcept;
+    // 켜 둔 값이다. 서버가 위치를 정하는 동안에도 남는다. body가 없으면 거짓이다.
+    bool IsBodySetToSimulate(int32 body) const noexcept;
     // body 전환을 해도 되는지다. Movable이 아닌 컴포넌트에서 켜기는 Warning
     // SimulateOnStaticBody 뒤 거짓이다(9.8절 — 전환 함수마다 한 번).
     bool AllowsBodySimulation(bool simulate) const noexcept;
@@ -1747,6 +1769,8 @@ private:
     // inverse bind·pose 길이가 메시 본 수와 다름(NotReady), 영향 뼈가 범위 밖(CorruptData),
     // 할당 실패.
     Result<void> SkinPerPolyVertices(const SkinnedMeshShared& mesh) noexcept;
+    // 컴포넌트가 시뮬레이션하는 루트 body를 따라가는지다.
+    bool FollowsRootBody() const noexcept;
     // 루트 body 자세로 컴포넌트를 옮긴다(UE SyncComponentToRBPhysics).
     void SyncComponentToRootBody() noexcept;
     // 지금 월드 위치·회전을 뼈 body 기준 자세로 적는다(11.3.3절 — body와 맞춘 곳이 부른다).
@@ -1937,6 +1961,8 @@ private:
     // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).
     void RestoreReferencePose() noexcept;
 
+    // 가중치를 0으로 하고 커브와 override를 차례로 쓴다.
+    void WriteMorphWeights(Span<float> weights) noexcept;
     // names·values override를 weights(targets 순)에 쓴다. maxWeight는 처음 쓸 때 읽는다.
     static void ApplyMorphOverrides(Span<const Name> names, Span<const float> values,
                                     Span<const SkinnedMorphTarget> targets, Span<float> weights,
@@ -2208,6 +2234,8 @@ private:
     // morph override(UE transient MorphTargetCurves — 저장하지 않는다)다. 같은 순서의 이름·값이다.
     ROCKS_NATIVE() Array<Name> morphOverrideNames_;
     ROCKS_NATIVE() Array<float> morphOverrideValues_;
+    // RefreshMorphTargets가 앞의 가중치와 견줄 때 쓰는 임시 배열이다.
+    ROCKS_NATIVE() Array<float> previousMorphWeights_;
     // 래그돌 물리 상태(9.5절 상태 표)다: body handle·뼈 번호·무게·시뮬레이션 표지·생성
     // scale(physics asset body 순), constraint handle, 생성 때 선형 한계 scale, 루트 body와 그 기준
     // 컴포넌트 transform(UE RootBodyData), bBlendPhysics다. body 값은 GetPhysicsAsset() 사본에서

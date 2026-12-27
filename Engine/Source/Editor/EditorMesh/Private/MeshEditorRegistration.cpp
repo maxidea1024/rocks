@@ -6,6 +6,7 @@
 
 #include "EditorMeshLog.h"
 #include "MeshEditorCommands.h"
+#include "Sockets/MeshSocketTools.h"
 
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
@@ -25,6 +26,10 @@
 #include <Object/NativeClass.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ThemeColors.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.h>
+#include <WorldIntegration/Actors/StaticMeshActor.generated.h>
+#include <WorldIntegration/Actors/StaticMeshActor.h>
 
 namespace rocks::editor {
 
@@ -42,8 +47,13 @@ constexpr TextLiteral StaticMeshEditorDisplayText =
     Loc("StaticMeshEditor.Name", "StaticMesh Editor");
 constexpr TextLiteral SkeletalMeshEditorDisplayText =
     Loc("SkeletalMeshEditor.Name", "SkeletalMeshEditor");
-// 배치 판이다(6.5절). 판 2부터 스킨 메시 기본 배치에 Preview Scene Settings 탭이 있다.
-constexpr uint32 MeshEditorLayoutVersion = 2;
+// 기본 배치의 판이다. 바뀐 종류만 올린다(저장한 배치를 버린다). 스킨 메시는 판 2부터 Preview Scene
+// Settings 탭이, 판 3부터 Skeleton Tree 탭이(17.4절 1), 판 4부터 고른 것의 Details 탭이(17.8절 1),
+// 판 5부터 Morph Target Previewer 탭이(17.10절), 판 6부터 Anim Curves 탭이(17.11절), 판 7부터
+// Find/Replace 탭의 닫힌 자리가 있고(17.12절), 정적 메시는 판 3부터 Socket Manager 탭이
+// 있다(16.5절 2).
+constexpr uint32 StaticMeshLayoutVersion = 3;
+constexpr uint32 SkeletalMeshLayoutVersion = 7;
 // 메시 썸네일을 그리는 법의 판이다(그림이 달라지게 고치면 올린다).
 constexpr uint32 MeshThumbnailVersion = 1;
 
@@ -56,24 +66,36 @@ struct MeshEditorKindRow {
     AssetCategory category;
     StringView editorName;
     TextLiteral editorText;
+    // 레벨 viewport에 끌어 놓으면 만드는 Actor다(RocksStrata 42.10절 2).
+    AssetPlacement placement;
 };
 
 MeshEditorKindRow MeshEditorRowOf(MeshEditorKind kind) noexcept {
     if (kind == MeshEditorKind::Skeletal) {
-        return {ObjectTypeIdOf<SkeletalMesh>(), SkeletalMeshKindText,     SkeletalMeshKindIcon,
-                ui::ThemeSlot::AccentPink,      AssetCategory::Animation, SkeletalMeshEditorName,
-                SkeletalMeshEditorDisplayText};
+        return {ObjectTypeIdOf<SkeletalMesh>(),
+                SkeletalMeshKindText,
+                SkeletalMeshKindIcon,
+                ui::ThemeSlot::AccentPink,
+                AssetCategory::Animation,
+                SkeletalMeshEditorName,
+                SkeletalMeshEditorDisplayText,
+                {.actor = ObjectTypeIdOf<SkeletalMeshActor>(), .rootField = "skinnedAsset"}};
     }
 
-    return {ObjectTypeIdOf<StaticMesh>(), StaticMeshKindText,   StaticMeshKindIcon,
-            ui::ThemeSlot::AccentBlue,    AssetCategory::Basic, StaticMeshEditorName,
-            StaticMeshEditorDisplayText};
+    return {ObjectTypeIdOf<StaticMesh>(),
+            StaticMeshKindText,
+            StaticMeshKindIcon,
+            ui::ThemeSlot::AccentBlue,
+            AssetCategory::Basic,
+            StaticMeshEditorName,
+            StaticMeshEditorDisplayText,
+            {.actor = ObjectTypeIdOf<StaticMeshActor>(), .rootField = "staticMesh"}};
 }
 
 } // namespace
 
 MeshEditorRegistration::MeshEditorRegistration(Allocator& allocator) noexcept
-    : allocator_(allocator), windows_(allocator) {
+    : allocator_(allocator), collisionWorker_(allocator), windows_(allocator) {
 }
 
 MeshEditorRegistration::~MeshEditorRegistration() noexcept {
@@ -120,7 +142,8 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
     readers_ = shell.readers;
     commands_ = &shell.commands;
     viewports_ = shell.viewports;
-    clothPaint_ = shell.clothPaint;
+    materialParameters_ = shell.materialParameters;
+    settingsServices_ = shell.settingsServices;
     return Result<void>::Success();
 }
 
@@ -130,7 +153,8 @@ void MeshEditorRegistration::Release() noexcept {
     readers_ = nullptr;
     commands_ = nullptr;
     viewports_ = nullptr;
-    clothPaint_ = {};
+    materialParameters_ = nullptr;
+    settingsServices_ = {};
 }
 
 void MeshEditorRegistration::ReleaseTokens() noexcept {
@@ -144,6 +168,7 @@ void MeshEditorRegistration::ReleaseTokens() noexcept {
     menuOwner_.Reset();
     staticCommandsToken_.Reset();
     skeletalCommandsToken_.Reset();
+    collisionWorker_.Stop();
 }
 
 Result<void> MeshEditorRegistration::RegisterCommands(const Shell& shell,
@@ -207,6 +232,7 @@ Result<void> MeshEditorRegistration::RegisterKind(const Shell& shell, MeshEditor
                                             .categories = AssetCategoryBit(row.category),
                                             .open = {},
                                             .create = {},
+                                            .placement = row.placement,
                                             .lease = lease});
     if (!registered) {
         Log::Error(LogEditorMesh, "The {Kind} asset kind could not be registered ({Error})",
@@ -222,7 +248,8 @@ Result<void> MeshEditorRegistration::RegisterKind(const Shell& shell, MeshEditor
          .displayName = Text(row.editorText),
          .make = AssetEditorFactory::CreateLambda(
              [self, kind](const AssetEditorArgs& args) noexcept { return self->Make(kind, args); }),
-         .layoutVersion = MeshEditorLayoutVersion,
+         .layoutVersion =
+             kind == MeshEditorKind::Static ? StaticMeshLayoutVersion : SkeletalMeshLayoutVersion,
          .selfCheck = AssetEditorSelfCheck::CreateLambda(
              [self, kind](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
                  return self->SelfCheck(kind, content, context);
@@ -280,13 +307,17 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
         return Result<AssetEditorContent>::Failure(window.Error());
     }
 
-    if (auto built = window.Value()->Build({.kind = kind,
-                                            .editor = &args,
-                                            .extensions = extensions_,
-                                            .readers = readers_,
-                                            .commands = commands_,
-                                            .viewports = viewports_,
-                                            .clothPaint = clothPaint_});
+    if (auto built = window.Value()->Build(
+            {.kind = kind,
+             .editor = &args,
+             .extensions = extensions_,
+             .readers = readers_,
+             .commands = commands_,
+             .viewports = viewports_,
+             .materialParameters = materialParameters_,
+             .settingsServices = settingsServices_,
+             .commandSet = kind == MeshEditorKind::Skeletal ? skeletalCommands_ : staticCommands_,
+             .collisionWorker = &collisionWorker_});
         !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }
@@ -328,10 +359,12 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
     }
 
     const SharedPtr<ui::DockManager>& docks = window.Value()->Docks();
+    const MeshSocketTools* sockets = window.Value()->Sockets();
     AssetEditorContent content{.element = SharedPtr<ui::Element>(docks),
                                .commands = Move(commands),
-                               .elementCommands = {},
-                               .docks = docks.Get(),
+                               .elementCommands =
+                                   sockets != nullptr ? sockets->Commands() : nullptr,
+                               .docks = docks,
                                .release = Move(release.Value())};
     // 적용하지 않은 빌드 설정은 닫기 전에 묻는다(9.7절). 스킨 메시는 모으는 값이 없다.
     if (kind == MeshEditorKind::Static) {

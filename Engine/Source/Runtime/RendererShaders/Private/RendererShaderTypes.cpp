@@ -19,12 +19,14 @@
 #include "ColorShaderTypeDescs.h"
 #include "LensShaderTypeDescs.h"
 #include "MotionBlurShaderTypeDescs.h"
+#include "PathTracingShaderTypeDescs.h"
 #include "PolyteShaderTypeDescs.h"
 #include "RadiaLightingShaderTypeDescs.h"
 #include "RadiaProbeShaderTypeDescs.h"
 #include "RadiaTranslucencyShaderTypeDescs.h"
 #include "RadiaWorldProbeShaderTypeDescs.h"
 #include "RadiaShaderTypeDescs.h"
+#include "RaySceneShaderTypeDescs.h"
 #include "RoughRefractionShaderTypeDescs.h"
 #include "SuperResolutionShaderTypeDescs.h"
 #include "VolumeLightmapShaderTypeDescs.h"
@@ -50,6 +52,7 @@ constexpr char ScreenSpaceReflectionsTemporalSource[] =
 constexpr char RectLightAtlasSource[] = "/Engine/Private/Lighting/RectLightAtlas.rsf";
 constexpr char LightProfileAtlasSource[] = "/Engine/Private/Lighting/LightProfileAtlas.rsf";
 constexpr char ToonProfileAtlasSource[] = "/Engine/Private/Lighting/ToonProfileAtlas.rsf";
+constexpr char SpecularProfileAtlasSource[] = "/Engine/Private/Lighting/SpecularProfileAtlas.rsf";
 constexpr char SingleLayerWaterCompositeSource[] =
     "/Engine/Private/Deferred/SingleLayerWaterComposite.rsf";
 constexpr char SubsurfaceRecombineSource[] = "/Engine/Private/Deferred/SubsurfaceRecombine.rsf";
@@ -180,6 +183,10 @@ constexpr char TranslucencyVolumeMarkIndirectArgsSource[] =
 constexpr char TranslucencyVolumeMarkCopySource[] =
     "/Engine/Private/Lighting/TranslucencyVolumeMarkCopy.rsf";
 constexpr char LayeredGBufferResolveSource[] = "/Engine/Private/Layered/LayeredGBufferResolve.rsf";
+constexpr char LayeredRoughRefractionSource[] =
+    "/Engine/Private/Layered/LayeredRoughRefraction.rsf";
+constexpr char LayeredRadiaSurfaceSource[] = "/Engine/Private/Layered/LayeredRadiaSurface.rsf";
+constexpr char LayeredVisualizeSource[] = "/Engine/Private/Layered/LayeredVisualize.rsf";
 constexpr char LayeredClosureLightingSource[] =
     "/Engine/Private/Layered/LayeredClosureLighting.rsf";
 constexpr char StaticAmbientOcclusionSource[] =
@@ -205,6 +212,7 @@ constexpr char DeferredDecalAmbientOcclusionSource[] =
     "/Engine/Private/Decal/DeferredDecalAmbientOcclusion.rsf";
 constexpr char SkyAtmosphereLutsSource[] = "/Engine/Private/Sky/SkyAtmosphereLuts.rsf";
 constexpr char VoxelizeSource[] = "/Engine/Private/VoxelConeTracing/Voxelize.rsf";
+constexpr char VoxelizeTerrainSource[] = "/Engine/Private/VoxelConeTracing/VoxelizeTerrain.rsf";
 constexpr char VoxelizeMaterialSource[] = "/Engine/Private/VoxelConeTracing/VoxelizeMaterial.rsf";
 constexpr char VoxelGatherMaterialSource[] =
     "/Engine/Private/VoxelConeTracing/VoxelGatherMaterial.rsf";
@@ -856,6 +864,81 @@ bool RadiaCardCaptureShouldCompile(Span<const uint8> traitsBytes,
                                                         format);
 }
 
+constexpr bool IsRayDeformVertexInput(uint64 vertexInputType) noexcept {
+    return IsMeshVertexInput(vertexInputType) || vertexInputType == TerrainVertexInputName.hash;
+}
+
+// 광선 추적 장면의 움직이는 정점(Docs/Design/RayScene 4.7절)의 거르기다. WPO가 없는 머티리얼의
+// 섹션은 엔진 기본 머티리얼의 셰이더로 skin이나 지형 높이만 계산한다. 메시 정점 입력 넷과
+// 지형이다.
+bool RayVertexDeformShouldCompile(Span<const uint8> traitsBytes,
+                                  shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                                  const shader::ShaderFormatFacts& format) noexcept {
+    return IsRayDeformVertexInput(vertexInputType) &&
+           MaterialPassShouldCompile<&RayVertexDeformNeeded>(traitsBytes, vertexInputType,
+                                                             permutationId, format);
+}
+
+constexpr shader::ShaderTypeDesc MakeRayVertexDeform() noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        RayVertexDeformComputeType, "/Engine/Private/RayTracing/RayVertexDeform.rsf",
+        "RayVertexDeformCompute", shader::ShaderStageCompute, &RayVertexDeformShouldCompile, 0);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureRayQuery;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc RayVertexDeformComputeDesc = MakeRayVertexDeform();
+
+// skinned 메시의 마스크도 StaticMesh 정점 입력으로 읽는다.
+constexpr bool IsRayOpacityVertexInput(uint64 vertexInputType) noexcept {
+    return vertexInputType == StaticMeshVertexInputName.hash ||
+           vertexInputType == TerrainVertexInputName.hash;
+}
+
+// 마스크의 불투명도 테이블(Docs/Design/RayScene 8.2.3절)과 반투명의 투과 테이블(10.13.4절)의
+// 거르기다.
+bool RayOpacityShouldCompile(Span<const uint8> traitsBytes,
+                             shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                             const shader::ShaderFormatFacts& format) noexcept {
+    if (!IsRayOpacityVertexInput(vertexInputType)) {
+        return false;
+    }
+
+    return MaterialPassShouldCompile<&RayOpacityNeeded>(traitsBytes, vertexInputType, permutationId,
+                                                        format) ||
+           (format.rayHitMaterials && MaterialPassShouldCompile<&RayTransmissionNeeded>(
+                                          traitsBytes, vertexInputType, permutationId, format));
+}
+
+constexpr shader::ShaderTypeDesc MakeRayOpacity() noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        RayOpacityComputeType, "/Engine/Private/RayTracing/RayOpacity.rsf", "RayOpacityCompute",
+        shader::ShaderStageCompute, &RayOpacityShouldCompile, 0);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureRayQuery;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc RayOpacityComputeDesc = MakeRayOpacity();
+
+// 히트에서 표면을 구하는 CS(Docs/Design/RayScene 8.3.3절)의 거르기다. 프로젝트가 켠 쿠킹에만 있다.
+bool RayHitSurfaceShouldCompile(Span<const uint8> traitsBytes,
+                                shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                                const shader::ShaderFormatFacts& format) noexcept {
+    return format.rayHitMaterials && IsRayDeformVertexInput(vertexInputType) &&
+           MaterialPassShouldCompile<&RayHitSurfaceNeeded>(traitsBytes, vertexInputType,
+                                                           permutationId, format);
+}
+
+constexpr shader::ShaderTypeDesc MakeRayHitSurface() noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        RayHitSurfaceComputeType, "/Engine/Private/RayTracing/RayHitSurface.rsf",
+        "RayHitSurfaceCompute", shader::ShaderStageCompute, &RayHitSurfaceShouldCompile, 0);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureRayQuery;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc RayHitSurfaceComputeDesc = MakeRayHitSurface();
+
 constexpr char RadiaCardCaptureSource[] = "/Engine/Private/Radia/RadiaCardCapture.rsf";
 constexpr shader::ShaderTypeDesc RadiaCardCaptureVertexDesc =
     MakeMaterialPass(RadiaCardCaptureVertexType, RadiaCardCaptureSource, "RadiaCardCaptureVertex",
@@ -1157,11 +1240,18 @@ constexpr shader::ShaderTypeDesc MakeSimpleElementPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc SimpleElementPixelDesc = MakeSimpleElementPixel();
 
-// 단순 요소 합성 PS다(39.5b절 RS13b — 모든 경로, sprite 텍스처 Bool 차원 — 39.5c절 RS13c).
+// 그룹 깊이 pass의 빈 PS다(39.5f절 — 퍼뮤테이션 없음, 모든 경로).
+constexpr shader::ShaderTypeDesc SimpleElementDepthPixelDesc = shader::MakeShaderTypeDesc(
+    SimpleElementDepthPixelType, SimpleElementSource, "SimpleElementDepthPixel",
+    shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+
+// 단순 요소 합성 PS다(39.5b절 RS13b — 모든 경로, sprite 텍스처 Bool 차원 — 39.5c절 RS13c, 그룹
+// 깊이 Bool 차원 — 39.5f절).
 constexpr shader::ShaderParameterLayout SimpleElementCompositeLayouts[] = {
     shader::ShaderParameterLayoutOf<SimpleElementCompositeConstants>()};
 constexpr shader::ShaderPermutationDimension SimpleElementCompositeDimensions[] = {
-    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_TEXTURED")};
+    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_TEXTURED"),
+    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_GROUP_DEPTH")};
 
 constexpr shader::ShaderTypeDesc MakeSimpleElementCompositePixel() noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
@@ -1278,6 +1368,21 @@ constexpr shader::ShaderTypeDesc VoxelClearBrickComputeDesc =
     MakeVoxelizeCompute(VoxelClearBrickComputeType, "VoxelClearBrickCompute");
 constexpr shader::ShaderTypeDesc VoxelizeOpacityComputeDesc =
     MakeVoxelizeCompute(VoxelizeOpacityComputeType, "VoxelizeOpacityCompute");
+
+// 지형 voxel화 CS(45.2.12절 TNR1d3c — 퍼뮤테이션 없음, 모든 형식)다.
+constexpr shader::ShaderParameterLayout VoxelizeTerrainLayouts[] = {
+    shader::ShaderParameterLayoutOf<VoxelizeTerrainConstants>(),
+    shader::ShaderParameterLayoutOf<VoxelizeTerrainParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeVoxelizeTerrainCompute() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        VoxelizeTerrainOpacityComputeType, VoxelizeTerrainSource, "VoxelizeTerrainOpacityCompute",
+        shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = VoxelizeTerrainLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VoxelizeTerrainOpacityComputeDesc = MakeVoxelizeTerrainCompute();
 
 // VoxelConeTracing voxel AO CS(36.4a절 VC3b — 퍼뮤테이션 없음, 모든 형식)다.
 constexpr shader::ShaderParameterLayout VoxelAmbientOcclusionLayouts[] = {
@@ -1422,6 +1527,22 @@ constexpr shader::ShaderTypeDesc MakeToonProfileAtlasPixel() noexcept {
 }
 
 constexpr shader::ShaderTypeDesc ToonProfileAtlasFillPixelDesc = MakeToonProfileAtlasPixel();
+
+// specular profile atlas 채우기 PS(Docs/Design/LayeredSurface 12.3절 — 두 경로, 퍼뮤테이션 없음)다.
+constexpr shader::ShaderParameterLayout SpecularProfileAtlasLayouts[] = {
+    shader::ShaderParameterLayoutOf<SpecularProfileAtlasConstants>(),
+    shader::ShaderParameterLayoutOf<SpecularProfileAtlasParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeSpecularProfileAtlasPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SpecularProfileAtlasFillPixelType, SpecularProfileAtlasSource,
+        "SpecularProfileAtlasFillPixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = SpecularProfileAtlasLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SpecularProfileAtlasFillPixelDesc =
+    MakeSpecularProfileAtlasPixel();
 
 // SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b·32.8.5절 RS9b3c — 정점 입력 축·퍼뮤테이션 없음,
 // 모드는 draw 상수, 렌더 경로 Deferred일 때만).
@@ -1826,6 +1947,28 @@ constexpr shader::ShaderTypeDesc DeferredDecalEmissivePixelDesc = MakeDecalPixel
 constexpr shader::ShaderTypeDesc DeferredDecalAmbientOcclusionPixelDesc = MakeDecalPixel(
     DeferredDecalAmbientOcclusionPixelType, DeferredDecalAmbientOcclusionSource,
     &DecalPassShouldCompile<&DecalAmbientOcclusionPassNeeded>, shader::DeferredShaderRenderPaths);
+
+// 광선이 맞은 자리에 쌓는 CS(Docs/Design/RayScene 10.15.3절)의 거르기다. 히트의 표면과 같은
+// 쿠킹에만 있다.
+bool RayDecalSurfaceShouldCompile(Span<const uint8> traitsBytes,
+                                  shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                                  const shader::ShaderFormatFacts& format) noexcept {
+    return format.rayHitMaterials && DecalPassShouldCompile<&RayDecalPassNeeded>(
+                                         traitsBytes, vertexInputType, permutationId, format);
+}
+
+constexpr shader::ShaderTypeDesc MakeRayDecalSurface() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        RayDecalSurfaceComputeType, "/Engine/Private/RayTracing/RayDecalSurface.rsf",
+        "RayDecalSurfaceCompute", shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &RayDecalSurfaceShouldCompile;
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureRayQuery;
+    desc.parameterLayouts = DecalLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc RayDecalSurfaceComputeDesc = MakeRayDecalSurface();
 
 // 광원 함수 atlas slot PS(32.14.7절 RS9e4)다: LightFunction 영역 전용 머티리얼 타입(정점 입력 축
 // 없음, 경로 무관), 파라미터는 메시 pass 넷(머티리얼 공급이 GPU Scene 읽기를 include한다)이다.
@@ -2827,11 +2970,19 @@ constexpr shader::ShaderTypeDesc MakeLayeredGBufferResolvePixel() noexcept {
 constexpr shader::ShaderTypeDesc LayeredGBufferResolvePixelDesc = MakeLayeredGBufferResolvePixel();
 
 // 여러 겹 화소의 조명 PS 둘이다(LayeredSurface 8.7절 — DeferredLayered만). 자원과 퍼뮤테이션은
-// GBuffer 조명과 같다.
+// GBuffer 조명과 같고 draw 상수(더할 빛 — 11.2절)가 더 있다.
+constexpr shader::ShaderParameterLayout LayeredClosureLightingLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<DeferredLightingParameters>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
+    shader::ShaderParameterLayoutOf<LayeredClosureLightingConstants>()};
+
 constexpr shader::ShaderTypeDesc
 MakeLayeredClosureLightingPixel(shader::ShaderTypeName name) noexcept {
     shader::ShaderTypeDesc desc = MakeDeferredLightingPixel(name);
     desc.sourcePath = LayeredClosureLightingSource;
+    desc.parameterLayouts = LayeredClosureLightingLayouts;
     desc.renderPaths = shader::ShaderRenderPathDeferredLayered;
     desc.requiredFeatures = shader::ShaderFeatureAdaptiveSurface;
     return desc;
@@ -2841,6 +2992,62 @@ constexpr shader::ShaderTypeDesc LayeredClosureLightingPixelDesc =
     MakeLayeredClosureLightingPixel(LayeredClosureLightingPixelType);
 constexpr shader::ShaderTypeDesc LayeredClosureReflectionPixelDesc =
     MakeLayeredClosureLightingPixel(LayeredClosureReflectionPixelType);
+
+// 겉층의 거친 굴절을 흐리는 PS(LayeredSurface 11.2절 — DeferredLayered만)다.
+constexpr shader::ShaderParameterLayout LayeredRoughRefractionLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<LayeredRoughRefractionConstants>(),
+    shader::ShaderParameterLayoutOf<LayeredRoughRefractionParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeLayeredRoughRefractionPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        LayeredRoughRefractionPixelType, LayeredRoughRefractionSource,
+        "LayeredRoughRefractionPixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferredLayered;
+    desc.requiredFeatures = shader::ShaderFeatureAdaptiveSurface;
+    desc.parameterLayouts = LayeredRoughRefractionLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LayeredRoughRefractionPixelDesc =
+    MakeLayeredRoughRefractionPixel();
+
+// closure 하나를 Radia의 GBuffer 칸으로 옮기는 PS(LayeredSurface 14.2절 — DeferredLayered만)다.
+constexpr shader::ShaderParameterLayout LayeredRadiaSurfaceLayouts[] = {
+    shader::ShaderParameterLayoutOf<LayeredRadiaSurfaceParameters>(),
+    shader::ShaderParameterLayoutOf<LayeredRadiaSurfaceConstants>()};
+
+constexpr shader::ShaderPermutationDimension LayeredRadiaSurfaceDimensions[] = {
+    shader::ShaderPermutationDimension::Bool("LAYERED_RADIA_CUSTOM_DATA")};
+
+constexpr shader::ShaderTypeDesc MakeLayeredRadiaSurfacePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        LayeredRadiaSurfacePixelType, LayeredRadiaSurfaceSource, "LayeredRadiaSurfacePixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferredLayered;
+    desc.requiredFeatures = shader::ShaderFeatureAdaptiveSurface;
+    desc.parameterLayouts = LayeredRadiaSurfaceLayouts;
+    desc.permutation.dimensions = LayeredRadiaSurfaceDimensions;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LayeredRadiaSurfacePixelDesc = MakeLayeredRadiaSurfacePixel();
+
+// 표면 저장 시각화 PS(LayeredSurface 13.4절)다. GBuffer 저장 view도 쓴다.
+constexpr shader::ShaderParameterLayout LayeredVisualizeLayouts[] = {
+    shader::ShaderParameterLayoutOf<LayeredVisualizeParameters>(),
+    shader::ShaderParameterLayoutOf<LayeredVisualizeConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeLayeredVisualizePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        LayeredVisualizePixelType, LayeredVisualizeSource, "LayeredVisualizePixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
+    desc.parameterLayouts = LayeredVisualizeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LayeredVisualizePixelDesc = MakeLayeredVisualizePixel();
 
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
@@ -3545,6 +3752,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &ScreenSpaceReflectionsTemporalPixelDesc,
     &VoxelClearBrickComputeDesc,
     &VoxelizeOpacityComputeDesc,
+    &VoxelizeTerrainOpacityComputeDesc,
     &VoxelAmbientOcclusionComputeDesc,
     &VoxelGatherMaterialComputeDesc,
     &VoxelInjectLightComputeDesc,
@@ -3557,6 +3765,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &RectLightAtlasFilterPixelDesc,
     &LightProfileAtlasFillPixelDesc,
     &ToonProfileAtlasFillPixelDesc,
+    &SpecularProfileAtlasFillPixelDesc,
     &SubsurfaceRecombinePixelDesc,
     &SubsurfaceTileMarkComputeDesc,
     &SubsurfaceTileListComputeDesc,
@@ -3664,6 +3873,38 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &distance_field_trace::VisualizeGlobalComputeDesc,
     &distance_field_trace::VisualizeMeshComputeDesc,
     &distance_field_trace::VisualizeApplyPixelDesc,
+    // 광선 추적 장면을 만들고 대조하고 그리는 CS, 히트의 표면 CS, 그림자의
+    // CS다(Docs/Design/RayScene 4·7·8장).
+    &ray_scene::TriangleBuildComputeDesc,
+    &ray_scene::InstanceFillComputeDesc,
+    &RayVertexDeformComputeDesc,
+    &RayOpacityComputeDesc,
+    &RayHitSurfaceComputeDesc,
+    &ray_scene::HitCountComputeDesc,
+    &ray_scene::HitPlaceComputeDesc,
+    &ray_scene::HitListComputeDesc,
+    &ray_scene::DecalPrepareComputeDesc,
+    &RayDecalSurfaceComputeDesc,
+    &ray_scene::HitTraceViewComputeDesc,
+    &ray_scene::SurfaceVisualizeComputeDesc,
+    &ray_scene::TraceSampleComputeDesc,
+    &ray_scene::VisualizeComputeDesc,
+    &ray_scene::ShadowTraceComputeDesc,
+    &ray_scene::ShadowSurfaceComputeDesc,
+    &ray_scene::ShadowPrepareComputeDesc,
+    &ray_scene::ShadowFilterComputeDesc,
+    &ray_scene::ShadowTemporalComputeDesc,
+    &ray_scene::ShadowResolveComputeDesc,
+    &path_tracing::CameraRaysComputeDesc,
+    &path_tracing::TraceComputeDesc,
+    &path_tracing::ShadeComputeDesc,
+    &path_tracing::AccumulateComputeDesc,
+    &path_tracing::StartMediumTraceComputeDesc,
+    &path_tracing::StartMediumGatherComputeDesc,
+    &path_tracing::SkyTableComputeDesc,
+    &path_tracing::StatsReduceComputeDesc,
+    &path_tracing::SubsurfaceComputeDesc,
+    &path_tracing::CompositePixelDesc,
     // Radia 장면 표의 대조와 카드 배치 시각화(37.5f절 RD3b2)다.
     &radia::SceneSampleComputeDesc,
     &radia::CardPlacementVertexDesc,
@@ -3718,6 +3959,22 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &radia::ReflectionResolveComputeDesc,
     &radia::ReflectionTemporalComputeDesc,
     &radia::ReflectionSpatialComputeDesc,
+    &radia::SceneDepthComputeDesc,
+    // 거리장 추적 대신 쓰는 하드웨어 광선 추적이다(Docs/Design/RayScene 5장).
+    &radia::ProbeRayTraceComputeDesc,
+    &radia::ReflectionRayTraceComputeDesc,
+    &radia::ShortRangeRayOcclusionComputeDesc,
+    &radia::LightRayShadowComputeDesc,
+    &radia::RadiosityRayTraceComputeDesc,
+    &radia::WorldProbeRayTraceComputeDesc,
+    &radia::RayHitLightingComputeDesc,
+    &radia::RayBounceTraceComputeDesc,
+    &radia::RayTracedGiRaysComputeDesc,
+    &radia::RayTracedGiTemporalComputeDesc,
+    &radia::RayTracedGiSpatialComputeDesc,
+    &radia::RayTracedGiIntegrateComputeDesc,
+    &radia::RayTracedGiFilterComputeDesc,
+    &radia::TranslucencyRayTraceComputeDesc,
     &radia::WorldProbeMarkComputeDesc,
     &radia::WorldProbeReuseComputeDesc,
     &radia::WorldProbeAllocateComputeDesc,
@@ -3789,6 +4046,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &LayeredGBufferResolvePixelDesc,
     &LayeredClosureLightingPixelDesc,
     &LayeredClosureReflectionPixelDesc,
+    &LayeredRoughRefractionPixelDesc,
+    &LayeredRadiaSurfacePixelDesc,
+    &LayeredVisualizePixelDesc,
     &TranslucencyVolumeMarkVertexDesc,
     &TranslucencyVolumeMarkPixelDesc,
     &TranslucentShadowDepthVertexDesc,
@@ -3894,6 +4154,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &VolumetricFogFinalIntegrationComputeDesc,
     &SimpleElementVertexDesc,
     &SimpleElementPixelDesc,
+    &SimpleElementDepthPixelDesc,
     &SimpleElementCompositePixelDesc,
     // DOF(51.5절 PP2)다.
     &depth_of_field::SetupComputeDesc,
@@ -4009,6 +4270,18 @@ bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32
     if (type.nameHash == RadiaCardCaptureVertexType.hash ||
         type.nameHash == RadiaCardCapturePixelType.hash) {
         return radia && Input == StaticMeshVertexInputName.hash;
+    }
+
+    if (type.nameHash == RayVertexDeformComputeType.hash) {
+        return IsRayDeformVertexInput(Input);
+    }
+
+    if (type.nameHash == RayHitSurfaceComputeType.hash) {
+        return format.rayHitMaterials && IsRayDeformVertexInput(Input);
+    }
+
+    if (type.nameHash == RayOpacityComputeType.hash) {
+        return IsRayOpacityVertexInput(Input);
     }
 
     if (type.nameHash == RadiaFrontLayerVertexType.hash ||
@@ -4127,8 +4400,9 @@ bool HeterogeneousVolumePassNeeded(const material::MaterialShaderTraitsFixed& tr
 }
 
 bool TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
-    return traits.blendMode == BlendMode::Translucent || traits.blendMode == BlendMode::Additive ||
-           traits.blendMode == BlendMode::Modulate ||
+    return traits.blendMode == BlendMode::Translucent ||
+           traits.blendMode == BlendMode::TranslucentColoredTransmittance ||
+           traits.blendMode == BlendMode::Additive || traits.blendMode == BlendMode::Modulate ||
            traits.blendMode == BlendMode::AlphaComposite ||
            traits.blendMode == BlendMode::AlphaHoldout;
 }
@@ -4161,6 +4435,10 @@ bool DBufferDecalPassNeeded(const material::MaterialShaderTraitsFixed& traits) n
 
 bool DecalEmissivePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return IsDecal(traits) && (traits.decalWrites & material::MaterialDecalWriteEmissive) != 0;
+}
+
+bool RayDecalPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return DBufferDecalPassNeeded(traits) || DecalEmissivePassNeeded(traits);
 }
 
 bool DecalAmbientOcclusionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
@@ -4312,6 +4590,23 @@ bool LightmapDensityMaterialNeeded(const material::MaterialShaderTraitsFixed& tr
     return traits.domain == MaterialDomain::Surface && !TranslucentPassNeeded(traits) &&
            !SingleLayerWaterPassNeeded(traits) && !SkyPassNeeded(traits) &&
            (traits.usesOpacityMask || traits.usesWpo);
+}
+
+bool RayVertexDeformNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface && traits.usesWpo;
+}
+
+bool RayOpacityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface && traits.usesOpacityMask;
+}
+
+bool RayTransmissionNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface && TranslucentPassNeeded(traits) &&
+           traits.blendMode != BlendMode::Additive;
+}
+
+bool RayHitSurfaceNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface && !SkyPassNeeded(traits);
 }
 
 bool HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {

@@ -13,23 +13,39 @@ float4 EditorHitProxyColor(uint instanceIndex) {
     return float4(bytes) / 255.0;
 }
 
+// hit proxy pass의 색 대상 둘이다: 인스턴스 id와 섹션(49.10절 SP-RN2d — UE는 섹션마다 hit proxy를 따로 둔다).
+struct EditorHitProxyTargets {
+    float4 id : SV_Target0;
+    float4 section : SV_Target1;
+};
+
+// 섹션 색은 sectionValue(섹션 + 1, 0은 섹션 없음)의 byte 둘(R = 하위, G = 상위)이다. 보통 메시는 그리기가 drawFlags
+// 상위 bit(EditorPickDrawSectionShift)에 싣고, Polyte는 삼각형의 섹션에서 얻는다.
+EditorHitProxyTargets EditorHitProxyOutput(uint instanceIndex, uint sectionValue) {
+    EditorHitProxyTargets targets;
+    targets.id = EditorHitProxyColor(instanceIndex);
+    targets.section = float4(float2(uint2(sectionValue & 0xFFu, sectionValue >> 8)) / 255.0, 0.0, 0.0);
+    return targets;
+}
+
 // 선택 코드다(UE EditorSelection stencil 식 — SceneHitProxyRendering.cpp:1112–1186): 하위 선택은 색 1·고유 id
-// 행 mod 32, 선택은 색 0·고유 id 행 mod (32 − 4) + 4(예약값 위)다. 둘 다면 하위 선택이다. 고유 id는 GPU Scene
-// 행이다(인스턴스마다 — 49.7절 2). C++ 짝은 Renderer EditorSelectionCode다.
-uint EditorSelectionCode(uint instanceIndex, uint flags) {
+// 번호 mod 32, 선택은 색 0·고유 id 번호 mod (32 − 4) + 4(예약값 위)다. 둘 다면 하위 선택이다. 번호는 표시
+// 비트에 실린 외곽선 묶음 번호다(45.2.13절). C++ 짝은 Renderer EditorSelectionCode다.
+uint EditorSelectionCode(uint flags) {
+    const uint outline = (flags >> GpuSceneInstanceEditorOutlineShift) & GpuSceneInstanceEditorOutlineMask;
     if ((flags & GpuSceneInstanceFlagEditorSubdued) != 0u) {
-        return (EditorSelectionColorSubdued << EditorSelectionColorShift) | (instanceIndex % EditorSelectionUniqueIds);
+        return (EditorSelectionColorSubdued << EditorSelectionColorShift) | (outline % EditorSelectionUniqueIds);
     }
 
     if ((flags & GpuSceneInstanceFlagEditorSelected) != 0u) {
         return (EditorSelectionColorSelected << EditorSelectionColorShift) |
-               (instanceIndex % (EditorSelectionUniqueIds - EditorSelectionReservedIds) + EditorSelectionReservedIds);
+               (outline % (EditorSelectionUniqueIds - EditorSelectionReservedIds) + EditorSelectionReservedIds);
     }
 
     return 0u;
 }
 
 // 선택 코드를 R8Unorm 값으로 쓴다(코드 ÷ 255).
-float4 EditorSelectionCodeColor(uint instanceIndex, uint flags) {
-    return float4(float(EditorSelectionCode(instanceIndex, flags)) / 255.0, 0.0, 0.0, 0.0);
+float4 EditorSelectionCodeColor(uint flags) {
+    return float4(float(EditorSelectionCode(flags)) / 255.0, 0.0, 0.0, 0.0);
 }

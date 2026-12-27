@@ -7,6 +7,7 @@
 #include <LevelAssets/LevelDiagnostics.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
+#include <LevelAssetsEditor/LevelNodeTags.h>
 #include <World/Level.generated.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
@@ -47,6 +48,34 @@ Result<ObjectHandle> OpenPackage(EditorPackageSet& set, AssetId id,
     return set.Open(id, nullptr, failure);
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+// 노드 태그 행을 out 끝에 더한다.
+Result<void> CopyLevelNodeTags(Span<const LevelNodeTag> tags, Array<LevelNodeTag>& out) noexcept {
+    if (auto reserved = out.TryReserve(out.Size() + tags.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const LevelNodeTag& tag : tags) {
+        LevelNodeTag copy(out.GetAllocator());
+        if (auto assigned = copy.key.TryAssign(tag.key.View()); !assigned) {
+            return assigned;
+        }
+
+        if (auto assigned = copy.value.TryAssign(tag.value.View()); !assigned) {
+            return assigned;
+        }
+
+        if (auto assigned = copy.asset.TryAssign(tag.asset); !assigned) {
+            return assigned;
+        }
+
+        (void)out.TryPushBack(Move(copy));
+    }
+
+    return Result<void>::Success();
+}
+#endif
+
 // 저장 단계가 LevelAsset에 쓰는 값이다(WriteSaveFields 입력).
 struct LevelSaveFields {
     BulkDataRef body{};
@@ -58,6 +87,8 @@ struct LevelSaveFields {
     // 배치 원소가 더하는 노드 타입이다(TypeId 순 — Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절
     // B5).
     Span<const TypeId> placementTypes;
+    // 본문 노드가 낸 색인 태그다(LevelNodeTagSink 순 — Docs/Design/Terrain 3.10.4절 TN4d).
+    Span<const LevelNodeTag> nodeTags;
     // 옛 참조 원소를 받을 자리다(사본 모드의 Restore — null이면 쓰기 안에서만 둔다).
     Array<ObjectHandle>* previousHard = nullptr;
     Array<ObjectHandle>* previousEditorOnly = nullptr;
@@ -111,6 +142,11 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
     Array<Guid> placementTypes(level.placementTypes.GetAllocator());
     if (!placementTypes.TryAppend(fields.placementTypes)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    Array<LevelNodeTag> nodeTags(level.nodeTags.GetAllocator());
+    if (auto copied = CopyLevelNodeTags(fields.nodeTags, nodeTags); !copied) {
+        return copied;
     }
 
     Array<StreamingActorDescriptor> descriptors(level.streamingDescriptors.GetAllocator());
@@ -181,6 +217,7 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
     level.componentData = Move(componentData);
 #if ROCKS_WITH_EDITOR_DATA
     level.placementTypes = Move(placementTypes);
+    level.nodeTags = Move(nodeTags);
     level.streamingDescriptors = Move(descriptors);
     level.embeddedLevels = Move(embeddedLevels);
     level.standaloneLevels = Move(standaloneLevels);
@@ -216,8 +253,8 @@ public:
 struct PreparedLevelSave {
     explicit PreparedLevelSave(Allocator& allocator) noexcept
         : encoded(allocator), dependencies(allocator), entities(allocator),
-          placementTypes(allocator), previousComponentData(allocator), componentDrafts(allocator),
-          streaming(allocator) {
+          placementTypes(allocator), nodeTags(allocator), previousComponentData(allocator),
+          componentDrafts(allocator), streaming(allocator) {
     }
 
     // body로 LevelAsset 저장 필드 입력을 만든다.
@@ -230,6 +267,7 @@ struct PreparedLevelSave {
         fields.soft = dependencies.soft.View();
         fields.entities = entities.View();
         fields.placementTypes = placementTypes.View();
+        fields.nodeTags = nodeTags.Tags();
         fields.streaming = streaming.enabled;
         fields.streamingDescriptors = streaming.descriptors.View();
         fields.embeddedLevels = streaming.embeddedLevels.View();
@@ -241,6 +279,7 @@ struct PreparedLevelSave {
     WorldBodyDependencies dependencies;
     Array<LevelEntityLevel> entities;
     Array<TypeId> placementTypes;
+    LevelNodeTagSink nodeTags;
     // 이전 저장의 componentData 행과 이번 저장 행(07-ComponentData.ko.md 7.3절)이다.
     Array<LevelComponentData> previousComponentData;
     Array<level_detail::LevelComponentDraft> componentDrafts;
@@ -254,9 +293,12 @@ class LevelCopyFields final : public EditorCopyFields {
 public:
     LevelCopyFields(Allocator& allocator, const LevelSaveFields& fields) noexcept
         : fields_(fields), types_(allocator), subobjects_(allocator), soft_(allocator),
-          entities_(allocator), placementTypes_(allocator), componentData_(allocator),
-          descriptors_(allocator), embeddedLevels_(allocator), standaloneLevels_(allocator),
-          hard_(allocator), editorOnly_(allocator) {
+          entities_(allocator), placementTypes_(allocator),
+#if ROCKS_WITH_EDITOR_DATA
+          nodeTags_(allocator),
+#endif
+          componentData_(allocator), descriptors_(allocator), embeddedLevels_(allocator),
+          standaloneLevels_(allocator), hard_(allocator), editorOnly_(allocator) {
         fields_.previousHard = &hard_;
         fields_.previousEditorOnly = &editorOnly_;
     }
@@ -312,6 +354,11 @@ public:
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
 
+            Array<LevelNodeTag> nodeTags(level.nodeTags.GetAllocator());
+            if (auto copied = CopyLevelNodeTags(level.nodeTags.View(), nodeTags); !copied) {
+                return copied;
+            }
+
             Array<StreamingActorDescriptor> descriptors(level.streamingDescriptors.GetAllocator());
             if (auto copied =
                     CopyStreamingDescriptors(level.streamingDescriptors.View(), descriptors);
@@ -332,6 +379,7 @@ public:
             embeddedLevels_ = Move(embeddedLevels);
             standaloneLevels_ = Move(standaloneLevels);
             placementTypes_ = Move(placementTypes);
+            nodeTags_ = Move(nodeTags);
             descriptors_ = Move(descriptors);
 #endif
             Array<LevelComponentData> componentData(level.componentData.GetAllocator());
@@ -391,6 +439,7 @@ public:
         level.componentData = Move(componentData_);
 #if ROCKS_WITH_EDITOR_DATA
         level.placementTypes = Move(placementTypes_);
+        level.nodeTags = Move(nodeTags_);
         level.streamingDescriptors = Move(descriptors_);
         level.embeddedLevels = Move(embeddedLevels_);
         level.standaloneLevels = Move(standaloneLevels_);
@@ -416,6 +465,9 @@ private:
     Array<SoftObjectRef<>> soft_;
     Array<LevelEntityLevel> entities_;
     Array<Guid> placementTypes_;
+#if ROCKS_WITH_EDITOR_DATA
+    Array<LevelNodeTag> nodeTags_;
+#endif
     Array<LevelComponentData> componentData_;
     Array<StreamingActorDescriptor> descriptors_;
     Array<LevelInstanceRow> embeddedLevels_;
@@ -764,6 +816,31 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
 
     level_detail::WarnExpandedLevelComponentData(world, level, asset);
 
+    // 본문 노드가 내는 색인 태그다(Docs/Design/Terrain 3.10.4절 TN4d — hook 오류면 저장하지
+    // 않는다).
+    if (auto tagged = CollectLevelNodeTags(allocator, *set.Hooks(), world.Objects(), world.Access(),
+                                           encoded.nodes.View(), out.nodeTags);
+        !tagged) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, tagged.Error(), asset);
+    }
+
+    // 태그가 가리키는 에셋도 레벨이 쓴다: 클래스 기본값이라 본문에 적히지 않은 값도 Hard 의존이
+    // 되게 plain 쓰임으로 합친다(머티리얼 쿠킹 유도는 Hard 참조자만 본다).
+    {
+        Array<SoftObjectRef<>> tagged(allocator);
+        for (const LevelNodeTag& tag : out.nodeTags.Tags()) {
+            SoftObjectRef<> value(allocator);
+            if (!value.TryAssign(tag.asset) || !tagged.TryPushBack(Move(value))) {
+                return LevelEditFail<Out>(failure, AssetDiagnosticCode::None,
+                                          ErrorCode::OutOfMemory, asset);
+            }
+        }
+
+        if (auto merged = AddWorldBodyPlainSoftUses(tagged.View(), encoded.softUses); !merged) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, merged.Error(), asset);
+        }
+    }
+
     // 스트리밍 기술자(Docs/Design/WorldStreaming 2.5절)와 그 층 에셋의 타입이다.
     if (auto drafted = level_detail::DraftLevelStreaming(allocator, world, level, asset,
                                                          set.Hooks(), out.streaming);
@@ -782,19 +859,25 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
                                   asset, wrongLayer);
     }
 
-    // 배치 원소 payload 안 Soft 값(인코딩이 보지 못한다)을 plain 쓰임으로 합친다(Docs/Design/
-    // Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N4).
+    // 배치 원소 payload 안 Soft 쓰임(인코딩이 보지 못한다)을 합친다(Docs/Design/Prefab/
+    // 28-Pf7gOverrideMigration.ko.md 16.36.3절 N4).
     // 배치 원소가 더하는 노드 타입도 모은다(레벨 쿠킹 키 — 29-Pf8Cook.ko.md 16.37.3절 B5).
     // 배치 원소 payload 안 Entity 값도 모은다(다른 Level 값의 entityLevels 행 — Docs/Design/Prefab/
     // 31-GroupDuplicate.ko.md 16.39.2절 PA1f3c4).
     Array<LevelPlacementEntityValue> placementEntities(allocator);
     {
-        Array<SoftObjectRef<>> placementValues(allocator);
         auto collected = world.With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
             if (auto types = CollectLevelPlacementTypes(allocator, set.Hooks(), owner.Placements(),
                                                         out.placementTypes);
                 !types) {
                 return types;
+            }
+
+            if (auto classes =
+                    CollectLevelPlacementClassUses(allocator, set.Hooks(), world.Objects().Types(),
+                                                   owner.Placements(), out.placementTypes);
+                !classes) {
+                return classes;
             }
 
             if (auto entities = CollectLevelPlacementEntityValues(
@@ -803,17 +886,19 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
                 return entities;
             }
 
-            return CollectLevelPlacementSoftValues(allocator, set.Hooks(), owner.Placements(),
-                                                   placementValues);
+            return CollectLevelPlacementSoftValues(allocator, world.Objects().Types(), set.Hooks(),
+                                                   owner.Placements(), encoded.softUses);
         });
         if (!collected) {
             return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, collected.Error(), asset);
         }
 
-        if (auto merged = AddWorldBodyPlainSoftUses(placementValues.View(), encoded.softUses);
-            !merged) {
-            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, merged.Error(), asset);
+        // 본문 값이 고른 클래스도 실행 중에 만들 수 있는 타입이다(SparksRelease 4.1.1절).
+        if (auto added = out.placementTypes.TryAppend(encoded.classUses.View()); !added) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, added.Error(), asset);
         }
+
+        SortLevelTypes(out.placementTypes);
     }
 
     // 5. 의존 표(2.4절 — 공용 분류, 다른 레벨은 Soft).
@@ -1061,8 +1146,13 @@ Result<LevelSaveResult> SaveLevelCopy(Allocator& allocator, EditorPackageSet& se
     return Result<Out>::Success(prepared.result);
 }
 
-Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world,
-                                  AssetId asset, AssetDiagnostic* failure, bool main) noexcept {
+namespace {
+
+// 레벨을 여는 두 길이 함께 쓰는 본체다. instance가 null이면 편집하려고 여는 것(OpenLevel — 수리,
+// 읽기 전용·dirty 표시), 아니면 읽기만 하는 레벨 인스턴스(OpenLevelInstance)다.
+Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& set, World& world,
+                                      AssetId asset, bool main, const LevelInstanceOpen* instance,
+                                      AssetDiagnostic* failure) noexcept {
     using Out = LevelOpenResult;
     auto package = OpenPackage(set, asset, failure);
     if (!package) {
@@ -1177,12 +1267,17 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     adopt.levelAsset = asset;
     adopt.lightingData = lightingData;
     adopt.main = main;
+    if (instance != nullptr) {
+        adopt.levelInstanceGuid = instance->instance;
+        adopt.levelTransform = instance->transform;
+    }
+
     LevelOpenComponentRead componentRead{allocator, world, asset, componentPending.View(),
                                          stage.Value()->SkippedNodes()};
     // 편집 World는 편입 전에 WorldSettings를 수리한다(Docs/Design/WorldSettings 4.3절).
     LevelBodyAdoptChecks checks;
     checks.level = asset;
-    checks.repairWorldSettings = world.Kind() == WorldKind::Editor;
+    checks.repairWorldSettings = instance == nullptr && world.Kind() == WorldKind::Editor;
     auto prepared = PrepareLevelBody(allocator, world, *stage.Value(), Move(adopt), checks,
                                      LevelBodyLoaded{&ApplyLevelOpenComponentData, &componentRead});
     if (!prepared) {
@@ -1227,6 +1322,24 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
                       result.unkeptPlacements != 0 || result.failedComponentData != 0 ||
                       orphanedByFailedPlacement || repair.droppedFields != 0 ||
                       result.retypedFields != 0;
+    // 인스턴스로 읽기만 하는 열기는 패키지의 상태를 바꾸지 않는다(부르는 쪽이 결과를 보고 정한다).
+    if (instance != nullptr) {
+        if (result.readOnly || result.failedPlacements != 0 || result.orphanedReferences != 0) {
+            Log::Warning(LogLevelEditing,
+                         "Level {Level} opened as an instance is not complete ({Skipped} objects "
+                         "skipped, {Dropped} entries dropped, {Failed} actors failed, "
+                         "{FailedPlacements} placements failed, {Unkept} placements not kept, "
+                         "{Orphaned} orphaned references, {FailedData} component data rows not "
+                         "applied, {Retyped} retyped fields, body read-only: {BodyReadOnly})",
+                         asset.value, result.skippedObjects, result.droppedEntries,
+                         result.failedActors, result.failedPlacements, result.unkeptPlacements,
+                         result.orphanedReferences, result.failedComponentData,
+                         result.retypedFields, stage.Value()->ReadOnly());
+        }
+
+        return Result<Out>::Success(result);
+    }
+
     // 수리로 클래스를 바꾸며 옛 값을 버렸으면 읽기 전용이다(값을 잃은 채 저장되지 않게 —
     // WorldSettings 4.3절). 두 길: 설정 클래스를 되돌리거나 읽기 전용을 풀고 그대로 저장한다.
     if (repair.droppedFields != 0) {
@@ -1274,6 +1387,26 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     }
 
     return Result<Out>::Success(result);
+}
+
+} // namespace
+
+Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world,
+                                  AssetId asset, AssetDiagnostic* failure, bool main) noexcept {
+    return OpenLevelBody(allocator, set, world, asset, main, nullptr, failure);
+}
+
+Result<LevelOpenResult> OpenLevelInstance(Allocator& allocator, EditorPackageSet& set, World& world,
+                                          AssetId asset, const LevelInstanceOpen& instance,
+                                          AssetDiagnostic* failure) noexcept {
+    if (instance.instance == Guid{}) {
+        Log::Error(LogLevelEditing, "Level {Level} cannot be opened as an instance without an id",
+                   asset.value);
+        return LevelEditFail<LevelOpenResult>(failure, AssetDiagnosticCode::None,
+                                              ErrorCode::InvalidArgument, asset);
+    }
+
+    return OpenLevelBody(allocator, set, world, asset, false, &instance, failure);
 }
 
 Result<void> SyncLevelsForTryout(World& edit) noexcept {

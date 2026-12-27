@@ -5,11 +5,14 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/Vector3.h>
+#include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelAsset.h>
 #include <LevelAssets/StreamingActorDescriptor.generated.h>
 #include <LevelAssets/WorldLayerAsset.generated.h>
 #include <LevelAssets/WorldLayerAsset.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Object/NameField.h>
+#include <Object/ObjectAccessContext.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <World/Actor.generated.h>
 #include <World/ActorReferences.h>
@@ -643,7 +646,14 @@ private:
 
     Result<void> AddReferences(const RowActor& entry) noexcept {
         targets_.Clear();
-        if (auto collected = CollectActorReferences(registry_, access_, entry.actor, targets_);
+        // 펼친 Actor의 느슨한 참조는 배치의 재정의가 담는다. 재정의는 배치를 펼칠 때 풀리므로
+        // 대상과 함께 있어야 한다.
+        const LooseReferences loose =
+            out_.descriptors[entry.row].kind == StreamingDescriptorKind::Placement
+                ? LooseReferences::Include
+                : LooseReferences::Skip;
+        if (auto collected =
+                CollectActorReferences(registry_, access_, entry.actor, targets_, loose);
             !collected) {
             return collected;
         }
@@ -760,6 +770,55 @@ Result<void> DraftLevelStreaming(Allocator& allocator, World& world, ObjectHandl
     ObjectAccessScope scope(world.Access());
     level_streaming::DescriptorBuilder builder(allocator, world, level, asset, hooks, out);
     return builder.Build();
+}
+
+Result<void> ReadSavedLevelStreaming(EditorPackageSet& packages, AssetId asset,
+                                     LevelStreamingDraft& out) noexcept {
+    out.enabled = false;
+    out.descriptors.Clear();
+    out.layers.Clear();
+    out.embeddedLevels.Clear();
+    out.standaloneLevels.Clear();
+#if ROCKS_WITH_EDITOR_DATA
+    const EditorPackageInfo* info = packages.Find(asset);
+    if (info == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const ObjectAccessContext access = packages.Access();
+    ObjectAccessScope scope(access);
+    auto object = packages.Registry().FindChild(access, info->package, StringView());
+    if (!object) {
+        return Result<void>::Failure(object.Error());
+    }
+
+    auto borrowed = packages.Registry().Resolve<LevelAsset>(access, object.Value());
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    const LevelAsset& saved = *value.Value();
+    auto copied = CopyStreamingDescriptors(saved.streamingDescriptors.View(), out.descriptors);
+    if (copied) {
+        copied = out.embeddedLevels.TryAppend(saved.embeddedLevels.View());
+    }
+
+    if (copied) {
+        copied = out.standaloneLevels.TryAppend(saved.standaloneLevels.View());
+    }
+
+    out.enabled = copied.IsOk() && saved.streaming;
+    return copied;
+#else
+    (void)packages;
+    (void)asset;
+    return Result<void>::Failure(ErrorCode::Unsupported);
+#endif
 }
 
 Result<void> CheckWorldLayerAssets(EditorPackageSet& set, AssetId asset, Span<const AssetId> layers,

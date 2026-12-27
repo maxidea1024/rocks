@@ -1158,17 +1158,20 @@ void AudioDeviceContext::ApplySnapshots(const ControlBatch& batch) noexcept {
     for (const SceneUpdate& update : batch.scenes) {
         if (update.index < scenes_.Size()) {
             ControlScene& scene = scenes_[update.index];
-            // 리스너가 forceUpdateDistance보다 많이 움직이면 가상 재생을 바로 검사한다(UE AVL
-            // 451–456).
+            // 리스너나 거리를 재는 자리가 forceUpdateDistance보다 많이 움직이면 가상 재생을 바로
+            // 검사한다(UE AVL 451–456, 3.64.5절).
+            const auto jumped = [force](const Vec3d& from, const Vec3d& to) noexcept {
+                return (to - from).LengthSquared() > force * force;
+            };
             scene.listenerJumped =
-                (update.position - scene.listenerPosition).LengthSquared() > force * force;
+                jumped(scene.listener.position, update.listener.position) ||
+                jumped(scene.listener.DistancePosition(), update.listener.DistancePosition());
             // 새 World가 받은 칸은 일시정지 아님에서 연다(3.44.1절).
             const bool wasPaused = scene.epoch == update.epoch && scene.paused;
             scene.pauseChanged = scene.pauseChanged || wasPaused != update.paused;
             scene.paused = update.paused;
             scene.epoch = update.epoch;
-            scene.listenerPosition = update.position;
-            scene.listenerRotation = update.rotation;
+            scene.listener = update.listener;
             scene.listenerSet = update.listenerSet;
         }
     }
@@ -1305,14 +1308,14 @@ void AudioDeviceContext::UpdateSpatial(Record& record, uint64 now, bool acceptin
 
     // 1) 우선순위 거리 감쇠(UE AS 2080–2103 — 모양 반경을 빼지 않은 거리).
     const float listenerDistance =
-        static_cast<float>((record.position - scene.listenerPosition).Length());
+        static_cast<float>((record.position - scene.listener.DistancePosition()).Length());
     record.listenerDistance = listenerDistance;
     const float attenuated =
         record.priority * PriorityAttenuationScale(attenuation, listenerDistance);
     const auto factorNow = [&]() noexcept {
         return FocusFactor(
             attenuation, focus_,
-            FocusAzimuthDegrees(scene.listenerPosition, scene.listenerRotation, record.position));
+            FocusAzimuthDegrees(scene.listener.position, scene.listener.rotation, record.position));
     };
 
     // 2) focus(UE AS 2105–2130). 수락 때는 계수를 spatialize·focus일 때만 계산하고
@@ -1364,9 +1367,10 @@ void AudioDeviceContext::UpdateSpatial(Record& record, uint64 now, bool acceptin
     // 3) 거리 감쇠·공기 흡수·패닝(UE AS 2135–2156·2257–2276). 거리 배수에 분류 감쇠 배수가 곱해진다
     // (가청 판정에는 들어가지 않는다 — 3.43.6절).
     record.spatial =
-        ComputeSpatialParams(attenuation, playable.ChannelCount(), scene.listenerPosition,
-                             scene.listenerRotation, record.position, record.rotation,
-                             record.focus.distance * record.categoryValues.distanceScale);
+        ComputeSpatialParams(attenuation, playable.ChannelCount(), scene.listener.position,
+                             scene.listener.rotation, record.position, record.rotation,
+                             record.focus.distance * record.categoryValues.distanceScale,
+                             scene.listener.attenuationPosition);
     record.paramsDirty = true;
 }
 

@@ -27,7 +27,7 @@
 // 수명: nuggets보다 먼저 없앤다. 스레드: 한 쿠킹 호출 안에서만 쓴다.
 namespace rocks {
 
-class PlumeNuggetCompileCache final : public PlumeCompileCache {
+class ROCKS_PLUMECOOK_API PlumeNuggetCompileCache final : public PlumeCompileCache {
 public:
     PlumeNuggetCompileCache(Allocator& allocator, NuggetCache& nuggets,
                             const NuggetProcessorId& processor, bool verify) noexcept;

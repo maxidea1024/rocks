@@ -38,7 +38,8 @@
 | `FActorInstanceGuid`(Combine) | 파생 Entity ID(`DeriveGuid`) | |
 | `ULevelInstancePropertyOverrideAsset` | `PrefabPlacement.overrides` | Rocks는 런타임 데이터 |
 | `ULevelInstanceSubsystem::CheckForLoop`·`FLevelInstanceActorDesc::ValidateCircularReference` | `PrefabCycle` 검사(3.8절) | 저장·로드·쿡 모두 |
-| `APackedLevelActor`·`FPackedLevelActorBuilder` | (PF9c — 렌더 instancing으로 굽기, Components CM6a2–a4 대기) | |
+| `APackedLevelActor`·`FPackedLevelActorBuilder` | `LevelMeshBatchActor`·`SaveLevelMeshBatch`(PF9c, [16.43절](35-Pf9cMeshBatch.ko.md)) | 결과는 Blueprint가 아니라 prefab |
+| `FISMComponentDescriptor`·`FISMComponentBatcher` | 컴포넌트 전체 값 record 비교(16.43.3절) | UE는 고른 필드만 비교 |
 | `ULevel::CreateCluster`·`ULevelActorContainer` | Level 클러스터(GCS 13.3절) | Rocks는 spawn Commit에서도 가입 |
 | Unity PropertyModification | 값 override 항목 | 경로는 문자열이 아니라 필드 ID Guid |
 | Unity Added/Removed Components·GameObjects | 노드 추가·삭제 | |

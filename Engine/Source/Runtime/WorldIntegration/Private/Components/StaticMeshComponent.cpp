@@ -62,7 +62,12 @@ Result<void> ReadTriangleSource(const StaticMesh& mesh, const Package* package,
                                 StaticMeshLoadInfo& out) noexcept {
     const Array<StaticMeshRenderLod>& lods = mesh.renderData.lods;
     if (lods.IsEmpty()) {
-        out.deferredTriangles = TriangleMeshDeferral::NoRenderLods;
+        // 쿠킹된 빈 메시(원본 LOD 0개 — MeshAnimationAssets 5.5.2절 5)는 삼각형이 원래 없다.
+        // 쿠킹하지 않은 메시만 알린다.
+        if (!mesh.cookedCollision.IsPresent()) {
+            out.deferredTriangles = TriangleMeshDeferral::NoRenderLods;
+        }
+
         return Result<void>::Success();
     }
 
@@ -833,17 +838,10 @@ bool StaticMeshComponent::IsMeshLoadPending() const noexcept {
     return loader != nullptr && loader->IsPending(Handle(), StaticMeshAssetSlot);
 }
 
-AssetId StaticMeshComponent::RenderMaterialAsset(uint32 slot) const noexcept {
-    if (const SoftObjectRef<MaterialBase>* material = OverrideMaterial(static_cast<int32>(slot));
-        material != nullptr && !material->asset.IsNull()) {
-        return material->asset;
-    }
-
-    if (loadedMeshInfo_ && slot < loadedMesh_.renderSlotMaterials.Size()) {
-        return loadedMesh_.renderSlotMaterials[slot];
-    }
-
-    return AssetId{};
+AssetId StaticMeshComponent::MeshSlotMaterial(uint32 slot) const noexcept {
+    return loadedMeshInfo_ && slot < loadedMesh_.renderSlotMaterials.Size()
+               ? loadedMesh_.renderSlotMaterials[slot]
+               : AssetId{};
 }
 
 bool StaticMeshComponent::WantsSystemState(SystemStateKind kind) const noexcept {
@@ -865,11 +863,6 @@ void StaticMeshComponent::DestroySystemState(SystemStateKind kind) noexcept {
     }
 
     DestroyRenderPrimitive();
-}
-
-void StaticMeshComponent::OnTransformUpdated() noexcept {
-    MeshComponent::OnTransformUpdated();
-    MarkRenderPrimitiveTransformDirty();
 }
 
 Result<void> StaticMeshComponent::OnRegister() noexcept {

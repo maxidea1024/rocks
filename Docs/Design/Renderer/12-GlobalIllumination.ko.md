@@ -23,7 +23,7 @@
 | 제품 | 뜻 | 생성 시점 | 소비(Forward+) | 소비(Deferred) |
 |---|---|---|---|---|
 | world-space 표본 함수 `SampleDynamicGiCache(surface)` | voxel·probe·radiance cache 등 world 공간 표현의 표본 | F8(base pass 전) | base pass 안(8.3절) | 조명 pass 안(7.3절과 같은 자리) |
-| screen-space 결과 `IndirectDiffuse`·`IndirectSpecular` | 픽셀별 간접 diffuse·specular(denoise 뒤) | F12(현재 조명 뒤) | 보조 출력 색(8.4절)으로 합성 | GBuffer로 합성 |
+| screen-space 결과 `IndirectDiffuse`·`IndirectSpecular` | 픽셀별 간접 diffuse·specular(방식이 잡음을 지운 것. 외부 잡음 제거 기능을 켠 view는 원신호와 맞은 거리를 그 기능에 넘긴다 — RayScene 7.6절) | F12(현재 조명 뒤) | 보조 출력 색(8.4절)으로 합성 | GBuffer로 합성 |
 
 - **방식이 받는 입력**(`IndirectLightingInputs`): 깊이·HZB(furthest·closest 선택), 법선·roughness(Deferred GBuffer A·B, Forward+ 보조 출력), velocity, 현재 SceneColor(screen trace), `RayScene`(RayTraced·하드웨어 trace), 장면 표현(SDF·voxel은 방식 소유).
 - **방식 선택과 낮춤.** view마다 하나, 능력이 없으면 profile 순서로 낮추고 결과를 resolved profile에 남긴다(계획 14.3절). 렌더러는 선택 결과로 F5 HZB 종류·F4 보조 출력·F12 합성 pass 유무를 정한다(UE `DSR:1411–1433`과 같은 방식).
@@ -33,16 +33,16 @@
 ### 12.3 RayTraced와 PathTracing
 
 - **`RayScene`.** BLAS·TLAS 갱신은 F2(GPU Scene) 뒤, base pass와 겹칠 수 있는 위치에 둔다. UE도 base pass와 async로 겹친다(`DSR:2983`, `R/RayTracing/RayTracing.cpp:1993`, `R/RayTracing/RayTracingScene.cpp:223, 506`). `RayScene` 자체는 계획 14.4절 별도 스펙이다. RT를 쓰는 효과가 하나도 없는 view에서는 만들지 않는다(UE `DSR:4405–4432`).
-- **`DynamicGiMethod::RayTraced`**는 `RayScene`을 받아 screen-space 결과 제품을 낸다.
-- **`RenderMode::PathTracing`.** view 단위 렌더 모드다.
+- **`DynamicGiMethod::RayTraced`**는 `RayScene`에 픽셀마다 광선을 쏘아 화면의 확산 간접광을 구한다. 결과는 Radia와 같은 텍스처다. **`ReflectionMethod::RayTraced`**는 GI의 방식과 상관없이 Deferred view의 반사를 추적한다. 둘 다 RayScene 9장이다.
+- **`RenderMode::PathTracing`.** view 단위 렌더 모드다. 그리는 방법은 RayScene 10장이 정한다.
 
 | 항목 | Rocks | UE 5.8 근거 |
 |---|---|---|
-| 건너뛰는 것 | depth prepass 이후 F4–F14 전부(base pass·조명·투명·안개·하늘·화면 효과) | `DSR:2284–2288, 3058, 3482, 3735–3852`, `R/CompositionLighting/CompositionLighting.cpp:550, 604, 699` |
+| 건너뛰는 것 | 메시를 그리는 pass와 조명, 간접광, 화면 효과. 하늘과 대기, 안개, 구름은 그린다(RayScene 10.1절) | `DSR:2284–2288, 3058, 3482, 3735–3852`, `R/CompositionLighting/CompositionLighting.cpp:550, 604, 699` |
 | 유지하는 것 | F1·F2·`RayScene`, `PostChain`(F15) | `DSR:4241`(후처리 입력) |
-| 누적 | `ViewHistory`의 `PathTraceAccumulation`(radiance·분산·albedo·법선·깊이, 표본 수). 목표 표본 수까지 누적 | `R/PathTracing.cpp:906–965, 4257–4261, 4690` |
+| 누적 | `PathTracingHistory`(radiance와 덮인 비율, 깊이, 표본 수). 목표 표본 수까지 누적한다. 분산·albedo·법선은 잡음 제거 공급자와 함께 넣는다 | `R/PathTracing.cpp:906–965, 4257–4261, 4690` |
 | 무효화 | 장면 변경·카메라 변경·설정 변경이 누적을 리셋 | `DSR:1119` |
 | denoiser | 외부 공급자 interface(공간·시공간), albedo·법선 보조 입력 | `RPub/PathTracingDenoiser.h:20, 42, 112–118` |
-| 요구 | 하드웨어 RT 또는 compute fallback(계획 14.3절). 없으면 `Unsupported`이고 Raster로 몰래 바꾸지 않는다 | — |
+| 요구 | ray query와 `rayHitMaterials`를 켠 쿠킹(RayScene 10.1절). 없으면 `Unsupported`이고 Raster로 몰래 바꾸지 않는다 | — |
 
-- PathTracing의 depth prepass·velocity 유지 여부는 UE에서 확인하지 못했다(**미확인**). Rocks는 화면 출력·피킹 일관성을 위해 깊이를 path tracer의 1차 hit 깊이로 채운다(설계, 후속 스펙에서 확정).
+- 깊이는 카메라 광선이 맞은 자리의 깊이로 채운다. UE도 path tracer가 깊이를 쓴다(`WriteDepth`). velocity는 없다(RayScene 10.8절).

@@ -137,6 +137,54 @@ TEST(RadiaGatherHistory_CarriesReflections) {
     CHECK(bench.retired.Size() == 3 * HistoryTextures + 2 * 2);
 }
 
+// 간접광이 Radia가 아닌 view는 반사와 깊이만 넘긴다(RayScene 9.2.4절).
+TEST(RadiaGatherHistory_CarriesReflectionsWithoutProbes) {
+    HistoryBench bench;
+    for (uint32 view = 0; view < 2; ++view) {
+        RadiaGatherHistory history;
+        history.view = ViewOf(view);
+        history.sceneDepth = bench.Texture();
+        history.reflection = bench.Texture();
+        // 둘째 view의 반사는 아직 준비되지 않았다.
+        history.reflectionFrames = bench.Texture(view == 0);
+        REQUIRE(bench.list.Record(history).IsOk() && bench.AddView(view, false));
+    }
+
+    REQUIRE(bench.list.BeginFrame(bench.handles, bench.views.View(), bench.retired).IsOk());
+    const RadiaGatherHistory* carried = bench.list.Previous(ViewOf(0));
+    REQUIRE(carried != nullptr);
+    CHECK(!carried->sceneDepth.IsNull() && !carried->reflection.IsNull() &&
+          !carried->reflectionFrames.IsNull());
+    CHECK(carried->probePosition.IsNull() && carried->probeRadiance.IsNull() &&
+          carried->gather.IsNull());
+    CHECK(bench.list.Previous(ViewOf(1)) == nullptr);
+    // 없는 텍스처는 놓을 목록에 넣지 않는다.
+    CHECK(bench.retired.Size() == 2 * 3);
+}
+
+// 광선 추적 GI의 view는 화면 probe 대신 표본의 둘을 넘긴다(RayScene 9.3.5절).
+TEST(RadiaGatherHistory_CarriesRayTracedSamples) {
+    HistoryBench bench;
+    for (uint32 view = 0; view < 2; ++view) {
+        RadiaGatherHistory history;
+        history.view = ViewOf(view);
+        history.gather = bench.Texture();
+        history.sceneDepth = bench.Texture();
+        history.rayTracedGiSamples = bench.Texture();
+        // 둘째 view의 표본은 아직 준비되지 않았다.
+        history.rayTracedGiRadiance = bench.Texture(view == 0);
+        REQUIRE(bench.list.Record(history).IsOk() && bench.AddView(view, false));
+    }
+
+    REQUIRE(bench.list.BeginFrame(bench.handles, bench.views.View(), bench.retired).IsOk());
+    const RadiaGatherHistory* carried = bench.list.Previous(ViewOf(0));
+    REQUIRE(carried != nullptr);
+    CHECK(!carried->rayTracedGiSamples.IsNull() && !carried->rayTracedGiRadiance.IsNull());
+    CHECK(carried->probePosition.IsNull() && !carried->gather.IsNull());
+    CHECK(bench.list.Previous(ViewOf(1)) == nullptr);
+    CHECK(bench.retired.Size() == 2 * 4);
+}
+
 // 앞층의 셋(37.5r절)도 함께 넘기고 함께 놓는다.
 TEST(RadiaGatherHistory_CarriesTheFrontLayer) {
     HistoryBench bench;
@@ -162,6 +210,44 @@ TEST(RadiaGatherHistory_CarriesTheFrontLayer) {
     CHECK(carried->reflection.IsNull());
     CHECK(bench.list.Previous(ViewOf(1)) == nullptr);
     CHECK(bench.retired.Size() == 2 * (HistoryTextures + 3));
+}
+
+// 둘째부터의 closure의 것(LayeredSurface 14.4절)도 함께 넘기고 함께 놓는다.
+TEST(RadiaGatherHistory_CarriesClosures) {
+    constexpr uint32 LastClosure = render::RadiaClosureHistoryCount - 1;
+    HistoryBench bench;
+    RenderHandle expected[3];
+    for (uint32 view = 0; view < 2; ++view) {
+        RadiaGatherHistory history;
+        history.view = ViewOf(view);
+        history.probePosition = bench.Texture();
+        history.probeRadiance = bench.Texture();
+        history.gather = bench.Texture();
+        history.sceneDepth = bench.Texture();
+        history.closures[0].gather = bench.Texture();
+        history.closures[0].reflection = bench.Texture();
+        history.closures[0].reflectionFrames = bench.Texture();
+        // 추적하지 않은 closure는 간접광만 있다. 둘째 view의 것은 아직 준비되지 않았다.
+        history.closures[LastClosure].gather = bench.Texture(view == 0);
+        if (view == 0) {
+            expected[0] = history.closures[0].gather;
+            expected[1] = history.closures[0].reflectionFrames;
+            expected[2] = history.closures[LastClosure].gather;
+        }
+
+        REQUIRE(bench.list.Record(history).IsOk() && bench.AddView(view, false));
+    }
+
+    REQUIRE(bench.list.BeginFrame(bench.handles, bench.views.View(), bench.retired).IsOk());
+    const RadiaGatherHistory* carried = bench.list.Previous(ViewOf(0));
+    REQUIRE(carried != nullptr);
+    CHECK(carried->closures[0].gather == expected[0]);
+    CHECK(carried->closures[0].reflectionFrames == expected[1]);
+    CHECK(carried->closures[LastClosure].gather == expected[2]);
+    CHECK(carried->closures[LastClosure].reflection.IsNull());
+    CHECK(carried->closures[1].gather.IsNull());
+    CHECK(bench.list.Previous(ViewOf(1)) == nullptr);
+    CHECK(bench.retired.Size() == 2 * (HistoryTextures + 4));
 }
 
 TEST(RadiaGatherHistory_CarriesTheTranslucencyVolume) {

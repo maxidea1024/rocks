@@ -16,7 +16,6 @@ constexpr char BlurChainPath[] = "/Engine/Private/Ui/UiBackdropBlurChain.rsf";
 constexpr char ColorVisionPath[] = "/Engine/Private/Ui/UiColorVision.rsf";
 constexpr char HdrCompositePath[] = "/Engine/Private/Ui/UiHdrComposite.rsf";
 constexpr char GlassPath[] = "/Engine/Private/Ui/UiGlass.rsf";
-constexpr char PlanePath[] = "/Engine/Private/Ui/UiWorldPlane.rsf";
 constexpr char RoundedBoxPath[] = "/Engine/Private/Ui/UiRoundedBox.rsf";
 constexpr char LinesPath[] = "/Engine/Private/Ui/UiLines.rsf";
 constexpr char DistanceFieldTextPath[] = "/Engine/Private/Ui/UiDistanceFieldText.rsf";
@@ -113,41 +112,23 @@ constexpr shader::ShaderTypeDesc SdfTextPixelDesc =
     OutputPixel(UiSdfTextPixelType, DistanceFieldTextPath);
 constexpr shader::ShaderTypeDesc MsdfTextPixelDesc =
     OutputPixel(UiMsdfTextPixelType, DistanceFieldTextPath);
-constexpr shader::ShaderTypeDesc PlaneVertexDesc = Vertex(UiWorldPlaneVertexType, PlanePath);
-constexpr shader::ShaderTypeDesc PlanePixelDesc = Pixel(UiWorldPlanePixelType, PlanePath);
-constexpr shader::ShaderTypeDesc PlaneVelocityPixelDesc =
-    Pixel(UiWorldPlaneVelocityPixelType, PlanePath);
 constexpr shader::ShaderTypeDesc MaterialVertexDesc =
     MaterialPass(UiMaterialVertexType, shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc MaterialPixelDesc = MaterialPixelPass();
 
-constexpr const shader::ShaderTypeDesc* Types[] = {&SolidVertexDesc,
-                                                   &SolidPixelDesc,
-                                                   &ImageVertexDesc,
-                                                   &ImagePixelDesc,
-                                                   &MaskPixelDesc,
-                                                   &RetainedPixelDesc,
-                                                   &BlurVertexDesc,
-                                                   &BlurPixelDesc,
-                                                   &PlaneVertexDesc,
-                                                   &PlanePixelDesc,
-                                                   &PlaneVelocityPixelDesc,
-                                                   &RoundedBoxVertexDesc,
-                                                   &RoundedBoxPixelDesc,
-                                                   &LineVertexDesc,
-                                                   &LinePixelDesc,
-                                                   &MaterialVertexDesc,
-                                                   &MaterialPixelDesc,
-                                                   &BlurResamplePixelDesc,
-                                                   &BlurUpsamplePixelDesc,
-                                                   &GlassVertexDesc,
-                                                   &GlassPixelDesc,
-                                                   &AlphaMaskPixelDesc,
-                                                   &DistanceFieldTextVertexDesc,
-                                                   &SdfTextPixelDesc,
-                                                   &MsdfTextPixelDesc,
-                                                   &ColorVisionPixelDesc,
-                                                   &HdrCompositePixelDesc};
+constexpr const shader::ShaderTypeDesc* Types[] = {
+    &SolidVertexDesc,       &SolidPixelDesc,
+    &ImageVertexDesc,       &ImagePixelDesc,
+    &MaskPixelDesc,         &RetainedPixelDesc,
+    &BlurVertexDesc,        &BlurPixelDesc,
+    &RoundedBoxVertexDesc,  &RoundedBoxPixelDesc,
+    &LineVertexDesc,        &LinePixelDesc,
+    &MaterialVertexDesc,    &MaterialPixelDesc,
+    &BlurResamplePixelDesc, &BlurUpsamplePixelDesc,
+    &GlassVertexDesc,       &GlassPixelDesc,
+    &AlphaMaskPixelDesc,    &DistanceFieldTextVertexDesc,
+    &SdfTextPixelDesc,      &MsdfTextPixelDesc,
+    &ColorVisionPixelDesc,  &HdrCompositePixelDesc};
 
 Result<graphics::ShaderHandle> DeviceShader(render::ShaderSet& shaders,
                                             const shader::ShaderTypeName& type,

@@ -122,10 +122,55 @@ ROCKS_EDITORBACKEND_API Result<ObjectHandle> AddComponentRecorded(TransactionHis
                                                                   World& world, ObjectHandle actor,
                                                                   TypeId type) noexcept;
 
+// 이름과 공개 전 채우기를 정해 더하고 기록한다(World::AddComponent의 같은 인수). 기록은 options를
+// 쥐지 않는다. undo가 없애기 직전에 값을 찍으므로 redo는 prepare를 다시 부르지 않고 그 값으로
+// 되살린다. 오류: 위의 오류, 쓰이는 이름 AlreadyExists, prepare의 오류(아무것도 더하지 않는다).
+//
+// 사용 예:
+//   ComponentCreateOptions options;
+//   options.name = "MeshBatch_7f3a";
+//   auto made = AddComponentRecorded(editing.History(), world, actor, type, options);
+ROCKS_EDITORBACKEND_API Result<ObjectHandle>
+AddComponentRecorded(TransactionHistory& history, World& world, ObjectHandle actor, TypeId type,
+                     const ComponentCreateOptions& options) noexcept;
+
 template <class T>
 Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& world,
                                           ObjectHandle actor) noexcept {
     return AddComponentRecorded(history, world, actor, ObjectTypeIdOf<T>());
+}
+
+// 기록 Component 추가의 준비 단계다(Docs/Design/Terrain 7.9.3절 TNR24 — UE NewObject 뒤
+// RegisterComponent 전의 설정). function은 아직 등록하지 않은 Component의 필드와 부가 데이터를 직접
+// 쓴다. 그 안에서 할 수 없는 일은 SpawnPrepare와 같다. user는 function에 그대로 넘긴다.
+struct ComponentPrepare {
+    Result<void> (*function)(World& world, ObjectHandle component, void* user) noexcept = nullptr;
+    void* user = nullptr;
+};
+
+// 준비 단계가 있는 기록 Component 추가다. 등록(OnRegister)이 필드 값을 읽는 Component를 더할 때
+// 쓴다. 순서: 공통 검사 → 기록 자리 확보 → World::AddComponentDeferred → 준비 구간에서 prepare →
+// FinishAddingComponent → 생성 기록. undo와 redo는 준비 단계 없는 추가와 같고 redo는 prepare를 다시
+// 부르지 않는다. 열린 Transaction이 없으면 같은 순서로 기록 없이 더하고 Warning이다.
+//
+// 오류: prepare.function null InvalidArgument(아무것도 바꾸지 않는다), 준비 단계 없는 추가의 오류,
+// prepare의 오류, 준비 구간 값 편집 Busy, FinishAddingComponent의 오류. prepare나 등록이 실패하면
+// Component를 파괴 요청하고 기록 없이 바뀐 것으로 알린다(NoteUnrecorded).
+//
+// 사용 예:
+//   Result<void> FillTile(World& world, ObjectHandle component, void* user) noexcept;
+//   TransactionScope scope(editing.History(), "Add Terrain Components");
+//   auto tile = AddComponentRecorded<TerrainComponent>(editing.History(), world, terrain,
+//                                                      ComponentPrepare{&FillTile, &desc});
+ROCKS_EDITORBACKEND_API Result<ObjectHandle>
+AddComponentRecorded(TransactionHistory& history, World& world, ObjectHandle actor, TypeId type,
+                     const ComponentPrepare& prepare) noexcept;
+
+template <class T>
+Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& world,
+                                          ObjectHandle actor,
+                                          const ComponentPrepare& prepare) noexcept {
+    return AddComponentRecorded(history, world, actor, ObjectTypeIdOf<T>(), prepare);
 }
 
 // Component들을 지우고 기록한다(17.11절 c3 — UE 서브오브젝트 편집기의 삭제). 목록 순서대로

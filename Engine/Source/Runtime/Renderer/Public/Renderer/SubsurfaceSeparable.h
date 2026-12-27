@@ -71,6 +71,9 @@ struct SubsurfaceSceneTexel {
     double depth = 0.0;
     double profileEncoded = 0.0;
     double opacity = 0.0;
+    // GBuffer D의 g·b·a다. profileEncoded가 화소별 산란의 번호일 때만 읽는다
+    // (SubsurfacePerPixel.h).
+    Vec3d scatterCode;
     Vec3d normal;
 };
 
@@ -136,13 +139,17 @@ ROCKS_RENDERER_API Vec4d SubsurfaceSeparablePixel(const SubsurfaceImage& input,
 // 재합성(32.8.5절 RS9b3c — UE SubsurfaceRecombinePS)이 읽는 profile 값이다: Tint(atlas 열 0
 // rgb)와 ProfileRadiusScale(Kernel2 마지막 표본 a × SubsurfaceKernelTableMaxA — 재합성 PS는
 // SUBSURFACE_QUALITY가 없어 UE도 늘 Kernel2다). 행은 GBuffer D r의 번호이고 atlas 밖이면 행 0이다.
+// 화소별 산란은 Tint가 1이고 반지름을 GBuffer D의 거리에서 구한다.
 struct SubsurfaceRecombineProfile {
     Vec3d tint;
     double radiusScale = 0.0;
+    // HalfRes 섞기 비율에 곱하는 반경 배율(SubsurfaceFullResLerp의 pixelRadiusScale)이다. profile은
+    // GBuffer D a이고 화소별 산란은 1이다.
+    double opacity = 0.0;
 };
 
-ROCKS_RENDERER_API SubsurfaceRecombineProfile
-SubsurfaceRecombineProfileOf(const SubsurfaceAtlasView& atlas, double profileEncoded) noexcept;
+ROCKS_RENDERER_API SubsurfaceRecombineProfile SubsurfaceRecombineProfileOf(
+    const SubsurfaceAtlasView& atlas, const SubsurfaceSceneTexel& texel) noexcept;
 
 // HalfRes 재합성의 산란 반경(산란 텍스처 픽셀 × 2 — HalfRes에서 장면 픽셀 단위, UE
 // ComputeFullResLerp의 PixelSizeRadius)이다:

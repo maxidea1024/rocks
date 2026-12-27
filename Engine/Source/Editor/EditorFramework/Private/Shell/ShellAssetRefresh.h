@@ -50,6 +50,10 @@ public:
     // 저장해도 viewport가 바뀌지 않는다). 두 번째 호출은 무동작이다.
     void Start() noexcept;
 
+    // 파일이 fingerprint인 id가 viewport가 아는 판인가다. 색인이 아직 그 파일을 보지 않았거나
+    // 알리기에 실패했으면 거짓이다(다음 바뀜에 다시 알린다). 시작하지 않았으면 언제나 거짓이다.
+    bool HasSent(AssetId id, const PackageFingerprint& fingerprint) const noexcept;
+
 private:
     struct AssetIdHash {
         uint64 operator()(const AssetId& id) const noexcept {

@@ -470,7 +470,11 @@ bool D3D12Device::PrepareDraw(bool indexed) noexcept {
     for (uint32 slot = 0; slot < MaxDrawBufferViews; ++slot) {
         if ((pipeline->bufferSlots.usedMask & (1u << slot)) != 0) {
             const BufferViewRecord* view = bufferViews_.Find(boundViews_[slot].slot);
-            RequireBufferState(view->resource.Get(), ShaderReadStates);
+            if (view->kind == BufferViewKind::AccelerationStructure) {
+                SyncAccelerationStructures();
+            } else {
+                RequireBufferState(view->resource.Get(), ShaderReadStates);
+            }
         }
     }
 
@@ -539,7 +543,11 @@ bool D3D12Device::PrepareDispatch() noexcept {
     for (uint32 slot = 0; slot < MaxDrawBufferViews; ++slot) {
         const BufferViewRecord* read = bufferViews_.Find(boundViews_[slot].slot);
         if (read != nullptr && (pipeline->bufferSlots.usedMask & (1u << slot)) != 0) {
-            RequireBufferState(read->resource.Get(), ShaderReadStates);
+            if (read->kind == BufferViewKind::AccelerationStructure) {
+                SyncAccelerationStructures();
+            } else {
+                RequireBufferState(read->resource.Get(), ShaderReadStates);
+            }
         }
 
         const BufferViewRecord* write = bufferViews_.Find(boundWriteViews_[slot].slot);
@@ -678,11 +686,13 @@ Result<void> D3D12Device::CopyBuffer(BufferHandle destination, uint64 destinatio
     }
 
     if (size == 0 || destination == source || destinationOffset % 4 != 0 || sourceOffset % 4 != 0 ||
-        size % 4 != 0 || destinationOffset > to->size || to->size - destinationOffset < size ||
-        sourceOffset > from->size || from->size - sourceOffset < size) {
+        size % 4 != 0 || !AllowsBufferTransfer(to->desc.usage) ||
+        !AllowsBufferTransfer(from->desc.usage) || destinationOffset > to->size ||
+        to->size - destinationOffset < size || sourceOffset > from->size ||
+        from->size - sourceOffset < size) {
         return FailCode<void>(ErrorCode::InvalidArgument,
-                              "buffer copy range is empty, out of range, unaligned or within "
-                              "one buffer");
+                              "buffer copy range is empty, out of range, unaligned, within one "
+                              "buffer or touches acceleration structure storage");
     }
 
     RequireBufferState(from->resource.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);

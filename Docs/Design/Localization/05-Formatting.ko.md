@@ -92,11 +92,11 @@ name       := [A-Z][A-Za-z0-9]*                      ; PascalCase, 64바이트 �
 - 이유: vendored ICU는 `source/common`만 가져왔고 복수 규칙(`plurrule`)·숫자 서식(`number_*`)이 있는 i18n 라이브러리가 없다(`ThirdParty/Icu/ThirdParty.json` notes). i18n을 들이면 RTTI 예외 범위와 모바일 바이너리 크기가 커지고, IcuData는 TextLayoutBackend가 프로세스 전역으로 등록해 두 번째 등록자와 부딪친다. 필요한 것은 규칙 표 몇 개뿐이다.
 - 데이터는 `Core/Source/ThirdParty/CldrData`(cldr-json release zip에서 쓰는 파일만 byte 그대로, ThirdParty.json에 판·해시·라이선스 Unicode-3.0, `embeddedIn` Localization)로 vendoring한다. 판은 vendored ICU(79.1)와 같은 CLDR 49다. LZ3b는 `cldr-core/supplemental`의 `likelySubtags.json`·`parentLocales.json`·`aliases.json`을, LZ4는 `plurals.json`·`ordinals.json`·언어별 `numbers.json`을 더한다.
 - C# 생성기(`Rocks.Tooling.Checks` `CldrTables`)가 `Core/Source/Runtime/Localization/Private/CldrTables.generated.h`를 만들어 저장소에 둔다(Unicode 표와 같은 방식 — 빌드 때 만들지 않는다). `Rocks.ToolTests cldr-tables --root . --write`로 다시 만들고, 정책 검사 `cldr-tables`가 저장소 파일이 원본으로 만든 결과와 byte 단위로 같은지 본다. 원본 해시가 manifest와 다르면 만들지 않는다. 복수 규칙은 언어별 조건식을 C++ 함수로(피연산자 n·i·v·w·f·t·e — CLDR 규칙 문법, LZ4), 언어 태그 표(LZ3b)와 숫자 기호는 정렬된 표로. 생성은 결정적이다.
-- 언어 태그 표(LZ3b)는 태그를 32-bit 하나로 묶는다: 언어(2–3 글자, 글자마다 5 bit) 15 bit, 문자 체계 번호 8 bit, 지역 번호 9 bit(번호는 생성 표의 정렬된 코드 목록 위치 + 1, 0은 없음). CLDR 49에서 likely subtags 7,868개·parentLocales 198개·한 subtag 언어 별칭 437개·대체가 하나인 지역 별칭 317개(ISO alpha-3 키는 BCP 47 지역 문법이 아니라 뺀다)이고, 문자 체계 182개·지역 296개다. 표 크기는 항목마다 8 byte(약 70 KB)다. likely 값의 언어가 und인 항목(`und-Cpmn` → `und-Cpmn-CY`)도 그대로 둔다. 생성기는 언어가 3 글자를 넘거나, 문자 체계 255개·지역 511개를 넘거나, parentLocales에 고리가 있거나, 원본 해시·CLDR 판이 manifest와 다르면 실패한다.
+- 언어 태그 표(LZ3b)는 태그를 32-bit 하나로 묶는다: 언어(2–3 글자, 글자마다 5 bit) 15 bit, 문자 체계 번호 8 bit, 지역 번호 9 bit(번호는 생성 표의 정렬된 코드 목록 위치 + 1, 0은 없음). CLDR 49에서 likely subtags 7,868개·parentLocales 198개·한 subtag 언어 별칭 437개·대체가 하나인 지역 별칭 317개(ISO alpha-3 키는 BCP 47 지역 문법이 아니라 뺀다)이고, 문자 체계 182개·지역 296개다. 표 크기는 항목마다 8 byte(약 70 KB)다. likely 값의 언어가 und인 항목(`und-Cpmn` → `und-Cpmn-CY`)도 그대로 둔다. LZ15가 글자 그대로의 작은 표를 더했다: 문법 밖 앞부분 23개, 여러 subtag 규칙 38개, 문자 체계 별칭 1개, 변이형 별칭 2개, 대체가 여럿인 지역 18개(8.2절). 별칭의 대체가 다시 별칭이거나 규칙이 다시 규칙을 부를 수 있으면 생성기가 실패한다(C++는 한 번씩만 바꾼다). 생성기는 언어가 3 글자를 넘거나, 문자 체계 255개·지역 511개를 넘거나, parentLocales에 고리가 있거나, 원본 해시·CLDR 판이 manifest와 다르면 실패한다.
 - 그래서 서버·도구·Sandbox 모두 같은 규칙으로 돈다(LR12).
 - LZ1–LZ3 동안(생성 표 전)은 영어 규칙만 손으로 쓴 임시 구현이다: 기수 one = 정수 1, 서수 one(n%10=1, n%100≠11)·two(n%10=2, n%100≠12)·few(n%10=3, n%100≠13)·other, 숫자는 `,` 묶음 3자리와 `.` 소수점. 다른 언어로 `SetCulture`하면 `Unsupported`다. LZ4가 이것을 생성 표로 바꾼다.
 - 넣는 언어 범위는 CLDR "modern" 범위 전부다(규칙 표는 작다 — 크기는 LZ4에서 재서 기록).
-- 대소문자 변환·정렬 비교는 이 표로 하지 않는다(후속 — 11.3절). 날짜·시각은 5.7절의 따로 생성한 표다.
+- 대소문자 변환(5.10절)·정렬 비교(5.11절)는 이 표로 하지 않는다. 날짜·시각은 5.7절의 따로 생성한 표다.
 
 ```cpp
 // Localization 모듈
@@ -298,3 +298,56 @@ Text start = StartText.Format({{"When", startsAt}});  // en "Thu, Dec 24 7:17:05
 - **API**: `TextTimeStyle::Long`·`Full`, `CultureRules::FormatTime(wall, utcOffset, style, out)`(시간대를 아는 벽시계), `TextDateTimeSkeleton`과 `CultureRules::FormatSkeleton(wall, skeleton, out)`.
 - **데이터**: `cldr-dates-full/main/<locale>/timeZoneNames.json`(428 locale)을 더한다. 쓰는 값은 `hourFormat`·`gmtFormat`뿐이다. 패턴과 이름은 언어끼리 많이 겹치므로 `CldrDates.generated.h`를 글자 표 하나와 번호로 바꾼다(profile마다 포인터를 두지 않는다).
 - **이력·인자 쓰임·josa·Sparks**는 날짜와 같다(5.7절). 이력은 값만 저장하므로 바뀌지 않는다.
+
+### 5.10 대소문자 바꾸기
+
+UE `FText::ToUpper`·`ToLower`와 `ETextTransformPolicy`의 자리다. UE처럼 언어마다 다른 규칙을 쓴다(UE는 언어를 바꿀 때 ICU 기본 locale을 화면 언어로 두고 `UnicodeString::toUpper`를 부른다 — `ICUInternationalization.cpp` 529행, `ICUText.cpp` 97행).
+
+**LZ12 구현 규칙**(2026-12-26):
+
+- **결과는 ICU와 같다.** Unicode 전체 대응(`SpecialCasing.txt` — ß→SS, ŉ→ʼN, 낱말 끝 Σ→ς)을 쓰므로 길이가 바뀔 수 있다. 언어 규칙은 넷이다. 나머지 언어는 모두 root다.
+
+  | 규칙 | 언어 | 다른 점 |
+  |---|---|---|
+  | `Turkic` | `tr`·`az` | i↔İ, ı↔I(`SpecialCasing.txt`의 tr·az 줄) |
+  | `Lithuanian` | `lt` | 소문자 i·j·į 위에 다른 부호가 오면 점을 남기고, 대문자로 바꿀 때 그 점을 뺀다(lt 줄) |
+  | `Greek` | `el` | 대문자에서 강세를 뺀다(`ά`→`Α`). 갈림표(ϊ)는 남기고, 앞 모음에서 강세를 뺐으면 뒤의 ι·υ에 갈림표를 더한다(`μάιος`→`ΜΑΪΟΣ`). 홀로 선 `ή`(또는)만 강세를 남긴다. 아래 이오타는 뒤의 `Ι`가 된다 |
+  | `Armenian` | `hy` | 이음 글자 `և`가 `ԵՎ`다(다른 언어는 `ԵՒ`) |
+
+  - 그리스어·아르메니아어 규칙은 UCD에 없는 CLDR·ICU 규칙이다. 그리스어 글자의 대문자와 부호는 ICU의 표를 옮기지 않고 정규 분해에서 계산한다(대상은 U+0370–03FF·1F00–1FFF·2126의 그리스 문자 체계 글자 — ICU 표와 같은지 전수 대조했다).
+  - 제목 표기(titlecase)는 UE `FText`에 없으므로 두지 않는다. 네덜란드어 `IJ`는 제목 표기에만 해당한다.
+- **Core**: `Core/Text/CaseMapping.h`의 `TryToUpper`·`TryToLower(input, CaseMappingLanguage, out)`. 언어 태그를 모르고 규칙만 받는다. 데이터와 오류는 `Unicode.h`와 같은 계약이다(CoreDataFoundations 1.6절).
+- **CultureRules**: `TryToUpper(text, out)`·`TryToLower(text, out)`. 규칙은 태그의 언어(별칭을 푼 것)로 고르고, 복수형처럼 **화면 언어**의 것이다 — `WithFormatsOf`가 바꾸지 않는다(8.8절). CLDR 숫자 데이터가 없는 언어도 고른다. pseudo 문맥은 원문 언어(root)다.
+- **Text**: `Text::ToUpper()`·`ToLower()`는 원본을 자식으로 가진 노드(`TextKind::CaseMap`)를 돌려준다. 언어가 바뀌면 원본을 다시 풀고 그 언어의 규칙으로 바꾼다.
+  - 빈 Text와 원문이 빈 Invariant는 그 사본이다. `ToUpper().ToLower()`를 하나로 줄이지 않는다(결과가 다를 수 있다).
+  - 원본이 푼 결과 전체에 적용한다. pseudo 문구도 그렇다. 리치 텍스트 태그와 단축키 이름도 바뀌므로 평문에만 쓴다(UE와 같다).
+  - 깊이는 한 단계, 작업량은 노드 1 + 원본 결과 byte + 쓴 byte다. 원본 결과와 바꾼 결과가 각각 출력 한도를 지킨다.
+  - `Format`의 인자로 쓸 수 있고 pattern으로는 쓸 수 없다(Fatal — 원문 문구가 아니다). `select`의 selector로 쓰면 바꾼 결과로 고른다. `josa`는 바꾼 결과의 끝 글자를 본다.
+  - `SourcePattern`·`IsEmpty`·`CollectTextKeyParts`는 원본을 본다. `IsIdentical`은 방향과 원본을 비교한다.
+- **저장**(4.9절): 조합 문구다. 이력 표지 14 대문자·15 소문자, 내용은 원본 노드 하나다. 뿌리와 인자 자리에 온다. 원본 자리에는 1–5와 14·15가 온다(숫자 인자 6–13은 Text가 아니다). 원문이 빈 1은 원본이 될 수 없다(CorruptData — 빈 문구는 바꾼 문구가 되지 않는다).
+- **TextLabel**: `TextTransformPolicy`가 ASCII 대신 풀 때 쓴 문맥의 규칙으로 바꾼다(9.2b절 LZ2b3의 남은 일). 메뉴 묶음 제목과 컴포넌트 고르기 제목이 이것을 쓴다.
+- **쓰지 않는 곳**: 화면에 보일 글자가 아닌 것(파일 이름·식별자 비교)은 지금처럼 `ToUpperAscii`·caseless 키를 쓴다. 언어에 따라 결과가 달라지면 안 된다.
+- **Sparks**: `Text` 메서드 노출은 Sparks 세션이 `Text.Find`와 함께 정한다(지금 스크립트의 `Text`에는 메서드가 없다).
+
+### 5.11 언어별 정렬 비교
+
+UE `FText::CompareTo`·`CompareToCaseIgnored`·`FSortPredicate`의 자리다. UE는 화면 언어의 ICU collator로 비교한다(`ICUText.cpp` 176행). 우리는 CLDR 정렬 데이터에서 생성한 표로 같은 순서를 낸다(ICU i18n 라이브러리와 데이터를 게임에 넣지 않는다).
+
+**LZ13 구현 규칙**(2026-12-26):
+
+- **공개 표면은 `TextCollator` 하나다**(`Localization/TextCollator.h`). `Find(CultureTag)`가 그 언어의 순서를, `Root()`가 언어를 가리지 않는 순서를 준다. 값 복사가 싼 정적 표의 뷰다(할당·수명 없음).
+  - `Compare(left, right)`·`Compare(left, right, level)`은 음수·0·양수를 돌려준다. `TryMakeSortKey(text, level, out)`은 byte 순으로 비교하면 같은 순서가 되는 키를 붙인다. 목록이 크면 문구마다 키를 한 번 만들어 정렬한다.
+  - 비교할 글자는 부르는 쪽이 그 창의 문맥으로 푼 결과다(`ResolveText`). 비교자가 문구를 풀지 않는다. 비교 한 번마다 두 문구를 다시 푸는 비용과 해석 실패를 정렬 안에 숨기지 않기 위해서다. 그래서 UE처럼 `Text`에 비교 메서드를 두지 않는다.
+  - 언어는 화면 언어다(`context.Culture()`). 서식 언어(8.8절)는 순서에 쓰지 않는다. pseudo와 빈 문맥은 `Root()`다. `Find`는 실패하지 않는다 — 규칙이 없는 언어의 순서는 루트 순서가 맞는 답이다.
+- **수준**: `Primary`(글자만), `Secondary`(+부호 — UE `CompareToCaseIgnored`), `Tertiary`(+대소문자, 기본 — UE `Default`), `Identical`(+NFD 코드 포인트 순). 화면 목록은 `Identical`로 정렬하면 보이는 글자가 다를 때 순서가 늘 정해진다. `Primary`·`Secondary`에서는 `caseLevel`을 켠 언어(`cu`)도 대소문자를 보지 않는다(ICU는 본다 — 수준의 뜻을 언어마다 다르게 하지 않는다). UE의 네째 수준은 문장 부호를 셋째 수준에서 무시하는 언어(`th`)와 일본어 가나 구분에만 뜻이 있어 두지 않는다(규칙의 `<<<<`는 `=`로 읽는다).
+- **순서의 내용**: CLDR 루트 순서(문장 부호 → 기호 → 통화 → 숫자 → 문자 체계)에 언어의 `standard` 규칙(중국어 `zh`는 `pinyin`, `zh-Hant`는 `stroke`)을 얹는다. 규칙이 없는 언어는 루트다. `-u-co-` 확장으로 다른 순서(전화번호부 등)를 고르는 것은 두지 않는다(UE 화면에도 고르는 곳이 없다).
+  - 언어 찾기는 자기 태그 → 부모 사슬(정렬 전용 `parentLocales` 포함) → 루트다. `alt="proposed"`인 규칙은 쓰지 않는다(ICU 데이터도 그렇다). 한자는 `alt="short"`(기본 한자 약 2.1만 자)를 쓰고 거기 없는 한자는 코드 순으로 뒤에 온다.
+  - 한자의 루트 순서는 UCA의 암시 순서(기본 한자 구역, 그다음 확장 — 코드 순)다. ICU의 기본 데이터는 부수·획 순(unihan)이라 한자 규칙이 없는 언어의 한자 순서가 ICU와 다르다. 그 표(약 10만 자)를 넣을 이유가 없다. 표에 없는 글자는 서하 문자·부품, 여서, 거란 소자, 여진 문자, 전서, 한자, 나머지(배정되지 않은 코드 포인트) 순이다(Unicode 18의 암시 무게).
+  - 숫자를 값으로 비교하는 것(`2` < `10`)은 하지 않는다(ICU 기본값·UE와 같다).
+- **알고리즘**은 UCA(UTS #10)와 LDML 정렬 규칙(UTS #35 5부)이다. 입력을 NFD로 바꾸고, 가장 긴 축약(떨어진 결합 부호 포함 — 부호는 30개까지 살펴본다(건너뛰는 것은 29개까지). UAX #15 Stream-Safe와 같은 수이고, 부호만 길게 이어진 입력도 길이에 비례하는 시간에 끝난다)과 앞 문맥 규칙을 찾아 정렬 요소로 바꾼 뒤 수준별로 비교한다. 지원하는 설정은 CLDR 규칙에 나오는 것 전부다: `reorder`, `caseFirst`, `caseLevel`, `backwards 2`, `alternate shifted`, `suppressContractions`, `[before 1–3]`, 확장(`/`), 앞 문맥(`|`), 특수 자리, `import`. `normalization`·`optimize`·`strength`는 결과를 바꾸지 않으므로 읽고 버린다(정규화는 늘 한다). 모르는 설정이 있으면 생성기가 멈춘다. 규칙의 공백은 `Pattern_White_Space`다. 아랍어 규칙은 관계 사이에 U+200E를 넣는데, 이것을 글자로 읽으면 규칙이 조용히 듣지 않는다. 여러 정렬 키를 잇는 U+FFFE의 특별한 자리는 두지 않는다(보통 글자다).
+- **데이터**: `core.zip`(CLDR 49)의 `allkeys_CLDR.txt`와 `collation/*.xml`을 `Core/Source/ThirdParty/CldrCollation`에 두고 `Rocks.ToolTests cldr-collation --root . --write`가 `CollationTables.generated.h`를 만든다. 생성기가 언어 규칙을 모두 풀어 무게까지 매긴다 — 실행 중에는 규칙을 해석하지 않고 표만 찾는다.
+  - 무게: 첫째 수준은 32비트다. 루트 글자의 순위를 위 16비트에 두고, 언어 규칙이 끼워 넣는 글자는 아래 16비트의 빈 자리를 받는다. 둘째·셋째 수준도 루트 순위 사이에 빈 자리를 둔다. 자리가 모자라면 생성기가 멈춘다.
+  - 표 크기 상한은 448 KiB다(생성기가 넘으면 멈춘다. 처음 크기는 약 405 KiB이고 대부분이 중국어 두 순서와 한국어 한자다). `TextCollator`를 부르지 않는 실행 파일에서는 링커가 표를 뺀다. 그래서 `TextContextSnapshot`은 collator를 쥐지 않는다.
+- **오류**: 비교할 글자는 유효한 UTF-8이어야 한다. `Compare`는 정렬 조건자라 실패를 돌려줄 수 없으므로 잘못된 UTF-8은 Fatal이다(`Text::FromValue`와 같은 계약). `TryMakeSortKey`는 InvalidArgument·OutOfMemory를 돌려주고 out을 되돌린다. 한쪽이 64 MiB를 넘으면 키는 Overflow이고 비교는 Fatal이다. 짧은 글자(정렬 요소 128개까지 — ASCII 128자, 받침 있는 한글 28자쯤)는 할당하지 않는다. 그래서 Core의 정규화기도 32글자까지의 조각을 객체 안에 둔다. 더 길면 문구 allocator를 쓰고, 비교 중 할당 실패는 Fatal이다(4.8절).
+- **목록 정렬**(LZ13c, `Localization/TextSort.h`): `SortByShownText(items, context, appendKey)`가 줄마다 키를 한 번 만들어 정렬한다. `appendKey`는 `ShownTextKey`에 문구(`Append(Text)` — 풀어서 언어 순), 이미 글자인 이름(`Append(StringView)`), 식별자(`AppendIdentifier` — byte 순), 수(`AppendNumber`)를 앞선 것부터 붙인다. 키가 같으면 원래 차례를 지킨다. 어디서 실패해도 목록은 그대로다. 비교자에서 문구를 풀면 비교마다 할당하고 실패를 돌려줄 수 없어 이 모양으로 둔다. 창이 없는 코드는 `CurrentTextContext()`(기본 공급자의 문맥, 없으면 원문 문맥)를 쓴다.
+- **쓰는 곳**(LZ13c): 화면에 이름순으로 보이는 목록이다 — Inspector의 형·클래스·객체·에셋 고르기, 컴포넌트 더하기, 배치 목록, Director 고르기, Attach 후보, 설정 절, 단축키 표, 에셋 브라우저의 형식 필터와 형식 열(형식마다 순위를 한 번 매긴다). 순서는 목록을 만들 때의 화면 언어로 정한다. 에셋 브라우저의 이름 열은 파일 이름이라 지금처럼 대소문자를 무시한 byte 순이다(수만 줄을 거르며 다시 정렬한다 — 키를 색인에 두는 일은 그 화면의 후속이다). Outliner도 같다(사용자가 지은 Actor 이름이고 수가 많다 — UE도 대소문자를 무시한 글자 순이다). 식별자·경로·파일의 정본 순서, 저장 순서, 해시 입력에는 쓰지 않는다. 언어와 데이터 판에 따라 결과가 바뀌기 때문이다.

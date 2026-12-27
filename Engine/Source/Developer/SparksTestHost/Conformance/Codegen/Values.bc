@@ -10,32 +10,58 @@ k3 = 0x4000000000000000
 k4 = 0x4008000000000000
 k5 = 0x3fe0000000000000
 t0 = "Shapes"
-t1 = "Containers"
-t2 = "Array<int>"
-t3 = "a"
-t4 = "x"
-t5 = "y"
-t6 = "Map<string, int>"
-t7 = "Structs"
-t8 = "Pair"
-t9 = "First"
-t10 = "int"
-t11 = "Second"
-t12 = "Side"
-t13 = "Left"
-t14 = "Right"
-t15 = "Pair.First"
-t16 = "Pair.Second"
-t17 = "Words"
-t18 = "Game.Door"
-t19 = "Tag"
-t20 = "hi"
-t21 = "Optional"
-t22 = ">v3"
-t23 = "Actor.Location"
-t24 = "Pair.$default"
-t25 = "sparks 0.4.0"
-t26 = "Main"
+t1 = "n"
+t2 = "int8"
+t3 = "x"
+t4 = "float"
+t5 = "small"
+t6 = "wide"
+t7 = "r"
+t8 = "Rotator"
+t9 = "t"
+t10 = "Transform"
+t11 = "c"
+t12 = "Color"
+t13 = "q"
+t14 = "quat"
+t15 = "v"
+t16 = "vec3"
+t17 = "Containers"
+t18 = "Array<int>"
+t19 = "a"
+t20 = "y"
+t21 = "Map<string, int>"
+t22 = "items"
+t23 = "table"
+t24 = "list"
+t25 = "first"
+t26 = "int"
+t27 = "found"
+t28 = "named"
+t29 = "Structs"
+t30 = "Pair"
+t31 = "First"
+t32 = "Second"
+t33 = "Side"
+t34 = "Left"
+t35 = "Right"
+t36 = "Pair.First"
+t37 = "Pair.Second"
+t38 = "pair"
+t39 = "Words"
+t40 = "Game.Door"
+t41 = "Tag"
+t42 = "hi"
+t43 = "Optional"
+t44 = ">v3"
+t45 = "Actor.Location"
+t46 = "Actor?"
+t47 = "vec3?"
+t48 = "location"
+t49 = "z"
+t50 = "Pair.$default"
+t51 = "sparks 0.4.0"
+t52 = "Main"
 ref0 = type Array<int>
 ref1 = type Map<string, int>
 ref2 = type Pair type0
@@ -52,10 +78,22 @@ type1 = enum Side declared
 
 function Shapes  scalar=33/33 ref=0/0 buf=0/0 params=2/0/0 returns sx1
   body eb6fbe9c8418dfb48e733365947212a2b0b5ad748110860b9c70e4be286e770a
+  param n: int8  s0  0000..0089
+  param x: float  s1  0000..0089
+  local small: int8  s2  0002..0003
+  local wide: float  s2  0004..0083
+  local r: Rotator  s6..s8  0012..0082
+  local t: Transform  s19..s28  0044..0075
+  local c: Color  s13..s16  0056..0084
+  local q: quat  s29..s32  0072..0086
+  local v: vec3  s3..s5  0081..0087
+  @15:5
   0000  LOADI  s2, 2    ; 15:21
   0001  MUL.I8  s2, s0, s2    ; 15:17
+  @16:5
   0002  CONV  s2, s2, I8 -> F64    ; 16:16
   0003  ADD.F64  s2, s2, s1    ; 16:16
+  @17:5
   0004  LOADK  s3, k0    ; 17:13
   0005  LOADK  s4, k0    ; 17:13
   0006  LOADK  s5, k0    ; 17:13
@@ -64,6 +102,7 @@ function Shapes  scalar=33/33 ref=0/0 buf=0/0 params=2/0/0 returns sx1
   0009  MOV.S  s6, s3    ; 17:5
   0010  MOV.S  s7, s4    ; 17:5
   0011  MOV.S  s8, s5    ; 17:5
+  @18:5
   0012  LOADK  s9, k0    ; 18:13
   0013  LOADK  s10, k0    ; 18:13
   0014  LOADK  s11, k0    ; 18:13
@@ -96,6 +135,7 @@ function Shapes  scalar=33/33 ref=0/0 buf=0/0 params=2/0/0 returns sx1
   0041  MOV.S  s26, s16    ; 18:5
   0042  MOV.S  s27, s17    ; 18:5
   0043  MOV.S  s28, s18    ; 18:5
+  @19:5
   0044  LOADK  s9, k0    ; 19:13
   0045  LOADK  s10, k0    ; 19:13
   0046  LOADK  s11, k0    ; 19:13
@@ -108,6 +148,7 @@ function Shapes  scalar=33/33 ref=0/0 buf=0/0 params=2/0/0 returns sx1
   0053  MOV.S  s14, s10    ; 19:5
   0054  MOV.S  s15, s11    ; 19:5
   0055  MOV.S  s16, s12    ; 19:5
+  @20:5
   0056  LOADK  s9, k0    ; 20:13
   0057  LOADK  s10, k0    ; 20:13
   0058  LOADK  s11, k0    ; 20:13
@@ -124,6 +165,7 @@ function Shapes  scalar=33/33 ref=0/0 buf=0/0 params=2/0/0 returns sx1
   0069  MOV.S  s30, s10    ; 20:5
   0070  MOV.S  s31, s11    ; 20:5
   0071  MOV.S  s32, s12    ; 20:5
+  @21:5
   0072  MOV.S  s3, s19    ; 21:14
   0073  MOV.S  s4, s20    ; 21:14
   0074  MOV.S  s5, s21    ; 21:14
@@ -133,6 +175,7 @@ function Shapes  scalar=33/33 ref=0/0 buf=0/0 params=2/0/0 returns sx1
   0078  MOV.S  s3, s9    ; 21:5
   0079  MOV.S  s4, s10    ; 21:5
   0080  MOV.S  s5, s11    ; 21:5
+  @22:5
   0081  MOV.S  s6, s7    ; 22:19
   0082  ADD.F64  s2, s2, s6    ; 22:12
   0083  MOV.S  s6, s16    ; 22:27
@@ -144,6 +187,13 @@ function Shapes  scalar=33/33 ref=0/0 buf=0/0 params=2/0/0 returns sx1
 
 function Containers  scalar=4/4 ref=0/0 buf=5/5 params=0/0/2 returns sx1
   body 4216cb6a01a32a35a5458e27f406c562c0dbf45f420984ac2d905f3b3014332e
+  param items: Array<int>  b0  0000..0060
+  param table: Map<string, int>  b1  0000..0060
+  local list: Array<int>  b2  0010..0022
+  local first: int  s0  0029..0049
+  local found: int  s1  0038..0049
+  local named: Map<string, int>  b2  0048..0052
+  @26:5
   0000  LOADI  s0, 1    ; 26:17
   0001  LOADI  s1, 2    ; 26:20
   0002  LOADI  s2, 10    ; 26:23
@@ -151,6 +201,7 @@ function Containers  scalar=4/4 ref=0/0 buf=5/5 params=0/0/2 returns sx1
   0004  APPEND  b2, s0 [sx1 key sx0]    ; 26:16
   0006  APPEND  b2, s1 [sx1 key sx0]    ; 26:16
   0008  APPEND  b2, s2 [sx1 key sx0]    ; 26:16
+  @27:5
   0010  LOADI  s0, 0    ; 27:24
   0011  GETE  s0, b0, s0 [sx2 key sx1]    ; 27:18
   0013  MOV.S  s2, s0    ; 27:18
@@ -168,7 +219,8 @@ function Containers  scalar=4/4 ref=0/0 buf=5/5 params=0/0/2 returns sx1
   0026  LOADI  s2, 0    ; 27:47
   0027  MOV.S  s1, s2    ; 27:36
   0028  ADD.I64  s0, s0, s1    ; 27:17
-  0029  LOADSTR  b2, t3    ; 28:23
+  @28:5
+  0029  LOADSTR  b2, t19    ; 28:23
   0030  GETE  s1, b1, b2 [sx2 key bx1]    ; 28:17
   0032  MOV.S  s3, s1    ; 28:17
   0033  BRF  s3, 0036    ; 28:17
@@ -176,16 +228,18 @@ function Containers  scalar=4/4 ref=0/0 buf=5/5 params=0/0/2 returns sx1
   0035  JMP  0038    ; 28:17
   0036  LOADI  s2, 0    ; 28:31
   0037  MOV.S  s1, s2    ; 28:17
-  0038  LOADSTR  b2, t4    ; 29:36
+  @29:5
+  0038  LOADSTR  b2, t3    ; 29:36
   0039  LOADI  s2, 1    ; 29:41
-  0040  LOADSTR  b3, t5    ; 29:44
+  0040  LOADSTR  b3, t20    ; 29:44
   0041  LOADI  s3, 2    ; 29:49
   0042  NEWM  b4, ref1    ; 29:35
   0043  PUT  b4, b2, s2 [sx1 key bx1]    ; 29:35
   0045  PUT  b4, b3, s3 [sx1 key bx1]    ; 29:35
   0047  MOV.B  b2, b4    ; 29:5
+  @30:5
   0048  ADD.I64  s0, s0, s1    ; 30:12
-  0049  LOADSTR  b3, t4    ; 30:35
+  0049  LOADSTR  b3, t3    ; 30:35
   0050  GETE  s1, b2, b3 [sx2 key bx1]    ; 30:29
   0052  MOV.S  s3, s1    ; 30:29
   0053  BRF  s3, 0056    ; 30:29
@@ -198,21 +252,28 @@ function Containers  scalar=4/4 ref=0/0 buf=5/5 params=0/0/2 returns sx1
 
 function Structs  scalar=2/2 ref=0/0 buf=1/1 params=0/0/0 returns sx1
   body c6279bdd7b80233f1a9c7df24269a50cb45a11918a89d5241743ca60c42c4ac4
+  local pair: Pair  b0  0004..0029
+  @34:5
   0000  LOADI  s0, 1    ; 34:28
   0001  NEWS  b0, ref2    ; 34:16
   0002  SETSF.S  b0, s0, ref3    ; 34:16
+  @35:5
   0004  GETSF.S  s0, b0, ref3    ; 35:5
   0006  LOADI  s1, 2    ; 35:19
   0007  ADD.I64  s0, s0, s1    ; 35:5
   0008  SETSF.S  b0, s0, ref3    ; 35:5
+  @36:5
   0010  LOADI  s0, 1    ; 36:19
   0011  SETSF.S  b0, s0, ref4    ; 36:5
+  @37:5
   0013  GETSF.S  s0, b0, ref4    ; 37:9
   0015  LOADI  s1, 0    ; 37:24
   0016  EQ.I  s0, s0, s1    ; 37:9
   0017  BRF  s0, 0023    ; 37:9
+  @38:9
   0018  LOADI  s0, 0    ; 38:16
   0019  RET  s0 x1    ; 38:9
+  @41:5
   0020  GETSF.S  s0, b0, ref4    ; 41:12
   0022  RET  s0 x1    ; 41:5
   0023  GETSF.S  s0, b0, ref3    ; 37:37
@@ -223,13 +284,20 @@ function Structs  scalar=2/2 ref=0/0 buf=1/1 params=0/0/0 returns sx1
 
 function Words  scalar=1/1 ref=0/0 buf=1/1 params=0/0/0 returns bx1
   body 38cbc871df46cf4024001bd5f50eb1cddd85113103c85fd513969878e601c2a1
-  0000  LOADSTR  b0, t18    ; 45:19
+  @45:5
+  0000  LOADSTR  b0, t40    ; 45:19
   0001  NEWLIT  s0, ref5 args 0    ; 45:15
-  0003  LOADSTR  b0, t20    ; 47:12
+  @47:5
+  0003  LOADSTR  b0, t42    ; 47:12
   0004  RET  b0 x1    ; 47:5
 
 function Optional  scalar=15/15 ref=2/2 buf=0/0 params=4/1/0 returns sx1
   body d231513bccb9def3679f3adb02fe7fdf1fee0369f6027dbbab33ba73d0ba3d8c
+  param v: vec3?  s0..s3  0000..0060
+  param a: Actor?  r0  0000..0060
+  local location: vec3?  s4..s7  0022..0051
+  local z: vec3  s8..s10  0046..0058
+  @51:5
   0000  ISSOME.R  s4, r0    ; 51:20
   0001  BRF  s4, 0014    ; 51:20
   0002  MOV.R  r1, r0    ; 51:20
@@ -251,6 +319,7 @@ function Optional  scalar=15/15 ref=2/2 buf=0/0 params=4/1/0 returns sx1
   0019  MOV.S  s5, s12    ; 51:5
   0020  MOV.S  s6, s13    ; 51:5
   0021  MOV.S  s7, s14    ; 51:5
+  @52:5
   0022  MOV.S  s8, s0    ; 52:13
   0023  BRF  s8, 0031    ; 52:13
   0024  MOV.S  s8, s1    ; 52:13
@@ -275,6 +344,7 @@ function Optional  scalar=15/15 ref=2/2 buf=0/0 params=4/1/0 returns sx1
   0043  MOV.S  s8, s11    ; 52:5
   0044  MOV.S  s9, s12    ; 52:5
   0045  MOV.S  s10, s13    ; 52:5
+  @53:5
   0046  MOV.S  s11, s4    ; 53:13
   0047  BRF  s11, 0055    ; 53:13
   0048  MOV.S  s11, s5    ; 53:13

@@ -8,6 +8,8 @@ namespace rocks::render {
 
 static_assert(RenderIdAllocator::DefaultMaxGeneration < EditorPickElementGenerationValue,
               "render instance generations never reach the editor pick element marker");
+static_assert(RenderIdIndexLimit <= EditorPickTerrainMarker,
+              "render id indexes never reach the editor pick terrain marker");
 
 namespace {
 
@@ -101,11 +103,44 @@ Result<void> EncodeEditorPickResult(const EditorPickResult& result, Array<uint8>
     const uint64 maxEntries =
         (static_cast<uint64>(0xFFFF'FFFFu) - EditorPickHeaderTexels) / EditorPickEntryTexels;
     const bool point = result.kind == EditorPickKind::Point;
-    const usize entries =
-        point ? result.instances.Size() : result.instances.Size() + result.elements.Size();
-    if (entries > maxEntries || (point && !result.elements.IsEmpty() &&
-                                 result.elements.Size() != result.instances.Size())) {
+    const usize instanceCount = result.instances.Size();
+    const usize elementCount = result.elements.Size();
+    const usize terrainCount = result.terrains.Size();
+    const usize entries = point ? instanceCount : instanceCount + elementCount + terrainCount;
+    if (entries > maxEntries || (point && elementCount != 0 && elementCount != instanceCount) ||
+        (point && terrainCount != 0 && terrainCount != instanceCount)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < terrainCount; ++index) {
+        const RenderTerrainId terrain = result.terrains[index];
+        // 점 지도의 한 칸에는 한 종류만 있다.
+        const bool shared = point && !terrain.IsNull() &&
+                            (!result.instances[index].IsNull() ||
+                             (elementCount != 0 && result.elements[index] != 0));
+        if (shared || (!point && terrain.IsNull()) ||
+            terrain.slot.index >= EditorPickTerrainMarker) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    for (usize index = 0; point && index < elementCount; ++index) {
+        if (result.elements[index] != 0 && !result.instances[index].IsNull()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (!result.sections.IsEmpty() && (!point || result.sections.Size() != instanceCount)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 섹션은 인스턴스 칸에만 있다(49.10절 SP-RN2d). 위에서 한 칸에 한 종류임을 확인했다.
+    for (usize index = 0; index < result.sections.Size(); ++index) {
+        if (result.sections[index] != EditorPickNoSection &&
+            (result.instances[index].IsNull() ||
+             result.sections[index] >= EditorPickMaxSectionValue)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     for (const uint32 element : result.elements) {
@@ -141,22 +176,39 @@ Result<void> EncodeEditorPickResult(const EditorPickResult& result, Array<uint8>
     WriteTexel(texels, EditorPickHeaderSceneDepth, platform::BitCast<uint32>(result.sceneDepth));
     WriteTexel(texels, EditorPickHeaderFrameLow, static_cast<uint32>(result.frame & 0xFFFF'FFFFu));
     WriteTexel(texels, EditorPickHeaderFrameHigh, static_cast<uint32>(result.frame >> 32));
-    const usize instanceCount = result.instances.Size();
     for (uint32 entry = 0; entry < count; ++entry) {
         const usize texel =
             EditorPickHeaderTexels + static_cast<usize>(entry) * EditorPickEntryTexels;
-        // Point는 칸마다 요소가 있으면 요소, Rect는 인스턴스 뒤에 요소다.
-        const uint32 element =
-            point ? (result.elements.IsEmpty() ? 0u : result.elements[entry])
-                  : (entry < instanceCount ? 0u : result.elements[entry - instanceCount]);
+        // Point는 칸마다 있는 종류, Rect는 인스턴스·요소·지형 순이다. 앞 종류를 지난 번호는 뺄셈이
+        // 감겨 뒤 배열의 범위를 벗어나므로 아래 비교가 거른다.
+        const usize elementAt = point ? entry : entry - instanceCount;
+        const usize terrainAt = point ? entry : elementAt - elementCount;
+        const uint32 element = (point || entry >= instanceCount) && elementAt < elementCount
+                                   ? result.elements[elementAt]
+                                   : 0u;
         if (element != 0) {
             WriteTexel(texels, texel, element);
             WriteTexel(texels, texel + 1, EditorPickElementGenerationValue);
+            WriteTexel(texels, texel + 2, 0u);
+            continue;
+        }
+
+        const RenderTerrainId terrain =
+            (point || entry >= instanceCount + elementCount) && terrainAt < terrainCount
+                ? result.terrains[terrainAt]
+                : RenderTerrainId{};
+        if (!terrain.IsNull()) {
+            WriteTexel(texels, texel, terrain.slot.index | EditorPickTerrainMarker);
+            WriteTexel(texels, texel + 1, terrain.slot.generation);
+            WriteTexel(texels, texel + 2, 0u);
             continue;
         }
 
         WriteTexel(texels, texel, result.instances[entry].slot.index);
         WriteTexel(texels, texel + 1, result.instances[entry].slot.generation);
+        const uint32 section =
+            result.sections.IsEmpty() ? EditorPickNoSection : result.sections[entry];
+        WriteTexel(texels, texel + 2, section == EditorPickNoSection ? 0u : section + 1u);
     }
 
     return Result<void>::Success();
@@ -209,6 +261,8 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
                 (static_cast<uint64>(ReadTexel(bytes, EditorPickHeaderFrameHigh)) << 32);
     out.instances.Clear();
     out.elements.Clear();
+    out.sections.Clear();
+    out.terrains.Clear();
     const bool point = kind == EditorPickKindPointValue;
     if (auto reserved = out.instances.TryReserve(count); !reserved) {
         return reserved;
@@ -218,6 +272,14 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
         if (auto reserved = out.elements.TryReserve(count); !reserved) {
             return reserved;
         }
+
+        if (auto reserved = out.terrains.TryReserve(count); !reserved) {
+            return reserved;
+        }
+
+        if (auto reserved = out.sections.TryReserve(count); !reserved) {
+            return reserved;
+        }
     }
 
     for (uint32 entry = 0; entry < count; ++entry) {
@@ -225,7 +287,19 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
             EditorPickHeaderTexels + static_cast<usize>(entry) * EditorPickEntryTexels;
         const uint32 index = ReadTexel(bytes, texel);
         const uint32 generation = ReadTexel(bytes, texel + 1);
-        if (generation == EditorPickElementGenerationValue) {
+        // 섹션 + 1이다(0 = 없음 — 점의 인스턴스 칸에만 있다, 49.10절 SP-RN2d).
+        const uint32 section = ReadTexel(bytes, texel + 2);
+        const bool element = generation == EditorPickElementGenerationValue;
+        const bool instance = !element && generation != 0 && (index & EditorPickTerrainMarker) == 0;
+        if (section > EditorPickMaxSectionValue || (section != 0 && (!point || !instance))) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        if (point) {
+            (void)out.sections.TryPushBack(section == 0 ? EditorPickNoSection : section - 1u);
+        }
+
+        if (element) {
             // 요소 항목이다(id 1–상한).
             if (index == 0 || index > EditorPickMaxElementProxies) {
                 return Result<void>::Failure(ErrorCode::CorruptData);
@@ -233,9 +307,31 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
 
             if (point) {
                 (void)out.instances.TryPushBack(RenderInstanceId{});
+                (void)out.terrains.TryPushBack(RenderTerrainId{});
             }
 
             if (auto pushed = out.elements.TryPushBack(index); !pushed) {
+                return pushed;
+            }
+
+            continue;
+        }
+
+        if ((index & EditorPickTerrainMarker) != 0) {
+            // 지형 항목이다(generation 0은 null id라 올 수 없다).
+            if (generation == 0) {
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            if (point) {
+                (void)out.instances.TryPushBack(RenderInstanceId{});
+                (void)out.elements.TryPushBack(0u);
+            }
+
+            RenderTerrainId terrain;
+            terrain.slot.index = index & ~EditorPickTerrainMarker;
+            terrain.slot.generation = generation;
+            if (auto pushed = out.terrains.TryPushBack(terrain); !pushed) {
                 return pushed;
             }
 
@@ -248,6 +344,7 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
         (void)out.instances.TryPushBack(id);
         if (point) {
             (void)out.elements.TryPushBack(0u);
+            (void)out.terrains.TryPushBack(RenderTerrainId{});
         }
     }
 

@@ -498,13 +498,14 @@ bool IrBuilder::IsConstantEqualTo(IrValueId id, int32 value) const noexcept {
 Result<IrValueId> IrBuilder::Intern(IrValue value) noexcept {
     // 빈도는 피연산자 빈도의 최대다(6.2절). 상수는 Constant다. 미분은 Pixel이다. 문맥 값은 표가
     // 정한 빈도에서 시작한다(6.9절).
-    IrFrequency frequency = value.op == IrOp::Extern || value.op == IrOp::Parameter ||
-                                    value.op == IrOp::CollectionValue ||
-                                    value.op == IrOp::SubsurfaceProfile ||
-                                    value.op == IrOp::ToonProfile || value.op == IrOp::Texture ||
-                                    value.op == IrOp::Pending || value.op == IrOp::CustomCall
-                                ? value.frequency
-                                : IrFrequency::Constant;
+    IrFrequency frequency =
+        value.op == IrOp::Extern || value.op == IrOp::Parameter ||
+                value.op == IrOp::CollectionValue || value.op == IrOp::SubsurfaceProfile ||
+                value.op == IrOp::ToonProfile || value.op == IrOp::SpecularProfile ||
+                value.op == IrOp::Texture || value.op == IrOp::Pending ||
+                value.op == IrOp::CustomCall
+            ? value.frequency
+            : IrFrequency::Constant;
     for (uint8 index = 0; index < value.operandCount; ++index) {
         const IrFrequency operand = values_[value.operands[index]].frequency;
         frequency =
@@ -688,6 +689,7 @@ Result<IrValueId> IrBuilder::Fold(const IrValue& value) noexcept {
 
         return Intern(folded);
     }
+
     case IrOp::Select:
     case IrOp::Branch:
         for (uint8 index = 0; index < components; ++index) {
@@ -745,6 +747,7 @@ Result<IrValueId> IrBuilder::Fold(const IrValue& value) noexcept {
 
                 break;
             }
+
             case IrScalar::Bool:
                 folded.immediate[index] = scalar == IrScalar::Float
                                               ? (FloatOf(bits) != 0.0f ? 1 : 0)
@@ -1394,6 +1397,16 @@ Result<IrValueId> IrBuilder::ToonProfile(Guid profile) noexcept {
     IrValue value;
     value.type = IrFloat(1);
     value.op = IrOp::ToonProfile;
+    value.frequency = IrFrequency::Uniform;
+    value.immediate[0] = profile.high;
+    value.immediate[1] = profile.low;
+    return Intern(value);
+}
+
+Result<IrValueId> IrBuilder::SpecularProfile(Guid profile) noexcept {
+    IrValue value;
+    value.type = IrFloat(1);
+    value.op = IrOp::SpecularProfile;
     value.frequency = IrFrequency::Uniform;
     value.immediate[0] = profile.high;
     value.immediate[1] = profile.low;

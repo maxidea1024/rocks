@@ -38,11 +38,14 @@ struct CommandArguments {
     bool hasOut = false;
     StringView program; // build의 `--program`(Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.83절)
     bool hasProgram = false;
+    // build의 `--declarations`(실행 중 컴파일의 선언 묶음 — SparksRelease 8.1절)
+    bool declarations = false;
     bool issueIds = false; // build의 `--issue-ids`(발급 대기를 먼저 발급한다)
     bool check = false;    // fmt의 `--check`
     // build·dump의 `--strip <server|client>`(SparksLanguage 14.7절, 없으면 None)
     CodeStrip strip = CodeStrip::None;
-    uint32 maxFrames = 0; // test의 `--max-frames`(없으면 0 — 실행기 기본값)
+    bool keepLocals = false; // build·dump의 `--keep-locals`(SparksDebugger 3절)
+    uint32 maxFrames = 0;    // test의 `--max-frames`(없으면 0 — 실행기 기본값)
     // check·build·ids의 `--json`(JSON Lines 출력 — Docs/Design/ScriptRuntime/36-EI6f4.ko.md
     // 32.112절 f4-D1)
     bool json = false;
@@ -81,7 +84,7 @@ struct CommandContext {
         : allocator(allocator), files(files), arguments(arguments), output(output),
           workspace(allocator), sources(allocator), diagnostics(allocator),
           compilation(allocator, sources), modules(allocator), packages(allocator),
-          moduleFolder(allocator), startedTicks(DateTime::UtcNow().Ticks()),
+          inputs(allocator), moduleFolder(allocator), startedTicks(DateTime::UtcNow().Ticks()),
           retireTargets(allocator), settled(allocator) {
     }
 
@@ -93,8 +96,9 @@ struct CommandContext {
     SourceSet sources;
     DiagnosticList diagnostics;
     Compilation compilation;
-    Array<uint32> modules;  // 작업 공간 파일마다 모듈 번호(모듈이 아니면 NoModule)
-    Array<uint32> packages; // 작업 공간 패키지마다 compilation 패키지 번호
+    Array<uint32> modules;        // 작업 공간 파일마다 모듈 번호(모듈이 아니면 NoModule)
+    Array<uint32> packages;       // 작업 공간 패키지마다 compilation 패키지 번호
+    Array<WorkspaceInput> inputs; // compilation에 넣은 원문(넣은 순서)
     // `--out`의 목록 폴더 기준 상대 경로(`/` 구분, 같으면 빈 값 — `--program`일 때만, 7.5절 개정
     // 24)
     String moduleFolder;
@@ -113,7 +117,7 @@ struct CommandContext {
 struct VerifiedCompile {
     explicit VerifiedCompile(Allocator& allocator) noexcept
         : sources(allocator), diagnostics(allocator), compilation(allocator, sources),
-          modules(allocator), packages(allocator) {
+          modules(allocator), packages(allocator), inputs(allocator) {
     }
 
     SourceSet sources;
@@ -121,6 +125,7 @@ struct VerifiedCompile {
     Compilation compilation;
     Array<uint32> modules;
     Array<uint32> packages;
+    Array<WorkspaceInput> inputs;
 };
 
 // `--out`(out)의 목록 파일(program) 폴더 기준 상대 경로를 folder에 쓴다(`/` 구분, 같은 폴더면 빈

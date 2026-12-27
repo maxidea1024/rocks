@@ -27,10 +27,10 @@
 // RenderInstanceId.slot.index다(빈 행은 살아 있지 않음). 장면 id마다 하나다(결정 RA2).
 //
 // 적용(ApplyInstanceChanges)은 23.4절 순서의 인스턴스 부분이다: 제거 → 추가 → 변환 갱신 → 플래그
-// 갱신 → 머티리얼 배정, 각 목록은 순서대로. 메시·머티리얼 추가·제거는 렌더러가 앞뒤에서 테이블에
-// 한다. 계약 위반(없는 id·다른 generation, 살아 있는 index의 추가, 없는 메시, 유한하지 않은 행렬,
-// 잘못된 kind, section 머티리얼 수가 메시 section 수와 다름, 살아 있지 않은 머티리얼, 범위 밖
-// section)은 그 명령만 무시하고 Log Error다.
+// 갱신 → 섹션 상태(49.10절) → 머티리얼 배정, 각 목록은 순서대로. 메시·머티리얼 추가·제거는 렌더러가
+// 앞뒤에서 테이블에 한다. 계약 위반(없는 id·다른 generation, 살아 있는 index의 추가, 없는 메시,
+// 유한하지 않은 행렬, 잘못된 kind, section 머티리얼 수가 메시 section 수와 다름, 살아 있지 않은
+// 머티리얼, 범위 밖 section)은 그 명령만 무시하고 Log Error다.
 //
 // section 판정(23.4절): section마다 Draw(머티리얼 판정 Draw)·Skip(머티리얼 없음·머티리얼 Skip)·
 // Wait(머티리얼 Wait)다. Draw가 아닌 section은 모든 pass에서 빠진다. 상태가 바뀔 때 Warning(Skip)·
@@ -83,7 +83,18 @@ public:
         RenderMaterialVerdict verdict = RenderMaterialVerdict::Skip;
         RenderMaterialReason reason = RenderMaterialReason::NoMaterial;
         SectionMaterialChoice choice = SectionMaterialChoice::Wait;
+        // RenderSectionStateFlag bit와 메시가 끈 섹션(SectionDisabledByMesh)이다(49.10절 SP-RN2d).
+        // 그리지 않는 동안 위 셋은 마지막 값에 머문다(다시 보일 때 같은 로그를 되풀이하지 않는다).
+        uint8 flags = 0;
+
+        bool IsDrawn() const noexcept {
+            return (flags & (RenderSectionHidden | SectionDisabledByMesh)) == 0;
+        }
     };
+    // 메시가 끈 섹션이다(RenderMeshSection::disabled — 인스턴스 추가 때 정해지고 갱신이 지우지
+    // 않는다).
+    static constexpr uint8 SectionDisabledByMesh = 1u << 7;
+    static_assert((RenderSectionStateMask & SectionDisabledByMesh) == 0);
 
     RenderScene(const RenderScene&) = delete;
     RenderScene& operator=(const RenderScene&) = delete;
@@ -104,12 +115,13 @@ public:
     Result<void> ApplyInstanceChanges(const SceneChangeList& changes, RenderMeshTable& meshes,
                                       RenderMaterialTable& materials, uint64 frame) noexcept;
 
-    // changed 머티리얼을 쓰는 살아 있는 행의 section 판정·그리기 항목을 다시 만든다(머티리얼
-    // 판정·렌더 상태가 바뀐 뒤 — 렌더러가 부른다). 최대 WPO 변위가 바뀐 행은 변경 행이 된다
-    // (53.5절). applying은 지금 적용하는 장면인가다. 참이면 이번 변경 행 목록에, 거짓이면(같은
+    // materials.Changed()를 쓰는 살아 있는 행에 머티리얼 변화를 옮긴다(렌더러가 부른다 — 45.2.11절
+    // TNR1c0). 구조가 바뀐 머티리얼을 쓰면 section 판정·그리기 항목을 다시 만들고
+    // MaterialRevision을 올린다. 그림자 깊이에 닿는 값만 바뀌었으면 MaterialRevision만 올린다. 판정
+    // 문맥이 바뀌었으면 모든 행을 다시 만든다. 켜진 WPO나 최대 WPO 변위가 바뀐 행은 변경 행이
+    // 된다(53.5절). applying은 지금 적용하는 장면인가다. 참이면 이번 변경 행 목록에, 거짓이면(같은
     // 프레임에 먼저 적용을 끝낸 장면도) 다음 적용의 목록에 넣는다.
-    void RebuildRowsUsing(Span<const RenderMaterialId> changed,
-                          const RenderMaterialTable& materials, bool applying) noexcept;
+    void ApplyMaterialChanges(const RenderMaterialTable& materials, bool applying) noexcept;
 
     // 라이트맵 atlas 테이블이다(30.6.3절 — 렌더러가 장면을 만들 때 준다, 장면보다 오래 산다).
     // 없으면 라이트맵을 가진 인스턴스 추가는 계약 위반이다.
@@ -372,6 +384,13 @@ public:
     // 않는다. 그림자 캐시의 정적 시전 서명이 쓴다(43.5c절 BW3a).
     uint64 ShapeFrame(uint32 row) const noexcept {
         return shapeFrame_[row];
+    }
+
+    // 행이 쓰는 머티리얼 때문에 그림자 깊이가 달라질 수 있을 때마다 오르는 번호다(45.2.11절 TNR1c0
+    // — ApplyMaterialChanges). 행을 다시 써도 되돌아가지 않는다. ShapeFrame과 함께 그림자 캐시의
+    // 정적 시전 서명이 쓴다.
+    uint64 MaterialRevision(uint32 row) const noexcept {
+        return materialRevision_[row];
     }
 
     // 행의 그리기 항목이다(Draw section마다 pass별 — section 순, 같은 section 안은 PositionDepth·
@@ -704,6 +723,7 @@ private:
     Array<bool> negativeDeterminant_;
     Array<uint64> dirtyFrame_;
     Array<uint64> shapeFrame_;
+    Array<uint64> materialRevision_;
     // 변환 갱신을 받은 마지막 프레임이다(같은 프레임 두 번째 갱신 구분, 직전 이동 목록 판정).
     Array<uint64> transformFrame_;
     // teleport 갱신을 받은 마지막 프레임이다(그 프레임 동안 이전 = 현재).

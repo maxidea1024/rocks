@@ -21,11 +21,42 @@ namespace rocks::render {
 // RadiaProbeCompositeCompute·RadiaProbeFilterCompute·RadiaProbeIrradianceCompute — 5절,
 // RadiaProbeRoughCompute — 37.5o절 4.1,
 // RadiaProbeIntegrateCompute·RadiaGatherTemporalCompute — 6절,
-// RadiaShortRangeOcclusionCompute — 37.5n절 7, RadiaReflection…Compute 여덟 — 37.5o절 5·6). CS마다
+// RadiaShortRangeOcclusionCompute — 37.5n절 7, RadiaReflection…Compute 여덟 — 37.5o절 5·6,
+// RayTracedGi…Compute 다섯 — Docs/Design/RayScene 9.3절). CS마다
 // 저마다 일부만 쓴다. 이름이 …Target인 것은 앞의 같은 자원을 쓰는 view다. 장면 색과 조도의 짝
 // 샘플러는 bilinear clamp, surface cache 둘은 point clamp, 거리장은 bilinear clamp다.
 ROCKS_SHADER_PARAMETERS(Name = "RadiaProbe")
 struct alignas(16) RadiaProbeParameters {
+    // 하드웨어 광선 추적의 장면(TLAS, 구획 테이블, 삼각형 테이블 — RayTracing/RaySceneCommon.rsh)과
+    // GPU Scene 항목이다. 거리장 대신 광선을 쏘는 CS 셋(RadiaProbeRayTraceCompute·
+    // RadiaReflectionRayTraceCompute·RadiaShortRangeRayOcclusionCompute)만 읽는다.
+    GraphBufferSrvParameter<shader::ShaderAccelerationStructure> rayScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> rayGeometries;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayTriangles;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> gpuSceneInstances;
+    // 광선 CS를 나눈 두 단계 사이의 히트 기록, 자리, 빛이다(Docs/Design/RayScene 8.4.2절). 앞
+    // 단계가 둘을 쓰고 뒤 단계가 셋을 읽는다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHits;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHitPlaces;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHitLights;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitsOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitPlacesOutput;
+    // 광선 추적 GI(Docs/Design/RayScene 9.3절)의 첫 광선과 빛, 광선마다의 표본(배치는
+    // RayTracing/RayTracedGiReservoir.rsh)이다.
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayPathsOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitLightsOutput;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderUint4>> rayTracedGiSamples;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> rayTracedGiRadiance;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderUint4>>
+        rayTracedGiPreviousSamples;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>>
+        rayTracedGiPreviousRadiance;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderUint4, shader::ShaderImageRgba32ui>>
+        rayTracedGiSamplesTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        rayTracedGiRadianceTarget;
     // 화면의 표면이다. Forward+에는 GBuffer가 없다(RadiaProbeFlagGBuffer가 꺼져 있다).
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> gbufferA;

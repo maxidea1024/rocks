@@ -44,6 +44,7 @@ constexpr uint32 OpDecorate = 71;
 constexpr uint32 OpImageQuerySizeLod = 103;
 constexpr uint32 OpImageQuerySize = 104;
 constexpr uint32 OpDecorateId = 332;
+constexpr uint32 OpTypeAccelerationStructure = 5341;
 constexpr uint32 OpDecorateString = 5632;
 constexpr uint32 OpMemberDecorateString = 5633;
 
@@ -387,6 +388,7 @@ private:
         case OpTypeArray:
         case OpTypeRuntimeArray:
         case OpTypeStruct:
+        case OpTypeAccelerationStructure:
             if (count >= 2) {
                 return types_.TryPushBack(index);
             }
@@ -810,6 +812,10 @@ private:
             return true;
         case OpTypeSampler:
             kind = RewriteKind::Sampler;
+            return true;
+        case OpTypeAccelerationStructure:
+            // 장치 slot은 버퍼 읽기 view와 같다(Docs/Design/RayScene 3장).
+            kind = RewriteKind::StorageBuffer;
             return true;
         default:
             return false;

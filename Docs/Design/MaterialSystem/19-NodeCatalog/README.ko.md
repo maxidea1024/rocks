@@ -166,14 +166,14 @@ UE는 형식·플랫폼에 따라 갈리는 스위치를 플랫폼별 번역 때
 | `MPQ-VirtualTexture` | 가상 텍스처 page table 바인딩(RVT·메시 페인트·머티리얼 캐시 공용) | `RuntimeVirtualTextureSample`·`…SampleParameter`, `MeshPaintTextureObject`, `MaterialCacheOutput`, 속성 `relaxVirtualTextureRestrictions` | 가상 텍스처 단계(TextureStreaming 후속) |
 | `MPQ-ExternalTexture` | 외부(영상) 텍스처 자원 종류 | 핀 타입 `TextureExternal`(UE `MCT_TextureExternal`) | 미디어 단계 |
 | `MPQ-Font` | 미리 구운 Font 에셋·페이지 텍스처 | `FontSample`·`FontSampleParameter` | [글꼴](../../Font/07-Consumers.ko.md) FT7 |
-| `MPQ-SpecularProfile` | specular profile 에셋(`SpecularProfile.h:73`) | `SurfaceSlab` 속성 | Renderer 단계 |
 | `MPQ-NeuralProfile` | neural profile 에셋(`NeuralProfile.h:140`) | 머티리얼 속성 `neuralProfile`(19.9절) | 추론 백엔드 |
 | `MPQ-PhysicalMaterial` | 물리 재질·마스크 에셋(PhysicsModule) | 머티리얼 속성 `physicalMaterialMask`·`renderTracePhysicalMaterials`·인스턴스 `physicalMaterialMap`(텍셀 재질 — `physicalMaterial`·인스턴스 override는 개정 66에서 구현, 물리 PH7b1a) | [물리 모듈](../../PhysicsModule/README.ko.md) |
 | `MPQ-VirtualizedGeometry` | 가상화 geometry·테셀레이션 pass | 속성 displacement·tessellation·override 머티리얼(19.9절) | 후속(스펙 없음) |
-| `MPQ-ColoredTransmittance` | dual-source blending 반투명 경로(장치·형식의 dual-source 블렌드는 Renderer 32.12절 RS9d1에서 끝났고, 투명 pass의 색 투과 갈래가 남았다) | 블렌드 모드 `TranslucentColoredTransmittance`, `SurfaceUnlit` 핀 `TransmittanceColor` | [LayeredSurface](../../LayeredSurface.ko.md) LS3(LS-X2) |
 
 충족되어 표에서 뺀 선행이다. 이름은 다시 쓰지 않는다.
 - `MPQ-ToonShading`(Toon shading model과 profile 에셋 — `SurfaceToon`): [ToonShading](../../ToonShading.ko.md)이 구현했다(개정 162).
+- `MPQ-SpecularProfile`(specular profile 에셋 — `SurfaceSlab` 속성): [LayeredSurface 12.3절](../../LayeredSurface/12-Features.ko.md)이 구현했다(개정 181).
+- `MPQ-ColoredTransmittance`(색 투과 반투명 — 블렌드 모드 `TranslucentColoredTransmittance`, `SurfaceUnlit` 핀 `TransmittanceColor`): [LayeredSurface 10장](../../LayeredSurface/10-Forward.ko.md) LS3이 그린다(개정 182).
 - `MPQ-LightBake`(정적 조명 굽기 도구 — 머티리얼 속성 `lightBakeSettings`·인스턴스 `lightBakeOverrides`, 19.11·19.12절): [Ignis](../../Ignis/README.ko.md) IG4a5가 읽는다.
 
 #### 19.4.2 원본 공급 interface(`src:`)
@@ -202,7 +202,7 @@ lowering(펼치기·layout 결합·커브 구간식)은 이 interface 위에서 
 
 ### 19.5 이름 규칙
 
-- 노드 종류 id는 `Material.<이름>`이다(NodeGraph 권장 형식). 플러그인 노드는 그 모듈 이름을 접두로 쓴다(`Landscape.LayerBlend`). 19.6.29절 접두는 가칭이다. 모듈 스펙이 Rocks 모듈 이름을 정하면 그 이름을 쓴다.
+- 노드 종류 id는 `Material.<이름>`이다(NodeGraph 권장 형식). 플러그인 노드는 그 모듈 이름을 접두로 쓴다. 노드 모듈이 런타임 기능 모듈과 나뉘어 있으면 기능 모듈의 이름을 쓸 수 있다(`Terrain.LayerBlend` — 등록하는 모듈은 `TerrainMaterial`). 19.6.29절 접두는 가칭이다. 모듈 스펙이 Rocks 모듈 이름을 정하면 그 이름을 쓴다.
 - id는 PascalCase이고 약어도 단어로 쓴다(`HsvToRgb`·`Ddx`·`ParticleSubUv`·`DecalBufferTexture`).
 - UE 접두 `MaterialExpression`은 뗀다. UE 좌표 접미 `WS`도 뗀다. Rocks 노드의 world 공간은 기본이고, 공간을 고를 수 있는 노드는 속성으로 고른다(`CameraPositionWS` → `CameraPosition`).
 - UE 제품·기능 상표는 기능 이름으로 바꾼다.
@@ -230,7 +230,7 @@ lowering(펼치기·layout 결합·커브 구간식)은 이 interface 위에서 
   - Lightmass → 기능 이름 Light Bake(EditorMetadata 5.19절과 같다): 핀 표시 이름 "Light Bake", "Missing input Light Bake".
   - 필드 표시 이름도 같다: `virtualizedGeometryOverride`는 "Polyte Override Material"(UE "Nanite Override Material")이다.
   - 화면에 나오지 않는 대응은 그대로 둔다: 핀 키(UE 입력 이름 `Nanite`·`Lightmass` — UE 에셋 변환이 잇는 이름), 메뉴 검색 keywords의 UE 클래스 이름(`NaniteReplace` — UE 사용자가 옛 이름으로 노드를 찾는 길), 근거 주석.
-  - 지형 노드 `Landscape.*`의 id·범주는 지형 스펙이 `Terrain.*`로 등록할 때(지형 01장·TN5) 바뀐다. 그 전에는 등록되지 않는 Plugin 행이라 화면에 나오지 않는다.
+  - 지형 노드는 `TerrainMaterial` 모듈이 `Terrain.*`로 등록한다(지형 14.6.3절). 범주는 "Terrain"이다.
 - UE 클래스 이름은 19.6절 표, 19.9–19.12절 대응표, 근거에만 쓴다.
 
 ### 19.6 노드 표

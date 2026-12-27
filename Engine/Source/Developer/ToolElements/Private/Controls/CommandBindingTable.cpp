@@ -5,6 +5,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
+#include <Localization/TextSort.h>
 #include <ToolElements/PropertyGrid/PropertyGridConstants.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
@@ -88,29 +89,25 @@ StringView SortText(const Command& command) noexcept {
     return command.bundle.IsEmpty() ? command.label.View() : command.bundle.View();
 }
 
-// a가 b 앞이면 true다(범주 → 기본 글자 → 이름, ASCII 대소문자 무시 — UE 77–126행 — 같으면 등록
-// 순서). 글자는 그 창의 언어로 푼 것이다. 범주 글자가 같아도 범주 Text가 다르면 범주 그룹 순번으로
-// 갈라 한 범주의 명령이 늘 이어지게 한다(머리 행 하나·접기 하나).
+// 명령의 차례다: 범주 → 기본 글자 → 이름(그 창의 언어 순 — Localization 5.11절) → 등록 순서. 범주
+// 글자가 같아도 범주 Text가 다르면 범주 그룹 순번으로 갈라 한 범주의 명령이 늘 이어지게 한다(머리
+// 행 하나·접기 하나). UE FChordSort(77–126행)는 대소문자를 무시한 글자 순이다.
 template <typename Command>
-bool SortsBefore(const Command& a, const Command& b) noexcept {
-    if (const int category = CompareIgnoringAsciiCase(a.category.View(), b.category.View());
-        category != 0) {
-        return category < 0;
+Result<void> AppendCommandKey(const Command& command, ShownTextKey& key) noexcept {
+    auto added = key.Append(command.category.View());
+    if (added) {
+        added = key.AppendNumber(command.categoryGroup);
     }
 
-    if (a.categoryGroup != b.categoryGroup) {
-        return a.categoryGroup < b.categoryGroup;
+    if (added) {
+        added = key.Append(SortText(command));
     }
 
-    if (const int primary = CompareIgnoringAsciiCase(SortText(a), SortText(b)); primary != 0) {
-        return primary < 0;
+    if (added) {
+        added = key.Append(command.label.View());
     }
 
-    if (const int name = CompareIgnoringAsciiCase(a.label.View(), b.label.View()); name != 0) {
-        return name < 0;
-    }
-
-    return a.order < b.order;
+    return added ? key.AppendNumber(command.order) : Move(added);
 }
 
 // 공백으로 낱말을 나눈다(따옴표 안 공백은 낱말 안 — keybind:"Ctrl+Shift S" 같은 입력).
@@ -243,7 +240,9 @@ Result<void> CommandBindingTable::Initialize(float fontSize, BindingManager& bin
         return resolved;
     }
 
-    SortCommands();
+    if (auto sorted = SortCommands(); !sorted) {
+        return sorted;
+    }
 
     auto search = SharedPtr<SearchBox>::TryMake(allocator_, allocator_, shaper_, platform_);
     spacing_ = ResolveSpacing(nullptr);
@@ -391,6 +390,21 @@ void CommandBindingTable::ApplyStyles(const UiHostServices& host) noexcept {
     }
 }
 
+namespace {
+
+// 표의 글자를 푸는 문맥이다(붙지 않았거나 문맥이 없으면 원문).
+TextContextSnapshot BindingTableContext(const UiHostServices* host) noexcept {
+    return host != nullptr && host->TextContext().IsValid() ? host->TextContext()
+                                                            : TextContextSnapshot::Source();
+}
+
+CultureTag BindingTableCulture(const TextContextSnapshot& context) noexcept {
+    const auto culture = CultureTag::Parse(context.Culture());
+    return culture ? culture.Value() : CultureTag();
+}
+
+} // namespace
+
 void CommandBindingTable::ApplyTextContext(const UiHostServices& host) noexcept {
     Element::ApplyTextContext(host);
     if (!list_) {
@@ -409,11 +423,17 @@ void CommandBindingTable::ApplyTextContext(const UiHostServices& host) noexcept 
                      ErrorCodeName(resolved.Error()));
     }
 
-    if (!changed) {
+    // 순서는 글자뿐 아니라 언어에도 달려 있다(번역이 없는 이름도 언어마다 순서가 다르다).
+    if (!changed && BindingTableCulture(BindingTableContext(&host)) == sortedCulture_) {
         return;
     }
 
-    SortCommands();
+    if (auto sorted = SortCommands(); !sorted) {
+        Log::Warning(LogBindingTable,
+                     "The shortcut table could not be sorted for the new language: {Error}",
+                     ErrorCodeName(sorted.Error()));
+    }
+
     if (auto scheduled = ScheduleRebuild(); !scheduled) {
         Log::Warning(LogBindingTable,
                      "The shortcut table could not be rebuilt for the new language: {Error}",
@@ -462,15 +482,16 @@ Result<void> CommandBindingTable::ResolveCommands(bool& changed) noexcept {
     return Result<void>::Success();
 }
 
-void CommandBindingTable::SortCommands() noexcept {
-    // 안정 삽입 정렬이다(명령 수가 적다 — 같은 값은 등록 순서가 마지막 기준이다).
-    for (usize i = 1; i < commands_.Size(); ++i) {
-        for (usize at = i; at > 0 && SortsBefore(commands_[at], commands_[at - 1]); --at) {
-            CommandRef moved = Move(commands_[at]);
-            commands_[at] = Move(commands_[at - 1]);
-            commands_[at - 1] = Move(moved);
-        }
+Result<void> CommandBindingTable::SortCommands() noexcept {
+    // 글자를 푼 언어와 같은 언어로 정렬한다(ResolveDisplayText — 트리 밖이면 원문).
+    const TextContextSnapshot context = BindingTableContext(FindUiHostServices());
+    if (auto sorted = SortByShownText(commands_.View(), context, &AppendCommandKey<CommandRef>);
+        !sorted) {
+        return sorted;
     }
+
+    sortedCulture_ = BindingTableCulture(context);
+    return Result<void>::Success();
 }
 
 bool CommandBindingTable::IsCollapsed(const Text& category) const noexcept {

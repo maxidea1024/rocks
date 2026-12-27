@@ -5,6 +5,7 @@
 namespace rocks::editor {
 
 class AssetEditing;
+class ShellAssetRefresh;
 class ShellAssetSource;
 class ShellSceneConnection;
 
@@ -15,12 +16,19 @@ public:
     ShellUnsavedEditsView(AssetEditing& editing, ShellAssetSource& source,
                           const ShellSceneConnection& scene) noexcept;
 
+    // 저장된 에셋을 viewport에 알리는 쪽이다. 그것이 사라지기 전에 nullptr로 뗀다.
+    void SetAssetRefresh(const ShellAssetRefresh* refresh) noexcept {
+        refresh_ = refresh;
+    }
+
     bool IsEditing() const noexcept override;
     bool IsUpdating() const noexcept override;
+    bool HasShownSaved(AssetId asset,
+                       const PackageFingerprint& fingerprint) const noexcept override;
     Result<void> PrepareCopy(AssetId asset) noexcept override;
     Result<void> UseCopy(AssetId asset, StringView absolutePath) noexcept override;
-    Result<void> UsePreviewCopy(AssetId preview, AssetId original,
-                                StringView absolutePath) noexcept override;
+    Result<void> UsePreviewCopy(AssetId preview, AssetId original, StringView absolutePath,
+                                const AssetCopyUse& use) noexcept override;
     Result<void> UseSaved(AssetId asset) noexcept override;
     bool IsReading(StringView absolutePath) const noexcept override;
     Result<void> Refresh(Span<const AssetId> assets) noexcept override;
@@ -29,6 +37,7 @@ private:
     AssetEditing& editing_;
     ShellAssetSource& source_;
     const ShellSceneConnection& scene_;
+    const ShellAssetRefresh* refresh_ = nullptr;
 };
 
 } // namespace rocks::editor

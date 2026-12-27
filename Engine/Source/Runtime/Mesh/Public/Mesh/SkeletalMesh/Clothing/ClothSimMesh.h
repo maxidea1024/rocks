@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothTargetWeights.h>
@@ -27,15 +29,23 @@ struct ClothSimMesh {
     ROCKS_GENERATED_BODY()
 
     explicit ClothSimMesh(Allocator& allocator) noexcept
-        : positions(allocator), normals(allocator), indices(allocator), weightMaps(allocator),
-          boneData(allocator), selfCollisionVertices(allocator), euclideanTethers(allocator),
-          geodesicTethers(allocator) {
+        : positions(allocator), normals(allocator), indices(allocator),
+#if ROCKS_WITH_EDITOR_DATA
+          colors(allocator),
+#endif
+          weightMaps(allocator), boneData(allocator), selfCollisionVertices(allocator),
+          euclideanTethers(allocator), geodesicTethers(allocator) {
     }
 
     ROCKS_PROPERTY() Array<Vec3> positions;
     ROCKS_PROPERTY() Array<Vec3> normals;
     // 삼각형 목록이다(셋씩).
     ROCKS_PROPERTY() Array<uint32> indices;
+#if ROCKS_WITH_EDITOR_DATA
+    // 정점마다 원본 렌더 정점의 색(8비트 sRGB)이다(UE VertexColors). 비어 있거나 정점 수와 같다.
+    // 마스크 만들기(CopyClothMaskFromVertexColor)만 쓴다.
+    ROCKS_PROPERTY(EditorOnly) Array<Color> colors;
+#endif
     // 대상 오름차순이다.
     ROCKS_PROPERTY() Array<ClothTargetWeights> weightMaps;
     ROCKS_PROPERTY() Array<ClothVertexBones> boneData;

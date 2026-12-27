@@ -523,7 +523,7 @@ TEST(RendererShadows_MaskIsPerView) {
 }
 
 // 동적 그림자를 끈 Stationary 광원은 그림자가 구운 mask뿐이다. 셰이더가 contact shadow를 건너뛰는
-// 표지는 mask를 읽는 view에만 있다.
+// 표지는 mask를 읽는 view에만 있다. light grid가 켠 것을 그림자 view를 붙일 때 다시 더하지 않는다.
 TEST(RendererShadows_MarksMaskOnlyLights) {
     constexpr uint32 MaskOnly = render::ForwardLightFlagMaskOnly;
     for (const bool isDynamic : {false, true}) {

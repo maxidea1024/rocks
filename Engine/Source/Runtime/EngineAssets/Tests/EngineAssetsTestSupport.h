@@ -125,6 +125,12 @@ struct DiskScene {
     bool made = false;
 };
 
+// EngineAssets 모듈의 타입(에셋 그룹 언어 설정)까지 등록한 설정 문맥이다 — 호스트에서는
+// HostSettings가 등록한다. 정의는 EngineAssetsTestSupport.cpp에 있다.
+struct AssetConfigFixture : test::config::ConfigFixture {
+    explicit AssetConfigFixture(const config::ConfigContextOptions& options) noexcept;
+};
+
 // asset.* CVar를 등록하고 쿠킹 루트·프로파일을 넣은 뒤 시작을 마친다(부팅 값 봉인).
 inline bool PrepareSettings(config::ConfigContext& context, StringView root,
                             StringView profile = "Windows") noexcept {

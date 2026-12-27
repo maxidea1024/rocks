@@ -4,6 +4,7 @@
 #include <RendererShaders/RadiaProbeShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
+#include <ShaderCore/ShaderFormatTypes.h>
 #include <ShaderCore/ShaderParameterLayout.h>
 #include <ShaderCore/ShaderPermutation.h>
 #include <ShaderCore/ShaderType.h>
@@ -55,6 +56,13 @@ inline constexpr shader::ShaderTypeDesc ProbeFieldTraceComputeDesc =
     MakeType(RadiaProbeFieldTraceComputeType, "/Engine/Private/Radia/RadiaProbeFieldTrace.rsf",
              shader::ShaderStageCompute, ProbeTraceLayouts);
 
+inline constexpr shader::ShaderTypeDesc ProbeRayTraceComputeDesc =
+    MakeStagedRayType(RadiaProbeRayTraceComputeType, "/Engine/Private/Radia/RadiaProbeRayTrace.rsf",
+                      ProbeTraceLayouts);
+inline constexpr shader::ShaderTypeDesc ReflectionRayTraceComputeDesc =
+    MakeStagedRayType(RadiaReflectionRayTraceComputeType,
+                      "/Engine/Private/Radia/RadiaReflectionRayTrace.rsf", ProbeTraceLayouts);
+
 inline constexpr shader::ShaderTypeDesc ProbeCompositeComputeDesc =
     MakeType(RadiaProbeCompositeComputeType, "/Engine/Private/Radia/RadiaProbeComposite.rsf",
              shader::ShaderStageCompute, ProbeLayouts);
@@ -78,6 +86,9 @@ inline constexpr shader::ShaderTypeDesc GatherTemporalComputeDesc =
 inline constexpr shader::ShaderTypeDesc ShortRangeOcclusionComputeDesc = MakeType(
     RadiaShortRangeOcclusionComputeType, "/Engine/Private/Radia/RadiaShortRangeOcclusion.rsf",
     shader::ShaderStageCompute, ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc ShortRangeRayOcclusionComputeDesc =
+    MakeRayType(RadiaShortRangeRayOcclusionComputeType,
+                "/Engine/Private/Radia/RadiaShortRangeRayOcclusion.rsf", ProbeLayouts);
 
 inline constexpr shader::ShaderTypeDesc ReflectionTilesComputeDesc =
     MakeType(RadiaReflectionTilesComputeType, "/Engine/Private/Radia/RadiaReflectionTiles.rsf",
@@ -103,5 +114,24 @@ inline constexpr shader::ShaderTypeDesc ReflectionTemporalComputeDesc = MakeType
 inline constexpr shader::ShaderTypeDesc ReflectionSpatialComputeDesc =
     MakeType(RadiaReflectionSpatialComputeType, "/Engine/Private/Radia/RadiaReflectionSpatial.rsf",
              shader::ShaderStageCompute, ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc SceneDepthComputeDesc =
+    MakeType(RadiaSceneDepthComputeType, "/Engine/Private/Radia/RadiaSceneDepth.rsf",
+             shader::ShaderStageCompute, ProbeLayouts);
+
+// 광선 추적 GI다(Docs/Design/RayScene 9.3절). 광선을 쏘는 것은 하나뿐이지만 광선을 추적하지 못하는
+// 형식에서는 모두 쓸 곳이 없다.
+inline constexpr shader::ShaderTypeDesc RayTracedGiRaysComputeDesc = MakeRayType(
+    RayTracedGiRaysComputeType, "/Engine/Private/RayTracing/RayTracedGiRays.rsf", ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc RayTracedGiTemporalComputeDesc =
+    MakeRayType(RayTracedGiTemporalComputeType,
+                "/Engine/Private/RayTracing/RayTracedGiTemporal.rsf", ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc RayTracedGiSpatialComputeDesc =
+    MakeRayType(RayTracedGiSpatialComputeType, "/Engine/Private/RayTracing/RayTracedGiSpatial.rsf",
+                ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc RayTracedGiIntegrateComputeDesc =
+    MakeRayType(RayTracedGiIntegrateComputeType,
+                "/Engine/Private/RayTracing/RayTracedGiIntegrate.rsf", ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc RayTracedGiFilterComputeDesc = MakeRayType(
+    RayTracedGiFilterComputeType, "/Engine/Private/RayTracing/RayTracedGiFilter.rsf", ProbeLayouts);
 
 } // namespace rocks::render::radia

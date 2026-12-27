@@ -371,11 +371,12 @@ Result<void> LaneUiRenderer::SetMaterialQuality(material::MaterialQualityLevel q
 
 void LaneUiRenderer::ClearMaterials() noexcept {
     // 렌더 lane 표는 이 발급자의 id·allocator로 만든 행을 쥔다 — 남김없이 지운다(새 발급자가
-    // generation 1부터 쓴다). 게시 실패는 lane이 이미 멈춘 경우다(표는 UiLaneRenderer와 함께
-    // 사라진다 — 그때까지 이 allocator가 살아 있어야 한다, LaneUiRenderer 수명 계약).
+    // generation 1부터 쓴다). lane이 이미 멈췄으면(ShuttingDown) 지울 것이 없다. 표는
+    // UiLaneRenderer와 함께 사라진다(그때까지 이 allocator가 살아 있어야 한다 — LaneUiRenderer 수명
+    // 계약).
     if (auto posted =
             lane_.PostResource(detail::UiMaterialClearTask{&laneRenderer_}, &ClearMaterialsOnLane);
-        !posted) {
+        !posted && posted.Error() != ErrorCode::ShuttingDown) {
         Log::Warning(LogUiLaneMaterial,
                      "UI materials could not be cleared on the render lane ({Error})",
                      ErrorCodeName(posted.Error()));

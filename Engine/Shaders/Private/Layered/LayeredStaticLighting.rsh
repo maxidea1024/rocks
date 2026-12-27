@@ -3,9 +3,10 @@
 // LayeredSurfaceFromClosures.rsh 뒤에 include한다. 색은 조명 pass의 하늘 확산(LayeredSlabSky.rsh)과 같다.
 //
 // 사용 예:
-//   const LayeredPlacedClosures placed = PlaceLayeredClosures(closures, frame);
+//   const LayeredSurfaceClosures surface =
+//       SummarizeLayeredClosures(closures, PlaceLayeredClosures(closures, frame));
 //   const LayeredStaticLightingResult lighting =
-//       LayeredStaticLighting(placed, inputs.cameraVector, saturate(closures.ambientOcclusion), source);
+//       LayeredStaticLighting(surface, inputs.cameraVector, saturate(closures.ambientOcclusion), source);
 #pragma once
 
 #include "/Engine/Generated/RendererShaders/MeshPassParameters.rsh"
@@ -35,20 +36,21 @@ struct LayeredClosureStaticLighting {
 };
 
 LayeredClosureStaticLighting EvaluateLayeredClosure(LayeredSlab slab, float3 normal, bool complexPixel,
-                                                    float3 complexScatterColor, float3 cameraVector, float materialAo,
+                                                    float3 scatterColor, float3 cameraVector, float materialAo,
                                                     StaticLightingSample fetched) {
+    // MFP로 산란하는 closure는 한 겹이어도 해독 pass가 무게를 곱한 확산색을 base color로 둔다.
+    const bool usesScatterColor = complexPixel || LayeredScatterKind(slab.state) == LayeredScatterDiffusion;
     ShadingParameters shading = LayeredClosureShading(slab, normal);
 #if !CLEAR_COAT_BOTTOM_NORMAL
     shading.clearCoatBottomNormal = normal;
 #endif
     ApplyViewModeShadingOverride(shading);
     LayeredClosureStaticLighting result;
-    result.scatters =
-        LayeredScatterKind(slab.state) == LayeredScatterProfile && (viewFlags & SubsurfaceViewScattering) != 0u;
+    result.scatters = LayeredScattersOnScreen(slab) && (viewFlags & SubsurfaceViewScattering) != 0u;
     float3 weight = slab.weight;
     if (result.scatters) {
         // 재합성 pass가 해독 pass의 base color를 곱하므로 그 색을 뺀다(조명 pass와 같은 식).
-        shading.diffuseColor = LayeredScatterDiffuseColor(slab, complexPixel ? complexScatterColor : shading.baseColor);
+        shading.diffuseColor = LayeredScatterDiffuseColor(slab, usesScatterColor ? scatterColor : shading.baseColor);
         weight = float3(1.0, 1.0, 1.0);
     }
 
@@ -73,41 +75,40 @@ LayeredClosureStaticLighting EvaluateLayeredClosure(LayeredSlab slab, float3 nor
     return result;
 }
 
-// 해독 pass가 여러 겹 화소의 GBuffer base color로 두는 산란 색이다(LayeredGBufferFromPixel.rsh의
-// LayeredApproximateSurface). 산란 profile closure가 없으면 쓰지 않는다.
-float3 LayeredComplexScatterColor(LayeredPlacedClosures placed) {
+// 해독 pass가 GBuffer base color로 두는 산란 색이다(LayeredGBufferFromPixel.rsh — 여러 겹이거나 MFP로 산란하는 화소).
+// 화면 공간 산란을 거치는 closure가 없으면 쓰지 않는다.
+float3 LayeredSurfaceScatterColor(PlacedLayeredClosures placed) {
     float3 color = float3(0.0, 0.0, 0.0);
     [unroll]
     for (uint index = 0u; index < MATERIAL_LAYERED_CLOSURES; ++index) {
         const LayeredSlab slab = placed.slabs[index];
-        const bool scatters = LayeredScatterKind(slab.state) == LayeredScatterProfile;
-        color += scatters ? slab.weight * slab.diffuseAlbedo : float3(0.0, 0.0, 0.0);
+        color += LayeredScattersOnScreen(slab) ? slab.weight * slab.diffuseAlbedo : float3(0.0, 0.0, 0.0);
     }
 
     return saturate(color);
 }
 
 // materialAo는 머티리얼 AO(0–1)다. 텍스처는 여기서 한 번만 읽으므로 분기 밖에서 부른다.
-LayeredStaticLightingResult LayeredStaticLighting(LayeredPlacedClosures placed, float3 cameraVector, float materialAo,
+LayeredStaticLightingResult LayeredStaticLighting(LayeredSurfaceClosures surface, float3 cameraVector, float materialAo,
                                                   StaticLightingSource source) {
     const StaticLightingSample fetched = SampleStaticLighting(source);
     float3 color = float3(0.0, 0.0, 0.0);
     float scatter = 0.0;
     float irradiance = 0.0;
     float weightSum = 0.0;
-    const bool complexPixel = placed.kind == LayeredKindComplex;
-    const float3 complexScatterColor = LayeredComplexScatterColor(placed);
+    const bool complexPixel = surface.kind == LayeredKindComplex;
+    const float3 scatterColor = LayeredSurfaceScatterColor(surface.placed);
 #if MATERIAL_LAYERED_CLOSURES > 1
     [loop]
 #else
     [unroll]
 #endif
     for (uint index = 0u; index < MATERIAL_LAYERED_CLOSURES; ++index) {
-        const LayeredSlab slab = placed.slabs[index];
+        const LayeredSlab slab = surface.placed.slabs[index];
         if (any(slab.weight > 0.0)) {
             const LayeredClosureStaticLighting closure =
-                EvaluateLayeredClosure(slab, placed.bases.normals[LayeredBasisIndex(slab.state)],
-                                       complexPixel, complexScatterColor, cameraVector, materialAo, fetched);
+                EvaluateLayeredClosure(slab, surface.placed.bases.normals[LayeredBasisIndex(slab.state)],
+                                       complexPixel, scatterColor, cameraVector, materialAo, fetched);
             const float weight = Luminance(slab.weight);
             color += closure.diffuse + closure.fuzz;
             scatter += closure.scatters ? Luminance(closure.diffuse) : 0.0;

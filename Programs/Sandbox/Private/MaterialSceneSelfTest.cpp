@@ -14,6 +14,7 @@
 #include "MaterialSceneDepthOfField.h"
 #include "MaterialSceneCustomDepth.h"
 #include "MaterialSceneLayered.h"
+#include "MaterialSceneLayeredRadia.h"
 #include "MaterialSceneSky.h"
 #include "MaterialSceneSkyValues.h"
 #include "MaterialSceneToon.h"
@@ -30,19 +31,39 @@
 #include "MaterialScenePostMaterials.h"
 #include "MaterialSceneRadiaCards.h"
 #include "MaterialSceneRadiaGather.h"
+#include "MaterialScenePathDecals.h"
+#include "MaterialScenePathDenoiser.h"
+#include "MaterialScenePathTracing.h"
+#include "MaterialScenePathTranslucency.h"
+#include "MaterialScenePathVolume.h"
+#include "MaterialSceneRadiaHitLighting.h"
+#include "MaterialSceneRadiaLeak.h"
 #include "MaterialSceneRadiaSmoke.h"
 #include "MaterialSceneRadiaWorldProbes.h"
 #include "MaterialSceneRadiaLighting.h"
+#include "MaterialSceneRayHit.h"
+#include "MaterialSceneRayMask.h"
+#include "MaterialSceneRayShadow.h"
 #include "MaterialSceneRibbons.h"
 #include "MaterialSceneShadingModels.h"
 #include "MaterialSceneShadowQuality.h"
 #include "MaterialSceneSimpleElements.h"
 #include "MaterialSceneSkinned.h"
 #include "MaterialSceneSkinnedCloth.h"
+#include "MaterialSceneSparseVolume.h"
 #include "MaterialSceneSubsurfaceBurley.h"
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
 #include "MaterialSceneShadowCache.h"
+#include "MaterialSceneTerrain.h"
+#include "MaterialSceneTerrainBlend.h"
+#include "MaterialSceneTerrainContent.h"
+#include "MaterialSceneTerrainDisplay.h"
+#include "MaterialSceneTerrainOcclusion.h"
+#include "MaterialSceneTerrainPick.h"
+#include "MaterialSceneTerrainRay.h"
+#include "MaterialSceneTerrainVoxel.h"
+#include "MaterialSceneTerrainWorld.h"
 #include "MaterialSceneSkyTimeSlice.h"
 #include "MaterialSceneBakedTranslucency.h"
 #include "MaterialSceneVolumeLightmap.h"
@@ -147,6 +168,8 @@
 #include <Renderer/SceneSupply.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SuperResolutionUpscaler.h>
+#include <Renderer/TerrainFrame.h>
+#include <Renderer/TerrainSharedGeometry.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Task/WorkerScheduler.h>
 #include <Texture/Texture.generated.h>
@@ -351,6 +374,16 @@ enum class TestMaterial : uint8 {
     LayerProfile,
     LayerProfileB,
     LayerProfileMix,
+    // 장면 LS의 반투명 판 넷(10.5절 LS3)이다: 색 투과와 회색 투과 부피, Unlit 투과, 절반 덮은 slab.
+    LayerGlass,
+    LayerGlassGrey,
+    UnlitTransmittance,
+    LayerHalfLit,
+    // 장면 LS의 산란 벽과 거친 굴절 벽(11.4절 LS4), 글린트·specular profile 벽(12.4절 LS5)이다.
+    LayerScatter,
+    LayerRough,
+    LayerGlint,
+    LayerSpecularProfile,
     // Toon 재질 둘(ToonShading TO5 — TestContentLayered, 장면 TN만 쓴다): 비금속과 금속이다.
     ToonLit,
     ToonMetal,
@@ -398,6 +431,15 @@ enum class TestMaterial : uint8 {
     PolyteMasked,
     PolyteOffset,
     PolyteMotion,
+    // 장면 PA(경로 추적 — RayScene 10.14.8절)의 색 있는 유리와 물이다.
+    PathGlass,
+    PathWater,
+    // 같은 장면의 데칼(10.15.5절)이다.
+    DecalAlphaComposite,
+    // 같은 장면의 빛을 흡수하지 않는 거친 판(12.8절)이다.
+    PathRoughMetal,
+    PathWhite,
+    PathRoughGlass,
     Count
 };
 
@@ -526,6 +568,14 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_LayerProfile",
     "/Game/Materials/M_LayerProfileB",
     "/Game/Materials/M_LayerProfileMix",
+    "/Game/Materials/M_LayerGlass",
+    "/Game/Materials/M_LayerGlassGrey",
+    "/Game/Materials/M_UnlitTransmittance",
+    "/Game/Materials/M_LayerHalfLit",
+    "/Game/Materials/M_LayerScatter",
+    "/Game/Materials/M_LayerRough",
+    "/Game/Materials/M_LayerGlint",
+    "/Game/Materials/M_LayerSpecularProfile",
     "/Game/Materials/M_ToonLit",
     "/Game/Materials/M_ToonMetal",
     "/Game/Materials/M_SkyDome",
@@ -555,7 +605,13 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_PolyteAttributes",
     "/Game/Materials/M_PolyteMasked",
     "/Game/Materials/M_PolyteOffset",
-    "/Game/Materials/M_PolyteMotion"};
+    "/Game/Materials/M_PolyteMotion",
+    "/Game/Materials/M_PathGlass",
+    "/Game/Materials/M_PathWater",
+    "/Game/Materials/M_DecalAlphaComposite",
+    "/Game/Materials/M_PathRoughMetal",
+    "/Game/Materials/M_PathWhite",
+    "/Game/Materials/M_PathRoughGlass"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -588,6 +644,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.5f, 0.25f, 0.125f}, {0.2f, 0.6f, 0.4f},   {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
     {0.9f, 0.2f, 0.1f},    {0.9f, 0.2f, 0.1f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
@@ -595,7 +653,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.25f, 0.5f, 0.75f},
     {0.1f, 0.4f, 0.9f},    {0.1f, 0.4f, 0.9f},    {0.25f, 0.5f, 0.75f}, {0.25f, 0.5f, 0.75f},
     {0.5f, 0.25f, 1.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1744,9 +1803,24 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
-          profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 137, "LoadedContent initializes one array per material");
+          profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator),
+          specularProfileAdds(allocator) {
+        static_assert(TestMaterialCount == 151, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -1781,6 +1855,11 @@ struct LoadedContent {
     AssetId toonProfileAsset;
     Array<render::RenderToonProfileAdd> toonProfileAdds;
     uint32 toonProfileCounts[TestMaterialCount] = {};
+    // 같은 규칙의 specular profile(SPR_LayerTint — LayeredSurface 12.5절 LS5c)이다.
+    SharedPtr<SpecularProfileRenderData> specularProfile;
+    AssetId specularProfileAsset;
+    Array<render::RenderSpecularProfileAdd> specularProfileAdds;
+    uint32 specularProfileCounts[TestMaterialCount] = {};
     render::RenderSubsurfaceProfileId profileIds[TestMaterialCount][MaxTestMaterialProfiles] = {};
     uint32 profileCounts[TestMaterialCount] = {};
     // 프로젝트 쿠킹 매니페스트의 ClearCoat 아래 법선 설정이다(Renderer 32.4절 RS9a2 — 렌더러
@@ -1811,10 +1890,35 @@ constexpr usize TestContentProfileCount = 3;
 
 // LoadedContent::toonProfile의 렌더러 id다.
 constexpr render::RenderToonProfileId TestToonProfileId{SlotHandle{0, 1}};
+// LoadedContent::specularProfile의 렌더러 id다.
+constexpr render::RenderSpecularProfileId TestSpecularProfileId{SlotHandle{0, 1}};
 
 // LoadedContent::profiles 위치의 렌더러 profile id다.
 render::RenderSubsurfaceProfileId ProfileIdAt(usize position) noexcept {
     return render::RenderSubsurfaceProfileId{SlotHandle{static_cast<uint32>(position), 1}};
+}
+
+// 시험 머티리얼이 모두 함께 쓰는 profile 하나를 content의 칸에 넣는다. override가 있거나 다른
+// profile을 쓰면 원인을 찍고 거짓이다.
+template <class RenderData>
+bool ShareTestProfile(uint32 index, const char* kind, const Array<AssetId>& assets,
+                      const Array<SharedPtr<RenderData>>& profiles, AssetId override,
+                      AssetId& sharedAsset, SharedPtr<RenderData>& shared, uint32& count) noexcept {
+    if (!override.IsNull() || assets.Size() > 1 ||
+        (!assets.IsEmpty() && shared && sharedAsset != assets[0])) {
+        printf("    material %s needs %zu %s profiles (override %s) - the test host takes one "
+               "profile shared by every material and no override\n",
+               MaterialPaths[index], assets.Size(), kind, override.IsNull() ? "none" : "set");
+        return false;
+    }
+
+    if (!assets.IsEmpty() && !shared) {
+        shared = profiles[0];
+        sharedAsset = assets[0];
+    }
+
+    count = static_cast<uint32>(assets.Size());
+    return true;
 }
 
 // 머티리얼 object(시험 머티리얼 index)의 profile 테이블을 월드 경로와 같은 규칙으로 풀어
@@ -1833,9 +1937,10 @@ bool LoadMaterialProfiles(ObjectRegistry& registry, const ObjectAccessContext& a
         return false;
     }
 
-    if (auto built = BuildMaterialProfileTable(registry, access, tables.subsurfaceProfiles.View(),
-                                               tables.toonProfiles.View(), object, table);
-        !built) {
+    const MaterialProfileHandles handles{tables.subsurfaceProfiles.View(),
+                                         tables.toonProfiles.View(),
+                                         tables.specularProfiles.View()};
+    if (auto built = BuildMaterialProfileTable(registry, access, handles, object, table); !built) {
         printf("    material %s profile table failed to build (%s)\n", MaterialPaths[index],
                ErrorCodeName(built.Error()));
         return false;
@@ -1867,23 +1972,12 @@ bool LoadMaterialProfiles(ObjectRegistry& registry, const ObjectAccessContext& a
 
     content.profileCounts[index] = static_cast<uint32>(table.assets.Size());
 
-    if (!table.toonOverride.IsNull() || table.toonAssets.Size() > 1 ||
-        (!table.toonAssets.IsEmpty() && content.toonProfile &&
-         content.toonProfileAsset != table.toonAssets[0])) {
-        printf("    material %s needs %zu toon profiles (override %s) - the test host takes one "
-               "profile shared by every material and no override\n",
-               MaterialPaths[index], table.toonAssets.Size(),
-               table.toonOverride.IsNull() ? "none" : "set");
-        return false;
-    }
-
-    if (!table.toonAssets.IsEmpty() && !content.toonProfile) {
-        content.toonProfile = table.toonProfiles[0];
-        content.toonProfileAsset = table.toonAssets[0];
-    }
-
-    content.toonProfileCounts[index] = static_cast<uint32>(table.toonAssets.Size());
-    return true;
+    return ShareTestProfile(index, "toon", table.toonAssets, table.toonProfiles, table.toonOverride,
+                            content.toonProfileAsset, content.toonProfile,
+                            content.toonProfileCounts[index]) &&
+           ShareTestProfile(index, "specular", table.specularAssets, table.specularProfiles,
+                            table.specularOverride, content.specularProfileAsset,
+                            content.specularProfile, content.specularProfileCounts[index]);
 }
 
 // 화면 AO 프레임 수다(30.4절 RS7c1·개정 121·RS7c3): 품질 50의 level 3·1, 품질 100(level 3·셰이더
@@ -2605,6 +2699,10 @@ uint32 FillMaterialAdds(const LoadedContent& content,
         materialDesc.toonProfileCount = toonCount;
         materialDesc.toonProfiles =
             Span<const render::RenderToonProfileId>(&TestToonProfileId, toonCount);
+        const uint32 specularCount = engineDefault ? 0u : content.specularProfileCounts[index];
+        materialDesc.specularProfileCount = specularCount;
+        materialDesc.specularProfiles =
+            Span<const render::RenderSpecularProfileId>(&TestSpecularProfileId, specularCount);
     }
 
     return count;
@@ -3259,12 +3357,22 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                       "masked, WPO and PDO materials have material depth batches");
             }
 
+            const uint64 materialBuilds = gpu.MaterialBuildCount();
+            const uint64 materialValueUpdates = gpu.MaterialValueUpdateCount();
+
             ok = ok && renderer.ApplyFrame(packetB, frame).IsOk() &&
                  gpu.UploadScene(device, handles, idB).IsOk() &&
                  gpu.AddScenePasses(device, handles, graph, cache, idB, outputs, frameRetired)
                      .IsOk() &&
                  outputs.Size() == 3;
             Check(ok, "scene B applies and draws into the same graph");
+            if (ok && frame == swapFrame) {
+                // 텍스처만 바꾼 머티리얼은 셰이더를 다시 열지 않고 묶기만 바꾼다(45.2.11절 TNR1c0).
+                Check(gpu.MaterialBuildCount() == materialBuilds &&
+                          gpu.MaterialValueUpdateCount() == materialValueUpdates + 1,
+                      "a texture swap updates one material's values without rebuilding it");
+            }
+
             if (ok && frame == reflectionCaptureFrame) {
                 // 장면 B는 capture 하나를 이 프레임에 찍는다(packet view 1 + face view 6, 출력은
                 // packet view만).
@@ -5316,12 +5424,27 @@ constexpr uint64 SkinnedSceneExportFrame = FirstFrame + 2;
 constexpr render::RenderSceneId SkinnedSceneId{12, 1, 0};
 constexpr uint32 SkinnedSceneForwardView = 0;
 constexpr uint32 SkinnedSceneDeferredView = 1;
-constexpr uint32 SkinnedSceneViewCount = 2;
-constexpr uint32 SkinnedSceneExports = 7;
+// 광선 추적 장면의 법선과, 히트에서 평가한 표면의 법선을 보는 view다(광선을 쏘는 장치만). 앞의 두
+// view는 광선을 쏘지 않는다.
+constexpr uint32 SkinnedSceneRayView = 2;
+constexpr uint32 SkinnedSceneSurfaceView = 3;
+constexpr uint32 SkinnedSceneMaxViews = 4;
+constexpr uint32 SkinnedSceneRasterExports = 7;
+constexpr uint32 SkinnedSceneMaxExports = SkinnedSceneRasterExports + 2;
 // 기둥·바닥 자리(cm)와 바닥 배율이다.
 constexpr double SkinnedSceneColumnX = 400.0;
 constexpr double SkinnedSceneFloorZ = -60.0;
 constexpr double SkinnedSceneFloorScale = 4.0;
+// 광선만 보는 평면이다. 카메라를 마주 보고, GPU run은 M_Wpo가 올리고 CPU run은 올려 둔다.
+constexpr double SkinnedSceneWpoPlaneScale = 0.6;
+constexpr Vec3d SkinnedSceneWpoPlaneOffset{150.0, -90.0, 0.0};
+constexpr usize SkinnedSceneWpoPlaneVertices = 4;
+
+// 버퍼 하나에 담은 평면의 정점이다. 광선 추적 장면은 정점 stream이 한 버퍼에 있는 메시만 변형한다.
+struct SkinnedSceneWpoPlaneVertex {
+    render::BuiltinVertex base;
+    int8 basis[8] = {};
+};
 
 void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
@@ -5452,11 +5575,39 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     };
     const graphics::BufferUsage vertexUsage =
         graphics::BufferUsage::Vertex | render::MeshBufferReadUsage;
-    auto positionBuffer = MakeBuffer(device, handles, vertexUsage, bytesOf(positions));
-    auto basisBuffer = MakeBuffer(device, handles, vertexUsage, bytesOf(basis));
-    auto uvBuffer = MakeBuffer(device, handles, vertexUsage, bytesOf(uvs));
-    auto indicesBuffer = MakeBuffer(device, handles, vertexUsage, bytesOf(boneIndices));
-    auto weightsBuffer = MakeBuffer(device, handles, vertexUsage, bytesOf(boneWeights));
+    // 쿠킹한 메시처럼 정점 stream들을 한 버퍼에 잇는다.
+    const Span<const uint8> streamBytes[] = {bytesOf(positions), bytesOf(basis), bytesOf(uvs),
+                                             bytesOf(boneIndices), bytesOf(boneWeights)};
+    uint64 streamOffsets[5] = {};
+    Array<uint8> packed(allocator);
+    for (uint32 stream = 0; stream < 5; ++stream) {
+        streamOffsets[stream] = packed.Size();
+        if (!packed.TryResize(packed.Size() + streamBytes[stream].Size())) {
+            Check(false, "scene W packs its vertex streams");
+            return;
+        }
+
+        memcpy(packed.Data() + streamOffsets[stream], streamBytes[stream].Data(),
+               streamBytes[stream].Size());
+    }
+
+    auto vertexBuffer = MakeBuffer(device, handles, vertexUsage, packed.View());
+    const render::BuiltinMeshData planeData =
+        render::GetBuiltinMeshData(render::BuiltinMesh::Plane);
+    SkinnedSceneWpoPlaneVertex planeVertices[SkinnedSceneWpoPlaneVertices];
+    const bool planeFits = planeData.vertices.Size() == SkinnedSceneWpoPlaneVertices;
+    Check(planeFits, "the builtin plane has four vertices");
+    for (usize index = 0; planeFits && index < SkinnedSceneWpoPlaneVertices; ++index) {
+        planeVertices[index].base = planeData.vertices[index];
+        planeVertices[index].basis[0] = SnormByte(1.0);
+        planeVertices[index].basis[3] = SnormByte(1.0);
+        planeVertices[index].basis[6] = SnormByte(1.0);
+        planeVertices[index].basis[7] = SnormByte(1.0);
+    }
+
+    auto wpoPlaneBuffer = MakeBuffer(
+        device, handles, vertexUsage,
+        Span<const uint8>(reinterpret_cast<const uint8*>(planeVertices), sizeof(planeVertices)));
     auto indexBuffer =
         MakeBuffer(device, handles, graphics::BufferUsage::Index | render::MeshBufferReadUsage,
                    bytesOf(geometry.indices));
@@ -5477,47 +5628,44 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
         gpuCloth ? bytesOf(cloth.mappingBytes)
                  : Span<const uint8>(reinterpret_cast<const uint8*>(&morphPlaceholder), 4));
     const auto retireBuffers = [&]() noexcept {
-        const Result<render::RenderHandle>* buffers[] = {
-            &positionBuffer,     &basisBuffer,        &uvBuffer,
-            &indicesBuffer,      &weightsBuffer,      &indexBuffer,
-            &morphOffsetsBuffer, &morphEntriesBuffer, &clothMappingsBuffer};
+        const Result<render::RenderHandle>* buffers[] = {&vertexBuffer,       &wpoPlaneBuffer,
+                                                         &indexBuffer,        &morphOffsetsBuffer,
+                                                         &morphEntriesBuffer, &clothMappingsBuffer};
         for (const Result<render::RenderHandle>* buffer : buffers) {
             if (*buffer) {
                 RetireHandle(device, handles, buffer->Value(), removals);
             }
         }
     };
-    if (!positionBuffer || !basisBuffer || !uvBuffer || !indicesBuffer || !weightsBuffer ||
-        !indexBuffer || !morphOffsetsBuffer || !morphEntriesBuffer || !clothMappingsBuffer) {
+    if (!vertexBuffer || !wpoPlaneBuffer || !indexBuffer || !morphOffsetsBuffer ||
+        !morphEntriesBuffer || !clothMappingsBuffer) {
         Check(false, "scene W uploads its column buffers");
         retireBuffers();
         return;
     }
 
-    const render::RenderBufferRef positionRef{positionBuffer.Value().slot};
-    const render::RenderBufferRef basisRef{basisBuffer.Value().slot};
-    const render::RenderBufferRef uvRef{uvBuffer.Value().slot};
-    const render::RenderBufferRef indicesRef{indicesBuffer.Value().slot};
-    const render::RenderBufferRef weightsRef{weightsBuffer.Value().slot};
+    const render::RenderBufferRef vertexRef{vertexBuffer.Value().slot};
     render::RenderVertexStreamDesc streams[8];
     uint32 streamCount = 0;
-    streams[streamCount++] = {positionRef, 0, 12, graphics::VertexFormat::Float3, 0};
-    streams[streamCount++] = {basisRef, 0, 8, graphics::VertexFormat::Byte4Snorm, 1};
-    streams[streamCount++] = {basisRef, 4, 8, graphics::VertexFormat::Byte4Snorm, 2};
-    streams[streamCount++] = {uvRef, 0, 8, graphics::VertexFormat::Float2, 3};
+    const auto addStream = [&](uint32 stream, uint32 offset, uint32 stride,
+                               graphics::VertexFormat format, uint32 location) noexcept {
+        streams[streamCount++] = {vertexRef, streamOffsets[stream] + offset, stride, format,
+                                  location};
+    };
+    addStream(0, 0, 12, graphics::VertexFormat::Float3, 0);
+    addStream(1, 0, 8, graphics::VertexFormat::Byte4Snorm, 1);
+    addStream(1, 4, 8, graphics::VertexFormat::Byte4Snorm, 2);
+    addStream(2, 0, 8, graphics::VertexFormat::Float2, 3);
     if (skinned) {
-        streams[streamCount++] = {indicesRef, 0, influenceStride, graphics::VertexFormat::UByte4,
-                                  render::RenderMeshBoneIndicesLocation};
-        streams[streamCount++] = {weightsRef, 0, influenceStride,
-                                  graphics::VertexFormat::UByte4Unorm,
-                                  render::RenderMeshBoneWeightsLocation};
+        addStream(3, 0, influenceStride, graphics::VertexFormat::UByte4,
+                  render::RenderMeshBoneIndicesLocation);
+        addStream(4, 0, influenceStride, graphics::VertexFormat::UByte4Unorm,
+                  render::RenderMeshBoneWeightsLocation);
         if (influences > 4) {
-            streams[streamCount++] = {indicesRef, 4, influenceStride,
-                                      graphics::VertexFormat::UByte4,
-                                      render::RenderMeshBoneIndicesExtraLocation};
-            streams[streamCount++] = {weightsRef, 4, influenceStride,
-                                      graphics::VertexFormat::UByte4Unorm,
-                                      render::RenderMeshBoneWeightsExtraLocation};
+            addStream(3, 4, influenceStride, graphics::VertexFormat::UByte4,
+                      render::RenderMeshBoneIndicesExtraLocation);
+            addStream(4, 4, influenceStride, graphics::VertexFormat::UByte4Unorm,
+                      render::RenderMeshBoneWeightsExtraLocation);
         }
     }
 
@@ -5601,14 +5749,31 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
         return;
     }
 
+    const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
+    renderer.SetRaySceneCaps(rayCaps);
+    const bool showsHits = rayCaps.supported && rayCaps.hitMaterials;
+    const uint32 rayViews = (rayCaps.supported ? 1u : 0u) + (showsHits ? 1u : 0u);
+    const uint32 viewCount = SkinnedSceneRayView + rayViews;
+    const uint32 exportCount = SkinnedSceneRasterExports + rayViews;
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderBufferRef wpoPlaneRef{wpoPlaneBuffer.Value().slot};
+    const uint32 planeStride = sizeof(SkinnedSceneWpoPlaneVertex);
+    const uint32 planeBasis = static_cast<uint32>(offsetof(SkinnedSceneWpoPlaneVertex, basis));
+    const render::RenderVertexStreamDesc planeStreams[] = {
+        {wpoPlaneRef, 0, planeStride, graphics::VertexFormat::Float3, 0},
+        {wpoPlaneRef, planeBasis, planeStride, graphics::VertexFormat::Byte4Snorm, 1},
+        {wpoPlaneRef, planeBasis + 4, planeStride, graphics::VertexFormat::Byte4Snorm, 2},
+        {wpoPlaneRef, 12, planeStride, graphics::VertexFormat::Float2, 3}};
+    render::RenderMeshDesc wpoPlaneDesc = MeshDescOf(plane, true);
+    wpoPlaneDesc.streams = planeStreams;
     const render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, columnDesc},
-        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)},
+        {render::RenderMeshId{SlotHandle{2, 1}}, wpoPlaneDesc}};
     // 섹션 머티리얼 없음 — 엔진 기본 머티리얼(두 run이 같은 머티리얼)이다.
     const render::RenderMaterialId noMaterial{};
-    render::RenderInstanceAdd instanceAdds[2];
+    render::RenderInstanceAdd instanceAdds[3];
     instanceAdds[0].id = render::RenderInstanceId{SlotHandle{0, 1}};
     instanceAdds[0].desc.kind =
         skinned ? render::RenderInstanceKind::SkinnedMesh : render::RenderInstanceKind::StaticMesh;
@@ -5620,6 +5785,12 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     instanceAdds[1].desc.localToWorld =
         Mat4d::Scale(Vec3d(SkinnedSceneFloorScale, SkinnedSceneFloorScale, 1.0)) *
         Mat4d::Translation(Vec3d(SkinnedSceneColumnX, 0.0, SkinnedSceneFloorZ));
+    instanceAdds[2].id = render::RenderInstanceId{SlotHandle{2, 1}};
+    instanceAdds[2].desc.mesh = meshAdds[2].id;
+    instanceAdds[2].desc.localToWorld =
+        Place(Vec3d(SkinnedSceneWpoPlaneScale, SkinnedSceneWpoPlaneScale, 1.0),
+              Rotator<double>(90.0, 0.0, 0.0),
+              SkinnedSceneWpoPlaneOffset + Vec3d(0.0, 0.0, skinned ? 0.0 : WpoOffsetZ));
     for (render::RenderInstanceAdd& add : instanceAdds) {
         add.desc.actorWorldPosition = add.desc.localToWorld.GetTranslation();
         add.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
@@ -5631,6 +5802,11 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     const render::RenderMaterialId columnMaterials[] = {columnMaterial, columnMaterial};
     instanceAdds[0].desc.sectionMaterials =
         Span<const render::RenderMaterialId>(columnMaterials, sectionCount);
+    const render::RenderMaterialId wpoPlaneMaterial =
+        MaterialIdOf(skinned ? TestMaterial::Wpo : TestMaterial::LitConstant);
+    instanceAdds[2].desc.sectionMaterials =
+        Span<const render::RenderMaterialId>(&wpoPlaneMaterial, 1);
+    instanceAdds[2].desc.flags = render::RenderInstanceIndirectWhileHidden;
 
     render::RenderLightAdd light;
     light.id = render::RenderLightId{SlotHandle{0, 1}};
@@ -5674,7 +5850,7 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
          cloth.blendWeight, Vec3(1.0f, 1.0f, 1.0f), false},
         {instanceAdds[0].id, Span<const render::RenderClothData>(&clothData[1], 1),
          cloth.blendWeight, Vec3(1.0f, 1.0f, 1.0f), false}};
-    render::ViewDesc views[SkinnedSceneViewCount];
+    render::ViewDesc views[SkinnedSceneMaxViews];
     render::ViewDesc& forward = views[SkinnedSceneForwardView];
     forward.id = render::ViewId{SlotHandle{SkinnedSceneForwardView, 1}};
     forward.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
@@ -5685,17 +5861,24 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     views[SkinnedSceneDeferredView] = forward;
     views[SkinnedSceneDeferredView].id = render::ViewId{SlotHandle{SkinnedSceneDeferredView, 1}};
     views[SkinnedSceneDeferredView].renderPath = render::RenderPath::Deferred;
+    views[SkinnedSceneRayView] = forward;
+    views[SkinnedSceneRayView].id = render::ViewId{SlotHandle{SkinnedSceneRayView, 1}};
+    views[SkinnedSceneRayView].raySceneVisualization = render::RaySceneVisualization::Normals;
+    views[SkinnedSceneSurfaceView] = forward;
+    views[SkinnedSceneSurfaceView].id = render::ViewId{SlotHandle{SkinnedSceneSurfaceView, 1}};
+    views[SkinnedSceneSurfaceView].raySceneVisualization =
+        render::RaySceneVisualization::SurfaceNormal;
     for (uint64 frame = FirstFrame; frame <= SkinnedSceneExportFrame; ++frame) {
         render::RendererFramePacket packet;
         packet.scene = SkinnedSceneId;
-        packet.views = Span<const render::ViewDesc>(views, SkinnedSceneViewCount);
+        packet.views = Span<const render::ViewDesc>(views, viewCount);
         if (frame == FirstFrame) {
             packet.changes.materialAdds =
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
-            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
-            packet.changes.adds = Span<const render::RenderInstanceAdd>(instanceAdds, 2);
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 3);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(instanceAdds, 3);
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
             if (mode == SkinnedSceneMode::GpuPosed || mode == SkinnedSceneMode::GpuMorph ||
                 mode == SkinnedSceneMode::GpuTranslucent || gpuCloth) {
@@ -5738,7 +5921,7 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
         graphDesc.arena = &arena;
         graphDesc.frame = frame;
         Array<render::RenderHandle> frameRetired(allocator);
-        render::RenderHandle exported[SkinnedSceneExports] = {};
+        render::RenderHandle exported[SkinnedSceneMaxExports] = {};
         bool ok = true;
         {
             render::RenderGraph graph(graphDesc);
@@ -5748,8 +5931,8 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
                  gpu.AddScenePasses(device, handles, graph, cache, SkinnedSceneId, outputs,
                                     frameRetired)
                      .IsOk() &&
-                 outputs.Size() == SkinnedSceneViewCount;
-            Check(ok, "scene W applies, uploads and adds the scene passes of two views");
+                 outputs.Size() == viewCount;
+            Check(ok, "scene W applies, uploads and adds the scene passes of its views");
             if (!ok) {
                 printf("    scene W frame %llu: graph '%.*s'\n",
                        static_cast<unsigned long long>(frame),
@@ -5759,13 +5942,19 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
             if (ok && frame == SkinnedSceneExportFrame) {
                 const render::RendererSceneOutput& forwardOut = outputs[SkinnedSceneForwardView];
                 const render::RendererSceneOutput& deferredOut = outputs[SkinnedSceneDeferredView];
-                const render::GraphTexture textures[SkinnedSceneExports] = {
-                    forwardOut.sceneColor, deferredOut.sceneColor, forwardOut.depth,
-                    deferredOut.depth,     deferredOut.gbufferA,   forwardOut.velocity,
-                    deferredOut.velocity};
+                const render::GraphTexture textures[SkinnedSceneMaxExports] = {
+                    forwardOut.sceneColor,
+                    deferredOut.sceneColor,
+                    forwardOut.depth,
+                    deferredOut.depth,
+                    deferredOut.gbufferA,
+                    forwardOut.velocity,
+                    deferredOut.velocity,
+                    outputs[math::Min(SkinnedSceneRayView, viewCount - 1)].sceneColor,
+                    outputs[viewCount - 1].sceneColor};
                 out.forwardView = renderer.Views()[SkinnedSceneForwardView].view;
                 out.deferredView = renderer.Views()[SkinnedSceneDeferredView].view;
-                for (uint32 index = 0; ok && index < SkinnedSceneExports; ++index) {
+                for (uint32 index = 0; ok && index < exportCount; ++index) {
                     auto handle =
                         textures[index].IsNull()
                             ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
@@ -5791,15 +5980,15 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
         Check(device.WaitIdle().IsOk(), "the device finishes the scene W frame");
         if (ok && frame == SkinnedSceneExportFrame) {
             const usize pixels = static_cast<usize>(out.size.x) * out.size.y;
-            Array<uint8>* targets[SkinnedSceneExports] = {
+            Array<uint8>* targets[SkinnedSceneRasterExports] = {
                 &out.forwardColor, &out.deferredColor,   &out.forwardDepth,    &out.deferredDepth,
                 &out.gbufferA,     &out.forwardVelocity, &out.deferredVelocity};
             // 뒤의 둘은 velocity라 ReadSceneVelocity가 읽는다.
-            constexpr uint32 FirstVelocity = SkinnedSceneExports - 2;
+            constexpr uint32 FirstVelocity = SkinnedSceneRasterExports - 2;
             const usize sizes[FirstVelocity] = {pixels * 8, pixels * 8, pixels * sizeof(float),
                                                 pixels * sizeof(float), pixels * 4};
             out.present = true;
-            for (uint32 index = 0; index < SkinnedSceneExports; ++index) {
+            for (uint32 index = 0; index < SkinnedSceneRasterExports; ++index) {
                 out.present =
                     out.present &&
                     (index < FirstVelocity ? ReadExported(device, handles, exported[index],
@@ -5807,6 +5996,16 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
                                            : ReadSceneVelocity(device, handles, exported[index],
                                                                pixels, *targets[index])) &&
                     !exported[index].IsNull();
+            }
+
+            if (rayCaps.supported) {
+                out.present = out.present &&
+                              ReadExported(device, handles, exported[SkinnedSceneRasterExports],
+                                           pixels * 8, out.rays) &&
+                              (!showsHits ||
+                               ReadExported(device, handles, exported[SkinnedSceneMaxExports - 1],
+                                            pixels * 8, out.raySurface));
+                out.updatedGeometries = gpu.RayScenes().Stats().updatedGeometries;
             }
 
             Check(out.present, "scene W outputs read back");
@@ -5964,15 +6163,21 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
 
     const render::RenderSimpleSprite sprite =
         SimpleSceneSprite(render::RenderTextureRef{spriteHandle.Value().slot});
-    render::RenderSimpleElementSet sets[2];
+    render::RenderSimpleElementSet sets[3];
     sets[0].collection = collection;
     sets[1].collection = collection;
+    sets[2].collection = collection;
     sets[0].lines = SimpleSceneWorldLines();
     sets[0].points = SimpleSceneWorldPoints();
     sets[0].sprites = Span<const render::RenderSimpleSprite>(&sprite, 1);
     sets[0].triangles = SimpleSceneWorldTriangles();
     sets[1].group = render::RenderDepthGroup::Foreground;
     sets[1].lines = SimpleSceneForegroundLines();
+    // 그룹 가림(39.5f절)은 편집 run만 켠다(디버그 run은 대조 — 나중 삼각형이 덮는다).
+    sets[2].group = render::RenderDepthGroup::Foreground;
+    sets[2].triangles = SimpleSceneGroupTriangles();
+    sets[2].occludesGroup =
+        mode == SimpleSceneMode::Editor || mode == SimpleSceneMode::EditorOnGameView;
     render::ViewDesc views[SimpleSceneViewCount];
     views[0].id = render::ViewId{SlotHandle{0, 1}};
     views[0].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
@@ -5988,7 +6193,7 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
         render::RendererFramePacket packet;
         packet.scene = SimpleSceneId;
         packet.views = Span<const render::ViewDesc>(views, SimpleSceneViewCount);
-        packet.simpleElements = Span<const render::RenderSimpleElementSet>(sets, 2);
+        packet.simpleElements = Span<const render::RenderSimpleElementSet>(sets, 3);
         if (frame == FirstFrame) {
             packet.changes.materialAdds =
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
@@ -6036,6 +6241,7 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
 
                 out.editorPasses = gpu.LastFrameEditorCompositePasses();
                 out.debugPasses = gpu.LastFrameDebugCompositePasses();
+                out.groupDepthPasses = gpu.LastFrameElementGroupDepthPasses();
 
                 Check(ok, "scene X outputs export");
             }
@@ -6086,7 +6292,8 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
 // EditorPickReadbackTag)으로 결과를 받는다. CPU 참조는 장면 D와 같은 광선 교차(ReferenceScene)다.
 // - 0 앞 상자(선택 없음, 가까이 — 1의 왼쪽 경계를 가린다), 1 뒤 상자(선택 — 가린 경계는 무늬),
 //   2 마스크 판(사분면 0이 구멍 — 너머는 3), 3 벽(엔진 기본 머티리얼 — 마스크 판·sprite 뒤),
-//   4 반투명 판, 5 그 뒤 상자(하위 선택).
+//   4 반투명 판, 5 그 뒤 상자(하위 선택). 벽은 삼각형마다 섹션 하나인 판이다(49.10절 SP-RN2d —
+//   결과의 섹션 번호). 섹션 run은 상자 0의 섹션을 숨기고 벽 섹션 1에만 외곽선을 그린다.
 // - 요소(편집 수집): World 선 A(앞, hit proxy 1)·B(상자 0 뒤 — 가린 데는 인스턴스, hit proxy 1),
 //   Foreground 선 C(hit proxy 2 — hit proxy pass는 UE 수집기처럼 Foreground도 깊이 시험이라
 //   상자 0이 가린 데는 인스턴스, 열린 데는 요소), World sprite(벽 앞, 오른쪽 반 masked, hit proxy
@@ -6146,7 +6353,7 @@ constexpr double EditorPickForegroundOpenY = -230.0;
 constexpr int32 EditorPickSpriteSampleX = 6;
 // 요소 둘레에서 지도 대조를 건너뛰는 폭(픽셀 — 1픽셀 선 래스터 여유)과 sprite 반 크기 여유다.
 constexpr int32 EditorPickElementMargin = 3;
-// 요청 순서(번호 = 차례 + 1)다. 점 열·사각형 셋·거부 둘.
+// 요청 순서(번호 = 차례 + 1)다. 점 열셋·사각형 셋·거부 둘.
 enum class EditorPickProbe : uint32 {
     FrontCube,
     MaskedHole,
@@ -6159,6 +6366,8 @@ enum class EditorPickProbe : uint32 {
     SpriteOpaque,
     SpriteMasked,
     LineNoProxy,
+    WallFirst,
+    WallSecond,
     RectAll,
     RectFront,
     RectEmpty,
@@ -6167,6 +6376,8 @@ enum class EditorPickProbe : uint32 {
     Count
 };
 constexpr uint32 EditorPickProbeCount = static_cast<uint32>(EditorPickProbe::Count);
+// 벽 메시의 섹션 수(판의 삼각형 수)다.
+constexpr uint32 EditorPickWallSections = 2;
 // 빈 사각형(장면 밖 아래 왼쪽 — 기하·요소 없음)이다.
 constexpr IntVec2 EditorPickEmptyMin(8, 200);
 constexpr IntVec2 EditorPickEmptyMax(40, 240);
@@ -6197,13 +6408,17 @@ enum class EditorPickSceneMode : uint8 {
     // 선택 없음(외곽선 pass 없음).
     NoSelection,
     // Selected를 선형 float 출력(51.8.15절 PP5d1)으로 그린다.
-    LinearDisplay
+    LinearDisplay,
+    // 상자 0의 섹션을 숨기고(추가와 함께) 벽만 선택해 섹션 1에만 외곽선을 그린다(갱신으로 —
+    // 49.10절 SP-RN2d).
+    Sections
 };
 
 struct EditorPickSceneReadback {
     explicit EditorPickSceneReadback(Allocator& allocator) noexcept
         : display(allocator),
           results{render::EditorPickResult(allocator), render::EditorPickResult(allocator),
+                  render::EditorPickResult(allocator), render::EditorPickResult(allocator),
                   render::EditorPickResult(allocator), render::EditorPickResult(allocator),
                   render::EditorPickResult(allocator), render::EditorPickResult(allocator),
                   render::EditorPickResult(allocator), render::EditorPickResult(allocator),
@@ -6224,11 +6439,13 @@ struct EditorPickSceneReadback {
     IntVec2 maskedHole;
     IntVec2 maskedOpaque;
     IntVec2 translucent;
+    // 벽 섹션 0·1이 보이는 점이다(다른 물체·요소에서 떨어진 자리).
+    IntVec2 wallSections[EditorPickWallSections];
     // 요청마다 결과(차례 = EditorPickProbe)와 받았는가다.
     render::EditorPickResult results[EditorPickProbeCount];
     bool received[EditorPickProbeCount] = {};
 };
-static_assert(EditorPickProbeCount == 16,
+static_assert(EditorPickProbeCount == 18,
               "EditorPickSceneReadback initializes one result per probe");
 
 // world 점의 픽셀이다(viewport — y 아래).
@@ -6248,7 +6465,7 @@ render::RenderSimpleSprite EditorPickSprite(render::RenderTextureRef texture) no
     return sprite;
 }
 
-// 반투명 허용 끔이면 반투명 판을 뺀 CPU 참조 인스턴스다.
+// CPU 참조 인스턴스다. 반투명 허용 끔이면 반투명 판, 섹션 run이면 숨긴 상자 0을 뺀다.
 void EditorPickSceneInstances(EditorPickSceneMode mode,
                               SceneInstance (&out)[EditorPickSceneInstanceCount]) noexcept {
     for (uint32 index = 0; index < EditorPickSceneInstanceCount; ++index) {
@@ -6257,6 +6474,10 @@ void EditorPickSceneInstances(EditorPickSceneMode mode,
 
     if (mode == EditorPickSceneMode::NoTranslucent) {
         out[EditorPickSceneTranslucent].localToWorld = EditorPickSceneAway;
+    }
+
+    if (mode == EditorPickSceneMode::Sections) {
+        out[EditorPickSceneFront].localToWorld = EditorPickSceneAway;
     }
 }
 
@@ -6350,6 +6571,51 @@ bool EditorPickInstanceHit(const render::RenderView& view, const SceneInstance& 
                          FrontSign(), t, u, v);
 }
 
+// 벽 픽셀의 섹션이다(삼각형 차례 — 판의 둘째 삼각형만 정점 3을 쓴다). 벽에 맞지 않으면
+// EditorPickNoSection이다.
+uint32 EditorPickWallSection(const render::RenderView& view, int32 x, int32 y) noexcept {
+    constexpr uint32 PlaneVertices = 4;
+    constexpr uint32 SecondTriangleVertex = 3;
+    const SceneInstance& wall = EditorPickScene[EditorPickSceneWall];
+    Vec3d origin;
+    Vec3d direction;
+    PixelCenterRay(view, x, y, origin, direction);
+    const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
+    const Mat4d inverse = (wall.localToWorld * toCameraRelative).TryInverse().Value();
+    double t = 1e300;
+    double u = 0.0;
+    double v = 0.0;
+    double weights[PlaneVertices] = {};
+    if (!IntersectMesh(wall.shape, inverse.TransformPoint(origin),
+                       inverse.TransformVector(direction), IsTwoSided(wall.material), FrontSign(),
+                       t, u, v, nullptr, Span<double>(weights, PlaneVertices))) {
+        return render::EditorPickNoSection;
+    }
+
+    return weights[SecondTriangleVertex] > 0.0 ? 1u : 0u;
+}
+
+// (x, y)에 보이는 것이 참조 인스턴스 index일 때의 섹션이다. 벽의 3 × 3 이웃이 한 섹션이 아니면
+// 거짓이다(래스터 여유).
+bool EditorPickExpectedSection(const render::RenderView& view, uint32 index, int32 x, int32 y,
+                               uint32& out) noexcept {
+    if (index != EditorPickSceneWall) {
+        out = index == NoHit ? render::EditorPickNoSection : 0u;
+        return true;
+    }
+
+    out = EditorPickWallSection(view, x, y);
+    for (int32 dy = -1; dy <= 1; ++dy) {
+        for (int32 dx = -1; dx <= 1; ++dx) {
+            if (EditorPickWallSection(view, x + dx, y + dy) != out) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 // 5 × 5 이웃이 모두 accept인 첫 픽셀을 찾는다(행 순서 — 래스터 여유 2 픽셀).
 template <class Accept>
 bool FindEditorPickPixel(IntVec2 size, Accept&& accept, IntVec2& out) noexcept {
@@ -6383,9 +6649,18 @@ bool ChooseEditorPickPoints(const render::RenderView& view, IntVec2 size, Alloca
     constexpr uint8 opaque = 3;
     Array<uint8> quadrant(allocator);
     Array<uint8> covered(allocator);
-    if (!quadrant.TryResize(pixels) || !covered.TryResize(pixels)) {
+    Array<uint8> wall(allocator);
+    Array<uint8> zones(allocator);
+    if (!quadrant.TryResize(pixels) || !covered.TryResize(pixels) || !wall.TryResize(pixels) ||
+        !zones.TryResize(pixels)) {
         return false;
     }
+
+    for (uint8& zone : zones) {
+        zone = 0;
+    }
+
+    MarkEditorPickElements(view, size, zones);
 
     for (int32 y = 0; y < size.y; ++y) {
         for (int32 x = 0; x < size.x; ++x) {
@@ -6403,6 +6678,16 @@ bool ChooseEditorPickPoints(const render::RenderView& view, IntVec2 size, Alloca
                                          view, EditorPickScene[EditorPickSceneSubdued], x, y, u, v)
                                  ? 1
                                  : 0;
+            // 벽이 가려지지 않은 픽셀의 섹션이다.
+            bool open = zones[pixel] == 0;
+            for (uint32 index = 0; index < EditorPickSceneInstanceCount; ++index) {
+                open = open && (index == EditorPickSceneWall ||
+                                !EditorPickInstanceHit(view, EditorPickScene[index], x, y, u, v));
+            }
+
+            const uint32 section = EditorPickWallSection(view, x, y);
+            wall[pixel] =
+                open && section != render::EditorPickNoSection ? static_cast<uint8>(section) : none;
         }
     }
 
@@ -6417,7 +6702,57 @@ bool ChooseEditorPickPoints(const render::RenderView& view, IntVec2 size, Alloca
                out.maskedOpaque) &&
            FindEditorPickPixel(
                size, [&](int32 x, int32 y) noexcept { return at(covered, x, y) != 0; },
-               out.translucent);
+               out.translucent) &&
+           FindEditorPickPixel(
+               size, [&](int32 x, int32 y) noexcept { return at(wall, x, y) == 0; },
+               out.wallSections[0]) &&
+           FindEditorPickPixel(
+               size, [&](int32 x, int32 y) noexcept { return at(wall, x, y) == 1; },
+               out.wallSections[1]);
+}
+
+// 렌더 lane readback에서 picking 결과를 results 수만큼 받는다. 요청 번호는 차례 + 1이다. 돌려주는
+// 값은 모두 풀렸고 모르는 번호나 겹치는 번호가 없는가이고, count는 받은 수다.
+bool ReceiveEditorPickResults(render::RenderLane& lane, Allocator& allocator,
+                              Span<render::EditorPickResult> results, Span<bool> received,
+                              uint32& count) noexcept {
+    Array<render::RenderNotice> notices(allocator);
+    bool decoded = true;
+    count = 0;
+    for (uint32 attempt = 0; attempt < EditorPickWaitAttempts && count < results.Size();
+         ++attempt) {
+        if (attempt != 0) {
+            platform::SleepFor(EditorPickWaitMilliseconds);
+        }
+
+        notices.Clear();
+        if (!lane.Drain(render::RenderDrainReason::Test) || !lane.Notices().TakeAll(notices)) {
+            return false;
+        }
+
+        for (const render::RenderNotice& notice : notices) {
+            if (notice.kind != render::RenderNoticeKind::ReadbackReady ||
+                notice.value != render::EditorPickReadbackTag) {
+                continue;
+            }
+
+            auto blob = lane.TakeReadback(notice.frame);
+            render::EditorPickResult result(allocator);
+            const bool read = notice.error == ErrorCode::None && blob &&
+                              render::DecodeEditorPickResult(blob.Value().View(), result);
+            const uint64 index = result.request - 1;
+            if (!read || result.request == 0 || index >= results.Size() || received[index]) {
+                decoded = false;
+                continue;
+            }
+
+            results[index] = Move(result);
+            received[index] = true;
+            ++count;
+        }
+    }
+
+    return decoded;
 }
 
 ROCKS_NOINLINE void
@@ -6466,10 +6801,23 @@ RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::Rende
 
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    // 벽은 판의 삼각형마다 섹션 하나인 메시다(49.10절 SP-RN2d).
+    const uint32 halfPlane = plane.indexCount / EditorPickWallSections;
+    const render::RenderMeshSection wallMeshSections[EditorPickWallSections] = {
+        {0, halfPlane}, {halfPlane, halfPlane}};
+    render::RenderMeshDesc wallMesh = MeshDescOf(plane, true);
+    wallMesh.sections = wallMeshSections;
     const render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
-        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)},
+        {render::RenderMeshId{SlotHandle{2, 1}}, wallMesh}};
     render::RenderMaterialId sections[EditorPickSceneInstanceCount];
+    // 벽 섹션 둘의 머티리얼(엔진 기본)과 섹션 run의 상태다.
+    const render::RenderMaterialId wallMaterials[EditorPickWallSections] = {};
+    const uint8 hiddenSection = render::RenderSectionHidden;
+    const uint8 wallStates[EditorPickWallSections] = {render::RenderSectionNotOutlined, 0};
+    const render::RenderInstanceSectionStates wallUpdate{
+        render::RenderInstanceId{SlotHandle{EditorPickSceneWall, 1}}, wallStates};
     render::RenderInstanceAdd instances[EditorPickSceneInstanceCount];
     for (uint32 index = 0; index < EditorPickSceneInstanceCount; ++index) {
         const SceneInstance& source = EditorPickScene[index];
@@ -6484,7 +6832,12 @@ RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::Rende
         instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&sections[index], 1);
     }
 
-    if (mode != EditorPickSceneMode::NoSelection) {
+    instances[EditorPickSceneWall].desc.mesh = meshAdds[2].id;
+    instances[EditorPickSceneWall].desc.sectionMaterials = wallMaterials;
+    if (mode == EditorPickSceneMode::Sections) {
+        instances[EditorPickSceneFront].desc.sectionStates = Span<const uint8>(&hiddenSection, 1);
+        instances[EditorPickSceneWall].desc.flags |= render::RenderInstanceEditorSelected;
+    } else if (mode != EditorPickSceneMode::NoSelection) {
         instances[EditorPickSceneSelected].desc.flags |= render::RenderInstanceEditorSelected;
         instances[EditorPickSceneSubdued].desc.flags |=
             render::RenderInstanceEditorSelected | render::RenderInstanceEditorSubdued;
@@ -6555,9 +6908,14 @@ RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::Rende
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
-            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
+            packet.changes.meshAdds = meshAdds;
             packet.changes.adds =
                 Span<const render::RenderInstanceAdd>(instances, EditorPickSceneInstanceCount);
+        }
+
+        if (frame == EditorPickSceneExportFrame && mode == EditorPickSceneMode::Sections) {
+            packet.changes.sectionStateUpdates =
+                Span<const render::RenderInstanceSectionStates>(&wallUpdate, 1);
         }
 
         // 요청 점은 첫 프레임 view(같은 카메라·jitter 없음)로 고른다.
@@ -6608,6 +6966,8 @@ RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::Rende
             const render::RenderSimpleLine& lineD = EditorPickWorldLines[EditorPickLineNoProxy];
             point(EditorPickProbe::LineNoProxy,
                   EditorPickPixelOf(view, (lineD.start + lineD.end) * 0.5));
+            point(EditorPickProbe::WallFirst, out.wallSections[0]);
+            point(EditorPickProbe::WallSecond, out.wallSections[1]);
             rect(EditorPickProbe::RectAll, IntVec2(0, 0), IntVec2(SceneSize - 1, SceneSize - 1));
             // 뒤집힌 축은 렌더러가 바꿔 쓴다(49.4절).
             rect(EditorPickProbe::RectFront,
@@ -6672,45 +7032,10 @@ RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::Rende
             lane, executedOk, Span<const render::RendererFramePacket>(&packet, 1), frameRetired);
         Check(device.WaitIdle().IsOk(), "the device finishes the scene PK frame");
         if (frame == EditorPickSceneExportFrame) {
-            Array<render::RenderNotice> notices(allocator);
             uint32 received = 0;
-            bool decoded = true;
-            for (uint32 attempt = 0;
-                 attempt < EditorPickWaitAttempts && received < EditorPickProbeCount; ++attempt) {
-                if (attempt != 0) {
-                    platform::SleepFor(EditorPickWaitMilliseconds);
-                }
-
-                notices.Clear();
-                if (!lane.Drain(render::RenderDrainReason::Test) ||
-                    !lane.Notices().TakeAll(notices)) {
-                    decoded = false;
-                    break;
-                }
-
-                for (const render::RenderNotice& notice : notices) {
-                    if (notice.kind != render::RenderNoticeKind::ReadbackReady ||
-                        notice.value != render::EditorPickReadbackTag) {
-                        continue;
-                    }
-
-                    auto blob = lane.TakeReadback(notice.frame);
-                    render::EditorPickResult result(allocator);
-                    const bool read = notice.error == ErrorCode::None && blob &&
-                                      render::DecodeEditorPickResult(blob.Value().View(), result);
-                    const uint64 index = result.request - 1;
-                    if (!read || result.request == 0 || index >= EditorPickProbeCount ||
-                        out.received[index]) {
-                        decoded = false;
-                        continue;
-                    }
-
-                    out.results[index] = Move(result);
-                    out.received[index] = true;
-                    ++received;
-                }
-            }
-
+            const bool decoded = ReceiveEditorPickResults(
+                lane, allocator, Span<render::EditorPickResult>(out.results, EditorPickProbeCount),
+                Span<bool>(out.received, EditorPickProbeCount), received);
             printf("    scene PK: %u of %u pick results received\n", received,
                    EditorPickProbeCount);
             Check(decoded && received == EditorPickProbeCount,
@@ -6748,6 +7073,10 @@ uint32 EditorPickElementAt(const render::EditorPickResult& result, usize cell) n
     return result.elements.IsEmpty() ? 0u : result.elements[cell];
 }
 
+uint32 EditorPickSectionAt(const render::EditorPickResult& result, usize cell) noexcept {
+    return cell < result.sections.Size() ? result.sections[cell] : render::EditorPickNoSection;
+}
+
 // 점 결과의 요청 픽셀 칸(지도 가운데 — 시험 점은 출력 가장자리에서 반지름보다 멀다)이다. 지도가
 // 그보다 작으면 칸 수다.
 usize EditorPickCenterCell(const render::EditorPickResult& result) noexcept {
@@ -6758,6 +7087,79 @@ usize EditorPickCenterCell(const render::EditorPickResult& result) noexcept {
     const usize cell =
         static_cast<usize>(render::EditorPickRadius) * result.size.x + render::EditorPickRadius;
     return cell < result.instances.Size() ? cell : result.instances.Size();
+}
+
+// 점 지도를 대조한다: 요소 영역 밖·CPU 참조 3 × 3이 고른 칸은 참조 인스턴스(없으면 null)와 그
+// 섹션이고 요소 0이다.
+void CheckEditorPickPointMaps(const char* label, const EditorPickSceneReadback& run,
+                              const Array<PixelReference>& reference,
+                              const Array<uint8>& zones) noexcept {
+    uint32 compared = 0;
+    uint32 mismatches = 0;
+    uint32 wallSections[EditorPickWallSections] = {};
+    for (uint32 index = 0; index <= static_cast<uint32>(EditorPickProbe::WallSecond); ++index) {
+        const render::EditorPickResult& result = run.results[index];
+        const bool shaped =
+            result.size.x == 2 * render::EditorPickRadius + 1 &&
+            result.size.y == 2 * render::EditorPickRadius + 1 &&
+            result.instances.Size() == static_cast<usize>(result.size.x) * result.size.y &&
+            (result.elements.IsEmpty() || result.elements.Size() == result.instances.Size()) &&
+            result.sections.Size() == result.instances.Size();
+        if (!shaped) {
+            ++mismatches;
+            printf("    scene PK %s probe %u map is %d x %d with %llu instances\n", label, index,
+                   result.size.x, result.size.y,
+                   static_cast<unsigned long long>(result.instances.Size()));
+            continue;
+        }
+
+        for (int32 cy = 0; cy < result.size.y; ++cy) {
+            for (int32 cx = 0; cx < result.size.x; ++cx) {
+                const int32 x = result.origin.x + cx;
+                const int32 y = result.origin.y + cy;
+                if (x < 0 || y < 0 || x >= run.size.x || y >= run.size.y ||
+                    zones[static_cast<usize>(y) * run.size.x + x] != 0 ||
+                    !EditorPickReferenceUniform(reference, run.size, x, y)) {
+                    continue;
+                }
+
+                const usize cell = static_cast<usize>(cy) * result.size.x + cx;
+                const uint32 expected = EditorPickReferenceIndex(reference, run.size.x, x, y);
+                uint32 section = 0;
+                const bool sectionKnown =
+                    EditorPickExpectedSection(run.view, expected, x, y, section);
+                const bool match = result.instances[cell] == EditorPickInstanceId(expected) &&
+                                   EditorPickElementAt(result, cell) == 0 &&
+                                   (!sectionKnown || result.sections[cell] == section);
+                ++compared;
+                if (sectionKnown && expected == EditorPickSceneWall) {
+                    ++wallSections[section];
+                }
+
+                if (!match) {
+                    if (mismatches < 4) {
+                        printf("    scene PK %s probe %u pixel (%d, %d): instance slot %u, element "
+                               "%u, section %d, CPU instance %d section %d\n",
+                               label, index, x, y, result.instances[cell].slot.index,
+                               EditorPickElementAt(result, cell),
+                               static_cast<int32>(result.sections[cell]),
+                               expected == NoHit ? -1 : static_cast<int32>(expected),
+                               sectionKnown ? static_cast<int32>(section) : -2);
+                    }
+
+                    ++mismatches;
+                }
+            }
+        }
+    }
+
+    printf("    scene PK %s point maps: %u cells compared, %u mismatches, wall section cells %u / "
+           "%u\n",
+           label, compared, mismatches, wallSections[0], wallSections[1]);
+    Check(compared >= 200 && mismatches == 0,
+          "scene PK point maps match the CPU ray cast away from simple elements");
+    Check(wallSections[0] >= 20 && wallSections[1] >= 20,
+          "scene PK point maps cover both sections of the wall");
 }
 
 // 한 run의 picking 결과를 CPU 참조와 대조한다.
@@ -6814,58 +7216,7 @@ void CheckEditorPickRun(const char* label, const EditorPickSceneReadback& run,
     Check(headers, "scene PK results carry their request, kind, frame and status (game view and "
                    "outside point are rejected)");
 
-    // 점 지도: 요소 영역 밖·CPU 참조 3 × 3이 고른 칸은 참조 인스턴스(없으면 null)이고 요소 0이다.
-    uint32 compared = 0;
-    uint32 mismatches = 0;
-    for (uint32 index = 0; index <= static_cast<uint32>(EditorPickProbe::LineNoProxy); ++index) {
-        const render::EditorPickResult& result = run.results[index];
-        const bool shaped =
-            result.size.x == 2 * render::EditorPickRadius + 1 &&
-            result.size.y == 2 * render::EditorPickRadius + 1 &&
-            result.instances.Size() == static_cast<usize>(result.size.x) * result.size.y &&
-            (result.elements.IsEmpty() || result.elements.Size() == result.instances.Size());
-        if (!shaped) {
-            ++mismatches;
-            printf("    scene PK %s probe %u map is %d x %d with %llu instances\n", label, index,
-                   result.size.x, result.size.y,
-                   static_cast<unsigned long long>(result.instances.Size()));
-            continue;
-        }
-
-        for (int32 cy = 0; cy < result.size.y; ++cy) {
-            for (int32 cx = 0; cx < result.size.x; ++cx) {
-                const int32 x = result.origin.x + cx;
-                const int32 y = result.origin.y + cy;
-                if (x < 0 || y < 0 || x >= run.size.x || y >= run.size.y ||
-                    zones[static_cast<usize>(y) * run.size.x + x] != 0 ||
-                    !EditorPickReferenceUniform(reference, run.size, x, y)) {
-                    continue;
-                }
-
-                const usize cell = static_cast<usize>(cy) * result.size.x + cx;
-                const uint32 expected = EditorPickReferenceIndex(reference, run.size.x, x, y);
-                const bool match = result.instances[cell] == EditorPickInstanceId(expected) &&
-                                   EditorPickElementAt(result, cell) == 0;
-                ++compared;
-                if (!match) {
-                    if (mismatches < 4) {
-                        printf("    scene PK %s probe %u pixel (%d, %d): instance slot %u, element "
-                               "%u, CPU instance %d\n",
-                               label, index, x, y, result.instances[cell].slot.index,
-                               EditorPickElementAt(result, cell),
-                               expected == NoHit ? -1 : static_cast<int32>(expected));
-                    }
-
-                    ++mismatches;
-                }
-            }
-        }
-    }
-
-    printf("    scene PK %s point maps: %u cells compared, %u mismatches\n", label, compared,
-           mismatches);
-    Check(compared >= 200 && mismatches == 0,
-          "scene PK point maps match the CPU ray cast away from simple elements");
+    CheckEditorPickPointMaps(label, run, reference, zones);
 
     // 점 가운데 칸이다.
     const auto centerInstance = [&](EditorPickProbe which, uint32 expected) noexcept {
@@ -6873,7 +7224,9 @@ void CheckEditorPickRun(const char* label, const EditorPickSceneReadback& run,
         const usize cell = EditorPickCenterCell(result);
         const bool ok = cell < result.instances.Size() &&
                         result.instances[cell] == EditorPickInstanceId(expected) &&
-                        EditorPickElementAt(result, cell) == 0;
+                        EditorPickElementAt(result, cell) == 0 &&
+                        (EditorPickSectionAt(result, cell) == render::EditorPickNoSection) ==
+                            (expected == NoHit);
         if (!ok) {
             printf("    scene PK %s probe %u center: instance slot %u, element %u, expected "
                    "instance %d\n",
@@ -6890,7 +7243,8 @@ void CheckEditorPickRun(const char* label, const EditorPickSceneReadback& run,
         const usize cell = EditorPickCenterCell(result);
         const bool ok = cell < result.instances.Size() &&
                         EditorPickElementAt(result, cell) == expected &&
-                        result.instances[cell] == render::RenderInstanceId{};
+                        result.instances[cell] == render::RenderInstanceId{} &&
+                        EditorPickSectionAt(result, cell) == render::EditorPickNoSection;
         if (!ok) {
             printf("    scene PK %s probe %u center: element %u, instance slot %u, expected "
                    "element %u\n",
@@ -6948,6 +7302,13 @@ void CheckEditorPickRun(const char* label, const EditorPickSceneReadback& run,
               centerInstance(EditorPickProbe::LineNoProxy, EditorPickSceneWall),
           "scene PK simple elements without a hit proxy id are not pickable (the wall behind "
           "shows)");
+    const auto wallSection = [&](EditorPickProbe which, uint32 section) noexcept {
+        const render::EditorPickResult& result = probe(which);
+        return centerInstance(which, EditorPickSceneWall) &&
+               EditorPickSectionAt(result, EditorPickCenterCell(result)) == section;
+    };
+    Check(wallSection(EditorPickProbe::WallFirst, 0) && wallSection(EditorPickProbe::WallSecond, 1),
+          "scene PK point pick names the mesh section under the cursor");
 
     // 사각형: 전체는 CPU 참조의 확실한 인스턴스를 모두 담고 참조에 없는 것은 없다, 요소는 셋.
     bool required[EditorPickSceneInstanceCount] = {};
@@ -6996,6 +7357,7 @@ void CheckEditorPickRun(const char* label, const EditorPickSceneReadback& run,
            static_cast<unsigned long long>(all.instances.Size()),
            static_cast<unsigned long long>(all.elements.Size()));
     Check(setOk, "scene PK rectangle pick collects every visible instance once");
+    Check(all.sections.IsEmpty(), "scene PK rectangle pick has no section numbers");
     Check(elementsOk, "scene PK rectangle pick collects the line, Foreground line and sprite hit "
                       "proxies once each");
     const render::EditorPickResult& frontRect = probe(EditorPickProbe::RectFront);
@@ -7024,7 +7386,8 @@ bool SameEditorPickResult(const render::EditorPickResult& left,
     if (left.status != right.status || left.kind != right.kind || left.origin != right.origin ||
         left.size != right.size || left.depthValid != right.depthValid ||
         left.sceneDepth != right.sceneDepth || left.instances.Size() != right.instances.Size() ||
-        left.elements.Size() != right.elements.Size()) {
+        left.elements.Size() != right.elements.Size() ||
+        left.sections.Size() != right.sections.Size()) {
         return false;
     }
 
@@ -7036,6 +7399,12 @@ bool SameEditorPickResult(const render::EditorPickResult& left,
 
     for (usize index = 0; index < left.elements.Size(); ++index) {
         if (left.elements[index] != right.elements[index]) {
+            return false;
+        }
+    }
+
+    for (usize index = 0; index < left.sections.Size(); ++index) {
+        if (left.sections[index] != right.sections[index]) {
             return false;
         }
     }
@@ -7292,10 +7661,122 @@ void CheckEditorPickLinearDisplay(const EditorPickSceneReadback& selected,
     Check(different == 0, "scene PK linear display equals the standard display");
 }
 
+// 섹션 run을 대조한다(49.10절 SP-RN2d): 숨긴 상자 0의 자리는 뒤 물체로 고르고, 벽은 외곽선을 켠
+// 섹션 1의 바깥 경계에만 선택색이 있다. 섹션 0만 닿은 바깥 경계(섹션 1에서 외곽선 거리 밖)에는
+// 없다.
+void CheckEditorPickSections(const EditorPickSceneReadback& run, Allocator& allocator) noexcept {
+    const IntVec2 size = run.size;
+    const usize pixels = static_cast<usize>(size.x) * size.y;
+    SceneInstance instances[EditorPickSceneInstanceCount];
+    EditorPickSceneInstances(EditorPickSceneMode::Sections, instances);
+    Array<PixelReference> reference(allocator);
+    Array<uint8> zones(allocator);
+    Array<uint32> sections(allocator);
+    if (!run.present || run.display.Size() != pixels * EditorPickDisplayBytes ||
+        !reference.TryResize(pixels) || !zones.TryResize(pixels) || !sections.TryResize(pixels)) {
+        Check(false, "scene PK section run reads back its display");
+        return;
+    }
+
+    ReferenceScene(run.view, Span<const SceneInstance>(instances), CheckerQuadrants, reference);
+    for (uint8& zone : zones) {
+        zone = 0;
+    }
+
+    MarkEditorPickElements(run.view, size, zones);
+    CheckEditorPickPointMaps("sections", run, reference, zones);
+    const render::EditorPickResult& front =
+        run.results[static_cast<uint32>(EditorPickProbe::FrontCube)];
+    const usize frontCell = EditorPickCenterCell(front);
+    Check(frontCell < front.instances.Size() &&
+              front.instances[frontCell] != EditorPickInstanceId(EditorPickSceneFront),
+          "scene PK a hidden section cannot be picked");
+
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            sections[static_cast<usize>(y) * size.x + x] = EditorPickWallSection(run.view, x, y);
+        }
+    }
+
+    const auto sectionAt = [&](int32 x, int32 y) noexcept {
+        return x < 0 || y < 0 || x >= size.x || y >= size.y
+                   ? render::EditorPickNoSection
+                   : sections[static_cast<usize>(y) * size.x + x];
+    };
+    const Color expected = render::ViewDesc{}.editorSelectionColor.ToSRGB();
+    const auto nearColor = [&](int32 x, int32 y) noexcept {
+        for (int32 dy = -1; dy <= 1; ++dy) {
+            for (int32 dx = -1; dx <= 1; ++dx) {
+                const uint8* value =
+                    run.display.Data() +
+                    (static_cast<usize>(y + dy) * size.x + x + dx) * EditorPickDisplayBytes;
+                if (math::Abs(static_cast<int32>(value[0]) - expected.r) <=
+                        EditorPickOutlineByteTolerance &&
+                    math::Abs(static_cast<int32>(value[1]) - expected.g) <=
+                        EditorPickOutlineByteTolerance &&
+                    math::Abs(static_cast<int32>(value[2]) - expected.b) <=
+                        EditorPickOutlineByteTolerance) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    };
+    uint32 borders[EditorPickWallSections] = {};
+    uint32 misses[EditorPickWallSections] = {};
+    for (int32 y = 1; y + 1 < size.y; ++y) {
+        for (int32 x = 1; x + 1 < size.x; ++x) {
+            const uint32 section = sectionAt(x, y);
+            if (section == render::EditorPickNoSection ||
+                zones[static_cast<usize>(y) * size.x + x] != 0 ||
+                EditorPickReferenceIndex(reference, size.x, x, y) != EditorPickSceneWall) {
+                continue;
+            }
+
+            // 벽 바깥 배경에 닿은 경계만 본다.
+            bool background = false;
+            for (int32 dy = -1; dy <= 1; dy += 2) {
+                for (int32 dx = -1; dx <= 1; dx += 2) {
+                    background =
+                        background ||
+                        (sectionAt(x + dx, y + dy) == render::EditorPickNoSection &&
+                         EditorPickReferenceIndex(reference, size.x, x + dx, y + dy) == NoHit);
+                }
+            }
+
+            bool besideOther = false;
+            for (int32 dy = -EditorPickOutlineReach; dy <= EditorPickOutlineReach; ++dy) {
+                for (int32 dx = -EditorPickOutlineReach; dx <= EditorPickOutlineReach; ++dx) {
+                    const uint32 other = sectionAt(x + dx, y + dy);
+                    besideOther =
+                        besideOther || (other != render::EditorPickNoSection && other != section);
+                }
+            }
+
+            if (!background || besideOther) {
+                continue;
+            }
+
+            ++borders[section];
+            misses[section] += nearColor(x, y) != (section == 1) ? 1u : 0u;
+        }
+    }
+
+    printf("    scene PK section outline: section 0 border %u (%u outlined), section 1 border %u "
+           "(%u misses), passes %u\n",
+           borders[0], misses[0], borders[1], misses[1], run.outlinePasses);
+    Check(run.outlinePasses == 1 && borders[1] >= EditorPickMinimumBorderPixels && misses[1] == 0,
+          "scene PK outlines the highlighted section");
+    Check(borders[0] >= EditorPickMinimumBorderPixels && misses[0] == 0,
+          "scene PK leaves the other section of the selected mesh without an outline");
+}
+
 void CheckEditorPickScene(const EditorPickSceneReadback& selected,
                           const EditorPickSceneReadback& noTranslucent,
                           const EditorPickSceneReadback& noSelection,
-                          const EditorPickSceneReadback& linear, Allocator& allocator) noexcept {
+                          const EditorPickSceneReadback& linear,
+                          const EditorPickSceneReadback& sections, Allocator& allocator) noexcept {
     CheckEditorPickRun("selected", selected, EditorPickSceneMode::Selected, allocator);
     CheckEditorPickRun("no translucent", noTranslucent, EditorPickSceneMode::NoTranslucent,
                        allocator);
@@ -7308,6 +7789,7 @@ void CheckEditorPickScene(const EditorPickSceneReadback& selected,
     Check(same, "scene PK pick results do not depend on the selection");
     CheckEditorPickOutline(selected, noSelection, allocator);
     CheckEditorPickLinearDisplay(selected, linear);
+    CheckEditorPickSections(sections, allocator);
 }
 
 // 장면 Y(볼륨 안개 — 40.5b·40.5c절 VF2·VF3)다: 긴 상자(엔진 기본 머티리얼, 그림자 드리움)와 투명
@@ -8311,6 +8793,7 @@ void RunVolumeMaterialScene(graphics::Device& device, Allocator& allocator,
     desc.gpuSceneCapacity = 64;
     desc.volumetricFog.temporalReprojection = false;
     render::Renderer renderer(allocator, desc);
+    renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.screenSpaceReflectionQuality = 0;
     gpuDesc.builtinResources = content.builtins;
@@ -8322,11 +8805,23 @@ void RunVolumeMaterialScene(graphics::Device& device, Allocator& allocator,
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene VV renderer opens with its material context");
+    // 지형 판의 heightmap 자리다. 볼륨 지형은 local bounds 상자만 쓰므로 텍스처를 잇지 않는다.
+    render::RenderHandle heightmap;
+    if (mode == VolumeMaterialSceneMode::TerrainBox) {
+        auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+        Check(handle.IsOk(), "scene VV reserves its heightmap handle");
+        heightmap = handle ? handle.Value() : render::RenderHandle{};
+    }
+
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
         for (const render::RenderHandle handle : closed) {
             RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!heightmap.IsNull()) {
+            AbandonHandle(handles, heightmap);
         }
     };
     if (!opened) {
@@ -8377,7 +8872,15 @@ void RunVolumeMaterialScene(graphics::Device& device, Allocator& allocator,
     packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
     packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
     packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
-    if (mode != VolumeMaterialSceneMode::NoBox) {
+    const uint8 lodToMaterial[TerrainSceneLastLod + 1] = {};
+    const render::RenderTerrainAdd terrain{
+        render::RenderTerrainId{SlotHandle{0, 1}},
+        VolumeMaterialSceneTerrain(heightmap,
+                                   Span<const render::RenderMaterialId>(&volumeMaterial, 1),
+                                   Span<const uint8>(lodToMaterial, TerrainSceneLastLod + 1))};
+    if (mode == VolumeMaterialSceneMode::TerrainBox) {
+        packet.changes.terrainAdds = Span<const render::RenderTerrainAdd>(&terrain, 1);
+    } else if (mode != VolumeMaterialSceneMode::NoBox) {
         packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
     }
 
@@ -9218,7 +9721,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
         out.present = ReadExported(device, handles, exported[0], bytes, out.color);
         const usize texels = static_cast<usize>(out.traceSize.x) * out.traceSize.y;
-        // 재구성 run(Mode 0·2 — 44.5g절 VC8e1)은 렌더러 history를 읽고, 그 표지로 min/max
+        // 재구성 run(Mode 0·2 — 44.5g절 VC8e1)은 렌더러 history를 읽고, 그 마커로 min/max
         // 갈래(44.5g절 VC8c — Mode 0만, 깊이 넷)를 안다.
         const bool reconstructed =
             render::VolumetricCloudRenderTargetReconstructs(target.mode) && withCloud && !sky;
@@ -11606,16 +12109,18 @@ bool BindLightmapSceneAtlas(graphics::Device& device, Allocator& allocator,
     return true;
 }
 
-// 장면 LS(다층 표면 저장 — LayeredSurface 8.1절 LS2g4)를 저장 방식 하나로 그려 벽 머티리얼마다 장면
-// 색과 GBuffer C를 읽는다. 장치가 다층 저장을 쓰지 못하면(요청과 다른 저장이 나오면) 거짓이다.
+// 장면 LS(다층 표면 — LayeredSurface 8.1절 LS2g4, 10.5절 LS3)를 한 방식으로 그려 벽 머티리얼과
+// 반투명 판마다 장면 색을, Deferred면 벽마다 GBuffer C도 읽는다. 장치가 다층 저장을 쓰지
+// 못하면(요청과 다른 저장이 나오면) 거짓이다.
 constexpr render::RenderSceneId LayeredSceneId{55, 1, 0};
 
 bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                      render::ShaderSet& projectShaders,
                      const render::SharedConstantSlotTable& slots, LoadedContent& content,
-                     const MaterialMesh& cube, bool layeredStorage, LayeredSceneLighting lighting,
+                     const MaterialMesh& cube, LayeredSceneRun run, LayeredSceneLighting lighting,
                      Array<render::RenderHandle>& removals, LayeredSceneImages& images) noexcept {
+    const bool layeredStorage = run == LayeredSceneRun::Layered;
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
@@ -11667,12 +12172,31 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         TestMaterial::ClearCoat,   TestMaterial::Cloth,         TestMaterial::TwoSidedFoliage,
         TestMaterial::Eye,         TestMaterial::Hair,          TestMaterial::ProfileSkinDefault,
         TestMaterial::Cloth};
-    const TestMaterial wallMaterials[LayeredSceneWallCount] = {
-        TestMaterial::LitConstant,   TestMaterial::LayerA,          TestMaterial::LayerB,
-        TestMaterial::LayerMix,      TestMaterial::LayerCoat,       TestMaterial::LayerTiltA,
-        TestMaterial::LayerTiltB,    TestMaterial::LayerTiltMix,    TestMaterial::LayerProfile,
-        TestMaterial::LayerProfileB, TestMaterial::LayerProfileMix, TestMaterial::LayerA,
-        TestMaterial::LayerA};
+    const TestMaterial wallMaterials[LayeredSceneWallCount] = {TestMaterial::LitConstant,
+                                                               TestMaterial::LayerA,
+                                                               TestMaterial::LayerB,
+                                                               TestMaterial::LayerMix,
+                                                               TestMaterial::LayerCoat,
+                                                               TestMaterial::LayerCoat,
+                                                               TestMaterial::LayerScatter,
+                                                               TestMaterial::LayerScatter,
+                                                               TestMaterial::LayerRough,
+                                                               TestMaterial::LayerRough,
+                                                               TestMaterial::LayerA,
+                                                               TestMaterial::LayerGlint,
+                                                               TestMaterial::LayerSpecularProfile,
+                                                               TestMaterial::LayerTiltA,
+                                                               TestMaterial::LayerTiltB,
+                                                               TestMaterial::LayerTiltMix,
+                                                               TestMaterial::LayerProfile,
+                                                               TestMaterial::LayerProfileB,
+                                                               TestMaterial::LayerProfileMix,
+                                                               TestMaterial::LayerA,
+                                                               TestMaterial::LayerA};
+    // 판이 없는 프레임(Background)의 값은 쓰지 않는다.
+    const TestMaterial panelMaterials[LayeredScenePanelCount] = {
+        TestMaterial::LayerGlass, TestMaterial::LayerGlass, TestMaterial::LayerGlassGrey,
+        TestMaterial::UnlitTransmittance, TestMaterial::LayerHalfLit};
     const TestMaterial decalMaterials[LayeredSceneDecalCount] = {TestMaterial::DecalBaseColor,
                                                                  TestMaterial::DecalNormalRoughness,
                                                                  TestMaterial::DecalEmissive};
@@ -11727,6 +12251,16 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         }
     }
 
+    // 판은 첫 판 프레임에 더하고 마지막 벽 프레임에 뺀다.
+    const render::RenderInstanceId panelId{SlotHandle{InstanceCount, 1}};
+    const render::RenderMaterialId firstPanelMaterial =
+        MaterialIdOf(panelMaterials[static_cast<uint32>(LayeredScenePanel::ColoredGlass)]);
+    render::RenderInstanceAdd panelAdd = instances[LayeredSceneBoxCount];
+    panelAdd.id = panelId;
+    panelAdd.desc.localToWorld = LayeredScenePanelTransform();
+    panelAdd.desc.actorWorldPosition = panelAdd.desc.localToWorld.GetTranslation();
+    panelAdd.desc.sectionMaterials = Span<const render::RenderMaterialId>(&firstPanelMaterial, 1);
+
     render::RenderDecalAdd decals[LayeredSceneDecalCount];
     for (uint32 index = 0; index < LayeredSceneDecalCount; ++index) {
         decals[index].id = render::RenderDecalId{SlotHandle{index, 1}};
@@ -11752,10 +12286,21 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         sky.diffuse = render::RenderSkyLightDiffuse::OccludedInLightmap;
     }
 
-    const render::ViewDesc view = MakeLayeredSceneView();
+    // 에셋의 곡선은 흰색이다. 색은 시험이 정한다.
+    Array<render::RenderSpecularProfileSample> specularCurves(allocator);
+    bool tinted = true;
+    for (uint32 sample = 0; tinted && sample < render::RenderSpecularProfileSamples; ++sample) {
+        tinted = specularCurves.TryPushBack(LayeredSceneSpecularProfile()).IsOk();
+    }
+
+    render::RenderSpecularProfileAdd specularProfile;
+    specularProfile.id = TestSpecularProfileId;
+    specularProfile.desc.curves = specularCurves.View();
     const render::DeferredStorage expectedStorage =
-        render::SelectDeferredStorage(projectShaders.Library().Facts().renderPaths,
-                                      device.Caps().features.pixelStores, layeredStorage);
+        run == LayeredSceneRun::ForwardPlus
+            ? render::DeferredStorage::None
+            : render::SelectDeferredStorage(projectShaders.Library().Facts().renderPaths,
+                                            device.Caps().features.pixelStores, layeredStorage);
     if (layeredStorage && expectedStorage != render::DeferredStorage::LayeredSurface) {
         close();
         return false;
@@ -11764,9 +12309,19 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
     for (uint32 step = 0; complete && step < LayeredSceneFrames; ++step) {
         const uint64 frame = FirstFrame + step;
         const bool read = step >= LayeredSceneWarmFrames;
-        const uint32 wall = read ? step - LayeredSceneWarmFrames : 0u;
-        const render::RenderMaterialAssignment assignment{wallId, 0,
-                                                          MaterialIdOf(wallMaterials[wall])};
+        const LayeredSceneFrame scene =
+            read ? LayeredSceneFrameAt(step - LayeredSceneWarmFrames) : LayeredSceneFrame{};
+        const render::ViewDesc view = MakeLayeredSceneView(run, scene);
+        render::RendererSystemSettings settings;
+        settings.layeredRoughRefraction.enabled = LayeredSceneRoughRefraction(scene);
+        settings.roughDiffuse = LayeredSceneRoughDiffuse(scene);
+        renderer.SetSystemSettings(settings);
+        const LayeredScenePanel panel = static_cast<LayeredScenePanel>(scene.index);
+        const bool drawsPanel = scene.panel && panel != LayeredScenePanel::Background;
+        const render::RenderMaterialAssignment assignments[] = {
+            {wallId, 0,
+             MaterialIdOf(scene.panel ? TestMaterial::UnlitConstant : wallMaterials[scene.index])},
+            {panelId, 0, MaterialIdOf(panelMaterials[scene.panel ? scene.index : 0u])}};
         render::RendererFramePacket packet;
         packet.scene = LayeredSceneId;
         packet.views = Span<const render::ViewDesc>(&view, 1);
@@ -11776,6 +12331,8 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.toonProfileAdds = content.toonProfileAdds.View();
+            packet.changes.specularProfileAdds =
+                Span<const render::RenderSpecularProfileAdd>(&specularProfile, 1);
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, InstanceCount);
             packet.changes.lightmapAtlasAdds =
@@ -11786,12 +12343,18 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
             packet.changes.skyLight = sky;
         } else {
             packet.changes.materialAssignments =
-                Span<const render::RenderMaterialAssignment>(&assignment, 1);
-            if (read && wall == static_cast<uint32>(LayeredSceneWall::SlabAPoint)) {
+                Span<const render::RenderMaterialAssignment>(assignments, drawsPanel ? 2 : 1);
+            if (scene.panel && panel == LayeredScenePanel::ColoredGlass) {
+                packet.changes.adds = Span<const render::RenderInstanceAdd>(&panelAdd, 1);
+            }
+
+            if (!scene.panel && scene.index == static_cast<uint32>(LayeredSceneWall::SlabAPoint)) {
                 packet.changes.lightUpdates =
                     Span<const render::RenderLightUpdate>(&visiblePoint, 1);
-            } else if (read && wall == static_cast<uint32>(LayeredSceneWall::SlabASky)) {
+            } else if (!scene.panel &&
+                       scene.index == static_cast<uint32>(LayeredSceneWall::SlabASky)) {
                 packet.changes.lightRemoves = lightIds;
+                packet.changes.removes = Span<const render::RenderInstanceId>(&panelId, 1);
             }
         }
 
@@ -11819,24 +12382,34 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
                 Check(outputs[0].deferredStorage == expectedStorage,
                       "scene LS draws with the requested surface storage");
                 // 벽이 층을 가질 때만 closure 조명을 돌린다.
-                const bool layers =
-                    layeredStorage && wall >= static_cast<uint32>(LayeredSceneWall::SlabA);
+                const bool layers = layeredStorage && !scene.panel &&
+                                    scene.index >= static_cast<uint32>(LayeredSceneWall::SlabA);
                 Check(outputs[0].layeredClosures == layers,
                       "scene LS lights closures only when the wall exports them");
+                Check(outputs[0].layeredTopLight.IsNull() ==
+                          !(layers && LayeredSceneRoughRefraction(scene)),
+                      "scene LS separates the top light only with rough refraction");
             }
 
             if (ok && read) {
                 auto handle = graph.ExportTexture(outputs[0].sceneColor);
-                auto gbufferC = graph.ExportTexture(outputs[0].gbufferC);
-                ok = handle.IsOk() && gbufferC.IsOk();
+                ok = handle.IsOk();
                 exported = handle ? handle.Value() : render::RenderHandle{};
-                exportedGBufferC = gbufferC ? gbufferC.Value() : render::RenderHandle{};
-                Check(ok, "scene LS scene color and GBuffer C export");
+                Check(ok, "scene LS scene color exports");
+                if (ok && !scene.panel && run != LayeredSceneRun::ForwardPlus) {
+                    auto gbufferC = graph.ExportTexture(outputs[0].gbufferC);
+                    ok = gbufferC.IsOk();
+                    exportedGBufferC = gbufferC ? gbufferC.Value() : render::RenderHandle{};
+                    Check(ok, "scene LS GBuffer C exports");
+                }
+
                 images.preExposure = renderer.Views()[0].constants.preExposure;
-                if (wall == 0) {
+                if (!scene.panel && scene.index == 0) {
+                    const render::StaticShadowCaps caps = gpu.StaticShadowCapsFor(device);
                     images.readsStaticShadows = renderer.Views()[0].readsStaticShadows;
-                    Check(!baked ||
-                              images.readsStaticShadows == gpu.StaticShadowCapsFor(device).deferred,
+                    Check(!baked || images.readsStaticShadows ==
+                                        (run == LayeredSceneRun::ForwardPlus ? caps.forward
+                                                                             : caps.deferred),
                           "scene LS reads static shadows when the device can carry them");
                 }
             }
@@ -11856,13 +12429,13 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         if (ok && read) {
             const usize pixels =
                 static_cast<usize>(LayeredSceneSize.x) * static_cast<usize>(LayeredSceneSize.y);
-            Array<uint8> color(allocator);
-            Array<uint8> gbufferC(allocator);
-            ok = ReadExported(device, handles, exported, pixels * 8, color) &&
-                 ReadExported(device, handles, exportedGBufferC, pixels * 4, gbufferC) &&
-                 images.sceneColor.TryPushBack(Move(color)).IsOk() &&
-                 images.gbufferC.TryPushBack(Move(gbufferC)).IsOk();
-            Check(ok, "scene LS scene color and GBuffer C read back");
+            Check(ReadExported(device, handles, exported, pixels * 8, images.At(scene)),
+                  "scene LS scene color reads back");
+            if (!exportedGBufferC.IsNull()) {
+                Check(ReadExported(device, handles, exportedGBufferC, pixels * 4,
+                                   images.gbufferC[scene.index]),
+                      "scene LS GBuffer C reads back");
+            }
         }
 
         RetireHandle(device, handles, exported, removals);
@@ -11878,30 +12451,41 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
     return complete;
 }
 
-// 두 저장으로 그려 대조한다.
+// Deferred 두 저장과 Forward+로 그려 대조한다.
 void CheckLayeredStorages(graphics::Device& device, Allocator& allocator,
                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                           render::ShaderSet& projectShaders,
                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
                           const MaterialMesh& cube,
                           Array<render::RenderHandle>& removals) noexcept {
+    const shader::ShaderFormatFacts& facts = projectShaders.Library().Facts();
     const bool layeredSupported =
-        render::SelectDeferredStorage(projectShaders.Library().Facts().renderPaths,
-                                      device.Caps().features.pixelStores,
+        render::SelectDeferredStorage(facts.renderPaths, device.Caps().features.pixelStores,
                                       true) == render::DeferredStorage::LayeredSurface;
+    const bool closures = (facts.renderPaths & shader::ShaderRenderPathDeferredLayered) != 0;
     if (!layeredSupported) {
         printf("    scene LS: this device has no layered surface storage\n");
-        return;
     }
 
     for (const LayeredSceneLighting lighting :
          {LayeredSceneLighting::Dynamic, LayeredSceneLighting::Baked}) {
         LayeredSceneImages gbuffer(allocator);
+        LayeredSceneImages forward(allocator);
         LayeredSceneImages layered(allocator);
-        if (RunLayeredScene(device, allocator, handles, engineShaders, projectShaders, slots,
-                            content, cube, false, lighting, removals, gbuffer) &&
-            RunLayeredScene(device, allocator, handles, engineShaders, projectShaders, slots,
-                            content, cube, true, lighting, removals, layered)) {
+        const auto run = [&](LayeredSceneRun kind, LayeredSceneImages& images) noexcept {
+            return RunLayeredScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                   content, cube, kind, lighting, removals, images);
+        };
+        if (!run(LayeredSceneRun::GBuffer, gbuffer)) {
+            continue;
+        }
+
+        if (run(LayeredSceneRun::ForwardPlus, forward)) {
+            CheckForwardLayeredScene(gbuffer, forward, lighting, closures, facts.dualSourceBlending,
+                                     &Check);
+        }
+
+        if (layeredSupported && run(LayeredSceneRun::Layered, layered)) {
             CheckLayeredScene(gbuffer, layered, lighting, &Check);
         }
     }
@@ -12031,6 +12615,7 @@ bool RunToonScene(graphics::Device& device, Allocator& allocator,
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.toonProfileAdds =
                 Span<const render::RenderToonProfileAdd>(&profileAdd, 1);
+            packet.changes.specularProfileAdds = content.specularProfileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(&instances[WallIndex], 1);
             packet.changes.skyLightChanged = true;
@@ -12150,7 +12735,7 @@ render::RenderHandle UploadToonHatching(graphics::Device& device, Allocator& all
     return result;
 }
 
-// 네 방식으로 그려 대조한다.
+// 그 장치가 그릴 수 있는 방식(ToonSceneRun)으로 그려 대조한다.
 void CheckToonScenes(graphics::Device& device, Allocator& allocator,
                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                      render::ShaderSet& projectShaders,
@@ -12164,11 +12749,18 @@ void CheckToonScenes(graphics::Device& device, Allocator& allocator,
         return;
     }
 
-    const bool layeredSupported =
-        render::SelectDeferredStorage(projectShaders.Library().Facts().renderPaths,
-                                      device.Caps().features.pixelStores,
-                                      true) == render::DeferredStorage::LayeredSurface;
-    if (!layeredSupported) {
+    // Toon은 GBuffer D를 쓴다. D가 없는 형식은 Forward+로만 그린다(Renderer 결정 RN4).
+    ToonSceneStorages storages;
+    storages.gbuffer = projectShaders.Library().Facts().limits.renderTargets >=
+                       render::GBufferPassTargetsWithCustomData;
+    storages.layered = render::SelectDeferredStorage(projectShaders.Library().Facts().renderPaths,
+                                                     device.Caps().features.pixelStores, true) ==
+                       render::DeferredStorage::LayeredSurface;
+    if (!storages.gbuffer) {
+        printf("    scene TN: this format has no GBuffer D, only Forward+ draws toon surfaces\n");
+    }
+
+    if (!storages.layered) {
         printf("    scene TN: this device has no layered surface storage\n");
     }
 
@@ -12181,7 +12773,7 @@ void CheckToonScenes(graphics::Device& device, Allocator& allocator,
     bool drawn = !hatching.IsNull();
     for (uint32 index = 0; drawn && index < ToonSceneRunCount; ++index) {
         const ToonSceneRun run = static_cast<ToonSceneRun>(index);
-        if (run == ToonSceneRun::Layered && !layeredSupported) {
+        if (!ToonSceneRunDrawn(run, storages)) {
             continue;
         }
 
@@ -12193,7 +12785,7 @@ void CheckToonScenes(graphics::Device& device, Allocator& allocator,
     if (drawn) {
         const ToonSceneImages* const images[ToonSceneRunCount] = {&gbuffer, &options, &layered,
                                                                   &forward};
-        CheckToonScene(ramp.View(), images, layeredSupported, &Check);
+        CheckToonScene(ramp.View(), images, storages, &Check);
     }
 }
 
@@ -13120,7 +13712,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
 
         instance.desc.flags |= PolyteSceneEditorFlags(run.scene, index);
         instance.desc.customDepth = PolyteSceneCustomDepth(run.scene, index);
-
+        instance.desc.sectionStates = PolyteSceneSectionStates(run, index);
         instance.desc.localToWorld = PolyteSceneTransform(run.scene, index, 0);
         instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
         for (uint32 section = 0; section < PolyteTestShape::SectionCount; ++section) {
@@ -13190,7 +13782,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         graphDesc.frame = frame;
         Array<render::RenderHandle> frameRetired(allocator);
         constexpr uint32 SurfaceExports = 5;
-        constexpr uint32 ExportCount = SurfaceExports + 3;
+        constexpr uint32 ExportCount = SurfaceExports + 4;
         const uint32 exportCount = editor ? ExportCount : SurfaceExports;
         render::RenderHandle exported[ExportCount];
         {
@@ -13213,7 +13805,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
             if (finished) {
                 skipped = layered && outputs[0].layeredSurface.IsNull();
                 const render::RenderViewResult& drawn = renderer.Views()[0];
-                const uint32 binCount = PolyteSceneBinCount(run.scene);
+                const uint32 binCount = PolyteSceneBinCount(run);
                 Check(drawn.polyte.candidates.Size() == (polyte ? instanceCount : 0u) &&
                           drawn.polyte.bins.Size() == (polyte ? binCount : 0u),
                       "scene PY draws the objects the requested way");
@@ -13228,9 +13820,11 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                 Check(!cardScene || PolyteSceneCardsFollow(renderer, allocator, polyte),
                       "scene PY captures the cards the requested way");
                 const render::GraphTexture textures[ExportCount] = {
-                    outputs[0].gbufferA,       outputs[0].gbufferB,       outputs[0].gbufferC,
-                    outputs[0].sceneColor,     outputs[0].velocity,       outputs[0].customDepth,
-                    outputs[0].editorHitProxy, outputs[0].editorSelection};
+                    outputs[0].gbufferA,       outputs[0].gbufferB,
+                    outputs[0].gbufferC,       outputs[0].sceneColor,
+                    outputs[0].velocity,       outputs[0].customDepth,
+                    outputs[0].editorHitProxy, outputs[0].editorHitProxySection,
+                    outputs[0].editorSelection};
                 for (uint32 index = 0; ok && index < exportCount; ++index) {
                     auto handle = graph.ExportTexture(textures[index]);
                     ok = handle.IsOk();
@@ -13277,7 +13871,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                                               images.customStencil) &&
                      ReadExported(device, handles, exported[SurfaceExports + 1], pixels * 4,
                                   images.hitProxy) &&
-                     ReadExported(device, handles, exported[SurfaceExports + 2], pixels,
+                     ReadExported(device, handles, exported[SurfaceExports + 2], pixels * 4,
+                                  images.hitProxySection) &&
+                     ReadExported(device, handles, exported[SurfaceExports + 3], pixels,
                                   images.selection);
             }
 
@@ -13340,7 +13936,7 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
         } else if (drawn) {
             CheckPolyteScene(polyte, ordinary, run, &Check);
             if (run.scene == PolyteSceneCase::Editor) {
-                CheckPolyteSceneEditor(polyte, ordinary, &Check);
+                CheckPolyteSceneEditor(polyte, ordinary, run, &Check);
             } else if (run.scene == PolyteSceneCase::Cards) {
                 CheckPolyteSceneCards(polyte, ordinary, &Check);
             } else if (PolyteSceneIsBaked(run.scene)) {
@@ -14438,10 +15034,11 @@ void RunViewRectScene(graphics::Device& device, Allocator& allocator,
 // MaterialSceneSpecifiedCapture.h)를 그리고 대조한다.
 constexpr render::RenderSceneId SpecifiedCaptureSceneId{66, 1, 0};
 
-// 한 가지 색의 cube를 만들어 예약한 handle에 묶는다.
+// 한 가지 색의 cube를 만들어 예약한 handle에 묶는다. sun이 있으면 +z면 가운데의 텍셀 2 × 2를 그
+// 색으로 칠한다.
 bool BindSpecifiedCaptureCube(graphics::Device& device, Allocator& allocator,
                               render::RenderHandleTable& handles, render::RenderHandle handle,
-                              const Vec3& color) noexcept {
+                              const Vec3& color, const Vec3* sun = nullptr) noexcept {
     graphics::TextureDesc desc;
     desc.dimension = graphics::TextureDimension::TextureCube;
     desc.width = SpecifiedCaptureCubeSize;
@@ -14460,6 +15057,22 @@ bool BindSpecifiedCaptureCube(graphics::Device& device, Allocator& allocator,
 
     for (usize index = 0; index < Count; ++index) {
         pixels[index] = texel[index % 4];
+    }
+
+    if (sun != nullptr) {
+        constexpr usize TopFace = 4;
+        constexpr usize Middle = SpecifiedCaptureCubeSize / 2;
+        for (usize corner = 0; corner < 4; ++corner) {
+            const usize row = Middle - corner / 2;
+            const usize column = Middle - corner % 2;
+            const usize first =
+                ((TopFace * SpecifiedCaptureCubeSize + row) * SpecifiedCaptureCubeSize + column) *
+                4;
+            for (usize channel = 0; channel < 3; ++channel) {
+                pixels[first + channel] =
+                    platform::PlatformMath::FloatToHalf((*sun)[static_cast<uint32>(channel)]);
+            }
+        }
     }
 
     auto created =
@@ -14555,6 +15168,10 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
 
     renderer.SetDistanceFieldCaps(caps);
     renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+    const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
+    renderer.SetRaySceneCaps(rayCaps);
+    const RadiaGatherSceneRays rays{rayCaps.supported, rayCaps.hitMaterials};
+    printf("    scene RG traces %s\n", rays.traces ? "rays" : "distance fields");
     Check(gpu.RadiaSurfaces().IsOpen(), "scene RG the surface cache shaders are cooked");
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
@@ -14612,9 +15229,9 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
     RadiaWorldProbeState worldProbes(allocator);
     RadiaGatherSceneStep last;
     Vec3d lastCamera = Vec3d::Zero();
-    for (uint32 index = 0; hasSky && index < RadiaGatherSceneFrames(); ++index) {
+    for (uint32 index = 0; hasSky && index < RadiaGatherSceneFrames(rays); ++index) {
         const uint64 frame = FirstFrame + 1 + index;
-        const RadiaGatherSceneStep step = RadiaGatherSceneStepOf(index);
+        const RadiaGatherSceneStep step = RadiaGatherSceneStepOf(index, rays);
         const bool compares = step.check != RadiaGatherCheck::None;
         const bool reads = compares || step.averaged > 0;
         const render::ViewDesc view = MakeRadiaGatherSceneView(step, path);
@@ -14698,6 +15315,15 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
                                     frameRetired)
                      .IsOk();
             Check(ok, "scene RG applies, uploads and adds the scene passes");
+            Check(!ok || (gpu.RayScenes().FindBinding(RadiaGatherSceneId, view.id) != nullptr) ==
+                             (rayCaps.supported && (step.rayTracing || step.rayTracedBounces > 0)),
+                  "scene RG makes the ray scene only when it traces rays");
+            if (ok && step.rayTracedBounces > 0) {
+                render::RadiaSceneBinding binding;
+                Check(!gpu.RadiaScenes().FindBinding(RadiaGatherSceneId, frame, binding),
+                      "scene RG ray traced global illumination needs no Radia scene");
+            }
+
             if (ok && reads) {
                 auto handle = outputs.IsEmpty()
                                   ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)
@@ -14804,12 +15430,1343 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
         }
 
         if (compares) {
-            CheckRadiaGatherScene(step, path, images, state, &Check);
+            // 이종 볼륨의 CS는 D3D12_SM6만 쿠킹한다(장면 HV와 같다). 다른 형식은 볼륨을 그리지
+            // 않는다.
+            if (RadiaTranslucencyLightsSmoke(step.translucency) &&
+                device.Info().backend != graphics::Backend::D3D12) {
+                printf("        not checked, the shader format has no heterogeneous volume "
+                       "shaders\n");
+            } else {
+                CheckRadiaGatherScene(step, path, images, state, &Check);
+            }
         }
     }
 
     if (skyCube) {
         RetireHandle(device, handles, skyCube.Value(), removals);
+    }
+
+    close();
+}
+
+// 장면 RK(얇은 벽으로 막은 방의 빛샘 — RayScene 6.3절, MaterialSceneRadiaLeak.h)를 그리고 대조한다.
+void RunRadiaLeakScene(graphics::Device& device, Allocator& allocator,
+                       render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                       render::ShaderSet& projectShaders,
+                       const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                       const MaterialMesh& cube, Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.meshDistanceFieldsCooked = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene RK renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    const render::DistanceFieldCaps caps = gpu.DistanceFieldCapsFor(device);
+    const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
+    if (!caps.radia || !rayCaps.supported) {
+        printf("    scene RK: skipped, the device cannot trace rays for Radia\n");
+        close();
+        return;
+    }
+
+    renderer.SetDistanceFieldCaps(caps);
+    renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+    renderer.SetRaySceneCaps(rayCaps);
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const RadiaCardSceneCards cards;
+    FieldMesh field(allocator);
+    Check(field.Build(FieldShape::Cube), "scene RK the distance field of the cube is built");
+    render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    meshAdds[0].desc.cards = &cards.desc;
+    meshAdds[0].desc.distanceField = &field.storage.desc;
+    const render::RenderMaterialId material = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderInstanceAdd walls[RadiaLeakSceneWalls];
+    for (uint32 index = 0; index < RadiaLeakSceneWalls; ++index) {
+        render::RenderInstanceAdd& wall = walls[index];
+        wall.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        wall.desc.mesh = meshAdds[0].id;
+        wall.desc.localToWorld = RadiaLeakSceneTransform(index);
+        wall.desc.actorWorldPosition = wall.desc.localToWorld.GetTranslation();
+        wall.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
+        wall.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    }
+
+    const render::RenderLightAdd lightAdds[] = {
+        {render::RenderLightId{SlotHandle{0, 1}}, radia_test::RadiaSceneSun()}};
+    auto skyCube = handles.Reserve(render::RenderResourceKind::Texture);
+    const bool hasSky = skyCube && BindSpecifiedCaptureCube(device, allocator, handles,
+                                                            skyCube.Value(), RadiaGatherSceneSky());
+    Check(hasSky, "scene RK makes its sky cube");
+    render::RenderSkyLightDesc skyLight;
+    skyLight.present = true;
+    skyLight.color = Vec3d::Splat(1.0);
+    skyLight.lowerHemisphereIsBlack = false;
+    skyLight.source = render::RenderSkyLightSource::SpecifiedCubemap;
+    skyLight.cubemap = render::RenderTextureRef{skyCube ? skyCube.Value().slot : SlotHandle{}};
+    skyLight.cubemapMips = SpecifiedCaptureCubeMips;
+    const render::ViewDesc view = MakeRadiaLeakSceneView();
+    RadiaLeakSceneState state;
+    Array<uint8> gather(allocator);
+    bool ok = hasSky;
+    for (uint32 index = 0; ok && index < RadiaLeakSceneFrames(); ++index) {
+        const uint64 frame = FirstFrame + 1 + index;
+        const RadiaLeakSceneStep step = RadiaLeakSceneStepOf(index);
+        const render::RendererSystemSettings settings = RadiaLeakSceneSettings(step);
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        gpu.CollectSceneReadbacks(device, RadiaLeakSceneId);
+        render::RendererFramePacket packet;
+        packet.scene = RadiaLeakSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (index == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = walls;
+            packet.changes.lightAdds = lightAdds;
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = skyLight;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, RadiaLeakSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, RadiaLeakSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 graph.Execute().IsOk();
+            Check(ok, "the scene RK frame is drawn");
+        }
+
+        ok = device.WaitIdle().IsOk() && ok;
+        if (ok && step.compares) {
+            // 간접광의 handle은 렌더러의 것이라 놓지 않는다.
+            const render::RenderHandle latest = gpu.LatestRadiaGather(RadiaLeakSceneId, view.id);
+            ok = !latest.IsNull() &&
+                 ReadExported(device, handles, latest,
+                              static_cast<usize>(RadiaLeakSceneSize.x) * RadiaLeakSceneRows() * 8,
+                              gather);
+            Check(ok, "scene RK the indirect light reads back");
+            if (ok) {
+                CheckRadiaLeakScene(step, gather, state, &Check);
+            }
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    }
+
+    if (skyCube) {
+        RetireHandle(device, handles, skyCube.Value(), removals);
+    }
+
+    close();
+}
+
+// 장면 RM(광선 추적 장면의 마스크 — RayScene 8.2절, MaterialSceneRayMask.h)을 그리고 대조한다.
+constexpr render::RenderSceneId RayMaskSceneId{81, 1, 0};
+
+void RunRayMaskScene(graphics::Device& device, Allocator& allocator,
+                     render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                     render::ShaderSet& projectShaders,
+                     const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                     const MaterialMesh& plane, Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene RM renderer opens with its material context");
+    const render::RaySceneCaps caps = gpu.RaySceneCapsFor(device);
+    renderer.SetRaySceneCaps(caps);
+    RayMaskSceneReadback run(allocator);
+    run.traces = caps.supported;
+    run.size = SceneSize;
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(plane, true)}};
+    const render::RenderMaterialId wall = MaterialIdOf(TestMaterial::LitConstant);
+    const render::RenderMaterialId masked = MaterialIdOf(TestMaterial::Masked);
+    render::RenderInstanceAdd objects[RayMaskSceneObjects];
+    for (uint32 index = 0; index < RayMaskSceneObjects; ++index) {
+        render::RenderInstanceAdd& object = objects[index];
+        object.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        object.desc.mesh = meshAdds[0].id;
+        object.desc.localToWorld = RayMaskSceneTransform(index);
+        object.desc.actorWorldPosition = object.desc.localToWorld.GetTranslation();
+        object.desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(index == RayMaskSceneWall ? &wall : &masked, 1);
+        object.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    }
+
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.renderSize = IntVec2(SceneSize, SceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    bool ready = opened && caps.supported;
+    for (uint32 step = 0; ready && step < RayMaskSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererSystemSettings settings;
+        settings.rayScene.opacity = step != RayMaskSceneSolid;
+        if (step == RayMaskScenePartial) {
+            // 한 프레임에 삼각형 하나만 구한다.
+            settings.rayScene.opacityEvaluationsPerFrame = 1;
+        }
+
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        view.raySceneVisualization = step >= RayMaskSceneRays
+                                         ? render::RaySceneVisualization::Normals
+                                         : render::RaySceneVisualization::None;
+        render::RendererFramePacket packet;
+        packet.scene = RayMaskSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = objects;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        ready = run.frames.TryPushBack(RayMaskSceneReadback::Frame(allocator)).IsOk();
+        if (ready) {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ready = renderer.ApplyFrame(packet, frame).IsOk() &&
+                    gpu.UploadScene(device, handles, RayMaskSceneId).IsOk() &&
+                    gpu.AddScenePasses(device, handles, graph, cache, RayMaskSceneId, outputs,
+                                       frameRetired)
+                        .IsOk() &&
+                    outputs.Size() == 1;
+            auto handle = ready ? graph.ExportTexture(outputs[0].sceneColor)
+                                : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+            exported = handle ? handle.Value() : render::RenderHandle{};
+            run.frames[step].tables = gpu.RayScenes().Stats().opacityTables;
+            run.frames[step].waiting = gpu.RayScenes().Stats().waitingOpacityTables;
+            ready = handle.IsOk() && graph.Execute().IsOk();
+            if (!ready) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene RM frame");
+        ready =
+            ready && ReadExported(device, handles, exported,
+                                  static_cast<usize>(SceneSize) * SceneSize * 4 * sizeof(uint16),
+                                  run.frames[step].color);
+        Check(ready, "scene RM draws and reads back its frame");
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        run.present = ready && step + 1 == RayMaskSceneFrames;
+    }
+
+    CheckRayMaskScene(run, &Check);
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
+    }
+}
+
+// 장면 RI(히트에서 조명 — RayScene 8.4절, MaterialSceneRadiaHitLighting.h)를 그리고 대조한다.
+void RunRadiaHitLightingScene(graphics::Device& device, Allocator& allocator,
+                              render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                              render::ShaderSet& projectShaders,
+                              const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                              const MaterialMesh& cube, const MaterialMesh& plane,
+                              Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.meshDistanceFieldsCooked = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene RI renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    const render::DistanceFieldCaps caps = gpu.DistanceFieldCapsFor(device);
+    const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
+    if (!caps.radia || !rayCaps.supported) {
+        printf("    scene RI: skipped, the device cannot trace rays for Radia\n");
+        close();
+        return;
+    }
+
+    Check(rayCaps.hitMaterials, "scene RI finds the ray hit shaders in the cook");
+    renderer.SetDistanceFieldCaps(caps);
+    renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+    renderer.SetRaySceneCaps(rayCaps);
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const RadiaCardSceneCards cards;
+    FieldMesh field(allocator);
+    Check(field.Build(FieldShape::Cube), "scene RI the distance field of the cube is built");
+    render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+    meshAdds[0].desc.cards = &cards.desc;
+    meshAdds[0].desc.distanceField = &field.storage.desc;
+    constexpr TestMaterial Materials[RadiaHitLightingObjects] = {
+        TestMaterial::SsrMirror,   TestMaterial::LitConstant,     TestMaterial::LitConstant,
+        TestMaterial::LitConstant, TestMaterial::Subsurface,      TestMaterial::UnlitConstant,
+        TestMaterial::LitTwoSided, TestMaterial::TwoSidedFoliage, TestMaterial::SsrMirror};
+    render::RenderMaterialId materials[RadiaHitLightingObjects];
+    render::RenderInstanceAdd objects[RadiaHitLightingObjects];
+    for (uint32 index = 0; index < RadiaHitLightingObjects; ++index) {
+        const RadiaHitLightingObject kind = static_cast<RadiaHitLightingObject>(index);
+        materials[index] = MaterialIdOf(Materials[index]);
+        render::RenderInstanceAdd& object = objects[index];
+        object.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        object.desc.mesh = meshAdds[kind == RadiaHitLightingObject::Caster ? 0 : 1].id;
+        object.desc.localToWorld = RadiaHitLightingTransform(kind);
+        object.desc.actorWorldPosition = object.desc.localToWorld.GetTranslation();
+        object.desc.sectionMaterials = Span<const render::RenderMaterialId>(&materials[index], 1);
+        // cube만 그림자를 드리운다. 벽은 서로 가리지 않는다.
+        object.desc.flags = render::RenderInstanceVisible;
+        if (kind == RadiaHitLightingObject::Caster) {
+            object.desc.flags |= render::RenderInstanceCastShadow;
+        }
+    }
+
+    auto skyCube = handles.Reserve(render::RenderResourceKind::Texture);
+    const bool hasSky = skyCube && BindSpecifiedCaptureCube(device, allocator, handles,
+                                                            skyCube.Value(), RadiaHitLightingSky());
+    Check(hasSky, "scene RI makes its sky cube");
+    render::RenderSkyLightDesc skyLight;
+    skyLight.present = true;
+    skyLight.color = Vec3d::Splat(1.0);
+    skyLight.lowerHemisphereIsBlack = false;
+    skyLight.source = render::RenderSkyLightSource::SpecifiedCubemap;
+    skyLight.cubemap = render::RenderTextureRef{skyCube ? skyCube.Value().slot : SlotHandle{}};
+    skyLight.cubemapMips = SpecifiedCaptureCubeMips;
+    RadiaHitLightingReadback run(allocator);
+    bool ok = hasSky && rayCaps.hitMaterials;
+    bool skyAdded = false;
+    bool shadowsAdded = false;
+    for (uint32 index = 0; ok && index < RadiaHitLightingSceneFrames(); ++index) {
+        const uint64 frame = FirstFrame + 1 + index;
+        const RadiaHitLightingStep step = RadiaHitLightingSceneStepOf(index);
+        const render::ViewDesc view = MakeRadiaHitLightingView(step);
+        const render::RendererSystemSettings settings = RadiaHitLightingSettings(step);
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        gpu.CollectSceneReadbacks(device, RadiaHitLightingSceneId);
+        render::RendererFramePacket packet;
+        packet.scene = RadiaHitLightingSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (index == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = meshAdds;
+            packet.changes.adds = objects;
+        }
+
+        // 그림자를 드리우는 광원은 같은 자리에 새 세대로 바꿔 넣는다.
+        const bool swapsLights = step.CastsShadows() && !shadowsAdded;
+        const uint32 generation = step.CastsShadows() ? 2 : 1;
+        render::RenderLightAdd lightAdds[RadiaHitLightingLights];
+        render::RenderLightId lightRemoves[RadiaHitLightingLights];
+        for (uint32 light = 0; light < RadiaHitLightingLights; ++light) {
+            lightAdds[light].id = render::RenderLightId{SlotHandle{light, generation}};
+            lightAdds[light].desc = RadiaHitLightingLight(light, step.CastsShadows());
+            lightRemoves[light] = render::RenderLightId{SlotHandle{light, 1}};
+        }
+
+        if (index == 0 || swapsLights) {
+            packet.changes.lightAdds = lightAdds;
+        }
+
+        if (swapsLights) {
+            packet.changes.lightRemoves = lightRemoves;
+            shadowsAdded = true;
+        }
+
+        if (step.HasSky() && !skyAdded) {
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = skyLight;
+            skyAdded = true;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, RadiaHitLightingSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, RadiaHitLightingSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1;
+            if (ok && step.reads) {
+                const render::GraphTexture image =
+                    step.IsRaster() ? outputs[0].sceneColor : outputs[0].radiaReflections;
+                auto handle = image.IsNull()
+                                  ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)
+                                  : graph.ExportTexture(image);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene RI exports the image to compare");
+            }
+
+            if (step.reads && step.IsStandalone()) {
+                render::RadiaSceneBinding binding;
+                Check(!gpu.RadiaScenes().FindBinding(RadiaHitLightingSceneId, frame, binding),
+                      "scene RI ray traced reflections need no Radia scene");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+            Check(ok, "the scene RI frame is drawn");
+        }
+
+        ok = device.WaitIdle().IsOk() && ok;
+        if (ok && step.reads) {
+            const usize bytes = static_cast<usize>(RadiaHitLightingSceneSize.x) *
+                                static_cast<usize>(RadiaHitLightingSceneSize.y) * 8;
+            ok = run.images.TryPushBack(Array<uint8>(allocator)).IsOk() &&
+                 ReadExported(device, handles, exported, bytes, run.images.Last());
+            Check(ok, "scene RI the image reads back");
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    }
+
+    if (ok) {
+        CheckRadiaHitLightingScene(run, &Check);
+    }
+
+    if (skyCube) {
+        RetireHandle(device, handles, skyCube.Value(), removals);
+    }
+
+    close();
+}
+
+render::RenderMaterialId PathTranslucencyMaterialId(PathTranslucencyMaterial material) noexcept {
+    switch (material) {
+    case PathTranslucencyMaterial::LitConstant:
+        break;
+    case PathTranslucencyMaterial::UnlitConstant:
+        return MaterialIdOf(TestMaterial::UnlitConstant);
+    case PathTranslucencyMaterial::Translucent:
+        return MaterialIdOf(TestMaterial::Translucent);
+    case PathTranslucencyMaterial::AlphaComposite:
+        return MaterialIdOf(TestMaterial::AlphaComposite);
+    case PathTranslucencyMaterial::Modulate:
+        return MaterialIdOf(TestMaterial::Modulate);
+    case PathTranslucencyMaterial::ThinTranslucent:
+        return MaterialIdOf(TestMaterial::ThinTranslucent);
+    case PathTranslucencyMaterial::SkyDome:
+        return MaterialIdOf(TestMaterial::SkyDome);
+    case PathTranslucencyMaterial::Glass:
+        return MaterialIdOf(TestMaterial::PathGlass);
+    case PathTranslucencyMaterial::Water:
+        return MaterialIdOf(TestMaterial::PathWater);
+    case PathTranslucencyMaterial::Mirror:
+        return MaterialIdOf(TestMaterial::SsrMirror);
+    case PathTranslucencyMaterial::ClearCoat:
+        return MaterialIdOf(TestMaterial::ClearCoat);
+    case PathTranslucencyMaterial::Cloth:
+        return MaterialIdOf(TestMaterial::Cloth);
+    case PathTranslucencyMaterial::TwoSidedFoliage:
+        return MaterialIdOf(TestMaterial::TwoSidedFoliage);
+    case PathTranslucencyMaterial::Hair:
+        return MaterialIdOf(TestMaterial::Hair);
+    case PathTranslucencyMaterial::HairRough:
+        return MaterialIdOf(TestMaterial::HairRough);
+    case PathTranslucencyMaterial::LayerA:
+        return MaterialIdOf(TestMaterial::LayerA);
+    case PathTranslucencyMaterial::LayerB:
+        return MaterialIdOf(TestMaterial::LayerB);
+    case PathTranslucencyMaterial::LayerMix:
+        return MaterialIdOf(TestMaterial::LayerMix);
+    case PathTranslucencyMaterial::LayerCoat:
+        return MaterialIdOf(TestMaterial::LayerCoat);
+    case PathTranslucencyMaterial::LayerSpecularProfile:
+        return MaterialIdOf(TestMaterial::LayerSpecularProfile);
+    case PathTranslucencyMaterial::Subsurface:
+        return MaterialIdOf(TestMaterial::Subsurface);
+    case PathTranslucencyMaterial::ProfileSkinDefault:
+        return MaterialIdOf(TestMaterial::ProfileSkinDefault);
+    case PathTranslucencyMaterial::LayerScatter:
+        return MaterialIdOf(TestMaterial::LayerScatter);
+    case PathTranslucencyMaterial::RoughMetal:
+        return MaterialIdOf(TestMaterial::PathRoughMetal);
+    case PathTranslucencyMaterial::White:
+        return MaterialIdOf(TestMaterial::PathWhite);
+    case PathTranslucencyMaterial::RoughGlass:
+        return MaterialIdOf(TestMaterial::PathRoughGlass);
+    }
+
+    return MaterialIdOf(TestMaterial::LitConstant);
+}
+
+render::RenderMaterialId PathDecalMaterialId(PathDecalMaterial material) noexcept {
+    switch (material) {
+    case PathDecalMaterial::BaseColor:
+        break;
+    case PathDecalMaterial::NormalRoughness:
+        return MaterialIdOf(TestMaterial::DecalNormalRoughness);
+    case PathDecalMaterial::Emissive:
+        return MaterialIdOf(TestMaterial::DecalEmissive);
+    case PathDecalMaterial::AlphaComposite:
+        return MaterialIdOf(TestMaterial::DecalAlphaComposite);
+    }
+
+    return MaterialIdOf(TestMaterial::DecalBaseColor);
+}
+
+// 장면 PA의 물체를 채우고 그 수를 돌려준다. materials는 물체가 가리키므로 장면보다 오래 산다.
+constexpr uint32 PathSceneMaxObjects =
+    math::Max(radia_test::RadiaSceneObjects, PathTranslucencyMaxBoxes);
+
+uint32 FillPathTracingObjects(PathTracingSceneContent content, render::RenderMeshId mesh,
+                              render::RenderMaterialId (&materials)[PathSceneMaxObjects],
+                              render::RenderInstanceAdd (&objects)[PathSceneMaxObjects]) noexcept {
+    uint32 count = 0;
+    const auto add = [&](const Mat4d& localToWorld, PathTranslucencyMaterial material,
+                         bool receivesDecals) noexcept {
+        materials[count] = PathTranslucencyMaterialId(material);
+        render::RenderInstanceAdd& object = objects[count];
+        object.id = render::RenderInstanceId{SlotHandle{count, 1}};
+        object.desc.mesh = mesh;
+        object.desc.localToWorld = localToWorld;
+        object.desc.actorWorldPosition = localToWorld.GetTranslation();
+        object.desc.sectionMaterials = Span<const render::RenderMaterialId>(&materials[count], 1);
+        object.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow |
+                            (receivesDecals ? 0u : render::RenderInstanceNoDecals);
+        ++count;
+    };
+    for (uint32 index = 0; index < radia_test::RadiaSceneObjects; ++index) {
+        if (PathTracingSceneShows(content, index)) {
+            const bool mirror =
+                index == radia_test::RadiaSceneFloor && PathTracingSceneMirrorsFloor(content);
+            add(radia_test::RadiaSceneTransform(index),
+                mirror ? PathTranslucencyMaterial::Mirror : PathTranslucencyMaterial::LitConstant,
+                true);
+        }
+    }
+
+    for (const PathTranslucencyBox& box : PathTranslucencyBoxes(content)) {
+        add(PathTranslucencyTransform(box), box.material, box.receivesDecals);
+    }
+
+    return count;
+}
+
+// 장면 PA(경로 추적 렌더 모드 — RayScene 10장, MaterialScenePathTracing.h)의 내용 하나를 그리고
+// 대조한다.
+void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device& device,
+                         Allocator& allocator, render::RenderHandleTable& handles,
+                         render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+                         const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                         const MaterialMesh& cube, Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene PA renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    const render::RendererSystemSettings settings = PathTracingSceneSettings(sceneContent);
+    renderer.SetSystemSettings(settings);
+    gpu.SetSystemSettings(settings);
+    const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
+    if (!rayCaps.supported) {
+        printf("    scene PA: skipped, the device cannot trace rays\n");
+        close();
+        return;
+    }
+
+    Check(rayCaps.pathTracing, "scene PA finds the path tracing shaders in the cook");
+    renderer.SetRaySceneCaps(rayCaps);
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    render::RenderMaterialId objectMaterials[PathSceneMaxObjects];
+    render::RenderInstanceAdd objects[PathSceneMaxObjects];
+    const uint32 objectCount =
+        FillPathTracingObjects(sceneContent, meshAdds[0].id, objectMaterials, objects);
+    render::RenderLightAdd lightAdds[PathTracingSceneMaxLights];
+    const uint32 lightCount = PathTracingSceneLights(sceneContent);
+    for (uint32 light = 0; light < lightCount; ++light) {
+        lightAdds[light].id = render::RenderLightId{SlotHandle{light, 1}};
+        lightAdds[light].desc = PathTracingSceneLight(sceneContent, light);
+    }
+
+    const Span<const PathSceneDecal> decals = PathSceneDecals(sceneContent);
+    render::RenderDecalAdd decalAdds[PathSceneMaxDecals];
+    for (uint32 index = 0; index < decals.Size(); ++index) {
+        render::RenderDecalAdd& decal = decalAdds[index];
+        decal.id = render::RenderDecalId{SlotHandle{index, 1}};
+        decal.desc.decalToWorld = PathSceneDecalTransform(decals[index]);
+        decal.desc.material = PathDecalMaterialId(decals[index].material);
+        decal.desc.sortOrder = decals[index].sortOrder;
+        decal.desc.fadeScreenSize = 0.0;
+    }
+
+    auto skyCube = handles.Reserve(render::RenderResourceKind::Texture);
+    const Vec3 sun = PathTracingSceneSun();
+    const bool hasCube =
+        skyCube &&
+        BindSpecifiedCaptureCube(device, allocator, handles, skyCube.Value(), PathTracingSceneSky(),
+                                 PathTracingSceneHasSun(sceneContent) ? &sun : nullptr);
+    Check(hasCube, "scene PA makes its sky cube");
+    render::RenderSkyLightDesc skyLight;
+    skyLight.present = true;
+    skyLight.color = Vec3d::Splat(1.0);
+    skyLight.lowerHemisphereIsBlack = false;
+    skyLight.source = render::RenderSkyLightSource::SpecifiedCubemap;
+    skyLight.cubemap = render::RenderTextureRef{skyCube ? skyCube.Value().slot : SlotHandle{}};
+    skyLight.cubemapMips = SpecifiedCaptureCubeMips;
+    PathTracingSceneReadback run(allocator);
+    bool ok = hasCube && rayCaps.pathTracing;
+    if (PathSceneIsDenoised(sceneContent)) {
+        auto denoiser = MakePathSceneDenoiser(allocator, sceneContent, run.denoises);
+        ok = ok && denoiser && gpu.SetPathTracingDenoiser(Move(denoiser.Value())).IsOk();
+        Check(ok, "scene PA installs its denoiser");
+    }
+
+    for (uint32 index = 0; ok && index < PathTracingSceneFrames(sceneContent); ++index) {
+        const uint64 frame = FirstFrame + 1 + index;
+        const PathTracingSceneStep step = PathTracingSceneStepOf(index);
+        const bool reads = step.image != PathTracingSceneImage::None;
+        const render::ViewDesc view = MakePathTracingSceneView(sceneContent, step);
+        gpu.CollectSceneReadbacks(device, PathTracingSceneId);
+        render::RendererFramePacket packet;
+        packet.scene = PathTracingSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (index == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.specularProfileAdds = content.specularProfileAdds.View();
+            packet.changes.meshAdds = meshAdds;
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(objects, objectCount);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(lightAdds, lightCount);
+            packet.changes.decalAdds = Span<const render::RenderDecalAdd>(decalAdds, decals.Size());
+            packet.changes.skyLightChanged = PathTracingSceneHasSky(sceneContent);
+            packet.changes.fogChanged = PathSceneHasFog(sceneContent);
+            packet.changes.fog = PathSceneFog(sceneContent);
+            packet.changes.skyAtmosphereChanged = PathSceneHasAtmosphere(sceneContent);
+            packet.changes.skyAtmosphere = PathSceneAtmosphere(sceneContent);
+            packet.changes.skyLight = skyLight;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, PathTracingSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, PathTracingSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1;
+            if (ok && reads) {
+                auto handle = outputs[0].sceneColor.IsNull()
+                                  ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)
+                                  : graph.ExportTexture(outputs[0].sceneColor);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene PA exports the image to compare");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+            Check(ok, "the scene PA frame is drawn");
+        }
+
+        ok = device.WaitIdle().IsOk() && ok;
+        if (ok && reads) {
+            const usize bytes = static_cast<usize>(PathTracingSceneSize.x) *
+                                static_cast<usize>(PathTracingSceneSize.y) * 8;
+            ok = ReadExported(device, handles, exported, bytes, run.Of(step.image));
+            Check(ok, "scene PA the image reads back");
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    }
+
+    if (ok) {
+        CheckPathTracingScene(sceneContent, run, &Check);
+    }
+
+    if (skyCube) {
+        RetireHandle(device, handles, skyCube.Value(), removals);
+    }
+
+    close();
+}
+
+// 장면 PA의 내용을 하나씩 그린다. layered는 여러 겹 표면의 설정으로 쿠킹한 콘텐츠인가다.
+void RunPathTracingScenes(bool layered, graphics::Device& device, Allocator& allocator,
+                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                          render::ShaderSet& projectShaders,
+                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                          const MaterialMesh& cube,
+                          Array<render::RenderHandle>& removals) noexcept {
+    for (uint32 index = 0; index < static_cast<uint32>(PathTracingSceneContent::Count); ++index) {
+        const auto sceneContent = static_cast<PathTracingSceneContent>(index);
+        if (PathTracingSceneIsLayered(sceneContent) == layered) {
+            RunPathTracingScene(sceneContent, device, allocator, handles, engineShaders,
+                                projectShaders, slots, content, cube, removals);
+        }
+    }
+}
+
+// 장면 RH(히트의 표면 — RayScene 8.3절, MaterialSceneRayHit.h)를 그리고 대조한다. layered는 다층
+// 표면 콘텐츠의 사각형을 그린다.
+constexpr render::RenderSceneId RayHitSceneId{82, 1, 0};
+
+// 장면 RH의 물체를 채우고 그 수를 돌려준다. materials는 물체가 가리키므로 장면보다 오래 산다.
+uint32 FillRayHitObjects(bool layered, render::RenderMeshId mesh,
+                         render::RenderMaterialId (&materials)[RayHitSceneObjects],
+                         render::RenderInstanceAdd (&objects)[RayHitSceneObjects]) noexcept {
+    constexpr TestMaterial Materials[RayHitSceneObjects] = {
+        TestMaterial::LitConstant, TestMaterial::PolyteAttributes, TestMaterial::PolyteAttributes,
+        TestMaterial::LitTwoSided, TestMaterial::UnlitTexture,     TestMaterial::Wpo};
+    constexpr TestMaterial LayeredMaterials[RayHitLayeredObjects] = {
+        TestMaterial::LayerA, TestMaterial::LayerB, TestMaterial::LayerMix};
+    const uint32 count = layered ? RayHitLayeredObjects : RayHitSceneObjects;
+    for (uint32 index = 0; index < count; ++index) {
+        materials[index] = MaterialIdOf(layered ? LayeredMaterials[index] : Materials[index]);
+        render::RenderInstanceAdd& object = objects[index];
+        object.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        object.desc.mesh = mesh;
+        object.desc.localToWorld =
+            layered ? RayHitLayeredTransform(static_cast<RayHitLayeredObject>(index))
+                    : RayHitSceneTransform(static_cast<RayHitSceneObject>(index));
+        object.desc.actorWorldPosition = object.desc.localToWorld.GetTranslation();
+        object.desc.sectionMaterials = Span<const render::RenderMaterialId>(&materials[index], 1);
+        object.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    }
+
+    return count;
+}
+
+void RunRayHitScene(graphics::Device& device, Allocator& allocator,
+                    render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                    render::ShaderSet& projectShaders, const render::SharedConstantSlotTable& slots,
+                    LoadedContent& content, const MaterialMesh& plane, bool layered,
+                    Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene RH renderer opens with its material context");
+    const render::RaySceneCaps caps = gpu.RaySceneCapsFor(device);
+    renderer.SetRaySceneCaps(caps);
+    RayHitSceneReadback run(allocator);
+    run.traces = caps.supported;
+    run.layered = layered;
+    run.size = SceneSize;
+    // 광선을 쏘는 장치라면 시험 콘텐츠의 쿠킹에 히트의 셰이더가 있어야 한다.
+    Check(!caps.supported || caps.hitMaterials, "scene RH finds the ray hit shaders in the cook");
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(plane, true)}};
+    render::RenderMaterialId materials[RayHitSceneObjects];
+    render::RenderInstanceAdd objects[RayHitSceneObjects];
+    const uint32 objectCount = FillRayHitObjects(layered, meshAdds[0].id, materials, objects);
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.renderSize = IntVec2(SceneSize, SceneSize);
+    view.bufferSize = view.renderSize;
+    view.renderPath = render::RenderPath::Deferred;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    constexpr render::RaySceneVisualization Modes[] = {
+        render::RaySceneVisualization::SurfaceDiffuse,
+        render::RaySceneVisualization::SurfaceSpecular,
+        render::RaySceneVisualization::SurfaceRoughness,
+        render::RaySceneVisualization::SurfaceNormal,
+        render::RaySceneVisualization::SurfaceEmissive};
+    static_assert(sizeof(Modes) / sizeof(Modes[0]) == RayHitSceneFrames - RayHitSceneRays,
+                  "scene RH draws one frame for each surface value");
+    bool ready = opened && caps.supported && caps.hitMaterials;
+    for (uint32 step = 0; ready && step < RayHitSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        view.raySceneVisualization = step >= RayHitSceneRays ? Modes[step - RayHitSceneRays]
+                                                             : render::RaySceneVisualization::None;
+        render::RendererFramePacket packet;
+        packet.scene = RayHitSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(objects, objectCount);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        // 장면 색 다음이 GBuffer 셋이다.
+        constexpr uint32 MaxExports = 4;
+        render::RenderHandle exported[MaxExports] = {};
+        const uint32 exportCount = step == RayHitSceneRaster ? MaxExports : 1;
+        ready = run.frames.TryPushBack(Array<uint8>(allocator)).IsOk();
+        if (ready) {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ready = renderer.ApplyFrame(packet, frame).IsOk() &&
+                    gpu.UploadScene(device, handles, RayHitSceneId).IsOk() &&
+                    gpu.AddScenePasses(device, handles, graph, cache, RayHitSceneId, outputs,
+                                       frameRetired)
+                        .IsOk() &&
+                    outputs.Size() == 1;
+            for (uint32 index = 0; ready && index < exportCount; ++index) {
+                const render::GraphTexture textures[MaxExports] = {
+                    outputs[0].sceneColor, outputs[0].gbufferA, outputs[0].gbufferB,
+                    outputs[0].gbufferC};
+                auto handle = graph.ExportTexture(textures[index]);
+                ready = handle.IsOk();
+                exported[index] = handle ? handle.Value() : render::RenderHandle{};
+            }
+
+            ready = ready && graph.Execute().IsOk();
+            if (!ready) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene RH frame");
+        const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
+        ready = ready && ReadExported(device, handles, exported[0], pixels * 8, run.frames[step]);
+        if (step == RayHitSceneRaster) {
+            ready = ready && ReadExported(device, handles, exported[1], pixels * 4, run.gbufferA) &&
+                    ReadExported(device, handles, exported[2], pixels * 4, run.gbufferB) &&
+                    ReadExported(device, handles, exported[3], pixels * 4, run.gbufferC);
+        }
+
+        Check(ready, "scene RH draws and reads back its frame");
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        run.present = ready && step + 1 == RayHitSceneFrames;
+    }
+
+    CheckRayHitScene(run, &Check);
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
+    }
+}
+
+// 장면 RS(광선 추적 그림자 — RayScene 6.3·7장, MaterialSceneRayShadow.h)를 그리고 대조한다.
+void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
+                       render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                       render::ShaderSet& projectShaders,
+                       const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                       const MaterialMesh& cube, Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene RS renderer opens with its material context");
+    const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
+    renderer.SetRaySceneCaps(rayCaps);
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId material = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderInstanceAdd objects[RayShadowSceneObjects];
+    for (uint32 index = 0; index < RayShadowSceneObjects; ++index) {
+        render::RenderInstanceAdd& object = objects[index];
+        object.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        object.desc.mesh = meshAdds[0].id;
+        object.desc.localToWorld = RayShadowSceneTransform(index);
+        object.desc.actorWorldPosition = object.desc.localToWorld.GetTranslation();
+        object.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
+        object.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    }
+
+    const render::ViewDesc view = MakeRayShadowSceneView();
+    RayShadowSceneImages images(allocator);
+    Array<RayShadowSceneStep> steps(allocator);
+    // 장면에 있는 광원이다. 첫 프레임에는 없다.
+    render::RenderLightId id;
+    bool ok = opened && BuildRayShadowSceneSteps(rayCaps.supported, steps);
+    for (uint32 index = 0; ok && index < steps.Size(); ++index) {
+        const uint64 frame = FirstFrame + 1 + index;
+        const RayShadowSceneStep& step = steps[index];
+        const RayShadowScenePhase phase = step.phase;
+        const uint32 light = step.light;
+        const bool lit = phase != RayShadowScenePhase::Unlit;
+        const bool replaces =
+            phase == RayShadowScenePhase::Unshadowed || phase == RayShadowScenePhase::Restarted;
+        const render::RenderLightId previous = id;
+        if (replaces) {
+            id = render::RenderLightId{
+                SlotHandle{light, phase == RayShadowScenePhase::Restarted ? 2u : 1u}};
+        }
+
+        render::RendererSystemSettings settings;
+        settings.rayShadows.denoiser.enabled = step.Denoises();
+        renderer.SetSystemSettings(settings);
+        const render::RenderLightAdd lightAdd{id, RayShadowSceneLight(light, phase)};
+        const render::RenderLightUpdate lightUpdate{id, lightAdd.desc};
+        render::RendererFramePacket packet;
+        packet.scene = RayShadowSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (!lit) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = objects;
+        } else if (replaces) {
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&lightAdd, 1);
+            if (!previous.slot.IsNull()) {
+                packet.changes.lightRemoves = Span<const render::RenderLightId>(&previous, 1);
+            }
+        } else {
+            packet.changes.lightUpdates = Span<const render::RenderLightUpdate>(&lightUpdate, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, RayShadowSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, RayShadowSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1;
+            auto handle = ok ? graph.ExportTexture(outputs[0].sceneColor)
+                             : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+            exported = handle ? handle.Value() : render::RenderHandle{};
+            Check(!ok || (gpu.RayScenes().FindBinding(RayShadowSceneId, view.id) != nullptr) ==
+                             (rayCaps.supported && step.Traces()),
+                  "scene RS makes the ray scene only when it traces shadows");
+            ok = handle.IsOk() && graph.Execute().IsOk();
+            if (!ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+        }
+
+        ok = device.WaitIdle().IsOk() && ok;
+        ok = ok && ReadExported(device, handles, exported,
+                                static_cast<usize>(RayShadowSceneSize.x) * RayShadowSceneSize.y *
+                                    4 * sizeof(uint16),
+                                images.Of(step.image));
+        Check(ok, "scene RS draws and reads back its frame");
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (ok && step.comparesTraced) {
+            CheckRayShadowScene(light, images, rayCaps.supported, &Check);
+        }
+
+        if (ok && step.comparesDenoised) {
+            CheckRayShadowDenoise(light, images, &Check);
+        }
+    }
+
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
+    }
+}
+
+// 장면 LG(다층 표면의 Radia 간접광 — LayeredSurface 14.8절, MaterialSceneLayeredRadia.h)를 다층
+// 저장으로 그리고 대조한다.
+void RunLayeredRadiaScene(graphics::Device& device, Allocator& allocator,
+                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                          render::ShaderSet& projectShaders,
+                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                          const MaterialMesh& cube,
+                          Array<render::RenderHandle>& removals) noexcept {
+    const shader::ShaderFormatFacts& facts = projectShaders.Library().Facts();
+    if (render::SelectDeferredStorage(facts.renderPaths, device.Caps().features.pixelStores,
+                                      true) != render::DeferredStorage::LayeredSurface) {
+        printf("    scene LG: skipped, this device has no layered surface storage\n");
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.layeredSurfaceStorage = true;
+    gpuDesc.meshDistanceFieldsCooked = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene LG renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    const render::DistanceFieldCaps caps = gpu.DistanceFieldCapsFor(device);
+    if (!caps.radia) {
+        printf("    scene LG: skipped, the device cannot gather Radia lighting\n");
+        close();
+        return;
+    }
+
+    renderer.SetDistanceFieldCaps(caps);
+    renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const RadiaCardSceneCards cards;
+    FieldMesh field(allocator);
+    Check(field.Build(FieldShape::Cube), "scene LG the distance field of the cube is built");
+    render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    meshAdds[0].desc.cards = &cards.desc;
+    meshAdds[0].desc.distanceField = &field.storage.desc;
+    const auto materialOf = [](LayeredRadiaMaterial material) noexcept {
+        switch (material) {
+        case LayeredRadiaMaterial::A:
+            return MaterialIdOf(TestMaterial::LayerA);
+        case LayeredRadiaMaterial::B:
+            return MaterialIdOf(TestMaterial::LayerB);
+        case LayeredRadiaMaterial::Mix:
+            return MaterialIdOf(TestMaterial::LayerMix);
+        case LayeredRadiaMaterial::Coat:
+            return MaterialIdOf(TestMaterial::LayerCoat);
+        case LayeredRadiaMaterial::Lit:
+            break;
+        }
+
+        return MaterialIdOf(TestMaterial::LitConstant);
+    };
+    // 바닥 다음이 벽이다.
+    constexpr uint32 Wall = radia_test::RadiaSceneFloor + 1;
+    LayeredRadiaStep last = LayeredRadiaSceneStepOf(0);
+    render::RenderMaterialId materials[radia_test::RadiaSceneObjects];
+    render::RenderInstanceAdd instances[radia_test::RadiaSceneObjects];
+    for (uint32 index = 0; index < radia_test::RadiaSceneObjects; ++index) {
+        const bool floor = index == radia_test::RadiaSceneFloor;
+        materials[index] = materialOf(floor           ? last.floor
+                                      : index == Wall ? last.wall
+                                                      : LayeredRadiaMaterial::Lit);
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld = radia_test::RadiaSceneTransform(index);
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&materials[index], 1);
+        instance.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        if (floor) {
+            // 바닥의 색이 방의 빛을 바꾸지 않게 Radia의 장면에서 뺀다.
+            instance.desc.flags = instance.desc.flags | render::RenderInstanceNoDistanceField |
+                                  render::RenderInstanceNoDynamicIndirect;
+        }
+    }
+
+    const render::RenderLightAdd lightAdds[] = {
+        {render::RenderLightId{SlotHandle{0, 1}}, radia_test::RadiaSceneSun()}};
+    const render::ViewDesc view = MakeLayeredRadiaSceneView();
+    const usize bytes =
+        static_cast<usize>(view.renderSize.x) * static_cast<usize>(view.renderSize.y) * 8;
+    LayeredRadiaSceneImages images(allocator);
+    Array<uint8> color(allocator);
+    bool complete = true;
+    for (uint32 index = 0; complete && index < LayeredRadiaSceneFrames(); ++index) {
+        const uint64 frame = FirstFrame + 1 + index;
+        const LayeredRadiaStep step = LayeredRadiaSceneStepOf(index);
+        const render::RendererSystemSettings settings = LayeredRadiaSceneSettings(step);
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        gpu.CollectSceneReadbacks(device, LayeredRadiaSceneId);
+        render::RendererFramePacket packet;
+        packet.scene = LayeredRadiaSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (index == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = instances;
+            packet.changes.lightAdds = lightAdds;
+        }
+
+        const render::RenderMaterialAssignment assignments[] = {
+            {instances[radia_test::RadiaSceneFloor].id, 0, materialOf(step.floor)},
+            {instances[Wall].id, 0, materialOf(step.wall)}};
+        if (step.floor != last.floor || step.wall != last.wall) {
+            packet.changes.materialAssignments = assignments;
+        }
+
+        last = step;
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            complete = renderer.ApplyFrame(packet, frame).IsOk() &&
+                       gpu.UploadScene(device, handles, LayeredRadiaSceneId).IsOk() &&
+                       gpu.AddScenePasses(device, handles, graph, cache, LayeredRadiaSceneId,
+                                          outputs, frameRetired)
+                           .IsOk();
+            Check(complete, "scene LG applies, uploads and adds the scene passes");
+            if (complete && step.averaged > 0) {
+                auto handle = outputs.IsEmpty()
+                                  ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)
+                                  : graph.ExportTexture(outputs[0].sceneColor);
+                complete = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(complete, "scene LG scene color exports");
+            }
+
+            auto executed =
+                complete ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene LG graph executes");
+            if (!executed && complete) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            complete = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene LG frame");
+        if (complete && step.averaged > 0) {
+            complete =
+                ReadExported(device, handles, exported, bytes, color) && images.Add(step, color);
+            Check(complete, "scene LG the scene color adds to its average");
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    }
+
+    if (complete) {
+        CheckLayeredRadiaScene(images, &Check);
     }
 
     close();
@@ -21046,6 +23003,1489 @@ void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 장면 TR(지형 그리기 기록 — 45.2.10절 TNR1b3b2, MaterialSceneTerrain.h)이다. 지형 2×2 component를
+// 엔진 기본 머티리얼로 그린다(머티리얼 null — 엔진 기본 머티리얼은 모든 정점 입력으로 쿠킹된다).
+// heightmap은 handle만 예약해 Pending으로 두었다가 TerrainSceneHeightmapFrame 앞에 잇는다(시간에
+// 기대지 않는 gate).
+constexpr render::RenderSceneId TerrainSceneId{47, 1, 0};
+// 상한 초과 프레임의 지형 자료 원소 상한이다(LOD 블록만으로 넘는다).
+constexpr uint32 TerrainSceneDataLimitLow = 1;
+
+void RunTerrainScene(graphics::Device& device, Allocator& allocator,
+                     render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                     render::ShaderSet& projectShaders,
+                     const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                     bool cacheEnabled, Array<render::RenderHandle>& removals,
+                     TerrainSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    out.cacheEnabled = cacheEnabled;
+    out.wireframeFill = device.Caps().features.wireframeFill;
+    render::TerrainSharedGeometry geometry(allocator);
+    const bool built = render::BuildTerrainSharedGeometry(TerrainSceneSubsectionQuads,
+                                                          TerrainSceneSubsections, geometry)
+                           .IsOk();
+    Check(built, "scene TR builds the expected shared terrain geometry");
+    if (!built) {
+        return;
+    }
+
+    out.lodCount = geometry.lodCount;
+    for (uint32 lod = 0; lod < geometry.lodCount; ++lod) {
+        out.lods[lod] = geometry.lods[lod];
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    desc.shadows.cache.cacheWholeScene = cacheEnabled;
+    desc.shadows.cache.csmCaching = cacheEnabled;
+    render::Renderer renderer(allocator, desc);
+    renderer.SetWireframeFill(out.wireframeFill);
+    renderer.SetMaxTerrainDataElements(TerrainSceneDataLimitLow);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene TR renderer opens with its material context");
+    // heightmap handle은 예약만 한다(Pending — 잇기 전 프레임은 검정 fallback).
+    render::RenderHandle heightmaps[TerrainSceneComponents] = {};
+    bool bound[TerrainSceneComponents] = {};
+    bool reserved = true;
+    for (render::RenderHandle& heightmap : heightmaps) {
+        auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+        reserved = reserved && handle.IsOk();
+        heightmap = handle ? handle.Value() : render::RenderHandle{};
+    }
+
+    Check(reserved, "scene TR reserves its heightmap handles");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (uint32 index = 0; index < TerrainSceneComponents; ++index) {
+            if (bound[index]) {
+                RetireHandle(device, handles, heightmaps[index], removals);
+            } else if (!heightmaps[index].IsNull()) {
+                AbandonHandle(handles, heightmaps[index]);
+            }
+        }
+    };
+    if (!opened || !reserved) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    // 머티리얼 null은 엔진 기본 머티리얼로 그린다(TerrainRenderDesc::materials).
+    const render::RenderMaterialId terrainMaterials[1] = {render::RenderMaterialId{}};
+    const uint8 lodToMaterial[TerrainSceneLastLod + 1] = {};
+    render::RenderTerrainAdd terrainAdds[TerrainSceneComponents];
+    for (uint32 index = 0; index < TerrainSceneComponents; ++index) {
+        const uint32 cx = index % TerrainSceneComponentGrid;
+        const uint32 cy = index / TerrainSceneComponentGrid;
+        terrainAdds[index].id = render::RenderTerrainId{SlotHandle{index, 1}};
+        terrainAdds[index].desc = TerrainSceneDesc(
+            cx, cy, heightmaps[index], Span<const render::RenderMaterialId>(terrainMaterials, 1),
+            Span<const uint8>(lodToMaterial, TerrainSceneLastLod + 1));
+    }
+
+    const render::RenderLightTransform sunPlaced =
+        ShadowCacheSceneSunTransform(ShadowCacheSceneSun);
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = sunPlaced.direction;
+    sun.tangent = sunPlaced.tangent;
+    sun.color = Vec3d(ShadowCacheSceneSunLevel, ShadowCacheSceneSunLevel, ShadowCacheSceneSunLevel);
+    sun.castShadows = true;
+    const render::RenderLightAdd light{sunPlaced.id, sun};
+    render::ViewDesc views[TerrainSceneViewCount];
+    const render::RenderViewMode modes[TerrainSceneViewCount] = {render::RenderViewMode::Lit,
+                                                                 render::RenderViewMode::Lit,
+                                                                 render::RenderViewMode::Wireframe};
+    const render::RenderPath paths[TerrainSceneViewCount] = {render::RenderPath::ForwardPlus,
+                                                             render::RenderPath::Deferred,
+                                                             render::RenderPath::ForwardPlus};
+    for (uint32 index = 0; index < TerrainSceneViewCount; ++index) {
+        views[index].id = render::ViewId{SlotHandle{index, 1}};
+        views[index].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+        views[index].renderSize = out.size;
+        views[index].bufferSize = out.size;
+        views[index].post.antiAliasing = render::AntiAliasingMethod::None;
+        views[index].post.ambientOcclusionIntensity = 0.0f;
+        views[index].post.screenSpaceReflectionIntensity = 0.0f;
+        // 프레임 사이 픽셀 차이가 지형 때문이게 수동 노출(EV100 0)·dither 끔이다.
+        views[index].post.exposureMethod = render::AutoExposureMethod::Manual;
+        views[index].post.applyPhysicalCameraExposure = false;
+        views[index].post.quantizationDither = false;
+        views[index].viewMode = modes[index];
+        views[index].renderPath = paths[index];
+    }
+
+    out.frames.Clear();
+    for (uint32 step = 0; step < TerrainSceneFrames; ++step) {
+        if (!out.frames.TryPushBack(TerrainSceneReadback::Frame(allocator))) {
+            Check(false, "scene TR reserves its frame readbacks");
+            close();
+            return;
+        }
+    }
+
+    Array<uint8> pixels(allocator);
+    for (uint32 step = 0; step < TerrainSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererFramePacket packet;
+        packet.scene = TerrainSceneId;
+        packet.views = Span<const render::ViewDesc>(views, TerrainSceneViewCount);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.terrainAdds =
+                Span<const render::RenderTerrainAdd>(terrainAdds, TerrainSceneComponents);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+        } else if (step == TerrainSceneLimitLiftFrame) {
+            renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+        } else if (step == TerrainSceneHeightmapFrame) {
+            // heightmap을 잇는다(Pending → Ready).
+            bool created = true;
+            for (uint32 index = 0; created && index < TerrainSceneComponents; ++index) {
+                created = FillTerrainSceneHeightmap(index % TerrainSceneComponentGrid,
+                                                    index / TerrainSceneComponentGrid, pixels);
+                auto texture =
+                    created ? device.CreateTexture(TerrainSceneHeightmapDesc(), pixels.View())
+                            : Result<graphics::TextureHandle>::Failure(ErrorCode::InvalidArgument);
+                created = texture.IsOk() && handles.BindTexture(heightmaps[index], texture.Value());
+                if (texture && !created) {
+                    device.Retire(texture.Value());
+                }
+
+                bound[index] = created;
+            }
+
+            Check(created, "scene TR creates and binds its heightmap textures");
+            if (!created) {
+                break;
+            }
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, TerrainSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, TerrainSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == TerrainSceneViewCount;
+            Check(ok, "scene TR applies, uploads and adds the scene passes");
+            if (ok) {
+                auto handle = graph.ExportTexture(outputs[TerrainSceneForwardView].displayColor);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene TR display exports");
+                TerrainSceneReadback::Frame& record = out.frames[step];
+                record.draws.Clear();
+                record.kinds.Clear();
+                record.modes.Clear();
+                ok = ok && record.draws.TryAppend(gpu.LastFrameTerrainDraws()).IsOk();
+                const Span<const render::ShadowCacheMode> shadowModes =
+                    gpu.LastFrameShadowCacheModes();
+                const render::ShadowFrame& shadows = renderer.Shadows();
+                for (usize index = 0;
+                     ok && index < shadows.views.Size() && index < shadowModes.Size(); ++index) {
+                    ok = record.kinds.TryPushBack(static_cast<uint8>(shadows.views[index].kind)) &&
+                         record.modes.TryPushBack(static_cast<uint8>(shadowModes[index]));
+                }
+
+                const render::TerrainFrame& terrain = renderer.Terrain();
+                record.lodCellCount = terrain.lodCellCount;
+                for (uint32 row = 0; row < TerrainSceneComponents; ++row) {
+                    record.records[row] = row < terrain.recordOfRow.Size()
+                                              ? terrain.recordOfRow[row]
+                                              : render::NoTerrainRecord;
+                }
+
+                Check(ok, "scene TR records its terrain draws and shadow cache modes");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene TR graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene TR frame");
+        if (ok) {
+            const usize displayBytes = static_cast<usize>(SceneSize) * SceneSize * 4;
+            ok = ReadExported(device, handles, exported, displayBytes, out.frames[step].display);
+            Check(ok, "scene TR display reads back");
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+
+        out.present = step + 1 == TerrainSceneFrames;
+    }
+
+    close();
+}
+
+// 장면 RT(광선 추적 장면의 지형 — Docs/Design/RayScene 4.8절, MaterialSceneTerrainRay.h)이다.
+constexpr render::RenderSceneId TerrainRaySceneId{79, 1, 0};
+
+void RunTerrainRayScene(graphics::Device& device, Allocator& allocator,
+                        render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                        render::ShaderSet& projectShaders,
+                        const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                        Array<render::RenderHandle>& removals,
+                        TerrainRaySceneReadback& out) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene RT renderer opens with its material context");
+    const render::RaySceneCaps caps = gpu.RaySceneCapsFor(device);
+    renderer.SetRaySceneCaps(caps);
+    out.traces = caps.supported;
+    out.shadesHits = caps.supported && caps.hitMaterials;
+    out.size = SceneSize;
+    out.camera = Vec3d(CameraX, 0.0, 0.0);
+    render::RenderHandle heightmaps[TerrainSceneComponents] = {};
+    bool bound[TerrainSceneComponents] = {};
+    bool ready = opened && caps.supported;
+    for (uint32 index = 0; ready && index < TerrainSceneComponents; ++index) {
+        auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+        ready = handle.IsOk();
+        heightmaps[index] = handle ? handle.Value() : render::RenderHandle{};
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMaterialId noMaterial{};
+    const render::RenderMaterialId holeMaterial = MaterialIdOf(TestMaterial::Masked);
+    const uint8 lodToMaterial[TerrainSceneLastLod + 1] = {};
+    render::RenderTerrainAdd terrainAdds[TerrainSceneComponents];
+    for (uint32 index = 0; index < TerrainSceneComponents; ++index) {
+        terrainAdds[index].id = render::RenderTerrainId{SlotHandle{index, 1}};
+        terrainAdds[index].desc = TerrainSceneDesc(
+            index % TerrainSceneComponentGrid, index / TerrainSceneComponentGrid, heightmaps[index],
+            Span<const render::RenderMaterialId>(&noMaterial, 1),
+            Span<const uint8>(lodToMaterial, TerrainSceneLastLod + 1));
+    }
+
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = out.camera;
+    view.renderSize = IntVec2(SceneSize, SceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    Array<uint8> pixels(allocator);
+    for (uint32 step = 0; ready && step < TerrainRaySceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererSystemSettings settings;
+        settings.rayScene.terrainLodBias = step == TerrainRaySceneBiased ? 1u : 0u;
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        const bool coarse = step < TerrainRaySceneFiner || step >= TerrainRaySceneCoarseHolesRaster;
+        view.forcedLod = coarse ? 1 : 0;
+        view.renderPath = step == TerrainRaySceneRaster ? render::RenderPath::Deferred
+                                                        : render::RenderPath::ForwardPlus;
+        view.raySceneVisualization =
+            IsTerrainRasterFrame(step)       ? render::RaySceneVisualization::None
+            : step == TerrainRaySceneSurface ? render::RaySceneVisualization::SurfaceNormal
+                                             : render::RaySceneVisualization::Normals;
+        render::RendererFramePacket packet;
+        packet.scene = TerrainRaySceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.terrainAdds =
+                Span<const render::RenderTerrainAdd>(terrainAdds, TerrainSceneComponents);
+        }
+
+        render::RenderTerrainUpdate terrainUpdates[TerrainSceneComponents];
+        if (step == TerrainRaySceneHolesRaster) {
+            for (uint32 index = 0; index < TerrainSceneComponents; ++index) {
+                terrainUpdates[index].id = terrainAdds[index].id;
+                terrainUpdates[index].desc = terrainAdds[index].desc;
+                terrainUpdates[index].desc.materials =
+                    Span<const render::RenderMaterialId>(&holeMaterial, 1);
+            }
+
+            packet.changes.terrainUpdates =
+                Span<const render::RenderTerrainUpdate>(terrainUpdates, TerrainSceneComponents);
+        }
+
+        for (uint32 index = 0;
+             ready && step == TerrainRaySceneBuilt && index < TerrainSceneComponents; ++index) {
+            ready = FillTerrainSceneHeightmap(index % TerrainSceneComponentGrid,
+                                              index / TerrainSceneComponentGrid, pixels);
+            auto texture =
+                ready ? device.CreateTexture(TerrainSceneHeightmapDesc(), pixels.View())
+                      : Result<graphics::TextureHandle>::Failure(ErrorCode::InvalidArgument);
+            ready = texture.IsOk() && handles.BindTexture(heightmaps[index], texture.Value());
+            if (texture && !ready) {
+                device.Retire(texture.Value());
+            }
+
+            bound[index] = ready;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        render::RenderHandle normals;
+        ready = ready && out.frames.TryPushBack(TerrainRaySceneReadback::Frame(allocator)).IsOk();
+        if (ready) {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ready = renderer.ApplyFrame(packet, frame).IsOk() &&
+                    gpu.UploadScene(device, handles, TerrainRaySceneId).IsOk() &&
+                    gpu.AddScenePasses(device, handles, graph, cache, TerrainRaySceneId, outputs,
+                                       frameRetired)
+                        .IsOk() &&
+                    outputs.Size() == 1;
+            const auto exportsTexture = [&graph, &ready](render::GraphTexture texture) noexcept {
+                auto handle =
+                    ready ? graph.ExportTexture(texture)
+                          : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+                ready = handle.IsOk();
+                return handle ? handle.Value() : render::RenderHandle{};
+            };
+            exported = exportsTexture(ready ? outputs[0].sceneColor : render::GraphTexture{});
+            if (step == TerrainRaySceneRaster) {
+                normals = exportsTexture(ready ? outputs[0].gbufferA : render::GraphTexture{});
+            }
+
+            const render::RaySceneStats& stats = gpu.RayScenes().Stats();
+            out.frames[step].instances = stats.instances;
+            out.frames[step].built = stats.builtGeometries;
+            out.frames[step].updated = stats.updatedGeometries;
+            out.frames[step].opacityTables = stats.opacityTables;
+            out.frames[step].waitingOpacityTables = stats.waitingOpacityTables;
+            ready = ready && graph.Execute().IsOk();
+            if (!ready) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene RT frame");
+        ready =
+            ready && ReadExported(device, handles, exported,
+                                  static_cast<usize>(SceneSize) * SceneSize * 4 * sizeof(uint16),
+                                  out.frames[step].color);
+        if (step == TerrainRaySceneRaster) {
+            ready =
+                ready && ReadExported(device, handles, normals,
+                                      static_cast<usize>(SceneSize) * SceneSize * 4, out.gbufferA);
+            RetireHandle(device, handles, normals, removals);
+        }
+
+        Check(ready, "scene RT draws and reads back its frame");
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        out.present = ready && step + 1 == TerrainRaySceneFrames;
+    }
+
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    for (uint32 index = 0; index < TerrainSceneComponents; ++index) {
+        if (bound[index]) {
+            RetireHandle(device, handles, heightmaps[index], removals);
+        } else if (!heightmaps[index].IsNull()) {
+            AbandonHandle(handles, heightmaps[index]);
+        }
+    }
+}
+
+// 장면 TO(지형 HZB 가림과 holdout — 45.2.12절 TNR1d1, MaterialSceneTerrainOcclusion.h)이다. 벽은
+// 엔진 기본 머티리얼 cube이고 지형도 엔진 기본 머티리얼이다. heightmap은 첫 프레임 앞에 잇는다.
+constexpr render::RenderSceneId TerrainOcclusionSceneId{48, 1, 0};
+// D24UnormS8Uint 깊이 plane 되읽기에서 깊이 bit다. 위 8 bit는 정해지지 않은 값이라 비교 전에
+// 지운다.
+constexpr uint32 TerrainOcclusionDepth24Mask = 0x00FF'FFFFu;
+
+void RunTerrainOcclusionScene(graphics::Device& device, Allocator& allocator,
+                              render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                              render::ShaderSet& projectShaders,
+                              const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                              const MaterialMesh& cube, TerrainOcclusionSceneMode mode,
+                              Array<render::RenderHandle>& removals,
+                              TerrainOcclusionSceneReadback& out) noexcept {
+    const TerrainOcclusionSceneOptions options = TerrainOcclusionSceneOptionsOf(mode);
+    out.size = IntVec2(SceneSize, SceneSize);
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.occlusion = options.occlusion;
+    desc.supportPrimitiveAlphaHoldout = options.support;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene TO renderer opens with its material context");
+    // heightmap 둘(언덕, 산마루)이다.
+    constexpr uint32 HeightmapCount = 2;
+    render::RenderHandle heightmaps[HeightmapCount] = {};
+    bool bound[HeightmapCount] = {};
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (uint32 index = 0; index < HeightmapCount; ++index) {
+            if (bound[index]) {
+                RetireHandle(device, handles, heightmaps[index], removals);
+            } else if (!heightmaps[index].IsNull()) {
+                AbandonHandle(handles, heightmaps[index]);
+            }
+        }
+    };
+    bool created = opened;
+    Array<uint8> pixels(allocator);
+    for (uint32 index = 0; created && index < HeightmapCount; ++index) {
+        auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+        heightmaps[index] = handle ? handle.Value() : render::RenderHandle{};
+        created = handle.IsOk() && (index == 0 ? FillTerrainSceneHeightmap(0, 0, pixels)
+                                               : FillTerrainSceneRidgeHeightmap(pixels));
+        auto texture = created
+                           ? device.CreateTexture(TerrainSceneHeightmapDesc(), pixels.View())
+                           : Result<graphics::TextureHandle>::Failure(ErrorCode::InvalidArgument);
+        created = texture.IsOk() && handles.BindTexture(heightmaps[index], texture.Value());
+        if (texture && !created) {
+            device.Retire(texture.Value());
+        }
+
+        bound[index] = created;
+    }
+
+    Check(created, "scene TO creates and binds its heightmap textures");
+    if (!created) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
+                                        MeshDescOf(cube, false)};
+    const render::RenderMaterialId noMaterial{};
+    render::RenderInstanceAdd wall;
+    wall.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    wall.desc.mesh = meshAdd.id;
+    wall.desc.localToWorld = TerrainOcclusionSceneWall(SimpleSceneCubeHalf);
+    wall.desc.actorWorldPosition = wall.desc.localToWorld.GetTranslation();
+    wall.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    wall.desc.sectionMaterials = Span<const render::RenderMaterialId>(&noMaterial, 1);
+    const uint8 lodToMaterial[TerrainSceneLastLod + 1] = {};
+    render::RenderTerrainAdd terrainAdds[TerrainOcclusionSceneComponents];
+    for (uint32 index = 0; index < TerrainOcclusionSceneComponents; ++index) {
+        terrainAdds[index].id = render::RenderTerrainId{SlotHandle{index, 1}};
+        terrainAdds[index].desc = TerrainOcclusionSceneDesc(
+            index, heightmaps[index == TerrainOcclusionSceneMountain ? 1 : 0],
+            Span<const render::RenderMaterialId>(&noMaterial, 1),
+            Span<const uint8>(lodToMaterial, TerrainSceneLastLod + 1), options.holdout);
+    }
+
+    const render::RenderLightTransform sunPlaced =
+        ShadowCacheSceneSunTransform(ShadowCacheSceneSun);
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = sunPlaced.direction;
+    sun.tangent = sunPlaced.tangent;
+    sun.color = Vec3d(ShadowCacheSceneSunLevel, ShadowCacheSceneSunLevel, ShadowCacheSceneSunLevel);
+    sun.castShadows = true;
+    const render::RenderLightAdd light{sunPlaced.id, sun};
+    render::ViewDesc views[TerrainOcclusionSceneViewCount];
+    for (uint32 index = 0; index < TerrainOcclusionSceneViewCount; ++index) {
+        views[index].id = render::ViewId{SlotHandle{index, 1}};
+        views[index].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+        views[index].renderSize = out.size;
+        views[index].bufferSize = out.size;
+        views[index].post.antiAliasing = render::AntiAliasingMethod::None;
+        views[index].post.ambientOcclusionIntensity = 0.0f;
+        views[index].post.screenSpaceReflectionIntensity = 0.0f;
+        views[index].post.exposureMethod = render::AutoExposureMethod::Manual;
+        views[index].post.applyPhysicalCameraExposure = false;
+        views[index].post.propagateAlpha = options.propagate;
+        views[index].renderPath =
+            index == 0 ? render::RenderPath::ForwardPlus : render::RenderPath::Deferred;
+    }
+
+    out.frames.Clear();
+    for (uint32 step = 0; step < options.frames; ++step) {
+        if (!out.frames.TryPushBack(TerrainOcclusionSceneReadback::Frame(allocator))) {
+            Check(false, "scene TO reserves its frame readbacks");
+            close();
+            return;
+        }
+    }
+
+    // view마다 내보내는 자원이다(깊이, 장면 색, 단계마다 간접 인자).
+    struct ViewExports {
+        render::RenderHandle depth;
+        render::RenderHandle color;
+        render::RenderHandle args[TerrainOcclusionScenePhases];
+    };
+
+    for (uint32 step = 0; step < options.frames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererFramePacket packet;
+        packet.scene = TerrainOcclusionSceneId;
+        packet.views = Span<const render::ViewDesc>(views, TerrainOcclusionSceneViewCount);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&wall, 1);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+            if (options.terrain) {
+                packet.changes.terrainAdds = Span<const render::RenderTerrainAdd>(
+                    terrainAdds, TerrainOcclusionSceneComponents);
+            }
+        } else if (step == TerrainOcclusionSceneRemoveFrame) {
+            packet.changes.removes = Span<const render::RenderInstanceId>(&wall.id, 1);
+            packet.changes.terrainRemoves = Span<const render::RenderTerrainId>(
+                &terrainAdds[TerrainOcclusionSceneMountain].id, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        Array<render::TerrainDrawRecord> draws(allocator);
+        ViewExports exports[TerrainOcclusionSceneViewCount];
+        uint32 lodCellCount = 0;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, TerrainOcclusionSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, TerrainOcclusionSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == TerrainOcclusionSceneViewCount &&
+                 draws.TryAppend(gpu.LastFrameTerrainDraws()).IsOk();
+            Check(ok, "scene TO applies, uploads and adds the scene passes");
+            lodCellCount = renderer.Terrain().lodCellCount;
+            for (uint32 index = 0; ok && index < TerrainOcclusionSceneViewCount; ++index) {
+                const render::RendererSceneOutput& output = outputs[index];
+                auto depth = graph.ExportTexture(output.depth);
+                auto color = graph.ExportTexture(output.sceneColor);
+                exports[index].depth = depth ? depth.Value() : render::RenderHandle{};
+                exports[index].color = color ? color.Value() : render::RenderHandle{};
+                ok = depth.IsOk() && color.IsOk();
+                const render::GraphBuffer args[TerrainOcclusionScenePhases] = {
+                    output.depthIndirectArgs[0], output.depthIndirectArgs[1],
+                    output.baseIndirectArgs};
+                for (uint32 phase = 0; ok && phase < TerrainOcclusionScenePhases; ++phase) {
+                    if (args[phase].IsNull()) {
+                        continue;
+                    }
+
+                    auto handle =
+                        graph.ExportBuffer(args[phase], graphics::ResourceAccess::IndirectArgs);
+                    ok = handle.IsOk();
+                    exports[index].args[phase] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                out.frames[step].views[index].occlusion = output.occlusion;
+            }
+
+            Check(ok, "scene TO outputs export");
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene TO graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene TO frame");
+        const usize pixelCount = static_cast<usize>(SceneSize) * SceneSize;
+        for (uint32 index = 0; ok && index < TerrainOcclusionSceneViewCount; ++index) {
+            TerrainOcclusionSceneReadback::View& view = out.frames[step].views[index];
+            ok = ReadExported(device, handles, exports[index].depth, pixelCount * sizeof(float),
+                              view.depth) &&
+                 ReadExported(device, handles, exports[index].color,
+                              pixelCount * 4 * sizeof(uint16), view.color);
+            if (ok && gpu.SceneDepthFormat() == graphics::PixelFormat::D24UnormS8Uint) {
+                for (usize pixel = 0; pixel < pixelCount; ++pixel) {
+                    uint32 bits = 0;
+                    memcpy(&bits, view.depth.Data() + pixel * sizeof(bits), sizeof(bits));
+                    bits &= TerrainOcclusionDepth24Mask;
+                    memcpy(view.depth.Data() + pixel * sizeof(bits), &bits, sizeof(bits));
+                }
+            }
+
+            Array<uint32> values[TerrainOcclusionScenePhases] = {
+                Array<uint32>(allocator), Array<uint32>(allocator), Array<uint32>(allocator)};
+            for (uint32 phase = 0; ok && phase < TerrainOcclusionScenePhases; ++phase) {
+                // 지형 그리기의 인자까지만 읽는다. 그 단계 지형 그리기가 없으면 읽지 않는다.
+                const usize words =
+                    TerrainOcclusionArgWords(draws.View(), index * lodCellCount, phase);
+                if (words == 0) {
+                    continue;
+                }
+
+                auto buffer = handles.Buffer(exports[index].args[phase]);
+                ok = buffer.IsOk() && values[phase].TryResize(words).IsOk() &&
+                     device
+                         .ReadBuffer(buffer.Value(), 0,
+                                     Span<uint8>(reinterpret_cast<uint8*>(values[phase].Data()),
+                                                 values[phase].Size() * sizeof(uint32)))
+                         .IsOk();
+            }
+
+            const Span<const uint32> args[TerrainOcclusionScenePhases] = {
+                values[0].View(), values[1].View(), values[2].View()};
+            ok =
+                ok && ReadTerrainOcclusionInstances(draws.View(), index * lodCellCount, args, view);
+        }
+
+        Check(ok, "scene TO pictures and indirect arguments read back");
+        for (const ViewExports& view : exports) {
+            RetireHandle(device, handles, view.depth, removals);
+            RetireHandle(device, handles, view.color, removals);
+            for (const render::RenderHandle handle : view.args) {
+                RetireHandle(device, handles, handle, removals);
+            }
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+
+        out.present = step + 1 == options.frames;
+    }
+
+    close();
+}
+
+// 장면 TB(투명·굴절·물 지형 — 45.2.12절 TNR1d2, MaterialSceneTerrainBlend.h)다. 렌더러 하나로
+// 판마다 프레임 하나를 그린다. 판 사이에는 메시의 보임 flag와 지형 값만 바꾼다.
+constexpr render::RenderSceneId TerrainBlendSceneId{49, 1, 0};
+
+render::RenderMaterialId TerrainBlendMaterialId(TerrainBlendSceneMaterial material) noexcept {
+    switch (material) {
+    case TerrainBlendSceneMaterial::Translucent:
+        return MaterialIdOf(TestMaterial::Translucent);
+    case TerrainBlendSceneMaterial::Refraction:
+        return MaterialIdOf(TestMaterial::RefractionIor);
+    case TerrainBlendSceneMaterial::Water:
+        return MaterialIdOf(TestMaterial::Water);
+    }
+
+    return {};
+}
+
+void RunTerrainBlendScene(graphics::Device& device, Allocator& allocator,
+                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                          render::ShaderSet& projectShaders,
+                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                          const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                          Array<TerrainBlendSceneReadback>& out) noexcept {
+    out.Clear();
+    for (uint32 index = 0; index < TerrainBlendSceneModeCount; ++index) {
+        if (!out.TryPushBack(TerrainBlendSceneReadback(allocator))) {
+            Check(false, "scene TB reserves its readbacks");
+            return;
+        }
+
+        out[index].size = IntVec2(SceneSize, SceneSize);
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.occlusion = false;
+    desc.supportPrimitiveAlphaHoldout = true;
+    render::Renderer renderer(allocator, desc);
+    renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene TB renderer opens with its material context");
+    render::RenderHandle heightmap;
+    bool bound = false;
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (bound) {
+            RetireHandle(device, handles, heightmap, removals);
+        } else if (!heightmap.IsNull()) {
+            AbandonHandle(handles, heightmap);
+        }
+    };
+    if (opened) {
+        Array<uint8> pixels(allocator);
+        auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+        heightmap = handle ? handle.Value() : render::RenderHandle{};
+        const bool filled = handle.IsOk() && FillTerrainSceneHeightmap(0, 0, pixels);
+        auto texture = filled
+                           ? device.CreateTexture(TerrainSceneHeightmapDesc(), pixels.View())
+                           : Result<graphics::TextureHandle>::Failure(ErrorCode::InvalidArgument);
+        bound = texture.IsOk() && handles.BindTexture(heightmap, texture.Value());
+        if (texture && !bound) {
+            device.Retire(texture.Value());
+        }
+
+        Check(bound, "scene TB creates and binds its heightmap texture");
+    }
+
+    if (!bound) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
+                                        MeshDescOf(cube, false)};
+    const render::RenderMaterialId boxMaterial = MaterialIdOf(TestMaterial::UnlitConstant);
+    const render::RenderMaterialId plateMaterial = MaterialIdOf(TestMaterial::AlphaComposite);
+    render::RenderInstanceAdd instances[TerrainBlendSceneMeshCount];
+    for (uint32 index = 0; index < TerrainBlendSceneMeshCount; ++index) {
+        instances[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instances[index].desc.mesh = meshAdd.id;
+        instances[index].desc.localToWorld = TerrainBlendSceneMesh(index, SimpleSceneCubeHalf);
+        instances[index].desc.actorWorldPosition =
+            instances[index].desc.localToWorld.GetTranslation();
+        instances[index].desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(index == 0 ? &boxMaterial : &plateMaterial, 1);
+    }
+
+    const uint8 lodToMaterial[TerrainSceneLastLod + 1] = {};
+    const render::RenderTerrainId terrainId{SlotHandle{0, 1}};
+    for (uint32 step = 0; step < TerrainBlendSceneModeCount; ++step) {
+        const TerrainBlendSceneOptions options =
+            TerrainBlendSceneOptionsOf(static_cast<TerrainBlendSceneMode>(step));
+        const uint64 frame = FirstFrame + step;
+        render::ViewDesc views[TerrainBlendSceneViewCount];
+        for (uint32 index = 0; index < TerrainBlendSceneViewCount; ++index) {
+            views[index].id = render::ViewId{SlotHandle{index, 1}};
+            views[index].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+            views[index].renderSize = out[step].size;
+            views[index].bufferSize = out[step].size;
+            views[index].post.antiAliasing = render::AntiAliasingMethod::None;
+            views[index].post.ambientOcclusionIntensity = 0.0f;
+            views[index].post.screenSpaceReflectionIntensity = 0.0f;
+            views[index].post.exposureMethod = render::AutoExposureMethod::Manual;
+            views[index].post.applyPhysicalCameraExposure = false;
+            views[index].post.propagateAlpha = true;
+            views[index].translucencyStandardSeparated = options.separated;
+            views[index].renderPath =
+                index == 0 ? render::RenderPath::ForwardPlus : render::RenderPath::Deferred;
+        }
+
+        const render::RenderMaterialId terrainMaterial = TerrainBlendMaterialId(options.material);
+        const render::TerrainRenderDesc terrain = TerrainBlendSceneDesc(
+            options, heightmap, Span<const render::RenderMaterialId>(&terrainMaterial, 1),
+            Span<const uint8>(lodToMaterial, TerrainSceneLastLod + 1));
+        const render::RenderTerrainAdd terrainAdd{terrainId, terrain};
+        const render::RenderTerrainUpdate terrainUpdate{terrainId, terrain};
+        const uint32 visible = render::RenderInstanceVisible;
+        const uint32 meshFlags[TerrainBlendSceneMeshCount] = {
+            visible, options.farMesh ? visible : 0u, options.nearMesh ? visible : 0u};
+        render::RenderInstanceFlagsUpdate flags[TerrainBlendSceneMeshCount];
+        for (uint32 index = 0; index < TerrainBlendSceneMeshCount; ++index) {
+            instances[index].desc.flags = meshFlags[index];
+            flags[index].id = instances[index].id;
+            flags[index].flags = meshFlags[index];
+        }
+
+        render::RendererFramePacket packet;
+        packet.scene = TerrainBlendSceneId;
+        packet.views = Span<const render::ViewDesc>(views, TerrainBlendSceneViewCount);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
+            packet.changes.adds =
+                Span<const render::RenderInstanceAdd>(instances, TerrainBlendSceneMeshCount);
+            packet.changes.terrainAdds = Span<const render::RenderTerrainAdd>(&terrainAdd, 1);
+        } else {
+            packet.changes.flagUpdates =
+                Span<const render::RenderInstanceFlagsUpdate>(flags, TerrainBlendSceneMeshCount);
+            packet.changes.terrainUpdates =
+                Span<const render::RenderTerrainUpdate>(&terrainUpdate, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[TerrainBlendSceneViewCount] = {};
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, TerrainBlendSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, TerrainBlendSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == TerrainBlendSceneViewCount;
+            Check(ok, "scene TB applies, uploads and adds the scene passes");
+            for (uint32 index = 0; ok && index < TerrainBlendSceneViewCount; ++index) {
+                auto handle = graph.ExportTexture(outputs[index].sceneColor);
+                ok = handle.IsOk();
+                exported[index] = handle ? handle.Value() : render::RenderHandle{};
+            }
+
+            Check(ok, "scene TB outputs export");
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene TB graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene TB frame");
+        const usize bytes = static_cast<usize>(SceneSize) * SceneSize * 4 * sizeof(uint16);
+        for (uint32 index = 0; ok && index < TerrainBlendSceneViewCount; ++index) {
+            ok = ReadExported(device, handles, exported[index], bytes, out[step].colors[index]);
+        }
+
+        Check(ok, "scene TB pictures read back");
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        out[step].present = ok;
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
+// 장면 TE(지형 편집 표시 — 45.2.14절 TNR5, MaterialSceneTerrainDisplay.h)다. 렌더러 하나로 판마다
+// 프레임 하나를 그린다. 판 사이에는 편집 표시와 지형의 그림자 값만 바꾼다.
+constexpr render::RenderSceneId TerrainDisplayRenderSceneId{52, 1, 0};
+
+void RunTerrainDisplayScene(graphics::Device& device, Allocator& allocator,
+                            render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                            render::ShaderSet& projectShaders,
+                            const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                            const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                            Array<TerrainDisplaySceneReadback>& out) noexcept {
+    out.Clear();
+    for (uint32 index = 0; index < TerrainDisplaySceneModeCount; ++index) {
+        if (!out.TryPushBack(TerrainDisplaySceneReadback(allocator))) {
+            Check(false, "scene TE reserves its readbacks");
+            return;
+        }
+
+        out[index].size = IntVec2(SceneSize, SceneSize);
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.occlusion = false;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    renderer.SetWireframeFill(device.Caps().features.wireframeFill);
+    renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene TE renderer opens with its material context");
+    render::RenderHandle heightmap;
+    bool bound = false;
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (bound) {
+            RetireHandle(device, handles, heightmap, removals);
+        } else if (!heightmap.IsNull()) {
+            AbandonHandle(handles, heightmap);
+        }
+    };
+    if (opened) {
+        Array<uint8> pixels(allocator);
+        auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+        heightmap = handle ? handle.Value() : render::RenderHandle{};
+        const bool filled = handle.IsOk() && FillTerrainSceneHeightmap(0, 0, pixels);
+        auto texture = filled
+                           ? device.CreateTexture(TerrainSceneHeightmapDesc(), pixels.View())
+                           : Result<graphics::TextureHandle>::Failure(ErrorCode::InvalidArgument);
+        bound = texture.IsOk() && handles.BindTexture(heightmap, texture.Value());
+        if (texture && !bound) {
+            device.Retire(texture.Value());
+        }
+
+        Check(bound, "scene TE creates and binds its heightmap texture");
+    }
+
+    if (!bound) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
+                                        MeshDescOf(cube, false)};
+    const render::RenderMaterialId litMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderInstanceAdd wall;
+    wall.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    wall.desc.mesh = meshAdd.id;
+    wall.desc.localToWorld = TerrainDisplaySceneWall(SimpleSceneCubeHalf);
+    wall.desc.actorWorldPosition = wall.desc.localToWorld.GetTranslation();
+    wall.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    wall.desc.sectionMaterials = Span<const render::RenderMaterialId>(&litMaterial, 1);
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = TerrainDisplaySceneSunToward.TryNormalize().Value();
+    sun.tangent = (Vec3d(0.0, 0.0, 1.0) - sun.direction * Dot(Vec3d(0.0, 0.0, 1.0), sun.direction))
+                      .TryNormalize()
+                      .Value();
+    sun.color = Vec3d(TerrainDisplaySceneSunLevel, TerrainDisplaySceneSunLevel,
+                      TerrainDisplaySceneSunLevel);
+    sun.castShadows = true;
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}}, sun};
+    const TerrainDisplaySceneMaterials displayMaterials{
+        MaterialIdOf(TestMaterial::UnlitConstant), MaterialIdOf(TestMaterial::Masked),
+        MaterialIdOf(TestMaterial::Translucent), MaterialIdOf(TestMaterial::AlphaComposite)};
+    const uint8 lodToMaterial[TerrainSceneLastLod + 1] = {};
+    const render::RenderTerrainId terrainId{SlotHandle{0, 1}};
+    for (uint32 step = 0; step < TerrainDisplaySceneModeCount; ++step) {
+        const TerrainDisplaySceneMode mode = static_cast<TerrainDisplaySceneMode>(step);
+        const uint64 frame = FirstFrame + step;
+        render::ViewDesc views[TerrainDisplaySceneViewCount];
+        for (uint32 index = 0; index < TerrainDisplaySceneViewCount; ++index) {
+            views[index].id = render::ViewId{SlotHandle{index, 1}};
+            views[index].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+            views[index].renderSize = out[step].size;
+            views[index].bufferSize = out[step].size;
+            views[index].post.antiAliasing = render::AntiAliasingMethod::None;
+            views[index].post.ambientOcclusionIntensity = 0.0f;
+            views[index].post.screenSpaceReflectionIntensity = 0.0f;
+            views[index].post.exposureMethod = render::AutoExposureMethod::Manual;
+            views[index].post.applyPhysicalCameraExposure = false;
+            views[index].editorView = index != TerrainDisplaySceneGameView;
+            views[index].renderPath =
+                index == 1 ? render::RenderPath::Deferred : render::RenderPath::ForwardPlus;
+        }
+
+        views[TerrainDisplaySceneWireframeView].viewMode = render::RenderViewMode::Wireframe;
+        const render::TerrainRenderDesc terrain = TerrainDisplaySceneDesc(
+            mode, heightmap, Span<const render::RenderMaterialId>(&litMaterial, 1),
+            Span<const uint8>(lodToMaterial, TerrainSceneLastLod + 1));
+        const render::RenderTerrainAdd terrainAdd{terrainId, terrain};
+        const render::RenderTerrainUpdate terrainUpdate{terrainId, terrain};
+        const TerrainDisplaySceneDisplay display =
+            TerrainDisplaySceneDisplayOf(mode, displayMaterials);
+        const render::RenderTerrainEditorDisplayUpdate displayUpdate = display.Update(terrainId);
+        render::RendererFramePacket packet;
+        packet.scene = TerrainDisplayRenderSceneId;
+        packet.views = Span<const render::ViewDesc>(views, TerrainDisplaySceneViewCount);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&wall, 1);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+            packet.changes.terrainAdds = Span<const render::RenderTerrainAdd>(&terrainAdd, 1);
+        } else {
+            packet.changes.terrainUpdates =
+                Span<const render::RenderTerrainUpdate>(&terrainUpdate, 1);
+            packet.changes.terrainEditorDisplayUpdates =
+                Span<const render::RenderTerrainEditorDisplayUpdate>(&displayUpdate, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[TerrainDisplaySceneViewCount] = {};
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, TerrainDisplayRenderSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, TerrainDisplayRenderSceneId,
+                                    outputs, frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == TerrainDisplaySceneViewCount;
+            Check(ok, "scene TE applies, uploads and adds the scene passes");
+            for (uint32 index = 0; ok && index < TerrainDisplaySceneViewCount; ++index) {
+                auto handle = graph.ExportTexture(outputs[index].sceneColor);
+                ok = handle.IsOk();
+                exported[index] = handle ? handle.Value() : render::RenderHandle{};
+            }
+
+            Check(ok, "scene TE outputs export");
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene TE graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene TE frame");
+        const usize bytes = static_cast<usize>(SceneSize) * SceneSize * 4 * sizeof(uint16);
+        for (uint32 index = 0; ok && index < TerrainDisplaySceneViewCount; ++index) {
+            ok = ReadExported(device, handles, exported[index], bytes, out[step].colors[index]);
+        }
+
+        Check(ok, "scene TE pictures read back");
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        out[step].present = ok;
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
+// 장면 TP(지형 picking·선택 외곽선 — 45.2.13절 TNR1e, MaterialSceneTerrainPick.h)다. 렌더러 하나로
+// 프레임 셋을 그린다. 첫 프레임의 깊이로 요청할 픽셀을 고르고 둘째 프레임에 요청을 싣는다.
+constexpr render::RenderSceneId TerrainPickRenderSceneId{51, 1, 0};
+
+void RunTerrainPickScene(graphics::Device& device, Allocator& allocator, render::RenderLane& lane,
+                         render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+                         const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                         const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                         TerrainPickSceneReadback& out) noexcept {
+    render::RenderHandleTable& handles = lane.Handles();
+    out.size = IntVec2(SceneSize, SceneSize);
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene TP renderer opens with its material context");
+    render::RenderHandle heightmaps[TerrainPickSceneComponents] = {};
+    bool bound[TerrainPickSceneComponents] = {};
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (uint32 index = 0; index < TerrainPickSceneComponents; ++index) {
+            if (bound[index]) {
+                RetireHandle(device, handles, heightmaps[index], removals);
+            } else if (!heightmaps[index].IsNull()) {
+                AbandonHandle(handles, heightmaps[index]);
+            }
+        }
+    };
+    bool created = opened;
+    Array<uint8> pixels(allocator);
+    for (uint32 index = 0; created && index < TerrainPickSceneComponents; ++index) {
+        auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+        heightmaps[index] = handle ? handle.Value() : render::RenderHandle{};
+        created =
+            handle.IsOk() && FillTerrainSceneHeightmap(index % TerrainSceneComponentGrid,
+                                                       index / TerrainSceneComponentGrid, pixels);
+        auto texture = created
+                           ? device.CreateTexture(TerrainSceneHeightmapDesc(), pixels.View())
+                           : Result<graphics::TextureHandle>::Failure(ErrorCode::InvalidArgument);
+        created = texture.IsOk() && handles.BindTexture(heightmaps[index], texture.Value());
+        if (texture && !created) {
+            device.Retire(texture.Value());
+        }
+
+        bound[index] = created;
+    }
+
+    Check(created, "scene TP creates and binds its heightmap textures");
+    if (!created) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
+                                        MeshDescOf(cube, false)};
+    const render::RenderMaterialId noMaterial{};
+    const render::RenderMaterialId maskedMaterial = MaterialIdOf(TestMaterial::Masked);
+    render::RenderInstanceAdd wall;
+    wall.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    wall.desc.mesh = meshAdd.id;
+    wall.desc.localToWorld = TerrainPickSceneWallTransform(SimpleSceneCubeHalf);
+    wall.desc.actorWorldPosition = wall.desc.localToWorld.GetTranslation();
+    wall.desc.flags = render::RenderInstanceVisible;
+    wall.desc.sectionMaterials = Span<const render::RenderMaterialId>(&noMaterial, 1);
+    const uint8 lodToMaterial[TerrainSceneLastLod + 1] = {};
+    render::RenderTerrainAdd terrainAdds[TerrainPickSceneComponents];
+    for (uint32 index = 0; index < TerrainPickSceneComponents; ++index) {
+        terrainAdds[index].id = TerrainPickSceneId(index);
+        terrainAdds[index].desc = TerrainPickSceneDesc(
+            index, heightmaps[index],
+            Span<const render::RenderMaterialId>(
+                index == TerrainPickSceneMasked ? &maskedMaterial : &noMaterial, 1),
+            Span<const uint8>(lodToMaterial, TerrainSceneLastLod + 1));
+    }
+
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = out.size;
+    view.bufferSize = out.size;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.post.exposureMethod = render::AutoExposureMethod::Manual;
+    view.post.applyPhysicalCameraExposure = false;
+    view.editorView = true;
+    render::EditorPickRequest picks[TerrainPickSceneProbeCount];
+    for (uint32 step = 0; step < TerrainPickSceneSteps; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererFramePacket packet;
+        packet.scene = TerrainPickRenderSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        render::RenderTerrainEditorFlagsUpdate flags[TerrainPickSceneComponents];
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&wall, 1);
+            packet.changes.terrainAdds =
+                Span<const render::RenderTerrainAdd>(terrainAdds, TerrainPickSceneComponents);
+        } else {
+            for (uint32 index = 0; index < TerrainPickSceneComponents; ++index) {
+                flags[index].id = TerrainPickSceneId(index);
+                flags[index].editorFlags = TerrainPickSceneFlags(step, index);
+            }
+
+            packet.changes.terrainEditorFlagUpdates =
+                Span<const render::RenderTerrainEditorFlagsUpdate>(flags,
+                                                                   TerrainPickSceneComponents);
+        }
+
+        if (step == TerrainPickSceneActorStep) {
+            for (uint32 index = 0; index < TerrainPickSceneProbeCount; ++index) {
+                picks[index].view = view.id;
+                picks[index].request = static_cast<uint64>(index) + 1;
+                picks[index].kind = index < TerrainPickScenePointCount
+                                        ? render::EditorPickKind::Point
+                                        : render::EditorPickKind::Rect;
+                if (index < TerrainPickScenePointCount) {
+                    picks[index].point = out.points[index];
+                }
+            }
+
+            const IntVec2 half(TerrainPickSceneInsideHalf, TerrainPickSceneInsideHalf);
+            picks[TerrainPickSceneAllProbe].rectMax = IntVec2(SceneSize - 1, SceneSize - 1);
+            picks[TerrainPickSceneInsideProbe].rectMin = out.points[0] - half;
+            picks[TerrainPickSceneInsideProbe].rectMax = out.points[0] + half;
+            packet.editorPicks =
+                Span<const render::EditorPickRequest>(picks, TerrainPickSceneProbeCount);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle depth;
+        render::RenderHandle display;
+        bool ok = true;
+        bool executedOk = false;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, TerrainPickRenderSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, TerrainPickRenderSceneId,
+                                    outputs, frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1 && !outputs[0].displayColor.IsNull();
+            Check(ok, "scene TP applies, uploads and adds the scene passes");
+            if (ok) {
+                auto displayExport = graph.ExportTexture(outputs[0].displayColor);
+                display = displayExport ? displayExport.Value() : render::RenderHandle{};
+                ok = displayExport.IsOk();
+                out.outlinePasses[step] = gpu.LastFrameSelectionOutlinePasses();
+            }
+
+            if (ok && step == 0) {
+                out.view = renderer.Views()[0].view;
+                auto depthExport = graph.ExportTexture(outputs[0].depth);
+                depth = depthExport ? depthExport.Value() : render::RenderHandle{};
+                ok = depthExport.IsOk();
+            }
+
+            Check(ok, "scene TP outputs export");
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene TP graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            executedOk = executed.IsOk();
+            ok = executedOk;
+        }
+
+        gpu.PostEditorPickReadbacks(
+            lane, executedOk, Span<const render::RendererFramePacket>(&packet, 1), frameRetired);
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene TP frame");
+        const usize imageBytes = static_cast<usize>(SceneSize) * SceneSize * EditorPickDisplayBytes;
+        ok = ok && ReadExported(device, handles, display, imageBytes, out.displays[step]);
+        if (ok && step == 0) {
+            Array<uint8> depthBytes(allocator);
+            ok = ReadExported(device, handles, depth, imageBytes, depthBytes) &&
+                 FindTerrainPickPoints(
+                     depthBytes.View(),
+                     gpu.SceneDepthFormat() == graphics::PixelFormat::D24UnormS8Uint, out);
+            Check(ok, "scene TP finds a pixel of every terrain component and of a hole");
+        }
+
+        if (step == TerrainPickSceneActorStep) {
+            uint32 received = 0;
+            const bool decoded = ReceiveEditorPickResults(
+                lane, allocator,
+                Span<render::EditorPickResult>(out.picks.results, TerrainPickSceneProbeCount),
+                Span<bool>(out.picks.received, TerrainPickSceneProbeCount), received);
+            Check(decoded && received == TerrainPickSceneProbeCount,
+                  "scene TP pick results arrive through the render lane readback and decode");
+        }
+
+        RetireHandle(device, handles, depth, removals);
+        RetireHandle(device, handles, display, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+
+        out.present = step + 1 == TerrainPickSceneSteps;
+    }
+
+    close();
+}
+
+#if SANDBOX_EDITOR_SOURCE
+// 장면 TW(MaterialSceneTerrainWorld.h)에 이 self-test의 장치·lane·쿠킹 콘텐츠를 넘긴다.
+void RunTerrainWorldContent(const char* name, graphics::Device& device, Allocator& allocator,
+                            render::RenderLane& lane, render::EngineRenderResources& resources,
+                            const render::EngineShaderHost& shaderHost, LoadedContent& content,
+                            config::ConfigContext& settings, StringView cookRoot,
+                            Array<render::RenderHandle>& removals) noexcept {
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    TerrainWorldSceneInput input;
+    input.name = name;
+    input.device = &device;
+    input.allocator = &allocator;
+    input.lane = &lane;
+    input.engineShaders = resources.Shaders();
+    input.projectShaders = resources.ProjectShaders();
+    input.slots = &shaderHost.SharedConstantSlots();
+    input.gpuDesc.screenSpaceReflectionQuality = 0;
+    input.gpuDesc.builtinResources = content.builtins;
+    input.gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    input.gpuDesc.irisNormal = content.irisNormal;
+    input.gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    input.gpuDesc.depthPrepass = true;
+    // 엔진 기본 머티리얼이 늘 마지막이다.
+    input.defaultMaterial = materialAdds[materialAddCount - 1].desc;
+    input.settings = &settings;
+    input.cookRoot = cookRoot;
+    input.removals = &removals;
+    RunTerrainWorldScene(input, &Check);
+}
+#endif
+
 // 장면 SK(실시간 sky light capture 시간 분할 — 43.5e절 BW4)다: 대기와 대기 광원(해 — 장면 E의
 // 일곱째 프레임 광원)이 있는 실시간 capture sky만 있는 장면을 그린다(메시 없음 — sky 자원만 본다).
 // sliced가 거짓이면 시간 분할을 끈 렌더러다. 프레임 1에 해를 돌린다. 프레임마다 렌더러의 ready
@@ -21218,6 +24658,43 @@ void RunSkyTimeSliceScene(graphics::Device& device, Allocator& allocator,
     }
 
     close();
+}
+
+// view의 마지막 voxel 자원(재질 atlas 셋, opacity·radiance atlas, 페이지 테이블, 창 원점)을 읽는다.
+// 자원이 없거나 읽지 못하면 거짓이다(장면 VR·TV).
+bool ReadVoxelSceneResources(graphics::Device& device, render::RenderHandleTable& handles,
+                             const render::RendererGpu::VoxelConeTracingInfo& info,
+                             const render::VoxelConeTracingSettings& settings,
+                             VoxelSceneViewReadback& voxel) noexcept {
+    const usize resolution = settings.brickPoolResolution;
+    const usize texels = resolution * resolution * resolution;
+    auto atlas = handles.Texture(info.atlas);
+    auto table = handles.Texture(info.pageTable);
+    auto radiance = handles.Texture(info.radianceAtlas);
+    bool read = info.clipmap != nullptr && atlas && table && radiance;
+    Array<uint8>* const materialBytes[3] = {&voxel.albedo, &voxel.normal, &voxel.emissive};
+    const usize materialTexelBytes[3] = {4, 4, 8};
+    for (uint32 index = 0; read && index < 3; ++index) {
+        auto material = handles.Texture(info.materialAtlases[index]);
+        read = material && materialBytes[index]->TryResize(texels * materialTexelBytes[index]) &&
+               device.ReadTexture(material.Value(), 0, 0, materialBytes[index]->View()).IsOk();
+    }
+
+    read = read && voxel.atlas.TryResize(texels * 4) &&
+           voxel.pageTable.TryResize(info.clipmap->PageTableTexelCount()) &&
+           voxel.radiance.TryResize(texels * 8) &&
+           device.ReadTexture(atlas.Value(), 0, 0, voxel.atlas.View()).IsOk() &&
+           device
+               .ReadTexture(table.Value(), 0, 0,
+                            Span<uint8>(reinterpret_cast<uint8*>(voxel.pageTable.Data()),
+                                        voxel.pageTable.Size() * sizeof(uint32)))
+               .IsOk() &&
+           device.ReadTexture(radiance.Value(), 0, 0, voxel.radiance.View()).IsOk();
+    for (uint32 level = 0; read && level < settings.levels; ++level) {
+        voxel.origins[level] = info.clipmap->WindowOrigin(level);
+    }
+
+    return read;
 }
 
 // 장면 VR(voxel 시간 분할 재조명 — 36.6b절 BW5b)이다: M_LitConstant 바닥과 상자 둘을 directional
@@ -21403,36 +24880,7 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
         if (drained) {
             // 대기가 비었다: 이 프레임의 voxel 자원을 읽는다(장면 V와 같은 readback).
             VoxelSceneViewReadback& voxel = out.voxel;
-            const usize resolution = settings.brickPoolResolution;
-            const usize texels = resolution * resolution * resolution;
-            auto atlas = handles.Texture(info.atlas);
-            auto table = handles.Texture(info.pageTable);
-            auto radiance = handles.Texture(info.radianceAtlas);
-            bool read = info.clipmap != nullptr && atlas && table && radiance;
-            Array<uint8>* const materialBytes[3] = {&voxel.albedo, &voxel.normal, &voxel.emissive};
-            const usize materialTexelBytes[3] = {4, 4, 8};
-            for (uint32 index = 0; read && index < 3; ++index) {
-                auto material = handles.Texture(info.materialAtlases[index]);
-                read =
-                    material &&
-                    materialBytes[index]->TryResize(texels * materialTexelBytes[index]) &&
-                    device.ReadTexture(material.Value(), 0, 0, materialBytes[index]->View()).IsOk();
-            }
-
-            read = read && voxel.atlas.TryResize(texels * 4) &&
-                   voxel.pageTable.TryResize(info.clipmap->PageTableTexelCount()) &&
-                   voxel.radiance.TryResize(texels * 8) &&
-                   device.ReadTexture(atlas.Value(), 0, 0, voxel.atlas.View()).IsOk() &&
-                   device
-                       .ReadTexture(table.Value(), 0, 0,
-                                    Span<uint8>(reinterpret_cast<uint8*>(voxel.pageTable.Data()),
-                                                voxel.pageTable.Size() * sizeof(uint32)))
-                       .IsOk() &&
-                   device.ReadTexture(radiance.Value(), 0, 0, voxel.radiance.View()).IsOk();
-            for (uint32 level = 0; read && level < settings.levels; ++level) {
-                voxel.origins[level] = info.clipmap->WindowOrigin(level);
-            }
-
+            const bool read = ReadVoxelSceneResources(device, handles, info, settings, voxel);
             voxel.lights.Clear();
             if (const render::RenderScene* lit = renderer.FindScene(VoxelRelightSceneId)) {
                 const render::RenderLightTable& table = lit->Lights();
@@ -21476,6 +24924,248 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
     }
 
     printf(" (injected/pending)\n");
+    close();
+}
+
+// 장면 TX(지형 voxel — 45.2.12절 TNR1d3, MaterialSceneTerrainVoxel.h)다. TerrainOnly는 heightmap을
+// 이은 지형만 한 프레임 그린다. FloorShadow는 지형 아래 바닥을 두고 heightmap을 나중에
+// 잇는다(시간에 기대지 않는 gate).
+constexpr render::RenderSceneId TerrainVoxelSceneId{50, 1, 0};
+
+void RunTerrainVoxelScene(graphics::Device& device, Allocator& allocator,
+                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                          render::ShaderSet& projectShaders,
+                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                          const MaterialMesh& plane, TerrainVoxelSceneMode mode,
+                          Array<render::RenderHandle>& removals,
+                          TerrainVoxelSceneReadback& out) noexcept {
+    const bool floorShadow = mode == TerrainVoxelSceneMode::FloorShadow;
+    const uint32 frameCount = floorShadow ? TerrainVoxelSceneFloorFrames : 1u;
+    const uint32 bindFrame = floorShadow ? TerrainVoxelSceneBindFrame : 0u;
+    const render::VoxelConeTracingSettings settings = TerrainVoxelSceneSettings();
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 16;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.voxelConeTracing = settings;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene TX renderer opens with its material context");
+    // 장치의 GI 능력을 알린다(없으면 VoxelConeTracing 요청이 None으로 낮아진다).
+    renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+    render::RenderHandle heightmaps[TerrainSceneComponents] = {};
+    bool bound[TerrainSceneComponents] = {};
+    bool reserved = true;
+    for (render::RenderHandle& heightmap : heightmaps) {
+        auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+        reserved = reserved && handle.IsOk();
+        heightmap = handle ? handle.Value() : render::RenderHandle{};
+    }
+
+    Check(reserved, "scene TX reserves its heightmap handles");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (uint32 index = 0; index < TerrainSceneComponents; ++index) {
+            if (bound[index]) {
+                RetireHandle(device, handles, heightmaps[index], removals);
+            } else if (!heightmaps[index].IsNull()) {
+                AbandonHandle(handles, heightmaps[index]);
+            }
+        }
+    };
+    if (!opened || !reserved) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMaterialId litMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    const uint8 lodToMaterial[TerrainSceneLastLod + 1] = {};
+    render::RenderTerrainAdd terrainAdds[TerrainSceneComponents];
+    render::RenderTerrainUpdate shadowOff[TerrainSceneComponents];
+    Array<Vec2> heightBlocks[TerrainSceneComponents] = {
+        Array<Vec2>(allocator), Array<Vec2>(allocator), Array<Vec2>(allocator),
+        Array<Vec2>(allocator)};
+    for (uint32 index = 0; index < TerrainSceneComponents; ++index) {
+        const uint32 cx = index % TerrainSceneComponentGrid;
+        const uint32 cy = index / TerrainSceneComponentGrid;
+        const Span<const render::RenderMaterialId> materials(&litMaterial, 1);
+        const Span<const uint8> lods(lodToMaterial, TerrainSceneLastLod + 1);
+        terrainAdds[index].id = render::RenderTerrainId{SlotHandle{index, 1}};
+        if (floorShadow) {
+            terrainAdds[index].desc = TerrainSceneDesc(cx, cy, heightmaps[index], materials, lods);
+        } else {
+            // 지형만 있는 run은 네 component가 텍스처 하나를 나눠 읽고(UV bias), 높이 묶음으로
+            // 표면이 지나는 페이지만 점유한다.
+            const bool filled = FillTerrainSceneHeightBlocks(cx, cy, heightBlocks[index]);
+            Check(filled, "scene TX computes its terrain height blocks");
+            terrainAdds[index].desc =
+                TerrainSceneSharedDesc(cx, cy, heightmaps[0], materials, lods);
+            terrainAdds[index].desc.heightBlocks = heightBlocks[index].View();
+        }
+
+        shadowOff[index].id = terrainAdds[index].id;
+        shadowOff[index].desc = terrainAdds[index].desc;
+        shadowOff[index].desc.castShadow = false;
+    }
+
+    const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
+                                        MeshDescOf(plane, true)};
+    render::RenderInstanceAdd floor;
+    floor.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    floor.desc.mesh = meshAdd.id;
+    floor.desc.localToWorld =
+        Mat4d::Scale(Vec3d(TerrainVoxelSceneFloorScale, TerrainVoxelSceneFloorScale,
+                           TerrainVoxelSceneFloorScale)) *
+        Mat4d::Translation(TerrainVoxelSceneFloor);
+    floor.desc.actorWorldPosition = TerrainVoxelSceneFloor;
+    floor.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    floor.desc.sectionMaterials = Span<const render::RenderMaterialId>(&litMaterial, 1);
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = TerrainVoxelSceneSunToward.TryNormalize().Value();
+    sun.tangent = (Vec3d(1.0, 0.0, 0.0) - sun.direction * Dot(Vec3d(1.0, 0.0, 0.0), sun.direction))
+                      .TryNormalize()
+                      .Value();
+    sun.color =
+        Vec3d(TerrainVoxelSceneSunLevel, TerrainVoxelSceneSunLevel, TerrainVoxelSceneSunLevel);
+    sun.castShadows = true;
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}}, sun};
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(SceneSize, SceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::VoxelConeTracing;
+    out.frames.Clear();
+    Array<uint8> pixels(allocator);
+    for (uint32 step = 0; step < frameCount; ++step) {
+        const uint64 frame = FirstFrame + step;
+        if (!out.frames.TryPushBack(VoxelSceneViewReadback(allocator))) {
+            Check(false, "scene TX reserves its frame readbacks");
+            break;
+        }
+
+        render::RendererFramePacket packet;
+        packet.scene = TerrainVoxelSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.terrainAdds =
+                Span<const render::RenderTerrainAdd>(terrainAdds, TerrainSceneComponents);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+            if (floorShadow) {
+                packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
+                packet.changes.adds = Span<const render::RenderInstanceAdd>(&floor, 1);
+            }
+        } else if (step == TerrainVoxelSceneShadowOffFrame) {
+            packet.changes.terrainUpdates =
+                Span<const render::RenderTerrainUpdate>(shadowOff, TerrainSceneComponents);
+        }
+
+        if (step == bindFrame) {
+            // heightmap을 잇는다(Pending → Ready — 장면 변경 목록은 그대로다).
+            const graphics::TextureDesc heightmapDesc =
+                floorShadow ? TerrainSceneHeightmapDesc() : TerrainSceneSharedHeightmapDesc();
+            const uint32 textures = floorShadow ? TerrainSceneComponents : 1u;
+            bool created = true;
+            for (uint32 index = 0; created && index < textures; ++index) {
+                created = floorShadow
+                              ? FillTerrainSceneHeightmap(index % TerrainSceneComponentGrid,
+                                                          index / TerrainSceneComponentGrid, pixels)
+                              : FillTerrainSceneSharedHeightmap(pixels);
+                auto texture =
+                    created ? device.CreateTexture(heightmapDesc, pixels.View())
+                            : Result<graphics::TextureHandle>::Failure(ErrorCode::InvalidArgument);
+                created = texture.IsOk() && handles.BindTexture(heightmaps[index], texture.Value());
+                if (texture && !created) {
+                    device.Retire(texture.Value());
+                }
+
+                bound[index] = created;
+            }
+
+            Check(created, "scene TX creates and binds its heightmap textures");
+            if (!created) {
+                break;
+            }
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, TerrainVoxelSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, TerrainVoxelSceneId, outputs,
+                                    frameRetired)
+                     .IsOk();
+            Check(ok, "scene TX applies, uploads and adds the scene passes");
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene TX graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene TX frame");
+        if (ok) {
+            ok = ReadVoxelSceneResources(device, handles,
+                                         gpu.LatestVoxelConeTracing(TerrainVoxelSceneId, view.id),
+                                         settings, out.frames[step]);
+            Check(ok, "scene TX voxel resources read back");
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+
+        out.present = step + 1 == frameCount;
+    }
+
     close();
 }
 
@@ -22642,6 +26332,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     if (opened) {
         renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
         renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
+        // 장면 U의 광선 추적 GI가 쓴다.
+        renderer.SetRaySceneCaps(gpu.RaySceneCapsFor(device));
         renderer.SetWireframeFill(device.Caps().features.wireframeFill);
     }
 
@@ -22657,6 +26349,23 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                   volume.Value() ==
                       content.builtins->Texture(render::BuiltinTexture::PerlinGradient3D),
               "the material context binds the builtin noise system textures");
+        // 머티리얼 자리의 기본값(21.13.1절)은 종류마다 그 차원의 팩 텍스처다(cube 배열은 장치에
+        // 능력이 있을 때만).
+        const auto boundTo = [&](render::RenderHandle handle,
+                                 render::BuiltinTexture source) noexcept {
+            if (content.builtins == nullptr || content.builtins->Texture(source).IsNull()) {
+                return content.builtins != nullptr && handle.IsNull();
+            }
+
+            auto texture = handles.Texture(handle);
+            return texture && texture.Value() == content.builtins->Texture(source);
+        };
+        Check(boundTo(system.white2D, render::BuiltinTexture::White2D) &&
+                  boundTo(system.whiteCube, render::BuiltinTexture::WhiteCube) &&
+                  boundTo(system.black2DArray, render::BuiltinTexture::Black2DArray) &&
+                  boundTo(system.blackCubeArray, render::BuiltinTexture::BlackCubeArray) &&
+                  boundTo(system.black3D, render::BuiltinTexture::Black3D),
+              "the material context binds a default texture of every texture kind");
     }
 
     if (opened && out.kind == ShadingModelSceneKind::ShadingModels) {
@@ -29728,6 +33437,13 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 loaded = content.toonProfileAdds.TryPushBack(add).IsOk();
             }
 
+            if (loaded && content.specularProfile) {
+                render::RenderSpecularProfileAdd add;
+                add.id = TestSpecularProfileId;
+                add.desc = content.specularProfile->Desc();
+                loaded = content.specularProfileAdds.TryPushBack(add).IsOk();
+            }
+
             if (testContent && content.profiles.Size() != TestContentProfileCount) {
                 printf("    the test materials reference %zu subsurface profiles, expected %zu\n",
                        content.profiles.Size(), TestContentProfileCount);
@@ -30003,14 +33719,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 PK(편집 picking·선택 외곽선 — 49.6·49.8절 SP-RN2a·b·c): 선택·반투명 허용 끔·
-            // 선택 없음·선형 출력 run.
+            // 선택 없음·선형 출력·섹션(49.10절 SP-RN2d) run.
             if (meshes && testContent) {
                 EditorPickSceneReadback pickRuns[] = {
                     EditorPickSceneReadback(allocator), EditorPickSceneReadback(allocator),
-                    EditorPickSceneReadback(allocator), EditorPickSceneReadback(allocator)};
+                    EditorPickSceneReadback(allocator), EditorPickSceneReadback(allocator),
+                    EditorPickSceneReadback(allocator)};
                 const EditorPickSceneMode pickModes[] = {
                     EditorPickSceneMode::Selected, EditorPickSceneMode::NoTranslucent,
-                    EditorPickSceneMode::NoSelection, EditorPickSceneMode::LinearDisplay};
+                    EditorPickSceneMode::NoSelection, EditorPickSceneMode::LinearDisplay,
+                    EditorPickSceneMode::Sections};
                 static_assert(sizeof(pickRuns) / sizeof(pickRuns[0]) ==
                               sizeof(pickModes) / sizeof(pickModes[0]));
                 for (usize index = 0; index < sizeof(pickModes) / sizeof(pickModes[0]); ++index) {
@@ -30020,7 +33738,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                        pickModes[index], removals, pickRuns[index]);
                 }
 
-                CheckEditorPickScene(pickRuns[0], pickRuns[1], pickRuns[2], pickRuns[3], allocator);
+                CheckEditorPickScene(pickRuns[0], pickRuns[1], pickRuns[2], pickRuns[3],
+                                     pickRuns[4], allocator);
             }
 
             // 장면 Y(볼륨 안개 — 40.5b절 VF2): 그림자 밖 열·그림자 속 열·끈 run·투명 판·구름
@@ -30084,16 +33803,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 VV(볼륨 머티리얼 voxel화 — 40.5i절 VF5, 입자는 53.13d절 FU13d): 상자
-            // 없음·상자·숨긴 상자·sprite 입자·mesh 입자.
+            // 없음·상자·숨긴 상자·sprite 입자·mesh 입자·지형.
             if (meshes && testContent) {
                 VolumeMaterialSceneReadback volumeRuns[] = {
                     VolumeMaterialSceneReadback(allocator), VolumeMaterialSceneReadback(allocator),
                     VolumeMaterialSceneReadback(allocator), VolumeMaterialSceneReadback(allocator),
-                    VolumeMaterialSceneReadback(allocator)};
+                    VolumeMaterialSceneReadback(allocator), VolumeMaterialSceneReadback(allocator)};
                 const VolumeMaterialSceneMode volumeModes[] = {
-                    VolumeMaterialSceneMode::NoBox, VolumeMaterialSceneMode::Box,
-                    VolumeMaterialSceneMode::HiddenBox, VolumeMaterialSceneMode::Sprites,
-                    VolumeMaterialSceneMode::MeshParticle};
+                    VolumeMaterialSceneMode::NoBox,        VolumeMaterialSceneMode::Box,
+                    VolumeMaterialSceneMode::HiddenBox,    VolumeMaterialSceneMode::Sprites,
+                    VolumeMaterialSceneMode::MeshParticle, VolumeMaterialSceneMode::TerrainBox};
                 static_assert(sizeof(volumeModes) / sizeof(volumeModes[0]) ==
                               VolumeMaterialSceneRunCount);
                 for (uint32 index = 0; index < VolumeMaterialSceneRunCount; ++index) {
@@ -30176,6 +33895,20 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckHeterogeneousVolumeScene(heterogeneousRuns, &Check);
             }
 
+            // 장면 SVT(sparse volume texture 머티리얼 — MaterialSystem 6.14절 11항): 이종 볼륨과
+            // 같은 형식에서만 돈다. 자기 에셋을 스스로 읽는다.
+            if (loaded && testContent) {
+                if (heterogeneousFormat) {
+                    RunSparseVolumeScene(SparseVolumeSceneContext{
+                        device, allocator, handles, *resources.Shaders(),
+                        *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                        content.builtins, manager, *content.engineDefault, removals, &Check});
+                } else {
+                    printf("    scene SVT: not run (the shader format has no heterogeneous volume "
+                           "material shaders)\n");
+                }
+            }
+
             // 장면 CL·CS(볼륨 구름 — 44.5b–44.5d절): readback 배열이 커서 따로 부른다(이 함수의
             // stack frame에 남으면 뒤 장면의 깊은 호출 — lavapipe shader JIT — 에서 stack이
             // 넘친다).
@@ -30222,10 +33955,15 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckWireframeScene(wireframeRun, &Check);
                 // 장면 IM(illuminance 계 stamp — 51.4.5절 PP1e4).
                 // run 둘: prepass 켬 + GBuffer D 없음(stamp PS 넷 대상), prepass 끔 + ClearCoat
-                // (GBuffer D — 다섯 대상).
+                // (GBuffer D — 다섯 대상). GBuffer D가 없는 형식(결정 RN4)은 ClearCoat을 Deferred
+                // view에 그리지 않으므로 둘째 run도 LitConstant다.
+                const bool illuminanceCustomData =
+                    resources.ProjectShaders()->Library().Facts().limits.renderTargets >=
+                    render::GBufferPassTargetsWithCustomData;
                 const bool illuminancePrepass[] = {true, false};
-                const TestMaterial illuminanceMaterials[] = {TestMaterial::LitConstant,
-                                                             TestMaterial::ClearCoat};
+                const TestMaterial illuminanceMaterials[] = {
+                    TestMaterial::LitConstant,
+                    illuminanceCustomData ? TestMaterial::ClearCoat : TestMaterial::LitConstant};
                 for (usize run = 0; run < 2; ++run) {
                     IlluminanceMeterSceneReadback illuminanceRun(allocator);
                     RunIlluminanceMeterScene(device, allocator, handles, *resources.Shaders(),
@@ -30235,7 +33973,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                              illuminanceMaterials[run], illuminanceRun);
                     CheckIlluminanceMeterScene(illuminanceRun, &Check);
                     Check(!illuminanceRun.present ||
-                              illuminanceRun.gbufferDPresent == !illuminancePrepass[run],
+                              illuminanceRun.gbufferDPresent ==
+                                  (illuminanceMaterials[run] == TestMaterial::ClearCoat),
                           "scene IM runs bind GBuffer D only for the clear coat box");
                 }
 
@@ -30471,6 +34210,36 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                         gatherPath, removals);
                 }
 
+                // 장면 RK(얇은 벽으로 막은 방의 빛샘 — RayScene 6.3절).
+                RunRadiaLeakScene(device, allocator, handles, *resources.Shaders(),
+                                  *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                  content, cube, removals);
+
+                // 장면 RS(광선 추적 그림자 — RayScene 7장).
+                RunRayShadowScene(device, allocator, handles, *resources.Shaders(),
+                                  *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                  content, cube, removals);
+
+                // 장면 RM(광선 추적 장면의 마스크 — RayScene 8.2절).
+                RunRayMaskScene(device, allocator, handles, *resources.Shaders(),
+                                *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                content, plane, removals);
+
+                // 장면 RH(히트의 표면 — RayScene 8.3절).
+                RunRayHitScene(device, allocator, handles, *resources.Shaders(),
+                               *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                               content, plane, false, removals);
+
+                // 장면 RI(히트에서 조명 — RayScene 8.4절).
+                RunRadiaHitLightingScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, plane, removals);
+
+                // 장면 PA(경로 추적 렌더 모드 — RayScene 10장).
+                RunPathTracingScenes(false, device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube, removals);
+
                 // 장면 PT(sprite 입자 — 53.13절 FU13a), PB(ribbon 입자 — 53.13b절 FU13b), PX(mesh
                 // 입자 — 53.13c절 FU13c): 같은 두 렌더 경로다.
                 const ParticleSceneCase particleScenes[] = {SpriteSceneCase(), RibbonSceneCase(),
@@ -30547,6 +34316,110 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckShadowCacheScene(cachedRun, uncachedRun, &Check);
+            }
+
+            // 장면 TR(지형 그리기 기록 — 45.2.10절 TNR1b3b2): heightmap Pending fallback·상한 초과
+            // 뒤 그림자 캐시가 다시 그리고, 캐시 켬·끔 run의 화면이 같다.
+            if (testContent) {
+                TerrainSceneReadback cachedTerrain(allocator);
+                TerrainSceneReadback uncachedTerrain(allocator);
+                TerrainSceneReadback* const terrainRuns[] = {&cachedTerrain, &uncachedTerrain};
+                for (TerrainSceneReadback* terrainRun : terrainRuns) {
+                    RunTerrainScene(device, allocator, handles, *resources.Shaders(),
+                                    *resources.ProjectShaders(),
+                                    cooked.Host().SharedConstantSlots(), content,
+                                    terrainRun == &cachedTerrain, removals, *terrainRun);
+                }
+
+                CheckTerrainScene(cachedTerrain, uncachedTerrain, &Check);
+            }
+
+            // 장면 RT(광선 추적 장면의 지형 — RayScene 4.8절): 광선이 본 법선이 CPU 추적과 같다.
+            if (testContent) {
+                TerrainRaySceneReadback rayRun(allocator);
+                RunTerrainRayScene(device, allocator, handles, *resources.Shaders(),
+                                   *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                   content, removals, rayRun);
+                CheckTerrainRayScene(rayRun, &Check);
+            }
+
+            // 장면 TO(지형 HZB 가림과 holdout — 45.2.12절 TNR1d1): 벽과 산 뒤 지형은 그리지 않고,
+            // 그림은 가림을 끈 run과 같다.
+            if (meshes && testContent) {
+                Array<TerrainOcclusionSceneReadback> occlusionRuns(allocator);
+                bool reserved = true;
+                for (uint32 index = 0; reserved && index < TerrainOcclusionSceneRunCount; ++index) {
+                    reserved =
+                        occlusionRuns.TryPushBack(TerrainOcclusionSceneReadback(allocator)).IsOk();
+                    if (reserved) {
+                        RunTerrainOcclusionScene(device, allocator, handles, *resources.Shaders(),
+                                                 *resources.ProjectShaders(),
+                                                 cooked.Host().SharedConstantSlots(), content, cube,
+                                                 static_cast<TerrainOcclusionSceneMode>(index),
+                                                 removals, occlusionRuns[index]);
+                    }
+                }
+
+                CheckTerrainOcclusionScene(occlusionRuns, &Check);
+            }
+
+            // 장면 TB(투명·굴절·물 지형 — 45.2.12절 TNR1d2): 투명 메시와 섞은 순서, holdout, 물.
+            if (meshes && testContent) {
+                Array<TerrainBlendSceneReadback> blendRuns(allocator);
+                RunTerrainBlendScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, removals, blendRuns);
+                CheckTerrainBlendScene(blendRuns, &Check);
+            }
+
+            // 장면 TP(지형 picking·선택 외곽선 — 45.2.13절 TNR1e): 화면에 보이는 component의 id,
+            // 구멍 뒤 벽, 외곽선은 지형 윤곽에만.
+            if (meshes && testContent) {
+                TerrainPickSceneReadback pickRun(allocator);
+                RunTerrainPickScene(
+                    device, allocator, lane, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, removals, pickRun);
+                CheckTerrainPickScene(pickRun, &Check);
+            }
+
+            // 장면 TE(지형 편집 표시 — 45.2.14절 TNR5): 바꾼 바탕, 덧그리기 순서, wireframe,
+            // 그대로인 그림자와 게임 view.
+            if (meshes && testContent) {
+                Array<TerrainDisplaySceneReadback> displayRuns(allocator);
+                RunTerrainDisplayScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, removals, displayRuns);
+                CheckTerrainDisplayScene(displayRuns, device.Caps().features.wireframeFill, &Check);
+            }
+
+            // 장면 TV(지형 voxel — 45.2.12절 TNR1d3): voxel이 CPU 참조와 같고, 메시가 없어도 재질을
+            // 갖고, 아래 바닥에 voxel 태양 그림자를 드리운다.
+            if (meshes && testContent) {
+                TerrainVoxelSceneReadback terrainOnly(allocator);
+                TerrainVoxelSceneReadback floorShadow(allocator);
+                const TerrainVoxelSceneMode voxelModes[] = {TerrainVoxelSceneMode::TerrainOnly,
+                                                            TerrainVoxelSceneMode::FloorShadow};
+                TerrainVoxelSceneReadback* const voxelRuns[] = {&terrainOnly, &floorShadow};
+                for (uint32 index = 0; index < 2; ++index) {
+                    RunTerrainVoxelScene(device, allocator, handles, *resources.Shaders(),
+                                         *resources.ProjectShaders(),
+                                         cooked.Host().SharedConstantSlots(), content, plane,
+                                         voxelModes[index], removals, *voxelRuns[index]);
+                }
+
+                CheckTerrainVoxelScene(name, terrainOnly, floorShadow, &Check);
+            }
+
+            // 장면 TW(World 지형 — 지형 3.10.4절 TN4d, 45.4절 TNR1b4): World에서 만든 지형의 깊이가
+            // 직접 packet 지형과 같고 LOD 이음매에 틈이 없다.
+            if (testContent) {
+#if SANDBOX_EDITOR_SOURCE
+                RunTerrainWorldContent(name, device, allocator, lane, resources, cooked.Host(),
+                                       content, host.Context(), root.View(), removals);
+#else
+                printf("  [NOT RUN] %s scene TW: World terrain needs editor data (SandboxSource)\n",
+                       name);
+#endif
             }
 
             // 장면 SK(실시간 sky light capture 시간 분할 — 43.5e절 BW4): 한 바퀴 뒤 시간 분할
@@ -31010,6 +34883,18 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                         cube, render::RenderPath::Deferred, true, Vec3d(0.0, 0.0, 0.0), removals);
                 }
 
+                // 장면 LG(다층 표면의 Radia 간접광 — LayeredSurface 14.8절 LS7)다.
+                RunLayeredRadiaScene(device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube, removals);
+                // 장면 RH(다층 표면의 히트 — RayScene 8.3절)다.
+                RunRayHitScene(device, allocator, handles, *resources.Shaders(),
+                               *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                               content, plane, true, removals);
+                // 장면 PA(여러 겹 표면의 경로 추적 — RayScene 12.8절)다.
+                RunPathTracingScenes(true, device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube, removals);
                 // 장면 TN(Toon — ToonShading TO5)이다.
                 CheckToonScenes(device, allocator, handles, *resources.Shaders(),
                                 *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),

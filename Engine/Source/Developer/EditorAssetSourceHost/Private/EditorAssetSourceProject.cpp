@@ -223,6 +223,14 @@ AssetIndex& EditorAssetSourceProject::Index() noexcept {
     return impl_->service->Index();
 }
 
+EditorPackageSet& EditorAssetSourceProject::Packages() noexcept {
+    if (impl_ == nullptr) {
+        ProjectNotOpen();
+    }
+
+    return impl_->service->Packages();
+}
+
 ObjectRegistry& EditorAssetSourceProject::ConfigRegistry() noexcept {
     if (impl_ == nullptr) {
         ProjectNotOpen();

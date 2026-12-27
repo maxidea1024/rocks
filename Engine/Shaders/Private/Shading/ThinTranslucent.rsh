@@ -5,6 +5,7 @@
 #pragma once
 
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
+#include "/Engine/Private/Shading/ThinTranslucentTransmittance.rsh"
 
 // UE NoV 하한(ThinTranslucentCommon.ush:23 — saturate(|N·V| + 1e-5))이다.
 static const float ThinTranslucentMinNoV = 1e-5;
@@ -25,14 +26,11 @@ ThinTranslucentSurface AccumulateThinTranslucent(float3 N, float3 V, float3 spec
                                                  float3 specular, float3 emissive, float topCoverage,
                                                  float3 transmittanceColor, float surfaceCoverage) {
     const float NoV = saturate(abs(dot(N, V)) + ThinTranslucentMinNoV);
-    const float pathLength = rcp(NoV);
-    const float3 bottomTransmittance = exp(log(transmittanceColor) * pathLength);
     const float3 fresnel = ForwardFresnelSchlick(specularColor, NoV);
-    const float3 transmittance = (1.0 - fresnel) * bottomTransmittance * (1.0 - fresnel) * (1.0 - topCoverage);
     const float3 surfaceColor = (diffuse + emissive) * topCoverage + specular;
     ThinTranslucentSurface result;
     result.coverage = surfaceCoverage;
     result.luminance = surfaceColor * surfaceCoverage;
-    result.transmittance = transmittance;
+    result.transmittance = ThinTranslucentTransmittance(transmittanceColor, NoV, fresnel, topCoverage);
     return result;
 }

@@ -74,6 +74,15 @@ public:
 
     Result<void> SetLightSourceSoftAngle(float degrees) noexcept;
 
+    // 광선 추적 그림자를 구할 때만 LightSourceAngle에 곱하는 배율이다(UE ShadowSourceAngleFactor —
+    // 기본 1). 반사에 비치는 해의 크기를 바꾸지 않고 그림자의 번짐만 바꾼다.
+    float ShadowSourceAngleFactor() const noexcept {
+        return shadowSourceAngleFactor_;
+    }
+
+    // 오류: 음수·비유한, Mobility.
+    Result<void> SetShadowSourceAngleFactor(float factor) noexcept;
+
     float ShadowAmount() const noexcept {
         return shadowAmount_;
     }
@@ -341,6 +350,13 @@ private:
                    DisplayName = "Source Soft Angle", Help = "Soft angle of the light source.")
     float lightSourceSoftAngle_ = 0.0f;
     ROCKS_SETTER(AssignLightSourceSoftAngle, lightSourceSoftAngle_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "shadowSourceAngleFactor", Edit, Advanced, Category = "Ray Tracing",
+                   Min = 0, SliderMax = 5,
+                   EnableIf = "castRayTracedShadows != RayTracedShadowMode::Disabled",
+                   Help = "Scale of the source angle used only for ray traced shadows.")
+    float shadowSourceAngleFactor_ = 1.0f;
+    ROCKS_SETTER(AssignShadowSourceAngleFactor, shadowSourceAngleFactor_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "shadowAmount", Edit,
                    Advanced, Category = "Light", Min = 0, Max = 1,
                    Help = "Amount of shadowing. Zero removes shadows.")

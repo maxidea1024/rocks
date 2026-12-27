@@ -30,6 +30,7 @@
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Shared/DecalDefinitions.h"
 #include "/Engine/Shared/LayeredSurfaceLayout.h"
+#include "/Engine/Shared/ViewFlagDefinitions.h"
 
 // closure를 낸 머티리얼은 번역기가 센 단어 수다. 아니면 단일 slab은 전용 배치면 3단어, fuzz만 넷째 단어를
 // 쓴다(8.6절 표).
@@ -126,27 +127,27 @@ LayeredPixelData EvaluateLayeredPixel(MaterialInputs inputs, uint2 pixel, bool h
     }
 #endif
     frame.mirror = viewMode == ViewModeReflections;
-    frame.flags = flags;
-    frame.noise = noise;
-    const LayeredPlacedClosures placed = PlaceLayeredClosures(closures, frame);
-    float3 color = viewMode == ViewModeLightingOnly ? float3(0.0, 0.0, 0.0) : placed.emissive;
-    color += ViewModeUnlit() ? placed.diffuse + ViewModeUnlitSpecularScale * placed.f0 : float3(0.0, 0.0, 0.0);
+    const LayeredSurfaceClosures surface = SummarizeLayeredClosures(closures, PlaceLayeredClosures(closures, frame));
+    float3 color = viewMode == ViewModeLightingOnly ? float3(0.0, 0.0, 0.0) : surface.emissive;
+    color += ViewModeUnlit() ? surface.diffuse + ViewModeUnlitSpecularScale * surface.f0 : float3(0.0, 0.0, 0.0);
     sceneColor = float4(color * preExposure, 0.0);
 #if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
     // 표본이 화소 미분을 쓰므로 먼저 계산하고, Unlit 보기 모드면 버린다.
     const LayeredStaticLightingResult staticLighting = LayeredStaticLighting(
-        placed, inputs.cameraVector, saturate(closures.ambientOcclusion), staticLightingSource);
+        surface, inputs.cameraVector, saturate(closures.ambientOcclusion), staticLightingSource);
     if (!ViewModeUnlit()) {
         sceneColor += staticLighting.sceneColor;
         indirectIrradiance = staticLighting.indirectIrradiance;
     }
 #endif
     LayeredPixelData data = PackLayeredClosures(
-        placed, frame, EncodeGBufferOcclusion(placed.ambientOcclusion, indirectIrradiance, occlusionStorage));
+        surface, flags, noise, (viewFlags & VIEW_FLAG_LAYERED_ROUGH_REFRACTION) != 0u,
+        EncodeGBufferOcclusion(surface.ambientOcclusion, indirectIrradiance, occlusionStorage));
     // holdout은 화소 데이터가 없는 화소다.
     if (holdout) {
         data.words = BeginLayeredWords();
         data.topLayer = 0u;
+        data.scatter = uint2(0u, 0u);
     }
 
     return data;

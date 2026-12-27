@@ -46,6 +46,10 @@ struct LightmapUvBuildInput {
 bool ValidateLightmapSettings(const MeshBuildSettings& settings,
                               MeshBuildSettingField& field) noexcept;
 
+// 라이트맵 UV를 만든 LOD의 UV 채널 수다(채널 규칙 — 목적지가 원본 채널 수 밖이면 늘린다).
+// generateLightmapUVs가 켜져 있을 때 쓴다.
+uint32 LightmapUvChannelCount(const MeshBuildSettings& settings, uint32 sourceChannels) noexcept;
+
 // 라이트맵 UV를 만든다(14.7.2절). 채널 규칙(src·dst 자름, 채널 늘림)을 적용해
 // result.texCoordChannels를 갱신하고, 배치에 성공하면 out.generated가 결과 채널의 코너 값을
 // 가리킨다. 배치 실패는 result.warnings에 LightmapUvPackFailed를 붙이고 결과 채널을 쓰지 않는다

@@ -37,6 +37,9 @@ constexpr double OcclusionPixelTolerance = 0.12;
 constexpr double OcclusionAverageTolerance = 0.05;
 constexpr double OcclusionDirectionCosine = 0.95;
 constexpr uint32 OcclusionWrongShare = 10;
+// 광선으로 찾는 답의 묶음 수와, 한 묶음의 광선 수다(모으기 품질 1의 한 픽셀과 같다).
+constexpr uint32 OcclusionRaySets = 96;
+constexpr uint32 OcclusionSetRays = 4;
 
 struct OcclusionAnswer {
     double open = 0.0;
@@ -160,6 +163,58 @@ OcclusionAnswer AverageOcclusion(const OcclusionSetup& setup, const RadiaSurface
     return answer;
 }
 
+// 정수 하나에서 [0, 1)의 수를 낸다(PCG 출력 순열).
+double OcclusionNumber(uint32& state) noexcept {
+    state = state * 747796405u + 2891336453u;
+    const uint32 word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return static_cast<double>((word >> 22u) ^ word) / 4294967296.0;
+}
+
+// 표면에서 그 깊이의 픽셀 하나가 덮는 world 폭(cm)이다.
+double PixelWorldSize(const OcclusionSetup& setup, const RadiaSurfaceHit& surface) noexcept {
+    const double width = setup.view.renderSize.x;
+    const Vec3d edge = setup.rays.DirectionOf(width - 0.5, setup.view.renderSize.y * 0.5 - 0.5);
+    const double tangent = Dot(edge, setup.right) / Dot(edge, setup.forward);
+    const double depth = Dot(surface.position - setup.view.cameraLocation, setup.forward);
+    return 2.0 * depth * tangent / width;
+}
+
+// 셰이더처럼 코사인 분포의 광선 네 개로 열린 방향의 합 ÷ 모든 방향의 합의 길이를 구하고, 여러
+// 묶음을 평균한다.
+OcclusionAnswer TracedOcclusion(const OcclusionSetup& setup, const RadiaSurfaceHit& surface,
+                                float normalBias, uint32 seed) noexcept {
+    const double reach = setup.radius * PixelWorldSize(setup, surface);
+    const Vec3d start = surface.position + surface.normal * static_cast<double>(normalBias);
+    // 법선은 축과 나란하다.
+    const Vec3d tangent(surface.normal.y, surface.normal.z, surface.normal.x);
+    const Vec3d bitangent = Cross(surface.normal, tangent);
+    uint32 state = seed;
+    Vec3d sum = Vec3d::Zero();
+    for (uint32 set = 0; set < OcclusionRaySets; ++set) {
+        Vec3d open = Vec3d::Zero();
+        Vec3d every = Vec3d::Zero();
+        for (uint32 ray = 0; ray < OcclusionSetRays; ++ray) {
+            const double radius = math::Sqrt(OcclusionNumber(state));
+            const double angle = OcclusionNumber(state) * 2.0 * math::Pi<double>;
+            const Vec3d direction =
+                tangent * (radius * PlatformMath::Cos(angle)) +
+                bitangent * (radius * PlatformMath::Sin(angle)) +
+                surface.normal * math::Sqrt(math::Max(1.0 - radius * radius, 0.0));
+            const RadiaSurfaceHit hit = TraceObjects(start, direction);
+            every = every + direction;
+            open = open + (hit.found && hit.distance < reach ? Vec3d::Zero() : direction);
+        }
+
+        sum = sum + open * (1.0 / math::Max(every.Length(), 1.0e-4));
+    }
+
+    sum = sum * (1.0 / OcclusionRaySets);
+    OcclusionAnswer answer;
+    answer.open = sum.Length();
+    answer.direction = sum.NormalizedOr(surface.normal);
+    return answer;
+}
+
 // 가까운 화소가 모두 같은 면을 보는가다.
 bool SeesOneFace(const OcclusionSetup& setup, const RadiaSurfaceHit& surface, uint32 column,
                  uint32 row) noexcept {
@@ -209,6 +264,8 @@ void CheckRadiaOcclusion(const render::ViewDesc& view, const render::RadiaSettin
     const uint32 width = static_cast<uint32>(view.renderSize.x);
     const uint32 height = static_cast<uint32>(view.renderSize.y);
     const uint32 firstRow = height * radia_test::RadiaGatherImageOcclusionRow(view.renderPath);
+    const render::RadiaRayTracingSettings& rayTracing = settings.rayTracing;
+    const bool traced = rayTracing.enabled && rayTracing.shortRangeOcclusion;
     uint32 count = 0;
     uint32 wrong = 0;
     uint32 turned = 0;
@@ -229,7 +286,9 @@ void CheckRadiaOcclusion(const render::ViewDesc& view, const render::RadiaSettin
             const usize index = static_cast<usize>(firstRow + row) * width + column;
             const Vec3d value = PixelColor(gather, index);
             const OcclusionAnswer answer =
-                AverageOcclusion(setup, hit, Vec2d(column + 0.5, row + 0.5));
+                traced
+                    ? TracedOcclusion(setup, hit, rayTracing.normalBias, row * width + column + 1)
+                    : AverageOcclusion(setup, hit, Vec2d(column + 0.5, row + 0.5));
             const double length = value.Length();
             strengths = strengths && PixelAlpha(gather, index) == 1.0;
             ++count;

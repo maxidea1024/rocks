@@ -133,13 +133,14 @@ struct SubUvLoopState {
     bool once = false;
 };
 
-// M15: L = ((R × P) × Playback Time) + A(P = 1 — 재생 배율 커브는 PU8 전 막힘)이고 상태를 넘긴다.
+// M15: L = ((R × P) × Playback Time) + A이고 상태를 넘긴다. P는 재생 배율이다(UsePlayRateScale
+// 거짓이면 1, 참이면 SampleCurve(Playback Scale Curve, …) — PU8e3b golden이 커브 표본을 준다).
 inline float SubUvLoopLocalOf(const SubUvCall& call, const SubUvFrames& frames, float playbackTime,
-                              SubUvLoopState& state) noexcept {
+                              SubUvLoopState& state, float playScale = 1.0f) noexcept {
     const float rate = call.playbackMode == SubUvLoopsPerSecond
                            ? call.playRate
                            : frames.fraction * static_cast<float>(call.framesPerSecond);
-    const float scaled = rate * 1.0f;
+    const float scaled = rate * playScale;
     const float product = scaled * playbackTime;
     const float base = state.once ? state.accumulated : state.accumulated + call.startTimeOffset;
     const float local = product + base;

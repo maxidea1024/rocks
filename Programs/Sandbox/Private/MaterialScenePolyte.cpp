@@ -1,5 +1,7 @@
 #include "MaterialScenePolyte.h"
 
+#include "PolyteTestShape.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Quaternion.h>
@@ -196,6 +198,16 @@ uint32 ProxyWordOf(const Array<uint8>& image, usize pixel) noexcept {
     return word;
 }
 
+// 값이 0이 아닌 픽셀 수다.
+uint32 PixelsWritten(const Array<uint8>& image, usize pixels) noexcept {
+    uint32 written = 0;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        written += ProxyWordOf(image, pixel) != 0 ? 1u : 0u;
+    }
+
+    return written;
+}
+
 // WPO 머티리얼을 쓰고 움직이지 않는 그림이다.
 bool HasStillOffsets(PolyteSceneCase scene) noexcept {
     return scene == PolyteSceneCase::Shadowed || scene == PolyteSceneCase::Editor ||
@@ -350,6 +362,17 @@ uint32 PolyteSceneEditorFlags(PolyteSceneCase scene, uint32 object) noexcept {
                        : render::RenderInstanceEditorSelected | render::RenderInstanceEditorSubdued;
 }
 
+Span<const uint8> PolyteSceneSectionStates(const PolyteSceneRun& run, uint32 object) noexcept {
+    // 위 반구는 두 구 모두 머티리얼 셰이더로 깊이를 그리고 아래 반구는 고정 기능으로 그린다. 두
+    // 길에서 외곽선을 빼 보고, 왼쪽 구의 위 반구는 숨긴다.
+    static constexpr uint8 States[PolyteSceneObjects][PolyteTestShape::SectionCount] = {
+        {render::RenderSectionHidden, render::RenderSectionNotOutlined},
+        {render::RenderSectionNotOutlined, 0}};
+    return run.sectionStates && object < PolyteSceneObjects
+               ? Span<const uint8>(States[object], PolyteTestShape::SectionCount)
+               : Span<const uint8>();
+}
+
 render::ViewDesc MakePolyteSceneView(PolyteSceneCase scene, uint32 phase) noexcept {
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
@@ -461,13 +484,14 @@ void CheckPolyteScene(const PolyteSceneImages& polyte, const PolyteSceneImages& 
 }
 
 void CheckPolyteSceneEditor(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
-                            PolyteSceneCheck check) noexcept {
+                            const PolyteSceneRun& run, PolyteSceneCheck check) noexcept {
     const usize pixels =
         static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y);
     const PolyteSceneImages* const both[] = {&polyte, &meshes};
     for (const PolyteSceneImages* const images : both) {
         if (images->customDepth.Size() != pixels || images->customStencil.Size() != pixels ||
-            images->hitProxy.Size() != pixels * 4 || images->selection.Size() != pixels) {
+            images->hitProxy.Size() != pixels * 4 || images->hitProxySection.Size() != pixels * 4 ||
+            images->selection.Size() != pixels) {
             check(false, "scene PY editor images have the view size");
             return;
         }
@@ -482,18 +506,27 @@ void CheckPolyteSceneEditor(const PolyteSceneImages& polyte, const PolyteSceneIm
     };
     Coverage stencil{"stencil", "scene PY Polyte writes the custom stencil of the ordinary mesh"};
     Coverage proxy{"hit proxy", "scene PY Polyte writes the hit proxies of the ordinary mesh"};
+    Coverage section{"hit proxy section",
+                     "scene PY Polyte writes the picked sections of the ordinary mesh"};
     Coverage selection{"selection", "scene PY Polyte writes the selection of the ordinary mesh"};
     const auto count = [](Coverage& coverage, uint32 left, uint32 right) noexcept {
         coverage.covered += right != 0 ? 1u : 0u;
         coverage.different += left != right ? 1u : 0u;
     };
     uint32 objects[PolyteSceneObjects] = {};
+    uint32 sections[PolyteTestShape::SectionCount] = {};
     uint32 depthPixels = 0;
     uint32 depthEdges = 0;
     ValueSum depth;
     for (usize pixel = 0; pixel < pixels; ++pixel) {
         count(stencil, polyte.customStencil[pixel], meshes.customStencil[pixel]);
         count(proxy, ProxyWordOf(polyte.hitProxy, pixel), ProxyWordOf(meshes.hitProxy, pixel));
+        const uint32 sectionValue = ProxyWordOf(polyte.hitProxySection, pixel);
+        count(section, sectionValue, ProxyWordOf(meshes.hitProxySection, pixel));
+        if (sectionValue != 0 && sectionValue <= PolyteTestShape::SectionCount) {
+            ++sections[sectionValue - 1];
+        }
+
         count(selection, polyte.selection[pixel], meshes.selection[pixel]);
         for (uint32 object = 0; object < PolyteSceneObjects; ++object) {
             objects[object] +=
@@ -520,17 +553,21 @@ void CheckPolyteSceneEditor(const PolyteSceneImages& polyte, const PolyteSceneIm
         depth.outliers += outlier ? 1u : 0u;
     }
 
-    const Coverage* const coverages[] = {&stencil, &proxy, &selection};
+    const Coverage* const coverages[] = {&stencil, &proxy, &section, &selection};
     for (const Coverage* const coverage : coverages) {
         printf("    scene PY %s: %u pixels, %u differ\n", coverage->name, coverage->covered,
                coverage->different);
-        check(coverage->covered > pixels / 8 &&
-                  coverage->different <= coverage->covered * MaxEdgeRatio,
+        // 외곽선에서 뺀 섹션이 있으면 선택은 반구 하나만 남는다.
+        const usize least = coverage == &selection && run.sectionStates ? pixels / 32 : pixels / 8;
+        check(coverage->covered > least && coverage->different <= coverage->covered * MaxEdgeRatio,
               coverage->what);
     }
 
     check(objects[0] > pixels / 32 && objects[1] > pixels / 32,
           "scene PY both objects write their own custom stencil");
+    check(sections[0] > pixels / 32 && sections[1] > pixels / 32 &&
+              sections[0] + sections[1] == PixelsWritten(polyte.hitProxy, pixels),
+          "scene PY every picked pixel names one of the two sections");
     const double drawn = static_cast<double>(math::Max(depthPixels, 1u));
     printf("    scene PY custom depth: %u pixels, %u edge pixels, mean %.6f, largest %.4f, "
            "outliers %u\n",

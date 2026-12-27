@@ -251,6 +251,7 @@ int RunServerEngine(const ServerRun& run) noexcept {
     config.settings = &run.settings;
     config.maxFrames = run.arguments.frames;
     config.subsystems = run.desc.engineSubsystems;
+    config.moduleSubsystems = start.Game().moduleSubsystems;
     config.registerModuleTypes = run.desc.registerModuleTypes;
     config.registerTypes = run.desc.registerTypes;
     config.tagDirectories = tagFolderViews.View();

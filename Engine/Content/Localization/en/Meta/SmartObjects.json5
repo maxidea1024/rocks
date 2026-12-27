@@ -184,10 +184,6 @@
       "source": "Lowest",
       "context": "rocks::SmartObjectEntrancePriority::Lowest DisplayName"
     },
-    "49fdecf2-77e5-b4c5-0414-ddc469ddaa17": {
-      "source": "Capsule",
-      "context": "Category Capsule"
-    },
     "4a0b6b2a-e23d-1bbd-75da-252a99e47a0e": {
       "source": "Smart Object Change Reason",
       "context": "rocks::SmartObjectChangeReason DisplayName"

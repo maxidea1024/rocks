@@ -6,6 +6,11 @@
 
 JPH_NAMESPACE_BEGIN
 
+/// Rocks modification: relative size of the rounding error in the barycentric coordinates below. Two triangles that
+/// share an edge compute the side of that edge with different roundings, so a ray through the edge could miss both.
+/// Growing every triangle by its own rounding error closes the gap.
+constexpr float cRayTriangleEdgeError = 8.0f * FLT_EPSILON;
+
 /// Intersect ray with triangle, returns closest point or FLT_MAX if no hit (branch less version)
 /// Adapted from: http://en.wikipedia.org/wiki/M%C3%B6ller%E2%80%93Trumbore_intersection_algorithm
 JPH_INLINE float RayTriangle(Vec3Arg inOrigin, Vec3Arg inDirection, Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2)
@@ -38,12 +43,14 @@ JPH_INLINE float RayTriangle(Vec3Arg inOrigin, Vec3Arg inDirection, Vec3Arg inV0
 
 	// Calculate u parameter
 	Vec3 u = Vec3::sReplicate(s.Dot(p)) / det;
+	Vec3 u_error = Vec3::sReplicate(cRayTriangleEdgeError * s.Abs().Dot(p.Abs())) / det.Abs();
 
 	// Prepare to test v parameter
 	Vec3 q = s.CrossPrecise(e1);
 
 	// Calculate v parameter
 	Vec3 v = Vec3::sReplicate(inDirection.Dot(q)) / det;
+	Vec3 v_error = Vec3::sReplicate(cRayTriangleEdgeError * inDirection.Abs().Dot(q.Abs())) / det.Abs();
 
 	// Get intersection point
 	Vec3 t = Vec3::sReplicate(e2.Dot(q)) / det;
@@ -57,12 +64,12 @@ JPH_INLINE float RayTriangle(Vec3Arg inOrigin, Vec3Arg inDirection, Vec3Arg inV0
 				UVec4::sOr
 				(
 					det_near_zero,
-					Vec3::sLess(u, zero)
+					Vec3::sLess(u + u_error, zero)
 				),
 				UVec4::sOr
 				(
-					Vec3::sLess(v, zero),
-					Vec3::sGreater(u + v, one)
+					Vec3::sLess(v + v_error, zero),
+					Vec3::sGreater(u + v, one + u_error + v_error)
 				)
 			),
 			Vec3::sLess(t, zero)
@@ -119,6 +126,7 @@ JPH_INLINE Vec4 RayTriangle4(Vec3Arg inOrigin, Vec3Arg inDirection, Vec4Arg inV0
 
 	// Calculate u parameter and flip sign if determinant was negative
 	Vec4 u = Vec4::sXor(sx * px + sy * py + sz * pz, det_sign);
+	Vec4 u_error = Vec4::sReplicate(cRayTriangleEdgeError) * ((sx * px).Abs() + (sy * py).Abs() + (sz * pz).Abs());
 
 	// Prepare to test v parameter
 	Vec4 qx = Vec4::sDifferenceOfProducts(sy, e1z, sz, e1y);
@@ -127,6 +135,7 @@ JPH_INLINE Vec4 RayTriangle4(Vec3Arg inOrigin, Vec3Arg inDirection, Vec4Arg inV0
 
 	// Calculate v parameter and flip sign if determinant was negative
 	Vec4 v = Vec4::sXor(dx * qx + dy * qy + dz * qz, det_sign);
+	Vec4 v_error = Vec4::sReplicate(cRayTriangleEdgeError) * ((dx * qx).Abs() + (dy * qy).Abs() + (dz * qz).Abs());
 
 	// Get intersection point and flip sign if determinant was negative
 	Vec4 t = Vec4::sXor(e2x * qx + e2y * qy + e2z * qz, det_sign);
@@ -140,12 +149,12 @@ JPH_INLINE Vec4 RayTriangle4(Vec3Arg inOrigin, Vec3Arg inDirection, Vec4Arg inV0
 				UVec4::sOr
 				(
 					det_near_zero,
-					Vec4::sLess(u, zero)
+					Vec4::sLess(u + u_error, zero)
 				),
 				UVec4::sOr
 				(
-					Vec4::sLess(v, zero),
-					Vec4::sGreater(u + v, det)
+					Vec4::sLess(v + v_error, zero),
+					Vec4::sGreater(u + v, det + u_error + v_error)
 				)
 			),
 			Vec4::sLess(t, zero)

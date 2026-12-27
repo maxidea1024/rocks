@@ -1,7 +1,10 @@
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 
+#include "ScenePostProcessState.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
 
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <World/World.h>
 #include <WorldIntegration/Rendering/PostProcessView.h>
@@ -11,10 +14,14 @@
 namespace rocks::editor {
 
 SceneViewRegistry::SceneViewRegistry(Allocator& allocator) noexcept
-    : entries_(allocator), order_(allocator), drawn_(allocator) {
+    : entries_(allocator), order_(allocator), drawn_(allocator), postProcessStates_(allocator) {
 }
 
 SceneViewRegistry::~SceneViewRegistry() noexcept {
+    if (settings_ != nullptr) {
+        (void)settings_->OnSynced().Remove(settingsSynced_);
+    }
+
     if (entries_.Size() != 0) {
         Log::Error(LogEditorFramework,
                    "The scene view registry was destroyed with {Count} views still registered",
@@ -58,6 +65,62 @@ void SceneViewRegistry::SetContentLoadingQuery(ContentLoadingQuery query, void* 
     contentLoadingUser_ = user;
 }
 
+Result<void> SceneViewRegistry::FollowSettings(config::ConfigContext& settings) noexcept {
+    if (settings_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    auto handle =
+        settings.OnSynced().TryAddLambda([this](const config::SyncChanges& changes) noexcept {
+            if (!changes.variables.IsEmpty() || !changes.settings.IsEmpty()) {
+                NotifyContentChanged();
+            }
+        });
+    if (!handle) {
+        return Result<void>::Failure(handle.Error());
+    }
+
+    settings_ = &settings;
+    settingsSynced_ = handle.Value();
+    return Result<void>::Success();
+}
+
+bool SceneViewRegistry::HasPostProcessChanged(World& world) noexcept {
+    for (const UniquePtr<ScenePostProcessState>& state : postProcessStates_) {
+        if (state->Owner() == &world) {
+            return state->Update(world);
+        }
+    }
+
+    Allocator& allocator = postProcessStates_.GetAllocator();
+    auto made = UniquePtr<ScenePostProcessState>::TryMake(allocator, allocator, world);
+    if (!made) {
+        return true;
+    }
+
+    ScenePostProcessState& state = *made.Value();
+    if (!postProcessStates_.TryPushBack(Move(made.Value()))) {
+        return true;
+    }
+
+    return state.Update(world);
+}
+
+void SceneViewRegistry::ForgetPostProcess(const World* world) noexcept {
+    for (const SlotHandle slot : order_) {
+        if (entries_[slot].world == world) {
+            return;
+        }
+    }
+
+    for (usize index = 0; index < postProcessStates_.Size(); ++index) {
+        if (postProcessStates_[index]->Owner() == world) {
+            (void)postProcessStates_.TryRemoveAt(index);
+            return;
+        }
+    }
+}
+
 void SceneViewRegistry::ApplyPostProcess(World& world, render::ViewDesc& view) noexcept {
     const Result<uint32> applied =
         ApplyWorldPostProcessToView(world, order_.GetAllocator(), {}, view);
@@ -77,6 +140,14 @@ void SceneViewRegistry::ApplyPostProcess(World& world, render::ViewDesc& view) n
 }
 
 uint32 SceneViewRegistry::FillViews(World& world, Span<render::ViewDesc> out) noexcept {
+    if (HasPostProcessChanged(world)) {
+        for (const SlotHandle slot : order_) {
+            if (entries_[slot].world == &world) {
+                entries_[slot].provider->OnSceneChanged();
+            }
+        }
+    }
+
     // 로드 질의는 대기 중인 등록이 처음 나올 때 한 번 부른다(37.16절 STD236 — BuildFrame 안이라
     // 이번 프레임에 준비된 인스턴스가 이미 실렸다).
     bool loadingAsked = false;
@@ -320,7 +391,10 @@ void SceneViewRegistry::Remove(SlotHandle slot) noexcept {
         }
     }
 
+    const Entry* removed = entries_.Find(slot);
+    const World* world = removed != nullptr ? removed->world : nullptr;
     (void)entries_.TryRemove(slot);
+    ForgetPostProcess(world);
 }
 
 } // namespace rocks::editor

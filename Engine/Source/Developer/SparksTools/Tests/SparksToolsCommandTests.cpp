@@ -184,6 +184,8 @@ TEST(SparksTools_UsageErrors) {
     const StringView programValue[] = {"build", "--out", "o", "x", "--program"};
     const StringView checkIssue[] = {"check", "--issue-ids", "x"};
     const StringView twoIssues[] = {"build", "--out", "o", "--issue-ids", "--issue-ids", "x"};
+    const StringView checkKeep[] = {"check", "--keep-locals", "x"};
+    const StringView twoKeeps[] = {"dump", "--ir", "--keep-locals", "--keep-locals", "x"};
     const StringView checkStrip[] = {"check", "--strip", "server", "x"};
     const StringView twoStrips[] = {"dump", "--ir", "--strip", "server", "--strip", "client", "x"};
     const StringView stripValue[] = {"build", "--out", "o", "x", "--strip"};
@@ -215,6 +217,8 @@ TEST(SparksTools_UsageErrors) {
         {programValue, "sparks: '--program' needs a file\n"},
         {checkIssue, "sparks: '--issue-ids' is only for 'build'\n"},
         {twoIssues, "sparks: '--issue-ids' is given twice\n"},
+        {checkKeep, "sparks: '--keep-locals' is only for 'build' and 'dump'\n"},
+        {twoKeeps, "sparks: '--keep-locals' is given twice\n"},
         {checkStrip, "sparks: '--strip' is only for 'build' and 'dump'\n"},
         {twoStrips, "sparks: '--strip' is given twice\n"},
         {stripValue, "sparks: '--strip' needs 'server' or 'client'\n"},

@@ -35,11 +35,11 @@ void FillValue(Struct& value, Allocator& allocator) noexcept {
     value.intValue = PromoteInt;
     value.boolValue = true;
     value.timeValue = PromoteTime;
-    value.clipAsset = PromoteClip;
-    value.waveTableBankAsset = PromoteBank;
+    value.clipAsset = AssetId{PromoteClip};
+    value.waveTableBankAsset = AssetId{PromoteBank};
     SoundArrayElementValue element(allocator);
     element.floatValue = PromoteFloat;
-    element.clipAsset = PromoteClip;
+    element.clipAsset = AssetId{PromoteClip};
     if (!value.stringValue.TryAssign("text") || !value.arrayValue.TryPushBack(Move(element))) {
         platform::Fatal("Sound graph promote test value was not filled");
     }
@@ -59,8 +59,8 @@ bool HoldsOnly(const Struct& value, SoundPinType type) noexcept {
                        type != SoundPinType::Audio && type != SoundPinType::Trigger;
     return (value.floatValue == PromoteFloat) == real &&
            (value.intValue == PromoteInt) == integer && value.boolValue == boolean &&
-           (value.timeValue == PromoteTime) == time && (value.clipAsset == PromoteClip) == clip &&
-           (value.waveTableBankAsset == PromoteBank) == bank &&
+           (value.timeValue == PromoteTime) == time && (value.clipAsset.value == PromoteClip) == clip &&
+           (value.waveTableBankAsset.value == PromoteBank) == bank &&
            value.stringValue.IsEmpty() == !text && value.arrayValue.Size() == (array ? 1u : 0u);
 }
 
@@ -476,7 +476,7 @@ TEST(SoundGraphPromote_TakesPatchDefaults) {
     REQUIRE(patches.Add(PromotePatchId, "Defaults", patch.document));
     SoundDocument document(env);
     SoundPatchProperties called(env.objects.ObjectAllocator());
-    called.patch = PromotePatchId;
+    called.patch = AssetId{PromotePatchId};
     const Guid call = document.Add("Sound.Patch", env.Save(called));
     PromoteScene scene(document);
     REQUIRE(scene.ready);

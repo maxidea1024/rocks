@@ -3,6 +3,7 @@
 #include "AudioEngineSettingsInternal.h"
 
 #include <AssetRuntime/AssetManager.h>
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
@@ -19,6 +20,9 @@ namespace rocks::engine_audio_detail {
 // 이 World에서 소리가 날 수 있는가다(엔진 오디오가 있고 출력하는 실행 — 아니면 로드하지 않는다).
 bool CanHearSound(World& world) noexcept;
 
+// 소리를 내지 않아도 컴포넌트의 감쇠 모양을 보이는 World인가다(편집 World — 3.63.13절).
+bool ShowsSoundArea(const World& world) noexcept;
+
 // owner(컴포넌트, 또는 World 설정이면 WorldSettings Actor)의 slot에 에셋을 요청한다. 빈 참조와
 // 소리를 내지 않는 실행이면 할 일이 없다. 요청하지 못하면 Warning을 남긴다.
 void RequestAudioAsset(World& world, ObjectHandle owner, uint32 slot, const AssetId& asset,
@@ -30,6 +34,20 @@ void RequestAudioAsset(Component& component, uint32 slot, const SoftObjectRef<T>
     if (component.HasWorld()) {
         RequestAudioAsset(component.GetWorld(), component.Handle(), slot, asset.asset,
                           asset.objectPath.View(), GeneratedType<T>::Id(), ready);
+    }
+}
+
+// RequestAudioAsset과 같지만 감쇠 모양만 보이는 World에서도 요청한다(사운드와 감쇠 — 준비되면
+// ReadShownAttenuation으로 읽는다).
+void RequestShownAudioAsset(World& world, ObjectHandle owner, uint32 slot, const AssetId& asset,
+                            StringView path, TypeId type, ComponentAssetReadyFn ready) noexcept;
+
+template <class T>
+void RequestShownAudioAsset(Component& component, uint32 slot, const SoftObjectRef<T>& asset,
+                            ComponentAssetReadyFn ready) noexcept {
+    if (component.HasWorld()) {
+        RequestShownAudioAsset(component.GetWorld(), component.Handle(), slot, asset.asset,
+                               asset.objectPath.View(), GeneratedType<T>::Id(), ready);
     }
 }
 
@@ -57,10 +75,9 @@ struct SharedAudioAssetValue final : ComponentAssetShared {
 
 void WarnAudioAssetNotShared(const ComponentAssetReady& ready, ErrorCode error) noexcept;
 
-// 준비된 에셋의 재생 값이다: 나눠 쓰는 값이 있으면 그것, 없으면 make(engine, manager, lease)로
-// 만들어 나눈다.
+// 준비된 에셋의 값이다: 나눠 쓰는 값이 있으면 그것, 없으면 make()로 만들어 나눈다.
 template <class Value, class Make>
-Result<Value> ReadSharedValue(const ComponentAssetReady& ready, Make make) noexcept {
+Result<Value> ShareAudioAssetValue(const ComponentAssetReady& ready, Make make) noexcept {
     using Shared = SharedAudioAssetValue<Value>;
     if (ready.error != ErrorCode::None) {
         return Result<Value>::Failure(ready.error);
@@ -70,13 +87,7 @@ Result<Value> ReadSharedValue(const ComponentAssetReady& ready, Make make) noexc
         return Result<Value>::Success(found->value);
     }
 
-    const auto* audio = ready.world->GetSubsystem<AudioWorldSubsystem>();
-    AudioEngineSubsystem* engine = audio != nullptr ? audio->EngineAudio() : nullptr;
-    if (engine == nullptr) {
-        return Result<Value>::Failure(ErrorCode::NotReady);
-    }
-
-    Result<Value> made = make(*engine, *ready.manager, *ready.lease);
+    Result<Value> made = make();
     if (!made) {
         return made;
     }
@@ -95,5 +106,22 @@ Result<Value> ReadSharedValue(const ComponentAssetReady& ready, Make make) noexc
 
     return made;
 }
+
+// 준비된 에셋의 재생 값이다. 없으면 make(engine, manager, lease)로 만들어 나눈다.
+template <class Value, class Make>
+Result<Value> ReadSharedValue(const ComponentAssetReady& ready, Make make) noexcept {
+    return ShareAudioAssetValue<Value>(ready, [&]() noexcept -> Result<Value> {
+        const auto* audio = ready.world->GetSubsystem<AudioWorldSubsystem>();
+        AudioEngineSubsystem* engine = audio != nullptr ? audio->EngineAudio() : nullptr;
+        return engine != nullptr ? make(*engine, *ready.manager, *ready.lease)
+                                 : Result<Value>::Failure(ErrorCode::NotReady);
+    });
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+// 준비된 사운드(그 감쇠) 또는 감쇠 에셋의 감쇠다. 오디오 엔진이 없어도 된다. 사운드에 감쇠가 없으면
+// 빈 참조다. 오류: 로드 실패, 다른 형식 TypeMismatch, AttenuationSettings::MakeRef의 오류.
+Result<SoundAttenuationRef> ReadShownAttenuation(const ComponentAssetReady& ready) noexcept;
+#endif
 
 } // namespace rocks::engine_audio_detail

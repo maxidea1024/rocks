@@ -8,9 +8,13 @@
 #include <Meta/Annotations.h>
 #include <Object/EditChange.h>
 #include <Object/NativeClass.h>
+#include <Object/ObjectRefs.h>
+#include <World/ActorPlacement.h>
 #include <World/WorldTypes.h>
 
 namespace rocks {
+
+class Actor;
 
 // Actor에 속하는 기능 단위의 기반이다. 소유 Actor가 강한 GC 간선으로 소유하고 World가 수명을
 // 진행한다.
@@ -80,6 +84,14 @@ public:
         return owner_;
     }
 
+    // Sparks `Owner`다(null 아님 계산 속성 — Docs/Design/ScriptRuntime 53장 b-D2). 스크립트가 도는
+    // Component는 늘 소유 Actor가 있다. C++ 코드는 handle을 바로 주는 GetOwner를 쓴다.
+    //
+    // 사용 예(Sparks):
+    //   let start = Owner.Location;
+    ROCKS_FUNCTION(Pure, ScriptGetter = "Owner", ScriptNonNull)
+    WeakObjectRef<Actor> OwnerActor() const noexcept;
+
     // 소유 Actor의 상태를 이 프로세스가 정하는지다(Actor::HasAuthority와 같은 답 — Docs/Design/
     // EngineRuntime 44.9절). World 밖이면 참이다.
     //
@@ -127,6 +139,28 @@ public:
     // SetTickEnabled로 둔 값이다(UE IsComponentTickEnabled — World 밖에서도 기억한 값).
     bool IsTickEnabled() const noexcept {
         return tickEnabled_;
+    }
+
+    // ---- 복제(Docs/Design/GameNetworking 6.35절) ----
+
+    // 클라이언트에 이 Component를 맞출지 정한다(UE UActorComponent::SetIsReplicated). 켜면 켜짐,
+    // 보임, 배치가 간다. 복제 필드를 가진 클래스는 켜지 않아도 간다. 소유 Actor가 복제되는 동안에만
+    // 뜻이 있다. 서버가 옮기는 mesh나, 서버가 실행 중에 더한 Component에 쓴다.
+    //
+    // 실행 중에 더한 Component는 켜야 클라이언트에 생기고, 끄면 클라이언트에서 없어진다(UE는
+    // 남긴다). 클래스가 만드는 Component는 끄면 지금 모습으로 남고, 그 뒤로는 클라이언트의 것이다.
+    //
+    // 서버에서 부른다. 서버에서 받은 Actor의 것이면 InvalidArgument이고 경고를 남긴다. 파괴 대기면
+    // Destroyed다. World 밖에서는 된다. 변경을 듣는 쪽을 부르다 실패하면 값은 바뀐 채 오류를
+    // 돌려준다.
+    //
+    // 사용 예(포탑이 도는 것을 클라이언트가 본다):
+    //   if (HasAuthority()) { (void)turret.SetReplicated(true); }
+    Result<void> SetReplicated(bool replicated) noexcept;
+
+    // SetReplicated로 둔 값이다. 복제 필드를 가진 클래스여도 켜지 않았으면 거짓이다.
+    bool IsReplicated() const noexcept {
+        return replicated_;
     }
 
     // ---- 태그(Docs/Design/EngineRuntime 31.4절 — UE UActorComponent::ComponentTags) ----
@@ -232,6 +266,15 @@ public:
         return index < SystemStateKindCount && (systemStates_ & (1u << index)) != 0;
     }
 
+    // 지금 그 종류를 다시 만드는 중인지다(갱신 지점과 즉시 다시 만들기의 DestroySystemState와
+    // CreateSystemState 안에서만 참). DestroySystemState가 이것을 보고 외부 상태를 남겨 두었다가
+    // 이어지는 CreateSystemState에서 새 값으로 고칠 수 있다. WantsSystemState가 거짓이면 Create가
+    // 불리지 않으므로, 남겨 두는 component는 그 종류를 늘 원해야 한다.
+    bool IsRecreatingSystemState(SystemStateKind kind) const noexcept {
+        const uint32 index = static_cast<uint32>(kind);
+        return index < SystemStateKindCount && (recreatingSystemStates_ & (1u << index)) != 0;
+    }
+
     // 그 종류의 시스템 상태를 다음 갱신 지점(World Tick의 PreRender 단계 끝, 파괴 정리 전)에
     // 지우고 다시 만들게 표시한다(UE MarkRenderStateDirty). 등록 전·파괴 대기·그 종류가 없으면
     // 아무것도 하지 않고 성공한다. 같은 프레임의 중복 표시는 한 번이다. 오류: 범위 밖 종류
@@ -326,6 +369,25 @@ protected:
     TickSettings& PrimaryTick() noexcept {
         return tickSettings_;
     }
+
+    // 생성자에서 SetReplicated의 클래스 기본값을 정한다(통지 없이).
+    void InitializeReplicated(bool replicated) noexcept {
+        replicated_ = replicated;
+    }
+
+    // 복제 설정을 이쪽에서 바꿔도 되는지다. 오류는 SetReplicated와 같다.
+    Result<void> CheckReplicationChange() noexcept;
+
+    // 복제 설정 setter의 Apply다. 관찰자에게 알린다(ActorNoticeKind::ComponentReplicationChanged).
+    void OnReplicationAssigned() noexcept;
+
+    // World가 이 Component에서 적는 범위다(World::TrackComponentTransform).
+    ComponentTransformTracking TransformTracking() const noexcept {
+        return transformTracking_;
+    }
+
+    // 배치와 함께 보내는 상태(켜짐, 보임)가 바뀐 뒤 부른다. 추적하면 적는다.
+    void NoteStateChanged() noexcept;
 
     // 보조 Tick 항목 function(0–3)을 쓴다고 선언한다(15.6절 — UE bCanEverTick). 생성자에서
     // 부른다(의존 선언의 판정이 이 값을 본다). 저장하지 않는 코드 값이다. 범위 밖 번호는 계약
@@ -491,6 +553,13 @@ private:
                    Help = "Whether the component is enabled. A disabled component does not tick.")
     bool enabled_ = true;
     ROCKS_SETTER(AssignEnabled, enabled_)
+    // 복제 설정이다(설정 자체는 복제하지 않는다). 실행 중 API는 SetReplicated다.
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnReplicationAssigned", Name = "replicated",
+                   ScriptReadOnly, Edit, Category = "Replication",
+                   DisplayName = "Component Replicates",
+                   Help = "Keeps the component up to date on clients while its actor replicates.")
+    bool replicated_ = false;
+    ROCKS_SETTER(AssignReplicated, replicated_)
     // 태그다(31.4절 — 바꾸기는 AddTag·RemoveTag·SetTags, 편집·경로 쓰기는 setter).
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "componentTags", Edit, Category = "Tags",
                    Help = "Tags for grouping and finding components.")
@@ -509,6 +578,9 @@ private:
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
     ROCKS_NATIVE() uint16 pendingEditEffects_ = 0;
     ROCKS_NATIVE() bool tickEnabled_ = true;
+    // World가 적는 범위다. 레코드의 사본이다(World::TrackComponentTransform).
+    ROCKS_NATIVE()
+    ComponentTransformTracking transformTracking_ = ComponentTransformTracking::None;
     // World가 관리하는 수명 기록이다.
     ROCKS_NATIVE() ComponentState state_ = ComponentState::Constructed;
     ROCKS_NATIVE() bool registered_ = false;

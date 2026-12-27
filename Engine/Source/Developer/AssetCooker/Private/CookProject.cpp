@@ -1,6 +1,9 @@
 #include <AssetCooker/CookProject.generated.h>
 
+#include <AssetCooker/CookPassScope.h>
 #include <AssetCooker/CookProject.h>
+#include <AssetDatabase/DerivedAssetResolve.h>
+#include <AssetDatabase/DerivedGeneratorScope.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/Algorithms.h>
 #include <Core/Build/BuildInfo.h>
@@ -43,7 +46,14 @@ Result<void> AssignId(String& out, AssetId id) noexcept {
 
 // artifact 종류 이름이다(보고서 kind).
 StringView ArtifactKindName(CookArtifactKind kind) noexcept {
-    return kind == CookArtifactKind::ShaderLibrary ? StringView("ShaderLibrary") : StringView("");
+    switch (kind) {
+    case CookArtifactKind::ShaderLibrary:
+        return "ShaderLibrary";
+    case CookArtifactKind::ScriptProgram:
+        return "ScriptProgram";
+    }
+
+    return "";
 }
 
 // 보고서 artifact·단계 값 줄을 채운다.
@@ -107,7 +117,7 @@ Result<void> FillArtifactReport(Allocator& allocator, const CookProjectResult& r
     return Result<void>::Success();
 }
 
-// 셰이더 형식이 프로필 backend 표(출시·미리보기 backend의 shaderFormats)에 있는지 본다.
+// 셰이더 형식이 프로필 backend 테이블(출시·미리보기 backend의 shaderFormats)에 있는지 본다.
 bool ProfileHasShaderFormat(const TargetProfile& profile, StringView id) noexcept {
     for (usize index = 0; index < ShaderCookBackendCount(profile); ++index) {
         const ShaderFormatList* list =
@@ -331,7 +341,7 @@ private:
     CookArtifactKind kind_;
     Guid stage_;
     CookProjectResult& result_;
-    // NewStagingPath가 준 경로와 Produce가 쓴 표지(0·1)다.
+    // NewStagingPath가 준 경로와 Produce가 쓴 마커(0·1)다.
     Array<String> issued_;
     Array<uint8> used_;
 };
@@ -424,7 +434,7 @@ Result<void> RunArtifactStages(Allocator& allocator, const ArtifactStageInputs& 
             AssetDiagnosticCode::None, false, {}, {}, 0, ErrorCode::UnsupportedCapability});
     }
 
-    // 재사용 후보(10.3절 6항): PlanCookReuse와 같은 머리 조건에서 게시 파일이 맞는 같은 종류 항목.
+    // 재사용 후보(10.3절 6항): PlanCookReuse와 같은 헤더 조건에서 게시 파일이 맞는 같은 종류 항목.
     Array<CookedManifestArtifact> reusable(allocator);
     if (previous != nullptr && !request.verifyNuggets &&
         previous->profileId.View() == profile.id.View() &&
@@ -479,7 +489,7 @@ Result<void> RunArtifactStages(Allocator& allocator, const ArtifactStageInputs& 
     ArtifactStageSink sink(allocator, publisher, artifactRequest, *stage, result);
     Result<void> ran = Result<void>::Success();
     {
-        // 단계가 도는 동안 표 등록·해제는 Busy다(10.3.1절 A4f3 2번).
+        // 단계가 도는 동안 테이블 등록·해제는 Busy다(10.3.1절 A4f3 2번).
         CookArtifactStageUse use(*request.stages);
         ran = stage->Run(artifactRequest, sink);
     }
@@ -613,6 +623,7 @@ void ResetCookResult(CookProjectResult& result) noexcept {
     result.stageFailure.formatId.Clear();
     result.stageFailure.error = ErrorCode::None;
     result.failedText.Clear();
+    result.failedScriptProgram.Clear();
 }
 
 // 기존 매니페스트를 읽는다(없거나 깨졌으면 hasExisting 거짓 — 깨진 것은 경고 진단).
@@ -687,6 +698,16 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 키 계산부터 게시까지 처리기의 색인 밖 설정을 고정한다(지형 14.6.1절 "쿠킹 pass").
+    CookPassScope pass(*request.processors);
+    if (auto begun = pass.Begin(); !begun) {
+        return begun;
+    }
+
+    // 산출물 단계도 파생 에셋의 패키지를 연다(셰이더 묶음 다시 만들기).
+    const DerivedGeneratorScope generators(*request.packages,
+                                           request.processors->DerivedGenerators());
+
     // 두 잠금(에셋 DB → 쿠킹 루트)을 모두 쥐었는지 본다(10.3.1절 A4f4 2번).
     const StringView saved = request.layout->SavedDirectory();
     if (!request.lock->IsHeldFor(*request.layout) ||
@@ -735,6 +756,13 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
         }
     }
 
+    // 저장 태그가 선언한 파생 에셋을 색인에 둔다(24.4절). 부분 쿠킹도 색인 전체를 푼다.
+    if (auto resolved =
+            ResolveDerivedAssets(*request.index, request.processors->DerivedGenerators(), {});
+        !resolved) {
+        return resolved;
+    }
+
     CookTargetRequest targetRequest;
     targetRequest.index = request.index;
     targetRequest.types = request.types;
@@ -742,6 +770,8 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
     targetRequest.engineContent = request.engineContent;
     targetRequest.paths = result.partial ? request.paths : Span<const StringView>();
     targetRequest.existing = result.partial ? previous : nullptr;
+    targetRequest.programAssets = request.scriptProgramAssets;
+    targetRequest.keepsScriptPrograms = request.scriptPrograms.IsEmpty();
     // 프로파일별 의존 제외(10.2절 "IG1c1 개정").
     targetRequest.processors = request.processors;
     targetRequest.profile = request.profile;
@@ -752,8 +782,8 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
     }
 
     result.targets = targets.targets.Size();
-    // 클래스 기본값 표(A5c): 등록된 구체 클래스의 레코드를 한 번 모두 만든다. 레코드 실패 클래스는
-    // 쓰는 대상이 없어도 보고서 경고로 적는다(쓰는 대상은 cookKey 오류 — 아래 키 진단).
+    // 클래스 기본값 테이블(A5c): 등록된 구체 클래스의 레코드를 한 번 모두 만든다. 레코드 실패
+    // 클래스는 쓰는 대상이 없어도 보고서 경고로 적는다(쓰는 대상은 cookKey 오류 — 아래 키 진단).
     CookClassDefaultsTable classDefaults(allocator);
     if (auto built = BuildCookClassDefaults(allocator, *request.types, classDefaults); !built) {
         return built;
@@ -791,7 +821,8 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
         }
     }
 
-    // 매니페스트 backend 표(10.3.1절 A4f2 8번 — 검증한 프로필이라 InvalidArgument는 나지 않는다).
+    // 매니페스트 backend 테이블(10.3.1절 A4f2 8번 — 검증한 프로필이라 InvalidArgument는 나지
+    // 않는다).
     Array<CookedManifestBackend> backends(allocator);
     if (auto made = MakeCookedManifestBackends(allocator, *request.profile, backends); !made) {
         return made;
@@ -809,6 +840,9 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
     publishConfig.shaderSettings = CookedManifestShaderSettingsOf(*request.profile);
     publishConfig.cookerVersion = request.cookerVersion;
     publishConfig.cookedBy = request.cookedBy;
+    publishConfig.hardDependencyBudgetBytes =
+        uint64{request.profile->hardDependencyBudgetKb} * 1024;
+    publishConfig.processors = request.processors;
     CookPublisher publisher(allocator, publishConfig);
     if (auto begun = publisher.Begin(*request.cookLock); !begun) {
         return begun;
@@ -896,6 +930,35 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
                 }
 
                 return put;
+            }
+        }
+
+        for (const CookScriptProgramFile& program : request.scriptPrograms) {
+            if (auto put = publisher.PutScriptProgram(program.formatId, program.bytes); !put) {
+                if (auto named = result.failedScriptProgram.TryAssign(program.formatId); !named) {
+                    return named;
+                }
+
+                return put;
+            }
+
+            // 보고서에도 적는다(셰이더 라이브러리와 같은 줄).
+            const CookedManifestArtifact& placed =
+                publisher.Artifacts()[publisher.Artifacts().Size() - 1];
+            CookArtifactRow row(allocator);
+            row.kind = placed.kind;
+            row.bytes = placed.bytes;
+            row.hash = placed.hash;
+            if (auto named = row.name.TryAssign(placed.name.View()); !named) {
+                return named;
+            }
+
+            if (auto named = row.formatId.TryAssign(placed.formatId.View()); !named) {
+                return named;
+            }
+
+            if (auto pushed = result.artifacts.TryPushBack(Move(row)); !pushed) {
+                return pushed;
             }
         }
 

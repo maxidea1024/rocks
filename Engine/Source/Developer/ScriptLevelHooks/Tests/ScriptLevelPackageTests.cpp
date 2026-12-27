@@ -5,10 +5,11 @@
 // Sparks 클래스 Actor 레벨의 저장·쿠킹·로드 끝단 시험이다.
 // 설계: Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.7절 LP8b2, Docs/Design/ScriptRuntime/
 // 38-EI6f3b.ko.md 32.129절 c-D6. 저작 host에 묶인 편집 World에서 저장한 Marker 레벨을 asset-cook과
-// 같은 재료(ScriptCookScripts — hook 표 binder·클래스 키)로 쿠킹하고, 게임 host가 묶은 게임 World의
-// LevelLoader가 읽는다. 재료 없음·목록 없음·링크 거부면 Sparks 레벨만 모르는 형(NotFound)으로,
-// 등록은 있고 binder가 없으면 WrongContext로 쿠킹에 실패하고 Sparks 없는 레벨은 성공한다. session
-// 없는 게임 World는 Marker를 건너뛴다(LP9). cookKey는 Marker 모듈이 바뀔 때만 바뀐다.
+// 같은 재료(ScriptCookScripts — TypeRegistry binder·클래스 키)로 쿠킹하고, 게임 host가 묶은 게임
+// World의 LevelLoader가 읽는다. 재료 없음·목록 없음·링크 거부면 Sparks 레벨만 모르는
+// 형(NotFound)으로, 등록은 있고 binder가 없으면 WrongContext로 쿠킹에 실패하고 Sparks 없는 레벨은
+// 성공한다. session 없는 게임 World는 Marker를 건너뛴다(LP9). cookKey는 Marker 모듈이 바뀔 때만
+// 바뀐다.
 using namespace rocks;
 using namespace rocks::test::script_level_package;
 using rocks::test::script_world::Logs;
@@ -52,17 +53,17 @@ struct Bench {
         return true;
     }
 
-    // scripts를 listPath 프로그램으로 세운다(장면 hook 표에 binder를 건다).
+    // scripts를 listPath 프로그램으로 세운다(장면 TypeRegistry에 binder를 건다).
     Result<void> StartScripts(ScriptCookScripts& scripts, StringView listPath) noexcept {
         return scripts.Start(listPath, noEngine.View(), StringView(), ProjectPluginSet(),
-                             scene.project.index, types.env.types, nullptr, scene.hooks);
+                             scene.project.index, types.env.types, nullptr);
     }
 
     // scripts의 키 공급으로 id 레벨을 쿠킹한다.
     Result<void> CookWith(const ScriptCookScripts& scripts, uint64 id, CookedLevel& out) noexcept {
-        cook.processor.SetScriptClassKeySource(scripts.KeySource());
+        cook.processor.SetScriptClassCookSource(scripts.KeySource());
         auto cooked = scene.Cook(cook.processor, id, out);
-        cook.processor.SetScriptClassKeySource(nullptr);
+        cook.processor.SetScriptClassCookSource(nullptr);
         return cooked;
     }
 
@@ -83,10 +84,10 @@ bool KeysWith(Bench& bench, StringView listPath, ContentHash& sparks, ContentHas
         return FailWith("keys", "cook scripts");
     }
 
-    bench.cook.processor.SetScriptClassKeySource(scripts.KeySource());
+    bench.cook.processor.SetScriptClassCookSource(scripts.KeySource());
     auto sparksKey = bench.scene.DerivedKey(bench.cook.processor, SparksLevelId);
     auto plainKey = bench.scene.DerivedKey(bench.cook.processor, PlainLevelId);
-    bench.cook.processor.SetScriptClassKeySource(nullptr);
+    bench.cook.processor.SetScriptClassCookSource(nullptr);
     if (!sparksKey || !plainKey) {
         return FailWith("keys", "derive");
     }
@@ -171,7 +172,7 @@ TEST(ScriptLevelPackage_CookFailsWithoutScripts) {
         CHECK(scripts.Host() == nullptr);
         CHECK(scripts.KeySource() == nullptr);
         REQUIRE(scripts.Binder() != nullptr);
-        CHECK(scripts.Binder()->Get() == nullptr);
+        CHECK(scripts.Binder()->Host() == nullptr);
         CHECK(logs.Contains("could not be opened for cooking"));
         CookedLevel missing(bench.Alloc());
         CHECK(bench.CookWith(scripts, SparksLevelId, missing).Error() == ErrorCode::NotFound);
@@ -219,7 +220,7 @@ TEST(ScriptCookScripts_LinkFailureFailsOnlySparksLevels) {
 }
 
 // 쿠킹한 Sparks 레벨을 session 없는 게임 World(클래스 미등록)가 읽으면 성공이고 Marker를 건너뛴다
-// (LP9 — 건너뛴 객체 1, Warning).
+// (LP9 — 건너뛴 객체는 Marker와 그 기본 뿌리 component 둘, Warning).
 TEST(ScriptLevelPackage_LoadWithoutProgramSkips) {
     Logs logs;
     Bench bench("load-without-program");
@@ -238,7 +239,7 @@ TEST(ScriptLevelPackage_LoadWithoutProgramSkips) {
         LoadRecord record;
         REQUIRE(load.Load(record));
         REQUIRE(record.error == ErrorCode::None);
-        CHECK(record.level.SkippedObjects() == 1);
+        CHECK(record.level.SkippedObjects() == 2);
         CHECK(record.level.FailedActors() == 0);
         CHECK(load.world->FindActorByEntityId(bench.markerEntity).IsNull());
     }

@@ -61,6 +61,12 @@ TEST(EditorViewport_CommandsDefine) {
            ui::KeyChord{.key = input::Key::O}));
     CHECK((ChordOf(set, editor::EditorViewportToggleEnvironmentCommand) ==
            ui::KeyChord{.key = input::Key::I}));
+    CHECK((ChordOf(set, editor::EditorViewportTogglePostProcessingCommand) ==
+           ui::KeyChord{.key = input::Key::P}));
+    CHECK((ChordOf(set, editor::EditorViewportNextProfileCommand) ==
+           ui::KeyChord{.key = input::Key::Down, .shift = true, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportPreviousProfileCommand) ==
+           ui::KeyChord{.key = input::Key::Up, .shift = true, .alt = true}));
     REQUIRE(set.Find(editor::EditorViewportReflectionsModeCommand) != nullptr);
     CHECK(ChordOf(set, editor::EditorViewportReflectionsModeCommand) == ui::KeyChord{});
 

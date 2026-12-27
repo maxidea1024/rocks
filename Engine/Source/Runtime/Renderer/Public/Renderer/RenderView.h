@@ -100,6 +100,8 @@ struct RenderView {
     // 이 view의 노출 readback을 회수·요청하는가다(UE bUpdateLastExposure — Automatic의 노출 갈래).
     bool exposureReadback = false;
     RenderPath renderPath = RenderPath::ForwardPlus;
+    // 경로 추적으로 그린다(Docs/Design/RayScene 10장). 하늘 말고는 메시를 그리지 않는다.
+    bool pathTraced = false;
     // post.exposureMethod는 결정된 노출 방식이다(51.4.6절 PP1f1 — ResolveAutoExposureMethod).
     PostSettings post;
     // post의 GI·반사 요청을 장치 능력으로 정한 결과다(35.2절). 렌더러가 넣는다. MakeRenderView가
@@ -125,8 +127,11 @@ struct RenderView {
     bool visualizeSuperResolution = false;
     // 거리장 시각화(ViewDesc 값 그대로 — 37.5d절 RD2c)다. capture view는 그리지 않는다.
     DistanceFieldVisualization distanceFieldVisualization = DistanceFieldVisualization::None;
+    RaySceneVisualization raySceneVisualization = RaySceneVisualization::None;
     RadiaVisualization radiaVisualization = RadiaVisualization::None;
     PolyteVisualization polyteVisualization = PolyteVisualization::None;
+    LayeredVisualization layeredVisualization = LayeredVisualization::None;
+    IntVec2 layeredVisualizationPixel{-1, -1};
     bool cameraMotionBlur = true;
     ViewMotionBlurSettings motionBlurSettings;
     // custom depth 설정(51.9.5절 PP6b — ViewDesc 값 그대로)이다.

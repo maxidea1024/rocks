@@ -10,6 +10,8 @@
 #include "MaterialEditorCommands.h"
 #include "MaterialPinPresenter.h"
 #include "MaterialStatsListing.h"
+#include "NodePreviews/MaterialNodePreviews.h"
+#include "Preview/MaterialPreview.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -124,6 +126,15 @@ void MaterialEditorWindow::Update() noexcept {
     }
 
     canvas_->SyncReadOnly();
+    UpdateNodeViewing();
+    if (preview_) {
+        preview_->Update();
+    }
+
+    if (nodePreviews_) {
+        nodePreviews_->Update(CanReadGraph());
+    }
+
     if (!CanDiagnose()) {
         return;
     }
@@ -136,7 +147,7 @@ void MaterialEditorWindow::Update() noexcept {
 }
 
 void MaterialEditorWindow::RefreshDiagnosis() noexcept {
-    if (IsDiagnosisStale()) {
+    if (IsDiagnosisStale() || diagnosis_->HasViewChange()) {
         // 실패해도 같은 문서를 프레임마다 다시 하지 않는다.
         diagnosedRevision_ = document_->Revision();
         ShowDiagnosis(diagnosis_->Update());
@@ -145,13 +156,18 @@ void MaterialEditorWindow::RefreshDiagnosis() noexcept {
     }
 }
 
+bool MaterialEditorWindow::CanReadGraph() const noexcept {
+    return !released_ && document_->OpenDrags() == 0 && model_->InteractionOwner() == nullptr;
+}
+
 bool MaterialEditorWindow::CanDiagnose() const noexcept {
-    return !released_ && diagnosis_ && docks_ && document_->OpenDrags() == 0 &&
-           model_->InteractionOwner() == nullptr;
+    return CanReadGraph() && diagnosis_ && docks_;
 }
 
 bool MaterialEditorWindow::WantsDiagnosis() const noexcept {
-    return (apply_->IsLive() || diagnosedRevision_ == 0) && IsDiagnosisStale();
+    // 볼 노드를 바꾸면 Live Update가 꺼져 있어도 지금 그래프가 사본에 간다.
+    return ((apply_->IsLive() || diagnosedRevision_ == 0) && IsDiagnosisStale()) ||
+           diagnosis_->HasViewChange();
 }
 
 bool MaterialEditorWindow::IsDiagnosisStale() const noexcept {
@@ -160,6 +176,11 @@ bool MaterialEditorWindow::IsDiagnosisStale() const noexcept {
 
 bool MaterialEditorWindow::NeedsDiagnosis() const noexcept {
     return CanDiagnose() && (WantsDiagnosis() || diagnosis_->HasShaderChanges());
+}
+
+bool MaterialEditorWindow::NeedsFrames() const noexcept {
+    return NeedsDiagnosis() || (preview_ && !released_ && preview_->NeedsFrames()) ||
+           (nodePreviews_ && !released_ && nodePreviews_->NeedsFrames(CanReadGraph()));
 }
 
 void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& changed) noexcept {
@@ -171,12 +192,17 @@ void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& 
             MaterialStatsFailedText, {{"Error", Text::FromValue(ErrorCodeName(changed.Error()))}}));
         (void)canvas_->SetDiagnostics({});
         statsView_->Refresh();
+        preview_->SetShaderCount(0);
         return;
     }
 
     const MaterialDiagnosisChange change = changed.Value();
     // 앞서 실패했으면 같은 결과라도 다시 보인다.
     const bool restored = !stats_->IsShowing();
+    if (change.shaderCount || restored) {
+        preview_->SetShaderCount(diagnosis_->ShaderCount());
+    }
+
     if (!change.IsAny() && !restored) {
         return;
     }
@@ -184,9 +210,8 @@ void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& 
     stats_->Show(*diagnosis_);
     statsView_->Refresh();
     // 실패하면 표지를 뗐으므로 되돌린다.
-    if (change.diagnostics || restored) {
-        if (auto marked = canvas_->SetDiagnostics(diagnosis_->Diagnostics().items.View());
-            !marked) {
+    if (change.marks || restored) {
+        if (auto marked = canvas_->SetDiagnostics(diagnosis_->Marks().items.View()); !marked) {
             Log::Warning(LogEditorMaterial,
                          "The material diagnostics could not be shown on the nodes ({Error})",
                          ErrorCodeName(marked.Error()));
@@ -199,13 +224,13 @@ void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& 
 }
 
 void MaterialEditorWindow::RevealStats() noexcept {
-    // 옆줄에 접어 둔 탭은 그대로 둔다. 서랍을 열면 그래프를 가리고 초점이 옮겨 간다.
-    if (docks_->IsActive(MaterialEditorStatsTab) ||
-        docks_->SidebarSide(MaterialEditorStatsTab) != ui::DockSidebarSide::None) {
+    // 그래프를 고치는 도중이다. 옆줄에 접어 둔 탭은 그대로 두고, 창을 새로 열거나 앞으로 내지
+    // 않는다 (그래프를 가리고 초점이 옮겨 간다). 오류는 노드에도 보인다.
+    if (docks_->IsActiveInGroup(MaterialEditorStatsTab)) {
         return;
     }
 
-    if (auto opened = docks_->OpenTab(MaterialEditorStatsTab); !opened) {
+    if (auto opened = docks_->ShowInGroup(MaterialEditorStatsTab); !opened) {
         Log::Warning(LogEditorMaterial, "The Stats tab could not be opened ({Error})",
                      ErrorCodeName(opened.Error()));
     }
@@ -357,8 +382,8 @@ bool MaterialEditorWindow::SelfCheckShaderErrors(const PanelSelfCheckContext& co
     const Guid node = *canvas_->Selection().begin();
     FlushDetails();
     const ObjectHandle target =
-        nodes_->Targets().Size() == 1 ? nodes_->Targets()[0] : ObjectHandle{};
-    EditDocument& document = nodes_->Document();
+        NodeDetails()->Targets().Size() == 1 ? NodeDetails()->Targets()[0] : ObjectHandle{};
+    EditDocument& document = NodeDetails()->Document();
     ObjectRegistry& objects = document.History().Registry();
     PropertyPathBuffer path;
     FieldValue value(allocator_);
@@ -371,10 +396,10 @@ bool MaterialEditorWindow::SelfCheckShaderErrors(const PanelSelfCheckContext& co
         !target.IsNull() && value.string.TryAssign(MaterialStatsSelfCheckBadCode).IsOk() &&
         ParsePropertyPath(objects, objects.OwnerAccess(), target, MaterialStatsSelfCheckCode,
                           path) &&
-        nodes_->Commands().SetProperty(header, targets, path.View(), value).IsSuccess();
+        NodeDetails()->Commands().SetProperty(header, targets, path.View(), value).IsSuccess();
     expect(written, "the Custom code can be changed in Details");
     if (written) {
-        nodes_->Flush();
+        NodeDetails()->Flush();
         Update();
         expect(diagnosis_->ErrorCount() == 0,
                "wrong Custom code is not an error before its shaders are compiled");

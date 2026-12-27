@@ -22,8 +22,8 @@ struct PolyteViewDepthMaterialVaryings {
 #else
     precise float4 position : SV_Position;
 #endif
-    // GPU Scene 행과 버리는 쪽이다.
-    nointerpolation uint2 surface : TEXCOORD15;
+    // GPU Scene 행, 버리는 쪽, 섹션 번호, 섹션 상태(PolyteSections)다.
+    nointerpolation uint4 surface : TEXCOORD15;
 };
 
 PolyteViewDepthMaterialVaryings PolyteViewDepthMaterialVertex(uint vertexId : SV_VertexID,
@@ -41,7 +41,7 @@ PolyteViewDepthMaterialVaryings PolyteViewDepthMaterialVertex(uint vertexId : SV
         varyings.position = MeshPassMaterialClipPosition(corner.input, corner.row);
     }
 #endif
-    varyings.surface = uint2(corner.row, corner.surface.y);
+    varyings.surface = uint4(corner.row, corner.surface.y, corner.section, corner.state);
     return varyings;
 }
 
@@ -73,14 +73,19 @@ void PolyteViewDepthMaterialPixel(PolyteViewDepthMaterialVaryings varyings, bool
 }
 #endif
 
-float4 PolyteHitProxyMaterialPixel(PolyteViewDepthMaterialVaryings varyings,
-                                   bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+EditorHitProxyTargets PolyteHitProxyMaterialPixel(PolyteViewDepthMaterialVaryings varyings,
+                                                  bool isFrontFace : SV_IsFrontFace) {
     PolyteViewDepthMaterialDiscard(varyings, isFrontFace);
-    return EditorHitProxyColor(varyings.surface.x);
+    return EditorHitProxyOutput(varyings.surface.x, varyings.surface.z + 1u);
 }
 
 float4 PolyteEditorSelectionMaterialPixel(PolyteViewDepthMaterialVaryings varyings,
                                           bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     PolyteViewDepthMaterialDiscard(varyings, isFrontFace);
-    return EditorSelectionCodeColor(varyings.surface.x, GpuSceneInstanceFlags(varyings.surface.x));
+    // 외곽선에서 뺀 섹션이다(보통 메시는 묶을 때 뺀다).
+    if ((varyings.surface.w & PolyteSectionNotOutlined) != 0u) {
+        discard;
+    }
+
+    return EditorSelectionCodeColor(GpuSceneInstanceFlags(varyings.surface.x));
 }

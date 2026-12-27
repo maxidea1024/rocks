@@ -447,6 +447,11 @@ bool ShaderSet::RuntimeFeaturesSupported(uint32 features) const noexcept {
         return false;
     }
 
+    // RayQuery는 광선 추적이 되는 장치만 받는다(Docs/Design/RayScene 3장).
+    if ((features & shader::ShaderFeatureRayQuery) != 0 && !device.rayQuery) {
+        return false;
+    }
+
     // PS 진단 버퍼는 그 자리를 묶는 장치만 받는다(RenderBase 9.11절 6항 — 읽기·비우기는 엔진 셰이더
     // SL2).
     return (features & shader::ShaderFeatureDebugPixelUav) == 0 || device.pixelDebugBuffer;

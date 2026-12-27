@@ -26,7 +26,7 @@
       },
       {
         "name": "Module.SubUV Curve",
-        "type": "dataPort",
+        "type": "CurvePort",
         "defaultMode": "Custom"
       },
       {
@@ -46,7 +46,7 @@
       },
       {
         "name": "Module.Playback Scale Curve",
-        "type": "dataPort",
+        "type": "CurvePort",
         "defaultMode": "Custom"
       },
       {
@@ -130,6 +130,101 @@
         "name": "Local.Module.FractionalFrame",
         "type": "float",
         "defaultMode": "FailIfPreviouslyNotSet"
+      }
+    ],
+    "portDefaults": [
+      {
+        "node": "4d03c19e-c8dd-53e8-b55a-d8dc3e4b43c0",
+        "class": "CurvePort",
+        "properties": {
+          "useLut": true,
+          "optimizeLut": true,
+          "overrideOptimizeThreshold": false,
+          "optimizeThreshold": 0.009999999776482582,
+          "exposeCurve": false,
+          "exposedName": "Float Curve",
+          "curve": {
+            "keys": [
+              {
+                "time": 0.0,
+                "value": 2.5694484762084357e-08,
+                "interp": "Cubic",
+                "tangentMode": "User",
+                "tangentWeight": "None",
+                "arriveTangent": 4.178524017333984,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 4.178524017333984,
+                "leaveTangentWeight": 0.0
+              },
+              {
+                "time": 0.20000000298023224,
+                "value": 0.6000000238418579,
+                "interp": "Cubic",
+                "tangentMode": "User",
+                "tangentWeight": "None",
+                "arriveTangent": 1.14494788646698,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 1.14494788646698,
+                "leaveTangentWeight": 0.0
+              },
+              {
+                "time": 1.0,
+                "value": 0.9999999403953552,
+                "interp": "Cubic",
+                "tangentMode": "User",
+                "tangentWeight": "None",
+                "arriveTangent": 0.20859482884407043,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.20859482884407043,
+                "leaveTangentWeight": 0.0
+              }
+            ],
+            "defaultValue": null,
+            "preExtrapolation": "Constant",
+            "postExtrapolation": "Constant"
+          }
+        }
+      },
+      {
+        "node": "3beeb4c9-4561-5bb3-a07e-af4a151418ba",
+        "class": "CurvePort",
+        "properties": {
+          "useLut": true,
+          "optimizeLut": true,
+          "overrideOptimizeThreshold": false,
+          "optimizeThreshold": 0.009999999776482582,
+          "exposeCurve": false,
+          "exposedName": "Float Curve",
+          "curve": {
+            "keys": [
+              {
+                "time": 0.25,
+                "value": 1.0,
+                "interp": "Cubic",
+                "tangentMode": "User",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              },
+              {
+                "time": 1.0,
+                "value": 0.0,
+                "interp": "Cubic",
+                "tangentMode": "User",
+                "tangentWeight": "None",
+                "arriveTangent": -1.2656253576278687,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": -1.2656253576278687,
+                "leaveTangentWeight": 0.0
+              }
+            ],
+            "defaultValue": null,
+            "preExtrapolation": "Constant",
+            "postExtrapolation": "Constant"
+          }
+        }
       }
     ]
   },
@@ -379,7 +474,7 @@
                 "outputs": [
                   {
                     "name": "Module.SubUV Curve",
-                    "type": "dataPort",
+                    "type": "CurvePort",
                     "isStatic": false
                   },
                   {
@@ -406,7 +501,7 @@
                 "canAutoBind": false,
                 "hidden": true,
                 "name": "DefaultCurve",
-                "type": "dataPort",
+                "type": "CurvePort",
                 "defaultValue": "",
                 "callSortPriority": 2,
                 "isStatic": false,
@@ -430,12 +525,12 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "SampleCurve",
-                "portType": "Curve",
+                "portType": "CurvePort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
                     "name": "Curve",
-                    "type": "dataPort",
+                    "type": "CurvePort",
                     "isStatic": false
                   },
                   {
@@ -469,7 +564,7 @@
                 "outputs": [
                   {
                     "name": "Module.Playback Scale Curve",
-                    "type": "dataPort",
+                    "type": "CurvePort",
                     "isStatic": false
                   },
                   {
@@ -669,7 +764,7 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "GetSubUVDetails",
-                "portType": "SpriteRendererInfo",
+                "portType": "dataPort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
@@ -2072,12 +2167,12 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "SampleCurve",
-                "portType": "Curve",
+                "portType": "CurvePort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
                     "name": "Curve",
-                    "type": "dataPort",
+                    "type": "CurvePort",
                     "isStatic": false
                   },
                   {
@@ -2111,7 +2206,7 @@
                 "canAutoBind": false,
                 "hidden": true,
                 "name": "DefaultScaleCurve",
-                "type": "dataPort",
+                "type": "CurvePort",
                 "defaultValue": "",
                 "callSortPriority": 3,
                 "isStatic": false,
@@ -2200,7 +2295,7 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "GetSubUVDetails",
-                "portType": "MeshRendererInfo",
+                "portType": "dataPort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
@@ -4666,7 +4761,7 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "GetSubUVDetails",
-                "portType": "SpriteRendererInfo",
+                "portType": "dataPort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
@@ -4781,7 +4876,7 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "GetSubUVDetails",
-                "portType": "MeshRendererInfo",
+                "portType": "dataPort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {

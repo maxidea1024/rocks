@@ -52,11 +52,12 @@ void EditorPickWriteHeader(uint count, uint depthValid, float sceneDepth) {
     EditorPickWrite(EditorPickHeaderFrameHigh, EditorPick.frameElements.y);
 }
 
-// 항목 entry(인스턴스 id index·generation)를 쓴다.
-void EditorPickWriteEntry(uint entry, uint index, uint generation) {
+// 항목 entry(인스턴스 id index·generation, 섹션 + 1 — 없으면 0)를 쓴다.
+void EditorPickWriteEntry(uint entry, uint index, uint generation, uint section) {
     const uint texel = EditorPickHeaderTexels + entry * EditorPickEntryTexels;
     EditorPickWrite(texel, index);
     EditorPickWrite(texel + 1u, generation);
+    EditorPickWrite(texel + 2u, section);
 }
 
 #if EDITOR_PICK_STEP == 0 || EDITOR_PICK_STEP == 2
@@ -70,6 +71,14 @@ uint EditorPickHitProxyValue(uint2 pixel) {
 uint EditorPickElementId(uint value) {
     const uint id = value & EditorPickElementIdMask;
     return (value & EditorPickElementMarker) != 0u && id != 0u && id <= EditorPick.frameElements.z ? id : 0u;
+}
+#endif
+
+#if EDITOR_PICK_STEP == 0
+// 픽셀의 섹션 + 1이다(0 = 없음 — 49.10절 SP-RN2d).
+uint EditorPickSectionValue(uint2 pixel) {
+    const uint2 bytes = uint2(round(hitProxySections.Load(int3(pixel, 0)).xy * 255.0));
+    return bytes.x | (bytes.y << 8);
 }
 #endif
 
@@ -101,15 +110,17 @@ void EditorPickCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInd
         const uint element = EditorPickElementId(value);
         uint instance = 0u;
         uint generation = 0u;
+        uint section = 0u;
         if (element != 0u) {
             instance = element;
             generation = EditorPickElementGenerationValue;
         } else if (value != 0u && value - 1u < EditorPick.info.z) {
             instance = editorPickInstanceIds[(value - 1u) * 2u];
             generation = editorPickInstanceIds[(value - 1u) * 2u + 1u];
+            section = generation != 0u ? EditorPickSectionValue(pixel) : 0u;
         }
 
-        EditorPickWriteEntry(index, generation != 0u ? instance : 0u, generation);
+        EditorPickWriteEntry(index, generation != 0u ? instance : 0u, generation, section);
     }
 
     if (index == 0u) {
@@ -164,9 +175,9 @@ void EditorPickCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInd
     if (seen != 0u && group < EditorPick.info.w) {
         const uint entry = editorPickGroupCounts[group] + offset;
         if (entry < EditorPick.info.y && index >= EditorPick.info.z) {
-            EditorPickWriteEntry(entry, index - EditorPick.info.z + 1u, EditorPickElementGenerationValue);
+            EditorPickWriteEntry(entry, index - EditorPick.info.z + 1u, EditorPickElementGenerationValue, 0u);
         } else if (entry < EditorPick.info.y) {
-            EditorPickWriteEntry(entry, editorPickInstanceIds[index * 2u], editorPickInstanceIds[index * 2u + 1u]);
+            EditorPickWriteEntry(entry, editorPickInstanceIds[index * 2u], editorPickInstanceIds[index * 2u + 1u], 0u);
         }
     }
 #elif EDITOR_PICK_STEP == 6

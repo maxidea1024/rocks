@@ -85,6 +85,9 @@ public:
         entries[visualizer.index].live = false;
     }
 
+    void NotifyVisualizersChanged() noexcept override {
+    }
+
     uint32 Live(RenderVisualizerKind kind) const noexcept {
         uint32 live = 0;
         for (uint32 index = 0; index < count; ++index) {

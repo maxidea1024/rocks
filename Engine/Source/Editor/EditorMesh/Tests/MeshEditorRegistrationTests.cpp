@@ -2,6 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../../EditorBackend/Tests/PlacedAssetFieldTestSupport.h"
 #include "../Private/MeshEditorRegistration.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
@@ -18,9 +19,14 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
+#include <Object/ModuleRegistration.h>
 #include <Object/NativeClass.h>
+#include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <UiCore/ThemeColors.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
+#include <WorldIntegration/Actors/StaticMeshActor.generated.h>
+#include <WorldIntegration/WorldIntegrationTypes.h>
 
 // 메시 편집기 등록 시험이다(Docs/Design/MeshEditor 6.10절 MX1): StaticMesh·SkeletalMesh 종류·편집기
 // 둘·명령 셋 둘을 올리고, 두 번이면 AlreadyExists, 종류가 이미 있으면 올린 것을 모두 되감는다.
@@ -65,6 +71,9 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     REQUIRE(shell.menus.RegisterMenu(host.Value(), editor::SkeletalMeshEditorToolBarName,
                                      {.kind = editor::MenuKind::ToolBar}));
 
+    REQUIRE(shell.menus.RegisterMenu(host.Value(), editor::StaticMeshEditorMainMenuName,
+                                     {.kind = editor::MenuKind::MenuBar}));
+
     MeshEditorRegistration registration(allocator);
     REQUIRE(registration.Register(shell.Shell(), {}));
     CHECK(registration.IsRegistered());
@@ -96,7 +105,8 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     REQUIRE(shell.extensions.AssetEditorDisplayName(skeletalMesh) != nullptr);
     CHECK(shell.extensions.AssetEditorDisplayName(skeletalMesh)->SourcePattern() ==
           "SkeletalMeshEditor");
-    // 창 크기는 정하지 않는다(작업 영역의 65%로 연다). 배치 판은 2다(6.5절 1).
+    // 창 크기는 정하지 않는다(작업 영역의 65%로 연다). 배치 판은 종류마다 따로 오른다(6.5절
+    // 1·16.5절 2·17.12절 MX9h2 1).
     const TypeId meshTypes[] = {staticMesh, skeletalMesh};
     for (const TypeId type : meshTypes) {
         uint32 width = 1;
@@ -104,11 +114,12 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
         CHECK(shell.extensions.AssetEditorWindowSize(type, width, height));
         CHECK(width == 0);
         CHECK(height == 0);
-        CHECK(shell.extensions.AssetEditorLayoutVersion(type) == 2);
+        CHECK(shell.extensions.AssetEditorLayoutVersion(type) == (type == staticMesh ? 3u : 7u));
     }
 
-    // 명령 셋 둘에는 재임포트 넷씩이, 스킨 메시에는 천 칠하기도 있고 부모가 없다(6.6절·10.13절·
-    // 10.14절 7·14.6절 1).
+    // 명령 셋 둘에는 재임포트 넷씩이 있고 부모가 없다(6.6절·10.13절·10.14절 7). 정적 메시에는 충돌
+    // 명령 열일곱(16.4절 4)과 보기 명령 아홉(16.6절 1), 스킨 메시에는 천 칠하기 토글과 칠하기 명령
+    // 일곱(14.6절 1·14.8절 6), 본 보기 명령 열셋(17.5절 10)도 있다.
     const ui::CommandSet* staticSet =
         shell.commands.FindSet(editor::StaticMeshEditorCommandSetName);
     const ui::CommandSet* skeletalSet =
@@ -117,17 +128,33 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     REQUIRE(skeletalSet != nullptr);
     CHECK(staticSet == registration.StaticCommandSet());
     CHECK(skeletalSet == registration.SkeletalCommandSet());
-    CHECK(staticSet->Commands().Size() == 4 &&
+    CHECK(staticSet->Commands().Size() == 30 &&
           staticSet->Find(editor::StaticMeshReimportCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportNewFileCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsNewFileCommand) != nullptr);
-    CHECK(skeletalSet->Commands().Size() == 5 &&
+    CHECK(skeletalSet->Commands().Size() == 31 &&
           skeletalSet->Find(editor::SkeletalMeshClothPaintCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportNewFileCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportLodsCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportLodsNewFileCommand) != nullptr);
+    CHECK(skeletalSet->Find(editor::SkeletalMeshBrushRadiusUpCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshBrushRadiusDownCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshBrushStrengthUpCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshBrushStrengthDownCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshBrushFalloffUpCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshBrushFalloffDownCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshApplyClothGradientCommand) != nullptr);
+    CHECK(skeletalSet->Find(editor::SkeletalMeshAddSocketCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshPasteSocketsToBoneCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshCreateMeshSocketCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshRemoveMeshSocketCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshPromoteSocketCommand) != nullptr);
+    CHECK(staticSet->Find(editor::StaticMeshAddSphereCollisionCommand) != nullptr &&
+          staticSet->Find(editor::StaticMeshFindSourceCommand) != nullptr &&
+          staticSet->Find(editor::StaticMeshShowSocketsCommand) != nullptr &&
+          staticSet->Find(editor::StaticMeshShowComplexCollisionCommand) != nullptr);
     CHECK(staticSet->Parent() == nullptr);
     CHECK(skeletalSet->Parent() == nullptr);
 
@@ -148,11 +175,16 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     for (const ToolBarRow& row : toolBars) {
         Array<editor::MenuOutlineItem> outline(allocator);
         REQUIRE(shell.menus.Outline(row.toolBar, outline));
-        // 스킨 메시에는 천 칠하기 토글이 뒤에 있다(14.6절 1).
+        // 스킨 메시에는 천 칠하기 토글이(14.6절 1), 정적 메시에는 Command 묶음의 충돌 메뉴가 뒤에
+        // 있다(16.4절 3).
         const bool skeletal = row.toolBar == editor::SkeletalMeshEditorToolBarName;
-        REQUIRE(outline.Size() == (skeletal ? 4 : 3));
+        REQUIRE(outline.Size() == (skeletal ? 4 : 5));
         CHECK(!skeletal || (outline[3].entry == editor::MenuEntryKind::Command &&
                             outline[3].name == StringView("ClothPaint")));
+        CHECK(skeletal || (outline[3].kind == editor::MenuOutlineKind::Section &&
+                           outline[3].name == editor::MeshEditorToolBarCommandSection &&
+                           outline[4].entry == editor::MenuEntryKind::SubMenu &&
+                           outline[4].subMenu == editor::StaticMeshEditorCollisionMenuName));
         CHECK(outline[0].kind == editor::MenuOutlineKind::Section &&
               outline[0].name == editor::MeshEditorToolBarSection);
         CHECK(outline[1].entry == editor::MenuEntryKind::Command &&
@@ -175,6 +207,30 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
         }
     }
 
+    // 메뉴 막대의 Collision은 툴바와 같은 메뉴를 열고, 메뉴는 열 때 채우는 두 묶음이다(16.4절 3·4).
+    Array<editor::MenuOutlineItem> bar(allocator);
+    REQUIRE(shell.menus.Outline(editor::StaticMeshEditorMainMenuName, bar));
+    REQUIRE(!bar.IsEmpty());
+    CHECK(bar[bar.Size() - 1].name == editor::MeshEditorCollisionEntry &&
+          bar[bar.Size() - 1].subMenu == editor::StaticMeshEditorCollisionMenuName);
+    Array<editor::MenuOutlineItem> collision(allocator);
+    REQUIRE(shell.menus.Outline(editor::StaticMeshEditorCollisionMenuName, collision));
+    REQUIRE(collision.Size() == 4);
+    CHECK(collision[0].name == editor::MeshEditorCollisionEditSection &&
+          collision[1].kind == editor::MenuOutlineKind::DynamicFill &&
+          collision[2].name == editor::MeshEditorCollisionToolsSection &&
+          collision[3].kind == editor::MenuOutlineKind::DynamicFill);
+
+    // Edit 메뉴는 셸이 창마다 등록하고, 여기에는 소켓 묶음을 더한다(16.5절 8).
+    CHECK(!shell.menus.IsRegistered(editor::StaticMeshEditorEditMenuName));
+    REQUIRE(shell.menus.RegisterMenu(host.Value(), editor::StaticMeshEditorEditMenuName));
+    Array<editor::MenuOutlineItem> edit(allocator);
+    REQUIRE(shell.menus.Outline(editor::StaticMeshEditorEditMenuName, edit));
+    REQUIRE(edit.Size() == 3);
+    CHECK(edit[0].name == editor::MeshEditorSocketsSection &&
+          edit[1].name == StringView("DeleteSocket") &&
+          edit[2].name == StringView("DuplicateSocket"));
+
     // 두 번이면 AlreadyExists, 다른 등록도 같은 셋 이름·종류를 올리지 못한다.
     CHECK(registration.Register(shell.Shell(), {}).Error() == ErrorCode::AlreadyExists);
     MeshEditorRegistration other(allocator);
@@ -195,7 +251,8 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     CHECK(shell.commands.FindSet(editor::StaticMeshEditorCommandSetName) == nullptr);
     CHECK(shell.commands.FindSet(editor::SkeletalMeshEditorCommandSetName) == nullptr);
     CHECK(!shell.menus.IsRegistered(editor::StaticMeshEditorReimportMenuName) &&
-          !shell.menus.IsRegistered(editor::SkeletalMeshEditorReimportMenuName));
+          !shell.menus.IsRegistered(editor::SkeletalMeshEditorReimportMenuName) &&
+          !shell.menus.IsRegistered(editor::StaticMeshEditorCollisionMenuName));
 
     // 놓은 뒤 다른 등록이 올릴 수 있다(앞 등록이 남기지 않았다).
     REQUIRE(other.Register(shell.Shell(), {}));
@@ -205,6 +262,35 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     REQUIRE(registration.Register(shell.Shell(), {}));
     CHECK(shell.commands.FindSet(editor::StaticMeshEditorCommandSetName) == staticSet);
     CHECK(shell.commands.FindSet(editor::SkeletalMeshEditorCommandSetName) == skeletalSet);
+    registration.Release();
+}
+
+// 메시 종류는 레벨에 놓을 수 있고, 만드는 Actor의 루트에 메시를 쓴다(RocksStrata 42.10절 2).
+TEST(MeshEditor_PlaceableMeshes) {
+    SystemAllocator allocator;
+    MeshEditorTestShell shell(allocator);
+    MeshEditorRegistration registration(allocator);
+    REQUIRE(registration.Register(shell.Shell(), {}));
+
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterWorldTypes(modules));
+    REQUIRE(RegisterWorldIntegrationTypes(modules));
+    struct Row {
+        TypeId mesh;
+        TypeId actor;
+    };
+    const Row rows[] = {{ObjectTypeIdOf<StaticMesh>(), ObjectTypeIdOf<StaticMeshActor>()},
+                        {ObjectTypeIdOf<SkeletalMesh>(), ObjectTypeIdOf<SkeletalMeshActor>()}};
+    for (const Row& row : rows) {
+        const editor::AssetPlacement* placement = shell.kinds.Placement(row.mesh);
+        REQUIRE(placement != nullptr);
+        CHECK(placement->actor == row.actor);
+        CHECK(editor_placement_test::TakesPlacedAsset(allocator, types, placement->actor,
+                                                      placement->rootField));
+    }
+
+    CHECK(modules.Unregister());
     registration.Release();
 }
 

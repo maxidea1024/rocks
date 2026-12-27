@@ -19,11 +19,8 @@
 #pragma once
 
 #include "/Engine/Private/Scene/GpuSceneRead.rsh"
+#include "/Engine/Private/VertexInput/TerrainHeight.rsh"
 #include "/Engine/Shared/TerrainRecordLayout.h"
-
-// 높이 복원 값이다(UE DecodePackedHeight — Common.ush:2312–2328, TERRAIN_ZSCALE 1/128, 지형 2.2절).
-static const float TerrainHeightZero = 32768.0;
-static const float TerrainHeightScale = 1.0 / 128.0;
 
 struct VertexInputAttributes {
     // LOD 0 격자 정점(x, y, subsection x, subsection y)이다(UE FVertexFactoryInput.Position).
@@ -79,14 +76,19 @@ uint GetVertexInputInstanceIndex(uint instanceId) {
 
 // 그룹 격자 칸 cell(격자 좌표)의 section LOD다(UE GetSectionLod — min(view LOD + bias, LastLOD), :42–55).
 // view LOD bias(UE FarShadowStaticMeshLODBias)는 Rocks에 먼 그림자 cascade가 없어 0이다. 빈 칸(−1)은 이웃
-// 섞기의 max가 자기 LOD로 바꾼다(UE는 빈 칸이 0 — 같은 결과, 지형 9.5절).
+// 섞기의 max가 자기 LOD로 바꾼다(UE는 빈 칸이 0 — 같은 결과, 지형 9.5절). 광선 추적 장면은 더 거친 LOD를 쓰려고
+// TERRAIN_SECTION_LOD_BIAS를 정한다(Docs/Design/RayScene 4.8절).
+#ifndef TERRAIN_SECTION_LOD_BIAS
+#define TERRAIN_SECTION_LOD_BIAS 0.0
+#endif
+
 float TerrainSectionLod(TerrainRecord record, int2 cell) {
     const int2 gridMin = int2(record.group.yz);
     const int sizeX = int(record.group.w);
     const int local = (cell.y - gridMin.y) * sizeX + (cell.x - gridMin.x);
     const uint cellIndex = MeshDraw.instanceListOffset + uint(record.group.x) + uint(local);
     const float4 cells = sceneResources_terrainData.Load(int(cellIndex >> 2));
-    return min(cells[cellIndex & 3u], record.lod.y);
+    return min(cells[cellIndex & 3u] + TERRAIN_SECTION_LOD_BIAS, record.lod.y);
 }
 
 // subsection 안 정규화 좌표 xy·subsection 번호의 연속 LOD다(UE CalcLOD — :121–150). 가까운 변의 이웃
@@ -107,11 +109,6 @@ float TerrainCalcLod(TerrainRecord record, float2 xyLocalToSubsection, float2 su
     const int2 neighbor = min(gridMin + gridSize - int2(1, 1), max(gridMin, cell + neighborOffset));
     const float edgeLod = max(centerLod, TerrainSectionLod(record, neighbor));
     return (1.0 - blend) * centerLod + blend * edgeLod;
-}
-
-// heightmap texel의 R·G 16 bit를 local 높이로 바꾼다(UE DecodePackedHeight).
-float TerrainDecodeHeight(float2 packed) {
-    return (packed.x * 255.0 * 256.0 + packed.y * 255.0 - TerrainHeightZero) * TerrainHeightScale;
 }
 
 // heightmap texel의 B·A로 local 법선을 만든다(UE :684–685·:397–398).

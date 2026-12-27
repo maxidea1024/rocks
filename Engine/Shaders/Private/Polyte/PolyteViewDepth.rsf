@@ -14,6 +14,8 @@ struct PolyteViewDepthVaryings {
     precise float4 position : SV_Position;
     nointerpolation uint row : TEXCOORD0;
     nointerpolation uint side : TEXCOORD1;
+    // 섹션 번호와 그 상태(PolyteSections)다.
+    nointerpolation uint2 section : TEXCOORD2;
 };
 
 PolyteViewDepthVaryings PolyteViewDepthVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
@@ -24,6 +26,7 @@ PolyteViewDepthVaryings PolyteViewDepthVertex(uint vertexId : SV_VertexID, uint 
         varyings.position = mul(float4(corner.translatedWorldPosition, 1.0), translatedWorldToClip);
         varyings.row = corner.row;
         varyings.side = corner.side;
+        varyings.section = uint2(corner.section, corner.state);
     }
 
     return varyings;
@@ -39,12 +42,17 @@ void PolyteViewDepthPixel(PolyteViewDepthVaryings varyings, bool isFrontFace : S
     PolyteViewDepthDiscard(varyings, isFrontFace);
 }
 
-float4 PolyteHitProxyPixel(PolyteViewDepthVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+EditorHitProxyTargets PolyteHitProxyPixel(PolyteViewDepthVaryings varyings, bool isFrontFace : SV_IsFrontFace) {
     PolyteViewDepthDiscard(varyings, isFrontFace);
-    return EditorHitProxyColor(varyings.row);
+    return EditorHitProxyOutput(varyings.row, varyings.section.x + 1u);
 }
 
 float4 PolyteEditorSelectionPixel(PolyteViewDepthVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     PolyteViewDepthDiscard(varyings, isFrontFace);
-    return EditorSelectionCodeColor(varyings.row, PolyteInstanceFlags(varyings.row));
+    // 외곽선에서 뺀 섹션이다(보통 메시는 묶을 때 뺀다).
+    if ((varyings.section.y & PolyteSectionNotOutlined) != 0u) {
+        discard;
+    }
+
+    return EditorSelectionCodeColor(PolyteInstanceFlags(varyings.row));
 }

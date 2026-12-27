@@ -424,7 +424,10 @@ TEST(RegionAndLanguage_EditorLanguageFollows) {
     UniquePtr<TextService> ui = MakePreviewService(folder.View());
     REQUIRE(
         ui->OnTextRevisionChanged().TryAddLambda([&revisions](uint64) noexcept { ++revisions; }));
-    REQUIRE(ui->FollowCultureSetting(*scene.config, EditorCultureSettingName, false));
+    TextCultureSettings names;
+    names.culture = EditorCultureSettingName;
+    names.formatCulture = EditorFormatCultureSettingName;
+    REQUIRE(ui->FollowCultureSettings(*scene.config, names));
 
     REQUIRE(scene.config->AddAssignment(config::ConfigLayer::Console, "editor",
                                         EditorCultureSettingName, "ko"));
@@ -448,6 +451,17 @@ TEST(RegionAndLanguage_EditorLanguageFollows) {
     REQUIRE(scene.config->Sync());
     CHECK(ui->Culture() == SourceTextCulture);
     CHECK(revisions == 2);
+
+    // 지역 서식 필드(8.8절 LZ10d)는 표기만 바꾼다. 상수가 그 필드의 콘솔 이름이다.
+    REQUIRE(scene.config->AddAssignment(config::ConfigLayer::Console, "format",
+                                        EditorFormatCultureSettingName, "de"));
+    REQUIRE(scene.config->Sync());
+    CHECK(ui->Culture() == SourceTextCulture);
+    CHECK(ui->FormatCulture() == "de");
+    CHECK(revisions == 3);
+    found = scene.config->FindSettings(GeneratedType<RegionAndLanguageSettings>::Id());
+    REQUIRE(found != nullptr);
+    CHECK(static_cast<const RegionAndLanguageSettings*>(found)->editorFormatCulture.View() == "de");
 }
 
 } // namespace shell_preview_text_tests_file

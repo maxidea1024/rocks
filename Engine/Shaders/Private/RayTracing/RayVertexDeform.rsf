@@ -1,0 +1,59 @@
+// 움직이는 메시의 정점 위치를 광선 추적 장면이 읽을 버퍼에 쓰는 CS다(머티리얼 셰이더 타입 RayVertexDeformCompute
+// — Docs/Design/RayScene 4.7절, UE RayTracingDynamicMesh.usf). 스레드 하나가 정점 하나를 쓴다. 묶음 수는 감싸 낸다
+// (WrapGroupCount).
+//
+// 화면에 그리는 정점 셰이더와 같은 정점 입력 함수(skin, morph, 천)와 머티리얼 정점 함수(WPO)를 쓴다. 결과는 메시
+// local 위치(float3)다 — 인스턴스 변환은 TLAS가 곱한다.
+//
+// 정점 셰이더의 입력 조립 대신 메시 버퍼를 raw로 읽는다: rayDeformRecords(Shared/RaySceneLayout.h의 레코드)가
+// location마다 (첫 byte, stride, 형식)을 준다. 레코드 번호는 MeshDraw.drawFlags다(그 bit의 뜻은 픽셀 셰이더에만
+// 있다). MeshDraw.texCoordCount와 vertexInputRecord는 그리기와 같다. 지형(4.8절)은 정점 버퍼가 없고 정점 번호에서
+// 격자 좌표를 구한다. MeshDraw.instanceListOffset은 view의 LOD 블록이다.
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+#define VERTEX_INPUT_DIRECT_INSTANCE 1
+// 지형이 화면의 LOD에 더하는 값이다. main이 레코드에서 채운다.
+static float RayDeformTerrainLodBias = 0.0;
+#define TERRAIN_SECTION_LOD_BIAS RayDeformTerrainLodBias
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Shared/RaySceneLayout.h"
+
+// 쓴 정점의 local 위치다. 정점마다 RayDeformPositionBytes다.
+RWByteAddressBuffer rayDeformedVertices;
+
+uint4 LoadRayMeshRecord(uint number) {
+    return rayDeformRecords[MeshDraw.drawFlags * RayDeformRecordUint4Count + number];
+}
+
+#define RAY_MESH_FIRST_STREAM RayDeformStreamsUint4
+#include "/Engine/Private/RayTracing/RayMeshStreams.rsh"
+
+[numthreads(64, 1, 1)]
+void RayVertexDeformCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint number = UnwrapDispatchThreadId(groupId, groupIndex, RayDeformGroupSize);
+    // (GPU Scene 행, 첫 정점, 정점 수, 첫 정점을 쓰는 byte)다.
+    const uint4 range = LoadRayMeshRecord(0u);
+    if (number >= range.z) {
+        return;
+    }
+
+#if VERTEX_INPUT_TERRAIN
+    RayDeformTerrainLodBias = LoadRayMeshTerrainLodBias();
+#endif
+    const VertexInputAttributes input = LoadRayMeshAttributes(range.y + number);
+    const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, range.x);
+#if VERTEX_INPUT_TERRAIN
+    float3 position = intermediates.vertex.localPosition;
+#else
+    float3 position = intermediates.localPosition;
+#endif
+#if MATERIAL_USES_WPO
+    MaterialVertexResult result;
+    const float3 translated = MeshPassMaterialTranslatedPosition(input, intermediates, result);
+    const float3 moved = MaterialPassTranslatedWorldPositionToLocal(intermediates.instance, translated);
+    // 유한하지 않은 위치 하나가 BLAS 전체를 망가뜨리므로 그 정점은 오프셋을 버린다.
+    position = all((asuint(moved) & 0x7F800000u) != 0x7F800000u) ? moved : position;
+#endif
+    rayDeformedVertices.Store3(range.w + number * RayDeformPositionBytes, asuint(position));
+}

@@ -65,7 +65,7 @@ SE-R8의 파서 확장(새 kind와 Sparks 이름 키)은 LC4d에서 함께 했�
 | SE-A1 | 로드 요청·lease API(LoadTicket·AssetLease 대응)와 준비 mask | 있음 | `AssetRuntime/AssetManager.h`의 `LoadTicket`·`AssetLease`·`ReadyMask`(AssetManager 단계) | EI4 | AssetSystem, SL 7절 |
 | SE-A2 | 클래스 기본값 레코드와 그 참조 의존 수집 | 있음 | 기본값 레코드(`ObjectSerialization/ClassDefaults.h`·`Object/ClassDefaults.h` — 에셋 A5a)가 non-null Soft 참조를 목록으로 받고(`ClassDefaults::SoftReferences`), 저장은 생략 전 encode가 의존을 모으며 로드 대조는 파일 값에 덮이지 않은 레코드 Soft를 더한다(ScriptRuntime 29.29절). 강한·weak는 null만 | EI4 | RuntimeClassMetadata, SL 7.2절 |
 | SE-A3 | Prefab PF1(클래스 원형·default subobject), instancing, `World.Spawn(prefab, at)` | 있음 | PF1(클래스 원형·선언 subobject·subobject 기본값 레코드)·원형 에셋(PF2)·실행 중 생성(PF3 — `Prefab/PrefabSpawn.h` `SpawnPrefab(PrefabWorld&, const AssetLease&, params)`)이 있다. 스크립트 `World.Spawn`은 EI4b([ScriptRuntime](ScriptRuntime/25-EI4-Plan.ko.md) 29절) | EI4·EI6 | Prefab, SL 4.5·7.6절 |
-| SE-A4 | 쿡: `.sparkc`의 패키지 포함, 하드 의존 예산, 소프트 대상 chunk 배정 | 없음 | — | EI9 | SL 12.3절 |
+| SE-A4 | 쿡: `.sparkc`의 패키지 포함, 하드 의존 예산, 소프트 대상 chunk 배정 | 됨(SparksRelease 4절. chunk 배정은 에셋 시스템에 chunk가 생긴 뒤) | — | EI9 | SL 12.3절 |
 | SE-A5 | 에셋 사전(`Asset(...)` 리터럴 대조), `DataAsset`, 데이터 테이블(`Row<T>`·`@tableRow`) | 없음 | 해당 타입·사전이 코드에 없다 | EI4 | SL 3.5·15절 |
 
 ### 2.5 게임 시스템
@@ -95,10 +95,10 @@ SE-R8의 파서 확장(새 kind와 Sparks 이름 키)은 LC4d에서 함께 했�
 | SE-B3 | 플랫폼 간 비트가 같은 초월 함수(라디안 Sin·Cos·Tan·Asin·Acos·Atan·Atan2·Exp·Ln) | 일부 | `DeterministicMath`의 초월 함수는 `SinPi`·`CosPi`·`Exp2`·`Log2`·`Pow`다. 라디안 삼각함수·역삼각함수·`Exp`·`Ln`은 없다 | EI7 | SL 6.3절 |
 | SE-B4 | 명령줄 파서(AppInfoCommandLine) | 설계만 | CLI는 `Core/Commandlet` registry로 시작한다 | — | AppInfoCommandLine |
 | SE-B5 | JSON5 2단계(`.json5` 파일 이름 규칙) | 일부 | reader는 있다(`Core/Text/Json.h`의 Json5 문법) | — | SL 3.4절 |
-| SE-B6 | 외부 모듈 서명 봉투 | 없음 | — | EI9 | ContentSigning, SL 12.7절 |
+| SE-B6 | 외부 모듈 서명 봉투 | 됨(SparksRelease 7.2절) | — | EI9 | ContentSigning, SL 12.7절 |
 | SE-B7 | 표준 입출력 API: 이진 표준 입력 읽기와 표준 출력 쓰기(CLI 출력, 언어 서버의 stdio 통신) | 완료(2026-11-23, LC8a) | `Platform/StandardStream.h` — `WriteStandardStream`·`ReadStandardInput`(Windows 콘솔은 UTF-16, pipe·파일은 byte 그대로, CRT stdio 없음 — SparksTools T2). 시험 `StandardStream_PipesPassBytesUnchanged`(process probe `platform-cat`). Commandlet의 전용 구현은 이 API로 옮길 수 있다(그 프로그램의 일) | **LC8** | SL 13절 |
 | SE-B8 | Trace 채널 `script` 등록 | 일부 | `TraceCapture` 모듈은 있다 | EI3 | TraceSystem, SL 11절 |
-| SE-B9 | target 정책 상수 `ScriptEval`·`ExternalModules`·`ScriptingBackend`·`AotOptimization` | 없음 | `Rocks.Build.Abstractions/BuildRules.cs`와 BuildTargets 문서에 없다 | EI8·EI9 | SL 12.5·12.6절 |
+| SE-B9 | target 정책 상수 `ScriptEval`·`ExternalModules`·`ScriptingBackend`·`AotOptimization` | 앞의 둘 됨(SparksRelease 6절) | 뒤의 둘은 AOT(EI8)와 함께 | EI8·EI9 | SL 12.5·12.6절 |
 | SE-B10 | 디버거(DAP) 전송: 소켓과 VM 디버거 연결 | 없음 | `PlatformBase` 공개 헤더에 소켓이 없다 | EI7 | SL 13절 |
 | SE-B11 | (선택) Sparks 전용 시험 실행 파일 | 없음 | Engine 층 시험은 EngineTests에만 들어가고(Graphics·Vulkan까지 링크) CI는 Foundation·Commandlet만 돌린다 | — | UnityBuildPch·빌드 규칙 |
 

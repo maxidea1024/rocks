@@ -21,9 +21,11 @@
 #include <RenderData/RenderSkinBone.h>
 #include <RenderData/RenderStaticLightingDesc.h>
 #include <RenderData/RenderSubsurfaceProfileDesc.h>
+#include <RenderData/RenderSpecularProfileDesc.h>
 #include <RenderData/RenderToonProfileDesc.h>
 #include <RenderData/RenderTerrainDesc.h>
 #include <RenderData/RenderVolumeLightmapDesc.h>
+#include <RenderData/TerrainEditorDisplay.h>
 
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
 // 프레임 arena에 만들어 프레임 packet으로 넘긴다. 렌더러의 적용 순서는 멤버 순서와 같다: subsurface
@@ -108,6 +110,10 @@ enum RenderInstanceFlagBits : uint32 {
     // render.polyte.allow_masked가 꺼져도 Masked 머티리얼을 Polyte로 그린다(UE
     // bForceNaniteForMasked).
     RenderInstancePolyteForceMasked = 1u << 20,
+    // 편집 picking이 고르지 않는다(UE bSelectable 거짓 — Renderer 49.5절). hit proxy에서만 빠지고
+    // 다른 pass와 선택 외곽선은 그대로다. 비트 21–25는 선택 외곽선 묶음
+    // 번호(RenderInstanceEditorOutlineMask)다.
+    RenderInstanceEditorUnpickable = 1u << 26,
     // 정적 조명을 쓰고 정적 그림자를 드리운다(UE HasStaticLighting ∧ CastsStaticShadow — 움직이지
     // 않는 정적 메시의 castShadow ∧ castStaticShadow, Renderer 30.6.6절 RS7e2c). 굽지 않은 그림자의
     // 미리 보기를 끈 게임이 본다.
@@ -120,6 +126,35 @@ enum RenderInstanceFlagBits : uint32 {
     // 라이트맵이 있으면 뜻이 없다.
     RenderInstanceSingleSampleStationaryShadow = 1u << 30
 };
+
+// 선택 외곽선 묶음 번호(Renderer 45.2.13절 TNR1e — UE GetStencilValue의 고유 id)가 플래그에서
+// 놓이는 자리다. 번호가 같은 것끼리는 사이에 외곽선이 생기지 않는다. 번호는 0부터
+// RenderInstanceEditorOutlineCount − 1까지이고 편집 선택 비트가 켜졌을 때만 뜻이 있다.
+//
+// 사용 예:
+//   desc.flags |= RenderInstanceEditorSelected | (outline << RenderInstanceEditorOutlineShift);
+inline constexpr uint32 RenderInstanceEditorOutlineShift = 21;
+inline constexpr uint32 RenderInstanceEditorOutlineMask = 31u << RenderInstanceEditorOutlineShift;
+inline constexpr uint32 RenderInstanceEditorOutlineCount = 28;
+// 편집 선택이 쓰는 비트 전체다(TerrainRenderDesc::editorFlags가 받는 비트이기도 하다).
+inline constexpr uint32 RenderInstanceEditorSelectionMask =
+    RenderInstanceEditorSelected | RenderInstanceEditorSubdued | RenderInstanceEditorOutlineMask;
+static_assert((RenderInstanceEditorOutlineMask &
+               (RenderInstanceEditorSelected | RenderInstanceEditorSubdued |
+                RenderInstancePolyteForceMasked | RenderInstanceEditorUnpickable)) == 0,
+              "The selection outline number must not share bits with the instance flags");
+
+// 인스턴스 섹션 하나의 상태 bit다(Renderer 49.10절 SP-RN2d — 메시 편집기의 섹션 격리·강조).
+// 섹션마다 byte 하나로 주고, 상태가 없으면 목록을 비운다.
+enum RenderSectionStateFlag : uint8 {
+    // 이 섹션을 어떤 pass도 그리지 않는다(그림자·hit proxy 포함 — UE SectionIndexPreview·
+    // MaterialIndexPreview가 거르는 섹션).
+    RenderSectionHidden = 1u << 0,
+    // 선택 외곽선에서 뺀다(UE SelectedEditorSection·SelectedEditorMaterial이 아닌 섹션). 고르기는
+    // 그대로 된다.
+    RenderSectionNotOutlined = 1u << 1
+};
+inline constexpr uint8 RenderSectionStateMask = RenderSectionHidden | RenderSectionNotOutlined;
 
 struct RenderInstanceDesc {
     RenderInstanceKind kind = RenderInstanceKind::StaticMesh;
@@ -168,6 +203,10 @@ struct RenderInstanceDesc {
     // 않는다). 수가 메시 section 수와 같아야 한다(다르면 계약 위반 — 그 추가를 거부). null은
     // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명). Particles는 비운다.
     Span<const RenderMaterialId> sectionMaterials;
+    // section 순 상태(RenderSectionStateFlag bit)다. 비면 상태 없음이고, 아니면 수가 메시 section
+    // 수와 같아야 한다(다르거나 모르는 bit면 계약 위반 — 그 추가를 거부). 추가와 함께 주면 첫
+    // 프레임부터 숨은 섹션이 비치지 않는다. 장면이 복사한다(packet arena 수명).
+    Span<const uint8> sectionStates;
 };
 
 struct RenderMeshAdd {
@@ -212,6 +251,13 @@ struct RenderInstanceFlagsUpdate {
     uint32 flags = 0;
 };
 
+// 섹션 상태 갱신이다(Renderer 49.10절 SP-RN2d). states 규칙은 RenderInstanceDesc::sectionStates와
+// 같고(비면 상태를 지운다), 어기면 그 갱신만 버린다(Error).
+struct RenderInstanceSectionStates {
+    RenderInstanceId id;
+    Span<const uint8> states;
+};
+
 struct SceneChangeList {
     // subsurface profile 추가·갱신(렌더러 전역 테이블 — Docs/Design/Renderer 32.6.5절)이다.
     // 머티리얼 추가·갱신 앞이라 머티리얼이 같은 packet의 새 profile을 가리킬 수 있다.
@@ -221,6 +267,9 @@ struct SceneChangeList {
     // 같다).
     Span<const RenderToonProfileAdd> toonProfileAdds;
     Span<const RenderToonProfileUpdate> toonProfileUpdates;
+    // specular profile 추가·갱신이다(Docs/Design/LayeredSurface 12.3절 — 순서 규칙은 같다).
+    Span<const RenderSpecularProfileAdd> specularProfileAdds;
+    Span<const RenderSpecularProfileUpdate> specularProfileUpdates;
     // sparse volume texture 추가(렌더러 전역 표 — Docs/Design/Renderer 48.8절 2)다. 머티리얼
     // 추가 앞이라 머티리얼이 같은 packet의 새 SVT를 가리킬 수 있다. 값 교체는 없다(제거 + 추가).
     Span<const RenderSparseVolumeTextureAdd> sparseVolumeTextureAdds;
@@ -250,6 +299,8 @@ struct SceneChangeList {
     // 변환과 같은 단계에 적용한다(추가 뒤).
     Span<const RenderInstanceBoundsUpdate> boundsUpdates;
     Span<const RenderInstanceFlagsUpdate> flagUpdates;
+    // 섹션 상태(49.10절 SP-RN2d — 플래그 갱신 다음, 머티리얼 배정 앞에 적용)다.
+    Span<const RenderInstanceSectionStates> sectionStateUpdates;
     // skinned 인스턴스 pose(38.5a절 RS12a — 인스턴스 추가·변환 뒤에 적용)다.
     Span<const RenderSkinPose> skinPoses;
     // skinned 인스턴스 천 결과(38.5e절 RS12e — pose 다음에 적용)다.
@@ -262,6 +313,7 @@ struct SceneChangeList {
     // subsurface profile 제거다. 머티리얼 제거 뒤라 지운 머티리얼이 놓은 profile을 지울 수 있다.
     Span<const RenderSubsurfaceProfileId> subsurfaceProfileRemoves;
     Span<const RenderToonProfileId> toonProfileRemoves;
+    Span<const RenderSpecularProfileId> specularProfileRemoves;
     // sparse volume texture 제거다(머티리얼 제거 뒤).
     Span<const RenderSparseVolumeTextureId> sparseVolumeTextureRemoves;
     // sparse volume texture 스트리밍 요청이다(48.9절 2 — SVT 추가 뒤 렌더러 전역 스트리밍 관리자에
@@ -299,6 +351,12 @@ struct SceneChangeList {
     Span<const RenderTerrainId> terrainRemoves;
     Span<const RenderTerrainAdd> terrainAdds;
     Span<const RenderTerrainUpdate> terrainUpdates;
+    // 지형 component의 편집 선택 표시만 바꾼다(값 교체 다음에 적용한다). 행 revision이 오르지 않아
+    // 그림자 캐시가 그대로다(Docs/Design/Renderer 45.2.13절).
+    Span<const RenderTerrainEditorFlagsUpdate> terrainEditorFlagUpdates;
+    // 지형 component의 편집 표시를 바꾼다(지형 명령의 마지막). editor view에만 보이고 행 revision은
+    // 오르지 않는다(Docs/Design/Renderer 45.2.14절).
+    Span<const RenderTerrainEditorDisplayUpdate> terrainEditorDisplayUpdates;
     // 참이면 skyLight로 장면 sky light 값을 바꾼다(present 거짓이면 없앰).
     bool skyLightChanged = false;
     RenderSkyLightDesc skyLight;
@@ -350,11 +408,13 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
     const bool lists =
         !changes.subsurfaceProfileAdds.IsEmpty() || !changes.subsurfaceProfileUpdates.IsEmpty() ||
         !changes.toonProfileAdds.IsEmpty() || !changes.toonProfileUpdates.IsEmpty() ||
-        !changes.toonProfileRemoves.IsEmpty() || !changes.materialAdds.IsEmpty() ||
-        !changes.materialReplaces.IsEmpty() || !changes.materialUpdates.IsEmpty() ||
-        !changes.meshAdds.IsEmpty() || !changes.removes.IsEmpty() || !changes.adds.IsEmpty() ||
-        !changes.transforms.IsEmpty() || !changes.boundsUpdates.IsEmpty() ||
-        !changes.flagUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
+        !changes.toonProfileRemoves.IsEmpty() || !changes.specularProfileAdds.IsEmpty() ||
+        !changes.specularProfileUpdates.IsEmpty() || !changes.specularProfileRemoves.IsEmpty() ||
+        !changes.materialAdds.IsEmpty() || !changes.materialReplaces.IsEmpty() ||
+        !changes.materialUpdates.IsEmpty() || !changes.meshAdds.IsEmpty() ||
+        !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.transforms.IsEmpty() ||
+        !changes.boundsUpdates.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
+        !changes.sectionStateUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
         !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
         !changes.materialRemoves.IsEmpty() || !changes.subsurfaceProfileRemoves.IsEmpty() ||
         !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
@@ -368,10 +428,12 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.heterogeneousVolumeAdds.IsEmpty() ||
         !changes.heterogeneousVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
         !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
-        !changes.lightmapAtlasAdds.IsEmpty() || !changes.lightmapAtlasReplaces.IsEmpty() ||
-        !changes.lightmapAtlasRemoves.IsEmpty() || !changes.volumeLightmapAdds.IsEmpty() ||
-        !changes.volumeLightmapUses.IsEmpty() || !changes.volumeLightmapRemoves.IsEmpty() ||
-        !changes.sparseVolumeTextureAdds.IsEmpty() || !changes.sparseVolumeTextureRemoves.IsEmpty();
+        !changes.terrainEditorFlagUpdates.IsEmpty() ||
+        !changes.terrainEditorDisplayUpdates.IsEmpty() || !changes.lightmapAtlasAdds.IsEmpty() ||
+        !changes.lightmapAtlasReplaces.IsEmpty() || !changes.lightmapAtlasRemoves.IsEmpty() ||
+        !changes.volumeLightmapAdds.IsEmpty() || !changes.volumeLightmapUses.IsEmpty() ||
+        !changes.volumeLightmapRemoves.IsEmpty() || !changes.sparseVolumeTextureAdds.IsEmpty() ||
+        !changes.sparseVolumeTextureRemoves.IsEmpty();
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
            changes.volumetricCloudChanged || changes.stationaryLightOverlapChanged ||
            changes.lightmapTexelMarksChanged || !changes.engineDefaultMaterial.IsNull() ||
@@ -384,7 +446,7 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
 inline bool HasSharedContentChanges(const SceneChangeList& changes) noexcept {
     return !changes.materialReplaces.IsEmpty() || !changes.materialUpdates.IsEmpty() ||
            !changes.subsurfaceProfileUpdates.IsEmpty() || !changes.toonProfileUpdates.IsEmpty() ||
-           !changes.lightmapAtlasReplaces.IsEmpty();
+           !changes.specularProfileUpdates.IsEmpty() || !changes.lightmapAtlasReplaces.IsEmpty();
 }
 
 } // namespace rocks::render

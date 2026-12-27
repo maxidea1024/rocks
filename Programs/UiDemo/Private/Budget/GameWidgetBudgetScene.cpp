@@ -143,8 +143,14 @@ Result<WidgetTemplate> GameWidgetBudgetScene::CompileCell(ObjectRegistry& object
     // 같다 — 세로 상자의 기본 Fill 정렬이면 칸 너비로 늘어난다).
     if (built) {
         auto content = objects.ResolveForWrite<ButtonWidget>(access, button.Value().Handle());
-        built = content ? content.Value().Get().Value()->SetContent(objects, icon.Value().Handle())
-                        : Result<void>::Failure(content.Error());
+        if (!content) {
+            built = Result<void>::Failure(content.Error());
+        } else {
+            // Element 판의 단추처럼 아이콘을 여백 없이 붙인다.
+            auto placed =
+                content.Value().Get().Value()->AddAlignedChild(objects, icon.Value().Handle(), {});
+            built = placed ? Result<void>::Success() : Result<void>::Failure(placed.Error());
+        }
     }
 
     if (built) {
@@ -293,7 +299,9 @@ Result<void> GameWidgetBudgetScene::AddCell(const WidgetTemplate& cell, ObjectHa
     return host.Edit<UniformGridPanelWidget>(grid, [&](UniformGridPanelWidget& panel) noexcept {
         const IntVec2 at{static_cast<int32>(index % GameBudgetColumns),
                          static_cast<int32>(index / GameBudgetColumns)};
-        auto added = panel.AddAt(objects, placed.Value(), at);
+        // 칸을 꽉 채운다(Element 판의 격자와 같은 배치라야 비교된다).
+        auto added =
+            panel.AddAt(objects, placed.Value(), at, StackAlignment::Fill, StackAlignment::Fill);
         return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
     });
 }

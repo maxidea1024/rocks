@@ -100,43 +100,51 @@ constexpr int TextServiceFailed = 27;
 // 셸과 함께 적재하는 기능 모듈이다(Docs/Design/RocksStrata 22장 STD46 — 각 모듈이 Startup에서 셸
 // 확장을 등록한다). 셸 뒤·Freeze 앞에 적재한다(동적 폐포 모듈의 셰이더 타입 등록 자리).
 constexpr rocks::StringView StrataFeatureModules[] = {
-    "AssetBrowser",  "LevelEditor",   "Inspector",       "SettingsEditor",
-    "GraphView",     "TerrainEditor", "EditorMaterial",  "EditorMesh",
-    "EditorTexture", "EditorAudio",   "EditorThumbnails"};
+    "AssetBrowser",  "LevelEditor",   "Inspector",        "SettingsEditor",
+    "GraphView",     "TerrainEditor", "EditorMaterial",   "EditorMesh",
+    "EditorTexture", "EditorAudio",   "EditorThumbnails", "TranslationEditor"};
 
 // 에디터가 싣는 엔진 런타임 리플렉션 모듈이다(40.14절 7 — UE 에디터가 엔진 런타임 모듈을 시작
 // 때 싣는 것과 같다). 셸 뒤·기능 모듈 앞에 시작해 Freeze 전에 타입·설정 절·셰이더 타입이
-// 갖춰진다.
-constexpr rocks::StringView StrataRuntimeModules[] = {"Abilities",
-                                                      "AbilityCues",
-                                                      "AbilityFeatures",
-                                                      "Ai",
-                                                      "EngineAudio",
-                                                      "EnginePlume",
-                                                      "GameFeatures",
-                                                      "GameplayDebugger",
-                                                      "GameplayInteractions",
-                                                      "GameplayStateTree",
-                                                      "ModularGameplay",
-                                                      "NetGame",
-                                                      "Plume",
-                                                      "PlumeSchema",
-                                                      "SaveGame",
-                                                      "ScriptRuntime",
-                                                      "ScriptWorld",
-                                                      "SmartObjects",
-                                                      "StateTree",
-                                                      "StaticLighting",
-                                                      "StaticLightingWorld",
-                                                      "SubtitleUi",
-                                                      "Terrain",
-                                                      "UiBudgetModels",
-                                                      "UiScreens",
-                                                      "UiWidget",
-                                                      "UiWorld",
-                                                      "WorldConditions",
-                                                      "WorldIntegration",
-                                                      "WorldStreaming"};
+// 갖춰진다. TerrainMaterial은 런타임 모듈이 아니지만 여기서 싣는다: 첫 머티리얼 창과 첫 쿠킹 전에
+// 지형 노드를 등록한다(Docs/Design/Terrain 14.6.3절).
+// 여러 작업이 함께 고치는 목록이라 한 줄에 하나씩 둔다.
+// clang-format off
+constexpr rocks::StringView StrataRuntimeModules[] = {
+    "Abilities",
+    "AbilityCues",
+    "AbilityFeatures",
+    "Ai",
+    "EngineAudio",
+    "EnginePlume",
+    "GameFeatures",
+    "GameplayAudio",
+    "GameplayDebugger",
+    "GameplayInteractions",
+    "GameplayStateTree",
+    "ModularGameplay",
+    "NetGame",
+    "Plume",
+    "PlumeSchema",
+    "SaveGame",
+    "ScriptRuntime",
+    "ScriptWorld",
+    "SmartObjects",
+    "StateTree",
+    "StaticLighting",
+    "StaticLightingWorld",
+    "SubtitleUi",
+    "Terrain",
+    "TerrainMaterial",
+    "UiBudgetModels",
+    "UiScreens",
+    "UiWidget",
+    "UiWorld",
+    "WorldConditions",
+    "WorldIntegration",
+    "WorldStreaming",
+};
+// clang-format on
 
 // 붙인 프로젝트 게임 모듈이 엔진 모듈 묶음과 함께 시작했는지 모듈마다 기록한다(Docs/Design/
 // RocksStrata 30.4절 6 — 완료 확인 근거). 붙인 행은 로더 테이블의 마지막 AttachedModuleCount()개다.
@@ -564,6 +572,9 @@ StartStrataTextServices(rocks::Span<const rocks::StringView> arguments, bool una
     // 처음 값도 에디터 설정에서 읽는다(설정 시작 때 EditorFramework의 RegisterSettings가
     // RegionAndLanguageSettings를 등록했다 — 없으면 시작 실패).
     uiDesc.cultureSettingName = rocks::editor::EditorCultureSettingName;
+    uiDesc.formatCultureSettingName = rocks::editor::EditorFormatCultureSettingName;
+    // 에디터는 번역이 없는 지역의 표기도 쓴다(Localization 8.8절 — UE 에디터와 같다).
+    uiDesc.osFormats = rocks::OsFormatCultureUse::Any;
     uiDesc.useOsLanguages = !unattended;
     uiDesc.config = &config;
     // 코드 문구 등록부는 게임 문구 원문까지 있는 게임 미리보기 서비스가 채운다(Localization 7.3절).

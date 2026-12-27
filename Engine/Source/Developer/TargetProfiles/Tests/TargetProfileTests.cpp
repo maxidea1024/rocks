@@ -342,6 +342,7 @@ TEST(TargetProfile_ShaderSettings) {
         CHECK(profile.shaderSettings.layeredBytesPerPixel == 80);
         CHECK(profile.shaderSettings.layeredClosuresPerPixel == 4);
         CHECK(profile.shaderSettings.allowStaticLighting);
+        CHECK(!profile.shaderSettings.rayHitMaterials);
         CHECK(CookedManifestShaderSettingsOf(profile) == 0);
     }
 
@@ -380,6 +381,17 @@ TEST(TargetProfile_ShaderSettings) {
         CHECK(!profile.shaderSettings.allowStaticLighting);
         CHECK(CookedManifestShaderSettingsOf(profile) ==
               CookedManifestShaderSettingNoStaticLighting);
+    }
+
+    // 히트의 머티리얼 셰이더(RayScene 8.3.4절)는 셰이더 라이브러리의 머리에만 실린다.
+    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5",
+                        "{\"shaderSettings\": {\"rayHitMaterials\": true}}"));
+    {
+        TargetProfile profile(scene.allocator);
+        TargetProfileFailure failure;
+        REQUIRE(scene.Read("Windows", profile, failure));
+        CHECK(profile.shaderSettings.rayHitMaterials);
+        CHECK(CookedManifestShaderSettingsOf(profile) == 0);
     }
 
     // 다층 표면 예산(LayeredSurface 8.4절)은 범위 끝까지 받고 밖은 거부한다.

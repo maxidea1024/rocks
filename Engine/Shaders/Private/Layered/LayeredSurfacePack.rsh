@@ -126,6 +126,23 @@ void PackSlabFeatures(inout LayeredWords words, LayeredSlab slab, float noise) {
     if (HasLayeredState(slab.state, LayeredStateTransmittanceAbove)) {
         AppendLayeredWord(words, EncodeColorAndValue(slab.transmittanceAbove, slab.coverageAbove));
     }
+
+#if LAYERED_SURFACE_GLINT
+    if (HasLayeredState(slab.state, LayeredStateGlint)) {
+        // UV 24 bit 둘의 남는 자리에 비율 16 bit를 나눠 담는다.
+        const uint2 uvCode = EncodeLayeredGlintUv(slab.glintUv);
+        const uint densityCode = EncodeUnorm(slab.glintDensity, 16u);
+        AppendLayeredWord(words, uvCode.x | ((densityCode & 0xFFu) << 24));
+        AppendLayeredWord(words, uvCode.y | ((densityCode >> 8) << 24));
+        AppendLayeredWord(words, PackHalf2(slab.glintUvDx));
+        AppendLayeredWord(words, PackHalf2(slab.glintUvDy));
+    }
+#endif
+#if LAYERED_SURFACE_SPECULAR_PROFILE
+    if (HasLayeredState(slab.state, LayeredStateSpecularProfile)) {
+        AppendLayeredWord(words, EncodeUnorm(slab.specularProfile, 8u));
+    }
+#endif
 }
 
 void PackLayeredSimple(inout LayeredWords words, LayeredHeader header, LayeredSlab slab, float noise) {

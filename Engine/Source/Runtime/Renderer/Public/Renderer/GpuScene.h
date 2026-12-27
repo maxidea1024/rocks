@@ -74,6 +74,8 @@ struct GpuSceneExternalEntry {
     // Stationary directional의 정적 그림자를 볼륨 라이트맵에서 한 점으로
     // 읽는가다(Renderer 30.6.10절 — RenderInstanceSingleSampleStationaryShadow와 같은 뜻).
     bool singleSampleStationaryShadow = false;
+    // 편집 선택 표시(RenderInstanceEditorSelectionMask 안의 비트 — 45.2.13절)다.
+    uint32 editorFlags = 0;
 };
 
 // 이어진 GPU 행 구간 하나다. 자료는 UploadData()의 [firstFloat4, firstFloat4 + rowCount × 12)이다.

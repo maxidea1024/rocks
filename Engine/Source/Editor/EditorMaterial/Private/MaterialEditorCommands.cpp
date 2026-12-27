@@ -6,6 +6,8 @@
 
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
+#include "NodePreviews/MaterialNodePreviews.h"
+#include "NodePreviews/MaterialNodeViewing.h"
 
 #include <EditorMaterial/MaterialEditorIds.h>
 
@@ -31,7 +33,7 @@ ui::CommandAction MaterialSearchAction(const MaterialEditorCommandTargets& targe
                         return;
                     }
 
-                    if (auto opened = area->OpenTab(MaterialEditorFindResultsTab); !opened) {
+                    if (auto opened = area->InvokeTab(MaterialEditorFindResultsTab); !opened) {
                         Log::Error(LogEditorMaterial,
                                    "The Find Results tab could not be opened ({Error})",
                                    ErrorCodeName(opened.Error()));
@@ -54,9 +56,9 @@ ui::CommandAction MaterialStatsAction(const WeakPtr<ui::DockManager>& docks) noe
                     return;
                 }
 
-                const bool open = area->IsOpen(MaterialEditorStatsTab);
-                const Result<void> toggled = open ? area->CloseTab(MaterialEditorStatsTab)
-                                                  : area->OpenTab(MaterialEditorStatsTab);
+                const bool open = area->IsOpenInGroup(MaterialEditorStatsTab);
+                const Result<void> toggled = open ? area->CloseInGroup(MaterialEditorStatsTab)
+                                                  : area->InvokeTab(MaterialEditorStatsTab);
                 if (!toggled) {
                     Log::Error(LogEditorMaterial, "The Stats tab could not be {Action} ({Error})",
                                open ? "closed" : "opened", ErrorCodeName(toggled.Error()));
@@ -66,7 +68,7 @@ ui::CommandAction MaterialStatsAction(const WeakPtr<ui::DockManager>& docks) noe
                 [docks]() noexcept { return static_cast<bool>(docks.Lock()); }),
             .isChecked = Delegate<bool()>::CreateLambda([docks]() noexcept {
                 const SharedPtr<ui::DockManager> area = docks.Lock();
-                return area && area->IsOpen(MaterialEditorStatsTab);
+                return area && area->IsOpenInGroup(MaterialEditorStatsTab);
             })};
 }
 
@@ -96,6 +98,72 @@ ui::CommandAction MaterialLivePreviewAction(const WeakPtr<MaterialApplyFlow>& we
                 const SharedPtr<MaterialApplyFlow> flow = weak.Lock();
                 return flow && flow->IsLive();
             })};
+}
+
+SharedPtr<MaterialNodePreviews>
+LockNodePreviews(const WeakPtr<MaterialNodePreviews>& weak) noexcept {
+    SharedPtr<MaterialNodePreviews> previews = weak.Lock();
+    return previews && previews->IsStarted() ? previews : SharedPtr<MaterialNodePreviews>{};
+}
+
+Delegate<bool()> HasNodePreviews(const WeakPtr<MaterialNodePreviews>& weak) noexcept {
+    return Delegate<bool()>::CreateLambda(
+        [weak]() noexcept { return static_cast<bool>(LockNodePreviews(weak)); });
+}
+
+ui::CommandAction MaterialRealtimeNodesAction(const WeakPtr<MaterialNodePreviews>& weak) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([weak]() noexcept {
+                if (const SharedPtr<MaterialNodePreviews> previews = LockNodePreviews(weak)) {
+                    previews->SetRealtime(!previews->IsRealtime());
+                }
+            }),
+            .canExecute = HasNodePreviews(weak),
+            .isChecked = Delegate<bool()>::CreateLambda([weak]() noexcept {
+                const SharedPtr<MaterialNodePreviews> previews = LockNodePreviews(weak);
+                return previews && previews->IsRealtime();
+            })};
+}
+
+ui::CommandAction
+MaterialAllNodePreviewsAction(const WeakPtr<MaterialNodePreviews>& weak) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([weak]() noexcept {
+                if (const SharedPtr<MaterialNodePreviews> previews = LockNodePreviews(weak)) {
+                    previews->SetShowsAllChanges(!previews->ShowsAllChanges());
+                }
+            }),
+            .canExecute = HasNodePreviews(weak),
+            .isChecked = Delegate<bool()>::CreateLambda([weak]() noexcept {
+                const SharedPtr<MaterialNodePreviews> previews = LockNodePreviews(weak);
+                return previews && previews->ShowsAllChanges();
+            })};
+}
+
+ui::CommandAction
+MaterialRefreshPreviewsAction(const WeakPtr<MaterialNodePreviews>& weak) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([weak]() noexcept {
+                if (const SharedPtr<MaterialNodePreviews> previews = LockNodePreviews(weak)) {
+                    previews->RefreshAll();
+                }
+            }),
+            .canExecute = HasNodePreviews(weak)};
+}
+
+ui::CommandAction
+MaterialPreviewHoveredNodeAction(const MaterialEditorCommandTargets& targets) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda(
+                [canvas = targets.canvas, viewing = targets.viewing]() noexcept {
+                    const SharedPtr<GraphCanvas> shown = LockOpenGraphCanvas(canvas);
+                    const SharedPtr<MaterialNodeViewing> target = viewing.Lock();
+                    if (shown && target) {
+                        const Optional<Guid>& hovered = shown->HoveredNode();
+                        target->Toggle(hovered ? *hovered : Guid{});
+                    }
+                }),
+            .canExecute = Delegate<bool()>::CreateLambda(
+                [canvas = targets.canvas, viewing = targets.viewing]() noexcept {
+                    const SharedPtr<MaterialNodeViewing> target = viewing.Lock();
+                    return LockOpenGraphCanvas(canvas) && target && target->IsAvailable();
+                })};
 }
 
 } // namespace
@@ -151,6 +219,26 @@ Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(
     if (mapped) {
         mapped =
             list.Map(MaterialEditorLivePreviewCommand, MaterialLivePreviewAction(targets.apply));
+    }
+
+    if (mapped) {
+        mapped = list.Map(MaterialEditorRealtimeNodesCommand,
+                          MaterialRealtimeNodesAction(targets.previews));
+    }
+
+    if (mapped) {
+        mapped = list.Map(MaterialEditorAllNodePreviewsCommand,
+                          MaterialAllNodePreviewsAction(targets.previews));
+    }
+
+    if (mapped) {
+        mapped = list.Map(MaterialEditorRefreshPreviewsCommand,
+                          MaterialRefreshPreviewsAction(targets.previews));
+    }
+
+    if (mapped) {
+        mapped = list.Map(MaterialEditorPreviewHoveredNodeCommand,
+                          MaterialPreviewHoveredNodeAction(targets));
     }
 
     if (!mapped) {

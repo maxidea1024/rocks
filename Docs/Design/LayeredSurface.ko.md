@@ -1,6 +1,6 @@
 # 다층 표면(UE Substrate 전체 대응) 후속 계획
 
-상태: LS0·LS1 끝, LS2는 타일 분류(LS2d)만 남기고 구현(개정 17, 2026-12-25 — 단계는 8.1절). 나머지 LS3–LS7은 계획이다. 담당은 렌더 세션(셰이더·렌더러)과 머티리얼 세션(그래프·번역기)이다.
+상태: LS0·LS1 끝, LS2는 타일 분류(LS2d)만 남기고 구현(개정 26, 2026-12-27 — 단계는 8.1절), LS3([10장](LayeredSurface/10-Forward.ko.md)), LS4([11장](LayeredSurface/11-Scatter.ko.md)), LS5([12장](LayeredSurface/12-Features.ko.md)), LS6([13장](LayeredSurface/13-Visualization.ko.md)), LS7([14장](LayeredSurface/14-Radia.ko.md))은 구현이다. 레이 트레이싱과 패스 트레이싱의 closure는 Radia RD11에서 만든다. 담당은 렌더 세션(셰이더·렌더러)과 머티리얼 세션(그래프·번역기)이다.
 
 ## 1. 목적과 지금 범위
 
@@ -80,7 +80,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 | LS-R3 | 렌더러 | 확률적 조명(closure 표본)과 단순 타일 조명 pass | `r.Substrate.StochasticLighting` |
 | LS-R4 | 렌더러 | DBuffer 데칼 타일과 데칼 pass | `SubstrateDBuffer.usf` |
 | LS-R5 | 렌더러 | 불투명 rough refraction과 표면 산란 연결 | `SubstrateRoughRefraction.*`, `SubstrateSubsurface.ush` |
-| LS-F1 | 기능 | glint(LUT·level bias·min). 제3자 코드는 라이선스 확인 뒤 Rocks 구현으로 | `Glint/`, `r.Substrate.Glints*` |
+| LS-F1 | 기능 | glint. 제3자 코드를 쓰지 않는 Rocks 구현(LSD39) | `Glint/`, `r.Substrate.Glints*` |
 | LS-F2 | 기능 | specular profile 에셋과 표본 | `SpecularProfile.h` |
 | LS-F3 | 기능 | rough diffuse, haziness, fuzz, 셰이딩 품질 단계 | 해당 CVar |
 | LS-F4 | 기능 | Toon BSDF(UE에서 Experimental) | `SubstrateToonBSDF.ush`. 설계와 단계는 [ToonShading](ToonShading.ko.md) |
@@ -97,11 +97,11 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 | LS0 | 설계 확정: 저장 형식(Adaptive byte 배치), 타일 종류, closure 상한 기본값, Rocks 이름(UE 이름은 대응표에만). **Adaptive 화소당 byte 배치 = UE 5.8 그대로**(렌더 결정 2026-12-04 — 머리 1 uint, slab 2 uint + 기능별 uint, 공유 기저 stride 4, simple·single·complex·complexSpecial 분류, byte 예산 20–256 4 정렬, 플랫폼 closure 상한 8·프로젝트·품질별). 번역기 결과 계약은 MaterialSystem 6.11절 LS-G3(`MaterialSurfaceLayout` — traits.surface) | 6절 선행, 머티리얼 SF3 |
 | LS1 | 그래프·번역기: LS-G1–G3. 출력은 아직 closure 하나로 접는 경로. LS-G1(BSDF 노드·입력)은 MS2d·MS8에서 그래프·번역에 있고(subsurface profile 입력은 MaterialSystem 개정 94에서 번역된다, specular profile은 LS-F2를 기다린다), LS-G2 한도는 LS1a(MaterialSystem 6.11절 개정 82 — 연산 수 15·깊이 48 V9)에서 끝났다. LS-G3은 Blendable에서 끝났다(closure 상한 1·byte 20 — UE도 완전 단순화, MaterialSystem 6.11절 개정 83). **LS1 끝** | MS SF3 |
 | LS2 | Adaptive 저장 + 타일 분류 + closure별 deferred 조명(LS-S1·S2·R1·R2 deferred). 번역기의 Adaptive 예산 단순화(깊이 순 점진 parameter blending·BSDF 기능 끄기·실패 판정 — UE STC:624–1430)는 끝났다(MaterialSystem 6.11절 개정 84 — 예산 입력 `MaterialTranslationTarget.surfaceStorage`·`surfaceBytesPerPixel`·`surfaceClosuresPerPixel`, 결과 traits.surface). 여기서 남는 것은 렌더 저장·조명과, 부르는 쪽이 플랫폼·품질별 closure 수를 골라 넣는 것, 번역기의 closure 여럿 내보내기다 | Renderer RS2(Deferred)·RS9 |
-| LS3 | Forward+·모바일 forward, 반투명 closure 여럿(LS-R2 나머지·X2) | Renderer RS1·RS5 |
-| LS4 | 확률적 조명, DBuffer, rough refraction, 표면 산란(LS-R3–R5) | Renderer 데칼·SSS 단계 |
-| LS5 | glint, specular profile, rough diffuse·haziness·fuzz, Toon(LS-F1–F4) | LS2 |
-| LS6 | 시각화(LS-V1) | LS2 |
-| LS7 | Radia·RT·패스 트레이싱 연결(LS-X1) | 그 기능들의 단계(큰 기능 후속) |
+| LS3 | Forward+·모바일 forward, 반투명 closure 여럿(LS-R2 나머지·X2) — [10장](LayeredSurface/10-Forward.ko.md) | Renderer RS1·RS5 |
+| LS4 | 표면 산란, rough refraction(LS-R5) — [11장](LayeredSurface/11-Scatter.ko.md). DBuffer(LS-R4)는 LS2g3에서 끝났고 확률적 조명(LS-R3)은 최적화 단계로 미뤘다 | Renderer 데칼·SSS 단계 |
+| LS5 | glint, specular profile, rough diffuse·haziness·fuzz, Toon(LS-F1–F4) — [12장](LayeredSurface/12-Features.ko.md) | LS2 |
+| LS6 | 시각화(LS-V1) — [13장](LayeredSurface/13-Visualization.ko.md) | LS2 |
+| LS7 | Radia 연결(LS-X1) — [14장](LayeredSurface/14-Radia.ko.md). RT·패스 트레이싱은 Radia RD11이 맡는다 | 그 기능들의 단계(큰 기능 후속) |
 
 순서는 계획 고정 순서를 따른다. 화면 마일스톤 뒤 렌더러 RS 단계와 머티리얼 SF1–SF3가 먼저다. 이 문서는 그 뒤에 이어지는 후속 단계를 확보해 두는 것이다.
 
@@ -327,7 +327,7 @@ SSR은 맨 위 closure만 받는다. 흐린 광택 둘째 lobe는 받지 않는�
 | LSD6 | 비트 자리는 UE와 같고, 값의 반올림은 Rocks 공용 함수를 쓴다. UE `PackR8`은 버림이고 Rocks `EncodeUnorm`은 반올림이다. 저장 데이터는 프레임 안에서만 쓰므로 UE와 숫자가 같을 필요가 없다 |
 | LSD7 | RG11B10은 Rocks 형식 순서(R이 하위)를 쓴다. UE `PackR11G11B10F`는 R이 상위다 |
 | LSD8 | 물의 거칠기는 7 bit로 묶고 분리 주광 bit를 따로 쓴다. UE는 거칠기 8 bit를 그대로 쓰면서 풀 때 최하위 bit를 분리 주광으로 읽어(`SubstrateExport.ush`의 Roughness8Bits, `Substrate.ush`의 UnpackFastWaterPath) 거칠기에 따라 bit가 켜진다 |
-| LSD9 | AO 칸에는 GBuffer C 알파와 같은 부호의 값을 둔다(개정 16). 부호화는 base pass가 한 번만 하고 해독 pass는 byte를 옮기기만 한다. 두 번 부호화하면 반올림과 dither가 겹친다 |
+| LSD9 | AO 칸에는 GBuffer C 알파와 같은 부호의 값을 둔다(개정 24). 부호화는 base pass가 한 번만 하고 해독 pass는 byte를 옮기기만 한다. 두 번 부호화하면 반올림과 dither가 겹친다 |
 | LSD10 | 단어를 화소마다 지역 배열에 모은 뒤 렌더 타깃 3개와 배열 텍스처에 나눠 쓴다. UE는 매크로로 자리마다 바로 쓴다. 배열 길이는 머티리얼의 단어 수라 컴파일할 때 정해진다 |
 | LSD11 | 세로 연산의 투과를 합친 coverage로 나눈다. UE는 마디를 만들 때는 나누지 않고 위층 투과를 쌓을 때만 나눈다. 그래서 세로 결과를 다시 위층으로 쓰면 coverage가 두 번 곱해져 아래층이 어두워진다. 위층이 늘 slab 하나인 머티리얼은 UE와 같은 값이다 |
 | LSD12 | 경계면 굴절률로 분산을 줄이는 항은 넣지 않는다. UE 코드에는 있으나 물과 공기의 굴절률을 모두 1로 정의해(`SubstrateTree.ush` 13–14행) 값이 바뀌지 않는다 |
@@ -362,9 +362,9 @@ SSR은 맨 위 closure만 받는다. 흐린 광택 둘째 lobe는 받지 않는�
 | `MATERIAL_LAYERED_BOTTOM_MASK`·`MATERIAL_LAYERED_TOP_MASK` | 맨 아래·맨 위 closure 비트 |
 | `MATERIAL_LAYERED_OPERATORS` | 연산 값 배열의 길이 |
 | `EvaluateMaterialLayeredClosures` | closure마다의 slab 입력, 연산 값(가로 비율·무게), 머티리얼 AO |
-| `CombineMaterialLayeredClosures` | `LayeredOperators.rsh` 호출로 편 연산 트리(8.5절). `MATERIAL_LAYERED_COMPLEX`가 1일 때만 낸다 |
+| `CombineMaterialLayeredClosures` | `LayeredOperators.rsh` 호출로 편 연산 트리(8.5절). 뿌리 마디를 돌려준다. `MATERIAL_LAYERED_COMPLEX`가 1일 때만 낸다 |
 
-두 함수는 다층 저장 base pass만 컴파일한다(`MATERIAL_PASS_LAYERED_SURFACE`).
+두 함수는 `MATERIAL_PASS_LAYERED_SURFACE`를 켠 pass만 컴파일한다(다층 저장 base pass와 10장의 forward pass 둘).
 
 **UE와 다른 점.** 맨 아래가 아닌 closure도 산란이 있으면 MFP 단어를 센다. 그 closure는 얇은 부피로 저장되기 때문이다. thin 표지는 내보내지 않는다. UE의 raster slab은 이 값을 ray tracing과 반투명에만 쓴다.
 
@@ -442,5 +442,14 @@ closure를 단어로 묶는 반복문은 펼치지 않는다. 펼치면 closure 
 - 개정 13(2026-12-23): LS2g4 화면 시험(8.11절)을 더했다.
 - 개정 14(2026-12-23): LS-F4 Toon의 설계를 [ToonShading](ToonShading.ko.md)으로 옮겼다. LS2d는 화면이 그대로이고 비용만 주는 일이라 사용자 지시(최적화는 나중에 따로)에 따라 최적화 단계로 미뤘다.
 - 개정 15(2026-12-24): 첫 실행에서 나온 결과를 반영했다. 최상층 무게가 coverage에서 시작하고(LSD24), 전용 배치가 담지 않는 값을 적었다.
-- 개정 16(2026-12-25): 구운 조명(Renderer RS7e5c)을 반영했다. 머리 bit 3–4를 정적 조명 상태로, bit 8–15를 GBuffer C 알파와 같은 부호로 바꾸고(LSD9), 정적 그림자 mask 장과 해독 pass의 GBuffer E 출력, 장면 LS의 구운 조명 비교를 더했다.
-- 개정 17(2026-12-25): 개정 16의 리뷰를 반영했다. 산란 근사의 base color를 산란 closure 전부의 합으로 바꾸고, clear coat 배치가 담지 않는 기능을 묶기 전에 빼며, 장면 LS에 산란 slab 섞기와 라이트맵 없는 상자를 더했다.
+- 개정 16(2026-12-26): LS3의 세부를 [10장](LayeredSurface/10-Forward.ko.md)에 적었다. 반투명 slab은 늘 closure로 조명하고 색 투과를 합성한다. 결정 LSD25–LSD29를 더했다.
+- 개정 17(2026-12-26): LS4의 세부를 [11장](LayeredSurface/11-Scatter.ko.md)에 적었다. MFP 산란은 화소마다의 거리로 화면 공간 산란을 거치고, 거친 굴절은 최상층 빛을 떼어 낸 뒤 장면 색을 흐린다. 결정 LSD30–LSD37을 더했다.
+- 개정 18(2026-12-26): LS5의 세부를 [12장](LayeredSurface/12-Features.ko.md)에 적었다. 거친 확산은 실행 중 설정이고, 글린트는 사전 텍스처 없이 이항 분포로 조각 수를 뽑는다. 결정 LSD38–LSD41을 더했다.
+- 개정 19(2026-12-26): LS5b를 구현했다. 조각 수는 Poisson 근사로 뽑고, 조각 밀도는 칸마다 4워드로 담으며, 번역기가 글린트를 뭉쳐 굽던 자리를 closure의 네 값(밀도·uv·두 미분)으로 바꿨다. 합칠 수 없는 slab은 평균 밀도로 굽는다.
+- 개정 20(2026-12-26): LS5c(specular profile)의 세부를 12.3절에 적었다. profile마다 직접광 표와 환경광 표를 atlas 한 장에 담고, 구울 때는 문맥 값 하나로 색을 읽는다. 결정 LSD42–LSD44를 더했다.
+- 개정 21(2026-12-26): LS6(시각화)의 세부를 [13장](LayeredSurface/13-Visualization.ko.md)에 적었다. 보기는 다섯이고, 속성표의 숫자는 셰이더가 찍는다. 결정 LSD45–LSD49를 더했다.
+- 개정 22(2026-12-26): LS7(Radia)의 세부를 [14장](LayeredSurface/14-Radia.ko.md)에 적었다. 화면 간접광과 추적한 반사를 closure마다 구하고, surface cache의 색은 closure의 무게 합이다. RT와 패스 트레이싱은 Radia RD11로 넘겼다. 결정 LSD50–LSD54를 더했다.
+- 개정 23(2026-12-26): Forward+ 불투명 slab이 라이트맵을 closure마다 받는다(10.2절). Deferred 다층 저장 view는 Renderer RS7e5 전까지 라이트맵 없이 그린다.
+- 개정 24(2026-12-25): 구운 조명(Renderer RS7e5c)을 반영했다. 머리 bit 3–4를 정적 조명 상태로, bit 8–15를 GBuffer C 알파와 같은 부호로 바꾸고(LSD9), 정적 그림자 mask 장과 해독 pass의 GBuffer E 출력, 장면 LS의 구운 조명 비교를 더했다.
+- 개정 25(2026-12-25): 개정 24의 리뷰를 반영했다. 산란 근사의 base color를 산란 closure 전부의 합으로 바꾸고, clear coat 배치가 담지 않는 기능을 묶기 전에 빼며, 장면 LS에 산란 slab 섞기와 라이트맵 없는 상자를 더했다.
+- 개정 26(2026-12-27): 구운 조명과 LS3–LS7을 합쳤다. Deferred 다층 저장 view도 라이트맵과 볼륨 라이트맵을 closure마다 받고(개정 23의 제한을 없앰), Forward+ 불투명 slab은 볼륨 라이트맵과 구운 그림자 mask도 받는다(10.2절). 시각화는 구운 조명이 있는 view에서 AO 칸을 간접 조도와 나눠 읽고, 정적 그림자 mask의 4 byte를 센다(13장).

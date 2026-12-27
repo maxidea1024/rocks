@@ -187,6 +187,11 @@ struct ShaderSettings {
     // base pass 셰이더를 쿠킹하지 않고, 굽기를 거부하고, 구운 조명이 있어도 읽지 않는다(모든 광원을
     // 동적으로 그린다).
     ROCKS_PROPERTY() bool allowStaticLighting = true;
+    // 광선이 맞은 자리에서 머티리얼을 평가하는 셰이더를 쿠킹하는지다(UE r.RayTracing, RayScene
+    // 8.3.4절). 켜면 Radia의 히트 조명과 표면 시각화를 쓸 수 있고, 하드웨어 광선 추적이 있는
+    // 형식에서 불투명·마스크 머티리얼마다 셰이더가 다섯까지 늘어난다. 끄면 광선은 surface cache의
+    // 조명만 읽는다.
+    ROCKS_PROPERTY() bool rayHitMaterials = false;
 };
 
 // 다층 표면 예산의 범위다(번역기 한도와 같다 — UE SUBSTRATE_MAX_CLOSURE_COUNT).
@@ -258,6 +263,11 @@ struct TargetProfile {
     // MS3e, MAS13 — 넘으면 MaterialShaderJobsOverLimit 경고·오류, 0이면 끔).
     ROCKS_PROPERTY() uint32 materialShaderJobWarning = 0;
     ROCKS_PROPERTY() uint32 materialShaderJobError = 0;
+    // PrimaryAsset과 prefab 하나가 Hard 의존으로 함께 상주시키는 쿠킹 패키지 크기 합의 상한(KB)이다
+    // (Docs/Design/SparksRelease.ko.md 4.2절 — 넘으면 오류 HardDependencyBudgetExceeded이고
+    // 게시하지 않는다, 0이면 끔). 예: 65536이면 64 MB다. 늘 필요하지는 않은 에셋은 소프트 참조로
+    // 바꾼다.
+    ROCKS_PROPERTY() uint32 hardDependencyBudgetKb = 0;
     // 프로젝트 셰이더 설정이다(JSON은 칸별 병합 — 프로젝트 파일이 칸 하나만 덮는다).
     ROCKS_PROPERTY() ShaderSettings shaderSettings;
     // HQ 라이트맵(directional 계수 두 장·하늘 가림)을 쿠킹하는지다(UE 대상 플랫폼 기능

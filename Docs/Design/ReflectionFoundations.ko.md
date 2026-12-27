@@ -819,6 +819,8 @@ Transaction·Undo 기록·병합(CU4 — B6은 옛 값 출력까지), 변경 통
 
 ### 8.1 B7 구현 API(확정안)
 
+도구 빌드 ID 입력은 형식 3, 생성 TU는 형식 5다(타깃의 Sparks 정책을 넣었다 — [Sparks 출시](SparksRelease.ko.md) 6절). 메타데이터 서술자 schema는 24다(`FunctionFlags::ScriptIo`).
+
 8절을 구현하는 구체 형태다. 설계 교차검증(2026-11-14 — 구현 적합성·반례, 반례는 이 기기의 clang-cl 21.1.6으로 실측)의 지적을 반영했다. B7은 다른 단계와 독립이다. 경로는 `Programs/` 기준이다.
 
 **툴체인 신원과 빌드 환경 위생(`Rocks.Build/Toolchain.cs`·`Rocks.Tooling.Common/NativeEnvironment.cs`)**

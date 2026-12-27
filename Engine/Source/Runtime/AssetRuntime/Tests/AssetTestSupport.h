@@ -58,6 +58,10 @@ inline constexpr EngineVersion TestEngineVersion{1, 2, 3};
 // TypeRegistry가 쓴다 — 정의는 AssetTestSupport.cpp, 모듈 생성 헤더를 거기서만 include한다).
 Result<void> RegisterAssetTestTypes(ModuleRegistration& modules) noexcept;
 
+// 저장소 Engine 폴더 아래 relative 파일(예: "Config/EngineContent.json5")을 out에 읽는다. 1 MiB보다
+// 크거나 없으면 거짓이다.
+bool ReadEngineFile(StringView relative, Allocator& allocator, Array<uint8>& out) noexcept;
+
 // 패키지 정책 에셋 Registry 둘(쓰기·읽기)과 타입 Registry를 가진 환경이다. 수명 순서: Registry →
 // ModuleRegistration → TypeRegistry(멤버 선언 역순 소멸).
 struct AssetEnv {
@@ -293,14 +297,14 @@ inline Result<void> LoadAll(AssetEnv& env, ObjectRegistry& registry, Span<Array<
                             PackageKind kind, PackageImportResolver* resolver,
                             Span<RootRef<Object>> roots, Span<ObjectHandle> handles,
                             AssetDiagnostic* failure = nullptr) noexcept {
-    const PackageLoadOptions options = LoadOptions(kind);
-    constexpr usize MaxFiles = 8;
-    if (files.Size() > MaxFiles) {
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    constexpr usize MaxPackages = 8;
+    if (files.Size() > MaxPackages) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    UniquePtr<PackageLoadState> states[MaxFiles];
-    PackageLoadState* pointers[MaxFiles] = {};
+    const PackageLoadOptions options = LoadOptions(kind);
+    UniquePtr<PackageLoadState> states[MaxPackages];
+    PackageLoadState* pointers[MaxPackages] = {};
     for (usize index = 0; index < files.Size(); ++index) {
         auto made = UniquePtr<PackageLoadState>::TryMake(
             env.allocator, env.allocator, registry, env.types, registry.OwnerAccess(), options);

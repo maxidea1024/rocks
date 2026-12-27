@@ -52,6 +52,9 @@ struct DeferredLightingRecord {
     SharedConstantSlotMap slotMap;
     const ShaderResourceMap* resourceMap = nullptr;
     const DeferredLightingParameters* parameters = nullptr;
+    // 여러 겹 화소의 조명 pass만 draw 상수가 있다.
+    bool layered = false;
+    LayeredClosureLightingConstants constants{};
     graphics::Viewport viewport;
     graphics::ScissorRect scissor;
     graphics::PipelineHandle pipeline;
@@ -147,6 +150,12 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (layered && inputs.specularProfileAtlas.IsNull()) {
+        Log::Error(LogRenderer, "Renderer closure lighting pass needs the specular profile atlas "
+                                "(a white one when there is no profile)");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 구름 그림자 맵은 직접광 pass만 읽는다(44.5d절 VC4b3 — 없는 광원도 검정 1×1).
     if (!reflection && (inputs.cloudShadowMaps[0].IsNull() || inputs.cloudShadowMaps[1].IsNull())) {
         Log::Error(LogRenderer,
@@ -172,6 +181,12 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (!reflection && inputs.rayShadowMask.IsNull()) {
+        Log::Error(LogRenderer, "Renderer deferred lighting pass needs the ray shadow mask (an "
+                                "empty one when absent)");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // SSR 결과는 반사 합성 pass만 읽는다(직접 조명 pass는 SSR보다 먼저 돈다 — 34.2절 RS10b).
     if (reflection && inputs.screenSpaceReflections.IsNull()) {
         Log::Error(
@@ -189,6 +204,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     pipeline.vertexEntry = opened.vertexEntry;
     SetBlend(pipeline.state, AdditiveBlend());
     pipeline.state.bindings = DeferredLightingBindingNames();
+    pipeline.state.drawConstantBytes = layered ? sizeof(LayeredClosureLightingConstants) : 0;
     // 파이프라인은 이 자리(소유 스레드)에서 얻는다(기록 함수는 worker에서 돌 수 있다 — RG3).
     auto handle = cache.FindOrCreate(pipeline);
     if (!handle) {
@@ -243,10 +259,12 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         parameters->translucentShadow.atlas.texture = inputs.translucentShadowAtlas;
         parameters->translucentShadow.atlas.sampler =
             SamplerOverride::Of(TranslucentShadowAtlasSampler());
+        parameters->rayShadowMask.texture = inputs.rayShadowMask;
     }
 
     if (layered) {
         parameters->layeredSurface.texture = inputs.layeredSurface;
+        parameters->forwardLight.specularProfileAtlas.texture = inputs.specularProfileAtlas;
     }
 
     if (toon) {
@@ -255,7 +273,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
 
     GraphColorTarget color;
     color.texture = inputs.sceneColor;
-    color.load = GraphLoadAction::Load;
+    color.load = inputs.clearSceneColor ? GraphLoadAction::Clear : GraphLoadAction::Load;
     GraphPassAccesses accesses(graph);
     accesses.ColorTarget(color)
         .Texture(inputs.depth, graphics::ResourceAccess::SrvGraphics)
@@ -287,11 +305,13 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         accesses
             .Texture(inputs.heterogeneousVolumeShadowMaps, graphics::ResourceAccess::SrvGraphics)
             .BufferView(inputs.heterogeneousVolumeShadowAvsm, graphics::ResourceAccess::SrvGraphics)
-            .Texture(inputs.translucentShadowAtlas, graphics::ResourceAccess::SrvGraphics);
+            .Texture(inputs.translucentShadowAtlas, graphics::ResourceAccess::SrvGraphics)
+            .Texture(inputs.rayShadowMask, graphics::ResourceAccess::SrvGraphics);
     }
 
     if (layered) {
-        accesses.Texture(inputs.layeredSurface, graphics::ResourceAccess::SrvGraphics);
+        accesses.Texture(inputs.layeredSurface, graphics::ResourceAccess::SrvGraphics)
+            .Texture(inputs.specularProfileAtlas, graphics::ResourceAccess::SrvGraphics);
     }
 
     if (toon) {
@@ -309,6 +329,9 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         opened.slotMap,
         opened.resourceMap.Get(),
         parameters,
+        layered,
+        LayeredClosureLightingConstants{{inputs.layeredLight, inputs.layeredClosureFirst,
+                                         inputs.layeredClosureEnd, inputs.layeredIndirect}},
         graphics::Viewport{static_cast<float>(inputs.viewRectMin.x),
                            static_cast<float>(inputs.viewRectMin.y),
                            static_cast<float>(inputs.renderSize.x),
@@ -326,7 +349,10 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
             commands.SetViewport(record.viewport);
             commands.SetScissor(record.scissor);
             // 묶기가 실패하면 그리지 않는다(틀린 값을 조용히 쓰지 않는다 — 그래프마다 Error 한 번).
-            if (!record.bindings.Apply(commands, record.slotMap) ||
+            const bool constants =
+                !record.layered ||
+                commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk();
+            if (!constants || !record.bindings.Apply(commands, record.slotMap) ||
                 !pass.SetParameters(*record.resourceMap, record.parameters)) {
                 if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
                     Log::Error(LogRenderer, "Renderer deferred lighting could not bind its "

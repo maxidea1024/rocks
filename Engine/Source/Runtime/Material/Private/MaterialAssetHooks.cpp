@@ -2,6 +2,7 @@
 #include <Core/Move.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/PackageFormat.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
@@ -17,9 +18,12 @@
 #include <Material/MaterialFunctionInstance.generated.h>
 #include <Material/MaterialFunctionLibraryTags.h>
 #include <Material/MaterialInstance.h>
+#include <Material/MaterialScalarParameterNames.h>
 #include <Material/MaterialStaticVariantRule.h>
+#include <Material/MaterialUnknownNodes.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialSchema/MaterialPinType.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.generated.h>
@@ -38,6 +42,8 @@
 namespace rocks {
 
 namespace {
+
+constexpr LogCategory LogMaterialDependencies{"Material.Dependencies"};
 
 // target이 속한 패키지의 id를 Build 의존으로 더한다(null이면 건너뛴다). 대표 에셋의 Asset::Id는
 // 로드 때만 채워지므로(Package.h) 메모리에서 만든 에셋도 맞게 내려고 target의 outermost Package를
@@ -92,6 +98,30 @@ Result<void> AddAssetOf(const AssetTypeHookContext& context, ObjectHandle target
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+// 등록되지 않은 종류의 노드가 있으면 그 노드의 참조가 빠진 채 저장된다는 것을
+// 알린다(지형 14.6.1절). 오류: 할당 실패.
+Result<void> WarnUnknownNodes(const material::MaterialNodeSnapshot& nodes, NamePool& names,
+                              AssetId asset, const nodegraph::GraphDocument& document) noexcept {
+    auto unknown = FindUnknownMaterialNodes(nodes, names, document);
+    if (!unknown) {
+        return Result<void>::Failure(unknown.Error());
+    }
+
+    if (unknown.Value().count == 0) {
+        return Result<void>::Success();
+    }
+
+    Result<NameLease> type = names.Acquire(unknown.Value().type);
+    Log::Warning(LogMaterialDependencies,
+                 "The material graph of asset {Asset} has {Count} nodes of types that are not "
+                 "registered (first: node {Node} of type '{Type}'); the assets those nodes "
+                 "reference are not recorded. Load the module that registers the type and save "
+                 "the asset again",
+                 asset, unknown.Value().count, unknown.Value().node,
+                 type ? type.Value().View() : StringView());
+    return Result<void>::Success();
+}
+
 // 그래프 안 Build 의존 참조(함수 호출·MaterialSample·레이어·ColorRamp 색
 // 커브·CurveAtlasRowParameter atlas — 노드 정의의 참조 선언, 19.4.3절)를
 // 더한다(Docs/Design/MaterialSystem 6.12절 MS2e2·MS2e3 — 번역이 펼치는 그래프다, 6.13절
@@ -106,9 +136,20 @@ Result<void> AddGraphReferences(const AssetTypeHookContext& context,
         return Result<void>::Success();
     }
 
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    if (!nodes) {
+        return Result<void>::Failure(nodes.Error());
+    }
+
+    if (auto warned = WarnUnknownNodes(*nodes.Value(), *names, context.asset, document); !warned) {
+        return warned;
+    }
+
     SystemAllocator scratch;
     Array<MaterialGraphReference> references(scratch);
-    if (auto collected = CollectMaterialGraphReferences(*names, document, references); !collected) {
+    if (auto collected =
+            CollectMaterialGraphReferences(*nodes.Value(), *names, document, references);
+        !collected) {
         return collected;
     }
 
@@ -117,6 +158,7 @@ Result<void> AddGraphReferences(const AssetTypeHookContext& context,
             reference.role == material::MaterialAssetReferenceRole::Collection ||
             reference.role == material::MaterialAssetReferenceRole::SubsurfaceProfile ||
             reference.role == material::MaterialAssetReferenceRole::ToonProfile ||
+            reference.role == material::MaterialAssetReferenceRole::SpecularProfile ||
             reference.role == material::MaterialAssetReferenceRole::SparseVolumeTexture ||
             reference.asset == context.asset) {
             continue;
@@ -148,6 +190,48 @@ Result<void> GraphBuildDependencies(const AssetTypeHookContext& context,
     }
 
     return AddGraphReferences(context, pointer.Value()->graph, sink);
+}
+
+// 그래프의 스칼라 파라미터 이름을 색인에 남긴다(Docs/Design/MeshEditor 17.12절 MX9h1 3).
+Result<void> MaterialTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
+    if (auto base = context.CallBaseTags(sink); !base) {
+        return base;
+    }
+
+    NamePool* names = context.registry.Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto borrow = context.registry.Resolve<Material>(context.access, context.object);
+    if (!borrow) {
+        return Result<void>::Failure(borrow.Error());
+    }
+
+    auto pointer = borrow.Value().Get();
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    SystemAllocator scratch;
+    Array<Name> found(scratch);
+    if (auto collected = CollectMaterialScalarParameterNames(*names, pointer.Value()->graph, found);
+        !collected) {
+        return collected;
+    }
+
+    for (const Name name : found) {
+        const auto text = names->Acquire(name);
+        if (!text) {
+            return Result<void>::Failure(text.Error());
+        }
+
+        if (auto added = sink.Add(MaterialScalarParameterTagKey, text.Value().View()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 #endif
 
@@ -397,7 +481,7 @@ Result<void> RegisterMaterialAssetHooks(AssetTypeHookTable& table,
          nullptr},
         {GeneratedType<MaterialAggregate>::Id(), &AggregateBuildDependencies, nullptr},
 #if ROCKS_WITH_EDITOR_DATA
-        {GeneratedType<Material>::Id(), &GraphBuildDependencies<Material>, nullptr},
+        {GeneratedType<Material>::Id(), &GraphBuildDependencies<Material>, &MaterialTags},
         {GeneratedType<MaterialFunction>::Id(), &GraphBuildDependencies<MaterialFunction>,
          &FunctionTags},
 #endif

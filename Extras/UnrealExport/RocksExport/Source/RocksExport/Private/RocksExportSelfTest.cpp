@@ -1,6 +1,7 @@
 #include "RocksExportSelfTest.h"
 
 #include "AssetRegistry/IAssetRegistry.h"
+#include "Animation/AnimCurveMetadata.h"
 #include "Animation/AnimData/IAnimationDataModel.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
@@ -34,6 +35,7 @@
 #include "RocksExportCommon.h"
 #include "RocksExportGoldenLibrary.h"
 #include "RocksExportSelfTestTypes.h"
+#include "RocksSkeletonExtractor.h"
 #include "RocksExporter.h"
 #include "RocksJsonWriter.h"
 #include "RocksMaterialBaker.h"
@@ -881,6 +883,27 @@ void RocksExportSelfTest::RunSkeletalExtraction(TArray<FString>& Errors)
 	}
 
 	Expect(Errors, bMaterialsMatch, TEXT("skeletal mesh material slots differ from GetMaterials()"));
+
+	// 커브 정보(6.3절 3번): 메시의 것이고 이름 차례다. 값은 임시 메타데이터로 본다.
+	const UAnimCurveMetaData* MeshCurves = Mesh->GetAssetUserData<UAnimCurveMetaData>();
+	Expect(Errors, MeshData->GetArrayField(TEXT("curves")).Num() == (MeshCurves != nullptr ? MeshCurves->GetNumCurveMetaData() : 0), TEXT("mesh curve count"));
+	UAnimCurveMetaData* Curves = NewObject<UAnimCurveMetaData>();
+	Curves->AddCurveMetaData(TEXT("Smile"), false);
+	Curves->AddCurveMetaData(TEXT("Glow"), false);
+	Curves->SetCurveMetaDataMorphTarget(TEXT("Smile"), true);
+	Curves->SetCurveMetaDataMaterial(TEXT("Glow"), true);
+	if (FCurveMetaData* Smile = Curves->GetCurveMetaData(TEXT("Smile")))
+	{
+		Smile->LinkedBones.Add(FBoneReference(TEXT("head")));
+		Smile->MaxLOD = 2;
+	}
+
+	FRocksJsonWriter CurveWriter(FRocksJsonWriter::EStyle::Compact);
+	FRocksSkeletonExtractor::WriteCurves(Curves, CurveWriter);
+	const FString CurveText = Utf8ToString(CurveWriter.Finish());
+	const FString ExpectedCurves = TEXT("[{\"name\":\"Glow\",\"isMaterial\":true,\"isMorphTarget\":false,\"linkedBones\":[],\"maxLod\":255},")
+		TEXT("{\"name\":\"Smile\",\"isMaterial\":false,\"isMorphTarget\":true,\"linkedBones\":[\"head\"],\"maxLod\":2}]");
+	Expect(Errors, CurveText.TrimEnd() == ExpectedCurves, FString::Printf(TEXT("curve infos '%s'"), *CurveText));
 
 	// LOD 0 원본의 스킨 가중치: 영향 수 합이 메시 설명과 같다(BoneInfluences 시작 표 마지막 값).
 	FMeshDescription Source;

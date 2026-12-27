@@ -57,6 +57,11 @@ inline constexpr Guid EditorViewportParentSpaceCommand{EditorViewportCommandDoma
 // ToggleEnvironment). 미리보기 viewport만 동작을 넣는다.
 inline constexpr Guid EditorViewportToggleFloorCommand{EditorViewportCommandDomain, 27};
 inline constexpr Guid EditorViewportToggleEnvironmentCommand{EditorViewportCommandDomain, 28};
+// 에셋 미리보기의 후처리 토글과 프로필 넘기기다(48.10절 — UE TogglePostProcessing·NextProfile·
+// PreviousProfile). 미리보기 viewport만 동작을 넣는다.
+inline constexpr Guid EditorViewportTogglePostProcessingCommand{EditorViewportCommandDomain, 29};
+inline constexpr Guid EditorViewportNextProfileCommand{EditorViewportCommandDomain, 30};
+inline constexpr Guid EditorViewportPreviousProfileCommand{EditorViewportCommandDomain, 31};
 // 구운 조명의 명령은 40부터다(29–39는 미리보기 viewport 명령이 이어 쓴다).
 // 라이트맵 밀도 보기 모드다(Docs/Design/Ignis 14.19.7절 — UE LightmapDensityMode).
 inline constexpr Guid EditorViewportLightmapDensityModeCommand{EditorViewportCommandDomain, 40};

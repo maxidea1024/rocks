@@ -203,6 +203,10 @@ void VisitPostProcessFields(Visitor& visitor) noexcept {
     visitor.Lerp(&Settings::overrideIndirectLightingColor, &Settings::indirectLightingColor);
     visitor.Lerp(&Settings::overrideIndirectLightingIntensity, &Settings::indirectLightingIntensity,
                  PostProcessRange{0.0f});
+    visitor.Integer(&Settings::overrideRayTracedGiMaxBounces, &Settings::rayTracedGiMaxBounces, 1,
+                    8);
+    visitor.Enum(&Settings::overrideRadiaRayLightingMode, &Settings::radiaRayLightingMode,
+                 RadiaRayLightingMode::HitLighting);
     visitor.SetNumber(&Settings::overrideRadiaSceneLightingQuality,
                       &Settings::radiaSceneLightingQuality, PostProcessRange{0.25f});
     visitor.SetNumber(&Settings::overrideRadiaSceneDetail, &Settings::radiaSceneDetail,
@@ -238,6 +242,8 @@ void VisitPostProcessFields(Visitor& visitor) noexcept {
                 &Settings::radiaReflectionScreenTraces);
     visitor.SetNumber(&Settings::overrideRadiaReflectionMaxRoughness,
                       &Settings::radiaReflectionMaxRoughness, PostProcessRange{0.0f, 1.0f});
+    visitor.Integer(&Settings::overrideRadiaReflectionMaxBounces,
+                    &Settings::radiaReflectionMaxBounces, 1, 8);
     visitor.Set(&Settings::overrideRadiaReflectionFrontLayer, &Settings::radiaReflectionFrontLayer);
     visitor.Lerp(&Settings::overrideScreenSpaceReflectionIntensity,
                  &Settings::screenSpaceReflectionIntensity, PostProcessRange{0.0f, 100.0f});
@@ -249,6 +255,27 @@ void VisitPostProcessFields(Visitor& visitor) noexcept {
                     100);
     visitor.Integer(&Settings::overridePathTracingSamplesPerPixel,
                     &Settings::pathTracingSamplesPerPixel, 1, NumericLimits<int32>::Max());
+    visitor.Lerp(&Settings::overridePathTracingMaxPathIntensity,
+                 &Settings::pathTracingMaxPathIntensity, PostProcessRange{1.0f, 65504.0f});
+    visitor.Set(&Settings::overridePathTracingEnableEmissiveMaterials,
+                &Settings::pathTracingEnableEmissiveMaterials);
+    visitor.Set(&Settings::overridePathTracingEnableReferenceDepthOfField,
+                &Settings::pathTracingEnableReferenceDepthOfField);
+    visitor.Set(&Settings::overridePathTracingEnableReferenceAtmosphere,
+                &Settings::pathTracingEnableReferenceAtmosphere);
+    visitor.Set(&Settings::overridePathTracingEnableDenoiser, &Settings::pathTracingEnableDenoiser);
+    visitor.Set(&Settings::overridePathTracingIncludeEmissive,
+                &Settings::pathTracingIncludeEmissive);
+    visitor.Set(&Settings::overridePathTracingIncludeDiffuse, &Settings::pathTracingIncludeDiffuse);
+    visitor.Set(&Settings::overridePathTracingIncludeIndirectDiffuse,
+                &Settings::pathTracingIncludeIndirectDiffuse);
+    visitor.Set(&Settings::overridePathTracingIncludeSpecular,
+                &Settings::pathTracingIncludeSpecular);
+    visitor.Set(&Settings::overridePathTracingIncludeIndirectSpecular,
+                &Settings::pathTracingIncludeIndirectSpecular);
+    visitor.Set(&Settings::overridePathTracingIncludeVolume, &Settings::pathTracingIncludeVolume);
+    visitor.Set(&Settings::overridePathTracingIncludeIndirectVolume,
+                &Settings::pathTracingIncludeIndirectVolume);
     visitor.FocalDistance(&Settings::overrideDepthOfFieldFocalDistance,
                           &Settings::depthOfFieldFocalDistance, PostProcessRange{0.0f});
     visitor.Lerp(&Settings::overrideDepthOfFieldFstop, &Settings::depthOfFieldFstop,

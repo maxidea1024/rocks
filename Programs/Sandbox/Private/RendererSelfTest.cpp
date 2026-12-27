@@ -2176,12 +2176,12 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
                                   selfTestMaterial, Span<const render::RenderMeshAdd>(meshAdds, 2),
                                   removals);
 
-        // 정리: GPU Scene 버퍼, subsurface·toon profile atlas, 광원 profile atlas(32.14.6절
-        // RS9e3b), 마지막 HZB handle은 RendererGpu가 돌려주고 여기서 회수한다(장면 셋마다 버퍼
-        // 하나와 atlas 셋 + view마다 피라미드 둘 — A 둘(3프레임째), B 하나, C 둘).
+        // 정리: GPU Scene 버퍼, subsurface·toon·specular profile atlas, 광원 profile
+        // atlas(32.14.6절 RS9e3b), 마지막 HZB handle은 RendererGpu가 돌려주고 여기서 회수한다(장면
+        // 셋마다 버퍼 하나와 atlas 넷 + view마다 피라미드 둘 — A 둘(3프레임째), B 하나, C 둘).
         Array<render::RenderHandle> retired(allocator);
         gpu.Close(device, retired);
-        constexpr usize ExpectedRetired = 3 * (1 + 3) + 2 * (2 + 1 + 2);
+        constexpr usize ExpectedRetired = 3 * (1 + 4) + 2 * (2 + 1 + 2);
         if (retired.Size() != ExpectedRetired) {
             printf("    %u handles handed back, expected %u\n", static_cast<uint32>(retired.Size()),
                    static_cast<uint32>(ExpectedRetired));

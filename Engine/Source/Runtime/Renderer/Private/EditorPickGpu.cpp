@@ -185,8 +185,8 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
     const EditorPickPlan* plan = inputs.plan;
     const bool accepted = plan != nullptr && plan->status == EditorPickStatus::Ok;
     if (plan == nullptr || !opened.IsOpen() ||
-        (accepted && (inputs.hitProxyIds.IsNull() || inputs.hitProxyDepth.IsNull() ||
-                      inputs.instanceIds.IsNull()))) {
+        (accepted && (inputs.hitProxyIds.IsNull() || inputs.hitProxySections.IsNull() ||
+                      inputs.hitProxyDepth.IsNull() || inputs.instanceIds.IsNull()))) {
         return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -245,6 +245,7 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
 
     parameters->hitProxyIds.texture = inputs.hitProxyIds;
     parameters->hitProxyDepth.texture = inputs.hitProxyDepth;
+    parameters->hitProxySections.texture = inputs.hitProxySections;
     parameters->editorPickInstanceIds.view = inputs.instanceIds;
     parameters->editorPickSeen.view = seen;
     parameters->editorPickGroupCounts.view = groupCounts;
@@ -312,6 +313,7 @@ Result<GraphTexture> AddEditorPickPasses(RenderGraph& graph, PipelineCache& cach
         case EditorPickStep::Point:
             record.groups = EditorPickGroups(pixels);
             accesses.Texture(inputs.hitProxyIds, graphics::ResourceAccess::SrvCompute)
+                .Texture(inputs.hitProxySections, graphics::ResourceAccess::SrvCompute)
                 .Texture(inputs.hitProxyDepth, graphics::ResourceAccess::SrvCompute)
                 .BufferView(inputs.instanceIds, graphics::ResourceAccess::SrvCompute)
                 .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);

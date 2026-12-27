@@ -301,6 +301,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "indirect lighting color or intensity is not finite";
     }
 
+    if (static_cast<uint8>(desc.post.radia.rayLighting) > LastRadiaRayLightingMode) {
+        return "unknown Radia ray lighting mode";
+    }
+
     if (!IsFiniteRadiaSettings(desc.post.radia)) {
         return "a Radia setting is not finite";
     }
@@ -319,12 +323,20 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "unknown distance field visualization";
     }
 
+    if (static_cast<uint8>(desc.raySceneVisualization) > LastRaySceneVisualization) {
+        return "unknown ray scene visualization";
+    }
+
     if (static_cast<uint8>(desc.radiaVisualization) > LastRadiaVisualization) {
         return "unknown Radia visualization";
     }
 
     if (static_cast<uint8>(desc.polyteVisualization) > LastPolyteVisualization) {
         return "unknown Polyte visualization";
+    }
+
+    if (static_cast<uint8>(desc.layeredVisualization) > LastLayeredVisualization) {
+        return "unknown layered surface visualization";
     }
 
     // Wireframe 배경(42.5c절 RN6c)이다.
@@ -354,8 +366,13 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "terrain forced LOD is below -1";
     }
 
-    if (desc.post.pathTracingSamplesPerPixel == 0) {
+    if (desc.post.pathTracing.samplesPerPixel == 0) {
         return "path tracing samples per pixel is zero";
+    }
+
+    if (!math::IsFinite(desc.post.pathTracing.maxPathIntensity) ||
+        desc.post.pathTracing.maxPathIntensity < 0.0f) {
+        return "path tracing max path intensity is not finite or is negative";
     }
 
     if (!math::IsFinite(desc.lodDistanceFactor) || desc.lodDistanceFactor < 0.0) {
@@ -398,6 +415,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.id = desc.id;
     view.projection = desc.projection;
     view.renderPath = desc.renderPath;
+    view.pathTraced = desc.renderMode == RenderMode::PathTracing;
     view.post = desc.post;
     // 편집 보기 모드 파생값(42.5a절 RN6a — UE EngineShowFlagOverride: Unlit·Wireframe·Lightmap
     // Density·Lightmap Texels·Stationary Light Overlap은 Lighting·PostProcessing 끔)이다.
@@ -448,8 +466,11 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.visualizeReprojection = desc.visualizeReprojection;
     view.visualizeSuperResolution = desc.visualizeSuperResolution;
     view.distanceFieldVisualization = desc.distanceFieldVisualization;
+    view.raySceneVisualization = desc.raySceneVisualization;
     view.radiaVisualization = desc.radiaVisualization;
     view.polyteVisualization = desc.polyteVisualization;
+    view.layeredVisualization = desc.layeredVisualization;
+    view.layeredVisualizationPixel = desc.layeredVisualizationPixel;
     view.cameraMotionBlur = desc.cameraMotionBlur;
     view.motionBlurSettings = desc.motionBlurSettings;
     view.customDepthSettings = desc.customDepthSettings;
@@ -778,7 +799,7 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
         (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular | ViewFlagDeferred
                                                     : 0u) |
         (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u) |
-        (current.indirectLighting.gi == DynamicGiMethod::Radia ? ViewFlagRadiaGather : 0u);
+        (GathersIndirectDiffuse(current.indirectLighting.gi) ? ViewFlagRadiaGather : 0u);
     out.viewMode = static_cast<uint32>(current.viewMode);
     // 간접광 배율 셋(35.2절 RS11a — UE
     // IndirectLightingColorScale·PrecomputedIndirect*ColorScale)이다.

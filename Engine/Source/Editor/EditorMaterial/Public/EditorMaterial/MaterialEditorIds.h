@@ -18,6 +18,7 @@ inline constexpr StringView MaterialEditorGraphTab = "MaterialEditor.Graph";
 inline constexpr StringView MaterialEditorPaletteTab = "MaterialEditor.Palette";
 inline constexpr StringView MaterialEditorFindResultsTab = "MaterialEditor.FindResults";
 inline constexpr StringView MaterialEditorStatsTab = "MaterialEditor.Stats";
+inline constexpr StringView MaterialEditorPreviewSceneTab = "MaterialEditor.PreviewScene";
 
 // 머티리얼 편집기 명령 셋이다(5.8절 ME1c2 세부 2 — UE FMaterialEditorCommands, 부모는 GraphEditor
 // 셋). 사용자 단축키 파일이 id로 가리키므로 바꾸지 않는다.
@@ -41,6 +42,15 @@ inline constexpr Guid MaterialEditorStatsCommand{MaterialEditorCommandDomain, 5}
 inline constexpr Guid MaterialEditorApplyCommand{MaterialEditorCommandDomain, 6};
 // 편집을 미리보기에 바로 보일지다(토글 — UE ToggleLivePreview).
 inline constexpr Guid MaterialEditorLivePreviewCommand{MaterialEditorCommandDomain, 7};
+// 시간에 따라 달라지는 노드의 그림을 움직일지다(토글 — UE ToggleRealtimeExpressions).
+inline constexpr Guid MaterialEditorRealtimeNodesCommand{MaterialEditorCommandDomain, 8};
+// 그래프를 고칠 때마다 모든 노드의 그림을 다시 만들지다(토글 — UE AlwaysRefreshAllPreviews).
+inline constexpr Guid MaterialEditorAllNodePreviewsCommand{MaterialEditorCommandDomain, 9};
+// 모든 노드의 그림을 지금 다시 만든다(UE ForceRefreshPreviews).
+inline constexpr Guid MaterialEditorRefreshPreviewsCommand{MaterialEditorCommandDomain, 10};
+// 마우스 아래의 노드를 뷰포트로 본다(12.5b절 — UE PreviewHoveredNode). 이미 보이는 노드이거나
+// 아래에 노드가 없으면 멈춘다.
+inline constexpr Guid MaterialEditorPreviewHoveredNodeCommand{MaterialEditorCommandDomain, 11};
 
 // 키로 노드를 만드는 명령 셋이다(9.2절 MEN4 — UE FMaterialEditorSpawnNodeCommands, 부모 없음). 키를
 // 누른 채 그래프를 클릭하면 노드가 생긴다. 명령은 어느 목록에도 매핑하지 않는다. 단축키 표에서

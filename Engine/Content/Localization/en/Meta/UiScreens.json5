@@ -4,6 +4,10 @@
   "culture": "en",
   "domain": "UiScreens",
   "texts": {
+    "02713045-b52b-8a2d-f694-e35d2361704e": {
+      "source": "Touch Controls",
+      "context": "Category Touch Controls"
+    },
     "04254729-78de-6082-71ac-625ccda4a9bf": {
       "source": "Action Domain",
       "context": "rocks::ui::Screen::domain_ DisplayName"
@@ -11,6 +15,10 @@
     "04f31331-b782-3baf-1d09-5a00e5c72276": {
       "source": "Override Back Action Display Name",
       "context": "rocks::ui::Screen::overrideBackDisplayName_ DisplayName"
+    },
+    "07a41559-11ca-663a-b6fb-64e6074dd48d": {
+      "source": "Opacity of all controls while no control is in use.",
+      "context": "rocks::ui::TouchControlsAsset::inactiveOpacity Help"
     },
     "09ed4d55-e180-9512-70d0-1c2b2970d539": {
       "source": "Tab Ids",
@@ -56,9 +64,25 @@
       "source": "Hardware",
       "context": "Category Hardware"
     },
+    "220ee312-a211-3f2c-6873-6b50417b541f": {
+      "source": "Opacity of all controls while any control is in use.",
+      "context": "rocks::ui::TouchControlsAsset::activeOpacity Help"
+    },
+    "222cb0e2-9142-efaa-8aa9-77ac28c79cf2": {
+      "source": "Active Opacity",
+      "context": "rocks::ui::TouchControlsAsset::activeOpacity DisplayName"
+    },
+    "2315bf4e-5333-bbfa-35d6-e9541fe224a2": {
+      "source": "Background Image",
+      "context": "rocks::ui::TouchControl::backgroundImage DisplayName"
+    },
     "2454df3e-ee42-f7eb-c59b-d7159b251ef5": {
       "source": "Widget that takes focus when the screen activates; empty focuses the screen.",
       "context": "rocks::ui::Screen::focusTarget_ Help"
+    },
+    "25ac6dbd-cfb0-a515-cf9c-56caeb7f0887": {
+      "source": "Treat as Button",
+      "context": "rocks::ui::TouchControl::treatAsButton DisplayName"
     },
     "28061ee4-e343-48e3-810d-ccf01d5935f4": {
       "source": "Input Mode",
@@ -76,9 +100,17 @@
       "source": "None",
       "context": "rocks::ui::WidgetInputDeviceMask::None DisplayName"
     },
+    "34362b48-dc04-aac1-5c8e-e4791f3bd471": {
+      "source": "Input Scale",
+      "context": "rocks::ui::TouchControl::inputScale DisplayName"
+    },
     "34487381-feec-5695-5404-b4a51b0b3628": {
       "source": "Is Back Action Displayed In Action Bar",
       "context": "rocks::ui::Screen::displayBackInActionBar_ DisplayName"
+    },
+    "36842424-bd7c-e199-706a-898d83c09a74": {
+      "source": "Interaction Size",
+      "context": "rocks::ui::TouchControl::interactionSize DisplayName"
     },
     "376f3349-e948-ad16-347c-ca8adf3d613e": {
       "source": "Image Size",
@@ -91,6 +123,10 @@
     "3d275a23-6a82-9e3e-abea-11a6727a1149": {
       "source": "Action bar name of the back entry; empty uses Back.",
       "context": "rocks::ui::Screen::overrideBackDisplayName_ Help"
+    },
+    "3db1ab90-d085-b124-ba1c-5908fe109e24": {
+      "source": "Visual Size",
+      "context": "rocks::ui::TouchControl::visualSize DisplayName"
     },
     "3e119cb6-026c-614d-4624-1da14eeba7fd": {
       "source": "Input Icon Set",
@@ -112,6 +148,10 @@
       "source": "Screen Input Device",
       "context": "rocks::ui::ScreenInputDevice DisplayName"
     },
+    "439a842a-9b31-065d-6518-95997f9bc18a": {
+      "source": "Center",
+      "context": "rocks::ui::TouchControl::center DisplayName"
+    },
     "44febecd-80c8-a45a-871c-e43685558656": {
       "source": "Input Icon Hardware Id",
       "context": "rocks::ui::InputIconHardwareId DisplayName"
@@ -132,21 +172,49 @@
       "source": "Keyboard Mouse",
       "context": "rocks::ui::WidgetInputDeviceMask::KeyboardMouse DisplayName"
     },
+    "4ccce7f8-5b63-b7e4-3c56-f1d8d1a86423": {
+      "source": "Alt Key",
+      "context": "rocks::ui::TouchControl::altKey DisplayName"
+    },
     "4ceccc59-4e53-d376-47e0-c2ce86ad1621": {
       "source": "Input Mapping",
       "context": "rocks::ui::Screen::inputMapping_ DisplayName"
+    },
+    "4dcfe7a2-4ff7-3ca9-4cff-069f12fc5cb0": {
+      "source": "Control",
+      "context": "Category Control"
     },
     "5812e280-6286-b78f-dc12-a0d55d7a93b8": {
       "source": "Gamepad",
       "context": "rocks::ui::ScreenInputDevice::Gamepad DisplayName"
     },
+    "59aba559-7bd0-8592-6f8b-b3f9e27fc822": {
+      "source": "Prevent Recenter",
+      "context": "rocks::ui::TouchControlsAsset::preventRecenter DisplayName"
+    },
     "5a880fc3-4a23-200f-7a32-28a2623375ef": {
       "source": "Ignore Look Input",
       "context": "rocks::ui::ScreenInputConfig::ignoreLook DisplayName"
     },
+    "5d0537cb-e71f-9500-1078-f9f5c0581183": {
+      "source": "Size of the thumb. Up to 1 is relative to the screen, above 1 is a length.",
+      "context": "rocks::ui::TouchControl::thumbSize Help"
+    },
+    "5de91cfc-e79f-c554-3bef-fc77acf60e5b": {
+      "source": "Scale of the value sent by the control.",
+      "context": "rocks::ui::TouchControl::inputScale Help"
+    },
+    "60327cd1-f666-548f-79ff-120458552b3e": {
+      "source": "How long after the last touch the controls fade to the inactive opacity.",
+      "context": "rocks::ui::TouchControlsAsset::timeUntilDeactiveMs Help"
+    },
     "61766958-43b3-d25d-17eb-652a046b41c5": {
       "source": "Mouse Capture Mode",
       "context": "rocks::ui::MouseCaptureMode DisplayName"
+    },
+    "66fb14cc-871b-86e1-1ece-3d87cf75ca25": {
+      "source": "Size of the background. Up to 1 is relative to the screen, above 1 is a length.",
+      "context": "rocks::ui::TouchControl::visualSize Help"
     },
     "68819f37-2b9f-29a2-8794-4713c462befa": {
       "source": "Device",
@@ -156,9 +224,21 @@
       "source": "Contents",
       "context": "rocks::ui::ScreenTabListWidget::contents_ DisplayName"
     },
+    "6d5d5833-4615-6698-6d4d-645777dcaa35": {
+      "source": "Controls",
+      "context": "rocks::ui::TouchControlsAsset::controls DisplayName"
+    },
+    "6e8e0621-fe83-2831-5f7d-5bf35bd98731": {
+      "source": "Keep the controls at their resting centers instead of moving them under the finger.",
+      "context": "rocks::ui::TouchControlsAsset::preventRecenter Help"
+    },
     "70f85b1d-4ea7-572c-5cdb-0a9965a5a6de": {
       "source": "No Capture",
       "context": "rocks::ui::MouseCaptureMode::NoCapture DisplayName"
+    },
+    "762b7934-19ee-5917-a73a-1af523f50204": {
+      "source": "Delay before the controls are first drawn.",
+      "context": "rocks::ui::TouchControlsAsset::startupDelayMs Help"
     },
     "768e7d67-b539-42c0-301f-29e59ce886df": {
       "source": "Screen Input Mode",
@@ -176,9 +256,17 @@
       "source": "Keyboard Mouse",
       "context": "rocks::ui::ScreenInputDevice::KeyboardMouse DisplayName"
     },
+    "7fd4208e-f083-d8e4-7f8b-d84479a078ea": {
+      "source": "Thumb Image",
+      "context": "rocks::ui::TouchControl::thumbImage DisplayName"
+    },
     "80614e83-2fbc-8b1a-fd98-4e8827da55fc": {
       "source": "Input Icon Brush",
       "context": "rocks::ui::InputIconBrush DisplayName"
+    },
+    "84010eee-1bc7-d98f-3cc8-9d7598d40d6a": {
+      "source": "Startup Delay Ms",
+      "context": "rocks::ui::TouchControlsAsset::startupDelayMs DisplayName"
     },
     "85cc561f-777e-bbf7-b515-ce022a50747e": {
       "source": "Auto Restore Focus",
@@ -187,6 +275,10 @@
     "879c8d35-ac85-f9bf-4e6c-1911b9a4de47": {
       "source": "Keys",
       "context": "Category Keys"
+    },
+    "87adc7b5-73a9-b20b-3afd-6eb1cada5bd8": {
+      "source": "Image of the stick thumb.",
+      "context": "rocks::ui::TouchControl::thumbImage Help"
     },
     "88b99d4a-833b-70e8-d18b-149746a04cc3": {
       "source": "Widget Input Device Mask",
@@ -232,6 +324,10 @@
       "source": "Screen Stack Widget",
       "context": "rocks::ui::ScreenStackWidget DisplayName"
     },
+    "9e1500d2-1395-f3d2-562f-65537ad1bbff": {
+      "source": "Size of the area around the center that accepts touches. Up to 1 is relative to the screen, above 1 is a length.",
+      "context": "rocks::ui::TouchControl::interactionSize Help"
+    },
     "9fad860a-1892-f990-f2c4-57bdbdc261f2": {
       "source": "Is Modal",
       "context": "rocks::ui::Screen::modal_ DisplayName"
@@ -240,9 +336,17 @@
       "source": "Key",
       "context": "rocks::ui::InputKeyIcon::key DisplayName"
     },
+    "a4b8176c-9b4c-c787-675c-3bf18fb42a23": {
+      "source": "Thumb Size",
+      "context": "rocks::ui::TouchControl::thumbSize DisplayName"
+    },
     "a5446f5f-6f62-7130-eec6-1f0f5225aec1": {
       "source": "Tab Selected",
       "context": "rocks::ui::ScreenTabListWidget::selected_ DisplayName"
+    },
+    "add406d1-7bf7-2be2-9c18-4c754d9abce0": {
+      "source": "Main Key",
+      "context": "rocks::ui::TouchControl::mainKey DisplayName"
     },
     "adf2a6bd-43be-ab72-0b1e-84c647341866": {
       "source": "Touch",
@@ -259,6 +363,10 @@
     "b3949d90-5ae2-2bd2-162c-47eb15035469": {
       "source": "Tint",
       "context": "rocks::ui::InputIconBrush::tint DisplayName"
+    },
+    "b3a71b0b-f893-b224-bd1f-127039e31a1a": {
+      "source": "How long a finger must stay down before a control reacts.",
+      "context": "rocks::ui::TouchControlsAsset::activationDelayMs Help"
     },
     "b6a81fb9-7372-c7c3-9a55-ce0098163a0d": {
       "source": "Screen",
@@ -283,6 +391,22 @@
     "c1036fd0-68a3-4d72-6b02-6c2f2c77ee4c": {
       "source": "Hardware Visibility Widget",
       "context": "rocks::ui::HardwareVisibilityWidget DisplayName"
+    },
+    "c3a93b2f-c5ad-0c48-61e1-88577f869b11": {
+      "source": "Touch Control",
+      "context": "rocks::ui::TouchControl DisplayName"
+    },
+    "cbd5cde3-8608-5e4a-f1a7-2c9adb2d9d7f": {
+      "source": "Time Until Deactive Ms",
+      "context": "rocks::ui::TouchControlsAsset::timeUntilDeactiveMs DisplayName"
+    },
+    "cd1c95e5-6e3e-67c3-2ef7-aacd93e8ea5c": {
+      "source": "Activation Delay Ms",
+      "context": "rocks::ui::TouchControlsAsset::activationDelayMs DisplayName"
+    },
+    "d2634d97-3c7d-f47a-8176-6ad12c8d028b": {
+      "source": "Time Until Reset Ms",
+      "context": "rocks::ui::TouchControlsAsset::timeUntilResetMs DisplayName"
     },
     "d2946e76-f7a6-56f3-c875-afca84b96ae8": {
       "source": "Hidden Type",
@@ -312,6 +436,10 @@
       "source": "Mouse Lock Mode",
       "context": "rocks::ui::MouseLockMode DisplayName"
     },
+    "e5188c43-0a26-9432-8167-a3064e55ba1f": {
+      "source": "Image behind the thumb.",
+      "context": "rocks::ui::TouchControl::backgroundImage Help"
+    },
     "e64f2870-45d2-9a14-5926-663c667a3bfd": {
       "source": "Gamepad Category",
       "context": "rocks::ui::InputIconSet::gamepadCategory DisplayName"
@@ -320,6 +448,14 @@
       "source": "Action Bar",
       "context": "Category Action Bar"
     },
+    "e7d65f1b-6ef8-099f-b160-581fed785e93": {
+      "source": "Key sent by the vertical axis of a stick.",
+      "context": "rocks::ui::TouchControl::altKey Help"
+    },
+    "e7ee19ed-81c0-e61b-6d02-127ef8ba633e": {
+      "source": "Key sent by the control. For sticks, this is the horizontal axis.",
+      "context": "rocks::ui::TouchControl::mainKey Help"
+    },
     "e89ea5c3-28df-57b7-5b9d-c63aaabd4020": {
       "source": "Icon",
       "context": "rocks::ui::InputKeyIcon::icon DisplayName"
@@ -327,6 +463,10 @@
     "e8adef0e-4670-f764-65fb-855b31bc678c": {
       "source": "Icon",
       "context": "rocks::ui::InputKeySetIcon::icon DisplayName"
+    },
+    "eaa41b76-cd83-9409-f489-183ae0067d61": {
+      "source": "Inactive Opacity",
+      "context": "rocks::ui::TouchControlsAsset::inactiveOpacity DisplayName"
     },
     "eb09777e-2055-4d5e-b59c-2ed8ce173d81": {
       "source": "Input action domain of the screen; empty uses the default.",
@@ -348,6 +488,10 @@
       "source": "Input Config",
       "context": "rocks::ui::Screen::config_ DisplayName"
     },
+    "f0e2ec72-8dbe-209c-75fb-0566c1fb14ae": {
+      "source": "Sticks and buttons in drawing order. Earlier controls take a touch first.",
+      "context": "rocks::ui::TouchControlsAsset::controls Help"
+    },
     "f24cf8d9-15a5-1bb5-e0a2-61986f59147b": {
       "source": "Capture Permanently",
       "context": "rocks::ui::MouseCaptureMode::CapturePermanently DisplayName"
@@ -360,6 +504,10 @@
       "source": "Key Icons",
       "context": "rocks::ui::InputIconSet::keyIcons DisplayName"
     },
+    "fb5871e9-ba4e-4eb2-c505-3f443f4f30dc": {
+      "source": "Touch Controls Asset",
+      "context": "rocks::ui::TouchControlsAsset DisplayName"
+    },
     "fc62b29a-404b-1bc0-dacd-1ac451d77689": {
       "source": "Visible Devices",
       "context": "rocks::ui::HardwareVisibilityWidget::deviceMask_ DisplayName"
@@ -371,6 +519,18 @@
     "fe5db59a-6fa1-7cac-ff44-1b944c3dc27b": {
       "source": "Controller Image",
       "context": "rocks::ui::InputIconSet::controllerImage DisplayName"
+    },
+    "fe85f09d-fc38-36a4-7fb7-4ed4296950f7": {
+      "source": "Treat the control as a simple button instead of a stick.",
+      "context": "rocks::ui::TouchControl::treatAsButton Help"
+    },
+    "fea678c5-b869-09fa-ccd8-5e05f04c75c5": {
+      "source": "How long after fading the controls return to their resting centers. 0 keeps them in place.",
+      "context": "rocks::ui::TouchControlsAsset::timeUntilResetMs Help"
+    },
+    "ff422214-80e9-bc3d-6a59-743f5f5ef605": {
+      "source": "Resting center. Negative values are measured from the right or bottom edge. Up to 1 is relative to the screen, above 1 is a length.",
+      "context": "rocks::ui::TouchControl::center Help"
     }
   }
 }

@@ -74,6 +74,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
   - TypeId 텍스트(36자 또는 32자 소문자 16진수)는 그 TypeId다.
   - 그 밖은 타입 도구 이름이다.
   - 등록 여부·클래스인지·Base 파생인지를 본다.
+  - 등록되지 않은 `defaultDirectorClass`는 엔진 계약 `PendingClassSource`에 한 번 더 묻는다. Sparks 클래스는 첫 World에서 등록되기 때문이다(ScriptRuntime 54.8절 11c-D4).
 - 설정 문맥에서 해석하지 않는 이유: 설정 문맥(HostSettings)의 TypeRegistry는 엔진 TypeRegistry가 아니다. 거기에는 `RegisterSettings`를 가진 모듈의 타입 closure만 있다(`HostSettings.cpp:211–262`). 그 밖의 게임 모듈 클래스와 호스트가 `EngineConfig::registerTypes`로 올리는 native 클래스는 없다. 그래서 `ClassRef<Base>` 칸은 설정 파일을 읽을 때 해석할 수 없다.
 - ReflectionText의 ClassRef 텍스트 해석(`TextScalar.cpp` `ParseClass`)을 공용 함수로 옮겨 규칙을 하나로 둔다.
 
@@ -84,6 +85,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 - `GameInstanceConfig::moduleSubsystems`가 참이면 `OnEngineStart`가 `engine.Modules()`의 서비스 표에서 세 catalog를 읽는다. 설정 목록 뒤에 catalog 목록을 붙여 client 소유 배열(`services_`)에 둔다.
 - 거짓(기본)이면 지금처럼 설정 목록만 쓴다. Sandbox·기존 시험이 그렇다.
 - World·Gameplay가 catalog를 가지므로 Physics 같은 엔진 모듈이 Gameplay에 의존하지 않는다.
+- Engine Subsystem도 같다: Engine 모듈이 `EngineSubsystemCatalog`를 올리고 `EngineConfig::moduleSubsystems`가 참이면 `Engine::Initialize`가 설정 목록 뒤에 붙인다. 목록에 같은 형식이 두 번 있으면 `InvalidArgument`다. 필수 의존이 목록에 없는 형식은 Info 한 줄을 남기고 건너뛴다(EI9c2d — [Sparks 출시](../SparksRelease.ko.md) 7.7절).
 - 수집을 `OnEngineStart`에 두는 이유: 게임 실행 파일은 `Engine::Initialize`가 엔진 묶음을 스스로 시작한다(`Engine.cpp` StartEngineGroup). 그래서 설명을 만드는 시점에는 catalog가 아직 없다.
 
 **ERD136 세부.**

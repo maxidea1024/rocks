@@ -7,6 +7,7 @@
 #include <MaterialSchema/SubsurfaceProfileSettings.h>
 #include <Object/AssetId.h>
 #include <RenderData/RenderMaterialDesc.h>
+#include <WorldIntegration/Materials/SpecularProfileRenderData.h>
 #include <WorldIntegration/Materials/ToonProfileRenderData.h>
 
 // 머티리얼 렌더 캐시 항목의 상태·표시 값이다(Docs/Design/Renderer 23.7절 RS0b4b —
@@ -31,6 +32,9 @@ ROCKS_WORLDINTEGRATION_API const char* MaterialRenderStateName(MaterialRenderSta
 // artifact span은 캐시가 잡은 lease가 살린다(RenderMaterialDesc 수명 규칙).
 struct MaterialRenderInfo {
     MaterialRenderState state = MaterialRenderState::Loading;
+    // 판마다 다른 번호다(0은 항목이 없음). desc를 옮겨 만든 것(에디터의 UI 머티리얼 미리보기)이
+    // 새 판인지 안다. 텍스처만 새 판이 되면 그대로다.
+    uint64 version = 0;
     ErrorCode error = ErrorCode::None;
     const render::RenderMaterialDesc* desc = nullptr;
     // desc.textures 칸마다 텍스처 에셋 id다(null이면 텍스처 없음 — 요청 실패 칸 포함). desc와 같은
@@ -58,6 +62,12 @@ struct MaterialRenderInfo {
     Span<const SharedPtr<ToonProfileRenderData>> toonProfiles;
     AssetId toonProfileOverride;
     const SharedPtr<ToonProfileRenderData>* toonProfileOverrideData = nullptr;
+    // 같은 규칙의 specular profile이다(Docs/Design/LayeredSurface 12.3절): desc는
+    // specularProfileCount만 채운다.
+    Span<const AssetId> specularProfileAssets;
+    Span<const SharedPtr<SpecularProfileRenderData>> specularProfiles;
+    AssetId specularProfileOverride;
+    const SharedPtr<SpecularProfileRenderData>* specularProfileOverrideData = nullptr;
     // 후처리 머티리얼(desc->postProcess가 있을 때)의 섞기 재료다(Docs/Design/Renderer 51.9.7절 —
     // PostProcessMaterialBlender). rootMaterial은 사슬 끝의 Material, isInstance는 이 에셋이
     // 인스턴스인가다. baseValues는 desc->parameters 순서의 기반 머티리얼 값이다(인스턴스 override를
@@ -74,6 +84,8 @@ struct MaterialRenderInfo {
     // 가장 나중의 새 판을 보이지 못했는가다(Docs/Design/RocksStrata 50.4절 — 로드·셰이더 실패. 이
     // 값들은 마지막으로 성공한 판이다). 다음 새 판이 보이면 거짓이 된다. 새 판이 없으면 거짓이다.
     bool refreshFailed = false;
+    // 새 판을 준비하고 있다. refreshFailed와 함께 참이면 실패한 판 다음의 판이다.
+    bool isRefreshing = false;
     // 첫 SVT 파라미터의 유효 값이다(FindFirstSparseVolumeTextureParameter — Docs/Design/Renderer
     // 47.5g절 6). 이종 볼륨이 해상도·프레임을 받고 스트리밍을 요청할 SVT다. 파라미터가 없거나 값이
     // null이면 null이다.

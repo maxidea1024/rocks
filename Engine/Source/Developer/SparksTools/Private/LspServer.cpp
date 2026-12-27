@@ -2,11 +2,11 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
-#include <Platform/Path.h>
 #include <SparksCompiler/Diagnostic.h>
 #include <SparksCompiler/Formatter.h>
 #include <SparksTools/LanguageServer.h>
 #include "LspFraming.h"
+#include "LspOut.h"
 #include "LspServer.h"
 #include "LspText.h"
 #include "Workspace.h"
@@ -35,8 +35,8 @@ constexpr int32 LspExitError = 3;
 constexpr usize LspJsonInlineBytes = 1024;
 constexpr usize LspLogInlineBytes = 256;
 constexpr uint32 MaxLspDocuments = 4096;
-constexpr usize LspPathBytes = 4096; // 작업 디렉터리 경로 버퍼
 constexpr int64 LspSyncFull = 1;
+constexpr int64 LspFileChanged = 2; // FileChangeType.Changed(만듦 1·지움 3)
 constexpr int64 LspSeverityError = 1;
 constexpr StringView LspServerName = "sparks-lsp";
 constexpr StringView LspSource = "sparks";
@@ -49,75 +49,6 @@ constexpr StringView LspRangeMessage = "the request needs 'textDocument.uri' and
 constexpr StringView LspQuickFixKind = "quickfix";
 constexpr StringView LspUsage = "usage: sparks-lsp [--stdio] [--schema <folder>]...\n";
 constexpr char LspSortDigitBase = '0';
-
-// JsonWriter 호출의 결과를 버리는 감싸개다 — writer는 첫 오류를 기억하고 Finish가 돌려준다.
-class LspOut final {
-public:
-    explicit LspOut(JsonWriter& writer) noexcept : writer_(writer) {
-    }
-
-    LspOut& Object() noexcept {
-        static_cast<void>(writer_.BeginObject());
-        return *this;
-    }
-
-    LspOut& End() noexcept {
-        static_cast<void>(writer_.EndObject());
-        return *this;
-    }
-
-    LspOut& Array() noexcept {
-        static_cast<void>(writer_.BeginArray());
-        return *this;
-    }
-
-    LspOut& EndArray() noexcept {
-        static_cast<void>(writer_.EndArray());
-        return *this;
-    }
-
-    LspOut& Key(StringView key) noexcept {
-        static_cast<void>(writer_.Key(key));
-        return *this;
-    }
-
-    LspOut& Text(StringView value) noexcept {
-        static_cast<void>(writer_.String(value));
-        return *this;
-    }
-
-    LspOut& Number(int64 value) noexcept {
-        static_cast<void>(writer_.Int64(value));
-        return *this;
-    }
-
-    LspOut& Flag(bool value) noexcept {
-        static_cast<void>(writer_.Bool(value));
-        return *this;
-    }
-
-    LspOut& Null() noexcept {
-        static_cast<void>(writer_.Null());
-        return *this;
-    }
-
-    LspOut& Value(JsonValue value) noexcept {
-        static_cast<void>(writer_.Value(value));
-        return *this;
-    }
-
-    LspOut& Position(LspPosition position) noexcept {
-        return Object()
-            .Key("line")
-            .Number(position.line)
-            .Key("character")
-            .Number(position.character)
-            .End();
-    }
-
-private:
-    JsonWriter& writer_;
-};
 
 // 열린 문서 하나다.
 struct LspDocument {
@@ -207,6 +138,8 @@ private:
     Result<void> Opened(JsonValue params) noexcept;
     Result<void> Changed(JsonValue params) noexcept;
     Result<void> Closed(JsonValue params) noexcept;
+    Result<void> WatchedFilesChanged(JsonValue params) noexcept;
+    Result<bool> IsOpenDocumentSave(JsonValue change) noexcept;
     Result<void> Analyze() noexcept;
     Result<void> Publish() noexcept;
     Result<void> AddRoot(StringView uri) noexcept;
@@ -314,26 +247,9 @@ Result<void> LspServer::AddRoot(StringView uri) noexcept {
 }
 
 Result<void> LspServer::AddSchema(StringView folder, StringView base) noexcept {
-    const bool absolute = folder.StartsWith("/") || folder.StartsWith("\\") ||
-                          (folder.ByteCount() >= 2 && folder.Data()[1] == ':');
     String full(allocator_);
-    if (!absolute) {
-        // 기준이 없으면 작업 디렉터리다. 그것도 못 얻으면 상대 경로 그대로(발행 URI는 틀린다).
-        char working[LspPathBytes];
-        usize bytes = 0;
-        StringView prefix = base;
-        if (prefix.IsEmpty() && platform::GetStandardDirectory(platform::StandardDirectory::Working,
-                                                               working, LspPathBytes, bytes)) {
-            prefix = StringView(working, bytes);
-        }
-
-        if (!prefix.IsEmpty() && (!full.TryAssign(prefix) || !full.TryAppend("/"))) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-    }
-
-    if (!full.TryAppend(folder)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (auto made = LspFullPath(folder, base, full); !made) {
+        return made;
     }
 
     return schemas_.TryPushBack(Move(full));
@@ -521,6 +437,66 @@ Result<void> LspServer::Closed(JsonValue params) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+// 디스크의 파일이 바뀌었다(10.4절 — schema·사전, 다른 도구가 고친 원문). 분석이 디스크를 다시
+// 읽으므로 무엇이 바뀌었는지는 보지 않는다.
+Result<void> LspServer::WatchedFilesChanged(JsonValue params) noexcept {
+    const JsonValue changes = params.IsObject() ? params.Find("changes") : JsonValue();
+    if (!changes.IsValid() || !changes.IsArray()) {
+        Log("'workspace/didChangeWatchedFiles' has no changes; it is ignored");
+        return Result<void>::Success();
+    }
+
+    for (usize at = 0; at < changes.Size(); ++at) {
+        auto saved = IsOpenDocumentSave(changes.At(at));
+        if (!saved) {
+            return Result<void>::Failure(saved.Error());
+        }
+
+        if (!saved.Value()) {
+            return Analyze();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 열린 문서의 내용만 바뀐 항목인지다. 분석은 편집기 내용으로 덮으므로 결과가 같다.
+Result<bool> LspServer::IsOpenDocumentSave(JsonValue change) noexcept {
+    const JsonValue uri = change.IsObject() ? change.Find("uri") : JsonValue();
+    const JsonValue type = change.IsObject() ? change.Find("type") : JsonValue();
+    if (!uri.IsValid() || !uri.IsString() || !type.IsValid() || !type.IsNumber()) {
+        return Result<bool>::Success(false);
+    }
+
+    auto kind = type.TryGetInt64();
+    if (!kind || kind.Value() != LspFileChanged) {
+        return Result<bool>::Success(false);
+    }
+
+    String path(allocator_);
+    auto converted = LspPathFromUri(uri.GetString(), path);
+    if (!converted) {
+        return Result<bool>::Failure(converted.Error());
+    }
+
+    String key(allocator_);
+    if (!converted.Value()) {
+        return Result<bool>::Success(false);
+    }
+
+    if (auto made = LspPathKey(path.View(), key); !made) {
+        return Result<bool>::Failure(made.Error());
+    }
+
+    for (const LspDocument& document : documents_) {
+        if (document.key.View() == key.View()) {
+            return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
 }
 
 Result<bool> LspServer::Build(LspAnalysis& analysis, const LspDocument* replaced,
@@ -1545,6 +1521,10 @@ Result<bool> LspServer::Handle(StringView body) noexcept {
 
         if (name == "textDocument/didClose") {
             return done(Closed(params));
+        }
+
+        if (name == "workspace/didChangeWatchedFiles") {
+            return done(WatchedFilesChanged(params));
         }
 
         return Result<bool>::Success(true); // 모르는 알림·`$/` 알림은 무시한다

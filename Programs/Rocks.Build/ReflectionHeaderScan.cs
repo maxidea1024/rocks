@@ -30,7 +30,7 @@ public static class ReflectionHeaderScan
 {
     // 줄 첫머리 리플렉션 선언 표지다(주석·리터럴·전처리 줄을 지운 텍스트의 한 줄).
     private static readonly Regex Markup = new(@"^[ \t]*ROCKS_(?:(?:CLASS|STRUCT|ENUM|INTERFACE)[ \t]*\(|CONSTANT\b)", RegexOptions.CultureInvariant | RegexOptions.Multiline,
-        TimeSpan.FromSeconds(10));
+        RegexLimits.MatchTimeout);
 
     // 리플렉션 헤더의 확장자다(대소문자를 구분한다 — 플랫폼마다 같은 결과).
     private const string HeaderExtension = ".h";
@@ -64,7 +64,7 @@ public static class ReflectionHeaderScan
 
     // 줄 첫머리 셰이더 파라미터 구조체 표지다(Docs/Design/ShaderSystem 16.2절 SSD49 — 리플렉션 표지와 같은 어휘 판정).
     private static readonly Regex ShaderParameterMarkup = new(@"^[ \t]*ROCKS_SHADER_PARAMETERS[ \t]*\(",
-        RegexOptions.CultureInvariant | RegexOptions.Multiline, TimeSpan.FromSeconds(10));
+        RegexOptions.CultureInvariant | RegexOptions.Multiline, RegexLimits.MatchTimeout);
 
     /// <summary>text(헤더 원문)에 셰이더 파라미터 구조체 표지(ROCKS_SHADER_PARAMETERS)가 있는가다. 판정 규칙은 <see cref="HasMarkup"/>와 같다.</summary>
     public static bool HasShaderParameterMarkup(string text) =>

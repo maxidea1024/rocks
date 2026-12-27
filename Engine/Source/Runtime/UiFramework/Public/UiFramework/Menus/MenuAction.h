@@ -33,6 +33,9 @@ struct MenuAction {
     // 아이콘이 없으면 겹침도 그리지 않는다.
     VectorImageKey overlayIcon{};
     ColorRef overlayColor{ColorSource::Foreground};
+    // 고른 뒤에도 메뉴를 열어 둔다. 한 번에 여러 개를 켜고 끄는 메뉴에 쓴다(UE
+    // bShouldCloseWindowAfterMenuSelection의 반대). 하위 메뉴 항목에는 뜻이 없다.
+    bool keepsMenuOpen = false;
 };
 
 } // namespace rocks::ui

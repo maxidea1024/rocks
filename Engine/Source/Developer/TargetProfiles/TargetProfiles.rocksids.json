@@ -122,6 +122,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ShaderSettings::rayHitMaterials",
+      "id": "d27ba58d1c744e778edc61d567b4f25a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TargetProfile::audioCook",
       "id": "0b875976bfb241f3ae13df05a190fa30",
       "aliases": [],
@@ -152,6 +159,13 @@
       "kind": "field",
       "name": "rocks::TargetProfile::graphicsBackends",
       "id": "0bc70649c69c43fdb9546944e6cfd7cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::hardDependencyBudgetKb",
+      "id": "5c0e7d1b93f846a28e61b7d4f20a935e",
       "aliases": [],
       "retired": false
     },

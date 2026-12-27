@@ -768,14 +768,16 @@ TEST(LightBakeSession_GroupsAtlasesByStreamingCell) {
     World& world = scene.GetWorld();
     LevelStreamingOwners owners(scene.env.allocator);
     REQUIRE(ListLevelStreamingOwners(scene.env.allocator, world, scene.mainLevel,
-                                     scene.service.Packages(), owners));
+                                     scene.service.Packages(), LevelStreamingRowSource::World,
+                                     owners));
     REQUIRE(owners.actors.Count() > 1);
     // 그 가운데 하나를 배치가 펼친 Actor로 만든다.
     const Guid placedActor = FirstCellActor(owners);
     ScenePlacement placement(scene);
     REQUIRE(placement.Place(world.FindActorByEntityId(placedActor)));
     REQUIRE(ListLevelStreamingOwners(scene.env.allocator, world, scene.mainLevel,
-                                     scene.service.Packages(), owners));
+                                     scene.service.Packages(), LevelStreamingRowSource::World,
+                                     owners));
     REQUIRE((owners.placements.Find(ScenePlacement::Instance) != nullptr &&
              owners.actors.Find(placedActor) == nullptr));
     LightBakeSession session;

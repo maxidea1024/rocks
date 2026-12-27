@@ -35,6 +35,15 @@ Result<void> DirectionalLightComponent::SetLightSourceSoftAngle(float degrees) n
                            "lightSourceSoftAngle");
 }
 
+Result<void> DirectionalLightComponent::SetShadowSourceAngleFactor(float factor) noexcept {
+    if (!component_checks::NonNegative(factor)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(&DirectionalLightComponent::AssignShadowSourceAngleFactor, factor,
+                           "shadowSourceAngleFactor");
+}
+
 Result<void> DirectionalLightComponent::SetShadowAmount(float amount) noexcept {
     if (!component_checks::InRange(amount, 0.0f, 1.0f)) {
         return component_checks::Invalid();
@@ -305,6 +314,10 @@ Result<void> DirectionalLightComponent::SettleEditedField(Guid field) noexcept {
 
     if (field == Type::NotifyId<&DirectionalLightComponent::lightSourceSoftAngle_>()) {
         return AssignLightSourceSoftAngle(math::Max(lightSourceSoftAngle_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&DirectionalLightComponent::shadowSourceAngleFactor_>()) {
+        return AssignShadowSourceAngleFactor(math::Max(shadowSourceAngleFactor_, 0.0f));
     }
 
     if (field == Type::NotifyId<&DirectionalLightComponent::dynamicShadowDistanceMovableLight_>()) {

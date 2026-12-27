@@ -31,6 +31,7 @@
 // STATIC_MESH_PARTICLE이 1이면 mesh 입자다(PlumeMesh — Renderer 53.13c절 FU13c). instance 번호는 입자이고, 메시 →
 // 월드 변환은 입자마다 만든 값(MaterialPassParticle.transform)이다. 물체는 레코드가 정한 GPU Scene 행 하나다.
 // STATIC_MESH_POLYTE가 1이면 픽셀 셰이더가 정점 셋을 이 함수들로 계산해 스스로 보간한다(PolyteVertexInput.rsh).
+// pass가 VERTEX_INPUT_INTERPOLATES를 1로 정의해도 그 보간 함수 VertexInputInterpolate가 있다(RayTracing/RayOpacity.rsf).
 // 첫 include(VERTEX_INPUT_DECLARE_SUPPLY)는 공급 기능만 정한다 — 이 정점 입력은 더하는 기능이 없다(53.13절 4.2).
 #if !defined(VERTEX_INPUT_DECLARE_SUPPLY)
 #pragma once
@@ -49,6 +50,10 @@
 
 #ifndef STATIC_MESH_POLYTE
 #define STATIC_MESH_POLYTE 0
+#endif
+
+#ifndef VERTEX_INPUT_INTERPOLATES
+#define VERTEX_INPUT_INTERPOLATES STATIC_MESH_POLYTE
 #endif
 
 #define STATIC_MESH_POSITION_ONLY VERTEX_INPUT_POSITION_ONLY
@@ -412,7 +417,7 @@ float3 VertexInputGetPreviousPosition(VertexInputVaryings varyings) {
 }
 #endif
 
-#if STATIC_MESH_POLYTE
+#if VERTEX_INPUT_INTERPOLATES
 // 정점 셋의 값을 무게(합 1)로 보간한다. position은 호출자가 채운다.
 VertexInputVaryings VertexInputInterpolate(VertexInputVaryings vertices[3], float3 weights) {
     VertexInputVaryings varyings = vertices[0];

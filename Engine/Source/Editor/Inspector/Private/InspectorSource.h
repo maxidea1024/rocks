@@ -210,6 +210,9 @@ public:
     bool CanWrite(uint64 key) const noexcept;
     Result<CommandResult> WriteField(uint64 key, const FieldValue& value) noexcept;
     Result<void> ReadEachField(uint64 key, Array<FieldValue>& out) const noexcept;
+    // key 행의 대상 객체마다 path를 풀어 읽는다(규칙은 FieldHandle::ReadTarget 주석).
+    Result<InspectorValueState> ReadTarget(uint64 key, StringView path,
+                                           FieldValue& out) const noexcept;
     Result<CommandResult> WriteText(uint64 key, Span<const TextEditRequest> requests) noexcept;
     Result<CommandResult> BeginDrag(uint64 key) noexcept;
     Result<CommandResult> StepDrag(uint64 key, const FieldValue& value, bool commit) noexcept;

@@ -19,6 +19,9 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/TerrainVoxelDraw.h>
+#include <Renderer/TerrainVoxelPatch.h>
+#include <Renderer/TerrainVoxelTracker.h>
 #include <Renderer/VoxelConeTracing.h>
 #include <Renderer/VoxelRelightQueue.h>
 
@@ -37,6 +40,8 @@ class Device;
 //   render::AddVoxelClearBricksPass(graph, cache, engineSet, shaders, atlas, origins, &failures);
 //   render::AddVoxelizeOpacityPass(graph, cache, engineSet, shaders, atlas, sections, &failures);
 namespace rocks::render {
+
+class RenderScene;
 
 // brick atlas(r = opacity — 36.2절)와 페이지 표(brick 번호 또는 VoxelNoBrick)의 형식이다.
 inline constexpr graphics::PixelFormat VoxelBrickAtlasFormat = graphics::PixelFormat::RGBA8Unorm;
@@ -82,7 +87,7 @@ struct VoxelizeSection {
 };
 
 // 장면 행 하나를 마지막으로 voxel화 대상에 넣은 값이다(36.5절 VC2b — 이동·삭제·재질 변경 때 옛
-// 상자를 dirty로 둔다). 행의 DirtyFrame이 올라도 이 값이 같으면(직전 이동의 이전 변환 맞춤 등) 다시
+// 상자를 dirty로 둔다). 행이 다시 올라가도 이 값이 같으면(직전 이동의 이전 변환 맞춤 등) 다시
 // 만들지 않는다.
 struct VoxelRowState {
     VoxelBounds bounds;
@@ -95,13 +100,21 @@ struct VoxelRowState {
     bool movable = false;
 };
 
+// 장면 행의 지금 값이다. voxel화하지 않는 행(없음, 숨김, depth 항목 없음)이면 tracked가 거짓이다.
+ROCKS_RENDERER_API VoxelRowState MakeVoxelRowState(const RenderScene& scene, uint32 row) noexcept;
+
+// 두 값의 voxel이 같은가다(경계는 변환과 메시를 따르므로 견주지 않는다).
+ROCKS_RENDERER_API bool SameVoxelRow(const VoxelRowState& a, const VoxelRowState& b) noexcept;
+
 // VoxelConeTracing을 요청한 view 하나의 렌더러 상태다(36.5절 VC2b — RendererGpu가 장면마다 둔다).
 // atlas·페이지 표는 export handle이다(다음 프레임에 import해 이어 쓴다).
 struct VoxelConeTracingViewState {
     explicit VoxelConeTracingViewState(Allocator& allocator) noexcept
         : clipmap(allocator), moving(allocator), rows(allocator), updates(allocator),
           movingUpdates(allocator), occupied(allocator), movingOccupied(allocator),
-          sections(allocator), origins(allocator), injectedLights(allocator), relight(allocator) {
+          sections(allocator), origins(allocator), injectedLights(allocator), relight(allocator),
+          terrain(allocator), terrainReady(allocator), terrainPatches(allocator),
+          terrainDraws(allocator) {
     }
 
     ViewId view;
@@ -174,6 +187,16 @@ struct VoxelConeTracingViewState {
     bool sunActive = false;
     uint64 sunInvalidation = 0;
     VoxelSunLevel sunWorld[VoxelMaxLevels];
+    // 지형의 점유·바뀜(45.2.12절 TNR1d3b)과 행마다 그릴 자료가 준비됐는가(레코드가 있고 heightmap이
+    // Ready)다.
+    TerrainVoxelTracker terrain;
+    Array<uint8> terrainReady;
+    // 태양 그림자 맵을 다시 읽어야 할 만큼 지형이 바뀌었는가다(준비된 행이 달라짐·표면이나 머티리얼
+    // 구조가 바뀜 — 45.2.12절 TNR1d3c). 주입이 읽고 지운다.
+    bool terrainShadowChanged = false;
+    // 프레임마다 다시 쓰는 작업 목록이다(TNR1d3c — 갱신 페이지와 겹친 지형 조각).
+    Array<TerrainVoxelPatch> terrainPatches;
+    Array<TerrainVoxelDraw> terrainDraws;
 };
 
 // 열린 재질 모으기 CS다(36.4b절 VC4a).

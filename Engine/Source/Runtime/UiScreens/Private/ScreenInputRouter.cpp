@@ -432,6 +432,11 @@ Result<bool> ScreenInputRouter::RouteUnhandled(const input::InputEvent& event) n
     return RouteImpl(event, false);
 }
 
+bool ScreenInputRouter::BlocksGameInput() const noexcept {
+    const auto mode = screens_.InputConfig().mode;
+    return mode != ScreenInputMode::Game && (mode == ScreenInputMode::Menu || screens_.IsModal());
+}
+
 Result<bool> ScreenInputRouter::RouteImpl(const input::InputEvent& event, bool routeUi) noexcept {
     if (routing_) {
         return Result<bool>::Failure(ErrorCode::Busy);
@@ -452,9 +457,8 @@ Result<bool> ScreenInputRouter::RouteImpl(const input::InputEvent& event, bool r
     }
 
     using input::InputEventType;
-    const auto mode = screens_.InputConfig().mode;
-    const bool allowUi = mode != ScreenInputMode::Game;
-    const bool block = allowUi && (mode == ScreenInputMode::Menu || screens_.IsModal());
+    const bool allowUi = screens_.InputConfig().mode != ScreenInputMode::Game;
+    const bool block = BlocksGameInput();
     if (event.type == InputEventType::FocusLost) {
         for (usize i = 0; i < input::MaxGamepads; ++i) {
             pads_[i] = {};

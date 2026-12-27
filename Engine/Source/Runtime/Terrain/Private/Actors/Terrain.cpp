@@ -12,6 +12,7 @@ Terrain::Terrain(Allocator& allocator) noexcept
       editLayers(allocator)
 #endif
 {
+    SetDefaultSpatiallyLoaded(false);
 }
 
 Terrain::~Terrain() noexcept = default;

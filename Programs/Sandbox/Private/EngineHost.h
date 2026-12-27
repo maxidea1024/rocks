@@ -4,6 +4,7 @@
 #include "SandboxShowcase.h"
 #include "SandboxSky.h"
 #include "ScreenHost.h"
+#include "StreamingCellsView.h"
 
 #include <Base/Guid.h>
 #include <Core/Math/Transform.h>
@@ -27,7 +28,7 @@ struct EnginePadInjection {
 // `--inject-pad-after-hud-ready`를 받는 횟수다.
 inline constexpr rocks::usize MaxEnginePadInjections = 16;
 
-// 실행 이름이다(모듈 이름 — Game 타깃 `Sandbox`, 원천 모드 Program 타깃 `SandboxSource`).
+// 실행 이름이다(모듈 이름 — Game 타깃 `Sandbox`, 소스 모드 Program 타깃 `SandboxSource`).
 // 충돌 보고 프로그램 이름·로그 호스트 이름·시작 단계 보정 대상 이름이 이것이라 두 실행의 값이
 // 섞이지 않는다(Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md 39.3절 3).
 inline constexpr const char* SandboxProgramName = ROCKS_MODULE_NAME_TEXT;
@@ -40,6 +41,9 @@ struct EngineHostOptions {
     // 창을 열고 키보드·마우스·게임패드 입력을 첫 LocalPlayer로 넘긴다(Docs/Design/EngineRuntime
     // 21.5절). 실제 시간 delta로 돈다.
     bool window = false;
+    // 창의 client 영역 크기(픽셀)다(`--window-size <W>x<H>`).
+    rocks::uint32 windowWidth = 1280;
+    rocks::uint32 windowHeight = 720;
     // 카메라 앞에 자기 재질 슬롯으로 표시할 쿠킹된 정적 메시다.
     rocks::Guid previewMesh{};
     rocks::Transform previewPlacement{rocks::Quatd::Identity(), {400, 0, 0}, rocks::Vec3d::One()};
@@ -59,7 +63,15 @@ struct EngineHostOptions {
     // captureAfterHudReady가 있으면 HUD 표시줄이 준비된 프레임에 연다(패드 주입과 기준 프레임이
     // 같다). 글꼴이나 쿠킹의 견본이 없으면 실행 실패다. hud가 참이어야 한다.
     SandboxConversationKind conversation = SandboxConversationKind::None;
-    // 기본 맵 대신 채울 쇼케이스다(`--showcase <name>` — Docs/Design/MaterialSystem 20장).
+    // 기본 맵에 월드 패널 견본을 놓고 커서를 보인다(`--world-panel` — Docs/Design/UiToolkit/
+    // 53-Ut6Completion/53.11-Uh6Design.ko.md 53.11.7절 UH6e4). captureAfterHudReady의 준비는 패널이
+    // 장면에 보일 때까지 기다린다. hud가 참이어야 한다.
+    bool worldPanel = false;
+    // 시험용: 준비 프레임 뒤에 마우스로 패널의 단추를 한 번 누른다(`--press-world-panel`).
+    // worldPanel과 captureAfterHudReady가 있어야 한다.
+    bool pressWorldPanel = false;
+    // 기본 맵 대신 채울 쇼케이스다(`--showcase <name>` — Docs/Design/MaterialSystem 20장, 지형
+    // 장면은 Docs/Design/Terrain 14.7.4절과 14.7.5절).
     SandboxShowcase showcase = SandboxShowcase::None;
     // 기본 맵 대신 여는 쿠킹한 레벨 패키지의 경로다(`--map /Game/Maps/<이름>` — Docs/Design/
     // EngineRuntime 21.5절). null이면 기본 맵이다. 쇼케이스·하늘·미리보기 메시·소스 모드와 같이
@@ -70,18 +82,22 @@ struct EngineHostOptions {
     // 이 전시물(머티리얼 이름 — 예 MI_WaterClear) 앞에서 시작한다(`--showcase-focus <name>` —
     // Docs/Design/MaterialSystem 20.23절). null이면 전경 시작점이다. 문자열은 명령줄 인자 수명이다.
     const char* showcaseFocus = nullptr;
+    // 시험용: 그 전시물의 구체를 런타임 머티리얼로 바꿔 초록으로 칠한다(`--showcase-focus-recolor`
+    // — Docs/Design/Terrain 14.4.2절 TNR1c2). 파라미터 BaseColor가 있는 전시물만 색이 바뀐다.
+    bool showcaseRecolor = false;
     // 하늘 구성이다(`--sky hdri|atmosphere` — Docs/Design/Renderer 28.10.2절).
     SandboxSky sky = SandboxSky::Atmosphere;
     // 시험용: 창 모드도 실제 시간 대신 고정 프레임 시간(1/60초)으로 돈다(`--fixed-frame-delta` —
-    // 자동 노출·Time 머티리얼이 프레임 수로만 정해져 capture가 기계 속도에 흔들리지 않게).
+    // 자동 노출·Time 머티리얼이 프레임 수로만 정해져 capture가 기계 속도에 흔들리지 않게). 게임
+    // HUD의 UI 시계도 같은 시간으로 흐른다.
     bool fixedFrameDelta = false;
     // Engine branch 설정 파일(JSON)이다. 엔진 층 파일 다음 Project 층으로 읽는다(log.*는 "Settings"
     // 섹션). null이면 읽지 않는다.
     const char* configPath = nullptr;
     // trace 파일 경로다(`--trace-file <path>`, trace.file 명령과 같다). null이면 열지 않는다.
     const char* traceFile = nullptr;
-    // 명령줄 `--set=<target>=<value>`·`--trace=<목록>`·`--culture=<태그>` 인자다(나온 순서). 실행
-    // 동안 빌린다.
+    // 명령줄 `--set=<target>=<value>`·`--trace=<목록>`·`--culture=<태그>`·`--format-culture=<태그>`
+    // 인자다(나온 순서). 실행 동안 빌린다.
     rocks::Span<const rocks::StringView> arguments{};
     // 시험용: 0이 아니면 이 번째 PumpEvents에서 launch::RequestTermination()을 부른다(Ctrl-C
     // 처리기가 남기는 것과 같은 표시). 종료 요청 다리가 그 표시를 보고 정상 종료로 잇는지 확인한다.
@@ -122,7 +138,7 @@ struct EngineHostOptions {
     rocks::uint64 captureFrame = 0;
     // 0이 아니면 쇼케이스 머티리얼 셰이더 공급이 가라앉은 프레임 S의 이 수만큼 뒤(S + K)에
     // capture하고 S + K + 1에서 끝낸다(`--capture-after-supply K` — Docs/Design/MaterialSystem
-    // 11.6절 MDS-4). 원천 모드(editorSourceProject)·쇼케이스·capturePath·창·frames가 있어야
+    // 11.6절 MDS-4). 소스 모드(editorSourceProject)·쇼케이스·capturePath·창·frames가 있어야
     // 하고 captureFrame과 같이 쓰지 않는다(Main이 확인한다). frames는 상한이다 — 그 전에 끝나거나
     // 판정할 수 없거나(장면 연결·머티리얼 없음) 실패한 머티리얼이 있으면 실행 실패(1)다.
     rocks::uint64 captureAfterSupply = 0;
@@ -138,6 +154,11 @@ struct EngineHostOptions {
     // 바꾸지 않는다. capturePath·창·frames가 있어야 하고 다른 캡처 프레임과 같이 쓰지 않는다(Main이
     // 확인한다). frames는 상한이다 — 그 전에 준비되지 않거나 capture 전에 끝나면 실행 실패(1)다.
     rocks::uint64 captureAfterSceneReady = 0;
+    // None이 아니면 장면이 준비된 뒤 스트리밍 셀을 내리거나 내렸다가 다시 올리고, 그때부터 K 프레임
+    // 뒤에 capture한다(`--streaming-cells unloaded|reloaded` — Docs/Design/Ignis 14.17.9절).
+    // captureAfterSceneReady가 있어야 한다(Main이 확인한다). 셀을 내리거나 올리지 못하면 실행
+    // 실패(1)다.
+    StreamingCellsView streamingCells = StreamingCellsView::None;
     // 시험용 패드 주입이다(앞 padInjectionCount개 — frame이 2 이상씩 오른다. captureAfterHudReady가
     // 있어야 한다 — Main이 확인한다).
     EnginePadInjection padInjections[MaxEnginePadInjections] = {};
@@ -147,10 +168,10 @@ struct EngineHostOptions {
     // GameInstance 액션 이름 사전·호스트 설정 문맥)을 쓰고 엔진을 끝낸다(종료 코드 0, 실패 1).
     // Release에는 내보내기 모듈(Developer)이 없어 실패다.
     const char* exportSparksDictionaryPath = nullptr;
-    // 에디터 에셋 원천 모드의 프로젝트 디렉터리다(`--editor-source=<dir>` —
+    // 에디터 에셋 소스 모드의 프로젝트 디렉터리다(`--editor-source=<dir>` —
     // Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md 39.3절 3, SandboxSource 타깃
-    // 비출시 빌드만). null이 아니면 Engine 전에 프로젝트 세션과 원천 호스트를 열고 EngineAssets가
-    // 원천에서 읽는다(쿠킹 루트를 쓰지 않는다). 시작 실패는 종료 1이다. 문자열은 명령줄 인자
+    // 비출시 빌드만). null이 아니면 Engine 전에 프로젝트 세션과 소스 호스트를 열고 EngineAssets가
+    // 소스에서 읽는다(쿠킹 루트를 쓰지 않는다). 시작 실패는 종료 1이다. 문자열은 명령줄 인자
     // 수명이다.
     const char* editorSourceProject = nullptr;
 };

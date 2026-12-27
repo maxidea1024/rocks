@@ -15,7 +15,7 @@ struct HitProxyVaryings {
 };
 
 HitProxyVaryings HitProxyVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
-    const uint instanceIndex = GpuSceneInstanceIndex(instanceId);
+    const uint instanceIndex = GetVertexInputInstanceIndex(instanceId);
     const GpuSceneInstance instance = LoadGpuSceneInstance(instanceIndex);
     HitProxyVaryings varyings;
     varyings.position =
@@ -24,10 +24,10 @@ HitProxyVaryings HitProxyVertex(VertexInputAttributes input, uint instanceId : S
     return varyings;
 }
 
-float4 HitProxyPixel(HitProxyVaryings varyings) : SV_Target0 {
-    return EditorHitProxyColor(varyings.instanceIndex);
+EditorHitProxyTargets HitProxyPixel(HitProxyVaryings varyings) {
+    return EditorHitProxyOutput(varyings.instanceIndex, MeshDraw.drawFlags >> EditorPickDrawSectionShift);
 }
 
 float4 EditorSelectionPixel(HitProxyVaryings varyings) : SV_Target0 {
-    return EditorSelectionCodeColor(varyings.instanceIndex, GpuSceneInstanceFlags(varyings.instanceIndex));
+    return EditorSelectionCodeColor(GpuSceneInstanceFlags(varyings.instanceIndex));
 }

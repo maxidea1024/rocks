@@ -2403,7 +2403,78 @@ TEST(UiWorld_GameInputFilterTouchFollowsOwner) {
     CHECK(pass(InputEvent::TouchBegan(1, OutsideTarget, OutsideTarget)));
     CHECK(pass(InputEvent::TouchMoved(1, InsideTarget, InsideTarget)));
     CHECK(pass(InputEvent::TouchEnded(1, InsideTarget, InsideTarget)));
+
+    // UI가 가진 손가락은 게임의 제스처에 들지 않는다(TouchInput 5.2절): 두 손가락이 닿아도 게임이
+    // 보는 손가락은 하나라 Pinch가 없다.
+    const InputEvent both[] = {InputEvent::TouchBegan(0, InsideTarget, InsideTarget),
+                               InputEvent::TouchBegan(1, OutsideTarget, OutsideTarget)};
+    toGame.Clear();
+    CHECK(
+        filter.Filter(*fixture.client, fixture.viewport, Span<const InputEvent>(both, 2), toGame));
+    input::InputState game;
+    game.BeginFrame(toGame.View());
+    input::TouchGestureRecognizer recognizer;
+    constexpr float GestureFrameSeconds = 0.05f;
+    recognizer.Update(game, GestureFrameSeconds);
+    CHECK(game.TouchCount() == 1 && !recognizer.Gesture(input::TouchGesture::Pinch).active);
+    CHECK(!pass(InputEvent::TouchEnded(0, InsideTarget, InsideTarget)));
+    CHECK(pass(InputEvent::TouchEnded(1, OutsideTarget, OutsideTarget)));
     CHECK(fixture.viewport.PlayerLayer(player)->RemoveChild(*target.Value()));
+}
+
+// 커서가 World 위에 있는지다(TouchInput 5.5절): 자리를 모름, 화면 UI, 창 나감, 손가락과 섞임, 커서
+// 숨김, 숨기고 끄는 동안.
+TEST(UiWorld_GameViewportTellsWhetherTheCursorIsOverTheWorld) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto& viewport = fixture.viewport;
+    const ObjectHandle player = fixture.Player(0);
+    REQUIRE(fixture.SetMode(player, InputModeGameAndUi{}));
+    REQUIRE(viewport.SetPlayerCursor(player, true, true));
+    auto target = fixture.PlaceTarget(player);
+    REQUIRE(target);
+    using input::InputEvent;
+    const auto route = [&](const InputEvent& event) noexcept {
+        (void)RouteOf(viewport, player, event);
+    };
+    InputEvent leave;
+    leave.type = input::InputEventType::MouseLeave;
+
+    CHECK(!viewport.IsCursorOverWorld());
+    route(InputEvent::MouseMove(OutsideTarget, OutsideTarget));
+    CHECK(viewport.IsCursorOverWorld());
+    route(InputEvent::MouseMove(InsideTarget, InsideTarget));
+    CHECK(!viewport.IsCursorOverWorld());
+
+    // 손가락은 마우스 커서의 자리를 바꾸지 않는다.
+    route(InputEvent::TouchBegan(0, OutsideTarget, OutsideTarget));
+    CHECK(!viewport.IsCursorOverWorld());
+    route(InputEvent::TouchEnded(0, OutsideTarget, OutsideTarget));
+    route(InputEvent::MouseMove(OutsideTarget, OutsideTarget));
+    route(InputEvent::TouchBegan(0, InsideTarget, InsideTarget));
+    CHECK(viewport.IsCursorOverWorld());
+    route(InputEvent::TouchEnded(0, InsideTarget, InsideTarget));
+
+    CHECK(viewport.NoteWindowEvent(player, leave));
+    CHECK(!viewport.IsCursorOverWorld());
+    route(InputEvent::MouseMove(OutsideTarget, OutsideTarget));
+    CHECK(viewport.IsCursorOverWorld());
+
+    // 눌러 끄느라 커서를 숨긴 동안은 누른 자리로 답한다.
+    route(MouseEvent(input::InputEventType::MouseDown, OutsideTarget, input::MouseButton::Left));
+    REQUIRE(viewport.IsCaptured());
+    CHECK(viewport.IsCursorOverWorld());
+    route(MouseEvent(input::InputEventType::MouseUp, OutsideTarget, input::MouseButton::Left));
+    CHECK(viewport.IsCursorOverWorld());
+
+    // PlayerController가 커서를 숨기면 가리키는 것이 없다.
+    // UI focus가 남아 있으면 커서가 보이므로(CursorShown) 비운다.
+    REQUIRE(viewport.SetPlayerCursor(player, true, false));
+    REQUIRE(viewport.ClearUserFocus(player));
+    CHECK(!viewport.IsCursorOverWorld());
+    CHECK(viewport.PlayerLayer(player)->RemoveChild(*target.Value()));
 }
 
 // UG2b 리뷰 M1: UI 처리기가 다른 플레이어를 지워도 거르기는 플레이어를 다시 모아 지운 플레이어의
@@ -2571,7 +2642,7 @@ bool ScreenActionSetContext(ViewportFixture& fixture, ObjectHandle player, Span<
             auto changed = input.HasContext(ScreenActionContextId)
                                ? input.UpdateContext(Move(bundle))
                                : input.AddContext(Move(bundle), 0);
-            applied = changed && input.ApplyPendingChanges(input::InputState{}, 0);
+            applied = changed && input.ApplyPendingChanges(input::InputState{}, 0, nullptr);
         });
     });
     return applied;
@@ -2806,7 +2877,7 @@ bool ScreenInfoSetContext(ViewportFixture& fixture, ObjectHandle player,
         input::PlayerActionInput& input = pc.ActionInput();
         auto changed = input.HasContext(ScreenInfoContextId) ? input.UpdateContext(Move(bundle))
                                                              : input.AddContext(Move(bundle), 0);
-        return changed && input.ApplyPendingChanges(input::InputState{}, 0);
+        return changed && input.ApplyPendingChanges(input::InputState{}, 0, nullptr);
     });
 }
 
@@ -4412,8 +4483,8 @@ bool ScreenMappingRebuild(ViewportFixture& fixture, ObjectHandle player) noexcep
         }
 
         (void)world->With<PlayerController>(controller, [&](PlayerController& pc) noexcept {
-            rebuilt =
-                static_cast<bool>(pc.ActionInput().ApplyPendingChanges(input::InputState{}, 0));
+            rebuilt = static_cast<bool>(
+                pc.ActionInput().ApplyPendingChanges(input::InputState{}, 0, nullptr));
         });
     });
     return rebuilt;

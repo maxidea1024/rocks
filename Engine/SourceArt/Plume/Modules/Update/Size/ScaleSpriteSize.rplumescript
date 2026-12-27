@@ -25,7 +25,7 @@
     "variables": [
       {
         "name": "Module.Uniform Curve Sprite Scale",
-        "type": "dataPort",
+        "type": "CurvePort",
         "defaultMode": "Custom"
       },
       {
@@ -36,7 +36,7 @@
       },
       {
         "name": "Module.Non-Uniform Curve Sprite Scale",
-        "type": "dataPort",
+        "type": "Vector2CurvePort",
         "defaultMode": "Custom"
       },
       {
@@ -50,6 +50,119 @@
         "type": "vec2",
         "defaultMode": "Binding",
         "defaultBinding": "Particles.Initial.SpriteSize"
+      }
+    ],
+    "portDefaults": [
+      {
+        "node": "b4d96c34-bc1a-56be-af7a-3835711fd292",
+        "class": "CurvePort",
+        "properties": {
+          "useLut": true,
+          "optimizeLut": true,
+          "overrideOptimizeThreshold": false,
+          "optimizeThreshold": 0.009999999776482582,
+          "exposeCurve": false,
+          "exposedName": "Float Curve",
+          "curve": {
+            "keys": [
+              {
+                "time": 0.0,
+                "value": 0.0,
+                "interp": "Linear",
+                "tangentMode": "User",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              },
+              {
+                "time": 1.0,
+                "value": 1.0,
+                "interp": "Linear",
+                "tangentMode": "User",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              }
+            ],
+            "defaultValue": null,
+            "preExtrapolation": "Constant",
+            "postExtrapolation": "Constant"
+          }
+        }
+      },
+      {
+        "node": "ad508cb4-d38e-519f-92af-2594a86026e0",
+        "class": "Vector2CurvePort",
+        "properties": {
+          "useLut": true,
+          "optimizeLut": true,
+          "overrideOptimizeThreshold": false,
+          "optimizeThreshold": 0.009999999776482582,
+          "exposeCurve": false,
+          "exposedName": "Vector2 Curve",
+          "xCurve": {
+            "keys": [
+              {
+                "time": 0.0,
+                "value": 0.0,
+                "interp": "Linear",
+                "tangentMode": "User",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              },
+              {
+                "time": 1.0,
+                "value": 1.0,
+                "interp": "Linear",
+                "tangentMode": "User",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              }
+            ],
+            "defaultValue": null,
+            "preExtrapolation": "Constant",
+            "postExtrapolation": "Constant"
+          },
+          "yCurve": {
+            "keys": [
+              {
+                "time": 0.0,
+                "value": 0.0,
+                "interp": "Linear",
+                "tangentMode": "User",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              },
+              {
+                "time": 1.0,
+                "value": 1.0,
+                "interp": "Linear",
+                "tangentMode": "User",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              }
+            ],
+            "defaultValue": null,
+            "preExtrapolation": "Constant",
+            "postExtrapolation": "Constant"
+          }
+        }
       }
     ]
   },
@@ -316,7 +429,7 @@
                   },
                   {
                     "name": "Module.Uniform Curve Sprite Scale",
-                    "type": "dataPort",
+                    "type": "CurvePort",
                     "isStatic": false
                   },
                   {
@@ -433,12 +546,12 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "SampleCurve",
-                "portType": "Curve",
+                "portType": "CurvePort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
                     "name": "Curve",
-                    "type": "dataPort",
+                    "type": "CurvePort",
                     "isStatic": false
                   },
                   {
@@ -472,7 +585,7 @@
                 "canAutoBind": false,
                 "hidden": true,
                 "name": "UniformCurve",
-                "type": "dataPort",
+                "type": "CurvePort",
                 "defaultValue": "",
                 "callSortPriority": 2,
                 "isStatic": false,
@@ -638,7 +751,7 @@
                   },
                   {
                     "name": "Module.Non-Uniform Curve Sprite Scale",
-                    "type": "dataPort",
+                    "type": "Vector2CurvePort",
                     "isStatic": false
                   },
                   {
@@ -750,12 +863,12 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "SampleVector2DCurve",
-                "portType": "Vector2DCurve",
+                "portType": "Vector2CurvePort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
                     "name": "Vector2DCurve",
-                    "type": "dataPort",
+                    "type": "Vector2CurvePort",
                     "isStatic": false
                   },
                   {
@@ -805,7 +918,7 @@
                 "canAutoBind": false,
                 "hidden": true,
                 "name": "NonUniformCurve",
-                "type": "dataPort",
+                "type": "Vector2CurvePort",
                 "defaultValue": "",
                 "callSortPriority": 3,
                 "isStatic": false,

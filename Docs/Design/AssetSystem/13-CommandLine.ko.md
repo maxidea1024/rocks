@@ -23,12 +23,13 @@ asset-alias-remove <옛 path>   (경로 마운트의 표, /Engine은 엔진 쓰�
 asset-alias-prune [--mount=Game|Engine]   (기본 /Game 표만 — 엔진 표는 --mount=Engine일 때만)
 asset-orphans-list
 asset-orphans-delete <path>
-asset-cook --profile=<id> [<path>…] [--verify-nuggets] [--verify-nuggets-source=local|remote] [--json] [--sparks-program=<목록>]   (--sparks-program: 프로젝트 Sparks 프로그램 목록 — 레벨의 Sparks 클래스를 등록만 하고 묶어 쿠킹한다, 상대 경로는 작업 디렉터리 기준, --engine과 함께면·Sparks 쿠킹 준비가 없는 호스트면 사용법 오류 — ScriptRuntime 38-EI6f3b.ko.md 32.129절 b2-D10)
+asset-cook --profile=<id> [<path>…] [--verify-nuggets] [--verify-nuggets-source=local|remote] [--json] [--sparks-program=<목록>]   (--sparks-program: 프로젝트 Sparks 프로그램 목록. 타깃마다 하나씩 여러 번 줄 수 있다 — 레벨의 Sparks 클래스를 등록만 하고, 프로그램마다 `.sparkpack`을 함께 쿠킹한다(SparksRelease 4절), 상대 경로는 작업 디렉터리 기준, --engine과 함께면·Sparks 쿠킹 준비가 없는 호스트면 사용법 오류 — ScriptRuntime 38-EI6f3b.ko.md 32.129절 b2-D10)
 asset-cook --engine --profile=<id> [--verify-nuggets] [--json] [--wait=<초>]   (A4f·EC2 — 프로젝트 없이 엔진 전용 배치로: 엔진 필수 에셋(Engine/Config/EngineContent.json5)과 Engine·Project 셰이더 라이브러리, 쿠킹 루트 Engine/Saved/Cooked/<id>, 잠금은 Engine/Intermediate 에셋 DB 잠금 → Engine/Saved/Locks/Cooked-<id>.lock, --project·경로 인자와 함께 쓰면 사용법 오류 — 10.3절 7항·10.4절)
 asset-load-cooked --profile=<id> [<AssetId|경로 힌트>] [--project=<dir> | --engine] [--verify-sidecars]   (--engine: 엔진 쿠킹 루트 — 10.4절)
 ui-sample-content [--replace]   (견본 위젯 에셋 /Game/Ui/W_SandboxHud — 정의는 UiToolkit 51.5절 "Sandbox HUD", UiSampleContent 모듈)
 ui-inventory-content [--replace]   (견본 inventory 화면 /Game/Ui/W_Inventory와 엔트리·입력 에셋 — 프로젝트가 UiInventorySample 플러그인을 켜야 한다(NotEnabled), 정의는 UiToolkit 53.7.5절 6항 c, 플러그인 모듈 UiInventorySampleTools)
 ui-conversation-content [--replace]   (견본 대화·채팅 화면 /Game/Ui/W_Conversation·W_Chat과 엔트리·대본·스타일 시트·입력 에셋 — 프로젝트가 UiConversationSample 플러그인을 켜야 한다(NotEnabled), 정의는 UiToolkit 53.9.5절 17항, 플러그인 모듈 UiConversationSampleTools)
+level-mesh-batch (--level=<레벨> --prefab=<prefab> | --update-of=<레벨|prefab>) [--check]   (레벨의 정적 메시를 묶어 prefab에 저장 — Prefab 16.43.8절)
 nugget-gc --max-bytes=<n> --unused-days=<n>   (Rockpile backend면 `rockpile gc`로 위임 — --max-bytes → maxBytes, --unused-days → maxUnusedDays)
 공통 옵션: --project=<dir>(기본: 현재 디렉터리에서 위로 *.rocksproject 탐색), --wait=<초>(쓰기 잠금 대기, 기본 0),
   --engine-dir=<dir>(호스트 공통 — 명령 앞 어느 자리든, 프로세스 전역 엔진 디렉터리 재정의: `/Engine` 콘텐츠·셰이더·설정이 모두 따른다, 빈 값·4095 byte 초과는 종료 2 — 4.7절 1)

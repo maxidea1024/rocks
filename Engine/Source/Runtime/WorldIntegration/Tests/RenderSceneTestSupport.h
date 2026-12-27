@@ -1,6 +1,6 @@
 #pragma once
 
-#include <RenderBase/Tests/RecordingDevice.h>
+#include "../../RenderBase/Tests/RecordingDevice.h"
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
@@ -11,6 +11,7 @@
 #include <Material/MaterialBase.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <RenderBase/RenderLane.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -102,6 +103,12 @@ struct FakeResources final : public RenderSceneResources {
         usize toonCount = 0;
         AssetId toonOverride{};
         SharedPtr<ToonProfileRenderData> toonOverrideData;
+        // 같은 규칙의 specular profile 칸·값과 override다(Docs/Design/LayeredSurface 12.3절).
+        AssetId specularProfiles[MaxProfileSlots] = {};
+        SharedPtr<SpecularProfileRenderData> specularData[MaxProfileSlots];
+        usize specularCount = 0;
+        AssetId specularOverride{};
+        SharedPtr<SpecularProfileRenderData> specularOverrideData;
         // null이 아니면 Ready일 때 이 정보를 그대로 준다(후처리 머티리얼 — Renderer 51.9.7절).
         const MaterialRenderInfo* materialInfo = nullptr;
         // Ready 머티리얼의 SVT 표 칸이다(MaterialSystem 6.14절 8항).
@@ -109,6 +116,9 @@ struct FakeResources final : public RenderSceneResources {
         usize volumeCount = 0;
         // 이 머티리얼만의 기술이다(null이면 공용 materialDesc).
         const render::RenderMaterialDesc* desc = nullptr;
+        // listedMaterials로 알리는 새 판의 기술이다. 내보내기 전에는 desc가 보인다(캐시와 같다).
+        // null이면 시험이 desc를 이미 바꿔 둔 것이다.
+        const render::RenderMaterialDesc* nextDesc = nullptr;
         // Ready 머티리얼의 첫 SVT 파라미터 값이다(Renderer 47.5g절 6).
         AssetId firstVolume{};
     };
@@ -136,6 +146,11 @@ struct FakeResources final : public RenderSceneResources {
             return entry != nullptr;
         }
 
+        if (meshEmpty) {
+            out.state = MeshRenderState::Empty;
+            return true;
+        }
+
         // 장치 버퍼를 만들지 못한 메시도 기술은 있다(MeshRenderCache와 같다).
         out.state = meshFailed ? MeshRenderState::Failed : MeshRenderState::Ready;
         // 실패한 LOD는 기술도 없다.
@@ -156,8 +171,12 @@ struct FakeResources final : public RenderSceneResources {
             out.desc = &skinned;
         }
 
+        // 섹션 → 슬롯 표다. skinned LOD는 lodSectionSlots가 있으면 그 LOD의 표다(섹션 보기 시험).
         out.sectionMaterialIndices =
-            Span<const uint32>(sectionSlots, mesh.lod == twoSectionLod ? 2 : 1);
+            mesh.kind == RenderMeshKind::Skinned && mesh.lod < MaxSkinnedLods &&
+                    !lodSectionSlots[mesh.lod].IsEmpty()
+                ? lodSectionSlots[mesh.lod]
+                : Span<const uint32>(sectionSlots, mesh.lod == twoSectionLod ? 2 : sectionCount);
         out.lightmapTexCoordIndex = lightmapTexCoordIndex;
         out.lightmapLod = shareLightmapLods ? 0 : mesh.lod;
         return true;
@@ -184,9 +203,9 @@ struct FakeResources final : public RenderSceneResources {
             return true;
         }
 
-        out.state = entry->state;
-        const render::RenderMaterialDesc* desc =
+        const render::RenderMaterialDesc* const desc =
             entry->desc != nullptr ? entry->desc : &materialDesc;
+        out.state = entry->state;
         out.desc = ready ? desc : nullptr;
         out.subsurfaceProfileAssets =
             Span<const AssetId>(entry->profiles, ready ? entry->profileCount : 0);
@@ -202,6 +221,13 @@ struct FakeResources final : public RenderSceneResources {
         out.toonProfileOverride = ready ? entry->toonOverride : AssetId{};
         out.toonProfileOverrideData =
             ready && !entry->toonOverride.IsNull() ? &entry->toonOverrideData : nullptr;
+        out.specularProfileAssets =
+            Span<const AssetId>(entry->specularProfiles, ready ? entry->specularCount : 0);
+        out.specularProfiles = Span<const SharedPtr<SpecularProfileRenderData>>(
+            entry->specularData, ready ? entry->specularCount : 0);
+        out.specularProfileOverride = ready ? entry->specularOverride : AssetId{};
+        out.specularProfileOverrideData =
+            ready && !entry->specularOverride.IsNull() ? &entry->specularOverrideData : nullptr;
         out.sparseVolumeTextureAssets =
             Span<const AssetId>(entry->volumes, ready ? entry->volumeCount : 0);
         out.firstSparseVolumeTexture = ready ? entry->firstVolume : AssetId{};
@@ -285,13 +311,20 @@ struct FakeResources final : public RenderSceneResources {
                 continue;
             }
 
+            Entry& entry = *Find(material);
+            if (entry.nextDesc != nullptr) {
+                info.desc = entry.nextDesc;
+            }
+
             lastVerdict = judge(context, material, info);
             if (lastVerdict == MaterialNextVerdict::Publish) {
+                entry.desc = entry.nextDesc != nullptr ? entry.nextDesc : entry.desc;
                 (void)out.materials.TryPushBack(material);
                 ++out.retired.materials;
             }
 
             if (lastVerdict != MaterialNextVerdict::Wait) {
+                entry.nextDesc = nullptr;
                 material = AssetId{};
             }
         }
@@ -388,9 +421,14 @@ struct FakeResources final : public RenderSceneResources {
     // 요청을 거부할 SVT다(null이면 없음).
     AssetId refusedVolume{};
     bool meshReady = true;
+    // 메시가 LOD 없는 빈 메시다(meshReady일 때).
+    bool meshEmpty = false;
     // 메시의 장치 버퍼를 만들지 못했다(meshReady일 때).
     bool meshFailed = false;
-    uint32 sectionSlots[2] = {0, 1};
+    // 메시 섹션마다의 머티리얼 슬롯이다(기본은 섹션 하나 → 슬롯 0만 쓴다).
+    static constexpr usize MaxSections = 4;
+    uint32 sectionSlots[MaxSections] = {0, 1};
+    usize sectionCount = 1;
     // 이 LOD만 아직 준비되지 않았다(waitingLodFailed면 실패다).
     uint32 waitingLod = NumericLimits<uint32>::Max();
     bool waitingLodFailed = false;
@@ -404,6 +442,7 @@ struct FakeResources final : public RenderSceneResources {
     static constexpr uint32 MaxSkinnedLods = 4;
     uint32 skinnedBoneCount = 2;
     mutable render::RenderMeshDesc skinnedDescs[MaxSkinnedLods];
+    Span<const uint32> lodSectionSlots[MaxSkinnedLods];
     RenderMeshKey lastMeshKey{};
     render::RenderMaterialDesc materialDesc;
     render::RenderSparseVolumeTextureDesc svtDesc;
@@ -547,9 +586,11 @@ struct SceneRig {
         return AddMeshTo(*world, actor, MaterialAsset);
     }
 
-    // target 월드에 메시(slot 0 머티리얼 material)를 가진 컴포넌트를 더한다.
-    ObjectHandle AddMeshTo(World& target, ObjectHandle& actor, AssetId material) noexcept {
-        auto spawned = target.SpawnActor<SceneActor>();
+    // target 월드에 메시(slot 0 머티리얼 material)를 가진 컴포넌트를 더한다. Actor는 params로
+    // 만든다.
+    ObjectHandle AddMeshTo(World& target, ObjectHandle& actor, AssetId material,
+                           const SpawnParams& params = {}) noexcept {
+        auto spawned = target.SpawnActor<SceneActor>(params);
         if (!spawned) {
             return {};
         }
@@ -605,7 +646,9 @@ struct SceneRig {
     TypeRegistrationToken actorToken{};
     bool registered = false;
     render::testing::RecordingDevice device{allocator};
-    render::RenderLane lane{allocator, device};
+    // lane 작업을 올리지 못하는 상황을 만든다(평소에는 그대로 통과한다).
+    NFailAllocator laneGate{allocator};
+    render::RenderLane lane{laneGate, device};
     bool laneStarted = false;
     FakeResources resources;
     FrameArena arena{allocator};

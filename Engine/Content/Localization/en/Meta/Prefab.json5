@@ -76,6 +76,10 @@
       "source": "Base Revision",
       "context": "rocks::PrefabPlacement::baseRevision DisplayName"
     },
+    "4b2d347c-540e-cadc-fcaa-9d4e27682a15": {
+      "source": "Mesh Batch Source",
+      "context": "rocks::PrefabAsset::meshBatchSource DisplayName"
+    },
     "4fb50d99-8470-5842-ec2f-913a71857285": {
       "source": "Soft References",
       "context": "rocks::PrefabAsset::softReferences DisplayName"
@@ -243,6 +247,10 @@
     "952b6994-3d9d-c5e9-7df4-b38bb1c9314a": {
       "source": "Transform",
       "context": "rocks::PrefabAddedNode::transform DisplayName"
+    },
+    "9af6cb1a-8a1c-6d4e-64d6-607e528257c1": {
+      "source": "Class Types",
+      "context": "rocks::PrefabAsset::classTypes DisplayName"
     },
     "9dbcfcf5-c5c9-e0a5-1181-d04deb4f1307": {
       "source": "Node Count",

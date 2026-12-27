@@ -9,7 +9,7 @@
 | MX6a | 칠하기 순수 함수와 마스크 값 쓰기(14.2–14.4절). 화면이 없다 | MX3 |
 | MX6b | 칠하기 상태와 설정, 툴바 토글, Clothing 탭의 칠하기 설정(도구 콤보, 보기·브러시·도구 설정, "Smooth Mesh") | MX6a |
 | MX6c | 그리기(14.7절): MX6c1 값 색 메시·브러시 원·정점 점, MX6c2 섹션 숨기기 | MX6b, MXR2(c1), MXR16(c2) |
-| MX6d | 칠하기 입력(14.8절): MX6d1 한 획과 Gradient의 핵심, MX6d2 viewport 입력·H 키·"Cloth Value" 글 | MX6b(d1), MX6c1(d2) |
+| MX6d | 칠하기 입력(14.8절): MX6d1 한 획과 Gradient의 핵심, MX6d2 viewport 입력·단축키·H 키, MX6d3 "Cloth Value" 글 | MX6b(d1), MX6c1(d2) |
 
 MX6b는 14.6절, MX6c는 14.7절, MX6d는 14.8절이다.
 
@@ -87,33 +87,38 @@ UE와 다른 점:
 | MX6c1 | 값 색 메시, 브러시 원, 정점 점, viewport 도구 연결점 | 렌더러 39.5f절 |
 | MX6c2 | 칠하는 동안 묶인 섹션 숨기기 | MXR16 |
 
-1. **viewport 도구 연결점.** `EditorPreviewViewport::SetTool(EditorPreviewViewportTool*)`이다(UE `FEdMode` 자리). `EditorPreviewViewportTool`은 `EditorViewportInteraction`에 `DrawElements(view, out)`(그리기)와 `OnKey(key)`(키 — 처리했으면 참)를 더한 것이다. 누름은 K·L 조명 끌기, 도구, 카메라 순서로 받는다. 빌린 포인터이고 도구가 부서지기 전에 null로 푼다. 도구가 없으면 지금과 같다. MX5b의 섹션 클릭도 같은 자리를 쓴다.
+1. **viewport 도구 연결점.** `EditorPreviewViewport::SetTool(EditorPreviewViewportTool*)`이다(UE `FEdMode` 자리). `EditorPreviewViewportTool`은 `EditorViewportInteraction`에 `DrawElements(view, out)`(그리기)와 `OnKeyEvent(key)`(카메라 조작이 쓰지 않은 키 — 처리했으면 참)를 더한 것이다. 카메라보다 먼저 받을 키는 물려받은 `OnKey`로 받는다(Rocks Strata 51.5절). 누름은 K·L 조명 끌기, 도구, 카메라 순서로 받는다. 빌린 포인터이고 도구가 부서지기 전에 null로 푼다. 도구가 누름을 받은 채 풀리면 그 누름을 잃었다고 알린다. 도구가 없으면 지금과 같다. MX5b의 섹션 클릭도 같은 자리를 쓴다.
 2. **그릴 자료**(`ClothPaintMesh`). 고른 천 LOD의 시뮬레이션 메시 위치·index·이웃과 고른 마스크 값의 사본이다. 문서 revision이나 고른 천·LOD·마스크가 바뀌면 다시 읽는다. 위치는 시뮬레이션 메시 값 그대로다. 미리보기가 기준 자세라 skin한 값과 같기 때문이다(13.2절). 미리보기가 다른 자세를 보이게 되면 그때 skin한다. 읽지 못하면 그리지 않고 Warning 한 번이다.
 3. **언제 그리나.** 칠하기가 켜져 있고(`IsClothPaintActive`) 고른 마스크가 있을 때다. UE는 고른 천만 있으면 마스크가 없어도 화면을 바꾸지만 값이 없어 아무것도 그리지 않는다(D 1377행).
 4. **값 색 메시**(D 1396–1443행).
    - 색: 값이 0이면 magenta(255, 0, 255), 아니면 흰색 × (자른 값 − 최소) / (최대 − 최소)를 sRGB 8비트로 바꾼 것이다. 범위는 14.6절 7이다. 최대가 최소 이하면 비율은 0이다(UE는 0으로 나눈다).
-   - 면과 와이어프레임을 함께 그린다. 와이어프레임은 같은 정점 색이고 두께 1픽셀 선이다. 변은 한 번씩만 그린다. 선은 면과 같은 깊이라 시점 쪽으로 조금 당긴다(거리의 1/2000).
-   - Flip Normal은 앞뒤를 바꾼다. Cull Backface는 시점을 등진 면을 뺀다. 와이어프레임은 늘 등진 면의 변을 뺀다(D 1569행). 두 면이 쓰는 변은 하나라도 앞면이면 그린다.
+   - 면과 와이어프레임을 함께 그린다. 와이어프레임은 두께 1픽셀 선이고 변은 한 번씩만 그린다. 색은 선형 값으로 0.28 − 0.2 × 면 색이다(UE 엔진 머티리얼 `ClothOpaqueMaterial_WF`·`ClothMaterial_WF`: (1 − 정점 색 + 0.4) × 0.2). 그래서 밝은 면 위에서는 어둡고 어두운 면 위에서는 밝다. 단순 요소의 선은 한 색이라, 두 끝의 색이 다른 변은 가운데에서 나눈다. 선은 면과 같은 깊이라 시점 쪽으로 조금 당긴다(거리의 1/2000, 직교는 보이는 폭의 1/2000).
+   - Flip Normal은 앞뒤를 바꾼다. Cull Backface는 시점을 등진 면을 뺀다. 와이어프레임은 늘 등진 면의 변을 뺀다. UE도 Cull Backface나 반투명이면 그렇다(D 1569행). 기본값(양면·불투명)에서는 빼지 않지만, 뒤에서 보면 선이 면 뒤에 있어 보이지 않는다. 두 면이 쓰는 변은 하나라도 앞면이면 그린다.
    - Opacity는 면과 선의 알파다. 반투명이어도 천의 맨 앞 면만 장면과 섞인다. 0이면 그리지 않는다.
    - 앞 깊이 그룹이고 자기끼리 가린다(렌더러 39.5f절). 장면에 가려진 부분은 편집 합성의 dither로 어둡게 보인다.
-5. **브러시 표시**(I `RenderInteractorWidget`). Brush와 Smooth, 그리고 Use Regular Brush를 켠 Gradient다. 포인터 아래에 시뮬레이션 메시가 있을 때만 그린다. 모두 앞 깊이 그룹이고 가림을 받지 않는다.
+5. **브러시 표시**(I `RenderInteractorWidget`). Brush와 Smooth, 그리고 Use Regular Brush를 켠 Gradient다. 포인터 아래에 시뮬레이션 메시가 있을 때만 그린다. 모두 앞 깊이 그룹이고 천에 가려지지 않는다: 화면 자리를 그대로 두고 가까운 평면 바로 뒤로 당긴다(`ClothPaintEye::InFront`). 접힌 천 뒤에 있어도 보인다(UE와 다른 점 4).
    - 중심은 교점 + 법선 × 0.15 cm다. 축은 `math::FindBestAxisVectors(법선)`이다.
    - 바깥 원: 반지름 Radius, 선 128개, 색 (0.3, 1, 0.3), 칠하는 중 (1, 1, 0.3). 안쪽 원: 반지름 Radius × Falloff, 색 (0.1, 0.5, 0.1), 칠하는 중 (0.5, 0.5, 0.1). 법선 선: 길이 Radius × 0.35, 색 (0.3, 1, 0.3). 색은 선형이고 sRGB로 바꿔 넣는다.
-   - 칠하기를 시작하고 0.2초 동안 작은 원을 더 그린다. a = 지난 시간 / 0.2(Shift면 1 − a), 반지름 = Radius × a², 색은 회색 0.1 + 0.4a다.
+   - 칠하기를 시작하고 0.2초 동안 작은 원을 더 그린다. a = 지난 시간 / 0.2(Ctrl이면 1 − a — I 42행, 칠하기의 지우기 키 Shift와 다르다), 반지름 = Radius × a², 색은 회색 0.1 + 0.4a다.
    - 반지름 안의 정점마다 점을 찍는다. 크기는 Vertex Preview Size, 색은 흰색이다(P 61행).
 6. **도구의 점**(T `Render`).
-   - Gradient: 고른 시작 정점은 초록, 끝 정점은 빨강(장면 깊이 그룹). 포인터 아래에서 고를 정점은 지금 고르는 쪽의 색(앞 깊이 그룹)이다. Use Regular Brush면 반지름 안 전부, 아니면 반지름 2 안의 가장 가까운 하나다.
+   - 모두 브러시처럼 앞 깊이 그룹이고 천에 가려지지 않는다. UE는 고른 정점을 장면 깊이 그룹에 넣는다(다른 점 4).
+   - Gradient: 고른 시작 정점은 초록, 끝 정점은 빨강이다. 포인터 아래에서 고를 정점은 지금 고르는 쪽의 색이다. Use Regular Brush면 반지름 안 전부, 아니면 반지름 2 안의 가장 가까운 하나다.
    - Fill: 반지름 20 안의 가장 가까운 정점 하나를 초록으로 찍는다.
-7. **섹션 숨기기**(MX6c2, P 71·300·357행). 칠하는 동안 고른 천이 묶인 섹션을 모든 LOD에서 그리지 않는다. 칠하기를 끄거나, 천을 바꾸거나, H를 누르는 동안은 다시 보인다. 섹션 상태(MXD34)로 준다.
-8. **다시 그리기.** 포인터가 움직이거나, 값·설정·선택이 바뀌거나, 칠하는 중이면 viewport 다시 그리기를 요청한다.
-9. **자리.** `Clothing/Paint/`다. `ClothPaintDraw`(순수 함수: 자료·보기 설정·view → 단순 요소), `ClothPaintMesh`(14.8절과 함께 쓴다), `ClothPaintViewportTool`(도구 연결점 구현 — 창이 하나 갖는다).
-10. **시험.** 색(0, 최소 아래, 최대 위, 가운데, 범위 0), Flip Normal·Cull Backface의 면 수, 와이어프레임 변 수와 등진 변 빼기, Opacity의 알파와 0, 브러시 원 셋의 자리·색·칠하는 중 색, 처음 0.2초 원, 도구별 점, 포인터가 빗나가면 메시만, 마스크가 없으면 없음, 문서 바뀜 뒤 다시 읽기. self-test는 칠하기를 켠 창에서 포인터를 메시 위에 둔 채 캡처한다.
+7. **섹션 숨기기**(MX6c2, P 71·300·357행). 칠하는 동안 고른 천이 묶인 섹션을 어느 LOD에서도 그리지 않는다. 칠하기를 끄거나, 천을 바꾸거나, H를 누르는 동안은 다시 보인다. 값 색 메시를 그리는 동안만이다: 고른 마스크가 없으면 원래 모습이 보인다(UE는 천만 고르면 섹션을 숨겨 그 자리가 빈다).
+   - 묶임은 문서의 `sourceLods[LOD].clothBindings`에서 읽는다. 저장 전에 바꾼 묶임도 바로 따라온다. 섹션 번호는 천을 고쳐도 바뀌지 않으므로 미리보기가 아직 앞 판을 그려도 맞는다.
+   - `MeshPreview`가 프레임마다 지금 그리는 LOD로 묻고(`SetHiddenSections`), 바뀌었으면 섹션 상태(MXD34 — `SetEditorSections`)로 주고 다시 그리기를 요청한다.
+8. **다시 그리기.** 칠하기가 켜진 동안 그릴 때마다 다음 그리기를 요청한다(UE `SetRealtimeViewport(true)`). 포인터·값·설정·선택이 언제 바뀌어도 따라간다. 끌 때 한 번 더 그려 천을 지운다.
+9. **자리.** `Clothing/Paint/`다. `ClothPaintDraw`(순수 함수: 자료·보기 설정·view → 단순 요소), `ClothPaintEye`(당긴 자리), `ClothPaintScene`(도구와 포인터에 따라 무엇을 그릴지), `ClothPaintMesh`(14.8절과 함께 쓴다), `ClothPaintViewportTool`(도구 연결점 구현 — 창이 하나 갖는다).
+10. **시험.** 색(0, 최소 아래, 최대 위, 가운데, 범위 0), Flip Normal·Cull Backface의 면 수, 와이어프레임 변 수와 등진 변 빼기, Opacity의 알파와 0, 브러시 원 셋의 자리·색·칠하는 중 색, 처음 0.2초 원, 도구별 점, 포인터가 빗나가면 메시만, 마스크가 없으면 없음, 문서 바뀜 뒤 다시 읽기. 변은 가운데에서 나뉨과 함께 쓰는 변, 당긴 점의 화면 자리(원근·직교), 할당 실패. 숨긴 섹션은 고른 천·LOD·켜짐을 따라간다. 도구 연결점은 K·L이 먼저, 누름 잃음, 키 차례, 풀린 뒤 조용함을 본다. self-test는 미리보기에 보이는 기둥에 치마 천을 더하고, 칠하기를 켠 창에서 포인터를 천 위에 둔 채 `SkeletalMeshClothPaintMesh.ppm`을 캡처한 뒤 되돌린다.
 
 UE와 다른 점:
 
 1. 값 색은 tone map을 거치지 않는다. UE는 장면 안 머티리얼이라 노출에 따라 밝기가 달라진다. Rocks는 View Max가 늘 흰색이다.
 2. J 키(숨은 정점 보기)는 넣지 않는다. UE는 상태만 바꾸고 그 값을 그리기에 쓰지 않는다(P 494행 — 지역 변수에만 넣는다).
 3. Opacity가 1보다 작아도 천의 뒤 면은 비치지 않는다. UE는 정렬하지 않은 반투명 면을 모두 섞어 순서에 따라 색이 달라진다.
+4. 브러시와 정점 점은 천의 어느 면에도 가려지지 않는다. UE는 깊이 그룹만 정하므로 불투명 천에서는 접힌 자리의 점이 가려질 수 있다. 칠할 정점을 모두 보이게 한 것이다.
+5. 직교 view를 끌어 옮기는 동안 브러시는 누른 자리에 머문다(viewport가 끄는 동안 hover를 보내지 않는다). 떼고 움직이면 따라온다. 직교 view에서는 칠하지 않는다.
 
 ## 14.8 MX6d — viewport 입력
 
@@ -122,9 +127,10 @@ M = `ED/MeshPaint/Private/IMeshPaintMode.cpp`다.
 | 단계 | 내용 | 선행 |
 |---|---|---|
 | MX6d1 | 획과 Gradient의 핵심 `ClothPainter`(화면도 입력도 모른다), 마스크 값 쓰기 `SetMaskValues` | MX6b |
-| MX6d2 | viewport 누름·흐름·단축키·H 키·"Cloth Value" 글을 `ClothPaintViewportTool`이 `ClothPainter`로 잇기 | MX6c1, MX6d1 |
+| MX6d2 | viewport 누름·흐름·단축키·H 키·Gradient 적용을 `ClothPaintViewportTool`이 `ClothPainter`로 잇기 | MX6c1, MX6d1 |
+| MX6d3 | "Cloth Value" 글(아래 8) | MX6d2 |
 
-1. **칠하기 누름**(M 199–320행). 원근 view에서 Alt 없이 왼쪽만 누르고 교점이 있으면 도구가 받는다. 교점이 없으면 카메라가 받는다. 직교 view에서는 칠하지 않는다. 오른쪽 단추가 끼거나 capture를 잃으면 획이 끝난다.
+1. **칠하기 누름**(M 199–320행). 원근 view에서 Alt 없이 왼쪽만 누르고 교점이 있으면 도구가 받는다. 교점이 없으면 카메라가 받는다. 직교 view에서는 칠하지 않는다. 획 중에 오른쪽 단추나 Alt를 누르거나, capture를 잃거나, 칠하기를 끄면 거기까지 칠한 것을 쓰고 획이 끝난다. 가운데 단추는 삼키기만 한다. 다른 단추의 누름은 viewport 입력 hook의 `OnOtherButtonDown`으로 안다. 창이 닫히는 중이면 획을 쓰지 않고 버린다.
 2. **한 획.** 누를 때 마스크 값을 옮겨 두고(`ClothPainter`) 누를 때부터 뗄 때까지 그 사본을 고친다. 화면은 사본을 보인다. 뗄 때 `EditFields` 한 번(`ClothEditing::SetMaskValues` — 제목 "Painting Cloth Property Values")으로 쓴다. 값이 그대로면 기록하지 않는다. 쓰지 못하거나 할당에 실패하면 화면이 문서 값으로 돌아가고 실패를 알린다. 획 중에 문서가 바뀌거나(다른 창의 실행 취소 등) 마스크 선택이 바뀌면 그 획을 버린다. 뗄 때도 쓰기 전에 다시 맞춰 보므로 그 사이의 변경을 옛 값으로 덮지 않는다.
 3. **흐름**(M 352–376행). Enable Brush Flow면 획 중에 장면을 그릴 때마다 지금 포인터 자리에서 한 번 칠한다. 멈춰 있어도 쌓인다. 포인터가 viewport 밖이면 칠하지 않는다. 끄면 누를 때 한 번만 칠한다(UE와 같다 — 끌어도 이어지지 않는다).
 4. **도구.**
@@ -133,7 +139,12 @@ M = `ED/MeshPaint/Private/IMeshPaintMode.cpp`다.
    - Fill: 반지름 20 안의 가장 가까운 정점에서 `FillClothVertices`. 획 중에는 누를 때 한 번만 채운다. UE는 흐름이 켜져 있으면 그릴 때마다 다시 채우고, 끌면 지나는 곳을 모두 채운다. 스펙 3장 MXC9대로 클릭 한 번이 획 하나다.
    - Gradient: 정점을 고를 뿐 값을 쓰지 않는다. 반지름 안 정점(Use Regular Brush) 또는 반지름 2 안의 하나를 지금 쪽 목록에 넣고 다른 쪽에서 뺀다. Shift면 지금 쪽에서 뺀다. Ctrl을 누르는 동안은 끝 정점, 아니면 시작 정점이다. 기록하지 않는다.
 5. **Gradient 적용.** Enter(명령 "Apply gradient" — "Apply the gradient when the clothing paint gradient tool is active.")다. Gradient 도구이고 두 목록이 비지 않았을 때 켜진다. `ApplyClothGradient`를 `EditFields` 한 번으로 쓴다(제목 "Apply gradient"). 쓴 뒤에는 두 목록을 비우고(UE `ClothPaintTools.cpp` 436–437행), 쓰지 못하면 남긴다. 도구·천·LOD·마스크를 바꾸거나 정점 수가 달라져도 비운다. 획을 버려도 그 획에서 고른 정점은 남는다(고르는 즉시 목록에 든다).
-6. **브러시 단축키**(`MeshPainterCommands`). `[`·`]` 반지름 × (1 ∓ 0.05), Ctrl+`[`·`]` 세기 ∓ 0.02, Ctrl+Shift+`[`·`]` 감쇠 ∓ 0.02다. 누르고 있으면 되풀이한다. 설정 칸의 범위로 자르고 14.6절 5의 세션으로 고친다. 획 중에도 된다. 명령 이름은 UE와 같다("Increase Brush Radius", "Decrease Brush Size" 등).
-7. **키.** H를 누르는 동안은 값 메시와 브러시를 감추고 섹션을 보인다. 천을 움직이는 것은 MX7이다. 그 전에는 H로 원래 모습만 본다. viewport가 초점을 잃으면 놓은 것으로 본다. 획 중의 Ctrl·Shift·다른 단추는 카메라로 가지 않는다. 획 중의 Ctrl+Z·Y는 먹고 아무 일도 하지 않는다.
-8. **"Cloth Value" 글**(P 420–491행). viewport 왼쪽 위 글로 보인다. 포인터 아래 반지름 50 안의 가장 가까운 정점 값을 소수 셋째 자리까지 "Cloth Value: {0}"으로, 없으면 "Cloth Value: N/A"로 쓴다. 칠하기가 켜진 동안만 있다. 글 자리는 Strata의 viewport 글 상자(`ViewportTextBox`)를 쓴다.
+6. **브러시 단축키**(`MeshPainterCommands`). `[`·`]` 반지름 × (1 ∓ 0.05), Ctrl+`[`·`]` 세기 ∓ 0.02, Ctrl+Shift+`[`·`]` 감쇠 ∓ 0.02다. 누르고 있으면 되풀이한다. 설정 칸의 범위로 자르고 14.6절 5의 세션으로 고친다(`StepClothBrush` — 걸음 하나가 설정 기록의 실행 취소 하나, 끝 값에서는 기록 없음). 획 중에도 된다. 명령은 스킨 메시 편집기 명령 셋에 있어 사용자가 키를 바꿀 수 있다. 분류는 "Mesh Painter"이고 "Apply gradient"는 "Cloth Painter"다. 동작은 viewport가 초점을 가졌을 때만 이어진다. 설정을 고칠 수 없으면 키를 받지 않는다. 명령 이름은 UE와 같다("Increase Brush Radius", "Decrease Brush Size" 등).
+7. **키.** H를 누르는 동안은 값 메시와 브러시를 감추고 섹션을 보인다. 그동안 천은 시뮬레이션한다(15.5절 3). viewport가 초점을 잃으면 놓은 것으로 본다. 획 중의 Ctrl·Shift·다른 단추는 카메라로 가지 않는다. 획 중에 Ctrl과 함께 누른 키는 위 단축키가 아니면 모두 먹고 아무 일도 하지 않는다(UE와 같다 — 실행 취소, 저장 등). H를 누르는 동안의 왼쪽 누름은 카메라가 받고, 이미 시작한 획은 이어지되 칠하지 않는다. 처음 0.2초 원의 시간은 UI 프레임 시각으로 잰다.
+8. **"Cloth Value" 글**(P 420–491행). viewport 왼쪽 위 글로 보인다. 포인터 아래 반지름 50 안의 가장 가까운 정점 값을 소수 셋째 자리까지 "Cloth Value: {0}"으로, 없으면 "Cloth Value: N/A"로 쓴다. 칠하기가 켜진 동안만 있다. 값은 그릴 때마다 읽으므로 획 중에는 방금 칠한 값이고, H를 누르는 동안에도 보인다(UE). 글은 스킨 메시 viewport의 글 층(`SkeletalMeshOverlay` — 17.5절 11)의 첫 줄이다. 칠하기 도구는 값만 알리고(`ClothValueTool::HoverValue`), 그 도구를 품은 `SkeletalMeshViewTool`이 글을 켜고 끈다.
 9. **시험.** 도구마다 획의 값과 undo 하나, 값이 그대로인 획은 기록 없음, 흐름 켬(그릴 때마다)·끔(한 번), 멈춘 채 쌓임, viewport 밖, Shift, Gradient 고르기·Ctrl·Enter·켜짐 조건·목록 비우기, 획 중 capture 잃음·문서 바뀜·선택 바뀜, 직교 view와 Alt는 카메라, 교점 없는 누름은 카메라, 단축키 여섯과 범위, H, 글(값·N/A·소수 자리). self-test는 한 획을 칠하고 되돌린다.
+
+UE와 다른 점:
+
+1. 획 중에 오른쪽 단추를 눌러 획이 끝나면, 왼쪽을 뗐다가 다시 눌러야 이어 칠한다. UE는 오른쪽을 떼는 순간 새 획을 시작한다.
+2. "Apply gradient"의 분류 이름은 "Cloth Painter"다. UE 이름 "Cloth Painter - Fill Tool"은 다른 도구의 이름을 잘못 쓴 것이다.

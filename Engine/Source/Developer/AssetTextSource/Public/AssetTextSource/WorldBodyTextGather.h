@@ -21,18 +21,16 @@
 //   input.names = names;                                   // 이름 풀(없으면 null)
 //   input.bytes = decoded.View();
 //   input.tables = WorldBodyTables{level.bodyTypes.View(), level.bodySubobjects.View()};
-//   input.binder = FindLevelScriptRegistryBinder(hooks);   // Sparks 클래스 Actor
 //   input.asset = "/Game/Maps/Town 0d6f…";
 //   input.file = "C:/Project/Content/Maps/Town.rasset";
 //   AssetTextGatherResult gathered;                       // 패키지 그래프 결과 뒤에 붙는다
 //   if (auto done = GatherWorldBodyTexts(input, gathered); !done) { /* 그 에셋의 실패 */ }
 namespace rocks {
 
-class LevelScriptRegistryBinder;
 class NamePool;
 class TypeRegistry;
 
-// 본문의 종류다(본문 한도·노드 글자·Sparks binder가 다르다).
+// 본문의 종류다(본문 한도·노드 글자가 다르다).
 enum class WorldBodyTextKind : uint8 {
     // LevelAsset::body — 노드 0은 Level, 그 밖의 Outer 없는 노드는 Actor다.
     Level,
@@ -55,10 +53,6 @@ struct WorldBodyTextInput {
     // Prefab만: PrefabAsset::nodeInfo의 NodeGuid를 본문 노드 순으로 둔다(수가 본문 노드 수와 다르면
     // CorruptData). 레벨이면 비어 있어야 한다(아니면 InvalidArgument).
     Span<const Guid> prefabNodes{};
-    // 레벨만: Sparks 클래스 객체를 만들 수 있게 임시 Registry를 묶는 binder다(null이면 Sparks
-    // 클래스 객체는 모르는 형 — 그 본문은 실패다). Prefab이면 null이어야 한다(아니면
-    // InvalidArgument).
-    const LevelScriptRegistryBinder* binder = nullptr;
     // 레벨만: 주면 모으기 뒤 Level(노드 0)의 배치 기록(`Level::Placements()` — PrefabPlacement
     // 등)을 이 배열을 비운 뒤 같은 차례로 깊은 복사한다(배열의 allocator로 — 임시 Registry가 닫힌
     // 뒤에도 산다). 공급이 배치의 override 집합을 모을 때 본문을 다시 풀지 않으려고 쓴다. null이면
@@ -71,25 +65,25 @@ struct WorldBodyTextInput {
     reflection_text::TextReferenceResolver* resolver = nullptr;
 };
 
-// input.bytes를 임시 Registry에 풀어(레벨은 binder로 묶은 뒤) Outer 없는 노드마다 그 노드와 그 안
+// input.bytes를 임시 Registry에 풀어 Outer 없는 노드마다 그 노드와 그 안
 // 객체의 Text 값을 모아 out 뒤에 붙인다(out의 앞 내용은 그대로 둔다 — 공급이 패키지 그래프 결과
 // 뒤에 붙인다). 노드 차례는 본문 노드 순이다. 자리 글자는 `<노드 글자>/<GatherAssetTexts 자리
 // 글자>`이고 노드 글자는 레벨 노드 0이 `Level`, Actor가 entity Guid 표준형, Prefab 노드가 그
 // NodeGuid 표준형이다. 모르는 형을 건너뛰지 않고, 형이 바뀐 필드·지금보다 새 스키마도 실패로
 // 드러낸다(편집 열기와 달리 — 그 자리의 문구를 조용히 빠뜨리지 않는다, 다시 저장하면 풀린다). 본문
 // 없는 Prefab(bytes·prefabNodes·tables가 모두 빔 — variant·중첩만 담은 prefab)은 아무것도 붙이지
-// 않고 성공이다. 끝나면 임시 Registry를 닫고 binder 묶음을 푼다(닫기가 실패하면 풀지 않고 Error
-// 로그).
+// 않고 성공이다. Sparks 클래스 객체는 types에 걸린 binder(TypeRegistry::
+// GetTemporaryRegistryBinder)가 임시 Registry를 묶어야 만들 수 있다(없으면 그 본문은 실패다).
 //
 // 스레드: 부르는 스레드가 임시 Registry의 소유 스레드다(접근 scope를 스스로 연다). 다른 Registry의
 // 접근 scope 안에서 불러도 된다.
 //
-// 오류: types null·asset·file 빔·종류와 맞지 않는 prefabNodes·binder·levelPlacements
+// 오류: types null·asset·file 빔·종류와 맞지 않는 prefabNodes·levelPlacements
 // InvalidArgument, 배치 복제(TryClone — lease 복제 ShuttingDown·Overflow, 복사할 수 없는 struct
 // Unsupported, 할당 실패)의 오류, Prefab 노드 수 다름·본문 byte 없이 다른 칸만 있음 CorruptData,
 // 레벨 본문의 노드 0이 Level이 아니거나 그 밖의 Outer 없는 노드가 Actor가 아님 InvalidArgument,
 // 노드 표 읽기(ReadGraphNodeTable — 손상 CorruptData·형식 판 Unsupported·한도 CapacityExceeded
-// 등)·binder·본문 풀기(표의 미등록 형 NotFound, BeginWorldBody·ValidateWorldBody·
+// 등)·임시 Registry 묶기·본문 풀기(표의 미등록 형 NotFound, BeginWorldBody·ValidateWorldBody·
 // CommitWorldBody)·모으기·Registry 닫기의 오류는 그 오류. 실패하면 out의 뒤쪽 내용은 정하지
 // 않는다(부르는 쪽은 그 에셋을 실패로 보고 결과를 버린다).
 //

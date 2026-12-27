@@ -708,11 +708,6 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                     static_cast<float>(ForwardLightFlagStaticCasters);
             }
 
-            if (rule.usesMask && !rule.isDynamic) {
-                grid.forwardLightData[slot * ForwardLightFloat4Count + 5].z +=
-                    static_cast<float>(ForwardLightFlagMaskOnly);
-            }
-
             if (desc.kind == RenderLightKind::Directional) {
                 grid.forwardLightData[slot * ForwardLightFloat4Count + 8].x =
                     static_cast<float>(objectCount);

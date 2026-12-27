@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.generated.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.h>
@@ -177,7 +178,8 @@ TEST(MaterialSurfaceOperator_Add) {
     CHECK(OperatorNear(FloatOf(ValueOf(out, opacity->value), 0), 1.0f));
 }
 
-// Weight: slab의 coverage가 Opacity 진입점이 되고, Unlit 위에서는 emissive에 곱한다.
+// Weight: slab의 coverage가 Opacity 진입점이 된다. Unlit 위에서는 emissive에 곱하고, 투명 pass가
+// opacity를 곱하는 반투명은 emissive를 그대로 둔다(AlphaComposite만 곱한다).
 TEST(MaterialSurfaceOperator_Weight) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -205,6 +207,19 @@ TEST(MaterialSurfaceOperator_Weight) {
     REQUIRE(unlitOut.succeeded);
     CHECK(unlitOut.shadingModels == OperatorModelBit(rocks::ShadingModel::Unlit));
     CHECK(OperatorNear(OperatorConstant(unlitOut, "Emissive"), 0.4f));
+
+    for (const BlendMode blend : {BlendMode::Translucent, BlendMode::AlphaComposite}) {
+        MaterialTranslation blended(env.allocator);
+        REQUIRE(Translate(unlit, Traits(blend), blended));
+        REQUIRE(blended.succeeded);
+        CHECK(OperatorNear(OperatorConstant(blended, "Emissive"),
+                           blend == BlendMode::Translucent ? 0.8f : 0.4f));
+        if (blend == BlendMode::Translucent) {
+            const IrResult* weighted = OperatorEntry(blended, IrEntry::Opacity, "Opacity");
+            REQUIRE(weighted != nullptr);
+            CHECK(OperatorNear(FloatOf(ValueOf(blended, weighted->value), 0), 0.5f));
+        }
+    }
 }
 
 // 뿌리 Select: 상수 SelectValue(0 ≤ Threshold)면 A, 값이면 칸마다 골라 Hair·DefaultLit 합집합이다.

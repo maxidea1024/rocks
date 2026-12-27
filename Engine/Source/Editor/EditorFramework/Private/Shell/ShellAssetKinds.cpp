@@ -36,6 +36,8 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen, AssetCategory::Material},
     {"SubsurfaceProfile", Loc("AssetKind.SubsurfaceProfile", "Subsurface Profile"),
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen, AssetCategory::Material},
+    {"SpecularProfile", Loc("AssetKind.SpecularProfile", "Specular Profile"),
+     KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen, AssetCategory::Material},
     {"ToonProfile", Loc("AssetKind.ToonProfile", "Toon Profile"),
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen, AssetCategory::Material},
     {"Skeleton", Loc("AssetKind.Skeleton", "Skeleton"), KindIcon("AssetBrowser/Skeleton"),
@@ -55,6 +57,9 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
     {"InputAction", Loc("AssetKind.InputAction", "Input Action"),
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentYellow, AssetCategory::Input},
     {"InputContext", Loc("AssetKind.InputContext", "Input Context"),
+     KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentYellow, AssetCategory::Input},
+    // 화면 터치 조작이다(UE "Touch Interface Setup" — 편집기 없이 일반 에셋 창으로 연다).
+    {"TouchControlsAsset", Loc("AssetKind.TouchControlsAsset", "Touch Controls"),
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentYellow, AssetCategory::Input},
     {"PhysicalMaterial", Loc("AssetKind.PhysicalMaterial", "Physical Material"),
      KindIcon("AssetBrowser/PhysicsAsset"), ui::ThemeSlot::AccentBlue, AssetCategory::Physics},

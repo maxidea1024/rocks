@@ -8,8 +8,10 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <Graphics/DeviceTypes.h>
 #include <Graphics/PipelineState.h>
 #include <Graphics/ShaderBindings.h>
+#include <MaterialSchema/MaterialTextureKind.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/ShaderResourceMap.h>
 #include <RenderBase/SharedConstantSlotMap.h>
@@ -102,6 +104,9 @@ constexpr graphics::ShaderStage MaterialBindStage(bool compute, uint32 stage) no
 struct ImportedTexture {
     RenderHandle handle;
     GraphTexture texture;
+    // 장치 텍스처의 차원·표본 수·형식이다(머티리얼 자리가 처음 볼 때 한 번 읽는다).
+    graphics::TextureViewInfo view;
+    bool viewKnown = false;
 };
 
 // 한 그래프 안 메시 버퍼 import는 handle마다 한 번이다(view·묶음·pass·voxel화가 같은 메시를 다시
@@ -170,7 +175,7 @@ struct MaterialDraw {
     StaticLightingBindingSlots staticLightingSlots;
 };
 
-graphics::PipelineBindingNames MeshPassBindingNames() noexcept;
+ROCKS_RENDERER_API graphics::PipelineBindingNames MeshPassBindingNames() noexcept;
 
 // Polyte 정점 입력으로 그리는 메시 pass의 이름 표다.
 graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept;
@@ -180,14 +185,16 @@ bool IsMaterialResource(const shader::ShaderBindingResource& resource) noexcept;
 
 // 지형 heightmap 텍스처·샘플러(TerrainHeightmap·TerrainHeightmapSampler — 그리기마다 다르다)인가다
 // (45.2.10절 TNR1b3b1). 엔진 메시 pass(OpenPass)의 바깥 자원 판정이다.
-bool IsTerrainHeightmapResource(const shader::ShaderBindingResource& resource) noexcept;
+ROCKS_RENDERER_API bool
+IsTerrainHeightmapResource(const shader::ShaderBindingResource& resource) noexcept;
 
 // 라이트맵의 계수·정적 그림자 atlas와 샘플러(StaticLighting*)인가다(30.6.4·30.6.7절).
 bool IsStaticLightingResource(const shader::ShaderBindingResource& resource) noexcept;
 
 // 머티리얼 메시 pass에서 장면 자원 지도 밖으로 따로 묶는 자원인가다(45.2.10절 TNR1b3b1):
 // 머티리얼 자원, 지형 heightmap, 라이트맵 atlas.
-bool IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept;
+ROCKS_RENDERER_API bool
+IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept;
 
 // 같은 판정에 Polyte 자원(표면, 머티리얼 래스터, cluster 목록)을 더한 것이다(자기
 // 지도로 따로 묶는다).
@@ -197,8 +204,8 @@ uint32 SlotOrNone(Result<uint32> slot) noexcept;
 
 // pass 셰이더(단계 0 정점, 1 픽셀)의 지형 heightmap 텍스처·샘플러 자리다(45.2.10절 TNR1b3b1).
 // 셰이더가 그 이름을 선언하지 않은 단계는 NoTerrainBindingSlot이다.
-TerrainBindingSlots FindTerrainBindingSlots(const shader::ShaderBindingLayout& vertex,
-                                            const shader::ShaderBindingLayout& pixel) noexcept;
+ROCKS_RENDERER_API TerrainBindingSlots FindTerrainBindingSlots(
+    const shader::ShaderBindingLayout& vertex, const shader::ShaderBindingLayout& pixel) noexcept;
 
 // 라이트맵 atlas와 볼륨 라이트맵의 샘플러다(trilinear·clamp — UE LightMapSampler).
 graphics::SamplerDesc StaticLightingSamplerDesc() noexcept;
@@ -226,6 +233,21 @@ Result<SettingTexture> ImportSettingTexture(graphics::Device& device,
 Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,
                                        RenderGraph& graph, Array<ImportedTexture>& imported,
                                        RenderHandle handle) noexcept;
+
+// 머티리얼 텍스처 자리에 묶으려고 들인 텍스처다. rejected가 null이 아니면 그 자리에 묶을 수 없는
+// 텍스처이고(까닭의 영어 문구) texture는 null이다.
+struct MaterialTextureImport {
+    GraphTexture texture;
+    const char* rejected = nullptr;
+};
+
+// handle의 텍스처를 한 번만 import하고 셰이더가 읽는 종류 kind에 맞는지 본다(21.13.1절): 차원이
+// 같고, 표본이 하나이고, SRV가 있고, float 값으로 읽히고, 기본 샘플러가 비교 샘플러가 아니어야
+// 한다. 오류는 import·조회 오류만이다(준비되지 않은 handle 등).
+ROCKS_RENDERER_API Result<MaterialTextureImport>
+ImportTextureForMaterial(graphics::Device& device, const RenderHandleTable& handles,
+                         RenderGraph& graph, Array<ImportedTexture>& imported, RenderHandle handle,
+                         material::MaterialTextureKind kind) noexcept;
 
 Result<GraphBuffer> ImportBufferOnce(RenderGraph& graph, Array<ImportedBuffer>& imported,
                                      RenderHandle handle, const char* name) noexcept;

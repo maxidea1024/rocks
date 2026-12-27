@@ -4,6 +4,7 @@
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <Core/Diagnostics/LogSystem.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
@@ -30,11 +31,17 @@
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
 #include <Material/MaterialReferenceTables.h>
+#include <Material/MaterialScalarParameterNames.h>
 #include <Material/MaterialSurfaceSidesResolution.h>
+#include <Material/SpecularProfile.generated.h>
+#include <Material/SpecularProfile.h>
 #include <Material/SubsurfaceProfile.generated.h>
+#include <Material/MaterialUnknownNodes.h>
 #include <Material/SubsurfaceProfile.h>
 #include <Material/ToonProfile.generated.h>
 #include <Material/ToonProfile.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
+#include <MaterialSchema/MaterialTraitsDesc.generated.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.generated.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
@@ -47,10 +54,14 @@
 #include <MaterialSchema/Nodes/Functions/MaterialSampleProperties.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.h>
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.h>
+#include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Parameters/VectorParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.h>
 #include <MaterialSchema/ToonProfileDefaults.h>
@@ -96,6 +107,27 @@ ObjectHandle MakeAsset(asset_test::AssetEnv& env, uint64 id, RootRef<Package>& p
     package = Move(made.Value());
     return asset_test::Make<T>(source, TypeOf<T>(), package.Handle(), "");
 }
+
+// 등록되지 않은 노드의 저장 Warning을 센다.
+class UnknownNodeLogSink final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        warnings += event.level == LogLevel::Warning &&
+                            event.category == StringView("Material.Dependencies")
+                        ? 1u
+                        : 0u;
+        namesType = namesType || event.message.Contains("'Test.ArrayReferences'");
+        return Result<void>::Success();
+    }
+
+    Result<void> Flush() noexcept override {
+        return Result<void>::Success();
+    }
+
+    uint32 warnings = 0;
+    // 메시지에 노드 종류 이름이 있었는가다.
+    bool namesType = false;
+};
 
 // 한 번에 로드하는 파일의 최대 수다.
 constexpr usize MaxLoadedFiles = 3;
@@ -239,6 +271,20 @@ TEST(Material_RegistersAllAssetClasses) {
     CHECK(MakeAsset<MaterialFunctionBase>(env, 0x620, package).IsNull());
 }
 
+// 엔진 기본 머티리얼의 사본은 보통 머티리얼이다(UE duplicatetransient). 표시가 남으면 사본을 UI
+// 같은 다른 도메인으로 바꾸어도 쿠킹되지 않는다.
+TEST(Material_CopiesAreNotTheEngineDefault) {
+    const TypeSchema& traits = GeneratedType<material::MaterialTraitsDesc>::Schema();
+    bool found = false;
+    for (const FieldSchema& field : traits.fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == "engineDefaultMaterial") {
+            found = HasFlag(field.flags, FieldFlags::DuplicateTransient);
+        }
+    }
+
+    CHECK(found);
+}
+
 // traits 기본값이 UE UMaterial 생성자(RE/Private/Materials/Material.cpp:1137–)·헤더 초기값과 같다.
 // UE에서 생성자가 정하지 않는 값은 0·false다.
 TEST(Material_DefaultTraitsMatchUnreal) {
@@ -354,7 +400,7 @@ TEST(Material_VertexInputUsageHelpers) {
     CHECK(material::AddVertexInput(usage, Name()).Error() == ErrorCode::InvalidArgument);
 }
 
-// Material 필드 왕복: 그래프(EditorOnly)·traits·사용 대상·물리 재질 표가 저장·로드 뒤에도 같고,
+// Material 필드 왕복: 그래프(EditorOnly)·traits·사용 대상·물리 재질 테이블이 저장·로드 뒤에도 같고,
 // 다시 쓴 byte가 처음과 같다(그래프 저장/재열기 왕복 — 15.2절 MS1a 기준의 이월분).
 TEST(Material_FieldsRoundTrip) {
     asset_test::AssetEnv env;
@@ -465,7 +511,7 @@ TEST(Material_InstanceOverridesRoundTrip) {
         instance.traitOverrides.maxWorldPositionOffset = 12.5f;
         instance.traitOverrides.blendablePriority = -3;
         instance.lightBakeOverrides.diffuseBoost = 2.0f;
-        // 엔진 기본 물리 재질로 덮기(표지 참 + null 참조 — UE bOverridePhysMaterial).
+        // 엔진 기본 물리 재질로 덮기(마커 참 + null 참조 — UE bOverridePhysMaterial).
         instance.overridePhysicalMaterial = true;
 #if ROCKS_WITH_EDITOR_DATA
         // 레이어 스택의 참조 아닌 칸(함수 참조 왕복은 다른 시험이 본다).
@@ -785,9 +831,12 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
     {
         SystemAllocator scratch;
         Array<MaterialGraphReference> references(scratch);
+        auto nodes = material::MaterialNodeLibrary::Get().Current();
+        REQUIRE(nodes);
         REQUIRE(asset_test::WithBorrow<MaterialFunction>(
             source, function, [&](MaterialFunction& value) noexcept {
-                return CollectMaterialGraphReferences(*source.Names(), value.graph, references)
+                return CollectMaterialGraphReferences(*nodes.Value(), *source.Names(), value.graph,
+                                                      references)
                     .IsOk();
             }));
         usize volumes = 0;
@@ -825,6 +874,127 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
     CHECK(functionSink.Dependencies()[1].asset == asset_test::FixedId(0x6a6));
     // CurveAtlasRowParameter는 atlas(행 목록)만이다 — 커브 값은 atlas가 굽는다(6.10절 MS2c5).
     CHECK(functionSink.Dependencies()[2].asset == asset_test::FixedId(0x6a7));
+    registrations.Clear();
+}
+
+// 등록한 노드가 struct 배열의 원소로 선언한 참조다(지형 14.6.1절): 원소마다 하나씩 배열 순서로
+// 모으고 null 원소는 건너뛴다. 역할 규칙(Build 의존)은 최상위 필드와 같다. 등록을 빼면 모르는
+// 노드라 모으지 않고, 저장이 에셋마다 Warning 하나로 알린다.
+TEST(Material_ArrayElementReferencesAreCollected) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    RootRef<Package> package;
+    const ObjectHandle material = MakeAsset<Material>(env, 0x6c0, package);
+    REQUIRE(!material.IsNull());
+    constexpr StringView NodeType = "Test.ArrayReferences";
+    constexpr StringView LayerField = "layers[].layer";
+    constexpr StringView BlendField = "layers[].blend";
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        material::LayerStackDefaults properties(source.ObjectAllocator());
+        for (uint64 index = 0; index < 3; ++index) {
+            material::LayerStackLayer layer(source.ObjectAllocator());
+            // 가운데 원소는 layer가 null이다.
+            if (index != 1) {
+                layer.layer.assetId = asset_test::FixedId(0x6c1 + index);
+            }
+
+            layer.blend.assetId = asset_test::FixedId(0x6c8 + index);
+            if (!properties.layers.TryPushBack(Move(layer))) {
+                return false;
+            }
+        }
+
+        value.graph.domain = source.Names()->TryIntern("Material").Value();
+        return AddGraphNode(env, value.graph, Guid{0x21, 1}, NodeType, properties);
+    }));
+
+    const material::MaterialAssetReferenceField fields[] = {
+        {LayerField, material::MaterialAssetReferenceRole::Function,
+         &GeneratedType<material::LayerStackLayer>::Schema},
+        {BlendField, material::MaterialAssetReferenceRole::Texture,
+         &GeneratedType<material::LayerStackLayer>::Schema}};
+    const material::MaterialNodeDefinition nodes[] = {
+        material::MaterialNode(NodeType)
+            .Properties(&GeneratedType<material::LayerStackDefaults>::Schema)
+            .AssetReferences(fields)
+            .Menu("Array References", "Test", "", "A test node.")};
+    const Span<const material::MaterialNodeDefinition> lists[] = {nodes};
+    AssetTypeHookTable table(env.allocator, env.types);
+    Array<AssetTypeHookRegistration> registrations(env.allocator);
+    REQUIRE(RegisterMaterialAssetHooks(table, registrations));
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    UnknownNodeLogSink logSink;
+    LogSystem logs(env.allocator, logConfig);
+    REQUIRE(logs.AddSink(logSink));
+    REQUIRE(logs.Start());
+    LogInstallScope installed(logs);
+    const auto collect = [&](AssetDependencySink& sink) noexcept {
+        return table
+            .CollectBuildDependencies(source, access, material, TypeOf<Material>(),
+                                      asset_test::FixedId(0x6c0), sink)
+            .IsOk();
+    };
+    {
+        auto registered = material::MaterialNodeLibrary::Get().Register(
+            material::MaterialNodeGroup{"ArrayReferences", lists, {}, nullptr, {}});
+        REQUIRE(registered);
+        auto snapshot = material::MaterialNodeLibrary::Get().Current();
+        REQUIRE(snapshot);
+        SystemAllocator scratch;
+        Array<MaterialGraphReference> references(scratch);
+        REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+            return CollectMaterialGraphReferences(*snapshot.Value(), *source.Names(), value.graph,
+                                                  references)
+                .IsOk();
+        }));
+        const uint64 expected[] = {0x6c1, 0x6c3, 0x6c8, 0x6c9, 0x6ca};
+        constexpr usize LayerReferences = 2;
+        REQUIRE(references.Size() == sizeof(expected) / sizeof(expected[0]));
+        for (usize index = 0; index < references.Size(); ++index) {
+            const MaterialGraphReference& reference = references[index];
+            CHECK(reference.asset == asset_test::FixedId(expected[index]));
+            CHECK(reference.field == (index < LayerReferences ? LayerField : BlendField));
+            CHECK(reference.node == Guid(0x21, 1));
+            CHECK(!reference.parameterDefault);
+        }
+
+        // 함수 역할만 Build 의존이다(텍스처는 Hard다).
+        AssetDependencySink sink(env.allocator);
+        REQUIRE(collect(sink));
+        REQUIRE(sink.Dependencies().Size() == LayerReferences);
+        for (usize index = 0; index < LayerReferences; ++index) {
+            CHECK(sink.Dependencies()[index].asset == asset_test::FixedId(expected[index]));
+            CHECK(sink.Dependencies()[index].kind == PackageDependencyKind::Build);
+        }
+    }
+
+    logs.Pump();
+    CHECK(logSink.warnings == 0);
+
+    // 노드를 하나 더 두어도 Warning은 하나다. 재경유 노드는 세지 않는다.
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        const material::LayerStackDefaults properties(source.ObjectAllocator());
+        return AddGraphNode(env, value.graph, Guid{0x21, 2}, NodeType, properties) &&
+               AddGraphNode(env, value.graph, Guid{0x21, 3}, "Graph.Reroute", properties);
+    }));
+    AssetDependencySink unknown(env.allocator);
+    REQUIRE(collect(unknown));
+    CHECK(unknown.Dependencies().IsEmpty());
+    logs.Pump();
+    CHECK(logSink.warnings == 1);
+    CHECK(logSink.namesType);
+
+    auto remaining = material::MaterialNodeLibrary::Get().Current();
+    REQUIRE(remaining);
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        auto found = FindUnknownMaterialNodes(*remaining.Value(), *source.Names(), value.graph);
+        return found && found.Value().count == 2 && found.Value().node == Guid(0x21, 1) &&
+               found.Value().type == source.Names()->TryIntern(NodeType).Value();
+    }));
     registrations.Clear();
 }
 
@@ -913,6 +1083,60 @@ TEST(Material_FunctionLibraryTags) {
         value.usage = material::MaterialFunctionUsage::Layer;
     }));
     collect([](Span<const PackageTag> tags) noexcept { CHECK(tags.IsEmpty()); });
+    registrations.Clear();
+}
+
+// 머티리얼은 스칼라 파라미터의 이름을 태그로 남긴다(MeshEditor 17.12절 MX9h1 3). 빈 이름과 다른
+// 종류의 파라미터는 남기지 않고, 대소문자만 다른 이름은 하나다. 나머지 종류의 이름은 따로 모은다.
+TEST(Material_TagsScalarParameterNames) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    RootRef<Package> package;
+    const ObjectHandle material = MakeAsset<Material>(env, 0x6c0, package);
+    REQUIRE(!material.IsNull());
+    AssetTypeHookTable table(env.allocator, env.types);
+    Array<AssetTypeHookRegistration> registrations(env.allocator);
+    REQUIRE(RegisterMaterialAssetHooks(table, registrations));
+
+    AssetTagSink none(env.allocator);
+    REQUIRE(table.CollectTags(source, source.OwnerAccess(), material, TypeOf<Material>(),
+                              asset_test::FixedId(0x6c0), none));
+    CHECK(none.Tags().IsEmpty());
+
+    const auto name = [&source](StringView text) noexcept {
+        return source.Names()->TryIntern(text).Value();
+    };
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        material::ScalarParameterProperties smile;
+        smile.parameterName = name("Smile");
+        material::ScalarParameterProperties unnamed;
+        material::CurveAtlasRowParameterProperties blink;
+        blink.parameterName = name("Blink");
+        material::VectorParameterProperties color(source.ObjectAllocator());
+        color.parameterName = name("Color");
+        material::ScalarParameterProperties lower;
+        lower.parameterName = name("smile");
+        value.graph.domain = name("Material");
+        return AddGraphNode(env, value.graph, Guid{0x20, 1}, "Material.ScalarParameter", smile) &&
+               AddGraphNode(env, value.graph, Guid{0x20, 2}, "Material.ScalarParameter", unnamed) &&
+               AddGraphNode(env, value.graph, Guid{0x20, 3}, "Material.CurveAtlasRowParameter",
+                            blink) &&
+               AddGraphNode(env, value.graph, Guid{0x20, 4}, "Material.VectorParameter", color) &&
+               AddGraphNode(env, value.graph, Guid{0x20, 5}, "Material.ScalarParameter", lower);
+    }));
+    Array<Name> others(env.allocator);
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return CollectMaterialOtherParameterNames(*source.Names(), value.graph, others).IsOk();
+    }));
+    CHECK(others.Size() == 1 && others[0] == name("Color"));
+    AssetTagSink sink(env.allocator);
+    REQUIRE(table.CollectTags(source, source.OwnerAccess(), material, TypeOf<Material>(),
+                              asset_test::FixedId(0x6c0), sink));
+    REQUIRE(sink.Tags().Size() == 2);
+    CHECK(sink.Tags()[0].key.View() == MaterialScalarParameterTagKey &&
+          sink.Tags()[0].value.View() == "Blink" && sink.Tags()[1].value.View() == "Smile");
     registrations.Clear();
 }
 
@@ -1367,10 +1591,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
     };
 
     const MaterialCase materialCases[] = {
-        {[](Material& m) noexcept {
-             m.traits.blendMode = BlendMode::TranslucentColoredTransmittance;
-         },
-         MaterialPrerequisite::ColoredTransmittance, "traits.blendMode"},
         {[](Material& m) noexcept { m.traits.displacement.enableFade = true; },
          MaterialPrerequisite::VirtualizedGeometry, "traits.displacement"},
         {[](Material& m) noexcept { m.traits.relaxVirtualTextureRestrictions = true; },
@@ -1387,10 +1607,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              m.virtualizedGeometryOverride.assetId = asset_test::FixedId(1);
          },
          MaterialPrerequisite::VirtualizedGeometry, "virtualizedGeometryOverride"},
-        {[](Material& m) noexcept {
-             (void)m.specularProfiles.TryPushBack(material::MaterialAssetReference{});
-         },
-         MaterialPrerequisite::SpecularProfile, "specularProfiles"},
         {[](Material& m) noexcept { m.neuralProfile.assetId = asset_test::FixedId(1); },
          MaterialPrerequisite::NeuralProfile, "neuralProfile"},
     };
@@ -1445,10 +1661,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              i.traitOverrides.displacementCenter = 0.1f;
          },
          MaterialPrerequisite::VirtualizedGeometry, "traitOverrides.displacement"},
-        {[](MaterialInstance& i, Allocator&) noexcept {
-             i.specularProfileOverride = material::MaterialAssetReference{};
-         },
-         MaterialPrerequisite::SpecularProfile, "specularProfileOverride"},
     };
 
     for (const InstanceCase& testCase : instanceCases) {
@@ -1536,7 +1748,7 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
     }
 #endif
 
-    // 물리 재질 표는 마지막 칸 하나만 채워도 잡힌다(인스턴스).
+    // 물리 재질 테이블은 마지막 칸 하나만 채워도 잡힌다(인스턴스).
     {
         MaterialInstance instance(allocator);
         instance.physicalMaterialMap[MaterialPhysicalMaterialMapSize - 1].assetId =
@@ -1548,7 +1760,7 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
 }
 
 // 물리 재질 사슬(PhysicsModule 7.1.32절 PH7b1a, UE GetPhysicalMaterial): 머티리얼은 자기 값(없으면
-// null = 엔진 기본), 인스턴스는 override 표지가 참이면 자기 값(null이면 엔진 기본), 거짓이면 부모,
+// null = 엔진 기본), 인스턴스는 override 마커가 참이면 자기 값(null이면 엔진 기본), 거짓이면 부모,
 // 부모가 없으면 엔진 기본이다. 순환 사슬은 상한에서 멈춰 엔진 기본이다. 다른 클래스는
 // TypeMismatch, null은 InvalidArgument다. 물리 재질 참조는 Hard 의존이고 저장·로드 왕복이 이어진다.
 TEST(Material_PhysicalMaterialChain) {
@@ -1934,6 +2146,57 @@ TEST(Material_SubsurfaceProfileOverrideChain) {
     CHECK(ResaveSame(env, files[2], loaded.packages[2]));
 }
 
+// specular profile 에셋(LayeredSurface 12.3절): 기본은 ViewLight이고 키가 없다.
+// TrySetDefaultColors가 두 곡선을 흰색으로 채운다. 필드와 Material::specularProfiles(Hard)는
+// 저장·로드에서 그대로다.
+TEST(Material_SpecularProfileRoundTrip) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    CHECK(IsA(env.types, TypeOf<SpecularProfile>(), GeneratedType<Asset>::Id()));
+    RootRef<Package> profilePackage;
+    const ObjectHandle profile = MakeAsset<SpecularProfile>(env, 0x710, profilePackage);
+    RootRef<Package> materialPackage;
+    const ObjectHandle material = MakeAsset<Material>(env, 0x711, materialPackage);
+    REQUIRE(!profile.IsNull() && !material.IsNull());
+    REQUIRE(asset_test::WithBorrow<SpecularProfile>(
+        source, profile, [&](SpecularProfile& value) noexcept {
+            const bool defaults = value.format == SpecularProfileFormat::ViewLight &&
+                                  value.viewColor.r.KeyCount() == 0 &&
+                                  value.texture.Handle().IsNull();
+            value.format = SpecularProfileFormat::HalfVector;
+            return defaults && value.TrySetDefaultColors().IsOk() &&
+                   value.lightColor.b.TryAddKey(0.5f, 0.25f).IsOk();
+        }));
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return source.AddReference(access, material, value.specularProfiles, profile).IsOk();
+    }));
+
+    const Array<uint8> files[2] = {asset_test::Write(env.allocator, source, profilePackage.Handle(),
+                                                     asset_test::EditorOptions()),
+                                   asset_test::Write(env.allocator, source,
+                                                     materialPackage.Handle(),
+                                                     asset_test::EditorOptions())};
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty());
+    CHECK(HasDependency(env, files[1], asset_test::FixedId(0x710), PackageDependencyKind::Hard));
+    Loaded loaded;
+    REQUIRE(LoadFiles(env, files, loaded));
+    const SpecularProfile* copy =
+        asset_test::Pointer<SpecularProfile>(*env.target, loaded.assets[0]);
+    const Material* materialCopy = asset_test::Pointer<Material>(*env.target, loaded.assets[1]);
+    REQUIRE(copy != nullptr && materialCopy != nullptr);
+    CHECK(copy->format == SpecularProfileFormat::HalfVector);
+    CHECK(copy->viewColor.r.Evaluate(0.3f) == 1.0f);
+    CHECK(copy->lightColor.g.Evaluate(0.5f) == 1.0f);
+    CHECK(copy->lightColor.b.Evaluate(0.5f) == 0.25f);
+    REQUIRE(materialCopy->specularProfiles.Size() == 1);
+    CHECK(materialCopy->specularProfiles[0] == loaded.assets[0]);
+    CHECK(ResaveSame(env, files[0], loaded.packages[0]));
+    CHECK(ResaveSame(env, files[1], loaded.packages[1]));
+}
+
 // toon profile override 사슬이다(ToonShading 4.2절 — UE MaterialInstance.cpp ToonProfileOverride).
 // 규칙은 subsurface profile과 같다.
 TEST(Material_ToonProfileOverrideChain) {
@@ -1991,6 +2254,66 @@ TEST(Material_ToonProfileOverrideChain) {
     REQUIRE(copy != nullptr);
     CHECK(copy->overrideToonProfile);
     CHECK(copy->toonProfileOverride.Handle() == loaded.assets[0]);
+    CHECK(ResaveSame(env, files[2], loaded.packages[2]));
+}
+
+// specular profile override 사슬이다(LayeredSurface 12.3절 — UE SpecularProfileOverride). 규칙은
+// toon profile과 같다.
+TEST(Material_SpecularProfileOverrideChain) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    RootRef<Package> packages[5];
+    const ObjectHandle first = MakeAsset<SpecularProfile>(env, 0x720, packages[0]);
+    const ObjectHandle second = MakeAsset<SpecularProfile>(env, 0x721, packages[1]);
+    const ObjectHandle root = MakeAsset<Material>(env, 0x722, packages[2]);
+    const ObjectHandle own = MakeAsset<MaterialInstance>(env, 0x723, packages[3]);
+    const ObjectHandle leaf = MakeAsset<MaterialInstance>(env, 0x724, packages[4]);
+    REQUIRE(!first.IsNull() && !second.IsNull() && !root.IsNull() && !own.IsNull() &&
+            !leaf.IsNull());
+    const auto instance = [&](ObjectHandle target, ObjectHandle parent, bool override,
+                              ObjectHandle profile) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            source, target, [&](MaterialInstance& value) noexcept {
+                value.overrideSpecularProfile = override;
+                return source.SetReference(access, target, value.parent, parent).IsOk() &&
+                       source.SetReference(access, target, value.specularProfileOverride, profile)
+                           .IsOk();
+            });
+    };
+    const auto resolve = [&](ObjectHandle material) noexcept {
+        return ResolveMaterialSpecularProfileOverride(source, access, material);
+    };
+    REQUIRE(instance(own, root, true, first));
+    // 토글이 꺼져 있으면 자기 값(second)은 쓰지 않는다.
+    REQUIRE(instance(leaf, own, false, second));
+    CHECK(resolve(root) && resolve(root).Value().IsNull());
+    CHECK(resolve(own) && resolve(own).Value() == first);
+    CHECK(resolve(leaf) && resolve(leaf).Value() == first);
+    REQUIRE(instance(leaf, own, true, second));
+    CHECK(resolve(leaf) && resolve(leaf).Value() == second);
+    REQUIRE(instance(leaf, own, true, ObjectHandle{}));
+    CHECK(resolve(leaf) && resolve(leaf).Value().IsNull());
+    // toon profile override와 섞이지 않는다.
+    CHECK(ResolveMaterialToonProfileOverride(source, access, own).Value().IsNull());
+    CHECK(resolve(first).Error() == ErrorCode::TypeMismatch);
+
+    const Array<uint8> files[3] = {
+        asset_test::Write(env.allocator, source, packages[0].Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, packages[2].Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, packages[3].Handle(),
+                          asset_test::EditorOptions())};
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty() && !files[2].IsEmpty());
+    CHECK(HasDependency(env, files[2], asset_test::FixedId(0x720), PackageDependencyKind::Hard));
+    Loaded loaded;
+    REQUIRE(LoadFiles(env, files, loaded));
+    const MaterialInstance* copy =
+        asset_test::Pointer<MaterialInstance>(*env.target, loaded.assets[2]);
+    REQUIRE(copy != nullptr);
+    CHECK(copy->overrideSpecularProfile);
+    CHECK(copy->specularProfileOverride.Handle() == loaded.assets[0]);
     CHECK(ResaveSame(env, files[2], loaded.packages[2]));
 }
 

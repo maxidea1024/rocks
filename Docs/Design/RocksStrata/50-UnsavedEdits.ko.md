@@ -1,6 +1,6 @@
 # Rocks Strata — 50. 저장하지 않은 변경을 화면에 보이기(AP3b 상세 설계)
 
-개정 4(2026-12-25 — 머티리얼의 Apply, 구현 전). [48장](48-AssetPreview.ko.md) 48.5절 2항의 상세 설계다. 원천이 편집본을 쿠킹하는 계약은 [AssetSystem 22.10절](../AssetSystem/22-EditorPackageSource/22.10-EditedCopies.ko.md), 새 판으로 옮기는 규칙은 [49장](49-AssetRefresh.ko.md)이다. 이 장은 편집본을 언제 쓰고 지우는지를 정한다.
+개정 7(2026-12-26 — 미리보기 사본의 용도와 화면이 문서와 같은지 묻기, 저장한 직후의 답). [48장](48-AssetPreview.ko.md) 48.5절 2항의 상세 설계다. 원천이 편집본을 쿠킹하는 계약은 [AssetSystem 22.10절](../AssetSystem/22-EditorPackageSource/22.10-EditedCopies.ko.md), 새 판으로 옮기는 규칙은 [49장](49-AssetRefresh.ko.md)이다. 이 장은 편집본을 언제 쓰고 지우는지를 정한다.
 
 ## 50. 저장하지 않은 변경을 화면에 보이기
 
@@ -26,7 +26,7 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 
 | 패키지 상태 | 하는 일 |
 |---|---|
-| 머티리얼 창이 잡은 에셋이다 | 적용한 상태만 위 줄과 같은 차례로 쓴다. 편집은 미리보기 에셋의 사본으로 쓴다(`SetPreviewCopy`) |
+| 머티리얼 창이 잡은 에셋이다 | 적용한 상태만 위 줄과 같은 차례로 쓴다. 편집은 미리보기 에셋의 사본으로 쓴다(`SetPreviewCopy`). 창이 보이는 메시를 바꾸면 사본은 그대로 두고 용도만 다시 넘긴다(MaterialEditor 12.5절 MED38) |
 | dirty이고, 세대가 마지막으로 쓴 것과 다르고, 거래가 닫혔고, 앞의 것이 끝났다 | 저장할 때처럼 맞춘다(`AssetEditing::PrepareWrite`) → 새 번호로 사본을 쓴다 → `SetEditedCopy` → `RefreshAssets` |
 | 편집본이 있는데 닫혔거나 dirty가 아니다(버림, undo로 되돌림) | `ClearEditedCopy` → `RefreshAssets` |
 | 저장했다 | `ShellAssetRefresh`가 바뀐 id를 알릴 때 그 편집본을 먼저 지운다. 알림은 한 번이다 |
@@ -37,6 +37,8 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 - 다 쓴 사본은 원천이 읽지 않게 된 다음(`IsReadingEditedCopy`) 지운다. 폴더는 셸을 시작할 때와 끝낼 때 비운다. 지우지 못한 파일은 다음 시작 때 지운다.
 - 원천이 없으면(프로젝트 없음, 시작 실패) 켜지지 않는다.
 - `앞의 것이 끝났다`는 셋이 모두 참일 때다: 원천에 남은 준비가 없다, `AssetManager::PendingRefreshes()`가 0이다, viewport에 남은 로드·새 판이 없다(`ShellSceneConnection::HasPendingWork` — 49장이 이미 센다). 에셋마다 따로 묻지 않는다. 한 에셋을 고치면 그것을 쓰는 다른 에셋도 새 판이 되므로 모두 끝나야 화면에 다 나온 것이다. 처음 고친 에셋은 앞의 것이 없으므로 기다리지 않는다.
+
+- **화면이 문서와 같은가**(`ShellAppliedEdits::ShownState`, 개정 5·6). 화면의 번호로 문서를 고치는 명령이 묻는다(메시 편집기의 UV 채널 지우기 — MeshEditor 16.8절). 답은 셋이다. `Current`는 마지막에 보낸 상태가 문서이고 남은 일이 없다. `Outdated`는 준비 중이거나, 마지막 변경을 쓰지 못했거나, 적용하지 않은 변경이 있거나, 저장한 파일을 viewport에 아직 알리지 못했다(`ShellAssetRefresh::HasSent` — 열린 패키지의 파일 지문을 마지막에 알린 지문과 비교한다. id가 겹친 에셋은 알리지 않으므로 언제나 이 답이다). `SavedOnly`는 변경을 보일 수 없는 에셋이고 화면은 저장된 파일이다. 쿠킹 실패는 답에 들지 않으므로(그때도 `Current`), 묻는 쪽이 그린 메시의 개수를 함께 본다.
 
 ### 50.4 머티리얼 창
 
@@ -53,7 +55,7 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 
 ### 50.6 시험
 
-- **EditorTests** `ShellUnsavedEdits_*`: 표의 각 줄, 거래가 열린 동안과 닫힌 뒤, 끝나지 않은 동안의 변경이 하나로 합쳐짐, 저장할 때처럼 맞추기(패키지를 더 열거나 세대가 올라도 사본 하나)와 그 실패, 쓰기 실패 뒤 다음 변경, `RefreshAssets` 실패 뒤 다시, 저장 순서(지우기가 알림보다 먼저), 파일 지우기, 시작 때 폴더 비우기.
+- **EditorTests** `ShellUnsavedEdits_*`: 표의 각 줄, 거래가 열린 동안과 닫힌 뒤, 끝나지 않은 동안의 변경이 하나로 합쳐짐, 저장할 때처럼 맞추기(패키지를 더 열거나 세대가 올라도 사본 하나)와 그 실패, 쓰기 실패 뒤 다음 변경, 화면이 문서와 같은지의 답 셋, `RefreshAssets` 실패 뒤 다시, 저장 순서(지우기가 알림보다 먼저), 파일 지우기, 시작 때 폴더 비우기.
 - **EditorTests** `AssetEditing_PreSaveHookRunsBeforeSave`: `PrepareWrite`가 같은 hook을 부르고 dirty·저장 수·undo 목록을 바꾸지 않는다.
 - **WorldIntegration**: `refreshFailed`가 실패마다 서고, 다음 판이 보일 때 지워짐.
 - **EditorAssetSource**: 실제 `AssetManager`로 편집본의 값을 읽고 되돌림(22.10절).
@@ -72,5 +74,8 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 |---|---|---|
 | 1 | 2026-12-23 | 설계: UE 사실, STD317–STD320, 상태마다 하는 일, 비용, 시험, AP3b1·AP3b2 |
 | 2 | 2026-12-23 | 구현: 에셋마다 묻는 `IsRefreshing`은 두지 않고 49장의 남은 일 판정을 쓴다. 끌기 판정은 자동 저장과 같다. 실패 글은 왼쪽 아래 글 상자. self-test는 연결 옮기기 |
-| 4 | 2026-12-25 | STD318을 뒤집음: 머티리얼 창의 편집은 적용할 때 레벨에 보인다(MaterialEditor ME6a) |
 | 3 | 2026-12-23 | 리뷰 반영: 사본을 쓰기 전에 저장 전 hook으로 맞춘다. 되돌릴 편집본이 남으면 유휴 대기를 줄인다. self-test는 그래프 명령으로 연결을 옮긴다 |
+| 4 | 2026-12-25 | STD318을 뒤집음: 머티리얼 창의 편집은 적용할 때 레벨에 보인다(MaterialEditor ME6a) |
+| 5 | 2026-12-25 | 미리보기 사본의 용도를 다시 넘기는 일(MaterialEditor ME6b2) |
+| 6 | 2026-12-25 | 화면이 문서와 같은지 묻는 `ShownState`(MeshEditor 개정 107) |
+| 7 | 2026-12-25 | `ShownState`: 저장한 파일을 viewport에 알릴 때까지 `Outdated` |

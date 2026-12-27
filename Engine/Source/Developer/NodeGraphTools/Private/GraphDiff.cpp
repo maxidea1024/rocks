@@ -74,8 +74,9 @@ bool SameBytes(const Array<uint8>& left, const Array<uint8>& right) noexcept {
 
 bool SameLayout(const NodeLayout& left, const NodeLayout& right) noexcept {
     return SameVec(left.position, right.position) && SameVec(left.size, right.size) &&
-           left.collapsed == right.collapsed && left.showAdvanced == right.showAdvanced &&
-           left.bubble.View() == right.bubble.View() && left.bubbleVisible == right.bubbleVisible;
+           left.collapsed == right.collapsed && left.bodyLive == right.bodyLive &&
+           left.showAdvanced == right.showAdvanced && left.bubble.View() == right.bubble.View() &&
+           left.bubbleVisible == right.bubbleVisible;
 }
 
 bool SameComment(const CommentBox& left, const CommentBox& right) noexcept {

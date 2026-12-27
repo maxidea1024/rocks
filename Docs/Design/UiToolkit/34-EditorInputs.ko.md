@@ -102,7 +102,7 @@
   - 범주 띠 사이 간격은 두지 않는다(UE `FDetailsViewStyle` TopCategoryPadding 기본 0 — 구분선만).
   - 여백 키(42.7절 UWS3a2를 이 개정으로 바꿈): "CommandBindingTable.RowPadding"은 묶음 머리·명령 행 안 여백(0, hairline, small, hairline), "CommandBindingTable.HeaderPadding"은 범주 띠 안 여백(0, hairline, small, hairline), "CommandBindingTable.BundleIndent"는 깊이 띠 한 단계 폭(xLarge 16 — UE 16)이다. 왼쪽 0은 펼침 칸 앞 여백이 PropertyGrid 키에서 오기 때문이다.
 - 이름 툴팁: UE 형식 그대로 `{설명}\n\nDefault Primary: "{주}"\nDefault Secondary: "{보조}"`(기본값이 없어도 두 줄 모두 — 빈 따옴표, UE 408–428행).
-- 정렬: 범주 → UE `FChordSort` — 기본 글자(묶음이 있으면 묶음 이름, 없으면 자기 이름)를 비교하고 같으면 이름을 비교한다(ASCII 대소문자 무시). 묶음 없는 명령은 묶음 사이에 이름 순서로 섞인다. 범주가 빈 명령의 머리 행은 "General"(`BindingDefaultCategoryLabel`)이다.
+- 정렬: 범주 → UE `FChordSort` — 기본 글자(묶음이 있으면 묶음 이름, 없으면 자기 이름)를 비교하고 같으면 이름을 비교한다(그 창의 언어 순 — Localization 5.11절). 묶음 없는 명령은 묶음 사이에 이름 순서로 섞인다. 범주가 빈 명령의 머리 행은 "General"(`BindingDefaultCategoryLabel`)이다.
 - 검색 상자(UE 232–399행): 낱말은 이름·설명·chord 글자 부분 일치(낱말끼리 AND, ASCII 대소문자 무시 — 토큰 이름과 값도), 토큰 `keybind:"Ctrl+S"`(따옴표면 chord 정확 일치), `unbound`(바인딩 없음), `context:<범주>`(따옴표면 범주 정확 일치). 거른 뒤 빈 범주는 숨긴다.
 - "Reset All": 확인 팝업(OK·Cancel — "Reset all keyboard shortcuts to their defaults?") 뒤 모든 덮어쓰기를 지운다. UE와 달리 재시작 없이 바로 적용한다(바뀜 알림).
 - 적용·저장은 34.5 그대로(바뀔 때마다). 가져오기·내보내기(UE 604–644행)는 파일 대화상자가 생기면 Strata 설정 화면에서(이름을 적어 미룸).

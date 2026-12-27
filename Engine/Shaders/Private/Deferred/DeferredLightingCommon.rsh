@@ -14,6 +14,7 @@
 #define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
 #define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
 #define TOON_PROFILE_ATLAS forwardLight_toonProfileAtlas
+#define SPECULAR_PROFILE_ATLAS forwardLight_specularProfileAtlas
 #define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS forwardLight_lightProfileAtlas
 #define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER forwardLight_lightProfileAtlasSampler
 #define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas
@@ -24,6 +25,11 @@
 #define DIRECT_LIGHTING_TRANSMISSION 1
 // UE SUPPORT_CONTACT_SHADOWS — 광원별 pass 광원의 contact shadow(34.2절 RS10e — Forward+·반투명은 없다, UE).
 #define DIRECT_LIGHTING_CONTACT_SHADOWS 1
+// 광선 추적 그림자(Docs/Design/RayScene 7.2절)다. 하드웨어 광선 추적이 있는 형식만 마스크를 만든다.
+#if ROCKS_FEATURE_RAY_QUERY
+#define DIRECT_LIGHTING_RAY_SHADOWS 1
+#define DIRECT_LIGHTING_RAY_SHADOW_MASK rayShadowMask
+#endif
 // 물체별 반투명 그림자 받기(52.12절 TLV6c4 — UE TShadowProjectionFromTranslucencyPS)다.
 #define DIRECT_LIGHTING_TRANSLUCENT_SHADOWS 1
 #define CONTACT_SHADOW_DEPTH sceneDepth

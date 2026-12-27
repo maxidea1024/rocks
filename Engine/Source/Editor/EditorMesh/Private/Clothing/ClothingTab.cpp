@@ -143,7 +143,9 @@ Result<void> ClothingTab::Build() noexcept {
          .onSynced = Delegate<void()>::CreateRaw(layout_.Get(), &ClothDetailsLayout::Sync),
          .paint = &paint_,
          .makePaint = Delegate<Result<SharedPtr<ClothPaintPanel>>()>::CreateRaw(
-             this, &ClothingTab::MakePaintPanel)});
+             this, &ClothingTab::MakePaintPanel),
+         .assets = args_.details.assets,
+         .browsing = args_.details.browsing});
 }
 
 Result<SharedPtr<ClothPaintPanel>> ClothingTab::MakePaintPanel() noexcept {

@@ -196,6 +196,10 @@
       "source": "Enable Linear Velocity Clamping",
       "context": "rocks::ClothConfig::enableLinearVelocityClamping DisplayName"
     },
+    "1a482bbf-c7aa-e00e-5732-c21020eaadac": {
+      "source": "Skeletal Mesh Morph File",
+      "context": "rocks::SkeletalMeshMorphFile DisplayName"
+    },
     "1a55b911-d483-6bb5-5c92-0da70b72b1af": {
       "source": "Fictitious Forces Model",
       "context": "rocks::ClothConfig::fictitiousForcesModel DisplayName"
@@ -428,6 +432,10 @@
       "source": "Lod Map",
       "context": "rocks::ClothingData::lodMap DisplayName"
     },
+    "30c83bf3-a165-d16f-2c5c-01f51b55b4a1": {
+      "source": "Colors",
+      "context": "rocks::ClothSimMesh::colors DisplayName"
+    },
     "314aa958-2a13-e15f-8356-01e13e00a8a8": {
       "source": "Render Data",
       "context": "rocks::SkeletalMesh::renderData DisplayName"
@@ -435,6 +443,10 @@
     "3269149f-08fe-5c5c-6558-afffe9dc2a69": {
       "source": "Skinned Cloth Section",
       "context": "rocks::SkinnedClothSection DisplayName"
+    },
+    "329df6ab-0b25-e97c-701a-d1d2c9cfda09": {
+      "source": "File",
+      "context": "rocks::SkeletalMeshMorphFile::file DisplayName"
     },
     "32cec7b7-6cf9-95a0-d9f3-e730e59f28a3": {
       "source": "Shape Preservation",
@@ -804,6 +816,10 @@
       "source": "Static Mesh Source Lod",
       "context": "rocks::StaticMeshSourceLod DisplayName"
     },
+    "5a86ed14-fbd9-d02b-99a7-11947791f44a": {
+      "source": "Morph Files",
+      "context": "rocks::SkeletalMeshSourceLod::morphFiles DisplayName"
+    },
     "5b1c8c68-5c83-8333-7615-d552a7b2b1ed": {
       "source": "Group Count",
       "context": "rocks::StaticMeshPolyte::groupCount DisplayName"
@@ -839,6 +855,10 @@
     "5fd38cc5-1a93-355a-89a4-5fd526109612": {
       "source": "Simple Collision Physical Material",
       "context": "rocks::StaticMesh::physicalMaterial DisplayName"
+    },
+    "60200892-6415-e5a0-2e6b-d66c46c0fbc6": {
+      "source": "Bone Draw Size",
+      "context": "rocks::SkeletalMesh::boneDrawSize DisplayName"
     },
     "60b6cb94-30b9-7628-3fc7-ee3db3416559": {
       "source": "Convexes",
@@ -1296,6 +1316,10 @@
       "source": "Affect Distance Field Lighting",
       "context": "rocks::MeshSectionInfo::affectDistanceFieldLighting DisplayName"
     },
+    "95c50e3d-7363-8416-5a8a-fd1a0da26189": {
+      "source": "Morph",
+      "context": "rocks::SkeletalMeshMorphFile::morph DisplayName"
+    },
     "9645b042-2cc1-0486-421d-52c9bc60bf72": {
       "source": "High",
       "context": "rocks::MeshFeatureImportance::High DisplayName"
@@ -1331,6 +1355,10 @@
     "98a9244c-510c-5c78-cded-dda642bb6feb": {
       "source": "Backstop Radius",
       "context": "rocks::ClothWeightTarget::BackstopRadius DisplayName"
+    },
+    "98ffdb93-0209-e206-e762-0e7504157515": {
+      "source": "Sockets",
+      "context": "Category Sockets"
     },
     "99ce38bc-daa6-cb86-ff4c-70597d3b8c3d": {
       "source": "Static Mesh",
@@ -1405,7 +1433,7 @@
       "context": "rocks::ClothWeightTarget DisplayName"
     },
     "a3d05334-88de-c0b1-bd9e-92ee98be9b68": {
-      "source": "Simple Collision",
+      "source": "Primitives",
       "context": "rocks::StaticMesh::simpleCollision DisplayName"
     },
     "a4ccb3e8-b01b-9728-ec46-4ed5f780b8fb": {
@@ -1972,6 +2000,10 @@
       "source": "LODs",
       "context": "rocks::StaticMesh::sourceLods DisplayName"
     },
+    "e7926db9-ae67-9237-4ac7-d03d5765a25c": {
+      "source": "Curves",
+      "context": "rocks::SkeletalMesh::curves DisplayName"
+    },
     "e7a4ffe2-ef8b-e559-9367-2f0bee0ff985": {
       "source": "Min Per Particle Mass",
       "context": "rocks::ClothConfig::minPerParticleMass DisplayName"
@@ -2139,6 +2171,10 @@
     "f884b112-b672-592f-0e44-8a2b3f3a83b8": {
       "source": "Enable Per Poly Collision",
       "context": "rocks::SkeletalMesh::enablePerPolyCollision DisplayName"
+    },
+    "f908f88d-21dd-04d0-3c5d-3989a92028cb": {
+      "source": "Lightmap Lod",
+      "context": "rocks::StaticMeshRenderLod::lightmapLod DisplayName"
     },
     "f9538ccc-e738-016b-344b-f6948f0d70cb": {
       "source": "Indices",

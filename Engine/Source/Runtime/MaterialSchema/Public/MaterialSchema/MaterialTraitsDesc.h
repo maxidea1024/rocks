@@ -62,7 +62,8 @@ struct MaterialTraitsDesc {
     bool normalCurvatureToRoughness = false;
     ROCKS_PROPERTY(Edit, Category = "Layered Surface") bool roughnessTracking = true;
     // 엔진 기본 머티리얼(11.3절)이라 모든 사용 대상을 쿠킹한다(UE bUsedAsSpecialEngineMaterial).
-    ROCKS_PROPERTY() bool engineDefaultMaterial = false;
+    // 사본은 보통 머티리얼이다.
+    ROCKS_PROPERTY(DuplicateTransient) bool engineDefaultMaterial = false;
     // 속성 집합 머티리얼(useMaterialAttributes) 숨은 변환의 shading model이다(UE
     // UMaterial::ShadingModel — ShadingModel 속성 칸이 없을 때, 6.12절 개정 58). 일반 그래프는
     // Surface 그래프가 정하므로 쓰지 않는다.
@@ -196,11 +197,12 @@ struct MaterialTraitsDesc {
 };
 
 // 굴절(distortion pass)을 쓰는가다(UE IsDistorted — Renderer 28.4절): 블렌드가
-// Translucent·Additive·AlphaComposite이고 굴절 방식이 None이 아니다. UE도 bUsesDistortion을 굴절
-// 방식에서 다시 정한다(Material.cpp:5392).
+// Translucent·TranslucentColoredTransmittance·Additive·AlphaComposite이고 굴절 방식이 None이
+// 아니다. UE도 bUsesDistortion을 굴절 방식에서 다시 정한다(Material.cpp:5392).
 constexpr bool UsesDistortion(const MaterialTraitsDesc& desc) noexcept {
-    return (desc.blendMode == BlendMode::Translucent || desc.blendMode == BlendMode::Additive ||
-            desc.blendMode == BlendMode::AlphaComposite) &&
+    return (desc.blendMode == BlendMode::Translucent ||
+            desc.blendMode == BlendMode::TranslucentColoredTransmittance ||
+            desc.blendMode == BlendMode::Additive || desc.blendMode == BlendMode::AlphaComposite) &&
            desc.refractionMethod != RefractionMethod::None;
 }
 
