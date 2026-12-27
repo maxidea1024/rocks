@@ -162,6 +162,13 @@ void EditorWorldView::OnFrameRequested(EditorWorldSource& source,
     }
 }
 
+void EditorWorldView::OnInspectRequested(EditorWorldSource& source,
+                                         Span<const ObjectHandle> objects) noexcept {
+    if (&source == current_) {
+        EditorWorldSource::RequestInspect(objects);
+    }
+}
+
 void EditorWorldView::OnWorldAdvanced(EditorWorldSource& source, bool structureChanged) noexcept {
     if (&source == current_) {
         NotifyWorldAdvanced(structureChanged);

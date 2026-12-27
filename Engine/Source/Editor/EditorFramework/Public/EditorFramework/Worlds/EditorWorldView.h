@@ -127,11 +127,17 @@ public:
         current_->RequestFrame(objects);
     }
 
+    void RequestInspect(Span<const ObjectHandle> objects) noexcept override {
+        current_->RequestInspect(objects);
+    }
+
 private:
     void OnWorldReleasing(EditorWorldSource& source) noexcept override;
     void OnWorldChanged(EditorWorldSource& source) noexcept override;
     void OnFrameRequested(EditorWorldSource& source,
                           Span<const ObjectHandle> objects) noexcept override;
+    void OnInspectRequested(EditorWorldSource& source,
+                            Span<const ObjectHandle> objects) noexcept override;
     void OnWorldAdvanced(EditorWorldSource& source, bool structureChanged) noexcept override;
 
     EditorWorldSource& Pick() const noexcept;

@@ -1,6 +1,6 @@
 # Rocks Strata — 54. Tryout World 보기와 조종 놓기(ST10d 상세 설계)
 
-개정 15(2026-12-28 — 놓은 화면은 편집 모드를 건너뜀). 개정 14(2026-12-28 — ST10d6 리뷰 반영). 개정 13(2026-12-28 — 놓은 화면 둘레의 셀을 읽음). 개정 12(2026-12-27 — ST10d4 리뷰 반영). 개정 11(2026-12-27 — ST10d4 구현). 개정 10(2026-12-27 — ST10d3 리뷰 반영). 개정 9(2026-12-27 — ST10d3 구현). 개정 8(2026-12-27 — ST10d2b 리뷰 반영). 개정 7(2026-12-27 — ST10d2b 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
+개정 16(2026-12-28 — ST10d7 리뷰 반영). 개정 15(2026-12-28 — 놓은 화면은 편집 모드를 건너뜀). 개정 14(2026-12-28 — ST10d6 리뷰 반영). 개정 13(2026-12-28 — 놓은 화면 둘레의 셀을 읽음). 개정 12(2026-12-27 — ST10d4 리뷰 반영). 개정 11(2026-12-27 — ST10d4 구현). 개정 10(2026-12-27 — ST10d3 리뷰 반영). 개정 9(2026-12-27 — ST10d3 구현). 개정 8(2026-12-27 — ST10d2b 리뷰 반영). 개정 7(2026-12-27 — ST10d2b 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
 
 ## 54. Tryout World 보기
 
@@ -43,7 +43,7 @@ Rocks에서 확인한 사실:
 | STD375 | 놓은 화면은 레벨 viewport의 편집 화면이다. 카메라(보기 종류, 시야각, 확대 포함)만 Tryout용으로 따로 두고 끝나면 편집 카메라로 돌아간다. 보기 모드·Show·격자·노출은 화면의 것이라 놓은 동안 바꾼 대로 남는다 | 보기 모드·Show·기즈모·격자를 다시 만들지 않는다. UE도 이 값들은 되돌리지 않는다. Tryout이 편집 카메라를 옮기지 않는 규칙(53장 STD379)을 지킨다 |
 | STD376 | 바뀐 것 가져오기는 값을 Entity Guid로 짝지은 편집 Actor에 undo 하나로 쓴다. 읽기 전용이거나 편집 화면에 나오지 않는 필드는 옮기지 않는다 | UE와 같다. 핸들은 두 Registry 사이에서 뜻이 없다 |
 | STD382 | 스크립트가 중단점에 멈춰 있는 동안 고르기를 열지 않는다. 눌리는 것은 Resume과 Stop뿐이다 | 그때 UI는 게임 프레임 가운데에서 그린다. 명령과 편집을 받지 않는 것이 멈춘 창의 규칙이다(SparksDebugger 7절 DB-D18). 멈춘 객체의 값은 붙은 디버거가 보인다. 셸 안에 디버거 화면을 만들 때 다시 본다 |
-| STD396 | 놓은 화면은 편집 모드를 건너뛴다. 입력, 표시, 기즈모, Tick이 모두 Selection일 때와 같다. 모드는 끝나지 않고, 편집 화면이 돌아오면 이어진다 | 모드는 편집 World의 지형 같은 것을 고친다. 그대로 두면 게임 World 위에 편집 World의 브러시가 그려지고, 클릭을 모드가 받아 도는 Actor를 고르거나 옮길 수 없다. Tryout 중에는 모드가 어차피 편집을 거절한다(51장 STD334) |
+| STD396 | 놓은 화면은 편집 모드를 건너뛴다. 입력, 표시, 기즈모가 모두 Selection일 때와 같다. 모드는 끝나지 않고 Tick도 계속 받으며, 편집 화면이 돌아오면 이어진다 | 모드는 편집 World의 지형 같은 것을 고친다. 그대로 두면 게임 World 위에 편집 World의 브러시가 그려지고, 클릭을 모드가 받아 도는 Actor를 고르거나 옮길 수 없다. Tryout 중에는 모드가 어차피 편집을 거절한다(51장 STD334) |
 | STD397 | 놓은 화면의 카메라가 스트리밍 소스다. 그동안 플레이어 소스는 쓰지 않는다. 소스는 World를 만들 때 붙인다 | UE와 같다. 붙이지 않으면 Simulate의 플레이어는 폰이 없어 공간 셀이 하나도 들어오지 않고, 놓은 화면으로 멀리 가도 빈 곳만 보인다. World를 만든 뒤에 붙이면 `BeginPlay` 앞의 기다리기가 이 소스를 보지 못한다 |
 
 ### 54.3 구조
@@ -57,11 +57,12 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
   └─ 레벨 viewport                          조종을 놓았으면 Tryout World
 ```
 
-- `EditorWorldSource`: `IsOpen`, `GetWorld`, `Document`, `Level`, `Types`, `Commands`, `StructureCommands`, `Generation`, `AddListener`, `RemoveListener`, `RequestFrame`, `RequestFrameSelection`. 관찰자 목록은 기반 클래스가 쥔다.
-- `EditorWorldSourceListener`의 알림은 넷이다.
+- `EditorWorldSource`: `IsOpen`, `GetWorld`, `Document`, `Level`, `Types`, `Commands`, `StructureCommands`, `Generation`, `AddListener`, `RemoveListener`, `RequestFrame`, `RequestFrameSelection`, `RequestInspect`. 관찰자 목록은 기반 클래스가 쥔다.
+- `EditorWorldSourceListener`의 알림은 다섯이다.
   - `OnWorldReleasing`: 앞 World를 곧 놓는다. 문서와 World가 아직 살아 있다. 패널은 여기서 구독을 풀고 World를 가리키는 것을 버린다. 뒤에 World가 사라지든(레벨 닫기) 살아 있든(보일 World 바꾸기) 같은 코드로 끝난다.
   - `OnWorldChanged`: 새 World를 준다. 열린 것이 없을 수도 있다.
   - `OnFrameRequested`: 레벨 viewport가 고른 것에 화면을 맞춘다.
+  - `OnInspectRequested`: 편집 모드가 고른 것의 속성을 보인다(51.7절). `EditorWorldView`는 이것과 `OnFrameRequested`를 지금 보는 World의 것만 넘긴다.
   - `OnWorldAdvanced`: 도는 World가 한 프레임을 지났다. Actor나 컴포넌트가 생기거나 없어졌거나 Actor의 부모가 바뀌었는지를 함께 준다.
 - 열려 있던 끌기 기록은 World를 놓는 쪽이 `OnWorldReleasing` 뒤에 취소한다. 패널은 끌던 상태만 버린다.
 - 레벨 파일에 묶인 화면(창 제목, World Settings, 섬네일)은 `EditorLevelSessionListener`로 듣는다. 둘 다 알릴 때는 이쪽이 먼저다.
@@ -99,7 +100,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 8. 놓은 동안에는 보던 카메라 둘레의 셀을 읽는다. 플레이어 둘레의 셀은 이 카메라에서 멀면 내려간다(UE와 같다). 잡으면 플레이어 둘레로 돌아온다. 놓은 화면의 탭이 닫혔고 이을 viewport가 없으면 마지막에 보던 자리를 계속 쓴다. 그러지 않으면 공간 셀이 모두 내려간다.
 9. 놓은 동안에는 `Play`(Alt+P)와 `Selected Viewport`도 다시 잡는다(UE와 같다). `New Editor Window`는 세션을 끝낸다.
 10. 놓은 화면에서는 편집 화면과 같이 Actor를 고르고 기즈모로 옮긴다. 기록은 게임 World의 것이다. 끌 수 있는 것은 Mobility가 Movable인 것뿐이다(UE `CanMoveElement`). 다른 것은 골라도 기즈모가 없다. 게임이 고른 Actor에 컴포넌트를 더하거나 부모를 바꾸면 외곽선과 기즈모가 다음 프레임에 따라간다. 끄는 동안 게임이 지웠거나 움직일 수 없게 한 것은 빠지고 남은 것은 계속 끌린다. 이 화면이 초점이면 Undo와 Redo는 이 화면이 보이는 World로 간다. Outliner를 편집 World에 고정했어도 그렇다.
-11. 놓은 화면은 편집 모드를 건너뛴다(STD396). 놓을 때 모드가 쥔 누름, 키, hover를 끝낸다. 놓은 동안 모드에는 클릭, 키, hover, Tick이 가지 않고, 모드의 표시와 기즈모 대상도 나오지 않는다. 모드가 변환 기즈모를 숨겼어도 고른 Actor의 기즈모는 보인다. 모드가 잠깐 바꾼 기즈모 종류(51.4절)는 사용자가 고른 것으로 돌아갔다가, 편집 화면이 돌아올 때 다시 바뀐다. 놓은 동안 모드를 바꾸거나 끝내도 끌던 게임 Actor는 놓치지 않는다. 바뀐 모드는 편집 화면이 돌아온 뒤에 이 화면에 나타난다. Modes 패널은 그대로다.
+11. 놓은 화면은 편집 모드를 건너뛴다(STD396). 놓을 때 모드가 쥔 누름, 키, hover를 끝낸다. 놓은 동안 모드에는 클릭, 키, hover가 가지 않고, 모드의 표시와 기즈모 대상도 나오지 않는다. 모드가 변환 기즈모를 숨겼어도 고른 Actor의 기즈모는 보인다. 모드가 잠깐 바꾼 기즈모 종류(51.4절)는 사용자가 고른 것으로 돌아갔다가, 편집 화면이 돌아올 때 다시 바뀐다. 놓은 동안 모드를 바꾸거나 끝내도 끌던 게임 Actor는 놓치지 않는다. 바뀐 모드는 편집 화면이 돌아온 뒤에 이 화면에 나타난다. Tick은 놓은 동안에도 간다. 모드는 높이맵 내보내기처럼 앞서 시작한 일을 Tick에서 끝내고 알리기 때문이다. Modes 패널은 그대로다.
 
 ### 54.6 Simulate
 
@@ -132,7 +133,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | ST10d4 | 바뀐 것 가져오기 | EditorTests: 값·변환·참조, 짝 없음, 읽기 전용, undo 하나, 알림 글 |
 | ST10d5 | 플레이어 여럿. 상세 설계는 [57장](57-TryoutPlayers.ko.md)이다 | 57.5절 |
 | ST10d6 | 놓은 화면 둘레의 셀(STD397) | EngineTests: 만든 World의 알림, 플레이어 제공자를 대신함. EditorTests: 놓은 카메라의 소스, 시작 전부터 냄, 맵을 옮겨도 이어짐, 잡으면 플레이어 소스, 시작할 때 그 둘레의 셀을 기다림 |
-| ST10d7 | 놓은 화면의 편집 모드(STD396) | EditorTests: 모드를 켠 채 놓으면 입력·표시·Tick이 가지 않음, 기즈모를 숨긴 모드에서도 게임 Actor를 끎, 끄는 도중 모드가 바뀌어도 이어짐, 다시 잡으면 모드가 돌아옴, 쥔 입력이 끝남, 기즈모 종류의 복귀 |
+| ST10d7 | 놓은 화면의 편집 모드(STD396) | EditorTests: 모드를 켠 채 놓으면 입력과 표시가 가지 않고 Tick은 감, 기즈모를 숨긴 모드에서도 게임 Actor를 끎, 끄는 도중 모드가 바뀌어도 이어짐, 다시 잡으면 모드가 돌아옴, 쥔 입력이 끝남, 기즈모 종류의 복귀 |
 
 ### 54.9 한계와 UE와 다른 점
 

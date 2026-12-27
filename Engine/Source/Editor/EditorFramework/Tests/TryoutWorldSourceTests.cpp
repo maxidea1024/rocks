@@ -127,8 +127,13 @@ public:
         framed += static_cast<int>(objects.Size());
     }
 
+    void OnInspectRequested(EditorWorldSource&,
+                            Span<const ObjectHandle> objects) noexcept override {
+        inspected += static_cast<int>(objects.Size());
+    }
+
     void Reset() noexcept {
-        releasing = changed = advanced = structure = framed = 0;
+        releasing = changed = advanced = structure = framed = inspected = 0;
         sawWorld = false;
     }
 
@@ -137,6 +142,7 @@ public:
     int advanced = 0;
     int structure = 0;
     int framed = 0;
+    int inspected = 0;
     bool sawWorld = false;
 };
 
@@ -466,12 +472,19 @@ TEST(EditorWorldView_ShowsTheGameWhileItRuns) {
     CHECK(ears.framed == 0);
     view.RequestFrame(objects);
     CHECK(ears.framed == 1);
+    // 편집 모드가 보여 달라는 편집 World의 객체는 게임을 보는 동안 오지 않는다.
+    levels.RequestInspect(objects);
+    CHECK(ears.inspected == 0);
+    view.RequestInspect(objects);
+    CHECK(ears.inspected == 1);
 
     // 편집 World로 고정했다가 되돌린다. 편집 선택은 그대로다.
     ears.Reset();
     view.Choose(EditorWorldChoice::Editor);
     CHECK(!view.ShowsTryout() && ears.releasing == 1 && ears.changed == 1);
     CHECK(view.Document()->Selection().Contains(chosen));
+    levels.RequestInspect(objects);
+    CHECK(ears.inspected == 1);
     view.Choose(EditorWorldChoice::Editor);
     CHECK(ears.changed == 1);
     view.Choose(EditorWorldChoice::Tryout);

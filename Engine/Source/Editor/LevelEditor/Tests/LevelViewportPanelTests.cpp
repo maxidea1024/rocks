@@ -1299,7 +1299,6 @@ TEST(LevelViewportPanel_EjectSkipsTheEditorMode) {
     ProvideModeServices(modes);
     auto token = RegisterScriptedMode(modes, script, "A", 1);
     REQUIRE(token);
-    script.needsTick = true;
     script.takesPress = true;
     script.takesKey = true;
     script.usesTransformGizmo = false;
@@ -1317,7 +1316,6 @@ TEST(LevelViewportPanel_EjectSkipsTheEditorMode) {
             return drawn;
         };
         REQUIRE(panel.IsEjected());
-        CHECK(!panel.IsTickingMode());
         script.events.Clear();
         script.drawn = 0;
 
@@ -1331,25 +1329,50 @@ TEST(LevelViewportPanel_EjectSkipsTheEditorMode) {
         REQUIRE(view.Route(ui::PointerEventType::Move, 20.0f));
         // 끄는 도중의 알림도 끌기를 놓지 않는다.
         modes.RequestUpdate();
-        CHECK(panel.Gizmo()->IsDragging() && !panel.IsTickingMode());
+        CHECK(panel.Gizmo()->IsDragging());
         REQUIRE(view.Route(ui::PointerEventType::Up, 0.0f));
         CHECK(view.source.Document()->History().UndoCount() == 1);
         CHECK(script.Take("") && script.drawn == 0);
 
+        // 모드가 시작한 일은 놓은 동안에도 Tick에서 끝난다.
+        script.needsTick = true;
+        modes.RequestUpdate();
+        CHECK(panel.IsTickingMode());
+        REQUIRE(view.DrawFrame());
+        CHECK(script.Take("T"));
+        script.needsTick = false;
+
         // 놓은 동안 켠 모드도 편집 화면이 돌아온 뒤에 나타난다.
         REQUIRE(modes.Activate(SelectionModeId));
         REQUIRE(modes.Activate("A"));
-        CHECK(!panel.IsTickingMode());
         CHECK(script.Take("XE"));
 
+        // 다시 잡으면 편집 화면이 숨으므로 모드에 hover가 가지 않는다.
         view.viewports.Possess();
-        CHECK(!panel.IsEjected() && panel.IsTickingMode());
+        CHECK(!panel.IsEjected() && script.Take(""));
         view.viewports.Hide();
-        script.events.Clear();
         REQUIRE(view.DrawFrame());
-        CHECK(script.Take("T"));
         REQUIRE(draw(*scene.levels->GetWorld()));
         CHECK(script.drawn == 1);
+    }
+
+    {
+        // 놓은 채 끝나면 화면이 그대로이므로 모드가 지금 포인터 자리부터 받는다.
+        EjectedGameView view(env.allocator);
+        REQUIRE(view.Start(env, scene, &modes, rendering.scenes.Get()));
+        script.events.Clear();
+        REQUIRE(view.Route(ui::PointerEventType::Move, ViewportPanelFrameSize.x * 0.5f));
+        CHECK(script.Take(""));
+        view.viewports.Hide();
+        CHECK(!view.panel->IsEjected() && script.Take("H"));
+
+        // 게임 화면이 덮으면 hover가 끝난다.
+        auto screen = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
+        REQUIRE(screen);
+        view.viewports.Show(screen.Value());
+        CHECK(script.Take("h"));
+        view.viewports.Hide();
+        CHECK(script.Take(""));
     }
 
     REQUIRE(modes.Activate(SelectionModeId));

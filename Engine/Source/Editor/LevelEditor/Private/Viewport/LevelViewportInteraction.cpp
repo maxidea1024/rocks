@@ -73,7 +73,11 @@ void LevelViewportInteraction::DropBlockedDrag() noexcept {
 
 void LevelViewportInteraction::SkipModes(bool skips) noexcept {
     if (skips && !skipsModes_) {
-        WithMode([this](EditorMode* mode) noexcept { EndMode(mode); });
+        // 끝내는 도중 모드가 다른 모드를 켜면 WithMode가 끝날 때 바뀐다. 새 모드도 건너뛴다.
+        WithMode([this](EditorMode* mode) noexcept {
+            EndMode(mode);
+            skipsModes_ = true;
+        });
     }
 
     skipsModes_ = skips;

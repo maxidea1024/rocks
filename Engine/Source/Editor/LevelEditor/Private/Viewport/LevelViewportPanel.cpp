@@ -506,6 +506,8 @@ void LevelViewportPanel::HideTryoutView() noexcept {
     RemoveTryoutView();
     RestoreEditView();
     SetEditViewShown(true);
+    // 돌아온 모드의 브러시와 gizmo는 마우스를 움직이기 전에도 지금 자리에 보인다.
+    interaction_->RefreshHover();
     transition_->Play(LevelViewportTransitionKind::ReturningToEditor);
 }
 
@@ -614,6 +616,7 @@ void LevelViewportPanel::SetEditViewShown(bool shown) noexcept {
     if (!shown) {
         // 끌던 카메라와 기즈모, 눌린 키는 숨는 화면에 남지 않는다.
         viewport_->StopInput();
+        interaction_->OnHover({});
     }
 
     const ui::Visibility visibility = shown ? ui::Visibility::Visible : ui::Visibility::Collapsed;
@@ -1041,12 +1044,6 @@ void LevelViewportPanel::UpdateSkippedModes() noexcept {
     const bool skips = IsEjected();
     interaction_->SkipModes(skips);
     gizmo_->SkipModes(skips);
-    if (!skips) {
-        // 돌아온 모드의 브러시와 gizmo는 마우스를 움직이기 전에도 지금 자리에 보인다.
-        interaction_->RefreshHover();
-    }
-
-    UpdateModeTimer();
 }
 
 void LevelViewportPanel::DrawMode(SceneViewElements& out) noexcept {
@@ -1103,7 +1100,8 @@ void LevelViewportPanel::OnCurrentViewportChanged() noexcept {
 }
 
 void LevelViewportPanel::UpdateModeTimer() noexcept {
-    const EditorMode* mode = ShownMode();
+    // 조종을 놓은 동안에도 돌린다. 모드는 파일 쓰기처럼 시작한 일을 Tick에서 끝낸다.
+    const EditorMode* mode = args_.modes != nullptr ? args_.modes->Active() : nullptr;
     const bool isCurrent = args_.tracker == nullptr || args_.tracker->Current() == this;
     ui::Application* app = ui::Application::Find(*this);
     if (mode == nullptr || !isCurrent || app == nullptr || !mode->NeedsTick()) {
