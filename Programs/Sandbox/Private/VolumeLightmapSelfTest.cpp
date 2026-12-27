@@ -250,8 +250,11 @@ struct FormatRun {
         table.Apply(changes);
     }
 
-    void Add(RenderVolumeLightmapId id, VolumeLightmapTestVolume& volume) noexcept {
-        const render::RenderVolumeLightmapAdd add{id, volume.Desc()};
+    // isCell이면 스트리밍 셀의 조각으로 더한다.
+    void Add(RenderVolumeLightmapId id, VolumeLightmapTestVolume& volume,
+             bool isCell = false) noexcept {
+        render::RenderVolumeLightmapAdd add{id, volume.Desc()};
+        add.desc.isCell = isCell;
         SceneChangeList changes;
         changes.volumeLightmapAdds = Span<const render::RenderVolumeLightmapAdd>(&add, 1);
         Apply(changes);
@@ -325,7 +328,7 @@ void RunFormat(FormatRun& run, VolumeLightmapAmbientFormat expected) noexcept {
 
     run.Use(Id(0));
     run.Frame();
-    const VolumeLightmapTestVolume* const order[] = {&base, &part, &small};
+    const VolumeLightmapTestVolume* const order[] = {&base, &part};
     CompareTextures(run.frames, run.gpu, Span<const VolumeLightmapTestVolume* const>(order, 1));
 
     // 늘리는 프레임의 그래프가 실패하면 옛 텍스처가 남고 다음 프레임에 다시 늘린다.
@@ -348,22 +351,24 @@ void RunFormat(FormatRun& run, VolumeLightmapAmbientFormat expected) noexcept {
     CompareTextures(run.frames, run.gpu, Span<const VolumeLightmapTestVolume* const>(order, 2));
 
     // 작은 조각을 켜고 끄면 바뀐 칸만 올린다. 실패한 프레임의 칸은 다음 프레임에 다시 올린다.
-    run.Add(Id(3), small);
+    // 스트리밍 셀의 조각이라 나중에 켜도 먼저 켠 조각의 아래에 놓인다(둘은 겹친다).
+    const VolumeLightmapTestVolume* const cellOrder[] = {&base, &small, &part};
+    run.Add(Id(3), small, true);
     run.Frame();
     run.Use(Id(3));
     run.Frame(UnlimitedKib, true);
     CompareTextures(run.frames, run.gpu, Span<const VolumeLightmapTestVolume* const>(order, 2));
     run.Frame();
-    CompareTextures(run.frames, run.gpu, order);
+    CompareTextures(run.frames, run.gpu, cellOrder);
     run.Use(Id(3), false);
     run.Frame();
     CompareTextures(run.frames, run.gpu, Span<const VolumeLightmapTestVolume* const>(order, 2));
     run.Use(Id(3));
     run.Frame();
-    CompareTextures(run.frames, run.gpu, order);
+    CompareTextures(run.frames, run.gpu, cellOrder);
     const render::VolumeLightmapStats stats = run.gpu.Stats(run.table);
     Check(stats.bricks == base.BrickCount() + PartBricks + SmallPartBricks &&
-              stats.pendingBricks == 0 && stats.usedParts == 2 && stats.usedCellParts == 0,
+              stats.pendingBricks == 0 && stats.usedParts == 2 && stats.usedCellParts == 1,
           "the statistics count the bricks and the used parts");
 
     // 모두 빼면 텍스처를 놓고, 벽돌 크기가 다른 바탕을 새로 받는다.

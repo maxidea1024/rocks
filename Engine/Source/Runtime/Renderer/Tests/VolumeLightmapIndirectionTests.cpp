@@ -5,6 +5,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Renderer/RenderVolumeLightmapTable.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // 합친 색인을 바뀐 칸만 고치는 시험이다(Docs/Design/Ignis 14.17.7절). 고친 결과를 칸마다 덮는
@@ -18,6 +19,9 @@ using namespace volume_lightmap_table_test;
 namespace {
 
 constexpr IntVec3 WideCells(16, 16, 8);
+
+// BuildBase가 만드는 벽돌 수다.
+constexpr usize BaseBricks = 8;
 
 // 벽돌 하나로 모두 덮은 바탕이다. 첫 배치의 자리는 1024개다.
 bool BuildWideBase(Volume& volume, uint32 seed) noexcept {
@@ -132,6 +136,13 @@ TEST(Renderer_VolumeLightmapIndirectionFollowsRandomChanges) {
         editFrames += fixture.writtenCells != 0 ? 1u : 0u;
         CHECK(fixture.table.UsedCellPartCount() == usedCells.Size());
         CHECK(fixture.table.UsedPartCount() == usedCells.Size() + usedParts.Size());
+        // 뺀 조각의 자리는 남지 않는다.
+        usize bricks = BaseBricks;
+        for (const Part& part : parts) {
+            bricks += part.volume.Get() != nullptr ? part.volume->positions.Size() : 0;
+        }
+
+        CHECK(fixture.table.UsedSlotCount() == bricks);
         if (!isBaseUsed) {
             CHECK(fixture.table.Indirection().IsEmpty());
             continue;
@@ -146,6 +157,38 @@ TEST(Renderer_VolumeLightmapIndirectionFollowsRandomChanges) {
 
     CHECK(fixture.table.ContractViolations() == 0);
     CHECK((editFrames > Steps / 8 && lostFrames > Steps / 8));
+}
+
+// 바뀐 칸을 적을 메모리가 없으면 색인을 전부 다시 만든다. 칸을 잃지 않는다.
+TEST(Renderer_VolumeLightmapIndirectionRebuildsWithoutMemory) {
+    SystemAllocator system;
+    test::NFailAllocator allocator(system);
+    Volume base(allocator);
+    Volume part(allocator);
+    REQUIRE((BuildBase(base, 1) && BuildPart(part, 2, 8, 30)));
+    Fixture fixture(allocator);
+    fixture.AddUsed(Id(0), base);
+    fixture.Add(Id(1), part);
+    (void)fixture.Frame();
+    REQUIRE(part.status.State() == RenderVolumeLightmapState::Ready);
+    const RenderVolumeLightmapUse use{Id(1), true};
+    SceneChangeList changes;
+    changes.volumeLightmapUses = Span<const RenderVolumeLightmapUse>(&use, 1);
+    REQUIRE(fixture.table.Reserve(changes));
+    allocator.FailFromAttempt(1);
+    fixture.table.Apply(changes);
+    CHECK(allocator.Attempts() != 0);
+    allocator.DisableFailure();
+    (void)fixture.Frame();
+    CHECK((fixture.isWholeWritten && fixture.table.UsedPartCount() == 1));
+    Volume* const order[] = {&base, &part};
+    CHECK((fixture.MatchesIndirection() && MatchesLastVolume(fixture.atlas, order)));
+
+    // 다음 변경은 다시 칸만 고친다.
+    fixture.Use(Id(1), false);
+    (void)fixture.Frame();
+    CHECK((!fixture.isWholeWritten && fixture.writtenCells == 30));
+    CHECK(fixture.table.ContractViolations() == 0);
 }
 
 // 칸 번호까지 올리는 것이 전체보다 크지 않을 때만 칸을 고친다.

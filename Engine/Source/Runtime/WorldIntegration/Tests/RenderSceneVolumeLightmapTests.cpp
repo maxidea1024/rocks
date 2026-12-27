@@ -577,6 +577,37 @@ TEST(WorldIntegration_CellVolumeIgnoresItsLightmaps) {
     REQUIRE(rig.End());
 }
 
+// 본문을 주 Level에 합친 레벨 인스턴스의 볼륨은 자기 Level이 없어도 조각으로 보내고 켠다.
+TEST(WorldIntegration_EmbeddedInstanceVolumeIsUsed) {
+    AssetEnv env;
+    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+    VolumeRig rig(env);
+    REQUIRE(rig.Begin(true));
+    auto* registry = rig.lit.scene.world->GetSubsystem<LevelLightingRegistry>();
+    REQUIRE(registry != nullptr);
+    REQUIRE(registry->SetEmbeddedInstances(Span<const Guid>(&LitInstanceGuid, 1)));
+    REQUIRE(!StartBase(rig).IsNull());
+    const render::SceneChangeList* changes = &rig.frame.packets[0].changes;
+    if (changes->volumeLightmapAdds.IsEmpty()) {
+        changes = rig.Frame();
+    }
+
+    REQUIRE((changes != nullptr && changes->volumeLightmapAdds.Size() == 1u));
+    const render::RenderVolumeLightmapAdd part = changes->volumeLightmapAdds[0];
+    // 셀의 조각이 아니므로 capture가 기다린다.
+    CHECK((!part.desc.IsBase() && !part.desc.isCell && changes->pendingLoads != 0u));
+    part.desc.status->PublishReady();
+    changes = rig.Frame();
+    REQUIRE((changes != nullptr && changes->volumeLightmapUses.Size() == 1u));
+    CHECK((changes->volumeLightmapUses[0].id == part.id && changes->volumeLightmapUses[0].used));
+    CHECK(changes->pendingLoads == 0u);
+    REQUIRE(registry->SetEmbeddedInstances({}));
+    changes = rig.Frame();
+    REQUIRE((changes != nullptr && changes->volumeLightmapRemoves.Size() == 1u));
+    CHECK(changes->volumeLightmapRemoves[0] == part.id);
+    REQUIRE(rig.End());
+}
+
 // 셀 조각은 정한 수까지만 함께 올린다. 하나가 끝나면 다음 것이 가고, 떠나는 셀은 자리를 차지하지
 // 않는다. 차례를 기다리는 것도 PendingLoads에 남는다.
 TEST(WorldIntegration_CellVolumesTakeTurns) {
@@ -639,6 +670,11 @@ TEST(WorldIntegration_LeavingCellCancelsItsVolume) {
     REQUIRE(changes != nullptr);
     CHECK((HasNoVolumeChanges(*changes) && rig.lit.subsystem->PendingLoads() == 0u));
     CHECK(rig.lit.connection->LiveVolumeLightmaps() == 1u);
+    REQUIRE(!rig.io.held.IsEmpty());
+    for (const asset_test::GateStreamedIo::Held& read : rig.io.held) {
+        CHECK(read.cancelled);
+    }
+
     rig.lit.scene.CompleteStreamedReads();
     REQUIRE(rig.lit.scene.world->Tick(FrameSeconds));
     changes = rig.Frame();
