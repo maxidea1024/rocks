@@ -77,7 +77,7 @@ public:
     Text StatusText() const noexcept override;
     bool CanOpen(usize index) const noexcept override;
     void Open(usize index) noexcept override;
-    Text OpenLabel() const noexcept override;
+    Text OpenLabel(usize index) const noexcept override;
 
 private:
     struct Message {

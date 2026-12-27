@@ -71,6 +71,7 @@ Result<void> GraphDetails::Start(GraphDetailsArgs&& args) noexcept {
 void GraphDetails::Stop() noexcept {
     running_ = false;
     selectionPending_ = false;
+    placed_ = {};
     timer_.Reset();
     if (nodes_) {
         // 세부 내용이 열린 끌기를 닫으며 낼 통지가 새 예약을 걸지 않게 한다. 속성 처리기는
@@ -85,8 +86,48 @@ void GraphDetails::OnSelectionChanged() noexcept {
         return;
     }
 
+    placed_ = {};
     selectionPending_ = true;
     Schedule();
+}
+
+void GraphDetails::ShowNode(const GraphNodePlace& place) noexcept {
+    if (!running_) {
+        return;
+    }
+
+    placed_ = place;
+    selectionPending_ = true;
+    Schedule();
+    if (args_.docks->IsOpenInGroup(args_.tab) && !args_.docks->IsActiveInGroup(args_.tab)) {
+        (void)args_.docks->FlashInGroup(args_.tab);
+    }
+}
+
+bool GraphDetails::DropMissingNode() noexcept {
+    if (!running_ || !placed_) {
+        return true;
+    }
+
+    const SharedPtr<GraphViewModel>& model = args_.canvas->Model();
+    if (!model) {
+        return false;
+    }
+
+    auto read = model->Read();
+    if (!read) {
+        return false;
+    }
+
+    const nodegraph::GraphReadView view = read.Value().View();
+    const nodegraph::Graph* graph = view.FindGraph(placed_->graph);
+    if (graph == nullptr || view.FindNode(*graph, placed_->node) == nullptr) {
+        placed_ = {};
+        selectionPending_ = true;
+        Schedule();
+    }
+
+    return true;
 }
 
 void GraphDetails::Schedule() noexcept {
@@ -148,6 +189,15 @@ void GraphDetails::Flush() noexcept {
 }
 
 Result<void> GraphDetails::ShowSelection() noexcept {
+    if (placed_) {
+        const auto shown = ShowPlacedNode();
+        if (!shown || shown.Value()) {
+            return shown ? Result<void>::Success() : Result<void>::Failure(shown.Error());
+        }
+
+        placed_ = {};
+    }
+
     const GraphCanvas& canvas = *args_.canvas;
     Array<Guid> chosen(allocator_);
     for (const Guid node : canvas.Selection()) {
@@ -225,6 +275,23 @@ Result<void> GraphDetails::ShowSelection() noexcept {
     return shown;
 }
 
+Result<bool> GraphDetails::ShowPlacedNode() noexcept {
+    const Guid nodes[] = {placed_->node};
+    if (auto shown = nodes_->Show(placed_->graph, nodes); !shown) {
+        return Result<bool>::Failure(shown.Error());
+    }
+
+    // 앞 대리 객체는 이미 사라졌다. 대상 바꾸기가 실패해도 다음에는 에셋으로 돌아가야 한다.
+    showingNodes_ = true;
+    if (nodes_->Targets().IsEmpty()) {
+        const Result<void> asset = ShowAsset();
+        return asset ? Result<bool>::Success(false) : Result<bool>::Failure(asset.Error());
+    }
+
+    const Result<void> shown = ShowTargets();
+    return shown ? Result<bool>::Success(true) : Result<bool>::Failure(shown.Error());
+}
+
 Result<void> GraphDetails::ShowTargets() noexcept {
     auto shown = args_.content->retarget.Execute({.document = &nodes_->Document(),
                                                   .commands = &nodes_->Commands(),
@@ -282,6 +349,11 @@ void GraphDetails::Reveal() noexcept {
 }
 
 void GraphDetails::NotifyRejected(const CommandResult& result) noexcept {
+    if (args_.rejected.IsBound()) {
+        args_.rejected.Execute(result);
+        return;
+    }
+
     if (args_.window == nullptr) {
         return;
     }

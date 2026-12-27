@@ -2,6 +2,7 @@
 
 #include <MaterialCompiler/MaterialFunctionCallPins.h>
 #include <MaterialCompiler/MaterialTextureSamplerType.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackInput.h>
 #include <NodeGraph/NodePropertyWriter.h>
 
 // 편집기가 쓰는 번역 조각의 시험이다(Docs/Design/MaterialEditor 9.2절 MEN7·MEN7a): 함수 문서의
@@ -81,6 +82,50 @@ TEST(MaterialCompiler_FunctionCallPins) {
     const nodegraph::GraphDocument empty(env.allocator);
     FunctionCallProperties none(env.allocator);
     CHECK(ReadCallPinsOf(env, empty, none).Error() == ErrorCode::NotFound);
+}
+
+// Layer Stack이 받는 입력이다. 혼합의 위·아래와 StaticBool은 빼고, 이름(대소문자 무시)과 종류가
+// 모두 같은 것은 하나다. 함수를 차례로 모으고, 읽지 못하면 앞에서 모은 것은 그대로다.
+TEST(MaterialCompiler_LayerStackInputs) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const auto input = [&env](FunctionFixture& function, uint64 id, StringView name,
+                              FunctionInputType type,
+                              BlendInputRelevance relevance = BlendInputRelevance::General) {
+        FunctionInputProperties properties(env.allocator);
+        properties.inputName = env.Intern(name);
+        properties.inputType = type;
+        properties.blendInputRelevance = relevance;
+        properties.id = Guid{0x4351, id};
+        (void)function.graph.Add("Material.FunctionInput", env.Save(properties));
+    };
+    FunctionFixture layer(env, CallPinsFunction, "Layer");
+    input(layer, 1, "Tint", FunctionInputType::Vector3);
+    input(layer, 2, "Use Tint", FunctionInputType::StaticBool);
+    input(layer, 3, "Tint", FunctionInputType::Scalar);
+    FunctionFixture blend(env, Guid{0x4350, 2}, "Blend");
+    input(blend, 4, "Top", FunctionInputType::MaterialAttributes, BlendInputRelevance::Top);
+    input(blend, 5, "Bottom", FunctionInputType::MaterialAttributes, BlendInputRelevance::Bottom);
+    input(blend, 6, "TINT", FunctionInputType::Vector3);
+    input(blend, 7, "Alpha", FunctionInputType::Scalar);
+    REQUIRE(layer.graph.ready && blend.graph.ready);
+
+    Array<LayerStackInput> inputs(env.allocator);
+    const auto collect = [&](const nodegraph::GraphDocument& function) noexcept {
+        return CollectLayerStackInputs(env.allocator, env.names, env.catalog, function, inputs);
+    };
+    REQUIRE(collect(layer.graph.document));
+    REQUIRE(collect(blend.graph.document));
+    REQUIRE(inputs.Size() == 3);
+    CHECK(inputs[0].inputName == env.Intern("Tint"));
+    CHECK(inputs[0].inputType == FunctionInputType::Vector3);
+    CHECK(inputs[1].inputName == env.Intern("Tint"));
+    CHECK(inputs[1].inputType == FunctionInputType::Scalar);
+    CHECK(inputs[2].inputName == env.Intern("Alpha"));
+    CHECK(inputs[2].inputType == FunctionInputType::Scalar);
+
+    const nodegraph::GraphDocument empty(env.allocator);
+    CHECK(collect(empty).Error() == ErrorCode::NotFound && inputs.Size() == 3);
 }
 
 // 텍스처 설정마다 UE GetSamplerTypeForTexture와 같은 종류다.

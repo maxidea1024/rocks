@@ -249,6 +249,12 @@ Text SoundGraphDetails::TakeRejectReason() noexcept {
 
 Result<void> SoundGraphDetails::OnPropertyChange(GraphNodePropertyChange& change) noexcept {
     rejectReason_ = Text();
+    if (change.nodes.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 고른 노드는 모두 캔버스가 보이는 그래프의 것이다.
+    const Guid graph = change.nodes[0].place.graph;
     EditorPackageSet& packages = *args_.target.packages;
     const ObjectAccessContext access = packages.Access();
     const SoundGraphMemberEditContext context{.view = change.view,
@@ -259,15 +265,19 @@ Result<void> SoundGraphDetails::OnPropertyChange(GraphNodePropertyChange& change
                                               .patch = args_.target.patch};
     Array<soundgraph::SoundNodePropertyEdit> edits(allocator_);
     for (const GraphNodePropertyEdit& edit : change.nodes) {
+        if (edit.place.graph != graph) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         if (auto added =
-                edits.TryPushBack({.node = edit.node, .properties = edit.properties.View()});
+                edits.TryPushBack({.node = edit.place.node, .properties = edit.properties.View()});
             !added) {
             return added;
         }
     }
 
     SoundGraphMemberNameReject reject = SoundGraphMemberNameReject::None;
-    if (auto shared = soundgraph::ShareSoundGraphMemberEdits(context, change.graph, edits.View(),
+    if (auto shared = soundgraph::ShareSoundGraphMemberEdits(context, graph, edits.View(),
                                                              change.after, reject);
         !shared) {
         rejectReason_ = SoundGraphMemberNameRejectText(reject);
@@ -286,9 +296,9 @@ Result<void> SoundGraphDetails::OnPropertyChange(GraphNodePropertyChange& change
 Result<void> SoundGraphDetails::AdjustPatch(const SoundGraphMemberEditContext& context,
                                             GraphNodePropertyChange& change,
                                             GraphNodePropertyEdit& edit) noexcept {
-    const nodegraph::Graph* graph = change.view.FindGraph(change.graph);
+    const nodegraph::Graph* graph = change.view.FindGraph(edit.place.graph);
     const nodegraph::GraphNode* node =
-        graph != nullptr ? change.view.FindNode(*graph, edit.node) : nullptr;
+        graph != nullptr ? change.view.FindNode(*graph, edit.place.node) : nullptr;
     const SoundDocumentNodeType* type =
         node != nullptr ? context.catalog.Find(node->type) : nullptr;
     if (type == nullptr || type->role != SoundDocumentRole::Patch) {
@@ -341,8 +351,8 @@ Result<void> SoundGraphDetails::AdjustPatch(const SoundGraphMemberEditContext& c
         }
     }
 
-    auto changed = soundgraph::ChangeSoundGraphPatch(context, change.graph, edit.node, patch,
-                                                     patches, change.before);
+    auto changed = soundgraph::ChangeSoundGraphPatch(context, edit.place.graph, edit.place.node,
+                                                     patch, patches, change.before);
     if (!changed) {
         Log::Error(LogEditorAudio,
                    "The pins of the chosen patch {Asset} could not be used ({Error})",

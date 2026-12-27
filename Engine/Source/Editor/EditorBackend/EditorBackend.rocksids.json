@@ -141,8 +141,71 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::centerNewWindow",
+      "id": "3bb0f8373c5140c8ab1e266b728efae5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::TryoutPlaySettings::enableGameSound",
       "id": "1cb6cddd6381467a803e75ccfadc6cb9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::gameGetsMouseControl",
+      "id": "962e50170a6c43efb0ab8d0d864fafb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::lastPlayMode",
+      "id": "de14ec670b9d4ccab47b0af497792450",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::mouseControlLabelPosition",
+      "id": "1f2658d28bce45af9a3273b89648007d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::newWindowAlwaysOnTop",
+      "id": "c21b026f0ce3431d97d788fde0c9763c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::newWindowHeight",
+      "id": "fa078fd8a11f4b2eba1dab992e38b92b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::newWindowPosition",
+      "id": "7d2e0cef6105481f8ad248cfea1f4b8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::newWindowWidth",
+      "id": "06cb74b575ff41098dea387176b07e2f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::showMouseControlLabel",
+      "id": "1f71af3ebf024a00be512959a23e3e9f",
       "aliases": [],
       "retired": false
     },
@@ -250,6 +313,20 @@
       "kind": "type",
       "name": "rocks::editor::SourceCodeEditor",
       "id": "ffa014dfd8cb4a3386e8980518ca29cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::TryoutMouseHintPosition",
+      "id": "adfea1316ad140e89db2dbca765f4551",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::TryoutPlayMode",
+      "id": "33744e07438b47ce8203a375afe56c1e",
       "aliases": [],
       "retired": false
     },

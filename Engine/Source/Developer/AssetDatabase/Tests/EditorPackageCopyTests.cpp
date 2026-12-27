@@ -2,6 +2,7 @@
 #include "EditorPackageSetTestSupport.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorCopyFields.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
@@ -54,6 +55,30 @@ bool Exists(MemoryFileSystem& files, const String& path) noexcept {
 TestAsset* AssetOfId(EditorPackageSet& set, uint64 id) noexcept {
     const EditorPackageInfo* info = set.Find(FixedId(id));
     return info != nullptr ? AssetOf(set, info->package) : nullptr;
+}
+
+// WriteDerivedCopy의 채우기에 넘기는 값이다. 만든 에셋이 target을 Hard로 가리킨다.
+struct DerivedFill {
+    ObjectHandle target;
+    uint32 calls = 0;
+    bool fails = false;
+};
+
+Result<void> FillDerived(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         ObjectHandle made, void* user) noexcept {
+    DerivedFill& fill = *static_cast<DerivedFill*>(user);
+    ++fill.calls;
+    if (fill.fails) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    TestRequiredAsset* value = Pointer<TestRequiredAsset>(registry, made);
+    if (value == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto linked = registry.SetReference(access, made, value->target, fill.target);
+    return linked ? Result<void>::Success() : Result<void>::Failure(linked.Error());
 }
 
 bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
@@ -239,6 +264,85 @@ TEST(EditorPackageSet_WriteAliasCopy) {
     CHECK(set.WriteAliasCopy(FixedId(AliasId), FixedId(HeroId), refused.View()).Error() ==
           ErrorCode::NotFound);
     CHECK(!Exists(files, refused) && !HasTemporary(files));
+}
+
+// 열린 에셋에서 만든 다른 타입의 에셋을 쓴다: 파일은 새 id와 타입, 채운 참조를 갖는다. 집합에는
+// 아무것도 남지 않아 같은 id로 다시 쓸 수 있고 같은 내용은 같은 byte다. 채우기가 실패하면 쓰지
+// 않는다.
+TEST(EditorPackageSet_WriteDerivedCopy) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SaveScene scene(env, sources);
+    REQUIRE(scene.ready);
+    MemoryFileSystem& files = scene.project.files;
+    EditorPackageSet& set = scene.set;
+    DerivedFill fill;
+    const TypeId type = IdOf<TestRequiredAsset>();
+    const String copy = CopyPath(env, scene, "Derived");
+    CHECK(set.WriteDerivedCopy(FixedId(HeroId), FixedId(AliasId), type, &FillDerived, &fill,
+                               copy.View())
+              .Error() == ErrorCode::NotFound);
+    CHECK(fill.calls == 0);
+
+    REQUIRE(set.Open(FixedId(HeroId)));
+    const EditorPackageInfo* info = set.Find(FixedId(HeroId));
+    REQUIRE(info != nullptr);
+    const uint64 generation = info->generation;
+    const usize opened = set.Count();
+    fill.target = RepresentativeOf(set, HeroId);
+    REQUIRE(!fill.target.IsNull());
+    REQUIRE(set.WriteDerivedCopy(FixedId(HeroId), FixedId(AliasId), type, &FillDerived, &fill,
+                                 copy.View()));
+    CHECK(fill.calls == 1);
+    CHECK(set.Count() == opened && set.Find(FixedId(AliasId)) == nullptr);
+    info = set.Find(FixedId(HeroId));
+    REQUIRE(info != nullptr);
+    CHECK(info->generation == generation && !info->dirty);
+
+    AssetIndexEntry entry(env.allocator);
+    REQUIRE(scene.project.index.ReadFileEntry(files, AssetMount::Game, "Derived.rasset",
+                                              copy.View(), PackageReadOptions{}, entry));
+    CHECK(entry.id == FixedId(AliasId) && entry.type == type);
+    CHECK(entry.path.View() == "/Game/Derived");
+    REQUIRE(entry.dependencies.Size() == 1);
+    CHECK(entry.dependencies[0].asset == FixedId(HeroId));
+    CHECK(entry.dependencies[0].kind == PackageDependencyKind::Hard);
+
+    // 채우기가 실패해도 남는 것이 없다.
+    const String refused = CopyPath(env, scene, "DerivedRefused");
+    fill.fails = true;
+    CHECK(set.WriteDerivedCopy(FixedId(HeroId), FixedId(AliasId), type, &FillDerived, &fill,
+                               refused.View())
+              .Error() == ErrorCode::NotReady);
+    CHECK(set.Count() == opened && !Exists(files, refused));
+    fill.fails = false;
+
+    const String again = CopyPath(env, scene, "DerivedAgain");
+    REQUIRE(set.WriteDerivedCopy(FixedId(HeroId), FixedId(AliasId), type, &FillDerived, &fill,
+                                 again.View()));
+    Array<uint8> first(env.allocator);
+    Array<uint8> second(env.allocator);
+    bool existed = false;
+    REQUIRE(ReadWholeFile(files, copy.View(), MaxCopyBytes, first, existed) && existed);
+    REQUIRE(ReadWholeFile(files, again.View(), MaxCopyBytes, second, existed) && existed);
+    CHECK(!first.IsEmpty() && SameBytes(first.View(), second.View()));
+
+    // 거부: 채우기·타입·id가 없음, 자기 id, 이미 열린 id.
+    REQUIRE(set.Open(FixedId(LeafId)));
+    const uint32 calls = fill.calls;
+    const auto refuses = [&](AssetId alias, TypeId made, bool hasFill) noexcept {
+        return set.WriteDerivedCopy(FixedId(HeroId), alias, made, hasFill ? &FillDerived : nullptr,
+                                    &fill, refused.View())
+                   .Error() == ErrorCode::InvalidArgument;
+    };
+    CHECK(refuses(FixedId(AliasId), type, false));
+    CHECK(refuses(FixedId(AliasId), TypeId{}, true));
+    CHECK(refuses(AssetId{}, type, true));
+    CHECK(refuses(FixedId(HeroId), type, true));
+    CHECK(refuses(FixedId(LeafId), type, true));
+    CHECK(fill.calls == calls && !Exists(files, refused) && !HasTemporary(files));
 }
 
 // 사본 쓰기 거부: 열리지 않음, Content 아래·부모 없는 경로, 읽기 전용, 원래 파일이 사라졌는데

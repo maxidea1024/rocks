@@ -23,6 +23,8 @@ constexpr TextLiteral DropAlreadyPlacedHint =
     Loc("GraphView.Drop.AlreadyPlaced", "Only one {Name} node is allowed");
 constexpr TextLiteral DropNoConnectionHint =
     Loc("GraphView.Drop.NoConnection", "{Name} cannot be connected to this pin");
+constexpr TextLiteral DropCircularHint =
+    Loc("GraphView.Drop.Circular", "{Name} would cause a circular dependency");
 constexpr TextLiteral DropUnreadableHint =
     Loc("GraphView.Drop.Unreadable", "{Name} could not be read");
 
@@ -32,19 +34,23 @@ void GraphCanvas::SetDropHandler(GraphDropHandler&& handler) noexcept {
     dropHandler_ = Move(handler);
 }
 
-Optional<GraphDropSpot> GraphCanvas::DropSpotAt(const ui::DragEvent& event) const noexcept {
+Optional<GraphDropSpot> GraphCanvas::DropSpotAt(const ui::DragEvent& event,
+                                                bool takesNodes) const noexcept {
     const Optional<Vec2> local = Local(event.pointer.position);
     if (!local || model_.Get() == nullptr || model_->IsReadOnly()) {
         return {};
     }
 
     const GraphHit hit = HitTestGraph(*local);
-    if (hit.kind == GraphHitKind::Node || ButtonOfHit(hit.kind)) {
+    const bool isNode = hit.kind == GraphHitKind::Node || ButtonOfHit(hit.kind);
+    if (isNode && !takesNodes) {
         return {};
     }
 
-    GraphDropSpot spot{.graph = graph_, .point = view_.PanelToGraph(*local), .pin = {}};
-    if (hit.kind == GraphHitKind::Pin) {
+    GraphDropSpot spot{.graph = graph_, .point = view_.PanelToGraph(*local)};
+    if (isNode) {
+        spot.node = hit.node;
+    } else if (hit.kind == GraphHitKind::Pin) {
         spot.pin = GraphPinRef{hit.node, hit.pin, hit.direction};
     }
 
@@ -95,6 +101,8 @@ ui::DragOverReply GraphCanvas::OnActionDragOver(GraphActionDragOperation& drag,
         drag.SetVerdict(verdict, named(DropAlreadyPlacedHint));
     } else if (block.Value() == nodegraph::GraphActionBlock::NoConnection) {
         drag.SetVerdict(verdict, named(DropNoConnectionHint));
+    } else if (block.Value() == nodegraph::GraphActionBlock::CircularDependency) {
+        drag.SetVerdict(verdict, named(DropCircularHint));
     } else {
         verdict = ui::DragOverReply::Accept;
         drag.SetVerdict(verdict);
@@ -175,7 +183,7 @@ ui::DragOverReply GraphCanvas::OnDragOver(const ui::DragEvent& event) noexcept {
         return Element::OnDragOver(event);
     }
 
-    const Optional<GraphDropSpot> spot = DropSpotAt(event);
+    const Optional<GraphDropSpot> spot = DropSpotAt(event, dropHandler_.takesNodes);
     SetHover(spot ? spot->pin : Optional<GraphPinRef>(), {});
     if (!spot) {
         dropHandler_.leave.ExecuteIfBound(event);
@@ -206,7 +214,7 @@ bool GraphCanvas::OnDrop(const ui::DragEvent& event) noexcept {
         return Element::OnDrop(event);
     }
 
-    const Optional<GraphDropSpot> spot = DropSpotAt(event);
+    const Optional<GraphDropSpot> spot = DropSpotAt(event, dropHandler_.takesNodes);
     SetHover({}, {});
     return spot && dropHandler_.drop.Execute(*spot, event);
 }

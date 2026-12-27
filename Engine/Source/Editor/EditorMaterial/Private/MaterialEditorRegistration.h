@@ -1,7 +1,11 @@
 #pragma once
 
+#include "GraphTools/MaterialNodeReveal.h"
+#include "Instances/MaterialInstanceRegistration.h"
 #include "MaterialEditorCatalog.h"
-
+#include "MaterialNodeFavorites.h"
+#include "PlatformStats/MaterialPlatformChoice.h"
+#include "PlatformStats/MaterialPlatforms.h"
 #include "Preview/MaterialEditorPreferences.h"
 #include "Preview/MaterialSettingsOpener.h"
 
@@ -18,8 +22,10 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
 #include <EditorBackend/AssetEditing/AssetPreSaveHook.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
+#include <MaterialSchema/MaterialTraitEnums.h>
 #include <Object/AssetId.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -34,6 +40,7 @@ class EditorNotifications;
 class EditorViewportModuleApi;
 class GraphEditing;
 class MaterialEditorWindow;
+class MaterialHierarchyMenu;
 class MaterialNodePreviewBundles;
 class MenuFillContext;
 class ShellExtensions;
@@ -110,11 +117,25 @@ public:
 
 private:
     Result<AssetEditorContent> Make(const AssetEditorArgs& args) noexcept;
+    // asset을 고치는 창에서 node를 보인다(MaterialNodeReveal).
+    bool RevealNode(AssetId asset, Guid node) noexcept;
     // Material 종류의 만드는 함수다(5.8절 ME1d 세부 2 — MED13): 셸 에셋 세션의 CreateAsset에
     // 결과 노드 하나짜리 그래프 init(FillNewMaterial)을 준다. 편집기는 열지 않는다(UE). 실패는
     // Error 로그와 셸 알림이다. 오류: 셸 에셋 세션이 걸리지 않음 NotReady, 편집기 catalog·
     // CreateAsset의 오류.
     Result<AssetId> Create(const AssetCreateArgs& args) noexcept;
+    // MaterialFunction 종류와 그 만드는 방법 셋(함수·레이어·혼합 — 15.6절 11)을 올린다.
+    // 편집기는 머티리얼의 것을 함께 쓴다. 실패하면 올린 것을 놓는다.
+    Result<void> RegisterFunctions(const Shell& shell, const ModuleLease& lease) noexcept;
+    void ReleaseFunctions() noexcept;
+    // usage의 새 함수를 만든다. 오류는 Create와 같다.
+    Result<AssetId> CreateFunction(const AssetCreateArgs& args,
+                                   material::MaterialFunctionUsage usage) noexcept;
+    // 셸 에셋 세션으로 새 에셋을 만들고 init으로 채운다(편집기 catalog를 먼저 만든다).
+    Result<AssetId> CreateWith(const AssetCreateArgs& args,
+                               const AssetCreateInitializer& init) noexcept;
+    // 문맥의 창이 함수를 고치는지다. 함수 창에는 Hierarchy와 Platform Stats가 없다(15.6절 2).
+    bool IsFunctionWindow(const MenuFillContext& context) const noexcept;
     // 만들기 실패 알림을 띄운다(알림 서비스가 없으면 아무것도 하지 않는다 — 로그는 부르는 쪽).
     void NotifyCreateFailed(ErrorCode error) noexcept;
     // self-test 내용 검사다(content가 이 등록이 만든 창 내용이면 그 창 검사 — 아니면 Error와 거짓).
@@ -131,6 +152,8 @@ private:
         // 노드 그림이 쓴다. 지금 그리는 렌더러의 형식이다(12.5b절 MED44).
         Optional<material::MaterialTranslationTarget> nodes{};
         String nodeFormatId;
+        // Platform Stats가 견주는 형식이다(14.6절).
+        SharedPtr<const MaterialPlatforms> platforms{};
     };
 
     // 읽지 못한 대상은 비었다(까닭은 로그).
@@ -163,10 +186,16 @@ private:
     EditorViewportModuleApi* viewports_ = nullptr;
     const render::EngineShaderHost* shaders_ = nullptr;
     const MaterialSettingsOpener* openSettings_ = nullptr;
+    // 창들이 다른 창의 노드로 갈 때 쓴다.
+    MaterialNodeReveal reveal_;
     // 창들이 나눠 쓴다(등록 토큰보다 먼저 선언해 창보다 오래 산다).
     UniquePtr<MaterialNodePreviewBundles> previewBundles_;
     // 미리보기 사용자 설정이다(창들이 나눠 쓴다 — 등록 토큰보다 먼저 선언해 창보다 오래 산다).
     MaterialEditorPreferences preferences_;
+    // 즐겨 찾는 노드다(수명은 preferences_와 같다).
+    MaterialNodeFavorites favorites_;
+    // Platform Stats에서 고른 형식과 품질이다(수명은 preferences_와 같다).
+    MaterialPlatformChoice platformChoice_;
     // 명령 셋 정의다(첫 Register가 만든다 — 다시 시작하면 같은 정의를 올린다, ME1c2 세부 2). 열린
     // 창 명령 목록이 공유 소유로 쥔다(목록은 셋을 참조로 쥐고, host 메뉴 문맥이 창이 닫힐 때까지
     // 목록을 쥔다 — 이 등록이 먼저 부서져도 셋은 남는다).
@@ -179,7 +208,14 @@ private:
     // 편집기 catalog와 그래프 색 테이블이다. 등록 토큰보다 먼저 선언된다(토큰을 먼저 놓아 창 내용이
     // catalog를 놓은 뒤 부서진다).
     MaterialEditorCatalog catalog_;
+    // 인스턴스 창이다. preferences_와 catalog_를 쓴다.
+    MaterialInstanceRegistration instances_;
+    // Hierarchy 콤보다. 메뉴의 채우기가 가리키므로 menuOwner_보다 오래 산다.
+    UniquePtr<MaterialHierarchyMenu> hierarchy_;
     AssetKindToken kind_;
+    AssetKindToken functionKind_;
+    AssetKindToken layerCreation_;
+    AssetKindToken layerBlendCreation_;
     ShellExtensionToken editor_;
     ShellExtensionToken preSave_;
     ShellExtensionToken thumbnail_;

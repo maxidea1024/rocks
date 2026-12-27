@@ -57,8 +57,9 @@ struct InspectorPanelScene {
         }
 
         auto made = SharedPtr<InspectorPanel>::TryMake(
-            env.allocator, env.allocator, *scene.levels, shaper.Value(), ui::Platform{}, editors,
-            layouts, InspectorAssetContext{}, StringView("Inspector"), state, preferences);
+            env.allocator, env.allocator, *scene.levels, *scene.levels, shaper.Value(),
+            ui::Platform{}, editors, layouts, InspectorAssetContext{}, StringView("Inspector"),
+            state, preferences);
         if (!made) {
             return false;
         }

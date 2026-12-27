@@ -68,6 +68,9 @@ struct TryoutStartArgs {
     // 40.12절 SN1b, 셸 사전이라 편집 World와 같은 번호). 빌림이고 세션보다 오래 살며 C++ 선언
     // 결합을 마쳤다. 없으면 Engine이 C++ 선언만으로 자기 사전을 빌드한다.
     const tags::TagDictionary* tags = nullptr;
+    // 선택 — 세션 Engine의 loop hook이다(EngineConfig::hooks — 53.2절 STD381, 셸의 게임 화면).
+    // 빌림이고 세션보다 오래 산다.
+    EngineLoopHooks* hooks = nullptr;
 };
 
 // Tryout 세션 하나다(Docs/Design/RocksStrata/35-Tryout.ko.md STD175 — 세션 = Engine 하나, UE
@@ -148,6 +151,12 @@ public:
     // 세션 Engine이다(Running·Stopping에서만 non-null). Step·Start 밖에서 읽기만 한다.
     Engine* GetEngine() const noexcept {
         return engine_.Get();
+    }
+
+    // 세션의 GameInstance를 돌리는 client다(Running·Stopping에서만 non-null). Step·Start 밖에서
+    // 쓴다.
+    GameInstanceClient* Client() const noexcept {
+        return client_.Get();
     }
 
     // 세션 Engine의 Engine Subsystem을 키로 찾는다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절

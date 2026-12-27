@@ -120,7 +120,7 @@ void ConnectPreviewSceneTab(EditorPreviewViewport& viewport,
                 return;
             }
 
-            if (auto opened = area->OpenTab(id); !opened) {
+            if (auto opened = area->InvokeTab(id); !opened) {
                 Log::Warning(LogEditorViewport,
                              "The preview scene settings tab could not be opened ({Error})",
                              ErrorCodeName(opened.Error()));

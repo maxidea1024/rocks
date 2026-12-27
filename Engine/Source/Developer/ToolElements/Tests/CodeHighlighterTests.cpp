@@ -1,6 +1,7 @@
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <ToolElements/Code/CodeHighlighter.h>
+#include <ToolElements/Code/HlslTokenizer.h>
 
 #include "CodeTestSupport.h"
 
@@ -120,6 +121,41 @@ TEST(ToolElements_CFamilyTokenizerSplitsALine) {
                                   {"#", CodeTokenKind::Operator}};
     CHECK(matches("  # if A#", directive));
     CHECK(matches("", {}));
+}
+
+// HLSL 토큰기는 언어의 키워드와 벡터·행렬·자원 타입을 안다. 이름의 일부는 색이 없다.
+TEST(ToolElements_HlslTokenizerKnowsTheLanguage) {
+    SystemAllocator allocator;
+    auto made = MakeHlslTokenizer(allocator);
+    REQUIRE(made);
+    Array<CodeToken> tokens(allocator);
+    // 줄 처음 낱말의 종류다.
+    const auto first = [&](StringView line) noexcept -> CodeTokenKind {
+        tokens.Clear();
+        return made.Value()->TokenizeLine(line, 0, tokens) && !tokens.IsEmpty()
+                   ? tokens[0].kind
+                   : CodeTokenKind::Error;
+    };
+    const StringView keywords[] = {"cbuffer", "discard", "inout", "register", "return", "static"};
+    for (const StringView keyword : keywords) {
+        CHECK(first(keyword) == CodeTokenKind::Keyword);
+    }
+
+    const StringView types[] = {"float",       "float4",       "half3",
+                                "float4x4",    "uint2",        "Texture2D",
+                                "TextureCube", "SamplerState", "RWStructuredBuffer"};
+    for (const StringView type : types) {
+        CHECK(first(type) == CodeTokenKind::Type);
+    }
+
+    const StringView plain[] = {"float5", "Texture2DMaterial", "MaterialConstants"};
+    for (const StringView name : plain) {
+        CHECK(first(name) == CodeTokenKind::Text);
+    }
+
+    CHECK(first("#pragma once") == CodeTokenKind::Preprocessor);
+    CHECK(first("// 생성") == CodeTokenKind::Comment);
+    CHECK(first("0.5f") == CodeTokenKind::Number);
 }
 
 TEST(ToolElements_CodeHighlighterStopsWhenTheStateMatches) {

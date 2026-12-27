@@ -109,9 +109,10 @@ public:
     virtual Result<Span<const uint8>> ReadBulk(const BulkDataRef& ref) noexcept = 0;
 
     // ReadBulk와 같지만 원본이 그 byte를 메모리에 남기지 않아도 된다(7.1절 28 — 큰 bulk를 하나씩
-    // 다루는 writer·쿠킹 처리기용). 원본은 필요하면 scratch에 풀어 그 범위를 준다. 반환 span은 원본의
-    // 다음 호출이나 scratch를 바꿀 때까지 유효하다. 기본은 ReadBulk다. 다른 원본을 감싸는 원본은
-    // 뒤로 넘겨야 한다(넘기지 않으면 뒤의 원본이 모두 메모리에 남긴다). 오류는 ReadBulk와 같다.
+    // 다루는 writer·쿠킹 처리기용). 원본은 필요하면 scratch에 풀어 그 범위를 준다. 반환 span은
+    // 원본의 다음 호출이나 scratch를 바꿀 때까지 유효하다. 기본은 ReadBulk다. 다른 원본을 감싸는
+    // 원본은 뒤로 넘겨야 한다(넘기지 않으면 뒤의 원본이 모두 메모리에 남긴다). 오류는 ReadBulk와
+    // 같다.
     //
     // 사용 예:
     //   Array<uint8> scratch(allocator);

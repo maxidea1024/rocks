@@ -1,5 +1,7 @@
 #include <UiWorld/GameViewportUiSubsystem.h>
 
+#include "WidgetTextShaper.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Time/GameClock.h>
@@ -374,6 +376,12 @@ Result<void> GameViewportUiSubsystem::AddEntry(ObjectHandle widget, ObjectHandle
     if (auto reserved = state_->entries.TryReserve(state_->entries.Size() + 1); !reserved) {
         undoOwner();
         return reserved;
+    }
+
+    // 글꼴 서비스도 화면이 스스로 정하지 않았을 때만 준다(AudioSystem 3.59.4절).
+    if (auto shaped = ui::ProvideTextShaper(objects, screen, textShaper_); !shaped) {
+        undoOwner();
+        return shaped;
     }
 
     if (auto placed = screen.SetViewportLayout(slot.layout); !placed) {

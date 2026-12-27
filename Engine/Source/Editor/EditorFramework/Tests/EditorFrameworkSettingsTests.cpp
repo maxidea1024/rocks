@@ -53,6 +53,8 @@ TEST(EditorFrameworkSettings_RegisterInOneContext) {
         const auto& tryout = *static_cast<const TryoutPlaySettings*>(found);
         CHECK(tryout.worldStreaming);
         CHECK(tryout.enableGameSound);
+        CHECK(!tryout.gameGetsMouseControl && tryout.showMouseControlLabel);
+        CHECK(tryout.mouseControlLabelPosition == TryoutMouseHintPosition::TopLeft);
     }
 
     CHECK(objects.Shutdown(objects.OwnerAccess()));

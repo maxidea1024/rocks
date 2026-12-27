@@ -245,6 +245,7 @@ Result<void> LaneUiRenderer::UpdateMaterial(UiMaterialId material,
 }
 
 void LaneUiRenderer::FlushMaterialUpdates() noexcept {
+    materialTexturesReplaced_ = false;
     for (usize index = 0; pendingMaterials_ > 0 && index < materials_.SlotCount(); ++index) {
         FlushMaterialEntry(index);
     }
@@ -321,7 +322,7 @@ void LaneUiRenderer::FlushMaterialEntry(usize index) noexcept {
 }
 
 bool LaneUiRenderer::HasPendingMaterialUpdates() const noexcept {
-    return pendingMaterials_ > retryingMaterials_;
+    return pendingMaterials_ > retryingMaterials_ || materialTexturesReplaced_;
 }
 
 WeakPtr<UiRendererLifetime> LaneUiRenderer::LifetimeToken() const noexcept {
@@ -391,7 +392,8 @@ usize LaneUiRenderer::LiveMaterials() const noexcept {
     return materials_.Size();
 }
 
-void LaneUiRenderer::PostMaterialTextureUpdates(UiTextureId texture) noexcept {
+bool LaneUiRenderer::PostMaterialTextureUpdates(UiTextureId texture) noexcept {
+    bool used = false;
     // 머티리얼 수가 작아 역색인 없이 훑는다(41.11절 4항).
     for (usize index = 0; index < materials_.SlotCount(); ++index) {
         const MaterialEntry* entry = materials_.FindAt(index);
@@ -408,6 +410,7 @@ void LaneUiRenderer::PostMaterialTextureUpdates(UiTextureId texture) noexcept {
             continue;
         }
 
+        used = true;
         const UiMaterialId material = materials_.HandleAt(index);
         detail::UiMaterialUpdateTask task{&laneRenderer_, material, false,
                                           Array<material::MaterialParameterValue>(allocator_),
@@ -427,6 +430,8 @@ void LaneUiRenderer::PostMaterialTextureUpdates(UiTextureId texture) noexcept {
                 material.index, material.generation, ErrorCodeName(error));
         }
     }
+
+    return used;
 }
 
 } // namespace rocks::ui

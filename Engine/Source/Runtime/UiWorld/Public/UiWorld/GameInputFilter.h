@@ -67,10 +67,26 @@ public:
                         Span<const input::InputEvent> events,
                         Array<input::InputEvent>& toGame) noexcept;
 
+    // Filter의 두 단계다. 이벤트가 온 자리에서 바로 답해야 하는 호스트(에디터 패널)는 이벤트마다
+    // Route를 부르고, 게임 프레임마다 한 번 InputState::BeginFrame 전에 SyncPlayers를 부른다.
+    // SyncPlayers를 더 자주 부르면 다음 프레임으로 미룬 일(FlushPressedKeys)이 앞당겨진다. 인자와
+    // 오류는 Filter와 같다. SyncPlayers는 화면 터치 조작의 값을 toGame 끝에 더한다. 어느 쪽이든
+    // 실패하면 호스트는 그 프레임의 toGame을 쓰지 않고 InputState에 유실로 알린다.
+    //
+    // 사용 예(Strata Tryout):
+    //   filter.Route(client, viewport, Span<const input::InputEvent>(&event, 1), toGame); // 이벤트
+    //   filter.SyncPlayers(client, viewport, toGame);                                     // 프레임
+    Result<void> Route(GameInstanceClient& client, GameViewportUi& viewport,
+                       Span<const input::InputEvent> events,
+                       Array<input::InputEvent>& toGame) noexcept;
+    Result<void> SyncPlayers(GameInstanceClient& client, GameViewportUi& viewport,
+                             Array<input::InputEvent>& toGame) noexcept;
+
     // 이번 프레임에 넘길 사건 가운데 일부를 큐가 버렸다. 그 안에 손을 뗀 사건이 있었을 수 있으므로
-    // 다음 Filter가 터치 조작이 잡고 있던 것을 모두 놓는다. InputState에도 유실로 알려야 한다.
+    // 다음 Filter(또는 SyncPlayers)가 터치 조작이 잡고 있던 것을 모두 놓는다. InputState에도 유실로
+    // 알려야 한다.
     void NoteEventsLost() noexcept;
-    // 누름 주인 기록을 모두 비우고 터치 조작을 놓는다(호스트가 입력 원천을 갈아 끼울 때).
+    // 누름 주인 기록을 모두 비우고 터치 조작을 놓는다(호스트가 입력 소스를 갈아 끼울 때).
     void Reset() noexcept;
 
 private:
@@ -109,10 +125,14 @@ private:
         uint64 keys[KeyWords]{};
     };
 
-    // Filter 본체다. 실패 뒤 정리는 Filter가 한다.
-    Result<void> FilterEvents(GameInstanceClient& client, GameViewportUi& viewport,
-                              Span<const input::InputEvent> events,
-                              Array<input::InputEvent>& toGame) noexcept;
+    // Route의 본체다. 실패 뒤 정리는 Route가 한다.
+    Result<void> RouteEvents(GameInstanceClient& client, GameViewportUi& viewport,
+                             Span<const input::InputEvent> events,
+                             Array<input::InputEvent>& toGame) noexcept;
+    // 플레이어마다 PlayerScreenUi::Sync를 부른다.
+    Result<void> SyncScreens(GameInstanceClient& client) noexcept;
+    // 실패한 프레임을 버린다. 다음 Route가 터치 조작을 놓는다.
+    void DropFrame() noexcept;
     // 플레이어마다 터치 조작 값을 받아 바뀐 것을 toGame에 더한다. 오류: GameInstance를 빌리지
     // 못함, 할당 실패(아무것도 더하지 않는다).
     Result<void> SendTouchControls(GameInstanceClient& client, GameViewportUi& viewport,
@@ -145,7 +165,7 @@ private:
     VirtualInput sent_;
     // 이번 프레임의 끝 사건을 잃었다. 라우팅이 끝나면 터치 조작을 놓는다.
     bool eventsLost_ = false;
-    // 앞 프레임을 통째로 잃었다. 다음 Filter가 라우팅 앞에서 터치 조작을 놓는다.
+    // 앞 프레임을 통째로 잃었다. 다음 Route가 라우팅 앞에서 터치 조작을 놓는다.
     bool releaseHeld_ = false;
     bool warnedPlayers_ = false;
     bool warnedController_ = false;

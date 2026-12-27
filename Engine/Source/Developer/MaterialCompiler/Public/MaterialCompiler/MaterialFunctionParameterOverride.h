@@ -18,7 +18,8 @@ struct MaterialFunctionParameterOverride {
     // 파라미터 노드의 parameterId다.
     Guid parameterId;
     // 함수 인스턴스 기반 그래프부터 파라미터 노드 그래프까지의 함수 호출 노드 id다(바깥 → 안 —
-    // 9.2절 scope 규칙, 공유 파라미터·기반 그래프의 노드는 빈다). 표 소유자의 저장을 빌린다.
+    // 9.2절 scope 규칙, 공유 파라미터·기반 그래프의 노드는 빈다). static 종류는 비어 있으면 안쪽
+    // 함수의 모든 호출에 걸린다. 표 소유자의 저장을 빌린다.
     Span<const Guid> callPath;
     MaterialParameterType type = MaterialParameterType::Scalar;
     // Scalar([0])·Vector·DoubleVector 값, StaticSwitch는 [0]이 0 또는 1, StaticComponentMask는

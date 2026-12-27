@@ -272,6 +272,9 @@ public:
     // 가운데다. 입력 무시나 capture 없음 모드면 아무것도 하지 않는다.
     void CaptureNow() noexcept;
     bool IsCaptured() const noexcept;
+    // 첫 플레이어가 커서를 보이지 않는지다(UE PlayerController가 있고 ShouldShowMouseCursor가
+    // 거짓). PC가 아직 없으면 거짓이다.
+    bool IsPlayerCursorHidden() const noexcept;
     // viewport가 키보드 focus를 가졌는지다(창 focus가 있고, 첫 플레이어의 focus가 화면 UI에도 월드
     // 위젯에도 없음 — UE FSceneViewport::HasFocus). 이때 키는 게임으로 간다.
     bool ViewportHasFocus() const noexcept;
