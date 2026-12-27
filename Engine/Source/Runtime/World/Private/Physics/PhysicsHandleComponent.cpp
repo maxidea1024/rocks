@@ -276,8 +276,8 @@ void PhysicsHandleComponent::GetTargetLocationAndRotation(
 // --- 설정 ---
 
 void PhysicsHandleComponent::OnDriveFieldAssigned() noexcept {
-    // 실행 중 setter는 장면에 먼저 넘기고 비트를 쥔 채 쓴다.
-    if (IsEditEffectHeld(EditEffect::Rebuild)) {
+    // 실행 중 setter는 장면에 먼저 넘기고 효과를 쥔 채 쓴다.
+    if (ConsumeEditEffectHold(EditEffect::Rebuild)) {
         return;
     }
 

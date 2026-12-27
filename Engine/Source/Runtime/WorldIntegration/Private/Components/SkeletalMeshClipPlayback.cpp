@@ -215,12 +215,12 @@ Result<void> SkeletalMeshComponent::OverrideAnimationData(const SoftObjectRef<An
         return set;
     }
 
-    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialLooping, looping);
-    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialPlaying, playing);
-    StoreOnly(initialPositionWaits_, &SkeletalMeshComponent::AssignInitialPosition, position);
-    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialPlayRate, rate);
+    StoreOnly(&SkeletalMeshComponent::AssignInitialLooping, looping);
+    StoreOnly(&SkeletalMeshComponent::AssignInitialPlaying, playing);
+    StoreOnly(&SkeletalMeshComponent::AssignInitialPosition, position);
+    StoreOnly(&SkeletalMeshComponent::AssignInitialPlayRate, rate);
     // UE SetAnimationAsset은 입력을 0으로 되돌린다. 앞 에셋의 입력으로 시작하지 않게 한다.
-    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialBlendInput, Vec2());
+    StoreOnly(&SkeletalMeshComponent::AssignInitialBlendInput, Vec2());
     // UE: SetAnimationMode(AnimationSingleNode) 뒤 TickAnimation(0)·RefreshBoneTransforms.
     SetAnimationMode(rocks::AnimationMode::AnimationSingleNode);
     RefreshBoneTransforms();

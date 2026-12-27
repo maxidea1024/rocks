@@ -224,8 +224,9 @@ EventCheck CheckWithWidgets(Allocator& allocator, StringView source) noexcept {
 // 애니메이션 컴포지션과 그래프를 쓰는 원본을 검사한다(Docs/Design/AnimationComposition 6.11절,
 // Docs/Design/AnimationGraph 20.2절).
 EventCheck CheckWithAnimation(Allocator& allocator, StringView source) noexcept {
-    constexpr StringView Modules[] = {"CoreTypeBindings", "World", "Animation", "AnimationGraph",
-                                      "WorldIntegration"};
+    // WorldIntegration의 함수가 Material의 타입(MaterialBase)을 쓴다.
+    constexpr StringView Modules[] = {"CoreTypeBindings", "World",    "Animation",
+                                      "AnimationGraph",   "Material", "WorldIntegration"};
     return CheckWithSchemas(allocator, Modules, source);
 }
 

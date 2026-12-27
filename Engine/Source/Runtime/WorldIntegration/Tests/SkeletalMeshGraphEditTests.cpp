@@ -15,6 +15,7 @@ namespace skeletal_mesh_graph_edit_tests_file {
 using namespace graph_component_fixture;
 using component_edit_test_support::ComponentEditTarget;
 using component_edit_test_support::EditRecorder;
+using component_edit_test_support::NotifiedEdit;
 using component_edit_test_support::Settles;
 using mesh_script_fixture::UseWorldWithNames;
 
@@ -245,6 +246,47 @@ TEST(SkeletalMeshGraphEdit_SeedRestartsTheGraph) {
             rig.Tick(PastStep));
     CHECK(rig.CountOf(Phase::Triggered, "step") == 1);
     REQUIRE(rig.EditSeed(4));
+    rig.Flush();
+    REQUIRE(rig.Tick(PastStep));
+    CHECK(rig.CountOf(Phase::Triggered, "step") == 2);
+}
+
+// 저장 값만 바꾸는 API의 통지 안에서 한 편집은 그래프를 다시 맞춘다.
+TEST(SkeletalMeshGraphEdit_KeepsAGraphEditMadeInsideANotification) {
+    GraphEditRig rig;
+    REQUIRE(rig.ready && rig.UseGraph());
+    {
+        NotifiedEdit nested(rig.target, "animationRandomSeed", [&]() noexcept {
+            return rig.target.EditAsset("animationGraph", OtherGraphAsset);
+        });
+        REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept {
+            c.SetAnimationRandomSeed(3);
+            return c.AnimationRandomSeed() == 3;
+        }));
+        CHECK(nested.Edited());
+    }
+
+    CHECK(rig.IsGraphPlaying());
+    rig.Flush();
+    CHECK(rig.HasGraph(OtherGraphAsset) && !rig.IsGraphPlaying() && rig.Loaded() == nullptr);
+    REQUIRE(rig.ApplyGraphError(rig.NewGraph(), OtherGraphAsset) == ErrorCode::None);
+    CHECK(rig.IsGraphPlaying());
+}
+
+// 같은 표지를 쓰는 시작 값의 편집도 통지 안에서 사라지지 않는다.
+TEST(SkeletalMeshGraphEdit_KeepsAStartValueEditMadeInsideANotification) {
+    GraphEditRig rig;
+    GraphSpec spec;
+    spec.withEvents = true;
+    REQUIRE(rig.ready && rig.UseGraph(spec) && rig.Tick(PastStep));
+    CHECK(rig.CountOf(Phase::Triggered, "step") == 1);
+    {
+        NotifiedEdit nested(rig.target, "initialParameters",
+                            [&]() noexcept { return rig.EditSeed(4); });
+        REQUIRE(rig.SetInitialSpeed(1.0f));
+        CHECK(nested.Edited());
+    }
+
     rig.Flush();
     REQUIRE(rig.Tick(PastStep));
     CHECK(rig.CountOf(Phase::Triggered, "step") == 2);

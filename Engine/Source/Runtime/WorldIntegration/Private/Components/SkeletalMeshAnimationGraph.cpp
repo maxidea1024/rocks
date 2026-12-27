@@ -82,8 +82,7 @@ SkeletalMeshComponent::SetAnimationGraph(const SoftObjectRef<AnimationGraph>& gr
 
     auto assigned = Result<void>::Success();
     if (changesValue) {
-        assigned =
-            TryStoreOnly(graphEditWaits_, &SkeletalMeshComponent::AssignAnimationGraph, graph);
+        assigned = TryStoreOnly(&SkeletalMeshComponent::AssignAnimationGraph, graph);
         if (!(animationGraph_ == graph)) {
             return assigned;
         }
@@ -165,8 +164,7 @@ Result<void> SkeletalMeshComponent::SetInitialAnimationParameters(
         return copied;
     }
 
-    auto assigned =
-        TryStoreOnly(graphStartValuesWait_, &SkeletalMeshComponent::AssignInitialParameters, copy);
+    auto assigned = TryStoreOnly(&SkeletalMeshComponent::AssignInitialParameters, copy);
     if (graphPlayback_) {
         graphPlayback_->OnInitialParametersChanged();
     }

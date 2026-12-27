@@ -2100,6 +2100,13 @@
       "id": "b44ecbecf4014879a6c4b553fdebf3e4",
       "aliases": [],
       "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::MeshComponent::SetMaterial",
+      "id": "0e1532f0995c4a1b91561c34507aeb2e",
+      "aliases": [],
+      "retired": false
     }
   ]
 }

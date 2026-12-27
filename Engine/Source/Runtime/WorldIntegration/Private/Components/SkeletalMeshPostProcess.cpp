@@ -84,12 +84,7 @@ SkeletalMeshComponent::SetPostProcessGraph(const SoftObjectRef<AnimationGraph>& 
     }
 
     const Optional<AssetId> before = ChosenPostProcessGraph();
-    const bool held = HoldEditEffect(EditEffect::Rebuild);
-    auto assigned = AssignPostProcessGraph(graph);
-    if (!held) {
-        ReleaseEditEffect(EditEffect::Rebuild);
-    }
-
+    auto assigned = TryStoreOnly(&SkeletalMeshComponent::AssignPostProcessGraph, graph);
     if (!(postProcessGraph_ == graph)) {
         return assigned;
     }

@@ -39,7 +39,7 @@ Result<void> SkeletalMeshComponent::SetInitialBlendInput(Vec2 input) noexcept {
         return component_checks::Invalid();
     }
 
-    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialBlendInput, input);
+    StoreOnly(&SkeletalMeshComponent::AssignInitialBlendInput, input);
     return Result<void>::Success();
 }
 

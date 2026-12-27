@@ -265,18 +265,22 @@ void SkeletalMeshComponent::OnAnimationFieldAssigned() noexcept {
 }
 
 void SkeletalMeshComponent::OnStartValueAssigned() noexcept {
-    startValuesWait_ = true;
-    DeferEditEffect(EditEffect::Rebuild);
+    if (DeferEditEffect(EditEffect::Rebuild)) {
+        startValuesWait_ = true;
+    }
 }
 
 void SkeletalMeshComponent::OnInitialPositionAssigned() noexcept {
-    initialPositionWaits_ = true;
-    DeferEditEffect(EditEffect::Rebuild);
+    if (DeferEditEffect(EditEffect::Rebuild)) {
+        initialPositionWaits_ = true;
+    }
 }
 
 void SkeletalMeshComponent::OnAnimationGraphAssigned() noexcept {
+    // 쥐고 쓰는 API는 그래프를 직접 버리므로 표지를 남기지 않는다.
+    const bool deferred = DeferEditEffect(EditEffect::Rebuild);
     if (holdsGraph_) {
-        graphEditWaits_ = true;
+        graphEditWaits_ = graphEditWaits_ || deferred;
         // 미룬 효과 전에 끝난 옛 로드가 새 참조에 들어오지 않게 한다.
         ReleaseGraphLoad();
     } else {
@@ -285,12 +289,12 @@ void SkeletalMeshComponent::OnAnimationGraphAssigned() noexcept {
     }
 
     MarkRenderStateDirtyIfPresent();
-    DeferEditEffect(EditEffect::Rebuild);
 }
 
 void SkeletalMeshComponent::OnGraphStartValueAssigned() noexcept {
-    graphStartValuesWait_ = true;
-    DeferEditEffect(EditEffect::Rebuild);
+    if (DeferEditEffect(EditEffect::Rebuild)) {
+        graphStartValuesWait_ = true;
+    }
 }
 
 void SkeletalMeshComponent::OnPostProcessFieldAssigned() noexcept {
@@ -299,8 +303,9 @@ void SkeletalMeshComponent::OnPostProcessFieldAssigned() noexcept {
 }
 
 void SkeletalMeshComponent::OnClothFieldAssigned() noexcept {
-    clothRecreateWaits_ = true;
-    DeferEditEffect(EditEffect::Rebuild);
+    if (DeferEditEffect(EditEffect::Rebuild)) {
+        clothRecreateWaits_ = true;
+    }
 }
 
 void SkeletalMeshComponent::ApplyEditEffects(uint16 effects) noexcept {
