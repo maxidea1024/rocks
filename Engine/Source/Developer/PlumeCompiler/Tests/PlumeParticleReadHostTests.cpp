@@ -21,12 +21,15 @@
 #include <Plume/PlumeModule.h>
 #include <Plume/PlumePortRuntimeSource.h>
 #include <Plume/PlumeResetMode.h>
+#include <Plume/PlumeScriptExecutionMode.h>
 #include <Plume/PlumeTypeId.h>
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeCompiler/PlumeCompileMessage.h>
 #include <PlumeCompiler/PlumeCompileMessageCode.h>
+#include <PlumeCompiler/PlumeSystemCompileEventHandler.h>
 #include <PlumeCompiler/PlumeSystemCompiler.h>
+#include <PlumeSchema/PlumeNodeKind.h>
 #include <TestSupport/Test.h>
 
 // PU8f5 ParticleRead 포트 호스트 실행 시험이다(Docs/Design/Plume/09-DataPorts/
@@ -274,6 +277,8 @@ struct SceneOptions {
     PlumeInterpolatedSpawnMode interpolation = PlumeInterpolatedSpawnMode::NoInterpolation;
     // A 입자 갱신이 B를 읽는다(서로 의존 — 한쪽이 지난 프레임).
     bool cycle = false;
+    // A 입자 갱신이 Hit 이벤트를 쓰고, B 처리기(SpawnedParticles)가 Self(B) 수·생성 수를 읽는다.
+    bool eventSelf = false;
 };
 
 // 이미터 B·A·C와 시스템 그래프다. 시험이 B·A 입자 갱신과 시스템 갱신 사슬에 읽기를 더하고
@@ -509,6 +514,30 @@ struct ReadScene {
              {{"System.ANum", "int"}}, {"Num Particles"});
     }
 
+    // A 입자 갱신 사슬에 Hit 이벤트 쓰기를, B에 그 이벤트의 처리기(입자마다 하나 생성)를 둔다.
+    // 처리기 스크립트가 B Self 수·생성 수를 읽는다.
+    void EventSelfHandler() noexcept {
+        const Guid write =
+            a.doc.Event(PlumeNodeKind::WriteEvent, RuntimeEventName, {{"Value", "float"}});
+        a.doc.SetValue(write, "Value", FloatBytes({RuntimeEventPayload}));
+        a.doc.Connect(aUpdate.node, aUpdate.pin, write, "Source");
+        aUpdate = RuntimeFront{write, "Dest"};
+        const Guid handlerId{RuntimeHandlerHigh, RuntimeHandlerLow};
+        const Guid output = b.doc.Output(PlumeScriptRole::ParticleEvent, handlerId);
+        RuntimeFront front{b.map, "Output"};
+        Read(b.doc, front, SelfB, "Get Num Particles", false, {}, {}, {}, {},
+             {{"Particles.EventNum", "int"}}, {"Num Particles"});
+        Read(b.doc, front, SelfB, "Get Num Spawned Particles", false, {}, {}, {}, {},
+             {{"Particles.EventSpawned", "int"}}, {"Num Spawned"});
+        b.doc.Connect(front.node, front.pin, output, "Source");
+        handler.id = handlerId;
+        handler.output = output;
+        handler.mode = PlumeScriptExecutionMode::SpawnedParticles;
+        handler.sourceEmitterId = StageEmitterId(SlotA);
+        handler.sourceEventName = env.Intern(RuntimeEventName);
+        handler.spawnNumber = RuntimeHandlerSpawn;
+    }
+
     // B 갱신: 지난 프레임에 저장한 ID(Particles.PrevId)로 A를 읽고 이번 행의 ID를 저장한다.
     void ReadPrevious() noexcept {
         const Guid get = b.doc.MapGet({{"Particles.PrevId", "id"}});
@@ -526,6 +555,10 @@ struct ReadScene {
         if (options.cycle) {
             Read(a.doc, aUpdate, OtherB, "Get Num Particles", false, {}, {}, {}, {},
                  {{"Particles.BNum", "int"}}, {"Num Particles"});
+        }
+
+        if (options.eventSelf) {
+            EventSelfHandler();
         }
 
         if (options.killA) {
@@ -563,6 +596,10 @@ struct ReadScene {
             emitters[SlotA].emitterDependencies = Span<const Guid>(&dependsOnB, 1);
         }
 
+        if (options.eventSelf) {
+            emitters[SlotB].eventHandlers = Span<const PlumeSystemCompileEventHandler>(&handler, 1);
+        }
+
         PlumeSystemCompileRequest request{doc.document, env.registry};
         request.spawnOutput = spawn;
         request.updateOutput = update;
@@ -585,6 +622,7 @@ struct ReadScene {
     Guid idCall;
     Guid dependsOnA;
     Guid dependsOnB;
+    PlumeSystemCompileEventHandler handler;
     RuntimeFront spawnFront;
     RuntimeFront updateFront;
     RuntimeFront bUpdate;
@@ -957,6 +995,28 @@ TEST(PlumeParticleRead_HostSpawnKills) {
     for (int32 row = 0; row < SpawnB; ++row) {
         CHECK(run.Int(*instance, SlotB, "Particles.SpawnedA", 0, row) == SpawnKillSurvivors);
         CHECK(run.Int(*instance, SlotB, "Particles.NumA", 0, row) == SpawnKillSurvivors * 2);
+    }
+}
+
+TEST(PlumeParticleRead_HostEventSelf) {
+    // 이벤트 처리기 패스의 Self 읽기는 같은 프레임 주 패스 값이다(9.16.5절): 둘째 프레임에 A 입자
+    // SpawnA개가 이벤트를 쓰면 B 처리기가 SpawnA개를 만들고, 그 행은 주 패스 뒤 B 수(두 프레임
+    // 생성)와 주 패스 생성 수(SpawnB)를 읽는다. 주 패스 행은 처리기를 돌지 않는다.
+    PortScriptEnv env;
+    SceneOptions options;
+    options.eventSelf = true;
+    ReadScene scene(env, options);
+    ReadRun run(env, scene);
+    PlumeSystemInstance* instance = run.Add();
+    run.Tick();
+    REQUIRE(instance->Emitter(SlotB).NumParticles() == SpawnB);
+    run.Tick();
+    const int32 mainCount = SpawnB * 2;
+    REQUIRE(instance->Emitter(SlotB).NumParticles() == mainCount + SpawnA);
+    CHECK(run.Int(*instance, SlotB, "Particles.EventNum", 0, 0) == 0);
+    for (int32 row = mainCount; row < mainCount + SpawnA; ++row) {
+        CHECK(run.Int(*instance, SlotB, "Particles.EventNum", 0, row) == mainCount);
+        CHECK(run.Int(*instance, SlotB, "Particles.EventSpawned", 0, row) == SpawnB);
     }
 }
 
