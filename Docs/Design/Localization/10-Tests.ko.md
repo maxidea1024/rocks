@@ -10,7 +10,7 @@
 | Loc 원문 | 음성: 빈 원문, 잘못된 UTF-8, 4097바이트, 닫히지 않은 `{`, `other` 없는 plural, 깊이 9 중첩, 알 수 없는 인자 형식, 소문자 인자 이름 |
 | LocInfo | 메모 513바이트 음성, `maxChars`가 원문보다 작음 음성, 4097 음성 |
 | TextLiteral 생성 | 바깥에서 `TextLiteral{...}` 생성 음성(컴파일 실패), `Loc`·`Invariant`만 양성 |
-| intern | 같은 리터럴 두 번 변환이 같은 노드, 서로 다른 리터럴은 다른 노드, 노드의 id·revision이 `DeriveGuid` golden과 같음, 여러 스레드 동시 변환(명시 gate로 동시에 시작 — 시간 의존 없음) |
+| intern | 같은 리터럴 두 번 변환이 같은 노드, 서로 다른 리터럴은 다른 노드, 노드의 id·revision이 `DeriveGuid` golden과 같음, 여러 스레드 동시 변환(명시 gate로 동시에 시작 — 시간 의존 없음. 먼저 주소 표를 문턱 가까이 채워, 앞선 시험이 표를 얼마나 키웠든 경합 중에 표가 자람) |
 | 모듈 이미지와 무관 | 리터럴이 든 시험용 동적 모듈을 로드해 Text를 만들고 내린 뒤에도 Text 해석·비교가 맞음 |
 | Format 인자 | 원문 이름과 같은 집합 양성, 빠짐·남음·형식 불일치는 개발 빌드 Fatal(죽음 시험), 출시 설정은 원문 패턴 Text + Error |
 | TextArgumentValue | `usize`·`uint32`·`int64`·`float` 양성, `bool`·`char` 음성(컴파일 실패) |
