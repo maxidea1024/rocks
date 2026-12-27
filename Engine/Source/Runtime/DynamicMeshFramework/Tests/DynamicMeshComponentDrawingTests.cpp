@@ -213,6 +213,7 @@ TEST(DynamicMeshComponentDrawing_SettingsRedraw) {
     }));
     CHECK(bench.MaterialOf(0) == SceneMaterialRef(ToolMaterial) &&
           bench.MaterialOf(1) == SceneMaterialRef(ToolMaterial));
+    REQUIRE(bench.Frame());
 
     // 양면은 장면의 컬링만 끈다. 메시와 정점은 그대로다.
     for (const bool twoSided : {true, false}) {

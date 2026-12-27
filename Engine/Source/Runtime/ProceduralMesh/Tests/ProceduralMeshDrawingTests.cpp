@@ -3,7 +3,9 @@
 #include "../../WorldIntegration/Tests/RenderSceneTestSupport.h"
 #include "ProceduralMeshComponentTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
@@ -414,32 +416,38 @@ TEST(ProceduralMeshDrawing_BrokenSectionsStayEmpty) {
     CHECK(DrawnMesh(*bench.Drawn()).Position(0) == Vec3(0.0f, 0.0f, 5.0f));
 }
 
-// 속성 편집(되돌리기와 Details)도 다시 그린다.
-TEST(ProceduralMeshDrawing_PropertyEditsRedraw) {
+#if ROCKS_WITH_EDITOR_DATA
+// 되돌리기도 다시 그린다.
+TEST(ProceduralMeshDrawing_UndoRedraws) {
     DrawBench bench;
     REQUIRE(bench.Begin());
     REQUIRE(bench.CreateQuad(0, Quad(0.0f, 0.0f)) && bench.CreateQuad(1, Quad(200.0f, 0.0f)));
-    REQUIRE(bench.Frame());
-    const SharedPtr<SceneMesh> mesh = bench.Drawn();
-    REQUIRE(mesh);
     World& world = *bench.rig.world;
-    REQUIRE(bench.Edit([&](ProceduralMeshComponent& component) noexcept {
+    PropertyPathBuffer path;
+    {
         auto lease = bench.rig.types.Acquire(ObjectTypeIdOf<ProceduralMeshComponent>());
-        PropertyPathBuffer path;
-        if (!lease || !ParsePropertyPath(lease.Value(), "sections[1].visible", path)) {
-            return Result<void>::Failure(ErrorCode::NotFound);
-        }
+        REQUIRE(lease && ParsePropertyPath(lease.Value(), "sections", path));
+    }
 
-        FieldValue value(bench.rig.allocator);
-        value.kind = ValueKind::Bool;
-        value.boolean = false;
-        return PathWrite(world.Objects(), world.Access(), PathTarget::Raw(component, lease.Value()),
-                         path.View(), value);
+    const Guid fields[] = {path.View().steps[0].fieldId};
+    DetachedValue before(world.Objects().ObjectAllocator());
+    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), bench.component, fields[0], before));
+    REQUIRE(bench.Edit([](ProceduralMeshComponent& component) noexcept {
+        return component.SetMeshSectionVisible(1, false);
     }));
     REQUIRE(bench.Frame());
-    REQUIRE(bench.Drawn());
-    CHECK(bench.Drawn()->IsSectionVisible(0) && !bench.Drawn()->IsSectionVisible(1));
+    const SharedPtr<SceneMesh> hidden = bench.Drawn();
+    REQUIRE(hidden && !hidden->IsSectionVisible(1));
+
+    DetachedValue* const boxes[] = {&before};
+    const UndoTarget targets[] = {
+        {bench.component, Span<const Guid>(fields), Span<DetachedValue* const>(boxes)}};
+    REQUIRE(ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(targets)));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Drawn() && bench.Drawn() != hidden);
+    CHECK(bench.Drawn()->IsSectionVisible(0) && bench.Drawn()->IsSectionVisible(1));
 }
+#endif
 
 TEST(ProceduralMeshDrawing_WireframeUsesTheUnrealColor) {
     DrawBench bench;

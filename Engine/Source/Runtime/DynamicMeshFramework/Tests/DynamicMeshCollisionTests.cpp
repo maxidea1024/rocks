@@ -388,13 +388,22 @@ TEST(DynamicMeshCollision_LimitIsReportedWhenCollisionTurnsOn) {
     LogCounts logs;
     CollisionBench bench;
     REQUIRE(logs.ready && bench.ready);
+    // 이 World에는 충돌 프로필이 없다. 값으로 끄고 켠다.
+    const auto useCollision = [&](CollisionEnabled enabled) noexcept {
+        return bench
+            .Edit([&](DynamicMeshComponent& mesh) noexcept {
+                return mesh.SetCollisionEnabled(enabled);
+            })
+            .IsOk();
+    };
+    REQUIRE(useCollision(CollisionEnabled::NoCollision));
     REQUIRE(bench.Command("dynamic_mesh.max_collision_triangles 3"));
     const uint32 before = logs.Warnings();
     bench.Set([](DynamicMeshComponent& mesh) noexcept { mesh.SetComplexAsSimpleCollision(true); });
     REQUIRE(bench.EditMesh(&BuildSlab));
     REQUIRE(bench.EditMesh([](DynamicMesh& mesh) noexcept { return RaiseAll(mesh, 5.0); }));
     CHECK(logs.Warnings() == before);
-    REQUIRE(bench.Block());
+    REQUIRE(useCollision(CollisionEnabled::QueryAndPhysics));
     CHECK(bench.Misses(20.0, 20.0) && logs.Warnings() == before + 1);
 }
 
@@ -447,6 +456,8 @@ TEST(DynamicMeshCollision_UndoIsNotDeferred) {
     const UndoTarget targets[] = {
         {bench.component, Span<const Guid>(fields), Span<DetachedValue* const>(boxes)}};
     REQUIRE(ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(targets)));
+    // World가 다음 갱신에서 편집 효과를 적용한다.
+    REQUIRE(bench.Step(1));
     CHECK(bench.HitsAt(20.0, 20.0, SlabHeight));
 }
 #endif

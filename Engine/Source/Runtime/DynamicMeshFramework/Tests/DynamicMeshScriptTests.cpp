@@ -141,9 +141,9 @@ class Painter : Checker {
         mesh.SetSecondaryRenderMaterial(Rock);
         mesh.SetSecondaryRenderMaterial(null);
 
-        let rock = Rock ?? return;
+        let material = Rock ?? return;
         _ = mesh.ResetMeshToCube();
-        Expect(mesh.ConfigureMaterials([rock, rock, rock]).Error == null);
+        Expect(mesh.ConfigureMaterials([material, material, material]).Error == null);
     }
 }
 

@@ -753,6 +753,8 @@ TEST(ProceduralMeshAsyncCollision_UndoOfTheOptionWhileCooking) {
         {bench.component, Span<const Guid>(fields), Span<DetachedValue* const>(boxes)}};
     REQUIRE(
         ApplyUndo(bench.world->Objects(), bench.world->Access(), Span<const UndoTarget>(targets)));
+    // World가 다음 갱신에서 편집 효과를 적용한다. 작업은 아직 멈춰 있다.
+    REQUIRE(bench.Step(1));
     CHECK(!async.IsPending() && bench.HitsAt(50.0, Side, 70.0));
     REQUIRE(async.FinishCook());
     CHECK(!async.IsPending() && bench.HitsAt(50.0, Side, 70.0));

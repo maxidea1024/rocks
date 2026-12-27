@@ -37,6 +37,12 @@ void RunCook(RuntimeCollisionCookJob& job, const WorkerTaskContext& context) noe
         if (context.IsCancellationRequested()) {
             return;
         }
+
+        // 상자·구 같은 원소는 미리 만들 것이 없다.
+        if (!CanPrepareBodyShape(element)) {
+            continue;
+        }
+
         if (auto prepared = PrepareBodyShape(element, job.scale, job.settings); !prepared) {
             job.error = prepared.Error();
             return;
