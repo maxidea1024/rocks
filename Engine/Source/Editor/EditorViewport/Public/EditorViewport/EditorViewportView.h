@@ -229,6 +229,13 @@ public:
         return target_.Texture();
     }
 
+    // 지금 World의 장면을 이번 배치 크기로 그려 둔 렌더 타깃이다. 화면에 보이는 그림이 있는가를
+    // 따로 알아야 하는 쪽(프로젝트 썸네일)이 쓴다. 아직 그리지 않았거나, 그리던 World가 빠졌거나,
+    // 크기를 맞추지 못했으면 NoUiTexture다.
+    ui::UiTextureId ShownTarget() const noexcept {
+        return sceneImage_ && target_.Fits(pixelSize_) ? target_.Texture() : ui::NoUiTexture;
+    }
+
     // view를 채운다(렌더러 설정 → 카메라·크기·출력 — 37.11절 6). 서비스·타깃이 없거나 크기가
     // 0이거나 handle이 비었거나 다시 그릴 일이 없으면(NeedsRedraw 거짓) 거짓이다. 성공하면
     // frameIndex를 늘리고 cut을 소비한다.

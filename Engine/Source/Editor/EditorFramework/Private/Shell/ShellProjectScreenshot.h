@@ -32,7 +32,10 @@ struct ProjectScreenshotParts {
 // 참이다. 프로젝트나 열린 레벨·viewport가 없거나 사람이 둔 `<이름>.png`가 있으면 쓰지 않고
 // 거짓이다. 오류: 렌더 타깃 읽기·부호화·파일 IO 오류, 할당 실패.
 //
-// 사용 예(셸 루프가 끝난 뒤):
+// 떠 있는 창의 viewport는 UiWindowSet::Run이 끝나면서 닫히므로, 그 앞(주 창 닫기 guard가 닫기를
+// 받아들일 때)에 부른다.
+//
+// 사용 예(주 창 닫기 guard):
 //   if (auto saved = SaveProjectScreenshot(allocator, descriptor, parts); !saved) {
 //       Log::Warning(…);
 //   }

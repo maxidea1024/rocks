@@ -198,6 +198,10 @@ TEST(EditorViewport_ViewArrangeAndRealtime) {
     CHECK(view.PixelSize() == IntVec2(320, 240));
     // 장면 렌더가 없으면 타깃을 만들지 않고 view도 내지 않는다.
     CHECK(view.RenderTarget().IsNull());
+    CHECK(view.ShownTarget() == ui::NoUiTexture);
+    view.NotifySceneFrame();
+    CHECK(view.ShownTarget() == ui::NoUiTexture);
+    view.DropSceneImage();
     render::ViewDesc desc;
     CHECK(!view.FillView(desc, render::ViewId{SlotHandle{1, 1}}, true));
     CHECK(view.FrameIndex() == 0u);

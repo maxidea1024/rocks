@@ -381,7 +381,7 @@ private:
              .renderTarget = Delegate<ui::UiTextureId()>::CreateLambda(
                  [viewports = &viewportTracker_]() noexcept {
                      const LevelViewportPanel* const panel = viewports->Current();
-                     return panel != nullptr ? panel->Viewport().RenderTarget() : ui::NoUiTexture;
+                     return panel != nullptr ? panel->Viewport().ShownTarget() : ui::NoUiTexture;
                  }),
              .lease = lease});
         if (!token) {

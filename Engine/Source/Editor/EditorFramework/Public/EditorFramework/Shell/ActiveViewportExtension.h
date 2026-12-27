@@ -12,8 +12,9 @@ namespace rocks::editor {
 // 패널을 가진 모듈이 하나 등록한다.
 //
 // - owner: 등록한 쪽 이름이다(등록을 놓을 때까지 산다 — 모듈 상수).
-// - renderTarget: 지금 viewport가 그리는 렌더 타깃이다. 열린 viewport가 없으면 NoUiTexture를
-//   돌려준다. 이 안에서 등록하거나 토큰을 놓지 않는다.
+// - renderTarget: 지금 viewport가 보이는 그림의 렌더 타깃이다. 열린 viewport가 없거나 지금 레벨을
+//   아직 그리지 않았으면 NoUiTexture를 돌려준다(내용 없는 타깃으로 앞의 썸네일을 덮지 않는다). 이
+//   안에서 등록하거나 토큰을 놓지 않는다.
 // - lease: 등록한 모듈의 코드 lease다.
 //
 // 사용 예(기능 모듈 Startup):

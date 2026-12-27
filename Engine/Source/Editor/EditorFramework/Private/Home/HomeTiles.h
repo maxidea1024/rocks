@@ -101,6 +101,9 @@ public:
         return contextMenu_.Get();
     }
 
+    // 지금 보이는 index 타일이다(목록이 만들지 않았으면 nullptr — self-test).
+    const HomeTile* ShownTile(usize index) const noexcept;
+
     // 행 키와 항목 자리의 변환이다(키 0은 행 없음).
     static uint64 KeyOf(usize index) noexcept {
         return static_cast<uint64>(index) + 1;

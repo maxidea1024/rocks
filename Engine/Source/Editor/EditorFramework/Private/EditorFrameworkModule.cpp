@@ -1322,10 +1322,40 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         progress.DetachWindows();
     };
     // 주 창 닫기는 물음 사슬(에셋 창 → 레벨 → Save Content)을 거친다(UE
-    // FMainFrameHandler::CanCloseEditor).
-    ShellExitPrompts* shellExits = &exits;
-    windows.SetCloseGuard(Delegate<bool()>::CreateLambda(
-        [shellExits]() noexcept { return shellExits->RequestExit(); }));
+    // FMainFrameHandler::CanCloseEditor). 닫기를 받아들이면 다음 홈 화면의 타일 그림을 찍는다
+    // (43.4.5절 2). 떠 있는 창의 viewport는 Run이 끝나면서 닫히므로 여기가 마지막 자리다(UE
+    // ShutDownEditor도 창을 부수기 전에 찍는다).
+    struct ClosingShell {
+        ShellExitPrompts& exits;
+        Allocator& allocator;
+        const String& descriptor;
+        ProjectScreenshotParts screenshot;
+
+        bool Close() noexcept {
+            if (!exits.RequestExit()) {
+                return false;
+            }
+
+            if (auto saved = SaveProjectScreenshot(allocator, descriptor.View(), screenshot);
+                !saved) {
+                Log::Warning(LogEditorFramework,
+                             "The project thumbnail could not be saved ({Error})",
+                             ErrorCodeName(saved.Error()));
+            }
+
+            return true;
+        }
+    };
+
+    ClosingShell closing{.exits = exits,
+                         .allocator = allocator,
+                         .descriptor = currentDescriptor,
+                         .screenshot = {.files = platform::PhysicalFileSystem(),
+                                        .levels = levels,
+                                        .extensions = extensions,
+                                        .scenes = scenes,
+                                        .renderer = renderer}};
+    windows.SetCloseGuard(Delegate<bool()>::CreateRaw(&closing, &ClosingShell::Close));
     // 창 집합이 부서지기 전에 레벨 재료가 창을 놓는다(제목·대화상자 대상).
     ROCKS_ON_SCOPE_EXIT {
         levels.DetachWindow();
@@ -1875,27 +1905,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::LoopFailed);
     }
 
-    // 다음 홈 화면의 타일 그림이다(43.4.5절 2 — 패널이 아직 살아 있다).
-    if (auto saved = SaveProjectScreenshot(allocator, currentDescriptor.View(),
-                                           {.files = platform::PhysicalFileSystem(),
-                                            .levels = levels,
-                                            .extensions = extensions,
-                                            .scenes = scenes,
-                                            .renderer = renderer});
-        !saved) {
-        Log::Warning(LogEditorFramework, "The project thumbnail could not be saved ({Error})",
-                     ErrorCodeName(saved.Error()));
-    }
-
     // 정상 끝이다(32장 32.3 — 테이블을 restoreEnabled: false로, 비정상 끝은 복구 켜짐으로 남긴다).
     if (autosave) {
         autosave->Shutdown();
     }
 
-    // Run 끝에 떠 있는 창의 탭이 주 창으로 돌아왔다 — 주 독 영역이 모든 패널을 가진다(20.1절). 떠
-    // 있던 창의 자리와 배치는 독 창 제어가 기록해 두었고 함께 저장된다(20.12절 8). 저장
-    // 실패 원인은 LayoutFile이 남긴다. 읽지 못한 파일로 막힌 저장은 건너뛴다(덮어쓰지 않는 것이
-    // 의도다 — 원인은 복원 때 Error로 남았다).
+    // Run 끝에 떠 있는 창이 닫혔다 — 그 창의 탭은 닫힌 채 등록만 주 독 영역으로 돌아왔다(UiToolkit
+    // 33.19절). 떠 있던 창의 자리와 배치는 독 창 제어가 기록해 두었고 함께 저장된다(20.12절 8).
+    // 저장 실패 원인은 LayoutFile이 남긴다. 읽지 못한 파일로 막힌 저장은 건너뛴다(덮어쓰지 않는
+    // 것이 의도다 — 원인은 복원 때 Error로 남았다).
     extensions.CloseTransientPanels();
     if (layout.CanSave()) {
         if (auto saved = layout.Save(); !saved) {

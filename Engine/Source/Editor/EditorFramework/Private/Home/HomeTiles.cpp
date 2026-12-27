@@ -459,6 +459,17 @@ uint64 HomeTiles::TileKeyAt(Vec2 window) const noexcept {
     return 0;
 }
 
+const HomeTile* HomeTiles::ShownTile(usize index) const noexcept {
+    for (usize i = 0; tiles_ && i < tiles_->ChildCount(); ++i) {
+        const auto* tile = ui::ElementCast<HomeTile>(tiles_->ChildAt(i));
+        if (tile != nullptr && tile->Key() == KeyOf(index)) {
+            return tile;
+        }
+    }
+
+    return nullptr;
+}
+
 Vec2 HomeTiles::ComputeDesiredSize(float) const noexcept {
     return {0, HomeTileHeight};
 }

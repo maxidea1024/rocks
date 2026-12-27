@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Math/Rect.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Localization/Text.h>
 #include <UiCore/Element.h>
@@ -71,6 +72,9 @@ public:
     ui::UiTextureId Image() const noexcept {
         return image_;
     }
+
+    // 그림 칸의 자리(타일 로컬)다(self-test가 캡처에서 그림을 견준다).
+    static Box2<float> PictureRect() noexcept;
 
     ui::TextLabel* VersionLabel() const noexcept {
         return version_.Get();

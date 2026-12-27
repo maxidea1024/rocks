@@ -326,12 +326,13 @@ Result<void> EditorViewportView::OnPaint(ui::PaintList& list, int32 layer) const
 
     // 이번 배치 크기의 타깃만 그린다(리사이즈 실패로 크기가 다르면 늘이지 않는다 — STD198 1:1).
     // 지금 World의 장면이 없으면 배경만이다(STD299). 사각형은 이미지가 없어도 커서를 따른다.
-    if (!sceneImage_ || !target_.Fits(pixelSize_)) {
+    const ui::UiTextureId shown = ShownTarget();
+    if (shown == ui::NoUiTexture) {
         return PaintMarquee(list, layer);
     }
 
     ui::PaintBox image{GetGeometry(), ViewportImageTint, layer};
-    image.resource = target_.Texture();
+    image.resource = shown;
     if (auto painted = list.TryAddBox(image); !painted) {
         return painted;
     }

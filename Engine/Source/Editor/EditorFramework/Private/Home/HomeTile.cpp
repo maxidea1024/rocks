@@ -178,6 +178,11 @@ Result<void> HomeTile::Arrange(const ui::Geometry& geometry) noexcept {
     return arranged;
 }
 
+Box2<float> HomeTile::PictureRect() noexcept {
+    return {{HomeTilePadding, HomeTilePadding},
+            {HomeTilePadding + HomeThumbnailSize, HomeTilePadding + HomeThumbnailSize}};
+}
+
 Result<void> HomeTile::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
     const ui::Geometry& geometry = GetGeometry();
     const LinearColor tint{1, 1, 1, 1};

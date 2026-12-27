@@ -1,5 +1,6 @@
 #include "ShellSelfTestHome.h"
 
+#include "../Home/HomeTile.h"
 #include "../Home/HomeTiles.h"
 #include "../Home/HomeView.h"
 #include "../Projects/ProjectPicture.h"
@@ -114,6 +115,24 @@ void CaptureTab(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& pr
         bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
     checks.Expect(HasMarksOnOwnBackground(image.View(), rect), "the front tab content is drawn");
     checks.Expect(WriteShellCapture(allocator, image, fileName), "the capture is written");
+}
+
+// 창 캡처에서 tile의 그림 칸이 picture(썸네일 파일의 RGBA8)인지다.
+bool TileShowsPicture(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                      const HomeTile& tile, const raster::RasterImage& picture) noexcept {
+    ShellImage image(allocator);
+    if (!CaptureShellWindow(windows, primary, image)) {
+        return false;
+    }
+
+    const Box2<float> place = HomeTile::PictureRect();
+    auto bounds =
+        tile.GetGeometry()
+            .MakeChild(place.max - place.min, {1, 0, 0, 1, place.min.x, place.min.y}, {}, {})
+            .WindowBounds();
+    return bounds &&
+           ShowsScaledPicture(image.View(), ToPixelRect(bounds.Value(), image.width, image.height),
+                              {picture.pixels.View(), picture.width, picture.height});
 }
 
 } // namespace
@@ -246,14 +265,18 @@ bool RunProjectPictureSelfTest(Allocator& allocator, ui::UiWindowSet& windows,
     const bool drawn = DrawShellFrames(windows);
     const HomeView* const view = majorTabs.Home();
     const HomeTiles* const tiles = view != nullptr ? view->Tiles() : nullptr;
-    bool shown = false;
+    const HomeTile* tile = nullptr;
     for (usize index = 0; drawn && tiles != nullptr && index < tiles->Count(); ++index) {
-        shown = shown || (tiles->PathOf(index) == descriptor.View() &&
-                          tiles->TileContent(index).image != ui::NoUiTexture);
+        if (tiles->PathOf(index) == descriptor.View()) {
+            tile = tiles->ShownTile(index);
+        }
     }
 
-    if (checks.Expect(shown, "the Home tab shows the thumbnail of the project")) {
+    if (checks.Expect(tile != nullptr && tile->Image() != ui::NoUiTexture,
+                      "the tile of the project has a thumbnail")) {
         CaptureTab(allocator, windows, primary, *view, HomeTabPictureFileName, checks);
+        checks.Expect(TileShowsPicture(allocator, windows, primary, *tile, picture),
+                      "the tile draws the pixels of the thumbnail file");
     }
 
     majorTabs.ShowLevel();
