@@ -1813,7 +1813,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
                 // 정적 그림자(Renderer 30.6.6절 RS7e2c)다. 구운 결과가 바뀌면 인스턴스를 다시
                 // 만든다.
-                if (primitive.kind == RenderMeshKind::Static && !movable &&
+                if (primitive.kind != render::RenderInstanceKind::SkinnedMesh && !movable &&
                     component.CastsShadow() && component.CastsStaticShadow()) {
                     flags |= render::RenderInstanceCastsStaticShadow;
                     if (primitive.lighting.isBaked) {

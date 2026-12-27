@@ -176,7 +176,6 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
     }
 
     const RenderLocalBounds& bounds = scene.LocalBounds(sceneRow);
-    const uint32 sceneFlags = scene.Flags(sceneRow);
 
     // 표시 비트는 정수값 float다(21.7절 — denormal 손실 방지).
     const uint32 flags =

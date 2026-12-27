@@ -3,6 +3,7 @@
 #include "PolyteSceneBench.h"
 
 #include <Renderer/PolyteRowSource.h>
+#include <Renderer/SceneInstance.h>
 #include <Shared/GpuSceneLayout.h>
 #include <TestSupport/Test.h>
 
@@ -71,7 +72,7 @@ TEST(PolyteFallback_LightmapRowsDrawPolyte) {
     for (uint32 row = 0; row < 2; ++row) {
         CHECK(source.FallbackReasonOf(row) == Reason::None);
         CHECK(source.Draws(row));
-        REQUIRE(source.GpuRowOf(row) != NoGpuSceneRow);
+        REQUIRE(bench.gpu.GpuRowOf(row) != NoGpuSceneRow);
         CHECK(bench.gpu.LightmapRowOf(row) == bench.gpu.GpuRowOf(row) + 1);
         shader::ShaderFloat4 entry[GpuSceneInstanceFloat4Count];
         PackGpuSceneEntry(bench.scene, row, bench.meshes, entry, bench.Sections());
