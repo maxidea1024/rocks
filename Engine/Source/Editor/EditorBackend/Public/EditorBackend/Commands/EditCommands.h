@@ -167,9 +167,11 @@ public:
     // 패키지도 중첩 묶음에서는 dirty로 남을 수 있다(UE Modify와 같다).
     //
     // 거부: 빈 fields·상한 초과·영 ID·같은 필드 둘·묶이지 않은 apply InvalidValue(InvalidArgument),
-    // 풀리지 않는 필드 UnknownField, 노출이 Edit가 아님·ReadOnly·setter 필드(apply는 setter를
+    // 풀리지 않는 필드 UnknownField, DisplayOnly·ReadOnly·setter 필드(apply는 setter를
     // 지나지 않는다 — 같은 값 생략·Apply·통지가 setter에 있다)·canEdit 거부 NotEditable, EnableIf
-    // 거짓 Disabled. 7단계 CheckEdit는 값 검사라 보지 않는다.
+    // 거짓 Disabled. 다만 조건이 읽는 필드가 fields에 함께 있으면 그 EnableIf는 보지 않는다(켜면서
+    // 값을 쓰는 편집 — apply가 조건까지 정한다). 7단계 CheckEdit는 값 검사라 보지 않는다. 화면에
+    // 내놓지 않은 필드(노출 None — 도구가 다루는 레이어 스택 등)는 받는다.
     // title은 자기 범위 제목이다(비면 "Edit Fields" — UE 글이 있으면 그것을 준다).
     //
     // 사용 예(섹션 정보 테이블에 항목 넣기 — MeshEditor 7.3절):

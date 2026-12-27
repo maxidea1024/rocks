@@ -71,6 +71,7 @@
   - 그래서 쿠킹하지 않는 품질 수준이나 Mobile 가지에 있는 TODO 노드는 데스크톱 쿠킹을 막지 않는다.
   - 에디터는 모든 가지의 진단을 "경고(이 조합에서만 오류)"로 보인다. Quality Switch의 검증용 전체 입력 컴파일(UE `MaterialExpressions.cpp:9088–9102`)도 같은 등급이다.
 - 서술 표(MaterialSchema)의 노드 정의는 상태(`Implemented`·`PrerequisiteMissing`)와 선행 ID를 데이터로 가진다(`MaterialNodeDefinition`).
+- 노드 정의의 `title`은 화면의 제목을 정한다(MaterialEditor 13.6절 MED76·MED77). UE `GetCaption`이 속성에 따라 달라지는 노드는 새로 더할 때 함께 준다. 없으면 메뉴 이름이고, 파라미터 노드는 이름과 메뉴 이름이다.
 
 #### 19.2.2 단일 원본과 대조
 

@@ -15,6 +15,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Panels/PanelIcons.h>
@@ -59,8 +60,9 @@ Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context,
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
     }
 
-    auto panel = SharedPtr<OutlinerView>::TryMake(context.allocator, context.allocator,
-                                                  *context.levels, context.shaper, context.assets);
+    auto panel =
+        SharedPtr<OutlinerView>::TryMake(context.allocator, context.allocator, *context.levels,
+                                         *context.levels, context.shaper, context.assets);
     if (!panel) {
         return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
     }
@@ -102,6 +104,7 @@ constexpr TextLiteral LevelViewportName = Loc("LevelEditor.Panel.Viewport", "Vie
 struct LevelViewportServices {
     LevelViewportTracker* tracker = nullptr;
     LevelViewportPreferences* preferences = nullptr;
+    PlacementMenus* placement = nullptr;
 };
 
 Result<SharedPtr<ui::Element>>
@@ -117,13 +120,15 @@ MakeLevelViewportPanel(const PanelContext& context,
                                       .commands = context.commands,
                                       .menus = context.menus,
                                       .tryout = context.tryout,
+                                      .tryoutViewports = context.tryoutViewports,
                                       .lighting = context.lighting,
                                       .tracker = services.tracker,
                                       .preferences = services.preferences,
                                       .keys = context.levelKeys,
                                       .settings = context.settings,
                                       .assets = context.assets,
-                                      .kinds = context.kinds};
+                                      .kinds = context.kinds,
+                                      .placement = services.placement};
     auto panel = SharedPtr<LevelViewportPanel>::TryMake(context.allocator, context.allocator,
                                                         *context.levels, context.shaper, args);
     if (!panel) {
@@ -399,7 +404,8 @@ private:
     LevelViewportTracker viewportTracker_{allocator_};
     LevelViewportPreferences viewportPreferences_{allocator_};
     LevelViewportServices viewportServices_{.tracker = &viewportTracker_,
-                                            .preferences = &viewportPreferences_};
+                                            .preferences = &viewportPreferences_,
+                                            .placement = &placement_};
     ShellExtensionToken viewportToken_;
     ShellExtensionToken token_;
     ShellExtensionToken thumbnailToken_;

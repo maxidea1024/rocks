@@ -4,10 +4,13 @@
 #include "LevelViewportGizmo.h"
 #include "LevelViewportPanel.h"
 #include "LevelViewportToolbarContext.h"
+#include "LevelViewportTryoutBar.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Shell/ShellMenuNames.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportToolbar.h>
 #include <Localization/Loc.h>
@@ -46,6 +49,37 @@ constexpr TextLiteral LevelViewportGizmoSpaceLabel =
 constexpr TextLiteral LevelViewportGizmoSpaceToolTip =
     Loc("LevelEditor.ViewportToolbar.CoordinateSystemToolTip", "Select between coordinate systems");
 
+// Tryout 툴바의 Settings다(UE CreatePIESettingsSubmenu).
+constexpr TextLiteral LevelViewportTryoutSettingsLabel =
+    Loc("LevelEditor.TryoutViewportToolbar.Settings", "Settings");
+constexpr TextLiteral LevelViewportTryoutSettingsToolTip =
+    Loc("LevelEditor.TryoutViewportToolbar.SettingsToolTip", "Viewport-related settings");
+
+// Tryout 툴바의 묶음이다(view와 Settings).
+Result<void> FillTryoutToolbar(ui::ToolBarBuilder& bar, const MenuFillContext& fill) noexcept {
+    const LevelViewportTryoutBarContext* context = fill.Find<LevelViewportTryoutBarContext>();
+    if (context == nullptr || context->bar == nullptr) {
+        Log::Warning(
+            LogLevelEditor,
+            "The Tryout viewport tool bar section has no viewport context; it stays empty");
+        return Result<void>::Success();
+    }
+
+    LevelViewportTryoutBar* target = context->bar;
+    bar.BeginSection(LevelViewportToolbarRightSection);
+    if (const ui::CommandList* commands = target->Commands()) {
+        AppendEditorViewportDisplayCombos(bar, target->Display(), *commands);
+    }
+
+    bar.AddIconComboButton(Text(LevelViewportTryoutSettingsLabel),
+                           ui::VectorImageKey::FromPath("Viewport/Settings"),
+                           ui::MenuFill::CreateLambda([target](ui::MenuBuilder& menu) noexcept {
+                               return target->FillSettings(menu);
+                           }),
+                           Text(LevelViewportTryoutSettingsToolTip));
+    return Result<void>::Success();
+}
+
 // 패널 목록의 명령 항목이다(목록이 없으면 빠진다 — 패널이 이미 Warning을 남겼다).
 void AddLevelViewportCommand(ui::MenuBuilder& menu, const LevelViewportPanel& panel, Guid id,
                              ui::MenuCheckKind check) noexcept {
@@ -82,7 +116,24 @@ Result<void> LevelViewportToolbar::Register(MenuRegistry& registry,
                  })});
     }
 
-    return added;
+    return added ? RegisterTryout(registry, owner) : Move(added);
+}
+
+Result<void> LevelViewportToolbar::RegisterTryout(MenuRegistry& registry,
+                                                  const MenuOwnerToken& owner) noexcept {
+    Result<void> added = registry.RegisterMenu(owner, LevelViewportTryoutToolbarMenuName,
+                                               {.kind = MenuKind::ToolBar});
+    if (added) {
+        added = registry.AddDynamicSection(
+            owner, LevelViewportTryoutToolbarMenuName, {.name = LevelViewportToolbarRightSection},
+            {.toolBar = ToolBarDynamicFill::CreateLambda(
+                 [](ui::ToolBarBuilder& bar, const MenuFillContext& fill) noexcept {
+                     return FillTryoutToolbar(bar, fill);
+                 })});
+    }
+
+    // 묶음은 기능 모듈이 더한다(음량, Advanced Settings).
+    return added ? registry.RegisterMenu(owner, ShellTryoutViewportSettingsMenuName) : Move(added);
 }
 
 Result<void> LevelViewportToolbar::FillLeft(ui::ToolBarBuilder& bar,

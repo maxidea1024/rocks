@@ -490,9 +490,12 @@ Result<void> EditorPackageSet::DiscardOpen(usize at, StringView cachePath) noexc
         return discarded;
     }
 
+    closedSinceReclaim_ = true;
+
     // 버린 큰 bulk가 객체 회수까지 디스크에 남지 않게 한다(7.1절 28).
     if (open_[at].store != nullptr) {
         open_[at].store->DropSpilled();
+        open_[at].store->ReleaseFile();
     }
 
     if (!cachePath.IsEmpty()) {
@@ -502,6 +505,69 @@ Result<void> EditorPackageSet::DiscardOpen(usize at, StringView cachePath) noexc
     (void)packageIds_.Erase(open_[at].package);
     (void)open_.TryRemoveAt(at);
     (void)roots_.TryRemoveAt(at);
+    return Result<void>::Success();
+}
+
+bool EditorPackageSet::NeedsReclaim() const noexcept {
+    return closedSinceReclaim_ || IsReclaiming();
+}
+
+bool EditorPackageSet::IsReclaiming() const noexcept {
+    return registry_.Get() != nullptr &&
+           (registry_->CollectionPhase() != GcPhase::Idle || registry_->HasPendingReclaim());
+}
+
+Result<void> EditorPackageSet::Reclaim(GcBudget budget) noexcept {
+    if (!NeedsReclaim()) {
+        return Result<void>::Success();
+    }
+
+    const ObjectAccessContext access = Access();
+    if (registry_->CollectionPhase() == GcPhase::Idle) {
+        // 지난 회수에서 보유로 늦춰진 객체부터 거둔다.
+        if (registry_->HasPendingReclaim()) {
+            auto drained = registry_->DrainRetired(access, budget);
+            return drained ? Result<void>::Success() : Result<void>::Failure(drained.Error());
+        }
+
+        if (auto begun = registry_->BeginCollection(access); !begun) {
+            return begun;
+        }
+
+        closedSinceReclaim_ = false;
+    }
+
+    auto stepped = registry_->StepCollection(access, budget);
+    if (!stepped) {
+        // 추적 오류는 수집을 처음으로 되돌린다. 닫은 객체가 남아 있으므로 다시 할 일로 둔다.
+        closedSinceReclaim_ = closedSinceReclaim_ || registry_->CollectionPhase() == GcPhase::Idle;
+        return Result<void>::Failure(stepped.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> EditorPackageSet::ReclaimAll() noexcept {
+    constexpr GcBudget whole{GcBudget::DefaultMaxObjects, 0};
+    while (NeedsReclaim()) {
+        if (auto reclaimed = Reclaim(whole); !reclaimed) {
+            return reclaimed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> EditorPackageSet::DiscardTemporary(ObjectHandle package) noexcept {
+    if (registry_.Get() == nullptr || packageIds_.Find(package) != nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto discarded = registry_->Discard(Access(), package); !discarded) {
+        return discarded;
+    }
+
+    closedSinceReclaim_ = true;
     return Result<void>::Success();
 }
 

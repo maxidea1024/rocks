@@ -56,6 +56,7 @@ constexpr Guid JobLayoutField = FieldId(30);
 constexpr Guid JobHookField = FieldId(31);
 constexpr Guid JobFeaturesField = FieldId(32);
 constexpr Guid JobWarningsField = FieldId(33);
+constexpr Guid JobStatisticsField = FieldId(34);
 // 응답.
 constexpr Guid ResultsField = FieldId(40);
 constexpr Guid ToolsField = FieldId(41);
@@ -407,6 +408,10 @@ Result<void> EncodeJob(Allocator& allocator, const ShaderWorkerJob& job,
     }
 
     if (step) {
+        step = fields.Bool(JobStatisticsField, job.statistics);
+    }
+
+    if (step) {
         step = fields.Bytes(JobLayoutField, job.layout.View());
     }
 
@@ -435,8 +440,9 @@ Result<void> DecodeJob(RecordReader& item, ShaderWorkerJob& job) noexcept {
     auto debug = ReadBool(item, JobDebugField);
     auto matrix = ReadU32(item, JobMatrixField);
     auto warnings = ReadBool(item, JobWarningsField);
+    auto statistics = ReadBool(item, JobStatisticsField);
     if (!kind || !stage || !features || !hlsl || !optimization || !debug || !matrix || !warnings ||
-        kind.Value() > static_cast<uint32>(ShaderWorkerJobKind::Assert) ||
+        !statistics || kind.Value() > static_cast<uint32>(ShaderWorkerJobKind::Assert) ||
         optimization.Value() > 3 || matrix.Value() != 0) {
         return Failure(ErrorCode::CorruptData);
     }
@@ -449,6 +455,7 @@ Result<void> DecodeJob(RecordReader& item, ShaderWorkerJob& job) noexcept {
     job.options.debugSymbols = debug.Value();
     job.options.matrixLayout = static_cast<uint8>(matrix.Value());
     job.options.warningsAsErrors = warnings.Value();
+    job.statistics = statistics.Value();
     Result<void> step = ReadDigest(item, JobKeyField, job.key);
     if (step) {
         step = ReadText(item, JobFormatField, job.formatId);

@@ -171,8 +171,13 @@ FilePackageBulkStore::~FilePackageBulkStore() {
     }
 
     // 닫은 패키지의 핸들이 캐시에 남아 디렉터리 이동·삭제를 막지 않게 닫는다.
+    ReleaseFile();
+}
+
+void FilePackageBulkStore::ReleaseFile() noexcept {
     if (!path_.IsEmpty()) {
         cache_->Close(path_.View());
+        path_.Clear();
     }
 }
 

@@ -1,9 +1,11 @@
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <NodeGraph/GraphClone.h>
+#include <NodeGraph/NodePropertyReader.h>
 
 #include "FunctionNodeNames.h"
 #include "LoweringContext.h"
@@ -12,7 +14,8 @@
 
 // 노드 미리보기 번역의 그래프다(Docs/Design/MaterialEditor 12.5b절 MED42). 출력 노드의 연결을 모두
 // 떼고 고른 노드의 첫 출력을 previewRoot의 핀에 잇는다. 그 노드의 상류만 남긴다. 그래서 그래프의
-// 다른 곳이 틀려도 이 노드의 그림은 나온다.
+// 다른 곳이 틀려도 이 노드의 그림은 나온다. 함수의 출력 노드에는 출력 핀이 없으므로 그 입력에 이은
+// 값을 보인다(15.6절 — 함수 창의 임시 머티리얼).
 namespace rocks::material::detail {
 
 namespace {
@@ -156,6 +159,43 @@ Result<bool> Translator::FirstOutputPin(const nodegraph::GraphNode& node, Name& 
     return Result<bool>::Success(false);
 }
 
+bool Translator::IsFunctionOutputNode(const nodegraph::GraphNode& node) const noexcept {
+    for (const StringView name : {FunctionOutputTypeName, LayerOutputTypeName}) {
+        auto type = input_.names.TryFind(name);
+        if (type && node.type == type.Value()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> Translator::ReportEmptyFunctionOutput(const nodegraph::GraphNode& node) noexcept {
+    SystemAllocator scratch;
+    StringView name;
+    const MaterialNodeDefinition* definition = input_.catalog.Find(node.type);
+    Result<nodegraph::NodePropertyReader> opened =
+        definition != nullptr && definition->propertiesSchema != nullptr
+            ? nodegraph::NodePropertyReader::Open(scratch, node.properties.bytes.View(),
+                                                  definition->propertiesSchema())
+            : Result<nodegraph::NodePropertyReader>::Failure(ErrorCode::NotFound);
+    if (opened) {
+        auto text = opened.Value().ReadText("outputName");
+        name = text ? text.Value() : StringView();
+    }
+
+    // UE UMaterialExpressionFunctionOutput::Compile의 문구다(ME:16999).
+    String message(scratch);
+    for (const StringView part : {StringView("Missing function output '"), name, StringView("'")}) {
+        if (auto built = message.TryAppend(part); !built) {
+            return built;
+        }
+    }
+
+    return Report(nodegraph::GraphDiagnosticSeverity::Error, MaterialDiagnosticCode::MissingInput,
+                  node.id, Name(), message.View());
+}
+
 Result<bool> Translator::ShowsShadingModel(const nodegraph::GraphNode& node, Name pin) noexcept {
     auto rerouteType = input_.names.TryFind(nodegraph::RerouteNodeTypeName);
     auto declarationType = input_.names.TryFind(NamedRerouteDeclarationTypeName);
@@ -256,9 +296,26 @@ Result<bool> Translator::SelectPreviewNode(const nodegraph::FlattenProblem& prob
     }
 
     Name pin;
-    Result<bool> hasOutput = previewed != nullptr && output != nullptr
-                                 ? FirstOutputPin(graph_->nodes[*previewed], pin)
-                                 : Result<bool>::Success(false);
+    Guid source = input_.previewNode;
+    Result<bool> hasOutput = Result<bool>::Success(false);
+    if (previewed != nullptr && output != nullptr &&
+        IsFunctionOutputNode(graph_->nodes[*previewed])) {
+        const nodegraph::GraphNode& node = graph_->nodes[*previewed];
+        const usize edge = incoming.first[*previewed];
+        previewed = edge != 0 ? incoming.nodes.Find(graph_->edges[edge - 1].fromNode) : nullptr;
+        if (previewed == nullptr) {
+            auto reported = ReportEmptyFunctionOutput(node);
+            return reported ? Result<bool>::Success(false)
+                            : Result<bool>::Failure(reported.Error());
+        }
+
+        source = graph_->edges[edge - 1].fromNode;
+        pin = graph_->edges[edge - 1].fromPin;
+        hasOutput = Result<bool>::Success(true);
+    } else if (previewed != nullptr && output != nullptr) {
+        hasOutput = FirstOutputPin(graph_->nodes[*previewed], pin);
+    }
+
     if (!hasOutput) {
         return hasOutput;
     }
@@ -304,7 +361,7 @@ Result<bool> Translator::SelectPreviewNode(const nodegraph::FlattenProblem& prob
         reached[*index] = true;
         return pending.TryPushBack(*index);
     };
-    if (auto added = reach(input_.previewNode); !added) {
+    if (auto added = reach(source); !added) {
         return Result<bool>::Failure(added.Error());
     }
 
@@ -370,7 +427,7 @@ Result<bool> Translator::SelectPreviewNode(const nodegraph::FlattenProblem& prob
     }
 
     nodegraph::GraphEdge shown;
-    shown.fromNode = input_.previewNode;
+    shown.fromNode = source;
     shown.fromPin = pin;
     shown.toNode = output->id;
     shown.toPin = shownPin.Value();

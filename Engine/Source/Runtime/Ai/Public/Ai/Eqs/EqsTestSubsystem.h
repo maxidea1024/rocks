@@ -45,6 +45,9 @@ public:
         return true;
     }
 
+    // Pawn이 옮기는 중이거나, 질의가 덜 끝났거나, 그린 것이 방금 바뀌었다.
+    bool WantsEditorFrame() const noexcept override;
+
     void OnTick(World& world, const TickContext& context) noexcept override;
 
     // pawn(EqsTestPawn)을 다음 Tick부터 돌린다. 이미 있으면 그대로다.

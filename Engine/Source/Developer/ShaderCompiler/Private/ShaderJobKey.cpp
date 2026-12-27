@@ -5,12 +5,15 @@
 #include <Core/Containers/Array.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
+#include <ShaderCompilerCommon/ShaderStatistics.h>
 #include <ShaderToolTable/ShaderToolTable.h>
 
 // 셰이더 job 키(Docs/Design/ShaderSystem 10절)다. 기록 순서는 공개 헤더 주석의 1–7행이다.
 namespace rocks::shader {
 
 namespace job_key_detail {
+
+constexpr StringView StatisticsKeyName = "Statistics";
 
 Result<void> Fail(NuggetKeyWriter& writer, ErrorCode error) noexcept {
     writer.Fail(error);
@@ -137,6 +140,11 @@ Result<void> WriteShaderJobKeyBody(NuggetKeyWriter& writer,
         writer.WriteDigest(*input.layoutSignature);
     } else {
         writer.WriteNone();
+    }
+
+    if (input.statistics) {
+        writer.WriteString(StatisticsKeyName);
+        writer.WriteU32(ShaderStatisticsVersion);
     }
 
     return writer.Error();

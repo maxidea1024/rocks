@@ -16,7 +16,7 @@ namespace unreal_static_mesh_import {
 // 임포터 id·버전이다(5.5절 10번).
 constexpr Guid ImporterId{0x880ace5284284e4dull, 0x82d0924e1c041e86ull};
 // 2는 기본 충돌 값(DefaultInstance — UnrealExchange 개정 34)이다.
-constexpr uint32 ImporterVersion = 2;
+constexpr uint32 ImporterVersion = 3;
 constexpr StringView AssetRoles[] = {UnrealExchangeAssetRole};
 constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
 

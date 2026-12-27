@@ -19,26 +19,7 @@ namespace rocks::material::detail {
 
 namespace {
 
-// UE EMaterialSamplerType 표시 이름이다(EngineTypes.h:946–970 — V10 문구).
-constexpr StringView SamplerTypeNames[] = {"Color",
-                                           "Grayscale",
-                                           "Alpha",
-                                           "Normal",
-                                           "Masks",
-                                           "Distance Field Font",
-                                           "Linear Color",
-                                           "Linear Grayscale",
-                                           "Data",
-                                           "External",
-                                           "Virtual Color",
-                                           "Virtual Grayscale",
-                                           "Virtual Alpha",
-                                           "Virtual Normal",
-                                           "Virtual Mask",
-                                           "Virtual Linear Color",
-                                           "Virtual Linear Grayscale"};
-
-constexpr usize SamplerTypeCount = sizeof(SamplerTypeNames) / sizeof(SamplerTypeNames[0]);
+constexpr usize SamplerTypeCount = static_cast<usize>(SamplerType::VirtualLinearGrayscale) + 1;
 
 // 텍스처 샘플 노드의 속성이다(UE UMaterialExpressionTextureSample 멤버).
 struct SampleSettings {
@@ -84,12 +65,12 @@ Result<bool> VerifySamplerType(LoweringContext& context, const MaterialTextureFa
     SystemAllocator scratch;
     StringBuilder<> message(scratch);
     if (used != static_cast<uint8>(expected)) {
-        message << "Sampler type is " << SamplerTypeNames[used] << ", should be "
-                << SamplerTypeNames[static_cast<uint8>(expected)] << " for ";
+        message << "Sampler type is " << SamplerTypeDisplayName(static_cast<SamplerType>(used))
+                << ", should be " << SamplerTypeDisplayName(expected) << " for ";
     } else if ((used == static_cast<uint8>(SamplerType::Normal) ||
                 used == static_cast<uint8>(SamplerType::Masks)) &&
                facts.srgb) {
-        message << "To use '" << SamplerTypeNames[used]
+        message << "To use '" << SamplerTypeDisplayName(static_cast<SamplerType>(used))
                 << "' as sampler type, SRGB must be disabled for ";
     } else {
         return Result<bool>::Success(true);

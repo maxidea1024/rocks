@@ -424,7 +424,7 @@ TEST(GraphView_ContextPinMenuItems) {
 
     REQUIRE(canvas.OpenPinContextMenu(InputRef(SampleDefaults, env.pinA), {0, 0}));
     REQUIRE(context.bench.Paint());
-    CHECK(context.RowsAre({"Reset to Default Value"}));
+    CHECK(context.RowsAre({"Reset Pin to Default Value"}));
 
     REQUIRE(canvas.OpenPinContextMenu(InputRef(SampleAdd, env.pinGone), {0, 0}));
     REQUIRE(context.bench.Paint());
@@ -456,7 +456,7 @@ TEST(GraphView_ContextPinCommands) {
 
     REQUIRE(canvas.OpenPinContextMenu(InputRef(SampleDefaults, env.pinA), {0, 0}));
     REQUIRE(context.bench.Paint());
-    REQUIRE(context.Choose("Reset to Default Value"));
+    REQUIRE(context.Choose("Reset Pin to Default Value"));
     CHECK(context.model->lastTitle.View() == "Reset Pin Value");
     CHECK(FindInputDefault(*context.Node(SampleDefaults), env.pinA) == nullptr);
 
@@ -595,9 +595,10 @@ TEST(GraphView_ContextExtension) {
     sections.Clear();
     REQUIRE(canvas.OpenPinContextMenu(InputRef(SampleAdd, env.pinA), {0, 0}));
     REQUIRE(context.bench.Paint());
-    REQUIRE(sections.Size() == 2);
-    CHECK(sections[0].View() == GraphContextMenuSections::PinActions);
-    CHECK(sections[1].View().IsEmpty());
+    REQUIRE(sections.Size() == 3);
+    CHECK(sections[0].View() == GraphContextMenuSections::PinValues);
+    CHECK(sections[1].View() == GraphContextMenuSections::PinActions);
+    CHECK(sections[2].View().IsEmpty());
 }
 
 // 처리기가 있으면 모든 오른쪽 클릭이 처리기다(kind 넷). 처리기가 없으면 핀·노드 메뉴가 열린다.

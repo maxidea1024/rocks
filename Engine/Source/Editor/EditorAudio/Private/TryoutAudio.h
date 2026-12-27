@@ -57,6 +57,24 @@ public:
         return audio_;
     }
 
+    // 도는 세션의 음량 배수와 음소거다(UE GetTransientPrimaryVolume·IsAudioDeviceMuted). 세션마다
+    // 처음부터다: 음량 1, 음소거는 enableGameSound가 꺼졌을 때만.
+    float Volume() const noexcept {
+        return volume_;
+    }
+
+    bool IsMuted() const noexcept {
+        return muted_;
+    }
+
+    // 음량 [0, 1]과 음소거를 함께 정한다. 음소거해도 음량은 기억한다. 오류면 앞 값이 남는다: 범위
+    // 밖 InvalidArgument, 도는 세션 없음 NotReady, 세션이 바쁨 Busy.
+    Result<void> SetVolume(float volume, bool muted) noexcept;
+
+    Result<void> SetMuted(bool muted) noexcept {
+        return SetVolume(volume_, muted);
+    }
+
     // 도는 세션의 Engine이다(없으면 null). World의 이름을 읽는 데 쓴다.
     Engine* RunningEngine() const noexcept {
         return engine_;
@@ -75,6 +93,8 @@ private:
     AudioEngineSubsystem* audio_ = nullptr;
     Engine* engine_ = nullptr;
     uint64 sessionSerial_ = 0;
+    float volume_ = 1.0f;
+    bool muted_ = false;
     bool foreground_ = true;
     Delegate<void(AudioEngineSubsystem&)> started_;
     ShellExtensionToken token_;

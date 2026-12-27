@@ -95,6 +95,7 @@ private:
     AudioInspectorRegistration inspector_;
     AssetKindToken kinds_[KindCount];
     MenuOwnerToken menus_;
+    MenuOwnerToken volumeMenu_;
     ShellExtensionToken frame_;
     bool registered_ = false;
 };

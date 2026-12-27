@@ -27,6 +27,7 @@ using editor::InspectorValueEditors;
 using editor::InspectorView;
 using inspector_test_fixture::Describe;
 using inspector_test_fixture::Fixture;
+using inspector_test_fixture::InspectorActor;
 using inspector_test_fixture::InspectorTestShaper;
 using world_fixture::InspectorProbeComponent;
 using world_fixture::InspectorProbeMode;

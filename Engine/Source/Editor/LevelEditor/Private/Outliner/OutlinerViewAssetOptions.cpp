@@ -39,7 +39,7 @@ constexpr TextLiteral OutlinerOpenAllAssetEditorsText =
 
 bool OutlinerView::IndexedReferences(Array<AssetId>& out) const noexcept {
     out.Clear();
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr) {
         return false;
     }
@@ -66,12 +66,12 @@ bool OutlinerView::IndexedReferences(Array<AssetId>& out) const noexcept {
     }
 
     Array<AssetId> referenced(allocator_);
-    if (auto collected = OutlinerActions::ReferencedAssets(allocator_, *world, session_.Level(),
+    if (auto collected = OutlinerActions::ReferencedAssets(allocator_, *world, worldSource_.Level(),
                                                            selected.View(), referenced);
         !collected) {
         // 메뉴 하나를 여는 동안 채우기·canExecute가 여러 번 모은다 — 같은 문서 revision의 같은
         // 실패는 한 번만 알린다.
-        const WorldDocument* document = session_.Document();
+        const WorldDocument* document = worldSource_.Document();
         const uint64 revision = document != nullptr ? document->Revision() : 0;
         if (!referencesFailureWarned_ || referencesFailureRevision_ != revision) {
             referencesFailureWarned_ = true;
