@@ -34,7 +34,7 @@
 
 ## 11.2 빛의 몫과 후처리의 나머지 항목(PT3b)
 
-UE의 후처리 `Path Tracing` 묶음에서 남은 것을 더한다. 참조 대기는 PT5다.
+UE의 후처리 `Path Tracing` 묶음에서 남은 것을 더한다. 참조 대기(`pathTracingEnableReferenceAtmosphere`)는 13.1절에 있다.
 
 | `PostProcessSettings` | 기본 | 뜻 |
 | --- | --- | --- |

@@ -1,12 +1,12 @@
 # RayScene — 하드웨어 광선 추적 장면
 
-상태: 설계(개정 26, 2026-12-27). 구현은 6장의 단계 순서대로 한다.
+상태: 설계(개정 27, 2026-12-27). 구현은 6장의 단계 순서대로 한다.
 
 `RayScene`은 하드웨어 광선 추적(ray tracing)이 쓰는 장면 표현이다. 메시마다의 하위 가속 구조(BLAS)와 프레임마다의 상위 가속 구조(TLAS)를 소유하고, 이를 쓰는 기능(Radia의 추적, 반사, 그림자, `DynamicGiMethod::RayTraced`, `RenderMode::PathTracing`)에 같은 장면을 준다. 계획 14.4절과 Renderer 12.3절이 가리키는 "별도 스펙"이 이 문서다.
 
 | 장 | 내용 |
 | --- | --- |
-| [1. 근거와 결정](01-BasisDecisions.ko.md) | UE 5.8 방식, 결정 RYD1–RYD89, UE와 다른 점 |
+| [1. 근거와 결정](01-BasisDecisions.ko.md) | UE 5.8 방식, 결정 RYD1–RYD93, UE와 다른 점 |
 | [2. Graphics API](02-GraphicsApi.ko.md) | 가속 구조 버퍼, 크기 질의, 빌드 명령, 접근 상태, D3D12·Vulkan 낮추기 |
 | [3. 셰이더 바인딩](03-ShaderBinding.ko.md) | `RaytracingAccelerationStructure` 자원, 서술자, 리플렉션, 렌더 그래프 |
 | [4. 장면](04-Scene.ko.md) | BLAS 수명, 삼각형 테이블, 인스턴스 선별·마스크, TLAS, 프레임 순서, 움직이는 표면, 지형 |
@@ -18,9 +18,11 @@
 | [10. 경로 추적 렌더 모드](10-PathTracing.ko.md) | PT1–PT5: `RenderMode::PathTracing`의 광선, 광원, 누적, 합성 |
 | [11. 경로 추적의 표본과 렌즈](11-PathTracingSampling.ko.md) | PT3: 하늘을 광원처럼 고르기, 빛의 몫, 참조 피사계 심도, 적응 표본, 잡음 제거 공급자 |
 | [12. 경로 추적의 셰이딩 모델](12-PathTracingModels.ko.md) | PT4: 모델마다의 식과 표본, 여러 겹 표면, 표면 아래의 산란, 에너지 보존 |
+| [13. 경로 추적의 볼륨](13-PathTracingVolumes.ko.md) | PT5: 안개, 참조 대기, 이질 볼륨, 구름을 경로 안에서 적분하기 |
 
 ## 개정
 
+- 개정 27(2026-12-27): PT5를 13장에 정하고(RYD90–RYD93) PT5a(안개, 참조 대기)를 구현한다. 매질에서 산란한 자리는 광원의 볼륨 그림자 설정과 볼륨 산란 배율을 따른다(유리와 물 안도 같다).
 - 개정 26(2026-12-27): PT4d 구현(12.6절, RYD89). 고친 것: 유리의 테이블의 축은 F0가 아니라 굴절률이고, 유리판을 위한 반사만의 층이 하나 더 있다. lobe가 둘인 표면은 W의 가중 평균을 쓴다.
 - 개정 25(2026-12-27): PT4c 구현(12.5절, RYD88). 걷기를 비추는 CS와 나눈다. 구획 flag `RayGeometrySubsurface`와 경로의 뒤의 16 byte가 늘고, `Subsurface`는 앞쪽 확산과 비쳐 나오는 색을 합쳐 걷는다.
 - 개정 24(2026-12-27): PT4를 12장에 정하고(RYD83–RYD87) PT4a와 PT4b를 구현한다. 경로 추적의 표면에 세부 기록 64 byte가 늘고, 묶음 목록의 머리에 closure를 고르는 씨가 들어간다.
