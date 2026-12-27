@@ -108,6 +108,26 @@ Result<void> World::ReleaseReceivedActor(ObjectHandle actor) noexcept {
     return armed;
 }
 
+Result<void> World::ReclaimReceivedActor(ObjectHandle actor) noexcept {
+    ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (!record->netReceived) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (record->state == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    record->netReleased = false;
+    // 힙의 항목은 번호가 달라 무시된다.
+    record->lifeSpanSequence = 0;
+    return Result<void>::Success();
+}
+
 Result<ObjectHandle> World::NewNetObject(ObjectHandle actor, TypeId type) noexcept {
     using Made = Result<ObjectHandle>;
     if (!CanMutate()) {

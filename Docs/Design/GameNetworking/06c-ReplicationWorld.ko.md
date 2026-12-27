@@ -204,7 +204,7 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
   - 권한 쪽에서 setter를 거치지 않고 `enabled_`·`hidden_`·`owner_`·`instigator_`를 쓰는 길(spawn 인자, 레벨 편입, 재생성, `SetActorOwner`)도 변경 표시를 남긴다.
 - **복제 component의 켜짐**(`Component::enabled`)도 복제한다. 언리얼의 `UActorComponent::bIsActive`와 같다. 복제하지 않는 component의 켜짐은 보내지 않는다. 전환 시점은 Actor와 같다.
 - **복제 클래스 표시**는 타입 등록이 정한 복제 필드 수로 정한다(`World::IsReplicatedClass`). 자기나 base에 복제 필드나 RPC가 있으면 참이다(RPC는 NW7부터 센다). **`Actor`와 `Component` 자신의 복제 필드는 세지 않는다.** 세면 모든 Actor가 복제 클래스가 되어 클라이언트의 로컬 Actor가 모두 `HasAuthority()`에 거짓을 답하고 경고를 낸다. `Pawn`처럼 그 아래의 엔진 클래스는 센다. 어느 component가 복제 부분인지도 이 표시로 정한다. Sparks가 권한 구역을 빼는 판정(14.7절)도 같은 표시를 쓴다. 핫 리로드로 바뀔 수 있다. 그때 이미 있는 객체의 표시를 다시 정하는 일은 NW15다.
-- `Actor::HasAuthority()`는 World 값과 Actor 레코드의 두 표시("복제로 받음", "묶음에 복제 클래스가 있음")로 답한다(엔진 런타임 44.9절). 받은 Actor는 클라이언트가 만든 직후 `World::MarkActorReceived`로 표시한다. prefab처럼 묶음으로 편입하는 Actor는 편입 인자 `ActorAdoptOptions::received`로 표시한다(NW6e). 편입 한 번에 `OnAwake`까지 돌기 때문이다. 레벨에 배치된 Actor는 복제가 켜져 있으면 복제로 받은 것과 같다. 복제 클래스가 아니어도 그렇다. 상태의 주인이 서버다. 배치된 Actor의 등록과 함께 NW6e에서 더한다. `Component::HasAuthority()`는 루트 Actor의 답이다.
+- `Actor::HasAuthority()`는 World 값과 Actor 레코드의 두 표시("복제로 받음", "묶음에 복제 클래스가 있음")로 답한다(엔진 런타임 44.9절). 받은 Actor는 클라이언트가 만든 직후 `World::MarkActorReceived`로 표시한다. prefab처럼 묶음으로 편입하는 Actor는 편입 인자 `ActorAdoptOptions::received`로 표시한다(6.59절). 편입 한 번에 `OnAwake`까지 돌기 때문이다. 레벨에 배치된 Actor는 복제가 켜져 있으면 복제로 받은 것과 같다. 복제 클래스가 아니어도 그렇다. 상태의 주인이 서버다(6.50절). `Component::HasAuthority()`는 루트 Actor의 답이다.
 
 ## 6.23 서버(NW6d3)
 
@@ -223,12 +223,12 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 - 게임이 끝낸 것(`netStopped`)과 등록을 포기한 것(`netRefused`)은 `ActorRecord`의 bit다. 적는 데 메모리가 들지 않는다. `SetReplicated(true)`가 둘 다 지운다. 등록할지는 `World::WantsActorReplication` 하나로 묻는다(켜짐, 끝내지 않음, 포기하지 않음). 끝낸 뒤 다시 켜면 새로 등록한 객체다. 클라이언트에 남겨 둔 옛 Actor는 그대로 남는다. 핫 리로드로 Actor를 다시 만들면 두 bit와 목록을 옮긴다. 목록의 handle이 다시 만든 객체면 새 handle로 바꾸고, 옛 Actor와 함께 끝난 객체면 뺀다. 시작을 알린 Actor면 그때마다 `SubobjectRemoved`와 `SubobjectAdded`를 알린다. 옮기는 때는 옛 Actor의 정리 hook이 모두 끝난 뒤다. 그 안에서 끄거나 뺀 것까지 새 Actor가 이어받는다. 편집 데이터가 없는 빌드는 엔진 필드를 옮기지 않으므로 설정(`Actor::Replication`)도 따로 옮긴다.
 - 게임이 빼지 않고 버린 객체는 다음에 더할 때 목록에서 빠지고, 그때도 `SubobjectRemoved`를 알린다.
 - 끝냈거나 포기한 Actor의 설정을 편집 화면에서 켜도 복제하지 않는다. 다시 켜는 것은 `SetReplicated(true)`뿐이다. 까닭은 `net.object`가 보여 준다(NW6d6).
-- 받은 Actor(6.22절)에 부르면 `InvalidArgument`이고 Actor마다 한 번 경고한다. 레벨에 배치된 Actor까지 막는 것은 NW6e다.
+- 받은 Actor(6.22절)에 부르면 `InvalidArgument`이고 Actor마다 한 번 경고한다. 서버가 옮기는 레벨에 배치된 Actor도 같다(6.50절).
 - `cullDistance`·`priority`·`minInterval`은 NW8부터 쓴다. 그 전에는 `Spatial`과 `Custom`도 모든 연결에 간다. `Custom`은 World마다 한 번 경고한다. Pawn·PlayerController 같은 프레임워크 클래스의 기본값은 NW6f에서 정한다.
 
 **타입 표.** World를 열 때 등록된 클래스를 TypeId 순으로 훑어 만들 수 있고 복제 필드가 있는 것의 schema를 모은다. component는 `Component` 자신의 복제 필드(`enabled`)보다 많이 가진 것만 넣는다. 모든 component가 `enabled`를 물려받으므로 그것까지 세면 모든 component가 복제 부분이 된다. 양쪽이 같은 순서로 만들므로 번호가 같다. 목록이 다른 상대는 NW6f의 해시가 거절한다. schema를 만들 수 없는 타입은 까닭을 한 번 남기고 뺀다. 메모리가 없어 만들지 못한 것은 표 전체의 실패다. 그 타입만 빼면 양쪽의 번호가 어긋난다. 그 타입의 객체는 등록을 포기한다. World를 닫을 때 비운다. 쥐고 있으면 모듈을 내릴 수 없다. 연 뒤에 등록된 타입은 표에 없다. 만드는 시간은 World를 열 때 한 번이고 로그로 남긴다. SandboxServer(Debug, 클래스 39개, 다른 빌드로 CPU가 100%인 기계)에서 다섯 번 잰 값은 0.71·0.71·0.73·1.38·7.66 ms다.
 
-**등록.** `Starting`에서 `replication.enabled`인 Actor를 등록한다. 이미 등록됐으면 그대로 둔다(NW6e부터 레벨에 배치된 Actor는 편입 때 등록된다). NW6e 전에는 레벨에 배치된 Actor를 등록하지 않고, 복제가 켜져 있으면 World마다 한 번 경고한다. 시작 전에 `replication.enabled`를 바꾸면 그때의 값을 본다. 시작한 뒤에 켜고 끄는 것은 `Actor::SetReplicated`이고, 켜면 등록, 끄면 `Unregister`다. 한 tick 안에서 켜고 끄기를 되풀이해도 마지막 값대로 된다.
+**등록.** `Starting`에서 `replication.enabled`인 Actor를 등록한다. 이미 등록됐으면 그대로 둔다. 레벨에 배치된 Actor는 편입이 끝날 때 레벨과 함께 등록된다(6.55절). 시작 전에 `replication.enabled`를 바꾸면 그때의 값을 본다. 시작한 뒤에 켜고 끄는 것은 `Actor::SetReplicated`이고, 켜면 등록, 끄면 `Unregister`다. 한 tick 안에서 켜고 끄기를 되풀이해도 마지막 값대로 된다.
 
 알림을 받는 규칙은 넷이다. 관찰자가 여럿이고 알림이 겹칠 수 있어, 알림의 순서를 믿지 않고 지금 상태를 다시 묻는다.
 
@@ -238,9 +238,9 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 - World를 `GameInstance`를 거치지 않고 직접 파괴하면 `OnWorldEnding`이 오지 않는다. 그때는 복제가 살아 있는 채로 모든 Actor의 `Ending`을 받아 푼다.
 - `ReplicationStopped`는 `keepOnClients`면 떼어 내고, 아니면 `Unregister`다.
 
-`OwnerOnly`만 소유 연결에 가고 나머지는 모든 연결에 간다(NW8 전). `keepWhenOutOfScope`는 `OwnerOnly`의 소유자가 바뀔 때 이미 쓴다. 배치된 Actor를 편입 때 등록하는 NW6e부터는, `OnAwake`가 등록 뒤에 바꾼 설정과 목록을 `Starting`에서 다시 맞춘다.
+`OwnerOnly`만 소유 연결에 가고 나머지는 모든 연결에 간다(NW8 전). `keepWhenOutOfScope`는 `OwnerOnly`의 소유자가 바뀔 때 이미 쓴다. 배치된 Actor는 편입 때 등록하므로 `OnAwake`가 등록 뒤에 바꾼 설정과 목록을 `Starting`에서 다시 맞춘다.
 
-- **prefab으로 만든 Actor**는 NW6d에서 등록하지 않는다. 클라이언트가 같은 prefab으로 만들려면 생성 레코드에 prefab 에셋이 있어야 하고, 그 에셋을 기다리는 길(6.6절)이 있어야 한다. 클래스만 보내면 부분의 목록이 달라 연결이 닫힌다. 복제가 켜져 있으면 prefab마다 한 번 경고한다. 배치된 prefab과 함께 NW6e에서 더한다.
+- **실행 중에 prefab으로 만든 Actor**는 NW6e5(6.59절)까지 등록하지 않는다. 클라이언트가 같은 prefab으로 만들려면 생성 레코드에 prefab 에셋이 있어야 하고, 그 에셋을 기다리는 길(6.6절)이 있어야 한다. 클래스만 보내면 부분의 목록이 달라 연결이 닫힌다. 복제가 켜져 있으면 prefab마다 한 번 경고한다. 레벨에 배치된 prefab은 레벨의 것으로 등록한다(6.50절).
 - **기본 부분**의 1번은 언제나 `NetTransform`이다(6.28절). 그 뒤는 클래스 기본 객체가 가진 복제 component다. 양쪽이 같은 목록을 갖는다. 순서는 기본 객체의 순서이고, 이 Actor의 component와는 `SubobjectGuid`로 맞춘다. 이름은 실행 중에 바뀔 수 있다.
 - 시작 전에 없어진 기본 부분은 빈 자리로 등록한다. 그러려면 `NetObjectDesc`가 부분마다 객체와 타입을 받아야 한다(`NetBasePart{object, type}` — `object`가 null이면 빈 자리). 받는 쪽은 첫 레코드의 구성으로 그 부분을 없앤다. 부분의 타입은 살아 있는 객체가 아니라 클래스의 펼친 subobject 표(`Schema().subobjects[i].type` — `SubobjectClass`로 바꾼 타입이 들어 있다)에서 읽는다. 받는 쪽이 표의 타입으로 만들기 때문이다. 게임이 필드를 갈아 끼워 실제 타입이 표와 다르면 그 자리는 빈 자리로 등록하고, 실제 객체는 더한 것으로 보낸다.
 - 기본 목록에 없는 복제 component는 `AddSubobject`로 더한다. 시작 전에 더한 것도 같다.
@@ -284,7 +284,7 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
   - `Spawn`은 `SpawnParams`에 위치를 넣지 않는다(`hasTransform`이 거짓). 넣으면 `FinishSpawning`이 뒤에 받은 값을 Spawn 위치로 덮는다.
   - 처음 위치를 넘기는 길은 6.31절이다. 두 경우를 모두 다룬다: root가 선언 subobject라 등록 전에 있는 Actor, 그리고 root를 `OnRegister`나 `OnAwake`에서 만드는 Actor(받을 때는 root가 없다). 뒤의 것은 `FinishSpawning`이 root가 생긴 뒤에 쓰는 자리를 함께 쓴다.
   - `OnAwake`가 root를 바꿔 끼우면 `FinishSpawning`은 새 root에 위치를 쓰지 않는다. 서버와 클라이언트가 같은 코드를 지나므로 새 root의 위치도 받은 값으로 맞춘다. NW6d5의 시험에 넣는다.
-- **Level.** NW6d에서 만든 Actor는 서버의 어느 Level에 있었든 persistent Level에 넣는다. 셀의 Level에 넣으면 이쪽 셀이 내려갈 때 서버가 살려 둔 객체가 없어진다. 수명은 서버가 정한다. 서버에서 셀이 내려가 없어지면 파괴 레코드가 온다. 서버의 Level을 함께 보내 이쪽 Level을 고르는 것은 `LevelBlock`이 번호를 주는 NW6e에서 정한다. Owner와 Instigator는 6.22절의 복제 필드다.
+- **Level.** 실행 중에 만든 Actor는 서버의 어느 Level에 있었든 persistent Level에 넣는다. 셀의 Level에 넣으면 이쪽 셀이 내려갈 때 서버가 살려 둔 객체가 없어진다. 수명은 서버가 정한다. 서버에서 셀이 내려가 없어지면 파괴 레코드가 온다. 서버의 Level은 보내지 않는다. 받은 Actor의 수명은 이쪽 레벨과 상관이 없고, 그 레벨이 이쪽에 없을 수도 있다. Owner와 Instigator는 6.22절의 복제 필드다.
 - 받은 Actor는 World가 시작하기 전에 만들어도 게임 중에 만든 것으로 친다(`SpawnParams::spawnedDuringPlay`). 레벨의 것이 아니다.
 - 만든 Actor의 기본 부분은 `NetTransform` 하나와, 서버와 같은 함수(`NetReplicatedTypes::ReadBaseParts` — 클래스의 subobject 표)로 찾는다. 수나 타입이 다르면 `TypeMismatch`다. 콘텐츠가 다르다는 뜻이므로 타입 이름을 남기고 연결을 `ContentMismatch`로 닫는다(`NetClientReplication::HasTypeMismatch`). 게임이 생성자에서 비운 자리처럼 이쪽에만 객체가 없으면 그 Actor만 만들지 못한 것으로 한다.
 - `SpawnSubobject`는 `AddComponentDeferred`, `FinishSubobject`는 그 끝내기다. 그 전에 Actor의 `FinishSpawning`이 함께 끝냈거나 다른 hook이 끝냈으면 성공으로 친다. component가 아닌 타입이면 `World::NewNetObject`가 Actor를 Outer로 만들고 World의 Actor 레코드가 잡아 둔다(6.23절). 표에 없는 타입이면 `NotFound`, Actor면 `InvalidArgument`이고 그 부분은 만들지 않는다. 내용이 다르거나 망가진 서버가 보낼 수 있다. 이름은 이쪽에서 새로 붙인다. 서버의 이름과 다를 수 있으므로 게임은 이름으로 찾지 않는다. 받는 쪽이 잡으면 World를 직접 파괴하는 길에서 놓을 때가 없어 World가 닫히지 않는다.
@@ -293,7 +293,7 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 - **엔진이 스스로 없애는 길.** 서버가 놓기 전에는 이쪽 엔진이 받은 Actor를 없애지 않는다(`World::IsActorHeldByServer`). killZ와 월드 경계(`Actor::CheckStillInWorld`, 이동 component), 데칼의 fade, 끝난 효과의 `EffectActor`가 그렇다. 할 일을 마치면 스스로 없어지는 component(데칼, 효과, 소리)도 서버가 복제하는 부분이면 남는다(`World::DestroyFinishedComponent`). 예측이 틀린 것만으로 서버가 살려 둔 것이 없어지면 되돌릴 길이 없다. 언리얼의 `CheckStillInWorld`도 권한 쪽에서만 없앤다.
 - **알림.** 모든 빌드가 타입마다 한 번 경고한다. 서버는 그대로이고 이쪽만 달라지는 일이라 증상만으로는 찾기 어렵다.
   - 게임 코드가 받은 Actor나 그 부분을 이쪽에서 없앰. 레코드는 상태에만 쌓이고 서버가 파괴하면 정리된다. World가 끝나며 없앤 것과 서버가 놓은 Actor는 뺀다. 끝낸 뒤 시작하기 전에 없앤 Actor는 알리지 못한다(World가 시작하지 않은 Actor의 끝을 알리지 않는다 — 44.13절).
-  - 이쪽에서 만든 Actor나 component가 복제 클래스임. 서버에는 없는 객체다. 레벨에 배치된 Actor는 뺀다(NW6e).
+  - 이쪽에서 만든 Actor나 component가 복제 클래스임. 서버에는 없는 객체다. 레벨에 배치된 Actor는 뺀다.
   - 클라이언트가 복제 필드를 쓰는 것의 경고는 NW6d6에서 한다. setter를 거치지 않은 쓰기까지 찾으려면 `VerifyDirty`처럼 받은 값과 견줘야 한다. 되돌리지는 않는다. 다음 변경이 덮는다.
 - `SetRole`은 할 일이 없다. 값은 `NetClientReplication`이 갖는다(`RoleOf`). Pawn에 조종이 바뀐 것을 알리는 일은 NW6f다.
 - 수신 단계의 끝에 미룬 켜짐·숨김의 효과를 낸다(`World::FlushDeferredEditEffects` — 6.22절).

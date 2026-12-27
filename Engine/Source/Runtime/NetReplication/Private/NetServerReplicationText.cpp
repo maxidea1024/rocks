@@ -1,9 +1,11 @@
+#include "NetOriginWire.h"
 #include "NetServerReferences.h"
 #include "NetStateTextParts.h"
 #include "NetStateWire.h"
 #include "NetSumReferences.h"
 #include "NetTrafficMeter.h"
 
+#include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
 #include <Object/ObjectRegistry.h>
 
@@ -23,6 +25,8 @@ const char* StateName(NetRecordState state) noexcept {
         return "Destroying";
     case NetRecordState::Paused:
         return "Paused";
+    case NetRecordState::Binding:
+        return "Binding";
     }
 
     return "None";
@@ -39,12 +43,6 @@ const char* EndName(uint8 end) noexcept {
     }
 
     return "destroyed";
-}
-
-uint32 Shown(const NetObjectTextOptions& options, uint32 connection) noexcept {
-    const bool listed = connection != 0 && connection <= options.shownConnections.Size() &&
-                        options.shownConnections[connection - 1] != 0;
-    return listed ? options.shownConnections[connection - 1] : connection;
 }
 
 } // namespace
@@ -75,13 +73,23 @@ bool NetServerReplication::HasConfirmed(const Connection& connection, uint32 ind
     const Slot& slot = slots_[index];
     return record != nullptr && slot.state == SlotState::Live &&
            record->state == NetRecordState::Present && !record->paused && !record->held &&
-           record->inFlight == 0 && !record->messageInFlight && !record->blocked &&
-           record->acked >= slot.revision && record->acked >= slot.structure && !slot.touched;
+           record->inFlight == 0 && !record->messageInFlight && !record->blocked && !slot.touched &&
+           (slot.untouched || (record->acked >= slot.revision && record->acked >= slot.structure));
 }
 
 void NetServerReplication::NoteWhyUnknown(const Slot& slot, uint32 connection,
                                           NetTextNotes& notes) const noexcept {
     notes.AddIf(slot.state != SlotState::Live, "the object has ended");
+    if (slot.level != 0 && slot.state == SlotState::Live) {
+        if (levels_->IsOpen(connection, slot.level)) {
+            // 껐다가 다시 켠 것은 앞 번호의 끝이 도착한 뒤에 새 번호를 보낸다.
+            notes.Next().Append("its number has not been sent there yet");
+        } else {
+            notes.Next().Append("its level is not open there: ");
+            notes.Append(levels_->LinkTextOf(connection, slot.level));
+        }
+    }
+
     notes.AddIf(slot.filter == NetObjectFilter::OwnerOnly && slot.owner != connection,
                 "owner only");
     if (!slot.group.IsNull() && !groups_.IsMember(slot.group, connection)) {
@@ -94,7 +102,7 @@ void NetServerReplication::DescribeConnection(uint32 number, uint32 index,
                                               StringBuilderBase& out) const noexcept {
     const Slot& slot = slots_[index];
     const Record* record = FindRecord(*ConnectionOf(number), index);
-    out.AppendFormat("  conn {}: ", Shown(options, number));
+    out.AppendFormat("  conn {}: ", ShownConnection(options, number));
     if (record == nullptr || record->state == NetRecordState::None) {
         out.Append("None");
         {
@@ -113,6 +121,10 @@ void NetServerReplication::DescribeConnection(uint32 number, uint32 index,
         NetTextNotes notes(out);
         if (record->state == NetRecordState::Destroying) {
             notes.Next().Append(EndName(record->end));
+        }
+
+        if (record->state == NetRecordState::Binding && record->end != NotEnded) {
+            notes.Next().Append("sent as ").Append(EndName(record->end));
         }
 
         notes.AddIf(record->held, "held until old packets are settled");
@@ -249,12 +261,15 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
     out.AppendFormat(" server, pass {}\n", revision_);
     if (slot.state == SlotState::Dying) {
         out.AppendFormat("  ended; {} connections have not confirmed it\n", slot.knownBy);
+    } else if (slot.state == SlotState::Held) {
+        out.Append("  not replicated; its level keeps the number\n");
     } else {
         out.AppendFormat("  filter {}, keep out of scope {}, required {}, owner {}, controller {}, "
                          "group ",
                          slot.filter == NetObjectFilter::OwnerOnly ? "OwnerOnly" : "Always",
                          YesNo(slot.keepWhenOutOfScope), YesNo(slot.required),
-                         Shown(options, slot.owner), Shown(options, slot.controller));
+                         ShownConnection(options, slot.owner),
+                         ShownConnection(options, slot.controller));
         if (slot.group.IsNull()) {
             out.Append("-\n");
         } else {
@@ -263,9 +278,17 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
         }
     }
 
+    if (slot.origin) {
+        AppendOrigin(out, slot.origin->Get());
+    }
+
     if (slot.state == SlotState::Stopping) {
         out.AppendFormat("  replication stopped; {} connections still need the last values\n",
                          slot.knownBy);
+    }
+
+    if (slot.state == SlotState::Live) {
+        levels_->DescribeMember(index, out);
     }
 
     for (usize number = 0; number < slot.parts.Size() && !out.HasFailed(); ++number) {
@@ -312,6 +335,11 @@ Result<void> NetServerReplication::DescribeState(uint32 connection, uint32 shown
         AppendStateObject(out, NetObjectId(index, slot.generation),
                           table_->At(slot.parts[0].schema)->Schema().Name(),
                           slot.owner == connection, controlling);
+        if (slot.untouched) {
+            out.Append(StateAsPlaced);
+            continue;
+        }
+
         for (usize number = 0; number < slot.parts.Size(); ++number) {
             const NetObjectPart& part = slot.parts[number];
             const NetStateRef ref = StateOf(part);

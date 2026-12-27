@@ -43,6 +43,11 @@ bool World::IsActorStartAnnounced(ObjectHandle actor) const noexcept {
     return record != nullptr && record->startAnnounced;
 }
 
+bool World::IsActorAnnounced(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record != nullptr && (record->startAnnounced || record->placementAnnounced);
+}
+
 void World::AnnounceActorStart(ObjectHandle actor) noexcept {
     ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr || record->startAnnounced) {
@@ -55,7 +60,7 @@ void World::AnnounceActorStart(ObjectHandle actor) noexcept {
 
 void World::NoticeAnnouncedActor(ActorNoticeKind kind, ObjectHandle actor,
                                  ObjectHandle component) noexcept {
-    if (IsActorStartAnnounced(actor)) {
+    if (IsActorAnnounced(actor)) {
         NotifyActorObservers(ActorNotice{kind, actor, component});
     }
 }

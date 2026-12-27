@@ -659,6 +659,15 @@ Result<ObjectHandle> World::SpawnActor(TypeId type, const SpawnParams& params) n
 }
 
 Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
+    auto started = StartSpawnedActor(actor);
+    if (started) {
+        FillEntityLinksToActor(actor);
+    }
+
+    return started;
+}
+
+Result<void> World::StartSpawnedActor(ObjectHandle actor) noexcept {
     const ScriptCreationScope creation(*this);
     if (creation.Refusal() != ErrorCode::None) {
         // 깨우기 실패와 같이 만들던 Actor를 없앤다.
@@ -1572,9 +1581,10 @@ Result<void> World::DestroyActorByGame(ObjectHandle actor) noexcept {
     const bool reports = saveSource_ != nullptr && record != nullptr && record->fromLevel &&
                          record->state != ActorState::PendingDestroy;
     const Guid entity = reports ? record->entityId : Guid{};
+    const bool onClients = reports && TellsClientsOfDestroy(actor);
     auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
     if (destroyed && reports) {
-        saveSource_->OnActorDestroyed(*this, actor, entity);
+        saveSource_->OnActorDestroyed(*this, actor, entity, onClients);
     }
 
     return destroyed;
@@ -1614,8 +1624,13 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
 
     ObjectAccessScope scope(Access());
     JudgeEntityLinksTo(record->entityId);
+    if (const Guid entity = FindStandInEntity(actor); entity != Guid{}) {
+        JudgeEntityLinksTo(entity);
+    }
+
     record->state = ActorState::PendingDestroy;
     record->endReason = reason;
+    placedRevision_ += record->fromLevel ? 1 : 0;
     // 파괴는 프레임 끝까지 미뤄지지만 Entity 색인에서는 요청 때 뺀다 — 같은 값으로 다시 만들기(삭제
     // undo·Unpack 되돌리기)가 그 사이에 와도 겹치지 않게(Docs/Design/WorldEditing.ko.md 2.3절).
     ForgetEntityId(*record);

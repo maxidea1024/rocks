@@ -12,6 +12,7 @@ class ObjectRegistry;
 namespace rocks::net {
 
 class NetClientReplication;
+class NetObjectHost;
 
 // 받는 쪽의 게임 코드가 받은 객체의 복제 필드를 쓰는 것을 찾는다(Docs/Design/GameNetworking 6.45절,
 // net.debug.warn_client_write). Registry가 필드의 변경을 알리는 길을 쓰므로 쓴 자리에서 바로
@@ -30,8 +31,8 @@ class NetClientReplication;
 class NetClientWriteGuard final : public NetDirtySink {
 public:
     // owner는 객체의 번호를 물을 때만 쓴다.
-    NetClientWriteGuard(const NetClientReplication& owner, ObjectRegistry& registry,
-                        const ObjectAccessContext& access) noexcept;
+    NetClientWriteGuard(const NetClientReplication& owner, NetObjectHost& host,
+                        ObjectRegistry& registry, const ObjectAccessContext& access) noexcept;
     ~NetClientWriteGuard();
 
     // Registry에 다른 것이 걸려 있으면 그것을 밀어내지 않는다. 걸지 못하면 까닭을 알리고 거짓이다.
@@ -76,6 +77,7 @@ private:
     void OnNetTypeReplaced(ObjectHandle object) noexcept override;
 
     const NetClientReplication& owner_;
+    NetObjectHost& host_;
     ObjectRegistry& registry_;
     ObjectAccessContext access_;
     NetFieldReports reported_;
