@@ -1,4 +1,5 @@
 #include "../../IkRig/Tests/IkTestRig.h"
+#include "../Private/ForwardAxisMath.h"
 #include "../Private/StrideWarpGoalStep.h"
 #include "RetargetIkScene.h"
 #include "RetargetUeGoals.h"
@@ -304,6 +305,16 @@ TEST(RetargetStride_KeepsTheForwardWithoutADirection) {
         CHECK(ik_test::NearPoint(goal.position + Vec3d(0, 5.0 * which, 0), scene.After("toe_r"),
                                  1.0e-3));
     }
+}
+
+// 어느 쪽이든 서 있으면 방향이 없다.
+TEST(RetargetStride_HasNoYawOfAStandingVector) {
+    const Vec3d standing(0, -1.0e-5, 5);
+    const Vec3d lying(1, 0, 5);
+    CHECK(ground_math::YawBetween(lying, standing) == 0.0);
+    CHECK(ground_math::YawBetween(standing, lying) == 0.0);
+    CHECK(math::Abs(ground_math::YawBetween(lying, Vec3d(0, -1, 0)) + math::HalfPi<double>) <
+          1.0e-12);
 }
 
 // LOD로 빠진 목표는 방향을 구할 때도 보지 않고, 빠진 사슬의 본도 보지 않는다.

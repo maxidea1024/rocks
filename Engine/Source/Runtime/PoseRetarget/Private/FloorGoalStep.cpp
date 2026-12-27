@@ -15,6 +15,9 @@ namespace {
 // 끝이 이만큼 아래여도 바닥 위로 본다(cm). 바닥에 꼭 놓인 끝이 반올림으로 조금 내려가면 0에
 // 가까운 답이 음수가 되어, 발가락이 반대쪽 답으로 뒤집힌다.
 constexpr double FloorTolerance = 1.0e-4;
+// 끝이 도는 원의 높이가 이보다 작으면 굽혀도 올라가지 않는 것으로 본다(cm). 옆으로 누운 발에서
+// 축이 서면 반올림한 높이만 남아, 뜻 없는 각이 나온다.
+constexpr double MinimumToeRise = 1.0e-3;
 
 bool PrepareFloorGoal(FloorGoalSettings& settings) noexcept {
     FloorFootSettings& foot = settings.foot;
@@ -44,7 +47,7 @@ double ToeLiftAngle(const Vec3d& start, const Vec3d& end, const Vec3d& axis) noe
     const double b = Cross(axis, toe).z;
     const double c = start.z + fixed;
     const double radius = math::Sqrt(a * a + b * b);
-    if (radius < math::SmallNumber<double>) {
+    if (radius < MinimumToeRise) {
         return 0.0;
     }
 

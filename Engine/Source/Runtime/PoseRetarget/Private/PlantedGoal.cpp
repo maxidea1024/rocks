@@ -56,7 +56,6 @@ void PlantedGoal::Advance(const SpeedPlantGoalStepSettings& settings, const Inpu
 
         isStarted_ = true;
         position_ = goal;
-        lastGoal_ = goal;
         weight_ = 1.0;
     }
 

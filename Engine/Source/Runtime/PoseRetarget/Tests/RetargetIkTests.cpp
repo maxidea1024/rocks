@@ -566,8 +566,11 @@ TEST(RetargetIk_RejectsGoalsThatAreNotFinite) {
     CHECK(!IsUntouched(scene));
     probe.finishSucceeds = true;
     scene.reach.rejects = true;
+    const uint32 finishes = probe.finishes;
     CHECK(scene.Run().rejectedStep == 3);
     CHECK(IsUntouched(scene));
+    // 솔버가 실패해도 목표 step은 마친다.
+    CHECK(probe.finishes == finishes + 1);
 }
 
 // 솔버는 리타깃 pose가 아니라 메시의 기준 pose에 연결한다.

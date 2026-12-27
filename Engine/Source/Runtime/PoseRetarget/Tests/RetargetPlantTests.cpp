@@ -287,6 +287,38 @@ TEST(RetargetPlant_StaysOnTheGroundWhenTheMeshMoves) {
     }
 }
 
+// 딛는 중에 메시가 돌아도, 발은 땅에서 같은 길로 자리에 닿는다.
+TEST(RetargetPlant_SettlesOnTheGroundWhileTheMeshTurns) {
+    IkScene scene(620);
+    SpeedPlantGoalStepSettings settings(scene.allocator);
+    RemoveLimits(settings);
+    PlantedGoal still;
+    PlantedGoal turning;
+    for (uint32 frame = 0; frame < 6; ++frame) {
+        const Vec3d goal(5.0 * static_cast<double>(frame), 0, 0);
+        Advance(still, settings, goal, Moving, Frame);
+        Advance(turning, settings, goal, Moving, Frame);
+    }
+
+    const Vec3d plant(25, 0, 0);
+    Transform3d mesh = Transform3d::Identity();
+    double farthest = 0.0;
+    for (uint32 frame = 0; frame < 40; ++frame) {
+        const Transform3d next(
+            Quatd::FromUnitAxisAngle(Vec3d::UnitZ(), 0.1 * static_cast<double>(frame)),
+            Vec3d::Zero(), Vec3d::One());
+        const Vec3d goal = next.rotation.UnrotateVector(plant);
+        Advance(turning, settings, goal, Still, Frame, mesh.RelativeToDiscardShear(next));
+        Advance(still, settings, plant, Still, Frame);
+        mesh = next;
+        CHECK(
+            ik_test::NearPoint(still.Position(), next.TransformPoint(turning.Position()), 1.0e-9));
+        farthest = math::Max(farthest, Distance(still.Position(), plant));
+    }
+
+    CHECK(farthest > 1.0);
+}
+
 // 달리는 몸에서 딛거나 떼도 발의 속도가 이어진다.
 TEST(RetargetPlant_KeepsTheVelocityWhenThePlantChanges) {
     constexpr double Short = 1.0 / 600.0;
@@ -579,6 +611,33 @@ TEST(RetargetPlant_TellsTheMissingCurve) {
     CHECK(found.Step(Still).missingCurve == Name{});
 }
 
+// 커브가 사라지면 발이 고정한 자리에서 목표로 천천히 간다.
+TEST(RetargetPlant_FadesInTheScene) {
+    PlantScene scene(621);
+    scene.settings.alpha = 0.8f;
+    REQUIRE(scene.BindPlant());
+    scene.PoseSource();
+    (void)scene.Step(Still);
+    const Vec3d plant = scene.PlainGoal();
+    scene.PoseSource();
+    (void)scene.Step(Still);
+    const Vec3d goal = scene.PlainGoal();
+    CHECK(Distance(plant, goal) > 1.0);
+    CHECK(ik_test::NearPoint(Lerp(goal, plant, 0.8), scene.Foot(), 1.0e-3));
+    scene.curve.name = scene.Intern("other");
+    // 0.2초에 사라진다. 고정은 바로 풀려 스프링이 목표로 끈다.
+    (void)scene.Step(Still, 0.1);
+    PlantedGoal memory;
+    Advance(memory, scene.settings, plant, Still, Frame);
+    Advance(memory, scene.settings, goal, Still, Frame);
+    Advance(memory, scene.settings, goal, {}, 0.1);
+    CHECK(math::Abs(memory.Weight() - 0.5) < 1.0e-9);
+    CHECK(Distance(memory.Position(), goal) > 0.5);
+    CHECK(ik_test::NearPoint(Lerp(goal, memory.Position(), 0.4), scene.Foot(), 1.0e-3));
+    (void)scene.Step(Still, 0.2);
+    CHECK(ik_test::NearPoint(goal, scene.Foot(), 1.0e-3));
+}
+
 // 쓸 수 없는 시간은 0으로 보고 알린다. 기억이 상하지 않는다.
 TEST(RetargetPlant_KeepsTheMemoryWithAnInvalidTime) {
     PlantScene scene(618);
@@ -645,6 +704,11 @@ TEST(RetargetPlant_RestsWithNothingToDo) {
         REQUIRE(scene.BindPlant());
         CHECK(scene.CountIssues(Issue::InvalidSetting, "") == (isReported ? 1u : 0u));
         CHECK(scene.binding->Issues().Size() == (isReported ? 1u : 0u));
+        if (kind == 9) {
+            // 이름이 없는 커브를 읽지 않는다.
+            scene.curve.name = {};
+        }
+
         for (uint32 frame = 0; frame < 2; ++frame) {
             scene.PoseSource();
             (void)scene.Step(Still);

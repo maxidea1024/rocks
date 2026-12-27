@@ -485,6 +485,35 @@ TEST(RetargetFloor_LeavesToesOnTheFloor) {
     }
 }
 
+// 발이 옆으로 눕고 바닥 아래에 있으면, 발가락을 굽혀도 올라가지 않는다. 그대로 둔다.
+TEST(RetargetFloor_LeavesToesOfARolledFoot) {
+    uint32 lowered = 0;
+    for (uint64 round = 0; round < 20; ++round) {
+        FloorScene scene(7300 + round);
+        scene.AddToe("leg_l", "digit_l");
+        REQUIRE(scene.BindFloor());
+        const uint32 toe = scene.source.Find("toe_l");
+        const Quatd rest = scene.binding->Source().PoseComponent(toe).rotation;
+        // 발가락이 아래로 가는 쪽으로 눕힌다.
+        const double across =
+            scene.Start("digit_l").translation.y - scene.Start("toe_l").translation.y;
+        const double side = across > 0.0 ? -0.5 : 0.5;
+        const Quatd roll = Quatd::FromUnitAxisAngle(Vec3d::UnitX(), side * math::Pi<double>);
+        scene.source.Turn(toe, rest.Conjugate() * roll * rest);
+        scene.Lift(-30.0);
+        CHECK(scene.Step(Frame).rejectedStep == RetargetResult::None);
+        const Transform3d plain = Transform3d::MultiplyDiscardShear(
+            scene.target.reference[scene.target.Find("digit_l")].ToTransform3d(),
+            scene.After("toe_l"));
+        const ToeFrame frame(scene.Start("digit_l"), scene.settings.toes[0], Vec3d::UnitX());
+        lowered += frame.EndOf(plain).z < -0.1 ? 1 : 0;
+        CHECK(math::Abs(frame.AxisOf(plain).z) > 0.999);
+        CHECK(ik_test::NearRotation(plain.rotation, scene.After("digit_l").rotation, 1.0e-3));
+    }
+
+    CHECK(lowered > 10);
+}
+
 // 목표의 본이 사슬의 끝이 아니면 높이의 차이를 목표의 본에서 잰다.
 TEST(RetargetFloor_MeasuresTheGoalBone) {
     FloorScene scene(714);
@@ -528,6 +557,13 @@ TEST(RetargetFloor_ReportsToesItCannotUse) {
 
     scene.PoseSource();
     CHECK(scene.Step(Frame).rejectedStep == RetargetResult::None);
+
+    // 세기가 0인 발가락은 쓰지 않으므로 알리지 않는다.
+    FloorScene off(708);
+    off.AddToe("leg_l", "tentacle");
+    off.settings.chains[0].toeAlpha = 0.0f;
+    REQUIRE(off.BindFloor());
+    CHECK(off.binding->Issues().IsEmpty());
 }
 
 TEST(RetargetFloor_RestsWithNothingToDo) {

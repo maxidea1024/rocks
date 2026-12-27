@@ -3,6 +3,69 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::AdditivePoseSettings::alpha",
+      "id": "0963265af3684f32be410dcc1f39dab7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AdditivePoseSettings::pose",
+      "id": "cf92d6a11faa4f16bef0ae896cdd68e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AlignPoleSettings::alpha",
+      "id": "e8d6cf419efe4c69886a94432dc5c75a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AlignPoleSettings::angleOffset",
+      "id": "4a194923d4054465a26ad8a38314e387",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AlignPoleSettings::chain",
+      "id": "d886bc8dda7c486782cd553fb6fc845f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AlignPoleSettings::isEnabled",
+      "id": "4c4bf0e9ee934991bd91fd64f2d9ee24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AlignPoleSettings::keepsOffset",
+      "id": "3b3cf1b4630848279151156e79a6da50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AlignPoleStepSettings::alpha",
+      "id": "6f70518d10e1403388d3abbd94db8302",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AlignPoleStepSettings::chains",
+      "id": "9e4539c1d38c4022bdac47e4e32daae1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BlendToSourceGoalSettings::blendToSource",
       "id": "a1548063cd334d30bdf3eeef0e6b2098",
       "aliases": [],
@@ -152,6 +215,55 @@
       "kind": "field",
       "name": "rocks::ChainRetargetSettings::chains",
       "id": "a48884ca41044ae289a9e0e786ba5f26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CopySourcePoseSettings::excludedBones",
+      "id": "4319425217124611887711dbe557e315",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CopySourcePoseSettings::startBone",
+      "id": "e87d317e40bd4316b9948b55de77de2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FilterBoneSettings::alpha",
+      "id": "5099f051ea464c5eab507470015d2c38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FilterBoneSettings::bones",
+      "id": "7c9c160e83e14158839b88c72e22e842",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FilterBoneSettings::cutoffFrequency",
+      "id": "33ac9c5551af4fdc900bb4e1589ba257",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FilterBoneSettings::responsiveness",
+      "id": "fb4aa0bc62ed45d2bde896861916093e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FilterBoneSettings::velocityCutoffFrequency",
+      "id": "e1762712d59540b394bb83eeae87ba38",
       "aliases": [],
       "retired": false
     },
@@ -556,6 +668,111 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PinBonePair::from",
+      "id": "b0703ad6e68a4ef9aa7f7f7e5212203e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PinBonePair::to",
+      "id": "503f842149de471aa6cecf9cfe342fc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PinBoneSettings::copiesRotation",
+      "id": "b1fbf79af58f420ea332298293e8670b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PinBoneSettings::copiesScale",
+      "id": "0cc51c68262f4900bd8b7298d57f65c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PinBoneSettings::copiesTranslation",
+      "id": "694e343f898d48b1adb18d1eb2e6d4ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PinBoneSettings::fromSide",
+      "id": "673d704929bf4eadba34b3afa15abfaf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PinBoneSettings::globalOffset",
+      "id": "3a3e5d822b12429d824ce1fcd4914f17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PinBoneSettings::globalRotationOffset",
+      "id": "435d4a5d1dff4beda7e242653943b418",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PinBoneSettings::localOffset",
+      "id": "81fb85c5be634c2eb08af6aaee1dd7fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PinBoneSettings::localRotationOffset",
+      "id": "3a52e00eb4384f49b05764c73523e100",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PinBoneSettings::movesChildren",
+      "id": "8d6f5508b41f4f8b835802d239220a76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PinBoneSettings::pins",
+      "id": "fc8e432eaa384bfb9ea83bad34bb3096",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PinBoneSettings::rotationMode",
+      "id": "3f3cda1579064cd897a953ac2c8ec8ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PinBoneSettings::scaleOffset",
+      "id": "efb85380b4e746c28a365cf6bb7f0197",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PinBoneSettings::translationMode",
+      "id": "949cc7a14c6d49f79f3e2beb68e46a33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RetargetBoneRotation::bone",
       "id": "26ed57bddffd4720a8a2dc960e6153e8",
       "aliases": [],
@@ -829,6 +1046,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StretchChainSettings::chain",
+      "id": "82e5a150712d4c1690ab920865506dc4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchChainSettings::isEnabled",
+      "id": "c51ef0b7d8e24cbe84e4cac50ebce16b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchChainSettings::lengthScale",
+      "id": "7f677b31ab0144f6a0db4cb77a7c771e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchChainSettings::matchSourceLength",
+      "id": "e2071e204b264c8d85b4a98c31dc931d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StretchChainStepSettings::chains",
+      "id": "efc27eb038c840ea9d965216f6946322",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StrideWarpGoalSettings::alpha",
       "id": "0b0006f03ba74b1cbd52dd4aa9863597",
       "aliases": [],
@@ -1025,6 +1277,27 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AdditivePoseSettings",
+      "id": "89b191c62bba4591b228286f79bab2e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AlignPoleSettings",
+      "id": "84910e35a6a1498185b8ffa0119f0b51",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AlignPoleStepSettings",
+      "id": "f11beb41ef8d4f3a85c7beb1d195d858",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::BlendToSourceGoalSettings",
       "id": "78f60542081e43d5b3194a98d614daa9",
       "aliases": [],
@@ -1055,6 +1328,20 @@
       "kind": "type",
       "name": "rocks::ChainRetargetSettings",
       "id": "66e41ca1b5df4da9a545430b01d31e1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CopySourcePoseSettings",
+      "id": "9ad27bef85634a08868c6a61224020f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FilterBoneSettings",
+      "id": "a891916385594b0aa59f9c96a2539546",
       "aliases": [],
       "retired": false
     },
@@ -1116,6 +1403,34 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PinBonePair",
+      "id": "bce559d1e4bb48d28c8f7daca6a442d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PinBoneSettings",
+      "id": "257f30ff065d4c15b92a1d14ec40143e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PinRotationMode",
+      "id": "88e5be37660b4c41b94632a4620bda6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PinTranslationMode",
+      "id": "5a65e17ef77c4ba6912425015bc3f73b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlantBlendMethod",
       "id": "fc11b571ae144f129711ecde511ed247",
       "aliases": [],
@@ -1172,6 +1487,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RetargetSide",
+      "id": "e8935946116345748d674d081df3944c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RetargetTranslationMode",
       "id": "c21d8b436a844cf88c4b3d70d1bfcf17",
       "aliases": [],
@@ -1202,6 +1524,20 @@
       "kind": "type",
       "name": "rocks::SpeedPlantGoalStepSettings",
       "id": "0cff3b5225c343b3b1f564be506c3bb2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StretchChainSettings",
+      "id": "632d3c0ed13f439f953d25c0c5cda3a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StretchChainStepSettings",
+      "id": "90f6572e99b944d7ae64477e84ff1404",
       "aliases": [],
       "retired": false
     },

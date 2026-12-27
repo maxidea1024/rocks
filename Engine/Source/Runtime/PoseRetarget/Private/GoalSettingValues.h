@@ -5,7 +5,7 @@
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
 
-// 목표 step이 함께 쓰는 설정 값의 계산이다.
+// step이 함께 쓰는 설정 값의 계산이다.
 namespace rocks::goal_settings {
 
 // 값이 모두 유한하면 0–1로 맞추고 참을 준다.

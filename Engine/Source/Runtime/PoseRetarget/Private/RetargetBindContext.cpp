@@ -32,6 +32,12 @@ const char* DescribeRetargetBindIssue(RetargetBindIssue::Kind kind) noexcept {
         return "no IK goal is on the hand bone";
     case RetargetBindIssue::Kind::ToeWithoutChain:
         return "the chain of the toe is not in the chains of the floor step, so it is off";
+    case RetargetBindIssue::Kind::UnmappedChain:
+        return "the chain is not in the rig or the mesh, or has no source chain";
+    case RetargetBindIssue::Kind::ChainTooShort:
+        return "the chain has one bone or no length, so the step cannot use it";
+    case RetargetBindIssue::Kind::NoSharedBones:
+        return "no bone to copy has the same name in both meshes";
     case RetargetBindIssue::Kind::NoGoals:
         return "the mesh has no bone for any goal of the IK rig";
     case RetargetBindIssue::Kind::IkRig:

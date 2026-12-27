@@ -1,0 +1,121 @@
+#include "ChainMoveWork.h"
+#include "GoalSettingValues.h"
+#include "StretchChainStep.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+
+namespace rocks {
+
+namespace {
+
+// 사슬이 이보다 짧으면 늘일 방향이 없다(cm).
+constexpr double MinimumStretchedLength = 1.0e-4;
+
+} // namespace
+
+Result<UniquePtr<RetargetStep>> StretchChainStep::Make(const StretchChainStepSettings& settings,
+                                                       Allocator& allocator) noexcept {
+    using Made = Result<UniquePtr<RetargetStep>>;
+    auto made = UniquePtr<StretchChainStep>::TryMake(allocator, allocator);
+    if (!made) {
+        return Made::Failure(made.Error());
+    }
+
+    if (auto copied = made.Value()->settings_.chains.TryAppend(settings.chains.View()); !copied) {
+        return Made::Failure(copied.Error());
+    }
+
+    return Made::Success(Move(made.Value()));
+}
+
+Result<UniquePtr<RetargetStep>>
+StretchChainStep::CloneUnbound(Allocator& allocator) const noexcept {
+    return Make(settings_, allocator);
+}
+
+Result<bool> StretchChainStep::Bind(RetargetBindContext& context) noexcept {
+    target_ = &context.Target();
+    if (auto bound = BindStepChains(
+            context, settings_.chains,
+            [](StretchChainSettings& settings) noexcept {
+                return goal_settings::ClampAlphas({&settings.matchSourceLength}) &&
+                       goal_settings::ClampToFloor({&settings.lengthScale}, 0.0f);
+            },
+            [](const StretchChainSettings& settings) noexcept {
+                return settings.matchSourceLength > 0.0f;
+            },
+            chains_);
+        !bound) {
+        return Result<bool>::Failure(bound.Error());
+    }
+
+    return Result<bool>::Success(!chains_.IsEmpty());
+}
+
+Result<UniquePtr<RetargetStepWork>>
+StretchChainStep::CreateWork(Allocator& allocator) const noexcept {
+    return ChainMoveWork::Make(LongestStepChain(chains_), allocator);
+}
+
+double StretchChainStep::TargetLength(const IkPose& pose, const RetargetChain& chain,
+                                      usize count) const noexcept {
+    const Span<const uint32> bones = chain.Bones();
+    double length = 0.0;
+    for (usize link = 1; link < bones.Size(); ++link) {
+        // LOD로 빠진 뼈는 리타깃 pose의 길이로 잰다. LOD가 바뀌어도 남은 본의 결과가 같다.
+        length += link < count ? Distance(pose.Component(bones[link - 1]).translation,
+                                          pose.Component(bones[link]).translation)
+                               : Distance(target_->PoseComponent(bones[link - 1]).translation,
+                                          target_->PoseComponent(bones[link]).translation);
+    }
+
+    return length;
+}
+
+bool StretchChainStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept {
+    ChainMoveWork& own = static_cast<ChainMoveWork&>(work);
+    IkPose& pose = frame.target;
+    bool isMoved = true;
+    for (const StepChainBinding<StretchChainSettings>& entry : chains_) {
+        const Span<const uint32> bones = entry.target->Bones();
+        const usize count = EvaluatedLinks(pose, bones);
+        const double length = TargetLength(pose, *entry.target, count);
+        if (count < 2 || length <= MinimumStretchedLength) {
+            continue;
+        }
+
+        double wanted = length;
+        if (entry.settings.matchSourceLength > 0.0f) {
+            double sourceLength = 0.0;
+            const Span<const uint32> sourceBones = entry.source->Bones();
+            for (usize link = 1; link < sourceBones.Size(); ++link) {
+                sourceLength += Distance(frame.source[sourceBones[link - 1]].translation,
+                                         frame.source[sourceBones[link]].translation);
+            }
+
+            wanted +=
+                (sourceLength - length) * static_cast<double>(entry.settings.matchSourceLength);
+        }
+
+        const double scale = wanted / length * static_cast<double>(entry.settings.lengthScale);
+        own.positions[0] = pose.Component(bones[0]).translation;
+        own.rotations[0] = pose.Component(bones[0]).rotation;
+        for (usize link = 1; link < count; ++link) {
+            const Transform3d& bone = pose.Component(bones[link]);
+            own.positions[link] =
+                own.positions[link - 1] +
+                (bone.translation - pose.Component(bones[link - 1]).translation) * scale;
+            own.rotations[link] = bone.rotation;
+        }
+
+        isMoved = pose.MoveBones(bones.Left(count), own.positions.View().Left(count),
+                                 own.rotations.View().Left(count)) &&
+                  isMoved;
+    }
+
+    return isMoved;
+}
+
+} // namespace rocks
