@@ -7,6 +7,7 @@
 #include <Core/Optional.h>
 #include <Graphics/Device.h>
 #include <Meta/LaneTransfer.h>
+#include <Platform/Thread.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/RenderNotices.h>
 #include <RenderBase/RenderSettings.h>
@@ -561,8 +562,11 @@ private:
     void ProcessInbox() noexcept;
     void PushInbox(const InboxItem& item) noexcept;
     void RunStartup() noexcept;
-    // lane 스레드가 서 있는 호출 위치를 로그에 남긴다. 게임 lane이 gate_를 쥐지 않고 부른다.
+    // lane 스레드가 서 있는 호출 위치를 로그에 남기게 한다. 읽기는 stallWriter_가 한다: lane이
+    // 드라이버 안에 서 있으면 그 위치를 읽는 스레드도 함께 멈출 수 있다. 게임 lane이 gate_를 쥐지
+    // 않고 부른다.
     void ReportStall(uint64 waitedMs) noexcept;
+    static void WriteStall(void* lane) noexcept;
     // SubmitFrame이 게시 전에 slot을 Queued로 바꾼다(Inline 모드는 게시 안에서 처리까지 끝난다).
     bool BeginSubmit(uint32 slot, uint64 frame) noexcept;
     void CancelSubmit(uint32 slot) noexcept;
@@ -592,6 +596,15 @@ private:
     uint64 gameThread_ = 0;
     // lane 스레드의 번호다(gate_ 보호). Inline 모드와 시작 작업 전에는 0이다.
     uint64 laneThread_ = 0;
+    // stallWriter_가 읽는 값이다. 게임 lane이 그 스레드가 돌지 않을 때만 쓴다.
+    struct StallRecord {
+        uint64 thread = 0;
+        uint64 frame = 0;
+        uint64 waitedMs = 0;
+    };
+
+    StallRecord stall_;
+    platform::Thread stallWriter_;
     UniquePtr<FrameArena> arenas_[MaxFrameSlots];
     // slot마다 담긴 렌더 설정 snapshot이다. 게임 lane이 Recording 중에 쓰고 slot을 다시 확보할 때
     // 놓는다. 렌더 lane은 그 프레임 작업 안에서만 읽는다(게시가 순서를 정한다).

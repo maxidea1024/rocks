@@ -12,6 +12,7 @@
 #include <PlatformWindow/MouseLockArea.h>
 
 #include "../Common/DisplayFocus.h"
+#include "../Common/DisplayMode.h"
 #include "../Common/GamepadMotorMapping.h"
 #include "../Common/ModifierLatch.h"
 #include "../Common/PointerLock.h"
@@ -2415,16 +2416,10 @@ private:
         placementPending_ = false;
     }
 
-    static bool IsSameSize(const DEVMODEW& left, const DEVMODEW& right) noexcept {
-        return left.dmPelsWidth == right.dmPelsWidth && left.dmPelsHeight == right.dmPelsHeight &&
-               left.dmBitsPerPel == right.dmBitsPerPel;
-    }
-
-    // 59.94 Hz 같은 주사율을 OS가 59와 60으로 섞어 알리므로 1 Hz 차이는 같게 본다.
-    static bool IsSameRate(const DEVMODEW& left, const DEVMODEW& right) noexcept {
-        const DWORD faster = math::Max(left.dmDisplayFrequency, right.dmDisplayFrequency);
-        const DWORD slower = math::Min(left.dmDisplayFrequency, right.dmDisplayFrequency);
-        return faster - slower <= 1;
+    static DisplayMode ToDisplayMode(const DEVMODEW& mode) noexcept {
+        return {{static_cast<int32>(mode.dmPelsWidth), static_cast<int32>(mode.dmPelsHeight)},
+                static_cast<uint32>(mode.dmBitsPerPel),
+                static_cast<uint32>(mode.dmDisplayFrequency)};
     }
 
     // 창의 모니터다. 해상도를 바꾼 동안은 바꾼 모니터다: 해상도가 줄면 창의 옛 사각형이 옆 모니터에
@@ -2514,12 +2509,13 @@ private:
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
-        // 사용자가 정해 둔 해상도면 이 창이 바꾼 것을 되돌리기만 한다. 주사율은 견주지 않는다:
-        // 되돌린 값이 사용자의 것이고, 정해 두지 않은 주사율은 0으로 읽힌다.
+        // 사용자가 정해 둔 해상도면 이 창이 바꾼 것부터 되돌린다. 되돌린 것도 모니터를 바꾼 것이다.
         DEVMODEW chosen{};
-        const bool own = ReadChosenMode(monitor.szDevice, chosen) && IsSameSize(mode, chosen);
-        if (own) {
+        (void)ReadChosenMode(monitor.szDevice, chosen);
+        if (changedDisplay_[0] != L'\0' &&
+            IsSameDisplaySize(ToDisplayMode(mode), ToDisplayMode(chosen))) {
             RestoreDisplay();
+            displayFocus_.NoteChanged(MonotonicNanoseconds());
         }
 
         // 이미 그 모드면 바꾸지 않는다. 같은 모드로 바꾸라고 하면 화면은 그대로인데 렌더 lane이
@@ -2527,7 +2523,7 @@ private:
         DEVMODEW now{};
         now.dmSize = sizeof(now);
         if (EnumDisplaySettingsExW(monitor.szDevice, ENUM_CURRENT_SETTINGS, &now, 0) != FALSE &&
-            IsSameSize(mode, now) && (own || IsSameRate(mode, now))) {
+            IsDisplayReady(ToDisplayMode(mode), ToDisplayMode(now), ToDisplayMode(chosen))) {
             displayTaken_ = true;
             Log::Info(LogPlatformWindow, "The monitor already runs at {Width}x{Height}, {Rate} Hz",
                       size.x, size.y, static_cast<uint32>(now.dmDisplayFrequency));
@@ -2612,7 +2608,7 @@ private:
             HandleActivation();
         }
 
-        if (changedDisplay_[0] == L'\0' || !displayFocus_.HasLeft()) {
+        if (!displayFocus_.HasLeft()) {
             return;
         }
 
@@ -2631,6 +2627,11 @@ private:
             (void)SetForegroundWindow(window_);
             break;
         case DisplayFocus::Action::Leave:
+            // 바꾸지 않은 모니터는 돌려줄 것이 없다. 창은 뒤에 남는다.
+            if (changedDisplay_[0] == L'\0') {
+                break;
+            }
+
             front.Report("The full screen window is minimized for another program");
             RestoreDisplay();
             ShowWindow(window_, SW_SHOWMINNOACTIVE);
@@ -3036,6 +3037,11 @@ private:
             return 0;
         case WM_DISPLAYCHANGE:
             monitorsKnown_ = false;
+            // 바꾸지 않고 쓰던 모니터를 다른 프로그램이 바꿨을 수 있다. 펌프 끝에서 다시 본다.
+            if (!changingDisplay_ && changedDisplay_[0] == L'\0') {
+                displayTaken_ = false;
+            }
+
             CoverMonitor();
             break;
         case WM_ACTIVATE:

@@ -25,7 +25,12 @@ inline constexpr usize MaxThreadStackFrames = 64;
 //
 // threadId는 그 스레드에서 읽은 CurrentThreadId()다. 부르는 스레드 자신도 된다. 끝난 스레드, 없는
 // 번호, frames가 null이거나 capacity가 0, 아직 지원하지 않는 플랫폼(POSIX)은 0이다. capacity는
-// MaxThreadStackFrames를 넘어도 그만큼만 채운다. 어느 스레드에서나 부를 수 있다.
+// MaxThreadStackFrames를 넘어도 그만큼만 채운다. 어느 스레드에서나 부를 수 있고, 여러 스레드가
+// 부르면 차례로 한다.
+//
+// 그 스레드가 커널이나 드라이버 안에 서 있으면 거기서 나올 때까지 이 호출도 기다릴 수 있다. 멈추면
+// 안 되는 스레드(창을 가진 스레드 등)는 직접 부르지 말고 다른 스레드에 맡긴다(RenderLane이 그렇게
+// 한다).
 //
 // 사용 예:
 //   ThreadStackFrame frames[16];

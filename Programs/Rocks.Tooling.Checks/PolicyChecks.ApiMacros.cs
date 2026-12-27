@@ -98,6 +98,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/Navigation/Private/NavDebugConfig.h",
         // 시험이 해상도를 바꾼 창의 떠남 판정을 모니터 없이 직접 부른다(UiToolkit 19.2절).
         "Engine/Source/Runtime/PlatformWindow/Private/Common/DisplayFocus.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/DisplayMode.h",
         // 시험이 요소 색인, 질의 비용, 비동기 질의 문맥을 직접 돌린다(Navigation 3.6·4.10·6.5절 — EngineModular 링크).
         "Engine/Source/Runtime/Navigation/Private/NavElementIndex.h",
         "Engine/Source/Runtime/Navigation/Private/NavFilterCosts.h",

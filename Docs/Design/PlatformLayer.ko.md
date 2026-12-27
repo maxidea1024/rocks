@@ -170,7 +170,8 @@ UE 5.8(5.8.4, commit `f45729c0b6f0`) 원본(경로는 `Engine/Source/Runtime/Cor
 
 `Platform/ThreadStack.h`의 `CaptureThreadStack(threadId, frames, capacity)`이 같은 프로세스의 스레드 하나가 지금 서 있는 호출 위치를 안쪽부터 채우고 수를 돌려준다. 위치는 모듈 파일 이름과 그 안의 오프셋이다. 심볼을 읽지 않으므로 Release에서도 쓸 수 있고, 이름은 심볼 파일로 나중에 찾는다. 멈춘 스레드를 진단하는 용도다.
 
-- Windows는 UE `FWindowsPlatformStackWalk::CaptureThreadStackBackTrace`처럼 스레드를 세우고 문맥을 읽어 되짚은 뒤 다시 돌린다. 되짚기는 `RtlVirtualUnwind`를 쓰므로 `dbghelp.dll`이 필요 없다. 세워 둔 동안에는 할당하거나 로그를 남기지 않는다(그 스레드가 그 잠금을 쥐고 있을 수 있다).
+- Windows는 UE `FWindowsPlatformStackWalk::CaptureThreadStackBackTrace`처럼 스레드를 세우고 문맥을 읽어 되짚은 뒤 다시 돌린다. 되짚기는 `RtlVirtualUnwind`를 쓰므로 `dbghelp.dll`이 필요 없다. 세워 둔 동안에는 할당하거나 로그를 남기지 않는다(그 스레드가 그 잠금을 쥐고 있을 수 있다). 되짚기 정보가 없는 코드에서 잘못된 주소를 읽으면 거기까지 모은 것만 돌려준다(SEH). 여러 스레드가 부르면 차례로 한다. 둘이 서로를 세우면 깨어나지 못하기 때문이다.
+- 대상이 커널이나 드라이버 안에 서 있으면 문맥 읽기가 거기서 나올 때까지 기다릴 수 있다. 멈추면 안 되는 스레드는 다른 스레드에 맡긴다.
 - 자기 스레드도 된다. 끝난 스레드, 없는 번호, 지원하지 않는 플랫폼은 0이다. POSIX는 아직 구현하지 않아 0이다.
 
 ## 표준 스트림 (2026-11-23, Sparks LC8a — SE-B7)
