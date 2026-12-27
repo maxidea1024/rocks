@@ -5,6 +5,7 @@
 
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetReplicationMessages.h>
+#include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
 
 // 서버 World 하나와 거기에 접속하는 엔진을 잇는 시험 도구다(Docs/Design/GameNetworking 6.24절).
@@ -63,6 +64,11 @@ struct SessionWorld final : public NetSessionServerHandler {
             return holdsMessages ? NetFrameOutcome::Retry : NetFrameOutcome::Accepted;
         }
 
+        if (message[0] == NetLevelReportMessageKind) {
+            return link != 0 ? server.Server().Levels().ReadReport(link, message, nullptr)
+                             : NetFrameOutcome::Accepted;
+        }
+
         NetStateRequest request;
         if (!ReadStateRequest(message, request) ||
             request.worldEpoch != (server.desc.worldEpoch & NetWorldEpochMask)) {
@@ -100,7 +106,7 @@ struct SessionWorld final : public NetSessionServerHandler {
         server.Send();
         if (NetSessionPlayer* player = Player(); player != nullptr) {
             SessionSender sender(player->Connection());
-            server.replication->SendLargeRecords(link, sender);
+            server.replication->SendMessages(link, sender);
         }
     }
 
@@ -114,6 +120,35 @@ struct SessionWorld final : public NetSessionServerHandler {
     NetObjectId requested{};
     // FillerMessageKind를 받지 못한 것으로 한다. 클라이언트의 신뢰 흐름이 그 뒤로 막힌다.
     bool holdsMessages = false;
+};
+
+// 접속자가 받은 상태를 실제로 읽는 World다. 알린 설정과 다르게 쓴 레코드는 읽지 못한다.
+struct PeerWorld final : public NetSessionClientHandler {
+    void OnJoinAccepted(const NetJoinAccepted& accepted) noexcept override {
+        NetClientReplicationDesc desc;
+        desc.recordGuards = (accepted.stateChecks & NetCheckRecordGuards) != 0;
+        desc.checksum = (accepted.stateChecks & NetCheckStateSums) != 0;
+        desc.worldEpoch = static_cast<uint8>(accepted.worldNumber);
+        client.Open(desc);
+    }
+
+    NetFrameOutcome OnFrame(NetConnection&, NetFrameKind kind,
+                            NetBitReader& reader) noexcept override {
+        return kind != NetFrameKind::State ? NetFrameOutcome::Accepted
+                                           : Judge(client.receiver->ReadState(reader, nullptr));
+    }
+
+    NetFrameOutcome OnMessage(NetConnection&, Span<const uint8> message) noexcept override {
+        return Judge(client.receiver->ReadMessage(message, nullptr));
+    }
+
+    static NetFrameOutcome Judge(const Result<void>& read) noexcept {
+        CHECK(read);
+        return read ? NetFrameOutcome::Accepted : NetFrameOutcome::Rejected;
+    }
+
+    // 서버가 엔진이다.
+    ClientWorld client{true, {}, WorldTypes::Engine};
 };
 
 // 서버 World와 그 서버에 접속하는 엔진이다. World의 메모리 함정이 엔진보다 오래 산다.

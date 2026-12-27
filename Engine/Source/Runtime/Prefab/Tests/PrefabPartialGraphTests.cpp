@@ -3,6 +3,7 @@
 #include <Base/InitializerList.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <ObjectSerialization/ObjectRecord.h>
+#include <Prefab/PrefabGraphStage.h>
 #include <World/LevelExpandedReference.generated.h>
 
 // 4096 노드를 넘는 펼침의 부분 그래프 시험이다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md
@@ -804,6 +805,122 @@ TEST(PrefabExpand_MultiGraphRemovedReferenceIssue) {
     CHECK(large.Value<PrefabLinkActor>(nodes[secondLink], [](PrefabLinkActor& value) noexcept {
         return value.weak.Handle();
     }) == nodes[firstNeedy]);
+}
+
+// 루트 하나만 만들면 그 그래프만 연다(Docs/Design/GameNetworking 6.59절). 값은 전부 만든 것과 같고,
+// 그래프를 넘는 참조는 비고, 고르지 않은 그래프의 Required는 보지 않는다.
+TEST(PrefabSpawn_PartialOpensOneGraph) {
+    LargeScene large(907);
+    REQUIRE(large.Build());
+    const PrefabArchetype& root = *large.variant;
+    ExpandScene& scene = large.scene;
+    World& world = *scene.target;
+    CHECK(root.NodeRoot(root.NodeCount() - 1) == root.Roots().Size() - 1);
+    // 객체 노드를 모두 뺀 그래프는 열지 않는다.
+    Array<uint8> skip(scene.allocator);
+    REQUIRE(skip.TryResize(root.NodeCount()));
+    for (uint32 keep = 0; keep <= LargeGraphs; ++keep) {
+        for (uint32 node = 0; node < root.NodeCount(); ++node) {
+            const bool declared = root.NodeType(node).type == TypeId{};
+            skip[node] =
+                !declared && (keep == LargeGraphs || node != root.Graphs()[keep].firstNode) ? 1 : 0;
+        }
+
+        ObjectAccessScope scope(world.Access());
+        PrefabGraphStage stage(scene.allocator);
+        WorldBodyLoadOptions load;
+        load.limits = MakePrefabGraphLimits();
+        load.configuration = scene.configuration;
+        REQUIRE(stage.Begin(world.Objects(), scene.types, world.Access(), root, load, skip.View()));
+        CHECK(stage.GraphCount() == (keep == LargeGraphs ? 0u : 1u));
+    }
+
+    Array<ObjectHandle> nodes(scene.allocator);
+    REQUIRE(nodes.TryResize(root.NodeCount()));
+    const uint32 picked[] = {
+        large.Node(root, Guid{}, large.link),
+        large.Node(root, NestedFirst, large.beta),
+        large.Node(root, NestedSecond, large.innerLink),
+        large.Node(root, NestedSecond, large.innerSaved[InnerSaved - 1]),
+    };
+    for (const uint32 node : picked) {
+        const uint32 chosen = root.NodeRoot(node);
+        PrefabPartialSpawn partial;
+        partial.roots = Span<const uint32>(&chosen, 1);
+        SpawnPrefabParams params;
+        params.level = world.PersistentLevel();
+        params.instanceGuid = SpawnInstance;
+        params.partial = &partial;
+        auto spawned = SpawnPrefabArchetype(*scene.prefabs, large.variant, params, nodes.View());
+        REQUIRE(spawned && spawned.Value().actors.Size() == 1);
+        for (uint32 other = 0; other < root.NodeCount(); ++other) {
+            CHECK(nodes[other].IsNull() == (other != node));
+        }
+
+        CHECK(world.GetEntityId(nodes[node]) ==
+              DerivePrefabEntityId(SpawnInstance, root.NodeEntity(node)));
+    }
+
+    CHECK(scene.SpawnedCount() == 4);
+    CHECK(scene.ScoreOf(world.FindActorByEntityId(
+              DerivePrefabEntityId(SpawnInstance, root.NodeEntity(picked[3])))) ==
+          InnerScoreBase + static_cast<int32>(InnerSaved) - 1);
+    // 본문의 link는 두 중첩을 가리켰다. 첫 중첩의 beta는 이제 있지만 이어 주는 것은 뒤 단계다.
+    const ObjectHandle link =
+        world.FindActorByEntityId(DerivePrefabEntityId(SpawnInstance, root.NodeEntity(picked[0])));
+    CHECK(large
+              .Value<PrefabLinkActor>(
+                  link, [](PrefabLinkActor& value) noexcept { return value.strong.Handle(); })
+              .IsNull());
+    CHECK(large
+              .Value<PrefabLinkActor>(
+                  link, [](PrefabLinkActor& value) noexcept { return value.weak.Handle(); })
+              .IsNull());
+}
+
+// 가리키는 것과 대상이 다른 그래프에 있어도 뒤에 온 것과 이어진다. 그래프마다 대상의 이름을 따로
+// 찾는다. 다른 그래프의 Required는 이을 수 없어 빈 채로 만든다.
+TEST(PrefabSpawn_PartialLinksAcrossGraphs) {
+    LargeScene large(908);
+    REQUIRE(large.Build());
+    const PrefabArchetype& root = *large.variant;
+    ExpandScene& scene = large.scene;
+    World& world = *scene.target;
+    Array<ObjectHandle> nodes(scene.allocator);
+    REQUIRE(nodes.TryResize(root.NodeCount()));
+    const auto start = [&](Guid instance, Guid node) noexcept {
+        const uint32 number = large.Node(root, instance, node);
+        const uint32 chosen = root.NodeRoot(number);
+        PrefabPartialSpawn partial;
+        partial.roots = Span<const uint32>(&chosen, 1);
+        SpawnPrefabParams params;
+        params.level = world.PersistentLevel();
+        params.instanceGuid = SpawnInstance;
+        params.partial = &partial;
+        auto spawned = SpawnPrefabArchetype(*scene.prefabs, large.variant, params, nodes.View());
+        CHECK((spawned && spawned.Value().actors.Size() == 1));
+        const ObjectHandle made = nodes[number];
+        CHECK((spawned && world.FinishSpawning(spawned.Value().actors[0])));
+        return made;
+    };
+    const auto weakOf = [&](ObjectHandle link) noexcept {
+        return large.Value<PrefabLinkActor>(
+            link, [](PrefabLinkActor& value) noexcept { return value.weak.Handle(); });
+    };
+    // 본문의 link는 둘째 중첩의 beta를, 둘째 중첩의 link는 첫 중첩의 needy component를 가리킨다.
+    const ObjectHandle body = start(Guid{}, large.link);
+    const ObjectHandle second = start(NestedSecond, large.innerLink);
+    CHECK((world.EntityLinkCount() == 2 && weakOf(body).IsNull() && weakOf(second).IsNull()));
+    const ObjectHandle beta = start(NestedSecond, large.beta);
+    CHECK((weakOf(body) == beta && weakOf(second).IsNull()));
+    const ObjectHandle needy = start(NestedFirst, large.needyActor);
+    auto part = world.With<NeedyActor>(
+        needy, [](NeedyActor& value) noexcept { return value.needy.Handle(); });
+    REQUIRE((part && !part.Value().IsNull()));
+    CHECK((weakOf(body) == beta && weakOf(second) == part.Value()));
+    // 둘째 중첩의 needy가 가리켜야 할 것은 첫 중첩에 있다.
+    const ObjectHandle other = start(NestedSecond, large.needyActor);
+    CHECK((!other.IsNull() && world.EntityLinkCount() == 2));
 }
 
 } // namespace prefab_partial_graph_tests_file

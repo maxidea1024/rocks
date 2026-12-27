@@ -3,9 +3,12 @@
 #include "NetPlacementSource.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <NetGame/NetTransform.h>
 #include <NetReplication/NetObjectId.h>
+#include <NetReplication/NetObjectReference.h>
 #include <World/ActorPlacement.h>
 
 namespace rocks {
@@ -20,11 +23,15 @@ class NetServerReplication;
 // 6.28–6.30절). World가 움직였다고 적은 Actor만 읽는다. NetWorldReplication의 한 부분이다. 게임
 // 스레드에서만 쓴다.
 //
+// 딸린 Actor(NetObjectOrigin::companion)의 자리는 처음에만 가고, 붙은 곳이 바뀔 때마다 한 번 더
+// 간다(6.59절). 그래서 마지막으로 쓴 붙은 곳을 기억한다.
+//
 // 사용 예:
 //   auto transform = placements.TryCreate(actor); // 등록하기 앞
 //   ... replication.Register ...
 //   auto started = placements.TryStart(actor, transform.Value());
-//   placements.Update(); // 패스마다, 상태를 담기 앞
+//   placements.Take();   // 패스마다, 상태를 담기 앞. 받는 연결을 맞추며 새로 없을 때까지
+//   placements.Update(); // 꺼낸 것을 쓴다
 //   placements.Drop(actor, transform.Value()); // 등록을 푼 뒤
 class NetPlacementWriter {
 public:
@@ -34,12 +41,13 @@ public:
     NetPlacementWriter(const NetPlacementWriter&) = delete;
     NetPlacementWriter& operator=(const NetPlacementWriter&) = delete;
 
-    // actor의 NetTransform을 만들고 지금 월드 자리를 쓴다. 실패하면 아무것도 남지 않는다. 오류:
+    // actor의 NetTransform을 만들고 지금 월드 자리를 쓴다. companion이면 딸린 것으로 등록할
+    // Actor다. 실패하면 아무것도 남지 않는다. 오류:
     // World::NewNetObject의 오류, actor를 읽지 못한 오류.
-    Result<ObjectHandle> TryCreate(ObjectHandle actor) noexcept;
+    Result<ObjectHandle> TryCreate(ObjectHandle actor, bool companion = false) noexcept;
 
-    // actor를 등록했다. 다음 Update가 배치를 다시 정한다. 오류: OutOfMemory. 그러면 등록을 풀고
-    // Drop을 부른다.
+    // actor를 등록했다. 다음 Update가 배치를 다시 정한다. 딸린 것이면 모든 복제 필드를 처음에만
+    // 보내게 한다. 오류: OutOfMemory. 그러면 등록을 풀고 Drop을 부른다.
     Result<void> TryStart(ObjectHandle actor, ObjectHandle transform) noexcept;
 
     // 등록을 풀었거나 등록하지 못했다. 더 읽지 않고 transform을 놓는다. actor에 붙은 것들은 다음
@@ -50,8 +58,16 @@ public:
     // actor의 component와 actor에 붙은 것도 다시 정한다. 메모리가 들지 않는다.
     void MarkChanged(ObjectHandle actor) noexcept;
 
-    // 표시된 Actor의 배치를 쓴다. 쓰지 못한 것은 다음에 다시 한다. NetServerReplication::BeginPass
-    // 앞에 부른다. 소유 연결이 정해진 뒤여야 한다.
+    // actor에 붙은 다른 Actor를 다시 정하게 한다. 메모리가 들지 않는다.
+    void MarkAttachedTo(ObjectHandle actor) noexcept;
+
+    // 표시된 Actor를 꺼낸다. Update가 쓸 것에 더하고, 이번에 꺼낸 것만 돌려준다. 다음에 부를
+    // 때까지 유효하다. 오류: OutOfMemory. 표시는 남는다.
+    Result<Span<const MovedActor>> Take() noexcept;
+
+    // Take가 꺼낸 Actor의 배치를 쓴다. 꺼내지 않은 것은 쓰지 않는다. 받는 연결을 아직 맞추지 않은
+    // 것이기 때문이다. 쓰지 못한 것은 다시 표시한다. NetServerReplication::BeginPass 앞에 부른다.
+    // 소유 연결이 정해진 뒤여야 한다.
     void Update() noexcept;
 
     // 복제를 끝내기 직전이다. 마지막 자리를 쓴다. 실패한 것은 마지막으로 쓴 값이 간다.
@@ -60,18 +76,66 @@ public:
     // 등록한 actor의 NetTransform이다. 없으면 null이다.
     ObjectHandle TransformOf(NetObjectId object) const noexcept;
 
+    // 등록한 딸린 Actor의 수다.
+    usize CompanionCount() const noexcept {
+        return links_.Count();
+    }
+
 private:
-    // object가 null이면 아직 등록하지 않았다. last면 끝내기 직전이다.
-    Result<void> Write(ObjectHandle actor, NetObjectId object, ObjectHandle transform,
-                       bool teleported, bool last) noexcept;
+    class CompanionRules;
+
+    // 딸린 Actor가 붙은 곳이다. 배치 필드는 부모를 handle로 적으므로, 부모를 풀었다 다시 등록해
+    // 번호만 바뀐 것은 이것으로 안다.
+    struct Link {
+        NetPlacementMode mode = NetPlacementMode::None;
+        NetPlacementTarget target = NetPlacementTarget::Root;
+        // 부모이거나, target이 Part면 그 부분이다.
+        NetObjectReference parent{};
+        uint16 declared = 0;
+        Name socket{};
+        uint8 absolute = 0;
+        bool welded = false;
+        // 클라이언트에 없어 월드 자리로 보내는 부모다. 붙이고 떼면 자리가 바뀌므로 다시 보낸다.
+        ObjectHandle hidden{};
+
+        bool operator==(const Link&) const noexcept = default;
+    };
+
+    struct WriteRequest {
+        ObjectHandle actor{};
+        // null이면 아직 등록하지 않았다.
+        NetObjectId object{};
+        ObjectHandle transform{};
+        bool companion = false;
+        bool teleported = false;
+        // 끝내기 직전이다.
+        bool last = false;
+    };
+
+    Result<void> Write(const WriteRequest& request) noexcept;
     // next의 모드와 자리를 채운다. 끝낼 때 붙어 있으면 world에 월드 자리를 넣고 hasWorld를 세운다.
     // 부모의 이동을 볼지도 여기서 정한다.
     Result<void> ReadRoot(ObjectHandle actor, NetObjectId object, ObjectHandle root, bool follows,
                           bool last, NetPlacement& next, Transform& world, bool& hasWorld) noexcept;
+    // 딸린 Actor의 것이다. 바로 위의 것을 가리킬 수 없으면 더 위로 가며 찾는다.
+    Result<void> ReadCompanion(ObjectHandle actor, NetObjectId object, ObjectHandle root, bool last,
+                               NetPlacement& next, Transform& world, bool& hasWorld) noexcept;
+    // parent는 루트가 지금 붙은 component다. 없으면 null이다.
+    Link LinkOf(const NetPlacement& placement, ObjectHandle parent) const noexcept;
+    // 붙은 곳이 앞에 쓴 known과 다르면 next를 다시 놓을 배치로 만들고 한 번 더 보내게 한다. 오류:
+    // OutOfMemory(next는 그대로다).
+    Result<void> Relink(ObjectHandle transform, const Link& known, const Link& link,
+                        NetPlacement& next) noexcept;
+    // 모든 복제 필드를 처음에만 보내게 한다.
+    Result<void> SendAllOnlyFirst(ObjectHandle object) noexcept;
+    // root가 붙은 socket의 이름을 정한다. 보낼 수 없으면 거짓이고 한 번 알린다. 오류: OutOfMemory.
+    Result<bool> FindSocket(ObjectHandle actor, ObjectHandle link, Name& name) noexcept;
+    // 위치를 복제하지 않도록 저장된, 레벨에 놓인 Actor인지다. 받는 쪽도 저장된 자리에 두므로 켤
+    // 때까지 자리를 보내지 않는다.
+    bool IsKeptInPlace(ObjectHandle actor) const noexcept;
     void FindFields(ObjectHandle transform) noexcept;
     // 배치와 속도를 처음부터 보내는 레코드에만 싣거나 언제나 싣는다.
     Result<void> SendOnlyFirst(ObjectHandle transform, bool first) noexcept;
-    void MarkAttachedToActor(ObjectHandle actor) noexcept;
     // component에 붙은 것을 상대 값으로 보낼 수 있는지와 그 대상이다.
     NetAttachment FindAttachment(ObjectHandle actor, NetObjectId object,
                                  ObjectHandle component) noexcept;
@@ -82,7 +146,14 @@ private:
     World& world_;
     NetServerReplication& replication_;
     const NetPlacementSource& source_;
+    // 꺼냈고 아직 쓰지 않은 것이다.
     Array<MovedActor> moved_;
+    // Take가 마지막으로 꺼낸 것이다.
+    Array<MovedActor> taken_;
+    // SendAllOnlyFirst가 쓰는 자리다.
+    Array<Guid> fields_;
+    // 등록한 딸린 Actor마다 마지막으로 쓴 붙은 곳이다.
+    HashMap<ObjectHandle, Link> links_;
     // 이 Actor가 바뀌지 않아도 다음 Update가 다시 정할 것이다.
     Array<ObjectHandle> recheck_;
     // NetTransform의 placement와 velocity다.
@@ -91,6 +162,8 @@ private:
     Array<TypeId> toldUnreachable_;
     Array<TypeId> toldInvalid_;
     Array<TypeId> toldSocket_;
+    // 붙은 채 보낼 수 없다고 알린 prefab이다.
+    Array<Guid> toldLoose_;
 };
 
 } // namespace rocks::net

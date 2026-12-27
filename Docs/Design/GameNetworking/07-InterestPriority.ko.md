@@ -14,7 +14,7 @@
 | 2 | 필터 종류 | `Always`: 전역 bitmap을 그대로 OR. `OwnerOnly`: 그 연결이 소유한 객체 목록. `Spatial`: 관심 격자(7.2절). `Custom`: 사용자 필터(7.3절) |
 | 3 | 객체 그룹 | 그룹에 든 객체는 그 그룹에 든 연결에만 남긴다(그룹 bitmap AND-NOT) |
 | 4 | 스트리밍 셀 | 클라이언트가 로드하지 않은 셀의 레벨 배치 객체를 뺀다(7.4절) |
-| 5 | 필수·의존 | 그 연결의 PlayerController·PlayerState·조종 객체·시점 대상, GameState, 모든 PlayerState를 넣는다. 범위에 든 객체가 선언한 의존(`AddNetDependency(객체, 딸린 객체)` — 든 무기, 탄 탈것)을 넣는다 |
+| 5 | 필수·의존 | 그 연결의 PlayerController·PlayerState·조종 객체·시점 대상, GameState, 모든 PlayerState를 넣는다. 범위에 든 객체가 선언한 의존(`AddNetDependency(객체, 딸린 객체)` — 든 무기, 탄 탈것)을 넣는다. 복제하는 Actor에 붙은 딸린 Actor(6.59절)는 그 Actor와 함께 들고 함께 나간다. 거리는 따로 재지 않는다 |
 | 6 | 떠남 지연 | 7.5절 |
 
 - `NetFilterKind`는 객체 설정(`ActorReplication::filter`)이다. 실행 중 바꿀 수 있다.

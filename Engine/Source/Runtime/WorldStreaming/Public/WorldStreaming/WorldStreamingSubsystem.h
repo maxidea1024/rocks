@@ -202,6 +202,8 @@ private:
                                LevelChange change) noexcept;
     // 스크립트 재생성은 World 밖 객체를 다루지 못한다. 준비한 셀을 놓고 다음 판정에서 다시 읽는다.
     static bool OnRegenerationPrepare(void* owner, World& world) noexcept;
+    // World::RequestLevelReload의 부탁이다. 셀 Level이면 다음 판정이 내렸다 다시 올린다.
+    static bool OnReload(void* owner, World& world, ObjectHandle level) noexcept;
 
     // 주 Level이 셀로 나눠 스트리밍하는 레벨인지다. 오류: 설정을 읽지 못함.
     Result<bool> StreamsMainLevel(World& world) const noexcept;

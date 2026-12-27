@@ -81,6 +81,18 @@ public:
         }
     }
 
+    // 대상이 없는 기록마다 visit(const NetReferenceUser&, uint64 target)를 부른다. 안에서 이 기록을
+    // 바꾸지 않는다.
+    template <class Visitor>
+    void VisitMissing(Visitor&& visit) const noexcept {
+        for (usize at = 0; missing_ != 0 && at < nodes_.Size(); ++at) {
+            if (nodes_[at].target.missing) {
+                visit(static_cast<const NetReferenceUser&>(nodes_[at].user),
+                      uint64{nodes_[at].target.key});
+            }
+        }
+    }
+
     // 기록된 (필드, 대상)의 수다.
     usize Count() const noexcept {
         return count_;
@@ -89,6 +101,11 @@ public:
     // 그 가운데 대상이 아직 없는 것의 수다.
     usize MissingCount() const noexcept {
         return missing_;
+    }
+
+    // 대상이 없는 것 가운데 레벨에 저장된 이름으로 가리킨 것의 수다(NetReferenceTarget::placed).
+    usize MissingPlacedCount() const noexcept {
+        return missingPlaced_;
     }
 
 private:
@@ -135,6 +152,7 @@ private:
     uint32 firstFree_ = None;
     usize count_ = 0;
     usize missing_ = 0;
+    usize missingPlaced_ = 0;
 };
 
 } // namespace rocks::net

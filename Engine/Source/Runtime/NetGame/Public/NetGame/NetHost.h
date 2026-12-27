@@ -24,6 +24,7 @@ class NetServerReplication;
 class NetSessionClient;
 class NetSessionServer;
 class NetWorldReceiver;
+struct NetGroupId;
 struct NetHostShared;
 
 // 게임 하나의 네트워크다(Docs/Design/GameNetworking 5.11절). GameInstance마다 하나이고 World를 넘어
@@ -112,6 +113,21 @@ public:
     // 까닭을 적고 성공한다.
     Result<void> DumpState(uint32 connectionId, StringBuilderBase& out) noexcept;
 
+    // 서버가 쓴 prefab 가운데 이 클라이언트가 읽는 중인 것과 쓸 수 없는 것을 적는다(net.assets).
+    // 오류: out의 것.
+    Result<void> DescribeAssets(StringBuilderBase& out) noexcept;
+
+    // 복제하는 Actor가 놓인 레벨을 적는다(net.levels). target이 비면 레벨마다의 상태다. 서버는
+    // 연결마다 어디까지 아는지도 적는다. 연결 번호를 주면 그 연결의 것만 적는다. target이 레벨의
+    // 이름이나 key면 그 명단을 차례대로 적는다. 두 쪽의 명단이 다르면 접속이 ContentMismatch로
+    // 끝나고, 두 쪽 모두 이 명단을 NetHostDesc::stateDirectory에 파일로 남긴다.
+    //
+    // 사용 예:
+    //   host.DescribeLevels("", 0, text);
+    //   host.DescribeLevels("Cell_1", 0, text);
+    Result<void> DescribeLevels(StringView target, uint32 connectionId,
+                                StringBuilderBase& out) noexcept;
+
     // 서버의 net.tick.* 통계를 읽을 곳이다. tick마다 부른다. null이면 뗀다. context는 NetHost보다
     // 오래 살거나 먼저 뗀다. DedicatedServer가 부르므로 스스로 루프를 돌리는 서버만 쓴다.
     void SetTickStatsSource(NetTickStatsSource source, void* context) noexcept;
@@ -130,6 +146,21 @@ public:
     //   const uint32 link = host.ReplicationLinkOf(player.ConnectionId());
     //   replication.SetGroupMember(red.Value(), link, true);
     NetServerReplication* ServerReplication() noexcept;
+    // actor를 이 그룹에 든 연결에만 보낸다. null이면 풀어 준다. 거기에 붙은, 스스로는 복제하지 않는
+    // prefab의 Actor도 따라간다. actor가 없어질 때까지 남으므로 만들자마자 정할 수 있고, 복제를
+    // 껐다 켜도 그대로다. NetServerReplication의 것을 바로 부르면 그렇지 않다. 오류:
+    // ServerReplication이 null이면 NotReady, 살아 있는 Actor가 아니면 NotFound, 없는 그룹이면
+    // InvalidArgument, OutOfMemory.
+    //
+    // 사용 예:
+    //   auto flag = world.SpawnActor<Flag>();
+    //   host.SetActorGroup(flag.Value(), red.Value()); // 빨간 편에게만 보인다
+    //   host.SetActorGroup(flag, {});
+    Result<void> SetActorGroup(ObjectHandle actor, NetGroupId group) noexcept;
+    // 그룹을 없앤다. 오류: ServerReplication이 null이면 NotReady, 없는 그룹이면 InvalidArgument,
+    // 쓰는 Actor나 필드가 남았거나, 붙은 것이 아직 풀리지 않았으면(메모리가 없거나 붙은 곳의 등록을
+    // 기다린다) Busy다. 다음 송신 뒤에 다시 부른다.
+    Result<void> RemoveGroup(NetGroupId group) noexcept;
     // 접속자(NetPlayer::ConnectionId)의 NetServerReplication 연결 번호다. 없으면 0이다.
     uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
 
