@@ -172,6 +172,14 @@ public:
     // 이번 프레임에 낸 움직임이다. 위치가 움직이지 않았으면 비어 있다.
     Optional<Transform3f> RootMotion() const noexcept;
 
+    // 이번 프레임에 움직임을 낸 범위를 지나간 순서로 준다. 다음 BeginFrame까지 유효하다.
+    Span<const AnimationCompositionRange> MotionRanges() const noexcept {
+        return motionRanges_.View();
+    }
+
+    // 이번 프레임의 움직임을 버리고 남은 시간에도 내지 않는다. error로 범위를 담지 못했다고 알린다.
+    void DropRootMotion(ErrorCode error) noexcept;
+
 private:
     // 한 위치에서 일어나는 일의 차례다. 시간을 그 위치에서 나눠도 차례가 같다.
     enum class PointOrder : uint8 {
@@ -365,6 +373,8 @@ private:
 
     AnimationCompositionRootMotionScope scope_ = AnimationCompositionRootMotionScope::None;
     RootMotionAccumulator rootMotion_;
+    // 범위를 담지 못해 이번 프레임의 움직임을 버렸다.
+    bool motionDropped_ = false;
     // 이번 프레임에 지나온 가중 가운데 가장 큰 값이다. 이벤트를 거를 때 쓴다(8.1절).
     float peakWeight_ = 0.0f;
     uint32 frameRanges_ = 0;
@@ -392,6 +402,8 @@ private:
     Array<AnimationCompositionRange> ranges_;
     // 이번 프레임에 지나간 범위 모두다. 동기 마커가 있을 때만 모은다.
     Array<AnimationCompositionRange> syncRanges_;
+    // 이번 프레임에 rootMotion_에 넣은 범위다(8.6절).
+    Array<AnimationCompositionRange> motionRanges_;
     Array<AnimationCompositionEventHit> found_;
     // 이번 프레임에 지나간 일반 이벤트다.
     Array<AnimationCompositionEventHit> hits_;

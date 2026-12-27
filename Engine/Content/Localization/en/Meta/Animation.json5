@@ -704,6 +704,10 @@
       "source": "Bone",
       "context": "rocks::ClipBoneTrack::bone DisplayName"
     },
+    "7a94ac5b-c033-4979-a33a-1d2a64cc49c5": {
+      "source": "Settings",
+      "context": "rocks::ClipEvent::settings DisplayName"
+    },
     "7afba033-6751-3956-07a9-312f95b97f0c": {
       "source": "Cubic In",
       "context": "rocks::BlendEasing::Cubic DisplayName"
@@ -827,6 +831,10 @@
     "8d1ea2ac-2668-0517-2813-28238edb9320": {
       "source": "No additive",
       "context": "rocks::AdditiveType::None DisplayName"
+    },
+    "8e2ac8c5-11cb-1d99-1e23-1482b19af8bb": {
+      "source": "Clip Event Settings",
+      "context": "rocks::ClipEventSettings DisplayName"
     },
     "8e69ee31-ec8c-b9d0-4e95-ea838c5b5190": {
       "source": "Analysis",

@@ -17,7 +17,7 @@ class TextShaper;
 //   labels.End();
 //   (void)labels.Arrange(geometry);
 //   (void)labels.Paint(list, layer);
-class LabelPool {
+class ROCKS_TOOLELEMENTS_API LabelPool final {
 public:
     explicit LabelPool(Allocator& allocator) noexcept;
     ~LabelPool() noexcept;
