@@ -59,4 +59,4 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | 33 | 2026-12-28 | PY12d 구현 반영: 찾은 길이만큼 세 꼭짓점을 밀어 보통 삼각형의 식으로 셰이딩, 앞뒤는 밀기 전 삼각형 |
 | 34 | 2026-12-28 | PY12e: 장면 PY의 변위 그림은 상수 변위 대신 CPU에서 나눠 민 메시와 대조한다(9.9절). 변위를 끈 그림이 다른지도 본다 |
 | 35 | 2026-12-28 | PY12f 상세(9.8절)와 f1–f3으로 나눔: 메시의 변위 텍스처 배열, 높이의 범위 질의, 적응형 나누기, 대체 메시와 bounds, 너겟 키(PYD64–PYD66) |
-| 36 | 2026-12-28 | PY12f2 구현 반영: 진단 `PolyteDisplacement`(3장), 쿠킹 전 bounds의 한계, UE 교환이 `DisplacementMaps`를 옮긴다(UnrealExchange 개정 88) |
+| 36 | 2026-12-28 | PY12f2 구현 반영: 진단 `PolyteDisplacement`(3장), 쿠킹 전 bounds의 한계, UE 교환이 `DisplacementMaps`를 옮긴다(UnrealExchange 개정 88). PY12f3: 장면 PY에 굽는 변위 그림(9.9절) |

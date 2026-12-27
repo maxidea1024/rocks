@@ -22,7 +22,8 @@
 // tangent를 UV에서 만들며 뒤집힌 변환이다. 그림자를 보는 그림에만 광원이 있다(5.8.2절). 편집
 // 그림은 custom depth와 스텐실, hit proxy, 선택 코드도 대조한다(5.8.3절). 카드 그림은 두 구의
 // Radia 카드를 찍은 atlas도 대조한다(5.8.4절). 스킨 그림은 같은 구를 본 여덟로 굽힌다(8.9절). 변위
-// 그림은 성긴 구의 위 반구를 밀고, CPU로 나눠 민 보통 메시와 대조한다(9.9절).
+// 그림은 성긴 구의 위 반구를 밀고, CPU로 나눠 민 보통 메시와 대조한다(9.9절). 굽는 변위
+// 그림은 같은 구를 쿠킹처럼 미리 밀어 보통 머티리얼로 그린다(9.8절).
 namespace sandbox {
 
 inline constexpr rocks::render::RenderSceneId PolyteSceneId{76, 1, 0};
@@ -66,7 +67,9 @@ enum class PolyteSceneMeshKind : rocks::uint8 {
     Skinned,
     // 위 반구가 변위 머티리얼(왼쪽은 마스크와 식, 오른쪽은 WPO와 텍스처)인 성긴 구다. 보통 메시는
     // PolyteTestShape::MakeDisplaced가 CPU에서 민 것이다.
-    Displaced
+    Displaced,
+    // Displaced와 같은 모양을 BakePolyteDisplacement로 빌드할 때 민 구다. 머티리얼은 Static과 같다.
+    Baked
 };
 
 struct PolyteSceneRun {
@@ -120,7 +123,11 @@ inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
     {PolyteSceneCase::Shadowed, false, true, "displaced with shadows", false, false,
      PolyteSceneRaster::Auto, PolyteSceneMeshKind::Displaced},
     {PolyteSceneCase::Editor, false, true, "displaced, custom depth, picking and selection", false,
-     false, PolyteSceneRaster::Auto, PolyteSceneMeshKind::Displaced}};
+     false, PolyteSceneRaster::Auto, PolyteSceneMeshKind::Displaced},
+    {PolyteSceneCase::Still, false, true, "baked displacement", false, false,
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::Baked},
+    {PolyteSceneCase::Shadowed, false, true, "baked displacement with shadows", false, false,
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::Baked}};
 
 constexpr rocks::uint32 PolyteSceneInstanceCount(PolyteSceneCase scene) noexcept {
     return scene == PolyteSceneCase::Shadowed ? PolyteSceneMaxInstances : PolyteSceneObjects;

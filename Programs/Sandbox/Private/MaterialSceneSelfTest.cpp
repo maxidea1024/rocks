@@ -13232,19 +13232,25 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
                          Allocator& allocator, bool explicitTangents, PolyteSceneMeshKind kind,
                          PolyteSceneMesh& out) noexcept {
     const bool skinned = kind == PolyteSceneMeshKind::Skinned;
-    const bool displaced = kind == PolyteSceneMeshKind::Displaced;
+    const bool baked = kind == PolyteSceneMeshKind::Baked;
+    const bool displaced = baked || kind == PolyteSceneMeshKind::Displaced;
     // 변위를 볼 구는 삼각형의 변이 화면에서 16픽셀쯤이라, 나누지 않으면 눈에 띄게 다르다. 가까운
     // 변은 토막이 8을 넘어 patch를 다시 나누는 길도 지난다.
     PolyteTestShape coarse(allocator);
     PolyteTestShape shape(allocator);
+    PolyteTestShape pushed(allocator);
     constexpr uint32 DisplacedParts = 8;
-    if (displaced && (!coarse.MakeSphere(16, 32) || !shape.MakeDisplaced(coarse, DisplacedParts))) {
+    if (displaced && (!coarse.MakeSphere(16, 32) || !shape.MakeDisplaced(coarse, DisplacedParts) ||
+                      (baked && !BakePolyteDisplacement(coarse, pushed)))) {
         return false;
     }
 
     Array<PolyteSceneVertex> vertices(allocator);
     if ((!displaced && !shape.MakeSphere(64, 128)) || (skinned && !shape.AddBones()) ||
-        !out.polyte.Build(displaced ? coarse : shape, explicitTangents) ||
+        !out.polyte.Build(baked       ? pushed
+                          : displaced ? coarse
+                                      : shape,
+                          explicitTangents) ||
         !vertices.TryResize(shape.VertexCount())) {
         return false;
     }
@@ -13337,7 +13343,8 @@ render::RenderMeshDesc PolyteSceneMeshDescOf(const PolyteSceneMesh& mesh,
     desc.indices.format = graphics::IndexFormat::UInt32;
     desc.sections =
         Span<const render::RenderMeshSection>(mesh.sections, PolyteTestShape::SectionCount);
-    const bool pushed = mesh.kind == PolyteSceneMeshKind::Displaced && !drawsPolyte;
+    const bool pushed = mesh.kind == PolyteSceneMeshKind::Baked ||
+                        (mesh.kind == PolyteSceneMeshKind::Displaced && !drawsPolyte);
     const double radius = 100.0 + (skinned  ? PolyteScenePoseReach
                                    : pushed ? PolyteTestShape::DisplacementReach
                                             : 0.0);
@@ -33341,7 +33348,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 if (MaterialSceneSelected("PY")) {
                     constexpr PolyteSceneMeshKind PolyteMeshKinds[] = {
                         PolyteSceneMeshKind::Static, PolyteSceneMeshKind::Skinned,
-                        PolyteSceneMeshKind::Displaced};
+                        PolyteSceneMeshKind::Displaced, PolyteSceneMeshKind::Baked};
                     for (const PolyteSceneMeshKind kind : PolyteMeshKinds) {
                         RunPolyteScene(device, allocator, handles, *resources.Shaders(),
                                        *resources.ProjectShaders(),

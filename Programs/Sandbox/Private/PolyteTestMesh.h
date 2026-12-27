@@ -14,6 +14,11 @@
 
 namespace sandbox {
 
+// coarse의 섹션 0을 쿠킹처럼 높이 그림으로 나누고 민다(Docs/Design/Polyte 9.8.3절). 높이는
+// PolyteTestShape::DisplacementHeight를 texel로 뜬 것이라 PolyteTestShape::MakeDisplaced와 같은
+// 모양이고 나누는 방법만 다르다. 거짓이면 나누기나 할당이 실패했다.
+bool BakePolyteDisplacement(const PolyteTestShape& coarse, PolyteTestShape& out) noexcept;
+
 // 그 자리에서 Polyte로 빌드한 반지름 100 cm 구다.
 //
 // 사용 예:
