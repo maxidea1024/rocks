@@ -56,4 +56,22 @@ internal sealed partial class ClangAstParser
             model.Accessors.Add(new AccessorModel(name, field, setter is not null, currentSite));
         }
     }
+
+    // 클래스 members 중 ROCKS_RPC_SENDER가 선언한 함수를 model.RpcSenders에 더한다(Docs/Design/GameNetworking 8.10절). 대상 RPC는 RpcSpecifiers가 본다.
+    private void ParseRpcSenders(ClassModel model, JsonElement[] members, string qualified, bool isStruct)
+    {
+        foreach (JsonElement member in members)
+        {
+            object?[]? arguments = Text(member, "kind") == "CXXMethodDecl" ? Annotation(member, "rocks.rpc.sender") : null;
+            if (arguments is null)
+            {
+                continue;
+            }
+
+            UpdateSite(member);
+            string name = Text(member, "name");
+            RpcSpecifiers.CheckSender($"{qualified}::{name}", name, arguments is [string text] ? text : "", isStruct);
+            model.RpcSenders.Add(new RpcSenderModel(name, (string)arguments[0]!, currentSite));
+        }
+    }
 }

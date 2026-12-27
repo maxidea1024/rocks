@@ -89,6 +89,9 @@ internal static partial class NetSpecifiers
 
     public static bool IsNumberKey(string key) => NumberKeys.Contains(key);
 
+    // 값을 줄이는 지정자인지다. struct 멤버와 매개변수는 이것만 받는다.
+    public static bool IsValueKey(string key) => key is "NetRange" or "NetQuantize" || NumberKeys.Contains(key);
+
     [GeneratedRegex(@"^(?<minimum>-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?)\.\.(?<maximum>-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?)$", RegexOptions.CultureInvariant)]
     private static partial Regex RangePattern();
 
@@ -186,18 +189,23 @@ internal static partial class NetSpecifiers
     private static MetadataException Rejected(FieldModel field, string message, string rule, string hint) =>
         new MetadataException($"{field.Owner}::{field.Name}: {message}", rule, hint).At(field.Site);
 
+    // 형식이 원소 단위로 복제하는 컨테이너면 그 이름과 대신 쓸 보통 컨테이너의 이름이다. 아니면 null이다.
+    public static (string Container, string Plain)? DeltaContainerOf(string spelling)
+    {
+        spelling = spelling.TrimStart();
+        spelling = spelling.StartsWith("::", StringComparison.Ordinal) ? spelling[2..] : spelling;
+        string? container = DeltaContainers.FirstOrDefault(name => spelling.StartsWith($"rocks::{name}<", StringComparison.Ordinal));
+        return container is null ? null : (container, container switch { "NetMap" => "OrderedMap", "NetSet" => "OrderedSet", _ => "Array" });
+    }
+
     // 원소 단위로 복제하는 컨테이너는 복제하는 클래스 필드에만 쓴다(RMC3506). 다른 자리에서는 변경을 알릴 곳이 없다.
     private static void CheckDeltaContainer(ClassModel model, FieldModel field)
     {
-        string spelling = field.NativeSpelling.TrimStart();
-        spelling = spelling.StartsWith("::", StringComparison.Ordinal) ? spelling[2..] : spelling;
-        string? container = DeltaContainers.FirstOrDefault(name => spelling.StartsWith($"rocks::{name}<", StringComparison.Ordinal));
-        if (container is null || (!model.IsStruct && field.Spec.Net.Replicated))
+        if ((!model.IsStruct && field.Spec.Net.Replicated) || DeltaContainerOf(field.NativeSpelling) is not (string container, string plain))
         {
             return;
         }
 
-        string plain = container switch { "NetMap" => "OrderedMap", "NetSet" => "OrderedSet", _ => "Array" };
         throw Rejected(field, model.IsStruct ? $"{container} cannot be a struct member" : $"{container} needs Replicated", "RMC3506",
             $"{container} sends its changed elements and is only for Replicated class fields; use rocks::{plain} here.");
     }
@@ -247,7 +255,8 @@ internal static partial class NetSpecifiers
         };
     }
 
-    private static void CheckKind(FieldModel field, Func<string, ClassModel> find)
+    // 값 종류와 값 지정자가 맞는지 본다. RPC의 매개변수도 이 규칙을 쓴다(RpcSpecifiers).
+    public static void CheckKind(FieldModel field, Func<string, ClassModel> find)
     {
         NetFieldSpec net = field.Spec.Net;
         string kind = field.TargetKind;
@@ -458,7 +467,7 @@ internal static partial class NetSpecifiers
     }
 
     // 두 자리 표기를 하나로 만든 double 리터럴이다(가장 짧은 왕복 표기).
-    private static string Real(string token)
+    public static string Real(string token)
     {
         if (token.Length == 0)
         {

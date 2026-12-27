@@ -249,6 +249,9 @@ internal sealed record FunctionSpec(bool Pure, bool EditorOnly, string ToolName)
     public bool Authority { get; init; }
 
     public string Help { get; init; } = "";
+
+    // RPC 지정자다(Docs/Design/GameNetworking 8.10절). RPC가 아니면 None이다.
+    public RpcFunctionSpec Rpc { get; init; } = RpcFunctionSpec.None;
 }
 
 // ENUM 지정자 결과다. ToolPrefix는 도구 이름 조회가 앞에 붙어 있어도 받는 접두([A-Za-z0-9_]+, 없으면 "")이고,
@@ -650,7 +653,7 @@ internal static class Specifiers
         };
     }
 
-    // ROCKS_FUNCTION 지정자다(Pure·EditorOnly·Name·Notify, Sparks 지정자, 치트 Cheat·Authority·Help(CVarSystem 24.2절) — DisplayName·Category와
+    // ROCKS_FUNCTION 지정자다(Pure·EditorOnly·Name·Notify, Sparks 지정자, 치트 Cheat·Authority·Help(CVarSystem 24.2절), RPC 지정자(RpcSpecifiers) — DisplayName·Category와
     // 치트가 아닌 함수의 Help는 FR2가 받는다, 지금은 모르는 지정자 RMC2000).
     public static FunctionSpec Function(string text, string symbol, string functionName)
     {
@@ -660,12 +663,16 @@ internal static class Specifiers
             bool flag = key is "Pure" or "EditorOnly" or "ScriptCallable" or "ScriptOverridable" or "ScriptOneShot" or "ScriptStageDeferred" or "ScriptNonNull" or "Notify" or
                 "Cheat" or "Authority";
             bool label = key is "Name" or "ScriptName" or "ScriptEffects" or "ScriptPerSecond" or "ScriptGetter" or "ScriptSetter" or "Help";
-            if ((!flag && !label) || (flag && value is not null) || (label && value?.Text is null))
+            flag = flag || RpcSpecifiers.IsFlagKey(key);
+            label = label || RpcSpecifiers.IsTextKey(key);
+            bool number = RpcSpecifiers.IsNumberKey(key);
+            if ((!flag && !label && !number) || (flag && value is not null) || (label && value?.Text is null) || (number && value?.Literal is null))
             {
                 throw new MetadataException($"{symbol}: unsupported FUNCTION specifier/value {key}",
                     hint: "ROCKS_FUNCTION takes Pure, EditorOnly, Notify, Name=\"<tool name>\", the Sparks specifiers ScriptCallable, ScriptOverridable, ScriptName, " +
-                        "ScriptEffects, ScriptOneShot, ScriptStageDeferred, ScriptNonNull, ScriptPerSecond, ScriptGetter and ScriptSetter, and the cheat specifiers Cheat, " +
-                        "Authority and Help=\"<console help>\" (display metadata comes with a later stage).");
+                        "ScriptEffects, ScriptOneShot, ScriptStageDeferred, ScriptNonNull, ScriptPerSecond, ScriptGetter and ScriptSetter, the cheat specifiers Cheat, " +
+                        "Authority and Help=\"<console help>\", and the network specifiers Rpc=\"Server|OwnerClient|AllClients\", Reliable, Unreliable, SkipOwner, " +
+                        "NetRateLimit, NetBurst and Validate=\"<function>\" (display metadata comes with a later stage).");
             }
         }
 
@@ -687,6 +694,11 @@ internal static class Specifiers
             throw new MetadataException($"{symbol}: Cheat cannot be combined with {cheatConflict}", "RMC2707",
                 $"A cheat is a console command of development game builds on a CheatSet instance; remove {cheatConflict} or Cheat.");
         }
+
+        RpcFunctionSpec rpc = RpcSpecifiers.Parse(values.Keys.ToHashSet(StringComparer.Ordinal),
+            values.Where(pair => RpcSpecifiers.IsTextKey(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value!.Text!, StringComparer.Ordinal),
+            values.Where(pair => RpcSpecifiers.IsNumberKey(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value!.Literal!, StringComparer.Ordinal),
+            symbol);
 
         // Sparks 노출 지정자(Docs/Design/SparksBinding.ko.md B11): 부속 지정자는 ScriptCallable(또는 노출을 포함하는 ScriptOverridable)과 함께만,
         // Pure와 효과·일회성은 함께 쓸 수 없다. ScriptNonNull은 ScriptGetter와도 쓴다(개정 14 — B32, null 아님 계산 속성).
@@ -795,8 +807,39 @@ internal static class Specifiers
             ScriptSetter = scriptSetter,
             Cheat = cheat,
             Authority = values.ContainsKey("Authority"),
-            Help = values.GetValueOrDefault("Help")?.Text ?? ""
+            Help = values.GetValueOrDefault("Help")?.Text ?? "",
+            Rpc = rpc
         };
+    }
+
+    // 매개변수 지정자(ROCKS_PARAMETER — Docs/Design/GameNetworking 8.10절)다. 값의 모양만 보고, 자리와 종류는 RpcSpecifiers가 본다. text가 null이면
+    // 매크로가 없는 매개변수다.
+    public static NetFieldSpec Parameter(string? text, string symbol, string name)
+    {
+        if (text is null)
+        {
+            return NetFieldSpec.None;
+        }
+
+        string parameter = $"{symbol}: parameter '{name}'";
+        Dictionary<string, Value?> values = Parse(text, parameter);
+        foreach ((string key, Value? value) in values)
+        {
+            if (!NetSpecifiers.IsValueKey(key) || (NetSpecifiers.IsNumberKey(key) ? value?.Literal is null : value?.Text is null))
+            {
+                throw new MetadataException($"{parameter}: unsupported PARAMETER specifier/value {key}",
+                    hint: "ROCKS_PARAMETER takes NetRange, NetPrecision, NetQuantize, NetBits, NetMaxCount and NetMaxElementBytes.");
+            }
+        }
+
+        if (values.Count == 0)
+        {
+            throw new MetadataException($"{parameter}: ROCKS_PARAMETER is empty", "RMC3513", "Add a specifier such as NetPrecision = 0.01, or remove ROCKS_PARAMETER.");
+        }
+
+        return NetSpecifiers.Parse(new HashSet<string>(),
+            values.Where(pair => pair.Value!.Text is not null).ToDictionary(pair => pair.Key, pair => pair.Value!.Text!, StringComparer.Ordinal),
+            values.Where(pair => pair.Value!.Text is null).ToDictionary(pair => pair.Key, pair => pair.Value!.Literal!, StringComparer.Ordinal), parameter);
     }
 
     // ROCKS_NATIVE 지정자는 WorldOnly 하나다(Docs/Design/ReflectionHeaderParser.ko.md 6.3절 — 비리플렉션 레코드를 거쳐 WorldOnly 소유자를 요구하는 멤버를

@@ -181,7 +181,7 @@ internal sealed partial class HeaderFrontEnd
             IsPureVirtual = trailing.Count >= 2 && trailing[^2].IsPunctuator("=") && trailing[^1].Kind == CppTokenKind.Number && trailing[^1].Text == "0",
             IsFinal = trailing.Any(token => token.IsIdentifier("final"))
         };
-        foreach (IReadOnlyList<CppToken> parameter in parsed.Parameters)
+        foreach ((string? specifiers, IReadOnlyList<CppToken> parameter) in parsed.Parameters)
         {
             int equals = IndexOf(parameter, "=");
             IReadOnlyList<CppToken> declarator = equals >= 0 ? [.. parameter.Take(equals)] : parameter;
@@ -204,7 +204,8 @@ internal sealed partial class HeaderFrontEnd
                     "Remove the default argument; reflected calls pass every argument (UE keeps defaults only as editor metadata).");
             }
 
-            function.Parameters.Add(Slot(function, parameterName, Resolve([.. declarator.Take(declarator.Count - 1)], scopes, symbol)));
+            function.Parameters.Add(Slot(function, parameterName, Resolve([.. declarator.Take(declarator.Count - 1)], scopes, symbol),
+                Specifiers.Parameter(specifiers, symbol, parameterName)));
         }
 
         if (function.Parameters.Count > FunctionRules.MaxParameters)
@@ -228,14 +229,14 @@ internal sealed partial class HeaderFrontEnd
         }
     }
 
-    private static FieldModel Slot(FunctionModel function, string name, string spelling) => new()
+    private static FieldModel Slot(FunctionModel function, string name, string spelling, NetFieldSpec? net = null) => new()
     {
         Id = "",
         Site = function.Site,
         Name = name,
         Owner = function.Owner,
         NativeSpelling = spelling,
-        Spec = new(false, false, "", "")
+        Spec = new(false, false, "", "") { Net = net ?? NetFieldSpec.None }
     };
 
     private static void BuildAccessors(ClassModel model, ParsedType type, bool isStruct)
@@ -264,6 +265,24 @@ internal sealed partial class HeaderFrontEnd
             }
 
             model.Accessors.Add(new AccessorModel(accessor.Name, accessor.Field, accessor.Setter, site));
+        }
+    }
+
+    private static void BuildRpcSenders(ClassModel model, ParsedType type, bool isStruct)
+    {
+        foreach (ParsedRpcSender sender in type.RpcSenders)
+        {
+            SourceSite site = new(type.File, sender.Line);
+            try
+            {
+                RpcSpecifiers.CheckSender($"{model.Name}::{sender.Name}", sender.Name, sender.Rpc, isStruct);
+            }
+            catch (MetadataException error)
+            {
+                throw error.At(site);
+            }
+
+            model.RpcSenders.Add(new RpcSenderModel(sender.Name, sender.Rpc, site));
         }
     }
 

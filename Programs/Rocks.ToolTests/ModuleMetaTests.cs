@@ -105,6 +105,7 @@ internal static partial class ModuleMetaTests
         RegisterEvents(suite, options, environment);
         RegisterNotify(suite, options, environment);
         RegisterNetSpecifiers(suite, options, environment);
+        RegisterRpcs(suite, options, environment);
         RegisterCheats(suite, options, environment);
         RegisterEditorOverrides(suite, options, environment);
         RegisterSubobjects(suite, options, environment);
