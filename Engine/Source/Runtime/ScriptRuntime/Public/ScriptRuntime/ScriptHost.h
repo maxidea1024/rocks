@@ -984,6 +984,7 @@ public:
     bool AppendName(uint64 value, StringBuilderBase& out) noexcept override;
     void OnFieldWritten(uint64 handle, const sparks::VmLinkedModule& module, uint32 classIndex,
                         uint32 field) noexcept override;
+    sparks::VmFaultKind OnFieldWriting(uint64 handle) noexcept override;
 
     // 캡처한 component 초안 쓰기 하나(call — VmSession::DraftWriteCall)를 subobject target에
     // 재생한다(Docs/Design/ScriptRuntime/08-EI2f9.ko.md f9-D5 — subobject 기본값 hook). target은
@@ -1545,6 +1546,10 @@ private:
                                   const sparks::VmBuffer* child) noexcept;
     // type의 0 값을 결과 창 0번에 쓴다(건너뛴 호출 — SparksBinding B12).
     sparks::VmFaultKind WriteZero(sparks::VmHostCall& call, const ValueType& type) noexcept;
+    // 관찰하는 편집 호출 구간(EditorScriptScope)이면 바꿀 객체를 알린다. 막혔으면 EditRefused다.
+    sparks::VmFaultKind NoteEditorWrite(ObjectHandle object) noexcept;
+    // 부른 엔진 함수가 막힌 변경을 했으면 EditRefused, 아니면 None이다.
+    sparks::VmFaultKind EditorRefusal() const noexcept;
     // 엔진 오류를 host 반환으로 바꾸고 원인을 남긴다: 할당 실패는 call.Fail(OutOfMemory), 그 밖은
     // 원인 오류 로그(멤버 이름·연산·오류 코드) 뒤 ContractViolation이다(조용히 넘기지 않는다).
     sparks::VmFaultKind Fault(sparks::VmHostCall& call, const Binding& binding,

@@ -41,7 +41,9 @@ ROCKS_OBJECTRUNTIME_API Result<void> CollectEditorButtons(TypeRegistry& types, T
 
 // object의 버튼 함수를 부른다. function은 버튼 정보의 ID(EditorButtonMeta::function)이고, 파생
 // 클래스가 그 함수를 재정의했으면 재정의가 돈다. 부르는 동안 편집 호출 구간(EditorScriptScope)을
-// 연다. 함수가 바꾼 값은 실행 취소에 남지 않는다 — 기록은 부르는 쪽(편집 명령)의 몫이다.
+// 연다. 함수가 바꾼 값은 실행 취소에 남지 않는다. 기록하려면 부르는 쪽(편집 명령)이
+// 관찰자를 단 구간(EditorWriteObserver)을 먼저 연다. 그때 C++ 함수는 대상 객체를 부르기 전에
+// 알리고, 막힌 변경이 있으면 결과는 그 오류로 끝나지 못한 호출이다.
 //
 // 결과는 EditorButtonOutcome이다. 부르지 못한 까닭: 죽은 객체 StaleHandle 등 객체 해석 오류, 그
 // 객체의 버튼이 아님 NotFound, 스크립트 instance가 없음 NotReady, 스크립트 fault

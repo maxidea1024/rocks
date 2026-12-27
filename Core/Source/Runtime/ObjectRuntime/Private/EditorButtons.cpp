@@ -129,13 +129,19 @@ EditorButtonOutcome CallEditorButton(ObjectRegistry& registry, const ObjectAcces
     }
 
     EditorScriptScope scripts(registry);
+    // 함수가 스스로 성공했다고 해도 막힌 변경이 있으면 끝까지 돈 호출이 아니다(관찰하는 구간).
+    const auto finished = [&registry, &refused](const EditorButtonOutcome& outcome) noexcept {
+        const ErrorCode blocked = EditorScriptScope::Failure(registry);
+        return blocked == ErrorCode::None ? outcome : refused(blocked);
+    };
     // C++이 선언한 버튼도 스크립트가 재정의했으면 host가 부른다: 생성 대리는 재정의가 fault로
     // 끝나면 C++ 구현을 대신 돌려, 실패한 버튼이 성공으로 보인다.
     const RuntimeExternalInstanceOps& external = type.Value().Ops().externalInstance;
     if ((owner.Value().Schema().flags & static_cast<uint32>(TypeFlags::Script)) != 0 ||
         (external.overrides != nullptr && external.overrides(external, function))) {
-        return external.pressButton != nullptr ? external.pressButton(external, object, function)
-                                               : refused(ErrorCode::Unsupported);
+        return external.pressButton != nullptr
+                   ? finished(external.pressButton(external, object, function))
+                   : refused(ErrorCode::Unsupported);
     }
 
     auto found = types.FindFunction(owner.Value().Schema().id, function);
@@ -148,11 +154,16 @@ EditorButtonOutcome CallEditorButton(ObjectRegistry& registry, const ObjectAcces
         return refused(prepared.Error());
     }
 
+    // C++ 함수의 쓰기는 볼 수 없으므로 대상 객체를 먼저 알린다(55장 13b-D8).
+    if (auto noted = EditorScriptScope::NoteWrite(registry, object); !noted) {
+        return refused(noted.Error());
+    }
+
     if (auto invoked = call.Invoke(registry, access, object); !invoked) {
         return refused(invoked.Error());
     }
 
-    return EditorButtonOutcome{true, call.FunctionError()};
+    return finished(EditorButtonOutcome{true, call.FunctionError()});
 }
 
 } // namespace rocks

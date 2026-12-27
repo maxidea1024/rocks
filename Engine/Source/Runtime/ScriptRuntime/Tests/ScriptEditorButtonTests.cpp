@@ -15,7 +15,7 @@
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/VmSession.h>
 #include <TestSupport/Test.h>
-#include "ScriptRuntimeTestSupport.h"
+#include "ScriptEditorButtonTestSupport.h"
 
 // `@editorButton` 함수의 등록과 호출(Docs/Design/ScriptRuntime/55-EI13.ko.md 55.4절 EI13b1)
 // 시험이다: 클래스 등록이 버튼 정보를 싣고, 상속·재정의한 버튼을 하나로 접으며, CallEditorButton이
@@ -28,8 +28,6 @@ using reflection_fixture::ScriptOverrideBase;
 namespace script_editor_button_tests_file {
 
 namespace {
-
-constexpr usize ButtonSchemaBytes = 4096;
 
 constexpr StringView ButtonSchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
@@ -194,115 +192,10 @@ constexpr StringView PendingManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Panel.Count", "id": "00000000000000000000000000000511", "aliases": [], "retired": false }
 ] })json";
 
-// 타입 등록과 binding schema다(ButtonBench보다 오래 산다).
-struct ButtonStage {
-    explicit ButtonStage(Allocator& allocator) noexcept
-        : types(allocator), registration(types, allocator), schema(allocator) {
-    }
-
-    ~ButtonStage() noexcept {
-        static_cast<void>(registration.Unregister());
-        static_cast<void>(types.Shutdown());
-    }
-
-    ButtonStage(const ButtonStage&) = delete;
-    ButtonStage& operator=(const ButtonStage&) = delete;
-
-    bool Prepare() noexcept {
-        return generated::ReflectionTestFixtures::RegisterModuleTypes(registration) &&
-               ExpandSchema(types, {}, ButtonSchemaText, schema);
-    }
-
-    TypeRegistry types;
-    ModuleRegistration registration;
-    StringBuilder<ButtonSchemaBytes> schema;
-};
-
-// 컴파일한 모듈 하나다(ButtonBench보다 오래 산다).
-struct ButtonModule {
-    ButtonModule(Allocator& allocator, ButtonStage& stage, StringView program,
-                 StringView manifest = ButtonManifest) noexcept
-        : compiled(allocator),
-          module(compiled.Build(stage.schema.View(), program, "Main.spark", manifest)) {
-        if (module == nullptr) {
-            static_cast<void>(FailWith("compile", compiled.FirstDiagnostic()));
-        }
-    }
-
-    Compiled compiled;
-    const sparks::BytecodeModule* module;
-};
-
-// 편집 World 모드의 Registry·runtime 한 벌이다(소멸 때 종료 순서 — 객체 회수, 타입 해제).
-struct ButtonBench {
-    ButtonBench(Allocator& allocator, ButtonStage& owner) noexcept
-        : memory(allocator), stage(owner), registry(allocator, owner.types, {0x5342, 1}),
-          access(registry.OwnerAccess()), runtime(allocator, registry, access), reason(allocator) {
-    }
-
-    ~ButtonBench() noexcept {
-        static_cast<void>(registry.Shutdown(access));
-        static_cast<void>(runtime.UnregisterClasses());
-    }
-
-    ButtonBench(const ButtonBench&) = delete;
-    ButtonBench& operator=(const ButtonBench&) = delete;
-
-    Result<void> Register(const ButtonModule& program) noexcept {
-        auto linked = runtime.AddModule(*program.module, reason);
-        if (!linked) {
-            return Result<void>::Failure(linked.Error());
-        }
-
-        return runtime.RegisterClasses(*linked.Value(), reason);
-    }
-
-    // 클래스를 등록하고 편집 World 모드로 바꾼다.
-    bool Start(const ButtonModule& program) noexcept {
-        if (!Register(program)) {
-            return FailWith("register", reason.View());
-        }
-
-        runtime.SetEditMode(ScriptEditMode::World);
-        return true;
-    }
-
-    bool Make(TypeId type, RootRef<ScriptOverrideBase>& root) noexcept {
-        auto created = registry.NewObject<ScriptOverrideBase>(access, type);
-        if (!created) {
-            return FailWith("make", ErrorCodeName(created.Error()));
-        }
-
-        root = Move(created.Value());
-        return true;
-    }
-
-    EditorButtonOutcome Press(const RootRef<ScriptOverrideBase>& root, Guid button) noexcept {
-        return CallEditorButton(registry, access, root.Handle(), button);
-    }
-
-    // Count 필드의 값이다(읽을 수 없으면 -1).
-    int64 Count(const RootRef<ScriptOverrideBase>& root) noexcept {
-        FieldValue value(memory);
-        const PathStep step{CountId};
-        auto read = PathRead(registry, access, root.Handle(),
-                             PropertyPath{Span<const PathStep>(&step, 1)}, value);
-        return read ? value.signedInteger : -1;
-    }
-
-    Result<ScriptReloadReport> Reload(const ButtonModule& program) noexcept {
-        reason.Clear();
-        const sparks::BytecodeModule* const modules[] = {program.module};
-        return runtime.ReloadModules(modules, sparks::VmReloadExecutions::Cancel, reason);
-    }
-
-    Allocator& memory;
-    ButtonStage& stage;
-    ObjectRegistry registry;
-    ObjectAccessContext access;
-    ScriptRuntime runtime;
-    StringBuilder<256> reason;
-};
+// panel의 Count 필드 값이다(읽을 수 없으면 -1).
+int64 CountOf(ButtonBench& bench, const RootRef<ScriptOverrideBase>& panel) noexcept {
+    return bench.ReadInteger(panel.Handle(), CountId);
+}
 
 // type의 버튼 이름을 쉼표로 이은 글이다(모으기에 실패하면 "failed").
 bool ButtonsAre(TypeRegistry& types, TypeId type, StringView expected) noexcept {
@@ -361,8 +254,9 @@ bool Refused(const EditorButtonOutcome& outcome, ErrorCode error) noexcept {
 TEST(ScriptEditorButton_RegistersAndCollects) {
     SystemAllocator allocator;
     ButtonStage stage(allocator);
-    REQUIRE(stage.Prepare());
-    ButtonModule program(allocator, stage, ButtonProgram);
+    REQUIRE(
+        stage.Prepare(&generated::ReflectionTestFixtures::RegisterModuleTypes, ButtonSchemaText));
+    ButtonModule program(allocator, stage, ButtonProgram, ButtonManifest);
     REQUIRE(program.module != nullptr);
     ButtonBench bench(allocator, stage);
     REQUIRE(bench.Start(program));
@@ -392,8 +286,9 @@ TEST(ScriptEditorButton_RegistersAndCollects) {
 TEST(ScriptEditorButton_CallsMostDerived) {
     SystemAllocator allocator;
     ButtonStage stage(allocator);
-    REQUIRE(stage.Prepare());
-    ButtonModule program(allocator, stage, ButtonProgram);
+    REQUIRE(
+        stage.Prepare(&generated::ReflectionTestFixtures::RegisterModuleTypes, ButtonSchemaText));
+    ButtonModule program(allocator, stage, ButtonProgram, ButtonManifest);
     REQUIRE(program.module != nullptr);
     ButtonBench bench(allocator, stage);
     REQUIRE(bench.Start(program));
@@ -404,21 +299,21 @@ TEST(ScriptEditorButton_CallsMostDerived) {
             bench.Make(RelabelType, relabel));
 
     CHECK(bench.Press(panel, ResetId).Succeeded());
-    CHECK(bench.Count(panel) == 10);
+    CHECK(CountOf(bench, panel) == 10);
     CHECK(bench.Press(panel, RefreshId).Succeeded());
-    CHECK(bench.Count(panel) == 11);
+    CHECK(CountOf(bench, panel) == 11);
     CHECK(!bench.registry.InEditorScriptScope());
 
     CHECK(bench.Press(board, ApplyId).Succeeded());
-    CHECK(bench.Count(board) == 7);
+    CHECK(CountOf(bench, board) == 7);
     CHECK(bench.Press(board, RefreshId).Succeeded());
-    CHECK(bench.Count(board) == 107);
+    CHECK(CountOf(bench, board) == 107);
     CHECK(bench.Press(board, ResetId).Succeeded());
-    CHECK(bench.Count(board) == 10);
+    CHECK(CountOf(bench, board) == 10);
 
     CHECK(bench.Press(relabel, RelabelRefreshId).Succeeded());
     CHECK(bench.Press(relabel, RefreshId).Succeeded());
-    CHECK(bench.Count(relabel) == 2000);
+    CHECK(CountOf(bench, relabel) == 2000);
 
     CHECK(bench.Press(panel, MarkId).Succeeded());
     auto borrow = bench.registry.Resolve<ScriptOverrideBase>(bench.access, panel.Handle());
@@ -433,8 +328,9 @@ TEST(ScriptEditorButton_CallsMostDerived) {
 TEST(ScriptEditorButton_SeparatesFailures) {
     SystemAllocator allocator;
     ButtonStage stage(allocator);
-    REQUIRE(stage.Prepare());
-    ButtonModule program(allocator, stage, ButtonProgram);
+    REQUIRE(
+        stage.Prepare(&generated::ReflectionTestFixtures::RegisterModuleTypes, ButtonSchemaText));
+    ButtonModule program(allocator, stage, ButtonProgram, ButtonManifest);
     REQUIRE(program.module != nullptr);
     ButtonBench bench(allocator, stage);
     REQUIRE(bench.Start(program));
@@ -447,12 +343,12 @@ TEST(ScriptEditorButton_SeparatesFailures) {
     CHECK(bench.Press(panel, ResetId).Succeeded());
     CHECK(Finished(bench.Press(panel, CheckId), ErrorCode::None));
     CHECK(bench.Press(panel, DivideId).Succeeded());
-    CHECK(bench.Count(panel) == 1);
+    CHECK(CountOf(bench, panel) == 1);
 
     CHECK(Refused(bench.Press(panel, ApplyId), ErrorCode::NotFound));
     CHECK(Refused(bench.Press(panel, UnknownId), ErrorCode::NotFound));
     CHECK(Refused(bench.Press(panel, Guid{}), ErrorCode::NotFound));
-    CHECK(bench.Count(panel) == 1);
+    CHECK(CountOf(bench, panel) == 1);
     const ObjectHandle dead{};
     CHECK(!CallEditorButton(bench.registry, bench.access, dead, ResetId).finished);
 }
@@ -463,7 +359,8 @@ TEST(ScriptEditorButton_SeparatesFailures) {
 TEST(ScriptEditorButton_OverridesNativeButton) {
     SystemAllocator allocator;
     ButtonStage stage(allocator);
-    REQUIRE(stage.Prepare());
+    REQUIRE(
+        stage.Prepare(&generated::ReflectionTestFixtures::RegisterModuleTypes, ButtonSchemaText));
     ButtonModule program(allocator, stage, RigProgram, RigManifest);
     REQUIRE(program.module != nullptr);
     ButtonBench bench(allocator, stage);
@@ -495,8 +392,9 @@ TEST(ScriptEditorButton_OverridesNativeButton) {
 TEST(ScriptEditorButton_RefusesWrongStates) {
     SystemAllocator allocator;
     ButtonStage stage(allocator);
-    REQUIRE(stage.Prepare());
-    ButtonModule program(allocator, stage, ButtonProgram);
+    REQUIRE(
+        stage.Prepare(&generated::ReflectionTestFixtures::RegisterModuleTypes, ButtonSchemaText));
+    ButtonModule program(allocator, stage, ButtonProgram, ButtonManifest);
     REQUIRE(program.module != nullptr);
     ButtonBench bench(allocator, stage);
     REQUIRE(bench.Start(program));
@@ -528,14 +426,14 @@ TEST(ScriptEditorButton_RefusesWrongStates) {
     CHECK(bench.Press(panel, MarkId).Succeeded());
     CHECK(inside == 1);
     CHECK(Refused(nested, ErrorCode::Busy));
-    CHECK(bench.Count(panel) == 0);
+    CHECK(CountOf(bench, panel) == 0);
 
     bench.runtime.SetEditMode(ScriptEditMode::Detached);
     CHECK(Refused(bench.Press(panel, ResetId), ErrorCode::WrongContext));
-    CHECK(bench.Count(panel) == 0);
+    CHECK(CountOf(bench, panel) == 0);
     bench.runtime.SetEditMode(ScriptEditMode::None);
     CHECK(bench.Press(panel, ResetId).Succeeded());
-    CHECK(bench.Count(panel) == 10);
+    CHECK(CountOf(bench, panel) == 10);
 
     bench.runtime.SetEditMode(ScriptEditMode::World);
     {
@@ -556,11 +454,12 @@ TEST(ScriptEditorButton_RefusesWrongStates) {
 TEST(ScriptEditorButton_ReloadAddsAndRemoves) {
     SystemAllocator allocator;
     ButtonStage stage(allocator);
-    REQUIRE(stage.Prepare());
-    ButtonModule first(allocator, stage, ReloadV1);
-    ButtonModule body(allocator, stage, ReloadV2);
-    ButtonModule grown(allocator, stage, ReloadV3);
-    ButtonModule shrunk(allocator, stage, ReloadV4);
+    REQUIRE(
+        stage.Prepare(&generated::ReflectionTestFixtures::RegisterModuleTypes, ButtonSchemaText));
+    ButtonModule first(allocator, stage, ReloadV1, ButtonManifest);
+    ButtonModule body(allocator, stage, ReloadV2, ButtonManifest);
+    ButtonModule grown(allocator, stage, ReloadV3, ButtonManifest);
+    ButtonModule shrunk(allocator, stage, ReloadV4, ButtonManifest);
     REQUIRE(first.module != nullptr && body.module != nullptr && grown.module != nullptr &&
             shrunk.module != nullptr);
     ButtonBench bench(allocator, stage);
@@ -568,13 +467,13 @@ TEST(ScriptEditorButton_ReloadAddsAndRemoves) {
     RootRef<ScriptOverrideBase> panel;
     REQUIRE(bench.Make(PanelType, panel));
     CHECK(bench.Press(panel, ResetId).Succeeded());
-    CHECK(bench.Count(panel) == 10);
+    CHECK(CountOf(bench, panel) == 10);
 
     auto report = bench.Reload(body);
     REQUIRE(report || FailWith("reload", bench.reason.View()));
     CHECK(report.Value().typeRevisions == 0);
     CHECK(bench.Press(panel, ResetId).Succeeded());
-    CHECK(bench.Count(panel) == 20);
+    CHECK(CountOf(bench, panel) == 20);
     CHECK(Refused(bench.Press(panel, MarkId), ErrorCode::NotFound));
 
     report = bench.Reload(grown);
@@ -582,7 +481,7 @@ TEST(ScriptEditorButton_ReloadAddsAndRemoves) {
     CHECK(report.Value().typeRevisions == 1);
     CHECK(ButtonsAre(stage.types, PanelType, "Mark,Reset"));
     CHECK(bench.Press(panel, MarkId).Succeeded());
-    CHECK(bench.Count(panel) == 31);
+    CHECK(CountOf(bench, panel) == 31);
 
     report = bench.Reload(shrunk);
     REQUIRE(report || FailWith("reload", bench.reason.View()));
@@ -590,14 +489,15 @@ TEST(ScriptEditorButton_ReloadAddsAndRemoves) {
     CHECK(ButtonsAre(stage.types, PanelType, "Mark"));
     CHECK(Refused(bench.Press(panel, ResetId), ErrorCode::NotFound));
     CHECK(bench.Press(panel, MarkId).Succeeded());
-    CHECK(bench.Count(panel) == 41);
+    CHECK(CountOf(bench, panel) == 41);
 }
 
 // 안정 ID를 아직 발급하지 않은 버튼이 있는 클래스는 사유와 함께 등록을 거부한다.
 TEST(ScriptEditorButton_PendingIdRefused) {
     SystemAllocator allocator;
     ButtonStage stage(allocator);
-    REQUIRE(stage.Prepare());
+    REQUIRE(
+        stage.Prepare(&generated::ReflectionTestFixtures::RegisterModuleTypes, ButtonSchemaText));
     ButtonModule program(allocator, stage, ReloadV1, PendingManifest);
     REQUIRE(program.module != nullptr);
     ButtonBench bench(allocator, stage);

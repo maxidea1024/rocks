@@ -100,6 +100,10 @@ Result<ObjectHandle> World::CreateLevel(StringView name) noexcept {
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
     }
 
+    if (auto allowed = CheckEditorButtonChange("Creating a level"); !allowed) {
+        return Result<ObjectHandle>::Failure(allowed.Error());
+    }
+
     ObjectAccessScope scope(Access());
     auto created = CreateLevelInternal(name, false);
     if (!created || kind_ != WorldKind::Editor) {
@@ -120,6 +124,10 @@ Result<ObjectHandle> World::CreateLevel(StringView name) noexcept {
 }
 
 Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
+    if (auto allowed = CheckEditorButtonChange("Destroying a level"); !allowed) {
+        return allowed;
+    }
+
     // 스크립트 진입 안의 Level 파괴는 아직 지연 규칙이 없다(7.4절 ERD104 — 그 native가 생길 때
     // 정한다).
     if (scriptEntryDepth_ != 0) {

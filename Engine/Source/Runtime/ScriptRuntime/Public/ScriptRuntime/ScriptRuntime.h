@@ -793,6 +793,7 @@ public:
     void SetEditMode(ScriptEditMode mode) noexcept {
         editMode_ = mode;
         session_.SetClockStopped(EditMode());
+        host_.SetWatchesFieldWrites(EditMode());
     }
 
     // SetEditMode로 정한 값이다.

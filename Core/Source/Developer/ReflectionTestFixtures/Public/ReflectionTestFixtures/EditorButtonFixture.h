@@ -19,7 +19,12 @@ public:
     explicit EditorButtonTarget(Allocator&) noexcept {
     }
 
+    using Hook = void (*)(void* context) noexcept;
+
     ROCKS_PROPERTY() int32 presses = 0;
+    // Clear가 도는 동안 부를 시험 hook이다(리플렉션 밖).
+    ROCKS_NATIVE() Hook hook = nullptr;
+    ROCKS_NATIVE() void* hookContext = nullptr;
 
     ROCKS_FUNCTION(EditorButton, ScriptOverridable, DisplayName = "Rebuild Preview",
                    Category = "Preview|Build", Help = "Rebuilds the preview.", DisplayPriority = 2)
@@ -36,6 +41,9 @@ public:
 
     ROCKS_FUNCTION(EditorButton) void Clear() noexcept {
         presses = 0;
+        if (hook != nullptr) {
+            hook(hookContext);
+        }
     }
 
 #if ROCKS_WITH_EDITOR

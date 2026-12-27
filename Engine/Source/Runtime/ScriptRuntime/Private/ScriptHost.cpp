@@ -9,6 +9,7 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Object/ConstructionContext.h>
+#include <Object/EditorScriptScope.h>
 #include <Object/FunctionCall.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRegistryOptions.h>
@@ -2725,6 +2726,11 @@ sparks::VmFaultKind ScriptHost::SetField(sparks::VmHostCall& call, uint64 object
         return sparks::VmFaultKind::None;
     }
 
+    if (const sparks::VmFaultKind refused = NoteEditorWrite(handle);
+        refused != sparks::VmFaultKind::None) {
+        return refused;
+    }
+
     if (binding.computed) {
         return SetComputedField(call, binding, handle);
     }
@@ -2916,7 +2922,9 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
     // host 언어 함수(22절 a-D3)·host 정의 엔진 함수(25장 29.18절 b-D6)는 공급자 함수로 간다.
     if (call.Binding() < bindings_.Size() && bindings_[call.Binding()].language != nullptr) {
         const Binding& language = bindings_[call.Binding()];
-        return language.language(language.provider, language.providerValue, call);
+        const sparks::VmFaultKind fault =
+            language.language(language.provider, language.providerValue, call);
+        return fault != sparks::VmFaultKind::None ? fault : EditorRefusal();
     }
 
     ObserveScope observe(*this, call);
@@ -2970,6 +2978,22 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
         }
     }
 
+    // 편집 호출: 값을 바꿀 수 있는 함수의 대상과 인자 객체를 부르기 전에 알린다(55장 13b-D6).
+    if (!HasFunctionFlag(schema.flags, FunctionFlags::Const) && registry_->ObservesEditorWrites()) {
+        if (!self.IsNull()) {
+            if (const sparks::VmFaultKind refused = NoteEditorWrite(self);
+                refused != sparks::VmFaultKind::None) {
+                return refused;
+            }
+        }
+
+        for (usize index = cursor.ref; index < call.Refs().Size(); ++index) {
+            if (IsAlive(call.Refs()[index])) {
+                EditorScriptScope::NoteMayWrite(*registry_, FromVm(call.Refs()[index]));
+            }
+        }
+    }
+
     // 엔진이 요청 때 거부한 요청(레벨 스크립트 파괴 — LevelScript LD16)은 World 대신 위치마다 한
     // 번 알린다(42장 34.3절 ls3-D2·D3). 오류 값은 그대로 엔진 함수의 결과다.
     RefusedRequestCapture capture;
@@ -2982,7 +3006,30 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
         return invoked;
     }
 
+    if (const sparks::VmFaultKind refused = EditorRefusal(); refused != sparks::VmFaultKind::None) {
+        return refused;
+    }
+
     return WriteFunctionResult(call, binding, invocation);
+}
+
+sparks::VmFaultKind ScriptHost::NoteEditorWrite(ObjectHandle object) noexcept {
+    if (registry_ == nullptr || !registry_->ObservesEditorWrites()) {
+        return sparks::VmFaultKind::None;
+    }
+
+    return EditorScriptScope::NoteWrite(*registry_, object) ? sparks::VmFaultKind::None
+                                                            : sparks::VmFaultKind::EditRefused;
+}
+
+sparks::VmFaultKind ScriptHost::EditorRefusal() const noexcept {
+    return registry_ != nullptr && EditorScriptScope::Failure(*registry_) != ErrorCode::None
+               ? sparks::VmFaultKind::EditRefused
+               : sparks::VmFaultKind::None;
+}
+
+sparks::VmFaultKind ScriptHost::OnFieldWriting(uint64 handle) noexcept {
+    return NoteEditorWrite(FromVm(handle));
 }
 
 void ScriptHost::NoteRefused(sparks::VmHostCall& call, StringView function, ObjectHandle target,
@@ -3032,6 +3079,13 @@ void ScriptHost::OnFault(const sparks::VmFault& fault, uint64 instance) noexcept
         Log::Error(LogSparks,
                    "Sparks code cannot wait or use Launch in an edited world, where game time "
                    "does not advance (the fault below)");
+    }
+
+    if (fault.kind == sparks::VmFaultKind::EditRefused && registry_ != nullptr) {
+        Log::Error(LogSparks,
+                   "Sparks code run by an editor button tried a change that undo cannot restore "
+                   "({Error}, the fault below)",
+                   ErrorCodeName(EditorScriptScope::Failure(*registry_)));
     }
 
     if (instance == 0) {
@@ -3565,9 +3619,14 @@ sparks::VmFaultKind ScriptHost::SetComputedField(sparks::VmHostCall& call, const
         *allocator_, FunctionHandle(Move(owner.Value()), *binding.setter, *binding.setterOps));
     WindowCursor cursor;
     const sparks::VmFaultKind invoked = InvokeFromWindow(call, binding, invocation, object, cursor);
-    if (invoked != sparks::VmFaultKind::None || call.Error() != ErrorCode::None ||
-        !HasFunctionFlag(binding.setter->flags, FunctionFlags::ReturnsResult)) {
+    if (invoked != sparks::VmFaultKind::None || call.Error() != ErrorCode::None) {
         return invoked;
+    }
+
+    if (const sparks::VmFaultKind refused = EditorRefusal();
+        refused != sparks::VmFaultKind::None ||
+        !HasFunctionFlag(binding.setter->flags, FunctionFlags::ReturnsResult)) {
+        return refused;
     }
 
     // setter의 실패는 EI2f1과 같이 나눈다: 메모리 고갈은 실행 실패, 문맥·스레드·종료는 계약 위반,

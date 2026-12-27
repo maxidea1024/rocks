@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 434(2026-12-27): EI13b2를 둘로 나누고 EI13b2a 구현(55.4절 — `EditorWriteObserver`, `EditorScriptScope::NoteWrite`·`RefuseChange`, VM `OnFieldWriting`과 fault `EditRefused`, 기록하는 구간의 World 생성·파괴 거부).
 - 개정 433(2026-12-27): EI13b1 구현(55.4절 — bytecode 형식 26의 버튼 테이블, `TypeEditorMeta::buttons`와 등록 검사, `CollectEditorButtons`·`CallEditorButton`, C++ 지정자 `EditorButton`). 13b-D2의 자리를 `TypeEditorMeta`로 정정(Sparks 클래스도 그 블록을 갖는다).
 - 개정 432(2026-12-27): EI13b 설계(55.4절 — `@editorButton`·`ROCKS_FUNCTION(EditorButton)`, 버튼 정보의 자리, 쓰기 직전에 잡는 실행 취소 기록, 세 단계).
 - 개정 431(2026-12-27): EI13a 구현(55.3절 — `EditorScriptScope`, `ScriptEditMode`, 13a-D7–D11, 리뷰 반영). 편집 World의 session은 시계를 멈춘다. 기다림과 `Launch`는 fault `ClockStopped`이고 fault를 격리에 세지 않는다. 스크립트의 생성은 거부한다.
