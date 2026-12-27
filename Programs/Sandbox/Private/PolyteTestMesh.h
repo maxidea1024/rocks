@@ -23,7 +23,7 @@ class PolyteTestMesh {
 public:
     explicit PolyteTestMesh(rocks::Allocator& allocator) noexcept
         : allocator_(&allocator), encoded_(allocator), tables_(allocator), pageBytes_(allocator),
-          rootPages_(allocator), source_(allocator) {
+          rootPages_(allocator), uvDensities_(allocator), source_(allocator) {
     }
 
     // 위도 rings칸, 경도 slices칸이고 섹션은 하나, 정점 값은 자리와 법선뿐이다.
@@ -58,6 +58,7 @@ private:
     rocks::Array<rocks::uint32> tables_;
     rocks::Array<rocks::uint32> pageBytes_;
     rocks::Array<rocks::uint8> rootPages_;
+    rocks::Array<float> uvDensities_;
     rocks::render::MemoryRenderStreamSource source_;
     rocks::uint32 sectionCount_ = 1;
 };

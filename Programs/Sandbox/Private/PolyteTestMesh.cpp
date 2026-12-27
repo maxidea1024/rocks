@@ -54,7 +54,7 @@ bool PolyteTestMesh::Build(const PolyteTestShape& shape, bool explicitTangents) 
     input.triangleSections = shape.sections.View();
     input.explicitTangents = explicitTangents;
     sectionCount_ = PolyteTestShape::SectionCount;
-    return Encode(input);
+    return shape.MeasureUvDensities(uvDensities_) && Encode(input);
 }
 
 bool PolyteTestMesh::Encode(const PolyteDagInput& input) noexcept {
@@ -86,6 +86,7 @@ render::RenderMeshPolyteDesc PolyteTestMesh::Desc() noexcept {
     desc.tangentBits = encoded_.tangentBits;
     desc.texCoordChannels = encoded_.format.texCoordChannels;
     desc.colors = encoded_.format.colors;
+    desc.uvDensities = uvDensities_.View();
     desc.tables = PolyteWordBytes(tables_.View());
     desc.pageBytes = pageBytes_.View();
     desc.rootPages = rootPages_.View();

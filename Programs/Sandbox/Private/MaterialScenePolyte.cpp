@@ -94,6 +94,12 @@ constexpr uint8 PolyteSceneStencils[PolyteSceneObjects] = {37, 255};
 constexpr uint8 PolyteSceneStencilKept[PolyteSceneObjects] = {37, 16};
 // 그림자가 이보다 많은 픽셀을 어둡게 해야 한다.
 constexpr double MinShadowRatio = 0.05;
+// 변위를 끄면 이보다 많은 픽셀의 법선이 크게 달라야 한다. 대조가 허용하는 OutlierRatio보다 크다.
+constexpr double MinDisplacedRatio = 0.05;
+static_assert(MinDisplacedRatio > OutlierRatio, "a flat image fails the comparison");
+// 변위 그림에서 작은 삼각형의 변 길이(픽셀)다. 그림자 지도는 더 성기게 나눈다.
+constexpr float DisplacedPixels = 1.0f;
+constexpr float DisplacedShadowPixels = 2.0f;
 
 struct ValueSum {
     double total = 0.0;
@@ -187,9 +193,10 @@ uint32 PixelsWritten(const Array<uint8>& image, usize pixels) noexcept {
 }
 
 // WPO 머티리얼을 쓰고 움직이지 않는 그림이다.
-bool HasStillOffsets(PolyteSceneCase scene) noexcept {
-    return scene == PolyteSceneCase::Shadowed || scene == PolyteSceneCase::Editor ||
-           scene == PolyteSceneCase::Cards;
+bool HasStillOffsets(const PolyteSceneRun& run) noexcept {
+    return run.scene == PolyteSceneCase::Shadowed || run.scene == PolyteSceneCase::Editor ||
+           run.scene == PolyteSceneCase::Cards ||
+           (run.scene == PolyteSceneCase::Still && run.meshes == PolyteSceneMeshKind::Displaced);
 }
 
 Vec3d DirectionToLight(const Vec3d& position, const Vec3d& target) noexcept {
@@ -348,6 +355,14 @@ render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
     settings.polyte.enabled = polyte;
     settings.polyte.maxPixelsPerEdge = 0.01f;
     settings.polyte.loadAllPages = !run.streamed;
+    settings.polyte.tessellation = run.tessellation;
+    if (run.meshes == PolyteSceneMeshKind::Displaced) {
+        // 두 값의 곱이 작은 삼각형의 변 길이다.
+        const float pixels =
+            run.scene == PolyteSceneCase::Shadowed ? DisplacedShadowPixels : DisplacedPixels;
+        settings.polyte.dicingRate = pixels / settings.polyte.maxPixelsPerEdge;
+    }
+
     if (run.raster == PolyteSceneRaster::Software) {
         // 모서리가 이만큼 긴 cluster는 없다.
         settings.polyte.minPixelsPerEdgeHardware = 1.0e6f;
@@ -417,9 +432,8 @@ void CheckPolyteScene(const PolyteSceneImages& polyte, const PolyteSceneImages& 
     check(covered > pixels / 8 && edges <= covered * MaxEdgeRatio,
           "scene PY Polyte covers the pixels of the ordinary mesh");
     // 서 있는 그림에서는 WPO 머티리얼만 velocity를 쓴다.
-    check(HasStillOffsets(run.scene)
-              ? moving != 0 && moving < covered
-              : moving == (run.scene == PolyteSceneCase::Moving ? covered : 0u),
+    check(HasStillOffsets(run) ? moving != 0 && moving < covered
+                               : moving == (run.scene == PolyteSceneCase::Moving ? covered : 0u),
           "scene PY only the moving surfaces have a velocity");
     const double count = static_cast<double>(math::Max(covered, 1u));
     for (uint32 index = 0; index < PolyteSceneValueCount; ++index) {
@@ -645,6 +659,36 @@ void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteScen
            covered);
     check(covered != 0 && darker >= covered * MinShadowRatio,
           "scene PY the shadows cover a visible part of the image");
+}
+
+void CheckPolyteSceneDisplacement(const PolyteSceneImages& flat, const PolyteSceneImages& meshes,
+                                  PolyteSceneCheck check) noexcept {
+    const usize pixels =
+        static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y);
+    if (!HasSize(flat, pixels) || !HasSize(meshes, pixels)) {
+        check(false, "scene PY images have the view size");
+        return;
+    }
+
+    const double allowed = ValueRules[static_cast<uint32>(PolyteSceneValue::Normal)].outlier;
+    uint32 covered = 0;
+    uint32 different = 0;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        if (!IsCovered(flat, pixel) || !IsCovered(meshes, pixel)) {
+            continue;
+        }
+
+        ++covered;
+        const double difference =
+            LargestValueDifference(ValueOf(flat, PolyteSceneValue::Normal, pixel),
+                                   ValueOf(meshes, PolyteSceneValue::Normal, pixel));
+        different += difference > allowed ? 1u : 0u;
+    }
+
+    printf("    scene PY displaced: %u of %u pixels differ without tessellation\n", different,
+           covered);
+    check(covered != 0 && different >= covered * MinDisplacedRatio,
+          "scene PY the displacement changes a visible part of the image");
 }
 
 } // namespace sandbox

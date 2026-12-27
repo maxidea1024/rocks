@@ -24,6 +24,25 @@ struct PolyteTestShape {
     // 메시와 Polyte가 같은 값을 읽도록 정점마다 합이 꼭 255인 8 bit 정수다. 거짓이면 할당 실패다.
     bool AddBones() noexcept;
 
+    // coarse의 삼각형마다 변을 parts토막 내고, 섹션 0의 정점을 변위
+    // 식(Docs/Design/Polyte 9.2절)대로 민다: 세 꼭짓점의 위치와 법선을 섞은 자리에서, 섞은
+    // 법선(길이 1로 고치지 않음)을 따라 DisplacementOf만큼 간다. 다른 정점 값은 섞기만 한다. 본의
+    // 영향은 담지 않는다. 변위 머티리얼로 그린 coarse가 이 메시를 보통 머티리얼로 그린 것과 같아야
+    // 한다. 거짓이면 할당 실패다.
+    bool MakeDisplaced(const PolyteTestShape& coarse, rocks::uint32 parts) noexcept;
+
+    // 섹션마다 UV 채널 render::RenderMeshPolyteUvChannels개의 밀도(UV 1이 덮는 cm)를 잰다. 없는
+    // 채널은 0(모름)이다. 거짓이면 할당 실패다.
+    bool MeasureUvDensities(rocks::Array<float>& densities) const noexcept;
+
+    // M_PolyteDisplaced와 M_PolyteDisplacedTexture의 Displacement 값, 크기(cm), 밀지 않는 높이다.
+    // 극, 적도, UV의 이음매에서는 밀지 않는다.
+    static float DisplacementHeight(const rocks::Vec2& uv) noexcept;
+    static constexpr float DisplacementMagnitude = 20.0f;
+    static constexpr float DisplacementCenter = 0.5f;
+    // 가장 멀리 미는 거리(cm)다.
+    static constexpr double DisplacementReach = 10.0;
+
     rocks::uint32 VertexCount() const noexcept {
         return static_cast<rocks::uint32>(positions.Size());
     }

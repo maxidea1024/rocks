@@ -430,6 +430,9 @@ enum class TestMaterial : uint8 {
     PathRoughMetal,
     PathWhite,
     PathRoughGlass,
+    // 장면 PY의 변위 그림(Docs/Design/Polyte 9.9절)이 쓴다.
+    PolyteDisplaced,
+    PolyteDisplacedTexture,
     Count
 };
 
@@ -594,7 +597,9 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_DecalAlphaComposite",
     "/Game/Materials/M_PathRoughMetal",
     "/Game/Materials/M_PathWhite",
-    "/Game/Materials/M_PathRoughGlass"};
+    "/Game/Materials/M_PathRoughGlass",
+    "/Game/Materials/M_PolyteDisplaced",
+    "/Game/Materials/M_PolyteDisplacedTexture"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -635,7 +640,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.25f, 0.5f, 0.75f},  {0.1f, 0.4f, 0.9f},   {0.1f, 0.4f, 0.9f},    {0.25f, 0.5f, 0.75f},
     {0.25f, 0.5f, 0.75f},  {0.5f, 0.25f, 1.0f},  {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1794,10 +1800,12 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator),
           specularProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 144, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 146, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -13216,17 +13224,28 @@ struct PolyteSceneMesh {
     render::RenderVertexStreamDesc streams[7];
     render::RenderMeshSection sections[PolyteTestShape::SectionCount];
     uint32 vertexCount = 0;
-    bool skinned = false;
+    PolyteSceneMeshKind kind = PolyteSceneMeshKind::Static;
     PolyteTestMesh polyte;
 };
 
 bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& handles,
-                         Allocator& allocator, bool explicitTangents, bool skinned,
+                         Allocator& allocator, bool explicitTangents, PolyteSceneMeshKind kind,
                          PolyteSceneMesh& out) noexcept {
+    const bool skinned = kind == PolyteSceneMeshKind::Skinned;
+    const bool displaced = kind == PolyteSceneMeshKind::Displaced;
+    // 변위를 볼 구는 삼각형의 변이 화면에서 16픽셀쯤이라, 나누지 않으면 눈에 띄게 다르다. 가까운
+    // 변은 토막이 8을 넘어 patch를 다시 나누는 길도 지난다.
+    PolyteTestShape coarse(allocator);
     PolyteTestShape shape(allocator);
+    constexpr uint32 DisplacedParts = 8;
+    if (displaced && (!coarse.MakeSphere(16, 32) || !shape.MakeDisplaced(coarse, DisplacedParts))) {
+        return false;
+    }
+
     Array<PolyteSceneVertex> vertices(allocator);
-    if (!shape.MakeSphere(64, 128) || (skinned && !shape.AddBones()) ||
-        !out.polyte.Build(shape, explicitTangents) || !vertices.TryResize(shape.VertexCount())) {
+    if ((!displaced && !shape.MakeSphere(64, 128)) || (skinned && !shape.AddBones()) ||
+        !out.polyte.Build(displaced ? coarse : shape, explicitTangents) ||
+        !vertices.TryResize(shape.VertexCount())) {
         return false;
     }
 
@@ -13291,7 +13310,7 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
                       render::RenderMeshBoneIndicesLocation};
     out.streams[6] = {buffer, offsetof(PolyteSceneVertex, boneWeights), stride,
                       VertexFormat::UByte4Unorm, render::RenderMeshBoneWeightsLocation};
-    out.skinned = skinned;
+    out.kind = kind;
     uint32 firstIndex = 0;
     for (uint32 section = 0; section < PolyteTestShape::SectionCount; ++section) {
         uint32 triangles = 0;
@@ -13306,22 +13325,28 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
     return true;
 }
 
+// drawsPolyte가 참이면 변위로 밀리는 거리를 bounds에 넣지 않는다. 렌더러가 더해야 한다(9.5절).
 render::RenderMeshDesc PolyteSceneMeshDescOf(const PolyteSceneMesh& mesh,
-                                             const render::RenderMeshPolyteDesc& polyte) noexcept {
+                                             const render::RenderMeshPolyteDesc& polyte,
+                                             bool drawsPolyte) noexcept {
+    const bool skinned = mesh.kind == PolyteSceneMeshKind::Skinned;
     render::RenderMeshDesc desc;
     // 영향 둘은 스킨 메시만 가진다.
-    desc.streams = Span<const render::RenderVertexStreamDesc>(mesh.streams, mesh.skinned ? 7u : 5u);
+    desc.streams = Span<const render::RenderVertexStreamDesc>(mesh.streams, skinned ? 7u : 5u);
     desc.indices.buffer = render::RenderBufferRef{mesh.indices.slot};
     desc.indices.format = graphics::IndexFormat::UInt32;
     desc.sections =
         Span<const render::RenderMeshSection>(mesh.sections, PolyteTestShape::SectionCount);
-    const double radius = mesh.skinned ? 100.0 + PolyteScenePoseReach : 100.0;
+    const bool pushed = mesh.kind == PolyteSceneMeshKind::Displaced && !drawsPolyte;
+    const double radius = 100.0 + (skinned  ? PolyteScenePoseReach
+                                   : pushed ? PolyteTestShape::DisplacementReach
+                                            : 0.0);
     desc.bounds.extent = Vec3d(radius, radius, radius);
     desc.bounds.sphereRadius = radius;
     desc.texCoordCount = PolyteTestShape::TexCoordChannels;
     desc.vertexCount = mesh.vertexCount;
     desc.polyte = &polyte;
-    if (mesh.skinned) {
+    if (skinned) {
         desc.boneCount = PolyteTestShape::BoneCount;
         desc.influencesPerVertex = PolyteTestShape::InfluencesPerVertex;
     }
@@ -13330,10 +13355,15 @@ render::RenderMeshDesc PolyteSceneMeshDescOf(const PolyteSceneMesh& mesh,
 }
 
 // 장면 PY의 구 object가 섹션마다 쓰는 머티리얼이다.
-render::RenderMaterialId PolyteSceneMaterial(PolyteSceneCase scene, uint32 object,
-                                             uint32 section) noexcept {
+render::RenderMaterialId PolyteSceneMaterial(PolyteSceneCase scene, PolyteSceneMeshKind meshes,
+                                             uint32 object, uint32 section) noexcept {
     if (object >= PolyteSceneObjects) {
         return EngineDefaultMaterialId;
+    }
+
+    if (meshes == PolyteSceneMeshKind::Displaced && section == 0) {
+        return MaterialIdOf(object == 0 ? TestMaterial::PolyteDisplaced
+                                        : TestMaterial::PolyteDisplacedTexture);
     }
 
     if (scene == PolyteSceneCase::Shadowed || scene == PolyteSceneCase::Editor ||
@@ -13527,7 +13557,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         polyteDescs[index] = meshes[index].polyte.Desc();
         pageCount += meshes[index].polyte.PageCount();
         meshAdds[index].id = render::RenderMeshId{SlotHandle{index, 1}};
-        meshAdds[index].desc = PolyteSceneMeshDescOf(meshes[index], polyteDescs[index]);
+        meshAdds[index].desc = PolyteSceneMeshDescOf(meshes[index], polyteDescs[index], polyte);
         if (cardScene) {
             Check(fields[index].Build(FieldShape::Sphere),
                   "scene PY the distance field of a mesh is built");
@@ -13540,7 +13570,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         render::RenderInstanceAdd& instance = instances[index];
         instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
         instance.desc.mesh = meshAdds[index % PolyteSceneObjects].id;
-        if (run.skinned) {
+        if (run.meshes == PolyteSceneMeshKind::Skinned) {
             instance.desc.kind = render::RenderInstanceKind::SkinnedMesh;
         }
 
@@ -13555,7 +13585,8 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         instance.desc.localToWorld = PolyteSceneTransform(run.scene, index, 0);
         instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
         for (uint32 section = 0; section < PolyteTestShape::SectionCount; ++section) {
-            sectionMaterials[index][section] = PolyteSceneMaterial(run.scene, index, section);
+            sectionMaterials[index][section] =
+                PolyteSceneMaterial(run.scene, run.meshes, index, section);
         }
 
         instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(
@@ -13585,7 +13616,8 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
             packet.editorPicks = Span<const render::EditorPickRequest>(&pick, 1);
         }
 
-        if (run.skinned && (step == 0 || run.scene == PolyteSceneCase::Moving)) {
+        if (run.meshes == PolyteSceneMeshKind::Skinned &&
+            (step == 0 || run.scene == PolyteSceneCase::Moving)) {
             for (uint32 index = 0; index < instanceCount; ++index) {
                 poses[index] = PolyteScenePoseOf(run.scene, index, phase);
                 skinPoses[index].id = instances[index].id;
@@ -13651,9 +13683,12 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                 skipped = layered && outputs[0].layeredSurface.IsNull();
                 const render::RenderViewResult& drawn = renderer.Views()[0];
                 // 숨긴 섹션 하나의 머티리얼은 그리지 않는다.
-                const uint32 materialCount = run.scene == PolyteSceneCase::Still ? 2
-                                             : run.sectionStates                 ? 3
-                                                                                 : 4;
+                // 서 있는 두 구는 머티리얼을 나눠 쓴다. 변위 머티리얼만 구마다 다르다.
+                const bool displaced = run.meshes == PolyteSceneMeshKind::Displaced;
+                const uint32 materialCount = run.scene == PolyteSceneCase::Still
+                                                 ? (displaced ? 3u : 2u)
+                                             : run.sectionStates ? 3u
+                                                                 : 4u;
                 Check(drawn.polyte.candidates.Size() == (polyte ? instanceCount : 0u) &&
                           drawn.polyte.bins.Size() == (polyte ? materialCount : 0u),
                       "scene PY draws the objects the requested way");
@@ -13740,18 +13775,18 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     return close(ok && finished);
 }
 
-                // 장면 PY(Polyte 셰이딩 — Docs/Design/Polyte 6.2.3절, 6.1.2절, 8.9절)의 그림 가운데 skinned가 같은
-// 것을 모두 대조한다.
+// 장면 PY(Polyte 셰이딩 — Docs/Design/Polyte 6.2.3절, 6.1.2절, 8.9절, 9.9절)의 그림 가운데 메시
+// 종류가 kind인 것을 모두 대조한다.
 void RunPolyteScene(graphics::Device& device, Allocator& allocator,
                     render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                     render::ShaderSet& projectShaders, const render::SharedConstantSlotTable& slots,
-                    LoadedContent& content, bool skinned,
+                    LoadedContent& content, PolyteSceneMeshKind kind,
                     Array<render::RenderHandle>& removals) noexcept {
     PolyteSceneMesh meshes[PolyteSceneObjects] = {PolyteSceneMesh(allocator),
                                                   PolyteSceneMesh(allocator)};
     bool built = true;
     for (uint32 index = 0; built && index < PolyteSceneObjects; ++index) {
-        built = MakePolyteSceneMesh(device, handles, allocator, index == 0, skinned, meshes[index]);
+        built = MakePolyteSceneMesh(device, handles, allocator, index == 0, kind, meshes[index]);
     }
 
     Check(built, "the scene PY meshes are built");
@@ -13760,7 +13795,7 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
             break;
         }
 
-        if (run.skinned != skinned) {
+        if (run.meshes != kind) {
             continue;
         }
 
@@ -13781,6 +13816,17 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
                 CheckPolyteSceneEditor(polyte, ordinary, run, &Check);
             } else if (run.scene == PolyteSceneCase::Cards) {
                 CheckPolyteSceneCards(polyte, ordinary, &Check);
+            }
+        }
+
+        if (drawn && !skipped && run.scene == PolyteSceneCase::Still &&
+            kind == PolyteSceneMeshKind::Displaced) {
+            PolyteSceneRun flatRun = run;
+            flatRun.tessellation = false;
+            PolyteSceneImages flat(allocator);
+            if (DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                content, meshes, flatRun, true, true, removals, flat, skipped)) {
+                CheckPolyteSceneDisplacement(flat, ordinary, &Check);
             }
         }
 
@@ -33290,13 +33336,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
 #if SANDBOX_POLYTE_BUILD
-                // 장면 PY(Polyte 셰이딩 — Docs/Design/Polyte 6.2.3절)와 그 스킨 그림(8.9절).
+                // 장면 PY(Polyte 셰이딩 — Docs/Design/Polyte 6.2.3절)와 그 스킨 그림(8.9절), 변위
+                // 그림(9.9절).
                 if (MaterialSceneSelected("PY")) {
-                    constexpr bool PolyteMeshKinds[] = {false, true};
-                    for (const bool skinned : PolyteMeshKinds) {
+                    constexpr PolyteSceneMeshKind PolyteMeshKinds[] = {
+                        PolyteSceneMeshKind::Static, PolyteSceneMeshKind::Skinned,
+                        PolyteSceneMeshKind::Displaced};
+                    for (const PolyteSceneMeshKind kind : PolyteMeshKinds) {
                         RunPolyteScene(device, allocator, handles, *resources.Shaders(),
                                        *resources.ProjectShaders(),
-                                       cooked.Host().SharedConstantSlots(), content, skinned,
+                                       cooked.Host().SharedConstantSlots(), content, kind,
                                        removals);
                     }
                 }

@@ -160,8 +160,11 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 - 변위 식(CPU): fade, 그림자의 최소 변위, 여섯 점 껍질이 밀린 점을 모두 담는다.
 - Newton 역변환(CPU와 셰이더): 임의의 삼각형과 법선에서 `b`와 `t`가 되돌아온다.
 - 컴파일러: 핀이 비었거나 기능이 꺼지면 함수와 매크로가 없다. 켜지면 `Polyte` 판의 래스터, velocity, 그림자, 목록 셰이더가 있다. 다른 정점 입력의 셰이더는 원문이 그대로다.
-- Sandbox: patch 목록을 CPU 참조와 비교한다. 닫힌 구를 밀어 그린 영상에 구멍이 없다.
-- 장면 PY: 상수 변위로 부푼 구가 같은 크기의 구와 같다. 텍스처 변위는 CPU로 민 자리의 깊이와 비교한다. 그림자와 custom depth도 본다.
+- 장면 PY의 변위 그림: 성긴 구(위도 16칸, 경도 32칸)의 위 반구를 변위 머티리얼로 그린다. 비교할 보통 메시는 같은 구의 삼각형마다 변을 여덟 토막 내고 9.2절의 식대로 CPU에서 민 것이다(`PolyteTestShape::MakeDisplaced`). 셰이더와 나누는 방법이 다르므로 변위 식, 나누기, 역변환을 모두 따로 확인한다.
+  - 왼쪽 구는 마스크와 식으로 만든 높이(`M_PolyteDisplaced`), 오른쪽 구는 뒤집힌 변환, WPO, 텍스처 높이(`M_PolyteDisplacedTexture`)다. 높이는 극과 적도에서 중립이라 밀지 않는 아래 반구와 붙는다.
+  - 서 있는 그림, 움직이는 그림(GBuffer와 다층 저장), 그림자, 편집(custom depth, 집기, 선택)을 대조한다. 가장자리 픽셀의 한도가 구멍도 잡는다.
+  - 변위를 끈 그림이 보통 메시와 뚜렷이 다른지도 본다. 그래야 위의 대조가 변위를 본다.
+  - 스킨 메시의 변위는 이 장면에 없다. 나눈 정점의 스킨은 세 꼭짓점의 스킨을 섞은 것과 달라, 보통 메시가 기준이 되지 못한다.
 
 ## 9.10 단계
 
@@ -171,5 +174,5 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 | PY12b(끝) | 격자, factor, 역변환의 공용 식(`Polyte/PolyteTessellation.rsh`, `Polyte/PolyteDisplacement.rsh`, `Shared/PolyteTessellationLayout.h`)과 CPU 참조(`Renderer/PolyteTessellationReference`), 변위 표의 한 줄(`Renderer/PolyteDisplacement`), 시험(`PolyteTessellationTests.cpp`, probe 표 `Polyte.Tessellation`) |
 | PY12c(끝) | `PolyteTessellateGpu`, 변위 표, 경계 상자, UV 밀도, 메인 view와 깊이 전용 목록(그림자, custom depth, 집기, 선택)의 래스터 |
 | PY12d(끝) | 셰이딩, velocity |
-| PY12e | 자가 검사 장면과 Sandbox 비교 |
+| PY12e(코드 끝, 실행 전) | 장면 PY의 변위 그림(9.9절), 시험 콘텐츠(`TestContent/Sources/Polyte`) |
 | PY12f | 빌드할 때 굽는 변위 |
