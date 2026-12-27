@@ -28,6 +28,7 @@
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshAnimationInputs.h"
 #include "SkeletalMeshAnimationSource.h"
 #include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshInertialPose.h"
@@ -567,8 +568,9 @@ Result<void> SkeletalMeshComponent::EvaluateAnimationGraph(const SkinnedMeshShar
                                                            const RequiredBones& required,
                                                            bool isQuery, Span<Transform3f> local,
                                                            CurveSet& curves) noexcept {
-    return graphPlayback_->Evaluate(required, MakeGraphEvaluation(mesh, required, isQuery), local,
-                                    curves);
+    AnimationGraphEvaluation options = MakeGraphEvaluation(mesh, required, isQuery);
+    CollectAnimationInputs(*this, graphPlayback_->Instance(), options.inputs);
+    return graphPlayback_->Evaluate(required, options, local, curves);
 }
 
 AnimationGraphEvaluation SkeletalMeshComponent::MakeGraphEvaluation(const SkinnedMeshShared& mesh,

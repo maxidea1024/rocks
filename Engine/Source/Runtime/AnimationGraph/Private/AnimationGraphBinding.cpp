@@ -195,7 +195,8 @@ Result<void> AnimationGraphBinding::BindNodes(const AnimationGraphMesh& mesh) no
     for (const AnimationPoseNode& pose : program.Poses()) {
         const AnimationPoseFunctions& functions = program.PoseFunctions(pose);
         if (functions.bind != nullptr) {
-            AnimationBindContext context(mesh, boundNodes_, warnings_, slots_);
+            AnimationBindContext context(mesh, boundNodes_, warnings_, slots_,
+                                         data_->nodeAssets.View());
             if (auto bound = functions.bind(context, pose.settings, warnings_.GetAllocator(),
                                             shared_.At(pose.sharedOffset));
                 !bound) {

@@ -50,6 +50,10 @@
 | IKD10 | 솔버 종류는 `IkSolverDefinition`을 상속한 클래스이고 에셋의 하위 객체로 저장한다 | 다른 모듈이 등록표 없이 솔버를 더한다. 편집기의 하위 객체 추가와 세부 패널을 그대로 쓴다. EQS의 시험과 SmartObject의 행동이 같은 방식이다. UE는 struct에 가상 함수를 두지만 Rocks의 struct는 가상 함수를 갖지 않는다 |
 | IKD11 | 에셋은 풀이에 쓰지 않는다. 불변 사본(`IkRigTemplate`)을 만들어 쓴다 | 에셋 객체는 한 스레드의 것이고 풀이는 여러 스레드에서 돈다. 편집기에서 에셋을 고치는 동안에도 앞의 사본으로 돈다 |
 | IKD12 | 에셋의 목표에는 이름과 본만 적는다. 비율은 값을 주는 쪽(노드의 핀, 게임)이 적는다 | 값을 주지 않은 목표는 본의 자리에 머물고, 준 값은 자기 비율을 갖는다. UE처럼 에셋에도 비율을 두면 바꿔도 달라지는 것이 없는 칸이 된다 |
+| IKD13 | 노드와 컴포넌트는 모듈 `IkRigAnimation`에 둔다. `IkRig`는 그대로 World와 그래프를 모른다 | 포즈 리타깃과 도구가 `IkRig`만 쓴다. 명령 줄 도구가 화면 쪽 모듈을 끌어오지 않는다 |
+| IKD14 | `IkGoal`은 `IkRig`에 둔다. 컴포넌트는 그래프가 모르는 타입으로 노드에 준다 | 그래프에 타입으로 찾는 입력이 생겨(AnimationGraph 22.2절) 목표의 타입을 옮길 까닭이 없다 |
+| IKD15 | 핀으로 줄 목표는 노드의 속성에 이름으로 적는다. rig의 목표를 저절로 펼치지 않는다 | 속성만 보고 핀이 정해져야 에셋을 열지 않고 컴파일하고 읽는다. 편집기가 rig의 목표에서 골라 더하게 한다 |
+| IKD16 | 게임이 준 목표가 rig에 없는 이름이면 알리지 않는다. 핀에 적은 이름이 없으면 알린다 | 한 Actor에 rig가 여럿이면 다른 rig의 목표가 늘 섞여 들어온다. 디버그 표시에서 쓰이지 않은 목표를 볼 수 있다 |
 
 ## 1.4 단계
 
@@ -58,7 +62,7 @@
 | IK1 | 모듈 `IkRig`. `IkPose`, 목표와 섞기, 솔버 다섯(3장). World와 에셋 없이 시험한다 | — |
 | IK2 | 전신 솔버(4장) | IK1 |
 | IK3 | 에셋 `IkRig`, 검증, `IkRigTemplate`, `IkRigBinding`, `IkRigRunner` | IK2 |
-| IK4 | 그래프 노드, 목표 전달, `IkRigComponent`, Sparks, 디버그 표시 | IK3, 애니메이션 그래프 push |
+| IK4 | 그래프의 확장 자리([22장](../AnimationGraph/22-ExtensionDetail.ko.md) — IK4a), 노드(IK4b), `IkRigComponent`·Sparks·디버그 표시(IK4c) | IK3 |
 | IK5 | 성능 측정 | IK4 |
 | IK6 | 편집기: 목표를 끌어 바로 결과를 보고, 솔버와 본 설정을 고친다 | IK4, Strata의 에셋 미리 보기 |
 | IK7 | UE `UIKRigDefinition` 가져오기 | IK3, [메시 교환](../MeshUnrealExchange/README.ko.md) |

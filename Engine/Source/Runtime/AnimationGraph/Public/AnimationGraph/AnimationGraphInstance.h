@@ -187,6 +187,10 @@ public:
     // 참이면 그래프를 시작할 때부터 지난 pose를 기억한다.
     bool UsesComponentInertia() const noexcept;
 
+    // 평가할 때 컴포넌트가 준 값(AnimationGraphEvaluation::inputs)을 읽는 노드가 있는지다. 부르는
+    // 그래프와 지금 끼운 레이어도 본다.
+    bool UsesInputs() const noexcept;
+
     // 이 그래프나 부르는 그래프에 slot의 컴포지션을 보이는 노드가 있는지다.
     bool ShowsSlot(Name slot) const noexcept;
 

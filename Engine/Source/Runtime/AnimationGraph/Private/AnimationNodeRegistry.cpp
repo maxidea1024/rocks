@@ -1,6 +1,7 @@
 #include "Nodes/BuiltInAnimationNodes.h"
 
 #include <AnimationGraph/AnimationNodeRegistry.h>
+#include <AnimationGraph/AnimationReferenceSink.h>
 #include <Base/Checked.h>
 #include <Core/Assert.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -166,6 +167,33 @@ bool IsValueStateValid(const AnimationNodeType& type) noexcept {
                                          type.placement == AnimationNodePlacement::PoseInputs));
 }
 
+// 칸이 모두 채워졌고 속성에 있는지다. 필드의 타입은 읽을 때 본다.
+bool AreAssetFieldsValid(const AnimationNodeType& type) noexcept {
+    for (const AnimationNodeAssetField& field : type.assetFields) {
+        if (type.properties == nullptr || field.assetType == nullptr || field.read == nullptr) {
+            return false;
+        }
+
+        bool exists = false;
+        for (const FieldSchema& each : type.properties().fields) {
+            exists = exists || StringView(each.name.Data(), each.name.Size()) == field.field;
+        }
+
+        if (!exists) {
+            return false;
+        }
+
+        for (const AnimationNodeAssetField& other : type.assetFields) {
+            if (other.assetType != nullptr && other.assetType() == field.assetType() &&
+                other.read != field.read) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 bool IsNodeTypeValid(const AnimationNodeType& type) noexcept {
     const bool hasProperties = type.properties != nullptr;
     const bool hasSettings = type.settingsSize != 0;
@@ -182,6 +210,10 @@ bool IsNodeTypeValid(const AnimationNodeType& type) noexcept {
     if (hasSettings != (type.readSettings != nullptr) ||
         !IsNodeDataValid(type.settingsSize, type.settingsAlign) ||
         !IsPoseValid(type.kind, type.pose) || !HasPoseSettings(type) || !IsValueStateValid(type)) {
+        return false;
+    }
+
+    if (!AreAssetFieldsValid(type) || (type.usesInputs && type.kind != AnimationNodeKind::Pose)) {
         return false;
     }
 
@@ -215,6 +247,25 @@ Result<void> AnimationNodePinList::Add(const AnimationNodePin& pin) noexcept {
     return pins_.TryPushBack(pin);
 }
 
+Result<StringView> AnimationNodePinList::JoinText(StringView first, StringView second) noexcept {
+    using Joined = Result<StringView>;
+    Array<char> text(texts_.GetAllocator());
+    if (auto added = text.TryAppend(Span<const char>(first.Data(), first.ByteCount())); !added) {
+        return Joined::Failure(added.Error());
+    }
+
+    if (auto added = text.TryAppend(Span<const char>(second.Data(), second.ByteCount())); !added) {
+        return Joined::Failure(added.Error());
+    }
+
+    if (auto added = texts_.TryPushBack(Move(text)); !added) {
+        return Joined::Failure(added.Error());
+    }
+
+    const Array<char>& kept = texts_[texts_.Size() - 1];
+    return Joined::Success(StringView(kept.Data(), kept.Size()));
+}
+
 Result<uint64> AnimationNodeRegistry::Register(const AnimationNodeType& type,
                                                ModuleLease lease) noexcept {
     if (type.kind != AnimationNodeKind::Value && type.kind != AnimationNodeKind::Pose) {
@@ -228,6 +279,14 @@ Result<uint64> AnimationNodeRegistry::Add(const AnimationNodeType& type,
                                           ModuleLease lease) noexcept {
     if (!IsNodeTypeValid(type)) {
         return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 에셋 하나의 실행 자료는 하나다. 노드마다 다르게 읽을 수 없다.
+    for (const AnimationNodeAssetField& field : type.assetFields) {
+        const AnimationNodeAssetField* const existing = FindAssetField(field.assetType());
+        if (existing != nullptr && existing->read != field.read) {
+            return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     AnimationNodePinList pins(nodes_.GetAllocator());
@@ -276,6 +335,19 @@ Result<void> AnimationNodeRegistry::Unregister(uint64 id) noexcept {
     }
 
     return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+const AnimationNodeAssetField*
+AnimationNodeRegistry::FindAssetField(TypeId assetType) const noexcept {
+    for (const RegisteredAnimationNode& node : nodes_) {
+        for (const AnimationNodeAssetField& field : node.type.assetFields) {
+            if (field.assetType() == assetType) {
+                return &field;
+            }
+        }
+    }
+
+    return nullptr;
 }
 
 const RegisteredAnimationNode* AnimationNodeRegistry::Find(StringView key) const noexcept {
@@ -357,6 +429,29 @@ Result<nodegraph::NodePropertyReader> OpenAnimationNodeProperties(const Animatio
     }
 
     return nodegraph::NodePropertyReader::Open(allocator, bytes, schema);
+}
+
+Result<void> CollectAnimationNodeReferences(const AnimationNodeType& type,
+                                            nodegraph::NodePropertyReader& properties,
+                                            AnimationReferenceSink& references) noexcept {
+    if (type.collectReferences != nullptr) {
+        if (auto collected = type.collectReferences(properties, references); !collected) {
+            return collected;
+        }
+    }
+
+    for (const AnimationNodeAssetField& field : type.assetFields) {
+        auto asset = properties.ReadGuid(field.field, Guid{});
+        if (!asset) {
+            return Result<void>::Failure(asset.Error());
+        }
+
+        if (auto added = references.Add(AnimationReferenceKind::NodeAsset, asset.Value()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> CollectAnimationNodePins(const AnimationNodeType& type,

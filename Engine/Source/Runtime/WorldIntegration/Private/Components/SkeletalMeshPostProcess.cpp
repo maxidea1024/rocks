@@ -1,5 +1,6 @@
 #include "SkeletalMeshPostProcess.h"
 
+#include "SkeletalMeshAnimationInputs.h"
 #include "SkeletalMeshAnimationSource.h"
 #include "SkinnedMeshNameText.h"
 
@@ -553,6 +554,7 @@ void SkeletalMeshComponent::ApplyPostProcess(const SkinnedMeshShared& mesh) noex
         AnimationGraphEvaluation options = MakeGraphEvaluation(mesh, clipRequired_, IsQuery);
         options.input.local = post.inputLocal.View();
         options.input.curves = &post.inputCurves;
+        CollectAnimationInputs(*this, post.playback.Instance(), options.inputs);
         applied = post.playback.Evaluate(clipRequired_, options, clipLocal_.View(), clipCurves_);
     }
 
@@ -572,6 +574,7 @@ Result<void> SkeletalMeshComponent::QueryPostProcess(const SkinnedMeshShared& me
     constexpr bool IsQuery = true;
     AnimationGraphEvaluation options = MakeGraphEvaluation(mesh, required, IsQuery);
     options.input.local = local;
+    CollectAnimationInputs(*this, postProcess_->playback.Instance(), options.inputs);
     return postProcess_->playback.Evaluate(required, options, local, curves);
 }
 

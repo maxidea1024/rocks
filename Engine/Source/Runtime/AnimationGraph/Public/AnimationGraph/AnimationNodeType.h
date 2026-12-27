@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AnimationGraph/AnimationNodeAssetField.h>
 #include <AnimationGraph/AnimationNodePin.h>
 #include <AnimationGraph/AnimationPoseFunctions.h>
 #include <AnimationGraph/AnimationPoseSpace.h>
@@ -173,7 +174,14 @@ struct AnimationNodeType {
     uint32 settingsSize = 0;
     uint32 settingsAlign = 1;
     AnimationReadSettingsFn readSettings = nullptr;
+    // 엔진이 아는 종류(클립, 블렌드, 커브, 그래프)의 에셋을 알린다.
     AnimationCollectReferencesFn collectReferences = nullptr;
+    // 다른 모듈의 에셋을 고르는 칸이다. properties가 있어야 쓸 수 있다. collectReferences에서 따로
+    // 알리지 않는다.
+    Span<const AnimationNodeAssetField> assetFields;
+    // 참이면 평가하기 전에 컴포넌트가 준 값을 모은다(AnimationGraphEvaluation::inputs). Pose에만
+    // 쓴다.
+    bool usesInputs = false;
     // Pose에만 쓴다. 입력으로 받는 자세와 내는 자세의 종류다. Asset이면 collectReferences가
     // 클립이나 블렌드를 하나 이상 알려야 하고, 모두 같은 종류의 자세여야 한다.
     AnimationPoseRule poseRule = AnimationPoseRule::Pose;
