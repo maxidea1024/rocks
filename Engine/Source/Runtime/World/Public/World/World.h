@@ -2359,16 +2359,12 @@ public:
         return isDedicatedServer_;
     }
 
-    void SetDedicatedServer(bool value) noexcept {
-        isDedicatedServer_ = value;
-    }
+    void SetDedicatedServer(bool value) noexcept;
 
     // 이 World가 게임 결과를 정하는 쪽(서버, 단독 실행)인지다(Docs/Design/EngineRuntime 44.9절).
     // 만들 때 정하고(WorldDesc::hasAuthority — 기본은 참), GameInstance는 NetMode가 Client면
     // 거짓으로 만든다. 객체를 두고 물을 때는 Actor::HasAuthority를 쓴다.
-    void SetHasAuthority(bool authority) noexcept {
-        hasAuthority_ = authority;
-    }
+    void SetHasAuthority(bool authority) noexcept;
 
     bool HasAuthority() const noexcept {
         return hasAuthority_;
@@ -4236,9 +4232,12 @@ private:
     // AddComponent·SpawnActor 공용, Docs/Design/Prefab 10.7절). Actor 레코드가 있어야 하고 그 목록
     // 용량은 호출자가 확보했다. 색인 할당 실패(OutOfMemory)면 아무것도 바꾸지 않는다.
     Result<void> RecordComponent(ObjectHandle actor, ObjectHandle component) noexcept;
-    // object의 클래스에 Actor(actor가 참)나 Component 자신의 것 말고 복제 필드가 있는지 타입에서
-    // 본다.
-    bool HasOwnNetFields(ObjectHandle object, bool actor) noexcept;
+    // object의 클래스에 Actor(actor가 참)나 Component 자신의 것 말고 복제 필드나 RPC가 있는지
+    // 타입에서 본다.
+    bool HasOwnNetMembers(ObjectHandle object, bool actor) noexcept;
+    // 네트워크가 열리지 않은 동안 RPC가 어디로 갈지 Registry에 알린다(Docs/Design/GameNetworking
+    // 8.11절). 역할이 바뀔 때마다 부른다.
+    void ApplyRpcWorld() noexcept;
     // 장부에 넣은 Actor의 복제 표시를 정한다(장부에 이미 있는 Component까지).
     void NoteActorNetClass(ObjectHandle actor) noexcept;
     // Component 하나를 목록에서 뺀 Actor의 netBundle을 다시 정한다.
@@ -4475,10 +4474,10 @@ private:
     WorldStreamingMode streamingMode_ = WorldStreamingMode::BySources;
     bool isDedicatedServer_ = false;
     bool hasAuthority_ = true;
-    // Actor와 Component 자신의 복제 필드 수다(HasOwnNetFields가 처음 쓸 때 정한다).
-    static constexpr uint32 UnknownNetFields = NumericLimits<uint32>::Max();
-    uint32 actorNetFields_ = UnknownNetFields;
-    uint32 componentNetFields_ = UnknownNetFields;
+    // Actor와 Component 자신의 복제 필드와 RPC를 더한 수다(HasOwnNetMembers가 처음 쓸 때 정한다).
+    static constexpr uint32 UnknownNetMembers = NumericLimits<uint32>::Max();
+    uint32 actorNetMembers_ = UnknownNetMembers;
+    uint32 componentNetMembers_ = UnknownNetMembers;
     StreamingBlocker streamingBlocker_ = nullptr;
     void* streamingBlockerOwner_ = nullptr;
     Optional<StreamingBlockScope> requestedStreamingBlock_;
