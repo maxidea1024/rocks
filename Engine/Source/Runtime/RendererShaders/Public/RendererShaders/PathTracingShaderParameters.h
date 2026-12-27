@@ -105,6 +105,19 @@ struct alignas(16) PathTracingConstants {
     shader::ShaderFloat4 pathTracingAdaptive;
 };
 
+// 구름 머티리얼의 CS 셋(PathTracing/PathTracingCloud.rsf)이 받는 상수다. 그 CS의 root 상수는
+// MeshDraw라서 PathTracingConstants의 값을 이름이 같은 칸으로 다시 준다. pathTracingCloudMapping =
+// (구름 맵의 칸마다 머티리얼을 재는 횟수, 다중 산란의 옥타브 수(첫 산란 포함), 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "PathTracingCloud")
+struct alignas(16) PathTracingCloudConstants {
+    shader::ShaderUint4 pathTracingCloudControl;
+    shader::ShaderUint4 pathTracingCloudState;
+    shader::ShaderFloat4 pathTracingCloudScale;
+    shader::ShaderUint4 pathTracingCloudSky;
+    shader::ShaderFloat4 pathTracingCloudAdaptive;
+    shader::ShaderUint4 pathTracingCloudMapping;
+};
+
 // 쌓은 그림을 장면 색과 깊이에 합치는 PS의 자원이다(엔진 타입 PathTracingCompositePixel). 밝기는
 // pathTracingRadiance(잡음을 없앤 그림이 없으면 pathTracingColor와 같다), 덮인 비율은
 // pathTracingColor의 것이다.

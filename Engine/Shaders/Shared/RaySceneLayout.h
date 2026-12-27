@@ -279,21 +279,29 @@ ROCKS_RAY_SCENE_CONSTANT PathTracingGuides = 8192u;
 // 거친 반사와 유리가 잃는 빛을 돌려준다(12.6절).
 ROCKS_RAY_SCENE_CONSTANT PathTracingConservesEnergy = 16384u;
 // 경로 안에서 적분하는 볼륨이다(13장): 안개, 대기, 이질 볼륨의 격자. 투과율은 식으로 구하고(아니면 걸으며 어림한다), 행성의 땅은 카메라에서도
-// 보인다. PathTracingVolumeMask는 볼륨 모두다.
+// 보인다. 구름은 대기와 함께만 있고 머티리얼 CS(PathTracing/PathTracingCloud.rsf)가 걷는다. PathTracingVolumeMask는 볼륨 모두다.
 ROCKS_RAY_SCENE_CONSTANT PathTracingFog = 32768u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingAtmosphere = 65536u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingHeterogeneous = 524288u;
-ROCKS_RAY_SCENE_CONSTANT PathTracingVolumeMask = 622592u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingClouds = 1048576u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingVolumeMask = 1671168u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingAnalyticTransmittance = 131072u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingShowsGround = 262144u;
 // 볼륨 자료의 줄(float4)이다: 안개, 대기, 대기 광원 둘의 원반(PathTracing/PathTracingFog.rsh, PathTracingAtmosphere.rsh),
-// 이질 볼륨의 격자(PathTracingVoxelGrid.rsh).
+// 이질 볼륨의 격자(PathTracingVoxelGrid.rsh), 구름(PathTracingCloudMap.rsh).
 ROCKS_RAY_SCENE_CONSTANT PathVolumeFogRow = 0u;
 ROCKS_RAY_SCENE_CONSTANT PathVolumeAtmosphereRow = 4u;
 ROCKS_RAY_SCENE_CONSTANT PathVolumeDiscRow = 12u;
 ROCKS_RAY_SCENE_CONSTANT PathVolumeDiscs = 2u;
 ROCKS_RAY_SCENE_CONSTANT PathVolumeGridRow = 16u;
-ROCKS_RAY_SCENE_CONSTANT PathVolumeRows = 19u;
+ROCKS_RAY_SCENE_CONSTANT PathVolumeCloudRow = 19u;
+ROCKS_RAY_SCENE_CONSTANT PathVolumeRows = 24u;
+// 구름 맵의 칸 하나다: 가장 큰 소멸(1/cm)과, 구름이 있는 높이(km, 카메라에서 위쪽으로 잰다)의 시작과 끝이다.
+ROCKS_RAY_SCENE_CONSTANT PathCloudMapBytes = 12u;
+// 구름에 가릴 수 있는 빛의 기록이다(PathTracing/PathTracingCloudRay.rsh, 13.9절): 방향, 거리, 빛 rgb, 소멸 배수. 광선마다 둘이고
+// 모든 빛과 안내의 뒤에 온다.
+ROCKS_RAY_SCENE_CONSTANT PathCloudRayBytes = 24u;
+ROCKS_RAY_SCENE_CONSTANT PathCloudRays = 2u;
 // 광선의 매질 칸이 볼륨에서 산란한 위상 함수를 담았다는 표시다(13.2절). 매질의 넷째 word에서 쓰지 않는 bit다.
 ROCKS_RAY_SCENE_CONSTANT PathMediumHoldsPhase = 2147483648u;
 // 거친 유리의 알베도 테이블이다(12.6절, PathTracing/PathTracingEnergy.rsh). 축마다 이만큼이고, 굴절률의 층들 뒤에 반사만의 층이
@@ -322,8 +330,8 @@ ROCKS_SHADER_STATIC_ASSERT(RayHitPlaceLit == 1u << (2u * RayHitPlaceNormalBits),
 ROCKS_SHADER_STATIC_ASSERT((RayPathScatterMask << RayPathScatterShift) < (1u << RayPathBounceShift),
                            "the scatter kind of a path ends below its bounces");
 ROCKS_SHADER_STATIC_ASSERT(PathTracingVolumeMask ==
-                               (PathTracingFog | PathTracingAtmosphere | PathTracingHeterogeneous),
-                           "the volumes of a path are the fog, the atmosphere and the voxel grid");
+                               (PathTracingFog | PathTracingAtmosphere | PathTracingHeterogeneous | PathTracingClouds),
+                           "the volumes of a path are the fog, the atmosphere, the voxel grid and the clouds");
 ROCKS_SHADER_STATIC_ASSERT(PathGlassEnergyCells ==
                                PathGlassEnergySide * PathGlassEnergySide * (PathGlassEnergySide + 1u),
                            "the glass energy table has one layer per ior and one for reflection alone");

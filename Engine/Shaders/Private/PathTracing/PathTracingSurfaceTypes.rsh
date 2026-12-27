@@ -63,6 +63,8 @@ struct PathSurface {
     bool transmits;
     // 그림자 광선이 안개와 대기를 지난다(유리나 물 안이 아니다). 비추는 pass가 채운다.
     bool seesVolumes;
+    // 이 자리에 닿은 경로가 구름을 본다(13.9절). 비추는 pass가 채운다.
+    bool seesClouds;
     // Raster의 직접광 식이 읽는 값이다. 보통 표면과 머리카락만 채운다.
     ShadingParameters shading;
     SubsurfaceProfileLobes profileLobes;

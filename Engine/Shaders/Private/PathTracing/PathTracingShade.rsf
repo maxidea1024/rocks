@@ -10,6 +10,7 @@
 // 비춘다(12.5절).
 // 거친 반사와 유리가 잃는 빛은 켰을 때만 돌려준다(12.6절).
 // 안개와 대기에서 산란한 자리는 매질과 같고, 그림자 광선은 볼륨을 지난 만큼 줄어든다(13.5절).
+// 구름에 가릴 수 있는 빛은 더하지 않고 기록한다. 구름 머티리얼의 CS가 가린 뒤에 더한다(13.9절).
 // view가 고른 몫만 더한다(11.2절): 산란하기 전의 히트에서는 직접광을 lobe마다 켜고 끄고, 처음 산란한 lobe의 간접광이
 // 꺼져 있으면 경로를 끝낸다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -43,6 +44,7 @@
 #include "/Engine/Private/Layered/LayeredSlabParameters.rsh"
 
 #include "/Engine/Private/PathTracing/PathTracingCommon.rsh"
+#include "/Engine/Private/PathTracing/PathTracingCloudRay.rsh"
 #include "/Engine/Private/PathTracing/PathTracingGuides.rsh"
 #include "/Engine/Private/PathTracing/PathTracingLights.rsh"
 #include "/Engine/Private/PathTracing/PathTracingSky.rsh"
@@ -215,10 +217,36 @@ float3 PathLightSeen(uint slot, PathSurface surface, RayHitPlace place, ForwardL
     return seen;
 }
 
+// 광원에서 온 빛이다. 구름에 가릴 수 있는 것은 clouded에 담고 나머지만 light에 더한다. clouded.light에는 경로의 무게가 없다.
+struct PathLit {
+    float3 light;
+    PathCloudLight clouded;
+};
+
+PathLit NoPathLit() {
+    PathLit lit;
+    lit.light = float3(0.0, 0.0, 0.0);
+    lit.clouded = NoPathCloudLight();
+    return lit;
+}
+
+// 이 광원의 빛을 구름이 가릴 수 있는가다. 볼륨에서 산란한 자리는 모든 광원이 가리고, 표면은 구름 그림자를 드리우는 광원만 가린다.
+bool PathLightCloudShadowed(uint lightIndex, ForwardLight light, PathSurface surface) {
+    bool shadowed = false;
+    if (surface.seesClouds) {
+        const float2 casters = asfloat(pathTracingVolumes.Load2((PathVolumeCloudRow + 4u) * 16u));
+        shadowed = ScattersInMedium(surface)
+                       ? light.castsVolumetricShadow && surface.phase.cloudShadow > 0.0
+                       : light.castsShadows && any(casters == float(lightIndex));
+    }
+
+    return shadowed;
+}
+
 // 광원 하나를 골라 그 면의 한 점에서 오는 빛이다.
-float3 PathLightSampled(uint slot, PathSurface surface, RayHitPlace place, PathLightChoice choice, PathParts parts,
-                        bool indirect) {
-    float3 result = float3(0.0, 0.0, 0.0);
+PathLit PathLightSampled(uint slot, PathSurface surface, RayHitPlace place, PathLightChoice choice, PathParts parts,
+                         bool indirect) {
+    PathLit result = NoPathLit();
     if (choice.total > 0.0) {
         const ForwardLight light = LoadForwardLight(choice.lightIndex);
         const float share = choice.estimate / choice.total;
@@ -233,7 +261,15 @@ float3 PathLightSampled(uint slot, PathSurface surface, RayHitPlace place, PathL
             if (any(value > 0.0)) {
                 const float3 seen = PathLightSeen(slot, surface, place, light, picked, PathVolumeToLight);
                 if (any(seen > 0.0)) {
-                    result = value * seen * PathLightTint(choice.lightIndex, light, place.position, indirect);
+                    const float3 lit =
+                        value * seen * PathLightTint(choice.lightIndex, light, place.position, indirect);
+                    if (PathLightCloudShadowed(choice.lightIndex, light, surface)) {
+                        result.clouded.direction = picked.direction;
+                        result.clouded.reach = picked.reach;
+                        result.clouded.light = lit;
+                    } else {
+                        result.light = lit;
+                    }
                 }
             }
         }
@@ -298,10 +334,13 @@ float3 PathSkyAlong(uint slot, PathSurface surface, RayHitPlace place, PathLight
     return result;
 }
 
-// 다음 광선의 방향에 놓인 광원들의 빛이다.
-float3 PathLightsAlong(uint slot, PathSurface surface, RayHitPlace place, PathLightChoice choice, float3 direction,
-                       PathScattering scattering, bool indirect) {
-    float3 result = float3(0.0, 0.0, 0.0);
+// 다음 광선의 방향에 놓인 광원들의 빛이다. 구름에 가릴 수 있는 것이 여럿이면 밝기에 비례해 하나만 기록한다.
+PathLit PathLightsAlong(uint slot, PathSurface surface, RayHitPlace place, PathLightChoice choice, float3 direction,
+                        PathScattering scattering, bool indirect) {
+    PathLit result = NoPathLit();
+    float cloudedTotal = 0.0;
+    float cloudedShare = 0.0;
+    uint4 seed = PathVolumeSeed(slot, PathVolumeCloudShadow);
     [loop]
     for (uint index = 0u; index < PathTracingRoot.pathTracingState.x; ++index) {
         const ForwardLight light = LoadForwardLight(index);
@@ -315,14 +354,43 @@ float3 PathLightsAlong(uint slot, PathSurface surface, RayHitPlace place, PathLi
                 if (any(value > 0.0)) {
                     const float3 seen = PathLightSeen(slot, surface, place, light, met, PathVolumeToNext);
                     if (any(seen > 0.0)) {
-                        result += value * seen * PathLightTint(index, light, place.position, indirect);
+                        const float3 lit = value * seen * PathLightTint(index, light, place.position, indirect);
+                        if (PathLightCloudShadowed(index, light, surface)) {
+                            const float share = Luminance(lit);
+                            cloudedTotal += share;
+                            // 걸음의 번호와 겹치지 않는 난수다(PathCloudChoiceSeed).
+                            seed.w = PathCloudChoiceSeed + index;
+                            if (UintToUnitFloat(HashPcg4D(seed).x) * cloudedTotal < share) {
+                                cloudedShare = share;
+                                result.clouded.direction = direction;
+                                result.clouded.reach = met.reach;
+                                result.clouded.light = lit;
+                            }
+                        } else {
+                            result.light += lit;
+                        }
                     }
                 }
             }
         }
     }
 
+    if (cloudedShare > 0.0) {
+        result.clouded.light *= cloudedTotal / cloudedShare;
+    }
+
     return result;
+}
+
+// 경로의 무게를 곱해 구름의 그림자를 기다리는 빛을 적는다.
+void DeferPathLight(uint slot, uint number, RayPath path, PathSurface surface, PathCloudLight ray) {
+    if (any(ray.light > 0.0)) {
+        PathCloudLight carried = ray;
+        carried.light *= path.weight;
+        carried.factor = ScattersInMedium(surface) ? surface.phase.cloudShadow : 1.0;
+        carried.limited = !path.straight;
+        StorePathCloudRay(pathTracingLightsOutput, slot, number, carried);
+    }
 }
 
 // 이 방향으로 떠난 경로의 종류다. 처음 산란한 lobe가 끝까지 남는다.
@@ -510,6 +578,9 @@ void ShadePathHit(uint slot, RayHitRecord record) {
         light = hit.emissive * parts.emissive;
         PathSurface surface = hit.surface;
         surface.seesVolumes = PathSeesVolumes(medium);
+        surface.seesClouds = PathSeesClouds(medium, path.roughness);
+        // 다중 산란의 옥타브로 고른 자리는 광원의 빛만 더하고 끝난다.
+        const bool ends = ScattersInMedium(surface) && surface.phase.cloudShadow < 1.0;
         if (PathTracingHas(PathTracingGuides)) {
             AddPathGuides(slot, path, surface);
         }
@@ -541,7 +612,9 @@ void ShadePathHit(uint slot, RayHitRecord record) {
             if (choice.total > 0.0 && choice.lightIndex == PathTracingRoot.pathTracingState.x) {
                 light += PathSkySampled(slot, surface, place, choice, parts);
             } else {
-                light += PathLightSampled(slot, surface, place, choice, parts, indirect);
+                const PathLit sampled = PathLightSampled(slot, surface, place, choice, parts, indirect);
+                light += sampled.light;
+                DeferPathLight(slot, 0u, path, surface, sampled.clouded);
             }
 
             const PathDirection direction =
@@ -553,13 +626,16 @@ void ShadePathHit(uint slot, RayHitRecord record) {
                     // 굴절한 광선은 산란한 것이 아니라서 하늘에 스스로 닿는다.
                     // 하늘빛의 배율이 1이 아닌 매질의 자리도 튕긴 광선에 맡기지 않는다.
                     const bool skyHere = (parts.splits && !direction.refracted) || PathSkyScale(surface) != 1.0;
-                    light += PathLightsAlong(slot, surface, place, choice, direction.direction, seen, indirect);
+                    const PathLit met =
+                        PathLightsAlong(slot, surface, place, choice, direction.direction, seen, indirect);
+                    light += met.light;
+                    DeferPathLight(slot, 1u, path, surface, met.clouded);
                     [branch]
                     if (skyHere) {
                         light += PathSkyAlong(slot, surface, place, choice, direction.direction, seen);
                     }
 
-                    if (!passes && PathPartContinues(PathScatterAfter(path, direction))) {
+                    if (!passes && !ends && PathPartContinues(PathScatterAfter(path, direction))) {
                         next = ContinuePath(
                             path, record, place, direction,
                             (scattering.diffuse + scattering.specular) / (scattering.pdf * (1.0 - passing)),
@@ -601,6 +677,11 @@ void EndPath(uint slot, float distanceAlong) {
 void PathTracingShadeCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
     const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
     if (slot < PathTracingRoot.pathTracingState.y) {
+        if (PathTracingHas(PathTracingClouds)) {
+            StorePathCloudRay(pathTracingLightsOutput, slot, 0u, NoPathCloudLight());
+            StorePathCloudRay(pathTracingLightsOutput, slot, 1u, NoPathCloudLight());
+        }
+
         const RayHitRecord record = LoadRayHitRecord(rayHits, slot);
         [branch]
         if (record.found || record.medium || record.ground) {

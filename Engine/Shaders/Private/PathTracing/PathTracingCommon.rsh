@@ -29,10 +29,11 @@ static const uint PathRandomCount = 6u;
 // 카메라 광선의 픽셀 안의 자리와 렌즈의 점이다. 추적의 번호와 겹치지 않는다.
 static const uint PathRandomCamera = 0x9E3779B9u;
 static const uint PathRandomLens = 0x7F4A7C15u;
-// 볼륨을 걷는 쓰임새다(PathVolumeSeed): 경로의 광선, 광원을 고른 그림자, 다음 방향의 그림자.
+// 볼륨을 걷는 쓰임새다(PathVolumeSeed): 경로의 광선, 광원을 고른 그림자, 다음 방향의 그림자, 구름의 그림자.
 static const uint PathVolumeAlongRay = 0u;
 static const uint PathVolumeToLight = 1u;
 static const uint PathVolumeToNext = 2u;
+static const uint PathVolumeCloudShadow = 3u;
 
 bool PathTracingHas(uint flag) {
     return (PathTracingRoot.pathTracingState.z & flag) != 0u;

@@ -59,9 +59,7 @@ void StoreRayHitRecord(RWByteAddressBuffer output, uint slot, RayHitRecord recor
                                        asuint(record.distanceAlong), asuint(record.coneWidth)));
 }
 
-RayHitRecord LoadRayHitRecord(ByteAddressBuffer hits, uint slot) {
-    const uint4 first = hits.Load4(slot * RayHitRecordBytes);
-    const uint4 second = hits.Load4(slot * RayHitRecordBytes + 16u);
+RayHitRecord LoadRayHitRecordWords(uint4 first, uint4 second) {
     RayHitRecord record;
     record.found = first.x < RayHitMedium;
     record.medium = first.x == RayHitMedium && first.y != RayHitGroundRow;
@@ -75,4 +73,14 @@ RayHitRecord LoadRayHitRecord(ByteAddressBuffer hits, uint slot) {
     record.distanceAlong = asfloat(second.z);
     record.coneWidth = asfloat(second.w);
     return record;
+}
+
+RayHitRecord LoadRayHitRecord(ByteAddressBuffer hits, uint slot) {
+    const uint address = slot * RayHitRecordBytes;
+    return LoadRayHitRecordWords(hits.Load4(address), hits.Load4(address + 16u));
+}
+
+RayHitRecord LoadRayHitRecord(RWByteAddressBuffer hits, uint slot) {
+    const uint address = slot * RayHitRecordBytes;
+    return LoadRayHitRecordWords(hits.Load4(address), hits.Load4(address + 16u));
 }

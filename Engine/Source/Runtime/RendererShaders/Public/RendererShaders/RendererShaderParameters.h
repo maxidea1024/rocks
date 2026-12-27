@@ -1132,6 +1132,18 @@ struct alignas(16) MeshPassParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayDeformIndices;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHits;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHitLists;
+    // 경로가 걷는 볼륨의 자료, 이질 볼륨의 격자, 구름 맵, 적응 표본의 통계(Docs/Design/RayScene
+    // 13.9절)다. 이름과 뜻은 PathTracingParameters와 같고, 구름 머티리얼의 PathTracingCloud*Compute만
+    // 묶는다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingVolumes;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridTop;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridIndirection;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridDensest;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridExtinction;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridScattering;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridEmission;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingCloudMap;
+    GraphTextureParameter<shader::ShaderTexture2D<>> pathTracingHistoryStats;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE

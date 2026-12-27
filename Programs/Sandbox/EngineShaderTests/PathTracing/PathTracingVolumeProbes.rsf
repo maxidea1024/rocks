@@ -229,9 +229,8 @@ void ProbeWalks(ProbeWalkCase chosen, uint number, uint lane, uint slot) {
 }
 
 PathPhase ProbePhase(float one) {
-    PathPhase phase;
+    PathPhase phase = MakePathPhase(0.6);
     phase.rayleigh = float3(0.2, 0.5, 0.8) * one;
-    phase.g = 0.6;
     return phase;
 }
 

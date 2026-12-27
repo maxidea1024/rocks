@@ -48,8 +48,7 @@ void StoreRayHitPlace(RWByteAddressBuffer output, uint slot, RayHitPlace place) 
                   uint4(asuint(place.position), normal.x | (normal.y << RayHitPlaceNormalBits) | flags));
 }
 
-RayHitPlace LoadRayHitPlace(ByteAddressBuffer places, uint slot) {
-    const uint4 stored = places.Load4(slot * RayHitPlaceBytes);
+RayHitPlace LoadRayHitPlaceWords(uint4 stored) {
     const uint mask = (1u << RayHitPlaceNormalBits) - 1u;
     RayHitPlace place;
     place.position = asfloat(stored.xyz);
@@ -59,6 +58,14 @@ RayHitPlace LoadRayHitPlace(ByteAddressBuffer places, uint slot) {
     place.readsCache = (stored.w & RayHitPlaceReadsCache) != 0u;
     place.moving = (stored.w & RayHitPlaceMoving) != 0u;
     return place;
+}
+
+RayHitPlace LoadRayHitPlace(ByteAddressBuffer places, uint slot) {
+    return LoadRayHitPlaceWords(places.Load4(slot * RayHitPlaceBytes));
+}
+
+RayHitPlace LoadRayHitPlace(RWByteAddressBuffer places, uint slot) {
+    return LoadRayHitPlaceWords(places.Load4(slot * RayHitPlaceBytes));
 }
 
 // 유한하지 않은 값과 음수는 0이 된다.
