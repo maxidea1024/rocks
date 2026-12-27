@@ -842,7 +842,7 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
     }
 
     // 스트리밍 기술자(Docs/Design/WorldStreaming 2.5절)와 그 층 에셋의 타입이다.
-    if (auto drafted = level_detail::DraftLevelStreaming(allocator, world, level, asset,
+    if (auto drafted = level_detail::DraftLevelStreaming(allocator, world, level, asset, set,
                                                          set.Hooks(), out.streaming);
         !drafted) {
         Log::Error(LogLevelEditing,

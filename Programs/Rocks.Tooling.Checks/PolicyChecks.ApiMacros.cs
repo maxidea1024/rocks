@@ -96,6 +96,19 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/PlatformWindow/Private/Common/AccessibilityTextView.h",
         // 시험이 콘솔 영역과 디버그 표시 CVar를 직접 등록한다(Navigation 9.5절 — EngineModular 링크).
         "Engine/Source/Runtime/Navigation/Private/NavDebugConfig.h",
+        // 시험이 요소 색인, 질의 비용, 비동기 질의 문맥을 직접 돌린다(Navigation 3.6·4.10·6.5절 — EngineModular 링크).
+        "Engine/Source/Runtime/Navigation/Private/NavElementIndex.h",
+        "Engine/Source/Runtime/Navigation/Private/NavFilterCosts.h",
+        "Engine/Source/Runtime/Navigation/Private/NavMeshAsyncQuery.h",
+        // 시험이 설정과 CVar를 직접 등록한다(EngineRuntime 45.2절, TouchInput 5.3절 — EngineModular 링크).
+        "Engine/Source/Runtime/World/Private/Debug/DebugTextSettings.h",
+        "Engine/Source/Runtime/UiWorld/Private/PlayerTouchControlsCVars.h",
+        // 시험이 쿠킹된 컴포넌트 데이터를 레벨 로드 없이 적용한다(LevelPackage 7.6절 — EngineModular 링크).
+        "Engine/Source/Runtime/LevelAssets/Private/LevelLoaderComponentData.h",
+        // 시험이 레벨 메시 묶기의 기록과 묶는 규칙, 명령 인수를 직접 돌린다(Prefab 35장 — EngineModular 링크).
+        "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchGroups.h",
+        "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchRecord.h",
+        "Engine/Source/Developer/LevelMeshBatchingCommandlets/Private/LevelMeshBatchArguments.h",
         // 시험이 게임플레이 디버거의 navmesh 항목을 모듈 로드 없이 만든다(GameplayDebugger 4.7절).
         "Engine/Source/Runtime/Navigation/Private/Debugger/NavigationDebuggerCategories.h",
         // 시험이 새 정의의 기본 정책 설정을 직접 등록한다(Smart Object SMO2 — EngineModular 링크).

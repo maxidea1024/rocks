@@ -379,6 +379,19 @@ Result<void> EncodeLevelStreamingForTryout(Allocator& allocator, World& edit, Ob
     }
 
 #if ROCKS_WITH_EDITOR_DATA
+    // 나누지 않을 레벨은 행을 만들려고 메시를 읽지 않는다.
+    bool isStreaming = false;
+    if (auto read = edit.With<WorldSettings>(
+            edit.LevelWorldSettings(level),
+            [&](WorldSettings& settings) noexcept { isStreaming = settings.streaming.enabled; });
+        !read) {
+        return read;
+    }
+
+    if (!isStreaming) {
+        return Result<void>::Success();
+    }
+
     // 이미 열려 있던 패키지다(id 순). 층과 안쪽 레벨을 읽으려고 연 것만 끝에서 닫는다.
     Array<AssetId> opened(allocator);
     if (auto reserved = opened.TryReserve(packages.Count()); !reserved) {
@@ -390,12 +403,8 @@ Result<void> EncodeLevelStreamingForTryout(Allocator& allocator, World& edit, Ob
     }
 
     level_detail::LevelStreamingDraft draft(allocator);
-    auto drafted =
-        level_detail::DraftLevelStreaming(allocator, edit, level, body.level, &hooks, draft);
-    if (drafted && !draft.enabled) {
-        return Result<void>::Success();
-    }
-
+    auto drafted = level_detail::DraftLevelStreaming(allocator, edit, level, body.level, packages,
+                                                     &hooks, draft);
     if (drafted) {
         AssetId wrong;
         drafted =
