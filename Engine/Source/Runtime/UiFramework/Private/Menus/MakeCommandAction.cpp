@@ -17,7 +17,10 @@ CommandDelegates MakeCommandAction(const CommandList& commands, Guid id) noexcep
             Delegate<Text()>::CreateLambda([list, id]() noexcept { return list->Describe(id); }),
         .label = list->HasLiveLabel(id) ? Delegate<Text()>::CreateLambda(
                                               [list, id]() noexcept { return list->LabelOf(id); })
-                                        : Delegate<Text()>{}};
+                                        : Delegate<Text()>{},
+        .icon = list->HasLiveIcon(id) ? Delegate<VectorImageKey()>::CreateLambda(
+                                            [list, id]() noexcept { return list->IconOf(id); })
+                                      : Delegate<VectorImageKey()>{}};
 }
 
 } // namespace rocks::ui

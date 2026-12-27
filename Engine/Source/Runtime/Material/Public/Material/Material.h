@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Text/String.h>
 #include <Material/MaterialBase.h>
 #include <Material/MaterialPreviewSettings.h>
 #include <Material/ParameterCollection.h>
@@ -37,7 +38,8 @@ ROCKS_CLASS(PrioritizeCategories = "Material;Layered Surface;Usage;Mobile;Forwar
                                    "Post Process Material;World Position Offset;"
                                    "Physical Material;Physical Material Mask;Virtualized Geometry;"
                                    "Translucency;Light Function Material;Virtual Texture;"
-                                   "Refraction;Pixel Depth Offset;Light Bake;Previewing")
+                                   "Refraction;Pixel Depth Offset;Light Bake;Group Sorting;"
+                                   "Previewing")
 class ROCKS_MATERIAL_API Material final : public MaterialBase {
     ROCKS_GENERATED_BODY()
 
@@ -45,7 +47,7 @@ public:
     explicit Material(Allocator& allocator) noexcept
         : MaterialBase(allocator),
 #if ROCKS_WITH_EDITOR_DATA
-          graph(allocator), layout(allocator),
+          graph(allocator), layout(allocator), parameterGroups(allocator),
 #endif
           usage(allocator), parameterCollections(allocator), referencedTextures(allocator),
           referencedSparseVolumeTextures(allocator), renderTracePhysicalMaterials(allocator),
@@ -58,6 +60,11 @@ public:
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocument graph;
     // 그래프 배치(노드 위치·주석 상자)다. semantic hash 밖이다(5.5절).
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocumentLayout layout;
+    // 파라미터 묶음의 차례다(UE ParameterGroupData, Docs/Design/MaterialEditor MED115). 앞에 적은
+    // 묶음이 머티리얼 창과 인스턴스 창에서 앞에 선다. 없는 묶음은 이름 순으로 그 뒤다. 노드가 쓰지
+    // 않는 이름은 아무 일도 하지 않는다. semantic hash 밖이다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Group Sorting")
+    Array<String> parameterGroups;
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Previewing", FlattenStruct)
     MaterialPreviewSettings preview;
 #endif

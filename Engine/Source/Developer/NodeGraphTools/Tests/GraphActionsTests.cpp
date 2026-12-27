@@ -1,5 +1,6 @@
 #include "GraphToolsTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
@@ -145,6 +146,39 @@ public:
         return Result<void>::Success();
     }
 
+    // 부른 수와 끈 핀의 타입을 남긴다. pointProperties면 Point의 x에 그 타입 번호를 더해 쓴다.
+    Result<void> FitNewNodeToPin(const NodeTypeDescriptor& type, const PinDescriptor& from,
+                                 Allocator& scratch,
+                                 Array<uint8>& properties) const noexcept override {
+        ++fitCalls;
+        fitType = from.type;
+        if (!pointProperties || type.type != pointType || wrongRecord) {
+            return Result<void>::Success();
+        }
+
+        const TypeSchema& schema = GeneratedType<InstancedPoint>::Schema();
+        auto reader = NodePropertyReader::Open(scratch, properties.View(), schema);
+        if (!reader) {
+            return Result<void>::Failure(reader.Error());
+        }
+
+        const auto x = reader.Value().ReadInteger("x", 0);
+        const StringView changed[] = {"x"};
+        NodePropertyWriter writer(scratch, schema);
+        if (!x || !writer.CopyFieldsExcept(reader.Value(), changed) ||
+            !writer.WriteInteger("x", x.Value() + 100)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto bytes = writer.Finish();
+        if (!bytes) {
+            return Result<void>::Failure(bytes.Error());
+        }
+
+        properties = Move(bytes.Value());
+        return Result<void>::Success();
+    }
+
     // replaceFlowOutputs: 이미 이은 흐름 출력은 출력 쪽을 바꾼다(K2 exec식 — 끈 출력 핀 끼우기
     // 시험). convertAll: 모든 연결을 변환 노드 판정으로 낸다(자동 잇기가 받지 않는다). makeAll: 찬
     // 입력 핀에도 바꾸기 없는 잇기를 낸다(간선 수 한도에 걸린다). convertVectors: Vector 출력을
@@ -190,6 +224,8 @@ public:
     bool pointProperties = false;
     bool wrongRecord = false;
     mutable uint32 propertyCalls = 0;
+    mutable uint32 fitCalls = 0;
+    mutable PinTypeId fitType = UnresolvedPinType;
     mutable bool lastIdsNull = false;
     bool failCollect = false;
     bool addEmptyName = false;
@@ -1325,12 +1361,15 @@ TEST(GraphActions_NewNodeProperties) {
     // schema hook: 시험 노드는 ids null로 불리고 항목이 보인다.
     menu.schema.pointProperties = true;
     menu.schema.propertyCalls = 0;
+    menu.schema.fitCalls = 0;
     REQUIRE(CollectGraphActions(doc.Query({0.0f, 0.0f}, fromInput), menu.env.allocator, actions));
     CHECK(EntryNamed(actions, "Point").displayName == "Point");
     CHECK(menu.schema.propertyCalls == 1u);
+    // 끈 핀에 맞춘 시험 노드로 본다(GD-V151).
+    CHECK(menu.schema.fitCalls == 1u && menu.schema.fitType == TestFloatType);
     CHECK(menu.schema.lastIdsNull);
 
-    // 고른 항목: AddNode 속성이 hook Record(ids 있음 — x 7)이고 mutator가 받는다.
+    // 고른 항목: AddNode 속성이 hook Record(ids 있음 — x 7)를 끈 핀에 맞춘 것이고 mutator가 받는다.
     GraphCommandList commands(menu.env.allocator);
     REQUIRE(BuildGraphActionCommands(doc.Query({0.0f, 0.0f}, fromInput), entry, ids,
                                      menu.env.allocator, commands));
@@ -1348,8 +1387,14 @@ TEST(GraphActions_NewNodeProperties) {
     auto label = reader.Value().ReadText("label");
     REQUIRE(x);
     REQUIRE(label);
-    CHECK(x.Value() == 7);
+    CHECK(x.Value() == 107);
     CHECK(label.Value() == "new");
+    // 빈 곳에 만들면 맞출 핀이 없다.
+    menu.schema.fitCalls = 0;
+    GraphCommandList alone(menu.env.allocator);
+    REQUIRE(
+        BuildGraphActionCommands(doc.Query({0.0f, 0.0f}), entry, ids, menu.env.allocator, alone));
+    CHECK(menu.schema.fitCalls == 0u);
     CHECK(IsConnect(commands.View()[1], added.nodeData.id, menu.pinValue, AddNode, menu.pinB));
 
     SeededGraphIdSource mutatorIds(ActionSeed + 1, ActionAsset);
@@ -1365,6 +1410,7 @@ TEST(GraphActions_NewNodeProperties) {
         uint32 calls = 0;
         Guid item{1, 1};
         bool fails = false;
+        ErrorCode error = ErrorCode::Busy;
         bool checking = false;
         const TypeSchema* schema = nullptr;
     } host;
@@ -1386,7 +1432,7 @@ TEST(GraphActions_NewNodeProperties) {
             }
 
             properties = Move(bytes.Value());
-            return host.fails ? Result<void>::Failure(ErrorCode::Busy) : Result<void>::Success();
+            return host.fails ? Result<void>::Failure(host.error) : Result<void>::Success();
         });
     GraphMenuQuery hosted = doc.Query({0.0f, 0.0f}, fromInput);
     hosted.prepareNode = &prepare;
@@ -1416,6 +1462,14 @@ TEST(GraphActions_NewNodeProperties) {
     host.fails = true;
     CHECK(CheckGraphAction(hosted, hostEntry, menu.env.allocator).Error() == ErrorCode::Busy);
     CHECK(CheckGraphAction(empty, hostEntry, menu.env.allocator).Error() == ErrorCode::Busy);
+    // 이 문서를 다시 부르는 항목은 오류가 아니라 막힌 까닭이다.
+    host.error = ErrorCode::DependencyFailed;
+    for (const GraphMenuQuery* query : {&hosted, &empty}) {
+        checked = CheckGraphAction(*query, hostEntry, menu.env.allocator);
+        CHECK(checked && checked.Value() == GraphActionBlock::CircularDependency);
+    }
+
+    host.error = ErrorCode::Busy;
     CHECK(BuildGraphActionCommands(hosted, entry, ids, menu.env.allocator, hostRefused).Error() ==
           ErrorCode::Busy);
     host.fails = false;

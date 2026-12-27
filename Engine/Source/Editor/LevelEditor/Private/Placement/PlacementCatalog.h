@@ -1,10 +1,12 @@
 #pragma once
 
+#include "PlacementAsset.h"
 #include "PlacementCategory.h"
 #include "PlacementItem.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Move.h>
 #include <Core/Result.h>
 
 namespace rocks {
@@ -22,8 +24,9 @@ namespace rocks::editor {
 // NotPlaceable)은 빼고 남긴 이름 집합(자기 것 또는 받은 것) 수명 동안 이름마다 한 번 Info를 남긴다.
 // Volumes는 `Volume` 파생, All은 Actor 파생 가운데 고를 수 있고 HiddenInPicker가 아닌 것이다(표시
 // 이름 순). Shapes는 기본 도형 다섯(StaticMeshActor + `/Engine/BasicShapes/<이름>` — 36.3절 24
-// STD230, 에셋은 놓을 때 찾는다)이고, Recent의 `/`로 시작하는 이름은 그 도형 경로다. 메뉴(PA3)와
-// Place Actors 패널(PA5)이 같은 목록을 쓴다.
+// STD230, 에셋은 놓을 때 찾는다)이고, Recent의 `/`로 시작하는 이름은 그 도형 경로, `asset:`으로
+// 시작하는 이름은 끌어 놓은 에셋이다(36.3절 25). 메뉴(PA3)와 Place Actors 패널(PA5)이 같은 목록을
+// 쓴다.
 //
 // 사용 예(메뉴 하위 묶음):
 //   PlacementCatalog catalog(allocator, types);
@@ -43,6 +46,11 @@ public:
     PlacementCatalog(const PlacementCatalog&) = delete;
     PlacementCatalog& operator=(const PlacementCatalog&) = delete;
 
+    // Recent의 에셋 항목을 찾는 길을 단다. 달지 않으면 에셋 항목은 빠진다(Info).
+    void SetAssetFinder(PlacementAssetFinder&& finder) noexcept {
+        assetFinder_ = Move(finder);
+    }
+
     // category의 항목으로 out을 덮어쓴다. recent는 Recent 분류의 이름 순서다(다른 분류는 보지
     // 않는다 — 부르는 동안만 읽는다). 항목이 없는 분류는 빈 목록이다(하위 메뉴를 두지 않는다).
     // 오류: 할당 실패, 등록부 오류(종료 뒤 ShuttingDown, 등록부를 만든 스레드가 아님 WrongThread
@@ -60,6 +68,9 @@ private:
     // path 기본 도형 항목(StaticMeshActor + 도형 경로)을 out 끝에 더한다(36.3절 24 — 표에 없는
     // 경로는 그 경로로, StaticMeshActor를 고를 수 없으면 그 타입 이름으로 Info 한 번 뒤 빠짐).
     Result<void> AppendShape(StringView path, Array<PlacementItem>& out) noexcept;
+    // name(`asset:<id>`)의 에셋 항목을 out 끝에 더한다(36.3절 25 — 지워졌거나 놓을 수 없는 에셋은
+    // Info 한 번 뒤 빠짐).
+    Result<void> AppendAsset(StringView name, Array<PlacementItem>& out) noexcept;
     // base 파생 가운데 고를 수 있고 HiddenInPicker가 아닌 타입을 표시 이름 순으로 더한다.
     Result<void> AppendDerived(TypeId base, Array<PlacementItem>& out) noexcept;
     Result<void> Append(const TypeLease& lease, Array<PlacementItem>& out) noexcept;
@@ -68,6 +79,7 @@ private:
 
     Allocator& allocator_;
     TypeRegistry& types_;
+    PlacementAssetFinder assetFinder_{};
     // 자기 남긴 이름 집합이다(집합을 받지 않은 생성자).
     Array<String> ownLeftOut_;
     // Info를 남긴 이름이다(이름마다 한 번 — 자기 집합 또는 받은 집합).

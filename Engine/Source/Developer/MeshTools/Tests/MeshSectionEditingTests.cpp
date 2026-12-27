@@ -116,7 +116,13 @@ TEST(MeshSectionEditing_SectionSourceOf) {
     REQUIRE(skeletal.sourceLods.TryPushBack(Move(third)));
     CHECK(SectionSourceOf(skeletal, 0) == &skeletal.sourceLods[0].source);
     CHECK(SectionSourceOf(skeletal, 1) == &skeletal.sourceLods[1].bakedSource);
-    CHECK(SectionSourceOf(skeletal, 2) == nullptr);
+    // 원본이 없으면 줄일 기준의 것이다. LOD 0에 원본이 없으면 기준이 없다.
+    CHECK(SectionSourceOf(skeletal, 2) == &skeletal.sourceLods[0].source);
+    skeletal.sourceLods[2].reduction.baseLod = 1;
+    CHECK(SectionSourceOf(skeletal, 2) == &skeletal.sourceLods[1].bakedSource);
+    skeletal.sourceLods[2].reduction.baseLod = 0;
+    skeletal.sourceLods[0].hasSource = false;
+    CHECK(SectionSourceOf(skeletal, 0) == nullptr && SectionSourceOf(skeletal, 2) == nullptr);
 }
 
 // ResolveSectionSlots: lodMaterialMap(범위 안) → 항목 materialIndex(0 이상) → 이름 → 묶음 번호,

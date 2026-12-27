@@ -1960,8 +1960,12 @@ protected:
     // 주 Tick을 끄면 천 항목을 해제한다(UE SetComponentTickEnabled — SMC:748–758). 켜면 다음 주
     // Tick이 다시 판정한다.
     void OnTickEnabledChanged(bool enabled) noexcept override;
-    // physics asset이 바뀌면 body override 요청을 맞춘다(9.9.12절 PH9e13b).
+    // physics asset이 바뀌면 body override 요청을 맞추고(9.9.12절 PH9e13b) 필요 본을 다시 만들게
+    // 한다.
     void OnPhysicsAssetChanged() noexcept override;
+    // 지금 LOD에 천이 있으면 그 LOD의 필요 본과 천 충돌체의 본이다(UE UChaosClothComponent::
+    // GetAdditionalRequiredBonesForLeader).
+    Result<void> AppendRequiredBonesForLeader(Array<uint16>& bones) const noexcept override;
     // 편집과 undo 뒤 단일 노드·천을 지금 값으로 맞춘다(38.15절).
     void ApplyEditEffects(uint16 effects) noexcept override;
 
@@ -2657,6 +2661,9 @@ private:
     void EvaluateBaseCurves(CurveSet& curves) noexcept;
     // 예측 LOD의 필요 본과 local pose 버퍼를 맞춘다. 오류: 할당 실패.
     Result<void> EnsureClipRequiredBones() noexcept;
+    // LOD가 뺐어도 계산할 본을 clipExtraBones_에 모은다: physics asset body, 이 LOD의 천 충돌체,
+    // follower(Docs/Design/MeshAnimationAssets 6.8.6절). 오류: 할당 실패.
+    Result<void> CollectClipExtraBones(int32 lod) noexcept;
     // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).
     void RestoreReferencePose() noexcept;
     // 참조 pose가 아닌 pose를 계산할 까닭이 있는지다: 단일 클립, 그래프, 컴포지션, 남은 관성
@@ -2963,6 +2970,9 @@ private:
     rocks::VisibilityBasedPoseTick clipRequiredPoseTick_ =
         rocks::VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones;
     ROCKS_NATIVE() Array<uint16> clipExcludedBones_;
+    // 필요 본을 만들 때의 FollowerRevision과, LOD 필요 본에 더한 본이다.
+    ROCKS_NATIVE() uint32 clipRequiredFollowers_ = 0;
+    ROCKS_NATIVE() Array<uint16> clipExtraBones_;
     // 단일 재생이 모은 구간과, 주 재생의 이벤트를 내는 상태다(38.10절 CM7e3).
     ROCKS_NATIVE() Array<ClipEventHit> clipEventHits_;
     ROCKS_NATIVE() Array<AnimationBlendEventHit> blendEventHits_;

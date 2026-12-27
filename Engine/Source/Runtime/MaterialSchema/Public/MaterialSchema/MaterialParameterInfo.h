@@ -41,6 +41,10 @@ struct MaterialParameterInfo {
     // Texture면 텍스처 표(Material::referencedTextures ++ 레이어 표), SparseVolumeTexture면 SVT
     // 표(Material::referencedSparseVolumeTextures ++ 레이어 표 — 6.14절 2항)다.
     ROCKS_PROPERTY() uint32 texture = NoMaterialReference;
+    // 기본값을 정한 에셋이다: 노드가 든 머티리얼이나 함수, 함수 인스턴스가 바꾼 값이면 그
+    // 인스턴스다. key.ownerAssetId는 함수 인스턴스로 부르면 늘 그 인스턴스다. 에디터가 고치는
+    // 에셋의 값만 바꿔 보이는 데 쓴다(MaterialDraftDefault).
+    ROCKS_PROPERTY() AssetId defaultOwner;
 };
 
 } // namespace rocks::material

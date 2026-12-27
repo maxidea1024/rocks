@@ -1,7 +1,7 @@
 #include "MaterialNodePreviewBundles.h"
 
 #include "../EditorMaterialLog.h"
-#include "MaterialNodePreviewAllocator.h"
+#include "../MaterialShaderAllocator.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -135,7 +135,7 @@ void MaterialNodePreviewBundles::ReleaseUnused() noexcept {
 
 Result<void> MaterialNodePreviewBundles::PublishUsed() noexcept {
     // 다른 스레드가 snapshot을 이 모듈보다 오래 쥘 수 있다.
-    Allocator& allocator = MaterialNodePreviewAllocator();
+    Allocator& allocator = MaterialShaderAllocator();
     auto snapshot =
         SharedPtr<shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator, allocator);
     if (!snapshot) {

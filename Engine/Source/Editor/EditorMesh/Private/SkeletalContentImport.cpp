@@ -464,14 +464,14 @@ Result<usize> SkeletalContentImport::ImportGeometry(StringView path, bool record
     NamePool& pool = *document_->History().Registry().Names();
     CarriedMorphs morphs(allocator_);
     Array<StringView> previousGroups(allocator_);
-    Array<uint32> unbound(allocator_);
+    Array<LostClothBinding> lost(allocator_);
     auto done = CarryImportedMorphs(target_, pool, 0, file.mesh.source, morphs);
     if (done) {
         done = ViewNames(names.View(), previousGroups);
     }
 
     if (done) {
-        done = WriteGeometry(file, record, previousGroups.View(), morphs.kept.View(), unbound);
+        done = WriteGeometry(file, record, previousGroups.View(), morphs.kept.View(), lost);
     }
 
     if (!done) {
@@ -486,8 +486,8 @@ Result<usize> SkeletalContentImport::ImportGeometry(StringView path, bool record
     }
 
     WarnDroppedMorphs(allocator_, pool, 0, morphs.dropped.View());
-    WarnUnboundCloths(allocator_, target_, pool, 0, unbound.View());
-    return Result<usize>::Success(morphs.dropped.Size() + unbound.Size() +
+    WarnUnboundCloths(allocator_, target_, pool, lost.View());
+    return Result<usize>::Success(morphs.dropped.Size() + lost.Size() +
                                   (unmatched.Value() != 0 ? 1 : 0) +
                                   ReportMeshFile(GeometrySubject, path, file, record));
 }
@@ -495,7 +495,7 @@ Result<usize> SkeletalContentImport::ImportGeometry(StringView path, bool record
 Result<void> SkeletalContentImport::WriteGeometry(const MeshFile& file, bool record,
                                                   Span<const StringView> previousGroups,
                                                   Span<const Name> keptMorphs,
-                                                  Array<uint32>& unbound) noexcept {
+                                                  Array<LostClothBinding>& lost) noexcept {
     TransactionHistory& history = document_->History();
     ObjectRegistry& registry = history.Registry();
     NamePool& names = *registry.Names();
@@ -533,7 +533,7 @@ Result<void> SkeletalContentImport::WriteGeometry(const MeshFile& file, bool rec
     const ObjectHandle mesh = target_.Mesh();
     const MeshLodImportContext context{registry, history.Access(), mesh, names};
     const auto apply = MeshVisitor::CreateLambda([&](const MeshView& view) noexcept {
-        auto imported = ImportSkeletalGeometry(*view.skeletalMesh, context, Move(input), unbound);
+        auto imported = ImportSkeletalGeometry(*view.skeletalMesh, context, Move(input), lost);
         return imported ? Result<bool>::Success(true) : Result<bool>::Failure(imported.Error());
     });
     bool reverted = false;

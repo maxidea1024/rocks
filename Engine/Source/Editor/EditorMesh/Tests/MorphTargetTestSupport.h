@@ -41,11 +41,13 @@ struct DrawnMorph {
     uint32 vertices = 0;
 };
 
-// Body 메시의 원본에 morph "Blink"(LOD 0·1), "Smile"(LOD 0), "Frown"(LOD 1)을 넣은 장면이다.
+// Body 메시의 원본에 morph "Blink"(LOD 0·1), "Smile"(LOD 0), "Frown"(LOD 1)을 넣은 장면이다. 줄인
+// LOD에는 morph가 없으므로 LOD 1은 줄이지 않는다.
 struct MorphScene {
     MorphScene() noexcept : pool(assets.scene.allocator) {
         ready = assets.ready && pool.Initialize() &&
                 assets.Change<SkeletalMesh>(assets.scene.body, [this](SkeletalMesh& mesh) noexcept {
+                    mesh.sourceLods[1].reduction.percentTriangles = 1.0f;
                     return Add(mesh, 0, "Morph-Blink") && Add(mesh, 0, "Morph-Smile") &&
                            Add(mesh, 1, "Morph-Blink") && Add(mesh, 1, "Morph-Frown");
                 });

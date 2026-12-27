@@ -787,6 +787,7 @@ private:
             Span<const uint8>(reinterpret_cast<const uint8*>(result.preprocessed.text.Data()),
                               result.preprocessed.text.ByteCount()));
         input.options = &job.options;
+        input.statistics = job.statistics;
         input.reflection = config_.reflection;
         const ContentHash layoutSignature = ShaderParameterLayoutSignature(job.parameterLayouts);
         input.layoutSignature = job.parameterLayouts.IsEmpty() ? nullptr : &layoutSignature;
@@ -1118,6 +1119,7 @@ private:
             worker.options.debugSymbols = job.options.debugSymbols;
             worker.options.matrixLayout = static_cast<uint8>(job.options.matrixLayout);
             worker.options.warningsAsErrors = job.options.warningsAsErrors;
+            worker.statistics = job.statistics;
             if (!worker.formatId.TryAssign(job.format->definition.Id()) ||
                 !worker.entry.TryAssign(job.entryPoint) ||
                 !worker.source.TryAssign(out_[index].preprocessed.text.View())) {

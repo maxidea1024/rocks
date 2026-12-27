@@ -158,11 +158,11 @@ TEST(MaterialCook_LayerWeightReferences) {
     CHECK(scene.LayerTextures(0) == 0);
     {
         CookOut out(base.env.allocator);
-        CHECK(!variants.Cook(0, out));
-        CHECK(out.failure.code == AssetDiagnosticCode::MaterialReferencesOutOfSync);
-        CHECK(out.failure.related == material::EmptyWeightmapTextureId);
+        CHECK(variants.Cook(0, out));
     }
 
+    // 쿠킹은 테이블을 다시 만들어 쓰고, 객체의 필드는 되돌린다.
+    CHECK(scene.LayerTextures(0) == 0);
     CHECK(scene.Sync(0) == 1);
     CHECK(scene.LayerTextures(0) == 1);
     CHECK(scene.Sync(0) == 0);
@@ -179,7 +179,7 @@ TEST(MaterialCook_LayerWeightReferences) {
 }
 
 // 자기 목록이 있는 자식(레이어 스택도 덮는다)은 부모의 테이블에 빈 weightmap이 있는 동안 더하지
-// 않는다. 부모가 목록을 비우면 자식은 다시 동기화할 때까지 쿠킹이 실패한다.
+// 않는다. 부모가 목록을 비우면 자식의 저장된 테이블은 뒤처지지만, 쿠킹은 다시 만든 테이블을 쓴다.
 TEST(MaterialCook_LayerWeightChildReferences) {
     LayerWeightScene scene;
     REQUIRE(scene.ready);
@@ -207,10 +207,10 @@ TEST(MaterialCook_LayerWeightChildReferences) {
     REQUIRE(scene.Sync(0) == 1);
     {
         CookOut out(base.env.allocator);
-        CHECK(!variants.Cook(1, out));
-        CHECK(out.failure.code == AssetDiagnosticCode::MaterialReferencesOutOfSync);
+        CHECK(variants.Cook(1, out));
     }
 
+    CHECK(scene.LayerTextures(1) == 0);
     CHECK(scene.Sync(1) == 1);
     CHECK(scene.LayerTextures(1) == 1);
     CookOut out(base.env.allocator);
@@ -353,7 +353,7 @@ TEST(MaterialCook_LayerWeightOutsideCooking) {
 
         MaterialTranslationPrepared prepared(base.env.allocator);
         REQUIRE(prepared.Prepare(gather, catalog, variants.handles[0]));
-        CHECK(prepared.MissingReference() == AssetId{});
+        CHECK(prepared.References().textures.Contains(scene.emptyWeightmap));
         REQUIRE(prepared.LayerWeights().Size() == 1u);
         material::MaterialTranslation translation(base.env.allocator);
         REQUIRE(material::TranslateMaterial(
@@ -361,8 +361,6 @@ TEST(MaterialCook_LayerWeightOutsideCooking) {
             translation));
         REQUIRE(translation.succeeded);
 
-        MaterialReferenceTables references(base.env.allocator);
-        REQUIRE(ResolveMaterialReferenceTables(registry, access, variants.handles[0], references));
         MaterialTranslationLinkSource source;
         source.origins = translation.module.ParameterOrigins();
         source.parameters = translation.module.Parameters();
@@ -370,8 +368,7 @@ TEST(MaterialCook_LayerWeightOutsideCooking) {
         source.collections = translation.module.Collections();
         MaterialTranslationLinker linker(
             base.env.allocator,
-            prepared.LinkInputs(catalog, references,
-                                asset_test::FixedId(VariantScene::FirstIdValue)));
+            prepared.LinkInputs(catalog, asset_test::FixedId(VariantScene::FirstIdValue)));
         REQUIRE(linker.AddOrigins(source.origins));
         Array<material::MaterialParameterInfo> parameters(base.env.allocator);
         auto conflict = linker.Finish(*registry.Names(), parameters);

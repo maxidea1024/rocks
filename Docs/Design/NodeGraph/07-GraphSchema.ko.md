@@ -28,6 +28,11 @@ public:
                                                 GraphIdSource* ids, Allocator&,
                                                 Array<uint8>& out) const;
 
+    // 핀에서 끌어 만드는 노드의 속성을 끈 핀에 맞춘다(예: 함수 입력의 종류 — 11.4.7절 GD-V151).
+    // WriteNewNodeProperties 다음에 부른다. 기본: 그대로
+    virtual Result<void> FitNewNodeToPin(const NodeTypeDescriptor&, const PinDescriptor& from,
+                                         Allocator&, Array<uint8>& properties) const;
+
     // 노드마다 따로 정하는 속성의 최상위 필드 도구 이름(파라미터 이름·id 등 — 개정 43). 세부 보기가
     // 이 필드에는 되돌리기 화살표를 내지 않는다. 기본: 없음
     virtual Span<const StringView> NodeIdentityFields(const NodeTypeDescriptor&) const;
@@ -35,6 +40,9 @@ public:
     // 붙여넣기 허용·대체(문서당 하나인 노드 등), 바깥 간선 유지 허용
     virtual PasteDecision CanPasteNode(const GraphReadView&, const GraphNode&) const;
     virtual bool AllowExternalEdgeReconnect() const { return false; }
+    // 붙인 노드의 속성을 문서에 넣기 전에 고친다(이름·식별자·서로 가리키는 필드 — 9.4절 GD-V147)
+    virtual Result<void> AdjustPastedNodes(const GraphReadView&, Span<const GraphIdMapping>,
+                                           GraphIdSource&, Allocator&, Span<GraphNode>) const;
 
     // 문서 검증(빠른 구조 검사). 컴파일 진단과 별개
     virtual void Validate(const GraphReadView&, DiagnosticSink&) const {}
@@ -54,7 +62,8 @@ public:
 // NG0은 Domain·PinTypes·NormalizeSemanticNode만 둔다. 나머지는 쓰는 단계에서 더한다
 // (CanConnect·Validate — NG1, CanPasteNode·AllowExternalEdgeReconnect — NG2, CreateDefaultNodes — NG1,
 // CollectMenuEntries·BuildDropCommands — NG5, FindPassThroughPins — NG5f2, WriteNewNodeProperties — 개정 40,
-// NodeIdentityFields — 개정 43).
+// NodeIdentityFields — 개정 43, AdjustPastedNodes — 개정 74,
+// FitNewNodeToPin — 개정 76).
 
 enum class ConnectAction : uint8 {
     Deny, Make, MakeReplacingInput, MakeReplacingOutput, MakeReplacingBoth,
@@ -73,7 +82,7 @@ struct ConnectVerdict {
 - UE의 promotion(`MAKE_WITH_PROMOTION`, 연산자 노드 타입 승격)은 도메인이 wildcard 해석(GD10)으로 표현한다. 별도 판정 값을 두지 않는다. 파라미터 승격("Promote to Parameter")은 메뉴 항목의 명령 목록으로 만든다.
 - 메뉴 항목은 데이터다: `GraphActionEntry{표시 이름, 분류 경로, 키워드, 도움말, grouping, 종류(노드 종류·도메인 항목), 노드 종류, 도메인 항목 번호}`. 실행 함수 포인터를 두지 않는다. 생성 명령 목록은 항목을 고를 때 만든다(노드 종류는 공통 `BuildGraphActionCommands`, 도메인 항목은 schema `BuildMenuActionCommands` — 열 때마다 항목마다 id를 받지 않게, 개정 24). 그 명령 목록을 `GraphMutator`에 보낸다. 그래서 메뉴 항목도 headless로 시험한다. 이름은 `CollectMenuEntries` 대신 `CollectMenuActions`다(11.4절 NG5e 세부 GD-V44–GD-V48).
 - 새 노드 속성(개정 40, 사용자 지적 2026-12-20 — 머티리얼 Constant를 메뉴로 만들 수 없었다): 메뉴가 만드는 노드의 속성 Record는 schema `WriteNewNodeProperties(view, type, ids, allocator, out)`가 쓴다. UE는 노드 객체를 만들면 생성자 기본값이 들어가고 편집기 생성 경로가 몇 칸을 더 정한다(머티리얼 `UMaterialEditingLibrary::CreateMaterialExpressionEx` — 파라미터 GUID·이름 중복 피하기 등). Rocks 노드는 속성 바이트라 도메인이 그 일을 한다. 기본 구현은 속성 struct가 없으면 빈 바이트, 있으면 Unsupported다(조용히 빈 속성을 넣지 않는다 — mutator `AddNode`가 `PropertiesSchema`로 거부하던 길). `ids`는 노드 안 식별자(예: 파라미터 Guid)를 새로 받는다. 메뉴 거르기 시험 노드처럼 문서에 넣지 않는 노드는 null을 넘기고, 그때 schema는 식별자 칸을 쓰지 않는다. 쓴 Record의 schema는 서술 `propertiesStruct`와 같아야 한다(공통 층이 확인한다).
-- 노드 제목(개정 41, AudioSystem AU10h3d1): `DescribeNodeTitle(node, allocator, out)`은 노드마다 다른 제목을 정한다(예: 입력 노드의 이름). 비우면 종류의 표시 이름이다. 공통 기본은 비운다. 읽을 수 없는 속성은 오류가 아니라 빈 제목이다.
+- 노드 제목(개정 41, AudioSystem AU10h3d1. 개정 72에서 고침): `DescribeNodeTitle(view, node, allocator, out)`은 노드마다 다른 제목을 정한다(예: 입력 노드의 이름). `out`은 이름 줄(`name`)과 그 아래의 설명 줄(`details`)이다. `view`는 다른 노드의 이름을 보이는 노드가 읽는다. 비우면 종류의 표시 이름이다. 공통 기본은 비운다. 읽을 수 없는 속성은 오류가 아니라 빈 제목이다.
 - 겹치지 않는 이름(개정 41): 새 노드의 이름은 `NodeGraph/UniqueNodeName.h`의 `MakeUniqueNodeName`이 정한다. 머티리얼 파라미터와 사운드 멤버가 같은 규칙(`Param`, `Param_1`, …, ASCII 대소문자를 가리지 않음)을 쓴다.
 - 노드 하나 놓기(개정 41): `NodeGraphTools`의 `BuildPlaceNodeCommands(query, type, properties, …)`는 부르는 쪽이 정한 속성으로 노드를 만들고 끈 핀에 잇는다. 노드 메뉴의 `BuildGraphActionCommands`도 이 함수를 쓴다. 노드의 배치는 `FindNodeLayout(layout, graph, node)`로 찾는다.
 - 연결 거부 사유 문구는 schema `ConnectReasonMessage(reasonCode)`가 준다(영어, 기본 없음 — 11.4절 NG5e 세부 GD-V50).

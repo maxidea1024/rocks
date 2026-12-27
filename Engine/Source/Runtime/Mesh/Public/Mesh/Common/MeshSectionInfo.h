@@ -30,7 +30,7 @@ struct MeshSectionInfo {
     ROCKS_PROPERTY(Edit, Category = "Section") bool disabled = false;
     // 축소로 만드는 LOD가 이 섹션을 쓰는 마지막 LOD 번호다(-1 = 제한 없음 — UE
     // FSkelMeshSourceSectionUserData::GenerateUpToLodIndex). 스킨 메시 축소기가 읽는다. LOD 0 항목
-    // 대체로 물려받지 않고(-1) 쿠킹 섹션·쿠킹 키에 넣지 않는다. 정적 메시 Details는 숨긴다.
+    // 대체로 물려받지 않고(-1) 쿠킹 섹션에 넣지 않는다. 정적 메시 Details는 숨긴다.
     ROCKS_PROPERTY(Edit, Category = "Section", DisplayName = "Generate Up To LOD Index", Min = -1,
                    Max = 127)
     int32 generateUpToLodIndex = -1;

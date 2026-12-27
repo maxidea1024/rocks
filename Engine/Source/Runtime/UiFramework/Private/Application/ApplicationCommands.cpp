@@ -74,6 +74,16 @@ bool Application::IsShiftDown(uint32 userId) const noexcept {
     return false;
 }
 
+bool Application::IsModifierKeyDown(uint32 userId, input::Key key) const noexcept {
+    for (const auto& user : modifiers_) {
+        if (user.userId == userId) {
+            return (user.mask & KeyModifierBit(key)) != 0;
+        }
+    }
+
+    return false;
+}
+
 Result<void> Application::SetCommands(const SharedPtr<Element>& scope,
                                       const SharedPtr<CommandList>& commands) noexcept {
     if (!scope) {

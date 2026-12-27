@@ -264,7 +264,8 @@ void ShellLightingResults::Open(usize index) noexcept {
     }
 }
 
-Text ShellLightingResults::OpenLabel() const noexcept {
+Text ShellLightingResults::OpenLabel(usize index) const noexcept {
+    (void)index;
     return Text(ShellLightingResults_cpp::ShowText);
 }
 

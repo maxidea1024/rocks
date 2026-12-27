@@ -136,7 +136,7 @@
 | `ReferencedTextureGuids` | 1278 | — | 다른 곳 | 텍스처 참조는 Hard 참조 보고(4.4) |
 | `EditorComments_DEPRECATED` | 2141 | — | 제외 | deprecated |
 | `Expressions_DEPRECATED` | 2144 | — | 제외 | deprecated |
-| `ParameterGroupData_DEPRECATED` | 2147 | — | 제외 | deprecated |
+| `ParameterGroupData_DEPRECATED` | 2147 | `parameterGroups` | 필드 | 이름의 차례로 적는다(MaterialEditor MED115). UE는 `UMaterialEditorOnlyData`로 옮겼다 |
 | 고전 입력 22개(DiffuseColor·SpecularColor·BaseColor·Metallic·Specular·Roughness·Anisotropy·Normal·Tangent·EmissiveColor·Opacity·OpacityMask·WorldPositionOffset·SubsurfaceColor·ClearCoat·ClearCoatRoughness·AmbientOcclusion·Refraction·MaterialAttributes·PixelDepthOffset·ShadingModelFromMaterialExpression·FrontMaterial(_DEPRECATED)) | 2150–2216 | — | 제외 | deprecated. 그래프 출력 노드·Surface로 옮겨졌다(UE도 같다) |
 
 수치: 대응 118행 + 고전 입력 묶음 22 + 사용 플래그 28(19.10절) = 167(UE 리플렉션 속성 전부).

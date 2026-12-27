@@ -178,7 +178,7 @@ TEST(TerrainMaterialCombination_DescribesOnlyCanonicalValues) {
             scene.generator.Describe({TerrainMaterialGeneratorName, material, value}, description));
         CHECK(description.type == GeneratedType<MaterialInstance>::Id());
         CHECK(description.dependencies.Size() == (value.Contains(":") ? 3u : 2u));
-        CHECK(description.exportTypes.IsEmpty() && description.tags.Size() == 1);
+        CHECK(description.exportTypes.IsEmpty() && description.tags.Size() == 2);
     }
 }
 

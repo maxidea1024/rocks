@@ -16,11 +16,15 @@ struct GraphPinRowInput {
     // 기본값 편집기 크기다(NG5e — 없으면 0).
     Vec2 editorSize{};
     nodegraph::PinKind kind = nodegraph::PinKind::Data;
+    // 노드 가운데 쪽에 두는 안쪽 핀들의 크기다(11.4.19절 — 없으면 0).
+    Vec2 innerSize{};
 };
 
 // 노드 하나의 배치 입력이다.
 struct GraphNodeLayoutInput {
     Vec2 titleSize{};
+    // 제목 아래 설명 줄의 글자 크기다(없으면 0).
+    Vec2 titleDetailsSize{};
     Span<const GraphPinRowInput> inputs;
     Span<const GraphPinRowInput> outputs;
     // 비활성 띠·오류 줄 글자 크기다(없으면 0).
@@ -32,6 +36,11 @@ struct GraphNodeLayoutInput {
     bool bodyArrow = false;
     // 그 왼쪽에 눈 단추를 둘지다(bodyArrow가 없으면 보지 않는다).
     bool previewButton = false;
+    // 그 왼쪽에 메뉴 단추를 둘지다(bodyArrow와 따로 본다 — 11.4.18절).
+    bool menuButton = false;
+    // 핀을 더하는 단추의 글자 크기다(0이면 단추 없음).
+    Vec2 addInputSize{};
+    Vec2 addOutputSize{};
     // 펼친 본문의 크기다(0이면 본문 없음).
     Vec2 bodySize{};
     // 재경유 점인지다(11.4.15절 GD-V121). 크기는 rerouteSize이고 모든 핀이 가운데 한 점에 모인다.
@@ -50,8 +59,18 @@ struct GraphPinRowLayout {
     Box2<float> editor;
     // 연결선 끝점이다(핀 그림 바깥 가장자리 세로 중앙 — 내린 줄이면 첫 줄 가운데).
     Vec2 endpoint{};
+    // 안쪽 핀들의 상자다(없으면 크기 0). 두 열의 경계에 붙는다.
+    Box2<float> inner;
     // 편집기를 이름 아래 줄로 내렸는지다(11.4.7절 GD-V53).
     bool wrapped = false;
+};
+
+// 핀을 더하는 단추 하나의 배치 결과다(노드 로컬 = 그래프 단위). 누르는 상자와 그 안의 그림·글자다.
+struct GraphAddPinLayout {
+    bool isShown = false;
+    Box2<float> box;
+    Box2<float> icon;
+    Box2<float> label;
 };
 
 // 노드 하나의 배치 결과다(노드 로컬 = 그래프 단위). 비어 있는 줄(띠·오류·화살표)은 has 값이
@@ -65,6 +84,8 @@ struct GraphNodeLayout {
     // 제목 색 칸과 제목 글자 자리다.
     Box2<float> title;
     Box2<float> titleText;
+    // 설명 줄 글자 자리다(없으면 제목 글자 아래의 빈 칸).
+    Box2<float> titleDetails;
     // 핀 영역(제목 아래부터 핀 줄과 위아래 여백까지 — 노드 폭 전체)과 입력·출력 열 경계 x다(MEG2 —
     // 출력 열은 출력 줄 내용의 최대 폭으로 오른쪽에 붙고 남는 폭은 입력 열이 갖는다). 출력 핀이
     // 없으면 경계는 노드 폭(입력 열만), 입력 핀이 없고 출력 핀이 있으면 0(출력 열만)이다.
@@ -82,6 +103,10 @@ struct GraphNodeLayout {
     Box2<float> bodyArrow;
     bool hasPreviewButton = false;
     Box2<float> previewButton;
+    bool hasMenuButton = false;
+    Box2<float> menuButton;
+    GraphAddPinLayout addInput;
+    GraphAddPinLayout addOutput;
     bool hasBody = false;
     Box2<float> body;
 };
@@ -97,7 +122,13 @@ struct GraphNodeLayout {
 //
 // 본문(bodySize)은 핀 줄이 적은 열의 핀 아래에 붙고, 두 열의 줄 수가 같으면 핀 영역 아래에 온다
 // (ChooseGraphNodeBodySide). 본문이 있는 열은 본문 폭보다 좁지 않다. 제목 화살표는 제목 줄의
-// 오른쪽 끝, 세로 가운데다. 눈 단추는 그 왼쪽에 붙는다.
+// 오른쪽 끝, 세로 가운데다. 눈 단추는 그 왼쪽에, 메뉴 단추는 다시 그 왼쪽에 붙는다.
+//
+// 안쪽 핀(innerSize)은 핀 위젯과 같은 줄에서 노드 가운데 쪽에 있고, 줄마다 같은 자리에서 끝난다.
+// 줄은 안쪽 핀보다 낮지 않다. 안쪽 핀은 핀 적중 상자(widget)에 들지 않는다.
+//
+// 핀을 더하는 단추는 그 열의 마지막 핀 줄 아래, 본문 위에 한 줄을 차지한다. 그림은 핀 그림과 세로로
+// 맞는다.
 //
 // 재경유 점이면 노드 크기가 rerouteSize로 고정이고 핀 그림·끝점이 그 가운데다. 오류 줄은 노드 상자
 // 아래에 가운데로 붙는다(노드 크기에 들지 않는다).

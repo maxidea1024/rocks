@@ -315,6 +315,16 @@ Result<void> InspectorSource::ValueOptions(uint64 key, Array<String>& out) const
     return CallEditOptions(target, *node->field->editor, out);
 }
 
+const FieldSuggestions* InspectorSource::SuggestionsOf(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    const bool isText =
+        node != nullptr && node->kind == InspectorNodeKind::Value && node->field != nullptr &&
+        (node->value.kind == ValueKind::Utf8String || node->value.kind == ValueKind::Name);
+    const FieldSuggestions* suggestions =
+        isText && document_ != nullptr ? document_->Suggestions() : nullptr;
+    return suggestions != nullptr && suggestions->Offers(node->field->id) ? suggestions : nullptr;
+}
+
 Result<void> InspectorSource::TypeChoices(uint64 key, ValueKind kind,
                                           Array<InspectorTypeChoice>& out) const noexcept {
     const InspectorNode* node = table_.Find(key);

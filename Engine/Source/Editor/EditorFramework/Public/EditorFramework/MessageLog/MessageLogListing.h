@@ -113,8 +113,14 @@ public:
         (void)index;
     }
 
-    // 행 메뉴의 여는 항목 글이다. 무효 Text면 "Open Source"다.
-    virtual Text OpenLabel() const noexcept {
+    // CanOpen이 참인 메시지의 행을 두 번 눌렀다. 위치 글 누르기와 다른 곳을 열 listing만 바꾼다.
+    virtual void OpenDoubleClicked(usize index) noexcept {
+        Open(index);
+    }
+
+    // index 메시지를 고른 행 메뉴의 여는 항목 글이다. 무효 Text면 "Open Source"다.
+    virtual Text OpenLabel(usize index) const noexcept {
+        (void)index;
         return Text();
     }
 

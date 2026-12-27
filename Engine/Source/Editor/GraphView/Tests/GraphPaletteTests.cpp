@@ -9,14 +9,17 @@
 #include <GraphView/GraphWireCurve.h>
 #include <TestSupport/Test.h>
 #include <UiCore/DragEvent.h>
+#include <UiFramework/Colors/ColorBlock.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Lists/TreeView.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/TextLabel.h>
 
 // 노드 팔레트 시험이다(Docs/Design/NodeGraph 11.4.13절 GD-V102–GD-V105·GD-V109a): 노드 메뉴와 같은
-// 분류, 검색, 다시 넣어도 남는 것(검색어·접은 분류·고른 항목), 두 번 누르기, 줄인 이름의 툴팁,
-// 자리별 끌어 놓기, 호스트가 더한 메뉴 항목.
+// 분류, 검색, 다시 넣어도 남는 것(검색어·접은 분류·고른 항목), 두 번 누르기, 줄인 이름의 툴팁, 색
+// 칸과 항목 메뉴, 자리별 끌어 놓기, 호스트가 더한 메뉴 항목.
 
 using namespace rocks;
 
@@ -383,6 +386,129 @@ TEST(GraphView_PaletteKeyTexts) {
     palette.RefreshKeyTexts();
     REQUIRE(bench.Paint());
     CHECK(keyLabel("Constant Clamp") == nullptr);
+}
+
+// 색을 준 항목만 이름 앞에 색 칸이 있고, 이름은 그 오른쪽에 선다(GD-V148).
+TEST(GraphView_PaletteSwatches) {
+    constexpr LinearColor Glow{1.0f, 0.5f, 0.0f, 1.0f};
+    PaletteBench bench;
+    REQUIRE(bench.ok);
+    GraphPalette& palette = *bench.palette;
+    palette.SetSwatchSource(
+        GraphPalette::SwatchSource::CreateLambda([Glow](const GraphActionEntry& entry) noexcept {
+            return entry.displayName == "Clamp" ? Optional<LinearColor>(Glow)
+                                                : Optional<LinearColor>();
+        }));
+    REQUIRE(palette.SetEntries(PaletteEntries));
+    REQUIRE(bench.Paint());
+    const auto swatchOf = [&bench](StringView label) noexcept -> const ui::ColorBlock* {
+        const Optional<usize> row = bench.RowOf(label);
+        const ui::Element* element = row ? bench.palette->Tree()->ChildAt(*row) : nullptr;
+        for (usize index = 0; element != nullptr && index < element->ChildCount(); ++index) {
+            const auto* block = ui::ElementCast<ui::ColorBlock>(element->ChildAt(index));
+            if (block != nullptr && block->GetVisibility() != ui::Visibility::Collapsed) {
+                return block;
+            }
+        }
+
+        return nullptr;
+    };
+    const auto nameLeft = [&bench](StringView label) noexcept {
+        const ui::Element* row = bench.palette->Tree()->ChildAt(*bench.RowOf(label));
+        return row->ChildAt(row->ChildCount() - 2)->GetGeometry().render.Apply({}).x;
+    };
+    const ui::ColorBlock* swatch = swatchOf("Clamp");
+    REQUIRE(swatch != nullptr);
+    CHECK(swatch->GetColor() == Glow);
+    CHECK(swatchOf("Multiply") == nullptr && swatchOf("Math") == nullptr);
+    const ui::Geometry& box = swatch->GetGeometry();
+    CHECK(box.render.Apply(box.size).x < nameLeft("Clamp"));
+    CHECK(nameLeft("Clamp") > nameLeft("Multiply"));
+}
+
+// 항목을 두 번 누르거나 오른쪽 버튼으로 누르면 호스트에 알린다. 분류와 빈 곳에는 메뉴가 없다.
+TEST(GraphView_PaletteEntryActions) {
+    PaletteBench bench;
+    REQUIRE(bench.ok);
+    GraphPalette& palette = *bench.palette;
+    REQUIRE(palette.SetEntries(PaletteEntries));
+    REQUIRE(bench.Paint());
+    struct Seen {
+        String activated;
+        String extended;
+        usize activations = 0;
+        usize menus = 0;
+    };
+
+    Seen seen{.activated = String(bench.allocator), .extended = String(bench.allocator)};
+    CHECK(!palette.OpenEntryMenu(0, {20, 60}));
+    // 메뉴 자리는 Tab으로 가지 않는다.
+    CHECK(!palette.EntryMenu()->SupportsKeyboardFocus());
+    palette.SetOnEntryActivated(
+        GraphPalette::EntryHandler::CreateLambda([&seen](const GraphActionEntry& entry) noexcept {
+            ++seen.activations;
+            CHECK(seen.activated.TryAssign(entry.displayName));
+        }));
+    palette.SetOnExtendEntryMenu(GraphPalette::EntryMenuHandler::CreateLambda(
+        [&seen](const GraphActionEntry& entry, ui::MenuBuilder& menu) noexcept {
+            ++seen.menus;
+            CHECK(seen.extended.TryAssign(entry.displayName));
+            menu.AddEntry(Text(Invariant("Show")),
+                          {.execute = Delegate<void()>::CreateLambda([]() noexcept {})});
+        }));
+    REQUIRE(bench.Click("Multiply", 2));
+    CHECK(seen.activations == 1 && seen.activated.View() == "Multiply");
+    REQUIRE(bench.Click("Macros", 2));
+    CHECK(seen.activations == 1);
+    REQUIRE(bench.Click("Macros", 2));
+
+    const auto rightClick = [&bench](StringView label) noexcept {
+        const ui::Geometry& row =
+            bench.palette->Tree()->ChildAt(*bench.RowOf(label))->GetGeometry();
+        const Vec2 at = row.render.Apply(row.size * 0.5f);
+        ui::PointerEvent down{ui::PointerEventType::Down, at};
+        down.button = input::MouseButton::Right;
+        ui::PointerEvent up{ui::PointerEventType::Up, at};
+        up.button = input::MouseButton::Right;
+        (void)bench.app.RoutePointer(down);
+        (void)bench.app.RoutePointer(up);
+        return bench.Paint();
+    };
+    REQUIRE(rightClick("Math"));
+    CHECK(seen.menus == 0 && !palette.EntryMenu()->IsOpen());
+    REQUIRE(rightClick("Clamp"));
+    CHECK(seen.menus == 1 && seen.extended.View() == "Clamp" && palette.EntryMenu()->IsOpen());
+    CHECK(bench.SelectedIs("Clamp"));
+    palette.EntryMenu()->Close();
+}
+
+// 빈 목록의 글은 항목이 하나도 없을 때만 보인다. 검색에 맞는 것이 없을 때는 보이지 않는다.
+TEST(GraphView_PaletteEmptyText) {
+    PaletteBench bench;
+    REQUIRE(bench.ok);
+    GraphPalette& palette = *bench.palette;
+    const auto isShown = [&palette]() noexcept {
+        for (usize index = 0; index < palette.ChildCount(); ++index) {
+            const ui::Element* child = palette.ChildAt(index);
+            if (child->IsA<ui::TextLabel>() &&
+                child->GetVisibility() != ui::Visibility::Collapsed) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    REQUIRE(palette.SetEntries({}));
+    CHECK(!isShown());
+    REQUIRE(palette.SetEmptyText(Text(Invariant("Nothing here."))));
+    REQUIRE(bench.Paint());
+    CHECK(isShown());
+    REQUIRE(palette.SetEntries(PaletteEntries));
+    CHECK(!isShown());
+    REQUIRE(palette.SetSearch("zzz"));
+    CHECK(palette.ShownEntryCount() == 0 && !isShown());
+    REQUIRE(palette.SetEntries({}) && palette.SetEmptyText({}));
+    CHECK(!isShown());
 }
 
 // 빈 곳에 놓으면 그 자리에 노드가 하나 생기고 골라지며 undo 하나로 돌아간다. 끄는 중에 팔레트의

@@ -1321,6 +1321,9 @@ private:
     Result<void> EmitNodes() noexcept {
         const Vec2 origin = Origin();
         offset_ = Vec2(options_.position.x - origin.x, options_.position.y - origin.y);
+        Array<const PasteItem*> kept(allocator_);
+        Array<GraphIdMapping> mapping(allocator_);
+        Array<GraphNode> nodes(allocator_);
         for (const PasteItem& item : items_) {
             if (!item.kept) {
                 continue;
@@ -1341,6 +1344,32 @@ private:
                 }
             }
 
+            if (auto added = kept.TryPushBack(&item); !added) {
+                return added;
+            }
+
+            if (auto added = mapping.TryPushBack(GraphIdMapping{NodeOf(item).id, item.newId});
+                !added) {
+                return added;
+            }
+
+            if (auto added = nodes.TryPushBack(Move(node)); !added) {
+                return added;
+            }
+        }
+
+        // 도메인이 함께 붙는 노드 전체를 보고 속성을 고친다(GD-V147). 하위 그래프 안의 노드도 든다.
+        if (schema_ != nullptr) {
+            if (auto adjusted = schema_->AdjustPastedNodes(view_, mapping.View(), ids_, allocator_,
+                                                           nodes.View());
+                !adjusted) {
+                return adjusted;
+            }
+        }
+
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            const PasteItem& item = *kept[index];
+            const GraphNode& node = nodes[index];
             NodeLayout layout(allocator_);
             if (auto cloned = CloneNodeLayout(item.entry->layout, layout); !cloned) {
                 return cloned;

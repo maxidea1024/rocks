@@ -86,8 +86,18 @@
 | Android에서 화면이 검고 터치가 오지 않는다 | 7.14 |
 | 증분 빌드인데 거의 전부 다시 컴파일된다 | 7.15 |
 | 빌드가 시작하자마자 도구 DLL을 쓸 수 없다며 멈춘다 | 7.16 |
+| `CVar ... read on a thread without a snapshot binding`으로 시험이나 에디터가 끝난다 | 7.17 |
+| 단일 실행 파일은 되는데 EngineModular만 `constexpr` 오류로 컴파일되지 않는다 | 7.18 |
+| 렌더 장면 시험이 `CVar ... is not registered`로 끝난다 | 7.19 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
+| 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
+| 원격 데스크톱에서 레벨 viewport가 스스로 갱신되지 않는다 | 8.4 |
+| self-test가 고친 뒤에도 같은 곳에서 실패한다 | 8.5 |
+| Debug는 통과하는데 RocksStrata Development만 링크되지 않는다 | 8.6 |
+| 새로 만든 머티리얼에서 "asset index is stale"이 나온다 | 8.7 |
+| 시험용 머티리얼이 연결했는데도 검다 | 8.8 |
+| self-test가 화면 해상도에 따라 실패한다 | 8.9 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -340,7 +350,10 @@
 
 - **원인:** CPU가 붐비면 제출 fence를 돌려받는 것이 늦어 칸이 모자랐다.
 - **고침:** 칸을 늘리고, 모자라면 가장 오래된 제출을 기다린다.
-- **따로 남은 문제:** 드문 장치 손실은 원인을 모른다. 다시 보면 로그와 함께 `--set=render.graph.transient_aliasing=0`의 결과를 렌더 담당에 넘긴다.
+- **따로 남은 문제:** 장치 손실(드라이버 기록 `TEX FORMAT`)과 깨진 3D 장면은 원인을 모른다. GTX 1060에서만 확인했다.
+  - **재현:** Sandbox의 월드 패널 장면을 `--graphics=vulkan`으로 돌리면 16번 중 13번 깨졌다(2026-12-28, 다른 GPU 작업 없이). 장치 손실은 다른 GPU 시험과 겹쳤을 때만 났다.
+  - **아니었던 것:** `render.graph.transient_aliasing=0`으로 꺼도 손실이 줄지 않았다. 검증 계층과 동기화 검증의 위반은 0이다.
+  - **주의:** 손실이 나면 같은 GPU를 쓰던 다른 시험도 실패할 수 있다. 반복해서 돌리는 스크립트는 첫 손실에서 멈추게 한다.
 
 ### 5.4 GPU trace에 빠진 프레임이 많다
 
@@ -533,6 +546,26 @@
 - **원인:** 빌드는 먼저 `out/dotnet`에 C# 도구를 빌드한다. 같은 worktree에서 도구 프로젝트를 빌드하거나 `--plan-only`를 돌리고 있으면 그 DLL이 잡혀 있다. 출력 폴더(`NativeOutput`)를 나눠도 도구는 같은 자리를 쓴다.
 - **고침:** 나란히 돌리던 검사를 멈추고 빌드를 다시 시작한다. 검사는 빌드 로그에 `Rocks metadata`나 `Native build:` 줄이 나온 뒤에 시작한다.
 
+### 7.17 `CVar ... read on a thread without a snapshot binding`으로 시험이나 에디터가 끝난다
+
+- **증상:** `CVar 'render.skeletal_mesh.lod_bias' read on a thread without a snapshot binding`을 남기고 프로세스가 끝난다. 뒤에 있던 시험은 돌지 않는다.
+- **원인:** CVar는 설정 snapshot을 묶은 스레드에서만 읽을 수 있다. 메시 에디터의 미리 보기 시험은 설정 없이 컴포넌트를 만든다. 그 경로에서 컴포넌트가 CVar를 바로 읽었다.
+- **고침:** 설정 없이도 불리는 함수는 묶였는지 먼저 보고, 아니면 기본값을 쓴다. `skinned_mesh_settings::LodBias()`와 `render_lod_settings`의 함수가 그 예다.
+- **아니었던 것:** 작은 시험 실행 파일에서만 나는 환경 문제로 보았다. 정식 EditorTests에서도 같은 곳에서 끝났다.
+
+### 7.18 단일 실행 파일은 되는데 EngineModular만 `constexpr` 오류로 컴파일되지 않는다
+
+- **증상:** `constexpr variable ... must be initialized by a constant expression`. `EngineTests`와 `EditorTests`는 같은 소스를 컴파일한다.
+- **원인:** EngineModular는 모듈을 DLL로 나눈다. 다른 DLL 함수의 주소(`&GeneratedType<T>::Schema` 등)는 로드할 때 정해지므로 상수식이 아니다.
+- **고침:** 그 주소를 담는 표를 `inline constexpr` 대신 `inline const`로 둔다.
+- **빨리 알아채는 법:** 다른 모듈의 함수 주소를 담는 표를 헤더에 더했으면 EngineModular도 한 번 빌드한다.
+
+### 7.19 렌더 장면 시험이 `CVar ... is not registered`로 끝난다
+
+- **증상:** `CVar 'render.force_lod' is not registered`를 남기고 프로세스가 끝난다. 뒤에 있던 시험은 돌지 않는다.
+- **원인:** 시험이 설정 context를 묶고 렌더 장면의 프레임을 만들었지만 WorldIntegration 설정을 등록하지 않았다. 렌더 장면은 context가 묶여 있으면 메시 LOD 설정을 읽는다.
+- **고침:** 시험을 준비할 때 `RegisterWorldIntegrationSettings(context)`를 부른다. `TerrainRenderSceneTests.cpp`의 `SceneTerrain::Ready()`가 그 예다.
+
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
 - **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.
@@ -542,6 +575,45 @@
 
 - **원인:** 새 머티리얼이 준비될 때까지 장면은 앞 머티리얼로 그리는데, 앞 머티리얼에서 렌더 타깃을 먼저 뺐다. 부모의 새 판을 기다리는 동안 바뀐 값도 보내지 않았다.
 - **고침:** `WorldWidgetComponent`가 앞 머티리얼에도 지금 타깃을 넣고, 장면이 더 그리지 않을 때 뺀다. 기다리는 동안 바뀐 값은 옛 판에 보낸다.
+
+### 8.3 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다
+
+- **증상:** 텍스처·UI 머티리얼처럼 장면 없이 평면으로 그리는 미리보기가 셰이더를 다 만든 뒤에도 기다린다.
+- **원인:** 렌더 lane은 장면 프레임이나 UI 프레임을 받을 때만 새 셰이더 라이브러리를 채택한다. 그릴 장면이 하나도 없으면 프레임을 보내지 않아 새 셰이더가 채택되지 않았다.
+- **고침:** `ShellSceneRendering`이 라이브러리 판(`RenderSceneConnection::ShaderLibraryRevision`)이 바뀌면 빈 프레임이라도 하나 보낸다(RocksStrata 37장 37.16, STD391). 시험 `ShellSceneRenderingSendsNewShaders`.
+
+### 8.4 원격 데스크톱에서 레벨 viewport가 스스로 갱신되지 않는다
+
+- **증상:** 재생 중인 효과가 멈춰 보이고, 마우스를 움직일 때만 화면이 바뀐다.
+- **원인:** 원격 세션에서는 새 viewport의 Realtime이 꺼진 채 시작한다(UE와 같다).
+- **고침:** viewport 메뉴에서 Realtime을 켠다. 결함이 아니다.
+
+### 8.5 self-test가 고친 뒤에도 같은 곳에서 실패한다
+
+- **원인:** 옛 실행 파일로 돌렸다. RocksStrata Development는 모듈이 DLL이라, 고친 모듈의 `RocksStrata-<모듈>.dll` 시각이 빌드 시작보다 새것이어야 한다.
+- **고침:** 빌드 로그의 `Native build: PASS`와 DLL 시각을 먼저 본다.
+
+### 8.6 Debug는 통과하는데 RocksStrata Development만 링크되지 않는다
+
+- **원인:** Debug 시험 타깃은 한 실행 파일로 묶이고 Development 에디터는 모듈마다 DLL이다. 다른 모듈이 부르는 함수에 `<모듈>_API`가 없으면 여기에서만 깨진다.
+- **고침:** 다른 모듈이 부르는 클래스·함수에 내보내기 매크로를 단다. 인라인 상수(`constexpr`)에는 달지 않는다.
+
+### 8.7 새로 만든 머티리얼에서 "asset index is stale"이 나온다
+
+- **원인:** `EditorAssetSession::CreateAsset`은 저장 전 처리를 부르지 않는다. 초기화 함수가 그래프에 텍스처 참조를 쓰면 참조 목록이 비어 색인과 어긋난다.
+- **고침:** 초기화 함수가 `SyncMaterialReferences`를 직접 부른다.
+
+### 8.8 시험용 머티리얼이 연결했는데도 검다
+
+- **원인:** 없는 핀 이름으로 이었다. `MaterialCheckGraph::Connect`는 핀 이름을 확인하지 않고, 모르는 핀의 연결선은 번역할 때 조용히 빠진다. 머티리얼 출력의 속성 핀 key는 `Attributes`다(표시 이름은 "Material Attributes").
+- **고침:** 핀 key를 노드 등록 코드에서 확인한다.
+
+### 8.9 self-test가 화면 해상도에 따라 실패한다
+
+- **증상:** 머티리얼 그래프의 노드 단추 검사(`Add Input adds a pin` 등)가 어떤 날만 실패한다.
+- **원인:** 에셋 창의 크기는 화면 작업 영역의 65%다. 원격 데스크톱의 해상도가 작으면 창도 작고, 앞 검사가 그래프를 더 축소해 둔다. 낮은 배율의 노드는 단추를 받지 않는다.
+- **확인한 방법:** 앞 실행과 캡처 크기를 견준다(2236x905와 1248x671).
+- **고침:** 포인터로 누르는 검사는 배율을 스스로 1:1로 맞추고, 끝나면 되돌린다.
 
 ## 3. 항목을 더하는 방법
 

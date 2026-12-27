@@ -151,7 +151,7 @@ Result<void> OutputLog::Initialize(Args&& args) noexcept {
     auto rows = SharedPtr<OutputLogRowSource>::TryMake(allocator_, *this);
     auto stack = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
     auto body = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
-    auto menu = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);
+    auto menu = MenuAnchor::MakeContextAnchor(allocator_);
     if (!rows || !stack || !body || !menu) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }

@@ -21,6 +21,8 @@ Array<uint8>& ShaderJobValues::Part(ShaderNuggetValue value) noexcept {
         return glesCopyTable;
     case ShaderNuggetValue::DebugSymbols:
         return debugSymbols;
+    case ShaderNuggetValue::Statistics:
+        return statistics;
     case ShaderNuggetValue::Code:
         break;
     }
@@ -42,6 +44,7 @@ void ShaderJobValues::Reset() noexcept {
     bindingLayout.Clear();
     glesCopyTable.Clear();
     debugSymbols.Clear();
+    statistics.Clear();
     present = 0;
 }
 

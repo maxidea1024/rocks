@@ -296,6 +296,12 @@ KeyReply CodeView::OnCommandKey(input::Key key, bool shift) noexcept {
         break;
     case Key::Z:
     case Key::Y:
+        // 읽기 전용이면 되돌릴 것이 없다. 이 글을 만든 문서의 되돌리기가 받는다(UE
+        // CanExecuteUndo).
+        if (readOnly_) {
+            return KeyReply::Unhandled();
+        }
+
         (void)RestoreHistory(key == Key::Y || shift);
         break;
     default:

@@ -137,7 +137,7 @@ inline bool BeginTyping(ui::NumericEntryBox& box) noexcept {
 
 // 닫기 물음 하나를 잡아 두고 시험이 답한다(9.7절).
 struct CloseQuestion {
-    explicit CloseQuestion(Builds& details) noexcept : layout(*details.layout) {
+    explicit CloseQuestion(Details& details) noexcept : layout(*details.layout) {
         layout.SetCloseHook(MeshDetailsLayout::CloseHook::CreateRaw(this, &CloseQuestion::Ask));
     }
 
@@ -175,6 +175,36 @@ struct CloseQuestion {
     uint32 asked = 0;
     uint32 replies = 0;
     bool closed = false;
+};
+
+// LOD나 형상을 지우는 물음 하나를 잡아 두고 시험이 답한다(9.8·19.6절).
+struct RemoveQuestion {
+    explicit RemoveQuestion(Details& details) noexcept : layout(details.layout) {
+        layout->SetRemoveLodHook(
+            MeshDetailsLayout::RemoveLodHook::CreateRaw(this, &RemoveQuestion::Ask));
+    }
+
+    ~RemoveQuestion() noexcept {
+        layout->SetRemoveLodHook({});
+    }
+
+    void Ask(const Text& text, MeshDetailsLayout::ConfirmReply&& reply) noexcept {
+        ++asked;
+        shown = text.Clone();
+        pending = Move(reply);
+    }
+
+    void Answer(bool accepted) noexcept {
+        MeshDetailsLayout::ConfirmReply call = Move(pending);
+        pending = {};
+        call.ExecuteIfBound(accepted);
+    }
+
+    SharedPtr<MeshDetailsLayout> layout;
+    MeshDetailsLayout::ConfirmReply pending{};
+    // 마지막으로 물은 글이다.
+    Text shown;
+    uint32 asked = 0;
 };
 
 } // namespace mesh_details_test
