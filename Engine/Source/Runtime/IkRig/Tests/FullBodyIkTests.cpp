@@ -457,6 +457,65 @@ TEST(FullBodyIk_HandlesSharedAndMissingGoals) {
     CHECK(rig.report.name == rig.Intern("nowhere"));
 }
 
+TEST(FullBodyIk_SecondGoalOnABoneAddsNoWeight) {
+    // 끌지 않는 목표를 같은 본에 하나 더 놓아도 결과가 같다. 막대의 자리와 무게에 본을 한 번만
+    // 센다. 덜 눌린 목표가 뒤에 있어도 앞에서 선호 각도로 굽힌 것을 펴지 않는다.
+    for (int32 trial = 0; trial < 40; ++trial) {
+        RandomStream shape(400 + static_cast<uint64>(trial));
+        RandomStream sameShape(400 + static_cast<uint64>(trial));
+        LimbBody rig(shape);
+        BodyRig twice(sameShape);
+        for (const uint32 bone : LimbEnds) {
+            twice.AddBodyGoal(bone);
+        }
+
+        const usize second = twice.AddGoal("other", BodyBone::LeftHand);
+        FullBodyIkGoal other;
+        other.goal = twice.Intern("other");
+        other.strengthAlpha = 0.0f;
+        REQUIRE(twice.settings.goals.TryPushBack(other));
+        REQUIRE(rig.ready && twice.Finish());
+        const Vec3d shoulder = rig.Position(BodyBone::LeftShoulder);
+        const Vec3d hand = rig.Position(BodyBone::LeftHand);
+        for (BodyRig* each : {static_cast<BodyRig*>(&rig), &twice}) {
+            each->settings.rootBehavior = FullBodyIkRootBehavior::Free;
+            each->BoneSettings(BodyBone::LeftLowerArm).usesPreferredAngles = true;
+            each->BoneSettings(BodyBone::LeftLowerArm).preferredAngles = Vec3(40.0f, 70.0f, 20.0f);
+            each->goals[0].position = shoulder + (hand - shoulder) * 0.4;
+        }
+
+        twice.goals[second].position = shoulder + (hand - shoulder) * 0.9;
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
+        CHECK(twice.Solve() == IkSolveOutcome::Changed);
+        for (uint32 bone = 0; bone < BodyBone::Count; ++bone) {
+            CHECK(NearPoint(rig.Position(bone), twice.Position(bone), 1.0e-9));
+            CHECK(NearRotation(rig.Rotation(bone), twice.Rotation(bone), 1.0e-7));
+        }
+    }
+}
+
+TEST(FullBodyIk_VirtualBonesFollow) {
+    // 목표가 가상 본의 가상 본에 있다. 사이의 가상 본은 막대가 되지 않고 손을 그대로 따라간다.
+    RandomStream random(96);
+    BodyRig rig(random);
+    const uint32 grip =
+        rig.Add("grip", static_cast<int32>(uint32{BodyBone::LeftHand}), Vec3(4.0f, 1.0f, 0.0f));
+    const uint32 muzzle = rig.Add("muzzle", static_cast<int32>(grip), Vec3(20.0f, 0.0f, 3.0f));
+    rig.rawBoneCount = BodyBone::Count;
+    const usize aim = rig.AddGoal("aim", muzzle);
+    FullBodyIkGoal goal;
+    goal.goal = rig.Intern("aim");
+    REQUIRE(rig.settings.goals.TryPushBack(goal));
+    REQUIRE(rig.Finish());
+    rig.settings.rootBehavior = FullBodyIkRootBehavior::PinToInput;
+    rig.goals[aim].position += Vec3d(-12.0, 8.0, 5.0);
+    CHECK(rig.Solve() == IkSolveOutcome::Changed);
+    CHECK(rig.ready && rig.Missed(aim) < 1.0);
+    CHECK(NearRotation(JointTurn(rig, grip), Quatd::Identity(), 1.0e-6));
+    CHECK(AngularDistance(JointTurn(rig, BodyBone::LeftHand), Quatd::Identity()) > 1.0e-3);
+    CHECK(math::Abs(rig.BoneLength(grip) - Vec3d(rig.local[grip].translation).Length()) < 1.0e-4);
+}
+
 TEST(FullBodyIk_SolvesTheChainFirst) {
     // subIterations는 chainDepth를 적은 목표가 있을 때만 돈다. 사슬 밖의 막대는 붙들어 둔다.
     RandomStream random(93);

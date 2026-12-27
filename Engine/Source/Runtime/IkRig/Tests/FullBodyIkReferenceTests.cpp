@@ -52,11 +52,13 @@ void RandomizeBones(BodyRig& rig, RandomStream& random) noexcept {
         setting.rotationStiffness = Chance(random, 0.5) ? RandomBetween(random, 0.0, 1.0) : 0.0f;
         setting.positionStiffness = Chance(random, 0.5) ? RandomBetween(random, 0.0, 1.0) : 0.0f;
         setting.rotationStiffness = Chance(random, 0.1) ? 1.0f : setting.rotationStiffness;
+        setting.positionStiffness = Chance(random, 0.1) ? 1.0f : setting.positionStiffness;
         setting.limitX = RandomLimit(random);
         setting.limitY = RandomLimit(random);
         setting.limitZ = RandomLimit(random);
         setting.usesPreferredAngles = Chance(random, 0.5);
-        setting.preferredAngles = Vec3(RandomVector(random, 60.0));
+        // 크게 굽히고 사슬까지 돌리면 막힌 관절이 반 바퀴 넘게 벌어진다.
+        setting.preferredAngles = Vec3(RandomVector(random, Chance(random, 0.3) ? 175.0 : 60.0));
     }
 }
 

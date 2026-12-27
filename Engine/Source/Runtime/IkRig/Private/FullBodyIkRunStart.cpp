@@ -118,13 +118,13 @@ void FullBodyIkRun::BendTowardPreferredAngles(const FullBodyIkTarget& target,
         FullBodyIkBody& body = bodies_[static_cast<usize>(link)];
         const FullBodyIkBody* parent =
             joint.parent < 0 ? nullptr : &bodies_[static_cast<usize>(joint.parent)];
-        // 입력 pose의 관절에서 돈 각이다.
+        // 입력 pose의 관절에서 이미 돈 각이다. 굽히는 축과 같은 본의 축으로 잰다.
         const Quatd local =
             parent == nullptr ? body.rotation : parent->rotation.Conjugate() * body.rotation;
         const Quatd inputLocal = parent == nullptr
                                      ? body.inputRotation
                                      : parent->inputRotation.Conjugate() * body.inputRotation;
-        auto angles = Rotator<double>::TryFromQuaternion(local * inputLocal.Conjugate());
+        auto angles = Rotator<double>::TryFromQuaternion(inputLocal.Conjugate() * local);
         if (joint.usesPreferredAngles && angles) {
             const Rotator<double>& preferred = joint.preferredAngles;
             const Rotator<double> bend(MissingBend(preferred.pitch * squash, angles.Value().pitch),
