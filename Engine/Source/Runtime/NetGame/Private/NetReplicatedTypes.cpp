@@ -2,6 +2,7 @@
 
 #include "NetGameLog.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <NetBase/NetMemory.h>
 #include <NetGame/NetComponentState.generated.h>
@@ -14,6 +15,14 @@
 namespace rocks::net {
 
 Result<void> NetReplicatedTypes::TryBuild(TypeRegistry& types) noexcept {
+    // 붙은 곳은 복제하는 객체여야 한다. 레벨에 저장된 자리가 두 쪽에서 같다는 보장이 없다.
+    for (const TypeId placement :
+         {ObjectTypeIdOf<NetTransform>(), ObjectTypeIdOf<NetComponentState>()}) {
+        if (auto numbered = schemas_.NumberObjectsOf(placement); !numbered) {
+            return numbered;
+        }
+    }
+
     Array<TypeVersionEntry> listed(NetAllocator());
     if (auto done = types.ListTypeVersions(listed); !done) {
         return done;

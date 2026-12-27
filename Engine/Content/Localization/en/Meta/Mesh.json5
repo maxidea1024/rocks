@@ -32,6 +32,10 @@
       "source": "Influence Count",
       "context": "rocks::SkinnedClothSection::influenceCount DisplayName"
     },
+    "021df0d0-b053-56a3-f404-6b0cfb3bb411": {
+      "source": "Clusters",
+      "context": "rocks::StaticMeshRenderLod::clusters DisplayName"
+    },
     "030e10d4-965f-e0ad-ab4e-d334e4b7f796": {
       "source": "Vertices",
       "context": "rocks::SkeletalMeshReductionTermination::Vertices DisplayName"

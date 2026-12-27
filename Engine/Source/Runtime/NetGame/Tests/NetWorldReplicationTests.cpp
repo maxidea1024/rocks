@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
+#include <NetReplication/NetServerLevels.h>
 #include <Object/ConstructionContext.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
@@ -509,8 +510,9 @@ TEST(NetWorldReplication_TellsWhyActorsAreNotReplicated) {
     CHECK(IsWhy(server, off, "it is being destroyed"));
 }
 
-// prefab으로 만든 Actor와 레벨에 놓인 Actor는 아직 등록하지 않고 알린다(NW6e).
-TEST(NetWorldReplication_PlacedAndPrefabActorsWait) {
+// 출처를 모르는 prefab Actor(장부에만 있는 것)는 등록하지 않고 prefab마다 한 번 알린다. key가 없는
+// 레벨(코드로 만든 것)은 클라이언트에 없으므로, 거기 놓인 Actor는 실행 중에 생긴 것처럼 등록한다.
+TEST(NetWorldReplication_UnknownPrefabsAndUnkeyedLevels) {
     ServerWorld server;
     World& world = *server.world;
     GameLogCounter logs(server.allocator);
@@ -542,8 +544,8 @@ TEST(NetWorldReplication_PlacedAndPrefabActorsWait) {
         REQUIRE(world.AdoptActors(Span<RootRef<Object>>(held, 1), options));
         REQUIRE(server.SetReplicated(actor, true));
         server.Frame();
-        CHECK(!server.Has(actor) && logs.warnings == (index == 0 ? 1u : 2u));
-        CHECK(IsWhy(server, actor, "actors spawned from a prefab are not replicated yet"));
+        CHECK((!server.Has(actor) && logs.errors == (index == 0 ? 1u : 2u)));
+        CHECK(IsWhy(server, actor, "it was spawned from a prefab before the server opened"));
     }
 
     world.UnbindActorLedger();
@@ -583,12 +585,12 @@ TEST(NetWorldReplication_PlacedAndPrefabActorsWait) {
     server.Frame();
     uint32 placed = 0;
     world.ForEachActor([&](ObjectHandle actor) noexcept {
-        placed += world.IsActorFromLevel(actor) && world.WantsActorReplication(actor) &&
-                  IsWhy(server, actor, "actors placed in a level are not replicated yet");
+        placed += world.IsActorFromLevel(actor) && server.Has(actor) ? 1u : 0u;
     });
-    CHECK(placed == 2 && server.Server().ObjectCount() == 0 && logs.warnings == 3);
+    CHECK(placed == 2 && server.Server().ObjectCount() == 2);
+    CHECK(server.Server().Levels().PublishedCount() == 0);
     server.Send();
-    CHECK(logs.warnings == 3 && logs.errors == 0);
+    CHECK((logs.warnings == 0 && logs.errors == 2));
     REQUIRE(author.Shutdown());
 }
 

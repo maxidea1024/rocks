@@ -1,5 +1,6 @@
 #include "NetReplicationLog.h"
 
+#include <Core/Math/MathUtility.h>
 #include <NetReplication/NetClientReplication.h>
 
 // 자리를 기다리는 객체와 부분이 무엇을 기다리는지 끝까지 따라가고, 오래 기다린 것을 알린다
@@ -211,6 +212,10 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
     // 다른 객체에 이르렀다. 더 볼 것이 없으면 null이다.
     const auto arrive = [&](NetObjectId object, bool& late) noexcept -> const Slot* {
         const Slot* slot = FindSlot(object);
+        if (slot != nullptr) {
+            trace.loadedAtNs = math::Max(trace.loadedAtNs, slot->loadedAtNs);
+        }
+
         if (slot == nullptr || slot->discarded || (slot->spawned && IsEnding(*slot))) {
             never = object;
             if (slot != nullptr && slot->discarded) {
@@ -234,6 +239,7 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
 
         if (!slot->spawned) {
             busy = object;
+            trace.loading = trace.loading || slot->waitingAsset;
             return nullptr;
         }
 
@@ -389,7 +395,10 @@ bool NetClientReplication::ChooseFromCycles(WaitFrom from) noexcept {
 
 NetClientReplication::WaitReason NetClientReplication::ReasonOf(uint32 index, Slot& slot) noexcept {
     if (!slot.spawned) {
-        return slot.discarded ? WaitReason::None : WaitReason::Create;
+        return slot.discarded       ? WaitReason::None
+               : slot.waitingAsset  ? WaitReason::Asset
+               : slot.waitingEntity ? WaitReason::Entity
+                                    : WaitReason::Create;
     }
 
     if (IsWaiting(slot)) {
@@ -436,15 +445,23 @@ void NetClientReplication::NoteWaits(uint64 nowNs) noexcept {
         const WaitReason reason = ReasonOf(index, slot);
         // 만들기·쓰기·옮기기를 오가며 끝내 되지 않는 것도 알린다. 부모를 기다린 시간은 따로 센다.
         // 그것으로 떼어 낼 객체를 놓는다.
+        // 에셋을 읽은 시간도 따로 센다. 읽고 난 뒤의 실패는 그때부터다.
         if (slot.waitReason == WaitReason::None ||
-            IsParentWait(reason) != IsParentWait(slot.waitReason)) {
+            IsParentWait(reason) != IsParentWait(slot.waitReason) ||
+            (reason == WaitReason::Asset) != (slot.waitReason == WaitReason::Asset)) {
             slot.waitingSinceNs = nowNs;
+            slot.waitCountedFromNs = nowNs;
             slot.waitTold = false;
         }
 
         slot.waitReason = reason;
-        if (reason == WaitReason::None || slot.waitTold ||
-            nowNs - slot.waitingSinceNs < WaitLimitNs) {
+        // 에셋이 오래 걸리는 것은 host가 에셋마다 알린다.
+        if (reason == WaitReason::Asset) {
+            slot.loadedAtNs = nowNs;
+        }
+
+        if (reason == WaitReason::None || reason == WaitReason::Asset ||
+            !IsWaitOverdue(index, slot, nowNs) || slot.waitTold) {
             continue;
         }
 
@@ -466,8 +483,34 @@ void NetClientReplication::NoteWaits(uint64 nowNs) noexcept {
     }
 }
 
+// 부모가 에셋을 읽은 시간은 세지 않는다. 세면 다 읽은 바로 그때 자식의 기한이 지나 있어, 떼어 낼
+// 자식을 부모가 자리를 잡기 전에 놓는다.
+bool NetClientReplication::IsWaitOverdue(uint32 index, Slot& slot, uint64 nowNs) noexcept {
+    const auto overdue = [&]() noexcept { return nowNs - slot.waitCountedFromNs >= WaitLimitNs; };
+    // 이미 알렸고 놓을 것도 아니면 기한을 더 쓰지 않는다. 수신 단계마다 따라가지 않는다.
+    if (!overdue() || !IsParentWait(slot.waitReason) || (slot.waitTold && !slot.detaching)) {
+        return overdue();
+    }
+
+    const WaitTrace trace = TraceWait(index);
+    const uint64 loadedAt = trace.loading ? nowNs : trace.loadedAtNs;
+    slot.waitCountedFromNs = math::Max(slot.waitCountedFromNs, loadedAt);
+    return overdue();
+}
+
 void NetClientReplication::ReportWaits(WaitReason reason, uint32 count, uint32 example) noexcept {
     const StringView type = store_.Type(FindSlot(example)->parts[0].ref)->Schema().Name();
+    if (reason == WaitReason::Entity) {
+        const NetObjectOrigin& origin = FindSlot(example)->origin->Get();
+        Log::Warning(
+            LogNetRepl,
+            "{Count} objects still wait after {Seconds} seconds for an earlier object with "
+            "the same entity ID to be destroyed. One is object {Index} of {Type}, actor "
+            "{Root} of instance {Instance} of prefab {Prefab}",
+            count, WaitLimitSeconds, example, type, origin.root, origin.instance, origin.prefab);
+        return;
+    }
+
     if (!IsParentWait(reason)) {
         const StringView action = reason == WaitReason::Create  ? "created"
                                   : reason == WaitReason::Write ? "written"

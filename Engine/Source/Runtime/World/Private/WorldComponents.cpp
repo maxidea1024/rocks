@@ -673,6 +673,7 @@ Result<void> World::MarkComponentDestroy(ObjectHandle component) noexcept {
     if (ComponentRecord* entry = componentRecords_.Find(component.slot);
         entry != nullptr && entry->component == component) {
         entry->pendingDestroy = true;
+        placedRevision_ += entry->placedLayout != 0 ? 1 : 0;
     }
 
     UnregisterTickFunctions(component);
@@ -1229,6 +1230,7 @@ Result<Transform> World::GetComponentAnchor(ObjectHandle component) const noexce
 }
 
 void World::ForgetRecordedComponent(ObjectHandle actor, ObjectHandle component) noexcept {
+    placedRevision_ += GetPlacedLayout(component) != 0 ? 1 : 0;
     if (!componentRecords_.Erase(component.slot)) {
         return;
     }

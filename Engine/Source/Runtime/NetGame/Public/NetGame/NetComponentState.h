@@ -42,18 +42,17 @@ class ROCKS_NETGAME_API NetComponentState final : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
-    // declared의 값이다. component를 part로 가리킨다. 표의 자리는 이보다 작다.
-    static constexpr uint32 NotDeclared = 256;
-    static_assert(MaxClassSubobjects <= NotDeclared);
+    // declared의 값이다. component를 part로 가리킨다.
+    static constexpr uint32 NotDeclared = 0;
 
     explicit NetComponentState(Allocator& allocator) noexcept;
     ~NetComponentState() noexcept;
 
     // --- 보내는 쪽 ---
 
-    // component가 클래스가 선언한 것이고 복제 부분이 아니면 declaredIndex는 그 표의 자리다.
-    // 부분이면 NotDeclared다. 만들 때 한 번 정한다.
-    void SetTarget(ObjectHandle component, uint32 declaredIndex) noexcept;
+    // component가 복제 부분이면 number는 NotDeclared다. 아니면 두 쪽이 처음부터 갖는 component이고
+    // number는 그 자리 번호다(NetPlacement::declared와 같다). 만들 때 한 번 정한다.
+    void SetTarget(ObjectHandle component, uint32 number) noexcept;
     // 바뀐 것으로 표시한다. 값이 같으면 아무것도 하지 않는다.
     void SetPlacement(const NetPlacement& next) noexcept;
     void SetShown(const NetComponentShown& next) noexcept;
@@ -89,7 +88,7 @@ public:
 
 private:
     ROCKS_PROPERTY(Replicated, Transient) WeakObjectRef<Component> part;
-    ROCKS_PROPERTY(Replicated, Transient, NetRange = "0..256") uint16 declared = NotDeclared;
+    ROCKS_PROPERTY(Replicated, Transient, NetRange = "0..1023") uint16 declared = NotDeclared;
     // SceneComponent가 아니거나 Actor의 루트면 None이다. 루트의 자리는 NetTransform이 나른다.
     ROCKS_PROPERTY(Replicated, Transient) NetPlacement placement;
     ROCKS_PROPERTY(Replicated, Transient) bool visible = true;

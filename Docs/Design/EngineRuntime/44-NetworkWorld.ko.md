@@ -349,7 +349,7 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | --- | --- |
 | `World::TrackComponentTransform(component, ComponentTransformTracking)` | `None`·`State`·`Own`·`WithParent`. `State`는 켜짐, 보임, 게임에서 숨김만 적는다. `Own`은 자기 배치와 용접도, `WithParent`는 부모에서 전해진 것도 적는다. 속도는 적지 않는다. Actor의 추적과 따로다 |
 | `World::TakeMovedComponents(out)`·`MarkComponentMoved`·`TakeComponentTeleport` | Actor의 셋과 같은 규칙이다. 항목은 component와 소유 Actor와 순간이동 여부다. 소유 Actor의 루트가 바뀌면 추적하는 component를 모두 적는다 |
-| `World::MarkAttachedMoved(component)` | 그 아래에 붙은 다른 Actor와 추적하는 component를 적는다. 사이에 다른 component를 두고 붙은 것도 든다. 가리킬 수 있는지가 바뀌었을 때 복제 계층이 부르고, 루트를 바꿀 때는 World가 옛 루트와 새 루트에 한다 |
+| `World::MarkAttachedMoved(component)` | 그 아래에 붙은 다른 Actor와 추적하는 component를 적는다. 사이에 다른 component를 두고 붙은 것도 든다. 가리킬 수 있는지가 바뀌었을 때 복제 계층이 부른다. 루트를 바꿀 때는 World가 옛 루트와 새 루트에 하고, 부모가 바뀐 component에도 한다(붙임, 뗌, 부모가 없어짐). 그 위에 있는 것이 달라졌는데 이미 다시 계산할 것으로 적힌 자손과 부모의 이동을 적지 않는 것(`Own`)에는 다른 표시가 닿지 않는다. 한 번도 추적하지 않은 World는 훑지 않는다 |
 | `World::SetComponentMovedByServer(component, bool)` | 이 component의 배치를 서버에서 받는다. 루트라서 서버가 옮기는 것(`SetActorMovedByServer`)과 따로 켜고 끈다. 둘 가운데 하나라도 있으면 `SceneComponent::IsMovedByServer()`가 참이다. 루트라서인지만 묻는 것은 `IsRootMovedByServer()`다 |
 | `World::HoldComponentStart(component)` | 아직 등록하지 않은 component를 소유 Actor의 `FinishSpawning`이 함께 시작하지 않게 한다. `FinishAddingComponent`가 푼다. 붙을 곳을 기다리는 component에 쓴다 |
 
@@ -366,21 +366,41 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 
 | 함수 | 뜻 |
 | --- | --- |
-| `ActorNoticeKind::Placed` | 배치 Actor를 World에 넣고 묶음의 간선을 고친 뒤, 저장한 자리와 파괴를 반영하거나(`ReceiveSavedActorState`) hook을 부르기 앞에 온다. 저장한 필드 값은 공개하기 전에 이미 쓰였다(`ApplySavedActorValues`). 편입과 묶음 추가(배치된 prefab)에서 Actor마다 한 번이다. 묶음의 모든 Actor에 준 뒤에 첫 hook이 돈다. 시작하지 않는 World(편집)에는 오지 않는다 |
-| `World::PlacedNetActors(level)` | 그 Level의 명단. 항목은 Actor, 복제 부분의 구간이다. `AdoptionFinished`부터 ID 순이다. 없어진 Actor의 자리는 null로 남는다 |
+| `ActorNoticeKind::Placed` | 명단의 Actor를 World에 넣고 묶음의 간선을 고친 뒤, 저장한 자리와 파괴를 반영하거나(`ReceiveSavedActorState`) hook을 부르기 앞에 온다. 저장한 필드 값은 공개하기 전에 이미 쓰였다(`ApplySavedActorValues`). 편입과 묶음 추가(배치된 prefab)에서 Actor마다 한 번이다. 묶음의 모든 Actor에 준 뒤에 첫 hook이 돈다. 명단에 없는 Actor에는 오지 않는다. 뒤에 복제를 켜면 처음부터 손댄 것이라 저장된 값이 필요 없다 |
+| `World::SetKeepsPlacedNetActors(keeps)` | 명단을 적게 한다. 서버의 복제가 World에 붙을 때(맵을 편입하기 앞) 켠다. 클라이언트 World(`HasAuthority`가 거짓)는 언제나 적는다. 적을지는 레벨 본문을 넣을 때 한 번 정하고, 배치를 펼친 묶음은 그것을 따른다. 편입 도중에 바꿔도 일부만 든 명단이 생기지 않는다. 이미 편입한 Level에는 명단이 생기지 않는다 |
+| `World::PlacedNetActors(level)`·`PlacedNetParts(level)` | 그 Level의 명단과 복제 부분. `AdoptionFinished`부터 ID 순이다. 항목(`PlacedNetActor`)은 Actor, ID, 타입, 위치를 복제하는지, 저장 기록이 있었는지, 복제 부분의 구간, 저장된 모든 component의 수와 타입의 해시다. 편입이 끝나기 전에 없어진 Actor의 것도 견줘야 하므로 넣을 때 읽어 둔다. 없어진 Actor의 자리는 handle만 null이 된다. 복제를 남기고 끊은 뒤에 없어졌으면 `keptOnClients`가 선다. 저장에서 없어진 것도 같다. 클라이언트의 것은 남아야 하므로 파괴와 가린다. 부분(`PlacedNetPart`)은 자기 복제 필드가 있거나 복제 표지를 켠 component다 |
+| `World::FindPlacedNetActor(level, entity)`·`IsPlacedNetActor(actor)` | 명단에서 ID로 찾기, 명단의 Actor인지 |
+| `World::FindSavedNetActor(actor)`·`SavedNetParts(actor)`·`IsActorPlacedInNetLevel(actor)` | 레벨에서 온 Actor의 저장된 구성(명단에 없어도 답한다). 명단이 있는 Level에 놓인 Actor인지. 꺼진 채 놓인 Actor는 자기 복제 필드가 있는 component나 모르는 타입이라 건너뛴 component가 있을 때만 적는다. 그 밖에는 null이다. 켜지 않은 Actor가 대부분이므로 모두 적지 않는다. 명단(`PlacedNetActors`)에는 나타나지 않고 해시에도 들지 않으며, 클라이언트도 받는 것으로 표시하지 않는다 |
 | `World::GetPlacedIndex(component)`·`FindPlacedComponent(actor, index)` | 배치 번호. 실행 중에 더했으면 0 |
+| `World::SetKeepsPrefabOrigins(keeps)`·`FindPrefabOrigin(actor)` | prefab으로 만든 Actor의 출처(`PrefabActorOrigin`: 인스턴스 기록, 루트의 번호, component의 수, 지운 번호, 딸린 것이 될 수 있는지)를 적게 하고 묻는다. 서버의 복제가 World에 붙을 때 켠다. 인스턴스 기록에는 override가 지운 루트의 번호도 있다. 이미 만든 것에는 생기지 않으므로 `GetActorLedgerEntry`로 가려낸다. 재생성이 옮긴다(게임 네트워킹 6.59절) |
+| `ActorAdoptOptions::prefabParts` | prefab 인스턴스 하나의 출처와 배치 번호(`PrefabAdoption`). 명단이 있는 Level의 `fromLevel` 편입에 주면 `InvalidArgument`다. 그 번호는 명단이 정한다. 모양이 맞지 않아도 `InvalidArgument`이고 아무것도 남지 않는다 |
+| `ActorAdoptOptions::deferred` | hook을 돌리지 않고 `SpawnActorDeferred`가 만든 상태로 둔다. Actor마다 `FinishSpawning`을 부르거나 없앤다. `fromLevel`, `spawnedPrefab`과 함께 줄 수 없다 |
+| `World::UsesPlacedIndices(actor)` | 배치 번호로 component를 가리키는 Actor인지. 명단이 있는 Level에 놓였거나 `prefabParts`로 편입했다. 출처를 적지 않는 World에서는 서버에서 받은 것만 그렇게 편입한다 |
+| `ActorReplication::createOnClients` | 복제하지 않는 Actor를, 함께 만든 복제하는 Actor가 있을 때 클라이언트에도 만들지. 기본은 켜짐이고 편입할 때 한 번 읽는다 |
+| `World::PlacedRevision()` | 명단이 있는 Level에 놓인 Actor와 그 저장된 component가 생기거나 없어질 때마다 커지는 번호. 실행 중에 prefab으로 만든 것은 배치 번호가 있어도 세지 않는다. 저장된 ID로 찾아 둔 handle을 다시 찾을지 정하는 데 쓴다(게임 네트워킹 6.58절) |
+| `World::GetPlacedLayout(component)` | 저장된 component의 첫 번째부터 이것까지의 타입으로 만든 값. 배치 번호가 같은 두 쪽의 component가 정말 같은 것인지 견준다. 재생성이 옮긴다 |
+| `ActorAdoptOptions::entityLinks` | 편입하는 Actor의 약한 참조 자리와, 나중에 올 대상의 Entity ID와 이름 사슬이다. 실행 중 목록(`Spawned`)에 넣을 때만 준다. 편입이 실패하면 하나도 남지 않는다. 이미 있는 대상은 편입하면서 알리지 않고 채운다. 그 뒤에는 대상이 시작을 마칠 때마다 채우고, 담은 Actor가 시작하기 전이 아니면 알린다. 담은 Actor가 없어지면 버린다 |
+| `ActorAdoptOptions::standsFor` | 편입하는 Actor마다 대신할 Entity ID다. 그 ID를 다른 Actor가 쥐고 있어 새 ID로 만들 때 준다. 시작을 마치면 연결만 그 ID로 이 Actor를 찾고, 쥐고 있던 것은 찾지 않는다. 그 ID를 받은 Actor가 새로 오면 그친다. 저장하지 않는다. 레벨 인스턴스인 Level과 `Placed`에는 줄 수 없고, 같은 ID를 둘이 대신하거나 묶음의 다른 Actor가 그 ID를 받아도 `InvalidArgument`다 |
+| `World::SetEntityLinkFilter(filter, owner)` | 연결을 채우기 바로 앞에 묻는 곳 하나. 채울 자리를 받는다. 거짓이면 채우지 않고 연결을 버린다 |
+| `World::TakeEntityLinkNotice(object, field)` | 지금 알리는 변경이 연결이 채운 자리인지. 한 번 답하면 잊는다. 그 통지를 받은 게임의 쓰기와 가린다 |
+| `World::DropActorEntityLinks(actor, keeps, owner)` | Actor와 그 component의 연결마다 남길지 묻고 버린다. 클라이언트의 복제가 Actor를 놓기 바로 앞에 부른다 |
 | `World::GetLevelNetKey(level)` | 인스턴스 Guid, 레벨 에셋, 셀 번호에서 유도한 값. 에셋도 인스턴스도 없으면 빈 값 |
 | `SavedActorArrival::restored` | 이 Actor나 그 component에 저장 기록이 하나라도 있었다. 자리만이 아니라 값만 되살린 것도 든다. 복제는 이 Actor를 바뀐 것으로 본다 |
-| `SavedActorArrival::replicated` | `removed`인 Actor가 없어질 때 복제하던 것이었다. `WorldSaveSource`가 파괴를 적을 때 함께 적는다. 명단에 없던 Actor의 끝을 알리는 데 쓴다. World는 그런 Actor의 ID를 Level 레코드에 남긴다 |
-| `World::GetLevelRosterState(level)` | 명단이 온전한지와 아니면 그 까닭(펼치지 못한 배치의 수와 첫 오류) |
-| `World::ReclaimReceivedActor(actor)` | 서버가 놓은 받은 Actor를 다시 받는 상태로 돌린다: 놓음 표시, 수명 멈춤, GC에서 쥐기. 실패하면 바뀐 것이 없다. 서버가 옮기는지는 뒤에 오는 배치가 정한다 |
-| `World::RequestLevelReload(level)`·`AddLevelReloader` | 레벨을 올린 곳에 내렸다 다시 올리라고 부탁한다. 월드 스트리밍과 `LevelInstanceSubsystem`이 자기 레벨이면 받는다. 맡은 곳이 없으면 `NotFound`다. 통지 안에서는 부탁만 적고 다음 갱신에 한다 |
+| `SavedActorArrival::replicated` | `removed`인 Actor가 없어질 때 클라이언트에도 알릴 것이었다(복제하던 중이거나 `StopReplication(false)`로 클라이언트에서 없앴다 — `World::TellsClientsOfDestroy`). `WorldSaveSource`가 파괴를 적을 때 함께 적는다. 명단에 없던 Actor의 끝을 알리는 데 쓴다. World는 명단에 없던 그런 Actor의 ID를 Level 레코드에 남긴다(`World::RemovedNetActors(level)`). 명단에 있던 것이 거짓이면 `keptOnClients`를 세운다. 적을 메모리가 없으면 명단이 온전하지 않은 것으로 한다 |
+| `World::GetLevelRosterState(level)` | 명단이 온전한지와 아니면 그 까닭(명단에 들지 못한 배치의 수와 첫 오류). 배치의 실패가 모두 명단을 줄이지는 않는다. Actor를 World에 넣은 뒤 hook이 실패한 배치의 Actor는 명단에 있고 끝난 구성원이다. 그래서 실패한 수가 아니라, 실패가 있을 때 명단에 넣은 묶음의 수를 배치의 수와 견준다. 모르는 타입이라 건너뛴 Actor와 component의 수(`skippedObjects`)도 적는다. 온전함은 바꾸지 않는다(게임 네트워킹 6.50절) |
+| `World::ReclaimReceivedActor(actor)` | 서버가 놓은 받은 Actor를 다시 받는 상태로 돌린다: 놓음 표시를 내리고 수명을 멈춘다. 할당하지 않는다. 놓을 때 GC에서 풀어 준 객체(`NewNetObject`)는 다시 쥐지 않는다. 다시 묶는 것은 저장된 구성뿐이고 그것은 Actor가 쥐고 있다. 더 있던 부분은 구성의 레코드가 새로 만든다. 서버가 옮기는지는 뒤에 오는 배치가 정한다. 받은 적이 없으면 `InvalidArgument`, 파괴를 기다리는 중이면 `Destroyed` |
+| `World::RequestLevelReload(level)`·`AddLevelReloader` | 레벨을 올린 곳에 내렸다 다시 올리라고 부탁한다. 월드 스트리밍과 `LevelInstanceSubsystem`이 자기 레벨이면 받는다. 맡은 곳이 없으면 `NotFound`다. 받은 쪽은 부탁만 적고 다음 갱신에 한다. 그래서 통지 안에서도 부를 수 있다. 옛 Level이 World에서 다 정리된 뒤에 올린다. 같은 ID의 Actor가 남아 있으면 편입이 `AlreadyExists`다 |
 
-- 명단은 `RecordActorBatch`가 Level 레코드에 적는다. 실패하면 묶음과 함께 되돌린다. 단독 실행에서는 적지 않는다. 배치 번호는 언제나 적는다(component 레코드의 2 byte).
+- 명단은 `RecordActorBatch`가 Level 레코드에 적는다. 실패하면 묶음과 함께 되돌린다. 단독 실행과 편집 World에서는 적지 않는다. key가 없는 Level에도 적지 않고, 클라이언트도 그 안의 Actor를 받는 것으로 표시하지 않는다(서버가 실행 중에 생긴 것으로 새로 보낸다). `AdoptionFinished` 뒤에 넣은 묶음은 명단에 들지 않는다. 배치 번호는 언제나 적는다(component 레코드의 2 byte. 65,535를 넘는 자리는 0).
 - 클라이언트 World는 명단의 Actor를 넣을 때 받는 Actor로 표시한다(`IsActorReceived`). 위치를 복제하면 서버가 옮기는 것으로도 표시한다. 명단에 적힌 component도 같다(`IsComponentReceived`, `replicateTransform`이면 서버가 옮김). hook보다 앞이다.
 - 클라이언트 World(`HasAuthority`가 거짓)에는 `WorldSaveSubsystem`을 만들지 않는다. 되살리지도 담지도 않는다. 대기 중인 되살리기(`WorldSaveEngineSubsystem`)는 클라이언트 World를 열 때 버리고 경고한다.
-- 명단의 Actor는 편입할 때부터 관찰자에게 알린다(`Ending`, component, 복제 설정, 소유). 지금은 `Starting`부터다. 표시는 `startAnnounced`와 따로 두고, `Starting`은 전처럼 시작할 때 한 번 온다. `startAnnounced`를 보는 곳을 모두 새 표시와 함께 고친다: `NoticeAnnouncedActor`, `ReplicationStopped`(`WorldActorReplication.cpp`), `Ending`(`WorldDestroys.cpp`), 관찰자 쪽의 `IsActorStartAnnounced`(`NetWorldReplication::SyncActor`). AI의 지각은 등록한 원천만 빼므로 그대로다.
-- `StopReplication(false)`로 끝낸 배치 Actor는 "클라이언트에서 없앰"을 적는다. `netStopped`만으로는 남기고 끝낸 것과 가리지 못한다. 켜면 `InvalidArgument`다. 재생성이 옮긴다.
-- 재생성은 명단의 자리와 배치 번호를 새 객체로 옮긴다.
-- `LevelInstanceActor`는 복제 필드로 서버가 로드에 쓴 인스턴스 Guid, 레벨 에셋, 레벨의 Transform을 받는다. 서버는 실행 중에 만든 것에만, 로드를 시작할 때 채운다. 레벨에 놓인 것은 자기 ID와 값, 루트의 자리를 쓴다. 서버에서 받은 실행 중의 것은 Guid가 올 때까지 로드하지 않는다.
-- 시험: 알림의 차례(저장한 필드 값 → 간선 → `Placed` → 저장한 자리와 파괴 → hook), 편입과 시작 사이의 알림, 클라이언트 World에 저장 관리자가 없음, 다시 올리기의 부탁, prefab을 펼친 묶음, 실패마다의 되돌림, 두 World의 명단과 key가 같음, 재생성, 클라이언트의 첫 hook에서의 권한.
+- 명단의 Actor는 편입할 때부터 관찰자에게 알린다(`Ending`, component, 복제 설정, 소유). 지금은 `Starting`부터다. 표시는 `startAnnounced`와 따로 두고, `Starting`은 전처럼 시작할 때 한 번 온다. `startAnnounced`를 보는 곳을 모두 새 표시와 함께 고친다: `NoticeAnnouncedActor`, `ReplicationStopped`(`WorldActorReplication.cpp`), `Ending`(`WorldDestroys.cpp`), 관찰자 쪽의 `IsActorStartAnnounced`(`NetWorldReplication::SyncActor`). AI의 지각은 등록한 원천만 빼므로 그대로다. 새 표시까지 함께 묻는 것은 `World::IsActorAnnounced`다. 표시는 묶음의 `Placed`를 부르기 바로 앞에 한꺼번에 세운다. `Placed`는 레벨 listener의 `Adopted`보다 앞이다. 네트워킹이 여기서 저장된 값을 담으므로, 게임 코드인 listener가 바꾸기 전이어야 한다(게임 네트워킹 6.55절). 받은 관찰자는 읽기만 한다. 레벨을 넣고 없애는 것은 레벨 listener 안과 같이 `Busy`다. 없앨 수 있으면 listener가 `Adopted`도 `Removing`도 받지 못하거나, 스트리밍 셀의 상태가 읽는 중에 머문다.
+- 명단이 있는 Level의 레벨 Actor에 복제를 켜면(값이 켜짐으로 쓰이면) 그 순간부터 관찰자에게 알린다. `OnAwake`가 켠 Actor가 `Starting` 앞에 없어지거나 복제를 끝내도 `Ending`과 `ReplicationStopped`가 간다. 클라이언트에는 레벨이 준 같은 Actor가 있으므로, 알리지 않으면 그쪽에만 남는다. 실행 중에 만든 Actor는 전처럼 `Starting`부터다. 그 앞에 없어지면 클라이언트는 있었던 줄도 모른다.
+- `StopReplication(false)`로 끝낸 배치 Actor는 "클라이언트에서 없앰"을 적는다. `netStopped`만으로는 남기고 끝낸 것과 가리지 못한다. 켜면 `InvalidArgument`다. 재생성이 옮긴다. `WorldSettings`와 레벨 스크립트에는 `StopReplication(false)`가 `InvalidArgument`다. 레벨과 수명이 같아 클라이언트의 `DestroyActor`도 거절한다.
+- 재생성은 명단의 자리와 배치 번호를 새 객체로 옮긴다. Actor를 다시 만들면 옛 component와 배치 번호의 짝을 끝내기 전에 적어 두고, handle을 옮기는 단계(`RemapRegeneratedHandles`)에서 새 component에 준다. 대신할 것이 없는 부분은 null이 된다. component만 다시 만들어도 같은 길이다. 배치 번호와 함께, 받는 component인지와 서버가 옮기는지도 옮긴다. 시작 앞의 알림 표시도 새 Actor가 이어받는다. 재생성한 Actor에는 `Placed`가 다시 오지 않는다. 명단은 저장된 구성의 기록이라 재생성이 바꾸지 않기 때문이다.
+- World를 여는 쪽에서 되살리기를 버리는 일은 클라이언트 World에만 만드는 작은 관리자(`WorldSaveClientGuard`)가 한다. 읽는 중이던 되살리기도 취소한다. `WorldSaveSubsystem`이 없어 가져갈 곳이 없기 때문이다.
+- `LevelInstanceActor`는 복제 필드 `source`(`LevelInstanceSource`)로 서버에 올라와 있는 레벨을 받는다: 인스턴스 Guid, 레벨 에셋, 레벨의 Transform(줄이지 않은 값). 서버는 실행 중에 만든 것에만, 로드에 성공했을 때 채우고 그 레벨을 내리면 비운다. 레벨에 놓인 것은 자기 ID와 값, 루트의 자리를 쓴다. 서버에서 받은 실행 중의 것은 Guid가 올 때까지 로드하지 않고, 값이 바뀌면 내렸다 새 값으로 올린다. 이 Actor의 복제는 기본으로 꺼져 있다(언리얼과 같다). 레벨에 놓였어도 그 Level에 key가 없으면 실행 중에 만든 것과 같이 다룬다. 클라이언트가 받는 것은 서버가 새로 보낸 Actor이기 때문이다.
+- 레벨을 올리는 동안의 일은 끝난 뒤에 반영한다. 편입 알림이나 hook이 그 Level을 다시 올리라고 하면 부탁을 적어 두고 다 올린 뒤에 한다. hook이 그 Level을 없앴으면 올린 것으로 치지 않고 `source`를 채우지 않는다. 서버의 값이 바뀌어 다시 올리려던 옛 Level이 먼저 없어지면 새 값으로 올린다.
+- `LevelInstanceSubsystem`은 같은 인스턴스 Guid의 Level이 내려가는 중이면 그것이 정리될 때까지 로드를 미룬다. 다시 올릴 때만이 아니라, 바깥 셀이 내려갔다 바로 올라와 같은 ID의 Actor가 새로 생길 때도 같다. 전에는 뒤의 경우에 편입이 `AlreadyExists`로 실패할 수 있었다. 같은 Guid를 쥔 다른 `LevelInstanceActor`가 파괴를 기다리는 중이어도 기다린다. 클라이언트에서 관심 밖으로 나갔다 바로 돌아온 Actor가 그렇다. 살아 있는 둘이 같은 Guid를 쥐면 기다리지 않는다. 편입이 오류를 남긴다.
+- 로드한 뒤 Actor의 루트가 1 cm나 0.1도 넘게 움직이면 한 번 경고한다. 레벨의 내용은 따라가지 않기 때문이다. 틱마다 인스턴스 하나씩 돌아가며 보아 비용이 인스턴스 수에 비례하지 않는다.
+- 시험: 알림의 차례(저장한 필드 값 → 간선 → `Placed` → 저장한 자리와 파괴 → hook), 편입과 시작 사이의 알림, 클라이언트 World에 저장 관리자가 없음, 다시 올리기의 부탁, prefab을 펼친 묶음, 실패마다의 되돌림, 두 World의 명단과 key가 같음, 재생성(시작 앞, 클라이언트, component만), 클라이언트의 첫 hook에서의 권한, `OnAwake`가 복제를 켠 Actor가 시작 앞에 없어짐, 편입 도중에 명단을 켜고 끔, `Placed` 안에서 자기 Level을 없애면 `Busy`, `Placed`가 `Adopted`보다 앞임, hook 안에서 자기 Level을 없앰.
