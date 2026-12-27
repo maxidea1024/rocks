@@ -128,9 +128,21 @@
       "source": "Navigation Data",
       "context": "rocks::StreamingCellRecord::navigationData DisplayName"
     },
+    "3fbd3e35-9ae1-b84a-88e9-c392a8a62155": {
+      "source": "Transform",
+      "context": "rocks::LevelInstanceSource::transform DisplayName"
+    },
     "41cac09e-c88a-a09a-ed57-ce3825190f8e": {
       "source": "Level Mesh Batch Actor",
       "context": "rocks::LevelMeshBatchActor DisplayName"
+    },
+    "42df3294-192a-198b-8281-19a8c5f3b49d": {
+      "source": "Source",
+      "context": "rocks::LevelInstanceActor::source_ DisplayName"
+    },
+    "44cf1cc6-9951-8470-30e9-6de126d72cbd": {
+      "source": "Level Instance Source",
+      "context": "rocks::LevelInstanceSource DisplayName"
     },
     "45bebdc5-9f3b-ce9e-2c67-740f2bd7c29e": {
       "source": "Component Data",
@@ -171,6 +183,10 @@
     "4ffff2e8-21cf-8603-7b87-07c073603a97": {
       "source": "Cell Max",
       "context": "rocks::StreamingCellRecord::cellMax DisplayName"
+    },
+    "509a6b88-ec5b-1657-193c-006f8501e352": {
+      "source": "Instance",
+      "context": "rocks::LevelInstanceSource::instance DisplayName"
     },
     "53ff881d-1bfc-323b-af98-10e79890c609": {
       "source": "Runtime layers can be turned on and off by the game. Editor layers only organize actors.",
@@ -275,6 +291,10 @@
     "73e7e780-ad43-f576-1668-60fe28e2a0a3": {
       "source": "Soft References",
       "context": "rocks::StreamingCellRecord::softReferences DisplayName"
+    },
+    "74a66437-c035-5fd7-e51a-3f231630fd0a": {
+      "source": "Level",
+      "context": "rocks::LevelInstanceSource::level DisplayName"
     },
     "78113ca7-389c-32c5-fc56-5ea9197e602f": {
       "source": "Value",

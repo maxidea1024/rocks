@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Rocks.Build.Cli;
 using Rocks.Tooling.Common;
@@ -7,13 +8,15 @@ namespace Rocks.Build.IntegrationTests;
 
 // 묶음 문구(앱 이름·권한 창 이유 — Docs/Design/Localization 6.6절)의 시험이다. 확정했고 지금 원문을 번역한 것만 플랫폼 파일에 들어가고, 번역이
 // 하나라도 있으면 원문 언어 판도 들어간다. aapt2가 있으면 만든 자원을 실제로 묶는다.
-internal static class PackageTextTests
+internal static partial class PackageTextTests
 {
     private const string Quoted = "Rock''s \"Best\" \\ <Game> & @Co";
     private const string QuotedValue = "Rock's \"Best\" \\ <Game> & @Co";
 
-    public static async Task RunAsync()
+    // repository는 저장소 루트다.
+    public static async Task RunAsync(string repository)
     {
+        RepositoryTexts(repository);
         Require(PackageTextTranslations.AcceptanceHash("abc") == "6437b3ac", "the acceptance hash differs from C++ TextAcceptanceHash");
         string work = Directory.CreateTempSubdirectory("rocks-package-text-").FullName;
         try
@@ -35,6 +38,34 @@ internal static class PackageTextTests
             Directory.Delete(work, recursive: true);
         }
     }
+
+    // 저장소의 빌드 규칙이 선언한 문구를 실제 번역 파일로 읽는다(임시 파일만 읽으면 text-sync가 파일 형식을 넓혔을 때 패키저만 거부하는 것을
+    // 놓친다 — LZ19c).
+    private static void RepositoryTexts(string repository)
+    {
+        string localization = Path.Combine(repository, "Engine", "Content", "Localization");
+        Require(Directory.Exists(localization), $"{localization} does not exist (run from the repository root)");
+        var keys = new List<string>();
+        foreach (string rules in Directory.EnumerateFiles(Path.Combine(repository, "Programs"), "*.Build.cs", SearchOption.AllDirectories))
+        {
+            foreach (Match declared in DeclaredText().Matches(File.ReadAllText(rules)))
+            {
+                string source = declared.Groups["source"].Value;
+                Require(!source.Contains('\\', StringComparison.Ordinal), $"{rules}: this test reads package texts without escapes");
+                PackageTextTranslations.Read(localization, new PackageText(declared.Groups["key"].Value, source));
+                keys.Add(declared.Groups["key"].Value);
+            }
+        }
+
+        foreach (string expected in new[] { "Sandbox.AppName", "Sandbox.MicrophoneUsage", "UiDemo.AppName" })
+        {
+            Require(keys.Contains(expected), $"the build rules no longer declare '{expected}', or this test cannot find it");
+        }
+    }
+
+    // 빌드 규칙의 Loc("키", "원문") 선언이다.
+    [GeneratedRegex("\\bLoc\\(\\s*\"(?<key>[^\"]+)\",\\s*\"(?<source>(?:[^\"\\\\]|\\\\.)*)\"", RegexOptions.CultureInvariant)]
+    private static partial Regex DeclaredText();
 
     // 번역이 없으면 Android는 기본 자원만, iOS는 아무 파일도 쓰지 않는다. 앱 이름이 없는 묶음은 전처럼 모듈 이름이다.
     private static void NoTranslations(string work, PackageText name, PackageText usage)

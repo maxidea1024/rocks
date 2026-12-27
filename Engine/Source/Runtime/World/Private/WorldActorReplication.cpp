@@ -45,6 +45,15 @@ Result<void> World::SetActorReplicated(ObjectHandle actor, bool replicated) noex
         return Result<void>::Failure(found.Error());
     }
 
+    if (replicated && found.Value()->goneOnClients) {
+        LogContextScope context("World", Name());
+        Log::Warning(LogWorld,
+                     "Replication of placed actor #{Slot} cannot be turned on again: clients "
+                     "already destroyed their copy (Actor::StopReplication)",
+                     actor.slot);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 표시를 먼저 지운다. setter의 알림을 받은 관찰자가 새 상태를 읽는다.
     const bool stopped = found.Value()->netStopped;
     const bool refused = found.Value()->netRefused;
@@ -82,6 +91,26 @@ Result<void> World::SetActorReplicated(ObjectHandle actor, bool replicated) noex
     return assigned;
 }
 
+void World::OnActorReplicationAssigned(ObjectHandle actor, bool enabled) noexcept {
+    // 한 번이라도 켰으면 그 뒤로는 스스로 복제하거나 떼어 낸 것이다.
+    if (ActorRecord* record = FindActorRecord(actor);
+        enabled && record != nullptr && record->prefab) {
+        record->prefab->origin.companion = false;
+    }
+
+    // 레벨의 Actor는 클라이언트에도 있다. 시작하기 앞에 없어져도 끝을 알리도록 켜는 순간부터
+    // 알린다. 명단의 Actor는 Placed가 표시를 세운다.
+    if (ActorRecord* record = FindActorRecord(actor); enabled && record != nullptr &&
+                                                      record->fromLevel && !record->netPlaced &&
+                                                      record->state != ActorState::PendingDestroy) {
+        const LevelRecord* level = FindLevelRecord(record->level);
+        record->placementAnnounced =
+            record->placementAnnounced || (level != nullptr && level->roster);
+    }
+
+    NoticeAnnouncedActor(ActorNoticeKind::ReplicationChanged, actor, ObjectHandle{});
+}
+
 Result<void> World::StopActorReplication(ObjectHandle actor, bool keepOnClients) noexcept {
     auto found = FindReplicationRecord(actor);
     if (!found) {
@@ -92,8 +121,22 @@ Result<void> World::StopActorReplication(ObjectHandle actor, bool keepOnClients)
         return Result<void>::Success();
     }
 
-    found.Value()->netStopped = true;
-    if (found.Value()->startAnnounced) {
+    // 레벨과 수명이 같은 것은 클라이언트에서도 지울 수 없다.
+    if (!keepOnClients && (IsProtectedWorldSettings(actor) || IsProtectedLevelScript(actor))) {
+        Log::Error(LogWorld,
+                   "Actor #{Slot} lives as long as its level, so clients cannot remove it. End its "
+                   "replication with StopReplication(true)",
+                   actor.slot);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ActorRecord& record = *found.Value();
+    record.netStopped = true;
+    // 레벨에서 온 것은 클라이언트도 레벨을 올려 만든다. 없앤 것을 되살릴 길이 없다.
+    record.goneOnClients =
+        !keepOnClients && record.fromLevel && GetLevelNetKey(record.level) != Guid{};
+    placedRevision_ += record.goneOnClients ? 1 : 0;
+    if (IsActorAnnounced(actor)) {
         ActorNotice notice;
         notice.kind = ActorNoticeKind::ReplicationStopped;
         notice.actor = actor;

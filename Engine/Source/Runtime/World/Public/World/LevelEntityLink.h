@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Meta/Annotations.h>
+#include <Meta/PropertyPathSchema.h>
 #include <Object/ObjectRefs.h>
 #include <World/LevelExpandedReference.h>
 #include <World/SoftEntityId.h>
@@ -37,5 +39,17 @@ struct LevelEntityLink {
     ROCKS_PROPERTY(MaxElements = 17) Array<uint32> counts;
     ROCKS_PROPERTY() SoftEntityId target;
 };
+
+class World;
+
+// 셀 사이 연결이 referrer의 path 자리에 대상을 쓰기 바로 앞에 묻는다(World::SetEntityLinkFilter).
+// 거짓이면 쓰지 않고 연결을 버린다. 안에서 World를 바꾸지 않는다.
+using EntityLinkFilter = bool (*)(void* owner, World& world, ObjectHandle referrer,
+                                  Span<const PathStep> path) noexcept;
+
+// referrer의 path 자리를 Entity target의 것으로 채울 연결을 남길지 묻는다
+// (World::DropActorEntityLinks). 안에서 World를 바꾸지 않는다.
+using EntityLinkKeeper = bool (*)(void* owner, World& world, ObjectHandle referrer,
+                                  Span<const PathStep> path, const Guid& target) noexcept;
 
 } // namespace rocks
