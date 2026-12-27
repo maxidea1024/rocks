@@ -109,7 +109,8 @@ public:
     Result<AssetId> Create(const AssetCreateArgs& args) noexcept;
 
     // 같은 타입을 다른 처음 내용으로 만드는 방법을 더한다(33.12절 11). 한 타입에 여럿이어도 된다.
-    // 오류: null 타입·빈 표시 이름·빈 처음 이름·빈 함수 InvalidArgument, 할당 실패.
+    // 오류: null 타입·빈 표시 이름·빈 처음 이름 InvalidArgument, create와
+    // begin이 둘 다 비었거나 둘 다 있음 InvalidArgument, 할당 실패.
     Result<AssetKindToken> RegisterCreation(AssetCreationDesc&& desc) noexcept;
 
     // 더한 만드는 방법 하나다.

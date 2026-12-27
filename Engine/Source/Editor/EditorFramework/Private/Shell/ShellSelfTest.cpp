@@ -55,6 +55,7 @@
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
 #include <EditorFramework/Thumbnails/AssetThumbnailService.h>
 #include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
@@ -177,6 +178,9 @@ constexpr StringView SaveContentFileName = "SaveContent.ppm";
 constexpr StringView AssetPropertiesFileName = "AssetProperties.ppm";
 // Open Level 대화상자 캡처다(Docs/Design/RocksStrata 33.13절 4 ST8d5b).
 constexpr StringView OpenLevelFileName = "OpenLevel.ppm";
+// 이름을 짓기 전에 묻는 새 에셋의 물음 캡처다(33.12절 11).
+constexpr StringView NewAssetQuestionFileName = "NewAssetQuestion.ppm";
+constexpr StringView NewAssetQuestionFolder = "/Game";
 // New Level 경로 대화상자 캡처다(38장 38.4절).
 constexpr StringView NewLevelDialogFileName = "NewLevelDialog.ppm";
 // Import Content 경로 대화상자 캡처다(36장 36.4절).
@@ -352,6 +356,13 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      {},
      {},
      false,
+     false},
+    {"AnimationBlend",
+     "/Game/SelfTest/AB_SelfTest",
+     "AnimationBlendEditor",
+     "AnimationBlendWindow.ppm",
+     {},
+     {},
      false},
 };
 // 정적 메시 미리보기 검사가 여는 메시의 원본 엔진 메시와, 사본을 둘 폴더다(48장 AP4). 엔진 에셋은
@@ -3010,6 +3021,36 @@ void CheckSampleAssetPanels(Allocator& allocator, ui::UiWindowSet& windows, ui::
            "the asset browser closes after the made asset checks");
 }
 
+// 이름을 짓기 전에 묻는 만드는 방법 검사다(33.12절 11 AssetCreationDesc::begin): 부르면 활성 모달
+// 창이 하나 뜨고 Escape로 닫힌다. 대답하지 않았으므로 에셋을 만들지 않는다.
+void CheckNewAssetQuestions(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                            const ShellContent& content, const AssetKindRegistry& kinds,
+                            ShellAssetBrowsing& browsing, const auto& expect) noexcept {
+    for (const AssetKindRegistry::Creation& creation : kinds.Creations()) {
+        if (!creation.desc.begin.IsBound()) {
+            continue;
+        }
+
+        creation.desc.begin.Execute(
+            {.owner = *content.area, .browsing = browsing, .folder = NewAssetQuestionFolder});
+        (void)DrawShellFrames(windows);
+        ui::UiWindow* modal = windows.ActiveModalWindow();
+        expect(modal != nullptr && windows.IsInputBlocked(primary),
+               "a new asset that needs an answer first opens a modal window");
+        if (modal == nullptr) {
+            continue;
+        }
+
+        expect(CaptureModalWindow(allocator, windows, NewAssetQuestionFileName),
+               "the new asset question capture is written");
+        const input::InputEvent escape = input::InputEvent::KeyDown(input::Key::Escape);
+        const auto escaped = modal->App().RouteKey(0, escape);
+        (void)DrawShellFrames(windows);
+        expect(escaped && escaped.Value() && windows.ActiveModalWindow() == nullptr,
+               "Escape closes the new asset question");
+    }
+}
+
 // Open Level 대화상자 검사다(33.13절 4 ST8d5b): 명령이 켜져 있고, 열면 활성 모달 창에 선택기가
 // 그려지며(OpenLevel.ppm), Escape(검색 칸 초점에서 올라온 키)가 Cancel로 닫는다 — 레벨은 열리지
 // 않는다.
@@ -4468,7 +4509,7 @@ int32 RunShellSelfTest(
     const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
     const ShellAssetSource& assetSource, ModuleLoader& modules, ShellSceneRendering& scenes,
-    const ShellLightingParts& lighting) noexcept {
+    const ShellLightingParts& lighting, ShellAssetBrowsing& browsing) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -4539,6 +4580,7 @@ int32 RunShellSelfTest(
         CheckEditorWindows(allocator, windows, assets, kinds, assetEditors, extensions, exits,
                            saveContent, expect);
         CheckSampleAssetPanels(allocator, windows, primary, panels, extensions, expect);
+        CheckNewAssetQuestions(allocator, windows, primary, content, kinds, browsing, expect);
     }
 
     CheckOpenLevelDialog(allocator, windows, primary, levels, expect);

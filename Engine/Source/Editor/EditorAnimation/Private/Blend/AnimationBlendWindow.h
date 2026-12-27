@@ -1,0 +1,128 @@
+#pragma once
+
+#include "AnimationBlendEdits.h"
+#include "AnimationBlendMeasurements.h"
+#include "AnimationBlendStatus.h"
+
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <EditorFramework/Shell/AssetDetailsExtension.h>
+#include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <Object/AssetId.h>
+#include <UiFramework/Application/Platform.h>
+
+namespace rocks::ui {
+
+class DockManager;
+class MenuBuilder;
+class TextShaper;
+class ToolBarBuilder;
+class UiTimer;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class AnimationBlendDropTarget;
+class AnimationBlendGrid;
+class AnimationBlendGridCommands;
+class AssetEditorWindow;
+class AssetKindRegistry;
+class ShellAssetBrowsing;
+class ShellExtensions;
+struct PanelSelfCheckContext;
+
+// 블렌드 편집기 창 하나를 지을 재료다. editor와 extensions는 Release까지 산다.
+struct AnimationBlendWindowArgs {
+    const AssetEditorArgs* editor = nullptr;
+    ShellExtensions* extensions = nullptr;
+    // 클립보드다. 없는 함수의 명령은 꺼진다.
+    ui::Platform platform{};
+};
+
+// 블렌드 편집기 창의 내용이다(Docs/Design/AnimationBlend 10.2절 — UE
+// FAnimationBlendSpaceEditorToolkit). 독 영역에 격자 화면과 Asset Details를 두고, 편집 클래스,
+// 명령, 끌어 놓기를 잇는다. UI 스레드 전용이다.
+//
+// 수명: 독 영역과 탭 내용은 셸 창이 쥔다. 이 객체는 host가 부를 release가 쥐고, 그 뒤 부서진다.
+//
+// 사용 예(등록의 창 공장):
+//   auto window = SharedPtr<AnimationBlendWindow>::TryMake(allocator, allocator);
+//   if (auto built = window.Value()->Build({.editor = &args, ...}); !built) { ... }
+//   // Docks()를 창 내용으로 넘긴다
+class AnimationBlendWindow final : public EnableSharedFromThis<AnimationBlendWindow> {
+public:
+    explicit AnimationBlendWindow(Allocator& allocator) noexcept;
+    ~AnimationBlendWindow() noexcept;
+
+    AnimationBlendWindow(const AnimationBlendWindow&) = delete;
+    AnimationBlendWindow& operator=(const AnimationBlendWindow&) = delete;
+
+    // 한 번만 부른다. 오류: 재료가 모자람 InvalidArgument, 에셋을 읽거나 부품을 만드는 오류(만든
+    // 것은 모두 놓는다).
+    Result<void> Build(const AnimationBlendWindowArgs& args) noexcept;
+    // 문서와 셸을 놓는다. 두 번째는 아무것도 하지 않는다.
+    void Release() noexcept;
+
+    // 상태 아이콘을 더한다. 놓였으면 아무것도 더하지 않는다.
+    Result<void> FillToolBar(ui::ToolBarBuilder& bar) noexcept;
+    // 재생할 수 없는 블렌드면 알린 뒤 저장하게 한다(AssetEditorContent::confirmSave).
+    Result<void> AskBeforeSave(AssetEditorCloseReply&& reply) noexcept;
+
+    const SharedPtr<ui::DockManager>& Docks() const noexcept {
+        return docks_;
+    }
+
+    AnimationBlendEdits& Edits() noexcept {
+        return edits_;
+    }
+
+    AnimationBlendGrid& Grid() const noexcept {
+        return *grid_;
+    }
+
+    AnimationBlendStatus Status() noexcept;
+
+    // 셸 self-test의 내용 검사다. 버려도 되는 프로젝트면 표본 아홉 개로 채워 화면을 찍는다. 실패는
+    // Error 로그와 거짓이다.
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
+
+private:
+    Result<void> BuildGrid(const AnimationBlendWindowArgs& args) noexcept;
+    Result<void> BuildDocks() noexcept;
+    // 문제가 바뀌면 툴바를 다시 짓게 한다. 격자 탭이 가려져도 돈다.
+    void StartWatching() noexcept;
+    void WatchStatus() noexcept;
+    Result<void> FillStatusMenu(ui::MenuBuilder& menu) noexcept;
+    // 문제가 있는 표본을 고르고, 표본의 문제가 아니면 Asset Details를 보인다.
+    void ShowIssue(const Optional<uint32>& sample) noexcept;
+    void OpenClip(AssetId clip) noexcept;
+    void BrowseClip(AssetId clip) noexcept;
+    void Notify(const Text& title, const Text& detail, bool isFailure) noexcept;
+    Result<void> FillForSelfCheck() noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<ui::TextShaper> shaper_;
+    AssetEditorWindow* window_ = nullptr;
+    ShellAssetBrowsing* browsing_ = nullptr;
+    AssetKindRegistry* kinds_ = nullptr;
+    EditorAssetSession* session_ = nullptr;
+    ObjectHandle blend_{};
+
+    // 격자 화면, 명령, 끌어 놓기가 빌린다. 먼저 선언해 나중에 부순다.
+    AnimationBlendEdits edits_;
+    AnimationBlendMeasurements measurements_;
+    SharedPtr<AnimationBlendGrid> grid_;
+    SharedPtr<AnimationBlendGridCommands> commands_;
+    SharedPtr<AnimationBlendDropTarget> drops_;
+    AssetDetailsContent details_{};
+    SharedPtr<ui::DockManager> docks_;
+
+    SharedPtr<ui::UiTimer> watch_;
+    // 툴바가 보이는 상태와 그때의 edits_ 번호다.
+    AnimationBlendStatus shown_{};
+    uint64 watched_ = 0;
+    bool isReleased_ = false;
+};
+
+} // namespace rocks::editor

@@ -71,6 +71,10 @@ public:
         return issues_.View();
     }
 
+    // 문제가 가리키는 표본이다. 클립의 문제면 그 클립을 쓰는 첫 표본이다. 표본의 문제가 아니면 비어
+    // 있다.
+    Optional<uint32> IssueSample(const AnimationBlendDiagnostic& issue) const noexcept;
+
     // 클립의 패키지를 열고 그 클립을 돌려준다. 이미 열려 있으면 그대로다. 오류: Release 뒤
     // NotReady, 없는 에셋 NotFound, 여는 오류.
     Result<ObjectHandle> OpenClip(AssetId clip) noexcept;

@@ -1,5 +1,6 @@
 #include "AnimationBlendEdits.h"
 
+#include "../AssetObject.h"
 #include "../EditorAnimationLog.h"
 #include "AnimationBlendIssueTexts.h"
 #include "AnimationBlendSampleText.h"
@@ -528,10 +529,7 @@ Result<ObjectHandle> AnimationBlendEdits::OpenClip(AssetId clip) noexcept {
         return Result<ObjectHandle>::Failure(ErrorCode::NotReady);
     }
 
-    EditorPackageSet& packages = *args_.packages;
-    auto package = packages.Open(clip);
-    return package ? packages.Registry().FindChild(packages.Access(), package.Value(), StringView())
-                   : Move(package);
+    return OpenAssetObject(*args_.packages, clip);
 }
 
 Result<uint32> AnimationBlendEdits::PasteSample(StringView text, Vec2 position) noexcept {
@@ -675,6 +673,23 @@ Text AnimationBlendEdits::SampleIssue(uint32 sample) const noexcept {
     }
 
     return Text();
+}
+
+Optional<uint32>
+AnimationBlendEdits::IssueSample(const AnimationBlendDiagnostic& issue) const noexcept {
+    const Span<const AnimationBlendSample> samples = Samples();
+    if (animation_blend_edits::IsSampleIssue(issue.issue)) {
+        return issue.index < samples.Size() ? Optional<uint32>(issue.index) : Optional<uint32>();
+    }
+
+    for (uint32 index = 0;
+         animation_blend_edits::IsClipIssue(issue.issue) && index < samples.Size(); ++index) {
+        if (samples[index].clip == issue.index) {
+            return Optional<uint32>(index);
+        }
+    }
+
+    return {};
 }
 
 Optional<int32> AnimationBlendEdits::SampleFrame(uint32 sample) const noexcept {

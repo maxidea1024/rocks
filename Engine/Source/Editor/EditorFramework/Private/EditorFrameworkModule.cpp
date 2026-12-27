@@ -1737,7 +1737,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             {.menus = &menus,
              .bake = &lightBake,
              .results = &lightingResults,
-             .unbuilt = &unbuiltLighting});
+             .unbuilt = &unbuiltLighting},
+            assetBrowsing);
     }
 
     if (args.snapshot) {
