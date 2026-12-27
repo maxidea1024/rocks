@@ -224,25 +224,12 @@ uint32 SceneViewRegistry::ViewSource(void* user, World& world,
 }
 
 void SceneViewRegistry::KeepUndrawnViews(const World& world, RenderSceneSubsystem& scene) noexcept {
-    ErrorCode error = ErrorCode::None;
     for (const SlotHandle slot : order_) {
-        if (entries_[slot].world != &world || IsDrawnThisFrame(slot)) {
-            continue;
-        }
-
-        // 그린 적이 없는 view는 장면이 몰라 아무 일도 없다.
-        if (auto kept = scene.KeepLodView(render::ViewId{slot}); !kept) {
-            error = kept.Error();
+        if (entries_[slot].world == &world && !IsDrawnThisFrame(slot)) {
+            // 그린 적이 없는 view는 장면이 몰라 아무 일도 없다.
+            scene.KeepLodView(render::ViewId{slot});
         }
     }
-
-    if (error != keepViewError_ && error != ErrorCode::None) {
-        Log::Error(LogEditorFramework,
-                   "A scene view that is not redrawn was left out of mesh LOD selection ({Error})",
-                   ErrorCodeName(error));
-    }
-
-    keepViewError_ = error;
 }
 
 Result<void> SceneViewRegistry::DrawViewElements(const render::ViewDesc& view,

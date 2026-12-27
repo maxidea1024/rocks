@@ -95,10 +95,10 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       releasedMaterials_(allocator), instanceGenerations_(allocator),
       instancePrimitives_(allocator), freeInstances_(allocator), removes_(allocator),
       sparseVolumeTextureRequests_(allocator), streamingViews_(allocator), lodViews_(allocator),
-      lodViewIds_(allocator), keptLodViews_(allocator), keptLodViewIds_(allocator),
-      meshLods_(allocator), lodPreloads_(allocator), lodFollowers_(allocator), lights_(allocator),
-      freeLights_(allocator), lightIdGenerations_(allocator), freeLightIds_(allocator),
-      lightRemoves_(allocator), captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
+      lodViewIds_(allocator), lodViewsKept_(allocator), meshLods_(allocator),
+      lodPreloads_(allocator), lights_(allocator), freeLights_(allocator),
+      lightIdGenerations_(allocator), freeLightIds_(allocator), lightRemoves_(allocator),
+      captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
       heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
       visualizerLines_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerShapeLines_(allocator), visualizerPickFrames_(allocator),
@@ -210,6 +210,9 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         }
 
         ClearMeshLods();
+        // 다음 연결은 자기 view로 고른다.
+        ClearLodViews();
+        streamingViews_.Clear();
         FlushReleasedUses();
         heldInstances_.Clear();
         removes_.Clear();

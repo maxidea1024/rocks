@@ -27,6 +27,12 @@ constexpr double StaticRadius = 100.0;
 constexpr double StaticDistances[] = {100.0, 300.0, 5000.0};
 constexpr double SkinnedDistances[] = {60.0, 150.0, 5000.0};
 
+constexpr double FrameSeconds = 1.0 / 60.0;
+// 할당 실패를 차례로 넣는 시험의 상한이다. 한 프레임의 할당은 이보다 훨씬 적다.
+constexpr uint64 MaxFailedAttempts = 64;
+// 실패한 프레임 뒤 LOD를 모두 바꾸고 놓을 것을 놓기까지 넉넉한 프레임 수다.
+constexpr int32 RecoveryFrames = 6;
+
 const render::SceneChangeList& Changes(const RenderSceneFrame& frame) noexcept {
     return frame.packets[0].changes;
 }
@@ -45,7 +51,7 @@ struct LodRig : SceneRig {
         const LodRig& rig = *static_cast<const LodRig*>(user);
         if (rig.keepsFirstView) {
             // 두 번째 카메라만 다시 그린다.
-            CHECK(rig.scene->KeepLodView(render::ViewId{SlotHandle{0, 1}}));
+            rig.scene->KeepLodView(render::ViewId{SlotHandle{0, 1}});
             rig.Fill(out[0], 1);
             return 1;
         }
@@ -75,12 +81,44 @@ struct LodRig : SceneRig {
     // rig.Frame과 같되 view를 싣는다.
     bool ViewFrame(RenderSceneFrame& frame) noexcept {
         (void)arena.Reset();
-        if (!world->Tick(1.0 / 60.0)) {
+        const Result<void> advanced =
+            ticks ? world->Tick(FrameSeconds) : world->UpdateEditorFrame(FrameSeconds);
+        if (!advanced) {
             return false;
+        }
+
+        if (failOnAttempt != 0) {
+            worldGate.FailOnAttempt(failOnAttempt);
         }
 
         connection->Update();
         return connection->BuildFrame(arena, &Views, this, frame).IsOk();
+    }
+
+    // 장면이 하는 attempt번째 할당 하나가 실패하는 프레임이다. 그만큼 할당하지 않았으면 거짓이다.
+    bool FailingFrame(uint64 attempt) noexcept {
+        failOnAttempt = attempt;
+        RenderSceneFrame frame;
+        if (ViewFrame(frame)) {
+            connection->Commit(true);
+        }
+
+        failOnAttempt = 0;
+        const bool failed = worldGate.Attempts() >= attempt;
+        worldGate.DisableFailure();
+        return failed;
+    }
+
+    // 프레임을 몇 번 보낸다.
+    bool Run(int32 count) noexcept {
+        for (int32 round = 0; round < count; ++round) {
+            RenderSceneFrame frame;
+            if (!ViewFrame(frame) || !Accept(*this)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // 카메라를 옮긴 프레임 하나를 보낸다. 이 프레임에는 LOD가 바뀌지 않는다.
@@ -173,6 +211,10 @@ struct LodRig : SceneRig {
     uint32 viewCount = 0;
     // 첫 카메라는 앞 그림을 남기고 두 번째 카메라만 그린다.
     bool keepsFirstView = false;
+    // 거짓이면 컴포넌트를 Tick하지 않는다(멈춘 World, 레벨 에디터의 편집 World).
+    bool ticks = true;
+    // 0이 아니면 다음 프레임에 장면이 하는 이 번째 할당을 실패시킨다.
+    uint64 failOnAttempt = 0;
     ObjectHandle component{};
 };
 
@@ -435,7 +477,7 @@ TEST(WorldIntegration_StaticLodKeepsUndrawnView) {
     CHECK(rig.StaysFor(1));
     CHECK(rig.SwitchesTo(2));
     // 모르는 view는 남지 않는다.
-    CHECK(rig.scene->KeepLodView(render::ViewId{SlotHandle{7, 1}}));
+    rig.scene->KeepLodView(render::ViewId{SlotHandle{7, 1}});
     CHECK(rig.StaysFor(1));
     CHECK(rig.scene->LodViews().Size() == 1);
 }
@@ -731,6 +773,207 @@ TEST(WorldIntegration_SkinnedLodReleasesPreloads) {
     // 연결은 다음 프레임에 메시와 머티리얼의 제거를 보내고 놓는다.
     REQUIRE(rig.ViewFrame(frame) && Accept(rig));
     CHECK(rig.Users(VillainAsset) == 0 && rig.Users(MaterialAsset) == 0);
+}
+
+// 데이터가 없는 LOD도 실패한 LOD처럼 고르지 않는다.
+TEST(WorldIntegration_SkinnedLodKeepsCurrentWhenNextIsEmpty) {
+    SkinnedLodRig rig;
+    REQUIRE(rig.ShowSkinned());
+    rig.resources.waitingLod = 2;
+    rig.resources.waitingLodEmpty = true;
+    REQUIRE(rig.MoveCamera(SkinnedDistances[2]));
+    CHECK(rig.StaysFor(3));
+    CHECK(rig.Lod(rig.component) == 0);
+}
+
+// 컴포넌트가 Tick하지 않는 동안에는 올린 LOD를 계속 쥔다. 다시 Tick하면 기다리지 않고 바꾼다.
+TEST(WorldIntegration_SkinnedLodHoldsPreloadUntilTick) {
+    SkinnedLodRig rig;
+    REQUIRE(rig.ShowSkinned());
+    const ObjectHandle follower = rig.AddSkinned(VillainAsset);
+    REQUIRE(!follower.IsNull());
+    REQUIRE(rig.Skinned(follower, [&](SkeletalMeshComponent& mesh) noexcept {
+        return mesh.SetLeaderPoseComponent(rig.component).IsOk();
+    }));
+    REQUIRE(rig.Run(3));
+    REQUIRE(rig.StaysFor(1));
+
+    rig.ticks = false;
+    REQUIRE(rig.MoveCamera(SkinnedDistances[2]));
+    CHECK(rig.StaysFor(4));
+    CHECK(rig.Lod(rig.component) == 0 && rig.Lod(follower) == 0);
+    CHECK(rig.Users(HeroAsset) == 2 && rig.Users(VillainAsset) == 2);
+    rig.ticks = true;
+    RenderSceneFrame frame;
+    REQUIRE(rig.ViewFrame(frame));
+    CHECK(Changes(frame).adds.Size() == 2 && Changes(frame).removes.Size() == 2 &&
+          Changes(frame).skinPoses.Size() == 2);
+    REQUIRE(Accept(rig));
+    CHECK(rig.Lod(rig.component) == 2 && rig.Lod(follower) == 2);
+    REQUIRE(rig.Run(2));
+    CHECK(rig.Users(HeroAsset) == 1 && rig.Users(VillainAsset) == 1);
+
+    // 다른 LOD를 원해도 알린 LOD를 쥔다. 지금 LOD로 돌아오면 거두고 놓는다.
+    rig.ticks = false;
+    REQUIRE(rig.MoveCamera(SkinnedDistances[0]));
+    REQUIRE(rig.StaysFor(2));
+    REQUIRE(rig.MoveCamera(SkinnedDistances[1]));
+    CHECK(rig.StaysFor(2));
+    CHECK(rig.resources.lastMeshKey.lod == 0 && rig.Users(HeroAsset) == 2);
+    REQUIRE(rig.MoveCamera(SkinnedDistances[2]));
+    REQUIRE(rig.StaysFor(1) && Accept(rig));
+    CHECK(rig.Users(HeroAsset) == 1 && rig.Users(VillainAsset) == 1);
+    rig.ticks = true;
+    CHECK(rig.StaysFor(3));
+    CHECK(rig.Lod(rig.component) == 2);
+}
+
+// Tick하지 않는 World의 메시는 구한 자세가 없다. 새 LOD를 올린 뒤 Tick 없이 바꾼다.
+TEST(WorldIntegration_SkinnedLodFollowsDistanceWithoutTicks) {
+    SkinnedLodRig rig;
+    rig.ticks = false;
+    REQUIRE(rig.ShowSkinned());
+    rig.resources.waitingLod = 2;
+    REQUIRE(rig.MoveCamera(SkinnedDistances[2]));
+    CHECK(rig.StaysFor(2));
+    CHECK(rig.Lod(rig.component) == 0 && rig.Users(HeroAsset) == 2);
+    rig.resources.waitingLod = NumericLimits<uint32>::Max();
+    RenderSceneFrame frame;
+    REQUIRE(rig.ViewFrame(frame));
+    CHECK(Switches(frame) && rig.Lod(rig.component) == 2);
+    REQUIRE(Accept(rig));
+    CHECK(rig.StaysFor(2));
+
+    REQUIRE(rig.MoveCamera(SkinnedDistances[1]));
+    REQUIRE(rig.ViewFrame(frame));
+    CHECK(Switches(frame) && rig.Lod(rig.component) == 1);
+    REQUIRE(Accept(rig));
+    REQUIRE(rig.Run(2));
+    CHECK(rig.Users(HeroAsset) == 1 && rig.Users(MaterialAsset) == 1);
+}
+
+// 기다리는 동안 컴포넌트의 머티리얼이 바뀌면 새 머티리얼을 기다리고 옛것을 놓는다.
+TEST(WorldIntegration_SkinnedLodFollowsMaterialWhileWaiting) {
+    SkinnedLodRig rig;
+    REQUIRE(rig.ShowSkinned());
+    // LOD 2만 slot 1을 쓴다.
+    const uint32 slots[] = {0, 1};
+    rig.resources.lodSectionSlots[2] = Span<const uint32>(slots, 2);
+    const auto assign = [&](AssetId material) noexcept {
+        SoftObjectRef<MaterialBase> next(rig.allocator);
+        return next.TryAssign(material, {}).IsOk() &&
+               rig.Skinned(rig.component, [&next](SkeletalMeshComponent& mesh) noexcept {
+                   return mesh.SetMaterial(1, next).IsOk();
+               });
+    };
+    REQUIRE(assign(LightFunctionAsset));
+    REQUIRE(rig.Run(2));
+    REQUIRE(rig.MoveCamera(SkinnedDistances[2]));
+    REQUIRE(rig.StaysFor(2));
+    REQUIRE(rig.Users(LightFunctionAsset) == 1);
+
+    REQUIRE(assign(BrokenLightFunctionAsset));
+    REQUIRE(rig.Run(3));
+    CHECK(rig.Users(LightFunctionAsset) == 0 && rig.Users(BrokenLightFunctionAsset) == 1);
+    // 옛 머티리얼은 이제 상관없다.
+    rig.resources.Ensure(LightFunctionAsset).state = MaterialRenderState::Ready;
+    CHECK(rig.StaysFor(2));
+    CHECK(rig.Lod(rig.component) == 0);
+    rig.resources.Ensure(BrokenLightFunctionAsset).state = MaterialRenderState::Ready;
+    CHECK(rig.SwitchesTo(2));
+}
+
+// 올리는 중에 바뀐 메시가 같은 번호의 LOD를 그리게 되어도 옛 메시를 놓는다.
+TEST(WorldIntegration_SkinnedLodReleasesPreloadOfReplacedMesh) {
+    SkinnedLodRig rig;
+    REQUIRE(rig.ShowSkinned());
+    REQUIRE(rig.MoveCamera(SkinnedDistances[2]));
+    REQUIRE(rig.SwitchesTo(2));
+    REQUIRE(rig.Run(2));
+    rig.resources.waitingLod = 0;
+    rig.resources.waitingAsset = HeroAsset;
+    REQUIRE(rig.MoveCamera(SkinnedDistances[0]));
+    REQUIRE(rig.StaysFor(1));
+    REQUIRE(rig.Users(HeroAsset) == 2);
+
+    const SharedPtr<const SkinnedMeshShared> single = rig.assets.ReadWithLods(rig.allocator, 1);
+    REQUIRE(single);
+    REQUIRE(rig.Skinned(rig.component, [&](SkeletalMeshComponent& mesh) noexcept {
+        SoftObjectRef<SkinnedAsset> villain(rig.allocator);
+        return villain.TryAssign(VillainAsset, {}).IsOk() && mesh.SetSkinnedAsset(villain).IsOk() &&
+               mesh.ApplyLoadedSkinnedMesh(VillainAsset, single).IsOk();
+    }));
+    REQUIRE(rig.Run(4));
+    CHECK(rig.Lod(rig.component) == 0);
+    CHECK(rig.Users(HeroAsset) == 0 && rig.Users(VillainAsset) == 1);
+}
+
+// LOD를 바꾸는 프레임의 어느 할당이 실패해도 다음 프레임들이 LOD를 바꾸고, 잡은 것을 남기지 않는다.
+TEST(WorldIntegration_StaticLodRecoversFromAllocationFailure) {
+    uint64 attempt = 1;
+    for (bool failed = true; failed && attempt < MaxFailedAttempts; ++attempt) {
+        LodRig rig;
+        // 처음부터 보이는 메시라 LOD 표와 view 목록도 이 프레임에 처음 할당한다.
+        rig.Look(StaticDistances[2]);
+        REQUIRE(rig.Begin() && rig.AddStatic());
+        failed = rig.FailingFrame(attempt);
+        REQUIRE(rig.Run(RecoveryFrames));
+        CHECK(rig.Static([](StaticMeshComponent& mesh) noexcept { return mesh.RenderLod() == 2; }));
+        CHECK(rig.Users(MeshAsset) == 1 && rig.scene->LivePrimitives() == 1);
+    }
+
+    CHECK(attempt > 2 && attempt < MaxFailedAttempts);
+}
+
+TEST(WorldIntegration_SkinnedLodRecoversFromAllocationFailure) {
+    // 카메라를 옮긴 프레임 뒤, 올리기 시작하는 프레임과 바꾸는 프레임이다.
+    for (const int32 before : {0, 1}) {
+        uint64 attempt = 1;
+        for (bool failed = true; failed && attempt < MaxFailedAttempts; ++attempt) {
+            SkinnedLodRig rig;
+            REQUIRE(rig.ShowSkinned() && rig.MoveCamera(SkinnedDistances[2]));
+            REQUIRE(rig.StaysFor(before));
+            failed = rig.FailingFrame(attempt);
+            REQUIRE(rig.Run(RecoveryFrames));
+            CHECK(rig.Lod(rig.component) == 2);
+            CHECK(rig.Users(HeroAsset) == 1 && rig.Users(MaterialAsset) == 1);
+        }
+
+        CHECK(attempt > 2 && attempt < MaxFailedAttempts);
+    }
+}
+
+// view 목록을 바꾸지 못하면 앞 목록을 그대로 쓴다. 연결을 떼면 비운다.
+TEST(WorldIntegration_LodViewsSurviveAllocationFailure) {
+    LodRig rig;
+    REQUIRE(rig.ShowStatic());
+    REQUIRE(rig.scene->LodViews().Size() == 1);
+    const Vec3d before = rig.scene->LodViews()[0].origin;
+    // 늘어난 자리를 처음 잡게 한다.
+    render::ViewDesc many[RenderSceneMaxViewsPerWorld];
+    for (uint32 index = 0; index < RenderSceneMaxViewsPerWorld; ++index) {
+        rig.Fill(many[index], 0);
+        many[index].id = render::ViewId{SlotHandle{index, 1}};
+        many[index].cameraLocation = Vec3d(1.0, 2.0, 3.0);
+    }
+
+    rig.worldGate.FailOnAttempt(1);
+    const Result<void> stored = rig.scene->SetStreamingViews(
+        Span<const render::ViewDesc>(many, RenderSceneMaxViewsPerWorld));
+    rig.worldGate.DisableFailure();
+    CHECK(!stored && stored.Error() == ErrorCode::OutOfMemory);
+    REQUIRE(rig.scene->LodViews().Size() == 1);
+    CHECK(rig.scene->LodViews()[0].origin == before);
+
+    // 그대로 남긴 view를 다시 그렸으면 새 자리 하나만 있다.
+    rig.scene->KeepLodView(many[0].id);
+    rig.scene->KeepLodView(many[0].id);
+    REQUIRE(rig.scene->SetStreamingViews(Span<const render::ViewDesc>(many, 1)));
+    REQUIRE(rig.scene->LodViews().Size() == 1);
+    CHECK(rig.scene->LodViews()[0].origin == many[0].cameraLocation);
+
+    REQUIRE(rig.scene->AttachConnection(nullptr));
+    CHECK(rig.scene->LodViews().IsEmpty());
 }
 
 } // namespace rocks::test

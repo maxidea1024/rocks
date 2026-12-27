@@ -144,7 +144,7 @@ TEST(EditorFramework_UndrawnViewsStayInLodSelection) {
         realtime.location.x += 10.0;
         const Span<const MeshLodView> kept = frame();
         REQUIRE(kept.Size() == 2);
-        CHECK(kept[0].origin == realtime.location && kept[1].origin == onDemand.location);
+        CHECK(kept[0].origin == onDemand.location && kept[1].origin == realtime.location);
     }
 
     // 다시 그리면 새 자리다.

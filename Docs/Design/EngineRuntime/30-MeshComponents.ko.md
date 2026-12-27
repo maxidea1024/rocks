@@ -199,13 +199,16 @@ UE 근거는 `Engine/Private/SceneManagement.cpp`(`ComputeBoundsScreenRadiusSqua
 - **Polyte가 있는 메시**는 자동일 때 LOD 0에 머문다(최소 LOD가 더 크면 최소 LOD). Polyte는 LOD 0에만 있고 스스로 세밀함을 고른다. UE도 Nanite 메시에 LOD를 쓰지 않는다.
 - **렌더 장면:** 그리는 정적 메시 가운데 자동이고 LOD가 둘 이상이며 Polyte가 없는 것만 표에 둔다. 항목은 경계 구, LOD 문턱, 최소 LOD, 지금 LOD다. 컴포넌트를 찾지 않고 표만 돌아 프레임마다 고른다. 메시·변환·LOD 설정이 바뀐 항목만 컴포넌트에서 다시 읽는다. 고른 LOD가 달라지면 컴포넌트에 적고 `MarkLodDirty`와 같은 길로 바꾼다. 새 LOD가 준비될 때까지 앞 LOD를 그린다([MeshEditor 13.3절](../MeshEditor/13-MX5SkeletalPreview.ko.md)).
 - view는 지난 프레임의 것이다(`SetStreamingViews`와 같은 자리). LOD는 한 프레임 늦게 바뀐다. 처음 그리는 메시는 view를 알면 첫 준비 때 고른 LOD로 시작한다.
-- **다시 그리지 않은 view.** 에디터의 viewport는 Realtime이 꺼지면 필요할 때만 그린다. 그 프레임의 view 목록에 없어도 앞 그림은 화면에 남아 있다. 이 view를 빼고 고르면 LOD가 바뀌고, 그 바뀜 때문에 viewport를 다시 그리면 LOD가 되돌아와 끝없이 오간다. 그래서 `SceneViewRegistry`가 이번에 채우지 않은 view를 `KeepLodView`로 알리고, 장면은 마지막에 그린 자리로 계속 고른다. 등록을 푼 view만 빠진다.
+- **다시 그리지 않은 view.** 에디터의 viewport는 Realtime이 꺼지면 필요할 때만 그린다. 그 프레임의 view 목록에 없어도 앞 그림은 화면에 남아 있다. 이 view를 빼고 고르면 LOD가 바뀌고, 그 바뀜 때문에 viewport를 다시 그리면 LOD가 되돌아와 끝없이 오간다. 그래서 `SceneViewRegistry`가 이번에 채우지 않은 view를 `KeepLodView`로 알리고, 장면은 마지막에 그린 자리로 계속 고른다. 등록을 푼 view만 빠진다. view 목록을 새로 만들 메모리가 없으면 앞 목록을 그대로 쓴다.
+- 고른 LOD를 올리지 못하면 그 거리에서 그리지 않는다(ERD246). 까닭은 메시 캐시가 알린다.
 
 #### 30.9.4 스킨 메시(ML3)
 
 - 공유 로드 사본(`SkinnedMeshShared`)이 LOD마다의 `screenSize`와 `lodHysteresis`를 `lodThresholds`에 갖는다.
 - 렌더 장면이 프레임마다 원하는 LOD를 고른다. 컴포넌트가 최소 LOD와 bias를 적용해 그릴 LOD가 지금과 다르면, 먼저 그 LOD의 메시와 섹션 머티리얼을 올린다. **모두 준비된 뒤에** `SetDesiredLodFromRender`를 부른다. 컴포넌트는 다음 Tick에 LOD를 바꾸고 자세를 새 LOD로 구한다. 렌더 장면은 같은 프레임에 메시를 바꾼다. 그래서 자동 선택에서는 자세가 멈추지 않는다. UE도 올라와 있지 않은 LOD를 고르지 않는다.
-- 기다리는 동안 원하는 LOD가 바뀌면 올리던 것을 놓고 새 LOD를 올린다. 지금 LOD로 돌아오면 놓기만 한다. 올리기에 실패한 LOD는 고르지 않고 지금 LOD에 머물며 Warning을 한 번 낸다.
+- 기다리는 동안 원하는 LOD가 바뀌면 올리던 것을 놓고 새 LOD를 올린다. 지금 LOD로 돌아오면 놓기만 한다. 섹션 머티리얼이 바뀌면 새 머티리얼을 다시 기다린다. 올리기에 실패했거나 데이터가 없는 LOD는 고르지 않고 지금 LOD에 머물며 Warning을 한 번 낸다. 메모리가 모자라 요청하지 못하면 다음 프레임에 다시 한다.
+- **알린 LOD를 컴포넌트가 아직 쓰지 않은 동안**(World가 멈췄거나 Tick 간격이 긴 때)에는 올린 것을 계속 쥔다. 그동안 다른 LOD는 올리지 않는다. 원하는 LOD가 지금 LOD로 돌아오면 알린 것을 거두고 놓는다. UE도 멈춘 World에서는 스킨 메시의 LOD를 바꾸지 않는다.
+- **자세를 구한 적이 없는 메시**는 Tick을 기다리지 않고 렌더 장면이 바로 LOD를 바꾼다. 멈출 자세가 없기 때문이다. Tick하지 않는 레벨 에디터의 편집 World가 이 경우이고, UE도 레벨 뷰포트에서 스킨 메시의 LOD를 바꾼다(`bTickInEditor`).
 - **leader를 따르는 메시:** leader가 바꾸려는 LOD에 맞춰 follower마다 새 LOD를 함께 올린다. 모두 준비된 뒤에 leader에게 알린다. 한 메시라도 준비되지 않으면 모두 기다린다. follower 하나가 실패하면 leader도 지금 LOD에 머문다.
 - 아직 아무것도 그리지 않은 메시는 기다리지 않고 바로 고른다.
 - 고정 LOD와 부착 부모를 따르는 LOD는 렌더 장면이 정하지 않으므로 그대로다. 새 LOD를 기다리는 동안 앞 LOD의 자세가 멈춘다.
@@ -220,6 +223,7 @@ UE 근거는 `Engine/Private/SceneManagement.cpp`(`ComputeBoundsScreenRadiusSqua
 | ERD243 | dither 전환이 없다. 한 프레임에 바뀐다 | view마다 표본 둘을 그리는 배치가 필요하다 |
 | ERD244 | Polyte가 있는 메시는 Polyte를 그리지 못하는 장치에서도 LOD 0(대체 메시)이다 | 그릴 수 있는지는 렌더러가 view마다 정한다. UE는 이때 LOD를 고른다 |
 | ERD245 | 스킨 메시는 새 LOD를 올린 뒤에 바꾼다 | 자세와 천이 그리는 LOD를 따른다 |
+| ERD246 | 정적 메시는 고른 LOD를 올리지 못하면 다른 LOD로 대신하지 않고 그리지 않는다 | 고정 LOD와 같은 규칙이다(MeshEditor 13.3절). 다른 LOD로 가리면 잘못 쿠킹한 LOD를 찾기 어렵다. 스킨 메시는 자세가 LOD를 따르므로 지금 LOD에 머문다 |
 
 인스턴스 묶음(43장)과 레벨이 묶은 메시(PF9c)는 이 절에 없다. 같은 함수를 쓰되 인스턴스를 나누는 규칙은 그 장이 정한다.
 
@@ -227,5 +231,5 @@ UE 근거는 `Engine/Private/SceneManagement.cpp`(`ComputeBoundsScreenRadiusSqua
 
 - **ML1:** 손계산한 화면 크기(원근·직교, 가로·세로로 긴 화면, 거리 1 cm 미만), 문턱 바로 위와 아래, 크기 배율과 `lodDistanceFactor`, 여러 view의 최소, view 없음, hysteresis의 양쪽, 반지름 배율 자르기. 최소 LOD(메시 값, 컴포넌트 값, 빈 앞 LOD), 고정 LOD와 `render.force_lod`의 차례.
 - **ML2:** 멀어지고 가까워질 때 LOD가 바뀜, 새 LOD가 준비될 때까지 앞 LOD를 그림, 컴포넌트가 움직이거나 메시·설정이 바뀌면 다시 고름, LOD 하나·고정·Polyte 메시는 고르지 않음, view가 없으면 그대로, 다시 그리지 않은 view가 남음, 바뀐 것이 없으면 packet에 변화가 없음.
-- **ML3:** 올라오기 전에는 컴포넌트의 LOD와 자세가 그대로이고 계속 움직임, 올라온 뒤 한 프레임에 LOD와 행렬이 함께 바뀜, 기다리다 되돌아감, 다른 LOD로 바뀜, 올리기 실패, follower의 새 LOD까지 준비된 뒤 leader와 함께 바뀜, 메시를 바꾸거나 컴포넌트를 부수면 올리던 것을 놓음.
+- **ML3:** 올라오기 전에는 컴포넌트의 LOD와 자세가 그대로이고 계속 움직임, 올라온 뒤 한 프레임에 LOD와 행렬이 함께 바뀜, 기다리다 되돌아감, 다른 LOD로 바뀜, 올리기 실패, follower의 새 LOD까지 준비된 뒤 leader와 함께 바뀜, 메시를 바꾸거나(같은 LOD 번호로 이어지는 새 판 포함) 컴포넌트를 부수면 올리던 것을 놓음, 기다리는 동안 바뀐 머티리얼, Tick이 멈춘 동안 올린 것을 쥠, Tick하지 않는 World에서 바뀜, 데이터가 없는 LOD는 고르지 않음.
 - **ML4:** 자동 LOD가 바뀌어도 섹션 표시가 남음. 카메라를 멀리하면 미리보기의 LOD 표시가 바뀌고, LOD를 고정하면 멈춤.

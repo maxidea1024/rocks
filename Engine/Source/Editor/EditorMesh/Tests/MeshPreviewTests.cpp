@@ -391,9 +391,9 @@ TEST(MeshPreview_ShowsMeshAndFollowsLod) {
     CHECK(worlds.made == 2u);
 }
 
-// 스킨 메시가 그리는 LOD는 고른 LOD를 따르고, 자동으로 돌아오면 LOD 0이다(앞 LOD에 머물지 않는다).
+// 스킨 메시가 그리는 LOD는 고른 LOD를 따르고, 자동으로 돌아오면 화면 크기로 고른 LOD다.
 // skinning 결과도 그 LOD의 것이다.
-TEST(MeshPreview_SkeletalAutoReturnsToFirstLod) {
+TEST(MeshPreview_SkeletalAutoFollowsScreenSize) {
     constexpr uint32 LodCount = 3;
     Scene scene;
     REQUIRE(scene.ready);
@@ -411,6 +411,11 @@ TEST(MeshPreview_SkeletalAutoReturnsToFirstLod) {
         return drawn.HasValue() && drawn.Value() == expected;
     };
     CHECK(shows(MeshPreviewState::AutoLod, 0));
+    REQUIRE(SelectSkinnedLod(*worlds.last, 1));
+    CHECK(shows(MeshPreviewState::AutoLod, 1));
+    // 고정한 동안에는 화면 크기를 따르지 않는다.
+    CHECK(shows(2, 2));
+    REQUIRE(SelectSkinnedLod(*worlds.last, 0));
     CHECK(shows(2, 2));
     CHECK(shows(MeshPreviewState::AutoLod, 0));
     CHECK(shows(1, 1));
@@ -469,6 +474,7 @@ TEST(MeshPreview_HidesPaintedClothSections) {
     PreviewWindow bench(scene, MeshEditorKind::Skeletal, &worlds);
     REQUIRE(bench.window && bench.window->Preview()->HasScene());
     REQUIRE(GiveSkinnedLods(*worlds.last, worlds.allocator, 2));
+    REQUIRE(SelectSkinnedLod(*worlds.last, 0));
     auto* const render = worlds.last->GetSubsystem<RenderSceneSubsystem>();
     REQUIRE(render != nullptr);
     ObjectHandle component;

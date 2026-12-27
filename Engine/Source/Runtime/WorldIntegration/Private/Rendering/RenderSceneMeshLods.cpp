@@ -21,52 +21,81 @@ namespace {
 
 constexpr LogCategory LogMeshLod{"WorldIntegration.MeshLod"};
 
+// leader가 leaderLod를 쓸 때 follower가 바꿀 LOD다. 바꾸지 않거나 leader를 따르지 않거나 그리지
+// 않는 메시면 NoMeshLod다.
+int32 NextFollowerLod(World& world, ObjectHandle follower, int32 leaderLod) noexcept {
+    int32 next = NoMeshLod;
+    (void)world.With<SkinnedMeshComponent>(
+        follower, [leaderLod, &next](SkinnedMeshComponent& component) noexcept {
+            if (component.FollowsLeaderLod() && component.HasRenderPrimitive()) {
+                const int32 followed = component.LodForLeader(leaderLod);
+                next = followed == component.RenderLod() ? NoMeshLod : followed;
+            }
+        });
+    return next;
+}
+
 } // namespace
 
-Result<void> RenderSceneSubsystem::KeepLodView(render::ViewId view) noexcept {
+void RenderSceneSubsystem::KeepLodView(render::ViewId view) noexcept {
     for (usize index = 0; index < lodViewIds_.Size(); ++index) {
-        if (lodViewIds_[index] != view) {
-            continue;
+        if (lodViewIds_[index] == view) {
+            lodViewsKept_[index] = true;
+            return;
+        }
+    }
+}
+
+Result<void> RenderSceneSubsystem::SetLodViews(Span<const render::ViewDesc> views) noexcept {
+    const usize most = lodViews_.Size() + views.Size();
+    if (auto reserved = lodViews_.TryReserve(most); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = lodViewIds_.TryReserve(most); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = lodViewsKept_.TryReserve(most); !reserved) {
+        return reserved;
+    }
+
+    const auto isDrawn = [views](render::ViewId id) noexcept {
+        for (const render::ViewDesc& view : views) {
+            if (view.id == id) {
+                return true;
+            }
         }
 
-        if (auto kept = keptLodViews_.TryPushBack(lodViews_[index]); !kept) {
-            return kept;
+        return false;
+    };
+    usize kept = 0;
+    for (usize index = 0; index < lodViews_.Size(); ++index) {
+        if (lodViewsKept_[index] && !isDrawn(lodViewIds_[index])) {
+            lodViews_[kept] = lodViews_[index];
+            lodViewIds_[kept] = lodViewIds_[index];
+            lodViewsKept_[kept] = false;
+            ++kept;
         }
+    }
 
-        if (auto kept = keptLodViewIds_.TryPushBack(view); !kept) {
-            (void)keptLodViews_.TryPopBack();
-            return kept;
-        }
-
-        break;
+    // 줄이기와, 용량을 앞에서 잡은 늘리기는 실패하지 않는다.
+    (void)lodViews_.TryResize(kept);
+    (void)lodViewIds_.TryResize(kept);
+    (void)lodViewsKept_.TryResize(kept);
+    for (const render::ViewDesc& view : views) {
+        (void)lodViews_.TryPushBack(MeshLodViewOf(view));
+        (void)lodViewIds_.TryPushBack(view.id);
+        (void)lodViewsKept_.TryPushBack(false);
     }
 
     return Result<void>::Success();
 }
 
-Result<void> RenderSceneSubsystem::SetLodViews(Span<const render::ViewDesc> views) noexcept {
+void RenderSceneSubsystem::ClearLodViews() noexcept {
     lodViews_.Clear();
     lodViewIds_.Clear();
-    const usize count = views.Size() + keptLodViews_.Size();
-    Result<void> reserved = lodViews_.TryReserve(count);
-    if (reserved) {
-        reserved = lodViewIds_.TryReserve(count);
-    }
-
-    if (reserved) {
-        // 용량을 앞에서 잡았다.
-        for (const render::ViewDesc& view : views) {
-            (void)lodViews_.TryPushBack(MeshLodViewOf(view));
-            (void)lodViewIds_.TryPushBack(view.id);
-        }
-
-        (void)lodViews_.TryAppend(keptLodViews_.View());
-        (void)lodViewIds_.TryAppend(keptLodViewIds_.View());
-    }
-
-    keptLodViews_.Clear();
-    keptLodViewIds_.Clear();
-    return reserved;
+    lodViewsKept_.Clear();
 }
 
 void RenderSceneSubsystem::PrepareMeshLods() noexcept {
@@ -74,6 +103,7 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
     const bool forcedChanged = forcedLod != forcedLod_;
     forcedLod_ = forcedLod;
     ++lodSerial_;
+    lodFailed_ = false;
     const uint32 count = static_cast<uint32>(primitives_.Size());
     for (uint32 index = 0; index < count; ++index) {
         Primitive& primitive = primitives_[index];
@@ -90,7 +120,8 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
         }
 
         primitive.lodDirty = primitive.lodDirty || forcedChanged;
-        if (waiting || primitive.lodDirty || primitive.transformDirty) {
+        if (waiting || primitive.lodDirty || primitive.transformDirty ||
+            primitive.lodEntryMissing) {
             RefreshStaticLod(index);
         }
     }
@@ -117,6 +148,8 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
                 return preload.serial != lodSerial_;
             });
     }
+
+    lodFailureReported_ = lodFailureReported_ && lodFailed_;
 }
 
 void RenderSceneSubsystem::RefreshStaticLod(uint32 index) noexcept {
@@ -140,25 +173,32 @@ void RenderSceneSubsystem::RefreshStaticLod(uint32 index) noexcept {
             entry.lod = component.RenderLod();
             return true;
         });
+    primitives_[index].lodEntryMissing = false;
     if (!selects || !selects.Value()) {
         meshLods_.Remove(index);
         return;
     }
 
-    if (auto stored = meshLods_.Set(index, entry); !stored && !lodAllocationReported_) {
-        lodAllocationReported_ = true;
-        Log::Error(LogMeshLod,
-                   "The LOD of the static mesh of component #{Slot} is not selected by screen size "
-                   "({Error}); it keeps LOD {Lod}",
-                   primitives_[index].component.slot, ErrorCodeName(stored.Error()), entry.lod);
+    if (auto stored = meshLods_.Set(index, entry); !stored) {
+        primitives_[index].lodEntryMissing = true;
+        ReportLodFailure(primitives_[index].component, stored.Error());
     }
 }
 
 void RenderSceneSubsystem::PrepareSkinnedLod(const Primitive& primitive) noexcept {
-    int32 desired = NoMeshLod;
+    // 아직 그린 것이 없으면 멈출 자세도 없으므로 바로 정한다.
+    const bool drawn = primitive.IsDrawn() || primitive.predecessor != NoPrimitive;
     int32 current = 0;
-    int32 target = 0;
-    lodFollowers_.Clear();
+    // 화면 크기로 고른 값과, 컴포넌트가 그 값으로 고를 LOD다.
+    int32 desired = NoMeshLod;
+    int32 wanted = 0;
+    // 앞서 알린 값으로 컴포넌트가 고를 LOD다. 아직 Tick하지 않았으면 지금 LOD와 다르다.
+    int32 told = 0;
+    bool posed = false;
+    // 알린 LOD를 계속 쥔다 / wanted를 올린다. 둘 다 거짓이면 올릴 것이 없다.
+    bool holds = false;
+    bool loads = false;
+    bool ready = true;
     const Result<bool> read = world_->With<SkinnedMeshComponent>(
         primitive.component, [&](SkinnedMeshComponent& component) noexcept {
             const SkinnedMeshShared* mesh = component.LoadedSkinnedMesh();
@@ -167,30 +207,43 @@ void RenderSceneSubsystem::PrepareSkinnedLod(const Primitive& primitive) noexcep
             }
 
             current = component.RenderLod();
-            target = current;
+            wanted = current;
+            told = current;
+            posed = component.HasSkinningFrame();
             // leader의 LOD를 따르는 메시는 leader가 바꾼다.
             if (component.FollowsLeaderLod()) {
                 return true;
             }
 
+            told = component.LodForDesired(component.DesiredLodFromRender());
             const ComponentBounds& bounds = component.Bounds();
             desired = SelectSkinnedMeshLod(lodViews_.View(), bounds.origin, bounds.sphereRadius,
                                            mesh->lodThresholds.View(), current,
                                            render_lod_settings::SkeletalMeshRadiusScale());
-            if (desired == NoMeshLod) {
+            if (desired != NoMeshLod) {
+                wanted = component.LodForDesired(desired);
+            }
+
+            // 알린 LOD를 놓으면 Tick이 올라와 있지 않은 LOD로 바꾼다. 지금 LOD로 돌아왔을 때만
+            // 알린 것을 거둔다.
+            const bool withdraws = desired != NoMeshLod && wanted == current;
+            holds = drawn && told != current && !withdraws;
+            loads = drawn && told == current && wanted != current;
+            if (!holds && !loads) {
                 return true;
             }
 
-            target = component.LodForDesired(desired);
-            // 고정 LOD나 부착 부모처럼 화면 크기와 상관없이 바뀌는 LOD는 미리 올리지 않는다.
-            if (target == component.LodForDesired(component.DesiredLodFromRender())) {
-                target = current;
-            }
+            for (const ObjectHandle follower : component.FollowerPoseComponents()) {
+                const int32 next = NextFollowerLod(*world_, follower, holds ? told : wanted);
+                if (next == NoMeshLod) {
+                    continue;
+                }
 
-            if (target != current && !lodFollowers_.TryAppend(component.FollowerPoseComponents())) {
-                // 따라가는 메시를 모으지 못하면 이번에는 바꾸지 않고 다음 프레임에 다시 본다.
-                desired = NoMeshLod;
-                target = current;
+                if (holds) {
+                    KeepToldPreload(follower, next);
+                } else {
+                    ready = PreloadSkinnedLod(follower, next) && ready;
+                }
             }
 
             return true;
@@ -201,40 +254,43 @@ void RenderSceneSubsystem::PrepareSkinnedLod(const Primitive& primitive) noexcep
 
     // 컴포넌트가 LOD를 바꾼 뒤 그 LOD를 그릴 때까지는 올린 것을 놓지 않는다.
     KeepPreload(primitive, current);
-    if (desired == NoMeshLod) {
+    if (holds) {
+        KeepToldPreload(primitive.component, told);
+        // 컴포넌트가 알린 LOD를 쓴 뒤에 다른 LOD를 본다.
+        desired = wanted == told ? desired : NoMeshLod;
+    } else if (loads && !(PreloadSkinnedLod(primitive.component, wanted) && ready)) {
         return;
     }
 
-    // 아직 그린 것이 없으면 멈출 자세도 없으므로 바로 정한다.
-    const bool drawn = primitive.IsDrawn() || primitive.predecessor != NoPrimitive;
-    if (target != current && drawn) {
-        bool ready = PreloadSkinnedLod(primitive.component, target);
-        for (const ObjectHandle follower : lodFollowers_) {
-            int32 next = NoMeshLod;
-            (void)world_->With<SkinnedMeshComponent>(
-                follower, [target, &next](SkinnedMeshComponent& component) noexcept {
-                    if (component.FollowsLeaderLod() && component.HasRenderPrimitive()) {
-                        const int32 followed = component.LodForLeader(target);
-                        next = followed == component.RenderLod() ? NoMeshLod : followed;
-                    }
-                });
-            ready = (next == NoMeshLod || PreloadSkinnedLod(follower, next)) && ready;
-        }
-
-        if (!ready) {
-            return;
-        }
+    // 자세를 구한 적이 없으면 Tick을 기다리지 않는다(Tick하지 않는 편집 World).
+    const bool applies = !posed && (told != current || wanted != current);
+    if (desired == NoMeshLod && !applies) {
+        return;
     }
 
-    (void)world_->With<SkinnedMeshComponent>(primitive.component,
-                                             [desired](SkinnedMeshComponent& component) noexcept {
-                                                 component.SetDesiredLodFromRender(desired);
-                                             });
+    (void)world_->With<SkinnedMeshComponent>(
+        primitive.component, [desired, applies](SkinnedMeshComponent& component) noexcept {
+            if (desired != NoMeshLod) {
+                component.SetDesiredLodFromRender(desired);
+            }
+
+            if (applies) {
+                (void)component.UpdateLodStatus();
+            }
+        });
+}
+
+RenderMeshKey RenderSceneSubsystem::SkinnedMeshKeyOf(ObjectHandle component,
+                                                     int32 lod) const noexcept {
+    const AssetLease* held = MeshLeaseOf(component);
+    return RenderMeshKey{MeshAssetOf(component), static_cast<uint32>(lod), RenderMeshKind::Skinned,
+                         held != nullptr ? held->Object() : ObjectHandle{}};
 }
 
 void RenderSceneSubsystem::KeepPreload(const Primitive& primitive, int32 lod) noexcept {
     SkinnedLodPreload* preload = lodPreloads_.Find(primitive.component);
-    if (preload == nullptr || preload->mesh.lod != static_cast<uint32>(lod)) {
+    // LOD 번호가 같아도 메시나 판이 바뀌었으면 쓸 일이 없다.
+    if (preload == nullptr || preload->mesh != SkinnedMeshKeyOf(primitive.component, lod)) {
         return;
     }
 
@@ -245,16 +301,21 @@ void RenderSceneSubsystem::KeepPreload(const Primitive& primitive, int32 lod) no
     }
 }
 
+void RenderSceneSubsystem::KeepToldPreload(ObjectHandle component, int32 lod) noexcept {
+    const SkinnedLodPreload* preload = lodPreloads_.Find(component);
+    // 고정 LOD나 부착 부모를 따라 바뀌는 LOD는 올려 둔 것이 없다.
+    if (preload != nullptr && preload->mesh == SkinnedMeshKeyOf(component, lod)) {
+        (void)PreloadSkinnedLod(component, lod);
+    }
+}
+
 bool RenderSceneSubsystem::PreloadSkinnedLod(ObjectHandle component, int32 lod) noexcept {
-    const AssetLease* held = MeshLeaseOf(component);
-    const RenderMeshKey mesh{MeshAssetOf(component), static_cast<uint32>(lod),
-                             RenderMeshKind::Skinned,
-                             held != nullptr ? held->Object() : ObjectHandle{}};
+    const RenderMeshKey mesh = SkinnedMeshKeyOf(component, lod);
     auto found = lodPreloads_.FindOrAddWith(component, [this]() noexcept {
         return Result<SkinnedLodPreload>::Success(SkinnedLodPreload(allocator_));
     });
     if (!found) {
-        // 할당에 실패하면 다음 프레임에 다시 한다.
+        ReportLodFailure(component, found.Error());
         return false;
     }
 
@@ -270,17 +331,10 @@ bool RenderSceneSubsystem::PreloadSkinnedLod(ObjectHandle component, int32 lod) 
         return false;
     }
 
-    const auto fail = [&](ErrorCode error) noexcept {
-        preload.failed = true;
-        Log::Warning(LogMeshLod,
-                     "LOD {Lod} of skinned mesh {Asset} could not be prepared ({Error}); component "
-                     "#{Slot} keeps its current LOD",
-                     lod, mesh.asset, ErrorCodeName(error), component.slot);
-        return false;
-    };
     if (!preload.meshUsed) {
-        if (auto used = connection_->UseMesh(mesh, held); !used) {
-            return fail(used.Error());
+        if (auto used = connection_->UseMesh(mesh, MeshLeaseOf(component)); !used) {
+            ReportLodFailure(component, used.Error());
+            return false;
         }
 
         preload.meshUsed = true;
@@ -291,19 +345,27 @@ bool RenderSceneSubsystem::PreloadSkinnedLod(ObjectHandle component, int32 lod) 
         return false;
     }
 
-    if (info.state == MeshRenderState::Failed) {
-        return fail(info.error);
-    }
-
-    if (info.desc == nullptr || info.state != MeshRenderState::Ready) {
+    if (info.state == MeshRenderState::Failed || info.state == MeshRenderState::Empty) {
+        preload.failed = true;
+        const ErrorCode error =
+            info.state == MeshRenderState::Failed ? info.error : ErrorCode::NotFound;
+        Log::Warning(LogMeshLod,
+                     "LOD {Lod} of skinned mesh {Asset} could not be prepared ({Error}); component "
+                     "#{Slot} keeps its current LOD",
+                     lod, mesh.asset, ErrorCodeName(error), component.slot);
         return false;
     }
 
-    if (!preload.materialsUsed && !UsePreloadMaterials(component, info, preload)) {
+    if (info.desc == nullptr || info.state != MeshRenderState::Ready ||
+        !UsePreloadMaterials(component, info, preload)) {
         return false;
     }
 
     for (const SceneMaterialRef& material : preload.materials) {
+        if (material.IsNull()) {
+            continue;
+        }
+
         MaterialRenderInfo materialInfo;
         if (!connection_->FindMaterial(material, materialInfo)) {
             return false;
@@ -322,37 +384,74 @@ bool RenderSceneSubsystem::PreloadSkinnedLod(ObjectHandle component, int32 lod) 
 
 bool RenderSceneSubsystem::UsePreloadMaterials(ObjectHandle component, const MeshRenderInfo& info,
                                                SkinnedLodPreload& preload) noexcept {
-    if (!preload.materials.TryReserve(info.sectionMaterialIndices.Size())) {
+    const Span<const uint32> slots = info.sectionMaterialIndices;
+    for (usize section = slots.Size(); section < preload.materials.Size(); ++section) {
+        ReleasePreloadMaterial(preload.materials[section]);
+    }
+
+    if (auto resized = preload.materials.TryResize(slots.Size()); !resized) {
+        ReportLodFailure(component, resized.Error());
         return false;
     }
 
+    ErrorCode error = ErrorCode::None;
     (void)world_->With<SkinnedMeshComponent>(component, [&](SkinnedMeshComponent& mesh) noexcept {
-        for (const uint32 slot : info.sectionMaterialIndices) {
-            const SceneMaterialRef material = mesh.RenderMaterial(slot);
-            // 요청하지 못한 머티리얼은 LOD를 바꿀 때 PrepareSectionMaterials가 알린다.
-            if (!material.IsNull() && connection_->UseMaterial(material)) {
-                (void)preload.materials.TryPushBack(material);
+        for (usize section = 0; section < slots.Size(); ++section) {
+            SceneMaterialRef& held = preload.materials[section];
+            const SceneMaterialRef material = mesh.RenderMaterial(slots[section]);
+            if (held == material) {
+                continue;
             }
+
+            ReleasePreloadMaterial(held);
+            if (auto used = connection_->UseMaterial(material); !used) {
+                error = used.Error();
+                continue;
+            }
+
+            held = material;
         }
     });
-    preload.materialsUsed = true;
+    if (error != ErrorCode::None) {
+        ReportLodFailure(component, error);
+        return false;
+    }
+
     return true;
 }
 
+void RenderSceneSubsystem::ReleasePreloadMaterial(SceneMaterialRef& material) noexcept {
+    if (!material.IsNull() && !releasedMaterials_.TryPushBack(material)) {
+        connection_->UnuseMaterial(material);
+    }
+
+    material = SceneMaterialRef{};
+}
+
 void RenderSceneSubsystem::ReleasePreload(SkinnedLodPreload& preload) noexcept {
-    for (const SceneMaterialRef& material : preload.materials) {
-        if (!releasedMaterials_.TryPushBack(material)) {
-            connection_->UnuseMaterial(material);
-        }
+    for (SceneMaterialRef& material : preload.materials) {
+        ReleasePreloadMaterial(material);
     }
 
     preload.materials.Clear();
-    preload.materialsUsed = false;
     if (preload.meshUsed && !releasedMeshes_.TryPushBack(preload.mesh)) {
         connection_->UnuseMesh(preload.mesh);
     }
 
     preload.meshUsed = false;
+}
+
+void RenderSceneSubsystem::ReportLodFailure(ObjectHandle component, ErrorCode error) noexcept {
+    lodFailed_ = true;
+    if (lodFailureReported_) {
+        return;
+    }
+
+    lodFailureReported_ = true;
+    Log::Error(LogMeshLod,
+               "The LOD of the mesh of component #{Slot} could not follow its screen size "
+               "({Error}); it keeps its current LOD until a later frame succeeds",
+               component.slot, ErrorCodeName(error));
 }
 
 void RenderSceneSubsystem::ClearMeshLods() noexcept {

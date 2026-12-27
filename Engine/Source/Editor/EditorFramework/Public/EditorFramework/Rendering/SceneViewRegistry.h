@@ -193,8 +193,6 @@ private:
     void* contentLoadingUser_ = nullptr;
     // 마지막 후처리 섞기 오류다(바뀔 때만 알린다).
     ErrorCode postProcessError_ = ErrorCode::None;
-    // 마지막 KeepUndrawnViews 오류다(바뀔 때만 알린다).
-    ErrorCode keepViewError_ = ErrorCode::None;
 };
 
 } // namespace rocks::editor
