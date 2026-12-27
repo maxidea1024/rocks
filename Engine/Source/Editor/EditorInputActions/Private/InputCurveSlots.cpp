@@ -79,6 +79,16 @@ Result<void> TryCollectCurveSlots(const input::HapticEffect& effect,
     return result;
 }
 
+Result<void> TryCollectCurveSlots(Span<const input::InputBinding> bindings,
+                                  Array<uint32>& slots) noexcept {
+    Result<void> result = Result<void>::Success();
+    for (const input::InputBinding& binding : bindings) {
+        VisitModifierSlots(binding.modifiers, SlotCollector{slots, result});
+    }
+
+    return result;
+}
+
 void MoveCurveSlots(input::InputActionSettings& settings, const CurveSlotPlan& plan) noexcept {
     VisitModifierSlots(settings.modifiers, SlotMover{plan});
 }
@@ -89,6 +99,14 @@ void MoveCurveSlots(input::InputContextData& data, const CurveSlotPlan& plan) no
 
 void MoveCurveSlots(input::HapticEffect& effect, const CurveSlotPlan& plan) noexcept {
     VisitHapticSlots(effect, SlotMover{plan});
+}
+
+void ReplaceCurveSlots(Span<input::InputBinding> bindings, Span<const uint32> moved) noexcept {
+    for (input::InputBinding& binding : bindings) {
+        VisitModifierSlots(binding.modifiers, [moved](uint32& slot) noexcept {
+            slot = slot < moved.Size() ? moved[slot] : NoCurveAssetSlot;
+        });
+    }
 }
 
 } // namespace rocks::editor

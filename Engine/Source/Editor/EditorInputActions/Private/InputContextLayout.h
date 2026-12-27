@@ -108,6 +108,10 @@ public:
     void RemoveGroup(uint32 list, const Guid& action) noexcept;
     void RemoveMapping(uint32 list, uint32 index) noexcept;
     void ClearMappings(uint32 list) noexcept;
+    // 목록을 클립보드에 쓰고, 클립보드의 매핑으로 목록을 바꾼다(CopyInputMappings).
+    void CopyMappings(uint32 list) noexcept;
+    void PasteMappings(uint32 list) noexcept;
+    bool CanPasteMappings() const noexcept;
     void ChangeAction(uint32 list, const Guid& action, AssetId chosen) noexcept;
     void ChangeKey(uint32 list, uint32 index, input::InputKey key) noexcept;
     void Drop(const InputMappingRowPlace& moved, const InputMappingRowPlace& onto,

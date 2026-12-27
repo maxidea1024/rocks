@@ -7,6 +7,8 @@
 #include "ContextActionPlan.h"
 #include "EditorInputActionsLog.h"
 #include "InputActionAssets.h"
+#include "InputCurveSlots.h"
+#include "InputMappingClipboard.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Containers/Array.h>
@@ -17,6 +19,9 @@
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <CurveAssets/CurveAssetConstants.h>
+#include <CurveAssets/FloatCurveAsset.generated.h>
+#include <CurveAssets/FloatCurveAsset.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
@@ -26,6 +31,7 @@
 #include <InputActions/InputContext.generated.h>
 #include <InputActions/InputContext.h>
 #include <InputActions/InputProfileBindings.h>
+#include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
 
@@ -35,9 +41,10 @@ namespace {
 
 constexpr StringView DataField = "data";
 constexpr StringView ActionsField = "actions";
+constexpr StringView CurvesField = "curveAssets";
 
-// 데이터를 고치고 바뀌었는지 돌려준다.
-using ContextChange = Delegate<Result<bool>(input::InputContextData&)>;
+// 데이터와 커브 목록을 고치고 바뀌었는지 돌려준다. ObjectHandle은 그 컨텍스트다.
+using ContextChange = Delegate<Result<bool>(ObjectHandle, input::InputContext&)>;
 
 // 바인딩이 가리킬 수 있는 연 액션 하나다.
 struct OpenedAction {
@@ -200,8 +207,11 @@ Result<void> ApplyChange(const InputContextEditTarget& target, StringView title,
 
     const Result<Guid> data = FieldOf(target, DataField);
     const Result<Guid> actions = FieldOf(target, ActionsField);
-    if (!data || !actions) {
-        return Result<void>::Failure(data ? actions.Error() : data.Error());
+    const Result<Guid> curves = FieldOf(target, CurvesField);
+    if (!data || !actions || !curves) {
+        return Result<void>::Failure(!data      ? data.Error()
+                                     : !actions ? actions.Error()
+                                                : curves.Error());
     }
 
     ObjectRegistry& registry = target.packages->Registry();
@@ -214,7 +224,7 @@ Result<void> ApplyChange(const InputContextEditTarget& target, StringView title,
             return Result<bool>::Failure(context.Error());
         }
 
-        Result<bool> changed = change.Execute(context.Value()->data);
+        Result<bool> changed = change.Execute(object, *context.Value());
         if (!changed || !changed.Value()) {
             return changed;
         }
@@ -222,7 +232,7 @@ Result<void> ApplyChange(const InputContextEditTarget& target, StringView title,
         auto synced = SyncContextActions(registry, access, object, *context.Value(), opened.View());
         return synced ? Result<bool>::Success(true) : Result<bool>::Failure(synced.Error());
     };
-    const Guid fields[] = {data.Value(), actions.Value()};
+    const Guid fields[] = {data.Value(), actions.Value(), curves.Value()};
     CommandHeader header;
     header.document = target.document->Id();
     const CommandResult result = target.commands->EditFields(
@@ -247,8 +257,8 @@ Result<void> ApplyChange(const InputContextEditTarget& target, StringView title,
 template <class Change>
 ContextChange OnMappings(uint32 list, const Change& change) noexcept {
     return ContextChange::CreateLambda(
-        [list, &change](input::InputContextData& data) noexcept -> Result<bool> {
-            Array<input::InputBinding>* mappings = FindMappings(data, list);
+        [list, &change](ObjectHandle, input::InputContext& context) noexcept -> Result<bool> {
+            Array<input::InputBinding>* mappings = FindMappings(context.data, list);
             return mappings != nullptr ? change(*mappings)
                                        : Result<bool>::Failure(ErrorCode::InvalidArgument);
         });
@@ -269,9 +279,90 @@ Result<void> EditProfiles(const InputContextEditTarget& target, StringView title
     Array<OpenedAction> opened(scratch);
     return ApplyChange(
         target, title, opened,
-        ContextChange::CreateLambda([&change](input::InputContextData& data) noexcept {
-            return change(data.profileOverrides);
+        ContextChange::CreateLambda([&change](ObjectHandle, input::InputContext& context) noexcept {
+            return change(context.data.profileOverrides);
         }));
+}
+
+// 붙여 넣을 매핑의 액션을 미리 연다. 열 수 없는 것은 묶음 머리가 알리므로 건너뛴다.
+Result<void> OpenPastedActions(EditorPackageSet& packages, Span<const input::InputBinding> bindings,
+                               Array<OpenedAction>& opened) noexcept {
+    for (const input::InputBinding& binding : bindings) {
+        const AssetId id{binding.action};
+        if (id.IsNull() || HasOpened(opened.View(), binding.action)) {
+            continue;
+        }
+
+        const Result<ObjectHandle> action = OpenInputAction(packages, id);
+        if (action) {
+            if (auto added = opened.TryPushBack({binding.action, action.Value()}); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 매핑이 쓰는 커브만 연다. 쓰지 않거나 열 수 없는 것은 null이다.
+Result<void> OpenPastedCurves(EditorPackageSet& packages, const CopiedInputMappings& copied,
+                              Array<ObjectHandle>& curves) noexcept {
+    if (auto sized = curves.TryResize(copied.curves.Size()); !sized) {
+        return sized;
+    }
+
+    SystemAllocator scratch;
+    Array<uint32> used(scratch);
+    if (auto collected = TryCollectCurveSlots(copied.bindings.View(), used); !collected) {
+        return collected;
+    }
+
+    for (const uint32 slot : used) {
+        if (slot >= curves.Size() || !curves[slot].IsNull() || copied.curves[slot].IsNull()) {
+            continue;
+        }
+
+        const Result<ObjectHandle> curve =
+            OpenAssetObject(packages, copied.curves[slot], ObjectTypeIdOf<FloatCurveAsset>());
+        if (curve) {
+            curves[slot] = curve.Value();
+        } else {
+            Log::Warning(LogEditorInputActions,
+                         "The pasted input mapping loses its curve asset {Asset} ({Error})",
+                         copied.curves[slot].value, ErrorCodeName(curve.Error()));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// curves의 커브를 컨텍스트의 목록에 넣고 그 번호를 slots에 적는다. null은 NoCurveAssetSlot이다.
+Result<void> AddPastedCurves(ObjectRegistry& registry, const ObjectAccessContext& access,
+                             ObjectHandle object, input::InputContext& context,
+                             Span<const ObjectHandle> curves, Array<uint32>& slots) noexcept {
+    for (const ObjectHandle curve : curves) {
+        uint32 slot = NoCurveAssetSlot;
+        for (uint32 index = 0; !curve.IsNull() && index < context.curveAssets.Size(); ++index) {
+            if (context.curveAssets[index] == curve) {
+                slot = index;
+                break;
+            }
+        }
+
+        if (!curve.IsNull() && slot == NoCurveAssetSlot) {
+            slot = static_cast<uint32>(context.curveAssets.Size());
+            if (auto added = registry.AddReference(access, object, context.curveAssets, curve);
+                !added) {
+                return added;
+            }
+        }
+
+        if (auto added = slots.TryPushBack(slot); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -315,6 +406,87 @@ Result<void> ClearInputMappings(const InputContextEditTarget& target, uint32 lis
                             mappings.Clear();
                             return Result<bool>::Success(changed);
                         });
+}
+
+Result<void> CopyInputMappings(const InputContextEditTarget& target, uint32 list,
+                               StringBuilderBase& out) noexcept {
+    if (target.packages == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ObjectRegistry& registry = target.packages->Registry();
+    const ObjectAccessContext access = target.packages->Access();
+    auto borrowed = registry.Resolve<input::InputContext>(access, target.context);
+    auto context =
+        borrowed ? borrowed.Value().Get() : Result<input::InputContext*>::Failure(borrowed.Error());
+    if (!context) {
+        return Result<void>::Failure(context.Error());
+    }
+
+    const Array<input::InputBinding>* mappings = FindMappings(context.Value()->data, list);
+    if (mappings == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    SystemAllocator scratch;
+    Array<AssetId> curves(scratch);
+    for (const ObjectHandle curve : context.Value()->curveAssets.View()) {
+        const Result<AssetId> asset = OwnerAssetOf(*target.packages, curve);
+        if (auto added = curves.TryPushBack(asset ? asset.Value() : AssetId{}); !added) {
+            return added;
+        }
+    }
+
+    return WriteInputMappings(registry, access, mappings->View(), curves.View(), out);
+}
+
+Result<void> PasteInputMappings(const InputContextEditTarget& target, uint32 list,
+                                StringView text) noexcept {
+    if (target.packages == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ObjectRegistry& registry = target.packages->Registry();
+    const ObjectAccessContext access = target.packages->Access();
+    SystemAllocator scratch;
+    CopiedInputMappings copied(scratch, registry.ObjectAllocator());
+    Array<OpenedAction> opened(scratch);
+    Array<ObjectHandle> curves(scratch);
+    auto ready = ReadInputMappings(registry, access, text, copied);
+    if (ready) {
+        ready = OpenPastedActions(*target.packages, copied.bindings.View(), opened);
+    }
+
+    if (ready) {
+        ready = OpenPastedCurves(*target.packages, copied, curves);
+    }
+
+    if (!ready) {
+        return ready;
+    }
+
+    const auto change = [&](ObjectHandle object,
+                            input::InputContext& context) noexcept -> Result<bool> {
+        Array<input::InputBinding>* mappings = FindMappings(context.data, list);
+        if (mappings == nullptr) {
+            return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        Array<uint32> slots(scratch);
+        auto added = AddPastedCurves(registry, access, object, context, curves.View(), slots);
+        if (!added) {
+            return Result<bool>::Failure(added.Error());
+        }
+
+        ReplaceCurveSlots(copied.bindings.View(), slots.View());
+        *mappings = Move(copied.bindings);
+        return Result<bool>::Success(true);
+    };
+    return ApplyChange(target, "Paste Input Mappings", opened,
+                       ContextChange::CreateLambda(
+                           [&change](ObjectHandle object, input::InputContext& context) noexcept {
+                               return change(object, context);
+                           }));
 }
 
 Result<void> RemoveInputMapping(const InputContextEditTarget& target, uint32 list,

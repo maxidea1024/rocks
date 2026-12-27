@@ -9,6 +9,7 @@
 #include <Base/Guid.h>
 #include <Base/NumericLimits.h>
 #include <Core/Result.h>
+#include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
@@ -56,6 +57,15 @@ Result<void> AddInputMapping(const InputContextEditTarget& target, uint32 list,
                              const Guid& action) noexcept;
 // 목록의 매핑을 모두 지운다.
 Result<void> ClearInputMappings(const InputContextEditTarget& target, uint32 list) noexcept;
+// 목록을 클립보드 글로 out에 쓴다(WriteInputMappings). 아무것도 바꾸지 않는다. 그 밖의 오류:
+// 글로 쓸 수 없는 메타데이터 Unsupported.
+Result<void> CopyInputMappings(const InputContextEditTarget& target, uint32 list,
+                               StringBuilderBase& out) noexcept;
+// 목록을 text의 매핑으로 통째로 바꾼다. 매핑의 커브 에셋도 함께 옮긴다. 이 프로젝트에 없는 커브는
+// 비우고 Warning을 남긴다. 없는 액션은 그대로 적는다(묶음 머리가 알린다). 그 밖의 오류: 매핑의
+// 글이 아님 InvalidArgument.
+Result<void> PasteInputMappings(const InputContextEditTarget& target, uint32 list,
+                                StringView text) noexcept;
 // index 매핑 하나를 지운다.
 Result<void> RemoveInputMapping(const InputContextEditTarget& target, uint32 list,
                                 uint32 index) noexcept;

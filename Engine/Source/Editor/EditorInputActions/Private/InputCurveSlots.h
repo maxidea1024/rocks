@@ -3,9 +3,11 @@
 #include "CurveSlotPlan.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <InputActions/Haptics/HapticEffect.h>
 #include <InputActions/InputActionSettings.h>
+#include <InputActions/InputBinding.h>
 #include <InputActions/InputContextData.h>
 
 // 입력 데이터에 적힌 커브 에셋 slot을 모으고 옮긴다(Docs/Design/InputActions 2.9·9.6절). slot은
@@ -20,10 +22,15 @@ Result<void> TryCollectCurveSlots(const input::InputActionSettings& settings,
 Result<void> TryCollectCurveSlots(const input::InputContextData& data,
                                   Array<uint32>& slots) noexcept;
 Result<void> TryCollectCurveSlots(const input::HapticEffect& effect, Array<uint32>& slots) noexcept;
+Result<void> TryCollectCurveSlots(Span<const input::InputBinding> bindings,
+                                  Array<uint32>& slots) noexcept;
 
 // 적힌 slot을 모두 plan.Moved로 바꾼다.
 void MoveCurveSlots(input::InputActionSettings& settings, const CurveSlotPlan& plan) noexcept;
 void MoveCurveSlots(input::InputContextData& data, const CurveSlotPlan& plan) noexcept;
 void MoveCurveSlots(input::HapticEffect& effect, const CurveSlotPlan& plan) noexcept;
+
+// 매핑에 적힌 slot을 모두 moved[slot]으로 바꾼다. moved 밖의 slot은 NoCurveAssetSlot이 된다.
+void ReplaceCurveSlots(Span<input::InputBinding> bindings, Span<const uint32> moved) noexcept;
 
 } // namespace rocks::editor

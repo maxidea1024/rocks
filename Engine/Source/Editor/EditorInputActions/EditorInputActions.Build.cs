@@ -24,6 +24,6 @@ public sealed class EditorInputActions : EngineModuleRules
     // EditorFramework, EditorBackend: the asset kinds, windows, menus and notifications of the shell and its asset session. AssetDatabase,
     // AssetRuntime: opening the selected actions and filling the new input context (stage IA6c2). Inspector: the layout of the
     // mappings and its asset boxes (stage IA6c4), and the value cells of the chord action, the curves and the mapping name (stage IA6c5).
-    // Config: the console variable of the mapping name check.
-    protected override string[] PrivateDependencies => ["ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "Inspector", "Config", "AssetDatabase", "AssetRuntime", "InputActions", "CurveAssets", "ObjectRuntime", "Input", "UiCore", "UiFramework", "TextLayout", "Localization", "ToolElements", "PlatformWindow", "PlatformBase"];
+    // Config: the console variable of the mapping name check. ReflectionText: the clipboard text of copied mappings.
+    protected override string[] PrivateDependencies => ["ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "Inspector", "Config", "AssetDatabase", "AssetRuntime", "InputActions", "CurveAssets", "ObjectRuntime", "Input", "UiCore", "UiFramework", "TextLayout", "Localization", "ReflectionText", "ToolElements", "PlatformWindow", "PlatformBase"];
 }

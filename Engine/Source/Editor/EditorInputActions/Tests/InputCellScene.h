@@ -168,6 +168,7 @@ struct CellScene : EditingScene {
     }
 
     SharedPtr<ui::TextShaper> shaper;
+    ui::Platform platform{};
     editor::InspectorValueEditors editors;
     editor::ShellAssetEvents events;
     editor::InputCurveCleanup cleanup;
@@ -205,7 +206,7 @@ private:
         }
 
         auto made =
-            SharedPtr<editor::InspectorView>::TryMake(allocator, allocator, shaper, ui::Platform{});
+            SharedPtr<editor::InspectorView>::TryMake(allocator, allocator, shaper, platform);
         if (!made || !made.Value()->Initialize({.editors = &editors, .instanceLayouts = layouts})) {
             return false;
         }

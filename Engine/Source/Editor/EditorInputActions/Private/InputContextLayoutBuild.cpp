@@ -222,6 +222,26 @@ Result<void> InputContextLayout::AddMappingList(Build& build, uint32 list, Strin
             return self ? self->MakeHeader(allocator, number, Header::Mappings, list)
                         : MakeBlank(allocator);
         });
+    const auto act = [weak = build.weak, number = build_, list](const auto& call) noexcept {
+        const SharedPtr<InputContextLayout> self = weak.Lock();
+        if (self && self->build_ == number) {
+            call(*self, list);
+        }
+    };
+    group.copy = Delegate<void()>::CreateLambda([act]() noexcept {
+        act([](InputContextLayout& self, uint32 which) noexcept { self.CopyMappings(which); });
+    });
+    group.canCopy = Delegate<bool()>::CreateLambda([hasAny = !bindings.IsEmpty()]() noexcept {
+        // 매핑의 수가 바뀌면 줄을 다시 짓는다.
+        return hasAny;
+    });
+    group.paste = Delegate<void()>::CreateLambda([act]() noexcept {
+        act([](InputContextLayout& self, uint32 which) noexcept { self.PasteMappings(which); });
+    });
+    group.canPaste = Delegate<bool()>::CreateLambda([weak = build.weak]() noexcept {
+        const SharedPtr<InputContextLayout> self = weak.Lock();
+        return self && self->CanPasteMappings();
+    });
     if (auto added = build.AddGroup(Move(group)); !added) {
         return added;
     }

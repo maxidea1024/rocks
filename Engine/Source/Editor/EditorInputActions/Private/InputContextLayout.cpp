@@ -7,12 +7,15 @@
 #include "EditorInputActionsLog.h"
 #include "InputActionAssets.h"
 #include "InputKeyBox.h"
+#include "InputMappingClipboard.h"
 #include "InputRuleText.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorFramework/Shell/ShellAssetEvents.h>
@@ -38,6 +41,8 @@ constexpr TextLiteral CombinedText =
         "''{Action}'' already has mappings in this context. They were combined.");
 constexpr TextLiteral ChangeFailedText =
     Loc("InputEditor.Mapping.ChangeFailed", "The input context could not be changed ({Error}).");
+constexpr TextLiteral CopyFailedText =
+    Loc("InputEditor.Mapping.CopyFailed", "The mappings could not be copied ({Error}).");
 constexpr TextLiteral NoActionText = Loc("InputEditor.Mapping.NoAction", "None");
 constexpr TextLiteral EmbeddedActionText =
     Loc("InputEditor.Mapping.EmbeddedAction", "Embedded Action");
@@ -444,6 +449,43 @@ void InputContextLayout::ClearMappings(uint32 list) noexcept {
     Apply({}, [&](const InputContextEditTarget& target) noexcept {
         return ClearInputMappings(target, list);
     });
+}
+
+void InputContextLayout::CopyMappings(uint32 list) noexcept {
+    if (!isStarted_) {
+        return;
+    }
+
+    StringBuilder<> text(allocator_);
+    Result<void> copied = rowUi_.platform.writeClipboardText != nullptr
+                              ? CopyInputMappings(Target(), list, text)
+                              : Result<void>::Failure(ErrorCode::Unsupported);
+    if (copied) {
+        copied = rowUi_.platform.writeClipboardText(text.View());
+    }
+
+    if (!copied) {
+        Log::Warning(LogEditorInputActions, "The input mappings could not be copied ({Error})",
+                     ErrorCodeName(copied.Error()));
+        Notify(Text::Format(Text(CopyFailedText),
+                            {{"Error", Text::FromValue(ErrorCodeName(copied.Error()))}}));
+    }
+}
+
+void InputContextLayout::PasteMappings(uint32 list) noexcept {
+    Apply({.list = list}, [&](const InputContextEditTarget& target) noexcept {
+        String text(allocator_);
+        auto read = rowUi_.platform.readClipboardText != nullptr
+                        ? rowUi_.platform.readClipboardText(text)
+                        : Result<void>::Failure(ErrorCode::Unsupported);
+        return read ? PasteInputMappings(target, list, text.View()) : Move(read);
+    });
+}
+
+bool InputContextLayout::CanPasteMappings() const noexcept {
+    String text(allocator_);
+    return CanEdit() && rowUi_.platform.readClipboardText != nullptr &&
+           rowUi_.platform.readClipboardText(text) && IsInputMappingsText(text.View());
 }
 
 void InputContextLayout::ChangeAction(uint32 list, const Guid& action, AssetId chosen) noexcept {
