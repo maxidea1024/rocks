@@ -7,10 +7,12 @@
 #include "../Mode/TerrainLayerBlock.h"
 #include "../Tools/TerrainToolPreferences.h"
 #include "../Tools/TerrainToolTarget.h"
+#include "../TerrainEditorLog.h"
 #include "TerrainEditLayerEditing.h"
 #include "TerrainEditLayerList.h"
 #include "TerrainEditLayerText.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/Interval.h>
 #include <Core/Math/MathUtility.h>
@@ -232,6 +234,13 @@ Text TerrainEditLayerEditing::KindExistsText(TypeId kind) const noexcept {
     auto lease = objects.Types().Acquire(kind);
     auto name =
         lease ? TypeDisplayName(lease.Value().Schema()) : Result<Text>::Failure(lease.Error());
+    if (!name) {
+        // 무효인 Text는 글의 인자로 쓸 수 없다.
+        Log::Error(LogTerrainEditor, "The name of an edit layer type could not be read: {Error}",
+                   ErrorCodeName(name.Error()));
+        return TerrainEditLayerFailedText();
+    }
+
     TerrainEditLayerList list(target_);
     Read(list);
     usize count = 0;
@@ -240,7 +249,7 @@ Text TerrainEditLayerEditing::KindExistsText(TypeId kind) const noexcept {
         count += type && type.Value().IsA(kind) ? 1 : 0;
     }
 
-    return TerrainEditLayerKindExistsText(name ? Move(name.Value()) : Text(), count);
+    return TerrainEditLayerKindExistsText(Move(name.Value()), count);
 }
 
 // --- 명령

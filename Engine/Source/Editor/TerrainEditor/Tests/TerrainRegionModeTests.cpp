@@ -76,6 +76,8 @@ TEST(TerrainRegionMode_PaintsAndUndoes) {
     RegionModeScene scene(env);
     REQUIRE(scene.StartRegion(env));
     REQUIRE(scene.SetWithoutMoving(false) && scene.Settle());
+    // 지형을 놓아 수정된 레벨을 저장하고 시작한다.
+    REQUIRE(scene.tools.setup.level.SaveSettled() && !scene.tools.setup.LevelDirty());
     const RegionValues empty = scene.Region();
     const int32 height = scene.Height();
     const usize undo = scene.Level().UndoCount();

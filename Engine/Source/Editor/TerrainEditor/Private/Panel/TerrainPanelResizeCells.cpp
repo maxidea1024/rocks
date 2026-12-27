@@ -112,8 +112,9 @@ Result<void> TerrainPanelLayout::AddResizeRows(editor::InspectorLayoutBuilder& l
                                      Text(ResizeCategoryText));
     // null인 make는 resizeMode 필드의 보통 줄이다. 방식은 새 크기에만 있어 칸을 나누지 않는다.
     Row rows[] = {
+        // 지금과 새 값의 헤더만 보인다. 이름 칸은 비지만 이름이 무효면 줄을 만들지 못한다.
         {.tag = "ResizeHeader",
-         .name = {},
+         .name = ui::BlankIfEmpty(Text()),
          .toolTip = {},
          .make = &TerrainPanelLayout::MakeResizeHeader},
         {.tag = "ResizeSectionSize",
@@ -196,23 +197,24 @@ TerrainPanelLayout::MakeResizeHeader(Allocator& allocator) noexcept {
 TerrainPanelLayout::ElementResult
 TerrainPanelLayout::MakeResizeText(Allocator& allocator, bool isNext,
                                    Text (*text)(const TerrainSizing&) noexcept) noexcept {
-    auto label = ui::MakePlainLabel(allocator, rowUi_.shaper, Text(), rowUi_.fontSize);
+    auto label =
+        ui::MakePlainLabel(allocator, rowUi_.shaper, ui::BlankIfEmpty(Text()), rowUi_.fontSize);
     if (!label) {
         return ElementResult::Failure(label.Error());
     }
 
-    return Keep(
-        label.Value(),
-        Delegate<void(const TerrainToolSettings&)>::CreateLambda(
-            [this, isNext, text,
-             target = label.Value().Get()](const TerrainToolSettings& settings) noexcept {
-                const Optional<TerrainSizing> current = mode_->CurrentSizing();
-                const bool isKnown = current && current->componentCountX > 0;
-                LogSync(ui::BindPlainLabel(
-                    *target, rowUi_.shaper,
-                    !isKnown ? Text() : text(isNext ? settings.Resize().Apply(*current) : *current),
-                    rowUi_.fontSize));
-            }));
+    return Keep(label.Value(),
+                Delegate<void(const TerrainToolSettings&)>::CreateLambda(
+                    [this, isNext, text,
+                     target = label.Value().Get()](const TerrainToolSettings& settings) noexcept {
+                        const Optional<TerrainSizing> current = mode_->CurrentSizing();
+                        const bool isKnown = current && current->componentCountX > 0;
+                        LogSync(ui::BindPlainLabel(
+                            *target, rowUi_.shaper,
+                            !isKnown ? ui::BlankIfEmpty(Text())
+                                     : text(isNext ? settings.Resize().Apply(*current) : *current),
+                            rowUi_.fontSize));
+                    }));
 }
 
 TerrainPanelLayout::ElementResult
@@ -244,7 +246,8 @@ TerrainPanelLayout::MakeResizeSectionCountCell(Allocator& allocator) noexcept {
 
 TerrainPanelLayout::ElementResult
 TerrainPanelLayout::MakeResizeGridCell(Allocator& allocator) noexcept {
-    auto label = ui::MakePlainLabel(allocator, rowUi_.shaper, Text(), rowUi_.fontSize);
+    auto label =
+        ui::MakePlainLabel(allocator, rowUi_.shaper, ui::BlankIfEmpty(Text()), rowUi_.fontSize);
     auto box = SharedPtr<ui::NumericEntryBox>::TryMake(allocator, allocator, rowUi_.shaper,
                                                        rowUi_.platform);
     if (!label || !box) {
@@ -280,7 +283,7 @@ TerrainPanelLayout::MakeResizeGridCell(Allocator& allocator) noexcept {
                  [this, target = label.Value().Get()](const TerrainToolSettings&) noexcept {
                      const Optional<int32> size = mode_->CurrentGridSize();
                      LogSync(ui::BindPlainLabel(*target, rowUi_.shaper,
-                                                !size        ? Text()
+                                                !size        ? ui::BlankIfEmpty(Text())
                                                 : *size == 0 ? Text(ResizeNoGridText)
                                                              : Text::Integer(*size),
                                                 rowUi_.fontSize));

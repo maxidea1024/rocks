@@ -178,6 +178,19 @@ TEST(TerrainResizeMode_Blocked) {
     mode.ApplyResize();
     CHECK(!(mode.TerrainGuid() == old) && !mode.HasResizeFailed());
 
+    // 실패한 뒤 대상이 바뀌면(undo로 옛 지형이 돌아온다) 실패를 잊는다.
+    REQUIRE(scene.Settle() && scene.SetSections(ResizeTestQuads, 1) && mode.CanApplyResize());
+    {
+        editor::TransactionScope other(scene.Level(), "Other");
+        mode.ApplyResize();
+        CHECK(mode.HasResizeFailed());
+        CHECK(other.Cancel());
+    }
+
+    REQUIRE(scene.Settle() && mode.HasResizeFailed());
+    REQUIRE(scene.Level().Undo() && scene.Settle());
+    CHECK(mode.TerrainGuid() == old && !mode.HasResizeFailed());
+
     // 다른 도구에서는 듣지 않는다.
     REQUIRE(mode.SetTool(TerrainToolKind::Select));
     CHECK(!mode.CanApplyResize());

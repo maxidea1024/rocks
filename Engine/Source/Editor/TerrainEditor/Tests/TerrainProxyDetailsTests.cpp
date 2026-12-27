@@ -320,6 +320,7 @@ TEST(TerrainProxyDetails_ManyRegions) {
     {
         auto scope = scene.Level().BeginUnrecorded();
         REQUIRE(scope && scene.GetWorld().DestroyActor(scene.Owner(second)));
+        REQUIRE(scene.GetWorld().Settle());
     }
 
     REQUIRE(scene.Settle());
@@ -406,7 +407,11 @@ TEST(TerrainProxyDetails_PolyteStatus) {
     REQUIRE(world.Tick(terrain_render_send::SendStep));
     REQUIRE(scene.Inspect({}) && scene.Inspect({&owner, 1}));
     CHECK(scene.InformationShows("PolyteStatus", "Ready 0 of 1, 1 need a save"));
-    REQUIRE(scene.tools.setup.level.levels->Close());
+    // 보기와 편집 모드가 레벨 문서를 보므로 닫기 전에 놓는다.
+    scene.inspector.Reset();
+    scene.modes.LeaveForWorldEnd();
+    scene.tools.target.Reset();
+    REQUIRE(scene.tools.setup.level.levels->Close(true));
 }
 
 // 새 region을 스트리밍으로 만들지는 스트리밍을 켠 레벨에서만 묻는다.

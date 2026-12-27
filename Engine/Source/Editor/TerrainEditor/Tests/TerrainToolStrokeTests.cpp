@@ -48,6 +48,8 @@ TEST(TerrainEditorTools_SelectAddsAndUndoes) {
     REQUIRE(env.Ready());
     ToolScene scene(env);
     REQUIRE(scene.Start(env));
+    // 지형을 놓아 수정된 레벨을 저장하고 시작한다.
+    REQUIRE(scene.setup.level.SaveSettled() && !scene.setup.LevelDirty());
     TransactionHistory& history = scene.setup.History();
     const usize undos = history.UndoCount();
     const uint64 revision = scene.setup.Revision();
@@ -336,6 +338,7 @@ TEST(TerrainEditorTools_NothingChangedLeavesNoUndo) {
     REQUIRE(env.Ready());
     ToolScene scene(env);
     REQUIRE(scene.Start(env));
+    REQUIRE(scene.setup.level.SaveSettled() && !scene.setup.LevelDirty());
     const usize undos = scene.setup.History().UndoCount();
 
     TerrainAddTool tool;

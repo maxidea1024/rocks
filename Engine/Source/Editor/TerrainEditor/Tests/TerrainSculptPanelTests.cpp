@@ -336,8 +336,12 @@ TEST(TerrainSculptPanel_RegionCopyCells) {
     REQUIRE(scene.tools.Selection().WriteRegion(IntVec2(3, 3), IntVec2(3, 3), chosen));
     scene.modes.RequestUpdate();
     REQUIRE(scene.Update());
-    CHECK(buttons[1]->IsEnabled());
-    PressElement(*buttons[1]);
+    // 고른 영역이 생기면 줄을 다시 짓는다. 새 칸을 본다.
+    const SharedPtr<ui::Element> fitCell = scene.MakeCell("RegionFit");
+    auto* fit = Part<ui::Button>(fitCell);
+    REQUIRE(fit != nullptr);
+    CHECK(fit->IsEnabled());
+    PressElement(*fit);
     CHECK(mode.Settings().History().NextUndoTitle() == StringView("Fit Gizmo to Selected Regions"));
 
     // 간격 칸은 상자도 함께 맞춘다. undo는 하나다.

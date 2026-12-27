@@ -168,6 +168,8 @@ TEST(TerrainLayerPanel_RowsShowLayers) {
     REQUIRE(MakeHoleMaterial(scene.tools.setup, HoleMaskedPath, HoleMaskedId, true));
     REQUIRE(scene.AddLayerNode(HoleMaskedId, 1, "Grass"));
     REQUIRE(SetGroundMaterial(scene.tools.setup, scene.Info().Owner(), HoleMaskedId));
+    // 값을 바로 바꿔 알림이 없으므로 화면 갱신을 부른다.
+    scene.modes.RequestUpdate();
     REQUIRE(scene.Show());
     CHECK(grass->Thumbnail()->Icon() == ui::VectorImageKey::FromPath("Terrain/TargetWeight"));
     CHECK(rock->Thumbnail()->Icon() == ui::VectorImageKey::FromPath("Terrain/TargetUnknown"));

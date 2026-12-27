@@ -146,7 +146,9 @@ struct EditLayersScene : LayersScene {
     // 할 수 있고 툴팁이 text인지다.
     bool Allows(Action action, const Guid& layer, StringView text) noexcept {
         const TerrainEditLayerCheck check = Edit().Check(action, layer);
-        return check.isAllowed && PanelShowsAs(check.toolTip, text);
+        // 이유가 없는 조작의 도움말은 무효 Text다.
+        return check.isAllowed &&
+               (text.IsEmpty() ? !check.toolTip.IsValid() : PanelShowsAs(check.toolTip, text));
     }
 
     // 할 수 없고 툴팁이 text인지다.
@@ -156,10 +158,9 @@ struct EditLayersScene : LayersScene {
     }
 
     // 마지막 명령을 하지 못한 까닭이 text인지다.
-    bool Says(StringView text) noexcept {
+    bool Says(StringView text, ui::NoticeKind kind = ui::NoticeKind::Warning) noexcept {
         const Optional<TerrainEditNotice>& notice = Edit().Notice();
-        return notice && notice->kind == ui::NoticeKind::Warning &&
-               PanelShowsAs(notice->message, text);
+        return notice && notice->kind == kind && PanelShowsAs(notice->message, text);
     }
 
     // layer에 저장된 시험 정점의 높이다.
@@ -892,8 +893,8 @@ TEST(TerrainEditLayers_CollapseFinishesSplines) {
     constexpr StringView Failed =
         "The layers were not collapsed because the splines could not be applied to the terrain "
         "first. The Output Log has the details.";
-    CHECK(!edit.Collapse(splines) && scene.Says(Failed));
-    CHECK(!edit.CollapseAll() && scene.Says(Failed));
+    CHECK(!edit.Collapse(splines) && scene.Says(Failed, ui::NoticeKind::Error));
+    CHECK(!edit.CollapseAll() && scene.Says(Failed, ui::NoticeKind::Error));
     CHECK(isRequested() && scene.Undos() == undo && scene.HasOrder({splines, bottom}));
     REQUIRE(modulate({}));
     REQUIRE(edit.CollapseAll());
@@ -1058,6 +1059,7 @@ TEST(TerrainEditLayers_NothingWithoutOwner) {
         const auto unrecorded = setup.History().BeginUnrecorded();
         REQUIRE(unrecorded && setup.SpawnTerrain(false) && setup.SpawnRegion(region, component));
         REQUIRE(setup.GetWorld().DestroyActor(setup.spawned.owner));
+        REQUIRE(setup.GetWorld().Settle());
     }
 
     REQUIRE(scene.Settle() && scene.Mode()->SetTerrain(OpsTerrainGuid()));
