@@ -817,7 +817,8 @@ public:
     // 부르지 않는 session이다. 기다림은 끝나지 않고 떼어 낸 실행은 시작하지 않으므로, 멈춘 동안
     // `await`와 `Launch`는 그 자리에서 fault ClockStopped다. 프레임이 흐르지 않아 격리 창(아래)이
     // 닫히지 않으므로 fault를 격리 횟수에 세지 않는다. fault 기록과 host 알림은 그대로다.
-    // 이미 정지한 실행과 센 횟수는 바꾸지 않는다. 실행 중이 아닐 때 부른다.
+    // 단계를 여는 host도 없으므로 이벤트 전달 예산(MaxDeliveriesPerPhase)은 바깥 진입마다 새로
+    // 센다. 이미 정지한 실행과 센 횟수는 바꾸지 않는다. 실행 중이 아닐 때 부른다.
     void SetClockStopped(bool stopped) noexcept {
         clockStopped_ = stopped;
     }

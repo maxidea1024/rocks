@@ -547,6 +547,11 @@ VmFaultKind VmSession::Suspend(uint64 wait, uint32 resultRegister, uint32 result
 VmFaultKind VmSession::SuspendChild(usize boundary, uint64 wait, uint32 resultRegister,
                                     uint32 resultBank, uint32 resultSlots, uint64& child,
                                     ErrorCode& error) noexcept {
+    // 하위 실행의 기다림도 그 자리에서 끝난다(Suspend와 같다).
+    if (clockStopped_) {
+        return VmFaultKind::ClockStopped;
+    }
+
     uint32 index = NoBytecodeIndex;
     if (!DecodeWait(wait, index) || waits_[index].awaited ||
         waits_[index].parent != NoBytecodeIndex || waits_[index].cancelled) {

@@ -1563,6 +1563,7 @@ Result<void> VmSession::ReleaseWorldState() noexcept {
     queue_.Clear();
     queueHead_ = 0;
     nativeQueued_ = 0;
+    deliveredInPhase_ = 0; // 다음 World가 앞 World의 전달 수로 시작하지 않는다
     itemValues_.Clear();
     itemBuffers_.Clear();
     ClearInbox(); // native 항목의 버퍼(host 테이블을 지우기 전 — d1-D5)

@@ -14,6 +14,10 @@ EditorScriptScope::EditorScriptScope(ObjectRegistry& registry) noexcept : regist
 }
 
 EditorScriptScope::~EditorScriptScope() noexcept {
+    if (!registry_.VerifyAccess(registry_.OwnerAccess())) {
+        platform::Fatal("EditorScriptScope closed off the registry's owner thread");
+    }
+
     --registry_.editorScriptScopes_;
 }
 

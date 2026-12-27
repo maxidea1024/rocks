@@ -1303,11 +1303,25 @@ TEST(ScriptOverride_EditorScope) {
         REQUIRE(other.Shutdown(other.OwnerAccess()));
     }
 
+    // 스크립트 안의 중첩 호출은 구간과 무관하게 Sparks 구현이다.
+    RootRef<ScriptOverrideBase> callerRoot;
+    REQUIRE(bench.Make<ScriptOverrideBase>(CallerCallType, callerRoot) != nullptr);
+    {
+        EditorScriptScope scope(bench.registry);
+        CHECK(bench.CallWith(callerRoot.Handle(), "Relay.Through", root.Handle()) == 8);
+    }
+
     bench.runtime.SetEditMode(ScriptEditMode::Detached);
     {
         EditorScriptScope scope(bench.registry);
         CHECK(doubler->Score(3) == 4);
+        CHECK(bench.CallWith(callerRoot.Handle(), "Relay.Through", root.Handle()) == 8);
     }
+
+    // 게임 모드로 돌아가면 구간 없이도 Sparks 구현이다.
+    bench.runtime.SetEditMode(ScriptEditMode::None);
+    CHECK(!bench.runtime.Session().ClockStopped());
+    CHECK(doubler->Score(3) == 8);
 }
 
 // 구간 안의 fault는 C++ 구현이고 격리에 세지 않는다(13a-D7): 세 번을 넘겨도 정상 인자는 Sparks
