@@ -1515,9 +1515,10 @@ bool MeshEditorWindow::SelfCheckStagedSettings(const PanelSelfCheckContext& cont
     VirtualGeometrySettings next = stored;
     next.enabled = true;
     next.shapePreservation = VirtualGeometryShapePreservation::Voxelize;
+    // 위로 스크롤하면 그 행이 맨 위에 온다. 첫 행이어야 범주 전체가 보인다.
     MeshEditorSelfExpect(
         layout_->StagePolyte(next) && context.drawFrames.Execute() &&
-            captureAt("StaticMesh/Polyte Settings/ApplyChanges", PolyteSettingsCaptureName),
+            captureAt("StaticMesh/Polyte Settings/enabled", PolyteSettingsCaptureName),
         "the Polyte settings are shown", passed);
     MeshEditorSelfExpect(layout_->StagePolyte(stored) && !layout_->IsPolyteStaged() &&
                              context.drawFrames.Execute(),

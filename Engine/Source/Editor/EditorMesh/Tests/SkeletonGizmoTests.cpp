@@ -42,7 +42,7 @@ constexpr double ScalePixels = 20.0 + 62.0 * 1.5;
 // (200, 0)에 있다.
 struct GizmoBench : ViewBench {
     explicit GizmoBench(editor::ClothValueTool* paint = nullptr) noexcept
-        : ViewBench(nullptr, paint) {
+        : ViewBench(nullptr, paint, true, nullptr, true) {
         ready = ready && Draw();
         records = ready ? History().UndoCount() : 0;
     }
