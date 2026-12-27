@@ -21,6 +21,7 @@ namespace rocks::render {
 namespace {
 
 TraceScopeName LightShaftDownsamplePassName("Renderer.LightShaftDownsample");
+TraceScopeName LightShaftPrefilterPassName("Renderer.LightShaftPrefilter");
 TraceScopeName LightShaftBlurPassName("Renderer.LightShaftBlur");
 TraceScopeName LightShaftFinishPassName("Renderer.LightShaftFinishOcclusion");
 TraceScopeName LightShaftApplyPassName("Renderer.LightShaftBloom");
@@ -297,6 +298,38 @@ Result<GraphTexture> AddLightShaftTemporal(RenderGraph& graph, const LightShaftI
     return output;
 }
 
+// bloom 다운샘플 결과를 가로·세로로 한 번씩 편다(40.5g절 — 방사 흐림이 texel 하나하나를 화면의 네모
+// 격자로 키우지 않게 한다. UE에는 없다).
+Result<GraphTexture> AddLightShaftPrefilter(RenderGraph& graph, PipelineCache& cache,
+                                            ShaderSet& shaders, const LightShaftShaders& opened,
+                                            const LightShaftInputs& inputs,
+                                            GraphTexture source) noexcept {
+    GraphTexture current = source;
+    for (uint32 axis = 0; axis < 2; ++axis) {
+        auto target =
+            CreateLightShaftTarget(graph, inputs.parameters.extent, "LightShaftPrefilter");
+        if (!target) {
+            return target;
+        }
+
+        LightShaftDraw draw;
+        draw.pixel = &opened.prefilter;
+        draw.what = "bloom prefilter";
+        draw.name = &LightShaftPrefilterPassName;
+        draw.target = target.Value();
+        draw.outputSize = inputs.parameters.extent;
+        draw.source = current;
+        draw.passIndex = static_cast<float>(axis);
+        if (auto added = AddLightShaftDraw(graph, cache, shaders, opened, inputs, draw); !added) {
+            return Result<GraphTexture>::Failure(added.Error());
+        }
+
+        current = target.Value();
+    }
+
+    return Result<GraphTexture>::Success(current);
+}
+
 // 다운샘플 결과를 pass 수만큼 흐린다(UE AddRadialBlurPass).
 Result<GraphTexture> AddLightShaftBlur(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                        const LightShaftShaders& opened,
@@ -378,6 +411,7 @@ Result<void> OpenLightShafts(Allocator& allocator, ShaderSet& shaders,
         {LightShaftDownsampleOcclusionPixelType, "occlusion downsample",
          &opened.downsampleOcclusion},
         {LightShaftDownsampleBloomPixelType, "bloom downsample", &opened.downsampleBloom},
+        {LightShaftPrefilterPixelType, "bloom prefilter", &opened.prefilter},
         {LightShaftBlurPixelType, "radial blur", &opened.blur},
         {LightShaftFinishOcclusionPixelType, "occlusion finish", &opened.finishOcclusion},
         {LightShaftApplyPixelType, "bloom apply", &opened.apply}};
@@ -501,7 +535,13 @@ Result<void> AddLightShaftBloomPasses(RenderGraph& graph, PipelineCache& cache, 
         return added;
     }
 
-    GraphTexture setup = downsampled.Value();
+    auto prefiltered =
+        AddLightShaftPrefilter(graph, cache, shaders, opened, inputs, downsampled.Value());
+    if (!prefiltered) {
+        return Result<void>::Failure(prefiltered.Error());
+    }
+
+    GraphTexture setup = prefiltered.Value();
     if (inputs.temporal != nullptr) {
         auto temporal = AddLightShaftTemporal(graph, inputs, setup);
         if (!temporal) {

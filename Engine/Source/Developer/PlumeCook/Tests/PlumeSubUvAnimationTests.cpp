@@ -1,11 +1,16 @@
 #include "PlumeCurveModuleRig.h"
+#include "PlumeRendererInfoModuleRig.h"
 #include "PlumeSubUvExpected.h"
 
 #include <Base/InitializerList.h>
+#include <Plume/MeshRendererInfoPort.generated.h>
 #include <Plume/PlumeLibraryEnums.h>
 #include <Plume/PlumeLibraryVisibility.h>
 #include <Plume/PlumePortSourceKind.h>
+#include <Plume/PlumeMeshRendererProperties.generated.h>
 #include <Plume/PlumeScriptVersion.h>
+#include <Plume/PlumeSpriteRendererProperties.generated.h>
+#include <Plume/SpriteRendererInfoPort.generated.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <TestSupport/Test.h>
 
@@ -16,9 +21,9 @@
 // 설정으로 입자 갱신에 부르고 여러 프레임(BenchFrames) 돌려, 프레임마다 행의
 // Particles.SubImageIndex와 상태(Particles.SubUVAnimation.*)를 판독 식 차례로 계산한 값과 bit로
 // 비교한다. 행마다 다른 입력은 입자 생성이 쓴 속성(NormalizedAge·상태·좌표 probe)이다.
-// Automatic 분기는 렌더러 정보 포트(PU8f) 전 UnsupportedFeature, 커브 분기는 PU8e3부터 컴파일되고
-// 값 golden(PU8e3b PlumeCurveModule_SubUvCurves)은 포트 실행 객체가 필요해 호스트로 돈다
-// (PlumeCurveModuleRig.h).
+// 커브 분기(PU8e3b PlumeCurveModule_SubUvCurves)와 Automatic 분기(PU8f3 PlumeCook_SubUvAutomatic —
+// 렌더러 정보 포트)의 값 golden은 포트 실행 객체가 필요해 호스트로 돈다(PlumeCurveModuleRig.h·
+// PlumeRendererInfoModuleRig.h).
 namespace rocks::plume_cook_test {
 
 namespace {
@@ -55,9 +60,25 @@ constexpr StringView SuFixedPin = "Fixed Random Seed";
 constexpr StringView SuPlayRateScalePin = "UsePlayRateScale";
 constexpr StringView SuRendererPin = "Renderer Type";
 constexpr StringView SuRandomnessPin = "Randomness Mode";
-// Define SubUV Setup Manually의 Manual 값, Renderer Type의 Mesh 값이다.
+// Define SubUV Setup Manually의 Automatic·Manual 값, Renderer Type의 Sprite·Mesh 값이다.
+constexpr int32 SuAutomatic = 0;
 constexpr int32 SuManual = 1;
+constexpr int32 SuSprite = 0;
 constexpr int32 SuMesh = 1;
+// Automatic 설정의 렌더러 정보 override다(모듈 매개변수 — Value 모드, 09.14.8절). Sprite 입력
+// 이름 끝 빈칸은 UE 그대로다.
+constexpr StringView SuSpriteInfoAlias = "SubUVAnimation.Sprite Renderer ";
+constexpr StringView SuMeshInfoAlias = "SubUVAnimation.Mesh Renderer";
+constexpr StringView SuSpriteInfoType = "SpriteRendererInfoPort";
+constexpr StringView SuMeshInfoType = "MeshRendererInfoPort";
+constexpr StringView SuInfoInput = "RendererInfo";
+constexpr StringView SuRendererName = "Renderer";
+// 렌더러 SubImageSize와 무시되는 Manual 크기다(Automatic은 렌더러 값 — Manual 입력을 써도 안
+// 읽는다).
+constexpr VmVec2 SuRendererSize{{4.0f, 4.0f}};
+constexpr VmVec2 SuIgnoredManualSize{{5.0f, 3.0f}};
+// 프레임 0에 생긴 입자가 프레임 1 갱신을 지난다.
+constexpr usize SuInfoFrames = 2;
 
 // 입력 이름이다(호출 이름공간).
 constexpr StringView SuStartOverrideName = "SubUVAnimation.Start Frame Range Override";
@@ -329,9 +350,7 @@ void SuCheck(ModuleBench& bench, const SuCase& test) noexcept {
     CHECK(visited == SuFrames);
 }
 
-// 포트 분기 경우다: 저장할 static 몇 개와 기대 결과. portClass가 비면 막힌 경우(렌더러 정보 포트 —
-// 메시지 subject는 낮춘 포트 호출의 함수 이름 GetSubUVDetails), 아니면 컴파일되고 포트 근원 하나의
-// class다.
+// 커브 포트 분기 경우다: 저장할 static 몇 개와 컴파일된 포트 근원 하나의 class다.
 struct SuPortCase {
     int32 setup;
     int32 mode;
@@ -339,10 +358,6 @@ struct SuPortCase {
     bool playRateScale;
     StringView portClass;
 };
-
-// 막힌 렌더러 정보 포트 호출의 함수 이름이다(변환기가 대응 class 없는 DI를 dataPort로 쓴다
-// — 9.11.9절·개정 154).
-constexpr StringView SuRendererInfoFunction = "GetSubUVDetails";
 
 } // namespace
 
@@ -537,26 +552,18 @@ TEST(PlumeCook_SubUvOutputBinding) {
     }
 }
 
-// 포트 분기(09.11.12절): 커브(Curve 모드 DefaultCurve, 재생 배율 커브 DefaultScaleCurve)는
+// 커브 포트 분기(09.11.12절): Curve 모드 DefaultCurve, 재생 배율 커브 DefaultScaleCurve는
 // PU8e3부터 컴파일되고 포트 근원은 그 CurvePort 하나다(값 golden은 PU8e3b PlumeCurveModule_*).
-// Automatic 설정(렌더러 정보 포트 — PU8f)은 아직 막힌다: 변환기가 대응 없는 DI를 dataPort로 쓰므로
-// 메시지는 낮춘 포트 호출 노드 하나의 UnsupportedFeature(subject 함수 이름 — 09.8.5절 검사 2),
-// callPath 첫 원소는 모듈 호출 노드다. 기본 호출(static 핀에 저장 값 없음)은
-// Automatic·Linear·Sprite다.
+// Automatic 설정(렌더러 정보 포트)은 PU8f3부터 golden이다(PlumeCook_SubUvAutomatic).
 TEST(PlumeCook_SubUvPortBranches) {
-    constexpr int32 automatic = 0;
     const SuPortCase cases[] = {
-        {automatic, SubUvLinear, 0, false, StringView()},
-        {automatic, SubUvLinear, SuMesh, false, StringView()},
-        {automatic, SubUvDirectIndex, 0, false, StringView()},
         {SuManual, SubUvCurve, 0, false, "CurvePort"},
         {SuManual, SubUvInfiniteLoop, 0, true, "CurvePort"},
     };
     ModuleBench bench;
     REQUIRE(bench.ready);
     REQUIRE(bench.ImportAll());
-    for (usize index = 0; index < sizeof(cases) / sizeof(cases[0]); ++index) {
-        const SuPortCase& test = cases[index];
+    for (const SuPortCase& test : cases) {
         BenchFunctionEmitter function(bench);
         BenchWriteRows(function, SuAgeName, "float", SuAges, 1);
         const Guid call = function.Call(SuCall, PlumeEngineScriptSubUVAnimationId,
@@ -566,38 +573,116 @@ TEST(PlumeCook_SubUvPortBranches) {
                                          {SuRendererPin, PlumeMeshOrSpriteTypeName, true},
                                          {SuPlayRateScalePin, "bool", true}},
                                         {{"Dest", "parameterMap"}});
-        // 첫 경우는 저장 값 없는 핀이다(피호출 static 기본값 — Automatic·Linear·Sprite).
-        if (index != 0) {
-            function.SetInt(call, SuModePin, test.mode);
-            function.SetInt(call, SuSetupPin, test.setup);
-            function.SetInt(call, SuRendererPin, test.renderer);
-            function.SetBool(call, SuPlayRateScalePin, test.playRateScale);
-        }
-
+        function.SetInt(call, SuModePin, test.mode);
+        function.SetInt(call, SuSetupPin, test.setup);
+        function.SetInt(call, SuRendererPin, test.renderer);
+        function.SetBool(call, SuPlayRateScalePin, test.playRateScale);
         function.update.Then(call);
         BenchFunctionCompile compiled(function, false);
-        if (!test.portClass.IsEmpty()) {
-            REQUIRE(compiled.Clean());
-            const PlumeCompiledSystemData& data = compiled.compiled.data;
-            REQUIRE(data.portSources.Size() == 1);
-            CHECK(data.portSources[0].kind == PlumePortSourceKind::Object);
-            CHECK(PlumeTypeRegistry::Name(data.portSources[0].type) == test.portClass);
-            continue;
-        }
-
-        CHECK(!compiled.compiled.succeeded);
-        if (compiled.compiled.messages.Size() != 1 ||
-            compiled.compiled.messages[0] != PlumeCompileMessageCode::UnsupportedFeature ||
-            compiled.compiled.subjects[0].View() != SuRendererInfoFunction) {
-            compiled.compiled.PrintMessages();
-        }
-
-        REQUIRE(compiled.compiled.messages.Size() == 1);
-        CHECK(compiled.compiled.messages[0] == PlumeCompileMessageCode::UnsupportedFeature);
-        CHECK(compiled.compiled.subjects[0].View() == SuRendererInfoFunction);
-        CHECK(compiled.compiled.callHeads[0] == call);
-        CHECK(compiled.compiled.nodes[0] != Guid{});
+        REQUIRE(compiled.Clean());
+        const PlumeCompiledSystemData& data = compiled.compiled.data;
+        REQUIRE(data.portSources.Size() == 1);
+        CHECK(data.portSources[0].kind == PlumePortSourceKind::Object);
+        CHECK(PlumeTypeRegistry::Name(data.portSources[0].type) == test.portClass);
     }
+}
+
+// Automatic 설정 한 경우(06.12.22절 M18·M19, 09.14.8절): 갱신 사슬이 호출 앞에서 포트 Input →
+// override(Sprite 또는 Mesh 렌더러 입력)를 쓰고, 이미터 판에 SubImageSize SuRendererSize·blend
+// rendererBlend 렌더러와 그 렌더러를 가리키는 기본값 원소를 둔다. Manual 입력에는 다른 크기
+// (SuIgnoredManualSize)를 써 Automatic이 렌더러 값을 읽는지 본다. 기대는 Manual 식에 렌더러 Z·B를
+// 넣은 값이다(프레임 0에 생긴 입자가 갱신을 한 번 지난 값).
+void SuAutomaticCheck(ModuleBench& bench, const SuCase& test, bool mesh,
+                      bool rendererBlend) noexcept {
+    BenchFunctionEmitter function(bench);
+    CurveRigSpawn(function);
+    BenchWriteRows(function, SuAgeName, "float", test.ages, 1);
+    if (test.call.indexByXY) {
+        BenchWriteRows(function, SuXProbe, "float", SuXs, 1);
+        BenchWriteRows(function, SuYProbe, "float", SuYs, 1);
+    }
+
+    SubUvCall inputs = test.call;
+    inputs.size = SuIgnoredManualSize;
+    inputs.blend = false;
+    SuInputs(function.update, inputs);
+    const Guid input = InfoRigOverride(function, function.update, SuInfoInput,
+                                       mesh ? SuMeshInfoAlias : SuSpriteInfoAlias,
+                                       mesh ? SuMeshInfoType : SuSpriteInfoType);
+    const Guid call = SuModuleCall(function, inputs, test.alternate);
+    function.SetInt(call, SuSetupPin, SuAutomatic);
+    function.SetInt(call, SuRendererPin, mesh ? SuMesh : SuSprite);
+    function.update.Then(call);
+    BenchFunctionCompile compiled(function, false);
+    REQUIRE(compiled.Clean());
+    REQUIRE(compiled.compiled.data.portSources.Size() == 1);
+    CHECK(PlumeTypeRegistry::Name(compiled.compiled.data.portSources[0].type) ==
+          (mesh ? SuMeshInfoType : SuSpriteInfoType));
+    InfoRig rig(bench, compiled, function, false, SuEmitterSeed);
+    REQUIRE(rig.ready);
+    const Vec2d size(SuRendererSize.v[0], SuRendererSize.v[1]);
+    ObjectHandle renderer;
+    bool pointed = false;
+    if (mesh) {
+        renderer = rig.AddRenderer<PlumeMeshRendererProperties>(
+            SuRendererName, [&](ObjectHandle, PlumeMeshRendererProperties& value) noexcept {
+                value.subImageSize = size;
+                value.subImageBlend = rendererBlend;
+                return true;
+            });
+        pointed = !renderer.IsNull() && rig.PortDefault<MeshRendererInfoPort>(
+                                            input, &MeshRendererInfoPort::meshRenderer, renderer);
+    } else {
+        renderer = rig.AddRenderer<PlumeSpriteRendererProperties>(
+            SuRendererName, [&](ObjectHandle, PlumeSpriteRendererProperties& value) noexcept {
+                value.subImageSize = size;
+                value.subImageBlend = rendererBlend;
+                return true;
+            });
+        pointed =
+            !renderer.IsNull() && rig.PortDefault<SpriteRendererInfoPort>(
+                                      input, &SpriteRendererInfoPort::spriteRenderer, renderer);
+    }
+
+    REQUIRE(pointed);
+    REQUIRE(rig.Start(SuInfoFrames));
+    SuCase expectedCase = test;
+    expectedCase.call.size = SuRendererSize;
+    expectedCase.call.blend = rendererBlend;
+    const SubUvFrames frames = SubUvFramesOf(expectedCase.call);
+    for (usize row = 0; row < BenchRows; ++row) {
+        const int32 particle = rig.FirstBatchRow(row);
+        REQUIRE(particle >= 0);
+        SuRowState state;
+        const float expected = SuExpected(expectedCase, frames, 0, row, state);
+        const float actual = rig.Float(SuIndexName, particle, 0);
+        if (pct::FloatBits(actual) != pct::FloatBits(expected)) {
+            fprintf(stderr, "sub uv automatic row %u: %.9g, expected %.9g\n",
+                    static_cast<uint32>(row), actual, expected);
+        }
+
+        CHECK(pct::FloatBits(actual) == pct::FloatBits(expected));
+    }
+}
+
+// Automatic 설정 golden(06.12.22절 M18·M19 — PU8f3 전 막힘 시험을 golden으로): M18 Linear·Sprite
+// (렌더러 (4, 4), blend 참·거짓), M19 Direct Index(X/Y 좌표 — 렌더러 크기를 쓴다, S = 0·E = 15),
+// Mesh 렌더러 판(M18 Linear, blend 참).
+TEST(PlumeCook_SubUvAutomatic) {
+    ModuleBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.ImportAll());
+    for (const bool blend : {true, false}) {
+        SuCase linear;
+        SuAutomaticCheck(bench, linear, false, blend);
+    }
+
+    SuCase direct;
+    direct.call.mode = SubUvDirectIndex;
+    direct.call.indexByXY = true;
+    SuAutomaticCheck(bench, direct, false, false);
+    SuCase mesh;
+    SuAutomaticCheck(bench, mesh, true, true);
 }
 
 // PU8e3b SubUV 커브(06.12.22절): Curve 모드 M13 L = SampleCurve(SubUV Curve,

@@ -15,8 +15,9 @@ namespace rocks {
 // - reinitEvery: 0보다 크면 앞 tick이 그 수마다(데이터의 앞 tick 수가 배수일 때) 재초기화를
 //   요청한다.
 // - tickFirst·tickLast: TickGroups 값(tickLast가 음수면 제한 없음).
+// 파생 PlumeFixtureRefreshPort가 같은 칸·실행 객체를 쓴다(서술 flag만 다르다).
 ROCKS_CLASS()
-class ROCKS_PLUMETESTFIXTURES_API PlumeFixtureTickPort final : public PlumeDataPort {
+class ROCKS_PLUMETESTFIXTURES_API PlumeFixtureTickPort : public PlumeDataPort {
     ROCKS_GENERATED_BODY()
 
 public:

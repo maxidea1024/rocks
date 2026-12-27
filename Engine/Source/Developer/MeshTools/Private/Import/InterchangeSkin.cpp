@@ -7,10 +7,10 @@ namespace rocks::mesh_import {
 Mat4d InterchangeBasis(bool zUp, double centimeters) noexcept {
     const double s = centimeters;
     if (zUp) {
-        return Mat4d::FromRows({0, s, 0, 0}, {s, 0, 0, 0}, {0, 0, s, 0}, {0, 0, 0, 1});
+        return Mat4d::FromRows({s, 0, 0, 0}, {0, -s, 0, 0}, {0, 0, s, 0}, {0, 0, 0, 1});
     }
 
-    return Mat4d::FromRows({0, s, 0, 0}, {0, 0, s, 0}, {-s, 0, 0, 0}, {0, 0, 0, 1});
+    return Mat4d::FromRows({s, 0, 0, 0}, {0, 0, s, 0}, {0, s, 0, 0}, {0, 0, 0, 1});
 }
 
 Result<Mat4d> TryInverseBindTransform(const Mat4d& matrix) noexcept {

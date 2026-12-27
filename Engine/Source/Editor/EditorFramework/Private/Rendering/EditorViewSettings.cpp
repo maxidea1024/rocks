@@ -59,6 +59,7 @@ render::SceneFrameSettings EditorSceneFrameSettings() noexcept {
     settings.sparseVolumeTextureStreaming = render::SparseVolumeTextureStreamingSetting();
     settings.terrain = render::TerrainRenderSettingsFromCVars();
     settings.postChain = render::PostChainSettingsFromCVars();
+    settings.volumetricCloud = render::VolumetricCloudSettingsFromCVars();
     settings.system = render::RendererSystemSettingsFromCVars();
     return settings;
 }

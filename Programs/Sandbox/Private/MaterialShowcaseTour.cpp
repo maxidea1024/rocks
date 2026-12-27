@@ -65,22 +65,22 @@ double MaterialShowcaseRideDistanceAt(const MaterialShowcaseRide& ride, double s
     return ride.brakeStart + speed * brake * (0.5 - SmootherstepIntegral(1.0 - t / brake));
 }
 
-rocks::Result<MaterialShowcaseTourPose>
-MaterialShowcaseRidePoseAt(const rocks::SplineComponent& track, double distance) noexcept {
+rocks::Result<ShowcaseTourPose> MaterialShowcaseRidePoseAt(const rocks::SplineComponent& track,
+                                                           double distance) noexcept {
     constexpr rocks::SplineCoordinateSpace world = rocks::SplineCoordinateSpace::World;
     const rocks::Vec3d rail = track.LocationAtDistanceAlongSpline(distance, world);
     const rocks::Vec3d up = track.UpVectorAtDistanceAlongSpline(distance, world);
-    auto rotation =
-        rocks::Rotator<double>::TryFromQuaternion(track.QuaternionAtDistanceAlongSpline(distance, world));
+    auto rotation = rocks::Rotator<double>::TryFromQuaternion(
+        track.QuaternionAtDistanceAlongSpline(distance, world));
     if (!rotation) {
-        return rocks::Result<MaterialShowcaseTourPose>::Failure(rotation.Error());
+        return rocks::Result<ShowcaseTourPose>::Failure(rotation.Error());
     }
 
-    MaterialShowcaseTourPose pose;
+    ShowcaseTourPose pose;
     pose.location = rail + up * showcase_tour::SeatHeight;
     pose.rotation = rotation.Value();
     pose.fieldOfView = showcase_tour::FieldOfView;
-    return rocks::Result<MaterialShowcaseTourPose>::Success(pose);
+    return rocks::Result<ShowcaseTourPose>::Success(pose);
 }
 
 } // namespace sandbox

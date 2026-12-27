@@ -126,9 +126,8 @@ Result<void> ImportInterchange(AssetImportContext& context, TypeId type, MeshRea
     lod.source = &mesh.source;
     lod.screenSize = 1;
     lod.build.recomputeNormals =
-        mesh.missingNormals ||
         mesh.source.FindAttribute(MeshElement::Corner, MeshAttributeName::Normal) ==
-            MeshNoAttribute;
+        MeshNoAttribute;
 
     lod.build.recomputeTangents =
         lod.build.recomputeNormals || mesh.missingTangents ||
