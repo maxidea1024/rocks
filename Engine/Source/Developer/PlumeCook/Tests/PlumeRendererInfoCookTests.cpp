@@ -335,12 +335,32 @@ ObjectHandle InfoCookedSpriteTarget(InfoCookScene& scene, ObjectHandle loaded) n
 }
 
 // 쿠킹 패키지 byte의 import 수다(읽기 실패면 Fatal).
-usize InfoImportCount(InfoCookScene& scene, Span<const uint8> bytes) noexcept {
+// 쿠킹 패키지가 참조하는 다른 패키지 수다: Dependencies 항목 수와 import가 가리키는 서로 다른
+// 에셋 수. import는 객체 단위라(UE FObjectImport) 이미 의존하는 패키지 안 객체를 더 가리키면
+// import 행은 늘지만, 이 두 수는 그대로다.
+struct InfoPackageRefs {
+    usize dependencies = 0;
+    usize importedAssets = 0;
+};
+
+InfoPackageRefs InfoPackageRefsOf(InfoCookScene& scene, Span<const uint8> bytes) noexcept {
     PackageReadOptions read;
     read.expectedKind = PackageKind::Cooked;
     auto contents = ReadPackage(scene.env.allocator, bytes, read);
     Need(static_cast<bool>(contents), "cooked package was not read");
-    return contents.Value().imports.Size();
+    const Array<PackageImportEntry>& imports = contents.Value().imports;
+    InfoPackageRefs refs;
+    refs.dependencies = contents.Value().dependencies.Size();
+    for (usize index = 0; index < imports.Size(); ++index) {
+        bool seen = false;
+        for (usize before = 0; before < index && !seen; ++before) {
+            seen = imports[before].asset == imports[index].asset;
+        }
+
+        refs.importedAssets += seen ? 0 : 1;
+    }
+
+    return refs;
 }
 
 // 쿠킹 시스템의 compiled 읽기 결과다.
@@ -579,7 +599,7 @@ TEST(PlumeSystemCook_RendererInfoAllowed) {
               InfoCookedChildOf(scene, loaded, SystemEmitterB, InfoSpriteName));
     }
 
-    usize imports[2] = {};
+    InfoPackageRefs refs[2] = {};
     const bool pointedCases[] = {true, false};
     for (const bool pointed : pointedCases) {
         InfoCookScene scene;
@@ -594,10 +614,13 @@ TEST(PlumeSystemCook_RendererInfoAllowed) {
         SystemCookOut out(scene.env.allocator);
         REQUIRE(InfoCook(scene, out));
         CHECK(InfoRestored(scene));
-        imports[pointed ? 0 : 1] = InfoImportCount(scene, out.sink.Bytes());
+        refs[pointed ? 0 : 1] = InfoPackageRefsOf(scene, out.sink.Bytes());
     }
 
-    CHECK(imports[0] == imports[1]);
+    // 따로 패키지 이미터의 렌더러를 가리켜도 새 패키지 의존이 없다(시스템이 slot emitter로 이미
+    // Hard 참조한다 — 9.14.6절).
+    CHECK(refs[0].dependencies == refs[1].dependencies);
+    CHECK(refs[0].importedAssets == refs[1].importedAssets);
 }
 
 // 시스템 밖 렌더러는 PlumePortRendererOutsideSystem: 시스템 밖 이미터 에셋, slot이 고르지 않은 판,
