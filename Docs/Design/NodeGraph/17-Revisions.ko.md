@@ -141,3 +141,4 @@
 - 개정 79(2026-12-26): 노드 몸통에 놓기 `GraphDropHandler::takesNodes`와 `GraphDropSpot::node`(11.4.3절). MaterialEditor 15.9절에서 나옴.
 - 개정 80(2026-12-26): 도메인이 노드에 두는 단추 `SetNodeControls`(11.4.18절 GD-V152). MaterialEditor 15.9절에서 나옴.
 - 개정 81(2026-12-26): 노드 안에서 성분을 잇는 안쪽 핀 `SetNodeInnerPins`(11.4.19절 GD-V153). MaterialEditor 15.9절에서 나옴.
+- 개정 82(2026-12-28): 하위 그래프 이동의 설계(11.4.20절 GD-V154–GD-V159). 지나온 길, 이동 줄, 키, 안에 진단이 있다는 표시. AnimationGraph 21.8절의 GR1과 GR12에서 나옴. 아직 구현하지 않았다.
