@@ -6,12 +6,12 @@
 
 #include "../EditorAudioLog.h"
 #include "AudioInspectorTable.h"
+#include "../EditorClipboard.h"
 
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Move.h>
-#include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Filtering/TextFilterCompare.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -192,10 +192,8 @@ Result<void> AudioInspectorValueTable::Initialize(AudioInspectorValueTableArgs&&
 }
 
 Result<void> AudioInspectorValueTable::BuildSearch() noexcept {
-    auto search = SharedPtr<ui::SearchBox>::TryMake(
-        allocator_, allocator_, shaper_,
-        ui::Platform{.readClipboardText = &platform::ReadClipboardText,
-                     .writeClipboardText = &platform::WriteClipboardText});
+    auto search = SharedPtr<ui::SearchBox>::TryMake(allocator_, allocator_, shaper_,
+                                                    EditorClipboardPlatform());
     if (!search) {
         return Result<void>::Failure(search.Error());
     }
