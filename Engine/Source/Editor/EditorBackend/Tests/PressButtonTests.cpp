@@ -607,6 +607,7 @@ TEST(PressButton_FailureRevertsEveryObject) {
     CHECK(refused.command.error == ErrorCode::Unsupported);
     CHECK(refused.command.targetIndex == 1);
     CHECK(!refused.finished && refused.reverted);
+    CHECK(refused.failure == ButtonPressFailure::Stopped);
     CHECK(bench.Untouched());
     CHECK(bench.History().UndoCount() == 0 && bench.History().RedoCount() == 0);
     CHECK(!bench.Dirty(ButtonPackage));
@@ -617,6 +618,7 @@ TEST(PressButton_FailureRevertsEveryObject) {
     CHECK(failed.command.error == ErrorCode::InvalidArgument);
     CHECK(failed.command.targetIndex == 0);
     CHECK(failed.finished && failed.reverted && failed.changedObjects == 0);
+    CHECK(failed.failure == ButtonPressFailure::Returned);
     CHECK(bench.History().UndoCount() == 0);
 }
 
@@ -631,6 +633,7 @@ TEST(PressButton_ReadOnlyPackage) {
     CHECK(direct.command.status == CommandStatus::Failed);
     CHECK(direct.command.error == ErrorCode::PermissionDenied);
     CHECK(!direct.finished && direct.reverted && direct.changedObjects == 0);
+    CHECK(direct.failure == ButtonPressFailure::Stopped);
     CHECK(bench.Untouched());
 
     bench.tracker.SetReadOnly(TestPackageId(ButtonPackage), false);
@@ -641,6 +644,7 @@ TEST(PressButton_ReadOnlyPackage) {
     CHECK(indirect.command.status == CommandStatus::Failed);
     CHECK(indirect.command.error == ErrorCode::PermissionDenied);
     CHECK(indirect.finished && indirect.reverted);
+    CHECK(indirect.failure == ButtonPressFailure::Record);
     CHECK(bench.Untouched());
     CHECK(bench.NestCount() == 1);
     CHECK(!bench.Dirty(HolderPackage));
@@ -685,6 +689,7 @@ TEST(PressButton_UncapturableObject) {
     CHECK(changed.command.status == CommandStatus::Failed);
     CHECK(changed.command.error == ErrorCode::Unsupported);
     CHECK(changed.finished && !changed.reverted);
+    CHECK(changed.failure == ButtonPressFailure::Record);
     CHECK(bench.Untouched());
     CHECK(bench.Count() == 8);
     CHECK(bench.Dirty(HolderPackage));
@@ -745,6 +750,7 @@ TEST(PressButton_FunctionClosesTheTransaction) {
         const ButtonPressResult pressed = bench.Press("Clear", bench.first);
         CHECK(pressed.command.status == CommandStatus::Failed);
         CHECK(pressed.command.error == ErrorCode::Busy);
+        CHECK(pressed.failure == ButtonPressFailure::OpenEdit);
         CHECK(pressed.finished && pressed.reverted);
         CHECK(bench.Untouched());
         CHECK(!bench.Dirty(ButtonPackage));
@@ -766,6 +772,7 @@ TEST(PressButton_LeakedScopeIsClosed) {
     }));
     const ButtonPressResult pressed = bench.Press("Clear", bench.first);
     CHECK(pressed.command.error == ErrorCode::Busy);
+    CHECK(pressed.failure == ButtonPressFailure::OpenEdit);
     CHECK(pressed.reverted);
     CHECK(bench.Untouched());
     CHECK(!bench.Dirty(ButtonPackage));
@@ -791,6 +798,7 @@ TEST(PressButton_LeakedInteractiveEditIsReported) {
     const ButtonPressResult pressed = bench.Press("Clear", bench.first);
     CHECK(pressed.command.status == CommandStatus::Failed);
     CHECK(pressed.command.error == ErrorCode::Busy);
+    CHECK(pressed.failure == ButtonPressFailure::OpenEdit);
     CHECK(!pressed.reverted);
     CHECK(bench.History().Depth() == 0);
     // 되돌리지 못한 값이 말없이 사라지지 않게 dirty로 남는다.

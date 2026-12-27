@@ -11,8 +11,12 @@ namespace rocks::world_fixture {
 
 // 세부 패널 버튼 줄 fixture다(Docs/Design/ScriptRuntime/55-EI13.ko.md "EI13b3 상세"): 필드가 있는
 // 범주(Preview)와 하위 묶음(Preview|Build), 버튼만 있는 범주(Tools)와 하위 묶음(Tools|Extra), 범주
-// 없는 버튼(타입 이름 범주), 숨긴 범주(Secret)의 버튼과 실패하는 버튼.
-ROCKS_CLASS(HideCategories = "Secret")
+// 없는 버튼(타입 이름 범주), 숨긴 범주(Secret)의 버튼, 그 아래 다시 보이게 한
+// 묶음(Secret|Shown)의 버튼, 실패하는 버튼.
+//
+// 컴포넌트가 상속한 필드의 범주도 숨긴다. 남는 맨 위 범주는 이 클래스가 선언한 것뿐이다.
+ROCKS_CLASS(HideCategories = "Secret;Activation;Replication;Tags;Component;Component Tick",
+            ShowCategories = "Secret|Shown")
 class InspectorButtonComponent : public Component {
     ROCKS_GENERATED_BODY()
 
@@ -55,6 +59,10 @@ public:
 
     ROCKS_FUNCTION(EditorButton, Category = "Secret") void Reveal() noexcept {
         presses = 1000;
+    }
+
+    ROCKS_FUNCTION(EditorButton, Category = "Secret|Shown") void Peek() noexcept {
+        presses += 1;
     }
 };
 

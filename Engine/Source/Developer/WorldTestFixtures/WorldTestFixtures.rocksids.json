@@ -2630,6 +2630,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::world_fixture::InspectorButtonComponent::Peek",
+      "id": "f4bc7c9dea33432f94a66663b7d4edf7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::world_fixture::InspectorButtonComponent::Reject",
       "id": "568334e80185490ca73c90cf09b5c589",
       "aliases": [],

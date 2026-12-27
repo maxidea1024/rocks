@@ -25,6 +25,7 @@ struct PressOutcome {
     ErrorCode error = ErrorCode::None;
     uint32 targetIndex = NoTargetIndex;
     bool finished = true;
+    ButtonPressFailure failure = ButtonPressFailure::None;
 };
 
 // 함수가 돌아온 뒤 누르기의 Transaction만 그대로 열려 있는지다. 함수가 그것을 끝내거나 취소하려
@@ -44,6 +45,7 @@ PressOutcome CallTargets(TransactionHistory& history, ButtonPressRecorder& recor
     if (auto held = history.HoldOpen(id); !held) {
         outcome.error = held.Error();
         outcome.finished = false;
+        outcome.failure = ButtonPressFailure::Stopped;
         return outcome;
     }
 
@@ -61,6 +63,7 @@ PressOutcome CallTargets(TransactionHistory& history, ButtonPressRecorder& recor
                        "transaction it ran in",
                        title);
             outcome.error = ErrorCode::Busy;
+            outcome.failure = ButtonPressFailure::OpenEdit;
         }
 
         if (!pressed.finished && outcome.error == ErrorCode::None) {
@@ -68,6 +71,11 @@ PressOutcome CallTargets(TransactionHistory& history, ButtonPressRecorder& recor
         }
 
         if (outcome.error != ErrorCode::None) {
+            if (outcome.failure == ButtonPressFailure::None) {
+                outcome.failure =
+                    pressed.finished ? ButtonPressFailure::Returned : ButtonPressFailure::Stopped;
+            }
+
             outcome.targetIndex = index;
             break;
         }
@@ -179,6 +187,8 @@ ButtonPressResult EditCommands::PressButton(const CommandHeader& header,
                                             Span<const ObjectHandle> targets, Guid function,
                                             StringView title) noexcept {
     ButtonPressResult result;
+    // 부르기 전에 돌아가는 길은 모두 거부다.
+    result.failure = ButtonPressFailure::Rejected;
     CommandResult& command = result.command;
     command = StartResult(header);
     EditDocument* document = nullptr;
@@ -220,6 +230,7 @@ ButtonPressResult EditCommands::PressButton(const CommandHeader& header,
     }
 
     if (!copied) {
+        result.failure = ButtonPressFailure::Stopped;
         Fail(command, copied.Error());
         command.revision = document->Revision();
         return result;
@@ -228,6 +239,7 @@ ButtonPressResult EditCommands::PressButton(const CommandHeader& header,
     const StringView scopeTitle = ownTitle.View();
     auto begun = history.Begin(scopeTitle);
     if (!begun) {
+        result.failure = ButtonPressFailure::Stopped;
         Fail(command, begun.Error());
         command.revision = document->Revision();
         return result;
@@ -238,17 +250,20 @@ ButtonPressResult EditCommands::PressButton(const CommandHeader& header,
     const PressOutcome pressed =
         CallTargets(history, recorder, objects.View(), function, id, scopeTitle);
     result.finished = pressed.finished;
+    result.failure = pressed.failure;
     ErrorCode error = pressed.error;
     command.targetIndex = pressed.targetIndex;
     // 실패했어도 달라진 것만 되쓴다(읽기만 한 객체에 통지가 가지 않게).
     if (auto kept = recorder.KeepChanges(); !kept && error == ErrorCode::None) {
         error = kept.Error();
+        result.failure = ButtonPressFailure::Record;
     }
 
     result.changedObjects = recorder.ChangedCount();
     if (error == ErrorCode::None) {
         if (auto recorded = RecordPress(history, recorder, id); !recorded) {
             error = recorded.Error();
+            result.failure = ButtonPressFailure::Record;
         }
     }
 
