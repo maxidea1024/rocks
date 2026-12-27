@@ -102,6 +102,9 @@ inline constexpr StringView LoadArrayUnusedObjectName = "UnusedPort";
 // User.H(object, 기본 객체 없음), 이미터 갱신이 프레임마다 LoadArraySpawnCount개를 만들고 입자
 // 갱신이 ExportParticleData를 부른다.
 inline constexpr uint64 LoadExportLow = 17;
+// 같은 모양에 warmup(LoadExportWarmupTicks tick)을 켠 시스템이다(활성 끝 전달 시험).
+inline constexpr uint64 LoadExportWarmupLow = 18;
+inline constexpr int32 LoadExportWarmupTicks = 3;
 inline constexpr StringView LoadExportObjectName = "UserExport";
 
 class CookLoadActor final : public Actor {
@@ -234,17 +237,25 @@ Array<uint8> LoadCookedArrayPortSystem(Allocator& allocator, uint64 low, StringV
     return bytes;
 }
 
-// Export 포트 시스템 패키지(id LoadExportLow) byte다(PU8f4 — 9.15.11절). User.EX 기본 객체는 시스템
-// 하위 ExportPort(callbackHandlerParameter = User.H)이고 User.H 기본 객체는 없다.
-inline Array<uint8> LoadCookedExportSystem(Allocator& allocator) noexcept {
+// Export 포트 시스템 패키지(id low) byte다(PU8f4 — 9.15.11절). User.EX 기본 객체는 시스템 하위
+// ExportPort(callbackHandlerParameter = User.H)이고 User.H 기본 객체는 없다. warmupTicks가 0보다
+// 크면 시스템 warmup을 그 tick 수(기본 tick 간격)로 켠다.
+inline Array<uint8> LoadCookedExportSystem(Allocator& allocator, uint64 low,
+                                           int32 warmupTicks = 0) noexcept {
     PortCookScene scene;
     Need(scene.ready, "export port cook scene did not start");
     SystemCookShape shape;
-    shape.systemLow = LoadExportLow;
+    shape.systemLow = low;
     shape.callScript = false;
     shape.userExportPort = true;
     shape.spawnCount = LoadArraySpawnCount;
     scene.Build(shape);
+    if (warmupTicks > 0) {
+        PlumeWarmup& warmup = scene.At<PlumeSystem>(scene.system).warmup;
+        warmup.tickCount = warmupTicks;
+        warmup.time = static_cast<float>(warmupTicks) * warmup.tickDelta;
+    }
+
     const ObjectHandle port = scene.NewInner<ExportPort>(scene.system, LoadExportObjectName);
     scene.At<ExportPort>(port).callbackHandlerParameter.name =
         scene.env.Intern(SystemCookExportHandlerName);
@@ -386,7 +397,10 @@ struct CookLoadRig {
             return false;
         }
 
-        if (exportPorts && !AddFile(LoadExportLow, LoadCookedExportSystem(allocator))) {
+        if (exportPorts &&
+            (!AddFile(LoadExportLow, LoadCookedExportSystem(allocator, LoadExportLow)) ||
+             !AddFile(LoadExportWarmupLow, LoadCookedExportSystem(allocator, LoadExportWarmupLow,
+                                                                  LoadExportWarmupTicks)))) {
             return false;
         }
 

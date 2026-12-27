@@ -49,6 +49,7 @@ CD16의 효과 컴포넌트다. UE `UFXSystemComponent`(추상) + `UNiagaraCompo
 - `EffectComponent`·`PlumeSystem`·`Plume.Spawn*`·효과 채널 쓰기를 Sparks 바인딩(SparksBinding)으로 노출한다.
 - 유지 자원 규칙(EIP 23절 — 반복 VFX는 필드·지역 변수에 담을 때만 유지, 소유 범위가 끝나면 자동 정리)을 따른다. `Plume.SpawnAt`의 반환 값을 버리면 "한 번 재생 후 자동 파괴"로 동작한다.
 - User 매개변수 이름은 Sparks 쪽에서 문자열이 아니라 자산이 노출한 이름 목록으로 자동완성한다(Sparks LSP — PUR7).
+- Export 포트 handler 계약(`IPlumeParticleCallbackHandler`·`PlumeBasicParticleData` — 9.15.3절)과 `EffectComponent::SetWorldObject`를 binding에 싣고, 시험 `PlumeExport_ScriptHandler`(Sparks class가 interface를 구현해 받음 — 9.15.11절)를 이 단계에서 쓴다.
 
 ## 12.3 애니메이션 알림
 

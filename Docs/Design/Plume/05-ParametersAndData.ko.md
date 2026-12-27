@@ -60,6 +60,11 @@ UE 이름공간(`NIC/` `PARAM_MAP_*_STR`)을 그대로 쓴다. 이름은 사용�
 - **User 매개변수 redirection**: `User.X`와 `X` 둘 다로 설정할 수 있다(UE `FNiagaraUserRedirectionParameterStore`).
 - 값 읽기·쓰기는 형 검사 함수만 연다(`SetFloat(name, v)` 등). 형이 다르면 `TypeMismatch`.
 
+**객체 slot 공간(PU8f4 — 개정 166, 9.15.4절)**:
+- 객체 slot마다 `PlumeObjectSpace`(`Asset`·`World`)를 둔다. `SetObject(name, value, space = Asset)`이고, World는 `object` 타입만 받는다(아니면 Warning 뒤 `TypeMismatch` — 값 그대로).
+- `ObjectSpaceAt(index)`·`GetObjectSpace(name)`으로 읽는다. 결합 복사(`CopyAll`·`CopyDirty`)와 slot 다시 놓기(매개변수 더하기·지우기)가 공간도 옮긴다.
+- 저장(`PlumeParameterArchive`)은 World slot을 `InvalidArgument`로 거절하고, 읽은 slot은 `Asset`이다.
+
 ## 5.4 즉시 상수
 
 모듈 입력에 직접 넣은 상수는 `Constants.<이미터>.<모듈>.<입력>` 이름의 즉시 상수가 된다(UE Rapid Iteration Parameter).

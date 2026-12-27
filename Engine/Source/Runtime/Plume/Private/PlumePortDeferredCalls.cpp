@@ -16,7 +16,7 @@ PlumePortDeferredCalls::Push(Function<void(const PlumePortCallContext&)>&& call)
         platform::Fatal("Plume deferred call is empty");
     }
 
-    if (auto reserved = calls_.TryReserve(calls_.Size() + 1); !reserved) {
+    if (auto reserved = calls_.TryEnsureCapacity(calls_.Size() + 1); !reserved) {
         return reserved;
     }
 

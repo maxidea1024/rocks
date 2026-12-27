@@ -39,15 +39,16 @@ public:
                              const SoftObjectRef<PlumeSystem>& system,
                              const Vec3d& simulationPositionOffset) noexcept override;
 
-    int32 calls = 0;
-    usize total = 0;
-    usize counts[PlumeFixtureExportLogCapacity] = {};
-    PlumeBasicParticleData first[PlumeFixtureExportLogCapacity] = {};
-    AssetId lastSystem;
-    Vec3d lastOffset = Vec3d::Zero();
+    ROCKS_NATIVE() int32 calls = 0;
+    ROCKS_NATIVE() usize total = 0;
+    ROCKS_NATIVE() usize counts[PlumeFixtureExportLogCapacity] = {};
+    ROCKS_NATIVE() PlumeBasicParticleData first[PlumeFixtureExportLogCapacity] = {};
+    ROCKS_NATIVE() AssetId lastSystem;
+    ROCKS_NATIVE() Vec3d lastOffset = Vec3d::Zero();
     // 호출마다 부르는 시험 hook이다(null이면 부르지 않는다). context는 시험이 넣은 값이다.
+    ROCKS_NATIVE()
     void (*hook)(PlumeFixtureExportHandler& handler, void* context) noexcept = nullptr;
-    void* hookContext = nullptr;
+    ROCKS_NATIVE() void* hookContext = nullptr;
 };
 
 } // namespace rocks

@@ -416,6 +416,7 @@ TEST(PlumeExportPort_HostHandlerChange) {
 
 TEST(PlumeExportPort_HostHandlerGone) {
     PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
     PortScriptEnv env;
     REQUIRE(RegisterPlumeTypes(env.modules).IsOk());
     REQUIRE(RegisterPlumeTestFixturesTypes(env.modules).IsOk());
@@ -455,6 +456,7 @@ TEST(PlumeExportPort_HostHandlerGone) {
 
 TEST(PlumeExportPort_HostWrongHandler) {
     PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
     PortScriptEnv env;
     REQUIRE(RegisterPlumeTypes(env.modules).IsOk());
     REQUIRE(RegisterPlumeTestFixturesTypes(env.modules).IsOk());
@@ -488,6 +490,7 @@ TEST(PlumeExportPort_HostWrongHandler) {
 
 TEST(PlumeExportPort_HostAssetHandler) {
     PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
     PortScriptEnv env;
     REQUIRE(RegisterPlumeTypes(env.modules).IsOk());
     REQUIRE(RegisterPlumeTestFixturesTypes(env.modules).IsOk());
@@ -638,7 +641,7 @@ TEST(PlumeExportPort_HostlessBatch) {
         ExportScene scene(env);
         const ExportDecls decls(env);
         ExportRun run(env, scene, decls);
-        PlumePortDeferredCalls external;
+        PlumePortDeferredCalls external(env.allocator);
         auto rejected = run.host.AddSystem(run.Settings(&external));
         CHECK((!rejected && rejected.Error() == ErrorCode::InvalidArgument));
 

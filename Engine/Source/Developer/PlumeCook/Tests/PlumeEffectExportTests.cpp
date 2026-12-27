@@ -33,6 +33,9 @@ namespace {
 constexpr StringView HandlerName = "H";
 constexpr StringView ExportName = "EX";
 constexpr StringView MissingName = "Missing";
+// LoadObjectLow 시스템의 객체 User 선언 둘(object·staticMesh)이다.
+constexpr StringView ThingName = "Thing";
+constexpr StringView MeshName = "Mesh";
 constexpr int32 SteadyFrames = 3;
 constexpr StringView AssetHandlerWarning =
     "Plume export port {System}: {Name} holds an asset object; the callback handler must be a "
@@ -45,12 +48,17 @@ constexpr StringView NotHandlerWarning =
 constexpr StringView NotSetWarning = "Effect parameter {Name} World object was not set ({Error})";
 constexpr StringView NotAppliedWarning =
     "Effect parameter {Name} World object was not applied ({Error})";
+constexpr StringView DroppedInfo = "Plume dropped {Count} deferred port calls at world cleanup";
 // 시험이 꾸민 다른 Registry handle의 slot·generation이다(검사는 registry 칸에서 끝난다).
 constexpr uint32 ForeignSlot = 1;
 constexpr uint32 ForeignGeneration = 1;
 
 AssetId ExportSystem() noexcept {
     return SystemCookId(LoadExportLow);
+}
+
+AssetId WarmupSystem() noexcept {
+    return SystemCookId(LoadExportWarmupLow);
 }
 
 // 시스템 준비·활성까지 돌린다(로드 통지 → 활성 → 한 프레임).
@@ -115,10 +123,14 @@ bool SameParticle(const PlumeBasicParticleData& particle) noexcept {
 // handler hook 상태다(첫 호출에서만 효과 API를 부른다).
 struct HookState {
     CookLoadRig* rig = nullptr;
-    // 첫 호출에서 바로 끝낼 효과·한 step 전진할 효과다(빈 handle이면 하지 않는다).
+    // 첫 호출에서 바로 끝낼 효과·한 step 전진할 효과·다시 활성(warmup)할 효과다(빈 handle이면 하지
+    // 않는다).
     ObjectHandle removeEffect;
     ObjectHandle advanceEffect;
+    ObjectHandle activateEffect;
     int32 fired = 0;
+    // 첫 호출에서 World 정리(OnWorldEndPlay)를 부른다.
+    bool cleanup = false;
     // handler 안 DeliverDeferredCalls 결과(전달 중 — 무동작 성공)다.
     bool nestedDelivered = false;
 };
@@ -140,8 +152,16 @@ void ExportHook(PlumeFixtureExportHandler&, void* context) noexcept {
         });
     }
 
+    if (!state.activateEffect.IsNull()) {
+        state.rig->On(state.activateEffect,
+                      [](EffectComponent& effect) noexcept { effect.Activate(true); });
+    }
+
     PlumeWorldSubsystem* subsystem = state.rig->world->GetSubsystem<PlumeWorldSubsystem>();
     state.nestedDelivered = subsystem != nullptr && subsystem->DeliverDeferredCalls().IsOk();
+    if (state.cleanup && subsystem != nullptr) {
+        subsystem->OnWorldEndPlay(*state.rig->world);
+    }
 }
 
 void SetHook(CookLoadRig& rig, ObjectHandle handle, HookState* state) noexcept {
@@ -154,8 +174,9 @@ void SetHook(CookLoadRig& rig, ObjectHandle handle, HookState* state) noexcept {
     pointer.Value()->hookContext = state;
 }
 
-ObjectHandle SpawnExport(CookLoadRig& rig, ObjectHandle handler, bool solo = false) noexcept {
-    return rig.SpawnWith(ExportSystem(), StringView(), [&](EffectComponent& effect) noexcept {
+ObjectHandle SpawnExport(CookLoadRig& rig, ObjectHandle handler, bool solo = false,
+                         AssetId system = ExportSystem()) noexcept {
+    return rig.SpawnWith(system, StringView(), [&](EffectComponent& effect) noexcept {
         CHECK(effect.SetWorldObject(HandlerName, handler).IsOk());
         CHECK(effect.SetForceSolo(solo).IsOk());
     });
@@ -516,6 +537,166 @@ TEST(PlumeExport_WorldHandlerCallsEffects) {
     handler.Reset();
     Discard(rig, otherHandler.Handle());
     otherHandler.Reset();
+}
+
+// World 값은 object 선언에만 들어간다(staticMesh 선언은 TypeMismatch — 값 그대로). 빈 handle World
+// 값은 에셋 값을 가려 경고 없이 "객체 없음"이다(GetObject는 가려진 에셋 값). solo로
+// 옮겨도(SetForceSolo) World 값이 남아 handler가 이어 받는다.
+TEST(PlumeExport_WorldObjectRules) {
+    CookLoadRig rig;
+    REQUIRE(rig.StartAssets(false, false, false, true) && rig.StartWorld());
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    RootRef<PlumeFixtureExportHandler> handler = NewHandler(rig);
+    const ObjectHandle objects = rig.Spawn(SystemCookId(LoadObjectLow));
+    const ObjectHandle hidden =
+        rig.SpawnWith(ExportSystem(), StringView(), [&](EffectComponent& effect) noexcept {
+            CHECK(effect.SetObject(HandlerName, AssetReference(rig)).IsOk());
+        });
+    const ObjectHandle moved = SpawnExport(rig, handler.Handle());
+    Settle(rig);
+    REQUIRE((rig.IsActive(objects) && rig.IsActive(hidden) && rig.IsActive(moved)));
+    rig.On(objects, [&](EffectComponent& effect) noexcept {
+        CHECK(effect.SetWorldObject(MeshName, handler.Handle()).Error() == ErrorCode::TypeMismatch);
+        CHECK(effect.GetWorldObject(MeshName).Error() == ErrorCode::TypeMismatch);
+        REQUIRE(effect.SetWorldObject(ThingName, handler.Handle()).IsOk());
+        CHECK(effect.GetWorldObject(ThingName).Value() == handler.Handle());
+    });
+
+    // 에셋 값 경고는 한 번 났다. 빈 World 값이 가린 뒤로는 더 나지 않는다.
+    Frames(rig, SteadyFrames);
+    const uint32 warned = logs.Count(LogLevel::Warning, AssetHandlerWarning);
+    CHECK(warned == 1);
+    ObjectHandle asset;
+    rig.On(hidden, [&](EffectComponent& effect) noexcept {
+        asset = effect.GetObject(HandlerName).Value();
+        REQUIRE(effect.SetWorldObject(HandlerName, ObjectHandle{}).IsOk());
+        CHECK(effect.GetWorldObject(HandlerName).Value().IsNull());
+        CHECK(effect.GetObject(HandlerName).Value() == asset);
+    });
+    REQUIRE(!asset.IsNull());
+    Frames(rig, SteadyFrames);
+    CHECK(logs.Count(LogLevel::Warning, AssetHandlerWarning) == warned);
+
+    const int32 before = Read(rig, handler.Handle()).calls;
+    rig.On(moved,
+           [&](EffectComponent& effect) noexcept { REQUIRE(effect.SetForceSolo(true).IsOk()); });
+    Frames(rig, SteadyFrames);
+    rig.On(moved, [&](EffectComponent& effect) noexcept {
+        CHECK(effect.RequiresSolo());
+        CHECK(effect.GetWorldObject(HandlerName).Value() == handler.Handle());
+    });
+    // 옮기는 프레임이 있어도 이어 받는다.
+    CHECK(Read(rig, handler.Handle()).calls > before);
+    Discard(rig, handler.Handle());
+    handler.Reset();
+}
+
+// 다시 활성(Activate(true))은 warmup tick이 모은 값을 그 호출 끝에서 보낸다(tick을 기다리지 않음).
+// warmup 없는 효과는 다음 tick까지 없다.
+TEST(PlumeExport_WorldWarmup) {
+    CookLoadRig rig;
+    REQUIRE(rig.StartAssets(false, false, false, true) && rig.StartWorld());
+    RootRef<PlumeFixtureExportHandler> warmHandler = NewHandler(rig);
+    RootRef<PlumeFixtureExportHandler> plainHandler = NewHandler(rig);
+    const ObjectHandle warm = SpawnExport(rig, warmHandler.Handle(), false, WarmupSystem());
+    const ObjectHandle plain = SpawnExport(rig, plainHandler.Handle());
+    Settle(rig);
+    REQUIRE((rig.IsActive(warm) && rig.IsActive(plain)));
+    const int32 warmBefore = Read(rig, warmHandler.Handle()).calls;
+    const int32 plainBefore = Read(rig, plainHandler.Handle()).calls;
+    rig.On(warm, [](EffectComponent& effect) noexcept { effect.Activate(true); });
+    rig.On(plain, [](EffectComponent& effect) noexcept { effect.Activate(true); });
+    REQUIRE((rig.IsActive(warm) && rig.IsActive(plain)));
+    const Received warmed = Read(rig, warmHandler.Handle());
+    CHECK(warmed.calls > warmBefore);
+    CHECK(warmed.calls <= warmBefore + LoadExportWarmupTicks);
+    CHECK(SameParticle(warmed.first));
+    CHECK(Read(rig, plainHandler.Handle()).calls == plainBefore);
+    REQUIRE(rig.Tick());
+    CHECK(Read(rig, warmHandler.Handle()).calls == warmed.calls + 1);
+    CHECK(Read(rig, plainHandler.Handle()).calls == plainBefore + 1);
+    Discard(rig, warmHandler.Handle());
+    warmHandler.Reset();
+    Discard(rig, plainHandler.Handle());
+    plainHandler.Reset();
+}
+
+// handler 안 다시 활성(warmup)의 호출은 바깥 비우기가 이어 꺼내 같은 tick에 간다(재진입 없음 —
+// 활성 끝 DeliverDeferredCalls는 전달 중이라 무동작). 이미 꺼낸 그 효과의 이번 tick 호출도 잡은
+// 값으로 간다.
+TEST(PlumeExport_WorldWarmupInHandler) {
+    CookLoadRig rig;
+    REQUIRE(rig.StartAssets(false, false, false, true) && rig.StartWorld());
+    RootRef<PlumeFixtureExportHandler> handler = NewHandler(rig);
+    RootRef<PlumeFixtureExportHandler> warmHandler = NewHandler(rig);
+    const ObjectHandle plain = SpawnExport(rig, handler.Handle());
+    const ObjectHandle warm = SpawnExport(rig, warmHandler.Handle(), false, WarmupSystem());
+    Settle(rig);
+    REQUIRE((rig.IsActive(plain) && rig.IsActive(warm)));
+    const int32 steady = Read(rig, warmHandler.Handle()).calls;
+    REQUIRE(rig.Tick());
+    REQUIRE(Read(rig, warmHandler.Handle()).calls == steady + 1);
+
+    HookState state;
+    state.rig = &rig;
+    state.activateEffect = warm;
+    SetHook(rig, handler.Handle(), &state);
+    const int32 before = Read(rig, warmHandler.Handle()).calls;
+    REQUIRE(rig.Tick());
+    CHECK(state.fired == 1);
+    CHECK(state.nestedDelivered);
+    CHECK(rig.IsActive(warm));
+    // 이번 tick 호출 하나 + warmup 호출(하나 이상)이다.
+    const int32 after = Read(rig, warmHandler.Handle()).calls;
+    CHECK(after >= before + 2);
+    CHECK(after <= before + 1 + LoadExportWarmupTicks);
+    SetHook(rig, handler.Handle(), nullptr);
+    REQUIRE(rig.Tick());
+    CHECK(Read(rig, warmHandler.Handle()).calls == after + 1);
+    Discard(rig, handler.Handle());
+    handler.Reset();
+    Discard(rig, warmHandler.Handle());
+    warmHandler.Reset();
+}
+
+// handler 안에서 World 정리가 일어나면 같은 비우기의 남은 호출은 부르지 않고 버린다(Info 로그 한
+// 줄 — 버린 수). 보관함은 전달 끝까지 살아 있다가 그때 호스트와 함께 없어지고, 뒤 tick·전달은
+// 무동작이다.
+TEST(PlumeExport_WorldCleanupInHandler) {
+    CookLoadRig rig;
+    REQUIRE(rig.StartAssets(false, false, false, true) && rig.StartWorld());
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    RootRef<PlumeFixtureExportHandler> handler = NewHandler(rig);
+    const ObjectHandle first = SpawnExport(rig, handler.Handle());
+    const ObjectHandle second = SpawnExport(rig, handler.Handle());
+    Settle(rig);
+    REQUIRE((rig.IsActive(first) && rig.IsActive(second)));
+    const int32 steady = Read(rig, handler.Handle()).calls;
+    REQUIRE(rig.Tick());
+    REQUIRE(Read(rig, handler.Handle()).calls == steady + 2);
+
+    HookState state;
+    state.rig = &rig;
+    state.cleanup = true;
+    SetHook(rig, handler.Handle(), &state);
+    const int32 before = Read(rig, handler.Handle()).calls;
+    CHECK(logs.Count(LogLevel::Info, DroppedInfo) == 0);
+    REQUIRE(rig.Tick());
+    // 첫 호출만 가고 둘째는 버린다.
+    CHECK(Read(rig, handler.Handle()).calls == before + 1);
+    CHECK(state.fired == 1);
+    CHECK(logs.Count(LogLevel::Info, DroppedInfo) == 1);
+    SetHook(rig, handler.Handle(), nullptr);
+    PlumeWorldSubsystem* subsystem = rig.world->GetSubsystem<PlumeWorldSubsystem>();
+    REQUIRE(subsystem != nullptr);
+    CHECK(subsystem->DeliverDeferredCalls().IsOk());
+    Frames(rig, SteadyFrames);
+    CHECK(Read(rig, handler.Handle()).calls == before + 1);
+    CHECK(logs.Count(LogLevel::Info, DroppedInfo) == 1);
+    Discard(rig, handler.Handle());
+    handler.Reset();
 }
 
 } // namespace rocks::plume_effect_export_test

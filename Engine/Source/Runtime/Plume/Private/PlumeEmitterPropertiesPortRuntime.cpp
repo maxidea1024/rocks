@@ -21,7 +21,7 @@ namespace rocks {
 
 namespace {
 
-namespace names = plume_emitter_properties_port;
+namespace properties_names = plume_emitter_properties_port;
 
 // VM bool 표현이다(5장 — 참 = 모든 비트, 거짓 = 0).
 constexpr int32 VmTrue = -1;
@@ -137,10 +137,11 @@ struct FunctionShape {
 };
 
 constexpr FunctionShape Functions[] = {
-    {names::GetLocalSpace, 0, names::LocalSpaceOutputs, &GetLocalSpaceRows},
-    {names::GetBounds, 0, names::BoundsOutputs, &GetBoundsRows},
-    {names::GetFixedBounds, 0, names::BoundsOutputs, &GetFixedBoundsRows},
-    {names::SetFixedBounds, names::SetFixedBoundsInputs, 0, &SetFixedBoundsRows},
+    {properties_names::GetLocalSpace, 0, properties_names::LocalSpaceOutputs, &GetLocalSpaceRows},
+    {properties_names::GetBounds, 0, properties_names::BoundsOutputs, &GetBoundsRows},
+    {properties_names::GetFixedBounds, 0, properties_names::BoundsOutputs, &GetFixedBoundsRows},
+    {properties_names::SetFixedBounds, properties_names::SetFixedBoundsInputs, 0,
+     &SetFixedBoundsRows},
 };
 
 } // namespace
@@ -160,7 +161,7 @@ Result<void> PlumeEmitterPropertiesPortRuntime::InitInstance(
         Log::Warning(LogPlume,
                      "Plume port {Class} of system {System} could not resolve emitter binding "
                      "{Mode} {Name}; its functions return defaults",
-                     names::Type, context.instance->SystemName(), ModeName(mode_),
+                     properties_names::Type, context.instance->SystemName(), ModeName(mode_),
                      emitterName_.View());
     } else {
         const usize slot = static_cast<usize>(state.slot);

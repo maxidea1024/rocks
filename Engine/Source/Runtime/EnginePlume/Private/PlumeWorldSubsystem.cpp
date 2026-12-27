@@ -135,13 +135,12 @@ void PlumeWorldSubsystem::Cleanup(World& world) noexcept {
     }
 }
 
-void PlumeWorldSubsystem::ReleaseHost() noexcept {
-    if (host_) {
-        // 끝나는 World의 handler에는 값을 보내지 않는다(PUD308 — UE flush는 부른다).
-        if (const usize dropped = host_->DeferredCalls().Discard(); dropped != 0) {
-            Log::Info(LogEnginePlume, "Plume dropped {Count} deferred port calls at world cleanup",
-                      dropped);
-        }
+void PlumeWorldSubsystem::ReleaseHost(usize taken) noexcept {
+    // 끝나는 World의 handler에는 값을 보내지 않는다(PUD308 — UE flush는 부른다).
+    const usize dropped = taken + (host_ ? host_->DeferredCalls().Discard() : 0);
+    if (dropped != 0) {
+        Log::Info(LogEnginePlume, "Plume dropped {Count} deferred port calls at world cleanup",
+                  dropped);
     }
 
     // 호스트를 먼저 없앤다: 남은 묶음의 이미터가 추정 기록에 Forget하고 공유 값의 compiled를 쓴다.
@@ -179,12 +178,7 @@ Result<void> PlumeWorldSubsystem::DeliverDeferredCalls() noexcept {
 
     delivering_ = false;
     if (cleanedUp_) {
-        if (dropped != 0) {
-            Log::Info(LogEnginePlume, "Plume dropped {Count} deferred port calls at world cleanup",
-                      dropped);
-        }
-
-        ReleaseHost();
+        ReleaseHost(dropped);
     }
 
     return Result<void>::Success();

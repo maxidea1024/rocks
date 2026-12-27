@@ -149,7 +149,14 @@ Result<ObjectHandle> EffectComponent::GetWorldObject(StringView name) const noex
 }
 
 bool EffectComponent::HasWorldObject(StringView name) const noexcept {
-    return !worldObjects_.IsEmpty() && FindWorldObject(name) != IndexNone;
+    // ResolveWorldObjects가 넣는 항목만 센다(선언이 있고 object 타입). 거절되는 항목까지 세면 같은
+    // 이름의 에셋 override가 World 값도 에셋 값도 없이 빠진다.
+    if (worldObjects_.IsEmpty() || FindWorldObject(name) == IndexNone) {
+        return false;
+    }
+
+    const PlumeSimUserParameter* declared = FindDeclared(name);
+    return declared != nullptr && declared->type == PlumeTypes::Object;
 }
 
 void EffectComponent::ResolveWorldObjects(Array<PlumeSimUserParameter>& resolved) const noexcept {

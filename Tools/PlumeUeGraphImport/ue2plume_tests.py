@@ -903,6 +903,9 @@ def test_export_port_mapping():
         entry({"GPUAllocationFixedSize": -1})["properties"]["gpuAllocationFixedSize"] == -1,
         fails({"CallbackHandlerParameter": export_binding("User.Handler", "/Script/Engine.StaticMesh")},
               "is not UObject"),
+        # 타입 칸의 ClassStructOrEnum이 dict가 아니면(손상된 원본) AttributeError가 아니라 ConvertError다.
+        fails({"CallbackHandlerParameter": {"_struct": "NiagaraUserParameterBinding", "Parameter": {
+            "name": "User.Handler", "type": {"ClassStructOrEnum": "Object"}}}}, "is not UObject"),
         fails({"CallbackHandlerParameter": {"_struct": "NiagaraVariable"}}, "not a NiagaraUserParameterBinding"),
         fails({"CallbackHandlerParameter": {"_struct": "NiagaraUserParameterBinding", "Extra": 1}},
               "not a NiagaraUserParameterBinding"),

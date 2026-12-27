@@ -28,13 +28,14 @@ class PlumeSystem;
 //   };
 // Sparks:
 //   class SparkCounter : Actor, IPlumeParticleCallbackHandler {
-//       fn ReceiveParticleData(data: Array<PlumeBasicParticleData>, system:
-//       SoftObjectRef<PlumeSystem>,
-//                              offset: Vec3d) { ... }
+//       fn ReceiveParticleData(data: Array<PlumeBasicParticleData>,
+//                              system: SoftObjectRef<PlumeSystem>, offset: Vec3d) { ... }
 //   }
 //
-// 스레드: World 게임 스레드에서 부른다(Plume 무리 tick 밖 — 효과 API를 불러도 된다). 수명: data는
-// 호출 동안만 유효하다.
+// 스레드: World 게임 스레드에서 부른다(Plume 무리 tick 밖 — 효과 API를 불러도 된다). 다만 효과
+// 컴포넌트의 활성(warmup 전달)·전진 API 끝에서 불릴 때는 그 컴포넌트가 아직 호출 중이다. 그
+// 컴포넌트를 다시 빌리면 Busy, 활성 중이면 인스턴스가 아직 없어 NotFound를 받을 수 있다.
+// 수명: data는 호출 동안만 유효하다.
 ROCKS_INTERFACE(ScriptType)
 class ROCKS_PLUME_API IPlumeParticleCallbackHandler {
     ROCKS_GENERATED_BODY()

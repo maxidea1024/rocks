@@ -516,7 +516,8 @@ def convert_export_port(props, where):
         name = "" if name == "None" else name
         kind = parameter.get("type")
         if kind is not None:
-            ref = kind.get("ClassStructOrEnum", {}).get("ref") if isinstance(kind, dict) else None
+            inner = kind.get("ClassStructOrEnum") if isinstance(kind, dict) else None
+            ref = inner.get("ref") if isinstance(inner, dict) else None
             if ref != UE_OBJECT_TYPE:
                 raise ConvertError(f"{where}.CallbackHandlerParameter: type {ref!r} is not UObject")
     mode = props.get("GPUAllocationMode", "ENDIExport_GPUAllocationMode::FixedSize")

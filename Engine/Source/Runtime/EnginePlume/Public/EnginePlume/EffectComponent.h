@@ -589,7 +589,8 @@ private:
     // worldObjects_의 같은 이름 항목 index다(없으면 IndexNone — EffectComponent.cpp, 이름 비교
     // 공유).
     usize FindWorldObject(StringView name) const noexcept;
-    // name에 World 값이 있는가다(객체 slot 맞추기가 덮지 않는다).
+    // name에 적용되는 World 값이 있는가다(항목이 있고 지금 선언이 object 타입 — 객체 slot 맞추기가
+    // 덮지 않는다). 거절되는 항목은 세지 않아 같은 이름의 에셋 override가 들어간다.
     bool HasWorldObject(StringView name) const noexcept;
     // World 항목을 선언에 맞춰 resolved 끝에 붙인다(공간 World — 맞지 않는 항목은 경고하고 뺀다).
     void ResolveWorldObjects(Array<PlumeSimUserParameter>& resolved) const noexcept;

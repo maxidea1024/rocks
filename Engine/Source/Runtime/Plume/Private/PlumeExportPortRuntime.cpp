@@ -32,7 +32,7 @@ namespace rocks {
 
 namespace {
 
-namespace names = plume_export_port;
+namespace export_names = plume_export_port;
 
 // VM bool 표현이다(5장 — 참 = 모든 비트, 거짓 = 0).
 constexpr int32 ExportVmTrue = -1;
@@ -203,7 +203,6 @@ PlumeExportPortRuntime::InitInstance(void* data,
                                      const PlumePortInstanceContext& context) const noexcept {
     PlumeExportInstanceData* state =
         ConstructAt<PlumeExportInstanceData>(data, detail::PlumeAllocator());
-    state->instance = context.instance;
     auto fail = [state](ErrorCode error) noexcept {
         DestroyAt(state);
         return Result<void>::Failure(error);
@@ -308,10 +307,10 @@ bool PlumeExportPortRuntime::TickInstancePostSimulate(void* data,
 
 Result<PlumeVmBoundExternal> PlumeExportPortRuntime::Bind(const PlumePortBindInfo& info,
                                                           void* data) const noexcept {
-    const bool known =
-        info.function == names::ExportParticleData || info.function == names::StoreParticleData;
+    const bool known = info.function == export_names::ExportParticleData ||
+                       info.function == export_names::StoreParticleData;
     if (data == nullptr || !known || info.functionVersion != 0 || !info.specifiers.IsEmpty() ||
-        info.inputCount != names::Inputs || info.outputCount != names::Outputs) {
+        info.inputCount != export_names::Inputs || info.outputCount != export_names::Outputs) {
         return Result<PlumeVmBoundExternal>::Failure(ErrorCode::NotFound);
     }
 

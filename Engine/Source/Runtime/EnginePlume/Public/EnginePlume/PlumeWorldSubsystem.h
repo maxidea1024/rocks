@@ -208,9 +208,10 @@ public:
                                                    usize emitter) const noexcept;
 
 private:
-    // 남은 미룬 호출을 버리고(Info 로그) 호스트·묶음 표·추정 기록을 놓는다(정리의 끝 —
-    // 전달 중이면 전달 끝에서 부른다).
-    void ReleaseHost() noexcept;
+    // 남은 미룬 호출을 버리고 호스트·묶음 표·추정 기록을 놓는다(정리의 끝 — 전달 중이면 전달
+    // 끝에서 부른다). taken은 전달이 꺼냈다가 부르지 못한 수다. 버린 수의 합이 0이 아니면 Info 로그
+    // 하나를 남긴다.
+    void ReleaseHost(usize taken = 0) noexcept;
 
     // 공유 값 하나의 이미터 할당 추정이다(8.22.4절 — 실행 중 바뀌므로 공유 값 밖).
     struct EstimateRecord {
