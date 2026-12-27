@@ -855,9 +855,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             ProfileAtlasTypeCount + VoxelizeTypeCount + LightShaftTypeCount +
             VolumetricFogVoxelizeTypeCount + VolumetricCloudTypeCount + expected.fsrCombinations +
             expected.superResolutionCombinations + expected.radiaCombinations +
-            expected.rayTracingCombinations + expected.distanceFieldCombinations + expected.polyteCombinations +
-            SkyCloudComposeTypeCount + EditorPickTypeCount + DebugPrintTypeCount +
-            DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
+            expected.rayTracingCombinations + expected.distanceFieldCombinations +
+            expected.polyteCombinations + SkyCloudComposeTypeCount + EditorPickTypeCount +
+            DebugPrintTypeCount + DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
             ConvolutionBloomTypeCount + CustomStencilCopyTypeCount + MotionVectorOffsetTypeCount +
             expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
             expected.illuminanceMeterStampCombinations;
