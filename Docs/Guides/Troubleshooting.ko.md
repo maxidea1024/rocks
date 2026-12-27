@@ -78,6 +78,8 @@
 | 빌드가 `worker.log`를 다른 프로세스가 쓴다며 멈춘다 | 7.7 |
 | 데모는 되는데 다른 프로젝트 쿠킹이 D3D11 셰이더에서 실패한다 | 7.8 |
 | 에디터 화면에서 에셋 이름이 비어 나온다 | 7.9 |
+| 증분 빌드인데 거의 전부 다시 컴파일된다 | 7.10 |
+| 빌드가 시작하자마자 도구 DLL을 쓸 수 없다며 멈춘다 | 7.11 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -467,6 +469,19 @@
 - **확인한 방법:** `EditorAudio_ControlPatchEditorFollowsParameters` 시험이 제목을 비교해 찾았다. 고친 뒤 통과한다.
 - **고침:** 이름은 `AssetIndex::FindById`로 찾은 경로의 마지막 부분을 쓴다. 오디오 에디터는 `ReadAssetName`(`EditorAudio/Private/EditorAssetName.h`)을 쓴다.
 - **스펙:** [오디오 3.65.4절](../Design/AudioSystem/03-Design/03.65-Au13SyncProfilesAndCurves.ko.md)
+
+### 7.10 증분 빌드인데 거의 전부 다시 컴파일된다
+
+- **조건:** 두 타깃을 같은 `NativeOutput` 폴더로 번갈아 빌드한다. 타깃 매크로(`ROCKS_WITH_EDITOR` 등)의 값이 서로 다를 때만 생긴다.
+- **원인:** 오브젝트 경로와 `native-cache.json`의 작업 이름에 타깃이 들어 있지 않다. 한 타깃이 다른 타깃의 오브젝트를 덮어쓰므로, 다음에 빌드하는 타깃은 명령줄이 다르다고 보고 모두 다시 컴파일한다. EngineTests와 Commandlet은 `ROCKS_WITH_EDITOR=0`이고 EditorTests는 1이다.
+- **고침:** 매크로가 다른 타깃에는 폴더를 따로 준다(예: `-p:NativeOutput=out/acm2`와 `-p:NativeOutput=out/acm2-editor`). EngineTests와 Commandlet은 한 폴더를 같이 써도 된다.
+- **확인한 방법:** 마지막 `Native build:` 줄의 `executed`를 본다. 시험 파일 둘을 고친 뒤의 증분이 두 타깃 모두 `executed=3`이었다. 처음부터 빌드하면 12,000이 넘는다.
+
+### 7.11 빌드가 시작하자마자 도구 DLL을 쓸 수 없다며 멈춘다
+
+- **증상:** `Building the Rocks tools failed`와 함께 `CS2012: Cannot open '…/Rocks.Tooling.Checks.dll' for writing`이나 `MSB3027: Could not copy '…/Rocks.MetaCompiler.dll'`.
+- **원인:** 빌드는 먼저 `out/dotnet`에 C# 도구를 빌드한다. 같은 worktree에서 도구 프로젝트를 빌드하거나 `--plan-only`를 돌리고 있으면 그 DLL이 잡혀 있다. 출력 폴더(`NativeOutput`)를 나눠도 도구는 같은 자리를 쓴다.
+- **고침:** 나란히 돌리던 검사를 멈추고 빌드를 다시 시작한다. 검사는 빌드 로그에 `Rocks metadata`나 `Native build:` 줄이 나온 뒤에 시작한다.
 
 ## 3. 항목을 더하는 방법
 
