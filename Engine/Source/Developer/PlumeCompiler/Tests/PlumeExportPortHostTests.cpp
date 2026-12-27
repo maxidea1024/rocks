@@ -4,11 +4,14 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
+#include <Core/Optional.h>
+#include <Core/Math/RandomStream.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectRegistry.h>
 #include <Plume/ExportPort.h>
 #include <Plume/ExportPort.generated.h>
+#include <Plume/PlumeBatchTickArgs.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeInstanceSimSettings.h>
 #include <Plume/PlumeModule.h>
@@ -17,7 +20,10 @@
 #include <Plume/PlumePortDeferredCall.h>
 #include <Plume/PlumePortDeferredCalls.h>
 #include <Plume/PlumePortRuntimeSource.h>
+#include <Plume/PlumeSimSeeds.h>
 #include <Plume/PlumeSimUserParameter.h>
+#include <Plume/PlumeSystemBatch.h>
+#include <Plume/PlumeSystemSimSettings.h>
 #include <Plume/PlumeTypeId.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeTestFixtures/PlumeFixtureExportHandler.h>
@@ -245,8 +251,9 @@ struct ExportDecls {
 
 // 컴파일 → 쓰기 → 읽기 결과와 호스트다(실행 객체는 이 값보다 먼저 만든다 — 묶음보다 오래 산다).
 struct ExportRun {
-    ExportRun(PortScriptEnv& env, ExportScene& scene, const ExportDecls& decls) noexcept
-        : bytes(env.allocator), host(RuntimeRun::HostSettings({})) {
+    ExportRun(PortScriptEnv& env, ExportScene& scene, const ExportDecls& decls,
+              Optional<float> fixedTick = Optional<float>()) noexcept
+        : bytes(env.allocator), host(RuntimeRun::HostSettings({})), fixed(fixedTick) {
         const PlumeCompiledSystem compiled = scene.Compile(decls.View());
         Need(static_cast<bool>(WritePlumeCompiledSystemData(compiled, bytes)),
              "export port host write failed");
@@ -255,22 +262,48 @@ struct ExportRun {
         Need(data.portSources.Size() <= RuntimeMaxSources, "export port host has too many sources");
         table.count = data.portSources.Size();
         users[0] = {UserHandler, PlumeTypes::Object, {}, {}};
+        auto added = host.AddSystem(Settings(nullptr));
+        Need(static_cast<bool>(added), "export port host batch failed");
+        batch = added.Value();
+    }
+
+    // 묶음 설정이다(calls는 호스트 없는 묶음의 보관함 — 호스트 AddSystem은 거절한다).
+    PlumeSystemSimSettings Settings(PlumePortDeferredCalls* calls) noexcept {
         PlumeSystemSimSettings settings;
         settings.compiled = &data;
         settings.randomSeed = RuntimeSystemSeed;
         settings.emitters = Span<const PlumeEmitterSimSettings>(&emitterSettings, 1);
         settings.ports = table.View();
         settings.userParameters = Span<const PlumeSimUserParameter>(users, UserValueCount);
-        auto added = host.AddSystem(settings);
-        Need(static_cast<bool>(added), "export port host batch failed");
-        batch = added.Value();
+        settings.fixedTick = fixed;
+        settings.deferredCalls = calls;
+        return settings;
     }
 
-    PlumeSystemInstance* Add(const PlumePortRuntime* port, AssetId system) noexcept {
+    // 인스턴스 설정이다. handler가 빈 handle이 아니면 User.H 처음 값(World)이고, warmupTicks >
+    // 0이면 RuntimeDelta로 warmup한다.
+    PlumeInstanceSimSettings InstanceSettings(const PlumePortRuntime*& port, AssetId system,
+                                              ObjectHandle handler, int32 warmupTicks) noexcept {
+        initial[0] = {UserHandler, PlumeTypes::Object, {}, handler, PlumeObjectSpace::World};
         PlumeInstanceSimSettings settings;
         settings.userPorts = Span<const PlumePortRuntime* const>(&port, 1);
         settings.systemAsset = system;
-        auto added = batch->AddInstance(settings);
+        if (!handler.IsNull()) {
+            settings.userValues = Span<const PlumeSimUserParameter>(initial, UserValueCount);
+        }
+
+        if (warmupTicks > 0) {
+            settings.warmupTickCount = warmupTicks;
+            settings.warmupTickDelta = RuntimeDelta;
+        }
+
+        return settings;
+    }
+
+    PlumeSystemInstance* Add(const PlumePortRuntime* port, AssetId system,
+                             ObjectHandle handler = ObjectHandle{},
+                             int32 warmupTicks = 0) noexcept {
+        auto added = batch->AddInstance(InstanceSettings(port, system, handler, warmupTicks));
         Need(static_cast<bool>(added), "export port host AddInstance failed");
         return added.Value();
     }
@@ -284,7 +317,9 @@ struct ExportRun {
     PlumeEmitterSimSettings emitterSettings;
     RuntimeTable table;
     PlumeSimUserParameter users[UserValueCount];
+    PlumeSimUserParameter initial[UserValueCount];
     PlumeSimulationHost host;
+    Optional<float> fixed;
     PlumeSystemBatch* batch = nullptr;
 };
 
@@ -480,6 +515,175 @@ TEST(PlumeExportPort_HostAssetHandler) {
         CHECK(run.host.DeferredCalls().Count() == 0);
         CHECK(logs.Count(LogLevel::Warning, AssetHandlerTemplate) == 2);
         CHECK(Record(env, handler.Handle()).calls == 1);
+    }
+
+    DiscardObject(env, handler.Handle());
+    handler.Reset();
+    DiscardObject(env, port.root.Handle());
+    port.root.Reset();
+}
+
+// 무리 tick 밖에서 도는 시뮬레이션도 호스트 보관함에 넣는다: World 처음 값의 warmup(값이 warmup
+// 앞에 들어간다), 전진(잠시 solo 묶음 — 지운 묶음의 호출이 남음), solo ManualTick, RemoveInstance
+// 뒤에도 넣은 호출은 남는다(인스턴스를 가리키지 않음).
+TEST(PlumeExportPort_HostDeferredPaths) {
+    PortScriptEnv env;
+    REQUIRE(RegisterPlumeTypes(env.modules).IsOk());
+    REQUIRE(RegisterPlumeTestFixturesTypes(env.modules).IsOk());
+    ExportObject port = MakeExport(env);
+    RootRef<PlumeFixtureExportHandler> handler = MakeHandler(env);
+    constexpr int32 AdvanceTicks = 2;
+    {
+        ExportScene scene(env);
+        const ExportDecls decls(env);
+        ExportRun run(env, scene, decls);
+        PlumeSystemInstance* instance = run.Add(port.runtime.Get(), SystemAsset(FirstAssetLow),
+                                                handler.Handle(), RuntimeWarmupTicks);
+        CHECK(instance->Users().GetObjectSpace(UserHandler).Value() == World);
+        CHECK(run.host.DeferredCalls().Count() == static_cast<usize>(RuntimeWarmupTicks));
+        CHECK(Deliver(env, run.host) == static_cast<usize>(RuntimeWarmupTicks));
+        CHECK(Record(env, handler.Handle()).calls == RuntimeWarmupTicks);
+
+        REQUIRE(run.host.AdvanceSimulation(*instance, AdvanceTicks, RuntimeDelta).IsOk());
+        CHECK(run.host.DeferredCalls().Count() == static_cast<usize>(AdvanceTicks));
+        CHECK(Deliver(env, run.host) == static_cast<usize>(AdvanceTicks));
+
+        REQUIRE(run.host.SetSolo(*instance, true).IsOk());
+        REQUIRE(run.host.ManualTick(*instance, RuntimeDelta).IsOk());
+        REQUIRE(run.host.SetSolo(*instance, false).IsOk());
+        CHECK(run.host.DeferredCalls().Count() == 1);
+        CHECK(Deliver(env, run.host) == 1);
+
+        run.Tick();
+        REQUIRE(run.batch->RemoveInstance(instance).IsOk());
+        CHECK(run.host.DeferredCalls().Count() == 1);
+        CHECK(Deliver(env, run.host) == 1);
+        CHECK(Record(env, handler.Handle()).calls == RuntimeWarmupTicks + AdvanceTicks + 2);
+        CHECK(Record(env, handler.Handle()).lastSystem == SystemAsset(FirstAssetLow));
+    }
+
+    DiscardObject(env, handler.Handle());
+    handler.Reset();
+    DiscardObject(env, port.root.Handle());
+    port.root.Reset();
+}
+
+// 일시정지 인스턴스는 앞·뒤 tick이 돌지 않아 호출이 없고, 풀면 다시 넣는다.
+TEST(PlumeExportPort_HostPaused) {
+    PortScriptEnv env;
+    REQUIRE(RegisterPlumeTypes(env.modules).IsOk());
+    REQUIRE(RegisterPlumeTestFixturesTypes(env.modules).IsOk());
+    ExportObject port = MakeExport(env);
+    RootRef<PlumeFixtureExportHandler> handler = MakeHandler(env);
+    {
+        ExportScene scene(env);
+        const ExportDecls decls(env);
+        ExportRun run(env, scene, decls);
+        PlumeSystemInstance* instance =
+            run.Add(port.runtime.Get(), SystemAsset(FirstAssetLow), handler.Handle());
+        run.Tick();
+        CHECK(Deliver(env, run.host) == 1);
+        REQUIRE(instance->SetPaused(true).IsOk());
+        for (int32 frame = 0; frame < HostFrames; ++frame) {
+            run.Tick();
+            CHECK(run.host.DeferredCalls().Count() == 0);
+        }
+
+        REQUIRE(instance->SetPaused(false).IsOk());
+        run.Tick();
+        CHECK(Deliver(env, run.host) == 1);
+        CHECK(Record(env, handler.Handle()).calls == 2);
+    }
+
+    DiscardObject(env, handler.Handle());
+    handler.Reset();
+    DiscardObject(env, port.root.Handle());
+    port.root.Reset();
+}
+
+// 고정 틱 substep마다 뒤 tick이 호출 하나를 넣는다(앞 step 값이 남는다).
+TEST(PlumeExportPort_HostFixedTick) {
+    PortScriptEnv env;
+    REQUIRE(RegisterPlumeTypes(env.modules).IsOk());
+    REQUIRE(RegisterPlumeTestFixturesTypes(env.modules).IsOk());
+    ExportObject port = MakeExport(env);
+    RootRef<PlumeFixtureExportHandler> handler = MakeHandler(env);
+    constexpr float HalfStep = RuntimeDelta / 2.0f;
+    constexpr usize StepsPerTick = 2;
+    {
+        ExportScene scene(env);
+        const ExportDecls decls(env);
+        ExportRun run(env, scene, decls, Optional<float>(HalfStep));
+        (void)run.Add(port.runtime.Get(), SystemAsset(FirstAssetLow), handler.Handle());
+        run.Tick();
+        CHECK(run.host.DeferredCalls().Count() == StepsPerTick);
+        CHECK(Deliver(env, run.host) == StepsPerTick);
+    }
+
+    DiscardObject(env, handler.Handle());
+    handler.Reset();
+    DiscardObject(env, port.root.Handle());
+    port.root.Reset();
+}
+
+// 호스트 없는 묶음: 설정 deferredCalls가 있으면 그것, 없으면 묶음 자신의 보관함이다. 호스트
+// AddSystem은 deferredCalls를 거절한다. 처음 값·선언 공간 규칙(World는 object 타입 처음 값만).
+TEST(PlumeExportPort_HostlessBatch) {
+    PortScriptEnv env;
+    REQUIRE(RegisterPlumeTypes(env.modules).IsOk());
+    REQUIRE(RegisterPlumeTestFixturesTypes(env.modules).IsOk());
+    ExportObject port = MakeExport(env);
+    RootRef<PlumeFixtureExportHandler> handler = MakeHandler(env);
+    {
+        ExportScene scene(env);
+        const ExportDecls decls(env);
+        ExportRun run(env, scene, decls);
+        PlumePortDeferredCalls external;
+        auto rejected = run.host.AddSystem(run.Settings(&external));
+        CHECK((!rejected && rejected.Error() == ErrorCode::InvalidArgument));
+
+        PlumeBatchTickArgs args;
+        args.deltaTime = args.worldDeltaTime = RuntimeDelta;
+        // 인스턴스가 stream을 가리키므로 묶음보다 먼저 만든다.
+        RandomStream stream(RuntimeHostSeed, PlumeHostRandomStream);
+        const PlumePortRuntime* runtime = port.runtime.Get();
+        {
+            auto batch = PlumeSystemBatch::Create(run.Settings(&external));
+            REQUIRE(static_cast<bool>(batch));
+            CHECK(&batch.Value()->DeferredCalls() == &external);
+            REQUIRE(static_cast<bool>(batch.Value()->AddInstance(
+                run.InstanceSettings(runtime, SystemAsset(FirstAssetLow), handler.Handle(), 0),
+                stream)));
+            REQUIRE(batch.Value()->Tick(args).IsOk());
+            CHECK(external.Count() == 1);
+        }
+
+        // 묶음이 없어져도 설정 보관함의 호출은 남는다.
+        CHECK(external.Count() == 1);
+        {
+            auto batch = PlumeSystemBatch::Create(run.Settings(nullptr));
+            REQUIRE(static_cast<bool>(batch));
+            REQUIRE(static_cast<bool>(batch.Value()->AddInstance(
+                run.InstanceSettings(runtime, SystemAsset(FirstAssetLow), handler.Handle(), 0),
+                stream)));
+            REQUIRE(batch.Value()->Tick(args).IsOk());
+            CHECK(batch.Value()->DeferredCalls().Count() == 1);
+            CHECK(external.Count() == 1);
+            // 처음 값 World는 object 타입만이다(DataPort User.EX에 World면 InvalidArgument).
+            PlumeInstanceSimSettings wrong =
+                run.InstanceSettings(runtime, SystemAsset(FirstAssetLow), handler.Handle(), 0);
+            const PlumeSimUserParameter portWorld[] = {
+                {UserExport, ExportTypeId(), {}, {}, PlumeObjectSpace::World}};
+            wrong.userValues = Span<const PlumeSimUserParameter>(portWorld);
+            auto refused = batch.Value()->AddInstance(wrong, stream);
+            CHECK((!refused && refused.Error() == ErrorCode::InvalidArgument));
+        }
+
+        // 선언(기본 객체)은 Asset만이다.
+        run.users[0].space = PlumeObjectSpace::World;
+        auto worldDefault = run.host.AddSystem(run.Settings(nullptr));
+        CHECK((!worldDefault && worldDefault.Error() == ErrorCode::InvalidArgument));
+        run.users[0].space = PlumeObjectSpace::Asset;
     }
 
     DiscardObject(env, handler.Handle());
