@@ -9,6 +9,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <IkRig/IkHierarchyInput.h>
+#include <IkRig/IkRigBinding.h>
 #include <PoseRetarget/RetargetBindInput.h>
 #include <PoseRetarget/RetargetBindIssue.h>
 #include <PoseRetarget/RetargetChainPair.h>
@@ -67,6 +68,11 @@ public:
         return issues_.View();
     }
 
+    // step이 대상 메시에 연결한 IK rig다. 같은 rig는 하나다.
+    Span<const SharedPtr<const IkRigBinding>> IkRigs() const noexcept {
+        return ikRigs_.View();
+    }
+
 private:
     friend ROCKS_POSERETARGET_API Result<SharedPtr<const RetargetBinding>>
     BindRetarget(SharedPtr<const RetargetTemplate> retarget, const RetargetBindInput& input,
@@ -75,7 +81,7 @@ private:
     Result<void> Build(const RetargetBindInput& input, Allocator& allocator) noexcept;
     Result<void> PairChains() noexcept;
     Result<void> CheckSharedBones(Allocator& allocator) noexcept;
-    Result<void> BindSteps(const IkHierarchyInput& targetMesh, Allocator& allocator) noexcept;
+    Result<void> BindSteps(const RetargetBindInput& input, Allocator& allocator) noexcept;
 
     SharedPtr<const RetargetTemplate> retarget_;
     // 연결한 step이 아래 둘을 가리킨다.
@@ -84,6 +90,7 @@ private:
     Array<RetargetChainPair> pairs_;
     Array<Step> steps_;
     Array<RetargetBindIssue> issues_;
+    Array<SharedPtr<const IkRigBinding>> ikRigs_;
     Vec3d pelvisScale_ = Vec3d::One();
 };
 

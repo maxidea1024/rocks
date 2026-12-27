@@ -214,6 +214,75 @@ TEST(IkHierarchy_RejectsWrongInput) {
     CHECK(hierarchy.BoneCount() == 8 && hierarchy.ParentIndex(3) == 1);
 }
 
+TEST(IkHierarchy_ComparesWithTheInput) {
+    BranchedRig rig;
+    REQUIRE(rig.Finish());
+    IkHierarchyInput input;
+    input.names = rig.boneNames.View();
+    input.parents = rig.parents.View();
+    input.referenceLocal = rig.local.View();
+    input.rawBoneCount = 7;
+    const IkHierarchy& hierarchy = rig.hierarchy;
+    CHECK(hierarchy.Matches(input));
+    IkHierarchy same(rig.allocator);
+    // 배열의 길이나 가상 본의 수가 다르다.
+    for (uint32 field = 0; field < 4; ++field) {
+        IkHierarchyInput wrong = input;
+        wrong.names = field == 0 ? input.names.Left(7) : input.names;
+        wrong.parents = field == 1 ? input.parents.Left(7) : input.parents;
+        wrong.referenceLocal = field == 2 ? input.referenceLocal.Left(7) : input.referenceLocal;
+        wrong.rawBoneCount = field == 3 ? 8 : 7;
+        CHECK(!hierarchy.Matches(wrong));
+        if (field == 3) {
+            REQUIRE(same.Build(wrong));
+            CHECK(!hierarchy.HasSameBones(same));
+        }
+    }
+
+    // 기준 pose는 Matches만 본다. 루트와 다른 본, 세 가지 값을 하나씩 바꾼다.
+    for (const uint32 bone : {0u, 5u}) {
+        const Transform3f kept = rig.local[bone];
+        for (uint32 part = 0; part < 3; ++part) {
+            Transform3f& local = rig.local[bone];
+            if (part == 0) {
+                local.translation.x += 1.0f;
+            } else if (part == 1) {
+                local.rotation = local.rotation.Conjugate();
+            } else {
+                local.scale.z *= 2.0f;
+            }
+
+            CHECK(!hierarchy.Matches(input));
+            REQUIRE(same.Build(input));
+            CHECK(hierarchy.HasSameBones(same) && same.Matches(input));
+            local = kept;
+        }
+    }
+
+    // 이름과 부모는 둘 다 본다. 부모가 달라도 본의 수는 같다.
+    const Name name = rig.boneNames[6];
+    rig.boneNames[6] = rig.boneNames[5];
+    CHECK(!hierarchy.Matches(input));
+    REQUIRE(same.Build(input));
+    CHECK(!hierarchy.HasSameBones(same));
+    rig.boneNames[6] = name;
+    rig.parents[7] = 6;
+    CHECK(!hierarchy.Matches(input));
+    REQUIRE(same.Build(input));
+    CHECK(!hierarchy.HasSameBones(same));
+    rig.parents[7] = 5;
+    CHECK(hierarchy.Matches(input));
+
+    // 본이 적은 것과도 견준다.
+    IkHierarchyInput fewer = input;
+    fewer.names = input.names.Left(7);
+    fewer.parents = input.parents.Left(7);
+    fewer.referenceLocal = input.referenceLocal.Left(7);
+    CHECK(!hierarchy.Matches(fewer));
+    REQUIRE(same.Build(fewer));
+    CHECK(!hierarchy.HasSameBones(same) && !same.HasSameBones(hierarchy));
+}
+
 TEST(IkHierarchy_KeepsTheOldContentWithoutMemory) {
     BranchedRig rig;
     REQUIRE(rig.Finish());

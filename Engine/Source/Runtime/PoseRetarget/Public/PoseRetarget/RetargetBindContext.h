@@ -4,16 +4,21 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <IkRig/IkHierarchyInput.h>
+#include <IkRig/IkRigBinding.h>
+#include <IkRig/IkRigTemplate.h>
 #include <PoseRetarget/RetargetBindIssue.h>
 #include <PoseRetarget/RetargetChainPair.h>
 #include <PoseRetarget/RetargetSide.h>
 #include <PoseRetarget/RetargetSkeleton.h>
 
 namespace rocks {
+
+class RetargetBinding;
 
 // step을 메시 짝에 연결할 때 보는 것이다. 두 뼈대는 연결한 step보다 오래 살므로 step이 가리켜도
 // 된다.
@@ -29,12 +34,16 @@ public:
         uint32 step = 0;
         // 앞의 step이 놓은 대상의 골반이다.
         Optional<uint32> placedPelvis = {};
+        // 이미 만든 연결이다(RetargetBindInput).
+        Span<const SharedPtr<const RetargetBinding>> siblings = {};
     };
 
-    RetargetBindContext(const Input& input, Array<RetargetBindIssue>& issues) noexcept
+    // issues와 ikRigs는 지금 만드는 연결의 것이다.
+    RetargetBindContext(const Input& input, Array<RetargetBindIssue>& issues,
+                        Array<SharedPtr<const IkRigBinding>>& ikRigs) noexcept
         : source_(input.source), target_(input.target), targetMesh_(input.targetMesh),
           pairs_(input.pairs), step_(input.step), issues_(issues), firstIssue_(issues.Size()),
-          placedPelvis_(input.placedPelvis) {
+          siblings_(input.siblings), ikRigs_(ikRigs), placedPelvis_(input.placedPelvis) {
     }
 
     const RetargetSkeleton& Source() const noexcept {
@@ -55,6 +64,12 @@ public:
     Span<const RetargetChainPair> ChainPairs() const noexcept {
         return pairs_;
     }
+
+    // rig를 대상 메시에 연결한다. 같은 rig를 이미 연결했으면 그것이다. 이 연결에서 앞의 step이
+    // 했거나, 같은 메시의 다른 연결이 했을 수 있다. rig는 비어 있지 않아야 한다. 오류:
+    // BindIkRig의 것.
+    Result<SharedPtr<const IkRigBinding>>
+    ShareIkRig(const SharedPtr<const IkRigTemplate>& rig) noexcept;
 
     // 쓰지 못한 것을 적는다. 메모리가 모자라면 Finish가 알린다.
     void Report(RetargetBindIssue::Kind kind, Name name = {},
@@ -110,6 +125,8 @@ private:
     Array<RetargetBindIssue>& issues_;
     // issues_에서 이 step의 첫 까닭의 자리다.
     usize firstIssue_;
+    Span<const SharedPtr<const RetargetBinding>> siblings_;
+    Array<SharedPtr<const IkRigBinding>>& ikRigs_;
     Optional<Vec3d> pelvisScale_;
     Optional<uint32> placedPelvis_;
     bool isOutOfMemory_ = false;

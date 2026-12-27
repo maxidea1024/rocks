@@ -11,6 +11,17 @@ bool IsFiniteIkTransform(const Transform3f& transform) noexcept {
            transform.scale.IsFinite();
 }
 
+// parent는 부모의 component 변환이다. 루트면 nullptr이다.
+Transform3d ReferenceComponentOf(const Transform3f& local, const Transform3d* parent) noexcept {
+    return parent == nullptr ? local.ToTransform3d()
+                             : Transform3d::MultiplyDiscardShear(local.ToTransform3d(), *parent);
+}
+
+bool IsSameTransform(const Transform3d& left, const Transform3d& right) noexcept {
+    return left.rotation == right.rotation && left.translation == right.translation &&
+           left.scale == right.scale;
+}
+
 } // namespace
 
 IkHierarchy::IkHierarchy(Allocator& allocator) noexcept
@@ -61,11 +72,9 @@ Result<void> IkHierarchy::Build(const IkHierarchyInput& input) noexcept {
 
     for (usize bone = 0; bone < count; ++bone) {
         const int32 parent = input.parents[bone];
-        const Transform3d local = input.referenceLocal[bone].ToTransform3d();
-        next.referenceComponent_[bone] =
-            parent < 0 ? local
-                       : Transform3d::MultiplyDiscardShear(
-                             local, next.referenceComponent_[static_cast<usize>(parent)]);
+        next.referenceComponent_[bone] = ReferenceComponentOf(
+            input.referenceLocal[bone],
+            parent < 0 ? nullptr : &next.referenceComponent_[static_cast<usize>(parent)]);
         next.branchSize_[bone] = 1;
     }
 
@@ -94,6 +103,44 @@ Result<void> IkHierarchy::Build(const IkHierarchyInput& input) noexcept {
 
     *this = Move(next);
     return Result<void>::Success();
+}
+
+bool IkHierarchy::Matches(const IkHierarchyInput& input) const noexcept {
+    const usize count = parents_.Size();
+    if (input.names.Size() != count || input.parents.Size() != count ||
+        input.referenceLocal.Size() != count || input.rawBoneCount != rawBoneCount_) {
+        return false;
+    }
+
+    for (usize bone = 0; bone < count; ++bone) {
+        const int32 parent = parents_[bone];
+        if (input.names[bone] != names_[bone] || input.parents[bone] != parent) {
+            return false;
+        }
+
+        const Transform3d component = ReferenceComponentOf(
+            input.referenceLocal[bone],
+            parent < 0 ? nullptr : &referenceComponent_[static_cast<usize>(parent)]);
+        if (!IsSameTransform(component, referenceComponent_[bone])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool IkHierarchy::HasSameBones(const IkHierarchy& other) const noexcept {
+    if (parents_.Size() != other.parents_.Size() || rawBoneCount_ != other.rawBoneCount_) {
+        return false;
+    }
+
+    for (usize bone = 0; bone < parents_.Size(); ++bone) {
+        if (names_[bone] != other.names_[bone] || parents_[bone] != other.parents_[bone]) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 int32 IkHierarchy::FindBone(Name name) const noexcept {

@@ -36,6 +36,8 @@ public:
     // profile의 parent를 먼 것부터 켜고 profile을 켠다. 이미 켠 것은 다시 켜지 않는다.
     Result<void> Activate(uint32 profile) noexcept;
     Result<void> ActivateDefaults() noexcept;
+    // 전에 Active()로 받은 것을 그 차례대로 켠다. parent는 다시 보지 않는다. 비어 있을 때만 부른다.
+    Result<void> Restore(Span<const uint32> active) noexcept;
 
     // 켠 프로필의 번호다.
     Span<const uint32> Active() const noexcept {

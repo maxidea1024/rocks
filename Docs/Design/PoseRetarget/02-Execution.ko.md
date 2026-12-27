@@ -5,8 +5,8 @@
 | 층 | 만드는 때 | 담는 것 | 스레드 |
 |---|---|---|---|
 | `PoseRetarget` | 편집, 로드 | 적은 값 | 에셋 스레드 |
-| `RetargetTemplate` | 에셋과 프로필마다 | 두 rig의 사본, 리타깃 pose, 사슬의 짝, 켜진 step(연결 전) | 불변 |
-| `RetargetBinding` | (원본 메시, 대상 메시)마다 | 두 뼈대, 푼 리타깃 pose, 푼 사슬, 연결한 step, 쉬는 까닭 | 불변 |
+| `RetargetTemplate` | 에셋과 켠 프로필의 조합마다 | 두 rig의 사본, 리타깃 pose, 사슬의 짝, 켜진 step(연결 전) | 불변 |
+| `RetargetBinding` | 위의 사본과 (원본 메시, 대상 메시)마다 | 두 뼈대, 푼 리타깃 pose, 푼 사슬, 연결한 step, 쉬는 까닭 | 불변 |
 | `RetargetRunner` | 캐릭터마다 | 대상 pose, 목표, step의 작업 메모리와 기억 | 한 번에 한 스레드 |
 
 RTG4까지는 모듈의 시험이 `RetargetTemplate`을 코드로 채운다. step의 클래스는 모듈 안에 있어, 바깥에서는 에셋의 정의로만 만든다(RTG4).
@@ -79,6 +79,10 @@ public:
     // 여러 캐릭터가 함께 쓰므로 자기 상태를 바꾸지 않는다. 기억은 work에 둔다.
     // 옮기지 못한 본이 있으면 거짓이다.
     virtual bool Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept = 0;
+    // 기억이 있는 step만 만든다. 프로필을 바꿀 때 앞 연결의 기억을 잇는다(5.2절).
+    virtual const void* MemoryKind() const noexcept;
+    virtual void CarryMemory(const RetargetStep& before, RetargetStepWork& beforeWork,
+                             RetargetStepWork& work) const noexcept;
 };
 ```
 

@@ -1,6 +1,25 @@
+#include <Core/Move.h>
 #include <PoseRetarget/RetargetBindContext.h>
+#include <PoseRetarget/RetargetBinding.h>
 
 namespace rocks {
+
+namespace {
+
+// rig를 mesh에 연결한 것이 rigs에 있으면 그것이고, 없으면 nullptr이다.
+const SharedPtr<const IkRigBinding>* FindIkRig(Span<const SharedPtr<const IkRigBinding>> rigs,
+                                               const IkRigTemplate& rig,
+                                               const IkHierarchyInput& mesh) noexcept {
+    for (const SharedPtr<const IkRigBinding>& bound : rigs) {
+        if (&bound->Template() == &rig && bound->Hierarchy().Matches(mesh)) {
+            return &bound;
+        }
+    }
+
+    return nullptr;
+}
+
+} // namespace
 
 const char* DescribeRetargetBindIssue(RetargetBindIssue::Kind kind) noexcept {
     switch (kind) {
@@ -45,6 +64,32 @@ const char* DescribeRetargetBindIssue(RetargetBindIssue::Kind kind) noexcept {
     }
 
     return "";
+}
+
+Result<SharedPtr<const IkRigBinding>>
+RetargetBindContext::ShareIkRig(const SharedPtr<const IkRigTemplate>& rig) noexcept {
+    using Made = Result<SharedPtr<const IkRigBinding>>;
+    if (const auto* const found = FindIkRig(ikRigs_.View(), *rig, targetMesh_); found != nullptr) {
+        return Made::Success(SharedPtr<const IkRigBinding>(*found));
+    }
+
+    const SharedPtr<const IkRigBinding>* shared = nullptr;
+    for (const SharedPtr<const RetargetBinding>& sibling : siblings_) {
+        shared = shared != nullptr ? shared : FindIkRig(sibling->IkRigs(), *rig, targetMesh_);
+    }
+
+    auto bound = shared != nullptr ? Made::Success(SharedPtr<const IkRigBinding>(*shared))
+                                   : BindIkRig(SharedPtr<const IkRigTemplate>(rig), targetMesh_,
+                                               ikRigs_.GetAllocator());
+    if (!bound) {
+        return bound;
+    }
+
+    if (auto added = ikRigs_.TryPushBack(bound.Value()); !added) {
+        return Made::Failure(added.Error());
+    }
+
+    return bound;
 }
 
 void RetargetBindContext::Report(RetargetBindIssue::Kind kind, Name name,

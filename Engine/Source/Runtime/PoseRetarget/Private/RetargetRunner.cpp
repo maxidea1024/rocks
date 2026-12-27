@@ -1,3 +1,5 @@
+#include "StepMemory.h"
+
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -32,6 +34,11 @@ double ReadTime(double deltaSeconds, RetargetResult& result) noexcept {
     return deltaSeconds;
 }
 
+bool HaveSameMeshes(const RetargetBinding& left, const RetargetBinding& right) noexcept {
+    return left.Source().Hierarchy().HasSameBones(right.Source().Hierarchy()) &&
+           left.Target().Hierarchy().HasSameBones(right.Target().Hierarchy());
+}
+
 } // namespace
 
 RetargetRunner::RetargetRunner(Allocator& allocator) noexcept
@@ -52,6 +59,15 @@ RetargetRunner& RetargetRunner::operator=(RetargetRunner&& other) noexcept {
 }
 
 Result<void> RetargetRunner::Bind(SharedPtr<const RetargetBinding> binding) noexcept {
+    return Connect(Move(binding), false);
+}
+
+Result<void> RetargetRunner::SwitchProfiles(SharedPtr<const RetargetBinding> binding) noexcept {
+    return Connect(Move(binding), true);
+}
+
+Result<void> RetargetRunner::Connect(SharedPtr<const RetargetBinding> binding,
+                                     bool keepsMemory) noexcept {
     ROCKS_ASSERT(binding.Get() != nullptr);
     if (binding.Get() == binding_.Get()) {
         return Result<void>::Success();
@@ -79,6 +95,11 @@ Result<void> RetargetRunner::Bind(SharedPtr<const RetargetBinding> binding) noex
         if (auto added = works.TryPushBack(Move(work.Value())); !added) {
             return added;
         }
+    }
+
+    // 여기부터는 실패하지 않는다. 앞의 기억을 옮겨도 된다.
+    if (keepsMemory && binding_.Get() != nullptr && HaveSameMeshes(*binding_, *binding)) {
+        CarryStepMemory(binding_->Steps(), works_, binding->Steps(), works);
     }
 
     works_ = Move(works);

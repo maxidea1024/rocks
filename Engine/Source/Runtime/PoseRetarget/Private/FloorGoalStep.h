@@ -31,6 +31,9 @@ public:
     void Run(RetargetGoalFrame& frame, RetargetStepWork& work) const noexcept override;
     bool Finish(RetargetFrame& frame, Span<const RetargetGoal> goals,
                 RetargetStepWork& work) const noexcept override;
+    const void* MemoryKind() const noexcept override;
+    void CarryMemory(const RetargetGoalStep& before, RetargetStepWork& beforeWork,
+                     RetargetStepWork& work) const noexcept override;
 
 private:
     static constexpr usize CornerCount = 4;
@@ -45,6 +48,8 @@ private:
 
     // 리타깃 pose에서 잰 발가락이다. 자리와 축은 발가락 본에서, 본의 축으로 잰다.
     struct Toe {
+        // settings_.toes의 번호다. 한 본을 여러 번 적을 수 있다.
+        uint32 entry = 0;
         uint32 bone = 0;
         // chains_의 번호다.
         uint32 chain = 0;

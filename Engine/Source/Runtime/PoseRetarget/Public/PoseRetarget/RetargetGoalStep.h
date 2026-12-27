@@ -45,6 +45,24 @@ public:
     // 할당하지 않는다. 옮기지 못한 본이 있으면 거짓이다.
     virtual bool Finish(RetargetFrame& frame, Span<const RetargetGoal> goals,
                         RetargetStepWork& work) const noexcept;
+
+    // 앞 프레임의 기억을 work에 두는 step의 종류다. 프로필을 바꿀 때 종류가 같은 step끼리만
+    // CarryMemory를 부른다. 기억이 없으면 nullptr이다.
+    //
+    //   const void* MyStep::MemoryKind() const noexcept { return NativeTypeKey<MyStep>(); }
+    virtual const void* MemoryKind() const noexcept {
+        return nullptr;
+    }
+
+    // 같은 메시에 연결한 before의 기억을 이 step의 새 work로 옮긴다. 본이나 사슬마다 같은 것끼리
+    // 잇고, before에 없던 것은 새로 시작하게 둔다. before는 MemoryKind가 같으므로 같은 클래스다.
+    // beforeWork는 곧 버리므로 비워도 된다. 할당하지 않는다.
+    virtual void CarryMemory(const RetargetGoalStep& before, RetargetStepWork& beforeWork,
+                             RetargetStepWork& work) const noexcept {
+        (void)before;
+        (void)beforeWork;
+        (void)work;
+    }
 };
 
 } // namespace rocks

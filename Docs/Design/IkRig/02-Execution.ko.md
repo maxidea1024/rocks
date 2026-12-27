@@ -19,7 +19,7 @@ runner.Solve(componentToWorld, required, local);               // 할당하지 �
 
 ## 2.2 `IkPose`
 
-본마다 local과 component 변환을 갖는다. 본 번호는 `PoseSkeleton`의 번호이고 부모가 늘 자식보다 앞이다. 뼈대의 모양(부모, 이름, 기준 pose, 가지의 차례)은 `IkHierarchy`에 있고 여러 pose가 함께 쓴다.
+본마다 local과 component 변환을 갖는다. 본 번호는 `PoseSkeleton`의 번호이고 부모가 늘 자식보다 앞이다. 뼈대의 모양(부모, 이름, 기준 pose, 가지의 차례)은 `IkHierarchy`에 있고 여러 pose가 함께 쓴다. 같은 메시인지는 `Matches`(이름, 부모, 기준 pose)와 `HasSameBones`(이름, 부모)로 견준다.
 
 | 함수 | 뜻 |
 |---|---|

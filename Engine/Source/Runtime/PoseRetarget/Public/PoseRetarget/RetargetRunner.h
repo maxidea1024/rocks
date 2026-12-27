@@ -34,6 +34,16 @@ public:
     // 비어 있지 않아야 한다. 오류: OutOfMemory(앞의 연결이 남는다).
     Result<void> Bind(SharedPtr<const RetargetBinding> binding) noexcept;
 
+    // 같은 에셋에서 프로필만 바꿔 만든 binding으로 바꾸고, step의 기억을 잇는다
+    // (Docs/Design/PoseRetarget 5.2절). 고정한 발은 그 자리에 있고 필터도 이어진다. 새 연결에 없는
+    // step의 기억은 버린다. 두 연결의 메시가 다르면 Bind와 같다. 오류: Bind와 같다. 실패하면 앞의
+    // 연결과 기억이 남는다.
+    //
+    //   auto made = variants.Find(access, activeProfiles);              // 프로필이 바뀔 때만
+    //   auto binding = bindings.Find(made.Value(), {source, target});
+    //   if (auto changed = runner.SwitchProfiles(binding.Value()); !changed) { ... }
+    Result<void> SwitchProfiles(SharedPtr<const RetargetBinding> binding) noexcept;
+
     // 연결한 것이다. 연결하지 않았으면 nullptr이다.
     const RetargetBinding* Binding() const noexcept {
         return binding_.Get();
@@ -53,6 +63,7 @@ public:
                        Span<const uint16> evaluated) noexcept;
 
 private:
+    Result<void> Connect(SharedPtr<const RetargetBinding> binding, bool keepsMemory) noexcept;
     RetargetResult RunLoaded(const RetargetInput& input, Span<Transform3f> targetLocal) noexcept;
     void LoadSource(const RetargetInput& input, RetargetResult& result) noexcept;
 

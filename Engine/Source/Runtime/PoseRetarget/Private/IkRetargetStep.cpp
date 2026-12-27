@@ -1,12 +1,14 @@
 #include "GoalChainBinding.h"
 #include "GoalSettingValues.h"
 #include "IkRetargetStep.h"
+#include "StepMemory.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Assert.h>
 #include <Core/Move.h>
 #include <IkRig/IkGoal.h>
 #include <IkRig/IkMath.h>
+#include <Object/Object.h>
 
 namespace rocks {
 
@@ -95,7 +97,7 @@ Result<bool> IkRetargetStep::Bind(RetargetBindContext& context) noexcept {
 }
 
 Result<void> IkRetargetStep::BindRig(RetargetBindContext& context) noexcept {
-    auto bound = BindIkRig(rig_, context.TargetMesh(), *allocator_);
+    auto bound = context.ShareIkRig(rig_);
     if (!bound) {
         return Result<void>::Failure(bound.Error());
     }
@@ -277,6 +279,23 @@ bool IkRetargetStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noe
 
     const bool isSolved = Solve(frame, own);
     return FinishGoalSteps(frame, own) && isSolved && isMoved;
+}
+
+const void* IkRetargetStep::MemoryKind() const noexcept {
+    return NativeTypeKey<IkRetargetStep>();
+}
+
+void IkRetargetStep::CarryMemory(const RetargetStep& before, RetargetStepWork& beforeWork,
+                                 RetargetStepWork& work) const noexcept {
+    const IkRetargetStep& old = static_cast<const IkRetargetStep&>(before);
+    IkRetargetWork& oldWork = static_cast<IkRetargetWork&>(beforeWork);
+    IkRetargetWork& own = static_cast<IkRetargetWork&>(work);
+    // 솔버의 작업 메모리는 연결한 솔버의 것이다.
+    if (old.binding_.Get() == binding_.Get()) {
+        own.state = Move(oldWork.state);
+    }
+
+    CarryStepMemory(old.steps_.View(), oldWork.stepWorks, steps_.View(), own.stepWorks);
 }
 
 bool IkRetargetStep::MoveGoalBones(RetargetFrame& frame, IkRetargetWork& work) const noexcept {

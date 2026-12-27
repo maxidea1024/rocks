@@ -14,7 +14,11 @@ public:
 
     void Forget() noexcept override {
         ++log_.forgets;
+        isHolding = false;
     }
+
+    bool isHolding = false;
+    Vec3d held[ReachSolver::MaxGoals]{};
 
 private:
     ReachLog& log_;
@@ -51,7 +55,7 @@ Result<UniquePtr<IkSolver>> ReachSolver::CloneUnbound(Allocator& allocator) cons
 }
 
 IkSolveOutcome ReachSolver::Solve(const IkSolveInput& input, IkPose& pose,
-                                  IkSolverWork&) const noexcept {
+                                  IkSolverWork& work) const noexcept {
     ++log_.solves;
     log_.enabledGoals = 0;
     log_.updatesMemory = input.updatesMemory;
@@ -59,6 +63,12 @@ IkSolveOutcome ReachSolver::Solve(const IkSolveInput& input, IkPose& pose,
         return IkSolveOutcome::Rejected;
     }
 
+    ReachWork& own = static_cast<ReachWork&>(work);
+    for (usize index = 0; index < input.goals.Size() && !own.isHolding; ++index) {
+        own.held[index] = input.goals[index].position;
+    }
+
+    own.isHolding = log_.holds;
     bool isMoved = true;
     for (usize index = 0; index < input.goals.Size(); ++index) {
         const IkResolvedGoal& goal = input.goals[index];
@@ -67,7 +77,7 @@ IkSolveOutcome ReachSolver::Solve(const IkSolveInput& input, IkPose& pose,
         }
 
         ++log_.enabledGoals;
-        isMoved = pose.MoveBone(bones_[index], Transform3d(goal.rotation, goal.position,
+        isMoved = pose.MoveBone(bones_[index], Transform3d(goal.rotation, own.held[index],
                                                            pose.Component(bones_[index]).scale)) &&
                   isMoved;
     }

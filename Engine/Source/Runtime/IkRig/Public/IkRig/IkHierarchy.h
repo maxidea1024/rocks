@@ -27,6 +27,12 @@ public:
     // 유한하지 않으면 InvalidArgument. OutOfMemory. 실패하면 앞의 내용이 남는다.
     Result<void> Build(const IkHierarchyInput& input) noexcept;
 
+    // input으로 Build한 것과 같은지다. 이름, 부모, 기준 pose, 가상 본의 수를 모두 본다. O(본 수).
+    bool Matches(const IkHierarchyInput& input) const noexcept;
+
+    // 본의 수와 차례, 이름과 부모가 같은지다. 기준 pose는 보지 않는다. O(본 수).
+    bool HasSameBones(const IkHierarchy& other) const noexcept;
+
     uint32 BoneCount() const noexcept {
         return static_cast<uint32>(parents_.Size());
     }

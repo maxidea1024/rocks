@@ -8,6 +8,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <IkRig/IkMath.h>
+#include <Object/Object.h>
 
 namespace rocks {
 
@@ -121,7 +122,8 @@ FloorGoalStep::MeasureFoot(const RetargetGoalBindContext& context,
 }
 
 Result<void> FloorGoalStep::BindToes(RetargetGoalBindContext& context) noexcept {
-    for (const FloorToeSettings& settings : settings_.toes) {
+    for (usize entry = 0; entry < settings_.toes.Size(); ++entry) {
+        const FloorToeSettings& settings = settings_.toes[entry];
         bool drivesGoal = false;
         for (const RetargetGoalChain& chain : context.Chains()) {
             drivesGoal = drivesGoal || chain.Target().ChainName() == settings.chain;
@@ -160,6 +162,7 @@ Result<void> FloorGoalStep::BindToes(RetargetGoalBindContext& context) noexcept 
         }
 
         Toe toe;
+        toe.entry = static_cast<uint32>(entry);
         toe.bone = static_cast<uint32>(bone);
         toe.chain = static_cast<uint32>(chain);
         const Transform3d& start = context.Target().PoseComponent(toe.bone);
@@ -269,6 +272,25 @@ bool FloorGoalStep::Finish(RetargetFrame& frame, Span<const RetargetGoal> goals,
     }
 
     return isMoved;
+}
+
+const void* FloorGoalStep::MemoryKind() const noexcept {
+    return NativeTypeKey<FloorGoalStep>();
+}
+
+void FloorGoalStep::CarryMemory(const RetargetGoalStep& before, RetargetStepWork& beforeWork,
+                                RetargetStepWork& work) const noexcept {
+    const Array<Toe>& oldToes = static_cast<const FloorGoalStep&>(before).toes_;
+    const Array<OneEuroFilter>& oldAngles = static_cast<const FloorGoalWork&>(beforeWork).toeAngles;
+    Array<OneEuroFilter>& angles = static_cast<FloorGoalWork&>(work).toeAngles;
+    for (usize index = 0; index < toes_.Size(); ++index) {
+        for (usize old = 0; old < oldToes.Size(); ++old) {
+            if (oldToes[old].entry == toes_[index].entry &&
+                oldToes[old].bone == toes_[index].bone) {
+                angles[index] = oldAngles[old];
+            }
+        }
+    }
 }
 
 } // namespace rocks

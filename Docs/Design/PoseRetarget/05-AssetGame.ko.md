@@ -212,14 +212,55 @@ Result<void> EditChains(RetargetChainEdit& edit) noexcept override {
 
 ### 실행 중에 바꾸기(RTG4c2)
 
-- 적은 값만 있는 프로필은 켜는 조합마다 `RetargetTemplate`을 만들어 둔다. 바꾸는 것은 가리키는 사본을 바꾸는 일이라 싸다.
-- 조합의 수를 센다. 상한과 버리는 규칙은 RTG4c2에서 정한다.
-- 솔버의 기억이 이어지려면 같은 rig와 메시의 `IkRigBinding`을 프로필들이 함께 써야 한다. 번호가 같은 step의 기억은 새 runner의 상태로 옮긴다. 옮길 수 있는지는 step이 정한다(본과 사슬의 구성이 같을 때).
+켠 프로필의 조합마다 실행 사본과 연결을 하나씩 만들어 두고, 캐릭터는 가리키는 연결을 바꾼다. 처음 쓰는 조합만 만드는 값이 든다.
+
+```cpp
+RetargetVariants variants(assets, asset, allocator);        // 에셋마다. 에셋의 스레드에서 쓴다
+RetargetBindingSet bindings(allocator);                     // 메시 짝마다
+
+auto made = variants.Find(access, activeProfiles);          // 프로필이 바뀔 때만
+auto binding = bindings.Find(made.Value(), {source, target});
+runner.SwitchProfiles(binding.Value());                     // 캐릭터마다. 고정한 발이 그대로 있다
+```
+
+| 클래스 | 하는 일 |
+|---|---|
+| `RetargetVariants` | 조합마다의 `RetargetTemplate`. 프로필을 주지 않는 `Find(access)`는 `isActiveByDefault`인 것을 켠다 |
+| `RetargetBindingSet` | 그 사본마다의 `RetargetBinding`. 한 메시 짝에만 쓴다. 다른 메시를 주면 `InvalidArgument`다 |
+| `RetargetRunner::SwitchProfiles` | 연결을 바꾸고 step의 기억을 잇는다. `Bind`는 기억을 지운다 |
+
+**조합의 수**
+
+- 조합은 `parent`까지 모두 푼 프로필의 번호와 차례로 가른다. 이름을 다르게 적어도 켜지는 것이 같으면 같은 사본이다. 차례가 다르면 결과가 다를 수 있으므로 다른 조합이다.
+- 두 클래스는 저마다 마지막으로 찾은 열여섯을 둔다(`MaxKept`). 넘으면 가장 오래 찾지 않은 것을 놓는다(RTD22). 쓰는 캐릭터가 있으면 그 사본은 캐릭터가 놓을 때까지 남는다. 놓은 조합을 다시 찾으면 다시 만든다.
+- `RetargetVariants`는 처음 놓을 때 경고한다. 조합이 그만큼 많으면 바꿀 때마다 다시 만들어 끊길 수 있기 때문이다.
+- 한 프레임에 만드는 값을 피하려면 쓸 조합을 미리 `Find`로 찾아 둔다.
+- 에셋의 검사는 처음 한 번만 한다. 없는 프로필의 이름도 이름마다 한 번만 알린다. rig의 실행 사본은 조합이 함께 쓰므로 rig의 경고도 한 번이다. 만들지 못한 step의 경고는 조합마다 나온다. 프로필에 따라 다르기 때문이다.
+- 편집기에서 에셋이나 rig를 고치면 두 클래스의 `Reset`을 부른다. 스스로 알아채지 않는다.
+
+**이어지는 기억**
+
+- 앞뒤 연결에서 에셋의 번호와 종류가 같은 step끼리 잇는다. 목표 step도 IK step 안에서 같다.
+- 무엇을 잇는지는 step이 정한다(RTD23). 기억이 있는 step은 `MemoryKind`로 자기 종류를 알리고 `CarryMemory`에서 옮긴다. 다른 모듈의 step도 같다. 둘을 만들지 않은 step은 새로 시작한다.
+
+| step | 잇는 단위 |
+|---|---|
+| `FilterBoneStep` | 본 |
+| `SpeedPlantGoalStep` | 대상 사슬 |
+| `FloorGoalStep` | 발가락의 줄(본도 같을 때). 한 본을 여러 줄에 적을 수 있다 |
+| `IkRetargetStep` | 솔버 전체. 두 연결이 같은 `IkRigBinding`을 쓸 때만이다. 목표 step의 기억은 저마다 잇는다 |
+
+- 그래서 프로필이 한 발의 고정만 꺼도 다른 발은 고정한 자리에 그대로 있다.
+- 새 연결에 없는 step과 사슬의 기억은 버린다. 다시 켜면 새로 시작한다. 쉬는 동안의 움직임을 보지 못했기 때문이다(2.7절).
+- `RetargetBindingSet`이 연결할 때 이미 있는 연결의 `IkRigBinding`을 함께 쓰게 한다. rig의 실행 사본이 같고 메시의 뼈대와 기준 pose가 같은 것만이다. 놓은 조합의 캐릭터만 갖고 있던 것은 찾지 못하므로, 그때는 솔버가 새로 시작한다.
+- 두 연결의 메시가 다르면(본의 이름이나 부모) 잇지 않는다. `Bind`와 같다.
+- 메모리가 모자라 바꾸지 못하면 앞의 연결과 기억이 남는다.
+- 리타깃 pose나 비율이 다른 프로필로 바꾸면 pose가 한 프레임에 바뀐다. UE와 같다. 부드럽게 바꾸려면 그래프에서 섞는다.
 
 ### 매 프레임 바뀌는 값(RTG4d)
 
 - `overrides[]`에 `value` 대신 커브의 이름이나 게임 값의 이름을 적는다. 이을 수 있는 칸은 수, 참·거짓, 벡터다. 연결을 다시 해야 하는 칸(본, 사슬, 방식)은 이을 수 없고 검사가 알린다. 전체 비율에 드는 칸(`scaleHorizontal`, `scaleVertical`)도 연결할 때 정하므로 이을 수 없다.
-- 값은 `RetargetInput`으로 매 프레임 준다. 연결한 step은 캐릭터가 함께 쓰므로 바뀌는 설정은 `RetargetStepWork`에 둔다: 칸이 이어진 step만 설정의 사본을 work에 만들고, 실행기가 `Run` 앞에서 사본에 값을 써 넣고 연결할 때와 같은 범위로 다듬는다. `Run`은 사본이 있으면 그것을 읽는다.
+- 값은 `RetargetInput`으로 매 프레임 준다. 연결한 step은 캐릭터가 함께 쓰므로 바뀌는 설정은 `RetargetStepWork`에 둔다: 칸이 이어진 step만 설정의 사본을 work에 만들고, 실행기가 `Run` 앞에서 사본에 값을 써 넣고 연결할 때와 같은 범위로 다듬는다. `Run`은 사본이 있으면 그것을 읽는다. 프로필을 바꿀 때 이 사본은 잇지 않는다. 새 연결의 값이 있기 때문이다.
 - 칸이 이어진 step은 지금 값으로 할 일이 없어도 쉬지 않고 사슬도 빼지 않는다. 지금은 연결할 때 세기가 0인 step과 기본값인 사슬을 뺀다. 이어진 칸이 있는지를 연결 문맥으로 알린다. 연결할 때 값을 곱해 두는 곳(무기의 크기와 손의 세기)은 `Run`에서 구하도록 바꾼다.
 
 ## 5.3 그래프 노드(RTG5)
@@ -265,6 +306,7 @@ UE `IK Retargeter Editor`의 구성을 따른다: 두 메시를 나란히 두는
 - 에셋: 모든 step을 넣은 에셋으로 만든 것과, 같은 설정으로 손으로 만든 것의 결과가 여러 프레임 동안 bit까지 같다. 정의마다 틀린 값과 이름을 하나씩 넣어 까닭과 자리를 확인한다. 다른 모듈(`PoseRetargetTestFixtures`)의 step과 목표 step도 같은 길로 만든다.
 - 기준 pose에 크기가 있는 뼈대, 원본에 움직이는 크기가 있는 pose.
 - 연결 하나를 두 캐릭터가 두 스레드에서 함께 쓴다.
+- 프로필 바꾸기: 값이 같은 두 조합 사이를 프레임마다 오가도, 바꾸지 않은 것과 결과가 bit까지 같다(모든 step). 한 발의 고정만 끄면 다른 발의 결과가 그대로다.
 
 ## 5.7 측정(RTG7)
 

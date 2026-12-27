@@ -1,6 +1,8 @@
 #include "PoseRetargetRead.h"
 #include "RetargetProfileSet.h"
 
+#include <Core/Assert.h>
+
 namespace rocks {
 
 uint32 RetargetProfileSet::Find(Span<const RetargetProfile> profiles, Name name) noexcept {
@@ -56,6 +58,11 @@ Result<void> RetargetProfileSet::ActivateDefaults() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> RetargetProfileSet::Restore(Span<const uint32> active) noexcept {
+    ROCKS_ASSERT(active_.IsEmpty());
+    return active_.TryAppend(active);
 }
 
 Name RetargetProfileSet::PoseName(RetargetSide side) const noexcept {

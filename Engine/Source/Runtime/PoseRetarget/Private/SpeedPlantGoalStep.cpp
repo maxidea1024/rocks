@@ -6,6 +6,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Optional.h>
+#include <Object/Object.h>
 #include <PoseRetarget/RetargetCurve.h>
 
 namespace rocks {
@@ -131,6 +132,25 @@ void SpeedPlantGoalStep::Run(RetargetGoalFrame& frame, RetargetStepWork& work) c
             goal.position = Lerp(goal.position, memory.Position(),
                                  memory.Weight() * static_cast<double>(settings_.alpha) *
                                      static_cast<double>(entry.settings.alpha));
+        }
+    }
+}
+
+const void* SpeedPlantGoalStep::MemoryKind() const noexcept {
+    return NativeTypeKey<SpeedPlantGoalStep>();
+}
+
+void SpeedPlantGoalStep::CarryMemory(const RetargetGoalStep& before, RetargetStepWork& beforeWork,
+                                     RetargetStepWork& work) const noexcept {
+    const auto& oldChains = static_cast<const SpeedPlantGoalStep&>(before).chains_;
+    const Array<PlantedGoal>& oldGoals = static_cast<const SpeedPlantGoalWork&>(beforeWork).goals;
+    Array<PlantedGoal>& goals = static_cast<SpeedPlantGoalWork&>(work).goals;
+    for (usize index = 0; index < chains_.Size(); ++index) {
+        const Name chain = chains_[index].chain->Target().ChainName();
+        for (usize old = 0; old < oldChains.Size(); ++old) {
+            if (oldChains[old].chain->Target().ChainName() == chain) {
+                goals[index] = oldGoals[old];
+            }
         }
     }
 }

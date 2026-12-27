@@ -6,6 +6,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Move.h>
 #include <IkRig/IkMath.h>
+#include <Object/Object.h>
 
 namespace rocks {
 
@@ -104,6 +105,25 @@ bool FilterBoneStep::Run(RetargetFrame& frame, RetargetStepWork& work) const noe
     }
 
     return isMoved;
+}
+
+const void* FilterBoneStep::MemoryKind() const noexcept {
+    return NativeTypeKey<FilterBoneStep>();
+}
+
+void FilterBoneStep::CarryMemory(const RetargetStep& before, RetargetStepWork& beforeWork,
+                                 RetargetStepWork& work) const noexcept {
+    const Array<uint32>& oldBones = static_cast<const FilterBoneStep&>(before).bones_;
+    const Array<OneEuroRotationFilter>& oldFilters =
+        static_cast<const FilterBoneWork&>(beforeWork).filters;
+    Array<OneEuroRotationFilter>& filters = static_cast<FilterBoneWork&>(work).filters;
+    for (usize index = 0; index < bones_.Size(); ++index) {
+        for (usize old = 0; old < oldBones.Size(); ++old) {
+            if (oldBones[old] == bones_[index]) {
+                filters[index] = oldFilters[old];
+            }
+        }
+    }
 }
 
 } // namespace rocks

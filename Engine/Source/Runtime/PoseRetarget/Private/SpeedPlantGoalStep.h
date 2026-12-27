@@ -26,6 +26,9 @@ public:
     Result<bool> Bind(RetargetGoalBindContext& context) noexcept override;
     Result<UniquePtr<RetargetStepWork>> CreateWork(Allocator& allocator) const noexcept override;
     void Run(RetargetGoalFrame& frame, RetargetStepWork& work) const noexcept override;
+    const void* MemoryKind() const noexcept override;
+    void CarryMemory(const RetargetGoalStep& before, RetargetStepWork& beforeWork,
+                     RetargetStepWork& work) const noexcept override;
 
 private:
     SpeedPlantGoalStepSettings settings_;

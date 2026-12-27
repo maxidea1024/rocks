@@ -35,7 +35,7 @@ bool IsRepeatedTarget(Span<const RetargetChainMap> maps, usize index) noexcept {
 RetargetBinding::RetargetBinding(SharedPtr<const RetargetTemplate> retarget,
                                  Allocator& allocator) noexcept
     : retarget_(Move(retarget)), source_(allocator), target_(allocator), pairs_(allocator),
-      steps_(allocator), issues_(allocator) {
+      steps_(allocator), issues_(allocator), ikRigs_(allocator) {
 }
 
 Result<void> RetargetBinding::Build(const RetargetBindInput& input, Allocator& allocator) noexcept {
@@ -59,7 +59,7 @@ Result<void> RetargetBinding::Build(const RetargetBindInput& input, Allocator& a
         return checked;
     }
 
-    return BindSteps(input.target, allocator);
+    return BindSteps(input, allocator);
 }
 
 Result<void> RetargetBinding::PairChains() noexcept {
@@ -145,7 +145,7 @@ Result<void> RetargetBinding::CheckSharedBones(Allocator& allocator) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> RetargetBinding::BindSteps(const IkHierarchyInput& targetMesh,
+Result<void> RetargetBinding::BindSteps(const RetargetBindInput& input,
                                         Allocator& allocator) noexcept {
     Optional<uint32> placedPelvis;
     for (const RetargetTemplate::Step& listed : retarget_->steps) {
@@ -155,8 +155,9 @@ Result<void> RetargetBinding::BindSteps(const IkHierarchyInput& targetMesh,
         }
 
         ROCKS_ASSERT(cloned.Value().Get() != nullptr);
-        RetargetBindContext context(
-            {source_, target_, targetMesh, pairs_.View(), listed.index, placedPelvis}, issues_);
+        RetargetBindContext context({source_, target_, input.target, pairs_.View(), listed.index,
+                                     placedPelvis, input.siblings},
+                                    issues_, ikRigs_);
         auto bound = cloned.Value()->Bind(context);
         if (!bound) {
             return Result<void>::Failure(bound.Error());

@@ -14,6 +14,8 @@ struct ReachLog {
     bool binds = true;
     // 참이면 Solve가 옮기지 않고 결과를 버렸다고 답한다.
     bool rejects = false;
+    // 참이면 목표마다 처음 본 자리를 기억해 계속 거기로 옮긴다. Forget이 지운다.
+    bool holds = false;
 
     uint32 solves = 0;
     uint32 forgets = 0;
@@ -28,6 +30,8 @@ struct ReachLog {
 // 만드는 식을 결과에서 확인할 수 있다. log는 솔버보다 오래 살아야 한다.
 class ReachSolver final : public IkSolver {
 public:
+    static constexpr usize MaxGoals = 16;
+
     explicit ReachSolver(ReachLog& log) noexcept : log_(log) {
     }
 
@@ -38,8 +42,6 @@ public:
                          IkSolverWork& work) const noexcept override;
 
 private:
-    static constexpr usize MaxGoals = 16;
-
     ReachLog& log_;
     uint32 bones_[MaxGoals]{};
 };

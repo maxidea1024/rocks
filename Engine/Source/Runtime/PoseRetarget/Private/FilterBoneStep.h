@@ -25,6 +25,9 @@ public:
     Result<bool> Bind(RetargetBindContext& context) noexcept override;
     Result<UniquePtr<RetargetStepWork>> CreateWork(Allocator& allocator) const noexcept override;
     bool Run(RetargetFrame& frame, RetargetStepWork& work) const noexcept override;
+    const void* MemoryKind() const noexcept override;
+    void CarryMemory(const RetargetStep& before, RetargetStepWork& beforeWork,
+                     RetargetStepWork& work) const noexcept override;
 
 private:
     FilterBoneSettings settings_;
