@@ -89,6 +89,17 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
         return discardAll(ErrorCode::Destroyed);
     }
 
+    // 미룬 것은 저장 상태 접점과 명단에 알리지 않는다. 알려야 하는 것과 함께 줄 수 없다.
+    if (options.deferred && (options.fromLevel || options.spawnedPrefab != nullptr)) {
+        return discardAll(ErrorCode::InvalidArgument);
+    }
+
+    // 레벨에 놓은 것의 연결은 레벨의 행이 갖는다(AdoptEntityLinks).
+    if (!options.entityLinks.IsEmpty() &&
+        (options.fromLevel || options.list != ActorAdoptList::Spawned)) {
+        return discardAll(ErrorCode::InvalidArgument);
+    }
+
     // 영속 목록은 레벨 저장 대상이다 — 실행 중 생성은 저장하지 않는다(Prefab 3.3절 9항).
     const bool spawned = options.list == ActorAdoptList::Spawned;
     if (!spawned && Kind() != WorldKind::Editor) {
@@ -133,6 +144,21 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
 
     if (grouped != actors.Size()) {
         return discardAll(ErrorCode::InvalidArgument);
+    }
+
+    if (!options.standsFor.IsEmpty() && (options.standsFor.Size() != actors.Size() || !spawned ||
+                                         levelRecord->instanceGuid != Guid{})) {
+        return discardAll(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < options.standsFor.Size(); ++index) {
+        const Guid& entity = options.standsFor[index];
+        for (usize other = 0; entity != Guid{} && other < actors.Size(); ++other) {
+            if (options.entityIds[other] == entity ||
+                (other < index && options.standsFor[other] == entity)) {
+                return discardAll(ErrorCode::InvalidArgument);
+            }
+        }
     }
 
     // 앵커 frame: 비거나 Actor마다 하나, 항등이 아니면 유효한 성분 값이고 None 구간에는 둘 수
@@ -188,7 +214,10 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
     batch.fromLevel = options.fromLevel;
     batch.received = options.received;
     batch.freshIds = options.freshIds;
+    batch.prefab = options.prefabParts;
+    batch.links = options.entityLinks;
     batch.entityIds = options.entityIds;
+    batch.standsFor = options.standsFor;
     // 레벨 인스턴스 Level이면 entityIds(레벨 지역 값)를 레벨 편입과 같은 식으로 유도한다(14.7절).
     batch.instanceGuid = levelRecord->instanceGuid;
     batch.groups = options.groups;
@@ -204,6 +233,10 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
 
     if (auto allowed = RejectLevelScriptBatch(batch); !allowed) {
         return discardAll(allowed.Error());
+    }
+
+    if (auto checked = CheckPrefabAdoption(batch, options); !checked) {
+        return discardAll(checked.Error());
     }
 
     // 앵커 표 항목은 목록에 붙이기 전(되돌릴 수 있는 단계)에 넣는다 — 새 키 삽입은 Reserve 뒤에도
@@ -347,8 +380,21 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
         NotifyPrefabSpawned(*options.spawnedPrefab);
     }
 
+    RecordStandIns(batch);
+    // 아직 시작하지 않은 것이라 알리지 않는다. hook이 채운 값을 본다.
+    FillEntityLinksOf(batch);
+
     ActorAdoption report;
     report.actors = static_cast<uint32>(batch.actors.Size());
+    if (options.deferred) {
+        RebuildActorBatchGraph(batch);
+        for (uint8& failed : groupFailed) {
+            failed = 0;
+        }
+
+        return Out::Success(report);
+    }
+
     report.failedGroups = FinishActorBatch(batch, groupFailed);
     return Out::Success(report);
 }

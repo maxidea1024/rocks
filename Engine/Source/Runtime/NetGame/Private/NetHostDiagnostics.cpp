@@ -2,13 +2,12 @@
 
 #include "NetClientHost.h"
 #include "NetHostShared.h"
+#include "NetRosterText.h"
 #include "NetServerHost.h"
 #include "NetWorldReceiver.h"
 
 #include <Base/Compiler.h>
-#include <Core/AtomicFileWrite.h>
 #include <Core/Text/NumberText.h>
-#include <Core/Time/DateTime.h>
 #include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
@@ -16,7 +15,8 @@
 #include <World/World.h>
 
 // 복제를 들여다보는 콘솔 명령의 본문이다(Docs/Design/GameNetworking 6.42–6.44절): net.object,
-// net.schemas, net.top, net.dump_state. 읽기만 하고 게임 코드를 부르지 않는다.
+// net.schemas, net.top, net.dump_state, net.levels(6.57절), net.assets(6.59절). 읽기만 하고 게임
+// 코드를 부르지 않는다.
 namespace rocks::net {
 namespace {
 
@@ -24,22 +24,6 @@ namespace {
 constexpr usize MaxListedActors = 16;
 
 constexpr StringView NoWorldText = "no replicated world is open\n";
-
-// 표시 이름이 없으면 비어 있다.
-Result<void> ReadLabel(World& world, ObjectHandle actor, String& label) noexcept {
-#if ROCKS_WITH_EDITOR_DATA
-    auto copied = Result<void>::Success();
-    // 파괴 중이라 빌릴 수 없으면 비워 둔다.
-    (void)world.With<Actor>(
-        actor, [&](Actor& value) noexcept { copied = label.TryAssign(value.Label()); });
-    return copied;
-#else
-    (void)world;
-    (void)actor;
-    (void)label;
-    return Result<void>::Success();
-#endif
-}
 
 // ASCII 대소문자를 가리지 않는다.
 bool IsSameName(StringView left, StringView right) noexcept {
@@ -113,9 +97,7 @@ struct Side {
         if (server != nullptr) {
             server->WhyNotReplicated(actor, out);
         } else {
-            out.Append(client->IsReleased(actor)
-                           ? "the server stopped replicating it and left it here"
-                           : "it was created here, not by the server");
+            client->WhyNotReplicated(actor, out);
         }
     }
 };
@@ -124,7 +106,7 @@ struct Side {
 Result<void> AppendActor(World& world, ObjectHandle actor, NetObjectId id,
                          StringBuilderBase& out) noexcept {
     String label(NetAllocator());
-    if (auto read = ReadLabel(world, actor, label); !read) {
+    if (auto read = ReadActorLabel(world, actor, label); !read) {
         return read;
     }
 
@@ -242,7 +224,7 @@ Result<void> NetHost::DescribeObject(StringView target, uint32 connectionId,
     }
 
     String label(NetAllocator());
-    if (auto read = ReadLabel(*world_, side.RootOf(id), label); !read) {
+    if (auto read = ReadActorLabel(*world_, side.RootOf(id), label); !read) {
         return read;
     }
 
@@ -316,32 +298,76 @@ Result<void> NetHost::DumpState(uint32 connectionId, StringBuilderBase& out) noe
         return written;
     }
 
-    const DateTime now = DateTime::UtcNow();
-    int32 year = 0;
-    int32 month = 0;
-    int32 day = 0;
-    now.GetDate(year, month, day);
-    // 같은 때에 여럿을 써도 겹치지 않게 순번을 붙인다.
-    StringBuilder<> name(NetAllocator());
-    if (auto named = name.TryAppendFormat("{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}-{}-{}.txt", year,
-                                          month, day, now.Hour(), now.Minute(), now.Second(),
-                                          now.Millisecond(), ++shared_->stateDumps,
-                                          StringView(server != nullptr ? "server" : "client"));
-        !named) {
-        return named;
+    String path(NetAllocator());
+    const auto written = shared_->TryWriteStateFile(
+        StringView(server != nullptr ? "server" : "client"), text.View(), path);
+    return written ? out.TryAppendFormat("wrote {}\n", path.View())
+                   : out.TryAppendFormat("cannot write {}: {}\n", path.View(),
+                                         ErrorCodeName(written.Error()));
+}
+
+Result<void> NetHost::DescribeAssets(StringBuilderBase& out) noexcept {
+    if (world_ != nullptr && server_ && server_->Replication() != nullptr) {
+        return out.TryAppend("only a client waits for prefabs to load\n");
     }
 
-    const StringView directory = shared_->desc.stateDirectory;
-    const StringView content = text.View();
-    const auto written = WriteFileAtomically(
-        platform::PhysicalFileSystem(), NetAllocator(), directory, name.View(),
-        Span<const uint8>(reinterpret_cast<const uint8*>(content.Data()), content.ByteCount()));
-    if (!written) {
-        return out.TryAppendFormat("cannot write {}/{}: {}\n", directory, name.View(),
-                                   ErrorCodeName(written.Error()));
+    return world_ != nullptr && receiver_ ? receiver_->DescribeAssets(out)
+                                          : out.TryAppend(NoWorldText);
+}
+
+Result<void> NetHost::DescribeLevels(StringView target, uint32 connectionId,
+                                     StringBuilderBase& out) noexcept {
+    NetWorldReplication* server = server_ ? server_->Replication() : nullptr;
+    if (world_ == nullptr || (server == nullptr && !receiver_)) {
+        return out.TryAppend(NoWorldText);
     }
 
-    return out.TryAppendFormat("wrote {}/{}\n", directory, name.View());
+    if (!target.IsEmpty()) {
+        Array<ObjectHandle> found(NetAllocator());
+        if (auto listed = FindNetLevels(*world_, target, found); !listed) {
+            return listed;
+        }
+
+        if (found.IsEmpty()) {
+            AppendQuoted(out.Append("no level with replicated actors has the name or the key "),
+                         target);
+            out.Append("\n");
+            return out.Status();
+        }
+
+        if (found.Size() > 1) {
+            out.Append("several levels have this name; give the key of one:\n");
+            for (const ObjectHandle level : found) {
+                out.AppendFormat("  {}\n", world_->GetLevelNetKey(level));
+            }
+
+            return out.Status();
+        }
+
+        const NetRosterNumbers numbers{.server =
+                                           server != nullptr ? &server->Replication() : nullptr,
+                                       .client = receiver_.Get()};
+        return DescribeNetRoster(*world_, found[0], numbers, out);
+    }
+
+    if (server == nullptr) {
+        return connectionId != 0 ? out.TryAppend("only the server knows about connections\n")
+                                 : receiver_->DescribeLevels(out);
+    }
+
+    NetObjectTextOptions options;
+    options.connection = server_->ReplicationLinkOf(connectionId);
+    if (connectionId != 0 && options.connection == 0) {
+        return out.TryAppendFormat("connection {} does not receive this world\n", connectionId);
+    }
+
+    Array<uint32> shown(NetAllocator());
+    if (auto listed = server_->ListConnectionIds(shown); !listed) {
+        return listed;
+    }
+
+    options.shownConnections = shown.View();
+    return server->DescribeLevels(options, out);
 }
 
 } // namespace rocks::net

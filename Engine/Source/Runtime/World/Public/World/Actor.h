@@ -591,7 +591,8 @@ public:
 
     // 복제를 끝낸다(UE AActor::TearOff). keepOnClients가 참이면 클라이언트는 지금 모습의 Actor를
     // 갖고 있고 서버는 더 보내지 않는다. 거짓이면 클라이언트에서도 지운다. 복제하지 않는 Actor면
-    // 아무것도 하지 않는다.
+    // 아무것도 하지 않는다. WorldSettings와 레벨 스크립트는 레벨과 함께만 없어지므로 거짓이면
+    // InvalidArgument다.
     //
     // 사용 예(쓰러진 몸은 저마다 움직이게 둔다):
     //   (void)StopReplication(true);

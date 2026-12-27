@@ -128,6 +128,7 @@ void SceneComponent::UnlinkParent() noexcept {
     parent_ = {};
     attachParent_ = {};
     attachSocket_.Clear();
+    world.MarkAttachedMoved(self);
     NoteParentChanged();
 }
 

@@ -64,6 +64,8 @@ enum class HostCall : uint8 {
     FinishSubobject,
     DestroySubobject,
     Detach,
+    Bind,
+    Unbind,
     SetRole,
     RoleChanged,
 };
@@ -115,6 +117,10 @@ public:
                                  ObjectHandle object) noexcept override;
     void DestroySubobject(NetObjectId id, ObjectHandle root, ObjectHandle object) noexcept override;
     void Detach(NetObjectId id, ObjectHandle root) noexcept override;
+    ObjectHandle FindPlaced(const NetPlacedObject& placed) const noexcept override;
+    Result<void> Bind(NetObjectId id, const NetPlacedObject& placed, uint64 partsHash,
+                      Span<ObjectHandle> parts) noexcept override;
+    void Unbind(NetObjectId id, ObjectHandle root) noexcept override;
     void SetRole(NetObjectId id, ObjectHandle root, NetRole role, bool owned) noexcept override;
     void OnRoleChanged(NetObjectId id, ObjectHandle root, NetRole role,
                        bool owned) noexcept override;
@@ -129,6 +135,20 @@ public:
     NetPlacementAnswer PartPlacementOf(NetObjectId id, ObjectHandle root,
                                        ObjectHandle object) const noexcept override;
     bool HoldParts(NetObjectId id, ObjectHandle root, const NetFieldMask& parts) noexcept override;
+    bool TakeSavedReference(ObjectHandle object, const Guid& field) noexcept override {
+        const bool taken = object == savedObject && field == savedField;
+        savedObject = taken ? ObjectHandle{} : savedObject;
+        return taken;
+    }
+
+    // 레벨에 놓인 객체를 만든다. 루트를 돌려준다.
+    ObjectHandle MakePlaced(const NetPlacedObject& placed, Span<const TypeId> parts) noexcept;
+
+    // 레벨을 내린다. 그 레벨의 객체가 모두 없어진다.
+    void DropLevel(uint32 level) noexcept;
+
+    // 번호에 이은 객체인지다.
+    bool IsBound(ObjectHandle root) const noexcept;
 
     // 이 루트에 대해 들은 것이 이것과 같은지다. parts는 루트까지 센 객체 수다.
     bool Knows(ObjectHandle root, NetRole role, bool owned, usize parts) const noexcept;
@@ -139,6 +159,8 @@ public:
     // 게임이 스스로 없앤 것처럼 한다. 객체를 빌린 동안이면 다음 회수까지 남는다.
     void Lose(ObjectHandle root) noexcept;
     void LosePart(ObjectHandle root, ObjectHandle part) noexcept;
+    // 레벨에 놓인 객체가 base번째 기본 부분을 스스로 없앤다. 없으면 거짓이다.
+    bool LoseBasePart(ObjectHandle root, usize base) noexcept;
 
     ObjectRegistry& registry;
     ObjectAccessContext access;
@@ -150,7 +172,17 @@ public:
     TypeId otherParts;
     // Spawn의 답이다. None이 아니면 이 오류로 실패한다.
     ErrorCode spawnError = ErrorCode::None;
+    // 이 prefab의 Spawn은 NotReady로 실패한다.
+    Guid loadingPrefab{};
+    // 마지막 Spawn이 받은 출처다. 출처가 없었으면 null이다.
+    UniquePtr<NetKeptOrigin> lastOrigin;
+    uint32 spawnCalls = 0;
     ErrorCode subobjectError = ErrorCode::None;
+    // TakeSavedReference가 한 번 참이라고 할 자리다.
+    ObjectHandle savedObject;
+    Guid savedField{};
+    // Bind의 답이다.
+    ErrorCode bindError = ErrorCode::None;
     // 이 타입의 SpawnSubobject는 NotFound로 실패한다.
     TypeId refusedType{};
     // null이 아니면 SpawnSubobject가 이 타입을 대신 만든다.
@@ -175,6 +207,11 @@ public:
     uint32 subobjectsFinished = 0;
     uint32 subobjectsDestroyed = 0;
     uint32 detached = 0;
+    uint32 bound = 0;
+    uint32 unbound = 0;
+    uint64 lastPartsHash = 0;
+    // Bind가 받은 순서대로 NetPlacedObject::asSaved다. 첫째가 bit 0이다.
+    uint64 boundAsSaved = 0;
     ObjectHandle lastDetached{};
     ObjectHandle lastMade{};     // 마지막에 만든 루트나 subobject다
     ObjectHandle lastFinished{}; // 마지막에 끝낸 것이다
@@ -185,11 +222,16 @@ public:
 
 private:
     struct Made {
-        explicit Made(Allocator& allocator) noexcept : parts(allocator) {
+        explicit Made(Allocator& allocator) noexcept : parts(allocator), base(allocator) {
         }
 
         ObjectHandle root{};
         Array<RootRef<Object>> parts;
+        // 레벨에 놓인 것이면 level이 0이 아니고, base는 그때의 부분이다.
+        NetPlacedObject placed{};
+        Array<ObjectHandle> base;
+        // 이은 번호다.
+        NetObjectId id{};
         NetRole role = NetRole::None;
         bool owned = false;
         bool finished = false;
@@ -224,7 +266,8 @@ struct ServerSide {
         return *borrow.Value().Get().Value();
     }
 
-    void Pass() noexcept;
+    // mayFail이면 메모리가 없어 실패해도 된다. 다음 패스가 이어서 한다.
+    void Pass(bool mayFail = false) noexcept;
     // setter가 없는 필드를 쓴 뒤에 부른다.
     void Mark(ObjectHandle object, StringView field) noexcept;
     Guid FieldId(ObjectHandle object, StringView field) noexcept;

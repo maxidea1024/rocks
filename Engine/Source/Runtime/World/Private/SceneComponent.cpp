@@ -1226,6 +1226,8 @@ Result<void> SceneComponent::LinkParent(ObjectHandle parent, StringView socket) 
     // 부모가 바뀌면 이미 dirty였더라도 새 부모 기준으로 다시 계산하도록 자손까지 표시한다.
     worldDirty_ = false;
     MarkDirty();
+    // 이미 dirty인 자손과 부모의 이동을 따로 적지 않는 것에는 위의 표시가 닿지 않는다.
+    world.MarkAttachedMoved(self);
     NoteParentChanged();
     return Result<void>::Success();
 }
@@ -1392,6 +1394,7 @@ void SceneComponent::DetachForDestroy() noexcept {
             component.MarkDirty();
         });
         (void)orphaned;
+        world.MarkAttachedMoved(child);
     }
 
     // 루트가 되어 월드 Transform이 바뀌었다(23.3절 통지).

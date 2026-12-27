@@ -50,6 +50,7 @@ StringView RoleText(bool controlling, bool owned) noexcept {
 } // namespace
 
 void NetClientReplication::ApplyGroup(Reach reach, const NetValueContext& context) noexcept {
+    RefreshPlaced(context);
     TellRemovals();
     // 새 객체를 모두 만든 뒤에 값을 쓴다. 한 frame의 객체가 서로를 가리켜도 대상이 있다.
     SpawnQueued(reach, context);
@@ -73,6 +74,20 @@ void NetClientReplication::ApplyGroup(Reach reach, const NetValueContext& contex
         if (writeGuard_) {
             context.stats->Add(StatReplClientWrites, writeGuard_->TakeCount());
         }
+    }
+}
+
+// 앞의 적용 뒤에 레벨이 올라오거나 내려갔을 수 있다.
+void NetClientReplication::RefreshPlaced(const NetValueContext& context) noexcept {
+    if (!references_) {
+        return;
+    }
+
+    const uint32 missed = references_->RefreshPlaced(
+        verifyPlaced_,
+        [this](const NetObjectReference& reference) noexcept { RewriteUsers(reference); });
+    if (missed != 0 && context.stats != nullptr) {
+        context.stats->Add(StatReplMissedDirty, missed);
     }
 }
 
@@ -149,8 +164,27 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
     auto spawned = host_->Spawn(NetSpawnRequest{.id = id,
                                                 .type = type.Type().Id(),
                                                 .owned = slot.owned,
-                                                .role = RoleFor(slot.controlling)},
+                                                .role = RoleFor(slot.controlling),
+                                                .origin = OriginOf(slot.origin)},
                                 made);
+    // 출처가 없으면 읽을 에셋도 없다. 기다리면 아무 말 없이 끝나지 않는다.
+    const bool loading = !spawned && spawned.Error() == ErrorCode::NotReady && slot.origin;
+    if (loading && !slot.waitingAsset) {
+        NoteStep("waiting", id, WholeObject, "its prefab is loading");
+    }
+
+    const bool taken = !spawned && spawned.Error() == ErrorCode::AlreadyExists && slot.origin &&
+                       slot.origin->Get().instance != Guid{};
+    if (taken && !slot.waitingEntity) {
+        NoteStep("waiting", id, WholeObject, "an earlier object still has its entity ID");
+    }
+
+    slot.waitingAsset = loading;
+    slot.waitingEntity = taken;
+    if (loading || taken) {
+        return; // 에셋을 다 읽거나 앞의 것이 없어질 때까지 수신 단계마다 다시 한다
+    }
+
     if (spawned) {
         for (usize part = 0; spawned && part < made.Size(); ++part) {
             if (slot.parts[part].ref.IsValid()) {
@@ -168,10 +202,10 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
     }
 
     if (!spawned) {
-        Log::Error(LogNetRepl, "Could not create object {Index} of {Type}: {Error}", index,
-                   type.Schema().Name(), ErrorCodeName(spawned.Error()));
+        ReportNotCreated(index, slot, spawned.Error());
         typeMismatch_ = typeMismatch_ || spawned.Error() == ErrorCode::TypeMismatch;
         slot.discarded = true;
+        slot.discardError = spawned.Error();
         ++progress_;
         NoteStep("gave up", id, WholeObject, type.Schema().Name());
         return;
@@ -199,6 +233,31 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
     }
 
     CountApplied(context, StatReplCreated);
+}
+
+void NetClientReplication::ReportNotCreated(uint32 index, const Slot& slot,
+                                            ErrorCode error) const noexcept {
+    const StringView type = store_.Type(slot.parts[0].ref)->Schema().Name();
+    if (!slot.origin) {
+        Log::Error(LogNetRepl, "Could not create object {Index} of {Type}: {Error}", index, type,
+                   ErrorCodeName(error));
+        return;
+    }
+
+    // 쓸 수 없는 에셋은 host가 에셋마다 한 번 알렸다. 발사체마다 오류로 알리지 않는다.
+    const NetObjectOrigin& origin = slot.origin->Get();
+    if (error == ErrorCode::NotFound || error == ErrorCode::DependencyFailed) {
+        Log::Debug(LogNetRepl,
+                   "Object {Index} of {Type} is not created, because prefab {Prefab} cannot be "
+                   "used (root {Root}): {Error}",
+                   index, type, origin.prefab, origin.root, ErrorCodeName(error));
+        return;
+    }
+
+    Log::Error(LogNetRepl,
+               "Could not create object {Index} of {Type} from prefab {Prefab} (layout {Layout}, "
+               "root {Root}): {Error}",
+               index, type, origin.prefab, origin.layout, origin.root, ErrorCodeName(error));
 }
 
 // 실행 중에 더한 subobject를 만든다.
@@ -515,6 +574,7 @@ bool NetClientReplication::FinishRoot(uint32 index, Slot& slot,
                    index, type.Schema().Name(), ErrorCodeName(done.Error()));
         NoteStep("gave up", NetObjectId(index, slot.generation));
         DiscardObject(index, slot);
+        slot.discardError = done.Error();
         return true;
     }
 
@@ -534,7 +594,7 @@ bool NetClientReplication::FinishRoot(uint32 index, Slot& slot,
     }
 
     for (usize part = 0; part < slot.baseParts; ++part) {
-        WatchPart(slot.parts[part]);
+        WatchPart(slot, slot.parts[part]);
     }
 
     return failed;
@@ -569,7 +629,7 @@ bool NetClientReplication::FinishParts(Reach reach, uint32 index, Slot& slot,
                                                  store_.Object(part.ref));
         if (done) {
             NoteStep("finished", NetObjectId(index, slot.generation), number);
-            WatchPart(part);
+            WatchPart(slot, part);
             started = started || !IsPartPlace(slot, number);
             continue;
         }
@@ -659,6 +719,7 @@ bool NetClientReplication::HasWork(const Slot& slot) const noexcept {
 void NetClientReplication::SettleQueue(const NetValueContext& context) noexcept {
     // ReasonOf는 대기열의 다른 객체를 본다. 줄이는 것은 모두 물은 뒤다.
     uint32 waitingParent = 0;
+    uint32 waitingAsset = 0;
     for (const uint32 index : queue_) {
         Slot& slot = *FindSlot(index);
         const WaitReason reason = ReasonOf(index, slot);
@@ -666,7 +727,9 @@ void NetClientReplication::SettleQueue(const NetValueContext& context) noexcept 
             slot.waitReason = WaitReason::None;
         } else if (IsParentWait(reason)) {
             ++waitingParent;
-        } else {
+        } else if (reason == WaitReason::Asset) {
+            ++waitingAsset;
+        } else if (reason != WaitReason::Entity) {
             CountApplied(context, StatReplApplyRetry);
         }
     }
@@ -686,6 +749,7 @@ void NetClientReplication::SettleQueue(const NetValueContext& context) noexcept 
     (void)queue_.TryResize(kept);
     if (context.stats != nullptr) {
         context.stats->Set(StatReplWaitingParent, static_cast<double>(waitingParent));
+        context.stats->Set(StatReplAssetWaiting, static_cast<double>(waitingAsset));
     }
 }
 
@@ -727,6 +791,7 @@ void NetClientReplication::Release(uint32 index, Slot& slot,
     Dequeue(index, slot);
     ++progress_;
     slot.changes.Reset();
+    slot.origin.Reset();
     slot.placePending = false;
     slot.kept = true;
     slot.detaching = false;
@@ -738,10 +803,27 @@ void NetClientReplication::ReportUnfinished(uint32 index, const Slot& slot,
                                             const NetValueContext& context) noexcept {
     CountApplied(context, StatReplDetachedUnfinished);
     const NetSchema& root = store_.Type(slot.parts[0].ref)->Schema();
+    if (!slot.spawned && slot.waitingAsset) {
+        Log::Error(LogNetRepl,
+                   "Object {Index} of {Type} should have been kept, but prefab {Prefab} was still "
+                   "loading when its number was reused or the connection was reset",
+                   index, root.Name(), OriginOf(slot.origin).prefab);
+        return;
+    }
+
     if (!slot.spawned) {
         Log::Error(LogNetRepl,
                    "Object {Index} of {Type} should have been kept, but it was not created in time",
                    index, root.Name());
+        return;
+    }
+
+    if (!slot.finished) {
+        Log::Error(
+            LogNetRepl,
+            "Object {Index} of {Type} should have been kept, but it was not started when the "
+            "connection was reset after an error",
+            index, root.Name());
         return;
     }
 
@@ -798,7 +880,12 @@ void NetClientReplication::ReleaseUnapplied(const NetValueContext& context) noex
         const uint32 index = queue_[entry];
         Slot& slot = *FindSlot(index);
         if (!slot.detaching || !slot.finished) {
-            ++entry; // 끝내지 않은 것은 부르는 쪽이 없앤다
+            // 끝내지 않은 것은 부르는 쪽이 없앤다. 버린 것은 버릴 때 알렸다.
+            if (slot.detaching && !slot.discarded) {
+                ReportUnfinished(index, slot, context);
+            }
+
+            ++entry;
             continue;
         }
 
@@ -837,7 +924,8 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
         ReleaseUnapplied(context);
     }
 
-    uses_.Clear(); // 나머지는 모두 없앤다. 참조를 다시 쓸 필요가 없다
+    // 나머지는 모두 없앤다. 참조를 다시 쓸 필요가 없다. 놓을 때 IsWaitingFor를 물으므로 uses_는 맨
+    // 뒤에 비운다.
     for (const uint32 index : queue_) {
         FindSlot(index)->queued = false; // 하나씩 빼면 수의 제곱만큼 찾는다
     }
@@ -851,7 +939,12 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
             }
 
             const uint32 index = page * PageSlots + cell;
-            if (slot.spawned && !slot.kept) {
+            if (slot.level != 0 && slot.spawned && !slot.kept) {
+                UnwatchParts(slot);
+                host_->Unbind(NetObjectId(index, slot.generation),
+                              store_.Object(slot.parts[0].ref));
+                NoteStep("unbound", NetObjectId(index, slot.generation));
+            } else if (slot.spawned && !slot.kept) {
                 UnwatchParts(slot);
                 host_->Destroy(NetObjectId(index, slot.generation),
                                store_.Object(slot.parts[0].ref), NetDestroyReason::Reset);
@@ -859,11 +952,13 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
                          ReasonText(NetDestroyReason::Reset));
             }
 
-            liveCount_ -= slot.kept ? 0 : 1;
+            liveCount_ -= slot.kept || slot.stale ? 0 : 1;
             ResetSlot(index, slot);
         }
     }
 
+    uses_.Clear();
+    levels_.Clear();
     mismatches_.Clear();
     mismatchesFull_ = false;
     if (references_) {
@@ -879,6 +974,7 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
     if (context.stats != nullptr) {
         context.stats->Set(StatReplUnresolvedRefs, 0.0);
         context.stats->Set(StatReplWaitingParent, 0.0);
+        context.stats->Set(StatReplAssetWaiting, 0.0);
     }
 }
 
@@ -894,6 +990,7 @@ usize NetClientReplication::ApplyPending(const NetValueContext& given, uint64 no
     const NetValueContext context = WithReferences(given);
     ApplyGroup(Reach::All, context);
     NoteWaits(nowNs);
+    levels_.NoteWaits(nowNs);
     ReleaseOverdue(nowNs, context);
     return queue_.Size();
 }

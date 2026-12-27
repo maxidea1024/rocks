@@ -21,6 +21,12 @@ inline constexpr uint8 NetLargeRecordMessageKind = 16;
 inline constexpr uint8 NetStateRequestMessageKind = 17;
 inline constexpr usize NetStateRequestBytes = 6;
 
+// 레벨에 놓인 객체를 번호에 묶는 메시지다(6.51절). 보고만 받는 쪽이 보낸다.
+inline constexpr uint8 NetLevelReportMessageKind = 18;
+inline constexpr uint8 NetLevelBlockMessageKind = 19;
+inline constexpr uint8 NetLevelClosedMessageKind = 20;
+inline constexpr uint8 NetLevelReloadMessageKind = 21;
+
 struct NetStateRequest {
     // 월드 번호의 하위 4 bit다.
     uint8 worldEpoch = 0;

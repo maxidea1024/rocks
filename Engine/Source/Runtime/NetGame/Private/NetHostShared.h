@@ -44,6 +44,9 @@ struct NetHostShared {
     bool TrustsAnyKey() const noexcept;
     // 설정 문맥이 없으면 desc의 값이다.
     NetReplicationSettings Replication() const noexcept;
+    // desc.stateDirectory에 새 파일을 쓴다. 이름은 때와 kind로 짓는다. path는 쓰지 못했어도 쓰려던
+    // 경로다. 오류: 폴더·파일 오류(FileErrorCode), OutOfMemory.
+    Result<void> TryWriteStateFile(StringView kind, StringView content, String& path) noexcept;
 };
 
 } // namespace rocks::net

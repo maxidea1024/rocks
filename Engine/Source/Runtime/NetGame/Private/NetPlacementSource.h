@@ -4,6 +4,7 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
+#include <NetGame/NetComponentState.h>
 #include <NetGame/NetTransform.h>
 #include <NetReplication/NetObjectId.h>
 #include <Object/ObjectHandle.h>
@@ -24,7 +25,30 @@ struct NetAttachment {
     NetPlacementTarget target = NetPlacementTarget::Root;
     // component의 소유 Actor다. found가 아니어도 있다.
     ObjectHandle parent{};
-    uint8 declared = 0;
+    uint16 declared = 0;
+};
+
+// component 하나에서 두 상태 객체(NetTransform, NetComponentState)의 값을 만드는 데 읽는 것이다.
+// socket의 이름만 따로 읽는다.
+struct NetComponentValues {
+    bool scene = false;
+    NetComponentShown shown;
+    // 아래는 scene일 때만 뜻이 있다.
+    ObjectHandle parent{};
+    // 부모의 socket 기준이다.
+    Transform attached;
+    uint8 absolute = 0;
+    bool welded = false;
+    bool follows = true; // SceneComponent::ReplicatesTransform
+
+    // 자리에 관한 값이 모두 같은지다.
+    bool IsSamePlace(const NetComponentValues& other) const noexcept {
+        return scene == other.scene && parent == other.parent &&
+               attached.translation == other.attached.translation &&
+               attached.rotation == other.attached.rotation &&
+               attached.scale == other.attached.scale && absolute == other.absolute &&
+               welded == other.welded && follows == other.follows;
+    }
 };
 
 // 서버 World의 자리를 NetPlacement로 옮길 때 루트(NetPlacementWriter)와
@@ -49,7 +73,9 @@ public:
     Result<Name> NameOf(StringView socket) const noexcept;
     TypeId TypeOf(ObjectHandle object) const noexcept;
 
-    static uint8 AbsoluteFlags(const SceneComponent& component) noexcept;
+    // 두 상태 객체를 쓰는 곳과, 놓인 Actor가 그대로인지 견주는 곳(NetPlacedValues)이 함께 쓴다.
+    // 상태 객체에 싣는 값을 더하면 여기에도 더한다. 오류: component를 얻지 못한 오류.
+    static Result<NetComponentValues> ReadValues(World& world, ObjectHandle component) noexcept;
     // next의 유한하지 않은 성분을 current의 값으로 바꾼다. 기준이 다른 값은 이어 쓸 수 없으므로
     // 그때는 중립값이다. 바꿨으면 참이다.
     static bool Repair(NetPlacement& next, const NetPlacement& current) noexcept;
