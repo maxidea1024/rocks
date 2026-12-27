@@ -52,6 +52,8 @@ Result<UniquePtr<SourceShowcase>> CreateSourceShowcase(Allocator& allocator,
                                                                            *packages, capturePath));
     case SandboxShowcase::None:
     case SandboxShowcase::Materials:
+    case SandboxShowcase::SkyCarrier:
+    case SandboxShowcase::LightingRoom:
         break;
     }
 
