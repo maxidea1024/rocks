@@ -31,17 +31,16 @@ float StreamingRequestMipBias() noexcept {
 Result<void> RenderSceneSubsystem::SetStreamingViews(Span<const render::ViewDesc> views) noexcept {
     streamingViews_.Clear();
     if (auto reserved = streamingViews_.TryReserve(views.Size()); !reserved) {
+        (void)SetLodViews({});
         return reserved;
     }
 
     for (const render::ViewDesc& view : views) {
-        if (auto pushed = streamingViews_.TryPushBack(SparseVolumeStreamingViewOf(view)); !pushed) {
-            streamingViews_.Clear();
-            return pushed;
-        }
+        // 용량을 앞에서 잡았다.
+        (void)streamingViews_.TryPushBack(SparseVolumeStreamingViewOf(view));
     }
 
-    return Result<void>::Success();
+    return SetLodViews(views);
 }
 
 void RenderSceneSubsystem::UseVolumeTexture(Light& light, AssetId wanted) noexcept {

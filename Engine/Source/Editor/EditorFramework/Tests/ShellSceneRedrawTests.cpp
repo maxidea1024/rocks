@@ -21,11 +21,14 @@ namespace shell_scene_redraw_tests_file {
 
 namespace {
 
-// 다시 그리라는 부름만 세는 공급자다.
+// 다시 그리라는 부름을 세는 공급자다. draws가 참일 때만 view를 채운다.
 class RedrawProvider final : public SceneViewProvider {
 public:
-    bool FillSceneView(render::ViewDesc&, render::ViewId) noexcept override {
-        return false;
+    bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept override {
+        view.id = id;
+        view.cameraLocation = location;
+        view.renderSize = IntVec2(64, 64);
+        return draws;
     }
 
     void OnSceneViewDrawn() noexcept override {
@@ -36,6 +39,8 @@ public:
     }
 
     uint32 changed = 0;
+    bool draws = false;
+    Vec3d location;
 };
 
 // 렌더 장면을 가진 편집 World 하나다.
@@ -106,6 +111,53 @@ TEST(EditorFramework_ShellSceneRedrawsWhenVisualizersChange) {
     second.scene->RemoveVisualizer(added.Value());
     bench.scenes->Frame();
     CHECK(drawsFirst.changed == 1 && drawsSecond.changed == 2);
+}
+
+// 다시 그리지 않은 view도 메시 LOD를 고르는 데 남는다. 그린 적이 없거나 등록을 푼 view는 없다.
+TEST(EditorFramework_UndrawnViewsStayInLodSelection) {
+    SceneWorld bench(0x53535233ull);
+    REQUIRE(bench.scene != nullptr);
+    SceneViewRegistry views(bench.allocator);
+    RedrawProvider realtime;
+    RedrawProvider onDemand;
+    RedrawProvider hidden;
+    realtime.draws = true;
+    realtime.location = Vec3d(1.0, 0.0, 0.0);
+    onDemand.draws = true;
+    onDemand.location = Vec3d(2.0, 0.0, 0.0);
+    auto one = views.Add(*bench.world, realtime);
+    auto two = views.Add(*bench.world, onDemand);
+    auto three = views.Add(*bench.world, hidden);
+    REQUIRE(one && two && three);
+    // 연결의 BuildFrame처럼 채운 view를 장면에 준다.
+    const auto frame = [&]() noexcept {
+        render::ViewDesc filled[3];
+        const uint32 count =
+            SceneViewRegistry::ViewSource(&views, *bench.world, Span<render::ViewDesc>(filled, 3));
+        CHECK(bench.scene->SetStreamingViews(Span<const render::ViewDesc>(filled, count)));
+        views.NotifyDrawn();
+        return bench.scene->LodViews();
+    };
+    CHECK(frame().Size() == 2);
+    onDemand.draws = false;
+    for (int32 round = 0; round < 3; ++round) {
+        realtime.location.x += 10.0;
+        const Span<const MeshLodView> kept = frame();
+        REQUIRE(kept.Size() == 2);
+        CHECK(kept[0].origin == realtime.location && kept[1].origin == onDemand.location);
+    }
+
+    // 다시 그리면 새 자리다.
+    onDemand.draws = true;
+    onDemand.location = Vec3d(3.0, 0.0, 0.0);
+    const Span<const MeshLodView> redrawn = frame();
+    REQUIRE(redrawn.Size() == 2);
+    CHECK(redrawn[1].origin == onDemand.location);
+    onDemand.draws = false;
+    two.Value().Reset();
+    CHECK(frame().Size() == 1);
+    realtime.draws = false;
+    CHECK(frame().Size() == 1);
 }
 
 } // namespace shell_scene_redraw_tests_file

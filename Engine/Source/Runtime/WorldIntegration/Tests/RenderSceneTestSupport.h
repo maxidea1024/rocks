@@ -136,7 +136,9 @@ struct FakeResources final : public RenderSceneResources {
 
     bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept override {
         const Entry* entry = Find(mesh.asset);
-        if (entry == nullptr || !meshReady || (mesh.lod == waitingLod && !waitingLodFailed)) {
+        const bool waits =
+            mesh.lod == waitingLod && (waitingAsset.IsNull() || mesh.asset == waitingAsset);
+        if (entry == nullptr || !meshReady || (waits && !waitingLodFailed)) {
             return entry != nullptr;
         }
 
@@ -148,7 +150,7 @@ struct FakeResources final : public RenderSceneResources {
         // 장치 버퍼를 만들지 못한 메시도 기술은 있다(MeshRenderCache와 같다).
         out.state = meshFailed ? MeshRenderState::Failed : MeshRenderState::Ready;
         // 실패한 LOD는 기술도 없다.
-        if (mesh.lod == waitingLod) {
+        if (waits) {
             out.state = MeshRenderState::Failed;
             return true;
         }
@@ -419,6 +421,8 @@ struct FakeResources final : public RenderSceneResources {
     // 이 LOD만 아직 준비되지 않았다(waitingLodFailed면 실패다).
     uint32 waitingLod = NumericLimits<uint32>::Max();
     bool waitingLodFailed = false;
+    // null이 아니면 이 메시의 waitingLod만 기다린다.
+    AssetId waitingAsset{};
     // 이 LOD만 section이 둘이다(머티리얼 slot 0·1).
     uint32 twoSectionLod = NumericLimits<uint32>::Max();
     uint32 lightmapTexCoordIndex = 0;

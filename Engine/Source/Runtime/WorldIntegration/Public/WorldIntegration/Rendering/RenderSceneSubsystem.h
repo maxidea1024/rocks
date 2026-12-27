@@ -21,6 +21,7 @@
 #include <World/Primitives/ShapeLineList.h>
 #include <World/Terrain/RenderTerrainScene.h>
 #include <WorldIntegration/Rendering/EditorSelectionOutlineIds.h>
+#include <WorldIntegration/Rendering/MeshLodTable.h>
 #include <WorldIntegration/Rendering/TerrainEditorDisplaySender.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
@@ -276,10 +277,22 @@ public:
     Result<void> RequestSparseVolumeTexture(AssetId svt, uint32 instanceKey, float frameRate,
                                             float frame, float mip, uint8 flags) noexcept;
 
-    // 이번 프레임 view들을 다음 Prepare가 쓸 스트리밍 view로 둔다(47.5g절 6 — UE 스트리밍 관리자가
-    // 앞 프레임 view를 쓴다). 연결이 BuildFrame에서 view를 채운 뒤 부른다. view가 없는 프레임은 빈
-    // 목록이다(가장 거친 mip을 요청한다). 오류: 할당 실패(목록은 비어 있다).
+    // 이번 프레임 view들을 다음 Prepare가 쓸 view로 둔다. SVT 스트리밍(47.5g절 6 — UE 스트리밍
+    // 관리자가 앞 프레임 view를 쓴다)과 메시 LOD 고르기(EngineRuntime 30.9절)가 쓴다. 연결이
+    // BuildFrame에서 view를 채운 뒤 부른다. view가 없는 프레임은 빈 목록이다(가장 거친 mip을
+    // 요청하고 메시 LOD는 그대로 둔다). 오류: 할당 실패(목록은 비어 있다).
     Result<void> SetStreamingViews(Span<const render::ViewDesc> views) noexcept;
+
+    // 이번 프레임에는 다시 그리지 않지만 앞 그림이 화면에 남아 있는 view다. 다음
+    // SetStreamingViews가 이 view를 메시 LOD 고르기에 계속 쓴다. 알리지 않으면 그 view가 빠진 채로
+    // LOD를 골라, 필요할 때만 그리는 viewport와 늘 그리는 viewport가 함께 있을 때 LOD가 오간다.
+    // 연결의 view 함수 안에서 부른다. 모르는 id는 무동작이다. 오류: 할당 실패(그 view가 빠진다).
+    Result<void> KeepLodView(render::ViewId view) noexcept;
+
+    // 다음 Prepare가 메시 LOD를 고를 view들이다(진단·시험).
+    Span<const MeshLodView> LodViews() const noexcept {
+        return lodViews_.View();
+    }
 
     // --- 광원(RenderLightScene — 광원 컴포넌트가 부른다) ---
     Result<SlotHandle> AddLight(ObjectHandle component) noexcept override;
@@ -675,6 +688,39 @@ private:
     void CommitLights(bool accepted) noexcept;
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
+
+    // 스킨 메시가 다음에 그릴 LOD의 자원이다(EngineRuntime 30.9.4절).
+    struct SkinnedLodPreload {
+        explicit SkinnedLodPreload(Allocator& allocator) noexcept : materials(allocator) {
+        }
+
+        RenderMeshKey mesh{};
+        bool meshUsed = false;
+        bool materialsUsed = false;
+        // 올리지 못했다. 원하는 LOD나 메시가 바뀔 때까지 다시 하지 않는다.
+        bool failed = false;
+        // 마지막으로 필요했던 PrepareMeshLods다(lodSerial_).
+        uint32 serial = 0;
+        Array<SceneMaterialRef> materials;
+    };
+
+    // LOD를 고를 view를 views와 KeepLodView로 남긴 것으로 바꾼다. 오류: 할당 실패(목록이 비어 LOD가
+    // 그대로 머문다).
+    Result<void> SetLodViews(Span<const render::ViewDesc> views) noexcept;
+    // 화면 크기로 메시 LOD를 고른다(RenderSceneMeshLods.cpp — EngineRuntime 30.9절).
+    void PrepareMeshLods() noexcept;
+    // 정적 메시의 LOD 표 항목을 컴포넌트에서 다시 읽는다.
+    void RefreshStaticLod(uint32 index) noexcept;
+    // 스킨 메시의 원하는 LOD를 고르고, 자기와 follower의 새 LOD가 모두 준비되면 컴포넌트에 알린다.
+    void PrepareSkinnedLod(const Primitive& primitive) noexcept;
+    // 컴포넌트가 이미 lod로 바뀌었지만 아직 그리지 않으면 올린 자원을 계속 쥔다.
+    void KeepPreload(const Primitive& primitive, int32 lod) noexcept;
+    // component의 lod를 잡고 메시·머티리얼·셰이더가 모두 준비됐는지 본다.
+    bool PreloadSkinnedLod(ObjectHandle component, int32 lod) noexcept;
+    bool UsePreloadMaterials(ObjectHandle component, const MeshRenderInfo& info,
+                             SkinnedLodPreload& preload) noexcept;
+    void ReleasePreload(SkinnedLodPreload& preload) noexcept;
+    void ClearMeshLods() noexcept;
     // 실행 중 만든 메시(MeshComponent::RuntimeMesh)를 잡고 준비됐는지 본다.
     bool PrepareRuntimeMesh(MeshComponent& component, const SharedPtr<SceneMesh>& mesh,
                             Primitive& primitive) noexcept;
@@ -890,6 +936,19 @@ private:
     Array<SparseVolumeTextureRequest> sparseVolumeTextureRequests_;
     // 앞 프레임 view들이다(SetStreamingViews).
     Array<SparseVolumeStreamingView> streamingViews_;
+    // 같은 view들과 KeepLodView로 남긴 view들의 LOD 고르기 값, 그 id다(순서가 같다).
+    Array<MeshLodView> lodViews_;
+    Array<render::ViewId> lodViewIds_;
+    // 다음 SetStreamingViews가 이어 쓸 view다.
+    Array<MeshLodView> keptLodViews_;
+    Array<render::ViewId> keptLodViewIds_;
+    MeshLodTable meshLods_;
+    HashMap<ObjectHandle, SkinnedLodPreload> lodPreloads_;
+    // PrepareSkinnedLod가 쓰는 임시 목록이다.
+    Array<ObjectHandle> lodFollowers_;
+    uint32 lodSerial_ = 0;
+    int32 forcedLod_ = -1;
+    bool lodAllocationReported_ = false;
     bool defaultSent_ = false;
     bool defaultInFlight_ = false;
     Array<Light> lights_;

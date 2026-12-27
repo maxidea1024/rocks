@@ -27,6 +27,7 @@
 
 #include "../Physics/ClothEnvironmentGeometryRead.h"
 #include "../Physics/SimpleCollisionElements.h"
+#include "../RenderLodSettings.h"
 #include "MeshSlotBodyMaterial.h"
 #include "MeshSlotRenderMaterial.h"
 
@@ -512,6 +513,33 @@ ShareOrCopyClothEnvironment(const SharedPtr<const ClothEnvironmentGeometry>& sou
 static_assert(MeshComponent::MaxMaterialSlots == static_cast<int32>(StaticMeshMaxMaterialSlots),
               "MeshComponent slot limit must match the static mesh material slot limit");
 
+namespace {
+
+// 화면 크기로 LOD를 고르는 데 드는 값이다(Docs/Design/EngineRuntime 30.9.3절).
+Result<void> ReadStaticMeshLods(const StaticMesh& mesh, StaticMeshLoadInfo& out) noexcept {
+    const Array<StaticMeshRenderLod>& lods = mesh.renderData.lods;
+    out.renderLodCount = static_cast<uint32>(lods.Size());
+    out.minLod = mesh.minLod.defaultValue;
+    out.hasPolyte = mesh.polyte.IsPresent();
+    if (auto reserved = out.lodScreenSizes.TryReserve(lods.Size()); !reserved) {
+        return reserved;
+    }
+
+    bool found = false;
+    for (usize index = 0; index < lods.Size(); ++index) {
+        // 용량을 앞에서 잡았다.
+        (void)out.lodScreenSizes.TryPushBack(lods[index].screenSize);
+        if (!found) {
+            out.firstLodWithData = static_cast<uint32>(index);
+            found = lods[index].vertexCount > 0;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
 Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh, const Package* package,
                                     StaticMeshLoadInfo& out) noexcept {
     out.Reset();
@@ -520,7 +548,10 @@ Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh, const Package* packa
     out.bounds.boxExtent = (bounds.box.max - bounds.box.min) * 0.5;
     out.bounds.sphereRadius = bounds.sphereRadius;
     out.materialSlotCount = mesh.materialSlots.Size();
-    out.renderLodCount = static_cast<uint32>(mesh.renderData.lods.Size());
+    if (auto read = ReadStaticMeshLods(mesh, out); !read) {
+        return read;
+    }
+
     out.complexity = mesh.complexity;
     out.doubleSidedGeometry = mesh.doubleSidedGeometry;
     // 음수와 유한하지 않은 값은 0으로 본다(UE는 proxy가 0 이상으로 자른다).
@@ -717,13 +748,17 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
     loadedMesh_.materialSlotCount = info.materialSlotCount;
     loadedMesh_.distanceFieldSelfShadowBias = info.distanceFieldSelfShadowBias;
     loadedMesh_.renderLodCount = info.renderLodCount;
+    loadedMesh_.firstLodWithData = info.firstLodWithData;
+    loadedMesh_.minLod = info.minLod;
+    loadedMesh_.hasPolyte = info.hasPolyte;
     loadedMesh_.complexity = info.complexity;
     loadedMesh_.deferredConvexes = info.deferredConvexes;
     loadedMesh_.deferredTriangles = info.deferredTriangles;
     loadedMesh_.doubleSidedGeometry = info.doubleSidedGeometry;
     loadedMesh_.bodyMaterial = info.bodyMaterial;
     if (!loadedMesh_.slotMaterials.TryAppend(info.slotMaterials.View()) ||
-        !loadedMesh_.renderSlotMaterials.TryAppend(info.renderSlotMaterials.View())) {
+        !loadedMesh_.renderSlotMaterials.TryAppend(info.renderSlotMaterials.View()) ||
+        !loadedMesh_.lodScreenSizes.TryAppend(info.lodScreenSizes.View())) {
         loadedMesh_.Reset();
         ClearLoadedMeshInfo();
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -1039,12 +1074,38 @@ Result<void> StaticMeshComponent::SetForcedLodModel(int32 model) noexcept {
     return AssignForcedLodModel(model);
 }
 
-int32 StaticMeshComponent::RenderLod() const noexcept {
-    if (forcedLodModel_ <= 0 || loadedMesh_.renderLodCount == 0) {
+int32 StaticMeshComponent::ComputeMinLod() const noexcept {
+    const int32 count = static_cast<int32>(loadedMesh_.renderLodCount);
+    if (count == 0) {
         return 0;
     }
 
-    return math::Min(forcedLodModel_, static_cast<int32>(loadedMesh_.renderLodCount)) - 1;
+    const int32 requested = overrideMinLod_ ? minLod_ : loadedMesh_.minLod;
+    return math::Clamp(requested, static_cast<int32>(loadedMesh_.firstLodWithData), count - 1);
+}
+
+int32 StaticMeshComponent::RenderLod() const noexcept {
+    const int32 count = static_cast<int32>(loadedMesh_.renderLodCount);
+    if (count == 0) {
+        return 0;
+    }
+
+    const int32 minLod = ComputeMinLod();
+    if (const int32 forced = render_lod_settings::ForcedLod(); forced >= 0) {
+        return math::Clamp(forced, minLod, count - 1);
+    }
+
+    if (forcedLodModel_ > 0) {
+        return math::Clamp(forcedLodModel_ - 1, minLod, count - 1);
+    }
+
+    return SelectsLodByScreenSize() ? math::Clamp(desiredLodFromRender_, minLod, count - 1)
+                                    : minLod;
+}
+
+bool StaticMeshComponent::SelectsLodByScreenSize() const noexcept {
+    return forcedLodModel_ <= 0 && !loadedMesh_.hasPolyte &&
+           loadedMesh_.lodScreenSizes.Size() > 1 && render_lod_settings::ForcedLod() < 0;
 }
 
 Result<void> StaticMeshComponent::SetMinLod(int32 lod) noexcept {

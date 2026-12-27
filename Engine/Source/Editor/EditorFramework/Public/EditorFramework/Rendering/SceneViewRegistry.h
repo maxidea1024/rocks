@@ -13,6 +13,7 @@
 
 namespace rocks {
 
+class RenderSceneSubsystem;
 class World;
 
 } // namespace rocks
@@ -90,7 +91,9 @@ public:
     uint32 FillViews(World& world, Span<render::ViewDesc> out) noexcept;
 
     // 렌더 장면 연결의 view 함수 꼴(RenderSceneViewSource)이다. user는 이 등록부다. World에 렌더
-    // 장면 subsystem이 있고 장면 id가 비지 않았으면 그 id를 먼저 적고(NoteScene) 채운다.
+    // 장면 subsystem이 있고 장면 id가 비지 않았으면 그 id를 먼저 적고(NoteScene) 채운다. 채운 적이
+    // 있지만 이번에는 다시 그리지 않은 view는 메시 LOD 고르기에 남긴다(EngineRuntime 30.9.3절 —
+    // RenderSceneSubsystem::KeepLodView).
     static uint32 ViewSource(void* user, World& world, Span<render::ViewDesc> out) noexcept;
 
     // view(이번 프레임에 FillViews가 채운 것 — id는 등록 슬롯)의 공급자에 편집 단순 요소를 묻는다
@@ -168,6 +171,7 @@ private:
         bool contentCutFilled = false;
     };
 
+    void KeepUndrawnViews(const World& world, RenderSceneSubsystem& scene) noexcept;
     void Remove(SlotHandle slot) noexcept;
     // slot이 이번 프레임 목록(drawn_)에 있는가다.
     bool IsDrawnThisFrame(SlotHandle slot) const noexcept;
@@ -189,6 +193,8 @@ private:
     void* contentLoadingUser_ = nullptr;
     // 마지막 후처리 섞기 오류다(바뀔 때만 알린다).
     ErrorCode postProcessError_ = ErrorCode::None;
+    // 마지막 KeepUndrawnViews 오류다(바뀔 때만 알린다).
+    ErrorCode keepViewError_ = ErrorCode::None;
 };
 
 } // namespace rocks::editor

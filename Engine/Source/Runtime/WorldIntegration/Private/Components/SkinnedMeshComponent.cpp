@@ -157,6 +157,10 @@ Result<void> ReadSkinnedRenderData(const SkeletalMesh& mesh, const Package* pack
         return reserved;
     }
 
+    if (auto reserved = out.lodThresholds.TryReserve(render.lods.Size()); !reserved) {
+        return reserved;
+    }
+
     for (const SkinnedRenderLod& source : render.lods) {
         SkinnedMeshLodInfo lod(out.lods.GetAllocator());
         if (!lod.requiredBones.TryAppend(source.requiredBones.View()) ||
@@ -172,6 +176,8 @@ Result<void> ReadSkinnedRenderData(const SkeletalMesh& mesh, const Package* pack
                                lod.morphDriven.View());
         // 용량을 앞에서 잡았다.
         (void)out.lods.TryPushBack(Move(lod));
+        (void)out.lodThresholds.TryPushBack(
+            SkinnedMeshLodThreshold{source.screenSize, source.lodHysteresis});
     }
 
     return Result<void>::Success();
@@ -775,6 +781,39 @@ int32 SkinnedMeshComponent::ComputeMinLod() const noexcept {
     return ClampLodIndex(first < count ? first : -1, 0, count - 1);
 }
 
+int32 SkinnedMeshComponent::ChooseLod(int32 desiredFromRender, int32 leaderLod) const noexcept {
+    const int32 count = NumLods();
+    if (count == 0) {
+        return 0;
+    }
+
+    const int32 minLod = ComputeMinLod();
+    const int32 maxLod = MaxLodIndex(count - 1, minLod);
+    if (forcedLodModel_ > 0) {
+        return ClampLodIndex(forcedLodModel_ - 1, minLod, maxLod);
+    }
+
+    // LOD streaming이 없어 부착 트리 첫 LOD 최대값은 0이다(38.7절 3).
+    constexpr int32 maxFirstLodInAttachmentTree = 0;
+    const int32 parentLod = syncAttachParentLod_ ? AttachParentPredictedLod() : -1;
+    int32 next = 0;
+    if (leaderLod != NoLeaderLod && !ignoreLeaderPoseComponentLod_) {
+        next = ClampLodIndex(leaderLod, 0, maxLod);
+    } else if (parentLod >= 0) {
+        next = MinLodIndex(MaxLodIndex(parentLod, maxFirstLodInAttachmentTree), maxLod);
+    } else if (desiredFromRender != NoRenderLod) {
+        next = ClampLodIndex(desiredFromRender + skinned_mesh_settings::LodBias(), 0, maxLod);
+    } else {
+        next = ClampLodIndex(predictedLod_, minLod, maxLod);
+    }
+
+    if (minLod > 0) {
+        next = minLod <= maxLod ? ClampLodIndex(next, minLod, maxLod) : maxLod;
+    }
+
+    return next;
+}
+
 bool SkinnedMeshComponent::UpdateLodStatus() noexcept {
     return UpdateLodStatusInternal(NoLeaderLod, false);
 }
@@ -788,34 +827,7 @@ bool SkinnedMeshComponent::UpdateLodStatusInternal(int32 leaderLod,
     }
 
     const int32 old = predictedLod_;
-    int32 next = 0;
-    const int32 count = NumLods();
-    if (count > 0) {
-        const int32 minLod = ComputeMinLod();
-        const int32 maxLod = MaxLodIndex(count - 1, minLod);
-        if (forcedLodModel_ > 0) {
-            next = ClampLodIndex(forcedLodModel_ - 1, minLod, maxLod);
-        } else {
-            // LOD streaming이 없어 부착 트리 첫 LOD 최대값은 0이다(38.7절 3).
-            constexpr int32 maxFirstLodInAttachmentTree = 0;
-            const int32 parentLod = syncAttachParentLod_ ? AttachParentPredictedLod() : -1;
-            if (leaderLod != NoLeaderLod && !ignoreLeaderPoseComponentLod_) {
-                next = ClampLodIndex(leaderLod, 0, maxLod);
-            } else if (parentLod >= 0) {
-                next = MinLodIndex(MaxLodIndex(parentLod, maxFirstLodInAttachmentTree), maxLod);
-            } else if (desiredLodFromRender_ != NoRenderLod) {
-                next = ClampLodIndex(
-                    desiredLodFromRender_ + skinned_mesh_settings::LodBiasVar.Get(), 0, maxLod);
-            } else {
-                next = ClampLodIndex(old, minLod, maxLod);
-            }
-
-            if (minLod > 0) {
-                next = minLod <= maxLod ? ClampLodIndex(next, minLod, maxLod) : maxLod;
-            }
-        }
-    }
-
+    const int32 next = ChooseLod(desiredLodFromRender_, leaderLod);
     predictedLod_ = next;
     bool changed = next != old;
     if (changed) {
@@ -861,7 +873,7 @@ int32 SkinnedMeshComponent::DesiredSyncLod() const noexcept {
         return -1;
     }
 
-    return desiredLodFromRender_ + skinned_mesh_settings::LodBiasVar.Get();
+    return desiredLodFromRender_ + skinned_mesh_settings::LodBias();
 }
 
 void SkinnedMeshComponent::SetSyncLod(int32 lod) noexcept {

@@ -196,6 +196,26 @@ public:
         desiredLodFromRender_ = lod < 0 ? NoRenderLod : lod;
     }
 
+    int32 DesiredLodFromRender() const noexcept {
+        return desiredLodFromRender_;
+    }
+
+    // SetDesiredLodFromRender(desired) 뒤의 UpdateLodStatus가 고를 LOD다. 렌더 장면이 그 LOD를 먼저
+    // 올린다(30.9.4절). 바꾸지 않는다.
+    int32 LodForDesired(int32 desired) const noexcept {
+        return ChooseLod(desired < 0 ? NoRenderLod : desired, NoLeaderLod);
+    }
+
+    // leader가 leaderLod로 바꾸면 이 follower가 고를 LOD다.
+    int32 LodForLeader(int32 leaderLod) const noexcept {
+        return ChooseLod(desiredLodFromRender_, leaderLod);
+    }
+
+    // LOD를 스스로 고르지 않고 leader를 따르는 follower인지다.
+    bool FollowsLeaderLod() const noexcept {
+        return !leader_.IsNull() && !ignoreLeaderPoseComponentLod_;
+    }
+
     // LodSync 자리(UE ILODSyncInterface — CM7g): 렌더 값 + bias, 값이 없거나 사본이 없으면 −1.
     int32 DesiredSyncLod() const noexcept;
 
@@ -811,6 +831,8 @@ private:
     // UE UpdateLODStatus_Internal이다: follower는 leader가 부를 때(requestedByLeader)만 고르고,
     // 고른 뒤 follower마다 그 값으로 다시 고르게 한다(결과를 OR).
     bool UpdateLodStatusInternal(int32 leaderLod, bool requestedByLeader) noexcept;
+    // 우선순위(38.7절)로 고른 LOD다. 바꾸지 않는다.
+    int32 ChooseLod(int32 desiredFromRender, int32 leaderLod) const noexcept;
 
     // leader pose 도우미(SkinnedMeshLeaderPose.cpp)다.
     // 가장 위 leader를 찾는다. 오류: 자기 자신·고리·skinned 메시가 아님(InvalidArgument).

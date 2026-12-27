@@ -98,7 +98,7 @@ bounds(UE `CalcBounds` — `:662`):
 한계:
 - 머티리얼 해석과 슬롯 overlay 정리(UE `CleanUpMaterialSlotsOverlayMaterial` — 메시 슬롯 수보다 긴 배열 자르기)는 메시 슬롯 정보가 있는 렌더 proxy 단계에서 한다. 로드 정보가 없을 때 받은 긴 슬롯 overlay 배열은 그때 잘린다.
 - `forcedLodModel`·`minLod`는 범위를 메시 LOD 수로 자르지 않는다(UE도 쓰는 쪽이 자른다).
-- 렌더 장면은 정적 메시를 `RenderLod()`로 그린다. 고정 값이 있으면 그 LOD(메시 LOD 수로 자름), 자동이면 LOD 0이다([MeshEditor 13.3절](../MeshEditor/13-MX5SkeletalPreview.ko.md) MXR17). 화면 크기로 고르는 자동 선택과 `minLod`는 RS1 후속이다.
+- 렌더 장면은 정적 메시를 `RenderLod()`로 그린다. 고정 값이 있으면 그 LOD(메시 LOD 수로 자름), 자동이면 화면 크기로 고른 LOD다(30.9절).
 
 ### 30.6 시스템 연결
 
@@ -164,3 +164,68 @@ bounds(UE `CalcBounds` — `:662`):
 | `WorldIntegration_RenderSceneSendsVisualizers` | 화살표 길이의 편집과 undo가 다음 프레임에 보인다 |
 | `ComponentFieldEdit_LodSyncRefreshesAfterTheFlush` | 편집과 undo의 LOD 수가 다음 편집 효과에서 바뀐다. 음수 LOD |
 | `PhysicalAnimation_EditedStrengthScalesTheDrives` | 배율을 0으로 편집하면 붙들던 body가 떨어지고 undo하면 머문다. 음수 배율은 0이 된다 |
+
+### 30.9 화면 크기로 고르는 LOD(ML)
+
+쿠킹은 LOD마다 `screenSize`를 만들지만, 이 절 전에는 렌더 장면이 그 값을 읽지 않아 정적·스킨 메시가 늘 LOD 0으로 그려졌다. 이 절이 그 선택을 정한다. 렌더링 세션이 렌더러에 예정된 작업이 없음을 확인하고 이 자리를 정했다(2026-12-27).
+
+UE 근거는 `Engine/Private/SceneManagement.cpp`(`ComputeBoundsScreenRadiusSquared`·`ComputeStaticMeshLOD`), `StaticMeshSceneProxy.cpp`(`ClampedMinLOD`·`GetLOD`·`GetLODMask`), `SkeletalRender.cpp`(`UpdateMinDesiredLODLevel`)이다.
+
+#### 30.9.1 단계
+
+| 단계 | 내용 | 선행 |
+|---|---|---|
+| ML1 | 선택 함수와 설정, 로드 사본의 LOD 화면 크기, 정적 메시 컴포넌트의 최소 LOD·고정 LOD 규칙 | — |
+| ML2 | 렌더 장면이 정적 메시 LOD를 고름 | ML1 |
+| ML3 | 렌더 장면이 스킨 메시의 원하는 LOD를 주고, 새 LOD를 미리 올림 | ML1 |
+| ML4 | 메시 편집기 미리보기의 "LOD Auto"가 이 선택을 따름 | ML2·ML3 |
+| ML5 | LOD가 바뀌어도 거리장과 Radia 카드를 다시 만들지 않는 교체. 렌더러 변경이라 렌더링 세션과 함께 정한다 | ML2 |
+
+#### 30.9.2 선택식(ML1)
+
+`WorldIntegration/Meshes/MeshLodSelection.h`의 순수 함수다. 화면 크기는 경계 구의 지름을 화면의 짧은 변에 견준 값이다.
+
+1. **view 값**(`MeshLodView`): 카메라 위치, 투영 배율 `max(M00, M11) ÷ 2`, 원근인지, `lodDistanceFactor`, `forcedLod`. `ViewDesc`에서 만든다. 원근이면 `M00 = 1 ÷ tan(수평 화각 ÷ 2)`, 직교이면 `2 ÷ orthoWidth`이고, `M11 = M00 × 폭 ÷ 높이`다.
+2. **화면 반지름의 제곱** = `(배율 × 구 반지름)² ÷ max(1, 거리²)`이다. 직교 투영은 거리를 0으로 본다.
+3. **정적 메시:** 마지막 LOD부터 0까지 보며 `(screenSize × 크기 배율 ÷ 2)² > 화면 반지름²`인 첫 LOD를 고르고 최소 LOD보다 작지 않게 올린다. 맞는 것이 없으면 최소 LOD다. 크기 배율은 설정 `render.static_mesh.lod_distance_scale` × view의 `lodDistanceFactor`다.
+4. **스킨 메시:** 마지막 LOD부터 1까지 본다. 지금 LOD보다 거칠지 않은 LOD(번호 ≤ 지금 LOD)는 문턱에 그 LOD의 `lodHysteresis`를 더한다. 맞는 것이 없으면 0이다. 화면 반지름에 설정 `render.skeletal_mesh.lod_radius_scale`(0.25–1로 자름)을 곱한다. UE처럼 `lodDistanceFactor`는 쓰지 않는다. 최소 LOD와 bias는 컴포넌트가 처리한다(38.7절).
+5. **view가 여럿이면** view마다 고른 LOD 가운데 가장 작은 번호다. view가 하나도 없으면 앞 프레임에 고른 LOD를 그대로 둔다.
+
+#### 30.9.3 정적 메시(ML1·ML2)
+
+- `StaticMeshLoadInfo`가 LOD마다의 화면 크기, 데이터가 있는 첫 LOD, 메시 최소 LOD, Polyte가 있는지를 갖는다. 메시 최소 LOD는 스킨 메시와 같은 방법으로 대상 플랫폼의 값을 읽는다.
+- **최소 LOD** = `clamp(overrideMinLod ? minLod : 메시 minLod, 데이터가 있는 첫 LOD, LOD 수 − 1)`이다.
+- **`RenderLod()`의 차례:** `forcedLodModel > 0`이면 `clamp(forcedLodModel, 최소 + 1, LOD 수) − 1`이다. 아니면 렌더 장면이 고른 LOD를 최소와 마지막 사이로 자른 값이다. 아직 고르지 않았으면 최소 LOD다. 설정 `render.force_lod`가 0 이상이면 고정 LOD보다 먼저이고 `clamp(값, 최소, 마지막)`이다.
+- **Polyte가 있는 메시**는 자동일 때 LOD 0에 머문다(최소 LOD가 더 크면 최소 LOD). Polyte는 LOD 0에만 있고 스스로 세밀함을 고른다. UE도 Nanite 메시에 LOD를 쓰지 않는다.
+- **렌더 장면:** 그리는 정적 메시 가운데 자동이고 LOD가 둘 이상이며 Polyte가 없는 것만 표에 둔다. 항목은 경계 구, LOD 문턱, 최소 LOD, 지금 LOD다. 컴포넌트를 찾지 않고 표만 돌아 프레임마다 고른다. 메시·변환·LOD 설정이 바뀐 항목만 컴포넌트에서 다시 읽는다. 고른 LOD가 달라지면 컴포넌트에 적고 `MarkLodDirty`와 같은 길로 바꾼다. 새 LOD가 준비될 때까지 앞 LOD를 그린다([MeshEditor 13.3절](../MeshEditor/13-MX5SkeletalPreview.ko.md)).
+- view는 지난 프레임의 것이다(`SetStreamingViews`와 같은 자리). LOD는 한 프레임 늦게 바뀐다. 처음 그리는 메시는 view를 알면 첫 준비 때 고른 LOD로 시작한다.
+- **다시 그리지 않은 view.** 에디터의 viewport는 Realtime이 꺼지면 필요할 때만 그린다. 그 프레임의 view 목록에 없어도 앞 그림은 화면에 남아 있다. 이 view를 빼고 고르면 LOD가 바뀌고, 그 바뀜 때문에 viewport를 다시 그리면 LOD가 되돌아와 끝없이 오간다. 그래서 `SceneViewRegistry`가 이번에 채우지 않은 view를 `KeepLodView`로 알리고, 장면은 마지막에 그린 자리로 계속 고른다. 등록을 푼 view만 빠진다.
+
+#### 30.9.4 스킨 메시(ML3)
+
+- 공유 로드 사본(`SkinnedMeshShared`)이 LOD마다의 `screenSize`와 `lodHysteresis`를 `lodThresholds`에 갖는다.
+- 렌더 장면이 프레임마다 원하는 LOD를 고른다. 컴포넌트가 최소 LOD와 bias를 적용해 그릴 LOD가 지금과 다르면, 먼저 그 LOD의 메시와 섹션 머티리얼을 올린다. **모두 준비된 뒤에** `SetDesiredLodFromRender`를 부른다. 컴포넌트는 다음 Tick에 LOD를 바꾸고 자세를 새 LOD로 구한다. 렌더 장면은 같은 프레임에 메시를 바꾼다. 그래서 자동 선택에서는 자세가 멈추지 않는다. UE도 올라와 있지 않은 LOD를 고르지 않는다.
+- 기다리는 동안 원하는 LOD가 바뀌면 올리던 것을 놓고 새 LOD를 올린다. 지금 LOD로 돌아오면 놓기만 한다. 올리기에 실패한 LOD는 고르지 않고 지금 LOD에 머물며 Warning을 한 번 낸다.
+- **leader를 따르는 메시:** leader가 바꾸려는 LOD에 맞춰 follower마다 새 LOD를 함께 올린다. 모두 준비된 뒤에 leader에게 알린다. 한 메시라도 준비되지 않으면 모두 기다린다. follower 하나가 실패하면 leader도 지금 LOD에 머문다.
+- 아직 아무것도 그리지 않은 메시는 기다리지 않고 바로 고른다.
+- 고정 LOD와 부착 부모를 따르는 LOD는 렌더 장면이 정하지 않으므로 그대로다. 새 LOD를 기다리는 동안 앞 LOD의 자세가 멈춘다.
+
+#### 30.9.5 결정과 UE와 다른 점
+
+| ID | 결정 | 근거 |
+|---|---|---|
+| ERD240 | 인스턴스마다 LOD 하나다. 여러 view 가운데 가장 자세한 LOD를 쓴다 | 렌더러의 인스턴스 행과 배치는 모든 view가 함께 쓴다. UE 정적 메시는 view마다 고른다 |
+| ERD241 | 그림자, 광선 장면, 카드 캡처는 그 인스턴스의 LOD를 쓴다 | 위와 같다. 카드의 목표 화면 크기(Renderer 37.5g절 RDD43)는 ML5에서 다룬다 |
+| ERD242 | 정적 메시에는 hysteresis가 없다 | UE와 같다 |
+| ERD243 | dither 전환이 없다. 한 프레임에 바뀐다 | view마다 표본 둘을 그리는 배치가 필요하다 |
+| ERD244 | Polyte가 있는 메시는 Polyte를 그리지 못하는 장치에서도 LOD 0(대체 메시)이다 | 그릴 수 있는지는 렌더러가 view마다 정한다. UE는 이때 LOD를 고른다 |
+| ERD245 | 스킨 메시는 새 LOD를 올린 뒤에 바꾼다 | 자세와 천이 그리는 LOD를 따른다 |
+
+인스턴스 묶음(43장)과 레벨이 묶은 메시(PF9c)는 이 절에 없다. 같은 함수를 쓰되 인스턴스를 나누는 규칙은 그 장이 정한다.
+
+#### 30.9.6 시험
+
+- **ML1:** 손계산한 화면 크기(원근·직교, 가로·세로로 긴 화면, 거리 1 cm 미만), 문턱 바로 위와 아래, 크기 배율과 `lodDistanceFactor`, 여러 view의 최소, view 없음, hysteresis의 양쪽, 반지름 배율 자르기. 최소 LOD(메시 값, 컴포넌트 값, 빈 앞 LOD), 고정 LOD와 `render.force_lod`의 차례.
+- **ML2:** 멀어지고 가까워질 때 LOD가 바뀜, 새 LOD가 준비될 때까지 앞 LOD를 그림, 컴포넌트가 움직이거나 메시·설정이 바뀌면 다시 고름, LOD 하나·고정·Polyte 메시는 고르지 않음, view가 없으면 그대로, 다시 그리지 않은 view가 남음, 바뀐 것이 없으면 packet에 변화가 없음.
+- **ML3:** 올라오기 전에는 컴포넌트의 LOD와 자세가 그대로이고 계속 움직임, 올라온 뒤 한 프레임에 LOD와 행렬이 함께 바뀜, 기다리다 되돌아감, 다른 LOD로 바뀜, 올리기 실패, follower의 새 LOD까지 준비된 뒤 leader와 함께 바뀜, 메시를 바꾸거나 컴포넌트를 부수면 올리던 것을 놓음.
+- **ML4:** 자동 LOD가 바뀌어도 섹션 표시가 남음. 카메라를 멀리하면 미리보기의 LOD 표시가 바뀌고, LOD를 고정하면 멈춤.
