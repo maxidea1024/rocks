@@ -96,7 +96,8 @@ Result<ObjectHandle> InspectorSource::OpenAssetObject(uint64 key, AssetId asset)
                                       .meta = NodeMeta(node),
                                       .expected = expected,
                                       .name = node.persistId.View(),
-                                      .allocator = allocator_};
+                                      .allocator = allocator_,
+                                      .accepts = RowAssetGate(key)};
     return OpenAssetRepresentative(target, asset);
 }
 
@@ -130,7 +131,7 @@ Result<void> InspectorSource::AssetChoices(uint64 key,
             return Result<void>::Failure(accepted.Error());
         }
 
-        if (!accepted.Value()) {
+        if (!accepted.Value() || !RowAcceptsAsset(key, entry.id)) {
             continue;
         }
 
@@ -189,7 +190,8 @@ Result<AssetId> InspectorSource::SelectedAsset(uint64 key) const noexcept {
                                       .meta = NodeMeta(node),
                                       .expected = expected,
                                       .name = node.persistId.View(),
-                                      .allocator = allocator_};
+                                      .allocator = allocator_,
+                                      .accepts = RowAssetGate(key)};
     return SelectedAssetFor(target);
 }
 
@@ -256,7 +258,8 @@ Result<bool> InspectorSource::AcceptsAsset(uint64 key, AssetId asset) const noex
                                       .meta = NodeMeta(node),
                                       .expected = expected,
                                       .name = node.persistId.View(),
-                                      .allocator = allocator_};
+                                      .allocator = allocator_,
+                                      .accepts = RowAssetGate(key)};
     return AcceptsAssetFor(target, asset);
 }
 
@@ -293,7 +296,8 @@ Result<AssetId> InspectorSource::ParseAsset(uint64 key, StringView text) const n
                                       .meta = NodeMeta(node),
                                       .expected = expected,
                                       .name = node.persistId.View(),
-                                      .allocator = allocator_};
+                                      .allocator = allocator_,
+                                      .accepts = RowAssetGate(key)};
     return ParseAssetFor(target, text);
 }
 

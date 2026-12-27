@@ -43,7 +43,7 @@ enum class GraphFindItemKind : uint8 {
 
 // 찾은 노드나 주석이다.
 struct GraphFindItem {
-    explicit GraphFindItem(Allocator& allocator) noexcept : name(allocator), pins(allocator) {
+    explicit GraphFindItem(Allocator& allocator) noexcept : pins(allocator) {
     }
 
     // 결과의 번호다(1부터 목록 순서로 커진다 — 다른 것을 빼도 그대로다).
@@ -54,8 +54,8 @@ struct GraphFindItem {
     Guid id;
     // 노드 제목이나 주석 글이다(줄바꿈은 빈칸이다).
     Text title;
-    // 이 노드만의 이름이다(GraphFindWords::name — 보통 비었다).
-    String name;
+    // 노드 종류의 이름이다(제목과 같거나 주석이면 비었다).
+    Text typeName;
     // 노드 말풍선 글이다(숨긴 말풍선도 — 줄바꿈은 빈칸이다).
     Text bubble;
     // 노드가 가리키는 다른 그래프 안에서 맞았다("Is found inside of …").
@@ -80,8 +80,8 @@ struct GraphFindInput {
 };
 
 // 문서의 모든 그래프에서 terms와 맞는 노드·주석·핀을 out에 넣는다(비우고 채운다). 줄에
-// 보이는 글(이름과 제목) 순이고 같으면 위쪽·왼쪽이 먼저다. 검색어가 없으면 빈 목록이다. 읽을 수
-// 없는 노드 종류도 제목과 이어진 핀으로 찾는다. 오류: 글 만들기 실패, 할당 실패(out은 빈다).
+// 보이는 글(제목과 종류 이름) 순이고 같으면 위쪽·왼쪽이 먼저다. 검색어가 없으면 빈 목록이다. 읽을
+// 수 없는 노드 종류도 제목과 이어진 핀으로 찾는다. 오류: 글 만들기 실패, 할당 실패(out은 빈다).
 //
 // 사용 예:
 //   GraphFindTerms terms(allocator);

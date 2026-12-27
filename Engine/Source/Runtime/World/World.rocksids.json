@@ -5799,6 +5799,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::customPrimitiveData_",
+      "id": "8979799514064ac786f588467fe7c275",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::desiredMaxDrawDistance_",
       "id": "52a18e8a74074c07b169b73c331d93da",
       "aliases": [],

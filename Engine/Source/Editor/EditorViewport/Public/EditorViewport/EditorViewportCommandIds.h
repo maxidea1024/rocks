@@ -62,5 +62,7 @@ inline constexpr Guid EditorViewportToggleEnvironmentCommand{EditorViewportComma
 inline constexpr Guid EditorViewportTogglePostProcessingCommand{EditorViewportCommandDomain, 29};
 inline constexpr Guid EditorViewportNextProfileCommand{EditorViewportCommandDomain, 30};
 inline constexpr Guid EditorViewportPreviousProfileCommand{EditorViewportCommandDomain, 31};
+// 표시 항목을 기본값으로 돌린다(37.20절 — UE LevelViewport UseDefaultShowFlags).
+inline constexpr Guid EditorViewportUseDefaultShowFlagsCommand{EditorViewportCommandDomain, 32};
 
 } // namespace rocks::editor

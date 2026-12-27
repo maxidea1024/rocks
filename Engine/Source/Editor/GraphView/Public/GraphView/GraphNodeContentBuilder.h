@@ -4,6 +4,7 @@
 #include <Core/Result.h>
 #include <GraphView/GraphNodeBodySource.h>
 #include <GraphView/GraphNodeContent.h>
+#include <GraphView/GraphNodeInnerPins.h>
 #include <GraphView/GraphPinPresenter.h>
 #include <GraphView/GraphPinVisibility.h>
 #include <GraphView/GraphVisualRegistry.h>
@@ -34,6 +35,12 @@ struct GraphNodeContentInput {
     const GraphNodeBodySource* bodies = nullptr;
     // 본문을 가질 수 있는 노드에 눈 단추를 둘지다.
     bool previewsNodes = false;
+    // 편집기가 쓰이지 않는다고 한 노드다(GraphCanvas::SetUnusedNodes).
+    bool unused = false;
+    // 노드에 단추를 두는 편집기 처리기다(없으면 단추도 없다).
+    const GraphNodeControls* controls = nullptr;
+    // 핀 안의 성분을 잇는 편집기 처리기다(없으면 안쪽 핀도 없다).
+    const GraphNodeInnerPins* innerPins = nullptr;
 };
 
 // 노드 하나의 그릴 내용을 만든다(Docs/Design/NodeGraph 11.4절 NG5b "보일 핀"). 핀 순서는 서술 핀
@@ -48,6 +55,9 @@ struct GraphNodeContentInput {
 //
 // 본문(11.4.17절)은 bodies가 있다고 답한 노드만 갖는다. 접힘은 배치를 따르고, 배치가 없으면 접혀
 // 있다.
+//
+// 안쪽 핀(11.4.19절)은 innerPins가 답한 핀 가운데 보이는 것에만 붙는다. 읽지 못하면 Warning을
+// 남기고 안쪽 핀 없이 만든다.
 //
 // 재경유(Graph.Reroute)는 reroute가 참이고 핀 이름이 없다(11.4.15절 GD-V121). 고아 핀이 남았으면
 // 여느 노드로 만든다 — 점 하나로는 그 핀을 보일 수 없다.

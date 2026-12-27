@@ -16,9 +16,10 @@ constexpr LogCategory LogMaterialPhysics{"Material.PhysicalMaterial"};
 
 } // namespace
 
-Result<ObjectHandle> ResolveMaterialPhysicalMaterial(ObjectRegistry& registry,
-                                                     const ObjectAccessContext& access,
-                                                     ObjectHandle material) noexcept {
+Result<ObjectHandle>
+ResolveMaterialPhysicalMaterial(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                ObjectHandle material,
+                                const MaterialRootSubstitute& substitute) noexcept {
     using HandleResult = Result<ObjectHandle>;
     if (material.IsNull()) {
         return HandleResult::Failure(ErrorCode::InvalidArgument);
@@ -26,7 +27,7 @@ Result<ObjectHandle> ResolveMaterialPhysicalMaterial(ObjectRegistry& registry,
 
     // 순환 경고에 찍을 처음 인스턴스의 에셋 id다(handle 칸 번호는 사용자에게 뜻이 없다).
     AssetId origin{};
-    ObjectHandle current = material;
+    ObjectHandle current = substitute.Follow(material);
     for (usize step = 0; step < MaxMaterialPhysicalMaterialChain; ++step) {
         // 사슬 끝(부모 없는 인스턴스)은 엔진 기본이다(UE — 부모가 없으면 DefaultPhysMaterial).
         if (current.IsNull()) {
@@ -62,7 +63,7 @@ Result<ObjectHandle> ResolveMaterialPhysicalMaterial(ObjectRegistry& registry,
             return HandleResult::Success(value.Value()->physicalMaterial.Handle());
         }
 
-        current = value.Value()->parent.Handle();
+        current = substitute.Follow(value.Value()->parent.Handle());
     }
 
     Log::Warning(LogMaterialPhysics,

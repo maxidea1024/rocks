@@ -2,7 +2,6 @@
 
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
-#include <Core/Text/String.h>
 #include <GraphView/GraphFindTerms.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/GraphReadView.h>
@@ -11,12 +10,11 @@ namespace rocks::editor {
 
 // 노드에 호스트가 더하는 검색 글이다(GraphFindSource::Describe가 채운다).
 struct GraphFindWords {
-    explicit GraphFindWords(Allocator& allocator) noexcept : name(allocator), text(allocator) {
+    explicit GraphFindWords(Allocator& allocator) noexcept : text(allocator) {
     }
 
-    // 이 노드만의 이름이다(파라미터 이름 등). 결과 줄에 "이름 - 제목"으로 보인다. 비어도 된다.
-    String name;
-    // 보이지 않고 찾기만 하는 글이다(가리키는 에셋의 이름 등).
+    // 보이지 않고 찾기만 하는 글이다(파라미터 이름, 가리키는 에셋의 이름 등). 보이는 이름은 노드의
+    // 제목이다(nodegraph::GraphSchema::DescribeNodeTitle, GraphPinPresenter::AdjustTitle).
     GraphFindText text;
 };
 
@@ -27,7 +25,7 @@ struct GraphFindWords {
 //   Result<void> Describe(const nodegraph::GraphReadView& view, const nodegraph::Graph& graph,
 //                         const nodegraph::GraphNode& node, GraphFindWords& out) noexcept override
 //   {
-//       return out.name.TryAssign(ParameterNameOf(node));
+//       return out.text.Add(ParameterNameOf(node));
 //   }
 class GraphFindSource {
 public:

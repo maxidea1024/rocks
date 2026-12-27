@@ -1292,6 +1292,14 @@ TEST(CameraDirector_OutputOverride) {
     CHECK(fixture.Camera(director,
                          [](CameraDirector& camera) noexcept { camera.ClearOutputOverride(); }));
     CHECK(!output().cameraCut);
+
+    // 게임 카메라의 끊김은 갱신한 프레임에만 보인다. 멈춘 World의 다음 프레임은 갱신이 없다.
+    CHECK(fixture.Camera(director,
+                         [](CameraDirector& camera) noexcept { camera.SetCameraCutThisFrame(); }));
+    CHECK(fixture.Update(director, Step).cameraCut);
+    CHECK(output().cameraCut);
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(!output().cameraCut);
 }
 
 // 화면용 시점이 있으면 게임 카메라의 층은 쓰지 않는다.

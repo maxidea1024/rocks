@@ -1,4 +1,5 @@
 #include <Core/Math/MathUtility.h>
+#include <EditorFramework/Rendering/SceneViewTarget.h>
 #include <EditorViewport/EditorViewportViewFill.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
@@ -13,7 +14,6 @@ namespace editor_viewport_view_fill_tests_file {
 
 using editor::EditorViewportCamera;
 using editor::EditorViewportFocusPadding;
-using editor::EditorViewportPixelSize;
 using editor::EditorViewportType;
 using editor::EditorViewportViewInput;
 using editor::FillEditorViewportView;
@@ -144,18 +144,18 @@ TEST(EditorViewport_FillRejects) {
 }
 
 TEST(EditorViewport_PixelSize) {
-    CHECK(EditorViewportPixelSize(Vec2(101.0f, 51.0f), 1.5f) == IntVec2(152, 77));
-    CHECK(EditorViewportPixelSize(Vec2(320.0f, 240.0f), 1.0f) == IntVec2(320, 240));
-    CHECK(EditorViewportPixelSize(Vec2(10.4f, 10.6f), 1.0f) == IntVec2(10, 11));
-    CHECK(EditorViewportPixelSize(Vec2(320.0f, 240.0f), 0.0f) == IntVec2());
-    CHECK(EditorViewportPixelSize(Vec2(320.0f, 240.0f), -1.0f) == IntVec2());
-    CHECK(EditorViewportPixelSize(Vec2(320.0f, 240.0f),
-                                  platform::PlatformMath::QuietNaN<float>()) == IntVec2());
-    CHECK(EditorViewportPixelSize(Vec2(-5.0f, 240.0f), 1.0f) == IntVec2(0, 240));
-    CHECK(EditorViewportPixelSize(Vec2(platform::PlatformMath::QuietNaN<float>(), 8.0f), 1.0f) ==
+    CHECK(editor::SceneViewPixelSize(Vec2(101.0f, 51.0f), 1.5f) == IntVec2(152, 77));
+    CHECK(editor::SceneViewPixelSize(Vec2(320.0f, 240.0f), 1.0f) == IntVec2(320, 240));
+    CHECK(editor::SceneViewPixelSize(Vec2(10.4f, 10.6f), 1.0f) == IntVec2(10, 11));
+    CHECK(editor::SceneViewPixelSize(Vec2(320.0f, 240.0f), 0.0f) == IntVec2());
+    CHECK(editor::SceneViewPixelSize(Vec2(320.0f, 240.0f), -1.0f) == IntVec2());
+    CHECK(editor::SceneViewPixelSize(Vec2(320.0f, 240.0f),
+                                     platform::PlatformMath::QuietNaN<float>()) == IntVec2());
+    CHECK(editor::SceneViewPixelSize(Vec2(-5.0f, 240.0f), 1.0f) == IntVec2(0, 240));
+    CHECK(editor::SceneViewPixelSize(Vec2(platform::PlatformMath::QuietNaN<float>(), 8.0f), 1.0f) ==
           IntVec2(0, 8));
     // int32 끝을 넘지 않는다.
-    CHECK(EditorViewportPixelSize(Vec2(3.0e9f, 1.0f), 1.0f).x == 2147483647);
+    CHECK(editor::SceneViewPixelSize(Vec2(3.0e9f, 1.0f), 1.0f).x == 2147483647);
 }
 
 TEST(EditorViewport_FramePerspective) {

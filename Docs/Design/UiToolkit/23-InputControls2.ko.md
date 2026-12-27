@@ -72,6 +72,8 @@
   - `PointerEvent::delta`·`hasDelta`: 잠근 capture의 Move에 이동량을 싣는다. 창이 준 이동량(`relative`)이면 그대로, 아니면(서비스 없음·Unsupported) 직전 위치와의 차이다. 잠근 동안 Move의 `position`은 잠금 자리 그대로다(커서가 보이지 않는다). 잠그지 않은 Move는 `hasDelta`가 거짓이다.
   - `PointerReply::releaseCursorAt`(Optional 창 좌표): capture 중 어느 reply든 정하면 기억한다. capture가 풀리면(Up·`releaseCapture`·capture 잃음·요소 떼어짐·FocusLost) 서비스 `UnlockPointer(releaseCursorAt 또는 잠금 자리)`를 부른다(UE `FReply::SetMousePos`).
   - 커서 서비스는 호스트가 준다(`UiCore/CursorService.h` — `LockPointer(Vec2)`·`UnlockPointer(Vec2 releaseAt)`, `Application::SetCursorService`. UiCore는 PlatformWindow에 의존하지 않는다). 서비스가 없으면 잠금은 capture만 하고 delta는 위치 차이다(시험·헤드리스). `LockPointer`가 실패하면 원인을 경고 로그로 남기고 capture만 한다(조용히 넘기지 않는다).
+  - 게임 화면을 품은 창을 위해 숨기기(`SetCursorVisible`), 가두기(`ConfinePointer(Optional<IntRect>)`), 옮기기(`MovePointer`)도 있다. 기본 구현은 `Unsupported`이고, `WindowCursor`는 창에서 떼어질 때 숨기기와 가두기를 되돌린다(RocksStrata 53.5절). `IsWindowActive`는 창이 활성인지 답한다(기본은 참). 게임 화면은 활성이 아닌 창에서 마우스를 잡지 않는다.
+  - 이벤트 응답 밖에서 잡아야 하면 `Application::CapturePointer(target, at, lockCursor)`를 부른다(UE `FSlateApplication::ProcessExternalReply` — 게임 코드가 프레임 안에서 마우스를 잡을 때). 잡은 요소 밖의 hover를 먼저 줄이고 잠근다. `ReleasePointerCaptures(target, source)`는 장치를 골라 놓는다.
   - 잠금 중 마우스 hover·툴팁은 멈춘다(커서가 보이지 않는다).
 - **쓰는 곳**: 24장 숫자 입력, 22.7a절 편집 텍스트 오른쪽 끌기 스크롤.
 - **편집 텍스트 오른쪽 끌기**(UE `SMultiLineEditableText::OnMouseMove`·`OnMouseButtonUp`): 끌기 스크롤이 시작된 Move reply에 `lockCursor`를 둔다. 그때 위치를 소프트웨어 커서 자리로 기억하고, 스크롤로 내용이 움직인 만큼 그 자리도 옮긴다(UE `SoftwareCursorPosition.Y += 이전 - 새 offset`). 그동안 그 자리에 잡은 손 아이콘(`icons::CursorGrab` — UE `SoftwareCursor_Grab`, Rocks가 그린 SVG, 16px)을 그린다. 놓으면 `releaseCursorAt`을 그 자리로 둔다(커서가 잡았던 글자 위로 돌아온다). 이동량은 `delta.y`다.

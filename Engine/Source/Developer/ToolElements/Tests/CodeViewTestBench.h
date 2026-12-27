@@ -125,9 +125,11 @@ struct CodeViewBench {
         return Send(event);
     }
 
+    // 편집기나 그 부모가 키를 받았으면 참이다.
     bool Key(input::Key key, bool down = true) noexcept {
-        return static_cast<bool>(app.RouteKey(0, down ? input::InputEvent::KeyDown(key)
-                                                      : input::InputEvent::KeyUp(key)));
+        const Result<bool> routed =
+            app.RouteKey(0, down ? input::InputEvent::KeyDown(key) : input::InputEvent::KeyUp(key));
+        return routed && routed.Value();
     }
 
     // modifiers를 누른 채 key를 눌렀다 뗀다.

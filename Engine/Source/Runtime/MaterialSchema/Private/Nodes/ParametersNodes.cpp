@@ -1,4 +1,5 @@
 #include "MaterialBuiltinNodes.h"
+#include "MaterialNodeTitles.h"
 #include "MaterialParameterValues.h"
 
 #include <MaterialSchema/Nodes/Parameters/ChannelMaskParameterProperties.generated.h>
@@ -129,6 +130,7 @@ constexpr MaterialPinDefinition CurveAtlasRowParameterPins[] = {
 
 constexpr MaterialNodeDefinition ParametersDefinitions[] = {
     MaterialNode("Material.ScalarParameter")
+        .Title(&ScalarParameterTitle)
         .ParameterValue(&ScalarParameterValue)
         .Properties(&GeneratedType<ScalarParameterProperties>::Schema, ScalarParameterNonSemantic)
         .TextDefaults(ScalarParameterTextDefaults)
@@ -136,6 +138,7 @@ constexpr MaterialNodeDefinition ParametersDefinitions[] = {
         .Menu("Scalar Parameter", "Parameters", "Parameters", "Scalar Parameter.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.VectorParameter")
+        .Title(&VectorParameterTitle)
         .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&VectorParameterValue)
         .Properties(&GeneratedType<VectorParameterProperties>::Schema, VectorParameterNonSemantic)
@@ -144,6 +147,7 @@ constexpr MaterialNodeDefinition ParametersDefinitions[] = {
         .Menu("Vector Parameter", "Parameters", "Parameters", "Vector Parameter.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.DoubleVectorParameter")
+        .Title(&DoubleVectorParameterTitle)
         .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&DoubleVectorParameterValue)
         .Properties(&GeneratedType<DoubleVectorParameterProperties>::Schema,
@@ -153,6 +157,7 @@ constexpr MaterialNodeDefinition ParametersDefinitions[] = {
         .Menu("Double Vector Parameter", "Parameters", "Parameters", "Double Vector Parameter.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.ChannelMaskParameter")
+        .Title(&ChannelMaskParameterTitle)
         .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&ChannelMaskParameterValue)
         .Properties(&GeneratedType<ChannelMaskParameterProperties>::Schema,
@@ -163,6 +168,7 @@ constexpr MaterialNodeDefinition ParametersDefinitions[] = {
               "Channel Mask Parameter.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.StaticBoolParameter")
+        .Title(&StaticBoolParameterTitle)
         .Preview(MaterialNodePreviewMode::Hidden)
         .ParameterValue(&StaticSwitchParameterValue)
         .Properties(&GeneratedType<StaticBoolParameterProperties>::Schema,
@@ -172,6 +178,7 @@ constexpr MaterialNodeDefinition ParametersDefinitions[] = {
         .Menu("Static Bool Parameter", "Parameters", "Parameters", "Static Bool Parameter.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.StaticSwitchParameter")
+        .Title(&StaticSwitchParameterTitle)
         .Preview(MaterialNodePreviewMode::Hidden)
         .ParameterValue(&StaticSwitchParameterValue)
         .Properties(&GeneratedType<StaticSwitchParameterProperties>::Schema,
@@ -181,6 +188,7 @@ constexpr MaterialNodeDefinition ParametersDefinitions[] = {
         .Menu("Static Switch Parameter", "Parameters", "Parameters", "Static Switch Parameter.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.StaticComponentMaskParameter")
+        .Title(&StaticComponentMaskParameterTitle)
         .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&StaticComponentMaskParameterValue)
         .Properties(&GeneratedType<StaticComponentMaskParameterProperties>::Schema,
@@ -191,6 +199,7 @@ constexpr MaterialNodeDefinition ParametersDefinitions[] = {
               "Static Component Mask Parameter.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.ParameterCollectionValue")
+        .Title(&ParameterCollectionTitle)
         .Preview(MaterialNodePreviewMode::Expanded)
         .AssetReferences(CollectionReference)
         .Properties(&GeneratedType<ParameterCollectionValueProperties>::Schema)
@@ -198,6 +207,7 @@ constexpr MaterialNodeDefinition ParametersDefinitions[] = {
         .Menu("Parameter Collection Value", "Parameters", "Parameters CollectionParameter",
               "Parameter Collection Value."),
     MaterialNode("Material.ParameterCollectionTransform")
+        .Title(&ParameterCollectionTitle)
         .Preview(MaterialNodePreviewMode::Hidden)
         .AssetReferences(CollectionReference)
         .Properties(&GeneratedType<ParameterCollectionTransformProperties>::Schema)
@@ -205,6 +215,7 @@ constexpr MaterialNodeDefinition ParametersDefinitions[] = {
         .Menu("Parameter Collection Transform", "Parameters", "Parameters CollectionTransform",
               "Parameter Collection Transform."),
     MaterialNode("Material.CurveAtlasRowParameter")
+        .Title(&ScalarParameterTitle)
         .ParameterValue(&CurveAtlasRowParameterValue)
         .AssetReferences(AtlasReference)
         .Properties(&GeneratedType<CurveAtlasRowParameterProperties>::Schema,

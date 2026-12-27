@@ -836,6 +836,12 @@
     "EditorAudio.Menu.StopToolTip": {
       "source": "Stops the selected sound."
     },
+    "EditorAudio.TryoutVolume.SettingsHeading": {
+      "source": "Settings"
+    },
+    "EditorAudio.TryoutVolume.Volume": {
+      "source": "Volume"
+    },
     "SoundAnalyzers.Channel.BackLeft": {
       "source": "Lb"
     },

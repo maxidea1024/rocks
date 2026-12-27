@@ -37,9 +37,10 @@ struct LayerEntry {
     bool visible = true;
 };
 
-// LayerStack layerInputs 항목 하나다(동적 입력 키와 이름·종류).
+// LayerStack layerInputs 항목 하나다(동적 입력 키와 이름·종류). label은 핀에 보이는 이름이다.
 struct LayerStackInputEntry {
     StringView name;
+    StringView label;
     FunctionInputType type = FunctionInputType::Vector3;
     Name key;
 };
@@ -148,8 +149,7 @@ Result<Guid> Translator::AddLayerCall(Guid owner, Guid layerId, uint32 role, Gui
         return Result<Guid>::Failure(recorded.Error());
     }
 
-    if (auto expanded = ExpandAsset(id, asset, false, parentSampled, {}, {}, &signature);
-        !expanded) {
+    if (auto expanded = ExpandAsset(id, asset, false, parentSampled, &signature); !expanded) {
         return Result<Guid>::Failure(expanded.Error());
     }
 
@@ -199,6 +199,8 @@ Result<void> Translator::ExpandLayers(usize index, bool stack) noexcept {
     Array<Guid> availableLayers(scratch);
     Array<Guid> availableBlends(scratch);
     Array<LayerStackInputEntry> layerInputs(scratch);
+    // layerInputs의 label이 이 목록의 글자를 가리킨다.
+    nodegraph::PinList stackPins(scratch);
     Optional<nodegraph::GraphEdge> inputEdge;
     {
         const nodegraph::GraphNode& node = expanded_.nodes[index];
@@ -270,11 +272,10 @@ Result<void> Translator::ExpandLayers(usize index, bool stack) noexcept {
             }
 
             // layerInputs의 동적 입력 키는 노드의 동적 핀 순서다(UE LayerInputs — 19.13.3절).
-            nodegraph::PinList pins(scratch);
             if (read && definition->dynamicPins != nullptr) {
                 const nodegraph::DynamicPinsInput pinsInput{input_.document, expanded_, node,
                                                             input_.names};
-                read = definition->dynamicPins(pinsInput, pins);
+                read = definition->dynamicPins(pinsInput, stackPins);
             }
 
             auto list =
@@ -293,16 +294,16 @@ Result<void> Translator::ExpandLayers(usize index, bool stack) noexcept {
                                 ? element.Value().ReadInteger(
                                       "inputType", static_cast<int64>(FunctionInputType::Vector3))
                                 : Result<int64>::Failure(element.Error());
-                if (!name || !kind || at >= pins.View().Size()) {
+                if (!name || !kind || at >= stackPins.Size()) {
                     read = Result<void>::Failure(!name   ? name.Error()
                                                  : !kind ? kind.Error()
                                                          : ErrorCode::InvalidArgument);
                     break;
                 }
 
-                read = layerInputs.TryPushBack(
-                    LayerStackInputEntry{name.Value(), static_cast<FunctionInputType>(kind.Value()),
-                                         pins.View()[at].key});
+                read = layerInputs.TryPushBack(LayerStackInputEntry{
+                    name.Value(), stackPins.View()[at].displayName,
+                    static_cast<FunctionInputType>(kind.Value()), stackPins.View()[at].key});
             }
         }
 
@@ -343,6 +344,35 @@ Result<void> Translator::ExpandLayers(usize index, bool stack) noexcept {
         insideFunction =
             insideFunction || call == nullptr || !call->sample || syntheticOwners_.Contains(at);
         parentSampled = parentSampled || origin->sampled;
+    }
+
+    if (use_ == GraphUse::List) {
+        // 숨긴 레이어와 구성이 틀린 레이어의 파라미터도 모은다. 검사와 잇기는 하지 않는다. 같은
+        // layerId는 합성 호출의 id가 겹치므로 앞의 것만이다. 맨 아래 레이어의 혼합은 쓰이지 않는다.
+        for (usize at = 0; at < entries.Size(); ++at) {
+            bool isRepeated = false;
+            for (usize other = 0; other < at; ++other) {
+                isRepeated = isRepeated || entries[other].layerId == entries[at].layerId;
+            }
+
+            const Guid functions[LayerFunctionRoleCount] = {entries[at].layer,
+                                                            at == 0 ? Guid{} : entries[at].blend};
+            for (usize which = 0; !isRepeated && which < LayerFunctionRoleCount; ++which) {
+                if (functions[which] == Guid{}) {
+                    continue;
+                }
+
+                FunctionSignature signature(scratch);
+                if (auto called = AddLayerCall(owner, entries[at].layerId,
+                                               which == 1 ? BlendCallRole : LayerCallRole,
+                                               functions[which], parentSampled, signature);
+                    !called) {
+                    return Result<void>::Failure(called.Error());
+                }
+            }
+        }
+
+        return finish();
     }
 
     if (entries.Size() > MaxMaterialLayers) {
@@ -507,7 +537,7 @@ Result<void> Translator::ExpandLayers(usize index, bool stack) noexcept {
 
             if (!connected) {
                 const DiagnosticTextPart parts[] = {
-                    DiagnosticWord("LayerStack \""), DiagnosticWord(item.name),
+                    DiagnosticWord("LayerStack \""), DiagnosticWord(item.label),
                     DiagnosticWord("\" input pin must be connected.")};
                 if (auto added = diagnose(parts, true); !added) {
                     return added;
@@ -949,7 +979,7 @@ Result<void> Translator::ReportUsageError(const nodegraph::GraphNode& node) noex
         // 함수 용도 검사는 UE가 PushFunction 뒤에 낸다(ME:14258 — 경로에 그 함수 이름까지).
         return ReportInFunction(nodegraph::GraphDiagnosticSeverity::Error,
                                 MaterialDiagnosticCode::LayerStackRule, node.id, Name(),
-                                text.View(), call->snapshot);
+                                text.View(), call->snapshot, Guid{});
     };
 
     if (call->attributeOutputs != AcceptableLayerBlendAttributeOutputs) {

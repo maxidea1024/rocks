@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <Material/MaterialDraftDefault.h>
 #include <Material/MaterialInstanceResolution.h>
 #include <Material/MaterialReferenceTables.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
@@ -33,6 +34,7 @@ inline constexpr usize MaxMaterialInstanceChain = 64;
 //   번호 그대로라 override를 담지 않는다. 값이 null인 override는 건너뛴다(UE
 //   IsValidParameterValue). override 텍스처 종류가 slot kind와 맞는지는 렌더가 대조한다(UE
 //   ValidateTextureOverrides — 이 함수는 slot을 모른다).
+// - drafts: 주인 표의 기본값 대신 쓸 값이다(머티리얼 에디터가 아직 적용하지 않은 값).
 // 종류가 다른 같은 키 override와 아직 적용하지 않는 종류(TextureCollection·Font·
 // RuntimeVirtualTexture·ParameterCollection)의 override는 Warning을 남기고 기본값을 둔다. 쿠킹
 // 안 된 패키지에서 static override(값·변형 trait·레이어 스택 —
@@ -57,7 +59,8 @@ inline constexpr usize MaxMaterialInstanceChain = 64;
 // (Resolve의 오류), 할당 실패. 실패하면 out 내용은 정해지지 않는다.
 ROCKS_MATERIAL_API Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
     ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle material,
-    Array<material::MaterialParameterInfo>& parameters, Array<ObjectHandle>& textures) noexcept;
+    Array<material::MaterialParameterInfo>& parameters, Array<ObjectHandle>& textures,
+    Span<const MaterialDraftDefault> drafts = {}) noexcept;
 
 // 준 파라미터 표에 material 사슬의 override를 덮는다(Docs/Design/Ignis 결정 IGD55 —
 // ResolveMaterialInstanceParameters에서 주인 표를 정하는 앞부분을 뺀 것과 같은 규칙이다). 쿠킹

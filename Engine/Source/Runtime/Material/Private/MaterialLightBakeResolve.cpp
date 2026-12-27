@@ -67,14 +67,15 @@ MaterialLightBakeSettings Effective(const MaterialLightBakeSettings& root,
 
 Result<MaterialLightBakeSettings>
 ResolveMaterialLightBakeSettings(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                 ObjectHandle material) noexcept {
+                                 ObjectHandle material,
+                                 const MaterialRootSubstitute& substitute) noexcept {
     using SettingsResult = Result<MaterialLightBakeSettings>;
     if (material.IsNull()) {
         return SettingsResult::Failure(ErrorCode::InvalidArgument);
     }
 
     MaterialLightBakeOverrides overrides;
-    ObjectHandle current = material;
+    ObjectHandle current = substitute.Follow(material);
     for (usize step = 0; step <= MaxMaterialInstanceChain; ++step) {
         if (current.IsNull()) {
             return SettingsResult::Failure(ErrorCode::NotFound);
@@ -107,7 +108,7 @@ ResolveMaterialLightBakeSettings(ObjectRegistry& registry, const ObjectAccessCon
         }
 
         material_light_bake_resolve::FillMissing(overrides, value.Value()->lightBakeOverrides);
-        current = value.Value()->parent.Handle();
+        current = substitute.Follow(value.Value()->parent.Handle());
     }
 
     return SettingsResult::Failure(ErrorCode::CorruptData);
