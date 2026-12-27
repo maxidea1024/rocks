@@ -46,8 +46,10 @@ public:
     // 화면은 BeginEdit, MoveSample 여러 번, EndEdit의 차례로 부른다. 묶음은 겹치지 않는다. 묶음
     // 하나가 실행 취소 한 단계다.
 
-    // 묶음을 연다. label은 실행 취소 목록에 보이는 이름이다.
-    virtual void BeginEdit(const Text& label) noexcept = 0;
+    // 묶음을 연다. label은 실행 취소 목록에 보이는 이름이다. 이미 열린 묶음이 있으면 거짓이고
+    // 아무것도 하지 않는다(두 손가락으로 함께 끌 때). 거짓이면 MoveSample과 EndEdit를 부르지
+    // 않는다.
+    virtual bool BeginEdit(const Text& label) noexcept = 0;
     // 표본을 옮긴다. 지금 값이 아니라 BeginEdit 때의 값에서 옮긴다(앞의 움직임이 쌓이지 않는다).
     // 오류: 다른 표본과 같은 자리 AlreadyExists, 나머지는 AnimationBlendDraft::MoveSamples와 같다.
     // 실패하면 소스는 앞의 자리 그대로다.

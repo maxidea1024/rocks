@@ -9,6 +9,7 @@
 #include <Core/Math/MathUtility.h>
 #include <PlatformWindow/Clipboard.h>
 #include <UiCore/Styles/MetricStyles.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -25,8 +26,10 @@ constexpr double SameValueTolerance = 1.0e-6;
 // 칸의 폭(UI 단위)이다. 값이 바뀌어도 줄이 흔들리지 않는다.
 constexpr float FieldWidth = 96.0f;
 
+// 표본은 float로 저장한다. 저장하면 같아질 값도 같은 값이다.
 bool IsSame(double left, double right) noexcept {
-    return math::Abs(left - right) <= SameValueTolerance;
+    return math::Abs(left - right) <= SameValueTolerance ||
+           static_cast<float>(left) == static_cast<float>(right);
 }
 
 } // namespace animation_blend_grid_fields
@@ -107,13 +110,17 @@ Result<void> AnimationBlendGridFields::MakeField(uint32 axis) noexcept {
     entry.SetOnDragEnd(Delegate<void(double)>::CreateLambda([this, axis](double value) noexcept {
         Drag(axis, value);
         EndDrag(true);
+        // 열지 못했거나 먼저 취소한 끌기에서도 칸의 수는 움직였다.
+        Refresh();
     }));
     // 취소하면 칸이 처음 값을 다시 알리기 전에 묶음을 되돌린다. 처음 값을 옮기기로 다시 넣으면
     // 범위 밖이던 표본이 움직인다.
     entry.Spin()->SetOnDragCanceled(
         Delegate<void()>::CreateLambda([this]() noexcept { EndDrag(false); }));
     entry.SetOnValueCommitted(Delegate<void(double, ui::SpinCommitReason)>::CreateLambda(
-        [this, axis](double value, ui::SpinCommitReason) noexcept { Commit(axis, value); }));
+        [this, axis](double value, ui::SpinCommitReason reason) noexcept {
+            Commit(axis, value, reason);
+        }));
     fields_[axis] = {.box = box.Value(), .label = label.Value()};
     return Result<void>::Success();
 }
@@ -144,12 +151,12 @@ void AnimationBlendGridFields::Show(AnimationBlendGridSource* source,
             return;
         }
 
-        EndDrag(false);
+        CancelDrag();
     }
 
     source_ = source;
     sample_ = next;
-    Refresh();
+    Refresh(!isSame);
 }
 
 Optional<double> AnimationBlendGridFields::CurrentValue(uint32 axis) const noexcept {
@@ -158,7 +165,8 @@ Optional<double> AnimationBlendGridFields::CurrentValue(uint32 axis) const noexc
     }
 
     const Span<const AnimationBlendSample> samples = source_->Samples();
-    if (*sample_ >= samples.Size()) {
+    const usize axes = source_->Axes().Size();
+    if (*sample_ >= samples.Size() || axis >= axes || axes > AnimationBlendGridAxes) {
         return {};
     }
 
@@ -166,7 +174,7 @@ Optional<double> AnimationBlendGridFields::CurrentValue(uint32 axis) const noexc
     return static_cast<double>(axis == 0 ? position.x : position.y);
 }
 
-void AnimationBlendGridFields::Refresh() noexcept {
+void AnimationBlendGridFields::Refresh(bool isOther) noexcept {
     const bool shows = CurrentValue(0).HasValue();
     SetVisibility(shows ? ui::Visibility::Visible : ui::Visibility::Collapsed);
     if (!shows) {
@@ -174,7 +182,7 @@ void AnimationBlendGridFields::Refresh() noexcept {
     }
 
     for (uint32 axis = 0; axis < AnimationBlendGridAxes; ++axis) {
-        if (auto shown = RefreshField(axis); !shown) {
+        if (auto shown = RefreshField(axis, isOther); !shown) {
             Log::Warning(LogEditorAnimation,
                          "A blend sample field could not show its value: {Error}",
                          ErrorCodeName(shown.Error()));
@@ -182,7 +190,7 @@ void AnimationBlendGridFields::Refresh() noexcept {
     }
 }
 
-Result<void> AnimationBlendGridFields::RefreshField(uint32 axis) noexcept {
+Result<void> AnimationBlendGridFields::RefreshField(uint32 axis, bool isOther) noexcept {
     ui::NumericEntryBox& box = *fields_[axis].box;
     const Span<const AnimationBlendAxis> axes = source_->Axes();
     const bool hasAxis = axis < axes.Size() && axes.Size() <= AnimationBlendGridAxes;
@@ -210,10 +218,12 @@ Result<void> AnimationBlendGridFields::RefreshField(uint32 axis) noexcept {
         value.Reset();
     }
 
-    const bool changed = !(box.Value() == value);
+    // 칸의 수가 아니라 소스의 값과 견준다. 칸은 치는 동안 앞의 값을 그대로 갖고 있다.
+    const bool reverts = isOther || !(fields_[axis].shown == value);
+    fields_[axis].shown = value;
     shown = box.SetValue(value);
     // 치는 중이어도 값이 밖에서 바뀌었으면 옛 글자를 버린다. 남기면 초점을 잃을 때 옛 값을 쓴다.
-    return shown && changed ? box.RevertText() : Move(shown);
+    return shown && reverts ? box.RevertText() : Move(shown);
 }
 
 Result<void> AnimationBlendGridFields::MoveTo(uint32 axis, double value) noexcept {
@@ -227,13 +237,12 @@ Result<void> AnimationBlendGridFields::MoveTo(uint32 axis, double value) noexcep
 
 void AnimationBlendGridFields::BeginDrag(uint32 axis) noexcept {
     const Optional<double> now = CurrentValue(axis);
-    if (draggedAxis_ || !now) {
+    if (draggedAxis_ || !now || !source_->BeginEdit(AnimationBlendMoveSampleText)) {
         return;
     }
 
     draggedAxis_ = axis;
     dragStart_ = *now;
-    source_->BeginEdit(AnimationBlendMoveSampleText);
 }
 
 void AnimationBlendGridFields::Drag(uint32 axis, double value) noexcept {
@@ -263,10 +272,20 @@ void AnimationBlendGridFields::EndDrag(bool apply) noexcept {
     Refresh();
 }
 
-void AnimationBlendGridFields::Commit(uint32 axis, double value) noexcept {
+void AnimationBlendGridFields::CancelDrag() noexcept {
+    const uint32 axis = *draggedAxis_;
+    EndDrag(false);
+    // 놓지 않으면 남은 끌기가 칸의 수를 계속 바꾼다. 묶음은 이미 닫혀 표본은 움직이지 않는다.
+    if (ui::Application* app = ui::Application::Find(*this)) {
+        app->ReleasePointerCaptures(*fields_[axis].box->Spin());
+    }
+}
+
+void AnimationBlendGridFields::Commit(uint32 axis, double value,
+                                      ui::SpinCommitReason reason) noexcept {
     using animation_blend_grid_fields::IsSame;
-    // 끌기의 끝에 오는 확정은 EndDrag가 맡는다.
-    if (draggedAxis_) {
+    // 끌기의 끝에 오는 확정은 EndDrag가 맡는다. 취소한 끌기에서도 온다.
+    if (draggedAxis_ || reason == ui::SpinCommitReason::Spin) {
         return;
     }
 
@@ -278,11 +297,18 @@ void AnimationBlendGridFields::Commit(uint32 axis, double value) noexcept {
     // 칸에 들어갔다 나오기만 해도 확정이 온다. 범위 밖의 값도 그대로면 고치지 않는다.
     Result<void> moved = Result<void>::Success();
     if (!IsSame(value, *now)) {
-        const double placed = PlaceAnimationBlendValue(source_->Axes()[axis], value, false);
+        const AnimationBlendAxis& shown = source_->Axes()[axis];
+        // 붙는 축에서 화살표 키의 작은 단계는 제자리로 다시 붙는다. 눈금 한 줄을 간다.
+        const bool steps = reason == ui::SpinCommitReason::ArrowKey && shown.snapToGrid;
+        const double placed = steps ? StepAnimationBlendValue(shown, *now, value > *now)
+                                    : PlaceAnimationBlendValue(shown, value, false);
         if (!IsSame(placed, *now)) {
-            source_->BeginEdit(AnimationBlendMoveSampleText);
-            moved = MoveTo(axis, placed);
-            source_->EndEdit(moved.IsOk());
+            if (source_->BeginEdit(AnimationBlendMoveSampleText)) {
+                moved = MoveTo(axis, placed);
+                source_->EndEdit(moved.IsOk());
+            } else {
+                moved = Result<void>::Failure(ErrorCode::Busy);
+            }
         }
     }
 

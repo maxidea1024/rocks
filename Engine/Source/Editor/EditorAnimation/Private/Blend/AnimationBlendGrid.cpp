@@ -186,6 +186,11 @@ Result<SharedPtr<ui::Element>> AnimationBlendGrid::MakeToolRow() noexcept {
 }
 
 void AnimationBlendGrid::SetSource(AnimationBlendGridSource* source) noexcept {
+    // 화면은 같은 소스면 아무것도 알리지 않는다. 칸만 접힌 채 남지 않게 한다.
+    if (source == view_->Source()) {
+        return;
+    }
+
     if (fields_) {
         fields_->Show(nullptr, {});
     }

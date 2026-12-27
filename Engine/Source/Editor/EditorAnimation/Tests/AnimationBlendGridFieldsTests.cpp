@@ -53,6 +53,31 @@ struct GridBench : GridBenchBase {
                Refresh();
     }
 
+    ui::SpinBox& Spin(uint32 axis) const noexcept {
+        return *grid->Fields()->Box(axis)->Spin();
+    }
+
+    // 스핀 상자 가운데의 창 좌표다.
+    Vec2 SpinCenter(uint32 axis) const noexcept {
+        const ui::Geometry& geometry = Spin(axis).GetGeometry();
+        return geometry.render.Apply(geometry.size * 0.5f);
+    }
+
+    // 칸을 눌러 글자 모드로 들어가 친다. 확정하지 않는다.
+    bool Type(uint32 axis, StringView text) noexcept {
+        if (!Click(SpinCenter(axis)) || !Spin(axis).IsEditing()) {
+            return false;
+        }
+
+        for (usize i = 0; i < text.ByteCount(); ++i) {
+            if (!app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(text.Data()[i])))) {
+                return false;
+            }
+        }
+
+        return Paint();
+    }
+
     double Shown(uint32 axis) const noexcept {
         return grid->Fields()->Box(axis)->Value().ValueOr(-12345.0);
     }
@@ -140,6 +165,113 @@ TEST(EditorAnimation_BlendGridFieldsKeepOutsideValue) {
     ++bench.blend.revision;
     REQUIRE(bench.Refresh());
     CHECK(!bench.grid->Fields()->Box(0)->IsEnabled() && bench.grid->Fields()->Box(1)->IsEnabled());
+}
+
+TEST(EditorAnimation_BlendGridFieldsDrag) {
+    GridBench bench;
+    REQUIRE(bench.Make() && bench.Select(4));
+    const Vec2 at = bench.SpinCenter(0);
+    // 끌기 하나가 묶음 하나다. 다른 축은 그대로다.
+    REQUIRE(bench.Down(at) && bench.MoveTo(at + Vec2{10, 0}) && bench.MoveTo(at + Vec2{30, 0}) &&
+            bench.Refresh());
+    CHECK(bench.blend.open && bench.blend.begun == 1);
+    CHECK(bench.blend.At(4).x > 300 && bench.blend.At(4).y == 0 && bench.ShowsFields());
+    const float dragged = bench.blend.At(4).x;
+    REQUIRE(bench.Up(at + Vec2{30, 0}) && bench.Refresh());
+    CHECK(!bench.blend.open && bench.blend.begun == 1 && bench.blend.kept == 1);
+    CHECK(bench.blend.At(4).x == dragged && Near(bench.Shown(0), dragged));
+
+    // capture를 잃으면 취소다.
+    REQUIRE(bench.Down(at) && bench.MoveTo(at + Vec2{10, 0}) && bench.MoveTo(at + Vec2{40, 0}));
+    REQUIRE(bench.blend.open);
+    bench.app.ReleasePointerCaptures(bench.Spin(0));
+    REQUIRE(bench.Refresh());
+    CHECK(bench.blend.dropped == 1 && bench.blend.kept == 1 && bench.blend.At(4).x == dragged);
+    REQUIRE(bench.Up(at));
+}
+
+TEST(EditorAnimation_BlendGridFieldsDragEndsWithSelection) {
+    GridBench bench;
+    REQUIRE(bench.Make() && bench.Select(4));
+    const Vec2 at = bench.SpinCenter(0);
+    REQUIRE(bench.Down(at) && bench.MoveTo(at + Vec2{10, 0}) && bench.MoveTo(at + Vec2{30, 0}));
+    REQUIRE(bench.blend.open);
+    // 끄는 동안 다른 표본을 고르면 취소한다. 남은 움직임과 놓기는 새 표본에 닿지 않는다.
+    REQUIRE(bench.Select(0));
+    CHECK(!bench.blend.open && bench.blend.dropped == 1 && bench.blend.At(4).x == 300);
+    CHECK(!bench.Spin(0).IsDragging());
+    REQUIRE(bench.MoveTo(at + Vec2{60, 0}) && bench.Up(at + Vec2{60, 0}) && bench.Refresh());
+    CHECK(bench.blend.begun == 1 && (bench.blend.At(0) == Vec2{0, -180}) && bench.Shown(0) == 0);
+}
+
+TEST(EditorAnimation_BlendGridFieldsDropStaleText) {
+    GridBench bench;
+    REQUIRE(bench.Make() && bench.Select(4));
+    // 치는 동안 값이 밖에서 바뀌면 초점을 잃어도 옛 글을 쓰지 않는다.
+    REQUIRE(bench.Type(0, "77"));
+    bench.blend.samples[4].position = {150, 0};
+    ++bench.blend.revision;
+    REQUIRE(bench.Refresh() && bench.app.SetFocus(0, SharedPtr<ui::Element>{}) && bench.Refresh());
+    CHECK(bench.blend.begun == 0 && bench.blend.At(4).x == 150 && bench.Shown(0) == 150);
+    // 다른 표본을 골라도 마찬가지다.
+    REQUIRE(bench.Type(0, "77") && bench.Select(0) &&
+            bench.app.SetFocus(0, SharedPtr<ui::Element>{}) && bench.Refresh());
+    CHECK(bench.blend.begun == 0 && bench.blend.At(4).x == 150 && bench.blend.At(0).x == 0);
+    // 다른 것만 바뀌었으면 치던 글을 지킨다.
+    REQUIRE(bench.Type(0, "77"));
+    ++bench.blend.revision;
+    REQUIRE(bench.Refresh() && bench.app.SetFocus(0, SharedPtr<ui::Element>{}) && bench.Refresh());
+    CHECK(bench.blend.kept == 1 && bench.blend.At(0).x == 77);
+}
+
+TEST(EditorAnimation_BlendGridFieldsCommitBeforePress) {
+    GridBench bench;
+    REQUIRE(bench.Make() && bench.Select(4));
+    // 누르기가 칸을 먼저 확정한다. 그 한 사건 안에서 누른 표본도 골라야 한다.
+    REQUIRE(bench.Type(0, "77") && bench.Down(bench.Place(0, 180)));
+    CHECK(bench.blend.At(4).x == 77 && bench.blend.kept == 1);
+    CHECK(bench.grid->View().Selected() == Optional<uint32>(2));
+    REQUIRE(bench.Up(bench.Place(0, 180)) && bench.Refresh());
+    CHECK(bench.Shown(0) == 0 && bench.Shown(1) == 180);
+}
+
+TEST(EditorAnimation_BlendGridFieldsArrowKeys) {
+    GridBench bench;
+    REQUIRE(bench.Make() && bench.Select(4));
+    const auto press = [&](input::Key key) noexcept {
+        return static_cast<bool>(bench.app.SetFocus(0, *bench.grid->Fields()->Box(0)->Spin(),
+                                                    ui::FocusCause::Pointer)) &&
+               bench.Key(key) && bench.Refresh();
+    };
+    REQUIRE(press(input::Key::Right));
+    CHECK(Near(bench.blend.At(4).x, 301));
+    // 붙는 축은 눈금 한 줄씩 간다.
+    bench.blend.axes[0].snapToGrid = true;
+    ++bench.blend.revision;
+    REQUIRE(bench.Refresh() && press(input::Key::Right));
+    CHECK(Near(bench.blend.At(4).x, 400) && Near(bench.Shown(0), 400));
+    REQUIRE(press(input::Key::Left) && press(input::Key::Left));
+    CHECK(Near(bench.blend.At(4).x, 200) && bench.blend.kept == 4);
+}
+
+TEST(EditorAnimation_BlendGridFieldsReportOpenEdit) {
+    GridBench bench;
+    REQUIRE(bench.Make() && bench.Select(4));
+    ErrorCode error = ErrorCode::None;
+    bench.grid->SetOnMoveRefused(AnimationBlendGridFields::RefusedHandler::CreateLambda(
+        [&error](ErrorCode code) noexcept { error = code; }));
+    REQUIRE(bench.blend.BeginEdit(Text::FromValue("Other")) && bench.Enter(0, 120));
+    CHECK(error == ErrorCode::Busy && bench.blend.At(4).x == 300 && bench.Shown(0) == 300);
+    bench.blend.EndEdit(false);
+    bench.grid->SetOnMoveRefused({});
+}
+
+TEST(EditorAnimation_BlendGridKeepsFieldsForSameSource) {
+    GridBench bench;
+    REQUIRE(bench.Make() && bench.Select(4));
+    bench.grid->SetSource(&bench.blend);
+    REQUIRE(bench.Refresh());
+    CHECK(bench.ShowsFields() && bench.grid->View().Selected() == Optional<uint32>(4));
 }
 
 TEST(EditorAnimation_BlendGridOptionsFollowAxes) {

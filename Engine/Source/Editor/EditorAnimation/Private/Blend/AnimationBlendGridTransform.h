@@ -26,6 +26,10 @@ double SnapAnimationBlendValue(const AnimationBlendAxis& axis, double value) noe
 // 붙인다. 범위를 쓸 수 없는 축이면 value 그대로다.
 double PlaceAnimationBlendValue(const AnimationBlendAxis& axis, double value, bool snaps) noexcept;
 
+// value에서 up이면 바로 위, 아니면 바로 아래 눈금의 값이다. 눈금 위에 있으면 그 옆 눈금이고, 끝을
+// 넘지 않는다. 범위나 칸 수를 쓸 수 없는 축이면 value 그대로다.
+double StepAnimationBlendValue(const AnimationBlendAxis& axis, double value, bool up) noexcept;
+
 // 축 값과 요소 로컬 픽셀을 바꾼다(Docs/Design/AnimationBlend 10.5절). 가로축은 오른쪽으로, 세로축은
 // 위로 커진다. 축이 하나면 모든 값이 격자의 가운데 높이에 놓인다. 범위를 쓸 수 없는 축은 늘 격자의
 // 가운데이고 값은 0이다.
@@ -64,8 +68,6 @@ public:
     Vec2 ToLocal(Vec2d value, const Box2<float>& bounds) const noexcept;
     // 로컬 픽셀의 축 값이다. 범위 밖도 그대로 준다.
     Vec2d ToValue(Vec2 local) const noexcept;
-    // 축 값을 범위 안으로 자른다.
-    Vec2d Clamped(Vec2d value) const noexcept;
 
 private:
     struct Range {

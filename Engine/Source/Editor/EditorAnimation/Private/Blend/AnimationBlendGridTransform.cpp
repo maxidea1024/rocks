@@ -23,8 +23,17 @@ double FractionAt(float at, float low, float high) noexcept {
 
 } // namespace animation_blend_grid_transform
 
+namespace animation_blend_grid_transform {
+
+// 눈금을 나눌 수 있는 축과 값인지다.
+bool HasLines(const AnimationBlendAxis& axis, double value) noexcept {
+    return HasUsableAnimationBlendRange(axis) && axis.gridDivisions > 0 && math::IsFinite(value);
+}
+
+} // namespace animation_blend_grid_transform
+
 double SnapAnimationBlendValue(const AnimationBlendAxis& axis, double value) noexcept {
-    if (!HasUsableAnimationBlendRange(axis) || axis.gridDivisions == 0 || !math::IsFinite(value)) {
+    if (!animation_blend_grid_transform::HasLines(axis, value)) {
         return value;
     }
 
@@ -33,6 +42,22 @@ double SnapAnimationBlendValue(const AnimationBlendAxis& axis, double value) noe
     const double divisions = static_cast<double>(axis.gridDivisions);
     const double line = math::Clamp(math::Round((value - low) / width * divisions), 0.0, divisions);
     return low + line * width / divisions;
+}
+
+double StepAnimationBlendValue(const AnimationBlendAxis& axis, double value, bool up) noexcept {
+    // 저장한 값은 float라 눈금에서 조금 벗어나 있다. 이만큼(칸)은 눈금 위로 본다.
+    constexpr double OnLineTolerance = 1.0e-3;
+    if (!animation_blend_grid_transform::HasLines(axis, value)) {
+        return value;
+    }
+
+    const double low = static_cast<double>(axis.min);
+    const double width = static_cast<double>(axis.max) - low;
+    const double divisions = static_cast<double>(axis.gridDivisions);
+    const double at = (value - low) / width * divisions;
+    const double line =
+        up ? math::Floor(at + OnLineTolerance) + 1.0 : math::Ceil(at - OnLineTolerance) - 1.0;
+    return low + math::Clamp(line, 0.0, divisions) * width / divisions;
 }
 
 double PlaceAnimationBlendValue(const AnimationBlendAxis& axis, double value, bool snaps) noexcept {
@@ -87,13 +112,6 @@ Vec2d AnimationBlendGridTransform::ToValue(Vec2 local) const noexcept {
     };
     return {at(0, FractionAt(local.x, area_.min.x, area_.max.x)),
             at(1, 1.0 - FractionAt(local.y, area_.min.y, area_.max.y))};
-}
-
-Vec2d AnimationBlendGridTransform::Clamped(Vec2d value) const noexcept {
-    const auto clamp = [this](uint32 axis, double at) noexcept {
-        return IsUsable(axis) ? math::Clamp(at, axes_[axis].min, axes_[axis].max) : at;
-    };
-    return {clamp(0, value.x), clamp(1, value.y)};
 }
 
 } // namespace rocks::editor

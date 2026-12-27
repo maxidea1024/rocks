@@ -186,6 +186,8 @@ private:
     // 소스가 바뀌었으면 배치를 다시 만들고 없어진 표본을 놓는다.
     void Sync() noexcept;
     Result<void> ReadSource() noexcept;
+    // 지금 크기와 여백으로 자리의 변환과 표본의 가운데를 다시 구한다.
+    void PlaceSamples() noexcept;
     void UpdateWeights() noexcept;
     void ViewChanged() noexcept;
     void PreviewChanged() noexcept;
@@ -223,14 +225,15 @@ private:
     Optional<uint32> FindSampleLocal(Vec2 local) const noexcept;
     void SetHovered(const Hovered& hovered) noexcept;
     ui::PointerReply OnPress(const ui::PointerEvent& event, Vec2 local) noexcept;
-    ui::PointerReply OnMove(const ui::PointerEvent& event, Vec2 local) noexcept;
+    // hasMoved는 앞 사건과 포인터의 자리가 다른지다.
+    ui::PointerReply OnMove(const ui::PointerEvent& event, Vec2 local, bool hasMoved) noexcept;
     ui::PointerReply OnRelease(const ui::PointerEvent& event, Vec2 local) noexcept;
     // 고르고 알린다. 끌고 있어도 바꾼다.
     void ChangeSelection(const Optional<uint32>& sample) noexcept;
-    // 고른 표본의 끌기를 연다. 옮길 축이 없으면 거짓이다.
+    // 고른 표본의 끌기를 연다. 옮길 축이 없거나 다른 편집이 열려 있으면 거짓이다.
     bool BeginSampleMove() noexcept;
     void UpdateSampleMove(bool snaps) noexcept;
-    // 점을 로컬 픽셀 center로 옮긴다(범위로 자른다).
+    // 점을 로컬 픽셀 center로 옮긴다. 요소의 끝까지 갈 수 있어 범위 밖의 값도 된다.
     void MovePreviewTo(Vec2 center) noexcept;
     Vec2d PlacedValue(Vec2d value, bool snaps) const noexcept;
     void SetPreviewByUser(Vec2d value) noexcept;
@@ -269,6 +272,8 @@ private:
     // 화면에 그릴 것이다. dirty_면 다음 배치에서 다시 만든다.
     bool dirty_ = true;
     bool isStateStale_ = false;
+    // 글자가 차지한 여백이다.
+    AnimationBlendGridMargin margin_;
     AnimationBlendGridTransform transform_;
     ui::LabelPool labels_;
     // labels_의 앞쪽은 축마다 이름, 최소, 최대다.
@@ -292,6 +297,10 @@ private:
 
     Gesture gesture_ = Gesture::None;
     ui::PointerGrip grip_;
+    // grip_의 단추를 아직 놓지 않았다. 취소한 뒤에는 gesture_ 없이 참이다.
+    bool isHeld_ = false;
+    // 마지막 포인터 사건의 창 좌표다.
+    Optional<Vec2> pointerAt_;
     Vec2 pressAt_{};
     Vec2 dragAt_{};
     // 누른 자리에서 표본이나 점의 가운데까지다.

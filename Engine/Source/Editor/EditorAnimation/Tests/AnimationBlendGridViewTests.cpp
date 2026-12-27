@@ -198,6 +198,96 @@ TEST(EditorAnimation_BlendGridMovesPreview) {
     CHECK(!view.Preview());
 }
 
+TEST(EditorAnimation_BlendGridPreviewReachesPastRange) {
+    GridViewBench bench;
+    REQUIRE(bench.Make());
+    AnimationBlendGridView& view = *bench.view;
+    view.SetPreview(Vec2d{600, 90}, {});
+    // 누르기만 하면 그대로다.
+    const Vec2 center = bench.Place(600, 90);
+    REQUIRE(bench.Click(center + Vec2{3, 2}));
+    CHECK((*view.Preview() == Vec2d{600, 90}));
+    // 격자 밖의 여백까지 간다. 요소의 끝에서 멈춘다.
+    REQUIRE(bench.Down(center) && bench.MoveTo({GridBenchBase::Size.x + 50, center.y}));
+    CHECK(view.Preview()->x > 600 && Near(view.Preview()->y, 90, 0.01));
+    CHECK(Near(view.Transform().ToLocal(*view.Preview(), {{0, 0}, {900, 900}}).x,
+               GridBenchBase::Size.x, 0.01));
+    REQUIRE(bench.Up({GridBenchBase::Size.x + 50, center.y}));
+    CHECK(view.Preview()->x > 600);
+}
+
+TEST(EditorAnimation_BlendGridIgnoresStillPointer) {
+    GridViewBench bench;
+    REQUIRE(bench.Make());
+    AnimationBlendGridView& view = *bench.view;
+    const Vec2 at = bench.Place(100, 50);
+    view.SetPreview(Vec2d{450, 90}, {});
+    REQUIRE(bench.MoveTo(at));
+    // Ctrl을 누르는 것만으로는 옮기지 않는다. 창이 만든 제자리 이동도 마찬가지다.
+    REQUIRE(bench.Key(input::Key::LeftControl) && bench.app.SynthesizePointerMoves() &&
+            bench.MoveTo(at));
+    CHECK((*view.Preview() == Vec2d{450, 90}));
+    REQUIRE(bench.MoveTo(at + Vec2{1, 0}));
+    CHECK(Near(view.Preview()->y, 50, 0.01));
+
+    // 취소하면 단추를 놓을 때까지 움직여도 그대로다.
+    const Vec2 press = bench.Place(200, 100);
+    view.SetPreview(Vec2d{450, 90}, {});
+    REQUIRE(bench.Down(press));
+    CHECK(Near(view.Preview()->x, 200, 0.01) && view.IsDragging());
+    REQUIRE(bench.Key(input::Key::Escape) && bench.MoveTo(press + Vec2{30, 0}));
+    CHECK((*view.Preview() == Vec2d{450, 90}) && !view.IsDragging());
+    REQUIRE(bench.Up(press + Vec2{30, 0}) && bench.MoveTo(press));
+    CHECK(Near(view.Preview()->x, 200, 0.01));
+}
+
+TEST(EditorAnimation_BlendGridPlacesSamplesBeforeLayout) {
+    GridViewBench bench;
+    REQUIRE(bench.Make());
+    AnimationBlendGridView& view = *bench.view;
+    const Vec2 to = bench.Place(150, 90);
+    bench.blend.samples[4].position = {150, 90};
+    ++bench.blend.revision;
+    // 배치 없이 다시 읽기만 했다.
+    view.Refresh();
+    CHECK((view.SampleCenter(4) == to) && view.FindSample(to) == Optional<uint32>(4));
+
+    // 축이 줄어든 소스로 바꾼 직후에도 옛 축으로 셈하지 않는다.
+    FakeBlend line(bench.allocator);
+    REQUIRE(line.TwoAxes() && line.Add({0, 0}) && line.Add({600, 0}));
+    (void)line.axes.TryRemoveAt(1);
+    view.SetSource(&line);
+    CHECK(!view.FindValue(to, true) && !view.FindSample(to));
+    view.Refresh();
+    CHECK(view.FindValue(to, true).HasValue());
+    view.SetSource(nullptr);
+}
+
+TEST(EditorAnimation_BlendGridWaitsForOtherEdit) {
+    GridViewBench bench;
+    REQUIRE(bench.Make());
+    // 다른 손가락이 칸을 끌고 있다.
+    REQUIRE(bench.blend.BeginEdit(Text::FromValue("Other")));
+    const Vec2 center = bench.Place(300, 0);
+    REQUIRE(bench.Down(center) && bench.MoveTo(center + Vec2{40, 0}));
+    CHECK(!bench.view->IsDragging() && bench.blend.moves == 0 && bench.blend.begun == 1);
+    REQUIRE(bench.Up(center + Vec2{40, 0}));
+    CHECK(bench.blend.open && bench.blend.kept == 0 && bench.blend.dropped == 0);
+    bench.blend.EndEdit(false);
+}
+
+TEST(EditorAnimation_BlendGridFollowsWindowScale) {
+    GridViewBench bench;
+    bench.scale = 1.25f;
+    REQUIRE(bench.Make());
+    const auto toWindow = [&](double x, double y) noexcept { return bench.Place(x, y) * 1.25f; };
+    CHECK(bench.view->FindSample(toWindow(300, 0) + Vec2{14, 0}) == Optional<uint32>(4));
+    CHECK(!bench.view->FindSample(toWindow(300, 0) + Vec2{16, 0}));
+    REQUIRE(bench.Down(toWindow(300, 0)) && bench.MoveTo(toWindow(420, 45)) &&
+            bench.Up(toWindow(420, 45)));
+    CHECK(Near(bench.blend.At(4).x, 420, 0.01) && Near(bench.blend.At(4).y, 45, 0.01));
+}
+
 TEST(EditorAnimation_BlendGridPrefersSampleOverPreview) {
     GridViewBench bench;
     REQUIRE(bench.Make());

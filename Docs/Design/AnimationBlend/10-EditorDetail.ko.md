@@ -14,10 +14,12 @@
 | AB8b | 클립 분석(10.4절) | AB8a |
 | AB8c | 가산 블렌드의 미리 보기 바탕, 섞인 길이와 바퀴 수(10.7절) | AB6 |
 | AB8d | `EditorAnimation` 모듈, 격자 화면(10.5절) | AB8a |
-| AB8e | 창과 배치, 새로 만들기, Details, 끌어 놓기, 저장(10.2·10.6절) | AB8d |
-| AB8f | 미리 보기와 재생 조작(10.7절), 그래프 노드 안의 작은 그림 | AB8c, AB8e, AG9c(`AnimationPreview`) |
+| AB8e1 | 에셋을 읽고 고치는 편집 클래스, 문제의 글, 표본의 복사(10.6.1절) | AB8d |
+| AB8e2 | 메뉴, 단축키, 끌어 놓기(10.5.2·10.5.4절) | AB8e1 |
+| AB8e3 | 창과 배치, 새로 만들기, Details, 저장(10.2·10.6절) | AB8e2, Strata의 다음 묶음 |
+| AB8f | 미리 보기와 재생 조작(10.7절), 그래프 노드 안의 작은 그림 | AB8c, AB8e3, AG9c(`AnimationPreview`) |
 
-AB8a부터 AB8d까지는 지금 트렁크에서 만들고 시험할 수 있다. AB8d는 셸에 등록할 것이 없는 위젯이라 모듈의 뼈대만 있으면 된다. 나머지 가운데 `GraphView`와 편집 적용의 공용 코드를 고치는 부분은 Strata의 묶음이 트렁크에 들어온 뒤에 한다.
+AB8a부터 AB8e2까지는 지금 트렁크에서 만들고 시험할 수 있다. AB8d는 셸에 등록할 것이 없는 위젯이라 모듈의 뼈대만 있으면 된다. 나머지 가운데 `GraphView`와 편집 적용의 공용 코드를 고치는 부분은 Strata의 묶음이 트렁크에 들어온 뒤에 한다.
 
 ## 10.2 새로 만들기와 창의 배치
 
@@ -273,6 +275,10 @@ Result<void> BuildClipAnalysisPlayback(const ClipSource& source, const Skeleton&
 - 툴팁: 번호와 이름, 축마다의 값, 한 장이면 그 프레임. 무효인 표본은 까닭이 먼저 나온다. 이름 표시에도 번호가 붙는다. `useGrid`에서 표본의 자리에 가도 가중이 1이 되지 않으면 그 값을 알린다: "Self weight is zero", "Self weight is low: 0.08", "Self weight: 0.85"(UE와 같다).
 - 화면의 아래쪽 상태 줄에 지금 할 수 있는 조작을 한 줄로 알린다. 보통은 "Hold Ctrl to move the preview point, and Alt to show weight details", 표본 위에서는 "Drag to move the sample, with Shift to snap to the grid", 끄는 동안에는 "Hold Shift to snap to the grid. Press Esc to cancel"이다.
 - `Ctrl`은 누르는 순간이 아니라 누른 채 움직일 때 점을 옮긴다. 누르는 순간 옮기면 `Ctrl+C`를 칠 때마다 점이 뛴다.
+- `Ctrl`을 누르고 있어도 포인터의 자리가 바뀐 때만 점을 옮긴다. 창은 다시 그릴 때마다 움직이지 않은 포인터의 이동 사건도 만들기 때문이다. 점을 눌렀다가 움직이지 않고 놓으면 그대로다.
+- `Esc`로 끌기를 취소하면 단추를 놓을 때까지 그 포인터의 움직임은 아무 일도 하지 않는다.
+- 축 값 칸에서 화살표 키는 `snapToGrid`인 축이면 눈금 한 줄, 아니면 스핀 상자의 단계만큼 옮긴다. 칸에 글을 치는 동안 고른 표본이나 그 값이 밖에서 바뀌면 치던 글은 버린다.
+- 칸을 끄는 동안 고른 표본이 바뀌면 끌기를 취소하고 칸이 쥔 포인터도 놓는다. 새 표본은 움직이지 않는다.
 - 표본과 미리 보기 점이 겹치면 표본을 잡는다. 점은 `Ctrl`로 옮길 수 있다.
 - 읽기 전용이면 그림은 그대로이고 단추와 안내가 없으며 아무것도 고를 수 없다.
 
@@ -306,13 +312,16 @@ public:
     // 한 장의 프레임 번호다. 한 장이 아니면 비어 있다.
     virtual Optional<int32> SampleFrame(uint32 sample) const noexcept = 0;
 
-    virtual void BeginEdit(const Text& label) noexcept = 0;
+    // 이미 열린 묶음이 있으면 거짓이다.
+    virtual bool BeginEdit(const Text& label) noexcept = 0;
     virtual Result<void> MoveSample(const AnimationBlendSampleMove& move) noexcept = 0;
     virtual void EndEdit(bool apply) noexcept = 0;
 };
 ```
 
 - **편집 묶음은 소스가 연다.** `MoveSample`은 늘 `BeginEdit` 때의 값에서 옮긴다. 앞의 움직임에 이어서 옮기지 않으므로 끄는 동안의 자리가 쌓이지 않는다. 실패하면 소스는 앞의 자리 그대로다. 그래서 다른 표본 위를 지날 때 마지막으로 옮길 수 있던 자리에 머문다. `EndEdit(false)`는 소스를 `BeginEdit` 때로 되돌린다. 화면이 처음 자리를 다시 넣어 되돌리지 않는다. 처음 자리가 범위 밖이면 다시 넣을 때 축이 넓어지기 때문이다.
+- 묶음은 한 번에 하나다. 두 손가락으로 칸과 표본을 함께 끌면 먼저 연 쪽만 옮기고, `BeginEdit`가 거짓인 쪽은 끌기를 시작하지 않는다.
+- 소스를 다시 읽으면 바로 앞 배치의 크기와 여백으로 자리를 다시 구한다. 다음 배치를 기다리면 칸의 확정과 표본 누르기가 한 사건에서 이어질 때 옛 자리에서 표본을 찾는다.
 - 제자리에 놓으면 `EndEdit(false)`다. 실행 취소에 빈 단계가 남지 않는다.
 - 쓸 수 없는 범위(`AxisRange`)의 축은 그 축의 자리를 가운데로 그리고, 끌어도 그 축은 옮기지 않는다.
 - 끌 때는 누른 자리와 표본의 가운데의 차이를 지킨다. 표본이 포인터로 뛰지 않는다.
@@ -322,7 +331,7 @@ public:
 - 축의 이름과 화살표는 양 끝의 값 사이에 들어갈 때만 그린다.
 - 입력, 그리기, 글자 도우미(`ElementInput.h`, `EditPaint.h`, `LabelPool`)는 `ToolElements`의 것을 쓴다. `Private`에 있던 셋을 공개 헤더로 옮긴다([UiToolkit 53.12.3절](../UiToolkit/53-Ut6Completion/53.12-Uh7Design.ko.md)).
 
-메뉴와 단축키, 끌어 놓기는 AB8e가 더한다. 화면은 오른쪽 클릭과 두 번 누르기를 알리고, 자리 찾기(`FindSample`, `FindValue`)와 놓을 자리 표시(`SetDropMark`)를 준다.
+메뉴와 단축키, 끌어 놓기는 AB8e2가 더한다. 화면은 오른쪽 클릭과 두 번 누르기를 알리고, 자리 찾기(`FindSample`, `FindValue`)와 놓을 자리 표시(`SetDropMark`)를 준다.
 
 ### 10.5.4 끌어 놓기
 
@@ -337,7 +346,7 @@ public:
 - **가까운 빈 눈금**은 분석이 없는 축에서만 찾는다. 거리는 칸 수로 재고, 같으면 가로, 세로 순으로 작은 값이 먼저다.
 - 여럿 가운데 하나라도 놓을 수 없으면 모두 넣지 않는다. UE는 분석이 없으면 여럿을 모두 같은 자리에 놓으려다 첫째만 넣는다.
 
-## 10.6 Details, 저장(AB8e)
+## 10.6 Details, 저장(AB8e3)
 
 왼쪽 Asset Details의 순서는 UE와 같다.
 
@@ -357,6 +366,28 @@ public:
 **편집과 저장.** 컴포지션 13.6절과 같다. 고치면 다음 프레임에 검사하고, 문제가 없으면 미리 보기 에셋을 맞춘다. 문제가 있어도 저장하고, 재생할 수 없다고 알린다. 무효인 표본이 있는 동안 미리 보기는 마지막으로 문제가 없던 것을 계속 재생한다. 빈 블렌드(`NoSamples`)는 문제로 붉게 보이지 않고 화면의 안내로 충분하다. 저장할 때만 알린다.
 
 끄는 동안에는 삼각형과 표본만 새로 그리고 미리 보기 에셋은 놓은 뒤에 맞춘다. 재생 중인 위치와 미리 보기 점은 그대로다.
+
+### 10.6.1 편집 클래스(AB8e1)
+
+`AnimationBlendEdits`가 열린 에셋 하나를 읽고 고친다. 격자 화면의 소스(`AnimationBlendGridSource`)이고, 메뉴와 끌어 놓기와 Details도 이것으로 고친다.
+
+```cpp
+AnimationBlendEdits edits(allocator);
+edits.Start({.document = document, .packages = &packages, .blend = blend, .onFailed = notify});
+auto clip = edits.ReadClip(walk);          // 놓을 수 있는 클립인지 본다
+(void)edits.Edit("Add Sample", BlendDraftEdit::CreateLambda([&](AnimationBlendDraft& draft) noexcept {
+    return draft.AddSample(sample, clip.Value()) ? ... ;
+}));                                       // 실행 취소 한 단계
+```
+
+- **읽기.** 값은 떠 온 초안이다. `Revision()`이 블렌드, 스켈레톤, 클립, 기준 클립의 변경 표지(`MutationStamp`)와 에셋 색인의 번호를 보고, 하나라도 달라졌으면 다시 읽는다. 문서의 번호만 보면 다른 창에서 고친 클립의 길이나 가산 종류, 바뀐 에셋 이름을 놓친다. Registry가 바쁘면 그대로 두고 다음에 다시 본다.
+- **쓰기.** 편집 하나가 `EditRecorded` 한 번이다. `clips`와 `samples`는 편집 필드가 아니어서 필드 명령으로는 고칠 수 없다. 초안을 `Finish`로 마무리한 값이 에셋과 같으면 쓰지 않는다. 실패하면 에셋은 그대로이고 까닭을 알린다.
+- **끄는 동안에는 에셋을 고치지 않는다.** `MoveSample`은 묶음을 열 때의 초안에서 새 초안을 만들고, `EndEdit(true)`가 한 번 쓴다. 그래서 미리 보기도 놓은 뒤에만 바뀐다. 끄는 동안 에셋이 밖에서 바뀌면 새 값에서 이어 간다. 이미 옮긴 자리는 버려지고 다음 움직임에서 다시 옮겨진다. 그대로 놓으면 쓰지 않는다. 묶음이 열린 동안 다른 편집은 `Busy`다.
+- **배치의 문제**는 끄는 동안 묶음을 열 때의 답을 쓴다. 옮기기는 새 문제를 만들지 않으므로 있던 문제가 풀린 것만 늦게 보인다.
+- **표본의 문제**는 그 표본의 것과 그 표본이 쓰는 클립의 것이다. 여럿이면 앞의 것을 보인다.
+- **놓을 수 있는 클립**(`ReadClip`): 열린 패키지의 클립이고, 스켈레톤이 같고, 기준 클립의 스켈레톤도 같고, 배율이 0이 아니다. 가산 종류는 초안이 본다. 까닭마다 글이 있다.
+- **복사한 글**은 `rocksAnimationBlendSample` 판 번호로 시작하는 JSON이다. 클립의 id, 배율, 한 장과 그 시간, `includeInAnalyzeAll`이 들어 있다. 자리는 붙이는 곳이 정하므로 넣지 않는다. 다른 프로젝트에 붙이면 클립이 없다고 알린다. 붙일 때 클립이 닫혀 있으면 연다.
+- 글이 우리 것인지 시작만 보고 아는 `StartsWithJsonKey`는 메시 편집기의 것을 `ToolElements/Editing/JsonMarker.h`로 옮겨 함께 쓴다.
 
 ## 10.7 미리 보기
 
@@ -442,6 +473,8 @@ PreviewBaseClipState PreviewBaseState() const noexcept;
 **AB8c(EngineTests).** 가산 블렌드의 자세가 바탕에 더한 것과 같다. 바탕이 없을 때 전과 bit까지 같다. 바탕의 반복, 역재생, 멈춤, 위치 옮기기, 커브, 메시 공간 가산, 메시와 LOD 바꾸기, 가산이 아닌 블렌드에 준 바탕, 잘못된 바탕, 재생 중에 바꾸기. 섞인 길이와 바퀴 수(모두 한 장, 한 프레임에 여러 바퀴, 거꾸로).
 
 **AB8d–AB8f(EditorTests).**
+
+- 편집 클래스: 읽은 값, 편집마다 실행 취소와 다시 실행, 같은 값이면 기록이 없음, 실패하면 에셋이 그대로, 끄는 동안 에셋이 그대로이고 놓으면 기록 하나, 취소, 끄는 동안 밖에서 바뀜, 다른 에셋(클립, 이름)이 바뀜, 읽기 전용, 놓을 수 없는 클립의 까닭마다 하나, 표본의 문제, 복사하고 붙이기(값, 닫힌 클립, 없는 클립, 틀린 글).
 
 - 격자 화면: 자리와 값의 변환(두 맞춤 방식, 배율 125%), 고르기의 거리, 끌기와 `Shift`, 겹치는 자리, 취소, `Ctrl`과 직접 끄는 미리 보기 점, 읽기 전용, 축 하나.
 - 메뉴와 단축키의 명령마다 실행 취소와 다시 실행 뒤 에셋이 처음과 같다.

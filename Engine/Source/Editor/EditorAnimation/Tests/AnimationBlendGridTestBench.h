@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../../Developer/ToolElements/Tests/ToolElementsTestShaper.h"
+#include "../../GraphView/Tests/GraphViewTestIconProbe.h"
 #include "../Private/Blend/AnimationBlendGrid.h"
 #include "../Private/Blend/AnimationBlendGridSource.h"
 #include "../Private/Blend/AnimationBlendGridView.h"
@@ -97,12 +98,17 @@ public:
         return sample == framed ? Optional<int32>(3) : Optional<int32>();
     }
 
-    void BeginEdit(const Text& label) noexcept override {
-        CHECK(!open && !label.IsEmpty());
+    bool BeginEdit(const Text& label) noexcept override {
+        CHECK(!label.IsEmpty());
+        if (open) {
+            return false;
+        }
+
         open = true;
         ++begun;
         before.Clear();
         CHECK(before.TryAppend(samples.View()));
+        return true;
     }
 
     Result<void> MoveSample(const AnimationBlendSampleMove& move) noexcept override {
@@ -173,6 +179,8 @@ struct GridBenchBase {
     SystemAllocator allocator;
     FakeBlend blend{allocator};
     ui::Application app{allocator};
+    // 창의 배율이다. 배율이 1이 아니면 창 좌표는 요소 좌표에 이것을 곱한 것이다.
+    float scale = 1.0f;
 
     bool SetRoot(const SharedPtr<ui::Element>& content) noexcept {
         auto host = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
@@ -185,7 +193,8 @@ struct GridBenchBase {
     }
 
     bool Paint() noexcept {
-        return static_cast<bool>(app.UpdatePaintCache(ui::Geometry::Root(Size, {}), 1));
+        return static_cast<bool>(
+            app.UpdatePaintCache(ui::Geometry::Root(Size, {.m00 = scale, .m11 = scale}), scale));
     }
 
     bool Send(ui::PointerEventType type, Vec2 at,
@@ -259,7 +268,10 @@ struct GridViewBench : GridBenchBase {
     }
 
     usize PaintedBoxes() noexcept {
+        // 받는 쪽이 없으면 그림 자리가 기록되지 않는다.
+        test::GraphViewTestIconProbe icons;
         ui::PaintList list(allocator);
+        list.SetVectorImageResolver(&icons);
         CHECK(view->OnPaint(list, 0));
         return list.Boxes().Size();
     }

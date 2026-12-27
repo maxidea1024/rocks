@@ -35,7 +35,6 @@ TEST(EditorAnimation_BlendGridTransformMapsBothAxes) {
     CHECK((transform.ToLocal({200, 0}, transform.Area()) == Vec2{370, 140}));
     CHECK((transform.ToLocal({200, 0}, {{0, 0}, {400, 300}}) == Vec2{400, 140}));
     CHECK(Near(transform.ToValue({400, 140}).x, 100 + 100.0 * 30 / 360));
-    CHECK((transform.Clamped({200, -5}) == Vec2d{100, -1}));
 }
 
 TEST(EditorAnimation_BlendGridTransformKeepsSquare) {
@@ -59,7 +58,6 @@ TEST(EditorAnimation_BlendGridTransformCentersUnusableAxis) {
     CHECK(transform.IsUsable(0) && !transform.IsUsable(1) && !transform.IsUsable(2));
     CHECK((transform.ToLocal({100, 5}, transform.Area()) == Vec2{370, 140}));
     CHECK(transform.ToValue({10, 20}).y == 0);
-    CHECK((transform.Clamped({500, 7}) == Vec2d{100, 7}));
     // 비유한 값도 가운데다.
     CHECK(transform.ToLocal({static_cast<double>(infinite), 0}, transform.Area()).x == 190);
 }
@@ -80,6 +78,25 @@ TEST(EditorAnimation_BlendGridSnapsToLines) {
     CHECK(SnapAnimationBlendValue(axis, 2.6) == 2.6);
     axis = Axis(3, 1);
     CHECK(PlaceAnimationBlendValue(axis, 2.6, true) == 2.6);
+}
+
+TEST(EditorAnimation_BlendGridStepsByLines) {
+    AnimationBlendAxis axis = Axis(-10, 10, 4);
+    CHECK(StepAnimationBlendValue(axis, 0, true) == 5 &&
+          StepAnimationBlendValue(axis, 0, false) == -5);
+    CHECK(StepAnimationBlendValue(axis, 2, true) == 5 &&
+          StepAnimationBlendValue(axis, 2, false) == 0);
+    // 끝을 넘지 않는다. 범위 밖이면 가까운 끝으로 온다.
+    CHECK(StepAnimationBlendValue(axis, 10, true) == 10 &&
+          StepAnimationBlendValue(axis, -10, false) == -10);
+    CHECK(StepAnimationBlendValue(axis, 99, false) == 10);
+    // float로 저장해 눈금에서 조금 벗어난 값도 옆 눈금으로 간다.
+    axis = Axis(0, 1, 3);
+    const double third = static_cast<double>(1.0f / 3.0f);
+    CHECK(Near(StepAnimationBlendValue(axis, third, true), 2.0 / 3.0) &&
+          Near(StepAnimationBlendValue(axis, third, false), 0));
+    axis.gridDivisions = 0;
+    CHECK(StepAnimationBlendValue(axis, 0.4, true) == 0.4);
 }
 
 } // namespace animation_blend_grid_transform_tests

@@ -7,6 +7,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Localization/Text.h>
+#include <UiFramework/Controls/SpinCommitReason.h>
 #include <UiFramework/Layout/StackPanel.h>
 
 namespace rocks::ui {
@@ -60,18 +61,23 @@ private:
     struct Field {
         SharedPtr<ui::NumericEntryBox> box;
         SharedPtr<ui::TextLabel> label;
+        // 마지막으로 보인 소스의 값이다.
+        Optional<double> shown{};
     };
 
     Result<void> MakeField(uint32 axis) noexcept;
-    Result<void> RefreshField(uint32 axis) noexcept;
-    void Refresh() noexcept;
-    // 고른 표본의 축 값이다. 표본이 없어졌으면 비어 있다.
+    // isOther면 앞에 보인 것과 다른 표본이다. 치던 글을 버린다.
+    Result<void> RefreshField(uint32 axis, bool isOther) noexcept;
+    void Refresh(bool isOther = false) noexcept;
+    // 고른 표본의 축 값이다. 표본이나 축이 없어졌으면 비어 있다.
     Optional<double> CurrentValue(uint32 axis) const noexcept;
     Result<void> MoveTo(uint32 axis, double value) noexcept;
     void BeginDrag(uint32 axis) noexcept;
     void Drag(uint32 axis, double value) noexcept;
     void EndDrag(bool apply) noexcept;
-    void Commit(uint32 axis, double value) noexcept;
+    // 끌기를 취소하고 칸이 쥔 포인터를 놓는다.
+    void CancelDrag() noexcept;
+    void Commit(uint32 axis, double value, ui::SpinCommitReason reason) noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;

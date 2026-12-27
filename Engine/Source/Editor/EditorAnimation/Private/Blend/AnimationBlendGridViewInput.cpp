@@ -156,19 +156,21 @@ void AnimationBlendGridView::SetPreviewByUser(Vec2d value) noexcept {
 }
 
 void AnimationBlendGridView::MovePreviewTo(Vec2 center) noexcept {
-    SetPreviewByUser(transform_.Clamped(transform_.ToValue(center)));
+    const Vec2 size = GetGeometry().size;
+    SetPreviewByUser(transform_.ToValue(
+        {math::Clamp(center.x, 0.0f, size.x), math::Clamp(center.y, 0.0f, size.y)}));
 }
 
 bool AnimationBlendGridView::BeginSampleMove() noexcept {
     if (source_ == nullptr || !IsSampleShown(selected_) || !transform_.IsVisible() ||
         axes_.Size() > AnimationBlendGridAxes ||
-        (!transform_.IsUsable(0) && !transform_.IsUsable(1))) {
+        (!transform_.IsUsable(0) && !transform_.IsUsable(1)) ||
+        !source_->BeginEdit(AnimationBlendMoveSampleText)) {
         return false;
     }
 
     moveStart_ = samples_[*selected_].position;
     gesture_ = Gesture::MoveSample;
-    source_->BeginEdit(AnimationBlendMoveSampleText);
     ViewChanged();
     StateChanged();
     return true;
@@ -219,21 +221,23 @@ ui::PointerReply AnimationBlendGridView::OnPointerEvent(const ui::PointerEvent& 
     }
 
     // 누른 포인터만 그 누름을 잇고 끝낸다.
-    if (gesture_ != Gesture::None && event.type != ui::PointerEventType::Wheel &&
-        !grip_.IsFrom(event)) {
+    if (isHeld_ && event.type != ui::PointerEventType::Wheel && !grip_.IsFrom(event)) {
         return {.handled = true};
     }
 
+    const bool hasMoved = !(pointerAt_ == Optional<Vec2>(event.position));
+    pointerAt_ = event.position;
     switch (event.type) {
     case ui::PointerEventType::Wheel:
         break;
     case ui::PointerEventType::Down:
         return OnPress(event, *local);
     case ui::PointerEventType::Move:
-        return OnMove(event, *local);
+        return OnMove(event, *local, hasMoved);
     case ui::PointerEventType::Up:
         return OnRelease(event, *local);
     case ui::PointerEventType::Cancel:
+        isHeld_ = false;
         EndGesture(false);
         break;
     }
@@ -262,6 +266,7 @@ ui::PointerReply AnimationBlendGridView::OnPress(const ui::PointerEvent& event,
     dragAt_ = local;
     grabOffset_ = {};
     if (event.button == input::MouseButton::Right) {
+        isHeld_ = true;
         gesture_ = Gesture::PressRight;
         SetHovered({});
         return {.handled = true, .capture = true};
@@ -277,6 +282,7 @@ ui::PointerReply AnimationBlendGridView::OnPress(const ui::PointerEvent& event,
         return {.handled = true};
     }
 
+    isHeld_ = true;
     SetHovered({});
     if (movesPoint) {
         previewStart_ = *preview_;
@@ -301,15 +307,24 @@ ui::PointerReply AnimationBlendGridView::OnPress(const ui::PointerEvent& event,
     return {.handled = true, .capture = true};
 }
 
-ui::PointerReply AnimationBlendGridView::OnMove(const ui::PointerEvent& event,
-                                                Vec2 local) noexcept {
+ui::PointerReply AnimationBlendGridView::OnMove(const ui::PointerEvent& event, Vec2 local,
+                                                bool hasMoved) noexcept {
     pointerUser_ = event.userId;
     const ui::ModifierKeys keys = ui::ModifiersOf(*this, event.userId);
     if (gesture_ == Gesture::None) {
+        // 취소한 누름이다. 놓을 때까지 점을 옮기거나 다른 표본을 가리키지 않는다.
+        if (isHeld_) {
+            return {.handled = true};
+        }
+
         isOver_ = true;
         if (keys.control && preview_ && transform_.IsVisible()) {
             SetHovered({});
-            MovePreviewTo(local);
+            // 창은 다시 그릴 때마다 움직이지 않은 포인터의 사건도 보낸다.
+            if (hasMoved) {
+                MovePreviewTo(local);
+            }
+
             return {.handled = true};
         }
 
@@ -335,7 +350,13 @@ ui::PointerReply AnimationBlendGridView::OnMove(const ui::PointerEvent& event,
 ui::PointerReply AnimationBlendGridView::OnRelease(const ui::PointerEvent& event,
                                                    Vec2 local) noexcept {
     if (gesture_ == Gesture::None) {
-        return Element::OnPointerEvent(event);
+        if (!isHeld_) {
+            return Element::OnPointerEvent(event);
+        }
+
+        isHeld_ = false;
+        SetHovered(FindHovered(local));
+        return {.handled = true, .releaseCapture = true};
     }
 
     if (event.button !=
@@ -343,6 +364,8 @@ ui::PointerReply AnimationBlendGridView::OnRelease(const ui::PointerEvent& event
         return {.handled = true};
     }
 
+    isHeld_ = false;
+    const bool hasMoved = !(local == dragAt_);
     dragAt_ = local;
     if (gesture_ == Gesture::PressRight) {
         gesture_ = Gesture::None;
@@ -360,7 +383,7 @@ ui::PointerReply AnimationBlendGridView::OnRelease(const ui::PointerEvent& event
 
     if (gesture_ == Gesture::MoveSample) {
         UpdateSampleMove(ui::ModifiersOf(*this, event.userId).shift);
-    } else if (gesture_ == Gesture::MovePreview) {
+    } else if (gesture_ == Gesture::MovePreview && hasMoved) {
         MovePreviewTo(local + grabOffset_);
     }
 
@@ -374,6 +397,7 @@ void AnimationBlendGridView::OnPointerCaptureLost(ui::PointerSource source, uint
                                                   uint32 pointer) noexcept {
     // 창이 포커스를 잃었다. 옮긴 만큼을 버리지 않는다.
     if (grip_.Is(source, user, pointer)) {
+        isHeld_ = false;
         EndGesture(true);
     }
 

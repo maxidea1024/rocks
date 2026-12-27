@@ -146,12 +146,14 @@ void AnimationBlendGridView::SetSource(AnimationBlendGridSource* source) noexcep
     }
 
     EndGesture(false);
+    isHeld_ = false;
     source_ = source;
     isRead_ = false;
     hasLayout_ = false;
     axes_.Clear();
     samples_.Clear();
     thin_.Clear();
+    PlaceSamples();
     dropMark_.Reset();
     SetHovered({});
     ChangeSelection({});
@@ -166,6 +168,7 @@ AnimationBlendGridSource* AnimationBlendGridView::Source() const noexcept {
 void AnimationBlendGridView::SetOptions(const AnimationBlendGridOptions& options) noexcept {
     if (!(options == options_)) {
         options_ = options;
+        PlaceSamples();
         ViewChanged();
     }
 }
@@ -335,6 +338,8 @@ void AnimationBlendGridView::Sync() noexcept {
                      ErrorCodeName(read.Error()));
     }
 
+    // 배치를 기다리지 않는다. 같은 사건에서 바로 표본을 찾거나 값을 구할 수 있다.
+    PlaceSamples();
     UpdateWeights();
     if (selected_ && !IsSampleShown(selected_)) {
         // 끌던 표본이 밖에서 없어졌으면 옮길 것이 없다. 점을 끌고 있었으면 그대로 둔다.
@@ -413,6 +418,14 @@ Result<void> AnimationBlendGridView::ReadSource() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+void AnimationBlendGridView::PlaceSamples() noexcept {
+    transform_ =
+        AnimationBlendGridTransform(axes_.View(), GetGeometry().size, margin_, options_.stretches);
+    for (ShownSample& sample : samples_) {
+        sample.center = transform_.ToLocal(Vec2d(sample.position), transform_.Area());
+    }
 }
 
 void AnimationBlendGridView::UpdateWeights() noexcept {
@@ -505,12 +518,8 @@ Result<void> AnimationBlendGridView::Rebuild() noexcept {
     tags_.Clear();
     axisLabels_ = 0;
     auto built = AddAxisLabels(margin);
-    transform_ =
-        AnimationBlendGridTransform(axes_.View(), GetGeometry().size, margin, options_.stretches);
-    for (ShownSample& sample : samples_) {
-        sample.center = transform_.ToLocal(Vec2d(sample.position), transform_.Area());
-    }
-
+    margin_ = margin;
+    PlaceSamples();
     if (built) {
         PlaceAxisLabels();
         built = AddTags();

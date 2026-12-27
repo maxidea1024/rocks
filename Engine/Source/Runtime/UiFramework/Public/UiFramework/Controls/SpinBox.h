@@ -55,6 +55,10 @@ public:
     // 모델 값을 반영한다(형식으로 반올림·값 범위로 자른다, 알리지 않는다). 유한하지 않으면
     // InvalidArgument다.
     Result<void> SetValue(double value) noexcept;
+    // 치던 글자를 버리고 지금 값을 보인다(글자 모드와 초점은 그대로이고 전체를 선택한다). 고치던
+    // 값이 밖에서 바뀌었을 때 SetValue 뒤에 부른다 — 부르지 않으면 초점을 잃을 때 옛 글자가
+    // 확정된다. 값·확정 알림은 보내지 않는다. Initialize 전이면 NotReady다.
+    Result<void> RevertText() noexcept;
     double Value() const noexcept;
     // 숫자 형식이다. 값 범위·슬라이더 범위와 실효 범위가 뒤집히면(예: UInt8에 최대 -10)
     // InvalidArgument이고 형식은 그대로다.
