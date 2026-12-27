@@ -32,6 +32,12 @@ constexpr TextLiteral ActorGoneText =
 constexpr TextLiteral RejectedText =
     Loc("LevelEditor.LevelScript.Field.Rejected", "The field does not accept {Actor} ({Error}).");
 
+constexpr TextLiteral NotEditableText =
+    Loc("LevelEditor.LevelScript.Field.NotEditable",
+        "The compiled field {Field} is not an ''@edit'' reference, so the editor can't set it.");
+constexpr TextLiteral UnreadableText =
+    Loc("LevelEditor.LevelScript.Field.Unreadable", "The field could not be read ({Error}).");
+
 } // namespace
 
 } // namespace level_script_field_task_file
@@ -107,8 +113,15 @@ LevelScriptWaitResult LevelScriptFieldTask::Try(EditorLevelSession& levels,
     {
         // 값을 쓰는 동안 타입을 쥐지 않는다.
         auto lease = world.Objects().AcquireType(world.Access(), script);
+        bool exists = false;
         const FieldSchema* field =
-            lease ? FindLevelScriptField(lease.Value().Schema(), field_.View()) : nullptr;
+            lease ? FindLevelScriptField(lease.Value().Schema(), field_.View(), &exists) : nullptr;
+        if (field == nullptr && exists) {
+            // 사용자가 넣은 필드를 고쳤다. 기다려도 지정할 수 없다.
+            problem = Text::Format(NotEditableText, {{"Field", Text::FromValue(field_.View())}});
+            return LevelScriptWaitResult::Failed;
+        }
+
         if (field == nullptr) {
             return LevelScriptWaitResult::Pending;
         }
@@ -124,7 +137,14 @@ LevelScriptWaitResult LevelScriptFieldTask::Try(EditorLevelSession& levels,
     }
 
     auto current = ReadLevelScriptField(world, script, id, allocator_);
-    if (current && !current.Value().IsNull()) {
+    if (!current) {
+        // 읽지 못한 값을 덮어쓰지 않는다.
+        problem = Text::Format(UnreadableText,
+                               {{"Error", Text::FromValue(ErrorCodeName(current.Error()))}});
+        return LevelScriptWaitResult::Failed;
+    }
+
+    if (!current.Value().IsNull()) {
         return current.Value() == actor ? LevelScriptWaitResult::Done
                                         : LevelScriptWaitResult::Obsolete;
     }

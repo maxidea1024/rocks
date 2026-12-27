@@ -769,20 +769,22 @@ Result<bool> LevelScriptPlanner::AddReference() noexcept {
     const uint32 member = FindMember(class_, reference.name);
     if (member != NoSymbol) {
         const Symbol& entry = SymbolAt(member);
-        if (entry.kind != SymbolKind::Field || TypeSymbol(entry.type) != target) {
+        if (!IsFieldSymbol(entry.kind) || TypeSymbol(entry.type) != target) {
             out_.nameTaken = true;
             return Reject("'{}' already has a member '{}' of another type.", request_.className,
                           reference.name);
         }
 
-        if (!compiled_.compilation->HasAttribute(member, LevelScriptEditAttribute)) {
+        // C++ 기반 클래스의 필드는 편집기에서 고칠 수 있는지가 schema에 없다. 요청한 편집기가 안다.
+        const bool native = entry.kind == SymbolKind::EngineField;
+        if (!native && !compiled_.compilation->HasAttribute(member, LevelScriptEditAttribute)) {
             out_.nameTaken = true;
             return Reject("The field '{}' has no '@edit', so the editor cannot set it.",
                           reference.name);
         }
 
-        // 다른 파일의 기반 클래스가 가진 필드면 이 클래스의 이름에 둔다.
-        const bool here = entry.module == compiled_.module;
+        // 기반 클래스의 필드가 이 파일에 없으면 이 클래스의 이름에 둔다.
+        const bool here = !native && entry.module == compiled_.module;
         const uint32 name = Tree().Child(SymbolAt(class_).node, LevelScriptNameChild);
         out_.cursor = Tree().Node(here ? entry.node : name).span.end;
 

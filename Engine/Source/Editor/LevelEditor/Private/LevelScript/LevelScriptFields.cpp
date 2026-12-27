@@ -30,11 +30,41 @@ bool IsEditableReference(const FieldSchema& field) noexcept {
            field.editor->scope != EditScope::Archetype;
 }
 
-Result<void> AddField(World& world, const FieldSchema& field,
+// script의 클래스에서 기반으로 올라가며 처음 만나는 C++ 클래스다.
+Result<TypeLease> AcquireNativeClass(World& world, ObjectHandle script) noexcept {
+    auto lease = world.Objects().AcquireType(world.Access(), script);
+    while (lease && IsSparksClassName(LevelScriptTypeName(lease.Value().Schema()))) {
+        lease = world.Objects().Types().Acquire(lease.Value().Schema().baseType);
+    }
+
+    return lease;
+}
+
+bool HasField(const TypeSchema& schema, Guid id) noexcept {
+    for (const FieldSchema& field : schema.fields) {
+        if (field.id == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> AddField(World& world, const FieldSchema& field, bool isNative,
                       Array<LevelScriptField>& out) noexcept {
     Allocator& allocator = out.GetAllocator();
     LevelScriptField found(allocator);
-    if (auto named = found.name.TryAssign(FieldName(field)); !named) {
+    found.isNative = isNative;
+    // C++ 필드는 첫 글자만 대문자로 바꾼다.
+    const StringView name = FieldName(field);
+    const usize raised = isNative ? 1 : 0;
+    auto named = found.name.TryAssign(name.SliceBytes(0, raised));
+    if (named) {
+        found.name.ToUpperAscii();
+        named = found.name.TryAppend(name.SliceBytes(raised, name.ByteCount() - raised));
+    }
+
+    if (!named) {
         return named;
     }
 
@@ -56,9 +86,30 @@ Result<void> AddField(World& world, const FieldSchema& field,
 
 using namespace level_script_fields_file;
 
-const FieldSchema* FindLevelScriptField(const TypeSchema& schema, StringView name) noexcept {
+Result<bool> HasNativeLevelScriptField(World& world, ObjectHandle script,
+                                       StringView name) noexcept {
+    auto native = AcquireNativeClass(world, script);
+    if (!native) {
+        return Result<bool>::Failure(native.Error());
+    }
+
+    for (const FieldSchema& field : native.Value().Schema().fields) {
+        if (EqualsIgnoringAsciiCase(FieldName(field), name)) {
+            return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
+}
+
+const FieldSchema* FindLevelScriptField(const TypeSchema& schema, StringView name,
+                                        bool* exists) noexcept {
     for (const FieldSchema& field : schema.fields) {
         if (FieldName(field) == name) {
+            if (exists != nullptr) {
+                *exists = true;
+            }
+
             return IsEditableReference(field) ? &field : nullptr;
         }
     }
@@ -84,6 +135,11 @@ Result<void> FindLevelScriptFieldsOf(World& world, ObjectHandle script, ObjectHa
         return Result<void>::Failure(lease.Error());
     }
 
+    auto native = AcquireNativeClass(world, script);
+    if (!native) {
+        return Result<void>::Failure(native.Error());
+    }
+
     for (const FieldSchema& field : lease.Value().Schema().fields) {
         if (!IsEditableReference(field)) {
             continue;
@@ -93,7 +149,7 @@ Result<void> FindLevelScriptFieldsOf(World& world, ObjectHandle script, ObjectHa
         Result<void> added =
             target ? Result<void>::Success() : Result<void>::Failure(target.Error());
         if (target && target.Value() == actor) {
-            added = AddField(world, field, out);
+            added = AddField(world, field, HasField(native.Value().Schema(), field.id), out);
         }
 
         if (!added) {

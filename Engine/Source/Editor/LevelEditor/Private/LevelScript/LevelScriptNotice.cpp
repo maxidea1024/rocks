@@ -13,7 +13,6 @@ namespace level_script_notice_file {
 namespace {
 
 // 까닭을 읽을 시간(초)이다.
-constexpr float ProblemNoticeSeconds = 8.0f;
 
 constexpr TextLiteral ErrorText =
     Loc("LevelEditor.LevelScript.Error", "An error occurred ({Error}).");
@@ -37,7 +36,7 @@ void ShowLevelScriptProblem(Allocator& allocator, EditorNotifications& notificat
             ? problem.Clone()
             : Text::Format(ErrorText, {{"Error", Text::FromValue(ErrorCodeName(result.Error()))}});
     info.defaultState = ui::NotificationCompletionState::Fail;
-    info.expireDuration = ProblemNoticeSeconds;
+    info.expireDuration = LevelScriptProblemSeconds;
     (void)notifications.Add(Move(info));
 }
 

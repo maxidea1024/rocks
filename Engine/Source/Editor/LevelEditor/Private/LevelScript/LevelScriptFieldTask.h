@@ -53,6 +53,10 @@ public:
         return field_.View();
     }
 
+    StringView ClassName() const noexcept {
+        return className_.View();
+    }
+
     Text WaitingText() const noexcept override;
     Text DoneText() const noexcept override;
     Text FailedText() const noexcept override;

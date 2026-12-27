@@ -12,6 +12,7 @@
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <Localization/Loc.h>
+#include <Localization/TextContext.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 #include <UiFramework/Text/CommonText.h>
@@ -33,6 +34,16 @@ constexpr TextLiteral RefusedText =
         "The compiled scripts could not be applied. The Output Log has the reason.");
 constexpr TextLiteral BlockedText =
     Loc("LevelEditor.LevelScript.Blocked", "Reopen the level to apply the compiled scripts.");
+
+// 알림은 사라지므로 끝난 까닭을 로그에도 남긴다.
+void LogFailure(const Text& title, const Text& reason) noexcept {
+    auto what = ResolveText(title, TextContextSnapshot::Source());
+    auto why = ResolveText(reason, TextContextSnapshot::Source());
+    Log::Warning(LogLevelEditor, "{Problem}: {Reason}",
+                 what ? what.Value().value.View() : title.SourcePattern(),
+                 why ? why.Value().value.View() : reason.SourcePattern());
+}
+
 void WarnNotice(const Result<void>& result) noexcept {
     if (!result) {
         Log::Warning(LogLevelEditor, "The level script notification could not change ({Error})",
@@ -257,6 +268,7 @@ void LevelScriptWait::TryTask() noexcept {
         Release();
         break;
     case LevelScriptWaitResult::Failed:
+        LogFailure(task_->FailedText(), problem);
         if (notice_.Lock()) {
             FinishNotice(task_->FailedText(), Move(problem), ui::NotificationCompletionState::Fail);
         } else if (context_.notifications != nullptr) {
@@ -304,6 +316,11 @@ void LevelScriptWait::FinishNotice(Text title, Text reason,
                                    ui::NotificationCompletionState state) noexcept {
     if (const SharedPtr<ui::NotificationItem> notice = notice_.Lock()) {
         WarnNotice(notice->SetText(Move(title)));
+        if (state == ui::NotificationCompletionState::Fail) {
+            // 외부 편집기를 보는 동안 끝나기 쉽다. 오래 보인다.
+            WarnNotice(notice->SetExpireDuration(LevelScriptProblemSeconds));
+        }
+
         WarnNotice(notice->SetSubText(Move(reason)));
         if (notice->HyperlinkElement() != nullptr) {
             WarnNotice(notice->SetHyperlink({}));

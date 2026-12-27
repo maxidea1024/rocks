@@ -1,5 +1,6 @@
 #include "../Private/LevelScript/LevelScriptFieldTask.h"
 #include "../Private/LevelScript/LevelScriptFields.h"
+#include "../Private/LevelScript/LevelScriptNotice.h"
 #include "../Private/LevelScript/LevelScriptWait.h"
 #include "LevelScriptStageTestSupport.h"
 
@@ -18,6 +19,7 @@ namespace level_script_field_task_tests_file {
 using namespace level_script_test;
 using editor::FindLevelScriptField;
 using editor::FindLevelScriptFieldsOf;
+using editor::HasNativeLevelScriptField;
 using editor::LevelScriptField;
 using editor::LevelScriptFieldTask;
 using editor::LevelScriptWait;
@@ -126,6 +128,19 @@ TEST(LevelScriptFieldTask_TellsThatTheActorIsGone) {
     CHECK(NoticeText(*fields.stage.bench.list, 0) == "Could not set the level script field Gate");
     CHECK(NoticeSubText(*fields.stage.bench.list, 0)
               .Contains("The actor Gate is no longer in the level."));
+    // 외부 편집기를 보던 사용자가 읽을 만큼 남는다.
+    CHECK(fields.stage.bench.list->Item(0)->ExpireDuration() == editor::LevelScriptProblemSeconds);
+}
+
+TEST(LevelScriptFieldTask_StopsAtAFieldItCannotSet) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    FieldBench fields(env);
+    fields.Start("tags");
+    CHECK(!fields.wait.IsWaiting());
+    REQUIRE(fields.stage.bench.list->Count() == 1);
+    CHECK(NoticeText(*fields.stage.bench.list, 0) == "Could not set the level script field tags");
+    CHECK(NoticeSubText(*fields.stage.bench.list, 0).Contains("is not an '@edit' reference"));
 }
 
 TEST(LevelScriptFieldTask_KeepsWhatTheUserChose) {
@@ -160,7 +175,12 @@ TEST(LevelScriptFieldTask_FindsTheFields) {
         REQUIRE(lease);
         CHECK(FindLevelScriptField(lease.Value().Schema(), "Gate") != nullptr);
         CHECK(FindLevelScriptField(lease.Value().Schema(), "gate") == nullptr);
-        CHECK(FindLevelScriptField(lease.Value().Schema(), "Door") == nullptr);
+        bool exists = false;
+        CHECK(FindLevelScriptField(lease.Value().Schema(), "Door", &exists) == nullptr);
+        CHECK(!exists);
+        // 있지만 편집기가 Actor를 넣을 수 없는 필드다.
+        CHECK(FindLevelScriptField(lease.Value().Schema(), "tags", &exists) == nullptr);
+        CHECK(exists);
     }
 
     Array<LevelScriptField> found(env.allocator);
@@ -171,6 +191,11 @@ TEST(LevelScriptFieldTask_FindsTheFields) {
     REQUIRE(found.Size() == 1);
     CHECK(found[0].name.View() == "Gate");
     CHECK(found[0].type.View() == "Actor");
+    CHECK(!found[0].isNative);
+    auto native = HasNativeLevelScriptField(world, script, "gate");
+    CHECK(native && !native.Value());
+    native = HasNativeLevelScriptField(world, script, "TAGS");
+    CHECK(native && native.Value());
 }
 
 TEST(LevelScriptFieldTask_ReportsAllocationFailures) {

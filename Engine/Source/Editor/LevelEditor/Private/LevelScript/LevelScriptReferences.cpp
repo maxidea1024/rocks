@@ -10,6 +10,7 @@
 
 #include <Core/Error.h>
 #include <Core/Move.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorFramework/Shell/SparksProject.h>
@@ -62,6 +63,10 @@ constexpr TextLiteral NoEventsText =
 constexpr TextLiteral LevelChangedText =
     Loc("LevelEditor.LevelScript.AddReference.LevelChanged",
         "The level or the actor changed while the dialog was open. Try again.");
+constexpr TextLiteral CannotWaitText =
+    Loc("LevelEditor.LevelScript.AddReference.CannotWait",
+        "The level script field {Field} was added, but the editor can't set it. Set it in Details "
+        "after the script compiles.");
 constexpr TextLiteral ReviewNameNote =
     Loc("LevelEditor.LevelScript.AddReference.ReviewName",
         "The actor's name has characters a field name can't use. Check the name.");
@@ -337,9 +342,26 @@ Result<bool> LevelScriptReferences::UseField(const LevelEditorMenuContext& conte
             continue;
         }
 
-        used = true;
         request.reference = {
             .name = field.name.View(), .type = type.type, .module = type.module.View()};
+        if (field.isNative) {
+            // Sparks가 모르는 C++ 필드면 원문에 같은 이름을 새로 넣게 된다. 그런 필드는 쓰지
+            // 않는다.
+            LevelScriptEditRequest asked;
+            asked.className = request.className;
+            asked.reference = request.reference;
+            LevelScriptEdit edit(allocator_);
+            auto known = sources.Edit(asked, edit);
+            if (!known) {
+                return known;
+            }
+
+            if (!known.Value() || !edit.insertions.IsEmpty()) {
+                continue;
+            }
+        }
+
+        used = true;
         request.field = event.IsEmpty() ? StringView() : field.name.View();
         return Send(context, sources, request, problem);
     }
@@ -429,7 +451,7 @@ Result<bool> LevelScriptReferences::AddField(const LevelEditorMenuContext& conte
     request.className = sources.script.name;
     request.reference = {.name = {}, .type = type.type, .module = type.module.View()};
     String field(allocator_);
-    auto picked = PickField(sources, request.reference, name, field, problem);
+    auto picked = PickField(context, sources, request.reference, name, field, problem);
     if (!picked || !picked.Value()) {
         return picked;
     }
@@ -438,18 +460,38 @@ Result<bool> LevelScriptReferences::AddField(const LevelEditorMenuContext& conte
     request.event = event;
     request.field = event.IsEmpty() ? StringView() : field.View();
     auto sent = Send(context, sources, request, problem);
-    return sent && sent.Value() ? StartWait(context, sources, actor, request.reference)
-                                : Move(sent);
+    if (!sent || !sent.Value()) {
+        return sent;
+    }
+
+    // 원문은 이미 편집기로 갔다. 기다리지 못한 것을 편집의 실패로 알리지 않는다.
+    ShowLevelScriptProblem(allocator_, *context.notifications,
+                           Text::Format(CannotWaitText, {{"Field", Text::FromValue(field.View())}}),
+                           StartWait(context, sources, actor, request.reference), {});
+    return Result<bool>::Success(true);
 }
 
-Result<bool> LevelScriptReferences::PickField(const Sources& sources,
+Result<bool> LevelScriptReferences::PickField(const LevelEditorMenuContext& context,
+                                              const Sources& sources,
                                               const LevelScriptReference& reference,
                                               StringView name, String& out,
                                               Text& problem) noexcept {
     // 마지막으로 물은 이름의 답이다. 이름 말고 다른 까닭으로 안 되면 고르기를 끝내고 그 답을 쓴다.
     Result<bool> answer = Result<bool>::Success(false);
+    World& world = *context.levels->GetWorld();
+    const ObjectHandle script = world.GetLevelScript(context.levels->Level());
     auto taken = [&](StringView candidate) noexcept {
-        if (IsPendingName(candidate)) {
+        if (IsPendingName(sources.className.View(), candidate)) {
+            return true;
+        }
+
+        auto native = HasNativeLevelScriptField(world, script, candidate);
+        if (!native) {
+            answer = Move(native);
+            return false;
+        }
+
+        if (native.Value()) {
             return true;
         }
 
@@ -494,8 +536,7 @@ Result<bool> LevelScriptReferences::Send(const LevelEditorMenuContext& context,
     problem = {};
     return SendLevelScriptEdit(
         *context.sourceCode, platform::PhysicalFileSystem(),
-        {.path = sources.script.file, .folder = context.sourceCode->ProjectDirectory()}, request,
-        edit);
+        {.path = sources.script.file, .folder = context.assets->Layout().Root()}, request, edit);
 }
 
 Result<bool> LevelScriptReferences::StartWait(const LevelEditorMenuContext& context,
@@ -543,9 +584,10 @@ Result<bool> LevelScriptReferences::StartWait(const LevelEditorMenuContext& cont
     return ready ? Result<bool>::Success(true) : Result<bool>::Failure(ready.Error());
 }
 
-bool LevelScriptReferences::IsPendingName(StringView name) const noexcept {
+bool LevelScriptReferences::IsPendingName(StringView className, StringView name) const noexcept {
     for (const UniquePtr<PendingField>& field : pending_) {
-        if (field->wait->IsWaiting() && field->task->Field() == name) {
+        if (field->wait->IsWaiting() && field->task->ClassName() == className &&
+            EqualsIgnoringAsciiCase(field->task->Field(), name)) {
             return true;
         }
     }

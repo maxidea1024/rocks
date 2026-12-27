@@ -109,7 +109,7 @@ private:
                           ObjectHandle actor, StringView event, StringView name,
                           Text& problem) noexcept;
     // 쓰이지 않는 필드 이름을 고른다. reference의 이름은 쓰지 않는다.
-    Result<bool> PickField(const Sources& sources,
+    Result<bool> PickField(const LevelEditorMenuContext& context, const Sources& sources,
                            const sparks::tools::LevelScriptReference& reference, StringView name,
                            String& out, Text& problem) noexcept;
     Result<bool> StartWait(const LevelEditorMenuContext& context, const Sources& sources,
@@ -118,7 +118,8 @@ private:
     // request를 계산해 편집기로 보낸다.
     Result<bool> Send(const LevelEditorMenuContext& context, const Sources& sources,
                       const sparks::tools::LevelScriptEditRequest& request, Text& problem) noexcept;
-    bool IsPendingName(StringView name) const noexcept;
+    // className의 원문에 넣고 컴파일을 기다리는 필드의 이름인지다. 대소문자는 보지 않는다.
+    bool IsPendingName(StringView className, StringView name) const noexcept;
     void RemoveFinished() noexcept;
     void Report(const LevelEditorMenuContext& context, const Result<bool>& result,
                 const Text& problem) const noexcept;

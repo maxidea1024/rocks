@@ -33,8 +33,8 @@ constexpr StringView ActorEvent = "TriggerEntered";
 constexpr StringView KoreanLabel = "\xEB\xAC\xB8";
 
 struct ReferencesBench {
-    explicit ReferencesBench(AssetEnv& env, bool withGate = true) noexcept
-        : stage(env, withGate), references(env.allocator) {
+    explicit ReferencesBench(AssetEnv& env, StageGate where = StageGate::Script) noexcept
+        : stage(env, where), references(env.allocator) {
     }
 
     ~ReferencesBench() noexcept {
@@ -84,7 +84,7 @@ TEST(LevelScriptReferences_AddsAFieldAndSetsIt) {
 TEST(LevelScriptReferences_ReusesTheWaitingField) {
     AssetEnv env;
     REQUIRE(env.Ready());
-    ReferencesBench adds(env, false);
+    ReferencesBench adds(env, StageGate::None);
     adds.Add(adds.stage.gate);
     CHECK(adds.references.WaitCount() == 1);
     REQUIRE(adds.Bench().list->Count() == 1);
@@ -102,6 +102,11 @@ TEST(LevelScriptReferences_ReusesTheWaitingField) {
     adds.Add(adds.stage.Spawn("Gate"));
     CHECK(adds.references.WaitCount() == 2);
     CHECK(adds.stage.Asked(AskReference, "\"name\":\"Gate2\""));
+
+    // 대소문자만 다른 이름도 겹친다. Sparks는 대소문자를 무시하고 견준다.
+    adds.Add(adds.stage.Spawn("GATE"));
+    CHECK(adds.references.WaitCount() == 3);
+    CHECK(adds.stage.Asked(AskReference, "\"name\":\"GATE3\""));
 
     // 레벨을 닫으면 모두 끝난다.
     REQUIRE(adds.Bench().scene.levels->Close(true));
@@ -147,10 +152,48 @@ TEST(LevelScriptReferences_UsesTheFieldOfTheActor) {
     CHECK(adds.Bench().list->Count() == 0);
 }
 
+TEST(LevelScriptReferences_UsesANativeFieldSparksKnows) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ReferencesBench adds(env, StageGate::Native);
+    adds.stage.ExposeBase();
+    adds.stage.Write(StageBaseSource);
+    adds.stage.Point(adds.stage.gate);
+    // 원문에 넣을 것이 없다. 파일만 연다.
+    adds.Add(adds.stage.gate);
+    CHECK(adds.Bench().launcher.launches == 1);
+    CHECK(adds.stage.Asked(AskReference, GateReference));
+    adds.Add(adds.stage.gate, ActorEvent);
+    CHECK(adds.Bench().launcher.launches == 2);
+    CHECK(adds.stage.Asked(AskEvent, "\"field\":\"Gate\",\"event\":\"TriggerEntered\""));
+    CHECK(adds.references.WaitCount() == 0);
+    CHECK(adds.Bench().list->Count() == 0);
+}
+
+TEST(LevelScriptReferences_SkipsANativeFieldSparksCannotSee) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ReferencesBench adds(env, StageGate::Native);
+    adds.stage.Point(adds.stage.gate);
+    // 같은 이름의 필드를 넣은 클래스는 등록되지 않으므로 번호를 붙인다.
+    adds.Add(adds.stage.gate);
+    CHECK(adds.stage.Asked(AskReference, "\"name\":\"Gate2\""));
+    CHECK(adds.references.WaitCount() == 1);
+}
+
+TEST(LevelScriptReferences_NumbersAHookName) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ReferencesBench adds(env, StageGate::None);
+    adds.Add(adds.stage.Spawn("Start"));
+    CHECK(adds.stage.Asked(AskReference, "\"name\":\"Start2\""));
+    CHECK(adds.references.WaitCount() == 1);
+}
+
 TEST(LevelScriptReferences_AsksForTheName) {
     AssetEnv env;
     REQUIRE(env.Ready());
-    ReferencesBench adds(env, false);
+    ReferencesBench adds(env, StageGate::None);
     const ObjectHandle door = adds.stage.Spawn(KoreanLabel);
     adds.Add(door, ActorEvent);
     REQUIRE(adds.references.Dialog() != nullptr);
@@ -229,10 +272,13 @@ TEST(LevelScriptReferences_SaysWhyItCannotAdd) {
 
     adds.stage.Write("class Other : LevelScript {\n}\n");
     adds.Add(adds.stage.gate);
+    CHECK(adds.Refused("The file has no class 'Main'."));
+    adds.stage.RemoveSource();
+    adds.Add(adds.stage.gate);
     CHECK(adds.Refused("no Sparks file for the class Levels.Maps.Main.Main"));
     adds.stage.Write(StageSource);
 
-    // 편집기를 열지 못하면 기다리지 않는다. 알림은 원천 편집기 쪽이 하나만 띄운다.
+    // 편집기를 열지 못하면 기다리지 않는다. 알림은 소스 편집기 쪽이 하나만 띄운다.
     bench.launcher.fails = true;
     const usize notices = bench.list->Count();
     adds.Add(adds.stage.gate);

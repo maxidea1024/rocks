@@ -18,6 +18,7 @@
 #include <Object/NativeClass.h>
 #include <Object/ObjectRefs.h>
 #include <Object/TypeRegistry.h>
+#include <Platform/File.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/LevelScript.generated.h>
@@ -36,80 +37,113 @@ inline constexpr StringView StageFile = "Scripts/Levels/Maps/Main.spark";
 inline constexpr StringView StageSource = "class Main : LevelScript {\n}\n";
 inline constexpr StringView StageGateSource =
     "class Main : LevelScript {\n    @edit var Gate: Actor?;\n}\n";
+// C++ 기반 클래스의 schema와 그 파생 클래스의 원문이다.
+inline constexpr StringView StageBaseSchema =
+    "{\n  \"format\": 1,\n  \"package\": \"Rocks\",\n  \"module\": \"Stage\",\n"
+    "  \"types\": [\n    {\n      \"name\": \"StageBaseLevelScript\",\n"
+    "      \"id\": \"5c19e08b73d24fa69e47b2610fd8c35a\",\n      \"kind\": \"object\",\n"
+    "      \"base\": \"LevelScript\",\n      \"scriptExtensible\": true,\n"
+    "      \"fields\": [\n        {\n          \"name\": \"Gate\",\n"
+    "          \"id\": \"81d3f6a20c574be9a6402f9be1758c3d\",\n"
+    "          \"type\": \"Actor\"\n        }\n      ]\n    }\n  ]\n}\n";
+inline constexpr StringView StageBaseSource = "class Main : StageBaseLevelScript {\n}\n";
 inline constexpr StringView StageClassName = "Levels.Maps.Main.Main";
 inline constexpr Guid StageGateId{0x81d3f6a20c574be9ull, 0xa6402f9be1758c3dull};
 
-// 컴파일된 `Levels/Maps/Main.spark`의 Main 대신 쓰는 클래스다. gate는 `@edit var Gate: Actor?`다.
-class StageLevelScript final : public LevelScript {
-    ROCKS_NATIVE_TYPE(StageLevelScript, LevelScript, 0xd27b5e0194ac4f36ull, 0x8be3170f6d92c45aull)
+// gate를 어느 클래스의 스키마에 싣는지다.
+enum class StageGate : uint8 {
+    // 필드가 아직 컴파일되지 않은 것과 같다.
+    None,
+    // Sparks 원문의 `@edit var Gate: Actor?`다.
+    Script,
+    // C++ 기반 클래스의 편집할 수 있는 필드다.
+    Native
+};
+
+// Main의 C++ 기반 클래스다.
+class StageBaseLevelScript : public LevelScript {
+    ROCKS_NATIVE_TYPE(StageBaseLevelScript, LevelScript, 0x5c19e08b73d24fa6ull,
+                      0x9e47b2610fd8c35aull)
 
 public:
-    explicit StageLevelScript(Allocator& allocator) noexcept : LevelScript(allocator) {
+    explicit StageBaseLevelScript(Allocator& allocator) noexcept : LevelScript(allocator) {
     }
 
     WeakObjectRef<Actor> gate;
 };
 
+// 컴파일된 `Levels/Maps/Main.spark`의 Main 대신 쓰는 클래스다.
+class StageLevelScript final : public StageBaseLevelScript {
+    ROCKS_NATIVE_TYPE(StageLevelScript, StageBaseLevelScript, 0xd27b5e0194ac4f36ull,
+                      0x8be3170f6d92c45aull)
+
+public:
+    explicit StageLevelScript(Allocator& allocator) noexcept : StageBaseLevelScript(allocator) {
+    }
+};
+
 inline RuntimeFieldOps MakeStageGateOps() noexcept {
     RuntimeFieldOps ops;
     ops.fieldId = StageGateId;
-    ops.read =
-        +[](const RuntimeFieldOps&, ObjectRegistry& registry, const ObjectAccessContext& access,
-            ObjectHandle object, FieldValue& out) noexcept {
-            return detail::ReadGeneratedField<StageLevelScript>(registry, access, object,
-                                                                &StageLevelScript::gate, out);
-        };
+    ops.read = +[](const RuntimeFieldOps&, ObjectRegistry& registry,
+                   const ObjectAccessContext& access, ObjectHandle object,
+                   FieldValue& out) noexcept {
+        return detail::ReadGeneratedField<StageBaseLevelScript>(registry, access, object,
+                                                                &StageBaseLevelScript::gate, out);
+    };
     ops.write = +[](ObjectRegistry& registry, const ObjectAccessContext& access,
                     ObjectHandle object, const FieldValue& value) noexcept {
-        return detail::WriteGeneratedField<StageLevelScript>(registry, access, object,
-                                                             &StageLevelScript::gate, value);
+        return detail::WriteGeneratedField<StageBaseLevelScript>(
+            registry, access, object, &StageBaseLevelScript::gate, value);
     };
     ops.writeStaged = +[](const RuntimeFieldOps&, ConstructionContext& construction,
                           ObjectHandle object, const FieldValue& value) noexcept {
-        return detail::WriteGeneratedStagedField<StageLevelScript>(construction, object,
-                                                                   &StageLevelScript::gate, value);
+        return detail::WriteGeneratedStagedField<StageBaseLevelScript>(
+            construction, object, &StageBaseLevelScript::gate, value);
     };
     ops.encode =
         +[](const RuntimeFieldOps&, ObjectRegistry* registry, const ObjectAccessContext& access,
             ObjectHandle object, ArchiveWriter& out, FieldEncodeContext& context) noexcept {
-            return detail::EncodeGeneratedField<StageLevelScript>(
-                registry, access, object, &StageLevelScript::gate, out, context);
+            return detail::EncodeGeneratedField<StageBaseLevelScript>(
+                registry, access, object, &StageBaseLevelScript::gate, out, context);
         };
     ops.decode = +[](const RuntimeFieldOps&, ConstructionContext* construction, ObjectHandle object,
                      const FieldView& field, FieldDecodeContext& context) noexcept {
-        return detail::DecodeGeneratedField<StageLevelScript>(
-            construction, object, &StageLevelScript::gate, field, context);
+        return detail::DecodeGeneratedField<StageBaseLevelScript>(
+            construction, object, &StageBaseLevelScript::gate, field, context);
     };
     ops.path = +[](const RuntimeFieldOps&, detail::PathCursor& cursor) noexcept -> Result<void> {
-        return detail::PathClassField<StageLevelScript, ValueKind::WeakObjectReference>(
-            cursor, &StageLevelScript::gate);
+        return detail::PathClassField<StageBaseLevelScript, ValueKind::WeakObjectReference>(
+            cursor, &StageBaseLevelScript::gate);
     };
     return ops;
 }
 
-// StageLevelScript를 도구 이름 StageClassName으로 등록한다. withGate가 거짓이면 gate를 스키마에
-// 싣지 않는다(필드가 아직 컴파일되지 않은 것과 같다). RegisterNativeClass는 도구 이름과 필드를 더할
-// 수 없어 스키마를 직접 만든다.
-inline Result<TypeRegistrationToken>
-RegisterStageLevelScript(TypeRegistry& types, Allocator& allocator, bool withGate) noexcept {
+// T를 Base의 파생 클래스로 등록한다. gateName이 비지 않으면 gate를 그 이름으로 스키마에 싣는다.
+// toolName이 비면 C++ 클래스다. RegisterNativeClass는 도구 이름과 필드를 더할 수 없어 스키마를 직접
+// 만든다.
+template <typename T, typename Base>
+Result<TypeRegistrationToken> RegisterStageClass(TypeRegistry& types, Allocator& allocator,
+                                                 TypeId baseType, StringView toolName,
+                                                 StringView gateName) noexcept {
     using Failed = Result<TypeRegistrationToken>;
-    const TypeSchema& base = GeneratedType<LevelScript>::Schema();
-    RuntimeTypeOps ops = MakeRuntimeTypeOps<StageLevelScript>();
-    const RuntimeTypeOps& baseOps = GeneratedType<LevelScript>::Ops();
+    const TypeSchema& level = GeneratedType<LevelScript>::Schema();
+    const RuntimeTypeOps& levelOps = GeneratedType<LevelScript>::Ops();
+    RuntimeTypeOps ops = MakeRuntimeTypeOps<T>();
     Array<FieldSchema> fields(allocator);
     Array<RuntimeFieldOps> fieldOps(allocator);
-    auto copied = fields.TryAppend(base.fields);
+    auto copied = fields.TryAppend(level.fields);
     if (copied) {
-        copied = fieldOps.TryAppend(baseOps.fields);
+        copied = fieldOps.TryAppend(levelOps.fields);
     }
 
     FieldEditorMeta editor;
     editor.exposure = EditExposure::Edit;
-    if (copied && withGate) {
+    if (copied && !gateName.IsEmpty()) {
         FieldSchema gate;
         gate.id = StageGateId;
         gate.name = {"gate", 4};
-        gate.toolName = {"Gate", 4};
+        gate.toolName = {gateName.Data(), gateName.ByteCount()};
         gate.value = {ValueKind::WeakObjectReference, TypeIdOf<Actor>()};
         gate.editor = &editor;
         copied = fields.TryPushBack(gate);
@@ -123,25 +157,25 @@ RegisterStageLevelScript(TypeRegistry& types, Allocator& allocator, bool withGat
     }
 
     TypeSchema schema;
-    schema.id = StageLevelScript::StaticTypeId;
-    schema.name = {StageLevelScript::StaticTypeName, sizeof(StageLevelScript::StaticTypeName) - 1};
-    schema.toolName = {StageClassName.Data(), StageClassName.ByteCount()};
-    schema.version = base.version;
-    schema.flags = base.flags & InheritedTypeFlags;
-    schema.baseType = TypeIdOf<LevelScript>();
+    schema.id = T::StaticTypeId;
+    schema.name = {T::StaticTypeName, sizeof(T::StaticTypeName) - 1};
+    schema.toolName = {toolName.Data(), toolName.ByteCount()};
+    schema.version = level.version;
+    schema.flags = level.flags & InheritedTypeFlags;
+    schema.baseType = baseType;
     schema.fields = fields.View();
-    schema.editorOnlyFieldIds = base.editorOnlyFieldIds;
-    schema.subobjects = base.subobjects;
-    schema.subobjectListField = base.subobjectListField;
-    schema.subobjectRootField = base.subobjectRootField;
-    schema.subobjectAttachField = base.subobjectAttachField;
-    schema.interfaces = base.interfaces;
+    schema.editorOnlyFieldIds = level.editorOnlyFieldIds;
+    schema.subobjects = level.subobjects;
+    schema.subobjectListField = level.subobjectListField;
+    schema.subobjectRootField = level.subobjectRootField;
+    schema.subobjectAttachField = level.subobjectAttachField;
+    schema.interfaces = level.interfaces;
     ops.fields = fieldOps.View();
-    ops.events = baseOps.events;
-    ops.subobjects = baseOps.subobjects;
-    ops.nativeBaseType = NativeTypeKey<LevelScript>();
-    ops.completeFieldLayout = baseOps.completeFieldLayout;
-    ops.hasStrongReferences = baseOps.hasStrongReferences;
+    ops.events = levelOps.events;
+    ops.subobjects = levelOps.subobjects;
+    ops.nativeBaseType = NativeTypeKey<Base>();
+    ops.completeFieldLayout = levelOps.completeFieldLayout;
+    ops.hasStrongReferences = levelOps.hasStrongReferences;
     ops.trace = [](const Object& object, TraceVisitor& visitor) noexcept {
         GeneratedType<LevelScript>::Trace(static_cast<const LevelScript&>(object), visitor);
     };
@@ -149,9 +183,18 @@ RegisterStageLevelScript(TypeRegistry& types, Allocator& allocator, bool withGat
 }
 
 struct StageBench {
-    explicit StageBench(AssetEnv& env, bool withGate = true) noexcept
+    explicit StageBench(AssetEnv& env, StageGate where = StageGate::Script) noexcept
         : allocator(env.allocator), types(env.types), bench(env) {
-        auto registered = RegisterStageLevelScript(types, allocator, withGate);
+        auto base = RegisterStageClass<StageBaseLevelScript, LevelScript>(
+            types, allocator, TypeIdOf<LevelScript>(), {},
+            where == StageGate::Native ? StringView("gate") : StringView());
+        REQUIRE(base);
+        baseToken = base.Value();
+        auto registered = RegisterStageClass<StageLevelScript, StageBaseLevelScript>(
+            types, allocator, StageBaseLevelScript::StaticTypeId, StageClassName,
+            where == StageGate::Script   ? StringView("Gate")
+            : where == StageGate::Native ? StringView("gate")
+                                         : StringView());
         REQUIRE(registered);
         token = registered.Value();
         ready = true;
@@ -168,12 +211,26 @@ struct StageBench {
             // 클래스를 쓰는 World가 먼저 끝나야 등록을 뗄 수 있다.
             CHECK(!bench.scene.levels->IsOpen() || bench.scene.levels->Close(true));
             CHECK(types.Unregister(token));
+            CHECK(types.Unregister(baseToken));
         }
     }
 
     void Write(StringView text) noexcept {
         REQUIRE(
             bench.scene.base.WriteText(bench.scene.base.session.Layout().Root(), StageFile, text));
+    }
+
+    // C++ 기반 클래스를 Sparks에 알린다.
+    void ExposeBase() noexcept {
+        const StringView root = bench.scene.base.session.Layout().Root();
+        REQUIRE(bench.scene.base.MakeDirectory(root, "/Schema"));
+        REQUIRE(bench.scene.base.WriteText(root, "Schema/Stage.sparkbind.json", StageBaseSchema));
+        REQUIRE(bench.sparks.schemas.TryPushBack(bench.PathOf("Schema")));
+    }
+
+    void RemoveSource() noexcept {
+        const String path = bench.PathOf(StageFile);
+        REQUIRE(platform::PhysicalFileSystem().Delete(path.View().Data(), path.ByteCount()));
     }
 
     void SetScript(ClassRef<LevelScript> scriptClass) noexcept {
@@ -231,6 +288,7 @@ struct StageBench {
     Allocator& allocator;
     TypeRegistry& types;
     LevelScriptBench bench;
+    TypeRegistrationToken baseToken{};
     TypeRegistrationToken token{};
     ObjectHandle gate{};
     bool ready = false;

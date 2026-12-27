@@ -38,6 +38,7 @@ bool DerivesFromLevelScript(const Compilation& compilation, uint32 symbol) noexc
 bool IsMemberNameDiagnostic(DiagnosticCode code) noexcept {
     switch (code) {
     case DiagnosticCode::ReservedName:
+    case DiagnosticCode::HookName:
     case DiagnosticCode::DuplicateDeclaration:
     case DiagnosticCode::NameConflict:
     case DiagnosticCode::MemberTypeName:
