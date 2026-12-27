@@ -653,6 +653,30 @@ internal static class GameProjectTests
         {
         }
 
+        // 에디터가 쓰는 선택 필드(11.2절): 문자열이고 비지 않아야 한다.
+        static string WithOptional(string fields) => "{ \"fileVersion\": 1, \"templateName\": \"FixtureTemplate\", \"description\": \"x\", " +
+            "\"ignore\": [], \"replaceInExtensions\": [], " + fields + " }";
+        Write(templateRoot, NewProjectCommand.TemplateFile,
+            WithOptional("\"displayName\": \"Fixture\", \"category\": \"Games\", \"sortKey\": \"1\""));
+        NewProjectCommand.ReadTemplate(templateRoot);
+        foreach ((string fields, string expected) in new[]
+        {
+            ("\"displayName\": 1", "'displayName' must be a string"),
+            ("\"category\": \"\"", "'category' must not be empty"),
+            ("\"sortKey\": null", "'sortKey' must be a string"),
+        })
+        {
+            Write(templateRoot, NewProjectCommand.TemplateFile, WithOptional(fields));
+            try
+            {
+                NewProjectCommand.ReadTemplate(templateRoot);
+                throw new InvalidOperationException($"a wrong optional Template.json field must be rejected: {fields}");
+            }
+            catch (InvalidDataException error) when (error.Message.Contains(expected, StringComparison.Ordinal))
+            {
+            }
+        }
+
         // 게임 프로젝트 파일의 구성은 SDK 구성 ∩ IDE 구성이다(구성 순서, Coverage는 빠진다).
         Require(GameProjectFiles.Configurations(["Release", "Coverage", "Asan", "Development"])
             .SequenceEqual([NativeConfiguration.Development, NativeConfiguration.Release, NativeConfiguration.Asan]) &&

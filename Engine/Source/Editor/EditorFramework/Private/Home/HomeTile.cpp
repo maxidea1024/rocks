@@ -80,6 +80,11 @@ Result<void> HomeTile::Initialize() noexcept {
         return wrapped;
     }
 
+    // 긴 이름은 대소문자·밑줄 경계에서도 바꾼다(UE FBreakIterator CamelCase).
+    if (auto breaks = name_->EnableIdentifierBreaks(); !breaks) {
+        return breaks;
+    }
+
     initialized_ = true;
     ApplyTextColors();
     return Result<void>::Success();
@@ -92,6 +97,7 @@ Result<void> HomeTile::Bind(ui::TableItem item, const Content& content) noexcept
 
     item_ = item;
     missing_ = content.missing;
+    picture_ = content.picture;
     ApplyTextColors();
     Result<void> bound = name_->BindText(content.name, shaper_, HomeTileFont);
     if (bound) {
@@ -186,9 +192,12 @@ Result<void> HomeTile::OnPaint(ui::PaintList& list, int32 layer) const noexcept 
         place({HomeThumbnailSize, HomeThumbnailSize}, HomeTilePadding, HomeTilePadding),
         thumbnail.Resolve(list.Theme(), list.ColorContext()), tint, layer);
     if (painted) {
+        // 주어진 그림은 자기 색 그대로, 로고는 글자 색이다.
+        const bool ownPicture = !picture_.IsNull();
+        const ui::ThemeSlot tone = ownPicture ? ui::ThemeSlot::White : ui::ThemeSlot::Foreground;
         const ui::StyleBrush picture =
-            ui::StyleBrush::Svg(ui::icons::RocksLogo, HomeDefaultPictureSize,
-                                missing_ ? ui::ThemeSlot::White25 : ui::ThemeSlot::Foreground);
+            ui::StyleBrush::Svg(ownPicture ? picture_ : ui::icons::RocksLogo,
+                                HomeDefaultPictureSize, missing_ ? ui::ThemeSlot::White25 : tone);
         const float offset = (HomeThumbnailSize - HomeDefaultPictureSize.x) * 0.5f;
         painted = list.TryAddBrush(
             place(HomeDefaultPictureSize, HomeTilePadding + offset, HomeTilePadding + offset),

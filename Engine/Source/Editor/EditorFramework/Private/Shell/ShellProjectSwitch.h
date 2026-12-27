@@ -86,6 +86,10 @@ public:
     // Warning과 알림이다. 대화상자가 떠 있는 동안 셸 프레임은 돌지 않는다(OS 대화상자 루프).
     void Browse() noexcept;
 
+    // OS 대화상자에 보일 글을 에디터 UI 언어로 푼다(SetTextContextProvider의 공급자, 없으면 설치된
+    // 기본 공급자). 풀지 못하면 Warning과 원문이다. 오류: 할당 실패.
+    Result<void> ResolveDialogText(const TextLiteral& literal, String& out) const noexcept;
+
     // directory(상대면 작업 폴더 기준)와 name으로 절대 기술자 경로 `<폴더>/<이름>.rocksproject`를
     // 짓는다(구분자 '/'). 오류: 빈 인자는 InvalidArgument, 작업 폴더를 얻지 못함(FileErrorCode),
     // 경로 문법 오류(InvalidArgument), 할당 실패.

@@ -32,5 +32,6 @@ public sealed class EditorBackend : EngineModuleRules
     // Localization: the preview game language options start with the source culture tag (Docs/Design/Localization section 8.4 "LZ5e
     // implementation rules").
     // WorldStreaming: a Tryout of a streaming level feeds its cells from memory (Docs/Design/WorldStreaming section 4.12).
-    protected override string[] PrivateDependencies => ["ObjectSerialization", "LevelAssets", "HostConfig", "EngineAssets", "ContentHashing", "ReflectionText", "ScriptGame", "Localization", "WorldStreaming"];
+    // Projects: the check of a new project's path uses the descriptor extension (Docs/Design/RocksStrata section 43.4.3).
+    protected override string[] PrivateDependencies => ["Projects", "ObjectSerialization", "LevelAssets", "HostConfig", "EngineAssets", "ContentHashing", "ReflectionText", "ScriptGame", "Localization", "WorldStreaming"];
 }

@@ -24,15 +24,16 @@ inline constexpr StringView ShellExitEntry = "Exit";
 inline constexpr StringView ShellNewLevelEntry = "NewLevel";
 inline constexpr StringView ShellOpenLevelEntry = "OpenLevel";
 inline constexpr StringView ShellSaveLevelEntry = "SaveCurrentLevel";
+inline constexpr StringView ShellNewProjectEntry = "NewProject";
 inline constexpr StringView ShellOpenProjectEntry = "OpenProject";
 inline constexpr StringView ShellRecentProjectsEntry = "RecentProjects";
 inline constexpr StringView ShellRecentProjectsSection = "RecentProjectsList";
 
 // 셸 주 메뉴 등록이다(STD81). 셸 소유자로 막대 `Shell.MainMenu`와 File·Edit·Window·Help 메뉴, 셸
-// 묶음(레벨 몫은 동적 묶음 — 글이 기록부 제목을 따른다)과 File의 프로젝트 묶음(Open Project...·
-// Recent Projects — 30.4절 8 ST7c3)을 올린다. 메뉴 글자는 Loc이라 그 창의
-// 언어로 보인다. 소멸·Reset이 소유자를 놓는다. 재료(등록부·패널 등록부·배치·레벨)는 이 객체보다
-// 오래 산다. 소유 스레드 전용이다.
+// 묶음(레벨 몫은 동적 묶음 — 글이 기록부 제목을 따른다)과 File의 프로젝트 묶음(New Project...·
+// Open Project...·Recent Projects — 30.4절 8 ST7c3, 43.4.3절 8)을 올린다. 메뉴 글자는 Loc이라 그
+// 창의 언어로 보인다. 소멸·Reset이 소유자를 놓는다. 재료(등록부·패널 등록부·배치·레벨)는 이
+// 객체보다 오래 산다. 소유 스레드 전용이다.
 class ShellMenus {
 public:
     ShellMenus(MenuRegistry& registry, PanelRegistry& panels, ShellLayout& layout,

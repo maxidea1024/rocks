@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../Shell/ProjectsWindowMode.h"
+
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Localization/Text.h>
@@ -27,10 +29,11 @@ class ShellProjectSwitch;
 class StartupProject;
 
 // 홈 창 본체다(Docs/Design/RocksStrata 43.4.1절 3 — UE SHomeScreen에서 웹 구획을 뺀 것). 왼쪽 열은
-// 로고·New Project(ST7f3까지 꺼짐)·My Projects와 맨 아래 "Load on Startup" 콤보, 오른쪽은 "Recent
+// 로고·New Project·My Projects와 맨 아래 "Load on Startup" 콤보, 오른쪽은 "Recent
 // Projects" 머리 줄(See all projects)과 타일 판(HomeTiles)이다. 맨 위 층은 홈 창 알림 목록이다.
 //
-// My Projects·See all projects는 onBrowse를 부른다(셸이 Project Browser 창을 연다).
+// New Project와 My Projects·See all projects는 모드와 함께 onBrowse를 부른다(셸이 프로젝트 창을
+// 연다).
 //
 // 수명: recent·projects·notifications·startup은 본체보다 오래 산다(RunHome 수명). UI 스레드
 // 전용이다.
@@ -44,7 +47,7 @@ public:
     ~HomeView() noexcept override;
 
     // 화면을 짓는다. 오류: 두 번 부르면 AlreadyExists, 빈 shaper InvalidArgument, 할당·셰이핑 오류.
-    Result<void> Initialize(Delegate<void()>&& onBrowse) noexcept;
+    Result<void> Initialize(Delegate<void(ProjectsWindowMode)>&& onBrowse) noexcept;
 
     // 저장소 세대가 바뀌었으면 타일을 다시 읽는다(프레임마다 부른다).
     void Update() noexcept;
@@ -94,7 +97,7 @@ private:
     ShellProjectSwitch& projects_;
     EditorNotifications& editorNotifications_;
     StartupProject& startup_;
-    Delegate<void()> onBrowse_;
+    Delegate<void(ProjectsWindowMode)> onBrowse_;
     SharedPtr<ui::Overlay> root_;
     SharedPtr<HomeTiles> tiles_;
     SharedPtr<ui::Button> newProject_;

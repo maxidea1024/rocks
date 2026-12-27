@@ -13,10 +13,15 @@ namespace {
 // `sparks` — ScriptRuntime 33장 e2-D9).
 constexpr StringView GameCommand = "game";
 constexpr StringView SparksCommand = "sparks";
+constexpr StringView NewProjectCommand = "new-project";
 constexpr StringView SdkOption = "--sdk";
 constexpr StringView ProjectOption = "--project";
 constexpr StringView TargetOption = "--target";
 constexpr StringView ConfigurationOption = "--configuration";
+// `new-project`의 선택지다(ProjectFiles 11절).
+constexpr StringView TemplateOption = "--template";
+constexpr StringView NameOption = "--name";
+constexpr StringView DestinationOption = "--destination";
 // 러너의 정상 취소 신호다(입력 끝 — Rocks.Build.Cli CancelSignal, 32.122절 M1).
 constexpr StringView CancelSignalOption = "--cancel-signal";
 constexpr StringView CancelSignalStandardInput = "stdin";
@@ -29,7 +34,7 @@ constexpr char RetireIdSeparator = ',';
 constexpr StringView EditorTargetSuffix = "Editor";
 // 한 번 읽는 byte 수다.
 constexpr usize ReadChunkBytes = 4096;
-// Editor 타깃 이름 인자의 자리다(로그용).
+// Editor 타깃 이름(NewProject는 프로젝트 이름) 인자의 자리다(로그용).
 constexpr usize TargetArgumentIndex = 6;
 
 // text 안의 잘못된 UTF-8 byte를 '?'로 바꾼다(빌드 도구 자손이 OS 코드 페이지로 쓴 출력).
@@ -48,13 +53,26 @@ void ReplaceInvalidUtf8(char* text, usize bytes) noexcept {
 
 // 명령의 하위 명령 이름이다.
 StringView ProjectToolCommandName(ProjectToolCommand command) noexcept {
-    return command == ProjectToolCommand::Sparks ? SparksCommand : GameCommand;
+    switch (command) {
+    case ProjectToolCommand::Sparks:
+        return SparksCommand;
+    case ProjectToolCommand::NewProject:
+        return NewProjectCommand;
+    default:
+        return GameCommand;
+    }
 }
 
 // 로그 문장의 일 이름이다("The {Work} succeeded").
 StringView ProjectToolWorkName(ProjectToolCommand command) noexcept {
-    return command == ProjectToolCommand::Sparks ? StringView("Sparks compile")
-                                                 : StringView("project rebuild");
+    switch (command) {
+    case ProjectToolCommand::Sparks:
+        return "Sparks compile";
+    case ProjectToolCommand::NewProject:
+        return "project creation";
+    default:
+        return "project rebuild";
+    }
 }
 
 // 은퇴 항목 모양을 본다(32.119절 c1-D1·32.120절 N3): `<kind>:<키>`이고 kind가 넷 중 하나이며
@@ -107,8 +125,12 @@ Result<void> ProjectRebuild::Start(const ProjectRebuildRequest& request) noexcep
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (request.tool.IsEmpty() || request.sdkRoot.IsEmpty() || request.projectDirectory.IsEmpty() ||
-        request.projectName.IsEmpty() || request.configuration.IsEmpty()) {
+    const bool creates = request.command == ProjectToolCommand::NewProject;
+    // 명령마다 다른 두 자리다(프로젝트 폴더와 구성, 템플릿과 위치).
+    const StringView source = creates ? request.templateDirectory : request.projectDirectory;
+    const StringView last = creates ? request.destination : request.configuration;
+    if (request.tool.IsEmpty() || request.sdkRoot.IsEmpty() || source.IsEmpty() ||
+        request.projectName.IsEmpty() || last.IsEmpty() || (creates && request.structuredOutput)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -140,12 +162,12 @@ Result<void> ProjectRebuild::Start(const ProjectRebuildRequest& request) noexcep
         {.first = ProjectToolCommandName(request.command), .second = {}},
         {.first = SdkOption, .second = {}},
         {.first = request.sdkRoot, .second = {}},
-        {.first = ProjectOption, .second = {}},
-        {.first = request.projectDirectory, .second = {}},
-        {.first = TargetOption, .second = {}},
-        {.first = request.projectName, .second = EditorTargetSuffix},
-        {.first = ConfigurationOption, .second = {}},
-        {.first = request.configuration, .second = {}},
+        {.first = creates ? TemplateOption : ProjectOption, .second = {}},
+        {.first = source, .second = {}},
+        {.first = creates ? NameOption : TargetOption, .second = {}},
+        {.first = request.projectName, .second = creates ? StringView() : EditorTargetSuffix},
+        {.first = creates ? DestinationOption : ConfigurationOption, .second = {}},
+        {.first = last, .second = {}},
         {.first = CancelSignalOption, .second = {}},
         {.first = CancelSignalStandardInput, .second = {}},
     };
@@ -222,7 +244,10 @@ Result<void> ProjectRebuild::Start(const ProjectRebuildRequest& request) noexcep
         arguments[index] = Argument(index);
     }
 
-    if (command_ == ProjectToolCommand::Sparks) {
+    if (creates) {
+        Log::Info(*log_, "Creating the project {Name} in {Directory} with {Tool}",
+                  request.projectName, request.destination, request.tool);
+    } else if (command_ == ProjectToolCommand::Sparks) {
         Log::Info(*log_, "Compiling the Sparks scripts of {Target} ({Configuration}) with {Tool}",
                   Argument(TargetArgumentIndex), request.configuration, request.tool);
     } else {

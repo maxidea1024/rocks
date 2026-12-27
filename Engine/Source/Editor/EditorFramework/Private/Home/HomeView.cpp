@@ -44,8 +44,8 @@ constexpr float HomeRecentHeaderGap = 8.0f;
 constexpr float HomeTilePanelOutlineWidth = 1.0f;
 
 constexpr TextLiteral HomeNewProjectText = Loc("Shell.Home.NewProject", "New Project");
-constexpr TextLiteral HomeNewProjectOffText =
-    Loc("Shell.Home.NewProjectOff", "Creating a project is not available yet");
+constexpr TextLiteral HomeNewProjectToolTipText =
+    Loc("Shell.Home.NewProjectToolTip", "Creates a new project from a template");
 constexpr TextLiteral HomeMyProjectsText = Loc("Shell.Home.MyProjects", "My Projects");
 constexpr TextLiteral HomeMyProjectsToolTipText =
     Loc("Shell.Home.MyProjectsToolTip", "Opens the Project Browser to choose a project");
@@ -83,7 +83,7 @@ HomeView::HomeView(Allocator& allocator, SharedPtr<ui::TextShaper> shaper, Recen
 
 HomeView::~HomeView() noexcept = default;
 
-Result<void> HomeView::Initialize(Delegate<void()>&& onBrowse) noexcept {
+Result<void> HomeView::Initialize(Delegate<void(ProjectsWindowMode)>&& onBrowse) noexcept {
     if (initialized_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -223,12 +223,15 @@ Result<SharedPtr<ui::Element>> HomeView::BuildLeftColumn() noexcept {
                                                          .alignment = ui::StackAlignment::Center});
     }
 
-    // New Project(ST7f3까지 꺼짐 — 11장 차이표)다.
+    // New Project는 만들기 모드의 프로젝트 창을 연다(43.4.3절 8).
     if (built) {
         built = newProject.Value()->Construct(
             ui::Button::Args{.content = newContent.Value(),
                              .horizontalAlignment = ui::StackAlignment::Center,
-                             .verticalAlignment = ui::StackAlignment::Center});
+                             .verticalAlignment = ui::StackAlignment::Center,
+                             .onClicked = Delegate<void()>::CreateLambda([self]() noexcept {
+                                 self->onBrowse_.ExecuteIfBound(ProjectsWindowMode::NewProject);
+                             })});
     }
 
     if (built) {
@@ -237,8 +240,8 @@ Result<SharedPtr<ui::Element>> HomeView::BuildLeftColumn() noexcept {
     }
 
     if (built) {
-        newProject.Value()->SetEnabled(false);
-        built = ui::SetTextToolTip(*newProject.Value(), allocator_, shaper_, HomeNewProjectOffText);
+        built =
+            ui::SetTextToolTip(*newProject.Value(), allocator_, shaper_, HomeNewProjectToolTipText);
     }
 
     // My Projects는 Project Browser 창을 연다(43.4.1절 4).
@@ -247,8 +250,9 @@ Result<SharedPtr<ui::Element>> HomeView::BuildLeftColumn() noexcept {
             ui::Button::Args{.content = myContent.Value(),
                              .horizontalAlignment = ui::StackAlignment::Center,
                              .verticalAlignment = ui::StackAlignment::Center,
-                             .onClicked = Delegate<void()>::CreateLambda(
-                                 [self]() noexcept { self->onBrowse_.ExecuteIfBound(); })});
+                             .onClicked = Delegate<void()>::CreateLambda([self]() noexcept {
+                                 self->onBrowse_.ExecuteIfBound(ProjectsWindowMode::OpenProject);
+                             })});
     }
 
     if (built) {
@@ -397,8 +401,9 @@ Result<SharedPtr<ui::Element>> HomeView::BuildRecentSection() noexcept {
                                HomeSeeAllHorizontalPadding, HomeSeeAllVerticalPadding},
             .horizontalAlignment = ui::StackAlignment::Center,
             .verticalAlignment = ui::StackAlignment::Center,
-            .onClicked = Delegate<void()>::CreateLambda(
-                [self]() noexcept { self->onBrowse_.ExecuteIfBound(); })});
+            .onClicked = Delegate<void()>::CreateLambda([self]() noexcept {
+                self->onBrowse_.ExecuteIfBound(ProjectsWindowMode::OpenProject);
+            })});
     }
 
     if (built) {

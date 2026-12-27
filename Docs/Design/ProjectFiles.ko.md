@@ -1,6 +1,6 @@
 # Visual Studio 프로젝트 파일 생성 설계
 
-기준일: 2026-12-15, 개정 23. Rocks 저장소와 게임 프로젝트에서 Visual Studio 솔루션·프로젝트 파일을 만드는 방법을 정한다(UE 5.8 GenerateProjectFiles 대응).
+기준일: 2026-12-27, 개정 24. Rocks 저장소와 게임 프로젝트에서 Visual Studio 솔루션·프로젝트 파일을 만드는 방법을 정한다(UE 5.8 GenerateProjectFiles 대응).
 - **엔진 모드**: 저장소 루트에서 `projectfiles --root`로 엔진·Programs·C# 도구 솔루션을 만든다. 엔진에는 `.rocksproject`가 없다.
 - **IntelliSense**: 부작용 없는 IDE 계획 모드로 빌드 계획의 논리 compile 명령(`compile_commands.json`과 같은 원천)을 만들고, 파일별 설정으로 옮긴다.
 - **NMake 빌드**: 프로젝트의 빌드·다시 빌드·정리는 Rocks.Build를 부른다. Visual Studio가 직접 컴파일하지 않는다.
@@ -485,13 +485,18 @@ UE 설치 빌드도 여러 구성의 엔진 바이너리를 함께 싣는다. �
 {
   "fileVersion": 1,
   "templateName": "FoundationTemplate",
+  "displayName": "Foundation",
+  "category": "Games",
+  "sortKey": "1",
   "description": "Minimal C++ game that uses Object and Reflection",
-  "ignore": ["Template.json", "README.ko.md"],
+  "ignore": ["Template.json", "README.ko.md", "Media/"],
   "replaceInExtensions": [".cpp", ".h", ".cs", ".json", ".rocksproject"]
 }
 ```
 
 - 모르는 필드는 오류다(기술자 읽기와 같은 엄격함).
+- `displayName`·`category`·`sortKey`는 선택 필드다(개정 24 — 에디터의 New Project 창이 쓴다, [홈 화면](RocksStrata/43-HomePanel.ko.md) 43.4.3절). 있으면 비지 않은 문자열이어야 한다. 없으면 창은 `templateName`, "Games", 폴더 이름을 쓴다.
+- `Media/<templateName>.svg`와 `Media/<templateName>_Preview.svg`는 그 창이 보이는 타일 그림과 미리 보기 그림이다. 없어도 된다. `Media/`는 `ignore`에 넣어 새 프로젝트로 복사하지 않는다.
 - `templateName`은 C++ 식별자이고 대문자로 시작하며 길이 8 이상이다. 템플릿의 파일 이름과 `replaceInExtensions` 파일 내용에 치환되는 세 철자 밖의 대소문자 변형(예: `Foundationtemplate`)이 있으면 템플릿 검사 오류다. 철자가 섞여 일부만 바뀌는 것을 막는다.
 - `ignore`는 템플릿 루트 기준 경로다. 템플릿 README는 엔진 저장소용 설명이라 복사하지 않는다.
 

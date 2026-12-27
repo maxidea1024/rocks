@@ -2,6 +2,7 @@
 
 #include "Home/HomeShell.h"
 #include "Console/ShellConsole.h"
+#include "Projects/CreatedProjectPaths.h"
 #include "Projects/RecentProjects.h"
 #include "Rendering/EditorHdrOutput.h"
 #include "Rendering/EditorLaneProcessor.h"
@@ -180,21 +181,6 @@ void EnableKeyBindingsFile(Allocator& allocator, EditorCommands& commands) noexc
                      "The key bindings file could not be enabled ({Error}); key binding changes "
                      "are not saved",
                      ErrorCodeName(enabled.Error()));
-    }
-}
-
-// 지금 프로젝트를 최근 목록 맨 앞에 넣고 저장한다(30.4절 8 ST7c2). 실패는 Warning이다(저장소가 쓰기
-// 원인을 Error로 남긴다).
-void RememberRecentProject(RecentProjects& recent, StringView descriptor) noexcept {
-    auto added = recent.Add(descriptor, DateTime::UtcNow());
-    if (added) {
-        added = recent.Save();
-    }
-
-    if (!added) {
-        Log::Warning(LogEditorFramework,
-                     "The project {Path} could not be added to the recent project list ({Error})",
-                     descriptor, ErrorCodeName(added.Error()));
     }
 }
 
@@ -513,6 +499,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     RecentProjects recent(allocator);
     const bool recentLoaded = !headless && LoadRecentProjects(allocator, recent);
+    CreatedProjectPaths createdPaths(allocator);
+    if (!headless) {
+        LoadCreatedProjectPaths(allocator, createdPaths);
+    }
+
     // "Load on Startup"이다(43장 STD262 — Editor Preferences가 보이고 바꾼다). 사람 없는 실행은
     // 파일에 붙지 않는다.
     StartupProject startup(allocator);
@@ -882,9 +873,16 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         rebuildWindow->SetSparksSave(&sparksSave);
     }
 
-    // Open Project 창이다(30장 STD126 개정 17 — 메뉴가 열므로 메뉴보다 먼저, 창 집합은 주 창을 만든
-    // 뒤 단다).
-    ProjectsWindow projectsWindow(allocator, shaper.Value(), recent, projectSwitch, headless);
+    // 프로젝트 창이다(30장 STD126 개정 17, 43.4.3절 — 메뉴가 열므로 메뉴보다 먼저, 창 집합은 주
+    // 창을 만든 뒤 단다). 사람 없는 실행은 도구를 찾지 않는다.
+    ProjectsWindow projectsWindow(allocator, shaper.Value(),
+                                  {.recent = recent,
+                                   .created = createdPaths,
+                                   .projects = projectSwitch,
+                                   .images = icons,
+                                   .executablePath = headless ? StringView() : args.executablePath,
+                                   .configuration = args.buildConfiguration,
+                                   .hidden = headless});
     ShellMenus shellMenus(menus, panels, layout, levels, fileNotices, recent, projectSwitch,
                           projectsWindow);
     if (auto registered = shellMenus.Register(); !registered) {
@@ -1771,7 +1769,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     }
 
     if (recentLoaded && !currentDescriptor.IsEmpty() && !args.projectRebuild.failed) {
-        RememberRecentProject(recent, currentDescriptor.View());
+        recent.Remember(currentDescriptor.View());
         // 열린 Open Project 창은 새 목록으로 다시 묶는다.
         projectsWindow.Refresh();
     }

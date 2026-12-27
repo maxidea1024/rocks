@@ -11,7 +11,8 @@ namespace rocks::editor {
 
 // 프로젝트 Editor 타깃에 SDK 빌드 도구 명령 하나를 돌린다(Docs/Design/RocksStrata 30.4절 7 ST7d2
 // — STD124, Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절 f-D2). 인자는 `<game|sparks> --sdk
-// <SDK> --project <폴더> --target <이름>Editor --configuration <구성>`이다(request.command). 셸
+// <SDK> --project <폴더> --target <이름>Editor --configuration <구성>`이다(request.command). 새
+// 프로젝트 만들기는 `new-project`다(ProjectToolCommand::NewProject). 셸
 // Tick이 Pump를 불러 출력을 줄로 나눠 listener와 로그(request.log — 기본 LogProjectBuild)로
 // 보내고, 끝나면 OnFinished다. 어느 호출도 기다리지 않는다. 할당하지 않는다(고정 칸). 다시 빌드와
 // 저장 compile은 각자 객체(자기 process·listener)를 쓴다.

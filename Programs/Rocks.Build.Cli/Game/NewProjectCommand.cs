@@ -176,7 +176,9 @@ internal static class NewProjectCommand
 
         JsonObject root = JsonNode.Parse(File.ReadAllText(path), documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }) as JsonObject
             ?? throw new InvalidDataException(path + ": not a JSON object.");
-        string[] known = ["fileVersion", "templateName", "description", "ignore", "replaceInExtensions"];
+        // displayName·category·sortKey는 에디터의 New Project 창이 쓴다. 명령은 형식만 본다.
+        string[] optional = ["displayName", "category", "sortKey"];
+        string[] known = ["fileVersion", "templateName", "description", "ignore", "replaceInExtensions", .. optional];
         if (root.Select(pair => pair.Key).FirstOrDefault(key => !known.Contains(key, StringComparer.Ordinal)) is string unknown)
         {
             throw new InvalidDataException($"{path}: unknown field '{unknown}'.");
@@ -196,6 +198,14 @@ internal static class NewProjectCommand
         {
             throw new InvalidDataException($"{path}: templateName '{templateName}' must be a C++ identifier that starts with an uppercase letter and has at least " +
                 $"{MinimumTemplateNameLength} characters.");
+        }
+
+        foreach (string field in optional.Where(root.ContainsKey))
+        {
+            if (Text(field).Length == 0)
+            {
+                throw new InvalidDataException($"{path}: '{field}' must not be empty.");
+            }
         }
 
         return new(Path.GetFullPath(directory), templateName, Text("description"), [.. List("ignore").Select(entry => entry.Replace('\\', '/'))],

@@ -6,6 +6,7 @@
 #include "../ElementTree/ElementTreeSource.h"
 #include "../ElementTree/ElementTreeView.h"
 #include "../Projects/ProjectsView.h"
+#include "NewProjectSelfTest.h"
 #include "ProjectsWindow.h"
 #include "../Projects/RecentProjects.h"
 #include "ShellAssetSource.h"
@@ -3915,24 +3916,25 @@ void CheckSaveContent(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
     expect(info != nullptr && info->dirty, "the unsaved package stays dirty");
 }
 
-// Open Project 창 검사다(30.4절 8 ST7c3·ST7c4). File 맨 앞 묶음에 Open Project...·Recent Projects
-// 하위 메뉴(동적 채우기)가 놓였는지 보고, 최근 목록을 self-test 프로젝트 안 폴더로 읽어 self-test
-// 기술자(있음)와 없는 기술자 둘을 넣은 뒤 창을 연다. 창은 주 창을 막지 않는 별도 창이고 두 번째
-// Open은 같은 창이다. 행 수·없음 표시·단추 상태를 보고 캡처를 ProjectsWindow.ppm에 쓴다. Remove
-// from List는 저장 파일에 남고, 다 빼면 빈 목록 안내가 보인다. Escape가 창을 닫는다. 다른
-// 프로젝트로 다시 띄우기(Open)는 누르지 않는다 — 완료 확인이 본다.
+// Open Project 창 검사다(30.4절 8 ST7c3·ST7c4). File 맨 앞 묶음에 New Project...·Open Project...·
+// Recent Projects 하위 메뉴(동적 채우기)가 놓였는지 보고, 최근 목록을 self-test 프로젝트 안 폴더로
+// 읽어 self-test 기술자(있음)와 없는 기술자 둘을 넣은 뒤 창을 연다. 창은 주 창을 막지 않는 별도
+// 창이고 두 번째 Open은 같은 창이다. 행 수·없음 표시·단추 상태를 보고 캡처를 ProjectsWindow.ppm에
+// 쓴다. Remove from List는 저장 파일에 남고, 다 빼면 빈 목록 안내가 보인다. Escape가 창을 닫는다.
+// 다른 프로젝트로 다시 띄우기(Open)는 누르지 않는다 — 완료 확인이 본다.
 void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                    MenuRegistry& menus, RecentProjects& recent, ShellProjectSwitch& projectSwitch,
                    ProjectsWindow& projectsWindow, const auto& expect) noexcept {
     Array<MenuOutlineItem> outline(allocator);
     const bool outlined = static_cast<bool>(menus.Outline(ShellFileMenuName, outline));
-    expect(outlined && outline.Size() >= 3 && outline[0].kind == MenuOutlineKind::Section &&
+    expect(outlined && outline.Size() >= 4 && outline[0].kind == MenuOutlineKind::Section &&
                outline[0].name == ShellFileProjectSection &&
-               outline[1].name == ShellOpenProjectEntry &&
-               outline[2].name == ShellRecentProjectsEntry &&
-               outline[2].entry == MenuEntryKind::SubMenu &&
-               outline[2].subMenu == ShellRecentProjectsMenuName,
-           "File starts with Open Project and the Recent Projects submenu");
+               outline[1].name == ShellNewProjectEntry &&
+               outline[2].name == ShellOpenProjectEntry &&
+               outline[3].name == ShellRecentProjectsEntry &&
+               outline[3].entry == MenuEntryKind::SubMenu &&
+               outline[3].subMenu == ShellRecentProjectsMenuName,
+           "File starts with New Project, Open Project and the Recent Projects submenu");
     outline.Clear();
     const bool recentOutlined =
         static_cast<bool>(menus.Outline(ShellRecentProjectsMenuName, outline));
@@ -3944,7 +3946,7 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
 
     expect(recentOutlined && dynamic, "Recent Projects is filled from the recent list");
     auto loaded = recent.Load(SelfTestRecentDirectory);
-    expect(loaded && loaded.Value() == RecentProjectsLoadState::Missing,
+    expect(loaded && loaded.Value() == UserListState::Missing,
            "the self-test recent list starts empty");
     String existing(allocator);
     String missing(allocator);
@@ -3958,7 +3960,7 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     expect(added && recent.Count() == 2, "the self-test recent list holds two projects");
     Array<ui::UiWindow*> before(allocator);
     const bool counted = static_cast<bool>(windows.CollectWindows(before));
-    const bool opened = projectsWindow.Open().IsOk();
+    const bool opened = projectsWindow.Open(ProjectsWindowMode::OpenProject).IsOk();
     ui::UiWindow* window = projectsWindow.Window();
     expect(opened && window != nullptr && !window->IsPrimary() && projectsWindow.View() != nullptr,
            "the Open Project window opens");
@@ -3974,8 +3976,9 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     expect(counted && windows.CollectWindows(after) && after.Size() == before.Size() + 1 &&
                windows.ActiveModalWindow() == nullptr && !windows.IsInputBlocked(primary),
            "the Open Project window is a separate window that leaves the main window usable");
-    expect(projectsWindow.Open().IsOk() && projectsWindow.Window() == window &&
-               windows.CollectWindows(after) && after.Size() == before.Size() + 1,
+    expect(projectsWindow.Open(ProjectsWindowMode::OpenProject).IsOk() &&
+               projectsWindow.Window() == window && windows.CollectWindows(after) &&
+               after.Size() == before.Size() + 1,
            "opening again brings back the one Open Project window");
     ProjectsView& view = *projectsWindow.View();
     view.Refresh();
@@ -4010,7 +4013,7 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     RecentProjects saved(allocator);
     auto reloaded = saved.Load(SelfTestRecentDirectory);
     expect(view.Count() == 1 && recent.Count() == 1 && reloaded &&
-               reloaded.Value() == RecentProjectsLoadState::Loaded && saved.Count() == 1 &&
+               reloaded.Value() == UserListState::Loaded && saved.Count() == 1 &&
                RecentProjects::IsSamePath(saved.At(0).path.View(), existing.View()),
            "Remove from List drops the missing project and saves the list");
     view.RemoveSelected();
@@ -4547,6 +4550,9 @@ int32 RunShellSelfTest(
     if (scratchProject) {
         CheckProjects(allocator, windows, primary, menus, recent, projectSwitch, projectsWindow,
                       expect);
+        expect(CheckNewProjectWindow(allocator, windows, projectsWindow) &&
+                   CheckNewProjectCreate(allocator, windows, projectsWindow),
+               "the New Project checks pass");
         // 에디터 에셋 소스가 self-test 프로젝트에서 돈다(39.3절 4 ES4a — 사용자 프로젝트는 프로필에
         // 따라 실패할 수 있어 보지 않는다).
         CheckAssetSource(assetSource, modules, expect);

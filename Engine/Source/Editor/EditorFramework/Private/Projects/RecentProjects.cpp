@@ -2,13 +2,11 @@
 
 #include <EditorFramework/EditorFrameworkLog.h>
 
-#include <Core/AtomicFileWrite.h>
 #include <Core/Diagnostics/Log.h>
-#include <Core/FileRead.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/Path.h>
 #include <Core/Text/StringBuilder.h>
-#include <Platform/File.h>
+#include <Core/Time/DateTime.h>
 #include <Projects/ProjectLocation.h>
 
 namespace rocks::editor {
@@ -25,26 +23,14 @@ char RecentAsciiLower(char byte) noexcept {
     return byte >= 'A' && byte <= 'Z' ? static_cast<char>(byte - 'A' + 'a') : byte;
 }
 
-// directory/name 경로를 만든다.
-Result<void> MakeRecentFilePath(StringView directory, StringView name,
-                                StringBuilder<>& out) noexcept {
-    out.Clear();
-    Result<void> built = out.TryAppend(directory);
-    if (built) {
-        built = out.TryAppend("/");
-    }
-
-    if (built) {
-        built = out.TryAppend(name);
-    }
-
-    return built;
-}
-
 } // namespace
 
 RecentProjects::RecentProjects(Allocator& allocator) noexcept
-    : allocator_(allocator), entries_(allocator), directory_(allocator), rejected_(allocator) {
+    : allocator_(allocator), entries_(allocator),
+      file_(allocator, {.file = RecentProjectsFileName,
+                        .rejected = RecentProjectsRejectedFileName,
+                        .label = "recent project list",
+                        .maxBytes = MaxRecentProjectsFileBytes}) {
 }
 
 bool RecentProjects::IsSamePath(StringView left, StringView right) noexcept {
@@ -119,69 +105,34 @@ usize RecentProjects::Find(StringView path) const noexcept {
     return entries_.Size();
 }
 
-Result<RecentProjectsLoadState> RecentProjects::Load(StringView directory) noexcept {
-    if (directory.IsEmpty()) {
-        return Result<RecentProjectsLoadState>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    if (auto assigned = directory_.TryAssign(directory); !assigned) {
-        return Result<RecentProjectsLoadState>::Failure(assigned.Error());
+Result<UserListState> RecentProjects::Load(StringView directory) noexcept {
+    Array<uint8> bytes(allocator_);
+    auto read = file_.Read(directory, bytes);
+    if (!read) {
+        return read;
     }
 
     entries_.Clear();
-    rejected_.Clear();
-    hasRejected_ = false;
-    unreadable_ = false;
-    unreadableReported_ = false;
-    loaded_ = true;
     ++generation_;
-    StringBuilder<> path(allocator_);
-    if (auto made = MakeRecentFilePath(directory_.View(), RecentProjectsFileName, path); !made) {
-        return Result<RecentProjectsLoadState>::Failure(made.Error());
+    UserListState state = read.Value();
+    if (state != UserListState::Loaded) {
+        return read;
     }
 
-    Array<uint8> bytes(allocator_);
-    bool existed = false;
-    auto read = ReadWholeFile(platform::PhysicalFileSystem(), path.View(),
-                              MaxRecentProjectsFileBytes, bytes, existed);
-    if (!read) {
-        if (read.Error() == ErrorCode::OutOfMemory) {
-            return Result<RecentProjectsLoadState>::Failure(read.Error());
-        }
-
-        // 읽지 못한 파일은 덮어쓰지 않는다(배치 파일과 같다 — 사용자의 목록을 잃지 않는다).
-        unreadable_ = true;
-        Log::Error(LogEditorFramework,
-                   "The recent project list '{Path}' could not be read ({Error}); starting with "
-                   "an empty list and not saving over that file",
-                   path.View(), ErrorCodeName(read.Error()));
-        return Result<RecentProjectsLoadState>::Success(RecentProjectsLoadState::Unreadable);
-    }
-
-    if (!existed) {
-        return Result<RecentProjectsLoadState>::Success(RecentProjectsLoadState::Missing);
-    }
-
-    RecentProjectsLoadState state = RecentProjectsLoadState::Loaded;
     const StringView text(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
     if (auto parsed = Parse(text, state); !parsed) {
-        return Result<RecentProjectsLoadState>::Failure(parsed.Error());
+        return Result<UserListState>::Failure(parsed.Error());
     }
 
-    if (state == RecentProjectsLoadState::Rejected) {
+    if (state == UserListState::Rejected) {
         entries_.Clear();
-        rejected_ = Move(bytes);
-        hasRejected_ = true;
-        Log::Warning(LogEditorFramework,
-                     "The recent project list '{Path}' was rejected; starting with an empty list. "
-                     "The rejected file is kept as {File} on the next save",
-                     path.View(), RecentProjectsRejectedFileName);
+        file_.Reject(Move(bytes));
     }
 
-    return Result<RecentProjectsLoadState>::Success(state);
+    return Result<UserListState>::Success(state);
 }
 
-Result<void> RecentProjects::Parse(StringView text, RecentProjectsLoadState& state) noexcept {
+Result<void> RecentProjects::Parse(StringView text, UserListState& state) noexcept {
     JsonDocument document(allocator_);
     const JsonError error = document.Parse(text);
     if (!error.Succeeded()) {
@@ -194,7 +145,7 @@ Result<void> RecentProjects::Parse(StringView text, RecentProjectsLoadState& sta
                      "{Reason}",
                      error.position.line, error.position.column,
                      StringView(JsonErrorMessage(error.code)));
-        state = RecentProjectsLoadState::Rejected;
+        state = UserListState::Rejected;
         return Result<void>::Success();
     }
 
@@ -210,7 +161,7 @@ Result<void> RecentProjects::Parse(StringView text, RecentProjectsLoadState& sta
                      "The recent project list needs an object with \"version\": {Version} and a "
                      "\"projects\" array",
                      RecentProjectsVersion);
-        state = RecentProjectsLoadState::Rejected;
+        state = UserListState::Rejected;
         return Result<void>::Success();
     }
 
@@ -320,6 +271,19 @@ Result<void> RecentProjects::Add(StringView path, DateTime openedUtc) noexcept {
     return Result<void>::Success();
 }
 
+void RecentProjects::Remember(StringView path) noexcept {
+    auto kept = Add(path, DateTime::UtcNow());
+    if (kept) {
+        kept = Save();
+    }
+
+    if (!kept) {
+        Log::Warning(LogEditorFramework,
+                     "The project {Path} could not be added to the recent project list ({Error})",
+                     path, ErrorCodeName(kept.Error()));
+    }
+}
+
 bool RecentProjects::Remove(StringView path) noexcept {
     const usize found = Find(path);
     if (found == entries_.Size()) {
@@ -332,18 +296,8 @@ bool RecentProjects::Remove(StringView path) noexcept {
 }
 
 Result<void> RecentProjects::Save() noexcept {
-    if (!loaded_) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
-    if (unreadable_) {
-        if (!unreadableReported_) {
-            unreadableReported_ = true;
-            Log::Error(LogEditorFramework,
-                       "The recent project list is not saved: its existing file could not be read");
-        }
-
-        return Result<void>::Failure(ErrorCode::Unsupported);
+    if (auto writable = file_.CheckWritable(); !writable) {
+        return writable;
     }
 
     StringBuilder<> json(allocator_);
@@ -412,45 +366,7 @@ Result<void> RecentProjects::Save() noexcept {
         return written;
     }
 
-    auto& files = platform::PhysicalFileSystem();
-    if (hasRejected_) {
-        auto kept = WriteFileAtomically(files, allocator_, directory_.View(),
-                                        RecentProjectsRejectedFileName, rejected_.View());
-        if (!kept) {
-            Log::Error(LogEditorFramework,
-                       "The rejected recent project list could not be kept as '{Directory}/{File}' "
-                       "({Error}); the list is not saved",
-                       directory_.View(), RecentProjectsRejectedFileName,
-                       ErrorCodeName(kept.Error()));
-            return Result<void>::Failure(kept.Error());
-        }
-
-        Log::Warning(LogEditorFramework,
-                     "The rejected recent project list was kept as '{Directory}/{File}'",
-                     directory_.View(), RecentProjectsRejectedFileName);
-        rejected_.Clear();
-        hasRejected_ = false;
-    }
-
-    const StringView view = json.View();
-    auto saved = WriteFileAtomically(
-        files, allocator_, directory_.View(), RecentProjectsFileName,
-        Span<const uint8>(reinterpret_cast<const uint8*>(view.Data()), view.ByteCount()));
-    if (!saved) {
-        Log::Error(LogEditorFramework,
-                   "The recent project list '{Directory}/{File}' could not be saved ({Error})",
-                   directory_.View(), RecentProjectsFileName, ErrorCodeName(saved.Error()));
-        return Result<void>::Failure(saved.Error());
-    }
-
-    if (saved.Value().notDurable) {
-        Log::Warning(LogEditorFramework,
-                     "The recent project list '{Directory}/{File}' was saved but the directory "
-                     "sync was not confirmed",
-                     directory_.View(), RecentProjectsFileName);
-    }
-
-    return Result<void>::Success();
+    return file_.Write(json.View());
 }
 
 } // namespace rocks::editor

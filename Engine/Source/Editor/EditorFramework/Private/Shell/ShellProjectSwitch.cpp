@@ -41,20 +41,6 @@ constexpr TextLiteral SwitchDialogFailedText =
 constexpr TextLiteral BrowseTitleText = Loc("Shell.Projects.BrowseTitle", "Open Project");
 constexpr TextLiteral BrowseFilterText = Loc("Shell.Projects.BrowseFilter", "Rocks Project");
 
-// 대화상자에 넘길 글을 푼다. 풀지 못하면 원문 패턴이다(원인은 Warning — 조용히 넘기지 않는다).
-Result<void> ResolveSwitchText(const TextLiteral& literal, const TextContextSnapshot& texts,
-                               String& out) noexcept {
-    const Text text(literal);
-    auto shown = ResolveText(text, texts);
-    if (!shown) {
-        Log::Warning(LogEditorFramework, "A project dialog text could not be resolved ({Error})",
-                     ErrorCodeName(shown.Error()));
-        return out.TryAssign(text.SourcePattern());
-    }
-
-    return out.TryAssign(shown.Value().value.View());
-}
-
 } // namespace
 
 ShellProjectSwitch::ShellProjectSwitch(Allocator& allocator, ShellExitPrompts* exits,
@@ -171,22 +157,33 @@ void ShellProjectSwitch::ConfirmThen(Delegate<void()>&& next) noexcept {
     exits_->ConfirmDiscard(Move(next));
 }
 
-void ShellProjectSwitch::Browse() noexcept {
-    String title(allocator_);
-    String filterName(allocator_);
-    // OS 대화상자에 보이는 글이라 에디터 UI 언어로 푼다(Localization 8.3절 LZ3f2 — 셸이 준
-    // 공급자, 없으면 설치된 기본 공급자, 8.4절 LZ3f3). 호스트는 시작 때 공급자를 설치한다 — 둘 다
-    // 없으면 호스트 계약 위반이다.
+Result<void> ShellProjectSwitch::ResolveDialogText(const TextLiteral& literal,
+                                                   String& out) const noexcept {
+    // Localization 8.3절 LZ3f2·8.4절 LZ3f3. 호스트는 시작 때 공급자를 설치한다 — 둘 다 없으면
+    // 호스트 계약 위반이다.
     const TextContextProvider* provider =
         textProvider_ != nullptr ? textProvider_ : DefaultTextContextProvider();
     if (provider == nullptr) {
-        platform::Fatal("The project browse dialog has no installed text context provider");
+        platform::Fatal("A project dialog has no installed text context provider");
     }
 
-    const TextContextSnapshot texts = provider->Acquire();
-    Result<void> ready = ResolveSwitchText(BrowseTitleText, texts, title);
+    const Text text(literal);
+    auto shown = ResolveText(text, provider->Acquire());
+    if (!shown) {
+        Log::Warning(LogEditorFramework, "A project dialog text could not be resolved ({Error})",
+                     ErrorCodeName(shown.Error()));
+        return out.TryAssign(text.SourcePattern());
+    }
+
+    return out.TryAssign(shown.Value().value.View());
+}
+
+void ShellProjectSwitch::Browse() noexcept {
+    String title(allocator_);
+    String filterName(allocator_);
+    Result<void> ready = ResolveDialogText(BrowseTitleText, title);
     if (ready) {
-        ready = ResolveSwitchText(BrowseFilterText, texts, filterName);
+        ready = ResolveDialogText(BrowseFilterText, filterName);
     }
 
     Array<String> files(allocator_);
