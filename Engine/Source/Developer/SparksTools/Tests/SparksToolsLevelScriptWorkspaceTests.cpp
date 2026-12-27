@@ -182,7 +182,8 @@ TEST(SparksLevelScriptWorkspace_PathState) {
 
         CHECK(scripts.PathState(GamePackage, "Levels/Helper") == LevelScriptPathState::Taken);
         CHECK(scripts.PathState(GamePackage, "Levels") == LevelScriptPathState::Taken);
-        CHECK(scripts.PathState(GamePackage, "rules/Stage01") == LevelScriptPathState::Taken);
+        CHECK(scripts.PathState(GamePackage, "rules/Stage01") == LevelScriptPathState::Blocked);
+        CHECK(scripts.PathState(GamePackage, "Rules/A/B") == LevelScriptPathState::Blocked);
 
         CHECK(scripts.PathState(GamePackage, "Levels/Stage0") == LevelScriptPathState::Free);
         CHECK(scripts.PathState(GamePackage, "Levels/Stage011") == LevelScriptPathState::Free);
@@ -223,8 +224,8 @@ TEST(SparksLevelScriptWorkspace_CheckNewFile) {
               "import Shared.Stages.StageBase;\n\nclass Intro : StageBase {\n}\n", Taken, "S03");
         check(GamePackage, "Levels/Stage01", "class Stage01 : LevelScript {\n}\n", Taken,
               "'Levels/Stage01' is already used in the package 'Game'.");
-        check(GamePackage, "Rules/Forest", "class Forest : LevelScript {\n}\n", Taken,
-              "already used");
+        check(GamePackage, "Rules/Forest", "class Forest : LevelScript {\n}\n", Rejected,
+              "A folder of 'Rules/Forest' is a .spark file");
 
         // 이름을 바꿔도 되지 않는다. 이름 충돌이 함께 있어도 그 까닭을 보인다.
         check(GamePackage, "Levels/Lost", "class Lost : Missing {\n}\n", Rejected, "Missing");

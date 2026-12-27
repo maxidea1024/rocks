@@ -46,8 +46,10 @@ enum class LevelScriptPathState : uint8 {
     Free,
     // 마지막 마디와 이름이 같은 LevelScript 파생 클래스의 파일이 있다. 그 파일을 쓴다.
     LevelScript,
-    // 다른 파일이나 폴더가 있다. 앞 마디가 모듈 파일인 경로도 이것이다.
-    Taken
+    // 다른 파일이나 폴더가 있다. 마지막 마디를 바꾸면 비어 있을 수 있다.
+    Taken,
+    // 앞 마디가 모듈 파일이다(`Levels.spark`가 있는데 `Levels/Stage01`). 마지막 마디를 바꿔도 같다.
+    Blocked
 };
 
 // 새 파일을 임시로 컴파일한 결과다.

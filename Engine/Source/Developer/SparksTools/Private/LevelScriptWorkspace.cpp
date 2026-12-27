@@ -259,7 +259,11 @@ LevelScriptPathState LevelScriptWorkspace::PathState(usize package, StringView p
         }
 
         const StringView module = WithoutSourceExtension(files[at].modulePath.View());
-        if (IsUnderFolder(module, path) || IsUnderFolder(path, module)) {
+        if (IsUnderFolder(path, module)) {
+            return LevelScriptPathState::Blocked;
+        }
+
+        if (IsUnderFolder(module, path)) {
             return LevelScriptPathState::Taken;
         }
 
@@ -310,7 +314,14 @@ Result<LevelScriptFileCheck> LevelScriptWorkspace::CheckNewFile(usize package, S
         return answer(LevelScriptFileCheck::Rejected);
     }
 
-    if (PathState(package, path) != LevelScriptPathState::Free) {
+    const LevelScriptPathState state = PathState(package, path);
+    if (state == LevelScriptPathState::Blocked) {
+        reason.AppendFormat("A folder of '{}' is a .spark file in the package '{}'.", path,
+                            Package(package).name);
+        return answer(LevelScriptFileCheck::Rejected);
+    }
+
+    if (state != LevelScriptPathState::Free) {
         reason.AppendFormat("'{}' is already used in the package '{}'.", path,
                             Package(package).name);
         return answer(LevelScriptFileCheck::NameTaken);

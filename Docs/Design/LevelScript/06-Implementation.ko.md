@@ -128,7 +128,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 | LS4c1 | 새 파일의 내용(`LevelScriptSource` — 4.8절 "템플릿")과 기반 클래스 검사. 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-28) |
 | LS4c2 | 프로젝트 설정 `defaultLevelScriptClass`와 읽기(`ReadDefaultLevelScriptClass`). 없는 이름이나 레벨 스크립트가 아닌 클래스면 까닭을 보이고 멈춘다. 기본값으로 대신하지 않는다 | 끝(2026-12-28) |
 | LS4c3 | 작업 공간 조회(SparksTools `LevelScriptWorkspace`): 패키지 목록, 클래스의 파일, 경로의 상태, 새 파일을 임시로 컴파일한 검사. 화면을 모른다 | 끝(2026-12-28) |
-| LS4c4 | 자리와 내용 정하기(`LevelScriptFilePlan`)와 파일 쓰기. 패키지 폴더 찾기(EditorBackend `FindSparksPackages`). 화면을 모른다 | LS4c3 |
+| LS4c4 | 자리와 내용 정하기(`LevelScriptFilePlan`)와 파일 쓰기. 패키지 폴더 찾기(EditorBackend `FindSparksPackageFolders`). 화면을 모른다 | 끝(2026-12-28) |
 | LS4c5 | 셸 접점(EditorFramework `SparksProject`): 패키지·schema 폴더, 프로그램 변화 알림, 저장 컴파일 상태 | Sparks EI13b push |
 | LS4c | 레벨 스크립트 열기 명령과 화면: Outliner 두 번 누르기와 메뉴, 이름·패키지 창, 기다리기, 외부 편집기로 열기 | LS4b, LS4c4, LS4c5 |
 | LS4d1 | 요청 URI 짓기(`LevelScriptRequests` — 4.8절의 JSON과 percent 인코딩). 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-28) |
@@ -158,7 +158,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 - **작업 공간 조회(LS4c3)**: `LevelScriptWorkspace`는 패키지 폴더와 schema 폴더를 읽어 한 번 컴파일하고 세 가지를 답한다. 디스크의 저장된 내용을 본다. 열 때마다 새로 만들고 쥐고 있지 않는다.
   - 패키지: 이름, 폴더, profile, `dependencies`. manifest에 오류가 있는 패키지는 목록에 있지만 새 파일을 만들 수 없다.
   - 클래스의 파일: 도구 이름(`Levels.Stage01.Stage01` — 모듈 경로와 클래스 이름)으로 찾는다. 프로그램 하나에 같은 모듈 경로가 둘 있을 수 없으므로 패키지 이름이 없어도 하나로 정해진다. 구문 오류가 있는 파일도 찾는다. 사용자가 고치려고 여는 파일이기 때문이다.
-  - 경로의 상태: 비었음, LevelScript 파생 클래스가 있음(그 파일을 쓴다 — LD19), 다른 것이 있음. 대소문자를 무시하고, 파일 `X.spark`와 폴더 `X/`의 공존도 겹침으로 본다. 앞 마디가 모듈 파일인 경로도 겹침이다.
+  - 경로의 상태: 비었음, LevelScript 파생 클래스가 있음(그 파일을 쓴다 — LD19), 다른 것이 있음. 대소문자를 무시하고, 파일 `X.spark`와 폴더 `X/`의 공존도 겹침으로 본다. 앞 마디가 모듈 파일이면 막힌 경로다. 마지막 이름에 번호를 붙여도 풀리지 않으므로 까닭을 보이고 멈춘다.
   - 새 파일 검사: 디스크에 쓰지 않고 그 내용을 넣어 컴파일한다. 새 파일에 이름 진단(S0307·S0309–S0313)만 나면 "이름이 쓰임", 다른 진단이 나면 그 진단이 까닭이다. 이름 규칙을 편집기에 다시 만들지 않으므로 컴파일러와 어긋나지 않는다. 다른 파일에 원래 있던 오류는 막지 않는다.
 - **패키지 고르기(LS4c4)**: 후보는 레벨과 소유자가 같은 패키지다. 소유자는 플러그인 폴더(그 콘텐츠의 레벨)나 프로젝트다. 레벨 파일이 든 폴더나 그 조상이 패키지면 가장 가까운 그것이 답이다. 아니면 후보가 하나일 때 그것을 쓰고, 둘 이상이면 이름 창에서 고른다. 창은 폴더 경로 순의 첫 후보를 초안으로 둔다. 몰래 고르지 않는다.
   - 프로젝트에 패키지가 하나도 없으면 이름 창이 새 패키지 `Scripts/`를 함께 만든다고 알리고, 확인하면 `SparksPackage.json5`(이름은 프로젝트 이름을 4.8절 규칙으로 바꾼 것, profile core)를 쓴다. 플러그인에 패키지가 없으면 프로젝트의 패키지를 후보로 삼지 않고 까닭을 보인다. 플러그인의 콘텐츠가 프로젝트를 참조하게 되기 때문이다.
