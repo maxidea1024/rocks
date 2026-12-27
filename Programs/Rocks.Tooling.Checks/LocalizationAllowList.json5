@@ -613,6 +613,7 @@
     {symbol: "EnvQueryTest", name: "testComment", reason: "designer note on an EQS test (UE FString TestComment), not translated"},
     {symbol: "FunctionInputProperties", name: "description", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "FunctionOutputProperties", name: "description", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
+    {symbol: "GameplayClassesSettings", name: "defaultLevelScriptClass", reason: "class reference (type tool name or TypeId text), identifier, not translated"},
     {symbol: "GameplayClassesSettings", name: "localPlayerClass", reason: "class reference (type tool name or TypeId text), identifier, not translated"},
     {symbol: "GameplayDebuggerSettings", name: "activationKey", reason: "input key name (identifier), not translated"},
     {symbol: "GameplayDebuggerSettings", name: "cameraKey", reason: "input key name (identifier), not translated"},

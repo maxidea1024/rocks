@@ -149,5 +149,5 @@
 
 | 선택지 | 부수 효과 |
 |---|---|
-| **(가) C++ LevelScript 파생을 공통 기반으로 둘 수 있고(core에서 Sparks 상속은 막혀 있으므로 — SL SD27), Sparks끼리 상속은 full, 템플릿 기반은 프로젝트 설정 `DefaultLevelScriptClass`(`ClassRef<LevelScript>`, 기본값 `LevelScript`) — 확정** | UE `LevelScriptActorClass`(`Engine.h:875`)와 같은 자리다. 프로젝트 공통 기능(컷씬 시작 도우미 등)을 C++ 기반에 둘 수 있다. 설정이 Sparks 클래스이고 대상 패키지가 core면 명령이 멈추고 이유를 보인다(4.8절) |
+| **(가) C++ LevelScript 파생을 공통 기반으로 둘 수 있고(core에서 Sparks 상속은 막혀 있으므로 — SL SD27), Sparks끼리 상속은 full, 템플릿 기반은 프로젝트 설정 `DefaultLevelScriptClass`(기본값 `LevelScript`, 저장 형식은 4.8절) — 확정** | UE `LevelScriptActorClass`(`Engine.h:875`)와 같은 자리다. 프로젝트 공통 기능(컷씬 시작 도우미 등)을 C++ 기반에 둘 수 있다. 설정이 Sparks 클래스이고 대상 패키지가 core면 명령이 멈추고 이유를 보인다(4.8절) |
 | (나) 기반은 늘 엔진 `LevelScript` | 설정이 없어 단순하다. 대신 공통 기능을 레벨마다 복사하거나 WorldService로 돌려야 한다 |

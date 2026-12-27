@@ -135,7 +135,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level, ClassRef<LevelScr
   5. 결과가 Windows 예약 이름(`Con`·`Aux`·`Com1` 등)이면 아래 충돌 규칙으로 번호를 붙인다(`Aux2`, `Com1V2`). Windows는 확장자가 있어도 그 이름의 파일을 만들지 못한다. 충돌 번호를 고를 때도 예약 이름은 건너뛴다.
 - **충돌**: 경로 비교는 대소문자를 무시한다(SL 3.4절 — 대소문자만 다른 두 경로 금지, `X.spark`와 폴더 `X/` 공존 금지). 같은 경로에 LevelScript 파생이 아닌 파일이나 폴더가 있으면 마지막 마디에 2부터 가장 작은 빈 번호를 접미로 붙인다. 이름이 숫자로 끝나면 사이에 `V`를 넣어 숫자가 섞이지 않게 한다(`Forest` → `Forest2`, `Stage01` → `Stage01V2`). 참조 추가의 필드 이름 접미도 같은 규칙이다. 클래스 이름은 마지막 마디와 같다. 같은 패키지의 다른 최상위 선언과 이름이 겹치면 같은 접미 규칙을 클래스 이름에도 적용한다.
 
-**템플릿**(EIP 22.3절 기본 카탈로그, Copy 방식): 기반 클래스는 프로젝트 설정 `DefaultLevelScriptClass`(`ClassRef<LevelScript>`, 기본값 `LevelScript`)로 고른다(LD20, UE `LevelScriptActorClass` 대응 — 2.2절). core 패키지에서는 Sparks 클래스를 기반으로 쓸 수 없으므로(SL SD27) 프로젝트 공통 기반은 C++ LevelScript 파생으로 둔다. 설정이 Sparks 클래스를 가리키는데 대상 패키지가 core면 명령이 그 이유와 대안(C++ 기반 또는 full 패키지)을 보이고 멈춘다. Sparks 클래스끼리 상속은 full의 `open class`로 한다.
+**템플릿**(EIP 22.3절 기본 카탈로그, Copy 방식): 기반 클래스는 프로젝트 설정 `DefaultLevelScriptClass`(`GameplayClassesSettings::defaultLevelScriptClass` — Project Settings의 Default Classes, UE와 같은 범주. 다른 기본 클래스처럼 도구 이름이나 TypeId 글자로 저장하고, 비면 `LevelScript`)로 고른다(LD20, UE `LevelScriptActorClass` 대응 — 2.2절). core 패키지에서는 Sparks 클래스를 기반으로 쓸 수 없으므로(SL SD27) 프로젝트 공통 기반은 C++ LevelScript 파생으로 둔다. 설정이 Sparks 클래스를 가리키는데 대상 패키지가 core면 명령이 그 이유와 대안(C++ 기반 또는 full 패키지)을 보이고 멈춘다. Sparks 클래스끼리 상속은 full의 `open class`로 한다.
 
 ~~~text
 // 템플릿 결과 예: Levels/Stage01.spark
