@@ -166,6 +166,13 @@ UE 5.8(5.8.4, commit `f45729c0b6f0`) 원본(경로는 `Engine/Source/Runtime/Cor
 
 검증(2026-11-13): Windows x64 Debug와 Asan에서 프로세스 시험 21건과 Core 전체 시험 897건이 통과했다. 프로세스 시험은 종료 코드, 입력 검증 음성 대조(NUL·잘못된 UTF-8·`"`·`.BAT`·2 MiB 인자 Overflow·작업 디렉터리 NotFound·WrongType), 인용·UTF-8 인자 왕복(따옴표·역슬래시·빈 인자·줄바꿈·BMP 밖 문자), UTF-8 이름 실행 파일·작업 디렉터리, 상대 경로 실행 파일, 1 MiB 입출력 동시 진행, 출력·오류 동시 용량 초과와 용량 0, 합친 출력 순서, `Inherit`가 손자까지 이어지는지와 `Null`, 시간 초과 강제 종료(쉬지 않고 출력하는 자식 포함), 대기·종료·재시작·이동, 소멸 시 종료, 자손 종료, 자연 종료 뒤 남은 자손 종료, 손자가 pipe를 잡은 경우의 RunProcess 종료, 스트리밍 pipe와 EOF, 입력 시간 초과 때 쓴 양의 정확성과 읽는 쪽이 닫힌 입력, Low 우선순위, 부모 handle 비상속, 비정상 종료(신호·예외), PID·실행 파일 경로를 확인한다. 자식은 테스트 실행 파일을 `--process-probe`로 다시 띄운 probe다(`PlatformBase/Tests/ProcessProbe.cpp`, 플랫폼 도구는 `TestSupport/ProcessProbe.h`). Android x86_64 에뮬레이터(API 35)에서도 프로세스 시험 21건이 통과했다(Unsupported 경로와 PID·생존 확인·실행 파일 경로). 이 교차 빌드가 POSIX 시험 도구의 경고 오류를 잡아 macOS CI 전에 고쳤다. macOS 구현은 이 기계에서 빌드·실행하지 않았다(CI가 맡는다).
 
+## 스레드의 호출 위치 (2026-12-27, RenderBase 5.7절)
+
+`Platform/ThreadStack.h`의 `CaptureThreadStack(threadId, frames, capacity)`이 같은 프로세스의 스레드 하나가 지금 서 있는 호출 위치를 안쪽부터 채우고 수를 돌려준다. 위치는 모듈 파일 이름과 그 안의 오프셋이다. 심볼을 읽지 않으므로 Release에서도 쓸 수 있고, 이름은 심볼 파일로 나중에 찾는다. 멈춘 스레드를 진단하는 용도다.
+
+- Windows는 UE `FWindowsPlatformStackWalk::CaptureThreadStackBackTrace`처럼 스레드를 세우고 문맥을 읽어 되짚은 뒤 다시 돌린다. 되짚기는 `RtlVirtualUnwind`를 쓰므로 `dbghelp.dll`이 필요 없다. 세워 둔 동안에는 할당하거나 로그를 남기지 않는다(그 스레드가 그 잠금을 쥐고 있을 수 있다).
+- 자기 스레드도 된다. 끝난 스레드, 없는 번호, 지원하지 않는 플랫폼은 0이다. POSIX는 아직 구현하지 않아 0이다.
+
 ## 표준 스트림 (2026-11-23, Sparks LC8a — SE-B7)
 
 `Platform/StandardStream.h`는 이 프로세스의 표준 출력·오류 쓰기(`WriteStandardStream`)와 표준 입력 읽기(`ReadStandardInput`)를 제공한다(UE는 `FPlatformMisc::LocalPrint`·`GLog`의 콘솔 출력 장치와 `FPlatformProcess::ReadPipe`가 나뉘어 있고 프로세스 자신의 stdin을 이진으로 읽는 공용 API가 없다 — LSP 서버처럼 stdio 틀을 쓰는 도구가 필요해 더한다). CRT stdio를 거치지 않는다(Windows text 모드의 CRLF·Ctrl-Z 변환이 Content-Length 틀을 깨지 않게). Windows: 스트림이 콘솔이면 UTF-8을 글자 경계 조각으로 UTF-16에 바꿔 `WriteConsoleW`(잘못된 UTF-8은 InvalidArgument), pipe·파일이면 `WriteFile`; 읽기는 `ReadFile`(`ERROR_BROKEN_PIPE`는 EndOfFile). POSIX(macOS·Android): `write`·`read`(EINTR 재시도, EPIPE는 EndOfFile — SIGPIPE 처리는 프로세스가 정한다). 결과는 `FileTransfer`(쓴·읽은 byte 수와 상태)다. 시험은 process probe `platform-cat`(자식이 입력을 출력에 옮긴다 — 특수 byte 보존)과 인자 검사다.

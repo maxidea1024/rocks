@@ -2415,6 +2415,18 @@ private:
         placementPending_ = false;
     }
 
+    static bool IsSameSize(const DEVMODEW& left, const DEVMODEW& right) noexcept {
+        return left.dmPelsWidth == right.dmPelsWidth && left.dmPelsHeight == right.dmPelsHeight &&
+               left.dmBitsPerPel == right.dmBitsPerPel;
+    }
+
+    // 59.94 Hz 같은 주사율을 OS가 59와 60으로 섞어 알리므로 1 Hz 차이는 같게 본다.
+    static bool IsSameRate(const DEVMODEW& left, const DEVMODEW& right) noexcept {
+        const DWORD faster = math::Max(left.dmDisplayFrequency, right.dmDisplayFrequency);
+        const DWORD slower = math::Min(left.dmDisplayFrequency, right.dmDisplayFrequency);
+        return faster - slower <= 1;
+    }
+
     // 창의 모니터다. 해상도를 바꾼 동안은 바꾼 모니터다: 해상도가 줄면 창의 옛 사각형이 옆 모니터에
     // 더 많이 걸쳐, 창의 자리로 찾으면 엉뚱한 모니터를 덮는다.
     bool FindMonitor(MONITORINFOEXW& monitor) const noexcept {
@@ -2502,6 +2514,26 @@ private:
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
+        // 사용자가 정해 둔 해상도면 이 창이 바꾼 것을 되돌리기만 한다. 주사율은 견주지 않는다:
+        // 되돌린 값이 사용자의 것이고, 정해 두지 않은 주사율은 0으로 읽힌다.
+        DEVMODEW chosen{};
+        const bool own = ReadChosenMode(monitor.szDevice, chosen) && IsSameSize(mode, chosen);
+        if (own) {
+            RestoreDisplay();
+        }
+
+        // 이미 그 모드면 바꾸지 않는다. 같은 모드로 바꾸라고 하면 화면은 그대로인데 렌더 lane이
+        // 전체 화면을 벗어날 때까지 멈추는 컴퓨터가 있다(RTX 3070 Ti — Troubleshooting 6.10).
+        DEVMODEW now{};
+        now.dmSize = sizeof(now);
+        if (EnumDisplaySettingsExW(monitor.szDevice, ENUM_CURRENT_SETTINGS, &now, 0) != FALSE &&
+            IsSameSize(mode, now) && (own || IsSameRate(mode, now))) {
+            displayTaken_ = true;
+            Log::Info(LogPlatformWindow, "The monitor already runs at {Width}x{Height}, {Rate} Hz",
+                      size.x, size.y, static_cast<uint32>(now.dmDisplayFrequency));
+            return Result<void>::Success();
+        }
+
         mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
         // 바꾸는 동안 OS가 창 프로시저를 부른다. 그 안에서 다시 바꾸지 않는다.
         changingDisplay_ = true;
@@ -2518,6 +2550,7 @@ private:
 
         static_assert(sizeof(changedDisplay_) == sizeof(monitor.szDevice));
         MemoryCopy(changedDisplay_, monitor.szDevice, sizeof(changedDisplay_));
+        displayTaken_ = true;
         Log::Info(LogPlatformWindow, "The monitor changed to {Width}x{Height} at {Rate} Hz", size.x,
                   size.y, static_cast<uint32>(mode.dmDisplayFrequency));
         return Result<void>::Success();
@@ -2525,6 +2558,7 @@ private:
 
     // 바꾼 해상도를 사용자가 정해 둔 값으로 되돌린다. 바꾸지 않았으면 아무것도 하지 않는다.
     void RestoreDisplay() noexcept {
+        displayTaken_ = false;
         if (changedDisplay_[0] == L'\0') {
             return;
         }
@@ -2554,7 +2588,7 @@ private:
     // 남는다(GetWindowMode가 알린다 — 다시 고를 수 있다).
     void HandleActivation() noexcept {
         if (GetWindowMode() != WindowMode::Fullscreen || fullscreenSize_ == IntVec2() ||
-            changedDisplay_[0] != L'\0' || changingDisplay_) {
+            displayTaken_ || changingDisplay_) {
             return;
         }
 
@@ -2585,7 +2619,7 @@ private:
         DisplayFocus::Front place = DisplayFocus::Front::Nobody;
         if (front.process == GetCurrentProcessId()) {
             place = DisplayFocus::Front::Ours;
-        } else if (front.process != 0) {
+        } else if (front.process != 0 && !front.IsTransition()) {
             place = front.IsSeen() ? DisplayFocus::Front::Other : DisplayFocus::Front::Hidden;
         }
 
@@ -3014,6 +3048,8 @@ private:
         case WM_ACTIVATEAPP:
             if (wParam == FALSE) {
                 displayFocus_.NoteLeft();
+                // 바꾸지 않고 쓰던 모니터는 떠난 사이에 달라질 수 있다. 돌아오면 다시 본다.
+                displayTaken_ = displayTaken_ && changedDisplay_[0] != L'\0';
             }
 
             // 앱의 모든 창에 온다. 같은 상태는 큐가 거른다.
@@ -3464,6 +3500,8 @@ private:
     bool ownsDisplay_ = false;
     IntVec2 fullscreenSize_;
     wchar_t changedDisplay_[CCHDEVICENAME] = {};
+    // 모니터가 고른 해상도인지다. 원래 그 해상도였으면 changedDisplay_는 비어 있다.
+    bool displayTaken_ = false;
     // 해상도를 바꾸는 OS 호출 안인지와, 앱을 떠났는지의 판정이다.
     bool changingDisplay_ = false;
     DisplayFocus displayFocus_;

@@ -1,9 +1,12 @@
 #include <RenderBase/RenderLane.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Text/StringBuilder.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
+#include <Platform/ThreadStack.h>
 
 namespace rocks::render {
 
@@ -28,6 +31,9 @@ constexpr uint64 SlowFrameNanoseconds = 500'000'000;
 constexpr uint64 SlowFrameReports = 8;
 constexpr uint64 SlowFrameEvery = 60;
 constexpr uint64 NanosecondsPerMillisecond = 1'000'000;
+// 막힌 lane의 위치를 남기는 횟수의 상한과 한 번에 남기는 호출 수다.
+constexpr uint64 MaxStallReports = 8;
+constexpr usize StallFrames = 32;
 
 } // namespace
 
@@ -221,6 +227,7 @@ Result<void> RenderLane::Start(const RenderLaneConfig& config) noexcept {
         nextFrame_ = 1;
         markerPosted_ = 0;
         markerReached_ = 0;
+        laneThread_ = 0;
         stats_ = {};
         retiresDrained_ = 0;
         failure_ = ErrorCode::None;
@@ -295,6 +302,10 @@ void RenderLane::RunStartup() noexcept {
 
     {
         platform::LockGuard lock(gate_);
+        if (config_.mode == RenderLaneMode::Thread) {
+            laneThread_ = platform::CurrentThreadId();
+        }
+
         startupDone_ = true;
         startupError_ = error;
         ready_ = error == ErrorCode::None;
@@ -327,6 +338,45 @@ void RenderLane::RecordFailure(ErrorCode error) noexcept {
     }
 }
 
+void RenderLane::ReportStall(uint64 waitedMs) noexcept {
+    uint64 thread = 0;
+    uint64 frame = 0;
+    {
+        platform::LockGuard lock(gate_);
+        if (laneThread_ == 0 || stats_.stallReports >= MaxStallReports) {
+            return;
+        }
+
+        ++stats_.stallReports;
+        thread = laneThread_;
+        // lane이 그리고 있거나 그릴 차례인 가장 오래된 프레임이다. 없으면 0이다(GPU나 다른 작업을
+        // 기다린다).
+        for (uint32 index = 0; index < config_.frameSlots; ++index) {
+            if (slots_[index].phase == SlotPhase::Queued &&
+                (frame == 0 || slots_[index].frame < frame)) {
+                frame = slots_[index].frame;
+            }
+        }
+    }
+
+    platform::ThreadStackFrame frames[StallFrames];
+    const usize count = platform::CaptureThreadStack(thread, frames, StallFrames);
+    StringBuilder<1024> text(allocator_);
+    for (usize index = 0; index < count; ++index) {
+        const StringView module(frames[index].module,
+                                platform::CStringLength(frames[index].module));
+        if (!text.TryAppendFormat("{}{}+0x{:x}", index == 0 ? "" : " < ", module,
+                                  frames[index].offset)) {
+            break;
+        }
+    }
+
+    Log::Warning(LogRenderLane,
+                 "The game lane has waited {Waited} ms for the render lane (frame {Frame}); the "
+                 "render lane stands at: {Stack}",
+                 waitedMs, frame, count == 0 ? StringView("unknown") : text.View());
+}
+
 template <class Ready>
 Result<void> RenderLane::WaitUntil(Ready&& ready) noexcept {
     if (!IsGameThread()) {
@@ -335,7 +385,15 @@ Result<void> RenderLane::WaitUntil(Ready&& ready) noexcept {
 
     uint64 start = platform::MonotonicNanoseconds();
     bool startupReported = false;
+    // 다음에 lane의 위치를 남길 때까지의 대기 시간이다. 0이면 남기지 않는다.
+    uint64 stallMs = config_.stallReportMs;
+    uint64 stalledMs = 0;
     for (;;) {
+        if (stalledMs != 0) {
+            ReportStall(stalledMs);
+            stalledMs = 0;
+        }
+
         if (startupReported) {
             startupReported = false;
             Log::Warning(LogRenderLane, "The render lane is still starting (engine shaders may be "
@@ -369,8 +427,19 @@ Result<void> RenderLane::WaitUntil(Ready&& ready) noexcept {
 
         uint32 slice =
             config_.pump.pump != nullptr ? FrameWaitPumpIntervalMs : platform::InfiniteTimeout;
+        const uint64 elapsedMs =
+            (platform::MonotonicNanoseconds() - start) / NanosecondsPerMillisecond;
+        if (stallMs != 0 && laneThread_ != 0 && stats_.stallReports < MaxStallReports) {
+            if (elapsedMs >= stallMs) {
+                stalledMs = elapsedMs;
+                stallMs *= 2;
+                continue;
+            }
+
+            slice = static_cast<uint32>(math::Min<uint64>(slice, stallMs - elapsedMs));
+        }
+
         if (config_.hangTimeoutMs != 0) {
-            const uint64 elapsedMs = (platform::MonotonicNanoseconds() - start) / 1000000u;
             if (elapsedMs >= config_.hangTimeoutMs) {
                 if (startupDone_) {
                     ++stats_.hangReports;
