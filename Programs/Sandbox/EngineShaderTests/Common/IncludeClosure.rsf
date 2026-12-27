@@ -26,7 +26,10 @@
 #include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Color/FilmicToneCurve.rsh"
 #include "/Engine/Private/Color/LutCoordinates.rsh"
+#include "/Engine/Private/Color/ScaledYCoCg.rsh"
 #include "/Engine/Private/Color/TransferFunctions.rsh"
+#include "/Engine/Private/Compute/BlockCompressionBc.rsh"
+#include "/Engine/Private/Compute/BlockCompressionEtc.rsh"
 #include "/Engine/Private/Shading/DiffuseTerms.rsh"
 #include "/Engine/Private/Shading/EnvironmentBrdf.rsh"
 #include "/Engine/Private/Shading/MicrofacetTerms.rsh"
@@ -101,6 +104,13 @@ void IncludeClosureCompute(uint3 id : SV_DispatchThreadID, uint groupIndex : SV_
 #else
     const uint total = groupIndex;
 #endif
-    IncludeClosureOutput[id.x] = IncludeClosureValue(id.x) + float4(UnpackRGB10A2Unorm(id.x).xyz, 0.0) +
+    float values[16];
+    for (uint texel = 0u; texel < BlockTexels; ++texel) {
+        values[texel] = UintToUnitFloat(HashPcg(id.x + texel));
+    }
+
+    const uint2 blocks = CompressBc4Block(values) ^ CompressEacR11Block(values);
+    const float3 decoded = DecodeScaledYCoCg(UnpackRGB10A2Unorm(blocks.x ^ blocks.y));
+    IncludeClosureOutput[id.x] = float4(decoded, 0.0) + IncludeClosureValue(id.x) + float4(UnpackRGB10A2Unorm(id.x).xyz, 0.0) +
                                  float4(TurboColorMap((float)total), EncodeDisplayColor(LutTexelCenterCoordinate(float3(0.5, 0.5, 0.5), 32.0)).x);
 }

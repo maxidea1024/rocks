@@ -44,3 +44,4 @@
 - 개정 26(2026-12-27): `GenerateMips.rsf`에 필터 상수(면적 평균, Nearest)를 더하고, 무게가 0인 texel을 읽지 않게 했다. 그래프 pass 판은 RenderGraph의 `AddGenerateMipsPass`다([Render target 텍스처](../RenderTargetTexture/README.ko.md) 5.4절).
 - 개정 27(2026-12-27): 지형을 render target에 그리는 `Utility/TerrainTarget.rsf`를 더했다(14.4절 6항). 쓰는 쪽은 Terrain 17.9절이다.
 - 개정 28(2026-12-27): 머티리얼을 render target에 그리는 사각형의 정점 입력과 pass(`RenderTargetQuad*.rsh`, `RenderTargetQuadPass.rsf`)를 A05에 적었다. `ForwardFresnelSchlick`을 `Lighting/DirectLighting.rsh`에서 `Shading/MicrofacetTerms.rsh`로 옮겨, 얇은 투명의 표면 계산이 조명 헤더를 끌어오지 않는다.
+- 개정 29(2026-12-27): 블록 압축(4.21절)의 BC1·BC3·BC4·BC5와 ETC2·EAC를 구현하고 `Color/ScaledYCoCg.rsh`(4.3절)를 더했다. BC6H·BC7과 ASTC는 후속으로 남긴다. include 폐포 시험(7.6절)에 세 파일을 넣었다.

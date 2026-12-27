@@ -47,7 +47,28 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
 
 ### GPU 블록 압축(셰이더)
 
-`Compute/BlockCompressionBc.rsh`와 `BlockCompressionEtc.rsh`를 쓴다(EngineShaders 4.21절에 자리가 있다). BC1, BC3, BC4, BC5가 먼저다. ETC2와 EAC는 같은 단계의 둘째 묶음이다. 입력은 4×4 texel, 출력은 `uint2` 또는 `uint4`다. 품질 기준은 CPU 디코더로 풀어 원본과 잰 PSNR이고, 한 색인 블록은 양자화 오차 안에서 정확해야 한다.
+`Compute/BlockCompressionBc.rsh`(BC1, BC3, BC4, BC5)와 `BlockCompressionEtc.rsh`(ETC2 RGB, ETC2 RGBA, EAC R11, EAC RG11)다([엔진 셰이더 4.21절](../EngineShaders/04-Areas/04.21-ComputeUtilities.ko.md)). 두 파일 모두 YCoCg로 바꿔 넣는 함수가 있고, 변환과 되돌리기는 `Color/ScaledYCoCg.rsh`에 있다.
+
+- 입력은 4×4 texel(`float3`나 `float` 배열)이고 출력은 메모리에 놓이는 차례의 `uint2`(8 byte)나 `uint4`(16 byte)다. 8 byte 블록은 `SplitBlockWords`로 나눠 `RGBA16Uint`에, 16 byte 블록은 `RGBA32Uint`에 적는다. OpenGL ES에 `RG32Uint` 저장 이미지가 없어서다.
+- 값은 텍스처에 저장되는 값이다. sRGB 형식에 넣을 색은 부르는 쪽이 먼저 sRGB로 바꾼다.
+- 색 블록(BC): 주성분 축의 양 끝에서 시작해 최소제곱으로 두 번 고친다. 한 색 블록은 두 끝점을 1:2로 섞은 색에서 찾는다. 네 색 모드만 쓴다.
+- 색 블록(ETC2): individual과 differential을 나누는 방향마다, 그리고 planar를 계산해 오차가 가장 작은 것을 쓴다. T와 H 방식은 만들지 않는다.
+- 채널 블록(BC4, EAC): 값의 범위를 감싸는 끝점과 가장 가까운 index다. EAC는 표 열여섯과 배율 둘을 모두 해 본다. 8 bit로 정확한 한 값은 BC4와 ETC2 알파에서 그대로 남고, EAC R11은 11 bit로 반올림한다.
+- YCoCg: 블록마다 색차의 배율 1, 2, 4를 골라 b에 넣는다. ETC2에서는 planar만 쓴다. ETC1 방식은 세 채널에 같은 값을 더해 배율을 깨뜨리기 때문이다.
+
+잰 PSNR(dB)이다. D3D11 참조 장치(WARP)에서 압축하고 CPU 디코더로 풀었다. "화면"은 지형 스크린샷 둘(1920×1080), "한 색"은 무작위 색 4096 블록이다.
+
+| 종류 | 한 색 | 화면 |
+|---|---|---|
+| BC1, BC3의 색 | 51.3 | 35.0–35.6 |
+| BC3 YCoCg | 50.8 | 40.5–41.2 |
+| BC4, BC5, BC3의 알파 | 오차 없음 | 40.4–41.8 |
+| ETC2 RGB, RGBA의 색 | 47.9 | 34.9–35.6 |
+| ETC2 YCoCg | 48.9 | 39.2–40.0 |
+| EAC R11, RG11 | 77 | 41.5–42.4 |
+| ETC2의 알파 | 오차 없음 | 42.1–42.7 |
+
+약점: 멀리 떨어진 두 색이 texel마다 섞인 블록은 BC가 42 dB이고 ETC2가 16 dB다. T와 H 방식이 맡는 경우다.
 
 ## 4.2 페이지 테이블 텍스처
 

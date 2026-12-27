@@ -1,6 +1,7 @@
 #include "GraphicsSelfTest.h"
 #include "AccelerationStructureSelfTest.h"
 #include "AnisotropySelfTest.h"
+#include "BlockCompressionSelfTest.h"
 #include "BufferSelfTest.h"
 #include "CommandSelfTest.h"
 #include "ComputeSelfTest.h"
@@ -970,6 +971,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     failures += RunStorageTargetChecks(name, device, result.triangle.GetAllocator());
     // 텍스처 사이 사각형 복사(VirtualTexture VT0a): 배열·cube·sRGB 짝·압축 블록, 정수 texel → 블록.
     failures += RunTextureCopyRegionChecks(name, device, result.triangle.GetAllocator());
+    // GPU 블록 압축(VirtualTexture VT0c): BC·ETC2·EAC 열 가지, CPU 디코더와 장치의 결과.
+    failures += RunBlockCompressionChecks(name, device, result.triangle.GetAllocator());
     // PS storage image 쓰기(Renderer 52.11절 TLV5b1, RenderBase 개정 93).
     failures += RunPixelStorageChecks(name, device, result.triangle.GetAllocator());
     // 64 bit storage image의 원자 최댓값(Polyte PYR1, ShaderSystem 개정 93).
