@@ -196,6 +196,52 @@ TEST(TextCheckCommand_ReportsCodeAndCultureProblems) {
     }
 }
 
+// 인자 자리를 따옴표로 인용한 원문(LZ20)은 키마다 첫 자리에 오류다: 닫지 않은 인용, 공백과 형식이
+// 있는 자리, case 본문과 태그 안도 본다. 따옴표를 보이는 `''{Name}''`, 중괄호만 인용한 것, 이름
+// 문법 밖의 글자는 아니다.
+TEST(TextCheckCommand_ReportsQuotedArguments) {
+    CommandScratch scratch;
+    MakeCleanRepository(scratch);
+    scratch.Write("Core/Source/Runtime/Alpha/Private/Alpha.cpp",
+                  "auto a = Loc(\"Alpha.Quoted\", \"Curve '{Name}' of {Owner}\");\n"
+                  "auto b = Loc(\"Alpha.Open\", \"Curve '{Name} is missing\");\n"
+                  "auto c = Loc(\"Alpha.Typed\", \"Total '{ Count , number}'\");\n"
+                  "auto d = Loc(\"Alpha.Case\", "
+                  "\"{Count, plural, one {'{Name}' is used} other {# are used}}\");\n"
+                  "auto e = Loc(\"Alpha.Tag\", \"Open <b>'{Path}'</b> now\");\n"
+                  "auto f = Loc(\"Alpha.Quoted\", \"Curve '{Name}' of {Owner}\");\n"
+                  "auto g = Loc(\"Alpha.Marks\", \"Curve ''{Name}''\");\n"
+                  "auto h = Loc(\"Alpha.Shown\", \"Write '{'Name'}' here\");\n"
+                  "auto i = Loc(\"Alpha.Brace\", \"Type '{' first\");\n"
+                  "auto j = Loc(\"Alpha.Lower\", \"Type '{name}' first\");\n"
+                  "auto k = Loc(\"Alpha.Half\", \"Type '{Name' first\");\n"
+                  "auto l = Loc(\"Alpha.Under\", \"Type '{A_B}' first\");\n");
+    const String root = RootArgument(scratch);
+    Sync(root);
+
+    const StringView args[] = {root.View()};
+    CapturedOutput captured;
+    CHECK(RunCheck(Span<const StringView>(args), captured) == TextCheckCommandFailed);
+    const StringView err = captured.err.View();
+    CHECK(err.Contains("Core/Source/Runtime/Alpha/Private/Alpha.cpp:1:10: error: text "
+                       "'Alpha.Quoted' quotes the argument 'Name', so its value is never shown; "
+                       "write ''{Name}'' to put it in quotation marks, or '{'Name'}' to show "
+                       "the braces\n",
+                       StringComparison::CaseSensitive));
+    CHECK(err.Contains("Alpha.cpp:2:10: error: text 'Alpha.Open' quotes the argument 'Name'",
+                       StringComparison::CaseSensitive));
+    CHECK(err.Contains("Alpha.cpp:3:10: error: text 'Alpha.Typed' quotes the argument 'Count'",
+                       StringComparison::CaseSensitive));
+    CHECK(err.Contains("Alpha.cpp:4:10: error: text 'Alpha.Case' quotes the argument 'Name'",
+                       StringComparison::CaseSensitive));
+    CHECK(err.Contains("Alpha.cpp:5:10: error: text 'Alpha.Tag' quotes the argument 'Path'",
+                       StringComparison::CaseSensitive));
+    CHECK(err.EndsWith("text-check: 5 errors, 0 warnings\n", StringComparison::CaseSensitive));
+    if (!err.EndsWith("text-check: 5 errors, 0 warnings\n", StringComparison::CaseSensitive)) {
+        Show(captured);
+    }
+}
+
 // lexer 오류가 있으면 번역 파일을 코드와 비교하지 않는다(빠진 호출이 없어진 키처럼 보이므로). 그때
 // 이름이 정규화한 태그가 아닌 언어 폴더는 동기화 진단 대신 text-check가 경고한다.
 TEST(TextCheckCommand_ScanErrorsSkipTheComparison) {

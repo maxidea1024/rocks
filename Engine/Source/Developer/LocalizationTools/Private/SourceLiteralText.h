@@ -19,6 +19,11 @@ namespace rocks {
 Result<void> CollectSourceLiterals(StringView source, RichTextMarkup& markup,
                                    Array<char32_t>& out) noexcept;
 
+// 원문에서 따옴표로 인용해 글자가 된 인자 자리(`'{Name}'`)를 찾아 처음 것의 이름을 돌려준다(없으면
+// 빈 뷰). 중괄호만 인용한 `'{'Name'}'`은 뜻한 글자라 찾지 않는다. 돌려준 뷰는 markup이 다음 문구를
+// 분석할 때까지 유효하다. 오류: CollectSourceLiterals와 같다.
+Result<StringView> FindQuotedArgument(StringView source, RichTextMarkup& markup) noexcept;
+
 // 글자 그대로의 문구(메타데이터 원문 — 서식이 아니다, 7.7절 "LZ5a2c1 구현 규칙")의 글자를 out에
 // 담는다(out을 먼저 비운다): 리치 텍스트 태그만 벗기고 나머지는 모두 글자다(`{`도). markup은
 // 재사용할 분석기다. 오류: text가 잘못된 UTF-8이면 InvalidArgument, 할당 실패.

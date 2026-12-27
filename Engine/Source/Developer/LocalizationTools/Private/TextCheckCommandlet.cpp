@@ -717,7 +717,7 @@ private:
         return Result<void>::Success();
     }
 
-    // 키마다 첫 자리에서 CommonText와 같은 원문·문장 조각을 경고로 낸다.
+    // 키마다 첫 자리에서 인용한 인자 자리를 오류로, CommonText와 같은 원문·문장 조각을 경고로 낸다.
     Result<void> CheckSources(const Array<usize>& order) noexcept {
         // 엔진 루트의 CommonText 키(원문 byte 순)다.
         Array<usize> commons(tool_.TextMemory());
@@ -748,6 +748,10 @@ private:
 
             any = true;
             previous = text.key.View();
+            if (auto quoted = CheckQuotedArgument(text); !quoted) {
+                return quoted;
+            }
+
             if (auto common = CheckCommonSource(commons, text); !common) {
                 return common;
             }
@@ -777,6 +781,28 @@ private:
         return Report(false, text.file.View(), text.line, text.column,
                       "text '{}' has the same source as the common text '{}'; use CommonText",
                       text.key.View(), TextOf(uses_[commons[position]]).key.View());
+    }
+
+    // 원문이 인자 자리를 따옴표로 인용했으면(`'{Name}'`) 오류로 낸다. 그 자리는 값으로 바뀌지 않고,
+    // 그 인자를 주는 Text::Format은 실패한다.
+    Result<void> CheckQuotedArgument(const TextSyncText& text) noexcept {
+        auto found = FindQuotedArgument(text.source.View(), markup_);
+        if (!found) {
+            // 잘못된 UTF-8·서식 오류는 lexer·동기화가 알린다.
+            return found.Error() == ErrorCode::InvalidArgument
+                       ? Result<void>::Success()
+                       : Result<void>::Failure(found.Error());
+        }
+
+        const StringView name = found.Value();
+        if (name.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        return Report(true, text.file.View(), text.line, text.column,
+                      "text '{}' quotes the argument '{}', so its value is never shown; write "
+                      "''{{{}}}'' to put it in quotation marks, or '{{'{}'}}' to show the braces",
+                      text.key.View(), name, name, name);
     }
 
     // 원문이 문장 조각으로 보이면(끝이 공백, 인자 없이 문자·숫자가 없음) 경고한다.
