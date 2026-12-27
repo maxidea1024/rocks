@@ -2,6 +2,7 @@
 
 #include <Core/Result.h>
 #include <Mesh/Common/VirtualGeometrySettings.h>
+#include <MeshTools/SkinnedMeshBuilder.h>
 #include <MeshTools/StaticMeshBuilder.h>
 #include <PolyteBuild/PolyteEncode.h>
 
@@ -11,7 +12,8 @@ class WorkerScheduler;
 
 } // namespace rocks
 
-// 정적 메시 LOD 0의 빌드 결과에서 Polyte 계층과 대체 메시를 만든다(Docs/Design/Polyte 2–3장).
+// 메시 LOD 0의 빌드 결과에서 Polyte 계층을 만든다. 정적 메시는 대체 메시도
+// 만든다(Docs/Design/Polyte 2–3장, 스킨 메시는 8장).
 namespace rocks::mesh_cook {
 
 // 계층을 만들지 못한 까닭이다. 이때 메시는 보통 메시로 그린다.
@@ -27,8 +29,8 @@ enum class PolyteCookIssue : uint8 {
     PositionRange
 };
 
-struct StaticMeshPolyteBuild {
-    explicit StaticMeshPolyteBuild(Allocator& allocator) noexcept
+struct MeshPolyteBuild {
+    explicit MeshPolyteBuild(Allocator& allocator) noexcept
         : encoded(allocator), fallback(allocator) {
     }
 
@@ -38,7 +40,7 @@ struct StaticMeshPolyteBuild {
     // 가장 자세한 단계의 삼각형 수와 가장 거친 단계의 cluster 수다.
     uint32 leafTriangles = 0;
     uint32 rootClusters = 0;
-    // 참이면 fallback이 LOD 0을 대신한다. 거짓이면 설정이 줄이지 않는다.
+    // 참이면 fallback이 LOD 0을 대신한다. 거짓이면 설정이 줄이지 않거나 스킨 메시다.
     bool reducesFallback = false;
     // 섹션의 수와 차례는 원본과 같다. 삼각형이 모두 없어진 섹션은 0개로 남는다.
     StaticMeshBuildResult fallback;
@@ -53,6 +55,16 @@ ROCKS_MESHTOOLS_API Result<void> BuildStaticMeshPolyte(const StaticMeshBuildResu
                                                        const VirtualGeometrySettings& settings,
                                                        WorkerScheduler* scheduler,
                                                        Allocator* scratch,
-                                                       StaticMeshPolyteBuild& out) noexcept;
+                                                       MeshPolyteBuild& out) noexcept;
+
+// 스킨 메시의 계층을 만든다. 본 번호는 mesh.boneMap 안의 자리로 남고 가중치는 설정의 정밀도로
+// 적는다. 대체 메시는 없고 대체 메시 설정은 보지 않는다. morph target도 보지 않으므로 있는 메시는
+// 부르는 쪽이 거른다. 나머지 규칙과 오류는 BuildStaticMeshPolyte와 같다. 영향 배열의 크기나 본
+// 번호가 맞지 않아도 InvalidArgument다.
+ROCKS_MESHTOOLS_API Result<void> BuildSkinnedMeshPolyte(const SkinnedMeshBuildResult& mesh,
+                                                        const VirtualGeometrySettings& settings,
+                                                        WorkerScheduler* scheduler,
+                                                        Allocator* scratch,
+                                                        MeshPolyteBuild& out) noexcept;
 
 } // namespace rocks::mesh_cook

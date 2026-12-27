@@ -4,7 +4,7 @@
 
 namespace rocks {
 
-Result<void> MakeMeshPolyteRenderDesc(const StaticMeshPolyte& polyte, Span<const uint8> tables,
+Result<void> MakeMeshPolyteRenderDesc(const MeshPolyte& polyte, Span<const uint8> tables,
                                       Span<const Span<const uint8>> rootPages,
                                       MeshPolyteRenderStorage& out,
                                       Array<StreamedBulkRenderStreamSource::Part>& parts) noexcept {

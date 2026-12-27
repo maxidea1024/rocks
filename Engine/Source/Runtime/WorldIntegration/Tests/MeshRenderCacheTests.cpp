@@ -158,7 +158,7 @@ struct MeshRig {
     }
 
     // 루트 page 하나와 스트리밍 page 둘이다. byte의 내용은 보지 않는다.
-    static bool FillPolyte(StaticMeshPolyte& polyte, FieldKind kind, const BulkDataRef& tables,
+    static bool FillPolyte(MeshPolyte& polyte, FieldKind kind, const BulkDataRef& tables,
                            const BulkDataRef& root, const BulkDataRef& page) noexcept {
         polyte.positionPrecision = -2;
         polyte.normalBits = 9;

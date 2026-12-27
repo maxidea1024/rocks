@@ -179,7 +179,7 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h",
         // 시험이 천 매핑의 삼각형 격자와 Polyte 짓기를 직접 돌린다(EngineModular 링크).
         "Engine/Source/Developer/MeshTools/Private/Clothing/ClothTriangleGrid.h",
-        "Engine/Source/Developer/MeshTools/Private/StaticMeshPolyteBuild.h",
+        "Engine/Source/Developer/MeshTools/Private/MeshPolyteBuild.h",
         // 시험이 라이트맵 UV 배치를 빌더 없이 직접 돌린다(Ignis IG2a — 14.7.5절).
         "Engine/Source/Developer/MeshTools/Private/LightmapUvLayout.h",
         // 시험이 cluster 삼각형의 줄세우기를 부호화 없이 직접 본다(Docs/Design/Polyte 4장).

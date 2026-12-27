@@ -10,7 +10,7 @@
 2. morph target이 없다.
 3. LOD 0에 천 섹션이 없다.
 
-2와 3은 이름 붙인 차이다(PYD50). UE는 그런 메시도 Nanite로 만들고 morph와 천을 말없이 무시한다. Rocks는 보통 경로로 그리고 쿠킹할 때 이유를 Info로 한 번 낸다(`PolyteSkinnedMorph`, `PolyteSkinnedCloth`).
+2와 3은 이름 붙인 차이다(PYD50). UE는 그런 메시도 Nanite로 만들고 morph와 천을 말없이 무시한다. Rocks는 보통 경로로 그리고 쿠킹할 때 이유를 Info 로그로 낸다.
 
 계층은 LOD 0에서만 만든다. 대체 메시는 따로 만들지 않는다: 메시의 LOD 목록이 그대로 대체 경로다(UE도 조립 메시가 아니면 같다). 컴포넌트가 LOD 0이 아닌 LOD를 강제하면 그 LOD를 보통 경로로 그린다.
 
@@ -58,7 +58,7 @@
 
 `cooked.renderData.lods`는 바뀌지 않는다. 진단은 정적 메시와 같은 이름을 쓴다(`PolyteTooManyMaterials`, `PolyteTooLarge`, `PolyteUnreducible`).
 
-머티리얼은 usage에 `SkinnedMesh`가 있어도 정점 입력 `Polyte`를 쿠킹한다(6.2.5절의 규칙을 넓힌다). skin은 정점을 푸는 자리에서 끝나므로 순열은 늘지 않는다.
+머티리얼은 바꿀 것이 없다. usage에 `SkinnedMesh`가 있으면 이미 `StaticMesh` 입력을 함께 쿠킹하고, `StaticMesh`가 있으면 `Polyte`도 쿠킹한다(6.2.5절). skin은 정점을 푸는 자리에서 끝나므로 순열도 늘지 않는다.
 
 ## 8.5 skin 레코드 찾기
 
@@ -99,5 +99,5 @@ LOD 판정은 bind pose의 구와 오차 그대로다. 구의 가운데가 pose�
 - 단순화와 빌드(CPU): 영향이 다른 정점은 합치지 않는다. 남은 정점의 영향은 원래 정점 가운데 하나의 것이다. 축소기는 간격을 넓혀도 결과가 같고 뒤의 값을 건드리지 않는다.
 - 인코딩(CPU): 가중치 합이 꼭 `2^p − 1`이다. 쓴 것을 다시 읽으면 원래 영향이다(정밀도 4, 8, 16, 영향 1–8). cluster 본 목록은 정점이 쓰는 본과 같고 17개부터 0이다. 노드 목록은 아래 cluster의 합집합이다. 정적 메시의 page는 버전 word만 달라진다. 본 번호, 합, 자리를 망가뜨린 자료는 `CorruptData`다.
 - culling(CPU 참조): 임의의 pose에서 skin한 정점은 모두 cluster 상자 안이고, 상자는 부모 칸의 상자 안이다.
-- 쿠킹: morph나 천이 있으면 Polyte가 없고 진단이 하나 나온다. 설정을 끄고 켜면 너겟 키가 달라진다. 두 번 쿠킹하면 bit까지 같다.
+- 쿠킹: morph나 천이 있으면 Polyte가 없고 패키지는 정상이다. 설정을 바꾸면 Polyte만 다시 만들고 LOD 너겟은 적중한다. 두 번 쿠킹하면 bit까지 같다.
 - 화면(장면 PS): 같은 스킨 메시를 Polyte와 보통 경로로 그려 견준다. 깊이, GBuffer, velocity, 그림자, custom depth, 집기를 본다. pose는 bind pose, 한 관절을 굽힌 것, 지난 프레임과 다른 것 셋이다. 소프트웨어와 하드웨어 래스터를 각각 강제해 빈 픽셀이 없는지 본다.

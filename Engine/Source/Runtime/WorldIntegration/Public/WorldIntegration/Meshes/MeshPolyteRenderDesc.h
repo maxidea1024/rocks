@@ -5,7 +5,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
-#include <Mesh/StaticMesh/StaticMeshPolyte.h>
+#include <Mesh/Common/MeshPolyte.h>
 #include <RenderData/RenderMeshPolyte.h>
 #include <WorldIntegration/Streaming/StreamedBulkRenderStreamSource.h>
 
@@ -40,7 +40,7 @@ struct MeshPolyteRenderStorage {
 //       mesh.desc.polyte = &storage.desc;
 //   }
 ROCKS_WORLDINTEGRATION_API Result<void>
-MakeMeshPolyteRenderDesc(const StaticMeshPolyte& polyte, Span<const uint8> tables,
+MakeMeshPolyteRenderDesc(const MeshPolyte& polyte, Span<const uint8> tables,
                          Span<const Span<const uint8>> rootPages, MeshPolyteRenderStorage& out,
                          Array<StreamedBulkRenderStreamSource::Part>& parts) noexcept;
 

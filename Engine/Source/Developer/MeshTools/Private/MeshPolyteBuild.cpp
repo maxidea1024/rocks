@@ -1,4 +1,4 @@
-#include "StaticMeshPolyteBuild.h"
+#include "MeshPolyteBuild.h"
 
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
@@ -11,7 +11,7 @@ namespace rocks::mesh_cook {
 
 namespace {
 
-namespace static_mesh_polyte_build {
+namespace mesh_polyte_build {
 
 constexpr uint32 NoVertex = MeshNoIndex;
 constexpr float ColorByteMax = 255.0f;
@@ -302,7 +302,7 @@ void FinishSections(StaticMeshBuildResult& mesh) noexcept {
 
 Result<void> BuildFallback(const PolyteDag& dag, const StaticMeshBuildResult& mesh,
                            const PolyteFallbackSettings& settings, Allocator& scratch,
-                           StaticMeshPolyteBuild& out) noexcept {
+                           MeshPolyteBuild& out) noexcept {
     PolyteFallbackMesh fallback(scratch);
     if (auto built = BuildPolyteFallback(dag, settings, fallback); !built) {
         return built;
@@ -335,18 +335,37 @@ PolyteCookIssue IssueOf(PolyteEncodeIssue issue) noexcept {
                                                        : PolyteCookIssue::None;
 }
 
-} // namespace static_mesh_polyte_build
+// 본의 영향을 본 번호와 가중치로 나눈 것이다. 정적 메시는 비어 있다.
+struct SkinArrays {
+    explicit SkinArrays(Allocator& allocator) noexcept : bones(allocator), weights(allocator) {
+    }
 
-} // namespace
+    uint32 influencesPerVertex = 0;
+    uint32 boneCount = 0;
+    Array<uint16> bones;
+    Array<uint16> weights;
+};
 
-Result<void> BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh,
-                                   const VirtualGeometrySettings& settings,
-                                   WorkerScheduler* scheduler, Allocator* scratch,
-                                   StaticMeshPolyteBuild& out) noexcept {
-    using namespace static_mesh_polyte_build;
-    Allocator& allocator = out.fallback.positions.GetAllocator();
-    Allocator& temporary = scratch != nullptr ? *scratch : allocator;
-    out = StaticMeshPolyteBuild(allocator);
+Result<void> FillSkinArrays(const SkinnedMeshBuildResult& mesh, SkinArrays& out) noexcept {
+    out.influencesPerVertex = mesh.influencesPerVertex;
+    out.boneCount = static_cast<uint32>(mesh.boneMap.Size());
+    if (!out.bones.TryReserve(mesh.influences.Size()) ||
+        !out.weights.TryReserve(mesh.influences.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const BoneInfluence& influence : mesh.influences) {
+        (void)out.bones.TryPushBack(influence.boneIndex);
+        (void)out.weights.TryPushBack(influence.weight);
+    }
+
+    return Result<void>::Success();
+}
+
+// 계층을 만들고 적는다. 만들 수 없는 메시면 out.issue를 채우고 성공이다.
+Result<void> BuildHierarchy(const StaticMeshBuildResult& mesh, const SkinArrays& skin,
+                            const VirtualGeometrySettings& settings, WorkerScheduler* scheduler,
+                            Allocator& temporary, PolyteDag& dag, MeshPolyteBuild& out) noexcept {
     if (!ValidSections(mesh)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -364,6 +383,10 @@ Result<void> BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh,
     input.vertices.texCoordChannels = mesh.texCoordChannels;
     input.vertices.texCoords = mesh.texCoords.View();
     input.vertices.colors = source.colors.View();
+    input.vertices.influencesPerVertex = skin.influencesPerVertex;
+    input.vertices.boneCount = skin.boneCount;
+    input.vertices.bones = skin.bones.View();
+    input.vertices.boneWeights = skin.weights.View();
     input.indices = mesh.indices.View();
     input.triangleSections = source.sections.View();
     input.explicitTangents = settings.explicitTangents;
@@ -372,7 +395,6 @@ Result<void> BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh,
     input.maxEdgeLengthFactor = math::Max(settings.maxEdgeLengthFactor, 0.0f);
     input.scheduler = scheduler;
     input.scratch = &temporary;
-    PolyteDag dag(temporary);
     PolyteDagIssue dagIssue = PolyteDagIssue::None;
     if (auto built = BuildPolyteDag(input, dag, &dagIssue); !built) {
         if (dagIssue != PolyteDagIssue::TooManyMaterials) {
@@ -396,6 +418,7 @@ Result<void> BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh,
     encode.positionPrecision = settings.positionPrecision;
     encode.normalPrecision = settings.normalPrecision;
     encode.tangentPrecision = settings.tangentPrecision;
+    encode.boneWeightPrecision = settings.boneWeightPrecision;
     encode.minimumResidencyKb = settings.targetMinimumResidencyInKb;
     encode.scheduler = scheduler;
     encode.scratch = &temporary;
@@ -407,11 +430,50 @@ Result<void> BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh,
 
     out.leafTriangles = dag.leafTriangles;
     out.rootClusters = dag.rootClusters;
+    return Result<void>::Success();
+}
+
+} // namespace mesh_polyte_build
+
+} // namespace
+
+Result<void> BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh,
+                                   const VirtualGeometrySettings& settings,
+                                   WorkerScheduler* scheduler, Allocator* scratch,
+                                   MeshPolyteBuild& out) noexcept {
+    using namespace mesh_polyte_build;
+    Allocator& allocator = out.fallback.positions.GetAllocator();
+    Allocator& temporary = scratch != nullptr ? *scratch : allocator;
+    out = MeshPolyteBuild(allocator);
+    PolyteDag dag(temporary);
+    if (auto built =
+            BuildHierarchy(mesh, SkinArrays(temporary), settings, scheduler, temporary, dag, out);
+        !built || out.issue != PolyteCookIssue::None) {
+        return built;
+    }
+
     PolyteFallbackSettings fallback;
     fallback.scratch = &temporary;
     return ChooseFallback(settings, dag, fallback)
                ? BuildFallback(dag, mesh, fallback, temporary, out)
                : Result<void>::Success();
+}
+
+Result<void> BuildSkinnedMeshPolyte(const SkinnedMeshBuildResult& mesh,
+                                    const VirtualGeometrySettings& settings,
+                                    WorkerScheduler* scheduler, Allocator* scratch,
+                                    MeshPolyteBuild& out) noexcept {
+    using namespace mesh_polyte_build;
+    Allocator& allocator = out.fallback.positions.GetAllocator();
+    Allocator& temporary = scratch != nullptr ? *scratch : allocator;
+    out = MeshPolyteBuild(allocator);
+    SkinArrays skin(temporary);
+    if (auto filled = FillSkinArrays(mesh, skin); !filled) {
+        return filled;
+    }
+
+    PolyteDag dag(temporary);
+    return BuildHierarchy(mesh.mesh, skin, settings, scheduler, temporary, dag, out);
 }
 
 } // namespace rocks::mesh_cook

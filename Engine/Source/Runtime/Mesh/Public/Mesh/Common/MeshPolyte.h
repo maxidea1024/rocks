@@ -6,12 +6,12 @@
 #include <PolyteData/PolyteTables.h>
 #include <Meta/Annotations.h>
 
-// 정적 메시의 쿠킹 Polyte 데이터다(Docs/Design/Polyte 3.1절, UE Nanite::FResources).
+// 정적 메시와 스킨 메시의 쿠킹 Polyte 데이터다(Docs/Design/Polyte 3.1절, UE Nanite::FResources).
 namespace rocks {
 
-// 작은 삼각형 묶음(cluster)의 계층이다. 있으면 renderData의 LOD 0은 이것을 쓰지 않는 경로가 그리는
-// 대체 메시다(Docs/Design/Polyte 3.5절). 에디터 패키지, Polyte를 쿠킹하지 않는 프로파일, 켜지 않은
-// 메시는 비어 있다.
+// 작은 삼각형 묶음(cluster)의 계층이다. 있으면 정적 메시 renderData의 LOD 0은 이것을 쓰지 않는
+// 경로가 그리는 대체 메시다(Docs/Design/Polyte 3.5절). 스킨 메시의 LOD는 그대로다(8.4절). 에디터
+// 패키지, Polyte를 쿠킹하지 않는 프로파일, 켜지 않은 메시는 비어 있다.
 //
 // 앞의 rootPageCount개 page와 tables는 메시와 함께 올라오고 나머지 page는 렌더러가 요청할 때
 // 읽는다. page의 내용은 PolytePageView로, tables는 PolyteTablesView로 읽는다.
@@ -23,10 +23,10 @@ namespace rocks {
 //
 // 스레드: 값 타입이다(동기화 없음).
 ROCKS_STRUCT()
-struct StaticMeshPolyte {
+struct MeshPolyte {
     ROCKS_GENERATED_BODY()
 
-    explicit StaticMeshPolyte(Allocator& allocator) noexcept : pages(allocator) {
+    explicit MeshPolyte(Allocator& allocator) noexcept : pages(allocator) {
     }
 
     bool IsPresent() const noexcept {
@@ -42,12 +42,14 @@ struct StaticMeshPolyte {
         counts.dependencies = dependencyCount;
         counts.parents = parentCount;
         counts.nodes = nodeCount;
+        counts.nodeBoneWords = nodeBoneWordCount;
+        counts.bones = boneCount;
         return counts;
     }
 
     // 비운다(할당기는 그대로).
     void Reset() noexcept {
-        *this = StaticMeshPolyte(pages.GetAllocator());
+        *this = MeshPolyte(pages.GetAllocator());
     }
 
     // 위치 격자의 간격은 2^-positionPrecision cm다. 큰 cluster는 이보다 거친 격자를 쓸 수 있다.
@@ -65,6 +67,10 @@ struct StaticMeshPolyte {
     ROCKS_PROPERTY() uint32 dependencyCount = 0;
     ROCKS_PROPERTY() uint32 parentCount = 0;
     ROCKS_PROPERTY() uint32 nodeCount = 0;
+    // 계층 노드의 본 목록이 차지하는 word 수다.
+    ROCKS_PROPERTY() uint32 nodeBoneWordCount = 0;
+    // 영향이 가리키는 본의 수다(renderData LOD 0 boneMap의 크기). 정적 메시는 0이다.
+    ROCKS_PROPERTY() uint32 boneCount = 0;
     // 뿌리에서 가장 깊은 잎 칸까지의 노드 수다. culling의 단계 수 상한이다.
     ROCKS_PROPERTY() uint32 hierarchyDepth = 0;
     ROCKS_PROPERTY() uint32 clusterCount = 0;

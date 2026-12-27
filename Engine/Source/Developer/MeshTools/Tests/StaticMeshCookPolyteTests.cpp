@@ -4,7 +4,7 @@
 
 #include <AssetNugget/NuggetScc.h>
 #include <PolyteData/PolytePageView.h>
-#include <Mesh/StaticMesh/StaticMeshPolyteValidation.h>
+#include <Mesh/Common/MeshPolyteValidation.h>
 #include <Platform/Memory.h>
 
 // 정적 메시 쿠킹의 Polyte 단계 시험이다(Docs/Design/Polyte 3.6절): 만드는 조건, 로드한 데이터,
@@ -119,7 +119,7 @@ TEST(StaticMeshCookPolyte_LoadsTheCookedData) {
     CHECK(out.warnings.IsEmpty() && scene.EditorUntouched());
     CHECK(scene.Edit([](StaticMesh& value) noexcept { return !value.polyte.IsPresent(); }));
 
-    const StaticMeshPolyte& polyte = mesh->polyte;
+    const MeshPolyte& polyte = mesh->polyte;
     REQUIRE(polyte.IsPresent());
     CHECK(polyte.triangleCount == SphereTriangles && polyte.sectionCount == 1);
     // 원본 UV와 만든 lightmap UV다.

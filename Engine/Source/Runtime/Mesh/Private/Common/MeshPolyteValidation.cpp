@@ -1,20 +1,20 @@
 #include <PolyteData/PolytePageView.h>
-#include <Mesh/StaticMesh/StaticMeshPolyteValidation.h>
+#include <Mesh/Common/MeshPolyteValidation.h>
 #include <Shared/PolyteLayout.h>
 
-#include "../Common/MeshRenderLodChecks.h"
+#include "MeshRenderLodChecks.h"
 
 // 쿠킹 Polyte 데이터의 로드 검증이다(Docs/Design/Polyte 3.1절).
 namespace rocks {
 namespace {
 
-namespace static_mesh_polyte_validation {
+namespace mesh_polyte_validation {
 
 Result<void> Corrupt(MeshDiagnostic* failure, uint32 page) noexcept {
     return mesh_render_checks::Corrupt(failure, MeshIssue::RenderPolyte, page, 0);
 }
 
-bool ValidFormat(const StaticMeshPolyte& polyte) noexcept {
+bool ValidFormat(const MeshPolyte& polyte) noexcept {
     using namespace polyte_layout;
     const int32 lowest = -static_cast<int32>(PolytePrecisionBias);
     const int32 highest = static_cast<int32>(PolytePrecisionMask) + lowest;
@@ -24,27 +24,30 @@ bool ValidFormat(const StaticMeshPolyte& polyte) noexcept {
            polyte.texCoordChannels <= PolyteLayoutMaxUvChannels;
 }
 
-bool ValidCounts(const StaticMeshPolyte& polyte) noexcept {
+bool ValidCounts(const MeshPolyte& polyte) noexcept {
     const PolyteTableCounts counts = polyte.TableCounts();
     return polyte.pages.Size() <= PolyteMaxPages && counts.rootPages != 0 &&
            counts.rootPages <= counts.pages && counts.nodes != 0 &&
            counts.nodes <= PolyteMaxNodes && polyte.hierarchyDepth != 0 &&
            polyte.hierarchyDepth <= counts.nodes && polyte.clusterCount >= counts.pages &&
+           (polyte.boneCount != 0 || polyte.nodeBoneWordCount == 0) &&
+           polyte.nodeBoneWordCount <= polyte_layout::PolyteNodeBonePlaceMask &&
            !polyte.tables.IsEmpty() && polyte.tables.rawBytes == counts.Words() * sizeof(uint32);
 }
 
-} // namespace static_mesh_polyte_validation
+} // namespace mesh_polyte_validation
 
 } // namespace
 
-Result<void> ValidateStaticMeshPolyte(const StaticMeshPolyte& polyte, usize sectionCount,
-                                      MeshDiagnostic* failure) noexcept {
-    using namespace static_mesh_polyte_validation;
+Result<void> ValidateMeshPolyte(const MeshPolyte& polyte, usize sectionCount, usize boneCount,
+                                MeshDiagnostic* failure) noexcept {
+    using namespace mesh_polyte_validation;
     if (!polyte.IsPresent()) {
         return Result<void>::Success();
     }
 
-    if (!ValidFormat(polyte) || !ValidCounts(polyte) || polyte.sectionCount != sectionCount) {
+    if (!ValidFormat(polyte) || !ValidCounts(polyte) || polyte.sectionCount != sectionCount ||
+        polyte.boneCount != boneCount) {
         return Corrupt(failure, MeshNoIndex);
     }
 

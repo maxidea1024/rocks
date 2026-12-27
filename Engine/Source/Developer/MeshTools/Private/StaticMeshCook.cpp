@@ -870,7 +870,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
     // 뒤 LOD가 줄이거나 Polyte가 쓸 빌드 결과다(그 밖은 빈 결과). 정점 순서를 바꾸기 전 것이라 굽기
     // LOD와 같은 결과가 나온다.
     Array<StaticMeshBuildResult> bases(allocator);
-    const bool cooksPolyte = mesh_cook::CooksStaticMeshPolyte(*context.profile, polyteSettings);
+    const bool cooksPolyte = mesh_cook::CooksMeshPolyte(*context.profile, polyteSettings);
     if (rebuild) {
         if (auto reserved = builtMesh.lods.TryReserve(inputs.Size()); !reserved) {
             return CookFail(context, AssetDiagnosticCode::None, reserved.Error());
@@ -1243,7 +1243,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
 
         mesh.cards = Move(cards);
         if (filled) {
-            filled = mesh_cook::StoreStaticMeshPolyte(polyte, bulk, mesh.polyte);
+            filled = mesh_cook::StoreMeshPolyte(polyte, bulk, mesh.polyte);
         }
 
         // 물리 쿠킹 형상(패키지 안 bulk — 로드 때 바로 쓴다, 7.1.30절 PH6e3b).

@@ -15,7 +15,7 @@
 #include <Mesh/StaticMesh/StaticMeshCookedCollision.h>
 #include <Mesh/StaticMesh/StaticMeshCards.h>
 #include <Mesh/StaticMesh/StaticMeshDistanceField.h>
-#include <Mesh/StaticMesh/StaticMeshPolyte.h>
+#include <Mesh/Common/MeshPolyte.h>
 #include <Mesh/StaticMesh/StaticMeshRenderData.h>
 #include <Mesh/StaticMesh/StaticMeshSourceLod.h>
 #include <Object/ObjectRefs.h>
@@ -147,7 +147,7 @@ public:
     ROCKS_PROPERTY() StaticMeshCards cards;
     // 작은 삼각형 묶음의 계층이다(쿠킹 처리기가 채운다 — Docs/Design/Polyte 3장). 있으면
     // renderData의 LOD 0이 대체 메시다.
-    ROCKS_PROPERTY() StaticMeshPolyte polyte;
+    ROCKS_PROPERTY() MeshPolyte polyte;
 };
 
 // Mesh 모듈 리플렉션 타입 등록은 RegisterMeshTypes(Mesh/MeshBuildSettings.h)다.

@@ -5,13 +5,13 @@
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
-#include "../Private/StaticMeshPolyteBuild.h"
+#include "../Private/MeshPolyteBuild.h"
 
 // 정적 메시 빌드 결과에서 Polyte와 대체 메시를 만드는 시험이다(Docs/Design/Polyte 3.5절).
 using namespace rocks;
 using namespace rocks::mesh_cook;
 
-namespace static_mesh_polyte_build_tests_file {
+namespace mesh_polyte_build_tests_file {
 namespace {
 
 constexpr uint32 Cells = 64;
@@ -112,11 +112,11 @@ VirtualGeometrySettings Settings() noexcept {
 
 } // namespace
 
-TEST(StaticMeshPolyteBuild_FallbackKeepsTheMeshShape) {
+TEST(MeshPolyteBuild_FallbackKeepsTheMeshShape) {
     SystemAllocator allocator;
     StaticMeshBuildResult mesh(allocator);
     REQUIRE(MakeHill(mesh));
-    StaticMeshPolyteBuild built(allocator);
+    MeshPolyteBuild built(allocator);
     REQUIRE(BuildStaticMeshPolyte(mesh, Settings(), nullptr, nullptr, built));
     CHECK(built.issue == PolyteCookIssue::None);
     CHECK(built.leafTriangles == Cells * Cells * 2);
@@ -181,7 +181,7 @@ TEST(StaticMeshPolyteBuild_FallbackKeepsTheMeshShape) {
 }
 
 // 정점 색은 sRGB byte로 저장한 것과 같은 값으로 돌아온다. 줄이지 않는 정점의 색을 본다.
-TEST(StaticMeshPolyteBuild_ColorsRoundTrip) {
+TEST(MeshPolyteBuild_ColorsRoundTrip) {
     SystemAllocator allocator;
     StaticMeshBuildResult mesh(allocator);
     REQUIRE(MakeHill(mesh, false));
@@ -190,7 +190,7 @@ TEST(StaticMeshPolyteBuild_ColorsRoundTrip) {
         color = Vec4(expected.r, expected.g, expected.b, expected.a);
     }
 
-    StaticMeshPolyteBuild built(allocator);
+    MeshPolyteBuild built(allocator);
     REQUIRE(BuildStaticMeshPolyte(mesh, Settings(), nullptr, nullptr, built));
     REQUIRE(built.reducesFallback && !built.fallback.colors.IsEmpty());
     for (const Vec4& color : built.fallback.colors) {
@@ -212,12 +212,11 @@ TEST(StaticMeshPolyteBuild_ColorsRoundTrip) {
           built.fallback.tangents.Size() == built.fallback.positions.Size());
 }
 
-TEST(StaticMeshPolyteBuild_FollowsTheSettings) {
+TEST(MeshPolyteBuild_FollowsTheSettings) {
     SystemAllocator allocator;
     StaticMeshBuildResult mesh(allocator);
     REQUIRE(MakeHill(mesh));
-    const auto build = [&](const VirtualGeometrySettings& settings,
-                           StaticMeshPolyteBuild& out) noexcept {
+    const auto build = [&](const VirtualGeometrySettings& settings, MeshPolyteBuild& out) noexcept {
         return BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, out).IsOk() &&
                out.issue == PolyteCookIssue::None;
     };
@@ -225,32 +224,32 @@ TEST(StaticMeshPolyteBuild_FollowsTheSettings) {
     // 100%와 오차 0은 줄이지 않는다.
     VirtualGeometrySettings settings = Settings();
     settings.fallbackPercentTriangles = 1.0f;
-    StaticMeshPolyteBuild whole(allocator);
+    MeshPolyteBuild whole(allocator);
     REQUIRE(build(settings, whole));
     CHECK(!whole.reducesFallback && whole.fallback.indices.IsEmpty());
     settings.fallbackTarget = VirtualGeometryFallbackTarget::RelativeError;
     settings.fallbackRelativeError = 0.0f;
-    StaticMeshPolyteBuild exact(allocator);
+    MeshPolyteBuild exact(allocator);
     REQUIRE(build(settings, exact));
     CHECK(!exact.reducesFallback);
 
     // 큰 오차를 허락하면 더 적게 남고, 자동은 상대 오차 1과 같다.
     settings.fallbackRelativeError = 1.0f;
-    StaticMeshPolyteBuild one(allocator);
+    MeshPolyteBuild one(allocator);
     REQUIRE(build(settings, one));
     settings.fallbackRelativeError = 4.0f;
-    StaticMeshPolyteBuild coarse(allocator);
+    MeshPolyteBuild coarse(allocator);
     REQUIRE(build(settings, coarse));
     REQUIRE(one.reducesFallback && coarse.reducesFallback);
     CHECK(coarse.fallback.indices.Size() < one.fallback.indices.Size());
     settings.fallbackTarget = VirtualGeometryFallbackTarget::Auto;
-    StaticMeshPolyteBuild automatic(allocator);
+    MeshPolyteBuild automatic(allocator);
     REQUIRE(build(settings, automatic));
     CHECK(SameValues(automatic.fallback.indices, one.fallback.indices));
 
     // 원본을 버리면 가장 자세한 단계가 성기다. 묶음째 버리므로 목표보다 조금 많이 남는다.
     settings.keepPercentTriangles = 0.25f;
-    StaticMeshPolyteBuild trimmed(allocator);
+    MeshPolyteBuild trimmed(allocator);
     REQUIRE(build(settings, trimmed));
     CHECK(trimmed.leafTriangles >= whole.leafTriangles / 4 &&
           trimmed.leafTriangles < whole.leafTriangles / 2);
@@ -262,7 +261,7 @@ TEST(StaticMeshPolyteBuild_FollowsTheSettings) {
     settings.tangentPrecision = 9;
     settings.normalPrecision = 10;
     settings.positionPrecision = 6;
-    StaticMeshPolyteBuild stored(allocator);
+    MeshPolyteBuild stored(allocator);
     REQUIRE(build(settings, stored));
     CHECK(stored.encoded.tangentBits == 9 && stored.encoded.normalBits == 10 &&
           stored.encoded.positionPrecision == 6);
@@ -271,17 +270,17 @@ TEST(StaticMeshPolyteBuild_FollowsTheSettings) {
     }
 }
 
-TEST(StaticMeshPolyteBuild_BytesDoNotDependOnThreads) {
+TEST(MeshPolyteBuild_BytesDoNotDependOnThreads) {
     SystemAllocator allocator;
     StaticMeshBuildResult mesh(allocator);
     REQUIRE(MakeHill(mesh));
-    StaticMeshPolyteBuild single(allocator);
+    MeshPolyteBuild single(allocator);
     REQUIRE(BuildStaticMeshPolyte(mesh, Settings(), nullptr, nullptr, single));
     WorkerScheduler scheduler(allocator);
     WorkerSchedulerConfig config;
     config.workerCount = 4;
     REQUIRE(scheduler.Start(config));
-    StaticMeshPolyteBuild threaded(allocator);
+    MeshPolyteBuild threaded(allocator);
     const bool built =
         BuildStaticMeshPolyte(mesh, Settings(), &scheduler, &allocator, threaded).IsOk();
     REQUIRE(scheduler.Shutdown());
@@ -292,11 +291,11 @@ TEST(StaticMeshPolyteBuild_BytesDoNotDependOnThreads) {
     CHECK(SameValues(single.fallback.tangents, threaded.fallback.tangents));
 }
 
-TEST(StaticMeshPolyteBuild_ReportsMeshesItCannotBuild) {
+TEST(MeshPolyteBuild_ReportsMeshesItCannotBuild) {
     SystemAllocator allocator;
     StaticMeshBuildResult empty(allocator);
     REQUIRE(empty.sections.TryPushBack(MeshBuildSection{}));
-    StaticMeshPolyteBuild built(allocator);
+    MeshPolyteBuild built(allocator);
     REQUIRE(BuildStaticMeshPolyte(empty, Settings(), nullptr, nullptr, built));
     CHECK(built.issue == PolyteCookIssue::Empty && built.encoded.pages.IsEmpty() &&
           !built.reducesFallback);
@@ -319,4 +318,4 @@ TEST(StaticMeshPolyteBuild_ReportsMeshesItCannotBuild) {
     CHECK(built.issue == PolyteCookIssue::PositionRange && !built.reducesFallback);
 }
 
-} // namespace static_mesh_polyte_build_tests_file
+} // namespace mesh_polyte_build_tests_file
