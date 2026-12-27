@@ -40,7 +40,8 @@ TEST(UiWidget_ScreenKeepsReflectedTreeAliveUntilDetached) {
         REQUIRE(tree->SetRoot(objects, panelHandle));
         auto box = objects.ResolveForWrite<PanelWidget>(access, panelHandle);
         REQUIRE(box);
-        REQUIRE(box.Value().Get().Value()->AddChild(objects, progressHandle));
+        // 막대가 화면을 채운다(Overlay의 기본은 왼쪽 위에 제 크기다).
+        REQUIRE(box.Value().Get().Value()->AddAlignedChild(objects, progressHandle, {}));
         CHECK(!box.Value().Get().Value()->AddChild(objects, progressHandle));
         CHECK(!box.Value().Get().Value()->AddChild(objects, panelHandle));
         auto root = user->TakeElement(objects);

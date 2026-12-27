@@ -91,7 +91,7 @@ bin 하나는 그리기 상태가 같은 픽셀의 묶음이다. 키는 base pas
 ### 6.2.5 쿠킹과 대체
 
 - `Polyte`는 사용자가 고르는 usage가 아니다. 프로필의 `polyte`가 켜져 있고 최종 usage에 `StaticMesh`가 있으면 쿠커가 더한다. 그래서 프로필을 켜지 않은 프로젝트의 셰이더 수는 그대로다.
-- 지형의 Polyte 조합 머티리얼(지형 16.5절)만 usage에 `Polyte`를 직접 담고 `StaticMesh`는 없다. 프로필을 끄면 쿠커가 그 `Polyte`도 뺀다. 렌더러는 `polyteShaders`를 `StaticMesh`와 따로 판정하고, 이런 머티리얼은 `RenderInstancePolyteOnly` 인스턴스만 그린다(개정 29).
+- 지형의 Polyte 조합 머티리얼(지형 16.5절)만 usage에 `Polyte`를 직접 담고 `StaticMesh`는 없다. 프로필을 끄면 쿠커가 그 `Polyte`도 뺀다. 렌더러는 `polyteShaders`를 `StaticMesh`와 따로 판정하고, 이런 머티리얼은 `RenderInstancePolyteOnly` 인스턴스만 그린다(개정 30).
 - `Polyte` 정점 입력은 GBuffer pass의 셰이더를 컴파일한다. 머티리얼이 필요로 하면 머티리얼 래스터(5.7절)와 velocity(6.1.2절) pass도 컴파일한다. 다른 메시 pass의 것은 만들지 않는다. 64비트 저장 이미지를 지원하는 형식(D3D12, Vulkan)의 불투명과 Masked 표면이다.
 - 머티리얼에 이 셰이더가 없으면(프로필을 켜기 전에 쿠킹한 에셋 등) 그 행은 대체 메시로 그린다. 틀린 그림보다 보통 메시가 낫다는 PYD23과 같은 규칙이고 Warning을 머티리얼마다 한 번 낸다.
 - 엔진 기본 머티리얼은 프로필과 상관없이 이 형식들에서 늘 `Polyte` 셰이더를 가진다. 머티리얼이 없는 섹션도 셰이딩할 수 있어야 한다. velocity 셰이더도 다른 pass처럼 늘 컴파일한다(쿠킹의 완결 검사 — 기본 머티리얼은 모든 pass의 대체라 빠지는 pass가 없어야 한다). 머티리얼 래스터, 그림자, custom depth·집기·선택 깊이 셰이더는 깊이를 정하는 머티리얼에만 있는 것이라 그 검사에서 뺀다(`ShaderTypeDomainSpecific`). 깊이를 정하지 않는 기본 머티리얼은 고정 기능 래스터가 그린다.
@@ -208,7 +208,7 @@ UE는 래스터할 때 원자 연산으로 세므로 모든 래스터 셰이더�
 
 ### 6.5.4 에디터의 보기 메뉴
 
-편집 viewport의 View Modes 메뉴(RocksStrata 37.12절 6)에서 보기 모드 여섯 아래에 Visualization 묶음을 둔다. 하위 메뉴 셋이 **Polyte Visualization**, **Radia Visualization**, **Distance Field Visualization**이고, 렌더러의 종류를 모두 라디오 항목으로 보인다(UE의 Nanite Visualization·Lumen 하위 메뉴). UE는 거리장 둘을 Show > Visualize의 show flag로 둔다. 셋 모두 화면을 덮는 그림이라 한 번에 하나만 뜻이 있으므로 여기 모은다.
+편집 viewport의 View Modes 메뉴(RocksStrata 37.12절 6)에서 보기 모드 여섯 아래에 Visualization 묶음을 둔다. 하위 메뉴 넷이 **Polyte Visualization**, **Layered Surface Visualization**, **Radia Visualization**, **Distance Field Visualization**이고, 렌더러의 종류를 모두 라디오 항목으로 보인다(UE의 Nanite Visualization·Lumen 하위 메뉴). UE는 거리장 둘을 Show > Visualize의 show flag로 둔다. 모두 화면을 덮는 그림이라 한 번에 하나만 뜻이 있으므로 여기 모은다.
 
 1. 시각화는 보기 모드 하나처럼 고른다(`EditorViewportView::SetVisualization`). 고르면 보기 모드는 Lit이 되고, 보기 모드를 고르면 시각화가 꺼진다. 원근과 직교가 따로 기억하고 저장하지 않는다.
 2. 콤보 글은 시각화의 이름이다(UE `GetViewModesSubmenuLabel`).

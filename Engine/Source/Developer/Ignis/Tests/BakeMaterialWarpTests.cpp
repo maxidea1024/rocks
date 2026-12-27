@@ -34,7 +34,8 @@ bool IsWarpOp(uint32 op) noexcept {
            op == static_cast<uint32>(IrOp::TextureSample) ||
            op == static_cast<uint32>(IrOp::TextureSize) ||
            op == static_cast<uint32>(IrOp::SubsurfaceProfile) ||
-           op == static_cast<uint32>(IrOp::ToonProfile);
+           op == static_cast<uint32>(IrOp::ToonProfile) ||
+           op == static_cast<uint32>(IrOp::SpecularProfile);
 }
 
 Span<const WarpCase> (*const Groups[])() noexcept = {

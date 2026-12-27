@@ -158,6 +158,7 @@ Result<void> AddGraphReferences(const AssetTypeHookContext& context,
             reference.role == material::MaterialAssetReferenceRole::Collection ||
             reference.role == material::MaterialAssetReferenceRole::SubsurfaceProfile ||
             reference.role == material::MaterialAssetReferenceRole::ToonProfile ||
+            reference.role == material::MaterialAssetReferenceRole::SpecularProfile ||
             reference.role == material::MaterialAssetReferenceRole::SparseVolumeTexture ||
             reference.asset == context.asset) {
             continue;

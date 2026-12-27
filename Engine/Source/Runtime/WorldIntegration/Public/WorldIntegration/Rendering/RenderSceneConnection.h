@@ -376,9 +376,14 @@ public:
         return static_cast<uint32>(toonProfiles_.Count());
     }
 
+    uint32 LiveSpecularProfiles() const noexcept {
+        return static_cast<uint32>(specularProfiles_.Count());
+    }
+
     // profile 사용자 수다(머티리얼 칸·override 수의 합 — 없으면 0).
     uint32 SubsurfaceProfileUsers(AssetId profile) const noexcept;
     uint32 ToonProfileUsers(AssetId profile) const noexcept;
+    uint32 SpecularProfileUsers(AssetId profile) const noexcept;
 
     // 바꿀 새 판이 있는가다. 월드가 없어도 참이면 프레임을 만들어야 새 판이 보인다(텍스처
     // 편집기처럼 장면 없이 보는 창).
@@ -449,6 +454,7 @@ private:
     using ProfileTable = HashMap<AssetId, ProfileShared<Value>, AssetIdHash>;
     using SubsurfaceProfileTable = ProfileTable<material::SubsurfaceProfileSettings>;
     using ToonProfileTable = ProfileTable<SharedPtr<ToonProfileRenderData>>;
+    using SpecularProfileTable = ProfileTable<SharedPtr<SpecularProfileRenderData>>;
 
     // 머티리얼이 사용자를 잡은 한 종류의 profile이다(잡을 때 기록 — 놓을 때 캐시 항목을 다시 읽지
     // 않는다).
@@ -464,17 +470,18 @@ private:
 
     struct MaterialProfiles {
         explicit MaterialProfiles(Allocator& allocator) noexcept
-            : subsurface(allocator), toon(allocator) {
+            : subsurface(allocator), toon(allocator), specular(allocator) {
         }
 
         ProfileUse subsurface;
         ProfileUse toon;
+        ProfileUse specular;
     };
 
     // 머티리얼 하나에 실은 렌더러 id 목록이다.
     struct MaterialIds {
         explicit MaterialIds(Allocator& allocator) noexcept
-            : subsurfaceProfiles(allocator), toonProfiles(allocator),
+            : subsurfaceProfiles(allocator), toonProfiles(allocator), specularProfiles(allocator),
               sparseVolumeTextures(allocator) {
         }
 
@@ -482,6 +489,8 @@ private:
         render::RenderSubsurfaceProfileId subsurfaceProfileOverride;
         Array<render::RenderToonProfileId> toonProfiles;
         render::RenderToonProfileId toonProfileOverride;
+        Array<render::RenderSpecularProfileId> specularProfiles;
+        render::RenderSpecularProfileId specularProfileOverride;
         Array<render::RenderSparseVolumeTextureId> sparseVolumeTextures;
     };
 
@@ -504,6 +513,7 @@ private:
         // 놓을 자원 없음 — 렌더러 제거와 id index 재사용만이다.
         SubsurfaceProfile,
         ToonProfile,
+        SpecularProfile,
         // 메시와 같다(렌더러 제거 → 마커 → 자원 Release).
         SparseVolumeTexture,
         // 메시와 같다. 텍스처 셋을 함께 놓는다.
@@ -602,9 +612,9 @@ private:
                          const ProfileUse& record) noexcept;
     template <class Value>
     void UnuseProfile(ProfileTable<Value>& table, RetiringKind kind, AssetId profile) noexcept;
-    // 텍스처의 새 판을 받은 material의 toon 패턴을 그 profile의 보내는 값에 옮긴다(나머지 값은
+    // 텍스처의 새 판을 받은 material의 profile 텍스처를 그 profile의 보내는 값에 옮긴다(나머지 값은
     // 그대로 — 다른 머티리얼이 먼저 가져온 새 값을 옛 값으로 덮지 않는다).
-    void RefreshToonPatterns(AssetId material) noexcept;
+    void RefreshProfileTextures(AssetId material) noexcept;
     // 머티리얼 추가 desc 복사본의 텍스처 테이블을 arena로 옮긴다.
     static Result<void> CopyTextures(FrameArena& arena, render::RenderMaterialDesc& desc) noexcept;
     // 기록한 profile의 연결 id 테이블(arena)과 override id다(기록이 null이면 비어 있다).
@@ -694,6 +704,7 @@ private:
     HashMap<AssetId, Shared, AssetIdHash> textures_;
     SubsurfaceProfileTable subsurfaceProfiles_;
     ToonProfileTable toonProfiles_;
+    SpecularProfileTable specularProfiles_;
     HashMap<AssetId, Shared, AssetIdHash> sparseVolumeTextures_;
     HashMap<RenderLightmapAtlasKey, Shared, RenderLightmapAtlasKeyHash> lightmapAtlases_;
     // 머티리얼 → 사용자를 잡은 profile 목록이다.
@@ -706,6 +717,7 @@ private:
     SlotPool materialSlots_;
     SlotPool subsurfaceProfileSlots_;
     SlotPool toonProfileSlots_;
+    SlotPool specularProfileSlots_;
     SlotPool sparseVolumeTextureSlots_;
     SlotPool lightmapAtlasSlots_;
     Array<Retiring> releases_;

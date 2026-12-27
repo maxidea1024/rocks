@@ -28,6 +28,9 @@ inline constexpr shader::ShaderTypeDesc TranslucencyMarkComputeDesc = MakeTransl
     RadiaTranslucencyMarkComputeType, "/Engine/Private/Radia/RadiaTranslucencyMark.rsf");
 inline constexpr shader::ShaderTypeDesc TranslucencyTraceComputeDesc = MakeTranslucencyType(
     RadiaTranslucencyTraceComputeType, "/Engine/Private/Radia/RadiaTranslucencyTrace.rsf");
+inline constexpr shader::ShaderTypeDesc TranslucencyRayTraceComputeDesc =
+    MakeRayType(RadiaTranslucencyRayTraceComputeType,
+                "/Engine/Private/Radia/RadiaTranslucencyRayTrace.rsf", TranslucencyLayouts);
 inline constexpr shader::ShaderTypeDesc TranslucencyFilterComputeDesc = MakeTranslucencyType(
     RadiaTranslucencyFilterComputeType, "/Engine/Private/Radia/RadiaTranslucencyFilter.rsf");
 inline constexpr shader::ShaderTypeDesc TranslucencyTemporalComputeDesc = MakeTranslucencyType(

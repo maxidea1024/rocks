@@ -143,7 +143,10 @@
 //                                  프레임 R의 K 프레임 뒤에 찍고 R + K + 1에서 끝낸다. World
 //                                  시간·카메라 경로·view의 프레임 번호를 R부터 센다
 //                                  (Docs/Design/Renderer 29.9절 — --window·--capture·--frames가
-//                                  있어야 하고 --frames는 상한이다). --hud는 사용자가 주지 않았으면
+//                                  있어야 하고 --frames는 상한이다).
+//                                  --streaming-cells는 그 프레임 R 뒤에 스트리밍 셀을 모두 내리거나
+//                                  (unloaded) 내렸다가 다시 올리고(reloaded) 그때부터 K를 센다
+//                                  (Docs/Design/Ignis 14.17.9절). --hud는 사용자가 주지 않았으면
 //                                  --set=Game.InputIcons.iconSets=에 견본 아이콘 자료 둘을 넣는다
 //                                  --level=<경로>[?옵션]은 기본 맵 대신 레벨 패키지를 연다
 //                                  (Docs/Design/Terrain 9.7.7절). 콘텐츠는 --set=
@@ -216,8 +219,8 @@ int Usage() noexcept {
             "[--preview-mesh <asset-id>] "
             "[--preview-placement x y z pitch yaw roll scale] "
             "[--capture <png> [--capture-frame N | --capture-after-supply K | "
-            "--capture-after-hud-ready K | --capture-after-scene-ready K | "
-            "--capture-after-terrain-ready K]] "
+            "--capture-after-hud-ready K | --capture-after-scene-ready K "
+            "[--streaming-cells unloaded|reloaded] | --capture-after-terrain-ready K]] "
             "[--export-sparks-dictionary <path>] "
             "[--camera-path rotate|fast|cut|cut-reference] "
             "[--showcase materials [--showcase-tour | --showcase-focus <name> "
@@ -309,6 +312,21 @@ bool ParseFrames(StringView text, rocks::uint64& frames) noexcept {
 
     frames = value;
     return value != 0;
+}
+
+// `unloaded`나 `reloaded`를 읽는다.
+bool ParseStreamingCells(StringView text, sandbox::StreamingCellsView& view) noexcept {
+    if (Is(text, "unloaded")) {
+        view = sandbox::StreamingCellsView::Unloaded;
+        return true;
+    }
+
+    if (Is(text, "reloaded")) {
+        view = sandbox::StreamingCellsView::Reloaded;
+        return true;
+    }
+
+    return false;
 }
 
 // `<W>x<H>`를 읽는다(변마다 MinWindowExtent–MaxWindowExtent).
@@ -642,6 +660,9 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         } else if (Is(argument, "--capture-after-scene-ready") && hasValue &&
                    ParseFrames(arguments[index + 1], options.captureAfterSceneReady)) {
             ++index;
+        } else if (Is(argument, "--streaming-cells") && hasValue &&
+                   ParseStreamingCells(arguments[index + 1], options.streamingCells)) {
+            ++index;
         } else if (Is(argument, "--config") && hasValue) {
             options.configPath = arguments[++index].Data();
         } else if (Is(argument, "--trace-file") && hasValue) {
@@ -849,6 +870,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         (!options.window || !options.render || options.hudOnly || options.capturePath == nullptr ||
          options.captureFrame != 0 || options.captureAfterSupply != 0 ||
          options.captureAfterHudReady != 0 || !framesGiven)) {
+        return Usage();
+    }
+
+    // 셀을 내리고 올리는 화면은 장면 준비 캡처가 찍는다(Docs/Design/Ignis 14.17.9절).
+    if (options.streamingCells != sandbox::StreamingCellsView::None &&
+        options.captureAfterSceneReady == 0) {
         return Usage();
     }
 

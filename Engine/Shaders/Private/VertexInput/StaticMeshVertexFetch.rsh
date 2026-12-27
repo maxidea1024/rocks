@@ -20,6 +20,7 @@
 //                              instance 번호는 GPU Scene 행 그대로다. 스플라인 메시의 행이면 곡선을 따라
 //                              휜다(56.10.4절).
 //   STATIC_MESH_SPLINE         1이면 위치와 기저를 곡선을 따라 휜다(SplineMesh — 56.5절).
+//   VERTEX_INPUT_DIRECT_INSTANCE  1이면 CS가 정점과 GPU Scene 행을 넣는다(RayTracing/RayVertexDeform.rsf).
 #pragma once
 
 #ifndef STATIC_MESH_SKINNED
@@ -48,6 +49,10 @@
 
 #ifndef STATIC_MESH_SPLINE
 #define STATIC_MESH_SPLINE 0
+#endif
+
+#ifndef VERTEX_INPUT_DIRECT_INSTANCE
+#define VERTEX_INPUT_DIRECT_INSTANCE 0
 #endif
 
 #if STATIC_MESH_SPLINE && STATIC_MESH_SKINNED
@@ -150,7 +155,7 @@ bool StaticMeshBends(GpuSceneInstance instance) {
 // 그리기 instance의 GPU Scene 행이다(Renderer 45.2.9절 — 정점 입력 계약: 메시는 instance 번호 목록,
 // 지형은 레코드에서 읽는다).
 uint GetVertexInputInstanceIndex(uint instanceId) {
-#if STATIC_MESH_POLYTE
+#if STATIC_MESH_POLYTE || VERTEX_INPUT_DIRECT_INSTANCE
     return instanceId;
 #else
     return GpuSceneInstanceIndex(instanceId);

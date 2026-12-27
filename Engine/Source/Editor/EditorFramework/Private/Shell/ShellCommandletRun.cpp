@@ -7,6 +7,7 @@
 #include "ShellPlugins.h"
 #include "ShellSparksEditScripts.h"
 #include "ShellTags.h"
+#include "ShellTryoutSparks.h"
 #include "../Rendering/EditorLaneProcessor.h"
 #include "../Rendering/ShellDevice.h"
 #include "../Rendering/ShellRenderLane.h"
@@ -156,9 +157,13 @@ Result<int32> RunShellCommandlet(const ShellCommandletArgs& args, CommandletOutp
                      .worldServices = &worldServices,
                      .tags = tags.Dictionary()}));
     assets.Session().SetPackageCloser(&levels);
+    // Sparks 클래스가 든 에셋과 레벨은 편집 화면과 같은 프로그램으로 쿠킹하고 연다.
+    const ShellTryoutScripts scripts{.projectDirectory = args.projectDirectory,
+                                     .projectName = args.projectName,
+                                     .configuration = args.buildConfiguration};
     // 장면 연결은 레벨이 열리기 전에 선다(37.13절 1).
     if (needsScene) {
-        assetSource->Start(args.settings, args.graphicsBackend);
+        assetSource->Start(args.settings, args.graphicsBackend, plugins.Set(), scripts);
         sceneConnection->Start(*assetSource, levels);
         if (!sceneConnection->IsRunning()) {
             Log::Error(LogEditorFramework,
@@ -184,16 +189,10 @@ Result<int32> RunShellCommandlet(const ShellCommandletArgs& args, CommandletOutp
         }
     };
     // 장면 연결이 없으면 AssetManager도 없다. 프로그램은 링크되고, 실행 중 로드만 실패한다.
-    sparks.Start({.projectDirectory = args.projectDirectory,
-                  .projectName = args.projectName,
-                  .configuration = args.buildConfiguration},
-                 assets.Session().Layout(), plugins.Set(),
+    sparks.Start(scripts, assets.Session().Layout(), plugins.Set(),
                  {.manager = sceneConnection ? sceneConnection->Manager() : nullptr,
                   .lookup = &sparksAssets},
-                 {.hooks = &assets.Hooks(),
-                  .types = &assets.Types(),
-                  .tags = tags.Dictionary(),
-                  .settings = args.settings});
+                 {.types = &assets.Types(), .tags = tags.Dictionary(), .settings = args.settings});
     ROCKS_ON_SCOPE_EXIT {
         sparks.BeginShutdown();
         if (auto closed = levels.Close(true); !closed) {

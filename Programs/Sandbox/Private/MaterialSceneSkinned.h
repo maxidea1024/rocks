@@ -133,7 +133,7 @@ struct SkinnedSceneReadback {
     explicit SkinnedSceneReadback(rocks::Allocator& allocator) noexcept
         : forwardColor(allocator), deferredColor(allocator), forwardDepth(allocator),
           deferredDepth(allocator), gbufferA(allocator), forwardVelocity(allocator),
-          deferredVelocity(allocator) {
+          deferredVelocity(allocator), rays(allocator), raySurface(allocator) {
     }
 
     bool present = false;
@@ -145,6 +145,12 @@ struct SkinnedSceneReadback {
     rocks::Array<rocks::uint8> gbufferA;
     rocks::Array<rocks::uint8> forwardVelocity;
     rocks::Array<rocks::uint8> deferredVelocity;
+    // 광선 추적 장면의 법선 화면(RGBA16Float)이다. 장치가 광선을 쏘지 못하면 비어 있다.
+    rocks::Array<rocks::uint8> rays;
+    // 히트에서 평가한 셰이딩 법선의 화면(RGBA16Float)이다. 히트의 셰이더가 없으면 비어 있다.
+    rocks::Array<rocks::uint8> raySurface;
+    // 그 프레임에 정점을 다시 써서 갱신한 BLAS 수다.
+    rocks::uint32 updatedGeometries = 0;
     rocks::render::RenderView forwardView;
     rocks::render::RenderView deferredView;
 };

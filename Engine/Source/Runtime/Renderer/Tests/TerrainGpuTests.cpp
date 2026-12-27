@@ -366,7 +366,7 @@ TEST(Renderer_TerrainHeightmapUnbindClearsSlots) {
     slots.textures[1] = PixelTexture;
     slots.samplers[1] = PixelSampler;
     const usize before = device.Calls().Size();
-    render::UnbindTerrainHeightmap(commands, slots);
+    render::UnbindTerrainHeightmap(commands, slots, false);
     using Op = RecordingDevice::Op;
     uint32 clears = 0;
     uint32 samplers = 0;
@@ -390,6 +390,16 @@ TEST(Renderer_TerrainHeightmapUnbindClearsSlots) {
     CHECK(clears == 2 && clearedVertex && clearedPixel);
     CHECK(samplers == 1 && sampler);
     CHECK(device.SamplerDescAt(pixel, PixelSampler).filter == graphics::SamplerDesc{}.filter);
+
+    // compute pass(광선 추적 장면의 정점 쓰기)는 자리 0을 compute 단계에서 푼다.
+    slots = render::TerrainBindingSlots{};
+    slots.textures[0] = VertexTexture;
+    const usize first = device.Calls().Size();
+    render::UnbindTerrainHeightmap(commands, slots, true);
+    REQUIRE(device.Calls().Size() == first + 1);
+    CHECK(device.Calls()[first].op == Op::ClearTexture);
+    CHECK(device.Calls()[first].value ==
+          RecordingDevice::ResourceValue(graphics::ShaderStage::Compute, VertexTexture, 0));
 }
 
 // TNR1b3b2(45.2.10절): 기록 실패는 행·단계마다 이어지는 동안 한 번만 알리고, 한 프레임 쉬면 다시

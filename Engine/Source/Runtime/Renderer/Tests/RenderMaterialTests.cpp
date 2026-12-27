@@ -1187,6 +1187,22 @@ TEST(RenderMaterial_ViewDecalList) {
     REQUIRE(
         render::SortStageDecals(list.View(), render::DecalRenderStage::AmbientOcclusion, order));
     CHECK(order.IsEmpty());
+
+    // 광선은 카메라 뒤도 본다(Docs/Design/RayScene 10.15.2절). 거르지 않으면 5가 더해지고 차례의
+    // 규칙은 같다.
+    REQUIRE(render::BuildViewDecals(decals, bench.materials, view.Value(),
+                                    render::DecalPath::DBuffer, false, list, skipped,
+                                    render::DecalCulling::None));
+    REQUIRE(list.Size() == 4 && skipped.Size() == 4);
+    CHECK(list[2].id.slot.index == 5 && list[3].id.slot.index == 7);
+    constexpr uint8 Seen = render::DecalStageBit(render::DecalRenderStage::BeforeBasePass) |
+                           render::DecalStageBit(render::DecalRenderStage::Emissive);
+    REQUIRE(render::SortDecals(list.View(), Seen, order));
+    REQUIRE(order.Size() == 4);
+    CHECK(order[0] == 2 && order[1] == 1 && order[2] == 3 && order[3] == 0);
+    REQUIRE(render::SortDecals(
+        list.View(), render::DecalStageBit(render::DecalRenderStage::AmbientOcclusion), order));
+    CHECK(order.IsEmpty());
 }
 
 // 시험 12: 엔진 기본 머티리얼 — 머티리얼 없음·Skip section의 항목이 기본 머티리얼 id를 쓰고, 정하기

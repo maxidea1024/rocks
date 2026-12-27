@@ -44,14 +44,39 @@ struct GatherPhase {
     RadiaGatherSceneStep step;
 };
 
+// 광선 추적 GI로 그리는 프레임이다. Radia의 광선 추적은 꺼서 스위치를 보지 않는 것도 확인한다.
+constexpr RadiaGatherSceneStep RayTracedStep(RadiaGatherCheck check, uint32 bounces) noexcept {
+    RadiaGatherSceneStep step;
+    step.check = check;
+    step.screenTraces = false;
+    step.worldProbes = false;
+    step.rayTracing = false;
+    step.rayTracedBounces = bounces;
+    return step;
+}
+
 constexpr GatherPhase GatherPhases[] = {
+    // Radia의 장면이 없을 때 그려야 하므로 맨 앞이다.
+    {GatherWarmupFrames, RayTracedStep(RadiaGatherCheck::RayTracedGi, 8)},
+    {GatherSettleFrames, RayTracedStep(RadiaGatherCheck::RayTracedGiSingle, 1)},
     {GatherRelightFrames, {RadiaGatherCheck::Bounce, true, false, false, true}},
     {GatherSettleFrames, {RadiaGatherCheck::NoScreenTraces, false, false, false, true}},
+    {GatherSettleFrames,
+     {RadiaGatherCheck::DistanceFields, false, false, false, true, true, false, 0, false,
+      RadiaTranslucencyCase::None, false}},
+    // world probe도 새 방식으로 다시 추적하기를 기다린다.
+    {GatherRelightFrames, {RadiaGatherCheck::HitLighting, false, false, false, true}},
     {GatherSettleFrames, {RadiaGatherCheck::NoWorldProbes, false, false, false, true, false}},
     {GatherSettleFrames, {RadiaGatherCheck::Occlusion, true, false, false, true, true, true}},
+    {GatherSettleFrames,
+     {RadiaGatherCheck::RayOcclusion, true, false, false, true, true, true, 0, false,
+      RadiaTranslucencyCase::None, true, true}},
     {GatherSettleFrames, {RadiaGatherCheck::Reflection, true, false, false, true, true, false, 1}},
     {GatherSettleFrames,
      {RadiaGatherCheck::ReflectionHalf, true, false, false, true, true, false, 2}},
+    {GatherSettleFrames,
+     {RadiaGatherCheck::DistanceFields, true, false, false, true, true, false, 1, false,
+      RadiaTranslucencyCase::None, false}},
     // 장면 색의 차이를 견주므로 표면의 빛이 화면을 따라 바뀌지 않게 화면 추적을 끈다.
     {GatherSettleFrames,
      {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
@@ -110,6 +135,9 @@ constexpr uint32 GatherWrongShare = 10;
 constexpr uint32 GatherWorldProbeWrongShare = 4;
 // 화면 추적과 world probe는 결과를 조금만 바꾼다.
 constexpr double GatherSameTolerance = 0.2;
+// 한 번 튕긴 빛은 여러 번 튕긴 빛보다 어둡지만 대부분을 차지한다.
+constexpr double GatherSingleMaximum = 0.95;
+constexpr double GatherSingleMinimum = 0.3;
 // 장면 색은 half 세 번과 곱셈의 오차 안에서 같다.
 constexpr double GatherComposeTolerance = 0.02;
 constexpr double GatherComposeFloor = 0.02;
@@ -126,14 +154,24 @@ usize PixelCount() noexcept {
 
 const char* CheckName(RadiaGatherCheck check) noexcept {
     switch (check) {
+    case RadiaGatherCheck::RayTracedGi:
+        return "ray traced global illumination";
+    case RadiaGatherCheck::RayTracedGiSingle:
+        return "ray traced global illumination, one bounce";
     case RadiaGatherCheck::Bounce:
         return "bounced light";
     case RadiaGatherCheck::NoScreenTraces:
         return "no screen traces";
+    case RadiaGatherCheck::DistanceFields:
+        return "traced through distance fields";
+    case RadiaGatherCheck::HitLighting:
+        return "materials lit at ray hits";
     case RadiaGatherCheck::NoWorldProbes:
         return "no world probes";
     case RadiaGatherCheck::Occlusion:
         return "short range occlusion";
+    case RadiaGatherCheck::RayOcclusion:
+        return "short range occlusion, traced with rays";
     case RadiaGatherCheck::Reflection:
         return "traced reflections";
     case RadiaGatherCheck::ReflectionHalf:
@@ -282,6 +320,15 @@ struct GatherFrameCounts {
     uint32 full = 0;
 };
 
+// 이 장치가 그리는 단계인가다.
+bool DrawsPhase(const GatherPhase& phase, const RadiaGatherSceneRays& rays) noexcept {
+    if (phase.step.check == RadiaGatherCheck::HitLighting || phase.step.rayTracedBounces > 0) {
+        return rays.traces && rays.shadesHits;
+    }
+
+    return rays.traces || (phase.step.rayTracing && !phase.step.rayOcclusion);
+}
+
 // 표면 화소마다의 누적된 프레임 수를 센다.
 GatherFrameCounts CountFrames(const render::ViewDesc& view, const Array<uint8>& gather) noexcept {
     const RadiaCameraRays rays(view, RadiaGatherSceneSize);
@@ -327,6 +374,22 @@ void CheckSameBrightness(const Array<uint8>& traced, const Array<uint8>& plain, 
           "scene RG the setting keeps the brightness of the indirect light");
 }
 
+// 한 번 튕긴 간접광의 평균을 여덟 번 튕긴 것과 견준다.
+void CheckSingleBounce(const Array<uint8>& many, const Array<uint8>& single,
+                       RadiaGatherSceneCheckFn check) noexcept {
+    double manySum = 0.0;
+    double singleSum = 0.0;
+    for (usize index = 0; index < PixelCount(); ++index) {
+        manySum += PixelColor(many, index).MaxComponent();
+        singleSum += PixelColor(single, index).MaxComponent();
+    }
+
+    const double share = singleSum / math::Max(manySum, 1.0e-6);
+    printf("        one bounce has %.3f of the light of eight\n", share);
+    check(manySum > 0.0 && share < GatherSingleMaximum && share > GatherSingleMinimum,
+          "scene RG fewer bounces make the indirect light darker");
+}
+
 // 불이 꺼진 방에는 자체발광의 빛만 남는다.
 void CheckDarkness(const RadiaGatherSceneState& state, const Array<uint8>& gather,
                    RadiaGatherSceneCheckFn check) noexcept {
@@ -363,19 +426,25 @@ bool IsBackfaceEmpty(const Array<uint8>& gather) noexcept {
 
 } // namespace
 
-uint32 RadiaGatherSceneFrames() noexcept {
+uint32 RadiaGatherSceneFrames(const RadiaGatherSceneRays& rays) noexcept {
     uint32 frames = 0;
     for (const GatherPhase& phase : GatherPhases) {
-        frames += phase.wait + 1;
+        frames += DrawsPhase(phase, rays) ? phase.wait + 1 : 0u;
     }
 
     return frames;
 }
 
-RadiaGatherSceneStep RadiaGatherSceneStepOf(uint32 frame) noexcept {
+RadiaGatherSceneStep RadiaGatherSceneStepOf(uint32 frame,
+                                            const RadiaGatherSceneRays& rays) noexcept {
     for (const GatherPhase& phase : GatherPhases) {
+        if (!DrawsPhase(phase, rays)) {
+            continue;
+        }
+
         if (frame <= phase.wait) {
             RadiaGatherSceneStep step = phase.step;
+            step.hitLighting = step.check == RadiaGatherCheck::HitLighting;
             step.check = frame == phase.wait ? step.check : RadiaGatherCheck::None;
             if (RadiaTranslucencyAverages(step.translucency) &&
                 frame + GatherAveragedFrames > phase.wait) {
@@ -399,7 +468,13 @@ render::ViewDesc MakeRadiaGatherSceneView(const RadiaGatherSceneStep& step,
                                           render::RenderPath path) noexcept {
     render::ViewDesc view = radia_test::MakeRadiaSceneView(RadiaGatherSceneSize);
     view.renderPath = path;
-    view.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::Radia;
+    view.post.dynamicGlobalIlluminationMethod = step.rayTracedBounces > 0
+                                                    ? render::DynamicGiMethod::RayTraced
+                                                    : render::DynamicGiMethod::Radia;
+    if (step.rayTracedBounces > 0) {
+        view.post.rayTracedGiMaxBounces = step.rayTracedBounces;
+    }
+
     view.post.radia.finalGatherScreenTraces = step.screenTraces;
     if (step.reflection > 0) {
         view.post.reflectionMethod = render::ReflectionMethod::Radia;
@@ -443,6 +518,12 @@ render::RendererSystemSettings RadiaGatherSceneSettings(const RadiaGatherSceneSt
     settings.radia.worldProbe.gridResolution = 40;
     settings.radia.occlusion.enabled = step.occlusion;
     settings.radia.reflection.downsample = math::Max(step.reflection, 1u);
+    settings.radia.rayTracing.enabled = step.rayTracing;
+    settings.radia.rayTracing.shortRangeOcclusion = step.rayOcclusion;
+    settings.radia.rayTracing.lighting = step.hitLighting ? render::RadiaRayLighting::HitLighting
+                                                          : render::RadiaRayLighting::SurfaceCache;
+    // 마지막 섞기는 이력에 담기지 않는다. 합성을 보는 그림에서는 끈다.
+    settings.rayTracedGi.filter = step.check != RadiaGatherCheck::RayTracedGiSingle;
     SetRadiaTranslucencySettings(step.translucency, settings.radia.translucency);
     settings.heterogeneousVolume = RadiaSmokeSettings(step.translucency);
     return settings;
@@ -522,7 +603,7 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
         return;
     }
 
-    if (step.check == RadiaGatherCheck::Occlusion) {
+    if (step.check == RadiaGatherCheck::Occlusion || step.check == RadiaGatherCheck::RayOcclusion) {
         CheckRadiaOcclusion(view, RadiaGatherSceneSettings(step).radia, gather, check);
         CheckComposition(view, images, true, check);
         return;
@@ -549,6 +630,12 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
     }
 
     check(counts.full * 100 >= counts.surface * 95, "scene RG a still view fills its history");
+    if (step.check == RadiaGatherCheck::RayTracedGiSingle) {
+        CheckSingleBounce(state.rayTraced, gather, check);
+        CheckComposition(view, images, false, check);
+        return;
+    }
+
     CheckAgainstPaths(step, view, gather, check);
     if (path == render::RenderPath::Deferred &&
         (step.check == RadiaGatherCheck::NoWorldProbes || step.check == RadiaGatherCheck::Sky)) {
@@ -558,9 +645,15 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
     if (step.check == RadiaGatherCheck::Bounce) {
         CheckComposition(view, images, false, check);
         check(CopyImage(gather, state.bounce), "scene RG keeps the first image");
+    } else if (step.check == RadiaGatherCheck::RayTracedGi) {
+        check(CopyImage(gather, state.rayTraced), "scene RG keeps the ray traced image");
     } else if (step.check == RadiaGatherCheck::NoScreenTraces) {
         CheckSameBrightness(state.bounce, gather, "screen traces", check);
         check(CopyImage(gather, state.bounce), "scene RG keeps the image without screen traces");
+    } else if (step.check == RadiaGatherCheck::DistanceFields) {
+        CheckSameBrightness(state.bounce, gather, "distance fields", check);
+    } else if (step.check == RadiaGatherCheck::HitLighting) {
+        CheckSameBrightness(state.bounce, gather, "materials lit at ray hits", check);
     } else if (step.check == RadiaGatherCheck::NoWorldProbes) {
         CheckSameBrightness(state.bounce, gather, "world probes", check);
     }

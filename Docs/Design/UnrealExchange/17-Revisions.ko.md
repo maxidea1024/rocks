@@ -78,6 +78,7 @@
 - 개정 80(2026-12-24): 물리 에셋(22장 — UX12a·b·c). `PhysicsAsset`이 범위 안이 된다. 덤프에 없는 충돌 끔 쌍과 constraint 기본 프로필을 `data`에 싣고, 형상 읽기를 정적 메시와 함께 쓰며, 스킨 메시·천의 참조를 잇는다. 묶음에 없는 물리 에셋은 비워 두고 경고만 낸다. golden은 `GoldenCloth`를 다시 만들고 `Golden`에서는 물리 에셋 파일 하나만 바꾼다.
 - 개정 81(2026-12-24): 천의 `PhysicalMeshData.VertexColors`를 `ClothSimMesh::colors`로 읽음(20.2절 2번 — 메시 편집기 15.3절). 수가 정점 수와 다르거나 칸이 0–255 밖이면 `CorruptBundle`. UE exporter와 묶음 형식은 그대로.
 - 개정 82(2026-12-25): 스킨 메시의 커브 정보(메시 편집기 17.11절 MX9g3). 메시의 `UAnimCurveMetaData`를 `data.curves`로 내보내고 `SkeletalMeshImportSpec::curves`로 옮긴다(6.3절 3번, 6.4절 2번). `AssetUserData`는 스켈레톤처럼 코드가 본다. `data.curves`가 없는 앞 판 묶음에 커브 메타데이터가 있으면 경고로 알린다. 스켈레톤과 스킨 메시의 `AssetUserDataEditorOnly`도 같은 규칙으로 본다.
-- 개정 83(2026-12-25): 지형 grass 종류(23장 — UX13a·b, 지형 TN11f). `LandscapeGrassType`이 범위 안이 된다. 밀도와 거리의 두 필드 가운데 UE가 쓰는 쪽을 `data.usesQualityLevels`로 싣는다. 설정 번역에 `PerQualityFloat`와 자리를 지키는 `ReferenceSlots`를 더하고, 공용 resolver가 Soft 참조를 받는다. 비워 둘 수 있는 대상의 판정은 참조하는 쪽도 본다(grass 종류의 메시). 문법 검사만 했고 빌드·golden·UE 자기 시험은 다음 묶음이다.
-- 개정 84(2026-12-25): grass 종류(23.2절 5번) 리뷰 반영. UE처럼 0과 음수 배율을 받는다. 시험의 기대값을 UE 규칙에 맞게 고쳤다. 문법 검사만 했다.
-- 개정 85(2026-12-25): 지형 grass 출력 노드의 `GrassType` 참조를 `TerrainGrassInput::grassType`으로 옮긴다(8.7절 15번 — 지형 TN11a). `ULandscapeGrassType` 추출과 임포터는 지형 TN11f다. 합치기 전에는 이 브랜치의 개정 66이었다.
+- 개정 83(2026-12-26): Substrate 프로젝트의 `BLEND_TranslucentColoredTransmittance`를 같은 값으로 옮긴다(8.8절 3번). 렌더러가 색 투과를 그리게 되어 경고를 지웠다. 머티리얼과 인스턴스 임포터 버전을 올렸다.
+- 개정 84(2026-12-25): 지형 grass 종류(23장 — UX13a·b, 지형 TN11f). `LandscapeGrassType`이 범위 안이 된다. 밀도와 거리의 두 필드 가운데 UE가 쓰는 쪽을 `data.usesQualityLevels`로 싣는다. 설정 번역에 `PerQualityFloat`와 자리를 지키는 `ReferenceSlots`를 더하고, 공용 resolver가 Soft 참조를 받는다. 비워 둘 수 있는 대상의 판정은 참조하는 쪽도 본다(grass 종류의 메시). 문법 검사만 했고 빌드·golden·UE 자기 시험은 다음 묶음이다.
+- 개정 85(2026-12-25): grass 종류(23.2절 5번) 리뷰 반영. UE처럼 0과 음수 배율을 받는다. 시험의 기대값을 UE 규칙에 맞게 고쳤다. 문법 검사만 했다.
+- 개정 86(2026-12-25): 지형 grass 출력 노드의 `GrassType` 참조를 `TerrainGrassInput::grassType`으로 옮긴다(8.7절 15번 — 지형 TN11a). `ULandscapeGrassType` 추출과 임포터는 지형 TN11f다. 합치기 전에는 이 브랜치의 개정 66이었다.

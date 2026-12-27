@@ -1000,7 +1000,7 @@ TEST(VoxelConeTracing_LoweringOrder) {
     post.dynamicGlobalIlluminationMethod = DynamicGiMethod::RayTraced;
     resolved = render::ResolveIndirectLightingMethods(post, render::RenderPath::Deferred, caps);
     CHECK(resolved.gi == DynamicGiMethod::VoxelConeTracing &&
-          resolved.giLowering == IndirectLightingLowering::NoRayScene);
+          resolved.giLowering == IndirectLightingLowering::NotImplemented);
     post.dynamicGlobalIlluminationMethod = DynamicGiMethod::VoxelConeTracing;
     resolved = render::ResolveIndirectLightingMethods(post, render::RenderPath::Deferred, caps);
     CHECK(resolved.gi == DynamicGiMethod::VoxelConeTracing &&

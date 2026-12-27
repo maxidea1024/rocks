@@ -464,8 +464,9 @@ Result<bool> RendererGpu::PostMaterialPasses::AddMaterialPass(
             continue;
         }
 
-        auto texture = ImportTextureOnce(*context_.device, *context_.handles, graph,
-                                         *context_.importedTextures, material->textures[index]);
+        auto texture = gpu.ImportMaterialTexture(*context_.device, *context_.handles, graph,
+                                                 *context_.importedTextures, *material, index,
+                                                 material->textures[index]);
         recorded = texture.IsOk();
         if (!recorded) {
             break;

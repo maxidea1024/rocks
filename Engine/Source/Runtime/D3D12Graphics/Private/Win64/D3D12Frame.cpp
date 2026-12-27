@@ -563,7 +563,11 @@ void D3D12Device::SetBufferView(uint32 slot, BufferViewHandle handle) noexcept {
 
     // 그래픽 단계에는 UAV가 없으므로 ReadWrite view와 stale handle은 slot을 비운다.
     const BufferViewRecord* view = bufferViews_.Find(handle.slot);
-    const bool readable = view != nullptr && view->access == ViewAccess::Read;
+    // 셰이더는 TLAS만 추적한다.
+    const bool traceable =
+        view != nullptr && (view->kind != BufferViewKind::AccelerationStructure ||
+                            view->level == AccelerationStructureLevel::Top);
+    const bool readable = traceable && view->access == ViewAccess::Read;
     boundViews_[slot] = readable ? handle : BufferViewHandle{};
 }
 
@@ -719,6 +723,11 @@ void D3D12Device::TransitionLocked(Span<const ResourceTransition> transitions) n
             continue;
         }
 
+        if (HasAnyAccess(transition.after, AccelerationStructureAccessMask)) {
+            ++ignoredDraws_;
+            continue;
+        }
+
         // view의 전이는 자원 상태를 추적하는 원 텍스처 기록에 낸다.
         SlotHandle slot = transition.texture.slot;
         TextureRecord* record = textures_.Find(slot);
@@ -785,8 +794,14 @@ void D3D12Device::TransitionLocked(Span<const ResourceTransition> transitions) n
 // UAV → UAV는 UAV barrier다(GX5).
 void D3D12Device::LowerBufferTransition(const ResourceTransition& transition) noexcept {
     const BufferRecord* record = buffers_.Find(transition.buffer.slot);
-    if (record == nullptr) {
+    if (record == nullptr || !IsBufferAccessAllowed(record->desc.usage, transition.after)) {
         ++ignoredDraws_;
+        return;
+    }
+
+    // 가속 구조 저장소는 상태가 하나이고, 앞선 빌드를 기다리는 것만 한다.
+    if (HasAnyBufferUsage(record->desc.usage, BufferUsage::AccelerationStructure)) {
+        SyncAccelerationStructures();
         return;
     }
 

@@ -51,6 +51,12 @@ constinit cvar::BootCVar<int32> ToonProfileResolutionVar =
               "hatching pattern tiles. Rounded up to 64, 128 or 256.")
         .Range(64, 256);
 
+constinit cvar::BootCVar<int32> SpecularProfileResolutionVar =
+    cvar::Boot("render.material.specular_profile_resolution", 64)
+        .Help("Width of the specular profile atlas: samples per angle and per roughness. Rounded "
+              "up to 64, 128 or 256.")
+        .Range(64, 256);
+
 constinit cvar::BootCVar<int32> ToonUnifiedDiffuseVar =
     cvar::Boot("render.toon.unified_diffuse", 0)
         .Help("Deferred views gather every light on a toon surface first and read the diffuse ramp "
@@ -2003,6 +2009,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::DepthPrepassVar, renderer_settings_detail::DBufferDecalsVar,
         renderer_settings_detail::LayeredSurfaceStorageVar,
         renderer_settings_detail::ToonProfileResolutionVar,
+        renderer_settings_detail::SpecularProfileResolutionVar,
         renderer_settings_detail::ToonUnifiedDiffuseVar,
         renderer_settings_detail::ToonReflectionQuantizationVar,
         renderer_settings_detail::SupportPrimitiveAlphaHoldoutVar,
@@ -2631,6 +2638,10 @@ bool DBufferDecalsSetting() noexcept {
 
 uint32 ToonProfileResolutionSetting() noexcept {
     return static_cast<uint32>(renderer_settings_detail::ToonProfileResolutionVar.Get());
+}
+
+uint32 SpecularProfileResolutionSetting() noexcept {
+    return static_cast<uint32>(renderer_settings_detail::SpecularProfileResolutionVar.Get());
 }
 
 bool ToonUnifiedDiffuseSetting() noexcept {

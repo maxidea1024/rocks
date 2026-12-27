@@ -19,11 +19,15 @@ constexpr double AdaptingLuminance = 100.0;
 constexpr double BackgroundLuminance = 20.0;
 constexpr double SurroundC = 0.59;
 constexpr double SurroundN = 0.9;
-// 화면 하나다: 최대 휘도(nit), 낼 수 있는 색역, 표에서 이 화면의 첫 줄이다.
+// AP1이 닿는 M ÷ 색역 경계의 M이 이보다 커야 색역 압축을 건다.
+constexpr double MinCompressedReach = 1.0001;
+// 화면 하나다: 최대 휘도(nit), 낼 수 있는 색역, 표에서 이 화면의 첫 줄, MinCompressedReach에 더하는
+// 값이다.
 struct Screen {
     double peakNits;
     render::ColorChromaticities limiting;
     uint32 row;
+    double reachShift;
 };
 
 const ColorMatrix XyzToCone = {{{0.3640744835, 0.5947008156, 0.04110127349},
@@ -341,6 +345,8 @@ struct GamutLine {
     double limit;
     double threshold;
     double scale;
+    // 압축을 거는 줄인가다.
+    bool compresses;
 };
 
 GamutLine FindGamutLine(const AcesColor& jmh, double gainJ, double limitJ, double middleJ,
@@ -374,7 +380,9 @@ GamutLine FindGamutLine(const AcesColor& jmh, double gainJ, double limitJ, doubl
     const double reachSlope = Slope(reachAxis, focusJ, limitJ, reachGain);
     const double reachM = limitJ * pow(reachAxis / limitJ, 1.0 / LightnessPower()) * reach /
                           (limitJ - reachSlope * reach);
-    line.limit = fmax(1.0001, reachM / line.boundaryM);
+    const double ratio = reachM / line.boundaryM;
+    line.compresses = ratio > MinCompressedReach + screen.reachShift;
+    line.limit = fmax(MinCompressedReach, ratio);
     line.threshold = fmax(0.75, 1.0 / line.limit);
     line.scale = (line.limit - line.threshold) * (1.0 - line.threshold) / (line.limit - 1.0);
     return line;
@@ -392,7 +400,7 @@ AcesColor CompressGamut(const AcesColor& jmh, double limitJ, double middleJ, con
 
     const GamutLine line = FindGamutLine(jmh, jmh.c[0], limitJ, middleJ, screen, tables);
     double v = jmh.c[1] / line.boundaryM;
-    if (v >= line.threshold && line.limit > 1.0001) {
+    if (v >= line.threshold && line.compresses) {
         const double excess = (v - line.threshold) / line.scale;
         v = line.threshold + line.scale * excess / (1.0 + excess);
     }
@@ -410,7 +418,7 @@ AcesColor ExpandGamut(const AcesColor& jmh, double gainJ, double limitJ, double 
     const GamutLine line = FindGamutLine(jmh, gainJ, limitJ, middleJ, screen, tables);
     double v = jmh.c[1] / line.boundaryM;
     const double excess = (v - line.threshold) / line.scale;
-    if (v >= line.threshold && line.limit > 1.0001 && excess < 1.0) {
+    if (v >= line.threshold && line.compresses && excess < 1.0) {
         v = line.threshold + line.scale * excess / (1.0 - excess);
     }
 
@@ -561,8 +569,8 @@ double EvaluateSpline(const render::Aces1ToneCurve& curve, double value) noexcep
 } // namespace
 
 AcesColor Aces2Display(const AcesColor& scene, const render::AcesDisplay& display,
-                       Span<const float> tables) noexcept {
-    const Screen screen{display.peakNits, display.limiting, 0};
+                       Span<const float> tables, double reachShift) noexcept {
+    const Screen screen{display.peakNits, display.limiting, 0, reachShift};
     // 장면 색의 상한은 8 × 톤 곡선의 지붕이다.
     const double roof = 128.0 + (896.0 - 128.0) * log(screen.peakNits / 100.0) / log(100.0);
     AcesColor clamped{};
@@ -590,8 +598,10 @@ AcesColor Aces2Display(const AcesColor& scene, const render::AcesDisplay& displa
                  Apply(render::RgbToXyz(screen.limiting), rgb));
 }
 
-AcesColor Aces2SceneFromSdr(const AcesColor& sdr, Span<const float> tables) noexcept {
-    const Screen screen{ReferenceNits, render::GamutChromaticities(ColorGamut::Srgb), 2};
+AcesColor Aces2SceneFromSdr(const AcesColor& sdr, Span<const float> tables,
+                            double reachShift) noexcept {
+    const Screen screen{ReferenceNits, render::GamutChromaticities(ColorGamut::Srgb), 2,
+                        reachShift};
     AcesColor nits{};
     for (int index = 0; index < 3; ++index) {
         nits.c[index] = math::Clamp(sdr.c[index], 0.0, 1.0) * ReferenceNits;

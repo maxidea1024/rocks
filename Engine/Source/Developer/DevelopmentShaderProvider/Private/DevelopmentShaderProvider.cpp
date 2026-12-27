@@ -522,6 +522,7 @@ struct DevelopmentShaderProvider::State {
             // 이 라이브러리는 머티리얼 묶음이 없어 경로별 엔진 타입만 늘어난다).
             desc.renderPaths = AllShaderRenderPaths;
             desc.staticLighting = true;
+            desc.rayHitMaterials = true;
             desc.manager = manager;
             desc.formatDirectory = StringView(formats);
             desc.debugSymbols = options.debugSymbols;

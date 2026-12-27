@@ -189,6 +189,7 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     out.irisNormal = translation.irisNormal;
     out.forwardScreenSpaceReflections = translation.forwardScreenSpaceReflections;
     out.contactShadows = translation.contactShadows;
+    out.composesTransmittance = translation.composesTransmittance;
     out.translucencyLightingMode = translation.translucencyLightingMode;
     // UE FMaterialResource::IsTranslucencyWritingCustomDepth다.
     out.translucentCustomDepthWrites = translucent && desc.translucentCustomDepthWrites;

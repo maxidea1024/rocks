@@ -685,6 +685,7 @@
     {symbol: "PlumeAttributeBinding", name: "rootName", reason: "particle attribute name and type name the compiler binds (identifier, UE FNiagaraVariableBase), not shown as translated text"},
     {symbol: "PlumeAttributeBinding", name: "type", reason: "particle attribute name and type name the compiler binds (identifier, UE FNiagaraVariableBase), not shown as translated text"},
     {symbol: "PlumeCustomCodeNodeProperties", name: "code", reason: "shader source the user writes and the compiler reads, not shown as translated text"},
+    {symbol: "PlumeEmitterBinding", name: "emitterName", reason: "emitter name the port binding resolves against the compiled emitters (identifier, UE FNiagaraDataInterfaceEmitterBinding EmitterName), not shown as translated text"},
     {symbol: "PlumeMaterialAttributeBinding", name: "childVariableName", reason: "material parameter name and type the renderer binds (identifier, UE FNiagaraMaterialAttributeBinding), not shown as translated text"},
     {symbol: "PlumeMaterialAttributeBinding", name: "variableName", reason: "material parameter name and type the renderer binds (identifier, UE FNiagaraMaterialAttributeBinding), not shown as translated text"},
     {symbol: "PlumeMaterialAttributeBinding", name: "variableType", reason: "material parameter name and type the renderer binds (identifier, UE FNiagaraMaterialAttributeBinding), not shown as translated text"},

@@ -22,6 +22,10 @@ uint32 LastValueOf(EditorViewportVisualizationKind kind) noexcept {
         return render::LastRadiaVisualization;
     case EditorViewportVisualizationKind::Polyte:
         return render::LastPolyteVisualization;
+    case EditorViewportVisualizationKind::Layered:
+        return render::LastLayeredVisualization;
+    case EditorViewportVisualizationKind::RayScene:
+        return render::LastRaySceneVisualization;
     default:
         return 0;
     }
@@ -30,7 +34,7 @@ uint32 LastValueOf(EditorViewportVisualizationKind kind) noexcept {
 // 렌더러에 있는 종류는 모두 메뉴에 한 번씩 있다.
 TEST(EditorViewport_VisualizationMenusListEveryMode) {
     const auto menus = editor::EditorViewportVisualizationMenus();
-    CHECK(menus.Size() == 3);
+    CHECK(menus.Size() == 5);
     for (const EditorViewportVisualizationMenu& menu : menus) {
         const uint32 last = LastValueOf(menu.kind);
         CHECK(last > 0 && menu.items.Size() == last);
@@ -68,9 +72,23 @@ TEST(EditorViewport_VisualizationFillsOneField) {
         EditorViewportVisualization::Of(render::DistanceFieldVisualization::Global), view);
     CHECK(view.radiaVisualization == render::RadiaVisualization::None);
     CHECK(view.distanceFieldVisualization == render::DistanceFieldVisualization::Global);
-    editor::ApplyEditorViewportVisualization({}, view);
+    editor::ApplyEditorViewportVisualization(
+        EditorViewportVisualization::Of(render::LayeredVisualization::ByteCount), view);
     CHECK(view.distanceFieldVisualization == render::DistanceFieldVisualization::None);
+    CHECK(view.layeredVisualization == render::LayeredVisualization::ByteCount);
+    editor::ApplyEditorViewportVisualization(
+        EditorViewportVisualization::Of(render::RaySceneVisualization::Instances), view);
+    CHECK(view.layeredVisualization == render::LayeredVisualization::None);
+    CHECK(view.raySceneVisualization == render::RaySceneVisualization::Instances);
+    editor::ApplyEditorViewportVisualization({}, view);
+    CHECK(view.raySceneVisualization == render::RaySceneVisualization::None);
     CHECK(EditorViewportVisualization::Of(render::PolyteVisualization::None).IsNone());
+    CHECK(
+        EditorViewportVisualization::Of(render::LayeredVisualization::Properties).FollowsPointer());
+    CHECK(
+        !EditorViewportVisualization::Of(render::LayeredVisualization::Closures).FollowsPointer());
+    CHECK(
+        !EditorViewportVisualization::Of(render::PolyteVisualization::Triangles).FollowsPointer());
 }
 
 } // namespace editor_viewport_visualization_tests_file

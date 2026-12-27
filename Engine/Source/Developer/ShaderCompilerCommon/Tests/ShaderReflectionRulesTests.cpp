@@ -342,6 +342,17 @@ TEST(ShaderBindingRules_LimitsUseTheJobFormat) {
     CHECK(Expect(withoutStorage, pixelImage, "pixelStorage"));
     pixelUav.reflection.requiredFeatures = ShaderFeaturePixelStorage;
     CHECK(Expect(formats.d3d12, pixelUav, "uavStages"));
+    // 가속 구조 읽기(Docs/Design/RayScene 3장): rayQuery를 요구한 job이고 형식에도 있어야 한다.
+    Case trace(ShaderStageCompute);
+    trace.In("SV_DispatchThreadID");
+    trace.Resource(ShaderResourceKind::StorageBufferRead, "RayScene", 0);
+    trace.reflection.resources[0].shape = ShaderResourceShape::AccelerationStructure;
+    CHECK(Expect(formats.d3d12, trace, "rayQuery"));
+    trace.reflection.requiredFeatures = ShaderFeatureRayQuery;
+    CHECK(Expect(formats.d3d12, trace, nullptr));
+    CHECK(Expect(formats.vulkan, trace, nullptr));
+    CHECK(Expect(formats.d3d11, trace, "rayQuery"));
+    CHECK(Expect(formats.gles, trace, "rayQuery"));
     Case computeUav(ShaderStageCompute);
     computeUav.In("SV_DispatchThreadID");
     computeUav.Resource(ShaderResourceKind::StorageBufferReadWrite, "Output", 0);

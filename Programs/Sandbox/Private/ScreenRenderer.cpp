@@ -133,12 +133,14 @@ render::RendererDesc MakeRendererDesc(WorkerScheduler& scheduler,
 render::RendererGpuDesc
 MakeRendererGpuDesc(render::EngineRenderResources& resources,
                     const render::RendererStartupSettings& startup,
-                    const render::TemporalUpscalerRegistry* upscalers) noexcept {
+                    const render::TemporalUpscalerRegistry* upscalers,
+                    const render::PathTracingDenoiserRegistry* denoisers) noexcept {
     render::RendererDesc rendererDesc;
     render::RendererGpuDesc desc;
     render::ApplyRendererStartupSettings(startup, rendererDesc, desc);
     desc.builtinResources = &resources.Builtins();
     desc.temporalUpscalers = upscalers;
+    desc.pathTracingDenoisers = denoisers;
     return desc;
 }
 
@@ -146,11 +148,12 @@ MakeRendererGpuDesc(render::EngineRenderResources& resources,
 
 ScreenRenderer::ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host,
                                const render::RendererStartupSettings& startup,
-                               const render::TemporalUpscalerRegistry* upscalers) noexcept
+                               const render::TemporalUpscalerRegistry* upscalers,
+                               const render::PathTracingDenoiserRegistry* denoisers) noexcept
     : allocator_(allocator), host_(host), resources_(allocator), ui_(allocator),
       captured_(allocator), scheduler_(allocator),
       scenes_(allocator, MakeRendererDesc(scheduler_, startup),
-              MakeRendererGpuDesc(resources_, startup, upscalers)),
+              MakeRendererGpuDesc(resources_, startup, upscalers, denoisers)),
       sceneRetired_(allocator), sceneOutputs_(allocator) {
     // capture 자리는 미리 만든다(lane이 자리를 늘리지 않는다 — 할당 실패면 자리가 적을 뿐이다).
     if (captured_.TryReserve(MaxCaptureSlots)) {

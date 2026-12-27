@@ -221,12 +221,13 @@ void* PlumeSystemBatch::PortData(const PlumeSystemInstance& instance,
     return static_cast<uint8*>(instance.portBlock_) + entry.offset;
 }
 
-PlumePortInstanceContext PlumeSystemBatch::PortContext(const PlumeSystemInstance& instance,
+PlumePortInstanceContext PlumeSystemBatch::PortContext(PlumeSystemInstance& instance,
                                                        uint32 source) const noexcept {
     PlumePortInstanceContext context;
     context.instance = &instance;
     context.compiled = compiled_;
     context.source = source;
+    context.emitterFixedBounds = instance.emitterRuntimeFixedBounds_.View();
     return context;
 }
 

@@ -4,6 +4,8 @@
 #include "PlumeShapeExpected.h"
 
 #include <Base/InitializerList.h>
+#include <Plume/PlumeCurveLut.h>
+#include <Plume/PlumeCurveLutBake.h>
 #include <Plume/PlumeLibraryEnums.h>
 
 // Shape Location 모듈 golden 기대값이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
@@ -392,6 +394,12 @@ inline constexpr float SlEndcapRandomMax = 2.0f;
 inline constexpr float SlHemicircleFactor = 0.5f;
 // Direction And Length Safe 문턱 1e−5의 bit다(UE 핀 값 0.000010).
 inline constexpr uint32 SlSafeThresholdBits = 0x3727C5ACu;
+// Lathe 미분 표본 간격 0.01의 bit(UE 핀 값 — Op Add B)와 미분 배율(Op Mul B 20)이다.
+inline constexpr uint32 SlLatheDeltaBits = 0x3C23D70Au;
+// Lathe Profile(CurvePort) LUT의 성분 수와 그 성분이다.
+inline constexpr uint32 SlLatheComponents = 1;
+inline constexpr uint32 SlLatheComponent = 0;
+inline constexpr float SlLatheDerivativeScale = 20.0f;
 
 // Cylinder 경우의 모듈 입력이다(변환된 그래프 기본값 — 6.12.19절 static·변수 테이블).
 struct SlCylinderCase {
@@ -413,6 +421,8 @@ struct SlCylinderCase {
     // 모듈 static Evaluation Type(이 모양 호출엔 전파되지 않는다 — 핀 저장 값 0, 시험이 단언한다).
     int32 evaluationType = 0;
     VmVec3 origin = SlDefaultOrigin;
+    // Enable Lathe Profile이면 Lathe Profile 기본값 LUT(성분 하나 — PU8e3b)다. null이면 끈다.
+    const PlumeCurveLut* lathe = nullptr;
 };
 
 // 성분마다 a − b다(상수 벡터 빼기 — VM은 0을 빼도 연산한다).
@@ -520,6 +530,23 @@ inline void SlCylinderRandomOf(const SlCylinderCase& test, usize row, FunctionPr
         folded.v[1] = test.hemicircleY ? ShapeAbs(n.v[1]) : n.v[1];
     }
 
+    // Lathe(반원 뒤·띠 두께 앞 MapSet — Enable Lathe Profile): s₁ = SampleCurve(Lathe Profile, z),
+    // s₂ = SampleCurve(Lathe Profile, z + 0.01), 벡터 = (s₁, s₁, 1) × 벡터, 미분 = Surface Only ?
+    // (0, 0, (s₁ − s₂) × 20) : 0이다.
+    VmVec3 derivative{};
+    if (test.lathe != nullptr) {
+        const float z = folded.v[2];
+        const float delta = platform::BitCast<float>(SlLatheDeltaBits);
+        const float first =
+            PlumeSampleCurveLut(*test.lathe, SlLatheComponents, SlLatheComponent, z);
+        const float second =
+            PlumeSampleCurveLut(*test.lathe, SlLatheComponents, SlLatheComponent, z + delta);
+        folded = SlMul(VmVec3{{first, first, 1.0f}}, folded);
+        if (test.surfaceOnly) {
+            derivative = VmVec3{{0.0f, 0.0f, (first - second) * SlLatheDerivativeScale}};
+        }
+    }
+
     // MapSet_26: 겉면 띠 두께(가운데 축으로 1 − Remap(r, 0, 1, 0, saturate(Band))만큼 당김).
     unit = folded;
     if (test.surfaceOnly) {
@@ -531,11 +558,12 @@ inline void SlCylinderRandomOf(const SlCylinderCase& test, usize row, FunctionPr
         }
     }
 
-    // MapSet_28: 법선·접선(Lathe 끔).
+    // MapSet_28: 법선·접선(Lathe면 옆면 법선에 미분을 더한다 — Enable Lathe Profile switch).
     const VmVec3 centered = SlSub(unit, SlHalfZ);
     const VmVec3 alongZ = SlMul(centered, SlMaskZ);
     const VmVec3 radial = SlMul(centered, SlMaskXY);
-    const VmVec3 surfaceNormal = isEndcap ? alongZ : radial;
+    const VmVec3 sideNormal = test.lathe != nullptr ? VmAdd(radial, derivative) : radial;
+    const VmVec3 surfaceNormal = isEndcap ? alongZ : sideNormal;
     normal = VmNormalize(test.surfaceOnly ? surfaceNormal : centered);
     const VmVec3 side = VmNormalize(isEndcap ? radial : unit);
     tangent = VmCross(normal, VmCross(side, normal));

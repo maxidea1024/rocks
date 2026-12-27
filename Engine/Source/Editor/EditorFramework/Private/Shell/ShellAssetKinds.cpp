@@ -36,6 +36,8 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen, AssetCategory::Material},
     {"SubsurfaceProfile", Loc("AssetKind.SubsurfaceProfile", "Subsurface Profile"),
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen, AssetCategory::Material},
+    {"SpecularProfile", Loc("AssetKind.SpecularProfile", "Specular Profile"),
+     KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen, AssetCategory::Material},
     {"ToonProfile", Loc("AssetKind.ToonProfile", "Toon Profile"),
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen, AssetCategory::Material},
     {"Skeleton", Loc("AssetKind.Skeleton", "Skeleton"), KindIcon("AssetBrowser/Skeleton"),

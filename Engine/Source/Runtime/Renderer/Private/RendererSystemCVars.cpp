@@ -11,6 +11,10 @@
 #include "GlobalDistanceFieldCVars.h"
 #include "IndirectQualityCVars.h"
 #include "RadiaCVars.h"
+#include "RaySceneCVars.h"
+#include "RayShadowCVars.h"
+#include "PathTracingCVars.h"
+#include "RayTracedGiCVars.h"
 
 // 렌더러 시스템 설정이다(Docs/Design/Renderer 53.1절 FU1). 기본값은 UE와 같다(ShadowRendering.cpp·
 // ShadowSetup.cpp·ConsoleManager.cpp·SceneVisibility.cpp·ScreenSpaceRayTracing.cpp·MobileSSR.cpp·
@@ -473,6 +477,25 @@ constinit CVar<float> RefractionBlurDitheringVar =
               "texels of the blurred background (UE r.Refraction.Blur.DitheringScaleFactor).")
         .Range(0.0f, 4.0f);
 
+constinit CVar<bool> LayeredRoughRefractionVar =
+    cvar::Var("render.layered_surface.rough_refraction", LayeredRoughRefractionSettings{}.enabled)
+        .Help("Blur the light that comes up through a rough top layer of a layered surface by the "
+              "thickness and roughness of that layer; only deferred views with layered storage "
+              "(UE r.Substrate.OpaqueMaterialRoughRefraction).");
+
+constinit CVar<float> LayeredRoughRefractionBlurScaleVar =
+    cvar::Var("render.layered_surface.rough_refraction.blur_scale",
+              LayeredRoughRefractionSettings{}.blurScale)
+        .Help("Scale of the variance of the layered surface rough refraction blur, 0 turns it off "
+              "(UE r.Substrate.OpaqueMaterialRoughRefraction.BlurScale).")
+        .Range(0.0f, 100.0f);
+
+constinit CVar<bool> RoughDiffuseVar =
+    cvar::Var("render.material.rough_diffuse", false)
+        .Help("Light rough surfaces with a diffuse term that follows their roughness instead of "
+              "Lambert, which flattens them and brightens their edges (UE r.Material.RoughDiffuse "
+              "and r.Substrate.RoughDiffuse).");
+
 constinit CVar<int32> SsrQualityVar =
     cvar::Var("render.ssr.quality", static_cast<int32>(DefaultScreenSpaceReflectionQuality))
         .Help("Highest screen space reflection quality, 0 turns it off (UE r.SSR.Quality).")
@@ -592,6 +615,22 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         return registered;
     }
 
+    if (auto registered = RegisterRaySceneCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterRayShadowCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterRayTracedGiCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterPathTracingCVars(context); !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterIndirectQualityCVars(context); !registered) {
         return registered;
     }
@@ -615,8 +654,9 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::ReflectionCaptureFadeInTimeVar, cvars::ReflectionCaptureSmoothBlendTimeVar,
         cvars::RefractionBlurVar, cvars::RefractionBlurMaxScreenPercentVar,
         cvars::RefractionBlurTemporalVar, cvars::RefractionBlurMaxLuminanceVar,
-        cvars::RefractionBlurDitheringVar, cvars::SsrQualityVar, cvars::SsrTemporalVar,
-        cvars::SsrForwardIntensityVar, cvars::RectLightAtlasMaxResolutionVar,
+        cvars::RefractionBlurDitheringVar, cvars::LayeredRoughRefractionVar,
+        cvars::LayeredRoughRefractionBlurScaleVar, cvars::RoughDiffuseVar, cvars::SsrQualityVar,
+        cvars::SsrTemporalVar, cvars::SsrForwardIntensityVar, cvars::RectLightAtlasMaxResolutionVar,
         cvars::IesAtlasResolutionVar, cvars::IesAtlasMaxProfileCountVar,
         cvars::LightFunctionAtlasVar, cvars::LightFunctionMaxLightCountVar,
         cvars::LightMinScreenRadiusVar, cvars::LightMaxDrawDistanceScaleVar,
@@ -649,6 +689,9 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.roughRefraction.temporalAntiAliasing = cvars::RefractionBlurTemporalVar.Get() != 0;
     settings.roughRefraction.maxLuminance = cvars::RefractionBlurMaxLuminanceVar.Get();
     settings.roughRefraction.dithering = cvars::RefractionBlurDitheringVar.Get();
+    settings.layeredRoughRefraction.enabled = cvars::LayeredRoughRefractionVar.Get();
+    settings.layeredRoughRefraction.blurScale = cvars::LayeredRoughRefractionBlurScaleVar.Get();
+    settings.roughDiffuse = cvars::RoughDiffuseVar.Get();
     settings.heterogeneousVolume = HeterogeneousVolumeSettingsFromCVars();
     settings.translucencyLightingVolume = TranslucencyLightingVolumeSettingsFromCVars();
     settings.debugPrint = DebugPrintSettingsFromCVars();
@@ -702,6 +745,10 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
         cvars::DistanceFieldsVisualizeMonochromeVar.Get() != 0;
     settings.distanceFields.global = GlobalDistanceFieldSettingsFromCVars();
     settings.radia = RadiaSettingsFromCVars();
+    settings.rayScene = RaySceneSettingsFromCVars();
+    settings.rayShadows = RayShadowSettingsFromCVars();
+    settings.rayTracedGi = RayTracedGiSettingsFromCVars();
+    settings.pathTracing = PathTracingSystemSettingsFromCVars();
     settings.transientAliasing = cvars::TransientAliasingVar.Get() != 0;
     return settings;
 }
@@ -719,6 +766,7 @@ RendererStartupSettings RendererStartupSettingsFromCVars() noexcept {
     settings.dbufferDecals = DBufferDecalsSetting();
     settings.layeredSurfaceStorage = LayeredSurfaceStorageSetting();
     settings.toonProfileResolution = ToonProfileResolutionSetting();
+    settings.specularProfileResolution = SpecularProfileResolutionSetting();
     settings.toonUnifiedDiffuse = ToonUnifiedDiffuseSetting();
     settings.toonReflectionQuantization = ToonReflectionQuantizationSetting();
     settings.msaaSampleCount = MsaaCountSetting();
@@ -736,6 +784,7 @@ void ApplyRendererStartupSettings(const RendererStartupSettings& settings, Rende
     gpuDesc.dbufferDecals = settings.dbufferDecals;
     gpuDesc.layeredSurfaceStorage = settings.layeredSurfaceStorage;
     gpuDesc.toonProfileResolution = settings.toonProfileResolution;
+    gpuDesc.specularProfileResolution = settings.specularProfileResolution;
     gpuDesc.toonUnifiedDiffuse = settings.toonUnifiedDiffuse;
     gpuDesc.toonReflectionQuantization = settings.toonReflectionQuantization;
     gpuDesc.msaaSampleCount = settings.msaaSampleCount;

@@ -114,6 +114,7 @@ bool KindOf(D3D_SHADER_INPUT_TYPE type, ShaderResourceKind& kind) noexcept {
         return true;
     case D3D_SIT_STRUCTURED:
     case D3D_SIT_BYTEADDRESS:
+    case D3D_SIT_RTACCELERATIONSTRUCTURE:
         kind = ShaderResourceKind::StorageBufferRead;
         return true;
     case D3D_SIT_UAV_RWSTRUCTURED:
@@ -137,6 +138,8 @@ ShaderResourceShape ShapeOf(D3D_SHADER_INPUT_TYPE type, D3D_SRV_DIMENSION dimens
     case D3D_SIT_BYTEADDRESS:
     case D3D_SIT_UAV_RWBYTEADDRESS:
         return ShaderResourceShape::RawBuffer;
+    case D3D_SIT_RTACCELERATIONSTRUCTURE:
+        return ShaderResourceShape::AccelerationStructure;
     case D3D_SIT_TEXTURE:
     case D3D_SIT_UAV_RWTYPED:
         break;
@@ -338,7 +341,8 @@ private:
         resource.shape = ShapeOf(bind.Type, bind.Dimension);
         const bool typed = resource.shape != ShaderResourceShape::None &&
                            resource.shape != ShaderResourceShape::StructuredBuffer &&
-                           resource.shape != ShaderResourceShape::RawBuffer;
+                           resource.shape != ShaderResourceShape::RawBuffer &&
+                           resource.shape != ShaderResourceShape::AccelerationStructure;
         resource.component = typed ? ReturnComponent(bind.ReturnType) : ShaderComponentType::None;
         // 구조화 버퍼의 NumSamples는 원소 stride다(D3D12_SHADER_INPUT_BIND_DESC).
         resource.structureStride =

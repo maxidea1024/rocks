@@ -229,7 +229,8 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
                                         .cut = navigation_.TakeCut(),
                                         .editorView = editorView,
                                         .exposure = exposure_,
-                                        .visualization = Visualization()};
+                                        .visualization = Visualization(),
+                                        .pointerPixel = pointerPixel_};
     if (!FillEditorViewportView(navigation_.Camera(), input, view)) {
         return false;
     }
@@ -488,8 +489,10 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
 
     case ui::PointerEventType::Move: {
         if (!pressOpen_) {
+            const Optional<EditorViewportPointer> pointer = PointerOf(event.position, event.userId);
+            TrackPointer(pointer);
             if (interaction_ != nullptr) {
-                interaction_->OnHover(PointerOf(event.position, event.userId));
+                interaction_->OnHover(pointer);
             }
 
             return reply;
@@ -695,6 +698,7 @@ void EditorViewportView::OnFocusLost(uint32 user) noexcept {
 
 void EditorViewportView::OnMouseLeave(uint32 user) noexcept {
     Super::OnMouseLeave(user);
+    TrackPointer(Optional<EditorViewportPointer>());
     if (interaction_ != nullptr && !interactionPress_) {
         interaction_->OnHover(Optional<EditorViewportPointer>());
     }
@@ -863,6 +867,23 @@ Optional<EditorViewportPointer> EditorViewportView::PointerOf(Vec2 position,
     const Vec2 local = position - bounds.Value().min;
     pointer.pixel = Vec2d(static_cast<double>(local.x), static_cast<double>(local.y));
     return Optional<EditorViewportPointer>(pointer);
+}
+
+void EditorViewportView::TrackPointer(const Optional<EditorViewportPointer>& pointer) noexcept {
+    IntVec2 pixel(-1, -1);
+    if (pointer) {
+        const Vec2d inside = ClampToViewport(pointer->pixel);
+        pixel = IntVec2(static_cast<int32>(inside.x), static_cast<int32>(inside.y));
+    }
+
+    if (pixel == pointerPixel_) {
+        return;
+    }
+
+    pointerPixel_ = pixel;
+    if (Visualization().FollowsPointer()) {
+        MarkChanged();
+    }
 }
 
 Optional<IntVec2> EditorViewportView::PixelAt(Vec2 position) const noexcept {

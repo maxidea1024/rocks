@@ -1,0 +1,71 @@
+// world probe의 광선을 하드웨어로 추적한다(엔진 셰이더 타입 RadiaWorldProbeRayTraceCompute — Docs/Design/RayScene 5.4절, UE
+// LumenRadianceCacheHardwareRayTracing.usf). RadiaWorldProbeTrace.rsf와 같은 광선을 받고 같은 것을 적는다. root 상수
+// worldProbeScreen.w = 장면을 담은 구의 반지름(float의 bit, cm)이다. 히트를 그 자리에서 비추면 RADIA_RAY_STAGE로 나뉜다
+// (RadiaRayHitStages.rsh).
+#include "/Engine/Private/Radia/RadiaWorldProbeTraceResult.rsh"
+
+#include "/Engine/Private/Radia/RadiaRayHitStages.rsh"
+
+RadiaSurfaceRay RadiaWorldProbeRayOf(RadiaWorldProbeTrace trace) {
+    RadiaSurfaceRay ray;
+    ray.start = trace.start;
+    ray.direction = trace.direction;
+    ray.begin = trace.startDistance;
+    ray.ending = RadiaRayEnd(trace.start, trace.direction, RadiaWorldProbeRoot.worldProbeTrace.x,
+                             asfloat(RadiaWorldProbeRoot.worldProbeScreen.w));
+    ray.minLitDistance = 0.0;
+    ray.mask = RayMaskOpaque;
+    ray.rayFlags = RAY_FLAG_NONE;
+    ray.leavesSurface = false;
+    ray.cardOffset = float3(0.0, 0.0, 0.0);
+    ray.atlasSize = float(RadiaWorldProbeRoot.worldProbeScreen.z);
+    ray.finest = true;
+    return ray;
+}
+
+// 저장하는 노출을 곱한, 맞은 표면의 빛이다. 뒷면을 본 광선은 물체 안에 있으므로 검정이다.
+float3 RadiaWorldProbeHitRadiance(RadiaSurfaceRayHit hit) {
+    return hit.shaded.w > 0.0 ? hit.shaded.xyz * (RadiaWorldProbeRoot.worldProbeTrace.z / preExposure)
+                              : RadiaSurfaceValue(hit.sum) * hit.strength;
+}
+
+[numthreads(8, 8, 1)]
+void RadiaWorldProbeRayTraceCompute(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThreadID,
+                                    uint groupIndex : SV_GroupIndex) {
+#if RADIA_RAY_STAGE != RADIA_RAY_STAGE_TRACE
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+#endif
+    RadiaWorldProbeTrace trace;
+    if (LoadRadiaWorldProbeRay(groupId, groupThreadId, trace)) {
+        const RadiaSurfaceRay ray = RadiaWorldProbeRayOf(trace);
+#if RADIA_RAY_STAGE == RADIA_RAY_STAGE_RECORD
+        const RaySceneHit hit = FindRadiaSurfaceHit(ray);
+        // 칸 하나가 맞은 자리에서 덮는 폭이다.
+        const float cells = float(RadiaWorldProbeRoot.worldProbeGrid.w / trace.stride);
+        RecordRadiaRayHit(slot, ray, hit, hit.distanceAlong * (4.0 / cells), false);
+#else
+#if RADIA_RAY_STAGE == RADIA_RAY_STAGE_RESOLVE
+        bool moving;
+        const RadiaSurfaceRayHit hit = LoadRadiaRayHit(slot, ray, moving);
+#else
+        const RadiaSurfaceRayHit hit = TraceRadiaSurfaceRay(ray);
+#endif
+
+        float3 radiance = float3(0.0, 0.0, 0.0);
+        float distanceAlong = RadiaWorldProbeMissDistance;
+        if (hit.found) {
+            distanceAlong = min(hit.distanceAlong, RadiaWorldProbeMaxHitDistance);
+            radiance = RadiaWorldProbeHitRadiance(hit);
+        } else {
+            radiance = RadiaWorldProbeSky(trace.direction);
+        }
+
+        StoreRadiaWorldProbeRay(trace, radiance, distanceAlong);
+#endif
+    }
+#if RADIA_RAY_STAGE == RADIA_RAY_STAGE_RECORD
+    else {
+        RecordNoRadiaRayHit(slot);
+    }
+#endif
+}

@@ -62,6 +62,10 @@ const char* PassKindName(GraphPassKind kind) noexcept {
     return "unknown";
 }
 
+// 가속 구조 view의 접근이다. 빌드 pass도 결과를 view로 받는다(TopLevelBuild::destination).
+constexpr ResourceAccess StructureAccessMask =
+    ResourceAccess::AccelerationStructureRead | ResourceAccess::AccelerationStructureWrite;
+
 // pass 종류가 허용하지 않는 접근 비트다(GraphPassKind 주석). 렌더 타깃·깊이 attachment와 resolve
 // 대상은 렌더 타깃 binding으로만 선언한다.
 ResourceAccess ForbiddenAccess(GraphPassKind kind) noexcept {
@@ -70,7 +74,8 @@ ResourceAccess ForbiddenAccess(GraphPassKind kind) noexcept {
     switch (kind) {
     case GraphPassKind::Raster:
         return attachments | graphics::UavAccessMask | ResourceAccess::SrvCompute |
-               ResourceAccess::CopySource | ResourceAccess::CopyDestination;
+               ResourceAccess::CopySource | ResourceAccess::CopyDestination |
+               ResourceAccess::AccelerationStructureWrite;
     case GraphPassKind::Compute:
     case GraphPassKind::AsyncCompute:
         return attachments | ResourceAccess::VertexOrIndex | ResourceAccess::SrvGraphics |
@@ -725,6 +730,13 @@ Result<RenderHandle> ExportResource(GraphState& state, GraphResourceKind kind, u
                              "'{}' export has an invalid final access state", record.name));
     }
 
+    if (!record.imported && kind == GraphResourceKind::Buffer &&
+        !graphics::IsBufferAccessAllowed(record.bufferDesc.usage, finalAccess)) {
+        return Result<RenderHandle>::Failure(RecordGraphError(
+            state, ErrorCode::InvalidArgument, true,
+            "'{}' export has a final access state its buffer usage does not take", record.name));
+    }
+
     if (!record.imported) {
         auto reserved =
             state.handles->Reserve(kind == GraphResourceKind::Texture ? RenderResourceKind::Texture
@@ -981,6 +993,7 @@ Result<GraphPass> RenderGraph::AddPassWithAccesses(TraceScopeName& name, GraphPa
     for (const GraphResourceAccess& declared : accesses) {
         GraphResourceAccess access = declared;
         // view 선언은 view의 텍스처와 범위로 바꾼다. 읽기 view는 SRV, 쓰기 view는 UAV 접근만이다.
+        // 가속 구조 view는 읽기와 빌드(쓰기)를 모두 받는다.
         if (access.view != GraphIndexNone) {
             if (access.graph != state.serial || access.view >= state.views.Size()) {
                 return rollback(RecordGraphError(state, ErrorCode::InvalidArgument, true,
@@ -998,9 +1011,12 @@ Result<GraphPass> RenderGraph::AddPassWithAccesses(TraceScopeName& name, GraphPa
             }
 
             const bool write = view.Writable();
-            const ResourceAccess allowed =
-                write ? graphics::UavAccessMask
-                      : ResourceAccess::SrvGraphics | ResourceAccess::SrvCompute;
+            const bool structure =
+                view.kind == GraphResourceKind::Buffer &&
+                view.bufferDesc.kind == graphics::BufferViewKind::AccelerationStructure;
+            const ResourceAccess allowed = write       ? graphics::UavAccessMask
+                                           : structure ? StructureAccessMask
+                                                       : graphics::SrvAccessMask;
             if (access.access == ResourceAccess::Unknown ||
                 graphics::HasAnyAccess(access.access, ~allowed)) {
                 char viewAccess[AccessNameBytes];
@@ -1056,6 +1072,16 @@ Result<GraphPass> RenderGraph::AddPassWithAccesses(TraceScopeName& name, GraphPa
                 state, ErrorCode::InvalidArgument, true,
                 "pass '{}' writes sampled graph texture '{}'; its content comes from uploads only",
                 passName, resource.name));
+        }
+
+        // 가속 구조 버퍼는 가속 구조 접근만, 다른 버퍼는 그 밖의 접근만 받는다.
+        if (resource.kind == GraphResourceKind::Buffer && !resource.imported &&
+            !graphics::IsBufferAccessAllowed(resource.bufferDesc.usage, access.access)) {
+            return rollback(RecordGraphError(
+                state, ErrorCode::InvalidArgument, true,
+                "pass '{}' declares access {} to buffer '{}'; acceleration structure accesses and "
+                "acceleration structure buffers only go together",
+                passName, StringView(accessName), resource.name));
         }
 
         // Raster pass의 텍스처 UavGraphics는 PS storage image다(RenderBase 개정 93). 버퍼 UAV와

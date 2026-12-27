@@ -4658,6 +4658,90 @@ TEST(MaterialCook_ProcessorDefaultToonProfile) {
     CHECK(references[0] == material::DefaultToonProfileReference);
 }
 
+// 표면을 specular profile이 profile인 Surface Slab으로 바꾼다.
+bool UseSpecularProfileSurface(ProcessorScene& scene, AssetId profile) noexcept {
+    constexpr Guid SlabNodeId{0x11, 0x47};
+    return asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            material::SurfaceSlabProperties properties;
+            properties.specularProfile.assetId = profile;
+            if (!scene.AddNode(value.graph, SlabNodeId, "Material.SurfaceSlab", &properties)) {
+                return false;
+            }
+
+            for (nodegraph::GraphEdge& edge : value.graph.graphs[0].edges) {
+                if (edge.fromNode == UnlitNodeId) {
+                    edge.fromNode = SlabNodeId;
+                    return true;
+                }
+            }
+
+            return false;
+        });
+}
+
+// specular profile(LayeredSurface 12.3절): 노드 profile은 동기화가 Material::specularProfiles에
+// 넣고 쿠킹 상수 명령은 그 번호다. 표가 작으면 손상이다.
+TEST(MaterialCook_ProcessorSpecularProfiles) {
+    constexpr uint64 ProfileIdValue = 0x9f8;
+    constexpr usize FileCount = 3;
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle profile = scene.MakeAsset<SpecularProfile>(ProfileIdValue, 2);
+    REQUIRE(!profile.IsNull());
+    REQUIRE(UseSpecularProfileSurface(scene, asset_test::FixedId(ProfileIdValue)));
+    {
+        CookOut out(scene.env.allocator);
+        CHECK(!scene.Cook(out));
+        CHECK(out.failure.code == AssetDiagnosticCode::MaterialReferencesOutOfSync);
+        CHECK(out.failure.related == asset_test::FixedId(ProfileIdValue));
+    }
+
+    REQUIRE(scene.Sync());
+    Allocator& allocator = scene.env.allocator;
+    CookOut material(allocator);
+    CookOut brick(allocator);
+    CookOut color(allocator);
+    REQUIRE(scene.Cook(material));
+    DefaultCookProcessor dependencies;
+    CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
+    REQUIRE(dependencies.Cook(brickContext));
+    CookContext colorContext = scene.Context(scene.packages[2].Handle(), ProfileIdValue, color);
+    REQUIRE(dependencies.Cook(colorContext));
+    Array<uint8> files[FileCount] = {asset_test::Copy(allocator, material.sink.Bytes()),
+                                     asset_test::Copy(allocator, brick.sink.Bytes()),
+                                     asset_test::Copy(allocator, color.sink.Bytes())};
+    RootRef<Object> loaded[FileCount];
+    ObjectHandle handles[FileCount];
+    REQUIRE(asset_test::LoadAll(scene.env, *scene.env.target, files, PackageKind::Cooked, nullptr,
+                                loaded, handles));
+    auto found =
+        scene.env.target->FindObject(scene.env.target->OwnerAccess(), handles[0], StringView());
+    REQUIRE(found);
+    const Material* cooked = asset_test::Pointer<Material>(*scene.env.target, found.Value());
+    REQUIRE(cooked != nullptr);
+    REQUIRE(cooked->artifacts.Size() == 1);
+    REQUIRE(cooked->specularProfiles.Size() == 1);
+    CHECK(cooked->toonProfiles.IsEmpty() && cooked->subsurfaceProfiles.IsEmpty());
+    usize steps = 0;
+    for (const material::MaterialConstantInstruction& instruction : cooked->artifacts[0].program) {
+        if (instruction.op == material::MaterialConstantOp::SpecularProfile) {
+            CHECK(instruction.immediates[material::MaterialConstantTableImmediate] == 0);
+            ++steps;
+        }
+    }
+
+    CHECK(steps == 1);
+    const auto validate = [&](usize specularProfiles) noexcept {
+        return material::ValidateCookedMaterial(
+            cooked->parameters.View(), cooked->artifacts.View(), cooked->formatArtifacts.View(),
+            cooked->referencedTextures.Size(), cooked->parameterCollections.Size(), 0, 0, 0,
+            specularProfiles);
+    };
+    CHECK(validate(1));
+    CHECK(validate(0).Error() == ErrorCode::CorruptData);
+}
+
 // 표면을 두 FromShadingModel(SubsurfaceProfile 모델)의 수평 병합으로 바꾼다. Mix는 접히지 않는
 // sin(0.5)라 두 쪽 profile 단계가 모두 남는다.
 bool UseMixedProfileSurface(ProcessorScene& scene, AssetId background,

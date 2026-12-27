@@ -86,10 +86,11 @@ RenderSceneConnection::RenderSceneConnection(Allocator& allocator, RenderSceneRe
     : allocator_(allocator), resources_(resources), lane_(lane), worlds_(allocator),
       meshes_(allocator), runtimeMaterials_(allocator, resources), materials_(allocator),
       sceneMeshes_(allocator), textures_(allocator), subsurfaceProfiles_(allocator),
-      toonProfiles_(allocator), sparseVolumeTextures_(allocator), lightmapAtlases_(allocator),
-      materialProfiles_(allocator), materialSparseVolumes_(allocator), sentMaterialIds_(allocator),
-      meshSlots_(allocator), materialSlots_(allocator), subsurfaceProfileSlots_(allocator),
-      toonProfileSlots_(allocator), sparseVolumeTextureSlots_(allocator),
+      toonProfiles_(allocator), specularProfiles_(allocator), sparseVolumeTextures_(allocator),
+      lightmapAtlases_(allocator), materialProfiles_(allocator), materialSparseVolumes_(allocator),
+      sentMaterialIds_(allocator), meshSlots_(allocator), materialSlots_(allocator),
+      subsurfaceProfileSlots_(allocator), toonProfileSlots_(allocator),
+      specularProfileSlots_(allocator), sparseVolumeTextureSlots_(allocator),
       lightmapAtlasSlots_(allocator), releases_(allocator), removedScenes_(allocator),
       swap_(allocator) {
 }
@@ -259,6 +260,8 @@ RenderSceneConnection::SlotPool& RenderSceneConnection::PoolOf(RetiringKind kind
         return subsurfaceProfileSlots_;
     case RetiringKind::ToonProfile:
         return toonProfileSlots_;
+    case RetiringKind::SpecularProfile:
+        return specularProfileSlots_;
     case RetiringKind::SparseVolumeTexture:
     case RetiringKind::SparseVolumeTextureId:
         return sparseVolumeTextureSlots_;
@@ -603,6 +606,7 @@ void RenderSceneConnection::ReleaseResource(const Retiring& entry) noexcept {
     case RetiringKind::SubsurfaceProfile:
     case RetiringKind::SparseVolumeTextureId:
     case RetiringKind::ToonProfile:
+    case RetiringKind::SpecularProfile:
         break;
     }
 }
@@ -850,6 +854,12 @@ Result<void> RenderSceneConnection::UseProfiles(const SceneMaterialRef& material
                              info.toonProfileOverrideData, refresh, record.toon);
     }
 
+    if (used) {
+        used = UseProfileSet(specularProfiles_, specularProfileSlots_, info.specularProfileAssets,
+                             info.specularProfiles, info.specularProfileOverride,
+                             info.specularProfileOverrideData, refresh, record.specular);
+    }
+
     if (!used) {
         UnuseProfileRecord(record);
         if (!refresh) {
@@ -870,15 +880,16 @@ Result<void> RenderSceneConnection::UseProfiles(const SceneMaterialRef& material
 void RenderSceneConnection::UnuseProfileRecord(const MaterialProfiles& record) noexcept {
     UnuseProfileSet(subsurfaceProfiles_, RetiringKind::SubsurfaceProfile, record.subsurface);
     UnuseProfileSet(toonProfiles_, RetiringKind::ToonProfile, record.toon);
+    UnuseProfileSet(specularProfiles_, RetiringKind::SpecularProfile, record.specular);
 }
 
-void RenderSceneConnection::RefreshToonPatterns(AssetId material) noexcept {
+void RenderSceneConnection::RefreshProfileTextures(AssetId material) noexcept {
     MaterialRenderInfo info;
     if (!resources_.FindMaterial(material, info)) {
         return;
     }
 
-    const auto refresh = [this](AssetId profile, const ToonProfileRenderData& fresh) noexcept {
+    const auto refreshToon = [this](AssetId profile, const ToonProfileRenderData& fresh) noexcept {
         auto* entry = toonProfiles_.Find(profile);
         if (entry == nullptr) {
             return;
@@ -895,11 +906,33 @@ void RenderSceneConnection::RefreshToonPatterns(AssetId material) noexcept {
         entry->updateNeeded = entry->shared.added;
     };
     for (usize index = 0; index < info.toonProfileAssets.Size(); ++index) {
-        refresh(info.toonProfileAssets[index], *info.toonProfiles[index]);
+        refreshToon(info.toonProfileAssets[index], *info.toonProfiles[index]);
     }
 
     if (!info.toonProfileOverride.IsNull()) {
-        refresh(info.toonProfileOverride, **info.toonProfileOverrideData);
+        refreshToon(info.toonProfileOverride, **info.toonProfileOverrideData);
+    }
+
+    const auto refreshSpecular = [this](AssetId profile,
+                                        const SpecularProfileRenderData& fresh) noexcept {
+        auto* entry = specularProfiles_.Find(profile);
+        if (entry == nullptr) {
+            return;
+        }
+
+        SpecularProfileRenderData& held = *entry->value;
+        if (held.textureAsset == fresh.textureAsset) {
+            held.texture = fresh.texture;
+        }
+
+        entry->updateNeeded = entry->shared.added;
+    };
+    for (usize index = 0; index < info.specularProfileAssets.Size(); ++index) {
+        refreshSpecular(info.specularProfileAssets[index], *info.specularProfiles[index]);
+    }
+
+    if (!info.specularProfileOverride.IsNull()) {
+        refreshSpecular(info.specularProfileOverride, **info.specularProfileOverrideData);
     }
 }
 
@@ -990,6 +1023,11 @@ uint32 RenderSceneConnection::ToonProfileUsers(AssetId profile) const noexcept {
     return entry != nullptr ? entry->shared.users : 0u;
 }
 
+uint32 RenderSceneConnection::SpecularProfileUsers(AssetId profile) const noexcept {
+    const auto* entry = specularProfiles_.Find(profile);
+    return entry != nullptr ? entry->shared.users : 0u;
+}
+
 template <class Id, class Value>
 Result<void> RenderSceneConnection::FillProfileSetIds(FrameArena& arena,
                                                       const ProfileTable<Value>& table,
@@ -1027,6 +1065,12 @@ RenderSceneConnection::FillProfileIds(FrameArena& arena, const SceneMaterialRef&
         filled =
             FillProfileSetIds(arena, toonProfiles_, record != nullptr ? &record->toon : nullptr,
                               desc.toonProfiles, desc.toonProfileCount, desc.toonProfileOverride);
+    }
+
+    if (filled) {
+        filled = FillProfileSetIds(
+            arena, specularProfiles_, record != nullptr ? &record->specular : nullptr,
+            desc.specularProfiles, desc.specularProfileCount, desc.specularProfileOverride);
     }
 
     return filled;
@@ -1140,8 +1184,9 @@ RenderSceneConnection::KeepMaterialIds(const SceneMaterialRef& material,
                                        const render::RenderMaterialDesc& desc) noexcept {
     // 값을 따로 보내는 것은 런타임 머티리얼뿐이다. 목록이 없으면 기록도 없다.
     const bool empty = desc.subsurfaceProfiles.IsEmpty() && desc.toonProfiles.IsEmpty() &&
-                       desc.sparseVolumeTextures.IsEmpty() &&
-                       desc.subsurfaceProfileOverride.IsNull() && desc.toonProfileOverride.IsNull();
+                       desc.specularProfiles.IsEmpty() && desc.sparseVolumeTextures.IsEmpty() &&
+                       desc.subsurfaceProfileOverride.IsNull() &&
+                       desc.toonProfileOverride.IsNull() && desc.specularProfileOverride.IsNull();
     MaterialIdRecord* record = sentMaterialIds_.Find(material);
     if (!material.IsRuntime() || (empty && record == nullptr)) {
         return Result<void>::Success();
@@ -1159,12 +1204,18 @@ RenderSceneConnection::KeepMaterialIds(const SceneMaterialRef& material,
     MaterialIds& next = record->next;
     next.subsurfaceProfiles.Clear();
     next.toonProfiles.Clear();
+    next.specularProfiles.Clear();
     next.sparseVolumeTextures.Clear();
     next.subsurfaceProfileOverride = desc.subsurfaceProfileOverride;
     next.toonProfileOverride = desc.toonProfileOverride;
+    next.specularProfileOverride = desc.specularProfileOverride;
     auto kept = next.subsurfaceProfiles.TryAppend(desc.subsurfaceProfiles);
     if (kept) {
         kept = next.toonProfiles.TryAppend(desc.toonProfiles);
+    }
+
+    if (kept) {
+        kept = next.specularProfiles.TryAppend(desc.specularProfiles);
     }
 
     if (kept) {
@@ -1185,9 +1236,14 @@ Result<void> RenderSceneConnection::FillSentIds(FrameArena& arena, const SceneMa
     const MaterialIds& sent = record->sent;
     desc.subsurfaceProfileOverride = sent.subsurfaceProfileOverride;
     desc.toonProfileOverride = sent.toonProfileOverride;
+    desc.specularProfileOverride = sent.specularProfileOverride;
     auto copied = CopyIds(arena, sent.subsurfaceProfiles, desc.subsurfaceProfiles);
     if (copied) {
         copied = CopyIds(arena, sent.toonProfiles, desc.toonProfiles);
+    }
+
+    if (copied) {
+        copied = CopyIds(arena, sent.specularProfiles, desc.specularProfiles);
     }
 
     if (copied) {
@@ -1211,6 +1267,7 @@ void RenderSceneConnection::ClearInFlight() noexcept {
     };
     subsurfaceProfiles_.ForEach(clearProfile);
     toonProfiles_.ForEach(clearProfile);
+    specularProfiles_.ForEach(clearProfile);
     sparseVolumeTextures_.ForEach(
         [](const AssetId&, Shared& shared) noexcept { shared.addInFlight = false; });
     lightmapAtlases_.ForEach([](const RenderLightmapAtlasKey&, Shared& shared) noexcept {
@@ -1395,9 +1452,9 @@ void RenderSceneConnection::PublishRefreshed() noexcept {
 
     for (const AssetId asset : swap_.refilledMaterials) {
         // 텍스처만 바뀌었다. 목록까지 새로 잡으면 이 머티리얼이 쥔 옛 profile 값이 다른 머티리얼이
-        // 먼저 보낸 새 값을 덮는다. toon 패턴의 텍스처만 옮긴다.
+        // 먼저 보낸 새 값을 덮는다. profile의 텍스처만 옮긴다.
         if (MarkMaterialRefreshed(asset, false)) {
-            RefreshToonPatterns(asset);
+            RefreshProfileTextures(asset);
         }
     }
 
@@ -1660,7 +1717,9 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
                                           : !info.subsurfaceProfileAssets.IsEmpty() ||
                                                 !info.subsurfaceProfileOverride.IsNull() ||
                                                 !info.toonProfileAssets.IsEmpty() ||
-                                                !info.toonProfileOverride.IsNull();
+                                                !info.toonProfileOverride.IsNull() ||
+                                                !info.specularProfileAssets.IsEmpty() ||
+                                                !info.specularProfileOverride.IsNull();
         // 첫 추가를 실을 때 profile 사용자를 잡는다(받아들여지지 않아도 유지 — 다음 packet에 다시
         // 싣고, 놓기는 머티리얼 Unuse). 실패하면 이번 프레임에는 이 머티리얼을 싣지 않는다.
         if (settled && needsProfiles) {
@@ -1699,10 +1758,14 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     usize toonAdds = 0;
     usize toonUpdates = 0;
     countProfiles(toonProfiles_, toonAdds, toonUpdates);
+    usize specularAdds = 0;
+    usize specularUpdates = 0;
+    countProfiles(specularProfiles_, specularAdds, specularUpdates);
     usize meshRemoves = 0;
     usize materialRemoves = 0;
     usize profileRemoves = 0;
     usize toonRemoves = 0;
+    usize specularRemoves = 0;
     usize svtRemoves = 0;
     usize atlasRemoves = 0;
     // 교체를 기다리는 머티리얼이 렌더러에 있으면 그 옛 판이 profile·SVT를 아직 쓴다 — 제거를 미룬다
@@ -1711,6 +1774,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     for (Retiring& entry : releases_) {
         const bool usedByMaterials = entry.kind == RetiringKind::SubsurfaceProfile ||
                                      entry.kind == RetiringKind::ToonProfile ||
+                                     entry.kind == RetiringKind::SpecularProfile ||
                                      entry.kind == RetiringKind::SparseVolumeTexture ||
                                      entry.kind == RetiringKind::SparseVolumeTextureId;
         entry.removeInFlight =
@@ -1723,6 +1787,8 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         profileRemoves +=
             entry.removeInFlight && entry.kind == RetiringKind::SubsurfaceProfile ? 1u : 0u;
         toonRemoves += entry.removeInFlight && entry.kind == RetiringKind::ToonProfile ? 1u : 0u;
+        specularRemoves +=
+            entry.removeInFlight && entry.kind == RetiringKind::SpecularProfile ? 1u : 0u;
         svtRemoves += entry.removeInFlight && (entry.kind == RetiringKind::SparseVolumeTexture ||
                                                entry.kind == RetiringKind::SparseVolumeTextureId)
                           ? 1u
@@ -1733,11 +1799,12 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     // 월드가 없어도 전역 제거가 있으면 관리용 장면(index 0 — 월드 장면은 1부터) packet 하나에
     // 싣는다 (Retiring 자원이 월드가 생길 때까지 남지 않게). profile 제거만 있어도 그렇다(마지막
     // 사용자 머티리얼이 보낸 적 없이 놓이면 profile 제거가 혼자 남는다). 새 판으로 바꾼 머티리얼과
-    // toon profile도 그렇다 — 이때는 교체가 가리키는 추가까지 함께 싣는다.
-    const bool replacing = (materialReplaces + toonUpdates + atlasReplaces) != 0;
+    // toon·specular profile도 그렇다 — 이때는 교체가 가리키는 추가까지 함께 싣는다.
+    const bool replacing = (materialReplaces + toonUpdates + specularUpdates + atlasReplaces) != 0;
     const bool housekeeping =
-        worlds_.IsEmpty() && (replacing || (meshRemoves + materialRemoves + profileRemoves +
-                                            toonRemoves + svtRemoves + atlasRemoves) != 0);
+        worlds_.IsEmpty() &&
+        (replacing || (meshRemoves + materialRemoves + profileRemoves + toonRemoves +
+                       specularRemoves + svtRemoves + atlasRemoves) != 0);
     if (worlds_.IsEmpty() && !housekeeping) {
         // 추가를 실은 packet이 없다 — 추가 마커를 지운다(Commit(true)가 added로 만들지 않게).
         ClearInFlight();
@@ -1763,6 +1830,12 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     auto toonRampArray = arena.TryNewArray<render::RenderToonRampSample>(
         (toonAdds + toonUpdates) * render::RenderToonRampSamples);
     auto toonRemoveArray = arena.TryNewArray<render::RenderToonProfileId>(toonRemoves);
+    auto specularAddArray = arena.TryNewArray<render::RenderSpecularProfileAdd>(specularAdds);
+    auto specularUpdateArray =
+        arena.TryNewArray<render::RenderSpecularProfileUpdate>(specularUpdates);
+    auto specularCurveArray = arena.TryNewArray<render::RenderSpecularProfileSample>(
+        (specularAdds + specularUpdates) * render::RenderSpecularProfileSamples);
+    auto specularRemoveArray = arena.TryNewArray<render::RenderSpecularProfileId>(specularRemoves);
     auto svtAddArray = arena.TryNewArray<render::RenderSparseVolumeTextureAdd>(svtAdds);
     auto svtRemoveArray = arena.TryNewArray<render::RenderSparseVolumeTextureId>(svtRemoves);
     auto atlasAddArray = arena.TryNewArray<render::RenderLightmapAtlasAdd>(atlasAdds);
@@ -1771,7 +1844,8 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     if (!packets || !meshAddArray || !materialAddArray || !meshRemoveArray ||
         !materialRemoveArray || !profileAddArray || !profileSettingsArray || !profileRemoveArray ||
         !toonAddArray || !toonUpdateArray || !toonRampArray || !toonRemoveArray || !svtAddArray ||
-        !svtRemoveArray || !materialReplaceArray || !profileUpdateArray || !atlasAddArray ||
+        !svtRemoveArray || !materialReplaceArray || !profileUpdateArray || !specularAddArray ||
+        !specularUpdateArray || !specularCurveArray || !specularRemoveArray || !atlasAddArray ||
         !atlasReplaceArray || !atlasRemoveArray) {
         ClearInFlight();
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -1895,10 +1969,36 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             toonUpdateArray.Value()[toonUpdate++] = render::RenderToonProfileUpdate{id, desc};
         }
     });
+    usize specularAdd = 0;
+    usize specularUpdate = 0;
+    specularProfiles_.ForEach([&](const AssetId&, const auto& entry) noexcept {
+        if (!entry.shared.addInFlight && !entry.updateInFlight) {
+            return;
+        }
+
+        constexpr uint32 Samples = render::RenderSpecularProfileSamples;
+        render::RenderSpecularProfileSample* curves =
+            specularCurveArray.Value().Data() + (specularAdd + specularUpdate) * Samples;
+        const SpecularProfileRenderData& data = *entry.value;
+        for (uint32 sample = 0; sample < Samples; ++sample) {
+            curves[sample] = data.curves[sample];
+        }
+
+        const render::RenderSpecularProfileId id{entry.shared.slot};
+        render::RenderSpecularProfileDesc desc = data.Desc();
+        desc.curves = Span<const render::RenderSpecularProfileSample>(curves, Samples);
+        if (entry.shared.addInFlight) {
+            specularAddArray.Value()[specularAdd++] = render::RenderSpecularProfileAdd{id, desc};
+        } else {
+            specularUpdateArray.Value()[specularUpdate++] =
+                render::RenderSpecularProfileUpdate{id, desc};
+        }
+    });
     usize meshRemove = 0;
     usize materialRemove = 0;
     usize profileRemove = 0;
     usize toonRemove = 0;
+    usize specularRemove = 0;
     usize svtRemove = 0;
     usize atlasRemove = 0;
     for (const Retiring& entry : releases_) {
@@ -1921,6 +2021,10 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         case RetiringKind::ToonProfile:
             toonRemoveArray.Value()[toonRemove++] = render::RenderToonProfileId{entry.slot};
             break;
+        case RetiringKind::SpecularProfile:
+            specularRemoveArray.Value()[specularRemove++] =
+                render::RenderSpecularProfileId{entry.slot};
+            break;
         case RetiringKind::SparseVolumeTexture:
         case RetiringKind::SparseVolumeTextureId:
             svtRemoveArray.Value()[svtRemove++] = render::RenderSparseVolumeTextureId{entry.slot};
@@ -1938,6 +2042,8 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         profileRemoveArray.Value().Data(), profileRemoves);
     const Span<const render::RenderToonProfileId> toonRemoveSpan(toonRemoveArray.Value().Data(),
                                                                  toonRemoves);
+    const Span<const render::RenderSpecularProfileId> specularRemoveSpan(
+        specularRemoveArray.Value().Data(), specularRemoves);
     const Span<const render::RenderSparseVolumeTextureId> svtRemoveSpan(
         svtRemoveArray.Value().Data(), svtRemoves);
     const Span<const render::RenderLightmapAtlasId> atlasRemoveSpan(atlasRemoveArray.Value().Data(),
@@ -1952,6 +2058,10 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             Span<const render::RenderToonProfileAdd>(toonAddArray.Value().Data(), toonAdds);
         changes.toonProfileUpdates = Span<const render::RenderToonProfileUpdate>(
             toonUpdateArray.Value().Data(), toonUpdates);
+        changes.specularProfileAdds = Span<const render::RenderSpecularProfileAdd>(
+            specularAddArray.Value().Data(), specularAdds);
+        changes.specularProfileUpdates = Span<const render::RenderSpecularProfileUpdate>(
+            specularUpdateArray.Value().Data(), specularUpdates);
         changes.materialAdds =
             Span<const render::RenderMaterialAdd>(materialAddArray.Value().Data(), materialAdds);
         changes.materialReplaces = Span<const render::RenderMaterialAdd>(
@@ -1985,6 +2095,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             materialRemoveArray.Value().Data(), materialRemoves);
         packet.changes.subsurfaceProfileRemoves = profileRemoveSpan;
         packet.changes.toonProfileRemoves = toonRemoveSpan;
+        packet.changes.specularProfileRemoves = specularRemoveSpan;
         packet.changes.sparseVolumeTextureRemoves = svtRemoveSpan;
         packet.changes.lightmapAtlasRemoves = atlasRemoveSpan;
         out.packets = Span<const render::RendererFramePacket>(packets.Value().Data(), 1);
@@ -2018,6 +2129,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
                 materialRemoveArray.Value().Data(), materialRemoves);
             packet.changes.subsurfaceProfileRemoves = profileRemoveSpan;
             packet.changes.toonProfileRemoves = toonRemoveSpan;
+            packet.changes.specularProfileRemoves = specularRemoveSpan;
             packet.changes.sparseVolumeTextureRemoves = svtRemoveSpan;
             packet.changes.lightmapAtlasRemoves = atlasRemoveSpan;
         }
@@ -2174,6 +2286,8 @@ RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
         update.subsurfaceProfileOverride = desc.subsurfaceProfileOverride;
         update.toonProfiles = desc.toonProfiles;
         update.toonProfileOverride = desc.toonProfileOverride;
+        update.specularProfiles = desc.specularProfiles;
+        update.specularProfileOverride = desc.specularProfileOverride;
         update.sparseVolumeTextures = desc.sparseVolumeTextures;
         update.textureContentRevision = desc.textureContentRevision;
         update.postProcess = desc.postProcess;
@@ -2263,6 +2377,7 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
     };
     subsurfaceProfiles_.ForEach(commitProfile);
     toonProfiles_.ForEach(commitProfile);
+    specularProfiles_.ForEach(commitProfile);
     lightmapAtlases_.ForEach([accepted](const RenderLightmapAtlasKey&, Shared& shared) noexcept {
         shared.added = shared.added || (accepted && shared.addInFlight);
         shared.addInFlight = false;
@@ -2300,10 +2415,12 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
         oldVersionsUsed = oldVersionsUsed || world->PendingLightResources() != 0;
     }
 
-    // 아직 보내지 못한 toon profile 갱신이 있으면 렌더러가 옛 패턴 텍스처를 쓴다.
-    toonProfiles_.ForEach([&oldVersionsUsed](const AssetId&, const auto& entry) noexcept {
+    // 아직 보내지 못한 profile 갱신이 있으면 렌더러가 옛 profile 텍스처를 쓴다.
+    const auto noteOldTextures = [&oldVersionsUsed](const AssetId&, const auto& entry) noexcept {
         oldVersionsUsed = oldVersionsUsed || entry.updateNeeded;
-    });
+    };
+    toonProfiles_.ForEach(noteOldTextures);
+    specularProfiles_.ForEach(noteOldTextures);
 
     bool markerNeeded = runtimeMaterials_.HasUnmarkedRetired();
     for (Retiring& entry : releases_) {

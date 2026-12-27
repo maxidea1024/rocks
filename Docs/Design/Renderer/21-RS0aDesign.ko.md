@@ -269,3 +269,28 @@ RenderBase 11.5절이 만든 noise 시스템 텍스처 둘(`BuiltinTexture::Perl
 - 메시 pass 묶음을 만드는 두 곳(`recordDraws`·`recordMaterialDraws` — depth·base·velocity·투명·굴절·그림자·capture)과 decal pass가 두 텍스처를 `SrvGraphics`로 선언한다.
 - 선언하지 않은 그래프 자원 멤버를 셰이더가 쓰면 `GraphPassContext::SetParameters`가 원인을 Error로 찍고 `InvalidArgument`로 실패한다(RenderBase 9.6절 개정 80). 같은 종류의 누락이 다시 조용히 지나가지 않는다.
 - 시험: EngineTests `RenderGraph_SetParametersRejectsUndeclaredGraphResource`(선언 없음 거부, null 멤버·선언한 멤버 받음), RenderGraph 92·Renderer 127·Ui 804 통과, renderer self-test PASS(선언 누락 Error 없음). 셰이더 쪽 값 확인은 머티리얼 세션의 noise LUT 장면이다.
+
+#### 21.13.1 머티리얼 텍스처 자리의 종류 검사와 기본값(개정 774)
+
+머티리얼 텍스처 자리는 파라미터 구조체 밖에서 따로 묶으므로 `ParameterBatch::Validate`의 차원 검사를 지나지 않는다. 그래서 두 결함이 있었다.
+
+- 텍스처가 없는(null) 자리는 묶지 않았고, 장치가 셰이더의 모양과 상관없이 흰 2D 텍스처로 대신했다. cube·배열·볼륨 자리에는 차원이 다른 SRV가 묶였다.
+- 종류가 다른 텍스처를 넘기면 그대로 묶었다. GPU가 형식 예외(TEX FORMAT)를 낼 수 있는 상태다.
+
+**규칙(UE `FUniformExpressionSet::FillUniformBuffer`와 같다).** 텍스처가 없거나 자리의 종류와 맞지 않으면 그 종류의 기본 텍스처를 묶고 그린다.
+
+| 종류 | 기본 텍스처 | UE |
+| --- | --- | --- |
+| Texture2D·External | `White2D` | `GWhiteTexture` |
+| TextureCube | `WhiteCube` | `GWhiteTextureCube` |
+| Texture2DArray | `Black2DArray`(0,0,0,0) | `GBlackArrayTexture` |
+| TextureCubeArray | `BlackCubeArray`(0,0,0,0) | `GBlackCubeArrayTexture` |
+| Texture3D | `Black3D`(0,0,0,0) | `GBlackVolumeTexture` |
+
+- 맞는다는 것은 차원이 같고(`material::MaterialTextureFits`), 표본이 하나이고, SRV가 있고, float 값으로 읽히고, 기본 샘플러가 비교 샘플러가 아니라는 뜻이다. 차원 함수는 MaterialSchema에 두고 WorldIntegration의 실행 중 머티리얼도 같은 함수를 쓴다.
+- UE는 종류가 달라도 말없이 바꾼다. Rocks는 까닭을 머티리얼마다 값이나 구조가 바뀔 때 한 번 Error로 남긴다(조용한 대체 금지).
+- 기본 텍스처 handle은 noise 시스템 텍스처와 함께 `SystemTextureHandles`에 있다. cube 배열은 장치에 능력이 없으면 null이고, 그 장치에서는 그런 셰이더도 만들 수 없으므로 `Unsupported`다.
+- 모든 머티리얼 pass가 `RendererGpu::ImportMaterialTexture` 하나를 지난다: 메시 pass, 그림자, 후처리, light function atlas, 볼륨 구름·안개, heterogeneous volume, Polyte, 광선 히트. primitive마다 바꾼 텍스처(override)도 같다.
+- 시험.
+  - EngineTests: 종류와 차원의 짝(`MaterialTextureFit_…`), 맞지 않는 텍스처마다의 거절 까닭(`MaterialTextureImport_…`), 내장 팩의 새 텍스처 셋.
+  - Sandbox self-test: 새 텍스처 셋의 값 readback, 문맥이 종류마다 기본 텍스처를 이었는가.

@@ -2265,6 +2265,7 @@ Result<void> Translator::Run() noexcept {
     out_.irisNormal = false;
     out_.manipulatesTexCoords = false;
     out_.forwardScreenSpaceReflections = ForwardScreenSpaceReflectionUse::None;
+    out_.composesTransmittance = false;
     out_.contactShadows = false;
     out_.cloudFogging = false;
     out_.translucencyLightingMode = TranslucencyLightingMode::SurfacePerPixelLighting;
@@ -2475,12 +2476,24 @@ Result<void> Translator::Run() noexcept {
         }
     }
 
+    // 표면 뒤의 빛을 색으로 통과시키는 합성이다(LayeredSurface 10.3절). 쓰는 반투명만 정의한다(엔진
+    // 셰이더 기본 0).
+    if (out_.composesTransmittance) {
+        if (auto added = defines_.TryPushBack(IrDefine{"MATERIAL_COMPOSES_TRANSMITTANCE", 1u});
+            !added) {
+            return added;
+        }
+    }
+
     // dual-source 블렌드 형식 사실이다(Renderer 32.12절 RS9d2 — UE
-    // DUAL_SOURCE_COLOR_BLENDING_ENABLED = IsDualBlendingEnabled: ThinTranslucent ∧ 형식 지원).
-    // ThinTranslucent를 내는 번역만 읽는다.
+    // DUAL_SOURCE_COLOR_BLENDING_ENABLED = IsDualBlendingEnabled: (ThinTranslucent ∨ 색 투과
+    // 블렌드) ∧ 형식 지원). 그 둘만 읽는다.
     const bool thinTranslucent =
         (shadingModels_ & (1u << static_cast<uint32>(ShadingModel::ThinTranslucent))) != 0;
-    if (thinTranslucent) {
+    const bool coloredTransmittance =
+        out_.composesTransmittance &&
+        input_.traits.blendMode == BlendMode::TranslucentColoredTransmittance;
+    if (thinTranslucent || coloredTransmittance) {
         const bool dual = Target(MaterialTargetField::DualSourceBlending).dualSourceBlending;
         if (auto added = defines_.TryPushBack(
                 IrDefine{"DUAL_SOURCE_COLOR_BLENDING_ENABLED", dual ? 1u : 0u});

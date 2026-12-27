@@ -338,6 +338,8 @@ private:
             created.Value()->definition.renderPaths = formatPaths;
             created.Value()->definition.staticLighting =
                 request_.profile->shaderSettings.allowStaticLighting;
+            created.Value()->definition.rayHitMaterials =
+                request_.profile->shaderSettings.rayHitMaterials;
             if (!snapshots_.TryPushBack(Move(created.Value()))) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }

@@ -317,12 +317,16 @@ Result<void> ResolvePipelineSlots(Span<const DeviceShaderCode* const> stages,
                 }
 
                 const bool structured = resource.shape == ShaderResourceShape::StructuredBuffer;
+                BufferViewKind kind = structured ? BufferViewKind::Structured : BufferViewKind::Raw;
+                if (resource.shape == ShaderResourceShape::AccelerationStructure) {
+                    kind = BufferViewKind::AccelerationStructure;
+                }
+
                 binding.role = PipelineSlotRole::BufferView;
                 binding.slot = static_cast<uint8>(slot);
-                fits = AddDrawBufferSlot(
-                    out.bufferSlots, static_cast<uint32>(slot),
-                    structured ? BufferViewKind::Structured : BufferViewKind::Raw,
-                    PixelShaderType::None, structured ? resource.structureStride : 0u);
+                fits = AddDrawBufferSlot(out.bufferSlots, static_cast<uint32>(slot), kind,
+                                         PixelShaderType::None,
+                                         structured ? resource.structureStride : 0u);
                 why = "is read as a different buffer kind by another stage";
                 break;
             }

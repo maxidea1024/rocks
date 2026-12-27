@@ -224,7 +224,8 @@ Result<void> LightBakeSession::Run::Start(World& world, const LightBakeRequest& 
     }
 
     if (extracted.status == BakeExtractStatus::Ok) {
-        if (auto grouped = bake_session::AssignAtlasGroups(world, assets->Packages(), extracted);
+        if (auto grouped = bake_session::AssignAtlasGroups(world, assets->Packages(),
+                                                           request.streamingRows, extracted);
             !grouped) {
             return grouped;
         }

@@ -59,7 +59,7 @@ public:
           staticLayerWeights(allocator), traitOverrides(allocator), layerTextures(allocator),
           layerCollections(allocator), layerSubsurfaceProfiles(allocator),
           layerSparseVolumeTextures(allocator), layerToonProfiles(allocator),
-          staticPermutation(allocator)
+          layerSpecularProfiles(allocator), staticPermutation(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           layerStack(allocator)
@@ -117,6 +117,8 @@ public:
     ROCKS_PROPERTY() ObjectRefArray<SparseVolumeTexture> layerSparseVolumeTextures;
     // 같은 규칙의 toon profile 표다(ToonShading 4.2절).
     ROCKS_PROPERTY() ObjectRefArray<ToonProfile> layerToonProfiles;
+    // 같은 규칙의 specular profile 표다(LayeredSurface 12.3절).
+    ROCKS_PROPERTY() ObjectRefArray<SpecularProfile> layerSpecularProfiles;
 
     // static 변형의 쿠킹 데이터다(12.9절 MS6b2 — 에디터 패키지에서는 빈다, 변형이 아니면 쿠킹
     // 패키지에서도 빈다).
@@ -157,10 +159,13 @@ public:
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides",
                    EnableIf = "overrideSubsurfaceProfile", DisplayName = "Subsurface Profile")
     ObjectRef<SubsurfaceProfile> subsurfaceProfileOverride;
-    // TODO(MPQ-SpecularProfile): specular profile override.
+    // specular profile override다(UE bOverrideSpecularProfile·SpecularProfileOverride —
+    // LayeredSurface 12.3절). 규칙은 toon profile override와 같다.
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides", InlineToggle)
+    bool overrideSpecularProfile = false;
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides",
-                   DisplayName = "Specular Profile")
-    Optional<material::MaterialAssetReference> specularProfileOverride;
+                   EnableIf = "overrideSpecularProfile", DisplayName = "Specular Profile")
+    ObjectRef<SpecularProfile> specularProfileOverride;
     // toon profile override다(UE bOverrideToonProfile·ToonProfileOverride — ToonShading 4.2절).
     // 규칙은 subsurface profile override와 같다. profile이 없는 노드에는 걸리지 않는다(UE와 같다).
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides", InlineToggle)

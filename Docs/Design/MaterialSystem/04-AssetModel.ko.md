@@ -74,7 +74,7 @@ Build 의존 순환(함수가 자기 자신을 부름, 인스턴스 부모 사�
 
 | 파일 | 클래스 | 필드 |
 |---|---|---|
-| `MaterialBase.h` | `MaterialBase`(Abstract) | `subsurfaceProfiles : ObjectRefArray<SubsurfaceProfile>`(Hard — Material만 채운다, 12.8절 개정 94)·`specularProfiles`·`toonProfiles`(TODO)·`neuralProfile`(TODO)·`lightBakeSettings`(TODO)·`textureSamplingScales`(19.11절) |
+| `MaterialBase.h` | `MaterialBase`(Abstract) | `subsurfaceProfiles : ObjectRefArray<SubsurfaceProfile>`(Hard — Material만 채운다, 12.8절 개정 94)·`specularProfiles`·`toonProfiles`(같은 규칙 — 개정 158·181)·`neuralProfile`(TODO)·`lightBakeSettings`(TODO)·`textureSamplingScales`(19.11절) |
 | `Material.h` | `Material` | `graph : MaterialGraph`(EditorOnly)·`layout : GraphDocumentLayout`(EditorOnly)·`traits : MaterialTraitsDesc`·`usage : VertexInputUsage`·`parameterCollections`·`physicalMaterial`·`physicalMaterialMask`·`physicalMaterialMap`·`renderTracePhysicalMaterials`(TODO)·`virtualizedGeometryOverride`(TODO)·`preview : MaterialPreviewSettings`(EditorOnly) |
 | `MaterialInstance.h` | `MaterialInstance` | `parent`·종류별 override 배열·static override 셋·`traitOverrides : MaterialTraitOverrides`·`lightBakeOverrides`·`overridesLayerStack`·`layerStack`(EditorOnly)·물리 재질·profile override(19.11절) |
 | `MaterialFunctionBase.h` | `MaterialFunctionBase`(Abstract, UE `UMaterialFunctionInterface`) | — |
@@ -97,7 +97,7 @@ Build 의존 순환(함수가 자기 자신을 부름, 인스턴스 부모 사�
 | `MaterialAggregateAttributeType.h` | `MaterialAggregateAttributeType` | 사용자 aggregate 칸 종류(UE `EMaterialAggregateAttributeType` 순서 — 6.12절 개정 88) |
 | `VertexInputUsage.h` | `VertexInputUsage` | 사용 대상 정점 입력 타입 이름 집합(8.4절, 19.10절) |
 
-- **번호표.** 영역·블렌드 모드·shading model 열거는 Renderer 스펙이 정의 권한을 가지며 C++ 정의는 `RenderData` 모듈에 둔다(Renderer 3.2·14.2절, 결정 RN5). `RenderData`가 아직 없으므로 MS3b에서 번호표 세 열거만 가진 `RenderData` 모듈을 만든다. 장면 기술 값 타입 등 나머지는 Renderer RS0이 더한다. 리플렉션 열거라 ObjectRuntime에 의존한다(16절 MRD15). `TranslucentColoredTransmittance`는 Renderer 14.2절이 넣지 않기로 했지만, 머티리얼 쪽은 UE 값 전부를 받는 사용자 지시에 따라 TODO 값으로 끝에 둔다(`MPQ-ColoredTransmittance`, 16절 MRD15).
+- **번호표.** 영역·블렌드 모드·shading model 열거는 Renderer 스펙이 정의 권한을 가지며 C++ 정의는 `RenderData` 모듈에 둔다(Renderer 3.2·14.2절, 결정 RN5). `RenderData`가 아직 없으므로 MS3b에서 번호표 세 열거만 가진 `RenderData` 모듈을 만든다. 장면 기술 값 타입 등 나머지는 Renderer RS0이 더한다. 리플렉션 열거라 ObjectRuntime에 의존한다(16절 MRD15). `TranslucentColoredTransmittance`는 끝에 둔다(16절 MRD15).
 - **TODO 필드.** 대상 에셋 클래스가 없는 참조 필드는 `MaterialAssetReference`(19.4.3절)로 두어, 클래스가 생겨도 migration이 없다. 기본값이 아닌 값이 있으면 쿠킹 진단 `PrerequisiteMissing`이다(19.9절).
 
 #### 4.6.1 MS3b 리뷰 반영(개정 11)

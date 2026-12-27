@@ -276,7 +276,7 @@
   - 렌더가 없는 World가 바뀐 component를 끝없이 적던 것, 먼 component의 구역까지 모두 보던 것, 지형의 자리를 얻지 못한 Tick에 grass를 지우던 것을 고쳤다.
   - 시험: `TerrainGrassInputTests.cpp`(붙들어 둔 작업 스레드, 움직이는 상자와 지형, 이동성, 렌더 다시 붙이기, 에디터 프레임, Halton variety 둘, Level 내림, 에셋 읽기).
   - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
-- 개정 232(2026-12-25): TN11f 구현(UnrealExchange 23장, 개정 83).
+- 개정 232(2026-12-25): TN11f 구현(UnrealExchange 23장, 개정 84).
   - UE `ULandscapeGrassType`을 교환 묶음으로 내보내고 `TerrainGrassType`으로 들인다. 지형 머티리얼의 grass 노드가 가리키는 종류와 그 메시까지 의존을 따라 함께 온다.
   - 밀도와 두 거리는 UE 엔진 설정에 따라 플랫폼별 값이나 품질 수준별 값에서 읽는다. 어느 쪽인지는 내보낼 때 적는다.
   - 없는 메시는 그 variety의 참조만 비운다. 지형 머티리얼 전체가 실패하지 않는다.
@@ -288,7 +288,7 @@
   - 이름마다의 grass 종류를 `TerrainComponent::grassTypes`에 저장한다. grass 종류와 메시가 레벨의 의존을 따라 쿠킹된다(`TerrainGrassTypeCookProcessor`). 전용 서버에는 메시가 들지 않는다.
   - 쿠킹은 grass map을 압축해 component 데이터에 싣는다(`TerrainCookedComponentData` 판 2). 키가 낡았으면 Error로 멈추고 레벨을 다시 저장하라고 알린다.
   - 한 노드에 같은 grass 이름이 둘이면 머티리얼 쿠킹이 Warning을 낸다.
-  - TN11f 리뷰 반영(UnrealExchange 개정 84): 0과 음수 배율을 받는다.
+  - TN11f 리뷰 반영(UnrealExchange 개정 85): 0과 음수 배율을 받는다.
   - 시험: `TerrainGrassMaterialTests.cpp`, `TerrainGrassCookTests.cpp`, `TerrainTools_LevelCookFollowsGrass`, `NuggetReflected_*` 셋, `TerrainOutputs_RepeatedGrassNames`.
   - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.
 - 개정 234(2026-12-25): TN11e1 리뷰 반영과 TN11d1 설계(6.8.2절, TND32).
@@ -467,7 +467,7 @@
 - 개정 270(2026-12-26): TN15f3 — Polyte 메시의 조합 머티리얼(16.5절, 미빌드).
   - 레시피 마커를 `TerrainCombinationKind`(Heightmap, HeightmapHoles, Polyte)로 정하고 `TerrainPolyteCombination`이 component의 Polyte 조합을 고른다. Polyte를 켠 proxy의 레벨 태그가 그것도 낸다.
   - 노드 없는 정적 스위치 `TerrainWeightmapUvScaleBias`를 켠 instance만 weightmap 좌표에 scale과 bias를 넣는다. 쿠킹의 번역 키가 이 스위치를 버리지 않는다.
-  - Polyte를 끈 프로필의 쿠킹은 `Polyte` 정점 입력을 뺀다. 렌더러는 `Polyte` 셰이더만 있는 머티리얼을 받고, `RenderInstancePolyteOnly` 행이 그것으로 그린다(Polyte 개정 29, Renderer 개정 756).
+  - Polyte를 끈 프로필의 쿠킹은 `Polyte` 정점 입력을 뺀다. 렌더러는 `Polyte` 셰이더만 있는 머티리얼을 받고, `RenderInstancePolyteOnly` 행이 그것으로 그린다(Polyte 개정 30, Renderer 개정 901).
   - 조합은 원본이 선언한 입자 정점 입력도 뺀다. 두 정점 입력의 weight를 GPU에서 견주는 시험은 장면이 있는 TN15f6으로 옮겼다.
 - 개정 271(2026-12-26): TN15f4 — 두 경로의 전환(16.6절, 미빌드).
   - `TerrainPolyteChoice`가 프레임에 한 번 묶음마다 메시로 그릴 수 있는지 정한다. view는 보이는 행을 구한 직후 두 목록을 거르고, 그림자 view는 caster를 모을 때 거른다. 설계의 `TerrainDrawFrame::IsDrawnByPolyte`는 두지 않았다. 뒤의 pass가 모두 그 두 목록을 읽기 때문이다.
