@@ -112,6 +112,10 @@ public:
     // 까닭을 적고 성공한다.
     Result<void> DumpState(uint32 connectionId, StringBuilderBase& out) noexcept;
 
+    // 서버가 쓴 prefab 가운데 이 클라이언트가 읽는 중인 것과 쓸 수 없는 것을 적는다(net.assets).
+    // 오류: out의 것.
+    Result<void> DescribeAssets(StringBuilderBase& out) noexcept;
+
     // 복제하는 Actor가 놓인 레벨을 적는다(net.levels). target이 비면 레벨마다의 상태다. 서버는
     // 연결마다 어디까지 아는지도 적는다. 연결 번호를 주면 그 연결의 것만 적는다. target이 레벨의
     // 이름이나 key면 그 명단을 차례대로 적는다. 두 쪽의 명단이 다르면 접속이 ContentMismatch로

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NetPlacedObjects.h"
+#include "NetPrefabStore.h"
 #include "NetReplicatedTypes.h"
 #include "NetUntouchedCheck.h"
 
@@ -61,6 +62,16 @@ public:
         replication_->SetApplyLog(on);
     }
 
+    // 서버가 쓴 prefab을 이만큼 읽고 있으면 알린다(net.repl.asset_wait_warn).
+    void SetAssetWaitWarn(uint32 milliseconds) noexcept {
+        assetWaitWarnMs_ = milliseconds;
+    }
+
+    // World의 AssetManager 대신 여기서 원형을 받는다(시험). source는 이것보다 오래 산다.
+    void SetPrefabSource(NetPrefabSource& source) noexcept {
+        prefabs_ = &source;
+    }
+
     NetObjectId TakeMismatch() noexcept {
         return replication_->TakeMismatch();
     }
@@ -81,6 +92,11 @@ public:
 
     const NetReplicatedTypes& Types() const noexcept {
         return types_;
+    }
+
+    // 서버가 쓴 prefab 가운데 읽는 중인 것과 쓸 수 없는 것을 적는다(net.assets). 오류: out의 것.
+    Result<void> DescribeAssets(StringBuilderBase& out) const noexcept {
+        return prefabStore_.Describe(*replication_, out);
     }
 
     // 올린 레벨마다 상태를 적는다(net.levels). 오류: out의 것.
@@ -105,6 +121,9 @@ private:
         bool bound = false;
         // 아직 받은 구성에 맞추지 않았다(SettleSavedParts).
         bool settlesParts = false;
+        // 서버가 만들고 없애기만 하는 것이다(NetObjectOrigin::companion). 처음 자리에 놓은 뒤로는
+        // 이쪽이 움직인다.
+        bool companion = false;
         // Place를 마친 적이 있다.
         bool placed = false;
         // 붙을 곳이 오지 않아 서버가 끝낼 때의 월드 자리를 쓴다.
@@ -225,6 +244,17 @@ private:
     // 만든 Actor를 받은 것으로 적고 parts를 채운다.
     Result<void> Adopt(const NetSpawnRequest& request, ObjectHandle actor,
                        Span<ObjectHandle> parts) noexcept;
+
+    // --- prefab으로 만든 Actor(NetWorldReceiverPrefabs.cpp) ---
+
+    // request의 출처에서 Actor 하나를 만든다. 오류: NetPrefabSource::Find의 오류, 두 쪽의 prefab이
+    // 다르면 TypeMismatch, 같은 Entity ID의 받은 Actor가 아직 있으면
+    // AlreadyExists, OutOfMemory나 Busy,
+    // DependencyFailed(알렸다).
+    Result<ObjectHandle> SpawnFromPrefab(const NetSpawnRequest& request) noexcept;
+    // 만든 actor의 기본 부분을 baseParts_에 모은다. 서버의 등록과 같은 순서다.
+    Result<void> ReadBaseParts(const NetSpawnRequest& request, ObjectHandle actor) noexcept;
+
     // --- 레벨에 놓인 Actor(NetWorldReceiverLevels.cpp) ---
 
     static void OnLevel(void* owner, World& world, ObjectHandle level, LevelChange change) noexcept;
@@ -340,10 +370,14 @@ private:
     World& world_;
     NetReplicatedTypes types_;
     NetPlacedObjects placedObjects_;
+    NetPrefabStore prefabStore_;
+    NetPrefabSource* prefabs_ = &prefabStore_;
     // 받은 Actor다. 서버가 놓거나 없앨 때까지 있다. 이쪽 게임이 먼저 없애도 그렇다.
     HashMap<ObjectHandle, Received> received_;
     // Adopt가 쓰는 자리다.
     Array<NetBasePart> baseParts_;
+    // SpawnFromPrefab이 쓰는 자리다.
+    Array<uint16> omitted_;
     // CheckLocal이 쓰는 자리다.
     Array<ObjectHandle> components_;
     // Settle이 쓰는 자리다. 놓는 동안의 통지에서 CheckLocal이 돈다.
@@ -364,8 +398,11 @@ private:
     Array<TypeId> toldSocket_;
     Array<TypeId> toldUnplaced_;
     Array<TypeId> toldLoosened_;
+    // 만들지 못한다고 알린 prefab이다.
+    Array<Guid> toldNotSpawned_;
     // net.debug.warn_client_write가 켜져 있을 때만 있다.
     UniquePtr<NetUntouchedCheck> untouched_;
+    uint32 assetWaitWarnMs_ = 5000;
     // 놓지 못한 Actor가 있다.
     bool releasing_ = false;
     // 알릴 것에 넣지 못한 레벨이 있다.

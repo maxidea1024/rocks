@@ -291,7 +291,12 @@ Result<void> NetComponentWriter::Write(const Target& target, bool teleported, bo
 
 bool NetComponentWriter::IsKeptInPlace(const Target& target) const noexcept {
     // NetPlacementWriter::IsKeptInPlace와 같은 규칙이다. 손대지 않던 객체의 첫 레코드는 접속하고
-    // 한참 뒤에 올 수 있다. 그때 자리를 실으면 이쪽이 옮기던 것이 서버의 자리로 튄다.
+    // 한참 뒤에 올 수 있다. 그때 자리를 실으면 이쪽이 옮기던 것이 서버의 자리로 튄다. prefab으로
+    // 만든 것은 다르다. override가 옮긴 것은 받는 쪽의 원형에 없다.
+    if (!world_.IsActorPlacedInNetLevel(target.actor)) {
+        return false;
+    }
+
     for (const PlacedNetPart& part : world_.SavedNetParts(target.actor)) {
         if (part.component == target.component) {
             return !part.replicateTransform;

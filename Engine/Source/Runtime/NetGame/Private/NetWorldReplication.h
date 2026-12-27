@@ -139,6 +139,17 @@ private:
         ObjectHandle regenerated{};
     };
 
+    // prefab마다, 까닭마다 한 번 알린 거절이다.
+    struct PrefabTold {
+        Guid prefab{};
+        // prefab을 모를 때의 World::GetActorLedgerEntry다.
+        uint32 entry = 0;
+        // WhyPrefabRefused가 준 글이다. 사라지지 않는다.
+        StringView why{};
+
+        bool operator==(const PrefabTold&) const noexcept = default;
+    };
+
     static void OnActor(void* context, World& world, const ActorNotice& notice) noexcept;
     static void OnLevel(void* owner, World& world, ObjectHandle level, LevelChange change) noexcept;
 
@@ -185,6 +196,22 @@ private:
     // 부른다.
     void JudgePlaced() noexcept;
 
+    // --- prefab으로 만든 Actor(NetWorldReplicationPrefabs.cpp) ---
+
+    // prefab으로 만든 actor를 클라이언트가 만들 수 없는 까닭이다. 만들 수 있거나 prefab의 것이
+    // 아니면 비어 있다.
+    StringView WhyPrefabRefused(ObjectHandle actor) const noexcept;
+    // actor를 다시 등록하지 않게 한다. prefab마다, 까닭마다 한 번 알린다. why는 사라지지 않아야
+    // 한다.
+    void RefusePrefab(ObjectHandle actor, StringView why) noexcept;
+    // 클라이언트에 알릴 출처다. prefab으로 만든 것이 아니면 비어 있다. 다음에 부를 때까지
+    // 유효하다. 오류: OutOfMemory.
+    Result<NetObjectOrigin> OriginOf(ObjectHandle actor) noexcept;
+    // 등록한 actor가 클라이언트에서 다르게 보일 까닭이 있으면 알린다. 기본 부분은 baseParts_다.
+    void CheckPrefabActor(ObjectHandle actor) noexcept;
+    // 레벨 인스턴스 안에 만든 actor가 SoftEntityId를 복제하는지 본다.
+    void CheckEntityFields(ObjectHandle actor) noexcept;
+
     // --- Actor ---
 
     NetValueContext Context() const noexcept;
@@ -222,7 +249,7 @@ private:
     NetObjectFilter FilterOf(const ActorReplication& settings) noexcept;
     // 클라이언트의 레벨에도 있지만 명단이 없어 가리킬 수 없는 Actor인지다.
     bool IsInUnknownLevel(ObjectHandle actor) const noexcept;
-    // 등록할 수 없는 자리의 Actor면 한 번 알리고 참이다.
+    // 등록할 수 없는 자리의 Actor면 한 번 알리고 참이다. 다시 묻지 않게 한다.
     bool IsUnsupported(ObjectHandle actor) noexcept;
     // 부분 하나를 뺀 까닭을 아직 알리지 않았는지다. 기억할 메모리가 없으면 다음에도 참이다.
     bool IsFirstRefusal(ObjectHandle part) noexcept;
@@ -241,10 +268,15 @@ private:
     Array<NetBasePart> baseParts_;
     // SyncParts가 쓰는 자리다.
     Array<ObjectHandle> components_;
+    // OriginOf가 쓰는 자리다.
+    Array<uint32> removedParts_;
     // 등록에 실패해 복제하지 않는 Actor와 그 오류다. Actor가 끝나거나 다시 해 볼 때까지다.
     HashMap<ObjectHandle, ErrorCode> refused_;
     // 한 번 알린 것이다.
-    Array<uint32> toldPrefabs_;
+    Array<PrefabTold> toldPrefabs_;
+    Array<Guid> toldOverridden_;
+    Array<Guid> toldLoose_;
+    Array<TypeId> toldEntityFields_;
     Array<TypeId> toldTypes_;
     Array<ObjectHandle> toldParts_;
     Array<PlacedLevel> levels_;

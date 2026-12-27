@@ -9,7 +9,7 @@ namespace rocks::net {
 static_assert(MaxClassSubobjects <= NetPlacement::MaxDeclared);
 
 uint32 FindDeclared(World& world, ObjectHandle actor, ObjectHandle component) noexcept {
-    if (world.IsActorPlacedInNetLevel(actor)) {
+    if (world.UsesPlacedIndices(actor)) {
         const uint32 number =
             world.GetOwningActor(component) == actor ? world.GetPlacedIndex(component) : 0;
         return number <= NetPlacement::MaxDeclared ? number : NetComponentState::NotDeclared;
@@ -39,7 +39,7 @@ ObjectHandle DeclaredAt(World& world, ObjectHandle actor, uint32 number) noexcep
         return ObjectHandle{};
     }
 
-    if (world.IsActorPlacedInNetLevel(actor)) {
+    if (world.UsesPlacedIndices(actor)) {
         return world.FindPlacedComponent(actor, static_cast<uint16>(number));
     }
 

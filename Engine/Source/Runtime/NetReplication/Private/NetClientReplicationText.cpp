@@ -18,6 +18,19 @@ NetObjectId NetClientReplication::IdAt(uint32 index) const noexcept {
                                                      : NetObjectId{};
 }
 
+usize NetClientReplication::CountWaitingFor(const Guid& prefab) const noexcept {
+    usize count = 0;
+    for (const uint32 index : queue_) {
+        const Slot* slot = FindSlot(index);
+        count += slot != nullptr && slot->waitingAsset && slot->origin &&
+                         slot->origin->Get().prefab == prefab
+                     ? 1
+                     : 0;
+    }
+
+    return count;
+}
+
 void NetClientReplication::DescribeWait(const Slot& slot, uint64 nowNs,
                                         StringBuilderBase& out) const noexcept {
     if (!slot.queued) {
@@ -37,6 +50,11 @@ void NetClientReplication::DescribeWait(const Slot& slot, uint64 nowNs,
         return;
     case WaitReason::Asset:
         out.AppendFormat("  waits for its prefab to load for {:.1f} s\n", seconds);
+        return;
+    case WaitReason::Entity:
+        out.AppendFormat("  waits for {:.1f} s for an earlier object with its entity ID to be "
+                         "destroyed\n",
+                         seconds);
         return;
     case WaitReason::Write:
         out.AppendFormat("  some values could not be written for {:.1f} s\n", seconds);

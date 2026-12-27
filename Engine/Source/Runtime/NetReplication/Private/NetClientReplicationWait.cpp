@@ -395,9 +395,10 @@ bool NetClientReplication::ChooseFromCycles(WaitFrom from) noexcept {
 
 NetClientReplication::WaitReason NetClientReplication::ReasonOf(uint32 index, Slot& slot) noexcept {
     if (!slot.spawned) {
-        return slot.discarded      ? WaitReason::None
-               : slot.waitingAsset ? WaitReason::Asset
-                                   : WaitReason::Create;
+        return slot.discarded       ? WaitReason::None
+               : slot.waitingAsset  ? WaitReason::Asset
+               : slot.waitingEntity ? WaitReason::Entity
+                                    : WaitReason::Create;
     }
 
     if (IsWaiting(slot)) {
@@ -499,6 +500,17 @@ bool NetClientReplication::IsWaitOverdue(uint32 index, Slot& slot, uint64 nowNs)
 
 void NetClientReplication::ReportWaits(WaitReason reason, uint32 count, uint32 example) noexcept {
     const StringView type = store_.Type(FindSlot(example)->parts[0].ref)->Schema().Name();
+    if (reason == WaitReason::Entity) {
+        const NetObjectOrigin& origin = FindSlot(example)->origin->Get();
+        Log::Warning(
+            LogNetRepl,
+            "{Count} objects still wait after {Seconds} seconds for an earlier object with "
+            "the same entity ID to be destroyed. One is object {Index} of {Type}, actor "
+            "{Root} of instance {Instance} of prefab {Prefab}",
+            count, WaitLimitSeconds, example, type, origin.root, origin.instance, origin.prefab);
+        return;
+    }
+
     if (!IsParentWait(reason)) {
         const StringView action = reason == WaitReason::Create  ? "created"
                                   : reason == WaitReason::Write ? "written"

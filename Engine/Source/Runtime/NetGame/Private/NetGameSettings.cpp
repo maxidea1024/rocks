@@ -75,6 +75,12 @@ constinit CVar<int32> MaxNewNamesVar =
         .Range(1, 16'777'216)
         .Clamp()
         .ConsoleReadOnly();
+constinit CVar<int32> AssetWaitWarnVar =
+    cvar::Var("net.repl.asset_wait_warn", static_cast<int32>(Defaults.assetWaitWarnMs))
+        .Help("Milliseconds after which a client warns that a prefab the server spawned from is "
+              "still loading.")
+        .Range(0, 3'600'000)
+        .Clamp();
 constinit CVar<bool> RecordGuardsVar =
     cvar::Var("net.debug.record_guards", false)
         .Help("Mark the length of every replicated record so that a serializer that reads less or "
@@ -115,11 +121,11 @@ constinit CVar<bool> FieldStatsVar =
 } // namespace
 
 Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
-    auto registered = context.Register(ServerPortVar, AllowUnverifiedPlayersVar, TrustAnyKeyVar,
-                                       ServerNameVar, PlayerNameVar, ConnectVar, OverlayVar,
-                                       MaxObjectsVar, MaxGroupsVar, MaxTokensVar, SkipUntouchedVar,
-                                       MaxNewNamesVar, RecordGuardsVar, ChecksumVar, VerifyDirtyVar,
-                                       WarnClientWriteVar, LogApplyVar, FieldStatsVar);
+    auto registered = context.Register(
+        ServerPortVar, AllowUnverifiedPlayersVar, TrustAnyKeyVar, ServerNameVar, PlayerNameVar,
+        ConnectVar, OverlayVar, MaxObjectsVar, MaxGroupsVar, MaxTokensVar, SkipUntouchedVar,
+        MaxNewNamesVar, AssetWaitWarnVar, RecordGuardsVar, ChecksumVar, VerifyDirtyVar,
+        WarnClientWriteVar, LogApplyVar, FieldStatsVar);
     if (!registered) {
         return registered;
     }
@@ -169,6 +175,7 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.maxTokens = static_cast<uint32>(MaxTokensVar.Get());
     settings.skipUntouched = SkipUntouchedVar.Get();
     settings.maxNewNames = static_cast<uint32>(MaxNewNamesVar.Get());
+    settings.assetWaitWarnMs = static_cast<uint32>(AssetWaitWarnVar.Get());
     return settings;
 }
 

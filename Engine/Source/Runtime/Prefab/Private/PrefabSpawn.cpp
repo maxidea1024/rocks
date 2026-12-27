@@ -1336,6 +1336,8 @@ struct PrefabSpawnAccess {
                 origin.instance = results[instance].instanceGuid;
                 origin.levelInstance = levelInstances[instance];
                 origin.customFrame = !param.entityFrame.IsEmpty();
+                origin.layered = !archetype.LayeredNested().IsEmpty();
+                origin.overridden = param.overrides != nullptr;
                 adoptParts.Fill(instance, origin);
                 options.prefabParts = &origin;
             }

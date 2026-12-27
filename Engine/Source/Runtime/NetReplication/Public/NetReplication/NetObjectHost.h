@@ -122,9 +122,13 @@ public:
     // 다시 부르고(대개 다음 수신 단계), 다른 오류면 그 객체를 다시 시도하지 않는다.
     //
     // 출처의 에셋을 아직 읽는 중이면 NotReady다. 기한 없이 다시 부르고 오래 걸려도 알리지 않는다.
-    // 출처가 없는데 NotReady면 다른 오류와 같다. 그 에셋을 쓸 수 없으면 NotFound다. 객체마다 오류로
-    // 알리지 않으므로 구현이 에셋마다 한 번 알리고, 다른 실패에는 NotFound를 쓰지 않는다.
+    // 출처가 없는데 NotReady면 다른 오류와 같다. 그 에셋을 쓸 수 없으면 NotFound, 에셋은 읽었지만
+    // 만들지 못하면 DependencyFailed다. 둘은 객체마다 오류로 알리지 않으므로 구현이 에셋마다 한 번
+    // 알리고, 다른 실패에는 쓰지 않는다.
     // 에셋은 있지만 권한 쪽의 것과 구조가 다르면 TypeMismatch다.
+    //
+    // 출처에 인스턴스가 있는데 그 신원을 받은 객체가 아직 쓰고 있으면 AlreadyExists다. 권한 쪽에는
+    // 이미 없는 것이므로 그 파괴가 올 때까지 다시 부른다. 인스턴스가 없으면 다른 오류와 같다.
     virtual Result<void> Spawn(const NetSpawnRequest& request,
                                Span<ObjectHandle> parts) noexcept = 0;
 

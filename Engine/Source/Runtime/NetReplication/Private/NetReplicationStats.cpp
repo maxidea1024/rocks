@@ -198,6 +198,16 @@ constinit NetStat StatReplAssetWaiting{
     NetStatScope::Host,       NetStatAlways,
     NetStatUnit::Count,       "Received objects whose prefab is still loading"};
 
+constinit NetStat StatReplAssetFailed{
+    "net.repl.asset_failed", NetStatKind::Counter,
+    NetStatScope::Host,      NetStatAlways,
+    NetStatUnit::Count,      "Prefabs the server spawned from that this client cannot use"};
+
+constinit NetStat StatReplCompanions{
+    "net.repl.companions", NetStatKind::Gauge,
+    NetStatScope::Host,    NetStatAlways,
+    NetStatUnit::Count,    "Actors that clients only create and destroy with their prefab"};
+
 constinit NetStat StatReplClientWrites{
     "net.repl.client_writes", NetStatKind::Counter,
     NetStatScope::Host,       NetStatAlways,
@@ -274,6 +284,8 @@ Result<void> TryRegisterNetReplicationStats() noexcept {
                               &StatReplUnresolvedRefs,
                               &StatReplWaitingParent,
                               &StatReplAssetWaiting,
+                              &StatReplAssetFailed,
+                              &StatReplCompanions,
                               &StatReplClientWrites,
                               &StatReplLargeWaiting,
                               &StatReplDeferred,

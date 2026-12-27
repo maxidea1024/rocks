@@ -23,10 +23,11 @@ NetWorldReplication::NetWorldReplication(World& world, NetStatBlock* stats) noex
       placementSource_(world, replication_), placements_(world, replication_, placementSource_),
       componentStates_(world, replication_, placementSource_),
       owners_(world, replication_, &placements_), players_(NetAllocator()),
-      baseParts_(NetAllocator()), components_(NetAllocator()), refused_(NetAllocator()),
-      toldPrefabs_(NetAllocator()), toldTypes_(NetAllocator()), toldParts_(NetAllocator()),
-      levels_(NetAllocator()), gone_(NetAllocator()), kept_(NetAllocator()),
-      fresh_(NetAllocator()) {
+      baseParts_(NetAllocator()), components_(NetAllocator()), removedParts_(NetAllocator()),
+      refused_(NetAllocator()), toldPrefabs_(NetAllocator()), toldOverridden_(NetAllocator()),
+      toldLoose_(NetAllocator()), toldEntityFields_(NetAllocator()), toldTypes_(NetAllocator()),
+      toldParts_(NetAllocator()), levels_(NetAllocator()), gone_(NetAllocator()),
+      kept_(NetAllocator()), fresh_(NetAllocator()) {
 }
 
 NetWorldReplication::~NetWorldReplication() noexcept {
@@ -34,6 +35,7 @@ NetWorldReplication::~NetWorldReplication() noexcept {
         (void)world_.RemoveLevelListener(&OnLevel, this);
         (void)world_.SetEntityLinkFilter(nullptr, this);
         world_.SetKeepsPlacedNetActors(false);
+        world_.SetKeepsPrefabOrigins(false);
     }
 
     if (observing_) {
@@ -87,6 +89,7 @@ Result<void> NetWorldReplication::TryOpen(const NetServerReplicationDesc& option
 
     skipsUntouched_ = options.skipUntouched;
     world_.SetKeepsPlacedNetActors(true);
+    world_.SetKeepsPrefabOrigins(true);
     return Result<void>::Success();
 }
 
@@ -215,13 +218,16 @@ void NetWorldReplication::WhyNotReplicated(ObjectHandle actor,
         out.AppendFormat("it could not be registered: {}", ErrorCodeName(*error));
     } else if (!enabled.Value()) {
         out.Append("Replicates is off (Actor::SetReplicated)");
+    } else if (IsInUnknownLevel(actor)) {
+        out.Append("its level was loaded before the server opened");
+    } else if (const StringView why = WhyPrefabRefused(actor);
+               !why.IsEmpty() && !world_.IsActorPlacedInNetLevel(actor)) {
+        out.Append(why);
     } else if (!world_.WantsActorReplication(actor)) {
         // 거절한 까닭을 메모리가 없어 적지 못했을 수도 있다.
         out.Append("its replication was stopped, or it was refused earlier (see the log)");
     } else if (!world_.IsActorAnnounced(actor)) {
         out.Append("it has not started yet");
-    } else if (IsInUnknownLevel(actor)) {
-        out.Append("its level was loaded before the server opened");
     } else if (const auto level = world_.GetActorLevel(actor);
                world_.IsActorPlacedInNetLevel(actor) && level) {
         const PlacedLevel* entry = FindLevel(level.Value());
@@ -236,8 +242,6 @@ void NetWorldReplication::WhyNotReplicated(ObjectHandle actor,
         } else {
             out.Append("its level is still being registered (net.levels)");
         }
-    } else if (world_.GetActorLedgerEntry(actor) != 0) {
-        out.Append("actors spawned from a prefab are not replicated yet");
     } else {
         out.Append("it is registered in the next send pass");
     }
@@ -366,17 +370,17 @@ bool NetWorldReplication::IsUnsupported(ObjectHandle actor) noexcept {
                                      "opened are not replicated");
         }
 
+        // 거절했다고 적지 않는다. 적으면 이 Actor를 없앤 기록이 "클라이언트에 남긴다"로 저장된다
+        // (World::TellsClientsOfDestroy).
         return true;
     }
 
-    // 클라이언트가 같은 것을 찾을 길이 있어야 한다(NW6e4).
-    const uint32 entry = world_.GetActorLedgerEntry(actor);
-    if (entry != 0 && RememberFirst(toldPrefabs_, entry)) {
-        Log::Warning(LogNetGame, "Actors spawned from prefab #{Prefab} are not replicated yet",
-                     entry);
+    const StringView why = WhyPrefabRefused(actor);
+    if (!why.IsEmpty()) {
+        RefusePrefab(actor, why);
     }
 
-    return entry != 0;
+    return !why.IsEmpty();
 }
 
 void NetWorldReplication::Register(ObjectHandle actor) noexcept {
@@ -396,8 +400,19 @@ void NetWorldReplication::Register(ObjectHandle actor) noexcept {
 
     auto settings =
         world_.With<Actor>(actor, [](Actor& value) noexcept { return value.Replication(); });
-    auto done = settings ? types_.ReadBaseParts(world_, actor, baseParts_)
-                         : Result<void>::Failure(settings.Error());
+    auto origin = OriginOf(actor);
+    auto done =
+        !settings ? Result<void>::Failure(settings.Error())
+        : !origin ? Result<void>::Failure(origin.Error())
+        : origin.Value().IsNull()
+            ? types_.ReadBaseParts(world_, actor, baseParts_)
+            : ReadNetPlacedParts(world_, types_, actor, world_.SavedNetParts(actor), baseParts_);
+    if (done && !origin.Value().IsNull() && baseParts_.Size() + 1 > NetMaxObjectParts) {
+        (void)refused_.InsertOrAssign(actor, ErrorCode::CapacityExceeded);
+        RefusePrefab(actor, "too many of its components replicate");
+        return;
+    }
+
     NetObjectId object;
     ObjectHandle transform;
     if (done) {
@@ -408,7 +423,9 @@ void NetWorldReplication::Register(ObjectHandle actor) noexcept {
 
     if (done) {
         baseParts_[0].object = transform;
-        auto registered = replication_.Register(DescOf(actor, settings.Value()), Context());
+        NetObjectDesc desc = DescOf(actor, settings.Value());
+        desc.origin = origin.Value();
+        auto registered = replication_.Register(desc, Context());
         if (registered) {
             object = registered.Value();
         } else {
@@ -435,6 +452,7 @@ void NetWorldReplication::Register(ObjectHandle actor) noexcept {
         return;
     }
 
+    CheckPrefabActor(actor);
     // 선언된 component가 클래스의 기본 자리에 나타나지 않게, 하나라도 빠지면 처음부터 다시 한다.
     if (!SyncParts(actor, object)) {
         EndObject(actor);

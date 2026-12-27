@@ -48,8 +48,8 @@ struct NetPlacement {
     ROCKS_PROPERTY() NetPlacementTarget target = NetPlacementTarget::Root;
     ROCKS_PROPERTY() WeakObjectRef<Actor> parent;
     ROCKS_PROPERTY() WeakObjectRef<SceneComponent> part;
-    // 부모가 처음부터 갖는 component의 자리 번호다. 0이면 없다. 부모가 레벨에 놓인 것이면
-    // World::GetPlacedIndex, 아니면 클래스의 subobject 표의 자리에 1을 더한 값이다.
+    // 부모가 처음부터 갖는 component의 자리 번호다. 0이면 없다. 부모가 레벨에 놓였거나 prefab으로
+    // 만든 것이면 World::GetPlacedIndex, 아니면 클래스의 subobject 표의 자리에 1을 더한 값이다.
     ROCKS_PROPERTY(NetRange = "0..1023") uint16 declared = 0;
     ROCKS_PROPERTY() Name socket;
     ROCKS_PROPERTY(NetPrecision = 0.1) Vec3d location;

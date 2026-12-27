@@ -15,7 +15,8 @@
 #include <World/World.h>
 
 // 복제를 들여다보는 콘솔 명령의 본문이다(Docs/Design/GameNetworking 6.42–6.44절): net.object,
-// net.schemas, net.top, net.dump_state, net.levels(6.57절). 읽기만 하고 게임 코드를 부르지 않는다.
+// net.schemas, net.top, net.dump_state, net.levels(6.57절), net.assets(6.59절). 읽기만 하고 게임
+// 코드를 부르지 않는다.
 namespace rocks::net {
 namespace {
 
@@ -303,6 +304,15 @@ Result<void> NetHost::DumpState(uint32 connectionId, StringBuilderBase& out) noe
     return written ? out.TryAppendFormat("wrote {}\n", path.View())
                    : out.TryAppendFormat("cannot write {}: {}\n", path.View(),
                                          ErrorCodeName(written.Error()));
+}
+
+Result<void> NetHost::DescribeAssets(StringBuilderBase& out) noexcept {
+    if (world_ != nullptr && server_ && server_->Replication() != nullptr) {
+        return out.TryAppend("only a client waits for prefabs to load\n");
+    }
+
+    return world_ != nullptr && receiver_ ? receiver_->DescribeAssets(out)
+                                          : out.TryAppend(NoWorldText);
 }
 
 Result<void> NetHost::DescribeLevels(StringView target, uint32 connectionId,

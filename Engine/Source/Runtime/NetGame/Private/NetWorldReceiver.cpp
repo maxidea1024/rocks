@@ -10,6 +10,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetGame/NetComponentState.generated.h>
 #include <NetGame/NetTransform.generated.h>
+#include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
@@ -28,12 +29,13 @@ NetValueContext ContextOf(NetStatBlock* stats) noexcept {
 } // namespace
 
 NetWorldReceiver::NetWorldReceiver(World& world) noexcept
-    : world_(world), placedObjects_(world), received_(NetAllocator()), baseParts_(NetAllocator()),
-      components_(NetAllocator()), toRelease_(NetAllocator()), rerooted_(NetAllocator()),
-      levels_(NetAllocator()), memberTypes_(NetAllocator()), memberStarts_(NetAllocator()),
-      members_(NetAllocator()), toldLocal_(NetAllocator()), toldDestroyed_(NetAllocator()),
-      toldLostTarget_(NetAllocator()), toldSocket_(NetAllocator()), toldUnplaced_(NetAllocator()),
-      toldLoosened_(NetAllocator()) {
+    : world_(world), placedObjects_(world), prefabStore_(world), received_(NetAllocator()),
+      baseParts_(NetAllocator()), omitted_(NetAllocator()), components_(NetAllocator()),
+      toRelease_(NetAllocator()), rerooted_(NetAllocator()), levels_(NetAllocator()),
+      memberTypes_(NetAllocator()), memberStarts_(NetAllocator()), members_(NetAllocator()),
+      toldLocal_(NetAllocator()), toldDestroyed_(NetAllocator()), toldLostTarget_(NetAllocator()),
+      toldSocket_(NetAllocator()), toldUnplaced_(NetAllocator()), toldLoosened_(NetAllocator()),
+      toldNotSpawned_(NetAllocator()) {
 }
 
 NetWorldReceiver::~NetWorldReceiver() noexcept {
@@ -148,7 +150,14 @@ Result<void> NetWorldReceiver::ReadMessage(Span<const uint8> message,
 
 void NetWorldReceiver::Settle(NetStatBlock* stats, uint64 nowNs) noexcept {
     RequestRerooted();
+    prefabStore_.Update(*replication_, nowNs, assetWaitWarnMs_);
     (void)replication_->ApplyPending(ContextOf(stats), nowNs);
+    if (stats != nullptr) {
+        if (const uint32 failures = prefabStore_.TakeFailures(); failures != 0) {
+            stats->Add(StatReplAssetFailed, failures);
+        }
+    }
+
     if (releasing_) {
         releasing_ = false;
         // 놓은 것은 표에서 빠지므로 하나씩 다시 찾는다.
@@ -179,7 +188,8 @@ Result<void> NetWorldReceiver::Spawn(const NetSpawnRequest& request,
     SpawnParams params;
     // 시작 전에 받아도 레벨의 것이 아니다.
     params.spawnedDuringPlay = true;
-    auto actor = world_.SpawnActorDeferred(request.type, params);
+    auto actor = request.origin.IsNull() ? world_.SpawnActorDeferred(request.type, params)
+                                         : SpawnFromPrefab(request);
     if (!actor) {
         return Result<void>::Failure(actor.Error());
     }
@@ -194,12 +204,14 @@ Result<void> NetWorldReceiver::Spawn(const NetSpawnRequest& request,
 
 Result<void> NetWorldReceiver::Adopt(const NetSpawnRequest& request, ObjectHandle actor,
                                      Span<ObjectHandle> parts) noexcept {
-    // 이어지는 모든 hook이 맞는 HasAuthority를 본다.
-    if (auto marked = world_.MarkActorReceived(actor); !marked) {
+    // 이어지는 모든 hook이 맞는 HasAuthority를 본다. 딸린 것은 이쪽의 것이다.
+    const bool companion = request.origin.companion;
+    if (auto marked = companion ? Result<void>::Success() : world_.MarkActorReceived(actor);
+        !marked) {
         return marked;
     }
 
-    if (auto read = types_.ReadBaseParts(world_, actor, baseParts_); !read) {
+    if (auto read = ReadBaseParts(request, actor); !read) {
         return read;
     }
 
@@ -221,6 +233,9 @@ Result<void> NetWorldReceiver::Adopt(const NetSpawnRequest& request, ObjectHandl
     entry.id = request.id;
     entry.transform = transform.Value();
     entry.baseParts = static_cast<uint32>(parts.Size());
+    entry.companion = companion;
+    // 저장된 component의 표시는 클래스에서 읽을 수 없다. 레벨에 놓인 것과 같다.
+    entry.settlesParts = !request.origin.IsNull() && !companion;
     if (auto added = received_.InsertOrAssign(actor, entry); !added) {
         return Result<void>::Failure(added.Error());
     }
@@ -230,6 +245,12 @@ Result<void> NetWorldReceiver::Adopt(const NetSpawnRequest& request, ObjectHandl
         parts[index + 1] = baseParts_[index].object;
         // Component가 아니면 적을 것이 없다.
         (void)world_.SetComponentReceived(baseParts_[index].object, true);
+    }
+
+    if (entry.settlesParts) {
+        for (const PlacedNetPart& part : world_.SavedNetParts(actor)) {
+            (void)world_.SetComponentReceived(part.component, true);
+        }
     }
 
     return Result<void>::Success();

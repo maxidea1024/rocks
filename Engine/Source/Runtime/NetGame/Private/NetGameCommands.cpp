@@ -233,6 +233,16 @@ Result<void> RunLevels(cvar::CommandContext& context, StringView arguments) noex
     return Finish(context, host->DescribeLevels(target, connection, text), text);
 }
 
+Result<void> RunAssets(cvar::CommandContext& context, StringView) noexcept {
+    NetHost* host = HostOf(context);
+    if (host == nullptr) {
+        return Result<void>::Success();
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    return Finish(context, host->DescribeAssets(text), text);
+}
+
 constinit cvar::ConsoleCommand OpenCommand =
     cvar::Command<&RunOpen>("net.open").Help("Join a server: net.open 127.0.0.1:7777");
 constinit cvar::ConsoleCommand DisconnectCommand =
@@ -265,19 +275,24 @@ constinit cvar::ConsoleCommand LevelsCommand =
     cvar::Command<&RunLevels>("net.levels")
         .Help("List the levels with replicated actors and which connections have them open: "
               "net.levels, net.levels 3 for connection 3, net.levels Cell_1 for its actors");
+constinit cvar::ConsoleCommand AssetsCommand =
+    cvar::Command<&RunAssets>("net.assets")
+        .Help("List the prefabs the server spawned from that this client is still loading or "
+              "cannot use");
 
 } // namespace
 
 Result<void> RegisterCommands(config::ConfigContext& context) noexcept {
     return context.Register(OpenCommand, DisconnectCommand, StatusCommand, KickCommand,
                             SchemaCommand, ObjectCommand, SchemasCommand, TopCommand,
-                            DumpStateCommand, LevelsCommand);
+                            DumpStateCommand, LevelsCommand, AssetsCommand);
 }
 
 Span<const cvar::ConsoleCommand* const> Commands() noexcept {
     static const cvar::ConsoleCommand* const List[] = {
-        &OpenCommand,   &DisconnectCommand, &StatusCommand, &KickCommand,      &SchemaCommand,
-        &ObjectCommand, &SchemasCommand,    &TopCommand,    &DumpStateCommand, &LevelsCommand};
+        &OpenCommand,      &DisconnectCommand, &StatusCommand,  &KickCommand,
+        &SchemaCommand,    &ObjectCommand,     &SchemasCommand, &TopCommand,
+        &DumpStateCommand, &LevelsCommand,     &AssetsCommand};
     return Span<const cvar::ConsoleCommand* const>(List);
 }
 

@@ -46,6 +46,10 @@ struct PrefabAdoption {
     Guid levelInstance;
     // SpawnPrefabParams::entityFrame을 받았다. instance만으로 Entity ID를 다시 구할 수 없다.
     bool customFrame = false;
+    // override가 다른 prefab을 더해, 원형이 prefab 에셋의 것과 다르다. layout은 더한 뒤의 것이다.
+    bool layered = false;
+    // SpawnPrefabParams::overrides를 받았다.
+    bool overridden = false;
     // 편입하는 Actor와 순서와 수가 같다.
     Span<const PrefabAdoptActor> actors;
     // Actor 순서로 잇고, 한 Actor 안에서는 배치 번호가 커진다.
@@ -67,7 +71,10 @@ struct PrefabInstanceOrigin {
     uint32 rootCount = 0;
     Guid instance;
     Guid levelInstance;
+    // PrefabAdoption의 같은 이름이다.
     bool customFrame = false;
+    bool layered = false;
+    bool overridden = false;
     // 함께 만든 Actor다. 없어진 것은 null이고 자리는 남는다.
     Array<ObjectHandle> actors;
     // 만들 때 override가 지운 루트 Actor의 번호다. 만든 뒤에 없앤 것은 넣지 않는다.

@@ -102,6 +102,8 @@ Result<void> World::RecordPrefabActors(const detail::ActorBatch& batch) noexcept
         instance->instance = prefab.instance;
         instance->levelInstance = prefab.levelInstance;
         instance->customFrame = prefab.customFrame;
+        instance->layered = prefab.layered;
+        instance->overridden = prefab.overridden;
         if (auto taken = instance->removedRoots.TryAppend(prefab.removedRoots); !taken) {
             return taken;
         }

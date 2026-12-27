@@ -38,9 +38,10 @@ uint64 HashNetRoster(const World& world, ObjectHandle level) noexcept;
 // 실행 중에 복제를 켠 actor의 구성이다. type은 actor의 타입이다.
 uint64 HashNetPlacedParts(const World& world, ObjectHandle actor, TypeId type) noexcept;
 
-// saved의 기본 부분이다. 맨 앞은 NetTransform의 자리이고 객체는 부르는 쪽이 채운다. 나머지는 자기
-// 복제 필드가 있는 저장된 component이고 배치 번호 순이다. 이미 없앤 것은 객체가 null이다. actor는
-// 지금의 Actor다. 없으면 모두 null이다. 오류: OutOfMemory.
+// saved(World::SavedNetParts)의 기본 부분이다. prefab으로 만든 것도 이것으로 읽는다. 맨 앞은
+// NetTransform의 자리이고 객체는 부르는 쪽이 채운다. 나머지는 자기 복제 필드가 있는 저장된
+// component이고 배치 번호 순이다. 이미 없앤 것은 객체가 null이다. actor는 지금의 Actor다. 없으면
+// 모두 null이다. 오류: OutOfMemory.
 Result<void> ReadNetPlacedParts(World& world, const NetReplicatedTypes& types, ObjectHandle actor,
                                 Span<const PlacedNetPart> saved,
                                 Array<NetBasePart>& parts) noexcept;

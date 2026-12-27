@@ -279,6 +279,10 @@ public:
                                                          const NetObjectTextOptions& options,
                                                          StringBuilderBase& out) const noexcept;
 
+    // prefab을 다 읽기를 기다려 아직 만들지 못한 객체의 수다(NetObjectHost::Spawn의 NotReady). 모든
+    // 대기 객체를 훑으므로 진단에만 쓴다.
+    ROCKS_NETREPLICATION_API usize CountWaitingFor(const Guid& prefab) const noexcept;
+
     // 받은 상태를 모두 쓴다. NetServerReplication::DescribeState와 짝이다. 오류: out의 것.
     ROCKS_NETREPLICATION_API Result<void> DescribeState(StringBuilderBase& out) const noexcept;
 
@@ -326,12 +330,13 @@ private:
         None,
         Create, // 만들지 못했다
         Asset,  // 만들 에셋을 읽는 중이다
+        Entity, // 같은 신원의 앞 객체가 아직 있다
         Write,  // 쓰지 못했다
         Place,  // 옮길 수 있는데 옮기지 못했다
         Parent, // 붙을 부모를 기다린다
         Cycle,  // 붙을 부모가 이쪽에서는 자기 아래에 있다
     };
-    static constexpr usize WaitReasonCount = 7;
+    static constexpr usize WaitReasonCount = 8;
 
     static constexpr bool IsParentWait(WaitReason reason) noexcept {
         return reason == WaitReason::Parent || reason == WaitReason::Cycle;
@@ -415,6 +420,8 @@ private:
         ErrorCode discardError = ErrorCode::None;
         // 만들 에셋을 읽는 중이다(NetObjectHost::Spawn의 NotReady).
         bool waitingAsset = false;
+        // 같은 신원의 앞 객체가 없어지기를 기다린다(NetObjectHost::Spawn의 AlreadyExists).
+        bool waitingEntity = false;
         // 에셋을 읽고 있던 마지막 시각이다. 이것을 기다리는 객체의 기한은 이때부터다(NoteWaits).
         uint64 loadedAtNs = 0;
         // 합이 달랐고 전체 상태를 기다린다.

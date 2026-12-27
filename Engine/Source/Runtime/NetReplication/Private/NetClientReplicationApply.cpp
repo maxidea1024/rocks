@@ -173,9 +173,16 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
         NoteStep("waiting", id, WholeObject, "its prefab is loading");
     }
 
+    const bool taken = !spawned && spawned.Error() == ErrorCode::AlreadyExists && slot.origin &&
+                       slot.origin->Get().instance != Guid{};
+    if (taken && !slot.waitingEntity) {
+        NoteStep("waiting", id, WholeObject, "an earlier object still has its entity ID");
+    }
+
     slot.waitingAsset = loading;
-    if (loading) {
-        return; // 에셋을 다 읽을 때까지 수신 단계마다 다시 한다
+    slot.waitingEntity = taken;
+    if (loading || taken) {
+        return; // 에셋을 다 읽거나 앞의 것이 없어질 때까지 수신 단계마다 다시 한다
     }
 
     if (spawned) {
@@ -239,11 +246,11 @@ void NetClientReplication::ReportNotCreated(uint32 index, const Slot& slot,
 
     // 쓸 수 없는 에셋은 host가 에셋마다 한 번 알렸다. 발사체마다 오류로 알리지 않는다.
     const NetObjectOrigin& origin = slot.origin->Get();
-    if (error == ErrorCode::NotFound) {
+    if (error == ErrorCode::NotFound || error == ErrorCode::DependencyFailed) {
         Log::Debug(LogNetRepl,
                    "Object {Index} of {Type} is not created, because prefab {Prefab} cannot be "
-                   "used (root {Root})",
-                   index, type, origin.prefab, origin.root);
+                   "used (root {Root}): {Error}",
+                   index, type, origin.prefab, origin.root, ErrorCodeName(error));
         return;
     }
 
@@ -722,7 +729,7 @@ void NetClientReplication::SettleQueue(const NetValueContext& context) noexcept 
             ++waitingParent;
         } else if (reason == WaitReason::Asset) {
             ++waitingAsset;
-        } else {
+        } else if (reason != WaitReason::Entity) {
             CountApplied(context, StatReplApplyRetry);
         }
     }

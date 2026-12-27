@@ -291,7 +291,7 @@ content   := … | 배치 참조면 entity(128) placedIndex(varuint) layout(32)
 - **레벨의 배치를 펼칠 때**는, 명단이 있는 Level이면 `prefabParts`를 넘기지 않는다. 그 길은 override가 더한 component까지 모두 번호를 받고 두 쪽이 같다(6.50절). 넘기면 더한 것이 0번이 되어 클라이언트에 둘이 생긴다. 명단이 없는 Level이면 넘긴다.
 - prefab의 목록은 `SavedNetParts`와 같은 자리에 있지만 **자리까지 저장된 것은 아니다.** `replicateTransform`을 끈 component의 자리를 싣지 않는 규칙(6.55절, `IsKeptInPlace`)은 레벨에 놓인 Actor(`IsActorPlacedInNetLevel`)에만 쓴다. override가 옮긴 component가 원형의 자리에 남지 않는다.
 - **override를 준 spawn**(`SpawnPrefabParams::overrides`). 값의 집합은 보내지 않고, **지운 component의 배치 번호는 보낸다**. 보내지 않으면 충돌을 지운 차량이 클라이언트에서만 부딪힌다. 복제 필드와 자리는 값으로, 더한 component는 실행 중에 더한 것으로 간다. 복제하지 않는 필드에 준 값과 더한 component의 복제하지 않는 값은 클라이언트에 없다. 언리얼에서 `FinishSpawning` 앞에 쓴 복제하지 않는 값과 같다. prefab마다 한 번 경고하고 variant prefab을 쓰라고 적는다.
-- **등록하지 않는 것.** 오류를 prefab마다 한 번 남기고 클래스만 보내는 길로 돌리지 않는다: 출처를 모르는 prefab Actor, override가 더한 루트 Actor(원형에 자리가 없다), `entityFrame`을 준 spawn(편집기와 레벨 배치만 쓴다. Entity ID의 식이 달라 이쪽에서 만들 수 없다), 루트 Actor가 1,024개를 넘거나 한 Actor의 component가 1,023개를 넘는 원형(배치 번호가 10 bit다), 기본 부분이 `NetMaxObjectParts`를 넘는 Actor.
+- **등록하지 않는 것.** 오류를 prefab마다 한 번 남기고 클래스만 보내는 길로 돌리지 않는다(서버를 열기 전에 올린 레벨의 Actor는 여기에 들지 않고 "거절"로 적지도 않는다. 적으면 그것을 없앤 저장 기록이 "클라이언트에 남긴다"가 된다): 출처를 모르는 prefab Actor, override가 더한 루트 Actor(원형에 자리가 없다), `entityFrame`을 준 spawn(편집기와 레벨 배치만 쓴다. Entity ID의 식이 달라 이쪽에서 만들 수 없다), 루트 Actor가 1,024개를 넘거나 한 Actor의 component가 1,023개를 넘는 원형(배치 번호가 10 bit다), 기본 부분이 `NetMaxObjectParts`를 넘는 Actor, 에셋에서 읽지 않은 원형(에셋 ID가 없어 이쪽이 찾을 길이 없다), override가 다른 prefab을 더한 인스턴스(원형의 구조가 에셋의 것과 달라, 보내면 받는 쪽이 `ContentMismatch`로 연결을 닫는다). 까닭은 `net.object`에도 적고, 복제를 다시 켤 때만 다시 묻는다.
 - 배치는 6.28절 그대로다. 추적하는 spawn의 루트에는 앵커가 있다. 월드 값이나 앵커를 곱한 상대 값이 간다(6.29절).
 - 루트가 아닌 component가 원형에서 다른 루트 Actor의 component에 붙어 있으면 그 component를 `replicated`로 해야 클라이언트에서도 붙는다(6.35절). 켜지 않았으면 prefab마다 한 번 경고한다. 스스로 복제하면서 `replicateTransform`을 끈 루트 Actor가 원형에서 다른 루트 Actor에 붙어 있어도 한 번 경고한다. 끈 것은 언제나 `World`로 한 번 가므로(6.28절) 클라이언트에서는 붙지 않는다.
 
@@ -338,7 +338,8 @@ removed   := count(varuint) index(varuint)*   // 배치 번호나 루트 번호,
 - 그 객체에 붙을 것과 그 객체를 가리키는 필드는 "아직 없는 대상"이다(6.9·6.31절). 로드에 실패하면 버린 객체(`discarded`)와 같다. 그 자식은 6.31절의 버린 부모 규칙을 따른다.
 - **자식의 5 s(6.32절)에는 위의 것이 에셋을 읽은 시간을 넣지 않는다.** 위로 따라가며 지난 것 가운데 가장 늦게까지 읽던 때부터 센다. 넣으면 다 읽은 바로 그때 자식의 기한이 이미 지나 있어, 떼어 낼 자식을 부모가 자리를 잡기 전에 놓거나 없앤다. `net.object`가 보이는 기다린 시간은 읽은 시간까지 센 것이다.
 - `NotReady`로 기다리는 것에는 6.17절의 5 s 경고를 내지 않는다. 대신 `net.repl.asset_wait_warn`(ms, 기본 5,000)이 지나면 에셋 이름과 기다리는 객체의 수를 에셋마다 한 번 경고하고 계속 기다린다. 기다리는 객체의 수가 `net.repl.asset_waiting`이다.
-- 로드가 실패하면 에셋마다 한 번 오류를 남기고 그 에셋의 객체를 만들지 않는다. 객체마다는 Debug 로그를 남기고, `net.object`가 버린 까닭(오류 이름)을 보인다. host는 `NotFound`를 이 뜻으로만 쓴다. 다른 실패는 객체마다 prefab, 구조 해시, 루트 번호를 적어 오류로 알린다. 레코드는 읽어서 버린다. 이 World에서는 다시 걸지 않는다. 다시 걸면 초당 수십 번 쏘는 발사체가 그만큼 디스크를 읽는다. `net.repl.asset_failed`로 센다.
+- 로드가 실패하면 에셋마다 한 번 오류를 남기고 그 에셋의 객체를 만들지 않는다. 객체마다는 Debug 로그를 남기고, `net.object`가 버린 까닭(오류 이름)을 보인다. host는 `NotFound`를 이 뜻으로만 쓴다. 에셋은 읽었지만 이쪽에서 만들지 못한 것은 `DependencyFailed`이고 똑같이 prefab마다 한 번 알린다. 다른 실패는 객체마다 prefab, 구조 해시, 루트 번호를 적어 오류로 알린다. 레코드는 읽어서 버린다. 이 World에서는 다시 걸지 않는다. 다시 걸면 초당 수십 번 쏘는 발사체가 그만큼 디스크를 읽는다. `net.repl.asset_failed`로 센다. 메모리, `Busy`, 요청할 자리가 찬 것은 실패가 아니며 다음에 물을 때 다시 건다. 그사이 기다리는 객체가 없어지면 잊는다.
+- **편집기에서 에셋이 새 판으로 바뀌면**(`AssetVersionWatch`) 읽은 것과 실패한 것을 모두 잊고 다음에 물을 때 새로 읽는다. 잊지 않으면 서버가 새 판에서 만든 것을 옛 판과 견주어 연결을 끊는다. 지난 판의 lease는 거기서 만든 Actor가 쓸 수 있으므로 World가 닫힐 때까지 쥔다. 바뀌는 순간에 오가던 옛 판의 생성 레코드는 여전히 `TypeMismatch`가 될 수 있다(NW15에서 다룬다).
 - **상대를 믿지 않는다.** 로드를 걸기 전에 카탈로그에서 그 에셋이 있고 `PrefabAsset`인지 본다. 아니면 로드 실패다. World 하나가 기억하는 에셋(걸린 것, 읽은 것, 실패한 것)은 4,096개까지다. 넘으면 한 번 알리고 새 에셋의 객체를 만들지 않는다. 그 뒤로는 로그도 기록도 늘지 않는다.
 - 읽은 원형의 lease는 World가 닫힐 때까지 받는 쪽이 쥔다. 놓으면 마지막 발사체가 사라질 때 에셋이 내려가고, 다음 발사체가 다시 로드를 기다린다.
 - **`TypeMismatch`**: 원형의 구조 해시가 토큰의 것과 다름, 루트 번호(지운 것 포함)나 `removed`의 번호가 원형에 없음, 루트가 여럿인데 인스턴스가 없거나 그 반대, 부분의 수나 타입이 레코드와 다름(딸린 것은 견주지 않는다 — 레코드의 부분이 언제나 둘이고, 이쪽은 `NetTransform`만 더한다). 콘텐츠가 다르다는 뜻이므로 연결을 `ContentMismatch`로 닫는다(6.24절과 같다). 에디터 데이터가 있는 구성과 쿠킹한 구성은 노드가 다르므로 서로 접속하지 못한다.
@@ -359,7 +360,7 @@ removed   := count(varuint) index(varuint)*   // 배치 번호나 루트 번호,
 | 그 ID의 Actor | 하는 일 |
 | --- | --- |
 | 없음 | 그 ID로 만든다 |
-| 받고 있는 객체(`received_`) | `Busy`. 파괴 레코드를 기다린다. 서버의 World에 같은 ID가 둘일 수 없으므로 그것은 이미 서버에 없고, 파괴는 확인될 때까지 다시 온다. 저장을 같은 Guid로 되살릴 때와 딸린 Actor의 복제를 켤 때 생성이 먼저 닿을 수 있다 |
+| 받고 있는 객체(`received_`) | `AlreadyExists`. 메모리가 없는 것과 달리 따로 기다린다(5 s 경고와 `net.object`가 까닭을 적고, `net.repl.apply_retry`에 넣지 않는다). 파괴 레코드를 기다린다. 서버의 World에 같은 ID가 둘일 수 없으므로 그것은 이미 서버에 없고, 파괴는 확인될 때까지 다시 온다. 저장을 같은 Guid로 되살릴 때와 딸린 Actor의 복제를 켤 때 생성이 먼저 닿을 수 있다 |
 | 그 밖(떼어 낸 것, 이쪽 게임이 만든 것) | `ownEntityId`로 만들고 Debug 로그를 남긴다 |
 
 - 루트가 하나인 원형이면 새 ID다. 클래스로 만든 Actor와 같다. 그런 Actor를 가리킬 때는 객체 참조를 쓴다.
@@ -386,7 +387,7 @@ removed   := count(varuint) index(varuint)*   // 배치 번호나 루트 번호,
 
 ### 진단
 
-`net.object`가 출처(에셋, 루트 번호, 인스턴스 Guid)와 딸린 것인지를 보인다. 등록하지 않은 딸린 후보에는 까닭을 적는다(시작 전, 인스턴스에 복제하는 것이 없음, `createOnClients`가 꺼짐, 한 번 켠 적이 있음). 기다리는 에셋은 `net.assets`가 이름, 걸린 시간, 기다리는 객체의 수로 보이고, 실패한 것도 남는다. 통계는 `net.repl.asset_waiting`(gauge), `net.repl.asset_failed`, `net.repl.companions`(gauge)다.
+`net.object`가 출처(에셋, 루트 번호, 인스턴스 Guid)와 딸린 것인지를 보인다. 등록하지 않은 딸린 후보에는 까닭을 적는다(시작 전, 인스턴스에 복제하는 것이 없음, `createOnClients`가 꺼짐, 한 번 켠 적이 있음). 기다리는 에셋은 `net.assets`(클라이언트에서만)가 이름, 걸린 시간, 기다리는 객체의 수로 보이고, 실패한 것도 남는다. 통계는 `net.repl.asset_waiting`(gauge), `net.repl.asset_failed`, `net.repl.companions`(gauge)다.
 
 ### 단계
 
@@ -394,7 +395,8 @@ removed   := count(varuint) index(varuint)*   // 배치 번호나 루트 번호,
 | --- | --- |
 | NW6e5a | World의 출처 기록(지운 번호 포함), 부분의 목록과 배치 번호, `UsesPlacedIndices`와 재생성, `createOnClients`. Prefab의 `roots`·`omitted`·`removedRoots`·`ownEntityId`(언제나 미룬 상태), `NetLayout` |
 | NW6e5b | `NetReplication`: 출처의 wire와 `Prefab` 토큰, `NotReady`, `ResendInitialFields` |
-| NW6e5c | `NetGame`: 등록과 딸린 Actor(등록을 지키는 곳, 두 번 도는 `Update`, 번호를 견주는 배치), 에셋 기다리기, 만들기, 진단 |
+| NW6e5c1 | `NetGame`: 스스로 복제하는 prefab Actor의 등록과 거절, 에셋 기다리기, 만들기, 진단 |
+| NW6e5c2 | `NetGame`: 딸린 Actor(등록을 지키는 곳, 두 번 도는 `Update`, 번호를 견주는 배치) |
 | NW6e5d | 인스턴스 안의 참조: 끊긴 자리의 목록, `AddEntityLinks`, 주체로 찾기와 지우기, `Required`의 까닭 |
 
 **시험.**

@@ -322,7 +322,9 @@ void NetClientHost::UpdateSession(GameInstance& game) noexcept {
 
 void NetClientHost::Receive() noexcept {
     if (receiver_ != nullptr) {
-        receiver_->SetApplyLog(shared_.Replication().logApply);
+        const NetReplicationSettings settings = shared_.Replication();
+        receiver_->SetApplyLog(settings.logApply);
+        receiver_->SetAssetWaitWarn(settings.assetWaitWarnMs);
     }
 
     if (session_ && !sessionClosed_) {

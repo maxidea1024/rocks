@@ -2047,6 +2047,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedLinkActor::saved",
+      "id": "65397b153fc04fdd86b693880007c130",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedLinkActor::target",
+      "id": "a2910cfef05540e9a5bdd8133ed81c42",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::SaveActor::asset",
       "id": "3c26e0afd09349a2900c53d3e3e50119",
       "aliases": [],
@@ -3675,6 +3689,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::ReplicatedItem",
       "id": "52356071eb6a45ddaaa78e73e4259250",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicatedLinkActor",
+      "id": "c14445ad1ba346cdb973188edc15328a",
       "aliases": [],
       "retired": false
     },
