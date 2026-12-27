@@ -17,6 +17,7 @@
 #include <PoseRetargetTestFixtures/TestLiftGoalStepDefinition.h>
 #include <PoseRetargetTestFixtures/TestLiftStepDefinition.generated.h>
 #include <PoseRetargetTestFixtures/TestLiftStepDefinition.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // 리타깃 에셋의 검사의 시험이다(Docs/Design/PoseRetarget 5.1·5.6절).
@@ -722,6 +723,40 @@ TEST(PoseRetargetCheck_RejectsOtherObjects) {
     }
 
     CHECK(issues.IsEmpty());
+}
+
+// 자리와 설명이 길어 메모리를 더 얻어야 할 때도 실패를 놓치지 않는다.
+TEST(PoseRetargetCheck_ReportsMissingMemoryForLongText) {
+    RetargetAssetScene scene;
+    REQUIRE(scene.ready);
+    constexpr StringView Path =
+        "settings.groups[12].entries[34].somethingWithAVeryLongName.anotherThingWithALongName."
+        "theLastThingWithAnEvenLongerName";
+    constexpr StringView Message = "the settings of the step don't fit together in any useful way";
+    test::NFailAllocator failing(scene.env.allocator);
+    const auto run = [&]() noexcept {
+        Array<PoseRetargetIssue> issues(failing);
+        RetargetValidateContext context(
+            {scene.registry, scene.access, {}, {}, {}, 0, None, None, issues});
+        context.AddProblem(Path, Message);
+        auto finished = context.Finish();
+        if (!finished) {
+            return finished.Error();
+        }
+
+        const bool isWhole = issues.Size() == 1 && issues[0].path.View() == Path &&
+                             issues[0].message.View() == Message;
+        return isWhole ? ErrorCode::None : ErrorCode::CorruptData;
+    };
+    CHECK(run() == ErrorCode::None);
+    const uint64 attempts = failing.Attempts();
+    CHECK(attempts >= 4);
+    for (uint64 attempt = 1; attempt <= attempts; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        CHECK(run() == ErrorCode::OutOfMemory);
+    }
+
+    failing.DisableFailure();
 }
 
 // 모든 까닭에 저마다 다른 설명이 있다.
