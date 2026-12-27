@@ -126,7 +126,10 @@ struct ListScene {
                 item.key.ownerAssetId = asset_test::FixedId(MaterialIdValue);
                 item.key.parameterId = ListTextureParameter;
                 return texture.IsNull() ||
-                       registry.SetReference(access, instances[index], item.value, texture).IsOk();
+                       registry
+                           .SetElementReference(access, instances[index], value.textureOverrides,
+                                                at.Value(), item.value, texture)
+                           .IsOk();
             });
     }
 

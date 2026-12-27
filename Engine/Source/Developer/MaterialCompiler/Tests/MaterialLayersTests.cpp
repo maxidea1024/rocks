@@ -309,8 +309,12 @@ TEST(MaterialLayers_InsideFunction) {
     CHECK(HasMessageAt(out, call,
                        "(Function F) (Node AttributeLayers) LayerValidation:Layer expressions "
                        "cannot be used within a material function."));
-    REQUIRE(out.innerSites.Size() == 1);
+    CHECK(HasMessageAt(
+        out, call, "(Function F) (Node AttributeLayers) Failed to validate layer configuration."));
+    // 진단마다 안쪽 위치가 있고 모두 레이어 노드다.
+    REQUIRE(out.innerSites.Size() == 2);
     CHECK((out.innerSites[0].site == MaterialInnerSite{FunctionWithLayers, inner}));
+    CHECK((out.innerSites[1].site == MaterialInnerSite{FunctionWithLayers, inner}));
 }
 
 // 같은 레이어 함수를 두 레이어에 쓰면 공유가 아닌 파라미터는 레이어마다 따로다(scope Layer,

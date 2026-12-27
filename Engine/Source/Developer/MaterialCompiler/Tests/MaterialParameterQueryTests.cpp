@@ -44,6 +44,7 @@ constexpr Guid WhenOffId{QueryParameterHigh, 5};
 constexpr Guid ConditionId{QueryParameterHigh, 6};
 constexpr Guid QueryOutputId{0x50514f5554505554ull, 1};
 constexpr Guid QueryInputId{0x5051494e50555431ull, 1};
+constexpr Guid QuerySecondInputId{0x5051494e50555431ull, 2};
 constexpr Guid QueryGraphId{0x5051475241504831ull, 1};
 constexpr uint64 QueryLayerHigh = 0x50514c4159455231ull;
 
@@ -446,6 +447,9 @@ TEST(MaterialParameterQuery_LayerBlend) {
     FunctionFixture blend(env, BlendFunction, "Mix");
     BuildLayer(blend);
     blend.snapshot.usage = MaterialFunctionUsage::LayerBlend;
+    // 혼합 함수의 입력은 둘이다. 수가 틀리면 레이어 스택이 잘못된 것이라 모두 닿는 것으로 본다.
+    (void)AddFunctionInput(blend.graph, QueryInputId, FunctionInputType::MaterialAttributes);
+    (void)AddFunctionInput(blend.graph, QuerySecondInputId, FunctionInputType::MaterialAttributes);
     MemorySources sources(env.allocator);
     REQUIRE(sources.AddFunction(layer.snapshot));
     REQUIRE(sources.AddFunction(blend.snapshot));
@@ -494,7 +498,8 @@ TEST(MaterialParameterQuery_DisabledCall) {
     CHECK(listing.Reaches(SharedId));
 }
 
-// 호출 노드의 핀 사본이 함수와 어긋나도(번역은 오류다) 함수 안의 파라미터가 나오고 닿는다.
+// 호출 노드의 핀 사본이 함수와 어긋나도(번역은 없어진 입력의 연결을 경고한다) 함수 안의 파라미터가
+// 나오고 닿는다.
 TEST(MaterialParameterQuery_StaleCallPins) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -505,17 +510,21 @@ TEST(MaterialParameterQuery_StaleCallPins) {
     GraphFixture main(env);
     const Guid inputs[] = {QueryInputId};
     const Guid outputs[] = {QueryOutputId};
-    EmitEmissive(main, AddCall(main, TintFunction, inputs, outputs), PinKey(env, QueryOutputId));
+    const Guid call = AddCall(main, TintFunction, inputs, outputs);
+    main.Connect(AddConstant(main, 0.5f), "Result", call, PinKey(env, QueryInputId));
+    EmitEmissive(main, call, PinKey(env, QueryOutputId));
     MaterialTranslation out(env.allocator);
     REQUIRE(TranslateWithSources(main, &sources, out));
-    CHECK(!out.succeeded);
+    CHECK(out.succeeded);
+    CHECK(HasMessageAt(out, call, "Function (Tinted) no longer has the input 'In'."));
     ParameterListing listing(env);
     REQUIRE(ListOf(main, &sources, listing));
     CHECK(listing.Reaches(TintId));
     CHECK(listing.Reaches(SharedId));
 }
 
-// 접힌 그래프 안의 파라미터다. 이은 것은 닿고, 끈 접힌 노드의 것은 닿지 않는다.
+// 접힌 그래프 안의 파라미터다. 이은 것은 닿는다. 접힌 노드는 끌 수 없으므로, 꺼져 있으면 풀지
+// 못하는 그래프다(모두 닿는 것으로 본다).
 TEST(MaterialParameterQuery_CollapsedGraph) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -536,7 +545,7 @@ TEST(MaterialParameterQuery_CollapsedGraph) {
         ParameterListing listing(env);
         REQUIRE(ListOf(main, nullptr, listing));
         REQUIRE(listing.Count(TintId) == 1);
-        CHECK(listing.Reaches(TintId) == !isDisabled);
+        CHECK(listing.Reaches(TintId));
         CHECK(listing.Find(TintId)->node->id == inside);
     }
 }

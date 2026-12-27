@@ -33,6 +33,7 @@
 #include <MaterialSchema/Nodes/Vectors/VectorsNodeEnums.generated.h>
 #include <MaterialSchema/Nodes/Vectors/VectorsNodeEnums.h>
 #include <Meta/TypeSchema.h>
+#include <NodeGraph/GraphNameOrder.h>
 #include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/NodePropertyWriter.h>
@@ -52,16 +53,15 @@ using nodegraph::NodePropertyWriter;
 
 using WriteFunction = bool (*)(NodePropertyWriter& writer);
 
-constexpr Guid TitledNode{0x71, 1};
-constexpr Guid DeclarationNode{0x71, 2};
+constexpr Guid DeclarationNode{0x71, 1};
+constexpr Guid TitledNode{0x71, 2};
 constexpr Guid SomeAsset{0x72, 1};
 
 struct TitleBench {
-    TitleBench() noexcept
+    explicit TitleBench(MaterialGraphKind kind = MaterialGraphKind::Material) noexcept
         : names(allocator), ready(static_cast<bool>(names.Initialize())),
-          registry(allocator, names), catalog(allocator),
-          schema(MaterialGraphKind::Material, catalog, names, allocator), document(allocator),
-          view(document, registry), title(allocator) {
+          registry(allocator, names), catalog(allocator), schema(kind, catalog, names, allocator),
+          document(allocator), view(document, registry), title(allocator) {
         ready = ready && registry.Initialize() && schema.Ready() &&
                 registry.RegisterSchema(schema, ModuleLease()) &&
                 catalog.RegisterGroups(registry, schema, BuiltinMaterialNodeGroups(), ModuleLease())
@@ -103,8 +103,14 @@ struct TitleBench {
         node.id = id;
         node.type = Intern(type);
         node.typeSchemaVersion = 1;
-        return node.properties.bytes.TryAppend(bytes) &&
-               document.graphs[0].nodes.TryPushBack(Move(node));
+        // 문서의 노드는 id 오름차순이다(GraphReadView::FindNode가 이분 탐색한다).
+        Array<nodegraph::GraphNode>& nodes = document.graphs[0].nodes;
+        usize at = 0;
+        while (at < nodes.Size() && nodegraph::CompareGuid(nodes[at].id, id) < 0) {
+            ++at;
+        }
+
+        return node.properties.bytes.TryAppend(bytes) && nodes.TryInsert(Move(node), at);
     }
 
     // id 노드의 제목을 title에 읽는다.
@@ -455,6 +461,19 @@ TEST(MaterialNodeTitle_WrittenNames) {
         {"Material.Convert",
          [](NodePropertyWriter& writer) { return writer.WriteText("nodeName", "Split").IsOk(); },
          "Split"},
+        {"Material.FunctionCall", nullptr, "Unspecified Function"},
+        // 함수가 있으면 이름은 편집기가 넣는다.
+        {"Material.FunctionCall",
+         [](NodePropertyWriter& writer) { return WriteAsset(writer, "materialFunction"); },
+         "Function Call"},
+    };
+
+    CheckRows(bench, rows);
+
+    // 입력과 출력 노드는 함수 그래프에만 있다.
+    TitleBench function(MaterialGraphKind::Function);
+    REQUIRE(function.ready);
+    const TitleRow functionRows[] = {
         {"Material.FunctionInput",
          [](NodePropertyWriter& writer) {
              return writer.WriteText("inputName", "UVs") &&
@@ -464,14 +483,9 @@ TEST(MaterialNodeTitle_WrittenNames) {
         {"Material.FunctionOutput",
          [](NodePropertyWriter& writer) { return writer.WriteText("outputName", "Result").IsOk(); },
          "Output Result"},
-        {"Material.FunctionCall", nullptr, "Unspecified Function"},
-        // 함수가 있으면 이름은 편집기가 넣는다.
-        {"Material.FunctionCall",
-         [](NodePropertyWriter& writer) { return WriteAsset(writer, "materialFunction"); },
-         "Function Call"},
     };
 
-    CheckRows(bench, rows);
+    CheckRows(function, functionRows);
 }
 
 // 쓰는 노드는 선언의 이름을 보이고, 선언이 바뀌거나 없어지면 따라간다. 선언이 아닌 노드를 가리키면
