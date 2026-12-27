@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MeshDrawSource.h"
 #include "StaticMeshUvBox.h"
 #include "ViewportNameLabels.h"
 
@@ -62,6 +63,8 @@ struct StaticMeshStats {
     uint32 skippedLayers = 0;
     // 펼친 UV 채널이다.
     Optional<uint32> uvChannel{};
+    // 있으면 LOD 줄 대신 Polyte 줄을 보이고, 위의 삼각형과 정점 수는 대체 메시의 것이다.
+    Optional<MeshDrawPolyte> polyte{};
 
     friend bool operator==(const StaticMeshStats&, const StaticMeshStats&) noexcept = default;
 };
@@ -130,6 +133,10 @@ public:
 
 private:
     Result<void> BuildLines(const StaticMeshStats& stats) noexcept;
+    // LOD 줄이나 Polyte 줄이다.
+    Result<void> BuildDetailLines(const StaticMeshStats& stats) noexcept;
+    // 삼각형과 정점 수의 줄이다.
+    Result<void> BuildCountLines(const StaticMeshStats& stats) noexcept;
     Result<void> AddLine(Text&& text, bool warning) noexcept;
     // index번째 줄의 레이블을 text로 만들거나 바꾼다.
     Result<ui::TextLabel*> BindLabel(usize index, const Text& text) noexcept;

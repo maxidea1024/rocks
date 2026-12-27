@@ -1,3 +1,4 @@
+#include "PlumeCurveModuleRig.h"
 #include "PlumeSubUvExpected.h"
 
 #include <Base/InitializerList.h>
@@ -15,8 +16,9 @@
 // 설정으로 입자 갱신에 부르고 여러 프레임(BenchFrames) 돌려, 프레임마다 행의
 // Particles.SubImageIndex와 상태(Particles.SubUVAnimation.*)를 판독 식 차례로 계산한 값과 bit로
 // 비교한다. 행마다 다른 입력은 입자 생성이 쓴 속성(NormalizedAge·상태·좌표 probe)이다.
-// Automatic 분기는 렌더러 정보 포트(PU8f) 전 UnsupportedFeature, 커브 분기는 PU8e3부터 컴파일된다
-// (값 golden은 PU8e3b).
+// Automatic 분기는 렌더러 정보 포트(PU8f) 전 UnsupportedFeature, 커브 분기는 PU8e3부터 컴파일되고
+// 값 golden(PU8e3b PlumeCurveModule_SubUvCurves)은 포트 실행 객체가 필요해 호스트로 돈다
+// (PlumeCurveModuleRig.h).
 namespace rocks::plume_cook_test {
 
 namespace {
@@ -77,6 +79,9 @@ constexpr StringView SuIntervalName = "SubUVAnimation.Random Change Interval";
 // 입자 생성이 행마다 쓰는 값이다. 나이는 판 둘(행이 셋이라 음수·0·정수·소수를 나눈다 — 0 행은
 // 섞지 않는 Linear의 음수 색인).
 constexpr float SuAges[BenchRows] = {-0.35f, 2.0f, 0.4375f};
+// 커브 경우의 NormalizedAge다: 세 행 모두 커브 시간 범위([0, 1]) 안이라 LUT 끝 clamp가 아닌 안쪽
+// 표본을 본다(PU8e3b).
+constexpr float SuCurveAges[BenchRows] = {0.18f, 0.62f, 0.91f};
 constexpr float SuOtherAges[BenchRows] = {0.0f, -1.0f, 0.75f};
 constexpr float SuAccumulated[BenchRows] = {0.0f, 1.3f, -0.6f};
 constexpr float SuXs[BenchRows] = {-3.0f, 5.5f, 11.0f};
@@ -592,6 +597,56 @@ TEST(PlumeCook_SubUvPortBranches) {
         CHECK(compiled.compiled.subjects[0].View() == SuRendererInfoFunction);
         CHECK(compiled.compiled.callHeads[0] == call);
         CHECK(compiled.compiled.nodes[0] != Guid{});
+    }
+}
+
+// PU8e3b SubUV 커브(06.12.22절): Curve 모드 M13 L = SampleCurve(SubUV Curve,
+// Particles.NormalizedAge) → T → M1, Infinite Loop·UsePlayRateScale M15 P = SampleCurve(Playback
+// Scale Curve, Particles.NormalizedAge), L = ((R × P) × Playback Time) + A → T → M17(상태
+// AccumulatedLoopTime 도). 호스트 실행이고 프레임 0에 생긴 입자가 갱신을 한 번 지난 값이다(A는 처음
+// 0 — DoOnce 거짓). 나이는 SuCurveAges(커브 안쪽 셋)다.
+TEST(PlumeCurveModule_SubUvCurves) {
+    ModuleBench bench;
+    REQUIRE(bench.ready && bench.ImportAll());
+    for (const bool loop : {false, true}) {
+        SuCase test;
+        test.ages = SuCurveAges;
+        test.call.mode = loop ? SubUvInfiniteLoop : SubUvCurve;
+        BenchFunctionEmitter function(bench);
+        CurveRigSpawn(function);
+        const Guid call = SuBuild(function, test);
+        if (loop) {
+            function.SetBool(call, SuPlayRateScalePin, true);
+        }
+
+        BenchFunctionCompile compiled(function, false);
+        CurveRig rig(bench, compiled.compiled.data);
+        PlumeCurveLut reference(bench.env.allocator);
+        REQUIRE(CurveRigPrepare<CurvePort>(bench, compiled.compiled, rig,
+                                           PlumeEngineScriptSubUVAnimationId, "CurvePort",
+                                           reference));
+        REQUIRE(rig.Run());
+        const SubUvFrames frames = SubUvFramesOf(test.call);
+        for (usize row = 0; row < BenchRows; ++row) {
+            const int32 particle = rig.FirstBatchRow(row);
+            REQUIRE(particle >= 0);
+            const float sample = PlumeSampleCurveLut(reference, CurveRigScalarComponents,
+                                                     CurveRigFirstComponent, test.ages[row]);
+            float expected = 0.0f;
+            if (loop) {
+                SubUvLoopState state;
+                const float local =
+                    SubUvLoopLocalOf(test.call, frames, BenchDeltaTime, state, sample);
+                expected = SubUvLoopIndexOf(test.call, frames,
+                                            SubUvIndexOf(test.call, frames, local, 0.0f));
+                CHECK(CurveRigSame(rig, SuAccumulatedName, particle, &state.accumulated, 1));
+            } else {
+                expected =
+                    SubUvLinearOf(test.call, frames, SubUvIndexOf(test.call, frames, sample, 0.0f));
+            }
+
+            CHECK(CurveRigSame(rig, SuIndexName, particle, &expected, 1));
+        }
     }
 }
 

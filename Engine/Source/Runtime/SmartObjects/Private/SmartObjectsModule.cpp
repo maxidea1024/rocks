@@ -8,6 +8,7 @@
 #include <SmartObjects/SmartObjectSubsystem.h>
 #include <SmartObjects/SmartObjects.module.generated.h>
 #include <SmartObjects/SmartObjectsModule.h>
+#include <SmartObjects/Testing/SmartObjectTestSubsystem.h>
 #include <World/SubsystemCatalogOffer.h>
 #include <World/WorldSubsystemCatalog.h>
 
@@ -23,9 +24,10 @@ public:
         return RegisterSmartObjectSettings(context);
     }
 
-    // SmartObjectSubsystem을 World catalog에, SmartObject 항목을 게임플레이 디버거에 올린다.
+    // Subsystem을 World catalog에, SmartObject 항목을 게임플레이 디버거에 올린다.
     Result<void> Startup(ModuleStartContext& context) noexcept override {
-        static const WorldSubsystemType types[] = {SmartObjectSubsystem::Type()};
+        static const WorldSubsystemType types[] = {SmartObjectSubsystem::Type(),
+                                                   SmartObjectTestSubsystem::Type()};
         auto offered = offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(),
                                     "SmartObjects", Span<const WorldSubsystemType>(types));
         if (!offered) {

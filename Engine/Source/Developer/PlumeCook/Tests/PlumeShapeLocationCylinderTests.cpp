@@ -1,3 +1,4 @@
+#include "PlumeCurveModuleRig.h"
 #include "PlumeShapeLocationBench.h"
 
 #include <Base/InitializerList.h>
@@ -7,7 +8,8 @@
 // 06.12.19-ShapeLocationModule.ko.md "PU4f2f2 나눔과 host 모델" f2c): Random(seed 난수 넷 —
 // vec3·Float(0, 1)·Bool·Float(0, 2), 부피·겉면·뚜껑·띠 두께·반원 X·Y·내부 cap)과 Direct(U·V)를
 // 출력 여섯과 Output.ShapeLocation.IsEndcapTop·IsEndcapBottom으로 행마다 비교하고 실행 출력의
-// 분포 성질을 본다. Lathe는 끈다(켜면 데이터 포트 — PU8).
+// 분포 성질을 본다. Lathe(데이터 포트)는 PU8e3b PlumeCurveModule_ShapeLocationLathe가 호스트로
+// 돈다(PlumeCurveModuleRig.h).
 namespace rocks::plume_cook_test {
 
 namespace {
@@ -39,7 +41,7 @@ void SlCylinderBuild(BenchFunctionEmitter& function, const SlCylinderCase& test)
     function.SetBool(call, "Hemicircle X", test.hemicircleX);
     function.SetBool(call, "Hemicircle Y", test.hemicircleY);
     function.SetBool(call, "Hemicircle Internal Cap", test.internalCap);
-    function.SetBool(call, "Enable Lathe Profile", false);
+    function.SetBool(call, "Enable Lathe Profile", test.lathe != nullptr);
     if (test.evaluationType != 0) {
         function.SetInt(call, "Evaluation Type", test.evaluationType);
     }
@@ -265,6 +267,110 @@ TEST(PlumeCook_ShapeLocationCylinderSeeds) {
         SlCylinderCheck(test, overridden);
         CHECK(SlRunsDiffer(emitter, overridden));
     }
+}
+
+// PU8e3b Shape Location Lathe(06.12.19절 — Cylinder Random): 반원 접기 뒤 s₁ = SampleCurve(Lathe
+// Profile, z)·s₂ = SampleCurve(…, z + 0.01)로 벡터 = (s₁, s₁, 1) × 벡터, Surface Only면 옆면
+// 법선에 (0, 0, (s₁ − s₂) × 20)을 더한다. 결정성 + Override Seed라 seed가 행(Particles.UniqueID —
+// 호스트 첫 묶음 0..2)·호출 번호·Seed에만 달려 호스트 실행과 기대 모델이 같은 난수를 쓴다. 기대
+// 모델의 sin·cos는 같은 시스템의 probe bit다(FunctionProbes 패스 — PUD104, 호스트 실행에서 읽음).
+// 처음 컴파일이 사본 LUT와 참조 LUT(모듈 기본값을 다시 구운 값)를 맞추고, probe 패스가 고정 변환의
+// 모양 출력(벡터·법선·접선·종법선)과 뚜껑 표지를 비교한다(Surface Only 끔, Surface Only 켬 + 뚜껑
+// 켬, Surface Only 켬 + 뚜껑 끔 — 마지막은 모든 행이 옆면이라 Lathe 미분 법선을 반드시 지난다).
+TEST(PlumeCurveModule_ShapeLocationLathe) {
+    // Surface Only·뚜껑 사용의 경우다.
+    struct LatheCase {
+        bool surfaceOnly;
+        bool useEndcaps;
+    };
+
+    constexpr LatheCase cases[] = {
+        {.surfaceOnly = false, .useEndcaps = true},
+        {.surfaceOnly = true, .useEndcaps = true},
+        {.surfaceOnly = true, .useEndcaps = false},
+    };
+    constexpr int32 seed = 0x2F1;
+    // 이미터다: 생성 정보 + 원통 호출(+ probe).
+    const auto build = [](BenchFunctionEmitter& function, const SlCylinderCase& test,
+                          FunctionProbes* probes) noexcept {
+        CurveRigSpawn(function);
+        SlCylinderBuild(function, test);
+        if (probes != nullptr) {
+            probes->Add(function);
+        }
+    };
+
+    ModuleBench bench;
+    REQUIRE(bench.ready && bench.ImportAll());
+    usize sideRows = 0;
+    for (const LatheCase& latheCase : cases) {
+        PlumeCurveLut reference(bench.env.allocator);
+        SlCylinderCase test;
+        test.surfaceOnly = latheCase.surfaceOnly;
+        test.useEndcaps = latheCase.useEndcaps;
+        test.overrideSeed = true;
+        test.randomSeed = seed;
+        test.lathe = &reference;
+        {
+            BenchFunctionEmitter function(bench);
+            build(function, test, nullptr);
+            BenchFunctionCompile compiled(function, true);
+            CurveRig rig(bench, compiled.compiled.data);
+            REQUIRE(CurveRigPrepare<CurvePort>(bench, compiled.compiled, rig,
+                                               PlumeEngineScriptShapeLocationId, "CurvePort",
+                                               reference));
+        }
+
+        FunctionProbes probes;
+        bool checked = false;
+        for (usize pass = 0; pass < FunctionProbePasses && !checked; ++pass) {
+            probes.Begin();
+            SlExpected expected[BenchRows];
+            for (usize row = 0; row < BenchRows; ++row) {
+                expected[row] = SlCylinderOf(test, row, probes);
+            }
+
+            probes.Prune();
+            BenchFunctionEmitter function(bench);
+            build(function, test, &probes);
+            BenchFunctionCompile compiled(function, true);
+            REQUIRE(compiled.Clean());
+            CurveRig rig(bench, compiled.compiled.data);
+            REQUIRE(rig.ready && rig.Run());
+            const int32 first = rig.FirstBatchRow(0);
+            REQUIRE(first >= 0);
+            const bool same = probes.ReadWith(
+                [&](StringView name, uint32 component) noexcept {
+                    return rig.Float(name, first, component);
+                },
+                [&](StringView name) noexcept { return rig.Int(name, first); });
+            if (!probes.Complete()) {
+                continue;
+            }
+
+            CHECK(same);
+            for (usize row = 0; row < BenchRows; ++row) {
+                const int32 particle = rig.FirstBatchRow(row);
+                REQUIRE(particle >= 0);
+                const SlExpected& wanted = expected[row];
+                CHECK(CurveRigSame(rig, SlVectorName, particle, wanted.vector.v, VmVector3));
+                CHECK(CurveRigSame(rig, SlNormalName, particle, wanted.normal.v, VmVector3));
+                CHECK(CurveRigSame(rig, SlTangentName, particle, wanted.tangent.v, VmVector3));
+                CHECK(CurveRigSame(rig, SlBitangentName, particle, wanted.bitangent.v, VmVector3));
+                CHECK((rig.Int(SlEndcapTopName, particle) != 0) == wanted.endcapTop);
+                CHECK((rig.Int(SlEndcapBottomName, particle) != 0) == wanted.endcapBottom);
+                const bool side = !wanted.endcapTop && !wanted.endcapBottom;
+                sideRows += test.surfaceOnly && side ? 1 : 0;
+            }
+
+            checked = true;
+        }
+
+        CHECK(checked);
+    }
+
+    // Surface Only 옆면 행(Lathe 미분이 법선에 들어가는 길)을 하나 이상 지났다.
+    CHECK(sideRows > 0);
 }
 
 } // namespace rocks::plume_cook_test

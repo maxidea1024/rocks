@@ -5,6 +5,13 @@
 #include <Core/Text/Name.h>
 #include <Gameplay/Ai/AiRequestId.h>
 
+namespace rocks {
+
+class BehaviorTreeComponent;
+class BtRuntimeTask;
+
+} // namespace rocks
+
 namespace rocks::ai_fixture {
 
 // 시험 노드 하나의 조종 값이다(Docs/Design/AiRuntime 4.13절). 시험이 실행 중에 바꾼다. 조종 값이
@@ -38,6 +45,11 @@ struct TestNodeControl {
     bool stopOnExecute = false;
     // 참이면 ExecuteTask가 PauseLogic을 부른다(실행 기록 시험).
     bool pauseOnExecute = false;
+    // 있으면 ExecuteTask가 executeContext와 함께 부른다. 실행 중에 듣는 쪽이나 트리를 바꾸는
+    // 시험이 쓴다. context는 task가 도는 동안 살아 있어야 한다.
+    void (*onExecute)(const BtRuntimeTask& task, BehaviorTreeComponent& owner,
+                      void* context) noexcept = nullptr;
+    void* executeContext = nullptr;
     // 참이면 decorator의 조건 계산과 service의 OnSearchStart가 StopTree(Safe)나 Cleanup을 부른다
     // (탐색 콜백에서 미루기 시험).
     bool stopInSearch = false;

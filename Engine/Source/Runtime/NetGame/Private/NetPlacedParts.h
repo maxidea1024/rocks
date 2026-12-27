@@ -33,7 +33,7 @@ struct NetLevelFacts {
 NetLevelFacts ReadNetLevel(const World& world, ObjectHandle level) noexcept;
 
 // 명단의 차례와 구성의 해시다. AdoptionFinished 뒤에 부른다. 두 쪽의 레벨 내용이 같으면 같다.
-uint64 HashNetRoster(const World& world, ObjectHandle level) noexcept;
+ROCKS_NETGAME_API uint64 HashNetRoster(const World& world, ObjectHandle level) noexcept;
 
 // 실행 중에 복제를 켠 actor의 구성이다. type은 actor의 타입이다.
 uint64 HashNetPlacedParts(const World& world, ObjectHandle actor, TypeId type) noexcept;

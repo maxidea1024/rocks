@@ -14,4 +14,7 @@ inline constexpr float DefaultMorphTargetMaxBlendWeight = 5.0f;
 extern CVar<int32> LodBiasVar;
 extern CVar<float> MorphTargetMaxBlendWeightVar;
 
+// 지금 값이다. 설정 문맥 없이 장면을 만드는 호스트(시험·도구)에서는 기본값이다.
+int32 LodBias() noexcept;
+
 } // namespace rocks::skinned_mesh_settings

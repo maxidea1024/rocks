@@ -20,6 +20,7 @@ using namespace gameplay_state_tree_test;
 using component_edit_test_support::BrokenEditFields;
 using component_edit_test_support::ComponentEditTarget;
 using component_edit_test_support::EditRecorder;
+using component_edit_test_support::NotifiedEdit;
 
 constexpr const char* FieldsWithoutApply[] = {"startLogicAutomatically_"};
 constexpr const char* RunningWarning =
@@ -212,6 +213,53 @@ TEST(StateTreeComponentEdit_ReloadsTheOverrides) {
     REQUIRE(target.EditAsset("linkedStateTreeOverrides[0].reference.asset", TreeAsset(GuardTree)));
     REQUIRE(scene.Override("Game.Mode", ArcherTree));
     CHECK(RestartsAt(scene, "Root.Call.Bow.Low"));
+}
+
+// 실행 중 API가 낸 통지 안의 편집은 그 API의 뒷일에 묻히지 않는다. 마지막에 쓴 필드 값대로 돈다.
+TEST(StateTreeComponentEdit_KeepsAnEditMadeInsideANotification) {
+    AssetBrainScene scene;
+    REQUIRE(scene.Open() && scene.SpawnTree(GuardTree) && scene.Settle() && Stop(scene));
+    ComponentEditTarget target = TargetOf(scene);
+    {
+        // 코드가 tree를 두는 동안 다른 에셋을 고른다.
+        NotifiedEdit nested(target, "stateTree", [&]() noexcept {
+            return target.EditAsset("stateTree.asset", TreeAsset(CallerTree));
+        });
+        REQUIRE(scene.On([](StateTreeComponent& component) noexcept {
+            const SharedPtr<const StateTreeTemplate> tree = component.Tree();
+            return component.SetStateTree(tree).IsOk();
+        }));
+        CHECK(nested.Edited());
+    }
+
+    scene.world.Current().FlushDeferredEditEffects();
+    CHECK(RestartsAt(scene, "Root.Call.Root.Low"));
+
+    // 항목을 더하는 동안 앞 항목의 에셋을 바꾼다.
+    REQUIRE(scene.Override("Game.Mode", ArcherTree));
+    CHECK(RestartsAt(scene, "Root.Call.Bow.Low"));
+    {
+        NotifiedEdit nested(target, "linkedStateTreeOverrides", [&]() noexcept {
+            return target.EditAsset("linkedStateTreeOverrides[0].reference.asset",
+                                    TreeAsset(GuardTree));
+        });
+        REQUIRE(scene.On([&](StateTreeComponent& component) noexcept {
+            Array<StateTreeSoftReferenceOverride> list(scene.world.allocator);
+            for (uint32 index = 0; index < 2; ++index) {
+                StateTreeSoftReferenceOverride item(scene.world.allocator);
+                item.stateTag = scene.tags.Of("Game.Mode");
+                if (!scene.Refer(ArcherTree, item.reference) || !list.TryPushBack(Move(item))) {
+                    return false;
+                }
+            }
+
+            return component.SetLinkedStateTreeOverrides(list.View()).IsOk();
+        }));
+        CHECK(nested.Edited());
+    }
+
+    scene.world.Current().FlushDeferredEditEffects();
+    CHECK(RestartsAt(scene, "Root.Call.Root.Low"));
 }
 
 // 가득 찬 표에 항목을 더한 편집은 마지막 항목을 버린다.

@@ -1,16 +1,13 @@
+#include "Common/SameBits.h"
+
 #include <Mesh/MeshBuildSettings.h>
-#include <Platform/Memory.h>
 
 // 빌드 설정 필드 번호의 이름·상태·기본값 비교다(Docs/Design/MeshAnimationAssets 4.1절).
 namespace rocks {
 
 namespace {
 
-// 두 값의 비트가 같은지다(-0.0과 +0.0도 가른다 — "기본값이 아님"을 저장 byte로 판정한다).
-template <class T>
-bool SameBits(const T& left, const T& right) noexcept {
-    return platform::MemoryEquals(&left, &right, sizeof(T));
-}
+using mesh_settings::SameBits;
 
 // 공통 필드 field의 값이 다른지다(실수는 비트 비교). 스킨 필드와 모르는 값은 false다.
 bool CommonFieldDiffers(const MeshBuildSettings& left, const MeshBuildSettings& right,

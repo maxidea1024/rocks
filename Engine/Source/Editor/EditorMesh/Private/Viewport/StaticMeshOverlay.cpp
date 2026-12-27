@@ -1,6 +1,7 @@
 #include "StaticMeshOverlay.h"
 
 #include "../EditorMeshLog.h"
+#include "../MeshStagedSettings.h"
 #include "StaticMeshViewTexts.h"
 #include "ViewportDigits.h"
 
@@ -27,6 +28,23 @@ constexpr TextLiteral ScreenSizeText =
     Loc("StaticMeshEditor.Stats.ScreenSize", "Current Screen Size: {Size}");
 constexpr TextLiteral TrianglesText = Loc("StaticMeshEditor.Stats.Triangles", "Triangles: {Count}");
 constexpr TextLiteral VerticesText = Loc("StaticMeshEditor.Stats.Vertices", "Vertices: {Count}");
+constexpr TextLiteral PolyteEnabledText =
+    Loc("StaticMeshEditor.Stats.PolyteEnabled", "Polyte Enabled");
+constexpr TextLiteral PositionPrecisionText =
+    Loc("StaticMeshEditor.Stats.PositionPrecision", "Position Precision: {Value}");
+constexpr TextLiteral NormalPrecisionText =
+    Loc("StaticMeshEditor.Stats.NormalPrecision", "Normal Precision: {Count} bits");
+constexpr TextLiteral GpuMemoryText =
+    Loc("StaticMeshEditor.Stats.GpuMemory",
+        "GPU Memory: Always allocated {Root} MB. Streaming {Streaming} MB. Total {Total} MB.");
+constexpr TextLiteral PolyteTrianglesText =
+    Loc("StaticMeshEditor.Stats.PolyteTriangles", "Polyte Triangles: {Count}");
+constexpr TextLiteral PolyteClustersText =
+    Loc("StaticMeshEditor.Stats.PolyteClusters", "Polyte Clusters: {Count}");
+constexpr TextLiteral FallbackTrianglesText =
+    Loc("StaticMeshEditor.Stats.FallbackTriangles", "Fallback Triangles: {Count}");
+constexpr TextLiteral FallbackVerticesText =
+    Loc("StaticMeshEditor.Stats.FallbackVertices", "Fallback Vertices: {Count}");
 constexpr TextLiteral UvChannelsText =
     Loc("StaticMeshEditor.Stats.UvChannels", "UV Channels: {Count}");
 constexpr TextLiteral ApproxSizeText =
@@ -48,6 +66,8 @@ constexpr Vec2 ShadowOffset{1.0f, 1.0f};
 constexpr float Margin = 6.0f;
 constexpr float LineGap = 2.0f;
 constexpr float UvMargin = 5.0f;
+
+constexpr double BytesPerMegabyte = 1024.0 * 1024.0;
 
 ui::AffineTransform2D At(Vec2 place) noexcept {
     return {1, 0, 0, 1, place.x, place.y};
@@ -90,24 +110,69 @@ void StaticMeshOverlay::SetStats(const Optional<StaticMeshStats>& stats) noexcep
     InvalidateLayout();
 }
 
-Result<void> StaticMeshOverlay::BuildLines(const StaticMeshStats& stats) noexcept {
-    const bool below = stats.violatedMinimumLod.HasValue();
-    Result<void> added = AddLine(LodText.Format({{"Lod", stats.lod}}), below);
-    if (added && below) {
-        added = AddLine(BelowMinimumText.Format({{"Lod", stats.violatedMinimumLod.Value()}}), true);
+Result<void> StaticMeshOverlay::BuildDetailLines(const StaticMeshStats& stats) noexcept {
+    if (!stats.polyte.HasValue()) {
+        const bool below = stats.violatedMinimumLod.HasValue();
+        Result<void> added = AddLine(LodText.Format({{"Lod", stats.lod}}), below);
+        return added && below
+                   ? AddLine(BelowMinimumText.Format({{"Lod", stats.violatedMinimumLod.Value()}}),
+                             true)
+                   : Move(added);
     }
 
+    const MeshDrawPolyte& polyte = stats.polyte.Value();
+    const auto megabytes = [this](uint64 bytes) noexcept {
+        return ViewportDigits(allocator_, static_cast<double>(bytes) / BytesPerMegabyte);
+    };
+    Result<void> added = AddLine(Text(PolyteEnabledText), false);
+    if (added) {
+        added = AddLine(PositionPrecisionText.Format(
+                            {{"Value", PolytePositionPrecisionText(polyte.positionPrecision)}}),
+                        false);
+    }
+
+    if (added) {
+        added = AddLine(NormalPrecisionText.Format({{"Count", polyte.normalBits}}), false);
+    }
+
+    return added ? AddLine(GpuMemoryText.Format(
+                               {{"Root", megabytes(polyte.residentBytes)},
+                                {"Streaming", megabytes(polyte.streamedBytes)},
+                                {"Total", megabytes(polyte.residentBytes + polyte.streamedBytes)}}),
+                           false)
+                 : Move(added);
+}
+
+Result<void> StaticMeshOverlay::BuildCountLines(const StaticMeshStats& stats) noexcept {
+    const bool polyte = stats.polyte.HasValue();
+    Result<void> added = Result<void>::Success();
+    if (polyte) {
+        added = AddLine(PolyteTrianglesText.Format({{"Count", stats.polyte.Value().triangleCount}}),
+                        false);
+        if (added) {
+            added = AddLine(
+                PolyteClustersText.Format({{"Count", stats.polyte.Value().clusterCount}}), false);
+        }
+    }
+
+    if (added) {
+        const TextLiteral& triangles = polyte ? FallbackTrianglesText : TrianglesText;
+        added = AddLine(triangles.Format({{"Count", stats.triangleCount}}), false);
+    }
+
+    const TextLiteral& vertices = polyte ? FallbackVerticesText : VerticesText;
+    return added ? AddLine(vertices.Format({{"Count", stats.vertexCount}}), false) : Move(added);
+}
+
+Result<void> StaticMeshOverlay::BuildLines(const StaticMeshStats& stats) noexcept {
+    Result<void> added = BuildDetailLines(stats);
     if (added) {
         added = AddLine(
             ScreenSizeText.Format({{"Size", ViewportDigits(allocator_, stats.screenSize)}}), false);
     }
 
     if (added) {
-        added = AddLine(TrianglesText.Format({{"Count", stats.triangleCount}}), false);
-    }
-
-    if (added) {
-        added = AddLine(VerticesText.Format({{"Count", stats.vertexCount}}), false);
+        added = BuildCountLines(stats);
     }
 
     if (added) {

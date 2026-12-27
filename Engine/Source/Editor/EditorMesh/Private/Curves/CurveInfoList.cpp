@@ -23,6 +23,7 @@
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::editor {
@@ -38,8 +39,6 @@ constexpr TextLiteral RenameToolTip =
 constexpr TextLiteral DeleteText = Loc("AnimCurves.Menu.Delete", "Delete Curve");
 constexpr TextLiteral DeleteToolTip =
     Loc("AnimCurves.Menu.DeleteToolTip", "Delete the selected curve");
-constexpr TextLiteral CopyText = Loc("AnimCurves.Menu.Copy", "Copy");
-constexpr TextLiteral PasteText = Loc("AnimCurves.Menu.Paste", "Paste");
 constexpr TextLiteral AddText = Loc("AnimCurves.Add", "Add Curve");
 constexpr TextLiteral AddToolTip = Loc("AnimCurves.AddToolTip", "Add a new curve metadata entry");
 constexpr TextLiteral NewNameText = Loc("AnimCurves.NewName", "New Name");
@@ -777,11 +776,11 @@ Result<SharedPtr<ui::Element>> CurveInfoList::MakeContextMenu() noexcept {
          .toolTip = Text(DeleteToolTip)},
         shortcut(GenericDeleteCommand));
     menu.AddEntry(
-        Text(CopyText),
+        Text(ui::CommonText::Copy),
         {.execute = Delegate<void()>::CreateRaw(this, &CurveInfoList::CopySelected),
          .canExecute = Delegate<bool()>::CreateRaw(this, &CurveInfoList::CanCopySelected)},
         shortcut(GenericCopyCommand));
-    menu.AddEntry(Text(PasteText),
+    menu.AddEntry(Text(ui::CommonText::Paste),
                   {.execute = Delegate<void()>::CreateRaw(this, &CurveInfoList::Paste),
                    .canExecute = Delegate<bool()>::CreateRaw(this, &CurveInfoList::CanPaste)},
                   shortcut(GenericPasteCommand));

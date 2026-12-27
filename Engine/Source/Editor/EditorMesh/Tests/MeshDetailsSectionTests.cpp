@@ -75,7 +75,83 @@ TEST(MeshDetailsSections_StaticCategoryAndRows) {
     header = details.Header("LOD 0");
     REQUIRE(header);
     CHECK(FindText(header.Get(), "[generated]") != nullptr);
+    // 줄인 LOD의 수는 쿠킹해야 안다.
+    CHECK(FindText(header.Get(), "Triangles: 2") == nullptr);
+}
+
+// 머리의 수: 쿠킹 결과가 오면 살아 있는 글이 바뀌고, 결과의 LOD 수가 메시와 다르면 쓰지 않는다.
+TEST(MeshDetailsSections_HeaderCounts) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Sections details(scene, MeshEditorKind::Static);
+    REQUIRE(details.ready);
+    SharedPtr<ui::Element> header = details.Header("LOD 0");
+    REQUIRE(header);
     CHECK(FindText(header.Get(), "Triangles: 2") != nullptr);
+    CHECK(FindText(header.Get(), "Vertices: 6") == nullptr);
+    const MeshDetailsLayout::BuiltLod built[] = {
+        {.triangles = 1200, .vertices = 6, .screenSize = 1.0f},
+        {.triangles = 5, .vertices = 7, .screenSize = 0.5f}};
+    details.layout->SetBuiltLods(Span<const MeshDetailsLayout::BuiltLod>(built, 1));
+    CHECK(FindText(header.Get(), "Triangles: 1,200") != nullptr);
+    CHECK(FindText(header.Get(), "Vertices: 6") != nullptr);
+
+    details.layout->SetBuiltLods(Span<const MeshDetailsLayout::BuiltLod>(built));
+    CHECK(FindText(header.Get(), "Triangles: 2") != nullptr);
+    CHECK(FindText(header.Get(), "Vertices: 6") == nullptr);
+    details.layout->Release();
+    details.layout->SetBuiltLods(Span<const MeshDetailsLayout::BuiltLod>(built, 1));
+}
+
+// 줄인 LOD의 섹션 행은 기준 LOD의 값을 보이고, 하나를 고치면 이어받던 값이 모두 그 LOD에 쓰인다.
+TEST(MeshDetailsSections_ReducedLodInheritsValues) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    const StringView lods[] = {"sourceLods", "sectionInfo"};
+    bool added = true;
+    REQUIRE(scene.EditBox(lods, [&](StaticMesh& mesh) noexcept {
+        // LOD 2는 LOD 1을 줄인다. LOD 1의 값은 LOD 0과 다르다.
+        StaticMeshSourceLod authored(scene.allocator);
+        authored.hasSource = true;
+        authored.reduction.baseLod = 1;
+        added = detail::TryCopyValue(authored.source, mesh.sourceLods[0].source, scene.allocator)
+                    .IsOk() &&
+                mesh.sourceLods.TryPushBack(Move(authored)).IsOk();
+        StaticMeshSourceLod reduced(scene.allocator);
+        reduced.reduction.baseLod = 1;
+        reduced.reduction.percentTriangles = 0.5f;
+        added = added && mesh.sourceLods.TryPushBack(Move(reduced)).IsOk();
+        for (int32 section = 0; section < 2; ++section) {
+            MeshSectionInfoEntry entry;
+            entry.lod = 1;
+            entry.section = section;
+            entry.info.materialIndex = 1 - section;
+            entry.info.forceOpaque = true;
+            added = added && mesh.sectionInfo.TryPushBack(entry).IsOk();
+        }
+    }) && added);
+    Sections details(scene, MeshEditorKind::Static);
+    REQUIRE(details.ready);
+    REQUIRE(details.layout->SectionCount(2) == 2u);
+    for (uint32 section = 0; section < 2; ++section) {
+        const auto* reduced = details.layout->FindSection(2, section);
+        REQUIRE(reduced != nullptr);
+        CHECK(reduced->slot == 1u - section && reduced->info.forceOpaque);
+    }
+
+    details.layout->SetSectionSlot(2, 0, 0);
+    CHECK(details.layout->FindSection(2, 0)->slot == 0u);
+    CHECK(details.layout->FindSection(2, 1)->slot == 0u);
+    CHECK(details.layout->FindSection(2, 1)->info.forceOpaque);
+    CHECK(details.layout->FindSection(1, 0)->slot == 1u);
+    CHECK(scene.ReadBox([](const StaticMesh& mesh) noexcept {
+        uint32 own = 0;
+        for (const MeshSectionInfoEntry& entry : mesh.sectionInfo) {
+            own += entry.lod == 2 ? 1 : 0;
+        }
+
+        return own == 2;
+    }));
 }
 
 // 정적 메시 슬롯: 섹션 정보 materialIndex를 쓰고, 다시 짓지 않고 살아 있는 콤보 글을 맞춘다. 같은

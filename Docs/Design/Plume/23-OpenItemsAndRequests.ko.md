@@ -66,6 +66,9 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO26 | 코드 노드 안 포트 함수 호출(UE Custom HLSL의 DI 함수 호출 — `NiagaraHlslTranslator.cpp:8954–9070`) | 코드 노드로 포트를 쓰는 콘텐츠가 생길 때(PU9 GPU 함수와 함께 검토) | 그 전엔 코드 노드의 포트 타입 핀은 `UnsupportedType`(09.8.2절) |
 | PUO27 | 단독 스크립트 컴파일의 쓰지 않은 포트(UE CDO 자리 표시 — `NiagaraHlslTranslator.cpp:7866–7877`) | 단독 컴파일(PUD84)을 열 때 | 그 전엔 단독 역할이 `UnsupportedRole`이라 닿지 않음(09.8.1절) |
 | PUO28 | 효과 반복·완료 가능 조회(Components 세션 요청 — Ability cue가 효과가 스스로 끝나는지 알아야 함). UE `UNiagaraSystem::IsLooping`은 늘 false를 돌려주는 미완성(`NiagaraSystem.cpp:599–602`)이라 그대로 옮길 것이 없다. 이미터 수명 주기(8장 — 반복 횟수·무한 반복)와 시스템 수명 설정에서 쿠킹 때 계산해 시스템 에셋 조회로 내놓을지 정한다 | PU12(게임플레이 연결) 세부 설계 | 급하지 않음. 그 전엔 조회 없음 |
+| PUO29 | `IdArrayPort`의 실험 표시(UE class meta `Experimental` — 포트 메뉴·Details에서 실험 기능으로 표시) | PU19 포트 메뉴·Details | 그 전엔 다른 배열 포트와 같이 보임(9.13.1절) |
+| PUO30 | UE 판 0 배열 함수 서명의 핀 이름(UE 5.8 소스에 판 0 서명이 없음 — 판 1과 다르면 Plume 판 올림에 `renames`를 더함) | 판 0 배열 자산이나 옛 판 UE 소스를 얻을 때 | 그 전엔 판 1 이름으로 잇고, 다른 핀은 retainedPins → 컴파일 오류(9.13.4절) |
+| PUO31 | UE 자산의 `PositionData`(`FNiagaraPosition`) 직렬화 꼴 확인(tagged X·Y·Z로 읽음) | Position 배열을 쓰는 UE 자산을 가져올 때 | 꼴이 다르면 읽기기 `ReadError`로 멈춤(9.13.8절) |
 
 ## 23.3 미확인 목록
 

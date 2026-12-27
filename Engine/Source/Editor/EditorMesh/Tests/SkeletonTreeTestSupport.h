@@ -16,6 +16,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <Localization/Loc.h>
@@ -90,7 +91,7 @@ struct TreeBench {
 
         // 메뉴 층은 Overlay 뿌리에 붙는다(제품의 창과 같다).
         auto root = SharedPtr<ui::Overlay>::TryMake(scene.allocator, scene.allocator);
-        if (!root || !tools.Start(args)) {
+        if (!root || !tools.Start(Move(args))) {
             return;
         }
 

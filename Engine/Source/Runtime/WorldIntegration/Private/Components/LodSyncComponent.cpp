@@ -106,11 +106,9 @@ Result<void> LodSyncComponent::SetComponentsToSync(Span<const LodSyncTarget> tar
         (void)copy.TryPushBack(Move(value));
     }
 
-    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    HoldEditEffect(EditEffect::Rebuild);
     auto assigned = AssignComponentsToSync(copy);
-    if (!held) {
-        ReleaseEditEffect(EditEffect::Rebuild);
-    }
+    ReleaseEditEffect(EditEffect::Rebuild);
 
     auto refreshed = RefreshSyncComponents();
     if (!assigned) {
@@ -143,11 +141,9 @@ Result<void> LodSyncComponent::SetCustomLodMapping(Span<const LodSyncMapping> ma
         (void)copy.TryPushBack(Move(value));
     }
 
-    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    HoldEditEffect(EditEffect::Rebuild);
     auto assigned = AssignCustomLodMapping(copy);
-    if (!held) {
-        ReleaseEditEffect(EditEffect::Rebuild);
-    }
+    ReleaseEditEffect(EditEffect::Rebuild);
 
     auto refreshed = RefreshSyncComponents();
     if (!assigned) {
