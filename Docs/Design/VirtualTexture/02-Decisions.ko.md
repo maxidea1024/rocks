@@ -12,6 +12,8 @@
 | `FVirtualTexturePhysicalSpace`, `FTexturePagePool` | `VirtualTexturePool` |
 | `FTexturePageMap` | `VirtualTexturePageMap` |
 | `IVirtualTexture`(생산자) | `VirtualTextureProducer` |
+| `ERuntimeVirtualTextureMaterialType` | `VirtualTextureContent`: 2.4절의 여덟 |
+| `EVTProducerPriority` | `VirtualTexturePriority`: `Lowest`, `Lower`, `Low`, `BelowNormal`, `Normal`, `AboveNormal`, `High`, `Highest` |
 | `ERuntimeVirtualTextureMainPassType` | `VirtualTextureMainPass`: `Never`, `FromVirtualTexture`, `Always` |
 | Virtual texture feedback | 피드백(`VirtualTextureFeedback`) |
 
@@ -20,7 +22,7 @@
 | 번호 | 결정 | 까닭 |
 | --- | --- | --- |
 | VTD1 | 페이지 관리와 GPU 자원을 런타임 가상 텍스처와 나눈다. 둘 사이는 생산자 인터페이스 하나다(3.5절) | 스트리밍 가상 텍스처와 라이트맵이 같은 기반을 쓴다 |
-| VTD2 | 에셋과 열거형은 새 모듈 `VirtualTextureTypes`에 둔다. World와 MaterialSchema, Material이 이 모듈에 의존한다 | 모든 `PrimitiveComponent`가 에셋 목록을 갖는데 World는 Texture에 의존하지 않는다. 에셋 클래스라 `AssetRuntime`에 의존하고, World에는 새 의존이 된다. `AssetRuntime`은 World를 모르므로 순환은 없다 |
+| VTD2 | 에셋은 새 모듈 `VirtualTextureTypes`에 둔다. World와 Material이 이 모듈에 의존한다(열거형은 VTD17) | 모든 `PrimitiveComponent`가 에셋 목록을 갖는데 World는 Texture에 의존하지 않는다. 에셋 클래스라 `AssetRuntime`에 의존하고, World에는 새 의존이 된다. `AssetRuntime`은 World를 모르므로 순환은 없다 |
 | VTD3 | 관리 코드와 GPU 코드는 Renderer 모듈의 `VirtualTexture*` 파일에 둔다. CPU 계산은 장치 없이 시험한다 | `SparseVolumeTexturePool`과 같은 자리다. render lane에서만 돈다 |
 | VTD4 | 페이지 테이블은 늘 `R32Uint`다(UE는 풀이 작으면 16 bit도 쓴다) | 요청과 항목의 배치가 하나로 끝난다. 기본 크기(256×256)에서 차이는 170 KB다 |
 | VTD5 | 가상 텍스처의 layer는 늘 한 타일 자리를 함께 쓴다. 에셋에 `singlePhysicalSpace`를 두지 않고, 두 노드의 같은 이름 속성을 지운다 | 끄면 layer마다 페이지 테이블을 따로 읽는다. 결과 그림은 같고 비용만 다르다. 두 노드는 지금 쿠킹되지 않으므로 저장된 값에 뜻이 없다 |
@@ -35,15 +37,19 @@
 | VTD14 | 픽셀 단계 저장 이미지가 없는 셰이더 형식과 장치에서는 기능을 통째로 끈다. `Never`가 아닌 물체는 주 pass에 그대로 그리고, 노드는 1.2절 21의 상수를 낸다 | 피드백이 없으면 무엇이 필요한지 알 수 없다. 지금은 Metal이 이에 해당하고, Metal 형식에 그 기능을 더하면 함께 켜진다. UE가 가상 텍스처를 끈 플랫폼과 같은 동작이다 |
 | VTD15 | 에셋에 `LODGroup`을 두지 않는다 | UE에서 타일 수와 크기의 bias를 고르는 데만 쓴다. 볼륨의 `scalabilityGroup`이 그 일을 한다 |
 | VTD16 | 페이지 그리기 pass에서 읽는 가상 텍스처는 모두 비어 있는 것으로 묶는다 | 이 pass는 피드백을 적지 않으므로 읽을 페이지가 있다는 보장이 없다. 있는 만큼 읽으면 그린 순서에 따라 결과가 달라진다. UE는 막지 않는다 |
+| VTD17 | 열거형, 에셋의 값 구조, 크기와 level과 메모리의 계산은 RenderData에 둔다 | Renderer와 MaterialSchema는 이미 RenderData에 의존하고, 에셋 모듈에는 의존하지 않아야 한다. `MaterialEnums.h`와 같은 자리다 |
+| VTD18 | `RenderVirtualTextureId`는 에셋의 `AssetId`를 감싼 값이다. 볼륨은 장면 안의 자리 번호 `RenderVirtualTextureVolumeId`를 따로 갖는다 | id를 만들고 없애는 표가 필요 없다. 머티리얼과 물체와 볼륨이 서로를 모른 채 같은 에셋으로 만난다. 어느 것이 먼저 와도 된다 |
+| VTD19 | `enableInGame`은 플랫폼마다의 값이고, 레벨과 프리팹의 쿠킹이 대상 플랫폼의 값으로 푼다(VT3b) | 지금은 에셋의 쿠킹만 플랫폼마다의 값을 푼다. 레벨 안의 값은 풀리지 않아 실행 중에 기본값만 읽힌다. 볼륨만의 예외를 두지 않고 모든 component에 되는 일로 만든다 |
 
 ## 2.3 모듈과 흐름
 
 | 모듈 | 하는 일 |
 | --- | --- |
-| `VirtualTextureTypes`(새로) | 에셋 `RuntimeVirtualTexture`, 열거형, 크기와 level 계산(순수 함수) |
+| `VirtualTextureTypes`(새로) | 에셋 `RuntimeVirtualTexture` |
 | World | `PrimitiveComponent`의 필드 |
-| WorldIntegration | `VirtualTextureVolumeComponent`, 장면 연결, 에셋 → 렌더 id |
-| RenderData | `RenderVirtualTextureVolumeDesc`, 물체와 지형 desc의 필드, 다시 그리기·미리 부르기 요청 |
+| WorldIntegration | `VirtualTextureVolumeComponent`, 장면 연결 |
+| TextureTools | 에셋의 편집 규칙과 쿠킹 검사 |
+| RenderData | 열거형, 에셋의 값 구조, 크기와 level 계산(순수 함수), `RenderVirtualTextureVolumeDesc`, 물체와 지형 desc의 필드, 다시 그리기·미리 부르기 요청 |
 | MaterialSchema, MaterialCompiler, Material, MaterialRuntime | 노드 번역, 파라미터와 override |
 | Renderer, RendererShaders | 페이지 관리, GPU 자원, 페이지 그리기 |
 | Terrain | 지형의 필드, 고친 범위 알리기 |
