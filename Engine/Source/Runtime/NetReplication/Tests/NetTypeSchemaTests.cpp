@@ -276,7 +276,7 @@ TEST(NetTypeSchema_TextShowsEveryField) {
     auto made = NetTypeSchema::TryMake(scene.Acquire<ReplicatedModel>());
     REQUIRE(made);
     StringBuilder<> text(scene.allocator);
-    REQUIRE(DescribeSchema(made.Value()->Schema(), text));
+    REQUIRE(DescribeSchema(*made.Value(), text));
     const StringView view = text.View();
     for (const NetSchemaField& field : made.Value()->Schema().Fields()) {
         CHECK(view.Contains(field.name));
