@@ -77,6 +77,12 @@
 | Debug는 되는데 Release만 쓰지 않는 필드로 컴파일되지 않는다 | 7.6 |
 | 빌드가 `worker.log`를 다른 프로세스가 쓴다며 멈춘다 | 7.7 |
 | 데모는 되는데 다른 프로젝트 쿠킹이 D3D11 셰이더에서 실패한다 | 7.8 |
+| 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.1 |
+| 원격 데스크톱에서 레벨 viewport가 스스로 갱신되지 않는다 | 8.2 |
+| self-test가 고친 뒤에도 같은 곳에서 실패한다 | 8.3 |
+| Debug는 통과하는데 RocksStrata Development만 링크되지 않는다 | 8.4 |
+| 새로 만든 머티리얼에서 "asset index is stale"이 나온다 | 8.5 |
+| 시험용 머티리얼이 연결했는데도 검다 | 8.6 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -458,6 +464,38 @@
 - **원인:** FXC는 분기 안에서 return하는 함수의 결과를 초기화 안 된 값으로 본다. 엔진 셰이더는 경고도 오류다. D3D12만 쿠킹하는 프로젝트에서는 드러나지 않는다.
 - **고침:** 결과 변수를 하나 두고 끝에서 한 번만 return한다.
 - **빨리 알아채는 법:** 엔진 셰이더를 고쳤으면 D3D11까지 쿠킹하는 `TestContent`를 push 전에 쿠킹한다.
+
+### 8.1 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다
+
+- **증상:** 텍스처·UI 머티리얼처럼 장면 없이 평면으로 그리는 미리보기가 셰이더를 다 만든 뒤에도 기다린다.
+- **원인:** 렌더 lane은 장면 프레임이나 UI 프레임을 받을 때만 새 셰이더 라이브러리를 채택한다. 그릴 장면이 하나도 없으면 프레임을 보내지 않아 새 셰이더가 채택되지 않았다.
+- **고침:** `ShellSceneRendering`이 라이브러리 판(`RenderSceneConnection::ShaderLibraryRevision`)이 바뀌면 빈 프레임이라도 하나 보낸다(RocksStrata 37장 37.16, STD391). 시험 `ShellSceneRenderingSendsNewShaders`.
+
+### 8.2 원격 데스크톱에서 레벨 viewport가 스스로 갱신되지 않는다
+
+- **증상:** 재생 중인 효과가 멈춰 보이고, 마우스를 움직일 때만 화면이 바뀐다.
+- **원인:** 원격 세션에서는 새 viewport의 Realtime이 꺼진 채 시작한다(UE와 같다).
+- **고침:** viewport 메뉴에서 Realtime을 켠다. 결함이 아니다.
+
+### 8.3 self-test가 고친 뒤에도 같은 곳에서 실패한다
+
+- **원인:** 옛 실행 파일로 돌렸다. RocksStrata Development는 모듈이 DLL이라, 고친 모듈의 `RocksStrata-<모듈>.dll` 시각이 빌드 시작보다 새것이어야 한다.
+- **고침:** 빌드 로그의 `Native build: PASS`와 DLL 시각을 먼저 본다.
+
+### 8.4 Debug는 통과하는데 RocksStrata Development만 링크되지 않는다
+
+- **원인:** Debug 시험 타깃은 한 실행 파일로 묶이고 Development 에디터는 모듈마다 DLL이다. 다른 모듈이 부르는 함수에 `<모듈>_API`가 없으면 여기에서만 깨진다.
+- **고침:** 다른 모듈이 부르는 클래스·함수에 내보내기 매크로를 단다. 인라인 상수(`constexpr`)에는 달지 않는다.
+
+### 8.5 새로 만든 머티리얼에서 "asset index is stale"이 나온다
+
+- **원인:** `EditorAssetSession::CreateAsset`은 저장 전 처리를 부르지 않는다. 초기화 함수가 그래프에 텍스처 참조를 쓰면 참조 목록이 비어 색인과 어긋난다.
+- **고침:** 초기화 함수가 `SyncMaterialReferences`를 직접 부른다.
+
+### 8.6 시험용 머티리얼이 연결했는데도 검다
+
+- **원인:** 없는 핀 이름으로 이었다. `MaterialCheckGraph::Connect`는 핀 이름을 확인하지 않고, 모르는 핀의 연결선은 번역할 때 조용히 빠진다. 머티리얼 출력의 속성 핀 key는 `Attributes`다(표시 이름은 "Material Attributes").
+- **고침:** 핀 key를 노드 등록 코드에서 확인한다.
 
 ## 3. 항목을 더하는 방법
 
