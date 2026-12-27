@@ -140,7 +140,7 @@ TEST(NodeGraph_DefaultConnectVerdict) {
     // 기본 CreateDefaultNodes·Validate는 아무것도 더하지 않는다.
     GraphCommandList list(env.allocator);
     SeededGraphIdSource ids(1, Id(1));
-    REQUIRE(env.schema.CreateDefaultNodes(GraphRole::Main, SampleMain, ids, list));
+    REQUIRE(env.schema.CreateDefaultNodes(GraphRole::Main, 0, SampleMain, ids, list));
     CHECK(list.Size() == 0);
     GraphDiagnosticList diagnostics(env.allocator);
     REQUIRE(env.schema.Validate(view, diagnostics));

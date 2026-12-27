@@ -20,15 +20,15 @@ bool PassesClipEventFilter(const ClipEvent& event, int32 predictedLod) noexcept 
     return true;
 }
 
-bool IsQueuedEventPresent(const Array<QueuedClipEvent>& queue, const void* source,
-                          uint32 eventIndex) noexcept {
-    for (const QueuedClipEvent& queued : queue) {
+QueuedClipEvent* FindQueuedEvent(Array<QueuedClipEvent>& queue, const void* source,
+                                 uint32 eventIndex) noexcept {
+    for (QueuedClipEvent& queued : queue) {
         if (queued.source == source && queued.eventIndex == eventIndex) {
-            return true;
+            return &queued;
         }
     }
 
-    return false;
+    return nullptr;
 }
 
 } // namespace
@@ -48,7 +48,10 @@ Result<void> QueueClipEvents(Span<const ClipEvent> events, const void* source,
             continue;
         }
 
-        if (isState && IsQueuedEventPresent(queue, source, hit.eventIndex)) {
+        QueuedClipEvent* const existing =
+            isState ? FindQueuedEvent(queue, source, hit.eventIndex) : nullptr;
+        if (existing != nullptr) {
+            existing->fromInactive = existing->fromInactive && context.inactive;
             continue;
         }
 
@@ -57,6 +60,7 @@ Result<void> QueueClipEvents(Span<const ClipEvent> events, const void* source,
         queued.eventIndex = hit.eventIndex;
         queued.reachedEnd = hit.reachedEnd;
         queued.isState = isState;
+        queued.fromInactive = context.inactive;
         if (auto pushed = queue.TryPushBack(queued); !pushed) {
             return pushed;
         }

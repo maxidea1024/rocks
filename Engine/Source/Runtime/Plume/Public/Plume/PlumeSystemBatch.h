@@ -18,10 +18,13 @@
 #include <Plume/PlumeInstanceSimSettings.h>
 #include <Plume/PlumeLwcTileUpdateMode.h>
 #include <Plume/PlumeParameterColumns.h>
+#include <Plume/PlumePortDeferredCalls.h>
 #include <Plume/PlumePortInstanceContext.h>
 #include <Plume/PlumePortRuntimeFlags.h>
 #include <Plume/PlumePortTickGroups.h>
 #include <Plume/PlumeResetMode.h>
+#include <Plume/PlumeUserPortChange.h>
+#include <Plume/PlumeUserPortView.h>
 #include <Plume/PlumeScriptInputPlan.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <Plume/PlumeSystemSimSettings.h>
@@ -167,6 +170,12 @@ public:
     // 호스트 무리 번호다(settings.tickGroup — solo 묶음은 home 값, 8.22.2절).
     uint32 TickGroup() const noexcept;
 
+    // 뒤 tick 포트가 미룬 호출을 넣는 보관함이다(Docs/Design/Plume/09-DataPorts/
+    // 09.15-Pu8f4ExportPort.ko.md 9.15.5절). 차례: 호스트가 만든 묶음은 호스트 보관함, 아니면
+    // settings.deferredCalls, 그것도 없으면 이 묶음의 보관함(묶음과 함께 없어진다 — 남은 호출도
+    // 버린다).
+    PlumePortDeferredCalls& DeferredCalls() noexcept;
+
 private:
     friend class PlumeSimulationHost;
     friend class PlumeSystemInstance;
@@ -291,7 +300,9 @@ private:
                                         Span<const PlumePortRuntime* const> users) const noexcept;
     // 근원 source의 인스턴스 데이터다(크기 0이면 null).
     void* PortData(const PlumeSystemInstance& instance, uint32 source) const noexcept;
-    PlumePortInstanceContext PortContext(const PlumeSystemInstance& instance,
+    // 근원 source의 문맥이다(실행 고정 경계 칸을 쓰기로 내놓으므로 인스턴스는 non-const
+    // — 9.12.4절).
+    PlumePortInstanceContext PortContext(PlumeSystemInstance& instance,
                                          uint32 source) const noexcept;
     // 포트 데이터를 초기화하고 결합한다(9.10.4절 — 해제된 인스턴스에만). 실패면 Error 로그를
     // 남기고 초기화한 근원을 역순으로 해제한 뒤 거짓이다(인스턴스를 끝내는 것은 부르는 쪽).
@@ -319,8 +330,23 @@ private:
     static ErrorCode CallInstancePort(const PlumeVmExternalContext& context) noexcept;
     // PlumeSystemInstance::SetUserPorts·PortTickGroups의 본체다(instance.batch_가 부른다).
     Result<void> SetInstanceUserPorts(PlumeSystemInstance& instance,
-                                      Span<const PlumePortRuntime* const> userPorts) noexcept;
+                                      Span<const PlumePortRuntime* const> userPorts,
+                                      PlumeUserPortChange change) noexcept;
+    // ValuesOnly 판정이다(9.13.5절): 바뀐 User 근원(userPorts_와 초기화 기록이 다른 자리)이 없으면
+    // None, 모두 RefreshInPlace면 InPlace, 아니면 Replace.
+    enum class UserPortRefresh : uint8 {
+        None,
+        InPlace,
+        Replace
+    };
+    UserPortRefresh PlanUserPortRefresh(const PlumeSystemInstance& instance) const noexcept;
+    // 바뀐 User 근원만 기록 객체로 해제하고 기록을 새 객체로 바꿔 다시 초기화한 뒤 결합을 다시
+    // 만든다. 실패면 거짓이다(부르는 쪽이 FinishPortFailure).
+    bool RefreshUserPortsInPlace(PlumeSystemInstance& instance) noexcept;
     PlumePortTickGroups InstancePortTickGroups(const PlumeSystemInstance& instance) const noexcept;
+    // PlumeSystemInstance::UserPortData의 본체다.
+    Result<PlumeUserPortView> InstanceUserPortData(const PlumeSystemInstance& instance,
+                                                   uint32 userIndex) const noexcept;
     // 포트 실패로 인스턴스를 끝낸다(목록에서 빼고 FinishInstance(external 참)). 행 지우기가
     // 실패하면 묶음이 꺼지고 거짓이다.
     bool FinishPortFailure(PlumeSystemInstance& instance) noexcept;
@@ -452,6 +478,9 @@ private:
     Array<PortCall> spawnPortCalls_;
     Array<PortCall> updatePortCalls_;
     Array<PlumeSystemInstance*> portFailed_;
+    // 미룬 호출 보관함(9.15.5절): 설정이 준 바깥 보관함(호스트 없는 묶음)과 자기 보관함.
+    PlumePortDeferredCalls* externalDeferred_ = nullptr;
+    PlumePortDeferredCalls ownDeferred_;
 };
 
 } // namespace rocks

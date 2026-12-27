@@ -72,6 +72,11 @@ Result<void> MaterialLayersTab::Start(MaterialLayersTabArgs&& args) noexcept {
         return Result<void>::Failure(panel.Error());
     }
 
+    // 바탕은 탭이 그린다. Frame의 기본 brush는 흰 사각형이다.
+    if (auto cleared = panel.Value()->SetStyleBrush(ui::StyleBrush::None()); !cleared) {
+        return cleared;
+    }
+
     panel_ = Move(panel.Value());
     args_ = Move(args);
     return Result<void>::Success();

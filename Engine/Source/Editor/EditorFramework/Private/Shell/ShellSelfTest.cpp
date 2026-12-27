@@ -261,7 +261,7 @@ struct EditorWindowSelfTestRow {
     // 내용 검사가 적용하지 않은 값을 남기는지다(닫기 물음 검사 — MeshEditor 9.7절).
     bool asksToClose;
     // 내용이 독 영역인지다. 아니면 속성 창이다(컨트롤 믹스와 생성기 —
-    // AudioSystem 3.60c.4·3.60c.5절).
+    // AudioSystem 3.60c.4·3.60c.5·3.65.4절).
     bool docks = true;
     // 종류에 더한 만드는 방법의 기본 이름이다(비면 종류 자신의 방법 — 33.12절 11). 타입이 같은
     // 머티리얼 함수와 레이어를 가른다.
@@ -347,6 +347,14 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      {},
      false,
      false},
+    {"ControlPatch",
+     "/Game/SelfTest/CP_SelfTest",
+     "ControlPatchEditor",
+     "ControlPatchWindow.ppm",
+     {},
+     {},
+     false,
+     false},
 };
 // 정적 메시 미리보기 검사가 여는 메시의 원본 엔진 메시와, 사본을 둘 폴더다(48장 AP4). 엔진 에셋은
 // 읽기 전용이라 소켓과 충돌을 고치는 검사는 사본에서 한다.
@@ -368,6 +376,9 @@ constexpr PreviewWindowSelfTest PreviewWindowSelfTests[] = {
 // 13.9절 — 엔진 콘텐츠에는 스킨 메시가 없다).
 constexpr StringView SkeletalMeshPreviewSelfTestFile = "SelfTestPillar.gltf";
 constexpr StringView SkeletalMeshPreviewSelfTestPath = "/Game/SelfTest/SK_SelfTestPillar";
+
+// Tryout 화면 검사가 바닥으로 놓는 상자 메시다.
+constexpr StringView TryoutFloorMeshPath = "/Engine/BasicShapes/Cube";
 // 머티리얼 창 그래프 편집 검사가 초점을 주려고 누르는 빈 캔버스 자리다(창 내용 칸 비율 — 오른쪽
 // 위, 기본 배치에서 Graph 탭이고 엔진 머티리얼 노드가 없는 곳).
 constexpr float MaterialWindowCanvasClickX = 0.92f;
@@ -3579,10 +3590,11 @@ bool ReadViewportAreaLayout(PanelRegistry& panels, Array<uint8>& layout) noexcep
 // viewport 장면을 본다(RunViewportSceneSelfTest — 37.13절 8, 끝에 레벨을 닫는다). 남아 있으면
 // 닫는다(끝 검사는 열린 레벨이 없음을 본다).
 void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
-                         ShellLevels& levels, PanelRegistry& panels, ShellExtensions& extensions,
-                         ShellTryout& tryout, ShellSceneRendering& scenes,
-                         AssetThumbnailService* thumbnails, const config::ConfigContext* settings,
-                         const NamePool& names, RecentProjects& recent, ShellMajorTabs& majorTabs,
+                         ShellAssets& assets, ShellLevels& levels, PanelRegistry& panels,
+                         ShellExtensions& extensions, ShellTryout& tryout,
+                         ShellSceneRendering& scenes, AssetThumbnailService* thumbnails,
+                         const config::ConfigContext* settings, const NamePool& names,
+                         RecentProjects& recent, ShellMajorTabs& majorTabs,
                          const auto& expect) noexcept {
     const bool opened =
         !levels.Session().IsOpen() && levels.NewLevelDialog().IsOk() && DrawShellFrames(windows);
@@ -3623,8 +3635,12 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
         };
         // 레벨이 열린 동안 게임 화면을 본다(아래 장면 검사는 끝에 레벨을 닫는다). 패널 검사는
         // 조종을 놓은 동안에도 한 번 부른다.
+        auto boxPath = ParseLogicalPath(allocator, TryoutFloorMeshPath);
+        const auto box = boxPath ? assets.Session().Service().Index().FindByPath(boxPath.Value())
+                                 : Result<const AssetIndexEntry*>::Failure(boxPath.Error());
         expect(scenes.SceneConnection() != nullptr &&
-                   RunTryoutViewSelfTest(allocator, windows, primary, tryout, scenes,
+                   RunTryoutViewSelfTest(allocator, windows, primary, tryout, scenes, *world,
+                                         box ? box.Value()->id : AssetId{},
                                          ViewportPanelCheck::CreateLambda(checkViewport)),
                "the Tryout game view checks pass");
         expect(RunProjectPictureSelfTest(allocator, windows, primary, levels, extensions, scenes,
@@ -4581,8 +4597,8 @@ int32 RunShellSelfTest(
         expect(RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout, extensions,
                                  settings, pick),
                "the Tryout checks pass");
-        CheckNewLevelCreate(allocator, windows, primary, levels, panels, extensions, tryout, scenes,
-                            assetEditors != nullptr ? assetEditors->Thumbnails() : nullptr,
+        CheckNewLevelCreate(allocator, windows, primary, assets, levels, panels, extensions, tryout,
+                            scenes, assetEditors != nullptr ? assetEditors->Thumbnails() : nullptr,
                             settings, assets.Names(), recent, home.majorTabs, expect);
         // 저장한 에셋이 화면에 다시 보이는지다(49.7절 AP3a4 — /Game에 쓰므로 self-test 프로젝트만).
         expect(assetEditors != nullptr && scenes.SceneConnection() != nullptr &&

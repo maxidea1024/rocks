@@ -191,7 +191,7 @@ PlumeSystemBatch::PlumeSystemBatch() noexcept
       ports_(detail::PlumeAllocator()), portSources_(detail::PlumeAllocator()),
       spawnExternals_(detail::PlumeAllocator()), updateExternals_(detail::PlumeAllocator()),
       spawnPortCalls_(detail::PlumeAllocator()), updatePortCalls_(detail::PlumeAllocator()),
-      portFailed_(detail::PlumeAllocator()) {
+      portFailed_(detail::PlumeAllocator()), ownDeferred_(detail::PlumeAllocator()) {
 }
 
 PlumeSystemBatch::~PlumeSystemBatch() noexcept {
@@ -228,6 +228,7 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    externalDeferred_ = settings.deferredCalls;
     // 시간 설정(08.20-Pu5fTimeAndDeterminism.ko.md 8.20.2·8.20.3절): 고정 틱은 유한(0 이하는
     // 받는다), warmup 수 0 이상·간격 유한.
     if ((settings.fixedTick.HasValue() && !math::IsFinite(settings.fixedTick.Value())) ||
@@ -243,7 +244,7 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
 
     // User 선언의 객체 칸이 타입 등급과 맞아야 한다(PU7d3a — 적재·할당 전에 본다).
     for (const PlumeSimUserParameter& user : settings.userParameters) {
-        if (!PlumeSimUserDeclarationValid(user)) {
+        if (!PlumeSimUserDefaultValid(user)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
@@ -537,6 +538,7 @@ PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings,
     instance.batch_ = this;
     instance.stream_ = &stream;
     instance.randomSeedOffset_ = instanceSettings.randomSeedOffset;
+    instance.systemAsset_ = instanceSettings.systemAsset;
     if (auto users = InitializeUsers(instance); !users) {
         return InstanceResult::Failure(users.Error());
     }
@@ -546,8 +548,14 @@ PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings,
         return InstanceResult::Failure(ports.Error());
     }
 
-    // 실행 중 이미터 고정 경계 자리(무효 — 8.19.4절). ReInit이 이미터를 새로 만들어도 남는다.
+    // 실행 중 이미터 고정 경계 두 칸(무효 — 8.19.4·9.12.4절). 크기는 여기서 한 번 정한다(포트가
+    // 실행 칸 주소를 쥔다). API 칸은 ReInit이 이미터를 새로 만들어도 남는다.
     if (auto resized = instance.emitterFixedBounds_.TryResize(compiled_->emitters.Size());
+        !resized) {
+        return InstanceResult::Failure(resized.Error());
+    }
+
+    if (auto resized = instance.emitterRuntimeFixedBounds_.TryResize(compiled_->emitters.Size());
         !resized) {
         return InstanceResult::Failure(resized.Error());
     }
@@ -579,6 +587,11 @@ Result<void> PlumeSystemBatch::BuildEmitters(PlumeSystemInstance& instance) noex
     // 만든다(처음 실행 상태·입자 없음·생성 요청 0).
     instance.emitters_.Clear();
     const usize emitterCount = compiled_->emitters.Size();
+    // 새 이미터의 실행 고정 경계는 API 값이다(UE 새 이미터 인스턴스 + 컴포넌트가 override를 다시
+    // 넣음 — VM SetFixedBounds 값은 여기서 사라진다, 9.12.4절). 크기는 AddInstance가 정했다.
+    for (usize index = 0; index < emitterCount; ++index) {
+        instance.emitterRuntimeFixedBounds_[index] = instance.emitterFixedBounds_[index];
+    }
     if (auto resized = instance.emitterFrames_.TryResize(emitterCount); !resized) {
         return resized;
     }
@@ -1582,7 +1595,7 @@ void PlumeSystemBatch::TickEmitters(const PlumeBatchTickArgs& args) noexcept {
             }
 
             hasTickingEmitters = true;
-            bounds.emitterFixed = &instance.emitterFixedBounds_[index];
+            bounds.emitterFixed = &instance.emitterRuntimeFixedBounds_[index];
             emitter.Tick(args.deltaTime, emitters, sources, instance.emitterFrames_[index],
                          args.vmOptions, args.scheduler, bounds);
         }

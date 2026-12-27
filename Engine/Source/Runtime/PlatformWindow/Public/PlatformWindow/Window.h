@@ -2,6 +2,7 @@
 
 #include <Input/WindowRegionMap.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/LogCategory.h>
@@ -173,13 +174,13 @@ struct NativeWindowHandle {
     void* instance = nullptr;
 };
 
-// 창 모드다(UE EWindowMode — GenericWindow.h 14–27행). Windows의 Fullscreen은 지금
-// WindowedFullscreen과 같다(독점 전체 화면은 렌더러 스왑 체인 몫 — Docs/Design/UiToolkit 19.2절).
+// 창 모드다(UE EWindowMode — GenericWindow.h 14–27행, Docs/Design/UiToolkit 19.2절).
 // 최대화·복원은 창 모드가 아니라 OS 창 상태다(IsMaximized·ToggleMaximize).
 enum class WindowMode : uint8 {
     Windowed,
-    // 테두리 없이 모니터를 덮는 창이다.
+    // 테두리 없이 모니터를 지금 해상도로 덮는 창이다.
     WindowedFullscreen,
+    // 모니터의 해상도를 SetFullscreenSize로 정한 크기로 바꾸고 덮는 창이다.
     Fullscreen
 };
 
@@ -462,8 +463,38 @@ public:
     // 모드를 바꾸지 않는다. 같은 모드면 아무것도 하지 않는다. 지원하지 않는 모드는 Unsupported다(창
     // backend가 없는 플랫폼은 Windowed 외 전부).
     virtual Result<void> SetWindowMode(WindowMode mode) noexcept;
-    // 실제 창 모드다(UE GetWindowMode — Windows에서 Fullscreen을 요청하면 WindowedFullscreen이다).
+    // 창이 놓인 모니터를 뜻하는 번호다.
+    static constexpr uint32 CurrentMonitor = NumericLimits<uint32>::Max();
+    // 실제 창 모드다(UE GetWindowMode).
     virtual WindowMode GetWindowMode() const noexcept;
+    // Fullscreen 모드의 해상도(픽셀)를 정한다. (0, 0)은 모니터의 지금 해상도다. 이미 Fullscreen이면
+    // 바로 바꾸고, 아니면 다음 SetWindowMode(Fullscreen)이 쓴다. 다른 앱으로 옮기면 모니터를 원래
+    // 해상도로 되돌리고 창을 내리며, 돌아오면 다시 바꾼다. 모니터에 없는 해상도와 창 backend가 없는
+    // 플랫폼은 Unsupported, OS가 거절하면 DependencyFailed이고 그때는 아무것도 바뀌지 않는다.
+    //
+    // 예: if (window.SetFullscreenSize({1920, 1080})) {
+    //         (void)window.SetWindowMode(WindowMode::Fullscreen);
+    //     }
+    virtual Result<void> SetFullscreenSize(IntVec2 size) noexcept;
+    // monitor가 이 해상도를 갖는지다. 정하지 않으면 창이 놓인 모니터다. 이 함수와 MonitorCount,
+    // MonitorIndex는 OS에 물은 답을 모니터 구성이 바뀔 때까지 기억하므로 프레임마다 불러도 된다.
+    // 창을 만든 스레드에서 부른다.
+    virtual bool SupportsFullscreenSize(IntVec2 size,
+                                        uint32 monitor = CurrentMonitor) const noexcept;
+    // 데스크톱에 연결된 모니터의 수다. 창 backend가 없는 플랫폼은 1이다.
+    virtual uint32 MonitorCount() const noexcept;
+    // 창이 놓인 모니터의 번호다(0부터, OS가 붙인 장치 번호의 순서 — UE FDisplayMetrics의
+    // MonitorInfo에 대응한다).
+    virtual uint32 MonitorIndex() const noexcept;
+    // 창을 그 모니터로 옮긴다. 창 모드는 그대로다: 테두리 없는 창과 Fullscreen은 그 모니터를 덮고,
+    // 보통 창은 작업 영역 가운데에 놓이며, 전체 화면에서 돌아올 자리도 함께 옮긴다. 이미 그
+    // 모니터면 아무것도 하지 않는다. 없는 번호는 InvalidArgument, Fullscreen의 해상도를 그 모니터가
+    // 갖지 않으면 Unsupported이고 아무것도 바뀌지 않는다.
+    //
+    // 예: if (window.MonitorCount() > 1) {
+    //         (void)window.MoveToMonitor(1);
+    //     }
+    virtual Result<void> MoveToMonitor(uint32 index) noexcept;
     // 크기를 바꿀 수 있는 창인지다(WindowDesc::resizable). 아니면 최대화도 할 수 없다.
     virtual bool IsResizable() const noexcept;
     // 최소화·최대화를 허용하는 창인지다(WindowDesc::minimizable·maximizable — UE HasMinimizeBox·
@@ -514,6 +545,10 @@ public:
     // 사용 예(내용이 정확히 1280×720 픽셀인 창):
     //   (void)window.SetClientArea(IntRect{at, {at.x + 1280, at.y + 720}});
     virtual Result<void> SetClientArea(const IntRect& area) noexcept;
+
+    // client 크기를 픽셀로 정한다(UE SWindow::Resize와 같은 단위). 논리 크기로는 나타낼 수 없는
+    // 크기(배율 150 %의 1600 픽셀)도 그대로 된다. 오류는 SetClientSize와 같다.
+    virtual Result<void> SetClientPixels(IntVec2 size) noexcept;
     // other 창 가운데에 창 전체를 놓는다(other 모니터의 작업 영역으로 줄이고 그 안으로 밀어 넣는다
     // — 41.3절, other가 최소화돼 있으면 그 모니터 가운데). other에 native 창이 없으면
     // InvalidArgument, OS 실패는 DependencyFailed, 지원하지 않는 플랫폼은 Unsupported다.

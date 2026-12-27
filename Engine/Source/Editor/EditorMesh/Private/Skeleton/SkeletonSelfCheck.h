@@ -16,6 +16,11 @@ bool CheckSkeletonTree(MeshEditorWindow& window, const PanelSelfCheckContext& co
 // 고치지 않는다. 나머지는 CheckSkeletonTree와 같다.
 bool CheckSkeletalMeshView(MeshEditorWindow& window, const PanelSelfCheckContext& context) noexcept;
 
+// 셸 self-test의 본 자세 검사다(17.13절): 첫 본을 돌려 gizmo와 Details 탭을 함께 캡처하고 실행
+// 취소한다. 고칠 수 없는 스켈레톤에서도 한다. 나머지는 CheckSkeletonTree와 같다.
+bool CheckSkeletonBonePose(MeshEditorWindow& window, TransactionHistory& history,
+                           const PanelSelfCheckContext& context) noexcept;
+
 // 셸 self-test의 소켓 검사다(17.8절): 첫 본에 소켓을 더해 gizmo와 Details 탭을 함께 캡처하고 실행
 // 취소한다. 스켈레톤을 고칠 수 없으면 건너뛰고 Info를 남긴다. 나머지는 CheckSkeletonTree와 같다.
 bool CheckSkeletonSocket(MeshEditorWindow& window, TransactionHistory& history,

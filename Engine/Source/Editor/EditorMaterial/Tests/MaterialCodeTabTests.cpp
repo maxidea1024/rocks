@@ -8,6 +8,7 @@
 #include "../Private/MaterialStatsListing.h"
 #include "MaterialDiagnosisTestBench.h"
 
+#include <Base/InitializerList.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <Localization/Loc.h>
 #include <TestSupport/Test.h>

@@ -13,7 +13,7 @@ namespace {
 
 constexpr uint64 TwinIdValue = 0xb20;
 constexpr uint64 OtherIdValue = 0xb21;
-constexpr uint64 ParentIdValue = 0xb22;
+constexpr uint64 TexturedParentIdValue = 0xb22;
 constexpr uint64 ChildIdValue = 0xb23;
 constexpr uint64 UsedFunctionIdValue = 0xb24;
 constexpr uint64 VolumeIdValue = 0xb25;
@@ -33,7 +33,7 @@ struct UsedScene : ProcessorScene {
     UsedScene() noexcept : catalog(env.allocator, *env.source->Names()), used(env.allocator) {
         ready = ready && catalog.Initialize().IsOk() && Add<Texture2D>(TwinIdValue, twin) &&
                 Add<Texture2D>(OtherIdValue, other) &&
-                Add<MaterialInstance>(ParentIdValue, parent) &&
+                Add<MaterialInstance>(TexturedParentIdValue, parent) &&
                 Add<MaterialInstance>(ChildIdValue, child) &&
                 Add<MaterialFunction>(UsedFunctionIdValue, function) &&
                 Add<StaticSparseVolumeTexture>(VolumeIdValue, volume) &&

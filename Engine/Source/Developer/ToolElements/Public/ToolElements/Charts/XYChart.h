@@ -101,6 +101,19 @@ public:
     // 사용 예:
     //   (void)chart->SetYRange(0.0, 1.0);
     Result<void> SetYRange(Optional<double> min, Optional<double> max) noexcept;
+    // 제목을 바꾼다. 비우면 제목이 없다. 붙은 창의 언어를 따른다. 오류: Initialize 전 NotReady,
+    // 셰이핑 오류.
+    //
+    // 사용 예:
+    //   (void)chart->SetTitle(Loc("Profiler.GpuTime", "GPU time"));
+    Result<void> SetTitle(const Text& title) noexcept;
+    // 판독의 x 값 글자를 정한다. 비우면 축 종류의 기본 글자다. 시리즈 값은
+    // ChartSeries::readoutFormat이다.
+    //
+    // 사용 예:
+    //   chart->SetXReadoutFormat(ChartValueFormat::CreateLambda(
+    //       [](double value, String& out) noexcept { return AppendHertz(value, out); }));
+    void SetXReadoutFormat(ChartValueFormat&& format) noexcept;
     // 자료가 없을 때 보이는 글이다(기본 "No Data"). 곡선을 그릴 수 없는 까닭을 알릴 때 쓴다. 붙은
     // 창의 언어를 따른다. 오류: Initialize 전 NotReady, 빈 text InvalidArgument, 셰이핑 오류.
     //
@@ -198,6 +211,7 @@ private:
     String summary_;
     String scratch_;
     Optional<double> readoutX_{};
+    ChartValueFormat xReadoutFormat_{};
     // 끌기 이동 상태다.
     bool dragging_ = false;
     Vec2 dragLast_{};

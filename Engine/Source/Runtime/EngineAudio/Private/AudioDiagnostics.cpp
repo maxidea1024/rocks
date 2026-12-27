@@ -9,6 +9,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Core/Diagnostics/Log.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
+#include <EngineAudio/ControlMixProfiles.h>
 #include <Platform/Clock.h>
 
 // 오디오 진단(Docs/Design/AudioSystem 3.49절 AU8a): 콘솔 명령 audio.stats·playbacks·playback·
@@ -296,6 +297,68 @@ Result<void> RunClearMutes(cvar::CommandContext& context) noexcept {
     return Report(context, text);
 }
 
+// 명령의 프로필 번호를 읽는다(음수와 상한을 넘는 수는 InvalidArgument).
+Result<uint32> ProfileIndexOf(int32 index) noexcept {
+    return index < 0 || static_cast<uint32>(index) > MaxControlMixProfileIndex
+               ? Result<uint32>::Failure(ErrorCode::InvalidArgument)
+               : Result<uint32>::Success(static_cast<uint32>(index));
+}
+
+// 결과는 저장이 끝난 프레임에 로그로 나온다(3.65.3절).
+Result<void> RunSaveMixProfile(cvar::CommandContext& context, int32 index,
+                               StringView path) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto profile = ProfileIndexOf(index);
+    if (!profile) {
+        return Result<void>::Failure(profile.Error());
+    }
+
+    auto mix = audio->FindControlMix(path);
+    if (!mix) {
+        return Result<void>::Failure(mix.Error());
+    }
+
+    if (auto saving = audio->SaveControlMixProfile(mix.Value(), profile.Value()); !saving) {
+        return saving;
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    (void)text.TryAppendFormat("Saving control mix {} to profile {}\n", mix.Value()->Name(), index);
+    return Report(context, text);
+}
+
+Result<void> RunLoadMixProfile(cvar::CommandContext& context, int32 index, bool activate,
+                               StringView path) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto profile = ProfileIndexOf(index);
+    if (!profile) {
+        return Result<void>::Failure(profile.Error());
+    }
+
+    auto mix = audio->FindControlMix(path);
+    if (!mix) {
+        return Result<void>::Failure(mix.Error());
+    }
+
+    auto loaded = audio->LoadControlMixProfile(mix.Value(), profile.Value(), activate);
+    if (!loaded) {
+        return Result<void>::Failure(loaded.Error());
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    (void)text.TryAppendFormat("Loaded profile {} of control mix {} with {} stages\n", index,
+                               loaded.Value()->Name(), loaded.Value()->stageCount);
+    return Report(context, text);
+}
+
 // 장치 목록 줄 수 상한이다(콘솔 audio.devices).
 constexpr usize ConsoleDeviceListLimit = 32;
 
@@ -381,6 +444,16 @@ constinit cvar::ConsoleCommand AudioModulationCommand =
         .Help("Print modulators (control buses, generators, patches) with values and active "
               "control mixes");
 
+constinit cvar::ConsoleCommand AudioSaveMixProfileCommand =
+    cvar::Command<&RunSaveMixProfile>("audio.modulation.savemixprofile")
+        .Help("Save the current values of a loaded control mix to a user profile: "
+              "audio.modulation.savemixprofile 0 /Game/Audio/UserMix");
+
+constinit cvar::ConsoleCommand AudioLoadMixProfileCommand =
+    cvar::Command<&RunLoadMixProfile>("audio.modulation.loadmixprofile")
+        .Help("Load a user profile of a loaded control mix, and activate the mix if the second "
+              "value is true: audio.modulation.loadmixprofile 0 true /Game/Audio/UserMix");
+
 constinit cvar::ConsoleCommand AudioSignalBusesCommand =
     cvar::Command<&RunSignalBuses>("audio.signalbuses")
         .Help("Print signal bus counts and the manually started signal buses");
@@ -420,12 +493,12 @@ constinit cvar::ConsoleCommand AudioClearMutesCommand =
 
 Span<cvar::ConsoleCommand* const> AudioDiagnosticCommands() noexcept {
     static cvar::ConsoleCommand* const Commands[] = {
-        &AudioStatsCommand,      &AudioPlaybacksCommand,   &AudioPlaybackCommand,
-        &AudioBusesCommand,      &AudioCaptureCommand,     &AudioStopCaptureCommand,
-        &AudioDevicesCommand,    &AudioDeviceCommand,      &AudioBeatClocksCommand,
-        &AudioModulationCommand, &AudioSignalBusesCommand, &AudioGraphsCommand,
-        &AudioInputsCommand,     &AudioMuteCommand,        &AudioSoloCommand,
-        &AudioClearMutesCommand};
+        &AudioStatsCommand,      &AudioPlaybacksCommand,      &AudioPlaybackCommand,
+        &AudioBusesCommand,      &AudioCaptureCommand,        &AudioStopCaptureCommand,
+        &AudioDevicesCommand,    &AudioDeviceCommand,         &AudioBeatClocksCommand,
+        &AudioModulationCommand, &AudioSignalBusesCommand,    &AudioGraphsCommand,
+        &AudioInputsCommand,     &AudioMuteCommand,           &AudioSoloCommand,
+        &AudioClearMutesCommand, &AudioSaveMixProfileCommand, &AudioLoadMixProfileCommand};
     return Span<cvar::ConsoleCommand* const>(Commands, sizeof(Commands) / sizeof(Commands[0]));
 }
 
@@ -658,6 +731,7 @@ Result<void> AudioEngineSubsystem::StartOutputCapture(float seconds, StringView 
     }
 
     capture_ = made.Value();
+    captureError_ = ErrorCode::NotReady;
     captureChannels_ = channels;
     captureRate_ = rate;
     return Result<void>::Success();
@@ -665,6 +739,11 @@ Result<void> AudioEngineSubsystem::StartOutputCapture(float seconds, StringView 
 
 bool AudioEngineSubsystem::IsOutputCaptureActive() const noexcept {
     return static_cast<bool>(capture_);
+}
+
+Result<void> AudioEngineSubsystem::LastOutputCaptureResult() const noexcept {
+    return captureError_ == ErrorCode::None ? Result<void>::Success()
+                                            : Result<void>::Failure(captureError_);
 }
 
 Result<void> AudioEngineSubsystem::StopOutputCapture() noexcept {
@@ -698,6 +777,7 @@ void AudioEngineSubsystem::DiscardOutputCapture() noexcept {
     Log::Warning(LogAudioDiagnostics,
                  "Audio output capture to {Path} was discarded because the device stopped",
                  capturePath_.View());
+    captureError_ = ErrorCode::Cancelled;
     capture_ = SharedPtr<AudioCaptureBuffer>{};
     captureStopRequested_ = false;
 }
@@ -727,16 +807,19 @@ void AudioEngineSubsystem::CollectDiagnostics(const ControlBatch& batch) noexcep
     if (batch.captureRejected) {
         Log::Warning(LogAudioDiagnostics, "Audio output capture could not start ({Error})",
                      ErrorCodeName(batch.captureError));
+        captureError_ = batch.captureError;
     } else if (auto written = audio::WriteWavFloatFile(
                    capturePath_.CStr(), CapturedSamples(batch.captureSamples), captureChannels_,
                    captureRate_, audio::StandardWavChannelMask(captureChannels_));
                written) {
         Log::Info(LogAudioDiagnostics, "Audio output capture written to {Path} ({Samples} samples)",
                   capturePath_.View(), CapturedSamples(batch.captureSamples).Size());
+        captureError_ = ErrorCode::None;
     } else {
         Log::Error(LogAudioDiagnostics,
                    "Audio output capture could not be written to {Path} ({Error})",
                    capturePath_.View(), ErrorCodeName(written.Error()));
+        captureError_ = written.Error();
     }
 
     capture_ = SharedPtr<AudioCaptureBuffer>{};

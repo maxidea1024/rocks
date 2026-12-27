@@ -1,5 +1,6 @@
 #include "CompositionTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 애니메이션 컴포지션 에셋 시험이다(Docs/Design/AnimationComposition 4장, 11.2절 — ACM1): 기본값,
@@ -20,6 +21,8 @@ struct BrokenRule {
     uint32 related = AnimationCompositionNoIndex;
     ClipIssue clipIssue = ClipIssue::None;
     AssetDiagnosticCode code = AssetDiagnosticCode::InvalidAnimationComposition;
+    // 문제를 모두 모았을 때의 수다. 하나를 고장 냈으면 하나여야 한다.
+    uint32 issues = 1;
 };
 
 constexpr BrokenRule BrokenRules[] = {
@@ -62,7 +65,8 @@ constexpr BrokenRule BrokenRules[] = {
                 s.SetSkeleton(base.object, s.Clip(base), other.object) &&
                 s.MakeAdditive(s.recover, AdditiveBasePose::Frame, base.object);
      },
-     Issue::BaseClip, 1},
+     Issue::BaseClip, 1, AnimationCompositionNoIndex, ClipIssue::None,
+     AssetDiagnosticCode::InvalidAnimationComposition, 2}, // 가산 종류도 섞인다
     {[](CompositionScene& s) noexcept {
          s.Value()->slotTracks.Clear();
          return true;
@@ -92,7 +96,8 @@ constexpr BrokenRule BrokenRules[] = {
          s.Value()->slotTracks[0].segments[1].clip = 2;
          return true;
      },
-     Issue::SegmentClip, 0, 1},
+     Issue::SegmentClip, 0, 1, ClipIssue::None, AssetDiagnosticCode::InvalidAnimationComposition,
+     2}, // 쓰이지 않는 클립이 남는다
     {[](CompositionScene& s) noexcept {
          s.Value()->slotTracks[1].segments[0].clipStartTime = -0.25f;
          return true;
@@ -114,13 +119,15 @@ constexpr BrokenRule BrokenRules[] = {
          s.Value()->slotTracks[0].segments[1].clipEndTime = 0.50008f;
          return true;
      },
-     Issue::SegmentRange, 0, 1},
+     Issue::SegmentRange, 0, 1, ClipIssue::None, AssetDiagnosticCode::InvalidAnimationComposition,
+     3}, // 짧아져 섹션과 이벤트가 밖이다
     {[](CompositionScene& s) noexcept {
          s.Clip(s.recover)->source.frameCount = 0; // 길이가 0인 클립이다
          s.Value()->slotTracks[0].segments[1].clipEndTime = 0.00005f;
          return true;
      },
-     Issue::SegmentRange, 0, 1},
+     Issue::SegmentRange, 0, 1, ClipIssue::None, AssetDiagnosticCode::InvalidAnimationComposition,
+     3}, // 짧아져 섹션과 이벤트가 밖이다
     {[](CompositionScene& s) noexcept {
          s.Value()->slotTracks[0].segments[0].clipEndTime = ClipNaN();
          return true;
@@ -164,7 +171,8 @@ constexpr BrokenRule BrokenRules[] = {
     {[](CompositionScene& s) noexcept {
          return s.Value()->slotTracks[0].segments.TryRemoveAt(1).IsOk();
      },
-     Issue::UnusedClip, 1},
+     Issue::UnusedClip, 1, AnimationCompositionNoIndex, ClipIssue::None,
+     AssetDiagnosticCode::InvalidAnimationComposition, 3}, // 짧아져 섹션과 이벤트가 밖이다
     {[](CompositionScene& s) noexcept {
          // double로는 유한하지만 float를 넘는 길이다.
          s.Value()->slotTracks[0].segments[0].playRate = 2.0e-38f;
@@ -195,7 +203,8 @@ constexpr BrokenRule BrokenRules[] = {
          s.Value()->sections[1].name = Name{};
          return true;
      },
-     Issue::SectionName, 1},
+     Issue::SectionName, 1, AnimationCompositionNoIndex, ClipIssue::None,
+     AssetDiagnosticCode::InvalidAnimationComposition, 3}, // 연결 둘이 끊긴다
     {[](CompositionScene& s) noexcept {
          s.Value()->sections[2].name = s.N("loop");
          return true;
@@ -295,7 +304,7 @@ constexpr BrokenRule BrokenRules[] = {
      },
      Issue::BlendEasingRange, 0},
     {[](CompositionScene& s) noexcept {
-         s.Value()->blendOut.mode = static_cast<AnimationBlendMode>(AnimationBlendModeCount);
+         s.Value()->blendOut.mode = static_cast<CompositionBlendMode>(CompositionBlendModeCount);
          return true;
      },
      Issue::BlendModeRange, 1},
@@ -318,6 +327,13 @@ constexpr BrokenRule BrokenRules[] = {
          return true;
      },
      Issue::BlendProfile, 1},
+    // 섞기 마스크는 컴포지션의 블렌드가 쓰지 못한다.
+    {[](CompositionScene& s) noexcept {
+         s.SkeletonValue()->blendProfiles[0].mode = BoneBlendProfileMode::BlendMask;
+         s.Value()->blendIn.boneProfile = s.N("FastHead");
+         return true;
+     },
+     Issue::BlendProfile, 0},
     {[](CompositionScene& s) noexcept {
          s.Value()->blendOutTriggerTime = ClipNaN();
          return true;
@@ -333,7 +349,20 @@ constexpr BrokenRule BrokenRules[] = {
          return true;
      },
      Issue::TimeStretchCurve},
+    {[](CompositionScene& s) noexcept {
+         s.Value()->syncGroup = s.N("Feet");
+         s.Value()->syncSlot = s.N("Face"); // 스켈레톤에는 있어도 트랙이 없는 슬롯
+         return true;
+     },
+     Issue::SyncSlot},
 };
+
+bool SameDiagnostic(const AnimationCompositionDiagnostic& left,
+                    const AnimationCompositionDiagnostic& right) noexcept {
+    return left.code == right.code && left.error == right.error && left.issue == right.issue &&
+           left.clipIssue == right.clipIssue && left.index == right.index &&
+           left.related == right.related;
+}
 
 } // namespace
 
@@ -504,8 +533,17 @@ TEST(AnimationComposition_ValidateAccepts) {
     CHECK(scene.Validate());
     value.blendIn.boneProfile = scene.N("fasthead");
     value.blendOut.boneProfile = scene.N("SoftSpine");
-    value.blendOut.mode = AnimationBlendMode::Inertial;
+    value.blendOut.mode = CompositionBlendMode::Inertial;
     value.timeStretchCurve = scene.N("heat");
+    CHECK(scene.Validate());
+    // 동기 그룹이 없으면 슬롯을 보지 않는다. 슬롯이 비었으면 첫 트랙이다.
+    value.syncSlot = scene.N("Face");
+    CHECK(scene.Validate());
+    value.syncGroup = scene.N("Feet");
+    CHECK(!scene.Validate());
+    value.syncSlot = scene.N("UpperBody");
+    CHECK(scene.Validate());
+    value.syncSlot = Name();
     CHECK(scene.Validate());
     // 가산 종류가 모두 같은 클립은 한 트랙에 함께 놓을 수 있다.
     scene.Clip(scene.swing)->additive.type = AdditiveType::LocalSpace;
@@ -542,6 +580,11 @@ TEST(AnimationComposition_ValidateRejects) {
         CHECK(failure.clipIssue == rule.clipIssue);
         // 진단 인자가 없어도 같은 결과다.
         CHECK(!scene.Validate());
+        // 모으면 첫째가 같고, 원인 하나가 여러 문제로 보이지 않는다.
+        Array<AnimationCompositionDiagnostic> issues(env.allocator);
+        REQUIRE(scene.Collect(issues) && !issues.IsEmpty());
+        CHECK(SameDiagnostic(issues[0], failure));
+        CHECK(issues.Size() == rule.issues);
     }
 }
 
@@ -614,6 +657,173 @@ TEST(AnimationComposition_ValidateAllocationFailures) {
     CHECK(failures >= 2);
 }
 
+// 모으기: 서로 다른 문제를 규칙의 차례로 모두 준다. 목록은 먼저 비우고, 정상이면 빈 목록이다.
+TEST(AnimationComposition_CollectIssues) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready() && RegisterAnimationTypes(env.modules).IsOk());
+    CompositionScene scene(env, *env.source);
+    REQUIRE(scene.ready);
+    Array<AnimationCompositionDiagnostic> issues(env.allocator);
+    REQUIRE(issues.TryPushBack(AnimationCompositionDiagnostic{}));
+    REQUIRE(scene.Collect(issues));
+    CHECK(issues.IsEmpty());
+
+    AnimationComposition& value = *scene.Value();
+    value.slotTracks[0].segments[0].clipEndTime = 1.5f; // 클립은 1초다. 길이는 셀 수 있다.
+    value.slotTracks[0].segments[1].playRate = 0.0f;
+    value.slotTracks[0].segments[1].loopCount = 0;
+    value.slotTracks[1].slot = scene.N("LowerBody");
+    value.sections[1].name = value.sections[0].name;
+    value.sections[2].startTime = ClipNaN();
+    value.events[0].triggerChance = 2.0f;
+    value.events[1].time = -1.0f;
+    value.curves[0].name = Name{};
+    value.blendIn.time = -1.0f;
+    value.blendOut.boneProfile = scene.N("Missing");
+    value.rateScale = ClipNaN();
+    REQUIRE(scene.Collect(issues));
+    struct Expected {
+        Issue issue;
+        uint32 index;
+        uint32 related = AnimationCompositionNoIndex;
+        ClipIssue clipIssue = ClipIssue::None;
+    };
+
+    constexpr uint32 None = AnimationCompositionNoIndex;
+    constexpr Expected Table[] = {
+        {Issue::SegmentRange, 0, 0},
+        {Issue::SegmentRate, 0, 1},
+        {Issue::SegmentLoopCount, 0, 1},
+        {Issue::UnknownSlot, 1},
+        {Issue::SectionName, 1, 0},
+        {Issue::SectionTime, 2},
+        {Issue::NextSection, 0},
+        {Issue::NextSection, 1},
+        {Issue::Event, 0, None, ClipIssue::EventChance},
+        {Issue::Event, 1, None, ClipIssue::EventTime},
+        {Issue::Event, 1, 0, ClipIssue::EventOrder},
+        {Issue::Curve, 0, None, ClipIssue::InvalidCurveName},
+        {Issue::BlendTime, 0},
+        {Issue::BlendProfile, 1},
+        {Issue::RateScale, None},
+    };
+
+    usize at = 0;
+    for (const Expected& expected : Table) {
+        REQUIRE(at < issues.Size());
+        const AnimationCompositionDiagnostic& found = issues[at++];
+        CHECK(StringView(AnimationCompositionIssueName(found.issue)) ==
+              StringView(AnimationCompositionIssueName(expected.issue)));
+        CHECK(found.index == expected.index && found.related == expected.related &&
+              found.clipIssue == expected.clipIssue);
+    }
+
+    CHECK(at == issues.Size());
+}
+
+// 모으기: 앞의 문제 때문에 뜻이 없는 검사는 하지 않는다. 클립을 읽지 못하면 그 클립의 길이나 섹션이
+// 길이 안인지를 말하지 않고, 스켈레톤이 없으면 슬롯과 프로필을 말하지 않는다.
+TEST(AnimationComposition_CollectSkipsDependentIssues) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready() && RegisterAnimationTypes(env.modules).IsOk());
+    CompositionScene scene(env, *env.source);
+    REQUIRE(scene.ready);
+    AnimationComposition& value = *scene.Value();
+    value.slotTracks[0].segments[1].clipEndTime = 100.0f;
+    value.sections[2].startTime = 50.0f;
+    value.events[1].time = 60.0f;
+    const ObjectAccessContext access = env.source->OwnerAccess();
+    REQUIRE(env.source->Discard(access, scene.recover.package));
+    Array<AnimationCompositionDiagnostic> issues(env.allocator);
+    REQUIRE(scene.Collect(issues));
+    REQUIRE(issues.Size() == 1);
+    CHECK(issues[0].issue == Issue::MissingClip && issues[0].index == 1 &&
+          issues[0].error == ErrorCode::Destroyed);
+
+    // 유한하지 않은 시간은 길이를 몰라도 틀리다.
+    value.slotTracks[0].segments[1].clipEndTime = ClipInfinity();
+    value.sections[2].startTime = ClipInfinity();
+    value.events[1].time = ClipInfinity();
+    REQUIRE(scene.Collect(issues));
+    REQUIRE(issues.Size() == 4);
+    CHECK(issues[1].issue == Issue::SegmentRange && issues[2].issue == Issue::SectionTime &&
+          issues[3].issue == Issue::Event && issues[3].clipIssue == ClipIssue::EventTime);
+
+    REQUIRE(scene.SetSkeleton(scene.composition.object, &value, ObjectHandle{}));
+    value.slotTracks[1].slot = scene.N("LowerBody");
+    value.blendIn.boneProfile = scene.N("Missing");
+    REQUIRE(scene.Collect(issues));
+    REQUIRE(issues.Size() == 5);
+    CHECK(issues[0].issue == Issue::MissingSkeleton && issues[1].issue == Issue::MissingClip);
+}
+
+// 모으기: 트랙이 없으면 동기 슬롯을 따로 말하지 않고, 같은 클립의 뒤의 번호만 써도 앞의 것은 쓴
+// 것이다.
+TEST(AnimationComposition_CollectCountsCausesOnce) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready() && RegisterAnimationTypes(env.modules).IsOk());
+    CompositionScene scene(env, *env.source);
+    REQUIRE(scene.ready);
+    AnimationComposition& value = *scene.Value();
+    Array<AnimationCompositionDiagnostic> issues(env.allocator);
+    REQUIRE(value.clips.Size() == 2);
+    REQUIRE(asset_test::WithBorrow<AnimationComposition>(
+        *env.source, scene.composition.object, [&](AnimationComposition& target) noexcept {
+            return env.source
+                ->AddReference(env.source->OwnerAccess(), scene.composition.object, target.clips,
+                               scene.recover.object)
+                .IsOk();
+        }));
+    for (AnimationCompositionSlotTrack& track : value.slotTracks) {
+        for (AnimationCompositionSegment& segment : track.segments) {
+            segment.clip = segment.clip == 1 ? 2 : segment.clip;
+        }
+    }
+
+    REQUIRE(scene.Collect(issues));
+    REQUIRE(issues.Size() == 1);
+    CHECK(issues[0].issue == Issue::DuplicateClip && issues[0].index == 2 &&
+          issues[0].related == 1);
+
+    value.syncGroup = scene.N("Feet");
+    value.syncSlot = scene.N("UpperBody");
+    value.slotTracks.Clear();
+    REQUIRE(scene.Collect(issues));
+    REQUIRE(issues.Size() == 2);
+    CHECK(issues[1].issue == Issue::NoSlotTracks);
+}
+
+// 모으기의 할당 실패: 그 오류이고 목록은 비어 있다.
+TEST(AnimationComposition_CollectAllocationFailures) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready() && RegisterAnimationTypes(env.modules).IsOk());
+    test::NFailAllocator failing(env.allocator);
+    auto registry = MakeRegistry(env, failing, &env.names);
+    REQUIRE(registry);
+    CompositionScene scene(env, *registry.Value());
+    REQUIRE(scene.ready);
+    scene.Value()->events[0].filterLod = -1;
+    scene.Value()->curves[1].name = scene.N("Glow");
+    scene.Value()->rateScale = ClipNaN();
+    uint32 failures = 0;
+    for (uint64 attempt = 1;; ++attempt) {
+        Array<AnimationCompositionDiagnostic> issues(failing);
+        failing.FailOnAttempt(attempt);
+        auto collected = scene.Collect(issues);
+        failing.DisableFailure();
+        if (collected) {
+            CHECK(issues.Size() == 3 && issues[1].clipIssue == ClipIssue::DuplicateCurve);
+            break;
+        }
+
+        REQUIRE(collected.Error() == ErrorCode::OutOfMemory && issues.IsEmpty());
+        ++failures;
+    }
+
+    // 클립 표, 이벤트와 커브의 임시 목록, 커브 이름 표, 결과 목록이다.
+    CHECK(failures >= 5);
+}
+
 // 저장 → 로드: 다섯 패키지를 쓰고 다른 Registry에 함께 로드하면 필드가 같고 검증을 통과한다. 같은
 // 에셋을 두 번 쓴 byte는 같다. 규칙을 어긴 에셋도 저장은 된다(ACD8).
 TEST(AnimationComposition_PackageRoundTrip) {
@@ -622,6 +832,14 @@ TEST(AnimationComposition_PackageRoundTrip) {
     CompositionScene scene(env, *env.source);
     REQUIRE(scene.ready);
     scene.Value()->timeStretchCurve = scene.N("Heat");
+    scene.Value()->syncGroup = scene.N("Feet");
+    scene.Value()->syncSlot = scene.N("UpperBody");
+#if ROCKS_WITH_EDITOR_DATA
+    scene.Value()->sections[1].linkMethod = AnimationLinkMethod::Proportional;
+    scene.Value()->sections[1].linkSlot = scene.N("UpperBody");
+    scene.Value()->events[0].linkMethod = AnimationLinkMethod::Relative;
+    scene.Value()->events[0].linkSlot = scene.N("UpperBody");
+#endif
     const SceneAsset assets[] = {scene.skeleton, scene.swing, scene.recover, scene.curve,
                                  scene.composition};
     constexpr usize Count = 5;
@@ -679,6 +897,15 @@ TEST(AnimationComposition_PackageRoundTrip) {
     }
 
     REQUIRE(loaded->events.Size() == 2 && loaded->curves.Size() == 2);
+#if ROCKS_WITH_EDITOR_DATA
+    CHECK(loaded->sections[0].linkMethod == AnimationLinkMethod::Absolute &&
+          loaded->sections[0].linkSlot.IsNone() &&
+          loaded->sections[1].linkMethod == AnimationLinkMethod::Proportional &&
+          loaded->sections[1].linkSlot == scene.N("UpperBody"));
+    CHECK(loaded->events[0].linkMethod == AnimationLinkMethod::Relative &&
+          loaded->events[0].linkSlot == scene.N("UpperBody") &&
+          loaded->events[1].linkMethod == AnimationLinkMethod::Absolute);
+#endif
     CHECK(loaded->events[0].immediate && !loaded->events[1].immediate &&
           loaded->events[1].duration == 0.5f);
     CHECK(SameCurve(loaded->curves[0], value.curves[0]) &&
@@ -691,7 +918,8 @@ TEST(AnimationComposition_PackageRoundTrip) {
     REQUIRE(curve != nullptr);
     CHECK(curve->Evaluate(1.0f) == 1.0f);
     CHECK(loaded->blendOutTriggerTime == 0.75f && !loaded->autoBlendOut &&
-          loaded->rateScale == 1.5f && loaded->timeStretchCurve == scene.N("Heat"));
+          loaded->rateScale == 1.5f && loaded->timeStretchCurve == scene.N("Heat") &&
+          loaded->syncGroup == scene.N("Feet") && loaded->syncSlot == scene.N("UpperBody"));
 
     // 만들다 만 에셋도 저장된다.
     scene.Value()->sections.Clear();
@@ -703,7 +931,7 @@ TEST(AnimationComposition_PackageRoundTrip) {
 
 // 진단 이름: 모든 규칙이 고유한 이름을 갖고 열거 밖은 "Unknown"이다. 위치는 detail로 옮긴다.
 TEST(AnimationComposition_DiagnosticNames) {
-    constexpr uint32 last = static_cast<uint32>(Issue::TimeStretchCurve);
+    constexpr uint32 last = static_cast<uint32>(Issue::SyncSlot);
     for (uint32 index = 0; index <= last; ++index) {
         const StringView name(AnimationCompositionIssueName(static_cast<Issue>(index)));
         CHECK(name != StringView("Unknown"));

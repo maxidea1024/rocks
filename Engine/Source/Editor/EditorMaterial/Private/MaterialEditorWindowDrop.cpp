@@ -18,6 +18,7 @@
 #include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <EditorFramework/Shell/AssetEditorWindow.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <Localization/Loc.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphDropHandler.h>
 #include <GraphView/GraphSessionModel.h>
@@ -111,7 +112,7 @@ bool MaterialEditorWindow::SelfCheckAssetDrop(const PanelSelfCheckContext& conte
                              .type = texture ? texture.Value()->type : TypeId{}};
     const Optional<Vec2> spot = EmptyGraphPoint();
     if (!expect(texture && drag && spot.HasValue() &&
-                    drag.Value()->Initialize({&item, 1}, Text::FromValue("T_MaterialEditorTest")),
+                    drag.Value()->Initialize({&item, 1}, Text(Invariant("T_MaterialEditorTest"))),
                 "a texture can be dragged")) {
         return false;
     }

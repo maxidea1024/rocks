@@ -94,18 +94,21 @@ Result<void> TryoutGameWindow::Open(ui::UiWindowSet& windows, const Args& args) 
         return Result<void>::Failure(native.Error());
     }
 
+    // 게임 화면이 이미 있으면 Add가 바로 이 창에 놓는다.
+    content_ = content.Value();
     if (auto added = viewports_.Add(*this); !added) {
+        content_.Reset();
         return added;
     }
 
     auto window = windows.Add(Move(native.Value()), content.Value(), args.title);
     if (!window) {
         viewports_.Remove(*this);
+        content_.Reset();
         return Result<void>::Failure(window.Error());
     }
 
     window_ = window.Value();
-    content_ = Move(content.Value());
     stage_ = Stage::Fitting;
     fits_ = 0;
     closing_ = false;

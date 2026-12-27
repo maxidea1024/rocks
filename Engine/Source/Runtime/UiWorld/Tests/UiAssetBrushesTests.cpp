@@ -907,8 +907,13 @@ TEST(UiWorld_AssetBrushesFollowsMaterialVersion) {
     CHECK(!between && between.Error() == ErrorCode::NotReady);
     CHECK(rig.brushes->Find(KeyOf(MaterialGood)).material == old.material);
 
+    // 새 칸 텍스처가 올라가는 동안은 옛 판을 보인다.
     const uint64 before = rig.brushes->Revision();
-    CHECK(!rig.brushes->Update());
+    CHECK(rig.brushes->Update());
+    CHECK(rig.brushes->Revision() == before);
+    CHECK(rig.brushes->Find(KeyOf(MaterialGood)).status == ui::UiAssetStatus::Ready);
+    CHECK(rig.brushes->Find(KeyOf(MaterialGood)).material == old.material);
+    REQUIRE(rig.Run());
     CHECK(rig.brushes->Revision() == before + 1);
     const ui::UiAssetState fresh = rig.brushes->Find(KeyOf(MaterialGood));
     CHECK(fresh.status == ui::UiAssetStatus::Ready);

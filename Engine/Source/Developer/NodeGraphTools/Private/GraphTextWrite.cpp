@@ -18,6 +18,19 @@ bool IsPositiveZero(float value) noexcept {
     return platform::BitCast<uint32>(value) == 0;
 }
 
+StringView RoleName(GraphRole role) noexcept {
+    switch (role) {
+    case GraphRole::Main:
+        return "Main";
+    case GraphRole::Collapsed:
+        return "Collapsed";
+    case GraphRole::DomainDefined:
+        return "DomainDefined";
+    }
+
+    return "Main";
+}
+
 // 첫 실패를 기억하며 이어 쓰는 도우미다(JsonWriter 오류는 sticky라 마지막 Finish만 봐도 되지만,
 // Name· 레코드 값처럼 writer 밖에서 나는 오류를 함께 모은다).
 class Writer {
@@ -272,6 +285,77 @@ public:
         End();
     }
 
+    // 그래프의 머리 키(id부터 title까지)다. 문서 그래프(Graph)와 조각 그래프(GraphFragmentGraph)가
+    // 같은 키를 쓴다.
+    template <class GraphType>
+    void GraphHead(const GraphType& graph, StringView title) noexcept {
+        GuidKey("id", graph.id);
+        String("role", RoleName(graph.role));
+        if (graph.domainRole != 0) {
+            UInt("domainRole", graph.domainRole);
+        }
+
+        if (graph.ownerNode.high != 0 || graph.ownerNode.low != 0) {
+            GuidKey("ownerNode", graph.ownerNode);
+        }
+
+        BoundaryList("inputs", graph.inputs.View());
+        BoundaryList("outputs", graph.outputs.View());
+        if (!title.IsEmpty()) {
+            String("title", title);
+        }
+    }
+
+    // 경계 목록이다. 비어 있으면 키를 쓰지 않는다.
+    void BoundaryList(StringView key, Span<const GraphBoundaryPin> pins) noexcept {
+        if (pins.IsEmpty()) {
+            return;
+        }
+
+        BeginArray(key);
+        for (const GraphBoundaryPin& pin : pins) {
+            Boundary(pin);
+        }
+
+        EndArray();
+    }
+
+    void Edges(StringView key, Span<const GraphEdge> edges) noexcept {
+        BeginArray(key);
+        for (const GraphEdge& edge : edges) {
+            Edge(edge);
+        }
+
+        EndArray();
+    }
+
+    void FragmentNodes(Span<const GraphFragmentNode> nodes) noexcept {
+        BeginArray("nodes");
+        for (const GraphFragmentNode& node : nodes) {
+            Node(node.node, &node.layout);
+        }
+
+        EndArray();
+    }
+
+    void Comments(Span<const CommentBox> comments) noexcept {
+        BeginArray("comments");
+        for (const CommentBox& comment : comments) {
+            Comment(comment);
+        }
+
+        EndArray();
+    }
+
+    void Bookmarks(Span<const rocks::nodegraph::Bookmark> bookmarks) noexcept {
+        BeginArray("bookmarks");
+        for (const rocks::nodegraph::Bookmark& bookmark : bookmarks) {
+            Bookmark(bookmark);
+        }
+
+        EndArray();
+    }
+
     static StringView PinKindName(PinKind kind) noexcept {
         switch (kind) {
         case PinKind::Data:
@@ -301,19 +385,6 @@ private:
     bool records_;
     ErrorCode error_ = ErrorCode::None;
 };
-
-StringView RoleName(GraphRole role) noexcept {
-    switch (role) {
-    case GraphRole::Main:
-        return "Main";
-    case GraphRole::Collapsed:
-        return "Collapsed";
-    case GraphRole::DomainDefined:
-        return "DomainDefined";
-    }
-
-    return "Main";
-}
 
 const GraphLayout* FindGraphLayout(const GraphDocumentLayout* layout, Guid graph) noexcept {
     if (layout == nullptr) {
@@ -358,6 +429,17 @@ const NodeLayout* FindNodeLayout(const GraphLayout* graph, Guid node) noexcept {
     }
 
     return nullptr;
+}
+
+// 텍스트 레코드의 type을 모두 바이트로 바꾼 노드들인지다.
+bool AllResolved(Span<const GraphFragmentNode> nodes) noexcept {
+    for (const GraphFragmentNode& node : nodes) {
+        if (!node.unresolvedType.IsEmpty()) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace
@@ -414,68 +496,19 @@ Result<void> WriteGraphDocumentJson(GraphTextContext& context, const GraphDocume
     for (const Graph& graph : document.graphs) {
         const GraphLayout* graphLayout = FindGraphLayout(layouts, graph.id);
         writer.Begin();
-        writer.GuidKey("id", graph.id);
-        writer.String("role", RoleName(graph.role));
-        if (graph.domainRole != 0) {
-            writer.UInt("domainRole", graph.domainRole);
-        }
-
-        // 하위 그래프 인터페이스(Collapsed만 — 비어 있으면 쓰지 않는다).
-        if (graph.ownerNode.high != 0 || graph.ownerNode.low != 0) {
-            writer.GuidKey("ownerNode", graph.ownerNode);
-        }
-
-        if (!graph.inputs.IsEmpty()) {
-            writer.BeginArray("inputs");
-            for (const GraphBoundaryPin& pin : graph.inputs) {
-                writer.Boundary(pin);
-            }
-
-            writer.EndArray();
-        }
-
-        if (!graph.outputs.IsEmpty()) {
-            writer.BeginArray("outputs");
-            for (const GraphBoundaryPin& pin : graph.outputs) {
-                writer.Boundary(pin);
-            }
-
-            writer.EndArray();
-        }
-
-        if (graphLayout != nullptr && !graphLayout->title.IsEmpty()) {
-            writer.String("title", graphLayout->title.View());
-        }
-
+        writer.GraphHead(graph, graphLayout != nullptr ? graphLayout->title.View() : StringView());
         writer.BeginArray("nodes");
         for (const GraphNode& node : graph.nodes) {
             writer.Node(node, FindNodeLayout(graphLayout, node.id));
         }
 
         writer.EndArray();
-        writer.BeginArray("edges");
-        for (const GraphEdge& edge : graph.edges) {
-            writer.Edge(edge);
-        }
-
-        writer.EndArray();
+        writer.Edges("edges", graph.edges.View());
         if (layouts != nullptr) {
-            writer.BeginArray("comments");
-            if (graphLayout != nullptr) {
-                for (const CommentBox& comment : graphLayout->comments) {
-                    writer.Comment(comment);
-                }
-            }
-
-            writer.EndArray();
-            writer.BeginArray("bookmarks");
-            if (graphLayout != nullptr) {
-                for (const Bookmark& bookmark : graphLayout->bookmarks) {
-                    writer.Bookmark(bookmark);
-                }
-            }
-
-            writer.EndArray();
+            writer.Comments(graphLayout != nullptr ? graphLayout->comments.View()
+                                                   : Span<const CommentBox>());
+            writer.Bookmarks(graphLayout != nullptr ? graphLayout->bookmarks.View()
+                                                    : Span<const Bookmark>());
         }
 
         writer.End();
@@ -490,10 +523,13 @@ Result<void> WriteGraphDocumentJson(GraphTextContext& context, const GraphDocume
 Result<void> WriteGraphFragmentJson(GraphTextContext& context, const GraphFragment& fragment,
                                     const GraphTextWriteOptions& options,
                                     StringBuilderBase& out) noexcept {
-    for (const GraphFragmentNode& node : fragment.nodes) {
-        if (!node.unresolvedType.IsEmpty()) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
+    bool resolved = AllResolved(fragment.nodes.View());
+    for (const GraphFragmentGraph& graph : fragment.graphs) {
+        resolved = resolved && AllResolved(graph.nodes.View());
+    }
+
+    if (!resolved) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     JsonWriter json(out);
@@ -507,30 +543,25 @@ Result<void> WriteGraphFragmentJson(GraphTextContext& context, const GraphFragme
     }
 
     writer.GuidKey("sourceGraph", fragment.sourceGraph);
-    writer.BeginArray("nodes");
-    for (const GraphFragmentNode& node : fragment.nodes) {
-        writer.Node(node.node, &node.layout);
+    writer.FragmentNodes(fragment.nodes.View());
+    writer.Edges("edges", fragment.edges.View());
+    writer.Edges("externalEdges", fragment.externalEdges.View());
+    writer.Comments(fragment.comments.View());
+    if (!fragment.graphs.IsEmpty()) {
+        writer.BeginArray("graphs");
+        for (const GraphFragmentGraph& graph : fragment.graphs) {
+            writer.Begin();
+            writer.GraphHead(graph, graph.title.View());
+            writer.FragmentNodes(graph.nodes.View());
+            writer.Edges("edges", graph.edges.View());
+            writer.Comments(graph.comments.View());
+            writer.Bookmarks(graph.bookmarks.View());
+            writer.End();
+        }
+
+        writer.EndArray();
     }
 
-    writer.EndArray();
-    writer.BeginArray("edges");
-    for (const GraphEdge& edge : fragment.edges) {
-        writer.Edge(edge);
-    }
-
-    writer.EndArray();
-    writer.BeginArray("externalEdges");
-    for (const GraphEdge& edge : fragment.externalEdges) {
-        writer.Edge(edge);
-    }
-
-    writer.EndArray();
-    writer.BeginArray("comments");
-    for (const CommentBox& comment : fragment.comments) {
-        writer.Comment(comment);
-    }
-
-    writer.EndArray();
     writer.End();
     writer.Note(json.Finish());
     return writer.Status();

@@ -7,7 +7,6 @@
 #include <Platform/Clock.h>
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
-#include <Input/TouchIndexAllocator.h>
 #include <PlatformWindow/Window.h>
 
 #include <android/input.h>
@@ -18,6 +17,12 @@
 #include <android/native_window.h>
 #include <jni.h>
 
+#include "../Common/AndroidInputCodes.h"
+#include "../Common/AndroidInputMapping.h"
+#include "../Common/AndroidKeyConverter.h"
+#include "../Common/AndroidPadState.h"
+#include "../Common/AndroidPointerConverter.h"
+#include "../Common/AndroidTextComposer.h"
 #include "../Common/GamepadMotorMapping.h"
 #include "../Common/GamepadSlotTable.h"
 
@@ -26,9 +31,8 @@
 // looper에서 읽어 고정 크기 큐에 넣고, 게임 스레드의 TakeEvents가 호스트 InputQueue로 옮긴다. 넣을
 // 때마다 펌프 수준 대기(WaitForMessages)를 깨운다(Docs/Design/UiToolkit 19.2절).
 //
-// 터치는 손가락마다 TouchBegan·TouchMoved·TouchEnded로 넘기고, 손가락 번호는 TouchIndexAllocator가
-// OS pointerId에 배정한다(Docs/Design/TouchInput.ko.md 3·4.2절). 마우스(AINPUT_SOURCE_MOUSE)는
-// 마우스 이벤트다.
+// 이벤트를 터치·마우스·키·문자·패드 상태로 바꾸는 규칙은 ../Common/Android*의 순수 코드다
+// (Docs/Design/TouchInput.ko.md 4.2절). 이 파일은 NDK와 JNI로 값을 꺼내 넘긴다.
 namespace rocks::platform {
 
 namespace {
@@ -51,6 +55,12 @@ constexpr uint32 OpaqueBlackRgba = 0xFF000000u;
 
 constexpr char InputThreadName[] = "InputThread";
 
+// 모션 이벤트 하나에서 읽는 포인터 수의 상한이다(Android MotionEvent의 상한 MAX_POINTERS와 같다).
+constexpr usize MaxMotionPointers = 16;
+
+// 문자 하나를 묻는 JNI 호출이 만드는 지역 참조 수의 상한이다(PushLocalFrame).
+constexpr jint CharacterLocalReferences = 8;
+
 // 압력 지원 여부를 기억하는 입력 장치 수다(넘치면 가장 오래된 칸부터 덮는다).
 constexpr uint32 MaxPressureDevices = 8;
 
@@ -59,9 +69,6 @@ constexpr jint VibrationLocalReferences = 32;
 
 // 패드 하나에서 쓰는 진동자 수다(UE는 첫 두 진동자를 왼쪽·오른쪽으로 쓴다 — 6.4절).
 constexpr uint32 MaxPadVibrators = 2;
-
-// MonotonicNanoseconds를 진동·장치 확인 시각(ms)으로 바꾼다.
-constexpr uint64 NanosecondsPerMillisecond = 1000000;
 
 // 패드 연결 해제를 확인하는 간격이다(XInput 빈 슬롯 확인과 같다 — AndroidPlatform 5절, AD12).
 constexpr uint64 GamepadDeviceCheckIntervalMilliseconds = 1000;
@@ -76,116 +83,6 @@ constexpr uint32 MaxRejectedGamepadDevices = 8;
 // 입력 이벤트를 처리했다고(1) 또는 시스템에 넘긴다고(0) AInputQueue_finishEvent에 알리는 값이다.
 constexpr int EventHandled = 1;
 constexpr int EventNotHandled = 0;
-
-input::Key KeyFromKeyCode(int32_t code) noexcept {
-    if (code >= AKEYCODE_A && code <= AKEYCODE_Z) {
-        return static_cast<input::Key>(static_cast<uint32>(input::Key::A) +
-                                       static_cast<uint32>(code - AKEYCODE_A));
-    }
-
-    if (code >= AKEYCODE_0 && code <= AKEYCODE_9) {
-        return static_cast<input::Key>(static_cast<uint32>(input::Key::Digit0) +
-                                       static_cast<uint32>(code - AKEYCODE_0));
-    }
-
-    switch (code) {
-    case AKEYCODE_SPACE:
-        return input::Key::Space;
-    case AKEYCODE_ENTER:
-        return input::Key::Enter;
-    case AKEYCODE_DEL:
-        return input::Key::Backspace;
-    case AKEYCODE_FORWARD_DEL:
-        return input::Key::Delete;
-    case AKEYCODE_TAB:
-        return input::Key::Tab;
-    case AKEYCODE_ESCAPE:
-        return input::Key::Escape;
-    case AKEYCODE_DPAD_UP:
-        return input::Key::Up;
-    case AKEYCODE_DPAD_DOWN:
-        return input::Key::Down;
-    case AKEYCODE_DPAD_LEFT:
-        return input::Key::Left;
-    case AKEYCODE_DPAD_RIGHT:
-        return input::Key::Right;
-    case AKEYCODE_SHIFT_LEFT:
-        return input::Key::LeftShift;
-    case AKEYCODE_SHIFT_RIGHT:
-        return input::Key::RightShift;
-    case AKEYCODE_CTRL_LEFT:
-        return input::Key::LeftControl;
-    case AKEYCODE_CTRL_RIGHT:
-        return input::Key::RightControl;
-    case AKEYCODE_ALT_LEFT:
-        return input::Key::LeftAlt;
-    case AKEYCODE_ALT_RIGHT:
-        return input::Key::RightAlt;
-    case AKEYCODE_BACK:
-        // 뒤로 가기는 소비하고 키 이벤트로만 넘긴다(앱을 끝내지 않는다 — UE와 같다).
-        return input::Key::Back;
-    case AKEYCODE_BREAK:
-        // Pause/Break다(UE AndroidPlatformInput.cpp 78행).
-        return input::Key::Pause;
-    default:
-        return input::Key::None;
-    }
-}
-
-// 패드 버튼 비트다.
-uint32 ButtonBit(input::GamepadButton button) noexcept {
-    return 1u << static_cast<uint32>(button);
-}
-
-// 게임패드 키코드 → 버튼(UE AndroidGameControllerMapper 표준 배치). 패드 버튼이 아니면 false다.
-bool GamepadButtonFromKeyCode(int32_t code, input::GamepadButton& button) noexcept {
-    switch (code) {
-    case AKEYCODE_BUTTON_A:
-        button = input::GamepadButton::South;
-        return true;
-    case AKEYCODE_BUTTON_B:
-        button = input::GamepadButton::East;
-        return true;
-    case AKEYCODE_BUTTON_X:
-        button = input::GamepadButton::West;
-        return true;
-    case AKEYCODE_BUTTON_Y:
-        button = input::GamepadButton::North;
-        return true;
-    case AKEYCODE_BUTTON_L1:
-        button = input::GamepadButton::LeftShoulder;
-        return true;
-    case AKEYCODE_BUTTON_R1:
-        button = input::GamepadButton::RightShoulder;
-        return true;
-    case AKEYCODE_BUTTON_SELECT:
-        button = input::GamepadButton::Back;
-        return true;
-    case AKEYCODE_BUTTON_START:
-        button = input::GamepadButton::Start;
-        return true;
-    case AKEYCODE_BUTTON_THUMBL:
-        button = input::GamepadButton::LeftThumb;
-        return true;
-    case AKEYCODE_BUTTON_THUMBR:
-        button = input::GamepadButton::RightThumb;
-        return true;
-    case AKEYCODE_DPAD_UP:
-        button = input::GamepadButton::DPadUp;
-        return true;
-    case AKEYCODE_DPAD_DOWN:
-        button = input::GamepadButton::DPadDown;
-        return true;
-    case AKEYCODE_DPAD_LEFT:
-        button = input::GamepadButton::DPadLeft;
-        return true;
-    case AKEYCODE_DPAD_RIGHT:
-        button = input::GamepadButton::DPadRight;
-        return true;
-    default:
-        return false;
-    }
-}
 
 // 입력 스레드가 처리할 패드 진동 쓰기 하나다(Docs/Design/InputActions 6.4절).
 struct VibrationRequest {
@@ -210,72 +107,47 @@ public:
     }
 
     // 장치를 앉힌다(GamepadSlotTable 규칙). 새로 앉은 슬롯(이어받기 포함)은 빈 상태·새 세대로
-    // 시작한다. 자리가 없으면 NoGamepadSlot이다.
-    uint32 Seat(int32_t deviceId, uint64 descriptorHash) noexcept {
+    // 시작한다. 자리가 없으면 NoGamepadSlot이다. triggerAxes는 장치에 트리거 축이 있는지다.
+    uint32 Seat(int32_t deviceId, uint64 descriptorHash, bool triggerAxes) noexcept {
         LockGuard guard(mutex_);
         const bool known = table_.Find(deviceId) != gamepad::NoGamepadSlot;
         const uint32 slot = table_.Seat(deviceId, descriptorHash);
         if (slot != gamepad::NoGamepadSlot && !known) {
             ResetPadLocked(slot);
-            pads_[slot].state.connected = true;
+            pads_[slot].state.Connect(triggerAxes);
         }
 
         return slot;
     }
 
-    void SetButton(uint32 slot, input::GamepadButton button, bool down) noexcept {
+    // 패드 키(AndroidPadState::IsPadKey)를 누르거나 뗀다.
+    void SetKey(uint32 slot, int32_t code, bool down) noexcept {
         LockGuard guard(mutex_);
-        if (!table_.IsConnected(slot)) {
-            return;
-        }
-
-        Pad& pad = pads_[slot];
-        if (down) {
-            pad.state.buttons |= ButtonBit(button);
-            pad.latched |= ButtonBit(button);
-        } else {
-            pad.state.buttons &= ~ButtonBit(button);
+        if (table_.IsConnected(slot)) {
+            pads_[slot].state.SetKey(code, down);
         }
     }
 
-    // 축과 HAT(방향 버튼)을 갱신한다. 스틱 Y는 화면 아래가 +라 뒤집는다(위가 +).
+    // 스틱·트리거·HAT 축을 갱신한다.
     void SetAxes(uint32 slot, const AInputEvent* event) noexcept {
         auto axis = [event](int32_t code) noexcept {
             return AMotionEvent_getAxisValue(event, code, 0);
         };
-        const float leftX = axis(AMOTION_EVENT_AXIS_X);
-        const float leftY = -axis(AMOTION_EVENT_AXIS_Y);
-        const float rightX = axis(AMOTION_EVENT_AXIS_Z);
-        const float rightY = -axis(AMOTION_EVENT_AXIS_RZ);
-        const float leftTrigger =
-            Max(axis(AMOTION_EVENT_AXIS_LTRIGGER), axis(AMOTION_EVENT_AXIS_BRAKE));
-        const float rightTrigger =
-            Max(axis(AMOTION_EVENT_AXIS_RTRIGGER), axis(AMOTION_EVENT_AXIS_GAS));
-        const float hatX = axis(AMOTION_EVENT_AXIS_HAT_X);
-        const float hatY = axis(AMOTION_EVENT_AXIS_HAT_Y);
+        android::PadAxes axes;
+        axes.x = axis(AMOTION_EVENT_AXIS_X);
+        axes.y = axis(AMOTION_EVENT_AXIS_Y);
+        axes.z = axis(AMOTION_EVENT_AXIS_Z);
+        axes.rz = axis(AMOTION_EVENT_AXIS_RZ);
+        axes.leftTrigger = axis(AMOTION_EVENT_AXIS_LTRIGGER);
+        axes.rightTrigger = axis(AMOTION_EVENT_AXIS_RTRIGGER);
+        axes.brake = axis(AMOTION_EVENT_AXIS_BRAKE);
+        axes.gas = axis(AMOTION_EVENT_AXIS_GAS);
+        axes.hatX = axis(AMOTION_EVENT_AXIS_HAT_X);
+        axes.hatY = axis(AMOTION_EVENT_AXIS_HAT_Y);
         LockGuard guard(mutex_);
-        if (!table_.IsConnected(slot)) {
-            return;
+        if (table_.IsConnected(slot)) {
+            pads_[slot].state.SetAxes(axes);
         }
-
-        Pad& pad = pads_[slot];
-        float* axes = pad.state.axes;
-        axes[static_cast<uint32>(input::GamepadAxis::LeftX)] = leftX;
-        axes[static_cast<uint32>(input::GamepadAxis::LeftY)] = leftY;
-        axes[static_cast<uint32>(input::GamepadAxis::RightX)] = rightX;
-        axes[static_cast<uint32>(input::GamepadAxis::RightY)] = rightY;
-        axes[static_cast<uint32>(input::GamepadAxis::LeftTrigger)] = leftTrigger;
-        axes[static_cast<uint32>(input::GamepadAxis::RightTrigger)] = rightTrigger;
-        const uint32 hatMask =
-            ButtonBit(input::GamepadButton::DPadUp) | ButtonBit(input::GamepadButton::DPadDown) |
-            ButtonBit(input::GamepadButton::DPadLeft) | ButtonBit(input::GamepadButton::DPadRight);
-        uint32 hat = 0;
-        hat |= hatX < -HatThreshold ? ButtonBit(input::GamepadButton::DPadLeft) : 0u;
-        hat |= hatX > HatThreshold ? ButtonBit(input::GamepadButton::DPadRight) : 0u;
-        hat |= hatY < -HatThreshold ? ButtonBit(input::GamepadButton::DPadUp) : 0u;
-        hat |= hatY > HatThreshold ? ButtonBit(input::GamepadButton::DPadDown) : 0u;
-        pad.latched |= hat & ~pad.state.buttons;
-        pad.state.buttons = (pad.state.buttons & ~hatMask) | hat;
     }
 
     // 진동·장치 확인을 맡을 입력 스레드 looper다(JavaVM에 붙은 입력 스레드가 시작할 때 걸고 끝날 때
@@ -382,7 +254,7 @@ public:
             Pad& pad = pads_[slot];
             if (pad.generation != seenGenerations[slot]) {
                 changed |= 1u << slot;
-                if (last[slot].connected && pad.state.connected) {
+                if (last[slot].connected && pad.state.Snapshot().connected) {
                     // 큐가 가득 차 끊김을 넣지 못했으면 다음 Poll이 끊김부터 다시 알린다.
                     if (!queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(slot),
                                                                input::GamepadSnapshot{}))) {
@@ -395,21 +267,21 @@ public:
                 seenGenerations[slot] = pad.generation;
             }
 
-            const uint32 missed = pad.latched & ~pad.state.buttons;
-            pad.latched = 0;
-            if (missed != 0) {
-                input::GamepadSnapshot pressed = pad.state;
-                pressed.buttons |= missed;
-                if (queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(slot), pressed))) {
-                    last[slot] = pressed;
-                } else {
-                    pad.latched = missed;
-                }
+            input::GamepadSnapshot pressed;
+            const bool hasPress = pad.state.PendingPress(pressed);
+            if (hasPress &&
+                queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(slot), pressed))) {
+                last[slot] = pressed;
+                pad.state.ClearPending();
+            } else if (!hasPress) {
+                // 눌린 채인 버튼의 기록만 지운다. 큐가 가득 차 넣지 못한 누름은 다음 Poll에 낸다.
+                pad.state.ClearPending();
             }
 
-            if (!Same(pad.state, last[slot]) &&
-                queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(slot), pad.state))) {
-                last[slot] = pad.state;
+            const input::GamepadSnapshot current = pad.state.Snapshot();
+            if (!Same(current, last[slot]) &&
+                queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(slot), current))) {
+                last[slot] = current;
             }
         }
 
@@ -417,12 +289,8 @@ public:
     }
 
 private:
-    // HAT 축이 방향 버튼으로 눌렸다고 보는 경계다.
-    static constexpr float HatThreshold = 0.5f;
-
     struct Pad {
-        uint32 latched = 0;
-        input::GamepadSnapshot state;
+        android::AndroidPadState state;
         // 앉음·끊김마다 늘어난다(Poll이 한 Poll 사이의 끊김·다시 앉음을 알아챈다).
         uint32 generation = 0;
     };
@@ -433,10 +301,6 @@ private:
         pads_[slot] = Pad{};
         pads_[slot].generation = generation;
         vibrationRequests_[slot] = VibrationRequest{};
-    }
-
-    static float Max(float left, float right) noexcept {
-        return left > right ? left : right;
     }
 
     static bool Same(const input::GamepadSnapshot& left,
@@ -538,15 +402,6 @@ private:
     bool deviceCheckRequested_ = false;
 };
 
-bool IsGamepadSource(int32_t source) noexcept {
-    return (source & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD ||
-           (source & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK;
-}
-
-} // namespace
-
-namespace {
-
 // 펌프 수준 대기의 신호다. 입력 스레드·UI 스레드가 상태를 바꾸면 올리고, 게임 스레드의
 // WaitForMessages가 지난 대기 뒤 신호가 없을 때만 기다린다(창 mutex → 이 잠금 순서).
 Mutex messageGate;
@@ -619,11 +474,13 @@ public:
         if (overflowed_) {
             (void)queue.Push(input::InputEvent::FocusLost());
             overflowed_ = false;
+            // 버린 이벤트에 마우스 이동이 있었을 수 있다.
+            pointers_.ForgetMousePosition();
         }
 
         // 프레임 경계: 끝난 손가락 번호를 돌려받는다(이번에 옮긴 끝 이벤트의 번호는 다음 시작부터
-        // 다시 쓴다 — TouchIndexAllocator).
-        touches_.EndFrame();
+        // 다시 쓴다 — AndroidPointerConverter).
+        pointers_.EndFrame();
     }
 
     bool IsCloseRequested() const noexcept override {
@@ -775,9 +632,10 @@ public:
         LockGuard guard(mutex_);
         focused_ = focused;
         if (!focused) {
-            // 닿아 있던 손가락은 FocusLost가 InputState에서 취소로 끝낸다. 배정기도 같이 비운다.
-            uint8 ended[input::MaxTouches];
-            (void)touches_.ReleaseAll(ended);
+            // 닿아 있던 손가락과 눌린 버튼은 FocusLost가 InputState에서 끝낸다. 변환 상태도 같이
+            // 비운다.
+            pointers_.Reset();
+            text_.Reset();
             PushLocked(input::InputEvent::FocusLost());
         }
     }
@@ -923,31 +781,18 @@ private:
         }
     }
 
-    // 입력 이벤트 하나를 큐에 넣고, 처리했으면 EventHandled다. 볼륨 키 등 모르는 키는 시스템에
-    // 넘긴다. Back은 Key::Back으로 넘기고 소비한다(UE와 같다 — 앱을 끝내지 않는다).
+    // 입력 이벤트 하나를 큐에 넣고, 처리했으면 EventHandled다. 갈래는 android::RouteEvent가 고른다.
     int Convert(const AInputEvent* event) noexcept {
-        const int32_t type = AInputEvent_getType(event);
-        const int32_t source = AInputEvent_getSource(event);
-        // 게임패드 버튼·축은 패드 저장소로 간다(GamepadBackend::Poll이 읽는다).
-        if (type == AINPUT_EVENT_TYPE_KEY && IsGamepadSource(source)) {
-            input::GamepadButton button = input::GamepadButton::South;
-            if (GamepadButtonFromKeyCode(AKeyEvent_getKeyCode(event), button)) {
-                const int32_t keyAction = AKeyEvent_getAction(event);
-                if (keyAction == AKEY_EVENT_ACTION_DOWN || keyAction == AKEY_EVENT_ACTION_UP) {
-                    if (const uint32 slot = GamepadSlotFor(AInputEvent_getDeviceId(event));
-                        slot != gamepad::NoGamepadSlot) {
-                        GamepadStore().SetButton(slot, button, keyAction == AKEY_EVENT_ACTION_DOWN);
-                    }
-                }
-
-                return EventHandled;
-            }
-        }
-
-        if (type == AINPUT_EVENT_TYPE_MOTION &&
-            (source & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK) {
-            if ((AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_MASK) ==
-                AMOTION_EVENT_ACTION_MOVE) {
+        switch (android::RouteEvent(AInputEvent_getType(event), AInputEvent_getSource(event))) {
+        case android::EventRoute::Discard:
+            return EventHandled;
+        case android::EventRoute::GamepadKey:
+            return ConvertPadKey(event) ? EventHandled : ConvertKey(event);
+        case android::EventRoute::Key:
+            return ConvertKey(event);
+        case android::EventRoute::GamepadAxes:
+            // 패드 축은 패드 저장소로 간다(GamepadBackend::Poll이 읽는다).
+            if (MotionAction(event) == AMOTION_EVENT_ACTION_MOVE) {
                 if (const uint32 slot = GamepadSlotFor(AInputEvent_getDeviceId(event));
                     slot != gamepad::NoGamepadSlot) {
                     GamepadStore().SetAxes(slot, event);
@@ -955,120 +800,184 @@ private:
             }
 
             return EventHandled;
-        }
-
-        if (type == AINPUT_EVENT_TYPE_KEY) {
-            const int32_t code = AKeyEvent_getKeyCode(event);
-            const input::Key key = KeyFromKeyCode(code);
-            if (key == input::Key::None) {
-                return EventNotHandled;
-            }
-
-            const int32_t action = AKeyEvent_getAction(event);
-            LockGuard guard(mutex_);
-            if (action == AKEY_EVENT_ACTION_DOWN) {
-                PushLocked(input::InputEvent::KeyDown(key, AKeyEvent_getRepeatCount(event) > 0));
-            } else if (action == AKEY_EVENT_ACTION_UP) {
-                PushLocked(input::InputEvent::KeyUp(key));
-            }
-
+        case android::EventRoute::Mouse:
+        case android::EventRoute::Touch:
+            ConvertPointers(event);
             return EventHandled;
+        case android::EventRoute::Unhandled:
+            break;
         }
 
-        if (type != AINPUT_EVENT_TYPE_MOTION) {
+        return EventNotHandled;
+    }
+
+    // 패드 버튼 키를 패드 저장소에 넣는다. 패드가 받지 않는 키코드면 false다(키보드 키로 다룬다).
+    bool ConvertPadKey(const AInputEvent* event) noexcept {
+        const int32_t code = AKeyEvent_getKeyCode(event);
+        if (!android::AndroidPadState::IsPadKey(code)) {
+            return false;
+        }
+
+        const int32_t action = AKeyEvent_getAction(event);
+        if (action == AKEY_EVENT_ACTION_DOWN || action == AKEY_EVENT_ACTION_UP) {
+            if (const uint32 slot = GamepadSlotFor(AInputEvent_getDeviceId(event));
+                slot != gamepad::NoGamepadSlot) {
+                GamepadStore().SetKey(slot, code, action == AKEY_EVENT_ACTION_DOWN);
+            }
+        }
+
+        return true;
+    }
+
+    // 키보드 키와 그 문자다. 규칙은 android::ConvertKey다. 문자는 잠금 밖에서 묻는다(JNI).
+    int ConvertKey(const AInputEvent* event) noexcept {
+        android::KeyInput key;
+        key.deviceId = AInputEvent_getDeviceId(event);
+        key.code = AKeyEvent_getKeyCode(event);
+        key.scanCode = AKeyEvent_getScanCode(event);
+        key.action = AKeyEvent_getAction(event);
+        key.repeatCount = AKeyEvent_getRepeatCount(event);
+        const int32_t metaState = AKeyEvent_getMetaState(event);
+        if (android::TypesCharacter(metaState)) {
+            key.character = CharacterOf(key.deviceId, key.code, metaState);
+        }
+
+        if (key.action == AKEY_EVENT_ACTION_DOWN && key.character != 0) {
+            uint32 accent = 0;
+            {
+                LockGuard guard(mutex_);
+                accent = text_.PendingAccent(key.deviceId);
+            }
+
+            if (accent != 0) {
+                key.composed = ComposeCharacter(accent, android::BaseCharacter(key.character));
+            }
+        }
+
+        android::KeyEvents events;
+        LockGuard guard(mutex_);
+        if (!android::ConvertKey(text_, key, events)) {
             return EventNotHandled;
         }
 
-        // 압력 지원 여부는 잠금 밖에서 정한다(처음 보는 장치면 JNI를 부른다).
-        const bool hasForce = DeviceReportsPressure(AInputEvent_getDeviceId(event));
-        const int32_t action = AMotionEvent_getAction(event);
-        const int32_t kind = action & AMOTION_EVENT_ACTION_MASK;
-        const auto pointer =
-            static_cast<size_t>((action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >>
-                                AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
-        LockGuard guard(mutex_);
-        if ((AInputEvent_getSource(event) & AINPUT_SOURCE_MOUSE) == AINPUT_SOURCE_MOUSE) {
-            ConvertMouse(event, kind);
-            return EventHandled;
-        }
-
-        switch (kind) {
-        case AMOTION_EVENT_ACTION_DOWN:
-        case AMOTION_EVENT_ACTION_POINTER_DOWN: {
-            const uint8 index = touches_.Acquire(AMotionEvent_getPointerId(event, pointer));
-            if (index != input::NoTouchIndex) {
-                PushLocked(input::InputEvent::TouchBegan(index, AMotionEvent_getX(event, pointer),
-                                                         AMotionEvent_getY(event, pointer),
-                                                         Pressure(event, pointer), hasForce));
-            }
-
-            break;
-        }
-        case AMOTION_EVENT_ACTION_MOVE: {
-            // 이 이벤트의 모든 포인터 이동이다(history 샘플은 최신 값만 쓴다 — UE와 같다).
-            const size_t count = AMotionEvent_getPointerCount(event);
-            for (size_t item = 0; item < count; ++item) {
-                const uint8 index = touches_.Find(AMotionEvent_getPointerId(event, item));
-                if (index != input::NoTouchIndex) {
-                    PushLocked(input::InputEvent::TouchMoved(index, AMotionEvent_getX(event, item),
-                                                             AMotionEvent_getY(event, item),
-                                                             Pressure(event, item), hasForce));
-                }
-            }
-
-            break;
-        }
-        case AMOTION_EVENT_ACTION_UP:
-        case AMOTION_EVENT_ACTION_POINTER_UP: {
-            const uint8 index = touches_.Release(AMotionEvent_getPointerId(event, pointer));
-            if (index != input::NoTouchIndex) {
-                PushLocked(input::InputEvent::TouchEnded(index, AMotionEvent_getX(event, pointer),
-                                                         AMotionEvent_getY(event, pointer)));
-            }
-
-            break;
-        }
-        case AMOTION_EVENT_ACTION_CANCEL: {
-            // OS가 제스처를 가로챘다. 닿아 있던 손가락을 모두 취소로 끝낸다.
-            uint8 ended[input::MaxTouches];
-            const uint32 count = touches_.ReleaseAll(ended);
-            const float x = AMotionEvent_getX(event, 0);
-            const float y = AMotionEvent_getY(event, 0);
-            for (uint32 item = 0; item < count; ++item) {
-                PushLocked(input::InputEvent::TouchEnded(ended[item], x, y, true));
-            }
-
-            break;
-        }
-        default:
-            // ACTION_OUTSIDE는 시작이 없던 포인터라 무시한다(TouchInput TD15).
-            break;
+        for (uint32 index = 0; index < events.count; ++index) {
+            PushLocked(events.items[index]);
         }
 
         return EventHandled;
     }
 
-    // 마우스(데스크톱 마우스를 붙인 기기·에뮬레이터 마우스 모드)는 왼쪽 버튼 마우스 이벤트다.
-    void ConvertMouse(const AInputEvent* event, int32_t kind) noexcept {
-        const float x = AMotionEvent_getX(event, 0);
-        const float y = AMotionEvent_getY(event, 0);
-        switch (kind) {
-        case AMOTION_EVENT_ACTION_DOWN:
-            PushLocked(input::InputEvent::MouseMove(x, y));
-            PushLocked(input::InputEvent::MouseDown(input::MouseButton::Left));
-            break;
-        case AMOTION_EVENT_ACTION_MOVE:
-        case AMOTION_EVENT_ACTION_HOVER_MOVE:
-            PushLocked(input::InputEvent::MouseMove(x, y));
-            break;
-        case AMOTION_EVENT_ACTION_UP:
-        case AMOTION_EVENT_ACTION_CANCEL:
-            PushLocked(input::InputEvent::MouseMove(x, y));
-            PushLocked(input::InputEvent::MouseUp(input::MouseButton::Left));
-            break;
-        default:
-            break;
+    // 포인터 번호 비트를 뺀 모션 동작이다.
+    static int32_t MotionAction(const AInputEvent* event) noexcept {
+        return AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_MASK;
+    }
+
+    // 터치·마우스 모션이다. 값을 꺼내 AndroidPointerConverter에 넘긴다.
+    void ConvertPointers(const AInputEvent* event) noexcept {
+        const bool mouse =
+            android::RouteEvent(AINPUT_EVENT_TYPE_MOTION, AInputEvent_getSource(event)) ==
+            android::EventRoute::Mouse;
+        android::MotionPointer pointers[MaxMotionPointers];
+        const size_t reported = AMotionEvent_getPointerCount(event);
+        const size_t count = reported < MaxMotionPointers ? reported : MaxMotionPointers;
+        for (size_t index = 0; index < count; ++index) {
+            pointers[index] = {AMotionEvent_getPointerId(event, index),
+                               AMotionEvent_getX(event, index), AMotionEvent_getY(event, index),
+                               AMotionEvent_getPressure(event, index)};
         }
+
+        android::MotionInput motion;
+        motion.deviceId = AInputEvent_getDeviceId(event);
+        motion.action = MotionAction(event);
+        if (motion.action == AMOTION_EVENT_ACTION_POINTER_DOWN ||
+            motion.action == AMOTION_EVENT_ACTION_POINTER_UP) {
+            motion.actionPointer = static_cast<uint32>(
+                (AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >>
+                AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
+        }
+
+        motion.flags = AMotionEvent_getFlags(event);
+        // 압력 지원 여부는 잠금 밖에서 정한다(처음 보는 장치면 JNI를 부른다).
+        motion.hasForce = !mouse && DeviceReportsPressure(motion.deviceId);
+        motion.pointers = Span<const android::MotionPointer>(pointers, count);
+        motion.buttonState = AMotionEvent_getButtonState(event);
+        motion.scroll = motion.action == AMOTION_EVENT_ACTION_SCROLL
+                            ? AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_VSCROLL, 0)
+                            : 0.0f;
+        motion.timeMilliseconds =
+            AMotionEvent_getEventTime(event) / static_cast<int64_t>(NanosecondsPerMillisecond);
+
+        android::PointerEvents events;
+        LockGuard guard(mutex_);
+        if (mouse) {
+            pointers_.ConvertMouse(motion, events);
+        } else {
+            pointers_.ConvertTouch(motion, events);
+        }
+
+        for (uint32 index = 0; index < events.count; ++index) {
+            PushLocked(events.items[index]);
+        }
+    }
+
+    // 키가 내는 문자다: KeyCharacterMap.load(deviceId).get(keyCode, metaState). 문자가 없거나
+    // 묻지 못하면 0이다. 결합 악센트는 CombiningAccentBit이 켜져 있다. 입력 스레드만 부른다.
+    uint32 CharacterOf(int32_t deviceId, int32_t code, int32_t metaState) noexcept {
+        JNIEnv* env = env_;
+        if (env == nullptr || env->PushLocalFrame(CharacterLocalReferences) != JNI_OK) {
+            return 0;
+        }
+
+        jint character = 0;
+        jclass mapClass = env->FindClass("android/view/KeyCharacterMap");
+        jmethodID load =
+            mapClass != nullptr
+                ? env->GetStaticMethodID(mapClass, "load", "(I)Landroid/view/KeyCharacterMap;")
+                : nullptr;
+        jobject map = load != nullptr
+                          ? env->CallStaticObjectMethod(mapClass, load, static_cast<jint>(deviceId))
+                          : nullptr;
+        if (map != nullptr && !env->ExceptionCheck()) {
+            jmethodID get = env->GetMethodID(mapClass, "get", "(II)I");
+            if (get != nullptr) {
+                character = env->CallIntMethod(map, get, static_cast<jint>(code),
+                                               static_cast<jint>(metaState));
+            }
+        }
+
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            character = 0;
+        }
+
+        (void)env->PopLocalFrame(nullptr);
+        return static_cast<uint32>(character);
+    }
+
+    // 악센트와 문자를 합친 문자다(KeyCharacterMap.getDeadChar). 합쳐지지 않으면 0이다.
+    uint32 ComposeCharacter(uint32 accent, uint32 character) noexcept {
+        JNIEnv* env = env_;
+        if (env == nullptr || env->PushLocalFrame(CharacterLocalReferences) != JNI_OK) {
+            return 0;
+        }
+
+        jint composed = 0;
+        jclass mapClass = env->FindClass("android/view/KeyCharacterMap");
+        jmethodID getDeadChar = mapClass != nullptr
+                                    ? env->GetStaticMethodID(mapClass, "getDeadChar", "(II)I")
+                                    : nullptr;
+        if (getDeadChar != nullptr) {
+            composed = env->CallStaticIntMethod(mapClass, getDeadChar, static_cast<jint>(accent),
+                                                static_cast<jint>(character));
+        }
+
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            composed = 0;
+        }
+
+        (void)env->PopLocalFrame(nullptr);
+        return static_cast<uint32>(composed);
     }
 
     // 입력 장치가 압력을 보고하는지다(TouchInput 3.1절 hasForce). 처음 보는 장치는
@@ -1081,7 +990,7 @@ private:
             }
         }
 
-        const bool reports = QueryDevicePressure(deviceId);
+        const bool reports = DeviceHasAxis(deviceId, AMOTION_EVENT_AXIS_PRESSURE, false);
         PressureDevice& entry = pressureDeviceCount_ < MaxPressureDevices
                                     ? pressureDevices_[pressureDeviceCount_++]
                                     : pressureDevices_[pressureDeviceNext_++ % MaxPressureDevices];
@@ -1090,11 +999,12 @@ private:
         return reports;
     }
 
-    bool QueryDevicePressure(int32_t deviceId) noexcept {
+    // 장치에 그 축이 있고 범위의 폭이 0보다 큰지다(InputDevice.getMotionRange). JNI가 없거나 Java
+    // 예외가 나면 unknown이다. 장치나 축이 없으면 false다.
+    bool DeviceHasAxis(int32_t deviceId, int32_t axis, bool unknown) noexcept {
         JNIEnv* env = env_;
-        constexpr jint LocalReferences = 8;
-        if (env == nullptr || env->PushLocalFrame(LocalReferences) != JNI_OK) {
-            return false;
+        if (env == nullptr || env->PushLocalFrame(DeviceQueryLocalReferences) != JNI_OK) {
+            return unknown;
         }
 
         bool reports = false;
@@ -1111,8 +1021,7 @@ private:
                              ? env->CallStaticObjectMethod(deviceClass, getDevice, deviceId)
                              : nullptr;
         jobject range = device != nullptr && getMotionRange != nullptr
-                            ? env->CallObjectMethod(device, getMotionRange,
-                                                    static_cast<jint>(AMOTION_EVENT_AXIS_PRESSURE))
+                            ? env->CallObjectMethod(device, getMotionRange, static_cast<jint>(axis))
                             : nullptr;
         if (range != nullptr && !env->ExceptionCheck()) {
             jmethodID getRange = env->GetMethodID(env->GetObjectClass(range), "getRange", "()F");
@@ -1121,11 +1030,24 @@ private:
 
         if (env->ExceptionCheck()) {
             env->ExceptionClear();
-            reports = false;
+            reports = unknown;
         }
 
         (void)env->PopLocalFrame(nullptr);
         return reports;
+    }
+
+    // 장치에 트리거 축이 하나라도 있는지다. 묻지 못하면 있는 것으로 본다(TouchInput 4.2절).
+    bool DeviceHasTriggerAxes(int32_t deviceId) noexcept {
+        constexpr int32_t TriggerAxes[] = {AMOTION_EVENT_AXIS_LTRIGGER, AMOTION_EVENT_AXIS_RTRIGGER,
+                                           AMOTION_EVENT_AXIS_BRAKE, AMOTION_EVENT_AXIS_GAS};
+        for (const int32_t axis : TriggerAxes) {
+            if (DeviceHasAxis(deviceId, axis, true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // 패드 이벤트의 슬롯이다. 처음 보는 장치는 descriptor를 읽어 앉힌다(AD12). 장치가 이미 없으면
@@ -1143,9 +1065,10 @@ private:
         }
 
         uint64 descriptorHash = gamepad::UnknownDescriptorHash;
-        const uint32 slot = ReadDescriptorHash(deviceId, descriptorHash)
-                                ? store.Seat(deviceId, descriptorHash)
-                                : gamepad::NoGamepadSlot;
+        const uint32 slot =
+            ReadDescriptorHash(deviceId, descriptorHash)
+                ? store.Seat(deviceId, descriptorHash, DeviceHasTriggerAxes(deviceId))
+                : gamepad::NoGamepadSlot;
         if (slot == gamepad::NoGamepadSlot) {
             RememberRejectedDevice(deviceId);
             return slot;
@@ -1435,12 +1358,6 @@ private:
         }
     }
 
-    // 0–1 압력이다(AMotionEvent_getPressure — 장치 단위가 1을 넘을 수 있어 자른다).
-    static float Pressure(const AInputEvent* event, size_t pointer) noexcept {
-        const float pressure = AMotionEvent_getPressure(event, pointer);
-        return pressure < 0.0f ? 0.0f : (pressure > 1.0f ? 1.0f : pressure);
-    }
-
     // 창 상태·이벤트 큐·요청을 지킨다(UI 스레드·입력 스레드가 쓰고 게임 스레드가 읽는다).
     mutable Mutex mutex_;
     input::InputEvent pending_[PendingEventCapacity];
@@ -1453,8 +1370,10 @@ private:
     uint32 height_ = 0;
     ANativeWindow* window_ = nullptr;
     AInputQueue* attachRequest_ = nullptr;
-    // 손가락 번호 배정이다(입력 스레드가 배정하고 게임 스레드 TakeEvents가 프레임 경계를 알린다).
-    input::TouchIndexAllocator touches_;
+    // 터치·마우스 변환이다(입력 스레드가 바꾸고 게임 스레드 TakeEvents가 프레임 경계를 알린다).
+    android::AndroidPointerConverter pointers_;
+    // 결합 악센트를 들고 있는다(입력 스레드가 쓰고 UI 스레드가 포커스를 잃을 때 비운다).
+    android::AndroidTextComposer text_;
     AInputQueue* detachRequest_ = nullptr;
     // 창 파괴 gate다. 게임 스레드가 AcknowledgeSurfaceLost로, 소멸자가 closing으로 연다.
     ManualResetEvent surfaceReleased_{true};
@@ -1587,6 +1506,16 @@ DesktopSessionState QueryDesktopSessionState() noexcept {
 
 Result<bool> QueryDesktopSessionLocked() noexcept {
     return Result<bool>::Failure(ErrorCode::Unsupported);
+}
+
+// 메인 스레드를 나누지 않는 플랫폼이다(Docs/Design/MacPlatform.ko.md 3절). 게임 스레드는 Launch의
+// 액티비티 층이 이미 따로 만들었고, 본문은 그 스레드에서 돈다.
+int RunMainThreadHost(int (*body)(void*) noexcept, void* context, void (*)(int) noexcept) noexcept {
+    return body(context);
+}
+
+void RunOnMainThread(void (*function)(void*) noexcept, void* context) noexcept {
+    function(context);
 }
 
 } // namespace rocks::platform

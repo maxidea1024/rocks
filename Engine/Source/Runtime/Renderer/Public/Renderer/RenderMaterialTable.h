@@ -229,6 +229,8 @@ struct RenderMaterial {
     // 않는다). 구조가 바뀌거나, ShadowDepthMaterialNeeded인 머티리얼의 값이 바뀌면 새 번호를
     // 받는다.
     uint64 shadowRevision = 0;
+    // DropContent가 내용을 놓았고 아직 Replace가 없다.
+    bool contentDropped = false;
     // 쿠킹 데이터 전체를 검증했는가다. 값 갱신은 파라미터 테이블만 다시 본다(artifacts·
     // formatArtifacts와 수는 추가 때 값 그대로다).
     bool cookedDataValid = false;
@@ -374,6 +376,12 @@ public:
         return contextChanged_;
     }
 
+    // 머티리얼 하나의 revision이 오르거나 엔진 기본 머티리얼·문맥이 바뀔 때마다 오른다(값이 같으면
+    // 어떤 머티리얼도 바뀌지 않았다 — 머티리얼 내용을 따라가는 쪽이 행을 다시 볼지 가린다).
+    uint64 Revision() const noexcept {
+        return revision_;
+    }
+
     void ClearChanged() noexcept;
 
 private:
@@ -435,6 +443,7 @@ private:
     Array<RenderMaterialChange> changes_;
     // RenderMaterial::shadowRevision이 받는 번호다.
     uint64 shadowRevisionCounter_ = 0;
+    uint64 revision_ = 0;
     Array<material::MaterialTextureExtent> extents_;
     material::MaterialConstantWorkspace workspace_;
     uint32 liveCount_ = 0;

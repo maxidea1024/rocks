@@ -7,9 +7,17 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <AssetDatabase/DerivedAssetBuildContext.h>
+#include <AssetDatabase/DerivedAssetDescription.h>
+#include <AssetDatabase/DerivedAssetGenerator.h>
+#include <AssetDatabase/DerivedAssetGeneratorTable.h>
+#include <AssetDatabase/DerivedAssetResolve.h>
+#include <AssetRuntime/DerivedAsset.h>
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
+#include <Material/MaterialInstanceTags.h>
 
 // 머티리얼의 부모 사슬과 인스턴스를 읽는 시험이다(Docs/Design/MaterialEditor 15.5a절).
 namespace material_hierarchy_tests_file {
@@ -103,6 +111,35 @@ struct HierarchyRig {
     AssetId second{};
     AssetId inner{};
     bool ok = false;
+};
+
+// 원본을 부모로 하는 인스턴스를 파일 없이 만드는 생성기다(지형의 layer 조합과 같은 색인 항목).
+class DerivedInstanceGenerator final : public DerivedAssetGenerator {
+public:
+    StringView Name() const noexcept override {
+        return "HierarchyTest";
+    }
+
+    uint32 Version() const noexcept override {
+        return 1;
+    }
+
+    Result<void> Describe(const DerivedAssetRecipeView& recipe,
+                          DerivedAssetDescription& out) const noexcept override {
+        out.type = ObjectTypeIdOf<MaterialInstance>();
+        PackageTag tag(out.tags.GetAllocator());
+        StringBuilder<64> parent(out.tags.GetAllocator());
+        const bool made = parent.TryAppendFormat("{}", recipe.source.value) &&
+                          tag.key.TryAssign(MaterialParentTagKey) &&
+                          tag.value.TryAssign(parent.View()) && out.tags.TryPushBack(Move(tag)) &&
+                          out.dependencies.TryPushBack(PackageDependencyEntry{
+                              recipe.source, PackageDependencyKind::Hard, TypeId{}, false});
+        return made ? Result<void>::Success() : Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    Result<void> Build(const DerivedAssetBuildContext&) const noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
 };
 
 } // namespace
@@ -234,6 +271,23 @@ TEST(MaterialHierarchy_ListsFunctionInstances) {
     REQUIRE(HierarchyRig::Holds(found.parents, {function, first}));
     CHECK(found.parents[0].type == ObjectTypeIdOf<MaterialFunction>());
     CHECK(bench.Packages().Find(first) == nullptr && bench.Packages().Find(inner) == nullptr);
+}
+
+// 파일 없이 만든 파생 인스턴스는 사용자가 만든 것이 아니라 자식으로 보이지 않는다.
+TEST(MaterialHierarchy_LeavesOutDerivedInstances) {
+    HierarchyRig rig;
+    REQUIRE(rig.ok);
+    const DerivedInstanceGenerator generator;
+    DerivedAssetGeneratorTable generators(rig.bench.env.allocator);
+    REQUIRE(generators.Add(generator));
+    AssetIndex& index = rig.bench.Session().Service().Index();
+    const DerivedAssetRecipeView recipe{generator.Name(), rig.bench.rock, "0"};
+    REQUIRE(AddDerivedAsset(index, generators, recipe));
+    const Result<AssetId> derived = DerivedAssetId(recipe);
+    REQUIRE(derived && index.FindById(derived.Value()));
+    REQUIRE(rig.Read(rig.bench.rock));
+    CHECK(HierarchyRig::Holds(rig.found.instances, {rig.first, rig.second}));
+    CHECK(rig.Derives({}));
 }
 
 // 색인에 없는 에셋이면 비었다. 앞에 담긴 것은 지운다.

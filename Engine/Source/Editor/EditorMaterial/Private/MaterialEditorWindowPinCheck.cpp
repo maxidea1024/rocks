@@ -35,10 +35,11 @@ constexpr StringView PinCheckTypesCapture = "MaterialConvertTypes.ppm";
 constexpr StringView PinCheckInnerCapture = "MaterialConvertPins.ppm";
 
 // 벡터를 나눈 노드에서 첫 성분을 둘째 출력에 옮겨 잇는다. 문서를 고쳤으면 참이다.
-template <typename Drag, typename Expect>
-bool SelfCheckInnerPins(GraphCanvas& canvas, Guid node, const Drag& drag,
+template <typename Drag, typename Draw, typename Expect>
+bool SelfCheckInnerPins(GraphCanvas& canvas, Guid node, const Drag& drag, const Draw& draw,
                         const Expect& expect) noexcept {
-    const bool isReady = !(node == Guid{}) && canvas.JumpToNode(node);
+    // 옮긴 화면을 한 번 그려야 포인터가 새 자리의 핀을 찾는다.
+    const bool isReady = !(node == Guid{}) && canvas.JumpToNode(node) && draw();
     const GraphNodeElement* element = isReady ? canvas.FindNodeElement(node) : nullptr;
     if (!expect(element != nullptr && element->Content().innerLinks.Size() == 3 &&
                     element->Content().outputs.Size() == 3,
@@ -120,6 +121,13 @@ bool MaterialEditorWindow::SelfCheckNodeControls(const PanelSelfCheckContext& co
         return added && canvas_->Selection().Count() == 1 ? *canvas_->Selection().begin() : Guid{};
     };
 
+    // 낮은 배율의 노드는 단추를 받지 않는다. 창 크기에 따라 앞 검사가 남긴 배율이 다르므로 1:1로
+    // 맞추고 끝나면 되돌린다.
+    const GraphViewTransform keptView = canvas_->View();
+    GraphViewTransform actualView = keptView;
+    actualView.SetZoomAmount(1.0f);
+    canvas_->SetView(actualView);
+
     usize edits = 0;
     const Guid sum = add(PinCheckOperator, PinCheckOperatorPlace);
     edits += sum == Guid{} ? 0 : 1;
@@ -147,14 +155,15 @@ bool MaterialEditorWindow::SelfCheckNodeControls(const PanelSelfCheckContext& co
                "the operator menu opens");
         canvas_->CloseContextMenu();
 
-        const bool hasTypes = shown(convert) != nullptr &&
+        // 좁은 창에서도 단추가 화면 안에 오게 한다.
+        const bool hasTypes = canvas_->JumpToNode(convert) && draw() && shown(convert) != nullptr &&
                               shown(convert)->Layout().addInput.isShown &&
                               shown(convert)->Layout().addOutput.isShown;
         expect(hasTypes && click(convert, shown(convert)->Layout().addOutput.box.Center()) &&
                    canvas_->ContextMenuOpen() && context.capture.Execute(PinCheckTypesCapture),
                "the convert node offers the pin types");
         canvas_->CloseContextMenu();
-        edits += SelfCheckInnerPins(*canvas_, split, drag, expect) ? 1 : 0;
+        edits += SelfCheckInnerPins(*canvas_, split, drag, draw, expect) ? 1 : 0;
         expect(context.capture.Execute(PinCheckInnerCapture), "the inner pins can be captured");
     }
 
@@ -165,6 +174,7 @@ bool MaterialEditorWindow::SelfCheckNodeControls(const PanelSelfCheckContext& co
 
     expect(undone && draw(), "the node buttons' edits can be undone");
     canvas_->ClearSelection();
+    canvas_->SetView(keptView);
     return passed;
 }
 

@@ -932,8 +932,9 @@ bool PrimitiveComponent::WantsSystemState(SystemStateKind kind) const noexcept {
 
     // override 재질을 처음 기다리는 동안은 body를 만들지 않는다(PhysicsModule 7.1.31절 PH7a2 —
     // 메시 형상처럼, 다음 우선순위 재질로 시뮬레이션하지 않는다). 값이 오면
-    // ApplyOverrideBodyMaterial이 만든다.
-    if (IsWaitingForBodyMaterial()) {
+    // ApplyOverrideBodyMaterial이 만든다. 이미 있는 body는 새 값이 올 때까지 앞 재질로 둔다 —
+    // 기다리는 동안 형상을 바꿨다고 바닥이 사라지지 않는다.
+    if (IsWaitingForBodyMaterial() && bodyHandle_.IsNull() && !IsWelded()) {
         return false;
     }
 
@@ -1496,22 +1497,45 @@ void PrimitiveComponent::PushBodyCollision() noexcept {
     }
 }
 
-void PrimitiveComponent::UpdateBodyGeometry() noexcept {
+bool PrimitiveComponent::RefreshBodyGeometry() noexcept {
+    if (!IsRegistered()) {
+        return true;
+    }
+    // 앞의 형상 바꾸기가 실패해 물리 상태만 있고 body가 없으면(weld가 풀린 부분) 다시 만든다.
+    const bool wanted = WantsSystemState(SystemStateKind::Physics);
+    const bool bodyLost = wanted && bodyHandle_.IsNull() && !IsWelded();
+    if (wanted == HasSystemState(SystemStateKind::Physics) && !bodyLost) {
+        return UpdateBodyGeometry();
+    }
+
+    // 실패는 RecreateSystemStateNow가 Warning으로 남긴다.
+    const bool changed = RecreateSystemStateNow(SystemStateKind::Physics).IsOk();
+    WeldChildrenAfterRecreate();
+    UpdateOverlaps();
+    NotifyNavigationDataChanged();
+    return changed;
+}
+
+bool PrimitiveComponent::UpdateBodyGeometry() noexcept {
     // weld면 새 형상으로 다시 합친다(7.1.23절).
     if (IsWelded()) {
         ReweldToRoot();
+        // 합치지 못하면 풀리고 자기 body를 만든다. 그것도 실패하면 충돌이 없다.
+        const bool current = IsWelded() || !bodyHandle_.IsNull();
         UpdateOverlaps();
         NotifyNavigationDataChanged();
-        return;
+        return current;
     }
 
     PhysicsScene* scene = bodyHandle_.IsNull() ? nullptr : GetWorld().GetPhysicsScene();
     BodyGeometry geometry(overlappingComponents_.GetAllocator());
+    bool current = true;
     if (scene != nullptr) {
         auto built = BuildBodyGeometry(geometry);
         Result<void> updated = built ? scene->SetBodyGeometry(bodyHandle_, geometry.View())
                                      : Result<void>::Failure(built.Error());
         if (!updated) {
+            current = false;
             LogContextScope context("World", GetWorld().Name());
             Log::Warning(
                 LogWorld,
@@ -1525,6 +1549,7 @@ void PrimitiveComponent::UpdateBodyGeometry() noexcept {
     // bUpdateOverlaps 기본 참 — 7.1.11절).
     UpdateOverlaps();
     NotifyNavigationDataChanged();
+    return current;
 }
 
 bool PrimitiveComponent::IsNavigationRelevant() const noexcept {

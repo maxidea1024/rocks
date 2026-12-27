@@ -56,13 +56,12 @@ Result<usize> AddNamedGroup(StringView path, usize root,
 
     usize parent = root;
     while (!path.IsEmpty()) {
-        const Optional<usize> separator = path.Find(GroupSeparator);
-        const StringView part = path.SliceBytes(0, separator.ValueOr(path.ByteCount())).TrimAscii();
-        path =
-            separator
-                ? path.SliceBytes(separator.Value() + GroupSeparator.ByteCount(),
-                                  path.ByteCount() - separator.Value() - GroupSeparator.ByteCount())
-                : StringView();
+        const usize separator = path.Find(GroupSeparator);
+        const bool isLast = separator == StringView::NotFound;
+        const StringView part =
+            path.SliceBytes(0, isLast ? path.ByteCount() : separator).TrimAscii();
+        const usize next = isLast ? path.ByteCount() : separator + GroupSeparator.ByteCount();
+        path = path.SliceBytes(next, path.ByteCount() - next);
         if (part.IsEmpty()) {
             continue;
         }

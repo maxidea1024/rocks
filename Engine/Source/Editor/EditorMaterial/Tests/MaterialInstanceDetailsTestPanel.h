@@ -87,7 +87,8 @@ struct InspectorPanel {
         editor::AssetDetailsContent content;
         content.element = SharedPtr<ui::Element>(shown);
         content.release = Delegate<void()>::CreateLambda([this]() noexcept {
-            shown->ForgetDocument();
+            // 문서는 아직 살아 있다. 구독까지 푼다.
+            CHECK(shown->SetTargets({}));
             shown.Reset();
         });
         content.retarget = Delegate<Result<void>(const editor::AssetDetailsTargets&)>::CreateLambda(
@@ -142,20 +143,35 @@ struct InspectorPanel {
 
     // parent 바로 아래의 이름이 차례로 names인가다.
     bool Lists(uint64 parent, std::initializer_list<StringView> names) noexcept {
-        if (CountOf(parent) != names.size()) {
-            return false;
-        }
-
+        bool isSame = CountOf(parent) == names.size();
         uint32 index = 0;
         for (const StringView name : names) {
             ui::PropertyGridItem item;
-            if (!Source().Describe(KeyAt(parent, index++), item) ||
-                !Shows(item.displayName, name)) {
-                return false;
-            }
+            isSame = isSame && Source().Describe(KeyAt(parent, index++), item) &&
+                     Shows(item.displayName, name);
         }
 
-        return true;
+        if (!isSame) {
+            PrintNames(parent);
+        }
+
+        return isSame;
+    }
+
+    // 어긋난 목록의 실제 이름을 찍는다.
+    void PrintNames(uint64 parent) noexcept {
+        for (uint32 index = 0; index < CountOf(parent); ++index) {
+            ui::PropertyGridItem item;
+            if (!Source().Describe(KeyAt(parent, index), item)) {
+                continue;
+            }
+
+            if (auto text = ResolveText(item.displayName.text, TextContextSnapshot::Source())) {
+                const StringView name = text.Value().value.View();
+                printf("  row %u: '%.*s'\n", index, static_cast<int>(name.ByteCount()),
+                       name.Data());
+            }
+        }
     }
 
     // 이름을 따라간 줄의 전체 폭 내용에서 number번째 T다. 만든 내용은 panel이 쥔다.

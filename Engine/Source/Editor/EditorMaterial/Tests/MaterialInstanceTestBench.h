@@ -6,6 +6,7 @@
 #include "../Private/Instances/MaterialInstanceEditing.h"
 #include "../Private/MaterialEditorCreate.h"
 #include "AppliedAssetReaderFake.h"
+#include "EditorMaterialTestTypes.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -18,7 +19,6 @@
 #include <EditorBackend/AssetEditing/AssetEditing.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
-#include <EditorMaterial/EditorMaterial.module.generated.h>
 #include <EditorMaterial/MaterialInstanceObject.generated.h>
 #include <EditorMaterial/MaterialInstanceObject.h>
 #include <EditorMaterial/MaterialParameterObject.generated.h>
@@ -108,8 +108,8 @@ struct MaterialInstanceBench {
         Allocator& allocator = env.allocator;
         if (!env.Ready() || !project.ready || !project.files.Ready() || !project.Rebuild() ||
             !root.made || !RegisterMaterialTypes(env.modules) ||
-            !generated::EditorMaterial::RegisterModuleTypes(env.modules) || !catalog.Initialize() ||
-            !RegisterMaterialAssetHooks(hooks, registrations)) {
+            !editor_material_types_test::RegisterEditorMaterialTypes(env.modules) ||
+            !catalog.Initialize() || !RegisterMaterialAssetHooks(hooks, registrations)) {
             return false;
         }
 

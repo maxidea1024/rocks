@@ -7,6 +7,7 @@
 #include <Plume/PlumeDataPort.generated.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeModule.h>
+#include <Plume/PlumePortClassFlags.h>
 #include <Plume/PlumePortLimits.h>
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumePortRoles.h>
@@ -85,6 +86,8 @@ bool Rejected(PortScene& scene, PlumeCompilerTestLogs& logs, const PlumePortClas
 
 constexpr float TwoFloats[] = {1.0f, 2.0f};
 constexpr int32 BoolTwo[] = {2};
+// VM 참 표현(모든 비트)은 저장 값이 아니다 — 서술 기본값은 0·1이다(9.7.2절, PU8f1 회귀).
+constexpr int32 BoolVmTrue[] = {-1};
 constexpr int32 EnumUnknown[] = {99};
 constexpr float OneFloat[] = {1.0f};
 
@@ -312,8 +315,9 @@ TEST(Plume_PortRegistryRejects) {
                        "value does not match the argument type;"));
     }
 
-    {
-        const PlumePortArgument inputs[] = {{"flag", "bool", {}, {}, BoolTwo}};
+    for (const Span<const int32> badBool :
+         {Span<const int32>(BoolTwo), Span<const int32>(BoolVmTrue)}) {
+        const PlumePortArgument inputs[] = {{"flag", "bool", {}, {}, badBool}};
         DescCopy copy;
         copy.functions[3].inputs = inputs;
         CHECK(Rejected(scene, logs, copy.desc,
@@ -385,6 +389,24 @@ TEST(Plume_PortRegistryRejects) {
               1);
     }
 
+    // 모르는 class flag bit는 서술 오류다(PU8f3 9.14.4절 — 아는 bit는 둘).
+    {
+        constexpr uint8 UnknownClassFlag = 1u << 3;
+        DescCopy copy;
+        copy.desc.classFlags = static_cast<PlumePortClassFlags>(UnknownClassFlag);
+        CHECK(Rejected(scene, logs, copy.desc,
+                       "Port=PlumeFixturePort;Function=;Argument=;Problem=the class flags are "
+                       "unknown;"));
+    }
+
+    // class flag만 다른 서술도 다른 서술이다(PU8f3).
+    {
+        PlumePortClassDesc flagged = PlumeFixturePortDesc();
+        flagged.classFlags = PlumePortClassFlags::NoUserParameter;
+        auto registered = PlumePortRegistry::Register(scene.types, flagged);
+        CHECK((!registered && registered.Error() == ErrorCode::AlreadyExists));
+    }
+
     // 인스턴스 칸만 다른 서술도 다른 서술이다(PU8d1).
     {
         constexpr uint32 OtherDataSize = 16;
@@ -409,7 +431,8 @@ TEST(Plume_PortRegistryRejects) {
                                       .targets = PlumePortTargets::Cpu,
                                       .upgrade = nullptr,
                                       .instanceDataSize = 0,
-                                      .runtime = PlumePortRuntimeFlags::None};
+                                      .runtime = PlumePortRuntimeFlags::None,
+                                      .classFlags = PlumePortClassFlags::None};
         auto registered = PlumePortRegistry::Register(scene.types, desc);
         CHECK((!registered && registered.Error() == ErrorCode::AlreadyExists));
         CHECK(logs.CountWith(LogLevel::Error, NameUsedTemplate, "Port=PlumeFixtureClashPort;") >=
@@ -485,7 +508,8 @@ TEST(Plume_PortRegistryConcurrentFind) {
                                          .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
                                          .upgrade = nullptr,
                                          .instanceDataSize = 0,
-                                         .runtime = PlumePortRuntimeFlags::None};
+                                         .runtime = PlumePortRuntimeFlags::None,
+                                         .classFlags = PlumePortClassFlags::None};
     auto registered = PlumePortRegistry::Register(scene.types, desc);
     shared.registered.Signal();
     CHECK(worker.Join() == platform::ThreadStatus::Success);

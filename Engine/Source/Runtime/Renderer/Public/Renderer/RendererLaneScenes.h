@@ -145,8 +145,33 @@ public:
         renderer_.SetPostChainSettings(settings);
     }
 
+    // 볼륨 구름 설정을 준다(44.5f절 VC6h2 — 호스트가 게임 lane에서
+    // VolumetricCloudSettingsFromCVars()로 만들어 lane packet에 싣고 Record 전에 이것을 부른다).
+    void SetVolumetricCloudSettings(const VolumetricCloudSettings& settings) noexcept {
+        renderer_.SetVolumetricCloudSettings(settings);
+    }
+
     const Renderer& GetRenderer() const noexcept {
         return renderer_;
+    }
+
+    // 외부 업스케일러마다 이 장치에서 쓸 수 있는가다(Renderer 50.5절). Open이 채운다. 렌더 lane
+    // 전용이다: 게임 lane에 보일 호스트는 Open 뒤에 값을 옮겨 둔다.
+    //
+    // 사용 예:
+    //   const bool dlss = scenes.UpscalerAvailability()
+    //                         .methods[static_cast<usize>(TemporalUpscalerMethod::Dlss)].supported;
+    const TemporalUpscalerAvailability& UpscalerAvailability() const noexcept {
+        return gpu_.TemporalUpscalerAvailabilityInfo();
+    }
+
+    // device에서 쓸 수 있는 간접광 방식이다(Open 뒤, 렌더 lane 전용).
+    //
+    // 사용 예:
+    //   const IndirectLightingCaps caps = scenes.IndirectLightingSupport(device);
+    //   const bool radia = caps.radiaDevice && caps.meshDistanceFields;
+    IndirectLightingCaps IndirectLightingSupport(const graphics::Device& device) const noexcept {
+        return gpu_.IndirectLightingCapsFor(device);
     }
 
     // 마지막으로 그린 장면의 지형 그리기 기록이다(시험·진단 —

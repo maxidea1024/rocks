@@ -20,6 +20,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -52,10 +53,18 @@
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <World/Actor.generated.h>
 #include <World/Debug/DebugDraw.h>
+#include <World/Environment/SkyAtmosphere.generated.h>
+#include <World/Environment/SkyAtmosphere.h>
+#include <World/Lights/DirectionalLight.generated.h>
+#include <World/Lights/DirectionalLight.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
+#include <WorldIntegration/Actors/StaticMeshActor.generated.h>
+#include <WorldIntegration/Actors/StaticMeshActor.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace rocks::editor {
@@ -87,6 +96,15 @@ constexpr StringView TryoutViewFileName = "TryoutGameView.ppm";
 // 게임 화면의 로드를 기다리는 상한(초)이다(판정은 상태로 하고 이 시간은 끝나지 않을 때의 실패
 // 판정만이다).
 constexpr double TryoutViewReadySeconds = 300.0;
+// 그릴 것도 기다릴 것도 없는 프레임이 이만큼 이어지면 장면이 빈 것이다.
+constexpr uint32 TryoutViewEmptyFrames = 60;
+// 게임 화면 검사의 장면이다: 하늘과 해 아래의 바닥, 카메라 앞의 상자. 플레이어는 원점에서 +X를
+// 본다.
+constexpr Vec3d TryoutSceneFloorLocation{0.0, 0.0, -150.0};
+constexpr Vec3d TryoutSceneFloorScale{100.0, 100.0, 1.0};
+constexpr Vec3d TryoutSceneBoxLocation{500.0, 0.0, -100.0};
+constexpr double TryoutSceneSunPitch = -40.0;
+constexpr double TryoutSceneSunYaw = 30.0;
 // 로드가 끝난 뒤 노출과 잔상이 자리 잡을 때까지 더 그릴 프레임 수다.
 constexpr uint32 TryoutViewSettleFrames = 90;
 constexpr usize TryoutViewPixelBytes = 4;
@@ -110,7 +128,8 @@ constexpr StringView TryoutPlayerFileNames[] = {"TryoutPlayer0.ppm", "TryoutPlay
                                                 "TryoutPlayer2.ppm"};
 // 안내 글이 다 나타났다고 보는 진하기와 기다릴 시간이다. 나타났다 사라지는 6.5초를 넘는다.
 constexpr float TryoutMouseHintShownAlpha = 0.9f;
-constexpr uint64 TryoutMouseHintNanoseconds = 10'000'000'000;
+// 실패로 보는 상한이다. 바쁜 컴퓨터는 한 프레임에 몇 초가 걸린다.
+constexpr uint64 TryoutMouseHintNanoseconds = 120'000'000'000;
 // 닫기를 청한 새 창이 세션을 끝낼 때까지 기다릴 시간이다.
 constexpr uint64 TryoutCloseNanoseconds = 30'000'000'000;
 // 게임이 화면 왼쪽 위에 놓는 상자의 자리와 크기(UI 단위), 그 색이다.
@@ -525,11 +544,12 @@ World* TryoutGameWorld(ShellTryout& tryout) noexcept {
 }
 
 // player의 게임 화면이 장면의 메시를 모두 그리고 로드가 남지 않을 때까지 셸 프레임을 돈다. 세션이
-// 끝나거나 상한을 넘으면 거짓이다.
+// 끝나거나 상한을 넘거나 장면이 비어 있으면 거짓이다.
 bool StepUntilTryoutViewReady(ui::UiWindowSet& windows, TryoutPlayer& player,
                               const ShellSceneRendering& scenes) noexcept {
     const uint64 frequency = platform::MonotonicTickFrequency();
     const uint64 start = platform::MonotonicTicks();
+    uint32 emptyFrames = 0;
     while (static_cast<double>(platform::MonotonicTicks() - start) <
            TryoutViewReadySeconds * static_cast<double>(frequency)) {
         if (!StepTryoutFrame(windows)) {
@@ -549,10 +569,20 @@ bool StepUntilTryoutViewReady(ui::UiWindowSet& windows, TryoutPlayer& player,
 
         // 메시가 렌더러에 가지 못하면(렌더 캐시가 잡지 못함) 기다리는 프리미티브가 남는다.
         const auto* drawn = world->GetSubsystem<RenderSceneSubsystem>();
-        if (screen->View()->HasImage() && !loader->HasPendingAssets() &&
-            !scenes.IsContentLoading() && drawn != nullptr && drawn->PendingPrimitives() == 0 &&
-            drawn->LivePrimitives() > 0) {
+        if (drawn == nullptr) {
+            return false;
+        }
+
+        const bool settled = screen->View()->HasImage() && !loader->HasPendingAssets() &&
+                             !scenes.IsContentLoading() && drawn->PendingPrimitives() == 0;
+        if (settled && drawn->LivePrimitives() > 0) {
             return true;
+        }
+
+        emptyFrames = settled ? emptyFrames + 1 : 0;
+        if (emptyFrames >= TryoutViewEmptyFrames) {
+            Log::Error(LogEditorFramework, "The Tryout level has no meshes to draw");
+            return false;
         }
     }
 
@@ -575,6 +605,64 @@ bool IsMostlyLit(const Array<uint8>& rgba) noexcept {
     }
 
     return !rgba.IsEmpty() && lit * TryoutViewPixelBytes * 2 >= rgba.Size();
+}
+
+// 편집 레벨에 놓는 게임 화면 검사의 장면이다. 다 놓지 못했으면 놓은 것만 있다.
+struct TryoutScene {
+    ObjectHandle floor{};
+    ObjectHandle box{};
+    ObjectHandle sun{};
+    ObjectHandle sky{};
+};
+
+ObjectHandle PlaceTryoutMesh(Allocator& allocator, World& world, AssetId shape, const Vec3d& at,
+                             const Vec3d& scale) noexcept {
+    auto placed = world.SpawnActor<StaticMeshActor>(
+        SpawnParams::At(Transform(Quatd(), at, scale), world.MainLevel()));
+    if (!placed) {
+        return {};
+    }
+
+    const auto part =
+        world.With<StaticMeshActor>(placed.Value(), [](StaticMeshActor& actor) noexcept {
+            return actor.StaticMeshComponentHandle();
+        });
+    const auto shown = part ? world.With<StaticMeshComponent>(
+                                  part.Value(),
+                                  [&allocator, shape](StaticMeshComponent& component) noexcept {
+                                      SoftObjectRef<StaticMesh> mesh(allocator);
+                                      return mesh.TryAssign(shape, "").IsOk() &&
+                                             component.SetStaticMesh(mesh).IsOk();
+                                  })
+                            : Result<bool>::Failure(part.Error());
+    return shown && shown.Value() ? placed.Value() : ObjectHandle{};
+}
+
+bool PlaceTryoutScene(Allocator& allocator, World& world, AssetId box,
+                      TryoutScene& scene) noexcept {
+    const ObjectHandle level = world.MainLevel();
+    const Quatd toward =
+        Rotator<double>(TryoutSceneSunPitch, TryoutSceneSunYaw, 0.0).ToQuaternion();
+    auto sun = world.SpawnActor<DirectionalLight>(
+        SpawnParams::At(Transform(toward, Vec3d(), Vec3d::One()), level));
+    auto sky = world.SpawnActor<SkyAtmosphere>(SpawnParams::At(Transform(), level));
+    scene.sun = sun ? sun.Value() : ObjectHandle{};
+    scene.sky = sky ? sky.Value() : ObjectHandle{};
+    scene.floor =
+        PlaceTryoutMesh(allocator, world, box, TryoutSceneFloorLocation, TryoutSceneFloorScale);
+    scene.box = PlaceTryoutMesh(allocator, world, box, TryoutSceneBoxLocation, Vec3d::One());
+    return sun && sky && !scene.floor.IsNull() && !scene.box.IsNull() && world.Settle();
+}
+
+// 뒤의 검사가 처음의 빈 레벨을 보게 한다.
+bool RemoveTryoutScene(World& world, const TryoutScene& scene) noexcept {
+    bool removed = true;
+    const ObjectHandle actors[] = {scene.floor, scene.box, scene.sun, scene.sky};
+    for (const ObjectHandle actor : actors) {
+        removed = (actor.IsNull() || world.DestroyActor(actor)) && removed;
+    }
+
+    return world.Settle() && removed;
 }
 
 // 창 캡처에서 게임 화면의 position(게임 UI 좌표)에 있는 픽셀이다. 캡처 밖이면 비어 있다.
@@ -1252,8 +1340,8 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
 }
 
 bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
-                           ShellTryout& tryout, ShellSceneRendering& scenes,
-                           const Delegate<bool()>& checkEjected) noexcept {
+                           ShellTryout& tryout, ShellSceneRendering& scenes, World& level,
+                           AssetId box, const Delegate<bool()>& checkEjected) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
         if (!condition) {
@@ -1263,6 +1351,13 @@ bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::U
 
         return condition;
     };
+
+    TryoutScene scene;
+    if (!expect(!box.IsNull() && PlaceTryoutScene(allocator, level, box, scene),
+                "the scene of the Tryout game view is placed")) {
+        (void)RemoveTryoutScene(level, scene);
+        return false;
+    }
 
     const bool drawn = StepTryoutFrames(windows);
     ui::UiTextureId target{};
@@ -1318,6 +1413,7 @@ bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::U
     CheckTryoutSimulate(allocator, windows, primary, tryout, scenes, checkEjected, expect);
     CheckTryoutNewWindow(allocator, windows, primary, tryout, scenes, expect);
     CheckTryoutPlayers(allocator, windows, tryout, scenes, expect);
+    expect(RemoveTryoutScene(level, scene), "the scene of the Tryout game view is removed");
     tryout.SetFixedFrameDelta(0.0);
     return passed;
 }

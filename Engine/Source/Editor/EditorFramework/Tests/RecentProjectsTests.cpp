@@ -1,5 +1,6 @@
 #include "../Private/Projects/RecentProjects.h"
 
+#include <Base/Compiler.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/Containers/Array.h>
 #include <Core/FileRead.h>

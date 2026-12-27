@@ -5,6 +5,7 @@
 #include "../Private/Instances/MaterialInstanceAssets.h"
 #include "../Private/Instances/MaterialInstanceCreation.h"
 #include "../Private/Instances/MaterialInstancePreview.h"
+#include "EditorMaterialTestTypes.h"
 
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <Base/Compiler.h>
@@ -13,7 +14,6 @@
 #include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
-#include <EditorMaterial/EditorMaterial.module.generated.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialAssetHooks.h>
@@ -56,7 +56,7 @@ struct InstanceAssetBench {
 
     bool Make() noexcept {
         if (!env.Ready() || !RegisterMaterialTypes(env.modules) ||
-            !generated::EditorMaterial::RegisterModuleTypes(env.modules) ||
+            !editor_material_types_test::RegisterEditorMaterialTypes(env.modules) ||
             !RegisterMaterialAssetHooks(scene.hooks, registrations) || !MakeSources(env, sources) ||
             !scene.Prepare(env, nullptr) ||
             !WriteContentFile(env.allocator, scene.engine, "Shapes/M_Engine.rasset",

@@ -346,6 +346,10 @@
     "Gallery.Timeline.Height": {
       "source": "Height"
     },
+    "Gallery.Timeline.SectionIcon": {
+      "source": "This section loops",
+      "note": "Tooltip of the icon on a timeline section in the UI gallery."
+    },
     "Gallery.Widgets.NameInUse": {
       "source": "Name is already in use"
     },

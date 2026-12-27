@@ -286,7 +286,7 @@ Result<void> ReplaceLodSource(SkeletalMesh& mesh, const MeshLodImportContext& co
     }
 
     Array<MeshSectionInfoEntry> sections(allocator);
-    if (auto built = mesh_import::RebuildLodSections(mesh.sectionInfo.View(), lod,
+    if (auto built = mesh_import::RebuildLodSections(mesh.sectionInfo.View(), lod, lod,
                                                      previousOf.View(), slots.View(), sections);
         !built) {
         return built;

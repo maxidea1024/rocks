@@ -10,6 +10,8 @@
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumePortSourceKind.h>
+#include <Plume/PlumeSimTarget.h>
+#include <Plume/PlumeTypeRegistry.h>
 #include <PlumeCompiler/PlumeCompiledSystemWriter.h>
 #include <TestSupport/Test.h>
 
@@ -290,6 +292,45 @@ bool SourceSameTable(const PlumeCompiledSystemData& data,
     }
 
     return true;
+}
+
+// 렌더러 정보 포트 이름이다(9.14.1절).
+constexpr StringView SourceSpriteInfoType = "SpriteRendererInfoPort";
+constexpr StringView SourceMeshInfoType = "MeshRendererInfoPort";
+// ParticleRead 포트도 NoUserParameter다(9.16.1절 PU8f5 — PlumeParticleRead_UserRejected).
+constexpr StringView SourceParticleReadType = "ParticleReadPort";
+constexpr StringView SourceSpriteMemberPin = "SpriteRendererInfo";
+constexpr StringView SourceMeshMemberPin = "MeshRendererInfo";
+
+PlumeTypeId SourceTypeOf(StringView name) noexcept {
+    auto type = PlumeTypeRegistry::Find(name);
+    Need(static_cast<bool>(type), "port source renderer info type is missing");
+    return type.Value();
+}
+
+// graph 사슬 front에 from(pin) → 렌더러 정보 함수 function(Sprite IsValid → bool, Mesh
+// GetNumMeshes → int) → set{target}을 더한다.
+void SourceInfoInto(ScriptDoc& graph, SourceFront& front, Guid from, StringView pin, bool sprite,
+                    StringView target) noexcept {
+    const Guid call =
+        PortCall(graph, SourceTypeOf(sprite ? SourceSpriteInfoType : SourceMeshInfoType),
+                 sprite ? "IsValid" : "GetNumMeshes");
+    const Guid set = graph.MapSet({{target, sprite ? "bool" : "int"}});
+    graph.Connect(from, pin, call, sprite ? SourceSpriteMemberPin : SourceMeshMemberPin);
+    graph.Connect(call, sprite ? "IsValid" : "OutNumMeshes", set, target);
+    graph.Connect(front.node, front.pin, set, "Source");
+    front = SourceFront{set, "Dest"};
+}
+
+// 입자 갱신 사슬에 get{name: 렌더러 정보 타입} → 함수 → set{target}을 더한다. Compile이 입자 갱신
+// 사슬을 잇도록 입자 float 이름 하나를 쓴 것으로 센다.
+void SourceInfoParticleRead(SourceScene& scene, StringView name, bool sprite,
+                            StringView target) noexcept {
+    (void)scene.NextParticleFloat();
+    const Guid get =
+        scene.emitter.doc.MapGet({{name, sprite ? SourceSpriteInfoType : SourceMeshInfoType}});
+    scene.emitter.doc.Connect(scene.emitter.map, "Output", get, "Source");
+    SourceInfoInto(scene.emitter.doc, scene.particleUpdate, get, name, sprite, target);
 }
 
 // 활성 이미터 Fire(slot 0)의 EmitterRef다. 시스템 단계 그래프에는 활성 이미터마다 EmitterRef가
@@ -704,6 +745,110 @@ TEST(PlumeCompiler_PortSourcesInterpolated) {
         REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)));
         CHECK(SourceSameTable(data, compiled));
     }
+}
+
+TEST(PlumeCompiler_PortNamespaceFlags) {
+    // PU8f3 이름공간 제한(9.14.4절 — PUD298): 렌더러 정보 포트의 User 선언은 읽지 않아도
+    // PortUserParameterNotAllowed(자리 시스템 생성)이고, Sprite 값의 System. 쓰기·시스템과 입자의
+    // System. 읽기는 PortNamespaceNotAllowed 하나다(막힌 이름은 뒤 포트 메시지가 없다).
+    // ParticleRead(PU8f5)의 User 선언도 같다.
+    PortScriptEnv env;
+    const PlumeTypeId sprite = SourceTypeOf(SourceSpriteInfoType);
+    const PlumeTypeId mesh = SourceTypeOf(SourceMeshInfoType);
+    const PlumeTypeId read = SourceTypeOf(SourceParticleReadType);
+    for (const PlumeTypeId type : {mesh, sprite, read}) {
+        SourceScene scene(env);
+        const PlumeUserParameterDecl users[] = {{env.Intern("User.Info"), type}};
+        const PlumeCompiledSystem compiled = scene.Compile(users);
+        CHECK(!compiled.succeeded);
+        CHECK(SystemOnly(compiled, PlumeCompileMessageCode::PortUserParameterNotAllowed,
+                         "User.Info"));
+        CHECK(SourceMessageAt(compiled, PlumeCompileMessageCode::PortUserParameterNotAllowed,
+                              PlumeScriptRole::SystemSpawn));
+    }
+
+    // Sprite System. 쓰기와 입자 읽기: 쓰기 자리(시스템 생성)의 메시지 하나.
+    {
+        SourceScene scene(env);
+        scene.WritePort(true, "System.S", PortInput(scene.doc, "SP", SourceSpriteInfoType),
+                        SourceSpriteInfoType);
+        SourceInfoParticleRead(scene, "System.S", true, "Particles.Valid");
+        const PlumeCompiledSystem compiled = scene.Compile();
+        CHECK(!compiled.succeeded);
+        CHECK(SystemOnly(compiled, PlumeCompileMessageCode::PortNamespaceNotAllowed, "System.S"));
+        CHECK(SourceMessageAt(compiled, PlumeCompileMessageCode::PortNamespaceNotAllowed,
+                              PlumeScriptRole::SystemSpawn));
+    }
+
+    // 쓰는 곳 없이 입자가 읽기만 해도 하나다(PortParameterUnwritten 없음 — 자리는 읽은 입자 갱신).
+    {
+        SourceScene scene(env);
+        SourceInfoParticleRead(scene, "System.S", true, "Particles.Valid");
+        const PlumeCompiledSystem compiled = scene.Compile();
+        CHECK(!compiled.succeeded);
+        CHECK(SystemOnly(compiled, PlumeCompileMessageCode::PortNamespaceNotAllowed, "System.S"));
+        CHECK(SourceMessageAt(compiled, PlumeCompileMessageCode::PortNamespaceNotAllowed,
+                              PlumeScriptRole::ParticleUpdate));
+    }
+
+    // 시스템 스크립트가 쓰는 곳 없이 읽기만 해도 하나다(자리는 읽은 시스템 갱신).
+    {
+        SourceScene scene(env);
+        const Guid get = scene.doc.MapGet({{"System.S", SourceSpriteInfoType}});
+        scene.doc.Connect(scene.updateMap, "Output", get, "Source");
+        SourceInfoInto(scene.doc, scene.updateFront, get, "System.S", true, "System.Valid");
+        const PlumeCompiledSystem compiled = scene.Compile();
+        CHECK(!compiled.succeeded);
+        CHECK(SystemOnly(compiled, PlumeCompileMessageCode::PortNamespaceNotAllowed, "System.S"));
+        CHECK(SourceMessageAt(compiled, PlumeCompileMessageCode::PortNamespaceNotAllowed,
+                              PlumeScriptRole::SystemUpdate));
+    }
+
+    // 된다: Mesh System. 쓰기·읽기, Sprite Emitter. 쓰기·읽기, Sprite 모듈 입력(포트 Input).
+    {
+        SourceScene scene(env);
+        scene.WritePort(true, "System.M", PortInput(scene.doc, "MP", SourceMeshInfoType),
+                        SourceMeshInfoType);
+        SourceInfoParticleRead(scene, "System.M", false, "Particles.Count");
+        const Guid emitterPort = PortInput(scene.emitter.doc, "EP", SourceSpriteInfoType);
+        const Guid emitterSet = scene.emitter.doc.MapSet({{"Emitter.S", SourceSpriteInfoType}});
+        scene.emitter.doc.Connect(emitterPort, "Output", emitterSet, "Emitter.S");
+        scene.Append(scene.emitter.doc, scene.emitterUpdate, emitterSet);
+        SourceInfoParticleRead(scene, "Emitter.S", true, "Particles.Valid");
+        const Guid modulePort = PortInput(scene.emitter.doc, "Module", SourceSpriteInfoType);
+        SourceInfoInto(scene.emitter.doc, scene.particleUpdate, modulePort, "Output", true,
+                       "Particles.ModuleValid");
+        const PlumeCompiledSystem compiled = scene.Compile();
+        if (!compiled.succeeded) {
+            PrintCompileMessages(compiled.messages);
+        }
+
+        CHECK(compiled.succeeded);
+        CHECK(compiled.portSources.Size() == 3);
+    }
+}
+
+TEST(PlumeCompiler_RendererInfoGpuTarget) {
+    // 렌더러 정보 함수는 CPU만이다(9.14.2절): GPU 이미터의 호출은 대상 오류다. GPU 스크립트
+    // 컴파일은 PU9 전이라 지금은 요청 단계의 UnsupportedTarget 하나가 먼저 나와 포트 검사에 닿지
+    // 않는다(포트 대상 오류 PortFunctionTargetUnsupported는 PU9 시험 — 9.14.11절, 함수 대상 규칙은
+    // PlumeScriptPortCallTests의 GpuOnly, CPU만 등록은 PlumeRendererInfoPort 단위 시험).
+    PortScriptEnv env;
+    ScriptDoc doc(env);
+    const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+    const Guid port = PortInput(doc, "Port", SourceMeshInfoType);
+    const Guid call = PortCall(doc, SourceTypeOf(SourceMeshInfoType), "GetNumMeshes");
+    const Guid set = doc.MapSet({{"Particles.Count", "int"}});
+    const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+    doc.Connect(map, "Output", set, "Source");
+    doc.Connect(port, "Output", call, SourceMeshMemberPin);
+    doc.Connect(call, "OutNumMeshes", set, "Particles.Count");
+    doc.Connect(set, "Dest", output, "Source");
+    const PlumeScriptAttribute attributes[] = {{env.Intern("Particles.Count"), PlumeTypes::Int}};
+    CHECK(OnlyMessage(
+        doc.Compile(output, PlumeScriptRole::ParticleUpdate, attributes, {}, PlumeSimTarget::Gpu),
+        PlumeCompileMessageCode::UnsupportedTarget, ""));
+    CHECK(doc.Compile(output, PlumeScriptRole::ParticleUpdate, attributes).succeeded);
 }
 
 } // namespace rocks::plume_port_source_test

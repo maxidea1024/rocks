@@ -62,6 +62,10 @@ struct PlumeSystemCompileEmitter {
     Span<const PlumeSystemCompileEventHandler> eventHandlers;
     // 포트가 읽는 다른 이미터 자리 id다(이미터 버전 emitterDependencies — 실행 순서 계산에만 쓴다).
     Span<const Guid> emitterDependencies;
+    // 참이면 이 이미터의 속성을 포트가 읽는다(ParticleRead 등 — 쿠킹이 판정, Docs/Design/Plume/
+    // 09-DataPorts/09.16-Pu8f5ParticleRead.ko.md 9.16.6절). trimAttributes이고
+    // ignoreParticleReadsForTrim이 거짓이면 다듬지 않는다.
+    bool attributesReadByPorts = false;
 };
 
 } // namespace rocks

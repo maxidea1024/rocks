@@ -40,6 +40,7 @@
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavigationWorldSubsystem.h>
+#include <Navigation/Testing/NavTestSubsystem.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <World/Actor.generated.h>
@@ -57,6 +58,7 @@
 #include <World/WorldCreationPermit.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <string.h>
 
 namespace rocks::test::nav_level_attach_fixture {
@@ -179,6 +181,10 @@ struct DebugDrawWorld {
     bool lines = true;
     // 거짓이면 World에 DebugTextSubsystem이 없다.
     bool texts = true;
+    // 참이면 시험용 Actor를 돌리는 NavTestSubsystem도 둔다.
+    bool navTests = false;
+    // 참이면 에디터의 선택을 쥐는 RenderSceneSubsystem도 둔다.
+    bool selection = false;
     // 거짓이면 World에 설정 문맥이 없다.
     bool configured = true;
     // tile job을 도는 worker다. fixture보다 오래 산다.
@@ -215,6 +221,14 @@ struct AttachFixture {
 
         if (options.texts) {
             subsystemTypes[count++] = DebugTextSubsystem::Type();
+        }
+
+        if (options.navTests) {
+            subsystemTypes[count++] = NavTestSubsystem::Type();
+        }
+
+        if (options.selection) {
+            subsystemTypes[count++] = RenderSceneSubsystem::Type();
         }
 
         CreateWorld(Span<const WorldSubsystemType>(subsystemTypes, count), options.kind,
@@ -501,7 +515,7 @@ struct AttachFixture {
     ObjectHandle source;
     Array<uint8> mainGraph{NavigationAllocator()};
     rocks::test::config::ConfigFixture settings;
-    WorldSubsystemType subsystemTypes[3];
+    WorldSubsystemType subsystemTypes[5];
     UniquePtr<World> world;
 };
 

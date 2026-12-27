@@ -14,7 +14,7 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 | MX9b | viewport의 본·소켓 그리기와 클릭으로 고르기, 본 표시 메뉴, F로 맞추기 | MX9a, MX8e의 도구 |
 | MX9c1 | 소켓 편집: 더하기·이름 바꾸기·지우기·복사와 붙여넣기·부모 바꾸기·메시 소켓 만들기와 스켈레톤으로 올리기(17.7절) | MX9b |
 | MX9c2 | 고른 소켓의 Details 탭과 gizmo(17.8절) | MX9c1, MX8f의 gizmo |
-| MX9d | 본 자세 미리보기: Details의 본 변환 값, gizmo로 돌리기·옮기기, Reset Bone Transforms | MX9c, 요청 MXR19(17.6절) |
+| MX9d | 본 자세 미리보기: Details의 본 변환 값, gizmo로 돌리기·옮기기, Reset Bone Transforms(17.13절) | MX9c, 요청 MXR19(17.6절) |
 | MX9e1 | 가상 본 더하기·이름 바꾸기·지우기(17.9절) | MX9c1 |
 | MX9e2 | Translation Retargeting 열과 메뉴(17.9절) | MX9e1 |
 | MX9e3 | Blend Profile 열과 메뉴(17.9절) | MX9e2, 스켈레톤의 `blendProfiles`(AnimationComposition ACM11a) |
@@ -125,7 +125,7 @@ UE 근거는 `Runtime/Engine/Private/SkeletalDebugRendering.cpp`, `PE/AnimationE
 
 ## 17.6 요청
 
-- **MXR19 미리보기 자세 덮어쓰기**(MX9d, 컴포넌트 세션): 미리보기 컴포넌트가 본 이름마다 local 변환을 덮어쓴 자세를 쓰게 한다. UE `UAnimPreviewInstance::ModifyBone`에 해당한다. 편집기 전용이고 저장하지 않는다. 덮어쓴 자세로 천과 물리도 움직여야 하므로 `PoseableMeshComponent`로 바꿔 쓰지 않는다.
+- **MXR19 미리보기 자세 덮어쓰기**(MX9d, 컴포넌트 세션): 미리보기 컴포넌트가 본 이름마다 local 변환을 덮어쓴 자세를 쓰게 한다. UE `UAnimPreviewInstance::ModifyBone`에 해당한다. 편집기 전용이고 저장하지 않는다. 덮어쓴 자세로 천과 물리도 움직여야 하므로 `PoseableMeshComponent`로 바꿔 쓰지 않는다. 받았다(EngineRuntime 38.16절).
 - viewport 화면 글: 렌더 쪽 `ViewportTextBox`(Strata)가 오면 본 이름도 그것으로 쓴다.
 
 ## 17.7 MX9c1 — 소켓 편집
@@ -177,7 +177,7 @@ UE 근거는 `SK/EditableSkeleton.cpp` 43–133·278–900행, `SK/SSkeletonTree
 
 UE 근거는 `PE/SkeletalMeshSocketDetails.cpp`, `PE/SkeletonSelectionEditMode.cpp` 89–400·537–690행이다.
 
-1. **탭.** 오른쪽 아래 묶음의 "Details"다(2장 MXD4). 고른 것이 없으면 "Select an object to view details."를 보인다. 에셋 세부(Asset Details)의 뒤쪽 탭으로 열려 있다. 본과 소켓을 함께 고르면 소켓만 보인다. 본의 내용은 MX9d에서 채운다. 스킨 메시의 배치 판을 하나 올린다.
+1. **탭.** 오른쪽 아래 묶음의 "Details"다(2장 MXD4). 고른 것이 없으면 "Select an object to view details."를 보인다. 에셋 세부(Asset Details)의 뒤쪽 탭으로 열려 있다. 본과 소켓을 함께 고르면 소켓만 보인다. 본만 고르면 본의 행이다(17.13절 3). 스킨 메시의 배치 판을 하나 올린다.
 2. **칸.** 묶음 "Socket Parameters": Socket Name(글), Bone Name(찾을 수 있는 콤보 — 그 에셋에서 부모가 될 수 있는 본과 가상 본), Relative Location, Relative Rotation, Relative Scale, Force Always Animated다. 이름과 본은 소켓 하나를 골랐을 때만 고친다. 여럿이면 변환과 체크가 16.5절 6의 여럿 규칙을 따른다. 변환과 Force Always Animated는 기본값과 다르면 되돌리기 화살표가 있다. 고른 소켓 가운데 고칠 수 없는 에셋의 것이 있으면 칸이 꺼진다. 부모가 그 에셋에 없으면 콤보의 첫 항목에 그 이름을 보인다.
    - 글을 치다가 다른 소켓을 고르면 확정은 치던 칸이 보이던 소켓의 것이다. 고른 것은 새로 고른 대로 둔다. 이름을 바꾼 소켓이 새로 고른 것 가운데 있으면 고른 채로 남는다.
    - 값 칸에 들어갔다가 손대지 않고 나오면 값은 그대로다. 보이는 글은 자릿수를 줄인 수라 다시 읽지 않는다(`SpinBox`도 `NumericEntryBox`와 같은 규칙이다).
@@ -189,6 +189,7 @@ UE 근거는 `PE/SkeletalMeshSocketDetails.cpp`, `PE/SkeletonSelectionEditMode.c
    - 실행 취소 글은 "Translate Socket"·"Rotate Socket"·"Scale Socket"이다. 움직이지 않고 놓으면 기록이 없다. Alt로 옮기기 부위를 잡으면 복제를 옮긴다. 끄는 동안 에셋에는 복제가 없고, 옮기는 자리와 원래 소켓을 함께 그린다. 놓을 때 복제를 더하고 고른다. 실행 취소 하나다(16.7절 4).
    - 고칠 수 없는 에셋이면 보이되 잡히지 않는다. 끄는 중의 키, 초점이나 마우스를 잃을 때는 16.7절 3과 같다.
    - 툴바의 Transform 묶음과 Q·W·E·R·Space는 16.7절 6의 길이다. 칠하는 동안에는 gizmo가 없고 명령이 꺼진다. gizmo가 받은 누름은 뗄 때까지 gizmo의 것이다.
+   - 마지막에 고른 것이 본이면 같은 gizmo가 본의 자세를 바꾼다(17.13절 5).
 
 ### 시험
 
@@ -303,7 +304,7 @@ UE 근거는 `PE/SMorphTargetViewer.cpp`, `InterchangeMeshUtilities.cpp`의 `Imp
 MX9f3a는 데이터(기록, 원본 쓰기, 재임포트가 morph를 남기는 일)이고 MX9f3b는 편집기의 흐름과 화면이다.
 
 1. **기록.** 원본 LOD마다 `morphFiles`(morph의 이름과 파일의 자리)를 둔다(UE `ImportedMorphTargetSourceFilename`). 파일로 넣은 morph에만 있다. 이름 바꾸기와 지우기는 모든 LOD의 기록을 함께 고친다. 쿠킹 키에는 넣지 않는다.
-2. **원본.** 쿠킹이 그 LOD에서 읽는 원본(생성 LOD는 baked)에 쓴다. 원본이 없는 LOD에는 넣을 수 없다. 파일은 LOD 임포트와 같은 길로, 형상만 읽는다(13장). 정점 수와 면의 꼭짓점 차례가 그 원본과 같아야 한다. UE는 정점 수만 본다. 차이가 있는 정점의 위치 차를 `Morph-<이름>`으로 쓴다. 그 LOD가 노멀을 다시 계산하지 않고 파일에 노멀이 있으면 코너 노멀의 차도 `MorphNormal-<이름>`으로 쓴다. UE는 위치만 쓴다.
+2. **원본.** 쿠킹이 그 LOD에서 읽는 원본(생성 LOD는 baked)에 쓴다. 원본이 없는 LOD에는 넣을 수 없다. 파일은 LOD 임포트와 같은 길로, 형상만 읽는다(13장). 정점 수와 면의 꼭짓점 차례가 그 원본과 같아야 한다. UE는 정점 수만 본다. 차이가 있는 정점의 위치 차를 `Morph-<이름>`으로 쓴다. 그 LOD가 노멀을 다시 계산하지 않고 파일에 노멀이 있으면 코너 노멀의 차도 `MorphNormal-<이름>`으로 쓴다. UE는 위치만 쓴다. 파일의 일부나 전부에 노멀이 없어 리더가 평면 노멀을 만들었으면(`generatedNormals`), 파일에서 평면 노멀인 삼각형이 원본에서도 모두 평면 노멀일 때만 노멀의 차를 쓴다. 하나라도 아니면 쓰지 않고 쿠킹이 노멀을 다시 계산한다. 그래야 부드러운 메시가 morph를 켤 때 각지지 않고, 각진 메시의 움직인 부분만 부드러워지지도 않는다. 넓이가 없는 삼각형은 판정에서 뺀다.
 3. **이름.** 새 morph는 파일 이름(확장자와 앞뒤 빈칸 없이, NFC로 맞춘 것)이다. UE는 임포트한 메시 에셋의 이름을 쓰고, 그 처음 값이 파일 이름이다. 이름이 될 수 없으면 실패한다. 같은 이름의 morph가 있으면 바꾸고 있던 표기를 지킨다(바꾸는 것은 UE와 같다). 재임포트는 고른 morph의 이름이다.
 4. **재임포트가 남기는 것.** 기본 메시의 재임포트, LOD 임포트, Reimport Geometry는 기록이 있는 morph를 새 원본으로 옮긴다. 옛 원본과 새 원본의 토폴로지가 같을 때만이다. 위치와 노멀의 차를 그대로 옮기므로, 기본 형상이 바뀌면 morph도 따라간다. 새 파일에 같은 이름의 morph가 있어도 파일로 넣은 것이 이긴다. 옮기지 못한 morph는 기록과 함께 빠지고 Warning을 남긴다(기본 메시는 진단 `ImportedMorphDropped`). 옛 morph는 넣을 때 쓴 원본에서 읽는다(생성 LOD는 baked). 옛 원본을 읽지 못해도 빠진 것으로 본다. 새 파일의 LOD 수가 줄어 없어지는 LOD의 morph도 같은 진단으로 알린다. 설정까지 바꾸는 재임포트(`replaceSettingsOnReimport`)는 남기지 않는다.
 5. **단추.** 찾기 칸 위의 "Import Morph Target"(도움말 "Import a new morph target from a file.")은 "Choose a file to import a morph target for LOD{0}"으로 파일을 묻고 LOD 0에 넣는다. 넣은 morph의 행을 고른다. 찾는 글에 걸리지 않는 이름이면 고르지 않는다. LOD 0에 원본이 없으면 단추가 꺼진다.
@@ -435,3 +436,53 @@ UE Persona의 "Find/Replace" 탭이다(`Persona/Private/SAnimAssetFindReplace.cp
 - 머티리얼 파라미터(`EditorMaterial`): 두 종류의 노드, 하위 그래프, 이름과 지우기, 대소문자만 다른 이름, 나머지 속성이 그대로, 실행 취소, 다른 에셋과 한 기록으로 고치기와 되돌리기, 세션 없이 고치기의 거절.
 - 탭: 단추의 켜짐, 고른 것과 모두, 진입점 둘, 종류마다 남는 설정.
 - self-test 캡처: `SkeletalMeshFindReplace.ppm`.
+
+## 17.13 MX9d — 본 자세 미리보기
+
+UE 근거는 `ED/SkeletonEditor/Public/BoneProxy.h`, `SK/BoneProxy.cpp`, `SK/BoneProxyDetailsCustomization.cpp`, `PE/SkeletonSelectionEditMode.cpp` 89–690행, `SK/SkeletonTreeCommands.cpp`, `AnimationWidgets/Public/SAdvancedTransformInputBox.h` 960–1335행이다.
+
+1. **값의 자리.** `SkeletonBonePose`가 본 이름마다 더할 변환(offset)을 갖는다. 새 local = offset × 재생 중인 local이다. 창마다 하나이고 에셋이 아니다: 저장하지 않고, 패키지를 dirty로 만들지 않고, 창을 닫으면 사라진다. 메시를 다시 임포트하거나 LOD를 바꿔도 이름으로 남는다. 항등이 된 본은 목록에서 뺀다.
+   - 실행 취소에는 남는다(UE도 `PreviewInstance`를 기록한다). 기록은 문서 내용을 바꾸지 않는 단계(`StructuralStep::ChangesContent` 거짓)다. 앞뒤 목록을 통째로 쥐고 상태를 약하게 가리킨다. 창이 먼저 닫히면 그 기록은 아무 일도 하지 않는다.
+   - 끄는 동안에는 목록만 바뀌고, 놓을 때 처음 목록과 지금 목록으로 기록 하나를 남긴다. 같으면 기록이 없다. 끄는 중에 다른 편집이 두 에셋을 다시 읽거나, 실행 취소나 Reset이 자세를 바꾸면 끌기를 버린다(17.8절 3과 같다). 단추를 누르고 아직 움직이지 않은 때도 같다: 누를 때 읽은 값으로 새 자세를 덮어쓰지 않는다.
+   - float으로 담을 수 없는 값은 받지 않는다. 컴포넌트가 목록 전체를 거절하기 때문이다.
+2. **미리보기.** 미리보기는 프레임마다 목록이나 그리는 메시가 바뀌었는지 보고, 바뀌었으면 컴포넌트에 목록을 통째로 준다(`SetPreviewBoneOffsets`). 이름은 그리는 메시의 pool 이름으로 바꾼다. 메시에 없는 본의 값은 상태에만 남는다. 스킨 자세는 그 프레임에 다시 구하므로 Realtime이 꺼져 있어도 보인다. 천은 다음 Tick에 따라온다.
+   - 천을 칠하는 동안에는 빈 목록을 준다. 칠하기는 기준 자세의 천을 보이므로 몸도 기준 자세여야 맞는다. 칠하기를 끄면 자세가 돌아온다.
+   - `SkeletonPose`는 관절마다 지금 자리에 더해 offset이 없을 때의 자리(기준 — `FindPreviewBoneBase`)와 메시의 기준 local을 갖는다. offset이 없는 본의 기준은 지금 자리다.
+3. **Details.** 고른 것 가운데 소켓이 없고 본이나 가상 본이 있으면 본의 행이다. 소켓이 하나라도 있으면 소켓만 보인다(17.8절 1).
+   - 묶음 "Bone": Bone Name(읽기 전용). 여럿이면 "Multiple Values"다.
+   - 묶음 "Transforms": 첫 행은 보일 것을 고르는 여러 고름 단추 Bone("The transform of the bone")·Reference("The reference transform of a bone (original)")다. 처음은 둘 다 켜져 있고, 창이 열려 있는 동안 남는다. 하나는 늘 켜져 있다. 그 아래 켜진 것마다 같은 이름의 펼침 행과 Location·Rotation·Scale 행이 있다.
+   - Bone 행의 이름 옆에는 local과 world를 오가는 아이콘 단추가 있다. 처음은 셋 다 local이다. Shift·Ctrl·Alt와 함께 누르면 셋 모두 바뀐다. world는 메시 공간이다(미리보기 컴포넌트는 원점에 있다). Scale 행에는 비율 잠금 단추가 있다. Reference는 늘 부모 기준이고 읽기 전용이다.
+   - 여럿이면 같은 값(차이 1e-4 이하)은 그 값, 다르면 빈 칸이다. 가상 본은 값만 보인다. 고른 것이 모두 가상 본이면 Bone 행이 꺼진다. 지금 그리는 메시에 없거나 지금 LOD가 평가하지 않는 본이 있으면 Bone 행은 빈 값이고 꺼진다. 메시에 없는 본이 있으면 Reference도 빈 값이다. 로드 전도 같다.
+   - 되돌리기 화살표는 그 성분의 offset이 항등이 아닐 때 있다. UE는 지금 값과 기준 자세의 값을 견주므로 애니메이션이 재생 중이면 눌러도 사라지지 않는 화살표가 남는다. 펼침 행의 화살표는 세 성분을 모두 되돌린다. 실행 취소 글은 "Reset to Default"다.
+   - 행과 펼침 행을 복사하고 붙일 수 있다. 글은 `TransformRowText`의 것이고, 펼침 행은 `Location=`·`Rotation=`·`Scale=`로 시작하는 세 줄이다. 여럿을 골랐으면 첫 본의 값을 복사하고 고칠 수 있는 모든 본에 붙인다. 실행 취소 글은 "Paste Transform"이다. 글이 맞지 않으면 아무것도 바꾸지 않고 Warning을 남긴다.
+4. **값 고치기.** 한 성분을 정하면 고른 본마다 지금 보이는 변환(local이나 world)에서 그 성분만 바꾼 변환을 만들고, 그 변환이 되는 offset을 셈한다. 바꾼 행(Location·Rotation·Scale)의 offset만 바뀐다. 부모와 자식을 함께 골랐으면 부모부터 고치고, 자식의 world 값은 고친 부모 위에서 셈한다. 그래서 함께 고른 본이 모두 친 값이 된다. UE는 앞 프레임의 자세로 저마다 셈해 자식이 부모만큼 더 움직인다.
+   - 비율 잠금은 본마다 새 값 / 옛 값을 나머지 축에 곱한다. 옛 값이 1e-4 이하이면 나머지 축은 그대로다. 끄는 동안의 비율은 끌기 시작 때의 값이 기준이다.
+   - 부모나 재생 중인 배율이 0인 축으로는 옮기거나 키우지 못한다.
+   - 여럿이 이미 함께 보이는 값을 칸에서 다시 확정하면(고치지 않고 떠난 칸) 아무것도 바꾸지 않는다. 함께 보이는 값은 본마다 1e-4까지 다를 수 있다.
+   - 음수이면서 축마다 크기가 다른 부모 아래에서는 전단이 생긴다. 이때 world 회전은 친 값에 가까운 값이 된다. 자리는 정확하다(UE도 전단을 버린다).
+   - 실행 취소 글은 "Set Location"·"Set Rotation"·"Set Scale"이다. 여럿을 골랐으면 끌기가 꺼진다(17.8절과 같다).
+5. **gizmo.** 마지막에 고른 것이 본이면 그 자리에 본의 회전으로 선다. 소켓의 gizmo와 같은 것이다: 모드 셋, 끌기, 키, 칠하는 동안, 안내 글이 모두 17.8절 4와 같다. 소켓의 부모 본 자리에 해당하는 것이 본의 기준 자리다. 끄는 동안의 기준은 잡은 때의 것이다.
+   - 가상 본에는 없다. 지금 LOD가 평가하지 않는 본에도 없다. 고칠 수 없는 메시에도 있다(에셋을 고치지 않는다). Alt의 복제는 뜻이 없다.
+   - 실행 취소 글은 "Translate Bone"·"Rotate Bone"·"Scale Bone"이다(UE는 크기도 "Translate Bone"이다).
+   - 여럿을 골랐어도 마지막 하나만 움직인다.
+6. **명령.** 스킨 메시 편집기 명령 셋에 둘을 더한다. 트리와 viewport의 키가 함께 듣는다.
+
+   | 명령 | 키 | 도움말 | 하는 일 |
+   |---|---|---|---|
+   | Reset Bone Transforms | Ctrl+I | Reset the transforms of the selected bones | 고른 본의 offset을 뺀다. 트리 메뉴의 "Selected Bone Actions"에서 Copy Bone Names 다음에 있다(본을 하나라도 골랐을 때) |
+   | Reset All Bones Transforms | Ctrl+Shift+I | Reset the transforms of all the bones | 모든 offset을 뺀다. 메뉴에는 없다(UE와 같다) |
+
+   뺄 것이 없으면 꺼진다. 실행 취소 글은 "Reset Bone Transforms"와 "Reset All Bone Transforms"다.
+7. **하지 않는 것.**
+   - UE의 "Mesh Relative" 묶음은 미리보기 컴포넌트의 상대 변환이고 root motion이 옮긴 양을 보이려고 있다. 메시 창의 컴포넌트는 늘 원점에 있어 보일 것이 없다. 애니메이션 편집기(EditorAnimation)에서 만든다.
+   - 메시 창에는 재생이 없어 끄는 동안 재생을 멈추는 일도 없다.
+   - 섹션 맞추기(13.5절)와 칠하기, UV·노멀 보기처럼 에셋의 형상에서 셈하는 것은 기준 자세를 쓴다.
+
+### 시험
+
+- 셈: local과 world의 세 성분, 배율·회전·거울이 있는 부모, 배율 0, 부모와 자식을 함께, 비율 잠금, 섞인 값, 글 복사와 붙이기.
+- 상태: 끌기의 기록 하나, 바뀌지 않은 끌기, 버리기, 되돌리기와 다시 하기, revision과 dirty가 그대로, 창이 먼저 닫힌 기록, 항등 빼기.
+- 미리보기: 이름 pool이 다른 메시, 메시에 없는 본, 메시 교체 뒤, Realtime 끔, 칠하는 동안.
+- Details: 본·가상 본·여럿·소켓과 함께·커브와 오가기, 단추 셋, 끌기와 확정, 되돌리기, 늦은 확정, LOD 밖의 본.
+- gizmo와 명령: 세 모드의 값, 고칠 수 없는 메시, 가상 본, 끊긴 끌기, 메뉴와 키의 켜짐.
+- self-test 캡처: `SkeletalMeshBonePose.ppm`.

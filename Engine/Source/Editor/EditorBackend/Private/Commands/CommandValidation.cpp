@@ -223,7 +223,11 @@ bool CheckField(const EditDocument& document, ObjectRegistry& registry,
             const FieldEditorMeta* meta = chain.fields[step]->editor;
             const bool readOnly =
                 HasFlag(chain.effectiveFlags[step], FieldFlags::ReadOnly) && !chain.topSetter;
-            if (meta == nullptr || meta->exposure != EditExposure::Edit || readOnly) {
+            const EditExposure exposure = meta != nullptr ? meta->exposure : EditExposure::None;
+            // 함수 편집은 화면에 내놓지 않은 필드도 고친다(코드가 필드를 이름으로 고른다).
+            const bool isExposed = exposure == EditExposure::Edit ||
+                                   (exposure == EditExposure::None && !editedTogether.IsEmpty());
+            if (!isExposed || readOnly) {
                 Reject(result, CommandIssue::NotEditable, index);
                 return false;
             }
@@ -248,7 +252,8 @@ bool CheckField(const EditDocument& document, ObjectRegistry& registry,
     for (uint32 index = 0; index < targets.Size(); ++index) {
         const EditScope scope = document.TargetScope(targets[index]);
         for (usize step = 0; step < first.count; ++step) {
-            if (!AllowsEditScope(first.fields[step]->editor->scope, scope)) {
+            const FieldEditorMeta* meta = first.fields[step]->editor;
+            if (meta != nullptr && !AllowsEditScope(meta->scope, scope)) {
                 Reject(result, CommandIssue::WrongScope, index);
                 return false;
             }
@@ -259,6 +264,10 @@ bool CheckField(const EditDocument& document, ObjectRegistry& registry,
     // 편집할 수 있다 — EditorMetadata 3.4절, UE EditConditionContext).
     Array<EditConditionOwner> owners(allocator);
     for (usize step = 0; step < first.count; ++step) {
+        if (first.fields[step]->editor == nullptr) {
+            continue;
+        }
+
         const EditConditionProgram& program = first.fields[step]->editor->enableIf;
         if (program.ops.IsEmpty() || (step == 0 && ReadsAnyField(program, editedTogether))) {
             continue;

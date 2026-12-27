@@ -13,6 +13,8 @@ public:
     Result<void> SetTint(LinearColor value) noexcept;
     Result<void> SetBrush(const Brush& brush) noexcept;
     const Brush& GetBrush() const noexcept;
+    // 테두리와 내용 사이의 여백이다. 기본은 (4, 2)다(UE UBorder). 슬롯에 여백을 주면 이 안쪽에
+    // 더한다.
     Result<void> SetPadding(Vec4 padding) noexcept;
     Vec4 Padding() const noexcept;
     LinearColor Tint() const noexcept;
@@ -24,7 +26,7 @@ protected:
 
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "padding", Edit, Category = "Content", Min = 0)
-    Vec4 padding_{};
+    Vec4 padding_{4, 2, 4, 2};
     ROCKS_NATIVE() Brush brush_ {};
     ROCKS_PROPERTY(Name = "tint", Edit, Category = "Appearance", DisplayName = "Brush Color")
     LinearColor tint_{1, 1, 1, 1};

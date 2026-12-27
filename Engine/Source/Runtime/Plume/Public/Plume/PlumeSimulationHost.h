@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <Plume/PlumeAgeDriver.h>
 #include <Plume/PlumeBatchTickArgs.h>
+#include <Plume/PlumePortDeferredCalls.h>
 #include <Plume/PlumeSimulationHostSettings.h>
 #include <Plume/PlumeSystemBatch.h>
 #include <Plume/PlumeSystemInstance.h>
@@ -30,11 +31,11 @@ namespace rocks {
 //   const ParticleBuffer* particles = instance->Emitter(0).Particles().CurrentData();
 //   batch->RemoveInstance(instance);
 //
-// 오류: AddSystem은 PlumeSystemBatch::Create와 같다. RemoveSystem은 이 호스트 것이 아니면
-// NotFound. Tick은 dt가 음수·NaN·무한이면 InvalidArgument이고 아무것도 바꾸지 않는다. 완료
-// 처리기(PlumeCompletionHandler) 안에서 부른 Tick·RemoveSystem은 WrongContext이고 아무것도 바꾸지
-// 않는다(호스트 Tick 중이거나 묶음이 알림을 돌리는 중 — RemoveSystem은 그 묶음). 처리기 안의
-// AddSystem은 되고 새 묶음은 다음 Tick부터 돈다.
+// 오류: AddSystem은 PlumeSystemBatch::Create와 같고, settings.deferredCalls가 있으면
+// InvalidArgument다. RemoveSystem은 이 호스트 것이 아니면 NotFound. Tick은 dt가 음수·NaN·무한이면
+// InvalidArgument이고 아무것도 바꾸지 않는다. 완료 처리기(PlumeCompletionHandler) 안에서 부른
+// Tick·RemoveSystem은 WrongContext이고 아무것도 바꾸지 않는다(호스트 Tick 중이거나 묶음이 알림을
+// 돌리는 중 — RemoveSystem은 그 묶음). 처리기 안의 AddSystem은 되고 새 묶음은 다음 Tick부터 돈다.
 // solo·전진(08.20-Pu5fTimeAndDeterminism.ko.md 8.20.3절): SetSolo로 인스턴스를 제 solo 묶음으로
 // 옮기면 호스트 Tick은 그 인스턴스를 돌리지 않고 ManualTick·MultiTick·전진·나이 갱신이 돌린다.
 // 이 API들은 호스트 Tick 안이나 어느 묶음(solo 포함)이 알림 중일 때 WrongContext다.
@@ -167,6 +168,11 @@ public:
     usize SystemCount() const noexcept;
     PlumeSystemBatch* System(usize index) const noexcept;
 
+    // 이 호스트의 모든 묶음(phase 묶음·solo 묶음·전진용 임시 solo 묶음)이 함께 쓰는 미룬 호출
+    // 보관함이다(Docs/Design/Plume/09-DataPorts/09.15-Pu8f4ExportPort.ko.md 9.15.5절). 묶음을
+    // 없애도 호출은 남고, 호스트와 함께 없어진다. World가 무리 tick 밖에서 비운다.
+    PlumePortDeferredCalls& DeferredCalls() noexcept;
+
 private:
     friend class PlumeSystemBatch;
     friend ROCKS_PLUME_API Result<void> PlumeTickAgeDriver(PlumeSimulationHost& host,
@@ -204,6 +210,8 @@ private:
 
     PlumeSimulationHostSettings settings_;
     RandomStream random_;
+    // 미룬 호출 보관함(묶음보다 늦게 없어지도록 batches_ 앞에 둔다).
+    PlumePortDeferredCalls deferredCalls_;
     Array<UniquePtr<PlumeSystemBatch>> batches_;
     // solo 묶음이다(home 묶음보다 먼저 없어지도록 batches_ 뒤에 둔다 — 멤버는 거꾸로 없어진다).
     Array<UniquePtr<PlumeSystemBatch>> soloBatches_;

@@ -14,7 +14,7 @@ constexpr StringView UsdSkeletalImporterName = "usd_skeletal_mesh";
 
 UsdMeshImporter::UsdMeshImporter(bool skinned) noexcept {
     info_.name = "usd_static_mesh";
-    info_.version = 2;
+    info_.version = 3;
     info_.id = {0xafd874c2b17f40aaULL, 0xb30e98630ba67b98ULL};
     info_.extensions = mesh_import::UsdExtensions;
     static constexpr StringView prefixes[] = {"image:"};

@@ -72,6 +72,10 @@
       "source": "Below Normal",
       "context": "rocks::SmartObjectClaimPriority::BelowNormal DisplayName"
     },
+    "197b02c5-511b-1df9-6a85-3adb2350504e": {
+      "source": "Run Smart Objects in Editor",
+      "context": "rocks::SmartObjectTestActor::runSmartObjectsInEditor DisplayName"
+    },
     "1a7f3e70-d347-1159-d28d-fe98d5bb9a8b": {
       "source": "Profile",
       "context": "rocks::SmartObjectTraceParams::profile DisplayName"
@@ -91,6 +95,18 @@
     "1cc26b30-2965-5aa0-c3e9-649256034c3e": {
       "source": "Tag Added",
       "context": "rocks::SmartObjectChangeReason::TagAdded DisplayName"
+    },
+    "1eece26c-c545-9a06-d465-cd8362d0f0aa": {
+      "source": "Run the tests every frame. Otherwise they run again when this actor or a smart object moves, or when a test changes.",
+      "context": "rocks::SmartObjectTestActor::runEveryFrame Help"
+    },
+    "1f9cab78-e891-38a6-2fa2-04312e49434b": {
+      "source": "Query Box",
+      "context": "rocks::SmartObjectQueryTest::queryBox DisplayName"
+    },
+    "1fefb761-b10c-f432-dcb9-d8bde5cd015b": {
+      "source": "Draw an arrow to every entry in the level editor while the owning actor is selected.",
+      "context": "rocks::SmartObjectCollectionComponent::drawEntries Help"
     },
     "2033e3d9-5c07-7b86-a043-91f7c9f7087b": {
       "source": "Claimed",
@@ -148,6 +164,10 @@
       "source": "Smart Object Slot State",
       "context": "rocks::SmartObjectSlotState DisplayName"
     },
+    "383730ae-6280-d1b0-9d99-72bc68f5d6a5": {
+      "source": "Draw in the level editor only while the owning actor is selected.",
+      "context": "rocks::SmartObjectDrawComponent::drawOnlyWhenSelected Help"
+    },
     "3b8d4a60-1156-1cc2-06dd-395a739237ed": {
       "source": "Generation",
       "context": "rocks::SmartObjectHandle::generation DisplayName"
@@ -168,6 +188,10 @@
       "source": "Activity Requirements",
       "context": "rocks::SmartObjectRequestFilter::activityRequirements DisplayName"
     },
+    "3fbeb25c-5bf0-eacc-4b9a-5925ca5cdf72": {
+      "source": "Base",
+      "context": "rocks::SmartObjectTestActor::base DisplayName"
+    },
     "402a03a3-1ca7-7a9f-f90f-ee2226a50d7a": {
       "source": "Entrance",
       "context": "rocks::SmartObjectSlotEntrance DisplayName"
@@ -184,9 +208,9 @@
       "source": "Lowest",
       "context": "rocks::SmartObjectEntrancePriority::Lowest DisplayName"
     },
-    "49fdecf2-77e5-b4c5-0414-ddc469ddaa17": {
-      "source": "Capsule",
-      "context": "Category Capsule"
+    "48eac8bd-65e7-a04c-93fc-6fe962bfe98e": {
+      "source": "Also run the tests while the game is running.",
+      "context": "rocks::SmartObjectTestActor::runInGame Help"
     },
     "4a0b6b2a-e23d-1bbd-75da-252a99e47a0e": {
       "source": "Smart Object Change Reason",
@@ -248,6 +272,10 @@
       "source": "Exit",
       "context": "rocks::SmartObjectSlotValidationFilter::exit DisplayName"
     },
+    "58a50257-855f-5b13-b339-79b9f3597a38": {
+      "source": "Register the smart objects of the level while it is being edited, so that the tests can find them. Definitions of registered smart objects can't be changed until this is off.",
+      "context": "rocks::SmartObjectTestActor::runSmartObjectsInEditor Help"
+    },
     "5b17ad92-c4ec-120d-106b-44c0f9bcdd82": {
       "source": "Trace Ground Location",
       "context": "rocks::SmartObjectSlotEntrance::traceGroundLocation DisplayName"
@@ -275,6 +303,10 @@
     "6689c33c-502b-9917-6f39-ddbaaa13c95b": {
       "source": "Validation",
       "context": "Category Validation"
+    },
+    "673c1a20-4860-cb79-0d3d-983afb79c487": {
+      "source": "Tests",
+      "context": "rocks::SmartObjectTestActor::tests DisplayName"
     },
     "69b12fb5-e38c-cf71-e477-6b87c27ab35a": {
       "source": "Parameters",
@@ -308,6 +340,10 @@
       "source": "Smart Object Claim Handle",
       "context": "rocks::SmartObjectClaimHandle DisplayName"
     },
+    "6fb37f16-4f56-a78c-0fc1-3faa93b7688a": {
+      "source": "Debug Shape",
+      "context": "rocks::SmartObjectSlotDefinition::debugShape DisplayName"
+    },
     "71589e0e-716f-1a3d-781b-96cdd35097bd": {
       "source": "Rotation",
       "context": "rocks::SmartObjectSlotEntrance::rotation DisplayName"
@@ -320,6 +356,10 @@
       "source": "Condition Schema",
       "context": "rocks::SmartObjectDefinition::conditionSchema DisplayName"
     },
+    "79b8d119-cb17-271c-e1b6-2b57bf3adfab": {
+      "source": "Draw Entries",
+      "context": "rocks::SmartObjectCollectionComponent::drawEntries DisplayName"
+    },
     "7ace0c19-c8d3-a7ab-b063-eb22f6bea3db": {
       "source": "Validation Filter",
       "context": "rocks::SmartObjectUserComponent::validationFilter DisplayName"
@@ -327,6 +367,10 @@
     "7b42decf-a59b-29e8-b7ea-76fbf91d10a8": {
       "source": "Runtime Tags",
       "context": "rocks::SmartObjectSlotDefinition::runtimeTags DisplayName"
+    },
+    "7b4f32ff-a045-5954-ffef-d88cadfde9ba": {
+      "source": "Rectangle",
+      "context": "rocks::SmartObjectSlotShape::Rectangle DisplayName"
     },
     "7cdc5528-3880-e481-c19f-b930dae7df4d": {
       "source": "Smart Object",
@@ -347,6 +391,14 @@
     "7f0f5be1-e510-7f7b-3c97-d699d091d717": {
       "source": "Transition Check Radius",
       "context": "rocks::SmartObjectSlotEntrance::transitionCheckRadius DisplayName"
+    },
+    "7fd55b9d-6418-3bbe-eb48-605f72ad1fa5": {
+      "source": "Find Slots",
+      "context": "rocks::SmartObjectQueryTest DisplayName"
+    },
+    "807df759-3683-e531-1c28-757049444bba": {
+      "source": "Smart Object Test",
+      "context": "rocks::SmartObjectTest DisplayName"
     },
     "80836750-c16e-828d-920f-e8a36c90fac8": {
       "source": "Activity Tags",
@@ -376,10 +428,6 @@
       "source": "User Capsule",
       "context": "rocks::SmartObjectSlotValidationParams::userCapsule DisplayName"
     },
-    "867d92ae-ff54-4b4b-5d81-beb8629d10bd": {
-      "source": "Slot",
-      "context": "Category Slot"
-    },
     "87f1432e-abdf-9f88-5a1a-3f7db12958b5": {
       "source": "High",
       "context": "rocks::SmartObjectEntrancePriority::High DisplayName"
@@ -395,6 +443,10 @@
     "890c5e4a-83bf-d8c9-72bd-2f1f725a1299": {
       "source": "Object Disabled",
       "context": "rocks::SmartObjectChangeReason::ObjectDisabled DisplayName"
+    },
+    "8ae411ce-66cf-4a4a-3606-f5008c06aba9": {
+      "source": "Smart Object Test",
+      "context": "rocks::SmartObjectTestActor DisplayName"
     },
     "8b973e0b-f00c-5252-dd31-404b625c1189": {
       "source": "Trajectory Slot Height",
@@ -448,6 +500,10 @@
       "source": "Smart Object Trace Params",
       "context": "rocks::SmartObjectTraceParams DisplayName"
     },
+    "97225ee9-236e-633a-d904-cf52f13103fa": {
+      "source": "Tests to run, in order.",
+      "context": "rocks::SmartObjectTestActor::tests Help"
+    },
     "99826384-b461-768e-bb43-2c0e5062672d": {
       "source": "Step Height",
       "context": "rocks::SmartObjectUserCapsule::stepHeight DisplayName"
@@ -468,6 +524,10 @@
       "source": "User Tags Filtering Policy",
       "context": "rocks::SmartObjectDefinition::userTagsFilteringPolicy DisplayName"
     },
+    "9cb67c5a-7a5f-0d07-e41f-21a7542e1325": {
+      "source": "Filter",
+      "context": "rocks::SmartObjectQueryTest::filter DisplayName"
+    },
     "9d5ed625-8004-7c97-cdde-6530a656a7f3": {
       "source": "Evaluate Conditions",
       "context": "rocks::SmartObjectRequestFilter::evaluateConditions DisplayName"
@@ -487,6 +547,14 @@
     "a24bee8d-dbf6-a614-bb17-ebc05692d90b": {
       "source": "Lower",
       "context": "rocks::SmartObjectEntrancePriority::Lower DisplayName"
+    },
+    "a4a3ceaa-4cb2-14d3-19d1-7b89a49a5873": {
+      "source": "Radius of the circle, or half of the side of the rectangle.",
+      "context": "rocks::SmartObjectSlotDefinition::debugSize Help"
+    },
+    "a53d9588-38d6-b86f-771f-db1abc5a1259": {
+      "source": "Circle",
+      "context": "rocks::SmartObjectSlotShape::Circle DisplayName"
     },
     "a7a89036-c88c-af5e-5b4f-fb3379871015": {
       "source": "Preconditions",
@@ -536,6 +604,10 @@
       "source": "Smart Object Entrance Handle",
       "context": "rocks::SmartObjectEntranceHandle DisplayName"
     },
+    "b67bf95f-dcfb-f04e-f0c1-befacf7e506e": {
+      "source": "What a slot must offer to be found.",
+      "context": "rocks::SmartObjectQueryTest::filter Help"
+    },
     "b6fcfcb6-5ee9-ac42-3dd7-01b3ab2fb463": {
       "source": "Component",
       "context": "rocks::SmartObjectCollectionEntry::component DisplayName"
@@ -552,6 +624,10 @@
       "source": "Smart Object Tag Merging Policy",
       "context": "rocks::SmartObjectTagMergingPolicy DisplayName"
     },
+    "beff4867-7a20-52cf-1ff6-f51bce105044": {
+      "source": "Box to search, relative to the location of the test actor (cm). It does not rotate with the actor.",
+      "context": "rocks::SmartObjectQueryTest::queryBox Help"
+    },
     "c0ed5254-6207-d95d-d2e1-bb5c3661b38f": {
       "source": "Priority",
       "context": "rocks::SmartObjectSlotEntrance::priority DisplayName"
@@ -559,6 +635,10 @@
     "c13402a7-11c3-ca5f-a65f-b25129d2d0bd": {
       "source": "Smart Objects",
       "context": "rocks::SmartObjectSettings DisplayName"
+    },
+    "c1a888d2-1e9c-273d-f801-d5ebc2666834": {
+      "source": "Run in Game",
+      "context": "rocks::SmartObjectTestActor::runInGame DisplayName"
     },
     "c3a16fec-10fd-d02c-752a-c950103c6267": {
       "source": "None",
@@ -576,6 +656,10 @@
       "source": "Values this actor changes in the smart object definition.",
       "context": "rocks::SmartObjectComponent::definitionParameters_ Help"
     },
+    "c9eaaeeb-8aa6-2ab1-6281-1040e04f15fc": {
+      "source": "Debug Color",
+      "context": "rocks::SmartObjectSlotDefinition::debugColor DisplayName"
+    },
     "ca292bf8-bda6-1c6b-0bfa-0132e5f90693": {
       "source": "Smart Object Actor User",
       "context": "rocks::SmartObjectActorUser DisplayName"
@@ -591,6 +675,10 @@
     "cd1c4c80-f903-ddf3-3f53-8b27f5901395": {
       "source": "Offset",
       "context": "rocks::SmartObjectSlotEntrance::offset DisplayName"
+    },
+    "ce5a56bd-4bc3-2216-36a8-96aa4b1864ab": {
+      "source": "Draw Only when Selected",
+      "context": "rocks::SmartObjectDrawComponent::drawOnlyWhenSelected DisplayName"
     },
     "ceef2764-2e58-9501-2536-f171e5cdc4f7": {
       "source": "Override",
@@ -636,9 +724,21 @@
       "source": "Smart Object Collection Entry",
       "context": "rocks::SmartObjectCollectionEntry DisplayName"
     },
+    "d8a3250f-1126-ccc9-7f44-5938c74447d7": {
+      "source": "Debug Size",
+      "context": "rocks::SmartObjectSlotDefinition::debugSize DisplayName"
+    },
+    "d917e673-eabd-a895-87e6-2e946f6480af": {
+      "source": "Smart Object Slot Shape",
+      "context": "rocks::SmartObjectSlotShape DisplayName"
+    },
     "d9318d82-6b7f-1489-f1ab-ee249d05edc8": {
       "source": "Object",
       "context": "rocks::SmartObjectSlotHandle::object DisplayName"
+    },
+    "d9ea2e6d-8c29-2a62-e0a6-2f1230abd474": {
+      "source": "Smart Object Draw",
+      "context": "rocks::SmartObjectDrawComponent DisplayName"
     },
     "da3b84f6-9446-9c0a-e276-4e4e62794a5e": {
       "source": "Smart Object Handle",
@@ -707,6 +807,10 @@
     "e770c112-da98-4a80-8c1a-a7219d3cb3ff": {
       "source": "Entrance",
       "context": "rocks::SmartObjectEntranceHandle::entrance DisplayName"
+    },
+    "e9d2ad31-62dd-b034-4afa-fb7d70ab09ac": {
+      "source": "Run Every Frame",
+      "context": "rocks::SmartObjectTestActor::runEveryFrame DisplayName"
     },
     "eab78968-aafd-498c-e8ab-9e9e7b5b748b": {
       "source": "Above Normal",

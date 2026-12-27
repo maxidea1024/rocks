@@ -57,8 +57,7 @@ Result<void> BuildCheckMaterial(Allocator& allocator, MaterialCheckGraph& graph,
                           }));
     if (built) {
         built = graph.Connect(LayersNodeId, "Result",
-                              graph.FindNode(material::MaterialOutputNodeTypeName),
-                              "MaterialAttributes");
+                              graph.FindNode(material::MaterialOutputNodeTypeName), "Attributes");
     }
 
     return built ? graph.Finish() : Result<void>::Failure(built.Error());

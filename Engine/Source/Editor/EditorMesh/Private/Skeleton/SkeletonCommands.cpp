@@ -1,7 +1,10 @@
 #include "SkeletonCommands.h"
 
 #include "../EditorMeshLog.h"
+#include "SkeletonBonePose.h"
 #include "SkeletonEditing.h"
+#include "SkeletonSelection.h"
+#include "SkeletonState.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -28,10 +31,14 @@ constexpr TextLiteral RenameSocketText = Loc("SkeletonTree.RenameSocket", "Renam
 
 constexpr Guid GenericIds[] = {GenericDeleteCommand, GenericCopyCommand, GenericPasteCommand,
                                GenericRenameCommand};
-constexpr Guid SocketIds[] = {SkeletalMeshAddSocketCommand, SkeletalMeshPasteSocketsToBoneCommand,
+// 스킨 메시 편집기 셋의 것이다.
+constexpr Guid EditorIds[] = {SkeletalMeshAddSocketCommand,
+                              SkeletalMeshPasteSocketsToBoneCommand,
                               SkeletalMeshCreateMeshSocketCommand,
                               SkeletalMeshRemoveMeshSocketCommand,
-                              SkeletalMeshPromoteSocketCommand};
+                              SkeletalMeshPromoteSocketCommand,
+                              SkeletalMeshResetBoneTransformsCommand,
+                              SkeletalMeshResetAllBoneTransformsCommand};
 
 // 공용 명령이 이 메뉴에서 갖는 이름이다(비면 명령의 이름).
 Text MenuLabelOf(Guid command) noexcept {
@@ -90,6 +97,16 @@ Result<void> DefineSkeletonCommands(ui::CommandSet& set, TextLiteral category) n
              "Makes this socket available for all meshes that use the same skeleton (copies the "
              "socket from this mesh to the skeleton)"),
          {}},
+        {SkeletalMeshResetBoneTransformsCommand,
+         Loc("SkeletonTree.Commands.ResetBoneTransforms", "Reset Bone Transforms"),
+         Loc("SkeletonTree.Commands.ResetBoneTransformsToolTip",
+             "Reset the transforms of the selected bones"),
+         {.key = input::Key::I, .control = true}},
+        {SkeletalMeshResetAllBoneTransformsCommand,
+         Loc("SkeletonTree.Commands.ResetAllBoneTransforms", "Reset All Bones Transforms"),
+         Loc("SkeletonTree.Commands.ResetAllBoneTransformsToolTip",
+             "Reset the transforms of all the bones"),
+         {.key = input::Key::I, .shift = true, .control = true}},
     };
     for (const Row& row : rows) {
         if (set.Find(row.id) != nullptr) {
@@ -122,7 +139,7 @@ Result<void> SkeletonCommands::Start(StartArgs&& args) noexcept {
 
     args_ = Move(args);
     auto generic = MakeList(GenericCommandSetName, GenericIds);
-    auto sockets = MakeList(SkeletalMeshEditorCommandSetName, SocketIds);
+    auto sockets = MakeList(SkeletalMeshEditorCommandSetName, EditorIds);
     args_.shell = nullptr;
     if (!generic || !sockets) {
         args_ = {};
@@ -145,8 +162,8 @@ Result<SharedPtr<ui::CommandList>> SkeletonCommands::MakeList(StringView setName
         args_.shell != nullptr ? args_.shell->FindSet(setName) : nullptr;
     if (set == nullptr) {
         Log::Warning(LogEditorMesh,
-                     "The skeletal mesh editor has no {Set} command set; its socket keys and menu "
-                     "commands are unavailable",
+                     "The skeletal mesh editor has no {Set} command set; its skeleton keys and "
+                     "menu commands are unavailable",
                      setName);
         return ListResult::Success({});
     }
@@ -180,6 +197,15 @@ Result<SharedPtr<ui::CommandList>> SkeletonCommands::MakeList(StringView setName
 bool SkeletonCommands::CanRun(Guid command) const noexcept {
     if (!args_.editing) {
         return false;
+    }
+
+    if (command == SkeletalMeshResetBoneTransformsCommand) {
+        return args_.bones && args_.state &&
+               args_.bones->CanReset(args_.state->Selection().Items());
+    }
+
+    if (command == SkeletalMeshResetAllBoneTransformsCommand) {
+        return args_.bones && args_.bones->CanResetAll();
     }
 
     const SkeletonEditing& editing = *args_.editing;
@@ -223,9 +249,14 @@ void SkeletonCommands::Run(Guid command) noexcept {
         return;
     }
 
-    // 실패는 편집이 알린다. 편집의 알림이 창을 닫을 수 있어 편집을 쥔다.
+    // 실패는 편집과 자세가 알린다. 그 알림이 창을 닫을 수 있어 둘을 쥔다.
     const SharedPtr<SkeletonEditing> editing = args_.editing;
-    if (command == GenericDeleteCommand) {
+    const SharedPtr<SkeletonBonePose> bones = args_.bones;
+    if (command == SkeletalMeshResetBoneTransformsCommand) {
+        (void)bones->Reset(args_.state->Selection().Items());
+    } else if (command == SkeletalMeshResetAllBoneTransformsCommand) {
+        (void)bones->ResetAll();
+    } else if (command == GenericDeleteCommand) {
         (void)editing->DeleteSelected();
     } else if (command == GenericCopyCommand) {
         (void)editing->CopySelected();

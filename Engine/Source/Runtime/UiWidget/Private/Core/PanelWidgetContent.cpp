@@ -60,17 +60,10 @@ Result<void> PanelWidget::ReplaceSingleContent(ObjectRegistry& objects,
     // TakeElement는 사용자 OnConstruct를 호출할 수 있다. 이전 모델과 화면을 둔 채 새 화면부터
     // 만든다.
     auto panel = CachedElement();
-    SharedPtr<Element> oldElement, newElement, host;
+    SharedPtr<Element> oldElement, newElement;
     if (panel) {
         oldElement = oldChild.CachedElement();
-        if (!oldElement || !oldElement->Parent() || !oldElement->IsWithin(ChildHost(*panel))) {
-            return Result<void>::Failure(ErrorCode::WrongContext);
-        }
-
-        // 정렬 슬롯은 자식 앞에 배치 노드를 둘 수 있다. 같은 노드를 유지해 여백과 정렬을 보존한다.
-        auto* contentHost = oldElement->Parent();
-        host = contentHost == panel.Get() ? panel : contentHost->Parent()->FindChild(contentHost);
-        if (!host) {
+        if (!oldElement || oldElement->Parent() != &ChildHost(*panel)) {
             return Result<void>::Failure(ErrorCode::WrongContext);
         }
 
@@ -81,7 +74,7 @@ Result<void> PanelWidget::ReplaceSingleContent(ObjectRegistry& objects,
 
         newElement = Move(built.Value());
         if (panel != CachedElement() || newElement->Parent() ||
-            oldElement->Parent() != host.Get() || !host->IsWithin(*panel)) {
+            oldElement->Parent() != &ChildHost(*panel)) {
             return Result<void>::Failure(ErrorCode::Busy);
         }
 
@@ -105,10 +98,13 @@ Result<void> PanelWidget::ReplaceSingleContent(ObjectRegistry& objects,
 
     saved = objects.SetReference(access, previous, oldChild.slot_, {});
     if (saved && panel) {
-        if (host->RemoveChild(*oldElement)) {
-            saved = host->TryAddChild(newElement);
+        Element& host = ChildHost(*panel);
+        if (host.RemoveChild(*oldElement)) {
+            // 여백과 정렬은 자식 Element가 들므로 처음 붙일 때와 같은 길로 슬롯의 배치를 넣는다.
+            saved = AttachChild(objects, id, *panel, newElement);
             if (!saved) {
-                (void)host->TryAddChild(oldElement);
+                // 옛 Element는 자기 배치를 그대로 들고 있다.
+                (void)host.TryAddChild(oldElement);
             }
         } else {
             saved = Result<void>::Failure(ErrorCode::WrongContext);

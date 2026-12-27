@@ -2,6 +2,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <GraphicsTypes/IndexFormat.h>
 #include <GraphicsTypes/VertexFormat.h>
+#include <Mesh/Common/MeshCluster.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
 #include <Platform/Memory.h>
 #include <TestSupport/Test.h>
@@ -102,6 +103,38 @@ struct Fixture {
     SystemAllocator allocator;
     StaticMeshRenderData data;
 };
+
+// 삼각형 묶음 상자 구간(Docs/Design/Renderer 36.7.2절 VC8b)은 없어도 되고, 있으면 index 뒤에서 섹션
+// 묶음 수와 맞아야 한다.
+TEST(StaticMeshValidation_Clusters) {
+    Fixture fixture;
+    StaticMeshRenderLod& lod = fixture.Lod();
+    const MeshRenderStream none = lod.clusters;
+    const uint64 start = AlignUp(lod.indices.offset + lod.indices.byteSize);
+    lod.data.rawBytes = start + MeshClusterBytes;
+    const MeshRenderStream valid{MeshRenderStreamNone, start, MeshClusterBytes};
+    lod.clusters = valid;
+    CHECK(ValidateStaticMeshRenderData(fixture.data));
+    lod.clusters.byteSize = MeshClusterBytes * 2;
+    CHECK(Fails(fixture.data, MeshIssue::RenderStreamSize, 0));
+    lod.clusters = valid;
+    lod.clusters.vertexFormat = Number(VertexFormat::Float3);
+    CHECK(Fails(fixture.data, MeshIssue::RenderStreamFormat, 0));
+    // index와 겹치거나 덩어리를 넘는 구간이다.
+    lod.clusters = valid;
+    lod.clusters.offset = lod.indices.offset;
+    CHECK(Fails(fixture.data, MeshIssue::RenderStreamRange, 0));
+    lod.clusters = valid;
+    lod.data.rawBytes = start + MeshClusterBytes - 1;
+    CHECK(Fails(fixture.data, MeshIssue::RenderStreamRange, 0));
+    // 서버 쿠킹 LOD에는 있을 수 없다.
+    lod.data = BulkDataRef{};
+    lod.positions = lod.tangentBasis = lod.colors = lod.indices = MeshRenderStream{};
+    lod.texCoords.Clear();
+    CHECK(Fails(fixture.data, MeshIssue::RenderStreamRange, 0));
+    lod.clusters = none;
+    CHECK(ValidateStaticMeshRenderData(fixture.data));
+}
 
 // 정상 배치: stream 전부, 색 없음, UV 0·1·2·8채널, float UV, 서버 쿠킹(data 없음), LOD 0개, 정점
 // 0개(모든 삼각형이 퇴화), 빈 섹션.

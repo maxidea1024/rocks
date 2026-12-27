@@ -33,6 +33,13 @@ inline constexpr uint32 ComponentSmartObjectAssetSlot = 11;
 // EQS 질의 에셋 slot이다. 키의 객체가 컴포넌트가 아니라 시험용 Pawn이다(EqsTestPawn — AiRuntime
 // 16.2.1절).
 inline constexpr uint32 ComponentEnvQueryAssetSlot = 12;
+// 애니메이션 그래프 slot이다(SkeletalMeshComponent — AnimationGraph 15.2절).
+inline constexpr uint32 ComponentAnimationGraphAssetSlot = 13;
+// 후처리 애니메이션 그래프 slot이다(SkeletalMeshComponent — AnimationGraph 19.9절).
+inline constexpr uint32 ComponentPostProcessGraphAssetSlot = 14;
+// 가산 블렌드의 미리 보기 바탕 클립 slot이다(SkeletalMeshComponent, 편집기에서만 쓴다 —
+// AnimationBlend 10.7절).
+inline constexpr uint32 ComponentPreviewBaseClipAssetSlot = 15;
 
 // MeshComponent override 머티리얼 slot 범위다(override 슬롯 i → 시작 + i). 준비 통지 하나에
 // 시스템별 몫이 붙는다(물리 PH7b1b, 렌더 RS0b3). override 수가 크기를 넘으면 등록을 거부한다.
@@ -93,7 +100,18 @@ inline constexpr uint32 ComponentStateTreeOverrideSlotFirst =
     ComponentPlumeUserObjectSlotFirst + ComponentPlumeUserObjectSlotCount;
 inline constexpr uint32 ComponentStateTreeOverrideSlotCount = 64;
 
-static_assert(ComponentMaterialSlotFirst > ComponentEnvQueryAssetSlot,
+// SkeletalMeshComponent의 애니메이션 그래프에 고른 레이어의 slot 범위다(고른 레이어마다 하나 —
+// Docs/Design/AnimationGraph 19.8절). 새 그래프를 로드하는 동안 옛것도 자리를 갖는다. 모자라면
+// SetAnimationLayer가 CapacityExceeded다.
+inline constexpr uint32 ComponentAnimationLayerAssetSlotFirst =
+    ComponentStateTreeOverrideSlotFirst + ComponentStateTreeOverrideSlotCount;
+inline constexpr uint32 ComponentAnimationLayerAssetSlotCount = 64;
+
+// 후처리 애니메이션 그래프에 고른 레이어의 slot 범위다. 주 그래프의 레이어와 같은 방법으로 쓴다.
+inline constexpr uint32 ComponentPostProcessLayerAssetSlotFirst =
+    ComponentAnimationLayerAssetSlotFirst + ComponentAnimationLayerAssetSlotCount;
+
+static_assert(ComponentMaterialSlotFirst > ComponentPreviewBaseClipAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 
 } // namespace rocks

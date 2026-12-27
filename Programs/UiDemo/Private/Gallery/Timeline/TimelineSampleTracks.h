@@ -10,11 +10,25 @@ namespace rocks::ui::gallery {
 class TimelineSampleTracks final : public TrackLaneSource {
 public:
     static constexpr float LaneHeight = 26;
-    // 카메라, 배우 애니메이션, 배우 위치, 빛, 소리, 잠긴 자막의 차례다.
-    static constexpr StringView LaneNames[] = {"Camera Cuts", "Animation", "Transform",
-                                               "Light Color", "Audio",     "Subtitles (locked)"};
+    static constexpr float AnimationLaneHeight = 40;
+    static constexpr float LaneHeightOf(usize lane) noexcept {
+        return lane == AnimationLane ? AnimationLaneHeight : LaneHeight;
+    }
+
+    static constexpr StringView LaneNames[] = {
+        "Camera Cuts",        "Animation", "Transform", "Light Color", "Audio",
+        "Subtitles (locked)", "Sections",  "Events 1",  "Events 2",    "Loudness"};
     static constexpr usize LaneTotal = sizeof(LaneNames) / sizeof(LaneNames[0]);
-    static constexpr usize LockedLane = LaneTotal - 1;
+    // 막대를 두 단에 번갈아 놓는다.
+    static constexpr usize AnimationLane = 1;
+    static constexpr usize LockedLane = 5;
+    // 이름 상자가 있는 표시들이다. 하나는 남아야 한다.
+    static constexpr usize SectionLane = 6;
+    // 두 줄 사이로 이벤트를 옮길 수 있다. 같은 시간에 여럿이 있어도 된다.
+    static constexpr usize FirstEventLane = 7;
+    static constexpr usize LastEventLane = 8;
+    // 이 견본이 직접 그리는 줄이다.
+    static constexpr usize PaintedLane = 9;
 
     explicit TimelineSampleTracks(Allocator& allocator) noexcept;
 
@@ -29,6 +43,13 @@ public:
     Result<usize> FindItem(TrackItemId id, TrackItem& out) noexcept override;
     Result<void> MoveItems(Span<const TrackItemPlace> places, EditChange change) noexcept override;
     Result<void> RemoveItems(Span<const TrackItemId> items) noexcept override;
+    // 표시, 막대, 키는 같은 종류끼리만 함께 옮긴다.
+    bool CanMove(TrackItemId pressed, TrackItemId item, TrackItemPart part) noexcept override;
+    bool CanMoveToLane(TrackItemId item, usize lane) noexcept override;
+    Result<void> ReadSnapTimes(Array<TrackSnapTime>& out) noexcept override;
+    void KeepRequired(Array<TrackItemId>& items) noexcept override;
+    Result<void> PaintLane(usize lane, PaintList& list, const Geometry& area,
+                           const Interval<double>& time, int32 layer) noexcept override;
 
 private:
     struct Item {
@@ -40,10 +61,13 @@ private:
         LinearColor color;
         CurveInterp interp = CurveInterp::Cubic;
         // 정적 글자를 가리킨다.
-        StringView name;
+        StringView name{};
+        VectorImageKey icon{};
+        uint8 tier = 0;
     };
 
     static TrackItem Read(const Item& item) noexcept;
+    Result<void> Add(const Item& item) noexcept;
     // 없으면 items_.Size()다.
     usize IndexOf(TrackItemId id) const noexcept;
 

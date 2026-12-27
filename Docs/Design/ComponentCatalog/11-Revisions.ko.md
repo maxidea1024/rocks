@@ -4,6 +4,10 @@
 
 ## 11. 개정 기록
 
+- 개정 22(2026-12-27): CR42의 상세 설계를 [Motion Warping](../MotionWarping/README.ko.md)으로 쓰고 9.6절 CR42 행에 링크.
+- 개정 21(2026-12-26): CR37·CM20의 상세 설계를 [동적 메시](../DynamicMesh/README.ko.md)로 쓰고 8.5절 CR37 행에 링크.
+- 개정 20(2026-12-26): CM16 구현 끝 — 남아 있던 시험용 Actor, 링크 정의 그리기, 모서리 띄우기([내비게이션 10장](../Navigation/10-TestActorLinkDrawing.ko.md) NV10).
+- 개정 19(2026-12-26): CM16c — navmesh·링크·시험용 Actor·게임플레이 디버거의 디버그 표시는 컴포넌트를 두지 않고 Subsystem이 그린다([내비게이션](../Navigation/README.ko.md) 9·10장, [게임플레이 디버거](../GameplayDebugger/README.ko.md)). `EqsDrawComponent`만 컴포넌트다. CR45(AB9 제외)·CR46·CR47 구현 반영.
 - 개정 18(2026-12-24): CM24 게임 프레임워크 컴포넌트 다섯 구현([Modular Gameplay](../ModularGameplay/02-FrameworkComponents.ko.md) MG1).
 - 개정 17(2026-12-23): CR48 설계 — [Modular Gameplay](../ModularGameplay/README.ko.md)(단계 MG0–MG7). CR47 구현 끝(단계 SMO1–SMO8).
 - 개정 16(2026-12-18): CM6 착수 — ISM은 컴포넌트 세션 담당(사용자 결정). 상세 설계 [엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md)(CM6a1 데이터·API·bounds·알림·인스턴스 질의, CM6a2 안정 id·이전 변환, CM6a3 인스턴스 body — PhysicsModule 개정, CM6a4 렌더 — Renderer 개정). 스플라인 메시는 CM6b.

@@ -4,6 +4,7 @@
 #include "TimePaint.h"
 #include "TimeTickLayout.h"
 #include "TrackItemDrag.h"
+#include "TrackLaneMetrics.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
@@ -22,26 +23,18 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogTracks{"ToolElements.Time"};
-// 행 바탕과 세로선의 불투명도다(글자색에 곱한다).
-constexpr float LaneFillAlpha = 0.04f;
-constexpr float LaneGridAlpha = 0.10f;
-// 행 사이를 비우는 픽셀이다.
-constexpr float LaneSeparator = 1;
-// 막대와 행의 위아래 사이, 모서리 반경, 이름과 막대 끝 사이다.
+// 막대와 행의 위아래 사이, 이름과 막대 끝 사이다.
 constexpr float BarInset = 2;
-constexpr float BarRadius = 3;
 constexpr float BarLabelGap = 6;
-constexpr float BarOutline = 1;
-constexpr float BarSelectedOutline = 2;
-constexpr float BarFillAlpha = 0.75f;
 // 화면보다 넓은 막대는 이만큼 밖에서 자른다. 둥근 모서리가 보이지 않게 하는 여유다.
 constexpr float BarOverscan = 16;
 // 아주 짧은 막대도 보이는 폭이다.
 constexpr float BarMinimumWidth = 2;
-constexpr float ReadOnlyAlpha = 0.5f;
-constexpr float KeyBorder = 1;
-constexpr float MarqueeFillAlpha = 0.15f;
-constexpr float MarqueeEdgeAlpha = 0.8f;
+// 표시의 상자 끝과 이름, 키와 이름 사이다.
+constexpr float MarkerLabelGap = 5;
+constexpr float KeyNameGap = 3;
+// 이름이 가장 넓을 때 아이콘까지의 폭이다.
+constexpr float LongestName = TrackItemIconSize.x + TrackIconGap + TrackNameMaximumWidth;
 
 constexpr TextLiteral TrackSummaryText =
     Loc("ToolElements.TrackLanes.Summary",
@@ -58,24 +51,12 @@ constexpr TextLiteral TrackBarToolTipText =
     Loc("ToolElements.TrackLanes.BarToolTip", "{Name}\n{Start} \xE2\x80\x93 {End}",
         {.note = "Tooltip of a timeline bar: its name, start time and end time."});
 
-VectorImageKey KeyIcon(CurveInterp interp) noexcept {
-    switch (interp) {
-    case CurveInterp::Constant:
-        return icons::CurveKeyConstant;
-    case CurveInterp::Linear:
-        return icons::CurveKeyLinear;
-    case CurveInterp::Cubic:
-        break;
-    }
-
-    return icons::CurveKeyCubic;
-}
-
 } // namespace
 
 TrackLaneView::TrackLaneView(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), laneTops_(allocator),
-      lanes_(allocator), ticks_(allocator), scratch_(allocator), selection_(allocator) {
+      markerLanes_(allocator), lanes_(allocator), markerLines_(allocator), ticks_(allocator),
+      scratch_(allocator), selection_(allocator), snapTimes_(allocator) {
     SetClipToBounds(true);
 }
 
@@ -137,7 +118,10 @@ void TrackLaneView::SetSource(TrackLaneSource* source) noexcept {
     read_ = false;
     scroll_ = 0;
     laneTops_.Clear();
+    markerLanes_.Clear();
     lanes_.Clear();
+    markerLines_.Clear();
+    ClearInsertMark();
     ClearSelection();
     ViewChanged();
 }
@@ -216,6 +200,7 @@ void TrackLaneView::Sync() noexcept {
 Result<void> TrackLaneView::ReadLaneTops() noexcept {
     const usize count = source_->LaneCount();
     laneTops_.Clear();
+    markerLanes_.Clear();
     if (auto reserved = laneTops_.TryReserve(count + 1); !reserved) {
         return reserved;
     }
@@ -223,8 +208,16 @@ Result<void> TrackLaneView::ReadLaneTops() noexcept {
     double top = 0;
     for (usize i = 0; i < count; ++i) {
         (void)laneTops_.TryPushBack(top);
-        const float height = source_->LaneAt(i).height;
-        top += math::IsFinite(height) && height > 0 ? static_cast<double>(height) : 0;
+        const TrackLane lane = source_->LaneAt(i);
+        top +=
+            math::IsFinite(lane.height) && lane.height > 0 ? static_cast<double>(lane.height) : 0;
+        if (!lane.hasMarkers || lane.sourcePainted) {
+            continue;
+        }
+
+        if (auto added = markerLanes_.TryPushBack(i); !added) {
+            return added;
+        }
     }
 
     (void)laneTops_.TryPushBack(top);
@@ -257,6 +250,21 @@ usize TrackLaneView::VisibleLaneCount() const noexcept {
     return lanes_.Size();
 }
 
+usize TrackLaneView::FirstLaneBelow(double offset) const noexcept {
+    usize low = 0;
+    usize high = laneTops_.IsEmpty() ? 0 : laneTops_.Size() - 1;
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (laneTops_[middle + 1] <= offset) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low;
+}
+
 Result<void> TrackLaneView::ReadShownLanes() noexcept {
     lanes_.Clear();
     const TimePixels pixels(*scale_, GetGeometry().size.x);
@@ -266,29 +274,29 @@ Result<void> TrackLaneView::ReadShownLanes() noexcept {
 
     // 화면 끝에 반쯤 걸친 키도 읽는다.
     const double reach = static_cast<double>(icons::CurveKeySize.x) / pixels.PerSecond();
-    const Interval<double> time(pixels.range.min - reach, pixels.range.max + reach);
+    // 오른쪽에 붙는 이름은 화면 왼쪽 밖의 항목에서도 걸친다.
+    const double nameReach = static_cast<double>(LongestName) / pixels.PerSecond();
     const double bottom = scroll_ + static_cast<double>(GetGeometry().size.y);
-    usize low = 0;
-    usize high = laneTops_.Size() - 1;
-    // 아래 끝이 화면 위보다 아래인 첫 행이다.
-    while (low < high) {
-        const usize middle = low + (high - low) / 2;
-        if (laneTops_[middle + 1] <= scroll_) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-
     Array<TrackItem> items(allocator_);
-    for (usize i = low; i + 1 < laneTops_.Size() && laneTops_[i] < bottom; ++i) {
+    for (usize i = FirstLaneBelow(scroll_); i + 1 < laneTops_.Size() && laneTops_[i] < bottom;
+         ++i) {
         ShownLane lane(allocator_);
-        lane.readOnly = source_->LaneAt(i).readOnly;
+        lane.index = i;
+        lane.style = source_->LaneAt(i);
         lane.top = static_cast<float>(laneTops_[i] - scroll_);
         lane.height = static_cast<float>(laneTops_[i + 1] - laneTops_[i]);
+        const bool hasNames =
+            (lane.style.keyNames || lane.style.hasMarkers) && !lane.style.sourcePainted;
         items.Clear();
-        auto read = source_->ReadItems(i, time, items);
+        auto read = source_->ReadItems(
+            i, {pixels.range.min - reach - (hasNames ? nameReach : 0), pixels.range.max + reach},
+            items);
         for (TrackItem& item : items) {
+            // 이름 때문에 더 읽은 범위의 막대는 보이지 않는다.
+            if (item.kind == TrackItemKind::Bar && item.end < pixels.range.min - reach) {
+                continue;
+            }
+
             if (read) {
                 read = lane.items.TryPushBack({Move(item)});
             }
@@ -306,57 +314,231 @@ Result<void> TrackLaneView::ReadShownLanes() noexcept {
     return Result<void>::Success();
 }
 
-Box2<float> TrackLaneView::BoxOf(const ShownLane& lane, const TrackItem& item) const noexcept {
+Result<void> TrackLaneView::ReadMarkerLines() noexcept {
+    markerLines_.Clear();
+    const TimePixels pixels(*scale_, GetGeometry().size.x);
+    if (source_ == nullptr || !read_ || !pixels.IsValid()) {
+        return Result<void>::Success();
+    }
+
+    const double bottom = scroll_ + static_cast<double>(GetGeometry().size.y);
+    Array<TrackItem> items(allocator_);
+    for (const usize lane : markerLanes_) {
+        if (laneTops_[lane] >= bottom) {
+            break;
+        }
+
+        items.Clear();
+        if (auto read = source_->ReadItems(lane, pixels.range, items); !read) {
+            return read;
+        }
+
+        const float top = static_cast<float>(math::Max(laneTops_[lane] - scroll_, 0.0));
+        for (const TrackItem& item : items) {
+            if (item.kind != TrackItemKind::Marker) {
+                continue;
+            }
+
+            if (auto added = markerLines_.TryPushBack({item.id, item.start, item.color, top});
+                !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Box2<float> TrackLaneView::BoxOf(const ShownLane& lane, const ShownItem& shown) const noexcept {
+    const TrackItem& item = shown.item;
     const Vec2 size = GetGeometry().size;
     const TimePixels pixels(*scale_, size.x);
+    const uint8 tiers = math::Max(lane.style.tiers, uint8{1});
+    const float tierHeight = (lane.height - LaneSeparator) / static_cast<float>(tiers);
+    const float top =
+        lane.top +
+        tierHeight * static_cast<float>(math::Min(item.tier, static_cast<uint8>(tiers - 1)));
     if (item.kind == TrackItemKind::Key) {
         const Vec2 half = icons::CurveKeySize * 0.5f;
-        const Vec2 center{pixels.X(item.start), lane.top + (lane.height - LaneSeparator) * 0.5f};
+        const Vec2 center{pixels.X(item.start), top + tierHeight * 0.5f};
         return {center - half, center + half};
+    }
+
+    const float low = top + BarInset;
+    const float high = top + math::Max(tierHeight - BarInset, BarInset);
+    if (item.kind == TrackItemKind::Marker) {
+        const float width = MarkerLabelGap * 2 + ContentWidth(shown);
+        const float x = pixels.X(item.start);
+        // 오른쪽 끝에서 잘리면 왼쪽에 놓는다. 왼쪽에서도 잘리면 이름의 앞이 보이게 그대로 둔다.
+        const bool goesLeft = x <= size.x && x + width > size.x && x - width >= 0;
+        const float left = goesLeft ? x - width : x;
+        return {{left, low}, {left + width, high}};
     }
 
     const float left = math::Max(pixels.X(item.start), -BarOverscan);
     const float right = math::Min(pixels.X(item.end), size.x + BarOverscan);
-    return {{left, lane.top + BarInset},
-            {math::Max(right, left + BarMinimumWidth),
-             lane.top + math::Max(lane.height - LaneSeparator - BarInset, BarInset)}};
+    return {{left, low}, {math::Max(right, left + BarMinimumWidth), high}};
+}
+
+Box2<float> TrackLaneView::KeyNameBoxOf(const ShownLane& lane,
+                                        const ShownItem& shown) const noexcept {
+    const Box2<float> key = BoxOf(lane, shown);
+    const float left = key.max.x + KeyNameGap;
+    return {{left, key.min.y}, {left + ContentWidth(shown), key.max.y}};
+}
+
+float TrackLaneView::ContentWidth(const ShownItem& shown) noexcept {
+    return shown.nameWidth + (shown.showsIcon ? TrackItemIconSize.x : 0) +
+           (shown.showsIcon && shown.nameWidth > 0 ? TrackIconGap : 0);
+}
+
+float TrackLaneView::ContentLeft(const ShownLane& lane, const ShownItem& shown) const noexcept {
+    const Box2<float> box = BoxOf(lane, shown);
+    switch (shown.item.kind) {
+    case TrackItemKind::Key:
+        return box.max.x + KeyNameGap;
+    case TrackItemKind::Marker:
+        return box.min.x + MarkerLabelGap;
+    case TrackItemKind::Bar:
+        break;
+    }
+
+    // 왼쪽이 화면 밖인 막대도 이름은 보이는 자리에서 시작한다.
+    return math::Max(box.min.x, 0.0f) + BarLabelGap;
+}
+
+Box2<float> TrackLaneView::IconBoxOf(const ShownLane& lane, const ShownItem& shown) const noexcept {
+    const Box2<float> box = BoxOf(lane, shown);
+    const Vec2 at{ContentLeft(lane, shown), (box.min.y + box.max.y - TrackItemIconSize.y) * 0.5f};
+    return {at, at + TrackItemIconSize};
+}
+
+Result<void> TrackLaneView::AddName(ShownItem& shown, Vec2 at, Vec2 extent,
+                                    ColorRef color) noexcept {
+    float x = at.x;
+    float width = extent.x;
+    // 단으로 나눈 낮은 막대에는 들어가지 않을 수 있다. 키의 이름은 상자가 없다.
+    const bool fits = width >= TrackItemIconSize.x &&
+                      (shown.item.kind == TrackItemKind::Key || extent.y >= TrackItemIconSize.y);
+    if (!shown.item.icon.IsNull() && fits) {
+        shown.showsIcon = true;
+        x += TrackItemIconSize.x + TrackIconGap;
+        width -= TrackItemIconSize.x + TrackIconGap;
+    }
+
+    // 막대의 이름은 막대의 끝에서만 잘린다.
+    if (shown.item.kind != TrackItemKind::Bar) {
+        width = math::Min(width, TrackNameMaximumWidth);
+    }
+
+    // 글자 한 자도 못 넣을 자리다.
+    if (width < fontSize_) {
+        return Result<void>::Success();
+    }
+
+    scratch_.Clear();
+    if (auto named = ResolveDisplayText(shown.item.name, scratch_);
+        !named && named.Error() == ErrorCode::OutOfMemory) {
+        return named;
+    }
+
+    if (scratch_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (auto added =
+            labels_->Add(*shaper_, scratch_.View(), fontSize_, color, {x, at.y}, {0, 0.5f});
+        !added) {
+        return added;
+    }
+
+    const usize label = labels_->Count() - 1;
+    shown.label = static_cast<int32>(label);
+    shown.nameWidth = math::Min(labels_->SizeAt(label).x, width);
+    return Result<void>::Success();
+}
+
+Result<void> TrackLaneView::AddKeyNames(ShownLane& lane) noexcept {
+    // 다음 항목은 왼쪽 끝으로 정한다. 같은 자리면 뒤에 그리는 것이 다음이다. 막대의 상자는 화면
+    // 밖에서 잘리므로 처음 시간으로 본다.
+    struct Edge {
+        float x;
+        usize item;
+    };
+    Array<Edge> edges(allocator_);
+    if (auto reserved = edges.TryReserve(lane.items.Size()); !reserved) {
+        return reserved;
+    }
+
+    const TimePixels pixels(*scale_, GetGeometry().size.x);
+    for (usize i = 0; i < lane.items.Size(); ++i) {
+        const ShownItem& shown = lane.items[i];
+        const float left = shown.item.kind == TrackItemKind::Bar ? pixels.X(shown.item.start)
+                                                                 : BoxOf(lane, shown).min.x;
+        (void)edges.TryPushBack({left, i});
+    }
+
+    edges.Sort([](const Edge& left, const Edge& right) noexcept {
+        return left.x < right.x || (left.x == right.x && left.item < right.item);
+    });
+    for (usize i = 0; i < edges.Size(); ++i) {
+        ShownItem& shown = lane.items[edges[i].item];
+        if (shown.item.kind != TrackItemKind::Key) {
+            continue;
+        }
+
+        const Box2<float> box = BoxOf(lane, shown);
+        const float x = box.max.x + KeyNameGap;
+        const float width = i + 1 < edges.Size()
+                                ? math::Min(edges[i + 1].x - KeyNameGap - x, LongestName)
+                                : LongestName;
+        if (auto added =
+                AddName(shown, {x, (box.min.y + box.max.y) * 0.5f}, {width, box.max.y - box.min.y},
+                        ColorRef::FromTheme(ThemeSlot::Foreground));
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> TrackLaneView::BuildLabels() noexcept {
+    const ColorRef inBox = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
     labels_->Begin();
     for (ShownLane& lane : lanes_) {
+        // 소스가 그리는 줄이다.
+        if (lane.style.sourcePainted) {
+            continue;
+        }
+
         for (ShownItem& shown : lane.items) {
-            shown.label = -1;
-            if (shown.item.kind != TrackItemKind::Bar) {
-                continue;
+            const Box2<float> box = BoxOf(lane, shown);
+            const float middle = (box.min.y + box.max.y) * 0.5f;
+            const float height = box.max.y - box.min.y;
+            Result<void> added = Result<void>::Success();
+            if (shown.item.kind == TrackItemKind::Bar) {
+                const float x = ContentLeft(lane, shown);
+                added = AddName(shown, {x, middle}, {box.max.x - BarLabelGap - x, height}, inBox);
+            } else if (shown.item.kind == TrackItemKind::Marker) {
+                added = AddName(shown, {0, middle}, {LongestName, height}, inBox);
+                // 상자의 폭은 이름을 재야 알고, 자리는 폭에 달려 있다.
+                if (added && shown.label >= 0) {
+                    const float x = ContentLeft(lane, shown) +
+                                    (shown.showsIcon ? TrackItemIconSize.x + TrackIconGap : 0);
+                    labels_->MoveTo(static_cast<usize>(shown.label), {x, middle}, {0, 0.5f});
+                }
             }
 
-            const Box2<float> box = BoxOf(lane, shown.item);
-            // 글자 한 자도 못 넣을 막대다.
-            if (box.max.x - box.min.x < BarLabelGap * 2 + fontSize_) {
-                continue;
-            }
-
-            scratch_.Clear();
-            if (auto named = ResolveDisplayText(shown.item.name, scratch_);
-                !named && named.Error() == ErrorCode::OutOfMemory) {
-                return named;
-            }
-
-            if (scratch_.IsEmpty()) {
-                continue;
-            }
-
-            // 왼쪽이 화면 밖인 막대도 이름은 보이는 자리에서 시작한다.
-            const float x = math::Max(box.min.x, 0.0f) + BarLabelGap;
-            if (auto added = labels_->Add(*shaper_, scratch_.View(), fontSize_,
-                                          ColorRef::FromTheme(ThemeSlot::ForegroundHover),
-                                          {x, (box.min.y + box.max.y) * 0.5f}, {0, 0.5f});
-                !added) {
+            if (!added) {
                 return added;
             }
+        }
 
-            shown.label = static_cast<int32>(labels_->Count() - 1);
+        if (lane.style.keyNames) {
+            if (auto added = AddKeyNames(lane); !added) {
+                return added;
+            }
         }
     }
 
@@ -366,6 +548,10 @@ Result<void> TrackLaneView::BuildLabels() noexcept {
 
 Result<void> TrackLaneView::Rebuild() noexcept {
     if (auto read = ReadShownLanes(); !read) {
+        return read;
+    }
+
+    if (auto read = ReadMarkerLines(); !read) {
         return read;
     }
 
@@ -402,155 +588,6 @@ Result<void> TrackLaneView::Arrange(const Geometry& geometry) noexcept {
     return labels_->Arrange(geometry);
 }
 
-Result<void> TrackLaneView::PaintBar(PaintList& list, const ShownLane& lane, const ShownItem& shown,
-                                     int32 layer) const noexcept {
-    const Geometry& geometry = GetGeometry();
-    const TrackItem& item = shown.item;
-    const Box2<float> box = BoxOf(lane, item);
-    const Geometry bar =
-        geometry.MakeChild(box.max - box.min, {1, 0, 0, 1, box.min.x, box.min.y}, {}, {});
-    const bool selected = selection_.Contains(item.id);
-    const float alpha = item.readOnly || lane.readOnly ? ReadOnlyAlpha : 1.0f;
-    LinearColor outline = item.color;
-    if (selected || hovered_.id == item.id) {
-        outline = list.Theme().Get(selected ? ThemeSlot::ForegroundHover : ThemeSlot::Foreground);
-    }
-
-    auto painted =
-        list.TryAddBrush(bar,
-                         Brush::RoundedBox(WithAlpha(item.color, BarFillAlpha * alpha), BarRadius,
-                                           WithAlpha(outline, selected ? 1.0f : alpha),
-                                           selected ? BarSelectedOutline : BarOutline),
-                         {1, 1, 1, 1}, layer);
-    if (!painted || shown.label < 0) {
-        return painted;
-    }
-
-    // 이름은 막대 안에서 자른다.
-    const float width = box.max.x - box.min.x - BarLabelGap;
-    const Geometry inner = geometry.MakeChild({math::Max(width, 0.0f), box.max.y - box.min.y},
-                                              {1, 0, 0, 1, box.min.x, box.min.y}, {}, {});
-    if (auto clipped = list.PushClip(inner); !clipped) {
-        return clipped;
-    }
-
-    painted = labels_->PaintOne(list, static_cast<usize>(shown.label), layer);
-    list.PopClip();
-    return painted;
-}
-
-Result<void> TrackLaneView::PaintKeys(PaintList& list, const ShownLane& lane,
-                                      int32 layer) const noexcept {
-    const Geometry& geometry = GetGeometry();
-    const LinearColor backing = list.Theme().Get(ThemeSlot::Recessed);
-    const LinearColor selectedInk = list.Theme().Get(ThemeSlot::ForegroundHover);
-    const auto icon = [&](Vec2 center, Vec2 extent, VectorImageKey image,
-                          LinearColor color) noexcept {
-        const Vec2 at = center - extent * 0.5f;
-        return list.TryAddBrush(geometry.MakeChild(extent, {1, 0, 0, 1, at.x, at.y}, {}, {}),
-                                Brush::Vector(image, extent), color, layer);
-    };
-    const Vec2 border{KeyBorder, KeyBorder};
-    bool drew = false;
-    bool drewSelected = false;
-    float previous = 0;
-    for (const ShownItem& shown : lane.items) {
-        const TrackItem& item = shown.item;
-        if (item.kind != TrackItemKind::Key) {
-            continue;
-        }
-
-        const Box2<float> box = BoxOf(lane, item);
-        const bool selected = selection_.Contains(item.id);
-        // 같은 픽셀에 몰린 키는 하나만 그린다. 고른 키는 가려지지 않게 한다.
-        if (drew && math::Abs(box.min.x - previous) < 1 && (drewSelected || !selected)) {
-            continue;
-        }
-
-        drew = true;
-        drewSelected = selected;
-        previous = box.min.x;
-        const Vec2 center = (box.min + box.max) * 0.5f;
-        const Vec2 extent =
-            hovered_.id == item.id ? icons::CurveKeySize + border * 2 : icons::CurveKeySize;
-        const VectorImageKey image = KeyIcon(item.interp);
-        const float alpha = item.readOnly || lane.readOnly ? ReadOnlyAlpha : 1.0f;
-        auto painted = icon(center, extent + border * 2, image, backing);
-        if (painted) {
-            painted =
-                icon(center, extent, image, selected ? selectedInk : WithAlpha(item.color, alpha));
-        }
-
-        if (!painted) {
-            return painted;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> TrackLaneView::OnPaint(PaintList& list, int32 layer) const noexcept {
-    const Geometry& geometry = GetGeometry();
-    const Vec2 size = geometry.size;
-    const ThemeColors& theme = list.Theme();
-    auto painted =
-        PaintSolid(list, geometry, {{0, 0}, size}, theme.Get(ThemeSlot::Recessed), layer);
-    if (!painted || !scale_ || size.x <= 0) {
-        return painted;
-    }
-
-    const LinearColor ink = theme.Get(ThemeSlot::Foreground);
-    for (usize i = 0; painted && i < lanes_.Size(); ++i) {
-        const ShownLane& lane = lanes_[i];
-        const float bottom = lane.top + lane.height - LaneSeparator;
-        if (bottom > lane.top) {
-            painted = PaintSolid(list, geometry, {{0, lane.top}, {size.x, bottom}},
-                                 WithAlpha(ink, LaneFillAlpha), layer);
-        }
-    }
-
-    const TimePixels pixels(*scale_, size.x);
-    for (usize i = 0; painted && i < ticks_.Size(); ++i) {
-        if (ticks_[i].major) {
-            const float x = math::Round(pixels.X(ticks_[i].time));
-            painted = PaintSolid(list, geometry, {{x, 0}, {x + 1, size.y}},
-                                 WithAlpha(ink, LaneGridAlpha), layer);
-        }
-    }
-
-    for (usize i = 0; painted && i < lanes_.Size(); ++i) {
-        for (const ShownItem& shown : lanes_[i].items) {
-            if (painted && shown.item.kind == TrackItemKind::Bar) {
-                painted = PaintBar(list, lanes_[i], shown, layer);
-            }
-        }
-
-        if (painted) {
-            painted = PaintKeys(list, lanes_[i], layer);
-        }
-    }
-
-    if (painted) {
-        painted = PaintOutsidePlayRange(list, geometry, *scale_, layer);
-    }
-
-    if (!painted || gesture_ != Gesture::Marquee) {
-        return painted;
-    }
-
-    const LinearColor primary = theme.Get(ThemeSlot::Primary);
-    const Vec2 low{math::Min(pressAt_.x, dragAt_.x), math::Min(pressAt_.y, dragAt_.y)};
-    const Vec2 high{math::Max(pressAt_.x, dragAt_.x), math::Max(pressAt_.y, dragAt_.y)};
-    painted = PaintSolid(list, geometry, {low, high}, WithAlpha(primary, MarqueeFillAlpha), layer);
-    const Vec2 outline[] = {low, {high.x, low.y}, high, {low.x, high.y}, low};
-    return painted ? list.TryAddLines(geometry, outline,
-                                      {.color = WithAlpha(primary, MarqueeEdgeAlpha),
-                                       .thickness = 1,
-                                       .antialias = false},
-                                      layer)
-                   : Move(painted);
-}
-
 Result<SharedPtr<Element>> TrackLaneView::MakeHoverToolTip() noexcept {
     using Made = Result<SharedPtr<Element>>;
     const ShownItem* shown = FindShown(hovered_.id);
@@ -576,7 +613,9 @@ Result<SharedPtr<Element>> TrackLaneView::MakeHoverToolTip() noexcept {
 
     (void)ResolveDisplayText(item.name, name);
     Text text;
-    if (item.kind == TrackItemKind::Bar) {
+    if (hovered_.part == TrackItemPart::Icon && !item.iconToolTip.IsEmpty()) {
+        text = item.iconToolTip.Clone();
+    } else if (item.kind == TrackItemKind::Bar) {
         text = TrackBarToolTipText.Format({{"Name", item.name},
                                            {"Start", Text::FromValue(start.View())},
                                            {"End", Text::FromValue(end.View())}});

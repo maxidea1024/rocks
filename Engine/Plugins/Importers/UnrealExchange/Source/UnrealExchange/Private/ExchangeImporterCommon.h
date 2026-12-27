@@ -25,6 +25,11 @@ Result<void> ReadImportDocument(AssetImportContext& context, ExchangeClass expec
                                 ExchangeAsset& asset,
                                 const UnrealExchangeImportOptions*& options) noexcept;
 
+// 위와 같다. 클래스가 expected 가운데 하나면 된다(여러 클래스를 받는 임포터).
+Result<void> ReadImportDocument(AssetImportContext& context, Span<const ExchangeClass> expected,
+                                ExchangeAsset& asset,
+                                const UnrealExchangeImportOptions*& options) noexcept;
+
 // 10.6절 6번 4·5: 문서 blob 참조마다 역할 `blob:<hex>` 원본 byte를 찾고 검사한다(out[i] =
 // asset.blobs[i]의 byte). 실패: 원본 없음 MissingSource / NotFound(detail = blob 번호), 쓰지 않는
 // blob 원본 InvalidImportOption / InvalidArgument(detail = 원본 번호), 검사 CorruptBundle / 그

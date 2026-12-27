@@ -30,7 +30,9 @@ InlineEditableText::InlineEditableText(Allocator& allocator, SharedPtr<TextShape
       text_(allocator) {
 }
 
-InlineEditableText::~InlineEditableText() noexcept = default;
+InlineEditableText::~InlineEditableText() noexcept {
+    StopWatchingPress();
+}
 
 Result<void> InlineEditableText::Initialize(Args&& args) noexcept {
     if (initialized_) {
@@ -321,10 +323,6 @@ void InlineEditableText::HandleCommitted(StringView text, TextCommitReason reaso
 }
 
 void InlineEditableText::StartDelayedEnter(const PointerEvent& press) noexcept {
-    if (timer_) {
-        return;
-    }
-
     Application* app = Application::Find(*this);
     const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
     if (!app || !self) {
@@ -333,27 +331,114 @@ void InlineEditableText::StartDelayedEnter(const PointerEvent& press) noexcept {
         return;
     }
 
-    auto timer =
-        app->StartTimer(self, doubleSelectDelay_, Delegate<void()>::CreateLambda([this]() noexcept {
-                            const uint32 user = timerUser_;
-                            timer_.Reset();
-                            EnterEditingMode(user);
-                        }));
-    if (!timer) {
+    // 이미 예약했으면 시간은 처음 누름에서 잰다(UE도 예약이 있으면 새로 걸지 않는다). 지켜볼 누름만
+    // 바꾼다.
+    if (!timer_) {
+        auto timer = app->StartTimer(self, doubleSelectDelay_,
+                                     Delegate<void()>::CreateLambda([this]() noexcept {
+                                         const uint32 user = pressUser_;
+                                         timer_.Reset();
+                                         EnterEditingMode(user);
+                                     }));
+        if (!timer) {
+            Log::Warning(LogInlineEditableText,
+                         "The delayed inline edit timer could not start: {Error}",
+                         ErrorCodeName(timer.Error()));
+            return;
+        }
+
+        timer_ = Move(timer.Value());
+    }
+
+    pressSource_ = press.source;
+    pressUser_ = press.userId;
+    pressPointer_ = press.pointerId;
+    pressPosition_ = press.position;
+    WatchPress(*app);
+}
+
+void InlineEditableText::WatchPress(Application& app) noexcept {
+    StopWatchingPress();
+    // 행이 누름을 capture하면 이동이 여기 오지 않는다. 경로보다 먼저 보는 전처리기로 본다.
+    auto weak = app.WeakContext();
+    auto watch = weak ? app.AddInputPreprocessor(Application::InputPreprocessor::CreateLambda(
+                                                     [this](const InputPreview& input) noexcept {
+                                                         if (input.pointer) {
+                                                             ObservePress(*input.pointer);
+                                                         }
+
+                                                         return false;
+                                                     }),
+                                                 {.stage = InputPreprocessorStage::Overlay})
+                      : Result<uint64>::Failure(weak.Error());
+    if (!watch) {
+        // 끌기를 알 수 없으면 끄는 중에 편집이 열릴 수 있어 예약도 버린다.
         Log::Warning(LogInlineEditableText,
-                     "The delayed inline edit timer could not start: {Error}",
-                     ErrorCodeName(timer.Error()));
+                     "The delayed inline edit was dropped: its press cannot be watched ({Error})",
+                     ErrorCodeName(watch.Error()));
+        CancelPendingEnter();
         return;
     }
 
-    timer_ = Move(timer.Value());
-    timerUser_ = press.userId;
-    pressPointer_ = press.pointerId;
-    pressPosition_ = press.position;
+    pressApp_ = Move(weak.Value());
+    pressWatch_ = watch.Value();
+}
+
+void InlineEditableText::StopWatchingPress() noexcept {
+    if (pressWatch_ == 0) {
+        return;
+    }
+
+    if (auto app = pressApp_.Lock(); app && *app) {
+        (*app)->RemoveInputPreprocessor(pressWatch_);
+    }
+
+    pressWatch_ = 0;
+    pressApp_ = {};
+}
+
+void InlineEditableText::ObservePress(const PointerEvent& event) noexcept {
+    if (event.source != pressSource_ || event.userId != pressUser_ ||
+        event.pointerId != pressPointer_) {
+        return;
+    }
+
+    switch (event.type) {
+    case PointerEventType::Move: {
+        // 누른 채 끌기 시작하면 예약을 버린다(UE OnDragOver). 목록의 터치 팬은 요소 좌표로 같은
+        // 거리에서 시작하므로 화면과 요소 좌표 가운데 큰 쪽으로 잰다.
+        float moved = (event.position - pressPosition_).Length();
+        AffineTransform2D inverse;
+        if (GetGeometry().render.TryInverse(inverse)) {
+            const Vec2 local = inverse.Apply(event.position) - inverse.Apply(pressPosition_);
+            moved = math::Max(moved, local.Length());
+        }
+
+        if (moved > PointerDragThreshold) {
+            CancelPendingEnter();
+        }
+
+        return;
+    }
+
+    case PointerEventType::Up:
+        // 놓은 뒤 지나가는 이동은 끌기가 아니다. 예약은 그대로 둔다.
+        if (event.button == input::MouseButton::Left) {
+            StopWatchingPress();
+        }
+
+        return;
+    case PointerEventType::Cancel:
+        CancelPendingEnter();
+        return;
+    default:
+        return;
+    }
 }
 
 void InlineEditableText::CancelPendingEnter() noexcept {
     timer_.Reset();
+    StopWatchingPress();
 }
 
 bool InlineEditableText::SupportsKeyboardFocus() const noexcept {
@@ -380,27 +465,10 @@ KeyReply InlineEditableText::OnKeyEvent(const KeyEvent& key) noexcept {
 }
 
 PointerReply InlineEditableText::OnPointerEvent(const PointerEvent& event) noexcept {
-    if (editing_ || event.source != PointerSource::Mouse ||
+    // 터치 누름의 단추는 늘 왼쪽이다. UE도 처리하지 않은 터치를 마우스 왼쪽 누름으로 다룬다
+    // (Docs/Design/UiToolkit 20.18절).
+    if (editing_ || event.type != PointerEventType::Down ||
         event.button != input::MouseButton::Left) {
-        return Element::OnPointerEvent(event);
-    }
-
-    if (event.type == PointerEventType::Move) {
-        // 누른 채 끌기가 시작되면 예약을 취소한다(UE OnDragOver). 놓은 뒤 지나가는 이동은 예약을
-        // 그대로 둔다(행이 capture해 Up이 여기 오지 않아도 Application이 단추 상태를 안다).
-        const Vec2 moved = event.position - pressPosition_;
-        const Application* app = timer_ ? Application::Find(*this) : nullptr;
-        if (app && event.pointerId == pressPointer_ && event.userId == timerUser_ &&
-            app->IsPointerButtonDown(PointerSource::Mouse, timerUser_, pressPointer_,
-                                     input::MouseButton::Left) &&
-            moved.x * moved.x + moved.y * moved.y > PointerDragThreshold * PointerDragThreshold) {
-            CancelPendingEnter();
-        }
-
-        return Element::OnPointerEvent(event);
-    }
-
-    if (event.type != PointerEventType::Down) {
         return Element::OnPointerEvent(event);
     }
 

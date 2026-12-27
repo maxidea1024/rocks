@@ -4,6 +4,7 @@
 #include <Animation/Skeleton.generated.h>
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
 #include <AnimationRuntime/Composition/AnimationCompositionStretch.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -15,6 +16,8 @@ namespace rocks {
 namespace animation_composition_data {
 
 using namespace animation_composition_detail;
+
+constexpr LogCategory LogAnimationCompositionData{"AnimationRuntime.CompositionData"};
 
 Result<void> ReadTracks(const AnimationComposition& composition,
                         AnimationCompositionData& out) noexcept {
@@ -99,6 +102,72 @@ Result<void> ReadStretch(const Array<ClipCurve>& curves, Name name, float length
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
+// 이끌 동기 그룹과 그 트랙의 마커다. 검증이 syncSlot의 트랙이 있는지 봤다.
+Result<void> ReadSync(const AnimationComposition& composition,
+                      AnimationCompositionData& out) noexcept {
+    if (composition.syncGroup.IsNone()) {
+        return Result<void>::Success();
+    }
+
+    out.syncGroup = composition.syncGroup;
+    const AnimationCompositionTrack* synced = &out.tracks[0];
+    for (const AnimationCompositionTrack& track : out.tracks) {
+        if (!composition.syncSlot.IsNone() && track.slot == composition.syncSlot) {
+            synced = &track;
+        }
+    }
+
+    auto collected = CollectAnimationCompositionSyncMarkers(*synced, out.clips.View(), out.length,
+                                                            out.syncMarkers);
+    if (!collected && collected.Error() == ErrorCode::CapacityExceeded) {
+        // 마커가 없어도 재생에는 지장이 없다.
+        out.syncMarkers.Clear();
+        Log::Warning(LogAnimationCompositionData,
+                     "Animation composition {Asset} has more than {Limit} sync markers in its sync "
+                     "slot; it will not lead the sync group",
+                     composition.Id(), static_cast<uint64>(MaxAnimationCompositionSyncMarkers));
+        return Result<void>::Success();
+    }
+
+    if (!collected) {
+        return collected;
+    }
+
+    if (out.syncMarkers.IsEmpty()) {
+        Log::Warning(LogAnimationCompositionData,
+                     "Animation composition {Asset} has a sync group, but the clips of its sync "
+                     "slot have no sync markers; it will not lead the group",
+                     composition.Id());
+    }
+
+    return Result<void>::Success();
+}
+
+// 스스로 블렌드 아웃하는 동안 뒤에 마커가 남아 있을 수 있는지다. 끝나는 섹션이 없거나 게임 코드가
+// 끝내는 컴포지션은 때를 알 수 없어 참이다.
+bool HasMarkerWhileBlendingOut(const AnimationCompositionData& data) noexcept {
+    const float lead =
+        data.blendOutTriggerTime >= 0.0f ? data.blendOutTriggerTime : data.blendOut.time;
+    bool endsByItself = false;
+    for (usize index = 0; index < data.sections.Size() && data.autoBlendOut; ++index) {
+        const AnimationCompositionSection& section = data.sections[index];
+        if (!section.nextSection.IsNone()) {
+            continue;
+        }
+
+        const float end =
+            index + 1 < data.sections.Size() ? data.sections[index + 1].startTime : data.length;
+        // 마지막 마커보다 뒤에서만 블렌드 아웃하면 지금 지점을 알 수 없다(AnimationGraph 18.9절).
+        if (data.syncMarkers.Last().time > math::Max(end - lead, section.startTime)) {
+            return true;
+        }
+
+        endsByItself = true;
+    }
+
+    return !endsByItself;
+}
+
 // 첫 트랙의 슬롯이 속한 그룹 이름이다(검증이 모든 트랙이 같은 그룹인지 봤다).
 Result<Name> ReadSlotGroup(const Skeleton& skeleton, NamePool& names, Name slot) noexcept {
     auto group = FindAnimationSlotGroup(skeleton, names, slot);
@@ -116,6 +185,10 @@ Result<void> ReadRest(ObjectRegistry& registry, const ObjectAccessContext& acces
                       const AnimationComposition& composition, const Skeleton& skeleton,
                       AnimationCompositionData& out) noexcept {
     if (auto read = ReadTracks(composition, out); !read) {
+        return read;
+    }
+
+    if (auto read = ReadSync(composition, out); !read) {
         return read;
     }
 
@@ -155,6 +228,13 @@ Result<void> ReadRest(ObjectRegistry& registry, const ObjectAccessContext& acces
     out.blendOutTriggerTime = composition.blendOutTriggerTime;
     out.autoBlendOut = composition.autoBlendOut;
     out.rateScale = composition.rateScale;
+    if (!out.syncMarkers.IsEmpty() && !HasMarkerWhileBlendingOut(out)) {
+        Log::Warning(LogAnimationCompositionData,
+                     "Animation composition {Asset} has a sync group, but it blends out after its "
+                     "last sync marker; it will not lead the group",
+                     composition.Id());
+    }
+
     return Result<void>::Success();
 }
 

@@ -491,7 +491,8 @@ TEST(MaterialSchema_DefaultOutputNode) {
     nodegraph::SeededGraphIdSource ids(7, Guid{3, 3});
 
     nodegraph::GraphCommandList commands(env.allocator);
-    REQUIRE(env.material.CreateDefaultNodes(nodegraph::GraphRole::Main, Guid{1, 1}, ids, commands));
+    REQUIRE(
+        env.material.CreateDefaultNodes(nodegraph::GraphRole::Main, 0, Guid{1, 1}, ids, commands));
     REQUIRE(commands.Size() == 1);
     const nodegraph::GraphCommand& added = commands.View()[0];
     CHECK(added.kind == nodegraph::GraphCommandKind::AddNode);
@@ -500,12 +501,13 @@ TEST(MaterialSchema_DefaultOutputNode) {
     CHECK(added.layout.node == added.nodeData.id);
 
     nodegraph::GraphCommandList collapsed(env.allocator);
-    REQUIRE(env.material.CreateDefaultNodes(nodegraph::GraphRole::Collapsed, Guid{1, 1}, ids,
+    REQUIRE(env.material.CreateDefaultNodes(nodegraph::GraphRole::Collapsed, 0, Guid{1, 1}, ids,
                                             collapsed));
     CHECK(collapsed.Size() == 0);
 
     nodegraph::GraphCommandList function(env.allocator);
-    REQUIRE(env.function.CreateDefaultNodes(nodegraph::GraphRole::Main, Guid{1, 1}, ids, function));
+    REQUIRE(
+        env.function.CreateDefaultNodes(nodegraph::GraphRole::Main, 0, Guid{1, 1}, ids, function));
     CHECK(function.Size() == 0);
 }
 
@@ -515,7 +517,7 @@ TEST(MaterialSchema_DefaultOutputNeedsDefinition) {
     REQUIRE(env.ready);
     nodegraph::SeededGraphIdSource ids(7, Guid{3, 3});
     nodegraph::GraphCommandList commands(env.allocator);
-    CHECK(env.material.CreateDefaultNodes(nodegraph::GraphRole::Main, Guid{1, 1}, ids, commands)
+    CHECK(env.material.CreateDefaultNodes(nodegraph::GraphRole::Main, 0, Guid{1, 1}, ids, commands)
               .Error() == ErrorCode::NotFound);
 }
 

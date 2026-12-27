@@ -72,7 +72,8 @@ public:
 
     // 코드로 만든 정의를 둔다. 에셋 참조는 비운다. World의 SmartObjectSubsystem::Dictionary()로
     // 만든 사본이어야 한다. World에 등록되어 있으면 바로, 아니면 등록할 때 Smart Object로 등록한다.
-    // 등록 실패는 Warning이다. 오류는 위와 같다.
+    // 등록 실패는 Warning이다. 참조를 비우는 통지를 들은 쪽이 다른 에셋을 고르면 그 에셋을 쓰고
+    // definition은 버린다. 오류는 위와 같다.
     Result<void> SetDefinition(SharedPtr<const SmartObjectTemplate> definition) noexcept;
 
     // 로드했거나 코드가 둔 정의다. 없으면 비었다. 등록한 동안 에셋을 다시 저장하면 다음에 등록할
@@ -133,7 +134,7 @@ protected:
 private:
     friend class SmartObjectSubsystem;
 
-    // 게임 World의 subsystem이다. 없으면 nullptr이다(편집 World).
+    // World의 subsystem이다. 없으면 nullptr이다(미리보기 World).
     SmartObjectSubsystem* Subsystem() const noexcept;
     // 정의를 바꿀 수 있는지다. 등록한 동안이면 Warning을 남긴다.
     bool CanChangeDefinition() const noexcept;
@@ -151,8 +152,12 @@ private:
                                   SharedPtr<const SmartObjectTemplate> definition) noexcept;
     // 등록하기 직전에 부른다. 등록한 동안 다시 저장된 정의가 있으면 그것으로 바꾼다.
     void UseNextDefinition() noexcept;
+    // 편집 World를 멈춘 뒤에 부른다. 등록한 동안 undo로 바뀌었거나 다시 저장된 정의를 쓴다.
+    void UseEditedDefinition() noexcept;
     // 정의가 있으면 subsystem에 등록한다. 실패는 Warning이다.
     void RegisterSmartObject() noexcept;
+    // 파괴된 컴포넌트의 객체를 없앤다. 모음에 든 객체도 없앤다. 다시 등록하지 못한다.
+    void DestroySmartObject() noexcept;
     // subsystem이 부른다. 듣는 쪽이 이 컴포넌트를 없애도 된다(파괴는 미뤄진다).
     void DeliverEvent(const SmartObjectEvent& event) noexcept;
 

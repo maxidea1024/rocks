@@ -19,6 +19,13 @@ struct TempProject {
         const int count = snprintf(root, sizeof(root), "rocks-asset-database-%s-%u-%u", tag,
                                    static_cast<unsigned>(platform::CurrentProcessId()), next++);
         rootBytes = count > 0 ? static_cast<usize>(count) : 0;
+        // 중간에 죽은 옛 시험이 같은 pid로 남긴 폴더가 있을 수 있다. 그 pid는 지금 이 프로세스의
+        // 것이므로 비우고 시작한다. 없으면 NotFound라 결과는 보지 않는다. 지우지 못했으면 시험의
+        // 준비가 실패한다.
+        if (rootBytes != 0 && rootBytes < sizeof(root)) {
+            (void)platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), root, rootBytes);
+        }
+
         made = rootBytes != 0 && rootBytes < sizeof(root) &&
                platform::MakeDirectoryTree(platform::PhysicalFileSystem(), root, rootBytes);
     }

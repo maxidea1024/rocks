@@ -49,4 +49,9 @@ ROCKS_ANIMATIONRUNTIME_API void BlendTwoPosesPerBone(Span<const Transform3f> fir
                                                      Span<const uint16> bones,
                                                      Span<Transform3f> out) noexcept;
 
+// bones의 회전을 정규화한다(UE FCompactPose::NormalizeRotations). 길이가 0에 가까운 회전은 항등이
+// 된다. 여러 단계로 섞은 자세를 내보내기 전에 한 번 부른다.
+ROCKS_ANIMATIONRUNTIME_API void NormalizePoseRotations(Span<const uint16> bones,
+                                                       Span<Transform3f> pose) noexcept;
+
 } // namespace rocks

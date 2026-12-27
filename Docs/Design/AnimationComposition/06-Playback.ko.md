@@ -9,7 +9,7 @@ struct AnimationCompositionBlendOverride {
     float time = 0.25f;              // 초
     BlendEasing easing = BlendEasing::Hermite;
     AssetId customCurve;             // Custom이면 이미 로드된 FloatCurveAsset이어야 한다
-    AnimationBlendMode mode = AnimationBlendMode::Standard;
+    CompositionBlendMode mode = CompositionBlendMode::Standard;
     Name boneProfile;                // 스켈레톤에 없으면 InvalidArgument
 };
 
@@ -23,6 +23,7 @@ struct AnimationCompositionResume {
     float blendFrom = 0.0f;                       // 그 블렌드를 시작한 가중
     double blendElapsed = 0.0;                    // 그 블렌드를 시작하고 지난 시간(초)
     Span<const AnimationCompositionLink> linkOverrides;
+    Optional<bool> autoBlendOut;                  // 재생할 때 덮어쓴 값. 없으면 에셋 값
 };
 
 struct AnimationCompositionPlayOptions {
@@ -31,7 +32,8 @@ struct AnimationCompositionPlayOptions {
     Optional<float> startPosition;                // 초. 없으면 섹션의 시작
     bool stopOthersInGroup = true;
     Optional<AnimationCompositionBlendOverride> blendIn;   // 없으면 에셋 값
-    Optional<AnimationCompositionResume> resume;           // 있으면 blendIn은 비워야 한다
+    Optional<bool> autoBlendOut;                           // 없으면 에셋 값
+    Optional<AnimationCompositionResume> resume;           // 있으면 앞의 둘은 비워야 한다
 };
 
 // 재생기의 상태(6.8절 AnimationCompositionPlayStatus)에 로드 대기를 더한 값이다.
@@ -115,7 +117,7 @@ AnimationCompositionHandle ActiveAnimationComposition(Name slotGroup) const;
 - 이미 블렌드 아웃 중인 재생을 끊으면 끊김으로 표시한다. 새 블렌드가 남은 시간보다 빨리 끝날 때만 지금 가중에서 새로 내려간다. 이때 새 블렌드에서는 시간만 가져오고 곡선과 프로필은 하던 블렌드의 것을 쓴다(UE와 같다). 아니면 하던 블렌드를 그대로 이어 간다.
 - 한번 끊긴 재생은 되돌릴 수 없다. 섹션 이동, 연결 변경, 위치 지정은 오류다.
 - 스스로 블렌드 아웃 중일 때 섹션을 옮기거나 연결을 바꾸면 Warning을 내고 그 순간의 가중에서 다시 블렌드 인한다.
-- `autoBlendOut`이 거짓이면 끝 위치에서 가중을 유지한다. 정지 요청을 받아 가중이 0이 되어야 끝난다.
+- `autoBlendOut`이 거짓이면 끝 위치에서 가중을 유지한다. 정지 요청을 받아 가중이 0이 되어야 끝난다. 재생할 때 옵션이 에셋의 값을 덮을 수 있다. 상태의 `autoBlendOut`은 실제로 쓰는 값이고, 이어받는 쪽에 그대로 넘기면 된다.
 - 블렌드가 끝난 시각 뒤로는 진행하지 않는다. 한 프레임 안에서 끝나면 그 시각까지의 이벤트만 난다.
 - 일시정지 중에도 정지할 수 있고 가중은 계속 내려간다.
 
@@ -270,7 +272,7 @@ while (player.NextNotice(notice)) { /* 처리기 */ }             // 6
 
 - 클립도 6.9절의 항목 하나를 쓴다. 32개 한도와 놓는 순서를 컴포지션과 함께 센다. 슬롯이나 설정을 바꿔 재생해도 항목은 하나이고 메시와의 연결도 하나다.
 - 항목이 갖는 것은 `AnimationSlotClipData`다. 재생 데이터를 읽은 클립(가산이면 기준 클립도), 스켈레톤의 슬롯과 그룹 이름이 있다. 여러 컴포넌트가 나눠 읽는다.
-- 재생마다 새로 만드는 것은 섹션, 트랙, 세그먼트, 블렌드뿐이다. 클립의 재생 데이터는 복사하지 않고 함께 쥔다. 그래서 `AnimationCompositionClip`은 `AnimationClipData`를 값이 아니라 공유 포인터로 갖는다(4.5절).
+- 재생마다 새로 만드는 것은 섹션, 트랙, 세그먼트, 블렌드뿐이다. 클립의 재생 데이터는 복사하지 않고 함께 쥔다. 그래서 `SharedAnimationClip`은 `AnimationClipData`를 값이 아니라 공유 포인터로 갖는다(4.5절).
 - 한 에셋 id를 컴포지션과 클립으로 함께 재생하려 하면 `TypeMismatch`다.
 - `PreloadSlotClip(clip)`은 재생하지 않고 항목만 만든다.
 

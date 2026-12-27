@@ -6,6 +6,7 @@
 #include "MaterialFunctionLibraryTestBench.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SharedPtr.h>
 #include <EditorFramework/Shell/ShellAssetEvents.h>
 #include <GraphView/GraphActionMenu.h>

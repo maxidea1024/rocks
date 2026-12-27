@@ -361,6 +361,51 @@ TEST(EditFields_EnablesWithTheCondition) {
 
 // 필드 목록·노출·ReadOnly(setter가 있어도)·canEdit·EnableIf·revision 거부는 아무것도 바꾸지 않고
 // apply를 부르지 않는다.
+// 화면에 내놓지 않은 필드도 함수로 고치고 undo로 돌린다. 경로 쓰기는 거부한다(대조).
+TEST(EditFields_WritesHiddenFields) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeComponent<CommandProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    const auto read = [&]() noexcept {
+        int32 hidden = 0;
+        CHECK(fixture.world
+                  ->With<CommandProbeComponent>(probe,
+                                                [&](CommandProbeComponent& value) noexcept {
+                                                    hidden = value.hidden;
+                                                    return Result<void>::Success();
+                                                })
+                  .IsOk());
+        return hidden;
+    };
+    const int32 before = read();
+    const ObjectHandle targets[] = {probe};
+    const Guid fields[] = {fixture.FieldId(probe, "hidden")};
+    REQUIRE(fields[0] != Guid{});
+    const PathStep steps[] = {{fields[0]}};
+    FieldValue value(fixture.allocator);
+    value.kind = ValueKind::Int32;
+    value.signedInteger = before + 5;
+    CHECK(
+        fixture.commands.SetProperty(fixture.Header(), targets, PropertyPath{steps}, value).issue ==
+        CommandIssue::NotEditable);
+
+    const CommandResult edited = fixture.commands.EditFields(
+        fixture.Header(), targets, fields,
+        ApplyDelegate::CreateLambda([&](ObjectHandle object, uint32) noexcept -> Result<bool> {
+            auto wrote = fixture.world->With<CommandProbeComponent>(
+                object, [&](CommandProbeComponent& component) noexcept {
+                    component.hidden = before + 5;
+                    return Result<void>::Success();
+                });
+            return wrote ? Result<bool>::Success(true) : Result<bool>::Failure(wrote.Error());
+        }));
+    CHECK(edited.IsSuccess() && edited.outcome.written == 1);
+    CHECK(read() == before + 5);
+    CHECK(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(read() == before);
+}
+
 TEST(EditFields_Rejections) {
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -392,8 +437,8 @@ TEST(EditFields_Rejections) {
         RejectedWith(fixture.commands.EditFields(fixture.Header(), targets, once, ApplyDelegate{}),
                      CommandIssue::InvalidValue, ErrorCode::InvalidArgument));
 
-    // 노출: DisplayOnly·노출 없음·setter 없는 ReadOnly.
-    const StringView notEditable[] = {"shownOnly", "hidden", "fixed"};
+    // DisplayOnly와 setter 없는 ReadOnly.
+    const StringView notEditable[] = {"shownOnly", "fixed"};
     for (const StringView name : notEditable) {
         const Guid field[] = {fixture.FieldId(probe, name)};
         REQUIRE(field[0] != Guid{});

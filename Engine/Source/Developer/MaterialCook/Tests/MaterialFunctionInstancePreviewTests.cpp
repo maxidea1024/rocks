@@ -1,5 +1,6 @@
 #include "MaterialCookProcessorTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <MaterialCook/MaterialFunctionChain.h>
 #include <MaterialCook/MaterialFunctionInstancePreview.h>

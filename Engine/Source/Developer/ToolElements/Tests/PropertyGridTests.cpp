@@ -377,7 +377,8 @@ public:
 
     Result<SharedPtr<Element>> MakeNameElement(const PropertyGridItem& item,
                                                Allocator& allocator) noexcept override {
-        if (item.key != CastShadowKey) {
+        // 글을 다는 시험은 격자가 만든 이름을 본다.
+        if (item.key != CastShadowKey || notedRows) {
             return Result<SharedPtr<Element>>::Success(SharedPtr<Element>{});
         }
 

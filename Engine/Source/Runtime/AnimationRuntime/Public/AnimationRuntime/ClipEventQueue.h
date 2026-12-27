@@ -18,7 +18,7 @@ class RandomStream;
 // triggerWeightThreshold ≤ instanceWeight, 거르기(Lod면 filterLod > predictedLod), 확률(구간
 // 이벤트는 늘 통과, 아니면 random.NextFloat01() < triggerChance — 앞 조건이 거짓이면 난수를 뽑지
 // 않는다). 구간 이벤트는 같은 것(source·eventIndex)이 queue에 이미 있으면 넣지 않는다(먼저 들어간
-// reachedEnd가 남는다).
+// reachedEnd가 남고, fromInactive는 하나라도 활성이면 거짓이 된다).
 //
 // 사용 예:
 //   if (auto queued = QueueClipEvents(clip.events.View(), &clip, hits.View(), context, random,

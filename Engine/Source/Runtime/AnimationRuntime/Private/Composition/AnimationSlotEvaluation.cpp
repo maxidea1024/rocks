@@ -1,7 +1,5 @@
 #include "../PoseMath.h"
 
-#include <AnimationRuntime/AdditiveEvaluation.h>
-#include <AnimationRuntime/ClipEvaluation.h>
 #include <AnimationRuntime/Composition/AnimationCompositionBinding.h>
 #include <AnimationRuntime/Composition/AnimationCompositionClipPosition.h>
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
@@ -13,6 +11,7 @@
 #include <AnimationRuntime/PoseBlend.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/RequiredBones.h>
+#include <AnimationRuntime/SharedAnimationClipEvaluation.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 
@@ -388,28 +387,17 @@ Result<void> AnimationSlotEvaluator::EvaluateClip(const AnimationSlotPlayback& p
                                                   CurveSet& curves) noexcept {
     const AnimationCompositionData& composition = *playback.composition;
     const uint32 index = composition.tracks[playback.track].segments[position.segment].clip;
-    const AnimationClipData& clip = *composition.clips[index].data;
-    const ClipBinding& binding = playback.binding->clips[index];
-    ClipPoseContext context;
+    const Span<const SharedAnimationClip> clips = composition.clips.View();
+    const Span<const ClipBinding> bindings = playback.binding->clips.View();
     // 쓰는 범위의 끝은 클립 길이를 허용 오차만큼 넘을 수 있다. 커브는 넘은 시간을 외삽하므로
     // 자른다.
-    context.seconds = math::Min(position.seconds, static_cast<double>(clip.playLength));
-    context.interpolation = clip.interpolation;
-    context.rootMotion = clip.rootMotion;
-    context.extractRootMotion = extractRootMotion_;
-    if (clip.additiveType == AdditiveType::None) {
-        EvaluateClipPose(bones_, binding, clip.playback, required_, context, local,
-                         scratch_.component.View());
-        return EvaluateClipCurveSet(clip.playback, context.seconds, curves);
-    }
-
-    // 유효하지 않은 가산 입력은 항등과 빈 커브가 된다. 알리는 일은 재생하는 쪽이 한 번 한다.
-    const AdditiveClipInput input =
-        AnimationCompositionAdditiveInput(composition, *playback.binding, index);
-    (void)EvaluateAdditiveClipPose(bones_, binding, clip.playback, required_, context, input, local,
-                                   scratch_.component.View(), scratch_.baseLocal.View());
-    return EvaluateAdditiveClipCurves(clip.playback, context.seconds, input, curves,
-                                      scratch_.baseCurves);
+    const double seconds =
+        math::Min(position.seconds, static_cast<double>(clips[index].data->playLength));
+    EvaluateSharedAnimationClip(bones_, required_, clips, bindings, index, seconds,
+                                extractRootMotion_, local, scratch_.component.View(),
+                                scratch_.baseLocal.View());
+    return EvaluateSharedAnimationClipCurves(clips, bindings, index, seconds, curves,
+                                             scratch_.baseCurves);
 }
 
 } // namespace animation_composition_detail

@@ -20,6 +20,7 @@
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphViewModel.h>
+#include <Localization/Loc.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
 #include <NodeGraph/NodePropertyWriter.h>
@@ -34,7 +35,7 @@ namespace rocks::editor {
 namespace {
 
 constexpr StringView CalledCheckPath = "/Game/SelfTest/MF_SelfTestCalled";
-constexpr StringView CalledCheckName = "MF_SelfTestCalled";
+constexpr TextLiteral CalledCheckName = Invariant("MF_SelfTestCalled");
 constexpr StringView CalledCheckCapture = "MaterialCalledParameters.ppm";
 constexpr StringView CalledCheckScalar = "Inner Roughness";
 constexpr StringView CalledCheckVector = "Inner Tint";
@@ -111,7 +112,7 @@ bool MaterialEditorWindow::SelfCheckCalledParameters(
     canvas_->ClearSelection();
     const Optional<Vec2> spot = EmptyGraphPoint();
     if (!expect(made.IsOk() && drag && spot.HasValue() &&
-                    drag.Value()->Initialize({&item, 1}, Text::FromValue(CalledCheckName)),
+                    drag.Value()->Initialize({&item, 1}, Text(CalledCheckName)),
                 "a function with parameters can be dragged")) {
         return false;
     }
@@ -122,12 +123,14 @@ bool MaterialEditorWindow::SelfCheckCalledParameters(
         .pointer = {ui::PointerEventType::Move, *spot}, .modifiers = {}, .operation = drag.Value()};
     if (expect(canvas_->OnDragOver(event) == ui::DragOverReply::Accept && canvas_->OnDrop(event),
                "dropping the function adds a call")) {
+        // 놓은 노드를 고르면 다음 프레임에 Details가 앞에 선다. 먼저 끝낸다.
+        FlushDetails();
         expect(docks_->ActivateTab(MaterialEditorParametersTab).IsOk() && draw() &&
                    list.Parameters().Size() == before + CalledCheckCount &&
                    list.GetVisibility() == ui::Visibility::Visible,
                "the Parameters tab lists the parameters of the function");
         // 새 줄이 다 놓인 다음 프레임을 남긴다.
-        expect(draw() && context.capture.Execute(CalledCheckCapture),
+        expect(draw() && IsShowingParameters() && context.capture.Execute(CalledCheckCapture),
                "the parameters of the function can be captured");
         expect(canvas_->UndoEdit() && draw() && list.Parameters().Size() == before,
                "undoing the call removes its parameters");

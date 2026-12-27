@@ -628,7 +628,8 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     }
 
     if (ready && platformStats_) {
-        ready = platformStats_->Register(docks_, MaterialEditorPlatformStatsTab);
+        // 창의 docks_는 배치가 끝나야 찬다.
+        ready = platformStats_->Register(docks.Value(), MaterialEditorPlatformStatsTab);
     }
 
     if (ready) {

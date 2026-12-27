@@ -9,6 +9,7 @@
 
 namespace rocks::ui {
 
+class Application;
 class EditableTextBox;
 class TextLabel;
 class TextShaper;
@@ -26,9 +27,9 @@ inline constexpr double InlineEditDoubleSelectDelaySeconds = 0.5;
 //   - F2(이 요소에 초점이 있을 때 — 선택 질의가 있으면 초점을 받지 않으므로 행이 F2 명령에서
 //     EnterEditingMode를 부른다).
 //   - 선택 질의가 있으면: 이미 선택된 항목을 다시 누르고 doubleSelectDelay가 지나면(그 사이 두 번
-//     누르기·누른 채 끌기면 취소, Ctrl·Shift를 누른 채 누르면 예약하지 않는다). 행이 다른 항목에
-//     다시 묶이면 CancelPendingEnter로 예약을 버린다. 누름은 처리하지 않아 행의
-//     선택·끌기가 그대로 동작한다.
+//     누르기·누른 채 끌기면 취소 — 행이 누름을 capture해도 안다, Ctrl·Shift를 누른 채 누르면
+//     예약하지 않는다). 행이 다른 항목에 다시 묶이면 CancelPendingEnter로 예약을 버린다. 누름은
+//     처리하지 않아 행의 선택·끌기가 그대로 동작한다.
 //   - 선택 질의가 없으면: 초점이 있는 상태에서 누르기.
 //   - doubleSelectDelay가 0이면 위 지연 대신 두 번 누르기(선택 질의가 없으면 초점이 있을 때).
 //   - EnterEditingMode(user).
@@ -125,6 +126,10 @@ private:
     // 끝내고 상자를 원래 글자로 되돌린다. restoreFocus면 편집 전 초점으로 돌린다.
     void Revert(bool restoreFocus) noexcept;
     void StartDelayedEnter(const PointerEvent& press) noexcept;
+    // 예약을 건 누름을 놓을 때까지 지켜본다(ObservePress). 붙이지 못하면 예약을 버린다.
+    void WatchPress(Application& app) noexcept;
+    void StopWatchingPress() noexcept;
+    void ObservePress(const PointerEvent& event) noexcept;
     Result<void> ShapeLabel() noexcept;
 
     Allocator& allocator_;
@@ -142,10 +147,14 @@ private:
     SharedPtr<TextLabel> label_;
     SharedPtr<EditableTextBox> box_;
     SharedPtr<UiTimer> timer_;
-    uint32 timerUser_ = 0;
-    Vec2 pressPosition_{};
-    // 예약을 건 누름의 포인터다(그 왼쪽 단추를 누른 채 끌 때만 예약을 버린다 — UE OnDragOver).
+    // 예약을 건 누름이다(누른 채 끌 때만 예약을 버린다 — UE OnDragOver).
+    PointerSource pressSource_ = PointerSource::Mouse;
+    uint32 pressUser_ = 0;
     uint32 pressPointer_ = 0;
+    Vec2 pressPosition_{};
+    // 그 누름을 지켜보는 입력 전처리기 번호(없으면 0)와 붙인 Application이다.
+    WeakPtr<Application*> pressApp_;
+    uint64 pressWatch_ = 0;
     uint32 editUser_ = 0;
     WeakPtr<Element> focusBefore_;
     Delegate<bool()> isSelected_;

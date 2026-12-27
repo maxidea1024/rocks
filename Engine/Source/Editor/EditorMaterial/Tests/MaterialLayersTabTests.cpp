@@ -12,6 +12,7 @@
 #include <MaterialCook/MaterialLayerResolve.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.h>
+#include <NodeGraphTools/GraphActions.h>
 #include <ObjectSerialization/StructRecord.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Controls/ResetToDefaultButton.h>

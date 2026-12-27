@@ -880,10 +880,6 @@
       "source": "Clear Keyboard Focus on Commit",
       "context": "rocks::ui::SpinBoxWidget::clearKeyboardFocusOnCommit_ DisplayName"
     },
-    "3794b240-3d8c-962c-b110-63fe7f0039fb": {
-      "source": "Where the content sits in the space left after scaling: 0 is the start, 1 the end.",
-      "context": "rocks::ui::ScaleLayerWidget::alignment_ Help"
-    },
     "37a7454c-c260-0e34-b325-ad96754d6647": {
       "source": "Scale Y",
       "context": "rocks::ui::WidgetAnimationChannel::ScaleY DisplayName"
@@ -1096,10 +1092,6 @@
       "source": "Outline Settings",
       "context": "Category Brush|Outline Settings"
     },
-    "4609793a-278a-c684-738b-f23d81a4be95": {
-      "source": "Performance",
-      "context": "Category Performance"
-    },
     "4707a1af-6b80-aeaa-407e-276b69b77f02": {
       "source": "Widget Vertical Alignment",
       "context": "rocks::ui::WidgetVerticalAlignment DisplayName"
@@ -1239,10 +1231,6 @@
     "4ffc43b1-97bd-c276-a86c-4242c346ebab": {
       "source": "Text Styles",
       "context": "rocks::ui::RichTextBlockWidget::styles_ DisplayName"
-    },
-    "50028f59-d3e2-e032-ae02-e4cf156818bf": {
-      "source": "Alignment",
-      "context": "rocks::ui::ScaleLayerWidget::alignment_ DisplayName"
     },
     "50ad4609-1880-522a-ddb4-998df73c0d52": {
       "source": "Delayed",
@@ -1516,10 +1504,6 @@
       "source": "Auto",
       "context": "rocks::ui::WidgetAccessibleBehavior::Auto DisplayName"
     },
-    "62449f0b-f31d-41bc-6579-3bbd43b07078": {
-      "source": "Space between the button border and its content.",
-      "context": "rocks::ui::ButtonWidget::padding_ Help"
-    },
     "6245a35e-9404-3b8f-dc58-0430add64b06": {
       "source": "Vertical",
       "context": "rocks::ui::DynamicBoxType::Vertical DisplayName"
@@ -1547,10 +1531,6 @@
     "63ce437c-c345-7925-2453-e9854d2fca76": {
       "source": "Template Tree",
       "context": "rocks::ui::WidgetAsset::tree_ DisplayName"
-    },
-    "63daf729-a8e9-b2a4-7cda-285a42217258": {
-      "source": "Padding",
-      "context": "rocks::ui::ButtonWidget::padding_ DisplayName"
     },
     "63e88958-1733-ef3e-2913-1fc0ced2a246": {
       "source": "Inner Slot Padding",

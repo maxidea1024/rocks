@@ -1,10 +1,13 @@
 #include "MaterialCookProcessorTestSupport.h"
 
+#include <AssetCooker/AssetCooker.module.generated.h>
+#include <AssetCooker/CookArtifacts.h>
 #include <AssetCooker/CookConfig.h>
 #include <AssetCooker/CookProcessor.h>
 #include <AssetCooker/CookProject.h>
 #include <AssetCooker/CookRootLock.h>
 #include <AssetRuntime/CookedManifest.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
 #include <MaterialCook/MaterialFunctionCookProcessor.h>
@@ -31,18 +34,39 @@ constexpr Guid InnerSampleNodeId{0x14, 3};
 constexpr Guid InnerOutputNodeId{0x14, 4};
 constexpr Guid OuterOutputId{0x68, 0x11};
 constexpr Guid InnerOutputId{0x68, 0x12};
-constexpr StringView FlowManifestPath = "Saved/Cooked/Test/CookedManifest.rman";
+// 저장 디렉터리 아래의 매니페스트 자리다(프로필 id는 Test다).
+constexpr StringView FlowManifestPath = "/Cooked/Test/CookedManifest.rman";
 
 ContentHash HashOf(uint8 mark) noexcept {
     return ContentHasher::Hash(Span<const uint8>(&mark, 1));
 }
+
+// 아무것도 만들지 않는 셰이더 라이브러리 단계다(그래픽 backend가 있는 프로필은 단계가 있어야
+// 게시한다).
+class FunctionCookShaderStage final : public CookArtifactStage {
+public:
+    CookArtifactKind Kind() const noexcept override {
+        return CookArtifactKind::ShaderLibrary;
+    }
+
+    NuggetProcessorId Identity() const noexcept override {
+        return NuggetProcessorId{Guid{0xFC00, 1}, Guid{0xFC00, 2}};
+    }
+
+    Result<void> Run(const CookArtifactRequest&, CookArtifactSink&) noexcept override {
+        return Result<void>::Success();
+    }
+};
 
 struct FunctionCookProject {
     FunctionCookProject(ProcessorScene& processorScene, const char* tag) noexcept
         : scene(processorScene), allocator(scene.env.allocator), root(tag),
           project(allocator, root.Root()), hooks(allocator, scene.env.types), tokens(allocator),
           set(allocator, editor_set_test::SaveConfig(scene.env, project, hooks)) {
-        ready = root.made && project.ready && project.files.Ready() && project.Rebuild() &&
+        // 쿠킹 보고서를 쓰려면 AssetCooker의 타입이 있어야 한다.
+        ready = root.made && project.ready &&
+                generated::AssetCooker::RegisterModuleTypes(scene.env.modules).IsOk() &&
+                stages.Register(shaders).IsOk() && project.files.Ready() && project.Rebuild() &&
                 RegisterMaterialAssetHooks(hooks, tokens).IsOk() && set.Initialize().IsOk() &&
                 lock.Acquire(project.layout, 0).IsOk() && MakeAssets();
     }
@@ -215,13 +239,21 @@ struct FunctionCookProject {
         request.settings = &settings;
         request.cookSettings = HashOf('S');
         request.engineContent = &engineContent;
+        request.stages = &stages;
         request.engineContentSettings = HashOf('C');
         request.cookedBy = asset_test::TestEngineVersion;
         if (auto cooked = CookProject(allocator, request, result); !cooked) {
             return Result<CookedManifest>::Failure(cooked.Error());
         }
 
-        return ReadCookedManifest(allocator, project.files.Bytes(FlowManifestPath));
+        // 메모리 파일 시스템의 루트는 Content라서, 그 밖의 파일은 전체 경로로 찾는다.
+        String manifest(allocator);
+        if (!manifest.TryAssign(project.layout.SavedDirectory()) ||
+            !manifest.TryAppend(FlowManifestPath)) {
+            return Result<CookedManifest>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return ReadCookedManifest(allocator, project.files.Bytes(manifest.View()));
     }
 
     ProcessorScene& scene;
@@ -233,6 +265,8 @@ struct FunctionCookProject {
     Array<AssetTypeHookRegistration> tokens;
     EditorPackageSet set;
     AssetDatabaseLock lock;
+    FunctionCookShaderStage shaders;
+    CookArtifactStageTable stages;
     bool ready = false;
 };
 

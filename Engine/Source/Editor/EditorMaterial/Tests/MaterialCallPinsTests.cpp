@@ -2,6 +2,7 @@
 #include "MaterialGraphToolsTestBench.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
 
 // 부르는 함수에 맞춰 호출 노드의 핀을 고치는 시험이다(Docs/Design/MaterialEditor 15.1절 MED110).

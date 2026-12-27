@@ -36,7 +36,7 @@ struct MeshBatchSet {
 // 사용 예:
 //   MeshBatchSet set(allocator);
 //   if (auto grouped = GroupMeshes(allocator, collector.Meshes(), set); !grouped) { ... }
-Result<void> GroupMeshes(Allocator& allocator, Array<SourceMesh>& meshes,
-                         MeshBatchSet& out) noexcept;
+ROCKS_LEVELMESHBATCHING_API Result<void>
+GroupMeshes(Allocator& allocator, Array<SourceMesh>& meshes, MeshBatchSet& out) noexcept;
 
 } // namespace rocks::mesh_batch

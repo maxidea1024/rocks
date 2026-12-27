@@ -55,9 +55,9 @@ public:
     const PlumeDataSetLayout* Layout() const noexcept;
 
     // 쓰기 버퍼를 잡는다: 현재가 아니고 읽기 참조가 없는 버퍼, 없으면 새 버퍼. resetDestination이면
-    // 인스턴스 수를 0으로 둔다. clearSpawnedIds면 생성 ID 목록을 비운다(프레임 처음). 같은 프레임의
-    // 이벤트 처리기 버퍼는 거짓으로 연다(이번 프레임 생성 ID를 그대로 둔다 — UE BeginSimulate,
-    // 08.21.5절).
+    // 인스턴스 수를 0으로 둔다. clearSpawnedIds면 생성 ID 목록을 비우고 쓰기 버퍼 생성 수를 0으로
+    // 둔다(프레임 처음). 같은 프레임의 이벤트 처리기 버퍼는 거짓으로 연다(이번 프레임 생성 ID를
+    // 그대로 두고 현재 버퍼의 생성 수를 이어받는다 — UE BeginSimulate, 08.21.5절, 09.16.3절).
     // 오류: WrongContext(Init 전이거나 이미 쓰는 중), CapacityExceeded(MaxBuffers), OutOfMemory.
     Result<ParticleBuffer*> BeginSimulate(bool resetDestination = true,
                                           bool clearSpawnedIds = true) noexcept;
@@ -106,7 +106,8 @@ public:
 
     // 현재 버퍼를 제자리에서 고칠 수 있게 한다(LWC tile rebase — 08.19-Pu5eSpaceAndBounds.ko.md
     // 8.19.3절). 읽기 참조가 없으면 그대로, 있으면 새 쓰기 버퍼에 지금 행을 모두 복사해 현재로
-    // 바꾼다(읽는 쪽 버퍼는 그대로다). 현재 버퍼가 없으면 아무것도 하지 않는다.
+    // 바꾼다(읽는 쪽 버퍼는 그대로다). 복사할 때 생성 수·이번 프레임 생성 ID·영속 ID 표·MaxUsedId를
+    // 그대로 옮긴다(09.16.3절). 현재 버퍼가 없으면 아무것도 하지 않는다.
     // 오류: WrongContext(Init 전이거나 쓰는 중), BeginSimulate·Allocate 오류. 실패하면 현재 버퍼는
     // 그대로다. 수명: 성공하면 현재 버퍼 포인터가 바뀔 수 있다 — CurrentData()를 다시 읽는다.
     //   if (set.MakeCurrentWritable()) { set.CurrentData()->FloatComponent(0)[0] += 1.0f; }
@@ -139,8 +140,13 @@ public:
     //   set.BeginIdUpdate(0);
     Result<void> CarryIds(uint32 idColumn, int32 rows) noexcept;
 
-    // 실행 뒤 쓰기 버퍼의 유효 행 수를 적는다. 전제: 0 ≤ count ≤ 할당 수.
+    // 실행 뒤 쓰기 버퍼의 유효 행 수를 적는다. 쓰기 버퍼 생성 수가 count보다 크면 count로 줄인다
+    // (처리기 패스가 입자를 죽인 경우). 전제: 0 ≤ count ≤ 할당 수.
     void SetDestinationCount(int32 count) noexcept;
+    // 이번 프레임 시뮬레이션이 새로 만든 입자 수를 쓰기 버퍼에 적는다(09.16.3절 — 이미터 생성
+    // 단계가 SetDestinationCount 바로 뒤에 부른다). 전제: 쓰는 중, 0 ≤ count ≤ 쓰기 버퍼 인스턴스
+    // 수.
+    void SetDestinationSpawnedCount(int32 count) noexcept;
 
     // 영속 ID 상태다(UE FreeIDsTable·NumFreeIDs·SpawnedIDsTable·MaxUsedID).
     Span<const int32> FreeIds() const noexcept; // 앞 FreeIdCount개가 유효

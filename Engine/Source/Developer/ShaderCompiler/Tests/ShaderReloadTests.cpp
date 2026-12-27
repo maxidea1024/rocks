@@ -310,11 +310,14 @@ TEST(ShaderStatistics_EachFormatCountsInstructions) {
                                               : id == "D3D11_SM5" ? ShaderStatisticsSource::Dxbc
                                                                   : ShaderStatisticsSource::SpirV;
         CHECK(lightCount.Value().source == source && heavyCount.Value().source == source);
-        CHECK(lightCount.Value().instructions > 0 && lightCount.Value().textureInstructions == 0 &&
-              lightCount.Value().flowControlInstructions == 0);
+        // DXBC는 끝의 ret도 흐름 제어로 센다.
+        const uint32 lightFlow = source == ShaderStatisticsSource::Dxbc ? 1 : 0;
+        CHECK(lightCount.Value().instructions > 0);
+        CHECK(lightCount.Value().textureInstructions == 0);
+        CHECK(lightCount.Value().flowControlInstructions == lightFlow);
         CHECK(heavyCount.Value().instructions > lightCount.Value().instructions);
         CHECK(heavyCount.Value().textureInstructions == 1);
-        CHECK(heavyCount.Value().flowControlInstructions >= 1);
+        CHECK(heavyCount.Value().flowControlInstructions > lightFlow);
         CHECK(!plain.values.Has(ShaderNuggetValue::Statistics));
         CHECK(!(plain.key == heavy.key));
         CHECK(SameBytes(plain.values.Part(ShaderNuggetValue::Code),

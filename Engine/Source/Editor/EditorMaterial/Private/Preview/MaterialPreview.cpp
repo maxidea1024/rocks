@@ -50,7 +50,7 @@ constexpr TextLiteral MaterialPreviewDomainText =
     Loc("MaterialEditor.Preview.DomainNotSupported",
         "The preview supports Surface and User Interface materials only.");
 constexpr TextLiteral MaterialPreviewNoParentText =
-    Loc("MaterialEditor.Preview.NoParent", "This material instance has no parent.");
+    Loc("MaterialEditor.Preview.NoParent", "This instance has no parent.");
 constexpr TextLiteral MaterialPreviewMissingParentText =
     Loc("MaterialEditor.Preview.MissingParent",
         "The parent material could not be read. See the Output Log for details.");

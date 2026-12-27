@@ -74,6 +74,10 @@ public:
             owner.PauseLogic("test");
         }
 
+        if (control->onExecute != nullptr) {
+            control->onExecute(*this, owner, control->executeContext);
+        }
+
         if (control->requestOnExecute) {
             owner.RequestExecution(control->requestResult);
         }

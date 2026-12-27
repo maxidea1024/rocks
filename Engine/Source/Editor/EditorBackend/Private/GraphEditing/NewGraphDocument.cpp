@@ -5,6 +5,7 @@
 #include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphIdSource.h>
 #include <NodeGraph/GraphMutator.h>
+#include <NodeGraph/GraphOwnership.h>
 #include <NodeGraph/GraphSchema.h>
 
 namespace rocks::editor {
@@ -51,9 +52,27 @@ Result<void> BuildNewGraph(const nodegraph::NodeTypeRegistry& registry,
 
     nodegraph::GraphCommandList commands(document.graphs.GetAllocator());
     if (auto made =
-            schema.CreateDefaultNodes(nodegraph::GraphRole::Main, mainId.Value(), ids, commands);
+            schema.CreateDefaultNodes(nodegraph::GraphRole::Main, 0, mainId.Value(), ids, commands);
         !made) {
         return made;
+    }
+
+    // 기본 노드가 갖는 하위 그래프도 만든다(NodeGraph 10.2절). 목록이 늘며 옮겨지므로 값을 먼저
+    // 꺼낸다.
+    const usize defaults = commands.Size();
+    for (usize index = 0; index < defaults; ++index) {
+        const nodegraph::GraphCommand& command = commands.View()[index];
+        if (command.kind != nodegraph::GraphCommandKind::AddNode &&
+            command.kind != nodegraph::GraphCommandKind::InsertNode) {
+            continue;
+        }
+
+        const nodegraph::NodeTypeId type = command.nodeData.type;
+        const Guid node = command.nodeData.id;
+        if (auto owned = nodegraph::AppendOwnedGraphs(mutator.View(), type, node, ids, commands);
+            !owned) {
+            return owned;
+        }
     }
 
     auto applied = mutator.Execute(NewGraphSource, mutator.Revision(), commands);

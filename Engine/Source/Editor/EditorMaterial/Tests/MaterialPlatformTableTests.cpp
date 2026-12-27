@@ -5,6 +5,7 @@
 #include "../Private/PlatformStats/MaterialPlatformTable.h"
 #include "MaterialPlatformTestBench.h"
 
+#include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
 
 // Platform Stats의 표와 복사할 글의 시험이다(Docs/Design/MaterialEditor 14.6절 MED93·MED98).

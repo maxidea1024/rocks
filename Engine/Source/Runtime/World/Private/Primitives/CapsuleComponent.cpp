@@ -50,6 +50,7 @@ Result<void> CapsuleComponent::SetCapsuleSize(float radius, float halfHeight) no
     }
 
     // 필드마다 통지하므로 통지를 듣는 쪽이 늘 반지름 ≤ 반 높이를 보는 순서로 쓴다.
+    // 붙듦 하나는 Apply 하나를 덮으므로 둘째 setter 앞에서 다시 붙든다.
     const auto assign = [&]() noexcept {
         if (radius > capsuleHalfHeight_) {
             auto raised = AssignCapsuleHalfHeight(raisedHalfHeight);
@@ -57,6 +58,7 @@ Result<void> CapsuleComponent::SetCapsuleSize(float radius, float halfHeight) no
                 return raised;
             }
 
+            HoldEditEffect(EditEffect::Geometry);
             return AssignCapsuleRadius(radius);
         }
 
@@ -65,6 +67,7 @@ Result<void> CapsuleComponent::SetCapsuleSize(float radius, float halfHeight) no
             return narrowed;
         }
 
+        HoldEditEffect(EditEffect::Geometry);
         return AssignCapsuleHalfHeight(raisedHalfHeight);
     };
     const float oldRadius = capsuleRadius_;
