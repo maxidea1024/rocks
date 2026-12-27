@@ -3,6 +3,7 @@
 
 import * as vscode from "vscode";
 import { registerDebugging } from "./debugging";
+import { LevelScriptUriHandler } from "./levelScript";
 import { ServerController } from "./serverController";
 
 let controller: ServerController | undefined;
@@ -20,6 +21,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }));
     context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(() => void active.restart()));
     registerDebugging(context, active);
+    context.subscriptions.push(vscode.window.registerUriHandler(new LevelScriptUriHandler(active, output)));
     await active.restart();
 }
 

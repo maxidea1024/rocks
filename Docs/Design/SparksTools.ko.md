@@ -2,6 +2,7 @@
 
 이 문서는 Sparks 언어 코어의 LC8(도구)을 정한다: CLI `sparks`(`check`·`dump`·`build`·`ids`·`fmt`·`test`), 공식 formatter, `@test` 실행기, 언어 서버 `sparks-lsp`(진단·의미 강조 → 자동완성·hover·정의 이동·빠른 수정·서식). 언어 의미·진단 형식은 SparksLanguage(SL) §8.1·§13이 정본이고, 이 문서는 그것을 어떤 모듈·프로그램·형식으로 실현하는지 정한다. 선행은 표준 입출력 API(SparksEngineIntegration SE-B7)뿐이며 LC8a가 함께 만든다.
 
+- 개정 36(2026-12-28): 레벨 스크립트 편집 요청(`sparks/levelScript/*`)과 공개 함수 `EditLevelScript`, 확장의 주소 처리기 — [SparksLevelScriptCommands](SparksLevelScriptCommands.ko.md)가 정한다. 빠른 수정과 함께 쓰는 원문 편집 도우미를 `SourceEdits`로 옮겼다.
 - 개정 35(2026-12-27): 10.4·12.3절 — 디스크에서 바뀐 파일 알림(`workspace/didChangeWatchedFiles`)이 분석을 다시 돌린다. 확장이 작업 공간의 Sparks 파일과 schema 폴더를 감시해 보낸다(schema를 다시 만들어도 편집 전까지 옛 진단이 남던 것).
 - 개정 34(2026-12-22): 7.5절 — `build`·`dump`의 `--strip server|client`와 프로그램 목록의 `strip`(SL 14.7절 EI7c).
 - 개정 33(2026-12-22): 11.3·11.6절 — attribute 인자의 완성과 hover, `Validate:` 함수의 완성·hover·정의 이동(SL 14.9절 EI7a).

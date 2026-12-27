@@ -59,7 +59,7 @@ internal static class SparksVSCodeTests
             "@types/vscode matches the engine floor");
         string[] activation = Strings(manifest.GetProperty("activationEvents"));
         Verify.That(activation.Contains("onLanguage:sparks") && activation.Contains("workspaceContains:**/SparksPackage.json5") &&
-            activation.Contains("onDebugResolve:sparks"), "activation events");
+            activation.Contains("onDebugResolve:sparks") && activation.Contains("onUri"), "activation events");
 
         // main은 tsconfig의 outDir 아래 src/extension.ts의 출력이다.
         JsonElement tsconfig = ReadJson(ExtensionPath(root, "tsconfig.json")).GetProperty("compilerOptions");
