@@ -77,7 +77,7 @@ public:
 | 관심 | `interest.scope_size`(gauge), `interest.entered`·`left`·`leave_pending`, `interest.candidates`, `interest.refine_checks`, `interest.cell_moves`, `filter.<이름>.checks`·`ns` | C·0, F·1 |
 | 우선순위 | `priority.pending`(gauge), `priority.starved`(gauge), `priority.max_wait_ticks`, `priority.eval_capped`, `lod.skipped` | C·0 |
 | delta | `delta.baseline_used`·`baseline_miss`, `delta.saved_bits`, `delta.history_bytes` | H·1 |
-| RPC | `rpc.sent`·`executed`·`paused_executed`, `rpc.queue_depth`(gauge), `rpc.dropped.rate`·`.not_owner`·`.no_object`·`.unreliable_expired`·`.out_of_scope`·`.arg_unresolved`·`.caller_gone`·`.not_started`(시작하지 못한 채 없어진 대상 — 6.19절), `rpc.validation_failed`, `rpc.<이름>.calls`·`bytes`·`drops` | C·0, R·1 |
+| RPC | 8.19절의 표와 까닭(`rpc.called`·`local`·`queued`, `enqueued`·`confirmed`·`unreliable_sent`, `received`·`executed`·`empty`·`duplicate`, 쪽마다의 버린 까닭), `rpc.queue_depth`·`waiting`(gauge), `rpc.<이름>.calls`·`bytes`·`drops` | C·0, R·1 |
 | 시계 | `clock.margin_ticks`(최소·평균·히스토그램), `clock.scale`, `clock.resets`, `clock.server_lag_ms`, `interp.delay_ms`, `interp.extrapolated`·`starved` | C·0 |
 | 입력 | `input.sent`·`redundant`, `input.missed`·`late`·`too_early`·`unknown_slot`·`neutral_new`, `input.queue_depth`(히스토그램), `input.repeat_run` | C·0 |
 | 예측 | `predict.matched`·`corrections`·`snaps`·`skipped`, `predict.resim_ticks`(히스토그램), `predict.error_cm`(히스토그램), `predict.resim_ms` | C·0 |
@@ -118,7 +118,7 @@ public:
 | `LogNetRpc` | 버림·검증 실패(RPC 이름) |
 | `LogNetPredict` | 보정 기록(켰을 때), 시계 재설정 |
 | `LogNetMetrics` | 운영 지표 줄(10.14절) |
-| `LogNetAudit` | 운영 조치의 감사 기록: `net.server.exec`, `ExecCheat`, 추방·차단. 계정, 연결, 문구를 남기고 배포 빌드에서도 `Info`다 |
+| `LogNetAudit` | 운영 조치의 감사 기록: `net.server.exec`와 클라이언트가 보낸 치트(8.18절), 추방·차단. 계정, 연결, 문구를 남기고 배포 빌드에서도 `Info`다 |
 
 - 모든 줄은 구조화 인자로 `conn`(연결 번호), `tick`을 싣는다. 예: `Log::Warning(LogNetConn, "Connection {Conn} closed: {Reason} after {Seconds}s (rtt {RttMs}ms, loss {LossPct}%)", …)`.
 - 같은 연결의 같은 경고는 1 s에 한 줄로 묶고 묶인 수를 덧붙인다(홍수 방지).
