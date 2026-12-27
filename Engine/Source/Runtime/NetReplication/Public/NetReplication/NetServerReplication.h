@@ -119,6 +119,19 @@ enum class NetRecordState : uint8 {
     Binding,
 };
 
+// RPC를 주고받을 때 보는, 연결 하나가 객체 하나를 어디까지 아는지다
+// (Docs/Design/GameNetworking 8.14·8.16절).
+struct NetRpcPeer {
+    // 멈췄으면 Paused다. 옛 번호이거나 모르는 객체면 None이다.
+    NetRecordState state = NetRecordState::None;
+    // 지금 흐름의 회차다. 이 연결에서 온 RPC의 것과 다르면 앞 객체의 것이다.
+    uint8 stream = 0;
+    // 지금 이 연결이 소유한다.
+    bool owned = false;
+    // 상대가 지금의 역할을 확인했다. 거짓이면 옛 역할로 보낸 것일 수 있다.
+    bool roleConfirmed = false;
+};
+
 // schema 하나의 누적 수다.
 struct NetSchemaTraffic {
     uint64 records = 0;
@@ -447,6 +460,9 @@ public:
     ROCKS_NETREPLICATION_API NetRecordState RecordState(uint32 connection,
                                                         NetObjectId id) const noexcept;
 
+    // 없는 연결이면 빈 값이다.
+    ROCKS_NETREPLICATION_API NetRpcPeer RpcPeerOf(uint32 connection, NetObjectId id) const noexcept;
+
     // 이 연결이 마지막 BeginPass가 담은 상태를 모두 확인했는지다. 그 뒤에 바뀐 것은 모른다. 없는
     // 연결이면 참이다. 메시지에도 들어가지 않아 보내지 못한 객체가 있으면
     // 거짓이다.
@@ -629,12 +645,17 @@ private:
         uint32 acked = 0;
         uint16 inFlight = 0;    // 지금 회차의, 결말을 모르는 레코드
         uint16 outstanding = 0; // 모든 회차의
-        NetRecordState state = NetRecordState::None;
+        NetRecordState state : 3 = NetRecordState::None;
+        // outstanding이 마지막으로 0이던 뒤에 지나간 회차다. EpochCount까지다.
+        uint8 epochsUsed : 5 = 0;
+        // RPC 흐름의 회차다(8.14절). 받는 쪽은 이것이 바뀌면 두 방향의 순번을 처음으로 돌린다.
+        // epoch와 달리 소유가 바뀌어 처음부터 다시 보낼 때에는 그대로다.
+        uint8 stream = 0;
         uint8 epoch : 4 = 0; // EpochCount보다 작다
         // 초기 집합에 들고, 상대가 받았는지 아직 모른다. EndInitial만 끈다.
         bool initial : 1 = false;
-        // outstanding이 마지막으로 0이던 뒤에 지나간 회차다.
-        uint8 epochsUsed = 0;
+        // stream을 실은 레코드를 보낸 적이 있다.
+        bool streamSent : 1 = false;
         bool everSent : 1 = false;
         // 회차를 다 썼다. 옛 결말이 모두 올 때까지 아무것도 보내지 않는다.
         bool held : 1 = false;
@@ -843,6 +864,13 @@ private:
     // Binding인 객체의 번호가 도착했다.
     void OpenBinding(Connection& connection, uint32 index) noexcept;
     static void NextEpoch(Record& record) noexcept;
+    // 상대가 객체를 새로 만들거나 새로 잇는다. RPC의 흐름도 새것이다.
+    static void StartStream(Record& record) noexcept;
+    // 다음 레코드가 역할과 흐름의 회차를 싣는지다. 생성은 언제나 싣는다.
+    static bool CarriesRole(const Record& record) noexcept {
+        return record.acked == 0;
+    }
+
     bool CanSend(const Record& record, uint32 index) const noexcept;
     void Refresh(Connection& connection, uint32 index) noexcept;
     void SetPending(Connection& connection, uint32 index, bool on) noexcept;

@@ -754,8 +754,13 @@ bool HasConverged(ServerSide& server, ClientSide& client, uint32 connection,
             return false;
         }
 
+        const Optional<uint8> stream = client.replication.StreamOf(id);
         if (server.replication.TouchOf(id) == NetTouch::None) {
             // 저장된 그대로다. 아무것도 오지 않아야 한다.
+            if (stream) {
+                return false;
+            }
+
             for (usize part = 0; part < parts.Size(); ++part) {
                 const NetStateRef theirs = client.replication.StateOf(id, part);
                 for (const uint32 revision : client.replication.Store().FieldRevisions(theirs)) {
@@ -766,6 +771,10 @@ bool HasConverged(ServerSide& server, ClientSide& client, uint32 connection,
             }
 
             continue;
+        }
+
+        if (!stream || *stream != server.replication.RpcPeerOf(connection, id).stream) {
+            return false;
         }
 
         usize live = 0;

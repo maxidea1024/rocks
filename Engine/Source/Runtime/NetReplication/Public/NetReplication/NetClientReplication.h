@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <NetBase/NetBitReader.h>
 #include <NetReplication/NetClientLevels.h>
 #include <NetReplication/NetComparedValue.h>
@@ -193,6 +194,11 @@ public:
 
     // 이 연결이 소유하는지다. 없는 객체면 거짓이다.
     ROCKS_NETREPLICATION_API bool IsOwned(NetObjectId id) const noexcept;
+
+    // 이 객체의 RPC 흐름의 회차다(Docs/Design/GameNetworking 8.14절). 권한 쪽이 객체를 새로
+    // 만들거나 새로 이으면 달라지고, 그때 두 방향의 순번이 처음으로 돌아간다. 없는 객체이거나,
+    // 레벨에 놓인 객체인데 첫 레코드가 아직이면 비어 있다.
+    ROCKS_NETREPLICATION_API Optional<uint8> StreamOf(NetObjectId id) const noexcept;
 
     // 루트를 포함한 부분의 수다. 빠진 기본 subobject의 자리도 센다. 없는 객체면 0이다.
     ROCKS_NETREPLICATION_API usize PartCount(NetObjectId id) const noexcept;
@@ -417,6 +423,9 @@ private:
         uint8 generation = 0;
         bool owned = false;
         bool controlling = false;
+        // RPC 흐름의 회차다(StreamOf). hasStream이 거짓이면 아직 받지 못했다.
+        uint8 stream = 0;
+        bool hasStream = false;
         // host에 넘긴 값(SetRole)과 게임에 알린 값(OnRoleChanged)이다.
         bool storedOwned = false;
         bool storedControlling = false;

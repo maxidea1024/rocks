@@ -1589,6 +1589,15 @@ void NetServerReplication::NextEpoch(Record& record) noexcept {
     record.epoch = static_cast<uint8>((record.epoch + 1) % EpochCount);
 }
 
+// 앞의 회차가 상대에게 갔을 수 있을 때에만 올린다. 범위의 끝을 드나들기만 해서는 한 바퀴 돌지
+// 않는다.
+void NetServerReplication::StartStream(Record& record) noexcept {
+    if (record.streamSent) {
+        ++record.stream;
+        record.streamSent = false;
+    }
+}
+
 void NetServerReplication::Enter(uint32 connection, uint32 index) noexcept {
     Connection& target = *ConnectionOf(connection);
     Record& record = RecordOf(target, index);
@@ -1610,6 +1619,7 @@ void NetServerReplication::Enter(uint32 connection, uint32 index) noexcept {
     }
 
     NextEpoch(record);
+    StartStream(record);
     record.state = NetRecordState::Creating;
     Refresh(target, index);
 }
@@ -1672,6 +1682,7 @@ void NetServerReplication::OpenBinding(Connection& connection, uint32 index) noe
     } else {
         // 회차를 두면 이 자리를 쓰던 옛 레코드의 결말이 확정 순번을 올려 전체 상태가 빠진다.
         NextEpoch(record);
+        StartStream(record);
         record.state = NetRecordState::Present;
         if (!reaches) {
             Pause(connection, record);
@@ -1760,6 +1771,20 @@ NetRecordState NetServerReplication::RecordState(uint32 connection, NetObjectId 
     }
 
     return record->paused ? NetRecordState::Paused : record->state;
+}
+
+NetRpcPeer NetServerReplication::RpcPeerOf(uint32 connection, NetObjectId id) const noexcept {
+    const NetRecordState state = RecordState(connection, id);
+    if (state == NetRecordState::None) {
+        return NetRpcPeer{};
+    }
+
+    const Record& record = *FindRecord(*ConnectionOf(connection), id.Index());
+    // 멈춘 동안 바뀐 역할은 돌아올 때 간다.
+    return NetRpcPeer{.state = state,
+                      .stream = record.stream,
+                      .owned = slots_[id.Index()].owner == connection,
+                      .roleConfirmed = state == NetRecordState::Present && !CarriesRole(record)};
 }
 
 bool NetServerReplication::IsSettled(uint32 connection) const noexcept {

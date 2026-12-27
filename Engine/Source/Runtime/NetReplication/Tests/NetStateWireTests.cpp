@@ -67,6 +67,7 @@ void WriteCreate(NetBitWriter& bits, const NetSchemaTable& table, uint32 index, 
                  Span<const uint32> schemas) noexcept {
     WriteKind(bits, NetRecordKind::Create, index);
     bits.WriteBits(generation, NetObjectId::GenerationBits);
+    bits.WriteBits(0, NetRpcStreamBits);
     bits.WriteBool(false); // 소유
     bits.WriteBool(false); // 조종
     bits.WriteBool(false); // 출처

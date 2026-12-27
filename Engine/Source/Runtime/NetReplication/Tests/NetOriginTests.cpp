@@ -398,6 +398,7 @@ struct Forged {
         bits.WriteBits(static_cast<uint8>(NetRecordKind::Create), NetRecordKindBits);
         bits.WriteBits(5, IndexBits);
         bits.WriteBits(generation, NetObjectId::GenerationBits);
+        bits.WriteBits(0, NetRpcStreamBits);
         bits.WriteBool(false);
         bits.WriteBool(false);
         bits.WriteBool(!origin.IsNull());

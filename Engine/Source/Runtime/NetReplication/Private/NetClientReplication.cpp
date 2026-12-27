@@ -278,6 +278,13 @@ bool NetClientReplication::IsOwned(NetObjectId id) const noexcept {
     return slot != nullptr && slot->generation == id.Generation() && slot->owned;
 }
 
+Optional<uint8> NetClientReplication::StreamOf(NetObjectId id) const noexcept {
+    const Slot* slot = FindSlot(id.Index());
+    return slot != nullptr && slot->generation == id.Generation() && slot->hasStream
+               ? Optional<uint8>(slot->stream)
+               : Optional<uint8>();
+}
+
 usize NetClientReplication::PartCount(NetObjectId id) const noexcept {
     const Slot* slot = FindSlot(id.Index());
     return slot != nullptr && slot->generation == id.Generation() ? slot->parts.Size() : 0;
@@ -583,6 +590,7 @@ Result<void> NetClientReplication::ReadCreate(NetBitReader& reader, uint32 index
                                               const NetValueContext& context) noexcept {
     NetRecordGuardReader guard(reader, recordGuards_);
     const auto generation = static_cast<uint8>(reader.ReadBits(NetObjectId::GenerationBits));
+    const auto stream = static_cast<uint8>(reader.ReadBits(NetRpcStreamBits));
     const bool owned = reader.ReadBool();
     const bool controlling = reader.ReadBool();
     UniquePtr<NetKeptOrigin> origin;
@@ -681,6 +689,8 @@ Result<void> NetClientReplication::ReadCreate(NetBitReader& reader, uint32 index
     slot.createdIn = frame_;
     slot.generation = generation;
     slot.baseParts = static_cast<uint16>(baseParts);
+    slot.stream = stream;
+    slot.hasStream = true;
     slot.owned = owned;
     slot.controlling = controlling;
     auto read = ApplyStructure(reader, index, slot, structure);
@@ -740,6 +750,8 @@ Result<void> NetClientReplication::ReadUpdate(NetBitReader& reader, uint32 index
 
     if (reader.ReadBool()) {
         if (reader.ReadBool()) {
+            slot.stream = static_cast<uint8>(reader.ReadBits(NetRpcStreamBits));
+            slot.hasStream = true;
             slot.owned = reader.ReadBool();
             slot.controlling = reader.ReadBool();
         }

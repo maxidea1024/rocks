@@ -318,7 +318,7 @@ content   := … | 배치 참조면 entity(128) placedIndex(varuint) layout(32)
 ### wire
 
 ```text
-Create    := generation(8) owned controlling hasOrigin(1) [origin] baseParts schema* …
+Create    := generation(8) stream(8) owned controlling hasOrigin(1) [origin] baseParts schema* …
 origin    := token(Prefab) root(varuint) companion(1) hasInstance(1) [instance] hasRemoved(1) [removed]
 content   := … | prefab 출처면 asset(128) layout(32)
 instance  := guid(128) hasLevel(1) [guid(128)] hasRemovedRoots(1) [removed]
