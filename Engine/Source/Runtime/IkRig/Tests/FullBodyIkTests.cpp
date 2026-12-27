@@ -1,0 +1,551 @@
+#include "IkTestBody.h"
+
+#include "../Private/FullBodyIkSolver.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Rotator.h>
+#include <Core/Move.h>
+#include <Platform/PlatformMath.h>
+#include <TestSupport/Test.h>
+
+namespace rocks {
+
+namespace {
+
+using ik_test::BodyBone;
+using ik_test::BodyRig;
+using ik_test::CopyFullBodySettings;
+using ik_test::NearPoint;
+using ik_test::NearRotation;
+using ik_test::RandomRotation;
+using ik_test::RandomVector;
+using ik_test::TestRig;
+
+constexpr uint32 LimbEnds[] = {BodyBone::LeftHand, BodyBone::RightHand, BodyBone::LeftFoot,
+                               BodyBone::RightFoot};
+
+// 손과 발에 목표를 놓은 몸이다.
+struct LimbBody : BodyRig {
+    explicit LimbBody(RandomStream& random) noexcept : BodyRig(random) {
+        for (const uint32 bone : LimbEnds) {
+            AddBodyGoal(bone);
+        }
+
+        Finish();
+    }
+};
+
+void CheckLengths(BodyRig& rig, double tolerance) noexcept {
+    for (uint32 bone = BodyBone::Spine; bone < BodyBone::Count; ++bone) {
+        const double rest = Vec3d(rig.local[bone].translation).Length();
+        CHECK(math::Abs(rig.BoneLength(bone) - rest) <= tolerance);
+    }
+}
+
+// 두 뼈 사이 회전이 입력 pose에서 달라진 것이다. 자식 본의 축으로 본다.
+Quatd JointTurn(const BodyRig& rig, uint32 bone) noexcept {
+    const Quatd local =
+        rig.Rotation(static_cast<uint32>(rig.parents[bone])).Conjugate() * rig.Rotation(bone);
+    return Quatd(rig.local[bone].rotation).Conjugate() * local;
+}
+
+} // namespace
+
+TEST(FullBodyIk_LeavesAReachedBodyAlone) {
+    RandomStream random(81);
+    for (const FullBodyIkRootBehavior behavior :
+         {FullBodyIkRootBehavior::PrePull, FullBodyIkRootBehavior::PinToInput,
+          FullBodyIkRootBehavior::Free}) {
+        LimbBody rig(random);
+        REQUIRE(rig.ready);
+        rig.settings.rootBehavior = behavior;
+        CHECK(rig.Solve() == IkSolveOutcome::Unchanged);
+        // 목표가 모두 꺼졌을 때도 그대로다.
+        for (IkResolvedGoal& goal : rig.goals) {
+            goal.position += Vec3d(50.0, 0.0, 0.0);
+            goal.isEnabled = false;
+        }
+
+        CHECK(rig.Solve() == IkSolveOutcome::Unchanged);
+        CHECK(rig.Position(BodyBone::LeftHand) != rig.goals[0].position + Vec3d::Zero());
+        // 회전만 맞추지 않는 목표는 회전이 달라도 그대로다.
+        rig.ResetGoals();
+        for (FullBodyIkGoal& goal : rig.settings.goals) {
+            goal.pinRotation = 0.0f;
+        }
+
+        rig.goals[0].rotation = RandomRotation(random);
+        CHECK(rig.Solve() == IkSolveOutcome::Unchanged);
+    }
+}
+
+TEST(FullBodyIk_ReachesTheGoals) {
+    RandomStream random(82);
+    double worst = 0.0;
+    for (int32 trial = 0; trial < 200; ++trial) {
+        LimbBody rig(random);
+        REQUIRE(rig.ready);
+        rig.settings.iterations = 60;
+        // 넷 모두 닿을 수 있게 몸을 조금 숙이고 손발을 조금 옮긴다.
+        for (IkResolvedGoal& goal : rig.goals) {
+            goal.position += RandomVector(random, 5.0);
+            goal.rotation = RandomRotation(random);
+        }
+
+        const Vec3d root = rig.Position(BodyBone::Root);
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
+        for (usize goal = 0; goal < rig.goals.Size(); ++goal) {
+            worst = math::Max(worst, rig.Missed(goal));
+            CHECK(NearRotation(rig.Rotation(LimbEnds[goal]), rig.goals[goal].rotation, 1.0e-6));
+        }
+
+        CheckLengths(rig, 1.0e-3);
+        // 맨 위 본보다 위는 움직이지 않는다.
+        CHECK(rig.Position(BodyBone::Root) == root);
+        CHECK(rig.IsConsistent(1.0e-3));
+    }
+
+    CHECK(worst < 2.0);
+}
+
+TEST(FullBodyIk_BonesWithoutGoalsFollow) {
+    RandomStream random(83);
+    LimbBody rig(random);
+    REQUIRE(rig.ready);
+    rig.goals[0].position += Vec3d(30.0, 0.0, 20.0);
+    CHECK(rig.Solve() == IkSolveOutcome::Changed);
+    // 머리와 손가락, 발가락의 local은 비트까지 같다.
+    Transform3f stored[BodyBone::Count];
+    rig.pose.Store(stored);
+    for (const uint32 bone : {uint32{BodyBone::Root}, uint32{BodyBone::Head},
+                              uint32{BodyBone::LeftFinger}, uint32{BodyBone::RightToe}}) {
+        CHECK(stored[bone].translation == rig.local[bone].translation);
+        CHECK(stored[bone].rotation == rig.local[bone].rotation);
+    }
+}
+
+TEST(FullBodyIk_PinnedRootStays) {
+    RandomStream random(84);
+    for (int32 trial = 0; trial < 60; ++trial) {
+        LimbBody rig(random);
+        // 맨 위 본을 바로 끄는 목표도 있다.
+        rig.AddBodyGoal(BodyBone::Pelvis);
+        rig.AddBodyGoal(BodyBone::Spine);
+        REQUIRE(rig.Finish());
+        rig.settings.rootBehavior = FullBodyIkRootBehavior::PinToInput;
+        const Transform3d pelvis = rig.pose.Component(BodyBone::Pelvis);
+        for (IkResolvedGoal& goal : rig.goals) {
+            goal.position += RandomVector(random, 60.0);
+        }
+
+        rig.goals[4].rotation = pelvis.rotation;
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
+        CHECK(NearPoint(rig.Position(BodyBone::Pelvis), pelvis.translation, 1.0e-9));
+        CHECK(NearRotation(rig.Rotation(BodyBone::Pelvis), pelvis.rotation, 1.0e-6));
+        CheckLengths(rig, 1.0e-3);
+    }
+}
+
+TEST(FullBodyIk_StretchReachesFarGoals) {
+    RandomStream random(85);
+    for (const bool stretches : {false, true}) {
+        BodyRig rig(random);
+        rig.AddBodyGoal(BodyBone::LeftHand);
+        REQUIRE(rig.Finish());
+        rig.settings.allowsStretch = stretches;
+        rig.settings.rootBehavior = FullBodyIkRootBehavior::PinToInput;
+        rig.settings.iterations = 200;
+        rig.goals[0].position = Vec3d(0.0, 300.0, 140.0);
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
+        if (stretches) {
+            CHECK(rig.Missed(0) < 50.0);
+        } else {
+            CHECK(rig.Missed(0) > 150.0);
+            CheckLengths(rig, 1.0e-3);
+        }
+    }
+}
+
+TEST(FullBodyIk_LockedJointsKeepTheirAngle) {
+    // 부모가 크게 돌아도 막힌 관절은 입력 pose의 각 그대로다. 몸을 통째로 돌려도 같다.
+    RandomStream random(86);
+    for (int32 trial = 0; trial < 60; ++trial) {
+        LimbBody rig(random);
+        REQUIRE(rig.ready);
+        const FullBodyIkLimit locked{FullBodyIkLimitMode::Locked, 0.0f, 0.0f};
+        for (const uint32 bone : {uint32{BodyBone::LeftLowerArm}, uint32{BodyBone::Chest},
+                                  uint32{BodyBone::RightCalf}}) {
+            FullBodyIkBone& setting = rig.BoneSettings(bone);
+            setting.limitX = locked;
+            setting.limitY = locked;
+            setting.limitZ = locked;
+        }
+
+        for (IkResolvedGoal& goal : rig.goals) {
+            goal.position += RandomVector(random, 50.0);
+        }
+
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
+        for (const uint32 bone : {uint32{BodyBone::LeftLowerArm}, uint32{BodyBone::Chest},
+                                  uint32{BodyBone::RightCalf}}) {
+            CHECK(NearRotation(JointTurn(rig, bone), Quatd::Identity(), 1.0e-6));
+        }
+
+        CheckLengths(rig, 1.0e-3);
+    }
+}
+
+TEST(FullBodyIk_HingesTurnAroundOneAxis) {
+    RandomStream random(87);
+    for (int32 trial = 0; trial < 90; ++trial) {
+        LimbBody rig(random);
+        REQUIRE(rig.ready);
+        const FullBodyIkLimit locked{FullBodyIkLimitMode::Locked, 0.0f, 0.0f};
+        // 범위가 2도보다 좁은 것도 막힌 축이다.
+        const FullBodyIkLimit narrow{FullBodyIkLimitMode::Limited, -0.5f, 0.5f};
+        const int32 free = trial % 3;
+        FullBodyIkBone& elbow = rig.BoneSettings(BodyBone::LeftLowerArm);
+        elbow.limitX = free == 0 ? FullBodyIkLimit{} : locked;
+        elbow.limitY = free == 1 ? FullBodyIkLimit{} : narrow;
+        elbow.limitZ = free == 2 ? FullBodyIkLimit{} : locked;
+        for (IkResolvedGoal& goal : rig.goals) {
+            goal.position += RandomVector(random, 30.0);
+        }
+
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
+        const Quatd turn = JointTurn(rig, BodyBone::LeftLowerArm);
+        const Vec3d axis = free == 0 ? Vec3d::UnitX() : free == 1 ? Vec3d::UnitY() : Vec3d::UnitZ();
+        CHECK(NearPoint(turn.RotateVector(axis), axis, 1.0e-6));
+    }
+}
+
+TEST(FullBodyIk_LimitsHoldTheAngle) {
+    // 축 하나만 돌 수 있고 범위가 있는 팔꿈치다. Y는 −Y 둘레로 잰다.
+    RandomStream random(88);
+    usize atTheLimit = 0;
+    for (int32 trial = 0; trial < 150; ++trial) {
+        LimbBody rig(random);
+        REQUIRE(rig.ready);
+        const FullBodyIkLimit locked{FullBodyIkLimitMode::Locked, 0.0f, 0.0f};
+        const FullBodyIkLimit limited{FullBodyIkLimitMode::Limited, -10.0f, 25.0f};
+        const int32 axis = trial % 3;
+        FullBodyIkBone& elbow = rig.BoneSettings(BodyBone::LeftLowerArm);
+        elbow.limitX = axis == 0 ? limited : locked;
+        elbow.limitY = axis == 1 ? limited : locked;
+        elbow.limitZ = axis == 2 ? limited : locked;
+        // 손을 어깨 가까이 당겨 팔꿈치가 크게 굽어야 하게 한다.
+        rig.goals[0].position = rig.Position(BodyBone::LeftUpperArm) +
+                                RandomVector(random, 1.0).NormalizedOr(Vec3d::UnitX()) * 15.0;
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
+        const Quatd turn = JointTurn(rig, BodyBone::LeftLowerArm);
+        const double part = axis == 0 ? turn.x : axis == 1 ? -turn.y : turn.z;
+        const double angle = math::RadiansToDegrees(
+            2.0 * math::Atan2(turn.w < 0.0 ? -part : part, math::Abs(turn.w)));
+        CHECK(angle >= -10.001 && angle <= 25.001);
+        atTheLimit += angle <= -9.99 || angle >= 24.99 ? 1 : 0;
+    }
+
+    CHECK(atTheLimit > 30);
+}
+
+TEST(FullBodyIk_PreferredAnglesChooseTheBend) {
+    // 곧게 편 다리다. 선호 각도의 부호가 무릎이 굽는 쪽을 정한다.
+    for (const float side : {1.0f, -1.0f}) {
+        TestRig rig;
+        rig.Add("hip", -1, Vec3(0.0f, 0.0f, 100.0f));
+        rig.Add("thigh", 0, Vec3(0.0f, 0.0f, -10.0f));
+        rig.Add("calf", 1, Vec3(0.0f, 0.0f, -45.0f));
+        rig.Add("foot", 2, Vec3(0.0f, 0.0f, -45.0f));
+        rig.AddGoal("goal", 3);
+        REQUIRE(rig.Finish());
+        FullBodyIkSettings settings(rig.allocator);
+        settings.rootBone = rig.Intern("hip");
+        settings.rootBehavior = FullBodyIkRootBehavior::PinToInput;
+        FullBodyIkGoal goal;
+        goal.goal = rig.Intern("goal");
+        REQUIRE(settings.goals.TryPushBack(goal));
+        FullBodyIkBone calf;
+        calf.bone = rig.Intern("calf");
+        calf.usesPreferredAngles = true;
+        calf.preferredAngles = Vec3(0.0f, 60.0f * side, 0.0f);
+        REQUIRE(settings.bones.TryPushBack(calf));
+        FullBodyIkSolver solver(Move(settings), rig.allocator);
+        rig.goals[0].position = Vec3d(0.0, 0.0, 35.0);
+        CHECK(rig.Run(solver) == IkSolveOutcome::Changed);
+        // UE의 pitch는 +일 때 X축이 +Z로 올라간다. 곧은 종아리(−Z)는 +X로 간다.
+        const double knee = rig.Position(2).x - (rig.Position(1).x + rig.Position(3).x) * 0.5;
+        CHECK(knee * static_cast<double>(side) < -5.0);
+        CHECK(Distance(rig.Position(3), rig.goals[0].position) < 1.0);
+    }
+}
+
+TEST(FullBodyIk_StiffBonesResist) {
+    RandomStream random(89);
+    double soft = 0.0;
+    double stiff = 0.0;
+    for (int32 trial = 0; trial < 40; ++trial) {
+        LimbBody rig(random);
+        REQUIRE(rig.ready);
+        rig.settings.rootBehavior = FullBodyIkRootBehavior::PinToInput;
+        rig.goals[0].position += Vec3d(35.0, 10.0, 0.0);
+        const Vec3d moved = rig.goals[0].position;
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
+        soft += AngularDistance(JointTurn(rig, BodyBone::Spine), Quatd::Identity());
+        for (const uint32 bone : {uint32{BodyBone::Spine}, uint32{BodyBone::Chest}}) {
+            rig.BoneSettings(bone).rotationStiffness = 1.0f;
+            rig.BoneSettings(bone).positionStiffness = 1.0f;
+        }
+
+        rig.Reload();
+        rig.goals[0].position = moved;
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
+        stiff += AngularDistance(JointTurn(rig, BodyBone::Spine), Quatd::Identity());
+    }
+
+    CHECK(soft > 0.1);
+    CHECK(stiff < 1.0e-5);
+}
+
+TEST(FullBodyIk_StrengthZeroDoesNotPull) {
+    RandomStream random(90);
+    LimbBody rig(random);
+    REQUIRE(rig.ready);
+    rig.settings.rootBehavior = FullBodyIkRootBehavior::Free;
+    for (FullBodyIkGoal& goal : rig.settings.goals) {
+        goal.strengthAlpha = 0.0f;
+        goal.pinRotation = 0.0f;
+    }
+
+    Vec3d before[BodyBone::Count];
+    for (uint32 bone = 0; bone < BodyBone::Count; ++bone) {
+        before[bone] = rig.Position(bone);
+    }
+
+    rig.goals[1].position += Vec3d(40.0, 0.0, 0.0);
+    CHECK(rig.Solve() == IkSolveOutcome::Changed);
+    for (uint32 bone = 0; bone < BodyBone::Count; ++bone) {
+        CHECK(NearPoint(rig.Position(bone), before[bone], 1.0e-3));
+    }
+}
+
+TEST(FullBodyIk_DisabledGoalsAreAbsent) {
+    // 꺼진 목표가 있는 풀이는 그 목표가 없는 풀이와 같다.
+    for (int32 trial = 0; trial < 60; ++trial) {
+        RandomStream shape(200 + static_cast<uint64>(trial));
+        RandomStream sameShape(200 + static_cast<uint64>(trial));
+        BodyRig rig(shape);
+        BodyRig without(sameShape);
+        for (const uint32 bone : LimbEnds) {
+            rig.AddBodyGoal(bone);
+        }
+
+        rig.AddBodyGoal(BodyBone::RightLowerArm);
+        without.AddBodyGoal(BodyBone::LeftHand);
+        without.AddBodyGoal(BodyBone::RightFoot);
+        REQUIRE(rig.Finish() && without.Finish());
+        RandomStream moves(300 + static_cast<uint64>(trial));
+        for (IkResolvedGoal& goal : rig.goals) {
+            goal.position += RandomVector(moves, 30.0);
+        }
+
+        rig.goals[1].isEnabled = false;
+        rig.goals[2].isEnabled = false;
+        rig.goals[4].isEnabled = false;
+        // 꺼진 목표의 값은 읽지 않는다.
+        rig.goals[1].position.x = platform::PlatformMath::QuietNaN<double>();
+        without.goals[0].position = rig.goals[0].position;
+        without.goals[1].position = rig.goals[3].position;
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
+        CHECK(without.Solve() == IkSolveOutcome::Changed);
+        for (uint32 bone = 0; bone < BodyBone::Count; ++bone) {
+            CHECK(NearPoint(rig.Position(bone), without.Position(bone), 1.0e-6));
+            CHECK(NearRotation(rig.Rotation(bone), without.Rotation(bone), 1.0e-6));
+        }
+    }
+}
+
+TEST(FullBodyIk_SkipsBonesItMayNotMove) {
+    // 뺀 본과 계산하지 않는 본, 가상 본은 부모를 따라간다. local이 그대로다.
+    RandomStream random(91);
+    for (const bool isExcluded : {false, true}) {
+        BodyRig rig(random);
+        rig.AddBodyGoal(BodyBone::LeftHand);
+        rig.AddBodyGoal(BodyBone::RightFoot);
+        bool excluded[BodyBone::Count] = {};
+        // 계산하지 않는 본의 자식은 계산하지 않으므로 끝에서만 시험한다.
+        excluded[BodyBone::LeftUpperArm] = isExcluded;
+        excluded[BodyBone::Chest] = isExcluded;
+        rig.evaluated[BodyBone::LeftFinger] = false;
+        REQUIRE(rig.Finish());
+        rig.settings.iterations = 80;
+        rig.goals[0].position += Vec3d(10.0, 4.0, 6.0);
+        FullBodyIkSettings copied(rig.allocator);
+        REQUIRE(CopyFullBodySettings(rig.settings, copied));
+        FullBodyIkSolver solver(Move(copied), rig.allocator);
+        IkBindContext context = rig.Context();
+        context.excluded = excluded;
+        auto bound = solver.Bind(context, rig.report);
+        REQUIRE(bound && bound.Value());
+        auto work = solver.CreateWork(rig.allocator);
+        REQUIRE(work);
+        CHECK(solver.Solve({rig.goals.View()}, rig.pose, *work.Value()) == IkSolveOutcome::Changed);
+        CHECK(rig.Missed(0) < 1.0);
+        CHECK(rig.IsConsistent(1.0e-3));
+        CheckLengths(rig, 1.0e-3);
+        Transform3f stored[BodyBone::Count];
+        rig.pose.Store(stored);
+        for (const uint32 bone : {uint32{BodyBone::LeftUpperArm}, uint32{BodyBone::Chest}}) {
+            CHECK((stored[bone].rotation == rig.local[bone].rotation) == isExcluded);
+        }
+    }
+}
+
+TEST(FullBodyIk_HandlesSharedAndMissingGoals) {
+    // 같은 본에 목표가 둘이면 자리도 회전도 뒤의 것을 더 따른다. 없는 목표는 건너뛴다.
+    RandomStream random(92);
+    BodyRig rig(random);
+    rig.AddBodyGoal(BodyBone::LeftHand);
+    const usize second = rig.AddGoal("other", BodyBone::LeftHand);
+    FullBodyIkGoal other;
+    other.goal = rig.Intern("other");
+    REQUIRE(rig.settings.goals.TryPushBack(other));
+    REQUIRE(rig.Finish());
+    rig.settings.iterations = 100;
+    rig.goals[0].position += Vec3d(6.0, 0.0, 0.0);
+    rig.goals[second].position += Vec3d(-6.0, 0.0, 0.0);
+    rig.goals[second].rotation = RandomRotation(random);
+    CHECK(rig.Solve() == IkSolveOutcome::Changed);
+    CHECK(rig.Missed(second) < rig.Missed(0) && rig.Missed(0) < 20.0);
+    CHECK(NearRotation(rig.Rotation(BodyBone::LeftHand), rig.goals[second].rotation, 1.0e-6));
+
+    FullBodyIkGoal missing;
+    missing.goal = rig.Intern("nowhere");
+    REQUIRE(rig.settings.goals.TryPushBack(missing));
+    CHECK(rig.Solve() == IkSolveOutcome::Changed);
+    CHECK(rig.ready && rig.report.issue == IkBindIssue::MissingGoal);
+    CHECK(rig.report.name == rig.Intern("nowhere"));
+}
+
+TEST(FullBodyIk_SolvesTheChainFirst) {
+    // subIterations는 chainDepth를 적은 목표가 있을 때만 돈다. 사슬 밖의 막대는 붙들어 둔다.
+    RandomStream random(93);
+    for (int32 trial = 0; trial < 40; ++trial) {
+        LimbBody rig(random);
+        REQUIRE(rig.ready);
+        rig.settings.rootBehavior = FullBodyIkRootBehavior::Free;
+        rig.settings.iterations = 0;
+        rig.settings.subIterations = 40;
+        rig.goals[0].position = rig.Position(BodyBone::LeftShoulder) + Vec3d(20.0, 25.0, -20.0);
+        const Vec3d moved = rig.goals[0].position;
+        const Vec3d chest = rig.Position(BodyBone::Chest);
+        const Vec3d foot = rig.Position(BodyBone::RightFoot);
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
+        // 풀지 않으면 팔이 늘어난 채로 남는다.
+        CHECK(math::Abs(rig.BoneLength(BodyBone::LeftLowerArm) -
+                        Vec3d(rig.local[BodyBone::LeftLowerArm].translation).Length()) > 0.5);
+        rig.settings.goals[0].chainDepth = 2;
+        rig.Reload();
+        rig.goals[0].position = moved;
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
+        CHECK(rig.Missed(0) < 1.0);
+        CHECK(NearPoint(rig.Position(BodyBone::Chest), chest, 1.0e-6));
+        CHECK(NearPoint(rig.Position(BodyBone::RightFoot), foot, 1.0e-6));
+        CheckLengths(rig, 1.0e-3);
+    }
+}
+
+TEST(FullBodyIk_ReportsWhatItSkips) {
+    RandomStream random(94);
+    LimbBody rig(random);
+    REQUIRE(rig.ready);
+    const auto reportOf = [&rig](const auto& change) noexcept {
+        FullBodyIkSettings settings(rig.allocator);
+        CHECK(CopyFullBodySettings(rig.settings, settings));
+        change(settings);
+        FullBodyIkSolver solver(Move(settings), rig.allocator);
+        const bool isBound = rig.Bind(solver);
+        CHECK(isBound == (rig.report.issue == IkBindIssue::None ||
+                          rig.report.issue == IkBindIssue::BoneNotInChain ||
+                          rig.report.name == rig.Intern("nowhere") ||
+                          rig.report.name == rig.boneNames[BodyBone::Chest]));
+        return rig.report.issue;
+    };
+
+    CHECK(reportOf([](FullBodyIkSettings&) noexcept {}) == IkBindIssue::None);
+    CHECK(reportOf([](FullBodyIkSettings& settings) noexcept { settings.goals.Clear(); }) ==
+          IkBindIssue::MissingGoal);
+    CHECK(reportOf([](FullBodyIkSettings& settings) noexcept { settings.rootBone = {}; }) ==
+          IkBindIssue::MissingBone);
+    // 맨 위 본의 자손이 아닌 목표만 있다.
+    CHECK(reportOf([&rig](FullBodyIkSettings& settings) noexcept {
+              settings.rootBone = rig.boneNames[BodyBone::Head];
+          }) == IkBindIssue::NotAnAncestor);
+    CHECK(reportOf([](FullBodyIkSettings& settings) noexcept {
+              settings.maxAngle = platform::PlatformMath::QuietNaN<float>();
+          }) == IkBindIssue::InvalidSetting);
+    CHECK(reportOf([&rig](FullBodyIkSettings& settings) noexcept {
+              FullBodyIkBone bone;
+              bone.bone = rig.Intern("nowhere");
+              CHECK(settings.bones.TryPushBack(bone));
+          }) == IkBindIssue::MissingBone);
+    CHECK(reportOf([&rig](FullBodyIkSettings& settings) noexcept {
+              FullBodyIkBone bone;
+              bone.bone = rig.boneNames[BodyBone::Chest];
+              bone.limitY.maximum = platform::PlatformMath::Infinity<float>();
+              CHECK(settings.bones.TryPushBack(bone));
+          }) == IkBindIssue::InvalidSetting);
+}
+
+TEST(FullBodyIk_SurvivesDegenerateBodies) {
+    // 길이가 0인 뼈만 있거나, 맨 위 본에만 목표가 있거나, 목표가 모두 한 점이다.
+    TestRig rig;
+    rig.Add("a", -1, Vec3::Zero());
+    rig.Add("b", 0, Vec3::Zero());
+    rig.Add("c", 1, Vec3::Zero());
+    rig.AddGoal("goal", 2);
+    REQUIRE(rig.Finish());
+    for (const FullBodyIkRootBehavior behavior :
+         {FullBodyIkRootBehavior::PrePull, FullBodyIkRootBehavior::PinToInput,
+          FullBodyIkRootBehavior::Free}) {
+        FullBodyIkSettings settings(rig.allocator);
+        settings.rootBone = rig.Intern("a");
+        settings.rootBehavior = behavior;
+        FullBodyIkGoal goal;
+        goal.goal = rig.Intern("goal");
+        goal.chainDepth = 1;
+        REQUIRE(settings.goals.TryPushBack(goal));
+        settings.subIterations = 3;
+        FullBodyIkSolver solver(Move(settings), rig.allocator);
+        rig.Reload();
+        rig.goals[0].position = Vec3d(10.0, 0.0, 0.0);
+        CHECK(rig.Run(solver) == IkSolveOutcome::Changed);
+        CHECK(rig.IsConsistent());
+        CHECK(NearPoint(rig.Position(2), rig.Position(0), 1.0e-6));
+    }
+
+    RandomStream random(95);
+    BodyRig rootOnly(random);
+    rootOnly.AddBodyGoal(BodyBone::Pelvis);
+    REQUIRE(rootOnly.Finish());
+    rootOnly.settings.rootBehavior = FullBodyIkRootBehavior::Free;
+    const Vec3d head = rootOnly.Position(BodyBone::Head) - rootOnly.Position(BodyBone::Pelvis);
+    rootOnly.goals[0].position += Vec3d(0.0, 0.0, -20.0);
+    CHECK(rootOnly.Solve() == IkSolveOutcome::Changed);
+    CHECK(rootOnly.Missed(0) < 1.0e-3);
+    CHECK(NearPoint(rootOnly.Position(BodyBone::Head) - rootOnly.Position(BodyBone::Pelvis), head,
+                    1.0e-3));
+
+    LimbBody gathered(random);
+    REQUIRE(gathered.ready);
+    gathered.settings.rootPrePull.rotationAlpha = 1.0f;
+    for (IkResolvedGoal& goal : gathered.goals) {
+        goal.position = Vec3d(0.0, 0.0, 80.0);
+    }
+
+    CHECK(gathered.Solve() == IkSolveOutcome::Changed);
+    CHECK(gathered.IsConsistent(1.0e-3));
+    CheckLengths(gathered, 1.0e-3);
+}
+
+} // namespace rocks

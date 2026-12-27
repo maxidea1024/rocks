@@ -1,4 +1,5 @@
 #include "../Private/BodyMoverIkSolver.h"
+#include "../Private/FullBodyIkSolver.h"
 #include "../Private/LimbIkSolver.h"
 #include "../Private/PoleIkSolver.h"
 #include "../Private/SetTransformIkSolver.h"
@@ -12,7 +13,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-// 솔버 다섯이 함께 지키는 규칙이다: 연결, 잘못된 값, 메모리, 차례.
+// 솔버 여섯이 함께 지키는 규칙이다: 연결, 잘못된 값, 메모리, 차례.
 namespace rocks {
 
 namespace {
@@ -26,11 +27,12 @@ enum class SolverKind : uint8 {
     Pole,
     BodyMover,
     SetTransform,
+    FullBody,
 };
 
-constexpr SolverKind AllSolverKinds[] = {SolverKind::Limb, SolverKind::StretchLimb,
-                                         SolverKind::Pole, SolverKind::BodyMover,
-                                         SolverKind::SetTransform};
+constexpr SolverKind AllSolverKinds[] = {SolverKind::Limb,         SolverKind::StretchLimb,
+                                         SolverKind::Pole,         SolverKind::BodyMover,
+                                         SolverKind::SetTransform, SolverKind::FullBody};
 
 // 두 다리와 가상 본, 계산하지 않는 본이 있는 뼈대다.
 //   0 pelvis ─ 1 thigh ─ 2 calf ─ 3 foot
@@ -92,6 +94,15 @@ struct SolverRig : TestRig {
             settings.goal = goalName;
             settings.alpha = alpha;
             return Own(UniquePtr<SetTransformIkSolver>::TryMake(allocator, settings));
+        }
+        case SolverKind::FullBody: {
+            FullBodyIkSettings settings(allocator);
+            settings.rootBone = startName;
+            settings.maxAngle = alpha * 30.0f;
+            FullBodyIkGoal setting;
+            setting.goal = goalName;
+            ready = ready && settings.goals.TryPushBack(setting).IsOk();
+            return Own(UniquePtr<FullBodyIkSolver>::TryMake(allocator, Move(settings), memory));
         }
         }
 
