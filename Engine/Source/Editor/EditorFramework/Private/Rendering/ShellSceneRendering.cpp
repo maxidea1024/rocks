@@ -11,6 +11,7 @@
 #include <UiRender/LaneUiRenderer.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 #include <WorldIntegration/Rendering/SceneLoadsInFlight.h>
 
@@ -39,6 +40,21 @@ bool CarriesSceneWork(Span<const render::RendererFramePacket> packets,
     }
 
     return false;
+}
+
+// source를 arena에 옮긴다(이 프레임 동안 유효하다). 오류: 할당 실패.
+template <class T>
+Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexcept {
+    auto copied = arena.TryNewArray<T>(source.Size());
+    if (!copied) {
+        return Result<Span<const T>>::Failure(copied.Error());
+    }
+
+    for (usize index = 0; index < source.Size(); ++index) {
+        copied.Value()[index] = source[index];
+    }
+
+    return Result<Span<const T>>::Success(Span<const T>(copied.Value().Data(), source.Size()));
 }
 
 } // namespace
@@ -347,6 +363,15 @@ void ShellSceneRendering::UpdateConnection() noexcept {
     }
 
     shadersWaiting_ = waiting;
+
+    // 시각화 항목(아이콘과 편집 선)도 packet의 바뀜이 아니다. 에셋을 늦게 읽어 생긴 선이 Realtime이
+    // 꺼진 viewport에도 바로 나오게, 그 장면을 이번 프레임에 다시 그린다.
+    for (uint32 index = 0; index < connection_->WorldCount(); ++index) {
+        RenderSceneSubsystem& scene = connection_->WorldAt(index);
+        if (scene.TakeVisualizersChanged()) {
+            views_.NotifySceneChanged(scene.SceneId());
+        }
+    }
 }
 
 bool ShellSceneRendering::HasConnectionWork() const noexcept {
@@ -577,7 +602,7 @@ ShellSceneRendering::AppendViewElements(FrameArena& arena,
             render::RendererFramePacket& target = rewritten[packetIndex];
             const Sets before = target.simpleElements;
             auto sets = arena.TryNewArray<render::RenderSimpleElementSet>(
-                before.Size() + render::RenderDepthGroupCount);
+                before.Size() + SceneViewElements::MaxSets);
             if (!sets) {
                 return Result<Packets>::Failure(sets.Error());
             }
@@ -587,46 +612,26 @@ ShellSceneRendering::AppendViewElements(FrameArena& arena,
                 sets.Value()[count++] = set;
             }
 
-            const render::RenderDepthGroup groups[] = {render::RenderDepthGroup::World,
-                                                       render::RenderDepthGroup::Foreground};
-            for (const render::RenderDepthGroup group : groups) {
-                const Span<const render::RenderSimpleLine> lines = viewElements_.Lines(group);
-                const Span<const render::RenderSimpleTriangle> triangles =
-                    viewElements_.Triangles(group);
-                if (lines.IsEmpty() && triangles.IsEmpty()) {
-                    continue;
+            render::RenderSimpleElementSet built[SceneViewElements::MaxSets];
+            const usize builtCount = viewElements_.FillSets(view.id, built);
+            for (usize index = 0; index < builtCount; ++index) {
+                render::RenderSimpleElementSet set = built[index];
+                // 목록은 view마다 다시 쓰므로 프레임 arena로 옮긴다.
+                auto lines = CopyToArena(arena, set.lines);
+                auto points = CopyToArena(arena, set.points);
+                auto triangles = CopyToArena(arena, set.triangles);
+                if (!lines || !points || !triangles) {
+                    return Result<Packets>::Failure(!lines    ? lines.Error()
+                                                    : !points ? points.Error()
+                                                              : triangles.Error());
                 }
 
-                auto copiedLines = arena.TryNewArray<render::RenderSimpleLine>(lines.Size());
-                if (!copiedLines) {
-                    return Result<Packets>::Failure(copiedLines.Error());
-                }
-
-                for (usize index = 0; index < lines.Size(); ++index) {
-                    copiedLines.Value()[index] = lines[index];
-                }
-
-                auto copiedTriangles =
-                    arena.TryNewArray<render::RenderSimpleTriangle>(triangles.Size());
-                if (!copiedTriangles) {
-                    return Result<Packets>::Failure(copiedTriangles.Error());
-                }
-
-                for (usize index = 0; index < triangles.Size(); ++index) {
-                    copiedTriangles.Value()[index] = triangles[index];
-                }
-
-                render::RenderSimpleElementSet& set = sets.Value()[count++];
-                set = render::RenderSimpleElementSet{};
-                set.collection = render::RenderSimpleElementCollection::Editor;
-                set.group = group;
-                set.view = view.id;
-                set.lines =
-                    Span<const render::RenderSimpleLine>(copiedLines.Value().Data(), lines.Size());
-                set.triangles = Span<const render::RenderSimpleTriangle>(
-                    copiedTriangles.Value().Data(), triangles.Size());
-                pendingEditorElementLines_ += lines.Size();
-                pendingEditorElementTriangles_ += triangles.Size();
+                set.lines = lines.Value();
+                set.points = points.Value();
+                set.triangles = triangles.Value();
+                sets.Value()[count++] = set;
+                pendingEditorElementLines_ += set.lines.Size();
+                pendingEditorElementTriangles_ += set.triangles.Size();
             }
 
             target.simpleElements = Sets(sets.Value().Data(), count);

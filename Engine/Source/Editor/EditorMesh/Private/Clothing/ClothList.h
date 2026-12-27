@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../PendingRowRename.h"
 #include "ClothingState.h"
 
 #include <Base/NumericLimits.h>
@@ -13,7 +14,6 @@
 #include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
-#include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Lists/TableRowSource.h>
 
@@ -141,8 +141,6 @@ protected:
     // 메뉴를 연 뒤 천이 바뀌지 않았는지다. 바뀌었으면 메뉴에 보인 번호가 다른 항목일 수 있어
     // Warning을 남긴다. 메뉴 항목은 실행할 때 먼저 부른다.
     bool IsMenuCurrent() const noexcept;
-    // text가 빈 이름(None)이 되는 글인지다.
-    static bool IsNoneName(StringView text) noexcept;
     // Rename·Delete 항목을 단축키와 함께 넣는다.
     void AddRenameEntry(ui::MenuBuilder& menu) noexcept;
     void AddDeleteEntry(ui::MenuBuilder& menu) noexcept;
@@ -162,8 +160,6 @@ private:
     void SyncSelection() noexcept;
     void CancelEditing() noexcept;
     void InvalidateRows() noexcept;
-    void RunPendingRename() noexcept;
-    void StopPendingRename() noexcept;
     float ListHeight() const noexcept;
 
     Args args_;
@@ -177,11 +173,7 @@ private:
     bool syncing_ = false;
     // 문맥 메뉴를 만들 때의 상태 세대다.
     uint64 menuGeneration_ = 0;
-    // 행이 배치되기를 기다리는 이름 바꾸기다.
-    Optional<uint32> pendingRename_;
-    uint32 pendingUser_ = 0;
-    uint32 pendingFrames_ = 0;
-    SharedPtr<ui::UiTimer> frameTimer_;
+    PendingRowRename rename_;
 };
 
 } // namespace rocks::editor

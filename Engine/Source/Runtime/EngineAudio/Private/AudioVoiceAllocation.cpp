@@ -53,8 +53,8 @@ bool AudioDeviceContext::IsAudible(const Record& record, bool shortSound) const 
     }
 
     const ControlScene& scene = scenes_[record.scene];
-    return IsWithinAudibleRange(attenuation, scene.listenerPosition, SourcePositionOf(record),
-                                virtual_.maxWorldDistance,
+    return IsWithinAudibleRange(attenuation, scene.listener.DistancePosition(),
+                                SourcePositionOf(record), virtual_.maxWorldDistance,
                                 shortSound ? 1.0f : record.focus.distance);
 }
 

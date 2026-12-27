@@ -120,7 +120,7 @@ internal static class ShaderParameterGenerator
     // 표지 뒤 구조체 이름(어휘)이다. 헤더마다 어느 구조체가 그 헤더에 있는지 정한다(AST 위치는 파일이 바뀔 때만 실려 있다).
     private static readonly Regex DeclaredStruct = new(
         @"^[ \t]*ROCKS_SHADER_PARAMETERS[ \t]*\((?:[^()]|\([^()]*\))*\)\s*(?:struct|class)\s+(?:alignas\s*\(\s*\d+\s*\)\s*)?(?<name>[A-Za-z_][A-Za-z0-9_]*)",
-        RegexOptions.CultureInvariant | RegexOptions.Multiline, TimeSpan.FromSeconds(10));
+        RegexOptions.CultureInvariant | RegexOptions.Multiline, RegexLimits.MatchTimeout);
 
     // 멤버의 기본 타입이다(GLES 에뮬레이션 배열 h·i·u — 7.2절 4항).
     private enum Base { Float, Int, Uint, Uint64, Struct }

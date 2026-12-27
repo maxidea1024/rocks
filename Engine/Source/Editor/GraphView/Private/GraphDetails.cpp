@@ -265,19 +265,20 @@ Result<void> GraphDetails::ShowAsset() noexcept {
 }
 
 void GraphDetails::Reveal() noexcept {
-    // 닫힌 탭은 열지 않는다. 키보드 초점은 그래프에 둔다(UE FocusDetailsPanel).
+    // 닫힌 탭은 열지 않는다. 키보드 초점은 그래프에 둔다(UE FocusDetailsPanel). 접어 둔 탭의 서랍은
+    // 깜빡임이 연다.
     ui::DockManager& docks = *args_.docks;
-    if (!docks.IsOpen(args_.tab) || docks.IsActive(args_.tab)) {
+    if (!docks.IsOpenInGroup(args_.tab) || docks.IsActiveInGroup(args_.tab)) {
         return;
     }
 
-    if (auto activated = docks.ActivateTab(args_.tab); !activated) {
+    if (auto activated = docks.ShowInGroup(args_.tab); !activated) {
         Log::Warning(LogGraphView, "The Details tab could not be shown ({Error})",
                      ErrorCodeName(activated.Error()));
         return;
     }
 
-    (void)docks.FlashTab(args_.tab);
+    (void)docks.FlashInGroup(args_.tab);
 }
 
 void GraphDetails::NotifyRejected(const CommandResult& result) noexcept {

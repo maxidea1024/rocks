@@ -18,7 +18,7 @@ PF9는 D1 (c)와 D9 (b)의 후속이다(5.2절). UE에서는 레벨 하나를 �
 |---|---|---|---|
 | PF9a | 레벨 Transform(LevelPackage LP-W10). 편입 옵션에 Transform을 받아 root·absolute 성분을 옮기고, 저장은 역변환으로 원래 좌표에 쓴다 | 없음 | 이 장 |
 | PF9b | `LevelInstanceActor`(UE `ALevelInstance` + `LevelStreaming` 동작). 게임 World에서 Actor 위치에 레벨을 별도 Level로 읽고, 끝나면 내린다 | PF9a | 이 장 |
-| PF9c | Packed: 레벨을 렌더 instancing으로 굽는다(UE `APackedLevelActor`·`FPackedLevelActorBuilder`) | ISM 렌더(Components CM6a2–a4) | 막힘 |
+| PF9c | Packed: 레벨을 렌더 instancing으로 굽는다(UE `APackedLevelActor`·`FPackedLevelActorBuilder`) — [16.43절](35-Pf9cMeshBatch.ko.md) | ISM 데이터(CM6a2·CM6a4a), 화면 확인은 CM6a4b | 설계 끝 |
 | PF9d | Embedded: 쿡 때 바깥 레벨에 굽는다(UE `Partitioned`, D9 (b)) | [WorldStreaming](../WorldStreaming/03-Cook.ko.md) 3.8절 WS7 | 설계 끝, WS3 뒤 구현 |
 
 PF9d가 CR22를 기다리는 이유가 있다. UE Embedded는 World Partition 셀 생성·쿡에 편입되는 동작이다(2.5절). 셀이 없는 Rocks 레벨에서 같은 이름으로 다른 동작을 만들지 않는다.

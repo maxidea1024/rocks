@@ -82,7 +82,8 @@ double AudioDeviceContext::ListenerDistanceSquared(const Record& record) const n
         return 0.0;
     }
 
-    return (SourcePositionOf(record) - scenes_[record.scene].listenerPosition).LengthSquared();
+    return (SourcePositionOf(record) - scenes_[record.scene].listener.DistancePosition())
+        .LengthSquared();
 }
 
 Vec3d AudioDeviceContext::SourcePositionOf(const Record& record, Quatd* rotation) const noexcept {

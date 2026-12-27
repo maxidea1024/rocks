@@ -36,6 +36,9 @@ struct SkeletalMeshImportSpec {
     // 메시 소켓이다(본 이름은 메시 본이어야 한다).
     Span<const SkeletonImportSocket> sockets{};
     Span<const SkeletalMeshImportProfile> skinWeightProfiles{};
+    // 메시의 커브 정보다(SkeletalMesh::curves). 재임포트에서 replaceSettingsOnReimport가 거짓이면
+    // 스켈레톤처럼 합친다: 같은 이름은 머티리얼·morph 표시만 더하고 새 이름은 뒤에 넣는다.
+    Span<const SkeletonImportCurve> curves{};
     Vec3d positiveBoundsExtension{};
     Vec3d negativeBoundsExtension{};
     int32 minLod = 0;
@@ -52,7 +55,7 @@ struct SkeletalMeshImportSpec {
     // 메시의 물리 에셋이다(SkeletalMesh::physicsAsset — null이면 비움). 재임포트에서
     // replaceSettingsOnReimport가 거짓이면 버리고 옛 참조를 둔다.
     AssetId physicsAsset{};
-    // 재임포트에서도 설정(LOD 설정·가중치 프로필 설정·소켓·bounds
+    // 재임포트에서도 설정(LOD 설정·가중치 프로필 설정·소켓·커브 정보·bounds
     // 확장·minLod·virtualGeometry·천·물리 에셋)을 명세 값으로 바꾼다. 거짓이면 재임포트가 옛 설정을
     // 보존한다(UE와 같다).
     bool replaceSettingsOnReimport = false;

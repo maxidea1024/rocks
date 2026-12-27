@@ -1,6 +1,7 @@
 #include "MeshSourceInternal.h"
 
 #include <Core/Assert.h>
+#include <Core/Move.h>
 #include <Object/NameField.h>
 #include <Platform/Memory.h>
 
@@ -98,6 +99,61 @@ MeshSource::MeshSource(Allocator& allocator) noexcept
     : allocator_(&allocator), positions_(allocator), cornerVertices_(allocator), edges_(allocator),
       polygonEnds_(allocator), polygonCorners_(allocator), polygonGroups_(allocator),
       triangleCorners_(allocator), trianglePolygons_(allocator), attributes_(allocator) {
+}
+
+Result<void> MeshSource::CopyFrom(const MeshSource& other) noexcept {
+    MeshSource copy(*allocator_);
+    copy.vertexCount_ = other.vertexCount_;
+    copy.cornerCount_ = other.cornerCount_;
+    copy.edgeCount_ = other.edgeCount_;
+    copy.polygonCount_ = other.polygonCount_;
+    copy.triangleCount_ = other.triangleCount_;
+    copy.polygonGroupCount_ = other.polygonGroupCount_;
+    auto step = copy.positions_.TryAppend(other.positions_.View());
+    const auto append = [&step](auto& to, const auto& from) noexcept {
+        if (step) {
+            step = to.TryAppend(from.View());
+        }
+    };
+    append(copy.cornerVertices_, other.cornerVertices_);
+    append(copy.edges_, other.edges_);
+    append(copy.polygonEnds_, other.polygonEnds_);
+    append(copy.polygonCorners_, other.polygonCorners_);
+    append(copy.polygonGroups_, other.polygonGroups_);
+    append(copy.triangleCorners_, other.triangleCorners_);
+    append(copy.trianglePolygons_, other.trianglePolygons_);
+    for (const Attribute& from : other.attributes_) {
+        Attribute to(*allocator_);
+        to.element = from.element;
+        to.type = from.type;
+        to.engineColor = from.engineColor;
+        if (step) {
+            step = to.name.TryAssign(from.name.View());
+        }
+
+        for (const Channel& values : from.channels) {
+            Channel channel(*allocator_);
+            append(channel.floats, values.floats);
+            append(channel.words, values.words);
+            append(channel.bytes, values.bytes);
+            append(channel.ranges, values.ranges);
+            append(channel.influences, values.influences);
+            append(channel.sparse, values.sparse);
+            if (step) {
+                step = to.channels.TryPushBack(Move(channel));
+            }
+        }
+
+        if (step) {
+            step = copy.attributes_.TryPushBack(Move(to));
+        }
+    }
+
+    if (step) {
+        *this = Move(copy);
+    }
+
+    return step;
 }
 
 uint32 MeshSource::Count(MeshElement element) const noexcept {

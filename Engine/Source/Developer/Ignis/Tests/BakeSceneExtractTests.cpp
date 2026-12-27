@@ -764,7 +764,8 @@ TEST(BakeSceneExtract_VolumeAndLightFunctionDiagnostics) {
 }
 
 // 14.8.7절 메시 원본: 색인에 없는 메시 id는 IGN032 detail 1(Blocked, 그 인스턴스 없음), 원본 LOD가
-// 모두 빈 메시는 IGN032 detail 2다. packages null은 InvalidArgument다.
+// 모두 빈 메시는 IGN032 detail 2다. LOD가 하나도 없는 메시는 진단 없이 빠진다. packages null은
+// InvalidArgument다.
 TEST(BakeSceneExtract_MeshSourceDiagnostics) {
     {
         Fixture fixture;
@@ -806,6 +807,23 @@ TEST(BakeSceneExtract_MeshSourceDiagnostics) {
             FindCode(result, IgnisDiagnosticCode::MeshSourceUnavailable);
         REQUIRE(unavailable != nullptr);
         CHECK(unavailable->detail == 2);
+        CHECK(result.scene.instances.IsEmpty());
+    }
+
+    {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        BakeTestMeshSpec spec;
+        spec.sourceLods = 0;
+        auto made = MakeBakeTestMesh(fixture.set, Seed, spec);
+        REQUIRE(static_cast<bool>(made));
+        fixture.mesh = made.Value();
+        REQUIRE(fixture.BuildIn(fixture.scene, CornellBoxOptions{}));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        CHECK(result.status != BakeExtractStatus::Blocked);
+        CHECK(CountCode(result, IgnisDiagnosticCode::MeshSourceUnavailable) == 0);
         CHECK(result.scene.instances.IsEmpty());
     }
 

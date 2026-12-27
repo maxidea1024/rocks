@@ -64,6 +64,8 @@ struct DrawBatch {
     bool alphaHoldout = false;
     // 반투명 holdout 누적 pass의 그리기다(46.7절 HO4 — 그리기 flag).
     bool translucentHoldoutPass = false;
+    // 편집 hit proxy pass의 섹션 + 1이다(49.10절 SP-RN2d — 다른 pass와 지형은 0).
+    uint32 hitProxySection = 0;
     // 정점 입력 레코드 위치다(MeshDrawConstants::vertexInputRecord — skinned는 skin 레코드 헤더
     // 원소 번호(38.5a절 RS12a), 지형은 지형 레코드 첫 원소(45.2.8), 정적은 0).
     uint32 vertexInputRecord = 0;

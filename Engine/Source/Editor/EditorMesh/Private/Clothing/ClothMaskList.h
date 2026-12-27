@@ -3,12 +3,13 @@
 #include "ClothList.h"
 
 #include <Mesh/SkeletalMesh/Clothing/ClothWeightTarget.h>
+#include <MeshTools/Clothing/ClothColorChannel.h>
 
 namespace rocks::editor {
 
 // Clothing 탭의 마스크 목록이다(Docs/Design/MeshEditor 12.5절 3 — UE SClothAssetSelector의
 // MaskList): 고른 천 LOD의 마스크를 켜기·Name·Target 열로 보인다. 문맥 메뉴는 Rename, Set Target,
-// Delete, Copy From Mask다.
+// Delete, Copy From Mask, Copy From Vertex Color다.
 class ClothMaskList final : public ClothList {
     ROCKS_UI_ELEMENT(ClothMaskList, ClothList)
 
@@ -39,9 +40,13 @@ protected:
 private:
     Result<void> FillTargets(ui::MenuBuilder& menu) noexcept;
     Result<void> FillSources(ui::MenuBuilder& menu) noexcept;
+    Result<void> FillVertexColors(ui::MenuBuilder& menu) noexcept;
+    // 고른 천 LOD에 시뮬레이션 정점 색이 있는지다.
+    bool HasColors() const noexcept;
     void SetTarget(ClothWeightTarget target) noexcept;
-    // generation은 메뉴를 만들 때의 ClothingState::Generation이다.
     void CopyFrom(uint32 mask) noexcept;
+    // 메뉴를 닫고 색을 옮긴다.
+    void CopyFromVertexColor(ClothColorChannel channel, float scale) noexcept;
 };
 
 } // namespace rocks::editor

@@ -164,7 +164,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // Radia 간접광 볼륨 CS 다섯(37.5p절 RD9a)이 더해졌다.
     // Polyte culling CS 다섯(Polyte 5.4.3절 PY5)과 래스터 타입 다섯(5.5절 PY6a)이 더해졌다.
     // Polyte 셰이딩 준비 타입 다섯(6.2.2절 PY7b)과 Overdraw·Fallback 타입 넷(6.5절 PY10b)이
-    // 더해졌다.
+    // 더해졌다. 단순 요소 묶음의 깊이 pass PS(39.5f절)가 더해졌다.
     // 지형 voxel화 CS(머티리얼 — 45.2.12절 TNR1d3c)가 더해졌다.
     // Radia의 하드웨어 광선 추적 CS 둘(RayScene 5.3절 RT4)과 움직이는 표면의 정점 CS(RayScene
     // 4.7절 RT5a), 광선 추적 그림자 CS(RayScene 7장 RT6a)와 그 잡음을 없애는 CS 다섯(7.5절
@@ -172,7 +172,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // RT7b), 히트를 비추는 CS(8.4절 RT7c), 튕긴 광선을 쏘는 CS(8.4.7절 RT7e), 선형
     // 깊이를 적는 CS(9.2.4절 RT9a), 광선 추적 GI의 CS 다섯(9.3절 RT9b), 경로 추적의 CS 넷과 PS
     // 하나(10장 PT1), 히트에 데칼을 쌓는 CS 둘(10.15절 PT2c)이 더해졌다.
-    REQUIRE(types.Size() == 497);
+    REQUIRE(types.Size() == 498);
     CHECK(FindType("RadiaSceneDepthCompute") != nullptr);
     // 광선을 추적하지 못하는 형식은 광선 추적 GI와 경로 추적의 셰이더를 굽지 않는다.
     const StringView rayTraced[] = {"RayTracedGiRaysCompute",
@@ -801,8 +801,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 볼륨 안개 CS 셋(40.5b절 VF2 — 모든 경로)이다.
         constexpr usize VolumetricFogTypeCount = 4;
         // 단순 요소 VS 하나, PS 퍼뮤테이션 여섯(출력 부호화 둘·hit proxy 하나 × sprite — 39.5a절
-        // RS13a·39.5c절 RS13c·49.8절 SP-RN2c), 합성 PS 퍼뮤테이션 둘(sprite — 모든 경로)이다.
-        constexpr usize SimpleElementTypeCount = 9;
+        // RS13a·39.5c절 RS13c·49.8절 SP-RN2c), 합성 PS 퍼뮤테이션 넷(sprite × 그룹
+        // 깊이)과 그룹 깊이 pass의 빈 PS 하나(39.5f절, 모든 경로)다.
+        constexpr usize SimpleElementTypeCount = 12;
         // 그림자 캐시 복사 PS 하나(43.5c절 BW3a — 모든 경로)다.
         constexpr usize ShadowCacheCopyTypeCount = 1;
         // 광선 축 PS 다섯(40.5g절 LS1b — 모든 경로)이다.

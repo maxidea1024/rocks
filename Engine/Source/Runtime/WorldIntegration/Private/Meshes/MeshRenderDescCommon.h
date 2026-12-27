@@ -142,8 +142,8 @@ Result<void> FillCommon(const Lod& lod, render::RenderBufferRef bulk, const Mesh
             return Invalid();
         }
 
-        (void)sections.TryPushBack(
-            render::RenderMeshSection{section.firstIndex, static_cast<uint32>(sectionIndices)});
+        (void)sections.TryPushBack(render::RenderMeshSection{
+            section.firstIndex, static_cast<uint32>(sectionIndices), section.disabled});
         (void)sectionMaterialIndices.TryPushBack(section.materialIndex);
     }
 

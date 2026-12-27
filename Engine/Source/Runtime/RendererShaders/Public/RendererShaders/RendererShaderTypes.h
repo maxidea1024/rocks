@@ -1186,19 +1186,24 @@ ROCKS_SHADER_TYPE_NAME(VolumetricFogFinalIntegrationComputeType,
 // 선형 출력, 0 = sRGB 부호화 값), SIMPLE_ELEMENT_TEXTURED(bit 1 — sprite, 39.5c절 RS13c:
 // SimpleElementTexture·SimpleElementTextureSampler, masked 판정), SIMPLE_ELEMENT_HIT_PROXY(bit 2 —
 // 편집 hit proxy id 그대로, 49.8절 SP-RN2c — bit 0과 함께는 컴파일하지 않는다). 정점 속성은
-// location 0 Float4 clip, 1 UByte4Unorm 색, 2 Float4 texcoord(u, v, masked 기준, 0)다.
+// location 0 Float4 clip, 1 UByte4Unorm 색, 2 Float4 texcoord(u, v, masked 기준, 0)다. DepthPixel은
+// 그룹 깊이 pass(39.5f절)의 빈 PS다(퍼뮤테이션 없음).
 ROCKS_SHADER_TYPE_NAME(SimpleElementVertexType, "SimpleElementVertex");
 ROCKS_SHADER_TYPE_NAME(SimpleElementPixelType, "SimpleElementPixel");
+ROCKS_SHADER_TYPE_NAME(SimpleElementDepthPixelType, "SimpleElementDepthPixel");
 inline constexpr uint32 SimpleElementLinearOutputPermutation = 1;
 inline constexpr uint32 SimpleElementEncodedOutputPermutation = 0;
 inline constexpr uint32 SimpleElementTexturedPermutationBit = 2;
 inline constexpr uint32 SimpleElementHitProxyPermutationBit = 4;
 // 단순 요소 합성 PS다(39.5b절 RS13b, 원문 /Engine/Private/Utility/SimpleElementComposite.rsf —
 // SimpleElementCompositeConstants, 장면 깊이 텍스처 SimpleElementSceneDepth). Bool 차원
-// SIMPLE_ELEMENT_TEXTURED(퍼뮤테이션 1 = sprite)다.
+// SIMPLE_ELEMENT_TEXTURED(bit 0 — sprite)와 SIMPLE_ELEMENT_GROUP_DEPTH(bit 1 — 같은 그룹의 깊이
+// SimpleElementGroupDepth보다 뒤인 조각을 버림, 39.5f절)다.
 ROCKS_SHADER_TYPE_NAME(SimpleElementCompositePixelType, "SimpleElementCompositePixel");
-inline constexpr uint32 SimpleElementCompositeTexturedPermutation = 1;
+inline constexpr uint32 SimpleElementCompositeTexturedPermutationBit = 1;
+inline constexpr uint32 SimpleElementCompositeGroupDepthPermutationBit = 2;
 inline constexpr char SimpleElementSceneDepthName[] = "SimpleElementSceneDepth";
+inline constexpr char SimpleElementGroupDepthName[] = "SimpleElementGroupDepth";
 inline constexpr char SimpleElementTextureName[] = "SimpleElementTexture";
 inline constexpr char SimpleElementTextureSamplerName[] = "SimpleElementTextureSampler";
 inline constexpr char MorphOffsetsName[] = "MorphOffsets";

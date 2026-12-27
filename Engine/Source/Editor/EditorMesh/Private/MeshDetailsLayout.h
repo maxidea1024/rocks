@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MeshDialog.h"
 #include "MeshEditTarget.h"
 #include "MeshEditorWindow.h"
 #include "Preview/MeshPreviewState.h"
@@ -48,6 +49,7 @@ class EditableTextBox;
 class Element;
 class MessageDialog;
 class NumericEntryBox;
+class StackPanel;
 class TextLabel;
 class VectorInputBox;
 enum class AppReturnType : uint8;
@@ -94,7 +96,7 @@ class MeshDetailsLayout final : public EnableSharedFromThis<MeshDetailsLayout>,
                                 private DocumentListener {
 public:
     // 지우기 경고의 답이다(참이면 지운다).
-    using ConfirmReply = Delegate<void(bool)>;
+    using ConfirmReply = MeshDialogReply;
     // 지우기 경고를 묻는 hook이다(시험 — 비었으면 MessageDialog OkCancel).
     using ConfirmHook = Delegate<void(ConfirmReply&&)>;
     // 닫기 물음의 답이다(참이면 닫아도 된다 — 셸 AssetEditorCloseReply와 같은 모양).
@@ -269,6 +271,15 @@ public:
 
     // ---- 읽기(행·시험) ----
 
+    // 마지막 짓기에서 받은 행 재료다(짓기 전에는 빈 값). 다음 짓기까지 유효하다.
+    const InspectorRowUi& RowUi() const noexcept {
+        return rowUi_;
+    }
+
+    // asset 대표 객체의 에셋 이름(논리 경로 끝)을 out에 쓴다. 오류: 세부를 짓기 전 NotReady, 열린
+    // 패키지의 객체가 아님 NotFound, 할당의 오류.
+    Result<void> AssetNameOf(ObjectHandle asset, String& out) const noexcept;
+
     // 섹션 슬롯을 모르는 값이다(원본을 읽지 못한 LOD의 이름 대응 섹션).
     static constexpr uint32 UnknownSlot = NumericLimits<uint32>::Max();
     // 천에 묶이지 않은 섹션의 천 번호다.
@@ -406,8 +417,22 @@ private:
         Array<ClothState> cloths;
     };
 
+    // Highlight·Isolate 체크가 가리키는 섹션이나 슬롯이다(slot이면 lod는 쓰지 않는다).
+    struct MarkTarget {
+        uint32 lod = 0;
+        uint32 index = 0;
+        bool slot = false;
+    };
+
+    // 행 하나의 살아 있는 Highlight·Isolate 체크다(약한 참조).
+    struct MarkWidgets {
+        WeakPtr<ui::CheckBox> highlight;
+        WeakPtr<ui::CheckBox> isolate;
+    };
+
     // 슬롯 행의 살아 있는 요소다(마지막으로 만든 것 — 약한 참조).
     struct SlotWidgets {
+        MarkWidgets marks;
         WeakPtr<InspectorObjectEntryBox> material;
         WeakPtr<InspectorObjectEntryBox> overlay;
         WeakPtr<ui::EditableTextBox> name;
@@ -425,6 +450,7 @@ private:
 
     // 섹션 행의 살아 있는 요소다(마지막으로 만든 것 — 약한 참조, 그 종류에 없는 칸은 빈다).
     struct SectionWidgets {
+        MarkWidgets marks;
         WeakPtr<InspectorObjectEntryBox> material;
         WeakPtr<ui::ComboButton> slot;
         WeakPtr<ui::TextLabel> slotText;
@@ -523,6 +549,23 @@ private:
                                                  uint32 slot) noexcept;
     Result<SharedPtr<ui::Element>> MakeNoMaterials(Allocator& allocator,
                                                    const InspectorRowUi& ui) noexcept;
+
+    // ---- 강조·격리(MeshDetailsMarks.cpp — 13.5절 2) ----
+
+    // 이름 줄 아래에 Highlight·Isolate 체크를 더하고 widgets에 적는다.
+    Result<void> AddMarkChecks(Allocator& allocator, ui::StackPanel& column,
+                               const MarkTarget& target, MarkWidgets& widgets) noexcept;
+    // 슬롯 행의 이름 칸이다(name과 체크 둘).
+    Result<SharedPtr<ui::Element>> MakeSlotName(Allocator& allocator, uint32 slot,
+                                                const Text& name) noexcept;
+    // 미리보기가 그릴 수 있는 대상인지다(Minimum LOD 아래 LOD의 섹션이면 체크가 꺼진다).
+    bool CanMark(const MarkTarget& target) const noexcept;
+    bool IsMarked(const MarkTarget& target, bool isolate) const noexcept;
+    void SetMarked(const MarkTarget& target, bool isolate, bool on) noexcept;
+    // 살아 있는 체크를 창 상태에 맞춘다.
+    void SyncMarks() noexcept;
+    // 지금 모양에 없는 섹션·슬롯의 강조·격리를 지운다.
+    Result<void> DropMissingMarks() noexcept;
 
     // LOD 범주·섹션 행 공장이다(MeshDetailsSections.cpp — 8.6절 1–4).
     // rowsLeft는 이 짓기에 더 넣을 수 있는 사용자 정의 행 수다(쓴 만큼 줄인다). reserved는 뒤에 올
@@ -660,8 +703,9 @@ private:
     // 살아 있는 Apply Changes 단추를 모두 켜거나 끈다.
     void SyncApplyButtons() noexcept;
 
-    // 고른 LOD가 없어졌으면 AutoLod로 돌린다(shape_를 바꾼 뒤 부른다).
-    void DropMissingLod() noexcept;
+    // 고른 LOD가 없어졌으면 AutoLod로 돌리고, 없어진 섹션·슬롯의 강조·격리를 지운다(shape_를 바꾼
+    // 뒤 부른다). 오류: 할당 실패.
+    Result<void> DropMissing() noexcept;
     // 미리보기 값이 바뀌었다(이 배치·viewport 툴바·다른 쓰는 쪽) — 보이는 LOD를 다시 짓는다.
     void OnPreviewChanged() noexcept;
 
@@ -719,8 +763,6 @@ private:
     bool Edit(Span<const StringView> fields, StringView title, const MeshVisitor& apply) noexcept;
     // 종류별 UE 제목이다.
     StringView Title(StringView skeletal, StringView staticMesh) const noexcept;
-    // asset 대표 객체의 에셋 이름(논리 경로 끝)을 out에 쓴다.
-    Result<void> AssetNameOf(ObjectHandle asset, String& out) const noexcept;
     void AnswerClose(ui::AppReturnType answer) noexcept;
     // 슬롯 하나의 JSON 객체를 쓴다.
     Result<void> WriteSlotJson(JsonWriter& writer, const MeshMaterialSlot& slot) noexcept;
@@ -766,8 +808,10 @@ private:
     // 고른 LOD를 가진 창의 미리보기 값이다.
     MeshPreviewState* preview_ = nullptr;
     DelegateHandle previewChanged_{};
-    // DropMissingLod가 값을 되돌리는 동안이다(모양을 이미 바꿨으므로 다시 짓기를 청하지 않는다).
-    bool droppingLod_ = false;
+    // 마지막 짓기가 본 미리보기 LOD다(이것이 달라질 때만 다시 짓는다).
+    int32 shownPreviewLod_ = AutoLod;
+    // DropMissing이 값을 되돌리는 동안이다(모양을 이미 바꿨으므로 다시 짓기를 청하지 않는다).
+    bool droppingMissing_ = false;
     bool customLods_ = false;
     // Custom에서 끈 LOD다(번호 차례 — 크기 밖은 켜짐).
     Array<bool> lodUnchecked_;

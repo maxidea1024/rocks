@@ -76,4 +76,6 @@
 - 개정 74(2026-12-24): 규칙을 어긴 컴포지션의 임포트 경고를 새 코드 `AnimationCompositionNotPlayable`로 바꾼다(21.5절). 묶음에 없는 블렌드 커브를 가리키는 AnimMontage의 임포트가 실패하던 것을 고친다.
 - 개정 75(2026-12-25): golden 묶음을 AnimMontage와 블렌드 커브까지 넣어 다시 만들었다(에셋 14개 — 12.3절). 시험 `UnrealExchange_GoldenAnimationComposition`이 임포트·쿠킹·로드한 재생 자료의 위치를 UE가 잰 값과 비교한다(21.7절 ACM9d의 남은 부분). 다시 만들면 바뀌는 GUID는 시험이 묶음에서 읽고, 하위 객체 참조는 그 에셋의 의존으로 본다.
 - 개정 80(2026-12-24): 물리 에셋(22장 — UX12a·b·c). `PhysicsAsset`이 범위 안이 된다. 덤프에 없는 충돌 끔 쌍과 constraint 기본 프로필을 `data`에 싣고, 형상 읽기를 정적 메시와 함께 쓰며, 스킨 메시·천의 참조를 잇는다. 묶음에 없는 물리 에셋은 비워 두고 경고만 낸다. golden은 `GoldenCloth`를 다시 만들고 `Golden`에서는 물리 에셋 파일 하나만 바꾼다.
-- 개정 81(2026-12-26): Substrate 프로젝트의 `BLEND_TranslucentColoredTransmittance`를 같은 값으로 옮긴다(8.8절 3번). 렌더러가 색 투과를 그리게 되어 경고를 지웠다. 머티리얼과 인스턴스 임포터 버전을 올렸다.
+- 개정 81(2026-12-24): 천의 `PhysicalMeshData.VertexColors`를 `ClothSimMesh::colors`로 읽음(20.2절 2번 — 메시 편집기 15.3절). 수가 정점 수와 다르거나 칸이 0–255 밖이면 `CorruptBundle`. UE exporter와 묶음 형식은 그대로.
+- 개정 82(2026-12-25): 스킨 메시의 커브 정보(메시 편집기 17.11절 MX9g3). 메시의 `UAnimCurveMetaData`를 `data.curves`로 내보내고 `SkeletalMeshImportSpec::curves`로 옮긴다(6.3절 3번, 6.4절 2번). `AssetUserData`는 스켈레톤처럼 코드가 본다. `data.curves`가 없는 앞 판 묶음에 커브 메타데이터가 있으면 경고로 알린다. 스켈레톤과 스킨 메시의 `AssetUserDataEditorOnly`도 같은 규칙으로 본다.
+- 개정 83(2026-12-26): Substrate 프로젝트의 `BLEND_TranslucentColoredTransmittance`를 같은 값으로 옮긴다(8.8절 3번). 렌더러가 색 투과를 그리게 되어 경고를 지웠다. 머티리얼과 인스턴스 임포터 버전을 올렸다.

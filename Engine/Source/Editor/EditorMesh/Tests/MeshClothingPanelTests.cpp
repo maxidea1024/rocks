@@ -2,29 +2,34 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Clothing/ClothAddMenu.h"
 #include "../Private/Clothing/ClothDataList.h"
 #include "../Private/Clothing/ClothDeformerSettings.h"
 #include "../Private/Clothing/ClothDetailsLayout.h"
 #include "../Private/Clothing/ClothListRow.h"
 #include "../Private/Clothing/ClothMaskList.h"
+#include "../Private/Clothing/ClothVertexColorPanel.h"
 #include "../Private/Clothing/ClothingPanel.h"
 #include "../Private/Clothing/ClothingState.h"
 #include "../Private/Clothing/ClothingTab.h"
 #include "../Private/MeshEditorWindow.h"
+#include "GenericCommandsTestSupport.h"
 #include "MeshClothTestSupport.h"
 
 #include <Base/InitializerList.h>
-#include <EditorFramework/Commands/EditorCommands.h>
-#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
+#include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/SpinBox.h>
+#include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Layout/ExpandableArea.h>
 #include <UiFramework/Layout/Switcher.h>
 #include <UiFramework/Lists/ListView.h>
@@ -44,7 +49,9 @@ using editor::ClothingTab;
 using editor::ClothList;
 using editor::ClothListRow;
 using editor::ClothMaskList;
+using editor::ClothVertexColorPanel;
 using editor::MeshEditorWindow;
+using mesh_editor_window_test::GenericCommands;
 
 namespace {
 
@@ -54,33 +61,15 @@ constexpr uint32 Belt = 1;
 constexpr uint32 Reach = 0;
 constexpr uint32 Spare = 1;
 constexpr uint32 Loose = 2;
-
-// 셸 Generic 셋(F2·Delete)이 등록된 명령이다.
-struct GenericCommands {
-    explicit GenericCommands(Allocator& allocator) noexcept : commands(allocator), set(allocator) {
-        ready = set.Add(editor::GenericRenameCommand, Invariant("Rename"), Invariant("Rename"),
-                        {.primary = {.key = input::Key::F2}, .secondary = {}})
-                    .IsOk() &&
-                set.Add(editor::GenericDeleteCommand, Invariant("Delete"), Invariant("Delete"),
-                        {.primary = {.key = input::Key::Delete}, .secondary = {}})
-                    .IsOk();
-        auto registered = commands.RegisterSet(editor::GenericCommandSetName, set);
-        ready = ready && registered.IsOk();
-        if (registered) {
-            token = Move(registered.Value());
-        }
-    }
-
-    editor::EditorCommands commands;
-    ui::CommandSet set;
-    editor::CommandSetToken token;
-    bool ready = false;
-};
+// 어느 에셋의 것도 아닌 번호다.
+constexpr uint64 MissingMeshId = 7399;
+constexpr StringView VertexColorLabel = "Copy From Vertex Color";
 
 // 천 둘과 마스크가 있는 Body의 패널을 창에 붙인 자리다.
 struct PanelBench {
     PanelBench() noexcept
-        : window(scene.allocator, ""), generic(scene.allocator), app(scene.allocator) {
+        : window(scene.allocator, ""), generic(scene.allocator), browsing(scene.allocator),
+          app(scene.allocator) {
         app.SetClock(clock.Function());
         auto madeState = SharedPtr<ClothingState>::TryMake(scene.allocator, scene.allocator);
         auto madePanel = SharedPtr<ClothingPanel>::TryMake(scene.allocator, scene.allocator);
@@ -108,7 +97,9 @@ struct PanelBench {
                      .shaper = scene.shaper,
                      .commands = &generic.commands,
                      .details = details.Value(),
-                     .onSynced = Delegate<void()>::CreateLambda([this]() noexcept { ++synced; })})
+                     .onSynced = Delegate<void()>::CreateLambda([this]() noexcept { ++synced; }),
+                     .assets = &scene.assets.session,
+                     .browsing = &browsing})
                 .IsOk() &&
             madeRoot.Value()->TryAddChild(panel).IsOk();
         if (ready) {
@@ -226,6 +217,41 @@ struct PanelBench {
         return invoked;
     }
 
+    // Cloak LOD 0의 모든 시뮬레이션 정점에 색을 준다.
+    bool PaintColors(const Color& color) noexcept {
+        bool made = true;
+        const bool edited = scene.EditBody(ClothFields, [&](SkeletalMesh& mesh) noexcept {
+            ClothSimMesh& sim = mesh.clothing[Cloak].lods[0].simMesh;
+            sim.colors.Clear();
+            for (usize vertex = 0; vertex < sim.positions.Size(); ++vertex) {
+                made = made && sim.colors.TryPushBack(color).IsOk();
+            }
+        });
+        Frames();
+        return edited && made;
+    }
+
+    // Loose 마스크 메뉴의 정점 색 판을 연다. 열지 못하면 null이다.
+    ClothVertexColorPanel* OpenVertexColors() noexcept {
+        ui::MenuRow* entry = MenuEntry(Masks(), Loose, VertexColorLabel);
+        if (entry == nullptr || !entry->IsEnabled() || !entry->Open()) {
+            return nullptr;
+        }
+
+        Frame();
+        return FindPart<ClothVertexColorPanel>(
+            entry->MenuContent(), [](const ClothVertexColorPanel&) noexcept { return true; });
+    }
+
+    float LooseValue() noexcept {
+        float value = -1.0f;
+        CHECK(scene.ReadBody([&value](const SkeletalMesh& mesh) noexcept {
+            value = mesh.clothing[Cloak].lods[0].weightMaps[Loose].values[0];
+            return true;
+        }));
+        return value;
+    }
+
     ClothDataList& Data() noexcept {
         return *panel->DataList();
     }
@@ -245,6 +271,7 @@ struct PanelBench {
     Scene scene;
     RecordingWindow window;
     GenericCommands generic;
+    editor::ShellAssetBrowsing browsing;
     ui::ManualClock clock;
     ui::Application app;
     SharedPtr<ClothingState> state;
@@ -488,7 +515,7 @@ TEST(MeshClothingPanel_RenameInPlace) {
     bench.Key(input::Key::Backspace);
     CHECK(maskBox.HasError() && ShowsAs(maskBox.ErrorText(), "A mask must have a name."));
     bench.Type("none");
-    CHECK(maskBox.HasError() && ShowsAs(maskBox.ErrorText(), "\"None\" cannot be used as a name."));
+    CHECK(maskBox.HasError() && ShowsAs(maskBox.ErrorText(), "\"none\" cannot be used as a name."));
     maskBox.Editor().SelectAllText();
     bench.Type("Hem");
     bench.Key(input::Key::Enter);
@@ -595,6 +622,29 @@ TEST(MeshClothingPanel_DeleteCloths) {
     CHECK(!bench.Data().ContextMenu()->IsOpen());
 }
 
+// Rebuild Asset Parameter Masks는 늘 보이고 LOD가 둘 이상일 때 켜진다. LOD 0의 마스크가 아래 LOD로
+// 가고 실행 취소 하나다.
+TEST(MeshClothingPanel_RebuildMasks) {
+    constexpr StringView Rebuild = "Rebuild Asset Parameter Masks";
+    PanelBench bench;
+    REQUIRE(bench.ready);
+    const usize before = bench.UndoCount();
+    ui::MenuRow* disabled = bench.MenuEntry(bench.Data(), Belt, Rebuild);
+    REQUIRE(disabled != nullptr);
+    CHECK(!disabled->IsEnabled());
+    bench.Data().ContextMenu()->Close();
+    bench.Frames();
+
+    CHECK(bench.Invoke(bench.Data(), Cloak, Rebuild));
+    CHECK(bench.UndoCount() == before + 1 && bench.UndoTitle() == Rebuild);
+    CHECK(bench.scene.ReadBody([&](const SkeletalMesh& mesh) noexcept {
+        const Array<ClothWeightMap>& masks = mesh.clothing[Cloak].lods[1].weightMaps;
+        return masks.Size() == 3 && NameIs(bench.scene, masks[Reach].name, "Reach") &&
+               masks[Reach].enabled && masks[Reach].values[0] == 5.0f &&
+               masks[Spare].values[2] == 7.0f;
+    }));
+}
+
 // 마스크 더하기는 새 마스크를 고르고 이름 칸을 연다. 켜기 칸은 대상이 없으면 꺼지고, 켜면 대상이
 // 같은 다른 마스크가 꺼진다. 메뉴로 대상을 정하고 베끼고 지운다.
 TEST(MeshClothingPanel_Masks) {
@@ -636,6 +686,157 @@ TEST(MeshClothingPanel_Masks) {
     CHECK(bench.state->MaskIndex() == Loose);
 }
 
+// Add Clothing은 에셋 선택기가 있을 때 켜진다. 스킨 메시 목록에서 편집 중인 메시를 빼고, 하나를
+// 고르면 그 천을 더하고 메뉴를 닫는다. 같은 메뉴의 두 번째 고름은 무시한다. 열 수 없는 에셋은
+// 알리기만 한다. 놓으면 메뉴가 닫힌다.
+TEST(MeshClothingPanel_AddClothing) {
+    PanelBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(AddRigCloth(bench.scene, "Hood"));
+    Allocator& allocator = bench.scene.allocator;
+    ui::ActionButton& button = *bench.panel->AddMenu()->Button();
+    CHECK(!button.IsEnabled() && button.GetText() == "Add Clothing");
+
+    // 설정의 types는 만드는 동안만 산다.
+    struct Seen {
+        editor::AssetPickerConfig config{};
+        uint32 made = 0;
+        bool skeletalOnly = false;
+    };
+
+    Seen seen;
+    editor::ShellExtensions extensions(allocator);
+    Allocator* memory = &allocator;
+    auto picker = extensions.RegisterAssetPicker(
+        {.make = editor::AssetPickerFactory::CreateLambda(
+             [memory, &seen](const editor::AssetPickerArgs&,
+                             editor::AssetPickerConfig&& config) noexcept {
+                 ++seen.made;
+                 seen.skeletalOnly =
+                     config.types.Size() == 1 && config.types[0] == ObjectTypeIdOf<SkeletalMesh>();
+                 seen.config = Move(config);
+                 seen.config.types = {};
+                 auto frame = SharedPtr<ui::Frame>::TryMake(*memory, *memory);
+                 return frame ? Result<SharedPtr<ui::Element>>::Success(
+                                    SharedPtr<ui::Element>(frame.Value()))
+                              : Result<SharedPtr<ui::Element>>::Failure(frame.Error());
+             }),
+         .lease = {}});
+    REQUIRE(picker.IsOk());
+    bench.browsing.SetPickerSource(&extensions, {.allocator = &allocator,
+                                                 .assets = &bench.scene.assets.session,
+                                                 .shaper = bench.scene.shaper});
+    bench.state->SelectCloth(Cloak);
+    bench.Frames();
+    REQUIRE(button.IsEnabled());
+
+    bench.Click(button);
+    REQUIRE(button.IsOpen() && seen.made == 1u);
+    CHECK(seen.skeletalOnly && seen.config.focusSearch &&
+          seen.config.selection == editor::AssetPickerSelectionMode::Single &&
+          seen.config.view == editor::AssetPickerViewMode::List);
+    CHECK(seen.config.filter.Execute(FixedId(RigId)) &&
+          !seen.config.filter.Execute(FixedId(BodyId)));
+    const usize before = bench.UndoCount();
+    const AssetId rig[] = {FixedId(RigId)};
+    seen.config.onSelected.Execute(rig);
+    bench.Frames();
+    CHECK(!button.IsOpen());
+    CHECK(bench.UndoCount() == before + 1 &&
+          bench.UndoTitle() == "Creating clothing asset from another asset.");
+    CHECK(bench.state->Snapshot().cloths.Size() == 3 && bench.state->ClothIndex() == Cloak);
+    CHECK(PanelBench::Shows(bench.Data(), 2, "Hood"));
+    seen.config.onConfirmed.Execute(rig);
+    CHECK(bench.UndoCount() == before + 1);
+
+    // 색인에 없는 에셋이다.
+    bench.Click(button);
+    REQUIRE(button.IsOpen() && seen.made == 2u);
+    const AssetId missing[] = {FixedId(MissingMeshId)};
+    {
+        WarningCapture warnings;
+        seen.config.onSelected.Execute(missing);
+        CHECK(warnings.Take() != 0u);
+    }
+
+    bench.Frames();
+    CHECK(!button.IsOpen() && bench.UndoCount() == before + 1 && bench.window.notices == 1u);
+    CHECK(bench.window.notice.View() == "The clothing data could not be copied from the asset.");
+
+    bench.Click(button);
+    REQUIRE(button.IsOpen());
+    bench.panel->Disconnect();
+    CHECK(!button.IsOpen() && !button.IsEnabled());
+    seen.config.onSelected.Execute(rig);
+    CHECK(bench.UndoCount() == before + 1);
+    bench.browsing.SetPickerSource(nullptr, {});
+}
+
+// 정점 색이 없는 천 LOD면 하위 메뉴가 꺼진다. 판의 채널과 배율이 마스크에 닿고, Copy가 메뉴를 닫고
+// 실행 취소 하나를 남긴다. 채널을 골라도 메뉴는 열려 있다. 값이 그대로면 기록하지 않는다.
+TEST(MeshClothingPanel_CopyFromVertexColor) {
+    PanelBench bench;
+    REQUIRE(bench.ready);
+    bench.state->SelectCloth(Cloak);
+    bench.Frames();
+    ui::MenuAnchor& menu = *bench.Masks().ContextMenu();
+    ui::MenuRow* disabled = bench.MenuEntry(bench.Masks(), Loose, VertexColorLabel);
+    REQUIRE(disabled != nullptr);
+    CHECK(!disabled->IsEnabled());
+    menu.Close();
+    bench.Frames();
+
+    REQUIRE(bench.PaintColors(Color(255, 51, 0, 102)));
+    const usize before = bench.UndoCount();
+    ClothVertexColorPanel* panel = bench.OpenVertexColors();
+    REQUIRE(panel != nullptr);
+    CHECK(FindText(panel, "Copy Vertex Colors") != nullptr);
+    CHECK(panel->Channel()->SelectedIndex() == 0);
+    CHECK(panel->ScalingFactor()->Value() == Optional<double>(1.0));
+    bench.Click(*panel->CopyButton());
+    CHECK(!menu.IsOpen());
+    CHECK(bench.UndoCount() == before + 1 && bench.UndoTitle() == VertexColorLabel);
+    CHECK(bench.LooseValue() == 1.0f);
+
+    panel = bench.OpenVertexColors();
+    REQUIRE(panel != nullptr);
+    ui::ComboBox& channel = *panel->Channel()->Combo();
+    bench.Click(channel);
+    ui::Button* green = FindPart<ui::Button>(channel.MenuContent(), [](ui::Button& row) noexcept {
+        return FindText(&row, "Green") != nullptr;
+    });
+    REQUIRE(green != nullptr);
+    bench.Click(*green);
+    REQUIRE(menu.IsOpen());
+    CHECK(panel->Channel()->SelectedIndex() == 1);
+    CHECK(TypeNumber(*panel->ScalingFactor(), "10"));
+    bench.Click(*panel->CopyButton());
+    CHECK(bench.UndoCount() == before + 2);
+    CHECK(math::Abs(bench.LooseValue() - 2.0f) <= 1.0e-5f);
+
+    // 같은 값을 다시 옮기면 기록하지 않는다(파랑 0 × 배율, 두 번).
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(bench.state->Editing().CopyMaskFromVertexColor(Cloak, 0, Loose,
+                                                               ClothColorChannel::Blue, 4.0f));
+        CHECK(bench.UndoCount() == before + 3);
+    }
+
+    CHECK(bench.LooseValue() == 0.0f);
+    REQUIRE(bench.scene.commands.Undo(bench.scene.Header(bench.scene.bodyDoc)).IsSuccess());
+    CHECK(math::Abs(bench.LooseValue() - 2.0f) <= 1.0e-5f);
+
+    // 판을 연 뒤 천이 바뀌면 메뉴만 닫히고 Warning 하나다.
+    panel = bench.OpenVertexColors();
+    REQUIRE(panel != nullptr);
+    REQUIRE(bench.state->Editing().RenameMask(Cloak, 0, Reach, "Moved"));
+    const usize stale = bench.UndoCount();
+    WarningCapture warnings;
+    bench.Click(*panel->CopyButton());
+    CHECK(warnings.Take() == 1u);
+    CHECK(!menu.IsOpen() && bench.UndoCount() == stale);
+    CHECK(math::Abs(bench.LooseValue() - 2.0f) <= 1.0e-5f);
+}
+
 // 메뉴를 연 뒤 천이 바뀌면 어느 항목도 고치거나 고르지 않고 Warning 하나를 남긴다.
 TEST(MeshClothingPanel_StaleMenus) {
     struct Stale {
@@ -651,6 +852,7 @@ TEST(MeshClothingPanel_StaleMenus) {
         {false, Cloak, "Rename", {}, "A"},
         {false, Cloak, "Delete", {}, "B"},
         {false, Cloak, "Delete LOD1", {}, "C"},
+        {false, Cloak, "Rebuild Asset Parameter Masks", {}, "H"},
         {true, Loose, "Rename", {}, "D"},
         {true, Loose, "Delete", {}, "E"},
         {true, Loose, "Set Target", "Drag", "F"},

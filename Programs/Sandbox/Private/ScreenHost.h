@@ -9,6 +9,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringView.h>
 #include <Gameplay/PlayerController.h>
+#include <Gameplay/PlayerSceneView.h>
 #include <Graphics/Device.h>
 #include <Graphics/VulkanExtensionRequests.h>
 #include <Input/InputState.h>
@@ -243,6 +244,10 @@ public:
     uint64 ContentFrames() const noexcept {
         return contentFrames_;
     }
+
+    // world의 장면이 아직 기다리는 것이 있는지다: 메시·머티리얼·텍스처의 로드와 업로드, 보내지 않은
+    // 인스턴스, 올라오는 구운 조명. 마지막으로 제출한 프레임의 값이다. 장면이 없으면 참이다.
+    bool IsSceneLoading(World& world) const noexcept;
 
     // 렌더 lane을 시작하고 창 표면(스왑체인)을 만든다. 창 표면 생성은 lane 시작(엔진 셰이더
     // 준비)까지 기다린다(펌프하며). pump는 대기 중 창 메시지를 펌프하는 hook이다(5.3절 — 창
@@ -490,6 +495,11 @@ private:
     // UI의 buffer를 빌리기 전에 부른다.
     Result<ui::UiFramePacket> RecordWorldWidgets(FrameArena& arena,
                                                  ui::WorldWidgetSubsystem& widgets) noexcept;
+    // view로 그린 화면을 보는 첫 플레이어의 시점이다.
+    PlayerSceneView PlayerViewOf(const ScreenView& view) const noexcept;
+    // 첫 플레이어의 PlayerController에 시점을 준다(Docs/Design/TouchInput.ko.md 5.5절). 게임 장면을
+    // 그리지 않으면 null이다.
+    void ShareSceneView(GameInstanceClient* client, const ScreenView* view) noexcept;
     // 첫 플레이어의 시점을 view로 정하고 게임 World의 디버그 글자를 게임 viewport에 보인다(없으면
     // 지운다 — Docs/Design/EngineRuntime 45.3절).
     void ShowGameDebugTexts(GameInstanceClient* client, const ScreenView& view) noexcept;

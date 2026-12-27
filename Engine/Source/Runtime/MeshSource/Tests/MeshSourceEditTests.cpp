@@ -114,6 +114,36 @@ TEST(MeshSource_AddAttributeNamesAreUniquePerElement) {
     CHECK(mesh.AttributeCount() == 3);
 }
 
+// 복사는 요소와 모든 값 타입의 속성까지 같고, 뒤의 편집은 서로 보이지 않는다. 할당에 실패하면
+// 그대로다.
+TEST(MeshSource_CopyFrom) {
+    SystemAllocator allocator;
+    MeshSource mesh(allocator);
+    REQUIRE(BuildRichMesh(mesh));
+    MeshSource copy(allocator);
+    REQUIRE(BuildQuad(copy));
+    REQUIRE(copy.CopyFrom(mesh));
+    CHECK(SameMesh(copy, mesh) && copy.AttributeInfo(0).name == mesh.AttributeInfo(0).name);
+    copy.Positions()[0] = Vec3(9.0f, 9.0f, 9.0f);
+    copy.RemoveAttribute(0);
+    CHECK(!SameMesh(copy, mesh));
+    REQUIRE(copy.CopyFrom(copy));
+    CHECK(copy.AttributeCount() == mesh.AttributeCount() - 1);
+
+    bool copied = false;
+    for (usize attempt = 1; !copied && attempt < 1000; ++attempt) {
+        test::NFailAllocator failing(allocator);
+        MeshSource target(failing);
+        REQUIRE(BuildQuad(target));
+        failing.FailOnAttempt(attempt);
+        copied = target.CopyFrom(mesh).IsOk();
+        CHECK(copied ? SameMesh(target, mesh) : target.Count(MeshElement::Vertex) == 4);
+        CHECK(copied || target.AttributeCount() == 0);
+    }
+
+    CHECK(copied);
+}
+
 // 속성을 지우면 뒤의 번호가 하나씩 줄고 값은 그대로다. 같은 이름을 다시 더할 수 있다.
 TEST(MeshSource_RemoveAttribute) {
     SystemAllocator allocator;

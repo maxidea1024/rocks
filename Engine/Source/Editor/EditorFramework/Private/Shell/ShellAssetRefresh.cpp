@@ -45,6 +45,17 @@ void ShellAssetRefresh::Start() noexcept {
     }
 }
 
+bool ShellAssetRefresh::HasSent(AssetId id, const PackageFingerprint& fingerprint) const noexcept {
+    for (const AssetId& waiting : changed_) {
+        if (waiting == id) {
+            return false;
+        }
+    }
+
+    const PackageFingerprint* const seen = fingerprints_.Find(id);
+    return subscription_ != 0 && seen != nullptr && *seen == fingerprint;
+}
+
 Result<void> ShellAssetRefresh::Compare() noexcept {
     for (usize at = 0; at < index_.Count(); ++at) {
         const AssetIndexEntry& entry = index_.At(at);

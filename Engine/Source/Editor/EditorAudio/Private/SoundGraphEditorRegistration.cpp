@@ -625,7 +625,7 @@ SoundGraphEditorRegistration::Make(SoundGraphEditorKind kind,
     return Made::Success({.element = SharedPtr<ui::Element>(docks),
                           .commands = window.Value()->Commands(),
                           .elementCommands = window.Value()->ElementCommands(),
-                          .docks = docks.Get(),
+                          .docks = docks,
                           .release = Move(release.Value())});
 }
 

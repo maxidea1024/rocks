@@ -411,35 +411,11 @@ private:
         return address != 0 && address <= set_.archetypeNodes && nodeOf_[address - 1] == NoNode;
     }
 
-    // address 노드 타입에서 path(최상위 필드, 그 뒤 struct 멤버)가 EditorOnly 필드를 지나는지다
-    // (스키마에 없는 단계는 EditorOnly 필드 ID면 참 — 에디터 데이터를 뺀 스키마). 타입을 모르면
-    // 거짓이다(9단계가 판정한다).
+    // address 노드 타입에서 path가 EditorOnly 필드를 지나는지다. 타입을 모르면 거짓이다(9단계가
+    // 판정한다).
     bool EditorOnlyPath(uint32 address, Span<const Guid> path) const noexcept {
         const TypeLease* lease = TypeOf(address);
-        if (lease == nullptr) {
-            return false;
-        }
-
-        StructView view{};
-        for (usize step = 0; step < path.Size(); ++step) {
-            const bool top = step == 0;
-            const TypeSchema& owner = top ? lease->Schema() : view.Schema();
-            const usize index = top ? lease->FieldIndex(path[step]) : view.FieldIndex(path[step]);
-            if (index == TypeLease::NoField) {
-                return IsEditorOnlyFieldId(owner, path[step]);
-            }
-
-            if (HasFlag(owner.fields[index].flags, FieldFlags::EditorOnly)) {
-                return true;
-            }
-
-            view = top ? lease->FieldStruct(index) : view.FieldStruct(index);
-            if (view.IsEmpty()) {
-                return false;
-            }
-        }
-
-        return false;
+        return lease != nullptr && prefab_editor_detail::IsPrefabEditorOnlyPath(*lease, path);
     }
 
     // 원형 노드 타입 표와 추가 노드 타입을 얻는다(번호 다시 쓰기·typeVersions 고르기).
