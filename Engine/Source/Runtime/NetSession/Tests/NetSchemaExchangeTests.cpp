@@ -67,7 +67,7 @@ NetSchemaDiff MakeDiff() noexcept {
     CHECK(diff.fields.TryPushBack(NetSchemaDiffField{"armor", 7}));
     const NetSchemaDiffType types[] = {
         {.difference = NetSchemaDifference::ServerOnly, .id = 0x0102030405060708, .name = "Door"},
-        {.difference = NetSchemaDifference::ClientOnly, .id = 9},
+        {.difference = NetSchemaDifference::ClientOnly, .id = 9, .name = ""},
         {.id = 10, .name = "Player", .hasFields = true, .firstField = 0, .fieldCount = 2},
         // 필드를 싣지 않은 것과 필드가 없는 것은 다르다.
         {.id = 11, .name = "Barrel", .hasFields = true, .firstField = 2, .fieldCount = 0}};

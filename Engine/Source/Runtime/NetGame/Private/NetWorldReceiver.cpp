@@ -11,7 +11,6 @@
 #include <Gameplay/GameState.generated.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <Gameplay/PlayerController.generated.h>
-#include <Gameplay/PlayerState.generated.h>
 #include <NetBase/NetMemory.h>
 #include <NetGame/NetComponentState.generated.h>
 #include <NetGame/NetTransform.generated.h>

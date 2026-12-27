@@ -194,7 +194,11 @@ TEST(NetInitialSync_ObjectsThatCannotBeSentAreNotAwaited) {
 
     // 작아져서 갔으면 없는 것이 아니다. 그래도 다시 기다리지는 않는다.
     messages.failure = ErrorCode::None;
-    REQUIRE(server.Get(root).order.TryResize(400));
+    auto& order = server.Get(root).order;
+    while (order.Size() > 400) {
+        REQUIRE(order.TryRemoveAt(order.Size() - 1));
+    }
+
     server.Pass();
     WritePacket(server, connection, packet, NetMaxBodyBytes);
     CHECK(replication.SendLargeRecords(connection, messages, server.context) == 1);

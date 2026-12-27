@@ -472,7 +472,7 @@ TEST(NetSession_RejectsContentItCannotMatch) {
         table.Start();
         table.Join(0);
         table.CheckRejected(0, NetCloseReason::ContentMismatch);
-        CHECK(table.clients[0].detail == StringView(each.detail));
+        CHECK(table.clients[0].detail.View() == StringView(each.detail));
         CHECK(table.game.approvals == 0);
     }
 
@@ -512,7 +512,7 @@ TEST(NetSession_SaysHowTheContentDiffers) {
         desc.request.content = each.client;
         table.Join(0, Move(desc));
         table.CheckRejected(0, NetCloseReason::ContentMismatch);
-        CHECK(table.clients[0].detail == StringView(each.detail));
+        CHECK(table.clients[0].detail.View() == StringView(each.detail));
     }
 }
 

@@ -3,6 +3,7 @@
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameState.generated.h>
 #include <Gameplay/GameState.h>
+#include <Gameplay/Player.h>
 #include <Gameplay/PlayerController.h>
 
 // 시험이 로그인을 거치지 않고 복제할 값을 정하는 모듈 내부 접근점이다(Docs/Design/GameNetworking
@@ -14,6 +15,11 @@ struct ReceivedPlayTestAccess {
     // GameInstance가 PlayerController를 이을 때 하는 일이다.
     static void SetSerial(PlayerController& controller, uint32 serial) noexcept {
         controller.SetPlayerSerial(serial);
+    }
+
+    // 이 사람의 것으로 아는 PlayerState다.
+    static ObjectHandle PlayerStateOf(const Player& player) noexcept {
+        return player.playerState_;
     }
 
     // GameInstance가 받은 PlayerController를 Player와 이은 뒤 하는 일이다.

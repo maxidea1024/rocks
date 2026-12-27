@@ -3,9 +3,9 @@
 #include <Core/Containers/Array.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Text/StringBuilder.h>
+#include <Meta/TypeSchema.h>
 #include <NetBase/NetMemory.h>
 #include <NetSession/NetSessionMessages.h>
-#include <Object/TypeId.h>
 
 namespace rocks {
 class ObjectRegistry;

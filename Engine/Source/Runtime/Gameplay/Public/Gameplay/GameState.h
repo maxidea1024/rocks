@@ -84,6 +84,7 @@ protected:
 
 private:
     friend class GameDirector;
+    friend class GameplayWorldSubsystem;
     // 시험이 서버의 번호와 받은 값을 바로 쓴다(Private/ReceivedPlayTestAccess.h — Tests/ 전용).
     friend struct detail::ReceivedPlayTestAccess;
 

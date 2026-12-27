@@ -1,4 +1,5 @@
 #include <TestSupport/Test.h>
+#include <Base/InitializerList.h>
 #include <Core/Text/String.h>
 #include <NetBase/NetMemory.h>
 #include <NetSession/NetAuthProvider.h>

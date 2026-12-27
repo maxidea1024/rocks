@@ -139,8 +139,8 @@ TEST(WorldLoadQuery_AnswersMayNotChangeTheList) {
     World& world = *fixture.world;
     Loader loader;
     loader.onAsk = [](Loader& self, World& asked) noexcept {
-        CHECK(asked.AddLoadQuery(&Other, &self).Error() == ErrorCode::Busy);
-        CHECK(asked.RemoveLoadQuery(&Answer, &self).Error() == ErrorCode::Busy);
+        CHECK(asked.AddLoadQuery(&Loader::Other, &self).Error() == ErrorCode::Busy);
+        CHECK(asked.RemoveLoadQuery(&Loader::Answer, &self).Error() == ErrorCode::Busy);
         CHECK(!asked.IsLoadSettled());
         SystemAllocator allocator;
         StringBuilder<64> text(allocator);

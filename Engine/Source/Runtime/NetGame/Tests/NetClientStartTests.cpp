@@ -289,7 +289,9 @@ TEST(NetClientStart_WaitsForThePlayerState) {
         CHECK(match.HasStarted());
         // 시작한 뒤에 온 것도 이쪽 사람의 것이 된다.
         ObjectHandle mine;
-        CHECK(match.WithPlayer([&](Player& value) noexcept { mine = value.PlayerStateHandle(); }));
+        CHECK(match.WithPlayer([&](Player& value) noexcept {
+            mine = rocks::detail::ReceivedPlayTestAccess::PlayerStateOf(value);
+        }));
         CHECK(mine == match.game.Remote(state));
         CHECK(mine.IsNull() == (then == Then::Destroyed || then == Then::NeverMade));
     }

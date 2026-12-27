@@ -15,6 +15,7 @@
 #include <Gameplay/Pawn.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
+#include <TestSupport/Test.h>
 
 // 받은 플레이어를 잇는 시험의 도구다(Docs/Design/GameNetworking 6.65절). GameInstance 없이 World
 // 둘로 한다.

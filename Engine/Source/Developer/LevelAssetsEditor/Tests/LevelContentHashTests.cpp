@@ -16,6 +16,7 @@ namespace rocks::level_content_hash_tests_file {
 
 using namespace level_cell_cook_test;
 using level_detail::HashLevelContent;
+using level_detail::LevelRecodePart;
 using world_fixture::EditorMarkerActor;
 using world_fixture::SaveActor;
 using world_fixture::SaveComponent;
