@@ -1,3 +1,4 @@
+#include "NetGuidWire.h"
 #include "NetRealCell.h"
 #include "NetScalarCell.h"
 #include "NetTextCell.h"
@@ -55,11 +56,6 @@ Result<void> Keep(Result<T> value, Sink&& store) noexcept {
 
     store(value.Value());
     return Result<void>::Success();
-}
-
-void WriteGuid(NetBitWriter& writer, const Guid& id) noexcept {
-    writer.WriteBits(id.high, NetMaxFieldBits);
-    writer.WriteBits(id.low, NetMaxFieldBits);
 }
 
 } // namespace
@@ -234,8 +230,15 @@ Result<void> NetValueOps::Read(const NetValueNode& node, NetBitReader& reader, u
         return Keep(References().ReadName(reader),
                     [&](rocks::Name name) noexcept { scalar_cell::StoreName(name, cell); });
     case NetValueForm::Object:
-        Store(cell, References().ReadObject(reader));
-        break;
+        return Keep(References().ReadObject(reader),
+                    [&](const NetObjectReference& reference) noexcept {
+                        if (node.numberedObjects && reference.IsPlaced()) {
+                            reader.MarkFailed();
+                            return;
+                        }
+
+                        Store(cell, reference);
+                    });
     case NetValueForm::Asset:
         return Keep(References().ReadAsset(reader),
                     [&](AssetId asset) noexcept { Store(cell, asset); });

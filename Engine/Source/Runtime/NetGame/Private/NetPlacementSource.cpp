@@ -9,6 +9,10 @@
 #include <Object/NameField.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
 namespace rocks::net {
@@ -23,12 +27,21 @@ bool SharesFrame(const NetPlacement& left, const NetPlacement& right) noexcept {
            left.socket == right.socket;
 }
 
+uint8 AbsoluteFlags(const SceneComponent& component) noexcept {
+    return static_cast<uint8>(
+        (component.IsAbsoluteLocation() ? NetPlacement::AbsoluteLocation : 0) |
+        (component.IsAbsoluteRotation() ? NetPlacement::AbsoluteRotation : 0) |
+        (component.IsAbsoluteScale() ? NetPlacement::AbsoluteScale : 0));
+}
+
 } // namespace
 
 NetAttachment NetPlacementSource::Find(NetObjectId object, ObjectHandle component) const noexcept {
     const ObjectHandle owner = world_.GetOwningActor(component);
     const NetObjectId parent = replication_.Find(owner);
-    if (parent.IsNull() || !replication_.IsSeenWith(object, parent)) {
+    // 딸린 것은 만든 뒤로 두 쪽이 저마다 움직이므로 딸린 것만 거기에 붙는다(6.59절).
+    if (parent.IsNull() || !replication_.IsSeenWith(object, parent) ||
+        (replication_.IsCompanion(parent) && !replication_.IsCompanion(object))) {
         return NetAttachment{.parent = owner};
     }
 
@@ -57,7 +70,7 @@ NetAttachment NetPlacementSource::FindIn(NetObjectId parent,
     if (declared != NetComponentState::NotDeclared) {
         result.found = true;
         result.target = NetPlacementTarget::Declared;
-        result.declared = static_cast<uint8>(declared);
+        result.declared = static_cast<uint16>(declared);
         return result;
     }
 
@@ -88,11 +101,34 @@ TypeId NetPlacementSource::TypeOf(ObjectHandle object) const noexcept {
     return type ? type.Value().Id() : TypeId{};
 }
 
-uint8 NetPlacementSource::AbsoluteFlags(const SceneComponent& component) noexcept {
-    return static_cast<uint8>(
-        (component.IsAbsoluteLocation() ? NetPlacement::AbsoluteLocation : 0) |
-        (component.IsAbsoluteRotation() ? NetPlacement::AbsoluteRotation : 0) |
-        (component.IsAbsoluteScale() ? NetPlacement::AbsoluteScale : 0));
+Result<NetComponentValues> NetPlacementSource::ReadValues(World& world,
+                                                          ObjectHandle component) noexcept {
+    using Read = Result<NetComponentValues>;
+    NetComponentValues values;
+    auto enabled = world.With<Component>(
+        component, [](Component& value) noexcept { return value.IsEnabled(); });
+    if (!enabled) {
+        return Read::Failure(enabled.Error());
+    }
+
+    values.shown.enabled = enabled.Value();
+    auto scene = world.With<SceneComponent>(component, [&](SceneComponent& value) noexcept {
+        values.shown.visible = value.GetVisibleFlag();
+        values.shown.hiddenInGame = value.IsHiddenInGame();
+        values.parent = value.Parent();
+        values.attached = value.AttachedTransform();
+        values.absolute = AbsoluteFlags(value);
+        values.follows = value.ReplicatesTransform();
+    });
+    if (!scene && scene.Error() != ErrorCode::TypeMismatch) {
+        return Read::Failure(scene.Error());
+    }
+
+    values.scene = static_cast<bool>(scene);
+    auto welded = world.With<PrimitiveComponent>(
+        component, [](PrimitiveComponent& body) noexcept { return body.IsWelded(); });
+    values.welded = welded && welded.Value();
+    return Read::Success(values);
 }
 
 bool NetPlacementSource::Repair(NetPlacement& next, const NetPlacement& current) noexcept {

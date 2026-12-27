@@ -32,7 +32,7 @@ public:
     void Stop(World& world) noexcept;
     void Abandon() noexcept;
 
-    // 바라지 않는 셀을 놓는다. 편입한 셀을 준비 상태로 낮출 때는 새로 준비한다.
+    // 바라지 않는 셀을 놓는다. 편입한 셀을 준비 상태로 낮추거나 다시 올릴 때는 새로 준비한다.
     void Release(World& world, const StreamingCellSelection& wanted) noexcept;
 
     // 바라는 순서대로 준비를 건다. 걸린 준비가 maxLoading이 되면 멈춘다(0이면 한도 없음).
@@ -77,6 +77,10 @@ public:
     // 되돌려 다음 판정이 다시 읽게 한다(놓은 것이 없으므로 돌려주는 값에는 들지 않는다).
     bool DropAllPrepared() noexcept;
 
+    // level이 편입한 셀이면 다음 Release가 내렸다 다시 올리게 적고 참을 돌려준다. 그때 더 바라지
+    // 않는 셀이면 내리기만 한다.
+    bool RequestReload(ObjectHandle level) noexcept;
+
     // 레벨 알림이다. 편입하는 셀의 Level을 적고, 밖에서 내린 셀 Level은 놓는다.
     void OnLevelChanged(World& world, ObjectHandle level, LevelChange change) noexcept;
 
@@ -98,6 +102,8 @@ private:
         ErrorCode error = ErrorCode::None;
         // tracked_에 있는지다.
         bool tracked = false;
+        // 편입한 Level을 내렸다 다시 올린다. Activated일 때만 선다.
+        bool reload = false;
         ObjectHandle level{};
         // 파괴를 요청했고 아직 World에서 정리되지 않은 이 셀의 옛 Level이다.
         ObjectHandle leaving{};

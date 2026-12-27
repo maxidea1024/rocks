@@ -94,6 +94,8 @@ public:
     ROCKS_PROPERTY(Subobject, AttachParent = "base") ObjectRef<PlacedArm> arm;
     ROCKS_PROPERTY(Subobject, AttachParent = "base") ObjectRef<PlacedMount> mount;
     ROCKS_PROPERTY(Replicated, OnReplicated = "OnScore") int32 score = 0;
+    // 레벨에 저장하는 참조다.
+    ROCKS_PROPERTY(Replicated) WeakObjectRef<Actor> door;
 
 protected:
     ROCKS_WORLDTESTFIXTURES_API void OnFrameworkComponentsRegistered() noexcept override;

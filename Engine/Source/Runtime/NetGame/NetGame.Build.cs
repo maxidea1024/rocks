@@ -15,5 +15,7 @@ public sealed class NetGame : EngineModuleRules
     // ObjectRuntime: the reflected NetPlayer.
     protected override string[] PublicDependencies => ["ObjectRuntime", "Gameplay", "NetSession"];
 
-    protected override string[] PrivateDependencies => ["Config", "Engine", "NetDiagnostics", "NetReplication"];
+    // Prefab, AssetRuntime: actors the server spawned from a prefab are created from the same prefab. ContentHashing: their entity IDs.
+    protected override string[] PrivateDependencies =>
+        ["AssetRuntime", "Config", "ContentHashing", "Engine", "NetDiagnostics", "NetReplication", "Prefab"];
 }

@@ -1,15 +1,22 @@
 #pragma once
 
+#include "NetPlacedObjects.h"
+#include "NetPrefabStore.h"
 #include "NetReplicatedTypes.h"
+#include "NetUntouchedCheck.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Memory/UniquePtr.h>
 #include <NetGame/NetComponentState.h>
 #include <NetGame/NetTransform.h>
+#include <NetReplication/NetClientLevels.h>
 #include <NetReplication/NetClientReplication.h>
+#include <NetReplication/NetMessageSender.h>
 #include <NetReplication/NetObjectHost.h>
 #include <World/ActorObserver.h>
+#include <World/World.h>
 
 namespace rocks::net {
 
@@ -47,9 +54,23 @@ public:
     // NetClientReplication::ApplyPending의 것이다. 세션이 끝난 뒤에도 같은 시계여야 한다.
     void Settle(NetStatBlock* stats, uint64 nowNs) noexcept;
 
+    // 올리고 내린 레벨을 서버에 알리고, 서버가 다시 올리라고 한 레벨을 올린 곳에 부탁한다. 서버가
+    // 이 World의 메시지를 받을 때부터, 수신 단계마다 Settle 뒤에 부른다.
+    void SendLevelReports(NetMessageSender& sender) noexcept;
+
     // NetClientReplication의 같은 이름 함수다.
     void SetApplyLog(bool on) noexcept {
         replication_->SetApplyLog(on);
+    }
+
+    // 서버가 쓴 prefab을 이만큼 읽고 있으면 알린다(net.repl.asset_wait_warn).
+    void SetAssetWaitWarn(uint32 milliseconds) noexcept {
+        assetWaitWarnMs_ = milliseconds;
+    }
+
+    // World의 AssetManager 대신 여기서 원형을 받는다(시험). source는 이것보다 오래 산다.
+    void SetPrefabSource(NetPrefabSource& source) noexcept {
+        prefabs_ = &source;
     }
 
     NetObjectId TakeMismatch() noexcept {
@@ -74,7 +95,38 @@ public:
         return types_;
     }
 
+    // 서버가 쓴 prefab 가운데 읽는 중인 것과 쓸 수 없는 것을 적는다(net.assets). 오류: out의 것.
+    Result<void> DescribeAssets(StringBuilderBase& out) const noexcept {
+        return prefabStore_.Describe(*replication_, out);
+    }
+
+    // 올린 레벨마다 상태를 적는다(net.levels). 오류: out의 것.
+    Result<void> DescribeLevels(StringBuilderBase& out) const noexcept;
+    // 받지 않은 actor가 왜 서버를 따르지 않는지 한 구절로 쓴다(net.object).
+    void WhyNotReplicated(ObjectHandle actor, StringBuilderBase& out) const noexcept;
+
 private:
+    // 이쪽에 루트가 없어 놓지 못한 것이다. 둘이 같으면 자기의 루트다.
+    struct RootlessPlace {
+        ObjectHandle actor{};
+        ObjectHandle rootless{};
+    };
+
+    // 딸린 것을 마지막으로 놓은 곳이다. 이쪽 객체로 적는다. 부모가 새로 생기면 번호가 같아도
+    // 다르다.
+    struct CompanionPlace {
+        uint8 follows = 0;
+        NetPlacementMode mode = NetPlacementMode::None;
+        NetPlacementTarget target = NetPlacementTarget::Root;
+        uint16 declared = 0;
+        ObjectHandle parent{};
+        ObjectHandle part{};
+        Name socket{};
+
+        static CompanionPlace Of(const NetPlacement& placement) noexcept;
+        friend bool operator==(const CompanionPlace&, const CompanionPlace&) noexcept = default;
+    };
+
     struct Received {
         // follows의 처음 값이다. 받은 값과 언제나 다르다.
         static constexpr uint8 NoFollows = 0xFF;
@@ -85,8 +137,16 @@ private:
 
         // 아래는 배치다(NetWorldReceiverPlacement.cpp). 위치를 나르는 NetTransform이다.
         ObjectHandle transform{};
-        // Spawn이 만든 부분의 수다. 뒤의 것은 실행 중에 더한 것이다.
+        // Spawn이 만들었거나 Bind가 이은 부분의 수다. 뒤의 것은 실행 중에 더한 것이다.
         uint32 baseParts = 0;
+        // Bind가 이은, 레벨에 놓인 것이다. 처음에는 저장된 설정대로 움직인다.
+        bool bound = false;
+        // 아직 받은 구성에 맞추지 않았다(SettleSavedParts).
+        bool settlesParts = false;
+        // 서버가 만들고 없애기만 하는 것이다(NetObjectOrigin::companion). 처음 자리에 놓은 뒤로는
+        // 이쪽이 움직인다.
+        bool companion = false;
+        CompanionPlace companionPlace;
         // Place를 마친 적이 있다.
         bool placed = false;
         // 붙을 곳이 오지 않아 서버가 끝낼 때의 월드 자리를 쓴다.
@@ -107,6 +167,19 @@ private:
     struct ReceivedState {
         NetPlacement placement;
         Vec3d velocity{};
+    };
+
+    // 이쪽에 올라온 레벨 하나다. 명단이 있는 것만 적는다.
+    struct ReceivedLevel {
+        explicit ReceivedLevel(Allocator& allocator) noexcept : unreleased(allocator) {
+        }
+
+        ObjectHandle level{};
+        // NetClientLevels의 번호다. 서버에 알리지 않을 레벨이면 0이다.
+        uint32 serial = 0;
+        // 번호를 받기 전에 서버가 놓았지만 World에 적을 메모리가 없던 구성원이다. 명단만큼 자리를
+        // 잡아 둔다.
+        Array<ObjectHandle> unreleased;
     };
 
     // 받은 배치가 가리키는 붙을 곳이다.
@@ -159,9 +232,14 @@ private:
                                  ObjectHandle object) noexcept override;
     void DestroySubobject(NetObjectId id, ObjectHandle root, ObjectHandle object) noexcept override;
     void Detach(NetObjectId id, ObjectHandle root) noexcept override;
+    ObjectHandle FindPlaced(const NetPlacedObject& placed) const noexcept override;
+    Result<void> Bind(NetObjectId id, const NetPlacedObject& placed, uint64 partsHash,
+                      Span<ObjectHandle> parts) noexcept override;
+    void Unbind(NetObjectId id, ObjectHandle root) noexcept override;
     void SetRole(NetObjectId id, ObjectHandle root, NetRole role, bool owned) noexcept override;
     void OnRoleChanged(NetObjectId id, ObjectHandle root, NetRole role,
                        bool owned) noexcept override;
+    bool TakeSavedReference(ObjectHandle object, const Guid& field) noexcept override;
     NetObjectPhase PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept override;
     NetPlacementAnswer PlacementOf(NetObjectId id, ObjectHandle root) const noexcept override;
     bool Place(NetObjectId id, ObjectHandle root) noexcept override;
@@ -175,10 +253,65 @@ private:
     bool HoldParts(NetObjectId id, ObjectHandle root, const NetFieldMask& parts) noexcept override;
 
     static void OnActor(void* context, World& world, const ActorNotice& notice) noexcept;
+    // 연결이 이 자리를 채워도 되는지다(World::SetEntityLinkFilter). 서버에서 받은 자리는 서버의
+    // 값이 이긴다.
+    static bool AllowsEntityLink(void* owner, World& world, ObjectHandle referrer,
+                                 Span<const PathStep> path) noexcept;
+    // 서버가 referrer의 path 자리를 정했는지다.
+    bool HasServerValue(ObjectHandle referrer, Span<const PathStep> path) const noexcept;
+    // 서버가 곧 놓을 Actor의 연결을 남길지다(World::DropActorEntityLinks). 서버가 정한 자리는 그
+    // 값이 바로 이 대상을 기다리던 때만 남긴다.
+    static bool KeepsEntityLink(void* owner, World& world, ObjectHandle referrer,
+                                Span<const PathStep> path, const Guid& target) noexcept;
+    // 번호를 이미 잊은 Actor의 연결을 남길지다. 복제하지 않는 자리의 것만 남긴다.
+    static bool KeepsUnsentLink(void* owner, World& world, ObjectHandle referrer,
+                                Span<const PathStep> path, const Guid& target) noexcept;
+    // object를 가진 Actor의 번호다. 받은 것이 아니면 null이다.
+    NetObjectId FindOwnerOf(ObjectHandle object) const noexcept;
 
     // 만든 Actor를 받은 것으로 적고 parts를 채운다.
     Result<void> Adopt(const NetSpawnRequest& request, ObjectHandle actor,
                        Span<ObjectHandle> parts) noexcept;
+
+    // --- prefab으로 만든 Actor(NetWorldReceiverPrefabs.cpp) ---
+
+    // request의 출처에서 Actor 하나를 만든다. 오류: NetPrefabSource::Find의 오류, 두 쪽의 prefab이
+    // 다르면 TypeMismatch, 같은 Entity ID의 받은 Actor가 아직 있으면
+    // AlreadyExists, OutOfMemory나 Busy,
+    // DependencyFailed(알렸다).
+    Result<ObjectHandle> SpawnFromPrefab(const NetSpawnRequest& request) noexcept;
+    // 만든 actor의 기본 부분을 baseParts_에 모은다. 서버의 등록과 같은 순서다.
+    Result<void> ReadBaseParts(const NetSpawnRequest& request, ObjectHandle actor) noexcept;
+
+    // --- 레벨에 놓인 Actor(NetWorldReceiverLevels.cpp) ---
+
+    static void OnLevel(void* owner, World& world, ObjectHandle level, LevelChange change) noexcept;
+    ReceivedLevel* FindLevel(ObjectHandle level) noexcept;
+    const ReceivedLevel* FindLevel(uint32 serial) const noexcept;
+    // 편입을 마친 level을 알릴 것에 넣는다. 메모리가 없으면 표시만 남기고 RescanLevels가 다시 한다.
+    void AddLevel(ObjectHandle level) noexcept;
+    Result<uint32> TryAddLevel(ObjectHandle level) noexcept;
+    void RemoveLevel(ObjectHandle level) noexcept;
+    void RescanLevels() noexcept;
+    // 앞에서 놓지 못한 구성원을 다시 놓는다.
+    void ReleaseMembers() noexcept;
+    // actor의 Level이 내려가는 중인지다. 그 안의 것이 없어지는 것은 알릴 일이 아니다.
+    bool IsInLeavingLevel(ObjectHandle actor) const noexcept;
+    // 저장된 component 가운데 서버가 더는 복제하지 않는 것을 이쪽 것으로 한다. 처음 상태를 쓴 뒤에
+    // 한 번 한다.
+    void SettleSavedParts(NetObjectId id, ObjectHandle root) noexcept;
+
+    bool IsCompanion(ObjectHandle actor) const noexcept {
+        const Received* entry = received_.Find(actor);
+        return entry != nullptr && entry->companion;
+    }
+
+    // 딸린 것을 이미 placement대로 놓았는지다. 그 뒤로는 이쪽 게임이 옮기고 떼어도 그대로 둔다.
+    static bool IsCompanionSettled(const Received& entry, const NetPlacement& placement) noexcept {
+        return entry.companion && entry.placed &&
+               entry.companionPlace == CompanionPlace::Of(placement);
+    }
+
     // 이쪽이 없앤다. 게임이 없앤 것으로 알리지 않는다.
     void Discard(ObjectHandle actor) noexcept;
     void Release(ObjectHandle actor) noexcept;
@@ -199,8 +332,9 @@ private:
     // 끝내기 전에 처음 자리와, 서버가 옮기는지를 정한다.
     void PrepareSpawn(NetObjectId id, ObjectHandle root) noexcept;
     // 루트를 받은 자리로 옮긴다. speed는 옮기기 전의 빠르기다. 다음에 다시 해야 하면 거짓이다.
+    // moved는 받은 값대로 옮겼는지다. 참을 돌려주고도 거짓이면 이쪽에 루트가 아직 없다.
     bool MoveRoot(NetObjectId id, ObjectHandle actor, Received& entry,
-                  const NetPlacement& placement, double speed) noexcept;
+                  const NetPlacement& placement, double speed, bool& moved) noexcept;
     // MoveTo에 넘기는 것이다.
     struct MoveRequest {
         // 배치 부분의 번호다. 루트면 0이다.
@@ -254,10 +388,14 @@ private:
                     bool restarts) noexcept;
     // 루트가 바뀐 Actor를 다시 옮기게 한다.
     void RequestRerooted() noexcept;
+    // actor의 배치가 rootless에 루트가 생기기를 기다린다. 메모리가 없으면 거짓이다.
+    bool NoteRootless(ObjectHandle actor, ObjectHandle rootless) noexcept;
 
     StringView TypeNameOf(ObjectHandle object, TypeId& id) const noexcept;
     // object는 붙는 Actor나 component다.
     void ReportLostTarget(ObjectHandle object, ObjectHandle parent) noexcept;
+    // loose는 고리를 풀려고 뗀 component다.
+    void ReportLoosened(ObjectHandle loose, ObjectHandle moved) noexcept;
     void CheckSocket(ObjectHandle object, ObjectHandle component, StringView socket) noexcept;
     void ReportUnplaced(ObjectHandle object, ErrorCode error) noexcept;
 
@@ -273,27 +411,50 @@ private:
 
     World& world_;
     NetReplicatedTypes types_;
+    NetPlacedObjects placedObjects_;
+    NetPrefabStore prefabStore_;
+    NetPrefabSource* prefabs_ = &prefabStore_;
     // 받은 Actor다. 서버가 놓거나 없앨 때까지 있다. 이쪽 게임이 먼저 없애도 그렇다.
     HashMap<ObjectHandle, Received> received_;
     // Adopt가 쓰는 자리다.
     Array<NetBasePart> baseParts_;
+    // SpawnFromPrefab이 쓰는 자리다.
+    Array<uint16> omitted_;
     // CheckLocal이 쓰는 자리다.
     Array<ObjectHandle> components_;
     // Settle이 쓰는 자리다. 놓는 동안의 통지에서 CheckLocal이 돈다.
     Array<ObjectHandle> toRelease_;
     // RequestRerooted가 쓰는 자리다.
     Array<ObjectHandle> rerooted_;
+    Array<RootlessPlace> rootless_;
+    // 서버가 놓은 딸린 것이다. 없어질 때까지 있다. 받은 Actor는 World가 기억한다.
+    HashSet<ObjectHandle> releasedCompanions_;
     // NetComponentState::placement다.
     Guid partPlacementField_{};
+    Array<ReceivedLevel> levels_;
+    // TryAddLevel이 쓰는 자리다.
+    Array<TypeId> memberTypes_;
+    Array<uint32> memberStarts_;
+    Array<NetClientLevelMember> members_;
     // 한 번 알린 타입이다.
     Array<TypeId> toldLocal_;
     Array<TypeId> toldDestroyed_;
     Array<TypeId> toldLostTarget_;
     Array<TypeId> toldSocket_;
     Array<TypeId> toldUnplaced_;
+    Array<TypeId> toldLoosened_;
+    // 만들지 못한다고 알린 prefab이다.
+    Array<Guid> toldNotSpawned_;
+    // net.debug.warn_client_write가 켜져 있을 때만 있다.
+    UniquePtr<NetUntouchedCheck> untouched_;
+    uint32 assetWaitWarnMs_ = 5000;
     // 놓지 못한 Actor가 있다.
     bool releasing_ = false;
+    // 알릴 것에 넣지 못한 레벨이 있다.
+    bool rescanLevels_ = false;
     bool observing_ = false;
+    bool listening_ = false;
+    bool filtering_ = false;
     // 위의 것을 쓰므로 맨 뒤다. TryOpen이 만든다.
     UniquePtr<NetClientReplication> replication_;
 };

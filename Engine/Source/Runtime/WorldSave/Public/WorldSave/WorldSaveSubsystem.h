@@ -31,13 +31,17 @@ namespace rocks {
 // 사용 예(모듈 catalog를 쓰지 않는 호스트가 World 목록에 직접 넣을 때):
 //   config.worldSubsystems.TryPushBack(WorldSaveSubsystem::Type());
 //
-// Game·Tryout World에만 만든다. 스레드: World의 게임 스레드에서만 쓴다.
+// 권한이 있는(World::HasAuthority) Game·Tryout World에만 만든다. 클라이언트에는 없다. 상태는 서버가
+// 보낸다. 스레드: World의 게임 스레드에서만 쓴다.
 class ROCKS_WORLDSAVE_API WorldSaveSubsystem final : public WorldSubsystem, public WorldSaveSource {
 public:
     explicit WorldSaveSubsystem(Allocator& allocator) noexcept;
     ~WorldSaveSubsystem() override;
 
     static WorldSubsystemType Type() noexcept;
+    // 클라이언트 World를 열 때, 맡겨 둔 WorldSaveEngineSubsystem::Restore를 버리는 Subsystem이다.
+    // 목록을 직접 만드는 호스트는 Type()과 함께 넣는다.
+    static WorldSubsystemType ClientGuardType() noexcept;
 
     Result<void> Initialize(World& world) noexcept override;
     void Deinitialize(World& world) noexcept override;
@@ -65,7 +69,8 @@ public:
                                       const Guid& entity) noexcept override;
     void OnLevelReady(World& world, ObjectHandle level) noexcept override;
     void OnPrefabSpawned(World& world, const SpawnedPrefabInstance& spawned) noexcept override;
-    void OnActorDestroyed(World& world, ObjectHandle actor, const Guid& entity) noexcept override;
+    void OnActorDestroyed(World& world, ObjectHandle actor, const Guid& entity,
+                          bool onClients) noexcept override;
 
 private:
     struct State;
