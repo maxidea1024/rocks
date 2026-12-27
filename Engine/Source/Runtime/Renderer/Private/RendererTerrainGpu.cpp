@@ -201,6 +201,7 @@ Result<graphics::PipelineHandle> RendererGpu::TerrainMaterialPipelineFor(
     passState.dualSourceBlending = project_->Library().Facts().dualSourceBlending;
     passState.viewSamples = request.sampleCount;
     passState.sceneDepthFormat = sceneDepthFormat_;
+    passState.customDepthStencil = request.customStencil;
     SetMaterialPassState(pipeline.state, passState);
     targetSamples = pipeline.state.sampleCount;
     return cache.FindOrCreate(pipeline);
@@ -409,11 +410,13 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     } else {
         MaterialVertexLayout layout;
         BuildTerrainVertexLayout(layout);
-        pipeline = SkinnedPositionPipelineFor(
-            *frame.cache, item.pass, item.cull, layout,
-            item.pass == MeshPass::ShadowDepth || IsEditorMeshPass(item.pass) ? 1u
-                                                                              : request.sampleCount,
-            *positionShaders, nullptr);
+        pipeline = SkinnedPositionPipelineFor(*frame.cache, item.pass, item.cull, layout,
+                                              item.pass == MeshPass::ShadowDepth ||
+                                                      item.pass == MeshPass::CustomDepth ||
+                                                      IsEditorMeshPass(item.pass)
+                                                  ? 1u
+                                                  : request.sampleCount,
+                                              *positionShaders, nullptr, request.customStencil);
     }
 
     if (!pipeline) {
@@ -470,8 +473,9 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     draw.material = bound;
     draw.stencilReference = item.pass == MeshPass::BasePass && desc.receivesDecals
                                 ? RendererStencilReceiveDecal
-                            : request.responsiveStencil ? RendererStencilResponsiveAA
-                                                        : 0u;
+                            : item.pass == MeshPass::CustomDepth ? request.customStencilValue
+                            : request.responsiveStencil          ? RendererStencilResponsiveAA
+                                                                 : 0u;
     draw.castContactShadow = item.pass == MeshPass::BasePass && desc.castContactShadow;
     const bool translucent = item.pass == MeshPass::Translucent;
     draw.alphaHoldout = (item.pass == MeshPass::BasePass || translucent ||

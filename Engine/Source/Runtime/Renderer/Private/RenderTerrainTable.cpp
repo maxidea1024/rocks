@@ -79,6 +79,10 @@ const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noex
         return "terrain bounds have a negative size";
     }
 
+    if (static_cast<uint32>(desc.customDepthStencilMask) >= RenderStencilMaskCount) {
+        return "terrain custom depth stencil mask is out of range";
+    }
+
     if (desc.holeChannel > 3) {
         return "terrain hole channel is not one of the four weightmap channels";
     }

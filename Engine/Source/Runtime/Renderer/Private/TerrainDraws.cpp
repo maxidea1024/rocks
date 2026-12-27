@@ -332,6 +332,44 @@ Result<void> AppendTerrainEditorBatches(const RenderTerrainTable& table,
     return Result<void>::Success();
 }
 
+Result<void> AppendTerrainCustomDepthBatches(const RenderTerrainTable& table,
+                                             const RenderMaterialTable& materials,
+                                             Span<const uint32> visibleRows,
+                                             Span<const float> lodBlock, uint32 lodBlockIndex,
+                                             Array<InstanceBatch>& out) noexcept {
+    for (const uint32 row : visibleRows) {
+        const TerrainRenderDesc& desc = table.Desc(row);
+        const uint32 cell = table.LodCell(row);
+        if (!desc.renderCustomDepth || cell == NoTerrainLodCell || cell >= lodBlock.Size()) {
+            continue;
+        }
+
+        const uint32 lod = TerrainDrawLod(desc, lodBlock[cell]);
+        const TerrainMaterialPick pick = table.ChooseMaterial(row, lod, materials);
+        if (pick.outcome != TerrainMaterialOutcome::Draw ||
+            !CustomDepthPassNeeded(pick.material->traits)) {
+            continue;
+        }
+
+        InstanceBatch batch;
+        batch.pass = MeshPass::CustomDepth;
+        batch.cull = TerrainCull(table, row, *pick.material);
+        batch.material =
+            CustomDepthMaterialNeeded(pick.material->traits) ? pick.id : RenderMaterialId{};
+        batch.count = 1;
+        batch.terrainRow = row;
+        batch.terrainLod = lod;
+        batch.terrainLodBlock = lodBlockIndex;
+        batch.customStencilValue = desc.customDepthStencilValue;
+        batch.customStencilMask = desc.customDepthStencilMask;
+        if (auto pushed = out.TryPushBack(batch); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<uint32> AppendTerrainCullEntries(const RenderTerrainTable& table,
                                         const RenderMaterialTable& materials,
                                         Span<const uint32> visibleTerrain, uint32 firstCandidate,

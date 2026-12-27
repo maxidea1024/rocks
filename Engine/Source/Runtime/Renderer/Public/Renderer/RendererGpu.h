@@ -2897,6 +2897,9 @@ private:
         bool responsiveStencil = false;
         bool roughDistortion = false;
         bool layered = false;
+        // custom depth pass의 stencil 상태와 기준 값(37.5s절 6)이다.
+        CustomDepthStencil customStencil;
+        uint8 customStencilValue = 0;
         bool shadowCache = false;
         bool skipUnready = false;
         TerrainDrawPhase phase = TerrainDrawPhase::Direct;

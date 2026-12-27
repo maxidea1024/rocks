@@ -7936,6 +7936,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                    translucentResponsivePass &&
                                                    usesResponsiveAA(batch.material);
                 terrainRequest.roughDistortion = distortionRoughPass;
+                terrainRequest.customStencil =
+                    CustomDepthStencil{customDepthWritesStencil, batch.customStencilMask};
+                terrainRequest.customStencilValue = batch.customStencilValue;
                 TerrainDrawOutcome outcome;
                 auto recorded =
                     RecordTerrainDraw(terrainDraw, terrainRequest, item, accesses, declared,
@@ -12391,8 +12394,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             Array<InstanceBatch> engineBatches(*allocator_);
             Array<InstanceBatch> materialBatches(*allocator_);
             for (const InstanceBatch& batch : view.customDepthBatches.View()) {
+                // 지형 묶음은 엔진 셰이더로 그려도 지형 기록이 만든다(37.5s절 6).
                 Array<InstanceBatch>& target =
-                    batch.material.IsNull() ? engineBatches : materialBatches;
+                    batch.material.IsNull() && batch.terrainRow == NoTerrainRow ? engineBatches
+                                                                                : materialBatches;
                 if (auto pushed = target.TryPushBack(batch); !pushed) {
                     return Result<void>::Failure(pushed.Error());
                 }

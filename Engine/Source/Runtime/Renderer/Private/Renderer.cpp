@@ -2485,6 +2485,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         }
 
         skipped += customDepth.Value();
+        if (auto terrain = AppendTerrainCustomDepthBatches(
+                scene.Terrains(), materials_, result.visibleTerrain.View(),
+                result.terrainLods.View(), static_cast<uint32>(&result - views_.Data()),
+                result.customDepthBatches);
+            !terrain) {
+            return terrain;
+        }
     }
 
     return AppendFogVoxelizeBatches(scene, gpuScene, terrainBatches, result, skipped);

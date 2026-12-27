@@ -8,6 +8,7 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
+#include <RenderData/RenderCustomDepth.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/TerrainHeightBlocks.h>
@@ -118,8 +119,10 @@ struct TerrainRenderDesc {
     bool castShadow = true;
     // 그림자를 양면으로 드리우는가다(UE bCastShadowAsTwoSided — Renderer 53.3절).
     bool castShadowTwoSided = false;
+    // custom depth pass에 그리는가와 그때 쓰는 stencil 값, 쓰는 방식이다(Renderer 37.5s절 6).
     bool renderCustomDepth = false;
     uint8 customDepthStencilValue = 0;
+    RenderStencilMask customDepthStencilMask = RenderStencilMask::Default;
     bool visibleInMainPass = true;
     // decal을 받는가와 contact shadow를 드리우는가다(UE primitive 기본 decal 수신·지형 proxy
     // bCastContactShadow — 둘 다 기본 참, base pass 스텐실 기준 값·그리기 flag가 읽는다, 45.2.9절).

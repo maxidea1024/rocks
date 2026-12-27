@@ -141,6 +141,21 @@ AppendTerrainEditorBatches(const RenderTerrainTable& table, const RenderMaterial
                            uint32 lodBlockIndex, TerrainEditorBatchKind kind, bool allowTranslucent,
                            Array<InstanceBatch>& out) noexcept;
 
+// view 하나에서 custom depth를 켠 지형의 묶음을 out 끝에 붙인다(37.5s절 6). 묶음의 모양과 그리는
+// 길은 AppendTerrainEditorBatches와 같고 stencil 값과 쓰는 방식이 더 있다. 가려진 행도 넣는다.
+// CustomDepthPassNeeded가 거짓인 머티리얼(Volume 영역, custom depth를 쓰지 않는 투명)은 뺀다.
+// 오류: 할당 실패.
+//
+// 사용 예:
+//   auto added = AppendTerrainCustomDepthBatches(table, materials, result.visibleTerrain.View(),
+//                                                result.terrainLods.View(), viewIndex,
+//                                                result.customDepthBatches);
+ROCKS_RENDERER_API Result<void>
+AppendTerrainCustomDepthBatches(const RenderTerrainTable& table,
+                                const RenderMaterialTable& materials,
+                                Span<const uint32> visibleRows, Span<const float> lodBlock,
+                                uint32 lodBlockIndex, Array<InstanceBatch>& out) noexcept;
+
 // view 하나의 depth·base 항목을 GPU 간추리기에 넣는다(HZB 가림 — 45.2.12절 TNR1d1). 메시의 네
 // 목록을 붙인 바로 뒤에 부른다(view 항목 범위가 이어져야 한다).
 //

@@ -538,6 +538,70 @@ TEST(Renderer_TerrainEditorBatches) {
     CHECK(same(selection[2], 4, MeshPass::EditorSelection, {}, None));
 }
 
+// custom depth 묶음(37.5s절 6): 켠 행만, 마스크만 머티리얼 셰이더로, stencil 값과 쓰는 방식을 담아
+// 묶는다. custom depth를 쓰지 않는 투명, Volume 영역, 기다리는 행, LOD 칸이 없는 행은 없다.
+TEST(Renderer_TerrainCustomDepthBatches) {
+    DrawBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId kinds[7] = {renderer_test::DrawMaterialId,
+                                       renderer_test::DrawMaterialId,
+                                       MaskedMaterialId,
+                                       TranslucentMaterialId,
+                                       VolumeMaterialId,
+                                       WaterMaterialId,
+                                       TextureMaterialId};
+    RenderTerrainAdd adds[7];
+    for (uint32 index = 0; index < 7; ++index) {
+        adds[index].id = Terrain(index);
+        adds[index].desc = TerrainAt(200.0 * index);
+        adds[index].desc.materials = Span<const RenderMaterialId>(&kinds[index], 1);
+        // 행 0만 끈다.
+        adds[index].desc.renderCustomDepth = index != 0;
+        adds[index].desc.customDepthStencilValue = static_cast<uint8>(10 + index);
+        adds[index].desc.customDepthStencilMask =
+            index == 2 ? render::RenderStencilMask::Mask8 : render::RenderStencilMask::Default;
+    }
+
+    REQUIRE(bench.Add(adds));
+    bench.materials.context.texture = render::RenderResourceState::Pending;
+    bench.materials.table.SetContext(&bench.materials.context.context);
+    REQUIRE(bench.Pick(6).outcome == TerrainMaterialOutcome::Wait);
+    Array<float> block(bench.allocator);
+    REQUIRE(block.TryResize(bench.table.LodCellCount()));
+    for (float& cell : block) {
+        cell = 1.0f;
+    }
+
+    const uint32 rows[] = {0, 1, 2, 3, 4, 5, 6};
+    Array<render::InstanceBatch> batches(bench.allocator);
+    REQUIRE(render::AppendTerrainCustomDepthBatches(bench.table, bench.materials.table, rows,
+                                                    block.View(), 3, batches));
+    REQUIRE(batches.Size() == 3);
+    const uint32 expected[] = {1, 2, 5};
+    for (uint32 index = 0; index < 3; ++index) {
+        const render::InstanceBatch& batch = batches[index];
+        CHECK(batch.pass == MeshPass::CustomDepth && batch.terrainRow == expected[index]);
+        CHECK(batch.terrainLod == 1 && batch.terrainLodBlock == 3 && batch.count == 1);
+        CHECK(batch.cull == graphics::CullMode::Back);
+        CHECK(batch.customStencilValue == 10 + expected[index]);
+    }
+
+    CHECK(batches[0].material.IsNull() && batches[1].material == MaskedMaterialId &&
+          batches[2].material.IsNull());
+    CHECK(batches[0].customStencilMask == render::RenderStencilMask::Default &&
+          batches[1].customStencilMask == render::RenderStencilMask::Mask8);
+
+    batches.Clear();
+    REQUIRE(render::AppendTerrainCustomDepthBatches(bench.table, bench.materials.table, rows,
+                                                    Span<const float>(), 3, batches));
+    CHECK(batches.IsEmpty());
+
+    TerrainRenderDesc unknown = TerrainAt(0.0);
+    unknown.customDepthStencilMask =
+        static_cast<render::RenderStencilMask>(render::RenderStencilMaskCount);
+    CHECK(RenderTerrainTable::ValidateDesc(unknown) != nullptr);
+}
+
 // 선택 표시 갱신(45.2.13절 TNR1e): 그 행을 GPU Scene에 다시 올리지만 행 revision과 그림자 서명은
 // 그대로다. 모르는 비트가 있는 값과 살아 있지 않은 id는 받지 않는다.
 TEST(Renderer_TerrainEditorFlagsKeepRevision) {
