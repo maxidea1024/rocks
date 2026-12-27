@@ -1,6 +1,6 @@
 # 게임 네트워킹
 
-기준일: 2026-12-27 · 개정 90 · 상태: **구현 중(NW1–NW5·NW6a–NW6d 끝, NW6e 구현 중)**
+기준일: 2026-12-27 · 개정 91 · 상태: **구현 중(NW1–NW5·NW6a–NW6d 끝, NW6e 구현 중)**
 
 서버 권한 멀티플레이를 위한 전송·복제·RPC·예측·매치메이킹과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
 
@@ -17,6 +17,7 @@
 | [6. 복제 — 위치와 붙이기](06d-ReplicationTransform.ko.md) | 6.28–6.36절(NW6d5: `NetTransform`, 바뀐 Actor 찾기, 붙은 Actor를 받는 연결과 순서, 처음 위치, 옮기기, 서버만 옮기는 루트, 부모의 파괴, 루트가 아닌 component) |
 | [6. 복제 — 진단](06e-ReplicationDiagnostics.ko.md) | 6.37–6.48절(NW6d6: 검증 설정의 합의, 불일치의 재요청, 상한 CVar, `net.object`·`net.top`·`net.schemas`·`net.dump_state`, 클라이언트 쓰기 경고, 적용 기록) |
 | [6. 복제 — 레벨에 놓인 객체](06f-ReplicationLevels.ko.md) | 6.49–6.60절(NW6e: 명단과 레벨 key, `LevelReport`·`LevelBlock`, 연결마다의 상태 기계, 실행 중에 켜고 끄기, 손대지 않은 객체, 진단, 레벨 객체를 가리키는 참조) |
+| [6. 복제 — 플레이어와 게임 상태](06g-ReplicationFramework.ko.md) | 6.61–6.71절(NW6f: GameState·PlayerState·PlayerController·Pawn의 필드, 받은 연결 잇기와 알리기, 클라이언트의 시작, 초기 동기화, 접속 해시) |
 | [7. 관심·우선순위·압축](07-InterestPriority.ko.md) | 필터 단계, 관심 격자, 월드 스트리밍 연동, 우선순위와 예산, 송신 주기 단계, delta, 패킷 쓰기, 손실 처리 |
 | [8. RPC](08-Rpc.ko.md) | 선언, 방향, 전달 종류, 순서, 검증·빈도 제한, Sparks 개정 |
 | [9. 예측](09-Prediction.ko.md) | tick 시계, 입력 stream, 보정·재실행, 실행 문맥, 화면 보간, lag compensation, 캐릭터 이동, 결정성, 애니메이션 동기화 |
@@ -172,3 +173,4 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 
 | 88 | 2026-12-27 | NW6e5d를 구현하기 전에 정한 것(6.59절): 끊긴 자리를 돌려주지 않고 편입에 넘김, 그래프 복원의 `droppedReference`, 서버가 지운 것은 연결하지 않음, 채우는 때와 지우는 때, Map·Set과 강한 참조는 null로 두고 한 번 경고, 빈 `Required`는 비운 자리의 경로와 견줌 |
 | 89 | 2026-12-27 | NW6e5d의 리뷰를 반영(6.59절): 놓은 Actor의 서버 값은 뒤에 온 대상이 덮지 않음, 옛 Actor가 Entity ID를 쥐고 있으면 연결이 새 Actor를 찾음(`ActorAdoptOptions::standsFor`), 깨어나는 동안 채운 것도 알림, 루트 사이의 이벤트 바인딩은 되살리지 않고 알림, 경고에 세지 않는 필드의 기준 |
 | 90 | 2026-12-27 | 재생 기록에 `autoBlendOut`을 더함(9.15절): 끝의 자세로 머무는 재생의 위치·가중·끝나는 때와 늦은 접속 |
+| 91 | 2026-12-27 | NW6f의 스펙(새 6g장)과 설계 리뷰 반영: 프레임워크 클래스의 필드와 기본값, 잇기와 알리기, 클라이언트의 시작과 시작 자리, 서버의 초기 집합, schema와 콘텐츠 해시, 불일치 진단, 결정 NWD93–NWD97 |
