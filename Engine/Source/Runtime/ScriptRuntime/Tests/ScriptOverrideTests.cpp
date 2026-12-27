@@ -3,6 +3,7 @@
 #include <ReflectionTestFixtures/ScriptOverrideFixture.generated.h>
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/EditorScriptScope.h>
 #include <Object/FieldNotifications.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -1239,12 +1240,12 @@ TEST(ScriptOverride_EditModeAndDetach) {
     ScriptOverrideBase* doubler = bench.Make<ScriptOverrideBase>(DoublerCallType, doublerRoot);
     REQUIRE(doubler != nullptr);
 
-    bench.runtime.SetEditMode(true);
+    bench.runtime.SetEditMode(ScriptEditMode::World);
     CHECK(doubler->Score(3) == 4);
     CHECK(doubler->calls == 1);
     CHECK(bench.CallWith(callerRoot.Handle(), "Relay.Through", doublerRoot.Handle()) == 8);
     CHECK(doubler->calls == 2);
-    bench.runtime.SetEditMode(false);
+    bench.runtime.SetEditMode(ScriptEditMode::None);
 
     // Destroy hook(수명 통로)가 instance를 뗀다 — 객체는 회수 전이라 C++ 호출이 닿는다.
     {
@@ -1261,6 +1262,100 @@ TEST(ScriptOverride_EditModeAndDetach) {
     CHECK(bench.Instance(doublerRoot.Handle()) == sparks::NoBytecodeIndex);
     CHECK(doubler->Score(3) == 4);
     CHECK(doubler->calls == 3);
+}
+
+// 편집 호출 구간(55장 13a-D1·D5): 구간 안의 C++ 호출만 Sparks 구현이다. 겹친 구간은 마지막 것이
+// 닫힐 때 끝나고, 다른 Registry의 구간과 임시 Registry의 구간은 열지 않는다.
+TEST(ScriptOverride_EditorScope) {
+    SystemAllocator allocator;
+    Stage stage(allocator);
+    REQUIRE(stage.Prepare());
+    Modules program(allocator, stage, CallProgram, CallManifest);
+    REQUIRE(program.built);
+    Bench bench(allocator, stage);
+    REQUIRE(bench.Start(program));
+    RootRef<ScriptOverrideBase> root;
+    ScriptOverrideBase* doubler = bench.Make<ScriptOverrideBase>(DoublerCallType, root);
+    REQUIRE(doubler != nullptr);
+    bench.runtime.SetEditMode(ScriptEditMode::World);
+    CHECK(doubler->Score(3) == 4);
+    {
+        EditorScriptScope outer(bench.registry);
+        CHECK(doubler->Score(3) == 8);
+        {
+            EditorScriptScope inner(bench.registry);
+            CHECK(doubler->Score(3) == 8);
+        }
+
+        CHECK(bench.registry.InEditorScriptScope());
+        CHECK(doubler->Score(3) == 8);
+    }
+
+    CHECK(!bench.registry.InEditorScriptScope());
+    CHECK(doubler->Score(3) == 4);
+    {
+        ObjectRegistry other(allocator, stage.types, {0x5344, 9});
+        {
+            EditorScriptScope elsewhere(other);
+            CHECK(doubler->Score(3) == 4);
+        }
+
+        REQUIRE(other.Shutdown(other.OwnerAccess()));
+    }
+
+    bench.runtime.SetEditMode(ScriptEditMode::Detached);
+    {
+        EditorScriptScope scope(bench.registry);
+        CHECK(doubler->Score(3) == 4);
+    }
+}
+
+// 구간 안의 fault는 C++ 구현이고 격리에 세지 않는다(13a-D7): 세 번을 넘겨도 정상 인자는 Sparks
+// 구현이다. fault 기록은 남는다.
+TEST(ScriptOverride_EditorScopeFaultsDoNotIsolate) {
+    SystemAllocator allocator;
+    Stage stage(allocator);
+    REQUIRE(stage.Prepare());
+    Modules program(allocator, stage, CallProgram, CallManifest);
+    REQUIRE(program.built);
+    Bench bench(allocator, stage);
+    REQUIRE(bench.Start(program));
+    RootRef<ScriptOverrideBase> root;
+    ScriptOverrideBase* faulty = bench.Make<ScriptOverrideBase>(FaultyCallType, root);
+    REQUIRE(faulty != nullptr);
+    bench.runtime.SetEditMode(ScriptEditMode::World);
+    EditorScriptScope scope(bench.registry);
+    for (int32 round = 0; round < 5; ++round) {
+        CHECK(faulty->Score(0) == 1);
+    }
+
+    CHECK(faulty->calls == 5);
+    CHECK(faulty->Score(2) == 5);
+    CHECK(faulty->calls == 5);
+    REQUIRE(bench.runtime.Session().Faults().Size() == 1);
+    CHECK(bench.runtime.Session().Faults()[0].count == 5);
+}
+
+// 구간이 열린 채 reload하면 다음 호출이 새 본문이다(13a-D9).
+TEST(ScriptOverride_EditorScopeKeepsAcrossReload) {
+    SystemAllocator allocator;
+    Stage stage(allocator);
+    REQUIRE(stage.Prepare());
+    Modules first(allocator, stage, ReloadLibV1, ReloadMain, ReloadManifest);
+    Modules body(allocator, stage, ReloadLibV2, ReloadMain, ReloadManifest);
+    REQUIRE(first.built && body.built);
+    Bench bench(allocator, stage);
+    REQUIRE(bench.Start(first));
+    RootRef<ScriptOverrideBase> root;
+    ScriptOverrideBase* base = bench.Make<ScriptOverrideBase>(ReloadBaseType, root);
+    REQUIRE(base != nullptr);
+    bench.runtime.SetEditMode(ScriptEditMode::World);
+    EditorScriptScope scope(bench.registry);
+    CHECK(base->Score(1) == 101);
+    auto reloaded = bench.Reload(body);
+    REQUIRE(Applied(reloaded, bench));
+    CHECK(base->Score(1) == 201);
+    CHECK(base->calls == 0);
 }
 
 // 33.4절 행 — 스레드 동기 진입 깊이(d-D9): 자기를 엔진 타입으로 다시 부르는 재정의가

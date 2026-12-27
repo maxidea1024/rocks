@@ -108,6 +108,11 @@ constexpr StringView Program = R"(open class Watcher : Actor {
 
     async fn Later() { await NextTick(); }
 
+    fn Detach(): int32 {
+        Launch(Later());
+        return 3;
+    }
+
     async fn Waits() {
         await NextTick();
         if (let s = Source) {
@@ -740,6 +745,42 @@ TEST(ScriptSessionSync_EnableChainStopsOnIsolation) {
         CHECK(scene.Scalar(k.Value(), "Enables") == 1); // 파생 hook은 돌지 않았다
         CHECK(scene.host.liveConnections <= disabledConnections);
         CHECK(scene.host.liveConnections == 0);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 시계가 멈춘 session(ScriptRuntime 55장): `await`와 `Launch`는 그 자리에서 ClockStopped fault이고
+// 정지한 실행이 남지 않는다. fault는 격리에 세지 않는다. 시계를 다시 켜면 둘 다 받는다.
+TEST(ScriptSessionSync_ClockStoppedRefusesWaits) {
+    SystemAllocator allocator;
+    {
+        Scene scene(allocator);
+        REQUIRE(scene.Build(allocator));
+        auto a = scene.Spawn(WatcherA);
+        REQUIRE(a);
+        scene.session.SetClockStopped(true);
+        for (uint32 round = 0; round < VmSession::IsolationFaults + 1; ++round) {
+            auto detached = scene.Sync(a.Value(), "Detach");
+            REQUIRE(detached);
+            CHECK(FaultedWith(detached.Value(), VmFaultKind::ClockStopped));
+        }
+
+        auto waits = scene.Run(a.Value(), "Later", "Next");
+        REQUIRE(waits);
+        CHECK(waits.Value().outcome == VmOutcome::Faulted);
+        CHECK(waits.Value().fault.kind == VmFaultKind::ClockStopped);
+        CHECK(scene.session.SuspendedCount() == 0);
+        CHECK(scene.session.StateOf(a.Value()) == VmSession::InstanceState::Normal);
+        CHECK(scene.session.Faults().Size() == 2);
+
+        scene.session.SetClockStopped(false);
+        auto detached = scene.Sync(a.Value(), "Detach");
+        REQUIRE(Outcome(detached, VmOutcome::Returned));
+        CHECK(detached.Value().values[0] == 3);
+        auto resumed = scene.Run(a.Value(), "Later", "Next");
+        REQUIRE(resumed);
+        CHECK(resumed.Value().outcome == VmOutcome::Suspended);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

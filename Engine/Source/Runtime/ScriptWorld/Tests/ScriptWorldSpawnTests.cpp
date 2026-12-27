@@ -446,6 +446,31 @@ TEST(ScriptWorldSpawn_AwakeAndEnableRunNested) {
     CHECK(logs.Contains("must be defined before any module is added"));
 }
 
+// 편집 모드에서 도는 스크립트(편집 호출 구간)의 생성은 거부된다(55장 13a-D10): 부른 조각이 fault로
+// 끝나고 Actor는 생기지 않는다.
+TEST(ScriptWorldSpawn_EditModeRefuses) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle maker = fixture.Spawn(MakerType);
+    REQUIRE(!maker.IsNull());
+    ScriptRuntime& runtime = *fixture.session.Runtime();
+    auto vm = runtime.Host().ToVm(maker);
+    REQUIRE(vm);
+    runtime.SetEditMode(ScriptEditMode::World);
+    auto ran = runtime.Session().RunHook(runtime.Session().Find(vm.Value()),
+                                         sparks::BytecodeHookKind::Start, Span<const uint64>(),
+                                         Span<const uint64>());
+    runtime.SetEditMode(ScriptEditMode::None);
+    REQUIRE(ran);
+    CHECK(ran.Value().outcome == sparks::VmOutcome::Faulted);
+    CHECK(ran.Value().fault.kind == sparks::VmFaultKind::ContractViolation);
+    CHECK(fixture.spawner.refused == 1);
+    CHECK(fixture.spawner.calls == 0);
+    CHECK(fixture.IntIs(maker, MakerMadeId, 0));
+    CHECK(logs.Contains("cannot create objects in an edited world"));
+}
+
 // 생성의 Awake fault는 그 생성의 실패다(SL 8.3절): `World.Spawn()`이 null을 돌려주고 부른 조각은
 // 계속된다(Made 0). fault는 Broken의 것 하나다.
 TEST(ScriptWorldSpawn_AwakeFaultReturnsNull) {

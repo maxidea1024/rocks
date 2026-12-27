@@ -813,6 +813,19 @@ public:
 
     // ---- fault 처리·격리(SparksRuntime 2.6절 — LC6d3, SL 8.3절) ----
 
+    // 시계를 멈춘 session으로 둔다(ScriptRuntime 55장 55.3절 — 편집 World). host가 Advance를
+    // 부르지 않는 session이다. 기다림은 끝나지 않고 떼어 낸 실행은 시작하지 않으므로, 멈춘 동안
+    // `await`와 `Launch`는 그 자리에서 fault ClockStopped다. 프레임이 흐르지 않아 격리 창(아래)이
+    // 닫히지 않으므로 fault를 격리 횟수에 세지 않는다. fault 기록과 host 알림은 그대로다.
+    // 이미 정지한 실행과 센 횟수는 바꾸지 않는다. 실행 중이 아닐 때 부른다.
+    void SetClockStopped(bool stopped) noexcept {
+        clockStopped_ = stopped;
+    }
+
+    bool ClockStopped() const noexcept {
+        return clockStopped_;
+    }
+
     static constexpr uint32 IsolationFaults = 3;         // 이 수번째 fault에서 격리
     static constexpr uint64 IsolationWindowFrames = 600; // 그 fault들이 든 프레임 폭(경계 포함)
 
@@ -1674,6 +1687,8 @@ private:
     Array<FaultRecord> faults_;
     Array<VmIgnoredSite> ignored_;
     Array<VmFailedTrySite> failedTries_;
+    // 시계가 멈췄다(SetClockStopped).
+    bool clockStopped_ = false;
     uint64 activeFrame_ = 0; // 일시 정지가 아닌 프레임 수(격리 창의 기준)
     // fault를 위치별로 기록하고, counts면 instance의 격리 창에 센다(세 번째면 격리 — 실행 중이면
     // 격리를 표시만 하고 맨 바깥 실행이 끝난 뒤 SettlePendingIsolations가 한다, e10c-D6).

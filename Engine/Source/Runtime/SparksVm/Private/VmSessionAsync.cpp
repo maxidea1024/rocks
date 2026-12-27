@@ -438,6 +438,11 @@ void VmSession::SettleWaits(const Result<VmCallResult>& called) noexcept {
 
 VmFaultKind VmSession::Suspend(uint64 wait, uint32 resultRegister, uint32 resultBank,
                                uint32 resultSlots, uint32& suspension, ErrorCode& error) noexcept {
+    // 시계가 멈춘 session에서는 기다림이 끝나지 않는다(SetClockStopped).
+    if (clockStopped_) {
+        return VmFaultKind::ClockStopped;
+    }
+
     // 한 대기는 한 번만 기다린다(동시·순차 모두 — 이미 끝난 대기는 다음 재개 단계에 재개한다).
     uint32 index = NoBytecodeIndex;
     if (!DecodeWait(wait, index) || waits_[index].awaited ||

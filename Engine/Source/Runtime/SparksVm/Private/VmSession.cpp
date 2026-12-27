@@ -1785,8 +1785,9 @@ void VmSession::NoteFault(uint32 instance, const VmCallResult& result, bool coun
     }
 
     RecordFault(result.fault, instance);
-    if (!counts || instance >= instances_.Size() || !instances_[instance].attached ||
-        instances_[instance].isolated) {
+    // 시계가 멈춘 session은 격리 창이 닫히지 않으므로 세지 않는다(SetClockStopped).
+    if (!counts || clockStopped_ || instance >= instances_.Size() ||
+        !instances_[instance].attached || instances_[instance].isolated) {
         return;
     }
 
