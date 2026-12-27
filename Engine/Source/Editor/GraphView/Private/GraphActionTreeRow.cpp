@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Colors/ColorBlock.h>
 #include <UiFramework/Lists/ExpanderArrow.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -14,6 +15,11 @@
 namespace rocks::editor {
 
 namespace {
+
+// 색 칸의 크기, 모서리 반경, 좌우 여백이다(UE SMaterialNamedRerouteItem).
+constexpr Vec2 GraphActionSwatchSize{12.0f, 12.0f};
+constexpr float GraphActionSwatchRadius = 2.0f;
+constexpr float GraphActionSwatchPadding = 2.0f;
 
 Result<void> PlaceGraphActionCell(ui::Element& child, const ui::Geometry& row, float x,
                                   Vec2 size) noexcept {
@@ -37,14 +43,28 @@ Result<void> GraphActionTreeRow::Initialize() noexcept {
     auto expander = SharedPtr<ui::ExpanderArrow>::TryMake(allocator_, allocator_);
     auto name = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
     auto shortcut = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
-    if (!expander || !name || !shortcut) {
+    auto swatch = SharedPtr<ui::ColorBlock>::TryMake(allocator_, allocator_);
+    if (!expander || !name || !shortcut || !swatch) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     auto ready =
         ui::EnableEllipsis(*name.Value(), allocator_, actions_.Shaper(), ui::NormalFontSize);
     if (ready) {
+        ready = swatch.Value()->SetSize(GraphActionSwatchSize);
+    }
+
+    if (ready) {
+        ready = swatch.Value()->SetCornerRadius({GraphActionSwatchRadius, GraphActionSwatchRadius,
+                                                 GraphActionSwatchRadius, GraphActionSwatchRadius});
+    }
+
+    if (ready) {
         ready = TryAddChild(expander.Value());
+    }
+
+    if (ready) {
+        ready = TryAddChild(swatch.Value());
     }
 
     if (ready) {
@@ -60,9 +80,11 @@ Result<void> GraphActionTreeRow::Initialize() noexcept {
     }
 
     expander_ = expander.Value();
+    swatch_ = swatch.Value();
     name_ = name.Value();
     shortcut_ = shortcut.Value();
     shortcut_->SetVisibility(ui::Visibility::Collapsed);
+    swatch_->SetVisibility(ui::Visibility::Collapsed);
     // 툴팁은 행이 단다.
     name_->SetVisibility(ui::Visibility::HitTestInvisible);
     initialized_ = true;
@@ -87,6 +109,15 @@ Result<void> GraphActionTreeRow::Bind(ui::TableItem item) noexcept {
         if (bound) {
             bound = name_->SetHighlightRanges(ranges.View(),
                                               ui::ColorRef::FromTheme(ui::ThemeSlot::Highlight));
+        }
+    }
+
+    if (bound) {
+        const Optional<LinearColor> color = actions_.KeySwatch(item.key);
+        swatch_->SetVisibility(color ? ui::Visibility::HitTestInvisible
+                                     : ui::Visibility::Collapsed);
+        if (color) {
+            bound = swatch_->SetColor(*color);
         }
     }
 
@@ -154,7 +185,17 @@ Result<void> GraphActionTreeRow::Arrange(const ui::Geometry& geometry) noexcept 
         return placed;
     }
 
-    const float x = gap + expanderSize.x + gap;
+    float x = gap + expanderSize.x + gap;
+    if (swatch_->GetVisibility() != ui::Visibility::Collapsed) {
+        x += GraphActionSwatchPadding;
+        if (auto placed = PlaceGraphActionCell(*swatch_, geometry, x, GraphActionSwatchSize);
+            !placed) {
+            return placed;
+        }
+
+        x += GraphActionSwatchSize.x + GraphActionSwatchPadding + gap;
+    }
+
     float right = geometry.size.x - gap;
     if (shortcut_->GetVisibility() != ui::Visibility::Collapsed) {
         const Vec2 size = shortcut_->GetDesiredSize();

@@ -88,6 +88,9 @@ public:
     // 글 전체를 바꾸고 되돌리기를 비운다. 선택과 스크롤은 처음으로 간다. 오류는
     // CodeDocument::SetText와 같다.
     Result<void> SetText(StringView text) noexcept;
+    // SetText와 같되 스크롤과 선택을 지킨다(다시 만든 코드를 보이는 읽기 전용 화면). 새 글 밖이면
+    // 가까운 자리로 맞추고, 초점이 있어도 caret을 따라 스크롤하지 않는다.
+    Result<void> SetTextInPlace(StringView text) noexcept;
     // 여러 곳을 한 번에 바꾼다(되돌리기 한 칸, 알림 한 번). after는 바꾼 뒤의 선택이다. 읽기
     // 전용이어도 바꾼다. 오류는 CodeDocument::ReplaceMany와 같다.
     Result<void> ReplaceMany(Span<const CodeReplacement> replacements,

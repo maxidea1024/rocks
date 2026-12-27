@@ -440,6 +440,10 @@
       "source": "Override Bloom Gaussian Intensity",
       "context": "rocks::PostProcessSettings::overrideBloomGaussianIntensity DisplayName"
     },
+    "0e07cdd3-2600-84fc-48cd-f32c9ed51288": {
+      "source": "Velocity, in centimeters per second, at which the material moves the clouds. It does not move them: it lets the frames accumulated over time follow the clouds. Leave it at zero when the material has no wind.",
+      "context": "rocks::VolumetricCloudComponent::windVelocity_ Help"
+    },
     "0e1fa248-c5f7-abf4-aaf2-2d867cbb7472": {
       "source": "Whether the component is rendered.",
       "context": "rocks::SceneComponent::visible_ Help"
@@ -1519,6 +1523,10 @@
     "2dd6a906-2ada-341b-a2aa-40ca89524d35": {
       "source": "Linear and angular break thresholds of the constraint.",
       "context": "rocks::PhysicsConstraintComponent::constraintBreak_ Help"
+    },
+    "2de3cebf-3568-4429-b0ac-4c205863adf1": {
+      "source": "Wind Velocity",
+      "context": "rocks::VolumetricCloudComponent::windVelocity_ DisplayName"
     },
     "2de7bf05-c646-2192-7b8c-c07fc059cdbc": {
       "source": "Pull the grabbed body with a linear drive instead of locking it.",
@@ -2840,6 +2848,10 @@
       "source": "Cast shadows only from indirect lighting, not from direct light.",
       "context": "rocks::LightBakePrimitiveSettings::shadowIndirectOnly Help"
     },
+    "591d11bd-1e21-1abd-333a-fc59e1eeff1d": {
+      "source": "Custom Primitive Data Defaults",
+      "context": "rocks::PrimitiveComponent::customPrimitiveData_ DisplayName"
+    },
     "59376373-24ff-c10b-3d9b-84ac7c80f62d": {
       "source": "Angular Stiffness",
       "context": "rocks::PhysicsHandleComponent::angularStiffness_ DisplayName"
@@ -3011,6 +3023,10 @@
     "5e4c6bb4-ca82-5d5f-297a-4947a71b1fc7": {
       "source": "Enabled",
       "context": "rocks::CameraExposureMethod::Enabled DisplayName"
+    },
+    "5e575e7d-b63b-8a5a-5321-67070917c2b2": {
+      "source": "Values that material parameters using custom primitive data read by index.",
+      "context": "rocks::PrimitiveComponent::customPrimitiveData_ Help"
     },
     "5e604404-9fdc-7a8c-68bf-87761d89ec4e": {
       "source": "Light Bake Primitive Settings",
@@ -4972,6 +4988,10 @@
       "source": "Level Expanded Reference Step",
       "context": "rocks::LevelExpandedReferenceStep DisplayName"
     },
+    "9bc61444-b0a7-2982-5b6d-a2f95aa1a6e0": {
+      "source": "Material",
+      "context": "rocks::DecalComponent::material_ DisplayName"
+    },
     "9bc99532-fb2e-67fd-fcc4-ea46891af958": {
       "source": "Cast shadows into baked lighting.",
       "context": "rocks::PrimitiveComponent::castStaticShadow_ Help"
@@ -5419,6 +5439,10 @@
     "a8cf5a31-824d-6be4-ea5a-c30e988b4c1e": {
       "source": "Highest scene brightness adapted to, in EV100.",
       "context": "rocks::PostProcessSettings::autoExposureMaxBrightness Help"
+    },
+    "a8eb9112-943b-ba8b-5365-d91410e0d451": {
+      "source": "Deferred decal material projected onto surfaces inside the box.",
+      "context": "rocks::DecalComponent::material_ Help"
     },
     "a8f37c5b-3168-6f82-1a18-466a0b28106d": {
       "source": "Screen Space",

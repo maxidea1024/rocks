@@ -138,6 +138,12 @@ InspectorNumberLimits NumberLimitsOf(const FieldHandle& handle, ValueKind kind,
         }
     }
 
+    // 배치가 준 범위가 필드의 것보다 앞선다.
+    if (const auto slider = handle.RowSliderRange()) {
+        limits.sliderMinimum = slider->low;
+        limits.sliderMaximum = slider->high;
+    }
+
     // 끌기 범위는 겹친 강제 범위 안이다. 남는 폭이 없으면 범위 없는 끌기다.
     if (limits.sliderMinimum && limits.sliderMaximum) {
         double low = limits.sliderMinimum.Value();
@@ -397,6 +403,25 @@ Optional<double> ReadMemberNumber(const FieldHandle& parent, StringView member,
     }
 
     return FieldNumber(value);
+}
+
+Result<void> TextToField(const FieldHandle& handle, StringView text, FieldValue& out) noexcept {
+    out.kind = handle.Type().kind;
+    if (out.kind == ValueKind::Utf8String) {
+        return out.string.TryAssign(text);
+    }
+
+    if (out.kind != ValueKind::Name) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    auto name = handle.MakeName(text);
+    if (!name) {
+        return Result<void>::Failure(name.Error());
+    }
+
+    out.name = name.Value();
+    return Result<void>::Success();
 }
 
 void SubmitValue(const FieldHandle& handle, const FieldValue& value) noexcept {

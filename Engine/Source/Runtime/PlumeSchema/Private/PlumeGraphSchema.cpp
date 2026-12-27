@@ -263,8 +263,8 @@ PlumeGraphSchema::CanConnect(const nodegraph::GraphReadView& view,
     return verdict;
 }
 
-Result<void> PlumeGraphSchema::CreateDefaultNodes(nodegraph::GraphRole role, Guid graph,
-                                                  nodegraph::GraphIdSource& ids,
+Result<void> PlumeGraphSchema::CreateDefaultNodes(nodegraph::GraphRole role, uint32 /*domainRole*/,
+                                                  Guid graph, nodegraph::GraphIdSource& ids,
                                                   nodegraph::GraphCommandList& out) const noexcept {
     if (role != nodegraph::GraphRole::Main) {
         return Result<void>::Success();

@@ -28,7 +28,7 @@ struct LayerStackProperties {
     // 기대 클래스는 MaterialFunctionBase다(19.4.3절).
     ROCKS_PROPERTY(Edit, Category = "Available Functions")
     Array<MaterialAssetReference> availableBlends;
-    // 레이어 함수 입력의 사본이다(UE LayerInputs). 레이어가 바뀌면 에디터가 다시 채운다.
+    // 고를 수 있는 함수들의 입력이다(UE LayerInputs). 위의 두 목록이 바뀌면 에디터가 다시 채운다.
     ROCKS_PROPERTY() Array<LayerStackInput> layerInputs;
 };
 

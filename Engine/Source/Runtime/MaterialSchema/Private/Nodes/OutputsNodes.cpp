@@ -1,6 +1,7 @@
 #include "MaterialBuiltinNodes.h"
 
 #include "MaterialDynamicPins.h"
+#include "MaterialNodeTitles.h"
 #include <MaterialSchema/Nodes/Outputs/MaterialCacheOutputProperties.generated.h>
 #include <MaterialSchema/Nodes/Outputs/MaterialCacheOutputProperties.h>
 #include <MaterialSchema/Nodes/Outputs/NeuralNetworkInputProperties.generated.h>
@@ -218,11 +219,13 @@ constexpr MaterialNodeDefinition OutputsDefinitions[] = {
               "Material output expression for writing to a runtime virtual texture.")
         .Features(ToMask(MaterialContextFeature::RuntimeVirtualTexture)),
     MaterialNode("Material.NeuralNetworkInput")
+        .Title(&NeuralNetworkInputTitle)
         .Properties(&GeneratedType<NeuralNetworkInputProperties>::Schema)
         .Pins(NeuralNetworkInputPins)
         .Menu("Neural Input (Texture)", "Outputs", "NeuralNetwork", "Neural Input (Texture).")
         .Features(ToMask(MaterialContextFeature::Neural)),
     MaterialNode("Material.NeuralNetworkOutput")
+        .Title(&NeuralNetworkOutputTitle)
         .Properties(&GeneratedType<NeuralNetworkOutputProperties>::Schema)
         .Pins(NeuralNetworkOutputPins)
         .Menu("Neural Output (Texture)", "Outputs", "NeuralNetwork", "Neural Output (Texture).")

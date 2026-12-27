@@ -1,4 +1,5 @@
 #include "MaterialBuiltinNodes.h"
+#include "MaterialNodeTitles.h"
 
 #include <MaterialSchema/Nodes/Utility/NamedRerouteDeclarationProperties.generated.h>
 #include <MaterialSchema/Nodes/Utility/NamedRerouteDeclarationProperties.h>
@@ -30,11 +31,13 @@ constexpr MaterialPinDefinition VertexInterpolatorPins[] = {
 
 constexpr MaterialNodeDefinition UtilityDefinitions[] = {
     MaterialNode("Material.NamedRerouteDeclaration")
+        .Title(&NamedRerouteDeclarationTitle)
         .Properties(&GeneratedType<NamedRerouteDeclarationProperties>::Schema)
         .TextDefaults(NamedRerouteDeclarationTextDefaults)
         .Pins(NamedRerouteDeclarationPins)
         .Menu("Named Reroute Declaration", "Utility", "Utility", "Named Reroute Declaration."),
     MaterialNode("Material.NamedRerouteUsage")
+        .Title(&NamedRerouteUsageTitle)
         .Properties(&GeneratedType<NamedRerouteUsageProperties>::Schema)
         .Pins(NamedRerouteUsagePins)
         .Menu("Named Reroute Usage", "Utility", "", "Named Reroute Usage."),

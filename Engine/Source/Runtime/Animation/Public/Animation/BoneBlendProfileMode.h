@@ -12,10 +12,13 @@ enum class BoneBlendProfileMode : uint8 {
     // 블렌드 시간에 곱한다. 0.5면 절반의 시간에 끝나고 0이면 바로 끝난다. 1보다 크면 1과 같다.
     TimeFactor = 0,
     // 블렌드 가중에 곱한다.
-    WeightFactor = 1
+    WeightFactor = 1,
+    // 본마다의 세기(0에서 1)다. 적지 않은 본은 0이다. 애니메이션 블렌드가 쓰고 컴포지션은 쓰지
+    // 못한다.
+    BlendMask = 2
 };
 
 // BoneBlendProfileMode 값의 수다.
-inline constexpr uint32 BoneBlendProfileModeCount = 2;
+inline constexpr uint32 BoneBlendProfileModeCount = 3;
 
 } // namespace rocks

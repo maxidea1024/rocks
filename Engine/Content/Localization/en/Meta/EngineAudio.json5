@@ -184,10 +184,6 @@
       "source": "Pitch (Min)",
       "context": "rocks::AudioComponent::pitchRandomMin DisplayName"
     },
-    "46b85353-79e8-05a3-d25d-84c847076231": {
-      "source": "Parameter",
-      "context": "Category Parameter"
-    },
     "46c13c88-de63-80d0-220a-193a957dedb9": {
       "source": "High Pass Filter Frequency",
       "context": "rocks::AudioComponent::highPassFilterFrequency DisplayName"

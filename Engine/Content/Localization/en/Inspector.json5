@@ -260,6 +260,12 @@
         "Count": "number"
       }
     },
+    "Inspector.Suggestions.Empty": {
+      "source": "No values are in use yet"
+    },
+    "Inspector.Suggestions.ToolTip": {
+      "source": "Choose a value that is already in use"
+    },
     "Inspector.Text.CodeText": {
       "source": "Code Text"
     },

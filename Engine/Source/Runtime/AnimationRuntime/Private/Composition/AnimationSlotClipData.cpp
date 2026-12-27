@@ -6,6 +6,7 @@
 #include <Animation/Skeleton.generated.h>
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
 #include <AnimationRuntime/Composition/AnimationSlotClipData.h>
+#include <AnimationRuntime/Composition/AnimationSlotGroups.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -76,42 +77,6 @@ Result<void> CheckClip(ObjectRegistry& registry, const ObjectAccessContext& acce
                                                   : FailInvalid(failure, Issue::BaseClip);
 }
 
-// slots에서 slot이 속한 그룹이다. 없으면 null이다.
-const Name* FindGroup(const Array<AnimationSlotGroupMember>& slots, Name slot) noexcept {
-    for (const AnimationSlotGroupMember& member : slots) {
-        if (member.slot == slot) {
-            return &member.group;
-        }
-    }
-
-    return nullptr;
-}
-
-// 스켈레톤의 모든 슬롯과 그룹을 옮기고, 적혀 있지 않은 DefaultSlot을 더한다.
-Result<void> ReadSlots(const Skeleton& skeleton, NamePool& names,
-                       Array<AnimationSlotGroupMember>& out) noexcept {
-    for (const AnimationSlotGroup& group : skeleton.slotGroups) {
-        for (const Name slot : group.slots) {
-            if (auto pushed = out.TryPushBack({slot, group.name}); !pushed) {
-                return pushed;
-            }
-        }
-    }
-
-    auto slot = names.TryIntern(DefaultAnimationSlotName);
-    if (!slot) {
-        return Result<void>::Failure(slot.Error());
-    }
-
-    if (FindGroup(out, slot.Value()) != nullptr) {
-        return Result<void>::Success();
-    }
-
-    auto group = names.TryIntern(DefaultAnimationSlotGroupName);
-    return group ? out.TryPushBack({slot.Value(), group.Value()})
-                 : Result<void>::Failure(group.Error());
-}
-
 // 스켈레톤과 클립을 읽는다. 오류는 진단에 옮겨 둔다.
 Result<void> ReadParts(ObjectRegistry& registry, const ObjectAccessContext& access,
                        ObjectHandle clip, const Skeleton& skeleton, AnimationSlotClipData& out,
@@ -128,7 +93,7 @@ Result<void> ReadParts(ObjectRegistry& registry, const ObjectAccessContext& acce
         return FailAnimationCompositionRead(failure, section.Error());
     }
 
-    if (auto read = ReadSlots(skeleton, names, out.slots); !read) {
+    if (auto read = ReadAnimationSlotGroups(skeleton, names, out.slots); !read) {
         return FailAnimationCompositionRead(failure, read.Error());
     }
 
@@ -252,7 +217,7 @@ Result<void> BuildAnimationSlotClipComposition(const AnimationSlotClipData& clip
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const Name* group = FindGroup(clip.slots, settings.slot);
+    const Name* group = FindAnimationSlotGroupName(clip.slots.View(), settings.slot);
     if (group == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }

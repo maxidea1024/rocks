@@ -1336,10 +1336,6 @@
       "source": "Initialization",
       "context": "Category Initialization"
     },
-    "6d196815-1b56-b25b-6834-3c03572dbbb4": {
-      "source": "Entry",
-      "context": "Category Entry"
-    },
     "6e251c31-bd02-f3ac-d276-5f6d46d2e970": {
       "source": "Falloff Distance",
       "context": "rocks::AttenuationSettings::falloffDistance DisplayName"

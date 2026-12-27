@@ -98,6 +98,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/Navigation/Private/NavDebugConfig.h",
         // 시험이 해상도를 바꾼 창의 떠남 판정을 모니터 없이 직접 부른다(UiToolkit 19.2절).
         "Engine/Source/Runtime/PlatformWindow/Private/Common/DisplayFocus.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/DisplayMode.h",
         // 시험이 요소 색인, 질의 비용, 비동기 질의 문맥을 직접 돌린다(Navigation 3.6·4.10·6.5절 — EngineModular 링크).
         "Engine/Source/Runtime/Navigation/Private/NavElementIndex.h",
         "Engine/Source/Runtime/Navigation/Private/NavFilterCosts.h",
@@ -119,6 +120,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/SmartObjects/Private/SmartObjectsSettingsRegistration.h",
         // 시험이 게임플레이 디버거의 Smart Object 항목을 모듈 로드 없이 만든다(GameplayDebugger 4.7절).
         "Engine/Source/Runtime/SmartObjects/Private/Debugger/SmartObjectDebuggerCategories.h",
+        // 시험이 게임플레이 디버거의 Animation 항목을 모듈 로드 없이 만든다(AnimationGraph 20.5절).
+        "Engine/Source/Runtime/AnimationDebug/Private/AnimationDebuggerCategories.h",
         // 시험이 IO 스레드의 요청 순서와 실패를 시험용 저장소로 직접 돌린다(SaveGame SV2 — EngineModular 링크).
         "Engine/Source/Runtime/SaveGame/Private/SaveRequest.h",
         "Engine/Source/Runtime/SaveGame/Private/SaveRequestQueue.h",
@@ -199,6 +202,8 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/PlumeCompiler/Private/PlumeSystemCompileKeyBytes.h",
         // 시험이 너겟 위 컴파일 캐시를 쿠킹 처리기 없이 직접 만든다(Plume PU5h3b2 — 8.22.12절).
         "Engine/Source/Developer/PlumeCook/Private/PlumeNuggetCompileCache.h",
+        // 시험이 ParticleRead 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8f5 — 9.16.11절, EngineModular 링크).
+        "Engine/Source/Runtime/Plume/Private/PlumeParticleReadPortRuntime.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",

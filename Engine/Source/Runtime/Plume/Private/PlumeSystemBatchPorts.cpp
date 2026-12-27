@@ -12,6 +12,7 @@
 #include <Plume/PlumePortLimits.h>
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumePortRuntime.h>
+#include <Plume/PlumeSimulationHost.h>
 #include <Plume/PlumeSystemBatch.h>
 #include <PlumeVm/PlumeVmExternal.h>
 
@@ -219,6 +220,14 @@ void* PlumeSystemBatch::PortData(const PlumeSystemInstance& instance,
     }
 
     return static_cast<uint8*>(instance.portBlock_) + entry.offset;
+}
+
+PlumePortDeferredCalls& PlumeSystemBatch::DeferredCalls() noexcept {
+    if (host_ != nullptr) {
+        return host_->DeferredCalls();
+    }
+
+    return externalDeferred_ != nullptr ? *externalDeferred_ : ownDeferred_;
 }
 
 PlumePortInstanceContext PlumeSystemBatch::PortContext(PlumeSystemInstance& instance,
@@ -433,7 +442,8 @@ bool PlumeSystemBatch::TickInstancePorts(PlumeSystemInstance& instance, float de
 
         const PlumePortRuntime* runtime = PortRuntime(source, instance.portInitUserPorts_.View());
         void* data = PortData(instance, source);
-        const PlumePortInstanceContext context = PortContext(instance, source);
+        PlumePortInstanceContext context = PortContext(instance, source);
+        context.deferred = post ? &DeferredCalls() : nullptr;
         const bool reinitialize = post ? runtime->TickInstancePostSimulate(data, context, deltaTime)
                                        : runtime->TickInstance(data, context, deltaTime);
         if (!reinitialize) {

@@ -1,10 +1,14 @@
 #include "GraphEditingTestSupport.h"
 
 #include <Base/Compiler.h>
+#include <EditorBackend/Documents/FieldSuggestions.h>
 #include <EditorBackend/EditorBackend.module.generated.h>
+#include <EditorBackend/GraphEditing/GraphNodeDescriptionEdit.h>
 #include <EditorBackend/GraphEditing/GraphNodeEditing.h>
 #include <EditorBackend/GraphEditing/GraphNodeObject.generated.h>
 #include <EditorBackend/GraphEditing/GraphNodeObject.h>
+#include <EditorBackend/GraphEditing/GraphNodePlace.h>
+#include <EditorBackend/GraphEditing/GraphNodePropertyEdit.h>
 #include <Meta/TypeSchema.h>
 #include <NodeGraph/GraphDocument.generated.h>
 #include <Object/ModuleRegistration.h>
@@ -33,6 +37,8 @@ constexpr Guid EditNodeA = Id(700);
 constexpr Guid EditNodeB = Id(701);
 constexpr Guid WeightNode = Id(702);
 constexpr Guid PlainNode = Id(703);
+// 접은 그래프에 더하는 노드다.
+constexpr Guid InnerEditNode = Id(704);
 // 문서에 없는 노드다.
 constexpr Guid AbsentNode = Id(799);
 constexpr int32 StoredLevel = 3;
@@ -870,7 +876,7 @@ TEST(GraphNodeEditing_RejectedEditReverts) {
 
 // 속성 처리기(GD-V110): 고친 값에 맞춰 다른 값과 간선을 같은 undo에서 바꾸고 대리 값도 따라온다.
 // 되돌리기(Reset)도 지난다. 처리기가 실패하면 문서는 그대로이고 통지가 온다. 끄는 동안 고치려 하면
-// 놓을 때 한 번에 쓴다. 설명만 고치면 부르지 않는다.
+// 놓을 때 한 번에 쓴다. 설명을 고쳐도 부른다.
 TEST(GraphNodeEditing_PropertyChangeHandler) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -912,8 +918,14 @@ TEST(GraphNodeEditing_PropertyChangeHandler) {
     scene.editing->SetOnPropertyChange(GraphNodeEditing::PropertyChangeHandler::CreateLambda(
         [&handler](editor::GraphNodePropertyChange& change) noexcept -> Result<void> {
             ++handler.calls;
-            CHECK(change.graph == SampleMain && change.nodes.Size() == 1);
-            CHECK(change.nodes[0].node == EditNodeA);
+            // 설명만 고치면 속성은 비어 있다.
+            CHECK(change.nodes.Size() + change.descriptions.Size() == 1);
+            if (change.nodes.IsEmpty()) {
+                return Result<void>::Success();
+            }
+
+            CHECK(change.nodes[0].place ==
+                  (editor::GraphNodePlace{.graph = SampleMain, .node = EditNodeA}));
             if (handler.fail) {
                 return Result<void>::Failure(ErrorCode::DependencyFailed);
             }
@@ -946,10 +958,10 @@ TEST(GraphNodeEditing_PropertyChangeHandler) {
     REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
     scene.editing->Flush();
 
-    // 설명은 속성이 아니다.
+    // 설명도 처리기를 지난다.
     const uint32 before = handler.calls;
     REQUIRE(scene.SetDescription(scene.editing->Targets(), NodeNote).IsSuccess());
-    CHECK(handler.calls == before);
+    CHECK(handler.calls == before + 1);
 
     // 실패하면 문서와 간선은 그대로이고 대리 값이 돌아온다.
     handler.fail = true;
@@ -970,6 +982,97 @@ TEST(GraphNodeEditing_PropertyChangeHandler) {
     CHECK(scene.ProxyLevel(0) == NewNodeLevel);
 }
 
+// 여러 그래프의 노드를 함께 보이고, 한 번에 고치면 undo 하나로 두 그래프에 쓴다.
+TEST(GraphNodeEditing_ManyGraphs) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    GraphNode inner = MakeNode(scene.scene.nodes, InnerEditNode, scene.editType);
+    inner.properties.bytes = scene.Record(OutsideLevel);
+    GraphCommandList list(scene.scene.allocator);
+    REQUIRE(
+        list.AddNode(SampleCollapsed, inner, MakeLayout(scene.scene.nodes, InnerEditNode, 0, 0)));
+    REQUIRE(scene.Execute(list).IsSuccess());
+    REQUIRE(scene.scene.History().Reset());
+
+    const editor::GraphNodePlace places[] = {{.graph = SampleCollapsed, .node = InnerEditNode},
+                                             {.graph = SampleMain, .node = EditNodeA},
+                                             {.graph = SampleCollapsed, .node = EditNodeB}};
+    REQUIRE(scene.editing->ShowNodes(places));
+    // 다른 그래프에서 찾은 노드는 없는 노드다.
+    REQUIRE(scene.editing->Targets().Size() == 2);
+    CHECK(scene.ProxyLevel(0) == OutsideLevel && scene.ProxyLevel(1) == StoredLevel);
+    REQUIRE(scene.SetLevel(scene.editing->Targets(), EditedLevel).IsSuccess());
+    CHECK(scene.Stored(EditNodeA).level == EditedLevel);
+    CHECK(scene.scene.History().UndoCount() == 1);
+    const auto innerLevel = [&scene]() noexcept {
+        auto read = scene.session->Read();
+        const Graph* graph = read ? read.Value().View().FindGraph(SampleCollapsed) : nullptr;
+        const GraphNode* node =
+            graph != nullptr ? read.Value().View().FindNode(*graph, InnerEditNode) : nullptr;
+        return node != nullptr ? scene.Parse(node->properties.bytes.View()).level : -1;
+    };
+    CHECK(innerLevel() == EditedLevel);
+    REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
+    CHECK(innerLevel() == OutsideLevel);
+    scene.editing->Flush();
+    CHECK(scene.ProxyLevel(0) == OutsideLevel && scene.ProxyLevel(1) == StoredLevel);
+}
+
+// 처리기가 더한 노드와 설명도 같은 undo에 든다. 더한 노드가 보이는 노드면 대리 값도 따라온다. 끄는
+// 동안에도 함께 바뀐다.
+TEST(GraphNodeEditing_HandlerAddsNodes) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    const Guid nodes[] = {EditNodeA, EditNodeB};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+    // A를 고치면 B에도 같은 속성과 설명을 쓴다.
+    scene.editing->SetOnPropertyChange(GraphNodeEditing::PropertyChangeHandler::CreateLambda(
+        [&scene](editor::GraphNodePropertyChange& change) noexcept -> Result<void> {
+            const editor::GraphNodePlace target{.graph = SampleMain, .node = EditNodeB};
+            if (!change.nodes.IsEmpty()) {
+                editor::GraphNodePropertyEdit edit(scene.scene.allocator);
+                edit.place = target;
+                CHECK(CloneBytes(change.nodes[0].properties, edit.properties));
+                return change.nodes.TryPushBack(Move(edit));
+            }
+
+            editor::GraphNodeDescriptionEdit edit(scene.scene.allocator);
+            edit.place = target;
+            CHECK(edit.description.TryAssign(change.descriptions[0].description.View()));
+            return change.descriptions.TryPushBack(Move(edit));
+        }));
+
+    const Span<const ObjectHandle> first = scene.editing->Targets().Left(1);
+    REQUIRE(scene.SetLevel(first, EditedLevel).IsSuccess());
+    CHECK(scene.Stored(EditNodeA).level == EditedLevel);
+    CHECK(scene.Stored(EditNodeB).level == EditedLevel);
+    CHECK(scene.scene.History().UndoCount() == 1);
+    CHECK(scene.editing->HasPending());
+    scene.editing->Flush();
+    CHECK(scene.ProxyLevel(1) == EditedLevel);
+
+    REQUIRE(scene.SetDescription(scene.editing->Targets().Left(1), NodeNote).IsSuccess());
+    CHECK(scene.StoredLayout(EditNodeB).bubble.View() == NodeNote);
+    CHECK(scene.scene.History().UndoCount() == 2);
+    scene.editing->Flush();
+
+    const CommandResult begun = scene.editing->Commands().BeginInteractive(
+        scene.Header(), scene.editing->Targets().Left(1),
+        NodePath(GeneratedType<EditableNodeProperties>::Schema(), "level").View(), NodeTitle);
+    REQUIRE(begun.IsSuccess() && scene.Drag(begun, OutsideLevel));
+    CHECK(scene.Stored(EditNodeA).level == OutsideLevel);
+    CHECK(scene.Stored(EditNodeB).level == OutsideLevel);
+    REQUIRE(scene.CancelDrag(begun));
+    CHECK(scene.Stored(EditNodeA).level == EditedLevel);
+    CHECK(scene.Stored(EditNodeB).level == EditedLevel);
+    scene.editing->Flush();
+    CHECK(scene.ProxyLevel(1) == EditedLevel);
+}
+
 // 처리기가 고쳐 쓴 뒤 다시 읽기 전에 온 편집은 바뀐 필드만 문서 값에 얹는다. 처리기가 채운 값이
 // 대리 객체의 옛 값으로 돌아가지 않는다.
 TEST(GraphNodeEditing_EditBeforeReloadKeepsAdjusted) {
@@ -982,8 +1085,8 @@ TEST(GraphNodeEditing_EditBeforeReloadKeepsAdjusted) {
     // level이 바뀌면 tag를 맞춘다(함수를 바꾸면 핀을 다시 읽는 처리기처럼).
     scene.editing->SetOnPropertyChange(GraphNodeEditing::PropertyChangeHandler::CreateLambda(
         [&scene](editor::GraphNodePropertyChange& change) noexcept -> Result<void> {
-            const Graph* graph = change.view.FindGraph(change.graph);
-            const GraphNode* node = change.view.FindNode(*graph, change.nodes[0].node);
+            const Graph* graph = change.view.FindGraph(change.nodes[0].place.graph);
+            const GraphNode* node = change.view.FindNode(*graph, change.nodes[0].place.node);
             const EditableNodeProperties before = scene.Parse(node->properties.bytes.View());
             EditableNodeProperties after = scene.Parse(change.nodes[0].properties.View());
             if (before.level != after.level) {
@@ -1215,6 +1318,35 @@ TEST(GraphNodeEditing_SessionCloses) {
     CHECK(scene.editing->Document().IsReadOnly());
     CHECK(scene.editing->Show(SampleMain, nodes).Error() == ErrorCode::NotReady);
     scene.editing->Flush();
+}
+
+// 노드 필드의 제안은 대리 문서가 준다. 시작하기 전에 걸어도 되고 뗄 수 있다.
+TEST(GraphNodeEditing_Suggestions) {
+    struct NoSuggestions final : editor::FieldSuggestions {
+        bool Offers(const Guid&) const noexcept override {
+            return false;
+        }
+
+        Result<void> List(const Guid&, Array<String>&) const noexcept override {
+            return Result<void>::Success();
+        }
+    };
+
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    CHECK(scene.editing->Document().Suggestions() == nullptr);
+    const NoSuggestions first;
+    scene.editing->SetSuggestions(&first);
+    CHECK(scene.editing->Document().Suggestions() == &first);
+    scene.editing->SetSuggestions(nullptr);
+    CHECK(scene.editing->Document().Suggestions() == nullptr);
+
+    GraphNodeEditing early(scene.scene.allocator, *scene.scene.graphs, *scene.scene.graphCommands);
+    early.SetSuggestions(&first);
+    REQUIRE(early.Start(scene.document->Id(), scene.object));
+    CHECK(early.Document().Suggestions() == &first);
 }
 
 // 없는 세션에는 잇지 않는다.

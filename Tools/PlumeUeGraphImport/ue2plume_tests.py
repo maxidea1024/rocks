@@ -473,10 +473,19 @@ def test_duplicate_call_names():
 
 
 def port_duplicate():
-    """call_chain with the second call a port call (no FunctionScript)."""
+    """call_chain with the second call a port call (no FunctionScript — an exec call, its map pins need the flag)."""
     nodes = call_chain(["Change", "Change"])
     nodes[2]["props"]["FunctionScript"] = {}
+    nodes[2]["props"].setdefault("Signature", {})["bRequiresExecPin"] = True
     return nodes
+
+
+def test_port_call_map_pins():
+    # exec 포트 호출(09.15.7 PU8f4)의 맵 핀은 Source·Dest로 바뀌고, 맵 핀이 있는데 UE 서명이 exec 핀을 쓰지 않으면
+    # ConvertError다(순수 포트 호출에는 맵 핀이 없다).
+    nodes = call_chain(["Change", "Other"])
+    nodes[2]["props"]["FunctionScript"] = {}
+    return raises(nodes, "port call has a map pin but no exec pin flag")
 
 
 def callee_source(asset, nodes):
@@ -849,6 +858,69 @@ def test_renderer_info_port_mapping():
     return all(checks)
 
 
+EXPORT_DI_CLASS = "NiagaraDataInterfaceExport"
+EXPORT_DI = f"/Script/Niagara.{EXPORT_DI_CLASS}"
+UOBJECT_CLASS = "/Script/CoreUObject.Object"
+
+
+def export_binding(name, ref=UOBJECT_CLASS):
+    parameter = {"_struct": "NiagaraVariableBase", "Name": name}
+    if ref is not None:
+        parameter["type"] = {"ClassStructOrEnum": {"ref": ref}}
+    return {"_struct": "NiagaraUserParameterBinding", "Parameter": parameter}
+
+
+def test_export_port_mapping():
+    # Export DI(09.15.10 PU8f4): 생략 태그는 UE 기본값(빈 binding, FixedSize, 64, 1.0), binding 타입 칸이 없으면
+    # UObject, GPU 칸은 값 그대로 옮긴다. UObject가 아닌 타입·모르는 enum·음수·NaN·모르는 칸은 ConvertError다.
+    def entry(props):
+        document, _, luts = curve_graph(props, EXPORT_DI_CLASS, EXPORT_DI)
+        if luts:
+            return None
+        return document["version"]["portDefaults"][0]
+
+    def fails(props, text):
+        return curve_fails(props, text, EXPORT_DI_CLASS, EXPORT_DI)
+
+    defaults = {"callbackHandlerParameter": {"name": ""}, "gpuAllocationMode": "FixedSize",
+                "gpuAllocationFixedSize": 64, "gpuAllocationPerParticleSize": 1.0}
+    written = {"CallbackHandlerParameter": export_binding("User.Handler"),
+               "GPUAllocationMode": "ENDIExport_GPUAllocationMode::PerParticle", "GPUAllocationFixedSize": 12,
+               "GPUAllocationPerParticleSize": 2.5}
+    checks = [
+        entry({})["class"] == "ExportPort",
+        entry({})["properties"] == defaults,
+        entry(written)["properties"] == {"callbackHandlerParameter": {"name": "User.Handler"},
+                                         "gpuAllocationMode": "PerParticle", "gpuAllocationFixedSize": 12,
+                                         "gpuAllocationPerParticleSize": 2.5},
+        # 타입 칸이 없으면 UObject(UE 생성자), None 이름은 빈 binding이다.
+        entry({"CallbackHandlerParameter": export_binding("User.Handler", None)})["properties"]
+        ["callbackHandlerParameter"] == {"name": "User.Handler"},
+        entry({"CallbackHandlerParameter": export_binding("None")})["properties"]["callbackHandlerParameter"]
+        == {"name": ""},
+        # 0 크기·음수 고정 크기는 UE 범위 안이다(PerParticle은 ClampMin 0, FixedSize는 범위 없음).
+        entry({"GPUAllocationPerParticleSize": 0.0})["properties"]["gpuAllocationPerParticleSize"] == 0.0,
+        entry({"GPUAllocationFixedSize": -1})["properties"]["gpuAllocationFixedSize"] == -1,
+        fails({"CallbackHandlerParameter": export_binding("User.Handler", "/Script/Engine.StaticMesh")},
+              "is not UObject"),
+        # 타입 칸의 ClassStructOrEnum이 dict가 아니면(손상된 원본) AttributeError가 아니라 ConvertError다.
+        fails({"CallbackHandlerParameter": {"_struct": "NiagaraUserParameterBinding", "Parameter": {
+            "name": "User.Handler", "type": {"ClassStructOrEnum": "Object"}}}}, "is not UObject"),
+        fails({"CallbackHandlerParameter": {"_struct": "NiagaraVariable"}}, "not a NiagaraUserParameterBinding"),
+        fails({"CallbackHandlerParameter": {"_struct": "NiagaraUserParameterBinding", "Extra": 1}},
+              "not a NiagaraUserParameterBinding"),
+        fails({"CallbackHandlerParameter": {"_struct": "NiagaraUserParameterBinding", "Parameter": {"Bogus": 1}}},
+              "not a parameter variable"),
+        fails({"GPUAllocationMode": "ENDIExport_GPUAllocationMode::Bogus"}, "has no Rocks value"),
+        fails({"GPUAllocationPerParticleSize": -1.0}, "is not a finite size"),
+        fails({"GPUAllocationPerParticleSize": float("nan")}, "is not a finite size"),
+        fails({"GPUAllocationPerParticleSize": float("inf")}, "is not a finite size"),
+        fails({"GPUAllocationFixedSize": 1 << 31}, "GPUAllocationFixedSize"),
+        fails({"Bogus": 1}, "unknown NiagaraDataInterfaceExport fields"),
+    ]
+    return all(checks)
+
+
 def test_renderer_info_enums():
     # 렌더러 정보 출력 enum 셋(09.14.2 PU8f3): UE 타입 → Plume 엔진 enum, UE C++ 항목 차례가 Rocks 엔진 enum
     # 테이블의 값과 이름 그대로 맞는다.
@@ -966,6 +1038,74 @@ def test_port_call_function_version():
             and new["functionVersion"] == 1 and new["function"] == "Length" and bad)
 
 
+def test_particle_read_port_mapping():
+    # ParticleRead DI(09.16.9 PU8f5): EmitterBinding은 다른 결합 DI와 같고, 옛 칸 EmitterName(FString)이 비지 않으면
+    # UE PostLoad처럼 Other 결합으로 이긴다. 빈 옛 칸은 결합을 그대로 둔다. 모르는 칸·글 아닌 옛 칸은 ConvertError다.
+    cls = "NiagaraDataInterfaceParticleRead"
+    ref = array_di(cls)
+    self_mode = "ENiagaraDataInterfaceEmitterBindingMode::Self"
+
+    def read(props):
+        document, _, luts = curve_graph(props, cls, ref)
+        entry = document["version"]["portDefaults"][0]
+        return None if luts or entry["class"] != "ParticleReadPort" else entry["properties"]
+
+    def binding(fields):
+        return {"EmitterBinding": {"_struct": EMITTER_BINDING, **fields}}
+
+    checks = [
+        read({}) == {"emitterBinding": {"mode": "Other", "emitterName": ""}},
+        read(binding({"BindingMode": self_mode}))["emitterBinding"] == {"mode": "Self", "emitterName": ""},
+        read(binding({"EmitterName": "Sparks"}))["emitterBinding"] == {"mode": "Other", "emitterName": "Sparks"},
+        # 옛 칸이 Self 결합도 이긴다(UE PostLoad — 옛 칸을 Other 결합 이름으로 옮긴다).
+        read({**binding({"BindingMode": self_mode}), "EmitterName": "Legacy"})["emitterBinding"]
+        == {"mode": "Other", "emitterName": "Legacy"},
+        read({"EmitterName": "Legacy"})["emitterBinding"] == {"mode": "Other", "emitterName": "Legacy"},
+        read({**binding({"BindingMode": self_mode}), "EmitterName": ""})["emitterBinding"]
+        == {"mode": "Self", "emitterName": ""},
+        curve_fails({"EmitterName": 3}, "EmitterName: 3 is not a string", cls, ref),
+        curve_fails({"Other": 1}, "unknown NiagaraDataInterfaceParticleRead fields", cls, ref),
+        curve_fails(binding({"BindingMode": "Bogus"}), "has no Rocks value", cls, ref),
+        curve_fails({}, "does not match the input type", cls, EMITTER_PROPERTIES_DI),
+    ]
+    return all(checks)
+
+
+def test_port_call_function_specifiers():
+    # 포트 함수 호출 노드에 UE FunctionSpecifiers(TMap<FName, FName>)를 원본 차례로 쓴다(09.16.9 PU8f5). 칸이
+    # 없거나 빈 map이면 쓰지 않고, None 값은 빈 글이다. 쌍이 아니거나 이름이 아니거나 키가 없으면 ConvertError다.
+    cls = "NiagaraDataInterfaceParticleRead"
+    ref = array_di(cls)
+
+    def call(specifiers):
+        props = {"Signature": {"Name": "GetFloatByIndex"}, "FunctionScript": {},
+                 "FunctionDisplayName": "Call"}
+        if specifiers is not None:
+            props["FunctionSpecifiers"] = specifiers
+        return node("NiagaraNodeFunctionCall", "Call", [pin("Reader", "in", ref, links=[f"{INPUT}.Reader"]),
+                                                       pin("Value", "out", INT)], props)
+
+    def nodes(specifiers):
+        return [curve_input(INPUT, "Di", ref, "Reader"), call(specifiers)]
+
+    extra = [curve_di(INPUT, "Di", {}, cls)]
+
+    def value(specifiers):
+        return find(run(nodes(specifiers), extra), "Call")["properties"]["value"]
+
+    absent = value(None)
+    empty = value([])
+    written = value([["Attribute", "Age"], ["Other", "None"]])
+    return ("specifiers" not in absent and "specifiers" not in empty
+            and written["specifiers"] == [{"key": "Attribute", "value": "Age"}, {"key": "Other", "value": ""}]
+            and written["portType"] == "ParticleReadPort"
+            and raises(nodes({"Attribute": "Age"}), "FunctionSpecifiers: not a map", extra)
+            and raises(nodes([["Attribute"]]), "is not a key and value pair", extra)
+            and raises(nodes([["Attribute", 1]]), "is not a pair of names", extra)
+            and raises(nodes([["None", "Age"]]), "has no key", extra)
+            and raises(nodes([["", "Age"]]), "has no key", extra))
+
+
 def test_curl_noise_golden_header():
     # 시험 헤더의 비트가 모의(port_goldens.py)와 같다 — 헤더가 낡지 않게(clang-format 차이는 보지 않고 비트 차례만).
     import port_goldens
@@ -977,7 +1117,7 @@ def test_curl_noise_golden_header():
             and counts.findall(written) == counts.findall(model))
 
 
-TESTS = [test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
+TESTS = [test_export_port_mapping, test_port_call_map_pins, test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
          test_op_enum_numeric_input, test_static_switch_exposed_selector, test_text_dev_notes, test_int_default,
          test_usage_selector_struct, test_enum_value_redirect, test_function_output_pins, test_duplicate_call_names,
          test_nested_module_alias, test_rich_curve_key_read, test_curve_omitted_defaults, test_curve_written_fields,
@@ -985,6 +1125,7 @@ TESTS = [test_output_tag, test_output_tag_map_pins, test_op_static, test_select_
          test_curve_rejected_subobjects, test_ue_luts_header, test_ue_luts_full_list, test_data_port_mapping,
          test_renderer_info_port_mapping, test_renderer_info_enums,
          test_array_port_mapping, test_matrix_native_read, test_port_call_function_version,
+         test_particle_read_port_mapping, test_port_call_function_specifiers,
          test_curl_noise_golden_header]
 
 

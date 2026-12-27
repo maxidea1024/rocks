@@ -106,7 +106,10 @@ Result<void> SkeletalMeshComponent::EvaluateAnimationBones(Span<const uint16> bo
 
     // 관성 블렌드를 뺀 목표 자세를 준다. 재생이 없으면 단일 클립이나 참조 pose가 목표다(7.4절).
     const bool hasCompositions = animationCompositions_ && !animationCompositions_->IsIdle();
-    if (forceRefPose_ || (!hasClipBinding_ && !hasCompositions)) {
+    const bool playsGraph = IsAnimationGraphPlaying();
+    const bool runsPostProcess = RunsPostProcess();
+    if (forceRefPose_ ||
+        (!hasClipBinding_ && !hasCompositions && !playsGraph && !runsPostProcess)) {
         for (usize index = 0; index < bones.Size(); ++index) {
             out[index] = mesh->bones.ReferenceComponent()[bones[index]];
         }
@@ -116,9 +119,17 @@ Result<void> SkeletalMeshComponent::EvaluateAnimationBones(Span<const uint16> bo
 
     // 단일 클립의 커브는 쓰지 않는다.
     constexpr bool UsesBaseCurves = false;
-    if (auto evaluated = EvaluateLocalPose(*mesh, query.required, query.local.View(),
-                                           query.component.View(), query.curves, UsesBaseCurves);
-        !evaluated) {
+    constexpr bool IsQuery = true;
+    auto evaluated = playsGraph
+                         ? EvaluateAnimationGraph(*mesh, query.required, IsQuery,
+                                                  query.local.View(), query.curves)
+                         : EvaluateLocalPose(*mesh, query.required, query.local.View(),
+                                             query.component.View(), query.curves, UsesBaseCurves);
+    if (evaluated && runsPostProcess) {
+        evaluated = QueryPostProcess(*mesh, query.required, query.local.View(), query.curves);
+    }
+
+    if (!evaluated) {
         return evaluated;
     }
 

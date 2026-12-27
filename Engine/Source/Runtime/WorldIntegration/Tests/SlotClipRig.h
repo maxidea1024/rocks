@@ -23,7 +23,7 @@ struct ClipRig : Rig {
     // 그룹이다.
     MutableSlotClip Clip(float rootX, float armX) noexcept {
         auto made = MutableSlotClip::TryMake(fixture.allocator, fixture.allocator);
-        AnimationCompositionClip clip = composition_test::NewCompositionClip(fixture.allocator);
+        SharedAnimationClip clip = composition_test::NewCompositionClip(fixture.allocator);
         if (!made || !clip.data) {
             return {};
         }

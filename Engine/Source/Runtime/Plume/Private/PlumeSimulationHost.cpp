@@ -11,15 +11,24 @@ namespace rocks {
 
 PlumeSimulationHost::PlumeSimulationHost(const PlumeSimulationHostSettings& settings) noexcept
     : settings_(settings), random_(settings.seed, PlumeHostRandomStream),
-      batches_(detail::PlumeAllocator()), soloBatches_(detail::PlumeAllocator()),
-      frameGroups_(detail::PlumeAllocator()) {
+      deferredCalls_(detail::PlumeAllocator()), batches_(detail::PlumeAllocator()),
+      soloBatches_(detail::PlumeAllocator()), frameGroups_(detail::PlumeAllocator()) {
 }
 
 PlumeSimulationHost::~PlumeSimulationHost() noexcept = default;
 
+PlumePortDeferredCalls& PlumeSimulationHost::DeferredCalls() noexcept {
+    return deferredCalls_;
+}
+
 Result<PlumeSystemBatch*>
 PlumeSimulationHost::AddSystem(const PlumeSystemSimSettings& settings) noexcept {
     using BatchResult = Result<PlumeSystemBatch*>;
+    // 호스트 묶음은 호스트 보관함을 쓴다(다른 곳에 넣는 길을 막는다 — 9.15.5절).
+    if (settings.deferredCalls != nullptr) {
+        return BatchResult::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (auto reserved = batches_.TryReserve(batches_.Size() + 1); !reserved) {
         return BatchResult::Failure(reserved.Error());
     }

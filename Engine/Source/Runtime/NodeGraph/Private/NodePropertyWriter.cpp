@@ -53,6 +53,26 @@ bool PropertyWriterFitsSigned(ValueKind kind, int64 value) noexcept {
     }
 }
 
+// 두 필드의 값을 wire 그대로 옮길 수 있는지다.
+bool PropertyWriterSameType(const FieldSchema& from, const FieldSchema& to) noexcept {
+    const auto same = [](const ValueType& left, const ValueType& right) noexcept {
+        return left.kind == right.kind && left.type == right.type;
+    };
+    return from.value.kind != ValueKind::Opaque && same(from.value, to.value) &&
+           same(from.element, to.element) && same(from.key, to.key) &&
+           from.maxElements <= to.maxElements;
+}
+
+bool PropertyWriterHasName(Span<const StringView> names, StringView name) noexcept {
+    for (const StringView candidate : names) {
+        if (candidate == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 NodePropertyWriter::NodePropertyWriter(Allocator& allocator, const TypeSchema& schema) noexcept
@@ -294,6 +314,44 @@ Result<void> NodePropertyWriter::WriteTextArray(StringView field,
     return Store(index.Value(), static_cast<uint32>(WireType::ValueArray), payload.View());
 }
 
+Result<void> NodePropertyWriter::WriteGuidArray(StringView field,
+                                                Span<const Guid> values) noexcept {
+    auto index = Prepare(field);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+
+    const FieldSchema& target = schema_->fields[index.Value()];
+    if (target.value.kind != ValueKind::Array ||
+        (target.element.kind != ValueKind::Guid && target.element.kind != ValueKind::AssetId)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (values.Size() > target.maxElements) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    ArchiveWriter payload(*allocator_);
+    auto array =
+        ValueArrayWriter::Begin(payload, WireType::Guid, static_cast<uint32>(values.Size()),
+                                ArchiveLimits{}.maxValueBytes, target.maxElements);
+    if (!array) {
+        return Result<void>::Failure(array.Error());
+    }
+
+    for (const Guid& value : values) {
+        if (auto written = payload.WriteGuid(value); !written) {
+            return written;
+        }
+    }
+
+    if (auto ended = array.Value().End(); !ended) {
+        return ended;
+    }
+
+    return Store(index.Value(), static_cast<uint32>(WireType::ValueArray), payload.View());
+}
+
 Result<void> NodePropertyWriter::WriteRecordArray(StringView field, const TypeSchema& element,
                                                   Span<const Array<uint8>> items) noexcept {
     auto index = Prepare(field);
@@ -417,6 +475,39 @@ Result<void> NodePropertyWriter::CopyField(StringView field, NodePropertyReader&
     }
 
     return Store(index.Value(), found.Value()->wireType, found.Value()->payload);
+}
+
+Result<void> NodePropertyWriter::CopyMatchingFields(NodePropertyReader& source,
+                                                    Span<const StringView> except) noexcept {
+    if (source.StoredVersion() != source.Schema().version) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    for (const FieldSchema& from : source.Schema().fields) {
+        const StringView name(from.name.Data(), from.name.Size());
+        const auto index = Prepare(name);
+        // 이 종류에 없거나 이미 쓴 필드다.
+        if (!index || PropertyWriterHasName(except, name) ||
+            !PropertyWriterSameType(from, schema_->fields[index.Value()])) {
+            continue;
+        }
+
+        auto found = source.Find(name);
+        if (!found) {
+            return Result<void>::Failure(found.Error());
+        }
+
+        if (!found.Value()) {
+            continue;
+        }
+
+        if (auto stored = Store(index.Value(), found.Value()->wireType, found.Value()->payload);
+            !stored) {
+            return stored;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<Array<uint8>> NodePropertyWriter::Finish() const noexcept {

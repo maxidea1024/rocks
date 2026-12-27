@@ -73,7 +73,7 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 |---|---|---|
 | 0 | `ComponentMeshAssetSlot` | StaticMeshComponent 메시 |
 | 1 | `ComponentBodyMaterialAssetSlot` | body 물리 재질 override(PhysicsModule 7.1.31절 PH7a2 — `BodyMaterialResolverSubsystem`) |
-| 2 | `ComponentAnimationAssetSlot` | SkeletalMeshComponent 단일 클립(38.10절 CM7e1) |
+| 2 | `ComponentAnimationAssetSlot` | SkeletalMeshComponent 단일 재생의 클립이나 애니메이션 블렌드(38.10절 CM7e1, CM7e4) |
 | 4 | `ComponentBlackboardAssetSlot` | BlackboardComponent 기본 blackboard 에셋(AiRuntime 2.11.2절 AI1b) |
 | 5 | `ComponentBehaviorTreeAssetSlot` | BehaviorTreeComponent 기본 behavior tree 에셋(AiRuntime 6.6절 AI2d2) |
 | 6 | `ComponentPlumeSystemAssetSlot` | EffectComponent Plume 시스템 에셋(Plume 8.22.12절 PU5h3a) |
@@ -83,6 +83,9 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 | 10 | `ComponentStateTreeAssetSlot` | StateTreeComponent가 돌릴 에셋(StateTree 12.7절 SR6c) |
 | 11 | `ComponentSmartObjectAssetSlot` | SmartObjectComponent 정의 에셋(SmartObject 4.9절 SMO3) |
 | 12 | `ComponentEnvQueryAssetSlot` | EqsTestPawn이 돌릴 질의(AiRuntime 16.2절 GD4b) |
+| 13 | `ComponentAnimationGraphAssetSlot` | SkeletalMeshComponent 애니메이션 그래프(AnimationGraph 15.2절) |
+| 14 | `ComponentPostProcessGraphAssetSlot` | SkeletalMeshComponent 후처리 애니메이션 그래프(AnimationGraph 19.9절) |
+| 15 | `ComponentPreviewBaseClipAssetSlot` | SkeletalMeshComponent 가산 블렌드의 미리 보기 바탕 클립. 편집기에서만 쓴다(AnimationBlend 10.7절) |
 | 16 + i (i < 64) | `ComponentMaterialSlotFirst`·`ComponentMaterialSlotCount` | MeshComponent override 머티리얼 슬롯 i(PhysicsModule 7.1.32절 PH7b1b) — 준비 통지 하나에 시스템별 몫이 붙는다(물리: 머티리얼 사슬의 물리 재질 값, 렌더: RS0b3 섹션 머티리얼). override 수가 64를 넘으면 등록을 거부한다(오류 로그) |
 | 80 + i (i < 64) | `ComponentBodyOverrideSlotFirst`·`ComponentBodyOverrideSlotCount` | SkeletalMeshComponent physics asset body override 물리 재질 i(서로 다른 에셋 순 — PhysicsModule 9.9.12절 PH9e13b). 64개를 넘는 에셋은 Warning 뒤 그 override 없이 둔다 |
 | 144 + i (i < 33) | `ComponentAnimationCompositionSlotFirst`·`ComponentAnimationCompositionSlotCount` | SkeletalMeshComponent가 재생하는 애니메이션 컴포지션 i(AnimationComposition 6.9절 — 항목이 가득 차면 쓰지 않는 것부터 놓는다) |
@@ -93,6 +96,8 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 | 308 + i × 8 + j (i < 4, j < 8) | `ComponentSoundModulatorAssetSlotFirst`·`ComponentSoundModulatorAssetSlotCount` | AudioComponent 모듈레이터 에셋(AudioSystem 3.63.15절 AU11g3): 대상 i의 목록 j |
 | 340 + k (k < 32) | `ComponentPlumeUserObjectSlotFirst`·`ComponentPlumeUserObjectSlotCount` | EffectComponent 객체 override의 에셋(Plume 10.17.4절) |
 | 372 + i (i < 64) | `ComponentStateTreeOverrideSlotFirst`·`ComponentStateTreeOverrideSlotCount` | StateTreeComponent가 연결 상태의 에셋을 바꾸는 항목 i(StateTree 12.7절). 64개를 넘는 표는 거부한다 |
+| 436 + i (i < 64) | `ComponentAnimationLayerAssetSlotFirst`·`ComponentAnimationLayerAssetSlotCount` | SkeletalMeshComponent의 애니메이션 그래프에 고른 레이어(AnimationGraph 19.8절) |
+| 500 + i (i < 64) | `ComponentPostProcessLayerAssetSlotFirst`·`ComponentAnimationLayerAssetSlotCount` | SkeletalMeshComponent의 후처리 그래프에 고른 레이어(AnimationGraph 19.9절) |
 
 메시 슬롯 기본 머티리얼(`MeshMaterialSlot::material`)은 hard 참조라 메시와 함께 상주한다(따로 요청하지 않는다 — 메시 통지에서 읽는다). 렌더 RS0b의 메시 컴포넌트(렌더 세션 2026-11-28): 메시 slot 하나 + override 머티리얼 범위. 시작 준비는 모든 slot을 기다리고, 머티리얼 하나가 실패하면 그 섹션은 메시 슬롯 머티리얼로 그린다(Warning).
 

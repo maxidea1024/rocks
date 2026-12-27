@@ -8,6 +8,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringBuilder.h>
 #include <HostConfig/HostSettings.h>
+#include <ShaderCompiler/CurrentShaderHost.h>
 #include <ShaderCompiler/ShaderNugget.h>
 #include <ShaderCompiler/ShaderWorkerLocation.h>
 #include <ShaderCore/ShaderVirtualPath.h>
@@ -110,12 +111,6 @@ struct FormatSlot {
     // 이 호스트가 생산 호스트 규칙에 없어 컴파일하지 않는 형식이다(UnsupportedCapability).
     bool skipped = false;
 };
-
-// 이 프로세스의 셰이더 생산 호스트다(HostConfig 플랫폼 이름 — macOS 개발 호스트는 arm64).
-ShaderHost CurrentShaderHost() noexcept {
-    return HostPlatformName() == StringView("Mac") ? ShaderHost::MacosArm64
-                                                   : ShaderHost::WindowsX64;
-}
 
 Result<void> ReportOne(CookArtifactSink& sink, AssetDiagnosticCode code, ErrorCode error,
                        uint32 setting, AssetId asset = {}, AssetId related = {}) noexcept {

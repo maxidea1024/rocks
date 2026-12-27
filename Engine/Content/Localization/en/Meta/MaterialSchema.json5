@@ -1072,6 +1072,10 @@
       "source": "Parameter Name",
       "context": "rocks::material::StaticSwitchParameterProperties::parameterName DisplayName"
     },
+    "2f6f8ca3-6173-55e3-45a4-d31ca2cfcf41": {
+      "source": "Default Owner",
+      "context": "rocks::material::MaterialParameterInfo::defaultOwner DisplayName"
+    },
     "2f9dc27c-9244-1ac7-747c-8d2b09301f51": {
       "source": "Surface Eye Properties",
       "context": "rocks::material::SurfaceEyeProperties DisplayName"
@@ -3452,10 +3456,6 @@
       "source": "Not Equal",
       "context": "rocks::material::StencilCompare::NotEqual DisplayName"
     },
-    "8bde8edb-37ad-2dc8-2a36-8b7aac86deae": {
-      "source": "Post Process Overrides",
-      "context": "Category Post Process Overrides"
-    },
     "8bec5cc6-6103-387e-16d4-13bf83c2cc6b": {
       "source": "Texture Sample Parameter Volume Properties",
       "context": "rocks::material::TextureSampleParameterVolumeProperties DisplayName"
@@ -4835,6 +4835,10 @@
     "c1acb5ff-c275-fdce-4f70-3ffe5fa40090": {
       "source": "Virtual Mask",
       "context": "rocks::material::SamplerType::VirtualMasks DisplayName"
+    },
+    "c1ae3db2-c530-ff7a-0b85-deace6873ffd": {
+      "source": "Refraction Depth Bias",
+      "context": "rocks::material::MaterialTraitOverrides::refractionDepthBias DisplayName"
     },
     "c1c77560-ed7a-40e8-de9b-a4263e2aecbb": {
       "source": "Removed Vertex Inputs",

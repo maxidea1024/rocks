@@ -36,6 +36,13 @@ ROCKS_ANIMATIONRUNTIME_API Result<void>
 BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleton, PoseSkeleton& out,
                   PoseSkeletonReport& report, SkeletonDiagnostic* failure = nullptr) noexcept;
 
+// 메시 없이 skeleton만으로 연결을 만든다(3.3절, UE FBoneContainer를 USkeleton으로 초기화한 것).
+// 스켈레톤의 본이 메시의 본을 대신하므로 본 번호가 스켈레톤 본 번호와 같고 메시 소켓은 없다. 메시를
+// 고르지 않은 편집기 계산이 쓴다. 차례, 전제, 오류는 위와 같다.
+ROCKS_ANIMATIONRUNTIME_API Result<void>
+BuildPoseSkeleton(const Skeleton& skeleton, PoseSkeleton& out, PoseSkeletonReport& report,
+                  SkeletonDiagnostic* failure = nullptr) noexcept;
+
 // 스킨 메시 하나와 그 스켈레톤의 연결이다(Docs/Design/AnimationRuntime 3.3절, UE 최종
 // FReferenceSkeleton + FSkeletonToMeshLinkup). 본 표는 메시 본(번호 그대로)에 가상 본을 이은
 // 것이고, pose 배열의 번호가 이 본 번호다. 부모 번호는 늘 자식보다 작다.
@@ -128,8 +135,8 @@ public:
     // 이름의 소켓 표 번호다(없으면 −1). O(소켓 수).
     int32 FindSocket(Name name) const noexcept;
 
-    // 이름의 본별 블렌드 프로필이다. 없으면(빈 이름 포함) null이다. 수명은 이 객체와 같다. O(프로필
-    // 수).
+    // 이름의 본별 블렌드 프로필이다. 없거나(빈 이름 포함) BlendMask 방식이면 null이다. 수명은 이
+    // 객체와 같다. O(프로필 수).
     const PoseBlendProfile* FindBlendProfile(Name name) const noexcept;
 
     // 가상 본 목록(본 번호 오름차순 — RawBoneCount()부터 끝까지)이다.
@@ -141,6 +148,14 @@ private:
     friend ROCKS_ANIMATIONRUNTIME_API Result<void>
     BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleton, PoseSkeleton& out,
                       PoseSkeletonReport& report, SkeletonDiagnostic* failure) noexcept;
+    friend ROCKS_ANIMATIONRUNTIME_API Result<void>
+    BuildPoseSkeleton(const Skeleton& skeleton, PoseSkeleton& out, PoseSkeletonReport& report,
+                      SkeletonDiagnostic* failure) noexcept;
+
+    // 메시의 본과 소켓을 받아 만든다. 위 두 함수가 부른다.
+    static Result<void> Build(const BoneHierarchy& meshBones, Span<const BoneSocket> meshSockets,
+                              const Skeleton& skeleton, PoseSkeleton& out,
+                              PoseSkeletonReport& report, SkeletonDiagnostic* failure) noexcept;
 
     Array<Name> names_;
     Array<int32> parents_;

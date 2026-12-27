@@ -36,8 +36,8 @@ struct GraphFoldReport {
 // 정규 순서로 모아 안쪽 핀마다 경계 핀 하나(키 In<n>·Out<n>)를 만든다. 새 id(하위 그래프·
 // Graph.Collapsed·경계 노드 둘)는 ids에서 받는다. layout은 배치 위치 계산용이다(nullptr이면 원점).
 // 오류: 그래프·노드 없음 NotFound, nodes가 비었거나 같은 id 두 번·경계 노드 포함 InvalidArgument,
-// 핀을 셀 수 없는 노드(자리 노드·migration 전)·고아 핀·구조(Structural) 핀에 건너는 간선이 닿음
-// Unsupported, 할당·발급 오류.
+// 핀을 셀 수 없는 노드(자리 노드·migration 전)·고아 핀·구조(Structural) 핀에 건너는 간선이 닿거나
+// 도메인 schema가 graph에 접힌 노드를 두지 못하게 하면(CanPlaceNode) Unsupported, 할당·발급 오류.
 ROCKS_NODEGRAPH_API Result<void>
 BuildCollapseCommands(const GraphReadView& view, const GraphDocumentLayout* layout, Guid graph,
                       Span<const Guid> nodes, GraphIdSource& ids, GraphCommandList& out) noexcept;

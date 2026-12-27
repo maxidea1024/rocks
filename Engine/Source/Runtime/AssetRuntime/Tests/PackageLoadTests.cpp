@@ -475,6 +475,9 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::LocalizedVariantTypeNotSupported));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::AnimationCompositionNotPlayable));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAnimationComposition));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::AnimationBlendNotPlayable));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAnimationBlend));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::AnimationGraphReferencesOutOfSync));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapUvPackFailed));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapSettingAdjusted));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidStreamingSettings));

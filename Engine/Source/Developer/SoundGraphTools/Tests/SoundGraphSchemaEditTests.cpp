@@ -9,6 +9,7 @@
 #include <NodeGraph/GraphIdSource.h>
 #include <NodeGraph/GraphMenu.h>
 #include <NodeGraph/GraphMutator.h>
+#include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphPinValue.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraphTools/GraphActions.h>
@@ -200,11 +201,12 @@ Guid AddNew(SoundDocument& document, StringView type) noexcept {
 
 bool TitleIs(SoundDocument& document, const nodegraph::GraphNode& node,
              StringView expected) noexcept {
-    String title(document.env.allocator);
+    nodegraph::GraphNodeTitle title(document.env.allocator);
+    const nodegraph::GraphReadView view(document.document, document.env.registry);
     return document.env.catalog.Schema()
-               .DescribeNodeTitle(node, document.env.allocator, title)
+               .DescribeNodeTitle(view, node, document.env.allocator, title)
                .IsOk() &&
-           title.View() == expected;
+           title.name.View() == expected && title.details.IsEmpty();
 }
 
 bool TitleIs(SoundDocument& document, Guid node, StringView expected) noexcept {
@@ -291,8 +293,9 @@ TEST(SoundGraphSchemaEdit_MenuMakesEveryNodeType) {
             continue;
         }
 
-        String title(env.allocator);
-        REQUIRE(env.catalog.Schema().DescribeNodeTitle(node, env.allocator, title));
+        nodegraph::GraphNodeTitle described(env.allocator);
+        REQUIRE(env.catalog.Schema().DescribeNodeTitle(view, node, env.allocator, described));
+        String& title = described.name;
         if (type->role == SoundDocumentRole::Input ||
             type->role == SoundDocumentRole::ValueOutput) {
             CHECK(!title.IsEmpty());

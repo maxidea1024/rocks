@@ -38,6 +38,7 @@ Transform3f ExtractRootMotion(const ClipBinding& binding, const ClipPlayback& pl
 - UE와 다른 점(UE는 아래 경우 끝나지 않는다 — ensure만): L = 0이고 `looping`이면 실제 이동이 0이라 남은 이동이 줄지 않는다. Rocks는 L ≤ 0이면 항등이다(키 하나 클립 — 움직임이 없다). 시작 위치가 이동 방향의 반대쪽 범위 밖이면(예: 앞으로 재생인데 음수 위치) 첫 조각이 남은 이동을 늘린다. Rocks는 시작 위치를 먼저 [0, L]로 자른다(길이가 다른 클립으로 바꾼 직후 위치가 L을 넘을 수 있다). delta가 유한하지 않거나 L에 비해 너무 커서 남은 이동이 줄지 않으면 끝나지 않는다. Rocks는 유한하지 않은 delta를 계약 위반(`ROCKS_ASSERT`, 항등)으로, 조각 수를 상한 `RootMotionMaxLoopPieces` = 1024로 막는다(넘으면 `ROCKS_ASSERT`, 거기서 멈춤).
 - 시간 정밀도: UE는 위치를 float로 다룬다. Rocks는 double이다(표본 시간 선택은 `SampleClipPlayback` 규칙 그대로).
 - 반복 넘김 수는 |delta| / L에 비례한다(호출자가 넘기는 delta는 프레임 시간이다).
+- `ClipTravel`을 받는 형태도 있다(Rocks 추가 — 8.1절의 "지나간 구간을 받는 형태"). 온전한 바퀴의 이동은 한 번만 뽑아 바퀴 수만큼 누적한다. `context.seconds`는 보지 않는다.
 
 ## 6.3 누적 `RootMotionAccumulator`
 

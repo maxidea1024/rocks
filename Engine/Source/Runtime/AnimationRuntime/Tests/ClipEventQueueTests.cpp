@@ -6,7 +6,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-// AR5b 시험이다(Docs/Design/AnimationRuntime 8.5절): 인스턴스 거르기.
+// AR5b 시험이다(Docs/Design/AnimationRuntime 8.6절): 인스턴스 거르기.
 namespace rocks::test {
 namespace clip_event_queue_tests_file {
 
@@ -194,6 +194,33 @@ TEST(ClipEventQueue_UniqueStates) {
     failing.FailOnAttempt(1);
     CHECK(!QueueClipEvents(fixture.events.View(), &fixture, fixture.hits.View(),
                            ClipEventFilterContext{}, fixture.random, failingQueue));
+}
+
+// 비활성 재생에서만 나온 이벤트를 적는다. 구간 이벤트는 어느 순서로 와도 활성이 이긴다.
+TEST(ClipEventQueue_Inactive) {
+    QueueFixture fixture;
+    ClipEvent state;
+    state.duration = 1.0f;
+    REQUIRE(fixture.Add(ClipEvent{}) == 0 && fixture.Add(state) == 1);
+    REQUIRE(fixture.Hit(0) && fixture.Hit(1));
+    ClipEventFilterContext inactive;
+    inactive.inactive = true;
+    const ClipEventFilterContext active;
+    const auto queueAgain = [&fixture](const ClipEventFilterContext& context) noexcept {
+        return QueueClipEvents(fixture.events.View(), &fixture, fixture.hits.View(), context,
+                               fixture.random, fixture.queue)
+            .IsOk();
+    };
+    REQUIRE(fixture.Queue(inactive) == 2);
+    CHECK(fixture.queue[0].fromInactive && fixture.queue[1].fromInactive);
+    REQUIRE(queueAgain(inactive) && fixture.queue.Size() == 3);
+    CHECK(fixture.queue[1].fromInactive);
+    REQUIRE(queueAgain(active) && fixture.queue.Size() == 4);
+    CHECK(fixture.queue[0].fromInactive && !fixture.queue[1].fromInactive &&
+          !fixture.queue[3].fromInactive);
+
+    REQUIRE(fixture.Queue(active) == 2 && queueAgain(inactive));
+    CHECK(!fixture.queue[1].fromInactive && fixture.queue[2].fromInactive);
 }
 
 } // namespace clip_event_queue_tests_file

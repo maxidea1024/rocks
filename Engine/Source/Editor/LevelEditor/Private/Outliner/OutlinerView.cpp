@@ -71,10 +71,12 @@ ui::StackSlot OutlinerPaddedSlot() noexcept {
 } // namespace
 
 OutlinerView::OutlinerView(Allocator& allocator, EditorLevelSession& session,
-                           SharedPtr<ui::TextShaper> shaper, EditorAssetSession* assets) noexcept
-    : Element(allocator), allocator_(allocator), session_(session), assets_(assets),
-      shaper_(Move(shaper)), model_(allocator), emptyButtons_(allocator), classIcons_(allocator),
-      syncedActors_(allocator), ownSelection_(allocator), expandedBeforeFilter_(allocator) {
+                           EditorWorldSource& worldSource, SharedPtr<ui::TextShaper> shaper,
+                           EditorAssetSession* assets) noexcept
+    : Element(allocator), allocator_(allocator), session_(session), worldSource_(worldSource),
+      assets_(assets), shaper_(Move(shaper)), model_(allocator), emptyButtons_(allocator),
+      classIcons_(allocator), syncedActors_(allocator), ownSelection_(allocator),
+      expandedBeforeFilter_(allocator) {
 }
 
 OutlinerView::~OutlinerView() noexcept {
@@ -91,16 +93,9 @@ OutlinerView::~OutlinerView() noexcept {
 
     preferences_.Detach();
 
-    if (document_ != nullptr) {
-        if (watchingSelection_) {
-            document_->Selection().RemoveListener(*this);
-        }
-
-        document_->RemoveListener(*this);
-    }
-
+    StopWatchingDocument();
     if (listening_) {
-        session_.RemoveListener(*this);
+        worldSource_.RemoveListener(*this);
     }
 }
 
@@ -166,7 +161,7 @@ Result<void> OutlinerView::Initialize() noexcept {
     }
 
     if (built) {
-        built = session_.AddListener(*this);
+        built = worldSource_.AddListener(*this);
     }
 
     if (!built) {
@@ -365,10 +360,16 @@ ui::MenuAnchor* OutlinerView::ContextMenu() const noexcept {
     return contextMenu_.Get();
 }
 
-void OutlinerView::OnLevelChanged(EditorLevelSession&) noexcept {
-    // 칠하던 기록은 앞 문서와 함께 사라졌다.
+void OutlinerView::OnWorldReleasing(EditorWorldSource&) noexcept {
+    // 칠하던 기록은 World를 놓는 쪽이 취소한다.
     paint_.Reset();
     visibilitySortPending_ = false;
+    // 앞 World에 대한 물음이다.
+    CloseEditConfirm();
+    StopWatchingDocument();
+}
+
+void OutlinerView::OnWorldChanged(EditorWorldSource&) noexcept {
     pendingFolder_.Reset();
     pendingRename_.Reset();
     pendingExpand_.Reset();
@@ -413,11 +414,23 @@ void OutlinerView::OnSelectionChanged(const SelectionSet&, const SelectionEvent&
     }
 }
 
-void OutlinerView::WatchDocument() noexcept {
-    // 레벨이 바뀌면 앞 문서는 이미 부서졌다(세션이 닫은 뒤 알린다) — 풀지 않고 잊는다.
+void OutlinerView::StopWatchingDocument() noexcept {
+    if (document_ == nullptr) {
+        return;
+    }
+
+    if (watchingSelection_) {
+        document_->Selection().RemoveListener(*this);
+        watchingSelection_ = false;
+    }
+
+    document_->RemoveListener(*this);
     document_ = nullptr;
-    watchingSelection_ = false;
-    WorldDocument* document = session_.Document();
+}
+
+void OutlinerView::WatchDocument() noexcept {
+    StopWatchingDocument();
+    WorldDocument* document = worldSource_.Document();
     if (document == nullptr) {
         return;
     }
@@ -531,12 +544,13 @@ void OutlinerView::Rebuild() noexcept {
         return;
     }
 
-    World* world = session_.GetWorld();
-    const bool open = world != nullptr && session_.IsOpen();
+    World* world = worldSource_.GetWorld();
+    const bool open = world != nullptr && worldSource_.IsOpen();
     if (open) {
         String levelName(allocator_);
         LevelName(levelName);
-        if (auto rebuilt = model_.Rebuild(*world, session_.Level(), levelName.View()); !rebuilt) {
+        if (auto rebuilt = model_.Rebuild(*world, worldSource_.Level(), levelName.View());
+            !rebuilt) {
             Log::Warning(LogLevelEditor, "The Outliner could not list the level actors ({Error})",
                          ErrorCodeName(rebuilt.Error()));
         }
@@ -688,7 +702,7 @@ bool OutlinerView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
         Log::Error(LogLevelEditor, "Shell self-test check failed: {Check}", check);
         passed = false;
     };
-    const bool open = session_.IsOpen();
+    const bool open = worldSource_.IsOpen();
     if (open != (stack_->GetVisibility() == ui::Visibility::Visible) ||
         open == (emptyArea_->GetVisibility() != ui::Visibility::Collapsed)) {
         fail("the Outliner shows its tree only while a level is open");

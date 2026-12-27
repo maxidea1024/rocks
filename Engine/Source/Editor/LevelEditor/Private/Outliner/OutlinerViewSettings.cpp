@@ -92,7 +92,7 @@ Result<SharedPtr<ui::Element>> OutlinerView::MakeSettingsMenu() noexcept {
     }
 
     OutlinerView* self = this;
-    const auto hasLevel = [self]() noexcept { return self->session_.IsOpen(); };
+    const auto hasLevel = [self]() noexcept { return self->worldSource_.IsOpen(); };
     ui::MenuBuilder menu(context.Value(), settings_.Get());
     menu.AddEntry(Text(ExpandAllText),
                   {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
@@ -168,7 +168,7 @@ void OutlinerView::OnCurrentFolderChanged(const EditDocument&) noexcept {
 }
 
 void OutlinerView::SetCurrentFolder(const Guid& folder) noexcept {
-    const WorldDocument* document = session_.Document();
+    const WorldDocument* document = worldSource_.Document();
     if (document == nullptr) {
         return;
     }
@@ -178,7 +178,7 @@ void OutlinerView::SetCurrentFolder(const Guid& folder) noexcept {
 }
 
 void OutlinerView::FillCurrentFolder(ui::MenuBuilder& menu) noexcept {
-    if (!session_.IsOpen()) {
+    if (!worldSource_.IsOpen()) {
         return;
     }
 
