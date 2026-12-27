@@ -650,7 +650,8 @@ void StaticMeshViewTool::UpdateOverlay(const MeshDrawInfo& info,
         .sectionsHidden =
             args_.preview->IsolatedSection().HasValue() || args_.preview->IsolatedSlot().HasValue(),
         .skippedLayers = skipped,
-        .uvChannel = views_.UvChannel()});
+        .uvChannel = views_.UvChannel(),
+        .polyte = info.polyte});
     UpdateSocketNames(projection);
 }
 

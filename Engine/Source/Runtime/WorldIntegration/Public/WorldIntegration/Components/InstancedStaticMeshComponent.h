@@ -243,13 +243,14 @@ public:
     // (InvalidArgument).
     Result<void> RemoveInstanceIndexListener(InstanceIndexListenerHandle handle) noexcept;
 
-    // 인스턴스마다 bounds를 합친다(UE CalcBounds·CalcBoundsImpl — :3057·:3133). 메시 로드 정보가
-    // 없거나 인스턴스가 없으면 그 위치의 점이다.
-    ComponentBounds CalcBounds(const Transform& world) const noexcept override;
-
 protected:
+    // 인스턴스마다 bounds를 합친다(UE CalcBounds·CalcBoundsImpl — :3057·:3133). 인스턴스가 없으면
+    // 그 위치의 점이다.
+    ComponentBounds CalcMeshBounds(const Transform& world,
+                                   const ComponentBounds& mesh) const noexcept override;
+
     // 지역 bounds 하나로 옮기지 않는다(인스턴스마다 합친다 — CalcBounds).
-    bool TryLocalBounds(ComponentBounds&) const noexcept override {
+    bool TryLocalMeshBounds(const ComponentBounds&, ComponentBounds&) const noexcept override {
         return false;
     }
 

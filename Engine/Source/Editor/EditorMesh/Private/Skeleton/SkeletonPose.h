@@ -36,8 +36,9 @@ struct SkeletonJoint {
     bool evaluated = false;
 };
 
-// 미리보기 메시의 지금 자세다(Docs/Design/MeshEditor 17.5절 2). 관절은 그리는 메시의 본 번호
-// 차례이고 가상 본이 끝이다. 자리는 메시 공간(cm)이다. 메시를 붙들지 않는다. 소유 스레드 전용이다.
+// 미리보기 메시의 지금 자세다(Docs/Design/MeshEditor 17.5절 2, 17.13절 2). 관절은 그리는 메시의 본
+// 번호 차례이고 가상 본이 끝이다. 자리는 메시 공간(cm)이다. 메시를 붙들지 않는다. 소유 스레드
+// 전용이다.
 //
 // 사용 예:
 //   SkeletonPose pose(allocator);
@@ -47,7 +48,8 @@ struct SkeletonJoint {
 class SkeletonPose final {
 public:
     explicit SkeletonPose(Allocator& allocator) noexcept
-        : joints_(allocator), transforms_(allocator), byName_(allocator) {
+        : joints_(allocator), transforms_(allocator), bases_(allocator), references_(allocator),
+          byName_(allocator) {
     }
 
     SkeletonPose(const SkeletonPose&) = delete;
@@ -71,20 +73,40 @@ public:
         return transforms_.View();
     }
 
+    // 관절에 자세를 더하지 않았을 때의 자리다. 부모에 더한 것은 들어 있다. 더한 것이 없는 관절은
+    // Transforms와 같다. 관절과 같은 수다.
+    Span<const Transform> Bases() const noexcept {
+        return bases_.View();
+    }
+
+    // 메시의 기준 자세다. 부모 관절에서 본 값이다. 관절과 같은 수다.
+    Span<const Transform> References() const noexcept {
+        return references_.View();
+    }
+
     // 본이나 가상 본의 관절 번호다. 소켓이거나 이 메시에 없으면 NoSkeletonJoint다.
     uint32 Find(const SkeletonItemRef& ref) const noexcept;
 
-    // 관절을 바꾼다. 자세는 SetTransforms 전까지 항등이다. 오류: 부모 번호가 자기보다 작지 않음
+    // 관절을 바꾼다. 자세와 기준 자세는 정할 때까지 항등이다. 오류: 부모 번호가 자기보다 작지 않음
     // InvalidArgument, 할당 실패. 실패하면 비운다.
     Result<void> SetJoints(const SkeletonPoseKey& key, Array<SkeletonJoint>&& joints) noexcept;
-    // 관절마다의 메시 공간 변환이다. 오류: 수가 다름 InvalidArgument(그대로다).
+    // 관절마다의 기준 자세다. 오류: 수가 다름 InvalidArgument(그대로다).
+    Result<void> SetReferences(Span<const Transform3f> references) noexcept;
+    // 관절마다의 메시 공간 변환이다. Bases도 같은 값이 된다. 오류: 수가 다름
+    // InvalidArgument(그대로다).
     Result<void> SetTransforms(Span<const Transform3f> transforms) noexcept;
+    // 자세를 더한 관절 joint의 Bases 값이다. SetTransforms 뒤에 부른다.
+    void SetBase(uint32 joint, const Transform& base) noexcept {
+        bases_[joint] = base;
+    }
     void Clear() noexcept;
 
 private:
     Optional<SkeletonPoseKey> key_{};
     Array<SkeletonJoint> joints_;
     Array<Transform> transforms_;
+    Array<Transform> bases_;
+    Array<Transform> references_;
     HashMap<Name, uint32> byName_;
 };
 

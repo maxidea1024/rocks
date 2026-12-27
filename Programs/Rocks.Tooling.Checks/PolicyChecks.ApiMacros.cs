@@ -96,6 +96,21 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/PlatformWindow/Private/Common/AccessibilityTextView.h",
         // 시험이 콘솔 영역과 디버그 표시 CVar를 직접 등록한다(Navigation 9.5절 — EngineModular 링크).
         "Engine/Source/Runtime/Navigation/Private/NavDebugConfig.h",
+        // 시험이 요소 색인, 질의 비용, 비동기 질의 문맥을 직접 돌린다(Navigation 3.6·4.10·6.5절 — EngineModular 링크).
+        "Engine/Source/Runtime/Navigation/Private/NavElementIndex.h",
+        "Engine/Source/Runtime/Navigation/Private/NavFilterCosts.h",
+        "Engine/Source/Runtime/Navigation/Private/NavMeshAsyncQuery.h",
+        // 시험이 설정과 CVar를 직접 등록한다(EngineRuntime 45.2절, TouchInput 5.3절 — EngineModular 링크).
+        "Engine/Source/Runtime/World/Private/Debug/DebugTextSettings.h",
+        "Engine/Source/Runtime/UiWorld/Private/PlayerTouchControlsCVars.h",
+        // 시험이 쿠킹된 컴포넌트 데이터를 레벨 로드 없이 적용한다(LevelPackage 7.6절 — EngineModular 링크).
+        "Engine/Source/Runtime/LevelAssets/Private/LevelLoaderComponentData.h",
+        // 시험이 에셋 bounds 읽기를 레벨 저장 없이 직접 돌린다(WorldStreaming 2.5.1절 — EngineModular 링크).
+        "Engine/Source/Developer/LevelAssetsEditor/Private/LevelStreamingAssetBounds.h",
+        // 시험이 레벨 메시 묶기의 기록과 묶는 규칙, 명령 인수를 직접 돌린다(Prefab 35장 — EngineModular 링크).
+        "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchGroups.h",
+        "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchRecord.h",
+        "Engine/Source/Developer/LevelMeshBatchingCommandlets/Private/LevelMeshBatchArguments.h",
         // 시험이 게임플레이 디버거의 navmesh 항목을 모듈 로드 없이 만든다(GameplayDebugger 4.7절).
         "Engine/Source/Runtime/Navigation/Private/Debugger/NavigationDebuggerCategories.h",
         // 시험이 새 정의의 기본 정책 설정을 직접 등록한다(Smart Object SMO2 — EngineModular 링크).
@@ -160,6 +175,9 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/IgnisRunner/Private/BakeDenoiser.h",
         "Engine/Source/Developer/IgnisRunner/Private/BakeFinisher.h",
         "Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h",
+        // 시험이 천 매핑의 삼각형 격자와 Polyte 짓기를 직접 돌린다(EngineModular 링크).
+        "Engine/Source/Developer/MeshTools/Private/Clothing/ClothTriangleGrid.h",
+        "Engine/Source/Developer/MeshTools/Private/StaticMeshPolyteBuild.h",
         // 시험이 라이트맵 UV 배치를 빌더 없이 직접 돌린다(Ignis IG2a — 14.7.5절).
         "Engine/Source/Developer/MeshTools/Private/LightmapUvLayout.h",
         // 시험이 Plume 컴파일러 내부 단계(보간 생성 link·즉시 상수 읽기·수 출력 타입·시스템 결합·컴파일 키 byte)를 직접 부른다
@@ -192,6 +210,12 @@ public static partial class PolicyChecks
         // 시험이 객체 배열 필드 읽기와 접근성 형식 옮기기를 직접 부른다(UiToolkit 53.7.4·53.14.5절).
         "Engine/Source/Runtime/UiWidget/Private/Core/ObjectArrayField.h",
         "Engine/Source/Runtime/UiWindowHost/Private/Services/AccessibilityConversion.h",
+        // 시험이 천 솔버의 단계와 볼록 껍질 셈을 하나씩 직접 부른다(Cloth — EngineModular 링크).
+        "Engine/Source/Runtime/Cloth/Private/ClothCollisionCcd.h",
+        "Engine/Source/Runtime/Cloth/Private/ClothConvexBuilder.h",
+        "Engine/Source/Runtime/Cloth/Private/ClothConvexHull.h",
+        "Engine/Source/Runtime/Cloth/Private/ClothExactOrient.h",
+        "Engine/Source/Runtime/Cloth/Private/ClothSolverInternal.h",
         // 시험이 월드 위젯 면의 정점을 직접 본다(UiToolkit 53.11.7절 UH6e3).
         "Engine/Source/Runtime/UiWorld/Private/WidgetSurfaceShape.h",
         // 시험이 부채꼴 소스의 선과 상태별 셀 계수를 직접 본다(WorldStreaming 4.13절).

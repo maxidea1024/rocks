@@ -58,6 +58,23 @@ TEST(SkeletalMeshViewTool_DrawsSelected) {
     CHECK(bench.Draw() && bench.Lines() == 0u && bench.Tool().Overlay()->Names().IsEmpty());
 }
 
+// 고른 본에는 gizmo의 선이 더해진다. gizmo 위의 클릭은 끌기가 가져가고 고르기로 가지 않는다.
+TEST(SkeletalMeshViewTool_BoneGizmo) {
+    ViewBench bench(nullptr, nullptr, true, nullptr, true);
+    REQUIRE(bench.ready);
+    CHECK(bench.Draw() && bench.Lines() == 0u);
+    REQUIRE(bench.Selection().SelectOne(bench.Bone("spine")) && bench.Draw());
+    CHECK(bench.Lines() > bench.LinesOf(SkeletonJointElement(SpineJoint)));
+
+    editor::EditorViewportPointer pointer;
+    pointer.dpiScale = bench.Viewport().View().DpiScale();
+    pointer.pixel = bench.PixelOf(Vec3d(100.0, 0.0, 0.0));
+    CHECK(bench.Tool().OnPress(pointer));
+    bench.Tool().OnRelease(pointer);
+    const SkeletonItemRef spine[] = {bench.Bone("spine")};
+    CHECK(bench.Picked(spine));
+}
+
 // 고른 것이나 모델, 보기 값이 바뀌면 다시 그리기를 청한다.
 TEST(SkeletalMeshViewTool_RequestsRedraw) {
     ViewBench bench;

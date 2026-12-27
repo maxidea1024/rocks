@@ -139,7 +139,7 @@ struct PreviewToolBarMenus {
 // 창의 명령 목록과 viewport 툴바까지 있는 시험대다.
 struct CommandBench : PreviewToolBarMenus, ViewBench {
     explicit CommandBench(PaintRig* rig = nullptr) noexcept
-        : ViewBench(rig, nullptr, true, &menus), shortcuts(assets.scene.allocator) {
+        : ViewBench(rig, nullptr, true, &menus, true), shortcuts(assets.scene.allocator) {
         const bool opened = PreviewToolBarMenus::ready && ViewBench::ready;
         ready = false;
         if (!opened) {

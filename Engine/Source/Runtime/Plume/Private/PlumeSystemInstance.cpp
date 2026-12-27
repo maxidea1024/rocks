@@ -181,9 +181,13 @@ const PlumeParameterStore& PlumeSystemInstance::Users() const noexcept {
     return users_;
 }
 
-Result<void>
-PlumeSystemInstance::SetUserPorts(Span<const PlumePortRuntime* const> userPorts) noexcept {
-    return batch_->SetInstanceUserPorts(*this, userPorts);
+Result<void> PlumeSystemInstance::SetUserPorts(Span<const PlumePortRuntime* const> userPorts,
+                                               PlumeUserPortChange change) noexcept {
+    return batch_->SetInstanceUserPorts(*this, userPorts, change);
+}
+
+Result<PlumeUserPortView> PlumeSystemInstance::UserPortData(uint32 userIndex) const noexcept {
+    return batch_->InstanceUserPortData(*this, userIndex);
 }
 
 PlumePortTickGroups PlumeSystemInstance::PortTickGroups() const noexcept {
