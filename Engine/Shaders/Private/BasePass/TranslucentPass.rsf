@@ -52,6 +52,11 @@
 #ifndef MATERIAL_CLOUD_FOGGING
 #define MATERIAL_CLOUD_FOGGING 0
 #endif
+// 불투명 머티리얼은 이 정의를 내지 않지만, 대신 그리는 엔진 기본 머티리얼은 이 pass로도 컴파일한다. closure를 냈으면 같은
+// 합성으로 쓴다(불투명이라 어느 블렌드에서도 결과가 같다).
+#if defined(MATERIAL_LAYERED_CLOSURES) && !defined(MATERIAL_COMPOSES_TRANSMITTANCE)
+#define MATERIAL_COMPOSES_TRANSMITTANCE 1
+#endif
 #ifndef MATERIAL_COMPOSES_TRANSMITTANCE
 #define MATERIAL_COMPOSES_TRANSMITTANCE 0
 #endif
