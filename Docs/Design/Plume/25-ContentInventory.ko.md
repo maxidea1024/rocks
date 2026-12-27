@@ -130,7 +130,7 @@
 | `Modules/Decal` | 1 | Decal_Attributes |
 | `Modules/Emitter` | 9 | EmitterBounds, EmitterLifeCycle, EmitterState, SpawnBurst_Instantaneous, SpawnByTrigger, SpawnParticlesFromSimCache, SpawnPerFrame, SpawnPerUnit, SpawnRate |
 | `Modules/Events` | 6 | GenerateCollisionEvent, GenerateDeathEvent, GenerateLocationEvent, ReceiveCollisionEvent, ReceiveDeathEvent, ReceiveLocationEvent |
-| `Modules/ExportParticleData` | 1 | ExportParticleDataToBlueprint |
+| `Modules/ExportParticleData` | 1 | ExportParticleDataToBlueprint(Rocks 자산 — 9.15.7절) |
 | `Modules/Landscape` | 1 | SampleLandscape |
 | `Modules/Light` | 1 | Light_Attributes |
 | `Modules/Masks` | 1 | ConeMask |

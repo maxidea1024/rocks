@@ -16,6 +16,9 @@ namespace {
 // 이보다 작은 창은 보이는 창으로 치지 않는다(화소). 배경 프로그램은 1화소 창을 띄워 두기도 한다.
 constexpr LONG SmallestSeenSize = 8;
 
+// 탐색기가 앞 창을 바꾸는 동안 앞에 두는 창의 종류다. 크기가 0이고 곧 다음 창에 자리를 넘긴다.
+constexpr wchar_t TransitionClass[] = L"ForegroundStaging";
+
 bool IsWindowSeen(HWND window) noexcept {
     if (!IsWindowVisible(window) || IsIconic(window)) {
         return false;
@@ -66,6 +69,12 @@ Win64FrontWindow Win64FrontWindow::Current() noexcept {
     }
 
     return front;
+}
+
+bool Win64FrontWindow::IsTransition() const noexcept {
+    wchar_t kind[64] = {};
+    return window != nullptr && GetClassNameW(window, kind, 64) > 0 &&
+           lstrcmpW(kind, TransitionClass) == 0;
 }
 
 bool Win64FrontWindow::IsSeen() const noexcept {

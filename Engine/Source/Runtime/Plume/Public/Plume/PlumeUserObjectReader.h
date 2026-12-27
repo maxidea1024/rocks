@@ -10,7 +10,9 @@
 #include <Object/ObjectHandle.h>
 #include <Plume/PlumeSimUserParameter.h>
 #include <Plume/PlumeTypeId.h>
+#include <Plume/PlumeObjectSpace.h>
 #include <Plume/PlumeUserObjectBinding.h>
+#include <Plume/PlumeUserObjectValue.h>
 
 namespace rocks {
 
@@ -44,15 +46,27 @@ public:
     Result<void> Build(Span<const PlumeUserObjectBinding> bindings,
                        Span<const PlumeSimUserParameter> users, StringView label) noexcept;
 
+    // 위와 같은 규칙으로 인스턴스 User 저장소의 선언(이름·타입)을 본다(Docs/Design/Plume/
+    // 09-DataPorts/09.15-Pu8f4ExportPort.ko.md 9.15.4절 — 묶음 생성 뒤의 포트가 쓴다).
+    // 오류: OutOfMemory. 오류면 원소가 0개인 상태로 돌아간다.
+    Result<void> Build(Span<const PlumeUserObjectBinding> bindings,
+                       const PlumeParameterStore& users, StringView label) noexcept;
+
     // 원소마다 users 저장소 번호를 indices에 둔다(이름·타입이 같은 것, 없으면 −1). 인스턴스 User
     // 저장소의 LayoutVersion()이 바뀌면 다시 부른다. indices 크기가 Count()와 다르면 Fatal(호출자
     // 계약).
     void ResolveUsers(const PlumeParameterStore& users, Span<int32> indices) const noexcept;
 
-    // 원소 element의 객체 handle이다. users가 null이거나 번호 −1·범위 밖·타입이 다르면 빈
-    // handle이다. indices 크기가 Count()와 다르거나 element가 범위 밖이면 Fatal(호출자 계약).
+    // 원소 element의 객체 handle이다. users가 null이거나 번호 −1·범위 밖·타입이 다르거나 값의
+    // 공간이 binding 공간과 다르면 빈 handle이다. indices 크기가 Count()와 다르거나 element가 범위
+    // 밖이면 Fatal(호출자 계약).
     ObjectHandle Read(const PlumeParameterStore* users, Span<const int32> indices,
                       usize element) const noexcept;
+
+    // Read와 같고, 공간이 어긋난 값을 wrongSpace·stored로 알린다(읽는 쪽이 경고한다 — Docs/Design/
+    // Plume/09-DataPorts/09.15-Pu8f4ExportPort.ko.md 9.15.4절, PUD314).
+    PlumeUserObjectValue ReadValue(const PlumeParameterStore* users, Span<const int32> indices,
+                                   usize element) const noexcept;
 
     // 원소가 찾은 User 이름이다(찾지 못했거나 비었으면 빈 view — 경고 문구에 쓴다). 다음 Build나
     // 이동 전까지만 유효하다. element가 범위 밖이면 Fatal.
@@ -63,8 +77,14 @@ public:
     }
 
 private:
+    // 선언 찾기가 다른 두 Build의 본체다(find는 이름의 선언 이름·타입을 내거나 거짓).
+    template <class Find>
+    Result<void> BuildWith(Span<const PlumeUserObjectBinding> bindings, StringView label,
+                           Find&& find) noexcept;
+
     Array<String> names_;
     Array<PlumeTypeId> types_;
+    Array<PlumeObjectSpace> spaces_;
 };
 
 } // namespace rocks
