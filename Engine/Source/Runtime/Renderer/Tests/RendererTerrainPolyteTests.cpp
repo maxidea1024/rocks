@@ -282,7 +282,10 @@ TEST(RendererTerrainPolyte_DisabledTerrainShadowsCastNeither) {
 // 물체별 그림자를 켠 메시는 지형을 대신하지 않고 물체별 그림자도 만들지 않는다.
 TEST(RendererTerrainPolyte_InstancesHaveNoObjectShadow) {
     RendererBench bench;
-    const ViewDesc views[] = {ViewOf(0, RenderPath::Deferred)};
+    ViewDesc views[] = {ViewOf(0, RenderPath::Deferred)};
+    // 화면에서 작은 물체는 물체별 그림자 해상도가 0이라 view가 생기지 않는다.
+    views[0].renderSize = IntVec2(1024, 1024);
+    views[0].bufferSize = views[0].renderSize;
     REQUIRE(bench.ready && bench.Start(views) && bench.Frame(views));
     const auto objectViews = [&]() noexcept {
         uint32 count = 0;
