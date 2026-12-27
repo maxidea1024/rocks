@@ -11,5 +11,6 @@
 | 물리 에셋(개정 80 — 22장) | `UPhysicsAsset` |
 | 커브(개정 67 — 21.3절) | `UCurveFloat` |
 | IK rig(개정 86 — 24장) | `UIKRigDefinition` |
+| 포즈 리타깃(개정 87 — 25장) | `UIKRetargeter` |
 
 범위 밖(추출 시 `UnsupportedAsset` 진단): 레벨·액터·블루프린트, composite·pose asset, 렌더 타깃·미디어·IES·runtime virtual texture, Niagara, landscape, 사운드. Rocks에서 UE로 되돌리는 방향은 없다.

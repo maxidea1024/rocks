@@ -1,68 +1,20 @@
-#include "Dom/JsonObject.h"
 #include "Engine/SkeletalMesh.h"
 #include "Rig/IKRigDefinition.h"
 #include "RocksAssetBody.h"
 #include "RocksExportClosure.h"
 #include "RocksExportGoldenLibrary.h"
 #include "RocksExportSelfTest.h"
+#include "RocksExportSelfTestJson.h"
 #include "RocksIkRigExtractor.h"
-#include "Serialization/JsonReader.h"
-#include "Serialization/JsonSerializer.h"
 #include "UObject/Package.h"
 
 namespace RocksExportIkRigTestPrivate
 {
+	using namespace RocksExportSelfTestJson;
+
 	// 사람 모양 엔진 메시다. rig는 임시 패키지에 만들고 저장하지 않는다.
 	static const TCHAR* const MeshPath = TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/TutorialTPP.TutorialTPP");
 	static const TCHAR* const RigPackage = TEXT("/Temp/RocksExportSelfTest/IK_Rig");
-
-	static void Expect(TArray<FString>& Errors, bool bCondition, const FString& What)
-	{
-		if (!bCondition)
-		{
-			Errors.Add(What);
-		}
-	}
-
-	static TSharedPtr<FJsonObject> Parse(const TArray<uint8>& Bytes)
-	{
-		const FUTF8ToTCHAR Converted(reinterpret_cast<const UTF8CHAR*>(Bytes.GetData()), Bytes.Num());
-		TSharedPtr<FJsonObject> Object;
-		return FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(FString::ConstructFromPtrSize(Converted.Get(), Converted.Length())), Object) ? Object : nullptr;
-	}
-
-	static bool IsNumber(const TSharedPtr<FJsonObject>& Object, const TCHAR* Key, double Value)
-	{
-		double Found = 0.0;
-		return Object->TryGetNumberField(Key, Found) && FMath::IsNearlyEqual(Found, Value, 1.0e-6);
-	}
-
-	static bool IsText(const TSharedPtr<FJsonObject>& Object, const TCHAR* Key, const TCHAR* Value)
-	{
-		FString Found;
-		return Object->TryGetStringField(Key, Found) && Found == Value;
-	}
-
-	static bool IsFlag(const TSharedPtr<FJsonObject>& Object, const TCHAR* Key, bool bValue)
-	{
-		bool bFound = !bValue;
-		return Object->TryGetBoolField(Key, bFound) && bFound == bValue;
-	}
-
-	static TArray<TSharedPtr<FJsonObject>> Objects(const TSharedPtr<FJsonObject>& Owner, const TCHAR* Key)
-	{
-		TArray<TSharedPtr<FJsonObject>> Result;
-		const TArray<TSharedPtr<FJsonValue>>* Items = nullptr;
-		if (Owner->TryGetArrayField(Key, Items))
-		{
-			for (const TSharedPtr<FJsonValue>& Item : *Items)
-			{
-				Result.Add(Item->AsObject());
-			}
-		}
-
-		return Result;
-	}
 
 	// 여섯 솔버의 종류와 순서, 구조마다의 값, 목표와 본별 설정을 본다.
 	static void CheckSolvers(const TSharedPtr<FJsonObject>& Data, TArray<FString>& Errors)

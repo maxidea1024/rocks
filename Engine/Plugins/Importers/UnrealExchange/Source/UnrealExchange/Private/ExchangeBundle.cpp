@@ -70,6 +70,7 @@ constexpr ExchangeClassEntry ExchangeClassTable[] = {
     {ExchangeClass::AimOffsetBlendSpace, "AimOffsetBlendSpace"},
     {ExchangeClass::AimOffsetBlendSpace1D, "AimOffsetBlendSpace1D"},
     {ExchangeClass::IKRigDefinition, "IKRigDefinition"},
+    {ExchangeClass::IKRetargeter, "IKRetargeter"},
 };
 
 constexpr ExchangeBlobLayout ExchangeBlobLayouts[] = {
@@ -1236,11 +1237,21 @@ bool IsExchangeReplaceableTarget(ExchangeClass source, ExchangeClass target) noe
            (source == ExchangeClass::IKRigDefinition && target == ExchangeClass::SkeletalMesh);
 }
 
-bool IsExchangeReferenceTarget(ExchangeClass type) noexcept {
-    return type != ExchangeClass::Unsupported && type != ExchangeClass::AnimMontage &&
-           type != ExchangeClass::IKRigDefinition && type != ExchangeClass::BlendSpace &&
-           type != ExchangeClass::BlendSpace1D && type != ExchangeClass::AimOffsetBlendSpace &&
-           type != ExchangeClass::AimOffsetBlendSpace1D;
+bool IsExchangeReferenceTarget(ExchangeClass source, ExchangeClass target) noexcept {
+    switch (target) {
+    case ExchangeClass::IKRigDefinition:
+        return source == ExchangeClass::IKRetargeter;
+    case ExchangeClass::IKRetargeter:
+    case ExchangeClass::AnimMontage:
+    case ExchangeClass::BlendSpace:
+    case ExchangeClass::BlendSpace1D:
+    case ExchangeClass::AimOffsetBlendSpace:
+    case ExchangeClass::AimOffsetBlendSpace1D:
+    case ExchangeClass::Unsupported:
+        return false;
+    default:
+        return true;
+    }
 }
 
 ExchangeBundle::ExchangeBundle(Allocator& allocator) noexcept

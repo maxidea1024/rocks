@@ -29,7 +29,12 @@ class ROCKS_POSERETARGET_API PoseRetarget final : public Asset {
 public:
     explicit PoseRetarget(Allocator& allocator) noexcept
         : sourcePoses(allocator), targetPoses(allocator), chainMap(allocator), steps(allocator),
-          curves(allocator), profiles(allocator), gameValues(allocator) {
+          curves(allocator), profiles(allocator), gameValues(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+          ,
+          sourcePreviewMesh(allocator), targetPreviewMesh(allocator)
+#endif
+    {
     }
 
     // 움직임을 읽는 뼈대와 받는 뼈대다. 사슬, 골반, 루트를 여기서 읽는다.
@@ -55,6 +60,13 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Profiles") Array<RetargetProfile> profiles;
     // 프로필이 칸을 이을 수 있는 게임 값이다. 게임이 매 프레임 RetargetInput으로 준다.
     ROCKS_PROPERTY(Edit, Category = "Profiles") Array<RetargetGameValueInfo> gameValues;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집기가 두 뼈대를 보일 SkeletalMesh다. 비우면 그쪽 rig의 메시를 쓴다. PoseRetarget은 Mesh
+    // 모듈을 모르므로 타입을 좁히지 않는다.
+    ROCKS_PROPERTY(EditorOnly) SoftObjectRef<Object> sourcePreviewMesh;
+    ROCKS_PROPERTY(EditorOnly) SoftObjectRef<Object> targetPreviewMesh;
+#endif
 };
 
 } // namespace rocks

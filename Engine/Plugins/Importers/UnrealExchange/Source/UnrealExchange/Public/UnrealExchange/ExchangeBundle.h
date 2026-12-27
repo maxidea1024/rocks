@@ -56,6 +56,7 @@ enum class ExchangeClass : uint8 {
     AimOffsetBlendSpace,
     AimOffsetBlendSpace1D,
     IKRigDefinition, // 24.2절
+    IKRetargeter,    // 25.2절
     Unsupported
 };
 
@@ -80,10 +81,12 @@ ROCKS_UNREALEXCHANGE_API bool IsExchangeMaterialFamily(ExchangeClass type) noexc
 ROCKS_UNREALEXCHANGE_API bool IsExchangeReplaceableTarget(ExchangeClass source,
                                                           ExchangeClass target) noexcept;
 
-// 임포터가 참조로 옮기는 대상 클래스면 참이다. 거짓인 대상(Unsupported와, notify 속성만 가리키고 그
-// 속성은 버리는 AnimMontage와 Blend Space 넷, 애니메이션 노드의 설정이 가리키는 IK rig)을 가리키는
-// 의존은 임포트 순서와 누락 판정에 쓰지 않는다(9.3절).
-ROCKS_UNREALEXCHANGE_API bool IsExchangeReferenceTarget(ExchangeClass type) noexcept;
+// source의 임포터가 target을 참조로 옮기면 참이다. 거짓인 의존은 임포트 순서와 누락 판정에 쓰지
+// 않는다(9.3절). 거짓인 대상은 Unsupported와, notify 속성만 가리키고 그 속성은 버리는
+// AnimMontage와 Blend Space 넷, 애니메이션 노드의 설정이 가리키는 리타기터와 IK rig다. 리타기터가
+// 가리키는 IK rig는 참이다(25.2절).
+ROCKS_UNREALEXCHANGE_API bool IsExchangeReferenceTarget(ExchangeClass source,
+                                                        ExchangeClass target) noexcept;
 
 // blob 배치다(3.3절). 앞 7개는 고정 크기 원소, 뒤 3개는 가변 길이 배치(MeshAnimationAssets
 // 3.4.1절)다.

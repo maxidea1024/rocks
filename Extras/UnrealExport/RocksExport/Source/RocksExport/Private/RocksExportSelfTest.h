@@ -56,6 +56,7 @@ namespace RocksExportSelfTest
 	// IK rig 추출(24.3절): golden과 같은 내용의 rig를 튜토리얼 메시로 만들어 목표, 여섯 솔버의 구조와 값, 뺀 본, 사슬, 빼는
 	// 설정 키, 약한 의존 하나(미리 보기 메시)를 보고, 두 번 추출한 bytes가 같은지와 빈 rig를 본다.
 	void RunIkRigExtraction(TArray<FString>& Errors);
+	void RunIkRetargeterExtraction(TArray<FString>& Errors);
 
 	// 물리 재질 추출(19.1절): 엔진 기본 물리 재질을 내보내 클래스·1:1 설정 키·SurfaceType 이름·빈 data, 추출 전후 덤프가
 	// 같은지, UPhysicalMaterial 범위 안·UPhysicalMaterialMask 범위 밖 분류를 본다.

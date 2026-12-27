@@ -410,6 +410,42 @@ TEST(UnrealExchange_PlanIkRigReferences) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 리타기터는 rig를 참조로 옮기는 유일한 클래스다(25.2절). 묶음의 rig 뒤에 오고, 없는 rig는 실패다.
+// 리타기터를 가리키는 의존은 순서와 누락 판정에 들지 않는다.
+TEST(UnrealExchange_PlanIkRetargeterReferences) {
+    SystemAllocator allocator;
+    {
+        const SyntheticDependency onRigs[] = {{"/Game/B/Source.Source", "IKRigDefinition"},
+                                              {"/Game/B/Target.Target", "IKRigDefinition"}};
+        const SyntheticDependency onGone[] = {{"/Game/Ext/Gone.Gone", "IKRigDefinition"}};
+        const SyntheticDependency onRetargeters[] = {{"/Game/A/Retarget.Retarget", "IKRetargeter"},
+                                                     {"/Game/Ext/Other.Other", "IKRetargeter"}};
+        const SyntheticAsset assets[] = {
+            {"/Game/A/Clip.Clip", "AnimSequence", Span<const SyntheticDependency>(onRetargeters)},
+            {"/Game/A/Lost.Lost", "IKRetargeter", Span<const SyntheticDependency>(onGone)},
+            {"/Game/A/Retarget.Retarget", "IKRetargeter", Span<const SyntheticDependency>(onRigs)},
+            {"/Game/B/Source.Source", "IKRigDefinition", {}},
+            {"/Game/B/Target.Target", "IKRigDefinition", {}},
+        };
+        ExchangeBundle bundle(allocator);
+        ExchangeImportPlan plan(allocator);
+        ExchangeDiagnostics diagnostics(allocator);
+        REQUIRE(PlanSynthetic(allocator, Span<const SyntheticAsset>(assets), {}, bundle, plan,
+                              diagnostics));
+        CHECK(UnitOfAsset(plan, 0).state == ExchangeUnitState::Ready &&
+              UnitOfAsset(plan, 0).depth == 0);
+        CHECK(UnitOfAsset(plan, 1).state == ExchangeUnitState::Failed &&
+              UnitOfAsset(plan, 1).failure == AssetDiagnosticCode::MissingDependency);
+        CHECK(UnitOfAsset(plan, 2).state == ExchangeUnitState::Ready &&
+              UnitOfAsset(plan, 2).depth == 1);
+        CHECK(plan.UnitOf(3) < plan.UnitOf(2) && plan.UnitOf(4) < plan.UnitOf(2));
+        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingDependency) == 1 &&
+              diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 0);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // Blend Space는 표본의 클립 뒤에 온다(23장). notify 속성이 Blend Space를 Hard로 가리켜도 순서와
 // 누락 판정에 들지 않으므로 클립과의 순환이 Ready고, 없는 Blend Space는 네 클래스 모두 진단이 없다.
 // 없는 클립을 표본으로 쓰는 Blend Space는 MissingDependency다.

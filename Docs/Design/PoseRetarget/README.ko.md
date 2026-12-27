@@ -1,6 +1,6 @@
 # 포즈 리타깃
 
-기준일: 2026-12-28, 개정 31. 상태: RTG1, RTG2a, RTG2b, RTG3a, RTG3b, RTG4a, RTG4b, RTG4c1, RTG4c2, RTG4d, RTG6a–RTG6d 구현과 리뷰 반영 끝, RTG5a 구현과 리뷰 반영 끝, RTG5b 구현과 리뷰 반영 끝, RTG5c 구현과 리뷰 반영 끝(RTG6c, RTG6d, RTG5a–RTG5c는 엔진 전체 빌드 전). RTG7 측정 끝(5.7절). 다음은 RTG8과 RTG9.
+기준일: 2026-12-28, 개정 32. 상태: RTG1, RTG2a, RTG2b, RTG3a, RTG3b, RTG4a, RTG4b, RTG4c1, RTG4c2, RTG4d, RTG6a–RTG6d 구현과 리뷰 반영 끝, RTG5a 구현과 리뷰 반영 끝, RTG5b 구현과 리뷰 반영 끝, RTG5c 구현과 리뷰 반영 끝(RTG6c, RTG6d, RTG5a–RTG5c는 엔진 전체 빌드 전). RTG7 측정 끝(5.7절). RTG9 끝(UE의 자세와 비교 — [교환 25.7절](../UnrealExchange/25-PoseRetarget.ko.md)). 다음은 RTG8.
 
 한 뼈대의 애니메이션을 비율과 본 이름이 다른 뼈대에 옮긴다. 키가 작은 캐릭터가 큰 캐릭터의 걷기를 자기 보폭으로 걷고, 본 수가 다른 척추도 같은 모양으로 굽는다. UE `IKRig` 플러그인의 IK Retargeter에 해당한다. [컴포넌트 카탈로그](../ComponentCatalog/09-Plugins.ko.md)의 CR41 가운데 리타깃 부분이다.
 
@@ -19,6 +19,7 @@ IK 풀이와 본 사슬은 [IK Rig](../IkRig/README.ko.md)의 것을 쓴다.
 
 ## 변경 이력
 
+- 개정 32(2026-12-28): UE IK Retargeter를 가져온다([교환 25장](../UnrealExchange/25-PoseRetarget.ko.md)). 미리 볼 메시 둘을 더했다(5.1절, RTD50).
 - 개정 31(2026-12-28): 측정할 사슬과 재는 법을 정하고 첫 값을 적었다(5.7절, RTD49).
 - 개정 30(2026-12-28): 디버그 표시(RTG5c)를 자세히 정했다(5.3절, RTD48). 노드가 적지 않고 그릴 때 러너의 상태를 읽는다.
 - 개정 29(2026-12-28): `PoseRetargetComponent`(RTG5b)를 자세히 정했다(5.3절, RTD45–RTD47). 실행 사본을 나눠 쓴다. 발판이 움직인 만큼은 노드가 잰다. 기다릴 Tick은 입력 소스가 알린다. 에셋을 읽는 동안 쓰던 것을 그대로 쓴다. RTG5a의 리뷰를 반영했다: 본 자리의 질의가 고정한 발의 기억을 지우지 않고 화면과 같은 커브를 쓴다. 떼거나 그래프를 멈추면 Tick의 선행을 푼다. leader를 따르는 원본은 LOD에서 빠진 본을 가린다. 경고하는 때를 고쳤다.

@@ -141,6 +141,7 @@ bool URocksExportGoldenLibrary::FillIkRig(UIKRigDefinition& Rig, USkeletalMesh& 
 	}
 
 	Controller->GetGoal(HandGoal)->PreviewMode = EIKRigGoalPreviewMode::Absolute;
+	Controller->GetGoal(FootGoal)->PositionAlpha = 0.8f;
 	AddLimbs(*Controller, bFailed);
 	AddBody(*Controller, bFailed);
 

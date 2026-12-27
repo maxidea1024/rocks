@@ -16,6 +16,7 @@ PoseRetarget
   chainMap[]                대상 사슬 → 원본 사슬
   steps[]                   RetargetStepDefinition 하위 객체. 적은 차례대로 돈다
   sourceScale, curves       4.4절
+  sourcePreviewMesh, targetPreviewMesh   편집기가 보일 메시(편집기 전용). 비우면 rig의 것(RTD50)
   profiles[]                5.2절
 ```
 
@@ -475,3 +476,4 @@ UE `IK Retargeter Editor`의 구성을 따른다: 두 메시를 나란히 두는
 - 골반과 사슬 열둘이 약 7이고 두 다리의 IK는 1 아래다. 원본 pose의 복사는 0.1이라 줄일 것이 없다.
 - 100명을 모두 옮겨도 한 스레드에서 1ms다. 연결은 메시 짝마다 한 번이므로 읽는 프레임에 묻힌다.
 - 연결 시간의 줄 사이 차이는 다른 빌드 때문에 생긴 흔들림이다. 자릿수만 본다.
+- **UE와 견주기(2026-12-28).** golden의 리타기터([교환 12.3절](../UnrealExchange/12-Tests.ko.md))로 UE 5.8이 골반과 사슬을 옮기는 데 5.4–5.8이 든다. 그 뼈대는 본이 25개이고 사슬이 적다. Rocks의 9.5는 본 70개와 사슬 열둘의 값이므로 본 하나에 드는 시간은 Rocks가 적다. UE는 IK op을 켜면 솔버가 하나도 돌지 않아도 약 4.5가 더 든다. Rocks는 두 다리의 IK까지 풀고도 1 아래다.

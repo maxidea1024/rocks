@@ -80,7 +80,7 @@ Result<void> CheckRunDependencies(const ExchangeAsset& asset, uint32 member,
     blocked = false;
     for (const ExchangeDependency& dependency : asset.dependencies) {
         if (dependency.kind != ExchangeDependencyKind::Hard ||
-            !IsExchangeReferenceTarget(dependency.targetClass) ||
+            !IsExchangeReferenceTarget(asset.exchangeClass, dependency.targetClass) ||
             dependency.target == ExchangeNoIndex || dependency.target == member) {
             continue;
         }

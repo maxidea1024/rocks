@@ -84,6 +84,7 @@
 | RTD47 | 기다릴 Tick은 입력 소스가 알리고 메시가 걸고 푼다 | 5.3절. 컴포넌트가 걸면 대상 메시마다 무엇을 걸었는지 기억하고, 자기가 사라질 때 메시들을 다시 찾아 풀어야 한다 |
 | RTD48 | 디버그 표시에 쓸 pose와 목표는 노드가 적지 않고, 그릴 때 러너의 마지막 상태를 읽는다 | 5.3절. 매 프레임 적으면 끈 동안에도 켰는지 물어야 하고, 멈춘 World에서 켜면 보일 것이 없다. 러너는 두 pose와 목표를 이미 갖고 있다 |
 | RTD49 | 측정은 IK와 같은 프로그램과 뼈대로 한다 | 5.7절. 리타깃 안의 IK와 따로 푸는 IK의 값을 바로 견줄 수 있다 |
+| RTD50 | 미리 볼 메시(`sourcePreviewMesh`, `targetPreviewMesh`)를 가져오기(RTG9)에서 먼저 더한다. 비우면 rig의 것을 쓴다 | 가져온 리타깃을 편집기가 생긴 뒤에 다시 가져오지 않아도 된다(IKD22와 같다) |
 
 ## 1.4 단계
 
@@ -108,7 +109,7 @@
 | RTG6d | commandlet(6.5절) | RTG6c |
 | RTG7 | 성능 측정(5.7절) | RTG5c |
 | RTG8 | 편집기: 두 메시를 나란히 보고 pose 맞추기, 사슬과 rig 자동 만들기(5.5절) | RTG6c, IK6 |
-| RTG9 | UE `UIKRetargeter` 가져오기 | RTG4d, IK7 |
+| RTG9 | UE `UIKRetargeter` 가져오기([교환 25장](../UnrealExchange/25-PoseRetarget.ko.md)) | RTG4d, IK7 |
 
 ## 1.5 UE에서 고친 것
 
