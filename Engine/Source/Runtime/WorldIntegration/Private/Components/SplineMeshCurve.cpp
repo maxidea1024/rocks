@@ -21,8 +21,16 @@ constexpr double SplineMeshMinSquaredLength = 1.0e-8;
 constexpr usize SplineBoundsSlices = 32;
 constexpr usize SplineBoundsMaxSlices = 1024;
 constexpr double SplineBoundsRollStep = math::Pi<double> / 16.0;
-// 단면 셋에서 잰 굽은 정도가 그 사이에서 더 커질 수 있는 몫이다.
+// 구간 가운데에서 잰 굽은 정도가 다른 자리에서 더 클 수 있는 몫이다.
 constexpr double SplineBoundsMargin = 1.25;
+// 가운데 단면이 양 끝을 이은 선분에서 이보다 벗어난 구간은 반으로 나눈다: 중심은 양 끝 거리의 몫과
+// 단면 반지름의 몫 가운데 큰 쪽(또는 최소 cm), 뻗는 방향은 단면 반지름의 몫이다. 반지름의 1/32은
+// 단면이 약 0.5라디안 도는 구간이다.
+constexpr double SplineBoundsChordShare = 1.0 / 16.0;
+constexpr double SplineBoundsRadiusShare = 1.0 / 32.0;
+constexpr double SplineBoundsMinDeviation = 0.01;
+// 구간 하나를 나누는 횟수의 한도다.
+constexpr uint32 SplineBoundsMaxSplits = 10;
 
 Vec3d SplineSafeNormal(const Vec3d& value) noexcept {
     const double squared = Dot(value, value);
@@ -110,29 +118,26 @@ struct SplineBoundsSection {
                 slice.TransformVector(Vec3d(0.0, 0.0, boxExtent.z))} {
     }
 
+    // 단면이 어느 방향으로 돌아도 넘지 않는 반지름이다.
+    double Radius() const noexcept {
+        return math::Sqrt(Dot(sides[0], sides[0]) + Dot(sides[1], sides[1]) +
+                          Dot(sides[2], sides[2]));
+    }
+
     Vec3d center;
     Vec3d sides[3];
 };
 
-// 고르게 놓은 세 단면에서, 단면의 점이 지나는 길이 이웃한 두 단면을 이은 선분에서 벗어나는 양이다.
-// 2차 미분이 c인 길은 간격 h의 선분에서 c·h² / 8보다 멀지 않고, 2차 차분이 c·h²이다.
-Vec3d SplineBoundsBulge(const SplineBoundsSection& head, const SplineBoundsSection& middle,
-                        const SplineBoundsSection& tail) noexcept {
-    Vec3d change = (head.center + tail.center - middle.center * 2.0).GetAbs();
-    for (usize side = 0; side < 3; ++side) {
-        change = change + (head.sides[side] + tail.sides[side] - middle.sides[side] * 2.0).GetAbs();
-    }
-
-    return change * (SplineBoundsMargin / 8.0);
-}
-
 // 놓은 단면들을 감싸는 상자다. padding은 축마다 더 넓히는 양이다.
 struct SplineBoundsBox {
     void Add(const SplineBoundsSection& section, const Vec3d& padding) noexcept {
-        const Vec3d reach = section.sides[0].GetAbs() + section.sides[1].GetAbs() +
-                            section.sides[2].GetAbs() + padding;
-        low = isEmpty ? section.center - reach : ComponentMin(low, section.center - reach);
-        high = isEmpty ? section.center + reach : ComponentMax(high, section.center + reach);
+        AddBox(section.center, section.sides[0].GetAbs() + section.sides[1].GetAbs() +
+                                   section.sides[2].GetAbs() + padding);
+    }
+
+    void AddBox(const Vec3d& center, const Vec3d& reach) noexcept {
+        low = isEmpty ? center - reach : ComponentMin(low, center - reach);
+        high = isEmpty ? center + reach : ComponentMax(high, center + reach);
         isEmpty = false;
     }
 
@@ -140,6 +145,48 @@ struct SplineBoundsBox {
     Vec3d high;
     bool isEmpty = true;
 };
+
+// 매개변수 from–to 구간을 box에 넣는다. head와 tail은 양 끝 단면이다. 단면의 점이 지나는 길은
+// 2차 미분이 고르면 가운데에서 선분과 가장 멀다. 그래서 가운데 단면이 벗어난 만큼 넓힌다. 많이
+// 벗어난 구간은 고르다고 볼 수 없으므로 나눈다: 진행 방향이 up 옆을 스치면 단면이 아주 짧은
+// 구간에서 돈다.
+template <class SectionAt>
+void AddSplineBoundsSpan(SplineBoundsBox& box, const SectionAt& sectionAt, double from, double to,
+                         const SplineBoundsSection& head, const SplineBoundsSection& tail,
+                         uint32 splits) noexcept {
+    const double at = (from + to) * 0.5;
+    const SplineBoundsSection middle = sectionAt(at);
+    const Vec3d between = (head.center + tail.center) * 0.5;
+    const Vec3d drift = (between - middle.center).GetAbs();
+    Vec3d turn = Vec3d::Zero();
+    for (usize side = 0; side < 3; ++side) {
+        turn = turn + ((head.sides[side] + tail.sides[side]) * 0.5 - middle.sides[side]).GetAbs();
+    }
+
+    const double chord = (tail.center - head.center).Length();
+    const double radius = math::Max(middle.Radius(), math::Max(head.Radius(), tail.Radius()));
+    const double driftLimit =
+        math::Max(math::Max(chord * SplineBoundsChordShare, radius * SplineBoundsRadiusShare),
+                  SplineBoundsMinDeviation);
+    const double turnLimit = math::Max(radius * SplineBoundsRadiusShare, SplineBoundsMinDeviation);
+    if (drift.Length() <= driftLimit && turn.Length() <= turnLimit) {
+        const Vec3d bulge = (drift + turn) * SplineBoundsMargin;
+        box.Add(head, bulge);
+        box.Add(middle, bulge);
+        box.Add(tail, bulge);
+        return;
+    }
+
+    if (splits < SplineBoundsMaxSplits) {
+        AddSplineBoundsSpan(box, sectionAt, from, at, head, middle, splits + 1);
+        AddSplineBoundsSpan(box, sectionAt, at, to, middle, tail, splits + 1);
+        return;
+    }
+
+    // 거의 한 자리에서 뒤집히는 단면이다. 도는 길을 모르므로 어느 방향이든 들어가는 상자를 넣는다.
+    // offset으로 비켜난 중심도 양 끝을 지름으로 하는 공 안에서 돈다.
+    box.AddBox(between, Vec3d::Splat(radius + chord * 0.5));
+}
 
 } // namespace
 
@@ -294,16 +341,14 @@ ComponentBounds SplineMeshCurve::DeformBounds() const noexcept {
     const double step = (maxRatio_ - minRatio_) / static_cast<double>(slices);
     SplineBoundsBox box;
     SplineBoundsSection head = sectionAt(minRatio_);
-    SplineBoundsSection middle = sectionAt(minRatio_ + step);
-    for (usize index = 2; index <= slices; ++index) {
-        const SplineBoundsSection tail =
-            sectionAt(index == slices ? maxRatio_ : minRatio_ + step * static_cast<double>(index));
-        const Vec3d bulge = SplineBoundsBulge(head, middle, tail);
-        box.Add(head, bulge);
-        box.Add(middle, bulge);
-        box.Add(tail, bulge);
-        head = middle;
-        middle = tail;
+    double from = minRatio_;
+    for (usize index = 1; index <= slices; ++index) {
+        const double to =
+            index == slices ? maxRatio_ : minRatio_ + step * static_cast<double>(index);
+        const SplineBoundsSection tail = sectionAt(to);
+        AddSplineBoundsSpan(box, sectionAt, from, to, head, tail, 0);
+        head = tail;
+        from = to;
     }
 
     // 곡선이 되돌아가는 자리는 정확히 놓는다.

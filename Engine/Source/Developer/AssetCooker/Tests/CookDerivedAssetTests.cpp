@@ -316,6 +316,7 @@ TEST(CookDerived_SourceDeclaresItself) {
     const AssetId derived = DerivedTestId(LevelId, value);
     for (const bool dependsOnSource : {false, true}) {
         generator.contentOnly = !dependsOnSource;
+        ++generator.version;
         generator.builds = 0;
         REQUIRE(ResolveDerivedAssets(run.project.index, run.table.DerivedGenerators(), {}) &&
                 run.Prepare() && !run.keys.HasErrors());

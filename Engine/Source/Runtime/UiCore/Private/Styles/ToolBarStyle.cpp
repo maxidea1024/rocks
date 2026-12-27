@@ -272,7 +272,7 @@ ToolBarStyle MakeEditorModesToolBarStyle(const StyleMetrics& metrics) noexcept {
     bar.comboButtonPadding = EditorModesSlotPadding;
     bar.iconSize = EditorModesIconSize;
     bar.iconPadding = {};
-    bar.iconPaddingWithVisibleLabel = {};
+    bar.iconPaddingWithVisibleLabel = Vec4{};
     bar.labelPadding = EditorModesLabelPadding;
     return bar;
 }

@@ -448,6 +448,10 @@ TEST(LevelDerivedCook_FailsWithoutGenerators) {
     REQUIRE(EnableStreaming(scene));
     REQUIRE(derived.Place(scene.level, 100.0, "grass"));
     REQUIRE(derived.Save());
+    // 저장은 선언한 파생 에셋의 원본을 Hard 의존으로 둔다.
+    const LevelAsset* saved = scene.Asset();
+    REQUIRE(saved != nullptr && saved->assetReferences.Size() == 1);
+    const ObjectHandle source = saved->assetReferences[0];
     (void)scene.set.SetDerivedGenerators(nullptr);
     CellCook cooked(scene.env.allocator);
     CHECK(derived.Cook(cooked).Error() == ErrorCode::PermissionDenied);
@@ -455,7 +459,8 @@ TEST(LevelDerivedCook_FailsWithoutGenerators) {
           cooked.failure.related == CellAssetId("grass"));
     const LevelAsset* editor = scene.Asset();
     REQUIRE(editor != nullptr);
-    CHECK(editor->streamingCells.IsEmpty() && editor->assetReferences.IsEmpty());
+    CHECK(editor->streamingCells.IsEmpty() && editor->assetReferences.Size() == 1 &&
+          editor->assetReferences[0] == source);
 
     (void)scene.set.SetDerivedGenerators(&derived.generators);
     CellCook retried(scene.env.allocator);

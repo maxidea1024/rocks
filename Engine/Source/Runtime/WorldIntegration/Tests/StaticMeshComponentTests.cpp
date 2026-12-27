@@ -703,9 +703,9 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(),
-         84 + PrimitiveBakeFields + ComponentEditorFields, true},
+         87 + PrimitiveBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(),
-         111 + PrimitiveBakeFields + ComponentEditorFields, false},
+         114 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 21 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {

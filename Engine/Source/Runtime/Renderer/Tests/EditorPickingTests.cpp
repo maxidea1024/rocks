@@ -249,7 +249,7 @@ TEST(EditorPick_EncodeDecodeRoundTrip) {
 // InvalidArgument다.
 TEST(EditorPick_CarriesFrameAndElements) {
     SystemAllocator allocator;
-    CHECK(render::EditorPickFormatVersion == 4);
+    CHECK(render::EditorPickFormatVersion == 5);
     CHECK(render::EditorPickElementGenerationValue == NumericLimits<uint32>::Max());
     CHECK(render::EditorPickMaxElementProxies == render::EditorPickMaxElementProxiesValue);
     EditorPickResult point(allocator);
@@ -313,7 +313,7 @@ TEST(EditorPick_CarriesFrameAndElements) {
 // 쓰기는 칸 수 불일치, 인스턴스가 아닌 칸의 섹션, 상한 밖 섹션, 사각형의 섹션을 거부한다.
 TEST(EditorPick_CarriesSections) {
     SystemAllocator allocator;
-    CHECK(render::EditorPickFormatVersion == 4);
+    CHECK(render::EditorPickFormatVersion == 5);
     constexpr uint32 LastSection = render::EditorPickMaxSectionValue - 1;
     EditorPickResult point(allocator);
     point.kind = EditorPickKind::Point;

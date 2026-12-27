@@ -34,15 +34,20 @@ using renderer_test::TranslationOf;
 constexpr const char* ViolationTemplate =
     "Render scene {Command} ignored for instance {Index}:{Generation}: {Reason}";
 
-// 행의 모든 그리기 항목이 cull로 자르는가다.
+// 행의 면을 채우는 그리기 항목이 모두 cull로 자르는가다. 와이어프레임과 hit proxy 항목은 앞뒤를
+// 가리지 않고 그린다.
 bool CullsBy(const SplineBench& bench, uint32 row, graphics::CullMode cull) noexcept {
     const Span<const render::DrawItemKey> items = bench.scene.DrawItems(row);
-    bool same = !items.IsEmpty();
+    uint32 filled = 0;
+    bool same = true;
     for (const render::DrawItemKey& item : items) {
-        same = same && item.cull == cull;
+        if (item.pass != render::MeshPass::Wireframe && item.pass != render::MeshPass::HitProxy) {
+            same = same && item.cull == cull;
+            ++filled;
+        }
     }
 
-    return same;
+    return same && filled != 0;
 }
 
 TEST(SplineMesh_RowKeepsItsCurve) {
@@ -152,6 +157,7 @@ TEST(SplineMesh_ResetsLeaveNoMotion) {
 // 지키지 않은 값은 세고 버린다. 앞의 값은 그대로다.
 TEST(SplineMesh_BadValuesAreIgnored) {
     CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
     SplineBench bench;
     REQUIRE(bench.ready);
     RenderSplineMeshDesc broken = BentSpline(400.0f);

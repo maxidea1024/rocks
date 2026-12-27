@@ -231,6 +231,7 @@ TEST(GpuScene_SplineMeshesShareTheTableWithGroups) {
 // 곡선 자리가 모자라면 곧은 메시로 그리지 않고 기다린다. 자리가 나면 들어온다.
 TEST(GpuScene_SplineMeshWaitsWhenTheTableIsFull) {
     CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
     SplineBench bench;
     REQUIRE(bench.ready);
     // 원소 버퍼에 곡선 넷이 들어가고 행은 다섯이 들어간다.
