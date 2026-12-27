@@ -32,9 +32,6 @@ public:
     const ButtonStyle& GetStyle() const noexcept;
     Result<void> SetBackgroundColor(LinearColor color) noexcept;
     LinearColor GetBackgroundColor() const noexcept;
-    // 스타일 여백에 더하는 내용 여백이다(UE UButtonSlot::Padding → SButton ContentPadding).
-    Result<void> SetPadding(Vec4 padding) noexcept;
-    Vec4 Padding() const noexcept;
     // 사건은 리플렉션 이벤트다(Docs/Design/UiToolkit 21.5a절): C++는 TryAddLambda·TryAdd(native
     // 구독), 에셋·Sparks는 TryBind(리플렉션 함수)로 받는다. 구독은 여럿일 수 있다.
     Event<>& OnPressed() noexcept;
@@ -61,9 +58,6 @@ private:
     WidgetButtonPressMethod pressMethod_ = WidgetButtonPressMethod::DownAndUp;
     ROCKS_PROPERTY(ReadOnly, Name = "backgroundColor", Edit, Category = "Appearance")
     LinearColor backgroundColor_{1, 1, 1, 1};
-    ROCKS_PROPERTY(ReadOnly, Name = "padding", Edit, Category = "Appearance",
-                   Help = "Space between the button border and its content.")
-    Vec4 padding_{};
     ROCKS_NATIVE() ButtonStyle style_ = GameButtonStyle();
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "clicked") Event<> clicked_;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "pressed") Event<> pressed_;
