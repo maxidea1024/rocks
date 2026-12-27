@@ -13,7 +13,7 @@ constexpr usize SchemaListHeaderBytes = 1 + 1 + 4; // 종류, 차례, 전체 수
 constexpr usize SchemaListTypeBytes = 8 + 4;
 constexpr usize SchemaDiffHeaderBytes = 1 + 3 * 4 + 2; // 종류, 종류마다의 수, 실은 수
 constexpr usize SchemaDiffTypeBytes = 1 + 8 + SessionLengthBytes + 1; // 이름을 뺀 것이다
-constexpr usize SchemaDiffFieldCountBytes = 2;
+constexpr usize SchemaDiffFieldCountBytes = 2 + 2;                    // 필드의 수와 RPC의 수
 constexpr usize SchemaDiffFieldBytes = SessionLengthBytes + 4;
 
 static_assert(SchemaListHeaderBytes + NetSchemaListPartTypes * SchemaListTypeBytes <=
@@ -36,12 +36,19 @@ usize DiffTypeBytes(const NetSchemaDiffType& type) noexcept {
 }
 
 usize DiffFieldsBytes(Span<const NetSchemaDiffField> fields) noexcept {
-    usize bytes = SchemaDiffFieldCountBytes;
+    usize bytes = 0;
     for (const NetSchemaDiffField& field : fields) {
         bytes += SchemaDiffFieldBytes + NetShortSchemaName(field.name).ByteCount();
     }
 
     return bytes;
+}
+
+void WriteDiffFields(NetBitWriter& writer, Span<const NetSchemaDiffField> fields) noexcept {
+    for (const NetSchemaDiffField& field : fields) {
+        WriteSessionText(writer, NetShortSchemaName(field.name));
+        writer.WriteBits(field.hash, SessionNumberBits);
+    }
 }
 
 uint32& DiffCount(NetSchemaDiff& diff, NetSchemaDifference difference) noexcept {
@@ -54,13 +61,14 @@ Result<void> CorruptDiff() noexcept {
     return Result<void>::Failure(ErrorCode::CorruptData);
 }
 
-// 타입 하나의 필드 목록이다. 틀린 값은 reader의 실패로 남는다. 오류: OutOfMemory.
+// 타입 하나의 필드와 RPC의 목록이다. 틀린 값은 reader의 실패로 남는다. 오류: OutOfMemory.
 Result<void> ReadDiffFields(NetBitReader& reader, NetSchemaDiffType& type,
                             NetSchemaDiff& target) noexcept {
-    const uint32 count = static_cast<uint32>(reader.ReadBits(SessionLengthBits));
+    type.fieldCount = static_cast<uint32>(reader.ReadBits(SessionLengthBits));
+    type.rpcCount = static_cast<uint32>(reader.ReadBits(SessionLengthBits));
     type.firstField = static_cast<uint32>(target.fields.Size());
-    type.fieldCount = count;
-    for (uint32 index = 0; index < count && !reader.HasFailed(); ++index) {
+    for (uint32 index = 0; index < type.fieldCount + type.rpcCount && !reader.HasFailed();
+         ++index) {
         NetSchemaDiffField field;
         field.name = ReadSessionText(reader, NetMaxSchemaNameBytes);
         field.hash = static_cast<uint32>(reader.ReadBits(SessionNumberBits));
@@ -184,7 +192,9 @@ Result<void> TryWriteSchemaDiff(const NetSchemaDiff& diff, Array<uint8>& message
     usize room = NetMaxSchemaDiffBytes - SchemaDiffHeaderBytes - nameBytes;
     for (const NetSchemaDiffType& type : diff.types.View().Slice(0, listed)) {
         const Span<const NetSchemaDiffField> fields = diff.FieldsOf(type);
-        const usize fieldBytes = DiffFieldsBytes(fields);
+        const Span<const NetSchemaDiffField> rpcs = diff.RpcsOf(type);
+        const usize fieldBytes =
+            SchemaDiffFieldCountBytes + DiffFieldsBytes(fields) + DiffFieldsBytes(rpcs);
         const bool withFields = type.hasFields && fieldBytes <= room;
         writer.WriteBits(static_cast<uint8>(type.difference), SessionByteBits);
         writer.WriteBits(type.id, SessionIdBits);
@@ -196,10 +206,9 @@ Result<void> TryWriteSchemaDiff(const NetSchemaDiff& diff, Array<uint8>& message
 
         room -= fieldBytes;
         writer.WriteBits(fields.Size(), SessionLengthBits);
-        for (const NetSchemaDiffField& field : fields) {
-            WriteSessionText(writer, NetShortSchemaName(field.name));
-            writer.WriteBits(field.hash, SessionNumberBits);
-        }
+        writer.WriteBits(rpcs.Size(), SessionLengthBits);
+        WriteDiffFields(writer, fields);
+        WriteDiffFields(writer, rpcs);
     }
 
     ROCKS_ASSERT(!writer.HasOverflowed());
