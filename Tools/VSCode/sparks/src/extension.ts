@@ -21,8 +21,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }));
     context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(() => void active.restart()));
     registerDebugging(context, active);
-    context.subscriptions.push(vscode.window.registerUriHandler(new LevelScriptUriHandler(active, output)));
-    await active.restart();
+    const levelScripts = new LevelScriptUriHandler(active, output, context.globalStorageUri.fsPath);
+    context.subscriptions.push(levelScripts, vscode.window.registerUriHandler(levelScripts));
+    // 넘겨받은 요청은 서버를 쓰므로 서버의 시작을 먼저 작업 줄에 넣는다.
+    const started = active.restart();
+    await levelScripts.start();
+    await started;
 }
 
 export async function deactivate(): Promise<void> {

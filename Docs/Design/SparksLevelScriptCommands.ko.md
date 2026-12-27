@@ -2,6 +2,7 @@
 
 Rocks Strata의 뷰포트와 Outliner는 고른 Actor의 참조 필드나 이벤트 handler를 레벨 스크립트에 넣는 명령을 제공한다([LevelScript](LevelScript/README.ko.md) 4.8절). 이 문서는 그 명령이 쓰는 Sparks 쪽을 정한다: 원문 편집을 계산하는 함수, 언어 서버 요청, VS Code 확장의 주소 처리기, 새 프로그램이 적용됐음을 편집기에 알리는 통로다. 메뉴, 이름과 타입 고르기, 필드 값 지정은 LevelScript 4.8절이 정한다.
 
+- 개정 3(2026-12-28): 받은 창에 파일이 없으면 프로젝트의 창으로 넘기기(LevelScript LS4d5, 4.1절).
 - 개정 2(2026-12-28): 레벨 편집기 리뷰 반영 — 수명 hook 이름(S0308)도 이름 진단으로 봄, C++ 기반 클래스의 참조 필드를 있는 필드로 씀(3.2절·3.3절).
 - 개정 1(2026-12-28): 첫 판과 구현.
 
@@ -106,10 +107,19 @@ vscode://rocks.sparks/levelScript/addReference?<percent-encoding한 JSON 객체>
 
 어느 프로그램이나 웹 페이지도 이 주소를 열 수 있다. 확장은 신뢰한 작업 공간 안의 `.spark` 파일만 고치고(`..`는 푼 뒤에 본다), 넣을 글자는 서버가 검사한다(3.3절). VS Code의 알림은 `[글자](command:…)`를 링크로 그리므로, 알림에 보일 글자는 링크가 되지 않게 끊는다.
 
-VS Code 창이 여럿이면 주소는 마지막으로 쓴 창이 받는다. 그 창이 연 폴더에 파일이 없으면 오류를 알리고 아무것도 바꾸지 않는다. 알맞은 창을 앞으로 가져오는 일은 LevelScript LS4e가 실제 VS Code에서 확인한다.
+### 4.1 다른 창으로 넘기기
+
+VS Code 창이 여럿이면 주소는 마지막으로 쓴 창이 받는다. JSON 객체에 프로젝트 폴더의 file URI인 `folder`가 있고 받은 창의 작업 공간에 파일이 없으면, 확장이 그 폴더의 창을 열고 요청을 넘긴다. `folder`가 없으면 오류를 알리고 아무것도 바꾸지 않는다. 순서와 까닭은 [LevelScript](LevelScript/README.ko.md) 4.8절 "창 고르기"에 있다.
+
+- `src/levelScriptTarget.ts`: 주소의 글자를 먼저 거른다(둘 다 file URI, `.spark`, 파일이 `folder` 안). 디스크는 그 뒤에 본다. 네트워크 경로(`\\server\share`)면 디스크를 보기 전에 서버 이름을 보이고 허락을 받는다. 장치 경로(`\\.\`)는 거부한다. 파일이 `folder` 안의 Sparks 패키지에 없으면 거부한다.
+- `src/levelScriptInbox.ts`: 요청을 확장의 전역 저장 폴더 아래 `levelScriptRequests`에 파일로 남기고, 창마다 그 폴더를 지켜본다. 그 `folder` 하나만 연 창이 파일의 이름을 바꿔 가져간다. 이름 바꾸기는 한 창만 성공한다. 전역 저장 폴더는 프로필이 달라도 하나다.
+- 10분 동안 아무도 가져가지 않은 요청은 지우고 Sparks 출력 창에 한 줄 남긴다. 사용자가 작업 공간을 신뢰하지 않았거나, 그 창의 프로필에 확장이 없을 때다.
+- 언어 서버에 보내는 매개변수에는 `folder`가 없다.
 
 ## 5. 시험
 
 - `SparksLevelScriptEdit_*`: 넣는 자리, import, 이미 있는 필드와 handler, 필드와 handler를 함께 넣기, 원래 있던 진단 유지, 거부, 식별자가 아닌 글자, 언어 서버의 요청과 답, 할당 실패 전수.
 - `ShellSparksEditScripts_NotifiesProgramChanges`: 알림 여섯 가지, 열린 Transaction 동안의 미룸, 취소한 컴파일, 받은 자리에서 Transaction 열기, 종료 중 침묵.
-- `SparksVSCodeTests`: 확장 manifest의 `onUri`. 확장이 실제 VS Code에서 주소를 받는 것은 LS4e에서 본다.
+- `SparksVSCodeTests`: 확장 manifest의 `onUri`. 언어 서버까지 이어진 편집은 LS4e에서 본다.
+- `npm test`(`Tools/VSCode/sparks`): `levelScriptTarget`(폴더 밖, `..`, 인코딩한 구분자, 네트워크와 장치 경로, 패키지 찾기)과 `levelScriptInbox`(늦게 뜬 창, 이미 뜬 창, 여러 창의 경쟁, 거두기, 만료, 깨진 파일과 버려진 파일). `vscode`를 쓰지 않아 node만 있으면 된다.
+- 실제 VS Code 1.151.1(2026-12-28, 언어 서버 없이 창 고르기만): 꺼진 VS Code에서 창 하나로 열림, 이미 연 폴더의 창으로 감, `.code-workspace`로만 열려 있으면 그 폴더의 새 창이 가져감, 다른 프로필의 창으로 감, 패키지가 아닌 폴더와 폴더 밖 파일 거부, 신뢰하지 않은 창에서는 요청이 남음. 서버 이름을 묻는 창과 신뢰를 준 뒤의 진행은 보지 않았다.

@@ -80,9 +80,9 @@ function sourceUnchanged(source: string, before: fs.Stats): boolean {
     }
 }
 
-// staging 폴더 이름을 칸 이름으로 바꾼다. Windows는 방금 복사한 exe를 백신이 잡고 있으면 EPERM·EACCES·EBUSY로 실패하므로
-// 늘어나는 간격으로 다시 한다(rm과 같은 상수).
-async function renameWithRetries(from: string, to: string): Promise<void> {
+// 파일이나 폴더의 이름을 바꾼다. Windows는 방금 쓴 파일을 백신이 잡고 있으면 EPERM·EACCES·EBUSY로 실패하므로 늘어나는 간격으로
+// 다시 한다(rm과 같은 상수).
+export async function renameWithRetries(from: string, to: string): Promise<void> {
     for (let attempt = 1; ; ++attempt) {
         try {
             fs.renameSync(from, to);
