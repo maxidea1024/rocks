@@ -773,6 +773,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::IkGoalSpace",
+      "id": "363069f15e8b43e3960df650341db99e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::IkRig",
       "id": "93525492b33f4a339c430cb1e0a16907",
       "aliases": [],

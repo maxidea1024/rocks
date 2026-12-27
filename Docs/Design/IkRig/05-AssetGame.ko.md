@@ -65,7 +65,7 @@ const IkRigSolveResult result = runner.Solve({componentToWorld}, localPose, requ
 | 속성 | 기본 | 뜻 |
 |---|---|---|
 | `rig` | — | 에셋. 고르지 않으면 컴파일 오류 |
-| `goals[]` | 없음 | 핀으로 줄 목표(아래). 64개까지 |
+| `goals[]` | 없음 | 핀으로 줄 목표(아래). 60개까지 |
 | `weight` | 1 | 그래프의 다른 섞는 노드와 같은 입력(`AnimationWeightInput`: 수, 참·거짓, 커브) |
 | `startsFromReferencePose` | 거짓 | 참이면 입력 pose 대신 기준 pose에서 푼다. 입력 핀이 없어진다. UE는 핀을 두고 이은 것을 무시한다 |
 | `maxLod` | −1 | 이 번호보다 먼 LOD에서는 풀지 않는다(2.5절) |
@@ -76,12 +76,14 @@ const IkRigSolveResult result = runner.Solve({componentToWorld}, localPose, requ
 |---|---|---|
 | `name` | — | rig의 목표 이름. 비었거나 겹치면 컴파일 오류 |
 | `position`, `rotation` | 참, 거짓 | 핀 `이름.Position`(Vec3, cm), `이름.Rotation`(Vec3, 도)을 보인다 |
-| `positionAlpha`, `rotationAlpha` | 거짓, 거짓 | 핀 `이름.PositionAlpha`, `이름.RotationAlpha`(Float)를 보인다 |
+| `positionAlpha`, `rotationAlpha` | 거짓, 거짓 | 핀 `이름.PositionAlpha`, `이름.RotationAlpha`(Float)를 보인다. 위치나 회전의 핀이 있을 때만 뜻이 있다 |
 | `positionSpace`, `rotationSpace` | `Component` | 값의 공간(2.3절) |
 
 - 그래프의 값에는 회전 타입이 없다. 회전 핀은 X가 roll, Y가 pitch, Z가 yaw다. UE의 벡터를 회전으로 바꾸는 규칙과 같다.
 - 핀을 보이지 않는 칸은 그 값을 주지 않은 것이다: 위치 핀이 없으면 위치의 비율이 0이고, 회전 핀이 없으면 회전의 비율이 0이다. 비율 핀이 없으면 1이다. 그래서 위치만 이으면 손의 회전은 애니메이션 그대로다. UE는 숨긴 핀의 값(0, 0, 0)으로 회전까지 돌린다.
-- 핀의 키가 목표의 이름에서 나오므로 줄의 차례를 바꿔도 이은 선이 남는다. 목표의 이름에 `.`이 들어도 된다. 만들어진 키가 다른 핀과 겹치면 컴파일 오류다.
+- 핀의 키가 목표의 이름에서 나오므로 줄의 차례를 바꿔도 이은 선이 남는다. 목표의 이름에 `.`이 들어도 된다.
+- 핀의 차례는 입력 자세, 가중, 그다음 줄마다 위치, 위치의 비율, 회전, 회전의 비율이다.
+- 이름이 비었거나 앞줄과 같은 줄은 핀을 내지 않는다. 이름을 적는 동안에도 다른 줄의 핀과 선이 남는다. 그런 줄이 있는 그래프는 컴파일되지 않는다.
 
 **목표가 정해지는 차례.** 목표마다 뒤가 이긴다. 섞지 않고 통째로 바꾼다.
 
@@ -100,7 +102,7 @@ const IkRigSolveResult result = runner.Solve({componentToWorld}, localPose, requ
 - 유한하지 않은 핀의 값이나 버린 솔버의 결과는 `ReportInvalid`로 알린다. 그 목표만 본의 자리에 둔다.
 - 콘솔 변수 `animation.ik_rig.enabled`(기본 참)를 끄면 모든 노드가 입력을 그대로 넘긴다(UE `a.animnode.IKRig.Enable`). IK의 비용을 재거나 문제를 가를 때 쓴다.
 
-**연결.** 메시마다 한 번 `BindIkRig`를 부른다. 캐릭터는 그 연결을 함께 쓴다. 메시에 없는 본의 목표, 쉬는 솔버, rig에 없는 핀의 목표를 여기서 한 번씩 경고로 남긴다. 그래프의 연결은 실패하지 않는다. IK가 되지 않는다고 캐릭터의 애니메이션이 멈추면 안 된다.
+**연결.** 메시마다 한 번 `BindIkRig`를 부른다. 캐릭터는 그 연결을 함께 쓴다. 메시에 없는 본의 목표, 쉬는 솔버, rig에 없는 핀의 목표를 여기서 한 번씩 경고로 남긴다([AnimationGraph 22.5절](../AnimationGraph/22-ExtensionDetail.ko.md)). 솔버의 경고에는 에셋에서의 번호를 함께 적는다. 그래프의 연결은 실패하지 않는다. IK가 되지 않는다고 캐릭터의 애니메이션이 멈추면 안 된다.
 
 에셋의 실행 자료(`IkRigTemplate`)는 그래프 자료가 갖는다([AnimationGraph 22.1절](../AnimationGraph/22-ExtensionDetail.ko.md)). 에셋을 읽지 못하면 그래프도 읽지 못한다. 다른 참조와 같다.
 

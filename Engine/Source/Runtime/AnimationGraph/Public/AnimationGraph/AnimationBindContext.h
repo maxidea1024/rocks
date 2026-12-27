@@ -62,6 +62,13 @@ public:
     Result<void> WarnMissingSlot(Name name) noexcept;
     Result<void> WarnMissingBlendProfile(Name name) noexcept;
 
+    // 위의 종류에 없는, 이 노드만의 경고다. 연결은 그대로 이어 간다. problem은 영어의 정적 글자다
+    // (모듈이 갖는 상수). name과 item은 있으면 함께 적는다. 오류: 할당 실패.
+    //
+    //   return context.WarnProblem("the goal is not in the IK rig", goal);
+    Result<void> WarnProblem(const char* problem, Name name = {},
+                             uint32 item = AnimationGraphWarning::NoItem) noexcept;
+
 private:
     Result<void> Warn(AnimationGraphWarningKind kind, Name name) noexcept;
 

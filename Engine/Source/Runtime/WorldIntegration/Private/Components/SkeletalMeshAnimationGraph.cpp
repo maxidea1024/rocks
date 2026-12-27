@@ -579,11 +579,11 @@ AnimationGraphEvaluation SkeletalMeshComponent::MakeGraphEvaluation(const Skinne
     AnimationGraphEvaluation options;
     options.isQuery = isQuery;
     options.evaluatesCurves = allowAnimCurveEvaluation_ && !isQuery;
-    // 물어보기만 하면 관성 노드가 위치를 보지 않는다.
+    const PoseInertializerFrame frame = SkeletalMeshInertialPose::MakeFrame(*this, mesh, required);
+    // world의 자리를 쓰는 노드(IK)는 물어볼 때도 본다.
+    options.componentToWorld = frame.componentToWorld;
+    // 물어보기만 하면 관성 노드가 순간 이동을 보지 않는다.
     if (!isQuery) {
-        const PoseInertializerFrame frame =
-            SkeletalMeshInertialPose::MakeFrame(*this, mesh, required);
-        options.componentToWorld = frame.componentToWorld;
         options.attachParent = frame.attachParent;
         options.teleportDistance = frame.teleportDistance;
     }

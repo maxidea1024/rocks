@@ -52,6 +52,18 @@ Result<void> AnimationBindContext::WarnMissingBlendProfile(Name name) noexcept {
     return Warn(AnimationGraphWarningKind::MissingBlendProfile, name);
 }
 
+Result<void> AnimationBindContext::WarnProblem(const char* problem, Name name,
+                                               uint32 item) noexcept {
+    ROCKS_ASSERT(problem != nullptr);
+    AnimationGraphWarning warning;
+    warning.kind = AnimationGraphWarningKind::NodeProblem;
+    warning.index = node_;
+    warning.name = name;
+    warning.problem = problem;
+    warning.item = item;
+    return warnings_.TryPushBack(warning);
+}
+
 Result<void> AnimationBindContext::Warn(AnimationGraphWarningKind kind, Name name) noexcept {
     AnimationGraphWarning warning;
     warning.kind = kind;

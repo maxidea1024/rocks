@@ -25,4 +25,7 @@ enum class IkBindIssue : uint8 {
     InvalidSetting,
 };
 
+// 로그에 적을 영어 문장이다. 수명은 정적이다.
+ROCKS_IKRIG_API const char* DescribeIkBindIssue(IkBindIssue issue) noexcept;
+
 } // namespace rocks
