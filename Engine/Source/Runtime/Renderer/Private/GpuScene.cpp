@@ -96,6 +96,7 @@ void PackExternalGpuSceneEntry(const GpuSceneExternalEntry& entry,
                                 static_cast<float>(actor.z), static_cast<float>(white)};
     // 바깥 행은 WPO를 늘 평가하고 자르지 않는다(53.5절).
     out[GpuSceneWorldOffsetFloat4] = {};
+    out[GpuSceneBoundsPadFloat4] = {};
 }
 
 } // namespace
@@ -159,10 +160,11 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
     const uint32 sectionStart =
         polyteRow != NoPolyteMesh && sections != nullptr ? sections->StartOf(sceneRow) : 0u;
     out[GpuSceneWorldOffsetFloat4] = {
-        scene.BoundsPad(sceneRow),
+        scene.WorldOffsetExtent(sceneRow),
         static_cast<float>(scene.WorldOffsetDisableDistanceSquared(sceneRow)),
         // 없으면(NoPolyteMesh) 더해서 0이 된다.
         static_cast<float>(polyteRow + 1u), static_cast<float>(sectionStart)};
+    out[GpuSceneBoundsPadFloat4] = {scene.BoundsPad(sceneRow), 0.0f, 0.0f, 0.0f};
 }
 
 void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting, bool highQuality,

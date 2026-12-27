@@ -244,7 +244,7 @@ TEST(GpuScene_EntryLayoutAndDirtyOnlyUpload) {
     CHECK(bench.gpu.UploadRanges().IsEmpty());
 }
 
-// 시험 4: UploadGpuScene은 구간마다 UpdateBuffer를 부른다(offset = 첫 행 × 192 byte, 크기·내용
+// 시험 4: UploadGpuScene은 구간마다 UpdateBuffer를 부른다(offset = 첫 행 × 항목 byte, 크기·내용
 // 일치).
 TEST(GpuScene_UploadRecordsBufferUpdates) {
     Bench bench;

@@ -152,8 +152,8 @@ PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, 
                             float3 boxExtent) {
     const uint row = item.row & PolyteRowMask;
     const bool always = (item.row & PolyteAlwaysVisible) != 0u;
-    // 켜진 WPO의 최대 변위(cm)만큼 상자를 늘린다(Renderer 53.5절).
-    const float worldPad = polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4].x;
+    // WPO와 머티리얼 변위가 옮기는 길이(cm)만큼 상자를 늘린다(Renderer 53.5절, Polyte 9.5절).
+    const float worldPad = polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneBoundsPadFloat4].x;
     const float3 extent = boxExtent + HzbLocalPad(HzbAxisScale(object), worldPad);
     const HzbBox box = HzbProjectBox(object, camera, center, extent);
     const HzbRect rect = HzbRectOf(box, camera.viewSize);

@@ -49,7 +49,8 @@ ROCKS_POLYTE_TESSELLATION_CONSTANT PolytePatchFactorMask = 15u;
 // 작은 삼각형: patch 안 번호(6 bit) | 완성 patch의 번호다.
 ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteMicroPatchShift = 6u;
 ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteMicroTriangleMask = 63u;
-ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteMaxPatches = 1u << 26u;
+// patch마다 작은 삼각형이 많아야 64개라, 이보다 크면 세는 값이 32 bit를 넘을 수 있다.
+ROCKS_POLYTE_TESSELLATION_CONSTANT PolyteMaxPatches = 1u << 25u;
 
 // ---- 표 polyteDisplacement: 줄마다 float4 둘 ----
 // 변위 값(PolyteDisplacementRow)과, (factor 배율, 가까운 평면(cm), 그림자면 1, 0)이다.

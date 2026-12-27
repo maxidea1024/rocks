@@ -107,7 +107,7 @@ Object LoadObject(const shader::ShaderFloat4* entry) noexcept {
                   MinAxisScale);
     object.largestAxis =
         math::Max(object.axisScale.x, math::Max(object.axisScale.y, object.axisScale.z));
-    object.worldPad = entry[GpuSceneWorldOffsetFloat4].x;
+    object.worldPad = entry[GpuSceneBoundsPadFloat4].x;
     return object;
 }
 

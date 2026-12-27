@@ -223,7 +223,7 @@ constinit CVar<int32> PolyteMaxPatchesVar =
     cvar::Var("render.polyte.max_patches", static_cast<int32>(PolyteSettings{}.maxPatches))
         .Help("Most patches that Polyte displacement can hold in one pass. The list starts small "
               "and grows up to this size (UE r.Nanite.MaxVisiblePatches).")
-        .Range(1024, 1 << 26);
+        .Range(1024, 1 << 25);
 
 constinit CVar<int32> PolyteMaxMicroTrianglesVar =
     cvar::Var("render.polyte.max_micro_triangles",
