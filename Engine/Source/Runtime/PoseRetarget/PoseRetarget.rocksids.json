@@ -843,6 +843,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RetargetCurveMap::source",
+      "id": "93d1ed7b35d34c31b568ec9a85c2f31d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetCurveMap::target",
+      "id": "17a12d45c2a448bd9a6e955c7f8afecd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetCurveOutput::copiesSource",
+      "id": "0d3fb3b89e5743aa935414745ceea345",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetCurveOutput::maps",
+      "id": "adb95ecc9f824dbda6d699bde2631f1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RetargetIkChainSettings::chain",
       "id": "db524a6ee63f4e62b5e2eb26fd3f4c5a",
       "aliases": [],
@@ -908,6 +936,104 @@
       "kind": "field",
       "name": "rocks::RetargetPose::rotations",
       "id": "f4e0e29fa65f40faa693f26f77403d1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetSourceScale::isPivotOnFloor",
+      "id": "ef5bdd5e78aa4842a8a598725c7702ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetSourceScale::pivot",
+      "id": "0be92eacd7dc491581b23f6b3e7c33d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetSourceScale::pivotBone",
+      "id": "576a326baba6461aaeaf10825601e41a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetSourceScale::scale",
+      "id": "1e0410b2ca434202a957da68379a959f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RootMotionStepSettings::globalOffset",
+      "id": "a598efa9f2fb4cf9bcb9d340a27cc14e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RootMotionStepSettings::globalRotationOffset",
+      "id": "c35490cc8c7a40c9b68fb7b306b11d45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RootMotionStepSettings::height",
+      "id": "056867363ce3467da59793980a089a4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RootMotionStepSettings::keepsPelvisOffset",
+      "id": "88f071aa3077496eb0dd27db34647048",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RootMotionStepSettings::motion",
+      "id": "6fddaee4ccae41749f88b9b93fd508be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RootMotionStepSettings::movesOtherChildren",
+      "id": "cd3d00fb51f246279dacd2cf08233793",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RootMotionStepSettings::sourceRoot",
+      "id": "7905ffd7b9c0412e951c637592770394",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RootMotionStepSettings::targetPelvis",
+      "id": "5ebf7d4fba854780babacde41e6716a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RootMotionStepSettings::targetRoot",
+      "id": "2f87c84c875543bf8c086a1bc9a9a229",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RootMotionStepSettings::turnsWithPelvis",
+      "id": "dd1c4d54e68047209d0d2f71416292d6",
       "aliases": [],
       "retired": false
     },
@@ -1459,6 +1585,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RetargetCurveMap",
+      "id": "8d39448fc0504931ba975633163ba06f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RetargetCurveOutput",
+      "id": "e113d359de3f4f8e84d4de44f4d614bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RetargetForwardAxis",
       "id": "50e1a7e08c1f457aa57fae3bf5008319",
       "aliases": [],
@@ -1487,6 +1627,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RetargetScalePivot",
+      "id": "2be8be654f9e44f9923738ec02b85608",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RetargetSide",
       "id": "e8935946116345748d674d081df3944c",
       "aliases": [],
@@ -1494,8 +1641,36 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RetargetSourceScale",
+      "id": "25e7616b9cde43b3b362004a0291e38a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RetargetTranslationMode",
       "id": "c21d8b436a844cf88c4b3d70d1bfcf17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RootHeightSource",
+      "id": "4dcb4247712d40a9bde2c527f90d7d4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RootMotionSource",
+      "id": "a72abf1466a64a0892621b3fa66c0565",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RootMotionStepSettings",
+      "id": "0f2197f1b5d34134bb41e39cdde99eaf",
       "aliases": [],
       "retired": false
     },

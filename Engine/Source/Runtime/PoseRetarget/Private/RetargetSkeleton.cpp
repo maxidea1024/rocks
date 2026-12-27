@@ -1,4 +1,5 @@
 #include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <PoseRetarget/RetargetSkeleton.h>
 
@@ -7,6 +8,8 @@ namespace rocks {
 namespace {
 
 using SkeletonIssue = RetargetBindIssue::Kind;
+
+constexpr float MinimumSourceScale = 0.01f;
 
 Result<void> AddSkeletonIssue(Array<RetargetBindIssue>& issues, SkeletonIssue kind,
                               RetargetSide side, Name name) noexcept {
@@ -36,10 +39,11 @@ RetargetSkeleton::RetargetSkeleton(Allocator& allocator) noexcept
 }
 
 Result<void> RetargetSkeleton::Build(const IkHierarchyInput& input, const RetargetRig& rig,
-                                     RetargetSide side, Array<RetargetBindIssue>& issues) noexcept {
+                                     const RetargetSourceScale& scale, RetargetSide side,
+                                     Array<RetargetBindIssue>& issues) noexcept {
     pelvisBone_ = rig.pelvisBone;
     rootBone_ = rig.rootBone;
-    if (auto built = BuildPose(input, rig.pose, side, issues); !built) {
+    if (auto built = BuildPose(input, rig.pose, scale, side, issues); !built) {
         return built;
     }
 
@@ -53,7 +57,7 @@ Result<void> RetargetSkeleton::Build(const IkHierarchyInput& input, const Retarg
 }
 
 Result<void> RetargetSkeleton::BuildPose(const IkHierarchyInput& input, const RetargetPose& pose,
-                                         RetargetSide side,
+                                         const RetargetSourceScale& scale, RetargetSide side,
                                          Array<RetargetBindIssue>& issues) noexcept {
     // 먼저 메시의 기준 pose로 뼈대를 검사하고 본을 찾는다.
     if (auto built = hierarchy_.Build(input); !built) {
@@ -107,9 +111,50 @@ Result<void> RetargetSkeleton::BuildPose(const IkHierarchyInput& input, const Re
             Quat(Quatd(reference.rotation) * rotation.Value());
     }
 
+    if (auto scaled = ScalePose(input, scale, side, issues); !scaled) {
+        return scaled;
+    }
+
     IkHierarchyInput posed = input;
     posed.referenceLocal = poseLocal_.View();
     return hierarchy_.Build(posed);
+}
+
+Result<void> RetargetSkeleton::ScalePose(const IkHierarchyInput& input,
+                                         const RetargetSourceScale& scale, RetargetSide side,
+                                         Array<RetargetBindIssue>& issues) noexcept {
+    if (scale.scale == 1.0f) {
+        return Result<void>::Success();
+    }
+
+    if (!math::IsFinite(scale.scale)) {
+        return AddSkeletonIssue(issues, SkeletonIssue::InvalidSetting, side, {});
+    }
+
+    RetargetPoseScale made;
+    if (scale.pivot == RetargetScalePivot::Bone) {
+        const Name name = scale.pivotBone != Name{} ? scale.pivotBone : rootBone_;
+        made.pivotBone = hierarchy_.FindBone(name);
+        if (made.pivotBone < 0) {
+            return AddSkeletonIssue(issues, SkeletonIssue::MissingBone, side, name);
+        }
+
+        made.isPivotOnFloor = scale.isPivotOnFloor;
+        made.restPivot = made.PivotAt(
+            ComponentOf(poseLocal_.View(), input.parents, static_cast<uint32>(made.pivotBone))
+                .translation);
+    }
+
+    made.factor = static_cast<double>(math::Max(scale.scale, MinimumSourceScale));
+    for (usize bone = 0; bone < poseLocal_.Size(); ++bone) {
+        // 부모에서 본까지의 거리를 모두 바꾸면 component 자리도 같은 만큼 바뀐다.
+        const Vec3d local = Vec3d(poseLocal_[bone].translation);
+        poseLocal_[bone].translation =
+            Vec3(input.parents[bone] < 0 ? made.Scale(local, made.restPivot) : local * made.factor);
+    }
+
+    poseScale_ = made;
+    return Result<void>::Success();
 }
 
 Result<void> RetargetSkeleton::AddChain(const IkRigChain& chain, RetargetSide side,

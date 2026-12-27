@@ -142,6 +142,16 @@ RetargetResult RetargetRunner::RunLoaded(const RetargetInput& input,
 
 void RetargetRunner::LoadSource(const RetargetInput& input, RetargetResult& result) noexcept {
     const RetargetSkeleton& skeleton = binding_->Source();
+    const RetargetPoseScale& scale = skeleton.PoseScale();
+    // 크기를 바꾸기 앞의 리타깃 pose다.
+    const auto referenceOf = [&](uint32 bone) noexcept {
+        Transform3d reference = Unscaled(skeleton.PoseComponent(bone));
+        if (!scale.IsIdentity()) {
+            reference.translation = scale.Unscale(reference.translation, scale.restPivot);
+        }
+
+        return reference;
+    };
     const IkHierarchy& hierarchy = skeleton.Hierarchy();
     ROCKS_ASSERT(input.source.Size() == source_.Size());
     usize next = 0;
@@ -165,13 +175,25 @@ void RetargetRunner::LoadSource(const RetargetInput& input, RetargetResult& resu
         }
 
         // 값이 없는 본은 리타깃 pose의 모양으로 부모에 잇는다.
-        const Transform3d reference = Unscaled(skeleton.PoseComponent(bone));
+        const Transform3d reference = referenceOf(bone);
         const int32 parent = hierarchy.ParentIndex(bone);
-        source_[bone] = parent < 0 ? reference
-                                   : Transform3d::MultiplyDiscardShear(
-                                         reference.RelativeToDiscardShear(Unscaled(
-                                             skeleton.PoseComponent(static_cast<uint32>(parent)))),
-                                         source_[static_cast<usize>(parent)]);
+        source_[bone] =
+            parent < 0
+                ? reference
+                : Transform3d::MultiplyDiscardShear(
+                      reference.RelativeToDiscardShear(referenceOf(static_cast<uint32>(parent))),
+                      source_[static_cast<usize>(parent)]);
+    }
+
+    if (scale.IsIdentity()) {
+        return;
+    }
+
+    const Vec3d pivot = scale.PivotAt(
+        scale.pivotBone < 0 ? Vec3d::Zero()
+                            : source_[static_cast<usize>(scale.pivotBone)].translation);
+    for (Transform3d& bone : source_) {
+        bone.translation = scale.Scale(bone.translation, pivot);
     }
 }
 

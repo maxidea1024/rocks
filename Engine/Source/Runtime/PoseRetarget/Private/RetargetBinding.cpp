@@ -38,12 +38,14 @@ RetargetBinding::RetargetBinding(SharedPtr<const RetargetTemplate> retarget,
 }
 
 Result<void> RetargetBinding::Build(const RetargetBindInput& input, Allocator& allocator) noexcept {
-    if (auto built = source_.Build(input.source, retarget_->source, RetargetSide::Source, issues_);
+    if (auto built = source_.Build(input.source, retarget_->source, retarget_->sourceScale,
+                                   RetargetSide::Source, issues_);
         !built) {
         return built;
     }
 
-    if (auto built = target_.Build(input.target, retarget_->target, RetargetSide::Target, issues_);
+    if (auto built =
+            target_.Build(input.target, retarget_->target, {}, RetargetSide::Target, issues_);
         !built) {
         return built;
     }

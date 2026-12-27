@@ -6,8 +6,10 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <PoseRetarget/RetargetChainMap.h>
+#include <PoseRetarget/RetargetCurveOutput.h>
 #include <PoseRetarget/RetargetLodLimit.h>
 #include <PoseRetarget/RetargetRig.h>
+#include <PoseRetarget/RetargetSourceScale.h>
 #include <PoseRetarget/RetargetStep.h>
 
 namespace rocks {
@@ -28,7 +30,7 @@ struct RetargetTemplate {
 
     explicit RetargetTemplate(Allocator& allocator) noexcept
         : name(allocator), source(allocator), target(allocator), chainMap(allocator),
-          steps(allocator) {
+          steps(allocator), curves(allocator) {
     }
 
     RetargetTemplate(const RetargetTemplate&) = delete;
@@ -42,6 +44,10 @@ struct RetargetTemplate {
     Array<RetargetChainMap> chainMap;
     // 적은 차례대로 돈다.
     Array<Step> steps;
+    // 모든 step보다 먼저 원본에 듣는다.
+    RetargetSourceScale sourceScale;
+    // 부르는 쪽이 MapRetargetCurves에 준다. pose를 옮기는 데는 쓰지 않는다.
+    RetargetCurveOutput curves;
 };
 
 } // namespace rocks

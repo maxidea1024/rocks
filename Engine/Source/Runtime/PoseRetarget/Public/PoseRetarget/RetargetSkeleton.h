@@ -11,8 +11,10 @@
 #include <IkRig/IkHierarchyInput.h>
 #include <PoseRetarget/RetargetBindIssue.h>
 #include <PoseRetarget/RetargetChain.h>
+#include <PoseRetarget/RetargetPoseScale.h>
 #include <PoseRetarget/RetargetRig.h>
 #include <PoseRetarget/RetargetSide.h>
+#include <PoseRetarget/RetargetSourceScale.h>
 
 namespace rocks {
 
@@ -23,8 +25,10 @@ public:
     explicit RetargetSkeleton(Allocator& allocator) noexcept;
 
     // 뼈대를 복사하고 리타깃 pose와 사슬을 푼다. 풀지 못한 사슬은 빼고 까닭을 issues 끝에 적는다.
-    // 한 번만 부른다. 오류: 뼈대가 잘못이면 InvalidArgument(IkHierarchy::Build). OutOfMemory.
-    Result<void> Build(const IkHierarchyInput& input, const RetargetRig& rig, RetargetSide side,
+    // scale은 리타깃 pose의 크기를 바꾼다(4.4절). 원본에만 준다. 한 번만 부른다. 오류: 뼈대가
+    // 잘못이면 InvalidArgument(IkHierarchy::Build). OutOfMemory.
+    Result<void> Build(const IkHierarchyInput& input, const RetargetRig& rig,
+                       const RetargetSourceScale& scale, RetargetSide side,
                        Array<RetargetBindIssue>& issues) noexcept;
 
     // 기준 pose(ReferenceComponent)는 메시의 것이 아니라 리타깃 pose다.
@@ -39,6 +43,11 @@ public:
 
     const Transform3d& PoseComponent(uint32 bone) const noexcept {
         return hierarchy_.ReferenceComponent(bone);
+    }
+
+    // 매 프레임의 pose에도 줄 크기다. 리타깃 pose에는 이미 들어 있다.
+    const RetargetPoseScale& PoseScale() const noexcept {
+        return poseScale_;
     }
 
     // rig의 골반과 루트 본의 이름이다. 메시에 없을 수 있다.
@@ -60,6 +69,10 @@ public:
 
 private:
     Result<void> BuildPose(const IkHierarchyInput& input, const RetargetPose& pose,
+                           const RetargetSourceScale& scale, RetargetSide side,
+                           Array<RetargetBindIssue>& issues) noexcept;
+    // 크기 설정을 연결하고 poseLocal_에 준다.
+    Result<void> ScalePose(const IkHierarchyInput& input, const RetargetSourceScale& scale,
                            RetargetSide side, Array<RetargetBindIssue>& issues) noexcept;
     Result<void> AddChain(const IkRigChain& chain, RetargetSide side,
                           Array<RetargetBindIssue>& issues) noexcept;
@@ -67,6 +80,7 @@ private:
     IkHierarchy hierarchy_;
     Array<Transform3f> poseLocal_;
     Array<RetargetChain> chains_;
+    RetargetPoseScale poseScale_;
     Name pelvisBone_;
     Name rootBone_;
 };

@@ -3,6 +3,7 @@
 #include "../Private/CopySourcePoseStep.h"
 #include "../Private/FilterBoneStep.h"
 #include "../Private/PinBoneStep.h"
+#include "../Private/RootMotionStep.h"
 #include "../Private/StretchChainStep.h"
 #include "RetargetBoneScene.h"
 
@@ -11,7 +12,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-// 본 step 여섯을 함께 쓰는 시험이다(Docs/Design/PoseRetarget 4.3절).
+// 본 step 여섯과 루트 모션을 함께 쓰는 시험이다(Docs/Design/PoseRetarget 4.3절, 4.4절).
 namespace rocks::retarget_bone_step_tests_file {
 
 namespace {
@@ -58,6 +59,8 @@ struct EveryBoneStepScene : BoneScene {
         AddBoneStep(PinBoneStep::Make(pin, allocator));
         AddBoneStep(FilterBoneStep::Make(filter, allocator));
         AddBoneStep(AdditivePoseStep::Make(additive, pose, allocator));
+        AddBoneStep(RootMotionStep::Make({}, allocator));
+        retarget->sourceScale.scale = 1.5f;
     }
 };
 
@@ -67,7 +70,7 @@ TEST(RetargetBoneStep_BindFailsWithoutMemory) {
     EveryBoneStepScene scene(1300);
     REQUIRE(scene.BindBones());
     CHECK(scene.binding->Issues().IsEmpty());
-    CHECK(scene.binding->Steps().Size() == 9);
+    CHECK(scene.binding->Steps().Size() == 10);
     const RetargetBindInput input{scene.source.Input(), scene.target.Input()};
     const auto make = [&](Allocator& allocator) noexcept {
         auto binding = BindRetarget(scene.retarget, input, allocator);

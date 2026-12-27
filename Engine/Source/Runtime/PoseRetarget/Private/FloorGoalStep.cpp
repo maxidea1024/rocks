@@ -2,6 +2,7 @@
 #include "FloorGoalWork.h"
 #include "ForwardAxisMath.h"
 #include "GoalSettingValues.h"
+#include "ToeLift.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
@@ -12,13 +13,6 @@ namespace rocks {
 
 namespace {
 
-// 끝이 이만큼 아래여도 바닥 위로 본다(cm). 바닥에 꼭 놓인 끝이 반올림으로 조금 내려가면 0에
-// 가까운 답이 음수가 되어, 발가락이 반대쪽 답으로 뒤집힌다.
-constexpr double FloorTolerance = 1.0e-4;
-// 끝이 도는 원의 높이가 이보다 작으면 굽혀도 올라가지 않는 것으로 본다(cm). 옆으로 누운 발에서
-// 축이 서면 반올림한 높이만 남아, 뜻 없는 각이 나온다.
-constexpr double MinimumToeRise = 1.0e-3;
-
 bool PrepareFloorGoal(FloorGoalSettings& settings) noexcept {
     FloorFootSettings& foot = settings.foot;
     return goal_settings::ClampAlphas(
@@ -28,39 +22,6 @@ bool PrepareFloorGoal(FloorGoalSettings& settings) noexcept {
                                         &settings.toeVelocityCutoffFrequency},
                                        0.0f) &&
            math::IsFinite(foot.vertical);
-}
-
-// start 둘레에서 axis로 돌릴 때 end의 높이가 0이 되는 가장 작은 양의 각이다(라디안). end가 이미
-// 바닥 위에 있거나 위로 돌려서는 닿지 않으면 0이다. 축이 서 있어 높이가 변하지 않아도 0이다.
-//
-// end는 축 둘레의 원을 돈다. r = end − start일 때 높이는 로드리게스 공식의 z 성분이다:
-//   start.z + r.z cosθ + (axis × r).z sinθ + axis.z (axis · r) (1 − cosθ)
-//   = a cosθ + b sinθ + c = |(a, b)| cos(θ − atan2(b, a)) + c
-double ToeLiftAngle(const Vec3d& start, const Vec3d& end, const Vec3d& axis) noexcept {
-    if (end.z >= -FloorTolerance) {
-        return 0.0;
-    }
-
-    const Vec3d toe = end - start;
-    const double fixed = axis.z * Dot(axis, toe);
-    const double a = toe.z - fixed;
-    const double b = Cross(axis, toe).z;
-    const double c = start.z + fixed;
-    const double radius = math::Sqrt(a * a + b * b);
-    if (radius < MinimumToeRise) {
-        return 0.0;
-    }
-
-    // 바닥에 닿지 않으면 가장 높이 올라가는 각이다.
-    const double phase = math::Atan2(b, a);
-    const double spread = math::Acos(math::Clamp(-c / radius, -1.0, 1.0));
-    const double first = math::UnwindRadians(phase + spread);
-    const double second = math::UnwindRadians(phase - spread);
-    if (first < 0.0 || second < 0.0) {
-        return math::Max(math::Max(first, second), 0.0);
-    }
-
-    return math::Min(first, second);
 }
 
 } // namespace
@@ -286,9 +247,9 @@ bool FloorGoalStep::Finish(RetargetFrame& frame, Span<const RetargetGoal> goals,
 
         Transform3d component = pose.Component(toe.bone);
         const Vec3d axis = component.rotation.RotateVector(toe.axis);
-        const double lift =
-            ToeLiftAngle(component.translation,
-                         component.translation + component.rotation.RotateVector(toe.end), axis);
+        const double lift = floor_math::ToeLiftAngle(
+            component.translation, component.translation + component.rotation.RotateVector(toe.end),
+            axis);
         const FloorGoalSettings& settings = entry.settings;
         const OneEuroSettings filter{
             .cutoffFrequency = static_cast<double>(settings.toeCutoffFrequency),
