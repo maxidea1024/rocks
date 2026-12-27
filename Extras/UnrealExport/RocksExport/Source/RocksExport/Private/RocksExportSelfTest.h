@@ -49,6 +49,10 @@ namespace RocksExportSelfTest
 	// 섹션 연결, 즉시 이벤트, 커브, 클립 참조, 빼는 설정 키를 보고 두 번 추출한 bytes가 같은지 본다.
 	void RunMontageExtraction(TArray<FString>& Errors);
 
+	// Blend Space 추출(23.3절): golden과 같은 내용의 1차원·2차원과 빈 조준 블렌드를 내보내 축 수·축 설정·표본(한 장의 시간,
+	// 클립 없는 표본, 쓰지 않는 축)·의존·빼는 설정 키를 보고 두 번 추출한 bytes가 같은지, 네 클래스가 범위 안인지 본다.
+	void RunBlendSpaceExtraction(TArray<FString>& Errors);
+
 	// 물리 재질 추출(19.1절): 엔진 기본 물리 재질을 내보내 클래스·1:1 설정 키·SurfaceType 이름·빈 data, 추출 전후 덤프가
 	// 같은지, UPhysicalMaterial 범위 안·UPhysicalMaterialMask 범위 밖 분류를 본다.
 	void RunPhysicalMaterialExtraction(TArray<FString>& Errors);

@@ -53,7 +53,7 @@ struct GraphCommandletContext {
 ROCKS_NODEGRAPHTOOLS_API Result<int32>
 RunGraphDumpCommand(void* context, Span<const StringView> args, CommandletOutput& output) noexcept;
 
-// graph-validate <파일>: 불변식 검사(GI1–GI14)와 도메인 schema Validate의 진단을 쓴다.
+// graph-validate <파일>: 불변식 검사(GI1–GI17)와 도메인 schema Validate의 진단을 쓴다.
 ROCKS_NODEGRAPHTOOLS_API Result<int32> RunGraphValidateCommand(void* context,
                                                                Span<const StringView> args,
                                                                CommandletOutput& output) noexcept;

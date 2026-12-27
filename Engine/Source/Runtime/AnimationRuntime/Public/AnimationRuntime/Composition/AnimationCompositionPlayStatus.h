@@ -18,6 +18,8 @@ struct AnimationCompositionPlayStatus {
     bool paused = false;
     // 이어질 섹션이 없는 끝에 닿아 머물러 있다.
     bool reachedEnd = false;
+    // 끝에서 스스로 블렌드 아웃하는지다(재생할 때 덮어쓴 값, 없으면 에셋 값).
+    bool autoBlendOut = true;
     float weight = 0.0f;
 
     // 아래는 마지막으로 시작한 블렌드다. AnimationCompositionPlayResume으로 옮기면 같은 가중이

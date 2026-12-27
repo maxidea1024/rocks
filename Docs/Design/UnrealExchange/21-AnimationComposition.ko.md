@@ -41,7 +41,8 @@ AnimMontage만을 위한 것이 아니다. UE 콘텐츠의 곡선 에셋을 옮�
   "slotTracks": [{ "slot": "DefaultSlot", "segments": [
     { "clip": { "objectPath": "/Game/A.A" }, "class": "AnimSequence",
       "clipStartTime": 0, "clipEndTime": 0.75, "playRate": 1, "loopCount": 2 }] }],
-  "sections": [{ "name": "Default", "startTime": 0, "nextSection": null, "metadataCount": 0 }],
+  "sections": [{ "name": "Default", "startTime": 0, "nextSection": null, "metadataCount": 0,
+    "linkMethod": "Absolute", "linkSlot": "DefaultSlot" }],
   "events": [], "eventTracks": [], "curves": []
 }
 ```
@@ -49,8 +50,9 @@ AnimMontage만을 위한 것이 아니다. UE 콘텐츠의 곡선 에셋을 옮�
 - **트랙과 세그먼트:** `FAnimSegment`의 값이다(`Classes/Animation/AnimCompositeBase.h`). 세그먼트는 UE 배열 순서다. UE가 저장한 시작 위치와 AnimMontage 길이는 적지 않는다. UE는 AnimMontage를 로드할 때 세그먼트를 빈틈없이 다시 붙이고 범위를 클립 길이로 자르므로(`FAnimTrack::ValidateSegmentTimes`) 둘 다 앞 세그먼트들의 길이에서 나온다.
 - **세그먼트의 클립:** UE는 `UAnimSequence`와 `UAnimComposite`를 받는다. `class`에 교환 클래스 이름을 적는다. composite는 범위 밖이라 임포터가 거부한다(21.6절).
 - **배율 0:** UE는 클립 `RateScale`과 `AnimPlayRate`의 곱이 0에 가까우면 배율 1로 재생한다(`GetValidPlayRate`). 추출은 `AnimPlayRate`만 0에 가까우면 `1 ÷ RateScale`을 적고 warning `SegmentPlayRateReplaced`를 단다. 화면에 보이는 속도가 같아진다. 클립 `RateScale`이 0에 가까우면 같은 속도를 낼 배율이 없으므로 `AnimPlayRate`를 그대로 적고 warning `SegmentClipRateZero`로 클립을 고치라고 알린다. Rocks는 배율이 0인 클립을 쓰는 컴포지션을 검증에서 거부한다.
-- **섹션:** 시작 시간은 `GetTime()`이 준 타임라인 기준 초다. 시작 시간 순으로 적는다. UE의 연결 방식(Link Method)은 버린다. Rocks에도 편집기 필드가 생기면(ACM10) 다시 본다.
-- **이벤트:** 클립의 이벤트(7절)와 같은 키에 `immediate`를 더한다. 값은 `FAnimNotifyEvent::IsBranchingPoint()`다. `MontageTickType`이 `BranchingPoint`인 것뿐 아니라 늘 branching point인 notify 클래스도 참이다. 시간은 `GetTriggerTime()`이다.
+- **섹션:** 시작 시간은 `GetTime()`이 준 타임라인 기준 초다. 시작 시간 순으로 적는다. 연결 방법은 아래와 같이 함께 적는다.
+- **이벤트:** 클립의 이벤트(7절)와 같은 키에 `immediate`를 더한다. 값은 `FAnimNotifyEvent::IsBranchingPoint()`다. 연결 방법도 적는다. `MontageTickType`이 `BranchingPoint`인 것뿐 아니라 늘 branching point인 notify 클래스도 참이다. 시간은 `GetTriggerTime()`이다.
+- **연결 방법(ACM10a):** 섹션과 이벤트에 `linkMethod`(`Absolute`, `Relative`, `Proportional`)와 `linkSlot`(`SlotIndex`의 트랙이 쓰는 슬롯 이름, 번호가 범위 밖이면 null)을 적는다. 시간은 방법과 상관없이 타임라인 기준 초이므로 뜻이 바뀌지 않는다. 편집기 전용 값이라 재생에는 쓰이지 않는다(AnimationComposition 13.4.3절). 키가 없는 묶음은 `Absolute`와 첫 트랙이다. 구간 이벤트의 끝은 UE가 방법을 시작과 같게 맞추고 슬롯만 따로 둔다. 끝의 슬롯이 시작과 다르면 warning `EventEndLinkSlot`으로 알리고 시작의 것을 적는다. UE는 저장한 `SlotIndex`를 로드할 때 0으로 되돌린다(`UAnimMontage::PostLoad`가 `Link`를 슬롯 없이 부른다). 그래서 디스크에서 연 에셋의 `linkSlot`은 늘 첫 슬롯이다. 다른 슬롯과 이 경고는 UE 편집기에서 고친 뒤 다시 열지 않은 에셋에서만 나온다.
 - **커브:** 클립의 float 커브(7절)와 같다. AnimMontage의 transform 커브는 UE에서도 쓰지 않으므로 개수가 0이 아니면 info `MontageTransformCurves`로만 알린다.
 
 이벤트와 커브를 쓰는 코드는 `FRocksAnimSequenceExtractor`에서 빼내 함께 쓴다. 클립 묶음의 bytes는 바뀌지 않아야 한다.
@@ -80,7 +82,7 @@ struct AnimationCompositionImportSpec {
 
 - 같은 클립은 `clips`에 한 번만 넣고 세그먼트는 번호로 가리킨다. 순서는 처음 나온 순서다.
 - 이벤트는 (시간, 트랙), 섹션은 시작 시간 순으로 정렬한다.
-- **재임포트:** 트랙, 세그먼트, 섹션, 커브는 명세 값으로 바꾼다. 이벤트와 블렌드 설정, 배율, 시간 늘이기 커브의 이름은 `replaceSettingsOnReimport`가 거짓이면 보존한다. 클립 임포트와 같은 규칙이다.
+- **재임포트:** 트랙, 세그먼트, 섹션, 커브는 명세 값으로 바꾼다. 이벤트와 블렌드 설정, 배율, 시간 늘이기 커브의 이름, 동기 그룹과 슬롯은 `replaceSettingsOnReimport`가 거짓이면 보존한다. 클립 임포트와 같은 규칙이다.
 - 쓴 뒤 `ValidateAnimationComposition`을 부른다. 위반은 실패가 아니라 경고 `AnimationCompositionNotPlayable`(detail = 진단 번호)이고, 어긴 규칙의 이름은 로그와 `issue`에 남는다. 만들다 만 에셋도 저장할 수 있어야 하고(ACD8), UE에도 클립이 짧아져 어긋난 AnimMontage가 있다. 쿠킹과 로드는 그대로 거부한다. 트랙이나 섹션이 하나도 없는 명세처럼 에셋을 만들 수 없는 것만 `InvalidSetting`으로 실패한다. 스켈레톤이나 클립 id가 빈 명세도 여기에 든다.
 - 슬롯이 스켈레톤에 없으면 그 검증이 알린다. 임포트가 스켈레톤을 고치지 않는다. 스켈레톤을 함께 옮기면 21.2절 때문에 생기지 않는다.
 
@@ -102,12 +104,13 @@ struct AnimationCompositionImportSpec {
 | `Skeleton` | `skeleton` | 필수 |
 | `BlendModeIn`, `BlendModeOut` | `blendIn.mode`, `blendOut.mode` | `Inertialization` → `Inertial`(EnumMap) |
 | `BlendProfileIn`, `BlendProfileOut` | `blendIn.boneProfile`, `blendOut.boneProfile` | 코드가 본다(21.8절) |
-| `SyncGroup` | 없음 | 비어 있지 않으면 경고. ACM11 |
+| `SyncGroup` | `syncGroup` | `None`이면 `syncSlot`도 비운다 |
+| `SyncSlotIndex` | `syncSlot` | 번호의 트랙이 쓰는 슬롯 이름. `SyncGroup`이 있는데 범위 밖이면 경고하고 비운다(첫 트랙). UE는 그런 AnimMontage를 그룹에 넣지 않는다. 다시 가져올 때 보존한 값의 슬롯이 새 트랙에 없으면 이벤트나 `timeStretchCurve`가 맞지 않을 때와 같이 값을 두고 알린다(`AnimationCompositionNotPlayable`) |
 | `TimeStretchCurveName` | `timeStretchCurve` | 그 이름의 커브가 `data.curves`에 있을 때만 옮긴다(이름은 대소문자를 가리지 않고, 커브의 이름을 쓴다). 커브가 없으면 UE도 쓰지 않으므로 비운다 |
 | `TimeStretchCurve` | 없음 | 구운 표식은 버린다. 커브를 옮기는데 `SamplingRate`가 60이 아니거나 `CurveValueMinPrecision`이 0.01이 아니면 경고한다(Rocks는 기본값으로만 굽는다) |
 | `MetaData`, `ParentAsset`, `AssetMappingTable` | 없음 | 비어 있지 않으면 경고 |
 | `bEnableRootMotionTranslation`, `bEnableRootMotionRotation`, `RootMotionRootLock` | 없음 | UE 4.5에서 없어진 설정. 앞의 둘 가운데 하나라도 켜졌으면 경고. UE가 로드할 때 클립에 옮겨 적는다 |
-| `bLoop`, `SyncSlotIndex`, `MarkerData`, `BranchingPointMarkers`, `BranchingPointStateNotifyIndices`, `CommonTargetFrameRate`, `SequenceLength`, `PreviewBasePose`, `PreviewPoseAsset`, `PreviewSkeletalMesh`, `AssetUserData`, `ThumbnailInfo` | 버림 | 파생 값이거나 편집기 값, AnimMontage가 쓰지 않는 값 |
+| `bLoop`, `MarkerData`, `BranchingPointMarkers`, `BranchingPointStateNotifyIndices`, `CommonTargetFrameRate`, `SequenceLength`, `PreviewBasePose`, `PreviewPoseAsset`, `PreviewSkeletalMesh`, `AssetUserData`, `ThumbnailInfo` | 버림 | 파생 값이거나 편집기 값, AnimMontage가 쓰지 않는 값 |
 
 - `BlendOption`이 `Custom`인데 `CustomCurve`가 null이면 UE는 말없이 Linear로 재생한다. Rocks는 그런 에셋을 거부하므로 `Linear`로 옮기고 경고를 낸다. 보이는 결과는 같다. 곡선을 가리키지만 묶음에서 옮겨지지 않았으면 `Custom`으로 두고 21.5절의 검증이 알린다.
 - 버린 이벤트 속성은 클립과 같이 `EventPropertiesDropped`로 센다.
@@ -127,8 +130,8 @@ UE `USkeleton::BlendProfiles`를 `Skeleton::blendProfiles`로 옮기고, AnimMon
 
 **스켈레톤.**
 
-- 프로필의 이름은 하위 객체 이름이다. `Mode`는 `TimeFactor`와 `WeightFactor`이고, 없으면 UE 기본값 `WeightFactor`다. `ProfileEntries`의 `BoneReference.BoneName`과 `BlendScale`이 본과 `scale`이 된다. `OwningSkeleton`은 버린다.
-- `Mode`가 `BlendMask`면 그 프로필을 빼고 경고한다. 그래프의 레이어 노드가 쓰는 것이고 AnimMontage는 고를 수 없다. 모르는 `Mode`는 `CorruptBundle`이다.
+- 프로필의 이름은 하위 객체 이름이다. `Mode`는 `TimeFactor`, `WeightFactor`, `BlendMask`이고, 없으면 UE 기본값 `WeightFactor`다. `ProfileEntries`의 `BoneReference.BoneName`과 `BlendScale`이 본과 `scale`이 된다. `OwningSkeleton`은 버린다.
+- `BlendMask`도 옮긴다(개정 76 — 전에는 빼고 경고했다). UE Blend Space의 본별 속도가 이 방식만 고르기 때문이다(23.4절). 모르는 `Mode`는 `CorruptBundle`이다.
 - 쓸 수 없는 항목은 UE가 보이는 결과에 맞추고 프로필마다 경고 하나를 낸다. 항목 하나 때문에 스켈레톤 전체가 실패하면 안 된다.
   - 음수 `BlendScale`은 음의 무한대까지 0으로 바꾼다. UE도 0으로 자르거나, 0일 때와 같은 최소 가중을 쓴다.
   - 이름이 `None`인 본과, NaN이나 양의 무한대인 `BlendScale`은 뺀다.
@@ -145,4 +148,4 @@ UE `USkeleton::BlendProfiles`를 `Skeleton::blendProfiles`로 옮기고, AnimMon
 
 두 임포터의 출력이 바뀌므로 `unreal_skeleton`과 `unreal_anim_montage`의 버전을 올린다.
 
-**시험.** 스켈레톤 변환은 방식 둘, `BlendMask`, 고친 항목마다의 경고와 형식 거부를 본다. 서비스는 새 임포트, 재임포트의 바꾸기·더하기·남기기, 겹친 이름을 본다. AnimMontage 변환은 방식과 프로필, 다른 스켈레톤의 프로필, 형식 거부를, 서비스는 필드와 재임포트, 스켈레톤에 없는 프로필의 경고를 본다. UE 자기 시험은 프로필이 있는 스켈레톤의 덤프 모양과 AnimMontage의 참조 경로를 본다. golden의 스켈레톤과 AnimMontage에도 프로필과 관성 블렌드를 넣고, 스켈레톤 임포트 → AnimMontage 임포트 → 검증을 이어서 본다.
+**시험.** 스켈레톤 변환은 방식 셋, 고친 항목마다의 경고와 형식 거부를 본다. 서비스는 새 임포트, 재임포트의 바꾸기·더하기·남기기, 겹친 이름을 본다. AnimMontage 변환은 방식과 프로필, 다른 스켈레톤의 프로필, 형식 거부를, 서비스는 필드와 재임포트, 스켈레톤에 없는 프로필의 경고를 본다. UE 자기 시험은 프로필이 있는 스켈레톤의 덤프 모양과 AnimMontage의 참조 경로를 본다. golden의 스켈레톤과 AnimMontage에도 프로필과 관성 블렌드를 넣고, 스켈레톤 임포트 → AnimMontage 임포트 → 검증을 이어서 본다.

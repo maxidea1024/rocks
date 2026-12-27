@@ -368,13 +368,22 @@ public:
     // 어느 사용자든 초점이 target이나 그 자손에 있는지다(UE HasFocusedDescendants와
     // HasAnyUserFocus를 함께 본 것 — 목록이 선택 바탕의 짙고 옅음을 고를 때).
     bool IsFocusWithin(const Element& target) const noexcept;
+    // 그 사용자의 모든 포인터(커서와 닿은 손가락)를 hover에서 지우고 툴팁을 닫는다. 사용자가 사라질
+    // 때 쓴다.
     void ClearHover(uint32 user) noexcept;
+    // 포인터 하나만 hover에서 지운다(Docs/Design/UiToolkit 20.18절). 그 사용자의 다른 포인터가 아직
+    // 위에 있는 요소는 나감을 받지 않는다. 마우스는 사용자마다 하나라 pointerId를 보지 않고, 툴팁도
+    // 닫는다. 기억이 없으면 아무 일도 없다.
+    //
+    // 사용 예(커서가 창을 떠남 — 닿아 있는 손가락은 그대로 둔다):
+    //   app.ClearHover(PointerSource::Mouse, event.userId, 0);
+    void ClearHover(PointerSource source, uint32 user, uint32 pointerId) noexcept;
     // 창이 그 사용자의 커서를 잃었을 때(MouseLeave·PointerCaptureLost) 합성 이동 기억을 지운다
     // (Docs/Design/UiToolkit 20.14절). 다음 실제 마우스 사건까지 그 사용자에게 합성 이동을 보내지
     // 않는다. hover는 건드리지 않는다(떠남이면 ClearHover도 부른다). 기억이 없으면 아무 일도 없다.
     //
     // 사용 예(입력 어댑터 — 커서가 창을 떠남):
-    //   app.ClearHover(event.userId);
+    //   app.ClearHover(PointerSource::Mouse, event.userId, 0);
     //   app.ForgetPointer(event.userId);
     void ForgetPointer(uint32 user) noexcept;
     bool HasAnyUserFocus(const Element& element) const noexcept;
@@ -872,11 +881,40 @@ private:
     void ReleaseTimers() noexcept;
     // 다음 툴팁 마감(열기 지연·떠남 지연)까지 남은 초다. 페이드 중이면 0이다.
     double SecondsUntilNextToolTip() const noexcept;
-    struct Hover {
-        uint32 user;
-        Array<WeakPtr<Element>> path;
+    // 포인터 하나의 hover 경로다(잎부터 — 20.18절). 마우스는 사용자마다 하나이고 pointerId를 보지
+    // 않는다. 요소는 사용자마다 첫 포인터가 들어올 때와 마지막 포인터가 나갈 때만 통지를 받는다.
+    struct HoverItem {
+        WeakPtr<Element> element;
+        // 이 사용자의 들어옴을 받은 요소다. 받지 않은 요소에는 나감도 보내지 않는다. 같은 사용자의
+        // 다른 포인터가 이어받으면 그 포인터의 항목으로 옮긴다.
+        bool entered = false;
     };
-    Result<void> UpdateHover(uint32 user, Element* hit, const SharedPtr<Element>& scope) noexcept;
+    struct Hover {
+        PointerSource source;
+        uint32 user;
+        uint32 pointerId;
+        Array<HoverItem> path;
+
+        bool Is(PointerSource otherSource, uint32 otherUser, uint32 otherPointer) const noexcept {
+            return source == otherSource && user == otherUser &&
+                   (source == PointerSource::Mouse || pointerId == otherPointer);
+        }
+    };
+    // 그 포인터의 경로를 hit까지로 바꾸고 달라진 요소에 알린다. 빈 hit는 지운다. 오류: 할당 실패,
+    // scope 밖 hit NotFound.
+    Result<void> UpdateHover(PointerSource source, uint32 user, uint32 pointerId, Element* hit,
+                             const SharedPtr<Element>& scope) noexcept;
+    // 닿은 손가락의 누름 처리기가 끝난 뒤 누른 경로(잎부터)에 들어옴을 보낸다(20.18절). 처리기가
+    // 뗀 요소는 건너뛴다. 조상이 누름을 capture했어도 경로 전부가 받는다.
+    Result<void> EnterTouchHover(const PointerEvent& event, Span<const SharedPtr<Element>> path,
+                                 const SharedPtr<Element>& scope) noexcept;
+    // hover_[index]를 빼고 나감을 알린다.
+    void ReleaseHover(usize index) noexcept;
+    // 모든 손가락의 hover를 지운다(터치 입력이 끊겼을 때).
+    void ReleaseTouchHover() noexcept;
+    // 포인터 하나의 경로에서 빠진 항목의 나감을 알린다. 그 사용자의 다른 포인터가 아직 위에 있으면
+    // 알리지 않고 그 포인터에 넘긴다.
+    void LeaveHoverItem(const HoverItem& item, uint32 user) noexcept;
     // 초점이 든 경로다(잎부터 루트까지). 보유자를 떼거나 없앤 뒤에도 남은 조상에게 나감을 알리려고
     // 초점과 따로 적어 둔다.
     struct FocusPath {
@@ -892,10 +930,10 @@ private:
     void SwitchFocusPath(uint32 user, Array<WeakPtr<Element>>&& next) noexcept;
     // 초점을 쥔 채 트리에서 옮겨진 holder의 경로를 다시 맞춘다. focusChanging_ 안에서 부른다.
     void SyncFocusPath(uint32 user, Element& holder) noexcept;
-    // capture를 잡은 순간 그 사용자의 hover 경로를 captor 경로로 줄인다 — captor의 자손 등 captor
+    // capture를 잡은 순간 그 포인터의 hover 경로를 captor 경로로 줄인다 — captor의 자손 등 captor
     // 조상이 아닌 요소가 나감을 받는다(UE ProcessReply의 capture 설정, SlateApplication.cpp
     // 3497–3535행).
-    Result<void> NarrowHoverToCaptor(uint32 user, const Element& captor,
+    Result<void> NarrowHoverToCaptor(const PointerEvent& event, const Element& captor,
                                      const SharedPtr<Element>& scope) noexcept;
     // 합성 이동을 위해 기억하는 사용자별 마지막 실제 마우스 사건이다(20.14절). gridRevision·
     // paintRevision은 그 자리의 hover를 마지막으로 구한 hit grid 판과 범위 루트 그리기 판이고,

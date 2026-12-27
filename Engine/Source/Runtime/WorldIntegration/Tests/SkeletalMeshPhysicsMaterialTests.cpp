@@ -9,9 +9,11 @@ namespace rocks::test::skeletal_mesh_physics_material_tests_file {
 
 using ragdoll_test_support::ArmBody;
 using ragdoll_test_support::BoneSpacing;
+using ragdoll_test_support::EmptyActor;
 using ragdoll_test_support::HandBody;
 using ragdoll_test_support::Ragdoll;
 using ragdoll_test_support::RootBody;
+using skeletal_mesh_per_poly_test_support::ApplyPerPolyMesh;
 using skeletal_mesh_per_poly_test_support::SpawnPerPoly;
 using skinned_mesh_component_tests_file::ErrorOf;
 
@@ -186,6 +188,36 @@ TEST(SkeletalPhysics_MaterialBodyOverrideFirst) {
     CHECK(BoneMaterial(rig, ArmBody) == BodyOverrideAsset);
     CHECK(BoneMaterial(rig, HandBody) == OverrideAsset);
     CHECK(BoneMaterial(rig, RootBody) == OverrideAsset);
+}
+
+// 등록하기 전에 메시 사본을 넣은 컴포넌트도 등록할 때 body override를 맞춘다.
+TEST(SkeletalPhysics_MaterialBodyOverrideBeforeRegister) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    SharedPtr<PhysicsAssetShared> physics = rig.MakeMutablePhysics();
+    REQUIRE(physics);
+    REQUIRE(physics->bodies[static_cast<usize>(ArmBody)].settings.physMaterialOverride.TryAssign(
+        BodyOverrideAsset, {}));
+    World& world = *rig.fixture.world;
+    auto spawned = world.SpawnActorDeferred<EmptyActor>();
+    REQUIRE(spawned);
+    auto added = world.AddComponent<SkeletalMeshComponent>(spawned.Value());
+    REQUIRE(added);
+    const ObjectHandle mesh = added.Value();
+    BodyMaterial slots[1];
+    slots[0].source = SlotAsset;
+    REQUIRE(ApplyPerPolyMesh(rig, mesh, false, SharedPtr<const PhysicsAssetShared>(Move(physics)),
+                             Span<const BodyMaterial>(slots), {}));
+    REQUIRE(world.FinishSpawning(spawned.Value()));
+    CHECK(BoneMaterial(rig, ArmBody) == SlotAsset);
+
+    BodyMaterial own;
+    own.source = BodyOverrideAsset;
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.ApplyBodyOverrideMaterial(0, BodyOverrideAsset, &own));
+    });
+    CHECK(BoneMaterial(rig, ArmBody) == BodyOverrideAsset);
+    CHECK(BoneMaterial(rig, HandBody) == SlotAsset);
 }
 
 } // namespace rocks::test::skeletal_mesh_physics_material_tests_file

@@ -74,7 +74,8 @@ public:
     virtual void OnNodeTypesChanged(Span<const NodeTypeKey> keys) noexcept = 0;
 };
 
-// 등록된 노드 종류다. descriptor의 staticPins·passThrough는 등록표가 소유한 사본을 가리킨다.
+// 등록된 노드 종류다. descriptor의 staticPins·passThrough·ownedGraphs는 등록표가 소유한 사본을
+// 가리킨다.
 struct RegisteredNodeType {
     // 공통 종류면 None이다.
     Name domain;
@@ -106,12 +107,13 @@ public:
     // schema 등록을 해제한다. 그 도메인의 노드 종류가 남아 있으면 Busy, 없는 id면 NotFound다.
     Result<void> UnregisterSchema(SchemaRegistrationId id) noexcept;
 
-    // domain에 노드 종류를 등록한다. 핀·통과 쌍 배열은 소유 복사한다(10절).
+    // domain에 노드 종류를 등록한다. 핀·통과 쌍·하위 그래프 역할 배열은 소유 복사한다(10절).
     //
     // 검사(InvalidArgument): 종류 이름이 None이거나 CommonNodeTypePrefix로 시작함, schemaVersion 0,
     // 정적 핀 수가 MaxPinsPerNode 초과, 핀 키 None·중복, 핀 타입이 UnresolvedPinType도 schema 표
     // 색인도 아님, maxEdges 0, 방향·종류·값 정책이 정의되지 않은 값, 입력 핀의 ordered, 통과 쌍이
-    // 정적 입력·출력 핀이 아니거나 같은 출력 중복, 정의되지 않은 capability 비트. 그 밖의 오류:
+    // 정적 입력·출력 핀이 아니거나 같은 출력 중복, 정의되지 않은 capability 비트, 겹치는
+    // 하위 그래프 역할. 그 밖의 오류:
     // Initialize 전 Unsupported, 도메인 schema 없음 NotFound, 같은 종류가 이미 있음 AlreadyExists,
     // names·할당 오류. 실패하면 등록표는 그대로다.
     Result<NodeTypeRegistrationId>
@@ -216,15 +218,16 @@ private:
 
     struct NodeTypeEntry {
         explicit NodeTypeEntry(Allocator& allocator) noexcept
-            : pins(allocator), passThrough(allocator) {
+            : pins(allocator), passThrough(allocator), ownedGraphs(allocator) {
         }
 
         NodeTypeRegistrationId id;
         RegisteredNodeType registered;
-        // registered.descriptor의 staticPins·passThrough가 가리키는 소유 사본이다. Array 이동은
-        // 저장소를 옮기지 않으므로 항목이 옮겨져도 Span이 유효하다.
+        // registered.descriptor의 staticPins·passThrough·ownedGraphs가 가리키는 소유 사본이다.
+        // Array 이동은 저장소를 옮기지 않으므로 항목이 옮겨져도 Span이 유효하다.
         Array<PinDescriptor> pins;
         Array<PassThroughPair> passThrough;
+        Array<OwnedGraphRole> ownedGraphs;
         ModuleLease lease;
     };
 

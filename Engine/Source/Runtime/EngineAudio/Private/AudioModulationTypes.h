@@ -20,6 +20,8 @@ inline constexpr uint32 MaxRetainedModulators = 64;
 inline constexpr uint32 MaxModulatorOverrides = 64;
 // 묶음 하나의 모듈레이션 명령 수다.
 inline constexpr uint32 MaxModulationCommandsPerBatch = 128;
+// 제어 쪽에 믹스의 지금 값을 청해 두고 기다리는 수의 상한이다(SaveControlMixProfile).
+inline constexpr uint32 MaxMixCaptures = 16;
 // 한 갱신의 dt 상한(초 — hitch 뒤 한 번에 뛰지 않게)이다.
 inline constexpr double MaxModulationStepSeconds = 0.1;
 inline constexpr uint32 InvalidModulatorEntry = NumericLimits<uint32>::Max();
@@ -39,7 +41,8 @@ enum class ModulationCommandType : uint8 {
     Release,
     UpdateModulator,
     OverrideModulator,
-    ClearModulatorOverride
+    ClearModulatorOverride,
+    CaptureMix
 };
 
 // SetMixStages의 단계 하나다(버스 키·목표·attack·release).
@@ -52,14 +55,15 @@ struct ModulationStageUpdate {
 
 struct ModulationCommand {
     ModulationCommandType type = ModulationCommandType::ActivateMix;
-    // ActivateMix·SoloMix·UpdateMix의 믹스다.
+    // ActivateMix·SoloMix·UpdateMix·CaptureMix의 믹스다.
     ControlMixRef mix;
     // SetGlobalBusValue의 버스, Retain·UpdateModulator·OverrideModulator의 모듈레이터다.
     ControlModulatorRef modulator;
     // DeactivateMix·SetMixStages·SetMixByFilter의 믹스 키, ClearGlobalBusValue의 버스 키, Release·
     // ClearModulatorOverride의 모듈레이터 키다.
     uint64 key = 0;
-    // 게임 쪽 활성화 번호다(믹스 끝 통지가 같은 활성화의 것인지 가린다).
+    // 게임 쪽 활성화 번호다(믹스 끝 통지가 같은 활성화의 것인지 가린다). CaptureMix는 요청
+    // 번호다(답이 같은 번호로 온다).
     uint64 activation = 0;
     float value = 1.0f;
     float fadeSeconds = -1.0f;
@@ -91,6 +95,24 @@ struct ModulationNameRecord {
 struct ModulationMixEnded {
     uint64 key = 0;
     uint64 activation = 0;
+};
+
+// 제어 쪽이 읽은 믹스 단계 하나다(CaptureMix — 3.65.3절). 필터와 단계 갱신으로 바꾼 값이다.
+struct ModulationMixCaptureStage {
+    // 실행 중에 만든 버스면 null이다.
+    AssetId bus{};
+    float value = 1.0f;
+    float attackSeconds = DefaultControlMixFadeSeconds;
+    float releaseSeconds = DefaultControlMixFadeSeconds;
+};
+
+// CaptureMix의 답이다.
+struct ModulationMixCapture {
+    uint64 request = 0;
+    // 믹스가 켜져 있었는지다. 꺼졌거나 꺼지는 중이면 거짓이고 단계가 없다.
+    bool active = false;
+    uint32 stageCount = 0;
+    ModulationMixCaptureStage stages[MaxControlMixStages];
 };
 
 // 묶음마다 게임 쪽이 읽어 넘기는 CVar 값이다(3.53.7절).

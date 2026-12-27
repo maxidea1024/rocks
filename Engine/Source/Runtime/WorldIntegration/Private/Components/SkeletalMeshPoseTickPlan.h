@@ -7,10 +7,10 @@ namespace rocks {
 // 스킨 메시의 Tick 한 번이 할 일이다(Docs/Design/AnimationComposition 8.4절의 표).
 struct SkeletalMeshPoseTickPlan {
     bool advancesCompositions = true;
-    bool advancesClip = true;
+    bool advancesMainPlayback = true;
     bool evaluatesPose = true;
-    // 단일 클립을 멈추면서 그 클립의 진행 중인 구간 이벤트를 끝낸다.
-    bool endsClipEvents = false;
+    // 컴포지션이 아닌 재생(단일 재생이나 그래프)을 멈추면서 진행 중인 구간 이벤트를 끝낸다.
+    bool endsMainEvents = false;
 };
 
 // 보이는지와 option으로 할 일을 정한다. isPlaying은 Tick을 시작할 때 진행 중인 컴포지션이
@@ -38,18 +38,18 @@ PlanSkeletalMeshPoseTick(bool isVisible, VisibilityBasedPoseTick option, bool is
         break;
     case VisibilityBasedPoseTick::OnlyTickAnimationCompositionsAndRefreshBonesWhenPlaying:
         // 보통의 블렌드 아웃은 재생 중이다. 관성 블렌드도 같게 끝까지 본다.
-        plan.advancesClip = isPlaying || isBlending;
+        plan.advancesMainPlayback = isPlaying || isBlending;
         plan.evaluatesPose = isPlaying || isBlending;
         break;
     case VisibilityBasedPoseTick::OnlyTickAnimationCompositionsWhenNotRendered:
-        plan.advancesClip = false;
+        plan.advancesMainPlayback = false;
         plan.evaluatesPose = false;
-        plan.endsClipEvents = isPlaying && isAdvancing;
+        plan.endsMainEvents = isPlaying && isAdvancing;
         break;
     case VisibilityBasedPoseTick::OnlyTickPoseWhenRendered:
         // 보이지 않아도 Actor는 움직여야 한다. 블렌드 아웃 중에도 진행해야 재생이 끝난다.
         plan.advancesCompositions = hasRootMotion;
-        plan.advancesClip = hasRootMotion;
+        plan.advancesMainPlayback = hasRootMotion;
         plan.evaluatesPose = false;
         break;
     }

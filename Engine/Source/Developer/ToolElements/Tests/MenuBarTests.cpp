@@ -888,6 +888,19 @@ TEST(ToolElements_MenuDragReleaseExecutesItem) {
     REQUIRE(bench.Hover(*RowAt(*panel, 0)));
     REQUIRE(bench.Release(*RowAt(*panel, 0)));
     CHECK(bench.saved == 1 && !file.IsOpen());
+
+    // 손가락도 같다(버튼이 누름을 잡고 있다가 놓은 자리의 항목을 실행한다 — 20.18절).
+    const auto touch = [&bench](PointerEventType type, Vec2 at) noexcept {
+        return bench.app.RoutePointer({type, at, 1, 0, PointerSource::Touch});
+    };
+    REQUIRE(touch(PointerEventType::Down, MenuBench::Center(file)));
+    REQUIRE(bench.Frame());
+    panel = bench.FilePanel();
+    REQUIRE(file.IsOpen() && panel);
+    const Vec2 save = MenuBench::Center(*RowAt(*panel, 0));
+    REQUIRE(touch(PointerEventType::Move, save));
+    REQUIRE(touch(PointerEventType::Up, save));
+    CHECK(bench.saved == 2 && !file.IsOpen());
 }
 
 TEST(ToolElements_MenuLongPanelScrolls) {

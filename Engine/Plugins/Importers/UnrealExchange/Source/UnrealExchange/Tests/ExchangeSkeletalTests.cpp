@@ -415,8 +415,8 @@ TEST(UnrealExchange_SkeletonEdits) {
         CHECK(CountWarnings(named.skeleton, AssetDiagnosticCode::UnsupportedSetting,
                             SkeletonRow("SlotGroups"), "SlotGroups") == 1);
 
-        // 블렌드 프로필(21.8절): BlendMask는 빼고, 쓸 수 없는 항목은 고치고 프로필마다 한 번
-        // 알린다. 뒤의 프로필은 제 본을 가리킨다.
+        // 블렌드 프로필(21.8절): 쓸 수 없는 항목은 고치고 프로필마다 한 번 알린다. 뒤의 프로필은 제
+        // 본을 가리킨다.
         const JsonEdit profiles[] = {
             {"settings.BlendProfiles",
              R"([{"subobject": "Fast", "class": "/Script/Engine.BlendProfile", "properties": )"
@@ -441,20 +441,20 @@ TEST(UnrealExchange_SkeletonEdits) {
         RunSkeleton(env, allocator, golden, golden.columnSkeleton, profiles, blended);
         REQUIRE(blended.error == ErrorCode::None);
         const Span<const SkeletonImportBlendProfile> made = blended.skeleton.Spec().blendProfiles;
-        REQUIRE(made.Size() == 4 && made[0].bones.Size() == 2 && made[1].bones.Size() == 2 &&
-                made[2].bones.Size() == 1);
+        REQUIRE(made.Size() == 5 && made[0].bones.Size() == 2 && made[1].bones.Size() == 1 &&
+                made[2].bones.Size() == 2 && made[3].bones.Size() == 1);
         CHECK(made[0].name == "Fast" && made[0].mode == BoneBlendProfileMode::TimeFactor &&
               made[0].bones[0].boneName == "Tip" && made[0].bones[0].scale == 0.5f &&
               made[0].bones[1].boneName == "Root" && made[0].bones[1].scale == 0.0f);
-        CHECK(made[1].name == "Fixed" && made[1].mode == BoneBlendProfileMode::WeightFactor &&
-              made[1].bones[0].boneName == "Tip" && made[1].bones[0].scale == 4.0f &&
-              made[1].bones[1].boneName == "Root" && made[1].bones[1].scale == 0.0f);
-        CHECK(made[2].name == "Extreme" && made[2].bones[0].boneName == "Root" &&
-              made[2].bones[0].scale == 0.0f);
-        CHECK(made[3].name == "Empty" && made[3].bones.IsEmpty());
-        CHECK(blended.skeleton.Warnings().Size() == 3);
-        CHECK(CountWarnings(blended.skeleton, AssetDiagnosticCode::UnsupportedSetting,
-                            SkeletonRow("BlendProfiles"), "Mask") == 1);
+        CHECK(made[1].name == "Mask" && made[1].mode == BoneBlendProfileMode::BlendMask &&
+              made[1].bones[0].boneName == "Tip" && made[1].bones[0].scale == 1.0f);
+        CHECK(made[2].name == "Fixed" && made[2].mode == BoneBlendProfileMode::WeightFactor &&
+              made[2].bones[0].boneName == "Tip" && made[2].bones[0].scale == 4.0f &&
+              made[2].bones[1].boneName == "Root" && made[2].bones[1].scale == 0.0f);
+        CHECK(made[3].name == "Extreme" && made[3].bones[0].boneName == "Root" &&
+              made[3].bones[0].scale == 0.0f);
+        CHECK(made[4].name == "Empty" && made[4].bones.IsEmpty());
+        CHECK(blended.skeleton.Warnings().Size() == 2);
         CHECK(CountWarnings(blended.skeleton, AssetDiagnosticCode::UnsupportedSetting,
                             SkeletonRow("BlendProfiles"), "Fixed") == 1);
         CHECK(CountWarnings(blended.skeleton, AssetDiagnosticCode::UnsupportedSetting,
