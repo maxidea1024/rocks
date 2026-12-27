@@ -28,8 +28,8 @@ inline constexpr double PlumeDefaultSystemBoundsExtent = 1.0;
 // `a <= b ? a : b`·`a >= b ? a : b`).
 //
 // 사용 예:
-//   PlumeBounds bounds = PlumeBounds::FromMinMax(Vec3d(-10.0), Vec3d(10.0));
-//   bounds.Merge(PlumeBounds::FromMinMax(Vec3d(5.0), Vec3d(20.0))); // (-10)–(20)
+//   PlumeBounds bounds = PlumeBounds::FromMinMax(Vec3d::Splat(-10.0), Vec3d::Splat(10.0));
+//   bounds.Merge(PlumeBounds::FromMinMax(Vec3d::Splat(5.0), Vec3d::Splat(20.0))); // (-10)–(20)
 //   const PlumeBounds local = bounds.TransformedBy(worldToLocal);
 //
 // 수명: 값 타입이다.
