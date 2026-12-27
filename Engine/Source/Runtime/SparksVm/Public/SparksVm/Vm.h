@@ -76,7 +76,9 @@ enum class VmFaultKind : uint8 {
     HookTryFailed,
     // `FAULT 5`: 이 빌드에서 뺀 코드에 도달했다(SparksLanguage 14.7절 — 권한 규칙에서는 도달할 수
     // 없으므로 엔진 구현의 오류다).
-    StrippedCode
+    StrippedCode,
+    // 시계가 멈춘 session(VmSession::SetClockStopped)에서 기다리거나 실행을 떼어 냈다.
+    ClockStopped
 };
 
 ROCKS_SPARKSVM_API const char* VmFaultKindName(VmFaultKind kind) noexcept;

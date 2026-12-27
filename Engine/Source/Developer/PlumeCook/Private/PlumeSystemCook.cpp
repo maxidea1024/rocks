@@ -379,6 +379,16 @@ Result<void> SystemCookPortIssues(const CookContext& context, ObjectHandle asset
         }
     }
 
+    // 렌더러 정보 포트가 시스템 밖 렌더러를 가리킨다(9.14.6절 — 첫 줄이 Error).
+    for (const PlumePortRendererIssue& line : objects.rendererIssues) {
+        Log::Error(LogPlumeCook,
+                   "Plume system cook of {Asset}: renderer info port {Index} points at a renderer "
+                   "outside the system's enabled emitters",
+                   SystemCookAsset(context), line.source);
+        return SystemCookFail(context, AssetDiagnosticCode::PlumePortRendererOutsideSystem,
+                              ErrorCode::InvalidArgument, line.source, SystemCookAsset(context));
+    }
+
     return Result<void>::Success();
 }
 

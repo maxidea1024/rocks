@@ -764,12 +764,12 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "GetSubUVDetails",
-                "portType": "dataPort",
+                "portType": "SpriteRendererInfoPort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
                     "name": "SpriteRendererInfo",
-                    "type": "dataPort",
+                    "type": "SpriteRendererInfoPort",
                     "isStatic": false
                   }
                 ],
@@ -1007,7 +1007,7 @@
                 "outputs": [
                   {
                     "name": "Module.Sprite Renderer ",
-                    "type": "dataPort",
+                    "type": "SpriteRendererInfoPort",
                     "isStatic": false
                   },
                   {
@@ -1053,7 +1053,7 @@
                 "outputs": [
                   {
                     "name": "Module.Mesh Renderer",
-                    "type": "dataPort",
+                    "type": "MeshRendererInfoPort",
                     "isStatic": false
                   },
                   {
@@ -2295,12 +2295,12 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "GetSubUVDetails",
-                "portType": "dataPort",
+                "portType": "MeshRendererInfoPort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
                     "name": "MeshRendererInfo",
-                    "type": "dataPort",
+                    "type": "MeshRendererInfoPort",
                     "isStatic": false
                   }
                 ],
@@ -2315,7 +2315,8 @@
                     "type": "vec2",
                     "isStatic": false
                   }
-                ]
+                ],
+                "functionVersion": 1
               }
             },
             "layout": {
@@ -4761,12 +4762,12 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "GetSubUVDetails",
-                "portType": "dataPort",
+                "portType": "SpriteRendererInfoPort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
                     "name": "SpriteRendererInfo",
-                    "type": "dataPort",
+                    "type": "SpriteRendererInfoPort",
                     "isStatic": false
                   }
                 ],
@@ -4832,7 +4833,7 @@
                 "outputs": [
                   {
                     "name": "Module.Sprite Renderer ",
-                    "type": "dataPort",
+                    "type": "SpriteRendererInfoPort",
                     "isStatic": false
                   }
                 ]
@@ -4854,7 +4855,7 @@
                 "outputs": [
                   {
                     "name": "Module.Mesh Renderer",
-                    "type": "dataPort",
+                    "type": "MeshRendererInfoPort",
                     "isStatic": false
                   }
                 ]
@@ -4876,12 +4877,12 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "GetSubUVDetails",
-                "portType": "dataPort",
+                "portType": "MeshRendererInfoPort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
                     "name": "MeshRendererInfo",
-                    "type": "dataPort",
+                    "type": "MeshRendererInfoPort",
                     "isStatic": false
                   }
                 ],
@@ -4896,7 +4897,8 @@
                     "type": "vec2",
                     "isStatic": false
                   }
-                ]
+                ],
+                "functionVersion": 1
               }
             },
             "layout": {

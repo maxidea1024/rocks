@@ -49,6 +49,7 @@ MakeRenderVolumetricCloudDesc(const VolumetricCloudComponent& cloud) noexcept {
     desc.holdout = cloud.IsHoldout();
     desc.renderInMainPass = cloud.RendersInMainPass();
     desc.visibleInRealTimeSkyCaptures = cloud.IsVisibleInRealTimeSkyCaptures();
+    desc.windVelocity = cloud.WindVelocity();
     return desc;
 }
 

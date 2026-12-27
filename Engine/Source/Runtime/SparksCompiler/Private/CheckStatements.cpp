@@ -152,6 +152,7 @@ void TypeChecker::Run() noexcept {
         AnalyzeEffects();      // 3.13절 S0601–S0603
         CheckResourceWaits();  // 3.14절 S0905(실제로 정지하는 await)
         CheckAcquireReturns(); // 3.14절 schema `acquire`
+        CheckHeldParameters(); // 3.14절 schema 기다리는 함수의 인자
         CheckHeldEvents();     // 3.14절 schema 이벤트 인자
     }
 

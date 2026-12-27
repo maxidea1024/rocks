@@ -5,8 +5,9 @@
 #include <Meta/Annotations.h>
 
 // 가상 기하(VirtualGeometry — UE Nanite 대응) 빌드 설정이다(Docs/Design/MeshAnimationAssets
-// 5.5.1절 5, UE FMeshNaniteSettings — EngineTypes.h). VirtualGeometry 단계까지 모든 필드가
-// 보존이다. UE의 DisplacementMaps(텍스처 참조 배열)와 NaniteAssemblyData는 그 단계에서 더한다.
+// 5.5.1절 5, UE FMeshNaniteSettings — EngineTypes.h). 정적 메시의 Polyte 쿠킹이
+// 읽는다(Docs/Design/Polyte 1.4절). voxel 설정과 스킨 메시의 값은 보존이다. UE의
+// DisplacementMaps(텍스처 참조 배열)와 NaniteAssemblyData는 쓰는 단계에서 더한다.
 namespace rocks {
 
 // 먼 거리에서 형상을 지키는 방식이다(UE ENaniteShapePreservation — 값 순서가 같다).
@@ -112,5 +113,12 @@ struct VirtualGeometrySettings {
                    Min = 0, Max = 4, EnableIf = "enabled")
     int32 displacementUvChannel = 0;
 };
+
+// 두 설정의 모든 필드가 같은지다(실수는 비트 비교). 필드를 더하면 여기도 더한다.
+//
+// 사용 예:
+//   if (!AreVirtualGeometrySettingsEqual(edited, mesh.virtualGeometry)) { stage(edited); }
+ROCKS_MESH_API bool AreVirtualGeometrySettingsEqual(const VirtualGeometrySettings& left,
+                                                    const VirtualGeometrySettings& right) noexcept;
 
 } // namespace rocks

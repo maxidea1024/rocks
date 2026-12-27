@@ -1287,7 +1287,11 @@ void BehaviorTreeComponent::RunPendingBranchActions() noexcept {
                                      BtNodeResult::InProgress);
                 }
             } else if (action == BtBranchAction::ProcessPendingInitialize) {
-                (void)ProcessPendingInitialize();
+                // 멈추는 동안 task가 끝나면 시작이 한 번 더 쌓인다. 이미 시작했으면 다시 하지
+                // 않는다.
+                if (treeStartInfo_.HasPendingInitialize()) {
+                    (void)ProcessPendingInitialize();
+                }
             } else if (action == BtBranchAction::Cleanup) {
                 Cleanup();
             } else if (action == BtBranchAction::UninitializeComponent) {

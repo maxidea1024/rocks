@@ -46,6 +46,7 @@ dotnet msbuild Rocks.proj -t:Test -p:Configuration=Debug -p:RocksTarget=Foundati
 - [빌드 환경 설정 — Windows·macOS·Linux 설치 순서·첫 빌드·Android 대상·문제 해결](Docs/Guides/BuildEnvironment.ko.md)
 - [저장소 구성 — 계층 규칙·규칙 파일·새 모듈 추가·프로젝트 기술자](Docs/Guides/RepositoryLayout.ko.md)
 - [엔진 구동과 렌더링 — 프레임 순서·스레드·렌더 그래프·셰이더·텍스처 스트리밍](Docs/Guides/RenderingGuide.ko.md)
+- [트러블슈팅 — 겪은 문제의 증상·원인·고침과 원인을 찾는 순서](Docs/Guides/Troubleshooting.ko.md)
 - [가비지 컬렉션 — 도달성·삼색 마킹·쓰기 장벽·해제 시점·대규모 비용](Docs/Guides/GarbageCollectionGuide.ko.md)
 
 ## 설계와 구현 문서

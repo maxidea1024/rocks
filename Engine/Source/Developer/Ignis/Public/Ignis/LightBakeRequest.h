@@ -5,6 +5,7 @@
 #include <Core/Text/StringView.h>
 #include <Ignis/BakeWorkerRunDesc.h>
 #include <Ignis/LightBakeSettingOverrides.h>
+#include <LevelAssetsEditor/LevelStreamingRowSource.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -45,6 +46,10 @@ struct LightBakeRequest {
     LightBakeSettingOverrides overrides;
     // worker의 스레드 수다. 0이면 논리 프로세서 수다.
     uint32 threads = 0;
+    // 스트리밍 레벨의 atlas를 셀마다 나눌 때 셀을 무엇으로 세는지다(14.17.3절). World의 컴포넌트가
+    // 메시를 읽지 않았으면 SavedLevel을 준다. 그러지 않으면 셀이 쿠킹과 달라 셀끼리 텍스처를 나눠
+    // 쓴다.
+    LevelStreamingRowSource streamingRows = LevelStreamingRowSource::World;
     // 참이면 지금 자료가 최신일 때 굽지 않는다(결과 UpToDate).
     bool skipIfCurrent = false;
     // 참이면 끝난 뒤 중간 파일을 지우지 않는다.

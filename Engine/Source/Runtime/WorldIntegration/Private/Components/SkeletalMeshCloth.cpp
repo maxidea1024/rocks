@@ -103,6 +103,21 @@ ComponentBounds SkeletalMeshComponent::CalcBounds(const Transform& world) const 
         mesh, TransformBoxSphereBounds(clothInstance_->Bounds(), world.ToMatrix()));
 }
 
+bool SkeletalMeshComponent::TryBoundsFromAssets(const Transform& world,
+                                                ComponentAssetBoundsSource& source,
+                                                ComponentBounds& bounds) const noexcept {
+    if (!SkinnedMeshComponent::TryBoundsFromAssets(world, source, bounds)) {
+        return false;
+    }
+
+    if (clothInstance_) {
+        bounds = UnionBoxSphereBounds(
+            bounds, TransformBoxSphereBounds(clothInstance_->Bounds(), world.ToMatrix()));
+    }
+
+    return true;
+}
+
 Result<void> SkeletalMeshComponent::SetClothVelocityScale(float scale) noexcept {
     if (!component_checks::InRange(scale, 0.0f, 1.0f)) {
         return component_checks::Invalid();
@@ -135,7 +150,7 @@ Result<void> SkeletalMeshComponent::SetClothGeometryScale(float scale) noexcept 
         return component_checks::Invalid();
     }
 
-    StoreOnly(clothRecreateWaits_, &SkeletalMeshComponent::AssignClothGeometryScale, scale);
+    StoreOnly(&SkeletalMeshComponent::AssignClothGeometryScale, scale);
     return Result<void>::Success();
 }
 

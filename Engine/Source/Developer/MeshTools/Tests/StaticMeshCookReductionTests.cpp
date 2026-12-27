@@ -6,6 +6,8 @@
 #include "StaticMeshCookScene.h"
 
 #include <Core/Math/Float16.h>
+#include <MeshTools/MeshLodEditing.h>
+#include <MeshTools/MeshSectionEditing.h>
 #include <MeshTools/StaticMeshBakeLods.h>
 #include <Platform/Memory.h>
 
@@ -130,6 +132,31 @@ TEST(StaticMeshCookReduction_InheritsSections) {
     CHECK(base.materialIndex == 1 && !base.castShadow);
     CHECK(inherited.materialIndex == 1 && !inherited.castShadow && !inherited.forceOpaque);
     CHECK(own.materialIndex == 0 && own.castShadow && own.forceOpaque);
+}
+
+// 편집 함수가 쓴 섹션 값과 LOD 수를 쿠킹이 쓴다.
+TEST(StaticMeshCookReduction_UsesEditedSections) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakeReduced(scene, 47));
+    REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
+        MeshSectionInfo info = StaticMeshSectionInfoForEdit(value, 1, 0);
+        info.castShadow = false;
+        auto written = SetStaticMeshSectionInfo(value, 1, 0, info);
+        auto grown = ApplyStaticMeshLodSettings(value, {.lodCount = 4, .changes = {}});
+        return written && written.Value() && grown && grown.Value();
+    }));
+    StaticMeshCookProcessor processor;
+    CookOut out(scene.allocator);
+    Loaded loaded;
+    const StaticMesh* mesh = CookAndLoad(scene, processor, out, loaded);
+    REQUIRE(mesh != nullptr && mesh->renderData.lods.Size() == 4);
+    CHECK(mesh->renderData.lods[0].sections[0].castShadow);
+    CHECK(!mesh->renderData.lods[1].sections[0].castShadow);
+    // LOD 2는 LOD 1을, 새 LOD는 LOD 0을 이어받는다.
+    CHECK(!mesh->renderData.lods[2].sections[0].castShadow);
+    CHECK(mesh->renderData.lods[3].sections[0].castShadow);
+    const uint32 full = Triangles(mesh->renderData.lods[0]);
+    CHECK(Triangles(mesh->renderData.lods[3]) <= full / 8 + 1);
 }
 
 TEST(StaticMeshCookReduction_Nuggets) {

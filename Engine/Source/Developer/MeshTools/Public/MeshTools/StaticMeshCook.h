@@ -49,8 +49,9 @@ inline constexpr uint32 StaticMeshDistanceFieldSectionWarningSetting =
     NumericLimits<uint32>::Max() - 1;
 
 // 패킹·LOD 입력 규칙의 버전이다(텍스처 TextureBuildVersion과 같은 역할 — 바뀌면 올린다. 너겟 키에
-// 들어간다). 2: LOD 축소와 정점 순서(Docs/Design/MeshAnimationAssets 5.7절).
-inline constexpr uint32 StaticMeshBuildVersion = 2;
+// 들어간다). 2: LOD 축소와 정점 순서(Docs/Design/MeshAnimationAssets 5.7절). 3: 삼각형 묶음
+// (Docs/Design/Renderer 36.7.2절).
+inline constexpr uint32 StaticMeshBuildVersion = 3;
 
 // 쿠킹 패키지 bulk 정렬의 하한이다(LOD 덩어리 시작 4 KiB — 텍스처 스트리밍 덩어리와 같은 렌더 요구,
 // TextureStreaming 4.9절). 프로파일 정렬이 더 크면 그것을 쓴다.
@@ -60,17 +61,18 @@ inline constexpr uint32 StaticMeshStreamingBulkAlignment = 4096;
 // disabled(Docs/Design/MeshEditor 5.6절). 6: 섹션 접선 다시 구하기(MeshEditor 8.6절). 7: 거리장
 // (Docs/Design/Renderer 37.5a절). 8: 카드(37.5e절). 9: LOD 축소·정점 순서·축소 오차로 정한 화면
 // 크기(Docs/Design/MeshAnimationAssets 5.7절). 10: Polyte(Docs/Design/Polyte 3.6절). 11: LOD마다
-// 읽을 라이트맵의 LOD 번호(Renderer 30.6.11절).
+// 읽을 라이트맵의 LOD 번호(Renderer 30.6.11절). 12: 삼각형 묶음(Docs/Design/Renderer 36.7.2절).
 inline constexpr NuggetProcessorId StaticMeshCookProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d455356ull, 0x000000000000000bull}};
+    Guid{0x524f434b4d455356ull, 0x000000000000000cull}};
 
 // 너겟 키 머리의 정체성이다(너겟 값 — 머리·LOD byte — 의 뜻이 바뀌면 버전을 올린다). 5: 머리
 // 버전 5(섹션 disabled — Docs/Design/MeshEditor 5.6절). 6: 머리 버전 6(섹션 접선 다시 구하기 —
-// MeshEditor 8.6절). 7: 머리 버전 7(축소 오차 — Docs/Design/MeshAnimationAssets 5.7절).
+// MeshEditor 8.6절). 7: 머리 버전 7(축소 오차 — Docs/Design/MeshAnimationAssets 5.7절). 8: 머리
+// 버전 8(삼각형 묶음 — Docs/Design/Renderer 36.7.2절).
 inline constexpr NuggetProcessorId StaticMeshNuggetProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d45534eull, 0x0000000000000007ull}};
+    Guid{0x524f434b4d45534eull, 0x0000000000000008ull}};
 
 // 거리장 너겟 키 머리의 정체성이다(값의 뜻이 바뀌면 버전을 올린다).
 inline constexpr NuggetProcessorId StaticMeshDistanceFieldNuggetProcessorId{

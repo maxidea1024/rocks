@@ -52,7 +52,7 @@ struct NavIndexedElement {
 //   (void)index.Query(tileBox, found);                 // handle 순
 //
 // 스레드: 게임 스레드 전용이다(질의도 변경 단계와 겹치지 않는다).
-class NavElementIndex {
+class ROCKS_NAVIGATION_API NavElementIndex {
 public:
     NavElementIndex() noexcept;
     ~NavElementIndex();

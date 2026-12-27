@@ -589,8 +589,60 @@ Result<void> ApplyUpgrade(ObjectRegistry& registry, NamePool& names, Allocator& 
     return Result<void>::Success();
 }
 
+// 노드 속성 전체를 pending.properties로 읽는다(갱신 함수가 specifiers를 고친다).
+Result<void> LoadNodeProperties(ObjectRegistry& registry, Allocator& scratch,
+                                const nodegraph::GraphNode& node,
+                                PendingUpgrade& pending) noexcept {
+    auto lease = registry.Types().AcquireValueType(GeneratedType<PlumeCallNodeProperties>::Id(),
+                                                   TypeKind::Struct);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    return LoadStructRecord(scratch, registry, registry.OwnerAccess(), node.properties.bytes.View(),
+                            lease.Value(), &pending.properties);
+}
+
+// 갱신 함수가 함수 이름을 바꿨으면(renamedTo — 9.13.4절) 새 서술 함수를 찾아 판을 다시 비교하고
+// 노드 속성 function을 새 이름으로 고친다. 지금 이름과 같은 renamedTo는 바꾸지 않는다. 새 이름이
+// 서술에 없거나 판을 올리지 않으면 서술 갱신 함수의 잘못이라 InvalidArgument다.
+Result<const PlumePortFunction*> ApplyRename(NamePool& names, PlumeTypeId portType,
+                                             StringView function, uint32 from,
+                                             const PlumePortFunction* current, StringView renamedTo,
+                                             PendingUpgrade& pending) noexcept {
+    if (renamedTo.IsEmpty() || (current != nullptr && renamedTo == current->name)) {
+        return Result<const PlumePortFunction*>::Success(current);
+    }
+
+    const PlumePortFunction* renamed = PlumePortRegistry::FindFunction(portType, renamedTo);
+    if (renamed == nullptr) {
+        Log::Error(LogPlumePortCalls,
+                   "Plume port call upgrade of {Function} renames it to {Renamed}, which the port "
+                   "does not have",
+                   function, renamedTo);
+        return Result<const PlumePortFunction*>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (from >= renamed->version) {
+        Log::Error(LogPlumePortCalls,
+                   "Plume port call upgrade of {Function} renames it to {Renamed} without raising "
+                   "its version {Version}",
+                   function, renamedTo, from);
+        return Result<const PlumePortFunction*>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto interned = names.TryIntern(renamed->name);
+    if (!interned) {
+        return Result<const PlumePortFunction*>::Failure(interned.Error());
+    }
+
+    pending.properties.function = interned.Value();
+    return Result<const PlumePortFunction*>::Success(renamed);
+}
+
 // 노드 하나의 판을 보고 결과를 정한다. 올려야 하면 pending을 채운다(upgrade 호출 포함). 포트
-// 호출이 아니거나 포트·함수를 찾지 못하면 entry.result를 건드리지 않고 거짓을 돌려준다.
+// 호출이 아니거나 포트·함수를 찾지 못하면(갱신 함수가 새 이름을 주지 않으면) entry.result를
+// 건드리지 않고 거짓을 돌려준다.
 Result<bool> DecideNode(ObjectRegistry& registry, NamePool& names, Allocator& scratch,
                         const nodegraph::GraphNode& node, PlumePortUpgradeEntry& entry,
                         PendingUpgrade& pending) noexcept {
@@ -621,58 +673,62 @@ Result<bool> DecideNode(ObjectRegistry& registry, NamePool& names, Allocator& sc
 
     auto portType = PlumeTypeRegistry::Find(portTypeText.Value());
     const PlumePortClassDesc* desc = portType ? PlumePortRegistry::Find(portType.Value()) : nullptr;
-    const PlumePortFunction* function =
-        desc != nullptr ? PlumePortRegistry::FindFunction(portType.Value(), functionText.Value())
-                        : nullptr;
-    if (function == nullptr) {
+    if (desc == nullptr) {
         return Result<bool>::Success(false);
     }
 
+    const PlumePortFunction* function =
+        PlumePortRegistry::FindFunction(portType.Value(), functionText.Value());
     const uint32 from = static_cast<uint32>(version.Value());
-    entry.node = node.id;
-    entry.fromVersion = from;
-    entry.toVersion = function->version;
-    if (from == function->version) {
-        entry.result = PlumePortUpgradeResult::AlreadyCurrent;
-        return Result<bool>::Success(true);
+    if (function != nullptr) {
+        entry.node = node.id;
+        entry.fromVersion = from;
+        entry.toVersion = function->version;
+        if (from == function->version) {
+            entry.result = PlumePortUpgradeResult::AlreadyCurrent;
+            return Result<bool>::Success(true);
+        }
+
+        if (from > function->version) {
+            entry.result = PlumePortUpgradeResult::Newer;
+            return Result<bool>::Success(true);
+        }
+
+        entry.result = PlumePortUpgradeResult::NoUpgrade;
     }
 
-    if (from > function->version) {
-        entry.result = PlumePortUpgradeResult::Newer;
-        return Result<bool>::Success(true);
-    }
-
-    entry.result = PlumePortUpgradeResult::NoUpgrade;
     if (desc->upgrade == nullptr) {
-        return Result<bool>::Success(true);
+        return Result<bool>::Success(function != nullptr);
     }
 
-    auto lease = registry.Types().AcquireValueType(GeneratedType<PlumeCallNodeProperties>::Id(),
-                                                   TypeKind::Struct);
-    if (!lease) {
-        return Result<bool>::Failure(lease.Error());
-    }
-
-    if (auto loaded =
-            LoadStructRecord(scratch, registry, registry.OwnerAccess(),
-                             node.properties.bytes.View(), lease.Value(), &pending.properties);
-        !loaded) {
+    if (auto loaded = LoadNodeProperties(registry, scratch, node, pending); !loaded) {
         return Result<bool>::Failure(loaded.Error());
     }
 
+    // 함수를 찾지 못한 노드는 노드 철자 그대로 갱신 함수에 넘긴다(옛 이름 — 9.13.4절).
+    const StringView name = function != nullptr ? function->name : functionText.Value();
     PlumePortCallUpgrade edit(scratch, pending.properties.specifiers, names);
-    auto upgraded = desc->upgrade(function->name, from, edit);
+    auto upgraded = desc->upgrade(name, from, edit);
     if (!upgraded) {
         return Result<bool>::Failure(upgraded.Error());
     }
 
-    if (!upgraded.Value()) {
-        return Result<bool>::Success(true);
+    if (!upgraded.Value() || (function == nullptr && edit.renamedTo.IsEmpty())) {
+        return Result<bool>::Success(function != nullptr);
     }
 
+    auto target =
+        ApplyRename(names, portType.Value(), name, from, function, edit.renamedTo, pending);
+    if (!target) {
+        return Result<bool>::Failure(target.Error());
+    }
+
+    entry.node = node.id;
+    entry.fromVersion = from;
+    entry.toVersion = target.Value()->version;
     entry.result = PlumePortUpgradeResult::Upgraded;
     pending.portType = portType.Value();
-    pending.function = function;
+    pending.function = target.Value();
     pending.renames = Move(edit.renames);
     return Result<bool>::Success(true);
 }

@@ -515,6 +515,8 @@ struct RuntimeHostOptions {
 struct RuntimeBatchOptions {
     Optional<float> fixedTick;
     PlumeLwcTileUpdateMode tileMode = PlumeLwcTileUpdateMode::Rebase;
+    // 묶음 User 값 기본값이다(이름·타입·byte — 인스턴스 Users()가 이 이름만 안다).
+    Span<const PlumeSimUserParameter> userParameters;
 };
 
 // 컴파일 → 쓰기 → 읽기 결과와 호스트다(실행 객체는 이 값보다 먼저 만든다 — 묶음보다 오래 산다).
@@ -594,6 +596,7 @@ struct RuntimeRun {
         settings.ports = table.View();
         settings.fixedTick = options.fixedTick;
         settings.lwcTileUpdateMode = options.tileMode;
+        settings.userParameters = options.userParameters;
         return settings;
     }
 

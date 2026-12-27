@@ -17,7 +17,9 @@
 // 포트 객체(9.9.6절): 실행이 쓰는 기본값 표 원소의 규칙 위반 PlumePortDefaultInvalid(detail =
 // PlumePortDefaultIssueKind 값, related = 주인 에셋 — 이미터 사본이면 slot id), User 포트 매개변수
 // 객체 없음·class 다름 PlumeUserPortParameterInvalid(detail 1·2), 쓰지 않는 시스템·이미터 원소의
-// 규칙 위반은 처리기 경고 PlumePortDefaultUnused(setting = 진단 종류 값)다.
+// 규칙 위반은 처리기 경고 PlumePortDefaultUnused(setting = 진단 종류 값)다. 렌더러 정보 포트가
+// 시스템 활성 slot 고른 판 밖 렌더러를 가리키면 PlumePortRendererOutsideSystem(detail = 근원 번호,
+// related = 시스템 — 09.14절 9.14.6)이다.
 // 메시지 문구는 영어 로그로 남는다.
 //
 // 사용 예(호스트 — 명령 동안 처리기를 쥔다):

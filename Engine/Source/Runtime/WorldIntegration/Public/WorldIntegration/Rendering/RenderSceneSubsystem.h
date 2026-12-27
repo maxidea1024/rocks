@@ -200,6 +200,21 @@ public:
     void SetEditorSelection(ObjectHandle component, EditorSelectionMark mark) noexcept;
     // component의 선택 표시다(테이블에 없으면 None).
     EditorSelectionMark GetEditorSelection(ObjectHandle component) const noexcept;
+    // 선택 표시가 있는 컴포넌트마다 visitor(ObjectHandle, EditorSelectionMark)를 부른다. 순서는
+    // 정해지지 않고, 이미 사라진 컴포넌트도 나올 수 있다. visitor는 noexcept이고 선택을 바꾸지
+    // 않는다. 고른 것만 그리는 시스템이 World를 다 훑지 않으려고 쓴다.
+    //
+    // 사용 예:
+    //   scene->ForEachEditorSelection([&](ObjectHandle component, EditorSelectionMark) noexcept {
+    //       (void)world.With<NavLinkSourceComponent>(component, draw);
+    //   });
+    template <class Visitor>
+    void ForEachEditorSelection(Visitor&& visitor) const noexcept {
+        editorSelections_.ForEach(
+            [&](const ObjectHandle& component, const EditorSelection& selection) noexcept {
+                visitor(component, selection.mark);
+            });
+    }
     // component의 섹션 격리·숨김·강조를 정한다(49.10절 SP-RN2d). 숨은 섹션은 그림자와 picking을
     // 포함해 어떤 pass에도 없다. selectedSection·selectedMaterial이 있으면 SetEditorSelection
     // 표시가 없어도 그 섹션에 외곽선을 그리고, 메시에 없는 번호면 외곽선이 없다. 값은 컴포넌트
@@ -399,6 +414,9 @@ public:
 
     uint32 LivePrimitives() const noexcept;
     uint32 PendingPrimitives() const noexcept;
+    // 장면이 아직 기다리는 것의 수다: 보내지 않은 인스턴스, 올라오는 구운 조명 자료와 라이트맵
+    // atlas. 마지막으로 장면을 만든 때의 값이다. 렌더 캐시의 로드는 SceneLoadsInFlight로 따로 본다.
+    uint32 PendingLoads() const noexcept;
     // 장면에 들어온 광원 수다(sky·보내지 않는 rect 포함).
     uint32 LiveLights() const noexcept;
 
@@ -649,6 +667,10 @@ private:
     // 적재 중이면 광원 함수처럼 미룬다).
     Result<void> BuildHeterogeneousVolumeChanges(FrameArena& arena,
                                                  render::SceneChangeList& out) noexcept;
+    // decal 추가·교체·제거다(Renderer 30.5절 RS7d — 이종 볼륨과 같은 규칙, RenderSceneDecals.cpp).
+    Result<void> BuildDecalChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    void QueueDecalRemove(render::RenderDecalId decal) noexcept;
+    void CommitDecals(bool accepted) noexcept;
     void ReportUnsupported(const RenderLightRead& read) noexcept;
     void PrepareLightTextures() noexcept;
     // 이종 볼륨마다 머티리얼의 첫 SVT를 잡고, 컴포넌트에 SVT·프레임 배치를 넣고, 스트리밍을
@@ -995,6 +1017,9 @@ private:
     Array<render::RenderTerrainId> terrainRemoves_;
     usize terrainRemovesInFlight_ = 0;
     TerrainEditorDisplaySender terrainEditorDisplays_;
+    // decal 제거다(Renderer 30.5절 RS7d — id는 광원 id 공간에서 받는다, 렌더러 테이블은 따로).
+    Array<render::RenderDecalId> decalRemoves_;
+    usize decalRemovesInFlight_ = 0;
     bool planeCaptureReported_ = false;
     bool multipleSkyReported_ = false;
     bool multipleCloudReported_ = false;

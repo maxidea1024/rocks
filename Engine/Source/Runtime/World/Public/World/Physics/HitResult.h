@@ -46,7 +46,9 @@ struct HitResult {
     ROCKS_PROPERTY(ScriptReadOnly) Vec3d traceEnd;
     // 시작 겹침의 MTD 깊이(normal 방향, cm)다. line trace는 0이다.
     ROCKS_PROPERTY(ScriptReadOnly) double penetrationDepth = 0.0;
-    // complex hit의 삼각형 번호다(QueryParams::returnFaceIndex).
+    // 맞은 삼각형의 번호다(QueryParams::returnFaceIndex일 때만). 삼각형 메시는 원소의 삼각형
+    // 번호(렌더 메시에서 옮긴 충돌이면 LOD의 삼각형 순서), heightfield는 칸 번호 × 2 + 칸 안
+    // 삼각형이다. 다른 형상이면 NoHitFaceIndex다.
     ROCKS_PROPERTY(ScriptReadOnly) int32 faceIndex = NoHitFaceIndex;
     // 맞은 형상 원소 번호다(BodyGeometry 원소 순서 — UE ElementIndex, 7.1.21절). 시뮬레이션 접촉
     // hit는 채우지 않는다(0 — UE와 같다).

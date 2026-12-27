@@ -42,7 +42,7 @@ constexpr TextLiteral ImportLevelText =
     Loc("MeshEditor.Details.LodImport.Import", "Import LOD Level {Lod}");
 constexpr TextLiteral SourceFileText =
     Loc("MeshEditor.Details.LodImport.SourceFile", "Source Import Filename");
-constexpr TextLiteral BrowseText = Loc("MeshEditor.Details.LodImport.Browse", "...");
+constexpr TextLiteral BrowseText = Invariant("...");
 constexpr TextLiteral BrowseToolTipText =
     Loc("MeshEditor.Details.LodImport.BrowseToolTip", "Choose a source import file");
 constexpr TextLiteral LodButtonsText = Loc("MeshEditor.Details.LodImport.Buttons", "Reimport LOD");

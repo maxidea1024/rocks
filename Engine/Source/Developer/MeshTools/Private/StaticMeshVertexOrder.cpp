@@ -1,6 +1,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <MeshReduction/MeshVertexOrder.h>
+#include <MeshTools/StaticMeshClusters.h>
 #include <MeshTools/StaticMeshVertexOrder.h>
 
 // 정적 메시 LOD의 삼각형·정점 순서(Docs/Design/MeshAnimationAssets 5.7.3절).
@@ -80,6 +81,11 @@ Result<void> OptimizeStaticMeshOrder(StaticMeshBuildResult& built, Allocator& sc
             !ordered) {
             return ordered;
         }
+    }
+
+    // 묶음 안에서는 앞에서 정한 순서가 남는다. 묶음이 순서를 바꾸므로 정점은 그 뒤에 놓는다.
+    if (auto clustered = OrderStaticMeshClusters(built, scratch); !clustered) {
+        return clustered;
     }
 
     Array<uint32> newIndex(scratch);
