@@ -333,8 +333,9 @@ TEST(SplineMesh_MissingRowIsReportedOnce) {
     LogSystemConfig config;
     config.mode = LogMode::Manual;
     SystemAllocator logAllocator;
-    LogSystem logs(logAllocator, config);
+    // sink는 LogSystem보다 오래 산다.
     SplineWarningCounter counter("SplineMeshCollisionNotCooked");
+    LogSystem logs(logAllocator, config);
     REQUIRE(logs.Start() && logs.AddSink(counter));
     LogInstallScope installed(logs);
     SplineMeshWorld scene;

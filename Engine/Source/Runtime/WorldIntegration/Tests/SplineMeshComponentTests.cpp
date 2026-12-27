@@ -478,7 +478,7 @@ TEST(SplineMesh_FieldWritesAreRepaired) {
 
 // 저장하고 읽으면 모든 값이 돌아온다. 휜 형상은 저장하지 않는다.
 TEST(SplineMesh_SaveRoundTrip) {
-    SplineMeshWorld scene;
+    SplineMeshWorld scene(WorldKind::Editor);
     REQUIRE(scene.started);
     World& world = *scene.world;
     auto level = world.CreateLevel("Roads");
