@@ -1,6 +1,7 @@
 #include "PoseRetargetRead.h"
 #include "RetargetNames.h"
 
+#include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <IkRig/IkRig.generated.h>
 #include <PoseRetarget/PoseRetarget.generated.h>
@@ -22,15 +23,15 @@ namespace {
 
 using CheckIssue = PoseRetargetIssue::Kind;
 
-// pose의 본 목록의 경로가 넉넉히 들어가는 크기다. 예: targetPoses[13].rotations.
-constexpr usize PoseFieldBytes = 48;
+// 목록 안의 목록의 경로가 넉넉히 들어가는 크기다. 예: targetPoses[13].rotations.
+constexpr usize NestedListBytes = 48;
 
 // 에셋 하나를 검사하는 동안의 상태다.
 class PoseRetargetChecker {
 public:
     PoseRetargetChecker(ObjectRegistry& assets, const ObjectAccessContext& access,
-                        Array<PoseRetargetIssue>& out) noexcept
-        : assets_(assets), access_(access), out_(out), source_(out.GetAllocator()),
+                        ObjectHandle asset, Array<PoseRetargetIssue>& out) noexcept
+        : assets_(assets), access_(access), asset_(asset), out_(out), source_(out.GetAllocator()),
           target_(out.GetAllocator()), targetPoses_(out.GetAllocator()),
           stepNames_(out.GetAllocator()) {
     }
@@ -55,6 +56,10 @@ public:
             if (auto checked = CheckStep(steps[index], static_cast<uint32>(index)); !checked) {
                 return checked;
             }
+        }
+
+        if (auto checked = CheckProfiles(retarget); !checked) {
+            return checked;
         }
 
         RetargetValidateContext context(ScopeOf());
@@ -83,8 +88,15 @@ private:
     RetargetValidateContext::Input
     ScopeOf(uint32 step = PoseRetargetIssue::None,
             uint32 goalStep = PoseRetargetIssue::None) const noexcept {
-        return {assets_,  access_, source_.Names(), target_.Names(), targetPoses_.View(), step,
-                goalStep, out_};
+        return {assets_,
+                access_,
+                source_.Names(),
+                target_.Names(),
+                targetPoses_.View(),
+                step,
+                goalStep,
+                PoseRetargetIssue::None,
+                out_};
     }
 
     Result<void> ReadRigs(const PoseRetarget& retarget) noexcept {
@@ -167,7 +179,7 @@ private:
                 context.Add(CheckIssue::RepeatedPoseName, {field, index, "name"});
             }
 
-            char storage[PoseFieldBytes];
+            char storage[NestedListBytes];
             FixedStringBuilder rotations{Span<char>(storage)};
             rotations.AppendFormat("{}[{}].rotations", field, index);
             CheckRotations(context, rotations.View(), poses[index].rotations.View());
@@ -316,8 +328,295 @@ private:
         return Result<void>::Success();
     }
 
+    // 프로필의 이름과 parent와 pose, 그리고 프로필이 바꾼 step을 본다. step의 이름을 모두 읽은
+    // 뒤에 부른다.
+    Result<void> CheckProfiles(const PoseRetarget& retarget) noexcept {
+        const Span<const RetargetProfile> profiles = retarget.profiles.View();
+        for (usize index = 0; index < profiles.Size(); ++index) {
+            const uint32 number = static_cast<uint32>(index);
+            RetargetValidateContext context(ScopeOf());
+            CheckProfileNames(context, profiles, number);
+            CheckProfilePoses(context, retarget, number);
+            CheckOverrideSteps(context, profiles[index], number);
+            if (auto finished = context.Finish(); !finished) {
+                return finished;
+            }
+
+            RetargetProfileSet active(retarget, asset_, out_.GetAllocator());
+            if (auto activated = active.Activate(number); !activated) {
+                return activated;
+            }
+
+            if (auto checked = CheckProfileSteps(retarget, active, number); !checked) {
+                return checked;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    static void CheckProfileNames(RetargetValidateContext& context,
+                                  Span<const RetargetProfile> profiles, uint32 index) noexcept {
+        const RetargetProfile& profile = profiles[index];
+        if (profile.name == Name{}) {
+            context.Add(CheckIssue::EmptyProfileName, {"profiles", index, "name"});
+        } else if (RetargetProfileSet::Find(profiles, profile.name) != index) {
+            context.Add(CheckIssue::RepeatedProfileName, {"profiles", index, "name"});
+        }
+
+        if (profile.parent == Name{}) {
+            return;
+        }
+
+        uint32 above = RetargetProfileSet::Find(profiles, profile.parent);
+        if (above == RetargetProfileSet::NoProfile) {
+            context.Add(CheckIssue::UnknownProfile, {"profiles", index, "parent"});
+        }
+
+        // 다른 프로필끼리 도는 고리로 들어가면 돌아오지 않는다. 프로필의 수만큼만 따라간다.
+        for (usize step = 0; step < profiles.Size() && above != RetargetProfileSet::NoProfile;
+             ++step) {
+            if (above == index) {
+                context.Add(CheckIssue::RecursiveProfile, {"profiles", index, "parent"});
+                return;
+            }
+
+            above = RetargetProfileSet::Find(profiles, profiles[above].parent);
+        }
+    }
+
+    static void CheckProfilePoses(RetargetValidateContext& context, const PoseRetarget& retarget,
+                                  uint32 index) noexcept {
+        const RetargetProfile& profile = retarget.profiles[index];
+        const struct {
+            const char* field;
+            const Array<RetargetPose>& poses;
+            bool isChanged;
+            Name used;
+        } used[] = {
+            {"sourcePose", retarget.sourcePoses, profile.changesSourcePose, profile.sourcePose},
+            {"targetPose", retarget.targetPoses, profile.changesTargetPose, profile.targetPose},
+        };
+        for (const auto& one : used) {
+            if (one.isChanged && one.used != Name{} &&
+                retarget_detail::FindRetargetPose(one.poses, one.used) == nullptr) {
+                context.Add(CheckIssue::UnknownPose, {"profiles", index, one.field});
+            }
+        }
+    }
+
+    void CheckOverrideSteps(RetargetValidateContext& context, const RetargetProfile& profile,
+                            uint32 index) const noexcept {
+        char storage[NestedListBytes];
+        const StringView list = OverrideList(index, storage);
+        for (usize item = 0; item < profile.overrides.Size(); ++item) {
+            const Name step = profile.overrides[item].step;
+            if (step == Name{} || !retarget_detail::HasName(stepNames_.View(), step)) {
+                context.Add(CheckIssue::UnknownStep, {list, item, "step"});
+            }
+        }
+    }
+
+    static StringView OverrideList(uint32 profile, Span<char> storage) noexcept {
+        FixedStringBuilder text{storage};
+        text.AppendFormat("profiles[{}].overrides", profile);
+        return StringView(storage.Data(), text.View().ByteCount());
+    }
+
+    // 정의 하나를 프로필의 값을 쓰기 전과 쓴 뒤에 본 것이다.
+    struct StepStates {
+        // 켜져 있는지다. 목표 step은 그것을 담은 step도 켜져 있어야 한다.
+        bool before = true;
+        bool after = true;
+    };
+
+    Result<void> CheckProfileSteps(const PoseRetarget& retarget, const RetargetProfileSet& active,
+                                   uint32 profile) noexcept {
+        const Span<const ObjectHandle> steps = retarget.steps.View();
+        for (usize index = 0; index < steps.Size(); ++index) {
+            const uint32 number = static_cast<uint32>(index);
+            StepStates states;
+            Array<ObjectHandle> goalSteps(out_.GetAllocator());
+            auto checked = CheckProfileStep<RetargetStepDefinition>(
+                steps[index], active, profile, number, PoseRetargetIssue::None, states,
+                [&](const RetargetStepDefinition& definition) noexcept {
+                    return goalSteps.TryAppend(definition.GoalSteps());
+                });
+            if (!checked) {
+                return checked;
+            }
+
+            for (usize goal = 0; goal < goalSteps.Size(); ++goal) {
+                StepStates goalStates = states;
+                checked = CheckProfileStep<RetargetGoalStepDefinition>(
+                    goalSteps[goal], active, profile, number, static_cast<uint32>(goal), goalStates,
+                    [](const RetargetGoalStepDefinition&) noexcept {
+                        return Result<void>::Success();
+                    });
+                if (!checked) {
+                    return checked;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 프로필이 쓰지 못한 값과, 프로필을 켜서 새로 생긴 잘못을 적는다. 켜기 전부터 있던 잘못은
+    // 되풀이하지 않는다. states에는 이것을 담은 step의 상태를 주고, 이 step의 상태를 받는다.
+    template <class Definition, class Then>
+    Result<void> CheckProfileStep(ObjectHandle handle, const RetargetProfileSet& active,
+                                  uint32 profile, uint32 step, uint32 goalStep, StepStates& states,
+                                  Then&& then) noexcept {
+        bool isRead = false;
+        auto read = retarget_detail::ReadRetargetObject<Definition>(
+            assets_, access_, handle, isRead, [&](const Definition& definition) noexcept {
+                if (auto done = then(definition); !done) {
+                    return done;
+                }
+
+                const bool isChanged = active.HasOverrides(definition.name);
+                if (!isChanged && states.before == states.after) {
+                    states.before = states.after = states.before && definition.isEnabled;
+                    return Result<void>::Success();
+                }
+
+                Array<PoseRetargetIssue> before(out_.GetAllocator());
+                Array<PoseRetargetIssue> after(out_.GetAllocator());
+                RetargetValidateContext::Input scope = ScopeOf(step, goalStep);
+                scope.profile = profile;
+                auto compared = isChanged ? CompareCopy(handle, definition, active, profile, scope,
+                                                        states, before, after)
+                                          : CompareSame(definition, scope, states, before, after);
+                return compared ? AddNewIssues(before, after) : Move(compared);
+            });
+        return retarget_detail::IsReadFailure(read, isRead) ? Move(read) : Result<void>::Success();
+    }
+
+    // 이 step의 값은 그대로이고, 담은 step이 켜지거나 꺼졌다.
+    template <class Definition>
+    static Result<void> CompareSame(const Definition& definition,
+                                    const RetargetValidateContext::Input& scope, StepStates& states,
+                                    Array<PoseRetargetIssue>& before,
+                                    Array<PoseRetargetIssue>& after) noexcept {
+        if (auto checked = ValidateInto(definition, scope, states.before, before); !checked) {
+            return checked;
+        }
+
+        return ValidateInto(definition, scope, states.after, after);
+    }
+
+    template <class Definition>
+    Result<void>
+    CompareCopy(ObjectHandle handle, const Definition& definition, const RetargetProfileSet& active,
+                uint32 profile, const RetargetValidateContext::Input& scope, StepStates& states,
+                Array<PoseRetargetIssue>& before, Array<PoseRetargetIssue>& after) noexcept {
+        RetargetStepCopy copy(assets_, access_, out_.GetAllocator());
+        auto made = copy.Make(asset_, handle);
+        // 앞의 프로필은 parent다. 그 잘못은 parent를 볼 때 적는다.
+        const Span<const uint32> parents = active.Active().Left(active.Active().Size() - 1);
+        for (usize index = 0; made && index < parents.Size(); ++index) {
+            made = active.Apply(copy, parents[index], definition.name,
+                                [](usize, RetargetStepCopy::Problem) noexcept {});
+        }
+
+        auto changed = copy.template Get<Definition>();
+        if (!made || !changed) {
+            const ErrorCode error = made ? changed.Error() : made.Error();
+            if (error == ErrorCode::OutOfMemory) {
+                return Result<void>::Failure(error);
+            }
+
+            RetargetValidateContext context(scope);
+            context.Add(CheckIssue::UncopiedStep, "");
+            return context.Finish();
+        }
+
+        if (auto checked = ValidateInto(*changed.Value(), scope, states.before, before); !checked) {
+            return checked;
+        }
+
+        RetargetValidateContext context(ScopeOf());
+        char storage[NestedListBytes];
+        const StringView list = OverrideList(profile, storage);
+        made = active.Apply(copy, profile, definition.name,
+                            [&](usize index, RetargetStepCopy::Problem problem) noexcept {
+                                AddOverrideIssue(context, {list, index}, problem);
+                            });
+        if (made) {
+            made = context.Finish();
+        }
+
+        return made ? ValidateInto(*changed.Value(), scope, states.after, after) : Move(made);
+    }
+
+    static void AddOverrideIssue(RetargetValidateContext& context, RetargetFieldPath field,
+                                 RetargetStepCopy::Problem problem) noexcept {
+        switch (problem) {
+        case RetargetStepCopy::Problem::None:
+            break;
+        case RetargetStepCopy::Problem::UnknownChain:
+            field.itemField = "chain";
+            context.Add(CheckIssue::UnknownChainRow, field);
+            break;
+        case RetargetStepCopy::Problem::UnknownField:
+            field.itemField = "field";
+            context.Add(CheckIssue::UnknownField, field);
+            break;
+        case RetargetStepCopy::Problem::LockedField:
+            field.itemField = "field";
+            context.Add(CheckIssue::LockedField, field);
+            break;
+        case RetargetStepCopy::Problem::InvalidValue:
+            field.itemField = "value";
+            context.Add(CheckIssue::InvalidValue, field);
+            break;
+        }
+    }
+
+    // definition이 켜져 있으면 그 잘못을 out에 담는다. isOn에는 담은 step이 켜져 있는지를 주고
+    // definition도 켜져 있는지를 받는다.
+    template <class Definition>
+    static Result<void> ValidateInto(const Definition& definition,
+                                     const RetargetValidateContext::Input& scope, bool& isOn,
+                                     Array<PoseRetargetIssue>& out) noexcept {
+        isOn = isOn && definition.isEnabled;
+        if (!isOn) {
+            return Result<void>::Success();
+        }
+
+        RetargetValidateContext context({scope.assets, scope.access, scope.source, scope.target,
+                                         scope.poses, scope.step, scope.goalStep, scope.profile,
+                                         out});
+        definition.Validate(context);
+        return context.Finish();
+    }
+
+    // after 가운데 before에 없는 것을 옮긴다.
+    Result<void> AddNewIssues(const Array<PoseRetargetIssue>& before,
+                              Array<PoseRetargetIssue>& after) noexcept {
+        for (PoseRetargetIssue& issue : after) {
+            bool isOld = false;
+            for (const PoseRetargetIssue& old : before) {
+                isOld = isOld || (old.kind == issue.kind && old.path.View() == issue.path.View() &&
+                                  old.message.View() == issue.message.View());
+            }
+
+            if (isOld) {
+                continue;
+            }
+
+            if (auto added = out_.TryPushBack(Move(issue)); !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     ObjectRegistry& assets_;
     const ObjectAccessContext& access_;
+    ObjectHandle asset_;
     Array<PoseRetargetIssue>& out_;
     RigData source_;
     RigData target_;
@@ -341,9 +640,9 @@ const RetargetPose* retarget_detail::FindRetargetPose(const Array<RetargetPose>&
 
 Result<void> retarget_detail::CheckPoseRetarget(ObjectRegistry& assets,
                                                 const ObjectAccessContext& access,
-                                                const PoseRetarget& retarget,
+                                                ObjectHandle handle, const PoseRetarget& retarget,
                                                 Array<PoseRetargetIssue>& out) noexcept {
-    PoseRetargetChecker checker(assets, access, out);
+    PoseRetargetChecker checker(assets, access, handle, out);
     return checker.Check(retarget);
 }
 
@@ -360,6 +659,10 @@ void retarget_detail::AppendRetargetIssuePlace(const PoseRetargetIssue& issue,
     if (!issue.path.IsEmpty()) {
         out.AppendFormat("{}{}", issue.step != PoseRetargetIssue::None ? "." : "",
                          issue.path.View());
+    }
+
+    if (issue.profile != PoseRetargetIssue::None) {
+        out.AppendFormat(" with profiles[{}]", issue.profile);
     }
 }
 
@@ -408,6 +711,26 @@ const char* DescribePoseRetargetIssue(PoseRetargetIssue::Kind kind) noexcept {
         return "the step has a problem";
     case CheckIssue::InvalidSetting:
         return "a value is not finite or a rotation has no length";
+    case CheckIssue::EmptyProfileName:
+        return "the profile has no name";
+    case CheckIssue::RepeatedProfileName:
+        return "an earlier profile has the same name";
+    case CheckIssue::UnknownProfile:
+        return "the parent profile is not in the list";
+    case CheckIssue::RecursiveProfile:
+        return "the parents of the profile lead back to it";
+    case CheckIssue::UnknownStep:
+        return "no step has the name";
+    case CheckIssue::UnknownChainRow:
+        return "the step has no entry for the chain";
+    case CheckIssue::UnknownField:
+        return "the step has no such field";
+    case CheckIssue::LockedField:
+        return "a profile can't change the field";
+    case CheckIssue::InvalidValue:
+        return "the text is not a value of the field";
+    case CheckIssue::UncopiedStep:
+        return "the step refers to a destroyed object, so the profile doesn't change it";
     }
 
     return "unknown issue";
@@ -418,7 +741,7 @@ Result<void> ValidatePoseRetarget(ObjectRegistry& assets, const ObjectAccessCont
     bool isRead = false;
     return retarget_detail::ReadRetargetObject<PoseRetarget>(
         assets, access, retarget, isRead, [&](const PoseRetarget& data) noexcept {
-            return retarget_detail::CheckPoseRetarget(assets, access, data, out);
+            return retarget_detail::CheckPoseRetarget(assets, access, retarget, data, out);
         });
 }
 

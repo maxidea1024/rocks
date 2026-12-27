@@ -7,6 +7,7 @@
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectHandle.h>
 #include <PoseRetarget/PoseRetargetIssue.h>
+#include <PoseRetarget/RetargetBuildOptions.h>
 #include <PoseRetarget/RetargetTemplate.h>
 
 namespace rocks {
@@ -30,14 +31,16 @@ ROCKS_POSERETARGET_API Result<void> ValidatePoseRetarget(ObjectRegistry& assets,
                                                          Array<PoseRetargetIssue>& out) noexcept;
 
 // 에셋의 실행 사본을 만든다. ValidatePoseRetarget이 찾은 잘못과 두 rig의 잘못은 경고 로그로
-// 알리고 쓸 수 없는 것만 뺀다. 설정이 덜 된 step은 남고, 메시에 연결할 때 쉰다. assets의 소유
-// 스레드에서 부른다. 오류: rig가 비었거나 읽지 못함, ValidatePoseRetarget의 것.
+// 알리고 쓸 수 없는 것만 뺀다. 설정이 덜 된 step은 남고, 메시에 연결할 때 쉰다. 켠 프로필의 값은
+// 에셋을 바꾸지 않고 사본에만 들어간다. assets의 소유 스레드에서 부른다. 오류: rig가 비었거나 읽지
+// 못함, ValidatePoseRetarget의 것.
 //
 //   auto made = BuildRetargetTemplate(assets, access, asset, allocator);   // 에셋마다
 //   if (!made) { return made.Error(); }
 //   auto binding = BindRetarget(made.Value(), {source, target}, allocator); // 메시 짝마다
 ROCKS_POSERETARGET_API Result<SharedPtr<const RetargetTemplate>>
 BuildRetargetTemplate(ObjectRegistry& assets, const ObjectAccessContext& access,
-                      ObjectHandle retarget, Allocator& allocator) noexcept;
+                      ObjectHandle retarget, Allocator& allocator,
+                      const RetargetBuildOptions& options = {}) noexcept;
 
 } // namespace rocks

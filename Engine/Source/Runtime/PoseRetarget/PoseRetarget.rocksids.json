@@ -885,6 +885,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PoseRetarget::profiles",
+      "id": "cf8ec3c3e96c450d9d23b060da83d1ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PoseRetarget::sourcePose",
       "id": "e7428628637649f694a4f394941d2b33",
       "aliases": [],
@@ -1109,6 +1116,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RetargetOverride::chain",
+      "id": "0d592c86b60047e6b80a0c0d71d16205",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetOverride::field",
+      "id": "2b9bc47acef74736b76df2333284407b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetOverride::step",
+      "id": "260f3e2b0c17466f9011907e31233534",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetOverride::value",
+      "id": "152c5f5549cc4a88b37b79c59feef9c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RetargetPose::name",
       "id": "d4d7ee5a3d1e4796b37bdd7cf1a5788f",
       "aliases": [],
@@ -1125,6 +1160,62 @@
       "kind": "field",
       "name": "rocks::RetargetPose::rotations",
       "id": "f4e0e29fa65f40faa693f26f77403d1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetProfile::changesSourcePose",
+      "id": "e3e7fac640204c77b2b7ebcc1f664900",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetProfile::changesTargetPose",
+      "id": "41f9cc255a044719b2281d62b335cf82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetProfile::isActiveByDefault",
+      "id": "700127fca6a144d787953ede74be0fc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetProfile::name",
+      "id": "aab52fb7cb4f41e68fb187951653d9f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetProfile::overrides",
+      "id": "22b77c6099254f739b1dc9d0775abd39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetProfile::parent",
+      "id": "6673ee0b55ea4945b41cf3f450975bb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetProfile::sourcePose",
+      "id": "0f93133e98094ed6be1475ed67921eb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RetargetProfile::targetPose",
+      "id": "b64f0ebb686e4c83b118a7391206bf1a",
       "aliases": [],
       "retired": false
     },
@@ -1963,8 +2054,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RetargetOverride",
+      "id": "7af8c2ca2c694c8d8711448feefb2b8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RetargetPose",
       "id": "e926367e6a2044ad9a1cb112ebdc8e3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RetargetProfile",
+      "id": "dc899018707449f8870c75a3267df034",
       "aliases": [],
       "retired": false
     },

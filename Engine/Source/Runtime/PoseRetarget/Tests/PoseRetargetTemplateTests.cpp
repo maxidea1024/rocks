@@ -16,7 +16,7 @@
 #include "../Private/StretchChainStep.h"
 #include "../Private/StrideWarpGoalStep.h"
 #include "../Private/WeaponGoalStep.h"
-#include "RetargetAllSteps.h"
+#include "RetargetProfileScene.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
@@ -443,7 +443,7 @@ TEST(PoseRetargetTemplate_LivesWithoutTheAsset) {
 }
 
 TEST(PoseRetargetTemplate_ReportsMissingMemory) {
-    RetargetAssetScene scene;
+    RetargetProfileScene scene;
     const All steps(scene);
     REQUIRE(steps.ready);
     scene.AddStepHandle(ObjectHandle{});
@@ -455,6 +455,17 @@ TEST(PoseRetargetTemplate_ReportsMissingMemory) {
     steps.plant->settings.chains[0].chain = Name{};
     steps.floor->name = steps.pelvis->name = scene.Intern("Same");
     REQUIRE(retarget.curves.maps.TryPushBack({}));
+    steps.chains->name = scene.Intern("Chains");
+    steps.ik->name = scene.Intern("IK");
+    const uint32 parent = scene.AddProfile("Parent");
+    const uint32 child = scene.AddProfile("Child", "Parent");
+    scene.Profile(child).isActiveByDefault = true;
+    scene.Override(parent, "IK", "arm_r", "positionAlpha", "0.5");
+    scene.Override(parent, "IK", "arm_r", "missing", "0.5");
+    scene.Override(child, "Chains", "arm_l", "rotationMode", "CopyLocal");
+    scene.Override(child, "Chains", "tail", "rotationMode", "CopyLocal");
+    scene.Override(child, "Chains", "", "settings.chains[1].rotationAlpha", "high");
+    scene.Override(child, "Missing", "", "isEnabled", "true");
     REQUIRE(scene.ready);
     const RigWarnings warnings;
     REQUIRE(warnings.ready);
@@ -489,7 +500,7 @@ TEST(PoseRetargetTemplate_ReportsMissingMemory) {
 // 저장하고 다시 읽어도 설정이 모두 같다.
 TEST(PoseRetargetAsset_KeepsValuesThroughSaving) {
     for (const PackageKind kind : {PackageKind::Editor, PackageKind::Cooked}) {
-        RetargetAssetScene scene(kind);
+        RetargetProfileScene scene(kind);
         const All steps(scene);
         REQUIRE(steps.ready);
         PoseRetarget& retarget = scene.Retarget();
@@ -502,6 +513,12 @@ TEST(PoseRetargetAsset_KeepsValuesThroughSaving) {
         steps.pole->lodLimit = 2;
         steps.weapon->isEnabled = false;
         steps.weapon->name = scene.Intern("Gun");
+        const uint32 armed = scene.AddProfile("Armed", "Usual");
+        RetargetProfile& profile = scene.Profile(armed);
+        profile.isActiveByDefault = profile.changesSourcePose = true;
+        profile.sourcePose = profile.targetPose = scene.Intern("bent");
+        scene.Override(armed, "Gun", "", "isEnabled", "true");
+        scene.Override(armed, "Pole", "arm_l", "angleOffset", "5");
         scene.Link<IkRetargetStepDefinition>(scene.StepHandle(All::Ik), steps.ik->rig,
                                              scene.assets[RetargetAssetScene::SourcePackage]);
         REQUIRE(scene.ready);
@@ -538,6 +555,7 @@ TEST(PoseRetargetAsset_KeepsValuesThroughSaving) {
         CHECK(Same(loaded->chainMap, retarget.chainMap));
         CHECK(Same(loaded->sourceScale, retarget.sourceScale));
         CHECK(Same(loaded->curves, retarget.curves));
+        CHECK(Same(loaded->profiles, retarget.profiles) && loaded->profiles.Size() == 1);
         const auto same = [&](ObjectHandle handle, const auto& original) noexcept {
             using Definition = RemoveCvRefT<decltype(original)>;
             const auto* const read = asset_test::Pointer<Definition>(target, handle);

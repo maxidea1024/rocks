@@ -1,0 +1,277 @@
+#include "RetargetProfileScene.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Text/StringBuilder.h>
+#include <IkRig/IkRig.generated.h>
+#include <Platform/PlatformMath.h>
+#include <PoseRetarget/ChainRetargetStepDefinition.generated.h>
+#include <PoseRetarget/IkRetargetStepDefinition.generated.h>
+#include <PoseRetarget/PelvisRetargetStepDefinition.generated.h>
+#include <PoseRetarget/PoseRetarget.generated.h>
+#include <PoseRetarget/RetargetGoalStepDefinition.generated.h>
+#include <PoseRetarget/RetargetStepDefinition.generated.h>
+#include <PoseRetargetTestFixtures/TestLiftGoalStepDefinition.generated.h>
+#include <PoseRetargetTestFixtures/TestLiftGoalStepDefinition.h>
+#include <PoseRetargetTestFixtures/TestLiftStepDefinition.generated.h>
+#include <PoseRetargetTestFixtures/TestLiftStepDefinition.h>
+#include <TestSupport/Test.h>
+
+// 리타깃 에셋의 프로필의 검사의 시험이다(Docs/Design/PoseRetarget 5.2·5.6절).
+namespace rocks {
+
+namespace retarget_profile_check_tests_file {
+
+using namespace retarget_test;
+using pose_retarget_fixture::TestLiftGoalStepDefinition;
+using pose_retarget_fixture::TestLiftStepDefinition;
+using All = AllRetargetSteps;
+using Kind = PoseRetargetIssue::Kind;
+
+constexpr uint32 None = PoseRetargetIssue::None;
+
+// 잘못 하나와 그 자리다.
+struct ProfileIssue {
+    Kind kind;
+    StringView path;
+    uint32 profile = None;
+    uint32 step = None;
+    uint32 goalStep = None;
+    StringView message = {};
+};
+
+bool Finds(RetargetAssetScene& scene, std::initializer_list<ProfileIssue> expected) noexcept {
+    const Array<PoseRetargetIssue> found = scene.Issues();
+    usize index = 0;
+    for (const ProfileIssue& wanted : expected) {
+        if (index >= found.Size()) {
+            return false;
+        }
+
+        const PoseRetargetIssue& issue = found[index++];
+        if (issue.kind != wanted.kind || issue.path.View() != wanted.path ||
+            issue.profile != wanted.profile || issue.step != wanted.step ||
+            issue.goalStep != wanted.goalStep || issue.message.View() != wanted.message) {
+            return false;
+        }
+    }
+
+    return index == found.Size();
+}
+
+} // namespace retarget_profile_check_tests_file
+
+using namespace retarget_profile_check_tests_file;
+
+TEST(RetargetProfileCheck_FindsWrongNames) {
+    RetargetProfileScene scene;
+    (void)scene.AddProfile("");
+    (void)scene.AddProfile("A", "B");
+    (void)scene.AddProfile("B", "C");
+    (void)scene.AddProfile("C", "A");
+    (void)scene.AddProfile("a");
+    (void)scene.AddProfile("Self", "Self");
+    (void)scene.AddProfile("Lost", "Missing");
+    // 다른 것끼리 도는 고리로 들어가는 것은 이 프로필의 잘못이 아니다.
+    (void)scene.AddProfile("Into", "A");
+    (void)scene.AddProfile("");
+    (void)scene.AddProfile("Fine", "Lost");
+    REQUIRE(scene.ready);
+    CHECK((Finds(scene, {{Kind::EmptyProfileName, "profiles[0].name"},
+                         {Kind::RecursiveProfile, "profiles[1].parent"},
+                         {Kind::RecursiveProfile, "profiles[2].parent"},
+                         {Kind::RecursiveProfile, "profiles[3].parent"},
+                         {Kind::RepeatedProfileName, "profiles[4].name"},
+                         {Kind::RecursiveProfile, "profiles[5].parent"},
+                         {Kind::UnknownProfile, "profiles[6].parent"},
+                         {Kind::EmptyProfileName, "profiles[8].name"}})));
+    CHECK(scene.ready);
+}
+
+TEST(RetargetProfileCheck_FindsWrongPoses) {
+    RetargetProfileScene scene;
+    scene.AddPose(RetargetSide::Source, "Bent", "head", 0.0f);
+    scene.AddPose(RetargetSide::Target, "Lifted", "head", 0.0f);
+    RetargetProfile& first = scene.Profile(scene.AddProfile("First"));
+    REQUIRE(scene.ready);
+    first.changesSourcePose = first.changesTargetPose = true;
+    CHECK(Finds(scene, {}));
+    first.sourcePose = scene.Intern("bent");
+    first.targetPose = scene.Intern("lifted");
+    CHECK(Finds(scene, {}));
+    first.sourcePose = scene.Intern("Lifted");
+    first.targetPose = scene.Intern("Bent");
+    CHECK((Finds(scene, {{Kind::UnknownPose, "profiles[0].sourcePose"},
+                         {Kind::UnknownPose, "profiles[0].targetPose"}})));
+    first.changesSourcePose = false;
+    CHECK((Finds(scene, {{Kind::UnknownPose, "profiles[0].targetPose"}})));
+    first.changesTargetPose = false;
+    CHECK(Finds(scene, {}));
+    CHECK(scene.ready);
+}
+
+// 값 하나마다 어느 칸이 틀렸는지 알린다.
+TEST(RetargetProfileCheck_FindsWrongOverrides) {
+    RetargetProfileScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    scene.NameSteps(steps);
+    (void)scene.AddProfile("Fine");
+    const uint32 profile = scene.AddProfile("Wrong");
+    scene.Override(profile, "Pelvis", "", "lodLimit", "1");
+    REQUIRE(scene.ready);
+    CHECK(Finds(scene, {}));
+    constexpr Kind Fine = Kind::MissingRig;
+    const struct {
+        StringView step;
+        StringView chain;
+        StringView field;
+        StringView value;
+        Kind kind;
+        // 프로필의 값의 칸이다.
+        StringView place = {};
+    } cases[] = {
+        {"Missing", "", "isEnabled", "true", Kind::UnknownStep, "step"},
+        {"", "", "isEnabled", "true", Kind::UnknownStep, "step"},
+        {"Chains", "tail", "isEnabled", "true", Kind::UnknownChainRow, "chain"},
+        // 사슬의 목록이 없는 step이다.
+        {"Root", "arm_l", "isEnabled", "true", Kind::UnknownChainRow, "chain"},
+        {"Pelvis", "", "missing", "1", Kind::UnknownField, "field"},
+        {"Pelvis", "", "", "1", Kind::UnknownField, "field"},
+        {"Pelvis", "", "settings.", "1", Kind::UnknownField, "field"},
+        {"Chains", "arm_l", "settings.alpha", "1", Kind::UnknownField, "field"},
+        {"Chains", "", "settings.chains[5].isEnabled", "true", Kind::UnknownField, "field"},
+        {"Chains", "", "settings.chains[4].isEnabled", "true", Fine},
+        // 목록, 구조체, 벡터, 참조는 통째로 바꾸지 못한다.
+        {"Chains", "", "settings.chains", "[]", Kind::LockedField, "field"},
+        {"Chains", "", "settings.chains[0]", "{}", Kind::LockedField, "field"},
+        {"Pelvis", "", "settings", "{}", Kind::LockedField, "field"},
+        {"Pelvis", "", "settings.localOffset", "{}", Kind::LockedField, "field"},
+        {"IK", "", "rig", "null", Kind::LockedField, "field"},
+        {"IK", "", "goalSteps", "[]", Kind::LockedField, "field"},
+        // step과 줄을 찾는 열쇠다.
+        {"Pelvis", "", "name", "Other", Kind::LockedField, "field"},
+        {"Chains", "arm_l", "chain", "arm_r", Kind::LockedField, "field"},
+        {"Chains", "", "settings.chains[1].chain", "arm_r", Kind::LockedField, "field"},
+        {"Floor", "", "settings.toes[1].chain", "leg_l", Kind::LockedField, "field"},
+        {"Floor", "", "settings.toes[1].bone", "toe_l", Fine},
+        {"Stride", "", "settings.directionChain", "leg_l", Fine},
+        {"Pelvis", "", "settings.localOffset.x", "high", Kind::InvalidValue, "value"},
+        {"Pelvis", "", "settings.localOffset.x", "", Kind::InvalidValue, "value"},
+        {"Pelvis", "", "lodLimit", "1.5", Kind::InvalidValue, "value"},
+        {"Pelvis", "", "isEnabled", "maybe", Kind::InvalidValue, "value"},
+        {"Chains", "arm_l", "rotationMode", "Sideways", Kind::InvalidValue, "value"},
+        {"Chains", "arm_l", "rotationMode", "CopyLocal", Fine},
+    };
+    Array<RetargetOverride>& overrides = scene.Profile(profile).overrides;
+    for (const auto& one : cases) {
+        REQUIRE(overrides.TryRemoveAt(1, overrides.Size() - 1));
+        scene.Override(profile, one.step, one.chain, one.field, one.value);
+        REQUIRE(scene.ready);
+        StringBuilder<64> path(scene.env.allocator);
+        path.AppendFormat("profiles[1].overrides[1].{}", one.place);
+        CHECK(one.kind == Fine ? Finds(scene, {}) : Finds(scene, {{one.kind, path.View()}}));
+    }
+
+    CHECK(scene.ready);
+}
+
+// 프로필을 켜서 step에 새로 생기는 잘못만 알린다.
+TEST(RetargetProfileCheck_FindsNewProblemsOfTheSteps) {
+    RetargetProfileScene scene;
+    auto* const lift = scene.AddStep<TestLiftStepDefinition>();
+    REQUIRE(scene.ready);
+    lift->name = scene.Intern("Lift");
+    lift->height = platform::PlatformMath::QuietNaN<float>();
+    REQUIRE(lift->settings.note.TryAssign("old").IsOk());
+    const uint32 parent = scene.AddProfile("Parent");
+    const uint32 child = scene.AddProfile("Child", "Parent");
+    const uint32 grandchild = scene.AddProfile("Grandchild", "Child");
+    scene.Override(parent, "Lift", "", "settings.sourceChain", "tail");
+    scene.Override(child, "Lift", "", "settings.note", "new");
+    // parent의 잘못을 고친다.
+    scene.Override(grandchild, "Lift", "", "settings.sourceChain", "spine");
+    REQUIRE(scene.ready);
+    CHECK((Finds(scene, {{Kind::MissingBone, "bone", None, 0},
+                         {Kind::InvalidSetting, "height", None, 0},
+                         {Kind::StepProblem, "settings.note", None, 0, None, "old"},
+                         {Kind::UnknownChain, "settings.sourceChain", parent, 0},
+                         {Kind::StepProblem, "settings.note", child, 0, None, "new"}})));
+
+    // 꺼진 step은 보지 않는다. 켜면 모두 새 잘못이다.
+    lift->isEnabled = false;
+    CHECK(Finds(scene, {}));
+    scene.Override(child, "Lift", "", "isEnabled", "true");
+    REQUIRE(scene.ready);
+    CHECK((Finds(scene, {{Kind::MissingBone, "bone", child, 0},
+                         {Kind::InvalidSetting, "height", child, 0},
+                         {Kind::UnknownChain, "settings.sourceChain", child, 0},
+                         {Kind::StepProblem, "settings.note", child, 0, None, "new"}})));
+    CHECK(scene.ready);
+}
+
+// 담은 step을 켜면 그 목표 step도 본다.
+TEST(RetargetProfileCheck_LooksIntoTheGoalSteps) {
+    RetargetProfileScene scene;
+    (void)scene.AddStep<PelvisRetargetStepDefinition>();
+    auto* const ik = scene.AddStep<IkRetargetStepDefinition>();
+    scene.AddGoalStepHandle(1, ObjectHandle{});
+    auto* const goal = scene.AddGoalStep<TestLiftGoalStepDefinition>(1);
+    REQUIRE(scene.ready);
+    ik->name = scene.Intern("IK");
+    ik->isEnabled = false;
+    goal->name = scene.Intern("Goal");
+    goal->isEnabled = false;
+    goal->height = platform::PlatformMath::QuietNaN<float>();
+    const uint32 onlyStep = scene.AddProfile("Step");
+    const uint32 onlyGoal = scene.AddProfile("GoalStep");
+    scene.Override(onlyStep, "IK", "", "isEnabled", "true");
+    scene.Override(onlyGoal, "Goal", "", "isEnabled", "true");
+    REQUIRE(scene.ready);
+    CHECK(Finds(scene, {}));
+
+    // 목표 step만 켜서는 돌지 않는다. 둘 다 켜야 돈다.
+    scene.Profile(onlyGoal).parent = scene.Intern("Step");
+    CHECK((Finds(scene, {{Kind::InvalidSetting, "height", onlyGoal, 1, 1}})));
+    scene.Profile(onlyGoal).parent = Name{};
+    goal->isEnabled = true;
+    CHECK((Finds(scene, {{Kind::InvalidSetting, "height", onlyStep, 1, 1}})));
+
+    // 끄는 프로필은 잘못을 만들지 않는다.
+    ik->isEnabled = true;
+    REQUIRE(scene.Profile(onlyStep).overrides[0].value.TryAssign("false").IsOk());
+    CHECK((Finds(
+        scene, {{Kind::EmptyStep, "", None, 1, 0}, {Kind::InvalidSetting, "height", None, 1, 1}})));
+    CHECK(scene.ready);
+}
+
+TEST(RetargetProfileCheck_FindsStepsThatCannotBeCopied) {
+    RetargetProfileScene scene;
+    auto* const ik = scene.AddStep<IkRetargetStepDefinition>();
+    REQUIRE(scene.ready);
+    (void)scene.AddGoalStep<TestLiftGoalStepDefinition>(0);
+    REQUIRE(scene.ready);
+    ik->name = scene.Intern("IK");
+    const uint32 profile = scene.AddProfile("Near");
+    scene.Override(profile, "IK", "", "lodLimit", "1");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.registry.Discard(scene.access, ik->goalSteps.View()[0]));
+    CHECK((Finds(scene,
+                 {{Kind::UnreadableStep, "", None, 0, 0}, {Kind::UncopiedStep, "", profile, 0}})));
+    CHECK(scene.ready);
+}
+
+TEST(RetargetProfileCheck_WritesTheProfileOfTheProblem) {
+    RetargetProfileScene scene;
+    REQUIRE(scene.ready);
+    PoseRetargetIssue issue(scene.env.allocator);
+    issue.kind = Kind::MissingBone;
+    issue.step = 3;
+    issue.goalStep = 1;
+    issue.profile = 2;
+    REQUIRE(issue.path.TryAssign("settings.bone").IsOk());
+    StringBuilder<128> text(scene.env.allocator);
+    AppendPoseRetargetIssue(issue, text);
+    CHECK(text.View() == "no bone is set (steps[3].goalSteps[1].settings.bone with profiles[2])");
+}
+
+} // namespace rocks

@@ -17,6 +17,8 @@
 #include <PoseRetarget/RetargetChainEdit.h>
 #include <PoseRetarget/RetargetChainMap.generated.h>
 #include <PoseRetarget/RetargetGoalStepDefinition.generated.h>
+#include <PoseRetarget/RetargetOverride.generated.h>
+#include <PoseRetarget/RetargetProfile.generated.h>
 #include <PoseRetarget/RetargetStepDefinition.generated.h>
 #include <PoseRetarget/RootMotionStepDefinition.generated.h>
 #include <PoseRetarget/RootMotionStepDefinition.h>
@@ -118,8 +120,59 @@ public:
             edit.Chain(row.sourceChain, RetargetSide::Source);
         }
 
+        for (RetargetProfile& profile : retarget_.profiles) {
+            edit.RenameRows(profile.overrides, &RetargetOverride::chain);
+        }
+
         return VisitSteps([&](ObjectHandle, ObjectHandle, auto& definition) noexcept {
             return definition.EditChains(edit);
+        });
+    }
+
+    Result<void> RenameStep(ObjectHandle wanted, Name to) noexcept {
+        // 이름을 견주기만 하고, 바꿀 수 있는 것을 안 뒤에 바꾼다.
+        Name from;
+        bool isFound = false;
+        bool isTaken = false;
+        auto read = VisitSteps([&](ObjectHandle step, ObjectHandle, auto& definition) noexcept {
+            if (step == wanted) {
+                from = definition.name;
+                isFound = true;
+            } else {
+                isTaken = isTaken || definition.name == to;
+            }
+
+            return Result<void>::Success();
+        });
+        if (!read) {
+            return read;
+        }
+
+        // 같은 이름의 step이 남으면 프로필은 그 step의 것이다.
+        bool isShared = false;
+        read = VisitSteps([&](ObjectHandle step, ObjectHandle, auto& definition) noexcept {
+            isShared = isShared || (step != wanted && definition.name == from);
+            return Result<void>::Success();
+        });
+        if (!read) {
+            return read;
+        }
+
+        if (!isFound || isTaken) {
+            return Result<void>::Failure(isFound ? ErrorCode::AlreadyExists : ErrorCode::NotFound);
+        }
+
+        // 이름이 없던 step을 부르는 프로필은 없다.
+        if (from != Name{} && !isShared) {
+            const RetargetChainEdit edit(RetargetChainEdit::Rename{RetargetSide::Target, from, to});
+            for (RetargetProfile& profile : retarget_.profiles) {
+                edit.RenameRows(profile.overrides, &RetargetOverride::step);
+            }
+        }
+
+        return VisitSteps([&](ObjectHandle step, ObjectHandle, auto& definition) noexcept {
+            definition.name = step == wanted ? to : definition.name;
+            return Result<void>::Success();
         });
     }
 
@@ -513,6 +566,17 @@ Result<void> RenameRetargetChain(ObjectRegistry& assets, const ObjectAccessConte
     return PoseRetargetEditor::Open(
         assets, access, retarget, BorrowFor::Writing,
         [&](PoseRetargetEditor& editor) noexcept { return editor.RenameChain({side, from, to}); });
+}
+
+Result<void> RenameRetargetStep(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                ObjectHandle retarget, ObjectHandle step, Name to) noexcept {
+    if (to.IsNone()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return PoseRetargetEditor::Open(
+        assets, access, retarget, BorrowFor::Writing,
+        [&](PoseRetargetEditor& editor) noexcept { return editor.RenameStep(step, to); });
 }
 
 Result<Name> UniqueRetargetStepName(ObjectRegistry& assets, const ObjectAccessContext& access,

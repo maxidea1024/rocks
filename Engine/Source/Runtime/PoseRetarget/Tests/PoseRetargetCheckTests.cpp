@@ -725,7 +725,7 @@ TEST(PoseRetargetCheck_RejectsOtherObjects) {
 
 // 모든 까닭에 저마다 다른 설명이 있다.
 TEST(PoseRetargetCheck_DescribesEveryIssue) {
-    constexpr uint8 Count = static_cast<uint8>(Kind::InvalidSetting) + 1;
+    constexpr uint8 Count = static_cast<uint8>(Kind::UncopiedStep) + 1;
     const StringView unknown = DescribePoseRetargetIssue(static_cast<Kind>(Count));
     for (uint8 kind = 0; kind < Count; ++kind) {
         const StringView text = DescribePoseRetargetIssue(static_cast<Kind>(kind));

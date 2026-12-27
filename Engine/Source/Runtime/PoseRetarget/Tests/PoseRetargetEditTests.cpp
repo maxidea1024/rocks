@@ -1,4 +1,4 @@
-#include "RetargetAllSteps.h"
+#include "RetargetProfileScene.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Memory/UniquePtr.h>
@@ -56,12 +56,8 @@ struct ListRow {
 
 // 에셋 하나를 고치는 시험의 장면이다. 두 rig에는 spine, head, arm_l, arm_r, leg_l, leg_r가 있고
 // 대상의 팔다리에는 목표가 있다.
-class EditScene : public RetargetAssetScene {
+class EditScene : public RetargetProfileScene {
 public:
-    ObjectHandle Asset() const noexcept {
-        return assets[RetargetPackage];
-    }
-
     // side의 rig의 사슬을 names로 바꾼다.
     void SetChains(RetargetSide side, NameList names) noexcept {
         Array<IkRigChain>& chains = Rig(side).chains;
@@ -116,6 +112,11 @@ public:
     ErrorCode Rename(RetargetSide side, StringView from, StringView to) noexcept {
         auto renamed =
             RenameRetargetChain(registry, access, Asset(), side, Intern(from), Intern(to));
+        return renamed ? ErrorCode::None : renamed.Error();
+    }
+
+    ErrorCode RenameStep(ObjectHandle step, StringView to) noexcept {
+        auto renamed = RenameRetargetStep(registry, access, Asset(), step, Intern(to));
         return renamed ? ErrorCode::None : renamed.Error();
     }
 
@@ -420,6 +421,7 @@ TEST(PoseRetargetEdit_RefusesOtherObjects) {
     CHECK(!UniqueRetargetStepName(scene.registry, scene.access, rig, "IK"));
     CHECK(!RenameRetargetChain(scene.registry, scene.access, rig, RetargetSide::Source,
                                scene.Intern("a"), scene.Intern("b")));
+    CHECK(!RenameRetargetStep(scene.registry, scene.access, rig, rig, scene.Intern("a")));
 }
 
 TEST(PoseRetargetEdit_FillsEveryStep) {
@@ -678,6 +680,11 @@ TEST(PoseRetargetEdit_RenamesTargetChainsEverywhere) {
     RetargetChainSettings& leg = steps.chains->settings.chains[3];
     leg.rotationAlpha = 0.25f;
     steps.stride->settings.directionChain = scene.Intern("leg_l");
+    steps.chains->name = scene.Intern("Chains");
+    const uint32 profile = scene.AddProfile("Near");
+    scene.Override(profile, "Chains", "arm_l", "rotationAlpha", "0.5");
+    scene.Override(profile, "Chains", "leg_l", "rotationAlpha", "0.5");
+    REQUIRE(scene.ready);
     FloorToeSettings toe;
     toe.chain = scene.Intern("leg_l");
     toe.bone = scene.Intern("toe_l");
@@ -692,6 +699,7 @@ TEST(PoseRetargetEdit_RenamesTargetChainsEverywhere) {
     const Name left = scene.Intern("left");
     CHECK(leg.chain == left);
     CHECK(leg.rotationAlpha == 0.25f);
+    CHECK((scene.HasRows(scene.Profile(profile).overrides, {"arm_l", "left"})));
     CHECK(steps.stride->settings.directionChain == left);
     CHECK(steps.floor->settings.toes.View().Last().chain == left);
     CHECK((scene.HasRows(steps.ik->settings.chains, {"arm_r", "arm_l", "left", "leg_r"})));
@@ -711,7 +719,13 @@ TEST(PoseRetargetEdit_RenamesSourceChains) {
     REQUIRE(scene.ready);
     CHECK(scene.FillAll() == ErrorCode::None);
     lift->settings.sourceChain = scene.Intern("leg_l");
+    chains->name = scene.Intern("Chains");
+    const uint32 profile = scene.AddProfile("Near");
+    scene.Override(profile, "Chains", "leg_l", "rotationAlpha", "0.5");
+    REQUIRE(scene.ready);
     CHECK(scene.Rename(RetargetSide::Source, "leg_l", "left") == ErrorCode::None);
+    // 프로필은 대상의 사슬을 부른다.
+    CHECK((scene.HasRows(scene.Profile(profile).overrides, {"leg_l"})));
     CHECK(scene.Retarget().chainMap[4].targetChain == scene.Intern("leg_l"));
     CHECK(scene.Retarget().chainMap[4].sourceChain == scene.Intern("left"));
     CHECK(chains->settings.chains[4].chain == scene.Intern("leg_l"));
@@ -787,6 +801,83 @@ TEST(PoseRetargetEdit_RenameNeedsTwoNames) {
     CHECK(scene.Rename(RetargetSide::Source, "", "leg") == ErrorCode::InvalidArgument);
     CHECK(scene.Rename(RetargetSide::Target, "arm_l", "") == ErrorCode::InvalidArgument);
     CHECK((scene.HasMap({{"arm_l", ""}})));
+}
+
+// 프로필은 이름을 바꾼 step을 계속 부른다. 사슬이 다른 값도 하나도 잃지 않는다.
+TEST(PoseRetargetEdit_RenamesSteps) {
+    EditScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    scene.NameSteps(steps);
+    const uint32 first = scene.AddProfile("Near");
+    const uint32 second = scene.AddProfile("Far");
+    scene.Override(first, "Chains", "arm_l", "rotationAlpha", "0.5");
+    scene.Override(first, "Chains", "arm_r", "rotationAlpha", "0.5");
+    scene.Override(first, "Floor", "", "isEnabled", "false");
+    // 전에 지운 step이 남긴 값이다. 새 이름이 같아도 되살아나지 않는다.
+    scene.Override(second, "Body", "", "isEnabled", "false");
+    scene.Override(second, "chains", "", "lodLimit", "2");
+    REQUIRE(scene.ready);
+    CHECK(scene.RenameStep(scene.StepHandle(All::Chains), "Body") == ErrorCode::None);
+    CHECK(steps.chains->name == scene.Intern("Body"));
+    const Array<RetargetOverride>& changes = scene.Profile(first).overrides;
+    REQUIRE(changes.Size() == 3 && scene.Profile(second).overrides.Size() == 1);
+    CHECK(changes[0].step == steps.chains->name && changes[0].chain == scene.Intern("arm_l"));
+    CHECK(changes[1].step == steps.chains->name && changes[1].chain == scene.Intern("arm_r"));
+    CHECK(changes[2].step == steps.floor->name);
+    CHECK(scene.Profile(second).overrides[0].step == steps.chains->name);
+    CHECK(scene.Profile(second).overrides[0].field.View() == "lodLimit");
+    CHECK(scene.Issues().IsEmpty());
+
+    const ObjectHandle floor = steps.ik->goalSteps.View()[All::Floor];
+    CHECK(scene.RenameStep(floor, "Ground") == ErrorCode::None);
+    CHECK(changes[2].step == scene.Intern("Ground") && steps.floor->name == changes[2].step);
+
+    // 대소문자만 바꿔도 저장하는 글자가 바뀐다.
+    CHECK(scene.RenameStep(floor, "GROUND") == ErrorCode::None);
+    CHECK(IsSameNameText(steps.floor->name, scene.Intern("GROUND")));
+    CHECK(changes.Size() == 3 && IsSameNameText(changes[2].step, steps.floor->name));
+}
+
+TEST(PoseRetargetEdit_RenamesOneOfTheStepsOfTheSameName) {
+    EditScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    steps.pelvis->name = steps.floor->name = scene.Intern("Same");
+    const uint32 profile = scene.AddProfile("Near");
+    scene.Override(profile, "Same", "", "lodLimit", "1");
+    scene.Override(profile, "", "", "lodLimit", "1");
+    REQUIRE(scene.ready);
+    // 이름이 없던 step에 이름을 붙여도 빈 이름을 적은 값은 그대로다.
+    CHECK(scene.RenameStep(scene.StepHandle(All::Root), "Root") == ErrorCode::None);
+    CHECK(scene.RenameStep(scene.StepHandle(All::Pelvis), "Pelvis") == ErrorCode::None);
+    const Array<RetargetOverride>& changes = scene.Profile(profile).overrides;
+    CHECK(changes[0].step == steps.floor->name && changes[1].step == Name{});
+    CHECK(steps.pelvis->name == scene.Intern("Pelvis"));
+    const ObjectHandle floor = steps.ik->goalSteps.View()[All::Floor];
+    CHECK(scene.RenameStep(floor, "Floor") == ErrorCode::None);
+    CHECK(changes[0].step == scene.Intern("Floor") && changes[1].step == Name{});
+}
+
+TEST(PoseRetargetEdit_RefusesWrongStepNames) {
+    EditScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    scene.NameSteps(steps);
+    const uint32 profile = scene.AddProfile("Near");
+    scene.Override(profile, "Pelvis", "", "lodLimit", "1");
+    REQUIRE(scene.ready);
+    const ObjectHandle pelvis = scene.StepHandle(All::Pelvis);
+    CHECK(scene.RenameStep(pelvis, "") == ErrorCode::InvalidArgument);
+    CHECK(scene.RenameStep(pelvis, "root") == ErrorCode::AlreadyExists);
+    CHECK(scene.RenameStep(pelvis, "Weapon") == ErrorCode::AlreadyExists);
+    CHECK(scene.RenameStep({}, "Free") == ErrorCode::NotFound);
+    CHECK(scene.RenameStep(scene.Asset(), "Free") == ErrorCode::NotFound);
+    CHECK(scene.RenameStep(pelvis, "Pelvis") == ErrorCode::None);
+    CHECK(steps.pelvis->name == scene.Intern("Pelvis"));
+    CHECK(scene.Profile(profile).overrides[0].step == steps.pelvis->name);
+    REQUIRE(scene.registry.Discard(scene.access, pelvis));
+    CHECK(scene.RenameStep(pelvis, "Free") == ErrorCode::NotFound);
 }
 
 TEST(PoseRetargetEdit_MakesUniqueStepNames) {

@@ -16,4 +16,7 @@ public sealed class PoseRetarget : EngineModuleRules
     // IkRig: the bone chains of a rig, the hierarchy and the pose the steps move. AssetRuntime: the PoseRetarget asset.
     // ObjectRuntime and CoreTypeBindings: the reflected settings.
     protected override string[] PublicDependencies => ["IkRig", "AssetRuntime", "ObjectRuntime", "CoreTypeBindings"];
+
+    // ObjectSerialization and ReflectionText: a profile writes its values, stored as text, into a copy of a step definition.
+    protected override string[] PrivateDependencies => ["ObjectSerialization", "ReflectionText"];
 }

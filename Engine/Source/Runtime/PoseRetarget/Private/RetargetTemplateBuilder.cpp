@@ -2,6 +2,7 @@
 #include "PoseRetargetRead.h"
 
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <IkRig/IkRigTemplate.h>
 #include <PoseRetarget/PoseRetarget.generated.h>
@@ -30,7 +31,8 @@ public:
         : RetargetStepCreateContext(assets, access, allocator), rigs_(allocator) {
     }
 
-    Result<SharedPtr<const RetargetTemplate>> Build(ObjectHandle handle) noexcept {
+    Result<SharedPtr<const RetargetTemplate>> Build(ObjectHandle handle,
+                                                    const RetargetBuildOptions& options) noexcept {
         using Made = Result<SharedPtr<const RetargetTemplate>>;
         auto made = SharedPtr<RetargetTemplate>::TryMake(allocator_, allocator_);
         if (!made) {
@@ -42,7 +44,7 @@ public:
         auto filled = retarget_detail::ReadRetargetObject<PoseRetarget>(
             assets_, access_, handle, isRead, [&](const PoseRetarget& retarget) noexcept {
                 retarget_ = &retarget;
-                return Fill(handle, retarget);
+                return Fill(handle, retarget, options);
             });
         return filled ? Made::Success(Move(made.Value())) : Made::Failure(filled.Error());
     }
@@ -78,24 +80,32 @@ private:
         SharedPtr<const IkRigTemplate> rig;
     };
 
-    Result<void> Fill(ObjectHandle handle, const PoseRetarget& retarget) noexcept {
+    Result<void> Fill(ObjectHandle handle, const PoseRetarget& retarget,
+                      const RetargetBuildOptions& options) noexcept {
         if (auto named = NameOutput(handle, retarget); !named) {
             return named;
         }
 
         assetName_ = output_->name.View();
-        if (auto warned = WarnIssues(retarget); !warned) {
-            return warned;
+        if (options.warnsIssues) {
+            if (auto warned = WarnIssues(handle, retarget); !warned) {
+                return warned;
+            }
+        }
+
+        RetargetProfileSet profiles(retarget, handle, allocator_);
+        if (auto active = Activate(options, retarget, profiles); !active) {
+            return active;
         }
 
         if (auto filled = FillRig(retarget.sourceRig.Handle(), retarget.sourcePoses,
-                                  retarget.sourcePose, output_->source);
+                                  profiles.PoseName(RetargetSide::Source), output_->source);
             !filled) {
             return filled;
         }
 
         if (auto filled = FillRig(retarget.targetRig.Handle(), retarget.targetPoses,
-                                  retarget.targetPose, output_->target);
+                                  profiles.PoseName(RetargetSide::Target), output_->target);
             !filled) {
             return filled;
         }
@@ -110,7 +120,39 @@ private:
             return copied;
         }
 
-        return AddSteps(retarget.steps.View());
+        profiles_ = &profiles;
+        auto added = AddSteps(retarget.steps.View());
+        profiles_ = nullptr;
+        return added;
+    }
+
+    Result<void> Activate(const RetargetBuildOptions& options, const PoseRetarget& retarget,
+                          RetargetProfileSet& out) const noexcept {
+        if (options.usesDefaultProfiles) {
+            return out.ActivateDefaults();
+        }
+
+        for (const Name name : options.profiles) {
+            const uint32 profile = RetargetProfileSet::Find(retarget.profiles.View(), name);
+            if (profile == RetargetProfileSet::NoProfile) {
+                WarnUnknownProfile(name);
+                continue;
+            }
+
+            if (auto active = out.Activate(profile); !active) {
+                return active;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    void WarnUnknownProfile(Name name) const noexcept {
+        NamePool* const names = assets_.Names();
+        auto text = names != nullptr ? names->Acquire(name)
+                                     : Result<NameLease>::Failure(ErrorCode::NotReady);
+        Log::Warning(LogPoseRetarget, "Pose Retarget ({Asset}): there is no profile \"{Profile}\"",
+                     assetName_, text ? text.Value().View() : StringView());
     }
 
     // 패키지의 대표 에셋은 이름이 비어 있으므로 에셋 id로 부른다.
@@ -131,9 +173,10 @@ private:
         return output_->name.TryAssign(text.View());
     }
 
-    Result<void> WarnIssues(const PoseRetarget& retarget) noexcept {
+    Result<void> WarnIssues(ObjectHandle handle, const PoseRetarget& retarget) noexcept {
         Array<PoseRetargetIssue> issues(allocator_);
-        if (auto checked = retarget_detail::CheckPoseRetarget(assets_, access_, retarget, issues);
+        if (auto checked =
+                retarget_detail::CheckPoseRetarget(assets_, access_, handle, retarget, issues);
             !checked) {
             return checked;
         }
@@ -214,12 +257,12 @@ void retarget_detail::WarnStepNotCreated(const RetargetStepCreateContext& contex
                  context.AssetName(), ErrorCodeName(error), place.View());
 }
 
-Result<SharedPtr<const RetargetTemplate>> BuildRetargetTemplate(ObjectRegistry& assets,
-                                                                const ObjectAccessContext& access,
-                                                                ObjectHandle retarget,
-                                                                Allocator& allocator) noexcept {
+Result<SharedPtr<const RetargetTemplate>>
+BuildRetargetTemplate(ObjectRegistry& assets, const ObjectAccessContext& access,
+                      ObjectHandle retarget, Allocator& allocator,
+                      const RetargetBuildOptions& options) noexcept {
     RetargetTemplateBuilder builder(assets, access, allocator);
-    return builder.Build(retarget);
+    return builder.Build(retarget, options);
 }
 
 } // namespace rocks

@@ -679,6 +679,8 @@
     {symbol: "PlumeParameterBinding", name: "type", reason: "parameter name and type name the renderer binds (identifier, UE FNiagaraParameterBinding), not shown as translated text"},
     {symbol: "PlumeModuleDependency", name: "requiredVersion", reason: "version constraint parsed by the module dependency check, not shown as text"},
     {symbol: "PrimitiveComponent", name: "collisionProfileName_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
+    {symbol: "RetargetOverride", name: "field", reason: "property path the retarget profile changes (identifier), not shown as text"},
+    {symbol: "RetargetOverride", name: "value", reason: "property value written as text (serialized data), not shown as text"},
     {symbol: "RichTextStyle", name: "name", reason: "style, theme, font or icon name (identifier)"},
     {symbol: "SceneComponent", name: "attachSocket_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "SmartObjectTraceParams", name: "profile", reason: "collision profile name (identifier, UE FCollisionProfileName), not shown as text"},

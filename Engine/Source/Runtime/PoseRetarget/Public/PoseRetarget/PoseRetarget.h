@@ -10,6 +10,7 @@
 #include <PoseRetarget/RetargetChainMap.h>
 #include <PoseRetarget/RetargetCurveOutput.h>
 #include <PoseRetarget/RetargetPose.h>
+#include <PoseRetarget/RetargetProfile.h>
 #include <PoseRetarget/RetargetSourceScale.h>
 #include <PoseRetarget/RetargetStepDefinition.h>
 
@@ -27,7 +28,7 @@ class ROCKS_POSERETARGET_API PoseRetarget final : public Asset {
 public:
     explicit PoseRetarget(Allocator& allocator) noexcept
         : sourcePoses(allocator), targetPoses(allocator), chainMap(allocator), steps(allocator),
-          curves(allocator) {
+          curves(allocator), profiles(allocator) {
     }
 
     // 움직임을 읽는 뼈대와 받는 뼈대다. 사슬, 골반, 루트를 여기서 읽는다.
@@ -48,6 +49,9 @@ public:
 
     ROCKS_PROPERTY(Edit, Category = "Source") RetargetSourceScale sourceScale;
     ROCKS_PROPERTY(Edit, Category = "Source") RetargetCurveOutput curves;
+
+    // 상황에 따라 켜서 위의 pose와 step의 값을 바꾸는 묶음이다.
+    ROCKS_PROPERTY(Edit, Category = "Profiles") Array<RetargetProfile> profiles;
 };
 
 } // namespace rocks

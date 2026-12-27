@@ -46,6 +46,27 @@ struct PoseRetargetIssue {
         StepProblem,
         // 유한하지 않은 값이나 길이가 0인 회전이 있다.
         InvalidSetting,
+        // 프로필의 이름이 비었다.
+        EmptyProfileName,
+        // 앞의 프로필과 이름이 같다.
+        RepeatedProfileName,
+        // parent인 프로필이 없다.
+        UnknownProfile,
+        // parent를 따라가면 자신으로 돌아온다.
+        RecursiveProfile,
+        // 프로필이 적은 step이 없다.
+        UnknownStep,
+        // step의 목록에 그 사슬의 줄이 없다.
+        UnknownChainRow,
+        // step에 없는 칸이다.
+        UnknownField,
+        // 프로필이 바꿀 수 없는 칸이다.
+        LockedField,
+        // 그 칸의 값으로 읽지 못하는 글자다.
+        InvalidValue,
+        // step이 지운 객체를 가리켜 프로필의 값을 쓸 사본을 만들지 못한다. 프로필의 값은 쓰지
+        // 않는다.
+        UncopiedStep,
     };
 
     static constexpr uint32 None = NumericLimits<uint32>::Max();
@@ -59,6 +80,9 @@ struct PoseRetargetIssue {
     uint32 step = None;
     // step의 목표 step 목록에서의 번호다.
     uint32 goalStep = None;
+    // 이 번호의 프로필(과 그 parent)을 켰을 때만 step에 생기는 잘못이다. None이면 프로필과
+    // 상관없다.
+    uint32 profile = None;
     // 칸의 속성 경로다. goalStep, step, 에셋 가운데 적힌 가장 안쪽 것에서 시작한다. 예:
     // "settings.chains[1].alpha", "chainMap[2].targetChain". 칸이 비었거나 읽지 못하면 비어 있다.
     String path;

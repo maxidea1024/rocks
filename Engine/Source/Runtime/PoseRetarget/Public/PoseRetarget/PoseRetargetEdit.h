@@ -53,7 +53,8 @@ ROCKS_POSERETARGET_API Result<void> FillRetargetSteps(ObjectRegistry& assets,
                                                       const ObjectAccessContext& access,
                                                       ObjectHandle retarget) noexcept;
 
-// side의 rig에서 사슬의 이름을 from에서 to로 바꾼 뒤에 부른다. 짝과 모든 step이 새 이름을 쓴다.
+// side의 rig에서 사슬의 이름을 from에서 to로 바꾼 뒤에 부른다. 짝, 모든 step, 프로필이 새 이름을
+// 쓴다. 프로필의 value에 글자로 적은 사슬은 그대로다. 검사가 알린다.
 // from의 줄이 있는 목록에 to의 줄도 있으면 to의 것은 전에 지운 사슬이 남긴 것이므로 지운다. 두
 // 쪽이 같은 rig면 쪽마다 부른다. 오류: InvalidArgument(빈 이름). 그 밖에는 FillRetargetSteps와
 // 같다.
@@ -61,6 +62,15 @@ ROCKS_POSERETARGET_API Result<void> RenameRetargetChain(ObjectRegistry& assets,
                                                         const ObjectAccessContext& access,
                                                         ObjectHandle retarget, RetargetSide side,
                                                         Name from, Name to) noexcept;
+
+// step(에셋의 step이나 그 안의 목표 step)의 이름을 바꾸고 프로필이 새 이름을 쓰게 한다. 새 이름은
+// UniqueRetargetStepName으로 고른다. 이름이 겹친 step이면 프로필은 남은 step의 이름을 쓴다. 오류:
+// InvalidArgument(빈 이름), NotFound(에셋에 없거나 읽지 못하는 step), AlreadyExists(다른 step이
+// 쓰는 이름). 오류면 에셋은 바뀌지 않는다.
+ROCKS_POSERETARGET_API Result<void> RenameRetargetStep(ObjectRegistry& assets,
+                                                       const ObjectAccessContext& access,
+                                                       ObjectHandle retarget, ObjectHandle step,
+                                                       Name to) noexcept;
 
 // 에셋의 어느 step도 쓰지 않는 이름이다. base를 쓰고 있으면 `IK_1`, `IK_2`처럼 번호를 센다. 있는
 // step의 이름을 바꿀 때는 그 step을 ignoredStep에 준다. 자기 이름은 겹친 것으로 세지 않는다. 오류:

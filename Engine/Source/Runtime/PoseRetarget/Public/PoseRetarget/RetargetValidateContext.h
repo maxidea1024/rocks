@@ -42,6 +42,7 @@ public:
         Span<const Name> poses;
         uint32 step = PoseRetargetIssue::None;
         uint32 goalStep = PoseRetargetIssue::None;
+        uint32 profile = PoseRetargetIssue::None;
         Array<PoseRetargetIssue>& out;
     };
 

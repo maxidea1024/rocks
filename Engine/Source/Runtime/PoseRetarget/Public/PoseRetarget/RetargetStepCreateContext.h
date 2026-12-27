@@ -14,6 +14,7 @@
 namespace rocks {
 
 class ObjectRegistry;
+class RetargetProfileSet;
 
 // 에셋의 step 정의가 실행용 step을 만들 때 보는 것이다(Docs/Design/PoseRetarget 5.1절). 만드는
 // 동안만 있다.
@@ -50,6 +51,11 @@ public:
         return step_;
     }
 
+    // 켠 프로필이다. 엔진 안에서 목표 step의 값을 덮을 때 쓴다. 없으면 nullptr이다.
+    const RetargetProfileSet* Profiles() const noexcept {
+        return profiles_;
+    }
+
 protected:
     RetargetStepCreateContext(ObjectRegistry& assets, const ObjectAccessContext& access,
                               Allocator& allocator) noexcept
@@ -64,6 +70,7 @@ protected:
     Allocator& allocator_;
     StringView assetName_;
     uint32 step_ = 0;
+    const RetargetProfileSet* profiles_ = nullptr;
 };
 
 } // namespace rocks

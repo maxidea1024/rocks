@@ -1,5 +1,8 @@
 #pragma once
 
+#include "RetargetProfileSet.h"
+#include "RetargetStepCopy.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>
 #include <Core/Result.h>
@@ -43,7 +46,7 @@ inline bool IsReadFailure(const Result<void>& read, bool isRead) noexcept {
 const RetargetPose* FindRetargetPose(const Array<RetargetPose>& poses, Name name) noexcept;
 
 Result<void> CheckPoseRetarget(ObjectRegistry& assets, const ObjectAccessContext& access,
-                               const PoseRetarget& retarget,
+                               ObjectHandle handle, const PoseRetarget& retarget,
                                Array<PoseRetargetIssue>& out) noexcept;
 
 // 잘못이 있는 칸을 out 끝에 더한다. 예: steps[1].goalSteps[0].settings.chains[2].chain.
@@ -53,6 +56,26 @@ void AppendRetargetIssuePlace(const PoseRetargetIssue& issue, StringBuilderBase&
 void WarnStepNotCreated(const RetargetStepCreateContext& context, uint32 goalStep,
                         ErrorCode error) noexcept;
 
+// 켠 프로필이 definition에 값을 적었으면 그 값을 쓴 사본을, 아니면 definition을 use에 준다. 사본을
+// 만들지 못하면 definition을 준다. 검사가 알린다. 오류: OutOfMemory, use의 오류.
+template <class Definition, class Use>
+Result<void> UseWithProfiles(RetargetStepCreateContext& context, ObjectHandle handle,
+                             const Definition& definition, Use&& use) noexcept {
+    const RetargetProfileSet* const profiles = context.Profiles();
+    if (profiles == nullptr || !profiles->HasOverrides(definition.name)) {
+        return use(definition);
+    }
+
+    RetargetStepCopy copy(context.Assets(), context.Access(), context.GetAllocator());
+    auto made = profiles->MakeCopy(copy, handle, definition.name);
+    if (!made) {
+        return made.Error() == ErrorCode::OutOfMemory ? Move(made) : use(definition);
+    }
+
+    auto changed = copy.Get<Definition>();
+    return changed ? use(*changed.Value()) : Result<void>::Failure(changed.Error());
+}
+
 // 정의 하나로 step을 만들어 add(LOD, step)에 준다. Definition은 step이거나 목표 step이다. 꺼졌거나
 // 만들지 못한 것은 건너뛴다. 오류: OutOfMemory, add의 오류.
 template <class Definition, class Add>
@@ -60,26 +83,29 @@ Result<void> CreateFromDefinition(RetargetStepCreateContext& context, ObjectHand
                                   uint32 goalStep, Add&& add) noexcept {
     ErrorCode error = ErrorCode::None;
     bool isRead = false;
-    auto read =
-        ReadRetargetObject<Definition>(context.Assets(), context.Access(), handle, isRead,
-                                       [&](const Definition& definition) noexcept {
-                                           if (!definition.isEnabled) {
-                                               return Result<void>::Success();
-                                           }
+    const auto create = [&](const Definition& definition) noexcept {
+        if (!definition.isEnabled) {
+            return Result<void>::Success();
+        }
 
-                                           auto made = definition.CreateStep(context);
-                                           if (!made) {
-                                               error = made.Error();
-                                               return Result<void>::Success();
-                                           }
+        auto made = definition.CreateStep(context);
+        if (!made) {
+            error = made.Error();
+            return Result<void>::Success();
+        }
 
-                                           if (made.Value().Get() == nullptr) {
-                                               error = ErrorCode::NotFound;
-                                               return Result<void>::Success();
-                                           }
+        if (made.Value().Get() == nullptr) {
+            error = ErrorCode::NotFound;
+            return Result<void>::Success();
+        }
 
-                                           return add(definition.lodLimit, Move(made.Value()));
-                                       });
+        return add(definition.lodLimit, Move(made.Value()));
+    };
+    auto read = ReadRetargetObject<Definition>(context.Assets(), context.Access(), handle, isRead,
+                                               [&](const Definition& definition) noexcept {
+                                                   return UseWithProfiles(context, handle,
+                                                                          definition, create);
+                                               });
     if (error == ErrorCode::OutOfMemory) {
         return Result<void>::Failure(error);
     }

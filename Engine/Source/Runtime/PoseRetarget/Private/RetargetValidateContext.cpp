@@ -143,6 +143,7 @@ void RetargetValidateContext::AddIssue(PoseRetargetIssue::Kind kind, const Strin
     issue.kind = kind;
     issue.step = input_.step;
     issue.goalStep = input_.goalStep;
+    issue.profile = input_.profile;
     if (auto copied = issue.path.TryAssign(path.View()); !copied) {
         error_ = copied.Error();
         return;
