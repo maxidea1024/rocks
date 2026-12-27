@@ -71,9 +71,10 @@ constexpr uint32 MinimumSoftPixels = 2000;
 constexpr uint32 MinimumPenumbraPixels = 300;
 // 그림자 맵의 화면과의 차이(빛의 평균에 대한 비율)다.
 constexpr double MappedMeanLimit = 0.1;
-// 잡음을 없앤 마지막 프레임의 평균 오차는 광선 하나의 화면의 이 비율과 이 값보다 작다.
-constexpr double DenoisedShareLimit = 0.5;
-constexpr double DenoisedMeanLimit = 0.03;
+// 잡음을 없앤 마지막 프레임의 평균 오차는 광선 하나의 화면의 이 비율과 이 값보다 작다. 스펙대로 따로 구현한 CPU
+// 모의실험의 값은 가장 큰 방향광이 0.0348(표준편차 0.0009), 비율은 0.31이다.
+constexpr double DenoisedShareLimit = 0.35;
+constexpr double DenoisedMeanLimit = 0.04;
 
 bool IsSoft(uint32 light) noexcept {
     return light >= 3;
