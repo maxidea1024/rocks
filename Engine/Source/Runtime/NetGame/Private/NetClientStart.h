@@ -50,6 +50,11 @@ public:
         return startedNs_ != 0;
     }
 
+    // 시작한 뒤에 PlayerController가 없어졌고 새것이 아직 오지 않았다.
+    bool HasLostController() const noexcept {
+        return lostNs_ != 0;
+    }
+
     // 무엇을 기다리는지 한 구절로 덧붙인다. 시작했으면 아무것도 쓰지 않는다. 오류: out의 것.
     Result<void> DescribeWait(World& world, const NetWorldReceiver& receiver,
                               StringBuilderBase& out) const noexcept;
@@ -63,6 +68,8 @@ private:
     void DropFinishedAssets(const NetWorldReceiver& receiver) noexcept;
     void ReportWait(World& world, const NetWorldReceiver& receiver, uint64 nowNs) noexcept;
     void ReportStart(uint64 nowNs) const noexcept;
+    // 시작한 뒤에 이어져 있는지를 적고, 끊긴 채면 때마다 알린다.
+    void NoteLinked(bool linked, uint64 nowNs) noexcept;
 
     // PlayerStart를 받은 때에 에셋을 기다리던 객체다. 그 뒤에 온 것은 기다리지 않는다.
     Array<NetObjectId> waiting_{NetAllocator()};
@@ -70,6 +77,7 @@ private:
     uint64 begunNs_ = 0;
     uint64 allowedNs_ = 0;
     uint64 startedNs_ = 0;
+    uint64 lostNs_ = 0;
     uint64 reportedNs_ = 0;
     bool needsPlayerState_ = false;
     bool listed_ = false;

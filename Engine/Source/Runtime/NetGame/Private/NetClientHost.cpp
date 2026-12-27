@@ -357,8 +357,15 @@ void NetClientHost::UpdateStart(GameInstance& game) noexcept {
 }
 
 Result<void> NetClientHost::DescribeStart(StringBuilderBase& out) const noexcept {
-    if (world_ == nullptr || receiver_ == nullptr || start_.HasStarted()) {
+    if (world_ == nullptr || receiver_ == nullptr) {
         return Result<void>::Success();
+    }
+
+    if (start_.HasStarted()) {
+        out.Append(start_.HasLostController()
+                       ? "  the player controller is gone; waits for a new one\n"
+                       : "");
+        return out.Status();
     }
 
     out.Append("  not started yet; waits for ");

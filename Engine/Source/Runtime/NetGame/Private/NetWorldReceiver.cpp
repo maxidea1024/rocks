@@ -77,11 +77,16 @@ Result<void> NetWorldReceiver::TryOpen(const NetClientReplicationDesc& options) 
     }
 
     if (auto controller = objects.Types().Acquire(ObjectTypeIdOf<Controller>()); controller) {
+        bool found = false;
         for (const FieldSchema& field : controller.Value().Schema().fields) {
             if (StringView(field.name.Data(), field.name.Size()) == StringView("playerState_")) {
                 playerStateField_ = field.id;
+                found = true;
             }
         }
+
+        // 모르는 채로는 PlayerState를 기다리지 못하고, 그렇다는 것이 드러나지 않는다.
+        ROCKS_ASSERT(found);
     }
 
     if (desc.warnClientWrites) {

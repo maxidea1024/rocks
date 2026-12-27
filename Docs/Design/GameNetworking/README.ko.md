@@ -1,6 +1,6 @@
 # 게임 네트워킹
 
-기준일: 2026-12-28 · 개정 95 · 상태: **구현 중(NW1–NW5·NW6a–NW6d 끝, NW6e 구현 중)**
+기준일: 2026-12-28 · 개정 96 · 상태: **구현 중(NW1–NW5·NW6a–NW6d 끝, NW6e 구현 중)**
 
 서버 권한 멀티플레이를 위한 전송·복제·RPC·예측·매치메이킹과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
 
@@ -178,3 +178,4 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 
 | 93 | 2026-12-27 | NW6f1을 구현하며 정한 것(6.63·6.65절): 재생성 때 옮기는 값, 이름과 계정 ID의 상한, 작은 번호의 PlayerController로 돌아가지 않음, 놓기가 정하는 `ControllerState`, 같은 Pawn을 다시 조종할 때의 hook |
 | 94 | 2026-12-28 | NW6f1 코드 리뷰 반영(6.63·6.65절): 같은 번호로 다시 온 PlayerController, 옛 PlayerController에서 `Player`를 떼기, 알리는 중에 없어진 Pawn과 PlayerController, 쓰던 GameState가 없어졌을 때 고르는 것, `directorType`의 클래스 조건, `net.player` |
 | 95 | 2026-12-28 | NW6f2를 구현하며 정한 것(6.63·6.66·6.67절, 5장): 다시 이을 때 새 PlayerController의 컴포넌트가 받는 `OnReceivedPlayer`, 클라이언트의 `LogoutPlayer`는 `PermissionDenied`, `World::AddLoadQuery`, `streamingOrigin`을 정하는 때와 `SetStreamingOrigin`, `ready`에 World의 시작을 더함, `PlayerStart`의 형식, `StartTimeout`과 `Started` |
+| 96 | 2026-12-28 | NW6f2 리뷰 반영(6.66절): `OnPlayerJoined`는 World에서 Subsystem마다 한 번이고 끊긴 알림은 다음 PlayerController로 잇는다, 시작한 뒤 PlayerController가 없어진 것을 알린다, 셀은 `PlayerStart` 전에만 까닭으로 적는다 |

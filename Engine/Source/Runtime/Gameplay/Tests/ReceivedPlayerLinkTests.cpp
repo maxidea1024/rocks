@@ -1,5 +1,6 @@
 #include "../Private/ReceivedPlayTestAccess.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Engine/Engine.h>
@@ -33,6 +34,7 @@ namespace {
 using detail::ReceivedPlayTestAccess;
 
 using JoinHook = void (*)(GameInstance& game, World& world) noexcept;
+using ReceiveHook = void (*)(World& world, ObjectHandle controller) noexcept;
 
 // 알림을 센다. Fixture가 비운다.
 struct JoinLog {
@@ -40,7 +42,11 @@ struct JoinLog {
     uint32 joined = 0;
     ObjectHandle receivedBy;
     ObjectHandle joinedBy;
+    ReceiveHook onReceive = nullptr;
     JoinHook onJoin = nullptr;
+    // onJoin은 이 Subsystem의 것만 부른다.
+    uint32 hookedSubsystem = 0;
+    uint32 joinedAt[2] = {};
 };
 
 JoinLog joinLog;
@@ -57,23 +63,30 @@ public:
         ++joinLog.received;
         joinLog.receivedBy = ControllerHandle();
         CHECK(IsLocalController());
+        if (joinLog.onReceive != nullptr) {
+            joinLog.onReceive(GetWorld(), ControllerHandle());
+        }
     }
 };
 
+template <uint32 Index>
 class JoinSubsystem final : public GameInstanceSubsystem {
 public:
     void OnPlayerJoined(GameInstance& game, World& world,
                         ObjectHandle controller) noexcept override {
-        ++joinLog.joined;
+        // 둘째는 첫째 다음이다.
+        joinLog.joined += Index == 0 ? 1 : 0;
+        ++joinLog.joinedAt[Index];
         joinLog.joinedBy = controller;
-        if (joinLog.onJoin != nullptr) {
+        if (joinLog.onJoin != nullptr && joinLog.hookedSubsystem == Index) {
             joinLog.onJoin(game, world);
         }
     }
 };
 
 const GameInstanceSubsystemType subsystems[] = {
-    MakeSubsystemType<GameInstanceSubsystem, JoinSubsystem>("JoinSubsystem")};
+    MakeSubsystemType<GameInstanceSubsystem, JoinSubsystem<0>>("JoinSubsystem"),
+    MakeSubsystemType<GameInstanceSubsystem, JoinSubsystem<1>>("LaterJoinSubsystem")};
 
 Result<void> RegisterProbe(TypeRegistry& types) noexcept {
     auto probe = RegisterNativeClass<ReceiveProbe>(types);
@@ -270,6 +283,44 @@ TEST(ReceivedPlayerLink_JoinHooksMayChangeThePlayer) {
     const ObjectHandle controller = leaving.Receive(1);
     CHECK((leaving.Link() == ErrorCode::NotReady && joinLog.joined == 1));
     CHECK((leaving.Link() == ErrorCode::NotFound && leaving.PlayerOf(controller).IsNull()));
+}
+
+// 알림이 끝까지 가지 못했으면 남은 Subsystem은 다음에 이은 PlayerController로 받는다. 빠지는
+// 것도, 두 번 받는 것도 없다.
+TEST(ReceivedPlayerLink_InterruptedJoinsAreFinishedLater) {
+    enum class Where : uint8 {
+        Component,
+        FirstSubsystem,
+        LastSubsystem
+    };
+    for (const Where where : {Where::Component, Where::FirstSubsystem, Where::LastSubsystem}) {
+        Fixture fixture;
+        if (where == Where::Component) {
+            joinLog.onReceive = [](World& world, ObjectHandle controller) noexcept {
+                CHECK(world.DestroyActor(controller));
+            };
+        } else {
+            joinLog.hookedSubsystem = where == Where::FirstSubsystem ? 0 : 1;
+            joinLog.onJoin = [](GameInstance&, World& world) noexcept {
+                CHECK(world.DestroyActor(joinLog.joinedBy));
+            };
+        }
+
+        (void)fixture.Receive(1);
+        CHECK((fixture.Link() == ErrorCode::NotReady && joinLog.received == 1));
+        CHECK(joinLog.joinedAt[0] == (where == Where::Component ? 0u : 1u));
+        CHECK(joinLog.joinedAt[1] == (where == Where::LastSubsystem ? 1u : 0u));
+        joinLog.onReceive = nullptr;
+        joinLog.onJoin = nullptr;
+        REQUIRE(fixture.engine->RunFrame());
+        CHECK(fixture.Link() == ErrorCode::NotReady);
+
+        const ObjectHandle second = fixture.Receive(2);
+        CHECK((fixture.Link() == ErrorCode::None && fixture.Linked() == second));
+        CHECK((joinLog.received == 2 && joinLog.receivedBy == second));
+        CHECK((joinLog.joinedAt[0] == 1 && joinLog.joinedAt[1] == 1));
+        CHECK((joinLog.joinedBy == second) == (where != Where::LastSubsystem));
+    }
 }
 
 // 셀을 읽을 자리는 서버가 정한다.

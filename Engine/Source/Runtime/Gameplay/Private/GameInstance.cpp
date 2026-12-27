@@ -580,7 +580,8 @@ Result<void> GameInstance::RunLogin(World& world, ObjectHandle director, ObjectH
     }
 
     // PostLogin이 Pawn을 만들기 전이다(UE ReceivedPlayer도 SetPlayer 안이다).
-    NotifyPlayerJoined(world, player, created);
+    uint32 nextSubsystem = 0;
+    NotifyPlayerJoined(world, player, created, nextSubsystem);
     if (currentWorld_ != &world) {
         return Result<void>::Failure(ErrorCode::Cancelled);
     }
@@ -618,17 +619,13 @@ Result<void> GameInstance::AttachPlayer(World& world, ObjectHandle player,
     });
 }
 
-void GameInstance::NotifyPlayerJoined(World& world, ObjectHandle player,
-                                      ObjectHandle controller) noexcept {
+void GameInstance::NotifyPlayerJoined(World& world, ObjectHandle player, ObjectHandle controller,
+                                      uint32& nextSubsystem) noexcept {
     (void)world.With<PlayerController>(
         controller, [](PlayerController& value) noexcept { value.NotifyReceivedPlayer(); });
-    for (usize index = 0; index < services_->subsystems.Count(); ++index) {
-        // 앞의 hook이 플레이어를 내보냈거나 World를 없앴으면 알릴 것이 없다.
-        if (!IsLoggedIn(world, player, controller)) {
-            break;
-        }
-
-        services_->subsystems.At(index)->OnPlayerJoined(*this, world, controller);
+    // 앞의 hook이 플레이어를 내보냈거나 World를 없앴으면 알릴 것이 없다.
+    while (nextSubsystem < services_->subsystems.Count() && IsLoggedIn(world, player, controller)) {
+        services_->subsystems.At(nextSubsystem++)->OnPlayerJoined(*this, world, controller);
     }
 }
 
@@ -675,13 +672,13 @@ Result<void> GameInstance::LinkReceivedPlayer(World& world) noexcept {
             });
         }
 
-        if (linked && !gameplay->receivedPlayerJoined_) {
-            gameplay->receivedPlayerJoined_ = true;
-            NotifyPlayerJoined(world, player, controller);
-        } else if (linked) {
-            // 새것에 붙은 컴포넌트는 처음 받는다. 이미 시작했으면 스스로 받을 때가 지났다.
-            linked = world.With<PlayerController>(
-                controller, [](PlayerController& value) noexcept { value.NotifyReceivedPlayer(); });
+        if (linked) {
+            // 새것에 붙은 컴포넌트는 언제나 처음 받는다. 이미 시작했으면 스스로 받을 때가 지났다.
+            uint32 nextSubsystem = gameplay->nextJoinedSubsystem_;
+            NotifyPlayerJoined(world, player, controller, nextSubsystem);
+            if (currentWorld_ == &world) {
+                gameplay->nextJoinedSubsystem_ = nextSubsystem;
+            }
         }
 
         if (linked && IsLoggedIn(world, player, controller)) {

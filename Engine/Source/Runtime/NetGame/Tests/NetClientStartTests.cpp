@@ -323,15 +323,27 @@ TEST(NetClientStart_WaitsForAssetsAlreadyLoading) {
 // 시한이 지나면 에셋이 남았어도 시작한다. 그 밖의 것이 없으면 까닭을 알리고 떠난다.
 TEST(NetClientStart_StopsWaitingInTime) {
     constexpr uint32 TimeoutMs = 1000;
-    for (const bool assets : {true, false}) {
+    enum class Missing : uint8 {
+        Assets,
+        GameState,
+        Controller
+    };
+    for (const Missing missing : {Missing::Assets, Missing::GameState, Missing::Controller}) {
+        const bool assets = missing == Missing::Assets;
         GameLogCounter logs(NetAllocator());
         Match match(TimeoutMs);
-        if (assets) {
+        if (missing != Missing::GameState) {
             (void)match.game.SpawnGameState();
+        }
+
+        if (assets) {
             (void)match.SpawnFrom(Model, ObjectTypeIdOf<ReplicatedActor>());
         }
 
-        match.Login();
+        if (missing != Missing::Controller) {
+            match.Login();
+        }
+
         match.Settle();
         // 시한은 서버가 시작시킨 때부터 센다.
         match.Run(2 * Second);
@@ -349,7 +361,10 @@ TEST(NetClientStart_StopsWaitingInTime) {
 
         REQUIRE(match.RunUntil(
             [&]() noexcept { return match.Host().State() == NetHostState::Offline; }));
-        CHECK((logs.errors == 1 && Has(StringView(logs.last), "waiting for the game state")));
+        CHECK(logs.errors == 1);
+        CHECK(Has(StringView(logs.last), missing == Missing::GameState
+                                             ? "waiting for the game state"
+                                             : "waiting for the player controller"));
         const NetHostEnd& end = match.Host().LastEnd();
         CHECK((end.reason == NetCloseReason::StartTimeout && !end.byServer && !end.beforeJoin));
         CHECK(match.game.table.server.leftReason == NetCloseReason::StartTimeout);
@@ -464,7 +479,10 @@ TEST(NetClientStart_FollowsRemadeControllers) {
 
             match.Settle();
             match.Possess(pawn);
-            match.Allow();
+            if (!started) {
+                match.Allow();
+            }
+
             match.Settle();
             const ObjectHandle mine = match.game.Remote(match.controller);
             CHECK((match.HasStarted() && !mine.IsNull() && match.Linked() == mine));
@@ -474,6 +492,32 @@ TEST(NetClientStart_FollowsRemadeControllers) {
             CHECK(log.Count("pawn.input") == 1);
         }
     }
+}
+
+// 시작한 뒤에 서버가 PlayerController를 없애면 접속은 이어지고, 새것이 올 때까지 그렇다고 알린다.
+TEST(NetClientStart_ReportsALostController) {
+    GameLogCounter logs(NetAllocator());
+    logs.noteText = "The player controller has been gone for ";
+    Match match;
+    (void)match.game.SpawnGameState();
+    match.Login();
+    match.Allow();
+    match.Settle();
+    REQUIRE((match.HasStarted() && !match.Says("is gone")));
+    REQUIRE(match.Server().DestroyActor(match.controller));
+    match.Settle();
+    CHECK(match.Says("  the player controller is gone; waits for a new one\n"));
+    match.Run(9 * Second);
+    CHECK((logs.notes == 0 && logs.warnings == 0));
+    match.Run(2 * Second);
+    CHECK((logs.notes == 1 && match.HasStarted()));
+
+    match.Login();
+    match.Settle();
+    CHECK(match.Linked() == match.game.Remote(match.controller));
+    CHECK(!match.Says("is gone"));
+    match.Run(12 * Second);
+    CHECK((logs.notes == 1 && logs.errors == 0));
 }
 
 // 참가를 알리는 동안 게임이 접속을 끊거나 다른 World를 열어도 된다.

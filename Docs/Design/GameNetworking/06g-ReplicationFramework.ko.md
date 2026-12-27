@@ -128,7 +128,7 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 잇는 일은 서버의 `RunLogin`과 나누어 쓰는 `GameInstance` 함수 하나가 한다: `SetPlayer`(입력 원천·패드·설정), `Player`의 `playerController`·`playerState`, 참가 통지(`NotifyReceivedPlayer` → `GameInstanceSubsystem::OnPlayerJoined`), 조종 알리기(6.65절)의 순서다. 거꾸로 가는 handle이 비면 재생성과 로그아웃 정리가 동작하지 않는다. 이름은 `GameInstance::LinkReceivedPlayer(World&)`이고 로그인처럼 hook 안의 `OpenWorld`를 다음 `OnEngineTick`으로 미룬다.
 
 - 첫 LocalPlayer를 쓴다. 없으면 Error를 남기고 닫는다. 한 접속에 LocalPlayer 여럿은 다루지 않는다.
-- `OnPlayerJoined`는 접속(World)마다 한 번이다. 서버가 PlayerController를 다시 만들어 새것을 고르면 다시 잇고, 새것에 붙은 컴포넌트만 `OnReceivedPlayer`를 받는다. 그 컴포넌트는 처음 받는 것이고, 이미 시작한 뒤라 스스로 받을 때가 지났기 때문이다. 그 `playerState`가 뒤에 오거나 바뀌면 `Player`의 것만 고친다.
+- `OnPlayerJoined`는 접속(World)에서 Subsystem마다 한 번이다. 어디까지 알렸는지를 World가 기억한다. 앞의 hook이 PlayerController나 LocalPlayer를 없애 알림이 끊기면, 남은 Subsystem은 다음에 이은 PlayerController로 받는다. 빠지는 것도 두 번 받는 것도 없다. 서버가 PlayerController를 다시 만들어 새것을 고르면 다시 잇고, 새것에 붙은 컴포넌트만 `OnReceivedPlayer`를 받는다. 그 컴포넌트는 처음 받는 것이고, 이미 시작한 뒤라 스스로 받을 때가 지났기 때문이다. 그 `playerState`가 뒤에 오거나 바뀌면 `Player`의 것만 고친다.
 - hook이 플레이어를 내보내거나 PlayerController를 없애면 거기서 멈추고 다음 frame에 다시 본다.
 - 클라이언트에서 `GameInstance::LogoutPlayer`는 이어져 있으면 `PermissionDenied`다. 끊어도 다음 frame에 다시 잇기 때문이다. 나가려면 `NetHost::Disconnect`를 부른다. LocalPlayer를 빼는 것(`RemoveLocalPlayer`)은 연결만 떼고, 받은 PlayerController는 없애지 않는다. 서버의 것이다. 이을 LocalPlayer가 하나도 없으면 접속을 닫는다.
 - 처음 이은 뒤 `World::RequestStreamingBlock`을 한 번 부르고 `NetHost`의 상태를 `Started`로 바꾼다. 게임은 이때 로딩 화면을 내린다. 세션의 `Playing`은 메시지를 받은 때라 이보다 이르다.
@@ -138,7 +138,9 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 - 에셋만 남았으면 Warning을 남기고 시작한다. 그 객체는 나중에 생긴다. 에셋은 클라이언트가 기다린다. 서버가 기다리려면 왕복이 하나 더 든다. 발밑의 바닥이 prefab일 수 있으므로 기다리지 않고 시작하지는 않는다.
 - 그 밖이면 Error를 남기고 `StartTimeout`으로 닫는다.
 
-**진단.** `WorldReady` 뒤 `Started`까지 10 s마다 무엇을 기다리는지 적는다: GameState나 그 시작, PlayerController, PlayerState, 셀의 이름 셋과 레벨 인스턴스의 수, 서버의 `PlayerStart`, 에셋을 기다리는 객체의 수와 타입 이름 셋. `net.player`와 시한을 넘긴 Error가 같은 것을 보인다. 시한이 0이어도 로그에 까닭이 남는다. 시작하면 `WorldReady`부터 걸린 시간을 `PlayerStart`의 앞과 뒤로 나눠 한 줄 적는다.
+**시작한 뒤에 PlayerController가 없어짐.** 서버의 게임이 없앴거나 다시 만드는 중이다. 접속은 닫지 않고 새것을 기다린다. 그동안 `net.player`가 그렇다고 적고, 10 s마다 Warning을 남긴다.
+
+**진단.** `WorldReady` 뒤 `Started`까지 10 s마다 무엇을 기다리는지 적는다: GameState나 그 시작, PlayerController, PlayerState, 셀의 이름 셋과 레벨 인스턴스의 수, 서버의 `PlayerStart`, 에셋을 기다리는 객체의 수와 타입 이름 셋. 셀과 레벨 인스턴스는 `PlayerStart`가 오기 전에만 적는다. 그 뒤에는 시작을 막지 않는다. `net.player`와 시한을 넘긴 Error가 같은 것을 보인다. 시한이 0이어도 로그에 까닭이 남는다. 시작하면 `WorldReady`부터 걸린 시간을 `PlayerStart`의 앞과 뒤로 나눠 한 줄 적는다.
 
 **없으면 접속이 성립하지 않는 객체.** GameState, PlayerController, 이 연결의 PlayerState를 이쪽에서 만들지 못하면(타입을 만들 수 없음, `OnAwake` 실패) 그 자리에서 Error를 남기고 `InternalError`로 닫는다. 이 연결의 것인지는 레코드의 소유 표지(`owned`)로 가른다. PlayerState가 PlayerController보다 먼저 와서 실패할 수 있기 때문이다. 남의 PlayerState와 Pawn은 6c장의 규칙대로 그 객체만 빠진다. Pawn은 자기 것이어도 닫지 않는다. 관전자로 시작하는 게임이 있다.
 
@@ -245,7 +247,7 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 - 받는 쪽에서 PlayerState가 둘이 되지 않음. 받은 PlayerController·Pawn이 서버에서 없어질 때 이쪽이 다른 것을 파괴하지 않음. `Possess`·`UnPossess`가 거절됨. 남의 Pawn이 없어진 뒤 `PlayerState`의 `pawn`이 null. 자기 Pawn을 이쪽이 없애면 놓기가 바로 한 번 오고, 그 뒤의 `playerState` 알림에 되살아나지 않음.
 - 간직한 PlayerState: 목록에서 빠짐, 돌아오면 같은 객체로 다시 들어감.
 - 서버에서 재생성: 네 클래스마다. PlayerController는 클라이언트가 기다리는 중과 시작한 뒤 각각, 새것이 먼저·옛것의 파괴가 먼저·옛것이 에셋을 기다리다 늦게 생김의 셋 모두에서 새것으로 끝나고 오가지 않음, 참가 통지는 한 번. `playerSerial`이 0인 것은 고르지 않음. 받는 쪽의 재생성은 NW15다.
-- 시작: `hasBegunPlay`가 먼저·`PlayerStart`가 먼저, `OnGameStarted`가 한 번, 시작 뒤에 온 GameState(컴포넌트마다 `OnGameStarted`가 한 번), 기다리는 동안 서버가 PlayerState를 없앰, 시작 실패가 받은 값을 덮지 않음, 에셋을 기다리는 객체가 끝남·실패함·서버가 지움, 시한(에셋만 남음·다른 것이 남음), 기다리는 동안 쫓겨남, LocalPlayer가 없음, `wantsPlayerState = false`.
+- 시작: `hasBegunPlay`가 먼저·`PlayerStart`가 먼저, `OnGameStarted`가 한 번, 시작 뒤에 온 GameState(컴포넌트마다 `OnGameStarted`가 한 번), 기다리는 동안 서버가 PlayerState를 없앰, 시작 실패가 받은 값을 덮지 않음, 참가를 알리는 도중에 PlayerController가 없어짐(컴포넌트의 hook·첫 Subsystem·마지막 Subsystem), 시작한 뒤 PlayerController가 없어졌다가 새것이 옴, 에셋을 기다리는 객체가 끝남·실패함·서버가 지움, 시한(에셋만 남음·다른 것이 남음), 기다리는 동안 쫓겨남, LocalPlayer가 없음, `wantsPlayerState = false`.
 - 만들지 못했을 때: GameState·PlayerController·자기 PlayerState는 닫힘(PlayerController보다 먼저 온 경우 포함). 남의 PlayerState와 Pawn은 닫지 않음.
 - `ready`: Pawn을 만들지 못함, 올리지 않은 셀에 놓인 Pawn을 조종하며 시작, Pawn 없이 시작해도 시작 자리 둘레의 셀이 올라옴, 시작 자리를 정하지 않음, 셀을 읽지 못함, 맵의 스트리밍 시작이 실패함, PlayerController가 온 frame에 참이 되지 않음, 셀 안의 레벨 인스턴스와 그 안쪽을 기다림, 그것을 읽지 못함, 기다리는 것이 로그에 남음.
 - 초기 집합: 찍기 전에 모두 확정됨, 범위를 벗어나거나 등록이 풀림, 매 tick 새 객체가 생겨도 끝남, 손실 30%에서 끝남, 큰 레코드, 보낼 수 없는 객체(찍기 전에 막힌 것·찍은 뒤에 막힌 것), 손대지 않은 레벨 객체, `Syncing` 중 셀을 내림·범위를 벗어나 멈춤, 서버에 없는 레벨·온전하지 않은 명단·겹친 key·자리 부족은 기다리지 않음, 서버가 편입하는 중인 레벨은 기다림, 시한, 보고가 오지 않는 클라이언트, `Syncing` 중 게임이 PlayerController를 파괴함.

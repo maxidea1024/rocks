@@ -49,6 +49,7 @@ NetStartResult NetClientStart::Update(GameInstance& game, World& world,
     if (HasStarted()) {
         // 서버가 PlayerController를 다시 만들었으면 새것과 잇는다. 아직 오지 않았으면 다음에 한다.
         const auto linked = game.LinkReceivedPlayer(world);
+        NoteLinked(linked.IsOk(), nowNs);
         return !linked && linked.Error() == ErrorCode::NotFound ? NetStartResult::NoLocalPlayer
                                                                 : NetStartResult::Running;
     }
@@ -139,7 +140,8 @@ Result<void> NetClientStart::DescribeWait(World& world, const NetWorldReceiver& 
         add("the player state");
     }
 
-    if (!world.IsLoadSettled()) {
+    // 서버가 시작해도 된다고 한 뒤에는 셀을 기다리지 않는다.
+    if (allowedNs_ == 0 && !world.IsLoadSettled()) {
         add("");
         (void)world.DescribeUnsettledLoads(out);
     }
@@ -175,6 +177,21 @@ void NetClientStart::ReportWait(World& world, const NetWorldReceiver& receiver,
               "Has not started for {Seconds} s since the world was opened; waits for "
               "{What}",
               MsBetween(begunNs_, nowNs) / 1000.0, text.View());
+}
+
+void NetClientStart::NoteLinked(bool linked, uint64 nowNs) noexcept {
+    if (linked) {
+        lostNs_ = 0;
+    } else if (lostNs_ == 0) {
+        lostNs_ = KeepNonZero(nowNs);
+        reportedNs_ = lostNs_;
+    } else if (nowNs >= reportedNs_ + ReportIntervalNs) {
+        reportedNs_ = nowNs;
+        Log::Warning(LogNetGame,
+                     "The player controller has been gone for {Seconds} s; this player can do "
+                     "nothing until the server creates another",
+                     MsBetween(lostNs_, nowNs) / 1000.0);
+    }
 }
 
 void NetClientStart::ReportStart(uint64 nowNs) const noexcept {
