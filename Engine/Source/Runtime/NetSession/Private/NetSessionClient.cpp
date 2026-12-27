@@ -230,15 +230,14 @@ bool NetSessionClient::HandleAccepted(NetConnection& connection,
 }
 
 bool NetSessionClient::HandlePlayerStart(Span<const uint8> message) noexcept {
-    uint32 worldNumber = 0;
-    if (state_ != NetSessionClientState::Syncing ||
-        !ReadWorldMessage(NetSessionMessageKind::PlayerStart, message, worldNumber) ||
-        worldNumber != accepted_.worldNumber) {
+    NetPlayerStart start;
+    if (state_ != NetSessionClientState::Syncing || !ReadPlayerStart(message, start) ||
+        start.worldNumber != accepted_.worldNumber) {
         return false;
     }
 
     state_ = NetSessionClientState::Playing;
-    handler_->OnPlayerStart();
+    handler_->OnPlayerStart(start);
     return true;
 }
 
@@ -248,8 +247,7 @@ Result<void> NetSessionClient::TryReportWorldReady() noexcept {
     }
 
     uint8 buffer[NetMaxSessionMessageBytes];
-    auto written = TryWriteWorldMessage(NetSessionMessageKind::WorldReady, accepted_.worldNumber,
-                                        Span<uint8>(buffer));
+    auto written = TryWriteWorldReady(accepted_.worldNumber, Span<uint8>(buffer));
     if (!written) {
         return Result<void>::Failure(written.Error());
     }

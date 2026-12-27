@@ -89,9 +89,11 @@ enum class NetCloseReason : uint8 {
     Superseded = 20,
     InternalError = 21,
     JoinTimeout = 22,
+    // 서버가 시작해도 된다고 했지만 클라이언트가 시한 안에 시작하지 못했다.
+    StartTimeout = 23,
 };
 
-inline constexpr uint8 NetCloseReasonCount = 23;
+inline constexpr uint8 NetCloseReasonCount = 24;
 
 // 로그와 통계에 쓰는 snake_case 이름이다. 모르는 값은 "unknown"이다.
 ROCKS_NETTRANSPORT_API const char* NetCloseReasonName(NetCloseReason reason) noexcept;
@@ -107,6 +109,7 @@ constexpr bool IsAbnormalClose(NetCloseReason reason) noexcept {
     case NetCloseReason::RpcFlood:
     case NetCloseReason::PathLost:
     case NetCloseReason::InternalError:
+    case NetCloseReason::StartTimeout:
         return true;
     default:
         return false;

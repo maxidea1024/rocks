@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NetClientJob.h"
+#include "NetClientStart.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
@@ -83,6 +84,10 @@ public:
 
     NetHostState State() const noexcept;
 
+    // 시작하기까지 무엇을 기다리는지 한 줄로 쓴다(net.player). 시작했거나 World가 없으면 아무것도
+    // 쓰지 않는다. 오류: out의 것.
+    Result<void> DescribeStart(StringBuilderBase& out) const noexcept;
+
     NetSessionClient* Session() noexcept {
         return session_.Get();
     }
@@ -102,7 +107,7 @@ private:
     };
 
     void OnJoinAccepted(const NetJoinAccepted& accepted) noexcept override;
-    void OnPlayerStart() noexcept override;
+    void OnPlayerStart(const NetPlayerStart& start) noexcept override;
     void OnSessionClosed(const NetSessionEnd& end) noexcept override;
     NetFrameOutcome OnFrame(NetConnection& connection, NetFrameKind kind,
                             NetBitReader& reader) noexcept override;
@@ -125,6 +130,10 @@ private:
     void UpdateAskingKey() noexcept;
     void UpdateDerivingSecret() noexcept;
     void UpdateSession(GameInstance& game) noexcept;
+    // 세션 World가 있는 동안 frame마다 부른다. 플레이어를 시작한다(6.66절).
+    void UpdateStart(GameInstance& game) noexcept;
+    // 없으면 접속이 성립하지 않는 것을 만들지 못했으면 닫고 참이다.
+    bool CloseWithoutEssential() noexcept;
 
     // 주소를 알았다. 필요한 다음 준비로 넘어간다.
     void StartAskingKey() noexcept;
@@ -163,6 +172,7 @@ private:
     World* world_ = nullptr;
     // World가 끝나기 시작할 때까지다.
     NetWorldReceiver* receiver_ = nullptr;
+    NetClientStart start_;
     NetTick tick_{1};
     // 세션이 살아 있는 동안의 마지막 수신 단계다. 닫힌 뒤에는 기다림을 세지 않는다.
     uint64 settledNs_ = 0;

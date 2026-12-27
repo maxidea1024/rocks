@@ -32,10 +32,6 @@ NetBitReader Begin(Span<const uint8> message, NetSessionMessageKind kind) noexce
     return reader;
 }
 
-bool IsWorldMessage(NetSessionMessageKind kind) noexcept {
-    return kind == NetSessionMessageKind::WorldReady || kind == NetSessionMessageKind::PlayerStart;
-}
-
 } // namespace
 
 const char* NetPlatformName(NetPlatform platform) noexcept {
@@ -172,15 +168,18 @@ Result<usize> TryWriteJoinAccepted(const NetJoinAccepted& message, Span<uint8> b
     return FinishSessionWrite(writer);
 }
 
-Result<usize> TryWriteWorldMessage(NetSessionMessageKind kind, uint32 worldNumber,
-                                   Span<uint8> buffer) noexcept {
-    if (!IsWorldMessage(kind)) {
-        return Invalid();
-    }
-
+Result<usize> TryWriteWorldReady(uint32 worldNumber, Span<uint8> buffer) noexcept {
     NetBitWriter writer(buffer);
-    WriteKind(writer, kind);
+    WriteKind(writer, NetSessionMessageKind::WorldReady);
     writer.WriteBits(worldNumber, SessionNumberBits);
+    return FinishSessionWrite(writer);
+}
+
+Result<usize> TryWritePlayerStart(const NetPlayerStart& message, Span<uint8> buffer) noexcept {
+    NetBitWriter writer(buffer);
+    WriteKind(writer, NetSessionMessageKind::PlayerStart);
+    writer.WriteBits(message.worldNumber, SessionNumberBits);
+    writer.WriteBits(message.hasPlayerState ? 1 : 0, SessionByteBits);
     return FinishSessionWrite(writer);
 }
 
@@ -242,11 +241,18 @@ bool ReadJoinAccepted(Span<const uint8> message, NetJoinAccepted& target) noexce
            resumed <= 1;
 }
 
-bool ReadWorldMessage(NetSessionMessageKind kind, Span<const uint8> message,
-                      uint32& worldNumber) noexcept {
-    NetBitReader reader = Begin(message, kind);
+bool ReadWorldReady(Span<const uint8> message, uint32& worldNumber) noexcept {
+    NetBitReader reader = Begin(message, NetSessionMessageKind::WorldReady);
     worldNumber = static_cast<uint32>(reader.ReadBits(SessionNumberBits));
-    return IsWorldMessage(kind) && IsSessionReadComplete(reader);
+    return IsSessionReadComplete(reader);
+}
+
+bool ReadPlayerStart(Span<const uint8> message, NetPlayerStart& target) noexcept {
+    NetBitReader reader = Begin(message, NetSessionMessageKind::PlayerStart);
+    target.worldNumber = static_cast<uint32>(reader.ReadBits(SessionNumberBits));
+    const uint64 hasPlayerState = reader.ReadBits(SessionByteBits);
+    target.hasPlayerState = hasPlayerState == 1;
+    return IsSessionReadComplete(reader) && hasPlayerState <= 1;
 }
 
 } // namespace rocks::net

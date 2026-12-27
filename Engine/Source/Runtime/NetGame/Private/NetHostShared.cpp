@@ -31,6 +31,10 @@ NetReplicationSettings NetHostShared::Replication() const noexcept {
     return settings != nullptr ? NetReplicationSetting() : desc.replication;
 }
 
+uint32 NetHostShared::StartTimeoutMs() const noexcept {
+    return settings != nullptr ? NetStartTimeoutSetting() : desc.startTimeoutMs;
+}
+
 Result<void> NetHostShared::TryWriteStateFile(StringView kind, StringView content,
                                               String& path) noexcept {
     const DateTime now = DateTime::UtcNow();

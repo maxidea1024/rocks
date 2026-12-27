@@ -192,8 +192,9 @@ struct PeerClient final : public NetSessionClientHandler {
         CHECK(session.TryReportWorldReady());
     }
 
-    void OnPlayerStart() noexcept override {
+    void OnPlayerStart(const NetPlayerStart& start) noexcept override {
         ++started;
+        hasPlayerState = start.hasPlayerState;
     }
 
     void OnSessionClosed(const NetSessionEnd& end) noexcept override {
@@ -226,6 +227,7 @@ struct PeerClient final : public NetSessionClientHandler {
     NetCloseReason reason = NetCloseReason::None;
     uint32 accepted = 0;
     uint32 started = 0;
+    bool hasPlayerState = false;
     uint32 closed = 0;
     uint32 worldNumber = 0;
     uint32 serverTick = 0;
@@ -263,7 +265,7 @@ struct PeerServer final : public NetSessionServerHandler {
         }
 
         if (startPlayers) {
-            CHECK(session.TryStartPlayer(player));
+            CHECK(session.TryStartPlayer(player, true));
         }
     }
 
@@ -406,6 +408,8 @@ struct Table {
         state.host.auth = &openAuth;
         state.host.handler = &log;
         state.host.port = GamePort;
+        // 상대 서버는 대개 PlayerController를 보내지 않는다.
+        state.host.startTimeoutMs = 0;
     }
 
     ~Table() {

@@ -56,8 +56,9 @@ public:
     virtual void OnJoinAccepted(const NetJoinAccepted&) noexcept {
     }
 
-    // 처음 상태를 다 받았다.
-    virtual void OnPlayerStart() noexcept {
+    // 서버가 처음 상태를 다 보냈다. 플레이어를 시작해도 된다. 그 상태 가운데 에셋을 읽느라 아직
+    // 만들지 못한 것이 있을 수 있다.
+    virtual void OnPlayerStart(const NetPlayerStart&) noexcept {
     }
 
     virtual void OnSessionClosed(const NetSessionEnd&) noexcept {

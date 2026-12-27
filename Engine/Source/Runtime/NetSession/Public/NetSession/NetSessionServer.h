@@ -248,9 +248,10 @@ public:
         return worldNumber_;
     }
 
-    // 처음 상태를 다 보냈다. 상대가 게임을 시작한다. 오류: Ready가 아니면 NotReady, 그 밖은
+    // 처음 상태를 다 보냈다. 상대가 플레이어를 시작한다. hasPlayerState는 그 상태에 이 플레이어의
+    // PlayerState가 있는지다. 오류: Ready가 아니면 NotReady, 그 밖은
     // NetConnection::TrySendMessage와 같다.
-    Result<void> TryStartPlayer(NetSessionPlayer& player) noexcept;
+    Result<void> TryStartPlayer(NetSessionPlayer& player, bool hasPlayerState) noexcept;
 
     void CloseAll(NetCloseReason reason, StringView text = {}) noexcept {
         endpoint_.CloseAll(reason, text);

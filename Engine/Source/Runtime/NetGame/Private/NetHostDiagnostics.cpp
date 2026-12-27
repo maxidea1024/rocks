@@ -387,6 +387,11 @@ Result<void> NetHost::DescribePlayers(uint32 connectionId, StringBuilderBase& ou
 
         const auto* gameplay = world_->GetSubsystem<GameplayWorldSubsystem>();
         out.Append("this player\n");
+        if (auto written = client_ ? client_->DescribeStart(out) : Result<void>::Success();
+            !written) {
+            return written;
+        }
+
         if (auto written = DescribeNetPlayer(
                 *world_,
                 gameplay != nullptr ? gameplay->ReceivedPlayerController() : ObjectHandle{},

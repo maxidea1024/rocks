@@ -31,7 +31,7 @@ struct ServerGame final : public NetSessionServerHandler {
     void OnPlayerReady(NetSessionPlayer& player) noexcept override {
         ++ready;
         if (startPlayers) {
-            CHECK(session->TryStartPlayer(player));
+            CHECK(session->TryStartPlayer(player, true));
         }
     }
 
@@ -91,8 +91,9 @@ struct ClientGame final : public NetSessionClientHandler {
         }
     }
 
-    void OnPlayerStart() noexcept override {
+    void OnPlayerStart(const NetPlayerStart& start) noexcept override {
         ++started;
+        hasPlayerState = start.hasPlayerState;
     }
 
     void OnSessionClosed(const NetSessionEnd& end) noexcept override {
@@ -126,6 +127,7 @@ struct ClientGame final : public NetSessionClientHandler {
     NetCloseReason reason = NetCloseReason::None;
     uint32 accepted = 0;
     uint32 started = 0;
+    bool hasPlayerState = false;
     uint32 closed = 0;
     uint32 messages = 0;
     uint32 framesWritten = 0;
@@ -338,7 +340,7 @@ TEST(NetSession_JoinsAndStartsPlaying) {
     CHECK(table.game.approvals == 1 && table.game.ready == 1);
     CHECK(table.HostTotal(StatSessionJoinAccepted) == 1);
     CHECK(client->TryReportWorldReady().Error() == ErrorCode::NotReady);
-    CHECK(table.bed.Server().TryStartPlayer(*player).Error() == ErrorCode::NotReady);
+    CHECK(table.bed.Server().TryStartPlayer(*player, true).Error() == ErrorCode::NotReady);
 
     // 게임 메시지가 양쪽으로 간다.
     SendByte(*client->Connection(), GameMessageKind);
@@ -372,13 +374,14 @@ TEST(NetSession_ServerWaitsBeforeStartingAPlayer) {
     NetSessionPlayer* player = table.OnlyPlayer();
     REQUIRE(player != nullptr);
     CHECK(player->State() == NetPlayerState::Loading);
-    CHECK(table.bed.Server().TryStartPlayer(*player).Error() == ErrorCode::NotReady);
+    CHECK(table.bed.Server().TryStartPlayer(*player, true).Error() == ErrorCode::NotReady);
     CHECK(client->TryReportWorldReady());
     table.bed.Run(30);
     CHECK(player->State() == NetPlayerState::Ready && table.game.ready == 1);
     CHECK(client->State() == NetSessionClientState::Syncing && table.clients[0].started == 0);
-    CHECK(table.bed.Server().TryStartPlayer(*player));
+    CHECK(table.bed.Server().TryStartPlayer(*player, false));
     CHECK(table.RunUntilPlaying(0));
+    CHECK(table.clients[0].started == 1 && !table.clients[0].hasPlayerState);
 }
 
 TEST(NetSession_RejectsDifferentBuildsWithAnExplanation) {
@@ -758,7 +761,7 @@ TEST(NetSession_MessagesOutOfOrderAreViolations) {
     uint8 buffer[NetMaxSessionMessageBytes];
     buffer[0] = GameMessageKind;
     CheckForbidden(false, Span<const uint8>(buffer, 1));
-    auto ready = TryWriteWorldMessage(NetSessionMessageKind::WorldReady, 1, Span<uint8>(buffer));
+    auto ready = TryWriteWorldReady(1, Span<uint8>(buffer));
     REQUIRE(ready);
     CheckForbidden(false, Span<const uint8>(buffer, ready.Value()));
     auto request = TryWriteJoinRequest(NetJoinRequest{}, Span<uint8>(buffer));
@@ -766,10 +769,11 @@ TEST(NetSession_MessagesOutOfOrderAreViolations) {
     CheckForbidden(false, Span<const uint8>(buffer, request.Value()));
 
     // 다른 월드를 로드했다는 말과 서버만 보내는 메시지도 받지 않는다.
-    ready = TryWriteWorldMessage(NetSessionMessageKind::WorldReady, 2, Span<uint8>(buffer));
+    ready = TryWriteWorldReady(2, Span<uint8>(buffer));
     REQUIRE(ready);
     CheckForbidden(true, Span<const uint8>(buffer, ready.Value()));
-    auto start = TryWriteWorldMessage(NetSessionMessageKind::PlayerStart, 1, Span<uint8>(buffer));
+    auto start =
+        TryWritePlayerStart({.worldNumber = 1, .hasPlayerState = true}, Span<uint8>(buffer));
     REQUIRE(start);
     CheckForbidden(true, Span<const uint8>(buffer, start.Value()));
 }

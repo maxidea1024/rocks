@@ -640,8 +640,15 @@ Result<void> PlayerController::OnFrameworkPostAwake() noexcept {
     return Result<void>::Success();
 }
 
+void PlayerController::OnUnPossess() noexcept {
+    // 다음 Pawn을 받을 때까지 놓은 자리의 셀을 둔다.
+    NoteStreamingOrigin(PawnHandle());
+    Controller::OnUnPossess();
+}
+
 void PlayerController::BeginControl(ObjectHandle pawn) noexcept {
     SetState(ControllerState::Playing);
+    NoteStreamingOrigin(pawn);
     // UE ClientRestart(PlayerController.cpp:820 ResetIgnoreInputFlags): 이동·시점 입력 무시를
     // 비운다.
     ResetIgnoreMoveInput();

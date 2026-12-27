@@ -219,17 +219,40 @@ TEST(NetSessionMessages_RepliesRoundTrip) {
 
 TEST(NetSessionMessages_WorldMessagesKeepTheirKind) {
     uint8 buffer[16];
-    auto written =
-        TryWriteWorldMessage(NetSessionMessageKind::WorldReady, 0x12345678, Span<uint8>(buffer));
+    auto written = TryWriteWorldReady(0x12345678, Span<uint8>(buffer));
     REQUIRE(written && written.Value() == 5);
     uint32 number = 0;
-    const Span<const uint8> message(buffer, 5);
-    CHECK(ReadWorldMessage(NetSessionMessageKind::WorldReady, message, number));
-    CHECK(number == 0x12345678);
-    CHECK(!ReadWorldMessage(NetSessionMessageKind::PlayerStart, message, number));
-    CHECK(
-        !ReadWorldMessage(NetSessionMessageKind::WorldReady, Span<const uint8>(buffer, 4), number));
-    CHECK(!TryWriteWorldMessage(NetSessionMessageKind::JoinRequest, 1, Span<uint8>(buffer)));
+    NetPlayerStart start;
+    CHECK(ReadWorldReady(Span<const uint8>(buffer, 5), number) && number == 0x12345678);
+    CHECK(!ReadPlayerStart(Span<const uint8>(buffer, 5), start));
+    CHECK(!ReadWorldReady(Span<const uint8>(buffer, 4), number));
+    CHECK(!ReadWorldReady(Span<const uint8>(buffer, 6), number));
+    CHECK(!TryWriteWorldReady(1, Span<uint8>(buffer, 4)));
+
+    // 종류만 바꾼 WorldReady는 PlayerStart가 아니다. 한 byte가 모자란다.
+    buffer[0] = static_cast<uint8>(NetSessionMessageKind::PlayerStart);
+    CHECK(!ReadPlayerStart(Span<const uint8>(buffer, 5), start));
+}
+
+TEST(NetSessionMessages_PlayerStartSaysWhetherThereIsAPlayerState) {
+    uint8 buffer[16];
+    for (const bool hasPlayerState : {false, true}) {
+        auto written = TryWritePlayerStart(
+            {.worldNumber = 0x12345678, .hasPlayerState = hasPlayerState}, Span<uint8>(buffer));
+        REQUIRE(written && written.Value() == 6);
+        NetPlayerStart start;
+        CHECK(ReadPlayerStart(Span<const uint8>(buffer, 6), start));
+        CHECK(start.worldNumber == 0x12345678 && start.hasPlayerState == hasPlayerState);
+        uint32 number = 0;
+        CHECK(!ReadWorldReady(Span<const uint8>(buffer, 6), number));
+        CHECK(!ReadPlayerStart(Span<const uint8>(buffer, 5), start));
+        CHECK(!ReadPlayerStart(Span<const uint8>(buffer, 7), start));
+    }
+
+    NetPlayerStart start;
+    buffer[5] = 2;
+    CHECK(!ReadPlayerStart(Span<const uint8>(buffer, 6), start));
+    CHECK(!TryWritePlayerStart({}, Span<uint8>(buffer, 5)));
 }
 
 TEST(NetServerStatus_RoundTripAndLimits) {

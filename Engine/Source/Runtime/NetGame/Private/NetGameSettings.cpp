@@ -31,6 +31,13 @@ constinit CVar<String> ConnectVar =
     cvar::Var("net.connect", "")
         .Help("Server to join once the default map is open, such as 127.0.0.1:7777.")
         .ConsoleReadOnly();
+constinit CVar<int32> StartTimeoutVar =
+    cvar::Var("net.client.start_timeout_ms", static_cast<int32>(NetDefaultStartTimeoutMs))
+        .Help("Milliseconds a client waits for its player controller and its assets after the "
+              "server let it start. It starts without the assets that are left, and leaves the "
+              "server when anything else is missing. 0 waits forever.")
+        .Range(0, 3'600'000)
+        .Clamp();
 constinit CVar<int32> OverlayVar =
     cvar::Var("net.overlay", 0)
         .Help("Network information on the screen: 0 off, 1 one line, 2 connections, 3 details.")
@@ -123,9 +130,9 @@ constinit CVar<bool> FieldStatsVar =
 Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
     auto registered = context.Register(
         ServerPortVar, AllowUnverifiedPlayersVar, TrustAnyKeyVar, ServerNameVar, PlayerNameVar,
-        ConnectVar, OverlayVar, MaxObjectsVar, MaxGroupsVar, MaxTokensVar, SkipUntouchedVar,
-        MaxNewNamesVar, AssetWaitWarnVar, RecordGuardsVar, ChecksumVar, VerifyDirtyVar,
-        WarnClientWriteVar, LogApplyVar, FieldStatsVar);
+        ConnectVar, StartTimeoutVar, OverlayVar, MaxObjectsVar, MaxGroupsVar, MaxTokensVar,
+        SkipUntouchedVar, MaxNewNamesVar, AssetWaitWarnVar, RecordGuardsVar, ChecksumVar,
+        VerifyDirtyVar, WarnClientWriteVar, LogApplyVar, FieldStatsVar);
     if (!registered) {
         return registered;
     }
@@ -151,6 +158,10 @@ StringView NetPlayerNameSetting() noexcept {
 
 StringView NetConnectSetting() noexcept {
     return ConnectVar.Get();
+}
+
+uint32 NetStartTimeoutSetting() noexcept {
+    return static_cast<uint32>(StartTimeoutVar.Get());
 }
 
 uint32 NetOverlaySetting() noexcept {

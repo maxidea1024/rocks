@@ -1410,6 +1410,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlayerController::hasStreamingOrigin_",
+      "id": "b2d8ca4ac21f4aa4ac883b9d1d9f3d8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlayerController::hitResultTraceDistance",
       "id": "86547e429eee46e78d6427093b435db7",
       "aliases": [],
@@ -1419,6 +1426,13 @@
       "kind": "field",
       "name": "rocks::PlayerController::playerSerial_",
       "id": "d2504fcd3e14428a994d40e2d319c3a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerController::streamingOrigin_",
+      "id": "e7f2a31135d941f89d37ab90ce021d9e",
       "aliases": [],
       "retired": false
     },

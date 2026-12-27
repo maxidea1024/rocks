@@ -168,7 +168,7 @@ OtherClient::OtherClient(ServerWorld& server, Span<const WorldSubsystemType> sub
 void OtherClient::Receive() noexcept {
     if (takesMessages) {
         DirectReports reports(server, connection);
-        client.receiver->SendLevelReports(reports);
+        client.receiver->SendLevelReports(reports, true);
     }
 
     for (bool more = true; more;) {
@@ -211,7 +211,7 @@ WorldLink::WorldLink(bool playing, Span<const WorldSubsystemType> subsystems, Wo
 bool WorldLink::Exchange() noexcept {
     if (sendsMessages) {
         DirectReports reports(server, connection);
-        client.receiver->SendLevelReports(reports);
+        client.receiver->SendLevelReports(reports, true);
     }
 
     server.Send();

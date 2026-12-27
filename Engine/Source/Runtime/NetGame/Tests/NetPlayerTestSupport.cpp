@@ -14,6 +14,7 @@ using rocks::detail::ReceivedPlayTestAccess;
 
 PlayLog* PlayLog::first_ = nullptr;
 bool PlayedController::makesState = true;
+bool PlayedController::notesJoins = false;
 
 PlayLog::PlayLog(World& world) noexcept : world_(&world), next_(first_) {
     first_ = this;
@@ -77,6 +78,10 @@ bool PlayLog::Is(Span<const char* const> hooks) const noexcept {
 Result<void> RegisterPlayerTypes(TypeRegistry& types) noexcept {
     if (auto pawn = RegisterNativeClass<PlayedPawn>(types); !pawn) {
         return Result<void>::Failure(pawn.Error());
+    }
+
+    if (auto noter = RegisterNativeClass<JoinNoter>(types); !noter) {
+        return Result<void>::Failure(noter.Error());
     }
 
     if (auto controller = RegisterNativeClass<PlayedController>(types); !controller) {

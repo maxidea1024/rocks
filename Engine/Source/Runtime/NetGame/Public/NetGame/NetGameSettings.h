@@ -32,6 +32,9 @@ ROCKS_NETGAME_API StringView NetPlayerNameSetting() noexcept;
 // 기본 맵을 연 뒤 접속할 서버다(net.connect). 비었으면 접속하지 않는다.
 ROCKS_NETGAME_API StringView NetConnectSetting() noexcept;
 
+// 클라이언트가 시작하기를 기다리는 시한(ms)이다(net.client.start_timeout_ms). 0이면 없다.
+ROCKS_NETGAME_API uint32 NetStartTimeoutSetting() noexcept;
+
 // 화면에 띄울 네트워크 정보의 단계(0–3)다(net.overlay — Docs/Design/GameNetworking 10.7절).
 ROCKS_NETGAME_API uint32 NetOverlaySetting() noexcept;
 

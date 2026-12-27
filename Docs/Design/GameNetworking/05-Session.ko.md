@@ -14,7 +14,7 @@
 | `JoinRejected` | 서버 → 클라 | 사유 코드(5.8절), 문구, 불일치 상세(개발 빌드) |
 | `JoinAccepted` | 서버 → 클라 | 연결의 플레이어 ID, tick rate, 지금 서버 tick, 송신 주기, 승인된 `rate`, 로드할 월드(레벨 패키지 이름·옵션)와 월드 번호, 재접속 토큰, 재접속으로 이어 붙었는지(5.7절), 레코드에 더 싣는 검증(`stateChecks` — 6.38절) |
 | `WorldReady` | 클라 → 서버 | 로드한 월드 ID. 주 Level과 공간 밖 셀까지 로드한 뒤에 보낸다. 공간 셀은 스트리밍 소스인 PlayerController가 생긴 뒤에야 고를 수 있으므로 그 뒤의 `LevelReport`로 보고한다(6.51절) |
-| `PlayerStart` | 서버 → 클라 | 이 연결의 PlayerController `NetObjectId`. 초기 동기화가 끝났다는 표시(6.13절) |
+| `PlayerStart` | 서버 → 클라 | 월드 번호와 보낼 때 PlayerState가 있었는지 1 byte(0·1). 초기 동기화가 끝났다는 표시(6.13절). PlayerController의 번호는 싣지 않는다(6.66절) |
 | `TravelBegin` | 서버 → 클라 | 새 월드, 월드 번호(전환마다 1 오른다) |
 | `TravelReady` | 클라 → 서버 | 월드 번호 |
 
@@ -57,7 +57,7 @@ schema별 해시 목록과 `net.dev.skip_content_check`는 두 해시를 실제�
 | 연결 종료 | PlayerController 파괴 → `Logout(Controller&)`. 재접속 대기면 5.7절 | `Logout` |
 
 - `NetPlayer`는 연결에 붙은 플레이어다(UE의 원격 `UPlayer`인 `UNetConnection` 역할). `LocalPlayer`와 공통 기반 `Player`를 갖는다. 서버 World에는 `LocalPlayer`가 없다. `Player` 기반 클래스와 `PlayerJoinInfo`는 Gameplay 모듈에 있고 `NetPlayer`는 `NetGame`에서 `Player`를 파생한다(`NetGame`이 Gameplay에 의존하므로 GameDirector는 `NetGame`의 타입을 쓸 수 없다 — 엔진 런타임 44장). 재접속(5.7절)에서는 같은 `NetPlayer`가 새 연결로 옮겨 붙는다.
-- 클라이언트 쪽 흐름: `JoinAccepted` → 월드 로드(`OpenWorld`, GameDirector는 만들지 않는다 — 클라이언트 World에는 Director가 없다) → `WorldReady` → 복제로 GameState·PlayerController·PlayerState·Pawn을 받는다 → `PlayerStart`를 받으면 `LocalPlayer`와 PlayerController를 잇는다(`SetPlayer`).
+- 클라이언트 쪽 흐름: `JoinAccepted` → 월드 로드(`OpenWorld`, GameDirector는 만들지 않는다 — 클라이언트 World에는 Director가 없다) → `WorldReady` → 복제로 GameState·PlayerController·PlayerState·Pawn을 받는다(GameState의 `hasBegunPlay`가 World를 시작한다) → `PlayerStart`를 받고 기다릴 것이 끝나면 `LocalPlayer`와 PlayerController를 잇는다(6.66절).
 - **BeginPlay 시점.** 클라이언트 World의 BeginPlay는 GameState가 복제로 도착하고 그 `hasBegunPlay`가 참일 때 돈다(19장의 규칙 — 매치 시작 상태와는 별개다). `hasBegunPlay`는 World Tick 안에서 도착하는데 그 안에서는 `World::BeginPlay`를 시작할 수 없어 다음 `OnEngineTick`에서 시작한다(한 frame 뒤 — 엔진 런타임 44장). 그 전에 도착한 복제 객체는 생성만 되고 BeginPlay를 기다린다.
 - 복제되는 프레임워크 객체: GameState(모든 연결), PlayerState(모든 연결), PlayerController(소유 연결만 — 다른 클라이언트에는 없다), Pawn(범위 규칙대로). GameDirector는 복제하지 않는다.
 
@@ -95,7 +95,7 @@ struct NetAuthResult { String account; String displayName; uint32 flags; /* Admi
 ## 5.6 초기 동기화
 
 - 범위에 처음 드는 연결은 받을 것이 많다. 예산 안에서 우선순위대로 여러 tick에 걸쳐 보낸다(6.13절). 그동안 연결 상태는 "초기 동기화"다.
-- 서버는 그 연결의 `LevelReport` 가운데 `ready`가 처음 참인 것(PlayerController를 받은 클라이언트가 공간 셀까지 올렸다는 보고 — 6.51절)을 처리하고 그 레벨의 block을 연 뒤 처음 계산한 범위를 그 연결의 **초기 집합**으로 찍어 둔다. `WorldReady` 시점에는 공간 셀의 레벨 배치 객체가 아직 범위에 없다. 초기 집합의 객체가 모두 확정됐거나 그 사이에 범위를 벗어났을 때 `PlayerStart`를 보낸다. 그 뒤에 범위에 든 객체는 기다리지 않는다(객체가 계속 생기는 전투 중에 들어와도 조건이 끝난다). 클라이언트는 그때 로딩 화면을 내린다.
+- 서버는 그 연결의 `LevelReport` 가운데 `ready`가 처음 참인 것(PlayerController를 받은 클라이언트가 공간 셀까지 올렸다는 보고 — 6.51절)을 처리하고 그 레벨의 block을 연 뒤 처음 계산한 범위를 그 연결의 **초기 집합**으로 찍어 둔다. `WorldReady` 시점에는 공간 셀의 레벨 배치 객체가 아직 범위에 없다. 초기 집합의 객체가 모두 확정됐거나 그 사이에 범위를 벗어났을 때 `PlayerStart`를 보낸다. 그 뒤에 범위에 든 객체는 기다리지 않는다(객체가 계속 생기는 전투 중에 들어와도 조건이 끝난다). 클라이언트는 `PlayerStart`를 받고 플레이어를 이은 뒤(`Started` — 6.66절) 로딩 화면을 내린다.
 - 걸린 시간·byte·객체 수는 연결마다 기록한다(`net.session.initial_sync.*`).
 
 ## 5.7 재접속
@@ -132,6 +132,7 @@ struct NetAuthResult { String account; String displayName; uint32 flags; /* Admi
 | 20 | `Superseded` | 같은 계정의 새 연결이 대체 |
 | 21 | `InternalError` | 서버 쪽 오류 |
 | 22 | `JoinTimeout` | 참가 요청이 시한 안에 오지 않음, 또는 요청을 기다리는 연결이 많아 밀려남 |
+| 23 | `StartTimeout` | 클라이언트가 `PlayerStart`를 받고도 시한(`net.client.start_timeout_ms`) 안에 플레이어를 시작하지 못함(6.66절) |
 
 ## 5.9 세션 찾기와 서버 정보
 
@@ -210,6 +211,7 @@ public:
 | `Connecting`·`Joining` | handshake, 접속 요청. 메뉴 World는 그대로 돈다 |
 | `Loading` | 서버가 알린 월드를 연다 |
 | `Syncing`·`Playing` | `PlayerStart` 전과 뒤 |
+| `Started` | 플레이어와 받은 PlayerController를 이었다. 로딩 화면을 내릴 때다(6.66절) |
 | `Closing` | 닫기 알림을 보내는 중 |
 
 - 이름 풀기와 비밀번호 키 만들기는 막히는 일이라 접속마다 스레드 하나에서 한다. 취소하면 기다리지 않고 떼어 두었다가 끝난 뒤 정리한다. 떼어 둔 것이 넷이면 새 접속은 `Busy`다. 엔진이 끝날 때는 모두 기다린다.
@@ -218,7 +220,7 @@ public:
 - **월드 열기.** 승인은 `Receive`의 콜백으로 온다. 그 안에서는 표시만 하고 `OnInstanceTick`에서 `Receive`가 끝난 뒤 연다: `FindMap`(모르는 이름이면 실패 — 서버가 준 글을 파일 경로로 쓰지 않는다. 게임 World가 아니어도 실패) → `SetNetMode(Client)` → `OpenWorld` → `TryReportWorldReady`. 실패하면 `InternalError`로 닫고, World가 없으면 바로 `Standalone`으로 돌린다(닫는 동안 게임이 여는 World가 서버를 기다리지 않게). 게임이 미뤄 둔 `OpenWorld`가 있으면 세션 World가 이기고 Warning을 남긴다.
 - 이때 World의 `fixedStepSeconds`를 서버 tick rate로 정한다. 다른 정책 값은 게임 설정 그대로다.
 - 메뉴 World에는 붙지 않는다. 송수신은 세션 World가 있으면 엔진 단계, 없으면 `OnInstanceTick`이 한다.
-- `PlayerStart`를 받으면 `RequestReplicatedBeginPlay`로 World를 시작한다. 서버 World는 접속자를 받을 때 이미 시작했으므로 지금은 이것으로 충분하다. NW6에서 복제된 GameState의 `hasBegunPlay`로 옮긴다(5.3절). 시작이 실패하면 `InternalError`로 닫는다.
+- World는 받은 GameState의 `hasBegunPlay`가 시작하고, 플레이어는 `PlayerStart`가 시작한다(6.66절). World의 시작이 실패하면 `InternalError`로 닫는다.
 - **끝나면** 까닭을 `LastEnd()`에 복사하고 `Standalone`으로 돌아간다. 세션 World를 열었으면 기본 맵을 연다(UE와 같다). 메뉴에서 끝났으면 그 World를 그대로 둔다. `OnHostStateChanged(Offline)`은 그 뒤에 부른다. 알림 안에서 `TryConnect`를 다시 불러도 된다. 한 frame 안에 끝난 접속도 알린다. `TryConnect`가 그 자리에서 아는 실패(글, 포트, 소켓)는 알림이 아니라 반환값으로 준다.
 - 세션 중에 게임이 `OpenWorld`를 부르면 떠나는 것으로 본다: 옛 World를 닫을 때 `Quit`로 끊고 새 World는 `Standalone`으로 연다.
 - 클라이언트의 tick 번호는 NW11의 시계가 생길 때까지 frame 수다(진단 표시에만 쓰인다).

@@ -55,6 +55,7 @@ class TagDictionary;
 namespace rocks {
 
 class ConstructionContext;
+class StringBuilderBase;
 class ObjectSlotHold;
 class WorldCreationPermit;
 class PhysicsScene;
@@ -593,6 +594,11 @@ using WorldSettingsListener = void (*)(void* owner, World& world, ObjectHandle p
 // world가 바라는 스트리밍 셀 가운데 scope의 것이 들어올 때까지 기다리는 함수다
 // (World::SetStreamingBlocker). World Tick 밖에서 불린다.
 using StreamingBlocker = void (*)(void* owner, World& world, StreamingBlockScope scope) noexcept;
+
+// 지금 자리에서 읽어야 할 것을 모두 읽었는지 답한다(World::AddLoadQuery). 읽지 못해 포기한 것은
+// 끝난 것이다. waiting이 null이 아니면 거짓일 때 무엇을 기다리는지 한 구절로 덧붙인다. World 구조를
+// 바꾸지 않는다.
+using LoadQuery = bool (*)(void* owner, World& world, StringBuilderBase* waiting) noexcept;
 
 // Level이 World에 들어오거나 나간다는 알림이다(World::AddLevelListener — Docs/Design/Ignis
 // 14.6.6절).
@@ -2293,6 +2299,28 @@ public:
     // 부르고, 게임 코드는 RequestStreamingBlock을 쓴다. 오류: Tick이나 hook 안이면 Busy, World가
     // 끝나는 중이면 ShuttingDown.
     Result<void> BlockTillStreamed(StreamingBlockScope scope) noexcept;
+
+    // World에 레벨을 읽어 넣는 쪽이 IsLoadSettled에 답할 함수를 더한다·뺀다(Docs/Design/
+    // GameNetworking 6.67절). owner는 뺄 때까지 산다. 오류: null이면 InvalidArgument, 이미 있으면
+    // AlreadyExists, 뺄 것이 없으면 NotFound, 묻는 중이면 Busy, 할당 실패 OutOfMemory.
+    //
+    // 사용 예(WorldSubsystem::Initialize):
+    //   if (auto added = world.AddLoadQuery(&IsLoadSettled, this); !added) { return added; }
+    Result<void> AddLoadQuery(LoadQuery query, void* owner) noexcept;
+    Result<void> RemoveLoadQuery(LoadQuery query, void* owner) noexcept;
+
+    // 지금 등록된 스트리밍 소스 둘레의 셀과 그 안의 레벨 인스턴스를 모두 읽었는지다. 읽지 못해
+    // 포기한 것은 기다리지 않는다(오류는 읽는 쪽이 이미 남겼다). 답할 쪽이 없으면 참이다. 소스가
+    // 움직이면 다시 거짓이 될 수 있다. 매 프레임 부를 수 있지만 셀을 새로 고르는 만큼 든다.
+    //
+    // 사용 예(로딩 화면을 내릴 때):
+    //   if (GetWorld().IsLoadSettled()) { HideLoadingScreen(); }
+    bool IsLoadSettled() noexcept;
+
+    // IsLoadSettled가 거짓이면 무엇을 기다리는지 out에 덧붙인다("streaming cells Cell_3_1,
+    // Cell_3_2; 1 level instance"). 참이면 아무것도 쓰지 않는다. 로그와 콘솔에 쓴다. 오류: out의
+    // 것.
+    Result<void> DescribeUnsettledLoads(StringBuilderBase& out) noexcept;
 
     // 스트리밍 셀을 고르는 방식이다(Docs/Design/WorldStreaming 4.9절). 기본은 BySources다.
     // GameInstance가 NetMode에 맞춰 World를 만들 때 정한다(WorldDesc::streamingMode). 바꾸면 다음
@@ -4698,6 +4726,13 @@ private:
     bool notifyingLevels_ = false;
     Array<StreamingProviderEntry> streamingProviders_;
     bool collectingStreamingSources_ = false;
+    struct LoadQueryEntry {
+        LoadQuery query = nullptr;
+        void* owner = nullptr;
+    };
+    Array<LoadQueryEntry> loadQueries_;
+    // 묻는 중이다(더하기·빼기 Busy).
+    bool askingLoadQueries_ = false;
     // 맡아 둔 유효 WorldSettings 값(3.4.2절)과 비정상 값 Warning 기억(필드마다 마지막 값의
     // bit — 같은 값이 이어지는 동안 한 번)이다.
     WorldSettingsValues settingsValues_;

@@ -76,12 +76,30 @@ public:
                    Help = "Shapes that pick cells. Empty uses the loading range of each grid.")
     Array<StreamingSourceShape> streamingSourceShapes;
 
-    // 보는 대상의 눈 시점(없으면 조종 Pawn의 것)에 소스 하나를 낸다. 이 프로세스가 조종하거나
-    // 권한이 있을 때만이다. 볼 것이 없으면 내지 않는다.
+    // 보는 대상의 눈 시점(없으면 조종 Pawn의 것, 그것도 없으면 StreamingOrigin)에 소스 하나를 낸다.
+    // 이 프로세스가 조종하거나 권한이 있을 때만이다. 셋 다 없으면 내지 않는다.
     Result<void> AppendStreamingSources(Array<StreamingSource>& out) const noexcept override;
 
     ObjectHandle StreamingSourceOwner() const noexcept override {
         return Handle();
+    }
+
+    // 볼 것도 조종할 Pawn도 없는 동안 셀을 읽을 World 자리(cm)를 정한다(권한 쪽 — 클라이언트는
+    // 받는다). RestartPlayer가 시작 자리로, 조종을 잡고 놓는 것이 그때 Pawn의 자리로 정하므로, Pawn
+    // 없이 시작하는 게임(관전자)만 부르면 된다. 정하지 않으면 그동안 둘레의 셀을 읽지 않는다. 오류:
+    // 권한이 없거나 유한하지 않으면 InvalidArgument.
+    //
+    // 사용 예(GameDirector 파생의 OnPostLogin에서 관전석 둘레를 읽힌다):
+    //   (void)playerController.SetStreamingOrigin(Vec3d(0.0, 0.0, 5000.0));
+    Result<void> SetStreamingOrigin(const Vec3d& location) noexcept;
+
+    // 정한 적이 없으면 거짓이고 자리는 0이다.
+    bool HasStreamingOrigin() const noexcept {
+        return hasStreamingOrigin_;
+    }
+
+    const Vec3d& StreamingOrigin() const noexcept {
+        return streamingOrigin_;
     }
 
     // 카메라가 갱신된 적이 있으면 카메라 시점, 아니면 보는 대상(없으면 조종 Pawn)의 눈 시점이다.
@@ -157,7 +175,8 @@ public:
     bool HitResultUnderFinger(uint32 finger, const QueryFilter& filter, bool traceComplex,
                               HitResult& hit) const noexcept;
 
-    // 연결된 Player다(엔진 Registry handle, 없으면 null — 접속 끊김).
+    // 연결된 Player다(엔진 Registry handle, 없으면 null — 접속 끊김). 클라이언트에서는 OnStart 때
+    // 아직 없을 수 있다. OnStart에서 찾지 말고 ControllerComponent::OnReceivedPlayer를 쓴다.
     ObjectHandle PlayerHandle() const noexcept {
         return player_;
     }
@@ -455,6 +474,7 @@ protected:
     virtual void OnControllerTick(const TickContext&) noexcept {
     }
 
+    void OnUnPossess() noexcept override;
     void BeginControl(ObjectHandle pawn) noexcept override;
     void EndControl() noexcept override;
     void LinkReplicated(ObjectHandle ending) noexcept final;
@@ -521,8 +541,10 @@ private:
     void LeavePointers() noexcept;
     PointerHit TracePointer(PointerHitSource source, uint32 finger, Vec2 pixel) const noexcept;
 
-    // 스트리밍 소스의 자리와 방향이다. 볼 것이 없으면 거짓이다.
+    // 스트리밍 소스의 자리와 방향이다. 볼 것도 정한 자리도 없으면 거짓이다.
     bool StreamingSourceViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept;
+    // actor의 자리를 StreamingOrigin으로 한다. 권한이 없거나 루트가 없으면 그대로 둔다.
+    void NoteStreamingOrigin(ObjectHandle actor) noexcept;
 
     // 쥔 에셋 컨텍스트 하나다(5.4절 — UE AppliedInputContextData가 컨텍스트를 쥐는 역할).
     struct AppliedInputAsset {
@@ -630,6 +652,11 @@ private:
     ROCKS_PROPERTY(ReadOnly, Replicated, Transient, OnReplicated = "OnPlayerSerialReplicated",
                    Name = "playerSerial")
     uint32 playerSerial_ = 0;
+    // 재생성된 PlayerController도 같은 둘레를 읽게 Transient가 아니다.
+    ROCKS_PROPERTY(ReadOnly, Replicated, Name = "hasStreamingOrigin")
+    bool hasStreamingOrigin_ = false;
+    ROCKS_PROPERTY(ReadOnly, Replicated, Name = "streamingOrigin")
+    Vec3d streamingOrigin_{};
     // 이어 둔 Pawn과, 게임에 조종한다고 알린 Pawn이다.
     ROCKS_NATIVE() ObjectHandle linkedPawn_;
     ROCKS_NATIVE() ObjectHandle announcedPawn_;

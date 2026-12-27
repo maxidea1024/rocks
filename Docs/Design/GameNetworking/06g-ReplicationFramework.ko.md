@@ -39,7 +39,7 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 | | `accountId` | `OwnerOnly` | 아래 |
 | `Controller` | `playerState`, `pawn` | — | 약한 참조. 복제되는 Controller는 PlayerController뿐이고 필터가 `OwnerOnly`라 소유 연결에만 간다 |
 | | `possessCount` | — | 16 bit. `Possess`가 성공할 때마다 하나 는다. 같은 Pawn을 놓았다 다시 조종한 것을 알린다(6.65절) |
-| `PlayerController` | `streamingOrigin` | — | 시작 자리(6.67절). UE의 `SpawnLocation` |
+| `PlayerController` | `hasStreamingOrigin`, `streamingOrigin` | — | 시작 자리와 정했는지(6.67절). UE의 `SpawnLocation`. 재생성된 것에 이어진다 |
 | | `playerSerial` | — | 32 bit. 서버가 이 플레이어의 PlayerController로 이을 때마다 1부터 하나씩 는 번호를 적는다. 잇지 않은 것은 0이다(6.65절) |
 | `Pawn` | `playerState` | — | 약한 참조. 누구의 Pawn인지 모두가 안다 |
 
@@ -116,7 +116,7 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 - 지금 Director가 없는 World의 `StartPlay`는 `DispatchBeginPlay`만 부르므로 `matchStarted`도 `OnGameStarted`도 오지 않는다. 받은 GameState가 있으면 그 `HandleBeginPlay`를 부르게 바꾼다. "이미 시작했다"는 검사는 받은 필드가 아니라 World의 상태로 한다.
 - World가 시작한 뒤에 새로 온 GameState(서버가 다시 만듦)는 `OnReplicated`에서 `hasBegunPlay`가 참이면 `matchStarted`만 세운다. 붙은 GameStateComponent는 스스로 시작할 때 그 값을 보고 `OnGameStarted`를 한 번 받는다(지금 나중에 붙는 것이 쓰는 길이다). 거짓이었다가 나중에 참이 되면 이미 시작한 컴포넌트에 `NotifyGameStarted`로 알린다. 받았는지는 컴포넌트마다 적혀 있어 두 번 오지 않는다.
 
-**플레이어.** `PlayerStart`는 "시작해도 된다"는 **상태**다. 메시지는 PlayerController의 번호를 싣지 않고, 보낼 때 PlayerState가 있었는지 1 bit만 싣는다. 어느 것이 이 플레이어의 것인지는 `playerSerial`이 알려 준다(6.65절). 번호를 실으면 서버가 PlayerController를 재생성했을 때 죽은 번호를 기다린다.
+**플레이어.** `PlayerStart`는 "시작해도 된다"는 **상태**다. 메시지는 PlayerController의 번호를 싣지 않고, 보낼 때 PlayerState가 있었는지 참·거짓 하나(1 byte)만 싣는다. 어느 것이 이 플레이어의 것인지는 `playerSerial`이 알려 준다(6.65절). 번호를 실으면 서버가 PlayerController를 재생성했을 때 죽은 번호를 기다린다.
 
 이 상태인 동안 아래가 모두 맞고 고른 PlayerController가 `Player`와 이어져 있지 않으면 **잇는다**. `NetHost`가 frame마다 본다.
 
@@ -125,10 +125,12 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 - (처음 이을 때만) bit가 서 있으면 `playerState`가 있다. 서버가 그사이 null로 바꾼 것이면 기다리지 않는다. 번호는 왔는데 객체가 아직 없는 것만 기다린다.
 - (처음 이을 때만) `PlayerStart`를 받은 때에 에셋을 기다리던 객체가 모두 끝났다(만들었거나 실패했거나 서버가 지웠다). 그 뒤에 온 것은 기다리지 않는다.
 
-잇는 일은 서버의 `RunLogin`과 나누어 쓰는 `GameInstance` 함수 하나가 한다: `SetPlayer`(입력 원천·패드·설정), `Player`의 `playerController`·`playerState`, 참가 통지(`NotifyReceivedPlayer` → `GameInstanceSubsystem::OnPlayerJoined`), 조종 알리기(6.65절)의 순서다. 거꾸로 가는 handle이 비면 재생성과 로그아웃 정리가 동작하지 않는다.
+잇는 일은 서버의 `RunLogin`과 나누어 쓰는 `GameInstance` 함수 하나가 한다: `SetPlayer`(입력 원천·패드·설정), `Player`의 `playerController`·`playerState`, 참가 통지(`NotifyReceivedPlayer` → `GameInstanceSubsystem::OnPlayerJoined`), 조종 알리기(6.65절)의 순서다. 거꾸로 가는 handle이 비면 재생성과 로그아웃 정리가 동작하지 않는다. 이름은 `GameInstance::LinkReceivedPlayer(World&)`이고 로그인처럼 hook 안의 `OpenWorld`를 다음 `OnEngineTick`으로 미룬다.
 
 - 첫 LocalPlayer를 쓴다. 없으면 Error를 남기고 닫는다. 한 접속에 LocalPlayer 여럿은 다루지 않는다.
-- 참가 통지는 접속마다 한 번이다. 서버가 PlayerController를 다시 만들어 새것을 고르면 다시 잇되 통지하지 않는다. 그 `playerState`가 뒤에 오거나 바뀌면 `Player`의 것만 고친다.
+- `OnPlayerJoined`는 접속(World)마다 한 번이다. 서버가 PlayerController를 다시 만들어 새것을 고르면 다시 잇고, 새것에 붙은 컴포넌트만 `OnReceivedPlayer`를 받는다. 그 컴포넌트는 처음 받는 것이고, 이미 시작한 뒤라 스스로 받을 때가 지났기 때문이다. 그 `playerState`가 뒤에 오거나 바뀌면 `Player`의 것만 고친다.
+- hook이 플레이어를 내보내거나 PlayerController를 없애면 거기서 멈추고 다음 frame에 다시 본다.
+- 클라이언트에서 `GameInstance::LogoutPlayer`는 이어져 있으면 `PermissionDenied`다. 끊어도 다음 frame에 다시 잇기 때문이다. 나가려면 `NetHost::Disconnect`를 부른다. LocalPlayer를 빼는 것(`RemoveLocalPlayer`)은 연결만 떼고, 받은 PlayerController는 없애지 않는다. 서버의 것이다. 이을 LocalPlayer가 하나도 없으면 접속을 닫는다.
 - 처음 이은 뒤 `World::RequestStreamingBlock`을 한 번 부르고 `NetHost`의 상태를 `Started`로 바꾼다. 게임은 이때 로딩 화면을 내린다. 세션의 `Playing`은 메시지를 받은 때라 이보다 이르다.
 
 **기다리는 시한.** `net.client.start_timeout_ms`(기본 30000, 0이면 없음)를 `PlayerStart`부터 센다.
@@ -136,7 +138,7 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 - 에셋만 남았으면 Warning을 남기고 시작한다. 그 객체는 나중에 생긴다. 에셋은 클라이언트가 기다린다. 서버가 기다리려면 왕복이 하나 더 든다. 발밑의 바닥이 prefab일 수 있으므로 기다리지 않고 시작하지는 않는다.
 - 그 밖이면 Error를 남기고 `StartTimeout`으로 닫는다.
 
-**진단.** `WorldReady` 뒤 `Started`까지 10 s마다 무엇을 기다리는지 적는다: PlayerController, 셀의 이름, GameState, 시작, 에셋을 기다리는 객체의 수와 이름 셋. `net.player`가 같은 것을 보인다. 서버의 시한이 0이어도 로그에 까닭이 남는다.
+**진단.** `WorldReady` 뒤 `Started`까지 10 s마다 무엇을 기다리는지 적는다: GameState나 그 시작, PlayerController, PlayerState, 셀의 이름 셋과 레벨 인스턴스의 수, 서버의 `PlayerStart`, 에셋을 기다리는 객체의 수와 타입 이름 셋. `net.player`와 시한을 넘긴 Error가 같은 것을 보인다. 시한이 0이어도 로그에 까닭이 남는다. 시작하면 `WorldReady`부터 걸린 시간을 `PlayerStart`의 앞과 뒤로 나눠 한 줄 적는다.
 
 **없으면 접속이 성립하지 않는 객체.** GameState, PlayerController, 이 연결의 PlayerState를 이쪽에서 만들지 못하면(타입을 만들 수 없음, `OnAwake` 실패) 그 자리에서 Error를 남기고 `InternalError`로 닫는다. 이 연결의 것인지는 레코드의 소유 표지(`owned`)로 가른다. PlayerState가 PlayerController보다 먼저 와서 실패할 수 있기 때문이다. 남의 PlayerState와 Pawn은 6c장의 규칙대로 그 객체만 빠진다. Pawn은 자기 것이어도 닫지 않는다. 관전자로 시작하는 게임이 있다.
 
@@ -145,11 +147,11 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 클라이언트 World의 PlayerController는 `Player`와 잇기 전에도 로컬이다(44.6절). 스트리밍 소스를 내야 공간 셀을 읽고, 셀을 읽어야 `ready`인 `LevelReport`를 보낸다.
 
 - **`ready`는 Pawn을 기다리지 않는다.** Pawn을 만들지 못할 수도 있고(그래도 접속은 유지한다), 공간 셀에 놓인 Pawn을 조종하며 시작하면 셀과 Pawn이 서로를 기다린다.
-- 대신 PlayerController가 `streamingOrigin`(World 자리)을 싣는다. 서버가 시작 자리를 정할 때와 Pawn을 줄 때 쓴다. 스트리밍 소스는 view target의 눈 → Pawn의 눈 → `streamingOrigin`의 순서로 고른다. 지금은 Pawn이 없으면 소스를 아예 내지 않아(`PlayerController::AppendStreamingSources`), 관전자로 시작하면 둘레의 셀 없이 시작한다.
+- 대신 PlayerController가 `streamingOrigin`(World 자리)을 싣는다. 서버가 `RestartPlayer`에서 시작 자리를 고른 때(Pawn을 만들지 못해도 남는다), 조종을 잡을 때, 놓을 때 그 자리로 정한다. 놓을 때도 정하므로 다음 Pawn을 받을 때까지 죽은 자리 둘레의 셀이 남는다. Pawn 없이 시작하는 게임은 `PlayerController::SetStreamingOrigin`으로 정한다. 스트리밍 소스는 view target의 눈 → Pawn의 눈 → `streamingOrigin`의 순서로 고른다. 지금은 Pawn이 없으면 소스를 아예 내지 않아(`PlayerController::AppendStreamingSources`), 관전자로 시작하면 둘레의 셀 없이 시작한다.
 - 게임이 시작 자리를 정하지 않으면(관전자, 자리 없음) 원점이 아니라 "정하지 않음"이다. 이때는 소스 없이 공간 밖 셀만으로 `ready`가 선다.
-- `ready`의 조건: 고른 PlayerController가 있고, 그 소스가 고른 셀과 그 안의 레벨 인스턴스를 모두 끝냈다. **읽지 못한 것과 보고할 수 없는 레벨(key가 없음, 온전하지 않은 명단)은 끝난 것으로 친다.** 하나 때문에 접속이 멈추지 않게 한다. 읽지 못한 것은 이미 Error로 남는다.
-- **물을 함수가 지금 없어 더한다.** NetGame은 WorldStreaming과 LevelAssets에 기대지 않으므로 World가 묻는다: `IWorldLoadSource::IsLoadSettled()`를 두 하위 시스템이 World에 등록하고, `World::IsLoadSettled()`는 모두 참이고 편입 중인 레벨이 없을 때 참이다. 등록한 것이 없으면 참이다.
-  - `WorldStreamingSubsystem`: 등록된 제공자의 소스를 **그 자리에서** 모아 셀을 새로 고르고, 바라는 상태에 닿지도 실패하지도 않은 셀이 없으면 참이다. 지난 판정의 선택을 보면 PlayerController가 온 frame에 공간 셀이 아직 골라지지 않아 너무 일찍 참이 된다. `IsAllStreamingCompleted`는 실패한 셀 하나로 영영 거짓이라 쓰지 않는다. 시작하는 중이면 거짓, 스트리밍하지 않는 맵과 시작에 실패한 맵(Error가 남는다)은 참이다.
+- `ready`의 조건: World가 `Playing`이고, 고른 PlayerController가 있고, 그 소스가 고른 셀과 그 안의 레벨 인스턴스를 모두 끝냈다. **읽지 못한 것과 보고할 수 없는 레벨(key가 없음, 온전하지 않은 명단)은 끝난 것으로 친다.** 하나 때문에 접속이 멈추지 않게 한다. 읽지 못한 것은 이미 Error로 남는다.
+- **물을 함수가 지금 없어 더한다.** NetGame은 WorldStreaming과 LevelAssets에 기대지 않으므로 World가 묻는다: 두 하위 시스템이 답할 함수(`LoadQuery`)를 `World::AddLoadQuery`로 등록하고, `World::IsLoadSettled()`는 모두 참일 때 참이다. 등록한 것이 없으면 참이다. 다른 World 통지처럼 함수 포인터와 owner의 짝이다. 편입은 한 호출 안에서 끝나므로 편입 중인 레벨은 따로 보지 않는다. `World::DescribeUnsettledLoads`가 무엇을 기다리는지 글로 준다(6.66절의 진단).
+  - `WorldStreamingSubsystem`: 등록된 제공자의 소스를 **그 자리에서** 모아 셀을 새로 고르고, 바라는 상태에 닿지도 실패하지도 않은 셀이 없으면 참이다. 지난 판정의 선택을 보면 PlayerController가 온 frame에 공간 셀이 아직 골라지지 않아 너무 일찍 참이 된다. `IsAllStreamingCompleted`는 실패한 셀 하나로 영영 거짓이라 쓰지 않는다. 시작하는 중이면 거짓, 스트리밍하지 않는 맵과 시작에 실패한 맵(Error가 남는다)은 참이다. 셀을 고르다 실패하면(메모리 부족) 거짓이고 Warning을 한 번 남긴다.
   - `LevelInstanceSubsystem`: 처리할 줄과 읽는 중인 항목이 없으면 참이다. 셀이 끝나도 그 안의 레벨 인스턴스는 따로 읽는다. 기다리지 않으면 안쪽 레벨의 바닥 없이 시작한다. 안쪽의 안쪽도 같은 줄에 들어온다.
 - 한 번 참이 되면 거짓으로 돌아가지 않는다. 서버는 처음 것만 본다.
 
@@ -256,11 +258,11 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 
 | 문서 | 바뀌는 것 | 고치는 단계 |
 | --- | --- | --- |
-| [5.1절](05-Session.ko.md) | `PlayerStart`는 번호 대신 1 bit, `JoinRejected`의 bit, 종류 8 `SchemaList`·9 `SchemaDiff` | f2·f4 |
+| [5.1절](05-Session.ko.md) | `PlayerStart`는 번호 대신 PlayerState 유무, `JoinRejected`의 bit, 종류 8 `SchemaList`·9 `SchemaDiff` | f2·f4 |
 | 5.2절 | 콘텐츠 해시는 레벨과 prefab의 저장 내용. 목록을 견주는 순서와 한도 | f4 |
 | 5.6절 | 이 장의 6.66–6.68절을 가리킨다. 로딩 화면은 `Started`에서 내린다 | f2·f3 |
 | 5.8절 | 사유 23 `StartTimeout`: 월드에 들어온 뒤 시한 안에 시작하지 못함 | f2 |
-| 월드 스트리밍·레벨 인스턴스 | `IWorldLoadSource`와 `World::IsLoadSettled` | f2 |
+| 월드 스트리밍·레벨 인스턴스 | `World::AddLoadQuery`와 `World::IsLoadSettled`, Pawn이 없을 때의 스트리밍 소스 | f2 |
 | 에셋 시스템의 manifest | 항목의 `contentHash`, 전체 콘텐츠 해시, 형식 번호 | f4 |
 | 엔진 런타임 44.6절 | 잇기와 알리기를 나눔, 부르는 hook의 목록, 시작 자리 | f1·f2 |
 | 6c장 타입 표 | World 밖에서는 해시만 구하고 표를 쥐지 않음 | f4 |

@@ -26,8 +26,9 @@ enum class NetHostState : uint8 {
     Joining,    // 접속 요청의 답을 기다린다
     Loading,    // 받아들여졌다. 서버의 월드를 연다
     Syncing,    // 처음 상태를 받는다
-    Playing,
-    Closing, // 나가는 중이다. 서버에 알리고 있다
+    Playing,    // 서버가 시작해도 된다고 했다. PlayerController와 에셋을 기다린다
+    Started,    // 플레이어가 이어졌다. 로딩 화면을 내린다
+    Closing,    // 나가는 중이다. 서버에 알리고 있다
 };
 
 ROCKS_NETGAME_API const char* NetHostStateName(NetHostState state) noexcept;
@@ -107,6 +108,9 @@ struct NetReplicationSettings {
     uint32 assetWaitWarnMs = 5000;
 };
 
+// net.client.start_timeout_ms의 기본값이다.
+inline constexpr uint32 NetDefaultStartTimeoutMs = 30'000;
+
 // 게임이 정하는 값이다. 비워 두면 개발에 맞는 기본값으로 돈다.
 struct NetHostDesc {
     // 서버의 키다. 비었으면 듣기 시작할 때 새로 만든다. 그러면 클라이언트는 공개키를 미리 알 수
@@ -126,6 +130,10 @@ struct NetHostDesc {
     int32 port = -1;
     // 설정 문맥이 없는 엔진(시험)에서만 쓴다.
     NetReplicationSettings replication;
+    // 서버가 시작해도 된다고 한 뒤 이만큼(ms) 안에 시작하지 못하면 접속을 끝낸다. 에셋만 남았으면
+    // 그것 없이 시작한다. 0이면 끝내지 않는다. 설정 문맥이 없는 엔진에서만 쓰고, 있으면
+    // net.client.start_timeout_ms다.
+    uint32 startTimeoutMs = NetDefaultStartTimeoutMs;
     // net.dump_state가 파일을 쓰는 폴더다. TryConfigure가 복사한다.
     StringView stateDirectory = "Saved/NetStates";
     // NetHost보다 오래 산다.

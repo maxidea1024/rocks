@@ -881,10 +881,18 @@ TEST(PlayerSession_RegenerationKeepsPlayersConnected) {
     REQUIRE(fixture.Login(player));
     const ObjectHandle state = fixture.StateOf(player);
     const int32 id = fixture.IdOf(state);
+    REQUIRE(world.With<PlayerController>(
+        fixture.ControllerOf(player), [](PlayerController& value) noexcept {
+            CHECK(value.SetStreamingOrigin(Vec3d(10.0, 20.0, 30.0)));
+        }));
     eventCount = 0;
 
     const ObjectHandle controller = Regenerate(fixture, fixture.ControllerOf(player));
     REQUIRE(!controller.IsNull());
+    // 새것도 같은 둘레의 셀을 읽는다.
+    REQUIRE(world.With<PlayerController>(controller, [](PlayerController& value) noexcept {
+        CHECK((value.HasStreamingOrigin() && value.StreamingOrigin() == Vec3d(10.0, 20.0, 30.0)));
+    }));
     CHECK(eventCount == 0);
     CHECK(fixture.ControllerOf(player) == controller && fixture.StateOf(player) == state);
     auto linked = world.With<PlayerController>(controller, [&](PlayerController& value) noexcept {

@@ -3,6 +3,8 @@
 #include "NetWorldReceiverTestSupport.h"
 
 #include <Base/TypeTraits.h>
+#include <Gameplay/Components/ControllerComponent.generated.h>
+#include <Gameplay/Components/ControllerComponent.h>
 #include <Gameplay/Components/GameStateComponent.generated.h>
 #include <Gameplay/Components/GameStateComponent.h>
 #include <Gameplay/Controller.generated.h>
@@ -101,6 +103,20 @@ protected:
     }
 };
 
+// 붙은 PlayerController가 사람과 이어졌다는 알림을 적는다.
+class JoinNoter final : public ControllerComponent {
+    ROCKS_NATIVE_TYPE(JoinNoter, ControllerComponent, 0x5be14c97a3d0862full, 0x861d2fb7e94ac053ull)
+
+public:
+    explicit JoinNoter(Allocator& allocator) noexcept : ControllerComponent(allocator) {
+    }
+
+protected:
+    void OnReceivedPlayer() noexcept override {
+        PlayLog::Note(GetWorld(), "controller.received", ControllerHandle());
+    }
+};
+
 class PlayedController final : public PlayerController {
     ROCKS_NATIVE_TYPE(PlayedController, PlayerController, 0x72c8f1036bd54e9aull,
                       0x9b05d7e24a81c36full)
@@ -112,6 +128,17 @@ public:
 
     // 거짓인 동안 만든 것은 PlayerState가 없다.
     static bool makesState;
+    // 참인 동안 만든 것에는 JoinNoter가 붙는다.
+    static bool notesJoins;
+
+    Result<void> OnAwake() noexcept override {
+        if (!notesJoins) {
+            return Result<void>::Success();
+        }
+
+        auto added = GetWorld().AddComponent<JoinNoter>(Handle());
+        return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    }
 
 protected:
     void OnNewPawn(ObjectHandle pawn) noexcept override {

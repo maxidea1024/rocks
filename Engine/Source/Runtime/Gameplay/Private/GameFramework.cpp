@@ -342,6 +342,10 @@ void GameDirector::RestartPlayer(ObjectHandle controller) noexcept {
     }
 
     const ObjectHandle start = FindPlayerStart(controller, StringView());
+    // Pawn을 만들지 못해도 클라이언트는 시작 자리 둘레를 읽는다.
+    (void)world.With<PlayerController>(controller, [start](PlayerController& value) noexcept {
+        value.NoteStreamingOrigin(start);
+    });
     const bool reuse = !existing.Value().IsNull();
     auto pawn = reuse ? Result<ObjectHandle>::Success(existing.Value())
                       : SpawnDefaultPawnFor(controller, start);

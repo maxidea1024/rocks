@@ -314,7 +314,7 @@ TEST(NetPlayerSession_ServerRegenerationsAreFollowed) {
             CHECK(now == (target == 0 ? fresh : controller));
             CHECK(GameplayOf(view).ReceivedPlayerController() == lobby.Remote(view, now));
             if (begun && target == 0) {
-                // f2에서는 NetHost가 새것을 잇는다.
+                // NetHost가 하는 일이다.
                 BeginHere(view);
             }
 
@@ -350,15 +350,6 @@ TEST(NetPlayerSession_ServerRegenerationsAreFollowed) {
 TEST(NetPlayerSession_TheMatchStartsOncePerGameState) {
     Joined game;
     World& there = *game.world.server.world;
-    const auto spawn = [&](bool begun) noexcept {
-        auto made = there.SpawnActorDeferred(ObjectTypeIdOf<GameState>(), {});
-        CHECK(made);
-        CHECK(there.With<GameState>(made.Value(), [begun](GameState& value) noexcept {
-            ReceivedPlayTestAccess::SetHasBegunPlay(value, begun);
-        }));
-        CHECK(there.FinishSpawning(made.Value()));
-        return made.Value();
-    };
     const auto started = [](World& here, ObjectHandle state) noexcept {
         return Read<GameState>(here, state,
                                [](GameState& value) noexcept { return value.HasMatchStarted(); });
@@ -368,8 +359,8 @@ TEST(NetPlayerSession_TheMatchStartsOncePerGameState) {
                                   [](StartCounter& value) noexcept { return value.started; });
     };
 
-    const ObjectHandle first = spawn(true);
-    game.Join();
+    const ObjectHandle first = game.SpawnGameState();
+    game.Join(false);
     REQUIRE((game.Settle() && game.RunUntil([&]() noexcept {
         World* world = game.table.Current();
         return world != nullptr && world->State() == WorldState::Playing;
@@ -380,7 +371,7 @@ TEST(NetPlayerSession_TheMatchStartsOncePerGameState) {
     REQUIRE(game.Settle());
 
     // World가 시작한 뒤에 온 것은 바로 시작한 것이고, 뒤에 붙은 컴포넌트도 한 번 받는다.
-    const ObjectHandle second = spawn(true);
+    const ObjectHandle second = game.SpawnGameState();
     REQUIRE(game.Settle());
     CHECK(started(here, game.Remote(second)));
     const auto attach = [&](ObjectHandle state) noexcept {
@@ -394,7 +385,7 @@ TEST(NetPlayerSession_TheMatchStartsOncePerGameState) {
     REQUIRE(game.Settle());
 
     // 아직 시작하지 않은 것이 나중에 시작한다.
-    const ObjectHandle third = spawn(false);
+    const ObjectHandle third = game.SpawnGameState(false);
     REQUIRE(game.Settle());
     CHECK(!started(here, game.Remote(third)));
     const ObjectHandle counter = attach(third);
@@ -452,7 +443,8 @@ TEST(NetPlayerSession_TheClientDescribesItsPlayer) {
         return game.table.Host().State() == NetHostState::Playing && game.world.link != 0;
     }));
     REQUIRE(game.Settle());
-    CHECK(Has(describe(), "this player\n  controller none\ngame state none\n"));
+    CHECK(Has(describe(), "this player\n  not started yet; waits for the game state; the player "
+                          "controller\n  controller none\ngame state none\n"));
     CHECK(Has(describe(3), "only the server knows about connections"));
 
     World& there = *game.world.server.world;
@@ -480,6 +472,7 @@ TEST(NetPlayerSession_TheClientDescribesItsPlayer) {
     CHECK((Has(describe(), ", number 4\n") && Has(describe(), ", possessed 1 times\n")));
     CHECK(Has(describe(), "  the player has not started here; the game knows no pawn\n"));
     CHECK(!Has(describe(), "linked to"));
+    CHECK(Has(describe(), "  not started yet; waits for the game state\n"));
 
     REQUIRE(game.table.Current()->DestroyActor(body));
     game.Step();

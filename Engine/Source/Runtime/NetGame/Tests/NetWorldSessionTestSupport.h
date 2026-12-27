@@ -3,6 +3,7 @@
 #include "NetGameTestSupport.h"
 #include "NetWorldReceiverTestSupport.h"
 
+#include <Gameplay/Private/ReceivedPlayTestAccess.h>
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetServerLevels.h>
@@ -183,11 +184,32 @@ struct Joined {
         return done();
     }
 
-    void Join() noexcept {
+    // 서버 World에는 Director가 없다. 그것이 하는 대로 GameState를 만들고 경기를 시작한 것으로
+    // 한다. 접속한 World는 이것을 받아야 시작한다. begun이 거짓이면 아직 시작하지 않은 것이다.
+    ObjectHandle SpawnGameState(bool begun = true) noexcept {
+        World& there = *world.server.world;
+        auto made = there.SpawnActorDeferred(ObjectTypeIdOf<GameState>(), {});
+        CHECK(made);
+        const ObjectHandle state = made ? made.Value() : ObjectHandle{};
+        CHECK(there.With<GameState>(state, [begun](GameState& value) noexcept {
+            rocks::detail::ReceivedPlayTestAccess::SetHasBegunPlay(value, begun);
+        }));
+        CHECK(there.FinishSpawning(state));
+        return state;
+    }
+
+    // 접속해서 이쪽 World가 시작할 때까지 돈다. 그러려고 서버에 GameState가 하나 생긴다. plays가
+    // 거짓이면 만들지 않고, World가 시작하기를 기다리지도 않는다.
+    void Join(bool plays = true) noexcept {
+        if (plays) {
+            (void)SpawnGameState();
+        }
+
         REQUIRE(table.Start());
         REQUIRE(table.Host().TryConnect(table.connect));
         REQUIRE(RunUntil([&]() noexcept {
-            return table.Host().State() == NetHostState::Playing && world.link != 0;
+            return table.Host().State() == NetHostState::Playing && world.link != 0 &&
+                   (!plays || table.Current()->State() == WorldState::Playing);
         }));
     }
 

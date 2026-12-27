@@ -158,6 +158,8 @@ private:
     ObjectHandle gameState_;
     ObjectHandle receivedController_;
     uint32 receivedSerial_ = 0;
+    // 받은 플레이어의 참가를 알렸다. 이 World에서 다시 이을 때는 알리지 않는다.
+    bool receivedPlayerJoined_ = false;
     // Initialize부터 Deinitialize까지 이 Subsystem이 붙은 World다.
     World* world_ = nullptr;
     // 클라이언트의 게임 World라 서버의 시작을 기다린다.

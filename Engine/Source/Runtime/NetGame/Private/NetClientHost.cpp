@@ -306,6 +306,7 @@ void NetClientHost::UpdateSession(GameInstance& game) noexcept {
             CloseSession(NetCloseReason::InternalError, "The world could not start");
         }
 
+        UpdateStart(game);
         return;
     }
 
@@ -318,6 +319,75 @@ void NetClientHost::UpdateSession(GameInstance& game) noexcept {
     if (world_ == nullptr) {
         Send();
     }
+}
+
+void NetClientHost::UpdateStart(GameInstance& game) noexcept {
+    if (closing_ || !session_ || receiver_ == nullptr) {
+        return;
+    }
+
+    const uint32 timeoutMs = shared_.StartTimeoutMs();
+    // hook이 접속을 끝내거나 World를 없앨 수 있다. 그 뒤로는 멤버를 다시 본다.
+    switch (start_.Update(game, *world_, *receiver_, session_->Endpoint().NowNs(), timeoutMs)) {
+    case NetStartResult::Waiting:
+    case NetStartResult::Started:
+    case NetStartResult::Running:
+        break;
+    case NetStartResult::NoLocalPlayer:
+        if (!closing_) {
+            Log::Error(LogNetGame, "This game has no local player to link to the player of the "
+                                   "server");
+            CloseSession(NetCloseReason::InternalError, "This game has no local player");
+        }
+
+        break;
+    case NetStartResult::TimedOut: {
+        if (closing_ || world_ == nullptr || receiver_ == nullptr) {
+            break;
+        }
+
+        StringBuilder<256> text(NetAllocator());
+        (void)start_.DescribeWait(*world_, *receiver_, text);
+        Log::Error(LogNetGame, "The player did not start in {Ms} ms; still waiting for {What}",
+                   timeoutMs, text.View());
+        CloseSession(NetCloseReason::StartTimeout, "The game could not start in time");
+        break;
+    }
+    }
+}
+
+Result<void> NetClientHost::DescribeStart(StringBuilderBase& out) const noexcept {
+    if (world_ == nullptr || receiver_ == nullptr || start_.HasStarted()) {
+        return Result<void>::Success();
+    }
+
+    out.Append("  not started yet; waits for ");
+    (void)start_.DescribeWait(*world_, *receiver_, out);
+    out.Append("\n");
+    return out.Status();
+}
+
+bool NetClientHost::CloseWithoutEssential() noexcept {
+    const char* missing = nullptr;
+    switch (receiver_->FailedEssential()) {
+    case NetWorldReceiver::Essential::None:
+        return false;
+    case NetWorldReceiver::Essential::GameState:
+        missing = "game state";
+        break;
+    case NetWorldReceiver::Essential::PlayerController:
+        missing = "player controller";
+        break;
+    case NetWorldReceiver::Essential::PlayerState:
+        missing = "player state";
+        break;
+    }
+
+    Log::Error(LogNetGame, "The {What} of the server could not be created; leaving the server",
+               StringView(missing));
+    CloseSession(NetCloseReason::InternalError,
+                 "This game could not create what the server needs to let it play");
+    return true;
 }
 
 void NetClientHost::Receive() noexcept {
@@ -363,11 +433,9 @@ void NetClientHost::OnJoinAccepted(const NetJoinAccepted&) noexcept {
     accepted_ = true;
 }
 
-void NetClientHost::OnPlayerStart() noexcept {
-    auto* gameplay = world_ != nullptr ? world_->GetSubsystem<GameplayWorldSubsystem>() : nullptr;
-    if (gameplay != nullptr) {
-        gameplay->RequestReplicatedBeginPlay();
-    }
+void NetClientHost::OnPlayerStart(const NetPlayerStart& start) noexcept {
+    // World는 받은 GameState가 시작한다. 여기서는 플레이어를 시작해도 된다는 것만 적는다.
+    start_.Allow(start, session_->Endpoint().NowNs());
 }
 
 NetFrameOutcome NetClientHost::OnFrame(NetConnection&, NetFrameKind kind,
@@ -433,7 +501,7 @@ void NetClientHost::SettleReceiver() noexcept {
         WriteRosters();
         CloseSession(NetCloseReason::ContentMismatch,
                      "The content of this game differs from the server");
-    } else {
+    } else if (!CloseWithoutEssential()) {
         RequestMismatched();
         ReportLevels();
     }
@@ -446,7 +514,7 @@ void NetClientHost::ReportLevels() noexcept {
     if (connection != nullptr &&
         (state == NetSessionClientState::Syncing || state == NetSessionClientState::Playing)) {
         NetConnectionSender sender(*connection);
-        receiver_->SendLevelReports(sender);
+        receiver_->SendLevelReports(sender, receiver_->IsReadyToStart());
     }
 }
 
@@ -569,7 +637,12 @@ Result<void> NetClientHost::TryOpenSessionWorld(GameInstance& game, const char*&
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    return closing_ ? Result<void>::Success() : session_->TryReportWorldReady();
+    if (closing_) {
+        return Result<void>::Success();
+    }
+
+    start_.Begin(session_->Endpoint().NowNs());
+    return session_->TryReportWorldReady();
 }
 
 void NetClientHost::ReturnToStandalone(GameInstance& game) noexcept {
@@ -710,7 +783,7 @@ NetHostState NetClientHost::State() const noexcept {
     case NetSessionClientState::Syncing:
         return NetHostState::Syncing;
     case NetSessionClientState::Playing:
-        return NetHostState::Playing;
+        return start_.HasStarted() ? NetHostState::Started : NetHostState::Playing;
     case NetSessionClientState::Closed:
         break;
     }

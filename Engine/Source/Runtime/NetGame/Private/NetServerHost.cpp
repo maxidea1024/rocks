@@ -515,8 +515,11 @@ void NetServerHost::DescribeServer(NetServerStatus& status) noexcept {
 void NetServerHost::OnPlayerReady(NetSessionPlayer& player) noexcept {
     auto started = LoginPlayer(player);
     if (started) {
-        // 보낼 처음 상태가 생기는 NW6까지는 바로 시작한다.
-        started = session_.TryStartPlayer(player);
+        // 처음 상태를 다 보내기를 기다리는 것은 NW6f3이 한다.
+        const auto state = world_->With<PlayerController>(
+            ControllerOf(player.Id()),
+            [](PlayerController& value) noexcept { return value.PlayerStateHandle(); });
+        started = session_.TryStartPlayer(player, state && !state.Value().IsNull());
     }
 
     if (started || player.Connection().State() != NetConnectionState::Open) {

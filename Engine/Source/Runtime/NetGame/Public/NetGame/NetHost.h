@@ -16,6 +16,10 @@ struct TickContext;
 
 namespace rocks::net {
 
+namespace detail {
+struct NetHostTestAccess;
+} // namespace detail
+
 class NetClientHost;
 class NetClientJob;
 class NetClientReplication;
@@ -174,6 +178,8 @@ public:
 
 private:
     friend class NetInstanceSubsystem;
+    // 시험이 받은 World의 에셋을 대신 답한다(Private/NetHostTestAccess.h — Tests/ 전용).
+    friend struct detail::NetHostTestAccess;
 
     Result<void> Initialize(GameInstance& game) noexcept;
     void Deinitialize(GameInstance& game) noexcept;

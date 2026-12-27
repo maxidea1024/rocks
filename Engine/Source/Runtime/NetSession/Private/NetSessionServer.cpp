@@ -536,8 +536,7 @@ void NetSessionServer::RejectPlayer(NetSessionPlayer& player, NetCloseReason rea
 bool NetSessionServer::HandleWorldReady(NetSessionPlayer& player,
                                         Span<const uint8> message) noexcept {
     uint32 worldNumber = 0;
-    if (player.state_ != NetPlayerState::Loading ||
-        !ReadWorldMessage(NetSessionMessageKind::WorldReady, message, worldNumber) ||
+    if (player.state_ != NetPlayerState::Loading || !ReadWorldReady(message, worldNumber) ||
         worldNumber != worldNumber_) {
         return false;
     }
@@ -548,14 +547,15 @@ bool NetSessionServer::HandleWorldReady(NetSessionPlayer& player,
     return true;
 }
 
-Result<void> NetSessionServer::TryStartPlayer(NetSessionPlayer& player) noexcept {
+Result<void> NetSessionServer::TryStartPlayer(NetSessionPlayer& player,
+                                              bool hasPlayerState) noexcept {
     if (player.connection_ == nullptr || player.state_ != NetPlayerState::Ready) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     uint8 buffer[NetMaxSessionMessageBytes];
-    auto written =
-        TryWriteWorldMessage(NetSessionMessageKind::PlayerStart, worldNumber_, Span<uint8>(buffer));
+    auto written = TryWritePlayerStart(
+        {.worldNumber = worldNumber_, .hasPlayerState = hasPlayerState}, Span<uint8>(buffer));
     if (!written) {
         return Result<void>::Failure(written.Error());
     }
