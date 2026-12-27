@@ -416,6 +416,8 @@ const char* PathTracingSceneName(PathTracingSceneContent content) noexcept {
         return "fog around a floor with marched transmittance";
     case PathTracingSceneContent::Atmosphere:
         return "the sky atmosphere with two suns";
+    case PathTracingSceneContent::Clouds:
+        return "a cloud layer with two suns";
     case PathTracingSceneContent::Smoke:
         return "smoke above a floor";
     case PathTracingSceneContent::Count:
@@ -462,6 +464,7 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
     case PathTracingSceneContent::Fog:
     case PathTracingSceneContent::MarchedFog:
     case PathTracingSceneContent::Atmosphere:
+    case PathTracingSceneContent::Clouds:
     case PathTracingSceneContent::Smoke:
     case PathTracingSceneContent::Count:
         break;
@@ -506,6 +509,7 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
     case PathTracingSceneContent::AdaptiveStopped:
         return PathTracingSceneMaxLights;
     case PathTracingSceneContent::Atmosphere:
+    case PathTracingSceneContent::Clouds:
         return 2;
     case PathTracingSceneContent::Room:
     case PathTracingSceneContent::DirectOnly:
@@ -719,6 +723,7 @@ void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSce
     case PathTracingSceneContent::Fog:
     case PathTracingSceneContent::MarchedFog:
     case PathTracingSceneContent::Atmosphere:
+    case PathTracingSceneContent::Clouds:
         CheckPathVolume(content, run, check);
         break;
     case PathTracingSceneContent::Smoke:

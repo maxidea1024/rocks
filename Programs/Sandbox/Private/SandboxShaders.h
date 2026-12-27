@@ -295,6 +295,15 @@ inline constexpr ShaderTypeDesc PathTracingVoxelGridProbe = [] {
     desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
     return desc;
 }();
+
+// 경로 추적이 구름을 걷는 계산을 잘게 나눈 적분과 견준다(RayScene 13.9절).
+inline constexpr ShaderTypeDesc PathTracingCloudProbe = [] {
+    ShaderTypeDesc desc = EngineShaderComputeProbeType(
+        "EngineShaderPathTracingCloudProbe", "PathTracingCloudProbe",
+        "/Plugin/EngineShaderTests/PathTracing/PathTracingCloudProbes.rsf");
+    desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
+    return desc;
+}();
 inline constexpr ShaderTypeDesc LayeredRoughRefractionProbe = EngineShaderComputeProbeType(
     "EngineShaderLayeredRoughRefractionProbe", "LayeredRoughRefractionProbe",
     "/Plugin/EngineShaderTests/Layered/LayeredRoughRefractionProbes.rsf");

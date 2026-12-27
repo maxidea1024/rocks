@@ -67,6 +67,13 @@ struct PathTracingSettings {
     uint32 maxVolumeSteps = static_cast<uint32>(PathTracingSystemSettings{}.maxVolumeSteps);
     float fogDensityClamp = PathTracingSystemSettings{}.fogDensityClamp;
     float heterogeneousVoxelSize = PathTracingSystemSettings{}.heterogeneousVoxelSize;
+    bool referenceClouds = PathTracingSystemSettings{}.referenceClouds;
+    uint32 cloudMapResolution = static_cast<uint32>(PathTracingSystemSettings{}.cloudMapResolution);
+    uint32 cloudMapSamples = static_cast<uint32>(PathTracingSystemSettings{}.cloudMapSamples);
+    // 구름 머티리얼의 다중 산란 옥타브를 쓴다(cloudMultipleScattering이 1이다).
+    bool cloudOctaves = PathTracingSystemSettings{}.cloudMultipleScattering == 1;
+    // cloudMultipleScattering이 2면 1이다.
+    float cloudRoughnessCutoff = PathTracingSystemSettings{}.cloudRoughnessCutoff;
     // 적응 표본의 오차 문턱이다. 0이면 모든 픽셀을 고르게 쏜다(adaptiveSampling이 거짓이다).
     float adaptiveErrorThreshold = 0.0f;
 

@@ -6,6 +6,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <GraphicsTypes/PixelFormat.h>
+#include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderBase/SharedConstantBindings.h>
 #include <RenderBase/SharedConstantSlotTable.h>
@@ -16,6 +17,7 @@
 #include <Renderer/PathTracingVolumes.h>
 #include <Renderer/RadiaProbeGpu.h>
 #include <Renderer/RaySceneGpu.h>
+#include <RendererShaders/PathTracingShaderParameters.h>
 
 // 경로 추적의 pass들이다(Docs/Design/RayScene 10장). 표본 하나를 구해 이력에 섞고, 쌓은 그림을 장면
 // 색과 깊이에 합친다. 하드웨어 광선 추적이 필요하다.
@@ -74,6 +76,36 @@ struct PathTracingVoxelGrid {
     GraphBufferView emission;
 };
 
+// 구름 머티리얼의 CS다(13.9절). 차례로 구름 맵 재기, 히트까지 볼륨 걷기, 빛에 구름의 그림자
+// 곱하기.
+enum class PathTracingCloudPass : uint8 {
+    Map,
+    Walk,
+    Shadow
+};
+inline constexpr uint32 PathTracingCloudPassCount = 3;
+
+struct PathTracingCloudRequest {
+    PathTracingCloudPass pass = PathTracingCloudPass::Map;
+    PathTracingCloudConstants constants{};
+    // 볼륨의 자료와 격자, 통계, 광선의 쓰는 버퍼다. 그래프를 실행할 때까지 살아 있다.
+    const PathTracingParameters* parameters = nullptr;
+    // Map은 쓰는 view, 나머지는 읽는 view다(raw).
+    GraphBufferView cloudMap;
+    ComputeGroupCount groups;
+};
+
+// 구름 머티리얼의 CS를 부르는 것이다. 표본 하나의 pass를 넣는 동안만 부른다.
+class PathTracingCloudSource {
+public:
+    // 오류: 할당·파이프라인·그래프 실패.
+    virtual Result<void> AddPass(const SceneGpuFrame& frame,
+                                 const PathTracingCloudRequest& request) noexcept = 0;
+
+protected:
+    ~PathTracingCloudSource() = default;
+};
+
 // view 하나의 표본 하나다(그래프 자원 — 같은 그래프의 것).
 struct PathTracingInputs {
     // View, SkyLight, CloudShadowSampling을 묶은 것이다.
@@ -93,6 +125,8 @@ struct PathTracingInputs {
     // 읽는다.
     PathTracingVolumes volumes;
     PathTracingVoxelGrid grid;
+    // volumes.clouds가 참이면 있어야 한다.
+    PathTracingCloudSource* clouds = nullptr;
     // 매질에서 산란한 빛에 곱하는 하늘빛의 배율이다(RenderSkyLightDesc의 같은 이름).
     float skyVolumetricScattering = 1.0f;
     // 이번에 구하는 표본의 번호다. 0이 아니면 이력이 있어야 한다.
@@ -110,6 +144,8 @@ struct PathTracingInputs {
     // 첫 표본이 만든 하늘의 테이블과 그 단계 수다. 그때 없었으면 null이고 0이다.
     GraphBuffer historySkyTable;
     uint32 historySkyLevels = 0;
+    // 첫 표본이 만든 구름 맵이다. 구름을 걷는 view의 이어지는 표본이면 있어야 한다.
+    GraphBuffer historyCloudMap;
 };
 
 // 이번 표본까지의 그림이다. 배치는 PathTracingHistory와 같다.
@@ -126,6 +162,8 @@ struct PathTracingTargets {
     // 하늘의 테이블과 그 단계 수다. 하늘을 광원처럼 고르지 않으면 null이고 0이다.
     GraphBuffer skyTable;
     uint32 skyLevels = 0;
+    // 구름 맵이다. 구름을 걷지 않으면 null이다.
+    GraphBuffer cloudMap;
 };
 
 struct PathTracingCompositeInputs {
@@ -182,6 +220,9 @@ ROCKS_RENDERER_API uint32 PathTracingBandRows(IntVec2 renderSize, uint64 bufferB
 // 아니다.
 ROCKS_RENDERER_API uint32 PathTracingClosureSeed(uint32 sample, uint32 trace,
                                                  uint32 firstRow) noexcept;
+
+// 구름 맵의 크기(byte)다(13.9절).
+ROCKS_RENDERER_API uint64 PathTracingCloudMapBytes(uint32 cells) noexcept;
 
 // 표본 하나를 구해 이력에 섞는 pass들을 넣는다. 오류: 입력이 비었거나 열지 않은 셰이더, 한 줄도
 // 담지 못하는 크기면 InvalidArgument, 그 밖에는 할당·파이프라인·그래프 오류다.

@@ -326,6 +326,11 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                           {"render.path_tracing.max_volume_steps", "32"},
                                           {"render.path_tracing.fog_density_clamp", "2"},
                                           {"render.path_tracing.heterogeneous_voxel_size", "8"},
+                                          {"render.path_tracing.reference_clouds", "false"},
+                                          {"render.path_tracing.cloud_map_resolution", "64"},
+                                          {"render.path_tracing.cloud_map_samples", "16"},
+                                          {"render.path_tracing.cloud_multiple_scattering", "0"},
+                                          {"render.path_tracing.cloud_roughness_cutoff", "0.25"},
                                           {"render.path_tracing.adaptive_sampling", "true"},
                                           {"render.path_tracing.adaptive_error_threshold", "0.5"},
                                           {"render.path_tracing.denoiser", "0"}};
@@ -356,6 +361,14 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                       {"render.path_tracing.fog_density_clamp", "257"},
                                       {"render.path_tracing.heterogeneous_voxel_size", "0"},
                                       {"render.path_tracing.heterogeneous_voxel_size", "101"},
+                                      {"render.path_tracing.cloud_map_resolution", "15"},
+                                      {"render.path_tracing.cloud_map_resolution", "2049"},
+                                      {"render.path_tracing.cloud_map_samples", "0"},
+                                      {"render.path_tracing.cloud_map_samples", "1025"},
+                                      {"render.path_tracing.cloud_multiple_scattering", "-1"},
+                                      {"render.path_tracing.cloud_multiple_scattering", "3"},
+                                      {"render.path_tracing.cloud_roughness_cutoff", "-0.1"},
+                                      {"render.path_tracing.cloud_roughness_cutoff", "1.1"},
                                       {"render.path_tracing.denoiser", "2"}};
     for (const auto& assignment : refused) {
         CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
@@ -377,11 +390,29 @@ TEST(PathTracing_SystemSettingsFromCVars) {
     CHECK(settings.referenceAtmosphere == 1 && settings.atmosphereGround);
     CHECK(!settings.analyticTransmittance && settings.maxVolumeSteps == 32);
     CHECK(settings.fogDensityClamp == 2.0f && settings.heterogeneousVoxelSize == 8.0f);
+    CHECK(!settings.referenceClouds && settings.cloudMapResolution == 64);
+    CHECK(settings.cloudMapSamples == 16 && settings.cloudMultipleScattering == 0);
+    CHECK(settings.cloudRoughnessCutoff == 0.25f);
     const render::PathTracingSettings traced =
         render::PathTracingSettingsOf(render::PostSettings{}, settings);
     CHECK(traced.referenceAtmosphere && traced.atmosphereGround && !traced.analyticTransmittance);
     CHECK(traced.maxVolumeSteps == 32 && traced.fogDensityClamp == 2.0f);
     CHECK(traced.heterogeneousVoxelSize == 8.0f);
+    CHECK(!traced.referenceClouds && traced.cloudMapResolution == 64);
+    CHECK(traced.cloudMapSamples == 16);
+}
+
+// 구름의 다중 산란 방식이 octave를 쓰는지와 거친 경로에서 끊는지를 정한다(13.9절).
+TEST(PathTracing_CloudMultipleScatteringModes) {
+    render::PathTracingSystemSettings system;
+    system.cloudRoughnessCutoff = 0.25f;
+    const auto settingsOf = [&system](int32 mode) noexcept {
+        system.cloudMultipleScattering = mode;
+        return render::PathTracingSettingsOf(render::PostSettings{}, system);
+    };
+    CHECK(!settingsOf(0).cloudOctaves && settingsOf(0).cloudRoughnessCutoff == 0.25f);
+    CHECK(settingsOf(1).cloudOctaves && settingsOf(1).cloudRoughnessCutoff == 0.25f);
+    CHECK(!settingsOf(2).cloudOctaves && settingsOf(2).cloudRoughnessCutoff == 1.0f);
 }
 
 // 반투명한 구획이 있는 장면만 지나갈 여유를 더한다(10.13.2절).
@@ -570,7 +601,7 @@ struct HistoryBench {
 
     bool Record(uint32 view, bool colorReady = true, bool backgroundReady = true,
                 render::RenderHandle medium = {}, render::RenderHandle skyTable = {},
-                render::RenderHandle stats = {}) noexcept {
+                render::RenderHandle stats = {}, render::RenderHandle cloudMap = {}) noexcept {
         render::PathTracingHistory history;
         history.view = ViewOf(view);
         history.color = Texture(colorReady);
@@ -578,6 +609,7 @@ struct HistoryBench {
         history.stats = stats;
         history.medium = medium;
         history.skyTable = skyTable;
+        history.cloudMap = cloudMap;
         history.accumulation.sampleIndex = view;
         return list.Record(history, retired).IsOk();
     }
@@ -650,6 +682,21 @@ TEST(PathTracingHistory_KeepsTheSkyTable) {
     CHECK(bench.retired[4] == table);
     REQUIRE(bench.Record(3, true, true, medium, bench.Buffer(false)) && bench.Begin());
     CHECK(bench.list.Find(ViewOf(3)) == nullptr && bench.retired.Size() == 11);
+}
+
+// 구름 맵도 표본을 더하는 동안 이어 쓴다(13.9절).
+TEST(PathTracingHistory_KeepsTheCloudMap) {
+    HistoryBench bench;
+    const render::RenderHandle map = bench.Buffer(true);
+    REQUIRE(bench.Record(3, true, true, {}, {}, {}, map));
+    REQUIRE(bench.Record(3, true, true, {}, {}, {}, map) && bench.retired.Size() == 2);
+    REQUIRE(bench.AddView(3, false) && bench.Begin());
+    REQUIRE(bench.list.Find(ViewOf(3)) != nullptr);
+    CHECK(bench.list.Find(ViewOf(3))->cloudMap == map);
+    REQUIRE(bench.Record(3) && bench.retired.Size() == 5);
+    CHECK(bench.retired[4] == map);
+    REQUIRE(bench.Record(3, true, true, {}, {}, {}, bench.Buffer(false)) && bench.Begin());
+    CHECK(bench.list.Find(ViewOf(3)) == nullptr && bench.retired.Size() == 10);
 }
 
 // 적응 표본의 통계는 그림과 함께 표본마다 바뀐다(11.4절).

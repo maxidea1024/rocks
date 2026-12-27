@@ -2362,6 +2362,8 @@ private:
               volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
               volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
+              pathTracingClouds{MaterialPassShaders(allocator), MaterialPassShaders(allocator),
+                                MaterialPassShaders(allocator)},
               heterogeneousVolume(allocator), heterogeneousVolumeCache(allocator),
               heterogeneousVolumeShadow(allocator), heterogeneousVolumeAvsmShadow(allocator),
               heterogeneousVolumeGridRasterize(allocator), heterogeneousVolumeBakeR16(allocator),
@@ -2526,6 +2528,13 @@ private:
         // 볼륨 구름 그림자 맵 추적 PS(44.5d절 VC4 — Volume 영역만)다.
         MaterialPassShaders volumetricCloudShadow;
         bool hasVolumetricCloudShadow = false;
+        // 경로가 지나는 구름의 CS 셋과 PathTracingCloud 상수의 지도다(PathTracingCloudPass 순서 —
+        // Docs/Design/RayScene 13.9절). 경로 추적이 있는 형식의 Volume 머티리얼만 갖는다. 없다고
+        // 알렸는가는 구조가 바뀔 때마다 한 번이다.
+        MaterialPassShaders pathTracingClouds[PathTracingCloudPassCount];
+        ShaderBindingMap pathTracingCloudConstants[PathTracingCloudPassCount];
+        bool hasPathTracingClouds = false;
+        bool pathTracingCloudFailureReported = false;
         // 이종 볼륨 단일 산란 CS(47.5b절 HV2 — Volume 영역, 형식이 compute·typed UAV load를
         // 컴파일했을 때만)와 HeterogeneousVolume 상수 지도, 없다고 알렸는가(구조가 바뀔 때마다 한
         // 번)다.
@@ -2652,12 +2661,13 @@ private:
     static MaterialGpu* RayMeshPassesOf(MaterialGpu* owner, RayMeshInput input) noexcept;
 
     // 광선 추적 장면이 쓰는 머티리얼 CS 하나를 연다. 묶음에 없거나 RayMaterialConstants에 없는
-    // 공유 상수를 읽으면 ready는 거짓 그대로이고, 쓸 때 알린다. 실패 원인 또는 nullptr이다.
+    // 공유 상수를 읽으면 ready는 거짓 그대로이고, 쓸 때 알린다. 부르는 쪽이 공유 상수를 하나 더
+    // 묶으면 그 이름이 ownConstant다. 실패 원인 또는 nullptr이다.
     const char* PrepareRayMaterialPass(const RenderMaterial& material, uint64 shaderType,
                                        uint64 meshInput,
                                        const graphics::PipelineBindingNames& names,
                                        uint32 textureCount, MaterialPassShaders& shaders,
-                                       bool& ready) noexcept;
+                                       bool& ready, const char* ownConstant = nullptr) noexcept;
 
     // 광선 추적 장면의 머티리얼 CS가 묶는 공유 상수(viewIndex번째 view의 View와 Scene, SkyLight)다.
     // 값은 그래프를 실행하기 전에 view 기록이 채운다.
@@ -3007,6 +3017,10 @@ private:
     // 영어 이유다.
     const char* PrepareVolumetricCloudPass(const RenderMaterial& material, uint32 textureCount,
                                            MaterialGpu& entry) noexcept;
+    // Volume 머티리얼에서 경로가 지나는 구름의 CS 셋을 연다(Docs/Design/RayScene 13.9절 —
+    // RendererGpuPathTracingClouds.cpp). 형식에 없으면 열지 않고 성공이다. 실패면 영어 이유다.
+    const char* PreparePathTracingCloudPasses(const RenderMaterial& material, uint32 textureCount,
+                                              MaterialGpu& entry) noexcept;
     // Volume 머티리얼의 이종 볼륨 CS와 상수 지도를 연다(47.5b절 HV2 —
     // RendererHeterogeneousVolume.cpp). 형식에 CS가 없으면 열지 않고 성공이다. 실패면 영어 이유다.
     const char* PrepareHeterogeneousVolumePass(const RenderMaterial& material, uint32 textureCount,
@@ -3587,12 +3601,13 @@ private:
     // 격자의 지문이다(HeterogeneousVolumeVoxelGridContents). 볼륨의 머티리얼이 준비되면 바뀐다.
     uint64 PathTracingVoxelGridContents(graphics::Device& device,
                                         const HeterogeneousVolumeVoxelGrid& grid) noexcept;
-    // 누적을 이을지 정하는 이번 프레임의 값이다.
-    Result<PathTracingFrame> PathTracingFrameOf(const SceneGpuFrame& frame,
-                                                const SceneBuffers& buffers, RenderSceneId scene,
-                                                const RenderViewResult& view,
-                                                const RayHitContext& context,
-                                                const RaySceneBinding& rays) noexcept;
+    // 경로가 걷는 구름의 머티리얼을 부른다(13.9절).
+    class PathTracingClouds;
+    // 누적을 이을지 정하는 이번 프레임의 값이다. clouds는 구름을 걸을 수 있을 때만 있다.
+    Result<PathTracingFrame>
+    PathTracingFrameOf(const SceneGpuFrame& frame, const SceneBuffers& buffers, RenderSceneId scene,
+                       const RenderViewResult& view, const RayHitContext& context,
+                       const RaySceneBinding& rays, const PathTracingClouds* clouds) noexcept;
     // 다 쌓은 그림의 잡음을 없앤 것이다. 끄거나 아직 쌓는 중이거나 실패했으면 null이다. 그림마다 한
     // 번만 구해 이력에 담는다(RayScene 11.5절).
     Result<GraphTexture> DenoisePathTracing(const SceneGpuFrame& frame, SceneBuffers& buffers,

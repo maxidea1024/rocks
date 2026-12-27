@@ -2151,6 +2151,41 @@ constexpr shader::ShaderTypeDesc VolumetricCloudTraceMinMaxComputeDesc =
 constexpr shader::ShaderTypeDesc VolumetricCloudEmptySpaceSkippingComputeDesc =
     MakeVolumetricCloudTraceCompute(VolumetricCloudEmptySpaceSkippingComputeType, false);
 
+// 경로가 지나는 구름의 CS 셋(Docs/Design/RayScene 13.9절)이다. 구름을 추적할 수 있는 머티리얼을
+// 경로 추적이 있는 형식에만 컴파일한다.
+constexpr shader::ShaderParameterLayout PathTracingCloudLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudConstants>(),
+    shader::ShaderParameterLayoutOf<PathTracingCloudConstants>()};
+
+bool PathTracingCloudShouldCompile(Span<const uint8> traits, shader::VertexInputTypeId vertexInput,
+                                   uint32 permutation,
+                                   const shader::ShaderFormatFacts& format) noexcept {
+    return format.rayHitMaterials &&
+           VolumetricCloudTraceShouldCompile(traits, vertexInput, permutation, format);
+}
+
+constexpr shader::ShaderTypeDesc MakePathTracingCloudCompute(shader::ShaderTypeName type) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        type, "/Engine/Private/PathTracing/PathTracingCloud.rsf", type.name,
+        shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureRayQuery;
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &PathTracingCloudShouldCompile;
+    desc.parameterLayouts = PathTracingCloudLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc PathTracingCloudMapComputeDesc =
+    MakePathTracingCloudCompute(PathTracingCloudMapComputeType);
+constexpr shader::ShaderTypeDesc PathTracingCloudWalkComputeDesc =
+    MakePathTracingCloudCompute(PathTracingCloudWalkComputeType);
+constexpr shader::ShaderTypeDesc PathTracingCloudShadowComputeDesc =
+    MakePathTracingCloudCompute(PathTracingCloudShadowComputeType);
+
 // 이종 볼륨 단일 산란 CS(47.5b절 HV2)다: 파라미터는 메시 pass 넷(장면 깊이는 sceneDepth, 광원은
 // forwardLight, 광원 번호 목록은
 // heterogeneousVolumeLights)·HeterogeneousVolume(PerDraw)·Fog(47.5d절 HV5 — 공유 slot Fog, 반투명
@@ -3744,6 +3779,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &VolumetricCloudTraceComputeDesc,
     &VolumetricCloudTraceMinMaxComputeDesc,
     &VolumetricCloudEmptySpaceSkippingComputeDesc,
+    &PathTracingCloudMapComputeDesc,
+    &PathTracingCloudWalkComputeDesc,
+    &PathTracingCloudShadowComputeDesc,
     &HeterogeneousVolumeSingleScatteringComputeDesc,
     &HeterogeneousVolumeLightingCacheComputeDesc,
     &HeterogeneousVolumeShadowMapComputeDesc,

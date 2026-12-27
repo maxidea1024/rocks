@@ -492,6 +492,17 @@ constexpr TableGroup PathTracingVoxelGridGroups[] = {
     {"walks match the integrals", PathTracingVoxelGridRecords, 7.0e-3f},
 };
 
+// 경로 추적이 구름을 걷는 계산과 구름이 섞인 위상 함수다. 셰이더가 잘게 나눈 적분과의 차이다
+// (PathTracingCloudProbes.rsf). 표준오차는 0.0015쯤이다.
+constexpr uint32 PathTracingCloudWalkRecords = 16;
+constexpr uint32 PathTracingCloudRecords = 19;
+constexpr float ExpectedPathTracingCloud[PathTracingCloudRecords][TableRecordWords] = {};
+
+constexpr TableGroup PathTracingCloudGroups[] = {
+    {"walks match the integrals", PathTracingCloudWalkRecords, 7.0e-3f},
+    {"phase sampling matches its density", PathTracingCloudRecords, 4.0e-3f},
+};
+
 void CheckTable(ProbeContext& context, const ProbeTable& table,
                 const Array<uint32>& words) noexcept {
     uint32 record = 0;
@@ -619,6 +630,9 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
          OperatorTolerance},
         {"PathTracing.VoxelGrid", &shaders::PathTracingVoxelGridProbe, ExpectedPathTracingVoxelGrid,
          PathTracingVoxelGridRecords, Span<const TableGroup>(PathTracingVoxelGridGroups),
+         OperatorTolerance},
+        {"PathTracing.Clouds", &shaders::PathTracingCloudProbe, ExpectedPathTracingCloud,
+         PathTracingCloudRecords, Span<const TableGroup>(PathTracingCloudGroups),
          OperatorTolerance}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);

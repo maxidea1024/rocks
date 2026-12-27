@@ -10,6 +10,7 @@
 #include <Renderer/SceneGpuFrame.h>
 
 #include "OwnedBuffer.h"
+#include "RendererGpuPathTracingClouds.h"
 #include "RendererGpuRayDecals.h"
 #include "RendererGpuRayHit.h"
 
@@ -24,6 +25,7 @@ constexpr char PathTracingImageLabel[] = "Path tracing image";
 struct KeptPathTracingBuffers {
     RenderHandle medium;
     RenderHandle skyTable;
+    RenderHandle cloudMap;
 };
 
 // 이력의 버퍼를 읽는다. 없으면 null이다.
@@ -95,6 +97,12 @@ Result<void> RecordPathTracing(const SceneGpuFrame& frame, ViewId view,
         error = table ? ErrorCode::None : table.Error();
     }
 
+    if (error == ErrorCode::None) {
+        auto map = KeepBuffer(frame.graph, kept.cloudMap, traced.cloudMap, made.cloudMap);
+        history.cloudMap = map ? map.Value() : RenderHandle{};
+        error = map ? ErrorCode::None : map.Error();
+    }
+
     auto recorded = error == ErrorCode::None ? list.Record(history, frame.retired)
                                              : Result<void>::Failure(error);
     if (!recorded) {
@@ -104,6 +112,7 @@ Result<void> RecordPathTracing(const SceneGpuFrame& frame, ViewId view,
 
         HandBackResource(made.medium, frame.retired, PathTracingImageLabel);
         HandBackResource(made.skyTable, frame.retired, PathTracingImageLabel);
+        HandBackResource(made.cloudMap, frame.retired, PathTracingImageLabel);
     }
 
     return recorded;
@@ -133,12 +142,16 @@ Result<void> ImportPathTracing(RenderGraph& graph, PathTracingHistory& history,
 
     auto medium = ImportKeptBuffer(graph, history.medium, "PathTracingPreviousMedium");
     auto skyTable = ImportKeptBuffer(graph, history.skyTable, "PathTracingPreviousSkyTable");
-    if (!medium || !skyTable) {
-        return Result<void>::Failure(!medium ? medium.Error() : skyTable.Error());
+    auto cloudMap = ImportKeptBuffer(graph, history.cloudMap, "PathTracingPreviousCloudMap");
+    if (!medium || !skyTable || !cloudMap) {
+        return Result<void>::Failure(!medium     ? medium.Error()
+                                     : !skyTable ? skyTable.Error()
+                                                 : cloudMap.Error());
     }
 
     image.medium = medium.Value();
     image.skyTable = skyTable.Value();
+    image.cloudMap = cloudMap.Value();
     image.skyLevels = history.skyLevels;
     return Result<void>::Success();
 }
@@ -190,12 +203,11 @@ Result<void> RendererGpu::AddPathTracingVoxelGrid(const SceneGpuFrame& frame,
     return Result<void>::Success();
 }
 
-Result<PathTracingFrame> RendererGpu::PathTracingFrameOf(const SceneGpuFrame& frame,
-                                                         const SceneBuffers& buffers,
-                                                         RenderSceneId scene,
-                                                         const RenderViewResult& view,
-                                                         const RayHitContext& context,
-                                                         const RaySceneBinding& rays) noexcept {
+Result<PathTracingFrame>
+RendererGpu::PathTracingFrameOf(const SceneGpuFrame& frame, const SceneBuffers& buffers,
+                                RenderSceneId scene, const RenderViewResult& view,
+                                const RayHitContext& context, const RaySceneBinding& rays,
+                                const PathTracingClouds* clouds) noexcept {
     RayHitPasses surfaces(*this, scene, context);
     auto readiness = surfaces.Contents(frame, view.view.id);
     if (!readiness) {
@@ -212,8 +224,11 @@ Result<PathTracingFrame> RendererGpu::PathTracingFrameOf(const SceneGpuFrame& fr
     state.settings = PathTracingSettingsOf(view.view.post, renderer_->PathTracing());
     state.settings.lens = PathTracingLensOf(view.view);
     const uint64 surfaceContents = HashCombine(readiness.Value(), context.decals->Contents());
-    const uint64 volumeContents = HashCombine(
-        PathTracingVoxelGridContents(frame.device, view.pathTracingGrid), buffers.skyCaptureSerial);
+    const uint64 cloudContents = clouds != nullptr ? HashCombine(clouds->Contents(), 1u) : 0u;
+    const uint64 volumeContents =
+        HashCombine(HashCombine(PathTracingVoxelGridContents(frame.device, view.pathTracingGrid),
+                                cloudContents),
+                    buffers.skyCaptureSerial);
     state.contents = HashCombine(HashCombine(rays.contents, surfaceContents), volumeContents);
     state.cut = view.historyReset;
     return Result<PathTracingFrame>::Success(state);
@@ -286,7 +301,14 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
         return planned;
     }
 
-    auto state = PathTracingFrameOf(frame, buffers, scene, view, context, *rays);
+    PathTracingClouds clouds(*this, view, context);
+    auto cloudsReady = clouds.Prepare(frame);
+    if (!cloudsReady) {
+        return Result<void>::Failure(cloudsReady.Error());
+    }
+
+    auto state = PathTracingFrameOf(frame, buffers, scene, view, context, *rays,
+                                    cloudsReady.Value() ? &clouds : nullptr);
     if (!state) {
         return Result<void>::Failure(state.Error());
     }
@@ -303,6 +325,8 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
     inputs.skyCubeSize = renderer_->SkyLight().present ? buffers.skyCubeSize : 0u;
     inputs.skyVolumetricScattering = renderer_->SkyLight().desc.volumetricScatteringIntensity;
     inputs.volumes = view.pathTracingVolumes;
+    inputs.volumes.clouds = cloudsReady.Value();
+    inputs.clouds = cloudsReady.Value() ? &clouds : nullptr;
     if (PathTracingNeedsGlassEnergy(inputs.settings, inputs.scene)) {
         if (pathTracingGlassEnergy_.IsEmpty()) {
             if (auto sized = pathTracingGlassEnergy_.TryResize(PathGlassEnergyTexels); !sized) {
@@ -320,7 +344,7 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
     KeptPathTracingBuffers kept;
     if (inputs.sample != 0) {
         // 표본이 있었다면 이력도 있다.
-        kept = KeptPathTracingBuffers{history->medium, history->skyTable};
+        kept = KeptPathTracingBuffers{history->medium, history->skyTable, history->cloudMap};
         if (auto imported = ImportPathTracing(frame.graph, *history, image); !imported) {
             return imported;
         }
@@ -338,6 +362,7 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
         inputs.historyMedium = image.medium;
         inputs.historySkyTable = image.skyTable;
         inputs.historySkyLevels = image.skyLevels;
+        inputs.historyCloudMap = image.cloudMap;
         if (auto grid = AddPathTracingVoxelGrid(frame, view, context, inputs); !grid) {
             return grid;
         }

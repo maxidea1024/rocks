@@ -5263,6 +5263,11 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             return fail(reason);
         }
 
+        // 경로가 지나는 구름의 CS도 연다(Docs/Design/RayScene 13.9절).
+        if (const char* reason = PreparePathTracingCloudPasses(*found, textureCount, *entry)) {
+            return fail(reason);
+        }
+
         // 이종 볼륨 CS도 연다(47.5b절 HV2).
         if (const char* reason = PrepareHeterogeneousVolumePass(*found, textureCount, *entry)) {
             return fail(reason);

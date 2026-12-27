@@ -15909,6 +15909,9 @@ void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device&
                     &smoke, PathSceneHasSmoke(sceneContent) ? 1 : 0);
             packet.changes.skyAtmosphereChanged = PathSceneHasAtmosphere(sceneContent);
             packet.changes.skyAtmosphere = PathSceneAtmosphere(sceneContent);
+            packet.changes.volumetricCloudChanged = PathSceneHasClouds(sceneContent);
+            packet.changes.volumetricCloud =
+                PathSceneClouds(sceneContent, MaterialIdOf(TestMaterial::VolumeConstant));
             packet.changes.skyLight = skyLight;
         }
 

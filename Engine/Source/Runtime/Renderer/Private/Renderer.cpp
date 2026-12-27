@@ -2048,8 +2048,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         // 하늘 메시 capture는 실시간 capture 표시를 본다(53.2절).
         const bool cloudShown = skyMeshes ? cloud.visibleInRealTimeSkyCaptures
                                           : cloud.renderInMainPass || reflectionCapture;
-        result.volumetricCloud = cloud.present && cloudShown && volumetricCloud_.enabled &&
-                                 result.view.lighting && !cloud.material.IsNull();
+        const bool cloudDrawn = cloud.present && cloudShown && volumetricCloud_.enabled &&
+                                result.view.lighting && !cloud.material.IsNull();
+        // 경로가 구름을 지나는 view는 구름도 그 그림자 맵도 그리지 않는다(Docs/Design/RayScene
+        // 13.9절).
+        const bool cloudWalked =
+            cloudDrawn && result.pathTracingVolumes.atmosphere && pathTracing_.referenceClouds;
+        result.volumetricCloud = cloudDrawn && !cloudWalked;
         result.volumetricCloudMaterial = cloud.material;
         // 볼륨 렌더 타깃 방식과 추적 크기다(44.5c절 VC3 — 오프셋·history는 GPU가 정한다).
         result.volumetricCloudMode =
@@ -2075,7 +2080,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             const RenderLightDesc* light = cloudLights.AtmosphereLight(index);
             result.volumetricCloudShadowWanted[index] =
                 cloud.present && volumetricCloud_.enabled && result.view.lighting &&
-                !cloud.material.IsNull() && VolumetricCloudShadowMapWanted(light, volumetricCloud_);
+                !cloud.material.IsNull() && !cloudWalked &&
+                VolumetricCloudShadowMapWanted(light, volumetricCloud_);
             result.volumetricCloudShadowLights[index] =
                 light != nullptr ? *light : RenderLightDesc{};
             result.volumetricCloudShadowDirectional[index] = -1;
@@ -2093,6 +2099,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                 result.volumetricCloudShadow || result.volumetricCloudShadowWanted[index];
         }
 
+        if (cloudWalked) {
+            SetPathTracingClouds(
+                cloudLights, result.volumetricCloudLayer, result.view.cameraLocation,
+                result.volumetricCloudShadowDirectional,
+                PathTracingSettingsOf(result.view.post, pathTracing_), result.pathTracingVolumes);
+        }
+
         // 구름 sky AO 맵(44.5e절 VC5 — 대기 광원 조건 없음, 세기 0도 만든다).
         result.volumetricCloudSkyAoLight = cloudLights.SkyLight();
         result.volumetricCloudSkyAo =
@@ -2100,7 +2113,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             !cloud.material.IsNull() &&
             VolumetricCloudSkyAoWanted(result.volumetricCloudSkyAoLight, volumetricCloud_);
 
-        if (result.volumetricCloud) {
+        if (result.volumetricCloud || cloudWalked) {
             VolumetricCloudViewInputs cloudView;
             cloudView.cameraLocationCm = result.view.cameraLocation;
             cloudView.traceSize = result.volumetricCloudTraceSize;
