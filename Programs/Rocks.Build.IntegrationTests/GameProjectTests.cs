@@ -680,8 +680,8 @@ internal static class GameProjectTests
         // 실패한 new-project는 제가 만든 것만 지운다: 있던 파일은 덮지 않고, 그사이 들어온 파일과 그 폴더는 남긴다.
         string createdRoot = Path.Combine(templateRoot, "created");
         Directory.CreateDirectory(createdRoot);
-        string existing = Path.Combine(createdRoot, "existing.txt");
-        File.WriteAllText(existing, "kept");
+        string keptFile = Path.Combine(createdRoot, "existing.txt");
+        File.WriteAllText(keptFile, "kept");
         var created = new CreatedEntries();
         created.CreateDirectory(Path.Combine(createdRoot, "a", "b"));
         created.CreateDirectory(Path.Combine(createdRoot, "c"));
@@ -695,7 +695,7 @@ internal static class GameProjectTests
         File.WriteAllText(foreign, "kept");
         try
         {
-            using FileStream taken = created.CreateFile(existing);
+            using FileStream taken = created.CreateFile(keptFile);
             throw new InvalidOperationException("an existing file must not be opened as a new one");
         }
         catch (IOException)
@@ -703,7 +703,7 @@ internal static class GameProjectTests
         }
 
         created.Remove();
-        Require(File.ReadAllText(existing) == "kept" && File.ReadAllText(foreign) == "kept" && !Directory.Exists(Path.Combine(createdRoot, "a")),
+        Require(File.ReadAllText(keptFile) == "kept" && File.ReadAllText(foreign) == "kept" && !Directory.Exists(Path.Combine(createdRoot, "a")),
             "a failed new-project removes only what it created");
 
         // 게임 프로젝트 파일의 구성은 SDK 구성 ∩ IDE 구성이다(구성 순서, Coverage는 빠진다).
