@@ -4,10 +4,8 @@
 #include "ShellSparksEditScripts.h"
 #include "ShellSparksSave.h"
 
-#include <Core/Move.h>
 #include <EditorBackend/ProjectBuild/SparksPackageFolders.h>
 #include <EditorBackend/ProjectBuild/SparksSchemaFolders.h>
-#include <EditorFramework/Shell/SparksProjectFolders.h>
 
 namespace rocks::editor {
 
@@ -35,31 +33,31 @@ Text ShellSparksProject::CompileOffReason() const noexcept {
                                 Text());
 }
 
-Result<bool> ShellSparksProject::FindFolders(platform::FileSystem& files, SparksProjectFolders& out,
-                                             String& problem) const noexcept {
-    out.packages.Clear();
-    out.schemas.Clear();
+Result<bool> ShellSparksProject::FindPackageFolders(platform::FileSystem& files, Array<String>& out,
+                                                    String& problem) const noexcept {
+    out.Clear();
+    problem.Clear();
+    if (scripts_.projectDirectory.IsEmpty()) {
+        return Result<bool>::Failure(ErrorCode::NotReady);
+    }
+
+    return FindSparksPackageFolders(files, scripts_.projectDirectory, sdkRoot_, out, problem);
+}
+
+Result<bool> ShellSparksProject::FindSchemaFolders(platform::FileSystem& files, Array<String>& out,
+                                                   String& problem) const noexcept {
+    out.Clear();
     problem.Clear();
     if (!IsCompileEnabled()) {
         return Result<bool>::Failure(ErrorCode::NotReady);
     }
 
-    auto found = FindSparksSchemaFolders(files,
-                                         {.projectDirectory = scripts_.projectDirectory,
-                                          .projectName = scripts_.projectName,
-                                          .configuration = scripts_.configuration,
-                                          .sdkRoot = sdkRoot_},
-                                         out.schemas, problem);
-    if (found && found.Value()) {
-        found = FindSparksPackageFolders(files, scripts_.projectDirectory, sdkRoot_, out.packages,
-                                         problem);
-    }
-
-    if (!found || !found.Value()) {
-        out.schemas.Clear();
-    }
-
-    return found;
+    return FindSparksSchemaFolders(files,
+                                   {.projectDirectory = scripts_.projectDirectory,
+                                    .projectName = scripts_.projectName,
+                                    .configuration = scripts_.configuration,
+                                    .sdkRoot = sdkRoot_},
+                                   out, problem);
 }
 
 void ShellSparksProject::ProgramChanged(void* context, SparksProgramChange change) noexcept {

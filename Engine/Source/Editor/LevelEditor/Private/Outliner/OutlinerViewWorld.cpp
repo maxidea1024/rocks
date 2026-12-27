@@ -132,8 +132,9 @@ void OutlinerView::OnItemDoubleClicked(uint64 key) noexcept {
         return;
     }
 
-    // 레벨 스크립트는 볼 자리가 없다(여는 것은 LS4c — LevelScript 11.10절).
+    // 레벨 스크립트는 뷰포트에 볼 자리가 없다. 그 파일을 연다(LevelScript 11.10절).
     if (model_.IsLevelScript(index)) {
+        EditLevelScript();
         return;
     }
 

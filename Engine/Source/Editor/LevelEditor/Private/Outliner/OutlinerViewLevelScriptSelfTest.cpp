@@ -24,13 +24,15 @@
 
 // Outliner 레벨 스크립트 줄 self-test다(Docs/Design/LevelScript 11.10절 — self-test 프로젝트의 레벨
 // 흐름 안): 맨 위 줄과 눈 없음, 고르면 문서에서도 골라지고 Rename·Delete가 꺼짐, 끌기와 놓기 거부,
-// 실제 Ctrl+A가 스크립트를 빼고 고름, 문맥 메뉴의 Remove Level Script와 undo를 본다.
+// 실제 Ctrl+A가 스크립트를 빼고 고름, 문맥 메뉴의 Edit Level Script, Remove Level Script와 undo를
+// 본다.
 namespace rocks::editor {
 
 namespace {
 
 constexpr StringView LevelScriptSelfTestRowCapture = "OutlinerLevelScriptRow.ppm";
 constexpr StringView LevelScriptSelfTestMenuCapture = "OutlinerLevelScriptMenu.ppm";
+constexpr StringView LevelScriptSelfTestEditRow = "Edit Level Script";
 constexpr StringView LevelScriptSelfTestRemoveRow = "Remove Level Script";
 
 // root 아래에서 글이 label인 메뉴 행을 찾는다(깊이 우선 — 없으면 null).
@@ -128,6 +130,10 @@ bool OutlinerView::CheckLevelScriptRow(ObjectHandle parent, ObjectHandle child,
                "the level script menu is captured");
     }
 
+    // 편집기를 띄우지 않으려고 누르지는 않는다.
+    const ui::MenuRow* edit = FindLevelScriptSelfTestRow(
+        menuOpened ? contextMenu_->MenuContent() : nullptr, LevelScriptSelfTestEditRow);
+    expect(edit != nullptr && edit->IsEnabled(), "the level script menu has Edit Level Script");
     if (expect(remove != nullptr && remove->IsEnabled(),
                "the level script menu has Remove Level Script")) {
         remove->Invoke();

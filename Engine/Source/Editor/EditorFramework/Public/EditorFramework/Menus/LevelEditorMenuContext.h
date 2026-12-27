@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
 
 namespace rocks {
@@ -13,6 +14,13 @@ namespace rocks::config {
 class ConfigContext;
 
 } // namespace rocks::config
+
+namespace rocks::ui {
+
+class Element;
+class TextShaper;
+
+} // namespace rocks::ui
 
 namespace rocks::editor {
 
@@ -57,6 +65,10 @@ struct LevelEditorMenuContext {
     SourceCodeAccess* sourceCode = nullptr;
     // 셸 알림 서비스다(레벨 스크립트를 기다리는 알림).
     EditorNotifications* notifications = nullptr;
+    // 대화상자를 띄울 창의 요소다(셸 주 창의 내용).
+    const ui::Element* window = nullptr;
+    // 대화상자의 글자를 만드는 셰이퍼다.
+    SharedPtr<ui::TextShaper> shaper{};
 };
 
 } // namespace rocks::editor

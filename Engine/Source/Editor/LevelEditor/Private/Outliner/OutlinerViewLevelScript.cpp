@@ -1,5 +1,6 @@
 #include "OutlinerView.h"
 
+#include "../LevelScript/LevelScriptOpener.h"
 #include "OutlinerViewWarnings.h"
 
 #include <EditorBackend/WorldEditing/WorldCommands.h>
@@ -12,7 +13,7 @@
 #include <World/World.h>
 
 // Outliner 본체의 레벨 스크립트 항목 부분이다(Docs/Design/LevelScript 11.10절): 고름 판정과 문맥
-// 메뉴의 "Remove Level Script".
+// 메뉴의 "Edit Level Script"와 "Remove Level Script".
 namespace rocks::editor {
 
 bool OutlinerView::HasSelectedLevelScript() const noexcept {
@@ -52,6 +53,13 @@ void OutlinerView::FillLevelScriptSection(ui::MenuBuilder& menu) noexcept {
     }
 
     OutlinerView* self = this;
+    menu.AddEntry(
+        Text(OutlinerEditLevelScriptText),
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->EditLevelScript(); }),
+         .canExecute = Delegate<bool()>::CreateLambda(
+             [self]() noexcept { return self->CanEditLevelScript(); }),
+         .icon = ui::icons::Edit,
+         .toolTip = Text(OutlinerEditLevelScriptToolTipText)});
     menu.AddEntry(Text(OutlinerRemoveLevelScriptText),
                   {.execute = Delegate<void()>::CreateLambda(
                        [self]() noexcept { self->RemoveLevelScript(); }),
@@ -59,6 +67,16 @@ void OutlinerView::FillLevelScriptSection(ui::MenuBuilder& menu) noexcept {
                        [self]() noexcept { return self->CanRemoveLevelScript(); }),
                    .icon = ui::icons::Delete,
                    .toolTip = Text(OutlinerRemoveLevelScriptToolTipText)});
+}
+
+bool OutlinerView::CanEditLevelScript() const noexcept {
+    return levelScripts_ != nullptr && LevelScriptOpener::CanOpen(menuContext_);
+}
+
+void OutlinerView::EditLevelScript() noexcept {
+    if (CanEditLevelScript()) {
+        levelScripts_->Open(menuContext_, *this);
+    }
 }
 
 bool OutlinerView::CanRemoveLevelScript() const noexcept {

@@ -1276,7 +1276,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                             .kinds = &kinds,
                                             .sparks = &sparksProject,
                                             .sourceCode = &sourceCode,
-                                            .notifications = &notifications};
+                                            .notifications = &notifications,
+                                            .window = content.Value().root.Get(),
+                                            .shaper = shaper.Value()};
     ShellMenuBar menuBar(allocator, menus, makeLabel);
     // 막대 메뉴의 명령 항목(Save Current Level)이 찾을 창 단위 목록이다(26장 STD89).
     Result<void> menuCommands = menuBar.AddCommands(*levels.MainFrameCommands());

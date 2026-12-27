@@ -5,11 +5,11 @@
 #include "../Private/Shell/ShellSparksProject.h"
 #include "../Private/Shell/ShellSparksSave.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/ProjectBuild/SparksProgramFile.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
-#include <EditorFramework/Shell/SparksProjectFolders.h>
 #include <Localization/TextContext.h>
 #include <TestSupport/Test.h>
 
@@ -72,21 +72,27 @@ struct SparksProjectScene {
 TEST(ShellSparksProject_AnswersWhileTheSaveCompileRuns) {
     SparksProjectScene scene("sparks-project");
     platform::FileSystem& files = platform::PhysicalFileSystem();
-    SparksProjectFolders folders(scene.allocator);
+    Array<String> packages(scene.allocator);
+    Array<String> schemas(scene.allocator);
     String problem(scene.allocator);
     CHECK(scene.sparks.Name() == "Cave");
 
-    // 달기 전에는 꺼져 있다.
+    // 달기 전에는 꺼져 있다. 있는 원문은 그때도 찾는다.
     CHECK(!scene.sparks.IsCompileEnabled());
     CHECK(scene.SaysWhyOff("Sparks scripts are not compiled in this session"));
-    CHECK(scene.sparks.FindFolders(files, folders, problem).Error() == ErrorCode::NotReady);
+    CHECK(scene.sparks.FindSchemaFolders(files, schemas, problem).Error() == ErrorCode::NotReady);
+    REQUIRE(scene.project.Write("Scripts/SparksPackage.json5", SparksFileTicks));
+    auto early = scene.sparks.FindPackageFolders(files, packages, problem);
+    REQUIRE(early);
+    CHECK(early.Value());
+    CHECK(packages.Size() == 1);
 
     REQUIRE(scene.save.Start(SparksSaveMode::Manual));
     scene.sparks.Connect(&scene.save, scene.sdk.View());
     CHECK(scene.sparks.IsCompileEnabled());
     CHECK(scene.sparks.CompileOffReason().IsEmpty());
 
-    auto noSdk = scene.sparks.FindFolders(files, folders, problem);
+    auto noSdk = scene.sparks.FindSchemaFolders(files, schemas, problem);
     REQUIRE(noSdk);
     CHECK(!noSdk.Value());
     CHECK(!problem.IsEmpty());
@@ -94,29 +100,37 @@ TEST(ShellSparksProject_AnswersWhileTheSaveCompileRuns) {
     REQUIRE(scene.project.Write(
         "Sdk/Configurations/Debug/Editor/Sparks/Schema/World.sparkbind.json", SparksFileTicks));
     REQUIRE(scene.WriteGameSchema());
-    auto noPackage = scene.sparks.FindFolders(files, folders, problem);
-    REQUIRE(noPackage);
-    CHECK(noPackage.Value());
-    CHECK(folders.packages.IsEmpty());
-    CHECK(folders.schemas.Size() == 2);
+    auto found = scene.sparks.FindSchemaFolders(files, schemas, problem);
+    REQUIRE(found);
+    CHECK(found.Value());
+    CHECK(problem.IsEmpty());
+    CHECK(schemas.Size() == 2);
 
     // SDK 안의 패키지는 프로젝트의 것이 아니다.
     REQUIRE(scene.project.Write("Sdk/Templates/SparksPackage.json5", SparksFileTicks));
-    REQUIRE(scene.project.Write("Scripts/SparksPackage.json5", SparksFileTicks));
-    REQUIRE(scene.sparks.FindFolders(files, folders, problem));
-    CHECK(folders.packages.Size() == 1);
+    REQUIRE(scene.sparks.FindPackageFolders(files, packages, problem));
+    CHECK(packages.Size() == 1);
 
-    // 빌드 도구가 거부할 프로젝트면 schema도 주지 않는다.
     REQUIRE(scene.project.Write("SparksPackage.json5", SparksFileTicks));
-    auto refused = scene.sparks.FindFolders(files, folders, problem);
+    auto refused = scene.sparks.FindPackageFolders(files, packages, problem);
     REQUIRE(refused);
     CHECK(!refused.Value());
-    CHECK(folders.packages.IsEmpty());
-    CHECK(folders.schemas.IsEmpty());
+    CHECK(packages.IsEmpty());
     CHECK(problem.View().Contains("Sparks package", StringComparison::CaseSensitive));
 
     scene.sparks.Connect(nullptr, {});
     CHECK(!scene.sparks.IsCompileEnabled());
+}
+
+TEST(ShellSparksProject_HasNoSourcesWithoutAProject) {
+    SparksProjectScene scene("sparks-project-none");
+    const ShellSparksProject none(scene.allocator, {}, scene.editScripts);
+    Array<String> packages(scene.allocator);
+    String problem(scene.allocator);
+    CHECK(none.Name().IsEmpty());
+    CHECK(!none.IsCompileEnabled());
+    CHECK(none.FindPackageFolders(platform::PhysicalFileSystem(), packages, problem).Error() ==
+          ErrorCode::NotReady);
 }
 
 TEST(ShellSparksProject_SaysWhyTheSaveCompileIsOff) {

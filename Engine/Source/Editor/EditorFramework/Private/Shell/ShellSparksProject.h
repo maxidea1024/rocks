@@ -39,8 +39,10 @@ public:
 
     bool IsCompileEnabled() const noexcept override;
     Text CompileOffReason() const noexcept override;
-    Result<bool> FindFolders(platform::FileSystem& files, SparksProjectFolders& out,
-                             String& problem) const noexcept override;
+    Result<bool> FindPackageFolders(platform::FileSystem& files, Array<String>& out,
+                                    String& problem) const noexcept override;
+    Result<bool> FindSchemaFolders(platform::FileSystem& files, Array<String>& out,
+                                   String& problem) const noexcept override;
 
     MulticastDelegate<void(SparksProgramChange)>& OnProgramChanged() noexcept override {
         return changed_;

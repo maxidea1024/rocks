@@ -130,7 +130,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 | LS4c3 | 작업 공간 조회(SparksTools `LevelScriptWorkspace`): 패키지 목록, 클래스의 파일, 경로의 상태, 새 파일을 임시로 컴파일한 검사. 화면을 모른다 | 끝(2026-12-28) |
 | LS4c4 | 자리와 내용 정하기(`LevelScriptFilePlan`)와 파일 쓰기. 패키지 폴더 찾기(EditorBackend `FindSparksPackageFolders`). 화면을 모른다 | 끝(2026-12-28) |
 | LS4c5 | 셸 접점(EditorFramework `SparksProject`): 패키지·schema 폴더, 프로그램 변화 알림, 저장 컴파일 상태 | 끝(2026-12-28, 병합 전 — Sparks EI13b push 뒤) |
-| LS4c | 레벨 스크립트 열기 명령과 화면: Outliner 두 번 누르기와 메뉴, 이름·패키지 창, 기다리기, 외부 편집기로 열기 | LS4b, LS4c4, LS4c5 |
+| LS4c | 레벨 스크립트 열기 명령과 화면: Outliner 두 번 누르기와 메뉴, 이름·패키지 창, 기다리기, 외부 편집기로 열기 | 끝(2026-12-28, 병합 전 — Sparks EI13b push 뒤) |
 | LS4d1 | 요청 URI 짓기(`LevelScriptRequests` — 4.8절의 JSON과 percent 인코딩). 화면과 파일을 모르는 순수 계산이다 | 끝(2026-12-28) |
 | LS4d | 참조 추가와 이벤트 추가: `vscode://rocks.sparks/levelScript/…` URI(4.8절). 서버·확장·편집 계산·프로그램 바뀜 알림은 Sparks 세션이 EI13b 묶음에 넣는다(형식 합의 2026-12-28) | LS4c, Sparks EI13b push |
 | LS4e | 창 self-test와 스냅숏 확인 | LS4d |
@@ -165,18 +165,24 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
   - 폴더 찾기는 빌드 도구(`SparksCompileRunner.PackageRoots`)와 같은 규칙이다. 빼는 폴더는 `IsSparksExcludedPath`가 정하고, 패키지 안으로는 내려가지 않으며, 링크를 만나면 오류다. 빌드 도구가 거부할 프로젝트에 파일을 만들지 않는다.
 - **파일 쓰기(LS4c4)**: `CreateNew`로 만든다. 검사한 뒤에 다른 프로그램이 같은 파일을 만들었으면 덮어쓰지 않고 까닭을 보인다. 만든 폴더와 파일은 되돌리기에 넣지 않는다. undo는 Level의 레벨 스크립트만 되돌린다(4.8절 "파일은 지우지 않는다"와 같은 뜻이다).
 - **셸 접점(LS4c5)**: `SparksProject`는 셸이 구현하고 `PanelContext`와 `LevelEditorMenuContext`로 준다. 편집기 명령은 셸의 저장 컴파일과 session 소유자를 직접 알지 않는다.
-  - 폴더: 저장 컴파일이 도구에 넘기는 것과 같은 폴더를 답한다(`FindSparksSchemaFolders` — SDK의 엔진 schema, 게임 출력의 schema, 있으면 리터럴 사전). 폴더가 없으면 찾지 못한 까닭을 답한다. 그 프로젝트는 저장 컴파일도 실패하므로 파일을 만들지 않는다.
+  - 폴더: 패키지 폴더(`FindPackageFolders`)와 schema 폴더(`FindSchemaFolders`)를 따로 답한다. 패키지 폴더는 저장 컴파일이 꺼져 있어도 답한다. 있는 레벨 스크립트의 파일을 여는 데는 컴파일이 필요 없다.
+  - schema 폴더는 저장 컴파일이 도구에 넘기는 것과 같다(`FindSparksSchemaFolders` — SDK의 엔진 schema, 게임 출력의 schema, 있으면 리터럴 사전). 폴더가 없으면 찾지 못한 까닭을 답한다. 그 프로젝트는 저장 컴파일도 실패하므로 파일을 만들지 않는다.
   - 알림: `ShellSparksEditScripts`의 알림은 받는 쪽이 하나다. `SparksProject`가 그 하나가 되어 여러 명령에 나눈다. 더한 명령은 셸이 끝나기 전에 뗀다(`ShellFrameExtension::detach`).
   - 상태: 저장 컴파일이 꺼진 까닭은 "Compile Sparks Scripts" 항목의 툴팁과 같은 글이다.
-- **열기 명령(LS4c)**: 한 번에 하나만 기다린다.
+- **열기 명령(LS4c)**: `LevelScriptOpener`가 흐름을, `LevelScriptWait`가 기다리기를 맡는다. 한 번에 하나만 기다린다.
   1. Level에 레벨 스크립트가 있으면 그 클래스의 파일을 연다. C++ 클래스면 열 수 있는 Sparks 파일이 없다고 알린다.
   2. 없으면 계획을 세우고, 필요하면 이름 창을 거쳐 파일을 만든 뒤 바로 외부 편집기로 연다. 컴파일을 기다리는 동안에도 사용자가 코드를 쓸 수 있다.
   3. 클래스가 이미 등록되어 있으면 그 자리에서 지정한다. 아니면 진행 알림 "Waiting for the level script to compile"을 띄우고 `SparksProject`의 알림마다 클래스를 다시 찾는다. 찾으면 `WorldCommands::SetLevelScript`(select 참)를 부르고 알림을 닫는다.
-  4. 컴파일 실패, 적용 거부, 막힘이면 알림의 글을 그 까닭으로 바꾸고 계속 기다린다. 알림의 Cancel은 기다리기만 끝내고 파일은 둔다. 레벨을 닫거나 다른 레벨을 열어도 끝난다.
+  4. 컴파일 실패, 적용 거부, 막힘이면 알림의 둘째 줄을 그 까닭으로 바꾸고 계속 기다린다. 까닭이 없을 때의 둘째 줄은 파일 경로다. 알림의 Cancel은 기다리기만 끝내고 파일은 둔다.
+  5. 레벨을 닫거나 다른 레벨을 열어도 끝난다. 레벨은 `LevelId`로 견주므로 같은 레벨을 다시 열면 계속 기다린다. "막힘"은 레벨을 다시 열어야 풀리기 때문이다. 기다리는 사이 다른 레벨 스크립트가 생겼으면 바꾸지 않고 끝낸다.
+  6. Tryout 중이거나 Transaction이 열려 있으면 지정을 미뤘다가 끝난 뒤 프레임에서 다시 한다. 끌기 도중의 Transaction에 섞이지 않는다.
+  - 기다리는 동안 다시 열면 새로 만들지 않고 그 파일을 연다.
   - 저장 컴파일이 꺼져 있으면(SDK 밖에서 빌드한 Strata, 프로젝트 없음) 파일을 만들기 전에 까닭을 보이고 멈춘다. 만들어도 클래스가 생기지 않아 끝없이 기다리게 된다.
   - 저장한 적 없는 레벨은 경로가 없어 이름을 지을 수 없다. 먼저 저장하라고 알린다.
   - Tryout 중에는 꺼진다. 파일 열기만은 Tryout 중에도 된다(1번).
-- **자리(LS4c)**: 명령은 레벨 편집기 메뉴의 "Open Level Script"(UE 툴바 Blueprints 메뉴의 "Open Level Blueprint"와 같은 자리 — Sparks 메뉴의 첫 항목), Outliner의 레벨 스크립트 줄 두 번 누르기와 그 줄 문맥 메뉴의 "Edit Level Script"다. 레벨 스크립트가 없는 레벨에서도 첫째 자리로 만든다.
+  - 열지 못하면 실패 알림 "Could not open the level script"를 띄우고 둘째 줄에 까닭을 적는다.
+- **이름 창(LS4c)**: `LevelScriptNameDialog`다. 계획이 이름이나 패키지를 정하지 못할 때만 뜬다. 패키지 칸은 고를 것이 둘 이상일 때만 있다. 이름이 이름 규칙(4.8절)을 통과해야 Create가 켜진다. 창이 닫힌 뒤 작업 공간을 다시 읽는다. 창이 떠 있는 동안 디스크가 바뀌었을 수 있다. 프로젝트에 패키지가 하나도 없으면 Create가 `Scripts` 패키지부터 만든다.
+- **자리(LS4c)**: 명령은 레벨 편집기 메뉴의 "Open Level Script"(UE 툴바 Blueprints 메뉴의 "Open Level Blueprint"와 같은 자리 — Sparks 메뉴의 첫 항목), Outliner의 레벨 스크립트 줄 두 번 누르기와 그 줄 문맥 메뉴의 "Edit Level Script"다. 레벨 스크립트가 없는 레벨에서도 첫째 자리로 만든다. 첫째 자리의 섹션 이름은 `LevelEditorLevelScriptSection`(제목 "Level Scripts")이다.
 
 ### 11.11 시험(LS1)
 

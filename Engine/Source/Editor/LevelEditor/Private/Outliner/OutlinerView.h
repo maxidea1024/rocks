@@ -48,6 +48,7 @@ class EditorCommands;
 class EditorLevelSession;
 class EditorModeManager;
 class EditorWorldSource;
+class LevelScriptOpener;
 class LevelViewportTracker;
 class MenuRegistry;
 class OutlinerDragOperation;
@@ -106,6 +107,10 @@ inline constexpr TextLiteral OutlinerFolderTypeText = Loc("Outliner.Folder.Type"
 inline constexpr TextLiteral OutlinerLevelScriptToolTipText =
     Loc("Outliner.LevelScript.ToolTip",
         "The script that runs this level's events. Select it to edit its properties.");
+inline constexpr TextLiteral OutlinerEditLevelScriptText =
+    Loc("Outliner.LevelScript.Edit", "Edit Level Script");
+inline constexpr TextLiteral OutlinerEditLevelScriptToolTipText =
+    Loc("Outliner.LevelScript.Edit.ToolTip", "Opens the level script in the source code editor.");
 inline constexpr TextLiteral OutlinerRemoveLevelScriptText =
     Loc("Outliner.LevelScript.Remove", "Remove Level Script");
 inline constexpr TextLiteral OutlinerRemoveLevelScriptToolTipText =
@@ -201,6 +206,12 @@ public:
     // 이 객체보다 오래 산다.
     void SetModes(EditorModeManager* modes) noexcept {
         modes_ = modes;
+    }
+
+    // 레벨 스크립트 줄을 여는 명령이다(두 번 누르기와 Edit Level Script — LevelScript 11.10절,
+    // LevelEditor 모듈 수명). null이면 열지 않는다(셸 밖 시험).
+    void SetLevelScripts(LevelScriptOpener* opener) noexcept {
+        levelScripts_ = opener;
     }
 
     // 범위 명령 목록이다(없을 수 있다 — self-test·문맥 메뉴).
@@ -371,6 +382,9 @@ private:
     void DeselectLevelScript() noexcept;
     bool IsOnlyLevelScriptSelected() const noexcept;
     void FillLevelScriptSection(ui::MenuBuilder& menu) noexcept;
+    bool CanEditLevelScript() const noexcept;
+    // 레벨 스크립트의 파일을 외부 편집기로 연다.
+    void EditLevelScript() noexcept;
     bool CanRemoveLevelScript() const noexcept;
     void RemoveLevelScript() noexcept;
     // 문서 선택 중 트리에 보이는 항목의 키다. 할당 실패면 거짓(Warning).
@@ -582,6 +596,7 @@ private:
     ShellExtensions* extensions_ = nullptr;
     LevelViewportTracker* viewports_ = nullptr;
     EditorModeManager* modes_ = nullptr;
+    LevelScriptOpener* levelScripts_ = nullptr;
     // 행의 클래스 아이콘이다(TypeId마다 기억한다 — ClassIcon).
     ClassIconCache classIcons_;
     // Generic 편집 명령을 모드에 먼저 묻는다(commands_가 가리킨다).
