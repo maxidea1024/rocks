@@ -964,6 +964,9 @@ private:
     uint64 computeFenceValue_ = 0;
     // 지금 기록의 queue다.
     graphics::QueueKind recordingQueue_ = graphics::QueueKind::Graphics;
+    // 지금 pass의 색·깊이 attachment다(영역 복사의 규칙).
+    graphics::TextureHandle passAttachments_[graphics::MaxColorTargets + 1];
+    uint32 passAttachmentCount_ = 0;
     // queue마다 QueueWait로 기다린 상대 queue 값의 최댓값이다(QueueKind 순번).
     uint64 waited_[2] = {};
     Array<QueueUse> textureUses_;

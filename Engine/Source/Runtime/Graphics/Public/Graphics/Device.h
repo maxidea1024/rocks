@@ -253,7 +253,8 @@ public:
     // 나머지 내용은 그대로다. 두 텍스처는 서로 다르고 view와 지금 패스의 attachment가 아니어야
     // 한다. 형식은 같거나 sRGB 짝이거나, 원본의 정수 texel 하나가 대상의 압축 블록 하나와 같은
     // byte여야 한다. 자세한 규칙은 CheckTextureCopyRegion이다. 실패: stale StaleHandle, 규칙 위반
-    // InvalidArgument, 장치가 texel과 블록 사이 복사를 못 함 Unsupported.
+    // InvalidArgument, 장치가 이 형식 짝을 옮기지 못함 Unsupported(textureRegionCopyReinterpret가
+    // 없는 장치의 texel → 블록, 데스크톱 GL의 ETC2·ASTC, OpenGL ES의 BGRA8과 그 sRGB 짝).
     //
     // 사용 예(compute shader가 만든 압축 블록을 BC 텍스처에 넣는다):
     //   TextureCopyRegion region;

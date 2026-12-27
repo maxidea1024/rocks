@@ -15,7 +15,9 @@ namespace rocks::render {
 // 그래프가 복사하므로 부른 뒤 놓아도 된다. name은 정적 수명이다(AddPass와 같다).
 // 오류: regions가 비었음·두 텍스처가 같음 InvalidArgument(그래프에 아무것도 남기지 않는다),
 // OutOfMemory, 그래프의 검증 오류. 사각형과 형식의 규칙(CheckTextureCopyRegion)은 실행할 때 장치가
-// 본다. 어기면 그 사각형만 옮기지 않고 Error 로그를 남긴다.
+// 본다. 어기면 다른 복사 명령과 같이 복사가 일어나지 않는다. 직렬
+// 기록은 Error 로그를 남기고 이어 가고, 병렬 기록은 재생에서 그래프 실행이 그 오류로 끝난다. 부르는
+// 쪽이 사각형을 미리 맞춰 넣어야 한다.
 //
 // 사용 예(압축한 타일을 풀 텍스처의 자리에 넣는다):
 //   graphics::TextureCopyRegion region;

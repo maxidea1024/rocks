@@ -490,6 +490,10 @@ private:
     Result<void> CopyTexture(TextureHandle destination, TextureHandle source) noexcept override;
     Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle source,
                                    const TextureCopyRegion& region) noexcept override;
+    // CheckTextureCopyRegion이 받는 형식 짝 가운데 이 context의 glCopyImageSubData가 옮길 수 있는
+    // 것인지다.
+    bool CanCopyBetweenFormats(const TextureRecord& destination,
+                               const TextureRecord& source) const noexcept;
     Result<void> ClearWritableBufferView(BufferViewHandle view, uint32 value) noexcept override;
 
     // 그래픽 파이프라인의 고정 기능 상태를 GL 상태로 건다(SetPipeline).

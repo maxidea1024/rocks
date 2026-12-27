@@ -1000,6 +1000,7 @@ Result<CommandContext*> RecordingDevice::BeginFrame(const SwapChainPassDesc& des
     state.frameOpen = true;
     frameSwapChain_ = desc.swapChain;
     presentOnEnd_ = desc.present;
+    passAttachmentCount_ = 0;
     recording_ = true;
     recordingQueue_ = QueueKind::Graphics;
     NotePassDepthTarget({true, graphics::PixelFormat::Unknown, LoadAction::DontCare, 0});
@@ -1035,6 +1036,7 @@ Result<CommandContext*> RecordingDevice::BeginPass(const PassDesc& pass) noexcep
         recording_ = true;
         recordingQueue_ = QueueKind::AsyncCompute;
         resolveCount_ = 0;
+        passAttachmentCount_ = 0;
         Record(Op::BeginCompute);
         return Result<CommandContext*>::Success(this);
     }
@@ -1084,6 +1086,15 @@ Result<CommandContext*> RecordingDevice::BeginPass(const PassDesc& pass) noexcep
 
     if (!pass.depth.texture.IsNull()) {
         attach(pass.depth.texture, pass.depth.mipLevel, pass.depth.slice, depthState);
+    }
+
+    passAttachmentCount_ = 0;
+    for (uint32 index = 0; index < pass.colorCount; ++index) {
+        passAttachments_[passAttachmentCount_++] = pass.colors[index].texture;
+    }
+
+    if (!pass.depth.texture.IsNull()) {
+        passAttachments_[passAttachmentCount_++] = pass.depth.texture;
     }
 
     recording_ = true;
@@ -1651,7 +1662,15 @@ Result<void> RecordingDevice::CopyTextureRegion(TextureHandle destination, Textu
         desc.sampleCount = state.sampleCount;
         return desc;
     };
-    if (destination == source || to->view || from->view) {
+    // graphics 기록 안이어야 하고, 지금 pass의 attachment는 mip이 달라도 받지 않는다.
+    bool attached = false;
+    for (uint32 index = 0; index < passAttachmentCount_; ++index) {
+        attached =
+            attached || passAttachments_[index] == destination || passAttachments_[index] == source;
+    }
+
+    if (!recording_ || recordingQueue_ != QueueKind::Graphics || attached ||
+        destination == source || to->view || from->view) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

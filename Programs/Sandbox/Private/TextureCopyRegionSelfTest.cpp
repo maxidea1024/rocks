@@ -26,6 +26,8 @@ constexpr uint32 SourceColumns = 5;
 constexpr uint32 SourceRows = 4;
 
 uint32 failures = 0;
+// Unsupported로 답한 형식 짝의 수다(OpenGL만 — RunRegions).
+uint32 unsupportedCopies = 0;
 const char* backendName = "";
 
 void Check(bool condition, const char* what) noexcept {
@@ -289,15 +291,14 @@ bool Matches(Canvas& canvas, const Image& image, Span<const uint8> before,
 }
 
 // 복사 하나를 기록하고 CPU 사본에도 한다.
-bool Copy(CommandContext& commands, Image& destination, const Image& source,
-          const TextureCopyRegion& region) noexcept {
+Result<void> Copy(CommandContext& commands, Image& destination, const Image& source,
+                  const TextureCopyRegion& region) noexcept {
     auto copied = commands.CopyTextureRegion(destination.texture, source.texture, region);
-    if (!copied) {
-        return false;
+    if (copied) {
+        CopyOnCpu(destination, source, region);
     }
 
-    CopyOnCpu(destination, source, region);
-    return true;
+    return copied;
 }
 
 // source에서 destination으로 regions를 한 기록에서 복사하고 대상 전체를 견준다.
@@ -309,10 +310,16 @@ void RunRegions(Canvas& canvas, Image& destination, const Image& source,
     const bool kept = before.TryAppend(destination.bytes.View()).IsOk();
     auto frame = device.BeginPass(PassDesc{});
     bool recorded = kept && frame;
-    for (usize index = 0; recorded && index < regions.Size(); ++index) {
-        recorded = Copy(*frame.Value(), destination, source, regions[index]);
+    // OpenGL은 context에 따라 옮기지 못하는 형식 짝이 있다. 그때는 아무것도 바뀌지 않아야 한다.
+    bool unsupported = false;
+    for (usize index = 0; recorded && !unsupported && index < regions.Size(); ++index) {
+        const Result<void> copied = Copy(*frame.Value(), destination, source, regions[index]);
+        unsupported = index == 0 && !copied && copied.Error() == ErrorCode::Unsupported &&
+                      device.Info().backend == Backend::OpenGL;
+        recorded = copied || unsupported;
     }
 
+    unsupportedCopies += unsupported ? 1u : 0u;
     const bool submitted = frame && device.EndFrame();
     const bool passed =
         recorded && submitted && Matches(canvas, destination, before.View(), allocator);
@@ -653,6 +660,7 @@ void RunUnsupportedReinterpret(Canvas& canvas, Allocator& allocator) noexcept {
 
 uint32 RunTextureCopyRegionChecks(const char* name, Device& device, Allocator& allocator) noexcept {
     failures = 0;
+    unsupportedCopies = 0;
     backendName = name;
     const uint64 validationBefore = device.ValidationErrorCount();
     Canvas canvas(device, allocator);
@@ -669,7 +677,8 @@ uint32 RunTextureCopyRegionChecks(const char* name, Device& device, Allocator& a
         RunRejections(canvas, allocator);
         if (reinterprets) {
             pairs = RunReinterpretCopies(canvas, allocator);
-            Check(pairs != 0, "at least one compressed format takes texels as blocks");
+            Check(pairs > unsupportedCopies,
+                  "at least one compressed format takes texels as blocks");
         } else {
             RunUnsupportedReinterpret(canvas, allocator);
         }
@@ -678,8 +687,9 @@ uint32 RunTextureCopyRegionChecks(const char* name, Device& device, Allocator& a
     canvas.Release();
     Check(device.WaitIdle().IsOk(), "wait idle");
     Check(device.ValidationErrorCount() == validationBefore, "no validation errors");
-    printf("  %s texture copy regions: %u failures, %u texel to block pairs\n", name, failures,
-           pairs);
+    printf("  %s texture copy regions: %u failures, %u texel to block pairs, %u of them "
+           "unsupported\n",
+           name, failures, pairs, unsupportedCopies);
     return failures;
 }
 

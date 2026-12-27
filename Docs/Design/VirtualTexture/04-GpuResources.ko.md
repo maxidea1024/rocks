@@ -29,7 +29,7 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
 - 압축 형식끼리는 위치가 블록의 배수이고, 크기는 블록의 배수이거나 원본과 대상 모두 mip 끝에 닿아야 한다.
 - 3D, MSAA, 깊이, 같은 텍스처, view, 지금 패스의 attachment(다른 mip이어도)는 `InvalidArgument`다. 되돌린 handle은 `StaleHandle`이다. 규칙은 `CheckTextureCopyRegion` 하나이고 모든 backend가 부른다.
 - D3D12는 `CopyTextureRegion`, D3D11은 `CopySubresourceRegion`, Vulkan은 `vkCmdCopyImage`, GLES는 `glCopyImageSubData`를 쓴다. Metal은 형식이 다르면 버퍼를 거친다. GLES는 `RG32Uint`를 저장 이미지로 쓸 수 없어 64 bit 블록에 `RGBA16Uint`를 쓴다.
-- cap은 `DeviceFeatures::textureRegionCopyReinterpret`이고 지금은 다섯 backend 모두 참이다. 거짓인 장치에서 정수 texel → 블록은 `Unsupported`이고 풀을 압축하지 않는다.
+- cap은 `DeviceFeatures::textureRegionCopyReinterpret`이고 지금은 다섯 backend 모두 참이다. 거짓인 장치에서 정수 texel → 블록은 `Unsupported`이고 풀을 압축하지 않는다. OpenGL은 형식 짝마다 다르다: ES 3.2를 만들지 못해 데스크톱 GL로 돌면 ETC2·EAC·ASTC가 복사 호환 표에 없어 `Unsupported`이고(BC는 된다), BGRA 저장소와 그 sRGB 짝도 그렇다.
 - 렌더 그래프의 도우미는 `AddCopyTextureRegionPass`(`RenderGraph/CopyTextureRegionPass.h`)다. 원본은 복사 읽기, 대상은 복사 쓰기로 선언하고, 대상의 나머지 내용은 남는다. 한 pass가 사각형 여럿을 옮긴다.
 - 시험: `TextureCopyRegion_*`(규칙), `CopyTextureRegionPass_*`(그래프), Sandbox `TextureCopyRegionSelfTest`(실제 장치, 10.2절).
 
