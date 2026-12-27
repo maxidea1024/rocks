@@ -110,10 +110,8 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
         return Result<void>::Failure(!menu ? menu.Error() : ErrorCode::OutOfMemory);
     }
 
-    auto hint =
-        ui::MakePlainLabel(allocator_, shaper_, Text(PreviewUnavailableHint), ui::NormalFontSize);
-    if (!hint) {
-        return Result<void>::Failure(hint.Error());
+    if (auto made = BuildCornerBox(hint_); !made) {
+        return made;
     }
 
     if (auto made = BuildCornerBox(notice_); !made) {
@@ -134,10 +132,7 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
 
     view_ = Move(view.Value());
     toolBarHost_ = Move(host.Value());
-    hint_ = Move(hint.Value());
     contextMenu_ = Move(menu.Value());
-    hint_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
-    hint_->SetVisibility(ui::Visibility::Collapsed);
 
     // 원격 접속이면 끈다(STD308 — 레벨 viewport와 같은 규칙).
     view_->SetRealtime(!platform::IsRemoteSession());
@@ -164,7 +159,7 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
     }
 
     if (built) {
-        built = TryAddChild(hint_);
+        built = TryAddChild(hint_.box);
     }
 
     if (built) {
@@ -821,9 +816,12 @@ Result<void> EditorPreviewViewport::Arrange(const ui::Geometry& geometry) noexce
             contextMenu_->ArrangeIfNeeded(geometry.MakeChild({}, PreviewOffset(0, bar), {}, {}));
     }
 
-    if (arranged && hint_->GetVisibility() != ui::Visibility::Collapsed) {
-        const Vec2 size = hint_->GetDesiredSize();
-        arranged = hint_->ArrangeIfNeeded(geometry.MakeChild(
+    if (arranged && hint_.box->GetVisibility() != ui::Visibility::Collapsed) {
+        const Vec2 desiredHint = hint_.box->GetDesiredSize();
+        const Vec2 size{
+            math::Min(desiredHint.x, math::Max(width - PreviewNoticeMargin * 2.0f, 0.0f)),
+            desiredHint.y};
+        arranged = hint_.box->ArrangeIfNeeded(geometry.MakeChild(
             size, PreviewOffset((width - size.x) * 0.5f, bar + (below - size.y) * 0.5f), {}, {}));
     }
 
@@ -876,7 +874,7 @@ EditorPreviewHint EditorPreviewViewport::CurrentHint() const noexcept {
 }
 
 void EditorPreviewViewport::UpdateHint() noexcept {
-    if (!hint_) {
+    if (!hint_.box) {
         return;
     }
 
@@ -886,13 +884,14 @@ void EditorPreviewViewport::UpdateHint() noexcept {
     }
 
     if (shown != EditorPreviewHint::None) {
-        Result<void> bound = shown == EditorPreviewHint::Problem
-                                 ? ui::BindPlainLabel(*hint_, shaper_, problem_, ui::NormalFontSize)
-                                 : ui::BindPlainLabel(*hint_, shaper_,
-                                                      Text(shown == EditorPreviewHint::Preparing
-                                                               ? PreviewPreparingHint
-                                                               : PreviewUnavailableHint),
-                                                      ui::NormalFontSize);
+        Result<void> bound =
+            shown == EditorPreviewHint::Problem
+                ? ui::BindPlainLabel(*hint_.label, shaper_, problem_, ui::NormalFontSize)
+                : ui::BindPlainLabel(*hint_.label, shaper_,
+                                     Text(shown == EditorPreviewHint::Preparing
+                                              ? PreviewPreparingHint
+                                              : PreviewUnavailableHint),
+                                     ui::NormalFontSize);
         if (!bound) {
             Log::Warning(LogEditorViewport, "The preview hint could not be shown ({Error})",
                          ErrorCodeName(bound.Error()));
@@ -901,8 +900,8 @@ void EditorPreviewViewport::UpdateHint() noexcept {
 
     hintShown_ = shown;
     // 안내 글은 맞음 대상이 아니다(누름은 viewport가 받는다).
-    hint_->SetVisibility(shown != EditorPreviewHint::None ? ui::Visibility::HitTestInvisible
-                                                          : ui::Visibility::Collapsed);
+    hint_.box->SetVisibility(shown != EditorPreviewHint::None ? ui::Visibility::HitTestInvisible
+                                                              : ui::Visibility::Collapsed);
     UpdateCornerVisibility(notice_);
     UpdateCornerVisibility(cornerText_);
 }

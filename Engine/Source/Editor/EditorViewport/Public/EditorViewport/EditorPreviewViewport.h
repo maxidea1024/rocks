@@ -452,7 +452,8 @@ private:
     SharedPtr<ui::Element> replacement_{};
     SharedPtr<ui::Element> replacementBar_{};
     bool isReplaced_ = false;
-    SharedPtr<ui::TextLabel> hint_{};
+    // 가운데의 안내 글이다. 밝은 그림 위에서도 읽히게 모서리 글과 같은 판에 놓는다.
+    CornerBox hint_{};
     // 그림의 왼쪽 위에 놓인 크기 없는 anchor다.
     SharedPtr<ui::MenuAnchor> contextMenu_{};
     CornerBox notice_{};
