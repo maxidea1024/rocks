@@ -212,6 +212,8 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `Compute/QuadMessaging.rsh` | `PixelQuadMessagePassing.ush` |
 | `Compute/BlockCompressionCommon.rsh`·`BlockCompressionBc.rsh`·`BlockCompressionEtc.rsh` | `BlockCompressionCommon.ush`, `BCCompressionCommon.ush`, `ETCCompressionCommon.ush` |
 | `Compute/BlockCompressionBc7.rsh`·`BlockCompressionAstc.rsh`(후속) | `BCCompressionCommon.ush`, `ASTCCompressionCommon.ush`, `IntegerSequenceEncoding.ush` |
+| `VirtualTexture/RuntimeVirtualTexturePass.rsf` | `VirtualTextureMaterial.usf` |
+| `VirtualTexture/RuntimeVirtualTextureCompress.rsf`·`RuntimeVirtualTexturePack.rsf` | `VirtualTextureCompress.usf` |
 | `Skinning/BoneTransforms.rsh` | `BoneTransform.ush`, `Skinning/SkinningDataDecode.ush`, `SkinningSceneDataDecode.ush` |
 | `Skinning/SkinningCache.rsf` | `GpuSkinCacheComputeShader.usf`, `Skinning/CopyPreviousTransforms.usf` |
 | `Skinning/ApplyMorphTargets.rsf` | `MorphTargets.usf` |

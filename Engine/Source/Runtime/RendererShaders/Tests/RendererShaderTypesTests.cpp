@@ -11,6 +11,7 @@
 #include <MaterialSchema/MaterialContextFeature.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
+#include <MaterialSchema/MaterialVirtualTextureOutput.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Platform/File.h>
 #include <RenderBase/UtilityShaderTypes.h>
@@ -20,6 +21,7 @@
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <RendererShaders/RoughRefractionShaderTypes.h>
+#include <RendererShaders/VirtualTextureShaderTypes.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderCompileOptions.h>
 #include <ShaderCompiler/ShaderPreprocessor.h>
@@ -175,8 +177,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 하나(10장 PT1), 히트에 데칼을 쌓는 CS 둘(10.15절 PT2c)이 더해졌다.
     // render target에 머티리얼을 그리는 VS·PS(RenderTargetTexture 7.3절)가 더해졌다.
     // 지형 grass map VS·PS(Renderer 55.7절)가 더해졌다.
-    // 가상 텍스처의 페이지 테이블을 고치는 VS·PS(VirtualTexture 4.2절)가 더해졌다.
-    REQUIRE(types.Size() == 506);
+    // 가상 텍스처의 페이지 테이블을 고치는 VS·PS(VirtualTexture 4.2절)와 페이지를 그리는
+    // VS·PS(머티리얼 — 6.3절), 압축과 정리 CS(6.5절)가 더해졌다.
+    REQUIRE(types.Size() == 510);
     CHECK(FindType("RadiaSceneDepthCompute") != nullptr);
     // 광선을 추적하지 못하는 형식은 광선 추적 GI와 경로 추적의 셰이더를 굽지 않는다.
     const StringView rayTraced[] = {"RayTracedGiRaysCompute",
@@ -1145,6 +1148,175 @@ TEST(RendererShaders_TerrainGrassNeedsTheOutput) {
     }
 }
 
+// 가상 텍스처의 페이지를 그리는 셰이더(VirtualTexture 6.3절)는 RuntimeVirtualTextureOutput 노드에
+// 연결한 출력이 있는 Surface 머티리얼에만, 정적 메시와 스플라인 메시와 지형 정점 입력에만 있다.
+// PS는 머티리얼이 내는 출력을 적는 퍼뮤테이션만 있다. 엔진 기본 머티리얼은 여섯을 다 갖는다.
+TEST(RendererShaders_VirtualTexturePagesFollowTheOutputs) {
+    using material::MaterialVirtualTextureOutput;
+    using material::VirtualTextureOutputBit;
+    using render::RuntimeVirtualTexturePassOutput;
+    const auto permutation = [](RuntimeVirtualTexturePassOutput output) noexcept {
+        return 1u << static_cast<uint32>(output);
+    };
+    const uint32 color = permutation(RuntimeVirtualTexturePassOutput::BaseColor);
+    const uint32 rough = permutation(RuntimeVirtualTexturePassOutput::BaseColorNormalRoughness);
+    const uint32 specular = permutation(RuntimeVirtualTexturePassOutput::BaseColorNormalSpecular);
+    const uint32 mask4 = permutation(RuntimeVirtualTexturePassOutput::Mask4);
+    const uint32 height = permutation(RuntimeVirtualTexturePassOutput::WorldHeight);
+    const uint32 displacement = permutation(RuntimeVirtualTexturePassOutput::Displacement);
+    const uint8 colorBit = VirtualTextureOutputBit(MaterialVirtualTextureOutput::BaseColor);
+    const uint8 heightBit = VirtualTextureOutputBit(MaterialVirtualTextureOutput::WorldHeight);
+    struct Case {
+        uint8 outputs;
+        MaterialDomain domain;
+        bool engineDefault;
+        // PS가 있는 퍼뮤테이션의 bit다. 0이면 VS도 없다.
+        uint32 permutations;
+    };
+    const Case cases[] = {{0, MaterialDomain::Surface, false, 0},
+                          {colorBit, MaterialDomain::Surface, false, color | rough | specular},
+                          {VirtualTextureOutputBit(MaterialVirtualTextureOutput::Normal),
+                           MaterialDomain::Surface, false, rough | specular},
+                          {VirtualTextureOutputBit(MaterialVirtualTextureOutput::Roughness),
+                           MaterialDomain::Surface, false, rough | specular},
+                          {VirtualTextureOutputBit(MaterialVirtualTextureOutput::Specular),
+                           MaterialDomain::Surface, false, specular},
+                          {VirtualTextureOutputBit(MaterialVirtualTextureOutput::Mask),
+                           MaterialDomain::Surface, false, specular},
+                          {VirtualTextureOutputBit(MaterialVirtualTextureOutput::Mask4),
+                           MaterialDomain::Surface, false, mask4},
+                          {heightBit, MaterialDomain::Surface, false, height},
+                          {VirtualTextureOutputBit(MaterialVirtualTextureOutput::Displacement),
+                           MaterialDomain::Surface, false, displacement},
+                          {static_cast<uint8>(colorBit | heightBit), MaterialDomain::Surface, false,
+                           color | rough | specular | height},
+                          {colorBit, MaterialDomain::DeferredDecal, false, 0},
+                          {0, MaterialDomain::Surface, true,
+                           color | rough | specular | mask4 | height | displacement}};
+    for (const Case& expected : cases) {
+        MaterialShaderTraits traits(manager_test::TestAllocator());
+        traits.domain = expected.domain;
+        traits.shadingModels = Bit(ShadingModel::DefaultLit);
+        traits.virtualTextureOutputs = expected.outputs;
+        traits.engineDefaultMaterial = expected.engineDefault;
+        const Array<uint8> bytes = TraitsBytes(traits);
+        for (const StringView format :
+             {StringView("D3D12_SM6"), StringView("D3D11_SM5"), StringView("VULKAN_SM5"),
+              StringView("METAL_SM5"), StringView("GLES31_PC"), StringView("GLES31_ANDROID")}) {
+            const shader::ShaderFormatFacts facts = FormatFacts(format);
+            Array<shader::ShaderLibraryCombination> plans(manager_test::TestAllocator());
+            REQUIRE(shader::EnumerateMaterialShaderCombinations(
+                render::RendererShaderTypes(), render::RendererVertexInputTypes(), facts,
+                bytes.View(), 7, false, plans));
+            const bool available = (facts.features & shader::ShaderFeaturePixelStorage) != 0;
+            for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
+                const bool drawn =
+                    available && (input.id == render::StaticMeshVertexInputName.hash ||
+                                  input.id == render::SplineMeshVertexInputName.hash ||
+                                  input.id == render::TerrainVertexInputName.hash);
+                usize vertices = 0;
+                uint32 pixels = 0;
+                usize pixelCount = 0;
+                for (const shader::ShaderLibraryCombination& plan : plans) {
+                    if (plan.vertexInputType != input.id) {
+                        continue;
+                    }
+
+                    vertices += plan.type->nameHash == render::RuntimeVirtualTextureVertexType.hash
+                                    ? 1u
+                                    : 0u;
+                    if (plan.type->nameHash == render::RuntimeVirtualTexturePixelType.hash) {
+                        pixels |= 1u << plan.permutationId;
+                        ++pixelCount;
+                    }
+                }
+
+                CHECK(vertices == (drawn && expected.permutations != 0 ? 1u : 0u));
+                CHECK(pixels == (drawn ? expected.permutations : 0u));
+                usize expectedPixels = 0;
+                for (uint32 bits = pixels; bits != 0; bits &= bits - 1) {
+                    ++expectedPixels;
+                }
+
+                CHECK(pixelCount == expectedPixels);
+            }
+        }
+    }
+
+    // 종류마다의 PS와 정리 단계다.
+    CHECK(render::RuntimeVirtualTexturePassOutputOf(VirtualTextureContent::BaseColor) ==
+          RuntimeVirtualTexturePassOutput::BaseColor);
+    CHECK(render::RuntimeVirtualTexturePassOutputOf(
+              VirtualTextureContent::BaseColorNormalRoughness) ==
+          RuntimeVirtualTexturePassOutput::BaseColorNormalRoughness);
+    for (const VirtualTextureContent content :
+         {VirtualTextureContent::BaseColorNormalSpecular,
+          VirtualTextureContent::BaseColorNormalSpecularYCoCg,
+          VirtualTextureContent::BaseColorNormalSpecularMaskYCoCg}) {
+        CHECK(render::RuntimeVirtualTexturePassOutputOf(content) ==
+              RuntimeVirtualTexturePassOutput::BaseColorNormalSpecular);
+        CHECK(render::RuntimeVirtualTextureNeedsPacking(content));
+    }
+
+    CHECK(render::RuntimeVirtualTexturePassOutputOf(VirtualTextureContent::WorldHeight) ==
+          RuntimeVirtualTexturePassOutput::WorldHeight);
+    CHECK(render::RuntimeVirtualTexturePassOutputOf(VirtualTextureContent::Displacement) ==
+          RuntimeVirtualTexturePassOutput::Displacement);
+    CHECK(render::RuntimeVirtualTextureNeedsPacking(VirtualTextureContent::Mask4));
+    for (const VirtualTextureContent content :
+         {VirtualTextureContent::BaseColor, VirtualTextureContent::BaseColorNormalRoughness,
+          VirtualTextureContent::WorldHeight, VirtualTextureContent::Displacement}) {
+        CHECK(!render::RuntimeVirtualTextureNeedsPacking(content));
+    }
+}
+
+// 압축 CS는 높이가 아닌 종류마다 BC와 ETC 둘이고, 정리 CS는 채널을 묶는 종류에만 있다(6.5절). 번호
+// 함수가 차원의 값과 맞는지도 본다.
+TEST(RendererShaders_VirtualTexturePageComputePermutations) {
+    const shader::ShaderTypeDesc* compress =
+        FindType(render::RuntimeVirtualTextureCompressComputeType.name);
+    const shader::ShaderTypeDesc* pack =
+        FindType(render::RuntimeVirtualTexturePackComputeType.name);
+    REQUIRE(compress != nullptr && pack != nullptr);
+    const shader::ShaderFormatFacts facts = FormatFacts("VULKAN_SM5");
+    auto compressCount = shader::ValidateShaderPermutationDomain(compress->permutation);
+    auto packCount = shader::ValidateShaderPermutationDomain(pack->permutation);
+    REQUIRE(compressCount && packCount);
+    CHECK(compressCount.Value() == 2 * render::VirtualTextureContentCount);
+    CHECK(packCount.Value() == render::VirtualTextureContentCount);
+    for (uint32 index = 0; index < render::VirtualTextureContentCount; ++index) {
+        const VirtualTextureContent content = static_cast<VirtualTextureContent>(index);
+        for (const bool isEtc : {false, true}) {
+            const uint32 id = render::RuntimeVirtualTextureCompressPermutation(content, isEtc);
+            uint32 values[2] = {};
+            REQUIRE(
+                shader::DecodeShaderPermutation(compress->permutation, id, Span<uint32>(values)));
+            auto contentValue = shader::ShaderPermutationDefineValue(
+                compress->permutation.dimensions[0], values[0]);
+            auto etcValue = shader::ShaderPermutationDefineValue(
+                compress->permutation.dimensions[1], values[1]);
+            REQUIRE(contentValue && etcValue);
+            CHECK(contentValue.Value() == static_cast<int32>(index));
+            CHECK(etcValue.Value() == (isEtc ? 1 : 0));
+            CHECK(compress->shouldCompile(shader::NoVertexInputType, id, facts) ==
+                  (content != VirtualTextureContent::WorldHeight));
+            // D3D에는 ETC 텍스처가 없다.
+            for (const StringView format : {StringView("D3D12_SM6"), StringView("D3D11_SM5")}) {
+                CHECK(compress->shouldCompile(shader::NoVertexInputType, id, FormatFacts(format)) ==
+                      (content != VirtualTextureContent::WorldHeight && !isEtc));
+            }
+        }
+
+        CHECK(pack->shouldCompile(shader::NoVertexInputType, index, facts) ==
+              render::RuntimeVirtualTextureNeedsPacking(content));
+    }
+
+    for (const shader::ShaderTypeDesc* type : {compress, pack}) {
+        CHECK((type->requiredFeatures & shader::ShaderFeaturePixelStorage) != 0);
+        CHECK(type->stage == shader::ShaderStageCompute);
+    }
+}
+
 // render target에 그리는 셰이더는 Surface 머티리얼의 RenderTargetQuad 정점 입력에만 있고, 그
 // 입력에는 다른 pass가 없다. 블렌드는 가리지 않는다. 엔진 기본 머티리얼에는 없다.
 TEST(RendererShaders_RenderTargetQuadPairsOnlyWithItsInput) {
@@ -2016,6 +2188,9 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
     constexpr usize DefaultRayOpacityTypes = 1;
     // grass map VS·PS(55.7절)는 지형 정점 입력에만 있다.
     constexpr usize DefaultTerrainGrassTypes = 2;
+    // 가상 텍스처의 페이지를 그리는 VS와 PS 여섯(VirtualTexture 6.3절)은 정적 메시, 스플라인 메시,
+    // 지형 정점 입력에만 있다.
+    constexpr usize DefaultVirtualTextureTypes = 7;
     constexpr uint64 Bundle = 7;
     for (const auto& expected : cases) {
         shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
@@ -2055,15 +2230,15 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
             defaultBytes.View(), Bundle, false, defaults));
         CHECK(countOf(defaults.View(), render::StaticMeshVertexInputName.hash) ==
               expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes +
-                  DefaultRayOpacityTypes + CardCaptureTypes);
+                  DefaultRayOpacityTypes + CardCaptureTypes + DefaultVirtualTextureTypes);
         CHECK(countOf(defaults.View(), render::SkinnedMeshVertexInputName.hash) ==
               expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes);
         CHECK(countOf(defaults.View(), render::TerrainVertexInputName.hash) ==
               expected.defaultCount + DefaultRayDeformTypes + DefaultRayOpacityTypes +
-                  DefaultTerrainGrassTypes);
+                  DefaultTerrainGrassTypes + DefaultVirtualTextureTypes);
         CHECK(countOf(defaults.View(), render::SplineMeshVertexInputName.hash) ==
-              expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes -
-                  VoxelMaterialTypes);
+              expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes +
+                  DefaultVirtualTextureTypes - VoxelMaterialTypes);
         CHECK(countOf(defaults.View(), render::PolyteVertexInputName.hash) ==
               expected.polyteCount + (expected.polyteCount != 0 ? DefaultVelocityTypes : 0));
         for (const shader::ShaderLibraryCombination& plan : defaults) {
@@ -2106,6 +2281,8 @@ struct MaterialVariant {
     // Forward+ screen-space 반사 설정(FORWARD_SCREEN_SPACE_REFLECTIONS 1 — Renderer 34.2절
     // RS10d)이다.
     bool forwardScreenSpaceReflections = false;
+    // RuntimeVirtualTextureOutput 노드의 출력 함수 아홉이다(VirtualTexture 6.3절).
+    bool virtualTextureOutputs = false;
 };
 
 constexpr MaterialVariant Variants[] = {
@@ -2115,7 +2292,8 @@ constexpr MaterialVariant Variants[] = {
     {"MaskedWpoPdo", true, true, true, true, 1, 0},
     // coverage와 PDO SV_Depth를 함께 낸다.
     {"MaskedCoveragePdo", true, false, false, true, 1, 0, true},
-    {"OpaqueForwardSsr", false, false, false, false, 1, 0, false, true}};
+    {"OpaqueForwardSsr", false, false, false, false, 1, 0, false, true},
+    {"MaskedVirtualTexture", true, false, true, false, 1, 0, false, false, true}};
 
 // 함수형 값의 시험 인자다(테이블의 모든 인자 있는 함수 — 없으면 시험 실패).
 struct ArgumentRule {
@@ -2297,6 +2475,20 @@ bool BuildMaterialSource(const MaterialVariant& variant, String& out) noexcept {
          << "    return " << (variant.pdo ? "MaterialTestPixelTotal(c).y" : "0.0") << ";\n}\n\n"
          << "float4 EvaluateMaterialPreview(in MaterialInputs c) {\n"
          << "    return float4(0.0, 0.0, 0.0, 0.0);\n}\n";
+    if (variant.virtualTextureOutputs) {
+        text << "\n#define MATERIAL_CUSTOM_OUTPUT_VIRTUALTEXTUREOUTPUT 9\n";
+        for (uint32 index = 0; index < 9; ++index) {
+            text << "#define MATERIAL_HAS_CUSTOM_OUTPUT_VIRTUALTEXTUREOUTPUT" << index << " 1\n"
+                 << "float4 EvaluateMaterialCustomOutput_VirtualTextureOutput" << index
+                 << "(in MaterialInputs c) {\n"
+                 << "    return MaterialContextRuntimeVirtualTextureCustomData(c) +\n"
+                 << "           MaterialContextRuntimeVirtualTextureOutputLevel(c) +\n"
+                 << "           MaterialContextRuntimeVirtualTextureMaxLevel(c) +\n"
+                 << "           float4(MaterialContextRuntimeVirtualTextureOutputDerivative(c), "
+                 << index << ".0, 1.0);\n}\n";
+        }
+    }
+
     if (!text.Status()) {
         return false;
     }
@@ -2455,6 +2647,8 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
     // 불투명 머티리얼이 쓰는 조합만 쿠킹된다.
     MaterialShaderTraits litTraits(allocator);
     litTraits.shadingModels = Bit(ShadingModel::DefaultLit);
+    // 가상 텍스처의 페이지를 그리는 PS 여섯을 다 컴파일한다.
+    litTraits.virtualTextureOutputs = 0xff;
     const Array<uint8> litBytes = TraitsBytes(litTraits);
     const auto fitsVertexInput = [&](const shader::ShaderTypeDesc& type,
                                      const shader::ShaderVertexInputType& input, uint32 permutation,
@@ -2582,81 +2776,86 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
 
             const shader::VertexInputTypeId mainInput =
                 vertexInputAxis ? mainInputType->id : shader::NoVertexInputType;
-            // 차원이 둘 이상이면 거르기를 지난 첫 퍼뮤테이션만 컴파일한다(전부는 쿠킹이 본다).
-            uint32 permutation = 0;
-            while (permutation < permutationCount.Value() && type->shouldCompile != nullptr &&
-                   !type->shouldCompile(mainInput, permutation, facts)) {
-                ++permutation;
-            }
-
-            if (permutation == permutationCount.Value()) {
-                continue;
-            }
-
-            const usize dimensionCount = type->permutation.dimensions.Size();
-            auto permutationDefines =
-                UniquePtr<Array<shader::ShaderDefine>>::TryMake(allocator, allocator);
-            REQUIRE(permutationDefines);
-            uint32 valueIds[8] = {};
-            REQUIRE(dimensionCount <= 8);
-            REQUIRE(shader::DecodeShaderPermutation(type->permutation, permutation,
-                                                    Span<uint32>(valueIds, dimensionCount)));
-            for (usize at = 0; at < dimensionCount; ++at) {
-                const shader::ShaderPermutationDimension& dimension =
-                    type->permutation.dimensions[at];
-                auto made = UniquePtr<PermutationDefine>::TryMake(allocator);
-                REQUIRE(made);
-                auto value = shader::ShaderPermutationDefineValue(dimension, valueIds[at]);
-                REQUIRE(value);
-                (void)snprintf(made.Value()->value, sizeof(made.Value()->value), "%d",
-                               value.Value());
-                REQUIRE(permutationDefines.Value()->TryPushBack(
-                    shader::ShaderDefine{dimension.defineName, StringView(made.Value()->value)}));
-                REQUIRE(defines.TryPushBack(Move(made.Value())));
-            }
-
-            for (usize index = 0; index < materialCount; ++index) {
-                shader::ShaderCompileJob job;
-                job.defines = permutationDefines.Value()->View();
-                job.format = snapshot.Get();
-                job.entryPath = type->sourcePath;
-                job.entryPoint = type->entryPoint;
-                job.stage = type->stage;
-                job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
-                job.parameterLayouts = type->parameterLayouts;
-                job.requiredFeatures = type->requiredFeatures;
-                if (mainInputType != nullptr) {
-                    job.vertexInputSource = mainInputType->sourcePath;
+            // 차원이 둘 이상이면 거르기를 지난 첫 퍼뮤테이션만 컴파일한다(전부는 쿠킹이 본다). 가상
+            // 텍스처의 압축 CS는 종류와 블록 형식마다 식이 달라 모두 컴파일한다.
+            const bool everyPermutation =
+                type->nameHash == render::RuntimeVirtualTextureCompressComputeType.hash;
+            for (uint32 permutation = 0; permutation < permutationCount.Value(); ++permutation) {
+                if (type->shouldCompile != nullptr &&
+                    !type->shouldCompile(mainInput, permutation, facts)) {
+                    continue;
                 }
 
-                if (materialType) {
-                    job.materialSource = sources[index]->View();
-                    // 머티리얼 job 정책(SSD79): 경고는 진단이다. 아래에서 진단이 없음을 단언한다.
-                    job.options.warningsAsErrors = false;
+                const usize dimensionCount = type->permutation.dimensions.Size();
+                auto permutationDefines =
+                    UniquePtr<Array<shader::ShaderDefine>>::TryMake(allocator, allocator);
+                REQUIRE(permutationDefines);
+                uint32 valueIds[8] = {};
+                REQUIRE(dimensionCount <= 8);
+                REQUIRE(shader::DecodeShaderPermutation(type->permutation, permutation,
+                                                        Span<uint32>(valueIds, dimensionCount)));
+                for (usize at = 0; at < dimensionCount; ++at) {
+                    const shader::ShaderPermutationDimension& dimension =
+                        type->permutation.dimensions[at];
+                    auto made = UniquePtr<PermutationDefine>::TryMake(allocator);
+                    REQUIRE(made);
+                    auto value = shader::ShaderPermutationDefineValue(dimension, valueIds[at]);
+                    REQUIRE(value);
+                    (void)snprintf(made.Value()->value, sizeof(made.Value()->value), "%d",
+                                   value.Value());
+                    REQUIRE(permutationDefines.Value()->TryPushBack(shader::ShaderDefine{
+                        dimension.defineName, StringView(made.Value()->value)}));
+                    REQUIRE(defines.TryPushBack(Move(made.Value())));
                 }
 
-                REQUIRE(jobs.TryPushBack(job));
-                REQUIRE(infos.TryPushBack(JobInfo{materialType ? sourceNames[index] : "", type}));
-                const bool terrainEngineType =
-                    !materialType && type->shouldCompile != nullptr &&
-                    type->shouldCompile(terrainInput.id, permutation, facts);
-                // 머티리얼 velocity는 지형 정점 입력에 없다(53.5절 FU5).
-                const bool terrainMaterialType =
-                    materialType &&
-                    (terrainInput.shouldCompile == nullptr ||
-                     terrainInput.shouldCompile(*type, permutation, facts)) &&
-                    (type->shouldCompile == nullptr ||
-                     type->shouldCompile(terrainInput.id, permutation, facts));
-                if (vertexInputAxis && mainInput != terrainInput.id &&
-                    (terrainMaterialType || terrainEngineType)) {
-                    job.vertexInputSource = terrainInput.sourcePath;
+                for (usize index = 0; index < materialCount; ++index) {
+                    shader::ShaderCompileJob job;
+                    job.defines = permutationDefines.Value()->View();
+                    job.format = snapshot.Get();
+                    job.entryPath = type->sourcePath;
+                    job.entryPoint = type->entryPoint;
+                    job.stage = type->stage;
+                    job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
+                    job.parameterLayouts = type->parameterLayouts;
+                    job.requiredFeatures = type->requiredFeatures;
+                    if (mainInputType != nullptr) {
+                        job.vertexInputSource = mainInputType->sourcePath;
+                    }
+
+                    if (materialType) {
+                        job.materialSource = sources[index]->View();
+                        // 머티리얼 job 정책(SSD79): 경고는 진단이다. 아래에서 진단이 없음을
+                        // 단언한다.
+                        job.options.warningsAsErrors = false;
+                    }
+
                     REQUIRE(jobs.TryPushBack(job));
-                    REQUIRE(infos.TryPushBack(
-                        JobInfo{materialType ? sourceNames[index] : "Terrain", type}));
+                    REQUIRE(
+                        infos.TryPushBack(JobInfo{materialType ? sourceNames[index] : "", type}));
+                    const bool terrainEngineType =
+                        !materialType && type->shouldCompile != nullptr &&
+                        type->shouldCompile(terrainInput.id, permutation, facts);
+                    // 머티리얼 velocity는 지형 정점 입력에 없다(53.5절 FU5).
+                    const bool terrainMaterialType =
+                        materialType &&
+                        (terrainInput.shouldCompile == nullptr ||
+                         terrainInput.shouldCompile(*type, permutation, facts)) &&
+                        (type->shouldCompile == nullptr ||
+                         type->shouldCompile(terrainInput.id, permutation, facts));
+                    if (vertexInputAxis && mainInput != terrainInput.id &&
+                        (terrainMaterialType || terrainEngineType)) {
+                        job.vertexInputSource = terrainInput.sourcePath;
+                        REQUIRE(jobs.TryPushBack(job));
+                        REQUIRE(infos.TryPushBack(
+                            JobInfo{materialType ? sourceNames[index] : "Terrain", type}));
+                    }
+                }
+
+                REQUIRE(defineLists.TryPushBack(Move(permutationDefines.Value())));
+                if (!everyPermutation) {
+                    break;
                 }
             }
-
-            REQUIRE(defineLists.TryPushBack(Move(permutationDefines.Value())));
         }
     }
 

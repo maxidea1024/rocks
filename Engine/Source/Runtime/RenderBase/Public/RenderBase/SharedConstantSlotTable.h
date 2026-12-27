@@ -31,9 +31,9 @@
 //   bindings.Apply(commands, map.Value());
 namespace rocks::render {
 
-// 표 하나의 최대 slot 수다(RenderBase 9.11절 개정 82 — 렌더러 아홉 + 여유. 셰이더 하나가 쓰는 상수
-// 버퍼 수는 9.5절 예산 10으로 따로 검사한다).
-inline constexpr usize MaxSharedConstantSlots = 16;
+// 표 하나의 최대 slot 수다(RenderBase 9.14절). 등록하는 수의 상한이다. 셰이더 하나가 쓰는 상수 버퍼
+// 수는 9.5절 예산으로 따로 검사한다.
+inline constexpr usize MaxSharedConstantSlots = 24;
 // slot 이름의 최대 byte 수(NUL 제외)다.
 inline constexpr usize MaxSharedConstantSlotNameBytes = 64;
 // 순번이 없다는 표지다.

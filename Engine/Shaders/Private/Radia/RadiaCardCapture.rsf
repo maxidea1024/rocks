@@ -15,7 +15,7 @@
 #include "/Engine/Private/Radia/RadiaCardSurface.rsh"
 
 VertexInputVaryings RadiaCardCaptureVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
-    return RadiaCardVertex(input, instanceId);
+    return MeshPassMaterialVertexWithoutOffset(input, instanceId);
 }
 
 void RadiaCardCapturePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,

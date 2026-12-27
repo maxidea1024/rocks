@@ -152,14 +152,8 @@ PixelFormat PlainFormat(const graphics::Device& device, const ContentRule& rule,
                                                        : PixelFormat::R16Float;
     }
 
-    // 압축하지 않는 종류도 채널을 compute로 묶어 적은 뒤 옮긴다(6.5절). OpenGL ES처럼 BGRA에 적지
-    // 못하는 장치는 RGBA다. sRGB 형식에는 적지 않으므로 linear 형식으로 본다.
-    const PixelFormat swapped = layer.srgb ? PixelFormat::BGRA8UnormSrgb : PixelFormat::BGRA8Unorm;
-    if (CanPaint(device, swapped) &&
-        Has(device, PixelFormat::BGRA8Unorm, PixelFormatCaps::StorageWrite)) {
-        return swapped;
-    }
-
+    // 압축하지 않는 종류도 채널을 compute로 묶어 적은 뒤 옮긴다(6.5절). BGRA는 compute로 적을 수
+    // 없는 장치가 있어 쓰지 않는다.
     return layer.srgb ? PixelFormat::RGBA8UnormSrgb : PixelFormat::RGBA8Unorm;
 }
 

@@ -5,10 +5,12 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
+#include <MaterialSchema/MaterialVirtualTextureOutput.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderBase/UiMaterialShaders.h>
 #include <RendererShaders/PolyteShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <RendererShaders/VirtualTextureShaderTypes.h>
 #include <ShaderCore/ShaderBindingLayout.h>
 #include <ShaderCore/ShaderLibrary.h>
 #include <ShaderCore/ShaderParameterLayout.h>
@@ -40,14 +42,15 @@ enum class BundleLighting : uint8 {
 };
 
 // 머티리얼 묶음 하나의 Project 라이브러리를 types 항목으로 만들어 연다(라이브러리 렌더 경로
-// renderPaths, 형식의 MRT 수 renderTargets, 형식 기능 features, 정적 조명 lighting).
+// renderPaths, 형식의 MRT 수 renderTargets, 형식 기능 features, 정적 조명 lighting, 가상 텍스처의
+// 페이지를 그리는 PS의 퍼뮤테이션 bit virtualTexturePixels).
 struct BundleSet {
     explicit BundleSet(
         Span<const shader::ShaderTypeName> types,
         uint32 renderPaths = shader::ShaderRenderPathForwardPlus, uint32 renderTargets = 0,
         uint32 features = 0,
         shader::VertexInputTypeId vertexInput = render::StaticMeshVertexInputName.hash,
-        BundleLighting lighting = BundleLighting::None) noexcept
+        BundleLighting lighting = BundleLighting::None, uint32 virtualTexturePixels = 0) noexcept
         : registry(Allocator_()), device(Allocator_()) {
         if (!registry.Freeze()) {
             return;
@@ -57,7 +60,7 @@ struct BundleSet {
         Array<shader::ShaderLibraryValue> values(Allocator_());
         Array<shader::ShaderLibraryBuildEntry> entries(Allocator_());
         if (!layouts.TryReserve(types.Size()) || !values.TryReserve(types.Size() * 2) ||
-            !entries.TryReserve(types.Size() * 2)) {
+            !entries.TryReserve(types.Size() * 2 + render::RuntimeVirtualTexturePassOutputCount)) {
             return;
         }
 
@@ -75,7 +78,8 @@ struct BundleSet {
                                type.hash == render::VelocityMaterialPixelType.hash ||
                                type.hash == render::DepthPassPixelType.hash ||
                                type.hash == render::RenderTargetQuadPixelType.hash ||
-                               type.hash == render::UiMaterialPixelType.hash;
+                               type.hash == render::UiMaterialPixelType.hash ||
+                               type.hash == render::RuntimeVirtualTexturePixelType.hash;
             const uint32 stage = pixel ? shader::ShaderStagePixel : shader::ShaderStageVertex;
             shader::ShaderBindingLayout layout(Allocator_());
             layout.stage = stage;
@@ -99,6 +103,18 @@ struct BundleSet {
             entry.layoutSignature =
                 shader::ShaderParameterLayoutSignature(Span<const shader::ShaderParameterLayout>());
             entry.values = Span<const shader::ShaderLibraryValue>(values.Data() + first, 2);
+            if (type.hash == render::RuntimeVirtualTexturePixelType.hash) {
+                for (uint32 output = 0; output < render::RuntimeVirtualTexturePassOutputCount;
+                     ++output) {
+                    if ((virtualTexturePixels & (1u << output)) != 0) {
+                        entry.key.permutationId = output;
+                        (void)entries.TryPushBack(entry);
+                    }
+                }
+
+                continue;
+            }
+
             (void)entries.TryPushBack(entry);
             const bool basePass = type.hash == render::ForwardOpaqueVertexType.hash ||
                                   type.hash == render::ForwardOpaquePixelType.hash ||
@@ -339,6 +355,47 @@ TEST(RendererShaders_MaterialBundlePolytePasses) {
     CHECK(render::MaterialHasPolytePasses(*velocity.set, Bundle, responsive));
     CHECK(!render::MaterialHasPolytePasses(*raster.set, Bundle, offset));
     CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, responsive));
+}
+
+// 가상 텍스처에 그리는 머티리얼은 VS와, 내는 출력을 적는 PS마다 있어야 한다(VirtualTexture 6.3절).
+// 노드가 없는 머티리얼, 저장 이미지가 없는 형식, 그리지 않는 정점 입력은 요구하지 않는다.
+TEST(RendererShaders_MaterialBundleVirtualTexturePages) {
+    const shader::ShaderTypeName types[] = {
+        render::ForwardOpaqueVertexType, render::ForwardOpaquePixelType,
+        render::RuntimeVirtualTexturePixelType, render::RuntimeVirtualTextureVertexType};
+    const Span<const shader::ShaderTypeName> noVertex(types, 3);
+    const Span<const shader::ShaderTypeName> baseOnly(types, 2);
+    const uint32 forward = shader::ShaderRenderPathForwardPlus;
+    const uint32 storage = shader::ShaderFeaturePixelStorage;
+    const shader::VertexInputTypeId mesh = render::StaticMeshVertexInputName.hash;
+    const shader::VertexInputTypeId skinned = render::SkinnedMeshVertexInputName.hash;
+    // 색은 세 PS가 적는다: BaseColor, BaseColorNormalRoughness, BaseColorNormalSpecular.
+    const uint32 colorPixels = 7u;
+    const BundleLighting unlit = BundleLighting::None;
+    BundleSet full(types, forward, 0, storage, mesh, unlit, colorPixels);
+    BundleSet pixelMissing(types, forward, 0, storage, mesh, unlit, 3u);
+    BundleSet vertexMissing(noVertex, forward, 0, storage, mesh, unlit, colorPixels);
+    BundleSet none(baseOnly, forward, 0, storage);
+    BundleSet noStorage(baseOnly, forward, 0, 0);
+    BundleSet onSkinned(baseOnly, forward, 0, storage, skinned);
+    REQUIRE(full.ready && pixelMissing.ready && vertexMissing.ready && none.ready &&
+            noStorage.ready && onSkinned.ready);
+
+    material::MaterialShaderTraitsFixed color = UnlitTraits();
+    color.virtualTextureOutputs =
+        material::VirtualTextureOutputBit(material::MaterialVirtualTextureOutput::BaseColor);
+    material::MaterialShaderTraitsFixed height = UnlitTraits();
+    height.virtualTextureOutputs =
+        material::VirtualTextureOutputBit(material::MaterialVirtualTextureOutput::WorldHeight);
+    CHECK(Judge(full, color) == render::MaterialBundleState::Complete);
+    CHECK(Judge(pixelMissing, color) == render::MaterialBundleState::Incomplete);
+    CHECK(Judge(vertexMissing, color) == render::MaterialBundleState::Incomplete);
+    CHECK(Judge(none, color) == render::MaterialBundleState::Incomplete);
+    CHECK(Judge(full, height) == render::MaterialBundleState::Incomplete);
+    CHECK(Judge(none, UnlitTraits()) == render::MaterialBundleState::Complete);
+    CHECK(Judge(noStorage, color) == render::MaterialBundleState::Complete);
+    CHECK(render::MaterialBundlePasses(*onSkinned.set, Bundle, skinned, color) ==
+          render::MaterialBundleState::Complete);
 }
 
 // render target에 그리는 셰이더(RenderTargetTexture 7.3절)는 Surface면 그 정점 입력의 둘,

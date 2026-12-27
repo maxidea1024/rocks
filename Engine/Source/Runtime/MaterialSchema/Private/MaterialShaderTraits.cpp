@@ -72,6 +72,7 @@ Result<void> WriteMaterialShaderTraits(const MaterialShaderTraits& traits,
     writer.WriteU8(traits.frontLayerTranslucency ? 1 : 0);
     writer.WriteU8(traits.composesTransmittance ? 1 : 0);
     writer.WriteU8(traits.usesTerrainGrass ? 1 : 0);
+    writer.WriteU8(traits.virtualTextureOutputs);
     if (traits.customOutputs.Size() > NumericLimits<uint32>::Max()) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
@@ -144,6 +145,7 @@ bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept 
     const uint8 frontLayerTranslucency = reader.ReadU8();
     const uint8 composesTransmittance = reader.ReadU8();
     const uint8 usesTerrainGrass = reader.ReadU8();
+    out.virtualTextureOutputs = reader.ReadU8();
     out.customOutputCount = reader.ReadLittleEndian<uint32>();
     if (reader.Failed() || version != MaterialShaderTraitsVersion || domain > LastDomain ||
         blend > LastBlendMode || pass > LastTranslucencyPass || quality > LastQuality ||
@@ -266,6 +268,7 @@ Result<void> ReadMaterialShaderTraits(Span<const uint8> bytes, MaterialShaderTra
     out.frontLayerTranslucency = fixed.frontLayerTranslucency;
     out.composesTransmittance = fixed.composesTransmittance;
     out.usesTerrainGrass = fixed.usesTerrainGrass;
+    out.virtualTextureOutputs = fixed.virtualTextureOutputs;
     out.customOutputs.Clear();
     for (uint32 index = 0; index < fixed.customOutputCount; ++index) {
         const uint32 length = reader.ReadLittleEndian<uint32>();

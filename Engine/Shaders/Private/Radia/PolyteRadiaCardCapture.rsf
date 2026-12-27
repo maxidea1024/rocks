@@ -25,7 +25,7 @@ PolyteRadiaCardVaryings PolyteRadiaCardVertex(uint vertexId : SV_VertexID, uint 
     PolyteRadiaCardVaryings varyings = (PolyteRadiaCardVaryings)0;
     varyings.vertex.position = MeshPassPolyteNoPosition();
     if (corner.visible) {
-        varyings.vertex = RadiaCardVertex(corner.input, corner.row);
+        varyings.vertex = MeshPassMaterialVertexWithoutOffset(corner.input, corner.row);
         varyings.side = corner.surface.y;
     }
 

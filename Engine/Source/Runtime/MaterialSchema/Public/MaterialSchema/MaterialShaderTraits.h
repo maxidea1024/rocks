@@ -27,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 22;
+inline constexpr uint32 MaterialShaderTraitsVersion = 23;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -138,6 +138,9 @@ struct MaterialShaderTraits {
     // 지형 grass map이 읽을 것이 있다(GrassWeight나 PhysicalMaterial 결과, World Position Offset —
     // Renderer 55.7절, 버전 22). 에디터가 component마다 grass map을 그리는 셰이더를 컴파일한다.
     bool usesTerrainGrass = false;
+    // RuntimeVirtualTextureOutput 노드에 연결한 출력의 bit다(MaterialVirtualTextureOutput —
+    // Docs/Design/VirtualTexture 6.3절, 버전 23). 0이면 가상 텍스처에 그리지 않는다.
+    uint8 virtualTextureOutputs = 0;
 };
 
 // traits의 정규 바이트를 out 끝에 덧붙인다(8.3절 배치 — little-endian). 오류: 이름이 u32 길이를

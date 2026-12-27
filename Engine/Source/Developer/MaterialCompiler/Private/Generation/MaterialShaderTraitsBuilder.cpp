@@ -157,6 +157,7 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
                                output.name == TerrainPhysicalMaterialOutputName;
     }
 
+    out.virtualTextureOutputs = translation.virtualTextureOutputMask;
     const bool movesMesh = out.usesWpo || out.usesPdo || firstPerson;
     out.writesVelocity = translucent
                              ? desc.outputTranslucentVelocity

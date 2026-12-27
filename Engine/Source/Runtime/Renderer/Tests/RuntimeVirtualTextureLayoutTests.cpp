@@ -93,8 +93,8 @@ TEST(RuntimeVirtualTextureLayout_StaysPlainWhenBlocksCannotBeStored) {
     constexpr auto None = RuntimeVirtualTextureCompression::None;
     const VirtualTextureContent content = VirtualTextureContent::BaseColorNormalSpecular;
     LayoutBench bench;
-    CHECK(HasLayers(bench.Choose(content, false), None, PixelFormat::BGRA8UnormSrgb,
-                    PixelFormat::BGRA8Unorm));
+    CHECK(HasLayers(bench.Choose(content, false), None, PixelFormat::RGBA8UnormSrgb,
+                    PixelFormat::RGBA8Unorm));
     for (const PixelFormat blocks : {PixelFormat::RGBA16Uint, PixelFormat::RGBA32Uint}) {
         bench.device.OverridePixelFormatCaps(blocks, PixelFormatCaps::Sampled);
         CHECK(bench.Choose(content).compression == None);
@@ -115,18 +115,14 @@ TEST(RuntimeVirtualTextureLayout_PlainFormatsFollowTheDevice) {
     CHECK(HasLayers(bench.Choose(VirtualTextureContent::Displacement, false), None,
                     PixelFormat::R16Unorm));
     CHECK(HasLayers(bench.Choose(VirtualTextureContent::BaseColorNormalSpecularMaskYCoCg, false),
-                    None, PixelFormat::BGRA8Unorm, PixelFormat::BGRA8Unorm,
-                    PixelFormat::BGRA8Unorm));
+                    None, PixelFormat::RGBA8Unorm, PixelFormat::RGBA8Unorm,
+                    PixelFormat::RGBA8Unorm));
     bench.device.OverridePixelFormatCaps(PixelFormat::R16Unorm,
                                          PixelFormatCaps::Sampled | PixelFormatCaps::Filterable);
     CHECK(HasLayers(bench.Choose(VirtualTextureContent::WorldHeight), None, PixelFormat::R16Float));
-    // BGRA에 그릴 수 있어도 compute로 적지 못하면 두 layer 모두 RGBA다.
-    bench.device.OverridePixelFormatCaps(
-        PixelFormat::BGRA8Unorm, PixelFormatCaps::Sampled | PixelFormatCaps::Filterable |
-                                     PixelFormatCaps::RenderTarget | PixelFormatCaps::Blendable);
     CHECK(HasLayers(bench.Choose(VirtualTextureContent::BaseColorNormalSpecular, false), None,
                     PixelFormat::RGBA8UnormSrgb, PixelFormat::RGBA8Unorm));
-    // BGRA를 아예 그리지 못하는 장치다.
+    // 압축 형식을 하나도 읽지 못하는 장치다.
     bench.device.SetPixelFormatCaps(PixelFormatCaps::None);
     CHECK(HasLayers(bench.Choose(VirtualTextureContent::BaseColor), None,
                     PixelFormat::RGBA8UnormSrgb));

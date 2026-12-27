@@ -1460,6 +1460,11 @@ HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexce
 // TerrainGrass*: Surface 영역이고 GrassWeight 출력이 있다(Renderer 55.7절).
 ROCKS_RENDERERSHADERS_API bool
 TerrainGrassMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// RuntimeVirtualTexture*: Surface 영역이고 RuntimeVirtualTextureOutput 노드에 연결한 출력이 있거나
+// 엔진 기본 머티리얼이다(Docs/Design/VirtualTexture 6.3절). PS는 출력마다 더 거른다
+// (RendererShaders/VirtualTextureShaderTypes.h RuntimeVirtualTexturePassOutputs).
+ROCKS_RENDERERSHADERS_API bool
+RuntimeVirtualTexturePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // DepthPassPixel: 마스크 또는 PDO를 쓴다.
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
@@ -1548,8 +1553,9 @@ enum class MaterialBundleState : uint8 {
 // 않는 pass)은 판정에 들지 않는다. 엔진 기본 머티리얼(traits.engineDefaultMaterial)은 집합의
 // 경로에서 쓰이는 머티리얼 pass 타입 모두를 요구한다(21.4절 — 대체 대상이 어떤 pass든 그린다).
 // base pass 둘은 형식 사실 staticLighting이 참이고 StaticLightingPassNeeded면 HasLightmapPolicy인
-// 정점 입력의 라이트맵 정책 퍼뮤테이션도 있어야 한다(30.6.4절 RS7e1). 다른 타입은 퍼뮤테이션 0만
-// 본다.
+// 정점 입력의 라이트맵 정책 퍼뮤테이션도 있어야 한다(30.6.4절 RS7e1). 가상 텍스처의 페이지를 그리는
+// PS는 머티리얼이 내는 출력의 퍼뮤테이션마다 있어야 한다(VirtualTexture 6.3절). 다른 타입은
+// 퍼뮤테이션 0만 본다.
 //
 // 사용 예(렌더러가 머티리얼을 테이블에 넣을 때):
 //   if (render::MaterialBundlePasses(*project, bundle, StaticMeshVertexInputName.hash, traits) !=

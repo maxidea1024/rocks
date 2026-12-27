@@ -79,11 +79,11 @@
 | `WorldHeight` | `R16Unorm`(압축하지 않음) | | |
 | `Displacement` | BC4 | | |
 
-- 압축을 끄면 모두 `BGRA8Unorm`이고, `Displacement`는 `R16Unorm`이다.
+- 압축을 끄면 모두 `RGBA8Unorm`이고(색은 그 sRGB 형식), `Displacement`는 `R16Unorm`이다. UE는 `BGRA8`이다. 채널을 묶어 적는 정리 CS(6.5절)가 `BGRA8`에 적으려면 Vulkan은 형식을 적지 않은 저장 이미지가 필요하고 GLES는 아예 할 수 없다. `RGBA8Unorm`은 모든 장치가 그리고 섞고 거르고 compute로 적는다.
 - BC를 지원하지 않는 장치는 ETC2와 EAC를 쓴다. 둘 다 없으면 압축하지 않는다. 고른 형식은 볼륨을 만들 때 Info 한 줄로 남긴다.
 - 한 가상 텍스처의 layer는 모두 같은 압축 방식이다. BC의 일부만 읽는 장치에서 layer마다 섞지 않는다. 셰이더 하나가 모든 layer를 함께 압축하기 때문이다. 필요한 형식을 읽고 거를 수 있고, 블록을 담는 정수 형식(`RGBA16Uint`, `RGBA32Uint`)에 compute가 쓸 수 있고, `textureRegionCopyReinterpret`가 있어야 그 방식을 쓴다.
 - 낮은 품질 압축(`useLowQualityCompression`, `BaseColorNormalRoughness`에서만)은 두 layer 모두 `R5G6B5Unorm`이다. 법선 z는 늘 양수로 본다. 이 형식에 그리며 섞을 수 없는 장치는 보통 압축을 쓴다(UE와 같다).
-- `BGRA8Unorm`에 그리며 섞고 compute로 적을 수 없는 장치(GLES)에서는 `BGRA8Unorm` 대신 `RGBA8Unorm`과 그 sRGB 형식을 쓴다. 16 bit 정규화 형식이 없는 장치에서 `WorldHeight`와 `Displacement`는 `R16Float`다. 높이의 정밀도가 11 bit로 줄며, 고른 형식을 적는 Info에 나온다.
+- 16 bit 정규화 형식이 없는 장치에서 `WorldHeight`와 `Displacement`는 `R16Float`다. 높이의 정밀도가 11 bit로 줄며, 고른 형식을 적는 Info에 나온다.
 
 layer의 채널이다. 쓰는 쪽(6.5절)과 읽는 쪽(7.3절)이 이 표를 함께 따른다. 압축하지 않는 풀도 같은 배치다.
 
@@ -98,4 +98,5 @@ layer의 채널이다. 쓰는 쪽(6.5절)과 읽는 쪽(7.3절)이 이 표를 �
 | `WorldHeight`, `Displacement` | r 값 | | |
 
 - 법선은 n × 127/255 + 127/255로 적고, z는 x와 y로 구한다. 부호가 없는 종류는 양수다.
-- YCoCg의 배율은 블록마다 정하고, 압축하지 않으면 b가 0이다(배율 1). 식은 UE의 `VirtualTextureUnpackBaseColorYCoCg`와 같다.
+- YCoCg의 배율은 블록마다 정하고, 압축하지 않으면 b가 0이다(배율 1). 식은 UE의 `VirtualTextureUnpackBaseColorYCoCg`와 같다. UE처럼 linear 색을 바꾼다.
+- `BaseColorNormalRoughness`의 layer 1은 a가 1이다. 채널이 셋뿐이지만 색 끝점이 세 채널에 함께 맞도록 UE처럼 BC3에 담는다.

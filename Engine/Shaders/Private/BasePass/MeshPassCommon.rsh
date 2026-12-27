@@ -121,6 +121,19 @@ VertexInputVaryings MeshPassMaterialVertex(VertexInputAttributes input, uint ins
                                   MeshPassRasterClipPosition(intermediates, translated));
 }
 
+// WPO를 더하지 않고 그리기 거리로도 버리지 않는 픽셀 입력이다. 카메라와 상관없는 표면을 남기는 pass(Radia 카드 —
+// Renderer 37.5g절 3.1, 가상 텍스처의 페이지 — VirtualTexture 6.3절)가 쓴다.
+VertexInputVaryings MeshPassMaterialVertexWithoutOffset(VertexInputAttributes input, uint instanceId) {
+    const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId);
+    // 보간하는 머티리얼 값(UV 등)만 쓴다.
+    const MaterialVertexInputs inputs = VertexInputGetMaterialVertexInputs(input, intermediates);
+    MaterialVertexResult result = (MaterialVertexResult)0;
+    EvaluateMaterialVertex(inputs, result);
+    const float3 translated = intermediates.translatedWorldPosition;
+    return VertexInputGetVaryings(input, intermediates, result, translated,
+                                  MeshPassClipPosition(VertexInputGetRasterPosition(intermediates, translated)));
+}
+
 // 머티리얼 VS의 픽셀 입력 전체와 정점 world 법선이다(UE VertexParameters.TangentToWorld[2] — 정점 조명, Renderer
 // 52.12절 TLV6b2).
 VertexInputVaryings MeshPassMaterialVertexWithNormal(VertexInputAttributes input, uint instanceId,

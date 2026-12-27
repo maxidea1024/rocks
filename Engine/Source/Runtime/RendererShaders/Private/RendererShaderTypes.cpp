@@ -804,6 +804,70 @@ constexpr shader::ShaderTypeDesc MakeTerrainGrassPass(shader::ShaderTypeName nam
     return desc;
 }
 
+// 런타임 가상 텍스처의 페이지를 그리는 정점 입력인가다(Docs/Design/VirtualTexture 6.3절).
+bool IsVirtualTextureVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
+    return vertexInputType == StaticMeshVertexInputName.hash ||
+           vertexInputType == SplineMeshVertexInputName.hash ||
+           vertexInputType == TerrainVertexInputName.hash;
+}
+
+// 머티리얼이 그 PS의 출력을 하나라도 내는가다. 엔진 기본 머티리얼은 표면의 값으로 모두 낸다.
+bool RuntimeVirtualTexturePixelNeeded(const material::MaterialShaderTraitsFixed& traits,
+                                      uint32 permutationId) noexcept {
+    const uint8 outputs = RuntimeVirtualTexturePassOutputs(
+        static_cast<RuntimeVirtualTexturePassOutput>(permutationId));
+    return RuntimeVirtualTexturePassNeeded(traits) &&
+           (traits.engineDefaultMaterial || (traits.virtualTextureOutputs & outputs) != 0);
+}
+
+bool RuntimeVirtualTexturePixelShouldCompile(Span<const uint8> traitsBytes,
+                                             shader::VertexInputTypeId vertexInputType,
+                                             uint32 permutationId,
+                                             const shader::ShaderFormatFacts& format) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    return MaterialPassShouldCompile<&RuntimeVirtualTexturePassNeeded>(
+               traitsBytes, vertexInputType, permutationId, format) &&
+           ReadTraits(traitsBytes, traits) &&
+           RuntimeVirtualTexturePixelNeeded(traits, permutationId);
+}
+
+constexpr shader::ShaderParameterLayout RuntimeVirtualTexturePassLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
+    shader::ShaderParameterLayoutOf<RuntimeVirtualTexturePassConstants>()};
+
+// 셰이더는 저장 이미지를 쓰지 않는다. 가상 텍스처를 읽을 수 없는 형식(VTD14)에서 굽지 않으려고
+// 요구한다.
+constexpr shader::ShaderTypeDesc
+MakeRuntimeVirtualTexturePass(shader::ShaderTypeName name, uint32 stage,
+                              shader::ShaderMaterialShouldCompileFunction filter) noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeMaterialPass(name, "/Engine/Private/VirtualTexture/RuntimeVirtualTexturePass.rsf",
+                         name.name, stage, filter, 0);
+    desc.requiredFeatures = shader::ShaderFeaturePixelStorage;
+    desc.parameterLayouts = RuntimeVirtualTexturePassLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc MakeRuntimeVirtualTexturePixelPass() noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeRuntimeVirtualTexturePass(RuntimeVirtualTexturePixelType, shader::ShaderStagePixel,
+                                      &RuntimeVirtualTexturePixelShouldCompile);
+    desc.permutation.dimensions = virtual_texture::OutputDimensions;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc RuntimeVirtualTextureVertexDesc =
+    MakeRuntimeVirtualTexturePass(RuntimeVirtualTextureVertexType, shader::ShaderStageVertex,
+                                  &MaterialPassShouldCompile<&RuntimeVirtualTexturePassNeeded>);
+constexpr shader::ShaderTypeDesc RuntimeVirtualTexturePixelDesc =
+    MakeRuntimeVirtualTexturePixelPass();
+
 constexpr shader::ShaderTypeDesc TerrainGrassVertexDesc =
     MakeTerrainGrassPass(TerrainGrassVertexType, shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc TerrainGrassPixelDesc =
@@ -3724,6 +3788,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &EditorSelectionMaterialPixelDesc,
     &TerrainGrassVertexDesc,
     &TerrainGrassPixelDesc,
+    &RuntimeVirtualTextureVertexDesc,
+    &RuntimeVirtualTexturePixelDesc,
     &RenderTargetQuadVertexDesc,
     &RenderTargetQuadPixelDesc,
     &HzbBuildComputeDesc,
@@ -4184,9 +4250,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &rough_refraction::ApplyPixelDesc,
     &rough_refraction::ApplyCompositePixelDesc,
     &rough_refraction::ApplyMsaaPixelDesc,
-    // 가상 텍스처의 페이지 테이블(VirtualTexture 4.2절)이다.
+    // 가상 텍스처의 페이지 테이블(VirtualTexture 4.2절)과 페이지의 압축과 정리(6.5절)다.
     &virtual_texture::PageTableVertexDesc,
     &virtual_texture::PageTablePixelDesc,
+    &virtual_texture::CompressComputeDesc,
+    &virtual_texture::PackComputeDesc,
     // FSR 3.1 업스케일러(50.6절 UP2b)다.
     &fsr::PrepareMotionComputeDesc,
     &fsr::PrepareInputsComputeDesc,
@@ -4239,8 +4307,9 @@ bool RenderTargetQuadInputShouldCompile(const shader::ShaderTypeDesc& type, uint
 // 정점 입력마다 없는 머티리얼 pass다. 머티리얼과 상관없는 사실이라 여기서 거른다(쿠킹의 완결 검사
 // DefaultMaterialComplete가 이 거르기를 읽는다). 지형은 움직이지 않아 velocity가 없고(45.2.6절),
 // 입자와 스플라인 메시는 재질 voxel화에 넣지 않으며(53.13·56.7절), Radia 카드는 정적 메시에만
-// 있다(37.5g절 3.1). grass map(55.7절)은 지형만 그리고, Polyte 전용 pass는 다른 정점 입력에 없고,
-// sprite 입자 voxel화(53.13d절)는 PlumeSprite만이며, OpenGL에는 Radia가 없다.
+// 있다(37.5g절 3.1). grass map(55.7절)은 지형만 그리고, 가상 텍스처의 페이지(VirtualTexture 6.3절)는
+// 정적 메시, 스플라인 메시, 지형만 그린다. Polyte 전용 pass는 다른 정점 입력에 없고, sprite 입자
+// voxel화(53.13d절)는 PlumeSprite만이며, OpenGL에는 Radia가 없다.
 template <uint64 Input>
 bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
                                       const shader::ShaderFormatFacts& format) noexcept {
@@ -4256,6 +4325,11 @@ bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32
     if (type.nameHash == TerrainGrassVertexType.hash ||
         type.nameHash == TerrainGrassPixelType.hash) {
         return Input == TerrainVertexInputName.hash;
+    }
+
+    if (type.nameHash == RuntimeVirtualTextureVertexType.hash ||
+        type.nameHash == RuntimeVirtualTexturePixelType.hash) {
+        return IsVirtualTextureVertexInput(Input);
     }
 
     const bool radia = format.backend != shader::ShaderBackend::OpenGL;
@@ -4567,6 +4641,11 @@ bool TerrainGrassMaterialNeeded(const material::MaterialShaderTraitsFixed& trait
     return traits.domain == MaterialDomain::Surface && traits.usesTerrainGrass;
 }
 
+bool RuntimeVirtualTexturePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface &&
+           (traits.engineDefaultMaterial || traits.virtualTextureOutputs != 0);
+}
+
 bool DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return !TranslucentPassNeeded(traits) && !SingleLayerWaterPassNeeded(traits) &&
            (traits.usesOpacityMask || traits.usesPdo);
@@ -4690,7 +4769,23 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
     const bool velocity =
         (IsMeshVertexInput(vertexInputType) || IsParticleVertexInput(vertexInputType)) &&
         (all || VelocityMaterialNeeded(traits));
+    // 페이지를 그리는 PS는 머티리얼이 내는 출력마다다(VirtualTexture 6.3절).
+    const bool virtualTexture =
+        IsVirtualTextureVertexInput(vertexInputType) && RuntimeVirtualTexturePassNeeded(traits);
+    bool virtualTexturePixels = true;
+    for (uint32 output = 0; virtualTexture && output < RuntimeVirtualTexturePassOutputCount;
+         ++output) {
+        virtualTexturePixels =
+            virtualTexturePixels &&
+            (!RuntimeVirtualTexturePixelNeeded(traits, output) ||
+             !shader::ShaderTypeAvailableInFormat(RuntimeVirtualTexturePixelDesc, facts) ||
+             set.FindMaterialEntry(bundleId, RuntimeVirtualTexturePixelType.hash, vertexInputType,
+                                   output)
+                 .IsOk());
+    }
+
     const bool complete =
+        present(RuntimeVirtualTextureVertexDesc, virtualTexture) && virtualTexturePixels &&
         present(ForwardOpaqueVertexDesc, !translucent && !water) &&
         present(ForwardOpaquePixelDesc, !translucent && !water) &&
         present(SingleLayerWaterVertexDesc, water) &&
@@ -4800,6 +4895,9 @@ Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
         {"Scene", &shader::ShaderParameterLayoutOf<SceneConstants>(),
          ConstantBlockLifetime::PerFrame},
         {"ShadowDepth", &shader::ShaderParameterLayoutOf<ShadowDepthConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"RuntimeVirtualTexturePass",
+         &shader::ShaderParameterLayoutOf<RuntimeVirtualTexturePassConstants>(),
          ConstantBlockLifetime::PerFrame},
         {"Fog", &shader::ShaderParameterLayoutOf<HeightFogConstants>(),
          ConstantBlockLifetime::PerFrame},

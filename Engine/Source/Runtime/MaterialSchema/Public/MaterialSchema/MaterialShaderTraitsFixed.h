@@ -120,6 +120,7 @@ struct MaterialShaderTraitsFixed {
     bool frontLayerTranslucency = false;
     bool composesTransmittance = false;
     bool usesTerrainGrass = false;
+    uint8 virtualTextureOutputs = 0;
 };
 
 } // namespace rocks::material

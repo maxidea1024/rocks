@@ -27,9 +27,15 @@
 
 ## 6.3 셰이더 `RuntimeVirtualTexturePass`
 
-- 정점 입력 축과 머티리얼 축이 있는 pass다. `MakeMaterialPass`로 등록한다. permutation은 여섯이다(1.2절 16).
-- 컴파일하는 머티리얼: Surface 도메인이고 `RuntimeVirtualTextureOutput` 노드가 있는 것과 엔진 기본 머티리얼이다. 연결한 출력의 bit는 번역 결과 `virtualTextureOutputMask`에 이미 있다. 쿠킹한 머티리얼에 이 값을 싣고, 셰이더를 고르는 머티리얼 사실에도 더한다. 노드가 없는 머티리얼은 그려지지 않으며 지도 검사가 알린다.
-- 연결한 출력이 종류와 하나도 겹치지 않으면 그리지 않는다. 기본 머티리얼은 모든 출력을 가진 것으로 본다. 셰이더를 컴파일하는 동안의 대체도 기본 머티리얼이다.
+- 정점 입력 축과 머티리얼 축이 있는 pass다. 타입은 `RuntimeVirtualTextureVertex`와 `RuntimeVirtualTexturePixel`이고, 픽셀 셰이더의 permutation은 여섯이다(1.2절 16). 정점 셰이더는 종류와 상관없다.
+- 컴파일하는 머티리얼: Surface 도메인이고 `RuntimeVirtualTextureOutput` 노드에 연결한 출력이 있는 것과 엔진 기본 머티리얼이다. 연결한 출력의 bit(`MaterialVirtualTextureOutput`)는 번역 결과 `virtualTextureOutputMask`에 있다. 셰이더를 고르는 머티리얼 사실에 `virtualTextureOutputs`로 싣고, 쿠킹한 머티리얼은 그 사실을 이미 담으므로 렌더러도 같은 값을 읽는다. 노드가 없는 머티리얼은 그려지지 않으며 지도 검사가 알린다.
+- 픽셀 셰이더는 연결한 출력이 그 permutation의 출력과 하나라도 겹칠 때만 컴파일한다. 색만 내는 머티리얼에는 높이 셰이더가 없다. 엔진 기본 머티리얼은 모든 출력을 가진 것으로 보고 여섯을 다 컴파일한다.
+- 정점 입력은 `StaticMesh`(인스턴스 묶음도 이것이다), `SplineMesh`, `Terrain` 셋이다. 스킨드 메시, 입자, Polyte에는 없다.
+- 픽셀 단계 저장 이미지가 없는 형식에는 타입이 없다(VTD14). 셰이더가 저장 이미지를 쓰지는 않지만, 읽을 수 없는 가상 텍스처를 그릴 까닭이 없다.
+- 연결한 출력이 가상 텍스처의 종류와 하나도 겹치지 않으면 그리지 않는다. 컴파일에 실패한 머티리얼은 기본 머티리얼로 그린다. 아직 컴파일하는 머티리얼은 그리지 않는다(6.6절).
+- 정점 위치에는 World Position Offset을 더하지 않는다(UE와 같다). 바람에 흔들리는 순간이 타일에 굳는 것을 막는다. 그리기 거리로 버리지도 않는다. 페이지에 보일지는 6.2절이 정한다. Radia 카드와 같은 규칙이라 정점 함수 하나(`MeshPassMaterialVertexWithoutOffset`)를 함께 쓴다.
+- 타일마다 상수 블록 `RuntimeVirtualTexturePass`를 묶는다: 에셋의 `customMaterialData`(노드 `RuntimeVirtualTextureCustomData`가 읽는다), texel의 세계 크기, level과 가장 높은 level, 볼륨의 가장 낮은 높이와 높이 범위의 역수.
+- 노드가 없는 머티리얼(엔진 기본 머티리얼뿐이다)은 표면의 색, Specular, Roughness, 픽셀 법선, 세계 Z를 내고, 불투명도는 1, 나머지는 0이다.
 
 target마다의 값이다. a는 불투명도이고, 높이를 뺀 모든 값에 a를 곱해 적는다. 네 번째 채널은 섞는 데만 쓴다. 높이에 a를 곱하면 `Max`로 섞을 때 땅이 낮아진다. 법선의 배치는 2.4절과 같고 z는 부호를 정하는 데만 쓴다.
 
@@ -42,10 +48,19 @@ target마다의 값이다. a는 불투명도이고, 높이를 뺀 모든 값에 
 | `WorldHeight` | 높이(`R16Unorm`) | | |
 | `Displacement` | 변위(`R16Unorm`) | | |
 
-- 형식은 `BGRA8Unorm`이고(GLES는 2.4절) 색은 sRGB다. `BaseColorNormalRoughness`의 색은 sRGB 형식이 아니고 셰이더가 바꾼 값을 적는다. 낮은 품질 압축이면 두 target이 `R5G6B5Unorm`이고 정리 단계 없이 그대로 복사한다. 블렌드는 색 `One, InvSrcAlpha`, alpha `Zero, One`이다. `WorldHeight`는 `Max`로 섞는다.
-- 머티리얼이 연결하지 않은 출력의 채널은 쓰지 않는다. 길 메시가 색만 내면 밑의 법선이 남는다.
+- 형식은 `RGBA8Unorm`이고 색은 sRGB다. `BaseColorNormalRoughness`의 색은 sRGB 형식이 아니고 셰이더가 바꾼 값을 적는다. 낮은 품질 압축이면 두 target이 `R5G6B5Unorm`이고 정리 단계 없이 그대로 복사한다. 블렌드는 색 `One, InvSrcAlpha`, alpha `Zero, One`이다. `WorldHeight`는 `Max`로 섞는다.
+- 머티리얼이 연결하지 않은 출력의 채널은 쓰지 않는다. 길 메시가 색만 내면 밑의 법선이 남는다. 색 쓰기 mask로 막는다. 출력마다 여는 채널은 아래 표다.
 - 법선은 볼륨 공간이 아니라 세계 공간이다.
 - 투명 물체처럼 섞으므로 깊이를 쓰지 않는다. 한 메시 안에서 겹치는 면은 삼각형 순서로 덮는다.
+
+| 셰이더 | BaseColor | Normal | Roughness | Specular | Mask | Mask4 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `BaseColor` | t0 rgb | | | | | |
+| `BaseColorNormalRoughness` | t0 rgb | t1 rb | t1 g | | | |
+| `BaseColorNormalSpecular` | t0 rgb | t1 rg, t2 b | t2 g | t2 r | t1 b | |
+| `Mask4` | | | | | | t0 rgb, t1 r |
+
+alpha 채널은 늘 닫는다. UE는 alpha를 열고 `Zero, One`으로 남기는데 결과가 같다.
 
 masked 머티리얼은 opacity mask로 자른다. 불투명도는 노드의 Opacity 입력이고 기본은 1이다.
 
@@ -59,8 +74,8 @@ masked 머티리얼은 opacity mask로 자른다. 불투명도는 노드의 Opac
 ## 6.5 압축과 복사
 
 - 그리는 중간 텍스처는 타일 여럿을 담는 격자 하나다. 한 프레임의 타일을 한 번에 그린다. 타일마다 viewport와 scissor를 바꾼다. 물체의 묶음은 페이지마다 만든다.
-- 압축 CS `RuntimeVirtualTextureCompress`가 격자 전체를 한 번에 정수 텍스처로 만든다. 아무것도 그리지 않은 자리의 값은 지울 때의 값이다: 색과 나머지는 0, 법선은 (0, 0, 1)이다.
-- 압축하지 않는 풀은 압축 CS 대신 정리 CS `RuntimeVirtualTexturePack`이 target들을 2.4절의 layer 배치로 옮긴다. target과 layer의 배치가 같은 종류(`BaseColor`, `WorldHeight`, `Displacement`, `BaseColorNormalRoughness`)는 이 단계를 건너뛴다.
+- 압축 CS `RuntimeVirtualTextureCompress`가 격자 전체를 한 번에 정수 텍스처로 만든다. permutation은 내용 종류(압축하지 않는 `WorldHeight`는 뺀다)와 BC, ETC다. D3D에는 ETC 텍스처가 없으므로 ETC를 굽지 않는다. 8 byte 블록의 layer는 `RGBA16Uint`, 16 byte 블록의 layer는 `RGBA32Uint` 텍스처에 적는다. sRGB 형식인 layer의 색은 압축하기 전에 sRGB로 바꾼다. 법선 z의 부호는 0이나 1로 반올림한다. 아무것도 그리지 않은 자리의 값은 지울 때의 값이다: 색과 나머지는 0, 법선은 (0, 0, 1)이다.
+- 압축하지 않는 풀은 압축 CS 대신 정리 CS `RuntimeVirtualTexturePack`이 target들을 2.4절의 layer 배치로 옮긴다(`Mask4`와 `BaseColorNormalSpecular` 셋). `RGBA8Unorm`에 적고, sRGB인 layer의 색은 셰이더가 sRGB로 바꾼다. 풀의 sRGB 형식과는 복사로 이어진다. target과 layer의 배치가 같은 종류(`BaseColor`, `WorldHeight`, `Displacement`, `BaseColorNormalRoughness`)는 이 단계를 건너뛴다.
 - 어느 쪽이든 4.1절의 복사로 타일마다 풀에 놓는다.
 
 ## 6.6 임시 타일
