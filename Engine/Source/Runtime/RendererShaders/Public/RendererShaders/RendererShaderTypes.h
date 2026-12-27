@@ -92,6 +92,10 @@ ROCKS_SHADER_TYPE_NAME(VoxelizeTerrainOpacityComputeType, "VoxelizeTerrainOpacit
 // 형식): 픽셀마다 cone 여섯을 추적해 화면 AO를 쓴다. 파라미터 View·VoxelAmbientOcclusionPass·
 // VoxelAmbientOcclusionResources, group 8×8.
 ROCKS_SHADER_TYPE_NAME(VoxelAmbientOcclusionComputeType, "VoxelAmbientOcclusionCompute");
+// 반 해상도 추적 결과를 깊이·법선을 보아 화면 크기로 키우는 CS(36.7.6절 VC8d — 같은
+// 원문·파라미터)다.
+ROCKS_SHADER_TYPE_NAME(VoxelAmbientOcclusionUpsampleComputeType,
+                       "VoxelAmbientOcclusionUpsampleCompute");
 // VoxelConeTracing 재질 voxel화(36.4b절 VC4a, 원문
 // /Engine/Private/VoxelConeTracing/VoxelizeMaterial.rsf): 머티리얼 타입 VS·PS(불투명·마스크 Surface
 // 머티리얼과 엔진 기본 머티리얼 — 파라미터 메시 pass 넷 + VoxelMaterial, 묶음 필수 pass 아님)와
@@ -198,6 +202,7 @@ ROCKS_SHADER_TYPE_NAME(HeightFogPixelType, "HeightFogPixel");
 ROCKS_SHADER_TYPE_NAME(LightShaftDownsampleOcclusionPixelType,
                        "LightShaftDownsampleOcclusionPixel");
 ROCKS_SHADER_TYPE_NAME(LightShaftDownsampleBloomPixelType, "LightShaftDownsampleBloomPixel");
+ROCKS_SHADER_TYPE_NAME(LightShaftPrefilterPixelType, "LightShaftPrefilterPixel");
 ROCKS_SHADER_TYPE_NAME(LightShaftBlurPixelType, "LightShaftBlurPixel");
 ROCKS_SHADER_TYPE_NAME(LightShaftFinishOcclusionPixelType, "LightShaftFinishOcclusionPixel");
 ROCKS_SHADER_TYPE_NAME(LightShaftApplyPixelType, "LightShaftApplyPixel");
@@ -1535,7 +1540,8 @@ enum class MaterialBundleState : uint8 {
 // 않는 pass)은 판정에 들지 않는다. 엔진 기본 머티리얼(traits.engineDefaultMaterial)은 집합의
 // 경로에서 쓰이는 머티리얼 pass 타입 모두를 요구한다(21.4절 — 대체 대상이 어떤 pass든 그린다).
 // base pass 둘은 형식 사실 staticLighting이 참이고 StaticLightingPassNeeded면 HasLightmapPolicy인
-// 정점 입력의 라이트맵 정책 퍼뮤테이션도 있어야 한다(30.6.4절 RS7e1). 다른 타입은 퍼뮤테이션 0만 본다.
+// 정점 입력의 라이트맵 정책 퍼뮤테이션도 있어야 한다(30.6.4절 RS7e1). 다른 타입은 퍼뮤테이션 0만
+// 본다.
 //
 // 사용 예(렌더러가 머티리얼을 테이블에 넣을 때):
 //   if (render::MaterialBundlePasses(*project, bundle, StaticMeshVertexInputName.hash, traits) !=

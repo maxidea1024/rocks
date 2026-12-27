@@ -222,6 +222,8 @@ struct RenderLaneStats {
     uint64 hangReports = 0;
     // 시작 작업(OnLaneStart)을 기다리다 대기 진단 상한을 넘긴 횟수다. 실패가 아니며 계속 기다린다.
     uint64 startupWaitReports = 0;
+    // 넘긴 뒤 GPU가 끝낼 때까지 SlowFrameNanoseconds를 넘긴 프레임 수다.
+    uint64 slowFrames = 0;
     uint64 drains[RenderDrainReasonCount] = {};
     // Retire를 받았고 아직 GPU 완료·회수를 마치지 않은 handle 수다.
     uint64 retiresPending = 0;
@@ -528,6 +530,10 @@ private:
         SlotPhase phase = SlotPhase::Free;
         uint64 frame = 0;
         ErrorCode error = ErrorCode::None;
+        // 넘긴 때, lane이 그리기를 시작한 때, 그리기를 마친 때다(느린 프레임 진단).
+        uint64 submittedAt = 0;
+        uint64 startedAt = 0;
+        uint64 finishedAt = 0;
     };
 
     // slot마다 하나인 fence 통지 문맥이다(통지가 끝나야 그 slot이 다시 비므로 겹치지 않는다).
@@ -556,6 +562,7 @@ private:
     // SubmitFrame이 게시 전에 slot을 Queued로 바꾼다(Inline 모드는 게시 안에서 처리까지 끝난다).
     bool BeginSubmit(uint32 slot, uint64 frame) noexcept;
     void CancelSubmit(uint32 slot) noexcept;
+    void StartFrame(uint32 slot) noexcept;
     void FinishFrame(uint32 slot, uint64 frame, graphics::GpuFencePoint before) noexcept;
     void RunRetire(RenderHandle handle) noexcept;
     // 장치 Retire와 GPU 완료 통지 등록이다(RunRetire와 미룬 Retire가 함께 쓴다).
@@ -658,6 +665,7 @@ Result<void> RenderLane::SubmitFrame(FrameTicket&& ticket, T&& packet,
 
     auto posted = PostLaneTask([this, slot, frame, render, value = Move(held)]() mutable noexcept {
         ProcessInbox();
+        StartFrame(slot);
         const graphics::GpuFencePoint before = device_.LastSubmittedFence();
         RenderFrameContext context(*this, slot, frame, settings_[slot]);
         render(context, *value);

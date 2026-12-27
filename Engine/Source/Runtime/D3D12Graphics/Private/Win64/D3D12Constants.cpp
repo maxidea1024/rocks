@@ -371,6 +371,17 @@ bool D3D12Device::CopyTable(uint32 cacheStage, uint32 cacheKind, const uint32* s
     }
 
     const bool sampler = cacheKind == SamplerTableKind;
+    const Span<const uint32> list(sources, count);
+    const uint64* const copied = sampler ? samplerTables_.Find(list) : nullptr;
+    if (copied != nullptr) {
+        gpu.ptr = *copied;
+        platform::MemoryCopy(cache.sources, sources, count * sizeof(uint32));
+        cache.valid = true;
+        cache.count = count;
+        cache.gpu = gpu;
+        return true;
+    }
+
     D3D12_CPU_DESCRIPTOR_HANDLE cpu = {};
     if (!(sampler ? AllocateOnlineSamplers(count, cpu, gpu) : AllocateOnline(count, cpu, gpu))) {
         cache.valid = false;
@@ -390,6 +401,10 @@ bool D3D12Device::CopyTable(uint32 cacheStage, uint32 cacheKind, const uint32* s
         }
 
         cache.sources[index] = sources[index];
+    }
+
+    if (sampler) {
+        samplerTables_.Remember(list, gpu.ptr);
     }
 
     cache.valid = true;

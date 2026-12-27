@@ -237,6 +237,7 @@ void RenderMaterialTable::SetContext(const RendererMaterialContext* context) noe
     // 문맥 유무는 머티리얼 없는 section의 판정(Wait·MissingDefault)도 바꾼다 — 장면이 모든 행을
     // 다시 만든다(23.6절).
     contextChanged_ = true;
+    ++revision_;
     for (uint32 row = 0; row < alive_.Size(); ++row) {
         if (alive_[row]) {
             Evaluate(row, EvaluateCause::Context);
@@ -382,6 +383,7 @@ void RenderMaterialTable::DropContent(RenderMaterialId id) noexcept {
     material.textureReferences.Clear();
     material.referencedTextureCount = 0;
     material.cookedDataValid = false;
+    material.contentDropped = true;
     Evaluate(id.slot.index, EvaluateCause::Context);
 }
 
@@ -391,6 +393,11 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
     }
 
     RenderMaterial& material = materials_[update.id.slot.index];
+    // 다음 Replace가 새 값을 함께 준다. 보낸 쪽은 교체가 실패한 것을 모르므로 오류로 세지 않는다.
+    if (material.contentDropped) {
+        return Result<void>::Success();
+    }
+
     if (update.parameters.Size() != material.parameters.Size() ||
         update.textures.Size() != material.referencedTextureCount ||
         update.textureExtents.Size() != update.textures.Size() ||
@@ -559,6 +566,7 @@ Result<void> RenderMaterialTable::SetEngineDefault(RenderMaterialId id) noexcept
     engineDefault_ = id;
     // 대체로 이 머티리얼을 그리는 그림자 caster가 바뀐 것을 알아보게 새 번호를 준다.
     materials_[id.slot.index].shadowRevision = ++shadowRevisionCounter_;
+    ++revision_;
     MarkChanged(id.slot.index, RenderMaterialChange::Structure);
     return Result<void>::Success();
 }
@@ -718,6 +726,7 @@ Result<void> RenderMaterialTable::StoreDesc(RenderMaterial& material,
     material.parameterCollectionCount = desc.parameterCollectionCount;
     material.textureContentRevision = desc.textureContentRevision;
     material.cookedDataValid = false;
+    material.contentDropped = false;
     return Result<void>::Success();
 }
 
@@ -929,6 +938,7 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
         }
 
         ++material.revision;
+        ++revision_;
         if (structure) {
             ++material.structureRevision;
             material.shadowRevision = ++shadowRevisionCounter_;

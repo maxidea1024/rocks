@@ -705,6 +705,10 @@ private:
     // 적재 중이면 광원 함수처럼 미룬다).
     Result<void> BuildHeterogeneousVolumeChanges(FrameArena& arena,
                                                  render::SceneChangeList& out) noexcept;
+    // decal 추가·교체·제거다(Renderer 30.5절 RS7d — 이종 볼륨과 같은 규칙, RenderSceneDecals.cpp).
+    Result<void> BuildDecalChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    void QueueDecalRemove(render::RenderDecalId decal) noexcept;
+    void CommitDecals(bool accepted) noexcept;
     void ReportUnsupported(const RenderLightRead& read) noexcept;
     void PrepareLightTextures() noexcept;
     // 이종 볼륨마다 머티리얼의 첫 SVT를 잡고, 컴포넌트에 SVT·프레임 배치를 넣고, 스트리밍을
@@ -1092,6 +1096,9 @@ private:
     TerrainGrassMapQueue terrainGrassMaps_;
     // 삽입 텍스처의 내용이 바뀔 때마다 오른다(머티리얼이 어느 것을 읽는지는 모른다).
     uint64 terrainTextureSerial_ = 0;
+    // decal 제거다(Renderer 30.5절 RS7d — id는 광원 id 공간에서 받는다, 렌더러 테이블은 따로).
+    Array<render::RenderDecalId> decalRemoves_;
+    usize decalRemovesInFlight_ = 0;
     bool planeCaptureReported_ = false;
     bool multipleSkyReported_ = false;
     bool multipleCloudReported_ = false;

@@ -1129,13 +1129,14 @@ TEST(RenderMaterial_ViewDecalList) {
         {1000.0, 50.0, 0, 0, true},  // 1: 그린다(sortOrder 0)
         {1000.0, 50.0, 1, 0, true},  // 2: Surface 머티리얼
         {1000.0, 50.0, 2, 0, true},  // 3: 그릴 수 없는 머티리얼
-        {1000.0, 50.0, 0, 0, false}, // 4: 머티리얼 없음
+        {1000.0, 50.0, 0, 0, false}, // 4: 머티리얼을 정하지 않음 — 말없이 목록 밖
         {-1000.0, 50.0, 0, 0, true}, // 5: 카메라 뒤 — 목록 밖
         {1000.0, 0.0, 0, 0, true},   // 6: 축 scale 0 — 행렬
         {1000.0, 50.0, 3, 1, true},  // 7: 법선 decal(sortOrder 1 — 법선 먼저)
+        {1000.0, 50.0, 9, 0, true},  // 8: 표에 없는 머티리얼 id — 계약 위반
     };
-    render::RenderDecalAdd adds[8];
-    for (uint32 index = 0; index < 8; ++index) {
+    render::RenderDecalAdd adds[9];
+    for (uint32 index = 0; index < 9; ++index) {
         adds[index].id = render::RenderDecalId{SlotHandle{index, 1}};
         adds[index].desc.decalToWorld = at(specs[index].x, specs[index].scale);
         adds[index].desc.material =
@@ -1166,9 +1167,10 @@ TEST(RenderMaterial_ViewDecalList) {
     REQUIRE(skipped.Size() == 4);
     CHECK(skipped[0].reason == render::DecalSkipReason::NotDecalMaterial);
     CHECK(skipped[1].reason == render::DecalSkipReason::MaterialNotDrawable);
-    CHECK(skipped[2].reason == render::DecalSkipReason::MissingMaterial);
-    CHECK(skipped[3].reason == render::DecalSkipReason::DegenerateTransform);
-    CHECK(StringView(render::DecalSkipReasonName(skipped[3].reason)) ==
+    CHECK(skipped[2].reason == render::DecalSkipReason::DegenerateTransform);
+    CHECK(skipped[3].reason == render::DecalSkipReason::MissingMaterial);
+    CHECK(skipped[3].id.slot.index == 8);
+    CHECK(StringView(render::DecalSkipReasonName(skipped[2].reason)) ==
           StringView("DegenerateTransform"));
 
     // BeforeLighting 정렬: sortOrder 0인 1, 그다음 sortOrder 1에서 법선 decal 7이 0보다 먼저다.
@@ -1666,6 +1668,30 @@ TEST(RenderMaterial_ReplaceKeepsIdAndUsers) {
     CHECK(row->artifacts.IsEmpty() && row->parameters.IsEmpty() && row->textures.IsEmpty());
     CHECK(bench.materials.UserCount(Material(0)) == users);
     bench.materials.DropContent(Material(5));
+
+    renderer_test::TestMaterialOptions parametric;
+    parametric.usesTexture = true;
+    parametric.usesParameter = true;
+    renderer_test::TestMaterial third(bench.allocator, parametric);
+    REQUIRE(third.ready);
+    // 버린 뒤에 온 값 갱신은 오류 없이 지나가고 데이터를 빌리지 않는다.
+    render::RenderMaterialUpdate late;
+    late.id = Material(0);
+    late.parameters = third.parameters.View();
+    late.textures = third.textures.View();
+    late.textureExtents = third.textureExtents.View();
+    const uint64 tableRevision = bench.materials.Revision();
+    REQUIRE(bench.materials.Update(late));
+    CHECK(row->reason == RenderMaterialReason::Failed && row->parameters.IsEmpty());
+    CHECK(bench.materials.Revision() == tableRevision);
+
+    // 교체가 성공하면 갱신을 다시 받는다.
+    REQUIRE(bench.materials.Replace(Material(0), third.Desc()));
+    REQUIRE(row->verdict == RenderMaterialVerdict::Draw);
+    CHECK(bench.materials.Revision() > tableRevision);
+    REQUIRE(bench.materials.Update(late));
+    CHECK(row->verdict == RenderMaterialVerdict::Draw && !row->parameters.IsEmpty());
+
     REQUIRE(bench.materials.Replace(Material(0), first.Desc()));
     CHECK(row->verdict == RenderMaterialVerdict::Draw && row->textures.IsEmpty());
     REQUIRE(bench.Apply(SceneChangeList{}));

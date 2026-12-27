@@ -55,6 +55,10 @@ __pycache__/
 /Programs/Sandbox/TestContentClearCoatNormal/Intermediate/
 /Programs/Sandbox/TestContentForwardSsr/Saved/
 /Programs/Sandbox/TestContentForwardSsr/Intermediate/
+/Programs/Sandbox/SkyCarrierContent/Saved/
+# The assets are kept outside the repository (Docs/Design/SkyCarrierDemo.ko.md).
+/Programs/Sandbox/SkyCarrierContent/Content/
+/Programs/Sandbox/SkyCarrierContent/Intermediate/
 /Programs/Sandbox/TestContentLayered/Saved/
 /Programs/Sandbox/TestContentLayered/Intermediate/
 /Programs/UiDemo/GalleryContent/Saved/

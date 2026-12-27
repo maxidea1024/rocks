@@ -1110,8 +1110,10 @@ Result<void> RaySceneGpu::AddBuildPass(const SceneGpuFrame& frame,
             .Buffer(storage.Value(), graphics::ResourceAccess::AccelerationStructureWrite);
     }
 
+    // 갱신에 scratch가 필요 없다고 답하는 장치가 있다(D3D12 WARP는 0). 갱신만 있는 묶음도 장치에
+    // 빈 버퍼를 넘기지 않는다.
     graphics::BufferDesc desc;
-    desc.size = RoundUp(scratchBytes, RayScratchStep);
+    desc.size = RoundUp(scratchBytes == 0 ? 1 : scratchBytes, RayScratchStep);
     desc.usage = graphics::BufferUsage::ShaderWrite | graphics::BufferUsage::Raw;
     auto scratch = graph.CreateBuffer(desc, "RayBuildScratch");
     if (!scratch) {

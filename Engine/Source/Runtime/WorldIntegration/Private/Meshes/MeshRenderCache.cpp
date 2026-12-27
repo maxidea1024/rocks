@@ -301,6 +301,12 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
                 return;
             }
 
+            if (auto made = MakeStaticMeshRenderClusters(lod, bytes.Value(), *entry.staticStreams);
+                !made) {
+                error = made.Error();
+                return;
+            }
+
             if (asset.distanceField.IsPresent()) {
                 auto coarsest =
                     packageValue.Value()->BulkBytes(asset.distanceField.mips.Last().data);

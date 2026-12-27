@@ -29,7 +29,7 @@ namespace sandbox {
 // 오류: AssetManager 없음 NotFound, focus가 맵 테이블에 없음 NotFound(Error 로그), 스폰의 오류,
 // 목록 할당 실패 OutOfMemory.
 rocks::Result<void>
-PopulateMaterialShowcase(rocks::World& world, bool tour, SandboxSky sky,
+PopulateMaterialShowcase(rocks::World& world, bool tour, double tourStart, SandboxSky sky,
                          const char* focus = nullptr, bool recolorFocus = false,
                          rocks::Array<rocks::AssetId>* materials = nullptr) noexcept;
 

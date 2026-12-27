@@ -7,7 +7,7 @@
 
 namespace rocks::render {
 
-// 인스턴스 묶음 하나의 voxel 상자 기억이다(VoxelMeshTracker, Docs/Design/Renderer 55.5절 RSI3a).
+// 인스턴스 묶음 하나의 voxel 상자 기억이다(VoxelGroupTracker, Docs/Design/Renderer 55.5절 RSI3a).
 // 상자는 world 축이고 primitive 원점에서 잰 값(cm)이다. float로 바깥쪽 반올림했다.
 struct VoxelMeshGroup {
     struct Box {

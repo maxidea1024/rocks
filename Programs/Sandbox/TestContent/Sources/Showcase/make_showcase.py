@@ -151,6 +151,15 @@ def guid(*parts):
     return str(uuid.uuid5(ID_NAMESPACE, ":".join(str(p) for p in parts)))
 
 
+def write_showcase_glb(path, name, positions, normals, uvs, indices):
+    """전시물 메시 하나를 쓴다."""
+    # 아래 생성 함수는 앞면을 +Z로 만든다. 임포터(UE와 같은 축 (x, z, y))는 파일의 +X를 엔진 앞(+X)으로
+    # 옮기므로 수직축으로 돌려, 만든 앞면이 엔진 -X(보는 사람 쪽)를 향하게 한다.
+    positions = [(-z, y, x) for x, y, z in positions]
+    normals = [(-z, y, x) for x, y, z in normals]
+    write_glb(path, name, positions, normals, uvs, indices, "Rocks make_showcase.py")
+
+
 def make_sphere():
     """원점 중심 UV 구다. u는 경도(0..1), v는 위(0)에서 아래(1)."""
     positions, normals, uvs, indices = [], [], [], []
@@ -2657,7 +2666,7 @@ def main():
     os.makedirs(os.path.join(HERE, "Materials"), exist_ok=True)
     commands = []
     for name, file_name, builder in MESHES:
-        write_glb(os.path.join(HERE, file_name), name, *builder(), "Rocks make_showcase.py")
+        write_showcase_glb(os.path.join(HERE, file_name), name, *builder())
         commands.append(f'run asset-import {GAME_ROOT}/Meshes/{name} "$src/{file_name}" '
                         f"--asset-id={asset_id(name)}")
 

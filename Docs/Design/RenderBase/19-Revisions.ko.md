@@ -153,6 +153,9 @@
 - 개정 96(2026-12-24): `render.graph.transient_aliasing` CVar(RG5). 장면 그래프의 transient aliasing을 실행 중에 켜고 끈다(기본 켬). Vulkan에서 드물게 나는 장치 손실의 원인을 가르는 데 쓴다.
 - 개정 97(2026-12-25): 렌더 lane 시작 대기는 hang이 아니다(5.2절). 셰이더 캐시가 빈 첫 실행에서 첫 `BeginFrame`·마커 대기가 120초를 넘기면 화면 그리기가 멈추던 결함이다. `RenderLaneStats::startupWaitReports`.
 - 개정 98(2026-12-26): `RenderLane::WaitReady`(5.3절) — 시작 작업이 끝날 때까지 기다리고 시작 실패를 돌려준다. 개정 97과 같은 규칙으로 기다리므로 느린 시작은 Warning뿐이다. 호스트는 마커나 `Flush`로 대신 기다리지 않아도 된다. UiDemo가 시작 직후 부른다. 시작 전·종료 뒤의 `BeginFrame`은 스레드를 보기 전에 ShuttingDown이다.
-- 개정 99(2026-12-26): 하드웨어 광선 추적(4장). 가속 구조 버퍼 용도·view·빌드 명령·접근 비트를 [RayScene 2장](../RayScene/02-GraphicsApi.ko.md)에 정했다. 4.6절의 `rayQuery`는 "공개 여부"에서 "켰는지"로 바뀐다.
-- 개정 100(2026-12-27): 내장 팩에 `WhiteCube`·`Black2DArray`·`Black3D`를 더한다(11.4절 5항). 머티리얼 텍스처 자리의 종류별 기본값이다(Renderer 21.13.1절). `FallbackTexture`의 선택표는 그대로다.
-- 개정 101(2026-12-26): 실패한 readback(지형 TNR10 리뷰). 오류를 실은 `ReadbackReady` 통지에는 가져갈 결과가 없고 lane도 그 자리를 지운다(전에는 실패마다 자리가 하나씩 남았다). `PostReadbackResult`가 결과를 보관하지 못하면 같은 tag에 오류를 실은 통지를 보낸다. 기다리는 쪽이 답을 잃지 않는다. 98은 트렁크의 `WaitReady`가, 99·100은 [Render target 텍스처](../RenderTargetTexture.ko.md)의 갈래가 쓴다.
+- 개정 99(2026-12-26): 상태 패널을 월드 장면에서는 그리지 않는다(18.5절 9항). 막대는 고른 텍스처의 목록 위치·mip·층이라 장면에서는 모두 0이었다.
+- 개정 100(2026-12-26): Sampler table을 기록 안에서 모두 다시 쓴다(9.13절 4항 `SamplerTableCache`). 바로 앞 그리기와만 견주어, 머티리얼이 번갈아 나오면 같은 table을 그리기마다 복사해 sampler ring 1024칸이 차고 그 기록의 남은 그리기가 무시되던 결함이다(공중 항모 데모의 그래픽스 옵션 시험에서 814 프레임 중 183번). Sandbox `RunMultiTextureChecks` 5단계가 한 기록에서 샘플러를 1024번 번갈아 묶고 마지막 그리기를 확인한다.
+- 개정 101(2026-12-26): 느린 프레임 진단(5.7절). 0.5초를 넘긴 프레임과 0.25초를 넘겨 막힌 D3D12 Present를 로그에 남긴다. RTX 3070 Ti 전체 화면에서 14프레임이 1초씩 걸렸는데 로그만으로 원인을 가를 수 없었다.
+- 개정 102(2026-12-26): 하드웨어 광선 추적(4장). 가속 구조 버퍼 용도·view·빌드 명령·접근 비트를 [RayScene 2장](../RayScene/02-GraphicsApi.ko.md)에 정했다. 4.6절의 `rayQuery`는 "공개 여부"에서 "켰는지"로 바뀐다.
+- 개정 103(2026-12-27): 내장 팩에 `WhiteCube`·`Black2DArray`·`Black3D`를 더한다(11.4절 5항). 머티리얼 텍스처 자리의 종류별 기본값이다(Renderer 21.13.1절). `FallbackTexture`의 선택표는 그대로다.
+- 개정 104(2026-12-26): 실패한 readback(지형 TNR10 리뷰). 오류를 실은 `ReadbackReady` 통지에는 가져갈 결과가 없고 lane도 그 자리를 지운다(전에는 실패마다 자리가 하나씩 남았다). `PostReadbackResult`가 결과를 보관하지 못하면 같은 tag에 오류를 실은 통지를 보낸다. 기다리는 쪽이 답을 잃지 않는다. 98은 트렁크의 `WaitReady`가, 99·100은 [Render target 텍스처](../RenderTargetTexture.ko.md)의 갈래가 쓴다.

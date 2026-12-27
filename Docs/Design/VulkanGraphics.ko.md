@@ -1,6 +1,6 @@
 # Vulkan 그래픽 backend(VulkanGraphics) 설계
 
-기준일: 2026-12-26, 개정 13(초안). Vulkan backend `VulkanGraphics`가 Graphics 장치 계약(`Graphics/Device.h`)을 Vulkan 1.1 위에서 어떻게 지키는지 정한다. [셰이더 시스템](ShaderSystem/README.ko.md) P9 "Vulkan 선행"의 산출물이다. 그 문서가 P9 산출물로 "EngineRuntime에 절을 더한다"고 적었지만, 내용이 커서 이 문서로 따로 두고 [엔진 런타임](EngineRuntime/10-Graphics.ko.md) 10절에는 요약과 링크만 둔다.
+기준일: 2026-12-27, 개정 14(초안). Vulkan backend `VulkanGraphics`가 Graphics 장치 계약(`Graphics/Device.h`)을 Vulkan 1.1 위에서 어떻게 지키는지 정한다. [셰이더 시스템](ShaderSystem/README.ko.md) P9 "Vulkan 선행"의 산출물이다. 그 문서가 P9 산출물로 "EngineRuntime에 절을 더한다"고 적었지만, 내용이 커서 이 문서로 따로 두고 [엔진 런타임](EngineRuntime/10-Graphics.ko.md) 10절에는 요약과 링크만 둔다.
 
 UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275b`, 로컬 클론) 원본이다. 경로는 `Engine/Source/Runtime/VulkanRHI/` 기준이며 `Private/`는 `P/`, `Public/`은 `Pub/`로 줄인다. Vulkan 사양 근거는 Vulkan 1.4 사양(Vulkan-Docs)의 절 이름으로 적는다.
 
@@ -92,7 +92,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 **완료 추적.**
 - 모든 `vkQueueSubmit`(프레임·업로드 묶음·readback)은 `VkFence` 하나를 신호하고 fence 값(1부터 증가)을 받는다. `WaitIdle`처럼 제출할 명령이 없을 때는 `submitCount = 0`과 fence로 "지금까지 제출한 모든 일의 완료"를 신호한다(사양 "vkQueueSubmit": 배치가 없어도 fence는 앞 제출의 완료 뒤 신호된다). D3D12 `Signal`과 같은 지점이 된다.
-- fence는 pool에서 꺼내 쓴다. 소유 스레드는 비행 중 fence를 오래된 것부터 `vkGetFenceStatus`로 보며 완료 값을 올린다. fence 관찰 스레드(`FenceTimeline`)는 token으로 받은 fence를 `vkWaitForFences`로 기다린다. fence는 소유 스레드가 완료를 보았고 관찰 스레드가 token을 놓은 뒤에만 `vkResetFences`해 pool로 돌린다(같은 fence를 기다리는 동안 reset하지 않는다, 사양 "Fences"의 외부 동기화 규칙).
+- fence는 pool에서 꺼내 쓴다. 소유 스레드는 비행 중 fence를 오래된 것부터 `vkGetFenceStatus`로 보며 완료 값을 올린다. fence 관찰 스레드(`FenceTimeline`)는 token으로 받은 fence를 `vkWaitForFences`로 기다린다. fence는 소유 스레드가 완료를 보았고 관찰 스레드가 token을 놓은 뒤에만 `vkResetFences`해 pool로 돌린다(같은 fence를 기다리는 동안 reset하지 않는다, 사양 "Fences"의 외부 동기화 규칙). fence 칸은 관찰 스레드가 쥘 수 있는 수(`FenceTimeline::MaxPendingSubmissions`)의 두 배(128)를 둔다. 칸이 모두 비행 중이면 소유 스레드는 빈 칸이 나올 때까지 오래된 제출부터 차례로 기다린다. 관찰 스레드가 쥔 칸은 늘 절반 이하라 관찰 스레드가 늦어도 제출이 `Busy`로 실패하지 않는다(개정 12 — 전에는 64칸에서 한 번만 기다려, CPU가 붐비면 화면 그리기가 `Busy`로 멈췄다).
 - timeline semaphore를 쓰지 않는 이유: 1.1 core가 아니고(Android 1.1 기기는 확장이 선택이다), 단일 graphics queue에서는 제출 순서와 fence가 같은 정보를 준다. 멀티 큐(async compute·copy)가 들어오면 queue 사이 대기 때문에 timeline이 필요하다. 그때 확장이 있으면 timeline, 없으면 지금 경로로 두 경로를 둔다.
 
 **장치 손실.** `vkQueueSubmit`·`vkWaitForFences`·`vkGetFenceStatus`·acquire·present가 `VK_ERROR_DEVICE_LOST`를 돌려주면 `FenceTimeline::MarkLost`로 기다리는 쪽을 모두 `Destroyed`로 깨운다. 이후 `BeginFrame`·`EndFrame`은 `Destroyed`다. 손실은 Error 로그를 한 번 남긴다(LoggingSystem 13절). 사양상 손실 뒤에도 fence 대기·조회가 `VK_SUCCESS`일 수 있으므로 `TryReadback`·timestamp 회수는 먼저 손실 여부를 보고 손실이면 값을 읽지 않는다(`Destroyed`·disjoint).
@@ -159,7 +159,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
   - 렌더 타깃끼리의 순서(같은 대상이 렌더 타깃 상태로 남은 채 이어지는 pass, 풀에서 다시 쓴 대상, 전이로 닫았다 다시 연 LOAD pass)는 render pass의 바깥 의존(`VK_SUBPASS_EXTERNAL` → 0, color attachment 쓰기 → color attachment 읽기·쓰기)이 맡는다. 암묵 바깥 의존은 `TOP_OF_PIPE`·access 0이라 이 일을 하지 않는다.
   - 모든 텍스처는 `TRANSFER_SRC` usage를 가진다(readback·그래프 `CopySource`, D3D12도 허용한다). 렌더 타깃이 아닌 텍스처를 `RenderTarget`으로, 또는 아무 텍스처를 깊이 상태로 바꾸는 전이는 usage에 없는 layout이므로 무시하고 `IgnoredDraws`에 센다(깊이 텍스처는 GX4).
   - 버퍼에는 layout이 없다. 쓰기가 끼거나 단계가 새로 생기는 전이만 메모리 barrier로 낮추고(앞 상태가 `Unknown`·`Discard`면 모든 쓰기를 기다린다. UE도 `Discard`를 `Unknown`처럼 다룬다), 단계가 줄어드는 읽기 → 읽기는 아무것도 하지 않는다. D3D12가 버퍼 전이를 COMMON 암묵 승격에 맡기는 것과 달리 Vulkan에는 암묵 동기화가 없기 때문이다.
-- render pass 안에서는 layout 전이를 할 수 없다(사양 "Render Pass" 의 barrier 제한). 그래서 `Transition`·`SetTexture` 암묵 전이·`CopyPassTarget`이 barrier를 내야 하면 열린 render pass를 닫고 barrier를 낸다. 닫은 render pass는 **다음 그리기가** LOAD로 다시 연다(개정 12). 묶인 파이프라인·descriptor·push constant·동적 상태는 명령 버퍼 상태라 그대로 남는다. 패스 대상 자신이 렌더 타깃 상태를 떠났으면 다시 열지 않고(그 사이 그리기는 무시된다), 대상이 렌더 타깃으로 돌아온 뒤의 그리기에서 다시 연다.
+- render pass 안에서는 layout 전이를 할 수 없다(사양 "Render Pass" 의 barrier 제한). 그래서 `Transition`·`SetTexture` 암묵 전이·`CopyPassTarget`이 barrier를 내야 하면 열린 render pass를 닫고 barrier를 낸다. 닫은 render pass는 **다음 그리기가** LOAD로 다시 연다(개정 13). 묶인 파이프라인·descriptor·push constant·동적 상태는 명령 버퍼 상태라 그대로 남는다. 패스 대상 자신이 렌더 타깃 상태를 떠났으면 다시 열지 않고(그 사이 그리기는 무시된다), 대상이 렌더 타깃으로 돌아온 뒤의 그리기에서 다시 연다.
   - `BeginOffscreen`은 대상 mip 0을 추적 상태에서 `RenderTarget`으로 바꾸고(attachment 전이), `EndFrame`은 offscreen 대상을 그대로 둔다. swapchain 중간 이미지는 추적 텍스처가 아니며 attachment ↔ blit 원본 layout을 오간다.
   - 생성: 업로드로 채운 텍스처와 RenderTarget 모두 셰이더 읽기 상태(`SrvGraphics`)로 시작한다(D3D12와 같다).
   - 업로드·readback 기록은 프레임 기록보다 먼저 실행되므로 상태 중립이다: `committed`에서 복사 상태로 바꿨다가 되돌린다(이미 그 상태면 barrier가 없다). `CopyPassTarget`은 원본·대상을 `current`에서 바꿨다가 되돌린다.
@@ -193,7 +193,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 - render pass는 열쇠(색 형식·load·store 0–8, 깊이 형식·깊이/스텐실 load·store, 읽기 전용 깊이)마다 캐시한다. layout은 시작·끝 모두 attachment layout(색 `COLOR_ATTACHMENT_OPTIMAL`, 깊이 `DEPTH_STENCIL_ATTACHMENT_OPTIMAL`·읽기 전용 `DEPTH_STENCIL_READ_ONLY_OPTIMAL`)이고 전이는 바깥 barrier(GX5)가 한다. 바깥 의존은 색·깊이 attachment 쓰기 → 읽기·쓰기다. 파이프라인은 같은 형식의 호환 render pass로 만든다(load·store·layout은 호환성에 들지 않는다).
 - framebuffer는 attachment view 묶음(크기 포함)으로 캐시하고, attachment 텍스처를 놓을 때 그 view를 쓰는 framebuffer를 회수 목록으로 넘긴다(텍스처마다 framebuffer를 두던 방식을 없앴다). 스텐실이 있는 깊이 타깃은 깊이·스텐실 aspect 둘의 attachment view를 따로 만든다(기본 view는 깊이 aspect만 읽는다).
-- 전이·dispatch·복사로 render pass를 닫으면, 그 뒤 첫 그리기가 모든 attachment를 LOAD로 다시 연다. 그리기가 없으면 열지 않는다. attachment가 attachment 상태를 떠났으면 열지 않는다. 처음에는 닫은 자리에서 바로 다시 열었는데, 그래프가 compute pass를 앞 raster 기록에 이어 쓰므로 그림자 pass 뒤의 compute 사슬이 dispatch마다 8192×8192 깊이를 load·store했다(개정 12).
+- 전이·dispatch·복사로 render pass를 닫으면, 그 뒤 첫 그리기가 모든 attachment를 LOAD로 다시 연다. 그리기가 없으면 열지 않는다. attachment가 attachment 상태를 떠났으면 열지 않는다. 처음에는 닫은 자리에서 바로 다시 열었는데, 그래프가 compute pass를 앞 raster 기록에 이어 쓰므로 그림자 pass 뒤의 compute 사슬이 dispatch마다 8192×8192 깊이를 load·store했다(개정 13).
 - 파이프라인 상태: 타깃별 블렌드(`independentBlend`가 없으면 같아야 한다), alpha-to-coverage, 깊이 bias(`depthBiasClamp` 기능), `depthClampEnable`, 깊이·스텐실 상태, 기본도형, 동적 viewport·scissor·스텐실 기준. `SetViewport`는 음수 높이로 뒤집는다.
 - compute: `ComputePipelineDesc::computeShader`(장치 셰이더)로 만들고 set 0에 값 1의 읽기(버퍼 view·텍스처)·쓰기(storage buffer·storage texel buffer·storage image) binding을 둔다. 모든 파이프라인 layout의 push constant 범위는 VS·PS·CS다. dispatch는 render pass 밖에서 기록하고 descriptor set은 compute bind point에 묶는다. 프레임 descriptor pool에 storage texel buffer 크기를 더했다.
 - 버퍼 쓰기 명령(dispatch·`vkCmdCopyBuffer`·UAV clear의 `vkCmdFillBuffer`) 앞에는 앞선 읽기와의 실행 의존(WAR), 뒤에는 모든 버퍼 읽기·쓰기 단계(간접 인자·정점·index·셰이더·전송)로 가는 메모리 barrier를 둔다. 렌더 그래프 밖 기록의 보수적 순서이고 렌더 그래프가 버퍼 전이를 내면 좁힐 수 있다.
@@ -311,7 +311,8 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 - 개정 7(2026-11-18): GX1·GX2 리뷰 반영(업로드 묶음 RAW barrier, descriptor pool 두 배 증가·경고, `atomic64`의 `shaderInt64`, `apiVersion` 실효 판, ray tracing 확장 공개, VS layer·viewport 출력과 `multiViewport`·viewport 수)과 RenderBase GX3·GX4(10.1절): render pass 열쇠·framebuffer 캐시·깊이 attachment view, 파이프라인 고정 기능 상태, compute 파이프라인과 쓰기 view, 간접 그리기·dispatch, 버퍼 쓰기 명령 barrier, 복사·UAV clear.
 - 개정 8(2026-11-25): SH2e2 반영. 셰이더는 쿠킹된 SPIR-V를 장치 셰이더(`CreateShader`)로 받고 파이프라인 layout·셰이더 입력 대조는 값 1과 slot 이름 표에서 얻는다(1·6·7·10.1·11·13·14·15·16·18절). 개발용 컴파일 훅(`ShaderSourceCompiler`·`DeviceDesc::shaderCompiler`) 서술을 지웠다.
 - 개정 9(2026-11-25): RenderBase GX6 반영 — 상수 버퍼 binding(`UNIFORM_BUFFER_DYNAMIC` 우선, 같은 버퍼면 동적 offset만 다시 묶기), 진단 버퍼 파이프라인은 SL2까지 `Unsupported`(6·18절).
+- 개정 12(2026-12-23): 제출 fence 칸을 관찰 스레드 상한의 두 배로 늘리고 빈 칸이 나올 때까지 기다린다(4절 — CPU가 붐빌 때 제출이 `Busy`로 실패하던 결함).
 - 개정 11(2026-12-08): `SetTexture` 암묵 전이가 깊이·스텐실 이미지의 DepthRead+SRV 상태를 읽기 상태로 본다(그래프 읽기 합치기와 어긋나지 않게, 8절). 엔진 자체 추적 오류(before 불일치·acquire·split)는 원인을 장치마다 처음 16개까지 Warning으로 남긴다(8절). 로더 GENERAL 메시지는 ID 표 밖에서 늘 남긴다(12절). RS7c2에서 발견.
-- 개정 12(2026-12-26): 닫은 render pass를 닫은 자리가 아니라 다음 그리기에서만 다시 연다(8절). 회수 목록은 넣은 순서대로 파괴해 framebuffer·view가 원본 이미지와 메모리보다 먼저 사라진다(4절).
-- 개정 13(2026-12-26): 장치를 잃은 뒤 가득 찬 업로드 ring에서 `StageUpload`가 끝나지 않던 것을 고침(D3D11·D3D12·Vulkan 모두).
+- 개정 13(2026-12-26): 닫은 render pass를 닫은 자리가 아니라 다음 그리기에서만 다시 연다(8절). 회수 목록은 넣은 순서대로 파괴해 framebuffer·view가 원본 이미지와 메모리보다 먼저 사라진다(4절).
+- 개정 14(2026-12-26): 장치를 잃은 뒤 가득 찬 업로드 ring에서 `StageUpload`가 끝나지 않던 것을 고침(D3D11·D3D12·Vulkan 모두).
 - 개정 10(2026-11-26): 장치 생성이 쿠킹 보장 샘플링 표(PixelFormat 7.1절)와 형식 능력을 대조한다(3절). 데스크톱은 BC·16비트 unorm·32F 필터, Android는 ASTC LDR·ETC2를 엔진 요구로 두고 없으면 `Unsupported`다.

@@ -3,10 +3,11 @@
 
 namespace rocks::mesh_import::gltf_reader {
 
-Result<void> ReadRig(const cgltf_data& data, const cgltf_skin& skin, InterchangeMesh& mesh,
-                     Array<uint32>& remap) noexcept {
+Result<const cgltf_node*> ReadRig(const cgltf_data& data, const cgltf_skin& skin,
+                                  InterchangeMesh& mesh, Array<uint32>& remap) noexcept {
+    using Output = Result<const cgltf_node*>;
     if (!skin.joints_count || skin.joints_count > MeshMaxBones) {
-        return Result<void>::Failure(ErrorCode::CorruptData);
+        return Output::Failure(ErrorCode::CorruptData);
     }
 
     auto* inverseBindMatrices = skin.inverse_bind_matrices;
@@ -14,7 +15,7 @@ Result<void> ReadRig(const cgltf_data& data, const cgltf_skin& skin, Interchange
         (inverseBindMatrices->count != skin.joints_count ||
          inverseBindMatrices->type != cgltf_type_mat4 ||
          inverseBindMatrices->component_type != cgltf_component_type_r_32f)) {
-        return Result<void>::Failure(ErrorCode::CorruptData);
+        return Output::Failure(ErrorCode::CorruptData);
     }
 
     auto& allocator = mesh.source.GetAllocator();
@@ -26,25 +27,25 @@ Result<void> ReadRig(const cgltf_data& data, const cgltf_skin& skin, Interchange
     const auto basis = InterchangeBasis(false, centimetersPerMeter);
     auto inverseBasis = TryInverseBindTransform(basis);
     if (!inverseBasis) {
-        return Result<void>::Failure(inverseBasis.Error());
+        return Output::Failure(inverseBasis.Error());
     }
 
     for (usize i = 0; i < skin.joints_count; ++i) {
         const usize node = static_cast<usize>(skin.joints[i] - data.nodes);
         auto inserted = jointIndices.Insert(node, static_cast<uint32>(i));
         if (!inserted) {
-            return Result<void>::Failure(inserted.Error());
+            return Output::Failure(inserted.Error());
         }
 
         if (inserted.Value() == InsertOutcome::AlreadyPresent) {
-            return Result<void>::Failure(ErrorCode::CorruptData);
+            return Output::Failure(ErrorCode::CorruptData);
         }
 
         Mat4d world = Mat4d::Identity();
         if (inverseBindMatrices) {
             float values[16]{};
             if (!cgltf_accessor_read_float(inverseBindMatrices, i, values, 16)) {
-                return Result<void>::Failure(ErrorCode::CorruptData);
+                return Output::Failure(ErrorCode::CorruptData);
             }
 
             Mat4d inverseBind;
@@ -54,18 +55,18 @@ Result<void> ReadRig(const cgltf_data& data, const cgltf_skin& skin, Interchange
 
             auto matrix = TryInverseBindTransform(inverseBind);
             if (!matrix) {
-                return Result<void>::Failure(matrix.Error());
+                return Output::Failure(matrix.Error());
             }
 
             world = inverseBasis.Value() * matrix.Value() * basis;
         }
 
         if (auto added = bind.TryPushBack(world); !added) {
-            return added;
+            return Output::Failure(added.Error());
         }
 
         if (auto added = remap.TryPushBack(pending); !added) {
-            return added;
+            return Output::Failure(added.Error());
         }
     }
 
@@ -79,7 +80,29 @@ Result<void> ReadRig(const cgltf_data& data, const cgltf_skin& skin, Interchange
         }
 
         if (auto added = parents.TryPushBack(parent); !added) {
-            return added;
+            return Output::Failure(added.Error());
+        }
+    }
+
+    // 루트가 여럿이어도 정점과 모든 루트 본에 같은 변환을 써야 스킨이 어긋나지 않는다.
+    const cgltf_node* rootParent = nullptr;
+    for (usize i = 0; i < skin.joints_count; ++i) {
+        if (parents[i] == NoParentBone) {
+            rootParent = skin.joints[i]->parent;
+            break;
+        }
+    }
+
+    Mat4d rootTransform = Mat4d::Identity();
+    if (rootParent) {
+        float values[16];
+        cgltf_node_transform_world(rootParent, values);
+        for (usize i = 0; i < 16; ++i) {
+            rootTransform.m[i] = values[i];
+        }
+
+        if (!(rootTransform == Mat4d::Identity())) {
+            rootTransform = inverseBasis.Value() * rootTransform * basis;
         }
     }
 
@@ -96,15 +119,17 @@ Result<void> ReadRig(const cgltf_data& data, const cgltf_skin& skin, Interchange
             if (parent >= 0) {
                 auto inverse = TryInverseBindTransform(bind[parent]);
                 if (!inverse) {
-                    return Result<void>::Failure(inverse.Error());
+                    return Output::Failure(inverse.Error());
                 }
 
                 local = local * inverse.Value();
+            } else {
+                local = local * rootTransform;
             }
 
             auto fallback = TryFormat(allocator, "Joint_{}", i);
             if (!fallback) {
-                return Result<void>::Failure(fallback.Error());
+                return Output::Failure(fallback.Error());
             }
 
             StringView name(skin.joints[i]->name);
@@ -113,16 +138,16 @@ Result<void> ReadRig(const cgltf_data& data, const cgltf_skin& skin, Interchange
                     name.IsEmpty() ? fallback.Value().View() : name,
                     parent < 0 ? NoParentBone : static_cast<int32>(remap[parent]), local);
                 !added) {
-                return added;
+                return Output::Failure(added.Error());
             }
         }
 
         if (mesh.bones.Size() == before) {
-            return Result<void>::Failure(ErrorCode::CorruptData);
+            return Output::Failure(ErrorCode::CorruptData);
         }
     }
 
-    return Result<void>::Success();
+    return Output::Success(rootParent);
 }
 
 // 작은 스킨이 같은 바인드 공간의 본 부분집합이면 하나의 SkeletalMesh에 합칠 수 있다.

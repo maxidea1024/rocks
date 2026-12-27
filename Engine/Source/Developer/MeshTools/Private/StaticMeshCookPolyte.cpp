@@ -25,7 +25,7 @@ namespace static_mesh_cook_polyte {
 
 constexpr LogCategory LogPolyteCook{"StaticMeshCook"};
 // 너겟 머리의 형식 버전이다(배치가 바뀌면 올린다).
-constexpr uint32 PolyteHeaderVersion = 1;
+constexpr uint32 PolyteHeaderVersion = 2;
 // 이보다 오래 걸린 빌드를 로그에 남긴다.
 constexpr uint64 PolyteSlowBuildNs = 1'000'000'000;
 // 가장 거친 단계의 cluster가 이보다 많으면 멀리서도 삼각형이 줄지 않는 메시다.
@@ -110,6 +110,7 @@ Result<void> WritePolyteHeader(const CookedPolyte& cooked, Array<uint8>& out) no
     if (cooked.hasFallback) {
         PutHeaderLodStreams(writer, cooked.fallback);
         PutHeaderLodIndices(writer, cooked.fallback);
+        PutHeaderStream(writer, cooked.fallback.clusters);
     }
 
     return writer.Status();
@@ -175,6 +176,8 @@ Result<bool> ReadPolyteHeader(Span<const uint8> bytes, CookedPolyte& out) noexce
             return read.Error() == ErrorCode::OutOfMemory ? Result<bool>::Failure(read.Error())
                                                           : Result<bool>::Success(false);
         }
+
+        ReadHeaderStream(reader, out.fallback.clusters);
     }
 
     return Result<bool>::Success(!reader.Failed() && reader.Remaining() == 0);

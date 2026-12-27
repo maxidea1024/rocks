@@ -68,7 +68,7 @@
 렌더러:
 
 - `SceneChangeList::materialReplaces`(`RenderMaterialAdd`와 같은 꼴)는 `materialAdds` 다음, `materialUpdates` 앞에 적용한다.
-- `RenderMaterialTable::Replace(id, desc)`: 없는 id `StaleHandle`, 나머지 검증은 `Add`와 같다. 실패하면 행이 그대로다. 렌더러 전체의 추가·교체 단계는 실패한 교체의 내용을 `DropContent(id)`로 비운다. 보내는 쪽은 packet이 수락된 뒤 옛 텍스처를 놓으므로, 옛 내용을 남기면 사라진 텍스처를 가리킨다. 성공하면 revision을 1 올리고 바뀐 목록에 넣어, 장면·지형이 section 판정을 다시 한다.
+- `RenderMaterialTable::Replace(id, desc)`: 없는 id `StaleHandle`, 나머지 검증은 `Add`와 같다. 실패하면 행이 그대로다. 렌더러 전체의 추가·교체 단계는 실패한 교체의 내용을 `DropContent(id)`로 비운다. 보내는 쪽은 packet이 수락된 뒤 옛 텍스처를 놓으므로, 옛 내용을 남기면 사라진 텍스처를 가리킨다. 비운 행은 다음 교체까지 값 갱신을 조용히 넘긴다. 실패한 값 갱신도 같은 까닭으로 파라미터 표만 `DropParameters(id)`로 비우고, 다음 갱신이 되살린다. 성공하면 revision을 1 올리고 바뀐 목록에 넣어, 장면·지형이 section 판정을 다시 한다.
 - 머티리얼 revision을 기억하는 자리는 둘이고 모두 새 판을 본다. GPU 자원(`RendererGpu::PrepareMaterial`)은 쓸 때마다 행의 revision과 비교하므로 decal·광원 함수·구름·이종 볼륨·안개 voxel화도 다시 만든다. 그림자 캐시는 렌더러 전체의 `MaterialRevision()`으로 버린다. 지형은 머티리얼을 프레임마다 고르고 기억한 값은 로그에만 쓴다.
 
 ### 49.5 메시와 컴포넌트

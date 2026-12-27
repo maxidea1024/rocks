@@ -8,7 +8,8 @@
 #include <Core/Math/RandomStream.h>
 #include <Renderer/GpuInstanceGroups.h>
 #include <Renderer/InstanceBatches.h>
-#include <Renderer/VoxelMeshTracker.h>
+#include <Renderer/VoxelGroupTracker.h>
+#include <Renderer/VoxelRowTracker.h>
 #include <TestSupport/Test.h>
 
 // 스플라인 메시의 GPU 테이블, 그리기 묶음과 소비자 시험이다(Docs/Design/Renderer 56.3·56.6·56.7절,
@@ -355,24 +356,12 @@ TEST(SplineMesh_BatchesApartFromStaticMeshes) {
 TEST(SplineMesh_StaysOutOfTheVoxelScene) {
     SplineBench bench;
     REQUIRE(bench.ready);
-    render::VoxelConeTracingSettings settings;
-    settings.levels = 1;
-    render::VoxelMeshTracker tracker(bench.allocator);
-    REQUIRE(tracker.Configure(settings));
-    const auto occupied = [&]() noexcept {
-        uint32 count = 0;
-        for (const uint32 pages : tracker.Pages(false)) {
-            count += pages;
-        }
-
-        return count;
-    };
     REQUIRE(bench.AddOne(SplineAddOf(0, Mat4d::Identity(), BentSpline(100.0f))));
-    REQUIRE(tracker.Update(bench.scene, Vec3d()));
-    CHECK(occupied() == 0);
     REQUIRE(bench.AddOne(PlainAdd(1)));
-    REQUIRE(tracker.Update(bench.scene, Vec3d()));
-    CHECK(occupied() > 0);
+    render::VoxelRowPose pose;
+    CHECK(!render::MakeVoxelRowPose(bench.scene, 0, nullptr, pose));
+    CHECK(!render::VoxelGroupTracker::IsVoxelizedGroup(bench.scene, 0));
+    CHECK(render::MakeVoxelRowPose(bench.scene, 1, nullptr, pose));
 }
 
 // 거리장과 Radia 카드도 곧은 메시의 것이라 넣지 않는다.

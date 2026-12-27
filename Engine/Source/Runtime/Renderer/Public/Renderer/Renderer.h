@@ -492,6 +492,8 @@ struct RenderViewResult {
     IntVec2 volumetricCloudTraceSize;
     uint32 volumetricCloudMode = VolumetricRenderTargetDefaultMode;
     VolumetricCloudSettings volumetricCloudSettings{};
+    // 구름 바람 속도(world cm/s — 44.5g절 VC8c 11, 구름 history 재투영)다.
+    Vec3d volumetricCloudWindVelocity;
     // 구름 그림자 맵(44.5d절 VC4 — UE ShouldRenderCloudShadowmap, renderInMainPass는 보지 않는다):
     // 맵을 만드는가(장면 구름 present·설정 켬·조명 view·머티리얼 있음·대기 광원 하나라도 맵을 원함
     // — capture view는 GPU가 거른다), 층 기하(world km), 대기 광원 번호마다 맵을 원하는가와 그 광원
@@ -988,6 +990,12 @@ public:
     // 같은 시작 값이다.
     void SetPostChainSettings(const PostChainSettings& settings) noexcept {
         postChainSettings_ = settings;
+    }
+
+    // 볼륨 구름 설정을 바꾼다(44.5f절 VC6h2 — 호스트가 프레임마다 준다: RendererLaneScenes::
+    // SetVolumetricCloudSettings). 다음 ApplyFrame부터 쓴다. 주지 않으면 RendererDesc 값이다.
+    void SetVolumetricCloudSettings(const VolumetricCloudSettings& settings) noexcept {
+        volumetricCloud_ = settings;
     }
 
     const PostChainSettings& GetPostChainSettings() const noexcept {

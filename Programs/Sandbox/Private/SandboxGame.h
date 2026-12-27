@@ -23,7 +23,7 @@ struct SandboxGame {
     explicit SandboxGame(rocks::AssetId mesh = {}, const rocks::Transform& placement = {},
                          SandboxShowcase selected = SandboxShowcase::None, bool startTour = false,
                          SandboxSky selectedSky = SandboxSky::Atmosphere,
-                         const char* focusExhibit = nullptr) noexcept;
+                         const char* focusExhibit = nullptr, double tourStart = 0.0) noexcept;
 
     // config.defaultMap이 이 객체를 가리키므로 복사하지 않는다.
     SandboxGame(const SandboxGame&) = delete;
@@ -35,6 +35,11 @@ struct SandboxGame {
     SandboxShowcase showcase = SandboxShowcase::None;
     // 쇼케이스 자동 투어로 시작한다(`--showcase-tour` — Docs/Design/MaterialSystem 20.12절).
     bool showcaseTour = false;
+    // 투어를 시작하는 시각(초)이다(`--showcase-tour-start`).
+    double showcaseTourStart = 0.0;
+    // 투어가 시작 단추를 기다린다(`--showcase-wait-start` — 공중 항모 데모). 엔진 Initialize 전에
+    // 정한다.
+    bool showcaseWaitStart = false;
     // 하늘 구성이다(`--sky` — Docs/Design/Renderer 28.10.2절).
     SandboxSky sky = SandboxSky::Atmosphere;
     // 이 전시물 앞에서 시작한다(`--showcase-focus` — MaterialSystem 20.23절, null이면 전경).

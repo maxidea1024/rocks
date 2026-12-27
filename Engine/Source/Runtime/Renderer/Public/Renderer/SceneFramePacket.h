@@ -4,11 +4,13 @@
 #include <Core/Containers/Span.h>
 #include <Meta/LaneTransfer.h>
 #include <RenderData/RendererFramePacket.h>
+#include <Renderer/LightShaft.h>
 #include <Renderer/PostChainSettings.h>
 #include <Renderer/RendererSystemSettings.h>
 #include <Renderer/SparseVolumeTextureStreamingSettings.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
 #include <Renderer/TerrainRenderSettings.h>
+#include <Renderer/VolumetricCloud.h>
 
 namespace rocks::render {
 
@@ -29,6 +31,8 @@ struct SceneFrameSettings {
     TerrainRenderSettings terrain;
     // 후처리 사슬 설정이다(PostChainSettingsFromCVars).
     PostChainSettings postChain;
+    // 볼륨 구름 설정이다(VolumetricCloudSettingsFromCVars).
+    VolumetricCloudSettings volumetricCloud;
     // 그 밖의 실행 중 렌더러 설정이다(RendererSystemSettingsFromCVars — 53.1절 FU1).
     RendererSystemSettings system;
 };

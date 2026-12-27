@@ -627,11 +627,13 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     packet.window = surface_;
     packet.width = width_;
     packet.height = height_;
-    const bool overlay = overlay_ && overlayVisible_;
+    // 막대는 고른 텍스처의 상태라 월드 장면을 보는 동안은 뜻이 없다.
+    const bool overlay =
+        overlay_ && overlayVisible_ && (builtinScene || selected_ < inspectors_.Size());
     // UI와 게임이 보는 시점은 게임 장면을 그리는 시점(--camera-path를 더한 카메라)과 같다.
     CameraView gameCamera = camera;
     if (scenes_ != nullptr) {
-        (void)ApplyCameraPath(cameraPath_, submitted_, gameCamera);
+        (void)ApplyCameraPath(cameraPath_, SceneFrame(), gameCamera);
     }
 
     auto movedView = MakeScreenView(gameCamera, width_, height_);
@@ -690,6 +692,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         packet.terrain = render::TerrainRenderSettingsFromCVars();
         // 후처리 사슬 설정(Renderer 41.6c절 개정 606)도 같이 싣는다.
         packet.postChain = render::PostChainSettingsFromCVars();
+        // 볼륨 구름 설정(Renderer 44.5f절 VC6h2)도 같이 싣는다.
+        packet.volumetricCloud = render::VolumetricCloudSettingsFromCVars();
         // 그 밖의 실행 중 렌더러 설정(그림자·안개·SSR 등 — Renderer 53.1절 FU1)도 같이 싣는다.
         packet.system = render::RendererSystemSettingsFromCVars();
         UpdateHdrOutput();
@@ -834,6 +838,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
         host.screenPercentageWarned_ = 0.0f;
     }
 
+    host.sceneRenderSize_ = rect.size;
     out.id = render::ViewId{SlotHandle{0, 1}};
     // 톤 매핑 LUT 설정과 카메라 fade(Docs/Design/Renderer 51.8.2절 PP5a)다.
     render::FillViewColorSettings(out.colorSettings);
@@ -915,6 +920,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     // AfterDOF·AfterMotionBlur 분리 반투명은 설정 render.translucency.separate다(28.4.2절 RS5c3).
     out.translucencySeparate = render::TranslucencySeparateSetting();
     out.translucencyAutoBeforeDepthOfField = render::TranslucencyAutoBeforeDepthOfFieldSetting();
+    host.debugView_.ApplyTo(out);
     host.ApplyPostProcess(world, out);
     if (host.SceneContentStarting(world)) {
         // 빈 화면에 맞춘 노출을 이어받지 않는다(Docs/Design/Renderer 51.4.1절). Fixed인 동안에는
@@ -1024,6 +1030,7 @@ void ScreenHost::ProcessNotices() noexcept {
         return;
     }
 
+    renderer_.GpuTimes().Consume(notices_.View());
     if (cache_ != nullptr) {
         (void)cache_->HandleNotices(notices_.View());
     }
@@ -1356,6 +1363,18 @@ void ScreenHost::RecreateSurface(platform::Window& window) noexcept {
     }
 }
 
+void ScreenHost::SetVerticalSync(bool enabled) noexcept {
+    if (verticalSync_ == enabled) {
+        return;
+    }
+
+    verticalSync_ = enabled;
+    if (started_ && !surfaceLost_ && window_ != nullptr) {
+        ReleaseSurface();
+        RecreateSurface(*window_);
+    }
+}
+
 Result<void> ScreenHost::CreateWindowSurface(platform::Window& window) noexcept {
     const platform::NativeWindowHandle native = window.NativeHandle();
     ui::UiWindowSurfaceDesc desc;
@@ -1364,7 +1383,7 @@ Result<void> ScreenHost::CreateWindowSurface(platform::Window& window) noexcept 
     desc.width = window.Width();
     desc.height = window.Height();
     // 게임 창은 장치 스왑체인 기본(수직 동기화)이다(UI 창 표면 기본은 에디터 창 값이라 끔).
-    desc.vsync = graphics::SwapChainDesc{}.vsync;
+    desc.vsync = verticalSync_;
     auto created = ui_.CreateWindowSurface(desc);
     if (!created) {
         Log::Error(LogSandboxScreen,
@@ -1738,6 +1757,21 @@ Result<void> ScreenHost::CloseResources() noexcept {
 Result<void> ScreenHost::Stop() noexcept {
     if (!started_) {
         return Result<void>::Success();
+    }
+
+    // 마지막 프레임들의 GPU 시간까지 trace에 쓴다. 버린 구간이 있으면 pass별 통계가 치우치므로
+    // 알린다(Docs/Design/RenderBase 13절).
+    notices_.Clear();
+    if (lane_.Notices().TakeAll(notices_)) {
+        renderer_.GpuTimes().Consume(notices_.View());
+    }
+
+    const render::GpuTraceStats times = renderer_.GpuTimes().Stats();
+    if (times.invalid != 0) {
+        Log::Warning(LogSandboxScreen,
+                     "GPU trace lost {Invalid} scopes and frames ({Scopes} scopes and {Frames} "
+                     "frames were recorded); the per-pass GPU times are incomplete",
+                     times.invalid, times.scopesRecorded, times.framesRecorded);
     }
 
     auto stopped = lane_.Stop();
