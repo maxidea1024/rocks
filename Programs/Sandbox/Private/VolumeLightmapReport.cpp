@@ -2,6 +2,7 @@
 
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Diagnostics/Log.h>
+#include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAsset.h>
 #include <LevelAssets/LevelLoader.h>
 #include <StaticLightingWorld/LevelLightingRegistry.h>
