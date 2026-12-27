@@ -139,8 +139,8 @@ Result<void> AddSavedSubobjectDefaults(Blake3Hasher& hasher, const TypeLease& ty
 // 클래스의 객체 하나와 선언 subobject를 World 없이 만든 한 벌이다.
 class DefaultObjects {
 public:
-    // parts는 type의 표 순서다. 이것보다 오래 산다. partsError는 기록 모드의 hook이 거절한
-    // 까닭이고, 그때 subobject의 값은 쓰지 않는다.
+    // parts는 type의 표 순서다. 이것보다 오래 산다. partsError_는 기록 모드의 hook이 거절한
+    // 까닭이다. 그때도 앞의 hook(가까운 base)이 준 값은 남는다.
     Result<void> TryCreate(TypeRegistry& types, const TypeLease& type,
                            Span<const TypeLease> parts) noexcept {
         if (auto made = owner_.Create(NetAllocator(), type); !made) {
@@ -161,6 +161,7 @@ public:
             objects_[index] = &parts_[index].GetMutable();
         }
 
+        hasParts_ = true;
         auto applied = ApplySubobjectDefaults(types, type, owner_.GetMutable(),
                                               Span<Object* const>(objects_, parts.Size()), nullptr,
                                               Span<const ObjectHandle>(), parts);
@@ -184,6 +185,9 @@ public:
         hasher.Update(Span<const uint8>(own.Value().bytes));
         if (partsError_ != ErrorCode::None) {
             AddMissing(hasher, ClassDefaultsReason::EncodeFailed, partsError_);
+        }
+
+        if (!hasParts_) {
             return Result<ContentHash>::Success(hasher.Finish());
         }
 
@@ -209,6 +213,7 @@ private:
     ClassDefaultInstance parts_[MaxClassSubobjects];
     Object* objects_[MaxClassSubobjects]{};
     ErrorCode partsError_ = ErrorCode::None;
+    bool hasParts_ = false;
 };
 
 // 복제 필드의 처음 값이다. 저장 기준에 없는 Transient 필드가 든다. 레벨에 놓이고 손대지 않은 객체의

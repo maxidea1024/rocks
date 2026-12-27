@@ -367,15 +367,7 @@ bool NetSessionServer::HandleJoinRequest(NetSessionPlayer& player,
         return false;
     }
 
-    if (!(player.request_.schemaHash == schemaHash_)) {
-        RejectMismatch(player, NetCloseReason::SchemaMismatch, schemaHash_,
-                       player.request_.schemaHash);
-        return true;
-    }
-
-    if (!(player.request_.contentHash == contentHash_)) {
-        RejectMismatch(player, NetCloseReason::ContentMismatch, contentHash_,
-                       player.request_.contentHash);
+    if (RejectsBuild(player)) {
         return true;
     }
 
@@ -433,7 +425,25 @@ void NetSessionServer::OnVerified(uint64 request, Result<NetAuthResult> result) 
     }
 
     player->identity_ = Move(identity);
-    ApprovePlayer(*player);
+    // 확인하는 동안 다음 World가 해시를 바꿨을 수 있다.
+    if (!RejectsBuild(*player)) {
+        ApprovePlayer(*player);
+    }
+}
+
+bool NetSessionServer::RejectsBuild(NetSessionPlayer& player) noexcept {
+    const NetJoinRequest& request = player.request_;
+    if (!(request.schemaHash == schemaHash_)) {
+        RejectMismatch(player, NetCloseReason::SchemaMismatch, schemaHash_, request.schemaHash);
+        return true;
+    }
+
+    if (!(request.contentHash == contentHash_)) {
+        RejectMismatch(player, NetCloseReason::ContentMismatch, contentHash_, request.contentHash);
+        return true;
+    }
+
+    return false;
 }
 
 void NetSessionServer::ApprovePlayer(NetSessionPlayer& player) noexcept {

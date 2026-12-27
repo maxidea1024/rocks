@@ -3,6 +3,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Text/NamePool.h>
 #include <NetBase/NetMemory.h>
+#include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetValueHash.h>
 #include <Object/ClassDefaultInstance.h>
 #include <TestSupport/NFailAllocator.h>
@@ -17,9 +18,10 @@ using namespace reflection_fixture;
 // 등록하지 않은 T 하나다.
 template <class T>
 struct Loose {
-    explicit Loose(ReplicationTypes& types) noexcept
-        : names(&types.names), type(types.table.At(types.table.Find(TypeIdOf<T>()))) {
-        REQUIRE(type != nullptr);
+    explicit Loose(ReplicationTypes& types) noexcept : names(&types.names) {
+        const uint32 number = types.table.Find(TypeIdOf<T>());
+        REQUIRE(number != NetSchemaTable::NotFound);
+        type = types.table.At(number).Get();
         REQUIRE(object.Create(types.allocator, type->Type()));
     }
 
@@ -34,7 +36,7 @@ struct Loose {
     }
 
     NamePool* names;
-    const NetTypeSchema* type;
+    const NetTypeSchema* type = nullptr;
     ClassDefaultInstance object;
 };
 
@@ -125,13 +127,15 @@ TEST(NetValueHash_RefusedValuesAreNotTheDefault) {
 }
 
 TEST(NetValueHash_ReportsOutOfMemory) {
+    // 상태 밖 글은 schema를 만든 allocator에서 나온다. schema도 실패하는 것으로 만든다.
+    SystemAllocator allocator;
+    rocks::test::NFailAllocator failing(allocator);
+    ScopedNetAllocatorOverride scope(failing);
     ReplicationTypes types;
     Loose<ReplicatedModel> loose(types);
     // 상태 안에 담기지 않는 글이다.
     REQUIRE(loose.Get().title.TryAssign("a title of thirty two characters"));
     const ContentHash expected = loose.Hash();
-    rocks::test::NFailAllocator failing(types.allocator);
-    ScopedNetAllocatorOverride scope(failing);
     uint64 failures = 0;
     for (uint64 attempt = 1;; ++attempt) {
         failing.FailOnAttempt(attempt);

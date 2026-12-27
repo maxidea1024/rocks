@@ -542,6 +542,24 @@ TEST(NetSession_GameRulesRefuseWithAReason) {
     CHECK(table.game.approvals == 1);
 }
 
+// 신원을 확인하는 사이 서버가 다음 World를 열며 타입이 늘었다. 앞의 해시로 들인 접속자는 새 표의
+// 레코드를 읽지 못한다.
+TEST(NetSession_BuildIsCheckedAgainAfterTheVerification) {
+    Table table;
+    table.desc.server.auth = &table.delayedAuth;
+    table.Start();
+    table.Join(0);
+    REQUIRE(table.bed.RunUntil([&]() noexcept { return table.delayedAuth.begun == 1; }, 60));
+    NetSessionServer& server = table.bed.Server();
+    REQUIRE(server.TrySetWorld("/Game/Maps/Next", ""));
+    NetSessionHash grown = server.SchemaHash();
+    grown.bytes[0] ^= 1;
+    server.SetSchemaHash(grown);
+    table.delayedAuth.Finish("steam:1", "", 0);
+    table.CheckRejected(0, NetCloseReason::SchemaMismatch);
+    CHECK(table.game.approvals == 0 && table.delayedAuth.cancelled == 0);
+}
+
 // 결과를 준 요청은 다시 취소하지 않는다. provider는 결과를 주면서 요청을 지울 수 있다.
 TEST(NetSession_ClosingInsideTheApprovalWins) {
     Table table;

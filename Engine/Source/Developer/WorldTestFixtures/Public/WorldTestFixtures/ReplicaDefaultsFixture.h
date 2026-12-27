@@ -20,9 +20,12 @@ struct ReplicaDefaults {
     // InitSubobjectDefaults가 part에 주는 boost와 자리다.
     int32 boost = 0;
     double partHeight = 0.0;
+    // ReplicaDefaultsPart의 생성자가 주는 boost다. ReplicaDefaultsActor의 part는 위의 값으로
+    // 덮는다.
+    int32 partBoost = 0;
     // 에디터 데이터에만 있는 필드다.
     int32 note = 0;
-    // InitSubobjectDefaults가 이 오류로 거절한다.
+    // InitSubobjectDefaults가 값을 준 뒤 이 오류로 거절한다.
     ErrorCode refusal = ErrorCode::None;
 };
 
@@ -34,7 +37,7 @@ class ReplicaDefaultsPart final : public SceneComponent {
     ROCKS_GENERATED_BODY()
 
 public:
-    using SceneComponent::SceneComponent;
+    ROCKS_WORLDTESTFIXTURES_API explicit ReplicaDefaultsPart(Allocator& allocator) noexcept;
 
     ROCKS_PROPERTY(Replicated, Transient) int32 boost = 0;
 };

@@ -248,7 +248,8 @@ public:
         return worldNumber_;
     }
 
-    // 이 뒤로 처리하는 접속 요청은 이 해시와 같아야 한다. 이미 참가한 접속자는 그대로다.
+    // 이 뒤로 받아들이는 접속자는 이 해시와 같아야 한다. 신원을 확인하는 중인 접속자도 든다. 이미
+    // 참가한 접속자는 그대로다.
     void SetSchemaHash(const NetSessionHash& hash) noexcept {
         schemaHash_ = hash;
     }
@@ -312,6 +313,8 @@ private:
     void LimitPending() noexcept;
     bool HandleJoinRequest(NetSessionPlayer& player, Span<const uint8> message) noexcept;
     bool HandleWorldReady(NetSessionPlayer& player, Span<const uint8> message) noexcept;
+    // 다른 빌드의 접속자면 거절하고 true다.
+    bool RejectsBuild(NetSessionPlayer& player) noexcept;
     void ApprovePlayer(NetSessionPlayer& player) noexcept;
     void AcceptPlayer(NetSessionPlayer& player) noexcept;
     void RejectPlayer(NetSessionPlayer& player, NetCloseReason reason, StringView text = {},

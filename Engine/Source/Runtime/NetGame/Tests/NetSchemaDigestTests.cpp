@@ -36,6 +36,14 @@ public:
     }
 };
 
+class LateSpareActor final : public Actor {
+    ROCKS_NATIVE_TYPE(LateSpareActor, Actor, 0x2e94b1c6d07f4a58ull, 0xb16f3d82e5094c7aull)
+
+public:
+    explicit LateSpareActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+};
+
 // 시험이 끝나면 fixture의 값을 되돌린다.
 struct DefaultsScope {
     explicit DefaultsScope(const ReplicaDefaults& defaults) noexcept {
@@ -75,6 +83,19 @@ struct Build {
     NetSchemaDigest digest;
 };
 
+// First를 먼저, Second를 다음에 등록한 프로세스의 해시다.
+template <class First, class Second>
+NetSessionHash HashInOrder() noexcept {
+    ServerWorld server({}, false);
+    server.typeSet.Hold(RegisterNativeClass<First>(server.types));
+    auto second = RegisterNativeClass<Second>(server.types);
+    CHECK(second);
+    NetSchemaDigest digest;
+    CHECK(digest.TryBuild(server.world->Objects()));
+    CHECK(second && server.types.Unregister(second.Value()));
+    return digest.Hash();
+}
+
 NetSessionHash HashOf(const ReplicaDefaults& defaults, int32 tuned = 0) noexcept {
     return Build(defaults, tuned).digest.Hash();
 }
@@ -92,10 +113,13 @@ struct Changes {
 } // namespace
 
 TEST(NetSchemaDigest_RepeatsAndCoversTheTable) {
+    // 메모리를 가로채는 World 둘이 엇갈려 살지 않게 앞의 것은 해시만 남긴다.
+    const NetSessionHash other = HashOf({});
     Build first;
-    Build second;
-    CHECK(!(first.digest.Hash() == NetSessionHash{}));
-    CHECK(first.digest.Hash() == second.digest.Hash());
+    CHECK(!(other == NetSessionHash{}) && first.digest.Hash() == other);
+    NetSchemaDigest again;
+    REQUIRE(again.TryBuild(first.server.world->Objects()));
+    CHECK(Changes(first.digest, again, first.server.types).text.View().IsEmpty());
     // 다시 구해도, World가 쓰는 표로 구해도 같다.
     const NetSessionHash hash = first.digest.Hash();
     REQUIRE(first.digest.TryBuild(first.server.world->Objects()));
@@ -111,7 +135,10 @@ TEST(NetSchemaDigest_RepeatsAndCoversTheTable) {
         CHECK(!(open.Types()[number].hash == ContentHash{}));
     }
 
-    CHECK(Changes(first.digest, second.digest, first.server.types).text.View().IsEmpty());
+    // 두 쪽이 모듈을 올린 차례는 다를 수 있다.
+    const NetSessionHash ordered = HashInOrder<LateJoinActor, LateSpareActor>();
+    CHECK((ordered == HashInOrder<LateSpareActor, LateJoinActor>()));
+    CHECK(!(ordered == hash));
 }
 
 // 배포 빌드에는 없을 수 있는 타입과 값이다.
@@ -143,8 +170,14 @@ TEST(NetSchemaDigest_CoversEveryDefault) {
               base.Of(ObjectTypeIdOf<ReplicaDefaultsPart>()));
     }
 
+    // component의 생성자가 주는 값이다. 소유 클래스가 덮으므로 바뀐 것은 component뿐이다.
+    const Build part({.partBoost = 3});
+    CHECK(!(part.digest.Hash() == base.digest.Hash()) && part.Of(actor) == base.Of(actor));
+    CHECK(!(part.Of(ObjectTypeIdOf<ReplicaDefaultsPart>()) ==
+            base.Of(ObjectTypeIdOf<ReplicaDefaultsPart>())));
+
     // 복제하지 않는 component의 복제하지 않는 값이다. 레벨은 이것과 다른 값만 저장한다.
-    const Build tuned({}, 4);
+    Build tuned({}, 4);
     CHECK(!(tuned.digest.Hash() == base.digest.Hash()));
     CHECK((!(tuned.Of(tunable) == base.Of(tunable)) && tuned.Of(actor) == base.Of(actor)));
     CHECK(Changes(base.digest, tuned.digest, tuned.server.types).text.View() ==
@@ -205,6 +238,10 @@ TEST(NetSchemaDigest_KeepsClassesWhoseDefaultsAreRefused) {
     CHECK(refused.digest.Hash() == HashOf({.refusal = ErrorCode::InvalidArgument}));
     const Build other({.refusal = ErrorCode::NotReady});
     CHECK(!(other.Of(actor) == refused.Of(actor)));
+    // World 없이는 적용할 수 없는 hook이 거절하기 전에 준 값이다. 저장 기준이 없고 Transient라
+    // 저장되지도 않는다.
+    const Build given({.boost = 3, .refusal = ErrorCode::NotReady});
+    CHECK(!(given.Of(actor) == other.Of(actor)));
 }
 
 TEST(NetSchemaDigest_FailsWithoutMemory) {
@@ -265,6 +302,28 @@ TEST(NetSchemaDigest_ServerRefusesAnotherBuild) {
     PeerClient& late = table.Join(2, Move(old));
     REQUIRE(table.RunUntil([&]() noexcept { return late.closed == 1; }));
     CHECK(late.reason == NetCloseReason::SchemaMismatch);
+}
+
+// 듣고 있는 서버가 다음 World를 열지 못했다. World가 없는 동안은 아무도 들이지 않고, 다시 열면 그
+// World의 해시로 받는다.
+TEST(NetSchemaDigest_ServerSurvivesAWorldItCannotDescribe) {
+    Table table(NetMode::DedicatedServer);
+    REQUIRE(table.Start());
+    const NetSessionHash hash = SchemaHashOf(*table.engine);
+    {
+        const DefaultsScope scope({.levelStep = 1});
+        CHECK(table.Open("Harbor").Error() == ErrorCode::InvalidArgument);
+    }
+
+    REQUIRE(table.Host().ServerSession() != nullptr);
+    CHECK(table.Host().ServerSession()->SchemaHash() == hash);
+    PeerClient& early = table.Join(0);
+    REQUIRE(table.RunUntil([&]() noexcept { return early.closed == 1; }));
+    CHECK(early.reason == NetCloseReason::Rejected && early.accepted == 0);
+    CHECK(table.state.logins == 0);
+    REQUIRE(table.Open("Harbor"));
+    PeerClient& late = table.Join(1);
+    REQUIRE(table.RunUntil([&]() noexcept { return late.started == 1; }));
 }
 
 // 엔진이 접속하는 쪽이다. 서버와 다르면 까닭을 알고 메뉴에 남는다.

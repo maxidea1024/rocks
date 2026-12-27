@@ -13,6 +13,10 @@ void SetReplicaDefaults(const ReplicaDefaults& defaults) noexcept {
     replicaDefaults = defaults;
 }
 
+ReplicaDefaultsPart::ReplicaDefaultsPart(Allocator& allocator) noexcept
+    : SceneComponent(allocator), boost(replicaDefaults.partBoost) {
+}
+
 ReplicaDefaultsActor::ReplicaDefaultsActor(Allocator& allocator) noexcept
     : Actor(allocator), level(replicaDefaults.level) {
     replicaDefaults.level += replicaDefaults.levelStep;
@@ -23,14 +27,13 @@ ReplicaDefaultsActor::ReplicaDefaultsActor(Allocator& allocator) noexcept
 
 Result<void>
 ReplicaDefaultsActor::InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept {
-    if (replicaDefaults.refusal != ErrorCode::None) {
-        return Result<void>::Failure(replicaDefaults.refusal);
-    }
-
-    return context.With(&ReplicaDefaultsActor::part, [](ReplicaDefaultsPart& value) noexcept {
+    auto given = context.With(&ReplicaDefaultsActor::part, [](ReplicaDefaultsPart& value) noexcept {
         value.boost = replicaDefaults.boost;
         return value.SetRelativeLocation(Vec3d(0.0, 0.0, replicaDefaults.partHeight));
     });
+    return given && replicaDefaults.refusal != ErrorCode::None
+               ? Result<void>::Failure(replicaDefaults.refusal)
+               : Move(given);
 }
 
 } // namespace rocks::world_fixture
