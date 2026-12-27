@@ -89,6 +89,13 @@ double PbikMissingAngle(double preferred, double input) noexcept {
     return math::Abs(preferred) > math::Abs(input) ? preferred - input : 0.0;
 }
 
+// 길이가 1이 아닌 축도 받는다.
+Quatd PbikAxisAngle(const Vec3d& axis, double degrees) noexcept {
+    const double half = math::DegreesToRadians(degrees) * 0.5;
+    const Vec3d part = axis * math::Sin(half);
+    return Quatd(part.x, part.y, part.z, math::Cos(half));
+}
+
 double PbikSignedAngle(const Vec3d& from, const Vec3d& to, const Vec3d& axis) noexcept {
     const double angle = math::RadiansToDegrees(math::Acos(math::Clamp(Dot(from, to), -1.0, 1.0)));
     return Dot(Cross(from, to), axis) >= 0.0 ? angle : -angle;
@@ -116,6 +123,7 @@ private:
     void SolvePin(const PbikEffector& effector) noexcept;
     void SolveJoint(PbikBody& body) noexcept;
     void UpdateJointLimits(PbikBody& body, bool isFinalPass) noexcept;
+    void LimitInTurn(PbikBody& b, const Vec3d& xa, const Vec3d& ya, const Vec3d& za) noexcept;
     void RotateToAlignAxes(PbikBody& body, const Vec3d& axisA, const Vec3d& axisB,
                            bool isFinalPass) noexcept;
     void RemoveStretch(double percent) noexcept;
@@ -360,6 +368,13 @@ void PbikSolver::ApplyRootPrePull() noexcept {
     for (usize index = 0; index < effectorCount_; ++index) {
         initial[index] = effectors_[index].positionOrig;
         current[index] = effectors_[index].positionFinal;
+        // 고친 것: 끄는 힘만큼만 따라간다. UE는 힘이 0인 목표도 몸을 옮긴다.
+        if (isCorrected_) {
+            const double strength =
+                static_cast<double>(effectors_[index].input.settings.strengthAlpha);
+            current[index] = initial[index] * (1.0 - strength) + current[index] * strength;
+        }
+
         initialCentroid += initial[index] / static_cast<double>(effectorCount_);
         currentCentroid += current[index] / static_cast<double>(effectorCount_);
     }
@@ -406,7 +421,12 @@ void PbikSolver::ApplyPreferredAngles(const PbikEffector& effector) noexcept {
     }
 
     const double linear = (inputDistance - distance) / inputDistance;
-    const double squash = math::Sqrt(1.0 - math::Square(linear - 1.0));
+    double squash = math::Sqrt(1.0 - math::Square(linear - 1.0));
+    // 고친 것: 끄는 힘이 약한 목표는 그만큼 덜 굽힌다.
+    if (isCorrected_) {
+        squash *= static_cast<double>(effector.input.settings.strengthAlpha);
+    }
+
     if (squash <= 1.0e-8) {
         return;
     }
@@ -627,12 +647,69 @@ void PbikSolver::UpdateJointLimits(PbikBody& b, bool isFinalPass) noexcept {
         }
 
         const double target = angle < minimum ? minimum : maximum;
-        const Quatd turn = Quatd::FromUnitAxisAngle(axis, math::DegreesToRadians(target));
+        const Quatd turn = PbikAxisAngle(axis, target);
         RotateToAlignAxes(b, turn.RotateVector(referenceVector), currentVector, isFinalPass);
     };
+    if (isFinalPass && isCorrected_) {
+        LimitInTurn(b, xa, ya, za);
+        return;
+    }
+
     limit(j.limitX, lockX, angleX, xa, zbOnX, za);
     limit(j.limitY, lockY, angleY, -ya, zbOnY, za);
     limit(j.limitZ, lockZ, angleZ, za, ybOnZ, ya);
+}
+
+// 고친 것: 마지막에는 축마다 다시 재며 하나씩 맞춘다. UE는 세 각을 먼저 재고 차례로 돌려서, 뒤에
+// 맞춘 축이 앞에 맞춘 축을 틀어지게 한다.
+void PbikSolver::LimitInTurn(PbikBody& b, const Vec3d& xa, const Vec3d& ya,
+                             const Vec3d& za) noexcept {
+    const FullBodyIkBone& j = b.settings;
+    const auto isNarrow = [](const FullBodyIkLimit& range) noexcept {
+        return range.mode == FullBodyIkLimitMode::Locked ||
+               (range.mode == FullBodyIkLimitMode::Limited && range.maximum - range.minimum < 2.0f);
+    };
+    // 둘 이상 막힌 관절은 앞에서 남은 축을 맞췄으므로 막힌 축은 더 볼 것이 없다.
+    const bool isHinge =
+        (isNarrow(j.limitX) ? 1 : 0) + (isNarrow(j.limitY) ? 1 : 0) + (isNarrow(j.limitZ) ? 1 : 0) >
+        1;
+    const auto isFree = [&](const FullBodyIkLimit& range) noexcept {
+        return range.mode == FullBodyIkLimitMode::Free || (isHinge && isNarrow(range));
+    };
+    const auto clamped = [&](const FullBodyIkLimit& range, double angle) noexcept {
+        return isFree(range)     ? angle
+               : isNarrow(range) ? 0.0
+                                 : math::Clamp(angle, static_cast<double>(range.minimum),
+                                               static_cast<double>(range.maximum));
+    };
+    // b.z를 za와 around로 나눈 두 성분에서 바로 잰다.
+    const auto tilt = [&](const FullBodyIkLimit& range, const Vec3d& around,
+                          const Vec3d& side) noexcept {
+        const Vec3d zb = b.rotation.RotateVector(Vec3d::UnitZ());
+        const double angle = math::RadiansToDegrees(math::Atan2(Dot(zb, side), Dot(zb, za)));
+        b.rotation =
+            PbikNormalize(PbikAxisAngle(around, clamped(range, angle) - angle) * b.rotation);
+    };
+    tilt(j.limitX, xa, -ya);
+    tilt(j.limitY, -ya, -xa);
+
+    const Vec3d yb = b.rotation.RotateVector(Vec3d::UnitY());
+    const Vec3d zb = b.rotation.RotateVector(Vec3d::UnitZ());
+    const double angle = math::RadiansToDegrees(math::Atan2(-Dot(yb, xa), Dot(yb, ya)));
+    const double wanted = clamped(j.limitZ, angle);
+    if (wanted == angle) {
+        return;
+    }
+
+    if (isFree(j.limitX) && isFree(j.limitY)) {
+        b.rotation = PbikNormalize(PbikAxisAngle(za, wanted - angle) * b.rotation);
+        return;
+    }
+
+    // yb가 zb에 수직이고 za에서 내려다본 방향이 wanted가 되게 zb 둘레로 돌린다.
+    const Vec3d flat = PbikAxisAngle(za, wanted).RotateVector(ya);
+    const Vec3d target = PbikSafeNormal(flat - za * (Dot(flat, zb) / Dot(za, zb)));
+    b.rotation = PbikNormalize(PbikAxisAngle(zb, PbikSignedAngle(yb, target, zb)) * b.rotation);
 }
 
 void PbikSolver::RotateToAlignAxes(PbikBody& b, const Vec3d& axisA, const Vec3d& axisB,
@@ -731,6 +808,12 @@ void PbikSolver::UpdateBonesFromBodies() noexcept {
         } else if (isCorrected_) {
             // 고친 것: 가운데 본은 막대가 푼 회전에서 섞는다.
             unpinned = bone.rotation;
+        }
+
+        // 고친 것: 붙들어 둔 맨 위 본은 돌지 않는다.
+        if (isCorrected_ && index == root_ &&
+            settings_.rootBehavior == FullBodyIkRootBehavior::PinToInput) {
+            continue;
         }
 
         bone.rotation = PbikFastLerp(unpinned, effector.rotationFinal,

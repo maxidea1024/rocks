@@ -113,6 +113,15 @@ TEST(FullBodyIk_MatchesUnrealWithTheCorrections) {
         }
 
         REQUIRE(rig.Finish());
+        // 입력 pose가 기준 pose와 다른 것도 있다.
+        if (trial % 3 == 0) {
+            for (uint32 bone = BodyBone::Pelvis; bone < BodyBone::Count; ++bone) {
+                rig.local[bone].rotation = Quat(RandomRotation(random));
+            }
+
+            rig.Reload();
+        }
+
         for (IkResolvedGoal& goal : rig.goals) {
             goal.position += RandomVector(random, trial % 5 == 0 ? 80.0 : 25.0);
             goal.rotation = RandomRotation(random);
@@ -122,6 +131,37 @@ TEST(FullBodyIk_MatchesUnrealWithTheCorrections) {
         rig.SolveReference(ReferenceRules::Corrected, reference);
         CHECK(rig.Solve() == IkSolveOutcome::Changed);
         CHECK(rig.ready && rig.IsConsistent(1.0e-3));
+        for (uint32 bone = 0; bone < BodyBone::Count; ++bone) {
+            CHECK(NearPoint(rig.Position(bone), reference[bone].translation, BodyTolerance));
+            CHECK(NearRotation(rig.Rotation(bone), reference[bone].rotation, BodyTolerance));
+        }
+    }
+}
+
+TEST(FullBodyIk_FlippedLocksMatchUnreal) {
+    // 팔 전체가 막힌 채 선호 각도와 끌기로 반 바퀴 넘게 돌았다. 막힌 관절은 짧은 쪽으로 돌아온다.
+    RandomStream random(73);
+    const FullBodyIkLimit locked{FullBodyIkLimitMode::Locked, 0.0f, 0.0f};
+    for (int32 trial = 0; trial < 200; ++trial) {
+        BodyRig rig(random);
+        rig.AddBodyGoal(BodyBone::LeftHand);
+        rig.AddBodyGoal(BodyBone::RightHand);
+        rig.settings.iterations = 1 + trial % 4;
+        for (const uint32 bone : {uint32{BodyBone::LeftShoulder}, uint32{BodyBone::LeftUpperArm},
+                                  uint32{BodyBone::LeftLowerArm}}) {
+            FullBodyIkBone& setting = rig.BoneSettings(bone);
+            setting.usesPreferredAngles = true;
+            setting.preferredAngles = Vec3(RandomVector(random, 175.0));
+            setting.limitX = locked;
+            setting.limitY = locked;
+            setting.limitZ = locked;
+        }
+
+        REQUIRE(rig.Finish());
+        rig.goals[0].position = rig.Position(BodyBone::LeftShoulder) + RandomVector(random, 10.0);
+        Transform3d reference[BodyBone::Count];
+        rig.SolveReference(ReferenceRules::Corrected, reference);
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
         for (uint32 bone = 0; bone < BodyBone::Count; ++bone) {
             CHECK(NearPoint(rig.Position(bone), reference[bone].translation, BodyTolerance));
             CHECK(NearRotation(rig.Rotation(bone), reference[bone].rotation, BodyTolerance));

@@ -68,10 +68,12 @@ void FullBodyIkRun::Solve(Span<Vec3d> points, Span<Vec3d> movedPoints) noexcept 
 
 void FullBodyIkRun::MoveWithGoals(Span<Vec3d> points, Span<Vec3d> movedPoints) noexcept {
     usize count = 0;
-    for (const FullBodyIkPin& pin : pins_) {
+    for (usize target = 0; target < targets_.Size(); ++target) {
+        const FullBodyIkPin& pin = pins_[target];
         if (pin.isActive) {
             points[count] = pin.inputPosition;
-            movedPoints[count] = pin.target;
+            movedPoints[count] =
+                Lerp(pin.inputPosition, pin.target, targets_[target].strengthAlpha);
             ++count;
         }
     }
@@ -107,7 +109,9 @@ void FullBodyIkRun::BendTowardPreferredAngles(const FullBodyIkTarget& target,
         return;
     }
 
-    const double squash = EaseSquash((pin.chainLength - current) / pin.chainLength);
+    // 끄는 힘이 약한 목표는 그만큼 덜 굽힌다.
+    const double squash =
+        EaseSquash((pin.chainLength - current) / pin.chainLength) * target.strengthAlpha;
     if (squash <= math::SmallNumber<double>) {
         return;
     }

@@ -5,7 +5,9 @@
 #include "IkBinding.h"
 #include "IkMath.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Algorithms.h>
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 
 namespace rocks {
@@ -13,6 +15,8 @@ namespace rocks {
 namespace {
 
 constexpr int32 MaximumFullBodyIterations = 1000;
+// 보통 10까지 쓴다. 이보다 크면 1 m 길이의 막대도 움직일 수 없는 것이 된다.
+constexpr float MaximumMassMultiplier = 100.0f;
 constexpr float MaximumTurnPerStep = 45.0f;
 constexpr float MaximumOverRelaxation = 2.0f;
 constexpr float MaximumLimitAngle = 180.0f;
@@ -43,6 +47,27 @@ FullBodyIkAxis BoundAxis(const FullBodyIkLimit& limit) noexcept {
     axis.minimum = math::DegreesToRadians(static_cast<double>(minimum));
     axis.maximum = math::DegreesToRadians(static_cast<double>(maximum));
     return axis;
+}
+
+// 막힌 축이 하나뿐이면 그 축의 범위를 0으로 한다. 경첩과 고정은 막힌 축이 둘 이상일 때다.
+void LimitLoneLock(FullBodyIkJoint& joint) noexcept {
+    FullBodyIkAxis* locked = nullptr;
+    for (FullBodyIkAxis* axis : {&joint.x, &joint.y, &joint.z}) {
+        if (!axis->isLocked) {
+            continue;
+        }
+
+        if (locked != nullptr) {
+            return;
+        }
+
+        locked = axis;
+    }
+
+    if (locked != nullptr) {
+        *locked = {};
+        locked->isLimited = true;
+    }
 }
 
 float ClampUnit(float value) noexcept {
@@ -81,7 +106,7 @@ bool FullBodyIkSolver::ClampSettings() noexcept {
 
     settings_.iterations = math::Clamp(settings_.iterations, 0, MaximumFullBodyIterations);
     settings_.subIterations = math::Clamp(settings_.subIterations, 0, MaximumFullBodyIterations);
-    settings_.massMultiplier = math::Max(settings_.massMultiplier, 0.0f);
+    settings_.massMultiplier = math::Clamp(settings_.massMultiplier, 0.0f, MaximumMassMultiplier);
     settings_.pullChainAlpha = ClampUnit(settings_.pullChainAlpha);
     settings_.maxAngle = math::Clamp(settings_.maxAngle, 0.0f, MaximumTurnPerStep);
     settings_.overRelaxation = math::Clamp(settings_.overRelaxation, 1.0f, MaximumOverRelaxation);
@@ -102,6 +127,11 @@ Result<bool> FullBodyIkSolver::Bind(const IkBindContext& context, IkBindReport& 
 
     const int32 root = ik_detail::FindMovableBone(context, settings_.rootBone, report);
     if (root < 0) {
+        return Result<bool>::Success(false);
+    }
+
+    if (!CanHaveBody(context, static_cast<uint32>(root))) {
+        report = {IkBindIssue::ExcludedBone, settings_.rootBone};
         return Result<bool>::Success(false);
     }
 
@@ -246,7 +276,7 @@ void FullBodyIkSolver::BindBoneSettings(const IkBindContext& context,
             continue;
         }
 
-        // 목표와 맨 위 본 사이에 없는 본의 설정은 쓸 데가 없다. 알릴 일은 아니다.
+        bool isFound = false;
         for (FullBodyIkJoint& joint : joints_) {
             if (joint.bone != static_cast<uint32>(bone)) {
                 continue;
@@ -257,10 +287,16 @@ void FullBodyIkSolver::BindBoneSettings(const IkBindContext& context,
             joint.x = BoundAxis(setting.limitX);
             joint.y = BoundAxis(setting.limitY);
             joint.z = BoundAxis(setting.limitZ);
+            LimitLoneLock(joint);
             joint.usesPreferredAngles = setting.usesPreferredAngles;
             joint.preferredAngles = Rotator<double>(static_cast<double>(setting.preferredAngles.y),
                                                     static_cast<double>(setting.preferredAngles.z),
                                                     static_cast<double>(setting.preferredAngles.x));
+            isFound = true;
+        }
+
+        if (!isFound) {
+            report = {IkBindIssue::BoneNotInChain, setting.bone};
         }
     }
 }
@@ -282,6 +318,9 @@ Result<UniquePtr<IkSolverWork>> FullBodyIkSolver::CreateWork(Allocator& allocato
 IkSolveOutcome FullBodyIkSolver::Solve(const IkSolveInput& input, IkPose& pose,
                                        IkSolverWork& work) const noexcept {
     FullBodyIkWork& body = static_cast<FullBodyIkWork&>(work);
+    // 이 솔버가 지금 연결된 메시로 만든 작업 메모리여야 한다.
+    ROCKS_ASSERT(body.bodies.Size() == joints_.Size() && body.pins.Size() == targets_.Size() &&
+                 body.bones.Size() == outputs_.Size());
     if (!ReadGoals(input, pose, body)) {
         return IkSolveOutcome::Rejected;
     }
@@ -523,7 +562,10 @@ IkSolveOutcome FullBodyIkSolver::Write(IkPose& pose, FullBodyIkWork& work) const
                        ik_detail::Renormalize(pose.Component(output.bone).rotation);
         }
 
-        if (goal >= 0) {
+        // 붙들어 둔 맨 위 본은 자기 목표의 회전도 따르지 않는다.
+        const bool isPinnedRoot =
+            output.body == 0 && settings_.rootBehavior == FullBodyIkRootBehavior::PinToInput;
+        if (goal >= 0 && !isPinnedRoot) {
             rotation = ik_detail::BlendRotation(rotation,
                                                 work.pins[static_cast<usize>(goal)].targetRotation,
                                                 targets_[static_cast<usize>(goal)].pinRotation);

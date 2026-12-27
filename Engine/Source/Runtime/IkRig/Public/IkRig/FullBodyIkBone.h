@@ -9,7 +9,9 @@ namespace rocks {
 // 전신 솔버가 본 하나를 다루는 설정이다(UE FIKRigFBIKBoneSettings).
 struct FullBodyIkBone {
     Name bone;
-    // 도는 것과 옮겨지는 것을 버티는 정도다(0–1). 1이면 돌지 않거나 옮겨지지 않는다.
+    // 되풀이하며 고칠 때와 사슬을 끌 때 도는 것과 옮겨지는 것을 버티는 정도다(0–1). 몸 전체를 먼저
+    // 옮기는 것(PrePull), 벌어진 관절을 다시 붙이는 것, 자기 목표가 끄는 것, 선호 각도, 마지막에
+    // 각도 제한을 맞추는 것은 버티지 않는다.
     float rotationStiffness = 0.0f;
     float positionStiffness = 0.0f;
     FullBodyIkLimit limitX;
@@ -18,7 +20,8 @@ struct FullBodyIkBone {
     // 사슬이 눌리면 이 각도 쪽으로 먼저 굽힌다. 무릎과 팔꿈치가 거꾸로 꺾이는 것을 막을 때 각도
     // 제한보다 먼저 써 본다.
     bool usesPreferredAngles = false;
-    // X, Y, Z 순서의 각도다(도). 0인 축은 굽히지 않는다.
+    // X, Y, Z 순서의 각도다(도). UE의 FRotator와 같이 roll, yaw, pitch의 부호를 쓴다. 그래서 X의
+    // 양수는 limitX와 반대쪽이고, Y와 Z는 limitY, limitZ와 같은 쪽이다. 0인 축은 굽히지 않는다.
     Vec3 preferredAngles = Vec3::Zero();
 };
 

@@ -7,6 +7,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
 #include <IkRig/FullBodyIkSettings.h>
 
@@ -38,6 +39,9 @@ private:
     void SolveJoint(usize body) noexcept;
     // isExact면 자식 막대만 돌려 정확히 맞춘다. 아니면 두 막대가 나누어 돈다.
     void LimitJoint(usize body, bool isExact) noexcept;
+    // 부모만 따라 돌았을 때의 회전 rest에서 잰 각을 축마다 범위 안으로 돌려놓는다.
+    void LimitAxesTogether(usize body, const Quatd& rest) noexcept;
+    void LimitAxesExactly(usize body, const Quatd& rest) noexcept;
     void AlignAxes(usize body, const Vec3d& parentAxis, const Vec3d& childAxis,
                    bool isExact) noexcept;
     // 자식 막대를 옮겨 관절이 벌어진 것을 amount만큼 되돌린다.

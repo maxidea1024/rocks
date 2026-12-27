@@ -12,8 +12,13 @@ namespace {
 constexpr double AlignedAxes = 1.0e-8;
 
 // from에서 to까지 axis 둘레로 잰 각이다. 셋 모두 단위이거나 0이고 from과 to는 axis에 수직이다.
-double LimitAngle(const Vec3d& from, const Vec3d& to, const Vec3d& axis) noexcept {
+double SignedAngle(const Vec3d& from, const Vec3d& to, const Vec3d& axis) noexcept {
     return math::Atan2(Dot(Cross(from, to), axis), Dot(from, to));
+}
+
+// axis에 수직인 평면에 비친 방향이다. axis는 단위다. axis와 나란하면 0이다.
+Vec3d FlatDirection(const Vec3d& direction, const Vec3d& axis) noexcept {
+    return ik_detail::SafeNormal(direction - ProjectOntoUnit(direction, axis));
 }
 
 } // namespace
@@ -111,7 +116,7 @@ void FullBodyIkRun::LimitJoint(usize index, bool isExact) noexcept {
         return;
     }
 
-    // 두 축이 막혔으면 남은 축을 맞춘다(경첩).
+    // 두 축이 막혔으면 남은 축을 맞춘다(경첩). 하나만 막힌 관절은 없다(FullBodyIkAxis).
     if (lockedAxes == 2) {
         if (!joint.x.isLocked) {
             AlignAxes(index, rest.GetAxisX(), body.rotation.GetAxisX(), isExact);
@@ -124,6 +129,16 @@ void FullBodyIkRun::LimitJoint(usize index, bool isExact) noexcept {
         rest = parent.rotation * inputLocal;
     }
 
+    if (isExact) {
+        LimitAxesExactly(index, rest);
+    } else {
+        LimitAxesTogether(index, rest);
+    }
+}
+
+void FullBodyIkRun::LimitAxesTogether(usize index, const Quatd& rest) noexcept {
+    const FullBodyIkJoint& joint = joints_[index];
+    const FullBodyIkBody& body = bodies_[index];
     // 축마다의 각은 고치기 전에 한꺼번에 잰다.
     const Vec3d restX = rest.GetAxisX();
     const Vec3d restY = rest.GetAxisY();
@@ -132,22 +147,63 @@ void FullBodyIkRun::LimitJoint(usize index, bool isExact) noexcept {
     const Vec3d bodyZ = body.rotation.GetAxisZ();
     const auto limit = [&](const FullBodyIkAxis& axis, const Vec3d& around, const Vec3d& from,
                            const Vec3d& to) noexcept {
-        // 혼자 막힌 축은 범위가 0인 축이다. 둘이 막힌 것은 위에서 맞췄다.
-        const bool isAlone = axis.isLocked && lockedAxes == 1;
-        const double minimum = isAlone ? 0.0 : axis.minimum;
-        const double maximum = isAlone ? 0.0 : axis.maximum;
-        const Vec3d flat = ik_detail::SafeNormal(to - ProjectOntoUnit(to, around));
-        const double angle = LimitAngle(from, flat, around);
-        if ((axis.isLimited || isAlone) && (angle < minimum || angle > maximum)) {
-            const double nearest = angle < minimum ? minimum : maximum;
+        const Vec3d flat = FlatDirection(to, around);
+        const double angle = SignedAngle(from, flat, around);
+        if (axis.isLimited && (angle < axis.minimum || angle > axis.maximum)) {
+            const double nearest = angle < axis.minimum ? axis.minimum : axis.maximum;
             AlignAxes(index, Quatd::FromUnitAxisAngle(around, nearest).RotateVector(from), flat,
-                      isExact);
+                      false);
         }
     };
     limit(joint.x, restX, restZ, bodyZ);
     // UE와 같이 Y의 각은 −Y 둘레로 잰다.
     limit(joint.y, -restY, restZ, bodyZ);
     limit(joint.z, restZ, restY, bodyY);
+}
+
+void FullBodyIkRun::LimitAxesExactly(usize index, const Quatd& rest) noexcept {
+    const FullBodyIkJoint& joint = joints_[index];
+    Quatd& rotation = bodies_[index].rotation;
+    const auto turn = [&rotation](const Vec3d& around, double angle) noexcept {
+        rotation = ik_detail::Renormalize(Quatd::FromUnitAxisAngle(around, angle) * rotation);
+    };
+    const Vec3d restZ = rest.GetAxisZ();
+    // X와 Y는 본의 Z축이 기운 각이다. 하나를 0 쪽으로 돌리면 다른 것의 각도 줄기만 하므로 차례로
+    // 돌리면 둘 다 맞는다.
+    const auto limitTilt = [&](const FullBodyIkAxis& axis, const Vec3d& around) noexcept {
+        const double angle = SignedAngle(restZ, FlatDirection(rotation.GetAxisZ(), around), around);
+        if (axis.isLimited && (angle < axis.minimum || angle > axis.maximum)) {
+            turn(around, (angle < axis.minimum ? axis.minimum : axis.maximum) - angle);
+        }
+    };
+    limitTilt(joint.x, rest.GetAxisX());
+    limitTilt(joint.y, -rest.GetAxisY());
+
+    const Vec3d restY = rest.GetAxisY();
+    const Vec3d bodyY = rotation.GetAxisY();
+    const double twist = SignedAngle(restY, FlatDirection(bodyY, restZ), restZ);
+    if (!joint.z.isLimited || (twist >= joint.z.minimum && twist <= joint.z.maximum)) {
+        return;
+    }
+
+    const double nearest = twist < joint.z.minimum ? joint.z.minimum : joint.z.maximum;
+    const bool isTiltBound =
+        joint.x.isLimited || joint.x.isLocked || joint.y.isLimited || joint.y.isLocked;
+    if (!isTiltBound) {
+        turn(restZ, nearest - twist);
+        return;
+    }
+
+    // restZ 둘레로 돌리면 앞에서 맞춘 기운 각이 틀어진다. 본의 Z축 둘레로 돌려, 위에서 본 Y축이
+    // wanted 쪽에 오게 한다.
+    const Vec3d bodyZ = rotation.GetAxisZ();
+    const Vec3d wanted = Quatd::FromUnitAxisAngle(restZ, nearest).RotateVector(restY);
+    const double upright = Dot(bodyZ, restZ);
+    const Vec3d axisY = ik_detail::SafeNormal(wanted * upright - restZ * Dot(bodyZ, wanted));
+    // 본의 Z축이 restZ에 수직이면 Y축의 방향이 정해지지 않는다.
+    if (math::Abs(upright) > AlignedAxes && axisY != Vec3d::Zero()) {
+        turn(bodyZ, SignedAngle(bodyY, upright < 0.0 ? -axisY : axisY, bodyZ));
+    }
 }
 
 void FullBodyIkRun::AlignAxes(usize index, const Vec3d& parentAxis, const Vec3d& childAxis,

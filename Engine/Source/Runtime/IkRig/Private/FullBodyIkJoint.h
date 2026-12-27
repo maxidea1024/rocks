@@ -7,6 +7,7 @@ namespace rocks {
 
 // 관절의 한 축이다. 범위는 라디안이다.
 struct FullBodyIkAxis {
+    // 막힌 축이 둘이나 셋일 때만 참이다. 혼자 막힌 축은 범위가 0인 isLimited로 적는다.
     bool isLocked = false;
     bool isLimited = false;
     double minimum = 0.0;

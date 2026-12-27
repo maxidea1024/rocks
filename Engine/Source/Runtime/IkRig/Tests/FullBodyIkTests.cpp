@@ -139,7 +139,8 @@ TEST(FullBodyIk_PinnedRootStays) {
             goal.position += RandomVector(random, 60.0);
         }
 
-        rig.goals[4].rotation = pelvis.rotation;
+        // 골반의 목표는 회전도 듣지 않는다.
+        rig.goals[4].rotation = RandomRotation(random);
         CHECK(rig.Solve() == IkSolveOutcome::Changed);
         CHECK(NearPoint(rig.Position(BodyBone::Pelvis), pelvis.translation, 1.0e-9));
         CHECK(NearRotation(rig.Rotation(BodyBone::Pelvis), pelvis.rotation, 1.0e-6));
@@ -159,7 +160,7 @@ TEST(FullBodyIk_StretchReachesFarGoals) {
         rig.goals[0].position = Vec3d(0.0, 300.0, 140.0);
         CHECK(rig.Solve() == IkSolveOutcome::Changed);
         if (stretches) {
-            CHECK(rig.Missed(0) < 50.0);
+            CHECK(rig.Missed(0) < 45.0);
         } else {
             CHECK(rig.Missed(0) > 150.0);
             CheckLengths(rig, 1.0e-3);
@@ -352,10 +353,157 @@ TEST(FullBodyIk_StrengthZeroDoesNotPull) {
         before[bone] = rig.Position(bone);
     }
 
-    rig.goals[1].position += Vec3d(40.0, 0.0, 0.0);
+    // 몸을 먼저 옮기거나(PrePull) 선호 각도로 굽히지도 않는다.
+    rig.settings.rootPrePull.rotationAlpha = 1.0f;
+    rig.BoneSettings(BodyBone::LeftLowerArm).usesPreferredAngles = true;
+    rig.BoneSettings(BodyBone::LeftLowerArm).preferredAngles = Vec3(40.0f, 70.0f, 20.0f);
+    for (const FullBodyIkRootBehavior behavior :
+         {FullBodyIkRootBehavior::Free, FullBodyIkRootBehavior::PrePull}) {
+        rig.settings.rootBehavior = behavior;
+        rig.Reload();
+        rig.goals[0].position = rig.Position(BodyBone::LeftShoulder);
+        rig.goals[1].position += Vec3d(40.0, 0.0, 0.0);
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
+        for (uint32 bone = 0; bone < BodyBone::Count; ++bone) {
+            CHECK(NearPoint(rig.Position(bone), before[bone], 1.0e-3));
+        }
+    }
+}
+
+TEST(FullBodyIk_TurnsTheGoalBoneAlone) {
+    // 회전만 다른 목표는 끝 본만 돌린다.
+    RandomStream random(97);
+    LimbBody rig(random);
+    REQUIRE(rig.ready);
+    rig.goals[0].rotation = RandomRotation(random);
     CHECK(rig.Solve() == IkSolveOutcome::Changed);
+    CHECK(NearRotation(rig.Rotation(BodyBone::LeftHand), rig.goals[0].rotation, 1.0e-6));
     for (uint32 bone = 0; bone < BodyBone::Count; ++bone) {
-        CHECK(NearPoint(rig.Position(bone), before[bone], 1.0e-3));
+        if (bone != BodyBone::LeftHand && bone != BodyBone::LeftFinger) {
+            CHECK(NearRotation(JointTurn(rig, bone == 0 ? uint32{BodyBone::Pelvis} : bone),
+                               Quatd::Identity(), 1.0e-6));
+        }
+    }
+
+    CHECK(rig.Missed(0) < 1.0e-6 && rig.IsConsistent());
+}
+
+TEST(FullBodyIk_MiddleGoalTurnsWithoutTheEndGoal) {
+    // 팔꿈치와 손에 목표가 있는데 손의 것이 꺼졌다. 팔꿈치가 끝 본이 되고 손은 따라간다.
+    RandomStream random(98);
+    for (int32 trial = 0; trial < 30; ++trial) {
+        BodyRig rig(random);
+        rig.AddBodyGoal(BodyBone::LeftHand);
+        const usize elbow = rig.AddBodyGoal(BodyBone::LeftLowerArm);
+        REQUIRE(rig.Finish());
+        rig.settings.iterations = 60;
+        // 자기 목표가 있는 본은 각도 제한보다 목표의 회전을 따른다.
+        rig.BoneSettings(BodyBone::LeftLowerArm).limitX = {FullBodyIkLimitMode::Locked, 0.0f, 0.0f};
+        rig.goals[0].isEnabled = false;
+        rig.goals[elbow].position += RandomVector(random, 10.0);
+        rig.goals[elbow].rotation = RandomRotation(random);
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
+        CHECK(rig.Missed(elbow) < 1.0);
+        CHECK(
+            NearRotation(rig.Rotation(BodyBone::LeftLowerArm), rig.goals[elbow].rotation, 1.0e-6));
+        CHECK(NearRotation(JointTurn(rig, BodyBone::LeftHand), Quatd::Identity(), 1.0e-6));
+        CheckLengths(rig, 1.0e-3);
+    }
+}
+
+TEST(FullBodyIk_ClampsItsSettings) {
+    // 범위 밖의 값은 범위의 끝과 같다.
+    const auto solved = [](const auto& change, BodyRig& rig) noexcept {
+        change(rig);
+        for (IkResolvedGoal& goal : rig.goals) {
+            goal.position += Vec3d(18.0, 12.0, -9.0);
+            goal.rotation = Quatd::FromUnitAxisAngle(Vec3d::UnitX(), 0.4);
+        }
+
+        rig.goals[0].position = rig.Position(BodyBone::LeftUpperArm);
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
+    };
+    using Change = void (*)(BodyRig&) noexcept;
+    struct Pair {
+        Change outside;
+        Change edge;
+    };
+    const Pair pairs[] = {
+        {[](BodyRig& rig) noexcept { rig.settings.iterations = -4; },
+         [](BodyRig& rig) noexcept { rig.settings.iterations = 0; }},
+        {[](BodyRig& rig) noexcept { rig.settings.iterations = 1100; },
+         [](BodyRig& rig) noexcept { rig.settings.iterations = 1000; }},
+        {[](BodyRig& rig) noexcept {
+             rig.settings.goals[0].chainDepth = 2;
+             rig.settings.subIterations = 1100;
+         },
+         [](BodyRig& rig) noexcept {
+             rig.settings.goals[0].chainDepth = 2;
+             rig.settings.subIterations = 1000;
+         }},
+        {[](BodyRig& rig) noexcept { rig.settings.massMultiplier = -3.0f; },
+         [](BodyRig& rig) noexcept { rig.settings.massMultiplier = 0.0f; }},
+        {[](BodyRig& rig) noexcept { rig.settings.massMultiplier = 5.0e4f; },
+         [](BodyRig& rig) noexcept { rig.settings.massMultiplier = 100.0f; }},
+        {[](BodyRig& rig) noexcept { rig.settings.pullChainAlpha = 7.0f; },
+         [](BodyRig& rig) noexcept { rig.settings.pullChainAlpha = 1.0f; }},
+        {[](BodyRig& rig) noexcept { rig.settings.pullChainAlpha = -1.0f; },
+         [](BodyRig& rig) noexcept { rig.settings.pullChainAlpha = 0.0f; }},
+        {[](BodyRig& rig) noexcept { rig.settings.maxAngle = 400.0f; },
+         [](BodyRig& rig) noexcept { rig.settings.maxAngle = 45.0f; }},
+        {[](BodyRig& rig) noexcept { rig.settings.overRelaxation = 0.1f; },
+         [](BodyRig& rig) noexcept { rig.settings.overRelaxation = 1.0f; }},
+        {[](BodyRig& rig) noexcept { rig.settings.overRelaxation = 9.0f; },
+         [](BodyRig& rig) noexcept { rig.settings.overRelaxation = 2.0f; }},
+        {[](BodyRig& rig) noexcept {
+             rig.settings.rootPrePull = {4.0f, Vec3(-1.0f, 3.0f, 1.0f), 5.0f,
+                                         Vec3(2.0f, -2.0f, 1.0f)};
+         },
+         [](BodyRig& rig) noexcept {
+             rig.settings.rootPrePull = {1.0f, Vec3(0.0f, 1.0f, 1.0f), 1.0f,
+                                         Vec3(1.0f, 0.0f, 1.0f)};
+         }},
+        {[](BodyRig& rig) noexcept {
+             rig.settings.goals[0].strengthAlpha = 3.0f;
+             rig.settings.goals[1].pullChainAlpha = -2.0f;
+             rig.settings.goals[2].pinRotation = 8.0f;
+             rig.settings.goals[3].chainDepth = -5;
+         },
+         [](BodyRig& rig) noexcept {
+             rig.settings.goals[0].strengthAlpha = 1.0f;
+             rig.settings.goals[1].pullChainAlpha = 0.0f;
+             rig.settings.goals[2].pinRotation = 1.0f;
+             rig.settings.goals[3].chainDepth = 0;
+         }},
+        {[](BodyRig& rig) noexcept {
+             FullBodyIkBone& elbow = rig.BoneSettings(BodyBone::LeftLowerArm);
+             elbow.rotationStiffness = 2.0f;
+             elbow.positionStiffness = -2.0f;
+             elbow.limitX = {FullBodyIkLimitMode::Limited, 20.0f, -40.0f};
+             elbow.limitY = {FullBodyIkLimitMode::Limited, -500.0f, 10.0f};
+             elbow.limitZ = {FullBodyIkLimitMode::Limited, -10.0f, 500.0f};
+         },
+         [](BodyRig& rig) noexcept {
+             FullBodyIkBone& elbow = rig.BoneSettings(BodyBone::LeftLowerArm);
+             elbow.rotationStiffness = 1.0f;
+             elbow.positionStiffness = 0.0f;
+             elbow.limitX = {FullBodyIkLimitMode::Limited, 0.0f, 0.0f};
+             elbow.limitY = {FullBodyIkLimitMode::Limited, -180.0f, 10.0f};
+             elbow.limitZ = {FullBodyIkLimitMode::Limited, -10.0f, 180.0f};
+         }},
+    };
+    for (const Pair& pair : pairs) {
+        RandomStream shape(99);
+        RandomStream sameShape(99);
+        LimbBody outside(shape);
+        LimbBody edge(sameShape);
+        REQUIRE(outside.ready && edge.ready);
+        solved(pair.outside, outside);
+        solved(pair.edge, edge);
+        for (uint32 bone = 0; bone < BodyBone::Count; ++bone) {
+            CHECK(outside.Position(bone) == edge.Position(bone));
+            CHECK(outside.Rotation(bone) == edge.Rotation(bone));
+        }
     }
 }
 
@@ -468,7 +616,7 @@ TEST(FullBodyIk_HandlesSharedAndMissingGoals) {
 
 TEST(FullBodyIk_SecondGoalOnABoneAddsNoWeight) {
     // 끌지 않는 목표를 같은 본에 하나 더 놓아도 결과가 같다. 막대의 자리와 무게에 본을 한 번만
-    // 센다. 덜 눌린 목표가 뒤에 있어도 앞에서 선호 각도로 굽힌 것을 펴지 않는다.
+    // 센다. 끌지 않는 목표는 선호 각도로 굽히지도 않는다.
     for (int32 trial = 0; trial < 40; ++trial) {
         RandomStream shape(400 + static_cast<uint64>(trial));
         RandomStream sameShape(400 + static_cast<uint64>(trial));
@@ -565,6 +713,7 @@ TEST(FullBodyIk_ReportsWhatItSkips) {
         const bool isBound = rig.Bind(solver);
         CHECK(isBound == (rig.report.issue == IkBindIssue::None ||
                           rig.report.issue == IkBindIssue::BoneNotInChain ||
+                          rig.report.name == rig.boneNames[BodyBone::LeftHand] ||
                           rig.report.name == rig.Intern("nowhere") ||
                           rig.report.name == rig.boneNames[BodyBone::Chest]));
         return rig.report.issue;
@@ -593,6 +742,40 @@ TEST(FullBodyIk_ReportsWhatItSkips) {
               bone.limitY.maximum = platform::PlatformMath::Infinity<float>();
               CHECK(settings.bones.TryPushBack(bone));
           }) == IkBindIssue::InvalidSetting);
+    // 목표의 끝 본과 사슬 밖의 본에는 관절이 없다.
+    for (const uint32 unused : {uint32{BodyBone::LeftHand}, uint32{BodyBone::Head}}) {
+        CHECK(reportOf([&rig, unused](FullBodyIkSettings& settings) noexcept {
+                  FullBodyIkBone bone;
+                  bone.bone = rig.boneNames[unused];
+                  CHECK(settings.bones.TryPushBack(bone));
+              }) == IkBindIssue::BoneNotInChain);
+        CHECK(rig.report.name == rig.boneNames[unused]);
+    }
+
+    // 값이 유한하지 않은 목표만 건너뛴다.
+    CHECK(reportOf([](FullBodyIkSettings& settings) noexcept {
+              settings.goals[0].strengthAlpha = platform::PlatformMath::QuietNaN<float>();
+          }) == IkBindIssue::InvalidSetting);
+    CHECK(rig.report.name == rig.boneNames[BodyBone::LeftHand]);
+}
+
+TEST(FullBodyIk_RefusesAnExcludedRoot) {
+    // 맨 위 본은 뺄 수 없다. 가상 본도 될 수 없다.
+    RandomStream random(100);
+    LimbBody rig(random);
+    REQUIRE(rig.ready);
+    FullBodyIkSettings settings(rig.allocator);
+    REQUIRE(CopyFullBodySettings(rig.settings, settings));
+    FullBodyIkSolver solver(Move(settings), rig.allocator);
+    bool excluded[BodyBone::Count] = {};
+    excluded[BodyBone::Pelvis] = true;
+    IkBindContext context = rig.Context();
+    context.excluded = excluded;
+    auto bound = solver.Bind(context, rig.report);
+    REQUIRE(bound);
+    CHECK(!bound.Value());
+    CHECK(rig.report.issue == IkBindIssue::ExcludedBone);
+    CHECK(rig.report.name == rig.boneNames[BodyBone::Pelvis]);
 }
 
 TEST(FullBodyIk_SurvivesDegenerateBodies) {
