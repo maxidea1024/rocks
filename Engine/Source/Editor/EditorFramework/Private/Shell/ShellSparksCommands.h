@@ -14,6 +14,7 @@ class Application;
 class BindingManager;
 class CommandList;
 class CommandSet;
+class Element;
 } // namespace rocks::ui
 
 namespace rocks::editor {
