@@ -463,8 +463,7 @@ Result<usize> MorphTargetImport::Perform(StringView name, StringView path, Text&
     }
 
     MorphShapeIssue issue = MorphShapeIssue::None;
-    if (auto written = WriteMorphShape(file.mesh.source, name,
-                                       base.normals && !file.mesh.missingNormals, source, &issue);
+    if (auto written = WriteMorphShape(file.mesh.source, name, base.normals, source, &issue);
         !written) {
         if (issue == MorphShapeIssue::None) {
             return failed(written.Error());
