@@ -54,16 +54,23 @@ void RenderSceneSubsystem::PrepareVirtualTextureLods(uint32 index, bool changed)
         return;
     }
 
-    const AssetLease* held = MeshLeaseOf(primitive.component);
-    const ObjectHandle version = held != nullptr ? held->Object() : ObjectHandle{};
     Result<void> prepared = Result<void>::Success();
     (void)world_->With<StaticMeshComponent>(
         primitive.component, [&](StaticMeshComponent& component) noexcept {
+            // 대부분의 메시는 가상 텍스처에 그리지 않는다.
+            if (component.VirtualTextures().IsEmpty() &&
+                primitive.virtualTextureLods == VirtualTextureLodLists::None) {
+                primitive.virtualTextureLodsStale = false;
+                return;
+            }
+
             // 메시가 오면 프리미티브를 다시 만든다.
             if (!component.HasLoadedMeshInfo()) {
                 return;
             }
 
+            const AssetLease* held = MeshLeaseOf(primitive.component);
+            const ObjectHandle version = held != nullptr ? held->Object() : ObjectHandle{};
             const VirtualTextureLodSource source = LodSourceOf(component, version);
             if (auto chosen = ChooseVirtualTextureLods(primitive, source, component); !chosen) {
                 prepared = Move(chosen);
@@ -170,7 +177,8 @@ bool RenderSceneSubsystem::SendsVirtualTextureLods(const Primitive& primitive) c
 
 Result<void> RenderSceneSubsystem::BuildVirtualTextureLods(FrameArena& arena,
                                                            render::SceneChangeList& out) noexcept {
-    if (connection_ == nullptr) {
+    // 보낼 것이 있는 프리미티브는 지금 목록이나 앞서 보낸 목록을 쥐고 있다.
+    if (connection_ == nullptr || virtualTextureLods_.Count() == 0) {
         return Result<void>::Success();
     }
 

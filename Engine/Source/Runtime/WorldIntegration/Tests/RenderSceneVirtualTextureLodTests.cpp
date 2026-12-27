@@ -100,7 +100,8 @@ using namespace render_scene_virtual_texture_lod_tests_file;
 TEST(WorldIntegration_VirtualTextureLodsFollowTheInstance) {
     PaintRig rig;
     REQUIRE(rig.ShowPainted());
-    CHECK(rig.Users(MeshAsset) == 1 + static_cast<int32>(MeshLodCount));
+    // 인스턴스의 LOD도 목록에 있으므로 자원은 LOD마다 하나다.
+    CHECK(rig.Users(MeshAsset) == static_cast<int32>(MeshLodCount));
     const render::RenderMeshId sent[] = {rig.meshes[0], rig.meshes[1], rig.meshes[2]};
     for (const uint32 lod : {2u, 1u, 0u}) {
         REQUIRE(rig.MoveCamera(StaticDistances[lod]));
@@ -115,7 +116,7 @@ TEST(WorldIntegration_VirtualTextureLodsFollowTheInstance) {
         CHECK(rig.Settles());
     }
 
-    CHECK(rig.Users(MeshAsset) == 1 + static_cast<int32>(MeshLodCount));
+    CHECK(rig.Users(MeshAsset) == static_cast<int32>(MeshLodCount));
 }
 
 // 다른 LOD를 기다리느라 물체가 늦게 나오지 않는다. 목록은 모두 준비된 뒤에 온다.
@@ -212,7 +213,57 @@ TEST(WorldIntegration_VirtualTextureLodsFollowTheMinimum) {
     }));
     CHECK(rig.SendsList(1, MeshLodCount - 1));
     REQUIRE(rig.Run(2));
-    CHECK(rig.Users(MeshAsset) == static_cast<int32>(MeshLodCount));
+    CHECK(rig.Users(MeshAsset) == static_cast<int32>(MeshLodCount) - 1);
+}
+
+// 새 LOD를 기다리다 앞 인스턴스로 돌아올 때 LOD를 고정했으면 앞 인스턴스의 목록도 지운다.
+TEST(WorldIntegration_VirtualTextureLodsFollowForcedLodWhileWaiting) {
+    PaintRig rig;
+    REQUIRE(rig.ShowPainted());
+    REQUIRE(rig.MoveCamera(StaticDistances[1]));
+    REQUIRE(rig.SwitchesTo(1));
+    rig.resources.waitingLod = 0;
+    REQUIRE(rig.MoveCamera(StaticDistances[0]));
+    REQUIRE(rig.StaysFor(2));
+
+    // 고정 LOD 번호는 1부터다. 그리던 LOD 1이 된다.
+    REQUIRE(rig.Static(
+        [](StaticMeshComponent& mesh) noexcept { return mesh.SetForcedLodModel(2).IsOk(); }));
+    bool cleared = false;
+    for (int32 round = 0; round < 3; ++round) {
+        RenderSceneFrame frame;
+        REQUIRE(rig.ViewFrame(frame));
+        CHECK(KeepsInstances(frame));
+        const Span<const render::RenderVirtualTextureLods> lists =
+            Changes(frame).virtualTextureLods;
+        cleared = cleared || (lists.Size() == 1 && lists[0].lods.IsEmpty());
+        rig.connection->Commit(true);
+    }
+
+    CHECK(cleared && rig.Settles());
+    CHECK(rig.Users(MeshAsset) == 1);
+}
+
+// 요청할 수 없는 머티리얼은 기다리지 않는다. 그 섹션만 비우고 목록을 보낸다.
+TEST(WorldIntegration_VirtualTextureLodsSkipMissingMaterial) {
+    PaintRig rig;
+    rig.resources.twoSectionLod = 2;
+    rig.resources.missingMaterial = SecondMaterialAsset;
+    rig.Look(StaticDistances[0]);
+    REQUIRE(rig.Begin() && rig.AddStatic() && rig.Paint());
+    StaticMeshLoadInfo info = rig.MeshInfo();
+    info.materialSlotCount = 2;
+    REQUIRE(info.renderSlotMaterials.TryPushBack(SecondMaterialAsset) && rig.ApplyMesh(info));
+    RenderSceneFrame frame;
+    REQUIRE(rig.ViewFrame(frame));
+    REQUIRE(rig.Remember(frame, 0, MeshLodCount));
+    const Span<const render::RenderVirtualTextureLod> lods =
+        Changes(frame).virtualTextureLods[0].lods;
+    REQUIRE(lods[2].sectionMaterials.Size() == 2);
+    CHECK(!lods[2].sectionMaterials[0].IsNull() && lods[2].sectionMaterials[1].IsNull());
+    rig.connection->Commit(true);
+    CHECK(rig.Settles());
+    CHECK(rig.Users(SecondMaterialAsset) == 0);
 }
 
 // 렌더 상태만 다시 만든 물체는 앞 목록을 그대로 쓴다. 머티리얼을 바꾸면 새 목록이다.
@@ -246,7 +297,8 @@ TEST(WorldIntegration_VirtualTextureLodsShareAcrossRestarts) {
 
     rig.connection->Commit(true);
     REQUIRE(rig.Run(3));
-    CHECK(rig.Users(MaterialAsset) == 0 && rig.Users(MeshAsset) == 4);
+    CHECK(rig.Users(MaterialAsset) == 0 &&
+          rig.Users(MeshAsset) == static_cast<int32>(MeshLodCount));
 }
 
 // 화면에 없는 LOD만 쓰는 머티리얼이 실패했다가 살아나면 목록만 새로 보낸다.
@@ -313,7 +365,7 @@ TEST(WorldIntegration_VirtualTextureLodsRecoverFromAllocationFailure) {
         REQUIRE(rig.Begin() && rig.AddStatic() && rig.Paint());
         failed = rig.FailingFrame(attempt);
         REQUIRE(rig.Run(6));
-        CHECK(rig.Users(MeshAsset) == 1 + static_cast<int32>(MeshLodCount));
+        CHECK(rig.Users(MeshAsset) == static_cast<int32>(MeshLodCount));
         CHECK(rig.Settles() && rig.scene->LivePrimitives() == 1);
         REQUIRE(rig.world->DestroyComponent(rig.component));
         REQUIRE(rig.Run(3));

@@ -213,6 +213,10 @@ struct FakeResources final : public RenderSceneResources {
     }
 
     Result<void> AcquireMaterial(AssetId material) noexcept override {
+        if (!missingMaterial.IsNull() && material == missingMaterial) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
         return Acquire(material);
     }
 
@@ -507,6 +511,8 @@ struct FakeResources final : public RenderSceneResources {
     AssetId waitingAsset{};
     // 이 LOD만 section이 둘이다(머티리얼 slot 0·1).
     uint32 twoSectionLod = NumericLimits<uint32>::Max();
+    // null이 아니면 이 머티리얼의 요청은 NotFound다.
+    AssetId missingMaterial{};
     uint32 lightmapTexCoordIndex = 0;
     // 참이면 모든 LOD가 LOD 0의 라이트맵을 읽는다.
     bool shareLightmapLods = false;

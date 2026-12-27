@@ -179,8 +179,19 @@ Result<void> VirtualTextureLodLists::UseMaterials(List& list, Lod& lod,
     }
 
     for (const uint32 slot : slots) {
-        const SceneMaterialRef material = component.RenderMaterial(slot);
+        SceneMaterialRef material = component.RenderMaterial(slot);
         auto used = connection.UseMaterial(material);
+        if (!used && used.Error() != ErrorCode::OutOfMemory) {
+            // 없는 머티리얼은 다시 물어도 같다. 화면과 같이 엔진 기본 머티리얼로 그린다.
+            Log::Warning(LogVirtualTextureLods,
+                         "LOD {Lod} of mesh {Asset} has a section whose material could not be "
+                         "requested ({Error}); runtime virtual textures draw it with the engine "
+                         "default material",
+                         lod.mesh.lod, lod.mesh.asset, ErrorCodeName(used.Error()));
+            material = SceneMaterialRef{};
+            used = Result<render::RenderMaterialId>::Success(render::RenderMaterialId{});
+        }
+
         if (!used) {
             while (list.materials.Size() > first) {
                 connection.UnuseMaterial(list.materials.Last());

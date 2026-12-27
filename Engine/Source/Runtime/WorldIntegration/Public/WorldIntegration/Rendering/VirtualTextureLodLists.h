@@ -65,8 +65,9 @@ public:
     const VirtualTextureLodSource& SourceOf(uint32 list) const noexcept;
 
     // LOD를 올리고 섹션 머티리얼을 잡는다. 모두 준비되거나 실패하면 목록이 끝난다. 실패한 LOD는
-    // 빼고 Warning을 한 번 낸다. held는 source.version의 lease다. 오류: 메시나 머티리얼을 잡지
-    // 못했다. 다음에 다시 부르면 이어서 한다.
+    // 빼고 Warning을 한 번 낸다. 없는 머티리얼의 섹션은 Warning과 함께 null로 둔다. held는
+    // source.version의 lease다. 오류: 메시를 잡지 못했거나 할당에 실패했다. 다음에 다시 부르면
+    // 이어서 한다.
     Result<void> Prepare(uint32 list, RenderSceneConnection& connection, const AssetLease* held,
                          const MeshComponent& component) noexcept;
 
@@ -137,7 +138,8 @@ private:
         uint32 users = 0;
         bool complete = false;
         Array<Lod> lods;
-        // 잡은 것만 있다. 머티리얼이 없는 섹션은 null이고, 실패한 머티리얼은 id만 null이다.
+        // 잡은 것만 있다. 머티리얼이 없거나 잡을 수 없는 섹션은 null이고, 실패한 머티리얼은 id만
+        // null이다.
         Array<SceneMaterialRef> materials;
         Array<render::RenderMaterialId> materialIds;
     };

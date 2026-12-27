@@ -1074,6 +1074,9 @@ void RenderSceneSubsystem::RestorePredecessor(Primitive& primitive) noexcept {
     primitive = Move(drawn);
     primitive.generation = generation;
     primitive.superseded = false;
+    // 기다리는 동안 고정 LOD나 최소 LOD가 바뀌었을 수 있다. 앞 인스턴스의 LOD 목록은 그때 고치지
+    // 않았으므로 다시 본다.
+    primitive.lodDirty = true;
     instancePrimitives_[primitive.instance.slot.index] = index;
 
     drawn = Primitive(allocator_);
