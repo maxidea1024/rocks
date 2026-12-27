@@ -116,25 +116,84 @@ uint32 CountUnreduced(Span<const NetValueNode> nodes, const NetValueNode& node) 
     return count;
 }
 
-} // namespace
-
-Result<void> DescribeSchema(const NetSchema& schema, StringBuilderBase& out) noexcept {
-    char hash[ContentHash::HexBytes + 1];
-    schema.Hash().ToHex(hash);
-    const Span<const NetSchemaField> fields = schema.Fields();
+uint64 MostBits(const NetSchema& schema) noexcept {
     uint64 bits = 0;
-    for (usize index = 0; index < fields.Size(); ++index) {
+    for (usize index = 0; index < schema.Fields().Size(); ++index) {
         bits += schema.FieldNode(index).maxBits;
     }
 
-    out.AppendFormat("{}: {} fields, {} state bytes, at most {} bits\nhash {}\n", schema.Name(),
-                     fields.Size(), schema.StateSize(), bits, StringView(hash));
+    return bits;
+}
+
+// 줄을 끝내기 전까지의 값의 모양이다.
+void AppendValue(StringBuilderBase& out, const NetValueNode& node) noexcept {
+    out.AppendFormat("{}, at most {} bits", StringView(FormName(node.form)), node.maxBits);
+    AppendEncoding(out, node);
+}
+
+void AppendUnreduced(StringBuilderBase& out, const NetSchema& schema,
+                     const NetValueNode& node) noexcept {
+    const uint32 unreduced = CountUnreduced(schema.Nodes(), node);
+    if (node.unreduced) {
+        out.Append(", not reduced");
+    } else if (unreduced != 0) {
+        out.AppendFormat(", vectors not reduced: {}", unreduced);
+    }
+}
+
+const char* TargetName(RpcTarget target) noexcept {
+    switch (target) {
+    case RpcTarget::Server:
+        return "Server";
+    case RpcTarget::OwnerClient:
+        return "OwnerClient";
+    case RpcTarget::AllClients:
+        return "AllClients";
+    }
+
+    return "none";
+}
+
+void AppendRpc(StringBuilderBase& out, usize number, const NetRpcSchema& rpc) noexcept {
+    const FunctionNetMeta& net = rpc.Net();
+    out.AppendFormat("rpc {} {}: {}, {}, at most {} bits", number, rpc.Name(),
+                     StringView(TargetName(net.target)),
+                     StringView(net.reliable ? "reliable" : "unreliable"),
+                     MostBits(*rpc.arguments));
+    out.Append(net.skipOwner ? StringView(", SkipOwner") : StringView());
+    if (net.rateLimit != 0.0) {
+        out.AppendFormat(", {} per second", net.rateLimit);
+    }
+
+    if (net.burst != 0) {
+        out.AppendFormat(", {} at once", net.burst);
+    }
+
+    out.Append("\n");
+    for (usize index = 0; index < rpc.arguments->Fields().Size(); ++index) {
+        const NetValueNode& node = rpc.arguments->FieldNode(index);
+        out.AppendFormat("  {}: ", rpc.arguments->Fields()[index].name);
+        AppendValue(out, node);
+        AppendUnreduced(out, *rpc.arguments, node);
+        out.Append("\n");
+    }
+}
+
+} // namespace
+
+Result<void> DescribeSchema(const NetTypeSchema& type, StringBuilderBase& out) noexcept {
+    const NetSchema& schema = type.Schema();
+    char hash[ContentHash::HexBytes + 1];
+    type.Hash().ToHex(hash);
+    const Span<const NetSchemaField> fields = schema.Fields();
+    out.AppendFormat("{}: {} fields, {} RPCs, {} state bytes, at most {} bits\nhash {}\n",
+                     schema.Name(), fields.Size(), type.Rpcs().Size(), schema.StateSize(),
+                     MostBits(schema), StringView(hash));
     for (usize index = 0; index < fields.Size(); ++index) {
         const NetSchemaField& field = fields[index];
         const NetValueNode& node = schema.FieldNode(index);
-        out.AppendFormat("{} {}: {}, at most {} bits", index, field.name,
-                         StringView(FormName(node.form)), node.maxBits);
-        AppendEncoding(out, node);
+        out.AppendFormat("{} {}: ", index, field.name);
+        AppendValue(out, node);
         out.Append(ConditionName(field.condition));
         if (field.group != NetSchemaField::NoGroup) {
             out.AppendFormat(", group {}", schema.Groups()[field.group].View());
@@ -148,14 +207,12 @@ Result<void> DescribeSchema(const NetSchema& schema, StringBuilderBase& out) noe
             out.AppendFormat(", split from field {}", field.source);
         }
 
-        const uint32 unreduced = CountUnreduced(schema.Nodes(), node);
-        if (node.unreduced) {
-            out.Append(", not reduced");
-        } else if (unreduced != 0) {
-            out.AppendFormat(", vectors not reduced: {}", unreduced);
-        }
-
+        AppendUnreduced(out, schema, node);
         out.Append("\n");
+    }
+
+    for (usize number = 0; number < type.Rpcs().Size(); ++number) {
+        AppendRpc(out, number, type.Rpcs()[number]);
     }
 
     return out.Status();

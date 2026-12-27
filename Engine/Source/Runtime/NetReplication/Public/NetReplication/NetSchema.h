@@ -188,8 +188,8 @@ public:
         return name_.View();
     }
 
-    // 양쪽 빌드가 같은 배치로 주고받는지 비교하는 값이다. 이름은 들어가지 않는다(그룹 이름은
-    // 들어간다).
+    // 필드의 배치를 줄인 값이다. 이름은 들어가지 않는다(그룹 이름은 들어간다). 두 빌드의 타입을
+    // 견줄 때는 RPC까지 든 NetTypeSchema::Hash를 쓴다.
     const ContentHash& Hash() const noexcept {
         return hash_;
     }
