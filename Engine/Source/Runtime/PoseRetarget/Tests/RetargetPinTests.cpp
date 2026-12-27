@@ -173,6 +173,29 @@ TEST(RetargetPin_KeepsTheLengthOfAnEmptyBone) {
     }
 }
 
+// 원본의 본에 적힌 크기는 쓰지 않는다. 떨어진 자리는 크기가 1인 본에서 잰다.
+TEST(RetargetPin_IgnoresTheScaleOfTheSource) {
+    PinScene scene(920);
+    const uint32 from = scene.source.Find("finger_l");
+    scene.source.reference[from].scale = Vec3::One() * 2.0f;
+    scene.settings.fromSide = RetargetSide::Source;
+    scene.settings.translationMode = PinTranslationMode::PositionWithOffset;
+    scene.AddPin("finger_l", "finger_r");
+    REQUIRE(scene.BindPins());
+    CHECK(scene.binding->Issues().IsEmpty());
+    scene.PoseSource();
+    (void)scene.RunBones();
+    const Transform3d rest = scene.binding->Source().PoseComponent(from);
+    const Vec3d apart =
+        scene.binding->Target().PoseComponent(scene.target.Find("finger_r")).translation -
+        rest.translation;
+    const Array<Transform3d> source = scene.SourceNow();
+    const Transform3d& now = source[from];
+    CHECK(ik_test::NearPoint(now.translation +
+                                 now.rotation.RotateVector(rest.rotation.UnrotateVector(apart)),
+                             scene.After("finger_r").translation, 2.0e-3));
+}
+
 // 원본의 가상 본은 볼 수 있다. 대상의 가상 본은 보지도 옮기지도 못한다.
 TEST(RetargetPin_ReadsVirtualBonesOfTheSource) {
     for (const RetargetSide side : {RetargetSide::Source, RetargetSide::Target}) {
@@ -231,6 +254,20 @@ TEST(RetargetPin_ReportsWhatItCannotUse) {
     (void)flat.RunBones();
     CHECK(ik_test::NearPoint(flat.Before("finger_l").translation,
                              flat.After("finger_r").translation, 1.0e-3));
+
+    // 자리를 복사하지 않으면 붙일 자리도 필요 없다.
+    PinScene turned(921);
+    turned.target.reference[turned.target.Find("finger_l")].scale = Vec3::Zero();
+    turned.settings.copiesTranslation = false;
+    turned.settings.copiesScale = false;
+    turned.settings.translationMode = PinTranslationMode::PositionWithOffset;
+    turned.AddPin("finger_l", "finger_r");
+    REQUIRE(turned.BindPins());
+    CHECK(turned.binding->Issues().IsEmpty());
+    turned.PoseSource();
+    (void)turned.RunBones();
+    CHECK(ik_test::NearRotation(turned.Before("finger_l").rotation,
+                                turned.After("finger_r").rotation, 1.0e-4));
 
     // 원본에는 복사할 크기가 없다. 끈 것은 알리지 않는다.
     for (const bool copiesScale : {true, false}) {

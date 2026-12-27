@@ -4,6 +4,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
+#include <IkRig/IkMath.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -90,6 +91,42 @@ struct TwinScene : RetargetScene {
         }
 
         skeleton.ResetPose();
+    }
+
+    // 대상의 리타깃 pose에서 왼다리를 옆으로 벌린다. 돌린 회전을 돌려준다. 다리의 축에 수직인
+    // 축으로 돌리므로, 앞의 축을 뒤의 축으로 돌리는 가장 짧은 회전이다.
+    Quatd SpreadTargetLeg(double angle) noexcept {
+        const uint32 thigh = target.Find("thigh_l");
+        const Vec3d axis = Cross(Vec3d::UnitY(), LegAxis()).NormalizedOr(Vec3d::UnitX());
+        const Quatd now = target.ComponentOf(target.reference.View())[thigh].rotation;
+        target.ResetPose();
+        target.Turn(thigh, Quatd::FromUnitAxisAngle(now.UnrotateVector(axis), angle));
+        target.reference[thigh] = target.pose[thigh];
+        return Quatd::FromUnitAxisAngle(axis, angle);
+    }
+
+    void ScaleTarget(float size) noexcept {
+        for (Transform3f& bone : target.reference) {
+            bone.translation *= size;
+        }
+
+        target.ResetPose();
+    }
+
+    // 원본의 다리가 지금 뻗은 쪽이다.
+    Vec3d SourceLegAxis() noexcept {
+        const Array<Transform3d> now = source.ComponentOf(source.pose.View());
+        return (now[source.Find("toe_l")].translation - now[source.Find("thigh_l")].translation)
+            .NormalizedOr(Vec3d::Zero());
+    }
+
+    // 대상의 허벅지가 리타깃 pose에서 다리의 축 둘레로 돈 각이다(−π–π).
+    double TargetTurn() noexcept {
+        const uint32 thigh = target.Find("thigh_l");
+        const Quatd rest = target.ComponentOf(target.reference.View())[thigh].rotation;
+        const Quatd turn = result[thigh].rotation * rest.Conjugate();
+        return math::UnwindRadians(
+            2.0 * math::Atan2(Dot(Vec3d(turn.x, turn.y, turn.z), LegAxis()), turn.w));
     }
 
     // 대상이 리타깃 pose에 그대로 있는지다.
@@ -185,6 +222,125 @@ TEST(RetargetPole_ReadsTheHingeFromTheMoreBentLeg) {
             CHECK(scene.IsTargetAtRest());
         }
     }
+}
+
+// 두 다리의 크기와 뻗은 쪽이 달라도, 더 굽은 쪽의 무릎 축을 다른 쪽으로 옮겨 쓴다. 굽은 정도는
+// 다리의 길이로 나누어 견준다. 무릎을 끝까지 접어도 뒤집히지 않는다.
+TEST(RetargetPole_CarriesTheHingeBetweenLegsThatDiffer) {
+    struct Flex {
+        double thigh = 0.0;
+        double calf = 0.0;
+    };
+
+    constexpr Flex Flexes[] = {{0.0, 0.0}, {0.9, 1.4}, {-2.2, 3.0}};
+    for (uint64 round = 0; round < 10; ++round) {
+        for (const RetargetSide straight : {RetargetSide::Source, RetargetSide::Target}) {
+            for (const Flex& flex : Flexes) {
+                TwinScene scene(8260 + round, false);
+                const bool readsTarget = straight == RetargetSide::Source;
+                scene.settings.chains[0].keepsOffset = true;
+                scene.BendLegSideways(readsTarget ? scene.source : scene.target);
+                scene.ScaleTarget(readsTarget ? 0.1f : 10.0f);
+                const Quatd spread = scene.SpreadTargetLeg(0.6);
+                const Vec3d axis = scene.LegAxis();
+                const Quatd carry = ik_math::RotationBetween(scene.SourceLegAxis(), axis);
+                const Vec3d hinge = readsTarget ? spread.RotateVector(Vec3d::UnitY())
+                                                : carry.RotateVector(Vec3d::UnitY());
+                const Vec3d sourceHinge = carry.UnrotateVector(hinge);
+                REQUIRE(scene.BindPole());
+                CHECK(scene.binding->Issues().IsEmpty());
+                scene.FlexSource("thigh_l", flex.thigh);
+                scene.FlexSource("calf_l", flex.calf);
+                CHECK(scene.Run().rejectedStep == RetargetResult::None);
+                const Vec3d flexed =
+                    Quatd::FromUnitAxisAngle(Vec3d::UnitY(), flex.thigh).RotateVector(sourceHinge);
+                const double expected = ik_math::AngleAround(
+                    axis, hinge,
+                    ik_math::RotationBetween(scene.SourceLegAxis(), axis).RotateVector(flexed));
+                CHECK(math::Abs(math::UnwindRadians(scene.TargetTurn() - expected)) < 1.0e-3);
+            }
+        }
+    }
+}
+
+// 몸이 같고 다리만 벌리면 본의 축이 다리와 함께 돈다. 어긋난 각이 없으므로 돌지 않는다.
+TEST(RetargetPole_FindsNoOffsetInASpreadLeg) {
+    for (uint64 round = 0; round < 20; ++round) {
+        TwinScene scene(8280 + round, true);
+        (void)scene.SpreadTargetLeg(round % 2 == 0 ? 0.7 : -0.7);
+        REQUIRE(scene.BindPole());
+        (void)scene.Run();
+        CHECK(scene.IsTargetAtRest());
+    }
+}
+
+// 어긋난 각과 비튼 각을 더해 반 바퀴를 넘으면 가까운 쪽으로 돈다. 세기는 그 각에 곱한다.
+TEST(RetargetPole_TakesTheShortWay) {
+    for (uint64 round = 0; round < 20; ++round) {
+        for (const double twist : {3.0, -3.0}) {
+            double turned[2] = {};
+            for (const usize half : {0, 1}) {
+                TwinScene scene(8290 + round, false);
+                scene.settings.alpha = half == 0 ? 1.0f : 0.5f;
+                REQUIRE(scene.BindPole());
+                scene.TurnSourceLeg(scene.LegAxis(), twist);
+                (void)scene.Run();
+                turned[half] = scene.TargetTurn();
+            }
+
+            CHECK(math::Abs(turned[0] * 0.5 - turned[1]) < 1.0e-3);
+        }
+    }
+}
+
+// 겹친 사슬은 부모 쪽부터, 시작 본이 같으면 rig에 적은 차례로 돌린다. 설정에 적은 차례는 상관없다.
+TEST(RetargetPole_DoesNotDependOnTheListOrder) {
+    constexpr StringView InOrder[] = {"arm_l", "upper", "forearm"};
+    constexpr StringView Swapped[] = {"upper", "arm_l", "forearm"};
+    constexpr StringView Backwards[] = {"forearm", "upper", "arm_l"};
+    PoleScene together(8450);
+    PoleScene apart(8450);
+    PoleScene swapped(8450);
+    PoleScene backwards(8450);
+    PoleScene* const scenes[] = {&together, &apart, &swapped, &backwards};
+    for (PoleScene* const scene : scenes) {
+        for (const RetargetSide side : {RetargetSide::Source, RetargetSide::Target}) {
+            scene->AddChain(side, "upper", "upperarm_l", "hand_l");
+            scene->AddChain(side, "forearm", "lowerarm_l", "finger_l");
+        }
+
+        scene->Map("upper", "upper");
+        scene->Map("forearm", "forearm");
+        scene->TurnRetargetPoses();
+    }
+
+    const auto addApart = [](PoleScene& scene, Span<const StringView> order) noexcept {
+        for (const StringView chain : order) {
+            AlignPoleStepSettings one(scene.allocator);
+            AlignPoleSettings entry;
+            entry.chain = scene.Intern(chain);
+            entry.isEnabled = true;
+            scene.ready = scene.ready && one.chains.TryPushBack(entry).IsOk();
+            scene.AddBoneStep(AlignPoleStep::Make(one, scene.allocator));
+        }
+    };
+    for (const StringView chain : Backwards) {
+        (void)together.AddSettings(chain);
+    }
+
+    together.AddBoneStep(AlignPoleStep::Make(together.settings, together.allocator));
+    addApart(apart, InOrder);
+    addApart(swapped, Swapped);
+    addApart(backwards, Backwards);
+    for (PoleScene* const scene : scenes) {
+        REQUIRE(scene->BindBones());
+        scene->PoseSource();
+        CHECK(scene->RunBones().rejectedStep == RetargetResult::None);
+    }
+
+    CHECK(NearPose(apart.result.View(), together.result.View(), 1.0e-6, 1.0e-6));
+    CHECK(!NearPose(swapped.result.View(), together.result.View(), 1.0e-2, 1.0e-3));
+    CHECK(!NearPose(backwards.result.View(), together.result.View(), 1.0e-2, 1.0e-3));
 }
 
 // 본이 둘인 사슬에는 굽는 축이 없다. 본의 축으로 잰다.
@@ -328,6 +484,22 @@ TEST(RetargetPole_RestsWhenItCannotMeasure) {
     CHECK(folded.Run().rejectedStep == RetargetResult::None);
     const Array<Transform3d> rest = folded.target.ComponentOf(folded.target.reference.View());
     CHECK(NearPose(rest.View(), folded.result.View(), 1.0e-3, 1.0e-4));
+}
+
+// 원본의 무릎 축이 다리와 나란하면 도는 각을 잴 수 없다. 더 돌릴 각도 쓰지 않는다.
+TEST(RetargetPole_RestsWhenTheHingeLiesAlongTheLeg) {
+    TwinScene scene(8502, true);
+    scene.settings.chains[0].angleOffset = 90.0f;
+    REQUIRE(scene.BindPole());
+    const Array<Transform3d> now = scene.source.ComponentOf(scene.source.pose.View());
+    for (usize link = 0; link < 3; ++link) {
+        const Vec3d along(0, 20, 0);
+        scene.source.pose[scene.source.Find(LegBones[link + 1])].translation =
+            Vec3(now[scene.source.Find(LegBones[link])].rotation.UnrotateVector(along));
+    }
+
+    CHECK(scene.Run().rejectedStep == RetargetResult::None);
+    CHECK(scene.IsTargetAtRest());
 }
 
 TEST(RetargetPole_ReportsChainsItCannotUse) {

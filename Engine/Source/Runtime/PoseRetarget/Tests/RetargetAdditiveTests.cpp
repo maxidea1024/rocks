@@ -142,7 +142,7 @@ TEST(RetargetAdditive_ReportsWhatItCannotUse) {
     (void)scene.target.AddVirtual("VB grip", static_cast<int32>(scene.target.Find("hand_l")));
     scene.pose.pelvisOffset = Vec3(0, NotANumber, 0);
     scene.AddRotation("tail", Quatd::Identity());
-    scene.AddRotation("VB grip", Quatd::Identity());
+    scene.AddRotation("VB grip", Quatd::FromUnitAxisAngle(Vec3d::UnitX(), 1.0));
     scene.AddRotation("hand_l", Quatd(0, 0, 0, 0));
     scene.AddRotation("hand_r", Quatd::FromUnitAxisAngle(Vec3d::UnitX(), 1.0));
     REQUIRE(scene.BindPose());
@@ -153,6 +153,7 @@ TEST(RetargetAdditive_ReportsWhatItCannotUse) {
     CHECK(scene.RunBones().rejectedStep == RetargetResult::None);
     CHECK(scene.IsStill("pelvis"));
     CHECK(scene.IsStill("hand_l"));
+    CHECK(scene.FollowsParent("VB grip"));
     CHECK(!scene.IsStill("hand_r"));
 
     for (const float alpha : {0.0f, NotANumber}) {

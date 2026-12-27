@@ -175,11 +175,16 @@ TEST(RetargetCopyPose_KeepsTheTargetScale) {
 }
 
 TEST(RetargetCopyPose_SkipsBonesTheLodLeavesOut) {
+    // 앞의 프레임이 남긴 값에 기대지 않게, 모두 계산한 장면과 따로 돌린다.
+    CopyScene full(1002);
     CopyScene scene(1002);
-    REQUIRE(scene.BindCopy());
-    scene.PoseSource();
-    (void)scene.RunBones();
-    const Array<Transform3d> whole = scene.target.ComponentOf(scene.local.View());
+    for (CopyScene* const one : {&full, &scene}) {
+        REQUIRE(one->BindCopy());
+        one->PoseSource();
+    }
+
+    (void)full.RunBones();
+    const Span<const Transform3d> whole = full.result.View();
     const StringView gone[] = {"lowerarm_l", "foot_r"};
     CHECK(scene.RunBones(gone).rejectedStep == RetargetResult::None);
     for (uint32 bone = 0; bone < scene.target.Count(); ++bone) {
@@ -191,6 +196,22 @@ TEST(RetargetCopyPose_SkipsBonesTheLodLeavesOut) {
         CHECK(ik_test::NearPoint(whole[bone].translation, scene.result[bone].translation, 1.0e-3));
         CHECK(ik_test::NearRotation(whole[bone].rotation, scene.result[bone].rotation, 1.0e-4));
     }
+}
+
+// 가상 본은 원본에 같은 이름이 있어도 옮기지 않는다.
+TEST(RetargetCopyPose_LeavesVirtualBones) {
+    CopyScene scene(1008);
+    for (TestSkeleton* const skeleton : {&scene.source, &scene.target}) {
+        (void)skeleton->AddVirtual("VB grip", static_cast<int32>(skeleton->Find("hand_l")));
+    }
+
+    REQUIRE(scene.BindCopy());
+    CHECK(scene.binding->Issues().IsEmpty());
+    scene.PoseSource();
+    scene.source.pose[scene.source.Find("VB grip")].translation = Vec3(0, 30, 0);
+    CHECK(scene.RunBones().rejectedStep == RetargetResult::None);
+    CHECK(scene.FollowsParent("VB grip"));
+    CHECK(!scene.IsStill("hand_l"));
 }
 
 TEST(RetargetCopyPose_ReportsWhatItCannotUse) {
