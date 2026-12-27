@@ -16,7 +16,7 @@ inline void WarnIgnoredAssetId(const char* kind, const AssetId& asset, const Gui
 
     Log::Warning(LogInputActions,
                  "Input {Kind} asset {Asset} has the id {Id}, which is not used; assets are "
-                 "identified by their asset id ({Code})",
+                 "identified by their asset id, set the id to zero ({Code})",
                  kind, asset, id, DiagInputAssetIdIgnored);
 }
 

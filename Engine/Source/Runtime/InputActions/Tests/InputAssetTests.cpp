@@ -401,6 +401,20 @@ TEST(InputAssets_ReflectionShape) {
     CHECK(SchemaFieldFlags(env.types, TypeIdOf<InputContext>(), "data", count) != Missing);
     CHECK(SchemaFieldFlags(env.types, TypeIdOf<InputContext>(), "curveAssets", count) != Missing);
     CHECK(count == 5);
+    // ChordBlocker는 데이터에 있을 수 있지만 고르기 목록과 텍스트 입력에는 없다(9.6절). 나머지
+    // 종류는 고를 수 있다.
+    auto triggers = env.types.AcquireValueType(TypeIdOf<InputTriggerType>(), TypeKind::Enum);
+    REQUIRE(triggers.IsOk());
+    uint32 hidden = 0;
+    for (const EnumeratorSchema& enumerator : triggers.Value().Enum().values) {
+        if ((enumerator.flags & static_cast<uint32>(EnumeratorFlags::Hidden)) != 0) {
+            ++hidden;
+            CHECK(enumerator.value == static_cast<int64>(InputTriggerType::ChordBlocker));
+        }
+    }
+
+    CHECK(hidden == 1);
+
     const uint32 assetIdFlags = SchemaFieldFlags(env.types, asset, "assetId_", count);
     REQUIRE(assetIdFlags != Missing);
     CHECK(count == 1);

@@ -8,7 +8,7 @@ namespace rocks::editor {
 
 namespace {
 
-// from을 뽑은 뒤의 목록에서 target의 위나 아래 자리다.
+// from 묶음을 뽑은 뒤의 순서에서 target 묶음의 위나 아래 자리다.
 usize InsertPosition(usize from, usize target, InputDropSide side) noexcept {
     const usize position = side == InputDropSide::Above ? target : target + 1;
     return from < position ? position - 1 : position;
@@ -23,16 +23,28 @@ Result<bool> TryMoveInputBinding(Array<input::InputBinding>& bindings, usize fro
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const usize position = InsertPosition(from, target, side);
-    if (position == from || from == target) {
+    if (from == target) {
         return Result<bool>::Success(false);
     }
 
-    input::InputBinding moved = Move(bindings[from]);
-    // 뽑은 자리가 남아 있어 둘 다 실패하지 않는다.
-    (void)bindings.TryRemoveAt(from);
-    (void)bindings.TryInsert(Move(moved), position);
-    return Result<bool>::Success(true);
+    // 끌어온 쪽에서 본 끝자리다. 대상을 넘지 않는 쪽에 놓으면 대상 바로 앞의 같은 액션 자리다.
+    const bool forward = from < target;
+    const bool passesTarget = side == (forward ? InputDropSide::Below : InputDropSide::Above);
+    const Guid action = bindings[from].action;
+    usize place = from;
+    for (usize index = from; index != target;) {
+        index = forward ? index + 1 : index - 1;
+        if (bindings[index].action != action || (index == target && !passesTarget)) {
+            continue;
+        }
+
+        input::InputBinding moved = Move(bindings[place]);
+        bindings[place] = Move(bindings[index]);
+        bindings[index] = Move(moved);
+        place = index;
+    }
+
+    return Result<bool>::Success(place != from);
 }
 
 Result<bool> TryMoveInputBindingGroup(Array<input::InputBinding>& bindings, const Guid& moved,

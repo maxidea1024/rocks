@@ -16,8 +16,13 @@ enum class InputDropSide : uint8 {
     Below
 };
 
-// from 바인딩을 target 바인딩의 위나 아래로 옮긴다. 순서가 바뀌었으면 참이다. 두 바인딩은 같은
-// 액션이어야 한다(행은 묶음 안에서만 옮긴다).
+// from 바인딩을 같은 묶음 안에서 target 바인딩의 위나 아래로 옮긴다. 묶음 안의 순서가 바뀌었으면
+// 참이다. 두 바인딩은 같은 액션이어야 한다. 그 액션이 차지한 배열 자리들 안에서만 돌리므로 다른
+// 액션의 바인딩은 제자리이고 묶음 순서도 그대로다. 할당하지 않는다.
+//
+// 사용 예(1a는 액션 1의 바인딩 a다):
+//   // [1a, 2a, 1b, 2b, 1c]에서 1a를 1b 아래로 → [1b, 2a, 1a, 2b, 1c]
+//   auto moved = TryMoveInputBinding(bindings, 0, 2, InputDropSide::Below);
 //
 // 오류: 범위 밖 번호·다른 액션은 InvalidArgument(목록은 그대로다).
 Result<bool> TryMoveInputBinding(Array<input::InputBinding>& bindings, usize from, usize target,

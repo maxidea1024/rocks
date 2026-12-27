@@ -42,7 +42,7 @@
 | IAD12 | 사용자 설정 저장 | Core JSON으로 직접 쓰고 읽는다(5.3절) | 플레이어 설정은 Registry 밖 값이다. 버린 대안: 리플렉션 struct + ReflectionText JSON(Registry·타입 등록이 필요하다) |
 | IAD11 | 키 저장 | 바인딩 키는 UE `EKeys` 이름 String, 평가기가 다시 만들 때 `InputKey`로 읽는다 | 저장물이 Rocks enum 순서에 묶이지 않는다(IAD4). 버린 대안: `InputKey{kind, code}` 숫자 저장(순서가 바뀌면 깨진다), 이름 codec 확장(리플렉션에 사용자 codec 기반이 아직 없다) |
 | IAD8 | 패드 축 | dead zone 전 원시 값을 읽고 dead zone은 모디파이어 | UE와 같다(게임패드 암묵 dead zone 없음). InputState 적용 값을 쓰면 이중 적용 |
-| IAD13 | 에셋 타입 | `InputAction`·`InputContext`가 바로 `Asset` 파생, 햅틱은 `HapticEffectAsset`이 값 struct를 감싼다, `id` 0이면 AssetId가 실효 id(2.8절) | UE `UDataAsset` 파생과 같다. 버린 대안: 감싸는 에셋 클래스(객체 두 겹, 얻는 것 없음), 복제·생성 hook으로 Guid 다시 만들기(AssetDatabase에 장치가 없고 코드 객체와 규칙이 갈린다) |
+| IAD13 | 에셋 타입 | `InputAction`·`InputContext`가 바로 `Asset` 파생, 햅틱은 `HapticEffectAsset`이 값 struct를 감싼다, 실효 id는 대표 에셋이면 AssetId, 아니면 `id`(2.8절 — IAD20) | UE `UDataAsset` 파생과 같다. 버린 대안: 감싸는 에셋 클래스(객체 두 겹, 얻는 것 없음), 복제·생성 hook으로 Guid 다시 만들기(AssetDatabase에 장치가 없고 코드 객체와 규칙이 갈린다) |
 | IAD14 | 에셋 컨텍스트 보유 | PlayerController가 lease를 쥐고, 한 컨텍스트 id는 한 원천(평가기 칸 세대로 확인), 다시 모으기는 `UpdateContext`(5.4절) | World 객체는 에셋을 lease로 쥔다(AssetSystem 6.3절). 평가기는 사본만 가진다(IAD10). 버린 대안: 평가기가 lease를 쥠(InputActions 평가기가 AssetManager에 묶이고 시험이 에셋을 요구한다) |
 | IAD15 | 함수 바인딩 | `FunctionBinding`을 쥐고 `ActionEventData` 하나를 넘긴다, 사라진 대상은 바인딩을 지운다(그 뒤로 소비도 멈춘다) | 이벤트 마스크까지 콜백과 같은 정보(UE는 값·시간·액션 넷), 목록이 자라지 않고 사라진 객체가 입력을 막지 않게(UE는 남겨 계속 소비) |
 | IAD16 | 입력 스택 | `InputComponent`가 바인딩 층, PlayerController가 매 틱 UE 순서로 쌓고 priority 정렬, Actor 입력 켜기는 PlayerController API | UE BuildInputStack·ProcessInputStack. World는 Gameplay 아래라 Actor에 입력 API·필드를 두지 않는다. 레벨 스크립트 고정 자리는 Sparks 연결 뒤 |

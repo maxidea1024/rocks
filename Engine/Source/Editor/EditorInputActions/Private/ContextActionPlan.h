@@ -37,6 +37,10 @@ struct ContextActionEntry {
 //
 //   for (const uint32 index : plan.Kept()) { ... entries[index].object ... }
 //   for (const Guid& action : plan.Missing()) { ... 에셋 AssetId{action}을 연다 ... }
+//
+// Missing()에는 에셋이 아닌 id도 나올 수 있다(하위 객체 액션이 목록에서 이미 빠진 데이터). 쓰는
+// 쪽은 그런 id를 건너뛰고 편집을 이어 간다. 바인딩은 그대로 두며, 모으기 검증이 그 바인딩을
+// 알린다(9.4절).
 class ContextActionPlan final {
 public:
     explicit ContextActionPlan(Allocator& allocator) noexcept;

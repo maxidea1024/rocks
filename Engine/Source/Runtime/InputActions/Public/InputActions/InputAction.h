@@ -39,10 +39,8 @@ public:
     // 액션이다(검증이 거부한다).
     ROCKS_PROPERTY() Guid id;
     ROCKS_PROPERTY(Edit, Category = "Action", FlattenStruct) InputActionSettings settings;
-    // settings.modifiers의 응답 커브 slot이 가리키는 커브 에셋이다(Hard — 2.9절 IA9). 편집기는 이
-    // 목록을 숨기고 커브 칸이 채운다(9.6절).
-    ROCKS_PROPERTY(Edit, Required, Category = "Action", Advanced)
-    ObjectRefArray<FloatCurveAsset> curveAssets;
+    // settings.modifiers의 응답 커브 slot이 가리키는 커브 에셋이다(Hard — 2.9절 IA9).
+    ROCKS_PROPERTY(Required) ObjectRefArray<FloatCurveAsset> curveAssets;
 };
 
 } // namespace rocks::input

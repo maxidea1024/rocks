@@ -24,7 +24,7 @@ Result<void> HapticCueRuntime::Play(CuePlayContext& context) const noexcept {
         return Result<void>::Failure(lease.Error());
     }
 
-    // 끌 때 쓸 번호가 필요하다. 에셋이 번호를 따로 정했을 수 있다.
+    // 재생할 사본이다. 끌 때 쓸 번호(실효 id)도 여기서 읽는다.
     input::HapticEffect effect(*allocator_);
     if (auto copied = input::CopyHapticEffect(context.Assets(), lease.Value(), effect); !copied) {
         return copied;

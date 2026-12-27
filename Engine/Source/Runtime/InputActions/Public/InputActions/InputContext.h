@@ -41,15 +41,12 @@ public:
     // 대표가 아닌 컨텍스트의 평가기 키다. 대표 에셋은 쓰지 않으므로 0으로 둔다(EffectiveId — 값이
     // 있으면 모으기가 Warning을 낸다). 실효 id가 0이면 잘못된 컨텍스트다(검증이 거부한다).
     ROCKS_PROPERTY() Guid id;
-    // 바인딩이 가리키는 액션이다(null 원소 없음). chord 대상은 넣어도 되고 안 넣어도 된다. 편집기는
-    // 이 목록을 숨기고 매핑 편집이 맞춘다(9.4절).
-    ROCKS_PROPERTY(Edit, Required, Category = "Mappings", Advanced)
-    ObjectRefArray<InputAction> actions;
+    // 바인딩이 가리키는 액션이다(null 원소 없음). chord 대상은 넣어도 되고 안 넣어도 된다.
+    ROCKS_PROPERTY(Required) ObjectRefArray<InputAction> actions;
     ROCKS_PROPERTY(Edit, Category = "Mappings", FlattenStruct) InputContextData data;
     // data의 바인딩(기본·프로필) 모디파이어의 응답 커브 slot이 가리키는 커브 에셋이다(Hard — 2.9절
-    // IA9). 편집기는 이 목록을 숨기고 커브 칸이 채운다(9.6절).
-    ROCKS_PROPERTY(Edit, Required, Category = "Mappings", Advanced)
-    ObjectRefArray<FloatCurveAsset> curveAssets;
+    // IA9).
+    ROCKS_PROPERTY(Required) ObjectRefArray<FloatCurveAsset> curveAssets;
 };
 
 } // namespace rocks::input

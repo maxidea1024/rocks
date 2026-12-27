@@ -33,10 +33,8 @@ public:
     }
 
     ROCKS_PROPERTY(Edit, Category = "Force Feedback Effect", FlattenStruct) HapticEffect effect;
-    // effect.channels의 curveAsset slot이 가리키는 커브 에셋이다(Hard — 2.9절 IA9). 편집기는 이
-    // 목록을 숨기고 커브 칸이 채운다(9.6절).
-    ROCKS_PROPERTY(Edit, Required, Category = "Force Feedback Effect", Advanced)
-    ObjectRefArray<FloatCurveAsset> curveAssets;
+    // effect.channels의 curveAsset slot이 가리키는 커브 에셋이다(Hard — 2.9절 IA9).
+    ROCKS_PROPERTY(Required) ObjectRefArray<FloatCurveAsset> curveAssets;
 };
 
 } // namespace rocks::input

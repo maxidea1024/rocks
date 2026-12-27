@@ -93,6 +93,44 @@ TEST(InputBindingOrder_MovesRowToEveryPlace) {
     }
 }
 
+// 흩어진 배열: 모든 from·target·위아래에서 묶음 안의 순서만 뽑아서 넣은 결과가 된다. 다른 액션의
+// 바인딩은 제자리이고 묶음 순서도 그대로다. 묶음 안의 순서가 같으면 바뀌지 않은 것이다.
+TEST(InputBindingOrder_ScatteredRowsKeepOtherActions) {
+    SystemAllocator allocator;
+    constexpr usize Members = 3;
+    const uint32 labels[] = {11, 21, 12, 31, 22, 13, 23};
+    // 액션마다 배열 자리와 그 자리의 바인딩이다.
+    const usize places[][Members] = {{0, 2, 5}, {1, 4, 6}};
+    const uint32 members[][Members] = {{11, 12, 13}, {21, 22, 23}};
+    for (usize action = 0; action < 2; ++action) {
+        for (usize from = 0; from < Members; ++from) {
+            for (usize target = 0; target < Members; ++target) {
+                for (const InputDropSide side : {InputDropSide::Above, InputDropSide::Below}) {
+                    Array<input::InputBinding> bindings = Bindings(allocator, labels);
+                    uint32 order[Members] = {};
+                    ExpectedMove(members[action], from, target, side, order);
+                    Array<uint32> expected(allocator);
+                    REQUIRE(expected.TryAppend(Span<const uint32>(labels)));
+                    for (usize index = 0; index < Members; ++index) {
+                        expected[places[action][index]] = order[index];
+                    }
+
+                    auto moved = TryMoveInputBinding(bindings, places[action][from],
+                                                     places[action][target], side);
+                    REQUIRE(moved);
+                    CHECK(HasLabels(bindings.View(), expected.View()));
+                    CHECK(moved.Value() == !SameNumbers(members[action], order));
+                    InputBindingGroups groups(allocator);
+                    REQUIRE(groups.TryBuild(bindings.View()));
+                    REQUIRE(groups.Count() == 3);
+                    CHECK(groups.Action(0) == ActionId(1) && groups.Action(1) == ActionId(2) &&
+                          groups.Action(2) == ActionId(3));
+                }
+            }
+        }
+    }
+}
+
 // 다른 액션이 사이에 있어도 같은 액션 안에서 옮긴다. 다른 액션·범위 밖 번호는 거부하고 그대로다.
 TEST(InputBindingOrder_RowStaysInItsGroup) {
     SystemAllocator allocator;
@@ -101,10 +139,10 @@ TEST(InputBindingOrder_RowStaysInItsGroup) {
     auto moved = TryMoveInputBinding(bindings, 4, 0, InputDropSide::Above);
     REQUIRE(moved);
     CHECK(moved.Value());
-    const uint32 front[] = {13, 11, 21, 12, 22};
+    const uint32 front[] = {13, 21, 11, 22, 12};
     CHECK(HasLabels(bindings.View(), front));
 
-    CHECK(TryMoveInputBinding(bindings, 0, 2, InputDropSide::Above).Error() ==
+    CHECK(TryMoveInputBinding(bindings, 0, 1, InputDropSide::Above).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(TryMoveInputBinding(bindings, 5, 0, InputDropSide::Above).Error() ==
           ErrorCode::InvalidArgument);
@@ -209,7 +247,7 @@ TEST(InputBindingOrder_AllocationFailuresKeepState) {
     failing.FailOnAttempt(1);
     auto moved = TryMoveInputBinding(rows, 2, 0, InputDropSide::Above);
     CHECK(moved && moved.Value());
-    const uint32 swapped[] = {12, 11, 21, 31};
+    const uint32 swapped[] = {12, 21, 11, 31};
     CHECK(HasLabels(rows.View(), swapped));
 }
 
