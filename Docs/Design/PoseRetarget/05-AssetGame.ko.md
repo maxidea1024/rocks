@@ -41,7 +41,7 @@ PoseRetarget
 | `sourceMode` | 부모 메시 | 부모 메시, 정한 메시, 입력 pose |
 | `sourceMesh` | — | "정한 메시"일 때 |
 | `profiles[]` | 없음 | 켤 프로필 |
-| `lodLimit`, `ikLodLimit` | −1, −1 | 뒤의 것은 IK step만 끈다 |
+| `lodLimit`, `ikLodLimit` | −1, −1 | 뒤의 것은 IK만 끈다(`RetargetInput::isIkEnabled` — 4.1절) |
 
 - 원본 메시의 pose는 그 메시가 이번 프레임의 평가를 끝낸 뒤에 읽는다. 대상이 원본을 먼저 끝나야 할 것으로 잡는다. UE는 그 순서를 사용자가 맞추게 해서 한 프레임 늦는 일이 흔하다. 어떻게 잡을지는 AnimationComposition 세션의 그래프가 들어온 뒤 정한다.
 - 원본의 pose는 원본의 버퍼에서 복사한다. 두 메시의 평가가 다른 스레드에서 겹치지 않게 한다.

@@ -303,6 +303,31 @@ TEST(RetargetRunner_MovesToAnotherRunner) {
     CHECK(SameLocal(local.View(), body.local.View()));
 }
 
+// 기억도 옮겨 간다. 옮겨 받은 실행기가 앞에 갖고 있던 기억은 쓰지 않는다.
+TEST(RetargetRunner_MovesTheMemory) {
+    ProbeLog firstSeen;
+    ProbeLog secondSeen;
+    RetargetScene first;
+    RetargetScene second;
+    ProbeLog* const logs[] = {&firstSeen, &secondSeen};
+    RetargetScene* const scenes[] = {&first, &second};
+    for (usize index = 0; index < 2; ++index) {
+        RetargetScene& scene = *scenes[index];
+        FillBody(scene.source, {});
+        FillBody(scene.target, {});
+        AddBodyChains(scene, {}, {});
+        scene.AddStep(ProbeStep::Make(*logs[index], scene.allocator));
+        REQUIRE(scene.Bind());
+    }
+
+    second.runner = Move(first.runner);
+    second.runner.Forget();
+    CHECK(firstSeen.forgets == 1);
+    CHECK(secondSeen.forgets == 0);
+    // first의 allocator가 먼저 사라지지 않게 돌려놓는다.
+    first.runner = Move(second.runner);
+}
+
 // 기준 pose에 0이거나 음수이거나 축마다 다른 크기가 있어도 유한하고, 크기는 그대로다.
 TEST(RetargetRunner_StaysFiniteWithOddReferenceScales) {
     for (const Vec3& scale :

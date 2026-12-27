@@ -92,6 +92,71 @@ TEST(RetargetUe_PelvisMatches) {
     CHECK(lowered > 20 && lowered < 180);
 }
 
+// 범위를 벗어난 설정은 범위의 끝과 같다.
+TEST(RetargetUe_PelvisSettingsAreClamped) {
+    const float below = -0.75f;
+    const float above = 1.75f;
+    for (const bool isAbove : {false, true}) {
+        const float odd = isAbove ? above : below;
+        const float edge = isAbove ? 1.0f : 0.0f;
+        // 바꾸는 값마다 한 번씩, 다른 값은 결과에 드러나게 둔다.
+        for (uint32 field = 0; field < 13; ++field) {
+            PelvisRetargetSettings base;
+            base.blendToSource = 0.5f;
+            base.floorConstraintWeight = 0.5f;
+            base.sourceCrotchOffset = 10.0f;
+            base.usesGroundFalloff = true;
+            base.localOffset = Vec3(3, 4, 5);
+            base.affectIkHorizontal = 0.5f;
+            Vec3d results[2];
+            Quatd rotations[2];
+            RetargetPelvisMotion motions[2];
+            for (uint32 round = 0; round < 2; ++round) {
+                PelvisRetargetSettings settings = base;
+                float* const values[] = {
+                    &settings.rotationAlpha,          &settings.translationAlpha,
+                    &settings.blendToSource,          &settings.floorConstraintWeight,
+                    &settings.affectIkHorizontal,     &settings.affectIkVertical,
+                    &settings.blendToSourceWeights.x, &settings.blendToSourceWeights.y,
+                    &settings.blendToSourceWeights.z, &settings.blendToAbsolute.x,
+                    &settings.blendToAbsolute.y,      &settings.blendToAbsolute.z,
+                    &settings.groundFalloffPercent,
+                };
+                const bool isBlendToAbsolute = field >= 9 && field <= 11;
+                const bool isFalloff = field == 12;
+                // 절대 위치로는 1보다 더 갈 수 있다.
+                const float limit = isBlendToAbsolute && isAbove ? odd
+                                    : isFalloff && !isAbove      ? 0.1f
+                                                                 : edge;
+                *values[field] = round == 0 ? odd : limit;
+
+                ProbeLog seen;
+                RetargetScene scene;
+                FillBody(scene.source, {});
+                FillBody(scene.target, {.size = 0.6f});
+                AddBodyChains(scene, {}, {});
+                scene.AddPelvis(settings);
+                scene.AddStep(ProbeStep::Make(seen, scene.allocator));
+                REQUIRE(scene.Bind());
+                const uint32 pelvis = scene.source.Find("pelvis");
+                // 낮게 앉아, 기본 비율에서도 바닥에 맞추는 구간에 든다.
+                scene.source.pose[pelvis].translation = Vec3(20, 30, isAbove ? 60.0f : 6.0f);
+                scene.source.Turn(pelvis, Quatd::FromUnitAxisAngle(Vec3d::UnitZ(), 0.7));
+                CHECK(scene.Run().rejectedStep == RetargetResult::None);
+                const Transform3d& moved = scene.result[scene.target.Find("pelvis")];
+                results[round] = moved.translation;
+                rotations[round] = moved.rotation;
+                motions[round] = seen.pelvis;
+            }
+
+            CHECK(results[0] == results[1]);
+            CHECK(rotations[0] == rotations[1]);
+            CHECK(motions[0].correction == motions[1].correction);
+            CHECK(motions[0].ikFollow == motions[1].ikFollow);
+        }
+    }
+}
+
 TEST(RetargetUe_ChainsMatch) {
     RandomStream random(82);
     for (const RetargetRotationMode rotation :

@@ -27,7 +27,8 @@ IkRig
 | `IkRig` | 편집, 로드 | 적은 값 | 에셋 스레드 |
 | `IkRigTemplate` | 에셋마다 한 번(`BuildIkRigTemplate`) | 쓸 수 있는 목표, 켜진 솔버(연결 전), 뺀 본 | 불변 |
 | `IkRigBinding` | 메시마다 한 번(`BindIkRig`) | 뼈대, 목표의 본, 연결한 솔버, 쉬는 솔버의 까닭 | 불변 |
-| `IkRigRunner` | 캐릭터마다 | pose, 목표의 값, 솔버의 작업 메모리와 기억 | 한 번에 한 스레드 |
+| `IkRigSolveState` | 캐릭터마다 | 목표의 값, 솔버의 작업 메모리와 기억 | 한 번에 한 스레드 |
+| `IkRigRunner` | 캐릭터마다 | `IkRigSolveState`와 pose | 한 번에 한 스레드 |
 
 ```cpp
 auto made = BuildIkRigTemplate(assets, access, rig, allocator);            // 에셋마다
@@ -45,6 +46,7 @@ const IkRigSolveResult result = runner.Solve({componentToWorld}, localPose, requ
 - `BuildIkRigTemplate`은 잘못을 모두 경고로 알리고, 이름이나 본이 없거나 이름이 앞과 겹친 목표와, 비었거나 꺼졌거나 만들지 못한 솔버만 뺀다. 칸을 덜 채운 솔버는 남고 메시에 연결할 때 쉰다. 본이 없어 쉬는 것과 같은 길이라 일부만 틀린 솔버는 나머지로 돈다(IKD5). 에셋을 읽지 못하면 오류다.
 - `BindIkRig`는 메시에 없는 본의 목표와, 솔버마다 까닭 하나를 `Issues`에 담는다. 쉬는 솔버인지 일부만 쓰지 않는 솔버인지도 들어 있다. `excludedBones`가 메시에 없는 것은 까닭으로 담지 않는다. 옷이 다른 메시 여럿이 rig 하나를 쓰기 때문이다.
 - `IkRigRunner`를 다른 메시에 연결하면 솔버의 기억은 지우고, 준 목표는 이름으로 옮긴다. `sourceBone`도 새 메시에서 다시 찾는다. 본이 메시에 없는 목표도 값을 갖고 있다가 본이 있는 메시로 바뀌면 듣는다. 같은 연결을 다시 주면 아무것도 하지 않는다. 연결하지 못하면(메모리 부족) 앞의 연결로 계속 돈다.
+- 이미 `IkPose`를 가진 쪽(포즈 리타깃의 IK step)은 `IkRigRunner` 대신 `IkRigSolveState`를 쓴다. 준 pose 위에서 바로 풀어 pose를 두 벌 두지 않는다. pose의 뼈대는 연결한 메시와 본의 수와 차례가 같아야 하고, 기준 pose는 달라도 된다.
 - 결과가 유한하지 않은 솔버는 그 결과만 버리고 나머지는 돈다. `IkRigSolveResult`가 첫 솔버의 번호를 준다. 번호는 모두 에셋의 솔버 목록에서의 번호다.
 - 솔버 종류를 더하려면 `IkSolverDefinition`을 상속해 `CreateSolver`와 `Validate`를 만든다. `Validate`에서 쓰는 목표를 모두 `NeedGoal`로 알려야 쓰지 않는 목표로 세지 않는다. `CreateSolver`가 준 솔버는 연결하지 않은 것이고, 여러 메시의 연결이 함께 쓰므로 고치지 않는다. `IkSolver::CloneUnbound`로 메시마다 하나씩 복사해 연결한다. 이 함수는 빈 포인터를 주면 안 된다(단언).
 - 모르는 이름의 목표를 `SetGoal`에 주면 `NotFound`다. 부르는 쪽(IK4)이 이름마다 한 번 알린다.

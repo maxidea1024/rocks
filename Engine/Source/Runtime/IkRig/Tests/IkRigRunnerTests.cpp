@@ -145,6 +145,42 @@ TEST(IkRigRunner_MovesTheGoalBones) {
     CHECK(NearPoint(limbs.Now(BodyBone::Head), limbs.Start(BodyBone::Head), Reached));
 }
 
+// 부르는 쪽의 pose 위에서 풀어도 같다. pose의 뼈대는 기준 pose가 달라도 된다.
+TEST(IkRigSolveState_SolvesOnTheGivenPose) {
+    TwoLimbs limbs;
+    REQUIRE(limbs.ready);
+    const IkGoal hand = At(limbs.hand, limbs.Start(Hand) + HandStep);
+    CHECK(limbs.runner.SetGoal(hand));
+
+    Allocator& allocator = limbs.scene.env.allocator;
+    Array<Transform3f> otherReference(allocator);
+    REQUIRE(CopyPose(limbs.scene.body, otherReference));
+    for (Transform3f& bone : otherReference) {
+        bone.translation *= 1.5f;
+    }
+
+    IkHierarchyInput input = RigScene::InputOf(limbs.scene.body);
+    input.referenceLocal = otherReference.View();
+    IkHierarchy hierarchy(allocator);
+    REQUIRE(hierarchy.Build(input));
+    IkPose pose(allocator);
+    REQUIRE(pose.Prepare(hierarchy));
+    pose.Load(limbs.local.View());
+
+    IkRigSolveState state(allocator);
+    REQUIRE(state.Bind(limbs.binding));
+    CHECK(state.Binding() == limbs.binding.Get());
+    CHECK(state.SetGoal(hand));
+    CHECK(state.Solve({}, pose).isChanged);
+    CHECK(Distance(pose.Component(Hand).translation, limbs.Start(Hand) + HandStep) < Reached);
+
+    Array<Transform3f> solved(allocator);
+    REQUIRE(CopyPose(limbs.scene.body, solved));
+    pose.Store(solved.View());
+    CHECK(limbs.runner.Solve({}, limbs.local.View()).isChanged);
+    CHECK(SamePose(solved.View(), limbs.local.View()));
+}
+
 TEST(IkRigRunner_LeavesThePoseWithoutGoals) {
     TwoLimbs limbs;
     REQUIRE(limbs.ready);
