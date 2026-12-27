@@ -1,7 +1,7 @@
-#include <Animation/Blend/AnimationBlendValidation.h>
+#include "AnimationBlendDraftGrid.h"
+
 #include <AnimationTools/AnimationBlendDraft.h>
 #include <Base/Compiler.h>
-#include <Core/Math/MathUtility.h>
 
 // 블렌드 초안이다(Docs/Design/AnimationBlend 10.3절).
 namespace rocks {
@@ -10,22 +10,11 @@ namespace rocks {
 
 namespace animation_blend_draft {
 
-// 없는 클립이나 표본을 가리키는 번호다.
-constexpr uint32 Missing = NumericLimits<uint32>::Max();
-
 // 표본의 자리를 칸 단위로 나타낸 것이다.
 struct GridPosition {
     double x = 0.0;
     double y = 0.0;
 };
-
-float& Component(Vec2& position, usize axis) noexcept {
-    return axis == 0 ? position.x : position.y;
-}
-
-float Component(const Vec2& position, usize axis) noexcept {
-    return axis == 0 ? position.x : position.y;
-}
 
 // 두 값이 같은지다. 유한하지 않은 값끼리는 같은 것으로 본다.
 bool IsSame(float a, float b) noexcept {
@@ -61,43 +50,6 @@ float ClampToClip(float time, const AnimationBlendDraftClip* clip) noexcept {
     return isPastEnd ? math::ToFloatRoundedDown(clip->length) : 0.0f;
 }
 
-bool HasUsableAxisCount(usize count) noexcept {
-    return count > 0 && count <= AnimationBlendMaxAxes;
-}
-
-// 눈금을 쓸 수 있는 축인지다.
-bool HasUsableGrid(const AnimationBlendAxis& axis) noexcept {
-    return HasUsableAnimationBlendRange(axis) && axis.gridDivisions > 0;
-}
-
-bool IsSnapping(const AnimationBlendAxis& axis) noexcept {
-    return axis.snapToGrid && HasUsableGrid(axis);
-}
-
-double AxisRange(const AnimationBlendAxis& axis) noexcept {
-    return static_cast<double>(axis.max) - static_cast<double>(axis.min);
-}
-
-// 눈금 cells칸의 폭(축 값)이다. HasUsableGrid인 축에만 쓴다. 곱한 뒤에 나눈다. 한 칸의 폭을 먼저
-// 구해 곱하면 0이어야 할 눈금이 1e-14 같은 값이 되어 범위를 벗어난다.
-double GridWidth(const AnimationBlendAxis& axis, double cells) noexcept {
-    return cells * AxisRange(axis) / static_cast<double>(axis.gridDivisions);
-}
-
-// 가장 가까운 눈금의 번호다. 두 눈금의 가운데면 앞의 것이다.
-double NearestLine(double cells, uint32 divisions) noexcept {
-    return math::Clamp(math::Ceil(cells - 0.5), 0.0, static_cast<double>(divisions));
-}
-
-double InCells(const AnimationBlendAxis& axis, float value) noexcept {
-    return (static_cast<double>(value) - static_cast<double>(axis.min)) *
-           static_cast<double>(axis.gridDivisions) / AxisRange(axis);
-}
-
-float LineValue(const AnimationBlendAxis& axis, double line) noexcept {
-    return static_cast<float>(static_cast<double>(axis.min) + GridWidth(axis, line));
-}
-
 // 비교 방향 덕분에 NaN은 밖이다.
 bool IsInside(Span<const AnimationBlendAxis> axes, const Vec2& position) noexcept {
     for (usize index = 0; index < axes.Size(); ++index) {
@@ -124,9 +76,10 @@ Result<void> Expand(AnimationBlendAxis& axis, float value, uint32 maxDivisions) 
 
     const float end = isAbove ? axis.max : axis.min;
     const double distance = math::Abs(static_cast<double>(value) - static_cast<double>(end));
-    // float로 줄인 끝이 value에 못 미치면 한 칸을 더한다. 간격이 float의 눈보다 좁으면 여러 칸일
-    // 수 있다. 상한 덕분에 끝난다.
-    for (double cells = math::Max(math::Ceil(distance / GridWidth(axis, 1.0)), 1.0);
+    // 끝이 value에 못 미치면 한 칸을 더한다. 간격이 float의 눈보다 좁으면 여러 칸일 수 있다. 상한
+    // 덕분에 끝난다. 버림에서 시작하는 것은 눈금 위의 value가 float로 줄면서 조금 커졌을 때 한 칸을
+    // 더 넓히지 않게 하려는 것이다.
+    for (double cells = math::Max(math::Floor(distance / GridWidth(axis, 1.0)), 1.0);
          cells + static_cast<double>(axis.gridDivisions) <= static_cast<double>(maxDivisions);
          cells += 1.0) {
         const double offset = GridWidth(axis, cells);
@@ -348,7 +301,7 @@ Result<void> AnimationBlendDraft::Read(const AnimationBlendDraftInput& input) no
     for (AnimationBlendSample& sample : next.samples) {
         // 없는 번호를 그대로 두면 나중에 더한 클립이 그 번호를 받는다.
         if (sample.clip >= input.clips.Size()) {
-            sample.clip = animation_blend_draft::Missing;
+            sample.clip = AnimationBlendNoIndex;
         }
     }
 
@@ -419,17 +372,11 @@ Result<void> AnimationBlendDraft::Place(State& state,
             return Result<void>::Failure(ErrorCode::NotReady);
         }
 
-        if (!axis.wrapInput) {
-            if (auto expanded = animation_blend_draft::Expand(axis, value, MaxDivisions());
-                !expanded) {
-                return expanded;
-            }
-        } else if (value < axis.min || value > axis.max) {
-            // 두 끝은 같은 입력이지만 표본을 따로 둘 수 있으므로 범위 안의 값은 건드리지 않는다.
-            value = math::Clamp(static_cast<float>(math::Wrap(static_cast<double>(value),
-                                                              static_cast<double>(axis.min),
-                                                              static_cast<double>(axis.max))),
-                                axis.min, axis.max);
+        if (axis.wrapInput) {
+            value = animation_blend_draft::WrapIntoRange(axis, value);
+        } else if (auto expanded = animation_blend_draft::Expand(axis, value, MaxDivisions());
+                   !expanded) {
+            return expanded;
         }
     }
 
@@ -476,7 +423,7 @@ Result<uint32> AnimationBlendDraft::AddSample(const AnimationBlendSample& value,
         return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    if (!FitsAdditiveType(clip, animation_blend_draft::Missing)) {
+    if (!FitsAdditiveType(clip, AnimationBlendNoIndex)) {
         return Result<uint32>::Failure(ErrorCode::TypeMismatch);
     }
 
@@ -669,7 +616,7 @@ Result<void> AnimationBlendDraft::CompactClips(State& state) const noexcept {
 
     for (usize index = 0; index < count; ++index) {
         // 자리를 이미 잡아 실패하지 않는다.
-        (void)numbers.TryPushBack(animation_blend_draft::Missing);
+        (void)numbers.TryPushBack(AnimationBlendNoIndex);
     }
 
     // 같은 클립이 둘 있으면 앞의 것으로 모은다. 없는 번호는 없는 채로 둔다.
@@ -689,7 +636,7 @@ Result<void> AnimationBlendDraft::CompactClips(State& state) const noexcept {
 
     uint32 kept = 0;
     for (usize index = 0; index < count; ++index) {
-        if (numbers[index] != animation_blend_draft::Missing) {
+        if (numbers[index] != AnimationBlendNoIndex) {
             state.clips[kept] = state.clips[index];
             numbers[index] = kept++;
         }
