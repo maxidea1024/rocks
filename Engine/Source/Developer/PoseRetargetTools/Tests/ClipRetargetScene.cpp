@@ -24,7 +24,8 @@ bool AddBone(BoneHierarchy& bones, Name name, int32 parent, const Transform3f& l
 
 } // namespace
 
-bool TestMesh::Fill(const TestSkeleton& from, uint32 meshOnly) noexcept {
+bool FillMesh(const TestSkeleton& from, uint32 meshOnly, SkeletalMesh& mesh,
+              Skeleton& skeleton) noexcept {
     bool filled = from.ready;
     for (uint32 bone = 0; bone < from.Count(); ++bone) {
         const Name name = from.boneNames[bone];

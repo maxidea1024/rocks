@@ -14,5 +14,9 @@ public sealed class PoseRetargetTools : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // PoseRetarget: the retarget that moves the pose. Animation, AnimationRuntime and Mesh: the clips, their evaluation and the two meshes.
-    protected override string[] PublicDependencies => ["PoseRetarget", "Animation", "AnimationRuntime", "Mesh"];
+    // AssetDatabase: the project whose clips are read and written. AssetRuntime: the diagnostics in the plan.
+    protected override string[] PublicDependencies => ["PoseRetarget", "Animation", "AnimationRuntime", "AssetDatabase", "AssetRuntime", "Mesh"];
+
+    // Task and Progress: the clips of a group are computed on worker threads and reported to the caller.
+    protected override string[] PrivateDependencies => ["Progress", "Task"];
 }

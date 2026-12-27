@@ -187,7 +187,7 @@ public abstract class TestsModule : ModuleRules
         // trip the asset package.
         ["IkRig"] = ["IkRigTestFixtures", "AssetRuntime", "AssetTestFixtures", "ContentHashing"],
         ["PoseRetarget"] = ["PoseRetargetTestFixtures", "IkRigTestFixtures", "AssetRuntime", "AssetTestFixtures", "ContentHashing"],
-        ["PoseRetargetTools"] = ["PoseRetargetTestFixtures", "IkRigTestFixtures", "AssetRuntime", "AssetTestFixtures", "ContentHashing"],
+        ["PoseRetargetTools"] = ["PoseRetargetTestFixtures", "IkRigTestFixtures", "AssetDatabase", "AssetRuntime", "AssetTestFixtures", "ContentHashing", "Curves"],
         // The gameplay interaction tests (Docs/Design/SmartObject section 6.6) run trees of the StateTree test scene on slots of the smart object
         // test world. The AI and behavior tree task tests move an agent on a navigation mesh with the scenes of the Ai and GameplayStateTree tests.
         // The Sparks tests (section 7.2) compile programs (test only, SR-D1) and run them in that world with a script session.

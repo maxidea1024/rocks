@@ -7,8 +7,19 @@ namespace rocks {
 
 namespace {
 
-// 넘길 이름이 있고, 같은 target을 앞에서 적지 않은 줄이다.
-bool IsUsedMap(Span<const RetargetCurveMap> maps, usize index) noexcept {
+bool HasCurve(Span<const RetargetCurve> curves, Name name) noexcept {
+    for (const RetargetCurve& curve : curves) {
+        if (curve.name == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
+bool IsUsedRetargetCurveMap(Span<const RetargetCurveMap> maps, usize index) noexcept {
     const RetargetCurveMap& map = maps[index];
     if (map.source == Name{} || map.target == Name{}) {
         return false;
@@ -23,24 +34,12 @@ bool IsUsedMap(Span<const RetargetCurveMap> maps, usize index) noexcept {
     return true;
 }
 
-bool HasCurve(Span<const RetargetCurve> curves, Name name) noexcept {
-    for (const RetargetCurve& curve : curves) {
-        if (curve.name == name) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-} // namespace
-
 Result<void> MapRetargetCurves(const RetargetCurveOutput& output, Span<const RetargetCurve> source,
                                Array<RetargetCurve>& out) noexcept {
     out.Clear();
     const Span<const RetargetCurveMap> maps = output.maps.View();
     for (usize index = 0; index < maps.Size(); ++index) {
-        const Optional<float> value = IsUsedMap(maps, index)
+        const Optional<float> value = IsUsedRetargetCurveMap(maps, index)
                                           ? FindRetargetCurve(source, maps[index].source)
                                           : Optional<float>();
         if (!value.HasValue()) {

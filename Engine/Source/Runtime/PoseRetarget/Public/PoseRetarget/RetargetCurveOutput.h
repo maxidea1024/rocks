@@ -26,6 +26,11 @@ struct RetargetCurveOutput {
     ROCKS_PROPERTY(Edit, Category = "Curves") Array<RetargetCurveMap> maps;
 };
 
+// maps의 index번째 줄이 쓰이는지다. 두 이름이 모두 있고, 쓰이는 앞의 줄이 같은 target을 적지
+// 않았어야 한다. 클립을 만드는 도구도 같은 규칙을 쓴다.
+ROCKS_POSERETARGET_API bool IsUsedRetargetCurveMap(Span<const RetargetCurveMap> maps,
+                                                   usize index) noexcept;
+
 // 이번 프레임의 원본 커브 source에서 대상에 넘길 것을 out에 담는다. out은 비우고 다시 채운다.
 // source에는 원본의 커브만 준다. RetargetInput::curves에는 대상의 커브도 섞여 있어 쓰면 안 된다.
 // 이름이 같은 커브가 둘이면 앞의 것이다. source에 없는 커브의 줄과 유한하지 않은 값은 넘기지

@@ -20,13 +20,18 @@
 
 namespace rocks::clip_retarget_test {
 
-// 시험용 뼈대 하나로 만든 메시와 뼈대 에셋이다. 둘의 본과 기준 pose가 같다.
+// from의 본을 메시와 뼈대에 넣는다. 둘의 기준 pose가 같다. 뒤의 본 meshOnly개는 메시에만 넣는다.
+bool FillMesh(const retarget_test::TestSkeleton& from, uint32 meshOnly, SkeletalMesh& mesh,
+              Skeleton& skeleton) noexcept;
+
+// 시험용 뼈대 하나로 만든 메시와 뼈대 에셋이다.
 struct TestMesh {
     explicit TestMesh(Allocator& allocator) noexcept : mesh(allocator), skeleton(allocator) {
     }
 
-    // from의 본을 넣는다. 뒤의 본 meshOnly개는 메시에만 넣는다.
-    bool Fill(const retarget_test::TestSkeleton& from, uint32 meshOnly = 0) noexcept;
+    bool Fill(const retarget_test::TestSkeleton& from, uint32 meshOnly = 0) noexcept {
+        return FillMesh(from, meshOnly, mesh, skeleton);
+    }
 
     ClipRetargetMesh Input() const noexcept {
         return {&mesh, &skeleton};

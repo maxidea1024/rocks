@@ -1,0 +1,28 @@
+#pragma once
+
+#include <AssetRuntime/AssetDiagnostic.h>
+#include <Core/Result.h>
+#include <Object/AssetId.h>
+#include <PoseRetargetTools/ClipRetargetIssue.h>
+
+namespace rocks {
+class AssetService;
+class LogicalPath;
+} // namespace rocks
+
+namespace rocks::clip_retarget {
+
+// 새 경로에 클립을 쓸 수 있는지다.
+struct ClipTarget {
+    ClipRetargetIssue issue = ClipRetargetIssue::None;
+    AssetDiagnostic diagnostic;
+    // 그 자리에 있는 에셋이다. issue가 없으면 덮어쓸 클립이고 열려 있다. 없으면 null이다.
+    AssetId existing;
+};
+
+// path를 본다. overwrites이면 있는 클립을 열어 고쳐 쓸 수 있는지까지 본다. 오류: 별칭 표를 읽는
+// 오류, OutOfMemory.
+Result<ClipTarget> CheckClipTarget(AssetService& service, const LogicalPath& path,
+                                   bool overwrites) noexcept;
+
+} // namespace rocks::clip_retarget
