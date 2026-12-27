@@ -716,7 +716,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 다층 표면(LayeredSurface 8.7절)의 해독 PS 여덟과 조명 PS 넷 둘, 거친 굴절 PS 하나, Radia
         // 표면 PS 둘, 가시화 PS 하나다. adaptiveSurface가 있는 형식에만 있다.
         usize layeredSurfaceCombinations;
-        // 광선 장면·그림자·간접광 CS 스물하나(RayScene)와 path tracing 열(RayScene 8장)이다. ray
+        // 광선 장면·그림자·간접광 CS 스물하나(RayScene)와 path tracing 열(RayScene 10장)이다. ray
         // query가 있는 형식에만 있다.
         usize rayTracingCombinations;
     } enumerations[] = {{"D3D12_SM6", 2, 11, 37, 80, 20, 31, 18, 13, 2, 20, 31},
