@@ -366,6 +366,9 @@ constexpr PreviewWindowSelfTest PreviewWindowSelfTests[] = {
 // 13.9절 — 엔진 콘텐츠에는 스킨 메시가 없다).
 constexpr StringView SkeletalMeshPreviewSelfTestFile = "SelfTestPillar.gltf";
 constexpr StringView SkeletalMeshPreviewSelfTestPath = "/Game/SelfTest/SK_SelfTestPillar";
+
+// Tryout 화면 검사가 바닥으로 놓는 상자 메시다.
+constexpr StringView TryoutFloorMeshPath = "/Engine/BasicShapes/Cube";
 // 머티리얼 창 그래프 편집 검사가 초점을 주려고 누르는 빈 캔버스 자리다(창 내용 칸 비율 — 오른쪽
 // 위, 기본 배치에서 Graph 탭이고 엔진 머티리얼 노드가 없는 곳).
 constexpr float MaterialWindowCanvasClickX = 0.92f;
@@ -3601,7 +3604,7 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
         CheckEditorWorldSubsystems(*world, settings, names, expect);
         CheckLightingValidity(windows, *world, expect);
         // 레벨이 열린 동안 게임 화면을 본다(아래 장면 검사는 끝에 레벨을 닫는다).
-        auto boxPath = ParseLogicalPath(allocator, StaticMeshPreviewSelfTestPath);
+        auto boxPath = ParseLogicalPath(allocator, TryoutFloorMeshPath);
         const auto box = boxPath ? assets.Session().Service().Index().FindByPath(boxPath.Value())
                                  : Result<const AssetIndexEntry*>::Failure(boxPath.Error());
         expect(scenes.SceneConnection() != nullptr &&
