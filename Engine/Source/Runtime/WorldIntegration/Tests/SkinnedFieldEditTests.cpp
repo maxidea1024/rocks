@@ -419,7 +419,7 @@ TEST(SkinnedFieldEdit_EndedHandlerKeepsItsMode) {
                               const SkeletalMeshClipEvent& event) noexcept {
                 if (event.phase == ClipEventPhase::Ended) {
                     ++ended;
-                    c.SetAnimationMode(AnimationMode::AnimationBlueprint);
+                    c.SetAnimationMode(AnimationMode::AnimationGraph);
                 }
             })
             .IsOk();
@@ -466,8 +466,7 @@ TEST(SkinnedFieldEdit_AnimationModeSwitchesAfterTheFlush) {
     SkinnedEditRig rig;
     REQUIRE(rig.ready && rig.PlaySingleNode());
     EditRecorder recorder(rig.target);
-    REQUIRE(recorder.ready &&
-            rig.target.EditEnum("animationMode", AnimationMode::AnimationBlueprint));
+    REQUIRE(recorder.ready && rig.target.EditEnum("animationMode", AnimationMode::AnimationGraph));
     CHECK(rig.IsActive());
     rig.Flush();
     CHECK(!rig.IsActive());

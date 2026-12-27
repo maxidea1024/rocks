@@ -13,7 +13,7 @@ AI 모듈 밖의 시스템 넷이다. 항목은 그 시스템의 모듈이 가�
 | GD5c | `SmartObject` | `SmartObjects` | 빈 자리 | 꺼짐 | 없어도 된다 | `FGameplayDebuggerCategory_SmartObject` |
 | GD5d | `Navmesh` | `Navigation` | 0 | 꺼짐 | 없어도 된다 | `FGameplayDebuggerCategory_Navmesh` |
 
-`Abilities`, `SmartObjects`, `Navigation`은 `GameplayDebugger`에 비공개로 기댄다. 공개 헤더에는 디버거가 나오지 않는다.
+`Abilities`, `SmartObjects`, `Navigation`은 `GameplayDebugger`에 비공개로 기댄다. 공개 헤더에는 디버거가 나오지 않는다. 애니메이션의 항목 `Animation`은 모듈 `AnimationDebug`가 올린다([애니메이션 그래프 20.5절](../AnimationGraph/20-ScriptDebugDetail.ko.md)). `WorldIntegration`이 `Gameplay`에 기대지 않게 하려고 모듈을 나눴다.
 
 ## 4.2 StateTree(GD5a)
 

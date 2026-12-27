@@ -239,7 +239,7 @@ TEST(NodeGraph_SubgraphCommandRules) {
     GraphCommandList cycle(env.allocator);
     REQUIRE(cycle.MoveNodesToGraph(SampleMain, Span<const Guid>(&SampleCollapsedNode, 1),
                                    SampleCollapsed));
-    CHECK(rejects(cycle, GraphCommandReason::CollapsedCycle));
+    CHECK(rejects(cycle, GraphCommandReason::OwnerCycle));
     GraphCommandList noOwner(env.allocator);
     REQUIRE(noOwner.AddGraph(Id(82), GraphRole::Collapsed, 0, "x"));
     CHECK(rejects(noOwner, GraphCommandReason::BoundaryNode));

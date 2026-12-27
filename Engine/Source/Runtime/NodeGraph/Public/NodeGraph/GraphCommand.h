@@ -92,7 +92,8 @@ public:
     // 맞춘다.
     Result<void> AddNode(Guid graph, const GraphNode& node, const NodeLayout& layout) noexcept;
 
-    // graph의 노드들과 닿은 간선·배치를 뺀다.
+    // graph의 노드들과 닿은 간선·배치를 뺀다. 그 노드들이 가진 하위 그래프도 지우고, 그래서 한쪽
+    // 간선을 모두 잃는 RequiresBothEnds 노드(상태 기계의 전이)도 함께 지운다(10.2절).
     Result<void> RemoveNodes(Guid graph, Span<const Guid> nodes) noexcept;
 
     // graph에 edge를 잇는다(order는 무시하고 mutator가 정한다). requireMake면 schema 판정이 Make일
@@ -130,9 +131,10 @@ public:
 
     Result<void> SetEnableState(Guid graph, Guid node, NodeEnableState state) noexcept;
 
-    // 하위 그래프를 더한다(역할 Collapsed·DomainDefined, 배치 제목 title). Collapsed는 부모
-    // Graph.Collapsed 노드 id(ownerNode, 같은 목록 뒤에서 AddNode)를 받고, 그 밖의 역할은 0이다
-    // (10.1절 NG3c). 경계 목록은 빈 채로 시작한다(SetGraphBoundary).
+    // 하위 그래프를 더한다(역할 Collapsed·DomainDefined, 배치 제목 title). ownerNode는 이 그래프를
+    // 가진 노드다. Collapsed면 부모 Graph.Collapsed 노드 id이고 같은 목록 뒤에서 AddNode한다(10.1절
+    // NG3c). DomainDefined면 0(주인 없음)이거나, 같은 목록의 앞이나 뒤에서 더하는 노드
+    // id다(10.2절). 경계 목록은 빈 채로 시작한다(SetGraphBoundary).
     Result<void> AddGraph(Guid graph, GraphRole role, uint32 domainRole, StringView title,
                           Guid ownerNode = Guid{}) noexcept;
 
@@ -239,8 +241,8 @@ enum class GraphCommandReason : uint8 {
     BoundaryInvalid,
     // 부모 Graph.Collapsed가 있는 하위 그래프를 RemoveGraph로 지우려 했다(노드를 지운다).
     GraphReferenced,
-    // Graph.Collapsed를 자기 하위 그래프 나무 안에 두려 했다(GI16 순환).
-    CollapsedCycle,
+    // 노드를 자기가 가진 하위 그래프 나무 안에 두려 했다(GI16·GI17 순환).
+    OwnerCycle,
     // 그래프의 노드·간선 수가 상한(MaxGraphNodes·MaxGraphEdges)에 이르렀다.
     GraphFull,
     // 명령 뒤 전체 불변식 검사(SetFullValidation)가 실패했다 — mutator 결함이다.
@@ -249,8 +251,16 @@ enum class GraphCommandReason : uint8 {
     // 방향이 정의되지 않았다, 재경유 노드에 고아 핀이 있다, 목록 끝에 값도 간선도 없는 고아 핀이
     // 남았다(GI7).
     NodeDataInvalid,
+    // 도메인 하위 그래프의 주인이 틀렸다(GI17): 목록 끝에 주인 노드가 없거나, 자기 그래프에 있거나,
+    // 그 종류가 이 역할의 그래프를 가질 수 없다(10.2절).
+    OwnerInvalid,
+    // 그 노드가 이미 같은 역할의 하위 그래프를 가졌다(10.2절).
+    OwnedGraphExists,
+    // 도메인 schema가 그 그래프에 이 종류의 노드를 두지 못하게 한다(GraphSchema::CanPlaceNode).
+    NodeNotAllowed,
     // migration 결과가 틀렸다: 버전을 올리지 않았다, 결과 종류·속성 schema가 틀렸다, 서로 다른 두
-    // 키를 같은 키로 재지정했다, 단계 상한을 넘었다(10.1절).
+    // 키를 같은 키로 재지정했다, 단계 상한을 넘었다(10.1절), 노드가 이미 가진 하위 그래프의 역할을
+    // 결과 종류가 받지 않는다(10.2절).
     MigrationInvalid
 };
 

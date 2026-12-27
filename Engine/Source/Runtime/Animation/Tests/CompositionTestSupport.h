@@ -51,16 +51,21 @@ struct CompositionScene {
 
     template <class T>
     bool Create(uint64 id, SceneAsset& out) noexcept {
-        auto made = NewPackage(registry, registry.OwnerAccess(), asset_test::FixedId(id),
-                               PackageKind::Editor);
-        if (!made) {
+        // 편집기처럼 만든다. 에셋이 자기 id를 갖는다.
+        ConstructionContext transaction(registry, registry.OwnerAccess());
+        auto package = NewPackage(transaction, asset_test::FixedId(id), PackageKind::Editor);
+        if (!package) {
             return false;
         }
 
-        out.package = made.Value().Handle();
-        out.object =
-            asset_test::Make<T>(registry, GeneratedType<T>::Id(), out.package, StringView());
-        return !out.object.IsNull();
+        auto object = NewRepresentativeAsset(transaction, package.Value(), GeneratedType<T>::Id());
+        if (!object || !transaction.Commit()) {
+            return false;
+        }
+
+        out.package = package.Value();
+        out.object = object.Value();
+        return true;
     }
 
     bool SetSkeleton(ObjectHandle asset, AnimationAsset* value, ObjectHandle target) noexcept {
@@ -118,6 +123,11 @@ struct CompositionScene {
 
     Result<void> Validate(AnimationCompositionDiagnostic* failure = nullptr) noexcept {
         return ValidateAnimationComposition(registry, registry.OwnerAccess(), *Value(), failure);
+    }
+
+    Result<void> Collect(Array<AnimationCompositionDiagnostic>& issues) noexcept {
+        return CollectAnimationCompositionIssues(registry, registry.OwnerAccess(), *Value(),
+                                                 issues);
     }
 
     bool SetCurve(AnimationCompositionBlend& blend, ObjectHandle target) noexcept {

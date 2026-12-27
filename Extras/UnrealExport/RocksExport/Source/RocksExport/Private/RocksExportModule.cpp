@@ -1,5 +1,6 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
+#include "Animation/BlendSpace.h"
 #include "Animation/Skeleton.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "ContentBrowserMenuContexts.h"
@@ -58,6 +59,7 @@ private:
 			USkeleton::StaticClass(),
 			UAnimSequence::StaticClass(),
 			UAnimMontage::StaticClass(),
+			UBlendSpace::StaticClass(),
 			UCurveFloat::StaticClass(),
 			UMaterialInterface::StaticClass(),
 			UMaterialFunctionInterface::StaticClass(),

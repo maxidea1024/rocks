@@ -7,11 +7,14 @@
 
 class UAnimMontage;
 class UAnimSequence;
+class UBlendSpace;
+class UBlendSpace1D;
 class UClothingAssetBase;
 class UCurveFloat;
 class UPhysicsAsset;
 class USkeletalMesh;
 class USkeleton;
+struct FBlendSample;
 
 // golden 콘텐츠 생성 스크립트(Scripts/Golden/make_golden_content.py)와 자기 시험이 쓰는 도우미다(UnrealExchange 12.3절,
 // 20.1절 5번). Python이 쓸 수 없는 프로퍼티(montage의 슬롯 트랙과 섹션, 커브 에셋의 키)를 채우고, UE에 스크립트 API가 없는
@@ -78,4 +81,23 @@ public:
 	// 물리 에셋의 body 둘 사이 충돌을 끈다(물리 에셋 편집기의 "Disable Collision"). 번호가 body가 아니거나 같으면 실패다.
 	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
 	static bool DisablePhysicsCollision(UPhysicsAsset* Asset, int32 First, int32 Second);
+
+	// 재생 비교용 Blend Space 셋을 Folder 아래에 만들고, 고정 60 Hz로 진행한 재생 위치와 표본 가중을 로그로 남긴다
+	// (UnrealExchange 23.7절). 길이가 다른 클립 셋(걷기, 뛰기, 달리기 순서)의 스켈레톤이 같아야 한다. 저장은 부르는 쪽이 한다.
+	// - BS_GoldenLine: 1차원. 입력은 스프링, 가중은 일정한 속도로 완화하고, 재생 속도를 축에 맞춘다.
+	// - BS_GoldenPlane: 2차원. 감싸는 방향 축과 속도 축, 삼각형 보간, 두 축의 완화 방식이 다르다.
+	// - BS_GoldenGrid: 같은 표본을 격자로 보간한다.
+	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
+	static bool CreateBlendAssets(const FString& Folder, UAnimSequence* Walk, UAnimSequence* Jog, UAnimSequence* Run);
+
+	// 클립의 길이를 프레임 수로 바꾼다. 줄이면 뒤쪽을 자르고, 늘리면 마지막 자세가 이어진다.
+	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
+	static bool SetClipFrames(UAnimSequence* Clip, int32 FrameCount);
+
+	// 빈 1차원, 2차원 Blend Space를 위 내용으로 채운다.
+	static void FillLineBlend(UBlendSpace1D& BlendSpace, UAnimSequence& Walk, UAnimSequence& Jog, UAnimSequence& Run);
+	static void FillPlaneBlend(UBlendSpace& BlendSpace, UAnimSequence& Walk, UAnimSequence& Jog, UAnimSequence& Run, bool bUseGrid);
+
+	// 표본 하나를 고칠 수 있게 돌려준다(UE의 배열은 protected다). 자기 시험이 유효하지 않은 표본을 만들 때도 쓴다.
+	static FBlendSample& EditBlendSample(UBlendSpace& BlendSpace, int32 Index);
 };

@@ -16,6 +16,10 @@ Result<void> ReadAnimationClipData(const AnimationClip& clip, const Skeleton& sk
         return copied;
     }
 
+    if (auto copied = out.syncMarkers.TryAppend(clip.syncMarkers.View()); !copied) {
+        return copied;
+    }
+
     if (auto copied = out.skeletonReference.TryAppend(skeleton.bones.referencePose.View());
         !copied) {
         return copied;

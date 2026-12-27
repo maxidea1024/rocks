@@ -26,6 +26,9 @@ struct AnimationCompositionPlayOptions {
     bool stopOthersInGroup = true;
     // 없으면 에셋의 블렌드 인이다. resume이 있으면 비워야 한다.
     Optional<AnimationCompositionBlendOverride> blendIn;
+    // 끝에서 스스로 블렌드 아웃할지다. 거짓이면 끝의 자세로 머물며 정지를 기다린다. 없으면 에셋
+    // 값이다. resume이 있으면 비우고 resume의 것을 쓴다.
+    Optional<bool> autoBlendOut;
     Optional<AnimationCompositionResume> resume;
 };
 

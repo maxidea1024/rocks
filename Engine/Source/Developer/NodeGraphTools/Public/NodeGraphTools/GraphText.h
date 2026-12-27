@@ -98,11 +98,35 @@ struct GraphFragmentNode {
     String unresolvedType;
 };
 
+// 조각에 든 하위 그래프 하나다(10.2절). 조각의 노드(고른 노드나 다른 하위 그래프의 노드)
+// ownerNode가 갖는다. id는 원래 문서의 것이고 붙여넣기가 새로 받는다.
+struct GraphFragmentGraph {
+    explicit GraphFragmentGraph(Allocator& allocator) noexcept
+        : inputs(allocator), outputs(allocator), title(allocator), nodes(allocator),
+          edges(allocator), comments(allocator), bookmarks(allocator) {
+    }
+
+    Guid id;
+    GraphRole role = GraphRole::Collapsed;
+    uint32 domainRole = 0;
+    Guid ownerNode;
+    // 접힌 그래프의 경계 목록이다. 그 밖의 역할은 비어 있다.
+    Array<GraphBoundaryPin> inputs;
+    Array<GraphBoundaryPin> outputs;
+    String title;
+    Array<GraphFragmentNode> nodes;
+    Array<GraphEdge> edges;
+    Array<CommentBox> comments;
+    Array<Bookmark> bookmarks;
+};
+
 // 그래프 조각이다(9.2절). edges는 조각 노드끼리, externalEdges는 조각 노드와 밖 노드 사이 간선(원래
-// 끝 그대로)이다. sourceAsset이 0이면 출처 에셋이 없다.
+// 끝 그대로)이다. graphs는 고른 노드가 가진 하위 그래프와 그 아래 하위 그래프 전부이고 GraphId
+// 순이다. sourceAsset이 0이면 출처 에셋이 없다.
 struct GraphFragment {
     explicit GraphFragment(Allocator& allocator) noexcept
-        : nodes(allocator), edges(allocator), externalEdges(allocator), comments(allocator) {
+        : nodes(allocator), edges(allocator), externalEdges(allocator), comments(allocator),
+          graphs(allocator) {
     }
 
     Name domain;
@@ -112,6 +136,7 @@ struct GraphFragment {
     Array<GraphEdge> edges;
     Array<GraphEdge> externalEdges;
     Array<CommentBox> comments;
+    Array<GraphFragmentGraph> graphs;
 };
 
 // 문서(와 배치 — null이면 배치를 쓰지 않는다)를 `rocks.graph-document` JSON으로 out에 덧붙인다.
@@ -142,15 +167,16 @@ ReadGraphDocumentJsonValue(GraphTextContext& context, const JsonValue& root,
                            GraphTextDiagnostics& diagnostics) noexcept;
 
 // 조각을 `rocks.graph-fragment` JSON으로 out에 덧붙인다(레코드 텍스트는 Copy 용도). 미해석 노드는
-// 쓸 수 없다(InvalidArgument).
+// 쓸 수 없다(InvalidArgument). 하위 그래프가 없으면 "graphs" 키를 쓰지 않는다.
 ROCKS_NODEGRAPHTOOLS_API Result<void> WriteGraphFragmentJson(GraphTextContext& context,
                                                              const GraphFragment& fragment,
                                                              const GraphTextWriteOptions& options,
                                                              StringBuilderBase& out) noexcept;
 
 // text를 조각으로 읽는다. 텍스트 레코드의 type이 등록되어 있지 않은 노드는 unresolvedType을 채워
-// 둔다(진단 없음 — 붙여넣기가 보고한다). 그 밖의 오류는 InvalidArgument와 진단이다. 실패하면
-// fragment 내용은 정해지지 않는다. 조각은 정규화하지 않는다(노드 안 목록 순서는 InsertNode가
+// 둔다(진단 없음 — 붙여넣기가 보고한다). 노드, 그래프, 주석 id가 겹치거나 고른 노드에서 닿지 않는
+// 하위 그래프가 있으면 InvalidValue다. 그 밖의 오류도 InvalidArgument와 진단이다. 실패하면 fragment
+// 내용은 정해지지 않는다. 조각은 정규화하지 않는다(노드 안 목록 순서는 InsertNode가
 // 맞춘다).
 ROCKS_NODEGRAPHTOOLS_API Result<void>
 ReadGraphFragmentJson(GraphTextContext& context, StringView text, GraphFragment& fragment,

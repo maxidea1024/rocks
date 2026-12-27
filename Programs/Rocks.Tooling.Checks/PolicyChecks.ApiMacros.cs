@@ -120,6 +120,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/SmartObjects/Private/SmartObjectsSettingsRegistration.h",
         // 시험이 게임플레이 디버거의 Smart Object 항목을 모듈 로드 없이 만든다(GameplayDebugger 4.7절).
         "Engine/Source/Runtime/SmartObjects/Private/Debugger/SmartObjectDebuggerCategories.h",
+        // 시험이 게임플레이 디버거의 Animation 항목을 모듈 로드 없이 만든다(AnimationGraph 20.5절).
+        "Engine/Source/Runtime/AnimationDebug/Private/AnimationDebuggerCategories.h",
         // 시험이 IO 스레드의 요청 순서와 실패를 시험용 저장소로 직접 돌린다(SaveGame SV2 — EngineModular 링크).
         "Engine/Source/Runtime/SaveGame/Private/SaveRequest.h",
         "Engine/Source/Runtime/SaveGame/Private/SaveRequestQueue.h",
@@ -164,7 +166,12 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/ProductCookProcessors/Private/CookTagDictionary.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadMotorMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadSlotTable.h",
-        // 시험이 iOS·Mac 입력 대응 표를 Windows에서 직접 푼다.
+        // 시험이 iOS·Mac·Android 입력 변환을 Windows에서 직접 푼다.
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/AndroidInputMapping.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/AndroidKeyConverter.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/AndroidPadState.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/AndroidPointerConverter.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/AndroidTextComposer.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/IosInputMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/MacInputMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/ModifierLatch.h",

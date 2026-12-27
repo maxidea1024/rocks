@@ -46,17 +46,17 @@ AnimationCompositionInstance::AnimationCompositionInstance(
     AnimationCompositionInertialRequests& inertialRequests) noexcept
     : handle_(handle), source_(source), notices_(notices), inertialRequests_(inertialRequests),
       timeline_(allocator), stretch_(allocator), fires_(allocator), immediateStates_(allocator),
-      ranges_(allocator), found_(allocator), hits_(allocator), queue_(allocator),
-      tracker_(allocator), dispatch_(allocator), endDispatch_(allocator) {
+      ranges_(allocator), syncRanges_(allocator), found_(allocator), hits_(allocator),
+      queue_(allocator), tracker_(allocator), dispatch_(allocator), endDispatch_(allocator) {
     hasImmediateEvents_ = HasImmediateEvent(Data().events);
-    for (const AnimationCompositionClip& clip : Data().clips) {
+    for (const SharedAnimationClip& clip : Data().clips) {
         hasImmediateEvents_ = hasImmediateEvents_ || HasImmediateEvent(clip.data->events);
     }
 }
 
 Result<void> AnimationCompositionInstance::Start(const AnimationCompositionPlaySettings& settings,
                                                  double now) noexcept {
-    if (settings.resume && settings.blendIn) {
+    if (settings.resume && (settings.blendIn || settings.autoBlendOut)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -109,6 +109,9 @@ AnimationCompositionInstance::ReadStart(const AnimationCompositionPlaySettings& 
     }
 
     paused_ = settings.resume && settings.resume->paused;
+    const Optional<bool>& autoBlendOut =
+        settings.resume ? settings.resume->autoBlendOut : settings.autoBlendOut;
+    autoBlendOut_ = autoBlendOut ? *autoBlendOut : Data().autoBlendOut;
     start_.section = section;
     start_.position = position;
     return SetSpeed(settings.playRate);
@@ -133,7 +136,7 @@ AnimationCompositionInstance::ReadBlend(const AnimationCompositionPlaySettings& 
     const bool blendsIn = resume.phase == AnimationCompositionBlendPhase::In;
     AnimationCompositionPlayBlend blend = resume.blend;
     // 시작한 순간의 자세 차이를 모르므로 받은 시간대로 섞는다(7.4절).
-    blend.mode = AnimationBlendMode::Standard;
+    blend.mode = CompositionBlendMode::Standard;
     if (blend.easing == BlendEasing::Custom && !blend.customCurve) {
         const AnimationCompositionPlayBlend asset = AnimationCompositionAssetBlend(
             source_.data, blendsIn ? Data().blendIn : Data().blendOut);
@@ -163,7 +166,7 @@ void AnimationCompositionInstance::RequestInertialBlendIn() noexcept {
 
 void AnimationCompositionInstance::RequestInertialBlend(const AnimationCompositionPlayBlend& blend,
                                                         float duration) noexcept {
-    if (blend.mode != AnimationBlendMode::Inertial) {
+    if (blend.mode != CompositionBlendMode::Inertial) {
         return;
     }
 
@@ -193,6 +196,20 @@ void AnimationCompositionInstance::WriteBlend(double now,
     out.blendSteps.PushBack(StepAt(now));
 }
 
+Result<void> AnimationCompositionInstance::ShareBlendCurves(
+    Array<SharedPtr<const TangentCurve>>& out) const noexcept {
+    for (const PastStep& past : pastSteps_) {
+        if (past.step.customCurve != nullptr) {
+            if (auto added = out.TryPushBack(past.curve); !added) {
+                return added;
+            }
+        }
+    }
+
+    return span_.customCurve != nullptr ? out.TryPushBack(blend_.customCurve)
+                                        : Result<void>::Success();
+}
+
 AnimationCompositionPosition AnimationCompositionInstance::Position() const noexcept {
     if (IsHandlingStart()) {
         // 섹션이 끝나는 순간이면 Locate는 이미 다음 섹션이다.
@@ -219,6 +236,7 @@ AnimationCompositionPlayStatus AnimationCompositionInstance::Status(double now) 
     status.playRate = playRate_;
     status.paused = paused_;
     status.reachedEnd = position.reachedEnd;
+    status.autoBlendOut = autoBlendOut_;
     status.weight = WeightAt(now);
     status.phase = phase_;
     status.blendFrom = span_.from;
@@ -267,7 +285,7 @@ void AnimationCompositionInstance::Interrupt(const AnimationCompositionPlayBlend
         // 이미 내려가는 중이면 UE처럼 시간만 바꾼다.
         AnimationCompositionPlayBlend next = wasActive ? blend : blend_;
         next.time = blend.time;
-        next.mode = wasActive ? blend.mode : AnimationBlendMode::Standard;
+        next.mode = wasActive ? blend.mode : CompositionBlendMode::Standard;
         RequestInertialBlend(next, next.time);
         SetSpan(next, WeightAt(now), 0.0f, now);
     }
@@ -484,7 +502,7 @@ void AnimationCompositionInstance::MoveStart(uint32 section, float position, dou
 void AnimationCompositionInstance::UpdateBlendOutTime() noexcept {
     blendOutAt_ = AnimationCompositionNever;
     blendOutTime_ = 0.0;
-    if (ended_ || phase_ != AnimationCompositionBlendPhase::In || !Data().autoBlendOut) {
+    if (ended_ || phase_ != AnimationCompositionBlendPhase::In || !autoBlendOut_) {
         return;
     }
 
@@ -525,7 +543,7 @@ void AnimationCompositionInstance::SetSpan(const AnimationCompositionPlayBlend& 
     span_.from = from;
     span_.to = to;
     span_.blendTime =
-        blend.mode == AnimationBlendMode::Inertial ? 0.0 : static_cast<double>(blend.time);
+        blend.mode == CompositionBlendMode::Inertial ? 0.0 : static_cast<double>(blend.time);
     span_.easing = blend.easing;
     span_.customCurve = blend.easing == BlendEasing::Custom ? blend_.customCurve.Get() : nullptr;
 }
@@ -608,7 +626,7 @@ void AnimationCompositionInstance::BeginAutoBlendOut() noexcept {
 }
 
 double AnimationCompositionInstance::AutoBlendOutSpan() const noexcept {
-    return Data().blendOut.mode == AnimationBlendMode::Inertial ? 0.0 : blendOutTime_;
+    return Data().blendOut.mode == CompositionBlendMode::Inertial ? 0.0 : blendOutTime_;
 }
 
 void AnimationCompositionInstance::End(double time) noexcept {

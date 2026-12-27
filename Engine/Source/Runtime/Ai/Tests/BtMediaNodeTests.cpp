@@ -46,7 +46,7 @@ constexpr uint32 MediaSoundWaitFrames = 64;
 constexpr usize MediaDescriptionBytes = 256;
 
 constexpr const char* NoClipTemplate =
-    "Behavior tree ({Asset}) task ({Node}) has no loaded animation clip";
+    "Behavior tree ({Asset}) task ({Node}) has no loaded animation";
 constexpr const char* CantUseSoundTemplate =
     "Behavior tree ({Tree}) task ({Node}) can't use sound ({Sound}): {Error}";
 
@@ -206,7 +206,7 @@ TEST(BtTaskPlayAnimation) {
     // 그때 이전 모드는 단일 노드라 끝나도 되돌리지 않는다(UE CleanUp — 애니메이션 그래프였을 때만).
     const MediaAgent agent = SpawnMediaAgent(current, true);
     REQUIRE(!agent.mesh.IsNull());
-    CHECK(MeshMode(current, agent.mesh) == rocks::AnimationMode::AnimationBlueprint);
+    CHECK(MeshMode(current, agent.mesh) == rocks::AnimationMode::AnimationGraph);
     auto preload = [&](ObjectHandle mesh,
                        const SharedPtr<const AnimationClipShared>& shared) noexcept {
         SoftObjectRef<AnimationAsset> reference(allocator);
@@ -274,7 +274,7 @@ TEST(BtTaskPlayAnimation) {
     REQUIRE(world.StartTree(unloadedBrain, blocking.Value()));
     CHECK(world.RunUntil([&]() noexcept { return MediaExecutions(scene, "B") > 0; }));
     CHECK(logs.Count(LogLevel::Warning, NoClipTemplate) >= 1);
-    CHECK(MeshMode(current, unloaded.mesh) == rocks::AnimationMode::AnimationBlueprint);
+    CHECK(MeshMode(current, unloaded.mesh) == rocks::AnimationMode::AnimationGraph);
     world.StopTree(unloadedBrain);
     scene.events.Clear();
     REQUIRE(world.StartTree(unloadedBrain, empty.Value()));
