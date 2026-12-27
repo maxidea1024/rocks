@@ -141,7 +141,16 @@ TEST(PlumeCurlNoisePort_HostSeeds) {
             }
         }
 
-        auto batch = run.Add(table);
+        // User.P 값 자리를 묶음에 준다(없으면 인스턴스 Users()가 이름을 모른다).
+        const float origin[Axes] = {};
+        const PlumeSimUserParameter users[] = {
+            {UserPoint,
+             PlumeTypes::Vec3,
+             Span<const uint8>(reinterpret_cast<const uint8*>(origin), sizeof(origin)),
+             {}}};
+        RuntimeBatchOptions options;
+        options.userParameters = Span<const PlumeSimUserParameter>(users);
+        auto batch = run.Add(table, options);
         REQUIRE(batch.IsOk());
         const PlumePortRuntime* firstPorts[] = {sameSeed.runtime.Get()};
         const PlumePortRuntime* secondPorts[] = {otherSeed.runtime.Get()};

@@ -51,8 +51,8 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
           contentSources(allocator), sourceLods(allocator), sectionInfo(allocator),
 #endif
-          materialSlots(allocator), sockets(allocator), skinWeightProfiles(allocator),
-          minLod(allocator), renderData(allocator) {
+          materialSlots(allocator), sockets(allocator), curves(allocator),
+          skinWeightProfiles(allocator), minLod(allocator), renderData(allocator) {
     }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -88,6 +88,9 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
     // 형상과 스킨 가중치를 따로 읽은 파일이다(Docs/Design/MeshEditor 11장 — 쿠킹 키에 넣지 않는다).
     ROCKS_PROPERTY(EditorOnly) SkeletalMeshContentSources contentSources;
+    // 메시 편집기가 그리는 본의 크기(cm)다(UE BoneDrawSize — Docs/Design/MeshEditor 17.5절 5). 쿠킹
+    // 키에 넣지 않는다.
+    ROCKS_PROPERTY(EditorOnly) float boneDrawSize = 1.0f;
     // 원본 LOD다(UE SourceModels·LODInfo는 쿠킹에 남지만 Rocks는 런타임 값을 쿠킹 LOD로 굽는다
     // — 6.7.1절 3).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LODs", FixedSize)
@@ -108,6 +111,9 @@ public:
     StructRefArray<MeshMaterialSlot> materialSlots;
     // 메시 전용 소켓이다(스켈레톤 소켓과 합쳐 쓴다 — UE USkeletalMesh::Sockets).
     ROCKS_PROPERTY() Array<BoneSocket> sockets;
+    // 메시의 커브 정보다(UE는 메시의 UAnimCurveMetaData). 런타임은 morph 표시를 스켈레톤의 것과
+    // 합친다. 메시 편집기의 Anim Curves 탭이 고친다(Docs/Design/MeshEditor 17.11절).
+    ROCKS_PROPERTY() Array<SkeletonCurveInfo> curves;
     ROCKS_PROPERTY(Edit, Category = "Skin Weights", FixedSize, NoReset)
     Array<SkinWeightProfileInfo> skinWeightProfiles;
     // bounds 확장이다(cm — 확장 bounds는 SkeletalMeshExtendedBounds가 계산한다).

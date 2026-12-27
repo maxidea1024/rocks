@@ -111,8 +111,8 @@ constexpr PlumePortFunction CurlNoiseFunctions[] = {
 
 namespace emitter_properties = plume_emitter_properties_port;
 
-// bool 기본값 참이다(VM 표현 — 참 = 모든 비트, 5장).
-constexpr int32 BoolTrueDefault[] = {-1};
+// bool 기본값 참이다(저장 값 표현 0·1 — 포트 등록 규칙 9.7.2절, VM 참으로는 컴파일러가 바꾼다).
+constexpr int32 BoolTrueDefault[] = {1};
 
 constexpr PlumePortArgument LocalSpaceOutputs[] = {
     {"IsLocalSpace",

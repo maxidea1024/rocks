@@ -301,7 +301,8 @@ struct CookScene {
 };
 
 // 쿠킹·로드해 메시를 돌려준다(실패하면 null). 로드한 메시는 ValidateSkeletalMesh와 LOD마다
-// ValidateSkinnedRenderLodBulk를 통과해야 하고, inverse-bind bulk는 본 수 × 64 byte다.
+// ValidateSkinnedRenderLodBulk를 통과해야 하고, inverse-bind bulk는 본 수 × 64 byte다(LOD가 없는
+// 메시는 bulk도 없다).
 const SkeletalMesh* CookAndLoad(CookScene& scene, const SkeletalMeshCookProcessor& processor,
                                 CookOut& out, Loaded& loaded) noexcept {
     if (!scene.Cook(processor, out) || !scene.Load(out.sink.Bytes(), loaded)) {
@@ -329,6 +330,10 @@ const SkeletalMesh* CookAndLoad(CookScene& scene, const SkeletalMeshCookProcesso
         if (!ValidateSkinnedRenderLodBulk(lod, static_cast<uint32>(index), mesh->clothing, bytes)) {
             return nullptr;
         }
+    }
+
+    if (mesh->renderData.lods.IsEmpty()) {
+        return mesh->renderData.inverseBindMatrices.IsEmpty() ? mesh : nullptr;
     }
 
     auto binds = package->BulkBytes(mesh->renderData.inverseBindMatrices);
@@ -829,6 +834,56 @@ TEST(SkeletalMeshCook_Failures) {
     CHECK(!scene.Cook(processor, bones) &&
           bones.failure.code == AssetDiagnosticCode::InvalidSkeletonData);
     CHECK(processor.Builds() == 0 && scene.EditorUntouched());
+}
+
+// 빈 메시(원본 LOD 0개 — 6.7.2절): 본은 남고 쿠킹 LOD·inverse-bind 없이 성공하며 EmptyMesh 경고
+// 하나다. 미적중·적중·verify가 같은 byte·같은 경고다(서버 프로파일도).
+TEST(SkeletalMeshCook_EmptyMesh) {
+    for (const StringView backend : {StringView("D3D12"), StringView("")}) {
+        CookScene scene(backend);
+        REQUIRE(scene.ready);
+        SkeletalMeshCookProcessor processor;
+        REQUIRE(scene.Make(10, 0));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const SkeletalMesh* mesh = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(mesh != nullptr);
+        CHECK(processor.Builds() == 0 && mesh->renderData.lods.IsEmpty());
+        CHECK(!mesh->bones.bones.IsEmpty() && mesh->renderData.inverseBindMatrices.IsEmpty());
+        CHECK(mesh->renderData.sphereRadius == 0.0);
+        CHECK(out.warnings.Size() == 1 && CountWarnings(out, AssetDiagnosticCode::EmptyMesh) == 1);
+        CHECK(scene.EditorUntouched());
+
+        NuggetScene nuggets(scene.allocator, backend.IsEmpty() ? "skeletal-mesh-cook-empty-server"
+                                                               : "skeletal-mesh-cook-empty");
+        REQUIRE(nuggets.ready);
+        CookOut miss(scene.allocator);
+        REQUIRE(scene.Cook(processor, miss, nuggets.cache.Get()));
+        for (const bool verify : {false, true}) {
+            CookOut hit(scene.allocator);
+            REQUIRE(scene.Cook(processor, hit, nuggets.cache.Get(), verify));
+            CHECK(SameBytes(hit.sink.Bytes(), miss.sink.Bytes()));
+            CHECK(hit.warnings.Size() == 1 &&
+                  CountWarnings(hit, AssetDiagnosticCode::EmptyMesh) == 1);
+        }
+    }
+}
+
+// LOD가 없는 메시에 천 데이터만 있어도 쿠킹·로드된다(lodMap도 비어 있다). 에디터 천은 그대로다.
+TEST(SkeletalMeshCook_EmptyMeshWithCloth) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Make(11, 0) && AddCape(scene));
+    SkeletalMeshCookProcessor processor;
+    CookOut out(scene.allocator);
+    Loaded loaded;
+    const SkeletalMesh* mesh = CookAndLoad(scene, processor, out, loaded);
+    REQUIRE(mesh != nullptr);
+    CHECK(processor.Builds() == 0 && mesh->renderData.lods.IsEmpty());
+    REQUIRE(mesh->clothing.Size() == 1);
+    CHECK(mesh->clothing[0].lodMap.IsEmpty() && mesh->clothing[0].lods.Size() == 2);
+    CHECK(CountWarnings(out, AssetDiagnosticCode::EmptyMesh) == 1);
+    CHECK(CapeUntouched(scene));
 }
 
 // 너겟: 미적중 → Put → 적중(빌드 없음, 같은 패키지 byte) → verify(다시 빌드, 일치) → 손상 적중(값

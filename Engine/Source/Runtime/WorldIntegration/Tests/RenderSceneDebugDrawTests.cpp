@@ -123,7 +123,7 @@ TEST(WorldIntegration_RenderSceneDrawsDebugSources) {
     REQUIRE(worldSet->lines.Size() == 1 && worldSet->triangles.IsEmpty());
     CHECK(worldSet->lines[0].start == SourceCamera);
     REQUIRE(foregroundSet->triangles.Size() == 1 && foregroundSet->lines.IsEmpty());
-    CHECK(foregroundSet->triangles[0].color == render::RenderSimpleColor(1, 2, 3, 4));
+    CHECK(foregroundSet->triangles[0].colors[0] == render::RenderSimpleColor(1, 2, 3, 4));
 #else
     CHECK(marker.calls == 0 && frame.packets[0].simpleElements.IsEmpty());
 #endif

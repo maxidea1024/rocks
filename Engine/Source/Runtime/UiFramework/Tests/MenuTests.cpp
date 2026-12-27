@@ -1,4 +1,5 @@
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
@@ -138,6 +139,56 @@ TEST(UiFramework_MenuAnchorOpensAtPointPushesIntoWindowAndRestoresFocus) {
     // 유한하지 않은 지점은 거부한다.
     const float nan = platform::PlatformMath::QuietNaN<float>();
     CHECK(anchor.Value()->OpenAt({nan, 0}).Error() == ErrorCode::InvalidArgument);
+}
+
+// 하위 메뉴에 초점이 있을 때 바깥 메뉴를 닫아도 메뉴를 열기 전의 초점으로 돌아간다(하위 메뉴의 층은
+// 바깥 메뉴 층의 형제다). 메뉴 밖으로 옮긴 초점은 그대로 둔다.
+TEST(UiFramework_MenuCloseReturnsFocusFromTheSubMenu) {
+    SystemAllocator allocator;
+    ElementBuildScope scope(allocator);
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto canvas = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
+    auto owner = SharedPtr<Button>::TryMake(allocator, allocator);
+    auto other = SharedPtr<Button>::TryMake(allocator, allocator);
+    auto leaf = SharedPtr<Button>::TryMake(allocator, allocator);
+    auto inner = SharedPtr<MenuAnchor>::TryMake(allocator, allocator);
+    auto anchor = MenuAnchor::MakeContextAnchor(allocator);
+    REQUIRE(root && canvas && owner && other && leaf && inner && anchor);
+    leaf.Value()->SetDesiredSize({20, 20});
+    inner.Value()->SetDesiredSize({20, 20});
+    inner.Value()->SetMenuFactory(MenuAnchor::MenuFactory::CreateLambda(
+        [made = leaf.Value()]() noexcept { return Result<SharedPtr<Element>>::Success(made); }));
+    anchor.Value()->SetMenuFactory(MenuAnchor::MenuFactory::CreateLambda(
+        [made = inner.Value()]() noexcept { return Result<SharedPtr<Element>>::Success(made); }));
+    REQUIRE(root.Value()->TryAddChild(canvas.Value()));
+    REQUIRE(canvas.Value()->TryAddSlot(owner.Value(), {.offset = {0, 0, 20, 20}, .alignment = {}}));
+    REQUIRE(
+        canvas.Value()->TryAddSlot(other.Value(), {.offset = {80, 0, 20, 20}, .alignment = {}}));
+    REQUIRE(
+        canvas.Value()->TryAddSlot(anchor.Value(), {.offset = {10, 30, 0, 0}, .alignment = {}}));
+    Application app(allocator);
+    app.SetRoot(root.Value());
+    const auto area = Geometry::Root({120, 100}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+
+    for (const bool leaves : {false, true}) {
+        REQUIRE(app.SetFocus(1, owner.Value()));
+        REQUIRE(anchor.Value()->OpenFocused(1));
+        REQUIRE(app.UpdatePaintCache(area, 1));
+        REQUIRE(app.GetFocus(1).Get() == inner.Value().Get());
+        REQUIRE(inner.Value()->OpenFocused(1));
+        REQUIRE(app.UpdatePaintCache(area, 1));
+        REQUIRE(app.GetFocus(1).Get() == leaf.Value().Get());
+        if (leaves) {
+            REQUIRE(app.SetFocus(1, other.Value()));
+        }
+
+        anchor.Value()->Close();
+        CHECK(!anchor.Value()->IsOpen() && !inner.Value()->IsOpen());
+        CHECK(app.GetFocus(1).Get() == (leaves ? other.Value().Get() : owner.Value().Get()));
+        REQUIRE(app.UpdatePaintCache(area, 1));
+        CHECK(!app.HasOpenPopups());
+    }
 }
 
 } // namespace rocks::ui
