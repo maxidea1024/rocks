@@ -697,11 +697,11 @@ TEST(ScriptInterface_PureVirtualRows) {
     const TypeId scored = InterfaceId<IFixtureScored>();
     const TypeId signaled = InterfaceId<IFixtureSignaled>();
 
-    bench.runtime.SetEditMode(true);
+    bench.runtime.SetEditMode(ScriptEditMode::World);
     CHECK(bench.Call(scored, "Score", self, 1).invoke == ErrorCode::WrongContext);
     CHECK(bench.Call(scored, "Spend", self, 1).function == ErrorCode::WrongContext);
     CHECK(bench.Call(signaled, "Signal", self, 1).invoke == ErrorCode::None);
-    bench.runtime.SetEditMode(false);
+    bench.runtime.SetEditMode(ScriptEditMode::None);
     CHECK(bench.Call(scored, "Peek", self).value == 0);
 
     {

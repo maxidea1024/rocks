@@ -304,7 +304,7 @@ bool ScriptHost::BuiltinLiteral(StringView kind, ScriptLiteralBind& bind,
 
 bool ScriptHost::BuiltinLanguageFunction(StringView name, ScriptLanguageBind& bind,
                                          ScriptLanguageCall& call) noexcept {
-    if (name == "Text.Find") {
+    if (IsTextFunction(name)) {
         bind = &ScriptHost::BindTextFunction;
         call = &ScriptHost::CallTextFunction;
         return true;

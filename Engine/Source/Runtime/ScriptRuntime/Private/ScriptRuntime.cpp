@@ -225,6 +225,13 @@ Result<uint64> ScriptRuntime::BeginSpawnScope() noexcept {
         return Result<uint64>::Failure(ErrorCode::WrongContext);
     }
 
+    // 편집 World의 구성은 편집 기록(실행 취소·저장)을 거쳐야 한다(55장 13a-D10).
+    if (EditMode()) {
+        Log::Error(LogScriptRuntime,
+                   "Sparks spawn refused: script code cannot create objects in an edited world");
+        return Result<uint64>::Failure(ErrorCode::WrongContext);
+    }
+
     if (fragmentSpawns_ >= ScriptMaxSpawnsPerFragment || stageSpawns_ >= ScriptMaxSpawnsPerStage) {
         const bool fragment = fragmentSpawns_ >= ScriptMaxSpawnsPerFragment;
         Log::Error(LogScriptRuntime,

@@ -212,10 +212,6 @@
       "source": "Also run the tests while the game is running.",
       "context": "rocks::SmartObjectTestActor::runInGame Help"
     },
-    "49fdecf2-77e5-b4c5-0414-ddc469ddaa17": {
-      "source": "Capsule",
-      "context": "Category Capsule"
-    },
     "4a0b6b2a-e23d-1bbd-75da-252a99e47a0e": {
       "source": "Smart Object Change Reason",
       "context": "rocks::SmartObjectChangeReason DisplayName"
@@ -431,10 +427,6 @@
     "85758c71-ef0e-3b28-8c7f-36846e363bf6": {
       "source": "User Capsule",
       "context": "rocks::SmartObjectSlotValidationParams::userCapsule DisplayName"
-    },
-    "867d92ae-ff54-4b4b-5d81-beb8629d10bd": {
-      "source": "Slot",
-      "context": "Category Slot"
     },
     "87f1432e-abdf-9f88-5a1a-3f7db12958b5": {
       "source": "High",

@@ -340,6 +340,33 @@ Result<void> XYChart::SetYRange(Optional<double> min, Optional<double> max) noex
     return Result<void>::Success();
 }
 
+Result<void> XYChart::SetTitle(const Text& title) noexcept {
+    if (!initialized_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 실패하면 라벨과 요약이 모두 앞의 제목이다.
+    String shown(allocator_);
+    bool changed = false;
+    if (auto named = ResolveName(title, shown, changed); !named) {
+        return named;
+    }
+
+    if (auto bound = BindPlainLabel(*title_, shaper_, BlankIfEmpty(title), fontSize_); !bound) {
+        return bound;
+    }
+
+    titleText_ = title.Clone();
+    titleShown_ = Move(shown);
+    ViewChanged(false);
+    return Result<void>::Success();
+}
+
+void XYChart::SetXReadoutFormat(ChartValueFormat&& format) noexcept {
+    xReadoutFormat_ = Move(format);
+    ViewChanged(false);
+}
+
 Result<void> XYChart::SetNoDataText(const Text& text) noexcept {
     if (!initialized_) {
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -688,7 +715,9 @@ Result<void> XYChart::Rebuild() noexcept {
     }
 
     empty_->SetVisibility(hasData ? Visibility::Collapsed : Visibility::HitTestInvisible);
+    // 요약은 판독 글자와 x 범위를 옮겨 적으므로 둘이 정해진 뒤에 만든다.
     UpdateReadout();
+    UpdateSummary();
     viewDirty_ = false;
     return rebuilt;
 }
@@ -756,8 +785,9 @@ void XYChart::UpdateReadout() noexcept {
     StringBuilder<> text(allocator_);
     scratch_.Clear();
     const bool time = x_.Kind() == ChartAxisKind::Time;
-    auto built = time ? FormatChartTime(*readoutX_, TimeTickPrecision(x_), scratch_)
-                      : FormatChartValue(*readoutX_, 0, false, scratch_);
+    auto built = xReadoutFormat_.IsBound() ? xReadoutFormat_.Execute(*readoutX_, scratch_)
+                 : time ? FormatChartTime(*readoutX_, TimeTickPrecision(x_), scratch_)
+                        : FormatChartValue(*readoutX_, 0, false, scratch_);
     if (built) {
         built = text.TryAppend("x = ");
     }
@@ -791,9 +821,11 @@ void XYChart::UpdateReadout() noexcept {
         }
 
         scratch_.Clear();
-        built = math::IsNaN(points[nearest].y)
-                    ? scratch_.TryAppend("-")
-                    : FormatChartValue(points[nearest].y, 0, series.siPrefix, scratch_);
+        const double value = points[nearest].y;
+        built = math::IsNaN(value) ? scratch_.TryAppend("-")
+                : series.readoutFormat.IsBound()
+                    ? series.readoutFormat.Execute(value, scratch_)
+                    : FormatChartValue(value, 0, series.siPrefix, scratch_);
         if (built) {
             built = text.TryAppend("\n");
         }
@@ -837,7 +869,10 @@ void XYChart::UpdateSummary() noexcept {
     summary_.Clear();
     auto built = summary_.TryAppend(titleShown_.View());
     for (usize i = 0; built && i < series_.Size(); ++i) {
-        built = summary_.TryAppend(i == 0 ? StringView(": ") : StringView(", "));
+        // 제목이 없으면 시리즈 이름부터 읽는다.
+        built = i != 0                   ? summary_.TryAppend(", ")
+                : !titleShown_.IsEmpty() ? summary_.TryAppend(": ")
+                                         : Result<void>::Success();
         if (built) {
             built = summary_.TryAppend(series_[i]->shownName.View());
         }

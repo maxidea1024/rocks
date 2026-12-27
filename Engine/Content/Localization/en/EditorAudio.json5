@@ -704,6 +704,18 @@
     "ControlMixEditor.Commands.DeactivateToolTip": {
       "source": "Deactivates the control mix."
     },
+    "ControlMixEditor.Commands.LoadFromProfile": {
+      "source": "Load from Profile"
+    },
+    "ControlMixEditor.Commands.LoadFromProfileToolTip": {
+      "source": "Replaces the stages of the control mix with the user profile with the profile index, and activates the mix."
+    },
+    "ControlMixEditor.Commands.SaveToProfile": {
+      "source": "Save to Profile"
+    },
+    "ControlMixEditor.Commands.SaveToProfileToolTip": {
+      "source": "Saves the stages of the control mix to the user profile with the profile index."
+    },
     "ControlMixEditor.Commands.Solo": {
       "source": "Solo Mix"
     },
@@ -721,6 +733,81 @@
     },
     "ControlMixEditor.NoDevice": {
       "source": "There is no audio output device"
+    },
+    "ControlMixEditor.Profile.Index": {
+      "source": "Profile Index"
+    },
+    "ControlMixEditor.Profile.IndexToolTip": {
+      "source": "The user profile that Save to Profile and Load from Profile use."
+    },
+    "ControlMixEditor.Profile.LoadFailed": {
+      "source": "{Name} could not be loaded from profile {Index}"
+    },
+    "ControlMixEditor.Profile.Loaded": {
+      "source": "{Name} was loaded from profile {Index}"
+    },
+    "ControlMixEditor.Profile.Missing": {
+      "source": "This profile has not been saved"
+    },
+    "ControlMixEditor.Profile.NoFolder": {
+      "source": "There is no user settings folder"
+    },
+    "ControlMixEditor.Profile.SaveFailed": {
+      "source": "{Name} could not be saved to profile {Index}"
+    },
+    "ControlMixEditor.Profile.Saved": {
+      "source": "{Name} was saved to profile {Index}"
+    },
+    "ControlMixEditor.Profile.Skipped": {
+      "source": "{Count, plural, one {# stage was} other {# stages were}} skipped because the control bus does not exist",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "ControlPatchEditor.AxisWithUnit": {
+      "source": "{Parameter} ({Unit})"
+    },
+    "ControlPatchEditor.BusMissing": {
+      "source": "Bus (Not Found)"
+    },
+    "ControlPatchEditor.BusUnset": {
+      "source": "Bus (Unset)"
+    },
+    "ControlPatchEditor.CurveProblem": {
+      "source": "No curve: the external curve was not found"
+    },
+    "ControlPatchEditor.CurveTitle": {
+      "source": "{Bus}: {Input} to {Output}"
+    },
+    "ControlPatchEditor.Default": {
+      "source": "Default"
+    },
+    "ControlPatchEditor.Name": {
+      "source": "Control Patch Editor"
+    },
+    "ControlPatchEditor.NoInputs": {
+      "source": "No inputs"
+    },
+    "ControlPatchEditor.Normalized": {
+      "source": "Normalized"
+    },
+    "ControlPatchEditor.ParameterMissing": {
+      "source": "Parameter (Not Found)"
+    },
+    "ControlPatchEditor.ParameterProblem": {
+      "source": "No curve: a parameter was not found"
+    },
+    "ControlPatchEditor.ParameterRangeProblem": {
+      "source": "No curve: a setting of a parameter is out of range"
+    },
+    "ControlPatchEditor.ScalarProblem": {
+      "source": "No curve: the exponential scalar is out of range"
+    },
+    "ControlPatchEditor.Value": {
+      "source": "Value"
+    },
+    "ControlPatchEditor.ValueProblem": {
+      "source": "No curve: every value is not a finite number"
     },
     "EditorAudio.Menu.Play": {
       "source": "Play"
@@ -754,6 +841,30 @@
     },
     "EditorAudio.TryoutVolume.Volume": {
       "source": "Volume"
+    },
+    "SoundAnalyzers.Channel.BackLeft": {
+      "source": "Lb"
+    },
+    "SoundAnalyzers.Channel.BackRight": {
+      "source": "Rb"
+    },
+    "SoundAnalyzers.Channel.FrontCenter": {
+      "source": "C"
+    },
+    "SoundAnalyzers.Channel.FrontLeft": {
+      "source": "L"
+    },
+    "SoundAnalyzers.Channel.FrontRight": {
+      "source": "R"
+    },
+    "SoundAnalyzers.Channel.LowFrequency": {
+      "source": "LFE"
+    },
+    "SoundAnalyzers.Channel.SideLeft": {
+      "source": "Ls"
+    },
+    "SoundAnalyzers.Channel.SideRight": {
+      "source": "Rs"
     },
     "SoundAnalyzers.Hertz100": {
       "source": "100 Hz"
@@ -800,8 +911,20 @@
     "SoundAnalyzers.Meter": {
       "source": "Meter"
     },
+    "SoundAnalyzers.MeterChannel": {
+      "source": "{Channel} {Level}"
+    },
+    "SoundAnalyzers.MeterClipped": {
+      "source": "{Level} (clipped)"
+    },
+    "SoundAnalyzers.MeterDecibels": {
+      "source": "{Level} dB"
+    },
     "SoundAnalyzers.MeterName": {
       "source": "Sound level of each channel"
+    },
+    "SoundAnalyzers.MeterSilent": {
+      "source": "Silent"
     },
     "SoundAnalyzers.MomentaryShort": {
       "source": "M"

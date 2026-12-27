@@ -46,6 +46,8 @@ const char* VmFaultKindName(VmFaultKind kind) noexcept {
         return "HookTryFailed";
     case VmFaultKind::StrippedCode:
         return "StrippedCode";
+    case VmFaultKind::ClockStopped:
+        return "ClockStopped";
     }
 
     return "?";
