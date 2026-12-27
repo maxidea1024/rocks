@@ -312,8 +312,12 @@ VirtualTextureSystem::CoveringRange(const VirtualTextureDesc& desc,
     const uint32 countY = PagesAt(desc.rows, level);
     // 넓이가 없는 region도 자기가 놓인 페이지 하나를 덮는다. 먼 쪽 끝에 닿기만 한 것은 마지막
     // 페이지다.
-    const float firstX = math::Min(PlatformMath::Floor(region.min.x * columns), countX - 1.0f);
-    const float firstY = math::Min(PlatformMath::Floor(region.min.y * rows), countY - 1.0f);
+    const auto firstPage = [](float position, uint32 count) noexcept {
+        const float end = static_cast<float>(count);
+        return position == end ? end - 1.0f : PlatformMath::Floor(position);
+    };
+    const float firstX = firstPage(region.min.x * columns, countX);
+    const float firstY = firstPage(region.min.y * rows, countY);
     PageRange range;
     range.firstX = PageIndex(firstX, countX);
     range.firstY = PageIndex(firstY, countY);

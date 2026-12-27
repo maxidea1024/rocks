@@ -3,6 +3,7 @@
 #include <Renderer/RuntimeVirtualTexturePageView.h>
 #include <Renderer/RuntimeVirtualTextureSpace.h>
 #include <Renderer/RuntimeVirtualTextures.h>
+#include <RendererShaders/RendererShaderParameters.h>
 #include <TestSupport/Test.h>
 
 // 페이지의 카메라와 머티리얼이 읽는 값의 시험이다(Docs/Design/VirtualTexture 6.1절).
@@ -84,6 +85,23 @@ TEST(RuntimeVirtualTexturePageView_ViewConstants) {
     CHECK(constants.viewRectMin.x == 136.0f && constants.viewRectMin.y == 0.0f);
     CHECK(constants.renderSize.x == 136.0f && constants.renderSize.y == 136.0f);
     CHECK(constants.invBufferSize.x == 1.0f / 544.0f && constants.invBufferSize.y == 1.0f / 272.0f);
+    CHECK((constants.viewFlags & ViewFlagMirrored) == 0);
+}
+
+// 화면의 감는 방향이 뒤집히는 볼륨만 거울 view다. 양면 머티리얼의 법선이 뒤집히지 않는다.
+TEST(RuntimeVirtualTexturePageView_MirroredVolumesAreMirroredViews) {
+    const Quatd turned = Quatd::FromUnitAxisAngle(Vec3d::UnitX(), 0.5);
+    for (const Vec3d& scale :
+         {Vec3d(800.0, 400.0, 50.0), Vec3d(-800.0, 400.0, 50.0), Vec3d(-800.0, -400.0, 50.0),
+          Vec3d(800.0, 400.0, -50.0), Vec3d(-800.0, -400.0, -50.0)}) {
+        const RuntimeVirtualTextureShape shape = ShapeOf(turned, scale);
+        ViewConstants constants;
+        MakeRuntimeVirtualTexturePageViewConstants(
+            MakeRuntimeVirtualTexturePageView(shape, VirtualTexturePage{0, 0, 0}, IntVec2(0, 0)),
+            IntVec2(136, 136), ViewConstants{}, constants);
+        CHECK(((constants.viewFlags & ViewFlagMirrored) != 0) ==
+              (scale.x * scale.y * scale.z < 0.0));
+    }
 }
 
 TEST(RuntimeVirtualTexturePageView_PassConstants) {

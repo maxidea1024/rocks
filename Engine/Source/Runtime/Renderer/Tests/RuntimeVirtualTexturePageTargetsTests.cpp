@@ -145,6 +145,9 @@ TEST(RuntimeVirtualTexturePageTargets_BlendOpensOnlySuppliedChannels) {
         CHECK(blend.enable && blend.writeMask != ColorWriteMask::None);
         CHECK((blend.writeMask & ColorWriteMask::Alpha) == ColorWriteMask::None);
         CHECK(blend.sourceColor == graphics::BlendFactor::One);
+        // alpha는 쓰지 않지만 값은 그대로 남기는 식이다.
+        CHECK(blend.sourceAlpha == graphics::BlendFactor::Zero);
+        CHECK(blend.destinationAlpha == graphics::BlendFactor::One);
         const bool isHeight = static_cast<Output>(output) == Output::WorldHeight;
         CHECK((blend.colorOperation == graphics::BlendOperation::Max) == isHeight);
         CHECK(isHeight || blend.destinationColor == graphics::BlendFactor::InverseSourceAlpha);

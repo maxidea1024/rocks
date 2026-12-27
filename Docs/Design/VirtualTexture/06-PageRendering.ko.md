@@ -8,8 +8,8 @@
 
 - 볼륨의 로컬 −Z를 바라보는 직교 투영이다(`MakeRuntimeVirtualTexturePageView`). 화면의 오른쪽이 U, 아래가 V다. 범위는 페이지의 UV 사각형에 테두리를 더한 것이고, 깊이는 볼륨의 Z 범위다. 볼륨의 윗면과 아랫면에 놓인 표면이 잘리지 않게 깊이를 양쪽으로 두께의 0.01%(적어도 0.01 cm) 넓힌다. 두께가 0인 볼륨도 이 덕분에 그려진다. UE는 넓히지 않는다.
 - level l의 페이지는 축마다 UV로 2^l ÷ (level 0의 페이지 수)를 덮는다. 정사각형이 아니면 거친 level에서 짧은 축의 페이지가 UV 1을 넘는다. 넘은 자리에는 볼륨이 없으므로 테두리의 폭까지만 그릴 물체를 고르고, 셰이더도 읽지 않는다.
-- view 상수의 원점은 페이지의 가운데, 볼륨의 윗면이다. 큰 세계에서도 정점 위치의 정밀도가 페이지 크기로 정해진다.
-- 머티리얼이 읽는 값: `runtimeVirtualTextureOutputLevel`은 level, `…OutputDerivative`는 texel 하나의 세계 크기, `…MaxLevel`은 가장 높은 level이다. 카메라 벡터는 (0, 0, 1)의 볼륨 회전이다. 시간은 이 프레임의 값이다. 노출은 넣지 않는다.
+- view 상수의 원점은 페이지의 가운데, 볼륨의 윗면에서 위의 여유(0.01%)만큼 올라간 자리다. 큰 세계에서도 정점 위치의 정밀도가 페이지 크기로 정해진다.
+- 머티리얼이 읽는 값: `runtimeVirtualTextureOutputLevel`은 level, `…OutputDerivative`는 texel 하나의 세계 크기, `…MaxLevel`은 가장 높은 level이다. UE는 texel 크기의 절반을 준다. `UVRange.GetExtent()`가 폭의 절반이기 때문이다(`R/RuntimeVirtualTextureRender.cpp:2197, 2215`). 이름이 뜻하는 값과 다르므로 따르지 않는다. UE에서 옮긴 머티리얼이 이 값을 쓰면 mip 하나만큼 다르다. 카메라 벡터는 (0, 0, 1)의 볼륨 회전이다. 시간은 이 프레임의 값이다. 노출은 넣지 않는다.
 - 높이의 0은 볼륨의 모서리 여덟 가운데 가장 낮은 세계 Z, 1은 가장 높은 Z다. 범위는 적어도 1 cm로 본다. 읽는 쪽(7.3절)도 같은 함수 `RuntimeVirtualTextureSpace::WorldHeight`를 쓴다.
 - texel의 크기를 셰이더가 알아야 하므로 화면 미분은 그대로 유효하다. 텍스처의 mip은 타일의 해상도에 맞게 골라진다.
 
@@ -102,7 +102,7 @@ masked 머티리얼은 opacity mask로 자른다. 불투명도는 노드의 Opac
 - 압축 CS `RuntimeVirtualTextureCompress`가 격자 전체를 한 번에 정수 텍스처로 만든다. permutation은 내용 종류(압축하지 않는 `WorldHeight`는 뺀다)와 BC, ETC다. D3D에는 ETC 텍스처가 없으므로 ETC를 굽지 않는다. 8 byte 블록의 layer는 `RGBA16Uint`, 16 byte 블록의 layer는 `RGBA32Uint` 텍스처에 적는다. sRGB 형식인 layer의 색은 압축하기 전에 sRGB로 바꾼다. 법선 z의 부호는 0이나 1로 반올림한다. 아무것도 그리지 않은 자리의 값은 지울 때의 값이다: 색과 나머지는 0, 법선은 (0, 0, 1)이다.
 - 압축하지 않는 풀은 압축 CS 대신 정리 CS `RuntimeVirtualTexturePack`이 target들을 2.4절의 layer 배치로 옮긴다(`Mask4`와 `BaseColorNormalSpecular` 셋). `RGBA8Unorm`에 적고, sRGB인 layer의 색은 셰이더가 sRGB로 바꾼다. 풀의 sRGB 형식과는 복사로 이어진다. target과 layer의 배치가 같은 종류(`BaseColor`, `WorldHeight`, `Displacement`, `BaseColorNormalRoughness`)는 이 단계를 건너뛴다.
 - 어느 쪽이든 4.1절의 복사로 타일마다 풀에 놓는다. layer마다 복사 pass 하나가 격자의 타일을 모두 옮긴다.
-- 압축 CS와 정리 CS는 그 종류의 타일을 처음 넣을 때 연다. 가상 텍스처를 쓰지 않는 프로젝트가 셰이더를 읽지 않게 한다. 클래스는 `RuntimeVirtualTexturePageGpu`다.
+- 압축 CS와 정리 CS는 그 종류의 타일을 처음 넣을 때 연다. 가상 텍스처를 쓰지 않는 프로젝트가 셰이더를 읽지 않게 한다. 클래스는 `RuntimeVirtualTexturePageGpu`다. 가상 텍스처를 만들 때 `Open(shape)`이 그 종류의 셰이더를 미리 열어, 없으면 만들지 않게 한다(5.5절). 없는 셰이더는 타입 이름과 함께 Error를 한 번 남기고, 엔진 셰이더를 바꿀 때까지 다시 찾지 않는다. 메모리가 모자라 열지 못한 것은 기억하지 않고 다음에 다시 연다.
 
 ## 6.6 임시 타일
 
@@ -119,3 +119,31 @@ masked 머티리얼은 opacity mask로 자른다. 불투명도는 노드의 Opac
 - **끝나는 경우는 성공만이 아니다.** 셰이더 컴파일 실패, 없는 메시, 읽기 실패, 승인되지 않은 mip 요구는 목록에서 지운다. 실패한 머티리얼은 기본 머티리얼로 그린다. 그래서 기다림은 늘 끝난다.
 - mip 스트리밍이 생긴 뒤에는 필요한 mip을 TextureStreaming의 pin(그 문서 4.6절: owner, 목표 mip, 기한, 예산 승인)으로 요구한다. 관찰 지점은 카메라 거리만 알기 때문이다. 타일이 확정되거나 풀리면 놓는다. pin이 생기는 TS3에서 함께 잇고, 그 전에는 필요 없다.
 - 확정된 타일을 다시 그릴 때는 지금 있는 mip으로 그린다. 새 pin을 걸고 임시로 되돌리는 것은 다시 그리는 까닭이 내용의 변화일 때뿐이다. 이어 고치기는 pin을 걸지 않는다.
+
+## 6.7 렌더러의 프레임
+
+`RuntimeVirtualTextureGpu`가 `VirtualTextureGpu`(4.5절), `RuntimeVirtualTexturePageGpu`(6.5절), `RuntimeVirtualTextures`(5.5절)를 갖는다. 렌더러 하나에 하나다. 물체를 그리는 일은 머티리얼 pass를 아는 `RendererGpu`가 한다.
+
+장면마다 다음 순서로 돈다. 자리는 물체의 GPU 자료가 준비된 뒤, 그림자를 비롯해 머티리얼을 읽는 첫 pass의 앞이다.
+
+1. `Update`: 볼륨에 가상 텍스처를 맞추고, 만들지 못한 것을 볼륨 표에 적고, 바뀐 범위와 미리 부르기를 받는다. 이어서 이 프레임의 페이지를 고르고 페이지 테이블을 고친다.
+2. `Paints`가 준 가상 텍스처마다 페이지를 격자로 나눈다. 격자마다 중간 텍스처를 만들고, 그릴 물체를 모으고(6.2절), raster pass 하나로 모든 칸을 그린다. 그릴 것이 없는 격자도 지우는 pass는 둔다.
+3. `AddStorePasses`: 압축하거나 정리해 풀에 넣는다(6.5절).
+
+- 페이지마다 `View`와 `RuntimeVirtualTexturePass` 상수 블록이 하나씩이다. 하늘 광과 대기의 블록은 장면의 것을 묶는다. 머티리얼이 읽을 수 있기 때문이다. 그림자와 반사처럼 화면에 매인 것은 빈 자원이다.
+- view 상수의 나머지(시간, 바람 등)는 그 packet의 첫 view를 따른다.
+- 그릴 view가 없거나 머티리얼 셰이더가 없는 프레임에는 페이지를 고르지 않는다. 바뀐 범위는 그때도 받으므로 잃지 않는다.
+- 물체의 색인 상한(`texelBufferElements`)을 넘겨 빠진 인스턴스가 있으면 Error를 한 번 남긴다.
+- 어느 단계든 실패하면 그 장면의 기록이 실패하고 `Fail`을 부른다. 그래프가 끝난 뒤의 `Complete`는 프레임의 가상 텍스처를 실패로 다룬다. 그 프레임의 타일은 풀고, 다음 프레임에 다시 고른다.
+- 앞 프레임의 `Complete` 없이 새 프레임이 오면 앞 프레임을 실패로 본다.
+
+이 기능을 쓸 수 있는 장치(`IsSupported`)는 다음을 모두 갖춘다. 하나라도 없으면 `render.virtual_texture.enabled`가 꺼진 것과 같다.
+
+| 조건 | 쓰는 곳 |
+| --- | --- |
+| 픽셀 단계의 저장 이미지 | 피드백(4.4절) |
+| compute 셰이더 | 테이블 고치기, 압축, 정리 |
+| target마다 다른 블렌드와 쓰기 mask(`independentBlend`) | 머티리얼이 내지 않는 채널을 남기기(6.3절) |
+| 엔진 셰이더 | 픽셀 단계 저장 이미지가 없는 형식에는 타입이 없다(VTD14) |
+
+에디터가 실행 중에 엔진 셰이더를 바꾸면 셰이더를 닫았다가 다시 연다. 이미 만든 가상 텍스처와 타일은 그대로 두고, 다음에 그릴 때 새 셰이더를 쓴다.

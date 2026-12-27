@@ -344,6 +344,10 @@ void RuntimeVirtualTextures::DropUnused(const RenderSceneId& scene,
 
 Result<void> RuntimeVirtualTextures::Create(const SceneGpuFrame& frame, Entry& entry,
                                             VirtualTextureGpu& textures) noexcept {
+    if (auto opened = painter_->Open(entry.wanted); !opened) {
+        return opened;
+    }
+
     VirtualTextureDesc desc = DescOf(entry.scene, entry.wanted);
     const VirtualTexturePoolLayout& pool = entry.wanted.layout.pool;
     Result<void> room = textures.CheckRoom(frame.device, pool, desc);

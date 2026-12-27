@@ -135,6 +135,36 @@ TEST(RenderVirtualTextureVolumeTable_RemovesBeforeItAdds) {
     CHECK(bench.table.FindActive(TextureOf(2))->hidePrimitives && bench.ActiveOrder(1) == 0);
 }
 
+// 만들지 못한 가상 텍스처는 볼륨이 바뀌어도 다시 만들 때까지 그림이 없는 것이다.
+TEST(RenderVirtualTextureVolumeTable_RemembersUnavailableTextures) {
+    SystemAllocator allocator;
+    VolumeBench bench(allocator);
+    REQUIRE((bench.Add(0, DescOf(1, 1)) && bench.Add(1, DescOf(2, 2))));
+    CHECK(bench.table.FindDrawable(TextureOf(1)) == bench.table.FindActive(TextureOf(1)));
+    uint64 revision = bench.table.ChoiceRevision();
+    bench.table.SetUnavailable(TextureOf(1), true);
+    CHECK(bench.table.ChoiceRevision() != revision);
+    CHECK(bench.table.FindDrawable(TextureOf(1)) == nullptr);
+    CHECK(bench.table.FindActive(TextureOf(1)) != nullptr);
+    CHECK(bench.table.FindDrawable(TextureOf(2)) != nullptr);
+    // 같은 값과 모르는 텍스처는 아무것도 바꾸지 않는다.
+    revision = bench.table.ChoiceRevision();
+    bench.table.SetUnavailable(TextureOf(1), true);
+    bench.table.SetUnavailable(TextureOf(3), true);
+    CHECK(bench.table.ChoiceRevision() == revision);
+
+    REQUIRE(bench.Add(2, DescOf(1, 3)));
+    CHECK(bench.ActiveOrder(1) == 3 && bench.table.FindDrawable(TextureOf(1)) == nullptr);
+    bench.table.SetUnavailable(TextureOf(1), false);
+    CHECK(bench.table.FindDrawable(TextureOf(1)) != nullptr);
+
+    // 볼륨이 모두 없어졌다가 다시 들어오면 처음부터 본다.
+    bench.table.SetUnavailable(TextureOf(1), true);
+    REQUIRE((bench.Remove(0) && bench.Remove(2)));
+    REQUIRE(bench.Add(3, DescOf(1, 4)));
+    CHECK(bench.table.FindDrawable(TextureOf(1)) != nullptr);
+}
+
 TEST(RenderVirtualTextureVolumeTable_RefusesBrokenCommands) {
     CapturedLogs logs;
     LogInstallScope installed(logs.logs);

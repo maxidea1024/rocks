@@ -96,6 +96,22 @@ RenderVirtualTextureVolumeTable::FindActive(RenderVirtualTextureId texture) cons
     return choice != nullptr ? &rows_[choice->row].desc : nullptr;
 }
 
+const RenderVirtualTextureVolumeDesc*
+RenderVirtualTextureVolumeTable::FindDrawable(RenderVirtualTextureId texture) const noexcept {
+    const VirtualTextureVolumeChoice* const choice = ChoiceOf(choices_.View(), texture);
+    return choice != nullptr && !choice->isUnavailable ? &rows_[choice->row].desc : nullptr;
+}
+
+void RenderVirtualTextureVolumeTable::SetUnavailable(RenderVirtualTextureId texture,
+                                                     bool isUnavailable) noexcept {
+    for (VirtualTextureVolumeChoice& choice : choices_) {
+        if (choice.texture == texture && choice.isUnavailable != isUnavailable) {
+            choice.isUnavailable = isUnavailable;
+            ++choiceRevision_;
+        }
+    }
+}
+
 void RenderVirtualTextureVolumeTable::Violation(const char* command,
                                                 RenderVirtualTextureVolumeId id,
                                                 const char* reason) noexcept {
@@ -201,7 +217,10 @@ void RenderVirtualTextureVolumeTable::AddCandidate(uint32 index) noexcept {
     }
 
     // 자리는 Reserve가 잡았다.
-    (void)choices_.TryPushBack(VirtualTextureVolumeChoice{desc.texture, index, 1});
+    const VirtualTextureVolumeChoice* const before =
+        ChoiceOf(previousChoices_.View(), desc.texture);
+    (void)choices_.TryPushBack(VirtualTextureVolumeChoice{
+        desc.texture, index, 1, before != nullptr && before->isUnavailable});
 }
 
 void RenderVirtualTextureVolumeTable::ReportSharedTextures() const noexcept {

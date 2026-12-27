@@ -51,6 +51,11 @@ RenderVirtualTextureVolumeDesc VolumeDesc() noexcept {
 }
 
 struct RecordingPainter final : public RuntimeVirtualTexturePainter {
+    Result<void> Open(const RuntimeVirtualTextureShape&) noexcept override {
+        return openError == ErrorCode::None ? Result<void>::Success()
+                                            : Result<void>::Failure(openError);
+    }
+
     bool Prepare(const RuntimeVirtualTextureSurface& surface,
                  const VirtualTexturePage&) noexcept override {
         lastAsked = surface.shape.localToWorld.translation;
@@ -73,6 +78,7 @@ struct RecordingPainter final : public RuntimeVirtualTexturePainter {
     }
 
     bool ready = true;
+    ErrorCode openError = ErrorCode::None;
     usize painted = 0;
     Vec3d lastAsked;
     RuntimeVirtualTextureSurface lastSurface;
@@ -167,7 +173,7 @@ struct Bench {
         textures.BeginFrame(frame);
         runtimeTextures.Update(frame, scene, volumes, settings, textures);
         textures.Update(scene, frame.number);
-        const bool succeeded = textures.AddPasses(frame).IsOk() && graph.Execute().IsOk();
+        const bool succeeded = textures.AddPasses(frame, scene).IsOk() && graph.Execute().IsOk();
         textures.Complete(succeeded);
         return succeeded;
     }
@@ -416,6 +422,33 @@ TEST(RuntimeVirtualTextures_ReportsAFailureOnceAndTriesAgainWithMoreRoom) {
     REQUIRE(bench.Change(desc) && bench.Frames(4));
     CHECK(bench.Visible().IsNull());
     CHECK(captured.Count(LogLevel::Error, CreateError) == 2);
+}
+
+// 그릴 수 없는 모양은 만들지 않는다. 그릴 수 있게 되면 만든다.
+TEST(RuntimeVirtualTextures_WaitsForAPainterThatCannotOpen) {
+    Bench bench;
+    CapturedLogs captured;
+    LogInstallScope installed(captured.logs);
+    bench.painter.openError = ErrorCode::NotFound;
+    REQUIRE(bench.opened && bench.Add(VolumeDesc()) && bench.Frames(3));
+    CHECK(!bench.runtimeTextures.Exists(FirstScene, Texture));
+    CHECK(captured.Count(LogLevel::Error, CreateError) == 1);
+    CHECK(bench.painter.painted == 0 && bench.textures.PoolCount() == 0);
+
+    bench.painter.openError = ErrorCode::None;
+    REQUIRE(bench.Frame());
+    CHECK(bench.runtimeTextures.Exists(FirstScene, Texture) && bench.Visible().IsNull());
+    CHECK(!bench.runtimeTextures.Exists(SecondScene, Texture));
+    REQUIRE(bench.Frame());
+    CHECK(!bench.Visible().IsNull());
+
+    // 모양이 바뀌었는데 그릴 수 없으면 옛것도 없앤다.
+    bench.painter.openError = ErrorCode::NotFound;
+    RenderVirtualTextureVolumeDesc desc = VolumeDesc();
+    desc.values.compressTextures = !desc.values.compressTextures;
+    REQUIRE(bench.Change(desc) && bench.Frames(2));
+    CHECK(!bench.runtimeTextures.Exists(FirstScene, Texture));
+    CHECK(captured.CountAll(LogLevel::Error) == 2);
 }
 
 TEST(RuntimeVirtualTextures_RemovesWhatHasNoVolume) {

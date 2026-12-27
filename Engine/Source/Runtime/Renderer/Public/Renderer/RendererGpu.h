@@ -124,6 +124,7 @@
 #include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <Renderer/RenderTargetDrawOrder.h>
 #include <Renderer/RenderTargetDrawResult.h>
+#include <Renderer/RuntimeVirtualTextureGpu.h>
 #include <RendererShaders/VirtualTextureShaderTypes.h>
 #include <ShaderCore/ShaderType.h>
 
@@ -847,6 +848,23 @@ public:
 
     // Project 집합에 Deferred 경로의 셰이더가 있는가다(집합이 없으면 참 — 아직 모른다).
     bool HasDeferredShaders() const noexcept;
+
+    // 이 장치와 셰이더로 런타임 가상 텍스처를 그릴 수 있는가다(Docs/Design/VirtualTexture 결정
+    // VTD14). 호스트가 Renderer::SetVirtualTextureSupport로 넣는다.
+    bool SupportsVirtualTextures(const graphics::Device& device) const noexcept {
+        return project_ != nullptr && virtualTextures_.IsSupported(device);
+    }
+
+    // 이 프레임의 어떤 장면이 pass를 다 더하지 못했다. 그 프레임에 그린 가상 텍스처의 페이지를
+    // 버리고 다음 프레임에 다시 그린다.
+    void FailVirtualTextures() noexcept {
+        virtualTextures_.Fail();
+    }
+
+    // 그래프의 결과를 가상 텍스처에 알린다. 프레임마다 그래프가 끝난 뒤 한 번 부른다.
+    void CompleteVirtualTextures(bool executed) noexcept {
+        virtualTextures_.Complete(executed);
+    }
 
     // depth prepass를 그리는가(desc)다.
     bool DepthPrepass() const noexcept {
@@ -1646,7 +1664,8 @@ private:
               translucentVelocityViewConstants(allocator), shadowConstants(allocator),
               shadowViewConstants(allocator), translucentShadowConstants(allocator),
               shadowCache(allocator), voxelMaterialConstants(allocator),
-              radiaViewConstants(allocator), postMaterialConstants(allocator),
+              radiaViewConstants(allocator), virtualTextureViewConstants(allocator),
+              virtualTexturePassConstants(allocator), postMaterialConstants(allocator),
               postMaterialOverrides(allocator), particleMaterialConstants(allocator),
               fogConstants(allocator), skyAtmosphereConstants(allocator),
               forwardSsrConstants(allocator), captureSkyLightConstants(allocator),
@@ -1723,6 +1742,10 @@ private:
         Array<UniquePtr<ConstantBlock>> voxelMaterialConstants;
         // 찍는 카드 페이지마다 View 상수 블록이다(37.5g절 4.1).
         Array<UniquePtr<ConstantBlock>> radiaViewConstants;
+        // 그리는 가상 텍스처 페이지마다 View와 RuntimeVirtualTexturePass 상수 블록이다
+        // (Docs/Design/VirtualTexture 6.3절).
+        Array<UniquePtr<ConstantBlock>> virtualTextureViewConstants;
+        Array<UniquePtr<ConstantBlock>> virtualTexturePassConstants;
         // 후처리 머티리얼 pass마다 PostMaterial 상수 블록이다(51.9.6절 PP6c).
         Array<UniquePtr<ConstantBlock>> postMaterialConstants;
         // 같은 번호의 pass가 머티리얼 상수 대신 쓰는 상수 버퍼다(51.9.7절 PP6d — view만의 값이
@@ -3709,6 +3732,18 @@ private:
                                                           usize index) noexcept;
     Result<ConstantBlock*> VoxelMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> RadiaViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    // 가상 텍스처의 페이지 하나를 그릴 자리와 상수를 만든다(RendererGpuVirtualTexture.cpp). index는
+    // 이 장면이 이 프레임에 그리는 페이지의 순번이다.
+    struct VirtualTexturePagePlace {
+        const SharedConstantBindings* bindings = nullptr;
+        const graphics::Viewport* viewport = nullptr;
+        const graphics::ScissorRect* scissor = nullptr;
+    };
+    Result<VirtualTexturePagePlace>
+    OpenVirtualTexturePage(const SceneGpuFrame& frame, SceneBuffers& scene,
+                           const RuntimeVirtualTextureShape& shape, const VirtualTexturePage& page,
+                           const RuntimeVirtualTexturePageGrid& grid, uint32 cell,
+                           const ViewConstants& sceneView, usize index) noexcept;
     // surface cache 조명의 자원을 그래프에 둔다(37.5h절 3 — 표와 surface cache를 준비한 뒤).
     Result<void> PrepareRadiaLighting(const SceneGpuFrame& frame, RenderSceneId scene) noexcept;
     // view의 광선 추적 장면을 채운다. 없는 view와 장치는 그대로 두고 거리장을 추적한다
@@ -4466,6 +4501,9 @@ private:
     LayeredVisualizeGpu layeredVisualize_;
     bool layeredVisualizeReported_ = false;
     PolyteViewGpu polyteViews_;
+    RuntimeVirtualTextureGpu virtualTextures_;
+    // 페이지에서 상한에 걸려 그리지 못한 인스턴스를 알렸는가다.
+    bool virtualTextureLimitReported_ = false;
     // 그림자(5.8.2절), 장면 view의 custom depth, 집기, 선택(5.8.3절), Radia 카드(5.8.4절)의 cluster
     // 목록이다.
     PolyteListGpu polyteShadowLists_;

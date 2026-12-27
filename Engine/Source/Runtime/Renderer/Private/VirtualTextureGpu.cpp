@@ -713,8 +713,13 @@ Result<void> VirtualTextureGpu::OpenPageTable(const SceneGpuFrame& frame,
     return Result<void>::Success();
 }
 
-Result<void> VirtualTextureGpu::ProduceTiles(const SceneGpuFrame& frame) noexcept {
+Result<void> VirtualTextureGpu::ProduceTiles(const SceneGpuFrame& frame,
+                                             const RenderSceneId& scene) noexcept {
     for (const TextureState& texture : textures_) {
+        if (!(texture.desc.scene == scene)) {
+            continue;
+        }
+
         textureTargets_.Clear();
         for (const VirtualTexturePageTarget& target : targets_) {
             if (target.texture != texture.id) {
@@ -875,8 +880,9 @@ Result<void> VirtualTextureGpu::UpdatePageTable(const SceneGpuFrame& frame,
     return Result<void>::Success();
 }
 
-Result<void> VirtualTextureGpu::AddPasses(const SceneGpuFrame& frame) noexcept {
-    if (updatedScenes_.IsEmpty()) {
+Result<void> VirtualTextureGpu::AddPasses(const SceneGpuFrame& frame,
+                                          const RenderSceneId& scene) noexcept {
+    if (!updatedScenes_.Contains(scene)) {
         return Result<void>::Success();
     }
 
@@ -884,12 +890,12 @@ Result<void> VirtualTextureGpu::AddPasses(const SceneGpuFrame& frame) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (auto drawn = ProduceTiles(frame); !drawn) {
+    if (auto drawn = ProduceTiles(frame, scene); !drawn) {
         return drawn;
     }
 
     for (TextureState& texture : textures_) {
-        if (!updatedScenes_.Contains(texture.desc.scene)) {
+        if (!(texture.desc.scene == scene)) {
             continue;
         }
 

@@ -222,6 +222,17 @@ TEST(VirtualTexturePrimitives_FollowVolumesAndSettings) {
     REQUIRE(bench.RemoveVolume(1));
     CHECK(bench.scene.Flags(1) == DrawnFlags);
 
+    // 만들지 못한 가상 텍스처는 볼륨이 있어도 그림이 없으므로 물체를 화면에 그대로 둔다.
+    REQUIRE(bench.AddVolume(3, 1, true));
+    CHECK(bench.scene.Flags(1) == 0);
+    bench.scene.VirtualTextureVolumes().SetUnavailable(texture, true);
+    REQUIRE(bench.Step());
+    CHECK(bench.scene.Flags(1) == DrawnFlags && bench.scene.DirtyRows().Size() == 1);
+    bench.scene.VirtualTextureVolumes().SetUnavailable(texture, false);
+    REQUIRE(bench.Step());
+    CHECK(bench.scene.Flags(1) == 0);
+    REQUIRE(bench.RemoveVolume(3));
+
     // 볼륨이 이미 있을 때 더한 행도 그 프레임에 판정한다. 변경 행 목록은 오름차순이다.
     REQUIRE(bench.AddVolume(2, 1, true));
     const RenderInstanceAdd adds[] = {

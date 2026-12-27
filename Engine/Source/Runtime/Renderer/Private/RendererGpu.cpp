@@ -18,6 +18,7 @@
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Core/ScopeExit.h>
 #include <Graphics/ConstantBuffer.h>
 #include <Graphics/Device.h>
 #include <Graphics/ShaderBindings.h>
@@ -44,6 +45,7 @@
 #include <Renderer/InstanceCullLists.h>
 #include <Renderer/InstanceVisibility.h>
 #include <Renderer/MaterialVertexLayout.h>
+#include <Renderer/RuntimeVirtualTextureDraws.h>
 #include <Renderer/RuntimeVirtualTexturePageTargets.h>
 #include <Renderer/ShadowViewConstants.h>
 #include <Renderer/SkinRecords.h>
@@ -145,6 +147,7 @@ TraceScopeName SingleLayerWaterCopyPassName("Renderer.SingleLayerWaterCopy");
 TraceScopeName SceneColorHistoryPassName("Renderer.SceneColorHistory");
 TraceScopeName VoxelMaterialPassName("Renderer.VoxelMaterial");
 TraceScopeName RadiaCardCapturePassName("Renderer.RadiaCardCapture");
+TraceScopeName VirtualTexturePagePassName("Renderer.RuntimeVirtualTexturePages");
 TraceScopeName TranslucentModulatePassName("Renderer.TranslucentModulate");
 TraceScopeName TranslucentAfterDofPassName("Renderer.TranslucentAfterDOF");
 TraceScopeName TranslucentAfterDofModulatePassName("Renderer.TranslucentAfterDOFModulate");
@@ -605,10 +608,10 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
       terrainRayGrids_(allocator), lastFrameTerrainDraws_(allocator), distanceFields_(allocator),
       globalDistanceFields_(allocator), polyte_(allocator), layeredRadiaSurface_(allocator),
-      layeredVisualize_(allocator), polyteViews_(allocator), polyteShadowLists_(allocator),
-      polyteViewLists_(allocator), polyteCardLists_(allocator), rayScenes_(allocator),
-      radiaScenes_(allocator), radiaSurfaces_(allocator), radiaLighting_(allocator),
-      radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
+      layeredVisualize_(allocator), polyteViews_(allocator), virtualTextures_(allocator),
+      polyteShadowLists_(allocator), polyteViewLists_(allocator), polyteCardLists_(allocator),
+      rayScenes_(allocator), radiaScenes_(allocator), radiaSurfaces_(allocator),
+      radiaLighting_(allocator), radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
       radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
@@ -622,6 +625,7 @@ void RendererGpu::SetSystemSettings(const RendererSystemSettings& settings) noex
     desc_.forwardScreenSpaceReflectionIntensity = settings.forwardScreenSpaceReflectionIntensity;
     desc_.skyLightTimeSlice = settings.skyLightTimeSlice;
     desc_.voxelConeTracing = settings.voxelConeTracing;
+    virtualTextures_.SetSettings(settings.virtualTexture);
 }
 
 RendererGpu::~RendererGpu() {
@@ -1775,6 +1779,14 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
                    ErrorCodeName(opened.Error()));
     }
 
+    // 픽셀 단계의 저장 이미지가 없는 형식이면 NotFound이고 닫혀 있다.
+    if (auto opened = virtualTextures_.Open(shaders);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        Log::Error(LogRenderer, "Runtime virtual texture shaders could not be opened: {Error}",
+                   ErrorCodeName(opened.Error()));
+    }
+
+    virtualTextureLimitReported_ = false;
     if (auto opened = OpenPolyteLists(shaders, slots);
         !opened && opened.Error() != ErrorCode::NotFound) {
         Log::Error(LogRenderer, "Polyte cluster list shaders could not be opened: {Error}",
@@ -2282,6 +2294,14 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     }
 
     for (UniquePtr<ConstantBlock>& block : scene.radiaViewConstants) {
+        block->Release(device);
+    }
+
+    for (UniquePtr<ConstantBlock>& block : scene.virtualTextureViewConstants) {
+        block->Release(device);
+    }
+
+    for (UniquePtr<ConstantBlock>& block : scene.virtualTexturePassConstants) {
         block->Release(device);
     }
 
@@ -3187,6 +3207,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     globalDistanceFields_.Release(retired);
     polyte_.Release(device, retired);
     polyteViews_.Release(device, retired);
+    virtualTextures_.Release(device, retired);
     polyteShadowLists_.Release(device, retired);
     polyteViewLists_.Release(device, retired);
     polyteCardLists_.Release(device, retired);
@@ -3394,6 +3415,7 @@ void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,
     distanceFields_.RemoveScene(scene, retired);
     globalDistanceFields_.RemoveScene(scene, retired);
     rayScenes_.RemoveScene(scene, retired);
+    virtualTextures_.RemoveScene(device, scene, retired);
     radiaScenes_.RemoveScene(scene, retired);
     radiaSurfaces_.RemoveScene(scene, retired);
     radiaLighting_.RemoveScene(scene, retired);
@@ -8485,6 +8507,176 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return Result<Span<const DrawBatch>>::Success(
             Span<const DrawBatch>(draws.Value().Data(), drawCount));
     };
+
+    // 런타임 가상 텍스처의 페이지(Docs/Design/VirtualTexture 6.7절)다. 머티리얼이 읽는 첫 pass보다
+    // 앞이다. 페이지마다 물체를 다시 고르고, 격자 하나에 여럿을 그린 뒤 풀로 옮긴다.
+    if (auto updated = virtualTextures_.Update(sceneFrame, *renderer_->FindScene(scene),
+                                               materials && !views.IsEmpty());
+        !updated) {
+        return updated;
+    }
+
+    usize virtualTexturePageIndex = 0;
+    RuntimeVirtualTextureDraws surfaceDraws(*allocator_);
+    Array<VirtualTexturePage> surfacePages(*allocator_);
+    Array<DrawBatch> surfaceBatches(*allocator_);
+    const auto addSurfacePages =
+        [&](const RuntimeVirtualTexturePaint& paint, const RuntimeVirtualTexturePageGrid& grid,
+            Span<const VirtualTexturePageTarget> pages) noexcept -> Result<void> {
+        const RuntimeVirtualTextureShape& shape = paint.surface->shape;
+        auto textures = RuntimeVirtualTexturePageGpu::CreateTextures(
+            graph, grid,
+            ChooseRuntimeVirtualTexturePageTargets(device, shape.values.content, shape.layout));
+        if (!textures) {
+            return Result<void>::Failure(textures.Error());
+        }
+
+        GraphPassAccesses accesses(graph);
+        textures.Value().Declare(accesses, shape.values.clearTextures);
+        surfacePages.Clear();
+        for (const VirtualTexturePageTarget& page : pages) {
+            if (auto added = surfacePages.TryPushBack(page.page); !added) {
+                return added;
+            }
+        }
+
+        surfaceDraws.Clear();
+        if (auto built = AppendRuntimeVirtualTextureDraws(
+                {*renderScene, *gpuScene, renderer_->Meshes(), renderer_->Materials()},
+                *paint.surface, surfacePages.View(), device.Caps().limits.texelBufferElements,
+                *allocator_, surfaceDraws);
+            !built) {
+            return built;
+        }
+
+        if (surfaceDraws.undrawn != 0 && !virtualTextureLimitReported_) {
+            virtualTextureLimitReported_ = true;
+            Log::Error(LogRenderer,
+                       "Runtime virtual texture pages left out {Count} instances over the device's "
+                       "buffer limit (reported once)",
+                       surfaceDraws.undrawn);
+        }
+
+        // 인스턴스 목록만 다르다. 그릴 것이 없으면 지우기만 한다.
+        MeshPassParameters* pageParameters = parameters;
+        if (!surfaceDraws.indices.IsEmpty()) {
+            auto indexRead =
+                UploadUintBuffer(graph, surfaceDraws.indices.View(), "VirtualTextureInstances");
+            pageParameters = graph.AllocateParameters<MeshPassParameters>();
+            if (!indexRead || pageParameters == nullptr) {
+                return Result<void>::Failure(!indexRead ? indexRead.Error()
+                                                        : ErrorCode::OutOfMemory);
+            }
+
+            *pageParameters = *parameters;
+            pageParameters->sceneResources.instanceIndices.view = indexRead.Value();
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(indexRead.Value(), graphics::ResourceAccess::SrvGraphics);
+        }
+
+        const uint32 sceneConstantSamples = viewConstantSamples;
+        pageTargets = &textures.Value().targets;
+        viewConstantSamples = 1;
+        ROCKS_ON_SCOPE_EXIT {
+            pageTargets = nullptr;
+            viewConstantSamples = sceneConstantSamples;
+        };
+        surfaceBatches.Clear();
+        for (uint32 cell = 0; cell < static_cast<uint32>(pages.Size()); ++cell) {
+            const RuntimeVirtualTexturePageDraws& range = surfaceDraws.pages[cell];
+            if (range.batchCount == 0) {
+                continue;
+            }
+
+            auto recorded = recordMaterialDraws(
+                MeshPass::RuntimeVirtualTexture,
+                surfaceDraws.batches.View().Slice(range.firstBatch, range.batchCount), accesses);
+            if (!recorded) {
+                return Result<void>::Failure(recorded.Error());
+            }
+
+            if (recorded.Value().IsEmpty()) {
+                continue;
+            }
+
+            const auto place =
+                OpenVirtualTexturePage(sceneFrame, buffers, shape, pages[cell].page, grid, cell,
+                                       views[0].constants, virtualTexturePageIndex++);
+            if (!place) {
+                return Result<void>::Failure(place.Error());
+            }
+
+            for (DrawBatch draw : recorded.Value()) {
+                draw.viewport = place.Value().viewport;
+                draw.scissor = place.Value().scissor;
+                draw.bindings = place.Value().bindings;
+                if (auto pushed = surfaceBatches.TryPushBack(draw); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        auto draws = graph.Arena().TryNewArray<DrawBatch>(surfaceBatches.Size());
+        auto failures = graph.Arena().TryNew<PassFailures>();
+        if (!draws || !failures) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (usize index = 0; index < surfaceBatches.Size(); ++index) {
+            draws.Value()[index] = surfaceBatches[index];
+        }
+
+        // 그리기마다 자기 상수와 viewport를 묶는다.
+        SharedConstantBindings passBindings(*slots_);
+        const IntVec2 gridSize = grid.Size();
+        const MeshPassRecord record{
+            Span<const DrawBatch>(draws.Value().Data(), surfaceBatches.Size()),
+            passBindings,
+            shadowShaders_.slotMap,
+            shadowShaders_.resourceMap.Get(),
+            pageParameters,
+            graphics::Viewport{0.0f, 0.0f, static_cast<float>(gridSize.x),
+                               static_cast<float>(gridSize.y), 0.0f, 1.0f},
+            graphics::ScissorRect{0, 0, static_cast<uint32>(gridSize.x),
+                                  static_cast<uint32>(gridSize.y)},
+            failures.Value(),
+            "runtime virtual texture pass"};
+        if (auto added = graph.AddPass(
+                VirtualTexturePagePassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+                [record](GraphPassContext& pass) noexcept { ExecuteMeshPass(pass, record); });
+            !added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        return virtualTextures_.AddStorePasses(sceneFrame, paint, textures.Value(), pages);
+    };
+    for (const RuntimeVirtualTexturePaint& paint : virtualTextures_.Paints()) {
+        const uint32 tileSize = paint.surface->shape.layout.pool.PaddedTileSize();
+        const usize capacity =
+            RuntimeVirtualTexturePageGrid::Capacity(device.Caps().limits, tileSize);
+        if (capacity == 0) {
+            // 이런 타일의 풀은 만들어지지 않는다.
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (usize first = 0; first < paint.pages.Size(); first += capacity) {
+            const Span<const VirtualTexturePageTarget> pages =
+                paint.pages.Slice(first, math::Min(capacity, paint.pages.Size() - first));
+            const auto grid = RuntimeVirtualTexturePageGrid::Make(
+                device.Caps().limits, tileSize, static_cast<uint32>(pages.Size()));
+            if (auto added = addSurfacePages(paint, grid, pages); !added) {
+                Log::Error(LogRenderer,
+                           "Pages of runtime virtual texture {Asset} could not be drawn: {Error}",
+                           paint.surface->texture.asset, ErrorCodeName(added.Error()));
+                return added;
+            }
+        }
+    }
 
     // 물체별 반투명 그림자 atlas(52.12절 TLV6c2 — Fourier 계수 두 면을 한 2D 배열에, 층 = 2 × atlas
     // 번호 + 면, 없으면 null)다. 읽는 pass는 useTranslucentShadowAtlas로 묶는다(없으면 빈 atlas).

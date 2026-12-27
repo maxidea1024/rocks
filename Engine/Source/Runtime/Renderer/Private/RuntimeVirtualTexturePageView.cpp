@@ -6,6 +6,7 @@
 #include <Core/Math/Vector4.h>
 #include <Renderer/RuntimeVirtualTextureSpace.h>
 #include <Renderer/RuntimeVirtualTextures.h>
+#include <RendererShaders/RendererShaderParameters.h>
 
 namespace rocks::render {
 
@@ -64,6 +65,10 @@ void MakeRuntimeVirtualTexturePageViewConstants(const RadiaCardView& view, IntVe
     MakeRadiaCardViewConstants(view, static_cast<uint32>(gridSize.x), NoExposure, scene, out);
     out.invBufferSize = {1.0f / static_cast<float>(gridSize.x),
                          1.0f / static_cast<float>(gridSize.y)};
+    // 음수 배율이 홀수인 볼륨은 화면의 감는 방향이 뒤집힌다. 양면 머티리얼의 앞뒤를 바로잡는다.
+    if (view.translatedWorldToView.Determinant() < 0.0) {
+        out.viewFlags |= ViewFlagMirrored;
+    }
 }
 
 RuntimeVirtualTexturePassConstants

@@ -533,6 +533,52 @@ TEST(VirtualTextureSystemKeepsScenesApartInOneGraph) {
     CHECK(test.system.Pool(test.pool)->UsedCount() == 1);
 }
 
+// 장면을 하나씩 끝까지 그리는 순서다. 뒤의 장면이 앞 장면의 오래된 타일을 가져가면, 앞 장면의
+// 테이블은 이미 이 프레임의 것을 만들었으므로 다음 프레임에 그 페이지를 뺀다.
+TEST(VirtualTextureSystemFixesTheTableOfAnEarlierSceneNextFrame) {
+    // 쓸 타일 네 개다. 장면마다 하나는 잠근다.
+    Fixture test(5, 1);
+    test.budget.pages = 4;
+    const VirtualTextureDesc desc = DescOf(test.pool, 4, 4, 2, SceneA);
+    const VirtualTextureId a = test.AddReady(desc);
+    const VirtualTextureId b = test.AddReady(DescOf(test.pool, 4, 4, 2, SceneB));
+    test.Request(a, {1, 0, 0});
+    test.Request(a, {1, 1, 0});
+    test.Submit(SceneA);
+    test.Step(SceneA);
+    REQUIRE(test.system.Pool(test.pool)->UsedCount() == 4);
+
+    PageTable table(test.allocator, desc.columns, desc.rows, desc.maxLevel);
+    REQUIRE(table.IsReady());
+    VirtualTexturePageTableEdits edits(test.allocator);
+    test.system.RequestTableRebuild(a);
+    REQUIRE(test.system.BuildEdits(a, edits).IsOk());
+    table.Apply(edits);
+    CHECK(table.Matches(*test.system.Pages(a), 5));
+    for (uint32 step = 0; step < test.budget.pageFreeThreshold + 1; ++step) {
+        test.Step(SceneA);
+    }
+
+    // 한 그래프다. A의 테이블을 만든 뒤에 B가 타일을 고른다.
+    test.Request(b, {1, 0, 0});
+    test.Request(b, {1, 1, 1});
+    test.Submit(SceneB);
+    test.Select(SceneA);
+    CHECK(test.targets.IsEmpty() && !test.system.Pages(a)->HasChanges());
+    CHECK(test.system.Update(SceneB, test.budget, test.frame, test.targets).IsOk());
+    CHECK(test.targets.Size() == 2);
+    CHECK(test.Tile(a, {1, 0, 0}) == NoTile && test.Tile(a, {1, 1, 0}) == NoTile);
+    CHECK(!table.Matches(*test.system.Pages(a), 5));
+    test.system.Complete(SceneA, true);
+    test.system.Complete(SceneB, true);
+
+    test.Select(SceneA);
+    CHECK(test.system.Pages(a)->HasChanges());
+    REQUIRE(test.system.BuildEdits(a, edits).IsOk());
+    table.Apply(edits);
+    CHECK(table.Matches(*test.system.Pages(a), 5));
+}
+
 TEST(VirtualTextureSystemPreloadsUntilEveryPageIsThere) {
     Fixture test;
     const VirtualTextureId id = test.Add(DescOf(test.pool, 8, 8, 3));

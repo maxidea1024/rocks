@@ -88,10 +88,11 @@ struct VirtualTextureStatistics {
 //   ... // targets를 그리고, 장면의 텍스처마다 system.BuildEdits로 테이블을 고친다
 //   system.Complete(scene, graphSucceeded);
 //
-// 한 그래프에서 여러 장면을 그리면 모두 Update한 뒤에 BuildEdits를 부른다. 뒤의 장면이 앞 장면의
-// 오래된 타일을 빼앗을 수 있기 때문이다. Complete는 장면마다 부른다. Update부터 Complete까지는 한
-// 덩어리다. 그 사이에 Remove하면 targets에서 Contains가 거짓인 것을 그리지 않고, 그래프에 기록하기
-// 시작한 뒤에는 Complete 전에 Remove하지 않는다(놓은 타일을 다른 장면이 받을 수 있다).
+// 한 그래프에서 여러 장면을 그리면 장면마다 Update와 BuildEdits와 그리기를 끝내고 다음 장면으로
+// 간다. 뒤의 장면은 앞 장면의 오래된 타일만 가져간다. 그 변화는 BuildEdits 뒤의
+// 것이라 Complete가 지우지 않고, 앞 장면의 다음 BuildEdits에 나온다. 앞 장면은 이미 기록한 테이블로
+// 옛 내용을 읽으므로, 그래프는 가져간 타일을 그 뒤에 채워야 한다. Complete는 그래프가 끝난 뒤
+// 장면마다 부른다. 장면의 Update부터 Complete까지 그 장면의 것을 Remove하지 않는다.
 //
 // frame은 모든 장면이 함께 쓰는 렌더러의 프레임 번호이고 줄지 않는다. 스레드: 렌더 lane 전용이다.
 class ROCKS_RENDERER_API VirtualTextureSystem {

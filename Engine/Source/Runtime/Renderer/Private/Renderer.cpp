@@ -718,6 +718,16 @@ const RenderScene* Renderer::FindScene(RenderSceneId id) const noexcept {
     return nullptr;
 }
 
+RenderScene* Renderer::FindScene(RenderSceneId id) noexcept {
+    for (UniquePtr<RenderScene>& scene : scenes_) {
+        if (scene->Id() == id) {
+            return scene.Get();
+        }
+    }
+
+    return nullptr;
+}
+
 Result<usize> Renderer::FindOrCreateScene(RenderSceneId id) noexcept {
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index]->Id() == id) {

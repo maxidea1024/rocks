@@ -1,10 +1,12 @@
 #include <Renderer/RuntimeVirtualTexturePageGpu.h>
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <GraphicsTypes/PixelFormat.h>
 #include <RenderGraph/CopyTextureRegionPass.h>
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/RendererLog.h>
 #include <Renderer/RuntimeVirtualTextures.h>
 #include <RendererShaders/VirtualTextureShaderParameters.h>
 #include <RendererShaders/VirtualTextureShaderParameters.shaderparams.h>
@@ -58,20 +60,9 @@ void BindTargets(const RuntimeVirtualTexturePageTextures& textures,
     out.target2.texture = textures.textures[2];
 }
 
-Result<void> OpenOnce(Allocator& allocator, ShaderSet& shaders, const shader::ShaderTypeName& type,
-                      uint32 permutation, const shader::ShaderParameterLayout& layout,
-                      const graphics::PipelineBindingNames& names, PostShaderPass& pass) noexcept {
-    if (pass.map) {
-        return Result<void>::Success();
-    }
-
-    auto opened = OpenPass(allocator, shaders, type, permutation, layout, names);
-    if (!opened) {
-        return Result<void>::Failure(opened.Error());
-    }
-
-    pass = Move(opened.Value());
-    return Result<void>::Success();
+bool IsCompressed(const RuntimeVirtualTextureLayout& layout) noexcept {
+    return layout.compression == RuntimeVirtualTextureCompression::Bc ||
+           layout.compression == RuntimeVirtualTextureCompression::Etc;
 }
 
 } // namespace
@@ -86,14 +77,78 @@ void RuntimeVirtualTexturePageTextures::Declare(GraphPassAccesses& accesses,
 }
 
 void RuntimeVirtualTexturePageGpu::SetShaders(ShaderSet& shaders) noexcept {
+    Close();
     shaders_ = &shaders;
-    for (PostShaderPass& pass : compress_) {
-        pass = PostShaderPass{};
+}
+
+void RuntimeVirtualTexturePageGpu::Close() noexcept {
+    shaders_ = nullptr;
+    for (StoreShader& shader : compress_) {
+        shader = StoreShader{};
     }
 
-    for (PostShaderPass& pass : pack_) {
-        pass = PostShaderPass{};
+    for (StoreShader& shader : pack_) {
+        shader = StoreShader{};
     }
+}
+
+Result<const PostShaderPass*>
+RuntimeVirtualTexturePageGpu::StoreShaderFor(const RuntimeVirtualTextureShape& shape) noexcept {
+    using ResultType = Result<const PostShaderPass*>;
+    if (shaders_ == nullptr) {
+        return ResultType::Failure(ErrorCode::NotReady);
+    }
+
+    const VirtualTextureContent content = shape.values.content;
+    const bool isCompressed = IsCompressed(shape.layout);
+    if (!isCompressed && !RuntimeVirtualTextureNeedsPacking(content)) {
+        return ResultType::Success(nullptr);
+    }
+
+    const uint32 permutation =
+        isCompressed
+            ? RuntimeVirtualTextureCompressPermutation(
+                  content, shape.layout.compression == RuntimeVirtualTextureCompression::Etc)
+            : static_cast<uint32>(content);
+    StoreShader& shader = isCompressed ? compress_[permutation] : pack_[permutation];
+    if (shader.pass.map) {
+        return ResultType::Success(&shader.pass);
+    }
+
+    if (shader.error != ErrorCode::None) {
+        return ResultType::Failure(shader.error);
+    }
+
+    const shader::ShaderTypeName& type = isCompressed ? RuntimeVirtualTextureCompressComputeType
+                                                      : RuntimeVirtualTexturePackComputeType;
+    auto opened =
+        isCompressed
+            ? OpenPass(*allocator_, *shaders_, type, permutation,
+                       shader::ShaderParameterLayoutOf<RuntimeVirtualTextureCompressParameters>(),
+                       CompressBindingNames())
+            : OpenPass(*allocator_, *shaders_, type, permutation,
+                       shader::ShaderParameterLayoutOf<RuntimeVirtualTexturePackParameters>(),
+                       PackBindingNames());
+    if (!opened) {
+        if (opened.Error() != ErrorCode::OutOfMemory) {
+            shader.error = opened.Error();
+            Log::Error(LogRenderer,
+                       "Shader {Type} for runtime virtual textures of {Content} could not be "
+                       "opened: {Error}. Cook the engine shaders again",
+                       type.name, VirtualTextureContentName(content),
+                       ErrorCodeName(opened.Error()));
+        }
+
+        return ResultType::Failure(opened.Error());
+    }
+
+    shader.pass = Move(opened.Value());
+    return ResultType::Success(&shader.pass);
+}
+
+Result<void> RuntimeVirtualTexturePageGpu::Open(const RuntimeVirtualTextureShape& shape) noexcept {
+    const auto opened = StoreShaderFor(shape);
+    return opened ? Result<void>::Success() : Result<void>::Failure(opened.Error());
 }
 
 Result<RuntimeVirtualTexturePageTextures> RuntimeVirtualTexturePageGpu::CreateTextures(
@@ -125,20 +180,9 @@ Result<RuntimeVirtualTexturePageTextures> RuntimeVirtualTexturePageGpu::CreateTe
 }
 
 Result<void> RuntimeVirtualTexturePageGpu::Compress(
-    PipelineCache& cache, RenderGraph& graph, const RuntimeVirtualTextureShape& shape,
-    const RuntimeVirtualTexturePageTextures& textures, IntVec2 used, Sources& out) noexcept {
-    const bool isEtc = shape.layout.compression == RuntimeVirtualTextureCompression::Etc;
-    const uint32 permutation =
-        RuntimeVirtualTextureCompressPermutation(shape.values.content, isEtc);
-    PostShaderPass& shader = compress_[permutation];
-    if (auto opened =
-            OpenOnce(*allocator_, *shaders_, RuntimeVirtualTextureCompressComputeType, permutation,
-                     shader::ShaderParameterLayoutOf<RuntimeVirtualTextureCompressParameters>(),
-                     CompressBindingNames(), shader);
-        !opened) {
-        return opened;
-    }
-
+    PipelineCache& cache, RenderGraph& graph, const PostShaderPass& shader,
+    const RuntimeVirtualTextureShape& shape, const RuntimeVirtualTexturePageTextures& textures,
+    IntVec2 used, Sources& out) noexcept {
     auto* parameters = graph.AllocateParameters<RuntimeVirtualTextureCompressParameters>();
     if (parameters == nullptr) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -181,19 +225,10 @@ Result<void> RuntimeVirtualTexturePageGpu::Compress(
 }
 
 Result<void> RuntimeVirtualTexturePageGpu::Pack(PipelineCache& cache, RenderGraph& graph,
+                                                const PostShaderPass& shader,
                                                 const RuntimeVirtualTextureShape& shape,
                                                 const RuntimeVirtualTexturePageTextures& textures,
                                                 IntVec2 used, Sources& out) noexcept {
-    const uint32 permutation = static_cast<uint32>(shape.values.content);
-    PostShaderPass& shader = pack_[permutation];
-    if (auto opened =
-            OpenOnce(*allocator_, *shaders_, RuntimeVirtualTexturePackComputeType, permutation,
-                     shader::ShaderParameterLayoutOf<RuntimeVirtualTexturePackParameters>(),
-                     PackBindingNames(), shader);
-        !opened) {
-        return opened;
-    }
-
     auto* parameters = graph.AllocateParameters<RuntimeVirtualTexturePackParameters>();
     if (parameters == nullptr) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -228,14 +263,14 @@ Result<void> RuntimeVirtualTexturePageGpu::AddStorePasses(
     PipelineCache& cache, const RuntimeVirtualTextureShape& shape,
     const VirtualTextureProduceContext& context, const RuntimeVirtualTexturePageTextures& textures,
     Span<const VirtualTexturePageTarget> pages) noexcept {
-    if (shaders_ == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotReady);
+    const auto shader = StoreShaderFor(shape);
+    if (!shader) {
+        return Result<void>::Failure(shader.Error());
     }
 
     const RuntimeVirtualTexturePageGrid& grid = textures.grid;
     const VirtualTexturePoolLayout& pool = shape.layout.pool;
-    const bool isCompressed = shape.layout.compression == RuntimeVirtualTextureCompression::Bc ||
-                              shape.layout.compression == RuntimeVirtualTextureCompression::Etc;
+    const bool isCompressed = IsCompressed(shape.layout);
     const int32 paddedTileSize = static_cast<int32>(pool.PaddedTileSize());
     if (pages.IsEmpty() || pages.Size() > static_cast<usize>(grid.cells.x * grid.cells.y) ||
         grid.cellSize != paddedTileSize || pool.layerCount == 0 ||
@@ -248,11 +283,14 @@ Result<void> RuntimeVirtualTexturePageGpu::AddStorePasses(
     const IntVec2 used = grid.UsedSize(static_cast<uint32>(pages.Size()));
     Sources sources;
     if (isCompressed) {
-        if (auto compressed = Compress(cache, graph, shape, textures, used, sources); !compressed) {
+        if (auto compressed =
+                Compress(cache, graph, *shader.Value(), shape, textures, used, sources);
+            !compressed) {
             return compressed;
         }
-    } else if (RuntimeVirtualTextureNeedsPacking(shape.values.content)) {
-        if (auto packed = Pack(cache, graph, shape, textures, used, sources); !packed) {
+    } else if (shader.Value() != nullptr) {
+        if (auto packed = Pack(cache, graph, *shader.Value(), shape, textures, used, sources);
+            !packed) {
             return packed;
         }
     } else {

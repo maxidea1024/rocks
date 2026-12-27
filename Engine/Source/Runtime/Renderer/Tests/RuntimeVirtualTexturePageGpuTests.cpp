@@ -11,12 +11,16 @@
 #include <Renderer/RuntimeVirtualTextures.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <RendererShaders/VirtualTextureShaderTypes.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
+
+#include "CapturedLogs.h"
 
 // 그린 페이지를 압축하거나 모아 풀로 복사하는 pass의 시험이다(Docs/Design/VirtualTexture 6.5절).
 // 기록 장치로 pass와 복사의 자리를 본다. 색은 Sandbox self-test가 본다.
 using namespace rocks;
 using namespace rocks::render;
+using renderer_test::CapturedLogs;
 
 namespace runtime_virtual_texture_page_gpu_tests_file {
 
@@ -345,18 +349,53 @@ TEST(RuntimeVirtualTexturePageGpu_CopiesMatchingTargets) {
     CHECK(bench.graphs.device.TextureRegionCopies().Size() == 4);
 }
 
-// 셰이더는 종류마다 한 번 열고, 집합을 바꾸면 다시 연다.
+// 셰이더는 종류마다 한 번 열고, 집합을 바꾸면 다시 연다. 열 때는 자원 map을 할당한다.
 TEST(RuntimeVirtualTexturePageGpu_ReusesShaders) {
     StoreBench bench(VirtualTextureContent::BaseColor);
     REQUIRE(bench.isReady);
     const RuntimeVirtualTextureShape shape = bench.Shape(true);
+    test::NFailAllocator memory(bench.graphs.allocator);
+    RuntimeVirtualTexturePageGpu store(memory);
+    CHECK(store.Open(shape).Error() == ErrorCode::NotReady);
+    store.SetShaders(bench.shaders->set);
+    // 할당 실패는 기억하지 않는다.
+    memory.FailOnAttempt(1);
+    CHECK(store.Open(shape).Error() == ErrorCode::OutOfMemory);
+    memory.DisableFailure();
+    REQUIRE(store.Open(shape).IsOk());
+    const usize opened = memory.Attempts();
+    REQUIRE(store.Open(shape).IsOk());
+    CHECK(memory.Attempts() == opened);
+    store.SetShaders(bench.shaders->set);
+    REQUIRE(store.Open(shape).IsOk());
+    CHECK(memory.Attempts() > opened);
+    store.Close();
+    CHECK(store.Open(shape).Error() == ErrorCode::NotReady);
+}
+
+// 엔진 셰이더에 없는 종류는 한 번만 알리고, 새 집합에서 다시 찾는다. 셰이더가 필요 없는 배치는
+// 그대로 쓴다.
+TEST(RuntimeVirtualTexturePageGpu_ReportsMissingShadersOnce) {
+    StoreBench bench(VirtualTextureContent::BaseColor);
+    REQUIRE(bench.isReady);
+    // 픽셀 저장 기능이 없는 라이브러리에는 이 셰이더들이 담기지 않는다.
+    render::testing::RegistryShaderSet old(bench.graphs.allocator, bench.graphs.device,
+                                           bench.registry, &FillStoreLayout);
+    REQUIRE(old.ready);
+    CapturedLogs captured;
+    LogInstallScope installed(captured.logs);
+    bench.store.SetShaders(old.set);
+    const RuntimeVirtualTextureShape shape = bench.Shape(true);
     const uint32 tiles[] = {0};
-    REQUIRE(bench.Run(shape, tiles) == ErrorCode::None);
-    REQUIRE(bench.Run(shape, tiles) == ErrorCode::None);
-    CHECK(bench.graphs.Count(Op::Dispatch) == 2);
-    CHECK(bench.graphs.Count(Op::CreateComputePipeline) == 1);
+    CHECK(bench.store.Open(shape).Error() == ErrorCode::NotFound);
+    CHECK(bench.store.Open(shape).Error() == ErrorCode::NotFound);
+    CHECK(bench.Run(shape, tiles) == ErrorCode::NotFound);
+    CHECK(captured.CountAll(LogLevel::Error) == 1);
+    CHECK(bench.store.Open(bench.Shape(false)).IsOk());
     bench.store.SetShaders(bench.shaders->set);
     CHECK(bench.Run(shape, tiles) == ErrorCode::None);
+    CHECK(captured.CountAll(LogLevel::Error) == 1);
+    old.set.Retire();
 }
 
 TEST(RuntimeVirtualTexturePageGpu_RejectsWrongInputs) {

@@ -63,6 +63,10 @@ struct RuntimeVirtualTextureSurface {
 // 스레드: 렌더 lane 전용이다.
 class RuntimeVirtualTexturePainter {
 public:
+    // 이 모양의 페이지를 그릴 준비를 한다(셰이더 열기). 가상 텍스처를 만들기 전에 부르고, 실패하면
+    // 만들지 않은 채 프레임마다 다시 부른다. 까닭은 구현이 한 번 알린다.
+    virtual Result<void> Open(const RuntimeVirtualTextureShape& shape) noexcept = 0;
+
     virtual bool Prepare(const RuntimeVirtualTextureSurface& surface,
                          const VirtualTexturePage& page) noexcept = 0;
 
@@ -132,6 +136,13 @@ public:
     // 보이는 것 대신 들어올 것이다. 없으면 null이다.
     VirtualTextureId Preparing(const RenderSceneId& scene,
                                RenderVirtualTextureId texture) const noexcept;
+
+    // 이 장면에 texture를 담는 가상 텍스처가 있는지다(보이는 것이나 준비 중인 것). Update 뒤에도
+    // 없으면 만들지 못한 것이다.
+    bool Exists(const RenderSceneId& scene, RenderVirtualTextureId texture) const noexcept {
+        const Entry* entry = Find(scene, texture);
+        return entry != nullptr && (entry->visible || entry->preparing);
+    }
 
     // 이 장면에서 texture를 담는 가상 텍스처(보이는 것과 준비 중인 것)마다 visit(id, surface)를
     // 부른다.

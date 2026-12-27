@@ -34,7 +34,7 @@ bool LeavesMainPass(const VirtualTexturePrimitive& primitive,
     }
 
     for (const RenderVirtualTextureId texture : primitive.Textures()) {
-        const RenderVirtualTextureVolumeDesc* const volume = volumes.FindActive(texture);
+        const RenderVirtualTextureVolumeDesc* const volume = volumes.FindDrawable(texture);
         if (volume != nullptr && volume->hidePrimitives) {
             return true;
         }
@@ -51,7 +51,7 @@ bool HasPicture(const VirtualTexturePrimitive& primitive,
     }
 
     for (const RenderVirtualTextureId texture : primitive.Textures()) {
-        if (volumes.FindActive(texture) != nullptr) {
+        if (volumes.FindDrawable(texture) != nullptr) {
             return true;
         }
     }

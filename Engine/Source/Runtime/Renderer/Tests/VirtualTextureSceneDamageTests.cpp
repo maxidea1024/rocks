@@ -165,9 +165,10 @@ TEST(VirtualTextureSceneDamage_ReplacedRowsRedrawBoth) {
     changes.removes = Span<const RenderInstanceId>(&old, 1);
     changes.adds = Span<const RenderInstanceAdd>(&add, 1);
     REQUIRE(bench.Step(changes));
+    // 뺀 그림은 돌아오는지 본 뒤에 더하므로 새 그림보다 뒤다.
     REQUIRE(bench.Boxes().Size() == 2);
-    CHECK(DamageBench::Matches(bench.Boxes()[0], -50.0, 50.0));
-    CHECK(DamageBench::Matches(bench.Boxes()[1], 450.0, 550.0));
+    CHECK(DamageBench::Matches(bench.Boxes()[0], 450.0, 550.0));
+    CHECK(DamageBench::Matches(bench.Boxes()[1], -50.0, 50.0));
 }
 
 // 숨기고 보이는 것은 제거와 추가다. 선택은 그림을 바꾸지 않고, 고른 물체를 옮기면 먼저 그린다.
@@ -374,8 +375,13 @@ TEST(VirtualTextureSceneDamage_FollowsSlotDataAndLargeUpdates) {
         many.Place(slot, GroupLocalAt(1000.0 * slot, 0.0, 0.0));
     }
 
+    // 묶음의 상자는 float로 모으므로 밖으로 조금 크다.
     REQUIRE(bench.UpdateGroup(many.View()));
-    CHECK(bench.IsOne(-50.0, 1000.0 * (SlotCount - 1) + 50.0));
+    REQUIRE(bench.Boxes().Size() == 1);
+    const Box<double> all = bench.Boxes()[0];
+    constexpr double End = 1000.0 * (SlotCount - 1) + 50.0;
+    CHECK(all.min.x <= -50.0 && all.min.x > -51.0);
+    CHECK(all.max.x >= End && all.max.x < End + 1.0);
 }
 
 // 카메라가 LOD를 바꾸면 다른 메시의 새 행이 되지만, 목록이 같으면 페이지의 그림은 같다. 목록이

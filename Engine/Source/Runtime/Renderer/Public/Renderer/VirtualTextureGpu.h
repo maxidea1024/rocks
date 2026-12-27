@@ -56,15 +56,22 @@ struct VirtualTexturePoolStatistics {
 // readback, 생산자 부르기를 맡는다. 어떤 페이지를 만들지는 VirtualTextureSystem이 정한다. 렌더러
 // 하나에 하나이고 모든 장면이 함께 쓴다.
 //
-// 사용 예(프레임마다 — 장면이 여럿이면 한 단계를 모든 장면에서 끝낸 뒤 다음으로 간다):
+// 사용 예(프레임마다):
 //   textures.BeginFrame(frame);
-//   textures.Update(scene, frame.number);
-//   if (auto drawn = textures.AddPasses(frame); !drawn) { ... }   // 그래프 전체의 실패다
-//   (void)textures.PrepareFeedback(frame, scene, viewSizes);
-//   auto binding = textures.Binding(frame, id);                    // 그리는 pass가 묶는다
-//   const VirtualTextureFeedbackBinding feedback = textures.Feedback(scene, viewIndex);
+//   for (const RenderSceneId& scene : scenes) {
+//       textures.Update(scene, frame.number);
+//       if (auto drawn = textures.AddPasses(frame, scene); !drawn) { ... }   // 그래프의 실패다
+//       (void)textures.PrepareFeedback(frame, scene, viewSizes);
+//       auto binding = textures.Binding(frame, id);                // 그리는 pass가 묶는다
+//       const VirtualTextureFeedbackBinding feedback = textures.Feedback(scene, viewIndex);
+//       ... // 장면을 그리는 pass를 모두 기록한다
+//   }
 //   ... // 그래프를 실행한다
 //   textures.Complete(graphSucceeded);
+//
+// 장면마다 Update부터 그리는 pass까지 끝낸 뒤 다음 장면으로 간다. 뒤의 장면이 앞 장면의 오래된
+// 타일을 가져가면 그래프는 앞 장면이 다 읽은 뒤에 그 타일을 채우고, 앞 장면의 테이블은 다음
+// 프레임에 고친다.
 //
 // 스레드: 렌더 lane 전용이다.
 class ROCKS_RENDERER_API VirtualTextureGpu {
@@ -104,7 +111,7 @@ public:
     Result<void> CheckRoom(const graphics::Device& device, const VirtualTexturePoolLayout& layout,
                            const VirtualTextureDesc& desc) const noexcept;
 
-    // 없으면 아무것도 하지 않는다. AddPasses와 Complete 사이에는 부르지 않는다.
+    // 없으면 아무것도 하지 않는다. 그 장면의 Update와 Complete 사이에는 부르지 않는다.
     void Remove(VirtualTextureId texture, Array<RenderHandle>& retired) noexcept;
 
     // 장면의 가상 텍스처와 피드백을 모두 없앤다. 부르는 때는 Remove와 같다.
@@ -122,10 +129,10 @@ public:
     // 실패하면 이 프레임에는 새 타일이 없다(Error를 한 번 남긴다).
     void Update(const RenderSceneId& scene, uint64 frame) noexcept;
 
-    // 고른 타일을 생산자에게 그리게 하고, Update한 장면의 페이지 테이블을 고친다. 오류: 생산자의
-    // 오류, 그래프와 할당 오류. 반쯤 그린 타일이 이어져 있으므로 그래프를 실행하지 말고
-    // Complete(false)를 부른다.
-    Result<void> AddPasses(const SceneGpuFrame& frame) noexcept;
+    // 이 장면에 고른 타일을 생산자에게 그리게 하고 페이지 테이블을 고친다. 이 프레임에 Update하지
+    // 않은 장면이면 아무것도 하지 않는다. 오류: 생산자의 오류, 그래프와 할당 오류. 반쯤 그린 타일이
+    // 이어져 있으므로 이 장면을 더 그리지 말고, 그래프가 끝나면 Complete(false)를 부른다.
+    Result<void> AddPasses(const SceneGpuFrame& frame, const RenderSceneId& scene) noexcept;
 
     // 장면의 피드백 판을 만들고 비운다. renderSizes는 view마다의 렌더 크기이고 줄을 차례로 나눠
     // 갖는다. 준비된 가상 텍스처가 없으면 만들지 않는다. 오류: 그래프와 할당 오류.
@@ -238,7 +245,7 @@ private:
     // 이 프레임의 그래프에 풀의 텍스처를 들이거나 만든다.
     Result<void> OpenLayers(const SceneGpuFrame& frame, PoolState& pool) noexcept;
     Result<void> OpenPageTable(const SceneGpuFrame& frame, TextureState& texture) noexcept;
-    Result<void> ProduceTiles(const SceneGpuFrame& frame) noexcept;
+    Result<void> ProduceTiles(const SceneGpuFrame& frame, const RenderSceneId& scene) noexcept;
     Result<void> UpdatePageTable(const SceneGpuFrame& frame, TextureState& texture) noexcept;
 
     Allocator* allocator_;

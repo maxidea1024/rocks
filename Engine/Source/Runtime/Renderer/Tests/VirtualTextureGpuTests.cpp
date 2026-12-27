@@ -129,7 +129,7 @@ struct Bench {
                                   shaders.set,   retired,        graphs.frame};
         textures.BeginFrame(frame);
         textures.Update(GpuScene, frame.number);
-        const Result<void> added = textures.AddPasses(frame);
+        const Result<void> added = textures.AddPasses(frame, GpuScene);
         addError = added ? ErrorCode::None : added.Error();
         bool succeeded = added.IsOk();
         if (succeeded) {
@@ -640,6 +640,40 @@ TEST(VirtualTextureGpu_FreesPoolsNobodyUses) {
     REQUIRE(bench.Frame(id));
     CHECK(bench.textures.PoolCount() == 0);
     CHECK(bench.retired.Size() == retired + 1);
+}
+
+// 한 그래프에서 장면을 하나씩 끝낸다. 장면의 생산자와 테이블은 그 장면의 차례에만 돈다.
+TEST(VirtualTextureGpu_DrawsScenesOneAfterAnother) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer first(bench.graphs.allocator);
+    RecordingProducer second(bench.graphs.allocator);
+    const VirtualTextureId a = bench.Add(first);
+    const VirtualTextureId b = bench.Add(second, 4, 2, GpuOtherScene);
+    for (uint32 step = 0; step < 2; ++step) {
+        RenderGraph graph(bench.graphs.Next());
+        const SceneGpuFrame frame{bench.graphs.device, bench.graphs.handles, graph,
+                                  bench.cache,         bench.shaders.set,    bench.retired,
+                                  bench.graphs.frame};
+        bench.textures.BeginFrame(frame);
+        bench.textures.Update(GpuScene, frame.number);
+        REQUIRE(bench.textures.AddPasses(frame, GpuScene).IsOk());
+        CHECK(first.calls == 1 && second.calls == step);
+        const uint32 passes = graph.PassCount();
+        // 둘째 장면은 고르기 전이라 할 일이 없다.
+        REQUIRE(bench.textures.AddPasses(frame, GpuOtherScene).IsOk());
+        CHECK(graph.PassCount() == passes);
+        const auto early = bench.textures.Binding(frame, a);
+        CHECK(early.IsOk() && early.Value().ready == (step == 1));
+
+        bench.textures.Update(GpuOtherScene, frame.number);
+        REQUIRE(bench.textures.AddPasses(frame, GpuOtherScene).IsOk());
+        CHECK(first.calls == 1 && second.calls == 1);
+        const auto late = bench.textures.Binding(frame, b);
+        CHECK(late.IsOk() && late.Value().ready == (step == 1));
+        REQUIRE(graph.Execute().IsOk());
+        bench.textures.Complete(true);
+    }
 }
 
 TEST(VirtualTextureGpu_RemovesOnlyOneScene) {

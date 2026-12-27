@@ -50,8 +50,16 @@ public:
     RuntimeVirtualTexturePageGpu& operator=(const RuntimeVirtualTexturePageGpu&) = delete;
 
     // 셰이더를 이 집합에서 연다. 열었던 것은 버린다. 셰이더는 그 종류를 처음 쓸 때 연다. 장치마다
-    // 없는 압축 방식이 있어 미리 모두 열지 않는다. shaders는 다음 SetShaders까지 산다.
+    // 없는 압축 방식이 있어 미리 모두 열지 않는다. shaders는 다음 SetShaders나 Close까지 산다.
     void SetShaders(ShaderSet& shaders) noexcept;
+
+    // 셰이더와 집합을 놓는다. 다음 SetShaders까지 모든 함수가 NotReady다.
+    void Close() noexcept;
+
+    // shape의 타일을 넣는 데 쓸 셰이더를 연다. 이미 열었거나 셰이더가 필요 없는 배치면 바로
+    // 성공한다. 집합에 없는 셰이더는 한 번 Error를 남기고 다음 SetShaders까지 같은 오류를 돌려준다.
+    // 오류: SetShaders 전 NotReady, 셰이더가 없음 NotFound, 할당 실패.
+    Result<void> Open(const RuntimeVirtualTextureShape& shape) noexcept;
 
     // grid의 크기로 target들을 만든다. grid가 비었으면 InvalidArgument다.
     static Result<RuntimeVirtualTexturePageTextures>
@@ -67,17 +75,26 @@ public:
                                 Span<const VirtualTexturePageTarget> pages) noexcept;
 
 private:
+    // 여는 데 실패한 까닭을 적어 프레임마다 다시 열지 않는다. 할당 실패는 적지 않는다.
+    struct StoreShader {
+        PostShaderPass pass;
+        ErrorCode error = ErrorCode::None;
+    };
+
+    // shape의 타일을 넣는 셰이더다. 필요 없으면 null이다.
+    Result<const PostShaderPass*> StoreShaderFor(const RuntimeVirtualTextureShape& shape) noexcept;
+
     // 풀로 복사할 원본이다. blockSide는 texel 하나가 덮는 타일의 texel 수다.
     struct Sources {
         GraphTexture layers[VirtualTextureMaxLayers];
         int32 blockSide = 1;
     };
 
-    Result<void> Compress(PipelineCache& cache, RenderGraph& graph,
+    Result<void> Compress(PipelineCache& cache, RenderGraph& graph, const PostShaderPass& shader,
                           const RuntimeVirtualTextureShape& shape,
                           const RuntimeVirtualTexturePageTextures& textures, IntVec2 used,
                           Sources& out) noexcept;
-    Result<void> Pack(PipelineCache& cache, RenderGraph& graph,
+    Result<void> Pack(PipelineCache& cache, RenderGraph& graph, const PostShaderPass& shader,
                       const RuntimeVirtualTextureShape& shape,
                       const RuntimeVirtualTexturePageTextures& textures, IntVec2 used,
                       Sources& out) noexcept;
@@ -85,8 +102,8 @@ private:
     Allocator* allocator_;
     ShaderSet* shaders_ = nullptr;
     // 번호가 퍼뮤테이션이다. 압축은 BC와 ETC다.
-    PostShaderPass compress_[VirtualTextureContentCount * 2];
-    PostShaderPass pack_[VirtualTextureContentCount];
+    StoreShader compress_[VirtualTextureContentCount * 2];
+    StoreShader pack_[VirtualTextureContentCount];
 };
 
 } // namespace rocks::render

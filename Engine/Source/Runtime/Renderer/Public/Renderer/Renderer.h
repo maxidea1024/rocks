@@ -722,6 +722,7 @@ public:
 
     // 장면이다(없으면 nullptr).
     const RenderScene* FindScene(RenderSceneId id) const noexcept;
+    RenderScene* FindScene(RenderSceneId id) noexcept;
 
     // 장면의 GPU Scene이다(없으면 nullptr).
     const GpuScene* FindGpuScene(RenderSceneId id) const noexcept;

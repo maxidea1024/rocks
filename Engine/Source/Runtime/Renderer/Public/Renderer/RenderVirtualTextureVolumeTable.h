@@ -17,6 +17,8 @@ struct VirtualTextureVolumeChoice {
     uint32 row = 0;
     // 같은 texture를 담겠다고 한, 쓸 수 있는 볼륨의 수(1 이상)다.
     uint32 candidates = 0;
+    // 렌더러가 이 가상 텍스처를 만들지 못했다(SetUnavailable).
+    bool isUnavailable = false;
 };
 
 // 장면의 가상 텍스처 볼륨 테이블이다(Docs/Design/VirtualTexture 5.3절). SceneChangeList의 제거 →
@@ -66,6 +68,15 @@ public:
 
     // texture가 쓰는 볼륨이다(마지막 Choose). 쓰는 볼륨이 없으면 nullptr다.
     const RenderVirtualTextureVolumeDesc* FindActive(RenderVirtualTextureId texture) const noexcept;
+
+    // FindActive와 같지만, 만들지 못한 가상 텍스처면 nullptr다. 물체를 주 pass에서 뺄지 정할 때
+    // 쓴다. 그림이 없는데 물체를 빼면 화면에서 사라진다.
+    const RenderVirtualTextureVolumeDesc*
+    FindDrawable(RenderVirtualTextureId texture) const noexcept;
+
+    // 렌더러가 고른 볼륨의 가상 텍스처를 만들지 못했는지를 적는다. 다시 만들 때까지 남는다. 쓰는
+    // 볼륨이 없는 texture면 아무것도 하지 않는다.
+    void SetUnavailable(RenderVirtualTextureId texture, bool isUnavailable) noexcept;
 
     uint32 RowCount() const noexcept {
         return static_cast<uint32>(rows_.Size());
