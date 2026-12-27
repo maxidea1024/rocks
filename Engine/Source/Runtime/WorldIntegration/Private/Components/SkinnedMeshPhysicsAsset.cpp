@@ -57,11 +57,9 @@ Result<void> SkinnedMeshComponent::SetPhysicsAsset(const SoftObjectRef<PhysicsAs
         return ready;
     }
 
-    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    HoldEditEffect(EditEffect::Rebuild);
     auto assigned = AssignPhysicsAssetOverride(asset);
-    if (!held) {
-        ReleaseEditEffect(EditEffect::Rebuild);
-    }
+    ReleaseEditEffect(EditEffect::Rebuild);
 
     if (!(physicsAssetOverride_ == asset)) {
         // 사본 할당에 실패해 값이 그대로다.

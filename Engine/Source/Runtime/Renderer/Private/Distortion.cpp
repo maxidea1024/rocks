@@ -51,9 +51,9 @@ DistortionOffset ComputeDistortionOffset(const DistortionSurface& surface,
                  viewport.y * view.renderHeight / view.bufferHeight);
     out.clipped = math::Abs(buffer.x) < 1.0 / view.bufferWidth &&
                   math::Abs(buffer.y) < 1.0 / view.bufferHeight;
-    const double ratio = view.renderWidth / view.renderHeight;
-    buffer.x *= view.renderWidth * DistortionOffsetFudge * view.viewToClip00;
-    buffer.y *= view.renderHeight * -DistortionOffsetFudge * ratio * view.viewToClip00;
+    const double ratio = view.outputWidth / view.outputHeight;
+    buffer.x *= view.outputWidth * DistortionOffsetFudge * view.viewToClip00;
+    buffer.y *= view.outputHeight * -DistortionOffsetFudge * ratio * view.viewToClip00;
     out.offset = buffer;
     return out;
 }

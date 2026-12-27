@@ -26,6 +26,9 @@ public:
 private:
     Result<void> ReadFrom(const SkeletalMeshComponent& component,
                           SkeletonPose& pose) const noexcept;
+    // 자세를 더한 본의 기준 자리까지 읽는다. pose에는 component의 관절이 이미 있다.
+    static Result<void> ReadPlaces(const SkeletalMeshComponent& component,
+                                   SkeletonPose& pose) noexcept;
 
     const MeshPreview& preview_;
     NamePool& names_;

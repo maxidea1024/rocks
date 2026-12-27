@@ -1,9 +1,11 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Math/Transform.h>
 #include <Core/Memory/Allocator.h>
@@ -18,6 +20,7 @@
 #include <Object/TypeLease.h>
 #include <SmartObjects/SmartObjectDefinitionIssue.h>
 #include <SmartObjects/SmartObjectRuntimeBehavior.h>
+#include <SmartObjects/SmartObjectSlotShape.h>
 #include <SmartObjects/SmartObjectTagFilteringPolicy.h>
 #include <Tags/TagIdSet.h>
 #include <Tags/TagQuery.h>
@@ -60,6 +63,15 @@ public:
         uint16 slot = 0;
     };
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 레벨 에디터가 자리를 그리는 색과 모양과 크기(cm)다(8.2절).
+    struct Mark {
+        Color color;
+        SmartObjectSlotShape shape = SmartObjectSlotShape::Circle;
+        float size = 0.0f;
+    };
+#endif
+
     struct Slot {
         Slot(const tags::TagDictionary& dictionary, Allocator& allocator) noexcept
             : activityTags(dictionary, allocator), ownActivityTags(dictionary, allocator),
@@ -88,6 +100,9 @@ public:
         Array<const SmartObjectSlotUserCollision*> userCollisions;
         Array<Link> links;
         bool enabled = true;
+#if ROCKS_WITH_EDITOR_DATA
+        Mark mark;
+#endif
     };
 
     SmartObjectTemplate(const tags::TagDictionary& dictionary, Allocator& allocator) noexcept

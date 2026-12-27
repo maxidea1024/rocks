@@ -6,7 +6,8 @@
 #include <Meta/Annotations.h>
 
 // 메시 축소 설정이다(Docs/Design/MeshAnimationAssets 4.2절·5.5.1절 5, UE FMeshReductionSettings —
-// MeshReductionSettings.h). 축소기가 생길 때까지 모든 필드가 보존이다(저장·임포트만 한다).
+// MeshReductionSettings.h). 정적 메시 쿠킹이 종료 기준, 비율, 최대 수, 용접 거리, 기준 LOD,
+// pixelError를 쓴다(5.7절). 나머지는 보존이다(저장·임포트만 한다 — UE도 Simplygon만 읽는다).
 namespace rocks {
 
 // 자동 LOD 생성에서 메시 특징의 중요도다(UE EMeshFeatureImportance — 값 순서가 같다).
@@ -94,5 +95,13 @@ inline constexpr float MeshReductionNoReductionThreshold = 1.0f - math::KindaSma
 //   source.triangleCount);
 ROCKS_MESH_API bool IsMeshReductionActive(const MeshReductionSettings& settings, uint32 vertexCount,
                                           uint32 triangleCount) noexcept;
+
+// 두 설정의 모든 필드가 같은지다(실수는 비트 비교 — AreMeshBuildSettingsEqual과 같은 규칙). 필드를
+// 더하면 여기도 더한다.
+//
+// 사용 예:
+//   if (!AreMeshReductionSettingsEqual(edited, stored)) { stage(edited); }
+ROCKS_MESH_API bool AreMeshReductionSettingsEqual(const MeshReductionSettings& left,
+                                                  const MeshReductionSettings& right) noexcept;
 
 } // namespace rocks

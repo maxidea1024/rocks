@@ -253,7 +253,8 @@ internal static partial class MetaTests
                 "ROCKS_PROPERTY(ScriptReadOnly) rocks::OrderedMap<rocks::int32, rocks::tags::TagSet> sets;", TagPreamble),
             BindingThing("ROCKS_FUNCTION(ScriptCallable) rocks::Result<rocks::tags::TagSet> TryAct() noexcept;", TagPreamble),
             BindingThing("ROCKS_FUNCTION(ScriptCallable) rocks::Result<rocks::tags::Tag> TryAct() noexcept;", TagPreamble),
-            BindingThing("ROCKS_FUNCTION(ScriptCallable) rocks::Array<rocks::tags::Tag> Act() noexcept;", TagPreamble)],
+            BindingThing("ROCKS_FUNCTION(ScriptCallable) rocks::Array<rocks::tags::Tag> Act() noexcept;", TagPreamble),
+            BindingThing("ROCKS_FUNCTION(ScriptCallable) void Act(const rocks::Array<rocks::tags::Tag>& marks) noexcept;", TagPreamble)],
             "RMC2601", "cannot be shown to Sparks");
 
         // 클래스 참조(B4 개정 12·13 — ScriptRuntime 23장 27.9절 g4c1-D2·27.11절 g4d-D4): 최상위 `Class<T>?`(필드·struct 멤버), 타입 인자 안

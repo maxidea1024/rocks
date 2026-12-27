@@ -1,4 +1,6 @@
 #include "SmartObjectCollectionId.h"
+#include "SmartObjectCommands.h"
+#include "SmartObjectDrawSource.h"
 #include "SmartObjectWorldState.h"
 #include "SmartObjectsLog.h"
 #include "SmartObjectsSettingsRegistration.h"
@@ -50,7 +52,6 @@ WorldSubsystemType SmartObjectSubsystem::Type() noexcept {
         return Result<UniquePtr<WorldSubsystem>>::Success(
             UniquePtr<WorldSubsystem>(Move(created.Value())));
     };
-    type.shouldCreate = &WorldSubsystemGameOnly;
     return type;
 }
 
@@ -73,6 +74,26 @@ Result<void> SmartObjectSubsystem::Initialize(World& world) noexcept {
     return Result<void>::Success();
 }
 
+void SmartObjectSubsystem::PostInitialize(World& world) noexcept {
+    auto attached = detail::SmartObjectDrawSource::Attach(
+        world, {}, &SmartObjectSubsystem::DrawBounds, allocator_);
+    if (!attached) {
+        Log::Warning(LogSmartObjects, "Smart objects will not be drawn: {Error}",
+                     ErrorCodeName(attached.Error()));
+        return;
+    }
+
+    drawSource_ = Move(attached.Value());
+}
+
+void SmartObjectSubsystem::PreDeinitialize(World&) noexcept {
+    drawSource_.Reset();
+    // 편집 World를 돌리는 채로 닫는다. 컴포넌트는 이미 풀렸고 컴포넌트 없는 객체만 남았다.
+    if (IsRunning()) {
+        Stop(false);
+    }
+}
+
 void SmartObjectSubsystem::Deinitialize(World&) noexcept {
     state_.Reset();
     world_ = nullptr;
@@ -84,7 +105,13 @@ void SmartObjectSubsystem::OnWorldBeginPlay(World&) noexcept {
         return;
     }
 
+    Start();
+}
+
+void SmartObjectSubsystem::Start() noexcept {
     state_->phase = SmartObjectPhase::Running;
+    state_->commandTarget.objects = this;
+    detail::BindSmartObjectCommands(*world_, state_->commandTarget);
     AddPendingCollections();
     RegisterPending();
 }
@@ -104,7 +131,12 @@ void SmartObjectSubsystem::RegisterPending() noexcept {
 
     waiting.Sort(EarlierSmartObject<ObjectHandle>);
     for (const SmartObjectOrdered<ObjectHandle>& item : waiting) {
-        // 앞 컴포넌트의 event를 받은 쪽이 등록을 풀었으면 없다.
+        // 앞 컴포넌트의 event를 받은 쪽이 편집 World를 멈췄다. 남은 것은 다음 시작이 한다.
+        if (!IsRunning()) {
+            return;
+        }
+
+        // 그 쪽이 등록을 풀었으면 없다.
         if (!state_->pending.Erase(item.value)) {
             continue;
         }
@@ -130,7 +162,27 @@ void SmartObjectSubsystem::OnWorldEndPlay(World& world) noexcept {
         return;
     }
 
+    Stop(canStartAgain);
+}
+
+void SmartObjectSubsystem::Stop(bool canStartAgain) noexcept {
+    detail::UnbindSmartObjectCommands(state_->commandTarget);
     state_->phase = SmartObjectPhase::Ending;
+    state_->collectsWhileEnding = canStartAgain;
+    const auto keep = [this](ObjectHandle component, uint64 order) noexcept {
+        if (auto kept = state_->pending.Insert(component, order); !kept) {
+            Log::Error(LogSmartObjects,
+                       "A smart object component is lost when the world restarts: {Error}",
+                       ErrorCodeName(kept.Error()));
+        }
+    };
+    if (canStartAgain) {
+        for (const auto [component, order] : state_->released) {
+            keep(component, order);
+        }
+    }
+
+    state_->released.Clear();
     Array<SmartObjectOrdered<SmartObjectHandle>> remaining(allocator_);
     for (usize index = 0; index < state_->objects.SlotCount(); ++index) {
         const SmartObjectRuntime* const object = state_->objects.FindAt(index);
@@ -138,12 +190,9 @@ void SmartObjectSubsystem::OnWorldEndPlay(World& world) noexcept {
             continue;
         }
 
-        if (canStartAgain && !object->component.IsNull()) {
-            if (auto kept = state_->pending.Insert(object->component, object->serial); !kept) {
-                Log::Error(LogSmartObjects,
-                           "A smart object component is lost when the world restarts: {Error}",
-                           ErrorCodeName(kept.Error()));
-            }
+        // 없어지던 객체의 컴포넌트는 등록을 푸는 중이다.
+        if (canStartAgain && !object->destroying && !object->component.IsNull()) {
+            keep(object->component, object->serial);
         }
 
         // 할당에 실패하면 아래 두 번째 loop가 남은 것을 없앤다.
@@ -161,6 +210,7 @@ void SmartObjectSubsystem::OnWorldEndPlay(World& world) noexcept {
     }
 
     state_->moved.Clear();
+    state_->collectsWhileEnding = false;
     if (canStartAgain) {
         state_->phase = SmartObjectPhase::BeforeStart;
     }
@@ -185,8 +235,8 @@ Result<void> SmartObjectSubsystem::Register(SmartObjectComponent& component) noe
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (state_->phase != SmartObjectPhase::BeforeStart) {
-        // 시작에 실패해 정리하는 동안이면 모아 둔 것을 지우지 않는다.
+    if (state_->phase != SmartObjectPhase::BeforeStart && !state_->collectsWhileEnding) {
+        // World가 끝나는 동안이면 모아 둔 것을 지우지 않는다.
         if (auto running = CheckRunning("Register"); !running) {
             return running;
         }
@@ -275,6 +325,7 @@ Result<void> SmartObjectSubsystem::Unregister(SmartObjectComponent& component) n
     }
 
     (void)state_->pending.Erase(component.Handle());
+    (void)state_->released.Erase(component.Handle());
     const SmartObjectHandle object = component.SmartObject();
     // 레벨만 내려가고 게임은 계속될 때 모음의 객체는 남는다.
     if (IsInCollection(object) && state_->phase == SmartObjectPhase::Running &&
@@ -360,6 +411,7 @@ SmartObjectSubsystem::Insert(SharedPtr<const SmartObjectTemplate> definition,
 
     state_->objects[stored.Value()].proxy = proxy.Value();
     ++state_->nextSerial;
+    ++state_->layoutSerial;
     return Output::Success(ToSmartObjectHandle(stored.Value()));
 }
 
@@ -386,6 +438,7 @@ void SmartObjectSubsystem::DestroyNow(SmartObjectHandle object) noexcept {
 
     // 여기부터 이 객체를 꺼내는 곳은 이 함수뿐이다. 콜백이 저장소를 옮길 수 있어 다시 찾는다.
     found->destroying = true;
+    ++state_->layoutSerial;
     if (found->collectionId != Guid{}) {
         (void)state_->byCollectionId.Erase(found->collectionId);
         found->collectionId = Guid{};
@@ -470,6 +523,7 @@ Result<void> SmartObjectSubsystem::SetTransform(SmartObjectHandle object,
     }
 
     found->transform = transform;
+    ++state_->layoutSerial;
     // 앞서 밀린 컴포넌트의 이동은 이 값이 덮는다.
     found->moved = false;
     found->moveFailed = false;
@@ -547,6 +601,7 @@ bool SmartObjectSubsystem::FlushMove(SmartObjectRuntime* object) noexcept {
     }
 
     object->moveFailed = !moved;
+    state_->layoutSerial += moved ? 1 : 0;
     return moved.IsOk();
 }
 

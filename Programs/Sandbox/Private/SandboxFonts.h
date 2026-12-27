@@ -75,7 +75,8 @@ public:
 private:
     struct State;
 
-    Allocator& allocator_;
+    // 글꼴 없는 빌드는 쓰지 않는다.
+    [[maybe_unused]] Allocator& allocator_;
     UniquePtr<State> state_;
 };
 

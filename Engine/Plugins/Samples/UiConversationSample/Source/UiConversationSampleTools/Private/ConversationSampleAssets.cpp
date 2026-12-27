@@ -419,18 +419,20 @@ Result<void> AddChatInput(WidgetAssetBuilder& builder, ObjectHandle content) noe
         return Result<void>::Failure(button.Error());
     }
 
-    if (auto padded = builder.Edit<ui::ButtonWidget>(
-            button.Value(),
-            [](ui::ButtonWidget& value) noexcept { return value.SetPadding(ChatSendPadding); });
-        !padded) {
-        return padded;
+    auto label = AddLabel(builder, button.Value(), "SendLabel", ChatFontSize, ButtonCaptionTint);
+    if (!label) {
+        return Result<void>::Failure(label.Error());
     }
 
-    auto label = AddLabel(builder, button.Value(), "SendLabel", ChatFontSize, ButtonCaptionTint);
-    return label ? builder.Edit<ui::TextLabelWidget>(
-                       label.Value(),
-                       [&](ui::TextLabelWidget& value) noexcept { return value.SetText(caption); })
-                 : Result<void>::Failure(label.Error());
+    if (auto placed = builder.Place(label.Value(), {.padding = ChatSendPadding,
+                                                    .horizontal = ui::StackAlignment::Center,
+                                                    .vertical = ui::StackAlignment::Center});
+        !placed) {
+        return placed;
+    }
+
+    return builder.Edit<ui::TextLabelWidget>(
+        label.Value(), [&](ui::TextLabelWidget& value) noexcept { return value.SetText(caption); });
 }
 
 Result<void> BuildChatTree(WidgetAssetBuilder& builder) noexcept {

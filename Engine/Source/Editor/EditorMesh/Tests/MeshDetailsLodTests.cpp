@@ -398,8 +398,8 @@ TEST(MeshDetailsLods_ReductionAndBuild) {
     CHECK(details.KeyOf(1, "ReductionSettings/percentTriangles") != 0u);
 }
 
-// 정적 메시 Screen Size는 섹션 뒤, 빌드 묶음 앞에 있고 자동 계산이면 꺼진다. 축소 묶음은 없고 기본
-// 필드 행은 숨긴다.
+// 정적 메시 Screen Size는 섹션 뒤, 빌드 묶음 앞에 있고 자동 계산이면 꺼진다. 축소 묶음은 빌드
+// 묶음 뒤에 있고 기본 필드 행은 숨긴다.
 TEST(MeshDetailsLods_StaticScreenSize) {
     Scene scene;
     REQUIRE(scene.ready);
@@ -408,11 +408,11 @@ TEST(MeshDetailsLods_StaticScreenSize) {
     const uint64 row = details.KeyOf(0, "ScreenSize");
     REQUIRE(row != 0u);
     const uint64 category = details.CategoryOf("LOD 0");
-    REQUIRE(details.Source().ChildCount(category) == 3u);
+    REQUIRE(details.Source().ChildCount(category) == 4u);
     CHECK(details.Source().ChildKey(category, 1) == row);
     CHECK(details.Source().ChildKey(category, 2) == details.KeyOf(0, "BuildSettings"));
     CHECK(!details.RowEnabled(row));
-    CHECK(details.KeyOf(0, "ReductionSettings") == 0u);
+    CHECK(details.Source().ChildKey(category, 3) == details.KeyOf(0, "ReductionSettings"));
     CHECK(details.KeyOf(0, "LODInfo") == 0u);
     CHECK(!details.view->FindField("StaticMesh/LOD Settings/sourceLods").IsValid());
 

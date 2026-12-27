@@ -34,7 +34,7 @@ TEST(UiWidget_ViewportPlacementAndTransformsSurviveReattachment) {
     REQUIRE(overlay && widget);
     auto& parent = *overlay.Value().Get().Value();
     auto& progress = *widget.Value().Get().Value();
-    REQUIRE(parent.AddChild(objects, leaf.Value().Handle()));
+    REQUIRE(parent.AddAlignedChild(objects, leaf.Value().Handle(), {}));
     REQUIRE(parent.GetChildAt(objects, 0));
     CHECK(parent.GetChildAt(objects, 0).Value() == leaf.Value().Handle());
     CHECK(parent.GetChildIndex(objects, leaf.Value().Handle()).Value() == 0);

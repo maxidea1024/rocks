@@ -370,13 +370,13 @@ Result<void> AddDownsampleChain(RenderGraph& graph, const PostChainShaders& open
     return Result<void>::Success();
 }
 
-// Gaussian blur 한 쌍이다(29.7절 — UE AddGaussianBlurPass): 가로(fast면 폭 반 — horizontalSize,
-// additive 없음, 가중 배율 1) → 세로(원래 크기, tint, additive가 null이 아니면 그 텍스처를 더함).
-// mirror면 표본을 mirror 주소로 한다(51.4.3절 PP1c1 — UE UseMirrorAddressMode, 아니면 경계 밖 0).
+// Gaussian blur 한 쌍이다(29.7절 — UE AddGaussianBlurPass): 가로(additive 없음, 가중 배율
+// 1) → 세로(tint, additive가 null이 아니면 그 텍스처를 더함). 두 pass 모두 단 크기다 — UE
+// r.FastBlurThreshold의 반 너비 가로 pass는 쓰지 않는다(29.7절 bloom 안정). mirror면 표본을
+// mirror 주소로 한다(51.4.3절 PP1c1 — UE UseMirrorAddressMode, 아니면 경계 밖 0).
 struct GaussianBlurStep {
     GraphTexture filter{};
     IntVec2 size;
-    IntVec2 horizontalSize;
     double radius = 0.0;
     float tint[3] = {1.0f, 1.0f, 1.0f};
     GraphTexture additive{};
@@ -399,7 +399,7 @@ Result<GraphTexture> AddGaussianBlur(RenderGraph& graph, const PostChainShaders&
     const float mirror = step.mirror ? 1.0f : 0.0f;
 
     GraphTexture horizontal{};
-    auto horizontalWrite = CreateBloomTexture(graph, step.horizontalSize, step.nameX, horizontal);
+    auto horizontalWrite = CreateBloomTexture(graph, step.size, step.nameX, horizontal);
     if (!horizontalWrite) {
         return Result<GraphTexture>::Failure(horizontalWrite.Error());
     }
@@ -412,13 +412,11 @@ Result<GraphTexture> AddGaussianBlur(RenderGraph& graph, const PostChainShaders&
     blurX.reads[1] = step.empty;
     blurX.readCount = 2;
     blurX.target = horizontalWrite.Value();
-    blurX.groups =
-        GroupCountFor(static_cast<uint32>(step.horizontalSize.x),
-                      static_cast<uint32>(step.horizontalSize.y), BloomGroupSide, BloomGroupSide);
+    blurX.groups = GroupCountFor(static_cast<uint32>(step.size.x), static_cast<uint32>(step.size.y),
+                                 BloomGroupSide, BloomGroupSide);
     blurX.what = step.nameX;
     blurX.constants.sizes = {static_cast<float>(step.size.x), static_cast<float>(step.size.y),
-                             static_cast<float>(step.horizontalSize.x),
-                             static_cast<float>(step.horizontalSize.y)};
+                             static_cast<float>(step.size.x), static_cast<float>(step.size.y)};
     blurX.constants.kernel = {inverseX, 0.0f, static_cast<float>(clamped), integerRadius};
     blurX.constants.tint = {1.0f, 1.0f, 1.0f, 0.0f};
     blurX.constants.additive = {1.0f, 1.0f, mirror, 0.0f};
@@ -440,8 +438,7 @@ Result<GraphTexture> AddGaussianBlur(RenderGraph& graph, const PostChainShaders&
     blurY.groups = GroupCountFor(static_cast<uint32>(step.size.x), static_cast<uint32>(step.size.y),
                                  BloomGroupSide, BloomGroupSide);
     blurY.what = step.nameY;
-    blurY.constants.sizes = {static_cast<float>(step.horizontalSize.x),
-                             static_cast<float>(step.horizontalSize.y),
+    blurY.constants.sizes = {static_cast<float>(step.size.x), static_cast<float>(step.size.y),
                              static_cast<float>(step.size.x), static_cast<float>(step.size.y)};
     blurY.constants.kernel = {0.0f, inverseY, static_cast<float>(clamped), integerRadius};
     blurY.constants.tint = {step.tint[0], step.tint[1], step.tint[2], additive ? 1.0f : 0.0f};
@@ -590,7 +587,6 @@ Result<GraphTexture> AddBloomPasses(RenderGraph& graph, const PostChainShaders& 
         GaussianBlurStep blur;
         blur.filter = chain[stage];
         blur.size = stagePlan.size;
-        blur.horizontalSize = stagePlan.horizontalSize;
         blur.radius = stagePlan.radius;
         for (uint32 channel = 0; channel < 3; ++channel) {
             blur.tint[channel] = stagePlan.tint[channel];
@@ -2183,9 +2179,6 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         blur.size = size;
         blur.radius = BloomBlurRadius(
             size.x, static_cast<double>(settings.localExposureBlurredLuminanceKernelSizePercent));
-        blur.horizontalSize = blur.radius >= PostBloomFastBlurRadius
-                                  ? BloomDownscaledExtent(size, IntVec2(2, 1))
-                                  : size;
         blur.empty = additiveEmpty.Value();
         blur.mirror = true;
         blur.pass = &LocalExposureBlurPassName;

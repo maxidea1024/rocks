@@ -21,7 +21,7 @@ public sealed class Ignis : EngineModuleRules
     // Localization: the Text a bake diagnostic is shown as (section 14.16.5) and the progress texts of a session (section 14.16.4).
     protected override string[] PublicDependencies =>
         ["Core", "ObjectRuntime", "IgnisCore", "StaticLighting", "StaticLightingTypes", "World", "AssetDatabase", "Task",
-            "TargetProfiles", "StaticLightingWorld", "Progress", "Localization"];
+            "TargetProfiles", "StaticLightingWorld", "Progress", "Localization", "LevelAssetsEditor"];
 
     // WorldIntegration: the static mesh components. Mesh and MeshTools: the static mesh asset, the
     // bake LOD build, the lightmap restrictions, the UV check and the shared LOD comparison. AssetRuntime: the mesh package bulk.
@@ -44,5 +44,5 @@ public sealed class Ignis : EngineModuleRules
         ["WorldIntegration", "Renderer", "Mesh", "MeshSource", "MeshTools", "AssetRuntime", "Material", "Texture",
             "TextureTools", "Terrain", "MaterialCook", "MaterialCompiler", "MaterialSchema", "NodeGraph", "ShaderCore", "AssetCooker",
             "DeterministicMath", "RenderBase", "MaterialRuntime", "IgnisCpu", "AssetNugget", "Serialization", "LevelAssets",
-            "LevelAssetsEditor", "ContentHashing"];
+            "ContentHashing"];
 }

@@ -1,0 +1,14 @@
+# Rebuilt by the scripts: Blender stages, make_textures.py, make_fighter_textures.py, make_carrier_content.py.
+/Export/
+/Textures/
+/Materials/
+/*.blend*
+# The same of the lighting room.
+/LightingRoom/Export/
+/LightingRoom/Textures/
+/LightingRoom/Materials/
+# Downloaded, not rebuilt; make_carrier_content.py names the source.
+/Music/
+# Rebuilt by make_radio.py.
+/Radio/
+__pycache__/

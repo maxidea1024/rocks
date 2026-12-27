@@ -72,7 +72,7 @@ bool AddMorph(MeshSource& mesh, StringView name, float height) noexcept {
     }
 
     shape.Positions()[2].z += height;
-    return WriteMorphShape(shape, name, false, mesh).IsOk();
+    return WriteMorphShape(shape, name, MorphShapeNormals::Ignore, mesh).IsOk();
 }
 
 // morph name이 옮기는 첫 정점의 높이다. 없으면 0이다.

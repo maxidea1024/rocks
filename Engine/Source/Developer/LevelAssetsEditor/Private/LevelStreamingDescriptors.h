@@ -34,14 +34,26 @@ struct LevelStreamingDraft {
 // 만든다. 배치 원소의 인스턴스 Guid는 hooks의 LevelPlacementRemapExtension으로 읽는다. World를
 // 바꾸지 않는다. asset은 로그용이다.
 //
+// 메시 정보가 아직 오지 않은 Component의 크기는 packages에서 그 메시를 잠깐 열어 읽는다(2.5.1절).
+// 읽지 못한 메시는 한 줄로 알리고 그 Component를 상자에서 뺀다.
+//
 // 위치를 알 수 없는 공간 로드 Actor(root 없음·유한하지 않은 bounds)와 펼치지 못한 배치는 공간
 // 로드를 끈 행으로 적고 한 줄로 알린다(스트리밍을 켠 레벨은 Warning, 아니면 Info). 인스턴스 hook이
 // 없는 배치 원소는 행을 만들지 못한다(타입마다 Warning).
 //
 // 오류: 객체 접근 오류, 참조 모으기 오류(CollectActorReferences), 이름 조회 오류, 할당 실패.
 Result<void> DraftLevelStreaming(Allocator& allocator, World& world, ObjectHandle level,
-                                 AssetId asset, const AssetTypeHookTable* hooks,
+                                 AssetId asset, EditorPackageSet& packages,
+                                 const AssetTypeHookTable* hooks,
                                  LevelStreamingDraft& out) noexcept;
+
+// 레벨 에셋 asset에 저장된 스트리밍 정보를 out에 복사한다. 쿠킹이 읽는 값이다. asset은 packages에
+// 열려 있어야 한다. out.layers는 비운다(층 에셋은 저장할 때 보았다).
+//
+// 오류: 열려 있지 않음 NotReady, 레벨 에셋이 아님 TypeMismatch, 객체 접근 오류, 할당 실패, 에디터
+// 데이터가 없는 구성 Unsupported.
+Result<void> ReadSavedLevelStreaming(EditorPackageSet& packages, AssetId asset,
+                                     LevelStreamingDraft& out) noexcept;
 
 // layers가 모두 월드 층 에셋(WorldLayerAsset)인지 set의 색인으로 본다. 색인에 없는 대상은
 // 넘어간다(의존 표가 없는 대상으로 이미 알린다). 오류: 다른 타입 TypeMismatch(Error 로그 — wrong에
