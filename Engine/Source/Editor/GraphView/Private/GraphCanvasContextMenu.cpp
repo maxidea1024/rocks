@@ -61,7 +61,7 @@ constexpr TextLiteral ContextStraightenEntry = Loc(
 constexpr TextLiteral ContextStraightenNodeEntry =
     Loc("GraphView.ContextMenu.StraightenNodeEntry", "Straighten Connection to {NodeTitle}");
 constexpr TextLiteral ContextResetPin =
-    Loc("GraphView.ContextMenu.ResetPinValue", "Reset to Default Value");
+    Loc("GraphView.ContextMenu.ResetPinValue", "Reset Pin to Default Value");
 constexpr TextLiteral ContextDeleteOrphan =
     Loc("GraphView.ContextMenu.DeleteOrphanedPin", "Delete Orphaned Pin");
 // 노드 항목이다(UE MaterialGraphNode·FGraphEditorCommands 원문).
@@ -249,7 +249,7 @@ Result<void> GraphCanvas::OpenNodeContextMenu(Guid node, Vec2 graphPoint, uint32
     }
 
     SelectForContextMenu(node);
-    return OpenContextMenuAt(GraphContextMenuKind::Node, node, target, graphPoint, user);
+    return OpenContextMenuAt(GraphContextMenuKind::Node, node, target, graphPoint, user, {});
 }
 
 Result<void> GraphCanvas::OpenPinContextMenu(const GraphPinRef& pin, Vec2 graphPoint,
@@ -259,7 +259,7 @@ Result<void> GraphCanvas::OpenPinContextMenu(const GraphPinRef& pin, Vec2 graphP
     }
 
     SelectForContextMenu(pin.node);
-    return OpenContextMenuAt(GraphContextMenuKind::Pin, pin.node, pin, graphPoint, user);
+    return OpenContextMenuAt(GraphContextMenuKind::Pin, pin.node, pin, graphPoint, user, {});
 }
 
 Result<void> GraphCanvas::OpenCommentContextMenu(Guid comment, Vec2 graphPoint,
@@ -280,13 +280,13 @@ Result<void> GraphCanvas::OpenCommentContextMenu(Guid comment, Vec2 graphPoint,
 
     SelectCommentForContextMenu(comment);
     contextComment_ = comment;
-    return OpenContextMenuAt(GraphContextMenuKind::Comment, Guid{}, GraphPinRef{}, graphPoint,
-                             user);
+    return OpenContextMenuAt(GraphContextMenuKind::Comment, Guid{}, GraphPinRef{}, graphPoint, user,
+                             {});
 }
 
 Result<void> GraphCanvas::OpenContextMenuAt(GraphContextMenuKind kind, Guid node,
-                                            const GraphPinRef& pin, Vec2 graphPoint,
-                                            uint32 user) noexcept {
+                                            const GraphPinRef& pin, Vec2 graphPoint, uint32 user,
+                                            const ContextMenuPart& part) noexcept {
     if (contextAnchor_.Get() == nullptr || model_.Get() == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -294,6 +294,8 @@ Result<void> GraphCanvas::OpenContextMenuAt(GraphContextMenuKind kind, Guid node
     CloseActionMenu();
     CloseContextMenu();
     contextKind_ = kind;
+    contextButton_ = part.button;
+    contextInnerPin_ = part.innerPin;
     contextNode_ = node;
     contextPin_ = pin;
     contextPoint_ = graphPoint;
@@ -358,6 +360,14 @@ Result<SharedPtr<ui::Element>> GraphCanvas::MakeContextMenu() noexcept {
     }
 
     ui::MenuBuilder menu(context.Value(), contextAnchor_.Get());
+    if (contextButton_) {
+        return MakeControlMenu(menu);
+    }
+
+    if (contextInnerPin_) {
+        return MakeInnerPinMenu(menu);
+    }
+
     Result<void> built = contextKind_ == GraphContextMenuKind::Pin ? BuildPinContextMenu(menu)
                          : contextKind_ == GraphContextMenuKind::Comment
                              ? BuildCommentContextMenu(menu)
@@ -705,6 +715,7 @@ Result<void> GraphCanvas::BuildPinContextMenu(ui::MenuBuilder& menu) noexcept {
     }
 
     AddStraightenPinEntries(menu);
+    ExtendContextMenu(menu, GraphContextMenuSections::PinValues);
     if (editable && stored && !orphan) {
         menu.AddEntry(Text(ContextResetPin),
                       {.execute = Delegate<void()>::CreateLambda(

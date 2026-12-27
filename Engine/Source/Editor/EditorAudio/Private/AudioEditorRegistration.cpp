@@ -7,6 +7,7 @@
 #include "AudioAssetCreate.h"
 #include "EditorAudioLog.h"
 #include "SoundPreviewMenu.h"
+#include "TryoutVolumeMenu.h"
 
 #include <AudioAssets/AttenuationSettings.generated.h>
 #include <AudioAssets/AttenuationSettings.h>
@@ -318,11 +319,21 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
     }
 
     menus_ = Move(menus.Value());
+    auto volumeMenu = RegisterTryoutVolumeMenu(shell.menus, tryout_, allocator_, lease);
+    if (!volumeMenu) {
+        Log::Error(LogEditorAudio, "The Tryout volume menu could not be registered ({Error})",
+                   ErrorCodeName(volumeMenu.Error()));
+        Release();
+        return Result<void>::Failure(volumeMenu.Error());
+    }
+
+    volumeMenu_ = Move(volumeMenu.Value());
     registered_ = true;
     return Result<void>::Success();
 }
 
 void AudioEditorRegistration::Release() noexcept {
+    volumeMenu_.Reset();
     menus_.Reset();
     for (AssetKindToken& kind : kinds_) {
         kind.Reset();

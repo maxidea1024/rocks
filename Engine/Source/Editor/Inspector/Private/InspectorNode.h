@@ -164,6 +164,8 @@ struct InspectorNode {
     // 범주 마디의 고급 펼침이다(29장 ST6d7 InspectorLayoutBuilder::SetShowAdvanced — 없으면 값
     // 없음).
     Optional<bool> showAdvanced{};
+    // 범주 마디를 처음에 접는다(29장 ST6d13 InspectorLayoutBuilder::SetInitiallyCollapsed).
+    bool initiallyCollapsed = false;
 };
 
 // 행이 편집을 막는지다: 필드 메타(DisplayOnly·ReadOnly — 지을 때)나 행 hook(InspectorEditGate —

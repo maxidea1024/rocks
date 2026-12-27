@@ -1,3 +1,4 @@
+#include "RenderSceneTestSupport.h"
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
 #include <AssetRuntime/Tests/SavedEntriesPreparer.h>
 
@@ -1027,7 +1028,12 @@ struct LoadRig {
         desc.kind = WorldKind::Game;
         desc.outerSubsystems = outer;
         if (withLoader) {
-            desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, withPhysics ? 3 : 1);
+            usize count = withPhysics ? 3 : 1;
+            if (connection != nullptr) {
+                subsystemTypes[count++] = RenderSceneSubsystem::Type();
+            }
+
+            desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, count);
         }
 
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
@@ -1041,6 +1047,11 @@ struct LoadRig {
         }
 
         if (withLoader && bind && !Loader()->BindManager(*manager)) {
+            return false;
+        }
+
+        if (connection != nullptr &&
+            !world->GetSubsystem<RenderSceneSubsystem>()->AttachConnection(connection)) {
             return false;
         }
 
@@ -1321,8 +1332,10 @@ struct LoadRig {
     TestLoaderWorker worker;
     AssetManagerConfig managerConfig;
     UniquePtr<AssetManager> manager;
-    // [0] loader, [1] 물리 장면, [2] 재질 해석 접점(StartWorld의 withPhysics).
-    WorldSubsystemType subsystemTypes[3];
+    // [0] loader, [1] 물리 장면, [2] 재질 해석 접점(StartWorld의 withPhysics), 그 뒤 렌더 장면.
+    WorldSubsystemType subsystemTypes[4];
+    // StartWorld가 렌더 장면을 만들어 붙일 연결이다(null이면 렌더 장면 없음). World보다 오래 산다.
+    RenderSceneConnection* connection = nullptr;
     // StartWorld가 World 바깥 조회 창으로 넘긴다(빈 값이면 바깥 없음 — 37.13절 3 시험).
     OuterSubsystemLookup outer{};
     UniquePtr<World> world;
@@ -1360,6 +1373,71 @@ TEST(MeshLoad_RequestAppliesCopyAndDelaysStart) {
     REQUIRE(rig.world->Tick(FrameSeconds));
     CHECK(rig.Playing(actor) && rig.world->Stats().waitingToStart == 0);
     CHECK(rig.ResidentUnits() > 0);
+}
+
+// 렌더 캐시가 다른 AssetManager를 쓰는 연결(에디터의 Tryout — 게임은 자기 manager로 로드하고 셸
+// 캐시로 그린다)에서도 메시가 그려진다: 그때는 lease 없이 에셋 id로 잡는다. 같은 manager면
+// 컴포넌트가 쥔 판을 잡는다.
+TEST(MeshLoad_DrawsThroughCachesOfAnotherManager) {
+    using namespace rocks::test::render_scene_test_support;
+    for (const bool sameManager : {true, false}) {
+        SystemAllocator allocator;
+        rocks::render::testing::RecordingDevice device(allocator);
+        rocks::render::RenderLane lane(allocator, device);
+        rocks::render::RenderLaneConfig laneConfig;
+        laneConfig.mode = rocks::render::RenderLaneMode::Inline;
+        laneConfig.hangTimeoutMs = 0;
+        REQUIRE(lane.Start(laneConfig));
+        {
+            FakeResources resources;
+            RenderSceneConnection connection(allocator, resources, lane);
+            REQUIRE(connection.Start());
+            LoadRig editor;
+            REQUIRE(editor.StartAssets());
+            LoadRig game;
+            REQUIRE(game.StartAssets());
+            resources.assetManager = sameManager ? game.manager.Get() : editor.manager.Get();
+            game.connection = &connection;
+            REQUIRE(game.StartWorld());
+            ObjectHandle actor;
+            ObjectHandle mesh;
+            REQUIRE(game.Spawn(MeshA, actor, mesh));
+            REQUIRE(game.Settle());
+            const AssetLease* lease =
+                game.Loader()->FindLease(mesh, StaticMeshComponent::StaticMeshAssetSlot);
+            REQUIRE(lease != nullptr);
+
+            FrameArena arena(allocator);
+            usize adds = 0;
+            constexpr int32 FrameCount = 4;
+            for (int32 round = 0; round < FrameCount; ++round) {
+                (void)arena.Reset();
+                REQUIRE(game.world->Tick(FrameSeconds));
+                connection.Update();
+                RenderSceneFrame frame;
+                REQUIRE(connection.BuildFrame(arena, nullptr, nullptr, frame));
+                for (const auto& packet : frame.packets) {
+                    adds += packet.changes.adds.Size();
+                }
+
+                connection.Commit(true);
+                // 메시 뒤에 요청한 머티리얼을 준비시킨다.
+                for (usize entry = 0; entry < resources.count; ++entry) {
+                    resources.entries[entry].state = MaterialRenderState::Ready;
+                }
+            }
+
+            CHECK(adds == 1);
+            CHECK(resources.lastMeshKey.asset == FixedId(MeshA));
+            CHECK(resources.lastMeshKey.version ==
+                  (sameManager ? lease->Object() : ObjectHandle{}));
+            auto* scene = game.world->GetSubsystem<RenderSceneSubsystem>();
+            CHECK(scene->PendingPrimitives() == 0 && scene->LivePrimitives() == 1);
+            game.CloseWorld();
+        }
+
+        CHECK(lane.Shutdown());
+    }
 }
 
 // 33.7절 2: A 대기 중 B로 바꾸면 A 통지를 버리고 B만, B 준비 뒤 C로 바꾸면 사본을 지우고 C 통지에서

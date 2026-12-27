@@ -16,6 +16,8 @@ struct EqsDrawStyle {
     // 편집 World에서 고르지 않은 Actor의 것도 그린다. EqsDrawComponent::drawOnlyWhenSelected보다
     // 앞선다.
     bool drawUnselected = false;
+
+    bool operator==(const EqsDrawStyle&) const = default;
 };
 
 } // namespace rocks

@@ -8,6 +8,7 @@
 
 namespace rocks::ui {
 
+class Frame;
 class TextLabel;
 class TextShaper;
 
@@ -29,6 +30,9 @@ struct ToolBarContentArgs {
     Optional<float> iconSize{};
     // 만든 칸 글자를 받을 자리다(글을 나중에 바꾸는 단추 — 필요 없으면 null).
     SharedPtr<TextLabel>* madeLabel = nullptr;
+    // 만든 아이콘 칸을 받을 자리다(아이콘을 나중에 바꾸는 단추 — 필요 없으면 null, 아이콘이 없으면
+    // 그대로 둔다).
+    SharedPtr<Frame>* madeIcon = nullptr;
 };
 
 Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator,

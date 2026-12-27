@@ -31,6 +31,34 @@ struct KindRow {
     bool create;
 };
 
+// 메뉴를 만드는 재료다.
+struct MenuFixture {
+    explicit MenuFixture(Allocator& memory) noexcept : allocator(memory), app(memory) {
+        auto shaper = SharedPtr<editor::test::GraphViewTestShaper>::TryMake(allocator, allocator);
+        REQUIRE(shaper);
+        const SharedPtr<ui::TextShaper> labels = shaper.Value();
+        Allocator* source = &allocator;
+        auto made = SharedPtr<ui::MenuContext>::TryMake(
+            allocator, allocator, app,
+            ui::MenuLabelFactory::CreateLambda(
+                [source, labels](const Text& text, const ui::FontStyle& font) noexcept {
+                    return ui::MakeStyledLabel(*source, labels, text, font);
+                }));
+        REQUIRE(made);
+        context = made.Value();
+    }
+
+    Allocator& allocator;
+    ui::Application app;
+    SharedPtr<ui::MenuContext> context;
+};
+
+editor::AssetCreator MakeCreator() noexcept {
+    return editor::AssetCreator::CreateLambda([](const editor::AssetCreateArgs&) noexcept {
+        return Result<AssetId>::Failure(ErrorCode::Unsupported);
+    });
+}
+
 TEST(AssetBrowser_CreateMenuGroupsKinds) {
     SystemAllocator allocator;
     editor::AssetKindRegistry kinds(allocator);
@@ -46,10 +74,7 @@ TEST(AssetBrowser_CreateMenuGroupsKinds) {
     for (const KindRow& row : rows) {
         editor::AssetCreator create;
         if (row.create) {
-            create =
-                editor::AssetCreator::CreateLambda([](const editor::AssetCreateArgs&) noexcept {
-                    return Result<AssetId>::Failure(ErrorCode::Unsupported);
-                });
+            create = MakeCreator();
         }
 
         auto token = kinds.Register({.type = TypeId{77, row.type},
@@ -61,25 +86,16 @@ TEST(AssetBrowser_CreateMenuGroupsKinds) {
         tokens[count++] = Move(token.Value());
     }
 
-    auto shaper = SharedPtr<editor::test::GraphViewTestShaper>::TryMake(allocator, allocator);
-    REQUIRE(shaper);
-    const SharedPtr<ui::TextShaper> labels = shaper.Value();
-    ui::Application app(allocator);
-    auto context = SharedPtr<ui::MenuContext>::TryMake(
-        allocator, allocator, app,
-        ui::MenuLabelFactory::CreateLambda(
-            [&allocator, labels](const Text& text, const ui::FontStyle& font) noexcept {
-                return ui::MakeStyledLabel(allocator, labels, text, font);
-            }));
-    REQUIRE(context);
-    ui::MenuBuilder menu(context.Value(), nullptr);
+    MenuFixture fixture(allocator);
+    REQUIRE(fixture.context);
+    ui::MenuBuilder menu(fixture.context, nullptr);
     usize direct = 0;
     usize* entries = &direct;
     REQUIRE(editor::FillCreatableKinds(
         allocator, menu, kinds, AssetCategoryBit(AssetCategory::Audio),
-        [entries](ui::MenuBuilder& target, const AssetKindDesc& kind) noexcept {
+        [entries](ui::MenuBuilder& target, const editor::AssetBrowserCreateItem& item) noexcept {
             ++*entries;
-            target.AddEntry(kind.displayName, {});
+            target.AddEntry(*item.name, {});
         }));
     CHECK(direct == 1);
     auto panel = menu.MakePanel();
@@ -91,6 +107,62 @@ TEST(AssetBrowser_CreateMenuGroupsKinds) {
         REQUIRE(row != nullptr && row->ChildCount() != 0);
         CHECK(ui::StaticElementCast<ui::TextLabel>(row->ChildAt(0))->GetText() == expected[at]);
     }
+}
+
+// 따로 등록한 만드는 방법과 머리글 묶음이다(33.12절 11).
+TEST(AssetBrowser_CreateMenuShowsSectionsAndCreations) {
+    SystemAllocator allocator;
+    editor::AssetKindRegistry kinds(allocator);
+    constexpr uint32 Material = AssetCategoryBit(AssetCategory::Material);
+    constexpr TypeId Function{77, 1};
+    auto function = kinds.Register({.type = Function,
+                                    .displayName = Text(Invariant("Function")),
+                                    .categories = Material,
+                                    .create = MakeCreator(),
+                                    .createSection = Text(Invariant("Advanced"))});
+    auto plain = kinds.Register({.type = TypeId{77, 2},
+                                 .displayName = Text(Invariant("Material")),
+                                 .categories = Material,
+                                 .create = MakeCreator()});
+    auto layer = kinds.RegisterCreation({.type = Function,
+                                         .displayName = Text(Invariant("Layer")),
+                                         .defaultName = "NewLayer",
+                                         .categories = Material,
+                                         .create = MakeCreator(),
+                                         .createSection = Text(Invariant("Layers"))});
+    auto blend = kinds.RegisterCreation({.type = Function,
+                                         .displayName = Text(Invariant("Blend")),
+                                         .defaultName = "NewBlend",
+                                         .categories = Material,
+                                         .create = MakeCreator(),
+                                         .createSection = Text(Invariant("Layers"))});
+    REQUIRE(function && plain && layer && blend);
+    CHECK(editor::HasCreatableKinds(kinds, Material));
+    CHECK(!editor::HasCreatableKinds(kinds, AssetCategoryBit(AssetCategory::Audio)));
+
+    MenuFixture fixture(allocator);
+    REQUIRE(fixture.context);
+    ui::MenuBuilder menu(fixture.context, nullptr);
+    struct Seen {
+        String names;
+        uint64 creations[4] = {};
+        usize count = 0;
+    } seen{.names = String(allocator)};
+    Seen* log = &seen;
+    REQUIRE(editor::FillCreatableKinds(
+        allocator, menu, kinds, Material,
+        [log](ui::MenuBuilder& target, const editor::AssetBrowserCreateItem& item) noexcept {
+            REQUIRE(log->count < 4);
+            REQUIRE(log->names.TryAppend(item.name->SourcePattern()));
+            REQUIRE(log->names.TryAppend(";"));
+            log->creations[log->count++] = item.creation;
+            target.AddEntry(*item.name, {});
+        }));
+    // 머리글 없는 것이 먼저고, 묶음은 처음 나온 순서다.
+    CHECK(seen.names.View() == "Material;Function;Layer;Blend;");
+    CHECK(seen.creations[0] == 0 && seen.creations[1] == 0);
+    CHECK(seen.creations[2] == kinds.Creations()[0].id);
+    CHECK(seen.creations[3] == kinds.Creations()[1].id);
 }
 
 } // namespace asset_browser_create_menu_tests_file

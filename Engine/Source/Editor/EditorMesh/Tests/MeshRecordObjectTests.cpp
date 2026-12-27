@@ -129,9 +129,7 @@ TEST(MeshRecordObject_ImportedTypesAreRecordable) {
     CHECK(fixture.Records<AnimationClip>() == ErrorCode::None);
     CHECK(fixture.Records<Material>() == ErrorCode::None);
     CHECK(fixture.Records<Texture2D>() == ErrorCode::None);
-    // 레이어 스택(StructRefArray를 담은 struct)은 아직 기록하지 못한다. 메시 임포터는 인스턴스를
-    // 만들지 않는다(10.9절 1). 받게 되면 위 목록으로 옮긴다.
-    CHECK(fixture.Records<MaterialInstance>() == ErrorCode::Unsupported);
+    CHECK(fixture.Records<MaterialInstance>() == ErrorCode::None);
 }
 
 // 정적 메시: 값 목록(원본 LOD)·참조를 담은 원소 배열(슬롯)·정수를 함께 고친다.

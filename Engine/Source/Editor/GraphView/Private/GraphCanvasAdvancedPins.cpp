@@ -159,13 +159,21 @@ bool GraphCanvas::ButtonUsable(GraphNodeButton button) const noexcept {
                                               : model_.Get() != nullptr && !model_->IsReadOnly();
 }
 
-void GraphCanvas::PressButton(Guid node, GraphNodeButton button) noexcept {
-    if (button != GraphNodeButton::Preview) {
+void GraphCanvas::PressButton(Guid node, GraphNodeButton button, uint32 user) noexcept {
+    switch (button) {
+    case GraphNodeButton::AdvancedPins:
+    case GraphNodeButton::Body:
         (void)ChangeFold(node, button, {});
-        return;
+        break;
+    case GraphNodeButton::Preview:
+        onPreviewNode_.ExecuteIfBound(node);
+        break;
+    case GraphNodeButton::AddInput:
+    case GraphNodeButton::AddOutput:
+    case GraphNodeButton::Menu:
+        PressControl(node, button, user);
+        break;
     }
-
-    onPreviewNode_.ExecuteIfBound(node);
 }
 
 bool GraphCanvas::ButtonUnder(Vec2 local, Guid node, GraphNodeButton button) const noexcept {

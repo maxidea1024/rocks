@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Text/StringView.h>
 #include <MaterialCompiler/MaterialTextureFacts.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
 
@@ -18,5 +19,8 @@ namespace rocks::material {
 //   }
 ROCKS_MATERIALCOMPILER_API SamplerType
 MaterialTextureSamplerType(const MaterialTextureFacts& facts, bool forceNoVirtual = false) noexcept;
+
+// 진단에 쓰는 샘플러 종류의 이름이다(UE EMaterialSamplerType의 표시 이름). 범위 밖이면 비었다.
+ROCKS_MATERIALCOMPILER_API StringView SamplerTypeDisplayName(SamplerType type) noexcept;
 
 } // namespace rocks::material

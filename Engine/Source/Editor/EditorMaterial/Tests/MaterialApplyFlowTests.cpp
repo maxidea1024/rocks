@@ -7,6 +7,8 @@
 #include "../Private/Preview/MaterialEditorPreferences.h"
 
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
+#include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <Localization/TextContext.h>
 
@@ -21,8 +23,11 @@ using editor::MaterialApplyErrors;
 using editor::MaterialApplyFlow;
 using editor::MaterialApplyQuestion;
 using editor::MaterialApplyQuestionKind;
+using editor::MaterialApplySubject;
 using editor::MaterialEditorPreferences;
 using editor::MaterialPreviewAssetId;
+
+constexpr TextLiteral RefusedText = Invariant("The function calls itself.");
 
 // 물음과 셸의 답을 적는 창 대신이다.
 struct FlowBench {
@@ -66,10 +71,13 @@ struct FlowBench {
         return flow
             ->Start({.edits = hasEdits ? scene.applied.Get() : nullptr,
                      .material = FixedId(HeroEditId),
+                     .subject = subject,
                      .isEngineFallback = isEngineFallback,
                      .preferences = &preferences,
                      .readErrors = MaterialApplyFlow::ReadErrors::CreateLambda(
                          [this](MaterialApplyErrors& out) noexcept { return ReadErrors(out); }),
+                     .readRefusal = Delegate<Result<Optional<Text>>()>::CreateLambda(
+                         [this]() noexcept { return ReadRefusal(); }),
                      .readName = Delegate<Result<void>(String&)>::CreateLambda(
                          [](String& out) noexcept { return out.TryAssign("M_Hero"); })})
             .IsOk();
@@ -78,6 +86,17 @@ struct FlowBench {
     Result<void> ReadErrors(MaterialApplyErrors& out) noexcept {
         if (readError != ErrorCode::None) {
             return Result<void>::Failure(readError);
+        }
+
+        ++reads;
+        out.instanceCount = instanceErrorCount;
+        out.uncheckedInstances = uncheckedInstances;
+        if (instanceErrorCount != 0) {
+            String line(scene.rig.env.allocator);
+            if (!line.TryAssign("MI_Hero: Multiply: Missing input B") ||
+                !out.instanceLines.TryPushBack(Move(line))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
         }
 
         out.count = errorCount;
@@ -90,6 +109,15 @@ struct FlowBench {
         }
 
         return Result<void>::Success();
+    }
+
+    Result<Optional<Text>> ReadRefusal() noexcept {
+        using Out = Result<Optional<Text>>;
+        if (refusalError != ErrorCode::None) {
+            return Out::Failure(refusalError);
+        }
+
+        return Out::Success(isRefused ? Optional<Text>(Text(RefusedText)) : Optional<Text>());
     }
 
     // 열린 물음에 답한다(없으면 거짓).
@@ -124,8 +152,14 @@ struct FlowBench {
     int32 saved = 0;
     int32 questions = 0;
     int32 replies = 0;
+    int32 reads = 0;
     usize errorCount = 0;
+    usize instanceErrorCount = 0;
+    usize uncheckedInstances = 0;
     ErrorCode readError = ErrorCode::None;
+    ErrorCode refusalError = ErrorCode::None;
+    bool isRefused = false;
+    MaterialApplySubject subject = MaterialApplySubject::Material;
     bool isAccepted = false;
 };
 
@@ -185,6 +219,47 @@ TEST(MaterialApplyFlow_AsksAboutErrors) {
     REQUIRE(bench.scene.SetLevel(bench.saved + 4));
     bench.flow->Apply();
     CHECK(bench.questions == 3 && !bench.flow->HasUnapplied());
+}
+
+// 파생 인스턴스에만 오류가 있어도 묻는다. 보지 못한 수도 적는다. 머티리얼에도 오류가 있으면 함께
+// 보인다. 다시 묻지 않기로 하면 읽지도 않는다.
+TEST(MaterialApplyFlow_AsksAboutInstanceErrors) {
+    FlowBench bench;
+    REQUIRE(bench.Prepare());
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    bench.instanceErrorCount = 2;
+    bench.uncheckedInstances = 3;
+    bench.flow->Apply();
+    CHECK(bench.Asks(MaterialApplyQuestionKind::ApplyWithErrors, "Some instances of this"));
+    CHECK(bench.lastMessage.View().Contains("MI_Hero: Multiply: Missing input B\n1 more error\n"
+                                            "3 more instances were not checked."));
+    REQUIRE(bench.Answer(ui::AppReturnType::Cancel));
+
+    bench.errorCount = 1;
+    bench.instanceErrorCount = 1;
+    bench.uncheckedInstances = 1;
+    REQUIRE(bench.flow->AskBeforeSave(bench.Reply()));
+    CHECK(bench.Asks(MaterialApplyQuestionKind::ApplyWithErrors, "This material has errors"));
+    CHECK(bench.lastMessage.View().Contains(
+        "Multiply: Missing input A\nMI_Hero: Multiply: Missing input B\n"
+        "1 more instance was not checked."));
+    REQUIRE(bench.Answer(ui::AppReturnType::YesAll));
+    const int32 reads = bench.reads;
+    bench.flow->Apply();
+    CHECK(bench.questions == 2 && bench.reads == reads && !bench.flow->HasUnapplied());
+}
+
+// 인스턴스의 오류만으로는 엔진이 대신 그리는 머티리얼을 막지 않는다. 묻기만 한다.
+TEST(MaterialApplyFlow_AsksAboutInstancesOfTheFallbackMaterial) {
+    FlowBench bench;
+    REQUIRE(bench.Prepare());
+    REQUIRE(bench.Restart(true, true));
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    bench.instanceErrorCount = 1;
+    bench.flow->Apply();
+    CHECK(bench.Asks(MaterialApplyQuestionKind::ApplyWithErrors, "Some instances of this"));
+    REQUIRE(bench.Answer(ui::AppReturnType::Yes));
+    CHECK(!bench.flow->HasUnapplied());
 }
 
 // 사본에 쓰지 못한 노드는 보이지 않고 까닭을 알린다. 멈추기는 늘 된다.
@@ -321,6 +396,72 @@ TEST(MaterialApplyFlow_RefusesBrokenFallbackMaterial) {
     bench.errorCount = 0;
     bench.flow->Apply();
     CHECK(!bench.flow->HasUnapplied());
+}
+
+// 받을 수 없는 그래프는 오류보다 먼저 거절하고, 다시 묻지 않기로 했어도 적용하지 않는다.
+TEST(MaterialApplyFlow_RefusesWhatCannotBeApplied) {
+    FlowBench bench;
+    REQUIRE(bench.Prepare());
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    bench.preferences.SkipErrorQuestion();
+    bench.isRefused = true;
+    bench.errorCount = 1;
+    bench.flow->Apply();
+    CHECK(bench.Asks(MaterialApplyQuestionKind::Refused, "calls itself"));
+    REQUIRE(bench.Answer(ui::AppReturnType::Ok));
+    CHECK(bench.flow->HasUnapplied() && bench.scene.rig.host.useCalls == 0);
+    REQUIRE(bench.flow->AskBeforeSave(bench.Reply()));
+    REQUIRE(bench.Answer(ui::AppReturnType::Ok));
+    CHECK(bench.replies == 1 && !bench.isAccepted);
+
+    // 확인하지 못해도 적용하지 않는다.
+    bench.isRefused = false;
+    bench.refusalError = ErrorCode::NotReady;
+    bench.flow->Apply();
+    if (bench.answer.IsBound()) {
+        REQUIRE(bench.Answer(ui::AppReturnType::Ok));
+    }
+
+    CHECK(bench.flow->HasUnapplied());
+    bench.refusalError = ErrorCode::None;
+    bench.errorCount = 0;
+    bench.flow->Apply();
+    CHECK(!bench.flow->HasUnapplied());
+}
+
+// 함수는 그대로 그릴 수 없으므로 미리보기 에셋이 없으면 보일 것이 없다. 물음도 함수라고 한다.
+TEST(MaterialApplyFlow_Functions) {
+    FlowBench bench;
+    bench.subject = MaterialApplySubject::Function;
+    REQUIRE(bench.Prepare());
+    CHECK(bench.flow->ShownAsset() == MaterialPreviewAssetId(FixedId(HeroEditId)));
+    CHECK(bench.flow->HasPreview() &&
+          bench.flow->WhyNoPreview() == editor::UnshownEditsReason::None);
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    bench.errorCount = 1;
+    bench.flow->Apply();
+    CHECK(bench.Asks(MaterialApplyQuestionKind::ApplyWithErrors, "This material function has"));
+    REQUIRE(bench.Answer(ui::AppReturnType::Cancel));
+    REQUIRE(bench.Restart(false));
+    CHECK(bench.flow->ShownAsset().IsNull() && !bench.flow->HasPreview());
+}
+
+// 함수 인스턴스는 Live Update 설정을 따르지 않고 늘 바로 보인다.
+TEST(MaterialApplyFlow_FunctionInstances) {
+    FlowBench bench;
+    bench.subject = MaterialApplySubject::FunctionInstance;
+    REQUIRE(bench.preferences.SetLivePreview(false));
+    REQUIRE(bench.Prepare());
+    CHECK(bench.flow->IsLive());
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    bench.errorCount = 1;
+    bench.flow->Apply();
+    CHECK(bench.Asks(MaterialApplyQuestionKind::ApplyWithErrors,
+                     "This material function instance has"));
+    REQUIRE(bench.Answer(ui::AppReturnType::Yes));
+    CHECK(!bench.flow->HasUnapplied());
+    REQUIRE(bench.Restart(false));
+    CHECK(bench.flow->ShownAsset().IsNull());
 }
 
 // Stop 뒤에는 늦은 답을 버리고 아무것도 하지 않는다.

@@ -122,6 +122,10 @@ void SceneComponent::ApplyEditEffects(uint16 effects) noexcept {
     if ((effects & EditEffectBit(EditEffect::Geometry)) != 0) {
         OnGeometryEdited();
     }
+
+    if ((effects & EditEffectBit(EditEffect::Render)) != 0) {
+        MarkRenderStateDirtyIfPresent();
+    }
 }
 
 void SceneComponent::NotifyVisibilityChanged() noexcept {

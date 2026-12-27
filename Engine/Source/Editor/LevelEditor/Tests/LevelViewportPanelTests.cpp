@@ -9,6 +9,7 @@
 #include "../Private/Viewport/LevelViewportAssetDrop.h"
 #include "../Private/Viewport/LevelViewportGizmo.h"
 #include "../Private/Viewport/LevelViewportPanel.h"
+#include "../Private/Viewport/LevelViewportTryoutBar.h"
 #include "../Private/Viewport/LevelViewportToolbar.h"
 #include "../Private/Viewport/LevelViewportTracker.h"
 
@@ -31,6 +32,7 @@
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellLightingState.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
+#include <EditorFramework/Shell/TryoutViewports.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportProjection.h>
@@ -342,6 +344,17 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
         CHECK(commands->Execute(EditorViewportPerspectiveCommand));
         CHECK(panel.Viewport().ViewMode() == render::RenderViewMode::Lit);
         CHECK(commands->IsChecked(EditorViewportLitModeCommand));
+
+        // Navigation은 레벨 목록의 체크 명령이다(37.19절). 설정 문맥이 없어 켜지지 않는다.
+        const ui::CommandList* levelCommands = panel.LevelCommands();
+        REQUIRE(levelCommands != nullptr);
+        CHECK(panel.ToolbarTarget().showCommands == levelCommands);
+        REQUIRE(panel.ToolbarTarget().showFlags.Size() == 1);
+        CHECK(panel.ToolbarTarget().showFlags[0] == LevelEditorToggleNavigationCommand);
+        CHECK(levelCommands->IsMapped(LevelEditorToggleNavigationCommand));
+        CHECK(!levelCommands->IsEnabled(LevelEditorToggleNavigationCommand));
+        CHECK(!levelCommands->IsChecked(LevelEditorToggleNavigationCommand));
+        CHECK(panel.DebugTexts().Layer());
 
         // Realtime은 체크 명령이다(저장 없음 — preferences가 없다).
         const bool realtime = panel.Viewport().IsRealtime();
@@ -814,6 +827,94 @@ TEST(LevelViewportPanel_ToolBarArrangesOnFirstFrame) {
     CHECK(made.Value()->ToolBar() == built);
 
     app.SetRoot({});
+}
+
+// Tryout 게임 화면의 자리다(Docs/Design/RocksStrata 53.3절): 게임 화면이 편집 화면 자리를 채우고
+// 그동안 편집 화면은 숨고 view와 명령이 없다. 끝나면 카메라가 그대로인 편집 화면이 돌아오고 한 번
+// 다시 그린다. 패널이 닫히면 화면을 다른 패널로 보낸다.
+TEST(LevelViewportPanel_HostsTheTryoutView) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    TryoutViewports viewports(env.allocator);
+    const LevelViewportPanelArgs args{.views = &scene.views,
+                                      .commands = &scene.commands,
+                                      .tryoutViewports = &viewports,
+                                      .tracker = &scene.tracker};
+    auto first = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
+                                                        shaper.Value(), args);
+    auto second = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator,
+                                                         *scene.levels, shaper.Value(), args);
+    REQUIRE(first && second);
+    REQUIRE(first.Value()->Initialize());
+    REQUIRE(second.Value()->Initialize());
+    CHECK(viewports.Count() == 2);
+    LevelViewportPanel& panel = *first.Value();
+    const EditorViewportCamera camera = panel.Viewport().Navigation().Camera();
+
+    auto game = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
+    REQUIRE(game);
+    viewports.Show(game.Value());
+    CHECK(panel.IsTryoutViewShown() && !second.Value()->IsTryoutViewShown());
+    CHECK(game.Value()->Parent() == &panel);
+    CHECK(panel.Viewport().GetVisibility() == ui::Visibility::Collapsed);
+    REQUIRE(panel.Prepass(1.0f));
+    REQUIRE(panel.Arrange(ui::Geometry::Root(ViewportPanelFrameSize, {})));
+    CHECK(game.Value()->GetGeometry().size.x == ViewportPanelFrameSize.x);
+    CHECK(game.Value()->GetGeometry().size.y > 0.0f);
+
+    // 숨은 편집 화면의 명령은 듣지 않는다.
+    const auto pressRotate = [&panel]() noexcept {
+        return panel
+            .OnKeyEvent(ui::KeyEvent{.input = input::InputEvent::KeyDown(input::Key::E),
+                                     .chord = ui::KeyChord{.key = input::Key::E}})
+            .IsHandled();
+    };
+    CHECK(!pressRotate());
+    CHECK(!panel.ProcessForwardedKey(EditorViewportFrameSelectedChord, false));
+    CHECK(panel.Gizmo()->Mode() == EditorViewportGizmoMode::Translate);
+
+    // 보이던 패널이 닫히면 남은 패널로 옮긴다.
+    viewports.Hide();
+    CHECK(!panel.IsTryoutViewShown() && !game.Value()->Parent());
+    CHECK(panel.Viewport().GetVisibility() == ui::Visibility::Visible);
+    CHECK(panel.Viewport().NeedsRedraw());
+    // 돌아온 편집 화면은 같은 키를 다시 듣는다.
+    CHECK(pressRotate() && panel.Gizmo()->Mode() == EditorViewportGizmoMode::Rotate);
+    CHECK(panel.Viewport().Navigation().Camera().perspective.location ==
+          camera.perspective.location);
+    viewports.Show(game.Value());
+    REQUIRE(panel.IsTryoutViewShown());
+
+    // 툴바의 보기 모드와 표시 항목은 게임 화면에만 닿고, 끝난 세션의 값은 남지 않는다.
+    render::ViewDesc view;
+    viewports.AdjustView(view);
+    CHECK(view.viewMode == render::RenderViewMode::Lit);
+    LevelViewportTryoutBar* bar = panel.TryoutBar();
+    REQUIRE(bar != nullptr && bar->Commands() != nullptr);
+    CHECK(bar->GetVisibility() == ui::Visibility::Visible);
+    CHECK(bar->Commands()->Execute(EditorViewportWireframeModeCommand));
+    EditorViewportShowFlags flags = bar->Display().ShowFlags();
+    flags.Set(EditorViewportShowFlag::Vignette, false);
+    bar->Display().SetShowFlags(flags);
+    viewports.AdjustView(view);
+    CHECK(view.viewMode == render::RenderViewMode::Wireframe);
+    CHECK(!view.vignette);
+    CHECK(panel.Viewport().ViewMode() == render::RenderViewMode::Lit);
+    CHECK(panel.Viewport().ShowFlags().IsShown(EditorViewportShowFlag::Vignette));
+    viewports.Hide();
+    CHECK(bar->GetVisibility() == ui::Visibility::Collapsed);
+    viewports.Show(game.Value());
+    CHECK(bar->Display().ViewMode() == render::RenderViewMode::Lit);
+    CHECK(bar->Display().ShowFlags().IsShown(EditorViewportShowFlag::Vignette));
+    first.Value().Reset();
+    CHECK(viewports.Count() == 1 && second.Value()->IsTryoutViewShown());
+    CHECK(game.Value()->Parent() == second.Value().Get());
+    viewports.Hide();
 }
 
 // 레벨 gizmo다(Docs/Design/RocksStrata 42.8절 4·5·7 — STD245): hover, 제자리 놓기는 기록 없음,

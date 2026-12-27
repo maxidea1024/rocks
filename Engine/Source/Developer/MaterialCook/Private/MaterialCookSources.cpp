@@ -34,6 +34,7 @@
 #include <Material/MaterialAggregate.h>
 #include <Material/MaterialAggregateAttribute.generated.h>
 #include <MaterialCook/MaterialCookSources.h>
+#include <MaterialCook/MaterialFunctionChain.h>
 #include <MaterialCook/ReadMaterialTextureFacts.h>
 #include <NodeGraph/GraphClone.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
@@ -113,7 +114,7 @@ struct MaterialCookSources::OwnedAggregate {
 
 namespace {
 
-// 참조 사슬(함수 인스턴스 부모) 깊이 상한이다(순환 방어 — 정상 사슬은 몇 단계다).
+// 참조 사슬(컬렉션의 base) 깊이 상한이다(순환 방어 — 정상 사슬은 몇 단계다).
 // 넘으면 그 참조는 열지 못한 것으로 둔다(번역이 진단한다).
 constexpr uint32 MaxReferenceChain = 64;
 
@@ -649,51 +650,39 @@ Result<void> MaterialCookSources::AddGraph(const MaterialCookGatherContext& cont
     ObjectRegistry& registry = *context.registry;
     // 함수 인스턴스는 기반 함수 그래프와 사슬의 override 테이블이다(12.9절 MS6c 1항).
     ObjectHandle source = object;
-    ObjectHandle instances[MaxReferenceChain];
-    uint32 instanceCount = 0;
-    for (uint32 depth = 0; !material && depth < MaxReferenceChain; ++depth) {
-        auto type = registry.AcquireType(context.access, source);
-        if (!type) {
-            return Result<void>::Failure(type.Error());
+    MaterialFunctionChain chain;
+    if (!material) {
+        const Result<void> read = ReadMaterialFunctionChain(context, object, chain);
+        if (!read && read.Error() != ErrorCode::CorruptData) {
+            return Result<void>::Failure(read.Error());
         }
 
-        if (!type.Value().IsA(TypeIdOf<MaterialFunctionInstance>())) {
-            break;
+        // 부모와 기반 함수다. 자기 자신은 참조 선언에 있다.
+        for (usize index = 1; index < chain.count; ++index) {
+            if (auto added = AddBase(context, chain.instances[index]); !added) {
+                return added;
+            }
         }
 
-#if ROCKS_WITH_EDITOR_DATA
-        auto instance = registry.Resolve<MaterialFunctionInstance>(context.access, source);
-        if (!instance) {
-            return Result<void>::Failure(instance.Error());
+        if (!read) {
+            // 기반 함수가 없다(번역이 Unavailable로 진단한다 — 모으기도 원인을 남긴다).
+            Log::Warning(LogMaterialCook,
+                         "Material function instance {Asset}: the parent chain exceeds {Limit} "
+                         "steps or loops; the function is not gathered",
+                         AssetId{asset}, static_cast<uint64>(MaterialFunctionChain::MaxInstances));
+            return Result<void>::Success();
         }
 
-        auto pointer = instance.Value().Get();
-        if (!pointer) {
-            return Result<void>::Failure(pointer.Error());
-        }
-
-        instances[instanceCount++] = source;
-        source = pointer.Value()->parent.Handle();
-#else
-        source = ObjectHandle{};
-#endif
+        source = chain.function;
         if (source.IsNull()) {
             return Result<void>::Success();
         }
 
-        if (auto added = AddBase(context, source); !added) {
-            return added;
+        if (chain.count != 0) {
+            if (auto added = AddBase(context, source); !added) {
+                return added;
+            }
         }
-    }
-
-    // 사슬이 상한까지 함수 인스턴스면(순환 포함) 기반 함수가 없다(번역이 Unavailable로 진단한다 —
-    // 모으기도 원인을 남긴다).
-    if (instanceCount == MaxReferenceChain) {
-        Log::Warning(LogMaterialCook,
-                     "Material function instance {Asset}: the parent chain exceeds {Limit} steps "
-                     "or loops; the function is not gathered",
-                     AssetId{asset}, static_cast<uint64>(MaxReferenceChain));
-        return Result<void>::Success();
     }
 
     auto owned = UniquePtr<OwnedGraph>::TryMake(*allocator_, *allocator_);
@@ -755,8 +744,7 @@ Result<void> MaterialCookSources::AddGraph(const MaterialCookGatherContext& cont
         }
     }
 
-    if (auto collected = CollectFunctionOverrides(
-            context, Span<const ObjectHandle>(instances, instanceCount), graph, pending);
+    if (auto collected = CollectFunctionOverrides(context, chain.Instances(), graph, pending);
         !collected) {
         return collected;
     }
@@ -765,7 +753,7 @@ Result<void> MaterialCookSources::AddGraph(const MaterialCookGatherContext& cont
                                                      usage, graph.overrides.View(), Guid{}};
 #if ROCKS_WITH_EDITOR_DATA
     // 함수 인스턴스면 기반 함수 id다(레이어 scope 파라미터 소유 — 12.10절 MS7a 6항).
-    if (instanceCount > 0) {
+    if (chain.count != 0) {
         const AssetId base = PackageOf(registry, context.access, source);
         if (base == AssetId{}) {
             // 레이어 파라미터 키 소유를 정할 수 없다(조용히 인스턴스로 바꾸지 않는다).
