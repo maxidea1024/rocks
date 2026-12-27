@@ -56,6 +56,7 @@ struct PathTracingImage {
     GraphTexture* texture;
     RenderHandle* handle;
     const char* name;
+    uint32 mips = 1;
 };
 
 // 이번 그림을 다음 프레임에 넘긴다.
@@ -118,13 +119,14 @@ Result<void> RecordPathTracing(const SceneGpuFrame& frame, ViewId view,
     return recorded;
 }
 
-// 이력의 그림과 버퍼를 이번 그래프로 가져온다.
-Result<void> ImportPathTracing(RenderGraph& graph, PathTracingHistory& history,
+// 이력의 그림과 버퍼를 이번 그래프로 가져온다. renderSize는 이력을 만든 그림의 크기다.
+Result<void> ImportPathTracing(RenderGraph& graph, PathTracingHistory& history, IntVec2 renderSize,
                                PathTracingTargets& image) noexcept {
     const PathTracingImage images[] = {
         {&image.color, &history.color, "PathTracingPreviousColor"},
         {&image.background, &history.background, "PathTracingPreviousBackground"},
-        {&image.stats, &history.stats, "PathTracingPreviousStats"},
+        {&image.stats, &history.stats, "PathTracingPreviousStats",
+         PathTracingStatsMips(renderSize)},
         {&image.albedo, &history.albedo, "PathTracingPreviousAlbedo"},
         {&image.normal, &history.normal, "PathTracingPreviousNormal"}};
     for (const PathTracingImage& previous : images) {
@@ -132,7 +134,9 @@ Result<void> ImportPathTracing(RenderGraph& graph, PathTracingHistory& history,
             continue;
         }
 
-        auto imported = graph.ImportTexture(*previous.handle, previous.name);
+        GraphImportOptions options;
+        options.mipLevels = previous.mips;
+        auto imported = graph.ImportTexture(*previous.handle, previous.name, options);
         if (!imported) {
             return Result<void>::Failure(imported.Error());
         }
@@ -351,7 +355,8 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
     if (inputs.sample != 0) {
         // 표본이 있었다면 이력도 있다.
         kept = KeptPathTracingBuffers{history->medium, history->skyTable, history->cloudMap};
-        if (auto imported = ImportPathTracing(frame.graph, *history, image); !imported) {
+        if (auto imported = ImportPathTracing(frame.graph, *history, inputs.renderSize, image);
+            !imported) {
             return imported;
         }
     }

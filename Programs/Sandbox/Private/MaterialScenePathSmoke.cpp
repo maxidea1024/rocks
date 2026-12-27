@@ -165,6 +165,7 @@ render::RenderLightDesc PathSmokeLight() noexcept {
     render::RenderLightDesc sun;
     sun.kind = render::RenderLightKind::Directional;
     sun.direction = radia_test::RadiaSceneToSun();
+    sun.tangent = radia_test::RadiaLightTangent(sun.direction);
     sun.color = Vec3d(6.0, 5.0, 4.0);
     sun.castShadows = true;
     sun.castVolumetricShadow = true;

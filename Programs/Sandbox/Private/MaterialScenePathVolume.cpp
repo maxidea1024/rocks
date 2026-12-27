@@ -402,6 +402,7 @@ render::RenderLightDesc PathVolumeLight(PathTracingSceneContent content, uint32 
         desc.castCloudShadows = true;
     }
 
+    desc.tangent = radia_test::RadiaLightTangent(desc.direction);
     return desc;
 }
 

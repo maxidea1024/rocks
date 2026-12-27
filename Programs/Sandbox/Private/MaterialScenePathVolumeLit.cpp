@@ -297,6 +297,7 @@ render::RenderLightDesc PathVolumeLitLight(PathTracingSceneContent content, uint
         desc.invCosConeDifference = 1.0f / (0.97f - 0.92f);
     }
 
+    desc.tangent = radia_test::RadiaLightTangent(desc.direction);
     return desc;
 }
 
