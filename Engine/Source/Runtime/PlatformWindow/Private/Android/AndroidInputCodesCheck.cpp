@@ -114,4 +114,10 @@ static_assert(ButtonTertiary == AMOTION_EVENT_BUTTON_TERTIARY);
 static_assert(ButtonBack == AMOTION_EVENT_BUTTON_BACK);
 static_assert(ButtonForward == AMOTION_EVENT_BUTTON_FORWARD);
 
+static_assert(KeyActionDown == AKEY_EVENT_ACTION_DOWN);
+static_assert(KeyActionUp == AKEY_EVENT_ACTION_UP);
+static_assert(MetaAltOn == AMETA_ALT_ON);
+static_assert(MetaAltLeftOn == AMETA_ALT_LEFT_ON);
+static_assert(MetaAltRightOn == AMETA_ALT_RIGHT_ON);
+
 } // namespace rocks::platform::android

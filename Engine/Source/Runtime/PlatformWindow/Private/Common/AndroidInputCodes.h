@@ -121,6 +121,15 @@ inline constexpr int32 ButtonTertiary = 0x4;
 inline constexpr int32 ButtonBack = 0x8;
 inline constexpr int32 ButtonForward = 0x10;
 
+// 키 동작이다(AKEY_EVENT_ACTION_*).
+inline constexpr int32 KeyActionDown = 0;
+inline constexpr int32 KeyActionUp = 1;
+
+// 키 이벤트의 Alt 상태 비트다(AMETA_ALT_*). MetaAltOn은 어느 쪽이든 눌렸을 때다.
+inline constexpr int32 MetaAltOn = 0x02;
+inline constexpr int32 MetaAltLeftOn = 0x10;
+inline constexpr int32 MetaAltRightOn = 0x20;
+
 // 손바닥 등으로 판정되어 취소된 포인터의 뗌이다(MotionEvent.FLAG_CANCELED, API 33). NDK r29의
 // android/input.h에는 이름이 없다.
 inline constexpr int32 MotionFlagCanceled = 0x20;

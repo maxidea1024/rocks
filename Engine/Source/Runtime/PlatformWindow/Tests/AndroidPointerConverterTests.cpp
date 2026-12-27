@@ -16,7 +16,7 @@ using platform::android::MotionPointer;
 using platform::android::PointerEvents;
 namespace android = platform::android;
 
-// 연속 누름으로 세는 시간과 거리의 경계다(TouchInput 4.2절).
+// 두 번 누르기의 시간과 거리의 경계다(TouchInput 4.2절).
 constexpr int64 ClickGap = 300;
 constexpr float ClickSlop = 16.0f;
 
@@ -195,6 +195,34 @@ TEST(AndroidPointerConverter_TouchEventsWithoutAStartMakeNothing) {
     CHECK(out.count == 0);
 }
 
+// 두 장치가 같은 포인터 번호를 써도 손가락이 섞이지 않는다. 한 장치의 새 시작과 취소는 다른 장치의
+// 손가락을 건드리지 않는다.
+TEST(AndroidPointerConverter_DevicesDoNotShareFingers) {
+    AndroidPointerConverter converter;
+    PointerEvents out;
+    const MotionPointer screen[] = {{0, 1.0f, 2.0f, 1.0f}};
+    const MotionPointer pen[] = {{0, 50.0f, 60.0f, 1.0f}};
+    converter.ConvertTouch(Touch(android::ActionDown, screen, 0), out);
+    MotionInput penDown = Touch(android::ActionDown, pen, 0);
+    penDown.deviceId = 9;
+    converter.ConvertTouch(penDown, out);
+    REQUIRE(out.count == 1);
+    CHECK(IsTouch(out.items[0], InputEventType::TouchBegan, 1, 50.0f, 60.0f));
+
+    converter.ConvertTouch(Touch(android::ActionMove, screen, 0), out);
+    REQUIRE(out.count == 1);
+    CHECK(IsTouch(out.items[0], InputEventType::TouchMoved, 0, 1.0f, 2.0f));
+
+    MotionInput penCancel = Touch(android::ActionCancel, pen, 0);
+    penCancel.deviceId = 9;
+    converter.ConvertTouch(penCancel, out);
+    REQUIRE(out.count == 1);
+    CHECK(out.items[0].touchIndex == 1 && out.items[0].cancelled);
+    converter.ConvertTouch(Touch(android::ActionUp, screen, 0), out);
+    REQUIRE(out.count == 1);
+    CHECK(IsTouch(out.items[0], InputEventType::TouchEnded, 0, 1.0f, 2.0f));
+}
+
 // 포커스를 잃으면 손가락과 버튼을 잊는다. 뒤늦은 끝·뗌은 아무것도 만들지 않는다.
 TEST(AndroidPointerConverter_ResetForgetsFingersAndButtons) {
     AndroidPointerConverter converter;
@@ -210,6 +238,40 @@ TEST(AndroidPointerConverter_ResetForgetsFingersAndButtons) {
     converter.ConvertMouse(Mouse(android::ActionUp, pointer[0], 0, 0), out);
     REQUIRE(out.count == 1);
     CHECK(out.items[0].type == InputEventType::MouseMove);
+}
+
+// 포커스를 잃을 때 누르고 있던 버튼은 이동이 계속 와도 새 누름이 아니다. 떼고 다시 누르면 누름이다.
+TEST(AndroidPointerConverter_HeldButtonIsNotPressedAgainAfterReset) {
+    AndroidPointerConverter converter;
+    PointerEvents out;
+    const MotionPointer at = {0, 1.0f, 2.0f, 1.0f};
+    const int32 left = android::ButtonPrimary;
+    converter.ConvertMouse(Mouse(android::ActionDown, at, left, 0), out);
+    converter.Reset();
+    converter.ConvertMouse(Mouse(android::ActionMove, at, left, 0), out);
+    REQUIRE(out.count == 1);
+    CHECK(out.items[0].type == InputEventType::MouseMove);
+
+    // 다른 버튼은 바로 누름이다.
+    const int32 both = left | android::ButtonSecondary;
+    converter.ConvertMouse(Mouse(android::ActionButtonPress, at, both, 0), out);
+    REQUIRE(out.count == 1);
+    CHECK(IsButton(out.items[0], InputEventType::MouseDown, MouseButton::Right, 1.0f, 2.0f));
+    converter.ConvertMouse(Mouse(android::ActionButtonRelease, at, left, 0), out);
+    REQUIRE(out.count == 1);
+    CHECK(out.items[0].mouseButton == MouseButton::Right);
+
+    converter.ConvertMouse(Mouse(android::ActionUp, at, 0, 0), out);
+    CHECK(out.count == 0);
+    converter.ConvertMouse(Mouse(android::ActionDown, at, left, 0), out);
+    REQUIRE(out.count == 1);
+    CHECK(IsButton(out.items[0], InputEventType::MouseDown, MouseButton::Left, 1.0f, 2.0f));
+
+    // 떼는 것을 보지 못했어도 새 DOWN은 누름이다.
+    converter.Reset();
+    converter.ConvertMouse(Mouse(android::ActionDown, at, left, 0), out);
+    REQUIRE(out.count == 2);
+    CHECK(out.items[1].type == InputEventType::MouseDown);
 }
 
 // 왼쪽을 누른 채 오른쪽을 눌렀다 뗀다. Android는 두 번째 버튼을 BUTTON_PRESS로만 알린다.
@@ -288,25 +350,97 @@ TEST(AndroidPointerConverter_EveryMouseButtonMaps) {
     CHECK(out.items[ButtonKinds + 1].type == InputEventType::MouseWheel);
 }
 
-// 버튼을 보고하지 않는 장치의 DOWN은 왼쪽 버튼이고, CANCEL은 눌린 버튼을 모두 뗀다.
-TEST(AndroidPointerConverter_MouseWithoutButtonStateAndCancel) {
+// OS의 취소는 뗌이 아니라 취소다. 취소 뒤에도 눌려 있는 버튼은 새 누름이 아니다.
+TEST(AndroidPointerConverter_MouseCancelIsNotARelease) {
     AndroidPointerConverter converter;
     PointerEvents out;
     const MotionPointer at = {0, 0.0f, 0.0f, 1.0f};
-    converter.ConvertMouse(Mouse(android::ActionDown, at, 0, 0), out);
-    REQUIRE(out.count == 2);
-    CHECK(IsButton(out.items[1], InputEventType::MouseDown, MouseButton::Left, 0.0f, 0.0f));
-    converter.ConvertMouse(Mouse(android::ActionUp, at, 0, 0), out);
-    REQUIRE(out.count == 1);
-    CHECK(IsButton(out.items[0], InputEventType::MouseUp, MouseButton::Left, 0.0f, 0.0f));
-
     const int32 both = android::ButtonPrimary | android::ButtonTertiary;
     converter.ConvertMouse(Mouse(android::ActionDown, at, both, 0), out);
-    // 취소가 버튼 상태를 그대로 들고 와도 뗀다.
-    converter.ConvertMouse(Mouse(android::ActionCancel, at, both, 0), out);
+    converter.ConvertMouse(Mouse(android::ActionCancel, at, 0, 0), out);
+    REQUIRE(out.count == 1);
+    CHECK(out.items[0].type == InputEventType::PointerCaptureLost);
+    converter.ConvertMouse(Mouse(android::ActionMove, at, both, 0), out);
+    CHECK(out.count == 0);
+    converter.ConvertMouse(Mouse(android::ActionHoverMove, at, 0, 0), out);
+    CHECK(out.count == 0);
+
+    // 누른 것이 없으면 알릴 것도 없다.
+    converter.ConvertMouse(Mouse(android::ActionCancel, at, 0, 0), out);
+    CHECK(out.count == 0);
+}
+
+// 버튼 없이 시작한 누름은 터치 패드의 가상 손가락이다. 누름도 이동도 아니고 휠이다. 휠의 자리는
+// 커서 자리다.
+TEST(AndroidPointerConverter_TouchpadScrollIsAWheel) {
+    AndroidPointerConverter converter;
+    PointerEvents out;
+    const MotionPointer cursor = {0, 200.0f, 100.0f, 1.0f};
+    converter.ConvertMouse(Mouse(android::ActionHoverMove, cursor, 0, 0), out);
+    converter.ConvertMouse(Mouse(android::ActionDown, cursor, 0, 0), out);
+    CHECK(out.count == 0);
+
+    // 아래로 64 픽셀이면 위로 한 칸, 이어서 위로 128 픽셀이면 아래로 두 칸이다.
+    const MotionPointer down = {0, 210.0f, 164.0f, 1.0f};
+    converter.ConvertMouse(Mouse(android::ActionMove, down, 0, 0), out);
+    REQUIRE(out.count == 1);
+    CHECK(out.items[0].type == InputEventType::MouseWheel && out.items[0].wheel == 1.0f);
+    CHECK(out.items[0].x == 200.0f && out.items[0].y == 100.0f);
+    const MotionPointer up = {0, 210.0f, 36.0f, 1.0f};
+    converter.ConvertMouse(Mouse(android::ActionMove, up, 0, 0), out);
+    REQUIRE(out.count == 1);
+    CHECK(out.items[0].wheel == -2.0f);
+    // 가로로만 움직이면 없다.
+    const MotionPointer sideways = {0, 300.0f, 36.0f, 1.0f};
+    converter.ConvertMouse(Mouse(android::ActionMove, sideways, 0, 0), out);
+    CHECK(out.count == 0);
+    converter.ConvertMouse(Mouse(android::ActionUp, sideways, 0, 0), out);
+    CHECK(out.count == 0);
+
+    // 끝난 뒤의 진짜 클릭은 그대로다. 커서가 움직이지 않았으므로 이동은 없다.
+    converter.ConvertMouse(Mouse(android::ActionDown, cursor, android::ButtonPrimary, 0), out);
+    REQUIRE(out.count == 1);
+    CHECK(IsButton(out.items[0], InputEventType::MouseDown, MouseButton::Left, 200.0f, 100.0f));
+}
+
+// 가상 손가락이 둘 이상이면(확대, 여러 손가락 쓸기) 버린다. 관성을 멈추는 DOWN·CANCEL도 버린다.
+TEST(AndroidPointerConverter_OtherTouchpadGesturesMakeNothing) {
+    AndroidPointerConverter converter;
+    PointerEvents out;
+    const MotionPointer one[] = {{0, 10.0f, 10.0f, 1.0f}};
+    const MotionPointer two[] = {{0, 10.0f, 80.0f, 1.0f}, {1, 10.0f, 20.0f, 1.0f}};
+    converter.ConvertMouse(Touch(android::ActionDown, one, 0), out);
+    CHECK(out.count == 0);
+    converter.ConvertMouse(Touch(android::ActionPointerDown, two, 1), out);
+    CHECK(out.count == 0);
+    converter.ConvertMouse(Touch(android::ActionMove, two, 0), out);
+    CHECK(out.count == 0);
+    converter.ConvertMouse(Touch(android::ActionPointerUp, two, 1), out);
+    CHECK(out.count == 0);
+    converter.ConvertMouse(Touch(android::ActionUp, one, 0), out);
+    CHECK(out.count == 0);
+
+    converter.ConvertMouse(Touch(android::ActionDown, one, 0), out);
+    converter.ConvertMouse(Touch(android::ActionCancel, one, 0), out);
+    CHECK(out.count == 0);
+}
+
+// 가상 손가락의 끝이 오지 않은 채 진짜 버튼이나 hover가 오면 마우스로 돌아온다.
+TEST(AndroidPointerConverter_RealMouseEndsTheGesture) {
+    AndroidPointerConverter converter;
+    PointerEvents out;
+    const MotionPointer at = {0, 1.0f, 1.0f, 1.0f};
+    converter.ConvertMouse(Mouse(android::ActionDown, at, 0, 0), out);
+    converter.ConvertMouse(Mouse(android::ActionMove, at, android::ButtonPrimary, 0), out);
     REQUIRE(out.count == 2);
-    CHECK(IsButton(out.items[0], InputEventType::MouseUp, MouseButton::Left, 0.0f, 0.0f));
-    CHECK(IsButton(out.items[1], InputEventType::MouseUp, MouseButton::Middle, 0.0f, 0.0f));
+    CHECK(out.items[1].type == InputEventType::MouseDown);
+    converter.ConvertMouse(Mouse(android::ActionUp, at, 0, 0), out);
+
+    converter.ConvertMouse(Mouse(android::ActionDown, at, 0, 0), out);
+    const MotionPointer moved = {0, 2.0f, 2.0f, 1.0f};
+    converter.ConvertMouse(Mouse(android::ActionHoverMove, moved, 0, 0), out);
+    REQUIRE(out.count == 1);
+    CHECK(out.items[0].type == InputEventType::MouseMove);
 }
 
 // 자리가 그대로면 이동을 만들지 않는다. 휠은 0이 아닌 SCROLL만이다.
@@ -318,6 +452,14 @@ TEST(AndroidPointerConverter_MouseMovesAndWheel) {
     REQUIRE(out.count == 1);
     CHECK(out.items[0].type == InputEventType::MouseMove && !out.items[0].relative);
     converter.ConvertMouse(Mouse(android::ActionHoverMove, at, 0, 0), out);
+    CHECK(out.count == 0);
+    // 받는 쪽이 놓쳤으면 같은 자리도 다시 보낸다.
+    converter.ForgetMousePosition();
+    converter.ConvertMouse(Mouse(android::ActionHoverMove, at, 0, 0), out);
+    CHECK(out.count == 1);
+    // HOVER_EXIT의 자리는 이동이 아니다.
+    const MotionPointer outside = {0, -1.0f, 4.0f, 1.0f};
+    converter.ConvertMouse(Mouse(android::ActionHoverExit, outside, 0, 0), out);
     CHECK(out.count == 0);
 
     MotionInput scroll = Mouse(android::ActionScroll, at, 0, 0);
@@ -336,49 +478,68 @@ TEST(AndroidPointerConverter_MouseMovesAndWheel) {
     CHECK(out.count == 0);
 }
 
-// 누르고 뗀 뒤 누름의 연속 횟수를 돌려준다.
-uint32 PressAndRelease(AndroidPointerConverter& converter, float x, float y, int32 button,
-                       int64 time) {
+// down에 누르고 up에 뗀다. 누름의 연속 횟수를 돌려준다.
+uint32 Click(AndroidPointerConverter& converter, const MotionPointer& at, int32 button, int64 down,
+             int64 up) {
     PointerEvents out;
-    const MotionPointer at = {0, x, y, 1.0f};
-    converter.ConvertMouse(Mouse(android::ActionDown, at, button, time), out);
+    converter.ConvertMouse(Mouse(android::ActionDown, at, button, down), out);
     const uint32 clicks = out.count != 0 ? out.items[out.count - 1].clickCount : 0u;
-    converter.ConvertMouse(Mouse(android::ActionUp, at, 0, time), out);
+    converter.ConvertMouse(Mouse(android::ActionUp, at, 0, up), out);
     return clicks;
 }
 
-// 시간과 거리의 경계 안이면 횟수가 늘고, 하나라도 벗어나거나 버튼이 바뀌면 1부터다.
-TEST(AndroidPointerConverter_CountsRepeatedPresses) {
+// 시간은 뗀 때부터 잰다. 오래 눌렀다 뗀 뒤라도 간격 안에 다시 누르면 두 번 누르기다.
+TEST(AndroidPointerConverter_DoublePressCountsFromTheRelease) {
+    const MotionPointer at = {0, 100.0f, 100.0f, 1.0f};
     const int32 left = android::ButtonPrimary;
-    AndroidPointerConverter converter;
-    CHECK(PressAndRelease(converter, 100.0f, 100.0f, left, 1000) == 1);
-    CHECK(PressAndRelease(converter, 100.0f, 100.0f, left, 1000 + ClickGap) == 2);
-    CHECK(PressAndRelease(converter, 100.0f + ClickSlop, 100.0f - ClickSlop, left,
-                          1000 + 2 * ClickGap) == 3);
-    // 시간이 지났다.
-    CHECK(PressAndRelease(converter, 100.0f, 100.0f, left, 1001 + 3 * ClickGap) == 1);
-    // 멀다(가로, 세로).
-    CHECK(PressAndRelease(converter, 101.0f + ClickSlop, 100.0f, left, 1001 + 3 * ClickGap) == 1);
-    CHECK(PressAndRelease(converter, 101.0f + ClickSlop, 101.0f + ClickSlop, left,
-                          1001 + 3 * ClickGap) == 1);
-    // 버튼이 바뀌었다.
-    CHECK(PressAndRelease(converter, 101.0f + ClickSlop, 101.0f + ClickSlop,
-                          android::ButtonSecondary, 1001 + 3 * ClickGap) == 1);
-    // 시각이 거꾸로 갔다.
-    CHECK(PressAndRelease(converter, 101.0f + ClickSlop, 101.0f + ClickSlop,
-                          android::ButtonSecondary, 1000) == 1);
+    constexpr int64 Hold = 1000;
+    AndroidPointerConverter inside;
+    CHECK(Click(inside, at, left, 0, Hold) == 1);
+    CHECK(Click(inside, at, left, Hold + ClickGap, Hold + ClickGap) == 2);
+
+    AndroidPointerConverter outside;
+    CHECK(Click(outside, at, left, 0, Hold) == 1);
+    CHECK(Click(outside, at, left, Hold + ClickGap + 1, Hold + ClickGap + 1) == 1);
+
+    AndroidPointerConverter backwards;
+    CHECK(Click(backwards, at, left, 0, Hold) == 1);
+    CHECK(Click(backwards, at, left, Hold - 1, Hold) == 1);
 }
 
-// 횟수는 넘치지 않고 최대에서 멈춘다.
-TEST(AndroidPointerConverter_ClickCountSaturates) {
-    constexpr uint32 MaxClicks = 255;
+// 거리는 가로세로 각각 경계까지다.
+TEST(AndroidPointerConverter_DoublePressNeedsTheSamePlace) {
+    struct Case {
+        float x;
+        float y;
+        uint32 clicks;
+    };
+
+    const Case cases[] = {
+        {ClickSlop, -ClickSlop, 2},
+        {ClickSlop + 1.0f, 0.0f, 1},
+        {0.0f, -ClickSlop - 1.0f, 1},
+    };
+    for (const Case& entry : cases) {
+        AndroidPointerConverter converter;
+        const MotionPointer first = {0, 100.0f, 100.0f, 1.0f};
+        const MotionPointer second = {0, 100.0f + entry.x, 100.0f + entry.y, 1.0f};
+        CHECK(Click(converter, first, android::ButtonPrimary, 0, 0) == 1);
+        CHECK(Click(converter, second, android::ButtonPrimary, 0, 0) == entry.clicks);
+    }
+}
+
+// 다른 플랫폼 창과 같이 왼쪽 버튼의 짝수 번째만 2다. 다른 버튼은 늘 1이고, 사이에 끼면 끊는다.
+TEST(AndroidPointerConverter_OnlyEveryOtherLeftPressIsDouble) {
+    const MotionPointer at = {0, 0.0f, 0.0f, 1.0f};
     AndroidPointerConverter converter;
-    uint32 clicks = 0;
-    for (uint32 index = 0; index < MaxClicks + 2; ++index) {
-        clicks = PressAndRelease(converter, 0.0f, 0.0f, android::ButtonPrimary, 0);
+    const uint32 expected[] = {1, 2, 1, 2, 1};
+    for (const uint32 clicks : expected) {
+        CHECK(Click(converter, at, android::ButtonPrimary, 0, 0) == clicks);
     }
 
-    CHECK(clicks == MaxClicks);
+    CHECK(Click(converter, at, android::ButtonSecondary, 0, 0) == 1);
+    CHECK(Click(converter, at, android::ButtonSecondary, 0, 0) == 1);
+    CHECK(Click(converter, at, android::ButtonPrimary, 0, 0) == 1);
 }
 
 } // namespace android_pointer_converter_tests_file

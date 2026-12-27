@@ -19,6 +19,7 @@
 
 #include "../Common/AndroidInputCodes.h"
 #include "../Common/AndroidInputMapping.h"
+#include "../Common/AndroidKeyConverter.h"
 #include "../Common/AndroidPadState.h"
 #include "../Common/AndroidPointerConverter.h"
 #include "../Common/AndroidTextComposer.h"
@@ -473,6 +474,8 @@ public:
         if (overflowed_) {
             (void)queue.Push(input::InputEvent::FocusLost());
             overflowed_ = false;
+            // 버린 이벤트에 마우스 이동이 있었을 수 있다.
+            pointers_.ForgetMousePosition();
         }
 
         // 프레임 경계: 끝난 손가락 번호를 돌려받는다(이번에 옮긴 끝 이벤트의 번호는 다음 시작부터
@@ -826,44 +829,38 @@ private:
         return true;
     }
 
-    // 키보드 키와 그 문자다. 키도 문자도 모르면(볼륨·전원) 시스템에 넘긴다. Back은 Key::Back으로
-    // 넘기고 소비한다(UE와 같다 — 앱을 끝내지 않는다).
+    // 키보드 키와 그 문자다. 규칙은 android::ConvertKey다. 문자는 잠금 밖에서 묻는다(JNI).
     int ConvertKey(const AInputEvent* event) noexcept {
-        const int32_t code = AKeyEvent_getKeyCode(event);
-        const int32_t action = AKeyEvent_getAction(event);
-        const int32_t deviceId = AInputEvent_getDeviceId(event);
-        const input::Key key = android::KeyFromKeyCode(code);
-        // 문자는 잠금 밖에서 묻는다(JNI).
-        const uint32 character = CharacterOf(deviceId, code, AKeyEvent_getMetaState(event));
-        if (key == input::Key::None && character == 0) {
+        android::KeyInput key;
+        key.deviceId = AInputEvent_getDeviceId(event);
+        key.code = AKeyEvent_getKeyCode(event);
+        key.action = AKeyEvent_getAction(event);
+        key.repeatCount = AKeyEvent_getRepeatCount(event);
+        const int32_t metaState = AKeyEvent_getMetaState(event);
+        if (android::TypesCharacter(metaState)) {
+            key.character = CharacterOf(key.deviceId, key.code, metaState);
+        }
+
+        if (key.action == AKEY_EVENT_ACTION_DOWN && key.character != 0) {
+            uint32 accent = 0;
+            {
+                LockGuard guard(mutex_);
+                accent = text_.PendingAccent(key.deviceId);
+            }
+
+            if (accent != 0) {
+                key.composed = ComposeCharacter(accent, android::BaseCharacter(key.character));
+            }
+        }
+
+        android::KeyEvents events;
+        LockGuard guard(mutex_);
+        if (!android::ConvertKey(text_, key, events)) {
             return EventNotHandled;
         }
 
-        if (action != AKEY_EVENT_ACTION_DOWN && action != AKEY_EVENT_ACTION_UP) {
-            return EventHandled;
-        }
-
-        const bool down = action == AKEY_EVENT_ACTION_DOWN;
-        uint32 accent = 0;
-        if (down && character != 0) {
-            LockGuard guard(mutex_);
-            accent = text_.PendingAccent(deviceId);
-        }
-
-        const uint32 composed =
-            accent != 0 ? ComposeCharacter(accent, android::BaseCharacter(character)) : 0u;
-        LockGuard guard(mutex_);
-        if (key != input::Key::None) {
-            PushLocked(down ? input::InputEvent::KeyDown(key, AKeyEvent_getRepeatCount(event) > 0)
-                            : input::InputEvent::KeyUp(key));
-        }
-
-        if (down) {
-            uint32 text[android::MaxComposedCharacters];
-            const uint32 count = text_.Accept(deviceId, character, composed, text);
-            for (uint32 index = 0; index < count; ++index) {
-                PushLocked(input::InputEvent::Text(text[index]));
-            }
+        for (uint32 index = 0; index < events.count; ++index) {
+            PushLocked(events.items[index]);
         }
 
         return EventHandled;
@@ -889,6 +886,7 @@ private:
         }
 
         android::MotionInput motion;
+        motion.deviceId = AInputEvent_getDeviceId(event);
         motion.action = MotionAction(event);
         if (motion.action == AMOTION_EVENT_ACTION_POINTER_DOWN ||
             motion.action == AMOTION_EVENT_ACTION_POINTER_UP) {
@@ -899,7 +897,7 @@ private:
 
         motion.flags = AMotionEvent_getFlags(event);
         // 압력 지원 여부는 잠금 밖에서 정한다(처음 보는 장치면 JNI를 부른다).
-        motion.hasForce = !mouse && DeviceReportsPressure(AInputEvent_getDeviceId(event));
+        motion.hasForce = !mouse && DeviceReportsPressure(motion.deviceId);
         motion.pointers = Span<const android::MotionPointer>(pointers, count);
         motion.buttonState = AMotionEvent_getButtonState(event);
         motion.scroll = motion.action == AMOTION_EVENT_ACTION_SCROLL
