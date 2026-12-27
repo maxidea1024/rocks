@@ -61,28 +61,28 @@
 
 ## 3.5 생산자
 
-이 인터페이스는 GPU 자원과 함께 VT2에서 만든다. 페이지 관리는 고른 타일의 목록(`VirtualTexturePageTarget`)만 낸다.
+페이지 관리는 고른 타일의 목록(`VirtualTexturePageTarget`)만 낸다. 내용은 생산자가 채운다(`Renderer/VirtualTextureProducer.h`).
 
 ```cpp
-// 가상 텍스처의 빈 타일을 채우는 쪽이다. render lane에서만 부른다.
 class VirtualTextureProducer {
 public:
-    // 이번 프레임에 이 페이지를 만들 수 있는지다. 아니면 요청이 다음 프레임으로 넘어간다.
-    virtual VirtualTexturePageReadiness Prepare(const VirtualTexturePage& page) noexcept = 0;
-    // 고른 페이지들을 그래프에 그린다. 결과는 풀의 정해진 타일에 놓인다.
-    virtual Result<void> Produce(RenderGraph& graph,
+    // 이번 프레임에 이 페이지를 그릴 수 있는지다. 아니면 자리를 잡지 않고, 다음 프레임에 다시 묻는다.
+    virtual bool Prepare(const VirtualTexturePage& page) noexcept = 0;
+    // 고른 페이지들을 그래프에 그려 풀의 정해진 타일에 복사한다.
+    virtual Result<void> Produce(const VirtualTextureProduceContext& context,
                                  Span<const VirtualTexturePageTarget> pages) noexcept = 0;
 };
 ```
 
-- `Prepare`의 답은 `Ready`, `Pending`, `Failed`다. 스트리밍 생산자는 읽기가 끝날 때까지 `Pending`이다. 자리는 `Ready`일 때 정한다.
+- `Prepare`는 자리를 잡기 전에 부른다. 거짓이면 잠글 페이지와 다시 그릴 타일과 미리 부르기는 그대로 기다리고, 피드백이 원한 페이지는 버린다. 예산을 쓰지 않는다. 스트리밍 생산자는 읽기가 끝날 때까지 거짓이다. "끝내 못 만든다"는 답은 스트리밍 가상 텍스처를 만들 때 더한다. 지금은 쓰는 곳이 없다.
+- `context`는 그래프, 풀의 모양, layer마다의 그래프 텍스처, 타일의 texel 자리를 준다. 풀은 복사로만 채운다(4.3절).
 - 그래프가 그 프레임에서 실패하면 새로 이은 타일은 풀고 비운다. 필요하면 다음 피드백이 다시 요청한다. 다시 그리려던 타일은 옛 내용을 둔 채 원래의 우선순위와 기다린 프레임으로 돌아간다. 테이블은 3.3절의 규칙으로 다시 만든다.
 
 ## 3.6 가상 텍스처의 수명
 
 - 만들기: 공간과 풀을 정하고 가장 거친 mip의 페이지를 잠근다. 같은 풀의 다른 가상 텍스처가 잠글 수까지 더해 풀의 0.65를 넘으면 만들지 않고, 필요한 타일 수와 풀의 타일 수를 적은 Error를 남긴다. `removeLowMips`가 5면 1024개이고 기본 풀은 약 480개다. 에디터의 속성 창도 이 경우를 미리 알린다. 잠근 페이지가 다 그려진 뒤에 셰이더에 보인다. 그 전에는 비어 있다.
 - 없애기: 공간의 번호는 바로 다시 쓸 수 있다. 앞 주인의 늦은 피드백은 만든 프레임으로 거른다(3.4절 2). 프레임 번호는 모든 장면이 함께 쓰는 렌더러의 번호다.
-- 장치를 잃으면 풀과 테이블을 새로 만들고 모든 페이지를 비운다. 내용은 장면에서 다시 나온다.
+- 풀의 텍스처를 잃었거나 크기를 바꾸면 풀을 비운다(`ResetPool`). 그 풀을 쓰는 가상 텍스처는 잠근 페이지를 다시 그릴 때까지 준비되지 않은 상태다. 내용은 장면에서 다시 나온다.
 
 ## 3.7 설정
 

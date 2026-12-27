@@ -80,19 +80,21 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
 - 고치기는 mip마다 pass 하나다. 3.3절의 목록을 인스턴스 사각형으로 그린다. 블렌드가 없고 인스턴스 순서가 곧 쓰는 순서다. compute shader는 겹치는 사각형의 순서를 지키지 못하므로 쓰지 않는다.
 - 고칠 것이 없는 mip은 pass를 만들지 않는다.
 - 만든 프레임에 모든 mip을 0으로 지운다.
+- 목록 하나를 `R32Uint` 버퍼로 올리고 mip마다 앞쪽 `CountForMip`개를 그린다. 거친 페이지가 앞이라 mip이 올라갈수록 짧아진다. 정점 셰이더가 페이지와 mip으로 사각형을 구한다. 짧은 축 밖으로 나가는 부분은 viewport가 자른다.
 
 ## 4.3 풀 텍스처
 
 - layer마다 2D 텍스처 하나이고 mip이 없다. 타일 간격은 타일 크기 + 테두리 × 2다.
 - 형식은 2.4절이고, sRGB로 읽는 layer는 sRGB 형식으로 만든다. 복사 원본은 블록과 같은 크기의 정수 형식이라 색 변환이 없다.
-- 풀은 처음 쓰는 가상 텍스처가 생길 때 만들고, 쓰는 것이 모두 없어진 뒤 60프레임이 지나면 지운다. 크기 CVar가 바뀌면 새로 만들고 비운다.
+- 용도는 `CopyDestination`이다(4.1절). 압축하지 않는 풀도 같다.
+- 풀은 처음 쓰는 가상 텍스처가 생길 때 만들고(텍스처는 첫 타일을 그리는 프레임에), 쓰는 것이 모두 없어진 뒤 60프레임이 지나면 지운다. 크기 CVar가 바뀌면 새로 만들고 비운다. 잠글 페이지가 새 크기에 들어가지 않으면 옛 크기를 그대로 두고 Error를 한 번 남긴다.
 - 내용은 프레임을 넘어 남으므로 그래프에는 바깥 텍스처로 들인다.
 
 ## 4.4 피드백
 
 - 장면마다 저장 이미지 하나이고 view들이 줄을 나눠 갖는다(Radia 피드백과 같은 모양). 화면 타일 하나는 옆으로 다섯 칸이다: 불투명 하나, 덧그리는 것 넷. view의 크기는 프레임마다의 렌더 크기다.
 - 덧그리는 것은 물, 데칼, 투명이다. 물체의 행 번호와 프레임을 섞은 hash로 넷 가운데 하나를 고른다. 겹친 것들이 프레임마다 다른 자리로 흩어지므로 어느 것도 늘 지지 않는다.
-- 프레임마다 "비었음"으로 지운다.
+- 프레임마다 "비었음"으로 지운다. 모든 bit가 1인 정수는 float의 clear 값으로 나타낼 수 없어 compute로 지운다(`ClearWritableTexture`).
 - 픽셀은 자기가 칸에서 고른 자리일 때만 쓴다. 자리는 프레임마다 바뀌고, 칸² 프레임 동안 칸의 픽셀을 한 번씩 모두 지난다. 순서는 칸의 크기로 만든다(프레임 번호의 bit를 뒤집은 Morton 순서 — UE `SampleVirtualTextureFeedbackSequence`). view의 history를 버린 프레임에도 이어진다.
 - 머티리얼이 가상 텍스처를 여러 번 읽으면 (픽셀, 프레임)으로 하나를 고른다. n번 읽으면 하나가 뽑힐 확률은 1/n이다.
 - **깊이.** 이른 깊이 시험은 깊이 쓰기도 앞당긴다. 깊이를 쓰는 pass에서 켜면 잘라 낸 픽셀이 깊이를 남겨 뒤가 뚫린다. 그래서 규칙은 다음과 같다.
@@ -102,10 +104,28 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
   - 픽셀 깊이를 고치는 머티리얼도 켤 수 없어 가려진 픽셀이 쓴다. 결과는 쓸데없는 요청이고, 그림은 틀리지 않는다.
 - 쓰는 pass: 불투명 base pass(보통, Polyte, 지형), 물, 데칼, 투명. 광원 함수, 볼륨, 후처리 머티리얼, UI는 UE와 달리 쓰지 않는다. 읽을 수는 있고, 다른 pass가 부른 페이지나 가장 거친 페이지를 본다. 이런 곳에서만 읽는 가상 텍스처는 미리 부르기로 채운다. 그림자, 깊이, velocity, capture도 쓰지 않는다.
 - D3D11에서 저장 이미지의 자리는 render target 뒤에 온다. `BasePass/LayeredGBufferPass.rsf`가 이미 쓰는 규칙을 따른다.
+- 칸의 자리와 바퀴 번호는 CPU가 구해 셰이더 상수로 준다(`VirtualTextureFeedbackOffset`).
 - **readback.** 지금의 `SizedReadbackRing`을 쓴다. 준비된 것을 모두 합쳐 처리한다. 프레임마다 다른 픽셀을 보므로 하나를 버리면 그 요청을 잃는다. 판마다 프레임 번호를 붙인다(3.4절 2).
 - 가상 텍스처를 하나도 쓰지 않는 프레임에는 이미지를 만들지 않는다. 셰이더에는 1×1 대체 이미지를 묶고 칸 크기를 0으로 준다.
 
-## 4.5 통계
+## 4.5 렌더러의 클래스
+
+`VirtualTextureGpu`(`Renderer/VirtualTextureGpu.h`)가 `VirtualTextureSystem`과 이 장의 텍스처를 갖는다. 렌더러 하나에 하나이고 모든 장면이 함께 쓴다. 프레임의 순서는 다음과 같다. 장면이 여럿이면 한 단계를 모든 장면에서 끝낸 뒤 다음으로 간다.
+
+1. `BeginFrame`: 잃은 텍스처를 확인하고, 풀의 크기를 설정에 맞추고, 오래 빈 풀을 지운다. 앞 프레임의 피드백 판에 readback을 요청하고, 끝난 readback을 읽어 `AddFeedback`에 넘긴다.
+2. `Update`(장면마다): 그릴 타일을 고른다.
+3. `AddPasses`: 생산자마다 타일을 그리게 하고, 페이지 테이블을 고친다.
+4. `PrepareFeedback`(장면마다): 판을 만들고 지운다.
+5. 그리는 pass는 `Binding`과 `Feedback`으로 묶을 것을 얻는다.
+6. `Complete`: 그래프의 성공과 실패를 알린다. 실패하면 그 프레임에 만든 텍스처의 handle을 버리고 다음에 다시 만든다.
+
+- 생산자의 실패와 테이블 고치기의 실패는 `AddPasses`의 실패이고 그 그래프 전체의 실패다. 반쯤 그린 타일을 이은 채로 두지 않는다.
+- 준비되지 않은 가상 텍스처는 `Binding`이 거짓이다. 부르는 쪽이 1×1의 대체 자원을 묶는다.
+- 피드백 고리가 차 있으면 그 판은 버린다. 다음 판이 다른 픽셀로 다시 적는다.
+
+셰이더의 공통 함수는 `Engine/Shaders/Private/VirtualTexture/VirtualTextureCommon.rsh`(7.3절)와 `VirtualTextureFeedback.rsh`(4.4절)이고, 테이블을 고치는 셰이더는 `PageTableUpdate.rsf`다.
+
+## 4.6 통계
 
 `VirtualTextureStatistics`: 요청 수, 있음과 없음, 만든 타일, 다시 그린 타일, 임시 타일, 버린 요청, 풀마다 쓰는 타일과 잠근 타일과 mip bias, 피드백의 지연 프레임. `render.virtual_texture.stats`를 켜면 화면에 글자로 보인다.
 
