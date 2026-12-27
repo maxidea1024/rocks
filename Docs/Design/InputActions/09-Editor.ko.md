@@ -6,7 +6,7 @@
 
 입력 액션·입력 컨텍스트·진동 효과 에셋을 Strata에서 만들고 고치는 화면이다. UE 5.8.4의 `InputEditor` 모듈(`Engine/Plugins/EnhancedInput/Source/InputEditor`), 키 고르기 칸(`Engine/Source/Editor/UnrealEd/Private/SKeySelector.cpp`), 진동 효과의 에셋 정의(`AssetDefinition_ForceFeedbackEffect.cpp`)에 해당한다.
 
-상태: 설계(2026-12-27). 구현은 Strata의 ME7–ME9 묶음이 트렁크에 오른 뒤 시작한다(9.9절).
+상태: 설계(2026-12-27). IA6c1은 끝났다(2026-12-27). IA6c2부터는 Strata의 ME7–ME9 묶음이 트렁크에 오른 뒤 시작한다(9.10절).
 
 ### 9.1 범위
 
@@ -79,7 +79,7 @@ Mapping Profile Overrides
 **`actions` 맞추기**: 바인딩은 액션을 실효 id로 적고 액션 객체는 `actions`가 붙잡는다(2.7절). 모든 매핑 편집은 끝에 같은 함수를 부른다(`SyncContextActions`).
 - 바인딩(기본·프로필)이 가리키는 액션이 `actions`에 없으면 더하고, 아무 바인딩도 가리키지 않는 원소와 중복은 뺀다. 남는 원소의 순서는 그대로다.
 - 하위 객체 액션(대표 에셋이 아닌 것)은 가리키는 바인딩이 없어도 빼지 않는다. 빼면 객체를 잃는다.
-- 이 함수는 객체를 만지지 않는 순수 계산(바인딩 id 목록 + 지금 원소의 id 목록 → 새 원소 목록)과 쓰기로 나눈다. 계산을 따로 시험한다.
+- 이 함수는 객체를 만지지 않는 순수 계산(`ContextActionPlan` — 남길 원소 번호와 더할 액션 id)과 쓰기로 나눈다. 계산을 따로 시험한다. 같은 객체의 되풀이와 null 원소도 뺀다. chord 대상만으로는 남기지 않는다(바인딩이 없는 액션은 평가되지 않아 결과가 같다).
 
 **액션 고르기 칸**은 공용 에셋 칸(`InspectorObjectEntryBox`, `InputAction`만)이다. 고른 에셋은 편집 집합에서 열린다. 지우면 그 묶음은 "None"이 된다.
 
@@ -106,7 +106,8 @@ Mapping Profile Overrides
 - **Chord Action**(`InputTrigger::chordActionId`): Guid 글자 대신 에셋 칸(`InspectorAssetEntryBox`, `InputAction`만)이다. 고르면 실효 id를 적는다. 하위 객체 액션의 id처럼 에셋이 아닌 id는 "Embedded action"과 id로 보이고 바꾸거나 비울 수 있다.
 - **ChordBlocker**: 종류 콤보에서 뺀다(UE도 편집기에서 숨긴다). 데이터에 이미 있으면 그 값은 보인다. enum 열거자에 `Hidden`을 준다.
 - **커브 에셋**: `ResponseCurveUser`의 X·Y·Z와 진동 채널에 에셋 칸(`FloatCurveAsset`)을 둔다. 고르면 `curveAssets`에 넣고(이미 있으면 그 번호) slot 번호를 적는다. 비우면 slot을 `NoCurveAssetSlot`으로 하고 인라인 커브가 다시 쓰인다. 에셋을 고른 동안 인라인 커브 행은 꺼지고 툴팁이 까닭을 말한다.
-- **`curveAssets` 정리**: 아무 slot도 쓰지 않는 원소는 빼고 남은 slot 번호를 당긴다(`CompactCurveSlots` — 순수 계산과 쓰기로 나눈다). 커브 칸 편집과, 모디파이어·채널을 지우는 편집 뒤에 부른다. 남은 원소가 Hard 참조로 함께 쿠킹되는 것을 막는다.
+- **적힌 slot은 모두 쓰는 것이다.** 모디파이어의 종류를 응답 커브가 아닌 것으로 바꿔도 slot은 남는다(다른 매개변수처럼 종류를 되돌리면 그대로 나온다).
+- **`curveAssets` 정리**: 아무 slot도 쓰지 않는 원소는 빼고 남은 slot 번호를 당긴다(`CurveSlotPlan` — 순수 계산과 쓰기로 나눈다). 커브 칸 편집과, 모디파이어·채널을 지우는 편집 뒤에 부른다. 남은 원소가 Hard 참조로 함께 쿠킹되는 것을 막는다.
 - slot 필드(`responseXAsset` 등)는 번호 그대로 화면에 내지 않는다.
 
 ### 9.7 매핑 이름 검사
@@ -123,7 +124,11 @@ Mapping Profile Overrides
 - 창은 채널 목록 하나다. 채널의 `curve`는 공용 커브 행을 쓴다.
 - **재생·멈춤**: 툴바와 에셋 문맥 메뉴에 Play·Stop을 두고 종류에 `AssetPreview`를 준다(Space 키와 타일의 재생 단추). 한 번에 하나만 재생한다. 창에서 열려 있으면 저장하지 않은 값으로 재생한다.
 - 재생기는 `HapticPlayer`이고, 매 프레임 합친 모터 값을 첫 번째로 연결된 패드에 쓴다. 끝나거나 멈추거나 에디터가 포커스를 잃으면 0을 쓴다. 연결된 패드가 없으면 알림을 띄운다("Connect a gamepad to play the haptic effect."). UE는 조용히 아무 일도 하지 않는다.
-- 모터에 쓰는 길(셸 창의 `GamepadBackend`)은 구현 때 셸 문맥에 있는지 먼저 확인하고, 없으면 `ShellEngineContext`에 더한다(Strata와 맞춘다).
+- 모터에 쓰는 길: 셸 창에는 `platform::GamepadBackend`가 없다. 재생하는 동안만 이 모듈이 직접 만든다.
+  - 재생을 시작할 때 `GamepadBackend::Create`로 만든다. 프레임마다 `Poll`을 먼저 부르고(이벤트는 버린다) `SetMotors`를 부른다. `Poll`을 거치지 않은 패드는 연결되지 않은 것으로 본다.
+  - 멈춤, 끝남, 창 닫기, 모듈 종료에서 0을 쓰고 지운다.
+  - `Create`가 `Unsupported`나 `DependencyFailed`인 플랫폼에서는 재생 단추가 꺼지고 툴팁이 까닭을 말한다.
+  - Tryout이 도는 동안에는 재생을 막는다. 게임의 `GamepadBackend`와 같은 패드에 쓰면 서로 덮는다(각자 바뀐 값만 쓴다).
 
 ### 9.9 실효 id(IAD20)
 
@@ -140,7 +145,7 @@ Mapping Profile Overrides
 
 | 단계 | 내용 | 시험 |
 |---|---|---|
-| IA6c1 | 데이터: 실효 id 규칙(9.9절), 참조 목록 필드의 `Edit`, `ChordBlocker` 숨김, 순수 계산(`SyncContextActions`·`CompactCurveSlots`·묶기·순서 바꾸기) | 대표·하위 객체·코드 객체의 실효 id, 복제한 액션·컨텍스트·진동의 id가 다름, 하위 객체 액션이 든 컨텍스트 복제 뒤 모으기, 계산마다 빈 입력·중복·하위 객체·프로필만 가리키는 액션·두 칸 넘는 옮기기 |
+| IA6c1 | 데이터: 실효 id 규칙(9.9절), 참조 목록 필드의 `Edit`, `ChordBlocker` 숨김, 순수 계산(`InputBindingGroups`·`InputBindingOrder`·`ContextActionPlan`·`CurveSlotPlan` — 모듈 `EditorInputActions`) | 대표·하위 객체·코드 객체의 실효 id, 복제한 액션·컨텍스트·진동의 id가 다름, 하위 객체 액션이 든 컨텍스트 복제 뒤 모으기, 계산마다 빈 입력·중복·하위 객체·프로필만 가리키는 액션·두 칸 넘는 옮기기 |
 | IA6c2 | 모듈, 종류 셋과 만들기, 창 셋, 아이콘, 고른 액션으로 컨텍스트 만들기 | 등록·해제 순서와 실패 되돌리기, 만든 에셋의 내용, 이름 겹침, 섞인 선택, 셸 테이블과 겹치지 않음 |
 | IA6c3 | `InputKeyCatalog`·`InputKeyBox` | 모든 `InputKeySlotCount` 키가 목록에 한 번씩, 이름이 비지 않고 겹치지 않음, 검색 낱말·따옴표, 듣기(키·버튼·휠·패드 버튼·축 임계·포커스 잃음·다시 누름), 모르는 이름, 여러 값 |
 | IA6c4 | 매핑 배치(9.4절) | 규칙 1–10마다 양성·음성, undo·redo 뒤 화면과 `actions`, 프로필 매핑, 합쳐짐 알림, 액션 이름 변경 |

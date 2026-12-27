@@ -23,7 +23,7 @@
   }
   ```
   - `actions`는 생략할 수 있다. 모르는 키는 오류다(오타를 조용히 넘기지 않는다).
-  - `id`는 필수다(Guid 글자 — 36자 또는 32자 16진수, 0 Guid는 오류). 액션 에셋의 실효 id다(`id` 필드, 0이면 대표 에셋 AssetId — 2.8절). 이름에서 유도하지 않는다 — 에셋의 실효 id와 맞아야 하기 때문이다. 편집기(IA6c)가 액션을 고를 때 적어 준다.
+  - `id`는 필수다(Guid 글자 — 36자 또는 32자 16진수, 0 Guid는 오류). 액션 에셋의 실효 id다(대표 에셋은 AssetId — 2.8절). 이름에서 유도하지 않는다 — 에셋의 실효 id와 맞아야 하기 때문이다. 편집기(IA6c)가 액션을 고를 때 적어 준다.
   - `comment`는 편집용 문자열이다(사전에 남기지 않는다).
 - **코드 원천** `TryAdd(name, id, origin)`(시험·C++ — origin은 오류 줄 앞에 그대로 붙는다).
 - **폴더** `TryAddDirectory(files, directory, filesAdded)`: 태그 원천 폴더와 같은 규칙이다 — 바로 아래 `*.json5`만 이름 byte 순, 하위 폴더 제외, 없는 폴더는 건너뛴다, 파일 상한 `MaxActionNameSourceFileBytes`(16 MiB). 폴더 목록 읽기는 Core 공용 `ListDirectoryFiles`(`Core/FileRead.h` — 태그 원천과 함께 쓴다)다.

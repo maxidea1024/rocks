@@ -23,7 +23,8 @@ enum class InputTriggerType : uint8 {
     RepeatedTap,
     Pulse,
     ChordAction,
-    ChordBlocker
+    // 평가기가 넣는다. 편집기의 고르기 목록에는 나오지 않는다(UE와 같다).
+    ChordBlocker ROCKS_ENUMERATOR(Hidden)
 };
 
 inline constexpr uint32 InputTriggerTypeCount = 10;

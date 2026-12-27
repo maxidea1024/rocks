@@ -26,15 +26,17 @@ public:
         : effect(allocator), curveAssets(allocator) {
     }
 
-    // 실효 효과 id다(2.8절): effect.id가 0이 아니면 그것, 0이면 대표 에셋의 AssetId 값이다.
+    // 실효 효과 id다(2.8절): 대표 에셋은 언제나 AssetId 값이고, 코드로 만든 객체는 effect.id다.
     // CopyHapticEffect가 사본의 id로 쓴다.
     Guid EffectiveId() const noexcept {
-        return effect.id != Guid{} ? effect.id : Id().value;
+        return Id().IsNull() ? effect.id : Id().value;
     }
 
     ROCKS_PROPERTY(Edit, Category = "Force Feedback Effect", FlattenStruct) HapticEffect effect;
-    // effect.channels의 curveAsset slot이 가리키는 커브 에셋이다(Hard — 2.9절 IA9).
-    ROCKS_PROPERTY(Required) ObjectRefArray<FloatCurveAsset> curveAssets;
+    // effect.channels의 curveAsset slot이 가리키는 커브 에셋이다(Hard — 2.9절 IA9). 편집기는 이
+    // 목록을 숨기고 커브 칸이 채운다(9.6절).
+    ROCKS_PROPERTY(Edit, Required, Category = "Force Feedback Effect", Advanced)
+    ObjectRefArray<FloatCurveAsset> curveAssets;
 };
 
 } // namespace rocks::input

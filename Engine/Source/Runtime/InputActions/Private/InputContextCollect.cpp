@@ -1,3 +1,5 @@
+#include "InputAssetIdCheck.h"
+
 #include <Core/Math/MathUtility.h>
 #include <CurveAssets/CurveAssetSlot.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
@@ -344,6 +346,7 @@ Result<void> CollectInputContext(ObjectRegistry& registry, const ObjectAccessCon
     // 사본을 따로 다 만든 뒤 옮긴다(실패면 bundle은 그대로다).
     InputContextBundle staged(allocator);
     staged.id = source.EffectiveId();
+    WarnIgnoredAssetId("context", source.Id(), source.id);
     if (auto copied = detail::TryCopyValue(staged.data, source.data, allocator); !copied) {
         return copied;
     }
@@ -396,6 +399,7 @@ Result<void> CollectInputContext(ObjectRegistry& registry, const ObjectAccessCon
 
         InputActionData data(allocator);
         data.id = actionPointer.Value()->EffectiveId();
+        WarnIgnoredAssetId("action", actionPointer.Value()->Id(), actionPointer.Value()->id);
         if (auto copied =
                 detail::TryCopyValue(data.settings, actionPointer.Value()->settings, allocator);
             !copied) {

@@ -1,3 +1,5 @@
+#include "InputAssetIdCheck.h"
+
 #include <AssetRuntime/AssetManager.h>
 #include <CurveAssets/CurveAssetSlot.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
@@ -52,6 +54,7 @@ Result<void> CopyHapticEffect(AssetManager& assets, const AssetLease& effect,
 
         if (copied) {
             staged.id = asset.EffectiveId();
+            WarnIgnoredAssetId("haptic effect", asset.Id(), asset.effect.id);
             out = Move(staged);
         }
     });

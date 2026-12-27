@@ -23,6 +23,8 @@ inline constexpr char DiagInputUserSettingsEntrySkipped[] = "InputUserSettingsEn
 // - InputMappingSlotOverflow: 한 컨텍스트에서 같은 매핑 이름의 바인딩이 KeySlotCount개를 넘어 넘친
 //   바인딩을 리바인딩 행에 넣지 않았다(Warning — 5.2절).
 inline constexpr char DiagInputMappingSlotOverflow[] = "InputMappingSlotOverflow";
+// - InputAssetIdIgnored: 대표 에셋에 적힌 id를 쓰지 않았다. 실효 id는 AssetId다(Warning — 2.8절).
+inline constexpr char DiagInputAssetIdIgnored[] = "InputAssetIdIgnored";
 
 // 함수 바인딩을 부르지 못했다(대상 사라짐·파괴 대기 밖의 오류 — 바인딩마다 한 번, 5.1절 IA7).
 inline constexpr char DiagInputFunctionBindingFailed[] = "InputFunctionBindingFailed";

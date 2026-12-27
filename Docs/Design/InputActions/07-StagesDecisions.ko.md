@@ -17,7 +17,7 @@
 | IA5 | 햅틱(6절), `input::MotorValues`, `GamepadBackend::SetMotors`(Windows) | 커브 평가·duration·loop·tag 교체·pause·최댓값 합성·scale·끔, XInput 모터 변환(순수 함수로 시험) |
 | IA5b | Android 패드 진동(6.4절 — 입력 스레드 JNI, `VIBRATE` 권한) | 세기 바이트 변환·1초 다시 쓰기·포커스 0(시각을 인자로 준 시간열), Android 빌드 |
 | IA6a | 에셋 타입(2.8절 — `InputAction`·`InputContext`의 `Asset` 파생, `HapticEffectAsset`, 실효 id, lease 읽기 도우미) | 리플렉션 형태(기반 `Asset`·필드), 쿠킹 패키지 로드(Hard 참조 액션 함께 로드)와 모은 bundle = source에서 모은 bundle(트리거·모디파이어·매핑 설정·프로필 override까지), 하위 객체 액션, 실효 id(0이면 AssetId), 도우미 `TypeMismatch`·무효·회수 lease·`WrongThread`·할당 실패(시도마다) 시 출력 그대로, 햅틱 사본·lease 재생과 그 실패 |
-| IA6b | PlayerController 에셋 컨텍스트(5.4절) | Add(쥠·같은 에셋 다시 넣기는 lease를 가져가 놓음·다른 원천 같은 id 거부·실패 시 lease 그대로)·Remove(등록 횟수 0에 놓음)·Refresh(데이터 변경 반영·id 변경 거부·회수 lease)·직접 뺀 컨텍스트와 빼고 다시 넣은 같은 id(세대) 정리·EndPlay 해제·World 전체 Refresh |
+| IA6b | PlayerController 에셋 컨텍스트(5.4절) | Add(쥠·같은 에셋 다시 넣기는 lease를 가져가 놓음·코드 bundle의 같은 id 거부·실패 시 lease 그대로)·Remove(등록 횟수 0에 놓음)·Refresh(데이터 변경 반영·적힌 id 무시·검증 거부·회수 lease)·직접 뺀 컨텍스트와 빼고 다시 넣은 같은 id(세대) 정리·EndPlay 해제·World 전체 Refresh |
 | IA6c | 편집기 — 설계 [9장](09-Editor.ko.md), 하위 단계 IA6c1–IA6c7 | 9.10절 |
 | IA7 | 함수 바인딩(`BindFunction` — 5.1절, 재사용 값 `FunctionBinding` — [이벤트 리플렉션](../EventReflection.ko.md) EV1a), `ActionEventData`·`InputValue` 리플렉션 struct, `ActionEvent` Flags enum | 함수 호출과 받은 데이터(이벤트 마스크 적용), 콜백과 섞인 실행 순서·`consumes`, 바인딩 거부(없음·static·반환·서명·None 마스크·null·회수된 대상), 대상 사라짐(StaleHandle) 뒤 바인딩 정리·파괴 대기 건너뛰기(경고 없음), 호출 실패에도 consumes, 다른 스레드 전달의 Warning 한 번, Remove·Clear |
 | IA8 | `InputComponent`(priority·blockInput·바인딩)와 PlayerController 입력 스택(쌓기·정렬·위층부터 전달·층 사이 소비·막기·Push/Pop·EnableInput/DisableInput), Pawn 플레이어 입력 컴포넌트·`OnSetupPlayerInput` — 5.5절(CR26·CM4 입력 부분, 2026-11-27 당김) | 쌓는 순서·priority 정렬(같으면 쌓인 순)·위층부터 실행, 층 사이 consumes, blockInput 아래층 미전달·값 0, Push 자리·같은 priority 순서·중복 제거·Pop 값 0·사라진 항목 정리, 전달 중 Pop·파괴·UnPossess·Push(재진입), EnableInput 생성·재사용·조종 Pawn은 켜기·자기 층 끄기·다른 Controller Pawn 거부, Pawn 층 순서·Push한 Pawn 컴포넌트 한 번, Possess 때 hook·UnPossess 때 파괴·다시 Possess, Pawn 입력 끄기 |
@@ -66,7 +66,7 @@
 | chord 짝 모으기 | `ReorderMappings`에서 컨텍스트 전체 매핑(중복 포함) | 소비·프로필 필터를 통과한 바인딩에서 중복 없이 | 전달 억제에 쓰는 짝만 남긴다. 결과 차이는 걸러진 바인딩의 chord뿐 |
 | 주입 처리 순서 | 액션마다 호출 순서 | (액션, 종류 열) 항목마다 호출 순서 | 같은 액션에 종류 열이 다른 주입을 섞을 때만 다르다(TakeHighest에서 절댓값이 같고 부호가 다를 때 결과가 다르다) |
 | 실행 중 액션 트리거·모디파이어 편집 | instance를 다시 만들 때까지 옛 복제본 | 다시 만들 때 종류 열이 같으면 상태를 넘기고 새 매개변수 | IAD10(사본이 다시 만들 때 바뀐다) |
-| 액션 식별 | 에셋 경로 | 실효 id(Guid `id`, 0이면 AssetId — 2.8절) | 상세 계획 21.1절, 이름 변경에 강하다. AssetId 대체로 새 에셋·복제가 겹치지 않는다 |
+| 액션 식별 | 에셋 경로 | 실효 id(대표 에셋은 AssetId, 그 밖은 Guid `id` — 2.8절) | 상세 계획 21.1절, 이름 변경에 강하다. AssetId라 새 에셋·복제가 겹치지 않는다 |
 | 입력 컴포넌트 클래스 | `UInputComponent`(옛 입력) + `UEnhancedInputComponent` | `InputComponent` 하나 | 옛 입력이 없다 |
 | Actor 입력 켜기 | `AActor::EnableInput(PC)`, Actor의 `bBlockInput`·`InputPriority` | `PlayerController::EnableInput(actor)`, 컴포넌트 필드 | IAD16 |
 | 레벨 스크립트 입력 | 스택에 고정 자리 | `EnableInput`으로 넣는다 | IAD16 |
@@ -80,7 +80,7 @@
 | 객체 함수 바인딩 인자 | `(FInputActionValue, float ElapsedTime, float TriggeredTime, const UInputAction*)` | `const ActionEventData&`(이벤트 포함) | IAD15 |
 | 사라진 객체의 함수 바인딩 | 남겨 두고 `IsBound()`로 호출만 건너뜀, 소비는 계속 | 전달 뒤 지운다(소비도 멈춘다) | IAD15 |
 | 컨텍스트 추가 인자 | 객체 포인터 | `AssetManager` + lease(PlayerController가 쥔다) | IAD14 |
-| 같은 컨텍스트 id의 다른 원천 | 객체 포인터가 키라 없다 | `InvalidArgument` | 한 id는 한 원천(5.4절) |
+| 같은 컨텍스트 id의 다른 소스(코드 bundle) | 객체 포인터가 키라 없다 | `InvalidArgument` | 한 id는 한 소스(5.4절) |
 | 컨텍스트 데이터 변경 반영 | 다시 만들기 요청만(객체를 그대로 읽는다) | 다시 모아 `UpdateContext` | 평가기는 사본(IAD10) |
 | 겹친 바인딩 합치기 | 뒤 바인딩 값으로 앞 항목을 다시 만든다 | 정렬 순 첫 항목을 둔다 | 2.7절 첫 사본 규칙과 같게(종류가 같아 값만 다르다) |
 | 매핑 이름 slot 넘침 | 8번째 Unspecified, 그 뒤 Max 칸 | 7개 넘는 바인딩은 행에 넣지 않고 경고 | 칸 7개만 둔다(5.2절) |
