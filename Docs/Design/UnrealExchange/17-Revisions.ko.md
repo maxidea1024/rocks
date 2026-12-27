@@ -83,5 +83,5 @@
 - 개정 83(2026-12-26): AnimMontage의 `SyncGroup`과 `SyncSlotIndex`를 컴포지션의 `syncGroup`과 `syncSlot`으로 옮긴다(21장). 경고하고 버리던 것을 바꾼다.
 - 개정 84(2026-12-26): AnimMontage의 섹션과 이벤트의 연결 방법과 슬롯을 옮긴다(21.4절). 키가 없는 묶음은 기본값으로 읽는다. 디스크에서 연 UE 에셋의 슬롯은 늘 첫 슬롯이다.
 - 개정 85(2026-12-26): Blend Space의 편집기 전용 값(미리 보기 메시, 바탕 클립, 축의 분석 설정, 표본의 `bIncludeInAnalyseAll`)을 옮긴다(23장). 추출의 `data`에 키 셋을 더했고, 없는 묶음은 기본값으로 읽는다. 임포터 `unreal_blend_space`의 판이 2다.
-- 개정 86(2026-12-28): UE IK Rig(`UIKRigDefinition`)를 `IkRig`로 옮긴다(24장). 설정 덤프를 Rocks 값에 바로 읽는 도구를 두었다(24.4절). rig가 가리키는 메시는 없어도 된다(24.2절).
-- 개정 87(2026-12-28): UE IK Retargeter(`UIKRetargeter`)를 `PoseRetarget`으로 옮긴다(25장). 프로필과 오버라이드 묶음은 바뀐 칸만 `RetargetProfile`이 된다. 프로필의 설정에 없는 사슬은 멈춘 줄로 적는다(25.5절). rig를 가리키는 의존은 리타기터에서만 순서에 쓴다(25.2절). 설정 읽기 도구에 회전과 묶음을 더했다(24.4절). golden 묶음 `GoldenRetarget`을 만들고 UE가 옮긴 자세와 비교한다(12.3절, 25.7절).
+- 개정 91(2026-12-28): UE IK Rig(`UIKRigDefinition`)를 `IkRig`로 옮긴다(25장). 설정 덤프를 Rocks 값에 바로 읽는 도구를 두었다(25.4절). rig가 가리키는 메시는 없어도 된다(25.2절).
+- 개정 92(2026-12-28): UE IK Retargeter(`UIKRetargeter`)를 `PoseRetarget`으로 옮긴다(26장). 프로필과 오버라이드 묶음은 바뀐 칸만 `RetargetProfile`이 된다. 프로필의 설정에 없는 사슬은 멈춘 줄로 적는다(26.5절). rig를 가리키는 의존은 리타기터에서만 순서에 쓴다(26.2절). 설정 읽기 도구에 회전과 묶음을 더했다(25.4절). golden 묶음 `GoldenRetarget`을 만들고 UE가 옮긴 자세와 비교한다(12.3절, 26.7절).

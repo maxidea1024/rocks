@@ -16,7 +16,7 @@
 #include <UnrealExchange/UnrealIkRigImporter.h>
 #include <stdio.h>
 
-// 교환 IK rig 변환 시험이다(Docs/Design/UnrealExchange 24.7절): 표의 모든 칸, 뺀 솔버와 경고, 거부,
+// 교환 IK rig 변환 시험이다(Docs/Design/UnrealExchange 25.7절): 표의 모든 칸, 뺀 솔버와 경고, 거부,
 // 에셋에 쓰기와 다시 쓰기, 명령의 새 임포트와 재임포트.
 using namespace rocks;
 using namespace rocks::exchange_test;

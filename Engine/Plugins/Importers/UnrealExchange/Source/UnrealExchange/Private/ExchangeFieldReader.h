@@ -26,7 +26,7 @@ constexpr ExchangeFieldRange Between(double minimum, double maximum) noexcept {
 
 inline constexpr ExchangeFieldRange UnitRange{0.0, 1.0};
 
-// 덤프 객체의 키 하나를 어디에 어떻게 읽을지다(Docs/Design/UnrealExchange 24.4절).
+// 덤프 객체의 키 하나를 어디에 어떻게 읽을지다(Docs/Design/UnrealExchange 25.4절).
 class ExchangeField {
 public:
     enum class Kind : uint8 {
@@ -122,7 +122,7 @@ public:
         return scaled;
     }
 
-    // 값이 들어가는 Rocks 칸의 경로다. 프로필의 값(25.5절)이 쓴다. 열거 칸이면 enumType도 준다.
+    // 값이 들어가는 Rocks 칸의 경로다. 프로필의 값(26.5절)이 쓴다. 열거 칸이면 enumType도 준다.
     ExchangeField At(StringView path, TypeId enumType = {}) const noexcept {
         ExchangeField placed = *this;
         placed.path_ = path;
@@ -187,7 +187,7 @@ private:
     TypeId enumType_;
 };
 
-// UPROPERTY 덤프 객체 하나를 Rocks 값에 바로 읽는다(Docs/Design/UnrealExchange 24.4절). 없는 키는
+// UPROPERTY 덤프 객체 하나를 Rocks 값에 바로 읽는다(Docs/Design/UnrealExchange 25.4절). 없는 키는
 // 값을 그대로 둔다. 범위를 벗어난 수는 자르고, 목록에 없는 키는 건너뛴다. 둘 다 경고
 // UnsupportedSetting이다. 유한하지 않은 수는 값을 그대로 두고 경고한다.
 //

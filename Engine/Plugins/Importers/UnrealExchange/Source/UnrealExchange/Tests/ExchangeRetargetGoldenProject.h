@@ -16,7 +16,7 @@
 namespace rocks::exchange_retarget_test {
 
 // GoldenRetarget.rxbundle을 들인 프로젝트를 다시 열어 리타깃과 두 메시의 뼈대를 읽는다
-// (Docs/Design/UnrealExchange 25.7절). 쿠킹하지 않은 에셋이라 값을 고쳐 볼 수 있다. 고친 값은
+// (Docs/Design/UnrealExchange 26.7절). 쿠킹하지 않은 에셋이라 값을 고쳐 볼 수 있다. 고친 값은
 // 저장하지 않는다.
 //
 //   ExchangeRetargetGoldenProject project(allocator, scene, tool);

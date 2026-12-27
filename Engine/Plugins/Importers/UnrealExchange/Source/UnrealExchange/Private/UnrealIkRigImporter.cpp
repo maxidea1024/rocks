@@ -9,7 +9,7 @@
 #include <UnrealExchange/UnrealExchangeImportOptions.generated.h>
 #include <UnrealExchange/UnrealIkRigImporter.h>
 
-// 교환 IK rig A2f 임포터다(Docs/Design/UnrealExchange 24.6절, 10.6절 5–7번).
+// 교환 IK rig A2f 임포터다(Docs/Design/UnrealExchange 25.6절, 10.6절 5–7번).
 
 namespace rocks {
 

@@ -6,7 +6,7 @@
 #include <PoseRetarget/RetargetProfile.h>
 #include <stdio.h>
 
-// UE에서 만든 rig 둘과 리타기터를 들이는 시험이다(Docs/Design/UnrealExchange 24.7절, 25.7절). 값과
+// UE에서 만든 rig 둘과 리타기터를 들이는 시험이다(Docs/Design/UnrealExchange 25.7절, 26.7절). 값과
 // 미리 보기 메시의 연결, 메시가 실패하거나 없는 묶음, 실제 뼈대에 연결한 결과를 본다. UE와 같은
 // 움직임인지는 ExchangeRetargetGoldenTests.cpp가 본다.
 using namespace rocks;

@@ -9,7 +9,7 @@
 #include "ExchangeRetargetOp.h"
 
 // UE의 프로필과 오버라이드가 바꾸는 칸을 RetargetProfile의 줄로 적는다(Docs/Design/UnrealExchange
-// 25.5절). UnrealExchange 모듈 안에서만 쓴다.
+// 26.5절). UnrealExchange 모듈 안에서만 쓴다.
 namespace rocks::exchange_detail {
 
 // UE FRetargetVariableContainer의 변수 하나다.

@@ -5,7 +5,7 @@
 class UIKRetargeter;
 struct FRocksAssetBody;
 
-// IK 리타기터(UIKRetargeter) 추출이다(UnrealExchange 25.3절).
+// IK 리타기터(UIKRetargeter) 추출이다(UnrealExchange 26.3절).
 //
 // - settings: UPROPERTY 덤프다. 아래처럼 data에 쓰는 것은 뺀다.
 // - data: 리타깃 pose, op, 프로필, 오버라이드 묶음, 변수, 고른 pose와 프로필이다. op과 설정은 FInstancedStruct, 변수는

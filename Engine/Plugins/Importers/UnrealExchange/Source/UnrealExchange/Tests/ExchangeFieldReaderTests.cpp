@@ -7,7 +7,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <stdio.h>
 
-// 덤프 객체를 칸 목록으로 읽는 도구의 시험이다(Docs/Design/UnrealExchange 24.4절).
+// 덤프 객체를 칸 목록으로 읽는 도구의 시험이다(Docs/Design/UnrealExchange 25.4절).
 using namespace rocks;
 using namespace rocks::exchange_detail;
 using namespace rocks::exchange_test;
@@ -129,7 +129,7 @@ TEST(UnrealExchangeFieldReader_ReadsEveryKind) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 리타깃 설정이 더한 종류(25장)다: 반대 뜻의 참·거짓, 회전 둘, 크기, 곱하는 수, 구조 안의 칸.
+// 리타깃 설정이 더한 종류(26장)다: 반대 뜻의 참·거짓, 회전 둘, 크기, 곱하는 수, 구조 안의 칸.
 TEST(UnrealExchangeFieldReader_ReadsRetargetKinds) {
     SystemAllocator allocator;
     {

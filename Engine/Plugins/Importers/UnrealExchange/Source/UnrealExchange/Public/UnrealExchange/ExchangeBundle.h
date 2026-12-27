@@ -55,8 +55,8 @@ enum class ExchangeClass : uint8 {
     BlendSpace1D,
     AimOffsetBlendSpace,
     AimOffsetBlendSpace1D,
-    IKRigDefinition, // 24.2절
-    IKRetargeter,    // 25.2절
+    IKRigDefinition, // 25.2절
+    IKRetargeter,    // 26.2절
     Unsupported
 };
 
@@ -77,14 +77,14 @@ ROCKS_UNREALEXCHANGE_API bool IsExchangeMaterialFamily(ExchangeClass type) noexc
 // 엔진 기본값으로 대신할 수 있는 클래스(텍스처 5종·머티리얼
 // 계열 — Material·MaterialInstanceConstant·MaterialFunction·MaterialFunctionInstance·
 // MaterialParameterCollection, 물리 재질 — 19.1절 5번, CurveFloat — 21.3절)이거나, IK rig의
-// 메시(미리 보기에만 쓴다 — 24.2절)다(9.3절·10.5절 8번 — 그 밖의 대상은 MissingDependency).
+// 메시(미리 보기에만 쓴다 — 25.2절)다(9.3절·10.5절 8번 — 그 밖의 대상은 MissingDependency).
 ROCKS_UNREALEXCHANGE_API bool IsExchangeReplaceableTarget(ExchangeClass source,
                                                           ExchangeClass target) noexcept;
 
 // source의 임포터가 target을 참조로 옮기면 참이다. 거짓인 의존은 임포트 순서와 누락 판정에 쓰지
 // 않는다(9.3절). 거짓인 대상은 Unsupported와, notify 속성만 가리키고 그 속성은 버리는
 // AnimMontage와 Blend Space 넷, 애니메이션 노드의 설정이 가리키는 리타기터와 IK rig다. 리타기터가
-// 가리키는 IK rig는 참이다(25.2절).
+// 가리키는 IK rig는 참이다(26.2절).
 ROCKS_UNREALEXCHANGE_API bool IsExchangeReferenceTarget(ExchangeClass source,
                                                         ExchangeClass target) noexcept;
 

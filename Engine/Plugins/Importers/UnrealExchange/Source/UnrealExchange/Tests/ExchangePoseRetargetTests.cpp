@@ -12,7 +12,7 @@
 #include <UnrealExchange/UnrealIkRetargeterImporter.h>
 #include <stdio.h>
 
-// 교환 리타기터 변환 시험이다(Docs/Design/UnrealExchange 25.7절): 에셋의 구조, 뺀 op과 경고, 거부,
+// 교환 리타기터 변환 시험이다(Docs/Design/UnrealExchange 26.7절): 에셋의 구조, 뺀 op과 경고, 거부,
 // 에셋에 쓰기와 다시 쓰기, 명령의 새 임포트와 재임포트. 칸은 ExchangePoseRetargetFieldTests.cpp,
 // 프로필은 ExchangePoseRetargetProfileTests.cpp가 본다.
 using namespace rocks;

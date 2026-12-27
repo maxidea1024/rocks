@@ -16,7 +16,7 @@
 #include <UnrealExchange/ExchangeMeshSource.h>
 #include <UnrealExchange/ExchangeSettings.h>
 
-// 교환 IK rig(UE UIKRigDefinition) → IkRig 변환이다(Docs/Design/UnrealExchange 24.5절). 임포터
+// 교환 IK rig(UE UIKRigDefinition) → IkRig 변환이다(Docs/Design/UnrealExchange 25.5절). 임포터
 // unreal_ik_rig가 문서를 검사한 뒤 값을 모두 읽고(Build), 성공하면 출력에 쓴다(Write).
 //
 //   ExchangeIkRigInput input{&asset, &options->references, &context.Registry(), context.Access()};
@@ -26,7 +26,7 @@
 //   return rig.Write(context.Registry(), context.Access(), output);
 namespace rocks {
 
-// 경고와 오류의 detail이다(24.6절 표의 행 번호). 모르는 settings 키는
+// 경고와 오류의 detail이다(25.6절 표의 행 번호). 모르는 settings 키는
 // ExchangeUnknownSettingDetail을 쓴다.
 enum class ExchangeIkRigRow : uint32 {
     PreviewMesh = 0,

@@ -28,7 +28,7 @@
 #include "ExchangeObjectList.h"
 #include "ExchangeRetargetProfiles.h"
 
-// 교환 리타기터 → PoseRetarget 변환이다(Docs/Design/UnrealExchange 25.4절).
+// 교환 리타기터 → PoseRetarget 변환이다(Docs/Design/UnrealExchange 26.4절).
 
 namespace rocks {
 

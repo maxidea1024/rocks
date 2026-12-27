@@ -8,7 +8,7 @@
 #include <Object/ObjectRegistry.h>
 
 // 에셋이 가진 하위 객체의 목록(IkRig의 솔버, PoseRetarget의 step)을 임포트한 것으로 바꾼다
-// (Docs/Design/UnrealExchange 24.6절). UnrealExchange 모듈 안에서만 쓴다.
+// (Docs/Design/UnrealExchange 25.6절). UnrealExchange 모듈 안에서만 쓴다.
 namespace rocks::exchange_detail {
 
 // 목록에 둘 객체 하나다. name은 새로 만들 때의 이름이다. 겹치면 뒤에 _1부터 붙인다.

@@ -373,7 +373,7 @@ TEST(UnrealExchange_PlanAnimMontageReferences) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// IK rig는 메시를 Hard로 가리키지만(UE가 스켈레톤 사본에 메시를 적는다) 미리 보기에만 쓴다(24.2절).
+// IK rig는 메시를 Hard로 가리키지만(UE가 스켈레톤 사본에 메시를 적는다) 미리 보기에만 쓴다(25.2절).
 // 묶음에 있는 메시 뒤에 오고, 없는 메시는 경고뿐이다. 메시를 쓰는 다른 에셋과, rig를 가리키는
 // 에셋은 대상이 없으면 실패한다.
 TEST(UnrealExchange_PlanIkRigReferences) {
@@ -410,7 +410,7 @@ TEST(UnrealExchange_PlanIkRigReferences) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 리타기터는 rig를 참조로 옮기는 유일한 클래스다(25.2절). 묶음의 rig 뒤에 오고, 없는 rig는 실패다.
+// 리타기터는 rig를 참조로 옮기는 유일한 클래스다(26.2절). 묶음의 rig 뒤에 오고, 없는 rig는 실패다.
 // 리타기터를 가리키는 의존은 순서와 누락 판정에 들지 않는다.
 TEST(UnrealExchange_PlanIkRetargeterReferences) {
     SystemAllocator allocator;

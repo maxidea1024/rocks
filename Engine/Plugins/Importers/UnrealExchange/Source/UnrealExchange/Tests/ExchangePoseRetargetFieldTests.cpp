@@ -3,7 +3,7 @@
 #include <TestSupport/Test.h>
 #include <stdio.h>
 
-// UE op의 모든 칸이 어느 step의 어느 칸이 되는지 본다(Docs/Design/UnrealExchange 25.7절). 표 하나를
+// UE op의 모든 칸이 어느 step의 어느 칸이 되는지 본다(Docs/Design/UnrealExchange 26.7절). 표 하나를
 // op의 설정과 오버라이드 묶음에 차례로 넣는다. 두 결과가 같은 칸의 같은 값이어야 한다.
 using namespace rocks;
 using namespace rocks::exchange_retarget_test;

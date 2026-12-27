@@ -33,7 +33,7 @@
 #include <UnrealExchange/ExchangeMeshSource.h>
 #include <UnrealExchange/ExchangeSettings.h>
 
-// 교환 리타기터(UE UIKRetargeter) → PoseRetarget 변환이다(Docs/Design/UnrealExchange 25.4절).
+// 교환 리타기터(UE UIKRetargeter) → PoseRetarget 변환이다(Docs/Design/UnrealExchange 26.4절).
 // 임포터 unreal_ik_retargeter가 문서를 검사한 뒤 값을 모두 읽고(Build), 성공하면 출력에
 // 쓴다(Write).
 //
@@ -45,7 +45,7 @@
 //   return retarget.Write(registry, access, output, rigs.View());
 namespace rocks {
 
-// 경고와 오류의 detail이다(25.6절 표의 행 번호). 모르는 settings 키는
+// 경고와 오류의 detail이다(26.6절 표의 행 번호). 모르는 settings 키는
 // ExchangeUnknownSettingDetail을 쓴다.
 enum class ExchangePoseRetargetRow : uint32 {
     Rigs = 0,

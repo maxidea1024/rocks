@@ -71,7 +71,7 @@
 | IK4 | 그래프의 확장 자리([22장](../AnimationGraph/22-ExtensionDetail.ko.md) — IK4a), 노드(IK4b), `IkRigComponent`·Sparks·디버그 표시(IK4c) | IK3 |
 | IK5 | 성능 측정 | IK4 |
 | IK6 | 편집기: 목표를 끌어 바로 결과를 보고, 솔버와 본 설정을 고친다 | IK4, Strata의 에셋 미리 보기 |
-| IK7 | UE `UIKRigDefinition` 가져오기([교환 24장](../UnrealExchange/24-IkRig.ko.md)) | IK3 |
+| IK7 | UE `UIKRigDefinition` 가져오기([교환 25장](../UnrealExchange/25-IkRig.ko.md)) | IK3 |
 
 ## 1.5 UE에서 고친 것
 

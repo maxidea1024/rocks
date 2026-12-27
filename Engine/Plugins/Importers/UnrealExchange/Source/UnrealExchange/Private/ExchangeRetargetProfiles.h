@@ -7,7 +7,7 @@
 #include "ExchangeRetargetOverrides.h"
 
 // UE 리타기터의 프로필(FRetargetProfile)과 오버라이드 묶음(FRetargetOverrideSet)을 읽는다
-// (Docs/Design/UnrealExchange 25.5절). UnrealExchange 모듈 안에서만 쓴다.
+// (Docs/Design/UnrealExchange 26.5절). UnrealExchange 모듈 안에서만 쓴다.
 namespace rocks::exchange_detail {
 
 // 양쪽이 쓰는 리타깃 pose의 이름이다.

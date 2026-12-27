@@ -15,7 +15,7 @@
 #include "ExchangeFieldReader.h"
 #include "ExchangeObjectList.h"
 
-// 교환 IK rig → IkRig 변환이다(Docs/Design/UnrealExchange 24.5절).
+// 교환 IK rig → IkRig 변환이다(Docs/Design/UnrealExchange 25.5절).
 
 namespace rocks {
 

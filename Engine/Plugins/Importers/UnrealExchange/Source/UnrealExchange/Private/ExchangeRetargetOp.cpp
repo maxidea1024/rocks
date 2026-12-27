@@ -1,6 +1,6 @@
 #include "ExchangeRetargetOp.h"
 
-// UE 리타깃 op의 설정을 읽는다(Docs/Design/UnrealExchange 25.4절).
+// UE 리타깃 op의 설정을 읽는다(Docs/Design/UnrealExchange 26.4절).
 
 namespace rocks::exchange_detail {
 

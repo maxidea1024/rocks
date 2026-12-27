@@ -9,7 +9,7 @@
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py cloth <path to SK_GoldenCloth.gltf>"
 # The blend space golden bundle (section 23.7) has its own step as well (the same glTF as the content step):
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py blend <path to SK_Column.gltf>"
-# The retargeting golden bundle (sections 24.7 and 25.7) has its own step (glTF from make_biped_gltf.py tall and short):
+# The retargeting golden bundle (sections 25.7 and 26.7) has its own step (glTF from make_biped_gltf.py tall and short):
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py retarget <folder of SK_GoldenTall.gltf and SK_GoldenShort.gltf>"
 # The glTF comes from make_column_gltf.py. The content step deletes /Game/RxGolden first, so the result does not depend
 # on earlier runs (expression and import GUIDs are new each time; the golden test does not compare them).

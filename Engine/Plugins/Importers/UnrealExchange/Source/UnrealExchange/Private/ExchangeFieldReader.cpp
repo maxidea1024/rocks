@@ -3,7 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 
-// UPROPERTY 덤프 객체를 칸 목록으로 읽는다(Docs/Design/UnrealExchange 24.4절).
+// UPROPERTY 덤프 객체를 칸 목록으로 읽는다(Docs/Design/UnrealExchange 25.4절).
 
 namespace rocks::exchange_detail {
 

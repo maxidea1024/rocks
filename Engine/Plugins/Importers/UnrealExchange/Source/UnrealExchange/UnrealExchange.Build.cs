@@ -22,7 +22,7 @@ public sealed class UnrealExchange : PluginModuleRules
     // import service specs (sections 6.4, 7.2). Curves: TangentCurve for clip curves (section 7.2). MaterialSchema, Material: the material
     // traits, usage and preview settings the material settings translation fills (section 8.7 item 7). NodeGraph: the material graph document
     // the graph translation builds (section 8.7 item 14).
-    // IkRig, PoseRetarget: the solver and step settings the IK rig and retargeter conversions fill (sections 24.5, 25.4).
+    // IkRig, PoseRetarget: the solver and step settings the IK rig and retargeter conversions fill (sections 25.5, 26.4).
     // MaterialCompiler: MaterialTranslationTarget in the public graph input and FindReachingUnknownNodes (section 8.7 item 14, UX4b1b4b).
     protected override string[] PublicDependencies =>
         ["Core", "ObjectRuntime", "ReflectionText", "AssetRuntime", "MeshSource", "AssetDatabase", "AssetCommandlets", "Texture", "Mesh",

@@ -4,7 +4,7 @@
 #include <stdio.h>
 
 // UE의 프로필과 오버라이드 묶음이 RetargetProfile이 되는 시험이다(Docs/Design/UnrealExchange
-// 25.7절). 칸마다의 줄은 ExchangePoseRetargetFieldTests.cpp가 본다.
+// 26.7절). 칸마다의 줄은 ExchangePoseRetargetFieldTests.cpp가 본다.
 using namespace rocks;
 using namespace rocks::exchange_retarget_test;
 namespace exchange_pose_retarget_profile_tests_file {

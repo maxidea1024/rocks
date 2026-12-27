@@ -53,7 +53,7 @@ namespace RocksExportSelfTest
 	// 클립 없는 표본, 쓰지 않는 축)·의존·빼는 설정 키를 보고 두 번 추출한 bytes가 같은지, 네 클래스가 범위 안인지 본다.
 	void RunBlendSpaceExtraction(TArray<FString>& Errors);
 
-	// IK rig 추출(24.3절): golden과 같은 내용의 rig를 튜토리얼 메시로 만들어 목표, 여섯 솔버의 구조와 값, 뺀 본, 사슬, 빼는
+	// IK rig 추출(25.3절): golden과 같은 내용의 rig를 튜토리얼 메시로 만들어 목표, 여섯 솔버의 구조와 값, 뺀 본, 사슬, 빼는
 	// 설정 키, 약한 의존 하나(미리 보기 메시)를 보고, 두 번 추출한 bytes가 같은지와 빈 rig를 본다.
 	void RunIkRigExtraction(TArray<FString>& Errors);
 	void RunIkRetargeterExtraction(TArray<FString>& Errors);

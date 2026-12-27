@@ -46,7 +46,7 @@ inline constexpr ExchangeClass ExchangeServiceClasses[ExchangeServiceClassCount]
     ExchangeClass::IKRetargeter};
 
 // 교환 클래스의 A2f 임포터 이름이다(4.6절 1번 표, 5.5절 10번, 6.4절 8번, 7.2절 7번, 8.7절 14번
-// UX4b1b2, 19.2절 UX9b, 21.3절, 21.6절, 22.2절 UX12b, 23.6절, 24.6절, 25.6절). 표에 없는
+// UX4b1b2, 19.2절 UX9b, 21.3절, 21.6절, 22.2절 UX12b, 23.6절, 25.6절, 26.6절). 표에 없는
 // 클래스는 빈 view다.
 ROCKS_UNREALEXCHANGE_API StringView ExchangeServiceImporterName(ExchangeClass type) noexcept;
 

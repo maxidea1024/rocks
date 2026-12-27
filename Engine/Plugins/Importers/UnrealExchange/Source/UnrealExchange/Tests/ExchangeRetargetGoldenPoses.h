@@ -10,7 +10,7 @@
 
 namespace rocks::exchange_retarget_test {
 
-// UE가 남긴 리타기팅 결과다(Docs/Design/UnrealExchange 25.7절 — URocksExportGoldenLibrary::
+// UE가 남긴 리타기팅 결과다(Docs/Design/UnrealExchange 26.7절 — URocksExportGoldenLibrary::
 // WriteRetargetPoses). 모든 변환은 component 공간이다.
 struct ExchangeRetargetGoldenPoses {
     struct Pose {

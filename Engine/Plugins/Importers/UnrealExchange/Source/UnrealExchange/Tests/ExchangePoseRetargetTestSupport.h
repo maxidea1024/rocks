@@ -8,7 +8,7 @@
 #include <PoseRetarget/PoseRetarget.generated.h>
 #include <UnrealExchange/ExchangePoseRetarget.h>
 
-// 리타기터 변환의 시험이 함께 쓰는 문서와 환경이다(Docs/Design/UnrealExchange 25.7절).
+// 리타기터 변환의 시험이 함께 쓰는 문서와 환경이다(Docs/Design/UnrealExchange 26.7절).
 namespace rocks::exchange_retarget_test {
 
 using namespace rocks::exchange_test;

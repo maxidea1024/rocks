@@ -17,8 +17,8 @@
 
 #include "ExchangeFieldReader.h"
 
-// UE 리타깃 op 하나와 그 칸의 목록이다(Docs/Design/UnrealExchange 25.4절). 목록 하나로 op의 설정을
-// 읽고, 프로필이 바꾸는 칸이 Rocks의 어느 칸인지도 찾는다(25.5절). UnrealExchange 모듈 안에서만
+// UE 리타깃 op 하나와 그 칸의 목록이다(Docs/Design/UnrealExchange 26.4절). 목록 하나로 op의 설정을
+// 읽고, 프로필이 바꾸는 칸이 Rocks의 어느 칸인지도 찾는다(26.5절). UnrealExchange 모듈 안에서만
 // 쓴다.
 namespace rocks::exchange_detail {
 

@@ -10,7 +10,7 @@
 #include <UnrealExchange/UnrealExchangeImportOptions.generated.h>
 #include <UnrealExchange/UnrealIkRetargeterImporter.h>
 
-// 교환 IK 리타기터 A2f 임포터다(Docs/Design/UnrealExchange 25.6절, 10.6절 5–7번).
+// 교환 IK 리타기터 A2f 임포터다(Docs/Design/UnrealExchange 26.6절, 10.6절 5–7번).
 
 namespace rocks {
 

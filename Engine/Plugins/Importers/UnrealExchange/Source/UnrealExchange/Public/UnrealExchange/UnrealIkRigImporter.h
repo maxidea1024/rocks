@@ -3,7 +3,7 @@
 #include <AssetDatabase/AssetImporter.h>
 #include <UnrealExchange/ExchangeBundle.h>
 
-// 교환 IK rig(IKRigDefinition) A2f 임포터 unreal_ik_rig다(Docs/Design/UnrealExchange 24.6절). 에셋
+// 교환 IK rig(IKRigDefinition) A2f 임포터 unreal_ik_rig다(Docs/Design/UnrealExchange 25.6절). 에셋
 // JSON(역할 asset)을 다시 검사하고 ExchangeIkRig 변환으로 IkRig를 만든 뒤 태그를 단다. 종류별
 // 임포터(ExchangeServiceKind)가 서비스 임포트로 부른다.
 //

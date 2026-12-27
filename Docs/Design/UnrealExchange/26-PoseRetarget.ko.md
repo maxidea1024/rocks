@@ -1,24 +1,24 @@
-## 25. 포즈 리타깃(UE IK Retargeter)
+## 26. 포즈 리타깃(UE IK Retargeter)
 
-UE의 `UIKRetargeter`를 Rocks `PoseRetarget`으로 옮긴다([PoseRetarget](../PoseRetarget/README.ko.md) RTG9). UE 경로는 `Engine/Plugins/Animation/IKRig/Source/` 아래다. rig는 24장이 옮긴다.
+UE의 `UIKRetargeter`를 Rocks `PoseRetarget`으로 옮긴다([PoseRetarget](../PoseRetarget/README.ko.md) RTG9). UE 경로는 `Engine/Plugins/Animation/IKRig/Source/` 아래다. rig는 25장이 옮긴다.
 
-### 25.1 단계
+### 26.1 단계
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
-| RTG9a | 변환과 임포터 `unreal_ik_retargeter`(25.4절–25.6절) | IK7b, RTG6d |
-| RTG9b | 추출(UE 플러그인, 25.3절) | IK7a |
-| IK7c | golden 묶음 `GoldenRetarget.rxbundle`(24.7절, 25.7절) | RTG9a, RTG9b |
+| RTG9a | 변환과 임포터 `unreal_ik_retargeter`(26.4절–26.6절) | IK7b, RTG6d |
+| RTG9b | 추출(UE 플러그인, 26.3절) | IK7a |
+| IK7c | golden 묶음 `GoldenRetarget.rxbundle`(25.7절, 26.7절) | RTG9a, RTG9b |
 
-### 25.2 클래스와 의존
+### 26.2 클래스와 의존
 
 - 교환 클래스 `IKRetargeter`를 더한다. 우클릭 메뉴에도 더한다.
 - 리타기터는 rig를 hard로 가리킨다. 원본 rig, 대상 rig와, op이 따로 가진 rig다. 임포트는 rig를 먼저 들이고, 묶음과 프로젝트에 rig가 없으면 리타기터는 실패한다(`MissingDependency`). rig 없이는 사슬도 골반도 알 수 없다.
-- **rig를 가리키는 의존은 리타기터에서만 순서와 누락 판정에 쓴다.** 다른 클래스의 애니메이션 노드 설정이 가리킨 rig는 옮기지 않으므로 전과 같이 무시한다(24.2절).
+- **rig를 가리키는 의존은 리타기터에서만 순서와 누락 판정에 쓴다.** 다른 클래스의 애니메이션 노드 설정이 가리킨 rig는 옮기지 않으므로 전과 같이 무시한다(25.2절).
 - 리타기터를 가리키는 의존은 쓰지 않는다. 옮기는 클래스가 없다.
 - 미리 보기 메시 둘은 약한 참조다. 없으면 비우고 경고한다.
 
-### 25.3 추출
+### 26.3 추출
 
 `FRocksIkRetargeterExtractor`가 쓴다. op 목록, 프로필, 오버라이드, 변수는 `FInstancedStruct`와 `FInstancedPropertyBag`이라 UPROPERTY 덤프에 내용이 나오지 않는다. 그래서 `data`에 쓴다.
 
@@ -53,7 +53,7 @@ UE의 `UIKRetargeter`를 Rocks `PoseRetarget`으로 옮긴다([PoseRetarget](../
 - op과 설정은 UE 구조의 덤프다(11.5절). 키는 UE 이름이다. 플러그인이 더한 op도 같은 모양으로 쓴다.
 - `settings`의 덤프에서 `data`로 옮긴 것(`RetargetOps`, `Profiles`, `CurrentProfile`, `OverrideSets`, `Variables`, pose 목록과 고른 pose)은 뺀다.
 - pose의 본은 이름 차례다. UE의 `TMap`은 차례가 정해지지 않는다.
-- `goals`는 IK op에만 있다. 그 op의 rig에서 사슬마다의 목표가 가진 세기다. Rocks rig는 세기를 옮기지 않으므로(24.5절) 여기서 넘긴다. 언제 쓰이는지는 25.4절에 있다.
+- `goals`는 IK op에만 있다. 그 op의 rig에서 사슬마다의 목표가 가진 세기다. Rocks rig는 세기를 옮기지 않으므로(25.5절) 여기서 넘긴다. 언제 쓰이는지는 26.4절에 있다.
 - 프로필 항목의 `op`이 `None`이면 같은 종류의 op 모두를 바꾼다.
 - UE 5.6 전의 프로필은 값을 op이 아니라 프로필의 칸(`RootSettings`, `ChainSettings`, `GlobalSettings`)에 가진다. UE는 로드할 때 옮기지 않고 프로필을 켤 때 합친다. 추출은 그 값이 닿는 op의 에셋 설정을 담고 UE의 함수(`FRetargetProfile::MergeWithOtherProfile`)로 합친 것을 `ops`에 쓴다. pose의 네 값은 프로필의 것 그대로다.
 - 오버라이드의 경로는 op의 **설정**에서 시작한다. UE의 글자(`ChainsToRetarget[1]->RotationAlpha`)를 마디로 나눠 쓴다.
@@ -61,7 +61,7 @@ UE의 `UIKRetargeter`를 Rocks `PoseRetarget`으로 옮긴다([PoseRetarget](../
 - 변수의 `type`은 `EPropertyBagPropertyType`의 이름이고, `Struct`면 `struct`에 구조의 경로가 있다.
 - 옛 에셋의 op 값은 로드할 때 UE가 op으로 바꾼다. 추출은 그 결과를 읽는다.
 
-### 25.4 변환
+### 26.4 변환
 
 **에셋의 값.**
 
@@ -74,7 +74,7 @@ UE의 `UIKRetargeter`를 Rocks `PoseRetarget`으로 옮긴다([PoseRetarget](../
 | op의 `ChainMapping` | `chainMap` | 아래 |
 | 미리 보기의 자리·색·보이기 | 버림 | 편집기 값 |
 
-**op.** 차례를 지킨다. 칸의 이름은 코드의 표(`ExchangeRetargetOp.h`)가 정본이다. 표 하나로 읽기와 프로필(25.5절)을 함께 한다.
+**op.** 차례를 지킨다. 칸의 이름은 코드의 표(`ExchangeRetargetOp.h`)가 정본이다. 표 하나로 읽기와 프로필(26.5절)을 함께 한다.
 
 | UE 구조(`IKRetarget…`) | Rocks | 비고 |
 |---|---|---|
@@ -109,11 +109,11 @@ UE의 `UIKRetargeter`를 Rocks `PoseRetarget`으로 옮긴다([PoseRetarget](../
 - **`IKChainsOp`의 `EnableIK`.** UE에서는 그 사슬의 목표를 끈다. Rocks의 `ChainGoalSettings::isEnabled`는 목표를 다시 만들지 않는다는 뜻뿐이다([PoseRetarget 1.5절](../PoseRetarget/01-Scope.ko.md)). 그래서 IK step의 그 사슬 줄을 끈다. 줄이 없으면 만든다. 꺼진 `IKChainsOp`은 아무것도 끄지 않는다.
 - **IK 줄의 세기.** UE의 `IKChainsOp`은 목표를 정하면서 세기를 1로 쓴다(`IKChainsOp.cpp`). 그래서 rig의 세기는 그 IK op을 부모로 두고 그 사슬의 목표를 정하는 켜진 `IKChainsOp`이 없을 때만 쓰인다. 그때 `goals`의 세기가 1이 아니면 그 사슬의 줄에 `overridesGoalAlpha`로 적는다. IK op이 이미 덮었으면 op의 값이 이긴다.
 - **바닥의 발과 발가락.** UE는 `bUseToes`만 켜도 발을 쓴다. `usesFoot`는 `bUseFoot`와 `bUseToes`의 어느 하나고, `toeAlpha`는 `bUseToes`가 꺼지면 0이다. 줄마다 있던 발가락은 step의 목록 하나에 사슬의 이름과 함께 모인다.
-- 화면에 그리는 값은 버린다. 범위를 벗어난 값, 모르는 칸은 24.4절과 같다.
+- 화면에 그리는 값은 버린다. 범위를 벗어난 값, 모르는 칸은 25.4절과 같다.
 - 쓴 뒤 `ValidatePoseRetarget`을 부르고, 잘못마다 경고를 로그에 남긴다. 실패로 보지 않는다.
 - 같은 값이라도 결과가 UE와 다른 곳은 [PoseRetarget 1.5절](../PoseRetarget/01-Scope.ko.md)에 있다. 가져올 때 알리지 않는다.
 
-### 25.5 프로필과 오버라이드 묶음
+### 26.5 프로필과 오버라이드 묶음
 
 UE에는 op의 설정 전체를 바꾸는 **프로필**과 칸 하나씩 바꾸는 **오버라이드 묶음**이 있다. 둘 다 `RetargetProfile`이 된다. 프로필이 먼저고 오버라이드 묶음이 뒤다. 각각 UE의 차례다.
 
@@ -145,13 +145,13 @@ UE에는 op의 설정 전체를 바꾸는 **프로필**과 칸 하나씩 바꾸�
 - `ScaleSourceOp`과 `CurveRemapOp`의 값은 에셋의 값이라 프로필이 바꾸지 못한다. 경고한다. 이 두 op의 `LODThreshold`는 UE도 보지 않으므로 알리지 않는다.
 - UE의 칸 여럿이 정하는 Rocks 칸은 한 op의 바꿈을 차례대로 모아 그때마다의 값으로 적는다. 하나의 칸만으로 정해질 때만 커브나 변수에 이을 수 있다.
 - 사슬의 IK가 켜지는지는 `RunIKRigOp`의 `bEnableIK`와 `IKChainsOp`의 `bEnabled`, `EnableIK`가 함께 정한다. 프로필은 셋을 모두 바꾼 뒤의 값을, 오버라이드 묶음은 바꿀 때마다의 값을 IK step의 줄에 적는다. 꺼진 `IKChainsOp`의 `EnableIK`는 아무것도 바꾸지 않는다.
-- rig의 세기를 쓰는지(25.4절)는 에셋을 읽을 때의 상태로 남는다. `IKChainsOp`을 프로필로 켜거나 꺼도 바뀌지 않는다.
+- rig의 세기를 쓰는지(26.4절)는 에셋을 읽을 때의 상태로 남는다. `IKChainsOp`을 프로필로 켜거나 꺼도 바뀌지 않는다.
 - **함께 켤 때의 한계.** 줄은 에셋과 다른 칸만 적으므로, UE에서 프로필의 값이 에셋과 같은 칸은 먼저 켠 프로필의 값을 되돌리지 않는다. 오버라이드 묶음이 여러 칸으로 정하는 값도 에셋(과 부모)에서 시작한다. UE는 프로필을 하나만 켜므로 오버라이드 묶음과 함께 켤 때만 다를 수 있다.
 - 프로필이 IK 줄의 세기를 덮지 않으면 에셋이 쓰는 rig의 세기가 그대로 남는다. 다른 칸을 바꾼 프로필이 세기를 1로 되돌리지 않는다.
 - UE는 에셋을 로드할 때마다 `SpeedPlantingOp`의 `SpringStrength`를 옛 `Stiffness`에서 다시 구한다. 프로필의 값은 구하지 않는다. 그래서 손대지 않은 프로필도 이 칸이 에셋과 다를 수 있고, 그 차이를 옮긴다. UE가 프로필을 켤 때 쓰는 값이기 때문이다.
 - UE는 프로필과 오버라이드 묶음의 이름을 따로 센다. 겹치면 프로필의 이름 뒤에 ` Settings`를 붙이고 경고한다. 그것도 있으면 번호를 더 붙인다. 게임이 부르는 이름은 오버라이드 묶음 쪽을 지킨다. UE 5.8이 프로필을 옛 방식으로 보기 때문이다.
 
-### 25.6 임포터 `unreal_ik_retargeter`
+### 26.6 임포터 `unreal_ik_retargeter`
 
 | 행 | UE | Rocks | 비고 |
 |---|---|---|---|
@@ -168,10 +168,10 @@ UE에는 op의 설정 전체를 바꾸는 **프로필**과 칸 하나씩 바꾸�
 
 - 모르는 `settings` 키는 경고하고 번호는 `ExchangeUnknownSettingDetail`이다. 어느 op의 어느 칸인지는 로그에 남는다.
 - 값을 모두 읽은 뒤에 출력에 쓴다. 읽다가 실패하면 출력은 바뀌지 않는다.
-- **재임포트:** 모든 값을 바꾼다. step과 목표 step은 24.6절의 솔버와 같은 규칙으로 옛 객체를 쓴다. 바뀌지 않은 리타기터를 다시 임포트하면 파일도 같다.
+- **재임포트:** 모든 값을 바꾼다. step과 목표 step은 25.6절의 솔버와 같은 규칙으로 옛 객체를 쓴다. 바뀌지 않은 리타기터를 다시 임포트하면 파일도 같다.
 - step 객체의 이름은 `Pelvis`, `Chains`, `Ik`처럼 종류의 이름이고, 겹치면 `_1`부터 번호를 붙인다. 사람이 보는 이름은 UE op의 이름 그대로다. 프로필이 이 이름으로 step을 찾는다.
 
-### 25.7 시험
+### 26.7 시험
 
 - **칸 표:** UE의 모든 칸에 기본값과 다른 값을 넣어 두 번 본다. 한 번은 op의 설정으로 넣어 Rocks의 칸을 보고, 한 번은 오버라이드로 넣어 줄의 자리와 값을 본다.
 - **구조:** op의 차례, 목표 op의 부모, 에셋의 값이 되는 op, IK 줄, rig가 다르거나 없는 op, 사슬의 짝, 빈 문서, 경고, 형식 거부, 쓰기, 다시 쓰기(그대로인 것, 바뀐 것, 줄어든 것), 읽기와 쓰기의 할당 실패.

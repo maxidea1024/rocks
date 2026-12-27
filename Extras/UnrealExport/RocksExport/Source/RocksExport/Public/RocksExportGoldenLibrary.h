@@ -108,7 +108,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
 	static bool CreateRetargetAssets(const FString& Folder, USkeletalMesh* Source, USkeletalMesh* Target);
 
-	// 재생 비교용 pose를 글자 파일로 쓴다(UnrealExchange 25.7절). Retargeter는 CreateRetargetAssets가 만든 것이어야 한다. 저장하기
+	// 재생 비교용 pose를 글자 파일로 쓴다(UnrealExchange 26.7절). Retargeter는 CreateRetargetAssets가 만든 것이어야 한다. 저장하기
 	// 전에 부르며, op과 솔버와 팔 IK의 켜짐을 잠시 바꿨다가 되돌린다. 자리는 component 공간이고 30 Hz로 12 프레임을 진행한다.
 	// - source <프레임> <본> <이동 셋> <회전 넷>: 넣은 pose다. 모든 프레임이 있다.
 	// - run <이름> <켠 솔버> <켠 op>: 다음 target 줄들의 설정이다. op이나 솔버를 하나씩 켜 본다. 솔버가 없으면 -1이다.
@@ -118,11 +118,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
 	static bool WriteRetargetPoses(UIKRetargeter* Retargeter, USkeletalMesh* Source, USkeletalMesh* Target, const FString& File);
 
-	// 빈 IK rig를 UE 편집기와 같은 순서로 채운다(UnrealExchange 24.7절): 목표 셋, 여섯 솔버 하나씩(값은 기본값과 다르고
+	// 빈 IK rig를 UE 편집기와 같은 순서로 채운다(UnrealExchange 25.7절): 목표 셋, 여섯 솔버 하나씩(값은 기본값과 다르고
 	// 첫 솔버는 꺼짐), 뺀 본 둘, 골반과 루트, 사슬 여섯. 메시의 본 이름은 UE 마네킹과 같아야 한다. 거부된 것이 있으면 거짓이다.
 	static bool FillIkRig(UIKRigDefinition& Rig, USkeletalMesh& Mesh);
 
-	// 빈 리타기터를 채운다(UnrealExchange 25.7절): op 스물하나(IK op 하나와 그 목표 op 여덟), 두 뼈대의 pose, 프로필 둘,
+	// 빈 리타기터를 채운다(UnrealExchange 26.7절): op 스물하나(IK op 하나와 그 목표 op 여덟), 두 뼈대의 pose, 프로필 둘,
 	// 부모가 있는 오버라이드 묶음 둘, 변수 셋. rig는 FillIkRig로 채운 것이어야 한다. 거부된 것이 있으면 거짓이다.
 	static bool FillRetargeter(UIKRetargeter& Retargeter, UIKRigDefinition& Source, UIKRigDefinition& Target);
 };

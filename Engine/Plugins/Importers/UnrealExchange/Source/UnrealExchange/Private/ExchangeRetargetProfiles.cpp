@@ -2,7 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 
-// UE의 프로필과 오버라이드 묶음을 읽는다(Docs/Design/UnrealExchange 25.5절).
+// UE의 프로필과 오버라이드 묶음을 읽는다(Docs/Design/UnrealExchange 26.5절).
 
 namespace rocks::exchange_detail {
 

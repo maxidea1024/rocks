@@ -8,7 +8,7 @@
 #include <PoseRetarget/RetargetRunner.h>
 #include <stdio.h>
 
-// UE에서 만든 rig 둘과 리타기터의 golden 시험이다(Docs/Design/UnrealExchange 25.7절).
+// UE에서 만든 rig 둘과 리타기터의 golden 시험이다(Docs/Design/UnrealExchange 26.7절).
 using namespace rocks;
 using namespace rocks::exchange_test;
 using namespace rocks::exchange_retarget_test;

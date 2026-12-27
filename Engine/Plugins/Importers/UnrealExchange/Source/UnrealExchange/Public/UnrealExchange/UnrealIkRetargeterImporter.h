@@ -4,7 +4,7 @@
 #include <UnrealExchange/ExchangeBundle.h>
 
 // 교환 IK 리타기터(IKRetargeter) A2f 임포터 unreal_ik_retargeter다(Docs/Design/UnrealExchange
-// 25.6절). 에셋 JSON(역할 asset)을 다시 검사하고 ExchangePoseRetarget 변환으로 PoseRetarget을 만든
+// 26.6절). 에셋 JSON(역할 asset)을 다시 검사하고 ExchangePoseRetarget 변환으로 PoseRetarget을 만든
 // 뒤 태그를 단다. 종류별 임포터(ExchangeServiceKind)가 서비스 임포트로 부른다.
 //
 // 사용 예(임포터 표 등록 — 묶음은 UnrealExchangeImporterSet):

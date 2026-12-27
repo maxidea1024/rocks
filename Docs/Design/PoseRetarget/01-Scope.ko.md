@@ -109,7 +109,7 @@
 | RTG6d | commandlet(6.5절) | RTG6c |
 | RTG7 | 성능 측정(5.7절) | RTG5c |
 | RTG8 | 편집기: 두 메시를 나란히 보고 pose 맞추기, 사슬과 rig 자동 만들기(5.5절) | RTG6c, IK6 |
-| RTG9 | UE `UIKRetargeter` 가져오기([교환 25장](../UnrealExchange/25-PoseRetarget.ko.md)) | RTG4d, IK7 |
+| RTG9 | UE `UIKRetargeter` 가져오기([교환 26장](../UnrealExchange/26-PoseRetarget.ko.md)) | RTG4d, IK7 |
 
 ## 1.5 UE에서 고친 것
 

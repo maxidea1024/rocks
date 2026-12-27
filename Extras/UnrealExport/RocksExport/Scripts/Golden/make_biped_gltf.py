@@ -1,4 +1,4 @@
-# Writes the skinned glTF 2.0 characters of the retargeting golden bundle (RocksExport, Docs/Design/UnrealExchange section 25.7):
+# Writes the skinned glTF 2.0 characters of the retargeting golden bundle (RocksExport, Docs/Design/UnrealExchange section 26.7):
 # a biped with the bone names of the UE mannequin, one box per bone (rigid weights), in a T pose facing +Z.
 #   make_biped_gltf.py <output.gltf> tall    1.8 m character with the clip "Step" (30 fps, one second)
 #   make_biped_gltf.py <output.gltf> short   the same bones with shorter legs, arms and spine, no clip

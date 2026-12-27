@@ -21,7 +21,7 @@
 #include <PoseRetarget/StrideWarpGoalStepDefinition.generated.h>
 #include <PoseRetarget/WeaponGoalStepDefinition.generated.h>
 
-// UE의 프로필과 오버라이드 → RetargetProfile의 줄이다(Docs/Design/UnrealExchange 25.5절).
+// UE의 프로필과 오버라이드 → RetargetProfile의 줄이다(Docs/Design/UnrealExchange 26.5절).
 
 namespace rocks::exchange_detail {
 
