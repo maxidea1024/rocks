@@ -15,12 +15,12 @@
 | `startBone`, `endBone`, `goal` | | 사슬과 목표 |
 | `reachPrecision` | 0.01 | 이만큼 가까우면 닿은 것이다 |
 | `hingeAxis` | 없음 | 무릎이 도는 축(시작 본의 X, Y, Z). 다리가 곧을 때 굽을 방향을 정한다 |
-| `maxIterations` | 12 | FABRIK을 되풀이하는 수 |
+| `maxIterations` | 12 | FABRIK을 되풀이하는 수(1–100) |
 | `limitsRotation`, `minRotationAngle` | 거짓, 15 | 이웃한 두 본이 이보다 좁게 접히지 않는다(0–90) |
 | `averagesPull` | 참 | 앞뒤로 당긴 결과의 평균을 쓴다. 본이 넷 이상일 때만 다르다 |
 | `pullDistribution` | 0.5 | 0이면 발, 1이면 엉덩이 쪽을 먼저 옮긴다 |
 | `reachStepAlpha` | 0.7 | 사슬을 접을 때 한 번에 옮기는 정도 |
-| `correctsTwist`, `endForwardAxis` | 거짓, Y | 발의 앞방향이 돈 만큼 다리 전체를 돌린다 |
+| `correctsTwist`, `endForwardAxis` | 거짓, Y | 발의 앞방향이 돈 만큼 다리 전체를 돌린다. 축이 `None`이면 돌리지 않는다(검사가 알린다) |
 
 차례(UE와 같다):
 
@@ -86,7 +86,8 @@
 | 목표마다 `influence` | 1 | 이 목표의 몫(0–10) |
 
 - 옮기는 양은 본들의 중심에서 목표들의 중심까지다. 돌리는 양은 두 점 무리가 가장 잘 맞는 회전이다(4.4절과 같은 함수). 목표가 하나면 돌리지 않는다.
-- 이 솔버의 목표가 하나라도 메시에 없으면 나머지로 푼다. UE는 풀지 않는다.
+- 정도는 모두 0–1로 자른다. UE는 자르지 않는다(1.5절).
+- 메시에 없는 목표와 `influence`가 유한하지 않은 목표를 빼고 나머지로 푼다. UE는 하나라도 없으면 풀지 않는다.
 
 ## 3.6 본 정하기(`SetTransformIkSolver`)
 

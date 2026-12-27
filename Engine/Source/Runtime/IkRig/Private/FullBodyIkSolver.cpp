@@ -5,6 +5,7 @@
 #include "IkBinding.h"
 #include "IkMath.h"
 #include "IkSettings.h"
+#include "IkSettingValues.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Algorithms.h>

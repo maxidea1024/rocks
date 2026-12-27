@@ -30,7 +30,7 @@ class ROCKS_IKRIG_API IkRigRunner {
 public:
     explicit IkRigRunner(Allocator& allocator) noexcept;
     IkRigRunner(IkRigRunner&&) noexcept = default;
-    IkRigRunner& operator=(IkRigRunner&&) noexcept = default;
+    IkRigRunner& operator=(IkRigRunner&& other) noexcept;
 
     // binding으로 바꾼다. SetGoal로 준 값은 이름이 같은 목표가 있으면 남고, 솔버의 기억은
     // 지운다. 이미 연결한 것이면 아무것도 하지 않는다. binding은 비어 있지 않아야 한다. 오류:
@@ -47,7 +47,13 @@ public:
     // 앞의 값이 남는다).
     Result<void> SetGoal(const IkGoal& goal) noexcept;
 
-    // SetGoal로 준 값을 모두 지운다. 목표가 본의 자리로 돌아간다.
+    // goal의 sourceBone이 지금 메시에 없는지다. 참이면 그 목표는 본의 자리에 머문다. 연결한 뒤에
+    // 부른다. sourceBone을 주지 않았거나 모르는 목표면 거짓이다. 메시를 바꾸면 답도 바뀐다.
+    bool IsSourceBoneMissing(Name goal) const noexcept;
+
+    // SetGoal로 준 값을 지운다. 목표가 본의 자리로 돌아간다. 연결한 뒤에 부른다. 오류: rig에 없는
+    // 이름이면 NotFound.
+    Result<void> ClearGoal(Name goal) noexcept;
     void ClearGoals() noexcept;
 
     // 솔버가 앞 프레임에서 기억한 것을 지운다. 순간 이동하거나 다시 시작할 때 부른다.
@@ -64,9 +70,16 @@ public:
 private:
     // Template().Goals()마다의 값이다.
     struct GoalValue {
+        // goal이 쓸 sourceBone의 번호다. 없으면 음수다.
+        int32 SourceBone() const noexcept {
+            return goal.sourceBone == Name{} ? -1 : foundBone;
+        }
+
         IkGoal goal;
-        int32 sourceBone = -1;
-        bool isSet = false;
+        // 마지막으로 찾은 본의 이름과 번호다. 목표를 지워도 남겨, 매 프레임 지우고 다시 주어도 다시
+        // 찾지 않는다.
+        Name foundName;
+        int32 foundBone = -1;
     };
 
     static IkGoal DefaultGoal(Name name) noexcept;

@@ -42,8 +42,7 @@ TEST(SetTransformIk_MovesTheBoneToTheGoal) {
     HandRig rig;
     REQUIRE(rig.ready);
     const Transform3d finger = rig.pose.Component(2);
-    const Vec3d fingerInHand =
-        rig.Rotation(1).UnrotateVector(finger.translation - rig.Position(1));
+    const Vec3d fingerInHand = rig.Rotation(1).UnrotateVector(finger.translation - rig.Position(1));
     const IkResolvedGoal goal{Vec3d(5.0, 6.0, 7.0), HandTurn, true};
     rig.goals[0] = goal;
     CHECK(rig.Solve() == IkSolveOutcome::Changed);

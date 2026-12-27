@@ -37,7 +37,8 @@ public:
     virtual Result<UniquePtr<IkSolverWork>> CreateWork(Allocator& allocator) const noexcept = 0;
 
     // 설정이 같고 아직 연결하지 않은 솔버를 만든다. 메시마다 하나씩 연결할 때 쓴다. 여러
-    // 스레드에서 함께 불러도 된다. 오류: OutOfMemory.
+    // 스레드에서 함께 불러도 된다. 성공하면 비어 있지 않은 것을 준다(어기면 단언). 오류:
+    // OutOfMemory.
     virtual Result<UniquePtr<IkSolver>> CloneUnbound(Allocator& allocator) const noexcept = 0;
 
     // pose를 고친다. 솔버가 옮길 본을 이번 pose가 계산하지 않으면 아무것도 하지 않는다. 할당하지

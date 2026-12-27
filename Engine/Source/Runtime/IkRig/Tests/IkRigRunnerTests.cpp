@@ -2,6 +2,8 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
+#include <IkRig/BodyMoverIkSolverDefinition.generated.h>
+#include <IkRig/BodyMoverIkSolverDefinition.h>
 #include <IkRig/FullBodyIkSolverDefinition.generated.h>
 #include <IkRig/FullBodyIkSolverDefinition.h>
 #include <IkRig/IkRig.generated.h>
@@ -97,6 +99,30 @@ struct TwoLimbs {
     bool ready = false;
 };
 
+// source의 본을 거꾸로 늘어놓을 수 없으므로(부모가 앞에 있어야 한다), 맨 앞에 본 셋을 더해 번호를
+// 모두 민다.
+constexpr uint32 AddedBones = 3;
+
+bool ShiftBones(RigScene& scene, TestRig& out) noexcept {
+    bool isGood = true;
+    for (const StringView name : {"Root", "Offset", "Sway"}) {
+        const int32 parent = static_cast<int32>(out.boneNames.Size()) - 1;
+        isGood = isGood && out.boneNames.TryPushBack(scene.Intern(name)).IsOk() &&
+                 out.parents.TryPushBack(parent).IsOk() &&
+                 out.local.TryPushBack(Transform3f::Identity()).IsOk();
+    }
+
+    for (uint32 bone = 0; bone < BodyBone::Count; ++bone) {
+        const int32 parent = scene.body.parents[bone];
+        isGood = isGood && out.boneNames.TryPushBack(scene.body.boneNames[bone]).IsOk() &&
+                 out.parents.TryPushBack(parent + static_cast<int32>(AddedBones)).IsOk() &&
+                 out.local.TryPushBack(scene.body.local[bone]).IsOk();
+    }
+
+    out.rawBoneCount = BodyBone::Count + AddedBones;
+    return isGood;
+}
+
 constexpr double Reached = 1.0e-3;
 constexpr uint32 Hand = BodyBone::RightHand;
 constexpr uint32 Foot = BodyBone::LeftFoot;
@@ -132,6 +158,55 @@ TEST(IkRigRunner_LeavesThePoseWithoutGoals) {
     limbs.runner.ClearGoals();
     CHECK(!limbs.runner.Solve({}, limbs.local.View()).isChanged);
     CHECK(SamePose(limbs.local.View(), limbs.scene.body.local.View()));
+}
+
+// 목표를 주지 않으면 이 솔버들은 pose를 그대로 둔다. 늘이기, 무릎 방향, 다른 본을 옮기는 본 정하기
+// 솔버는 그렇지 않다(2.3절).
+TEST(IkRigRunner_LeavesTheBodyWithoutGoals) {
+    RigScene scene;
+    REQUIRE(scene.ready);
+    scene.AddGoal("hand", "RightHand");
+    scene.AddGoal("foot", "LeftFoot");
+    auto* const body = scene.AddSolver<BodyMoverIkSolverDefinition>();
+    auto* const full = scene.AddSolver<FullBodyIkSolverDefinition>();
+    REQUIRE(body != nullptr && full != nullptr);
+    body->settings.bodyBone = scene.Intern("Pelvis");
+    full->settings.rootBone = scene.Intern("Pelvis");
+    for (const StringView name : {"hand", "foot"}) {
+        BodyMoverIkGoal follow;
+        follow.goal = scene.Intern(name);
+        FullBodyIkGoal reach;
+        reach.goal = scene.Intern(name);
+        REQUIRE(body->settings.goals.TryPushBack(follow));
+        REQUIRE(full->settings.goals.TryPushBack(reach));
+    }
+
+    const auto made = scene.Build();
+    REQUIRE(made.Get() != nullptr);
+    const auto binding = scene.BindTo(made, scene.body);
+    REQUIRE(binding.Get() != nullptr && binding->Issues().IsEmpty());
+    IkRigRunner runner(scene.env.allocator);
+    REQUIRE(runner.Bind(binding));
+    Array<Transform3f> local(scene.env.allocator);
+    REQUIRE(CopyPose(scene.body, local));
+    (void)runner.Solve({}, local.View());
+    const Posed posed(binding->Hierarchy(), local.View(), scene.env.allocator);
+    for (uint32 bone = 0; bone < BodyBone::Count; ++bone) {
+        CHECK(NearPoint(posed.At(bone), scene.body.Position(bone), Reached));
+    }
+}
+
+TEST(IkRigRunner_ClearsOneGoal) {
+    TwoLimbs limbs;
+    REQUIRE(limbs.ready);
+    CHECK(limbs.runner.SetGoal(At(limbs.hand, limbs.Start(Hand) + HandStep)));
+    CHECK(limbs.runner.SetGoal(At(limbs.foot, limbs.Start(Foot) + FootStep)));
+    CHECK(limbs.runner.ClearGoal(limbs.hand));
+    CHECK(limbs.runner.ClearGoal(limbs.scene.Intern("nothing")).Error() == ErrorCode::NotFound);
+    CHECK(limbs.runner.ClearGoal(Name{}).Error() == ErrorCode::NotFound);
+    CHECK(limbs.runner.Solve({}, limbs.local.View()).isChanged);
+    CHECK(NearPoint(limbs.Now(Hand), limbs.Start(Hand), Reached));
+    CHECK(NearPoint(limbs.Now(Foot), limbs.Start(Foot) + FootStep, Reached));
 }
 
 TEST(IkRigRunner_KeepsTheOldGoalOnWrongInput) {
@@ -177,6 +252,119 @@ TEST(IkRigRunner_FollowsTheSourceBone) {
     CHECK(limbs.runner.SetGoal(At(limbs.hand, limbs.Start(Hand) + HandStep)));
     CHECK(limbs.runner.Solve({}, limbs.local.View()).isChanged);
     CHECK(NearPoint(limbs.Now(Hand), limbs.Start(Hand) + HandStep, Reached));
+}
+
+// 지운 목표는 앞에서 따라가던 본을 다시 쓰지 않는다. 같은 본을 다시 주면 그 본을 따라간다.
+TEST(IkRigRunner_ForgetsTheSourceBoneOfClearedGoals) {
+    TwoLimbs limbs;
+    REQUIRE(limbs.ready);
+    IkGoal follow = At(limbs.hand, Vec3d::Zero());
+    follow.sourceBone = limbs.scene.Intern("LeftHand");
+    follow.positionAlpha = 0.25f;
+    const Vec3d followed = Lerp(limbs.Start(Hand), limbs.Start(BodyBone::LeftHand), 0.25);
+    const IkGoal fixed = At(limbs.hand, limbs.Start(Hand) + HandStep);
+    for (const bool clearsAll : {false, true}) {
+        CHECK(limbs.runner.SetGoal(follow));
+        if (clearsAll) {
+            limbs.runner.ClearGoals();
+        } else {
+            CHECK(limbs.runner.ClearGoal(limbs.hand));
+        }
+
+        REQUIRE(CopyPose(limbs.scene.body, limbs.local));
+        CHECK(!limbs.runner.Solve({}, limbs.local.View()).isChanged);
+        CHECK(limbs.runner.SetGoal(fixed));
+        CHECK(limbs.runner.Solve({}, limbs.local.View()).isChanged);
+        CHECK(NearPoint(limbs.Now(Hand), limbs.Start(Hand) + HandStep, Reached));
+        limbs.runner.ClearGoals();
+        CHECK(limbs.runner.SetGoal(follow));
+        REQUIRE(CopyPose(limbs.scene.body, limbs.local));
+        CHECK(limbs.runner.Solve({}, limbs.local.View()).isChanged);
+        CHECK(NearPoint(limbs.Now(Hand), followed, Reached));
+    }
+}
+
+// 본의 번호가 다른 메시에서는 따라갈 본을 다시 찾는다. 없는 메시에서는 본의 자리에 머문다.
+TEST(IkRigRunner_FindsTheSourceBoneInEachMesh) {
+    TwoLimbs limbs;
+    REQUIRE(limbs.ready);
+    TestRig shifted;
+    TestRig hooked;
+    REQUIRE(ShiftBones(limbs.scene, shifted) && ShiftBones(limbs.scene, hooked));
+    hooked.boneNames[BodyBone::LeftHand + AddedBones] = limbs.scene.Intern("Hook");
+    const auto other = limbs.scene.BindTo(limbs.made, shifted);
+    const auto without = limbs.scene.BindTo(limbs.made, hooked);
+    REQUIRE(other.Get() != nullptr && without.Get() != nullptr);
+    CHECK(other->Issues().IsEmpty() && without->Issues().IsEmpty());
+    IkGoal follow = At(limbs.hand, Vec3d::Zero());
+    follow.sourceBone = limbs.scene.Intern("LeftHand");
+    follow.positionAlpha = 0.25f;
+    CHECK(!limbs.runner.IsSourceBoneMissing(limbs.hand));
+    CHECK(limbs.runner.SetGoal(follow));
+    CHECK(limbs.runner.SetGoal(At(limbs.foot, limbs.Start(Foot) + FootStep)));
+    const Vec3d followed = Lerp(limbs.Start(Hand), limbs.Start(BodyBone::LeftHand), 0.25);
+    const struct {
+        const SharedPtr<const IkRigBinding>& binding;
+        const TestRig& mesh;
+        uint32 added;
+        bool isMissing;
+    } steps[] = {{other, shifted, AddedBones, false},
+                 {without, hooked, AddedBones, true},
+                 {limbs.binding, limbs.scene.body, 0, false}};
+    for (const auto& step : steps) {
+        REQUIRE(limbs.runner.Bind(step.binding));
+        REQUIRE(CopyPose(step.mesh, limbs.local));
+        CHECK(limbs.runner.IsSourceBoneMissing(limbs.hand) == step.isMissing);
+        CHECK(!limbs.runner.IsSourceBoneMissing(limbs.foot));
+        CHECK(!limbs.runner.IsSourceBoneMissing(limbs.scene.Intern("nothing")));
+        CHECK(limbs.runner.Solve({}, limbs.local.View()).isChanged);
+        const Vec3d hand = step.isMissing ? limbs.Start(Hand) : followed;
+        CHECK(NearPoint(limbs.Now(Hand + step.added), hand, Reached));
+        CHECK(NearPoint(limbs.Now(Foot + step.added), limbs.Start(Foot) + FootStep, Reached));
+    }
+
+    // 없는 본을 주면 바로 알 수 있고, 지우면 없어진다.
+    follow.sourceBone = limbs.scene.Intern("Hook");
+    CHECK(limbs.runner.SetGoal(follow));
+    CHECK(limbs.runner.IsSourceBoneMissing(limbs.hand));
+    CHECK(limbs.runner.ClearGoal(limbs.hand));
+    CHECK(!limbs.runner.IsSourceBoneMissing(limbs.hand));
+}
+
+// 목표 둘 가운데 하나를 쓰지 못하는 솔버는 나머지로 돈다.
+TEST(IkRigRunner_RunsWithTheRemainingGoals) {
+    for (const bool isMissing : {false, true}) {
+        RigScene scene;
+        REQUIRE(scene.ready);
+        scene.AddGoal("left", "LeftFoot");
+        scene.AddGoal("right", isMissing ? "NotInThisMesh" : "RightFoot");
+        auto* const body = scene.AddSolver<BodyMoverIkSolverDefinition>();
+        REQUIRE(body != nullptr);
+        body->settings.bodyBone = scene.Intern("Pelvis");
+        BodyMoverIkGoal follow;
+        follow.goal = scene.Intern("left");
+        REQUIRE(body->settings.goals.TryPushBack(follow));
+        follow.goal = scene.Intern("right");
+        follow.influence = isMissing ? 1.0f : platform::PlatformMath::QuietNaN<float>();
+        REQUIRE(body->settings.goals.TryPushBack(follow));
+        const auto made = scene.Build();
+        REQUIRE(made.Get() != nullptr);
+        const auto binding = scene.BindTo(made, scene.body);
+        REQUIRE(binding.Get() != nullptr && binding->Solvers().Size() == 1);
+        const IkRigBindIssue& issue = binding->Issues().Last();
+        CHECK(issue.solver == 0 && !issue.isResting && issue.name == scene.Intern("right"));
+        CHECK(issue.issue == (isMissing ? IkBindIssue::MissingGoal : IkBindIssue::InvalidSetting));
+        IkRigRunner runner(scene.env.allocator);
+        REQUIRE(runner.Bind(binding));
+        const Vec3d step(0.0, 0.0, -7.0);
+        CHECK(runner.SetGoal(At(scene.Intern("left"), scene.body.Position(Foot) + step)));
+        Array<Transform3f> local(scene.env.allocator);
+        REQUIRE(CopyPose(scene.body, local));
+        CHECK(runner.Solve({}, local.View()).isChanged);
+        const Posed posed(binding->Hierarchy(), local.View(), scene.env.allocator);
+        CHECK(NearPoint(posed.At(BodyBone::Pelvis), scene.body.Position(BodyBone::Pelvis) + step,
+                        Reached));
+    }
 }
 
 TEST(IkRigRunner_ReportsTheSolverThatWasRejected) {
@@ -397,6 +585,19 @@ TEST(IkRigRunner_KeepsMemoryPerCharacter) {
     CHECK(knee(first, false, true) > 1.0);
     first.Forget();
     CHECK(knee(first, false, true) < -1.0);
+
+    // 다른 것을 연결해도 없어진다. 목표는 남는다.
+    CHECK(knee(first, true, true) > 1.0);
+    const auto other = scene.BindTo(made, leg);
+    REQUIRE(other.Get() != nullptr);
+    REQUIRE(first.Bind(other));
+    CHECK(knee(first, false, true) < -1.0);
+
+    // 옮기면 연결과 목표와 기억이 함께 간다.
+    CHECK(knee(first, true, true) > 1.0);
+    second = Move(first);
+    CHECK(second.Binding() == other.Get());
+    CHECK(knee(second, false, true) > 1.0);
 }
 
 // 연결 하나를 두 캐릭터가 두 스레드에서 함께 쓴다. 혼자 풀 때와 비트까지 같아야 한다.
@@ -417,7 +618,8 @@ TEST(IkRigRunner_SharesTheBindingBetweenThreads) {
     REQUIRE(binding.Get() != nullptr && binding->Solvers().Size() == 3);
 
     struct Character {
-        explicit Character(Allocator& allocator) noexcept : runner(allocator), local(allocator) {
+        explicit Character(Allocator& allocator) noexcept
+            : runner(allocator), local(allocator), poses(allocator) {
         }
 
         void Run() noexcept {
@@ -426,6 +628,7 @@ TEST(IkRigRunner_SharesTheBindingBetweenThreads) {
                 isGood = local.TryAppend(input).IsOk() &&
                          runner.SetGoal(At(hand, start + step * (0.05 * frame))).IsOk();
                 (void)runner.Solve({}, local.View());
+                isGood = isGood && poses.TryAppend(local.View()).IsOk();
             }
         }
 
@@ -435,6 +638,8 @@ TEST(IkRigRunner_SharesTheBindingBetweenThreads) {
 
         IkRigRunner runner;
         Array<Transform3f> local;
+        // 프레임마다의 결과다.
+        Array<Transform3f> poses;
         Span<const Transform3f> input;
         Name hand;
         Vec3d start;
@@ -469,11 +674,52 @@ TEST(IkRigRunner_SharesTheBindingBetweenThreads) {
 
     for (uint32 index = 0; index < ThreadCount; ++index) {
         CHECK(together[index].isGood && alone[index].isGood);
-        CHECK(SamePose(together[index].local.View(), alone[index].local.View()));
+        CHECK(together[index].poses.Size() == FrameCount * BodyBone::Count);
+        CHECK(SamePose(together[index].poses.View(), alone[index].poses.View()));
         CHECK(!SamePose(together[index].local.View(), limbs.scene.body.local.View()));
     }
 
     CHECK(!SamePose(together[0].local.View(), together[1].local.View()));
+}
+
+// 실행 사본 하나를 두 스레드가 저마다의 메시에 함께 연결한다.
+TEST(IkRigRunner_BindsTheTemplateFromThreads) {
+    constexpr uint32 ThreadCount = 2;
+    constexpr int32 BindCount = 50;
+    TwoLimbs limbs;
+    REQUIRE(limbs.ready);
+    TestRig shifted;
+    REQUIRE(ShiftBones(limbs.scene, shifted));
+    struct Binder {
+        static void Entry(void* context) noexcept {
+            Binder& self = *static_cast<Binder*>(context);
+            for (int32 count = 0; count < BindCount && self.isGood; ++count) {
+                auto bound = BindIkRig(self.made, self.input, self.allocator);
+                self.isGood = bound && bound.Value()->Solvers().Size() == 2 &&
+                              bound.Value()->Issues().IsEmpty();
+            }
+        }
+
+        SystemAllocator allocator;
+        SharedPtr<const IkRigTemplate> made;
+        IkHierarchyInput input;
+        bool isGood = true;
+    };
+
+    Binder binders[ThreadCount];
+    binders[0].input = RigScene::InputOf(limbs.scene.body);
+    binders[1].input = RigScene::InputOf(shifted);
+    platform::Thread threads[ThreadCount];
+    for (uint32 index = 0; index < ThreadCount; ++index) {
+        binders[index].made = limbs.made;
+        REQUIRE(threads[index].Start(&Binder::Entry, &binders[index]) ==
+                platform::ThreadStatus::Success);
+    }
+
+    for (uint32 index = 0; index < ThreadCount; ++index) {
+        REQUIRE(threads[index].Join() == platform::ThreadStatus::Success);
+        CHECK(binders[index].isGood);
+    }
 }
 
 // 전신 솔버는 뺀 본을 풀지 않는다.

@@ -6,7 +6,6 @@
 #include "SetTransformIkSolver.h"
 #include "StretchLimbIkSolver.h"
 
-#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <IkRig/BodyMoverIkGoal.generated.h>
 #include <IkRig/BodyMoverIkSettings.generated.h>
@@ -23,10 +22,6 @@ namespace rocks::ik_detail {
 
 namespace {
 
-bool IsFiniteLimit(const FullBodyIkLimit& limit) noexcept {
-    return math::IsFinite(limit.minimum) && math::IsFinite(limit.maximum);
-}
-
 // 배열이 있어 그대로 복사할 수 없는 설정이다. 생성된 복사라 필드를 더해도 빠지지 않는다. 오류:
 // OutOfMemory.
 template <class Settings>
@@ -40,52 +35,6 @@ Result<UniquePtr<IkSolver>> AsIkSolver(auto&& made) noexcept {
 }
 
 } // namespace
-
-bool IsFiniteSetting(const LimbIkSettings& settings) noexcept {
-    const LimbIkOptions& options = settings.options;
-    return math::IsFinite(options.reachPrecision) && math::IsFinite(options.minRotationAngle) &&
-           math::IsFinite(options.pullDistribution) && math::IsFinite(options.reachStepAlpha);
-}
-
-bool IsFiniteSetting(const StretchLimbIkSettings& settings) noexcept {
-    return math::IsFinite(settings.maxStretchDistance) &&
-           math::IsFinite(settings.stretchStartPercent) &&
-           math::IsFinite(settings.endRotationAlpha) && math::IsFinite(settings.squashStrength);
-}
-
-bool IsFiniteSetting(const PoleIkSettings& settings) noexcept {
-    return math::IsFinite(settings.alpha);
-}
-
-bool IsFiniteSetting(const BodyMoverIkSettings& settings) noexcept {
-    return math::IsFinite(settings.positionAlpha) && math::IsFinite(settings.rotationAlpha) &&
-           settings.positionPositive.IsFinite() && settings.positionNegative.IsFinite() &&
-           settings.rotationAxisAlpha.IsFinite();
-}
-
-bool IsFiniteSetting(const SetTransformIkSettings& settings) noexcept {
-    return math::IsFinite(settings.positionAlpha) && math::IsFinite(settings.rotationAlpha) &&
-           math::IsFinite(settings.alpha);
-}
-
-bool IsFiniteSetting(const FullBodyIkSettings& settings) noexcept {
-    const FullBodyIkRootPrePull& pull = settings.rootPrePull;
-    return math::IsFinite(settings.massMultiplier) && math::IsFinite(settings.pullChainAlpha) &&
-           math::IsFinite(settings.maxAngle) && math::IsFinite(settings.overRelaxation) &&
-           math::IsFinite(pull.positionAlpha) && math::IsFinite(pull.rotationAlpha) &&
-           pull.positionAxisAlpha.IsFinite() && pull.rotationAxisAlpha.IsFinite();
-}
-
-bool IsFiniteSetting(const FullBodyIkGoal& goal) noexcept {
-    return math::IsFinite(goal.strengthAlpha) && math::IsFinite(goal.pullChainAlpha) &&
-           math::IsFinite(goal.pinRotation);
-}
-
-bool IsFiniteSetting(const FullBodyIkBone& bone) noexcept {
-    return math::IsFinite(bone.rotationStiffness) && math::IsFinite(bone.positionStiffness) &&
-           IsFiniteLimit(bone.limitX) && IsFiniteLimit(bone.limitY) && IsFiniteLimit(bone.limitZ) &&
-           bone.preferredAngles.IsFinite();
-}
 
 Result<UniquePtr<IkSolver>> MakeIkSolver(const LimbIkSettings& settings,
                                          Allocator& allocator) noexcept {

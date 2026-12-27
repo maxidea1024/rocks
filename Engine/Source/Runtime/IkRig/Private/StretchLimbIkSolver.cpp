@@ -5,6 +5,7 @@
 #include "IkChainWork.h"
 #include "IkMath.h"
 #include "IkSettings.h"
+#include "IkSettingValues.h"
 
 #include <Core/Math/MathUtility.h>
 

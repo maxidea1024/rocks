@@ -10,7 +10,21 @@ IkRigRunner::IkRigRunner(Allocator& allocator) noexcept
       works_(allocator) {
 }
 
-// 비율이 0이면 목표가 본의 자리와 비트까지 같아 솔버가 pose를 바꾸지 않는다.
+// 솔버와 작업 메모리가 연결을 가리킬 수 있으므로, 앞의 연결은 마지막에 놓는다.
+IkRigRunner& IkRigRunner::operator=(IkRigRunner&& other) noexcept {
+    if (this != &other) {
+        works_ = Move(other.works_);
+        resolved_ = Move(other.resolved_);
+        values_ = Move(other.values_);
+        pose_ = Move(other.pose_);
+        binding_ = Move(other.binding_);
+        allocator_ = other.allocator_;
+    }
+
+    return *this;
+}
+
+// 비율이 0이면 목표가 본의 자리와 비트까지 같다.
 IkGoal IkRigRunner::DefaultGoal(Name name) noexcept {
     IkGoal made;
     made.name = name;
@@ -41,10 +55,10 @@ Result<void> IkRigRunner::Bind(SharedPtr<const IkRigBinding> binding) noexcept {
         GoalValue value;
         value.goal = DefaultGoal(goal.name);
         for (const GoalValue& old : values_) {
-            if (old.isSet && old.goal.name == goal.name) {
+            if (old.goal.name == goal.name) {
                 value.goal = old.goal;
-                value.sourceBone = binding->Hierarchy().FindBone(old.goal.sourceBone);
-                value.isSet = true;
+                value.foundName = old.goal.sourceBone;
+                value.foundBone = binding->Hierarchy().FindBone(old.goal.sourceBone);
             }
         }
 
@@ -88,20 +102,40 @@ Result<void> IkRigRunner::SetGoal(const IkGoal& goal) noexcept {
 
     GoalValue& value = values_[static_cast<usize>(index)];
     // 본을 찾는 일은 본 수에 비례하므로 이름이 바뀔 때만 한다.
-    if (value.goal.sourceBone != goal.sourceBone) {
-        value.sourceBone = binding_->Hierarchy().FindBone(goal.sourceBone);
+    if (goal.sourceBone != Name{} && value.foundName != goal.sourceBone) {
+        value.foundName = goal.sourceBone;
+        value.foundBone = binding_->Hierarchy().FindBone(goal.sourceBone);
     }
 
     value.goal = goal;
-    value.isSet = true;
+    return Result<void>::Success();
+}
+
+bool IkRigRunner::IsSourceBoneMissing(Name goal) const noexcept {
+    ROCKS_ASSERT(binding_.Get() != nullptr);
+    const int32 index = binding_->Template().FindGoal(goal);
+    if (index < 0) {
+        return false;
+    }
+
+    const GoalValue& value = values_[static_cast<usize>(index)];
+    return value.goal.sourceBone != Name{} && value.foundBone < 0;
+}
+
+Result<void> IkRigRunner::ClearGoal(Name goal) noexcept {
+    ROCKS_ASSERT(binding_.Get() != nullptr);
+    const int32 index = binding_->Template().FindGoal(goal);
+    if (index < 0) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    values_[static_cast<usize>(index)].goal = DefaultGoal(goal);
     return Result<void>::Success();
 }
 
 void IkRigRunner::ClearGoals() noexcept {
     for (GoalValue& value : values_) {
-        const Name name = value.goal.name;
-        value = GoalValue{};
-        value.goal = DefaultGoal(name);
+        value.goal = DefaultGoal(value.goal.name);
     }
 }
 
@@ -131,7 +165,7 @@ IkRigSolveResult IkRigRunner::SolveLoaded(const IkRigSolveInput& input,
     const Span<const uint32> indices = binding_->GoalIndices();
     for (usize index = 0; index < bones.Size(); ++index) {
         const GoalValue& value = values_[indices[index]];
-        resolved_[index] = ResolveIkGoal(value.goal, bones[index].bone, value.sourceBone,
+        resolved_[index] = ResolveIkGoal(value.goal, bones[index].bone, value.SourceBone(),
                                          input.componentToWorld, pose_);
     }
 

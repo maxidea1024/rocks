@@ -25,6 +25,7 @@ constexpr double StalledProgress = 0.99;
 // 제한 없이 풀 때는 이 비율보다 크면 더 가까이 갈 수 없는 것으로 본다.
 constexpr double SettledProgress = 0.9999;
 constexpr float MaximumMinRotationAngle = 90.0f;
+constexpr int32 MaximumLimbIterations = 100;
 
 // 넷 이상의 관절을 되풀이해 푸는 데 함께 쓰는 값이다.
 struct LimbReach {
@@ -302,7 +303,7 @@ void SolveLongLimb(Span<Vec3d> joints, const Vec3d& goal, const Quatd& startRota
     }
 
     const Span<Vec3d> settled = scratch.settled.View().Left(joints.Size());
-    const int32 iterations = math::Max(options.maxIterations, 1);
+    const int32 iterations = math::Clamp(options.maxIterations, 1, MaximumLimbIterations);
     for (int32 iteration = 0; iteration < iterations; ++iteration) {
         const bool isAveraged = options.averagesPull && reach.limitsStep &&
                                 joints.Size() > AveragePullJoints && slop > AveragePullSlop;

@@ -22,11 +22,14 @@ struct BodyMoverIkSettings {
     ROCKS_PROPERTY(Edit, Category = "Body Mover") Name bodyBone;
     ROCKS_PROPERTY(Edit, Category = "Body Mover", Min = 0, Max = 1) float positionAlpha = 1.0f;
     // 축과 방향마다의 정도다. 예: positionPositive.z = 0이면 위로는 옮기지 않는다.
-    ROCKS_PROPERTY(Edit, Category = "Body Mover") Vec3 positionPositive = Vec3::One();
-    ROCKS_PROPERTY(Edit, Category = "Body Mover") Vec3 positionNegative = Vec3::One();
+    ROCKS_PROPERTY(Edit, Category = "Body Mover", Min = 0, Max = 1)
+    Vec3 positionPositive = Vec3::One();
+    ROCKS_PROPERTY(Edit, Category = "Body Mover", Min = 0, Max = 1)
+    Vec3 positionNegative = Vec3::One();
     ROCKS_PROPERTY(Edit, Category = "Body Mover", Min = 0, Max = 1) float rotationAlpha = 1.0f;
     // 축마다의 정도다(X, Y, Z 순서의 각도).
-    ROCKS_PROPERTY(Edit, Category = "Body Mover") Vec3 rotationAxisAlpha = Vec3::One();
+    ROCKS_PROPERTY(Edit, Category = "Body Mover", Min = 0, Max = 1)
+    Vec3 rotationAxisAlpha = Vec3::One();
     ROCKS_PROPERTY(Edit, Category = "Body Mover") Array<BodyMoverIkGoal> goals;
 };
 

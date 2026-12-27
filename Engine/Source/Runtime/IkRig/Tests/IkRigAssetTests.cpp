@@ -40,6 +40,15 @@ struct Expected {
     uint32 solver = None;
     StringView field = {};
     uint32 item = None;
+    StringView itemField = {};
+};
+
+// 틀린 값 하나를 넣을 칸과 그 이름이다.
+struct ValueCase {
+    float* value;
+    uint32 solver;
+    StringView field;
+    StringView itemField = {};
 };
 
 bool HasExactly(const Array<IkRigIssue>& found, Span<const Expected> expected) noexcept {
@@ -52,7 +61,7 @@ bool HasExactly(const Array<IkRigIssue>& found, Span<const Expected> expected) n
         const Expected& wanted = expected[index];
         if (issue.kind != wanted.kind || issue.goal != wanted.goal ||
             issue.solver != wanted.solver || StringView(issue.field) != wanted.field ||
-            issue.item != wanted.item) {
+            issue.item != wanted.item || StringView(issue.itemField) != wanted.itemField) {
             return false;
         }
     }
@@ -154,7 +163,8 @@ TEST(IkRigAsset_FindsWrongGoals) {
     const Expected expected[] = {
         {.kind = Kind::EmptyGoalName, .goal = 1}, {.kind = Kind::RepeatedGoalName, .goal = 2},
         {.kind = Kind::EmptyGoalBone, .goal = 3}, {.kind = Kind::EmptyGoalName, .goal = 5},
-        {.kind = Kind::EmptyGoalBone, .goal = 5}, {.kind = Kind::EmptyExcludedBone, .item = 1}};
+        {.kind = Kind::EmptyGoalBone, .goal = 5}, {.kind = Kind::UnusedGoal, .goal = 0},
+        {.kind = Kind::UnusedGoal, .goal = 4},    {.kind = Kind::EmptyExcludedBone, .item = 1}};
     CHECK(HasExactly(scene.Issues(), expected));
 
     // 틀린 목표만 빠진다. 이름이 겹치면 앞의 것이 남는다.
@@ -162,7 +172,8 @@ TEST(IkRigAsset_FindsWrongGoals) {
     REQUIRE(warnings.ready);
     const auto made = scene.Build();
     REQUIRE(made.Get() != nullptr);
-    CHECK(warnings.Count() == 6);
+    CHECK(warnings.Count() == 8);
+    CHECK(warnings.CountWith("no solver uses the goal (goals[4])") == 1);
     CHECK(warnings.CountWith("an earlier goal has the same name (goals[2])") == 1);
     CHECK(warnings.CountWith("the excluded bone has no name (excludedBones[1])") == 1);
     REQUIRE(made->Goals().Size() == 2);
@@ -171,6 +182,40 @@ TEST(IkRigAsset_FindsWrongGoals) {
     CHECK(made->FindGoal(scene.Intern("foot")) == 1);
     CHECK(made->FindGoal(scene.Intern("head")) == -1 && made->FindGoal(Name{}) == -1);
     CHECK(made->ExcludedBones().Size() == 1);
+}
+
+// 본이 없는 목표는 어차피 빠지므로, 뒤에 오는 같은 이름의 목표를 막지 않는다.
+TEST(IkRigAsset_ComparesOnlyUsableGoals) {
+    RigScene scene;
+    REQUIRE(scene.ready);
+    scene.AddGoal("hand", "");
+    scene.AddGoal("hand", "RightHand");
+    scene.AddGoal("hand", "LeftHand");
+    const Expected expected[] = {{.kind = Kind::EmptyGoalBone, .goal = 0},
+                                 {.kind = Kind::RepeatedGoalName, .goal = 2},
+                                 {.kind = Kind::UnusedGoal, .goal = 1}};
+    CHECK(HasExactly(scene.Issues(), expected));
+    const auto made = scene.Build();
+    REQUIRE(made.Get() != nullptr && made->Goals().Size() == 1);
+    CHECK(made->Goals()[0].bone == scene.Intern("RightHand"));
+}
+
+// 꺼진 솔버가 쓰는 목표는 쓰는 것으로 센다. 비었거나 모르는 목표를 적은 솔버는 아무것도 쓰지
+// 않는다.
+TEST(IkRigAsset_FindsUnusedGoals) {
+    RigScene scene;
+    REQUIRE(scene.ready);
+    scene.FillTwoLimbs();
+    REQUIRE(scene.ready);
+    CHECK(scene.Issues().IsEmpty());
+    auto* const arm =
+        asset_test::Pointer<LimbIkSolverDefinition>(scene.registry, scene.Rig().solvers.View()[0]);
+    REQUIRE(arm != nullptr);
+    arm->isEnabled = false;
+    CHECK(scene.Issues().IsEmpty());
+    arm->settings.goal = scene.Intern("foot");
+    const Expected expected[] = {{.kind = Kind::UnusedGoal, .goal = 0}};
+    CHECK(HasExactly(scene.Issues(), expected));
 }
 
 TEST(IkRigAsset_FindsUnsetSolverFields) {
@@ -220,6 +265,8 @@ TEST(IkRigAsset_FindsWrongSolverValues) {
     REQUIRE(solvers.ready);
     const float bad = platform::PlatformMath::QuietNaN<float>();
     solvers.limb->settings.options.pullDistribution = bad;
+    solvers.limb->settings.correctsTwist = true;
+    solvers.limb->settings.endForwardAxis = IkAxis::None;
     solvers.stretch->settings.squashStrength = bad;
     solvers.stretch->settings.bones[0].squashDirection.y = bad;
     solvers.pole->settings.alpha = bad;
@@ -233,33 +280,116 @@ TEST(IkRigAsset_FindsWrongSolverValues) {
     solvers.full->settings.bones[0].bone = Name{};
     solvers.full->settings.bones[0].limitY.maximum = bad;
     const Expected expected[] = {
-        {Kind::InvalidSetting, None, 0, "settings"},
-        {Kind::InvalidSetting, None, 1, "settings"},
-        {Kind::InvalidSetting, None, 1, "settings.bones", 0},
-        {Kind::InvalidSetting, None, 2, "settings"},
-        {Kind::InvalidSetting, None, 3, "settings"},
-        {Kind::InvalidSetting, None, 3, "settings.goals", 0},
+        {Kind::MissingAxis, None, 0, "settings.endForwardAxis"},
+        {Kind::InvalidSetting, None, 0, "settings.options.pullDistribution"},
+        {Kind::InvalidSetting, None, 1, "settings.squashStrength"},
+        {Kind::InvalidSetting, None, 1, "settings.bones", 0, "squashDirection"},
+        {Kind::InvalidSetting, None, 2, "settings.alpha"},
+        {Kind::InvalidSetting, None, 3, "settings.positionPositive"},
+        {Kind::InvalidSetting, None, 3, "settings.goals", 0, "influence"},
         {Kind::UnknownGoal, None, 4, "settings.goal"},
-        {Kind::InvalidSetting, None, 4, "settings"},
-        {Kind::InvalidSetting, None, 5, "settings"},
-        {Kind::UnknownGoal, None, 5, "settings.goals", 0},
-        {Kind::InvalidSetting, None, 5, "settings.goals", 0},
-        {Kind::MissingBone, None, 5, "settings.bones", 0},
-        {Kind::InvalidSetting, None, 5, "settings.bones", 0},
+        {Kind::InvalidSetting, None, 4, "settings.rotationAlpha"},
+        {Kind::InvalidSetting, None, 5, "settings.maxAngle"},
+        {Kind::UnknownGoal, None, 5, "settings.goals", 0, "goal"},
+        {Kind::InvalidSetting, None, 5, "settings.goals", 0, "pinRotation"},
+        {Kind::MissingBone, None, 5, "settings.bones", 0, "bone"},
+        {Kind::InvalidSetting, None, 5, "settings.bones", 0, "limitY.maximum"},
     };
     CHECK(HasExactly(scene.Issues(), expected));
     RigWarnings warnings;
     REQUIRE(warnings.ready);
     REQUIRE(scene.Build().Get() != nullptr);
-    CHECK(warnings.Count() == 13);
-    CHECK(warnings.CountWith("a value is not finite (solvers[0].settings)") == 1);
-    CHECK(warnings.CountWith("the goal is not in the goal list (solvers[5].settings.goals[0])") ==
-          1);
+    CHECK(warnings.Count() == 14);
+    CHECK(warnings.CountWith("no axis is set (solvers[0].settings.endForwardAxis)") == 1);
+    CHECK(warnings.CountWith(
+              "a value is not finite (solvers[5].settings.bones[0].limitY.maximum)") == 1);
+    CHECK(warnings.CountWith(
+              "the goal is not in the goal list (solvers[5].settings.goals[0].goal)") == 1);
 
     // 꺼진 솔버는 검사하지 않는다.
     solvers.limb->isEnabled = false;
     solvers.stretch->isEnabled = false;
-    CHECK(HasExactly(scene.Issues(), Span<const Expected>(expected).Mid(3)));
+    CHECK(HasExactly(scene.Issues(), Span<const Expected>(expected).Mid(4)));
+}
+
+// 실수 칸마다 틀린 값을 넣는다. 검사는 그 칸을 짚고, 연결은 그 솔버나 항목만 쓰지 않는다.
+TEST(IkRigAsset_FindsEveryWrongNumber) {
+    RigScene scene;
+    REQUIRE(scene.ready);
+    const AllSolvers solvers(scene);
+    REQUIRE(solvers.ready);
+    LimbIkOptions& limb = solvers.limb->settings.options;
+    StretchLimbIkSettings& stretch = solvers.stretch->settings;
+    BodyMoverIkSettings& body = solvers.body->settings;
+    SetTransformIkSettings& placed = solvers.placed->settings;
+    FullBodyIkSettings& full = solvers.full->settings;
+    FullBodyIkRootPrePull& pull = full.rootPrePull;
+    FullBodyIkGoal& goal = full.goals[0];
+    FullBodyIkBone& bone = full.bones[0];
+    const StringView goals = "settings.goals";
+    const StringView bones = "settings.bones";
+    const ValueCase cases[] = {
+        {&limb.reachPrecision, 0, "settings.options.reachPrecision"},
+        {&limb.minRotationAngle, 0, "settings.options.minRotationAngle"},
+        {&limb.pullDistribution, 0, "settings.options.pullDistribution"},
+        {&limb.reachStepAlpha, 0, "settings.options.reachStepAlpha"},
+        {&stretch.maxStretchDistance, 1, "settings.maxStretchDistance"},
+        {&stretch.stretchStartPercent, 1, "settings.stretchStartPercent"},
+        {&stretch.endRotationAlpha, 1, "settings.endRotationAlpha"},
+        {&stretch.squashStrength, 1, "settings.squashStrength"},
+        {&stretch.bones[0].squashDirection.x, 1, bones, "squashDirection"},
+        {&solvers.pole->settings.alpha, 2, "settings.alpha"},
+        {&body.positionAlpha, 3, "settings.positionAlpha"},
+        {&body.positionPositive.x, 3, "settings.positionPositive"},
+        {&body.positionNegative.y, 3, "settings.positionNegative"},
+        {&body.rotationAlpha, 3, "settings.rotationAlpha"},
+        {&body.rotationAxisAlpha.z, 3, "settings.rotationAxisAlpha"},
+        {&body.goals[0].influence, 3, goals, "influence"},
+        {&placed.positionAlpha, 4, "settings.positionAlpha"},
+        {&placed.rotationAlpha, 4, "settings.rotationAlpha"},
+        {&placed.alpha, 4, "settings.alpha"},
+        {&full.massMultiplier, 5, "settings.massMultiplier"},
+        {&pull.positionAlpha, 5, "settings.rootPrePull.positionAlpha"},
+        {&pull.positionAxisAlpha.x, 5, "settings.rootPrePull.positionAxisAlpha"},
+        {&pull.rotationAlpha, 5, "settings.rootPrePull.rotationAlpha"},
+        {&pull.rotationAxisAlpha.z, 5, "settings.rootPrePull.rotationAxisAlpha"},
+        {&full.pullChainAlpha, 5, "settings.pullChainAlpha"},
+        {&full.maxAngle, 5, "settings.maxAngle"},
+        {&full.overRelaxation, 5, "settings.overRelaxation"},
+        {&goal.strengthAlpha, 5, goals, "strengthAlpha"},
+        {&goal.pullChainAlpha, 5, goals, "pullChainAlpha"},
+        {&goal.pinRotation, 5, goals, "pinRotation"},
+        {&bone.rotationStiffness, 5, bones, "rotationStiffness"},
+        {&bone.positionStiffness, 5, bones, "positionStiffness"},
+        {&bone.limitX.minimum, 5, bones, "limitX.minimum"},
+        {&bone.limitX.maximum, 5, bones, "limitX.maximum"},
+        {&bone.limitY.minimum, 5, bones, "limitY.minimum"},
+        {&bone.limitY.maximum, 5, bones, "limitY.maximum"},
+        {&bone.limitZ.minimum, 5, bones, "limitZ.minimum"},
+        {&bone.limitZ.maximum, 5, bones, "limitZ.maximum"},
+        {&bone.preferredAngles.y, 5, bones, "preferredAngles"},
+    };
+    for (const ValueCase& wrong : cases) {
+        const float right = *wrong.value;
+        *wrong.value = platform::PlatformMath::Infinity<float>();
+        const bool isItem = !wrong.itemField.IsEmpty();
+        const Expected expected[] = {{Kind::InvalidSetting, None, wrong.solver, wrong.field,
+                                      isItem ? 0 : None, wrong.itemField}};
+        CHECK(HasExactly(scene.Issues(), expected));
+        const auto made = scene.Build();
+        REQUIRE(made.Get() != nullptr);
+        const auto binding = scene.BindTo(made, scene.body);
+        REQUIRE(binding.Get() != nullptr && binding->Issues().Size() == 1);
+        CHECK(binding->Issues()[0].issue == IkBindIssue::InvalidSetting);
+        CHECK(binding->Issues()[0].solver == wrong.solver);
+        // 항목이 하나뿐인 목표 목록은 쓸 목표가 없어 쉰다. 본 설정은 그 설정만 빠진다.
+        const bool isResting = wrong.field != bones;
+        CHECK(binding->Issues()[0].isResting == isResting);
+        CHECK(binding->Solvers().Size() == (isResting ? 5 : 6));
+        *wrong.value = right;
+    }
+
+    CHECK(scene.Issues().IsEmpty());
 }
 
 TEST(IkRigAsset_SkipsEmptyAndDisabledSolvers) {
@@ -326,6 +456,27 @@ TEST(IkRigAsset_UsesSolversOfOtherModules) {
     }
 }
 
+// 실행 사본은 에셋이 바뀌거나 없어져도 그대로다.
+TEST(IkRigAsset_KeepsTheTemplateWithoutTheAsset) {
+    RigScene scene;
+    REQUIRE(scene.ready);
+    const AllSolvers solvers(scene);
+    REQUIRE(solvers.ready);
+    const auto made = scene.Build();
+    REQUIRE(made.Get() != nullptr);
+    solvers.full->settings.goals[0].goal = Name{};
+    solvers.stretch->settings.bones.Clear();
+    solvers.limb->settings.startBone = Name{};
+    REQUIRE(scene.registry.Discard(scene.access, scene.package.Handle()));
+    scene.package = RootRef<Object>();
+    REQUIRE(scene.registry.Collect(scene.access));
+    REQUIRE(asset_test::Pointer<IkRig>(scene.registry, scene.rig) == nullptr);
+    CHECK(made->Goals().Size() == 2 && !made->AssetName().IsEmpty());
+    const auto binding = scene.BindTo(made, scene.body);
+    REQUIRE(binding.Get() != nullptr);
+    CHECK(binding->Issues().IsEmpty() && binding->Solvers().Size() == 6);
+}
+
 TEST(IkRigAsset_RejectsOtherObjects) {
     RigScene scene;
     REQUIRE(scene.ready);
@@ -372,6 +523,15 @@ TEST(IkRigAsset_ReportsMissingMemory) {
     count([&]() noexcept {
         auto made = BuildIkRigTemplate(scene.registry, scene.access, scene.rig, failing);
         return made ? ErrorCode::None : made.Error();
+    });
+    // 솔버의 칸이 처음으로 적는 잘못일 때도 같다.
+    RigScene unset;
+    REQUIRE(unset.ready);
+    REQUIRE(unset.AddSolver<LimbIkSolverDefinition>() != nullptr);
+    count([&]() noexcept {
+        Array<IkRigIssue> issues(failing);
+        auto checked = ValidateIkRig(unset.registry, unset.access, unset.rig, issues);
+        return checked ? ErrorCode::None : checked.Error();
     });
     const auto made = scene.Build();
     REQUIRE(made.Get() != nullptr);

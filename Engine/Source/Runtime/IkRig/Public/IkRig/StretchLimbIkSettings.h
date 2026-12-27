@@ -40,10 +40,13 @@ struct StretchLimbIkSettings {
     ROCKS_PROPERTY(Edit, Category = "Stretch Limb")
     StretchLimbSquashMode squashMode = StretchLimbSquashMode::Uniform;
     // 완전히 접었을 때 바깥으로 미는 거리다(cm).
-    ROCKS_PROPERTY(Edit, Category = "Stretch Limb", Units = "Centimeters")
+    ROCKS_PROPERTY(Edit, Category = "Stretch Limb", Units = "Centimeters",
+                   EnableIf = "squashMode != StretchLimbSquashMode::None")
     float squashStrength = 50.0f;
     // 본마다 미는 방향이다. 적지 않은 본은 굽은 쪽으로 민다.
-    ROCKS_PROPERTY(Edit, Category = "Stretch Limb") Array<StretchLimbIkBone> bones;
+    ROCKS_PROPERTY(Edit, Category = "Stretch Limb",
+                   EnableIf = "squashMode != StretchLimbSquashMode::None")
+    Array<StretchLimbIkBone> bones;
 };
 
 } // namespace rocks

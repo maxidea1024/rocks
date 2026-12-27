@@ -19,7 +19,7 @@ using IssueKind = IkRigIssue::Kind;
 
 // 에셋 id의 글자가 넉넉히 들어가는 크기다.
 constexpr usize RigIdTextBytes = 64;
-// 잘못이 있는 칸의 글자가 넉넉히 들어가는 크기다. 예: solvers[2].settings.goals[13].
+// 잘못이 있는 칸의 글자가 넉넉히 들어가는 크기다. 예: solvers[2].settings.goals[13].pinRotation.
 constexpr usize IssuePlaceBytes = 96;
 
 // handle의 T를 빌려 fn(값)을 부른다. 오류: 빌리지 못함, fn의 오류.
@@ -40,10 +40,15 @@ Result<void> ReadIkObject(ObjectRegistry& assets, const ObjectAccessContext& acc
     return fn(value);
 }
 
-// goals[index]의 이름이 앞에서 나왔는지다.
+// 이름과 본이 있는 목표만 쓴다.
+bool IsCompleteGoal(const IkRigGoal& goal) noexcept {
+    return goal.name != Name{} && goal.bone != Name{};
+}
+
+// goals[index]의 이름이 앞의 쓸 수 있는 목표와 같은지다.
 bool IsRepeatedGoal(Span<const IkRigGoal> goals, usize index) noexcept {
     for (usize before = 0; before < index; ++before) {
-        if (goals[before].name == goals[index].name) {
+        if (IsCompleteGoal(goals[before]) && goals[before].name == goals[index].name) {
             return true;
         }
     }
@@ -54,13 +59,12 @@ bool IsRepeatedGoal(Span<const IkRigGoal> goals, usize index) noexcept {
 Result<void> CheckGoals(Span<const IkRigGoal> goals, Array<IkRigIssue>& out) noexcept {
     for (usize index = 0; index < goals.Size(); ++index) {
         const IkRigGoal& goal = goals[index];
-        const bool isUnnamed = goal.name == Name{};
         const struct {
             bool isWrong;
             IssueKind kind;
         } checks[] = {
-            {isUnnamed, IssueKind::EmptyGoalName},
-            {!isUnnamed && IsRepeatedGoal(goals, index), IssueKind::RepeatedGoalName},
+            {goal.name == Name{}, IssueKind::EmptyGoalName},
+            {IsRepeatedGoal(goals, index), IssueKind::RepeatedGoalName},
             {goal.bone == Name{}, IssueKind::EmptyGoalBone},
         };
         for (const auto& check : checks) {
@@ -79,21 +83,38 @@ Result<void> CheckGoals(Span<const IkRigGoal> goals, Array<IkRigIssue>& out) noe
     return Result<void>::Success();
 }
 
+// 쓸 수 있는데 어느 솔버도 쓰지 않는 목표를 알린다.
+Result<void> CheckUnusedGoals(Span<const IkRigGoal> goals, Span<const bool> usedGoals,
+                              Array<IkRigIssue>& out) noexcept {
+    for (usize index = 0; index < goals.Size(); ++index) {
+        if (usedGoals[index] || !IsCompleteGoal(goals[index]) || IsRepeatedGoal(goals, index)) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(
+                IkRigIssue{.kind = IssueKind::UnusedGoal, .goal = static_cast<uint32>(index)});
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> CheckSolver(ObjectRegistry& assets, const ObjectAccessContext& access,
                          Span<const IkRigGoal> goals, ObjectHandle handle, uint32 index,
-                         Array<IkRigIssue>& out) noexcept {
+                         Span<bool> usedGoals, Array<IkRigIssue>& out) noexcept {
     if (handle == ObjectHandle{}) {
         return out.TryPushBack(IkRigIssue{.kind = IssueKind::EmptySolver, .solver = index});
     }
 
-    IkRigValidateContext context(goals, index, out);
     auto read = ReadIkObject<IkSolverDefinition>(
         assets, access, handle, [&](const IkSolverDefinition& definition) noexcept {
-            if (definition.isEnabled) {
-                definition.Validate(context);
-            }
-
-            return Result<void>::Success();
+            // 꺼진 솔버의 잘못은 적지 않는다. 그 솔버가 쓰는 목표는 센다.
+            IkRigValidateContext context(goals, index, usedGoals,
+                                         definition.isEnabled ? &out : nullptr);
+            definition.Validate(context);
+            return context.Finish();
         });
     if (!read && read.Error() == ErrorCode::OutOfMemory) {
         return read;
@@ -103,7 +124,7 @@ Result<void> CheckSolver(ObjectRegistry& assets, const ObjectAccessContext& acce
         return out.TryPushBack(IkRigIssue{.kind = IssueKind::UnreadableSolver, .solver = index});
     }
 
-    return context.Finish();
+    return Result<void>::Success();
 }
 
 Result<void> CheckRig(ObjectRegistry& assets, const ObjectAccessContext& access, const IkRig& rig,
@@ -112,13 +133,22 @@ Result<void> CheckRig(ObjectRegistry& assets, const ObjectAccessContext& access,
         return checked;
     }
 
+    Array<bool> usedGoals(out.GetAllocator());
+    if (auto sized = usedGoals.TryResize(rig.goals.Size()); !sized) {
+        return sized;
+    }
+
     const Span<const ObjectHandle> solvers = rig.solvers.View();
     for (usize index = 0; index < solvers.Size(); ++index) {
         if (auto checked = CheckSolver(assets, access, rig.goals.View(), solvers[index],
-                                       static_cast<uint32>(index), out);
+                                       static_cast<uint32>(index), usedGoals.View(), out);
             !checked) {
             return checked;
         }
+    }
+
+    if (auto checked = CheckUnusedGoals(rig.goals.View(), usedGoals.View(), out); !checked) {
+        return checked;
     }
 
     for (usize index = 0; index < rig.excludedBones.Size(); ++index) {
@@ -136,7 +166,7 @@ Result<void> CheckRig(ObjectRegistry& assets, const ObjectAccessContext& access,
     return Result<void>::Success();
 }
 
-// 잘못이 있는 칸이다. 예: goals[3], solvers[1].settings.bones[2], excludedBones[0].
+// 잘못이 있는 칸이다. 예: goals[3], solvers[1].settings.bones[2].bone, excludedBones[0].
 void AppendIssuePlace(const IkRigIssue& issue, StringBuilderBase& out) noexcept {
     if (issue.goal != IkRigIssue::None) {
         out.AppendFormat("goals[{}]", issue.goal);
@@ -157,6 +187,11 @@ void AppendIssuePlace(const IkRigIssue& issue, StringBuilderBase& out) noexcept 
     if (issue.item != IkRigIssue::None) {
         out.AppendFormat("[{}]", issue.item);
     }
+
+    const StringView itemField(issue.itemField);
+    if (!itemField.IsEmpty()) {
+        out.AppendFormat(".{}", itemField);
+    }
 }
 
 } // namespace
@@ -175,12 +210,16 @@ const char* DescribeIkRigIssue(IkRigIssue::Kind kind) noexcept {
         return "the solver can't be read";
     case IssueKind::EmptyExcludedBone:
         return "the excluded bone has no name";
+    case IssueKind::UnusedGoal:
+        return "no solver uses the goal";
     case IssueKind::MissingBone:
         return "no bone is set";
     case IssueKind::MissingGoal:
         return "no goal is set";
     case IssueKind::UnknownGoal:
         return "the goal is not in the goal list";
+    case IssueKind::MissingAxis:
+        return "no axis is set";
     case IssueKind::EmptyList:
         return "the list needs at least one entry";
     case IssueKind::InvalidSetting:
@@ -293,7 +332,7 @@ private:
     Result<void> AddGoals(Span<const IkRigGoal> goals) noexcept {
         for (usize index = 0; index < goals.Size(); ++index) {
             const IkRigGoal& goal = goals[index];
-            if (goal.name == Name{} || goal.bone == Name{} || output_->FindGoal(goal.name) >= 0) {
+            if (!IsCompleteGoal(goal) || output_->FindGoal(goal.name) >= 0) {
                 continue;
             }
 

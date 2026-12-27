@@ -1,4 +1,3 @@
-#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <IkRig/IkRigValidateContext.h>
 #include <IkRig/IkSolver.h>
@@ -73,7 +72,7 @@ TestLiftIkSolverDefinition::CreateSolver(Allocator& allocator) const noexcept {
 
 void TestLiftIkSolverDefinition::Validate(IkRigValidateContext& context) const noexcept {
     context.NeedBone("bone", bone);
-    context.NeedFinite("height", math::IsFinite(height));
+    context.NeedFinite("height", height);
 }
 
 } // namespace rocks::ik_rig_fixture

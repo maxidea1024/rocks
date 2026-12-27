@@ -4,6 +4,7 @@
 #include "IkMath.h"
 #include "IkPointFit.h"
 #include "IkSettings.h"
+#include "IkSettingValues.h"
 
 #include <Core/Math/MathUtility.h>
 
@@ -49,9 +50,9 @@ Result<bool> BodyMoverIkSolver::Bind(const IkBindContext& context, IkBindReport&
 
     body_ = static_cast<uint32>(body);
     for (const BodyMoverIkGoal& setting : settings_.goals) {
-        if (!math::IsFinite(setting.influence)) {
+        if (!ik_detail::IsFiniteSetting(setting)) {
             report = {IkBindIssue::InvalidSetting, setting.goal};
-            return Result<bool>::Success(false);
+            continue;
         }
 
         const int32 goal = ik_detail::FindGoal(context, setting.goal, report);

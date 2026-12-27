@@ -12,10 +12,10 @@ struct FullBodyIkRootPrePull {
     ROCKS_GENERATED_BODY()
 
     ROCKS_PROPERTY(Edit, Category = "Root", Min = 0, Max = 1) float positionAlpha = 1.0f;
-    ROCKS_PROPERTY(Edit, Category = "Root") Vec3 positionAxisAlpha = Vec3::One();
+    ROCKS_PROPERTY(Edit, Category = "Root", Min = 0, Max = 1) Vec3 positionAxisAlpha = Vec3::One();
     ROCKS_PROPERTY(Edit, Category = "Root", Min = 0, Max = 1) float rotationAlpha = 0.0f;
     // X, Y, Z 순서의 각도다.
-    ROCKS_PROPERTY(Edit, Category = "Root") Vec3 rotationAxisAlpha = Vec3::One();
+    ROCKS_PROPERTY(Edit, Category = "Root", Min = 0, Max = 1) Vec3 rotationAxisAlpha = Vec3::One();
 };
 
 } // namespace rocks

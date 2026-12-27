@@ -16,12 +16,11 @@ struct LimbIkOptions {
     ROCKS_PROPERTY(Edit, Category = "Limb", Min = 0, Units = "Centimeters")
     float reachPrecision = 0.01f;
 
-    // 본이 셋일 때 쓴다. 무릎이 도는 시작 본의 축이다. 다리가 거의 곧아서 굽은 쪽을 알 수 없을 때
-    // 굽을 방향을 정한다.
+    // 무릎이 도는 시작 본의 축이다. 다리가 거의 곧아서 굽은 쪽을 알 수 없을 때 굽을 방향을 정한다.
     ROCKS_PROPERTY(Edit, Category = "Limb") IkAxis hingeAxis = IkAxis::None;
 
-    // 아래는 본이 넷 이상일 때 쓴다. 되풀이하는 수다.
-    ROCKS_PROPERTY(Edit, Category = "Limb", Min = 0, Max = 100) int32 maxIterations = 12;
+    // 아래는 본이 넷 이상일 때 쓴다. 되풀이하는 수다(1–100).
+    ROCKS_PROPERTY(Edit, Category = "Limb", Min = 1, Max = 100) int32 maxIterations = 12;
     // 이웃한 두 본이 minRotationAngle보다 좁게 접히지 않게 한다(0–90).
     ROCKS_PROPERTY(Edit, Category = "Limb") bool limitsRotation = false;
     ROCKS_PROPERTY(Edit, Category = "Limb", Min = 0, Max = 90, Units = "Degrees",

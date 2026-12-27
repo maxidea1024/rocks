@@ -10,7 +10,7 @@ struct IkRigIssue {
     enum class Kind : uint8 {
         // goals[goal]의 이름이 비었다.
         EmptyGoalName,
-        // goals[goal]의 이름이 앞에서도 나온다.
+        // goals[goal]의 이름이 앞의 쓸 수 있는 목표와 같다.
         RepeatedGoalName,
         // goals[goal]의 본이 비었다.
         EmptyGoalBone,
@@ -20,12 +20,16 @@ struct IkRigIssue {
         UnreadableSolver,
         // excludedBones[item]이 비었다.
         EmptyExcludedBone,
-        // 여기부터 solvers[solver]의 field(목록이면 그 item번째)다. 본 이름을 비워 두었다.
+        // 어느 솔버도 goals[goal]을 쓰지 않는다.
+        UnusedGoal,
+        // 여기부터 solvers[solver]의 칸이다. 본 이름을 비워 두었다.
         MissingBone,
         // 목표 이름을 비워 두었다.
         MissingGoal,
         // goals에 없는 목표다.
         UnknownGoal,
+        // 축을 정하지 않았다.
+        MissingAxis,
         // 항목이 하나는 있어야 하는 목록이 비었다.
         EmptyList,
         // 유한하지 않은 값이 있다.
@@ -38,8 +42,11 @@ struct IkRigIssue {
     uint32 goal = None;
     uint32 solver = None;
     uint32 item = None;
-    // 솔버 안의 칸 이름이다(정적 문자열). 예: "settings.startBone". 솔버의 칸이 아니면 비어 있다.
+    // 솔버 안의 칸 이름이다(정적 문자열). 솔버의 칸이 아니면 비어 있다. 목록이면 item이 번호이고
+    // itemField가 항목 안의 칸이다. 예: "settings.goals", 1, "pinRotation"은
+    // settings.goals[1].pinRotation이다.
     const char* field = "";
+    const char* itemField = "";
 };
 
 // kind의 영어 설명이다(정적 문자열). 예: "the goal is not in the goal list".
