@@ -2,6 +2,7 @@
 
 #include <Core/Delegate.h>
 #include <Localization/Text.h>
+#include <UiCore/VectorImageKey.h>
 
 namespace rocks::ui {
 
@@ -17,6 +18,8 @@ struct CommandDelegates {
     Delegate<Text()> describe{};
     // 지금 글이다(CommandList::LabelOf). 글이 상태에 따라 바뀌는 명령만 묶인다.
     Delegate<Text()> label{};
+    // 지금 아이콘이다(CommandList::IconOf). 아이콘이 상태에 따라 바뀌는 명령만 묶인다.
+    Delegate<VectorImageKey()> icon{};
 };
 
 } // namespace rocks::ui

@@ -244,6 +244,7 @@ void LevelViewportAssetDrop::Finish(usize index, const Optional<float>& depth) n
 void LevelViewportAssetDrop::Place(const Entry& entry, const Vec3d& location) noexcept {
     const OutlinerEditTarget target = args_.target.Execute();
     Array<OutlinerAssetPlacement> placements(allocator_);
+    Array<AssetId> assets(allocator_);
     for (const Item& item : entry.items) {
         const AssetPlacement* placement = args_.kinds->Placement(item.type);
         if (placement == nullptr) {
@@ -253,11 +254,15 @@ void LevelViewportAssetDrop::Place(const Entry& entry, const Vec3d& location) no
             return;
         }
 
-        if (auto pushed = placements.TryPushBack({.actor = placement->actor,
-                                                  .rootField = placement->rootField,
-                                                  .labelBase = item.name.View(),
-                                                  .asset = item.asset});
-            !pushed) {
+        auto pushed = placements.TryPushBack({.actor = placement->actor,
+                                              .rootField = placement->rootField,
+                                              .labelBase = item.name.View(),
+                                              .asset = item.asset});
+        if (pushed) {
+            pushed = assets.TryPushBack(item.asset);
+        }
+
+        if (!pushed) {
             Log::Warning(LogLevelEditor, "The dropped assets could not be placed ({Error})",
                          ErrorCodeName(pushed.Error()));
             return;
@@ -273,6 +278,11 @@ void LevelViewportAssetDrop::Place(const Entry& entry, const Vec3d& location) no
                      "The dropped assets could not be placed ({Status}, {Issue}, {Error})",
                      CommandStatusName(placed.status), CommandIssueName(placed.issue),
                      ErrorCodeName(placed.error));
+        return;
+    }
+
+    if (args_.placed.IsBound()) {
+        args_.placed.Execute(assets.View());
     }
 }
 

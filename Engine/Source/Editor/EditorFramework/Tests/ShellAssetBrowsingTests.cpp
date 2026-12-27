@@ -53,8 +53,19 @@ public:
         return result == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(result);
     }
 
+    Result<void> BeginCreate(editor::AssetInlineCreateArgs&& args) noexcept override {
+        ++creates;
+        if (auto kept = imported.TryAssign(args.folder); !kept) {
+            return kept;
+        }
+
+        return result == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(result);
+    }
+
     Array<AssetId> selected;
+    // 마지막으로 임포트하거나 만들라고 한 폴더다.
     String imported;
+    uint32 creates = 0;
     uint32 imports = 0;
     uint32 shows = 0;
     AssetId shown{};
@@ -246,6 +257,14 @@ TEST(ShellAssetBrowsing_ImportInto) {
     docked.result = ErrorCode::InvalidArgument;
     CHECK(browsing.ImportInto("/Engine/Base").Error() == ErrorCode::InvalidArgument);
     CHECK(docked.imports == 2 && docked.imported.View() == "/Engine/Base");
+
+    // 이름 짓기도 같은 길이다.
+    CHECK(browsing.BeginCreate({.folder = "/Game/New", .name = "A"}).Error() ==
+          ErrorCode::InvalidArgument);
+    docked.result = ErrorCode::None;
+    REQUIRE(browsing.BeginCreate({.folder = "/Game/New", .name = "A"}).IsOk());
+    CHECK(host.calls == 4 && docked.creates == 2 && docked.imported.View() == "/Game/New" &&
+          drawer.creates == 0);
     browsing.RemoveProvider(drawer);
     browsing.RemoveProvider(docked);
     browsing.SetFallbackRevealer({});

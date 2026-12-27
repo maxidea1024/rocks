@@ -47,18 +47,20 @@ enum class ShaderNuggetValue : uint32 {
     // GLES 바인딩 머리·상수 버퍼 복사 표(7.2절 4항, SH2).
     GlesCopyTable = 2,
     // 디버그 심볼(SH4).
-    DebugSymbols = 3
+    DebugSymbols = 3,
+    // 명령 수(배치 ShaderStatistics — 16.3절 SSD103). 통계를 켠 job에만 있다.
+    Statistics = 4
 };
 
 // 값 종류 수다(번호는 0부터 이어진다).
-inline constexpr uint32 ShaderNuggetValueCount = 4;
+inline constexpr uint32 ShaderNuggetValueCount = 5;
 
 // job 하나의 값이다. present는 ShaderNuggetValue 번호의 비트다(값이 있지만 빈 byte일 수 있다 —
 // Code는 늘 있어야 한다).
 struct ROCKS_SHADERCOMPILER_API ShaderJobValues {
     explicit ShaderJobValues(Allocator& allocator) noexcept
         : code(allocator), bindingLayout(allocator), glesCopyTable(allocator),
-          debugSymbols(allocator) {
+          debugSymbols(allocator), statistics(allocator) {
     }
 
     // 번호의 byte 배열이다.
@@ -78,6 +80,7 @@ struct ROCKS_SHADERCOMPILER_API ShaderJobValues {
     Array<uint8> bindingLayout;
     Array<uint8> glesCopyTable;
     Array<uint8> debugSymbols;
+    Array<uint8> statistics;
     uint32 present = 0;
 };
 

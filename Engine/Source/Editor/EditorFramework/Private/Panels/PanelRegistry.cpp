@@ -205,6 +205,7 @@ Result<SharedPtr<ui::Element>> PanelRegistry::Build(Entry& entry, Allocator& all
                                .scenes = services_.scenes,
                                .startupProject = services_.startupProject,
                                .levelKeys = services_.levelKeys,
+                               .tryoutViewports = services_.tryoutViewports,
                                .thumbnails = services_.thumbnails,
                                .renderer = services_.renderer,
                                .host = host,

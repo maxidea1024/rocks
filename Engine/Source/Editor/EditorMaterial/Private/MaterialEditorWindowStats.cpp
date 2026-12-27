@@ -5,13 +5,24 @@
 #include "MaterialEditorWindow.h"
 
 #include "Apply/MaterialApplyFlow.h"
+#include "Code/MaterialCodeTab.h"
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialFunctionStandIn.h"
+#include "GraphTools/MaterialGraphTools.h"
 #include "MaterialDiagnosis.h"
 #include "MaterialEditorCommands.h"
+#include "MaterialPaletteFeed.h"
 #include "MaterialPinPresenter.h"
 #include "MaterialStatsListing.h"
 #include "NodePreviews/MaterialNodePreviews.h"
+#include "NodeTitles/MaterialAssetTitles.h"
+#include "Overview/MaterialOverviewTab.h"
+#include "Parameters/MaterialParametersTab.h"
+#include "PlatformStats/MaterialPlatformStatsPanel.h"
 #include "Preview/MaterialPreview.h"
+#include "Layers/MaterialLayersTab.h"
+#include "PrimitiveData/MaterialPrimitiveDataTab.h"
+#include "Reroutes/MaterialRerouteTab.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -23,6 +34,7 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/MessageLog/MessageLogListView.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphNodeElement.h>
@@ -88,6 +100,7 @@ Result<void> MaterialEditorWindow::BuildStats(const MaterialEditorWindowArgs& ar
     }
 
     stats_ = Move(listing.Value());
+    stats_->SetOpener(opener_);
     statsView_ = Move(view.Value());
     if (args.catalog != nullptr && args.target) {
         auto diagnosis = UniquePtr<MaterialDiagnosis>::TryMake(
@@ -96,7 +109,11 @@ Result<void> MaterialEditorWindow::BuildStats(const MaterialEditorWindowArgs& ar
                                        .catalog = *args.catalog,
                                        .material = material_,
                                        .target = *args.target,
-                                       .shaders = &shader::DevelopmentMaterialBundles()});
+                                       .shaders = &shader::DevelopmentMaterialBundles(),
+                                       .titles = titles_.Get(),
+                                       .applied = args.editor->appliedEdits,
+                                       .edited = asset_,
+                                       .standIn = standIn_.Get()});
         if (!diagnosis) {
             return Result<void>::Failure(diagnosis.Error());
         }
@@ -126,6 +143,12 @@ void MaterialEditorWindow::Update() noexcept {
     }
 
     canvas_->SyncReadOnly();
+    // 아래의 모든 것이 맞춘 핀을 읽는다.
+    UpdateCallPins();
+    UpdateDraftValues();
+    pins_->FollowAssets();
+    tools_->Update();
+    paletteFeed_->Update();
     UpdateNodeViewing();
     if (preview_) {
         preview_->Update();
@@ -135,25 +158,59 @@ void MaterialEditorWindow::Update() noexcept {
         nodePreviews_->Update(CanReadGraph());
     }
 
+    if (parameters_) {
+        parameters_->Update(CanReadGraph(), IsShowingParameters());
+    }
+
+    if (primitiveData_) {
+        primitiveData_->Update(CanReadGraph(), IsShowingPrimitiveData());
+    }
+
+    if (layers_) {
+        layers_->Update(CanReadGraph(), IsShowingLayers());
+    }
+
+    if (overview_) {
+        overview_->Update(CanReadGraph(), IsShowingOverview());
+    }
+
+    if (reroutes_) {
+        reroutes_->Update(CanReadGraph(), IsShowingReroutes());
+    }
+
+    DropMissingDetailsNode();
+    UpdateDiagnosis();
+    UpdateCode();
+    UpdatePlatformStats();
+}
+
+void MaterialEditorWindow::UpdateDiagnosis() noexcept {
     if (!CanDiagnose()) {
         return;
     }
 
     if (WantsDiagnosis()) {
         RefreshDiagnosis();
-    } else if (diagnosis_->HasShaderChanges()) {
+    } else if (HasNewDiagnosisText()) {
         ShowDiagnosis(diagnosis_->UpdateShaderErrors());
     }
 }
 
 void MaterialEditorWindow::RefreshDiagnosis() noexcept {
-    if (IsDiagnosisStale() || diagnosis_->HasViewChange()) {
+    const bool isStale = IsDiagnosisStale();
+    if (isStale || diagnosis_->HasViewChange()) {
         // 실패해도 같은 문서를 프레임마다 다시 하지 않는다.
         diagnosedRevision_ = document_->Revision();
+        // 볼 노드만 바뀌면 형식마다의 번역은 그대로다.
+        diagnosisCount_ += isStale || diagnosisCount_ == 0 ? 1 : 0;
         ShowDiagnosis(diagnosis_->Update());
-    } else if (diagnosis_->HasShaderChanges()) {
+    } else if (HasNewDiagnosisText()) {
         ShowDiagnosis(diagnosis_->UpdateShaderErrors());
     }
+}
+
+bool MaterialEditorWindow::HasNewDiagnosisText() const noexcept {
+    return diagnosis_->HasShaderChanges() || diagnosis_->HasNameChanges();
 }
 
 bool MaterialEditorWindow::CanReadGraph() const noexcept {
@@ -175,12 +232,23 @@ bool MaterialEditorWindow::IsDiagnosisStale() const noexcept {
 }
 
 bool MaterialEditorWindow::NeedsDiagnosis() const noexcept {
-    return CanDiagnose() && (WantsDiagnosis() || diagnosis_->HasShaderChanges());
+    return CanDiagnose() && (WantsDiagnosis() || HasNewDiagnosisText());
 }
 
 bool MaterialEditorWindow::NeedsFrames() const noexcept {
     return NeedsDiagnosis() || (preview_ && !released_ && preview_->NeedsFrames()) ||
-           (nodePreviews_ && !released_ && nodePreviews_->NeedsFrames(CanReadGraph()));
+           (nodePreviews_ && !released_ && nodePreviews_->NeedsFrames(CanReadGraph())) ||
+           (parameters_ && !released_ &&
+            parameters_->NeedsFrames(CanReadGraph(), IsShowingParameters())) ||
+           (primitiveData_ && !released_ &&
+            primitiveData_->NeedsFrames(CanReadGraph(), IsShowingPrimitiveData())) ||
+           (layers_ && !released_ && layers_->NeedsFrames(CanReadGraph(), IsShowingLayers())) ||
+           (overview_ && !released_ &&
+            overview_->NeedsFrames(CanReadGraph(), IsShowingOverview())) ||
+           (reroutes_ && !released_ &&
+            reroutes_->NeedsFrames(CanReadGraph(), IsShowingReroutes())) ||
+           (!released_ && (CodeNeedsFrames() || PlatformStatsNeedFrames() || CallPinsNeedFrames() ||
+                           DraftValuesNeedFrames()));
 }
 
 void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& changed) noexcept {
@@ -200,7 +268,8 @@ void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& 
     // 앞서 실패했으면 같은 결과라도 다시 보인다.
     const bool restored = !stats_->IsShowing();
     if (change.shaderCount || restored) {
-        preview_->SetShaderCount(diagnosis_->ShaderCount());
+        // 함수의 셰이더 수는 부르는 머티리얼이 정한다.
+        preview_->SetShaderCount(IsFunctionWindow() ? 0 : diagnosis_->ShaderCount());
     }
 
     if (!change.IsAny() && !restored) {
@@ -270,6 +339,8 @@ bool MaterialEditorWindow::SelfCheckStats(const PanelSelfCheckContext& context) 
     }
 
     expect(capture(MaterialStatsCapture), "the Stats tab can be captured");
+    passed = SelfCheckCode(context) && passed;
+    passed = SelfCheckPlatformStats(context) && passed;
     // 탭을 닫고 초점을 캔버스에 둔 채 오류를 만든다. 탭이 스스로 열리고 초점은 남아야 한다.
     ui::Application* app = ui::Application::Find(*canvas_);
     const Optional<GraphPinRef> input = ResultFirstInput();
@@ -422,6 +493,8 @@ bool MaterialEditorWindow::SelfCheckShaderErrors(const PanelSelfCheckContext& co
         expect(!context.capture.IsBound() ||
                    context.capture.Execute(MaterialStatsShaderErrorCapture),
                "the shader error can be captured");
+        passed = SelfCheckCodeError(context) && passed;
+        passed = SelfCheckPlatformErrors(context) && passed;
         expect(canvas_->UndoEdit(), "the Custom code change is one undo step");
     }
 

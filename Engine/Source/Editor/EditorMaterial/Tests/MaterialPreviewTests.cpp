@@ -127,7 +127,8 @@ TEST(MaterialPreview_TellsLiveUpdateIsOff) {
     REQUIRE(flow);
     REQUIRE(flow.Value()->Start(
         {.material = FixedId(PreviewMaterialId), .preferences = &bench.preferences}));
-    REQUIRE(bench.preview->Build(bench.Args(), bench.preferences, flow.Value().Get()));
+    REQUIRE(
+        bench.preview->Build(bench.Args(), bench.preferences, {.applying = flow.Value().Get()}));
     CHECK(bench.SlotMaterial() == FixedId(PreviewMaterialId));
     bench.SceneFrame();
     CHECK(bench.preview->Notice() == MaterialPreviewNotice::None);
@@ -152,7 +153,8 @@ TEST(MaterialPreview_AddsTheInputOfTheShownMesh) {
     REQUIRE(flow);
     REQUIRE(flow.Value()->Start(
         {.material = FixedId(PreviewMaterialId), .preferences = &bench.preferences}));
-    REQUIRE(bench.preview->Build(bench.Args(), bench.preferences, flow.Value().Get()));
+    REQUIRE(
+        bench.preview->Build(bench.Args(), bench.preferences, {.applying = flow.Value().Get()}));
     CHECK(flow.Value()->ShownOn() == PreviewMeshA);
 
     // 다른 메시로 바꾸면 그 메시다.
@@ -184,8 +186,8 @@ TEST(MaterialPreview_SwitchesToTheFlatScreen) {
     REQUIRE(flow.Value()->Start(
         {.material = FixedId(PreviewMaterialId), .preferences = &bench.preferences}));
     REQUIRE(fakes.materials->Finish(MaterialDomain::Surface));
-    REQUIRE(bench.preview->Build(bench.Args(), bench.preferences, flow.Value().Get(), nullptr,
-                                 fakes.Services()));
+    REQUIRE(bench.preview->Build(bench.Args(), bench.preferences,
+                                 {.applying = flow.Value().Get(), .flat = fakes.Services()}));
     editor::EditorPreviewViewport& viewport = *bench.preview->Viewport();
     CHECK(bench.preview->Flat() && !bench.preview->IsFlatShown() && bench.IsMeshVisible());
     CHECK(fakes.materials->held == 0);

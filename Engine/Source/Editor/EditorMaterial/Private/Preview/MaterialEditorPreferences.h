@@ -59,6 +59,16 @@ public:
     Result<void> SetRealtimeNodes(bool isRealtime) noexcept;
     Result<void> SetAllNodePreviews(bool showsAll) noexcept;
 
+    // 다음에 여는 창이 관련 없는 노드를 흐리게 할지, 연결 없는 핀을 숨길지를 바꾸고
+    // 저장한다(같으면 무동작). 오류는 SetPreview와 같다.
+    Result<void> SetHideUnrelatedNodes(bool isHiding) noexcept;
+    Result<void> SetHideUnconnectedPins(bool isHiding) noexcept;
+
+    // 다음에 여는 인스턴스 창이 닿지 않는 파라미터도 보일지, 덮은 파라미터만 보일지를 바꾸고
+    // 저장한다(같으면 무동작). 오류는 SetPreview와 같다.
+    Result<void> SetShowInactiveParameters(bool isShown) noexcept;
+    Result<void> SetShowOnlyOverriddenParameters(bool isOnly) noexcept;
+
     // 다음에 여는 평면 미리보기의 배경 종류와 경계선을 바꾸고 저장한다(12.5c절 MED57, 같으면
     // 무동작). 오류는 SetPreview와 같다.
     Result<void> SetFlatBackground(MaterialPreviewBackground background) noexcept;

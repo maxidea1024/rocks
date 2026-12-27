@@ -79,16 +79,13 @@ private:
         uint64 question = 0;
     };
 
-    Result<void> DescribeProperties(const nodegraph::GraphReadView& view,
-                                    const nodegraph::Graph& graph, const nodegraph::GraphNode& node,
-                                    GraphFindWords& out) noexcept;
-    // 노드가 가리키는 에셋의 이름을 더한다. 함수면 노드의 이름이 된다.
+    Result<void> DescribeProperties(const nodegraph::GraphNode& node, GraphFindWords& out) noexcept;
+    // 노드가 가리키는 에셋의 이름을 더한다.
     Result<void> DescribeAssets(const material::MaterialNodeDefinition& definition,
                                 nodegraph::NodePropertyReader& reader,
                                 GraphFindWords& out) noexcept;
     // properties의 참조 field 하나다. 비었거나 색인에 없으면 더하지 않는다.
-    Result<void> DescribeAsset(material::MaterialAssetReferenceRole role,
-                               nodegraph::NodePropertyReader& properties, StringView field,
+    Result<void> DescribeAsset(nodegraph::NodePropertyReader& properties, StringView field,
                                GraphFindWords& out) noexcept;
     // 함수 호출 노드가 부르는 함수다(아니거나 비었으면 빈 id).
     Result<AssetId> CalledFunction(const nodegraph::GraphNode& node) noexcept;

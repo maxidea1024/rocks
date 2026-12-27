@@ -65,6 +65,9 @@ struct MaterialTraitOverrides {
     Optional<float> maxWorldPositionOffset;
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides")
     Optional<bool> surfaceCacheSharing;
+    // 굴절의 깊이 치우침이다(UE RefractionDepthBias). 셰이더에 상수로 들어가므로 변형을 만든다.
+    ROCKS_PROPERTY(Edit, Category = "General") Optional<float> refractionDepthBias;
+
     ROCKS_PROPERTY(Edit, Category = "Post Process Overrides")
     Optional<BlendableLocation> blendableLocation;
     ROCKS_PROPERTY(Edit, Category = "Post Process Overrides")
@@ -79,7 +82,7 @@ struct MaterialTraitOverrides {
                    Help = "Vertex input types removed from the ones inherited from the parent.")
     Array<Name> removedVertexInputs;
 
-    // static 변형을 만드는 칸을 덮는가(UE HasOverridenBaseProperties의 11칸 —
+    // static 변형을 만드는 칸을 덮는가(UE HasOverridenBaseProperties의 11칸과 refractionDepthBias —
     // MaterialInstance.cpp:5170–5191, 9.5절·12.8절 MS3d3). maxWorldPositionOffset·displacement·
     // surfaceCacheSharing·blendable 둘은 값만 덮고 변형을 만들지 않는다. UE는 부모와 값이 다를
     // 때만 세지만 Rocks는 덮으면 센다(12.11절 MS7c — 변형 판정이 인스턴스 자기 데이터만 본다).
@@ -88,8 +91,8 @@ struct MaterialTraitOverrides {
                thinSurface.HasValue() || ditheredLodTransition.HasValue() ||
                castDynamicShadowAsMasked.HasValue() || outputTranslucentVelocity.HasValue() ||
                hasPixelAnimation.HasValue() || enableTessellation.HasValue() ||
-               opacityMaskClipValue.HasValue() || !addedVertexInputs.IsEmpty() ||
-               !removedVertexInputs.IsEmpty();
+               opacityMaskClipValue.HasValue() || refractionDepthBias.HasValue() ||
+               !addedVertexInputs.IsEmpty() || !removedVertexInputs.IsEmpty();
     }
 
     // 덮는 칸이 하나라도 있는가(값만 덮는 칸 포함 — static 변형 판정은
@@ -103,9 +106,9 @@ struct MaterialTraitOverrides {
                displacementCenter.HasValue() || enableDisplacementFade.HasValue() ||
                displacementFadeStartSizePixels.HasValue() ||
                displacementFadeEndSizePixels.HasValue() || maxWorldPositionOffset.HasValue() ||
-               surfaceCacheSharing.HasValue() || blendableLocation.HasValue() ||
-               blendablePriority.HasValue() || !addedVertexInputs.IsEmpty() ||
-               !removedVertexInputs.IsEmpty();
+               surfaceCacheSharing.HasValue() || refractionDepthBias.HasValue() ||
+               blendableLocation.HasValue() || blendablePriority.HasValue() ||
+               !addedVertexInputs.IsEmpty() || !removedVertexInputs.IsEmpty();
     }
 };
 

@@ -304,7 +304,18 @@ Result<bool> RuntimeVirtualTextureParameterValue(nodegraph::NodePropertyReader& 
 
 Result<bool> FontParameterValue(nodegraph::NodePropertyReader& properties,
                                 MaterialParameterMetadata& out) noexcept {
-    return AssetParameterValue(properties, MaterialParameterType::Font, "font", out);
+    auto read = AssetParameterValue(properties, MaterialParameterType::Font, "font", out);
+    if (!read || !read.Value()) {
+        return read;
+    }
+
+    auto page = properties.ReadInteger("fontTexturePage", 0);
+    if (!page) {
+        return Result<bool>::Failure(page.Error());
+    }
+
+    out.fontPage = static_cast<int32>(page.Value());
+    return Result<bool>::Success(true);
 }
 
 } // namespace rocks::material::detail

@@ -86,6 +86,11 @@ public:
         return shutDown_;
     }
 
+    // 메시를 이 manager에서 읽는가다. Acquire의 held는 이 manager의 lease여야 한다.
+    bool UsesAssetManager(const AssetManager& manager) const noexcept {
+        return &manager == &manager_;
+    }
+
     uint32 Count() const noexcept {
         return static_cast<uint32>(entries_.Count());
     }

@@ -144,6 +144,17 @@ Result<void> RegisterNativeGameTypes(TypeRegistry& types) noexcept {
 
 class RecordingHooks final : public EngineLoopHooks {
 public:
+    Result<void> OnSubsystemsReady(Engine& engine) noexcept override {
+        ++setups;
+        if (recordSetup) {
+            Step("setup");
+        }
+
+        CHECK(engine.State() != EngineState::Running && engine.WorldCount() == 0);
+        return failSetup ? Result<void>::Failure(ErrorCode::DependencyFailed)
+                         : Result<void>::Success();
+    }
+
     void PumpEvents(Engine& engine) noexcept override {
         Step("pump");
         if (exitAtFrame != 0 && engine.Time().frameIndex + 1 >= exitAtFrame) {
@@ -173,6 +184,9 @@ public:
     uint64 destroyAtFrame = 0;
     World* target = nullptr;
     bool shutdownInsideFrame = false;
+    uint32 setups = 0;
+    bool recordSetup = false;
+    bool failSetup = false;
 };
 
 class RecordingClient final : public EngineClient {
@@ -281,6 +295,42 @@ TEST(Engine_HeadlessRunExecutesFramesInDocumentedOrder) {
         CHECK(StepsAre(shutdown));
         CHECK(engine.State() == EngineState::Stopped);
         CHECK(engine.Shutdown().IsOk());
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 호스트 준비(16.9절 ERD251): Subsystem이 모두 초기화된 뒤, client 시작 전에 한 번 부른다. 실패하면
+// client를 시작하지 않고 만든 Subsystem을 정리한 뒤 그 오류로 끝난다.
+TEST(Engine_HostSetupRunsBetweenSubsystemsAndClientStart) {
+    SystemAllocator allocator;
+    for (const bool fails : {false, true}) {
+        ResetSteps();
+        RecordingHooks hooks;
+        hooks.recordSetup = true;
+        hooks.failSetup = fails;
+        RecordingClient client;
+        const EngineSubsystemType subsystems[] = {
+            MakeSubsystemType<EngineSubsystem, AlphaSubsystem>("Alpha")};
+        EngineConfig config;
+        config.modules = &test::ProcessModules();
+        config.hooks = &hooks;
+        config.client = &client;
+        config.subsystems = subsystems;
+        config.registerTypes = &RegisterGameTypes;
+        Engine engine(allocator);
+        auto initialized = engine.Initialize(config);
+        CHECK(hooks.setups == 1);
+        if (fails) {
+            CHECK(initialized.Error() == ErrorCode::DependencyFailed);
+            const char* const steps[] = {"alpha.init", "setup", "alpha.deinit"};
+            CHECK(StepsAre(steps));
+        } else {
+            REQUIRE(initialized);
+            const char* const steps[] = {"alpha.init", "setup", "client.start", "client.ready"};
+            CHECK(StepsAre(steps));
+            REQUIRE(engine.Shutdown());
+        }
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

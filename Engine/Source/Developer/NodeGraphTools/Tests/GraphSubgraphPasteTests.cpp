@@ -187,6 +187,29 @@ TEST(GraphSubgraphPaste_Machine) {
     CHECK(again.graphs.Size() == 5 && again.subgraphNodes.Size() == 11);
 }
 
+// 도메인이 붙인 노드를 고치는 hook은 하위 그래프 안의 노드도 받는다(9.4절 GD-V147). 속성 안의 노드
+// 참조를 옮긴 다음이므로 hook이 쓴 값이 그대로 남는다.
+TEST(GraphSubgraphPaste_AdjustsInnerNodes) {
+    SubgraphEnv s;
+    REQUIRE(s.ready);
+    TestEnv& env = s.Env();
+    GraphFragment fragment(env.allocator);
+    REQUIRE(s.Copy(SampleMain, Span<const Guid>(&MachineHost, 1), fragment));
+    Array<uint8> adjusted(env.allocator);
+    REQUIRE(WriteAliasRecord(MachineStateA, adjusted));
+    env.schema.adjustPasteType = env.Intern("Test.Alias");
+    env.schema.adjustedProperties = adjusted.View();
+    GraphPasteResult result(env.allocator);
+    REQUIRE(s.Build(fragment, SampleMain, result));
+    REQUIRE(s.m.Run(result.commands));
+
+    const Graph* machine = FindOwnedGraph(s.m.sample.document, result.nodes[0].to, MachineRole);
+    REQUIRE(machine != nullptr);
+    const GraphNode* alias = NodeById(*machine, SubgraphMapped(result.subgraphNodes, MachineAlias));
+    REQUIRE(alias != nullptr);
+    CHECK(SameBytes(alias->properties.bytes, adjusted));
+}
+
 // 붙인 것을 다시 복사해 접힌 그래프 안에 붙인다.
 TEST(GraphSubgraphPaste_Twice) {
     SubgraphEnv s;

@@ -55,11 +55,6 @@ ROCKS_EDITORVIEWPORT_API bool FillEditorViewportView(const EditorViewportCamera&
                                                      const EditorViewportViewInput& input,
                                                      render::ViewDesc& view) noexcept;
 
-// 배치 크기(논리)와 배율(요소 배치 변환의 축 길이)로 물리 픽셀 크기를 셈한다(STD198 — 축마다
-// 반올림, 0.5 올림). 배율·크기가 유한한 양수가 아니면 그 축은 0이다.
-//   EditorViewportPixelSize(Vec2(101, 51), 1.5f);  // (152, 77)
-ROCKS_EDITORVIEWPORT_API IntVec2 EditorViewportPixelSize(Vec2 layoutSize, float scale) noexcept;
-
 // bounds(중심·반 크기)에 카메라를 맞춘다(37.11절 5 — UE FocusViewportOnBox, 바로 옮김). 원근은
 // 회전을 두고 거리를 옮기며 LookAt을 중심에 둔다(거리는 UE 값 × EditorViewportFocusPadding —
 // 37.15절 4). 직교는 위치를 중심에 두고, keepOrthoZoom(UE Ctrl)이 아니면 확대를 반경 × 30으로
