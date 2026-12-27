@@ -20,7 +20,7 @@ struct SceneChangeList;
 // 거부하면 다음 프레임에 다시 싣는다. 볼륨에 등록 순서 번호를 준다.
 //
 // 스레드: World의 게임 스레드 전용이다. Add, Update, Remove, Clear는 Build와 Commit 사이에 부르지
-// 않는다.
+// 않는다(RenderSceneSubsystem이 막는다).
 //
 // 사용 예(RenderSceneSubsystem 안):
 //   auto id = volumes_.Add(desc);          // 컴포넌트의 Render 상태를 만들 때
@@ -40,8 +40,9 @@ public:
     }
 
     // 볼륨을 넣는다. desc.order는 NextOrder가 준 번호다. 뺐다가 다시 넣는 볼륨은 전의 번호를 써서
-    // 순서를 지킨다. 오류: order가 0이거나 texture가 null이면 InvalidArgument, 자리가 없으면
-    // CapacityExceeded, 할당 실패.
+    // 순서를 지킨다. 뺀 것을 아직 보내지 않았으면 그 볼륨을 되살려 갱신으로 보내고 전의 id를 준다.
+    // 그래야 컴포넌트가 렌더 상태를 다시 만들어도 렌더러의 가상 텍스처가 남는다. 오류: order가
+    // 0이거나 texture가 null이면 InvalidArgument, 자리가 없으면 CapacityExceeded, 할당 실패.
     Result<render::RenderVirtualTextureVolumeId>
     Add(const render::RenderVirtualTextureVolumeDesc& desc) noexcept;
 
@@ -67,10 +68,17 @@ public:
     }
 
 private:
+    enum class EntryState : uint8 {
+        Free,
+        Live,
+        // 뺐지만 렌더러가 아직 모른다.
+        Leaving,
+    };
+
     struct Entry {
         render::RenderVirtualTextureVolumeDesc desc;
         uint32 generation = 0;
-        bool live = false;
+        EntryState state = EntryState::Free;
         // 렌더러가 추가를 받았다.
         bool sent = false;
         bool dirty = false;
@@ -78,13 +86,15 @@ private:
     };
 
     Entry* Find(render::RenderVirtualTextureVolumeId id) noexcept;
+    // 빼는 중인 같은 볼륨의 자리다. 없으면 entries_.Size()다.
+    usize FindLeaving(const render::RenderVirtualTextureVolumeDesc& desc) const noexcept;
     // 자리를 비운다. generation은 남긴다.
     static void Reset(Entry& entry) noexcept;
+    void Free(usize index) noexcept;
 
     Array<Entry> entries_;
+    // 비우기가 실패하지 않게 entries_만큼의 자리를 늘 잡아 둔다.
     Array<uint32> freeEntries_;
-    Array<render::RenderVirtualTextureVolumeId> removes_;
-    usize removesInFlight_ = 0;
     uint64 lastOrder_ = 0;
     uint32 count_ = 0;
 };

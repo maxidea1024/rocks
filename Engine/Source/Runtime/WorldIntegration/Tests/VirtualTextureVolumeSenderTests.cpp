@@ -112,6 +112,47 @@ TEST(VirtualTextureVolumeSender_RetriesRejectedChanges) {
     CHECK(rig.IsEmpty());
 }
 
+// 뺀 것을 보내기 전에 같은 볼륨을 다시 넣으면 갱신이다. 순서가 다르면 새 볼륨이다.
+TEST(VirtualTextureVolumeSender_RevivesAVolumeThatComesBack) {
+    SenderRig rig;
+    render::RenderVirtualTextureVolumeDesc desc = rig.Desc();
+    auto first = rig.sender.Add(desc);
+    REQUIRE(first && rig.Build());
+    rig.sender.Commit(true);
+
+    rig.sender.Remove(first.Value());
+    CHECK(rig.sender.Count() == 0);
+    desc.hidePrimitives = true;
+    auto back = rig.sender.Add(desc);
+    REQUIRE(back);
+    CHECK(back.Value() == first.Value() && rig.sender.Count() == 1);
+    REQUIRE(rig.Build());
+    CHECK(rig.changes.virtualTextureVolumeAdds.IsEmpty());
+    CHECK(rig.changes.virtualTextureVolumeRemoves.IsEmpty());
+    REQUIRE(rig.changes.virtualTextureVolumeUpdates.Size() == 1);
+    CHECK(rig.changes.virtualTextureVolumeUpdates[0].desc.hidePrimitives);
+    rig.sender.Commit(true);
+
+    rig.sender.Remove(first.Value());
+    desc.order = rig.sender.NextOrder();
+    auto other = rig.sender.Add(desc);
+    REQUIRE(other);
+    CHECK(!(other.Value() == first.Value()));
+    REQUIRE(rig.Build());
+    CHECK(rig.changes.virtualTextureVolumeAdds.Size() == 1);
+    REQUIRE(rig.changes.virtualTextureVolumeRemoves.Size() == 1);
+    CHECK(rig.changes.virtualTextureVolumeRemoves[0] == first.Value());
+    rig.sender.Commit(true);
+
+    // 뺀 것을 보냈으면 되살리지 않는다.
+    rig.sender.Remove(other.Value());
+    REQUIRE(rig.Build());
+    rig.sender.Commit(true);
+    auto late = rig.sender.Add(desc);
+    REQUIRE(late);
+    CHECK(!(late.Value() == other.Value()));
+}
+
 // 렌더러가 받기 전에 뺀 볼륨은 알리지 않는다. 비운 자리의 id는 다시 나오지 않는다.
 TEST(VirtualTextureVolumeSender_ForgetsUnsentAndOldIds) {
     SenderRig rig;

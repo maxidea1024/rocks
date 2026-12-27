@@ -95,11 +95,20 @@ Result<void> VirtualTextureVolumeComponent::CreateSystemState(SystemStateKind ki
         return Result<void>::Success();
     }
 
+    if (virtualTexture_.objectPath.ByteCount() != 0) {
+        Log::Warning(LogVirtualTextureVolume,
+                     "Runtime virtual texture {Asset} is not loaded: sub-object paths are not "
+                     "supported",
+                     virtualTexture_.asset);
+        ForgetTexture();
+        return Result<void>::Success();
+    }
+
     if (order_ == 0 || loadedAsset_ != virtualTexture_.asset) {
         ForgetTexture();
         loadedAsset_ = virtualTexture_.asset;
         // 불러온 순서가 아니라 등록한 순서로 겨루게 요청하기 전에 정한다.
-        order_ = scene->VirtualTextureVolumes().NextOrder();
+        order_ = scene->NextVirtualTextureVolumeOrder();
     }
 
     if (scene->Connection() == nullptr) {
@@ -120,7 +129,7 @@ void VirtualTextureVolumeComponent::DestroySystemState(SystemStateKind kind) noe
     }
 
     if (RenderSceneSubsystem* const scene = RenderScene()) {
-        scene->VirtualTextureVolumes().Remove(volume_);
+        scene->RemoveVirtualTextureVolume(volume_);
     }
 
     volume_ = {};
@@ -149,7 +158,11 @@ render::RenderVirtualTextureVolumeDesc VirtualTextureVolumeComponent::VolumeDesc
     render::RenderVirtualTextureVolumeDesc desc;
     desc.texture = render::RenderVirtualTextureId{loadedAsset_};
     desc.values = values_.Value();
-    desc.localToWorld = WorldTransformOrComponents();
+    // 행렬에서 나누면 음수인 축이 다른 축이나 회전으로 바뀐다. 성분을 그대로 쓴다(UE
+    // GetComponentTransform).
+    desc.localToWorld.translation = WorldLocation();
+    desc.localToWorld.rotation = WorldQuaternion();
+    desc.localToWorld.scale = WorldScale3D();
     desc.order = order_;
     if (enableScalability_) {
         desc.scalabilityGroup =
@@ -162,8 +175,8 @@ render::RenderVirtualTextureVolumeDesc VirtualTextureVolumeComponent::VolumeDesc
 }
 
 void VirtualTextureVolumeComponent::RequestTexture() noexcept {
-    // 실패해도 다시 요청하지 않는다. 에셋이 다시 저장되면 loader가 알린다.
-    requested_ = true;
+    // 요청을 받지 못했으면 렌더 상태를 다시 만들 때 또 요청한다. 받은 요청이 실패하면 다시 요청하지
+    // 않는다. 에셋이 다시 저장되면 loader가 알린다.
     auto* const loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
     if (loader == nullptr || loader->Manager() == nullptr) {
         // 호스트 구성 문제라 프로세스에서 처음 한 번만 남긴다(EngineRuntime 33.4절).
@@ -178,14 +191,6 @@ void VirtualTextureVolumeComponent::RequestTexture() noexcept {
         return;
     }
 
-    if (virtualTexture_.objectPath.ByteCount() != 0) {
-        Log::Warning(LogVirtualTextureVolume,
-                     "Runtime virtual texture {Asset} is not loaded: sub-object paths are not "
-                     "supported",
-                     loadedAsset_);
-        return;
-    }
-
     auto requested = loader->Request(Handle(), ComponentVirtualTextureAssetSlot, loadedAsset_,
                                      GeneratedType<RuntimeVirtualTexture>::Id(),
                                      &VirtualTextureVolumeComponent::OnTextureReady);
@@ -193,7 +198,10 @@ void VirtualTextureVolumeComponent::RequestTexture() noexcept {
         Log::Warning(LogVirtualTextureVolume,
                      "Runtime virtual texture {Asset} could not be requested: {Error}",
                      loadedAsset_, ErrorCodeName(requested.Error()));
+        return;
     }
+
+    requested_ = true;
 }
 
 void VirtualTextureVolumeComponent::ForgetTexture() noexcept {
@@ -266,12 +274,8 @@ Result<void> VirtualTextureVolumeComponent::ApplyLoadedTexture(
     }
 
     values_ = values;
-    if (!volume_.IsNull()) {
-        SendVolume();
-        return Result<void>::Success();
-    }
-
-    return HasSystemState(SystemStateKind::Render) ? AddToScene() : Result<void>::Success();
+    SendVolume();
+    return Result<void>::Success();
 }
 
 Result<void> VirtualTextureVolumeComponent::AddToScene() noexcept {
@@ -280,7 +284,13 @@ Result<void> VirtualTextureVolumeComponent::AddToScene() noexcept {
         return Result<void>::Success();
     }
 
-    auto added = scene->VirtualTextureVolumes().Add(VolumeDesc());
+    const render::RenderVirtualTextureVolumeDesc desc = VolumeDesc();
+    if (!desc.localToWorld.IsValid()) {
+        // 렌더러는 이런 변환을 받지 않는다. 변환이 고쳐지면 SendVolume이 넣는다.
+        return Result<void>::Success();
+    }
+
+    auto added = scene->AddVirtualTextureVolume(desc);
     if (!added) {
         Log::Error(LogVirtualTextureVolume,
                    "The volume of runtime virtual texture {Asset} was not added to the render "
@@ -294,12 +304,19 @@ Result<void> VirtualTextureVolumeComponent::AddToScene() noexcept {
 }
 
 void VirtualTextureVolumeComponent::SendVolume() noexcept {
-    if (volume_.IsNull() || !values_.HasValue()) {
+    if (!values_.HasValue() || !HasSystemState(SystemStateKind::Render)) {
         return;
     }
 
-    if (RenderSceneSubsystem* const scene = RenderScene()) {
-        scene->VirtualTextureVolumes().Update(volume_, VolumeDesc());
+    if (volume_.IsNull()) {
+        // 실패는 AddToScene이 알렸다.
+        (void)AddToScene();
+        return;
+    }
+
+    RenderSceneSubsystem* const scene = RenderScene();
+    if (const auto desc = VolumeDesc(); scene != nullptr && desc.localToWorld.IsValid()) {
+        scene->UpdateVirtualTextureVolume(volume_, desc);
     }
 }
 

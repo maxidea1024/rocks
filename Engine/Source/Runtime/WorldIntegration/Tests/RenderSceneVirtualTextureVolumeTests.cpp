@@ -156,7 +156,24 @@ TEST(VirtualTextureVolume_ReachesTheRenderer) {
     CHECK(update.desc.hidePrimitives && update.desc.polyteOnly);
     CHECK(update.desc.scalabilityGroup == 2);
     // 음수 크기는 고치지 않고 보낸다(렌더러가 후보에서 뺀다).
-    CHECK(update.desc.localToWorld.scale.y == -10000.0);
+    CHECK(update.desc.localToWorld.scale == Vec3d(20000.0, -10000.0, 500.0));
+    // 두 축이 음수면 회전과 구별되지 않지만 그대로 보낸다.
+    REQUIRE(rig.scene.world->With<Volume>(volume, [](Volume& component) noexcept {
+        CHECK(component.SetRelativeScale(Vec3d(-20000.0, -10000.0, 500.0)));
+    }));
+    REQUIRE(rig.Frame());
+    REQUIRE(rig.changes->virtualTextureVolumeUpdates.Size() == 1);
+    const Transform& turned = rig.changes->virtualTextureVolumeUpdates[0].desc.localToWorld;
+    CHECK(turned.scale == Vec3d(-20000.0, -10000.0, 500.0));
+    CHECK(turned.rotation == Quatd());
+
+    // 숨겨도 렌더 상태만 다시 만든다. 볼륨은 그대로다.
+    REQUIRE(rig.scene.world->With<Volume>(
+        volume, [](Volume& component) noexcept { component.SetVisibility(false); }));
+    REQUIRE(rig.Frame());
+    CHECK(rig.changes->virtualTextureVolumeAdds.IsEmpty());
+    CHECK(rig.changes->virtualTextureVolumeRemoves.IsEmpty());
+    CHECK(rig.scene.scene->VirtualTextureVolumes().Count() == 1);
 
     REQUIRE(rig.scene.world->DestroyComponent(volume));
     REQUIRE(rig.Frame());
@@ -267,6 +284,33 @@ TEST(VirtualTextureVolume_FollowsTheWorldKind) {
     }
 }
 
+// 두 장면이 같은 에셋을 쓰면 볼륨도 순서도 장면마다 따로다.
+TEST(VirtualTextureVolume_ScenesShareATexture) {
+    VolumeRig rig;
+    REQUIRE(rig.scene.Begin() && rig.scene.AttachSecondWorld());
+    const auto keep = [](Volume&) noexcept {};
+    const ObjectHandle first = rig.Spawn(*rig.scene.world, VolumeTexture, keep);
+    const ObjectHandle second = rig.Spawn(*rig.scene.secondWorld, VolumeTexture, keep);
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    REQUIRE(rig.Frame());
+    REQUIRE(rig.Load(first, VolumeTexture));
+    REQUIRE(rig.scene.secondWorld->With<Volume>(second, [](Volume& component) noexcept {
+        CHECK(component.ApplyLoadedTexture(VolumeTexture, RuntimeVirtualTextureValues{}));
+    }));
+    REQUIRE(rig.Frame());
+    REQUIRE(rig.frame.packets.Size() == 2);
+    for (const auto& packet : rig.frame.packets) {
+        REQUIRE(packet.changes.virtualTextureVolumeAdds.Size() == 1);
+        CHECK(packet.changes.virtualTextureVolumeAdds[0].desc.texture.asset == VolumeTexture);
+        CHECK(packet.changes.virtualTextureVolumeAdds[0].desc.order == 1);
+    }
+
+    REQUIRE(rig.scene.world->DestroyComponent(first));
+    REQUIRE(rig.Frame());
+    CHECK(rig.scene.scene->VirtualTextureVolumes().Count() == 0);
+    CHECK(rig.scene.secondScene->VirtualTextureVolumes().Count() == 1);
+}
+
 TEST(VirtualTextureVolume_ActorAndBounds) {
     VolumeRig rig;
     REQUIRE(rig.scene.Begin());
@@ -281,6 +325,9 @@ TEST(VirtualTextureVolume_ActorAndBounds) {
     REQUIRE(rig.scene.world->With<Volume>(root, [](Volume& component) noexcept {
         CHECK(component.Mobility() == ComponentMobility::Stationary);
         CHECK(component.IsEnabledInGame());
+        // 시작한 게임에서 크기를 바꾸려면 Movable이어야 한다.
+        CHECK(!component.SetRelativeScale(Vec3d(200.0, 100.0, 50.0)));
+        component.SetMobility(ComponentMobility::Movable);
         // 원점이 상자의 구석이다.
         CHECK(component.SetRelativeScale(Vec3d(200.0, 100.0, 50.0)));
         const ComponentBounds bounds = component.Bounds();
@@ -297,6 +344,7 @@ namespace {
 // 시험 패키지 id다(FixedId 하위 값 — 매니페스트는 id 오름차순).
 constexpr uint64 GoodTexture = 31;
 constexpr uint64 BadTexture = 32;
+constexpr uint64 LateTexture = 33;
 
 // 쿠킹 패키지를 읽는 AssetManager와 렌더 장면이다. 읽기 순서는 시험이 정한다(Settle). 파괴 순서:
 // World → AssetManager → source Registry → 장면.
@@ -314,7 +362,8 @@ struct VolumeLoadRig : VolumeRig {
 
     VolumeLoadRig() noexcept
         : names(scene.allocator), manifest(scene.allocator), good(scene.allocator),
-          bad(scene.allocator), next(scene.allocator), preparer(scene.allocator),
+          bad(scene.allocator), next(scene.allocator), broken(scene.allocator),
+          repaired(scene.allocator), late(scene.allocator), preparer(scene.allocator),
           io(scene.allocator), worker(scene.allocator) {
     }
 
@@ -350,7 +399,10 @@ struct VolumeLoadRig : VolumeRig {
         source = Move(made.Value());
         return Cook(GoodTexture, 9, good) &&
                Cook(BadTexture, VirtualTextureMaxTileCountLog2 + 1, bad) &&
-               Cook(GoodTexture, 11, next) && StartManager() && StartWorld();
+               Cook(GoodTexture, 11, next) &&
+               Cook(GoodTexture, VirtualTextureMaxTileCountLog2 + 1, broken) &&
+               Cook(BadTexture, 10, repaired) && Cook(LateTexture, 7, late) && StartManager() &&
+               StartWorld();
     }
 
     bool Cook(uint64 id, uint32 tileCountLog2, Cooked& out) noexcept {
@@ -383,6 +435,13 @@ struct VolumeLoadRig : VolumeRig {
     // 디스크에 둔다. 다시 저장한 것이면 앞의 항목을 바꾼다.
     bool Store(const Cooked& cooked) noexcept {
         return io.Add(cooked.path.View(), cooked.file.View()) && preparer.Save(cooked.entry);
+    }
+
+    // 에셋을 다시 저장하고, 연결이 새 판을 요청해 읽을 때까지 돌린다.
+    bool Resave(const Cooked& cooked) noexcept {
+        const AssetId asset = cooked.entry.asset;
+        return Store(cooked) && manager->RefreshAssets(Span<const AssetId>(&asset, 1)).IsOk() &&
+               manager->Pump().IsOk() && Frame() && Settle() && Frame();
     }
 
     bool StartManager() noexcept {
@@ -465,8 +524,13 @@ struct VolumeLoadRig : VolumeRig {
     CookedManifest manifest;
     Cooked good;
     Cooked bad;
-    // GoodTexture의 다음 판이다.
+    // GoodTexture의 다음 판과 만들 수 없는 판이다.
     Cooked next;
+    Cooked broken;
+    // BadTexture를 고친 판이다.
+    Cooked repaired;
+    // 처음에는 디스크에 없는 에셋이다.
+    Cooked late;
     asset_test::SavedEntriesPreparer preparer;
     asset_test::TestPackageIo io;
     asset_test::TestLoaderWorker worker;
@@ -493,13 +557,12 @@ TEST(VirtualTextureVolume_LoadsAndRefreshesItsTexture) {
     CHECK(rig.changes->virtualTextureVolumeAdds[0].desc.values.tileCountLog2 == 9);
     CHECK(rig.Loader()->Stats().held == 1);
 
-    REQUIRE(rig.Store(rig.next));
-    REQUIRE(rig.manager->RefreshAssets(Span<const AssetId>(&asset, 1)));
-    REQUIRE(rig.manager->Pump());
-    // 연결이 프레임마다 새 판을 요청한다.
-    REQUIRE(rig.Frame());
-    REQUIRE(rig.Settle());
-    REQUIRE(rig.Frame());
+    // 만들 수 없는 판은 버리고 옛 값을 쓴다.
+    REQUIRE(rig.Resave(rig.broken));
+    CHECK(rig.HasNoVolumeChanges());
+    CHECK(rig.scene.scene->VirtualTextureVolumes().Count() == 1);
+
+    REQUIRE(rig.Resave(rig.next));
     CHECK(rig.changes->virtualTextureVolumeAdds.IsEmpty());
     REQUIRE(rig.changes->virtualTextureVolumeUpdates.Size() == 1);
     CHECK(rig.changes->virtualTextureVolumeUpdates[0].desc.values.tileCountLog2 == 11);
@@ -531,6 +594,80 @@ TEST(VirtualTextureVolume_SkipsAnUnusableTexture) {
     REQUIRE(rig.Frame());
     REQUIRE(rig.changes->virtualTextureVolumeAdds.Size() == 1);
     CHECK(rig.changes->virtualTextureVolumeAdds[0].desc.values.tileCountLog2 == 9);
+    CHECK(rig.changes->virtualTextureVolumeAdds[0].desc.order == 2);
+}
+
+// 읽지 못한 에셋이 고쳐져 다시 저장되면 볼륨을 건드리지 않아도 싣는다.
+TEST(VirtualTextureVolume_AppearsWhenItsTextureIsRepaired) {
+    VolumeLoadRig rig;
+    REQUIRE(rig.Start());
+    REQUIRE(!rig.Spawn(asset_test::FixedId(BadTexture)).IsNull());
+    REQUIRE(rig.Frame() && rig.Settle() && rig.Frame());
+    CHECK(rig.HasNoVolumeChanges());
+    REQUIRE(rig.Resave(rig.repaired));
+    REQUIRE(rig.changes->virtualTextureVolumeAdds.Size() == 1);
+    CHECK(rig.changes->virtualTextureVolumeAdds[0].desc.values.tileCountLog2 == 10);
+    CHECK(rig.changes->virtualTextureVolumeAdds[0].desc.order == 1);
+}
+
+// 요청조차 받지 못한 에셋은 렌더 상태를 다시 만들 때 또 요청한다.
+TEST(VirtualTextureVolume_AsksAgainAfterARefusedRequest) {
+    VolumeLoadRig rig;
+    REQUIRE(rig.Start());
+    const ObjectHandle volume = rig.Spawn(asset_test::FixedId(LateTexture));
+    REQUIRE(!volume.IsNull());
+    REQUIRE(rig.Frame() && rig.Settle() && rig.Frame());
+    CHECK(rig.HasNoVolumeChanges());
+    CHECK(rig.Loader()->Stats().requests == 0);
+    REQUIRE(rig.Store(rig.late));
+    REQUIRE(rig.scene.world->With<Volume>(
+        volume, [](Volume& component) noexcept { component.SetVisibility(false); }));
+    REQUIRE(rig.Frame() && rig.Settle() && rig.Frame());
+    REQUIRE(rig.changes->virtualTextureVolumeAdds.Size() == 1);
+    CHECK(rig.changes->virtualTextureVolumeAdds[0].desc.values.tileCountLog2 == 7);
+}
+
+// 읽는 동안 렌더 연결이 떨어져도 값을 받아 두었다가 다시 붙을 때 싣는다.
+TEST(VirtualTextureVolume_KeepsValuesThatArriveWhileDetached) {
+    VolumeLoadRig rig;
+    REQUIRE(rig.Start());
+    REQUIRE(!rig.Spawn(asset_test::FixedId(GoodTexture)).IsNull());
+    REQUIRE(rig.Frame());
+    REQUIRE(rig.scene.scene->AttachConnection(nullptr));
+    REQUIRE(rig.scene.world->Tick(1.0 / 60.0));
+    REQUIRE(rig.Settle());
+    CHECK(rig.scene.scene->VirtualTextureVolumes().Count() == 0);
+    REQUIRE(rig.scene.scene->AttachConnection(rig.scene.connection.Get()));
+    REQUIRE(rig.Frame());
+    REQUIRE(rig.changes->virtualTextureVolumeAdds.Size() == 1);
+    CHECK(rig.changes->virtualTextureVolumeAdds[0].desc.values.tileCountLog2 == 9);
+    CHECK(rig.changes->virtualTextureVolumeAdds[0].desc.order == 1);
+}
+
+// 에셋은 그대로 두고 안의 객체 경로만 바꿔도 다시 본다. 경로가 있는 참조는 쓰지 않는다.
+TEST(VirtualTextureVolume_RefusesSubObjectPaths) {
+    VolumeLoadRig rig;
+    REQUIRE(rig.Start());
+    const AssetId asset = asset_test::FixedId(GoodTexture);
+    const ObjectHandle volume = rig.Spawn(asset);
+    REQUIRE(!volume.IsNull());
+    REQUIRE(rig.Frame() && rig.Settle() && rig.Frame());
+    REQUIRE(rig.changes->virtualTextureVolumeAdds.Size() == 1);
+
+    REQUIRE(rig.scene.world->With<Volume>(volume, [&](Volume& component) noexcept {
+        SoftObjectRef<RuntimeVirtualTexture> inner(rig.scene.allocator);
+        CHECK(inner.TryAssign(asset, "Inner"));
+        CHECK(component.SetVirtualTexture(inner));
+    }));
+    REQUIRE(rig.Frame());
+    CHECK(rig.changes->virtualTextureVolumeRemoves.Size() == 1);
+    CHECK(rig.changes->virtualTextureVolumeAdds.IsEmpty());
+    CHECK(rig.Loader()->Stats().held == 0);
+
+    REQUIRE(IsTrue(rig.scene.world->With<Volume>(
+        volume, [&](Volume& component) noexcept { return rig.Assign(component, asset); })));
+    REQUIRE(rig.Frame() && rig.Settle() && rig.Frame());
+    REQUIRE(rig.changes->virtualTextureVolumeAdds.Size() == 1);
     CHECK(rig.changes->virtualTextureVolumeAdds[0].desc.order == 2);
 }
 

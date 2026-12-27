@@ -31,6 +31,8 @@ struct RenderVirtualTextureVolumeDesc;
 // 사용 예(원점에서 200 m × 200 m를 덮고 높이 100 m를 담는다):
 //   auto volume = world.AddComponent<VirtualTextureVolumeComponent>(actor);
 //   world.With<VirtualTextureVolumeComponent>(volume.Value(), [&](auto& component) noexcept {
+//       // 기본은 Stationary라 게임이 시작한 뒤에는 움직이지 못한다.
+//       component.SetMobility(ComponentMobility::Movable);
 //       (void)component.SetRelativeScale(Vec3d(20000.0, 20000.0, 10000.0));
 //       return component.SetVirtualTexture(terrainColor);
 //   });
@@ -134,7 +136,7 @@ private:
     // 로드한 것과 등록 순서를 잊는다.
     void ForgetTexture() noexcept;
     Result<void> AddToScene() noexcept;
-    // 값이 바뀌었다. 장면에 있으면 새 값을 보낸다.
+    // 값이 바뀌었다. 새 값을 보낸다. 변환이 유한하지 않아 넣지 못했던 볼륨이면 이제 넣는다.
     void SendVolume() noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",

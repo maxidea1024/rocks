@@ -8,6 +8,8 @@
 - **볼륨.** Actor 놓기 창에 `VirtualTextureVolume`을 넣는다. 속성 창의 버튼:
   - Set Bounds: `boundsAlignActor`의 회전에 맞춰, 이 가상 텍스처를 목록에 가진 모든 물체의 bounds를 감싼다. `snapBoundsToTerrain`을 켜면 지형의 texel 격자에 맞춘다. `expandBounds`를 더한다.
   - Copy Bounds: 고른 Actor의 범위를 그대로 옮긴다. UE의 `BoundsCopyComponent`가 하는 일은 이 함수를 다른 component에서 부르는 것이다. component도 함께 만든다(ComponentCatalog CM10).
+  고른 볼륨은 범위를 상자 선으로 보인다(UE의 `Box` component. Rocks는 `AppendEditorSelectionLines`를 쓴다).
+- **저장하지 않은 편집.** 에셋 편집기에서 값을 고치면 저장하기 전에도 열린 레벨의 볼륨이 따른다(UE `NotifyComponents`).
 - **지형에서 만들기.** 지형 속성 창의 버튼 하나가 `virtualTextures`의 에셋마다 볼륨을 만들고 범위를 맞춘다. 이미 있는 것은 건너뛴다. 실행 취소 한 단계다.
 - **보기.** show flag `VirtualTexturePrimitives`(기본 끔)를 켜면 주 pass에서 뺀 물체도 보인다. 고른 물체는 flag와 상관없이 보인다. 빠진 물체는 화면에서 눌러 고를 수 없으므로 아웃라이너에서 고른다. UE와 같다.
 - **보기 모드.** `Virtual Texture Residency`: 요청한 level과 실제 level의 차이를 색으로 보인다. `Virtual Texture Pages`: 페이지 경계와 level을 보인다.

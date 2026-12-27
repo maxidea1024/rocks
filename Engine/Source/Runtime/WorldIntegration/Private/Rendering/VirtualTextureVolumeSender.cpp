@@ -6,7 +6,7 @@
 namespace rocks {
 
 VirtualTextureVolumeSender::VirtualTextureVolumeSender(Allocator& allocator) noexcept
-    : entries_(allocator), freeEntries_(allocator), removes_(allocator) {
+    : entries_(allocator), freeEntries_(allocator) {
 }
 
 VirtualTextureVolumeSender::Entry*
@@ -16,13 +16,32 @@ VirtualTextureVolumeSender::Find(render::RenderVirtualTextureVolumeId id) noexce
     }
 
     Entry& entry = entries_[id.slot.index];
-    return entry.live && entry.generation == id.slot.generation ? &entry : nullptr;
+    return entry.state == EntryState::Live && entry.generation == id.slot.generation ? &entry
+                                                                                     : nullptr;
 }
 
 void VirtualTextureVolumeSender::Reset(Entry& entry) noexcept {
     const uint32 generation = entry.generation;
     entry = Entry{};
     entry.generation = generation;
+}
+
+void VirtualTextureVolumeSender::Free(usize index) noexcept {
+    Reset(entries_[index]);
+    (void)freeEntries_.TryPushBack(static_cast<uint32>(index));
+}
+
+usize VirtualTextureVolumeSender::FindLeaving(
+    const render::RenderVirtualTextureVolumeDesc& desc) const noexcept {
+    for (usize index = 0; index < entries_.Size(); ++index) {
+        const Entry& entry = entries_[index];
+        if (entry.state == EntryState::Leaving && entry.desc.order == desc.order &&
+            entry.desc.texture == desc.texture) {
+            return index;
+        }
+    }
+
+    return entries_.Size();
 }
 
 Result<render::RenderVirtualTextureVolumeId>
@@ -32,9 +51,14 @@ VirtualTextureVolumeSender::Add(const render::RenderVirtualTextureVolumeDesc& de
         return Added::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 빼기가 실패하지 않게 지금 있는 것과 이것이 모두 빠질 자리를 잡아 둔다.
-    if (auto reserved = removes_.TryEnsureCapacity(removes_.Size() + count_ + 1); !reserved) {
-        return Added::Failure(reserved.Error());
+    if (const usize leaving = FindLeaving(desc); leaving < entries_.Size()) {
+        Entry& entry = entries_[leaving];
+        entry.desc = desc;
+        entry.state = EntryState::Live;
+        entry.dirty = true;
+        ++count_;
+        return Added::Success(render::RenderVirtualTextureVolumeId{
+            SlotHandle{static_cast<uint32>(leaving), entry.generation}});
     }
 
     if (freeEntries_.IsEmpty()) {
@@ -58,7 +82,7 @@ VirtualTextureVolumeSender::Add(const render::RenderVirtualTextureVolumeDesc& de
     Entry& entry = entries_[index];
     entry.desc = desc;
     ++entry.generation;
-    entry.live = true;
+    entry.state = EntryState::Live;
     entry.dirty = true;
     ++count_;
     return Added::Success(
@@ -87,47 +111,53 @@ void VirtualTextureVolumeSender::Remove(render::RenderVirtualTextureVolumeId id)
         return;
     }
 
-    if (entry->sent) {
-        // 자리는 Add가 잡았다.
-        (void)removes_.TryPushBack(id);
+    --count_;
+    if (!entry->sent) {
+        Free(id.slot.index);
+        return;
     }
 
-    Reset(*entry);
-    (void)freeEntries_.TryPushBack(id.slot.index);
-    --count_;
+    entry->state = EntryState::Leaving;
+    entry->dirty = false;
 }
 
 Result<void> VirtualTextureVolumeSender::Build(FrameArena& arena,
                                                render::SceneChangeList& out) noexcept {
     usize addCount = 0;
     usize updateCount = 0;
+    usize removeCount = 0;
     for (const Entry& entry : entries_) {
         addCount += entry.dirty && !entry.sent ? 1u : 0u;
         updateCount += entry.dirty && entry.sent ? 1u : 0u;
+        removeCount += entry.state == EntryState::Leaving ? 1u : 0u;
     }
 
-    if (addCount == 0 && updateCount == 0 && removes_.IsEmpty()) {
+    if (addCount == 0 && updateCount == 0 && removeCount == 0) {
         return Result<void>::Success();
     }
 
     auto adds = arena.TryNewArray<render::RenderVirtualTextureVolumeAdd>(addCount);
     auto updates = arena.TryNewArray<render::RenderVirtualTextureVolumeUpdate>(updateCount);
-    auto removes = arena.TryNewArray<render::RenderVirtualTextureVolumeId>(removes_.Size());
+    auto removes = arena.TryNewArray<render::RenderVirtualTextureVolumeId>(removeCount);
     if (!adds || !updates || !removes) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     usize add = 0;
     usize update = 0;
+    usize remove = 0;
     for (usize index = 0; index < entries_.Size(); ++index) {
         Entry& entry = entries_[index];
-        if (!entry.dirty) {
+        const bool isLeaving = entry.state == EntryState::Leaving;
+        if (!entry.dirty && !isLeaving) {
             continue;
         }
 
         const render::RenderVirtualTextureVolumeId id{
             SlotHandle{static_cast<uint32>(index), entry.generation}};
-        if (entry.sent) {
+        if (isLeaving) {
+            removes.Value()[remove++] = id;
+        } else if (entry.sent) {
             updates.Value()[update++] = render::RenderVirtualTextureVolumeUpdate{id, entry.desc};
         } else {
             adds.Value()[add++] = render::RenderVirtualTextureVolumeAdd{id, entry.desc};
@@ -136,11 +166,6 @@ Result<void> VirtualTextureVolumeSender::Build(FrameArena& arena,
         entry.inFlight = true;
     }
 
-    for (usize index = 0; index < removes_.Size(); ++index) {
-        removes.Value()[index] = removes_[index];
-    }
-
-    removesInFlight_ = removes_.Size();
     out.virtualTextureVolumeAdds = adds.Value();
     out.virtualTextureVolumeUpdates = updates.Value();
     out.virtualTextureVolumeRemoves = removes.Value();
@@ -148,33 +173,30 @@ Result<void> VirtualTextureVolumeSender::Build(FrameArena& arena,
 }
 
 void VirtualTextureVolumeSender::Commit(bool accepted) noexcept {
-    for (Entry& entry : entries_) {
-        if (entry.inFlight && accepted) {
-            entry.sent = true;
-            entry.dirty = false;
+    for (usize index = 0; index < entries_.Size(); ++index) {
+        Entry& entry = entries_[index];
+        const bool isDone = entry.inFlight && accepted;
+        entry.inFlight = false;
+        if (!isDone) {
+            continue;
         }
 
-        entry.inFlight = false;
-    }
+        if (entry.state == EntryState::Leaving) {
+            Free(index);
+            continue;
+        }
 
-    // 실은 것은 앞부분이다. Build와 Commit 사이에는 빼지 않으므로 모두 실렸다.
-    if (accepted && removesInFlight_ != 0) {
-        removes_.Clear();
+        entry.sent = true;
+        entry.dirty = false;
     }
-
-    removesInFlight_ = 0;
 }
 
 void VirtualTextureVolumeSender::Clear() noexcept {
     freeEntries_.Clear();
     for (usize index = entries_.Size(); index > 0; --index) {
-        Reset(entries_[index - 1]);
-        // 자리는 Add가 잡았다.
-        (void)freeEntries_.TryPushBack(static_cast<uint32>(index - 1));
+        Free(index - 1);
     }
 
-    removes_.Clear();
-    removesInFlight_ = 0;
     count_ = 0;
 }
 
