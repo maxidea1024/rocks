@@ -412,6 +412,7 @@
     {symbol: "PanelRegistry::SetClosedPlace", name: "relativeTo", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "PanelRegistry::SetTitle", name: "id", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "PanelRegistry::Unregister", name: "id", reason: "identifier (id or lookup key), not shown as text"},
+    {symbol: "PanelSelfCheckContext", name: "menuFileName", reason: "capture file name written by the self check, not shown as text"},
     {symbol: "PanelSelfCheckContext", name: "selfTestType", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "PanelWindowHost::CloseInWindow", name: "id", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "PanelWindowHost::DrawAttention", name: "id", reason: "identifier (id or lookup key), not shown as text"},
