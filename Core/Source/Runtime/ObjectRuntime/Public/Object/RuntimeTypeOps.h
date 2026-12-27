@@ -1172,9 +1172,9 @@ struct EditorButtonOutcome {
 // 쓴다. 둘 다 소유 스레드에서 생성 대리·interface thunk가 부른다. 둘은 함께 두고, 두면 attach도
 // 있어야 한다(등록 InvalidArgument).
 //
-// pressButton은 이 타입의 버튼 함수(TypeEditorMeta::buttons — 기반 스크립트 타입의 것 포함)를
-// 부른다(55-EI13.ko.md 55.4절). 부르는 쪽은 CallEditorButton뿐이다. 없으면 null이고, 두면
-// attach도 있어야 한다.
+// pressButton은 이 타입의 버튼 함수(TypeEditorMeta::buttons — 기반 스크립트 타입의 것과, C++
+// 기반이 선언하고 스크립트가 재정의한 것(overrides가 참) 포함)를 부른다(55-EI13.ko.md 55.4절).
+// 부르는 쪽은 CallEditorButton뿐이다. 없으면 null이고, 두면 attach도 있어야 한다.
 struct RuntimeExternalInstanceOps {
     const void* context = nullptr;
     Result<void> (*attach)(const RuntimeExternalInstanceOps& self, ObjectHandle handle,

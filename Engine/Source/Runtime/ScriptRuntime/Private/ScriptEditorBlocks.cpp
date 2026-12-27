@@ -185,6 +185,19 @@ Result<void> MakeScriptEditorButtons(const sparks::BytecodeModule& bytecode, uin
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        if (out.Size() == MaxTypeEditorButtons) {
+            reason.AppendFormat("Sparks class '{}' has more than {} editor buttons", className,
+                                static_cast<uint64>(MaxTypeEditorButtons));
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (name.ByteCount() > MaxDisplayNameBytes) {
+            reason.AppendFormat("Sparks class '{}' editor button '{}' has a name longer than {} "
+                                "bytes",
+                                className, name, static_cast<uint64>(MaxDisplayNameBytes));
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         EditorButtonMeta meta;
         meta.function = Guid{button.id.high, button.id.low};
         meta.name = Span<const char>(name.Data(), name.ByteCount());

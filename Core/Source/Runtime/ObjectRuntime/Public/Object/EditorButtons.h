@@ -44,8 +44,10 @@ ROCKS_OBJECTRUNTIME_API Result<void> CollectEditorButtons(TypeRegistry& types, T
 // 연다. 함수가 바꾼 값은 실행 취소에 남지 않는다 — 기록은 부르는 쪽(편집 명령)의 몫이다.
 //
 // 결과는 EditorButtonOutcome이다. 부르지 못한 까닭: 죽은 객체 StaleHandle 등 객체 해석 오류, 그
-// 객체의 버튼이 아님 NotFound, 스크립트 instance가 없음 NotReady, 스크립트가 도는 중 Busy, 임시
-// Registry의 스크립트 객체 WrongContext. 소유 스레드에서 객체를 빌리지 않은 채 부른다.
+// 객체의 버튼이 아님 NotFound, 스크립트 instance가 없음 NotReady, 스크립트 fault
+// DependencyFailed, 스크립트가 도는 중 Busy, 임시 Registry의 스크립트 객체 WrongContext. 스크립트에
+// 관한 것은 Sparks가 선언하거나 재정의한 버튼에만 있다. 소유 스레드에서 객체를 빌리지 않은 채
+// 부른다.
 //
 // 사용 예:
 //   const EditorButtonOutcome pressed = CallEditorButton(registry, access, object, buttonId);

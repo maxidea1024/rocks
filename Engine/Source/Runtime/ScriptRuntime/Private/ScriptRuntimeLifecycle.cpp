@@ -1189,18 +1189,34 @@ EditorButtonOutcome ScriptRuntime::PressEditorButton(detail::ScriptClassRecord& 
         return refused(ErrorCode::NotReady);
     }
 
-    const StringView member = detail::FindScriptButton(record, function);
+    // C++이 선언한 버튼의 재정의는 재정의 표가, Sparks가 선언한 버튼은 이름이 본문을 정한다.
+    StringView member;
     uint32 body = sparks::NoBytecodeIndex;
-    const detail::ScriptClassRecord* target =
-        member.IsEmpty() ? nullptr : detail::FindScriptMethod(record, member, body);
-    if (target == nullptr) {
-        return refused(ErrorCode::NotFound);
+    const sparks::VmLinkedModule* module = nullptr;
+    for (const detail::ScriptOverrideEntry& entry : record.overrides) {
+        if (entry.function == function) {
+            member =
+                StringView(entry.plan->function->name.Data(), entry.plan->function->name.Size());
+            body = entry.body;
+            module = entry.module;
+        }
+    }
+
+    if (module == nullptr) {
+        member = detail::FindScriptButton(record, function);
+        const detail::ScriptClassRecord* target =
+            member.IsEmpty() ? nullptr : detail::FindScriptMethod(record, member, body);
+        if (target == nullptr) {
+            return refused(ErrorCode::NotFound);
+        }
+
+        module = target->module;
     }
 
     ScriptLifecycleEntry boundary(*this);
     auto synced = [&]() noexcept {
         SyncNestingScope nesting;
-        return session_.CallSync(instance, *target->module, body, Span<const uint64>(),
+        return session_.CallSync(instance, *module, body, Span<const uint64>(),
                                  Span<const uint64>(), Span<sparks::VmBuffer* const>());
     }();
     if (!synced) {

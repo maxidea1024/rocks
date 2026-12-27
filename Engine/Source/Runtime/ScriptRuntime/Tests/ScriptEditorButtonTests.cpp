@@ -1,6 +1,7 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <ReflectionTestFixtures/EditorButtonFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <ReflectionTestFixtures/ScriptOverrideFixture.generated.h>
 #include <Core/Error.h>
@@ -22,6 +23,7 @@
 // reload는 버튼을 더하고 지운다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
+using reflection_fixture::EditorButtonTarget;
 using reflection_fixture::ScriptOverrideBase;
 namespace script_editor_button_tests_file {
 
@@ -33,7 +35,9 @@ constexpr StringView ButtonSchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] },
 { "name": "Probe", "id": @{ScriptOverrideBase}, "kind": "object", "scriptExtensible": true, "fields": [
-  { "name": "LastValue", "id": @{ScriptOverrideBase.lastValue}, "type": "int32", "access": "readWrite" } ] }
+  { "name": "LastValue", "id": @{ScriptOverrideBase.lastValue}, "type": "int32", "access": "readWrite" } ] },
+{ "name": "Rig", "id": @{EditorButtonTarget}, "kind": "object", "scriptExtensible": true, "functions": [
+  { "name": "Rebuild", "id": @{EditorButtonTarget:Rebuild}, "overridable": true } ] }
 ] })";
 
 constexpr StringView ButtonProgram = R"(open class Panel : Probe {
@@ -111,6 +115,32 @@ constexpr StringView ButtonManifest = R"json({ "schema": 1, "entries": [
 { "kind": "function", "name": "Game/Main.Board.Apply", "id": "00000000000000000000000000000526", "aliases": [], "retired": false },
 { "kind": "function", "name": "Game/Main.Relabel.Refresh", "id": "00000000000000000000000000000527", "aliases": [], "retired": false },
 { "kind": "function", "name": "Game/Main.Board.Refresh", "id": "00000000000000000000000000000528", "aliases": [], "retired": false }
+] })json";
+
+// C++이 선언한 버튼 Rebuild의 재정의다(표시를 다시 달지 않는다).
+constexpr StringView RigProgram = R"(class Broken : Rig {
+    var Zero: int32 = 0;
+
+    override fn Rebuild() {
+        Zero = Math.Div(10, Zero);
+    }
+}
+
+class Twice : Rig {
+    override fn Rebuild() {
+        base.Rebuild();
+        base.Rebuild();
+    }
+}
+)";
+
+constexpr TypeId BrokenRigType{0, 0x504};
+constexpr TypeId TwiceRigType{0, 0x505};
+
+constexpr StringView RigManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Broken", "id": "00000000000000000000000000000504", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Twice", "id": "00000000000000000000000000000505", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Broken.Zero", "id": "00000000000000000000000000000512", "aliases": [], "retired": false }
 ] })json";
 
 // reload 시험의 프로그램이다. V2는 본문만, V3은 버튼 하나를 더하고, V4는 Reset의 표시를 지운다.
@@ -306,6 +336,16 @@ Guid ButtonFunction(TypeRegistry& types, TypeId type, StringView name) noexcept 
     return Guid{};
 }
 
+int32 PressesOf(ButtonBench& bench, ObjectHandle rig) noexcept {
+    auto borrow = bench.registry.Resolve<EditorButtonTarget>(bench.access, rig);
+    if (!borrow) {
+        return -1;
+    }
+
+    auto target = borrow.Value().Get();
+    return target ? target.Value()->presses : -1;
+}
+
 bool Finished(const EditorButtonOutcome& outcome, ErrorCode error) noexcept {
     return outcome.finished && outcome.error == error;
 }
@@ -415,6 +455,39 @@ TEST(ScriptEditorButton_SeparatesFailures) {
     CHECK(bench.Count(panel) == 1);
     const ObjectHandle dead{};
     CHECK(!CallEditorButton(bench.registry, bench.access, dead, ResetId).finished);
+}
+
+// C++이 선언한 버튼을 스크립트가 재정의하면 표시를 다시 달지 않아도 버튼이 남고 재정의가 돈다.
+// 재정의의 fault는 끝나지 못한 호출이며 C++ 구현이 대신 돌지 않는다. 임시 Registry면
+// WrongContext다.
+TEST(ScriptEditorButton_OverridesNativeButton) {
+    SystemAllocator allocator;
+    ButtonStage stage(allocator);
+    REQUIRE(stage.Prepare());
+    ButtonModule program(allocator, stage, RigProgram, RigManifest);
+    REQUIRE(program.module != nullptr);
+    ButtonBench bench(allocator, stage);
+    REQUIRE(bench.Start(program));
+    const Guid rebuild = ButtonFunction(stage.types, TypeIdOf<EditorButtonTarget>(), "Rebuild");
+    REQUIRE(rebuild != Guid{});
+    CHECK(ButtonFunction(stage.types, TwiceRigType, "Rebuild") == rebuild);
+    auto twice = bench.registry.NewObject<EditorButtonTarget>(bench.access, TwiceRigType);
+    auto broken = bench.registry.NewObject<EditorButtonTarget>(bench.access, BrokenRigType);
+    REQUIRE(twice && broken);
+    const ObjectHandle first = twice.Value().Handle();
+    const ObjectHandle second = broken.Value().Handle();
+
+    CHECK(CallEditorButton(bench.registry, bench.access, first, rebuild).Succeeded());
+    CHECK(PressesOf(bench, first) == 2);
+    CHECK(Refused(CallEditorButton(bench.registry, bench.access, second, rebuild),
+                  ErrorCode::DependencyFailed));
+    CHECK(PressesOf(bench, second) == 0);
+    CHECK(bench.runtime.Session().Faults().Size() == 1);
+
+    bench.runtime.SetEditMode(ScriptEditMode::Detached);
+    CHECK(Refused(CallEditorButton(bench.registry, bench.access, first, rebuild),
+                  ErrorCode::WrongContext));
+    CHECK(PressesOf(bench, first) == 2);
 }
 
 // 스크립트가 도는 중(필드 통지 안)에 누르면 Busy, 임시 Registry면 WrongContext, 수명이 끝난

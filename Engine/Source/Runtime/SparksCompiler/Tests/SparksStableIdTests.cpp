@@ -182,6 +182,53 @@ TEST(SparksStableIds_FullManifestResolvesEverything) {
     CHECK(fixture.compilation.PendingIdCount() == 0);
 }
 
+// bytecode 형식 26(ScriptRuntime 55장 55.4절): 버튼 테이블이 manifest로 푼 FunctionId를 싣고 파일
+// 왕복이 같다. 같은 이름 공간의 이벤트 handler 항목은 버튼이나 필드의 ID에 섞이지 않는다.
+TEST(SparksStableIds_BytecodeCarriesButtonIds) {
+    constexpr StringView ButtonProgram = R"(class Door : ScriptableComponent {
+    var Open: bool = false;
+
+    on Owner.Destroyed() {
+    }
+
+    @editorButton fn Reset() {
+        Open = false;
+    }
+
+    @editorButton fn Late() {
+    }
+}
+)";
+    constexpr StringView ButtonIds = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Doors/Door.Door", "id": "00000000000000000000000000000006", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Door.Open", "id": "00000000000000000000000000000007", "aliases": [], "retired": false },
+{ "kind": "function", "name": "Game/Doors/Door.Door.on(Owner.Destroyed)", "id": "00000000000000000000000000000009", "aliases": [], "retired": false },
+{ "kind": "function", "name": "Game/Doors/Door.Door.Reset", "id": "0123456789abcdef000000000000000a", "aliases": [], "retired": false }
+] })json";
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Build(ButtonProgram, ButtonIds));
+    CHECK(fixture.diagnostics.Count() == 0);
+    StringBuilder<256> pending(allocator);
+    fixture.Pending(pending);
+    CHECK(pending.View() == StringView("function Game/Doors/Door.Door.Late\n"));
+    const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
+    REQUIRE(module);
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteBytecodeFile(*module, bytes));
+    BytecodeModule read(allocator);
+    BytecodeRejection rejection;
+    REQUIRE(ReadBytecodeFile(bytes.View(), read, rejection));
+    REQUIRE(read.editorButtons.Size() == 2);
+    CHECK(read.String(read.functions[read.editorButtons[0].function].name) == "Door.Reset");
+    CHECK(read.editorButtons[0].id.high == 0x0123456789abcdefull);
+    CHECK(read.editorButtons[0].id.low == 0xa);
+    CHECK(read.editorButtons[1].id.IsZero()); // 발급 대기다
+    REQUIRE(read.classes.Size() == 1);
+    CHECK(read.classes[0].id.low == 6);
+    CHECK(read.classFields[read.classes[0].firstField].id.low == 7);
+}
+
 // bytecode 형식 8(ScriptRuntime SR-D3): CLAS가 manifest로 푼 TypeId·FieldId와 필드 attribute를
 // 싣고 파일 왕복이 같다. manifest가 없으면 ID는 0이다.
 TEST(SparksStableIds_BytecodeCarriesClassIds) {

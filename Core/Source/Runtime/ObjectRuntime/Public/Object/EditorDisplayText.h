@@ -3,6 +3,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
+#include <Meta/EditorMetadata.h>
 #include <Meta/TypeSchema.h>
 
 // 편집 메타데이터 표시 문구 조회다(Docs/Design/EditorMetadata 1.3·1.4절, Docs/Design/Localization
@@ -54,6 +55,12 @@ ROCKS_OBJECTRUNTIME_API Result<void> EnumDisplayNameSource(const EnumSchema& sch
 ROCKS_OBJECTRUNTIME_API Result<void> EnumeratorDisplayNameSource(const EnumSchema& schema,
                                                                  usize index, String& out) noexcept;
 
+// 세부 패널 버튼 글 원문을 out(덮어쓴다)에 쓴다: displayName이 있으면 그것, 없으면 함수 이름의
+// DefaultDisplayName이다(Docs/Design/ScriptRuntime/55-EI13.ko.md 55.4절). 도움말 원문은 button.help
+// 그대로다. 오류: 할당 실패.
+ROCKS_OBJECTRUNTIME_API Result<void> EditorButtonDisplayNameSource(const EditorButtonMeta& button,
+                                                                   String& out) noexcept;
+
 // 도움말 원문(편집 블록 Help — 없으면 빈 값)이다. 할당하지 않는다. schema·field가 사는 동안
 // 유효하다. 열거자 색인이 범위 밖이면 빈 값이다.
 ROCKS_OBJECTRUNTIME_API StringView TypeHelpSource(const TypeSchema& schema) noexcept;
@@ -89,6 +96,18 @@ ROCKS_OBJECTRUNTIME_API Result<Text> FieldHelp(const TypeSchema& declaring,
 //   auto title = TypeDisplayName(GeneratedType<PhysicsSettings>::Schema()); // "Physics"
 ROCKS_OBJECTRUNTIME_API Result<Text> TypeDisplayName(const TypeSchema& schema) noexcept;
 ROCKS_OBJECTRUNTIME_API Result<Text> TypeHelp(const TypeSchema& schema) noexcept;
+
+// 세부 패널 버튼의 글·도움말 Text다(종류 FunctionDisplayName·FunctionHelp, item은 함수 ID).
+// declaring은 버튼을 선언한 타입이다(CollectEditorButtons가 준 EditorButton::owner의 schema).
+// 도움말이 없으면 빈 Text다. 오류: declaring의 버튼 목록에 button.function이 없으면
+// InvalidArgument, 그리고 Text::Metadata·할당 오류.
+//
+// 사용 예:
+//   auto label = EditorButtonDisplayName(button.owner.Schema(), *button.meta); // "Rebuild Preview"
+ROCKS_OBJECTRUNTIME_API Result<Text>
+EditorButtonDisplayName(const TypeSchema& declaring, const EditorButtonMeta& button) noexcept;
+ROCKS_OBJECTRUNTIME_API Result<Text> EditorButtonHelp(const TypeSchema& declaring,
+                                                      const EditorButtonMeta& button) noexcept;
 
 // enum 표시 이름·도움말 Text다(종류 EnumDisplayName·EnumHelp, owner는 enum의 TypeId). 도움말이
 // 없으면 빈 Text다. 오류: Text::Metadata·할당 오류.

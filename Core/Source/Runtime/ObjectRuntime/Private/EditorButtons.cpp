@@ -1,5 +1,7 @@
 #include <Object/EditorButtons.h>
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 #include <Core/Algorithms.h>
 #include <Core/Text/StringView.h>
@@ -127,8 +129,11 @@ EditorButtonOutcome CallEditorButton(ObjectRegistry& registry, const ObjectAcces
     }
 
     EditorScriptScope scripts(registry);
-    if ((owner.Value().Schema().flags & static_cast<uint32>(TypeFlags::Script)) != 0) {
-        const RuntimeExternalInstanceOps& external = type.Value().Ops().externalInstance;
+    // C++이 선언한 버튼도 스크립트가 재정의했으면 host가 부른다: 생성 대리는 재정의가 fault로
+    // 끝나면 C++ 구현을 대신 돌려, 실패한 버튼이 성공으로 보인다.
+    const RuntimeExternalInstanceOps& external = type.Value().Ops().externalInstance;
+    if ((owner.Value().Schema().flags & static_cast<uint32>(TypeFlags::Script)) != 0 ||
+        (external.overrides != nullptr && external.overrides(external, function))) {
         return external.pressButton != nullptr ? external.pressButton(external, object, function)
                                                : refused(ErrorCode::Unsupported);
     }
