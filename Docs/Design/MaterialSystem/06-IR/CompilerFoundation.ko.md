@@ -102,7 +102,7 @@ MS2a는 세 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
 | Refraction | Surface `Refraction` | Surface, 반투명 ∧ AlphaHoldout·Modulate 아님 ∧ `refractionMethod` ≠ None(UE `bUsesDistortion` — 5.6.1절 개정 172) ∧ `refractionMethod` ≠ IndexOfRefractionFromF0(SingleLayerWater 조건은 MS2d) |
 | SurfaceThickness | Surface `SurfaceThickness` | Surface ∧ `thinSurface` |
 
-Surface·Attributes·CustomizedUv0–7·Displacement 핀은 MS2a에서 번역하지 않는다: 연결이 있으면 `NotYetLowered`다(Surface·Attributes·Displacement는 MS2d, CustomizedUv는 MS2b). 연결이 없는 핀은 진입점에 기본값을 낸다(7.3절 "쓰지 않는 함수는 기본값").
+Surface·Attributes·CustomizedUv0–7·Displacement 핀은 MS2a에서 번역하지 않는다: 연결이 있으면 `NotYetLowered`다(Surface·Attributes는 MS2d, CustomizedUv는 MS2b, Displacement는 개정 184). 연결이 없는 핀은 진입점에 기본값을 낸다(7.3절 "쓰지 않는 함수는 기본값").
 
 **진단 코드.** 코드는 V 번호(1–15)와 아래 번역 코드다. 문구는 영어다.
 

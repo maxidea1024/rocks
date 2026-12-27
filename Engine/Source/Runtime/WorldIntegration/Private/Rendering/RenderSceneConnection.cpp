@@ -2269,6 +2269,7 @@ RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
         update.userSceneTextureOverrides = desc.userSceneTextureOverrides;
         update.sceneColorTextureName = desc.sceneColorTextureName;
         update.maxWorldPositionOffset = desc.maxWorldPositionOffset;
+        update.displacement = desc.displacement;
     });
     if (!filled) {
         return Built::Failure(filled.Error());

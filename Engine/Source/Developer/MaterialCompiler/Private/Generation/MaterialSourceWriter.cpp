@@ -2973,6 +2973,13 @@ Result<void> SourceWriter::Run() noexcept {
         return defined;
     }
 
+    // Polyte가 밀어내는 표면이다(Docs/Design/Polyte 9장). 쓰는 재질에만 정의한다.
+    if (FindResult(IrEntry::Displacement, "Displacement") != nullptr) {
+        if (auto defined = Flag("MATERIAL_USES_DISPLACEMENT", true); !defined) {
+            return defined;
+        }
+    }
+
     if (auto defined = Flag("MATERIAL_USES_OPACITY_MASK", traits_.blendMode == BlendMode::Masked);
         !defined) {
         return defined;
@@ -3288,6 +3295,15 @@ Result<void> SourceWriter::Run() noexcept {
                                     IrEntry::PixelDepthOffset, "PixelDepthOffset", "0.0");
         !depth) {
         return depth;
+    }
+
+    if (FindResult(IrEntry::Displacement, "Displacement") != nullptr) {
+        if (auto displacement =
+                ScalarFunction("float EvaluateMaterialDisplacement(in MaterialInputs c)",
+                               IrEntry::Displacement, "Displacement", "0.0");
+            !displacement) {
+            return displacement;
+        }
     }
 
     // 굴절 입력(Output Refraction 핀 — UE 기본 (1, 0, 0), Renderer 28.4절·32.13절 RS9d3b)이다.

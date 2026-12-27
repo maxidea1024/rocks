@@ -1,3 +1,7 @@
+#include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
+#include <MaterialCompiler/MaterialSourceWriter.h>
+#include <MaterialSchema/MaterialShaderTraits.h>
+
 #include "MaterialGraphFixture.h"
 
 // 머티리얼 그래프 → IR 번역 시험이다(Docs/Design/MaterialSystem 6.8절, 단계 MS2a2). 노드 속성과 핀
@@ -336,15 +340,54 @@ TEST(MaterialTranslator_InactiveAndPendingOutputs) {
     CHECK(FindResult(out, "Opacity") == nullptr);
     CHECK(CountDiagnostics(out, MaterialDiagnosticCode::InactiveOutput,
                            nodegraph::GraphDiagnosticSeverity::Warning) == 1);
+}
 
-    GraphFixture pending(env);
-    const Guid value = AddConstant(pending, 0.5f);
-    pending.Connect(value, "Result", OutputNodeId, "Displacement");
-    REQUIRE(pending.ready);
-    MaterialTranslation notYet(env.allocator);
-    REQUIRE(Translate(pending, Traits(), notYet));
-    CHECK(!notYet.succeeded);
-    CHECK(HasOnlyErrorAt(notYet, MaterialDiagnosticCode::NotYetLowered, OutputNodeId));
+// 변위(Docs/Design/Polyte 9장): tessellation이 켜졌고 핀이 이어졌을 때만 진입점, 정의, 함수, 특성이
+// 생긴다. 꺼진 핀은 V5 경고다.
+TEST(MaterialTranslator_Displacement) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    struct Case {
+        bool tessellates;
+        bool connected;
+        BlendMode blend;
+        bool displaces;
+        uint32 warnings;
+    };
+
+    const Case cases[] = {{true, true, BlendMode::Opaque, true, 0},
+                          {true, true, BlendMode::Masked, true, 0},
+                          {true, true, BlendMode::Translucent, false, 1},
+                          {true, false, BlendMode::Opaque, false, 0},
+                          {false, true, BlendMode::Opaque, false, 1}};
+    for (const Case& item : cases) {
+        GraphFixture fixture(env);
+        if (item.connected) {
+            fixture.Connect(AddConstant(fixture, 0.75f), "Result", OutputNodeId, "Displacement");
+        }
+
+        REQUIRE(fixture.ready);
+        MaterialTraitsDesc desc = Traits();
+        desc.blendMode = item.blend;
+        desc.displacement.enableTessellation = item.tessellates;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, desc, out));
+        REQUIRE(out.succeeded);
+        CHECK((FindResult(out, "Displacement") != nullptr) == item.displaces);
+        CHECK(CountDiagnostics(out, MaterialDiagnosticCode::InactiveOutput,
+                               nodegraph::GraphDiagnosticSeverity::Warning) == item.warnings);
+        MaterialShaderTraits traits(env.allocator);
+        REQUIRE(MakeMaterialShaderTraits(out, desc, MaterialQualityLevel::Epic, traits));
+        CHECK(traits.usesDisplacement == item.displaces);
+        CHECK(!traits.writesVelocity);
+        MaterialGeneratedSource source(env.allocator);
+        REQUIRE(WriteMaterialSource(env.allocator, out.module, desc, Guid{}, Guid{}, source));
+        const StringView text = source.text.View();
+        CHECK(text.Contains("MATERIAL_USES_DISPLACEMENT", StringComparison::CaseSensitive) ==
+              item.displaces);
+        CHECK(text.Contains("float EvaluateMaterialDisplacement(in MaterialInputs c)",
+                            StringComparison::CaseSensitive) == item.displaces);
+    }
 }
 
 // 주기 있는 삼각 함수: 입력 × (2π / period), period ≤ 0이면 입력 그대로(UE IR Build — 6.8절).

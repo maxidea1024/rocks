@@ -119,6 +119,7 @@ struct MaterialShaderTraitsFixed {
     bool usesMotionVectorOffset = false;
     bool frontLayerTranslucency = false;
     bool composesTransmittance = false;
+    bool usesDisplacement = false;
 };
 
 } // namespace rocks::material

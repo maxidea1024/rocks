@@ -27,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 21;
+inline constexpr uint32 MaterialShaderTraitsVersion = 22;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -135,6 +135,9 @@ struct MaterialShaderTraits {
     // MATERIAL_COMPOSES_TRANSMITTANCE, 버전 21). 렌더러가 블렌드 상태를 고를 때 읽는다. 반투명 밖은
     // false다.
     bool composesTransmittance = false;
+    // Polyte가 표면을 밀어낸다(Docs/Design/Polyte 9장 — 생성 정의 MATERIAL_USES_DISPLACEMENT, 버전
+    // 22). tessellation이 켜졌고 Displacement에 값이 이어진 Surface 영역의 Opaque·Masked만 참이다.
+    bool usesDisplacement = false;
 };
 
 // traits의 정규 바이트를 out 끝에 덧붙인다(8.3절 배치 — little-endian). 오류: 이름이 u32 길이를

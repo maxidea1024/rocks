@@ -67,6 +67,8 @@ bool UsedSurfaceResult(const IrResult& result, bool normalChannel) noexcept {
     case IrEntry::LayeredSurface:
     // 뒤가 비치는 색은 화면 합성만 쓴다.
     case IrEntry::Transmittance:
+    // 밀어내는 높이는 표면의 빛 반사를 바꾸지 않는다.
+    case IrEntry::Displacement:
         return false;
     }
 

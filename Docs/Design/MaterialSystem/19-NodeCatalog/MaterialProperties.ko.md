@@ -28,8 +28,8 @@
 | `DecalBlendMode` | 488 | — | 제외 | deprecated |
 | `MaterialDecalResponse` | 495 | `traits.decalResponse` | 필드(효과는 Renderer) | Renderer RS7 |
 | `NaniteOverrideMaterial` | 499 | `virtualizedGeometryOverride` | 필드 + TODO | MPQ-VirtualizedGeometry |
-| `DisplacementScaling` | 502 | `traits.displacement.magnitude`·`center` | 필드 + TODO | MPQ-VirtualizedGeometry(displacement를 쓰는 pass) |
-| `DisplacementFadeRange` | 505 | `traits.displacement.fadeStartSizePixels`·`fadeEndSizePixels` | 필드 + TODO | MPQ-VirtualizedGeometry |
+| `DisplacementScaling` | 502 | `traits.displacement.magnitude`·`center` | 구현 | Polyte 9장 |
+| `DisplacementFadeRange` | 505 | `traits.displacement.fadeStartSizePixels`·`fadeEndSizePixels` | 구현 | Polyte 9장 |
 | `ShadingModel` | 510 | `traits.shadingModel` | 구현 | 고전 단일 shading model 값. Rocks는 Surface 그래프가 정하고(MD1, UE 변환은 SurfaceFromShadingModel로 옮긴다), 이 칸은 속성 집합 머티리얼 숨은 변환의 shading model이다(6.12절 개정 58 — UXR18) |
 | `bCastDynamicShadowAsMasked` | 515 | `traits.castDynamicShadowAsMasked` | 필드(효과는 Renderer) | Renderer 그림자 pass |
 | `ShadingModels` | 519 | — | 다른 곳 | 번역 결과(MATERIAL_SHADING_MODELS)로 계산 |
@@ -45,8 +45,8 @@
 | `DitherOpacityMask` | 572 | `traits.ditherOpacityMask` | 필드 | Masked + TAA dither |
 | `bAllowNegativeEmissiveColor` | 576 | `traits.allowNegativeEmissive` | 필드 | 번역이 emissive를 max(0)로 자르지 않는다. Unlit이 아니면 번역 오류(6.8절) |
 | `bHasPixelAnimation` | 582 | `traits.hasPixelAnimation` | 필드(효과는 Renderer) | Renderer velocity |
-| `bEnableTessellation` | 586 | `traits.displacement.enableTessellation` | 필드 + TODO | MPQ-VirtualizedGeometry |
-| `bEnableDisplacementFade` | 590 | `traits.displacement.enableFade` | 필드 + TODO | MPQ-VirtualizedGeometry |
+| `bEnableTessellation` | 586 | `traits.displacement.enableTessellation` | 구현 | Polyte 9장 |
+| `bEnableDisplacementFade` | 590 | `traits.displacement.enableFade` | 구현 | Polyte 9장 |
 | `TranslucencyPass` | 597 | `traits.translucency.pass` | 필드(효과는 Renderer) | Renderer RS5 |
 | `TranslucencyLightingMode` | 601 | `traits.translucency.lightingMode` | 필드(효과는 Renderer) | Renderer RS5 |
 | `bEnableMobileSeparateTranslucency` | 605 | `traits.translucency.mobileSeparateTranslucency` | 필드(효과는 Renderer) | Renderer RS5 |

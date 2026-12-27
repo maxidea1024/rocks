@@ -48,6 +48,7 @@ pass 셰이더(.rsf, Renderer 스펙)                 MaterialCommon.rsh와 Vert
 | `float EvaluateMaterialOpacity(in MaterialInputs c)` | 반투명 coverage(`SurfaceAttributes.opacity`와 같은 값, 표면 전체 없이) |
 | `float EvaluateMaterialOpacityMask(in MaterialInputs c)` | 마스크 값. depth·shadow pass가 표면 전체를 계산하지 않게 따로 둔다(10.4절 D8) |
 | `float EvaluateMaterialPixelDepthOffset(in MaterialInputs c)` | PDO(cm) |
+| `float EvaluateMaterialDisplacement(in MaterialInputs c)`, `MATERIAL_USES_DISPLACEMENT` | 밀어내는 높이(Polyte 9.2절). 쓰는 재질에만 낸다. Polyte의 정점 셰이더가 `MATERIAL_ANALYTIC_DERIVATIVES`(7.9절)로 부른다 |
 | `float4 EvaluateMaterialCustomOutput_<이름><i>(in MaterialInputs c)` | 머티리얼이 정의한 custom 출력의 번호 i(6.11절 MS2d3 — UE `<Fn><i>`). 정점 빈도 출력은 `(in MaterialVertexInputs c)`와 `EvaluateMaterialCustomOutputPrevious_<이름><i>`. 존재 정의 `MATERIAL_CUSTOM_OUTPUT_<NAME>`(출력 수)·`MATERIAL_HAS_CUSTOM_OUTPUT_<NAME><i>` |
 | `float4 EvaluateMaterialPreview(in MaterialInputs c)` | 지금은 늘 0을 낸다. 노드 미리보기는 Emissive Color를 쓴다(11.4절). 굽기 시험이 부른다 |
 

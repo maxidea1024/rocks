@@ -7,6 +7,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Material/MaterialDisplacementResolution.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialBase.generated.h>
@@ -16,6 +17,7 @@
 #include <Material/MaterialInstanceParameters.h>
 #include <Material/MaterialPostProcessResolution.h>
 #include <Material/MaterialWorldOffsetResolution.h>
+#include <MaterialSchema/MaterialDisplacementTraits.h>
 #include <Material/MaterialReferenceTables.h>
 #include <Material/MaterialSparseVolumeTextureParameter.h>
 #include <Meta/GeneratedType.h>
@@ -527,6 +529,17 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             return;
         }
 
+        auto displacement = ResolveMaterialDisplacement(registry, access, object);
+        if (!displacement) {
+            error = displacement.Error();
+            return;
+        }
+
+        const material::MaterialDisplacementTraits& traits = displacement.Value();
+        desc.displacement.magnitude = traits.magnitude;
+        desc.displacement.center = traits.center;
+        desc.displacement.fadeStartSizePixels = traits.enableFade ? traits.fadeStartSizePixels : 0;
+        desc.displacement.fadeEndSizePixels = traits.enableFade ? traits.fadeEndSizePixels : 0;
         desc.maxWorldPositionOffset = worldOffset.Value();
         desc.parameters = storage.parameters.View();
         desc.subsurfaceProfileCount = static_cast<uint32>(storage.profiles.assets.Size());

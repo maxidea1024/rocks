@@ -273,7 +273,7 @@ UE도 Landscape·MaterialX·Paper2D 노드는 엔진 머티리얼 모듈 밖에 
 | `MP_CustomizedUVs0–7` | `CustomizedUv0`–`7` | 구현(MS2b) |
 | `MP_Refraction` | `Refraction` | 구현(MS2d). 공급은 `scene`(반투명 RS5) |
 | `MP_SurfaceThickness` | `SurfaceThickness` | 구현(MS2d) |
-| `MP_Displacement` | `Displacement` | 구현(MS2d). 쓰는 pass(가상화 geometry·테셀레이션 — `MPQ-VirtualizedGeometry`)가 생기기 전에는 정보 진단 |
+| `MP_Displacement` | `Displacement` | 구현(Polyte 9장) |
 | `MP_ShadingModel` | `ShadingModel`(결과 노드 핀 — MS11) 또는 `ShadingModel` 노드 → `SurfaceFromShadingModel` | 구현(MS2d), 결과 노드 핀은 MS11 |
 | `MP_MaterialAttributes` | `Attributes`(속성 `useMaterialAttributes`일 때) | 구현(MS2e) |
 | `MP_CustomOutput` | 추가 출력 노드(19.6절 "추가 출력") | 구현(MS2d) |

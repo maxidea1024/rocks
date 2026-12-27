@@ -79,3 +79,4 @@
 - 개정 81(2026-12-24): 천의 `PhysicalMeshData.VertexColors`를 `ClothSimMesh::colors`로 읽음(20.2절 2번 — 메시 편집기 15.3절). 수가 정점 수와 다르거나 칸이 0–255 밖이면 `CorruptBundle`. UE exporter와 묶음 형식은 그대로.
 - 개정 82(2026-12-25): 스킨 메시의 커브 정보(메시 편집기 17.11절 MX9g3). 메시의 `UAnimCurveMetaData`를 `data.curves`로 내보내고 `SkeletalMeshImportSpec::curves`로 옮긴다(6.3절 3번, 6.4절 2번). `AssetUserData`는 스켈레톤처럼 코드가 본다. `data.curves`가 없는 앞 판 묶음에 커브 메타데이터가 있으면 경고로 알린다. 스켈레톤과 스킨 메시의 `AssetUserDataEditorOnly`도 같은 규칙으로 본다.
 - 개정 83(2026-12-26): Substrate 프로젝트의 `BLEND_TranslucentColoredTransmittance`를 같은 값으로 옮긴다(8.8절 3번). 렌더러가 색 투과를 그리게 되어 경고를 지웠다. 머티리얼과 인스턴스 임포터 버전을 올렸다.
+- 개정 84(2026-12-27): 머티리얼 설정 표가 변위를 옮긴다(8.7절 7번, MaterialSystem 개정 184): `bEnableTessellation`·`DisplacementScaling`·`bEnableDisplacementFade`·`DisplacementFadeRange` → `traits.displacement`(행 묶음 `displacement`). 옮김 82, 버림 29, 필드 없음 38이다.
