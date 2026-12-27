@@ -33,7 +33,7 @@
 | PY11a | 빌드와 인코딩: 본 영향, 본 목록, 배치 버전 2, CPU 읽기(8.2–8.3절) | PY10 |
 | PY11b | 쿠킹: `MeshPolyte`, 스킨 메시의 너겟, 머티리얼 usage(8.4절) | PY11a |
 | PY11c | 렌더러: skin 레코드의 자리, culling, 모든 정점 읽기, velocity, 그림자(8.5–8.8절) | PY11b |
-| PY11d | 자가 검사 장면 PS, Fallback 이유, 통계(8.9절) | PY11c |
+| PY11d | 장면 PY의 스킨 그림(8.9절) | PY11c |
 | PY12 | 변위 tessellation | 따로 설계 |
 | PY13 | spline 메시 | 따로 설계 |
 | PY14 | voxel | 따로 설계 |

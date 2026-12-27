@@ -1,7 +1,5 @@
 #include "MaterialScenePolyte.h"
 
-#include "PolyteTestShape.h"
-
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Quaternion.h>
@@ -30,6 +28,11 @@ constexpr double DerivativeOutlierRatio = 0.03;
 // 왼쪽 구의 한 프레임 이동(cm)이다.
 constexpr double SceneMoveStep = 4.0;
 constexpr float SceneFrameTime = 0.1f;
+// 스킨 그림에서 굽힌 각(라디안), 프레임마다 더하는 각, 들어 올린 거리(cm)다.
+constexpr double PoseBend = 0.45;
+constexpr double PoseBendStep = 0.03;
+constexpr double PoseLift = 25.0;
+static_assert(PoseLift < PolyteScenePoseReach, "the bounds of a skinned mesh hold every pose");
 // 한쪽만 velocity를 쓴 픽셀의 차이다.
 constexpr double MissingVelocity = 10.0;
 
@@ -214,6 +217,35 @@ Mat4d PolyteSceneTransform(PolyteSceneCase scene, uint32 object, uint32 phase) n
     return Mat4d::Scale(scale) * MakeRotation(turn) * Mat4d::Translation(place);
 }
 
+PolyteScenePose PolyteScenePoseOf(PolyteSceneCase scene, uint32 object, uint32 phase) noexcept {
+    Mat4d upper;
+    Mat4d top;
+    const bool bent =
+        object < PolyteSceneObjects && (scene != PolyteSceneCase::Still || object != 0);
+    if (bent) {
+        const double moved = scene == PolyteSceneCase::Moving ? PoseBendStep * phase : 0.0;
+        const double angle = (PoseBend + moved) * (object == 0 ? 1.0 : -1.0);
+        upper = MakeRotation(Quatd::FromUnitAxisAngle(Vec3d(0.6, 0.8, 0.0), angle)) *
+                Mat4d::Translation(Vec3d(0.0, 0.0, PoseLift));
+        // 맨 위 두 본은 제 축으로도 돈다.
+        top = MakeRotation(Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.0, 1.0), angle * 0.5)) * upper;
+    }
+
+    PolyteScenePose pose;
+    for (uint32 bone = 0; bone < PolyteTestShape::BoneCount; ++bone) {
+        const Mat4d matrix = bone < PolyteTestShape::BoneCount / 2   ? Mat4d()
+                             : bone < PolyteTestShape::BoneCount - 2 ? upper
+                                                                     : top;
+        for (int32 axis = 0; axis < 3; ++axis) {
+            for (int32 row = 0; row < 4; ++row) {
+                pose.bones[bone].columns[axis][row] = static_cast<float>(matrix.At(row, axis));
+            }
+        }
+    }
+
+    return pose;
+}
+
 render::RenderLightDesc PolyteSceneLight(uint32 index, bool shadows) noexcept {
     const Vec3d target(420.0, 0.0, 0.0);
     render::RenderLightDesc light;
@@ -316,6 +348,13 @@ render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
     settings.polyte.enabled = polyte;
     settings.polyte.maxPixelsPerEdge = 0.01f;
     settings.polyte.loadAllPages = !run.streamed;
+    if (run.raster == PolyteSceneRaster::Software) {
+        // 모서리가 이만큼 긴 cluster는 없다.
+        settings.polyte.minPixelsPerEdgeHardware = 1.0e6f;
+    } else if (run.raster == PolyteSceneRaster::Hardware) {
+        settings.polyte.minPixelsPerEdgeHardware = 0.0f;
+    }
+
     if (run.scene == PolyteSceneCase::Cards) {
         settings.radia.keepScene = true;
         settings.radia.atlasSize = 2048;

@@ -64,4 +64,39 @@ bool PolyteTestShape::MakeSphere(uint32 rings, uint32 slices) noexcept {
     return true;
 }
 
+bool PolyteTestShape::AddBones() noexcept {
+    const usize influences = positions.Size() * InfluencesPerVertex;
+    if (!bones.TryResize(influences) || !boneWeights.TryResize(influences)) {
+        return false;
+    }
+
+    constexpr uint32 Spans = BoneCount - (InfluencesPerVertex - 1);
+    constexpr uint16 WeightSum = 255;
+    for (usize vertex = 0; vertex < positions.Size(); ++vertex) {
+        const float place =
+            math::Clamp((normals[vertex].z * 0.5f + 0.5f) * Spans, 0.0f, static_cast<float>(Spans));
+        const uint32 span = math::Min(static_cast<uint32>(place), Spans - 1u);
+        const float t = place - static_cast<float>(span);
+        const float left = 1.0f - t;
+        // 3차 B-spline의 네 값이다. 합은 1이다.
+        const float weights[InfluencesPerVertex] = {
+            left * left * left / 6.0f, (3.0f * t * t * t - 6.0f * t * t + 4.0f) / 6.0f,
+            (3.0f * left * left * left - 6.0f * left * left + 4.0f) / 6.0f, t * t * t / 6.0f};
+        uint16 used = 0;
+        uint32 largest = 0;
+        for (uint32 index = 0; index < InfluencesPerVertex; ++index) {
+            const usize at = vertex * InfluencesPerVertex + index;
+            bones[at] = static_cast<uint16>(span + index);
+            boneWeights[at] = static_cast<uint16>(weights[index] * WeightSum);
+            used = static_cast<uint16>(used + boneWeights[at]);
+            largest = weights[index] > weights[largest] ? index : largest;
+        }
+
+        uint16& rest = boneWeights[vertex * InfluencesPerVertex + largest];
+        rest = static_cast<uint16>(rest + WeightSum - used);
+    }
+
+    return true;
+}
+
 } // namespace sandbox

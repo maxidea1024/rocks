@@ -29,7 +29,8 @@ public:
     // 위도 rings칸, 경도 slices칸이고 섹션은 하나, 정점 값은 자리와 법선뿐이다.
     bool Build(rocks::uint32 rings, rocks::uint32 slices) noexcept;
 
-    // shape의 정점 값과 섹션을 모두 담는다. explicitTangents가 거짓이면 tangent는 담지 않는다.
+    // shape의 정점 값과 섹션을 모두 담는다(본이 있으면 영향도). explicitTangents가 거짓이면
+    // tangent는 담지 않는다.
     bool Build(const PolyteTestShape& shape, bool explicitTangents) noexcept;
 
     // 이 메시가 사는 동안만 쓴다.

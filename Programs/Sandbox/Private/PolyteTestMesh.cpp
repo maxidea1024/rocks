@@ -43,6 +43,13 @@ bool PolyteTestMesh::Build(const PolyteTestShape& shape, bool explicitTangents) 
     input.vertices.texCoordChannels = PolyteTestShape::TexCoordChannels;
     input.vertices.texCoords = shape.texCoords.View();
     input.vertices.colors = shape.colors.View();
+    if (!shape.bones.IsEmpty()) {
+        input.vertices.influencesPerVertex = PolyteTestShape::InfluencesPerVertex;
+        input.vertices.boneCount = PolyteTestShape::BoneCount;
+        input.vertices.bones = shape.bones.View();
+        input.vertices.boneWeights = shape.boneWeights.View();
+    }
+
     input.indices = shape.indices.View();
     input.triangleSections = shape.sections.View();
     input.explicitTangents = explicitTangents;

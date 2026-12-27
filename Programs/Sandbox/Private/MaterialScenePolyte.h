@@ -9,17 +9,19 @@
 #include <RenderData/RenderCustomDepth.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderSkinBone.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/RadiaScene.h>
 #include <Renderer/RendererSystemSettings.h>
 
 #include "MaterialSceneRadiaCards.h"
+#include "PolyteTestShape.h"
 
 // 장면 PY(Polyte 셰이딩 — Docs/Design/Polyte 6.2.3절과 6.1.2절)다. 같은 구 둘을 보통 메시와
 // Polyte로 그려 GBuffer, 장면 색, velocity를 대조한다. 왼쪽 구는 tangent를 담았고, 오른쪽 구는
 // tangent를 UV에서 만들며 뒤집힌 변환이다. 그림자를 보는 그림에만 광원이 있다(5.8.2절). 편집
 // 그림은 custom depth와 스텐실, hit proxy, 선택 코드도 대조한다(5.8.3절). 카드 그림은 두 구의
-// Radia 카드를 찍은 atlas도 대조한다(5.8.4절).
+// Radia 카드를 찍은 atlas도 대조한다(5.8.4절). 스킨 그림은 같은 구를 본 여덟로 굽힌다(8.9절).
 namespace sandbox {
 
 inline constexpr rocks::render::RenderSceneId PolyteSceneId{76, 1, 0};
@@ -49,6 +51,13 @@ enum class PolyteSceneCase : rocks::uint8 {
     Cards
 };
 
+// cluster를 어느 래스터로 그리게 하는가다.
+enum class PolyteSceneRaster : rocks::uint8 {
+    Auto,
+    Software,
+    Hardware
+};
+
 struct PolyteSceneRun {
     PolyteSceneCase scene = PolyteSceneCase::Still;
     bool layered = false;
@@ -58,6 +67,9 @@ struct PolyteSceneRun {
     bool streamed = false;
     // 참이면 Editor 그림에서 섹션을 숨기고 외곽선에서 뺀다(PolyteSceneSectionStates).
     bool sectionStates = false;
+    PolyteSceneRaster raster = PolyteSceneRaster::Auto;
+    // 참이면 두 구가 스킨 메시다(PolyteScenePose).
+    bool skinned = false;
 };
 
 inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
@@ -70,7 +82,23 @@ inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
     {PolyteSceneCase::Editor, false, true, "custom depth, picking and selection"},
     {PolyteSceneCase::Editor, false, true, "hidden and not outlined sections", false, true},
     {PolyteSceneCase::Cards, false, true, "Radia cards"},
-    {PolyteSceneCase::Still, false, true, "still, pages on request", true}};
+    {PolyteSceneCase::Still, false, true, "still, pages on request", true},
+    {PolyteSceneCase::Still, false, true, "still, hardware raster", false, false,
+     PolyteSceneRaster::Hardware},
+    {PolyteSceneCase::Still, false, true, "skinned, software raster", false, false,
+     PolyteSceneRaster::Software, true},
+    {PolyteSceneCase::Still, false, true, "skinned, hardware raster", false, false,
+     PolyteSceneRaster::Hardware, true},
+    {PolyteSceneCase::Moving, false, true, "skinned and moving, software raster", false, false,
+     PolyteSceneRaster::Software, true},
+    {PolyteSceneCase::Moving, true, true, "skinned and moving, hardware raster, layered storage",
+     false, false, PolyteSceneRaster::Hardware, true},
+    {PolyteSceneCase::Shadowed, false, true, "skinned with shadows", false, false,
+     PolyteSceneRaster::Auto, true},
+    {PolyteSceneCase::Editor, false, true, "skinned, custom depth, picking and selection", false,
+     false, PolyteSceneRaster::Auto, true},
+    {PolyteSceneCase::Still, false, true, "skinned, pages on request", true, false,
+     PolyteSceneRaster::Auto, true}};
 
 constexpr rocks::uint32 PolyteSceneInstanceCount(PolyteSceneCase scene) noexcept {
     return scene == PolyteSceneCase::Shadowed ? PolyteSceneMaxInstances : PolyteSceneObjects;
@@ -89,6 +117,16 @@ rocks::Span<const rocks::uint8> PolyteSceneSectionStates(const PolyteSceneRun& r
 // phase는 PolyteScenePhases보다 작다.
 rocks::Mat4d PolyteSceneTransform(PolyteSceneCase scene, rocks::uint32 object,
                                   rocks::uint32 phase) noexcept;
+// 스킨 그림에서 구의 pose다. 서 있는 그림의 왼쪽 구는 bind pose고, 다른 구는 위쪽 절반을 굽히고
+// 들어 올린다. Moving에서는 굽힌 각이 phase마다 다르다. 그림자를 받는 벽은 bind pose다.
+struct PolyteScenePose {
+    rocks::render::RenderSkinBone bones[PolyteTestShape::BoneCount];
+};
+
+PolyteScenePose PolyteScenePoseOf(PolyteSceneCase scene, rocks::uint32 object,
+                                  rocks::uint32 phase) noexcept;
+// 스킨 그림에서 pose가 구를 벗어나게 하는 최대 거리(cm)다. 메시의 bounds가 이만큼 크다.
+inline constexpr double PolyteScenePoseReach = 30.0;
 rocks::render::ViewDesc MakePolyteSceneView(PolyteSceneCase scene, rocks::uint32 phase) noexcept;
 // polyte가 거짓이면 보통 메시로 그린다. 참이면 원래 삼각형을 그대로 고른다.
 rocks::render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,

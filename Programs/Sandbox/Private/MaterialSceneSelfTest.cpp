@@ -13201,6 +13201,9 @@ struct PolyteSceneVertex {
     int8 normal[4] = {};
     float texCoords[4] = {};
     uint8 color[4] = {};
+    // 스킨 메시만 읽는다.
+    uint8 bones[PolyteTestShape::InfluencesPerVertex] = {};
+    uint8 boneWeights[PolyteTestShape::InfluencesPerVertex] = {};
 };
 
 struct PolyteSceneMesh {
@@ -13209,19 +13212,20 @@ struct PolyteSceneMesh {
 
     render::RenderHandle vertices;
     render::RenderHandle indices;
-    render::RenderVertexStreamDesc streams[5];
+    render::RenderVertexStreamDesc streams[7];
     render::RenderMeshSection sections[PolyteTestShape::SectionCount];
     uint32 vertexCount = 0;
+    bool skinned = false;
     PolyteTestMesh polyte;
 };
 
 bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& handles,
-                         Allocator& allocator, bool explicitTangents,
+                         Allocator& allocator, bool explicitTangents, bool skinned,
                          PolyteSceneMesh& out) noexcept {
     PolyteTestShape shape(allocator);
     Array<PolyteSceneVertex> vertices(allocator);
-    if (!shape.MakeSphere(64, 128) || !out.polyte.Build(shape, explicitTangents) ||
-        !vertices.TryResize(shape.VertexCount())) {
+    if (!shape.MakeSphere(64, 128) || (skinned && !shape.AddBones()) ||
+        !out.polyte.Build(shape, explicitTangents) || !vertices.TryResize(shape.VertexCount())) {
         return false;
     }
 
@@ -13238,6 +13242,12 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
             vertex.tangent[part] = SnormByte(axes[0][part]);
             vertex.normal[part] = SnormByte(axes[1][part]);
             vertex.color[part] = static_cast<uint8>(math::Round(colors[part] * 255.0f));
+        }
+
+        for (uint32 part = 0; skinned && part < PolyteTestShape::InfluencesPerVertex; ++part) {
+            const uint32 at = index * PolyteTestShape::InfluencesPerVertex + part;
+            vertex.bones[part] = static_cast<uint8>(shape.bones[at]);
+            vertex.boneWeights[part] = static_cast<uint8>(shape.boneWeights[at]);
         }
 
         vertex.position = shape.positions[index];
@@ -13276,6 +13286,11 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
                       render::RenderMeshFirstTexCoordLocation};
     out.streams[4] = {buffer, offsetof(PolyteSceneVertex, color), stride, VertexFormat::UByte4Unorm,
                       render::RenderMeshColorLocation};
+    out.streams[5] = {buffer, offsetof(PolyteSceneVertex, bones), stride, VertexFormat::UByte4,
+                      render::RenderMeshBoneIndicesLocation};
+    out.streams[6] = {buffer, offsetof(PolyteSceneVertex, boneWeights), stride,
+                      VertexFormat::UByte4Unorm, render::RenderMeshBoneWeightsLocation};
+    out.skinned = skinned;
     uint32 firstIndex = 0;
     for (uint32 section = 0; section < PolyteTestShape::SectionCount; ++section) {
         uint32 triangles = 0;
@@ -13293,16 +13308,23 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
 render::RenderMeshDesc PolyteSceneMeshDescOf(const PolyteSceneMesh& mesh,
                                              const render::RenderMeshPolyteDesc& polyte) noexcept {
     render::RenderMeshDesc desc;
-    desc.streams = Span<const render::RenderVertexStreamDesc>(mesh.streams, 5);
+    // 영향 둘은 스킨 메시만 가진다.
+    desc.streams = Span<const render::RenderVertexStreamDesc>(mesh.streams, mesh.skinned ? 7u : 5u);
     desc.indices.buffer = render::RenderBufferRef{mesh.indices.slot};
     desc.indices.format = graphics::IndexFormat::UInt32;
     desc.sections =
         Span<const render::RenderMeshSection>(mesh.sections, PolyteTestShape::SectionCount);
-    desc.bounds.extent = Vec3d(100.0, 100.0, 100.0);
-    desc.bounds.sphereRadius = 100.0;
+    const double radius = mesh.skinned ? 100.0 + PolyteScenePoseReach : 100.0;
+    desc.bounds.extent = Vec3d(radius, radius, radius);
+    desc.bounds.sphereRadius = radius;
     desc.texCoordCount = PolyteTestShape::TexCoordChannels;
     desc.vertexCount = mesh.vertexCount;
     desc.polyte = &polyte;
+    if (mesh.skinned) {
+        desc.boneCount = PolyteTestShape::BoneCount;
+        desc.influencesPerVertex = PolyteTestShape::InfluencesPerVertex;
+    }
+
     return desc;
 }
 
@@ -13486,6 +13508,8 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     render::RenderMeshAdd meshAdds[PolyteSceneObjects];
     render::RenderInstanceAdd instances[PolyteSceneMaxInstances];
     render::RenderInstanceTransform transforms[PolyteSceneObjects];
+    PolyteScenePose poses[PolyteSceneMaxInstances];
+    render::RenderSkinPose skinPoses[PolyteSceneMaxInstances];
     render::RenderMaterialId sectionMaterials[PolyteSceneMaxInstances]
                                              [PolyteTestShape::SectionCount];
     const uint32 instanceCount = PolyteSceneInstanceCount(run.scene);
@@ -13515,6 +13539,10 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         render::RenderInstanceAdd& instance = instances[index];
         instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
         instance.desc.mesh = meshAdds[index % PolyteSceneObjects].id;
+        if (run.skinned) {
+            instance.desc.kind = render::RenderInstanceKind::SkinnedMesh;
+        }
+
         if (lit) {
             instance.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow |
                                   (index == 0 ? render::RenderInstanceCastShadowTwoSided : 0u);
@@ -13554,6 +13582,18 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         pick.point = IntVec2(PolyteSceneSize.x / 4, PolyteSceneSize.y / 2);
         if (editor && phase == PolyteScenePeriod - 1) {
             packet.editorPicks = Span<const render::EditorPickRequest>(&pick, 1);
+        }
+
+        if (run.skinned && (step == 0 || run.scene == PolyteSceneCase::Moving)) {
+            for (uint32 index = 0; index < instanceCount; ++index) {
+                poses[index] = PolyteScenePoseOf(run.scene, index, phase);
+                skinPoses[index].id = instances[index].id;
+                skinPoses[index].bones = Span<const render::RenderSkinBone>(
+                    poses[index].bones, PolyteTestShape::BoneCount);
+                skinPoses[index].teleport = step == 0;
+            }
+
+            packet.changes.skinPoses = Span<const render::RenderSkinPose>(skinPoses, instanceCount);
         }
 
         if (step == 0) {
@@ -13699,22 +13739,28 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     return close(ok && finished);
 }
 
-// 장면 PY(Polyte 셰이딩 — Docs/Design/Polyte 6.2.3절과 6.1.2절)를 두 표면 저장으로 대조한다.
+// 장면 PY(Polyte 셰이딩 — Docs/Design/Polyte 6.2.3절, 6.1.2절, 8.9절)의 그림 가운데 skinned가 같은
+// 것을 모두 대조한다.
 void RunPolyteScene(graphics::Device& device, Allocator& allocator,
                     render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                     render::ShaderSet& projectShaders, const render::SharedConstantSlotTable& slots,
-                    LoadedContent& content, Array<render::RenderHandle>& removals) noexcept {
+                    LoadedContent& content, bool skinned,
+                    Array<render::RenderHandle>& removals) noexcept {
     PolyteSceneMesh meshes[PolyteSceneObjects] = {PolyteSceneMesh(allocator),
                                                   PolyteSceneMesh(allocator)};
     bool built = true;
     for (uint32 index = 0; built && index < PolyteSceneObjects; ++index) {
-        built = MakePolyteSceneMesh(device, handles, allocator, index == 0, meshes[index]);
+        built = MakePolyteSceneMesh(device, handles, allocator, index == 0, skinned, meshes[index]);
     }
 
     Check(built, "the scene PY meshes are built");
     for (const PolyteSceneRun& run : PolyteSceneRuns) {
         if (!built) {
             break;
+        }
+
+        if (run.skinned != skinned) {
+            continue;
         }
 
         PolyteSceneImages ordinary(allocator);
@@ -33178,10 +33224,13 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                   content, cube, removals);
 
 #if SANDBOX_POLYTE_BUILD
-                // 장면 PY(Polyte 셰이딩 — Docs/Design/Polyte 6.2.3절).
+                // 장면 PY(Polyte 셰이딩 — Docs/Design/Polyte 6.2.3절)와 그 스킨 그림(8.9절).
                 RunPolyteScene(device, allocator, handles, *resources.Shaders(),
                                *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
-                               content, removals);
+                               content, false, removals);
+                RunPolyteScene(device, allocator, handles, *resources.Shaders(),
+                               *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                               content, true, removals);
 #endif
 
                 // 장면 RL(surface cache 조명과 표본 — 37.5j절 6)과, 바닥이 지형인 장면 GT(37.5s절
