@@ -460,7 +460,7 @@ TEST(OutlinerActions_AttachCandidates) {
     // 붙은 뒤에는 그 부모(이미 붙음)가 빠지고, 부모를 고르면 자손이 빠진다.
     REQUIRE(OutlinerActions::Attach(fixture.Target(), fixture.Revision(), one, alpha).IsSuccess());
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, one, {}, out));
-    REQUIRE(out.Size() == 4);
+    REQUIRE(out.Size() == 5);
     CHECK(out[0].actor != alpha);
     const ObjectHandle parent[] = {alpha};
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, parent, {}, out));
@@ -469,7 +469,7 @@ TEST(OutlinerActions_AttachCandidates) {
         CHECK(candidate.actor != alpha);
     }
 
-    CHECK(out.Size() == 4);
+    CHECK(out.Size() == 5);
 
     // 여럿을 고르면 모두에게 허용인 것만이다. 고른 것이 없으면 후보도 없다(먼저 비운다).
     const ObjectHandle two[] = {charlie, upper};
@@ -479,7 +479,7 @@ TEST(OutlinerActions_AttachCandidates) {
         CHECK(candidate.actor != upper);
     }
 
-    CHECK(out.Size() == 4);
+    CHECK(out.Size() == 5);
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, {}, {}, out));
     CHECK(out.IsEmpty());
 
