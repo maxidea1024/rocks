@@ -131,6 +131,10 @@ public:
     // 컴포넌트 위치 상자(extent 1, 반지름 1)와 합친다. 사본이 없으면 위치의 점(과 그 합치기)이다.
     ComponentBounds CalcBounds(const Transform& world) const noexcept override;
 
+    // 자기나 leader의 메시 정보가 없으면 그 메시의 지역 bounds를 source에 묻는다.
+    bool TryBoundsFromAssets(const Transform& world, ComponentAssetBoundsSource& source,
+                             ComponentBounds& bounds) const noexcept override;
+
     // --- pose(38.6절) ---
 
     // 본 수(가상 본 포함)다. 사본이 없으면 0이다(UE GetNumBones).
@@ -640,6 +644,8 @@ protected:
     // 사본의 확장 bounds × boundsScale이다. 사본이 없거나 includeComponentLocationIntoBounds면
     // 거짓(CalcBounds가 계산한다).
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
+    bool TryLocalBoundsFromAssets(ComponentAssetBoundsSource& source,
+                                  ComponentBounds& local) const noexcept override;
 
     // skinnedAsset 참조가 다른 값으로 바뀐 뒤(SetSkinnedAsset — 옛 사본을 놓고 새 요청 뒤) 부른다.
     // 파생이 메시에 딸린 실행 상태를 비운다(SkeletalMeshComponent morph override·단일 노드 재시작 —
@@ -826,7 +832,21 @@ private:
     // 해제 때 양쪽 연결을 모두 놓는다(follower는 참조 pose로).
     void ReleaseLeaderLinks() noexcept;
     // follower의 leader bounds 갈래(UE CalcMeshBound — 38.8절)면 out에 쓰고 참이다(boundsScale 전).
-    bool TryLeaderBounds(const Transform& world, ComponentBounds& out) const noexcept;
+    // source는 메시 정보가 없는 쪽의 bounds를 물을 곳이다(null이면 묻지 않는다).
+    bool TryLeaderBounds(const Transform& world, ComponentAssetBoundsSource* source,
+                         ComponentBounds& out) const noexcept;
+    // CalcBounds의 본문이다. source는 TryLeaderBounds와 같다.
+    ComponentBounds CalcSkinnedBounds(const Transform& world,
+                                      ComponentAssetBoundsSource* source) const noexcept;
+    // 메시의 지역 bounds를 out에 쓰고 참이다. 메시 정보가 있으면 그 값, 없으면 source의 값이다.
+    bool FindMeshBounds(ComponentAssetBoundsSource* source, ComponentBounds& out) const noexcept;
+    // 메시 bounds 하나를 지역 bounds로 쓰는지다. leader를 따르거나 위치 상자를 합치면 CalcBounds가
+    // 월드에서 계산한다.
+    bool UsesLocalMeshBounds() const noexcept;
+    // 크기에 boundsScale을 곱한 값이다.
+    ComponentBounds ScaledMeshBounds(const ComponentBounds& mesh) const noexcept;
+    // 메시를 골랐는데 메시 정보가 아직 없는지다.
+    bool WaitsForMesh() const noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSkinnedAssetAssigned", Name = "skinnedAsset", Edit,
                    Category = "Mesh")

@@ -20,14 +20,9 @@ namespace rocks {
 //   }
 class ROCKS_AI_API EnvQueryNavigationDataRuntimeContext final : public EnvQueryRuntimeContext {
 public:
-    explicit EnvQueryNavigationDataRuntimeContext(const NavAgentProperties& agent) noexcept
-        : agent_(agent) {
-    }
+    explicit EnvQueryNavigationDataRuntimeContext(const NavAgentProperties& agent) noexcept;
 
-    void ProvideContext(EnvQueryInstance& query, EnvQueryContextData& out) const noexcept override {
-        (void)query;
-        out.navigationData = agent_;
-    }
+    void ProvideContext(EnvQueryInstance& query, EnvQueryContextData& out) const noexcept override;
 
 private:
     NavAgentProperties agent_;

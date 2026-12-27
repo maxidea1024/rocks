@@ -30,7 +30,7 @@ struct LevelStreamingOwners {
 // 라이트맵 atlas를 나눌 때 쓴다(Docs/Design/Ignis 14.17.3절). 스트리밍을 켜지 않았거나 저장한 적이
 // 없는 레벨이면 비우고 성공한다. 이때는 본문을 뜨지 않아 거의 공짜다. 켠 레벨은 Tryout처럼 본문을
 // 한 번 뜬다. 안쪽 레벨(Embedded 레벨 인스턴스)은 마지막으로 저장한 상태를 쓴다. source는 Actor의
-// bounds가 든 스트리밍 행을 어디서 얻는지다. World가 메시를 읽지 않았으면 SavedLevel을 준다.
+// bounds가 든 스트리밍 행을 어디서 얻는지다. 쿠킹과 같은 셀이 필요하면 SavedLevel을 준다.
 //
 // 편집 World의 소유 스레드에서, 안전 지점에 부른다. 미룬 일을 먼저 정리한다(SyncLevelsForTryout).
 //
