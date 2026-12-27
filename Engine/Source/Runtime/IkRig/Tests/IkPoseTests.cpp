@@ -82,6 +82,27 @@ TEST(IkHierarchy_KnowsTheBranches) {
     CHECK(hierarchy.IsVirtual(7) && !hierarchy.IsVirtual(6));
 }
 
+TEST(IkHierarchy_GathersThePath) {
+    BranchedRig rig;
+    REQUIRE(rig.Finish());
+    const IkHierarchy& hierarchy = rig.hierarchy;
+    Array<uint32> path(rig.allocator);
+    for (uint32 ancestor = 0; ancestor < hierarchy.BoneCount(); ++ancestor) {
+        for (uint32 bone = 0; bone < hierarchy.BoneCount(); ++bone) {
+            if (!hierarchy.IsAncestorOrSelf(ancestor, bone)) {
+                continue;
+            }
+
+            // 앞의 내용은 지워진다.
+            REQUIRE(hierarchy.GatherPath(ancestor, bone, path));
+            REQUIRE(!path.IsEmpty() && path[0] == ancestor && path.View().Last() == bone);
+            for (usize link = 1; link < path.Size(); ++link) {
+                CHECK(hierarchy.ParentIndex(path[link]) == static_cast<int32>(path[link - 1]));
+            }
+        }
+    }
+}
+
 TEST(IkHierarchy_SupportsSeveralRoots) {
     TestRig rig;
     rig.Add("a", -1, Vec3(1.0f, 0.0f, 0.0f));
@@ -316,7 +337,9 @@ TEST(IkPose_RejectsValuesItCannotStore) {
     Vec3d positions[] = {rig.Position(1), rig.Position(3)};
     Quatd rotations[] = {rig.Rotation(1), rig.Rotation(3)};
     const double wrongValues[] = {platform::PlatformMath::Infinity<double>(),
-                                  platform::PlatformMath::QuietNaN<double>(), 1.0e60};
+                                  platform::PlatformMath::QuietNaN<double>(), 1.0e60,
+                                  // float에는 담기지만 부모와의 차이가 넘칠 수 있다.
+                                  -3.0e38};
     for (const double wrong : wrongValues) {
         Transform3d moved = rig.pose.Component(1);
         moved.translation.y = wrong;

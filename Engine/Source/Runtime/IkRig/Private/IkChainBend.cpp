@@ -1,13 +1,15 @@
 #include "IkChainBend.h"
 
-#include "IkMath.h"
-
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
+#include <IkRig/IkMath.h>
 
 namespace rocks::ik_detail {
 
 namespace {
+
+using ik_math::AxisOf;
+using ik_math::SafeNormal;
 
 // 다리와 본의 축이 이보다 덜 나란하면 그 축으로 굽을 방향을 정한다. 세 축 가운데 하나는 언제나
 // 0.58보다 작다.

@@ -1,13 +1,14 @@
 #include "IkPointFit.h"
 
-#include "IkMath.h"
-
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
+#include <IkRig/IkMath.h>
 
 namespace rocks::ik_detail {
 
 namespace {
+
+using ik_math::SafeNormal;
 
 constexpr int32 MaximumFitSteps = 50;
 

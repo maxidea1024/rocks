@@ -1,3 +1,4 @@
+#include <Core/Assert.h>
 #include <Core/Move.h>
 #include <IkRig/IkHierarchy.h>
 
@@ -116,6 +117,28 @@ bool IkHierarchy::IsAncestorOrSelf(uint32 ancestor, uint32 bone) const noexcept 
 
 Span<const uint32> IkHierarchy::Descendants(uint32 bone) const noexcept {
     return order_.View().Slice(place_[bone] + 1, branchSize_[bone] - 1);
+}
+
+Result<void> IkHierarchy::GatherPath(uint32 ancestor, uint32 bone,
+                                     Array<uint32>& out) const noexcept {
+    ROCKS_ASSERT(IsAncestorOrSelf(ancestor, bone));
+    out.Clear();
+    usize count = 1;
+    for (uint32 at = bone; at != ancestor; at = static_cast<uint32>(parents_[at])) {
+        ++count;
+    }
+
+    if (auto sized = out.TryResize(count); !sized) {
+        return sized;
+    }
+
+    uint32 at = bone;
+    for (usize link = count; link-- > 0;) {
+        out[link] = at;
+        at = static_cast<uint32>(parents_[at]);
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

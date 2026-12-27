@@ -2,12 +2,12 @@
 
 #include "IkBinding.h"
 #include "IkChainWork.h"
-#include "IkMath.h"
 #include "IkSettings.h"
 #include "IkSettingValues.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <IkRig/IkMath.h>
 #include <IkRig/LimbIk.h>
 
 namespace rocks {
@@ -37,13 +37,13 @@ public:
 // 사슬 전체를 돌려 끝이 goal 쪽을 보게 한다. 돌렸으면 참이다.
 bool AimLimb(IkChainWork& work, const Vec3d& goal) noexcept {
     const Vec3d hip = work.positions[0];
-    const Vec3d from = ik_detail::SafeNormal(work.positions.View().Last() - hip);
-    const Vec3d to = ik_detail::SafeNormal(goal - hip);
+    const Vec3d from = ik_math::SafeNormal(work.positions.View().Last() - hip);
+    const Vec3d to = ik_math::SafeNormal(goal - hip);
     if (from == Vec3d::Zero() || to == Vec3d::Zero() || from.Equals(to, AimTolerance)) {
         return false;
     }
 
-    work.Rotate(ik_detail::RotationBetween(from, to));
+    work.Rotate(ik_math::RotationBetween(from, to));
     return true;
 }
 
@@ -123,18 +123,18 @@ IkSolveOutcome LimbIkSolver::Solve(const IkSolveInput& input, IkPose& pose,
     // 비틀기의 각은 돌리기 전의 발에서 잰다.
     const usize last = chain_.Size() - 1;
     double twist = 0.0;
-    const Vec3d limbAxis = ik_detail::SafeNormal(limb.joints[last] - limb.joints[0]);
+    const Vec3d limbAxis = ik_math::SafeNormal(limb.joints[last] - limb.joints[0]);
     if (settings_.correctsTwist && limbAxis != Vec3d::Zero()) {
-        twist = ik_detail::AngleAround(
-            limbAxis, ik_detail::AxisOf(limb.rotations[last], settings_.endForwardAxis),
-            ik_detail::AxisOf(goal.rotation, settings_.endForwardAxis));
+        twist = ik_math::AngleAround(
+            limbAxis, ik_math::AxisOf(limb.rotations[last], settings_.endForwardAxis),
+            ik_math::AxisOf(goal.rotation, settings_.endForwardAxis));
     }
 
     // 본마다 새 자리에 맞게 가장 짧게 돌린다.
     for (usize link = 0; link < last; ++link) {
         limb.rotations[link] =
-            ik_detail::RotationBetween(limb.positions[link + 1] - limb.positions[link],
-                                       limb.joints[link + 1] - limb.joints[link]) *
+            ik_math::RotationBetween(limb.positions[link + 1] - limb.positions[link],
+                                     limb.joints[link + 1] - limb.joints[link]) *
             limb.rotations[link];
     }
 

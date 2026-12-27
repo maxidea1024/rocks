@@ -3,7 +3,6 @@
 #include "FullBodyIkRun.h"
 #include "FullBodyIkWork.h"
 #include "IkBinding.h"
-#include "IkMath.h"
 #include "IkSettings.h"
 #include "IkSettingValues.h"
 
@@ -11,6 +10,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
+#include <IkRig/IkMath.h>
 
 namespace rocks {
 
@@ -400,7 +400,7 @@ void FullBodyIkSolver::ReadPose(const IkPose& pose, FullBodyIkWork& work) const 
         }
 
         const Transform3d& bone = pose.Component(joints_[index].bone);
-        body.inputRotation = ik_detail::Renormalize(bone.rotation);
+        body.inputRotation = ik_math::Renormalize(bone.rotation);
         body.rotation = body.inputRotation;
         body.inputBonePosition = bone.translation;
         body.position += bone.translation;
@@ -551,16 +551,16 @@ IkSolveOutcome FullBodyIkSolver::Write(IkPose& pose, FullBodyIkWork& work) const
             position = body.position +
                        body.rotation.RotateVector(work.pins[static_cast<usize>(goal)].offset);
             rotation = body.rotation * body.inputRotation.Conjugate() *
-                       ik_detail::Renormalize(pose.Component(output.bone).rotation);
+                       ik_math::Renormalize(pose.Component(output.bone).rotation);
         }
 
         // 붙들어 둔 맨 위 본은 자기 목표의 회전도 따르지 않는다.
         const bool isPinnedRoot =
             output.body == 0 && settings_.rootBehavior == FullBodyIkRootBehavior::PinToInput;
         if (goal >= 0 && !isPinnedRoot) {
-            rotation = ik_detail::BlendRotation(rotation,
-                                                work.pins[static_cast<usize>(goal)].targetRotation,
-                                                targets_[static_cast<usize>(goal)].pinRotation);
+            rotation =
+                ik_math::BlendRotation(rotation, work.pins[static_cast<usize>(goal)].targetRotation,
+                                       targets_[static_cast<usize>(goal)].pinRotation);
         }
 
         work.bones[count] = output.bone;

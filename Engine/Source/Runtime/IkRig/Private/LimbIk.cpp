@@ -1,19 +1,19 @@
 #include "IkChainBend.h"
-#include "IkMath.h"
 
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/VectorUtility.h>
+#include <IkRig/IkMath.h>
 #include <IkRig/LimbIk.h>
 
 namespace rocks {
 
 namespace {
 
-using ik_detail::AxisOf;
 using ik_detail::MinimumBendOffset;
-using ik_detail::SafeNormal;
 using ik_detail::StraightLimbBend;
+using ik_math::AxisOf;
+using ik_math::SafeNormal;
 
 // 허벅지와 다리의 방향이 이보다 나란하면 굽은 쪽을 믿지 않는다.
 constexpr double StraightLimbDot = 0.99;

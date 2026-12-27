@@ -1,8 +1,8 @@
 #include "FullBodyIkRun.h"
-#include "IkMath.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/VectorUtility.h>
+#include <IkRig/IkMath.h>
 
 namespace rocks {
 
@@ -18,7 +18,7 @@ double SignedAngle(const Vec3d& from, const Vec3d& to, const Vec3d& axis) noexce
 
 // axis에 수직인 평면에 비친 방향이다. axis는 단위다. axis와 나란하면 0이다.
 Vec3d FlatDirection(const Vec3d& direction, const Vec3d& axis) noexcept {
-    return ik_detail::SafeNormal(direction - ProjectOntoUnit(direction, axis));
+    return ik_math::SafeNormal(direction - ProjectOntoUnit(direction, axis));
 }
 
 } // namespace
@@ -165,7 +165,7 @@ void FullBodyIkRun::LimitAxesExactly(usize index, const Quatd& rest) noexcept {
     const FullBodyIkJoint& joint = joints_[index];
     Quatd& rotation = bodies_[index].rotation;
     const auto turn = [&rotation](const Vec3d& around, double angle) noexcept {
-        rotation = ik_detail::Renormalize(Quatd::FromUnitAxisAngle(around, angle) * rotation);
+        rotation = ik_math::Renormalize(Quatd::FromUnitAxisAngle(around, angle) * rotation);
     };
     const Vec3d restZ = rest.GetAxisZ();
     // X와 Y는 본의 Z축이 기운 각이다. 하나를 0 쪽으로 돌리면 다른 것의 각도 줄기만 하므로 차례로
@@ -199,7 +199,7 @@ void FullBodyIkRun::LimitAxesExactly(usize index, const Quatd& rest) noexcept {
     const Vec3d bodyZ = rotation.GetAxisZ();
     const Vec3d wanted = Quatd::FromUnitAxisAngle(restZ, nearest).RotateVector(restY);
     const double upright = Dot(bodyZ, restZ);
-    const Vec3d axisY = ik_detail::SafeNormal(wanted * upright - restZ * Dot(bodyZ, wanted));
+    const Vec3d axisY = ik_math::SafeNormal(wanted * upright - restZ * Dot(bodyZ, wanted));
     // 본의 Z축이 restZ에 수직이면 Y축의 방향이 정해지지 않는다.
     if (math::Abs(upright) > AlignedAxes && axisY != Vec3d::Zero()) {
         turn(bodyZ, SignedAngle(bodyY, upright < 0.0 ? -axisY : axisY, bodyZ));
@@ -210,8 +210,8 @@ void FullBodyIkRun::AlignAxes(usize index, const Vec3d& parentAxis, const Vec3d&
                               bool isExact) noexcept {
     FullBodyIkBody& body = bodies_[index];
     if (isExact) {
-        body.rotation = ik_detail::Renormalize(ik_detail::RotationBetween(childAxis, parentAxis) *
-                                               body.rotation);
+        body.rotation =
+            ik_math::Renormalize(ik_math::RotationBetween(childAxis, parentAxis) * body.rotation);
         return;
     }
 
@@ -276,8 +276,8 @@ void FullBodyIkRun::Turn(usize index, const Vec3d& turn) noexcept {
     Quatd& rotation = bodies_[index].rotation;
     const Quatd change = Quatd(limited.x, limited.y, limited.z, 0.0) * rotation;
     rotation =
-        ik_detail::Renormalize(Quatd(rotation.x + change.x * 0.5, rotation.y + change.y * 0.5,
-                                     rotation.z + change.z * 0.5, rotation.w + change.w * 0.5));
+        ik_math::Renormalize(Quatd(rotation.x + change.x * 0.5, rotation.y + change.y * 0.5,
+                                   rotation.z + change.z * 0.5, rotation.w + change.w * 0.5));
 }
 
 } // namespace rocks

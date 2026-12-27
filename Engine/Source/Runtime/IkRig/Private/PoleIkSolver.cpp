@@ -2,12 +2,12 @@
 
 #include "IkBinding.h"
 #include "IkChainWork.h"
-#include "IkMath.h"
 #include "IkSettings.h"
 #include "IkSettingValues.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <IkRig/IkMath.h>
 
 namespace rocks {
 
@@ -68,16 +68,15 @@ IkSolveOutcome PoleIkSolver::Solve(const IkSolveInput& input, IkPose& pose,
     const Vec3d start = chain.positions[0];
     const Vec3d end = chain.positions.View().Last();
     const Quatd endRotation = chain.rotations.View().Last();
-    const Vec3d axis = ik_detail::SafeNormal(end - start);
+    const Vec3d axis = ik_math::SafeNormal(end - start);
     if (axis == Vec3d::Zero()) {
         return IkSolveOutcome::Unchanged;
     }
 
     // 방향으로 재므로 거리가 멀어도 선에 가까우면 각을 정하지 않는다.
-    const double angle =
-        ik_detail::AngleAround(axis, ik_detail::SafeNormal(chain.positions[1] - start),
-                               ik_detail::SafeNormal(goal.position - start)) *
-        static_cast<double>(settings_.alpha);
+    const double angle = ik_math::AngleAround(axis, ik_math::SafeNormal(chain.positions[1] - start),
+                                              ik_math::SafeNormal(goal.position - start)) *
+                         static_cast<double>(settings_.alpha);
     if (angle == 0.0) {
         return IkSolveOutcome::Unchanged;
     }

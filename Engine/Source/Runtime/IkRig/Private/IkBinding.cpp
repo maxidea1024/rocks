@@ -43,25 +43,15 @@ Result<bool> GatherChain(const IkBindContext& context, Name start, Name end, usi
         return Result<bool>::Success(false);
     }
 
-    usize count = 1;
-    for (int32 bone = last; bone != first;
-         bone = hierarchy.ParentIndex(static_cast<uint32>(bone))) {
-        ++count;
+    if (auto gathered =
+            hierarchy.GatherPath(static_cast<uint32>(first), static_cast<uint32>(last), out);
+        !gathered) {
+        return Result<bool>::Failure(gathered.Error());
     }
 
-    if (count < minimumBones) {
+    if (out.Size() < minimumBones) {
         report = {IkBindIssue::ChainTooShort, end};
         return Result<bool>::Success(false);
-    }
-
-    if (auto sized = out.TryResize(count); !sized) {
-        return Result<bool>::Failure(sized.Error());
-    }
-
-    int32 bone = last;
-    for (usize link = count; link-- > 0;) {
-        out[link] = static_cast<uint32>(bone);
-        bone = hierarchy.ParentIndex(static_cast<uint32>(bone));
     }
 
     return Result<bool>::Success(true);

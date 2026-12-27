@@ -1,10 +1,9 @@
-#include "IkMath.h"
-
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/VectorUtility.h>
+#include <IkRig/IkMath.h>
 
-namespace rocks::ik_detail {
+namespace rocks::ik_math {
 
 Vec3d SafeNormal(const Vec3d& vector) noexcept {
     return vector.NormalizedOr(Vec3d::Zero(), math::KindaSmallNumber<double>);
@@ -66,4 +65,4 @@ Quatd ScaleRotation(const Quatd& rotation, const Vec3& axisAlpha) noexcept {
         .ToQuaternion();
 }
 
-} // namespace rocks::ik_detail
+} // namespace rocks::ik_math

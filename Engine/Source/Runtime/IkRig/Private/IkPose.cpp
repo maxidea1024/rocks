@@ -6,14 +6,17 @@ namespace rocks {
 
 namespace {
 
-// 내보낼 때 float으로 담을 수 있는 자리인지 본다.
-bool IsStorableIkPosition(const Vec3d& position) noexcept {
-    return Vec3(position).IsFinite();
+// 이보다 먼 자리나 큰 크기는 받지 않는다(cm). 부모와의 차이나 부모의 크기로 나눈 local도 float에
+// 담겨야 한다.
+constexpr double MaximumIkCoordinate = 1.0e18;
+
+bool IsStorableIkVector(const Vec3d& vector) noexcept {
+    return vector.IsFinite() && vector.GetAbs().MaxComponent() <= MaximumIkCoordinate;
 }
 
 bool IsStorableIkTransform(const Transform3d& component) noexcept {
-    return IsStorableIkPosition(component.translation) && component.rotation.IsFinite() &&
-           Vec3(component.scale).IsFinite();
+    return IsStorableIkVector(component.translation) && component.rotation.IsFinite() &&
+           IsStorableIkVector(component.scale);
 }
 
 // 상대 변환을 구할 때 0으로 보는 크기가 있는지 본다(Transform3d::RelativeToDiscardShear와 같은
@@ -135,7 +138,7 @@ bool IkPose::MoveBones(Span<const uint32> bones, Span<const Vec3d> positions,
     ROCKS_ASSERT(!bones.IsEmpty() && positions.Size() == bones.Size() &&
                  rotations.Size() == bones.Size());
     for (usize index = 0; index < bones.Size(); ++index) {
-        if (!IsStorableIkPosition(positions[index]) || !rotations[index].IsFinite()) {
+        if (!IsStorableIkVector(positions[index]) || !rotations[index].IsFinite()) {
             return false;
         }
     }

@@ -1,12 +1,12 @@
 #include "BodyMoverIkSolver.h"
 
 #include "IkBinding.h"
-#include "IkMath.h"
 #include "IkPointFit.h"
 #include "IkSettings.h"
 #include "IkSettingValues.h"
 
 #include <Core/Math/MathUtility.h>
+#include <IkRig/IkMath.h>
 
 namespace rocks {
 
@@ -138,8 +138,8 @@ IkSolveOutcome BodyMoverIkSolver::Solve(const IkSolveInput& input, IkPose& pose,
     const Vec3d move = offset * weight * static_cast<double>(settings_.positionAlpha);
     const Quatd fitted =
         ik_detail::FitRotation(points.from.View(), points.to.View(), fromCenter, toCenter);
-    const Quatd turn = ik_detail::BlendRotation(
-        Quatd::Identity(), ik_detail::ScaleRotation(fitted, settings_.rotationAxisAlpha),
+    const Quatd turn = ik_math::BlendRotation(
+        Quatd::Identity(), ik_math::ScaleRotation(fitted, settings_.rotationAxisAlpha),
         static_cast<double>(settings_.rotationAlpha));
     if (move == Vec3d::Zero() && turn == Quatd::Identity()) {
         return IkSolveOutcome::Unchanged;

@@ -1,10 +1,10 @@
 #include "FullBodyIkRun.h"
-#include "IkMath.h"
 #include "IkPointFit.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/VectorUtility.h>
+#include <IkRig/IkMath.h>
 
 namespace rocks {
 
@@ -85,10 +85,10 @@ void FullBodyIkRun::MoveWithGoals(Span<Vec3d> points, Span<Vec3d> movedPoints) n
     const Vec3d toCenter = ik_detail::CenterOf(to);
     const Vec3d move = (toCenter - fromCenter) * Vec3d(pull.positionAxisAlpha) *
                        static_cast<double>(pull.positionAlpha);
-    const Quatd turn = ik_detail::BlendRotation(
+    const Quatd turn = ik_math::BlendRotation(
         Quatd::Identity(),
-        ik_detail::ScaleRotation(ik_detail::FitRotation(from, to, fromCenter, toCenter),
-                                 pull.rotationAxisAlpha),
+        ik_math::ScaleRotation(ik_detail::FitRotation(from, to, fromCenter, toCenter),
+                               pull.rotationAxisAlpha),
         static_cast<double>(pull.rotationAlpha));
     const Vec3d origin = bodies_[0].position;
     for (FullBodyIkBody& body : bodies_) {
@@ -134,7 +134,7 @@ void FullBodyIkRun::BendTowardPreferredAngles(const FullBodyIkTarget& target,
             const Rotator<double> bend(MissingBend(preferred.pitch * squash, angles.Value().pitch),
                                        MissingBend(preferred.yaw * squash, angles.Value().yaw),
                                        MissingBend(preferred.roll * squash, angles.Value().roll));
-            body.rotation = ik_detail::Renormalize(body.rotation * bend.ToQuaternion());
+            body.rotation = ik_math::Renormalize(body.rotation * bend.ToQuaternion());
         }
 
         if (link == pin.chainRoot) {
@@ -156,10 +156,10 @@ void FullBodyIkRun::PullChain(const FullBodyIkTarget& target, const FullBodyIkPi
     const Vec3d start = root.position + root.rotation.RotateVector(root.boneOffset);
     const Vec3d current = end.position + end.rotation.RotateVector(pin.offset) - start;
     const Vec3d wanted = pin.target - start;
-    const Quatd turn = ik_detail::BlendRotation(Quatd::Identity(),
-                                                ik_detail::RotationBetween(current, wanted), alpha);
+    const Quatd turn =
+        ik_math::BlendRotation(Quatd::Identity(), ik_math::RotationBetween(current, wanted), alpha);
     const Vec3d stretch =
-        ik_detail::SafeNormal(wanted) * ((wanted.Length() - current.Length()) * alpha);
+        ik_math::SafeNormal(wanted) * ((wanted.Length() - current.Length()) * alpha);
     // 목표에 가까운 막대일수록 많이 옮긴다.
     double distance = 0.0;
     double length = pin.length;

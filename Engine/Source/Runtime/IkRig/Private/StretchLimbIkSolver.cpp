@@ -3,11 +3,11 @@
 #include "IkBinding.h"
 #include "IkChainBend.h"
 #include "IkChainWork.h"
-#include "IkMath.h"
 #include "IkSettings.h"
 #include "IkSettingValues.h"
 
 #include <Core/Math/MathUtility.h>
+#include <IkRig/IkMath.h>
 
 namespace rocks {
 
@@ -179,7 +179,7 @@ IkSolveOutcome StretchLimbIkSolver::Solve(const IkSolveInput& input, IkPose& pos
     const Vec3d start = limb.positions[0];
     const Vec3d toGoal = goal.position - start;
     if (settings_.orientsToGoal) {
-        limb.Rotate(ik_detail::RotationBetween(limb.positions.View().Last() - start, toGoal));
+        limb.Rotate(ik_math::RotationBetween(limb.positions.View().Last() - start, toGoal));
     }
 
     double restLength = 0.0;
@@ -213,14 +213,14 @@ IkSolveOutcome StretchLimbIkSolver::Solve(const IkSolveInput& input, IkPose& pos
 
     for (usize link = 0; link + 1 < chain_.Size(); ++link) {
         limb.rotations[link] =
-            ik_detail::RotationBetween(limb.before[link + 1] - limb.before[link],
-                                       limb.positions[link + 1] - limb.positions[link]) *
+            ik_math::RotationBetween(limb.before[link + 1] - limb.before[link],
+                                     limb.positions[link + 1] - limb.positions[link]) *
             limb.rotations[link];
     }
 
     Quatd& endRotation = limb.rotations.View().Last();
-    endRotation = ik_detail::BlendRotation(endRotation, goal.rotation,
-                                           static_cast<double>(settings_.endRotationAlpha));
+    endRotation = ik_math::BlendRotation(endRotation, goal.rotation,
+                                         static_cast<double>(settings_.endRotationAlpha));
     return pose.MoveBones(chain_.View(), limb.positions.View(), limb.rotations.View())
                ? IkSolveOutcome::Changed
                : IkSolveOutcome::Rejected;
@@ -245,15 +245,14 @@ void StretchLimbIkSolver::Squash(StretchLimbIkWork& work, double restLength) con
         return;
     }
 
-    const Vec3d direction = ik_detail::SafeNormal(pole);
+    const Vec3d direction = ik_math::SafeNormal(pole);
     const double amount =
         static_cast<double>(settings_.squashStrength) * (1.0 - lengthSquared / fullLengthSquared);
     for (usize link = 1; link + 1 < chain_.Size(); ++link) {
         const Vec3d offset = work.positions[link] - start;
         const Vec3d outward =
-            squash_[link].isSet
-                ? work.rotations[link].RotateVector(squash_[link].local)
-                : ik_detail::SafeNormal(offset - ProjectOntoUnit(offset, direction));
+            squash_[link].isSet ? work.rotations[link].RotateVector(squash_[link].local)
+                                : ik_math::SafeNormal(offset - ProjectOntoUnit(offset, direction));
         work.positions[link] +=
             outward * (amount * StretchSquashShape(settings_.squashMode, alongChain_[link]));
     }
@@ -261,7 +260,7 @@ void StretchLimbIkSolver::Squash(StretchLimbIkWork& work, double restLength) con
 
 void StretchLimbIkSolver::BendStraight(StretchLimbIkWork& work, const Vec3d& pole,
                                        double restLength) const noexcept {
-    const Vec3d direction = ik_detail::SafeNormal(pole);
+    const Vec3d direction = ik_math::SafeNormal(pole);
     if (direction == Vec3d::Zero() || pole.Length() >= restLength) {
         return;
     }

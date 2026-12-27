@@ -53,6 +53,10 @@ public:
     // bone 아래의 모든 본이다. 부모가 자식보다 앞이고, 한 가지의 본은 이어져 있다.
     Span<const uint32> Descendants(uint32 bone) const noexcept;
 
+    // ancestor에서 bone까지 이어지는 본을 조상부터 out에 담는다. out의 앞 내용은 지운다. ancestor는
+    // bone의 조상이거나 같은 본이어야 한다. 오류: OutOfMemory.
+    Result<void> GatherPath(uint32 ancestor, uint32 bone, Array<uint32>& out) const noexcept;
+
     // 기준 pose의 component 변환이다.
     const Transform3d& ReferenceComponent(uint32 bone) const noexcept {
         return referenceComponent_[bone];

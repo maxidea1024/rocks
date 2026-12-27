@@ -325,6 +325,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::IkRigChain::endBone",
+      "id": "51148f2eec2c48e78115dc38e8d9e5f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigChain::goal",
+      "id": "5234bb451bf8465faaf55572e55c13b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigChain::name",
+      "id": "aed76240f8f44d9abc3dd87d966ca462",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IkRigChain::startBone",
+      "id": "b3c87bf994754426968c5d300bba2905",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::IkRigGoal::bone",
       "id": "e62d2ab4b7d543909cb9ba4768bab7db",
       "aliases": [],
@@ -726,6 +754,13 @@
       "kind": "type",
       "name": "rocks::IkRig",
       "id": "93525492b33f4a339c430cb1e0a16907",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IkRigChain",
+      "id": "6a42a40c047b428e82b8f58dd83b4d1b",
       "aliases": [],
       "retired": false
     },
