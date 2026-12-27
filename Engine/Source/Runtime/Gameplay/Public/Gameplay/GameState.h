@@ -186,8 +186,6 @@ private:
     friend class GameDirector;
     friend class GameInstance;
     friend class Pawn;
-    // 시험이 서버의 번호와 받은 값을 바로 쓴다(Private/ReceivedPlayTestAccess.h — Tests/ 전용).
-    friend struct detail::ReceivedPlayTestAccess;
 
     Result<void> SetAccountId(StringView accountId) noexcept;
     void SetInactive(bool inactive) noexcept;

@@ -124,6 +124,11 @@ struct SessionWorld final : public NetSessionServerHandler {
 
 // 접속자가 받은 상태를 실제로 읽는 World다. 알린 설정과 다르게 쓴 레코드는 읽지 못한다.
 struct PeerWorld final : public NetSessionClientHandler {
+    // subsystems는 World가 끝날 때까지 있어야 한다.
+    explicit PeerWorld(Span<const WorldSubsystemType> subsystems = {}) noexcept
+        : client(true, subsystems, WorldTypes::Engine) {
+    }
+
     void OnJoinAccepted(const NetJoinAccepted& accepted) noexcept override {
         NetClientReplicationDesc desc;
         desc.recordGuards = (accepted.stateChecks & NetCheckRecordGuards) != 0;
@@ -148,7 +153,7 @@ struct PeerWorld final : public NetSessionClientHandler {
     }
 
     // 서버가 엔진이다.
-    ClientWorld client{true, {}, WorldTypes::Engine};
+    ClientWorld client;
 };
 
 // 서버 World와 그 서버에 접속하는 엔진이다. World의 메모리 함정이 엔진보다 오래 산다.

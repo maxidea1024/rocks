@@ -6,7 +6,7 @@
 #include <Gameplay/PlayerController.h>
 
 // 시험이 로그인을 거치지 않고 복제할 값을 정하는 모듈 내부 접근점이다(Docs/Design/GameNetworking
-// 6.65절). 서버의 번호는 GameInstance만 매기고 계정은 로그인만 적으므로, Tests/ 소스만
+// 6.65절). 서버의 번호는 GameInstance만 매기고 경기 시작은 GameDirector만 하므로, Tests/ 소스만
 // include한다(정책 검사 test-access-include).
 namespace rocks::detail {
 
@@ -36,16 +36,9 @@ struct ReceivedPlayTestAccess {
         controller.OnPossessionReplicated();
     }
 
-    static Result<void> SetAccountId(PlayerState& state, StringView account) noexcept {
-        return state.SetAccountId(account);
-    }
-
-    static Result<void> Deactivate(PlayerState& state) noexcept {
-        return state.Deactivate(0.0);
-    }
-
-    static Result<void> Reactivate(PlayerState& state, ObjectHandle controller) noexcept {
-        return state.Reactivate(controller);
+    // Director 없는 서버 World에서 게임이 시작한 것으로 한다. 알리는 것은 부르는 쪽이 한다.
+    static void SetHasBegunPlay(GameState& state, bool begun) noexcept {
+        state.hasBegunPlay_ = begun;
     }
 };
 
