@@ -188,8 +188,11 @@ public abstract class TestsModule : ModuleRules
         // trip the asset package.
         ["IkRig"] = ["IkRigTestFixtures", "AssetRuntime", "AssetTestFixtures", "ContentHashing"],
         // The IK rig node tests (Docs/Design/IkRig section 5.5) play graphs with the scenes of the AnimationGraph tests, compile a graph that uses
-        // a rig asset with the scenes of the AnimationGraphTools tests and turn the node off through the config test support.
-        ["IkRigAnimation"] = ["AnimationGraphTools", "AnimationTools", "AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing"],
+        // a rig asset with the scenes of the AnimationGraphTools tests and turn the node off through the config test support. The component tests
+        // attach skeletal meshes with the scenes of the WorldIntegration tests and give goals from a Sparks script.
+        ["IkRigAnimation"] = ["AnimationGraphTools", "AnimationTools", "AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing",
+            "ObjectSerialization", "Physics", "ReflectionTestFixtures", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost",
+            "WorldIntegration", "WorldTestFixtures"],
         ["PoseRetarget"] = ["PoseRetargetTestFixtures", "IkRigTestFixtures", "AssetRuntime", "AssetTestFixtures", "ContentHashing"],
         ["PoseRetargetTools"] = ["PoseRetargetTestFixtures", "IkRigTestFixtures", "AssetDatabase", "AssetRuntime", "AssetTestFixtures", "ContentHashing", "Curves"],
         // The gameplay interaction tests (Docs/Design/SmartObject section 6.6) run trees of the StateTree test scene on slots of the smart object

@@ -16,4 +16,7 @@ RegisterIkRigAnimationSettings(config::ConfigContext& context) noexcept;
 // IK Rig 노드가 푸는지다(CVar animation.ik_rig.enabled — Docs/Design/IkRig 5.2절).
 bool IsIkRigEnabled() noexcept;
 
+// 모든 IkRigComponent의 목표를 그리는지다(CVar animation.ik_rig.draw_goals — 같은 문서 5.3절).
+bool DrawsAllIkGoals() noexcept;
+
 } // namespace rocks

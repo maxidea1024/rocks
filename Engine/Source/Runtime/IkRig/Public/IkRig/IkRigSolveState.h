@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
@@ -60,6 +61,12 @@ public:
     // 지금 pose를 입력으로 보고 목표에 맞게 고친다. 연결한 뒤에 부른다. pose의 뼈대는 연결한 메시와
     // 본의 수와 차례가 같아야 한다. 기준 pose는 달라도 된다. 할당하지 않는다.
     IkRigSolveResult Solve(const IkRigSolveInput& input, IkPose& pose) noexcept;
+
+    // 마지막 Solve에서 솔버가 본 목표다. 순서는 Binding()->GoalBones()와 같다. 디버그 표시가 쓴다.
+    // 풀기 전에는 모두 기본값이다.
+    Span<const IkResolvedGoal> ResolvedGoals() const noexcept {
+        return resolved_.View();
+    }
 
 private:
     // Template().Goals()마다의 값이다.

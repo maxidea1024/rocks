@@ -1,3 +1,4 @@
+#include "IkGoalRecorder.h"
 #include "IkRigAnimationSettings.h"
 #include "IkRigNodeSettings.h"
 
@@ -16,7 +17,10 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Move.h>
 #include <IkRig/IkBindIssue.h>
+#include <IkRig/IkGoalBone.h>
 #include <IkRig/IkHierarchyInput.h>
+#include <IkRig/IkPose.h>
+#include <IkRig/IkResolvedGoal.h>
 #include <IkRig/IkRig.generated.h>
 #include <IkRig/IkRig.h>
 #include <IkRig/IkRigBinding.h>
@@ -296,7 +300,39 @@ private:
             context.ReportInvalid();
         }
 
+        const IkGoalInput* const given = context.Options().inputs.Find<IkGoalInput>();
+        if (given != nullptr && given->recorder != nullptr && !context.Options().isQuery) {
+            Record(input.componentToWorld, *given->recorder);
+        }
+
         return result.isChanged;
+    }
+
+    // 푼 목표를 디버그 표시에 남긴다. 어느 목표를 그릴지는 받는 쪽이 고른다.
+    void Record(const Transform3d& componentToWorld,
+                detail::IkGoalRecorder& recorder) const noexcept {
+        recorder.Begin(this);
+        const Span<const IkGoalBone> bones = runner_.Binding()->GoalBones();
+        const Span<const IkResolvedGoal> goals = runner_.ResolvedGoals();
+        const IkPose& solved = runner_.SolvedPose();
+        for (usize index = 0; index < bones.Size(); ++index) {
+            const IkGoalBone& bone = bones[index];
+            if (!solved.IsEvaluated(bone.bone)) {
+                continue;
+            }
+
+            const IkResolvedGoal& goal = goals[index];
+            detail::IkGoalRecord record;
+            record.goal = bone.goal;
+            record.targetPosition = componentToWorld.TransformPoint(goal.targetPosition);
+            record.targetRotation = componentToWorld.rotation * goal.targetRotation;
+            record.position = componentToWorld.TransformPoint(goal.position);
+            record.rotation = componentToWorld.rotation * goal.rotation;
+            record.bonePosition =
+                componentToWorld.TransformPoint(solved.Component(bone.bone).translation);
+            record.isEnabled = goal.isEnabled;
+            recorder.Add(record);
+        }
     }
 
     IkRigRunner runner_;
