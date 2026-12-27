@@ -75,6 +75,12 @@ public:
     // 배율이 1이 아닐 때 구간마다 빠르기를 달리할 커브다(5.5절). curves에 있는 이름이어야 한다.
     // 값이 큰 구간이 더 많이 빨라지거나 느려진다. 비어 있으면 모든 구간의 빠르기가 같다.
     ROCKS_PROPERTY(Edit, Category = "Time Stretch") Name timeStretchCurve;
+    // 블렌드 아웃하는 동안 애니메이션 그래프의 재생을 이끌 동기 그룹이다(UE SyncGroup —
+    // Docs/Design/AnimationGraph 18.9절). 비어 있으면 이끌지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Sync") Name syncGroup;
+    // 동기 마커를 뽑을 트랙의 슬롯이다. slotTracks에 있어야 한다. 비어 있으면 첫 트랙이다.
+    // syncGroup이 있을 때만 쓴다.
+    ROCKS_PROPERTY(Edit, Category = "Sync") Name syncSlot;
 };
 
 // 새 컴포지션에 기본 트랙(DefaultSlot, 세그먼트 없음)과 기본 섹션(Default, 0초)을 넣는다. 에셋을

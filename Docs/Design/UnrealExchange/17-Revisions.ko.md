@@ -75,8 +75,13 @@
 - 개정 73(2026-12-24): AnimationComposition ACM11b — AnimMontage의 `TimeStretchCurveName`을 `timeStretchCurve`로 옮긴다(21.5절, 21.6절).
 - 개정 74(2026-12-24): 규칙을 어긴 컴포지션의 임포트 경고를 새 코드 `AnimationCompositionNotPlayable`로 바꾼다(21.5절). 묶음에 없는 블렌드 커브를 가리키는 AnimMontage의 임포트가 실패하던 것을 고친다.
 - 개정 75(2026-12-25): golden 묶음을 AnimMontage와 블렌드 커브까지 넣어 다시 만들었다(에셋 14개 — 12.3절). 시험 `UnrealExchange_GoldenAnimationComposition`이 임포트·쿠킹·로드한 재생 자료의 위치를 UE가 잰 값과 비교한다(21.7절 ACM9d의 남은 부분). 다시 만들면 바뀌는 GUID는 시험이 묶음에서 읽고, 하위 객체 참조는 그 에셋의 의존으로 본다.
+- 개정 76(2026-12-25): 애니메이션 블렌드(23장 — AnimationBlend AB7)의 설계를 적었다. UE Blend Space 네 클래스를 `AnimationBlend`로 옮긴다. 스켈레톤 임포트가 `BlendMask` 프로필도 옮기게 고쳤다(21.8절). UE Blend Space의 본별 속도가 이 방식만 고르기 때문이다.
+- 개정 77(2026-12-25): 애니메이션 블렌드(23장)를 구현했다(AB7a–AB7d). UE 플러그인의 추출, 임포트 서비스 `ImportAnimationBlend`, 임포터 `unreal_blend_space`, golden 묶음 `GoldenBlend`(12.3절)다. 덤프에 나오지 않는 폐기 프로퍼티를 설정 표에서 뺐다(23.6절).
 - 개정 80(2026-12-24): 물리 에셋(22장 — UX12a·b·c). `PhysicsAsset`이 범위 안이 된다. 덤프에 없는 충돌 끔 쌍과 constraint 기본 프로필을 `data`에 싣고, 형상 읽기를 정적 메시와 함께 쓰며, 스킨 메시·천의 참조를 잇는다. 묶음에 없는 물리 에셋은 비워 두고 경고만 낸다. golden은 `GoldenCloth`를 다시 만들고 `Golden`에서는 물리 에셋 파일 하나만 바꾼다.
 - 개정 81(2026-12-24): 천의 `PhysicalMeshData.VertexColors`를 `ClothSimMesh::colors`로 읽음(20.2절 2번 — 메시 편집기 15.3절). 수가 정점 수와 다르거나 칸이 0–255 밖이면 `CorruptBundle`. UE exporter와 묶음 형식은 그대로.
 - 개정 82(2026-12-25): 스킨 메시의 커브 정보(메시 편집기 17.11절 MX9g3). 메시의 `UAnimCurveMetaData`를 `data.curves`로 내보내고 `SkeletalMeshImportSpec::curves`로 옮긴다(6.3절 3번, 6.4절 2번). `AssetUserData`는 스켈레톤처럼 코드가 본다. `data.curves`가 없는 앞 판 묶음에 커브 메타데이터가 있으면 경고로 알린다. 스켈레톤과 스킨 메시의 `AssetUserDataEditorOnly`도 같은 규칙으로 본다.
-- 개정 83(2026-12-26): Substrate 프로젝트의 `BLEND_TranslucentColoredTransmittance`를 같은 값으로 옮긴다(8.8절 3번). 렌더러가 색 투과를 그리게 되어 경고를 지웠다. 머티리얼과 인스턴스 임포터 버전을 올렸다.
-- 개정 84(2026-12-27): 머티리얼 설정 표가 변위를 옮긴다(8.7절 7번, MaterialSystem 개정 184): `bEnableTessellation`·`DisplacementScaling`·`bEnableDisplacementFade`·`DisplacementFadeRange` → `traits.displacement`(행 묶음 `displacement`). 옮김 82, 버림 29, 필드 없음 38이다.
+- 개정 83(2026-12-26): AnimMontage의 `SyncGroup`과 `SyncSlotIndex`를 컴포지션의 `syncGroup`과 `syncSlot`으로 옮긴다(21장). 경고하고 버리던 것을 바꾼다.
+- 개정 84(2026-12-26): AnimMontage의 섹션과 이벤트의 연결 방법과 슬롯을 옮긴다(21.4절). 키가 없는 묶음은 기본값으로 읽는다. 디스크에서 연 UE 에셋의 슬롯은 늘 첫 슬롯이다.
+- 개정 85(2026-12-26): Blend Space의 편집기 전용 값(미리 보기 메시, 바탕 클립, 축의 분석 설정, 표본의 `bIncludeInAnalyseAll`)을 옮긴다(23장). 추출의 `data`에 키 셋을 더했고, 없는 묶음은 기본값으로 읽는다. 임포터 `unreal_blend_space`의 판이 2다.
+- 개정 86(2026-12-26): Substrate 프로젝트의 `BLEND_TranslucentColoredTransmittance`를 같은 값으로 옮긴다(8.8절 3번). 렌더러가 색 투과를 그리게 되어 경고를 지웠다. 머티리얼과 인스턴스 임포터 버전을 올렸다.
+- 개정 87(2026-12-27): 머티리얼 설정 표가 변위를 옮긴다(8.7절 7번, MaterialSystem 개정 184): `bEnableTessellation`·`DisplacementScaling`·`bEnableDisplacementFade`·`DisplacementFadeRange` → `traits.displacement`(행 묶음 `displacement`). 옮김 82, 버림 29, 필드 없음 38이다.

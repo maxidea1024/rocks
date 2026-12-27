@@ -21,13 +21,19 @@
 | ACM9b | `CurveFloat` 추출과 임포트 | 없음 |
 | ACM9c | UE 플러그인의 AnimMontage 추출 | 없음 |
 | ACM9d | 컴포지션 임포트 서비스와 교환 임포터 | ACM9a–c |
-| ACM10 | Strata 편집기 | ACM6b, 레벨 밖 미리 보기 화면 |
+| ACM10a | 편집 계산(`AnimationCompositionDraft`), 연결 방법 필드와 임포트, 재생 옵션 `autoBlendOut`([13.4·13.7절](13-EditorDetail.ko.md)) | ACM6b |
+| ACM10b | `TrackLaneView`의 확장(13.5절) | UiToolkit UH7f |
+| ACM10c–ACM10f | Strata 편집기: 타임라인, 미리 보기, 이벤트와 커브, Slot Manager(13.1절) | ACM10a, ACM10b, 애니메이션 그래프의 AG9b·AG9c |
 | ACM11a1 | 본별 블렌드(7.3절): 스켈레톤의 `blendProfiles`, 블렌드의 `boneProfile`, 본별 슬롯 블렌드 | ACM6b |
 | ACM11a2 | 관성 블렌드(7.4절): `PoseInertializer`, 블렌드의 `mode`, 컴포넌트 연결 | ACM11a1 |
 | ACM11a3 | UE의 Blend Profile과 `BlendModeIn`·`BlendModeOut`·`BlendProfileIn`·`BlendProfileOut` 임포트(UnrealExchange 21.8절) | ACM11a1, ACM11a2, ACM9d |
 | ACM11b | 시간 늘이기(5.5절, UE Time Stretch Curve): `timeStretchCurve`, 굽기, `AnimationCompositionStretch`, 재생기 연결, 임포트 | ACM5, ACM9d |
-| ACM11c | 동기 그룹과 마커, 컴포지션끼리 맞추기 | 애니메이션 그래프의 동기 그룹 |
+| ACM11c1 | 동기 그룹과 마커: `syncGroup`, `syncSlot`, 블렌드 아웃하는 컴포지션이 그래프의 동기 그룹을 이끈다 | [애니메이션 그래프](../AnimationGraph/11-StagesTests.ko.md)의 동기 그룹(AG6). AG6의 4단계로 함께 한다 |
+| ACM11c2 | 컴포지션끼리 맞추기(UE `MontageSync_Follow`) | ACM11c1 |
 | ACM11d | 파생 컴포지션: 부모의 구성을 쓰고 클립만 바꾸기(UE Child Montage) | ACM10 |
+| ACM12a | 움직임이 나온 재생 읽기(8.6절): `AnimationCompositionRootMotionSource`, `RootMotionSources` | ACM7 |
+| ACM12b | 한 순간의 본 변환(8.7절): `ExtractAnimationCompositionBoneTransform` | ACM3 |
+| ACM12c | 이벤트의 설정(8.8절): `ClipEventSettings`, `ClipEvent::settings`, 복사하는 곳, 쿠킹 | ACM10a |
 
 ACM6b가 끝나면 게임 코드에서 컴포지션을 재생할 수 있다. 네트워킹 NW20은 ACM7까지 필요하다. ACM11의 데이터 필드는 그 단계에서 더한다. 쓰지 않는 필드를 먼저 만들지 않는다. ACM9는 옮기지 못한 설정을 항목별로 경고한다.
 
@@ -55,3 +61,6 @@ ACM6b가 끝나면 게임 코드에서 컴포지션을 재생할 수 있다. 네
 - **이어받기:** 재생 중간의 상태로 시작한 재생이 처음부터 재생한 것과 위치와 가중이 같은지 본다.
 - **할당 실패:** 모든 할당 위치에서 실패시켜 재생 상태가 그대로인지 본다.
 - **UE 비교:** 같은 AnimMontage를 UE 5.8에서 고정 60 Hz로 재생한 위치, 가중, root motion을 기준값으로 저장해 비교한다. 9장의 다른 점은 허용 차이를 따로 적는다.
+- **움직임이 나온 재생:** 항목을 이어 붙인 값이 돌려준 움직임과 같은지, `ranges`에서 다시 뽑은 값이 `motion`과 같은지를 정방향, 역방향, 반복, 즉시 이벤트로 나뉜 진행, 도중에 시작한 블렌드 아웃에서 본다. 갖고 있던 움직임과 함께 돌려줄 때 같은 재생의 두 항목과 순서, 끝난 재생의 소유 참조, 처리기가 정지한 뒤의 목록, 등록 해제, 이동이 0인 진행, 네 `rootMotionMode`, 할당 실패를 본다.
+- **한 순간의 본 변환:** 재생을 그 위치에 놓고 `EvaluateAnimationBones`로 구한 값과 같은지 본다(재생 하나, 가중 1, root motion을 끈 컴포넌트). 세그먼트 경계의 두 쪽, 트랙이 끝난 뒤, 빈 트랙, 리타깃, 가상 본, 가산 클립, `forceRootLock`, 틀린 인자, 다시 부를 때의 할당을 본다.
+- **이벤트의 설정:** 저장과 로드, 쿠킹, 재생 자료의 사본이 원본과 떨어져 있는지, 처리기가 읽는 값, 모르는 타입의 로드 실패, 편집 초안의 복사·되돌리기·붙여넣기, 다시 임포트, 할당 실패, 자료가 남아 있을 때의 타입 등록 해제를 본다.

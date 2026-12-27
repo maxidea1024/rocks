@@ -70,6 +70,8 @@ public:
 
     // 어느 엔진에서든 켜져 있는지다.
     bool IsActive(AssetId mix) const noexcept;
+    // 믹스의 이름이다(SoundPreviewPlayer::NameOf와 같다).
+    Text NameOf(AssetId mix) const noexcept;
 
     // 밀린 편집을 두 엔진에 반영한다.
     void Tick() noexcept;

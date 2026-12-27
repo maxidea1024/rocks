@@ -17,6 +17,7 @@
 #include <EnginePlume/EffectEmitterBounds.h>
 #include <EnginePlume/EffectObjectLoad.h>
 #include <EnginePlume/EffectObjectSlot.h>
+#include <EnginePlume/EffectWorldObject.h>
 #include <EnginePlume/EffectOcclusionQueryMode.h>
 #include <EnginePlume/EffectTickBehavior.h>
 #include <EnginePlume/EffectWarmupOverride.h>
@@ -34,6 +35,8 @@
 #include <Plume/PlumePortRuntime.h>
 #include <Plume/PlumeStoredParameter.h>
 #include <Plume/PlumeSystem.h>
+#include <Plume/PlumeUserPortChange.h>
+#include <Plume/PlumeUserPortView.h>
 #include <Plume/PlumeTypeId.h>
 #include <World/SceneComponent.h>
 
@@ -68,9 +71,17 @@ class PlumeWorldSubsystem;
 class StaticMesh;
 struct ComponentAssetReady;
 
+namespace detail {
+struct EffectArrayPortAccess;
+}
+
 ROCKS_CLASS(DisplayName = "Effect", Category = "Effects")
 class ROCKS_ENGINEPLUME_API EffectComponent final : public SceneComponent {
     ROCKS_GENERATED_BODY()
+
+    // 배열 포트 게임 API(EffectArrayPorts.h — Docs/Design/Plume/09-DataPorts/
+    // 09.13-Pu8f2ArrayPorts.ko.md 9.13.6절)가 검사·읽기·설정 한 길을 부른다.
+    friend struct detail::EffectArrayPortAccess;
 
 public:
     explicit EffectComponent(Allocator& allocator) noexcept;
@@ -326,10 +337,45 @@ public:
     Result<void> SetStaticMesh(StringView name, const SoftObjectRef<StaticMesh>& mesh) noexcept;
     Result<void> SetMaterial(StringView name, const SoftObjectRef<MaterialBase>& material) noexcept;
     // 인스턴스 저장소 값 → 준비된 override → 시스템 기본 객체 차례다(경고 없음). 에셋 Registry
-    // handle이다(빈 handle은 객체 없음). 오류: 시스템에 없는 이름·준비 전 모르는 이름 NotFound,
+    // handle이다(빈 handle은 객체 없음). World 값(SetWorldObject)은 돌려주지 않는다 — 그 이름은
+    // 가려진 에셋 override·기본 객체다. 오류: 시스템에 없는 이름·준비 전 모르는 이름 NotFound,
     // 선언 등급이 Object가 아님 TypeMismatch(DataPort 매개변수도 — 포트 값은 객체가 아니라 실행
     // 객체 테이블이다, UserPorts).
     Result<ObjectHandle> GetObject(StringView name) const noexcept;
+    // ---- World 객체 User 매개변수(EffectComponentWorldObjects.cpp — Docs/Design/Plume/
+    // 09-DataPorts/09.15-Pu8f4ExportPort.ko.md 9.15.4절 개정 166, UE SetVariableObject의 살아 있는
+    // 객체 판) ----
+    // name(위 Set*와 같은 이름 규칙)의 object 타입 User 매개변수에 이 컴포넌트 World의 객체(Actor·
+    // 컴포넌트·Sparks 객체)를 넣는다. 주된 쓰임은 Export 포트의 callback handler다. 에셋 override·
+    // 기본 객체를 지우지 않고 가린다(ClearWorldObject가 가림을 풀어 다시 보인다). 빈 handle은
+    // "객체 없음" World 값이다(UE SetVariableObject(nullptr) — 가림은 그대로). 같은 이름의
+    // SetObject는 World 값을 지운다(마지막 호출이 이긴다). 돌고 있는 인스턴스에는 바로 넣고(다음
+    // tick부터), 활성·다시 활성·객체 로드 완료 때도 에셋 값보다 뒤에 넣는다(warmup 앞 — World 값이
+    // 이긴다). 준비 전(공유 값 없음)이면 이름·타입 검사 없이 남기고 활성 때 맞춰 본다(어긋나면
+    // Warning).
+    //
+    // 사용 예:
+    //   // handler Actor가 IPlumeParticleCallbackHandler를 구현한다.
+    //   if (auto set = effect.SetWorldObject("Handler", handler.Handle()); !set) { ... }
+    //   (void)effect.ClearWorldObject("Handler");                // 에셋 override·기본 객체로
+    //
+    // 오류(값 그대로, Warning): World 밖 WrongContext, 빈 handle이 아닌데 이 World Registry
+    // handle이 아님(에셋 Registry handle — GetObject가 돌려주는 것 — 이나 다른 World의 handle)
+    // InvalidArgument, 살아 있지 않음 StaleHandle(출처·생존은 준비 전에도 본다), 시스템에 없는 이름
+    // NotFound, 선언 타입이 object가 아님 TypeMismatch(staticMesh·material 등과 DataPort — 렌더러가
+    // 읽는 타입에는 World 값을 넣지 않는다), 이름 intern·할당 실패는 그 오류.
+    //
+    // 수명: 실행 전용이다(저장·리플렉션 칸이 아니다 — 리플렉션 쓰기·undo는 건드리지 않는다). 객체
+    // 수명은 늘리지 않는다(약한 handle) — 호출자가 객체를 다른 소유자(Actor·Outer)로 살려야 한다.
+    // 지워진 객체는 읽는 쪽이 건너뛴다(Export 전달은 handler마다 Warning 한 번).
+    // SetSystem(…, resetOverrides=true)와 등록 해제가 비운다.
+    Result<void> SetWorldObject(StringView name, ObjectHandle object) noexcept;
+    // name의 World 값을 지워 에셋 override·기본 객체로 되돌린다(없으면 아무것도 하지 않고 성공).
+    // 오류: World 밖 WrongContext.
+    Result<void> ClearWorldObject(StringView name) noexcept;
+    // name의 World 값이다(없으면 빈 handle — 빈 World 값과 구별하지 않는다, 경고 없음). 오류 규칙은
+    // GetObject와 같다.
+    Result<ObjectHandle> GetWorldObject(StringView name) const noexcept;
     // index번째 객체 override의 준비 통지를 넣는다(로더 통지가 부르고 시험이 바로 부른다 —
     // ApplyLoadedSystem과 같다). error가 None이 아니면 Warning 뒤 기본 객체를 쓴다.
     // 오류: 그 자리가 대기 중이 아니거나 참조가 requested와 다름 InvalidArgument(늦은 통지).
@@ -539,6 +585,21 @@ private:
     void ResolveOverrides(Array<PlumeSimUserParameter>& resolved) const noexcept;
     // 재설정 활성 때 override를 인스턴스에 넣는다(실패는 항목마다 경고).
     void ApplyOverrides(PlumeSystemInstance& instance) noexcept;
+    // ---- World 객체(EffectComponentWorldObjects.cpp — 9.15.4절 개정 166) ----
+    // worldObjects_의 같은 이름 항목 index다(없으면 IndexNone — EffectComponent.cpp, 이름 비교
+    // 공유).
+    usize FindWorldObject(StringView name) const noexcept;
+    // name에 적용되는 World 값이 있는가다(항목이 있고 지금 선언이 object 타입 — 객체 slot 맞추기가
+    // 덮지 않는다). 거절되는 항목은 세지 않아 같은 이름의 에셋 override가 들어간다.
+    bool HasWorldObject(StringView name) const noexcept;
+    // World 항목을 선언에 맞춰 resolved 끝에 붙인다(공간 World — 맞지 않는 항목은 경고하고 뺀다).
+    void ResolveWorldObjects(Array<PlumeSimUserParameter>& resolved) const noexcept;
+    // declared의 지금 에셋 공간 값이다(준비된 override handle, 아니면 기본 객체).
+    ObjectHandle AssetObjectValue(const PlumeSimUserParameter& declared) const noexcept;
+    // 도는 인스턴스의 declared 값을 지금 에셋 공간 값으로 되돌린다(World 값을 지운 뒤).
+    void PushAssetObject(const PlumeSimUserParameter& declared) noexcept;
+    // name의 World 항목을 지우고 도는 인스턴스를 에셋 값으로 되돌린다(SetObject·ClearWorldObject).
+    void DropWorldObject(StringView name) noexcept;
     // ---- 객체 override(EffectComponentObjects.cpp — 10.17.4절 PU7d3b) ----
     // 객체 Set 공통 차례다(type은 object·staticMesh·material — object는 Object 등급 아무 타입).
     Result<void> SetObjectParameter(StringView name, AssetId asset, StringView objectPath,
@@ -605,9 +666,40 @@ private:
     // 못하면 Warning 뒤 인스턴스를 지우고 놓는다(해제 뒤 사용 막기).
     void RetirePortRuntime(UniquePtr<PlumePortRuntime> runtime) noexcept;
     // User 포트 테이블을 지금 실행 설정으로 다시 만든다: User 근원마다 같은 이름(대소문자 무시)의
-    // override 실행 객체, 없으면 실행 설정 기본값이다. 바뀌었으면 현재 인스턴스에 주고,
-    // 그 뒤 보류 목록을 놓는다. 옛 실행 설정의 인스턴스가 남아 있으면 아무것도 하지 않는다.
-    void ApplyUserPorts() noexcept;
+    // override 실행 객체, 없으면 실행 설정 기본값이다. 바뀌었으면 현재 인스턴스에 change와 함께
+    // 주고(9.13.5절 — 같은 override 객체의 값만 바꿨으면 ValuesOnly), 그 뒤 보류 목록을 놓는다.
+    // 옛 실행 설정의 인스턴스가 남아 있으면 아무것도 하지 않는다. 적용 중(완료 알림 처리기)에 다시
+    // 불리면 다시 맞춤만 표시하고, 바깥 적용이 끝난 뒤 처음부터 다시 맞춘다(보류는 마지막 적용
+    // 뒤에만 놓는다 — PUD297).
+    void ApplyUserPorts(PlumeUserPortChange change = PlumeUserPortChange::Replace) noexcept;
+    // ApplyUserPorts 한 번의 본체다. 보류 목록을 놓아도 되면 참이다.
+    bool ApplyUserPortTable(PlumeUserPortChange change) noexcept;
+    // override 사본 하나를 새로 만든다(이름 intern·기본 객체 복사·표 자리 잡기 — 표와 영속 필드에는
+    // 아직 넣지 않는다). interned에 이름을 둔다. 실패면 만든 사본을 버렸다.
+    Result<ObjectHandle> NewUserPortCopy(const PlumeSimUserParameter& declared, TypeId objectType,
+                                         Name& interned) noexcept;
+    // NewUserPortCopy로 만든 사본을 영속 필드·이름 표·실행 객체 표에 더한다(자리는 잡혀 있다).
+    // 실패면 아무것도 더하지 않는다(사본은 부르는 쪽이 버린다).
+    Result<void> AddUserPortCopy(ObjectHandle made, Name name,
+                                 UniquePtr<PlumePortRuntime> runtime) noexcept;
+    // ---- 배열 포트 게임 API(EffectArrayPorts.cpp — 9.13.6절) ----
+    // 객체 values와 context의 새 배열을 맞바꾼다(다시 부르면 되돌린다).
+    using UserPortValueSwap = Result<void> (*)(World& world, ObjectHandle object,
+                                               void* context) noexcept;
+    // 검사 차례(9.13.6절): World 밖 WrongContext, set이면 편집기 World WrongContext(부를 때마다
+    // Warning), 실행 설정 없음 InvalidArgument, 선언 없음 NotFound, 포트 class가 portType이 아님
+    // TypeMismatch, 스크립트가 쓰지 않는 선언 NotFound. 맞으면 선언이다.
+    Result<const PlumeSimUserParameter*> FindArrayUserPort(StringView name, TypeId portType,
+                                                           bool set) const noexcept;
+    // 지금 읽기 배열의 실행 상태다: CurrentInstance가 있으면 그 User 근원(UserPortData), 없으면
+    // 그 이름의 override 실행 객체, 그것도 없으면 실행 설정 기본 User 포트다.
+    Result<PlumeUserPortView> ArrayUserPortView(const PlumeSimUserParameter& declared,
+                                                TypeId portType) const noexcept;
+    // 설정 한 길의 3–6단계다(9.13.6절): override가 없으면 사본을 만들고, swap으로 값을 맞바꾸고,
+    // 실행 객체를 만든 뒤 표에 넣고 ApplyUserPorts(ValuesOnly)를 한 번 부른다. 실패면 맞바꿈을
+    // 되돌리고 만든 사본을 버린다(아무것도 바뀌지 않는다).
+    Result<void> ReplaceUserPortValues(const PlumeSimUserParameter& declared, TypeId portType,
+                                       UserPortValueSwap swap, void* context) noexcept;
     static void OnObjectReady(const ComponentAssetReady& ready) noexcept;
     // 활성 때 소유 Actor 속도다(못 읽으면 경고 뒤 0 — warmup 첫 tick용, PUD176).
     Vec3d ActivationOwnerVelocity() const noexcept;
@@ -688,6 +780,8 @@ private:
     ROCKS_NATIVE() Array<EffectEmitterBounds> emitterBounds_;
     // 객체 override k의 로드 기록이다(PU7d3b — 객체 override 수와 같은 길이, 등록 해제에 비움).
     ROCKS_NATIVE() Array<EffectObjectSlot> objectSlots_;
+    // World 객체 값이다(9.15.4절 개정 166 — 실행 전용, 넣은 차례, 이름마다 하나).
+    ROCKS_NATIVE() Array<EffectWorldObject> worldObjects_;
     // 객체 override 수와 참조 수의 어긋남을 이미 알렸는가다(새로 어긋날 때만 Warning).
     ROCKS_NATIVE() bool objectCountWarned_ = false;
     // User 포트 override 실행 객체다(override 차례 — 맞지 않는 override는 null).
@@ -700,6 +794,11 @@ private:
     // 뗐지만 도는 인스턴스(옛 실행 설정의 인스턴스 포함)가 아직 쓸 수 있는 실행 객체다
     // (테이블을 바꾼 뒤·그 인스턴스가 없어진 뒤 ApplyUserPorts가 놓는다).
     ROCKS_NATIVE() Array<UniquePtr<PlumePortRuntime>> retiredUserPorts_;
+    // ApplyUserPorts 적용 중인가, 적용 중에 다시 불렸는가와 그 이유(둘 가운데 Replace가 있으면
+    // Replace)다(PUD297).
+    ROCKS_NATIVE() bool applyingUserPorts_ = false;
+    ROCKS_NATIVE() bool reapplyUserPorts_ = false;
+    ROCKS_NATIVE() PlumeUserPortChange reapplyUserPortChange_ = PlumeUserPortChange::ValuesOnly;
     // 보조 tick이 마지막으로 돈 World 프레임 번호 + 1이다(0은 아직 — 한 프레임 두 번 막기).
     ROCKS_NATIVE() uint64 soloTickFrame_ = 0;
     // 보조 tick을 건 Plume phase다(World에 걸려 있을 때만 뜻이 있다 — 걸림은

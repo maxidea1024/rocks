@@ -35,10 +35,12 @@ constexpr uint8 BodyOverrideStateValue(BodyOverrideState state) noexcept {
 
 } // namespace
 
-void SkeletalMeshComponent::SyncBodyOverrides() noexcept {
-    // 등록 중일 때만 지금 physics asset의 override를 요청한다(해제·등록 전은 비운다).
-    SharedPtr<const PhysicsAssetShared> asset =
-        IsRegistered() ? PhysicsAssetSource() : SharedPtr<const PhysicsAssetShared>{};
+void SkeletalMeshComponent::SyncBodyOverrides(bool isRegistering) noexcept {
+    // 등록했거나 등록하는 중에만 지금 physics asset의 override를 요청한다(해제·등록 전은 비운다).
+    // OnRegister 안에서는 IsRegistered()가 아직 거짓이다.
+    SharedPtr<const PhysicsAssetShared> asset = IsRegistered() || isRegistering
+                                                    ? PhysicsAssetSource()
+                                                    : SharedPtr<const PhysicsAssetShared>{};
     if (asset.Get() == bodyOverrideSource_.Get()) {
         return;
     }

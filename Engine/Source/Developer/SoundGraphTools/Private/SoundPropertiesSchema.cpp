@@ -30,6 +30,8 @@ const TypeSchema* SoundPropertiesSchema(const SoundDocumentNodeType& type) noexc
         return &GeneratedType<SoundSignalBusProperties>::Schema();
     case SoundDocumentProperties::BeatClock:
         return &GeneratedType<SoundBeatClockProperties>::Schema();
+    case SoundDocumentProperties::ClipPlayer:
+        return &GeneratedType<SoundClipPlayerProperties>::Schema();
     }
 
     switch (type.role) {

@@ -168,7 +168,12 @@ Result<void> PlatformSourceCodeLauncher::FindVisualStudio(String& devenv) noexce
         return Result<void>::Failure(FileErrorCode(run.status));
     }
 
-    if (run.timedOut || run.exit.kind != platform::ProcessExitKind::Exited || run.exit.code != 0) {
+    // 시간 초과는 설치 문제가 아니라 컴퓨터가 바쁜 것이다. 실패 종료와 나눠 알린다.
+    if (run.timedOut) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (run.exit.kind != platform::ProcessExitKind::Exited || run.exit.code != 0) {
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 

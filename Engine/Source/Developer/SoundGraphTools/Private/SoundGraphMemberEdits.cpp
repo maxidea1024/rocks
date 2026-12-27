@@ -131,40 +131,84 @@ void RemoveEdges(Array<nodegraph::GraphEdge>& edges, Guid node) noexcept {
     }
 }
 
+// 조각의 모든 노드다: 고른 노드, 그 뒤로 하위 그래프의 노드(NodeGraph 10.2절). 노드 목록이 바뀔
+// 때까지 유효하다.
+Result<void> ListPastedNodes(nodegraph::GraphFragment& fragment,
+                             Array<nodegraph::GraphFragmentNode*>& out) noexcept {
+    out.Clear();
+    const auto append = [&out](Array<nodegraph::GraphFragmentNode>& nodes) noexcept {
+        for (nodegraph::GraphFragmentNode& node : nodes) {
+            if (auto added = out.TryPushBack(&node); !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    };
+
+    if (auto added = append(fragment.nodes); !added) {
+        return added;
+    }
+
+    for (nodegraph::GraphFragmentGraph& graph : fragment.graphs) {
+        if (auto added = append(graph.nodes); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 변수를 쓰는 노드는 하나다. 문서나 조각의 앞에 이미 있는 Set을 조각에서 뺀다. 이름을 정한 뒤에
 // 부른다.
 Result<uint32> RemoveExtraSetters(const SoundGraphMemberEditContext& context,
                                   nodegraph::GraphFragment& fragment) noexcept {
-    Array<nodegraph::GraphFragmentNode> kept(fragment.nodes.GetAllocator());
-    if (auto reserved = kept.TryReserve(fragment.nodes.Size()); !reserved) {
-        return Result<uint32>::Failure(reserved.Error());
+    Array<nodegraph::GraphFragmentNode*> nodes(context.allocator);
+    if (auto listed = ListPastedNodes(fragment, nodes); !listed) {
+        return Result<uint32>::Failure(listed.Error());
     }
 
-    uint32 removed = 0;
-    for (nodegraph::GraphFragmentNode& pasted : fragment.nodes) {
-        const nodegraph::GraphNode& node = pasted.node;
+    // 앞에서 남기기로 한 Set이다. 노드를 빼기 전까지만 가리킨다.
+    Array<const nodegraph::GraphNode*> setters(context.allocator);
+    Array<Guid> extras(context.allocator);
+    for (const nodegraph::GraphFragmentNode* pasted : nodes) {
+        const nodegraph::GraphNode& node = pasted->node;
         const SoundDocumentNodeType* type = context.catalog.Find(node.type);
-        bool extra = false;
-        if (type != nullptr && type->role == SoundDocumentRole::VariableSet) {
-            extra = HasSameMember(context, node, *type, SoundDocumentRole::VariableSet);
-            for (usize at = 0; at < kept.Size() && !extra; ++at) {
-                const SoundDocumentNodeType* other = context.catalog.Find(kept[at].node.type);
-                extra = other != nullptr && other->role == SoundDocumentRole::VariableSet &&
-                        IsSameSoundMember(kept[at].node, *other, node, *type);
+        if (type == nullptr || type->role != SoundDocumentRole::VariableSet) {
+            continue;
+        }
+
+        bool extra = HasSameMember(context, node, *type, SoundDocumentRole::VariableSet);
+        for (usize at = 0; at < setters.Size() && !extra; ++at) {
+            const SoundDocumentNodeType* other = context.catalog.Find(setters[at]->type);
+            extra = other != nullptr && IsSameSoundMember(*setters[at], *other, node, *type);
+        }
+
+        auto added = extra ? extras.TryPushBack(node.id) : setters.TryPushBack(&node);
+        if (!added) {
+            return Result<uint32>::Failure(added.Error());
+        }
+    }
+
+    const auto removeFrom = [](Array<nodegraph::GraphFragmentNode>& list, Guid id) noexcept {
+        for (usize at = list.Size(); at > 0; --at) {
+            if (list[at - 1].node.id == id) {
+                (void)list.TryRemoveAt(at - 1); // 있는 자리라 실패하지 않는다.
             }
         }
+    };
 
-        if (extra) {
-            ++removed;
-            RemoveEdges(fragment.edges, node.id);
-            RemoveEdges(fragment.externalEdges, node.id);
-        } else {
-            (void)kept.TryPushBack(Move(pasted));
+    for (const Guid& id : extras) {
+        removeFrom(fragment.nodes, id);
+        RemoveEdges(fragment.edges, id);
+        RemoveEdges(fragment.externalEdges, id);
+        for (nodegraph::GraphFragmentGraph& graph : fragment.graphs) {
+            removeFrom(graph.nodes, id);
+            RemoveEdges(graph.edges, id);
         }
     }
 
-    fragment.nodes = Move(kept);
-    return Result<uint32>::Success(removed);
+    return Result<uint32>::Success(static_cast<uint32>(extras.Size()));
 }
 
 // 조각에서 scope의 멤버만 고친다.
@@ -186,14 +230,19 @@ Result<void> PreparePastedNames(const SoundGraphMemberEditContext& context, Soun
         return collected;
     }
 
+    Array<nodegraph::GraphFragmentNode*> pastedNodes(allocator);
+    if (auto listed = ListPastedNodes(fragment, pastedNodes); !listed) {
+        return listed;
+    }
+
     const bool reserved = context.patch && scope == SoundNameScope::Interface;
-    for (const nodegraph::GraphFragmentNode& pasted : fragment.nodes) {
-        const SoundDocumentNodeType* type = context.catalog.Find(pasted.node.type);
+    for (const nodegraph::GraphFragmentNode* pasted : pastedNodes) {
+        const SoundDocumentNodeType* type = context.catalog.Find(pasted->node.type);
         if (type == nullptr || SoundNameScopeOf(type->role) != scope) {
             continue;
         }
 
-        auto name = ReadSoundMemberName(pasted.node, *type, allocator);
+        auto name = ReadSoundMemberName(pasted->node, *type, allocator);
         if (!name && name.Error() == ErrorCode::OutOfMemory) {
             return Result<void>::Failure(name.Error());
         }
@@ -208,8 +257,8 @@ Result<void> PreparePastedNames(const SoundGraphMemberEditContext& context, Soun
     Array<PastedMember> renamed(allocator);
     // 앞에서 본 조각 노드의 최종 이름이다. 값 출력끼리의 겹침을 본다.
     Array<String> used(allocator);
-    for (nodegraph::GraphFragmentNode& pasted : fragment.nodes) {
-        nodegraph::GraphNode& node = pasted.node;
+    for (nodegraph::GraphFragmentNode* pasted : pastedNodes) {
+        nodegraph::GraphNode& node = pasted->node;
         const SoundDocumentNodeType* type = context.catalog.Find(node.type);
         if (type == nullptr || SoundNameScopeOf(type->role) != scope) {
             continue;

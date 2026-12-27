@@ -118,23 +118,14 @@ Result<ObjectHandle> EffectComponent::UserPortOverride(StringView name) noexcept
         return HandleResult::Success(existing);
     }
 
-    NamePool* names = objects.Names();
-    if (names == nullptr) {
-        return fail(ErrorCode::WrongContext);
-    }
-
-    auto interned = names->TryIntern(declared->name);
-    if (!interned) {
-        return fail(interned.Error());
-    }
-
-    auto copy = CopyDefaultUserPort(*declared, desc->objectType);
+    Name interned;
+    auto copy = NewUserPortCopy(*declared, desc->objectType, interned);
     if (!copy) {
         return fail(copy.Error());
     }
 
     // 실패하면 만든 사본을 버린다(표·테이블은 그대로).
-    const ObjectHandle made = copy.Value().Handle();
+    const ObjectHandle made = copy.Value();
     auto discard = [&](ErrorCode error) noexcept {
         (void)objects.Discard(world.Access(), made);
         return fail(error);
@@ -145,27 +136,68 @@ Result<ObjectHandle> EffectComponent::UserPortOverride(StringView name) noexcept
         return discard(runtime.Error());
     }
 
-    if (auto reserved = userPortOverrideNames_.TryReserve(count + 1); !reserved) {
-        return discard(reserved.Error());
-    }
-
-    if (auto reserved = userPortOverrideRuntimes_.TryReserve(count + 1); !reserved) {
-        return discard(reserved.Error());
-    }
-
-    if (auto added = objects.AddReference(world.Access(), Handle(), userPortOverrideObjects_, made);
-        !added) {
+    if (auto added = AddUserPortCopy(made, interned, Move(runtime.Value())); !added) {
         return discard(added.Error());
     }
 
-    (void)userPortOverrideNames_.TryPushBack(interned.Value()); // 위에서 자리를 잡았다
-    while (userPortOverrideRuntimes_.Size() < count) {
-        (void)userPortOverrideRuntimes_.TryEmplaceBack(); // 위에서 자리를 잡았다
+    // 처음 얻는 사본은 교체가 아니다(값은 기본과 같다 — UE override DI는 컴포넌트가 처음부터
+    // 가진다, 9.13.5절).
+    ApplyUserPorts(PlumeUserPortChange::ValuesOnly);
+    return HandleResult::Success(made);
+}
+
+Result<ObjectHandle> EffectComponent::NewUserPortCopy(const PlumeSimUserParameter& declared,
+                                                      TypeId objectType, Name& interned) noexcept {
+    World& world = GetWorld();
+    ObjectRegistry& objects = world.Objects();
+    NamePool* names = objects.Names();
+    if (names == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::WrongContext);
     }
 
-    (void)userPortOverrideRuntimes_.TryPushBack(Move(runtime.Value())); // 위에서 자리를 잡았다
-    ApplyUserPorts();
-    return HandleResult::Success(made);
+    auto name = names->TryIntern(declared.name);
+    if (!name) {
+        return Result<ObjectHandle>::Failure(name.Error());
+    }
+
+    auto copy = CopyDefaultUserPort(declared, objectType);
+    if (!copy) {
+        return Result<ObjectHandle>::Failure(copy.Error());
+    }
+
+    const ObjectHandle made = copy.Value().Handle();
+    const usize count = userPortOverrideNames_.Size();
+    auto reserved = userPortOverrideNames_.TryReserve(count + 1);
+    if (reserved) {
+        reserved = userPortOverrideRuntimes_.TryReserve(count + 1);
+    }
+
+    if (!reserved) {
+        (void)objects.Discard(world.Access(), made);
+        return Result<ObjectHandle>::Failure(reserved.Error());
+    }
+
+    interned = name.Value();
+    return Result<ObjectHandle>::Success(made);
+}
+
+Result<void> EffectComponent::AddUserPortCopy(ObjectHandle made, Name name,
+                                              UniquePtr<PlumePortRuntime> runtime) noexcept {
+    World& world = GetWorld();
+    const usize count = userPortOverrideNames_.Size();
+    if (auto added =
+            world.Objects().AddReference(world.Access(), Handle(), userPortOverrideObjects_, made);
+        !added) {
+        return added;
+    }
+
+    (void)userPortOverrideNames_.TryPushBack(name); // NewUserPortCopy가 자리를 잡았다
+    while (userPortOverrideRuntimes_.Size() < count) {
+        (void)userPortOverrideRuntimes_.TryEmplaceBack(); // NewUserPortCopy가 자리를 잡았다
+    }
+
+    (void)userPortOverrideRuntimes_.TryPushBack(Move(runtime)); // NewUserPortCopy가 자리를 잡았다
+    return Result<void>::Success();
 }
 
 Result<void> EffectComponent::RefreshUserPort(StringView name) noexcept {
@@ -199,7 +231,7 @@ Result<void> EffectComponent::RefreshUserPort(StringView name) noexcept {
     // 옛 실행 객체는 도는 인스턴스가 새 테이블로 바꾼 뒤에 놓는다.
     RetirePortRuntime(Move(userPortOverrideRuntimes_[found]));
     userPortOverrideRuntimes_[found] = Move(runtime.Value());
-    ApplyUserPorts();
+    ApplyUserPorts(PlumeUserPortChange::ValuesOnly);
     return Result<void>::Success();
 }
 
@@ -364,7 +396,7 @@ EffectComponent::CopyDefaultUserPort(const PlumeSimUserParameter& declared,
         }
 
         const PlumePortCopySource from{assets, assetAccess, source.Value()};
-        const PlumePortCopyTarget to{objects, world.Access(), made.Value().Handle()};
+        const PlumePortCopyTarget to{objects, world.Access(), made.Value().Handle(), nullptr};
         if (auto copied = PlumeCopyPort(from, to); !copied) {
             error = copied.Error();
         }
@@ -522,17 +554,48 @@ void EffectComponent::RetirePortRuntime(UniquePtr<PlumePortRuntime> runtime) noe
     (void)retiredUserPorts_.TryPushBack(Move(runtime)); // 위에서 자리를 잡았다
 }
 
-void EffectComponent::ApplyUserPorts() noexcept {
+void EffectComponent::ApplyUserPorts(PlumeUserPortChange change) noexcept {
+    // 적용 중(SetUserPorts 안의 완료 알림 처리기)이면 다시 맞춤만 표시한다(PUD297).
+    if (applyingUserPorts_) {
+        reapplyUserPorts_ = true;
+        if (change == PlumeUserPortChange::Replace) {
+            reapplyUserPortChange_ = PlumeUserPortChange::Replace;
+        }
+
+        return;
+    }
+
+    applyingUserPorts_ = true;
+    PlumeUserPortChange current = change;
+    for (;;) {
+        reapplyUserPorts_ = false;
+        reapplyUserPortChange_ = PlumeUserPortChange::ValuesOnly;
+        const bool release = ApplyUserPortTable(current);
+        if (!reapplyUserPorts_) {
+            // 보류한 실행 객체는 이제 어느 테이블에도 없다.
+            if (release) {
+                retiredUserPorts_.Clear();
+            }
+
+            break;
+        }
+
+        current = reapplyUserPortChange_;
+    }
+
+    applyingUserPorts_ = false;
+}
+
+bool EffectComponent::ApplyUserPortTable(PlumeUserPortChange change) noexcept {
     // 옛 실행 설정의 인스턴스가 아직 있으면(새 판 통지 — 활성이 다시 만든다) 그 테이블과 보류한
     // 실행 객체를 그대로 둔다.
     if (Instance() != nullptr && effectData_ != data_.Get()) {
-        return;
+        return false;
     }
 
     if (!data_) {
         userPortTable_.Clear();
-        retiredUserPorts_.Clear();
-        return;
+        return true;
     }
 
     const usize count = data_->userPorts.Size();
@@ -546,7 +609,7 @@ void EffectComponent::ApplyUserPorts() noexcept {
             userPortTable_.Clear();
         }
 
-        return;
+        return false;
     }
 
     // User 근원마다 같은 이름의 override 실행 객체(첫 override), 없으면 기본값이다.
@@ -580,11 +643,11 @@ void EffectComponent::ApplyUserPorts() noexcept {
         // 현재 인스턴스에 준다. 수·null 오류(InvalidArgument)는 바꾸지 않은 것이라 옛 테이블과
         // 보류를 그대로 둔다. 그 밖 오류(ReInit 실패)는 옛 객체로 해제한 뒤 인스턴스를 끝낸 것이다.
         if (PlumeSystemInstance* instance = CurrentInstance()) {
-            if (auto set = instance->SetUserPorts(table.View()); !set) {
+            if (auto set = instance->SetUserPorts(table.View(), change); !set) {
                 Log::Warning(LogEnginePlume, "Effect user ports were not applied ({Error})",
                              ErrorCodeName(set.Error()));
                 if (set.Error() == ErrorCode::InvalidArgument) {
-                    return;
+                    return false;
                 }
             }
         }
@@ -592,8 +655,7 @@ void EffectComponent::ApplyUserPorts() noexcept {
         userPortTable_ = Move(table);
     }
 
-    // 보류한 실행 객체는 이제 어느 테이블에도 없다.
-    retiredUserPorts_.Clear();
+    return true;
 }
 
 } // namespace rocks

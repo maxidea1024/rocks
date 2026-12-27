@@ -1,6 +1,6 @@
 # 2. Graphics API
 
-공개 타입은 `Graphics/AccelerationStructure.h`에 둔다. RenderBase 문서 개정 102가 이 장을 가리킨다.
+공개 타입은 `Graphics/AccelerationStructure.h`에 둔다. RenderBase 문서 개정 103이 이 장을 가리킨다.
 
 ## 2.1 버퍼와 view
 

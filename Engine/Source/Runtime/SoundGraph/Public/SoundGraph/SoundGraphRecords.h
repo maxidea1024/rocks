@@ -193,6 +193,19 @@ struct SoundSuperOscillatorProperties {
     int32 waveshape = 0;
 };
 
+// Clip Player 노드(Sound.ClipPlayer.*)의 속성이다(UE 생성자 핀 Maintain Audio Sync — 3.65.2절).
+ROCKS_STRUCT()
+struct SoundClipPlayerProperties {
+    ROCKS_GENERATED_BODY()
+
+    // 스트리밍이 늦어 소리가 끊기면 늦은 만큼 건너뛰어 다른 소리와 어긋나지 않게 한다. 끄면 끊긴
+    // 자리에서 이어 낸다. 메모리에 다 있는 clip은 늦지 않으므로 상관없다.
+    ROCKS_PROPERTY(Edit, Category = "Clip Player",
+                   Help = "Skip ahead when streamed audio arrives late, so the sound stays in time "
+                          "with others. When off, playback waits and continues where it stopped.")
+    bool maintainAudioSync = false;
+};
+
 // Delay 노드(Sound.Delay·Sound.Delay.Audio)의 속성이다(최대 지연 초 — 생성 때만, UE Max Delay Time,
 // [0.001, 1000]으로 자른다).
 ROCKS_STRUCT()

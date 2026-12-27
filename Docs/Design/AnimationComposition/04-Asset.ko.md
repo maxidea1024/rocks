@@ -28,7 +28,7 @@ struct AnimationCompositionBlend {
     float time = 0.25f;              // 초
     BlendEasing easing = BlendEasing::Hermite;
     ObjectRef<FloatCurveAsset> customCurve;   // easing이 Custom일 때
-    AnimationBlendMode mode = AnimationBlendMode::Standard;   // Inertial이면 관성 블렌드(7.4절)
+    CompositionBlendMode mode = CompositionBlendMode::Standard;   // Inertial이면 관성 블렌드(7.4절)
     Name boneProfile;                // 스켈레톤의 본별 블렌드 프로필(7.3절). 비어 있으면 쓰지 않는다
 };
 ```
@@ -48,6 +48,8 @@ struct AnimationCompositionBlend {
 | `autoBlendOut` | 참 | 거짓이면 끝 pose를 유지하며 정지 요청을 기다린다 |
 | `rateScale` | 1 | 재생 배율에 곱한다 |
 | `timeStretchCurve` | 비어 있음 | 시간 늘이기에 쓸 자체 커브의 이름(5.5절). 비어 있으면 쓰지 않는다 |
+| `syncGroup` | 비어 있음 | 블렌드 아웃하는 동안 이끌 동기 그룹의 이름([애니메이션 그래프](../AnimationGraph/18-SyncDetail.ko.md) 18.9절). 비어 있으면 이끌지 않는다 |
+| `syncSlot` | 비어 있음 | 동기 마커를 뽑을 트랙의 슬롯. 비어 있으면 첫 트랙 |
 
 `BlendEasing`은 UE의 곡선 15가지를 모두 갖는다: Linear, Cubic, Hermite, Sinusoidal, 2~5차 InOut, Circular In/Out/InOut, Exponential In/Out/InOut, Custom.
 
@@ -82,6 +84,7 @@ struct AnimationCompositionBlend {
 - 블렌드 시간은 유한하고 0 이상이다. `mode`는 열거 안의 값이다. `Inertial`이어도 곡선 규칙은 그대로 검사한다. 곡선이 Custom이면 `customCurve`가 있어야 하고 그 커브에 키가 하나 이상 있어야 한다. UE는 커브가 없으면 말없이 Linear를 쓴다. `blendOutTriggerTime`과 `rateScale`은 유한하다.
 - `boneProfile`은 비어 있거나 스켈레톤에 있는 프로필이다. `mode`는 정해진 값이다. `Inertial`이면 `easing`과 `customCurve`를 읽지 않지만, 값은 같은 규칙으로 검사한다.
 - `timeStretchCurve`는 비어 있거나 `curves`에 있는 이름이다. 커브의 값은 검사하지 않는다. 음수는 0으로 본다(5.5절).
+- `syncGroup`이 있으면 `syncSlot`은 비어 있거나 `slotTracks`에 있는 슬롯이다. `syncGroup`이 비어 있으면 `syncSlot`을 보지 않는다.
 - 즉시 이벤트는 컴포지션의 `events`에서만 쓴다. 클립의 이벤트에 있으면 클립 검증이 거부한다(`ClipIssue::ImmediateEvent`).
 
 **길이와 비교할 때의 허용 오차.** 저장하는 시간은 float이고 길이는 double로 계산한다. 클립을 다른 frame rate로 쿠킹하면 같은 길이라도 마지막 자리가 달라질 수 있다. 그래서 "길이 이하"는 0.0001초(`AnimationCompositionTimeTolerance`)까지 넘는 것을 받는다. 평가는 클립 끝을 넘지 않게 자른다. 세그먼트의 시작에는 허용 오차를 주지 않는다. 시작이 클립 끝에 있으면 자른 뒤 남는 구간이 없기 때문이다.
@@ -90,7 +93,7 @@ struct AnimationCompositionBlend {
 
 ## 4.4 섹션과 이벤트의 기준
 
-섹션과 자체 이벤트의 시간은 타임라인 기준 초가 정본이다. UE의 Link Method(Absolute, Relative, Proportional)는 세그먼트를 옮길 때 시간을 어떻게 고칠지 정하는 편집 기능이므로 편집기 전용 필드로 둔다. 런타임은 읽지 않는다.
+섹션과 자체 이벤트의 시간은 타임라인 기준 초가 정본이다. UE의 Link Method(Absolute, Relative, Proportional)는 세그먼트를 옮길 때 시간을 어떻게 고칠지 정하는 편집 기능이므로 편집기 전용 필드로 둔다. 런타임은 읽지 않는다. 필드와 계산은 [13.4.3절](13-EditorDetail.ko.md)에 있다.
 
 ## 4.5 재생 자료
 
@@ -114,5 +117,6 @@ struct AnimationCompositionBlend {
 - 컴포지션 길이를 넘은 이벤트의 시간과 끝은 길이로 맞춘다(8.1절). 맞춘 뒤 시간과 구간의 합이 반올림 때문에 길이를 넘으면 구간을 한 단계 줄인다.
 - Custom 블렌드 곡선은 커브 에셋의 사본을 갖는다.
 - `timeStretchCurve`가 있으면 그 커브를 표식 목록(`stretchMarkers`)으로 굽는다(5.5절).
+- `syncGroup`이 있으면 `syncSlot`의 트랙에서 동기 마커를 타임라인 시간으로 뽑는다(`syncMarkers`). 하나도 없거나, 4096개를 넘거나, 스스로 블렌드 아웃하는 동안 남은 마커가 없으면 경고한다. 재생에는 지장이 없고 동기 그룹만 이끌지 않는다([애니메이션 그래프](../AnimationGraph/18-SyncDetail.ko.md) 18.9절).
 
 `BuildAnimationCompositionBinding`은 재생 자료의 모든 클립을 메시 하나와 연결한다. 부르는 쪽은 메시의 스켈레톤이 `AnimationCompositionData::skeleton`과 같은지 먼저 본다(단일 클립 재생과 같은 규칙).

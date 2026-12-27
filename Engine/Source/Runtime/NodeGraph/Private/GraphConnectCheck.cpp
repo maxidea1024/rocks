@@ -1,6 +1,7 @@
 #include "GraphMutatorCore.h"
 
 #include <NodeGraph/GraphConnectCheck.h>
+#include <NodeGraph/GraphOwnership.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 
 // 연결 미리 판정이다(Docs/Design/NodeGraph 11.4절 NG5d GD-V25 — mutator Connect와 같은 규칙,
@@ -72,8 +73,8 @@ bool ConnectMakesRerouteCycle(const GraphReadView& view, const Graph& graph,
     return true;
 }
 
-// 변환 노드 종류를 쓸 수 있는지다(mutator InsertConversion과 같은 규칙 — 등록·속성 struct 없음·
-// SinglePerDocument·첫 입력 핀과 첫 출력 핀). 할당 실패만 오류다.
+// 변환 노드 종류를 쓸 수 있는지다(mutator InsertConversion과 같은 규칙 — 등록·새 속성·
+// SinglePerDocument·첫 입력 핀과 첫 출력 핀·놓을 수 있는 그래프). 할당 실패만 오류다.
 Result<ConnectBlock> CheckConversionType(const GraphReadView& view, const Graph& graph,
                                          Name conversionType, Allocator& scratch) noexcept {
     const NodeTypeRegistry& registry = view.Registry();
@@ -81,8 +82,7 @@ Result<ConnectBlock> CheckConversionType(const GraphReadView& view, const Graph&
         !conversionType.IsValid() || conversionType.IsNone()
             ? nullptr
             : registry.FindNodeType(view.Document().domain, conversionType);
-    const Guid properties = type != nullptr ? type->descriptor.propertiesStruct : Guid{};
-    if (type == nullptr || properties.high != 0 || properties.low != 0) {
+    if (type == nullptr) {
         return Result<ConnectBlock>::Success(ConnectBlock::ConversionInvalid);
     }
 
@@ -99,6 +99,31 @@ Result<ConnectBlock> CheckConversionType(const GraphReadView& view, const Graph&
     GraphNode probe(scratch);
     probe.type = conversionType;
     probe.typeSchemaVersion = type->descriptor.schemaVersion;
+    const GraphSchema* schema = registry.FindSchema(view.Document().domain);
+    const Graph* context = FindContextGraph(view.Document(), graph);
+    if (schema != nullptr && context != nullptr &&
+        !schema->CanPlaceNode(*context, type->descriptor)) {
+        return Result<ConnectBlock>::Success(ConnectBlock::ConversionInvalid);
+    }
+
+    const Guid properties = type->descriptor.propertiesStruct;
+    if (properties.high != 0 || properties.low != 0) {
+        if (schema == nullptr) {
+            return Result<ConnectBlock>::Success(ConnectBlock::ConversionInvalid);
+        }
+
+        // 문서에 넣지 않는 시험 노드라 식별자를 주지 않는다.
+        if (auto written = schema->WriteNewNodeProperties(view, type->descriptor, nullptr, scratch,
+                                                          probe.properties.bytes);
+            !written) {
+            if (written.Error() == ErrorCode::OutOfMemory) {
+                return Result<ConnectBlock>::Failure(written.Error());
+            }
+
+            return Result<ConnectBlock>::Success(ConnectBlock::ConversionInvalid);
+        }
+    }
+
     PinList pins(scratch);
     if (auto collected = view.CollectPins(graph, probe, pins); !collected) {
         if (collected.Error() == ErrorCode::OutOfMemory) {

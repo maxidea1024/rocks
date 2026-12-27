@@ -46,13 +46,16 @@ constexpr StringView Document = R"({
         "clipStartTime": 0, "clipEndTime": 0.5, "playRate": 0.5, "loopCount": 1}]}],
   "sections": [
     {"name": "Start", "startTime": 0, "nextSection": "loop", "metadataCount": 0},
-    {"name": "Loop", "startTime": 0.5, "nextSection": "Loop", "metadataCount": 0},
-    {"name": "End", "startTime": 1, "nextSection": null, "metadataCount": 0}],
+    {"name": "Loop", "startTime": 0.5, "nextSection": "Loop", "metadataCount": 0,
+      "linkMethod": "Absolute", "linkSlot": null},
+    {"name": "End", "startTime": 1, "nextSection": null, "metadataCount": 0,
+      "linkMethod": "Proportional", "linkSlot": "UpperBody"}],
   "events": [
     {"time": 0.5, "duration": 0, "track": 1, "name": "Combo", "type": null, "triggerChance": 1,
       "triggerOnDedicatedServer": true, "triggerOnFollower": false,
       "triggerWeightThreshold": 0.1, "filterType": "NoFiltering", "filterLod": 0,
-      "immediate": true, "properties": null},
+      "immediate": true, "linkMethod": "Relative", "linkSlot": "UpperBody",
+      "properties": null},
     {"time": 1, "duration": 0.25, "track": 0, "name": "None",
       "type": "/Script/Engine.AnimNotifyState_Trail", "triggerChance": 0.5,
       "triggerOnDedicatedServer": false, "triggerOnFollower": true,
@@ -239,7 +242,17 @@ TEST(UnrealExchangeAnimMontage_Converts) {
         CHECK(spec.sections[0].name == "Start" && spec.sections[0].nextSection == "loop" &&
               spec.sections[1].startTime == 0.5f && spec.sections[1].nextSection == "Loop" &&
               spec.sections[2].nextSection.IsEmpty());
+        // 연결 방법과 슬롯이다. 없는 키와 null은 기본값이다.
+        CHECK(spec.sections[0].linkMethod == AnimationLinkMethod::Absolute &&
+              spec.sections[1].linkMethod == AnimationLinkMethod::Absolute &&
+              spec.sections[1].linkSlot.IsEmpty() &&
+              spec.sections[2].linkMethod == AnimationLinkMethod::Proportional &&
+              spec.sections[2].linkSlot == "UpperBody");
         REQUIRE(spec.events.Size() == 2 && spec.eventTracks.Size() == 2);
+        CHECK(spec.events[0].linkMethod == AnimationLinkMethod::Relative &&
+              spec.events[0].linkSlot == "UpperBody" &&
+              spec.events[1].linkMethod == AnimationLinkMethod::Absolute &&
+              spec.events[1].linkSlot.IsEmpty());
         CHECK(spec.events[0].name == "Combo" && spec.events[0].immediate &&
               spec.events[0].type.IsEmpty() && spec.events[0].track == 1);
         CHECK(spec.events[1].name.IsEmpty() && !spec.events[1].immediate &&
@@ -252,9 +265,9 @@ TEST(UnrealExchangeAnimMontage_Converts) {
         CHECK(spec.blendIn.time == 0.125f && spec.blendIn.easing == BlendEasing::Linear &&
               spec.blendIn.customCurve.IsNull() && spec.blendOut.time == 0.5f &&
               spec.blendOut.easing == BlendEasing::Custom && spec.blendOut.customCurve == CurveId);
-        CHECK(spec.blendIn.mode == AnimationBlendMode::Standard &&
+        CHECK(spec.blendIn.mode == CompositionBlendMode::Standard &&
               spec.blendIn.boneProfile == "Fast" &&
-              spec.blendOut.mode == AnimationBlendMode::Inertial &&
+              spec.blendOut.mode == CompositionBlendMode::Inertial &&
               spec.blendOut.boneProfile.IsEmpty());
         CHECK(spec.blendOutTriggerTime == 0.75f && !spec.autoBlendOut && spec.rateScale == 1.5f);
 
@@ -341,7 +354,6 @@ TEST(UnrealExchangeAnimMontage_Warnings) {
             {{"settings.BlendProfileOut", R"({"objectPath": "/Game/A/Sk.Sk:"})"},
              "BlendProfileOut"},
             {{"settings.BlendProfileOut", R"({"objectPath": "/Game/A/Sk.Sk"})"}, "BlendProfileOut"},
-            {{"settings.SyncGroup", R"("Locomotion")"}, "SyncGroup"},
             {{"settings.bEnableRootMotionTranslation", "true"}, "bEnableRootMotionTranslation"},
             {{"settings.bEnableRootMotionRotation", "true"}, "bEnableRootMotionRotation"},
             {{"settings.MetaData", "[{}]"}, "MetaData"},
@@ -403,6 +415,40 @@ TEST(UnrealExchangeAnimMontage_Warnings) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 동기 그룹은 그대로, 슬롯의 번호는 그 트랙의 슬롯 이름으로 옮긴다.
+TEST(UnrealExchangeAnimMontage_SyncGroup) {
+    SystemAllocator allocator;
+    {
+        MeshEnv env(allocator);
+        const struct {
+            StringView group;
+            StringView index;
+            StringView expectedGroup;
+            StringView expectedSlot;
+            bool warns = false;
+        } cases[] = {
+            {R"("Locomotion")", "0", "Locomotion", "DefaultSlot"},
+            {R"("Locomotion")", "1", "Locomotion", "UpperBody"},
+            {R"("Locomotion")", "2", "Locomotion", "", true},
+            {R"("Locomotion")", "-1", "Locomotion", "", true},
+            // 그룹이 없으면 슬롯에 뜻이 없다.
+            {R"("None")", "1", "", ""},
+            {R"("None")", "7", "", ""},
+        };
+        for (const auto& item : cases) {
+            const JsonEdit edits[] = {{"settings.SyncGroup", item.group},
+                                      {"settings.SyncSlotIndex", item.index}};
+            Attempt attempt(allocator, env, edits);
+            REQUIRE(attempt.Built());
+            const AnimationCompositionImportSpec& spec = attempt.composition.Spec();
+            CHECK(spec.syncGroup == item.expectedGroup && spec.syncSlot == item.expectedSlot);
+            CHECK(attempt.OnlyWarns(RowOf("SyncSlotIndex"), item.warns ? 1 : 0));
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 거부: 옮길 수 없는 세그먼트와 형식 위반(코드, 오류, detail).
 TEST(UnrealExchangeAnimMontage_Rejects) {
     SystemAllocator allocator;
@@ -441,6 +487,10 @@ TEST(UnrealExchangeAnimMontage_Rejects) {
             {{"data.sections.2.nextSection", "3"}, Bundle, Corrupt, 2},
             {{"data.sections.2.metadataCount", R"("x")"}, Bundle, Corrupt, 2},
             {{"data.events.1.immediate", "1"}, Bundle, Corrupt, 1},
+            {{"data.events.0.linkMethod", R"("Free")"}, Bundle, Corrupt, 0},
+            {{"data.events.0.linkSlot", "1"}, Bundle, Corrupt, 0},
+            {{"data.sections.2.linkMethod", "null"}, Bundle, Corrupt, 2},
+            {{"data.sections.2.linkSlot", "{}"}, Bundle, Corrupt, 2},
             {{"data.eventTracks.1", "1"}, Bundle, Corrupt, 1},
             {{"data.curves.0.curve", "null"}, Bundle, Corrupt, 0},
             {{"settings.RateScale", R"("x")"}, Bundle, Corrupt, RowOf("RateScale")},
@@ -450,6 +500,8 @@ TEST(UnrealExchangeAnimMontage_Rejects) {
              RowOf("BlendOutTriggerTime")},
             {{"settings.bEnableAutoBlendOut", "1"}, Bundle, Corrupt, RowOf("bEnableAutoBlendOut")},
             {{"settings.BlendIn.BlendTime", R"("x")"}, Bundle, Corrupt, RowOf("BlendIn")},
+            {{"settings.SyncGroup", "1"}, Bundle, Corrupt, RowOf("SyncGroup")},
+            {{"settings.SyncSlotIndex", R"("x")"}, Bundle, Corrupt, RowOf("SyncSlotIndex")},
             {{"settings.TimeStretchCurveName", "1"},
              Bundle,
              Corrupt,

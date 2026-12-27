@@ -1,3 +1,4 @@
+#include "GraphFragmentIndex.h"
 #include "GraphTextInternal.h"
 
 #include <Core/Guid.h>
@@ -732,8 +733,11 @@ Result<void> ReadBoundary(Reader& reader, JsonValue object, StringView key,
     return Result<void>::Success();
 }
 
-Result<void> ReadGraph(Reader& reader, JsonValue value, Graph& graph,
-                       GraphLayout& layout) noexcept {
+// 그래프의 머리 키(id부터 title까지)다. 문서 그래프(Graph)와 조각 그래프(GraphFragmentGraph)가 같은
+// 키를 쓴다. value의 모르는 키도 여기서 거부한다.
+template <class GraphType>
+Result<void> ReadGraphHead(Reader& reader, JsonValue value, GraphType& graph,
+                           String& title) noexcept {
     static constexpr StringView Keys[] = {"id",     "role",     "domainRole", "ownerNode",
                                           "inputs", "outputs",  "title",      "nodes",
                                           "edges",  "comments", "bookmarks"};
@@ -751,7 +755,6 @@ Result<void> ReadGraph(Reader& reader, JsonValue value, Graph& graph,
         return read;
     }
 
-    layout.graph = graph.id;
     if (auto read = ReadRole(reader, role.Value(), graph.role); !read) {
         return read;
     }
@@ -778,12 +781,102 @@ Result<void> ReadGraph(Reader& reader, JsonValue value, Graph& graph,
         return read;
     }
 
-    if (auto read = reader.Optional(
-            value, "title", [&](JsonValue v) noexcept { return reader.ReadText(v, layout.title); });
-        !read) {
+    return reader.Optional(value, "title",
+                           [&](JsonValue v) noexcept { return reader.ReadText(v, title); });
+}
+
+Result<void> ReadEdgeList(Reader& reader, JsonValue object, StringView key,
+                          Array<GraphEdge>& out) noexcept {
+    auto edges = reader.Array(object, key);
+    if (!edges) {
+        return Result<void>::Failure(edges.Error());
+    }
+
+    for (usize index = 0; edges.Value().IsValid() && index < edges.Value().Size(); ++index) {
+        GraphEdge edge;
+        if (auto read = reader.Edge(edges.Value().At(index), edge); !read) {
+            return read;
+        }
+
+        if (auto added = out.TryPushBack(edge); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ReadFragmentNodes(Reader& reader, JsonValue object,
+                               Array<GraphFragmentNode>& out) noexcept {
+    auto nodes = reader.Array(object, "nodes");
+    if (!nodes) {
+        return Result<void>::Failure(nodes.Error());
+    }
+
+    for (usize index = 0; nodes.Value().IsValid() && index < nodes.Value().Size(); ++index) {
+        GraphFragmentNode node(out.GetAllocator());
+        if (auto read =
+                reader.Node(nodes.Value().At(index), node.node, node.layout, node.unresolvedType);
+            !read) {
+            return read;
+        }
+
+        if (auto added = out.TryPushBack(Move(node)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ReadComments(Reader& reader, JsonValue object, Array<CommentBox>& out) noexcept {
+    auto comments = reader.Array(object, "comments");
+    if (!comments) {
+        return Result<void>::Failure(comments.Error());
+    }
+
+    for (usize index = 0; comments.Value().IsValid() && index < comments.Value().Size(); ++index) {
+        CommentBox comment(out.GetAllocator());
+        if (auto read = reader.Comment(comments.Value().At(index), comment); !read) {
+            return read;
+        }
+
+        if (auto added = out.TryPushBack(Move(comment)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ReadBookmarks(Reader& reader, JsonValue object, Array<Bookmark>& out) noexcept {
+    auto bookmarks = reader.Array(object, "bookmarks");
+    if (!bookmarks) {
+        return Result<void>::Failure(bookmarks.Error());
+    }
+
+    for (usize index = 0; bookmarks.Value().IsValid() && index < bookmarks.Value().Size();
+         ++index) {
+        Bookmark bookmark;
+        if (auto read = reader.BookmarkValue(bookmarks.Value().At(index), bookmark); !read) {
+            return read;
+        }
+
+        if (auto added = out.TryPushBack(bookmark); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ReadGraph(Reader& reader, JsonValue value, Graph& graph,
+                       GraphLayout& layout) noexcept {
+    if (auto read = ReadGraphHead(reader, value, graph, layout.title); !read) {
         return read;
     }
 
+    layout.graph = graph.id;
     auto nodes = reader.Array(value, "nodes");
     if (!nodes) {
         return Result<void>::Failure(nodes.Error());
@@ -806,72 +899,49 @@ Result<void> ReadGraph(Reader& reader, JsonValue value, Graph& graph,
         }
     }
 
-    auto edges = reader.Array(value, "edges");
-    if (!edges) {
-        return Result<void>::Failure(edges.Error());
+    if (auto read = ReadEdgeList(reader, value, "edges", graph.edges); !read) {
+        return read;
     }
 
-    for (usize index = 0; edges.Value().IsValid() && index < edges.Value().Size(); ++index) {
-        GraphEdge edge;
-        if (auto read = reader.Edge(edges.Value().At(index), edge); !read) {
-            return read;
-        }
-
-        if (auto added = graph.edges.TryPushBack(edge); !added) {
-            return added;
-        }
+    if (auto read = ReadComments(reader, value, layout.comments); !read) {
+        return read;
     }
 
-    auto comments = reader.Array(value, "comments");
-    if (!comments) {
-        return Result<void>::Failure(comments.Error());
-    }
-
-    for (usize index = 0; comments.Value().IsValid() && index < comments.Value().Size(); ++index) {
-        CommentBox comment(layout.comments.GetAllocator());
-        if (auto read = reader.Comment(comments.Value().At(index), comment); !read) {
-            return read;
-        }
-
-        if (auto added = layout.comments.TryPushBack(Move(comment)); !added) {
-            return added;
-        }
-    }
-
-    auto bookmarks = reader.Array(value, "bookmarks");
-    if (!bookmarks) {
-        return Result<void>::Failure(bookmarks.Error());
-    }
-
-    for (usize index = 0; bookmarks.Value().IsValid() && index < bookmarks.Value().Size();
-         ++index) {
-        Bookmark bookmark;
-        if (auto read = reader.BookmarkValue(bookmarks.Value().At(index), bookmark); !read) {
-            return read;
-        }
-
-        if (auto added = layout.bookmarks.TryPushBack(bookmark); !added) {
-            return added;
-        }
-    }
-
-    return Result<void>::Success();
+    return ReadBookmarks(reader, value, layout.bookmarks);
 }
 
-Result<void> ReadEdgeList(Reader& reader, JsonValue root, StringView key,
-                          Array<GraphEdge>& out) noexcept {
-    auto edges = reader.Array(root, key);
-    if (!edges) {
-        return Result<void>::Failure(edges.Error());
+// 조각의 하위 그래프 목록이다(10.2절). 배치는 노드마다 함께 있다.
+Result<void> ReadFragmentGraphs(Reader& reader, JsonValue root,
+                                Array<GraphFragmentGraph>& out) noexcept {
+    auto graphs = reader.Array(root, "graphs");
+    if (!graphs) {
+        return Result<void>::Failure(graphs.Error());
     }
 
-    for (usize index = 0; edges.Value().IsValid() && index < edges.Value().Size(); ++index) {
-        GraphEdge edge;
-        if (auto read = reader.Edge(edges.Value().At(index), edge); !read) {
+    for (usize index = 0; graphs.Value().IsValid() && index < graphs.Value().Size(); ++index) {
+        const JsonValue value = graphs.Value().At(index);
+        GraphFragmentGraph graph(out.GetAllocator());
+        if (auto read = ReadGraphHead(reader, value, graph, graph.title); !read) {
             return read;
         }
 
-        if (auto added = out.TryPushBack(edge); !added) {
+        if (auto read = ReadFragmentNodes(reader, value, graph.nodes); !read) {
+            return read;
+        }
+
+        if (auto read = ReadEdgeList(reader, value, "edges", graph.edges); !read) {
+            return read;
+        }
+
+        if (auto read = ReadComments(reader, value, graph.comments); !read) {
+            return read;
+        }
+
+        if (auto read = ReadBookmarks(reader, value, graph.bookmarks); !read) {
+            return read;
+        }
+
+        if (auto added = out.TryPushBack(Move(graph)); !added) {
             return added;
         }
     }
@@ -970,9 +1040,9 @@ Result<void> ReadGraphFragmentJson(GraphTextContext& context, StringView text,
     }
 
     Reader reader(context, diagnostics, TextUse::Copy, true);
-    static constexpr StringView Keys[] = {"format",      "formatVersion", "domain",
-                                          "sourceAsset", "sourceGraph",   "nodes",
-                                          "edges",       "externalEdges", "comments"};
+    static constexpr StringView Keys[] = {"format",      "formatVersion", "domain", "sourceAsset",
+                                          "sourceGraph", "nodes",         "edges",  "externalEdges",
+                                          "comments",    "graphs"};
     if (auto checked = reader.Object(root.Value(), Keys); !checked) {
         return checked;
     }
@@ -981,6 +1051,7 @@ Result<void> ReadGraphFragmentJson(GraphTextContext& context, StringView text,
     fragment.edges.Clear();
     fragment.externalEdges.Clear();
     fragment.comments.Clear();
+    fragment.graphs.Clear();
     fragment.sourceAsset = Guid{};
     if (auto header = reader.Header(root.Value(), FragmentFormat, fragment.domain); !header) {
         return header;
@@ -1002,22 +1073,8 @@ Result<void> ReadGraphFragmentJson(GraphTextContext& context, StringView text,
         return read;
     }
 
-    auto nodes = reader.Array(root.Value(), "nodes");
-    if (!nodes) {
-        return Result<void>::Failure(nodes.Error());
-    }
-
-    for (usize index = 0; nodes.Value().IsValid() && index < nodes.Value().Size(); ++index) {
-        GraphFragmentNode node(fragment.nodes.GetAllocator());
-        if (auto read =
-                reader.Node(nodes.Value().At(index), node.node, node.layout, node.unresolvedType);
-            !read) {
-            return read;
-        }
-
-        if (auto added = fragment.nodes.TryPushBack(Move(node)); !added) {
-            return added;
-        }
+    if (auto read = ReadFragmentNodes(reader, root.Value(), fragment.nodes); !read) {
+        return read;
     }
 
     if (auto read = ReadEdgeList(reader, root.Value(), "edges", fragment.edges); !read) {
@@ -1029,20 +1086,22 @@ Result<void> ReadGraphFragmentJson(GraphTextContext& context, StringView text,
         return read;
     }
 
-    auto comments = reader.Array(root.Value(), "comments");
-    if (!comments) {
-        return Result<void>::Failure(comments.Error());
+    if (auto read = ReadComments(reader, root.Value(), fragment.comments); !read) {
+        return read;
     }
 
-    for (usize index = 0; comments.Value().IsValid() && index < comments.Value().Size(); ++index) {
-        CommentBox comment(fragment.comments.GetAllocator());
-        if (auto read = reader.Comment(comments.Value().At(index), comment); !read) {
-            return read;
-        }
+    if (auto read = ReadFragmentGraphs(reader, root.Value(), fragment.graphs); !read) {
+        return read;
+    }
 
-        if (auto added = fragment.comments.TryPushBack(Move(comment)); !added) {
-            return added;
-        }
+    FragmentIndex index(context.allocator);
+    if (auto built = index.Build(fragment); !built) {
+        return built;
+    }
+
+    if (index.Fault() != FragmentFault::None) {
+        return reader.Fail(GraphTextCode::InvalidValue, root.Value(),
+                           FragmentFaultMessage(index.Fault()));
     }
 
     return Result<void>::Success();

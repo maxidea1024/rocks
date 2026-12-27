@@ -1563,6 +1563,7 @@ Result<void> VmSession::ReleaseWorldState() noexcept {
     queue_.Clear();
     queueHead_ = 0;
     nativeQueued_ = 0;
+    deliveredInPhase_ = 0; // 다음 World가 앞 World의 전달 수로 시작하지 않는다
     itemValues_.Clear();
     itemBuffers_.Clear();
     ClearInbox(); // native 항목의 버퍼(host 테이블을 지우기 전 — d1-D5)
@@ -1785,8 +1786,9 @@ void VmSession::NoteFault(uint32 instance, const VmCallResult& result, bool coun
     }
 
     RecordFault(result.fault, instance);
-    if (!counts || instance >= instances_.Size() || !instances_[instance].attached ||
-        instances_[instance].isolated) {
+    // 시계가 멈춘 session은 격리 창이 닫히지 않으므로 세지 않는다(SetClockStopped).
+    if (!counts || clockStopped_ || instance >= instances_.Size() ||
+        !instances_[instance].attached || instances_[instance].isolated) {
         return;
     }
 

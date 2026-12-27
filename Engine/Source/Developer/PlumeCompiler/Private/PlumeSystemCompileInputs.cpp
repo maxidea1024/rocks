@@ -45,6 +45,7 @@ PlumeSystemCompileRequest PlumeSystemCompileInputs::Request() const noexcept {
     request.rapidIteration = rapidIteration;
     request.rapidIterationValues = rapidIterationValues.View();
     request.trimAttributes = trimAttributes;
+    request.ignoreParticleReadsForTrim = ignoreParticleReadsForTrim;
     request.compressAttributes = compressAttributes;
     request.optimize = optimize;
     return request;

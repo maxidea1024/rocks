@@ -6,6 +6,7 @@
 #include <EnginePlume/EffectComponent.h>
 #include <Material/MaterialBase.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
+#include <Object/ObjectHandle.h>
 #include <Object/SoftObjectRef.h>
 #include <Plume/PlumeParameterStore.h>
 #include <Plume/PlumeSystemInstance.h>
@@ -163,6 +164,17 @@ TEST(EnginePlume_EffectObjectWrongContext) {
           ErrorCode::WrongContext);
     CHECK(standalone.ParameterOverrides().IsEmpty());
     CHECK(standalone.ParameterOverrideObjects().IsEmpty());
+}
+
+// World 밖 컴포넌트의 SetWorldObject도 WrongContext이고(값을 남기지 않음) GetWorldObject는
+// NotFound다 (09.15-Pu8f4ExportPort.ko.md 9.15.11절).
+TEST(EnginePlume_EffectWorldObjectWrongContext) {
+    SystemAllocator allocator;
+    constexpr StringView HandlerName = "Handler";
+    EffectComponent standalone(allocator);
+    CHECK(standalone.SetWorldObject(HandlerName, ObjectHandle{}).Error() ==
+          ErrorCode::WrongContext);
+    CHECK(standalone.GetWorldObject(HandlerName).Error() == ErrorCode::NotFound);
 }
 
 // 준비 통지 차례: 대기 동안 기본 객체, 다른 에셋 통지(늦은 통지)는 InvalidArgument, 준비되면 저장소
