@@ -82,12 +82,16 @@ ROCKS_RAY_SCENE_CONSTANT RayHitNone = ~0u;
 ROCKS_RAY_SCENE_CONSTANT RayHitMedium = 4294967294u;
 // RayHitMedium인 기록의 GPU Scene 행이 이것이면 매질이 아니라 행성의 땅이다(13.4절).
 ROCKS_RAY_SCENE_CONSTANT RayHitGroundRow = 1u;
+// 이것이면 국소 광원의 빛을 광선 위에서 이미 더한 볼륨의 자리다(13.10절).
+ROCKS_RAY_SCENE_CONSTANT RayHitSegmentRow = 2u;
 ROCKS_RAY_SCENE_CONSTANT RayHitFrontFace = 2147483648u;
 // 표면(RayTracing/RaySurface.rsh)의 첫 word는 거칠기(16 bit) | 셰이딩 모델 | 있음이다.
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceBytes = 32u;
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceFound = 2147483648u;
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceModelShift = 16u;
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceModelMask = 15u;
+// 경로 추적이 받는 표면에서만 쓰는 모델이다: 볼륨 조명을 받는 반투명(13.11절). 셰이딩 모델의 번호와 겹치지 않는다.
+ROCKS_RAY_SCENE_CONSTANT RaySurfaceModelVolumetric = 15u;
 // 경로 추적이 모든 표면의 뒤에 광선마다 붙여 받는 것이다: 투과(RayTracing/RaySurfaceTransparency.rsh, 10.13.2절)와 그 뒤의
 // 모델의 세부(RayTracing/RaySurfaceDetail.rsh, 12.2절).
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceTransparencyBytes = 16u;
@@ -287,6 +291,8 @@ ROCKS_RAY_SCENE_CONSTANT PathTracingClouds = 1048576u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingVolumeMask = 1671168u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingAnalyticTransmittance = 131072u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingShowsGround = 262144u;
+// 볼륨을 지나는 광선마다 국소 광원 하나를 골라 광선 위에서 빛을 더한다(13.10절).
+ROCKS_RAY_SCENE_CONSTANT PathTracingSegments = 2097152u;
 // 볼륨 자료의 줄(float4)이다: 안개, 대기, 대기 광원 둘의 원반(PathTracing/PathTracingFog.rsh, PathTracingAtmosphere.rsh),
 // 이질 볼륨의 격자(PathTracingVoxelGrid.rsh), 구름(PathTracingCloudMap.rsh).
 ROCKS_RAY_SCENE_CONSTANT PathVolumeFogRow = 0u;
@@ -302,6 +308,9 @@ ROCKS_RAY_SCENE_CONSTANT PathCloudMapBytes = 12u;
 // 모든 빛과 안내의 뒤에 온다.
 ROCKS_RAY_SCENE_CONSTANT PathCloudRayBytes = 24u;
 ROCKS_RAY_SCENE_CONSTANT PathCloudRays = 2u;
+// 국소 광원을 고를 광선의 구간이다(PathTracing/PathTracingSegment.rsh, 13.10절): 볼륨을 지나기 전의 무게 rgb와 끝의 거리.
+// PathTracingSegments가 있을 때만, 모든 구름의 기록 뒤에 온다.
+ROCKS_RAY_SCENE_CONSTANT PathSegmentBytes = 16u;
 // 광선의 매질 칸이 볼륨에서 산란한 위상 함수를 담았다는 표시다(13.2절). 매질의 넷째 word에서 쓰지 않는 bit다.
 ROCKS_RAY_SCENE_CONSTANT PathMediumHoldsPhase = 2147483648u;
 // 거친 유리의 알베도 테이블이다(12.6절, PathTracing/PathTracingEnergy.rsh). 축마다 이만큼이고, 굴절률의 층들 뒤에 반사만의 층이

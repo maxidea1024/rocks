@@ -4,6 +4,7 @@
 // 튕긴 광선이 빗나가면 하늘빛에 경로가 정해 둔 무게를 곱해 더한다(11.1.2절). 산란하는 매질 안에서는 표면보다 먼저 산란할 수 있다(10.14.4절).
 // 안개, 대기, 이질 볼륨을 적분하는 view에서는 히트까지 볼륨을 걸어 경로의 무게를 바꾸고, 산란하면 그 자리의 위상 함수를 적는다(13장).
 // 구름을 보는 경로는 히트만 적고, 볼륨과 하늘은 구름 머티리얼의 CS가 이어서 구한다(13.9절).
+// 국소 광원을 고를 광선의 구간은 볼륨을 걷기 전의 것으로 적는다. PathTracingSegmentLights.rsf가 이어서 읽는다(13.10절).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
@@ -49,6 +50,7 @@ void PathTracingTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Gr
     const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
     if (slot < PathTracingRoot.pathTracingState.y) {
         RayPath path = LoadRayPath(rayPathsOutput, slot);
+        PathSegment segment = NoPathSegment();
         if (path.alive && !IsWalkingRayPath(path)) {
             const PathMedium medium = LoadPathMedium(rayPathsOutput, PathMediumAddress(slot));
             const RaySceneHit hit = TracePath(path, medium);
@@ -64,6 +66,10 @@ void PathTracingTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Gr
             RayHitRecord record =
                 MakeRayHitRecord(hit, path.direction, path.width + path.spread * hit.distanceAlong);
             RayHitPlace place = PathHitPlace(path, hit);
+            if (PathTracingHas(PathTracingSegments) && PathSeesVolumes(medium)) {
+                segment = PathSegmentOf(path, seesClouds, hit.distanceAlong);
+            }
+
             if (any(choice > 0.0)) {
                 const float along =
                     ChoosePathMediumDistance(medium, choice, PathTracingRandom(slot, PathRandomMedium).x);
@@ -72,7 +78,7 @@ void PathTracingTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Gr
                     record.medium = true;
                 }
             } else if (PathSeesVolumes(medium) && !seesClouds) {
-                CrossPathVolumes(slot, path, record, place);
+                CrossPathVolumes(slot, path, false, record, place);
             }
 
             StoreRayHitRecord(rayHitsOutput, slot, record);
@@ -99,6 +105,10 @@ void PathTracingTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Gr
             }
         } else if (!path.alive) {
             rayHitsOutput.Store(slot * RayHitRecordBytes, RayHitNone);
+        }
+
+        if (PathTracingHas(PathTracingSegments)) {
+            StorePathSegment(pathTracingLightsOutput, slot, segment);
         }
     }
 }

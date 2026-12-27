@@ -3854,6 +3854,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &ray_scene::ShadowResolveComputeDesc,
     &path_tracing::CameraRaysComputeDesc,
     &path_tracing::TraceComputeDesc,
+    &path_tracing::SegmentLightsComputeDesc,
     &path_tracing::ShadeComputeDesc,
     &path_tracing::AccumulateComputeDesc,
     &path_tracing::StartMediumTraceComputeDesc,

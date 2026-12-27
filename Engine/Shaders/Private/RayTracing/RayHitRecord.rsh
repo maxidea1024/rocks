@@ -16,6 +16,8 @@ struct RayHitRecord {
     bool medium;
     // 행성의 땅에 닿았다. found와 medium은 거짓이다. 경로 추적만 쓴다.
     bool ground;
+    // medium이면서, 국소 광원의 빛을 광선 위에서 이미 더한 자리다(13.10절). 경로 추적만 쓴다.
+    bool segment;
     // 구획 테이블의 자리, GPU Scene 행, 구획 안의 삼각형이다.
     uint geometry;
     uint sceneRow;
@@ -35,6 +37,7 @@ RayHitRecord MakeRayHitRecord(RaySceneHit hit, float3 direction, float coneWidth
     record.found = hit.found;
     record.medium = false;
     record.ground = false;
+    record.segment = false;
     record.geometry = hit.geometry;
     record.sceneRow = hit.sceneRow;
     record.primitive = hit.primitive;
@@ -51,7 +54,7 @@ void StoreRayHitRecord(RWByteAddressBuffer output, uint slot, RayHitRecord recor
     const uint2 direction = QuantizeOctahedral(record.direction, 16u);
     const uint place = record.geometry | (record.frontFace ? RayHitFrontFace : 0u);
     const uint missed = record.medium || record.ground ? RayHitMedium : RayHitNone;
-    const uint missedRow = record.ground ? RayHitGroundRow : 0u;
+    const uint missedRow = record.ground ? RayHitGroundRow : (record.segment ? RayHitSegmentRow : 0u);
     const uint address = slot * RayHitRecordBytes;
     output.Store4(address, uint4(record.found ? place : missed, record.found ? record.sceneRow : missedRow,
                                  record.primitive, asuint(record.barycentrics.x)));
@@ -64,6 +67,7 @@ RayHitRecord LoadRayHitRecordWords(uint4 first, uint4 second) {
     record.found = first.x < RayHitMedium;
     record.medium = first.x == RayHitMedium && first.y != RayHitGroundRow;
     record.ground = first.x == RayHitMedium && first.y == RayHitGroundRow;
+    record.segment = first.x == RayHitMedium && first.y == RayHitSegmentRow;
     record.geometry = first.x & ~RayHitFrontFace;
     record.sceneRow = first.y;
     record.primitive = first.z;

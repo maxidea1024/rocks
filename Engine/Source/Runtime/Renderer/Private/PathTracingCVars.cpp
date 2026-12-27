@@ -125,6 +125,12 @@ constinit CVar<float> FogDensityClampVar =
               "steps through deep valleys (UE r.PathTracing.FogDensityClamp).")
         .Range(1.0f, 256.0f);
 
+constinit CVar<bool> VolumeLightSamplingVar =
+    cvar::Var("render.path_tracing.volume_light_sampling", Defaults.volumeLightSampling)
+        .Help("Pick a point light, spot light or rect light along every ray that goes through fog, "
+              "air or volumes. Changes only the noise and cost, not the result (UE "
+              "r.PathTracing.VolumeMISMode).");
+
 constinit CVar<float> HeterogeneousVoxelSizeVar =
     cvar::Var("render.path_tracing.heterogeneous_voxel_size", Defaults.heterogeneousVoxelSize)
         .Help("Size in centimeters of the smallest cell of the grid that holds heterogeneous "
@@ -221,6 +227,7 @@ PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
     settings.analyticTransmittance = cvars::AnalyticTransmittanceVar.Get();
     settings.maxVolumeSteps = cvars::MaxVolumeStepsVar.Get();
     settings.fogDensityClamp = cvars::FogDensityClampVar.Get();
+    settings.volumeLightSampling = cvars::VolumeLightSamplingVar.Get();
     settings.heterogeneousVoxelSize = cvars::HeterogeneousVoxelSizeVar.Get();
     settings.referenceClouds = cvars::ReferenceCloudsVar.Get();
     settings.cloudMapResolution = cvars::CloudMapResolutionVar.Get();

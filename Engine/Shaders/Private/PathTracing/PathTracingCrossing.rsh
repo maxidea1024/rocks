@@ -4,11 +4,12 @@
 // include하기 전에 PathTracingRoot, pathTracingVolumes와 쓰기 버퍼 rayPathsOutput, pathTracingLightsOutput을 선언해야 한다.
 //
 // 사용 예:
-//   CrossPathVolumes(slot, path, record, place);              // 경로를 저장하고, 산란하면 기록을 그 자리로 옮긴다
+//   CrossPathVolumes(slot, path, false, record, place);       // 경로를 저장하고, 산란하면 기록을 그 자리로 옮긴다
 //   light += path.weight * PathSunDiscs(path);                // 아무것도 맞지 않은 곧은 경로
 #pragma once
 
 #include "/Engine/Private/PathTracing/PathTracingCommon.rsh"
+#include "/Engine/Private/PathTracing/PathTracingSegment.rsh"
 #include "/Engine/Private/PathTracing/PathTracingVolumes.rsh"
 #include "/Engine/Private/RayTracing/RayHitPlace.rsh"
 #include "/Engine/Private/RayTracing/RayHitRecord.rsh"
@@ -23,13 +24,32 @@ void MoveHitAlong(RayPath path, float along, inout RayHitRecord record, inout Ra
     place.position = path.start + path.direction * along;
 }
 
-// 히트까지의 볼륨을 걷는다. 경로의 무게를 바꾸고, 볼륨에서 산란하거나 땅에 먼저 닿으면 기록을 그 자리로 옮긴다.
-void CrossPathVolumes(uint slot, inout RayPath path, inout RayHitRecord record, inout RayHitPlace place) {
-    const PathVolumeRay ray = MakePathVolumeRay(path.start, path.direction);
-    // 볼륨에서 산란한 빛만 땅을 본다. 카메라에서 보이게 하는 설정이 따로 있다(13.4절).
+// 볼륨을 적분할 끝이다. 볼륨에서 산란한 빛만 땅을 본다. 카메라에서 보이게 하는 설정이 따로 있다(13.4절).
+float PathVolumeReach(RayPath path, PathVolumeRay ray, float distanceAlong) {
     const bool seesGround = path.scatter == RayPathScatterVolume || PathTracingHas(PathTracingShowsGround);
+    return seesGround ? min(distanceAlong, PathVolumeGround(ray)) : distanceAlong;
+}
+
+// 국소 광원을 고를 구간이다(13.10절). 산란할 수 없거나, 산란한 빛을 더하지 않는 경로에는 구간이 없다.
+PathSegment PathSegmentOf(RayPath path, bool seesClouds, float distanceAlong) {
+    PathSegment segment = NoPathSegment();
+    const bool counts = path.scatter != RayPathScatterNone || PathTracingHas(PathTracingPartVolume);
+    if (counts && MayPathScatter(path)) {
+        const PathVolumeRay ray = MakePathVolumeRay(path.start, path.direction);
+        segment.weight = path.weight;
+        segment.reach = min(PathVolumeReach(path, ray, distanceAlong),
+                            PathSegmentEnd(path.start, path.direction, seesClouds));
+    }
+
+    return segment;
+}
+
+// 히트까지의 볼륨을 걷는다. 경로의 무게를 바꾸고, 볼륨에서 산란하거나 땅에 먼저 닿으면 기록을 그 자리로 옮긴다.
+void CrossPathVolumes(uint slot, inout RayPath path, bool seesClouds, inout RayHitRecord record,
+                      inout RayHitPlace place) {
+    const PathVolumeRay ray = MakePathVolumeRay(path.start, path.direction);
     const float ground = PathVolumeGround(ray);
-    const float reach = seesGround ? min(record.distanceAlong, ground) : record.distanceAlong;
+    const float reach = PathVolumeReach(path, ray, record.distanceAlong);
     const uint4 seed = PathVolumeSeed(slot, PathVolumeAlongRay);
     const bool scatters = MayPathScatter(path);
     // 산란할 수 없는 경로도 격자를 지나면 걷는다. 지난 비율에 식이 없고 발광을 더해야 한다.
@@ -45,6 +65,8 @@ void CrossPathVolumes(uint slot, inout RayPath path, inout RayHitRecord record, 
     if (turn.scattered) {
         MoveHitAlong(path, walk.distanceAlong, record, place);
         record.medium = true;
+        record.segment = PathTracingHas(PathTracingSegments) &&
+                         walk.distanceAlong < PathSegmentEnd(path.start, path.direction, seesClouds);
         StorePathPhase(rayPathsOutput, PathMediumAddress(slot), walk.phase);
     }
 

@@ -21,7 +21,8 @@ struct RaySurfaceTransparency {
     float3 albedo;
     // 굴절률이다. 0이면 빛이 꺾이지 않는다.
     float ior;
-    // 물: 위상 g, 얇은 유리: 표면이 덮는 비율, 속이 찬 유리: 표면이 덮지 않아 곧게 지나는 비율이다.
+    // 물: 위상 g, 얇은 유리: 표면이 덮는 비율, 속이 찬 유리: 표면이 덮지 않아 곧게 지나는 비율, 볼륨 조명을 받는 반투명
+    // (RaySurfaceModelVolumetric): 방향성의 절반이다.
     float detail;
 };
 

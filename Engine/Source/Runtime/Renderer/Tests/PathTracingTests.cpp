@@ -325,6 +325,7 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                           {"render.path_tracing.analytic_transmittance", "false"},
                                           {"render.path_tracing.max_volume_steps", "32"},
                                           {"render.path_tracing.fog_density_clamp", "2"},
+                                          {"render.path_tracing.volume_light_sampling", "false"},
                                           {"render.path_tracing.heterogeneous_voxel_size", "8"},
                                           {"render.path_tracing.reference_clouds", "false"},
                                           {"render.path_tracing.cloud_map_resolution", "64"},
@@ -392,14 +393,33 @@ TEST(PathTracing_SystemSettingsFromCVars) {
     CHECK(settings.fogDensityClamp == 2.0f && settings.heterogeneousVoxelSize == 8.0f);
     CHECK(!settings.referenceClouds && settings.cloudMapResolution == 64);
     CHECK(settings.cloudMapSamples == 16 && settings.cloudMultipleScattering == 0);
-    CHECK(settings.cloudRoughnessCutoff == 0.25f);
+    CHECK(settings.cloudRoughnessCutoff == 0.25f && !settings.volumeLightSampling);
     const render::PathTracingSettings traced =
         render::PathTracingSettingsOf(render::PostSettings{}, settings);
     CHECK(traced.referenceAtmosphere && traced.atmosphereGround && !traced.analyticTransmittance);
     CHECK(traced.maxVolumeSteps == 32 && traced.fogDensityClamp == 2.0f);
     CHECK(traced.heterogeneousVoxelSize == 8.0f);
     CHECK(!traced.referenceClouds && traced.cloudMapResolution == 64);
-    CHECK(traced.cloudMapSamples == 16);
+    CHECK(traced.cloudMapSamples == 16 && !traced.volumeLightSampling);
+}
+
+// 볼륨과 local 광원이 모두 있고 설정을 켠 view만 광선 위에서 광원을 고른다(13.10절).
+TEST(PathTracing_SegmentLightsNeedVolumesAndLocalLights) {
+    render::PathTracingSettings settings;
+    render::PathTracingVolumes volumes;
+    CHECK(!render::PathTracingSamplesSegmentLights(settings, volumes, 1));
+    bool render::PathTracingVolumes::* const kinds[] = {
+        &render::PathTracingVolumes::fog, &render::PathTracingVolumes::atmosphere,
+        &render::PathTracingVolumes::heterogeneous, &render::PathTracingVolumes::clouds};
+    for (const auto kind : kinds) {
+        volumes = render::PathTracingVolumes{};
+        volumes.*kind = true;
+        CHECK(render::PathTracingSamplesSegmentLights(settings, volumes, 1));
+        CHECK(!render::PathTracingSamplesSegmentLights(settings, volumes, 0));
+    }
+
+    settings.volumeLightSampling = false;
+    CHECK(!render::PathTracingSamplesSegmentLights(settings, volumes, 1));
 }
 
 // 구름의 다중 산란 방식이 octave를 쓰는지와 거친 경로에서 끊는지를 정한다(13.9절).

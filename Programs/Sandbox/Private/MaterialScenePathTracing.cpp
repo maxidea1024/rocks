@@ -18,6 +18,7 @@
 #include "MaterialScenePathTracingReference.h"
 #include "MaterialScenePathTranslucency.h"
 #include "MaterialScenePathVolume.h"
+#include "MaterialScenePathVolumeLit.h"
 #include "MaterialSceneRadiaCommon.h"
 
 using namespace rocks;
@@ -418,6 +419,12 @@ const char* PathTracingSceneName(PathTracingSceneContent content) noexcept {
         return "the sky atmosphere with two suns";
     case PathTracingSceneContent::Clouds:
         return "a cloud layer with two suns";
+    case PathTracingSceneContent::FogLights:
+        return "local lights in fog";
+    case PathTracingSceneContent::FogLightsUnsampled:
+        return "local lights in fog that are not picked along the ray";
+    case PathTracingSceneContent::VolumeLitPlates:
+        return "translucent plates with volume lighting";
     case PathTracingSceneContent::Smoke:
         return "smoke above a floor";
     case PathTracingSceneContent::Count:
@@ -465,6 +472,9 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
     case PathTracingSceneContent::MarchedFog:
     case PathTracingSceneContent::Atmosphere:
     case PathTracingSceneContent::Clouds:
+    case PathTracingSceneContent::FogLights:
+    case PathTracingSceneContent::FogLightsUnsampled:
+    case PathTracingSceneContent::VolumeLitPlates:
     case PathTracingSceneContent::Smoke:
     case PathTracingSceneContent::Count:
         break;
@@ -510,6 +520,9 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
         return PathTracingSceneMaxLights;
     case PathTracingSceneContent::Atmosphere:
     case PathTracingSceneContent::Clouds:
+    case PathTracingSceneContent::FogLights:
+    case PathTracingSceneContent::FogLightsUnsampled:
+    case PathTracingSceneContent::VolumeLitPlates:
         return 2;
     case PathTracingSceneContent::Room:
     case PathTracingSceneContent::DirectOnly:
@@ -559,6 +572,10 @@ render::RenderLightDesc PathTracingSceneLight(PathTracingSceneContent content,
 
     if (PathSceneScatters(content)) {
         return PathScatterLight();
+    }
+
+    if (PathSceneHasFogLights(content) || PathSceneHasVolumeLitPlates(content)) {
+        return PathVolumeLitLight(content, light);
     }
 
     if (PathSceneHasFog(content) || PathSceneHasAtmosphere(content)) {
@@ -725,6 +742,13 @@ void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSce
     case PathTracingSceneContent::Atmosphere:
     case PathTracingSceneContent::Clouds:
         CheckPathVolume(content, run, check);
+        break;
+    case PathTracingSceneContent::FogLights:
+    case PathTracingSceneContent::FogLightsUnsampled:
+        CheckPathFogLights(content, run, check);
+        break;
+    case PathTracingSceneContent::VolumeLitPlates:
+        CheckPathVolumeLitPlates(run, check);
         break;
     case PathTracingSceneContent::Smoke:
         CheckPathSmoke(run, check);

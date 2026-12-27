@@ -6,6 +6,7 @@
 #include <Platform/PlatformMath.h>
 #include <stdio.h>
 
+#include "MaterialScenePathFog.h"
 #include "MaterialScenePathTracingReference.h"
 #include "MaterialSceneRadiaCommon.h"
 
@@ -25,8 +26,6 @@ using radia_test::RadiaFaceSum;
 const PathTranslucencyBox FogBoxes[] = {
     {Vec3d(0.0, 0.0, -20.0), Vec3d(200.0, 200.0, 20.0), PathTranslucencyMaterial::UnlitConstant}};
 const Vec3d FogFloorEmissive(0.25, 0.5, 0.75);
-constexpr float FogDensityClamp = 2.0f;
-constexpr double FogRadius = 1500.0;
 constexpr float FogLightIntensity = 1.5f;
 
 // 카메라의 왼쪽 위에 뜬 판이다. 둘째 해가 카메라 쪽 면을 비춘다.
@@ -71,71 +70,10 @@ double RayleighPhaseOf(double cosine) noexcept {
     return 3.0 / (16.0 * math::Pi<double>)*(1.0 + cosine * cosine);
 }
 
-// cosine은 햇빛이 가던 방향과 눈으로 가는 방향 사이의 각이다.
-double GreensteinPhaseOf(double g, double cosine) noexcept {
-    const double base = 1.0 + g * g - 2.0 * g * cosine;
-    return (1.0 - g * g) / (4.0 * math::Pi<double> * base * math::Sqrt(base));
-}
-
 Vec3d Passed(const Vec3d& depth) noexcept {
     return Vec3d(PlatformMath::Exp(-depth.x), PlatformMath::Exp(-depth.y),
                  PlatformMath::Exp(-depth.z));
 }
-
-// 안개의 상자와 밀도다. 높이는 world다.
-class FogReference {
-public:
-    FogReference(const render::RenderHeightFogDesc& fog, const Vec3d& camera) noexcept
-        : fog_(fog), camera_(camera) {
-        for (uint32 layer = 0; layer < 2; ++layer) {
-            const double extinction = 0.5 * fog.density[layer];
-            const double thinning = PlatformMath::Log2(extinction / 1.0e-6) /
-                                    static_cast<double>(fog.heightFalloff[layer]);
-            bottom_ = math::Min(bottom_, fog.height[layer] - FogRadius);
-            top_ = math::Max(top_, fog.height[layer] + math::Min(FogRadius, thinning));
-        }
-    }
-
-    double ExtinctionAt(double height) const noexcept {
-        double sum = 0.0;
-        for (uint32 layer = 0; layer < 2; ++layer) {
-            const double falling = (height - fog_.height[layer]) * fog_.heightFalloff[layer];
-            const double densest = PlatformMath::Log2(static_cast<double>(FogDensityClamp));
-            sum +=
-                0.5 * fog_.density[layer] * PlatformMath::Pow(2.0, -math::Max(falling, -densest));
-        }
-
-        return sum;
-    }
-
-    // 안개 안에서 떠난 광선이 안개를 나가는 거리다.
-    double ExitOf(const Vec3d& start, const Vec3d& direction) const noexcept {
-        const double edge = direction.z > 0.0 ? top_ : bottom_;
-        const double vertical = (edge - start.z) / direction.z;
-        const Vec3d offset = start - camera_;
-        const double across = direction.x * direction.x + direction.y * direction.y;
-        const double toward = offset.x * direction.x + offset.y * direction.y;
-        const double outside = offset.x * offset.x + offset.y * offset.y - FogRadius * FogRadius;
-        const double side = (math::Sqrt(toward * toward - across * outside) - toward) / across;
-        return math::Min(vertical, side);
-    }
-
-    double DepthTo(const Vec3d& start, const Vec3d& direction, double reach) const noexcept {
-        double sum = 0.0;
-        for (uint32 step = 0; step < VolumeLightSteps; ++step) {
-            const double along = reach * (step + 0.5) / VolumeLightSteps;
-            sum += ExtinctionAt(start.z + direction.z * along);
-        }
-
-        return sum * reach / VolumeLightSteps;
-    }
-
-private:
-    render::RenderHeightFogDesc fog_;
-    Vec3d camera_;
-    double bottom_ = 1.0e9;
-    double top_ = -1.0e9;
-};
 
 struct FogAnswer {
     Vec3d color;
@@ -143,7 +81,7 @@ struct FogAnswer {
     uint32 group = 0;
 };
 
-FogAnswer FogAlong(const FogReference& fog, const render::RenderHeightFogDesc& desc,
+FogAnswer FogAlong(const PathFogReference& fog, const render::RenderHeightFogDesc& desc,
                    const render::RenderLightDesc& sun, const Vec3d& start,
                    const Vec3d& direction) noexcept {
     const PathTranslucencyBox& floor = FogBoxes[0];
@@ -152,9 +90,9 @@ FogAnswer FogAlong(const FogReference& fog, const render::RenderHeightFogDesc& d
     const double reach = face.distance > 0.0 ? math::Min(face.distance, exit) : exit;
     const double width = reach / VolumeSteps;
     const double phase =
-        GreensteinPhaseOf(desc.volumetricFogScatteringDistribution,
-                          -(sun.direction.x * -direction.x + sun.direction.y * -direction.y +
-                            sun.direction.z * -direction.z));
+        PathGreensteinPhase(desc.volumetricFogScatteringDistribution,
+                            -(sun.direction.x * -direction.x + sun.direction.y * -direction.y +
+                              sun.direction.z * -direction.z));
     double passed = 1.0;
     double scattered = 0.0;
     uint32 shaded = 0;
@@ -166,8 +104,8 @@ FogAnswer FogAlong(const FogReference& fog, const render::RenderHeightFogDesc& d
         if (EnterPathBox(floor, place, sun.direction, 0.0).distance >= 0.0) {
             ++shaded;
         } else {
-            const double toSun =
-                fog.DepthTo(place, sun.direction, fog.ExitOf(place, sun.direction));
+            const double toSun = fog.DepthTo(place, sun.direction, fog.ExitOf(place, sun.direction),
+                                             VolumeLightSteps);
             scattered += passed * extinction * width * PlatformMath::Exp(-toSun);
         }
 
@@ -297,7 +235,7 @@ Vec3d AirAlong(const AirReference& air, const render::RenderSkyAtmosphereDesc& d
             // 구름의 위상 함수는 등방이다.
             const Vec3d scattering =
                 desc.rayleighScattering * (density.x * RayleighPhaseOf(cosine)) +
-                desc.mieScattering * (density.y * GreensteinPhaseOf(desc.miePhaseG, cosine)) +
+                desc.mieScattering * (density.y * PathGreensteinPhase(desc.miePhaseG, cosine)) +
                 CloudAlbedo * (cloudy ? CloudExtinction / (4.0 * math::Pi<double>) : 0.0);
             color = color + passed * scattering * light.color *
                                 Passed(air.DepthOut(place, light.direction)) *
@@ -373,7 +311,9 @@ constexpr const char* AirGroupNames[VolumeGroups] = {"plate", "sun disc", "low s
 
 bool PathSceneHasFog(PathTracingSceneContent content) noexcept {
     return content == PathTracingSceneContent::Fog ||
-           content == PathTracingSceneContent::MarchedFog;
+           content == PathTracingSceneContent::MarchedFog ||
+           content == PathTracingSceneContent::FogLights ||
+           content == PathTracingSceneContent::FogLightsUnsampled;
 }
 
 bool PathSceneHasAtmosphere(PathTracingSceneContent content) noexcept {
@@ -393,7 +333,7 @@ render::RenderHeightFogDesc PathSceneFog(PathTracingSceneContent content) noexce
     fog.heightFalloff[0] = 3.0e-3f;
     fog.heightFalloff[1] = 1.0e-3f;
     fog.height[1] = 100.0;
-    fog.volumetricFogDistance = static_cast<float>(FogRadius);
+    fog.volumetricFogDistance = static_cast<float>(PathFogRadius);
     fog.volumetricFogAlbedo = Vec3d(0.9, 0.7, 0.4);
     fog.volumetricFogScatteringDistribution = 0.4f;
     return fog;
@@ -473,8 +413,9 @@ void SetPathVolumeView(PathTracingSceneContent content, render::ViewDesc& view) 
 void SetPathVolumeSettings(PathTracingSceneContent content,
                            render::PathTracingSystemSettings& settings) noexcept {
     if (PathSceneHasFog(content)) {
-        settings.fogDensityClamp = FogDensityClamp;
-        settings.analyticTransmittance = content == PathTracingSceneContent::Fog;
+        settings.fogDensityClamp = PathFogDensityClamp;
+        settings.analyticTransmittance = content != PathTracingSceneContent::MarchedFog;
+        settings.volumeLightSampling = content != PathTracingSceneContent::FogLightsUnsampled;
     } else if (PathSceneHasClouds(content)) {
         settings.cloudMapResolution = CloudMapResolution;
         settings.cloudMapSamples = CloudMapSamples;
@@ -493,7 +434,7 @@ void CheckPathVolume(PathTracingSceneContent content, const PathTracingSceneRead
     const render::RenderHeightFogDesc fogDesc = PathSceneFog(PathTracingSceneContent::Fog);
     const render::RenderSkyAtmosphereDesc airDesc =
         PathSceneAtmosphere(PathTracingSceneContent::Atmosphere);
-    const FogReference fog(fogDesc, start);
+    const PathFogReference fog(fogDesc, start);
     const AirReference air(airDesc);
     const render::RenderLightDesc sun = PathVolumeLight(PathTracingSceneContent::Fog, 0);
     RadiaFaceSum groups[VolumeGroups];

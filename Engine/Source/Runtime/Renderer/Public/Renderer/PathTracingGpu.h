@@ -45,6 +45,8 @@ inline constexpr uint32 PathTracingMaxStatsMips = 5;
 struct PathTracingShaders {
     RadiaProbeShaderPass cameraRays;
     RadiaProbeShaderPass trace;
+    // 볼륨을 지나는 광선 위에서 local 광원을 고른다(13.10절).
+    RadiaProbeShaderPass segmentLights;
     RadiaProbeShaderPass shade;
     // 표면 아래를 걷는다(12.5절).
     RadiaProbeShaderPass subsurface;
@@ -59,10 +61,11 @@ struct PathTracingShaders {
 
     bool IsOpen() const noexcept {
         return cameraRays.shader.map != nullptr && trace.shader.map != nullptr &&
-               shade.shader.map != nullptr && subsurface.shader.map != nullptr &&
-               accumulate.shader.map != nullptr && startMediumTrace.shader.map != nullptr &&
-               startMediumGather.shader.map != nullptr && skyTable.shader.map != nullptr &&
-               statsReduce.shader.map != nullptr && composite.IsOpen();
+               segmentLights.shader.map != nullptr && shade.shader.map != nullptr &&
+               subsurface.shader.map != nullptr && accumulate.shader.map != nullptr &&
+               startMediumTrace.shader.map != nullptr && startMediumGather.shader.map != nullptr &&
+               skyTable.shader.map != nullptr && statsReduce.shader.map != nullptr &&
+               composite.IsOpen();
     }
 };
 
@@ -195,6 +198,12 @@ ROCKS_RENDERER_API bool PathTracingWalksBelowSurfaces(const PathTracingSettings&
 // 에너지 보존을 켰을 때다(12.6절).
 ROCKS_RENDERER_API bool PathTracingNeedsGlassEnergy(const PathTracingSettings& settings,
                                                     const RaySceneBinding& scene) noexcept;
+
+// 볼륨을 지나는 광선마다 그 위의 local 광원을 고르는 pass를 넣는가다(13.10절). 볼륨과 local 광원이
+// 있고 설정을 켰을 때다.
+ROCKS_RENDERER_API bool PathTracingSamplesSegmentLights(const PathTracingSettings& settings,
+                                                        const PathTracingVolumes& volumes,
+                                                        uint32 localLights) noexcept;
 
 // 표본 하나에서 광선을 쏘고 비추기를 되풀이하는 수다. translucents와 subsurfaces는 장면에 반투명한
 // 구획과 표면 아래로 빛이 드나드는 구획이 있는가다. 반투명하면 지나갈 여유를(10.13.2절), 걷는

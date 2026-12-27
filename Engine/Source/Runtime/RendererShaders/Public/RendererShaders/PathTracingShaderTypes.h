@@ -26,6 +26,8 @@ ROCKS_SHADER_TYPE_NAME(PathTracingStartMediumTraceComputeType,
                        "PathTracingStartMediumTraceCompute");
 ROCKS_SHADER_TYPE_NAME(PathTracingStartMediumGatherComputeType,
                        "PathTracingStartMediumGatherCompute");
+// 볼륨을 지나는 광선 위에서 local 광원을 고르는 CS다(64 스레드 — 13.10절).
+ROCKS_SHADER_TYPE_NAME(PathTracingSegmentLightsComputeType, "PathTracingSegmentLightsCompute");
 // 하늘에서 방향을 고르는 테이블의 마디를 구하는 CS다(64 스레드 — 11.1.1절).
 ROCKS_SHADER_TYPE_NAME(PathTracingSkyTableComputeType, "PathTracingSkyTableCompute");
 // 적응 표본의 통계를 다음 mip으로 줄이는 CS다(8 × 8 스레드 — 11.4절).

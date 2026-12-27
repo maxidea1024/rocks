@@ -111,7 +111,7 @@ void WalkPathThroughClouds(uint slot, RayPath path) {
     RayHitRecord record = LoadRayHitRecord(rayHitsOutput, slot);
     RayHitPlace place = LoadRayHitPlace(rayHitPlacesOutput, slot);
     VolumetricCloudBeginInputs(PathCloudPixel(slot), path.start, path.direction);
-    CrossPathVolumes(slot, path, record, place);
+    CrossPathVolumes(slot, path, true, record, place);
     if (record.medium || record.ground) {
         StoreRayHitRecord(rayHitsOutput, slot, record);
         StoreRayHitPlace(rayHitPlacesOutput, slot, place);

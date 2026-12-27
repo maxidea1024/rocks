@@ -10,6 +10,7 @@
 #include "MaterialScenePathScatter.h"
 #include "MaterialScenePathSmoke.h"
 #include "MaterialScenePathVolume.h"
+#include "MaterialScenePathVolumeLit.h"
 #include "MaterialScenePathTracingReference.h"
 #include "MaterialSceneRadiaCommon.h"
 
@@ -154,6 +155,8 @@ LayerLook LookOf(PathTranslucencyMaterial material) noexcept {
     case PathTranslucencyMaterial::RoughMetal:
     case PathTranslucencyMaterial::White:
     case PathTranslucencyMaterial::RoughGlass:
+    case PathTranslucencyMaterial::VolumeLitNonDirectional:
+    case PathTranslucencyMaterial::VolumeLitDirectional:
         break;
     }
 
@@ -333,6 +336,8 @@ Span<const PathTranslucencyBox> PathTranslucencyBoxes(PathTracingSceneContent co
         boxes = PathEnergyPlates();
     } else if (PathSceneHasFog(content) || PathSceneHasAtmosphere(content)) {
         boxes = PathVolumeBoxes(content);
+    } else if (PathSceneHasVolumeLitPlates(content)) {
+        boxes = PathVolumeLitBoxes();
     } else if (PathSceneHasSmoke(content)) {
         boxes = PathSmokeBoxes();
     }

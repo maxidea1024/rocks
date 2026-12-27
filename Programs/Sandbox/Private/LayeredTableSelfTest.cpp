@@ -503,6 +503,19 @@ constexpr TableGroup PathTracingCloudGroups[] = {
     {"phase sampling matches its density", PathTracingCloudRecords, 4.0e-3f},
 };
 
+// 경로 추적이 광선 위에서 국소 광원을 고르는 계산과 볼륨 조명 lobe, 구름 층의 아래쪽 구다. 셰이더가
+// 잘게 나눈 적분과의 차이다(PathTracingSegmentProbes.rsf).
+constexpr uint32 PathTracingSegmentRays = 16;
+constexpr uint32 PathTracingSegmentLobes = 22;
+constexpr uint32 PathTracingSegmentRecords = 24;
+constexpr float ExpectedPathTracingSegment[PathTracingSegmentRecords][TableRecordWords] = {};
+
+constexpr TableGroup PathTracingSegmentGroups[] = {
+    {"lights along rays match the integrals", PathTracingSegmentRays, 1.5e-3f},
+    {"volume lit lobe is normalized", PathTracingSegmentLobes, 1.0e-4f},
+    {"rays leave below the clouds", PathTracingSegmentRecords, 1.0e-3f},
+};
+
 void CheckTable(ProbeContext& context, const ProbeTable& table,
                 const Array<uint32>& words) noexcept {
     uint32 record = 0;
@@ -633,6 +646,9 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
          OperatorTolerance},
         {"PathTracing.Clouds", &shaders::PathTracingCloudProbe, ExpectedPathTracingCloud,
          PathTracingCloudRecords, Span<const TableGroup>(PathTracingCloudGroups),
+         OperatorTolerance},
+        {"PathTracing.Segments", &shaders::PathTracingSegmentProbe, ExpectedPathTracingSegment,
+         PathTracingSegmentRecords, Span<const TableGroup>(PathTracingSegmentGroups),
          OperatorTolerance}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);

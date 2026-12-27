@@ -55,6 +55,9 @@ struct PathTracingSystemSettings {
     int32 maxVolumeSteps = 768;
     // 안개의 높이 아래에서 밀도가 커지는 배수의 상한이다(1 이상).
     float fogDensityClamp = 8.0f;
+    // 볼륨을 지나는 광선 위에서 국소 광원을 따로 고른다(13.10절). 거짓이면 빛이 산란한 자리에서만
+    // 광원을 보므로 광원 가까이의 잡음이 는다. 답은 같다.
+    bool volumeLightSampling = true;
     // 이질 볼륨을 담는 격자의 가장 작은 칸(cm, 0보다 큼)이다(13.8절). 볼륨의 minimumVoxelSize가 더
     // 크면 그것을 쓴다.
     float heterogeneousVoxelSize = 4.0f;

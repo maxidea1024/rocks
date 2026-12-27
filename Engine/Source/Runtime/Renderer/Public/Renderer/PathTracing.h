@@ -66,6 +66,7 @@ struct PathTracingSettings {
     bool analyticTransmittance = PathTracingSystemSettings{}.analyticTransmittance;
     uint32 maxVolumeSteps = static_cast<uint32>(PathTracingSystemSettings{}.maxVolumeSteps);
     float fogDensityClamp = PathTracingSystemSettings{}.fogDensityClamp;
+    bool volumeLightSampling = PathTracingSystemSettings{}.volumeLightSampling;
     float heterogeneousVoxelSize = PathTracingSystemSettings{}.heterogeneousVoxelSize;
     bool referenceClouds = PathTracingSystemSettings{}.referenceClouds;
     uint32 cloudMapResolution = static_cast<uint32>(PathTracingSystemSettings{}.cloudMapResolution);

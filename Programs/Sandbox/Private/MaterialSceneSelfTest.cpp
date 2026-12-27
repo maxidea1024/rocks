@@ -15724,6 +15724,10 @@ render::RenderMaterialId PathTranslucencyMaterialId(PathTranslucencyMaterial mat
         return MaterialIdOf(TestMaterial::PathWhite);
     case PathTranslucencyMaterial::RoughGlass:
         return MaterialIdOf(TestMaterial::PathRoughGlass);
+    case PathTranslucencyMaterial::VolumeLitNonDirectional:
+        return MaterialIdOf(TestMaterial::TranslucentVolumeNonDirectional);
+    case PathTranslucencyMaterial::VolumeLitDirectional:
+        return MaterialIdOf(TestMaterial::TranslucentVolumeDirectional);
     }
 
     return MaterialIdOf(TestMaterial::LitConstant);

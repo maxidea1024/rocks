@@ -304,6 +304,14 @@ inline constexpr ShaderTypeDesc PathTracingCloudProbe = [] {
     desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
     return desc;
 }();
+// 경로 추적이 광선 위에서 국소 광원을 고르는 계산이다(RayScene 13.10·13.11절).
+inline constexpr ShaderTypeDesc PathTracingSegmentProbe = [] {
+    ShaderTypeDesc desc = EngineShaderComputeProbeType(
+        "EngineShaderPathTracingSegmentProbe", "PathTracingSegmentProbe",
+        "/Plugin/EngineShaderTests/PathTracing/PathTracingSegmentProbes.rsf");
+    desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
+    return desc;
+}();
 inline constexpr ShaderTypeDesc LayeredRoughRefractionProbe = EngineShaderComputeProbeType(
     "EngineShaderLayeredRoughRefractionProbe", "LayeredRoughRefractionProbe",
     "/Plugin/EngineShaderTests/Layered/LayeredRoughRefractionProbes.rsf");

@@ -43,7 +43,10 @@ enum class PathTranslucencyMaterial : rocks::uint8 {
     // 빛을 흡수하지 않는 거친 판(MaterialScenePathEnergy.h)이다.
     RoughMetal,
     White,
-    RoughGlass
+    RoughGlass,
+    // 볼륨 조명을 받는 반투명 판(MaterialScenePathVolumeLit.h)이다.
+    VolumeLitNonDirectional,
+    VolumeLitDirectional
 };
 
 struct PathTranslucencyBox {
