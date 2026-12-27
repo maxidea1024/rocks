@@ -216,7 +216,12 @@ Result<void> ReferenceViewerPanel::BuildBody() noexcept {
 
     hint.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     empty.Value()->SetContentAlignment(ui::StackAlignment::Center, ui::StackAlignment::Center);
-    auto ready = empty.Value()->TryAddChild(hint.Value());
+    // 바탕은 패널이 그린다. Frame의 기본 brush는 흰 사각형이다.
+    auto ready = empty.Value()->SetStyleBrush(ui::StyleBrush::None());
+    if (ready) {
+        ready = empty.Value()->TryAddChild(hint.Value());
+    }
+
     if (ready) {
         ready = stack_->TryAddSlot(body.Value(), ui::Fill(1));
     }
