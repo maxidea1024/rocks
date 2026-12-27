@@ -43,7 +43,7 @@ Result<void> BuildPoseSkeleton(const Skeleton& skeleton, PoseSkeleton& out,
 9. **본별 블렌드 프로필.** 스켈레톤 `blendProfiles`를 순서대로 옮긴다([AnimationComposition](../AnimationComposition/07-SlotBlend.ko.md) 7.3절). 프로필마다 이름, 방식, 본 번호 순서의 `scale`(적지 않은 본은 1)이다. 본 표에 없는 이름은 경고 없이 건너뛴다. 스켈레톤에는 있고 이 메시에는 없는 본이 흔하기 때문이다(UE `FillBoneScalesArray`와 같다).
 10. 실패하면 out은 그대로다. 할당 실패는 그 오류다. `report.warnings`는 시작할 때 비운다(실패하면 그때까지의 경고만 남는다).
 
-질의(모두 O(1) 또는 이름 찾기 O(n)): `BoneCount()`, `RawBoneCount()`(원본 본 수 — 가상 본은 그 뒤), `ParentIndex(b)`, `BoneName(b)`, `FindBone(name)`(없으면 −1), `ReferenceLocal()`·`ReferenceComponent()`(`Span<const Transform3f>`), `SkeletonReferenceLocal()`(스켈레톤에 대응하는 메시 본은 스켈레톤 기준 pose, 나머지는 메시 기준 local — additive 클립 평가의 기준, 7.6.3절), `MeshToSkeleton(b)`, `SkeletonToMesh(s)`, `SkeletonBoneCount()`, `RetargetMode(b)`, `Sockets()`, `FindSocket(name)`, `FindBlendProfile(name)`(없으면 null), `VirtualBones()`(`PoseVirtualBone { bone, source, target }` 목록 — 본 번호 오름차순).
+질의(모두 O(1) 또는 이름 찾기 O(n)): `BoneCount()`, `RawBoneCount()`(원본 본 수 — 가상 본은 그 뒤), `ParentIndex(b)`, `BoneName(b)`, `FindBone(name)`(없으면 −1), `ReferenceLocal()`·`ReferenceComponent()`(`Span<const Transform3f>`), `SkeletonReferenceLocal()`(스켈레톤에 대응하는 메시 본은 스켈레톤 기준 pose, 스켈레톤에 없는 메시 본은 메시 기준 local, 가상 본은 이 값들로 만든 component pose에서 구한 원본→대상 — additive 클립 평가의 기준, 7.6.3절), `MeshToSkeleton(b)`, `SkeletonToMesh(s)`, `SkeletonBoneCount()`, `RetargetMode(b)`, `Sockets()`, `FindSocket(name)`, `FindBlendProfile(name)`(없으면 null), `VirtualBones()`(`PoseVirtualBone { bone, source, target }` 목록 — 본 번호 오름차순).
 
 `PoseSkeletonReport`는 경고 배열(`PoseSkeletonWarning { kind, index, related }`)이다. 연결을 만드는 쪽(CM7 컴포넌트)이 경고를 로그로 남긴다.
 

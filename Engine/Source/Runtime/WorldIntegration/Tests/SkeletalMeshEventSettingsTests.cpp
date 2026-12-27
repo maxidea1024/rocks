@@ -67,8 +67,8 @@ TEST(SkeletalMeshEventSettings_Composition) {
     CHECK(log.without == 1 && log.withSettings == 2 && log.strength == Strength);
 }
 
-// 단일 클립의 이벤트다. 앞 처리기가 클립을 지워도 뒤 처리기가 받은 설정은 그 이벤트를 다 낼 때까지
-// 유효하다.
+// 단일 클립의 이벤트다. 앞 처리기가 컴포넌트의 클립을 놓게 해도 뒤 처리기가 받은 설정은 그 이벤트를
+// 다 낼 때까지 유효하다.
 TEST(SkeletalMeshEventSettings_SingleClip) {
     Rig rig;
     REQUIRE(RegisterSettings(rig));
@@ -87,7 +87,8 @@ TEST(SkeletalMeshEventSettings_SingleClip) {
         return c.clipEvent
                    .TryAddLambda([&, mesh](WeakObjectRef<SkeletalMeshComponent>,
                                            const SkeletalMeshClipEvent&) noexcept {
-                       cleared = cleared || mesh->SetAnimationToPlay(none).IsOk();
+                       cleared = cleared ||
+                                 (mesh->SetAnimation(none).IsOk() && mesh->LoadedClip() == nullptr);
                    })
                    .IsOk() &&
                c.clipEvent

@@ -229,7 +229,7 @@ Span<const AnimationCompositionRootMotionSource> RootMotionSources() const noexc
 
 - "내놓은 움직임"은 `AdvanceRootMotion`이 돌려준 값이다. 메시가 스스로 옮기는 프레임(8.3.3절)에는 옮기는 데 쓰는 값이다. 서버가 옮기는 Actor나 물리로 움직이는 root처럼 옮기지 못해 버린 값도 목록에는 있다. 움직임을 내놓지 않았으면 목록도 비어 있다. 내놓은 값이 항등인 것은 다르다. root motion이 있는 재생의 위치가 움직였으면, 제자리에서 손만 뻗는 부분처럼 이동이 0이어도 항목과 `ranges`가 있다. 구간이 그런 부분에서 끝나면 남은 거리를 거기서 마저 옮겨야 하기 때문이다.
 - 순서는 진행한 차례이고, 한 진행 안에서는 재생을 시작한 차례다. 컴포넌트가 스스로 진행해 갖고 있던 움직임(8.3.2절)을 함께 돌려주면 그 진행의 항목이 먼저 온다. 그래서 **같은 재생이 두 번 나올 수 있다.** 재생이 둘이면 앞 진행의 A와 B, 이번 진행의 A와 B 순서로 이어 붙인 것이 전체 움직임이다. 재생마다 하나로 합치면 이 순서가 바뀌고, 회전이 있으면 결과가 달라진다.
-- `AnimationCompositionsOnly`에서는 항목의 `motion`을 순서대로 이어 붙인 값이 내놓은 움직임이다. `Everything`에서는 가중으로 섞은 값이므로 같지 않다. 슬롯을 덮는 레이어가 없거나 레이어가 root를 덮지 않는 재생은 몫이 0이어도 항목이 있다.
+- `AnimationCompositionsOnly`에서는 항목의 `motion`을 순서대로 이어 붙인 값이 내놓은 움직임이다. `Everything`에서는 가중으로 섞은 값이므로 같지 않다. 슬롯을 덮는 레이어가 없거나 레이어가 root를 덮지 않는 재생은 몫이 0이어도 항목이 있다. 다만 다른 것이 움직임을 내놓은 때에만 그렇다. 모두의 몫이 0이면 내놓은 움직임이 없으므로 목록도 비어 있다.
 - `ranges`에는 한 진행에서 지나간 범위를 모두 담는다. 즉시 이벤트 때문에 진행이 여러 조각으로 나뉘어도 그렇다. 움직임을 내지 않은 범위(블렌드 아웃을 시작한 뒤, 길이가 0인 범위)는 뺀다. 첫 트랙에 클립이 없거나 `rootMotion.enable`이 꺼진 부분은 남긴다. 그 부분의 움직임은 항등이다. 읽는 쪽은 범위의 `section`, `begin`, `end`만 쓴다. 경과 시간 필드(`elapsedAtBegin`, `enteredAt`, `leavesAt`)는 진행이 즉시 이벤트로 나뉘면 범위마다 기준이 다르다.
 - 그래서 `ranges`에서 다시 뽑은 움직임(8.3절)은 `motion`과 반올림 오차 안에서 같다.
 - `isActive`는 진행이 끝난 때의 상태다. 한 진행 도중에 블렌드 아웃을 시작했으면 거짓이고, `ranges`에는 그 전까지의 범위가 있다.
@@ -253,7 +253,7 @@ Result<Transform3f> ExtractAnimationCompositionBoneTransform(
 ```
 
 - 첫 트랙만 본다. root motion이 그 트랙에서만 나오기 때문이다. 슬롯의 가중, 겹친 레이어, 단일 클립, 다른 트랙은 넣지 않는다. UE `UMotionWarpingUtilities::ExtractLocalSpacePose`도 `SlotAnimTracks[0]`만 읽는다.
-- `atSectionEnd`는 `FindAnimationCompositionClip`(7.1절)과 뜻이 같다. 두 세그먼트가 만나는 순간에 참이면 앞의 것, 거짓이면 뒤의 것이다. 구간의 끝을 읽을 때는 참을 준다. 트랙이 끝난 뒤에는 마지막 세그먼트의 끝 자세이고, 트랙이나 세그먼트가 없으면 기준 자세다. `position`이 0보다 작으면 0과 같고 트랙보다 길면 트랙의 끝과 같다.
+- `atSectionEnd`는 `FindAnimationCompositionClip`(7.1절)과 뜻이 같다. 두 세그먼트가 만나는 순간에 참이면 앞의 것, 거짓이면 뒤의 것이다. 구간의 끝을 읽을 때는 참을 준다. 이때 구간의 끝이 세그먼트의 경계와 마지막 자리에서 어긋나도 앞의 것을 읽는다. 트랙이 끝난 뒤에는 마지막 세그먼트의 끝 자세이고, 트랙이나 세그먼트가 없으면 기준 자세다. `position`이 0보다 작으면 0과 같고 트랙보다 길면 트랙의 끝과 같다.
 - root를 고정하지 않는다. 클립의 `rootMotion.forceRootLock`이 켜져 있으면 클립의 설정대로 고정한다. 기준 자세의 root 회전도 들어 있다.
 - 클립의 평가는 `EvaluateClipPose`를 그대로 쓴다. 리타깃과 가상 본이 화면의 자세와 같게 나온다. 그 본과 조상만 계산하고, 가상 본이면 가리키는 본도 계산한다. 가산 클립은 기준 자세에 얹은 자세를 준다. UE는 차이값을 자세처럼 돌려준다.
 - `AnimationCompositionBoneScratch`는 자세의 작업 버퍼다. 하나를 계속 쓰면 본 수가 늘 때만 할당한다. 계산할 본의 목록은 부를 때마다 다시 만들며, 이때 작은 할당이 있다. `PoseSkeleton`에는 바뀐 것을 알릴 번호가 없어서, 목록을 남겨 두면 메시를 바꾼 뒤 앞 메시의 목록으로 계산할 수 있다. Motion Warping은 구간을 시작할 때 한 번만 부르므로 비용은 문제가 되지 않는다.
@@ -275,7 +275,7 @@ InstancedStruct<ClipEventSettings> settings;
 
 - 클립과 컴포지션의 이벤트에 모두 쓴다. 파생 struct는 기능을 가진 모듈에 둔다. `Animation` 모듈은 바탕만 안다.
 - 담을 수 있는 필드는 `InstancedStruct`의 규칙을 따른다. 에셋은 `ObjectRef`로 담을 수 없으므로 `SoftObjectRef`를 쓴다.
-- 컴포넌트의 처리기는 `SkeletalMeshClipEvent::settings`로 읽는다(`event.settings->Get<MotionWarpEventSettings>()`). 재생 자료 안의 값을 가리키는 포인터이고, 설정이 없는 이벤트와 상태 기계의 알림이면 null이다. 복사하지 않으므로 처리기가 도는 동안만 유효하다. 앞 처리기가 에셋을 바꿔도 그 이벤트를 다 낼 때까지는 유효하다. 재생기의 `AnimationCompositionEvent::event`에서도 읽는다. Sparks 이벤트에는 아직 내놓지 않는다.
+- 컴포넌트의 처리기는 `SkeletalMeshClipEvent::settings`로 읽는다(`event.settings ? event.settings->Get<MotionWarpEventSettings>() : nullptr`). 재생 자료 안의 값을 가리키는 포인터이고, 설정이 없는 이벤트와 상태 기계의 알림이면 null이다. 복사하지 않으므로 처리기가 도는 동안만 유효하다. 앞 처리기가 에셋을 바꿔도 그 이벤트를 다 낼 때까지는 유효하다. 재생기의 `AnimationCompositionEvent::event`에서도 읽는다. Sparks 이벤트에는 아직 내놓지 않는다.
 - **복사.** `InstancedStruct`는 이동 전용이라 `ClipEvent`도 이동 전용이 된다. 깊은 복사는 `Result<ClipEvent> CloneClipEvent(const ClipEvent&, Allocator&)`가 한다. 목록은 `CopyClipEvents`가 뒤에 덧붙이고, 새 값은 받는 배열의 할당기로 만든다. 재생 자료를 만드는 곳과 편집 초안(`AnimationEventDraft`, `AnimationCompositionDraft`)이 이것을 쓴다. 임포트와 정렬은 옮긴다. 그래서 초안의 `SetEvent`도 메모리가 모자라 실패할 수 있고, 그때 초안은 그대로다. 편집 초안의 되돌리기와 붙여넣기도 설정을 지킨다.
 - **재생 자료의 수명.** 설정은 자기 타입의 등록을 붙잡는다. 설정이 든 재생 자료가 남아 있으면 그 타입을 가진 플러그인은 내릴 수 없다(`Busy`). 재생 자료는 만든 `TypeRegistry`보다 먼저 사라져야 한다. 지금도 World와 컴포넌트가 갖고 있어 이 순서를 지킨다. 재생 자료를 마지막으로 놓는 스레드가 소유 스레드가 아니어도 된다. `TypeRegistry`는 등록을 붙잡고 놓는 것을 잠금 안에서 센다.
 - **모르는 타입.** 저장된 설정의 타입이 등록되어 있지 않으면 에셋의 로드가 실패한다. 설정만 버리고 재생하면 목표에 닿지 않는 애니메이션이 조용히 나온다.

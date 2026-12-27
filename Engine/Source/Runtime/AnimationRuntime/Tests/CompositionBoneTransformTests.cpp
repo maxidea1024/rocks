@@ -231,6 +231,64 @@ TEST(CompositionBoneTransform_Additive) {
         CHECK(fixture.IsAt(Hand, 0.0f, false, HandAtStart, false));
         CHECK(fixture.IsAt(Hand, 1.0f, true, HandAtEnd, true));
         CHECK(fixture.IsAt(Side, 1.0f, true, Vec3(8.0f, -8.0f, 0.0f), false));
+        // 메시와 스켈레톤의 비율이 달라도 가상 본은 side에 있다.
+        CHECK(fixture.IsAt(HandToSide, 0.0f, false, Vec3(0.0f, -8.0f, 0.0f), false));
+        CHECK(fixture.IsAt(HandToSide, 1.0f, true, Vec3(8.0f, -8.0f, 0.0f), false));
+    }
+}
+
+// 다른 클립 둘이 만나는 시간이다. 구간의 끝이 경계를 반올림만큼 넘어도 앞 클립의 끝이다.
+TEST(CompositionBoneTransform_TwoSegments) {
+    constexpr float JustAfter = 1.0000001f;
+    static_assert(JustAfter > 1.0f);
+    BoneFixture fixture;
+    REQUIRE(fixture.ready && fixture.AddClip(AdditiveType::None));
+    Array<Vec3>& root = EditClip(fixture.data.clips[1]).playback.tracks[Root].translation;
+    root.Clear();
+    REQUIRE(root.TryPushBack(Vec3(100.0f, 0.0f, 0.0f)));
+    Array<AnimationCompositionPlacedSegment>& segments = fixture.data.tracks[0].segments;
+    segments[0].loopCount = 1;
+    segments[0].length = 1.0;
+    AnimationCompositionPlacedSegment second = segments[0];
+    second.clip = 1;
+    second.start = 1.0;
+    REQUIRE(segments.TryPushBack(second) && fixture.Bind());
+    const Vec3 secondStart(105.0f, 0.0f, 10.0f);
+    CHECK(fixture.IsAt(Hand, 1.0f, true, HandAtEnd, true));
+    CHECK(fixture.IsAt(Hand, JustAfter, true, HandAtEnd, true));
+    CHECK(fixture.IsAt(Hand, 1.0f, false, secondStart, false));
+    CHECK(fixture.IsAt(Hand, JustAfter, false, secondStart, false));
+    CHECK(fixture.IsAt(Hand, 2.0f, true, Vec3(100.0f, 5.0f, 10.0f), true));
+}
+
+// 거꾸로 재생하는 세그먼트는 클립의 끝에서 시작해 처음에서 끝난다.
+TEST(CompositionBoneTransform_ReversedSegment) {
+    BoneFixture fixture;
+    REQUIRE(fixture.ready);
+    fixture.data.tracks[0].segments[0].rate = -1.0;
+    CHECK(fixture.IsAt(Hand, 0.0f, false, HandAtEnd, true));
+    CHECK(fixture.IsAt(Hand, 1.0f, true, HandAtStart, false));
+    CHECK(fixture.IsAt(Hand, 1.0f, false, HandAtEnd, true));
+    CHECK(fixture.IsAt(Hand, 2.0f, true, HandAtStart, false));
+}
+
+// 이동을 스켈레톤이 정한 방식으로 옮긴다: 클립의 값 그대로, 또는 메시와 스켈레톤의 길이 비(10 ÷
+// 20)를 곱한 값이다.
+TEST(CompositionBoneTransform_Retarget) {
+    struct Case {
+        BoneTranslationRetarget mode;
+        float height;
+    };
+    for (const Case& tested : {Case{BoneTranslationRetarget::Animation, 30.0f},
+                               Case{BoneTranslationRetarget::AnimationScaled, 15.0f}}) {
+        BoneFixture fixture;
+        REQUIRE(fixture.ready);
+        fixture.skeleton.retargetModes[Arm] = tested.mode;
+        EditClip(fixture.data.clips[0]).playback.tracks[Arm].translation[0] =
+            Vec3(0.0f, 0.0f, 30.0f);
+        REQUIRE(fixture.BuildBones() && fixture.Bind());
+        CHECK(fixture.IsAt(Hand, 0.0f, false, Vec3(5.0f, 0.0f, tested.height), false));
+        CHECK(fixture.IsAt(Hand, 1.0f, true, Vec3(8.0f, 5.0f, tested.height), true));
     }
 }
 

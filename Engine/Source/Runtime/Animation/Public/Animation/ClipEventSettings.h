@@ -13,8 +13,10 @@ namespace rocks {
 //       ROCKS_GENERATED_BODY()
 //       ROCKS_PROPERTY(Edit, Category = "Motion Warping") Name target;
 //   };
-//   // 처리기:
+//   // ClipEvent에서 읽기:
 //   if (const auto* warp = event.settings.Get<MotionWarpEventSettings>()) { ... }
+//   // 컴포넌트의 처리기(SkeletalMeshClipEvent::settings는 설정이 없으면 null이다):
+//   const auto* warp = event.settings ? event.settings->Get<MotionWarpEventSettings>() : nullptr;
 //
 // 강한 참조와 ObjectRef는 담을 수 없다(InstancedStruct의 규칙). 에셋은 SoftObjectRef로 가리킨다.
 ROCKS_STRUCT()

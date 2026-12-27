@@ -276,18 +276,22 @@ TEST(SkeletalMeshRootMotionSources_HandlerChanges) {
     }
 }
 
-// Everything에서는 root를 덮지 않는 레이어의 재생도 목록에 있다. 내놓은 움직임에 그 몫은 없다.
+// Everything에서는 root를 덮지 않는 레이어의 재생도 목록에 있다. 움직임은 단일 클립의 것뿐이다.
+// 단일 클립이 없으면 내놓은 움직임이 없으므로 목록도 비어 있다.
 TEST(SkeletalMeshRootMotionSources_NoShare) {
-    MotionRig rig;
-    REQUIRE(rig.ready && rig.Apply(Attack, rig.Moving("UpperBody")) &&
-            rig.SetLayers({{"UpperBody", "arm"}}));
-    rig.SetMode(Mode::Everything);
-    const Handle handle = rig.Play(Attack);
-    REQUIRE(!handle.IsNull() && rig.Tick(0.5));
-    CHECK(rig.IsActorAt(0.0f));
-    const SeenSources seen = ReadSources(rig);
-    REQUIRE(seen.count == 1);
-    CHECK(IsEntry(seen.entries[0], handle, 0.0f, 0.5f));
+    for (const bool hasClip : {true, false}) {
+        MotionRig rig;
+        REQUIRE(rig.ready && (!hasClip || rig.PlayMovingClip()) &&
+                rig.Apply(Attack, rig.Moving("UpperBody")) &&
+                rig.SetLayers({{"UpperBody", "arm"}}));
+        rig.SetMode(Mode::Everything);
+        const Handle handle = rig.Play(Attack);
+        REQUIRE(!handle.IsNull() && rig.Tick(0.5));
+        CHECK(rig.IsActorAt(hasClip ? Speed * 0.5f : 0.0f));
+        const SeenSources seen = ReadSources(rig);
+        REQUIRE(seen.count == (hasClip ? 1u : 0u));
+        CHECK(!hasClip || IsEntry(seen.entries[0], handle, 0.0f, 0.5f));
+    }
 }
 
 // 컴포넌트가 이동보다 먼저 Tick한 프레임에는 그 Tick의 재생이다. 다시 부르면 비어 있다.
@@ -490,18 +494,23 @@ TEST(SkeletalMeshRootMotionSources_AllocationFailures) {
 }
 
 // 갖고 있던 움직임에 더하는 진행에서 할당이 실패하면 이번 항목만 빠지고, 목록은 움직임과 맞는다.
+// 섹션 A(1초)를 여러 바퀴 돌아 범위의 버퍼를 늘려야 하는 진행이다.
 TEST(SkeletalMeshRootMotionSources_KeptAllocationFailures) {
     constexpr uint64 MaxAttempts = 256;
+    constexpr double ManyLoops = 6.0;
     bool finished = false;
     uint32 dropped = 0;
     for (uint64 attempt = 1; attempt <= MaxAttempts && !finished; ++attempt) {
         MoverRig rig;
-        REQUIRE(rig.ready && rig.Apply(Attack, rig.Moving()) && !rig.Play(Attack).IsNull() &&
-                rig.Tick(0.25));
+        REQUIRE(rig.ready);
+        const MutableComposition data = rig.Moving();
+        REQUIRE(data);
+        data->sections[0].nextSection = rig.N("A");
+        REQUIRE(rig.Apply(Attack, data) && !rig.Play(Attack).IsNull() && rig.Tick(0.25));
         NFailAllocator& allocator = rig.fixture.worldAllocator;
         allocator.FailOnAttempt(attempt);
         const bool matches = rig.With([](SkeletalMeshComponent& c) noexcept {
-            return MatchesMotion(c, c.AdvanceRootMotion(0.25));
+            return MatchesMotion(c, c.AdvanceRootMotion(ManyLoops));
         });
         finished = allocator.Attempts() < attempt;
         allocator.DisableFailure();
