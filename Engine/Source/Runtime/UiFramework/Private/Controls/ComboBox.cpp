@@ -445,6 +445,12 @@ void ComboBox::MoveHighlight(int32 step) noexcept {
     }
 }
 
+void ComboBox::SetHighlighted(int32 index) noexcept {
+    const bool shown = IsOpen() && index >= 0 && static_cast<usize>(index) < rows_.Size() &&
+                       IsOptionVisible(static_cast<usize>(index));
+    Highlight(shown ? index : -1);
+}
+
 Result<void> ComboBox::SelectHighlighted(SelectionCause cause) noexcept {
     if (highlighted_ < 0 || !IsOptionVisible(static_cast<usize>(highlighted_))) {
         return Result<void>::Failure(ErrorCode::NotFound);

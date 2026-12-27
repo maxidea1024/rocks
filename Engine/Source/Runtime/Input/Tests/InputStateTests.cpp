@@ -2,6 +2,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringView.h>
 #include <Input/InputState.h>
+#include <Input/TextInputMarker.h>
 #include <Input/TouchIndexAllocator.h>
 #include <TestSupport/Test.h>
 #include <string.h>
@@ -217,6 +218,56 @@ TEST(Input_QueueHasFixedCapacityAndCountsDrops) {
     CHECK(queue.Events().Size() == 2 && queue.DroppedCount() == 2);
     queue.Clear();
     CHECK(queue.Events().Size() == 0 && queue.Push(InputEvent::KeyDown(Key::B)));
+}
+
+// 대상 큐가 차도 IME 마커는 잃지 않는다. 넣지 못한 것 가운데 가장 나중 번호 하나가 남아 다음에
+// 넘어간다. 다른 이벤트의 유실은 그대로 센다.
+TEST(Input_QueueDrainKeepsTheNewestTextInputMarker) {
+    SystemAllocator allocator;
+    InputQueue source(allocator);
+    InputQueue target(allocator);
+    REQUIRE(source.TryInitialize(8));
+    REQUIRE(target.TryInitialize(2));
+    CHECK(source.Push(InputEvent::KeyDown(Key::A)));
+    CHECK(source.Push(InputEvent::TextInputMethod(3)));
+    CHECK(source.Push(InputEvent::TextInputMethod(5)));
+    CHECK(source.Push(InputEvent::KeyUp(Key::A)));
+    // 뒤늦게 넣은 앞 번호의 마커다.
+    CHECK(source.Push(InputEvent::TextInputMethod(4)));
+    source.DrainTo(target);
+    REQUIRE(target.Events().Size() == 2);
+    CHECK(target.Events()[1].textInputRecord == 3);
+    CHECK(target.DroppedCount() == 1);
+    REQUIRE(source.Events().Size() == 1);
+    CHECK(source.Events()[0].type == InputEventType::TextInputMethod);
+    CHECK(source.Events()[0].textInputRecord == 5);
+
+    // 다음 이벤트보다 먼저 넘어가고, 넘긴 뒤에는 남지 않는다.
+    target.Clear();
+    CHECK(source.Push(InputEvent::KeyDown(Key::B)));
+    source.DrainTo(target);
+    REQUIRE(target.Events().Size() == 2);
+    CHECK(target.Events()[0].textInputRecord == 5);
+    CHECK(target.Events()[1].key == Key::B);
+    CHECK(target.DroppedCount() == 1 && source.Events().Size() == 0);
+}
+
+// 가장 나중 번호는 배치 안의 순서가 아니라 번호로 고르고, 번호가 한 바퀴 돌아도 맞다.
+TEST(Input_NewestTextInputRecordComparesRecordNumbers) {
+    CHECK(!NewestTextInputRecord({}));
+    const InputEvent keys[] = {InputEvent::KeyDown(Key::A)};
+    CHECK(!NewestTextInputRecord(keys));
+    const InputEvent late[] = {InputEvent::TextInputMethod(7), InputEvent::KeyDown(Key::A),
+                               InputEvent::TextInputMethod(6)};
+    const auto newest = NewestTextInputRecord(late);
+    REQUIRE(newest);
+    CHECK(*newest == 7);
+    const InputEvent wrapped[] = {InputEvent::TextInputMethod(1),
+                                  InputEvent::TextInputMethod(0xFFFFFFFFu)};
+    const auto afterWrap = NewestTextInputRecord(wrapped);
+    REQUIRE(afterWrap);
+    CHECK(*afterWrap == 1);
+    CHECK(IsTextInputRecordAtOrBefore(4, 4) && !IsTextInputRecordAtOrBefore(5, 4));
 }
 
 TEST(Input_KeyNamesCoverEveryKey) {
