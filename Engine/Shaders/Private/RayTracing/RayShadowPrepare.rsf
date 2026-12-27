@@ -22,7 +22,7 @@ void RayShadowPrepareCompute(uint3 threadId : SV_DispatchThreadID) {
         const RayShadowLight light =
             LoadRayShadowLight(control.x, RayShadowDenoiseRoot.rayShadowDenoiseKernel.z);
         const float2 uv = (float2(threadId.xy) + 0.5) * invRenderSize;
-        const float3 position = RayShadowPositionAt(uv, surface.depth, viewToClip, translatedWorldToView);
+        const float3 position = TranslatedWorldAt(uv, surface.depth, viewToClip, translatedWorldToView);
         const float blurRadius = distanceAlong >= RayShadowMissDistance
                                      ? RayShadowMissDistance
                                      : min(RayShadowBlurRadius(light, position, distanceAlong), RayShadowMissDistance);

@@ -210,6 +210,13 @@ RadiaSceneLight LightOf(const RadiaGatherSceneStep& step) noexcept {
     }
 
     light.mirrorFloor = step.mirrorFloor;
+    // 히트의 머티리얼을 비추면 해의 정반사가 거친 어림으로 줄지 않는다. Radia는 광선이 맞은 첫
+    // 자리만 비추고 그 뒤는 surface cache를 읽는다. RayTraced GI는 튕기는 자리마다 비춘다.
+    if (step.check == RadiaGatherCheck::HitLighting) {
+        light.glossyHits = 1;
+    } else if (step.rayTracedBounces > 0) {
+        light.glossyHits = step.rayTracedBounces;
+    }
 
     return light;
 }
@@ -379,6 +386,18 @@ void CheckSameBrightness(const Array<uint8>& traced, const Array<uint8>& plain, 
     check(changed > 0, "scene RG the setting reaches the probes");
     check(error <= GatherSameTolerance,
           "scene RG the setting keeps the brightness of the indirect light");
+}
+
+// 히트의 머티리얼을 비춘 그림은 정반사만큼 밝다. 밝기는 경로 추적과 견주고 여기서는 바뀐 것만 본다.
+void CheckHitLightingChanges(const Array<uint8>& lit, const Array<uint8>& plain,
+                             RadiaGatherSceneCheckFn check) noexcept {
+    uint32 changed = 0;
+    for (usize index = 0; index < PixelCount(); ++index) {
+        changed += LargestError(PixelColor(lit, index), PixelColor(plain, index)) > 0.0 ? 1u : 0u;
+    }
+
+    printf("        materials lit at ray hits change %u pixels\n", changed);
+    check(changed > 0, "scene RG the setting reaches the probes");
 }
 
 // 한 번 튕긴 간접광의 평균을 여덟 번 튕긴 것과 견준다.
@@ -660,7 +679,7 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
     } else if (step.check == RadiaGatherCheck::DistanceFields) {
         CheckSameBrightness(state.bounce, gather, "distance fields", check);
     } else if (step.check == RadiaGatherCheck::HitLighting) {
-        CheckSameBrightness(state.bounce, gather, "materials lit at ray hits", check);
+        CheckHitLightingChanges(state.bounce, gather, check);
     } else if (step.check == RadiaGatherCheck::NoWorldProbes) {
         CheckSameBrightness(state.bounce, gather, "world probes", check);
     }

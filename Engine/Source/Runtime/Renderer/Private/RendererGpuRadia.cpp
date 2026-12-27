@@ -55,6 +55,7 @@ Result<void> RecordRadiaGatherHistory(
     RadiaGatherHistory history;
     history.view = view.id;
     history.preExposure = view.preExposure;
+    history.frameNumber = frame.number;
     history.layout = targets.layout;
     history.occlusion = targets.occlusion;
     history.roughReflection = targets.roughReflection;
@@ -531,6 +532,7 @@ RendererGpu::MakeRayTracedGiInputs(const SceneGpuFrame& frame, const SceneBuffer
     inputs.previousRadiance = radiance.Value();
     inputs.previousScale =
         history->preExposure > 0.0f ? view.preExposure / history->preExposure : 1.0f;
+    inputs.previousFrameNumber = history->frameNumber;
     return Out::Success(inputs);
 }
 
