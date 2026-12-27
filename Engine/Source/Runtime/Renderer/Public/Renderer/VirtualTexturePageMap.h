@@ -93,6 +93,9 @@ public:
         ++revision_;
     }
 
+    // 이은 페이지를 모두 풀고 테이블 전체를 다시 만들게 한다. 타일은 부르는 쪽이 비운다.
+    void Clear() noexcept;
+
     // 바뀐 페이지의 고치기 목록을 만든다. poolColumns는 타일 번호를 (x, y)로 바꾸는 데 쓴다. 변화는
     // ClearChanges까지 남는다. 오류: 할당 실패(out은 정해지지 않는다. 테이블을 읽지 않는다).
     Result<void> BuildEdits(uint32 poolColumns, VirtualTexturePageTableEdits& out) noexcept;

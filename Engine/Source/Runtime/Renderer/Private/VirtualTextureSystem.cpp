@@ -1,7 +1,9 @@
 #include <Renderer/VirtualTextureSystem.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/VirtualTextureProducer.h>
 
 #include "PowerOfTwo.h"
 
@@ -35,6 +37,12 @@ uint32 PageIndex(float value, uint32 count) noexcept {
 // 넓어지므로 소수일 수 있다.
 float PagesPerUnit(uint32 pages, uint32 level) noexcept {
     return static_cast<float>(pages) / static_cast<float>(1u << level);
+}
+
+// 잠글 페이지는 풀의 일부까지만 받는다. 나머지는 움직이는 페이지의 자리다.
+bool LocksFit(uint64 locked, uint32 capacity) noexcept {
+    return static_cast<float>(locked) <=
+           static_cast<float>(capacity) * VirtualTexturePool::LockedUpperBound;
 }
 
 } // namespace
@@ -74,6 +82,45 @@ Result<void> VirtualTextureSystem::RemovePool(VirtualTexturePoolId pool) noexcep
     return pools_.TryRemove(pool.slot);
 }
 
+Result<void> VirtualTextureSystem::ResetPool(VirtualTexturePoolId pool, uint32 columns,
+                                             uint32 rows) noexcept {
+    VirtualTexturePool* current = pools_.Find(pool.slot);
+    if (current == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    for (const Pending& pending : pending_) {
+        if (pending.target.pool == pool) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+    }
+
+    // 실패해도 지금의 풀이 남도록 새 풀을 다 만든 뒤에 바꾼다.
+    VirtualTexturePool replacement(*allocator_);
+    if (auto reset = replacement.Reset(columns, rows); !reset) {
+        return reset;
+    }
+
+    if (!LocksFit(LockedPagesOf(pool), replacement.Capacity())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    *current = Move(replacement);
+    for (Texture& texture : textures_) {
+        if (texture.desc.pool != pool) {
+            continue;
+        }
+
+        texture.pages.Clear();
+        texture.ready = false;
+        if (SceneState* scene = FindScene(texture.desc.scene); scene != nullptr) {
+            scene->cleanFeedback = 0;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 const VirtualTexturePool* VirtualTextureSystem::Pool(VirtualTexturePoolId pool) const noexcept {
     return pools_.Find(pool.slot);
 }
@@ -88,9 +135,7 @@ bool VirtualTextureSystem::LockedPagesFit(const VirtualTextureDesc& desc) const 
         return false;
     }
 
-    const uint64 locked = LockedPagesOf(desc.pool) + LockedPageCount(desc);
-    return static_cast<float>(locked) <=
-           static_cast<float>(pool->Capacity()) * VirtualTexturePool::LockedUpperBound;
+    return LocksFit(LockedPagesOf(desc.pool) + LockedPageCount(desc), pool->Capacity());
 }
 
 uint64 VirtualTextureSystem::LockedPagesOf(VirtualTexturePoolId pool) const noexcept {
@@ -598,15 +643,26 @@ void VirtualTextureSystem::DropTile(VirtualTexturePool& pool, uint32 tile) noexc
     pool.Release(tile);
 }
 
-Result<void> VirtualTextureSystem::Produce(VirtualTextureId id, const VirtualTexturePage& page,
-                                           bool locked, uint32 threshold, uint64 frame,
-                                           bool& produced) noexcept {
-    produced = false;
+bool VirtualTextureSystem::Prepare(const Texture& texture,
+                                   const VirtualTexturePage& page) noexcept {
+    return texture.desc.producer == nullptr || texture.desc.producer->Prepare(page);
+}
+
+Result<VirtualTextureSystem::ProduceOutcome>
+VirtualTextureSystem::Produce(VirtualTextureId id, const VirtualTexturePage& page, bool locked,
+                              uint32 threshold, uint64 frame) noexcept {
+    using Out = Result<ProduceOutcome>;
     Texture& texture = textures_[id.slot];
+    // 준비되지 않은 페이지에 자리를 내주려고 있는 타일을 빼면 안 된다.
+    if (!Prepare(texture, page)) {
+        ++statistics_.pending;
+        return Out::Success(ProduceOutcome::Pending);
+    }
+
     VirtualTexturePool& pool = PoolOf(texture);
     // 뒤에서 실패하지 않도록 되돌리는 데 쓸 자리를 먼저 잡는다.
     if (auto reserved = pending_.TryEnsureCapacity(pending_.Size() + 1); !reserved) {
-        return reserved;
+        return Out::Failure(reserved.Error());
     }
 
     uint32 tile = pool.TakeFree();
@@ -614,7 +670,7 @@ Result<void> VirtualTextureSystem::Produce(VirtualTextureId id, const VirtualTex
         const uint32 victim = pool.FindVictim(frame, threshold);
         if (victim == VirtualTexturePool::NoTile) {
             ++statistics_.rejected;
-            return Result<void>::Success();
+            return Out::Success(ProduceOutcome::NoRoom);
         }
 
         DropTile(pool, victim);
@@ -624,7 +680,7 @@ Result<void> VirtualTextureSystem::Produce(VirtualTextureId id, const VirtualTex
 
     if (auto mapped = texture.pages.Map(page, tile); !mapped) {
         pool.Release(tile);
-        return mapped;
+        return Out::Failure(mapped.Error());
     }
 
     pool.Assign(tile, id, page, frame, locked);
@@ -633,8 +689,7 @@ Result<void> VirtualTextureSystem::Produce(VirtualTextureId id, const VirtualTex
     pending.mapped = true;
     (void)pending_.TryPushBack(pending);
     ++statistics_.produced;
-    produced = true;
-    return Result<void>::Success();
+    return Out::Success(ProduceOutcome::Produced);
 }
 
 Result<void> VirtualTextureSystem::Redraw(VirtualTexturePoolId poolId, uint32 tile,
@@ -672,18 +727,18 @@ Result<void> VirtualTextureSystem::ProduceLocked(const SceneState& scene,
                 continue;
             }
 
-            bool produced = false;
             // 잠글 페이지가 없으면 텍스처 전체가 보이지 않는다. 이 프레임에 쓴 것만 아니면 뺀다(UE
             // VirtualTextureSystem.cpp:2353).
-            if (auto result = Produce(id, page, true, 0, frame, produced); !result) {
-                return result;
+            const auto outcome = Produce(id, page, true, 0, frame);
+            if (!outcome) {
+                return Result<void>::Failure(outcome.Error());
             }
 
-            if (!produced) {
+            if (outcome.Value() == ProduceOutcome::NoRoom) {
                 break;
             }
 
-            --remaining;
+            remaining -= outcome.Value() == ProduceOutcome::Produced ? 1 : 0;
         }
     }
 
@@ -760,9 +815,16 @@ Result<void> VirtualTextureSystem::RedrawDirty(uint32 allowance, uint64 frame, u
     const uint32 limit = used + allowance;
     for (; next < dirtyTiles_.Size() && used < limit; ++next) {
         const DirtyTile& entry = dirtyTiles_[next];
+        const VirtualTextureTile& tile = pools_[entry.pool.slot].Tile(entry.tile);
         // 모은 뒤에 새 페이지에 자리를 내준 타일은 기다리지 않는다.
-        if (pools_[entry.pool.slot].Tile(entry.tile).dirty == VirtualTextureDirty::None) {
+        if (tile.dirty == VirtualTextureDirty::None) {
             --statistics_.dirty;
+            continue;
+        }
+
+        // 준비될 때까지 옛 내용을 두고 계속 기다린다.
+        if (!Prepare(textures_[tile.owner.slot], tile.page)) {
+            ++statistics_.pending;
             continue;
         }
 
@@ -794,8 +856,10 @@ Result<void> VirtualTextureSystem::RedrawContinuous(const SceneState& scene, uin
             for (uint32 tile = 1; tile <= pool.Capacity(); ++tile) {
                 const VirtualTextureTile& entry = pool.Tile(tile);
                 // 다시 그릴 타일은 앞에서 다뤘고, 이 프레임에 그린 타일은 oldestFrame이 거른다.
+                // 생산자가 준비하지 못한 것을 넘겨야 다음으로 오래된 것이 차례를 얻는다.
                 if (entry.owner == id && entry.dirty == VirtualTextureDirty::None &&
-                    frame - entry.usedFrame <= threshold && entry.producedFrame < oldestFrame) {
+                    frame - entry.usedFrame <= threshold && entry.producedFrame < oldestFrame &&
+                    Prepare(*texture, entry.page)) {
                     oldestPool = texture->desc.pool;
                     oldestTile = tile;
                     oldestFrame = entry.producedFrame;
@@ -866,17 +930,16 @@ Result<void> VirtualTextureSystem::Select(const RenderSceneId& scene,
             break;
         }
 
-        bool produced = false;
-        if (auto result = Produce(candidate.texture, candidate.page, false,
-                                  budget.pageFreeThreshold, frame, produced);
-            !result) {
-            return result;
+        const auto outcome =
+            Produce(candidate.texture, candidate.page, false, budget.pageFreeThreshold, frame);
+        if (!outcome) {
+            return Result<void>::Failure(outcome.Error());
         }
 
-        used += produced ? 1 : 0;
+        used += outcome.Value() == ProduceOutcome::Produced ? 1 : 0;
     }
 
-    // 자리가 없어 쓰지 못한 몫은 다시 그리기로 돌아간다.
+    // 자리가 없거나 생산자가 준비하지 못해 쓰지 못한 몫은 다시 그리기로 돌아간다.
     if (auto drawn = RedrawDirty(budget.pages - used, frame, nextDirty, used); !drawn) {
         return drawn;
     }

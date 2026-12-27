@@ -2,6 +2,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <RenderBase/LcgFractionStream.h>
+#include <Renderer/VirtualTextureProducer.h>
 #include <Renderer/VirtualTextureSystem.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -36,6 +37,24 @@ VirtualTextureRegion RegionOf(float minX, float minY, float maxX, float maxY) no
     region.max = Vec2{maxX, maxY};
     return region;
 }
+
+// 준비되지 않은 페이지를 정할 수 있는 생산자다. 시스템 시험은 그리지 않는다.
+struct GatedProducer final : public VirtualTextureProducer {
+    bool Prepare(const VirtualTexturePage& page) noexcept override {
+        ++asked;
+        return page.level < firstBlockedLevel && !(page == blocked);
+    }
+
+    Result<void> Produce(const VirtualTextureProduceContext&,
+                         Span<const VirtualTexturePageTarget>) noexcept override {
+        return Result<void>::Success();
+    }
+
+    // 이 level부터는 준비되지 않았다.
+    uint32 firstBlockedLevel = VirtualTextureMaxLevel + 1;
+    VirtualTexturePage blocked{VirtualTextureMaxLevel + 1, 0, 0};
+    uint32 asked = 0;
+};
 
 // 시험마다 쓰는 시스템과 프레임이다.
 struct Fixture {
@@ -788,6 +807,213 @@ TEST(VirtualTextureSystemKeepsChangesMadeAfterTheEditsWereBuilt) {
     test.system.Complete(SceneA, true);
     CHECK(!test.system.Pages(id)->HasChanges());
     CHECK(test.system.BuildEdits(VirtualTextureId{}, edits).Error() == ErrorCode::StaleHandle);
+}
+
+TEST(VirtualTextureSystemWaitsForLockedPagesToBeReady) {
+    Fixture test;
+    GatedProducer producer;
+    producer.blocked = {1, 2, 1};
+    VirtualTextureDesc desc = DescOf(test.pool, 8, 8, 1);
+    desc.producer = &producer;
+    test.budget.lockedPages = 16;
+    const VirtualTextureId id = test.Add(desc);
+    test.Step();
+    // 준비된 것은 모두 만들고 하나를 기다린다.
+    CHECK(test.targets.Size() == 15);
+    CHECK(test.system.Statistics().pending == 1);
+    CHECK(!test.system.IsReady(id));
+    CHECK(test.Tile(id, {1, 2, 1}) == NoTile);
+    CHECK(!test.system.IsSettled(SceneA, 0));
+    producer.blocked = {VirtualTextureMaxLevel + 1, 0, 0};
+    test.Step();
+    CHECK(test.targets.Size() == 1);
+    CHECK(test.Targets(id, {1, 2, 1}));
+    CHECK(test.system.IsReady(id));
+}
+
+TEST(VirtualTextureSystemPendingLockedPagesLeaveTheBudgetToOthers) {
+    Fixture test;
+    GatedProducer producer;
+    producer.blocked = {1, 0, 0};
+    VirtualTextureDesc desc = DescOf(test.pool, 4, 4, 1);
+    desc.producer = &producer;
+    test.budget.lockedPages = 1;
+    const VirtualTextureId id = test.Add(desc);
+    test.Step();
+    // 첫 페이지가 준비되지 않아도 하나를 만든다.
+    CHECK(test.targets.Size() == 1);
+    CHECK(test.Targets(id, {1, 1, 0}));
+}
+
+TEST(VirtualTextureSystemPendingPagesKeepTilesAndBudget) {
+    Fixture test(4, 4);
+    GatedProducer producer;
+    test.budget.pages = 1;
+    test.budget.pageFreeThreshold = 0;
+    VirtualTextureDesc desc = DescOf(test.pool, 8, 8, 3);
+    desc.producer = &producer;
+    const VirtualTextureId id = test.AddReady(desc);
+    // 풀을 가득 채운다: 쓸 타일 열다섯 가운데 하나는 잠겼다.
+    for (uint32 index = 0; index < 14; ++index) {
+        test.Request(id, {1, index % 4, index / 4});
+        test.Submit();
+        test.Step();
+        REQUIRE((test.Tile(id, {1, index % 4, index / 4}) != NoTile));
+    }
+
+    REQUIRE(test.system.Pool(test.pool)->UsedCount() == 15);
+    producer.blocked = {1, 2, 3};
+    test.Request(id, {1, 2, 3}, 9);
+    test.Submit();
+    test.Step();
+    // 자리를 내주려고 뺀 타일이 없다.
+    CHECK(test.targets.IsEmpty());
+    CHECK(test.system.Statistics().pending == 1);
+    CHECK(test.system.Statistics().evicted == 0);
+    CHECK(test.system.Statistics().missing == 1);
+    CHECK(test.system.Pool(test.pool)->UsedCount() == 15);
+    CHECK(test.system.CleanFeedbackCount(SceneA) == 0);
+    // 많이 원한 것이 준비되지 않았으면 다음 것이 예산을 쓴다.
+    test.Request(id, {1, 2, 3}, 9);
+    test.Request(id, {1, 3, 3}, 1);
+    test.Submit();
+    test.Step();
+    CHECK(test.targets.Size() == 1);
+    CHECK(test.Targets(id, {1, 3, 3}));
+}
+
+TEST(VirtualTextureSystemPendingRedrawsKeepTheOldContent) {
+    Fixture test;
+    GatedProducer producer;
+    test.budget.pages = 4;
+    VirtualTextureDesc desc = DescOf(test.pool, 8, 8, 3);
+    desc.producer = &producer;
+    const VirtualTextureId id = test.AddReady(desc);
+    const auto touch = [&]() noexcept {
+        test.Request(id, {1, 0, 0});
+        test.Request(id, {1, 1, 0});
+        test.Submit();
+        test.Step();
+    };
+    touch();
+    const uint32 tile = test.Tile(id, {1, 0, 0});
+    REQUIRE(tile != NoTile);
+    producer.blocked = {1, 0, 0};
+    test.system.Invalidate(id, RegionOf(0.0f, 0.0f, 0.5f, 0.2f), VirtualTextureDirty::Normal,
+                           test.frame);
+    // 보존 프레임보다 오래 기다려도, 보이는 동안에는 옛 타일을 둔다.
+    for (uint32 step = 0; step < test.budget.dirtyKeepFrames + 4; ++step) {
+        touch();
+        CHECK(!test.Targets(id, {1, 0, 0}));
+        CHECK(test.system.Statistics().pending == 1);
+        CHECK(test.Tile(id, {1, 0, 0}) == tile);
+    }
+
+    CHECK(test.system.Pool(test.pool)->Tile(tile).dirty == VirtualTextureDirty::Normal);
+    producer.blocked = {VirtualTextureMaxLevel + 1, 0, 0};
+    touch();
+    CHECK(test.Targets(id, {1, 0, 0}));
+    CHECK(test.system.Pool(test.pool)->Tile(tile).dirty == VirtualTextureDirty::None);
+}
+
+TEST(VirtualTextureSystemContinuousUpdatesSkipPendingPages) {
+    Fixture test;
+    GatedProducer producer;
+    test.budget.pages = 2;
+    test.budget.continuousUpdates = 1;
+    VirtualTextureDesc desc = DescOf(test.pool, 2, 2, 0);
+    desc.producer = &producer;
+    desc.continuousUpdate = true;
+    const VirtualTextureId id = test.AddReady(desc);
+    producer.blocked = {0, 0, 0};
+    uint32 others = 0;
+    for (uint32 step = 0; step < 6; ++step) {
+        test.Request(id, {0, 0, 0});
+        test.Request(id, {0, 1, 0});
+        test.Submit();
+        test.Step();
+        CHECK(!test.Targets(id, {0, 0, 0}));
+        others += static_cast<uint32>(test.targets.Size());
+    }
+
+    CHECK(others == 6);
+}
+
+TEST(VirtualTextureSystemPreloadsWaitForTheProducer) {
+    Fixture test;
+    GatedProducer producer;
+    test.budget.pages = 8;
+    VirtualTextureDesc desc = DescOf(test.pool, 8, 8, 3);
+    desc.producer = &producer;
+    const VirtualTextureId id = test.AddReady(desc);
+    producer.blocked = {1, 1, 1};
+    const auto preload = test.system.Preload(id, RegionOf(0.0f, 0.0f, 0.5f, 0.5f), 1);
+    REQUIRE(preload.IsOk());
+    test.Step();
+    CHECK(test.targets.Size() == 3);
+    test.Step();
+    CHECK(test.system.IsPreloading(preload.Value()));
+    producer.blocked = {VirtualTextureMaxLevel + 1, 0, 0};
+    test.Step();
+    CHECK(test.Targets(id, {1, 1, 1}));
+    CHECK(!test.system.IsPreloading(preload.Value()));
+}
+
+TEST(VirtualTextureSystemResetPoolStartsOver) {
+    Fixture test;
+    test.budget.pages = 8;
+    const VirtualTextureId id = test.AddReady(DescOf(test.pool, 8, 8, 3));
+    auto otherPool = test.system.AddPool(8, 8);
+    REQUIRE(otherPool.IsOk());
+    const VirtualTextureId other = test.AddReady(DescOf(otherPool.Value(), 8, 8, 3));
+    test.Request(id, {1, 2, 3});
+    test.Submit();
+    test.Step();
+    test.Submit();
+    REQUIRE(test.system.CleanFeedbackCount(SceneA) == 1);
+    REQUIRE(test.system.Pages(id)->Count() == 2);
+
+    REQUIRE(test.system.ResetPool(test.pool, 4, 6).IsOk());
+    CHECK(test.system.Pool(test.pool)->Capacity() == 23);
+    CHECK(test.system.Pool(test.pool)->UsedCount() == 0);
+    CHECK(test.system.Pages(id)->Count() == 0);
+    CHECK(test.system.Pages(id)->HasChanges());
+    CHECK(!test.system.IsReady(id));
+    CHECK(test.system.CleanFeedbackCount(SceneA) == 0);
+    // 다른 풀은 그대로다.
+    CHECK(test.system.IsReady(other));
+    CHECK(test.system.Pages(other)->Count() == 1);
+
+    test.Select();
+    CHECK(test.Targets(id, {3, 0, 0}));
+    VirtualTexturePageTableEdits edits(test.allocator);
+    REQUIRE(test.system.BuildEdits(id, edits).IsOk());
+    CHECK(edits.clear);
+    CHECK(edits.edits.Size() == 1);
+    test.system.Complete(SceneA, true);
+    CHECK(test.system.IsReady(id));
+}
+
+TEST(VirtualTextureSystemRefusedResetPoolChangesNothing) {
+    Fixture test;
+    // level 1에 4 × 4 페이지를 잠근다.
+    const VirtualTextureId id = test.AddReady(DescOf(test.pool, 8, 8, 1));
+    CHECK(test.system.ResetPool(VirtualTexturePoolId{}, 4, 4).Error() == ErrorCode::StaleHandle);
+    CHECK(test.system.ResetPool(test.pool, 0, 4).Error() == ErrorCode::InvalidArgument);
+    // 잠글 페이지 열여섯이 쓸 타일 열다섯에 들어가지 않는다.
+    CHECK(test.system.ResetPool(test.pool, 4, 4).Error() == ErrorCode::InvalidArgument);
+    test.Request(id, {0, 1, 1});
+    test.Submit();
+    test.Select();
+    REQUIRE(!test.targets.IsEmpty());
+    CHECK(test.system.ResetPool(test.pool, 8, 8).Error() == ErrorCode::Busy);
+    test.system.Complete(SceneA, true);
+    test.failing.FailOnAttempt(test.failing.Attempts() + 1);
+    CHECK(test.system.ResetPool(test.pool, 9, 9).Error() == ErrorCode::OutOfMemory);
+    test.failing.DisableFailure();
+    CHECK(test.system.IsReady(id));
+    CHECK(test.system.Pages(id)->Count() == 17);
+    CHECK(test.system.Pool(test.pool)->Capacity() == 63);
 }
 
 namespace virtual_texture_system_tests_file {

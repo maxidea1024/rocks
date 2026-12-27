@@ -30,6 +30,7 @@
 #include "RaySceneShaderTypeDescs.h"
 #include "RoughRefractionShaderTypeDescs.h"
 #include "SuperResolutionShaderTypeDescs.h"
+#include "VirtualTextureShaderTypeDescs.h"
 
 // 렌더러 셰이더 타입 desc와 거르기다(Docs/Design/Renderer 21.3–21.5절). 원문은 Engine/Shaders 아래
 // /Engine/Private/BasePass(pass)·/Engine/Private/VertexInput(정점 입력)이다(엔진 셰이더 3장 배치).
@@ -4183,6 +4184,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &rough_refraction::ApplyPixelDesc,
     &rough_refraction::ApplyCompositePixelDesc,
     &rough_refraction::ApplyMsaaPixelDesc,
+    // 가상 텍스처의 페이지 테이블(VirtualTexture 4.2절)이다.
+    &virtual_texture::PageTableVertexDesc,
+    &virtual_texture::PageTablePixelDesc,
     // FSR 3.1 업스케일러(50.6절 UP2b)다.
     &fsr::PrepareMotionComputeDesc,
     &fsr::PrepareInputsComputeDesc,

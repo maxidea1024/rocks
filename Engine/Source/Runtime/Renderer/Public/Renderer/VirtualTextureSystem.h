@@ -15,6 +15,8 @@
 
 namespace rocks::render {
 
+class VirtualTextureProducer;
+
 // 가상 텍스처의 모양이다.
 struct VirtualTextureDesc {
     RenderSceneId scene;
@@ -30,6 +32,8 @@ struct VirtualTextureDesc {
     uint8 priority = 0;
     // 예산이 남으면 쓰는 페이지를 계속 다시 그린다.
     bool continuousUpdate = false;
+    // 내용을 그리는 쪽이다. 가상 텍스처보다 오래 산다. 없으면 모든 페이지가 늘 준비된 것으로 본다.
+    VirtualTextureProducer* producer = nullptr;
 };
 
 // UV 사각형이다. 가상 텍스처 전체가 [0, 1]²이다.
@@ -71,6 +75,8 @@ struct VirtualTextureStatistics {
     uint32 evicted = 0;
     // 풀에 자리가 없어 만들지 못한 페이지다.
     uint32 rejected = 0;
+    // 생산자가 아직 준비하지 못해 넘긴 페이지다.
+    uint32 pending = 0;
     // 아직 기다리는 다시 그리기다.
     uint32 dirty = 0;
 };
@@ -108,6 +114,12 @@ public:
 
     // 풀을 없앤다. 오류: 없는 풀이면 StaleHandle, 쓰는 가상 텍스처가 있으면 Busy.
     Result<void> RemovePool(VirtualTexturePoolId pool) noexcept;
+
+    // 풀을 비우고 타일 수를 바꾼다. 풀의 텍스처를 잃었거나 크기를 바꿀 때 부른다. 이 풀을 쓰는 가상
+    // 텍스처는 페이지를 모두 놓고, 잠근 페이지를 다시 그릴 때까지 준비되지 않은 상태가 된다. 오류:
+    // 없는 풀이면 StaleHandle, Update한 타일이 Complete를 기다리면 Busy, 크기가 맞지 않거나 잠글
+    // 페이지가 들어가지 않으면 InvalidArgument, 할당 실패. 실패하면 바뀌지 않는다.
+    Result<void> ResetPool(VirtualTexturePoolId pool, uint32 columns, uint32 rows) noexcept;
 
     // 없으면 null이다.
     const VirtualTexturePool* Pool(VirtualTexturePoolId pool) const noexcept;
@@ -275,6 +287,15 @@ private:
         uint64 dirtyFrame = 0;
     };
 
+    // 페이지 하나를 만들려 한 결과다.
+    enum class ProduceOutcome : uint8 {
+        Produced,
+        // 생산자가 아직 준비하지 못했다. 자리를 건드리지 않는다.
+        Pending,
+        // 풀에 자리가 없다.
+        NoRoom,
+    };
+
     // region이 테두리까지 해서 닿는 페이지다. 경계에 닿기만 해도 넣는다.
     static PageRange TouchedRange(const VirtualTextureDesc& desc,
                                   const VirtualTextureRegion& region, uint32 level) noexcept;
@@ -306,9 +327,11 @@ private:
     bool IsWaitingPreload(VirtualTextureId texture, const VirtualTexturePage& page) const noexcept;
     Result<void> RedrawContinuous(const SceneState& scene, uint32 allowance, uint32 threshold,
                                   uint64 frame) noexcept;
-    // 타일을 정해 page를 잇는다. 자리가 없으면 produced가 거짓이다.
-    Result<void> Produce(VirtualTextureId id, const VirtualTexturePage& page, bool locked,
-                         uint32 threshold, uint64 frame, bool& produced) noexcept;
+    // 생산자가 이 페이지를 지금 그릴 수 있는지다.
+    static bool Prepare(const Texture& texture, const VirtualTexturePage& page) noexcept;
+    // 생산자가 준비되었으면 타일을 정해 page를 잇는다.
+    Result<ProduceOutcome> Produce(VirtualTextureId id, const VirtualTexturePage& page, bool locked,
+                                   uint32 threshold, uint64 frame) noexcept;
     Result<void> Redraw(VirtualTexturePoolId pool, uint32 tile, uint64 frame) noexcept;
     Result<void> Select(const RenderSceneId& scene, const VirtualTextureBudget& budget,
                         uint64 frame) noexcept;

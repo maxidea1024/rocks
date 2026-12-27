@@ -85,6 +85,7 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
 ## 4.3 풀 텍스처
 
 - layer마다 2D 텍스처 하나이고 mip이 없다. 타일 간격은 타일 크기 + 테두리 × 2다.
+- 타일은 정사각형에 가깝게 놓는다. 수는 설정한 크기에 드는 만큼이고, 텍스처 한 변의 한도, 항목의 자리 수(한 축 1024개), 고치기 목록이 typed 버퍼 하나에 드는 양(타일마다 고치기 넷)을 넘지 않는다.
 - 형식은 2.4절이고, sRGB로 읽는 layer는 sRGB 형식으로 만든다. 복사 원본은 블록과 같은 크기의 정수 형식이라 색 변환이 없다.
 - 용도는 `CopyDestination`이다(4.1절). 압축하지 않는 풀도 같다.
 - 풀은 처음 쓰는 가상 텍스처가 생길 때 만들고(텍스처는 첫 타일을 그리는 프레임에), 쓰는 것이 모두 없어진 뒤 60프레임이 지나면 지운다. 크기 CVar가 바뀌면 새로 만들고 비운다. 잠글 페이지가 새 크기에 들어가지 않으면 옛 크기를 그대로 두고 Error를 한 번 남긴다.
@@ -106,6 +107,8 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
 - D3D11에서 저장 이미지의 자리는 render target 뒤에 온다. `BasePass/LayeredGBufferPass.rsf`가 이미 쓰는 규칙을 따른다.
 - 칸의 자리와 바퀴 번호는 CPU가 구해 셰이더 상수로 준다(`VirtualTextureFeedbackOffset`).
 - **readback.** 지금의 `SizedReadbackRing`을 쓴다. 준비된 것을 모두 합쳐 처리한다. 프레임마다 다른 픽셀을 보므로 하나를 버리면 그 요청을 잃는다. 판마다 프레임 번호를 붙인다(3.4절 2).
+- 판의 용도는 `RenderTarget | Storage`다. 장치의 readback이 렌더 타깃만 읽는다.
+- 화면이 아주 커서 판이 장치의 텍스처 한도를 넘으면 그 프레임만 칸의 크기를 두 배씩 올린다(64까지).
 - 가상 텍스처를 하나도 쓰지 않는 프레임에는 이미지를 만들지 않는다. 셰이더에는 1×1 대체 이미지를 묶고 칸 크기를 0으로 준다.
 
 ## 4.5 렌더러의 클래스
@@ -120,6 +123,7 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
 6. `Complete`: 그래프의 성공과 실패를 알린다. 실패하면 그 프레임에 만든 텍스처의 handle을 버리고 다음에 다시 만든다.
 
 - 생산자의 실패와 테이블 고치기의 실패는 `AddPasses`의 실패이고 그 그래프 전체의 실패다. 반쯤 그린 타일을 이은 채로 두지 않는다.
+- `render.virtual_texture.enabled`는 이 클래스가 모른다. 끄면 렌더러가 가상 텍스처를 더하지 않고, 있던 것은 놓는다(VT3).
 - 준비되지 않은 가상 텍스처는 `Binding`이 거짓이다. 부르는 쪽이 1×1의 대체 자원을 묶는다.
 - 피드백 고리가 차 있으면 그 판은 버린다. 다음 판이 다른 픽셀로 다시 적는다.
 

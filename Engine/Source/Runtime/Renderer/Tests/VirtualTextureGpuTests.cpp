@@ -1,0 +1,562 @@
+#include "../../RenderBase/Tests/RegistryShaderSet.h"
+#include "../../RenderGraph/Tests/GraphTestSupport.h"
+
+#include <RenderBase/EngineShaderTypes.h>
+#include <RenderBase/PipelineCache.h>
+#include <RenderGraph/GraphPassAccesses.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualTextureGpu.h>
+#include <RendererShaders/RendererShaderTypes.h>
+#include <TestSupport/Test.h>
+
+#include "CapturedLogs.h"
+
+// 가상 텍스처의 GPU 쪽 시험이다(Docs/Design/VirtualTexture 4장, 10.2절). 기록 장치로 pass와 자원,
+// readback의 흐름을 본다. 그린 값은 Sandbox self-test가 본다.
+using namespace rocks;
+using namespace rocks::render;
+
+namespace virtual_texture_gpu_tests_file {
+
+using Op = testing::RecordingDevice::Op;
+
+constexpr RenderSceneId GpuScene{1, 1, 0};
+constexpr RenderSceneId GpuOtherScene{1, 1, 1};
+constexpr uint32 PoolSide = 21;
+
+TraceScopeName PatternName("VirtualTextureGpuTests.Pattern");
+
+VirtualTexturePoolLayout SmallLayout(uint32 layers = 1) noexcept {
+    VirtualTexturePoolLayout layout;
+    layout.tileSize = 16;
+    layout.border = 4;
+    layout.layerCount = layers;
+    for (uint32 layer = 0; layer < layers; ++layer) {
+        layout.layers[layer] = graphics::PixelFormat::RGBA8Unorm;
+    }
+
+    return layout;
+}
+
+// 받은 페이지를 적고, 풀에 쓰는 pass를 하나 더한다.
+struct RecordingProducer final : public VirtualTextureProducer {
+    explicit RecordingProducer(Allocator& allocator) noexcept : pages(allocator) {
+    }
+
+    bool Prepare(const VirtualTexturePage&) noexcept override {
+        return ready;
+    }
+
+    Result<void> Produce(const VirtualTextureProduceContext& context,
+                         Span<const VirtualTexturePageTarget> targets) noexcept override {
+        ++calls;
+        layerCount = context.layers.Size();
+        for (const VirtualTexturePageTarget& target : targets) {
+            if (auto added = pages.TryPushBack(target.page); !added) {
+                return added;
+            }
+
+            lastOrigin = context.TileOrigin(target.tile);
+            lastTile = target.tile;
+        }
+
+        if (error != ErrorCode::None) {
+            return Result<void>::Failure(error);
+        }
+
+        GraphPassAccesses accesses(context.graph);
+        for (const GraphTexture& layer : context.layers) {
+            accesses.Texture(layer, graphics::ResourceAccess::CopyDestination);
+        }
+
+        auto pass = context.graph.AddPass(PatternName, GraphPassKind::Copy, GraphPassFlags::None,
+                                          accesses, [](GraphPassContext&) noexcept {});
+        return pass ? Result<void>::Success() : Result<void>::Failure(pass.Error());
+    }
+
+    bool ready = true;
+    ErrorCode error = ErrorCode::None;
+    uint32 calls = 0;
+    usize layerCount = 0;
+    IntVec2 lastOrigin{-1, -1};
+    uint32 lastTile = 0;
+    Array<VirtualTexturePage> pages;
+};
+
+struct Bench {
+    Bench() noexcept {
+        graphs.device.MutableCaps().limits.textureSize2D = 16384;
+        graphs.device.MutableCaps().limits.texelBufferElements = 1u << 27;
+        VirtualTextureSettings settings;
+        settings.poolSizeMegabytes = 1;
+        settings.budget.pages = 4;
+        textures.SetSettings(settings);
+        opened = registered && shaders.ready && textures.Open(shaders.set).IsOk();
+    }
+
+    ~Bench() {
+        textures.Release(graphs.device, retired);
+        CHECK(graphs.device.LiveReadbacks() == 0);
+    }
+
+    static bool Register(shader::ShaderTypeRegistry& registry) noexcept {
+        return registry.Register(EngineShaderTypes()) && registry.Register(RendererShaderTypes()) &&
+               registry.RegisterVertexInputTypes(RendererVertexInputTypes()) && registry.Freeze();
+    }
+
+    VirtualTextureId Add(VirtualTextureProducer& producer, uint32 columns = 4, uint32 maxLevel = 2,
+                         const RenderSceneId& scene = GpuScene,
+                         const VirtualTexturePoolLayout& layout = SmallLayout()) noexcept {
+        VirtualTextureDesc desc;
+        desc.scene = scene;
+        desc.columns = columns;
+        desc.rows = columns;
+        desc.maxLevel = maxLevel;
+        desc.producer = &producer;
+        auto added = textures.Add(graphs.device, layout, desc, graphs.frame);
+        CHECK(added.IsOk());
+        return added ? added.Value() : VirtualTextureId{};
+    }
+
+    // 프레임 하나를 돈다. shown의 묶음과 view 0의 피드백을 남긴다. 그래프까지 성공했는지를
+    // 돌려준다.
+    bool Frame(VirtualTextureId shown, Span<const IntVec2> views, bool runGraph = true) noexcept {
+        drawsBefore = graphs.Count(Op::Draw);
+        RenderGraph graph(graphs.Next());
+        const SceneGpuFrame frame{graphs.device, graphs.handles, graph,       cache,
+                                  shaders.set,   retired,        graphs.frame};
+        textures.BeginFrame(frame);
+        textures.Update(GpuScene, frame.number);
+        const Result<void> added = textures.AddPasses(frame);
+        addError = added ? ErrorCode::None : added.Error();
+        bool succeeded = added.IsOk();
+        if (succeeded) {
+            succeeded = textures.PrepareFeedback(frame, GpuScene, views).IsOk();
+            CHECK(succeeded);
+            const auto bound = textures.Binding(frame, shown);
+            CHECK(bound.IsOk());
+            binding = bound ? bound.Value() : VirtualTextureBinding{};
+            feedback = textures.Feedback(GpuScene, 0);
+        }
+
+        succeeded = succeeded && runGraph && graph.Execute().IsOk();
+        textures.Complete(succeeded);
+        return succeeded;
+    }
+
+    bool Frame(VirtualTextureId shown) noexcept {
+        const IntVec2 views[] = {IntVec2(64, 32)};
+        return Frame(shown, views);
+    }
+
+    usize Draws() const noexcept {
+        return graphs.Count(Op::Draw) - drawsBefore;
+    }
+
+    testing::GraphBench graphs;
+    shader::ShaderTypeRegistry registry{graphs.allocator};
+    bool registered = Register(registry);
+    testing::RegistryShaderSet shaders{graphs.allocator, graphs.device, registry};
+    PipelineCache cache{graphs.allocator, graphs.device};
+    Array<RenderHandle> retired{graphs.allocator};
+    VirtualTextureGpu textures{graphs.allocator};
+    bool opened = false;
+    // 마지막 프레임의 것이다.
+    ErrorCode addError = ErrorCode::None;
+    VirtualTextureBinding binding;
+    VirtualTextureFeedbackBinding feedback;
+    usize drawsBefore = 0;
+};
+
+} // namespace virtual_texture_gpu_tests_file
+
+using namespace virtual_texture_gpu_tests_file;
+
+TEST(VirtualTextureGpu_PoolTilesFitTheBudgetAndTheDevice) {
+    graphics::DeviceLimits limits;
+    limits.textureSize2D = 16384;
+    limits.texelBufferElements = 1u << 27;
+    VirtualTexturePoolLayout layout;
+    layout.layerCount = 2;
+    layout.layers[0] = graphics::PixelFormat::BC7Unorm;
+    layout.layers[1] = graphics::PixelFormat::BC7Unorm;
+    // 136² byte씩 두 layer가 64 MB에 1814개 든다.
+    const IntVec2 tiles = VirtualTextureGpu::PoolTiles(limits, layout, 64);
+    CHECK(tiles.x == 42);
+    CHECK(tiles.y == 43);
+    limits.textureSize2D = 1024;
+    const IntVec2 narrow = VirtualTextureGpu::PoolTiles(limits, layout, 64);
+    CHECK(narrow.x == 7);
+    CHECK(narrow.y == 7);
+    // 페이지 테이블 고치기 목록이 typed 버퍼 하나에 들어가는 만큼이다.
+    limits.textureSize2D = 16384;
+    limits.texelBufferElements = 800;
+    const IntVec2 fewEdits = VirtualTextureGpu::PoolTiles(limits, layout, 64);
+    CHECK(fewEdits.x * fewEdits.y == 100);
+
+    limits.texelBufferElements = 1u << 27;
+    layout.border = 3;
+    CHECK(VirtualTextureGpu::PoolTiles(limits, layout, 64).x == 0);
+    layout.border = 4;
+    layout.layerCount = 0;
+    CHECK(VirtualTextureGpu::PoolTiles(limits, layout, 64).x == 0);
+    layout.layerCount = VirtualTextureMaxLayers + 1;
+    CHECK(VirtualTextureGpu::PoolTiles(limits, layout, 64).x == 0);
+    layout.layerCount = 1;
+    layout.tileSize = 4096;
+    CHECK(VirtualTextureGpu::PoolTiles(limits, layout, 1).x == 0);
+}
+
+TEST(VirtualTextureGpu_SettingsAreClamped) {
+    Bench bench;
+    VirtualTextureSettings settings;
+    settings.feedbackTileSize = 20;
+    settings.poolSizeMegabytes = 0;
+    settings.maxAnisotropy = 0;
+    bench.textures.SetSettings(settings);
+    CHECK(bench.textures.Settings().feedbackTileSize == 32);
+    CHECK(bench.textures.Settings().poolSizeMegabytes == 1);
+    CHECK(bench.textures.Settings().maxAnisotropy == 1);
+    settings.feedbackTileSize = 1;
+    settings.maxAnisotropy = 100;
+    bench.textures.SetSettings(settings);
+    CHECK(bench.textures.Settings().feedbackTileSize == 4);
+    CHECK(bench.textures.Settings().maxAnisotropy == 8);
+    settings.feedbackTileSize = 1000;
+    bench.textures.SetSettings(settings);
+    CHECK(bench.textures.Settings().feedbackTileSize == VirtualTextureMaxFeedbackTileSize);
+}
+
+TEST(VirtualTextureGpu_AddChecksTheShapeAndSharesPools) {
+    Bench bench;
+    RecordingProducer producer(bench.graphs.allocator);
+    VirtualTextureDesc desc;
+    desc.scene = GpuScene;
+    desc.columns = 32;
+    desc.rows = 32;
+    desc.maxLevel = 5;
+    const auto errorOf = [&](const VirtualTexturePoolLayout& layout) noexcept {
+        auto added = bench.textures.Add(bench.graphs.device, layout, desc, 0);
+        return added ? ErrorCode::None : added.Error();
+    };
+    CHECK(errorOf(SmallLayout()) == ErrorCode::InvalidArgument);
+    desc.producer = &producer;
+    CHECK(errorOf(SmallLayout(0)) == ErrorCode::InvalidArgument);
+    CHECK(bench.textures.PoolCount() == 0);
+    CHECK(errorOf(SmallLayout()) == ErrorCode::None);
+    CHECK(errorOf(SmallLayout()) == ErrorCode::None);
+    REQUIRE(bench.textures.PoolCount() == 1);
+    CHECK(bench.textures.PoolStatistics(0).tiles.x == static_cast<int32>(PoolSide));
+    CHECK(bench.textures.PoolStatistics(0).tiles.y == static_cast<int32>(PoolSide));
+    CHECK(errorOf(SmallLayout(2)) == ErrorCode::None);
+    CHECK(bench.textures.PoolCount() == 2);
+    // 잠글 페이지 1024개는 타일 441개에 들어가지 않는다.
+    desc.maxLevel = 0;
+    CHECK(errorOf(SmallLayout()) == ErrorCode::InvalidArgument);
+}
+
+TEST(VirtualTextureGpu_NothingHappensWithoutVirtualTextures) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    CHECK(bench.Frame(VirtualTextureId{}));
+    CHECK(!bench.binding.ready);
+    CHECK(bench.feedback.board.IsNull());
+    CHECK(bench.graphs.Count(Op::CreateTexture) == 0);
+    CHECK(bench.Draws() == 0);
+}
+
+TEST(VirtualTextureGpu_DrawsLockedPagesThenBinds) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    const VirtualTextureId id = bench.Add(producer);
+    REQUIRE(bench.Frame(id));
+    CHECK(producer.pages.Size() == 1);
+    CHECK(producer.layerCount == 1);
+    CHECK(producer.lastOrigin.x == static_cast<int32>(producer.lastTile % PoolSide * 24));
+    CHECK(producer.lastOrigin.y == static_cast<int32>(producer.lastTile / PoolSide * 24));
+    // 가장 거친 페이지는 세 mip에 모두 그린다.
+    CHECK(bench.Draws() == 3);
+    // 이 그래프가 성공한 다음 프레임부터 보인다.
+    CHECK(!bench.binding.ready);
+    CHECK(bench.feedback.board.IsNull());
+
+    REQUIRE(bench.Frame(id));
+    CHECK(producer.calls == 1);
+    CHECK(bench.Draws() == 0);
+    CHECK(bench.binding.ready);
+    CHECK(!bench.binding.pageTable.IsNull());
+    CHECK(!bench.binding.layers[0].IsNull());
+    CHECK(bench.binding.layers[1].IsNull());
+    CHECK(bench.binding.constants.tile.w == 1.0f);
+    CHECK(!bench.feedback.board.IsNull());
+    CHECK(bench.feedback.constants.selection.x == 16);
+}
+
+TEST(VirtualTextureGpu_DrawsOnlyTheMipsThatChanged) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    const VirtualTextureId id = bench.Add(producer);
+    REQUIRE(bench.Frame(id));
+    VirtualTextureRegion region;
+    region.max = Vec2{0.5f, 0.5f};
+    REQUIRE(bench.textures.Preload(id, region, 1).IsOk());
+    REQUIRE(bench.Frame(id));
+    CHECK(producer.pages.Size() == 2);
+    // level 1의 페이지는 mip 0과 1에 나타난다.
+    CHECK(bench.Draws() == 2);
+    REQUIRE(bench.Frame(id));
+    CHECK(bench.Draws() == 0);
+}
+
+TEST(VirtualTextureGpu_StartsOverWhenTheFirstGraphFails) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    const VirtualTextureId id = bench.Add(producer);
+    bench.graphs.device.SetCreateTextureError(ErrorCode::OutOfMemory);
+    CHECK(!bench.Frame(id));
+    bench.graphs.device.SetCreateTextureError(ErrorCode::None);
+    CHECK(!bench.textures.System().IsReady(id));
+    REQUIRE(bench.Frame(id));
+    CHECK(producer.pages.Size() == 2);
+    CHECK(bench.Draws() == 3);
+    REQUIRE(bench.Frame(id));
+    CHECK(bench.binding.ready);
+}
+
+TEST(VirtualTextureGpu_RedoesPagesOfAGraphThatDidNotRun) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    const VirtualTextureId id = bench.Add(producer);
+    REQUIRE(bench.Frame(id));
+    REQUIRE(bench.Frame(id));
+    VirtualTextureRegion region;
+    region.max = Vec2{0.25f, 0.25f};
+    REQUIRE(bench.textures.Preload(id, region, 0).IsOk());
+    const IntVec2 views[] = {IntVec2(64, 32)};
+    CHECK(!bench.Frame(id, views, false));
+    CHECK(producer.pages.Size() == 2);
+    REQUIRE(bench.Frame(id));
+    // 페이지를 다시 만들고 테이블 전체를 다시 그린다. 잠근 페이지는 남아 있다.
+    CHECK(producer.pages.Size() == 3);
+    CHECK(bench.Draws() == 3);
+    CHECK(bench.binding.ready);
+}
+
+TEST(VirtualTextureGpu_ProducerErrorsFailTheFrame) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    producer.error = ErrorCode::IoError;
+    const VirtualTextureId id = bench.Add(producer);
+    CHECK(!bench.Frame(id));
+    CHECK(bench.addError == ErrorCode::IoError);
+    producer.error = ErrorCode::None;
+    REQUIRE(bench.Frame(id));
+    CHECK(bench.Draws() == 3);
+    REQUIRE(bench.Frame(id));
+    CHECK(bench.binding.ready);
+}
+
+TEST(VirtualTextureGpu_WaitsForTheProducer) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    producer.ready = false;
+    const VirtualTextureId id = bench.Add(producer);
+    REQUIRE(bench.Frame(id));
+    REQUIRE(bench.Frame(id));
+    CHECK(producer.calls == 0);
+    CHECK(!bench.binding.ready);
+    producer.ready = true;
+    REQUIRE(bench.Frame(id));
+    REQUIRE(bench.Frame(id));
+    CHECK(producer.calls == 1);
+    CHECK(bench.binding.ready);
+}
+
+TEST(VirtualTextureGpu_FeedbackBringsPages) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer first(bench.graphs.allocator);
+    RecordingProducer second(bench.graphs.allocator);
+    const VirtualTextureId other = bench.Add(first);
+    const VirtualTextureId wanted = bench.Add(second, 2048, 11);
+    // 모든 칸이 공간 1의 한 페이지를 원하는 판이다.
+    constexpr uint8 Fill = 0x11;
+    constexpr uint32 Cell = 0x1111'1111;
+    const VirtualTextureRequest request = DecodeVirtualTextureRequest(Cell);
+    REQUIRE(request.space == bench.textures.System().Space(wanted));
+    bench.graphs.device.SetReadbackFill(Fill);
+    REQUIRE(bench.Frame(wanted));
+    // 판을 그리는 프레임, 요청하는 프레임, 읽어서 만드는 프레임이다.
+    REQUIRE(bench.Frame(wanted));
+    CHECK(bench.graphs.device.LiveReadbacks() == 0);
+    REQUIRE(bench.Frame(wanted));
+    CHECK(bench.graphs.device.LiveReadbacks() == 1);
+    CHECK(second.pages.Size() == 1);
+    REQUIRE(bench.Frame(wanted));
+    CHECK(second.pages.Contains(request.page));
+    CHECK(bench.textures.System().Pages(wanted)->Find(request.page) !=
+          VirtualTexturePageMap::NoTile);
+    CHECK(first.pages.Size() == 1);
+    CHECK(bench.textures.System().Contains(other));
+}
+
+TEST(VirtualTextureGpu_WarnsOnceAboutASmallPool) {
+    renderer_test::CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    (void)bench.Add(producer);
+    // 1 MB에 타일 셋이 들고, 하나는 비워 두고 하나는 잠근다. 남은 하나를 요청과 그 앞선 요청이
+    // 다툰다.
+    VirtualTexturePoolLayout large = SmallLayout();
+    large.tileSize = 256;
+    const VirtualTextureId id = bench.Add(producer, 2048, 11, GpuScene, large);
+    bench.graphs.device.SetReadbackFill(0x11);
+    for (uint32 frame = 0; frame < 8; ++frame) {
+        REQUIRE(bench.Frame(id));
+    }
+
+    CHECK(bench.textures.System().Statistics().rejected > 0);
+    CHECK(logs.Count(LogLevel::Warning,
+                     "Virtual texture pool of {Megabytes} MB is too small: {Pages} pages on "
+                     "screen found no room and show a coarser level. Raise the pool size") == 1);
+}
+
+TEST(VirtualTextureGpu_FeedbackSurvivesReadbackTrouble) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    const VirtualTextureId id = bench.Add(producer);
+    bench.graphs.device.SetReadbackFill(0xFF);
+    // GPU가 늦으면 고리가 차고 나머지 판은 버린다.
+    bench.graphs.device.HoldCompletions(true);
+    for (uint32 frame = 0; frame < 10; ++frame) {
+        REQUIRE(bench.Frame(id));
+    }
+
+    CHECK(bench.graphs.device.LiveReadbacks() == ReadbackRingSize);
+    bench.graphs.device.HoldCompletions(false);
+    bench.graphs.device.CompleteAll();
+    REQUIRE(bench.Frame(id));
+    CHECK(bench.graphs.device.LiveReadbacks() == 1);
+    CHECK(bench.textures.System().CleanFeedbackCount(GpuScene) == ReadbackRingSize);
+
+    bench.graphs.device.SetReadbackWaitError(ErrorCode::Destroyed);
+    REQUIRE(bench.Frame(id));
+    bench.graphs.device.SetReadbackWaitError(ErrorCode::None);
+    bench.graphs.device.SetReadbackError(ErrorCode::OutOfMemory);
+    REQUIRE(bench.Frame(id));
+    REQUIRE(bench.Frame(id));
+    CHECK(bench.graphs.device.LiveReadbacks() == 0);
+    bench.graphs.device.SetReadbackError(ErrorCode::None);
+    REQUIRE(bench.Frame(id));
+    CHECK(bench.graphs.device.LiveReadbacks() == 1);
+}
+
+TEST(VirtualTextureGpu_FeedbackRowsFollowTheViews) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    const VirtualTextureId id = bench.Add(producer);
+    REQUIRE(bench.Frame(id));
+    const IntVec2 views[] = {IntVec2(33, 17), IntVec2(64, 16), IntVec2(16, 16)};
+    REQUIRE(bench.Frame(id, views));
+    CHECK(bench.textures.Feedback(GpuScene, 0).constants.board.x == 0);
+    CHECK(bench.textures.Feedback(GpuScene, 1).constants.board.x == 2);
+    CHECK(bench.textures.Feedback(GpuScene, 2).constants.board.x == 3);
+    CHECK(bench.textures.Feedback(GpuScene, 3).board.IsNull());
+    CHECK(bench.textures.Feedback(GpuOtherScene, 0).board.IsNull());
+
+    // 판이 장치의 한도를 넘으면 칸 하나가 맡는 화면이 넓어진다: 64 / 5 = 12칸.
+    bench.graphs.device.MutableCaps().limits.textureSize2D = 64;
+    const IntVec2 wide[] = {IntVec2(300, 200)};
+    REQUIRE(bench.Frame(id, wide));
+    CHECK(bench.feedback.constants.selection.x == 32);
+}
+
+TEST(VirtualTextureGpu_ResizesThePool) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    const VirtualTextureId id = bench.Add(producer);
+    REQUIRE(bench.Frame(id));
+    REQUIRE(bench.Frame(id));
+    REQUIRE(bench.binding.ready);
+    VirtualTextureSettings settings = bench.textures.Settings();
+    settings.poolSizeMegabytes = 4;
+    bench.textures.SetSettings(settings);
+    REQUIRE(bench.Frame(id));
+    CHECK(!bench.binding.ready);
+    CHECK(bench.textures.PoolStatistics(0).tiles.x == 42);
+    CHECK(producer.pages.Size() == 2);
+    REQUIRE(bench.Frame(id));
+    CHECK(bench.binding.ready);
+    CHECK(bench.binding.constants.pool.x == 1.0f / (42.0f * 24.0f));
+}
+
+TEST(VirtualTextureGpu_KeepsThePoolWhenTheNewSizeDoesNotFit) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    VirtualTextureSettings settings = bench.textures.Settings();
+    settings.poolSizeMegabytes = 4;
+    settings.budget.lockedPages = 1024;
+    bench.textures.SetSettings(settings);
+    RecordingProducer producer(bench.graphs.allocator);
+    // 페이지 1024개를 잠근다. 1 MB의 타일 441개에는 들어가지 않는다.
+    const VirtualTextureId id = bench.Add(producer, 32, 0);
+    REQUIRE(bench.Frame(id));
+    settings.poolSizeMegabytes = 1;
+    bench.textures.SetSettings(settings);
+    REQUIRE(bench.Frame(id));
+    CHECK(bench.binding.ready);
+    CHECK(bench.textures.PoolStatistics(0).tiles.x == 42);
+    CHECK(producer.pages.Size() == 1024);
+}
+
+TEST(VirtualTextureGpu_FreesPoolsNobodyUses) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    const VirtualTextureId id = bench.Add(producer);
+    REQUIRE(bench.Frame(id));
+    bench.textures.Remove(id, bench.retired);
+    CHECK(!bench.textures.System().Contains(id));
+    bench.textures.Remove(id, bench.retired);
+    const usize retired = bench.retired.Size();
+    for (uint32 frame = 0; frame < 59; ++frame) {
+        REQUIRE(bench.Frame(id));
+    }
+
+    CHECK(bench.textures.PoolCount() == 1);
+    REQUIRE(bench.Frame(id));
+    CHECK(bench.textures.PoolCount() == 0);
+    CHECK(bench.retired.Size() == retired + 1);
+}
+
+TEST(VirtualTextureGpu_RemovesOnlyOneScene) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    const VirtualTextureId id = bench.Add(producer);
+    const VirtualTextureId other = bench.Add(producer, 4, 2, GpuOtherScene);
+    for (uint32 frame = 0; frame < 4; ++frame) {
+        REQUIRE(bench.Frame(id));
+    }
+
+    REQUIRE(bench.graphs.device.LiveReadbacks() > 0);
+    bench.textures.RemoveScene(bench.graphs.device, GpuScene, bench.retired);
+    CHECK(bench.graphs.device.LiveReadbacks() == 0);
+    CHECK(!bench.textures.System().Contains(id));
+    CHECK(bench.textures.System().Contains(other));
+    CHECK(bench.textures.Feedback(GpuScene, 0).board.IsNull());
+    REQUIRE(bench.Frame(id));
+    CHECK(!bench.binding.ready);
+}

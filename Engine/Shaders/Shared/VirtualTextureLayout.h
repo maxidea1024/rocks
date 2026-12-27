@@ -28,6 +28,11 @@ ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureEntryTileMask = 0x3FFu;
 ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureEntryLevelShift = 20;
 ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureEntryLevelMask = 0xFu;
 
+// 피드백 판에서 화면 타일 하나가 옆으로 쓰는 칸 수와, 불투명한 물체의 칸이다. 나머지는 덧그리는 것의
+// 칸이다.
+ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureFeedbackColumns = 5;
+ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureFeedbackOpaqueColumn = 0;
+
 #undef ROCKS_VIRTUAL_TEXTURE_CONSTANT
 #if !defined(ROCKS_SHADER_MODEL_MAJOR)
 } // namespace rocks::render

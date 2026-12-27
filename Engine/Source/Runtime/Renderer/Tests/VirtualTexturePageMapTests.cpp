@@ -186,3 +186,23 @@ TEST(VirtualTexturePageMapEditsMatchARebuiltTable) {
         }
     }
 }
+
+TEST(VirtualTexturePageMapClearForgetsEveryPage) {
+    SystemAllocator allocator;
+    VirtualTexturePageMap pages(allocator, 2);
+    VirtualTexturePageTableEdits edits(allocator);
+    REQUIRE(pages.Map({2, 0, 0}, 5).IsOk());
+    REQUIRE(pages.Map({1, 1, 0}, 6).IsOk());
+    REQUIRE(pages.BuildEdits(PoolColumns, edits).IsOk());
+    pages.Clear();
+    // 앞에서 만든 목록이 끝나도 지운 것이 남는다.
+    pages.ClearChanges();
+    CHECK(pages.HasChanges());
+    CHECK(pages.Count() == 0);
+    CHECK(pages.Find({1, 1, 0}) == VirtualTexturePageMap::NoTile);
+    REQUIRE(pages.BuildEdits(PoolColumns, edits).IsOk());
+    CHECK(edits.clear);
+    CHECK(edits.edits.IsEmpty());
+    // 같은 페이지를 다시 잇는다.
+    CHECK(pages.Map({1, 1, 0}, 3).IsOk());
+}

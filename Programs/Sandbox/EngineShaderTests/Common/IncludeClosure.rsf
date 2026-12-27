@@ -36,9 +36,12 @@
 #include "/Engine/Private/Shading/SurfaceAttributes.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 #include "/Engine/Private/Utility/TextureSamplingHelpers.rsh"
+#include "/Engine/Private/VirtualTexture/VirtualTextureCommon.rsh"
+#include "/Engine/Private/VirtualTexture/VirtualTextureFeedback.rsh"
 #include "/Engine/Shared/ReservedBindingSpaces.h"
 #include "/Engine/Shared/ShaderStaticAssert.h"
 #include "/Engine/Shared/ShaderTypeAliases.h"
+#include "/Engine/Shared/VirtualTextureLayout.h"
 
 // SL1 파일(Docs/Design/EngineShaders 14장): 출력 장치 부호화는 장치 번호를, 그룹 연산은 그룹 스레드 수를
 // include 전에 정한다. CS 전용 API는 CS에서만 include한다.

@@ -51,6 +51,12 @@ void VirtualTexturePageMap::Unmap(const VirtualTexturePage& page) noexcept {
     }
 }
 
+void VirtualTexturePageMap::Clear() noexcept {
+    tiles_.Clear();
+    changed_.Clear();
+    RequestRebuild();
+}
+
 uint32 VirtualTexturePageMap::Find(const VirtualTexturePage& page) const noexcept {
     const uint32* tile = tiles_.Find(page.Key());
     return tile != nullptr ? *tile : NoTile;
