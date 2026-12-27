@@ -50,7 +50,8 @@ uint32 GpuRowOfCandidate(const Bench& bench, usize index) noexcept {
 
 // 인스턴스마다 자기 GPU Scene 행을 갖고, BLAS와 구획 기록은 한 벌이다. 빈 자리는 없다.
 TEST(RaySceneInstances_GroupsPlaceEveryInstance) {
-    Bench bench;
+    // 묶음은 GPU Scene 행을 chunk(64행)로 잡는다. 메시의 행은 그 뒤다.
+    Bench bench(128);
     REQUIRE(bench.ready);
     GroupUpdate update(bench.allocator, InstanceId(0), GroupValues(4));
     update.Spawn(0, GroupLocalAt(0.0, 0.0, 0.0));
@@ -209,7 +210,7 @@ TEST(RaySceneInstances_GroupsWaitForTheirRows) {
 // 광선 추적에서 뺀 행과 지형을 대신 그리는 Polyte 행은 종류와 상관없이 없다.
 TEST(RaySceneInstances_UntracedFlagsRemoveRows) {
     for (const uint32 flag : {RenderInstanceNoRayTracing, RenderInstancePolyteOnly}) {
-        Bench bench;
+        Bench bench(128);
         REQUIRE(bench.ready);
         GroupUpdate update(bench.allocator, InstanceId(0), GroupValues(1));
         update.Spawn(0, GroupLocalAt(0.0, 0.0, 0.0));
