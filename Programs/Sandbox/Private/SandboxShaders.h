@@ -312,6 +312,12 @@ inline constexpr ShaderTypeDesc PathTracingCloudProbe = [] {
     desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
     return desc;
 }();
+
+// 변위 tessellation의 격자와 변위 식을 CPU 기준과 견준다(Polyte 9.9절).
+inline constexpr ShaderTypeDesc PolyteTessellationProbe =
+    EngineShaderComputeProbeType("EngineShaderPolyteTessellationProbe", "PolyteTessellationProbe",
+                                 "/Plugin/EngineShaderTests/Polyte/PolyteTessellationProbes.rsf");
+
 // 경로 추적이 광선 위에서 국소 광원을 고르는 계산이다(RayScene 13.10·13.11절).
 inline constexpr ShaderTypeDesc PathTracingSegmentProbe = [] {
     ShaderTypeDesc desc = EngineShaderComputeProbeType(

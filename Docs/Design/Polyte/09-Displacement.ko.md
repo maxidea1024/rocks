@@ -19,7 +19,7 @@
 
 - 값 `h = saturate(Displacement)`. 변위 길이 `d = (h − center) × magnitude × fade`(cm, 인스턴스 배율 1일 때)다.
 - 방향은 세 꼭짓점의 local 법선(스킨 뒤)을 인스턴스 행렬로 옮긴 벡터를 **정규화하지 않고** 보간한 것이다. 그래서 인스턴스를 키우면 변위도 커지고, 밀린 자리는 `P(b) + d × N(b)`로 꼭짓점 값의 1차식이 된다(9.4절과 9.6절이 이 성질을 쓴다).
-- 변위의 최소와 최대는 `(0 − center) × magnitude`와 `(1 − center) × magnitude`를 정렬한 것이다.
+- 변위의 최소와 최대는 `(0 − center) × magnitude`, `(1 − center) × magnitude`, 0 가운데 가장 작은 값과 가장 큰 값이다. 약해지는 변위는 0으로 가므로 0을 늘 담는다.
 - fade: 최대 변위가 화면에서 `fadeStartSizePixels`일 때 1, `fadeEndSizePixels`일 때 0이다. 사이는 view 깊이의 1차식이다. `enableFade`가 꺼졌으면 늘 1이다. 직교 view는 깊이 대신 1을 쓰므로 view 전체가 한 값이다.
 - **그림자의 fade**는 0이 아니라 최소 변위로 간다. 표면은 밀려 있는데 그림자만 0이면 파인 자리가 스스로를 가린다. 가장 안쪽으로 물리면 이런 잘못된 그림자가 생기지 않는다(UE와 같다).
 
@@ -47,7 +47,7 @@ UE는 factor 셋의 조합마다 미리 만든 표(`TessellationTable.cpp`)를 �
 - factor `(fa, fb, fc)`의 patch는 `N = max(fa, fb, fc)`로 고르게 나눈 삼각 격자다. 작은 삼각형은 늘 `N²`개다.
 - 격자의 가장자리 점은 그 변의 factor `f`에 맞춘다. 변의 `N`토막 가운데 `i`번째 점을 `round(i × f ÷ N)`번째 `f`토막 점으로 옮긴다. `f < N`이면 넓이 0인 삼각형이 생기고 래스터가 버린다.
 - 변 위의 점은 두 끝의 정수 좌표만으로 정한다: `(P × (f − k) + Q × k) ÷ f`를 가까운 정수로(딱 절반이면 짝수로) 반올림한다. 두 끝을 바꾸고 `k`를 `f − k`로 바꿔도 같은 정수다. 이것이 틈이 없는 둘째 조건이다.
-- `round(i × f ÷ N)`의 딱 절반도 두 방향에서 같은 점을 골라야 한다. 앞 절반은 내리고 뒤 절반은 올린다(가운데는 `N`이 짝수이고 `f`가 홀수일 때만 생기며, 그때는 변의 두 끝 가운데 정수 좌표가 사전 순으로 작은 쪽으로 간다).
+- `round(i × f ÷ N)`이 딱 절반이면 가까운 끝으로 간다. 앞 절반은 내리고 뒤 절반은 올린다(한가운데는 내린다). 이 규칙은 꼭짓점 옆의 작은 삼각형이 넓이 0이 되는 것을 막을 뿐이고 틈과는 상관이 없다. `f ≤ N`이라 어떻게 반올림해도 `f`토막의 점을 하나도 빠뜨리지 않는다. 이웃 patch는 `N`이 다를 수 있으므로 옮긴 결과가 아니라 점의 집합이 같아야 한다.
 - 안쪽 점은 세 꼭짓점의 정수 좌표를 같은 규칙으로 섞는다. 가장자리에서 옮긴 점과 안쪽 점이 만드는 삼각형은 뒤집히지 않는다(시험이 모든 조합을 본다).
 
 바탕 삼각형의 변 위에서는 무게 하나가 정확히 0이므로, 두 바탕 삼각형이 같은 꼭짓점 값 둘을 같은 무게로 더한다. 보간은 모두 `precise`다.
@@ -143,8 +143,9 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 
 ## 9.9 시험
 
-- 격자(CPU): factor 1–8의 모든 조합과 여러 patch 꼭짓점에서 작은 삼각형의 넓이 합이 patch와 같고, 뒤집힌 것이 없고, 한 변의 점이 양쪽에서 정수까지 같다.
-- 나누기(CPU 참조): 무작위 factor 함수로 이웃한 두 삼각형을 끝까지 나눠 맞닿은 변의 점 집합이 같다.
+- 격자(CPU): factor 1–8의 모든 조합과 여러 patch 꼭짓점에서 작은 삼각형의 넓이 합이 patch와 같고, 뒤집힌 것이 없고, 변마다 그 변의 토막 점을 하나도 빠뜨리지 않는다.
+- 나누기(CPU 참조): 변 하나를 나눠 갖는 두 바탕 삼각형을 무작위 factor로 끝까지 나누면 안쪽의 모든 변이 반대 방향의 변과 짝을 이룬다(T 접점이 없다). 한도에 걸린 변도 같다.
+- 격자, factor, 변위 식, 역변환의 셰이더는 probe 표 `Polyte.Tessellation`이 CPU 참조와 견준다. 격자는 정수까지 같다.
 - 변위 식(CPU): fade, 그림자의 최소 변위, 여섯 점 껍질이 밀린 점을 모두 담는다.
 - Newton 역변환(CPU와 셰이더): 임의의 삼각형과 법선에서 `b`와 `t`가 되돌아온다.
 - 컴파일러: 핀이 비었거나 기능이 꺼지면 함수와 매크로가 없다. 켜지면 `Polyte` 판의 래스터, velocity, 그림자, 목록 셰이더가 있다. 다른 정점 입력의 셰이더는 원문이 그대로다.
@@ -155,8 +156,8 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 
 | 단계 | 내용 |
 |---|---|
-| PY12a | 머티리얼: 핀 낮추기, `EvaluateMaterialDisplacement`, trait, 인스턴스 값, 렌더 머티리얼로 전달 |
-| PY12b | 격자, factor, 역변환의 공용 식과 CPU 참조 |
+| PY12a(끝) | 머티리얼: 핀 낮추기, `EvaluateMaterialDisplacement`, trait, 인스턴스 값, 렌더 머티리얼로 전달 |
+| PY12b(끝) | 격자, factor, 역변환의 공용 식(`Polyte/PolyteTessellation.rsh`, `Polyte/PolyteDisplacement.rsh`, `Shared/PolyteTessellationLayout.h`)과 CPU 참조(`Renderer/PolyteTessellationReference`), 변위 표의 한 줄(`Renderer/PolyteDisplacement`), 시험(`PolyteTessellationTests.cpp`, probe 표 `Polyte.Tessellation`) |
 | PY12c | `PolyteTessellateGpu`, 변위 표, 경계 상자, UV 밀도, 메인 view 래스터 |
 | PY12d | 셰이딩, velocity, 그림자와 목록 |
 | PY12e | 자가 검사 장면과 Sandbox 비교 |

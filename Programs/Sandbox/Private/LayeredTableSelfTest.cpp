@@ -1,4 +1,5 @@
 #include "EngineShaderComputeProbes.h"
+#include "PolyteTessellationProbe.h"
 #include "SandboxShaders.h"
 
 #include <Core/Math/MathUtility.h>
@@ -6,7 +7,8 @@
 // 미리 푼 표와 대조하는 다층 표면 probe의 CPU 쪽이다(Docs/Design/LayeredSurface 8.5–8.7절 LS2b·
 // LS2c1·LS2f, 8.9절 LS2g1). 기대값은 셰이더 식을 옮기지 않고 따로 푼 값이다. 연산 트리는 위층과
 // 아래층이 덮거나 덮지 않는 네 조각의 빛을 하나씩 더했고, 모델 변환은 모델 정의에서 바로 냈다. 경로
-// 추적의 유리와 매질의 식(Docs/Design/RayScene 10.14.8절)도 같은 방식의 표라 여기서 돌린다.
+// 추적의 유리와 매질의 식(Docs/Design/RayScene 10.14.8절)과 Polyte 변위의 격자(Docs/Design/Polyte
+// 9.9절)도 같은 방식의 표라 여기서 돌린다.
 namespace sandbox::engine_shaders {
 
 namespace {
@@ -518,6 +520,14 @@ constexpr TableGroup PathTracingSegmentGroups[] = {
     {"rays leave below the clouds", PathTracingSegmentRecords, 1.0e-3f},
 };
 
+// 격자의 해시와 수는 정수라 정확히 같다.
+constexpr TableGroup PolyteTessellationGroups[] = {
+    {"grids match the reference", PolyteTessellationGridRecords},
+    {"edge factors match the reference", PolyteTessellationFactorRecords},
+    {"displacement fades", PolyteTessellationLengthRecords, 1.0e-5f},
+    {"displaced places invert", PolyteTessellationRecords, 5.0e-3f},
+};
+
 void CheckTable(ProbeContext& context, const ProbeTable& table,
                 const Array<uint32>& words) noexcept {
     uint32 record = 0;
@@ -605,6 +615,8 @@ void RunTable(ProbeContext& context, Device& device, const ProbeTable& table) no
 } // namespace
 
 void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
+    float expectedTessellation[PolyteTessellationRecords][TableRecordWords] = {};
+    FillExpectedPolyteTessellation(expectedTessellation);
     const ProbeTable tables[] = {
         {"LayeredSurface.Operators", &shaders::LayeredOperatorProbe, ExpectedOperators,
          OperatorRecords, Span<const TableGroup>(OperatorGroups), OperatorTolerance},
@@ -651,6 +663,9 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
          OperatorTolerance},
         {"PathTracing.Segments", &shaders::PathTracingSegmentProbe, ExpectedPathTracingSegment,
          PathTracingSegmentRecords, Span<const TableGroup>(PathTracingSegmentGroups),
+         OperatorTolerance},
+        {"Polyte.Tessellation", &shaders::PolyteTessellationProbe, expectedTessellation,
+         PolyteTessellationRecords, Span<const TableGroup>(PolyteTessellationGroups),
          OperatorTolerance}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);
