@@ -51,6 +51,7 @@ struct ReplicationTypes {
     TypeRegistrationToken modelChildToken{}; // ReplicatedModelChild
     // 등록했지만 표에는 없다. 복제 필드를 더하지 않은 ReplicatedLinksChild다.
     TypeRegistrationToken linksChildToken{};
+    TypeRegistrationToken rpcChildToken{}; // RpcModelChild
     NetSchemaCache schemas;
     NetSchemaTable table;
 };

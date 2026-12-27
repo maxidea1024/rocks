@@ -148,7 +148,7 @@ public:
 
     // 한 패킷에 들어가지 않는 크기까지 받는다.
     ROCKS_FUNCTION(Rpc = "Server", Reliable, NetRateLimit = 10000)
-    void Upload(ROCKS_PARAMETER(NetMaxCount = 2048) const Array<uint8>& bytes) noexcept {
+    void Upload(ROCKS_PARAMETER(NetMaxCount = 2000) const Array<uint8>& bytes) noexcept {
         blob.Clear();
         failed = !blob.TryAppend(bytes.View());
         Ran(static_cast<int32>(bytes.Size()));

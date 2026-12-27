@@ -139,7 +139,7 @@ NetClientRpcs::Target NetClientRpcs::FindTarget(ObjectHandle object, uint32 rpc)
 
     target.epoch = epoch.Value();
     target.type = replication_->TypeOf(target.reference);
-    // 서버가 물려받은 타입으로 복제하는 부분은 그 타입에 없는 RPC를 모른다.
+    // 서버가 아는 타입의 번호여야 한다.
     if (!target.type || rpc >= target.type->Rpcs().Size()) {
         target.drop = NetRpcDrop::NoObject;
         return target;
@@ -468,9 +468,11 @@ bool NetClientRpcs::WriteFrames(NetPacketWriter& packet, NetStatBlock* stats) no
             .IsOk();
     };
 
-    // 신뢰 RPC가 먼저다. 못 넣은 객체는 다음 frame에서 맨 앞이다.
+    // 신뢰 RPC가 먼저다. 못 넣은 객체는 다음 frame에서 맨 앞이다. 이번에 하나라도 넣었으면 그
+    // 다음 객체가 맨 앞이다. 그러지 않으면 계속 부르는 객체 하나가 나머지를 굶긴다.
     for (uint32 step = 0; step < count && !more; ++step) {
         Stream& stream = at(step);
+        const usize before = written_.Size();
         for (uint32 call = 0; call < stream.reliable.Size() && !more; ++call) {
             const auto ahead =
                 static_cast<uint16>(stream.reliable[call].sequence - stream.reliable[0].sequence);
@@ -480,7 +482,7 @@ bool NetClientRpcs::WriteFrames(NetPacketWriter& packet, NetStatBlock* stats) no
 
             if (!stream.reliable[call].inFlight && !take(stream, call, true)) {
                 more = true;
-                cursor_ = first + step < count ? first + step : first + step - count;
+                cursor_ = (first + step + (written_.Size() != before ? 1 : 0)) % count;
             }
         }
     }

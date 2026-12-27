@@ -1,5 +1,6 @@
 #include "NetReplicationTestSupport.h"
 
+#include <ReflectionTestFixtures/RpcFixture.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <CoreTypeBindings/CoreTypeBindings.module.generated.h>
 
@@ -68,11 +69,17 @@ ReplicationTypes::ReplicationTypes() noexcept
     REQUIRE(GeneratedType<ReplicatedSpark>::Register(types));
     REQUIRE(GeneratedType<ReplicatedCargo>::Register(types));
     REQUIRE(GeneratedType<ReplicatedListener>::Register(types));
+    REQUIRE(GeneratedType<RpcModel>::Register(types));
+    auto rpcChild = GeneratedType<RpcModelChild>::Register(types);
+    REQUIRE(rpcChild);
+    rpcChildToken = rpcChild.Value();
+    REQUIRE(GeneratedType<RpcCommands>::Register(types));
     const TypeId ids[] = {TypeIdOf<ReplicatedModel>(),       TypeIdOf<ReplicatedWriter>(),
                           TypeIdOf<ReplicatedWriterChild>(), TypeIdOf<ReplicatedInventory>(),
                           TypeIdOf<ReplicatedModelChild>(),  TypeIdOf<ReplicatedReferences>(),
                           TypeIdOf<ReplicatedPlace>(),       TypeIdOf<ReplicatedLinks>(),
-                          TypeIdOf<ReplicatedListener>()};
+                          TypeIdOf<ReplicatedListener>(),    TypeIdOf<RpcModel>(),
+                          TypeIdOf<RpcModelChild>(),         TypeIdOf<RpcCommands>()};
     constexpr usize Count = sizeof(ids) / sizeof(ids[0]);
     SharedPtr<const NetTypeSchema> found[Count];
     for (usize index = 0; index < Count; ++index) {

@@ -58,7 +58,7 @@ private:
 //   auto rpc = rates.Find(schema);
 //   if (!rpc) { return ...; } // OutOfMemory
 //   if (!rates.TryTake(rpc.Value(), NetRpcCost(bits), nowNs)) { /* 한도를 넘었다 */ }
-class NetRpcRates {
+class ROCKS_NETREPLICATION_API NetRpcRates {
 public:
     explicit NetRpcRates(const NetRpcSettings& settings) noexcept;
 
