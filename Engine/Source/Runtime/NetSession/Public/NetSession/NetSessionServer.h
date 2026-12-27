@@ -248,6 +248,15 @@ public:
         return worldNumber_;
     }
 
+    // 이 뒤로 처리하는 접속 요청은 이 해시와 같아야 한다. 이미 참가한 접속자는 그대로다.
+    void SetSchemaHash(const NetSessionHash& hash) noexcept {
+        schemaHash_ = hash;
+    }
+
+    const NetSessionHash& SchemaHash() const noexcept {
+        return schemaHash_;
+    }
+
     // 처음 상태를 다 보냈다. 상대가 플레이어를 시작한다. hasPlayerState는 그 상태에 이 플레이어의
     // PlayerState가 있는지다. 오류: Ready가 아니면 NotReady, 그 밖은
     // NetConnection::TrySendMessage와 같다.

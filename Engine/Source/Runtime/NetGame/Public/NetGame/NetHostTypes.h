@@ -121,8 +121,7 @@ struct NetHostDesc {
     // 접속하는 사람을 확인한다. NetHost보다 오래 산다. 없으면 NetAuthNone이고
     // net.server.allow_unverified_players가 참이어야 서버가 열린다.
     NetAuthProvider* auth = nullptr;
-    // 양쪽이 같아야 붙는다.
-    NetSessionHash schemaHash;
+    // 양쪽이 같아야 붙는다. 복제하는 타입의 해시는 엔진이 스스로 구해 견준다.
     NetSessionHash contentHash;
     // 서버 목록에 보이는 이름(비었으면 net.server.name)과, 양쪽의 로그에 남는 빌드다.
     // TryConfigure가 복사한다.

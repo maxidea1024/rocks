@@ -148,6 +148,12 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
         return opened;
     }
 
+    // World를 바꾸는 사이 모듈이 타입을 더했을 수 있으므로 이 World가 쓰는 표로 구한다.
+    if (auto hashed = schema_.TryBuild(world.Objects(), made.Value()->Types().Table()); !hashed) {
+        return hashed;
+    }
+
+    session_.SetSchemaHash(schema_.Hash());
     replication_ = Move(made.Value());
     return Result<void>::Success();
 }
@@ -208,7 +214,6 @@ Result<void> NetServerHost::TryListen(World& world, const MapDesc& map) noexcept
     checksumInterval_ = settings.checksumInterval;
     desc.stateChecks = static_cast<uint8>((recordGuards_ ? NetCheckRecordGuards : 0) |
                                           (checksumInterval_ != 0 ? NetCheckStateSums : 0));
-    desc.schemaHash = host.schemaHash;
     desc.contentHash = host.contentHash;
     desc.worldName = map.name;
     desc.worldOptions = map.options;

@@ -2,6 +2,7 @@
 
 #include "NetClientJob.h"
 #include "NetClientStart.h"
+#include "NetSchemaDigest.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
@@ -12,6 +13,7 @@
 
 namespace rocks {
 class GameInstance;
+class ObjectRegistry;
 class World;
 } // namespace rocks
 
@@ -52,7 +54,8 @@ public:
     }
 
     // 고정 스텝을 서버의 tick rate에 맞추고 World의 복제를 연다. 연 것은 부른 쪽이 갖고, 없애기
-    // 전에 ReleaseReceiver를 부른다. 오류: GameClock::SetPolicy와 NetWorldReceiver::TryOpen의 것.
+    // 전에 ReleaseReceiver를 부른다. 접속을 청한 뒤 복제하는 타입이 바뀌었으면 닫고 NotReady다. 그
+    // 밖의 오류: GameClock::SetPolicy, NetWorldReceiver::TryOpen, NetSchemaDigest::TryBuild의 것.
     Result<UniquePtr<NetWorldReceiver>> AttachWorld(World& world) noexcept;
     // World가 끝나기 시작한다. 그 뒤에 온 상태는 읽지 않는다.
     void ReleaseReceiver() noexcept {
@@ -134,6 +137,8 @@ private:
     void UpdateStart(GameInstance& game) noexcept;
     // 없으면 접속이 성립하지 않는 것을 만들지 못했으면 닫고 참이다.
     bool CloseWithoutEssential() noexcept;
+    // 받는 쪽이 만든 표가 접속을 청할 때의 표와 같은지다. 다르면 까닭을 남기고 닫는다.
+    Result<void> CheckSchema(const NetWorldReceiver& receiver, ObjectRegistry& objects) noexcept;
 
     // 주소를 알았다. 필요한 다음 준비로 넘어간다.
     void StartAskingKey() noexcept;
@@ -161,6 +166,8 @@ private:
     uint32 address_ = 0;
     crypto::ChannelPublicKey serverKey_;
     NetSecretText password_;
+    // 접속을 청할 때의 복제하는 타입이다. 서버의 것과 견주는 것이 이것이다.
+    NetSchemaDigest schema_;
     // 접속 요청이다. 시도할 때마다 다시 읽는다.
     Array<uint8> request_{NetAllocator()};
 

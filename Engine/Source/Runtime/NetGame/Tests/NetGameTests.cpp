@@ -669,6 +669,7 @@ TEST(NetGame_ConnectsByNameWithAPassword) {
         desc.auth = &auth;
         PeerServer server;
         REQUIRE(server.session.TryInitialize(Move(desc), server));
+        table.ShareSchema(server.session);
         StringBuilder<64> address(NetAllocator());
         REQUIRE(address.TryAppendFormat("localhost:{}",
                                         server.session.Endpoint().LocalAddress().Port()));

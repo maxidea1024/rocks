@@ -8,6 +8,7 @@
 #include "NetWorldReceiver.h"
 
 #include <Core/Move.h>
+#include <Engine/Engine.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <NetReplication/NetReplicationMessages.h>
@@ -44,10 +45,14 @@ Result<void> NetClientHost::TryStart(const NetConnectDesc& desc) noexcept {
         return Started::Failure(ErrorCode::PermissionDenied);
     }
 
+    if (auto hashed = schema_.TryBuild(shared_.engine->Objects()); !hashed) {
+        return hashed;
+    }
+
     NetJoinRequest request;
     request.buildId = shared_.desc.buildId;
     request.playerName = desc.playerName;
-    request.schemaHash = shared_.desc.schemaHash;
+    request.schemaHash = schema_.Hash();
     request.contentHash = shared_.desc.contentHash;
     request.token = desc.token;
     request.options = desc.options;
@@ -693,10 +698,37 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
         return Attached::Failure(opened.Error());
     }
 
+    if (auto same = CheckSchema(*receiver.Value(), world.Objects()); !same) {
+        return Attached::Failure(same.Error());
+    }
+
     shared_.diagnostics.SetTickRate(accepted.tickRate);
     world_ = &world;
     receiver_ = receiver.Value().Get();
     return receiver;
+}
+
+Result<void> NetClientHost::CheckSchema(const NetWorldReceiver& receiver,
+                                        ObjectRegistry& objects) noexcept {
+    NetSchemaDigest now;
+    if (auto hashed = now.TryBuild(objects, receiver.Types().Table()); !hashed) {
+        return hashed;
+    }
+
+    if (now.Hash() == schema_.Hash()) {
+        return Result<void>::Success();
+    }
+
+    // 서버와 견준 것은 접속을 청할 때의 표다. 지금 표로 읽으면 번호가 어긋난다.
+    StringBuilder<> changes(NetAllocator());
+    (void)schema_.DescribeChanges(now, objects.Types(), changes);
+    Log::Error(LogNetGame,
+               "The replicated types changed after this game asked to join: {Changes}. Load the "
+               "modules that replicate types before connecting",
+               changes.View());
+    CloseSession(NetCloseReason::SchemaMismatch,
+                 "The replicated types of this game changed while it was joining");
+    return Result<void>::Failure(ErrorCode::NotReady);
 }
 
 void NetClientHost::DetachWorld(GameInstance& game, World& world) noexcept {

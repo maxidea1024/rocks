@@ -422,6 +422,8 @@ inline const GameInstanceSubsystemType netSubsystems[] = {NetInstanceSubsystem::
 
 // WorldTestFixtures의 타입을 등록한다.
 Result<void> RegisterTestModules(ModuleRegistration& modules) noexcept;
+// 지금 이 엔진에 등록된 타입의 schema 묶음 해시다.
+NetSessionHash SchemaHashOf(Engine& engine) noexcept;
 
 // 엔진 하나와 상대들이다. 시험은 game·config·rules.host를 고치고 Start한다.
 struct Table {
@@ -465,7 +467,17 @@ struct Table {
         engine = Move(madeEngine.Value());
         state.client = client.Get();
         config.client = client.Get();
-        return engine->Initialize(config);
+        auto started = engine->Initialize(config);
+        if (started && server.running) {
+            ShareSchema(server.session);
+        }
+
+        return started;
+    }
+
+    // 상대 서버를 이 엔진과 같은 타입으로 빌드한 것으로 한다.
+    void ShareSchema(NetSessionServer& session) noexcept {
+        session.SetSchemaHash(SchemaHashOf(*engine));
     }
 
     void Stop() noexcept {
@@ -571,6 +583,11 @@ struct Table {
         desc.endpoint.stats.role = NetStatRole::Client;
         desc.address = session->Endpoint().LocalAddress();
         desc.serverPublicKey = session->Endpoint().PublicKey();
+        // 정하지 않으면 같은 빌드다.
+        if (desc.request.schemaHash == NetSessionHash{}) {
+            desc.request.schemaHash = session->SchemaHash();
+        }
+
         if (desc.request.playerName.IsEmpty()) {
             desc.request.playerName = "Kim";
         }
@@ -579,7 +596,7 @@ struct Table {
         peer.connected = true;
     }
 
-    // 상대 서버를 띄운다. stateChecks는 접속하는 쪽에 알리기만 한다.
+    // 상대 서버를 띄운다. stateChecks는 접속하는 쪽에 알리기만 한다. 엔진보다 먼저 띄워도 된다.
     void Serve(StringView world, uint16 tickRate = 30, uint8 stateChecks = 0) noexcept {
         NetSessionServerDesc desc;
         desc.endpoint.serverKey = MakeServerKey();
@@ -593,6 +610,10 @@ struct Table {
         desc.auth = &server.openAuth;
         REQUIRE(server.session.TryInitialize(Move(desc), server));
         server.running = true;
+        if (engine) {
+            ShareSchema(server.session);
+        }
+
         connect.address = server.session.Endpoint().LocalAddress();
         connect.serverKey = server.session.Endpoint().PublicKey();
         connect.playerName = "Mina";

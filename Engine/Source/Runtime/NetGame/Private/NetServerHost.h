@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NetSchemaDigest.h"
 #include "NetServerStart.h"
 #include "NetWorldReplication.h"
 
@@ -32,9 +33,9 @@ public:
     NetServerHost& operator=(const NetServerHost&) = delete;
 
     // 첫 World면 듣기 시작하고, 다음부터는 접속자에게 알릴 월드를 바꾼다. World의 복제를 연다.
-    // 오류: NetSessionServer::TryInitialize·TrySetWorld와 NetWorldReplication::TryOpen의 것, 고정
-    // 스텝이 tick rate로 맞지 않으면 InvalidArgument, 확인하지 않는 서버가 금지됐으면
-    // PermissionDenied.
+    // 오류: NetSessionServer::TryInitialize·TrySetWorld와 NetWorldReplication::TryOpen,
+    // NetSchemaDigest::TryBuild의 것, 고정 스텝이 tick rate로 맞지 않으면 InvalidArgument, 확인하지
+    // 않는 서버가 금지됐으면 PermissionDenied.
     Result<void> TryOpenWorld(World& world, const MapDesc& map) noexcept;
 
     // World가 끝나기 시작한다. 복제를 없앤다. 부르지 않으면 CloseWorld가 한다.
@@ -129,6 +130,8 @@ private:
     Array<Entry> players_{NetAllocator()};
     // World가 끝나기 시작할 때까지다.
     UniquePtr<NetWorldReplication> replication_;
+    // 마지막으로 연 World가 복제하는 타입이다.
+    NetSchemaDigest schema_;
     World* world_ = nullptr;
     Array<Guid> writtenRosters_{NetAllocator()};
     // 세션이 콜백을 부르는 동안만 있다.
