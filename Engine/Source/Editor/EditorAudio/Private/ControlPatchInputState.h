@@ -5,12 +5,11 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Curves/TangentCurve.h>
-#include <Object/ObjectAccessContext.h>
 
 namespace rocks {
 
 class ControlPatch;
-class ObjectRegistry;
+class EditorPackageSet;
 
 } // namespace rocks
 
@@ -40,15 +39,15 @@ struct ControlPatchAxis {
 //
 // 사용 예:
 //   ControlPatchInputState state(allocator);
-//   if (state.Read(registry, access, patch, 0)) { chart.Show(state); }
+//   if (state.Read(packages, patch, 0)) { chart.Show(state); }
 struct ControlPatchInputState {
     explicit ControlPatchInputState(Allocator& allocator) noexcept
         : busName(allocator), input(allocator), output(allocator), custom(allocator) {
     }
 
-    // patch의 index번째 입력을 읽는다. 찾지 못한 에셋은 state에 적는다. 오류: 할당 실패.
-    Result<void> Read(ObjectRegistry& registry, const ObjectAccessContext& access,
-                      const ControlPatch& patch, usize index) noexcept;
+    // patch의 index번째 입력을 읽는다. 찾지 못한 에셋은 state에 적는다. 이름은 에셋 이름이다. 오류:
+    // 할당 실패, ReadAssetName의 오류.
+    Result<void> Read(EditorPackageSet& packages, const ControlPatch& patch, usize index) noexcept;
 
     ControlReferenceState bus = ControlReferenceState::Unset;
     String busName;

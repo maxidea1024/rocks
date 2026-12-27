@@ -204,7 +204,7 @@ void ControlPatchEditorRegistration::Refresh(Window& window) noexcept {
     // 패키지를 다시 읽는 중이면 다음 프레임에 본다.
     if (auto patch = ReadAs<ControlPatch>(objects, access, window.patch);
         patch && patch.Value() != nullptr) {
-        window.curves.Show(objects, access, *patch.Value());
+        window.curves.Show(*window.packages, *patch.Value());
     }
 }
 

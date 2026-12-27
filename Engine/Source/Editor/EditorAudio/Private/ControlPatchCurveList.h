@@ -7,12 +7,11 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
-#include <Object/ObjectAccessContext.h>
 
 namespace rocks {
 
 class ControlPatch;
-class ObjectRegistry;
+class EditorPackageSet;
 
 } // namespace rocks
 
@@ -34,7 +33,7 @@ namespace rocks::editor {
 // 사용 예:
 //   ControlPatchCurveList curves(allocator);
 //   (void)curves.Initialize(shaper);
-//   curves.Show(registry, access, patch);
+//   curves.Show(packages, patch);
 class ControlPatchCurveList final {
 public:
     explicit ControlPatchCurveList(Allocator& allocator) noexcept;
@@ -47,8 +46,7 @@ public:
     Result<void> Initialize(const SharedPtr<ui::TextShaper>& shaper) noexcept;
 
     // 차트 수를 입력 수에 맞추고 값을 보인다. 차트를 만들지 못하면 다음에 다시 한다.
-    void Show(ObjectRegistry& registry, const ObjectAccessContext& access,
-              const ControlPatch& patch) noexcept;
+    void Show(EditorPackageSet& packages, const ControlPatch& patch) noexcept;
 
     // 창에 두는 요소다. Initialize 뒤에만 null이 아니다.
     SharedPtr<ui::Element> Content() const noexcept;

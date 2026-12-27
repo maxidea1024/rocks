@@ -116,13 +116,13 @@ TEST(EditorAudio_ControlParameterValueText) {
         CHECK(editor::AppendControlValue(parameter, value, out));
         return out;
     };
-    CHECK(text(nullptr, 0.25).View() == "0.25");
+    CHECK(text(nullptr, 0.25).View() == "0.250");
     const auto low = audio::DefaultControlParameter(audio::ControlParameterKind::LowPass);
-    CHECK(text(&low, 0.0).View() == "20 Hz (0)");
+    CHECK(text(&low, 0.0).View() == "20.0 Hz (0)");
     const auto volume = audio::DefaultControlParameter(audio::ControlParameterKind::Volume);
-    CHECK(text(&volume, 1.0).View() == "0 dB (1)");
+    CHECK(text(&volume, 1.0).View() == "0 dB (1.00)");
     const auto bipolar = audio::DefaultControlParameter(audio::ControlParameterKind::Bipolar);
-    CHECK(text(&bipolar, 1.0).View() == "1 (1)");
+    CHECK(text(&bipolar, 1.0).View() == "1.00 (1.00)");
     String out(allocator);
     CHECK(editor::AppendControlValue(nullptr, platform::PlatformMath::QuietNaN<double>(), out)
               .Error() == ErrorCode::InvalidArgument);

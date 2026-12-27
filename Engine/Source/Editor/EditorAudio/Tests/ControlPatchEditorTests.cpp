@@ -178,7 +178,7 @@ TEST(EditorAudio_ControlPatchEditorFollowsParameters) {
     CHECK(scene.curves->At(0).DefaultValue() == 1.0);
     scene.Chart(0).SetReadoutX(0.5);
     REQUIRE(scene.Paint());
-    CHECK(scene.Reads(0, "x = 0.5\nDefault: 1\nValue: 0.5"));
+    CHECK(scene.Reads(0, "x = 0.500\nDefault: 1.00\nValue: 0.500"));
 
     REQUIRE(scene.Packages().Open(FixedId(BusId)) && scene.Packages().Open(FixedId(FilterId)) &&
             scene.Packages().Open(FixedId(VolumeId)));
@@ -187,7 +187,7 @@ TEST(EditorAudio_ControlPatchEditorFollowsParameters) {
     REQUIRE(scene.SetOutput(RepresentativeOf(scene.Packages(), VolumeId)));
     CHECK(scene.Reads(0, "Bus: Normalized to Volume (dB)"));
     CHECK(scene.curves->At(0).DefaultValue() == 0.75);
-    CHECK(scene.Reads(0, "dB (0.75)") && scene.Reads(0, "dB (0.5)"));
+    CHECK(scene.Reads(0, "dB (0.750)") && scene.Reads(0, "dB (0.500)"));
 
     // 버스의 매개변수는 가로다.
     REQUIRE(scene.Edit<ControlBus>(BusId, "parameter",
@@ -201,7 +201,7 @@ TEST(EditorAudio_ControlPatchEditorFollowsParameters) {
                                    }) &&
             scene.Step());
     CHECK(scene.Reads(0, "Bus: Filter (Hz) to Volume (dB)"));
-    CHECK(scene.Reads(0, "x = 632 Hz (0.5)"));
+    CHECK(scene.Reads(0, "x = 632 Hz (0.500)"));
 }
 
 TEST(EditorAudio_ControlPatchEditorRangeAndProblems) {

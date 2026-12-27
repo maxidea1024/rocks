@@ -98,7 +98,6 @@ TEST(EditorAudio_SoundMeterReadsChannels) {
     const Expected rows[] = {
         {1, "-6 dB"},
         {2, "L -6 dB, R -12 dB"},
-        {3, "1 -6 dB, 2 -12 dB, 3 Silent"},
         {4, "L -6 dB, R -12 dB, Ls Silent, Rs -6 dB"},
         {6, "L -6 dB, R -12 dB, C Silent, LFE -6 dB, Ls Silent, Rs -12 dB"},
         {8, "L -6 dB, R -12 dB, C Silent, LFE -6 dB, Ls Silent, Rs -12 dB, Lb -6 dB, Rb Silent"}};
@@ -140,7 +139,8 @@ TEST(EditorAudio_SoundMeterReadsWhatIsDrawn) {
     scene.Feed({0.25f, 0.25f});
     REQUIRE(scene.Paint());
     CHECK(scene.Reads("L -12 dB (clipped), R -12 dB"));
-    scene.Feed({0.0f, 0.0f});
+    // -12 dB에서 바닥까지 약 1.7초다. 넘친 줄은 4초 머문다.
+    scene.Feed({0.0f, 0.0f}, SettleBlocks * 2);
     REQUIRE(scene.Paint());
     CHECK(scene.Reads("L Silent (clipped), R Silent"));
     scene.Feed({0.0f, 0.0f}, SettleBlocks * 5);

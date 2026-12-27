@@ -77,15 +77,14 @@ bool ControlPatchCurveList::ShowsEmptyText() const noexcept {
     return empty_ && empty_->GetVisibility() != ui::Visibility::Collapsed;
 }
 
-void ControlPatchCurveList::Show(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                 const ControlPatch& patch) noexcept {
+void ControlPatchCurveList::Show(EditorPackageSet& packages, const ControlPatch& patch) noexcept {
     if (!scroll_) {
         return;
     }
 
     auto shown = Fit(patch.inputs.Size());
     for (usize at = 0; shown && at < curves_.Size(); ++at) {
-        shown = state_.Read(registry, access, patch, at);
+        shown = state_.Read(packages, patch, at);
         if (shown) {
             curves_[at]->chart.Show(state_);
         }
