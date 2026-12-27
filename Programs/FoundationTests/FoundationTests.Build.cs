@@ -332,7 +332,8 @@ public abstract class TestsModule : ModuleRules
         // place a StaticMeshActor and read its root StaticMeshComponent mesh (WorldIntegration — Docs/Design/RocksStrata section 36.3 item 24).
         // The level thumbnail test draws through the shell scene service on a recording device (Docs/Design/RocksStrata section 52.6).
         // The asset drop test fills the viewport scene view, which reads the render CVars of a Config test fixture context (section 42.10).
-        ["LevelEditor"] = ["WorldTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "Gameplay", "Navigation", "WorldIntegration", "Graphics", "RenderBase",
+        // The level script reference test holds a value deeper than the path limit (Docs/Design/LevelScript section 11.10).
+        ["LevelEditor"] = ["WorldTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ReflectionTestFixtures", "Gameplay", "Navigation", "WorldIntegration", "Graphics", "RenderBase",
             "UiRender", "SparksTools"],
         // The metadata gather tests read the editor metadata fixture types (Docs/Design/Localization section 7.3 "LZ5a2d1 implementation rules").
         // The text-fix-ids tests compute the expected new ids with DeriveDuplicatedTextId ("LZ5c3e2a implementation rules").

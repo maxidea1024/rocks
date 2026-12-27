@@ -135,7 +135,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 | LS4d2 | 작업 공간 조회에 참조와 이벤트를 더한다(`LevelScriptWorkspace`): 클래스 체인에서 Sparks가 아는 가장 가까운 타입, 그 타입의 이벤트 목록, 필드 이름을 넣어 컴파일한 검사. 화면을 모른다 | 끝(2026-12-28, 병합 전) |
 | LS4d3 | 편집 보내기: VS Code면 URI 하나(`SourceCodeAccess`), 다른 편집기면 `EditLevelScript`로 얻은 원문을 파일에 쓴다(`SendLevelScriptEdit`) | 끝(2026-12-28, 병합 전 — 설정을 읽는 시험은 엔진 빌드 때 돌린다) |
 | LS4d4 | 명령과 화면: 필드 이름 정하기, 이름 창, 컴파일된 필드 기다리기와 값 지정, Outliner 메뉴 | 끝(2026-12-28, 병합 전 — 레벨을 여는 시험과 화면은 엔진 빌드 때 돌린다) |
-| LS4d5 | VS Code 확장이 요청을 맞는 창으로 넘기기(`folder` 키 — 4.8절 "언어 서버 채널"). Game Play 세션이 구현하고 Sparks 세션이 리뷰한다(합의 2026-12-28) | Sparks EI13b push |
+| LS4d5 | VS Code 확장이 요청을 맞는 창으로 넘기기(`folder` 키 — 4.8절 "창 고르기"). **구현함(2026-12-28)**: `Tools/VSCode/sparks`의 `levelScriptTarget.ts`·`levelScriptInbox.ts`, 시험은 `npm test`. 실제 VS Code에서 본 것은 [Sparks 쪽 문서](../SparksLevelScriptCommands.ko.md) 5절. Sparks 세션의 리뷰가 남았다 | Sparks EI13b push |
 | LS4d6 | 레벨 스크립트가 가리키는 Actor를 지울 때의 경고(11.8절 후속 (1)) | 끝(2026-12-28, 병합 전 — 시험은 엔진 빌드 때 돌린다. 실제 Sparks 필드로 뜬 창의 확인은 LS4e) |
 | LS4e | 창 self-test와 스냅숏 확인, 실제 VS Code 확인(별도 사용자 폴더와 별도 데스크톱) | LS4d2–LS4d6 |
 
@@ -200,8 +200,10 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 - **지우기 경고(LS4d6)**: 레벨 스크립트가 가리키는 Actor를 지우려 하면 먼저 묻는다(UE `SDeleteReferencedActorDialog`의 "Delete Referenced Actor"). 레벨 viewport, Modes 패널, Outliner의 Delete가 모두 `LevelDeletion`을 거친다. UE는 Actor마다 묻지만 여기서는 한 번만 묻는다. 여럿을 지울 때 같은 창이 되풀이되지 않는다.
   - 찾는 곳(`FindLevelScriptUses`): 편집 중인 레벨의 레벨 스크립트와 그 아래 객체(Component 등)의 저장되는 값이다. 객체 참조(강한·weak)와 `SoftEntityId`를 배열, Map, struct 안까지 본다. Actor의 Component를 가리켜도 그 Actor의 참조로 센다. 원문의 코드가 이름으로 찾는 Actor는 알 수 없다.
   - 창은 참조마다 한 줄 "Gate (Gate)"(Actor 이름과 필드 이름)를 보인다. 같은 필드의 여러 원소는 한 줄이고, 10줄이 넘으면 나머지는 수만 적는다. 단추는 Delete와 Cancel이다.
-  - 가리키지 않는 Actor와 Component를 지울 때는 묻지 않는다. 참조를 읽지 못했거나 창을 띄우지 못하면 지우지 않고 Warning을 남긴다. 묻는 사이 문서가 바뀌어도 지우지 않는다.
-  - 객체 참조는 Actor를 지우면 저절로 비고, 되돌리면 다시 이어진다. `SoftEntityId`는 값이 남아 레벨의 저장을 막으므로(LS2-D1) 지우기와 같은 실행 취소로 비운다. 비울 수 없는 필드(편집할 수 없는 필드)는 Warning을 남기고 지운 것은 그대로 둔다. 레벨을 저장할 때 그 필드를 다시 알린다.
+  - 가리키지 않는 Actor와 Component를 지울 때는 묻지 않는다. 창을 띄우지 못하면 지우지 않고 Warning을 남긴다. 묻는 사이 문서나 선택이 바뀌어도 지우지 않는다.
+  - 읽지 못한 값이 있으면 가리키는 자리를 찾지 못했어도 묻고, 창에 그 사실을 적는다. 값 하나가 망가졌다고 레벨의 모든 Actor를 지우지 못하게 하지 않는다. 까닭은 Warning으로 남긴다.
+  - `SoftEntityId`는 Actor만 본다. 가리키던 Component가 없어졌어도 레벨을 저장할 때는 Actor를 견주므로(LS2-D1), 이 값을 두고 Actor를 지우면 저장이 막힌다. 저장되지 않는 객체(Transient 클래스, Runtime 출처, 파괴 대기)와 그 아래는 보지 않는다.
+  - 객체 참조는 Actor를 지우면 저절로 비고, 되돌리면 다시 이어진다. `SoftEntityId`는 값이 남아 레벨의 저장을 막으므로(LS2-D1) 지우기와 같은 실행 취소로 비운다. 비우기는 사용자가 필드를 고치는 것이 아니므로 화면에 내놓지 않은 필드, `EnableIf`로 꺼진 필드, `InstancedStruct`에 담긴 값도 비운다(`ClearEntityReference`, RocksStrata 18.6절). setter가 없는 ReadOnly 필드만 비우지 못한다. 그때는 Warning을 남기고 지운 것은 그대로 두며, 레벨을 저장할 때 그 필드를 다시 알린다.
   - prefab 배치를 지우면 펼친 Actor도 사라지지만, 펼친 Actor를 가리키는 참조는 묻지 않는다. 배치 자체를 가리키는 참조만 본다.
 
 ### 11.11 시험(LS1)

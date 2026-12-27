@@ -54,8 +54,8 @@ public:
     LevelDeletion(const LevelDeletion&) = delete;
     LevelDeletion& operator=(const LevelDeletion&) = delete;
 
-    // 고른 것을 지우거나 묻는다. 이미 묻는 중이면 아무 일도 없다. 참조를 찾지 못했거나 창을 띄우지
-    // 못하면 지우지 않는다.
+    // 고른 것을 지우거나 묻는다. 이미 묻는 중이면 아무 일도 없다. 읽지 못한 참조가 있으면 가리키는
+    // 자리를 찾지 못했어도 묻는다. 창을 띄우지 못하면 지우지 않는다.
     void Run(Args&& args) noexcept;
 
     // 묻는 창을 답 없이 닫는다.
@@ -67,19 +67,21 @@ public:
 private:
     Result<SharedPtr<ui::Element>> MakeContent(World& world,
                                                const SharedPtr<ui::TextShaper>& shaper,
-                                               Span<const LevelScriptUse> uses) const noexcept;
-    Result<void> Ask(Args&& args, const OutlinerEditTarget& target,
-                     Span<const LevelScriptUse> uses) noexcept;
+                                               Span<const LevelScriptUse> uses,
+                                               bool isComplete) const noexcept;
+    Result<void> Ask(Args&& args, const OutlinerEditTarget& target, Span<const LevelScriptUse> uses,
+                     bool isComplete) noexcept;
     void HandleClosed(int32 button) noexcept;
     void Delete(const OutlinerEditTarget& target, Span<const LevelScriptUse> uses,
                 const DeleteFunction& run) const noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::CustomDialog> dialog_;
-    // 물은 때의 대상이다. 답이 왔을 때 문서가 달라졌으면 지우지 않는다.
+    // 물은 때의 대상과 고른 것이다. 답이 왔을 때 달라졌으면 지우지 않는다.
     EditorWorldSource* source_ = nullptr;
     DocumentId document_{};
     uint64 revision_ = 0;
+    Array<ObjectHandle> selected_;
     DeleteFunction run_{};
 };
 

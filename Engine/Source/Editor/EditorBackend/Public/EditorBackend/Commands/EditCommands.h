@@ -168,6 +168,16 @@ public:
                                      PropertyPath path, ObjectHandle object,
                                      StringView title = {}) noexcept;
 
+    // target의 path에 있는 저장되는 객체 참조(SoftEntityId)를 비운다. 가리키던 객체를 지우며 남는
+    // 참조를 함께 치울 때 쓴다. 사용자가 그 필드를 고치는 것이 아니므로 화면에 내놓지 않은 필드,
+    // DisplayOnly, EnableIf로 꺼진 필드도 받고, InstancedStruct에 담긴 값도 받는다. 나머지는
+    // SetEntityReference에 null을 준 것과 같다. title이 비면 "Clear Reference"다.
+    //
+    // 거부: 값이 SoftEntityId가 아님 TypeMismatch(원인은 읽기 오류). 필드가 ReadOnly이고 setter가
+    // 없으면 쓰지 못해 Failed다.
+    CommandResult ClearEntityReference(const CommandHeader& header, ObjectHandle target,
+                                       PropertyPath path, StringView title = {}) noexcept;
+
     // targets의 에디터 버튼 함수 function(EditorButtonMeta::function)을 준 순서대로 부르고, 바뀐
     // 값을 undo 하나로 남긴다(Docs/Design/ScriptRuntime/55-EI13.ko.md 55.4절 EI13b2b — UE
     // CallInEditor). 함수가 무엇을 바꾸는지 몰라도 된다: 저장되는 필드라면 함수가 직접 쓴 다른

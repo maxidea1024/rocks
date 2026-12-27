@@ -44,13 +44,16 @@ struct LevelScriptUse {
 
 // level의 레벨 스크립트와 그 아래 객체의 저장되는 값에서, actors나 그 아래 객체를 가리키는 자리를
 // 찾는다(Docs/Design/LevelScript 11.10절 "지우기 경고"). 배열·Map·struct 안의 값도 찾는다. 레벨
-// 스크립트가 없으면 비어 있다. 오류: 값 읽기의 원인, 할당 실패(out은 비어 있다).
+// 스크립트가 없으면 비어 있다. 저장되지 않는 객체와 파괴 대기 객체는 보지 않는다. 읽지 못한 값이
+// 있으면 그 값만 빼고 isComplete가 거짓이다(까닭은 Warning으로 남긴다). 오류: 할당 실패(out은 비어
+// 있다).
 //
 // 사용 예:
 //   Array<LevelScriptUse> uses(allocator);
-//   auto found = FindLevelScriptUses(world, level, selected, uses);
-//   if (found && !uses.IsEmpty()) { /* 지워도 되는지 묻는다 */ }
+//   bool isComplete = true;
+//   auto found = FindLevelScriptUses(world, level, selected, uses, isComplete);
+//   if (found && (!uses.IsEmpty() || !isComplete)) { /* 지워도 되는지 묻는다 */ }
 Result<void> FindLevelScriptUses(World& world, ObjectHandle level, Span<const ObjectHandle> actors,
-                                 Array<LevelScriptUse>& out) noexcept;
+                                 Array<LevelScriptUse>& out, bool& isComplete) noexcept;
 
 } // namespace rocks::editor

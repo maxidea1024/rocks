@@ -31,6 +31,6 @@ public sealed class LevelEditor : EngineModuleRules
     // SparksTools: the level script commands find script files and check new ones (Docs/Design/LevelScript section 11.10 LS4c4).
     protected override string[] PrivateDependencies =>
         ["EditorFramework", "EditorShellApi", "EditorBackend", "World", "UiFramework", "UiCore", "ModuleLoader", "Localization", "ToolElements",
-         "PlatformWindow", "Config", "ReflectionText", "Gameplay", "LevelAssets", "SettingsEditor", "EditorViewport", "RenderData",
+         "PlatformWindow", "Config", "ReflectionText", "Gameplay", "LevelAssets", "SettingsEditor", "EditorViewport", "RenderData", "ObjectSerialization",
          "WorldIntegration", "UiWorld", "SparksTools"];
 }

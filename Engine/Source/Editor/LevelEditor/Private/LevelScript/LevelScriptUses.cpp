@@ -1,10 +1,14 @@
 #include "LevelScriptUses.h"
 
+#include "../LevelEditorLog.h"
+
 #include <Core/Containers/HashSet.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorBackend/WorldEditing/EntityReferenceRead.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PathKey.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <ReflectionText/TextVisit.h>
 #include <World/SoftEntityId.generated.h>
 #include <World/World.h>
@@ -169,27 +173,28 @@ public:
         return Result<void>::Success();
     }
 
-    // 모은 SoftEntityId를 풀어, 찾는 Actor가 아닌 것을 뺀다. 순회가 끝난 뒤에 부른다. first부터가
-    // 이 객체의 것이다.
+    // 모은 SoftEntityId를 풀어, 찾는 Actor가 아닌 것과 읽지 못한 것을 뺀다. 읽지 못한 것이 있으면
+    // 첫 오류를 돌려준다. 순회가 끝난 뒤에 부른다. first부터가 이 객체의 것이다.
     Result<void> ResolveSaved(usize first) noexcept {
+        auto resolved = Result<void>::Success();
         for (usize index = out_.Size(); index-- > first;) {
             LevelScriptUse& use = out_[index];
             if (!use.isSaved) {
                 continue;
             }
 
-            auto value = ReadEntityReference(world_, object_, use.Path(), out_.GetAllocator());
-            if (!value) {
-                return Result<void>::Failure(value.Error());
+            auto actor = ReadReferencedActor(world_, object_, use.Path(), out_.GetAllocator());
+            if (!actor && resolved) {
+                resolved = Result<void>::Failure(actor.Error());
             }
 
-            use.actor = FindActor(value.Value().object);
+            use.actor = actor ? FindActor(actor.Value()) : ObjectHandle{};
             if (use.actor.IsNull()) {
                 (void)out_.TryRemoveAt(index);
             }
         }
 
-        return Result<void>::Success();
+        return resolved;
     }
 
 private:
@@ -293,7 +298,55 @@ Result<void> VisitObject(World& world, const ActorSet& actors, ObjectHandle obje
     const auto target =
         reflection_text::AssignmentTarget::Live(world.Objects(), world.Access(), object);
     auto visited = reflection_text::VisitValues(target, visitor, options);
-    return visited ? visitor.ResolveSaved(first) : Move(visited);
+    auto resolved = visitor.ResolveSaved(first);
+    return visited ? Move(resolved) : Move(visited);
+}
+
+// 레벨과 함께 저장되는 객체인지다. Outer의 결과는 호출자가 본다.
+Result<bool> IsSaved(World& world, ObjectHandle object) noexcept {
+    if (world.IsPendingDestroy(object)) {
+        return Result<bool>::Success(false);
+    }
+
+    auto type = world.Objects().AcquireType(world.Access(), object);
+    if (!type) {
+        return Result<bool>::Failure(type.Error());
+    }
+
+    auto unsaveable = IsUnsaveableObject(world.Objects(), world.Access(), object, type.Value());
+    return unsaveable ? Result<bool>::Success(!unsaveable.Value()) : Move(unsaveable);
+}
+
+// script와 그 아래 객체에서 저장되는 것을 모은다.
+Result<void> CollectSaved(World& world, ObjectHandle script, Array<ObjectHandle>& out) noexcept {
+    Array<ObjectHandle> inners(out.GetAllocator());
+    if (auto collected =
+            world.Objects().CollectInners(world.Access(), script, InnerOrder::DepthFirst, inners);
+        !collected) {
+        return collected;
+    }
+
+    ActorSet saved(out.GetAllocator());
+    const auto keep = [&](ObjectHandle object) noexcept {
+        auto added = saved.Add(object);
+        return added ? out.TryPushBack(object) : Result<void>::Failure(added.Error());
+    };
+    auto kept = keep(script);
+    for (const ObjectHandle object : inners) {
+        if (!kept) {
+            break;
+        }
+
+        // Outer가 저장되지 않으면 그 아래도 저장되지 않는다.
+        auto outer = world.Objects().GetOuter(world.Access(), object);
+        auto isSaved = outer && saved.Contains(outer.Value()) ? IsSaved(world, object)
+                                                              : Result<bool>::Success(false);
+        if (isSaved && isSaved.Value()) {
+            kept = keep(object);
+        }
+    }
+
+    return kept;
 }
 
 } // namespace
@@ -303,8 +356,9 @@ Result<void> VisitObject(World& world, const ActorSet& actors, ObjectHandle obje
 using namespace level_script_uses_file;
 
 Result<void> FindLevelScriptUses(World& world, ObjectHandle level, Span<const ObjectHandle> actors,
-                                 Array<LevelScriptUse>& out) noexcept {
+                                 Array<LevelScriptUse>& out, bool& isComplete) noexcept {
     out.Clear();
+    isComplete = true;
     const ObjectHandle script = world.GetLevelScript(level);
     if (script.IsNull() || actors.IsEmpty()) {
         return Result<void>::Success();
@@ -319,23 +373,30 @@ Result<void> FindLevelScriptUses(World& world, ObjectHandle level, Span<const Ob
     }
 
     Array<ObjectHandle> objects(allocator);
-    auto found = objects.TryPushBack(script);
-    if (found) {
-        found =
-            world.Objects().CollectInners(world.Access(), script, InnerOrder::DepthFirst, objects);
+    if (auto collected = CollectSaved(world, script, objects); !collected) {
+        return collected;
     }
 
     for (const ObjectHandle object : objects) {
-        if (found) {
-            found = VisitObject(world, wanted, object, out);
+        auto visited = VisitObject(world, wanted, object, out);
+        if (visited) {
+            continue;
         }
+
+        if (visited.Error() == ErrorCode::OutOfMemory) {
+            out.Clear();
+            return visited;
+        }
+
+        // 값 하나가 망가졌다고 레벨의 모든 Actor를 지우지 못하게 하지는 않는다.
+        isComplete = false;
+        Log::Warning(LogLevelEditor,
+                     "Some values of the level script could not be read while looking for "
+                     "references to the selection ({Error})",
+                     ErrorCodeName(visited.Error()));
     }
 
-    if (!found) {
-        out.Clear();
-    }
-
-    return found;
+    return Result<void>::Success();
 }
 
 } // namespace rocks::editor

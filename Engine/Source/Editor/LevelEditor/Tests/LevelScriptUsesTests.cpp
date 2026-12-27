@@ -2,15 +2,18 @@
 #include "LevelScriptStageTestSupport.h"
 
 #include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/WorldEditing/EntityReferenceRead.h>
 #include <Object/PropertyPath.h>
+#include <ReflectionTestFixtures/InstancedStructFixture.generated.h>
 #include <TestSupport/Test.h>
 #include <World/Component.generated.h>
+#include <WorldTestFixtures/CommandShapeFixture.generated.h>
 #include <WorldTestFixtures/EntityReferenceFixture.generated.h>
 #include <WorldTestFixtures/ExpandedReferenceFixture.generated.h>
 
 // 레벨 스크립트가 Actor를 가리키는 자리를 찾는 시험이다(Docs/Design/LevelScript 11.10절 "지우기
 // 경고"): 객체 참조와 저장되는 참조, 배열·Map·struct 안의 값, 아래 객체, Actor의 컴포넌트를
-// 가리키는 값, 다른 Actor와 빈 값.
+// 가리키는 값, 없어진 컴포넌트를 가리키는 값, 저장되지 않는 객체, 읽지 못한 값, 다른 Actor와 빈 값.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -20,6 +23,7 @@ namespace level_script_uses_tests_file {
 using namespace level_script_test;
 using editor::FindLevelScriptUses;
 using editor::LevelScriptUse;
+using world_fixture::CommandShapeProbeComponent;
 using world_fixture::EntityReferenceProbeComponent;
 using world_fixture::ExpandedReferenceProbe;
 
@@ -36,7 +40,8 @@ struct UsesBench {
     // actor를 가리키는 자리의 수다.
     usize Find(ObjectHandle actor) noexcept {
         const ObjectHandle actors[] = {actor};
-        CHECK(FindLevelScriptUses(Edited(), stage.bench.scene.levels->Level(), actors, uses));
+        CHECK(FindLevelScriptUses(Edited(), stage.bench.scene.levels->Level(), actors, uses,
+                                  isComplete));
         return uses.Size();
     }
 
@@ -75,6 +80,7 @@ struct UsesBench {
 
     StageBench stage;
     Array<LevelScriptUse> uses;
+    bool isComplete = false;
 };
 
 } // namespace
@@ -91,11 +97,12 @@ TEST(LevelScriptUses_FindsAnObjectReference) {
     CHECK(bench.uses[0].actor == bench.stage.gate);
     CHECK(bench.uses[0].field.View() == "Gate");
     CHECK(!bench.uses[0].isSaved);
+    CHECK(bench.isComplete);
 
     // 다른 Actor와 빈 목록에는 없다.
     CHECK(bench.Find(bench.stage.Spawn("Other")) == 0);
     CHECK(FindLevelScriptUses(bench.Edited(), bench.stage.bench.scene.levels->Level(), {},
-                              bench.uses));
+                              bench.uses, bench.isComplete));
     CHECK(bench.uses.IsEmpty());
 }
 
@@ -167,6 +174,63 @@ TEST(LevelScriptUses_FindsSavedReferences) {
     CHECK(bench.IsAt(0, part, "target"));
     CHECK(bench.IsAt(1, part, "others[0]"));
     CHECK(bench.IsAt(2, part, "keyed[14]"));
+}
+
+// 가리키던 컴포넌트가 없어져도 Actor를 가리키는 값이 남아 있으므로 그 Actor의 참조다.
+TEST(LevelScriptUses_FindsAReferenceToAMissingComponent) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    UsesBench bench(env);
+    const ObjectHandle gate = bench.stage.gate;
+    auto pointed = bench.Edited().AddComponent<EntityReferenceProbeComponent>(gate);
+    REQUIRE(pointed);
+    const ObjectHandle part = bench.AddPart<EntityReferenceProbeComponent>();
+    bench.Set(part, "target", pointed.Value());
+    REQUIRE(bench.Find(gate) == 1);
+
+    REQUIRE(bench.Edited().DestroyComponent(pointed.Value()));
+    REQUIRE(bench.Edited().Settle());
+    PropertyPathBuffer path;
+    REQUIRE(
+        ParsePropertyPath(bench.Edited().Objects(), bench.Edited().Access(), part, "target", path));
+    auto read = editor::ReadEntityReference(bench.Edited(), part, path.View(), env.allocator);
+    REQUIRE(read && read.Value().isMissing);
+    REQUIRE(bench.Find(gate) == 1);
+    CHECK(bench.uses[0].isSaved && bench.uses[0].actor == gate);
+}
+
+// 파괴를 기다리는 객체의 값은 저장되지 않는다.
+TEST(LevelScriptUses_SkipsObjectsThatAreNotSaved) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    UsesBench bench(env);
+    const ObjectHandle gate = bench.stage.gate;
+    const ObjectHandle part = bench.AddPart<EntityReferenceProbeComponent>();
+    bench.Set(part, "target", gate);
+    REQUIRE(bench.Find(gate) == 1);
+    REQUIRE(bench.Edited().DestroyComponent(part));
+    REQUIRE(bench.Edited().IsPendingDestroy(part));
+    CHECK(bench.Find(gate) == 0);
+    CHECK(bench.isComplete);
+}
+
+// 읽지 못한 값은 빼고 나머지를 찾는다.
+TEST(LevelScriptUses_ReportsUnreadValues) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    UsesBench bench(env);
+    const ObjectHandle gate = bench.stage.gate;
+    bench.stage.Point(gate);
+    const ObjectHandle part = bench.AddPart<CommandShapeProbeComponent>();
+    auto filled = bench.Edited().With<CommandShapeProbeComponent>(
+        part, [&](CommandShapeProbeComponent& value) noexcept {
+            CHECK(value.payload.Emplace<reflection_fixture::InstancedDepth16>(
+                env.types, bench.Edited().Objects().ObjectAllocator()));
+        });
+    REQUIRE(filled);
+    REQUIRE(bench.Find(gate) == 1);
+    CHECK(bench.uses[0].object == bench.stage.bench.Script());
+    CHECK(!bench.isComplete);
 }
 
 } // namespace level_script_uses_tests_file

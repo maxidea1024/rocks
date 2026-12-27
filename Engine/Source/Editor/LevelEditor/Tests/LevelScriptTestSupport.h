@@ -20,6 +20,7 @@
 #include <Gameplay/LocalPlayer.h>
 #include <Object/ObjectRegistry.h>
 #include <Projects/EngineDirectory.h>
+#include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <SourceCodeAccess/SourceCodeLauncher.h>
 #include <UiCore/ManualClock.h>
 #include <UiCore/ModalWindowService.h>
@@ -214,7 +215,8 @@ struct FakeTryoutState final : editor::ShellTryoutState {
 };
 
 inline bool RegisterLevelScriptSceneTypes(ModuleRegistration& modules) noexcept {
-    return RegisterGameplayTypes(modules).IsOk();
+    return RegisterGameplayTypes(modules).IsOk() &&
+           generated::ReflectionTestFixtures::RegisterModuleTypes(modules).IsOk();
 }
 
 // 셰이퍼와 대화상자를 받는 창이다.

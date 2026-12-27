@@ -45,6 +45,12 @@ constexpr TextLiteral UseText =
 constexpr TextLiteral MoreText = Loc("LevelEditor.DeleteReferenced.More", "and {Count} more");
 constexpr TextLiteral QuestionText = Loc("LevelEditor.DeleteReferenced.Question",
                                          "These references will be cleared. Delete anyway?");
+constexpr TextLiteral UnreadText =
+    Loc("LevelEditor.DeleteReferenced.Unread",
+        "Some values of the level script could not be read. They may refer to what you are "
+        "deleting.");
+constexpr TextLiteral UnreadQuestionText =
+    Loc("LevelEditor.DeleteReferenced.UnreadQuestion", "Delete anyway?");
 
 void WarnDelete(const CommandResult& result, StringView action) noexcept {
     if (!result.IsSuccess()) {
@@ -56,7 +62,9 @@ void WarnDelete(const CommandResult& result, StringView action) noexcept {
 
 // 고른 Actor를 레벨 스크립트가 가리키는 자리다. 컴포넌트를 골랐으면 Actor를 지우지 않으므로 비어
 // 있다.
-Result<void> FindUses(const OutlinerEditTarget& target, Array<LevelScriptUse>& out) noexcept {
+Result<void> FindUses(const OutlinerEditTarget& target, Array<LevelScriptUse>& out,
+                      bool& isComplete) noexcept {
+    isComplete = true;
     LevelSelectionView selected(*target.allocator);
     if (auto read = selected.Read(*target.world, target.document->Selection().Elements()); !read) {
         return read;
@@ -68,7 +76,7 @@ Result<void> FindUses(const OutlinerEditTarget& target, Array<LevelScriptUse>& o
 
     const ObjectHandle level =
         target.level.IsNull() ? target.world->PersistentLevel() : target.level;
-    return FindLevelScriptUses(*target.world, level, selected.Actors(), out);
+    return FindLevelScriptUses(*target.world, level, selected.Actors(), out, isComplete);
 }
 
 // uses[index]의 Actor가 앞에 없었는지다. 필드까지 볼 때는 같은 줄이 앞에 없었는지다.
@@ -82,6 +90,15 @@ bool IsFirst(Span<const LevelScriptUse> uses, usize index, bool byField) noexcep
     }
 
     return true;
+}
+
+bool IsSame(Span<const ObjectHandle> left, Span<const ObjectHandle> right) noexcept {
+    bool same = left.Size() == right.Size();
+    for (usize index = 0; same && index < left.Size(); ++index) {
+        same = left[index] == right[index];
+    }
+
+    return same;
 }
 
 bool HasSaved(Span<const LevelScriptUse> uses) noexcept {
@@ -100,7 +117,8 @@ bool HasSaved(Span<const LevelScriptUse> uses) noexcept {
 
 using namespace level_deletion_file;
 
-LevelDeletion::LevelDeletion(Allocator& allocator) noexcept : allocator_(allocator) {
+LevelDeletion::LevelDeletion(Allocator& allocator) noexcept
+    : allocator_(allocator), selected_(allocator) {
 }
 
 LevelDeletion::~LevelDeletion() noexcept {
@@ -115,9 +133,11 @@ void LevelDeletion::Run(Args&& args) noexcept {
     const OutlinerEditTarget target = MakeOutlinerLevelTarget(allocator_, args.source);
     Array<LevelScriptUse> uses(allocator_);
     if (target.IsValid()) {
-        auto found = FindUses(target, uses);
-        if (found && !uses.IsEmpty()) {
-            found = Ask(Move(args), target, uses.View());
+        bool isComplete = true;
+        auto found = FindUses(target, uses, isComplete);
+        const bool asks = !uses.IsEmpty() || !isComplete;
+        if (found && asks) {
+            found = Ask(Move(args), target, uses.View(), isComplete);
         }
 
         if (!found) {
@@ -128,7 +148,7 @@ void LevelDeletion::Run(Args&& args) noexcept {
             return;
         }
 
-        if (!uses.IsEmpty()) {
+        if (asks) {
             return;
         }
     }
@@ -152,9 +172,10 @@ ui::CustomDialog* LevelDeletion::Dialog() const noexcept {
     return dialog_ && dialog_->IsOpen() ? dialog_.Get() : nullptr;
 }
 
-Result<SharedPtr<ui::Element>>
-LevelDeletion::MakeContent(World& world, const SharedPtr<ui::TextShaper>& shaper,
-                           Span<const LevelScriptUse> uses) const noexcept {
+Result<SharedPtr<ui::Element>> LevelDeletion::MakeContent(World& world,
+                                                          const SharedPtr<ui::TextShaper>& shaper,
+                                                          Span<const LevelScriptUse> uses,
+                                                          bool isComplete) const noexcept {
     using Made = Result<SharedPtr<ui::Element>>;
     auto lines = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
     if (!lines) {
@@ -172,7 +193,8 @@ LevelDeletion::MakeContent(World& world, const SharedPtr<ui::TextShaper>& shaper
         actors += IsFirst(uses, index, false) ? 1 : 0;
     }
 
-    auto added = add(Text::Format(ReferencedText, {{"Count", actors}}), 0);
+    auto added = uses.IsEmpty() ? Result<void>::Success()
+                                : add(Text::Format(ReferencedText, {{"Count", actors}}), 0);
     usize listed = 0;
     int64 hidden = 0;
     for (usize index = 0; added && index < uses.Size(); ++index) {
@@ -201,16 +223,25 @@ LevelDeletion::MakeContent(World& world, const SharedPtr<ui::TextShaper>& shaper
         added = add(Text::Format(MoreText, {{"Count", hidden}}), 0);
     }
 
+    if (added && !isComplete) {
+        added = add(UnreadText, uses.IsEmpty() ? 0 : ParagraphGap);
+    }
+
     if (added) {
-        added = add(QuestionText, ParagraphGap);
+        added = add(uses.IsEmpty() ? UnreadQuestionText : QuestionText, ParagraphGap);
     }
 
     return added ? Made::Success(lines.Value()) : Made::Failure(added.Error());
 }
 
 Result<void> LevelDeletion::Ask(Args&& args, const OutlinerEditTarget& target,
-                                Span<const LevelScriptUse> uses) noexcept {
-    auto content = MakeContent(*target.world, args.shaper, uses);
+                                Span<const LevelScriptUse> uses, bool isComplete) noexcept {
+    Array<ObjectHandle> selected(allocator_);
+    if (auto kept = selected.TryAppend(target.document->Selection().Elements()); !kept) {
+        return kept;
+    }
+
+    auto content = MakeContent(*target.world, args.shaper, uses, isComplete);
     if (!content) {
         return Result<void>::Failure(content.Error());
     }
@@ -225,8 +256,11 @@ Result<void> LevelDeletion::Ask(Args&& args, const OutlinerEditTarget& target,
          .role = ui::CustomDialogButtonRole::Confirm,
          .primary = true},
         {.text = Text(ui::CommonText::Cancel), .role = ui::CustomDialogButtonRole::Cancel}};
+    // 찾은 참조가 없으면 제목이 "가리킨다"고 말하지 않게 한다.
     auto ready = dialog.Value()->Initialize(
-        {.title = Text(DialogTitleText), .content = content.Value(), .buttons = buttons});
+        {.title = Text(uses.IsEmpty() ? ui::CommonText::Delete : DialogTitleText),
+         .content = content.Value(),
+         .buttons = buttons});
     if (ready) {
         ready = dialog.Value()->Show(args.from, ui::CustomDialog::ClosedCallback::CreateRaw(
                                                     this, &LevelDeletion::HandleClosed));
@@ -240,6 +274,7 @@ Result<void> LevelDeletion::Ask(Args&& args, const OutlinerEditTarget& target,
     source_ = &args.source;
     document_ = target.document->Id();
     revision_ = target.document->Revision();
+    selected_ = Move(selected);
     run_ = Move(args.run);
     return Result<void>::Success();
 }
@@ -254,15 +289,17 @@ void LevelDeletion::HandleClosed(int32 button) noexcept {
 
     const OutlinerEditTarget target = MakeOutlinerLevelTarget(allocator_, *source);
     if (!target.IsValid() || target.document->Id() != document_ ||
-        target.document->Revision() != revision_) {
-        Log::Warning(LogLevelEditor,
-                     "The selection was not deleted: the level changed after the question");
+        target.document->Revision() != revision_ ||
+        !IsSame(target.document->Selection().Elements(), selected_.View())) {
+        Log::Warning(LogLevelEditor, "The selection was not deleted: the level or the selection "
+                                     "changed after the question");
         return;
     }
 
     // 문서가 그대로면 물을 때와 같은 자리다.
     Array<LevelScriptUse> uses(allocator_);
-    if (auto found = FindUses(target, uses); !found) {
+    bool isComplete = true;
+    if (auto found = FindUses(target, uses, isComplete); !found) {
         Log::Warning(LogLevelEditor,
                      "The selection was not deleted: the level script references could not be "
                      "checked ({Error})",
@@ -299,9 +336,8 @@ void LevelDeletion::Delete(const OutlinerEditTarget& target, Span<const LevelScr
             if (use.isSaved) {
                 // 비우지 못해도 지운 것은 둔다. 레벨을 저장할 때 그 필드를 알린다.
                 header.expectedRevision = target.document->Revision();
-                const ObjectHandle holder[] = {use.object};
-                WarnDelete(target.commands->SetEntityReference(header, holder, use.Path(), {},
-                                                               DeleteTitle),
+                WarnDelete(target.commands->ClearEntityReference(header, use.object, use.Path(),
+                                                                 DeleteTitle),
                            "clear a level script reference to a deleted actor");
             }
         }

@@ -7,12 +7,17 @@
 #include <Object/PropertyPath.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
+#include <ReflectionTestFixtures/InstancedStructFixture.generated.h>
 #include <World/Component.generated.h>
+#include <World/EntityRef.h>
+#include <World/SoftEntityId.generated.h>
+#include <WorldTestFixtures/CommandShapeFixture.generated.h>
 #include <WorldTestFixtures/EntityReferenceFixture.generated.h>
 
 // 레벨에서 고른 것을 지우기 전에 묻는 시험이다(Docs/Design/LevelScript 11.10절 "지우기 경고"):
-// 레벨 스크립트가 가리키지 않으면 바로 지움, 묻고 지움과 취소, 저장되는 참조를 함께 비우고 되돌림,
-// 컴포넌트를 고른 때, 묻는 사이 바뀐 문서, 놓기.
+// 레벨 스크립트가 가리키지 않으면 바로 지움, 묻고 지움과 취소, 저장되는 참조를 함께 비우고
+// 되돌림(고칠 수 없는 필드 포함), 읽지 못한 값, 컴포넌트를 고른 때, 묻는 사이 바뀐 문서와 선택,
+// 놓기.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -22,6 +27,7 @@ namespace level_deletion_tests_file {
 using namespace level_script_test;
 using editor::LevelDeletion;
 using editor::OutlinerEditTarget;
+using world_fixture::CommandShapeProbeComponent;
 using world_fixture::EntityReferenceProbeComponent;
 
 namespace {
@@ -91,6 +97,21 @@ struct DeletionBench {
 
     void Parse(ObjectHandle holder, StringView text, PropertyPathBuffer& out) noexcept {
         CHECK(ParsePropertyPath(Edited().Objects(), Edited().Access(), holder, text, out));
+    }
+
+    // 명령을 거치지 않고 out이 target을 가리키게 한다(명령이 거부하는 자리에 쓴다).
+    void PointDirectly(SoftEntityId& out, ObjectHandle target) noexcept {
+        auto made = Edited().MakeEntityRef(stage.allocator, target, Levels().Level());
+        REQUIRE(made);
+        CHECK(out.Assign(made.Value()));
+    }
+
+    ObjectHandle Read(ObjectHandle holder, StringView text) noexcept {
+        PropertyPathBuffer path;
+        Parse(holder, text, path);
+        auto read = editor::ReadEntityReference(Edited(), holder, path.View(), stage.allocator);
+        CHECK(read && !read.Value().isMissing);
+        return read ? read.Value().object : ObjectHandle{};
     }
 
     // holder의 저장되는 참조가 모두 object를 가리키는지다(null이면 비었는지).
@@ -183,6 +204,69 @@ TEST(LevelDeletion_ClearsSavedReferences) {
     CHECK(bench.AllSaved(part, gate));
 }
 
+// 사용자가 고칠 수 없는 필드와 InstancedStruct에 담긴 값도 비운다.
+TEST(LevelDeletion_ClearsReferencesThatCannotBeEdited) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DeletionBench bench(env);
+    const ObjectHandle gate = bench.stage.gate;
+    const ObjectHandle script = bench.stage.bench.Script();
+    auto shown = bench.Edited().AddComponent<EntityReferenceProbeComponent>(script);
+    auto boxed = bench.Edited().AddComponent<CommandShapeProbeComponent>(script);
+    REQUIRE(shown && boxed);
+    REQUIRE(bench.Edited().With<EntityReferenceProbeComponent>(
+        shown.Value(), [&](EntityReferenceProbeComponent& value) noexcept {
+            bench.PointDirectly(value.shown, gate);
+        }));
+    REQUIRE(bench.Edited().With<CommandShapeProbeComponent>(
+        boxed.Value(), [&](CommandShapeProbeComponent& value) noexcept {
+            CHECK(value.payload.Emplace<SoftEntityId>(env.types,
+                                                      bench.Edited().Objects().ObjectAllocator()));
+            SoftEntityId* const held = value.payload.Get<SoftEntityId>();
+            REQUIRE(held != nullptr);
+            bench.PointDirectly(*held, gate);
+        }));
+    REQUIRE(bench.Read(shown.Value(), "shown") == gate);
+    REQUIRE(bench.Read(boxed.Value(), "payload") == gate);
+
+    bench.Select(gate);
+    const usize records = bench.stage.bench.Records();
+    bench.Run();
+    REQUIRE(bench.deletion->Dialog() != nullptr);
+    REQUIRE(bench.deletion->Dialog()->PressButton(DeleteButton));
+    CHECK(!bench.Exists(gate));
+    CHECK(bench.Read(shown.Value(), "shown").IsNull());
+    CHECK(bench.Read(boxed.Value(), "payload").IsNull());
+    CHECK(bench.stage.bench.Records() == records + 1);
+    bench.Undo();
+    CHECK(bench.Read(shown.Value(), "shown") == gate);
+    CHECK(bench.Read(boxed.Value(), "payload") == gate);
+}
+
+// 읽지 못한 값이 있으면 찾은 참조가 없어도 묻고, 답에 따라 지운다.
+TEST(LevelDeletion_AsksWhenAValueCannotBeRead) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DeletionBench bench(env);
+    const ObjectHandle other = bench.stage.Spawn("Other");
+    auto part = bench.Edited().AddComponent<CommandShapeProbeComponent>(bench.stage.bench.Script());
+    REQUIRE(part);
+    REQUIRE(bench.Edited().With<CommandShapeProbeComponent>(
+        part.Value(), [&](CommandShapeProbeComponent& value) noexcept {
+            CHECK(value.payload.Emplace<reflection_fixture::InstancedDepth16>(
+                env.types, bench.Edited().Objects().ObjectAllocator()));
+        }));
+    bench.Select(other);
+    bench.Run();
+    REQUIRE(bench.deletion->Dialog() != nullptr);
+    REQUIRE(bench.deletion->Dialog()->PressButton(CancelButton));
+    CHECK(bench.Exists(other));
+    bench.Run();
+    REQUIRE(bench.deletion->Dialog() != nullptr);
+    REQUIRE(bench.deletion->Dialog()->PressButton(DeleteButton));
+    CHECK(!bench.Exists(other));
+}
+
 TEST(LevelDeletion_RunsTheGivenCommand) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -236,6 +320,16 @@ TEST(LevelDeletion_StopsWhenTheLevelChanged) {
     (void)bench.stage.Spawn("Late");
     REQUIRE(bench.deletion->Dialog()->PressButton(DeleteButton));
     CHECK(bench.Exists(gate));
+
+    // 선택만 바뀌어도 물은 것과 다르다.
+    const ObjectHandle other = bench.stage.Spawn("Other");
+    bench.Select(gate);
+    bench.Run();
+    REQUIRE(bench.deletion->Dialog() != nullptr);
+    bench.Select(other);
+    REQUIRE(bench.deletion->Dialog()->PressButton(DeleteButton));
+    CHECK(bench.Exists(gate) && bench.Exists(other));
+    bench.Select(gate);
 
     // 놓으면 창이 닫히고 지우지 않는다.
     bench.Run();
