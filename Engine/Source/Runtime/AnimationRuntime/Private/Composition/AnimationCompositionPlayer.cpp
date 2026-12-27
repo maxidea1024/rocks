@@ -542,6 +542,22 @@ Optional<Transform3f> AnimationCompositionPlayer::CombinedRootMotion() const noe
     return combined.HasRootMotion() ? Optional<Transform3f>(combined.Transform()) : NullOpt;
 }
 
+void AnimationCompositionPlayer::CollectRootMotionSources(
+    AnimationCompositionRootMotionSourceList& out) noexcept {
+    for (const UniquePtr<Instance>& instance : instances_) {
+        const Optional<Transform3f> motion = instance->RootMotion();
+        if (!motion) {
+            continue;
+        }
+
+        const auto added = out.TryAppend(instance->Handle(), instance->Source(),
+                                         instance->MotionRanges(), instance->IsActive(), *motion);
+        if (!added) {
+            instance->DropRootMotion(added.Error());
+        }
+    }
+}
+
 void AnimationCompositionPlayer::EndAll() noexcept {
     for (const UniquePtr<Instance>& instance : instances_) {
         instance->EndNow(now_);

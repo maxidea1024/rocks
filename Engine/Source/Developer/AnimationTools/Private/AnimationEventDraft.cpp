@@ -2,6 +2,7 @@
 #include <AnimationTools/AnimationEventDraft.h>
 #include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 
 // 이벤트 초안이다(Docs/Design/AnimationComposition 13.4·13.9.1절).
@@ -61,7 +62,7 @@ AnimationEventDraft::AnimationEventDraft(Allocator& allocator) noexcept
 Result<void> AnimationEventDraft::Read(Span<const ClipEvent> events,
                                        Span<const Name> tracks) noexcept {
     Array<ClipEvent> nextEvents(events_.GetAllocator());
-    if (auto copied = nextEvents.TryAppend(events); !copied) {
+    if (auto copied = CopyClipEvents(events, nextEvents); !copied) {
         return copied;
     }
 
@@ -121,8 +122,13 @@ Result<uint32> AnimationEventDraft::AddEvent(const ClipEvent& event) noexcept {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
+    auto copy = CloneClipEvent(event, events_.GetAllocator());
+    if (!copy) {
+        return Result<uint32>::Failure(copy.Error());
+    }
+
     const uint32 index = static_cast<uint32>(events_.Size());
-    if (auto added = events_.TryPushBack(event); !added) {
+    if (auto added = events_.TryPushBack(Move(copy.Value())); !added) {
         return Result<uint32>::Failure(added.Error());
     }
 
@@ -134,7 +140,12 @@ Result<void> AnimationEventDraft::SetEvent(uint32 index, const ClipEvent& value)
         return animation_event_draft::InvalidArgument();
     }
 
-    events_[index] = value;
+    auto copy = CloneClipEvent(value, events_.GetAllocator());
+    if (!copy) {
+        return Result<void>::Failure(copy.Error());
+    }
+
+    events_[index] = Move(copy.Value());
     return Result<void>::Success();
 }
 
@@ -188,9 +199,15 @@ Result<void> AnimationEventDraft::RemoveEvents(Span<const uint32> events) noexce
 
     uint32 kept = 0;
     for (uint32 index = 0; index < events_.Size(); ++index) {
-        if (!animation_event_draft::Contains(events, index)) {
-            events_[kept++] = events_[index];
+        if (animation_event_draft::Contains(events, index)) {
+            continue;
         }
+
+        if (kept != index) {
+            events_[kept] = Move(events_[index]);
+        }
+
+        ++kept;
     }
 
     // 줄이는 것은 실패하지 않는다.
