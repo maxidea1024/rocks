@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Math/Transform.h>
 #include <Core/TypeKey.h>
+#include <LevelAssets/LevelInstanceSource.h>
 #include <LevelAssets/LevelLoader.h>
 #include <World/World.h>
 
@@ -16,7 +18,12 @@ namespace rocks {
 // 읽기: LevelLoader::RequestLevel에 그 순간 Actor root의 월드 Transform(레벨 Transform —
 // 16.42.2절)과 Actor의 World 안 Entity ID로 유도한 인스턴스 Guid(I3)를 넘긴다. 읽은 뒤 Actor를
 // 옮겨도 Level은 그대로다(I4). 고리(자기 레벨을 다시 읽음 — A→A, A→B→A)는 Error 한 줄을 내고 읽지
-// 않는다(I5). 실패는 Error 한 줄과 Failed이고 다시 시도하지 않는다.
+// 않는다(I5). 실패는 Error 한 줄과 Failed이고 다시 시도하지 않는다. 같은 인스턴스 Guid의 옛 Level이
+// 내려가는 중이면 정리될 때까지 읽기를 미룬다. World::RequestLevelReload를 받으면 내렸다 다시
+// 읽는다. 읽은 뒤 Actor의 root가 움직이면 한 번 경고한다.
+//
+// 서버에서 받은, 게임이 만든 Actor는 자기 값 대신 LevelInstanceActor::Source를 쓴다. 비어 있으면
+// 기다린다(Docs/Design/GameNetworking 6.50절).
 //
 // 호스트가 World Subsystem 목록에 넣는다(LevelAssets 모듈 시작이 World catalog에 올린다):
 //   config.worldSubsystems.TryPushBack(LevelLoader::Type());
@@ -30,7 +37,8 @@ namespace rocks {
 //
 // 스레드: World의 게임 스레드 전용이다.
 enum class LevelInstanceState : uint8 {
-    // 줄에 없거나 아직 처리하지 않았다(레벨이 비었거나 다른 경로로 Level이 지워진 뒤 포함).
+    // 줄에 없거나 아직 처리하지 않았다(레벨이 비었거나, 서버의 값을 기다리거나, 다른 경로로
+    // Level이 지워진 뒤 포함).
     None,
     // LevelLoader 요청이 진행 중이다.
     Loading,
@@ -87,6 +95,10 @@ public:
     // 내리기를 줄에 넣는다(정리 hook — 게임 코드가 부르지 않는다). 줄에 없으면 무동작이다.
     void Unregister(ObjectHandle actor) noexcept;
 
+    // actor가 서버의 Source를 새로 받았다(LevelInstanceActor가 부른다 — 게임 코드가 부르지
+    // 않는다). 읽은 것이 있으면 내리고 새 값으로 다시 읽는다.
+    void OnSourceReceived(ObjectHandle actor) noexcept;
+
     // actor의 상태다(줄에 없으면 None).
     LevelInstanceState GetState(ObjectHandle actor) const noexcept;
 
@@ -104,19 +116,44 @@ private:
         LevelInstanceState state = LevelInstanceState::None;
         bool pendingLoad = false;
         bool pendingUnload = false;
+        // 읽은 Level을 내렸다 다시 읽는다. 편입하는 도중에 부탁받았으면 다 읽은 뒤에 한다.
+        bool pendingReload = false;
+        // 다시 읽는 까닭이 서버의 새 값이다. 그 전에 Level이 없어져도 새 값으로 읽는다.
+        bool sourceChanged = false;
+        // root가 움직인 것을 알렸거나 볼 수 없다.
+        bool rootChecked = false;
         LevelLoadTicket ticket;
         LoadedLevel loaded;
         // 이 인스턴스까지의 레벨 asset 사슬이다(바깥부터, 마지막이 이 Actor가 읽는 레벨 — I5).
         Array<AssetId> lineage;
+        // 읽을 때 쓴 값과 그때의 root 자리다.
+        LevelInstanceSource source;
+        Transform root;
     };
 
     static void OnLevelChanged(void* owner, World& world, ObjectHandle level,
                                LevelChange change) noexcept;
+    static bool OnReload(void* owner, World& world, ObjectHandle level) noexcept;
 
     usize FindEntry(ObjectHandle actor) const noexcept;
     usize FindEntryByLevel(ObjectHandle level) const noexcept;
+    // 그 인스턴스 Guid로 읽는 중인 항목이다.
+    usize FindEntryLoading(const Result<Guid>& instance) const noexcept;
+    // 파괴를 기다리는 다른 Actor가 그 인스턴스 Guid를 쥐고 있는지다.
+    bool IsHeldByLeavingActor(ObjectHandle actor, const Guid& instance) const noexcept;
+    // actor가 서버의 값이 아니라 자기 값과 Entity ID로 읽는지다. 복제하는 레벨에 놓인 것이 그렇다.
+    // 어느 컴퓨터에서나 같은 값이 나온다.
+    bool UsesOwnValues(ObjectHandle actor) const noexcept;
     void ProcessUnloads() noexcept;
+    // 내리고 다시 읽기를 줄에 넣는다.
+    void UnloadForReload(usize index) noexcept;
     void ProcessLoads() noexcept;
+    // 내려가는 중인 Level의 인스턴스 Guid를 모은다.
+    Result<void> CollectLeaving() noexcept;
+    // 인스턴스 하나의 root가 읽은 뒤에 움직였는지 본다.
+    void CheckNextRoot() noexcept;
+    // 게임이 만든 actor에 서버가 읽은 값을 적는다. 클라이언트이거나 UsesOwnValues면 무동작이다.
+    void WriteSource(ObjectHandle actor, const LevelInstanceSource& source) noexcept;
     void StartLoad(ObjectHandle actor) noexcept;
     void Fail(ObjectHandle actor) noexcept;
     void OnLoaded(ObjectHandle actor, Result<LoadedLevel> loaded) noexcept;
@@ -128,6 +165,10 @@ private:
     Array<Entry> entries_;
     // 처리 차례의 Actor 사본이다(처리 중 Register·Unregister가 entries_를 바꿔도 안전하게).
     Array<ObjectHandle> snapshot_;
+    // 이번 처리에서 내려가는 중인 Level의 인스턴스 Guid다.
+    Array<Guid> leaving_;
+    // 다음에 root를 볼 항목이다.
+    usize nextRoot_ = 0;
 };
 
 } // namespace rocks

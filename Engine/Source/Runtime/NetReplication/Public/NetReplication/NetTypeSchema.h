@@ -1,8 +1,12 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringBuilder.h>
+#include <Meta/PropertyPathSchema.h>
 #include <NetReplication/NetSchema.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
@@ -29,11 +33,13 @@ namespace rocks::net {
 //   }
 class NetTypeSchema {
 public:
-    // failure에는 실패한 필드와 이유가 남는다. 그 이름은 type이 사는 동안 유효하다. 복제 필드가
-    // 없는 클래스도 만든다(필드가 0개다). 오류: 클래스가 아니면 InvalidArgument, 복제할 수 없는
-    // 필드면 Unsupported, NetSchema::TryMake의 오류, OutOfMemory.
+    // numberedObjects는 NetSchemaSource의 것이다. failure에는 실패한 필드와 이유가 남는다. 그
+    // 이름은 type이 사는 동안 유효하다. 복제 필드가 없는 클래스도 만든다(필드가 0개다). 오류:
+    // 클래스가 아니면 InvalidArgument, 복제할 수 없는 필드면 Unsupported, NetSchema::TryMake의
+    // 오류, OutOfMemory.
     ROCKS_NETREPLICATION_API static Result<SharedPtr<const NetTypeSchema>>
-    TryMake(const TypeLease& type, NetSchemaFailure* failure = nullptr) noexcept;
+    TryMake(const TypeLease& type, NetSchemaFailure* failure = nullptr,
+            bool numberedObjects = false) noexcept;
 
     // TryMake가 쓴다.
     NetTypeSchema(TypeLease type, UniquePtr<NetSchema> schema) noexcept;
@@ -61,6 +67,12 @@ public:
 
     ROCKS_NETREPLICATION_API FieldRange SchemaFields(uint32 number) const noexcept;
 
+    static constexpr usize NoField = NumericLimits<usize>::Max();
+
+    // path의 값을 나르는 schema 번호다. 경로는 이 타입의 객체에서 시작한다. 복제하지 않는 필드거나
+    // 복제하지 않는 멤버를 지나는 경로면 NoField다.
+    ROCKS_NETREPLICATION_API usize FindField(Span<const PathStep> path) const noexcept;
+
     // 복제 번호 number의 OnReplicated 함수다. 없으면 null이다.
     ROCKS_NETREPLICATION_API const RuntimeReplicatedHandler*
     OnReplicated(uint32 number) const noexcept;
@@ -86,6 +98,11 @@ public:
     ROCKS_NETREPLICATION_API NetSchemaCache() noexcept;
     NetSchemaCache(const NetSchemaCache&) = delete;
     NetSchemaCache& operator=(const NetSchemaCache&) = delete;
+
+    // 이 타입의 객체 참조는 복제하는 객체만 가리킨다(NetSchemaSource::numberedObjects). 파생 타입은
+    // 따로 부른다. 그 타입을 처음 Find하기 전에 부른다. Clear해도 남는다. 두 쪽이 다르면 schema의
+    // 해시가 달라 서로 붙지 않는다. 오류: OutOfMemory.
+    ROCKS_NETREPLICATION_API Result<void> NumberObjectsOf(TypeId type) noexcept;
 
     // 만들지 못한 타입은 같은 등록에 대해 다시 시도하지 않고 같은 오류를 준다(OutOfMemory는 다시
     // 시도한다). 오류는 NetTypeSchema::TryMake와 같다.
@@ -115,6 +132,7 @@ private:
     };
 
     HashMap<TypeId, Entry> entries_;
+    HashSet<TypeId> numbered_;
 };
 
 // schema를 여러 줄로 적는다(net.schema). 첫 줄은 이름·필드 수·상태 크기·해시이고, 다음은 필드마다

@@ -115,6 +115,10 @@ private:
     NetFrameOutcome Judge(const Result<void>& read) noexcept;
     // 상태의 합이 서버와 달랐던 객체의 전체 상태를 청한다(6.39절).
     void RequestMismatched() noexcept;
+    // 올리고 내린 레벨을 알린다(6.54절).
+    void ReportLevels() noexcept;
+    // 서버와 내용이 달라 닫힌다. 이쪽의 명단을 파일로 한 번 남긴다(6.57절).
+    void WriteRosters() noexcept;
     NetStatBlock* Stats() noexcept;
 
     void UpdateResolving() noexcept;
@@ -160,6 +164,8 @@ private:
     // World가 끝나기 시작할 때까지다.
     NetWorldReceiver* receiver_ = nullptr;
     NetTick tick_{1};
+    // 세션이 살아 있는 동안의 마지막 수신 단계다. 닫힌 뒤에는 기다림을 세지 않는다.
+    uint64 settledNs_ = 0;
     // 로컬에서 닫을 때 적은 글이다. 세션은 상대에게만 보낸다.
     String closeText_{NetAllocator()};
     NetCloseReason closeReason_ = NetCloseReason::None;
@@ -173,6 +179,7 @@ private:
     bool triedWorld_ = false;
     bool leftByGame_ = false;
     bool closing_ = false;
+    bool wroteRosters_ = false;
 };
 
 } // namespace rocks::net

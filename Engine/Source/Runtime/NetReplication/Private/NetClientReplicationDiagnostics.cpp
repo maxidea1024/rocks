@@ -10,7 +10,8 @@
 namespace rocks::net {
 
 void NetClientReplication::AttachWriteGuard() noexcept {
-    auto made = UniquePtr<NetClientWriteGuard>::TryMake(NetAllocator(), *this, *registry_, access_);
+    auto made =
+        UniquePtr<NetClientWriteGuard>::TryMake(NetAllocator(), *this, *host_, *registry_, access_);
     if (!made) {
         Log::Warning(LogNetRepl,
                      "Writes to received fields are not reported (net.debug.warn_client_write): "
@@ -24,8 +25,10 @@ void NetClientReplication::AttachWriteGuard() noexcept {
     }
 }
 
-void NetClientReplication::WatchPart(const Part& part) noexcept {
-    if (writeGuard_ && part.made && part.finished) {
+void NetClientReplication::WatchPart(const Slot& slot, const Part& part) noexcept {
+    // 딸린 것은 만든 뒤로 이쪽 게임의 것이다.
+    const bool companion = slot.origin && slot.origin->Get().companion;
+    if (writeGuard_ && !companion && part.made && part.finished) {
         writeGuard_->Watch(store_.Object(part.ref));
     }
 }
@@ -52,21 +55,33 @@ void NetClientReplication::UnwatchAll() noexcept {
 }
 
 NetObjectReference NetClientReplication::FindReference(ObjectHandle object) const noexcept {
+    NetObjectReference released;
     for (uint32 page = 0; !object.IsNull() && page < pages_.Size(); ++page) {
         for (uint32 cell = 0; pages_[page] && cell < PageSlots; ++cell) {
             const Slot& slot = pages_[page]->slots[cell];
             for (usize number = 0; number < slot.parts.Size(); ++number) {
                 const Part& part = slot.parts[number];
-                if ((slot.kept ? part.kept : store_.Object(part.ref)) == object) {
-                    return NetObjectReference{
-                        .object = NetObjectId(page * PageSlots + cell, slot.generation),
-                        .part = PartNumber(slot, number)};
+                // 내린 레벨의 번호는 부분의 타입만 남는다.
+                const ObjectHandle held = slot.kept            ? part.kept
+                                          : part.ref.IsValid() ? store_.Object(part.ref)
+                                                               : ObjectHandle{};
+                if (held != object) {
+                    continue;
                 }
+
+                const NetObjectReference found{
+                    .object = NetObjectId(page * PageSlots + cell, slot.generation),
+                    .part = PartNumber(slot, number)};
+                if (!slot.kept) {
+                    return found;
+                }
+
+                released = found;
             }
         }
     }
 
-    return NetObjectReference{};
+    return released;
 }
 
 void NetClientReplication::NoteStep(StringView step, NetObjectId id, usize part, StringView detail,

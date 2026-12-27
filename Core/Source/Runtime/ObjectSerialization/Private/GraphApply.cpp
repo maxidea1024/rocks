@@ -15,13 +15,15 @@ public:
     GraphApplyContext(Allocator& allocator, const ObjectGraphLoadOptions& options,
                       Array<LoadNode>& nodes, Span<const ObjectHandle> imports) noexcept
         : FieldDecodeContext(options.policy, options.hooks, ReferenceWire), allocator_(allocator),
-          limits_(options.limits), nodes_(nodes), imports_(imports) {
+          limits_(options.limits), nodes_(nodes), imports_(imports),
+          dropped_(options.droppedReference), droppedUser_(options.droppedReferenceUser) {
         SetRecording(false);
     }
 
     void BeginNode(LoadNode& node, uint32 index) noexcept {
         SetObject(node.type, index);
         node_ = &node;
+        index_ = index;
         migration_ = 0;
         name_ = 0;
         class_ = 0;
@@ -189,75 +191,14 @@ public:
 
     Result<DecodedReference> ReadReference(ArchiveReader& reader,
                                            const ReferenceExpectation&) noexcept override {
-        auto local = reader.ReadU32();
-        if (!local) {
-            return Result<DecodedReference>::Failure(local.Error());
-        }
-
-        DecodedReference decoded;
-        decoded.isNull = local.Value() == 0;
-        if (decoded.isNull) {
-            return Result<DecodedReference>::Success(decoded);
-        }
-
-        // 범위는 1단계가 검사했다. 다르면 원본이 바뀐 계약 위반이다. 외부 참조 i는 2b 확인을 지난
-        // imports[i − 1]이다.
-        if ((local.Value() & ExternalReferenceBit) != 0) {
-            const uint32 external = local.Value() & ~ExternalReferenceBit;
-            if (external == 0 || external > imports_.Size()) {
-                return Result<DecodedReference>::Failure(ErrorCode::CorruptData);
-            }
-
-            // null handle import는 미해결이라 그 참조는 null이다(ObjectFoundations 5.4절).
-            decoded.handle = imports_[external - 1];
-            decoded.isNull = decoded.handle.IsNull();
-            return Result<DecodedReference>::Success(decoded);
-        }
-
-        if (local.Value() > nodes_.Size()) {
-            return Result<DecodedReference>::Failure(ErrorCode::CorruptData);
-        }
-
-        // 건너뛴 노드(LP9)는 handle이 없다 — 그 참조는 null이다.
-        decoded.handle = nodes_[local.Value() - 1].handle;
-        decoded.isNull = nodes_[local.Value() - 1].skipped;
-        return Result<DecodedReference>::Success(decoded);
+        return ReadLocal(reader, false);
     }
 
-    // weak 참조는 2a가 만든 노드 handle이거나 외부 참조 i의 imports[i − 1] handle이다(weak 전용
-    // import는 죽은 handle일 수 있다 — 그대로 쓴다, Docs/Design/RocksStrata/
+    // weak 전용 import는 죽은 handle일 수 있다. 그대로 쓴다(Docs/Design/RocksStrata/
     // 17-StructuralChanges.ko.md 17.4절).
     Result<DecodedReference> ReadWeakReference(ArchiveReader& reader,
                                                const ReferenceExpectation&) noexcept override {
-        auto local = reader.ReadU32();
-        if (!local) {
-            return Result<DecodedReference>::Failure(local.Error());
-        }
-
-        DecodedReference decoded;
-        decoded.isNull = local.Value() == 0;
-        if (decoded.isNull) {
-            return Result<DecodedReference>::Success(decoded);
-        }
-
-        if ((local.Value() & ExternalReferenceBit) != 0) {
-            const uint32 external = local.Value() & ~ExternalReferenceBit;
-            if (external == 0 || external > imports_.Size()) {
-                return Result<DecodedReference>::Failure(ErrorCode::CorruptData);
-            }
-
-            decoded.handle = imports_[external - 1];
-            decoded.isNull = decoded.handle.IsNull();
-            return Result<DecodedReference>::Success(decoded);
-        }
-
-        if (local.Value() > nodes_.Size()) {
-            return Result<DecodedReference>::Failure(ErrorCode::CorruptData);
-        }
-
-        decoded.handle = nodes_[local.Value() - 1].handle;
-        decoded.isNull = nodes_[local.Value() - 1].skipped;
-        return Result<DecodedReference>::Success(decoded);
+        return ReadLocal(reader, true);
     }
 
     Result<void> Spend(uint64) noexcept override {
@@ -283,6 +224,44 @@ protected:
     }
 
 private:
+    // 저장된 번호를 2a가 만든 노드의 handle이나 외부 참조 i의 imports[i − 1]로 바꾼다. 건너뛴
+    // 노드(LP9)와 null handle import(미해결 — ObjectFoundations 5.4절)는 null이다.
+    Result<DecodedReference> ReadLocal(ArchiveReader& reader, bool weak) noexcept {
+        auto local = reader.ReadU32();
+        if (!local) {
+            return Result<DecodedReference>::Failure(local.Error());
+        }
+
+        DecodedReference decoded;
+        decoded.isNull = local.Value() == 0;
+        if (decoded.isNull) {
+            return Result<DecodedReference>::Success(decoded);
+        }
+
+        // 범위는 1단계가 검사했다. 다르면 원본이 바뀐 계약 위반이다.
+        const bool external = (local.Value() & ExternalReferenceBit) != 0;
+        const uint32 number = local.Value() & ~ExternalReferenceBit;
+        if (number == 0 || number > (external ? imports_.Size() : nodes_.Size())) {
+            return Result<DecodedReference>::Failure(ErrorCode::CorruptData);
+        }
+
+        decoded.handle = external ? imports_[number - 1] : nodes_[number - 1].handle;
+        decoded.isNull = external ? decoded.handle.IsNull() : nodes_[number - 1].skipped;
+        if (decoded.isNull && dropped_ != nullptr) {
+            PathStep steps[MaxPropertyPathSteps];
+            const GraphDroppedReference dropped{.objectIndex = index_,
+                                                .path = BuildPath(steps),
+                                                .target = external ? number : number - 1,
+                                                .external = external,
+                                                .weak = weak};
+            if (auto noted = dropped_(dropped, droppedUser_); !noted) {
+                return Result<DecodedReference>::Failure(noted.Error());
+            }
+        }
+
+        return Result<DecodedReference>::Success(decoded);
+    }
+
     ArchiveLimits Unlimited() const noexcept {
         ArchiveLimits limits;
         limits.maxTotalBytes = limits_.maxBytes;
@@ -296,7 +275,10 @@ private:
     ObjectGraphLimits limits_;
     const Array<LoadNode>& nodes_;
     Span<const ObjectHandle> imports_;
+    Result<void> (*dropped_)(const GraphDroppedReference&, void*) noexcept;
+    void* droppedUser_;
     LoadNode* node_ = nullptr;
+    uint32 index_ = 0;
     usize migration_ = 0;
     usize name_ = 0;
     // 다음에 소비할 ClassRef 판정 기록의 위치다(리플렉션 B9d2).
