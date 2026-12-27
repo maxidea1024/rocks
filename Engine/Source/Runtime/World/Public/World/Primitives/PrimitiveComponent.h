@@ -1700,8 +1700,17 @@ protected:
     // 형상으로 다시 weld한다(7.1.23절). body가
     // 있으면 BuildBodyGeometry의 새 값으로 형상을 바꾼다. 실패하면 이전 형상을 두고 Warning
     // BodyShapeUpdateFailed다. 그다음 overlap을 갱신한다(UE 형상 setter의 bUpdateOverlaps —
-    // 7.1.11절).
-    void UpdateBodyGeometry() noexcept;
+    // 7.1.11절). 이전 형상을 둔 채 끝났으면 false다.
+    bool UpdateBodyGeometry() noexcept;
+
+    // UpdateBodyGeometry와 같되, 원소가 생기거나 모두 없어지는 변경까지 맞춘다: 물리 상태가 새로
+    // 필요하면 만들고(weld할 자손도 다시 합친다) 필요 없어지면 지운다. 등록 전이면 아무것도 하지
+    // 않는다. body를 만들지 못했거나 이전 형상을 두었으면 false다(원인은 Warning으로 남는다).
+    //
+    // 사용 예(실행 중에 원소 수가 바뀌는 파생):
+    //   convexes_.Clear();
+    //   (void)RefreshBodyGeometry();
+    bool RefreshBodyGeometry() noexcept;
 
     // bodySettings.simulatePhysics 값만 바꾼다(떼기·body 변경 없음 — SetSimulatePhysics를
     // 재정의하는 파생이 쓴다, PhysicsModule 9.5절 PH9d2).

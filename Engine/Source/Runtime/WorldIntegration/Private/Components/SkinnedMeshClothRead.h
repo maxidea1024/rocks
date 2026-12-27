@@ -21,7 +21,8 @@ struct SkinnedMeshShared;
 // 오류: 할당 실패(OutOfMemory)뿐이다. 천 데이터 검증 위반·physics asset 풀기 실패·검증 위반·꺼내기
 // 실패는 Warning(`Skinned mesh {Mesh} clothing is not used: ...`)을 남기고 천 몫 전체(cloth·모든
 // LOD clothDataIndices)를 비운 채 성공한다(CXD35 — 메시는 skin으로 그린다).
-Result<void> ReadSkinnedMeshCloth(const SkeletalMesh& mesh, ObjectRegistry* registry,
-                                  SkinnedMeshShared& out) noexcept;
+ROCKS_WORLDINTEGRATION_API Result<void> ReadSkinnedMeshCloth(const SkeletalMesh& mesh,
+                                                             ObjectRegistry* registry,
+                                                             SkinnedMeshShared& out) noexcept;
 
 } // namespace rocks

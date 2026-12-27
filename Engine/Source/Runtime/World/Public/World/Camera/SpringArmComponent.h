@@ -227,11 +227,9 @@ private:
     template <typename Param, typename Value>
     Result<void> ChangeArm(Result<void> (SpringArmComponent::*assign)(Param) noexcept,
                            const Value& value) noexcept {
-        const bool held = HoldEditEffect(EditEffect::Rebuild);
+        HoldEditEffect(EditEffect::Rebuild);
         auto assigned = (this->*assign)(value);
-        if (!held) {
-            ReleaseEditEffect(EditEffect::Rebuild);
-        }
+        ReleaseEditEffect(EditEffect::Rebuild);
 
         return assigned;
     }

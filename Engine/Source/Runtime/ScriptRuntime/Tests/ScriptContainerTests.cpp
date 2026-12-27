@@ -24,7 +24,7 @@ namespace script_container_tests_file {
 
 namespace {
 
-constexpr usize SchemaBytes = 4096;
+constexpr usize SchemaBytes = 8192;
 
 constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
@@ -48,7 +48,15 @@ constexpr StringView SchemaText =
   { "name": "CopyNames", "id": @{ContainerTarget:CopyNames}, "returns": "Array<string>" },
   { "name": "CopyPoints", "id": @{ContainerTarget:CopyPoints}, "returns": "Array<vec3>" },
   { "name": "CopyInners", "id": @{ContainerTarget:CopyInners}, "returns": "Array<Inner>" },
-  { "name": "CopyFriends", "id": @{ContainerTarget:CopyFriends}, "returns": "Array<StructTarget>" } ] },
+  { "name": "CopyFriends", "id": @{ContainerTarget:CopyFriends}, "returns": "Array<StructTarget>" },
+  { "name": "StoreNumbers", "id": @{ContainerTarget:StoreNumbers}, "parameters": [ { "name": "values", "type": "Array<int32>" } ] },
+  { "name": "StoreNames", "id": @{ContainerTarget:StoreNames}, "parameters": [ { "name": "values", "type": "Array<string>" } ] },
+  { "name": "StorePoints", "id": @{ContainerTarget:StorePoints}, "parameters": [ { "name": "values", "type": "Array<vec3>" } ] },
+  { "name": "StoreInners", "id": @{ContainerTarget:StoreInners}, "parameters": [ { "name": "values", "type": "Array<Inner>" } ] },
+  { "name": "StoreFriends", "id": @{ContainerTarget:StoreFriends}, "parameters": [ { "name": "values", "type": "Array<StructTarget>" } ] },
+  { "name": "StoreMixed", "id": @{ContainerTarget:StoreMixed}, "parameters": [ { "name": "first", "type": "int32" },
+    { "name": "newPoints", "type": "Array<vec3>" }, { "name": "text", "type": "string" },
+    { "name": "newNumbers", "type": "Array<int32>" }, { "name": "scale", "type": "float64" } ], "returns": "int32" } ] },
 { "name": "Link", "id": @{ScriptLink}, "kind": "struct", "fields": [
   { "name": "Target", "id": @{ScriptLink.target}, "type": "StructTarget?", "access": "readWrite" },
   { "name": "Count", "id": @{ScriptLink.count}, "type": "int32", "access": "readWrite" } ] }
@@ -186,13 +194,49 @@ constexpr StringView Program = R"(class Bag : ContainerTarget {
         return CopyFriends()[0] != null;
     }
 }
+
+class Sender : ContainerTarget {
+    fn SendAll(friend: StructTarget?) {
+        StoreNumbers([7, -2, 5]);
+        StoreNames(["x", "", "long enough to leave the inline buffer"]);
+        StorePoints([vec3(1.0, 2.0, 3.0), vec3(-4.0, 5.5, 6.0)]);
+        StoreInners([Inner(Depth: 4, Tag: "a"), Inner(Depth: 9)]);
+        if (let f = friend) {
+            StoreFriends([f, f]);
+        }
+    }
+
+    fn SendEmpty() {
+        StoreNumbers([]);
+        StoreNames([]);
+        StorePoints([]);
+        StoreInners([]);
+        StoreFriends([]);
+    }
+
+    fn SendMixed(): int32 {
+        return StoreMixed(100, [vec3(0.0, 0.0, 8.0)], "four", [1, 2], 30.0);
+    }
+
+    fn SendOwnField(): int {
+        StoreNumbers([1, 2, 3]);
+        StoreNumbers(Numbers);
+        return Numbers.Count;
+    }
+
+    fn SendTooLarge() {
+        StorePoints([vec3(1.0e200, 0.0, 0.0)]);
+    }
+}
 )";
 
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
-{ "kind": "type", "name": "Game/Main.Bag", "id": "00000000000000000000000000000b01", "aliases": [], "retired": false }
+{ "kind": "type", "name": "Game/Main.Bag", "id": "00000000000000000000000000000b01", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Sender", "id": "00000000000000000000000000000b02", "aliases": [], "retired": false }
 ] })json";
 
 constexpr TypeId BagType{0, 0xb01};
+constexpr TypeId SenderType{0, 0xb02};
 
 const ContainerTarget* Read(ObjectRegistry& registry, ObjectHandle handle) noexcept {
     auto borrow = registry.Resolve<ContainerTarget>(registry.OwnerAccess(), handle);
@@ -431,13 +475,148 @@ TEST(ScriptContainer_MapsContainerFields) {
             CHECK(host.Bind(request, why).Error() == ErrorCode::Unsupported);
 
             // 묶기: Array 결과의 원소 글자가 어긋나면 거부한다(엔진 원소는 i32).
-            request.kind = sparks::BytecodeRefKind::Function;
+            request.kind = sparks::BytecodeRefKind::NativeFunction;
             const Guid copyNumbers = FunctionIdOf(types, "CopyNumbers");
             request.id = sparks::BytecodeStableId{copyNumbers.high, copyNumbers.low};
             request.name = "ContainerTarget.CopyNumbers";
             request.descriptor = "x>A<i64>";
             why.Clear();
-            CHECK(!host.Bind(request, why));
+            CHECK(host.Bind(request, why).Error() == ErrorCode::InvalidArgument);
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
+// 스크립트가 엔진 함수에 배열을 넘긴다(27장 31.6절): 원소 종류마다 C++ 값, 빈 배열, 다른 인자와
+// 섞인 순서, 자기 필드를 읽은 배열, 엔진 정밀도를 넘는 원소와 어긋난 서술자의 거부.
+TEST(ScriptContainer_PassesArraysToEngineFunctions) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    {
+        ObjectRegistry registry(allocator, types, {0x5344, 8});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<SchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, {}, SchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), Program, "Main.spark", Manifest);
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        if (!linked) {
+            FailWith("link", reason.View());
+        }
+
+        REQUIRE(linked);
+        REQUIRE(runtime.RegisterClasses(*linked.Value(), reason));
+        {
+            auto sender = registry.NewObject<ContainerTarget>(access, SenderType, {}, {});
+            auto friendObject =
+                registry.NewObject<StructTarget>(access, TypeIdOf<StructTarget>(), {}, {});
+            REQUIRE(sender);
+            REQUIRE(friendObject);
+            const ObjectHandle handle = sender.Value().Handle();
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(handle).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            const auto ends = [&](StringView name, Span<const uint64> refs,
+                                  sparks::VmOutcome outcome) noexcept {
+                auto called = runtime.Session().Call(instance, *linked.Value(),
+                                                     FunctionNamed(*module, name), {}, refs, {});
+                return called && called.Value().outcome == outcome;
+            };
+            const auto returned = [&]() noexcept {
+                return runtime.Session().Execution().ReturnedSlots()[0];
+            };
+
+            const uint64 friendRef[] = {runtime.Host().ToVm(friendObject.Value().Handle()).Value()};
+            REQUIRE(ends("Sender.SendAll", friendRef, sparks::VmOutcome::Returned));
+            {
+                const ContainerTarget* fields = Read(registry, handle);
+                REQUIRE(fields);
+                REQUIRE(fields->numbers.Size() == 3);
+                CHECK(fields->numbers[0] == 7 && fields->numbers[1] == -2 &&
+                      fields->numbers[2] == 5);
+                REQUIRE(fields->names.Size() == 3);
+                CHECK(fields->names[0].View() == StringView("x"));
+                CHECK(fields->names[1].IsEmpty());
+                CHECK(fields->names[2].View() ==
+                      StringView("long enough to leave the inline buffer"));
+                REQUIRE(fields->points.Size() == 2);
+                CHECK(fields->points[0].x == 1.0f && fields->points[0].y == 2.0f &&
+                      fields->points[0].z == 3.0f);
+                CHECK(fields->points[1].x == -4.0f && fields->points[1].y == 5.5f &&
+                      fields->points[1].z == 6.0f);
+                REQUIRE(fields->inners.Size() == 2);
+                CHECK(fields->inners[0].depth == 4);
+                CHECK(fields->inners[0].tag.View() == StringView("a"));
+                CHECK(fields->inners[1].depth == 9);
+                CHECK(fields->inners[1].tag.View() == StringView("inner"));
+                REQUIRE(fields->friends.Size() == 2);
+                CHECK(fields->friends[0].Handle() == friendObject.Value().Handle());
+                CHECK(fields->friends[1].Handle() == friendObject.Value().Handle());
+            }
+
+            // 다른 bank의 인자 사이에 낀 배열이다(100 + 4 byte + 30).
+            REQUIRE(ends("Sender.SendMixed", {}, sparks::VmOutcome::Returned));
+            CHECK(returned() == 134);
+            {
+                const ContainerTarget* fields = Read(registry, handle);
+                REQUIRE(fields);
+                REQUIRE(fields->points.Size() == 1);
+                CHECK(fields->points[0].z == 8.0f);
+                REQUIRE(fields->numbers.Size() == 2);
+                CHECK(fields->numbers[0] == 1 && fields->numbers[1] == 2);
+            }
+
+            // 필드를 읽은 배열을 그 필드를 비우는 함수에 넘긴다(인자는 필드와 다른 저장소다).
+            REQUIRE(ends("Sender.SendOwnField", {}, sparks::VmOutcome::Returned));
+            CHECK(returned() == 3);
+
+            // float로 담을 수 없는 원소는 계약 위반이고 함수를 부르지 않는다(필드 그대로).
+            CHECK(ends("Sender.SendTooLarge", {}, sparks::VmOutcome::Faulted));
+            {
+                const ContainerTarget* fields = Read(registry, handle);
+                REQUIRE(fields);
+                REQUIRE(fields->points.Size() == 1);
+                CHECK(fields->points[0].z == 8.0f);
+            }
+
+            REQUIRE(ends("Sender.SendEmpty", {}, sparks::VmOutcome::Returned));
+            {
+                const ContainerTarget* fields = Read(registry, handle);
+                REQUIRE(fields);
+                CHECK(fields->numbers.IsEmpty() && fields->names.IsEmpty() &&
+                      fields->points.IsEmpty() && fields->inners.IsEmpty() &&
+                      fields->friends.IsEmpty());
+            }
+
+            // 묶기: 배열 인자의 원소 글자가 어긋나면 거부하고 같으면 받는다.
+            ScriptHost host(allocator, registry, access);
+            StringBuilder<256> why(allocator);
+            sparks::VmBindRequest request;
+            request.kind = sparks::BytecodeRefKind::NativeFunction;
+            request.owner = sparks::BytecodeStableId{TypeIdOf<ContainerTarget>().high,
+                                                     TypeIdOf<ContainerTarget>().low};
+            const Guid store = FunctionIdOf(types, "StoreNumbers");
+            request.id = sparks::BytecodeStableId{store.high, store.low};
+            request.name = "ContainerTarget.StoreNumbers";
+            request.descriptor = "x,A<i64>>void";
+            CHECK(host.Bind(request, why).Error() == ErrorCode::InvalidArgument);
+            request.descriptor = "x,A<i32>>void";
+            why.Clear();
+            CHECK(host.Bind(request, why));
         }
 
         REQUIRE(registry.Shutdown(access));

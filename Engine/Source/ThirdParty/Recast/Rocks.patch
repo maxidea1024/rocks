@@ -18,7 +18,7 @@ index 4c1277d..db74c8e 100644
  	const dtNavMeshParams* getParams() const;
  
 diff --git a/Detour/Include/DetourNavMeshQuery.h b/Detour/Include/DetourNavMeshQuery.h
-index 101b3c8..9913448 100644
+index 101b3c8..0dd3bce 100644
 --- a/Detour/Include/DetourNavMeshQuery.h
 +++ b/Detour/Include/DetourNavMeshQuery.h
 @@ -192,6 +192,22 @@ public:
@@ -44,13 +44,14 @@ index 101b3c8..9913448 100644
  	/// Finds the straight path from the start to the end position within the polygon corridor.
  	///  @param[in]		startPos			Path start position. [(x, y, z)]
  	///  @param[in]		endPos				Path end position. [(x, y, z)]
-@@ -229,6 +245,16 @@ public:
+@@ -229,12 +245,28 @@ public:
  								const float* startPos, const float* endPos,
  								const dtQueryFilter* filter, const unsigned int options = 0);
  
 +	/// ROCKS: Initializes a sliced path query like the overload above with a caller heuristic scale and cost limit, the
 +	/// same as the findPath overload with them (Rocks.patch, Docs/Design/Navigation decision ND43; Unreal Engine changed
-+	/// the same function). The overload above uses heuristicScale 0.999 and no cost limit.
++	/// the same function). The overload above uses heuristicScale 0.999 and no cost limit. Both overloads accept endRef 0
++	/// like findPath: the search heads for the unprojected endPos (Docs/Design/Navigation 10.3.1).
 +	///  @param[in]		heuristicScale	Scale of the straight distance heuristic. [Limit: > 0]
 +	///  @param[in]		costLimit		A node whose total (cost plus heuristic) exceeds this is not expanded. [Limit: >= 0]
 +	dtStatus initSlicedFindPath(dtPolyRef startRef, dtPolyRef endRef,
@@ -61,7 +62,18 @@ index 101b3c8..9913448 100644
  	/// Updates an in-progress sliced path query.
  	///  @param[in]		maxIter		The maximum number of iterations to perform.
  	///  @param[out]	doneIters	The actual number of iterations completed. [opt]
-@@ -375,6 +401,48 @@ public:
+ 	/// @returns The status flags for the query.
+ 	dtStatus updateSlicedFindPath(const int maxIter, int* doneIters);
+ 
++	/// ROCKS: Returns the node nearest to the end the sliced path query has reached so far, 0 before a search (Unreal
++	/// Engine getCurrentBestResult, Docs/Design/Navigation 10.3.1). It belongs to #getNodePool and is valid until the
++	/// next call that changes the query.
++	const struct dtNode* getSlicedBestNode() const { return m_query.lastBestNode; }
++
+ 	/// Finalizes and returns the results of a sliced path query.
+ 	///  @param[out]	path		An ordered list of polygon references representing the path. (Start to end.) 
+ 	///  							[(polyRef) * @p pathCount]
+@@ -375,6 +407,48 @@ public:
  									dtPolyRef* resultRef, dtPolyRef* resultParent,
  									int* resultCount, const int maxResult) const;
  
@@ -110,7 +122,7 @@ index 101b3c8..9913448 100644
  	/// Moves from the start to the end position constrained to the navigation mesh.
  	///  @param[in]		startRef		The reference id of the start polygon.
  	///  @param[in]		startPos		A position of the mover within the start polygon. [(x, y, x)]
-@@ -520,6 +588,11 @@ public:
+@@ -520,6 +594,11 @@ public:
  	/// @return The navigation mesh the query object is using.
  	const dtNavMesh* getAttachedNavMesh() const { return m_nav; }
  
@@ -122,7 +134,7 @@ index 101b3c8..9913448 100644
  	/// @}
  	
  private:
-@@ -532,8 +605,6 @@ private:
+@@ -532,8 +611,6 @@ private:
  							 const dtQueryFilter* filter, dtPolyQuery* query) const;
  
  	/// Returns portal points between two polygons.
@@ -131,7 +143,7 @@ index 101b3c8..9913448 100644
  	dtStatus getPortalPoints(dtPolyRef from, const dtPoly* fromPoly, const dtMeshTile* fromTile,
  							 dtPolyRef to, const dtPoly* toPoly, const dtMeshTile* toTile,
  							 float* left, float* right) const;
-@@ -569,6 +640,8 @@ private:
+@@ -569,6 +646,8 @@ private:
  		const dtQueryFilter* filter;
  		unsigned int options;
  		float raycastLimitSqr;
@@ -230,7 +242,7 @@ index 2240526..af952db 100644
  {
  	// Make sure the data is in right format.
 diff --git a/Detour/Source/DetourNavMeshQuery.cpp b/Detour/Source/DetourNavMeshQuery.cpp
-index cebe26b..20c1946 100644
+index cebe26b..994f668 100644
 --- a/Detour/Source/DetourNavMeshQuery.cpp
 +++ b/Detour/Source/DetourNavMeshQuery.cpp
 @@ -974,6 +974,17 @@ dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
@@ -321,7 +333,7 @@ index cebe26b..20c1946 100644
  {
  	dtAssert(m_nav);
  	dtAssert(m_nodePool);
-@@ -1233,11 +1262,15 @@ dtStatus dtNavMeshQuery::initSlicedFindPath(dtPolyRef startRef, dtPolyRef endRef
+@@ -1233,11 +1262,16 @@ dtStatus dtNavMeshQuery::initSlicedFindPath(dtPolyRef startRef, dtPolyRef endRef
  	m_query.filter = filter;
  	m_query.options = options;
  	m_query.raycastLimitSqr = FLT_MAX;
@@ -329,8 +341,10 @@ index cebe26b..20c1946 100644
 +	m_query.costLimit = costLimit; // ROCKS: caller cost limit
  	
  	// Validate input
-+	// ROCKS: the scale must be positive and the limit not negative (NaN fails both).
- 	if (!m_nav->isValidPolyRef(startRef) || !m_nav->isValidPolyRef(endRef) ||
+-	if (!m_nav->isValidPolyRef(startRef) || !m_nav->isValidPolyRef(endRef) ||
++	// ROCKS: the scale must be positive and the limit not negative (NaN fails both). endRef 0 heads for the unprojected
++	// endPos like findPath.
++	if (!m_nav->isValidPolyRef(startRef) || (endRef && !m_nav->isValidPolyRef(endRef)) ||
  		!startPos || !dtVisfinite(startPos) ||
 -		!endPos || !dtVisfinite(endPos) || !filter)
 +		!endPos || !dtVisfinite(endPos) ||
@@ -338,7 +352,7 @@ index cebe26b..20c1946 100644
  	{
  		return DT_FAILURE | DT_INVALID_PARAM;
  	}
-@@ -1265,7 +1298,7 @@ dtStatus dtNavMeshQuery::initSlicedFindPath(dtPolyRef startRef, dtPolyRef endRef
+@@ -1265,7 +1299,7 @@ dtStatus dtNavMeshQuery::initSlicedFindPath(dtPolyRef startRef, dtPolyRef endRef
  	dtVcopy(startNode->pos, startPos);
  	startNode->pidx = 0;
  	startNode->cost = 0;
@@ -347,7 +361,43 @@ index cebe26b..20c1946 100644
  	startNode->id = startRef;
  	startNode->flags = DT_NODE_OPEN;
  	m_openList->push(startNode);
-@@ -1439,7 +1472,7 @@ dtStatus dtNavMeshQuery::updateSlicedFindPath(const int maxIter, int* doneIters)
+@@ -1283,7 +1317,8 @@ dtStatus dtNavMeshQuery::updateSlicedFindPath(const int maxIter, int* doneIters)
+ 		return m_query.status;
+ 
+ 	// Make sure the request is still valid.
+-	if (!m_nav->isValidPolyRef(m_query.startRef) || !m_nav->isValidPolyRef(m_query.endRef))
++	// ROCKS: endRef 0 is allowed (initSlicedFindPath).
++	if (!m_nav->isValidPolyRef(m_query.startRef) || (m_query.endRef && !m_nav->isValidPolyRef(m_query.endRef)))
+ 	{
+ 		m_query.status = DT_FAILURE;
+ 		return DT_FAILURE;
+@@ -1377,8 +1412,15 @@ dtStatus dtNavMeshQuery::updateSlicedFindPath(const int maxIter, int* doneIters)
+ 			if (!m_query.filter->passFilter(neighbourRef, neighbourTile, neighbourPoly))
+ 				continue;
+ 			
++			// ROCKS: without any angle this search visits the same nodes in the same order as findPath, so a tile
++			// boundary gets its own node per crossing side and a shared parent does not stop the expansion.
++			const bool anyAngle = (m_query.options & DT_FINDPATH_ANY_ANGLE) != 0;
++			unsigned char crossSide = 0;
++			if (!anyAngle && bestTile->links[i].side != 0xff)
++				crossSide = bestTile->links[i].side >> 1;
++
+ 			// get the neighbor node
+-			dtNode* neighbourNode = m_nodePool->getNode(neighbourRef, 0);
++			dtNode* neighbourNode = m_nodePool->getNode(neighbourRef, crossSide);
+ 			if (!neighbourNode)
+ 			{
+ 				m_query.status |= DT_OUT_OF_NODES;
+@@ -1386,7 +1428,7 @@ dtStatus dtNavMeshQuery::updateSlicedFindPath(const int maxIter, int* doneIters)
+ 			}
+ 			
+ 			// do not expand to nodes that were already visited from the same parent
+-			if (neighbourNode->pidx != 0 && neighbourNode->pidx == bestNode->pidx)
++			if (anyAngle && neighbourNode->pidx != 0 && neighbourNode->pidx == bestNode->pidx)
+ 				continue;
+ 
+ 			// If the node is visited the first time, calculate node position.
+@@ -1439,7 +1481,7 @@ dtStatus dtNavMeshQuery::updateSlicedFindPath(const int maxIter, int* doneIters)
  			}
  			else
  			{
@@ -356,7 +406,7 @@ index cebe26b..20c1946 100644
  			}
  			
  			const float total = cost + heuristic;
-@@ -1450,6 +1483,9 @@ dtStatus dtNavMeshQuery::updateSlicedFindPath(const int maxIter, int* doneIters)
+@@ -1450,6 +1492,9 @@ dtStatus dtNavMeshQuery::updateSlicedFindPath(const int maxIter, int* doneIters)
  			// The node is already visited and process, and the new result is worse, skip.
  			if ((neighbourNode->flags & DT_NODE_CLOSED) && total >= neighbourNode->total)
  				continue;
@@ -366,7 +416,24 @@ index cebe26b..20c1946 100644
  			
  			// Add or update the node.
  			neighbourNode->pidx = foundShortCut ? bestNode->pidx : m_nodePool->getNodeIdx(bestNode);
-@@ -3271,6 +3307,352 @@ dtStatus dtNavMeshQuery::findLocalNeighbourhood(dtPolyRef startRef, const float*
+@@ -1616,7 +1661,15 @@ dtStatus dtNavMeshQuery::finalizeSlicedFindPathPartial(const dtPolyRef* existing
+ 		dtNode* node = 0;
+ 		for (int i = existingSize-1; i >= 0; --i)
+ 		{
+-			m_nodePool->findNodes(existing[i], &node, 1);
++			// ROCKS: a polygon can have a node per crossing side. Take the cheapest one that was reached; a node the
++			// cost limit kept out has no path back to the start.
++			dtNode* states[DT_MAX_STATES_PER_NODE];
++			const unsigned int stateCount = m_nodePool->findNodes(existing[i], states, DT_MAX_STATES_PER_NODE);
++			for (unsigned int j = 0; j < stateCount; ++j)
++			{
++				if (states[j]->flags != 0 && (!node || states[j]->total < node->total))
++					node = states[j];
++			}
+ 			if (node)
+ 				break;
+ 		}
+@@ -3271,6 +3324,352 @@ dtStatus dtNavMeshQuery::findLocalNeighbourhood(dtPolyRef startRef, const float*
  	return status;
  }
  

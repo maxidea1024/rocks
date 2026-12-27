@@ -19,7 +19,7 @@ UE 5.8 원본: `SOM/Private/SmartObjectSubsystem.cpp`·`SmartObjectRuntime.cpp`�
 
 ### 4.2 `SmartObjectSubsystem`
 
-World subsystem이다. 게임 스레드 전용이다. 게임 World에만 만든다. UE는 네트워크 클라이언트 World에도 만들지 않는다. Rocks의 World는 아직 자기 네트워크 모드를 모르므로, 네트워킹이 그것을 World에 알릴 때 맞춘다.
+World subsystem이다. 게임 스레드 전용이다. 게임 World와 편집 World에 만든다. 편집 World에서는 시험할 때만 돈다(8.5절). UE는 네트워크 클라이언트 World에도 만들지 않는다. Rocks의 World는 아직 자기 네트워크 모드를 모르므로, 네트워킹이 그것을 World에 알릴 때 맞춘다.
 
 | 때 | 동작 |
 |---|---|

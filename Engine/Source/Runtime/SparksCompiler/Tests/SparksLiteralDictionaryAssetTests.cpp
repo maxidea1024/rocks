@@ -93,6 +93,10 @@ constexpr StringView AssetDictionary = R"({
 }
 )";
 
+// 키의 고정 버퍼(128 byte)보다 긴 경로를 만드는 구성 요소의 수와, 그 경로가 들어가는 크기다.
+constexpr usize LongAssetPathParts = 14;
+constexpr usize LongAssetPathBytes = 256;
+
 } // namespace
 
 // 읽기와 질의: 경로는 byte 순, 타입 이름, 대소문자 무시 키로 찾기(비ASCII 포함), 경로 규칙에 맞지
@@ -233,9 +237,16 @@ TEST(SparksLiteralDictionary_AssetsAllocationFailure) {
         REQUIRE(id);
         LiteralDictionary dictionary(allocator);
         REQUIRE(ReadLiteralDictionary(sources, id.Value(), diagnostics, dictionary));
+        // 짧은 경로의 키는 할당하지 않는다. 키의 고정 버퍼보다 긴 경로를 쓴다.
+        StringBuilder<LongAssetPathBytes> path(allocator);
+        path.Append("/Game/Props/\xC3\x85ngel");
+        for (usize part = 0; part < LongAssetPathParts; ++part) {
+            path.Append("/Props\xC3\x85ngel");
+        }
+
         allocator.FailOnAttempt(1);
         usize index = 0;
-        auto failed = dictionary.FindAsset("/Game/Props/\xC3\x85ngel", index);
+        auto failed = dictionary.FindAsset(path.View(), index);
         CHECK(!failed && failed.Error() == ErrorCode::OutOfMemory);
         allocator.DisableFailure();
     }

@@ -11,10 +11,11 @@ namespace rocks::smart_object_test {
 inline constexpr uint64 CookedContextHigh = 0x534d4f434f4f4bull; // "SMOCOOK"
 
 // 자리가 slots개인 정의의 다른 판이다. 자리가 없으면 실행 사본을 만들지 못한다. AssetSeatScene보다
-// 오래 살아야 한다.
+// 오래 살아야 한다. refreshable이면 다른 판으로 다시 저장할 수 있다.
 struct SeatVersion {
-    explicit SeatVersion(uint32 slots) noexcept
+    explicit SeatVersion(uint32 slots, bool refreshable = false) noexcept
         : definitions(PackageKind::Cooked), cooked(definitions.env, CookedContextHigh) {
+        cooked.refreshable = refreshable;
         ready = definitions.Ready() &&
                 definitions.Add(definitions.definition, &SmartObjectDefinition::defaultBehaviors,
                                 definitions.Behavior<TestSlotBehavior>(1));
