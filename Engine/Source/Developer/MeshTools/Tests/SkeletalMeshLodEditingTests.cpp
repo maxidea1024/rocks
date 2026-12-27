@@ -129,6 +129,10 @@ TEST(SkeletalMeshLodEditing_RejectsBadEdits) {
             return !result && result.Error() == ErrorCode::InvalidArgument;
         };
         CHECK(invalid(Write(mesh, 3, Reduction(0, 0.1f), {}, lost)));
+        // 기준은 앞 LOD거나, 제 원본이 있을 때의 자기 번호다.
+        CHECK(invalid(Write(mesh, 1, Reduction(1, 0.1f), {}, lost)));
+        CHECK(invalid(Write(mesh, 1, Reduction(2, 0.1f), {}, lost)));
+        CHECK(invalid(Write(mesh, 1, Reduction(-1, 0.1f), {}, lost)));
         CHECK(invalid(SetCount(mesh, 0, lost)));
         CHECK(invalid(SetCount(mesh, SkeletalMeshMaxLods + 1, lost)));
         CHECK(invalid(RemoveSkeletalMeshLod(mesh, 0, {}, lost)));
@@ -184,6 +188,65 @@ TEST(SkeletalMeshLodEditing_AddsLods) {
         REQUIRE(map.Size() == 3);
         CHECK(map[0] == 0 && map[1] == ClothNoLod && map[2] == ClothNoLod);
     }));
+}
+
+// 앞 LOD의 baked 원본과 새 LOD의 원본이 묶음 차례가 다르면 머티리얼 맵은 이름을 따라간다. 짝이 없는
+// 묶음은 기준 LOD의 값이다.
+TEST(SkeletalMeshLodEditing_AddedLodMapsMaterialsByName) {
+    constexpr StringView HatCape[] = {"Hat", "Cape"};
+    for (const bool paired : {true, false}) {
+        CookScene scene;
+        REQUIRE(scene.ready && MakeReduced(scene, 14, 2));
+        Array<LostClothBinding> lost(scene.allocator);
+        REQUIRE(EditMesh(scene, [&](SkeletalMesh& mesh) noexcept {
+            SkeletalMeshSourceLod& baked = mesh.sourceLods[1];
+            baked.hasBakedSource = true;
+            REQUIRE(StoreSheetOf(scene, baked.bakedSource, 8, true));
+            for (const int32 slot : {2, 0}) {
+                REQUIRE(baked.lodMaterialMap.TryPushBack(slot) &&
+                        mesh.sourceLods[0].lodMaterialMap.TryPushBack(1));
+            }
+
+            const Span<const StringView> bakedNames =
+                paired ? Span<const StringView>(HatBody) : Span<const StringView>(HatCape);
+            const SkeletalLodGroupNames names[] = {{.source = BodyHat, .bakedSource = {}},
+                                                   {.source = {}, .bakedSource = bakedNames}};
+            REQUIRE(ApplySkeletalMeshLodSettings(
+                mesh, {.lodCount = 4, .changes = {}, .groups = names}, lost));
+            for (const uint32 lod : {2u, 3u}) {
+                const Array<int32>& map = mesh.sourceLods[lod].lodMaterialMap;
+                REQUIRE(map.Size() == 2 && mesh.sourceLods[lod].reduction.baseLod == 0);
+                CHECK(map[0] == (paired ? 0 : 1) && map[1] == 2);
+            }
+        }));
+    }
+}
+
+// LOD 0을 줄이던 LOD가 제 원본으로 돌아오면, 이어받던 값이 이름을 따라 자기 값으로 적힌다. 빠졌던
+// 섹션은 돌아오지 않는다.
+TEST(SkeletalMeshLodEditing_ReturnsToItsOwnSource) {
+    for (const bool hidden : {true, false}) {
+        CookScene scene;
+        REQUIRE(scene.ready && MakeReduced(scene, 15, 2));
+        Array<LostClothBinding> lost(scene.allocator);
+        REQUIRE(EditMesh(scene, [&](SkeletalMesh& mesh) noexcept {
+            REQUIRE(MakeAuthored(scene, mesh, 1, SheetCells, true));
+            mesh.sourceLods[1].reduction = Reduction(0, 0.5f);
+            MeshSectionInfoEntry hat = EntryFor(0, 1, 1);
+            hat.info.disabled = hidden;
+            hat.info.generateUpToLodIndex = hidden ? -1 : 0;
+            REQUIRE(mesh.sectionInfo.TryPushBack(NoShadow(0, 0, 2)) &&
+                    mesh.sectionInfo.TryPushBack(hat));
+            const SkeletalLodGroupNames names[] = {{.source = BodyHat, .bakedSource = {}},
+                                                   {.source = HatBody, .bakedSource = {}}};
+            REQUIRE(Write(mesh, 1, NotReduced(1), names, lost));
+            CHECK(SkeletalMeshSectionLod(mesh, 1) == 1 && EntryCount(mesh, 0) == 2);
+            const MeshSectionInfo first = SkeletalMeshSectionInfoForEdit(mesh, 1, 0);
+            const MeshSectionInfo second = SkeletalMeshSectionInfoForEdit(mesh, 1, 1);
+            CHECK(first.materialIndex == 1 && first.castShadow && first.disabled);
+            CHECK(second.materialIndex == 2 && !second.castShadow && !second.disabled);
+        }));
+    }
 }
 
 // 다른 LOD를 줄이던 LOD 뒤에는 그 설정의 사본이 온다(바꾼 설정과 함께 적용).
@@ -356,7 +419,8 @@ TEST(SkeletalMeshLodEditing_RemovedLodHandsOverItsSource) {
         gone.reduction = Reduction(1, 0.8f);
         gone.build.useHighPrecisionSkinWeights = true;
         gone.importedWithBase = true;
-        REQUIRE(gone.importFile.path.TryAssign("Lods/Body.fbx"));
+        REQUIRE(gone.importFile.path.TryAssign("Lods/Body.fbx") &&
+                gone.morphFiles.TryPushBack(SkeletalMeshMorphFile(scene.allocator)));
         // LOD 3도 LOD 1을 줄인다. 섹션 1은 LOD 1에서 껐다.
         mesh.sourceLods[3].reduction = Reduction(1, 0.25f);
         MeshSectionInfoEntry off = EntryFor(1, 1, 1);
@@ -375,7 +439,7 @@ TEST(SkeletalMeshLodEditing_RemovedLodHandsOverItsSource) {
         REQUIRE(RemoveSkeletalMeshLod(mesh, 1, {}, lost) && mesh.sourceLods.Size() == 3);
         const SkeletalMeshSourceLod& heir = mesh.sourceLods[1];
         CHECK(heir.hasSource && heir.reduction.baseLod == 1 && heir.importedWithBase &&
-              heir.build.useHighPrecisionSkinWeights &&
+              heir.build.useHighPrecisionSkinWeights && heir.morphFiles.Size() == 1 &&
               heir.importFile.path.View() == StringView("Lods/Body.fbx") &&
               heir.source.triangleCount == 12u * 12 * 2 &&
               Near(heir.reduction.percentTriangles, 0.4));
@@ -435,6 +499,35 @@ TEST(SkeletalMeshLodEditing_RemovedReducedLodKeepsSizes) {
         CHECK(dropped.disabled && dropped.generateUpToLodIndex == 1 &&
               !SkeletalMeshSectionInfoForEdit(mesh, 0, 1).disabled);
         CHECK(!mesh.sourceLods[1].hasSource && !mesh.sourceLods[2].hasSource);
+    }));
+}
+
+// 뒤 LOD는 앞자리의 화면 크기를 받는다. 전에 결과를 줄이지 않던 절대 수는 전의 결과까지 줄어,
+// 기준이 커져도 결과가 커지지 않는다.
+TEST(SkeletalMeshLodEditing_RemovedLodKeepsScreensAndLimits) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakeReduced(scene, 16, 4));
+    Array<LostClothBinding> lost(scene.allocator);
+    REQUIRE(EditMesh(scene, [&](SkeletalMesh& mesh) noexcept {
+        constexpr float screens[] = {1.0f, 0.5f, 0.25f, 0.1f};
+        for (usize lod = 0; lod < 4; ++lod) {
+            mesh.sourceLods[lod].screenSize.defaultValue = screens[lod];
+        }
+
+        SkeletalMeshReductionSettings& limited = mesh.sourceLods[2].reduction;
+        limited.terminationCriterion =
+            SkeletalMeshReductionTermination::AbsoluteTrianglesOrVertices;
+        limited.maxTriangles = 400;
+        limited.maxVertices = 4000;
+        const uint32 vertices = mesh.sourceLods[0].source.vertexCount;
+        REQUIRE(RemoveSkeletalMeshLod(mesh, 1, {}, lost));
+        CHECK(mesh.sourceLods[0].screenSize.defaultValue == 1.0f &&
+              mesh.sourceLods[1].screenSize.defaultValue == 0.5f &&
+              mesh.sourceLods[2].screenSize.defaultValue == 0.25f);
+        const SkeletalMeshReductionSettings& now = mesh.sourceLods[1].reduction;
+        // 지운 LOD는 512개의 절반이었다.
+        CHECK(now.baseLod == 0 && now.maxTriangles == 256 && now.maxVertices <= vertices / 2 &&
+              now.maxVertices + 1 >= vertices / 2);
     }));
 }
 
@@ -522,6 +615,20 @@ TEST(SkeletalMeshLodEditing_RemovesBakedGeometry) {
         REQUIRE(RemoveSkeletalMeshLodGeometry(mesh, 1, {}, lost));
         CHECK(!baked.hasBakedSource && baked.reduction.baseLod == 0 &&
               baked.reduction.percentTriangles == 0.5f);
+        // 자기 번호가 기준이던 baked LOD의 비율은 없는 원본의 것이라 전의 크기(32개)로 고친다.
+        baked.hasBakedSource = true;
+        baked.reduction = Reduction(1, 0.9f);
+        REQUIRE(StoreSheetOf(scene, baked.bakedSource, 4, false));
+        REQUIRE(RemoveSkeletalMeshLodGeometry(mesh, 1, {}, lost));
+        CHECK(baked.reduction.baseLod == 0 && Near(baked.reduction.percentTriangles, 0.0625));
+        // 정점 기준이면 정점 비율을 고친다.
+        REQUIRE(MakeAuthored(scene, mesh, 1, 8));
+        baked.reduction.terminationCriterion = SkeletalMeshReductionTermination::Vertices;
+        const double wanted =
+            static_cast<double>(baked.source.vertexCount) / mesh.sourceLods[0].source.vertexCount;
+        REQUIRE(RemoveSkeletalMeshLodGeometry(mesh, 1, {}, lost));
+        CHECK(Near(baked.reduction.percentVertices, wanted));
+        baked.reduction = Reduction(0, 0.5f);
         REQUIRE(MakeAuthored(scene, mesh, 2, 8));
         SkeletalMeshReductionSettings& absolute = mesh.sourceLods[2].reduction;
         absolute.terminationCriterion = SkeletalMeshReductionTermination::AbsoluteTriangles;

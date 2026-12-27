@@ -314,12 +314,20 @@ void MeshDetailsLayout::DropStaleSettings(const Shape& next) noexcept {
         (void)stagedBuilds_.TryRemoveAt(index);
     }
 
+    // 제 원본을 줄이려던 LOD가 원본을 잃으면 그 값은 쓸 수 없다.
+    const auto lostItsBase = [&](const StagedSettings& staged) noexcept {
+        const int32 base = kind_ == MeshEditorKind::Skeletal
+                               ? staged.value.skeletalReduction.baseLod
+                               : staged.value.reduction.baseLod;
+        return shape_.lods[staged.target].hasSource && !next.lods[staged.target].hasSource &&
+               base == static_cast<int32>(staged.target);
+    };
     for (usize index = stagedSettings_.Size(); index-- > 0;) {
         const StagedSettings& staged = stagedSettings_[index];
         const bool polyte = staged.target == PolyteTarget;
         const MeshSettingGroup group = GroupOf(staged.target);
-        const MeshSettingValues* stored =
-            lodsChanged && !polyte ? nullptr : StoredSettings(next, staged.target);
+        const bool unusable = !polyte && (lodsChanged || lostItsBase(staged));
+        const MeshSettingValues* stored = unusable ? nullptr : StoredSettings(next, staged.target);
         if (stored != nullptr && AreMeshSettingsEqual(group, *stored, staged.base)) {
             continue;
         }

@@ -337,13 +337,16 @@ void WarnUnboundCloths(Allocator& allocator, const MeshEditTarget& target, NameP
 
                 return Result<bool>::Success(false);
             }));
-        String text(allocator);
-        Log::Warning(
-            LogEditorMesh,
-            "The clothing '{Cloth}' is no longer bound to LOD {Lod}: the new source has no "
-            "section it can use",
-            MeshNameForLog(names, name, text), binding.lod);
+        WarnUnboundCloth(allocator, names, name, binding.lod);
     }
+}
+
+void WarnUnboundCloth(Allocator& allocator, NamePool& names, Name cloth, uint32 lod) noexcept {
+    String text(allocator);
+    Log::Warning(LogEditorMesh,
+                 "The clothing '{Cloth}' is no longer bound to LOD {Lod}: the LOD has no section "
+                 "it can use",
+                 MeshNameForLog(names, cloth, text), lod);
 }
 
 Result<void> CarryImportedMorphs(const MeshEditTarget& target, NamePool& names, uint32 lod,

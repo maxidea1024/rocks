@@ -226,6 +226,7 @@ void MeshDetailsLayout::AnswerRemoval(LodRemoval what, uint32 lod, uint64 revisi
     const auto changed = [](const Result<void>& done) noexcept {
         return done ? Result<bool>::Success(true) : Result<bool>::Failure(done.Error());
     };
+    const int32 shown = SelectedLod();
     const StringView fields[] = {"sourceLods", "sectionInfo"};
     const bool removed =
         skeletal
@@ -247,6 +248,12 @@ void MeshDetailsLayout::AnswerRemoval(LodRemoval what, uint32 lod, uint64 revisi
     if (removed && whole && lod < lodUnchecked_.Size()) {
         (void)lodUnchecked_.TryRemoveAt(lod);
         refresh_.Request();
+    }
+
+    // 미리보기는 보던 LOD를 따라가고, 그 LOD를 지웠으면 Auto로 돌아간다(UE RemoveLOD의 ForcedLOD).
+    const auto gone = static_cast<int32>(lod);
+    if (removed && whole && preview_ != nullptr && shown >= gone) {
+        preview_->SetLod(shown == gone ? AutoLod : shown - 1);
     }
 }
 

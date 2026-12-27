@@ -155,16 +155,29 @@ bool MeshDetailsLayout::EditSkeletalLods(StringView title, const SkeletalLodWrit
     const StringView fields[] = {"sourceLods", "sectionInfo", "clothing"};
     const usize fieldCount = shape_.cloths.IsEmpty() ? 2 : 3;
     Array<LostClothBinding> lost(allocator_);
+    Array<Name> lostNames(allocator_);
+    // 편집의 알림이 창을 닫을 수 있으므로 쓴 뒤에 볼 것은 미리 얻는다.
+    NamePool& names = *document_->History().Registry().Names();
     if (!Edit(Span<const StringView>(fields, fieldCount), title,
-              MeshVisitor::CreateLambda([&](const MeshView& view) noexcept {
-                  return write.Execute(*view.skeletalMesh, groups.lods.View(), lost);
+              MeshVisitor::CreateLambda([&](const MeshView& view) noexcept -> Result<bool> {
+                  auto written = write.Execute(*view.skeletalMesh, groups.lods.View(), lost);
+                  if (!written) {
+                      return written;
+                  }
+
+                  for (const LostClothBinding& binding : lost) {
+                      if (!lostNames.TryPushBack(view.skeletalMesh->clothing[binding.cloth].name)) {
+                          return Result<bool>::Failure(ErrorCode::OutOfMemory);
+                      }
+                  }
+
+                  return written;
               }))) {
         return false;
     }
 
-    if (!lost.IsEmpty()) {
-        WarnUnboundCloths(allocator_, target_, *document_->History().Registry().Names(),
-                          lost.View());
+    for (usize index = 0; index < lost.Size(); ++index) {
+        WarnUnboundCloth(allocator_, names, lostNames[index], lost[index].lod);
     }
 
     return true;

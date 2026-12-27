@@ -68,10 +68,11 @@ Result<void> PairSections(Span<const StringView> before, uint32 beforeCount,
     return Result<void>::Success();
 }
 
-// 머티리얼 맵을 새 섹션 차례로 바꾼다. 짝이 없는 섹션은 줄이는 기준 LOD의 값이다.
-Result<void> RemapMaterials(SkeletalMesh& mesh, uint32 lod, uint32 reduceFrom,
+// LOD from의 머티리얼 맵을 새 섹션 차례로 바꿔 LOD lod에 쓴다. 짝이 없는 섹션은 lod가 줄이는 기준
+// LOD의 값이다.
+Result<void> RemapMaterials(SkeletalMesh& mesh, uint32 from, uint32 lod, uint32 reduceFrom,
                             Span<const uint32> previousOf) noexcept {
-    Array<int32>& map = mesh.sourceLods[lod].lodMaterialMap;
+    const Array<int32>& map = mesh.sourceLods[from].lodMaterialMap;
     Array<int32> made(map.GetAllocator());
     bool any = false;
     for (usize section = 0; section < previousOf.Size(); ++section) {
@@ -80,8 +81,8 @@ Result<void> RemapMaterials(SkeletalMesh& mesh, uint32 lod, uint32 reduceFrom,
         const usize index = paired ? old : section;
         int32 slot = SkeletalMeshNoMaterialRemap;
         if (paired || reduceFrom != MeshNoIndex) {
-            const Array<int32>& from = paired ? map : mesh.sourceLods[reduceFrom].lodMaterialMap;
-            slot = index < from.Size() ? from[index] : SkeletalMeshNoMaterialRemap;
+            const Array<int32>& used = paired ? map : mesh.sourceLods[reduceFrom].lodMaterialMap;
+            slot = index < used.Size() ? used[index] : SkeletalMeshNoMaterialRemap;
         }
 
         any = any || slot != SkeletalMeshNoMaterialRemap;
@@ -94,7 +95,7 @@ Result<void> RemapMaterials(SkeletalMesh& mesh, uint32 lod, uint32 reduceFrom,
         made.Clear();
     }
 
-    map = Move(made);
+    mesh.sourceLods[lod].lodMaterialMap = Move(made);
     return Result<void>::Success();
 }
 
@@ -165,6 +166,32 @@ void SkeletalMeshLodRegroup::RemoveLods(uint32 lod, usize count) noexcept {
     (void)stored_.TryRemoveAt(lod, count);
 }
 
+Result<void> SkeletalMeshLodRegroup::CopyMaterialMap(SkeletalMesh& mesh,
+                                                     uint32 lod) const noexcept {
+    using namespace skeletal_mesh_lod_regroup;
+    const uint32 from = lod - 1;
+    const SkeletalLodBuildChoice before = ChooseSkeletalLodBuild(mesh, from);
+    const SkeletalLodBuildChoice after = ChooseSkeletalLodBuild(mesh, lod);
+    Span<const StringView> beforeNames;
+    Span<const StringView> afterNames;
+    if (!before.hasInput || !after.hasInput ||
+        DataOf(before.dataLod, before.baked, beforeNames) ==
+            DataOf(after.dataLod, after.baked, afterNames)) {
+        Array<int32>& map = mesh.sourceLods[lod].lodMaterialMap;
+        map.Clear();
+        return map.TryAppend(mesh.sourceLods[from].lodMaterialMap.View());
+    }
+
+    Array<uint32> previousOf(lods_.GetAllocator());
+    if (auto paired = PairSections(beforeNames, before.data->polygonGroupCount, afterNames,
+                                   after.data->polygonGroupCount, previousOf);
+        !paired) {
+        return paired;
+    }
+
+    return RemapMaterials(mesh, from, lod, after.reduceFrom, previousOf.View());
+}
+
 Result<void> SkeletalMeshLodRegroup::WriteLod(SkeletalMesh& mesh, uint32 lod, bool keepAll,
                                               Array<LostClothBinding>& lost) const noexcept {
     using namespace skeletal_mesh_lod_regroup;
@@ -178,8 +205,11 @@ Result<void> SkeletalMeshLodRegroup::WriteLod(SkeletalMesh& mesh, uint32 lod, bo
     Span<const StringView> names;
     const bool moved = DataOf(choice.dataLod, choice.baked, names) != old.dataId;
     // 자기 항목 없이 LOD 0의 항목을 물려받던 LOD도, 원본이 그대로면 LOD 0이 바뀌어도 값을 지킨다.
+    const bool readsItself = choice.sectionLod == lod;
+    // 다른 LOD를 줄이다가 제 원본으로 돌아온 LOD다. 이어받을 LOD가 없으므로 이어받던 값을 적는다.
+    const bool returns = moved && readsItself && !old.readsItself;
     const bool keeps =
-        keepAll || old.ownsEntries || (!moved && old.readsItself && choice.sectionLod == lod);
+        keepAll || returns || old.ownsEntries || (!moved && old.readsItself && readsItself);
     if (!moved && !keeps) {
         return Result<void>::Success();
     }
@@ -212,7 +242,7 @@ Result<void> SkeletalMeshLodRegroup::WriteLod(SkeletalMesh& mesh, uint32 lod, bo
             const MeshSectionInfo now = SectionInfoForEdit(mesh.sectionInfo.View(), from, section);
             const uint32 before = previousOf[section];
             MeshSectionInfo value = before != MeshNoIndex ? old.values[before] : now;
-            if (keepAll && before != MeshNoIndex && old.dropped[before] != 0) {
+            if ((keepAll || returns) && before != MeshNoIndex && old.dropped[before] != 0) {
                 const bool gone = choice.reduceFrom != MeshNoIndex
                                       ? IsSectionGone(mesh, lod, section)
                                       : choice.reduces && mesh_cook::IsSectionDropped(value, lod);
@@ -236,7 +266,8 @@ Result<void> SkeletalMeshLodRegroup::WriteLod(SkeletalMesh& mesh, uint32 lod, bo
         return Result<void>::Success();
     }
 
-    if (auto mapped = RemapMaterials(mesh, lod, choice.reduceFrom, previousOf.View()); !mapped) {
+    if (auto mapped = RemapMaterials(mesh, lod, lod, choice.reduceFrom, previousOf.View());
+        !mapped) {
         return mapped;
     }
 

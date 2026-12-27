@@ -22,12 +22,12 @@
 
 1. 아래 세 함수는 고치기 전과 뒤에 LOD마다 쓰는 원본을 견준다. 묶음의 차례가 달라졌으면 묶음 이름으로 짝을 짓고(10.14절 2와 같은 규칙 — 이름이 같은 것이 여럿이면 차례대로) 값을 옮긴다. 그 LOD를 줄여 만드는 뒤 LOD도 같다.
 2. 짝이 없는 새 섹션의 섹션 정보와 머티리얼 맵은 기준 LOD의 값이다. 묶음이 없어진 천 바인딩은 떼고 (LOD, 천) 번호를 `lost`로 알린다. Details는 천 이름을 적은 Warning을 남긴다.
-3. 기준 LOD의 섹션 값을 이어받던 LOD는 계속 이어받는다. 자기 값을 쓰던 LOD는 고친 뒤에도 그 값을 쓴다. 값이 일부만 적혀 있어 이어받게 될 LOD는 모든 섹션을 적는다(18.2절 1과 같은 까닭).
+3. 설정과 형상 지우기(19.3절, 19.4절 2)에서 기준 LOD의 섹션 값을 이어받던 LOD는 계속 이어받는다. LOD 지우기는 이어받던 값을 모두 적는다(19.4절 1). 제 원본으로 돌아온 LOD(기준을 자기 번호로 바꾸거나 줄이지 않게 한 것)는 이어받을 LOD가 없으므로 이어받던 값을 이름으로 짝지어 자기 값으로 적고, 빠졌던 섹션은 `disabled`로 둔다. 자기 값을 쓰던 LOD는 고친 뒤에도 그 값을 쓴다. 값이 일부만 적혀 있어 이어받게 될 LOD는 모든 섹션을 적는다(18.2절 1과 같은 까닭).
 4. 묶음 이름은 부르는 쪽이 준다(`SkeletalLodGroupNames` — LOD마다 `source`와 `bakedSource`의 이름). 원본 열기는 메시를 빌린 동안 할 수 없기 때문이다. 읽지 못한 원본은 이름이 없고, 그때는 같은 번호끼리 짝짓는다.
 
 ## 19.3 설정과 LOD 수 — `ApplySkeletalMeshLodSettings(mesh, edit, lost) → Result<bool>`(MX10a)
 
-`edit`은 새 LOD 수, LOD마다의 축소 설정, 묶음 이름이다. 거절 조건은 18.2절 1과 같다(상한은 `SkeletalMeshMaxLods`).
+`edit`은 새 LOD 수, LOD마다의 축소 설정, 묶음 이름이다. 거절 조건은 18.2절 1과 같다(상한은 `SkeletalMeshMaxLods`). 새로 고른 기준이 뒤 LOD이거나 원본 없는 자기 번호여도 거절한다. 모은 값의 기준이 자기 번호인데 그 LOD의 원본이 없어지면 Details가 Warning과 함께 버린다.
 
 1. **축소 설정이 바뀐 LOD의 baked 원본은 지운다**(18.2절 1). 화면에 없는 필드만 다르면 지우지 않는다.
 2. **줄이기**: 뒤 LOD와 그 섹션 정보, 천마다의 `lodMap` 칸을 지운다.
@@ -38,7 +38,7 @@
    | 앞 LOD가 다른 LOD를 줄여 만든 것 | 앞 LOD의 축소 설정 사본. 비율 둘은 절반 |
    | 앞 LOD가 제 원본을 쓰는 것 | 기본 설정. 기준은 앞 LOD, 비율 둘은 0.25(UE `BaseEngine.ini`의 LOD 1 값) |
    | 화면 크기 | 앞 LOD 기본값의 절반 |
-   | `lodHysteresis`, `bonesToRemove`, `bonesToPrioritize`, `weightOfPrioritization`, `lodMaterialMap` | 앞 LOD의 값 |
+   | `lodHysteresis`, `bonesToRemove`, `bonesToPrioritize`, `weightOfPrioritization`, `lodMaterialMap` | 앞 LOD의 값. 머티리얼 맵은 두 LOD가 쓰는 원본이 다르면 묶음 이름으로 짝짓는다 |
    | 천 바인딩 | 없음 |
 
 4. 다른 LOD의 화면 크기는 고치지 않는다. 스킨 메시에는 자동 계산이 없고 UE도 고치지 않는다.
@@ -48,8 +48,11 @@
 1. **`RemoveSkeletalMeshLod(mesh, lod, names, lost)`**(LU 324행 `RemoveLOD`). LOD 1부터다. 섹션 정보 번호와 `lodMap`을 당기고, 뒤 LOD의 기준 번호가 지운 번호보다 크면 하나 줄인다.
    - **원본은 물려준다.** 제 원본을 쓰는 LOD를 지우고 그것을 줄이는 LOD가 있으면, 원본이 없는 첫 LOD가 원본·빌드 설정·파일 기록·morph 기록을 물려받아 스스로 줄인다. 그 뒤의 LOD는 물려받은 LOD를 기준으로 삼는다(그보다 앞의 LOD는 아래의 "물려줄 원본이 없으면"과 같다). UE와 같다. 결과를 baked로 쓰는 LOD는 물려받지 않는다.
    - 물려줄 원본이 없으면 새 기준은 지운 LOD의 기준이다. 제 원본을 가진 LOD뿐이라 물려받지 못하면 앞의 직접 만든 LOD다(없으면 LOD 0).
-   - 지운 LOD를 줄이던 LOD의 비율은 결과의 크기가 남도록 고친다(18.2절 4). UE는 지운 LOD의 비율로 나눠, 줄인 LOD를 지우면 뒤 LOD가 커진다.
+   - 지운 LOD를 줄이던 LOD의 비율은 결과의 크기가 남도록 고친다(18.2절 4). 절대 수는 전의 결과보다 크면 그 결과로 줄인다. UE는 지운 LOD의 비율로 나눠, 줄인 LOD를 지우면 뒤 LOD가 커진다.
    - **뒤 LOD의 모양이 남는다.** 지운 LOD의 섹션 값을 이어받던 LOD는 그 값을 모두 적는다. 지운 LOD에서 꺼 두었거나 Generate Up To로 빠졌던 섹션은 그 LOD에서 `disabled`가 된다.
+   - 화면 크기는 자리를 따른다(UE와 같다). 뒤 LOD는 하나 앞 LOD가 쓰던 값을 받으므로 앞 LOD의 전환 거리가 남는다.
+   - 미리보기는 보던 LOD를 따라가고, 보던 LOD를 지웠으면 Auto로 돌아간다(UE와 같다). 정적 메시도 같다.
+   - 지운 LOD에는 있고 새 기준에는 없던 섹션은 되살리지 못한다. 새 기준에서 꺼 둔 섹션은 뒤 LOD에서도 빠진다.
    - `minLod`, Generate Up To, 가중치 프로필의 시작 LOD, `bonesToRemove`는 고치지 않는다(UE와 같다).
 2. **`RemoveSkeletalMeshLodGeometry(mesh, lod, names, lost)`**(P 4453행). LOD 1부터, `source`나 `bakedSource`가 있는 LOD다. 둘 다 지우고 파일 기록과 morph 기록도 지운다.
    - 기준이 자기 번호였으면 바로 앞 LOD로 바꾼다. 제 원본을 줄이던 설정이거나 줄이지 않는 설정이었으면 목표(비율, 절대 수)를 전의 크기가 남도록 고친다. 다른 LOD를 줄이는 설정에 baked만 있던 LOD는 그 설정이 이제 쓰이므로 그대로 둔다. UE는 비율을 두는데, 파일에서 넣은 LOD의 비율은 1이라 앞 LOD의 사본이 된다.
@@ -116,9 +119,10 @@ Skeleton 탭 문맥 메뉴에서 본을 골랐을 때 있는 묶음이다. 자�
 4. 늘린 LOD의 우선 본 가중치와 머티리얼 맵도 앞 LOD에서 온다.
 5. LOD Settings 에셋(`USkeletalMeshLODSettings`)이 없어 그 행과 "Generate Asset..."이 없다.
 6. LOD나 형상을 지울 때의 비율(19.4절).
+7. 늘린 LOD는 바로 앞 LOD의 설정만 본다. UE는 가장 가까운 줄인 LOD의 설정을 베낀다(제 원본을 줄인 LOD도). 그러면 직접 만든 LOD를 건너뛰어 더 앞의 LOD를 줄이게 된다.
 
 ## 19.10 시험
 
-- **MeshTools**(`SkeletalMeshLodEditing_*`): 설정 쓰기와 같은 값, 거부 뒤 그대로, 늘리기(두 경우와 표의 값마다), 줄이기(섹션 정보·`lodMap`), baked 지우기와 남기기, 기준 바꾸기와 묶음 옮기기(섹션 정보·맵·천, 짝 없는 섹션, 떼어진 천, 이름 없음). LOD 지우기: 원본 물려주기, 둘째 LOD의 기준, 줄인 LOD 지우기, baked LOD, 물려받을 LOD가 없을 때, 비율, 이어받던 섹션 값, 꺼 둔 섹션, 천. 형상 지우기: 기준과 비율, 앞 LOD를 줄이던 LOD, baked만 있는 LOD, 뒤 LOD, LOD 0 거부. 지운 뒤 쿠킹한 결과의 섹션이 지우기 전과 같음.
-- **EditorMesh**: 행 차례·이름·범위와 종료 기준마다 보이는 행, 모으기·적용·실행 취소, LOD 수, 단추 행의 차례와 켜짐, 두 물음(Yes·No·묻는 동안 바뀜), 닫기 물음, 이어받는 섹션 값과 쓰기, LOD 0 고치기, 읽기 전용. 본 메뉴의 항목·켜짐·쓰기·실행 취소, 쓰이지 않는 본(baked 원본, 뺄 본 없음, 읽지 못한 원본).
+- **MeshTools**(`SkeletalMeshLodEditing_*`): 설정 쓰기와 같은 값, 거부 뒤 그대로, 늘리기(두 경우와 표의 값마다), 줄이기(섹션 정보·`lodMap`), baked 지우기와 남기기, 기준 바꾸기와 묶음 옮기기(섹션 정보·맵·천, 짝 없는 섹션, 떼어진 천, 이름 없음), 제 원본으로 돌아오기, 쓸 수 없는 기준 거절, 늘린 LOD의 머티리얼 맵. LOD 지우기: 원본 물려주기, 둘째 LOD의 기준, 줄인 LOD 지우기, baked LOD, 물려받을 LOD가 없을 때, 비율, 이어받던 섹션 값, 꺼 둔 섹션, 천, 화면 크기, 절대 수. 형상 지우기: 기준과 비율, 앞 LOD를 줄이던 LOD, baked만 있는 LOD, 뒤 LOD, LOD 0 거부. 지운 뒤 쿠킹한 결과의 섹션이 지우기 전과 같음.
+- **EditorMesh**: 행 차례·이름·범위와 종료 기준마다 보이는 행, 모으기·적용·실행 취소, LOD 수, 단추 행의 차례와 켜짐, 두 물음(Yes·No·묻는 동안 바뀜), 지울 때 버리는 모은 값, 지운 뒤 미리보기의 LOD, 닫기 물음, 이어받는 섹션 값과 쓰기, LOD 0 고치기, 읽기 전용. 본 메뉴의 항목·켜짐·쓰기·실행 취소, 쓰이지 않는 본(baked 원본, 뺄 본 없음, 읽지 못한 원본).
 - **self-test**: 스킨 메시 창에서 펼친 Reduction Settings와 단추 행(`SkeletalMeshReductionSettings.ppm`), Skeleton 탭의 본 빼기 메뉴(`SkeletalMeshBoneReductionMenu.ppm`)를 캡처해 직접 본다.

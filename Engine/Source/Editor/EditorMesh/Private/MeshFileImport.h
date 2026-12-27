@@ -129,6 +129,9 @@ StringView MeshNameForLog(NamePool& names, Name name, String& buffer) noexcept;
 void WarnUnboundCloths(Allocator& allocator, const MeshEditTarget& target, NamePool& names,
                        Span<const LostClothBinding> cloths) noexcept;
 
+// 천 하나의 이름을 이미 알 때의 같은 Warning이다(쓴 뒤 창이 닫혀 메시를 볼 수 없어도 남긴다).
+void WarnUnboundCloth(Allocator& allocator, NamePool& names, Name cloth, uint32 lod) noexcept;
+
 // LOD lod에 파일로 넣은 morph target을 그 LOD의 새 원본 source로 옮긴다(17.10절 MX9f3). 옛 morph는
 // 넣을 때 쓴 원본(FindMorphTargetBase)에서 읽는다. 그 원본을 읽지 못하면 모두 out.dropped가 된다.
 // 정적 메시면 아무 일도 하지 않는다. 오류: CarryMorphTargets의 오류.

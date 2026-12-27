@@ -459,6 +459,57 @@ TEST(MeshDetailsSkeletalLods_RemoveGeometry) {
     CHECK(question.asked == 2u && logs.Take() == 2u);
 }
 
+// 제 원본을 줄이려고 모은 값은 그 원본을 지우면 쓸 수 없어 Warning과 함께 버린다. 다른 LOD의 값은
+// 남는다. LOD를 지우면 번호가 다른 LOD일 수 있어 모두 버린다.
+TEST(MeshDetailsSkeletalLods_RemovalDropsStagedSettings) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.EditBody(SkeletalLodFields, [](SkeletalMesh& mesh) noexcept {
+        mesh.sourceLods[1].reduction.baseLod = 0;
+    }));
+    SkeletalLods details(scene);
+    REQUIRE(details.ready);
+    SkeletalMeshReductionSettings own = *details.layout->FindSkeletalReduction(1);
+    own.baseLod = 1;
+    REQUIRE(details.layout->StageSkeletalReduction(1, own) && details.StagePercent(0, 0.75f));
+    RemoveQuestion question(details);
+    WarningCapture logs;
+    details.layout->RemoveLodGeometry(1);
+    question.Answer(true);
+    CHECK(!details.HasSource(1) && details.Stored(1).baseLod == 0);
+    CHECK(!details.layout->IsReductionStaged(1) && details.layout->IsReductionStaged(0) &&
+          logs.Take() == 1u);
+
+    details.view->FlushPending();
+    details.layout->RemoveLod(1);
+    question.Answer(true);
+    CHECK(details.LodsInMesh() == 2u && !details.layout->IsReductionStaged(0) && logs.Take() == 1u);
+}
+
+// 미리보기는 LOD를 지워도 보던 LOD를 따라가고, 보던 LOD를 지우면 Auto로 돌아간다.
+TEST(MeshDetailsSkeletalLods_PreviewFollowsRemoval) {
+    struct Case {
+        int32 shown;
+        int32 after;
+    };
+
+    for (const Case& one : {Case{-1, -1}, Case{0, 0}, Case{1, -1}, Case{2, 1}}) {
+        Scene scene;
+        REQUIRE(scene.ready);
+        SkeletalLods details(scene);
+        REQUIRE(details.ready);
+        details.preview.SetLod(one.shown);
+        details.view->FlushPending();
+        RemoveQuestion question(details);
+        details.layout->RemoveLod(1);
+        question.Answer(false);
+        CHECK(details.preview.Lod() == one.shown);
+        details.layout->RemoveLod(1);
+        question.Answer(true);
+        CHECK(details.LodsInMesh() == 2u && details.preview.Lod() == one.after);
+    }
+}
+
 // 묶음이 없어져 떨어진 천은 Warning으로 알린다. 읽지 못한 원본의 섹션은 번호로 짝짓는다.
 TEST(MeshDetailsSkeletalLods_LostClothIsWarned) {
     Scene scene;
