@@ -499,6 +499,9 @@ void PlumeEmitterInstance::Tick(float deltaTime,
     }
 
     particles_.SetDestinationCount(kept + spawned);
+    // 이번 프레임 생성 수다(UE NumAfterSpawn − NumBeforeSpawn — 일반·이벤트 생성에서 생성
+    // 스크립트가 남긴 행, 09.16.3절).
+    particles_.SetDestinationSpawnedCount(spawned);
     particles_.EndSimulate();
     EndEvents(true);
     // 이벤트 6·7단계: 처리기(입자 버퍼를 닫은 뒤 — 새 쓰기 버퍼에 돈다).

@@ -526,6 +526,7 @@ Result<void> AssetRequestBuild(ObjectRegistry& objects, ObjectHandle systemHandl
     const PlumeCookOptions& cook = value.cookOptions;
     out.rapidIteration = forCook ? !cook.bakeLiveConstantsOnCook : !cook.bakeLiveConstants;
     out.trimAttributes = forCook ? cook.trimAttributesOnCook : cook.trimAttributes;
+    out.ignoreParticleReadsForTrim = cook.ignoreParticleReadsForTrim;
     out.compressAttributes = cook.compressAttributes;
     out.optimize = true;
 
