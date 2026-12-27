@@ -60,6 +60,7 @@ const ShaderTypeDesc* const Types[] = {
     &PathTracingGlassProbe,
     &PathTracingModelProbe,
     &PathTracingWalkProbe,
+    &PathTracingVolumeProbe,
     &GroupOperationsProbe,
     &UtilityProbe,
     &MipPatternProbe,

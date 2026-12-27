@@ -11,7 +11,6 @@
 #pragma once
 
 #include "/Engine/Private/Color/ColorSpaces.rsh"
-#include "/Engine/Private/Common/HenyeyGreenstein.rsh"
 #include "/Engine/Private/Math/SampleWarping.rsh"
 #include "/Engine/Private/Math/VectorMath.rsh"
 #include "/Engine/Private/PathTracing/PathTracingEnergy.rsh"
@@ -72,13 +71,13 @@ void ConservePathGlass(inout PathSurface surface, ByteAddressBuffer table) {
     }
 }
 
-// 매질 안에서 흩어진 자리다. 법선이 없다.
-PathSurface MakePathMediumSurface(float3 toViewer, float phaseG) {
+// 매질이나 볼륨 안에서 흩어진 자리다. 법선이 없다.
+PathSurface MakePathMediumSurface(float3 toViewer, PathPhase phase) {
     PathSurface surface = (PathSurface)0;
     surface.model = PathModelMedium;
     surface.toViewer = toViewer;
     surface.roughness = 1.0;
-    surface.phaseG = phaseG;
+    surface.phase = phase;
     surface.transmits = true;
     surface.diffuseShare = 1.0;
     surface.coverage = 1.0;
@@ -100,6 +99,13 @@ PathSurface MakePathExitSurface(float3 geometryNormal, float3 normal) {
     surface.diffuseShare = 1.0;
     surface.coverage = 1.0;
     surface.weight = float3(1.0, 1.0, 1.0);
+    return surface;
+}
+
+// 행성의 땅이다. 확산만 한다(13.4절).
+PathSurface MakePathGroundSurface(float3 normal, float3 albedo) {
+    PathSurface surface = MakePathExitSurface(normal, normal);
+    surface.diffuse = albedo;
     return surface;
 }
 
@@ -177,7 +183,7 @@ PathScattering EvaluatePathExit(PathSurface surface, float3 direction) {
     PathScattering result = (PathScattering)0;
     if (dot(surface.geometryNormal, direction) > 0.0) {
         result.pdf = saturate(dot(surface.normal, direction)) * InversePi;
-        result.diffuse = result.pdf.xxx;
+        result.diffuse = surface.diffuse * result.pdf;
     }
 
     return result;
@@ -187,8 +193,9 @@ PathScattering EvaluatePathSurface(PathSurface surface, float3 direction) {
     // 모든 갈래가 같은 변수를 채운다.
     PathScattering result = (PathScattering)0;
     if (surface.model == PathModelMedium) {
-        result.pdf = HenyeyGreensteinPhase(surface.phaseG, dot(surface.toViewer, direction));
-        result.diffuse = result.pdf.xxx;
+        const float cosine = dot(surface.toViewer, direction);
+        result.pdf = PathPhasePdf(surface.phase, cosine);
+        result.diffuse = EvaluatePathPhase(surface.phase, cosine);
     } else if (surface.model == PathModelHair) {
         result = EvaluatePathHair(surface, direction);
     } else if (surface.model == PathModelExit) {
@@ -236,11 +243,11 @@ PathDirection SamplePathGlassSurface(PathSurface surface, float2 random, float l
     return result;
 }
 
-PathDirection SamplePathMedium(PathSurface surface, float2 random) {
+PathDirection SamplePathMedium(PathSurface surface, float2 random, float lobeRandom) {
     float3 tangent;
     float3 bitangent;
     BuildOrthonormalBasis(-surface.toViewer, tangent, bitangent);
-    const float3 local = HenyeyGreensteinDirection(random, surface.phaseG);
+    const float3 local = SamplePathPhase(surface.phase, random, lobeRandom);
     PathDirection result;
     result.valid = true;
     result.refracted = false;
@@ -253,7 +260,7 @@ PathDirection SamplePathMedium(PathSurface surface, float2 random) {
 PathDirection SamplePathSurface(PathSurface surface, float2 random, float lobeRandom) {
     PathDirection result;
     if (surface.model == PathModelMedium) {
-        result = SamplePathMedium(surface, random);
+        result = SamplePathMedium(surface, random, lobeRandom);
     } else if (surface.model == PathModelHair) {
         result = SamplePathHair(surface, random, lobeRandom);
     } else if (surface.model == PathModelSurface || surface.model == PathModelExit) {

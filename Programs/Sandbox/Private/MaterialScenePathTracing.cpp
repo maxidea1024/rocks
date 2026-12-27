@@ -16,6 +16,7 @@
 #include "MaterialScenePathSky.h"
 #include "MaterialScenePathTracingReference.h"
 #include "MaterialScenePathTranslucency.h"
+#include "MaterialScenePathVolume.h"
 #include "MaterialSceneRadiaCommon.h"
 
 using namespace rocks;
@@ -408,6 +409,12 @@ const char* PathTracingSceneName(PathTracingSceneContent content) noexcept {
         return "lossless rough plates in an even sky";
     case PathTracingSceneContent::LostEnergy:
         return "lossless rough plates without energy conservation";
+    case PathTracingSceneContent::Fog:
+        return "fog around a floor";
+    case PathTracingSceneContent::MarchedFog:
+        return "fog around a floor with marched transmittance";
+    case PathTracingSceneContent::Atmosphere:
+        return "the sky atmosphere with two suns";
     case PathTracingSceneContent::Count:
         break;
     }
@@ -449,6 +456,9 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
     case PathTracingSceneContent::LayeredScattering:
     case PathTracingSceneContent::KeptEnergy:
     case PathTracingSceneContent::LostEnergy:
+    case PathTracingSceneContent::Fog:
+    case PathTracingSceneContent::MarchedFog:
+    case PathTracingSceneContent::Atmosphere:
     case PathTracingSceneContent::Count:
         break;
     }
@@ -491,6 +501,8 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
     case PathTracingSceneContent::Adaptive:
     case PathTracingSceneContent::AdaptiveStopped:
         return PathTracingSceneMaxLights;
+    case PathTracingSceneContent::Atmosphere:
+        return 2;
     case PathTracingSceneContent::Room:
     case PathTracingSceneContent::DirectOnly:
     case PathTracingSceneContent::BouncedOnly:
@@ -502,6 +514,8 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
     case PathTracingSceneContent::Models:
     case PathTracingSceneContent::LayeredModels:
     case PathTracingSceneContent::ScatteringFromBehind:
+    case PathTracingSceneContent::Fog:
+    case PathTracingSceneContent::MarchedFog:
         return 1;
     case PathTracingSceneContent::Furnace:
     case PathTracingSceneContent::Layers:
@@ -536,6 +550,10 @@ render::RenderLightDesc PathTracingSceneLight(PathTracingSceneContent content,
 
     if (PathSceneScatters(content)) {
         return PathScatterLight();
+    }
+
+    if (PathSceneHasFog(content) || PathSceneHasAtmosphere(content)) {
+        return PathVolumeLight(content, light);
     }
 
     desc.kind = static_cast<render::RenderLightKind>(math::Min(light, 3u));
@@ -596,6 +614,8 @@ render::ViewDesc MakePathTracingSceneView(PathTracingSceneContent content,
         SetPathLens(view);
     }
 
+    SetPathVolumeView(content, view);
+
     view.cut = step.cut;
     return view;
 }
@@ -619,6 +639,7 @@ render::RendererSystemSettings PathTracingSceneSettings(PathTracingSceneContent 
     settings.pathTracing.skyLightSampling = content != PathTracingSceneContent::SunnySkyUnsampled;
     settings.pathTracing.adaptiveSampling = PathSceneIsAdaptive(content);
     settings.pathTracing.adaptiveErrorThreshold = PathAdaptiveThreshold(content);
+    SetPathVolumeSettings(content, settings.pathTracing);
     return settings;
 }
 
@@ -681,6 +702,11 @@ void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSce
     case PathTracingSceneContent::KeptEnergy:
     case PathTracingSceneContent::LostEnergy:
         CheckPathEnergy(content, run, check);
+        break;
+    case PathTracingSceneContent::Fog:
+    case PathTracingSceneContent::MarchedFog:
+    case PathTracingSceneContent::Atmosphere:
+        CheckPathVolume(content, run, check);
         break;
     case PathTracingSceneContent::AdaptiveStopped:
         break;

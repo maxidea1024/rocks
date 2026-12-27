@@ -37,6 +37,9 @@ struct PostPathTracingSettings {
     bool emissiveMaterials = true;
     // 후처리로 흐리는 대신 렌즈에서 광선을 쏜다. 피사계 심도를 켠 원근 view에서만 뜻이 있다.
     bool referenceDepthOfField = false;
+    // 대기를 하늘 pass로 그리는 대신 경로가 지나며 산란하게 한다. 그 view는 sky light를 쓰지
+    // 않는다.
+    bool referenceAtmosphere = false;
     // 다 쌓은 그림의 잡음을 지운다. 잡음 제거 공급자가 없으면 뜻이 없다.
     bool denoiser = true;
     PostPathTracingParts parts;

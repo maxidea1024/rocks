@@ -215,6 +215,36 @@ TEST(RadiaLights_CarriesProfilesFunctionsAndTheAtmosphere) {
     CHECK(lights.records.lightFunctions == 1 && lights.records.atmosphereTransmittance == 1);
 }
 
+// 대기를 지나는 경로의 해는 대기 밖의 색이고, 투과율의 기록이 없다(RayScene 13.4절).
+TEST(RadiaLights_TracedAtmospheresKeepTheColorOutside) {
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    RenderLightDesc sun = SunLight(0);
+    sun.perPixelAtmosphereTransmittance = true;
+    sun.indirectLightingScale = 0.5f;
+    render::SceneChangeList changes;
+    const RenderLightAdd adds[] = {{render::RenderLightId{SlotHandle{0, 1}}, sun}};
+    changes.lightAdds = adds;
+    changes.skyAtmosphereChanged = true;
+    changes.skyAtmosphere.present = true;
+    changes.skyAtmosphere.rayleighScattering = Vec3d(0.01, 0.02, 0.03);
+    REQUIRE(table.Reserve(changes));
+    table.Apply(changes);
+    REQUIRE(table.LightingColor(0).z < 7.0);
+
+    RadiaLights lights(allocator);
+    const uint32 directional[] = {0};
+    REQUIRE(BuildRadiaLights(table, ForwardLightAtlasSlots{}, directional, Vec3d(), Unlimited,
+                             lights, render::RadiaLightUse::PathTracingInAtmosphere));
+    REQUIRE(lights.count == 1 && lights.data.Size() == ForwardLightFloat4Count);
+    CHECK(lights.data[1].x == 8.0f && lights.data[1].z == 8.0f);
+    CHECK(lights.data[render::PathTracingLightScaleCell].z == 0.5f);
+
+    REQUIRE(BuildRadiaLights(table, ForwardLightAtlasSlots{}, directional, Vec3d(), Unlimited,
+                             lights, render::RadiaLightUse::PathTracing));
+    CHECK(lights.data[1].z < 7.0f && lights.data.Size() > ForwardLightFloat4Count);
+}
+
 TEST(RadiaLights_StaysEmptyAfterAllocationFailure) {
     SystemAllocator system;
     RenderLightTable table(system);

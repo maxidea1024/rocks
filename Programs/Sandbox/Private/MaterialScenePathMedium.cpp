@@ -24,7 +24,6 @@ const Vec3d FloorEmissive(0.25, 0.5, 0.75);
 // M_PathGlass의 100 cm 투과색이다. 빨강은 흡수하지 않는다.
 const Vec3d GlassTint(1.0, 0.7, 0.4);
 
-constexpr double MediumFilterHalf = 1.5;
 constexpr double MediumFloor = 0.02;
 // 흡수하지 않는 채널은 표본마다 하늘과 같다. 튕김이 모자라 끝난 경로만 다르다.
 constexpr double ConservedTolerance = 0.01;
@@ -90,21 +89,6 @@ Vec3d BoxShare(const PathTranslucencyBox& box, const PathMediumLook& look, const
     return share;
 }
 
-// 필터의 네 귀가 모두 같은 면을 보는가다.
-bool SeesOneFace(const PathTranslucencyBox& box, const RadiaCameraRays& rays, const Vec3d& start,
-                 uint32 column, uint32 row, uint32 axis) noexcept {
-    bool same = true;
-    for (uint32 corner = 0; corner < 4; ++corner) {
-        const double x = (corner & 1u) != 0u ? MediumFilterHalf : -MediumFilterHalf;
-        const double y = (corner & 2u) != 0u ? MediumFilterHalf : -MediumFilterHalf;
-        const PathBoxFace face =
-            EnterPathBox(box, start, rays.DirectionOf(column + x, row + y), 0.0);
-        same = same && face.distance > 0.0 && face.axis == axis;
-    }
-
-    return same;
-}
-
 } // namespace
 
 PathMediumLook PathGlassLook() noexcept {
@@ -152,7 +136,8 @@ void CheckPathMediumBox(PathTracingSceneContent content, const PathTracingSceneR
         for (uint32 column = 0; column < width; ++column) {
             const Vec3d direction = rays.DirectionOf(column, row);
             const PathBoxFace face = EnterPathBox(box, start, direction, 0.0);
-            if (face.distance <= 0.0 || !SeesOneFace(box, rays, start, column, row, face.axis)) {
+            if (face.distance <= 0.0 ||
+                !PathBoxFillsPixel(box, rays, start, column, row, face.axis)) {
                 continue;
             }
 
@@ -207,7 +192,8 @@ void CheckPathInsideGlass(const PathTracingSceneReadback& run,
         for (uint32 column = 0; column < width; ++column) {
             const Vec3d direction = rays.DirectionOf(column, row);
             const PathBoxFace face = EnterPathBox(floor, start, direction, 0.0);
-            if (face.distance <= 0.0 || !SeesOneFace(floor, rays, start, column, row, face.axis)) {
+            if (face.distance <= 0.0 ||
+                !PathBoxFillsPixel(floor, rays, start, column, row, face.axis)) {
                 continue;
             }
 

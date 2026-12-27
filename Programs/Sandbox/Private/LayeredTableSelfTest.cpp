@@ -470,6 +470,19 @@ constexpr TableGroup PathTracingWalkGroups[] = {
     {"walks match the reference", PathTracingWalkRecords, 1.0e-2f},
 };
 
+// 경로 추적이 안개와 대기를 걷는 계산이다. 셰이더가 잘게 나눈 합과의 차이다
+// (PathTracingVolumeProbes.rsf). 걷기의 표준오차는 0.001쯤이다.
+constexpr uint32 PathTracingVolumeDepthRecords = 3;
+constexpr uint32 PathTracingVolumeWalkRecords = 9;
+constexpr uint32 PathTracingVolumeRecords = 11;
+constexpr float ExpectedPathTracingVolume[PathTracingVolumeRecords][TableRecordWords] = {};
+
+constexpr TableGroup PathTracingVolumeGroups[] = {
+    {"depths match fine sums", PathTracingVolumeDepthRecords, 5.0e-4f},
+    {"walks match the integrals", PathTracingVolumeWalkRecords, 6.0e-3f},
+    {"phase sampling matches its density", PathTracingVolumeRecords, 1.0e-3f},
+};
+
 void CheckTable(ProbeContext& context, const ProbeTable& table,
                 const Array<uint32>& words) noexcept {
     uint32 record = 0;
@@ -591,7 +604,10 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
          PathTracingModelRecords, Span<const TableGroup>(PathTracingModelGroups),
          OperatorTolerance},
         {"PathTracing.Walk", &shaders::PathTracingWalkProbe, ExpectedPathTracingWalk,
-         PathTracingWalkRecords, Span<const TableGroup>(PathTracingWalkGroups), OperatorTolerance}};
+         PathTracingWalkRecords, Span<const TableGroup>(PathTracingWalkGroups), OperatorTolerance},
+        {"PathTracing.Volumes", &shaders::PathTracingVolumeProbe, ExpectedPathTracingVolume,
+         PathTracingVolumeRecords, Span<const TableGroup>(PathTracingVolumeGroups),
+         OperatorTolerance}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);
     }

@@ -1886,8 +1886,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // Unlit·Wireframe 보기 모드는 안개·대기를 그리지 않는다(42.5a절 RN6a — UE Fog·Atmosphere show
     // flag 끔).
     // 하늘 메시 capture는 실시간 capture 표시를 본다(53.2절 — 대기 capture CS와 같다).
-    const bool fogDrawn =
-        fog.present && result.view.lighting && (!skyMeshes || fog.visibleInRealTimeSkyCaptures);
+    result.pathTracingVolumes =
+        result.view.pathTraced
+            ? MakePathTracingVolumes(scene.Lights(), result.view.cameraLocation,
+                                     PathTracingSettingsOf(result.view.post, pathTracing_))
+            : PathTracingVolumes{};
+    const bool fogDrawn = fog.present && result.view.lighting && !result.pathTracingVolumes.fog &&
+                          (!skyMeshes || fog.visibleInRealTimeSkyCaptures);
     result.fog = fogDrawn;
     result.heightFog = fogDrawn;
     result.fogConstants = NoHeightFogConstants();
@@ -2097,7 +2102,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // capture view는 주 pass 표시를 보지 않는다(53.2절 RS-T29 — UE SkyAtmosphere.usf:1005).
     result.skyAtmosphereMainPass = atmosphere.present &&
                                    (atmosphere.renderInMainPass || reflectionCapture) &&
-                                   result.view.lighting;
+                                   result.view.lighting && !result.pathTracingVolumes.atmosphere;
     result.skyAtmosphereView = SkyAtmosphereViewData{};
     result.skyAtmosphereConstants = SkyAtmosphereConstants{};
     if (atmosphere.present) {
@@ -2126,6 +2131,10 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                                                                 volumetricCloud_)
                      ? SkyAtmosphereFlagSeparatedAerialPerspective
                      : 0u;
+        // 경로가 대기를 지나면 합칠 때 공중 원근을 다시 더하지 않는다(Docs/Design/RayScene 13.1절).
+        if (result.pathTracingVolumes.atmosphere) {
+            flags &= ~SkyAtmosphereFlagAerialPerspectiveOnSurfaces;
+        }
     }
 
     // Forward+ 광원 View 상수(24.5절 RS1d)다.
@@ -2287,7 +2296,10 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         {MeshPass::BasePass, &result.baseBatches, InstanceCandidateFinalGroup},
         {MeshPass::Sky, &result.skyBatches, InstanceCandidateFinalGroup}};
     for (const PassBatches& entry : passes) {
-        if (skyOnly && entry.pass != MeshPass::Sky) {
+        // 대기를 지나는 경로 추적은 하늘 메시도 광선이 보는 대기로 대신한다.
+        const bool dropped =
+            entry.pass == MeshPass::Sky ? result.pathTracingVolumes.atmosphere : skyOnly;
+        if (dropped) {
             continue;
         }
 
@@ -2962,8 +2974,10 @@ Result<void> Renderer::BuildRayHitLighting(const RenderScene& scene) noexcept {
         }
 
         RadiaLights& lights = result.rayHitLights;
-        const RadiaLightUse use =
-            result.view.pathTraced ? RadiaLightUse::PathTracing : RadiaLightUse::RayHits;
+        const RadiaLightUse use = !result.view.pathTraced ? RadiaLightUse::RayHits
+                                  : result.pathTracingVolumes.atmosphere
+                                      ? RadiaLightUse::PathTracingInAtmosphere
+                                      : RadiaLightUse::PathTracing;
         if (auto built = BuildRadiaLights(
                 scene.Lights(), LightAtlasSlots(), result.lights.directional.View(),
                 result.view.cameraLocation, maxLightGridEntries_, lights, use);

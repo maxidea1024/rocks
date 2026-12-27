@@ -1163,7 +1163,7 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
     CHECK(GeneratedType<SkyAtmosphereTentDistribution>::Schema().fields.Size() == 3);
     CHECK(GeneratedType<HeightFogSettings>::Schema().fields.Size() == 32);
     CHECK(GeneratedType<HeightFogData>::Schema().fields.Size() == 3);
-    CHECK(GeneratedType<PostProcessSettings>::Schema().fields.Size() == 384);
+    CHECK(GeneratedType<PostProcessSettings>::Schema().fields.Size() == 386);
 
     World& world = *fixture.world;
     REQUIRE(world.Initialize());

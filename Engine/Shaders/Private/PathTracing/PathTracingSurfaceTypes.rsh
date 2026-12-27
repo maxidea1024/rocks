@@ -5,6 +5,7 @@
 // 정의해야 한다. 방향은 모두 표면에서 떠나는 world 단위 벡터이고, 확률은 입체각의 것이다.
 #pragma once
 
+#include "/Engine/Private/PathTracing/PathTracingPhase.rsh"
 #include "/Engine/Private/PathTracing/PathTracingSubsurface.rsh"
 #include "/Engine/Private/RayTracing/RaySurface.rsh"
 #include "/Engine/Private/RayTracing/RaySurfaceDetail.rsh"
@@ -16,7 +17,7 @@
 static const float PathMinimumViewCosine = 1.0e-3;
 
 // 표면의 식이다: 보통 표면, 속이 찬 유리와 물, 두께가 없는 유리판, 매질 안의 한 자리, 머리카락, 표면 아래를 걸은 빛이 나가는
-// 자리.
+// 자리와 행성의 땅.
 static const uint PathModelSurface = 0u;
 static const uint PathModelSolidGlass = 1u;
 static const uint PathModelThinGlass = 2u;
@@ -56,10 +57,12 @@ struct PathSurface {
     float diffuseKept;
     // 지나간 쪽 ÷ 온 쪽의 굴절률이다. 속이 찬 유리만 쓴다.
     float eta;
-    // 매질의 위상 g다.
-    float phaseG;
+    // 매질의 위상 함수다.
+    PathPhase phase;
     // 뒤에 있는 광원의 빛도 받는다.
     bool transmits;
+    // 그림자 광선이 안개와 대기를 지난다(유리나 물 안이 아니다). 비추는 pass가 채운다.
+    bool seesVolumes;
     // Raster의 직접광 식이 읽는 값이다. 보통 표면과 머리카락만 채운다.
     ShadingParameters shading;
     SubsurfaceProfileLobes profileLobes;

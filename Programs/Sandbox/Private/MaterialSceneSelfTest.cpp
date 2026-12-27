@@ -35,6 +35,7 @@
 #include "MaterialScenePathDenoiser.h"
 #include "MaterialScenePathTracing.h"
 #include "MaterialScenePathTranslucency.h"
+#include "MaterialScenePathVolume.h"
 #include "MaterialSceneRadiaHitLighting.h"
 #include "MaterialSceneRadiaLeak.h"
 #include "MaterialSceneRadiaSmoke.h"
@@ -15616,6 +15617,10 @@ void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device&
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(lightAdds, lightCount);
             packet.changes.decalAdds = Span<const render::RenderDecalAdd>(decalAdds, decals.Size());
             packet.changes.skyLightChanged = PathTracingSceneHasSky(sceneContent);
+            packet.changes.fogChanged = PathSceneHasFog(sceneContent);
+            packet.changes.fog = PathSceneFog(sceneContent);
+            packet.changes.skyAtmosphereChanged = PathSceneHasAtmosphere(sceneContent);
+            packet.changes.skyAtmosphere = PathSceneAtmosphere(sceneContent);
             packet.changes.skyLight = skyLight;
         }
 

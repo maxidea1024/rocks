@@ -5,6 +5,7 @@
 #include <Platform/PlatformMath.h>
 #include <stdio.h>
 
+#include "MaterialScenePathVolume.h"
 #include "MaterialSceneRadiaCommon.h"
 
 using namespace rocks;
@@ -73,7 +74,9 @@ render::PostPathTracingParts PathPartsOf(PathTracingSceneContent content) noexce
 }
 
 bool PathPartsKeepBouncedEmission(PathTracingSceneContent content) noexcept {
-    return content != PathTracingSceneContent::BouncedOnly;
+    // 안개에서 산란한 광선이 만난 바닥의 빛은 답에 없다.
+    return content != PathTracingSceneContent::BouncedOnly && !PathSceneHasFog(content) &&
+           !PathSceneHasAtmosphere(content);
 }
 
 void CheckPathMirrorWithoutBounces(const PathTracingSceneReadback& run,

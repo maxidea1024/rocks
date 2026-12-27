@@ -50,6 +50,7 @@
 #include <Renderer/RayShadowLights.h>
 #include <Renderer/RayShadowSettings.h>
 #include <Renderer/PathTracingSystemSettings.h>
+#include <Renderer/PathTracingVolumes.h>
 #include <Renderer/RayTracedGiSettings.h>
 #include <Renderer/RendererRayScenes.h>
 #include <Renderer/RendererSystemSettings.h>
@@ -430,6 +431,9 @@ struct RenderViewResult {
     // 같음)이다. GPU 쪽이 depth prepass·직전 HZB 있음을 더 본다.
     bool occlusionFromHistory = false;
     ViewConstants constants;
+    // 경로 추적이 경로 안에서 적분하는 안개와 대기다(Docs/Design/RayScene 13장). 든 것은 아래의
+    // 안개와 하늘 값에서 빠진다. 경로 추적하지 않는 view면 비었다.
+    PathTracingVolumes pathTracingVolumes;
     // 장면에 height fog가 있는가와 그 view 상수(28.2절 RS5a — 없으면 NoHeightFogConstants)다.
     bool fog = false;
     // 장면 height fog를 그리는가다(fog는 지역 안개 볼륨만 있어도 참 — 44.5f절 VC6b 구름 추적 안

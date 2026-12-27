@@ -75,6 +75,7 @@ graphics::PipelineBindingNames PathTracingNames() noexcept {
     names.bufferViews[9] = PathTracingStartMediumName;
     names.bufferViews[10] = PathTracingSkyTableName;
     names.bufferViews[11] = PathTracingGlassEnergyName;
+    names.bufferViews[12] = PathTracingVolumesName;
     names.writableBuffers[0] = RayHitsOutputName;
     names.writableBuffers[1] = RayHitPlacesOutputName;
     names.writableBuffers[2] = RayPathsOutputName;
@@ -236,13 +237,20 @@ MakePathTracingParameters(RenderGraph& graph, const PathTracingInputs& inputs,
         Span<const uint8>(reinterpret_cast<const uint8*>(energy.Data()),
                           energy.Size() * sizeof(uint32)),
         "PathTracingGlassEnergy");
-    if (!medium || !skyTable || !glassEnergy) {
-        return Out::Failure(!medium     ? medium.Error()
-                            : !skyTable ? skyTable.Error()
-                                        : glassEnergy.Error());
+    auto volumes = engine_compute::UploadRawBuffer(
+        graph,
+        Span<const uint8>(reinterpret_cast<const uint8*>(inputs.volumes.rows),
+                          sizeof(inputs.volumes.rows)),
+        "PathTracingVolumes");
+    if (!medium || !skyTable || !glassEnergy || !volumes) {
+        return Out::Failure(!medium        ? medium.Error()
+                            : !skyTable    ? skyTable.Error()
+                            : !glassEnergy ? glassEnergy.Error()
+                                           : volumes.Error());
     }
 
     parameters->pathTracingGlassEnergy.view = glassEnergy.Value();
+    parameters->pathTracingVolumes.view = volumes.Value();
     parameters->pathTracingStartMedium.view = medium.Value();
     parameters->pathTracingSkyTable.view = skyTable.Value();
     auto made = views.Status();
@@ -391,8 +399,9 @@ Result<void> AddPathTracingFirstSample(const SceneGpuFrame& frame,
         targets.medium = medium.Value();
     }
 
-    const uint32 levels =
-        inputs.settings.skyLightSampling ? PathTracingSkyLevels(inputs.skyCubeSize) : 0u;
+    // 대기를 지나는 경로는 하늘을 읽지 않는다(13.1절).
+    const bool samplesSky = inputs.settings.skyLightSampling && !inputs.volumes.atmosphere;
+    const uint32 levels = samplesSky ? PathTracingSkyLevels(inputs.skyCubeSize) : 0u;
     if (levels != 0) {
         auto table = AddPathTracingSkyTable(frame, shaders, inputs, levels);
         if (!table) {
@@ -447,6 +456,13 @@ uint32 PathTracingPartsOf(const PathTracingSettings& settings) noexcept {
            (settings.emissiveMaterials ? PathTracingPartBouncedEmissive : 0u);
 }
 
+uint32 PathTracingVolumeFlagsOf(const PathTracingInputs& inputs) noexcept {
+    return (inputs.volumes.fog ? PathTracingFog : 0u) |
+           (inputs.volumes.atmosphere ? PathTracingAtmosphere : 0u) |
+           (inputs.settings.analyticTransmittance ? PathTracingAnalyticTransmittance : 0u) |
+           (inputs.settings.atmosphereGround ? PathTracingShowsGround : 0u);
+}
+
 uint32 PathTracingFlagsOf(const PathTracingInputs& inputs, uint32 trace, uint32 count) noexcept {
     return (trace == 0 ? PathTracingPrimary : 0u) | (trace + 1 == count ? PathTracingLast : 0u) |
            (inputs.settings.approximateCaustics ? PathTracingRoughens : 0u) |
@@ -454,7 +470,7 @@ uint32 PathTracingFlagsOf(const PathTracingInputs& inputs, uint32 trace, uint32 
            (inputs.settings.adaptiveErrorThreshold > 0.0f ? PathTracingAdaptive : 0u) |
            (inputs.guides ? PathTracingGuides : 0u) |
            (inputs.settings.energyConservation ? PathTracingConservesEnergy : 0u) |
-           PathTracingPartsOf(inputs.settings);
+           PathTracingVolumeFlagsOf(inputs) | PathTracingPartsOf(inputs.settings);
 }
 
 // 띠 하나의 표본을 구해 이력에 섞는다(10.3절). shared는 표면이 빈 자원이다.
@@ -476,7 +492,8 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
     constants.pathTracingScale =
         shader::ShaderFloat4{settings.filterWidth, settings.maxPathIntensity, PathTracingRayLength,
                              1.0f / (static_cast<float>(inputs.sample) + 1.0f)};
-    constants.pathTracingSky = shader::ShaderUint4{skyLevels, 0u, 0u, 0u};
+    constants.pathTracingSky =
+        shader::ShaderUint4{skyLevels, 0u, 0u, math::Max(settings.maxVolumeSteps, 1u)};
     const PathTracingLens& lens = settings.lens;
     constants.pathTracingLens = shader::ShaderFloat4{lens.radius[0], lens.radius[1],
                                                      lens.focusDistance, lens.petzvalBoxRadius};
@@ -486,7 +503,7 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
     constants.pathTracingAdaptive =
         shader::ShaderFloat4{settings.adaptiveErrorThreshold,
                              walks ? static_cast<float>(settings.maxSubsurfaceBounces) : 0.0f,
-                             settings.subsurfaceGuidingRatio, 0.0f};
+                             settings.subsurfaceGuidingRatio, inputs.skyVolumetricScattering};
 
     const graphics::PipelineBindingNames names = PathTracingNames();
     const ComputeGroupCount groups = WrapGroupCount(GroupsFor(rays, RayHitGroupSize));

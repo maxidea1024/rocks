@@ -13,6 +13,7 @@
 #include <Renderer/FullscreenPixelShader.h>
 #include <Renderer/PathTracing.h>
 #include <Renderer/PathTracingDenoiser.h>
+#include <Renderer/PathTracingVolumes.h>
 #include <Renderer/RadiaProbeGpu.h>
 #include <Renderer/RaySceneGpu.h>
 
@@ -78,6 +79,10 @@ struct PathTracingInputs {
     // BuildPathGlassEnergy가 채운 테이블이다. PathTracingNeedsGlassEnergy가 참일 때만 읽는다. 이
     // 호출 동안만 살아 있으면 된다.
     Span<const uint32> glassEnergy;
+    // 경로가 지나는 안개와 대기다(13장).
+    PathTracingVolumes volumes;
+    // 매질에서 산란한 빛에 곱하는 하늘빛의 배율이다(RenderSkyLightDesc의 같은 이름).
+    float skyVolumetricScattering = 1.0f;
     // 이번에 구하는 표본의 번호다. 0이 아니면 이력이 있어야 한다.
     uint32 sample = 0;
     GraphTexture historyColor;

@@ -255,6 +255,8 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
     inputs.settings = state.Value().settings;
     inputs.renderSize = view.view.renderSize;
     inputs.skyCubeSize = renderer_->SkyLight().present ? buffers.skyCubeSize : 0u;
+    inputs.skyVolumetricScattering = renderer_->SkyLight().desc.volumetricScatteringIntensity;
+    inputs.volumes = view.pathTracingVolumes;
     if (PathTracingNeedsGlassEnergy(inputs.settings, inputs.scene)) {
         if (pathTracingGlassEnergy_.IsEmpty()) {
             if (auto sized = pathTracingGlassEnergy_.TryResize(PathGlassEnergyTexels); !sized) {

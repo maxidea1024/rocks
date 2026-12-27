@@ -279,6 +279,14 @@ inline constexpr ShaderTypeDesc PathTracingWalkProbe = [] {
     desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
     return desc;
 }();
+// 경로 추적이 안개와 대기를 걷는 계산이다(Docs/Design/RayScene 13.6절).
+inline constexpr ShaderTypeDesc PathTracingVolumeProbe = [] {
+    ShaderTypeDesc desc = EngineShaderComputeProbeType(
+        "EngineShaderPathTracingVolumeProbe", "PathTracingVolumeProbe",
+        "/Plugin/EngineShaderTests/PathTracing/PathTracingVolumeProbes.rsf");
+    desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
+    return desc;
+}();
 inline constexpr ShaderTypeDesc LayeredRoughRefractionProbe = EngineShaderComputeProbeType(
     "EngineShaderLayeredRoughRefractionProbe", "LayeredRoughRefractionProbe",
     "/Plugin/EngineShaderTests/Layered/LayeredRoughRefractionProbes.rsf");

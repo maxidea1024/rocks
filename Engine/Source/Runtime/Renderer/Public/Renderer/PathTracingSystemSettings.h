@@ -42,6 +42,18 @@ struct PathTracingSystemSettings {
     // 하늘의 밝은 쪽으로 그림자 광선을 쏜다(11.1절). 거짓이면 빗나간 광선만 하늘을 보므로 잡음이
     // 늘고 답은 같다.
     bool skyLightSampling = true;
+    // 대기를 경로 안에서 적분한다(13.1절). 0이면 모든 view에서 끄고, 0보다 크면 켠다. 음수면 view의
+    // 후처리 설정을 쓴다.
+    int32 referenceAtmosphere = -1;
+    // 대기를 적분하는 view에서 카메라에도 행성의 땅이 보인다. 거짓이면 대기에서 산란한 빛만 땅을
+    // 본다.
+    bool atmosphereGround = false;
+    // 볼륨을 지난 비율을 식으로 구한다. 거짓이면 걸으며 어림한다. 답은 같고 잡음과 비용이 다르다.
+    bool analyticTransmittance = true;
+    // 광선 하나가 볼륨에서 걷는 걸음의 상한이다(1 이상). 모자라면 뒤쪽의 볼륨이 산란하지 않는다.
+    int32 maxVolumeSteps = 768;
+    // 안개의 높이 아래에서 밀도가 커지는 배수의 상한이다(1 이상).
+    float fogDensityClamp = 8.0f;
     // 이미 충분히 고른 픽셀은 더 쏘지 않는다(11.4절). 톤매핑 뒤의 오차가
     // adaptiveErrorThreshold(0보다 큼)보다 작으면 쉰다.
     bool adaptiveSampling = false;

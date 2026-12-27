@@ -22,7 +22,9 @@ struct PathMedium {
     float phaseG;
 };
 
-PathMedium MakePathMedium(uint4 words) {
+// 볼륨에서 산란한 자리의 위상 함수(PathTracingPhase.rsh)가 든 칸은 빈 매질이다.
+PathMedium MakePathMedium(uint4 stored) {
+    const uint4 words = (stored.w & PathMediumHoldsPhase) != 0u ? uint4(0u, 0u, 0u, 0u) : stored;
     const float2 second = UnpackHalf2(words.y);
     PathMedium medium;
     medium.extinction = float3(UnpackHalf2(words.x), second.x);

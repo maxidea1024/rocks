@@ -14,6 +14,8 @@ struct RayHitRecord {
     bool found;
     // 매질에서 산란했다. found는 거짓이고, 방향과 거리와 폭만 있다. 경로 추적만 쓴다.
     bool medium;
+    // 행성의 땅에 닿았다. found와 medium은 거짓이다. 경로 추적만 쓴다.
+    bool ground;
     // 구획 테이블의 자리, GPU Scene 행, 구획 안의 삼각형이다.
     uint geometry;
     uint sceneRow;
@@ -32,6 +34,7 @@ RayHitRecord MakeRayHitRecord(RaySceneHit hit, float3 direction, float coneWidth
     RayHitRecord record;
     record.found = hit.found;
     record.medium = false;
+    record.ground = false;
     record.geometry = hit.geometry;
     record.sceneRow = hit.sceneRow;
     record.primitive = hit.primitive;
@@ -47,10 +50,11 @@ RayHitRecord MakeRayHitRecord(RaySceneHit hit, float3 direction, float coneWidth
 void StoreRayHitRecord(RWByteAddressBuffer output, uint slot, RayHitRecord record) {
     const uint2 direction = QuantizeOctahedral(record.direction, 16u);
     const uint place = record.geometry | (record.frontFace ? RayHitFrontFace : 0u);
-    const uint missed = record.medium ? RayHitMedium : RayHitNone;
+    const uint missed = record.medium || record.ground ? RayHitMedium : RayHitNone;
+    const uint missedRow = record.ground ? RayHitGroundRow : 0u;
     const uint address = slot * RayHitRecordBytes;
-    output.Store4(address, uint4(record.found ? place : missed, record.sceneRow, record.primitive,
-                                 asuint(record.barycentrics.x)));
+    output.Store4(address, uint4(record.found ? place : missed, record.found ? record.sceneRow : missedRow,
+                                 record.primitive, asuint(record.barycentrics.x)));
     output.Store4(address + 16u, uint4(asuint(record.barycentrics.y), direction.x | (direction.y << 16u),
                                        asuint(record.distanceAlong), asuint(record.coneWidth)));
 }
@@ -60,7 +64,8 @@ RayHitRecord LoadRayHitRecord(ByteAddressBuffer hits, uint slot) {
     const uint4 second = hits.Load4(slot * RayHitRecordBytes + 16u);
     RayHitRecord record;
     record.found = first.x < RayHitMedium;
-    record.medium = first.x == RayHitMedium;
+    record.medium = first.x == RayHitMedium && first.y != RayHitGroundRow;
+    record.ground = first.x == RayHitMedium && first.y == RayHitGroundRow;
     record.geometry = first.x & ~RayHitFrontFace;
     record.sceneRow = first.y;
     record.primitive = first.z;

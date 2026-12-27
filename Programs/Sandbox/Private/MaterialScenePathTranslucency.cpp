@@ -8,6 +8,7 @@
 #include "MaterialScenePathMedium.h"
 #include "MaterialScenePathModels.h"
 #include "MaterialScenePathScatter.h"
+#include "MaterialScenePathVolume.h"
 #include "MaterialScenePathTracingReference.h"
 #include "MaterialSceneRadiaCommon.h"
 
@@ -329,6 +330,8 @@ Span<const PathTranslucencyBox> PathTranslucencyBoxes(PathTracingSceneContent co
         boxes = PathScatterPlates(content);
     } else if (PathSceneShowsEnergy(content)) {
         boxes = PathEnergyPlates();
+    } else if (PathSceneHasFog(content) || PathSceneHasAtmosphere(content)) {
+        boxes = PathVolumeBoxes(content);
     }
 
     return boxes;
@@ -354,6 +357,22 @@ PathBoxFace EnterPathBox(const PathTranslucencyBox& box, const Vec3d& start, con
 
     face.distance = enter < leave ? enter : -1.0;
     return face;
+}
+
+bool PathBoxFillsPixel(const PathTranslucencyBox& box, const RadiaCameraRays& rays,
+                       const Vec3d& start, uint32 column, uint32 row, uint32 axis) noexcept {
+    // 픽셀 필터(폭 3픽셀)의 반이다.
+    constexpr double FilterHalf = 1.5;
+    bool same = true;
+    for (uint32 corner = 0; corner < 4; ++corner) {
+        const double x = (corner & 1u) != 0u ? FilterHalf : -FilterHalf;
+        const double y = (corner & 2u) != 0u ? FilterHalf : -FilterHalf;
+        const PathBoxFace face =
+            EnterPathBox(box, start, rays.DirectionOf(column + x, row + y), 0.0);
+        same = same && face.distance > 0.0 && face.axis == axis;
+    }
+
+    return same;
 }
 
 Mat4d PathTranslucencyTransform(const PathTranslucencyBox& box) noexcept {

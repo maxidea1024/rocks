@@ -94,6 +94,37 @@ constinit CVar<bool> SkyLightSamplingVar =
         .Help("Send shadow rays toward the bright parts of the sky. The result is the same without "
               "it, but small bright areas such as a sun in the sky cube become noisy.");
 
+constinit CVar<int32> ReferenceAtmosphereVar =
+    cvar::Var("render.path_tracing.reference_atmosphere", Defaults.referenceAtmosphere)
+        .Help("Trace paths through the sky atmosphere instead of drawing the sky passes. The sky "
+              "light is not used then. 0 is off and 1 is on in every view. -1 uses the setting of "
+              "the view (UE r.PathTracing.EnableReferenceAtmosphere).")
+        .Range(-1, 1);
+
+constinit CVar<bool> AtmosphereGroundVar =
+    cvar::Var("render.path_tracing.atmosphere_ground", Defaults.atmosphereGround)
+        .Help("Show the ground of the planet to the camera when paths go through the atmosphere. "
+              "Without it only light scattered in the air sees the ground (UE "
+              "r.PathTracing.EnableAtmosphereGround).");
+
+constinit CVar<bool> AnalyticTransmittanceVar =
+    cvar::Var("render.path_tracing.analytic_transmittance", Defaults.analyticTransmittance)
+        .Help("Compute how much light passes fog and air with a formula instead of estimating it "
+              "by random steps. Changes only the noise and cost, not the result (UE "
+              "r.PathTracing.UseAnalyticTransmittance).");
+
+constinit CVar<int32> MaxVolumeStepsVar =
+    cvar::Var("render.path_tracing.max_volume_steps", Defaults.maxVolumeSteps)
+        .Help("Steps that one ray can take through fog and air. Light does not scatter beyond the "
+              "last step (UE r.PathTracing.MaxRaymarchSteps).")
+        .Range(1, 65536);
+
+constinit CVar<float> FogDensityClampVar =
+    cvar::Var("render.path_tracing.fog_density_clamp", Defaults.fogDensityClamp)
+        .Help("How many times denser fog can become below its height. Lower values shorten the "
+              "steps through deep valleys (UE r.PathTracing.FogDensityClamp).")
+        .Range(1.0f, 256.0f);
+
 constinit CVar<bool> AdaptiveSamplingVar =
     cvar::Var("render.path_tracing.adaptive_sampling", Defaults.adaptiveSampling)
         .Help("Stop sampling pixels that are already smooth (UE r.PathTracing.AdaptiveSampling).");
@@ -121,7 +152,9 @@ Result<void> RegisterPathTracingCVars(config::ConfigContext& context) noexcept {
         cvars::ApproximateCausticsVar, cvars::MaxTransparentLayersVar,
         cvars::MaxSubsurfaceBouncesVar, cvars::SubsurfaceGuidingRatioVar,
         cvars::EnergyConservationVar, cvars::DecalRoughnessCutoffVar, cvars::SkyLightSamplingVar,
-        cvars::AdaptiveSamplingVar, cvars::AdaptiveErrorThresholdVar, cvars::DenoiserVar);
+        cvars::ReferenceAtmosphereVar, cvars::AtmosphereGroundVar, cvars::AnalyticTransmittanceVar,
+        cvars::MaxVolumeStepsVar, cvars::FogDensityClampVar, cvars::AdaptiveSamplingVar,
+        cvars::AdaptiveErrorThresholdVar, cvars::DenoiserVar);
 }
 
 PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
@@ -141,6 +174,11 @@ PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
     settings.energyConservation = cvars::EnergyConservationVar.Get();
     settings.decalRoughnessCutoff = cvars::DecalRoughnessCutoffVar.Get();
     settings.skyLightSampling = cvars::SkyLightSamplingVar.Get();
+    settings.referenceAtmosphere = cvars::ReferenceAtmosphereVar.Get();
+    settings.atmosphereGround = cvars::AtmosphereGroundVar.Get();
+    settings.analyticTransmittance = cvars::AnalyticTransmittanceVar.Get();
+    settings.maxVolumeSteps = cvars::MaxVolumeStepsVar.Get();
+    settings.fogDensityClamp = cvars::FogDensityClampVar.Get();
     settings.adaptiveSampling = cvars::AdaptiveSamplingVar.Get();
     settings.adaptiveErrorThreshold = cvars::AdaptiveErrorThresholdVar.Get();
     settings.denoiser = cvars::DenoiserVar.Get();

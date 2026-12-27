@@ -42,6 +42,8 @@ struct alignas(16) PathTracingParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingSkyTable;
     // 거친 유리의 알베도다(PathTracing/PathTracingEnergy.rsh).
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingGlassEnergy;
+    // 안개와 대기의 값이다(Renderer/PathTracingVolumes.h, 줄마다 float4).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingVolumes;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitsOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitPlacesOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayPathsOutput;
@@ -79,11 +81,11 @@ struct alignas(16) PathTracingParameters {
 // pathTracingState = (광원 수, 띠의 광선 수, PathTracing* flag, 최대 튕김 수), pathTracingScale =
 // (픽셀 필터의 폭(픽셀), 튕긴 빛의 상한(노출을 곱한 값, 0이면 자르지 않음), 광선의 길이(cm), 새
 // 표본의 비율), pathTracingSky = (하늘의 테이블의 단계 수(0이면 없음), 테이블을 만드는 CS의 할 일과
-// 쓰는 단계, 0), pathTracingLens = (렌즈의 가로와 세로 반지름, 초점 거리(cm, 0이면 렌즈 없음),
-// Petzval 사각형의 모서리 반경), pathTracingPetzval = (세기, 감쇠 지수, 제외 사각형의 반 크기 x와
-// y), pathTracingAdaptive = (적응 표본의 오차 문턱, 표면 아래를 걷는 걸음의 상한(0이면 걷지 않음),
-// 들어온 면 쪽으로 이끄는 비율, 0)이다. 통계를 줄이는 CS의 pathTracingControl은 (읽는 mip의 크기,
-// 쓰는 mip의 크기)다.
+// 쓰는 단계, 볼륨에서 걷는 걸음의 상한), pathTracingLens = (렌즈의 가로와 세로 반지름, 초점
+// 거리(cm, 0이면 렌즈 없음), Petzval 사각형의 모서리 반경), pathTracingPetzval = (세기, 감쇠 지수,
+// 제외 사각형의 반 크기 x와 y), pathTracingAdaptive = (적응 표본의 오차 문턱, 표면 아래를 걷는
+// 걸음의 상한(0이면 걷지 않음), 들어온 면 쪽으로 이끄는 비율, 하늘빛이 매질에서 산란하는 배율)이다.
+// 통계를 줄이는 CS의 pathTracingControl은 (읽는 mip의 크기, 쓰는 mip의 크기)다.
 ROCKS_SHADER_PARAMETERS(Name = "PathTracingRoot", RootConstants)
 struct alignas(16) PathTracingConstants {
     shader::ShaderUint4 pathTracingControl;

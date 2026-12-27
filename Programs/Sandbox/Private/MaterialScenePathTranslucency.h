@@ -7,6 +7,7 @@
 #include <Core/Math/Vector3.h>
 
 #include "MaterialScenePathTracing.h"
+#include "MaterialSceneRadiaCommon.h"
 
 // 장면 PA의 반투명 내용(Docs/Design/RayScene 10.13.6절)이다. 물체는 모두 축에 나란한 상자다. 카메라
 // 광선은 상자의 앞면만 만나고, 그림자 광선은 두 면을 모두 지난다.
@@ -64,6 +65,11 @@ struct PathBoxFace {
 // margin(cm)만큼 키운 상자를 본다.
 PathBoxFace EnterPathBox(const PathTranslucencyBox& box, const rocks::Vec3d& start,
                          const rocks::Vec3d& direction, double margin) noexcept;
+
+// 픽셀 필터의 네 귀가 모두 상자의 axis 쪽 앞면을 보는가다.
+bool PathBoxFillsPixel(const PathTranslucencyBox& box, const radia_test::RadiaCameraRays& rays,
+                       const rocks::Vec3d& start, rocks::uint32 column, rocks::uint32 row,
+                       rocks::uint32 axis) noexcept;
 
 // 자기 상자를 그리지 않는 내용이면 비어 있다.
 rocks::Span<const PathTranslucencyBox>

@@ -22,6 +22,8 @@ enum class RadiaLightUse : uint8 {
     // 경로 추적이다(RayScene 10.6절). 색에 간접광 배율을 곱하지 않고 PathTracingLightScaleCell의
     // z에 따로 담는다. 배율이 0인 광원도 첫 히트를 비추므로 넣는다.
     PathTracing,
+    // 대기를 지나는 경로 추적이다(RayScene 13.4절). 대기 광원의 색이 대기 밖의 값인 것만 다르다.
+    PathTracingInAtmosphere,
 };
 
 // 광원 자료에서 경로 추적용 간접광 배율이 놓이는 칸이다(PathTracing/PathTracingLights.rsh). 다른

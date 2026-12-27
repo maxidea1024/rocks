@@ -320,6 +320,7 @@ TEST(PostProcessView_CopiesThePathTracingSettings) {
     settings.pathTracingMaxPathIntensity = 8.0f;
     settings.pathTracingEnableEmissiveMaterials = false;
     settings.pathTracingEnableReferenceDepthOfField = true;
+    settings.pathTracingEnableReferenceAtmosphere = true;
     settings.pathTracingEnableDenoiser = false;
     rocks::render::PostSettings post;
     CHECK(rocks::ApplyPostProcessToView(settings, post).applied == 0u);
@@ -327,10 +328,12 @@ TEST(PostProcessView_CopiesThePathTracingSettings) {
     settings.overridePathTracingMaxPathIntensity = true;
     settings.overridePathTracingEnableEmissiveMaterials = true;
     settings.overridePathTracingEnableReferenceDepthOfField = true;
+    settings.overridePathTracingEnableReferenceAtmosphere = true;
     settings.overridePathTracingEnableDenoiser = true;
-    CHECK(rocks::ApplyPostProcessToView(settings, post).applied == 4u);
+    CHECK(rocks::ApplyPostProcessToView(settings, post).applied == 5u);
     CHECK(post.pathTracing.maxPathIntensity == 8.0f && !post.pathTracing.emissiveMaterials);
     CHECK(post.pathTracing.referenceDepthOfField && !post.pathTracing.denoiser);
+    CHECK(post.pathTracing.referenceAtmosphere);
 
     using Parts = rocks::render::PostPathTracingParts;
     using Settings = rocks::PostProcessSettings;

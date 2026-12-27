@@ -4980,6 +4980,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingEnableReferenceAtmosphere",
+      "id": "ac2718daa6ff4f0ba2ef2b1fdbe3e4da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overridePathTracingEnableReferenceDepthOfField",
       "id": "6db8d6c4ef5a45a2af160d1223adcc4d",
       "aliases": [],
@@ -5346,6 +5353,13 @@
       "kind": "field",
       "name": "rocks::PostProcessSettings::pathTracingEnableEmissiveMaterials",
       "id": "2e7a36bdb1234462a4ef4648b7acfa25",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingEnableReferenceAtmosphere",
+      "id": "0f27094fd34743a080d37c6ec65684fe",
       "aliases": [],
       "retired": false
     },

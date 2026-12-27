@@ -1,5 +1,6 @@
 #include <Renderer/PathTracing.h>
 
+#include <Core/Math/MathUtility.h>
 #include <Renderer/PostDepthOfField.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/TemporalAA.h>
@@ -39,6 +40,12 @@ PathTracingSettings PathTracingSettingsOf(const PostSettings& post,
     settings.energyConservation = system.energyConservation;
     settings.decalRoughnessCutoff = system.decalRoughnessCutoff;
     settings.skyLightSampling = system.skyLightSampling;
+    settings.referenceAtmosphere =
+        SwitchOf(system.referenceAtmosphere, post.pathTracing.referenceAtmosphere);
+    settings.atmosphereGround = system.atmosphereGround;
+    settings.analyticTransmittance = system.analyticTransmittance;
+    settings.maxVolumeSteps = static_cast<uint32>(math::Max(system.maxVolumeSteps, 1));
+    settings.fogDensityClamp = system.fogDensityClamp;
     settings.adaptiveErrorThreshold =
         system.adaptiveSampling ? system.adaptiveErrorThreshold : 0.0f;
     return settings;
@@ -77,6 +84,8 @@ ViewDesc PathTracingViewOf(const ViewDesc& view, const PathTracingSystemSettings
     lowered.post.antiAliasing = AntiAliasingMethod::None;
     lowered.post.pathTracing.referenceDepthOfField =
         SwitchOf(system.referenceDepthOfField, view.post.pathTracing.referenceDepthOfField);
+    lowered.post.pathTracing.referenceAtmosphere =
+        SwitchOf(system.referenceAtmosphere, view.post.pathTracing.referenceAtmosphere);
     lowered.motionBlur = false;
     lowered.subsurfaceEnable = false;
     // 그리지 않는 것을 보여 주는 화면이다.

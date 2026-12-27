@@ -320,6 +320,11 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                           {"render.path_tracing.decal_roughness_cutoff", "0.5"},
                                           {"render.path_tracing.sky_light_sampling", "false"},
                                           {"render.path_tracing.energy_conservation", "false"},
+                                          {"render.path_tracing.reference_atmosphere", "1"},
+                                          {"render.path_tracing.atmosphere_ground", "true"},
+                                          {"render.path_tracing.analytic_transmittance", "false"},
+                                          {"render.path_tracing.max_volume_steps", "32"},
+                                          {"render.path_tracing.fog_density_clamp", "2"},
                                           {"render.path_tracing.adaptive_sampling", "true"},
                                           {"render.path_tracing.adaptive_error_threshold", "0.5"},
                                           {"render.path_tracing.denoiser", "0"}};
@@ -343,6 +348,11 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                       {"render.path_tracing.decal_roughness_cutoff", "-0.1"},
                                       {"render.path_tracing.decal_roughness_cutoff", "1.1"},
                                       {"render.path_tracing.adaptive_error_threshold", "0"},
+                                      {"render.path_tracing.reference_atmosphere", "2"},
+                                      {"render.path_tracing.max_volume_steps", "0"},
+                                      {"render.path_tracing.max_volume_steps", "65537"},
+                                      {"render.path_tracing.fog_density_clamp", "0.5"},
+                                      {"render.path_tracing.fog_density_clamp", "257"},
                                       {"render.path_tracing.denoiser", "2"}};
     for (const auto& assignment : refused) {
         CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
@@ -361,6 +371,13 @@ TEST(PathTracing_SystemSettingsFromCVars) {
     CHECK(settings.emissiveMaterials == 0 && settings.referenceDepthOfField == 1);
     CHECK(settings.adaptiveSampling && settings.adaptiveErrorThreshold == 0.5f);
     CHECK(settings.denoiser == 0 && !settings.energyConservation);
+    CHECK(settings.referenceAtmosphere == 1 && settings.atmosphereGround);
+    CHECK(!settings.analyticTransmittance && settings.maxVolumeSteps == 32);
+    CHECK(settings.fogDensityClamp == 2.0f);
+    const render::PathTracingSettings traced =
+        render::PathTracingSettingsOf(render::PostSettings{}, settings);
+    CHECK(traced.referenceAtmosphere && traced.atmosphereGround && !traced.analyticTransmittance);
+    CHECK(traced.maxVolumeSteps == 32 && traced.fogDensityClamp == 2.0f);
 }
 
 // 반투명한 구획이 있는 장면만 지나갈 여유를 더한다(10.13.2절).
@@ -459,6 +476,14 @@ TEST(PathTracing_ViewDropsScreenSpaceLighting) {
     CHECK(render::PathTracingViewOf(view).post.pathTracing.referenceDepthOfField);
     system.referenceDepthOfField = 0;
     CHECK(!render::PathTracingViewOf(view, system).post.pathTracing.referenceDepthOfField);
+    // 대기도 같다.
+    CHECK(!render::PathTracingViewOf(view).post.pathTracing.referenceAtmosphere);
+    system.referenceAtmosphere = 1;
+    CHECK(render::PathTracingViewOf(view, system).post.pathTracing.referenceAtmosphere);
+    view.post.pathTracing.referenceAtmosphere = true;
+    CHECK(render::PathTracingViewOf(view).post.pathTracing.referenceAtmosphere);
+    system.referenceAtmosphere = 0;
+    CHECK(!render::PathTracingViewOf(view, system).post.pathTracing.referenceAtmosphere);
 }
 
 TEST(PathTracing_StatsStopAtTheShortSide) {

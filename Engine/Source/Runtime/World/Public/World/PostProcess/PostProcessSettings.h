@@ -862,6 +862,14 @@ struct PostProcessSettings {
         Help = "Trace camera rays through a lens instead of blurring the image afterwards.")
     bool pathTracingEnableReferenceDepthOfField = false;
     ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overridePathTracingEnableReferenceAtmosphere = false;
+    ROCKS_PROPERTY(Edit, Category = "Path Tracing",
+                   EnableIf = "overridePathTracingEnableReferenceAtmosphere",
+                   DisplayName = "Reference Atmosphere",
+                   Help = "Trace paths through the sky atmosphere instead of drawing the sky "
+                          "passes. Sky lights are not used then.")
+    bool pathTracingEnableReferenceAtmosphere = false;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
     bool overridePathTracingEnableDenoiser = false;
     ROCKS_PROPERTY(
         Edit, Category = "Path Tracing", EnableIf = "overridePathTracingEnableDenoiser",

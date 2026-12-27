@@ -440,6 +440,8 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
                  post.pathTracing.emissiveMaterials);
     counter.Copy(s.overridePathTracingEnableReferenceDepthOfField,
                  s.pathTracingEnableReferenceDepthOfField, post.pathTracing.referenceDepthOfField);
+    counter.Copy(s.overridePathTracingEnableReferenceAtmosphere,
+                 s.pathTracingEnableReferenceAtmosphere, post.pathTracing.referenceAtmosphere);
     counter.Copy(s.overridePathTracingEnableDenoiser, s.pathTracingEnableDenoiser,
                  post.pathTracing.denoiser);
     render::PostPathTracingParts& parts = post.pathTracing.parts;

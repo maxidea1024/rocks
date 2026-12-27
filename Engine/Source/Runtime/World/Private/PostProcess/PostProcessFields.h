@@ -259,6 +259,8 @@ void VisitPostProcessFields(Visitor& visitor) noexcept {
                 &Settings::pathTracingEnableEmissiveMaterials);
     visitor.Set(&Settings::overridePathTracingEnableReferenceDepthOfField,
                 &Settings::pathTracingEnableReferenceDepthOfField);
+    visitor.Set(&Settings::overridePathTracingEnableReferenceAtmosphere,
+                &Settings::pathTracingEnableReferenceAtmosphere);
     visitor.Set(&Settings::overridePathTracingEnableDenoiser, &Settings::pathTracingEnableDenoiser);
     visitor.Set(&Settings::overridePathTracingIncludeEmissive,
                 &Settings::pathTracingIncludeEmissive);

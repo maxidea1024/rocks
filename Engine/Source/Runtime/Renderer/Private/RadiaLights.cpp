@@ -9,17 +9,21 @@ static_assert(PathTracingLightScaleCell < ForwardLightFloat4Count);
 
 namespace {
 
+bool TracesPaths(RadiaLightUse use) noexcept {
+    return use == RadiaLightUse::PathTracing || use == RadiaLightUse::PathTracingInAtmosphere;
+}
+
 bool LightsRadiaSurfaces(const RenderLightDesc& desc, RadiaLightUse use) noexcept {
     const bool shines = desc.diffuseScale > 0.0f ||
                         (use != RadiaLightUse::SurfaceCache && desc.specularScale > 0.0f);
-    const bool reaches = use == RadiaLightUse::PathTracing || desc.indirectLightingScale > 0.0f;
+    const bool reaches = TracesPaths(use) || desc.indirectLightingScale > 0.0f;
     return shines && reaches && desc.color.MaxComponent() > 0.0;
 }
 
 void PackRadiaLight(RenderLightDesc desc, const Vec3d& color, const Vec3d& cameraLocation,
                     RadiaLightUse use, shader::ShaderFloat4* out) noexcept {
     const float indirect = desc.indirectLightingScale;
-    const bool separate = use == RadiaLightUse::PathTracing;
+    const bool separate = TracesPaths(use);
     desc.color = separate ? color : color * static_cast<double>(indirect);
     PackForwardLightData(desc, cameraLocation, out, false);
     if (separate) {
@@ -53,9 +57,12 @@ Result<void> CollectRadiaLights(const RenderLightTable& lights, const ForwardLig
         return resized;
     }
 
+    // 대기를 지나는 그림자 광선이 투과율을 곱한다. 땅에서의 투과율을 미리 곱하지 않는다.
+    const bool outside = use == RadiaLightUse::PathTracingInAtmosphere;
     for (usize index = 0; index < directionalCount; ++index) {
         const uint32 row = directional[index];
-        PackRadiaLight(lights.Desc(row), lights.LightingColor(row), cameraLocation, use,
+        const Vec3d color = outside ? lights.Desc(row).color : lights.LightingColor(row);
+        PackRadiaLight(lights.Desc(row), color, cameraLocation, use,
                        &out.data[index * ForwardLightFloat4Count]);
     }
 
@@ -70,7 +77,8 @@ Result<void> CollectRadiaLights(const RenderLightTable& lights, const ForwardLig
     rows.directional = directional.Left(directionalCount);
     rows.local = out.local.View();
     rows.cameraLocation = cameraLocation;
-    rows.indirectLighting = use != RadiaLightUse::PathTracing;
+    rows.indirectLighting = !TracesPaths(use);
+    rows.atmosphereTransmittance = !outside;
     return AppendForwardLightRecords(lights, slots, rows, maxEntries, out.data, out.records);
 }
 

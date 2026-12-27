@@ -3,9 +3,10 @@
 // include하기 전에 PathTracingConstants를 선언해야 한다. root 상수 PathTracingRoot: pathTracingControl = (view의 폭, 띠의 첫
 // 줄, 표본 번호, 추적의 번호), pathTracingState = (광원 수, 띠의 광선 수, PathTracing* flag, 최대 튕김 수), pathTracingScale = (픽셀 필터의
 // 폭(픽셀), 튕긴 빛의 상한(0이면 자르지 않음), 광선의 길이(cm), 새 표본의 비율), pathTracingSky.x = 하늘의 테이블의 단계 수(0이면
-// 없음), pathTracingLens = (렌즈의 가로와 세로 반지름, 초점 거리(cm, 0이면 렌즈 없음), Petzval 사각형의 모서리 반경),
+// 없음), pathTracingSky.w = 볼륨에서 걷는 걸음의 상한, pathTracingLens = (렌즈의 가로와 세로 반지름, 초점 거리(cm, 0이면
+// 렌즈 없음), Petzval 사각형의 모서리 반경),
 // pathTracingPetzval = (세기, 감쇠 지수, 제외 사각형의 반 크기 x와 y), pathTracingAdaptive = (적응 표본의 오차 문턱,
-// 표면 아래를 걷는 걸음의 상한(0이면 걷지 않음), 면 쪽으로 이끄는 비율, 0)이다.
+// 표면 아래를 걷는 걸음의 상한(0이면 걷지 않음), 면 쪽으로 이끄는 비율, 하늘빛이 매질에서 산란하는 배율)이다.
 // PathTracingAdaptive flag가 있으면 자원 pathTracingHistoryStats도 묶는다(PathTracingAdaptive.rsh).
 #pragma once
 
@@ -28,6 +29,10 @@ static const uint PathRandomCount = 6u;
 // 카메라 광선의 픽셀 안의 자리와 렌즈의 점이다. 추적의 번호와 겹치지 않는다.
 static const uint PathRandomCamera = 0x9E3779B9u;
 static const uint PathRandomLens = 0x7F4A7C15u;
+// 볼륨을 걷는 쓰임새다(PathVolumeSeed): 경로의 광선, 광원을 고른 그림자, 다음 방향의 그림자.
+static const uint PathVolumeAlongRay = 0u;
+static const uint PathVolumeToLight = 1u;
+static const uint PathVolumeToNext = 2u;
 
 bool PathTracingHas(uint flag) {
     return (PathTracingRoot.pathTracingState.z & flag) != 0u;
@@ -59,6 +64,18 @@ float2 PathTracingRandom(uint slot, uint use) {
     return PathTracingRandomOf(slot, PathTracingRoot.pathTracingControl.w * PathRandomCount + use);
 }
 
+// 볼륨을 걷는 난수의 씨앗이다. 걸음의 수가 정해져 있지 않아 Sobol 수열을 쓰지 않는다. 마지막 값에 걸음의 번호를 더한다.
+uint4 PathVolumeSeed(uint slot, uint use) {
+    const uint2 pixel = PathTracingPixelOf(slot);
+    const uint trace = PathTracingRoot.pathTracingControl.w;
+    return uint4(HashCombine(pixel.x, pixel.y), PathTracingSampleOf(pixel), trace * 4u + use, 0u);
+}
+
+// 이 광선이 볼륨을 보는가다. 유리나 물 안에서는 보지 않는다.
+bool PathSeesVolumes(PathMedium medium) {
+    return PathTracingHas(PathTracingVolumeMask) && !any(medium.extinction > 0.0);
+}
+
 // 튕긴 광선이 가져온 빛을 색을 지키며 줄인다. 상한은 노출을 곱한 값으로 잰다.
 float3 LimitPathLight(float3 light) {
     const float limit = PathTracingRoot.pathTracingScale.y;
@@ -87,9 +104,12 @@ uint PathWalkAddress(uint slot) {
     return PathTracingRoot.pathTracingState.y * (RayPathBytes + PathTracingMediumBytes) + slot * PathTracingWalkBytes;
 }
 
-// 이 광선이 매질에서 산란할 거리를 고르는 확률이다(PathMediumChoice). 더 튕길 수 없거나 마지막 추적이면 산란하지 않는다.
+// 이 광선이 매질이나 볼륨에서 산란할 수 있는가다. 더 튕길 수 없거나 마지막 추적이면 줄어들기만 한다.
+bool MayPathScatter(RayPath path) {
+    return path.bounces < PathTracingRoot.pathTracingState.w && !PathTracingHas(PathTracingLast);
+}
+
+// 이 광선이 매질에서 산란할 거리를 고르는 확률이다(PathMediumChoice).
 float3 PathMediumChoiceOf(RayPath path, PathMedium medium) {
-    const bool scatters =
-        path.bounces < PathTracingRoot.pathTracingState.w && !PathTracingHas(PathTracingLast);
-    return scatters ? PathMediumChoice(medium, path.weight) : float3(0.0, 0.0, 0.0);
+    return MayPathScatter(path) ? PathMediumChoice(medium, path.weight) : float3(0.0, 0.0, 0.0);
 }

@@ -60,6 +60,12 @@ struct PathTracingSettings {
     bool energyConservation = PathTracingSystemSettings{}.energyConservation;
     float decalRoughnessCutoff = PathTracingSystemSettings{}.decalRoughnessCutoff;
     bool skyLightSampling = PathTracingSystemSettings{}.skyLightSampling;
+    // 대기를 경로 안에서 적분한다(RayScene 13.1절).
+    bool referenceAtmosphere = PostPathTracingSettings{}.referenceAtmosphere;
+    bool atmosphereGround = PathTracingSystemSettings{}.atmosphereGround;
+    bool analyticTransmittance = PathTracingSystemSettings{}.analyticTransmittance;
+    uint32 maxVolumeSteps = static_cast<uint32>(PathTracingSystemSettings{}.maxVolumeSteps);
+    float fogDensityClamp = PathTracingSystemSettings{}.fogDensityClamp;
     // 적응 표본의 오차 문턱이다. 0이면 모든 픽셀을 고르게 쏜다(adaptiveSampling이 거짓이다).
     float adaptiveErrorThreshold = 0.0f;
 
@@ -81,7 +87,8 @@ ROCKS_RENDERER_API PathTracingLens PathTracingLensOf(const RenderView& view) noe
 
 // 경로 추적 view를 나머지 pass가 볼 모양으로 바꾼다(RayScene 10.1절): 화면에서 어림하는 간접광,
 // 반사, AO, anti-aliasing, motion blur, 표면 산란을 끄고 보기 모드를 Lit으로 한다. 렌즈에서 쏘는
-// 피사계 심도의 켬과 끔은 시스템 설정까지 본 값으로 정한다. renderMode와 크기, 경로는 그대로다.
+// 피사계 심도와 참조 대기의 켬과 끔은 시스템 설정까지 본 값으로 정한다. renderMode와 크기, 경로는
+// 그대로다.
 ROCKS_RENDERER_API ViewDesc
 PathTracingViewOf(const ViewDesc& view, const PathTracingSystemSettings& system = {}) noexcept;
 
