@@ -23,8 +23,11 @@ constexpr double LeakWallHalf = 1.0;
 const Vec3d LeakCamera(-150.0, -140.0, 40.0);
 constexpr double LeakPitch = -8.0;
 constexpr double LeakYaw = 42.0;
-// 샌 빛의 한도다. 해가 비추는 바깥 벽의 밝기에 견준다.
-constexpr double LeakAverageLimit = 0.02;
+// 샌 빛의 한도다. 해가 비추는 바깥 벽의 밝기에 견준다. 추적이 막는 몫과, 벽 바깥의 world probe가
+// 섞이는 몫을 더한 것이다.
+constexpr double LeakTraceLimit = 0.02;
+constexpr double LeakAverageLimit = 0.03;
+constexpr uint32 LeakPhases = 3;
 // 픽셀 하나가 이보다 밝으면 샌 자국으로 센다.
 constexpr double LeakSpotLimit = 0.05;
 constexpr uint32 LeakSpotShare = 50;
@@ -52,13 +55,14 @@ double SunlitRadiance() noexcept {
 } // namespace
 
 uint32 RadiaLeakSceneFrames() noexcept {
-    return 2 * (LeakWarmupFrames + 1);
+    return LeakPhases * (LeakWarmupFrames + 1);
 }
 
 RadiaLeakSceneStep RadiaLeakSceneStepOf(uint32 frame) noexcept {
     constexpr uint32 PhaseFrames = LeakWarmupFrames + 1;
     RadiaLeakSceneStep step;
     step.rayTracing = frame >= PhaseFrames;
+    step.worldProbes = frame < (LeakPhases - 1) * PhaseFrames;
     step.compares = frame % PhaseFrames == LeakWarmupFrames;
     return step;
 }
@@ -90,6 +94,7 @@ render::ViewDesc MakeRadiaLeakSceneView() noexcept {
 render::RendererSystemSettings RadiaLeakSceneSettings(const RadiaLeakSceneStep& step) noexcept {
     RadiaGatherSceneStep gather;
     gather.rayTracing = step.rayTracing;
+    gather.worldProbes = step.worldProbes;
     return RadiaGatherSceneSettings(gather);
 }
 
@@ -120,9 +125,10 @@ void CheckRadiaLeakScene(const RadiaLeakSceneStep& step, const Array<uint8>& gat
 
     const Vec3d average = sum * (1.0 / static_cast<double>(count));
     const double leak = math::Max((average - expected).MaxComponent(), 0.0) / sunlit;
-    printf("    scene RK traced through %s: (%.4f, %.4f, %.4f), closed room (%.4f, %.4f, %.4f); "
+    printf("    scene RK traced through %s%s: (%.4f, %.4f, %.4f), closed room (%.4f, %.4f, %.4f); "
            "leak %.4f of the sunlit wall, %u bright pixels\n",
-           step.rayTracing ? "triangles" : "distance fields", average.x, average.y, average.z,
+           step.rayTracing ? "triangles" : "distance fields",
+           step.worldProbes ? "" : " without world probes", average.x, average.y, average.z,
            expected.x, expected.y, expected.z, leak, spots);
     check(average.x >= expected.x * LeakDarkShare,
           "scene RK the closed room keeps the light its walls emit");
@@ -131,6 +137,14 @@ void CheckRadiaLeakScene(const RadiaLeakSceneStep& step, const Array<uint8>& gat
         return;
     }
 
+    if (!step.worldProbes) {
+        check(leak <= LeakTraceLimit, "scene RK thin walls keep the light outside of the rays");
+        check(leak <= state.rayLeak + LeakCompareMargin,
+              "scene RK the room is no brighter without its world probes");
+        return;
+    }
+
+    state.rayLeak = leak;
     check(leak <= LeakAverageLimit, "scene RK thin walls keep the light outside");
     check(spots * LeakSpotShare <= count, "scene RK the traced room has no bright spots");
     check(leak <= state.fieldLeak + LeakCompareMargin,

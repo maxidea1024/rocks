@@ -163,11 +163,15 @@ constexpr SoundDocumentNodeType MixerType(StringView type, int32 inputs, int32 c
                        CategoryMix);
 }
 
+// Clip Player다(설정 ints[0] = 채널 수, ints[1] = 속성의 Maintain Audio Sync — 기본 0).
 constexpr SoundDocumentNodeType PlayerType(StringView type, audio::ChannelLayout format,
                                            StringView displayName) noexcept {
-    return RuntimeType(type, "Sound.ClipPlayer",
-                       DocumentSettings(static_cast<int32>(audio::ChannelCount(format)), 0),
-                       displayName, CategoryGenerators);
+    SoundDocumentNodeType result =
+        RuntimeType(type, "Sound.ClipPlayer",
+                    DocumentSettings(static_cast<int32>(audio::ChannelCount(format)), 0),
+                    displayName, CategoryGenerators);
+    result.properties = SoundDocumentProperties::ClipPlayer;
+    return result;
 }
 
 constexpr SoundNodeSettings NoSettings{};

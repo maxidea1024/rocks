@@ -57,6 +57,7 @@ Result<SharedPtr<ui::Element>> SkeletonTreeTab::Content() noexcept {
                                                     .options = args_.options,
                                                     .editing = args_.editing,
                                                     .commands = args_.commands,
+                                                    .reduction = args_.reduction,
                                                     .shaper = args_.shaper,
                                                     .platform = args_.platform});
             !ready) {

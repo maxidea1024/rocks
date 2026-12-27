@@ -1,10 +1,10 @@
-#include "../Editing/LabelPool.h"
 #include "CurveCommandBinding.h"
 #include "CurveHandleDrag.h"
 #include "CurveKeyDrag.h"
 #include "CurveKeyInsertion.h"
 #include "CurveViewTrack.h"
 
+#include <ToolElements/Editing/LabelPool.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>

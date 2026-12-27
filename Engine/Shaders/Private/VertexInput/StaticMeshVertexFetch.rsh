@@ -327,7 +327,7 @@ StaticMeshTangentBasis GetVertexInputTangentBasis(VertexInputAttributes input, G
     float mirrorSign = 1.0;
 #if STATIC_MESH_CAN_BEND
     if (StaticMeshBends(instance)) {
-        // 휜 자리가 거울상이면 쌍법선도 뒤집힌다(EngineRuntime ERD242).
+        // 휜 자리가 거울상이면 쌍법선도 뒤집힌다(EngineRuntime ERD262).
         const SplineMeshValues spline = LoadSplineMesh(instance, false);
         const float ratio = SplineMeshRatio(spline, SplineMeshAxisValue(input.position, spline.axis));
         const SplineMeshSlice slice = SplineMeshSliceAt(spline, ratio);

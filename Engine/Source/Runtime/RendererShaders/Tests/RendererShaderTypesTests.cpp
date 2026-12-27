@@ -863,7 +863,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             DebugPrintTypeCount + DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
             ConvolutionBloomTypeCount + CustomStencilCopyTypeCount + MotionVectorOffsetTypeCount +
             expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
-            expected.illuminanceMeterStampCombinations;
+            expected.illuminanceMeterStampCombinations + expected.rayTracingCombinations;
         if (combinations.Size() != expectedCount) {
             PrintRendererShaderCombinationCounts(expected.format, combinations);
         }
@@ -903,8 +903,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 더해진다(정점 입력 축 없음). 표지 소비(52.11절 TLV5b3)가 주입·필터·temporal CS를 Bool
         // 퍼뮤테이션 둘로 늘리고(+3) 표지 CS 넷(dilate·gather·간접 인자·표지 밖 복사)을 더한다.
         // voxel 구 시각화 VS·PS(52.12절 TLV7a), 볼륨 debug CS 둘(TLV7b2)과 illuminance 노출 계산
-        // CS 퍼뮤테이션 넷(51.4.6절 PP1f4), Toon 조명·반사 합성 PS 퍼뮤테이션 여덟씩과 다층 표면
-        // PS를 더한다.
+        // CS 퍼뮤테이션 넷(51.4.6절 PP1f4), Toon 조명·반사 합성 PS 퍼뮤테이션 여덟씩, 표면 저장
+        // 시각화 PS 하나(LayeredSurface 13.4절)와 다층 표면 PS를 더한다.
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());

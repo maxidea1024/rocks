@@ -61,6 +61,8 @@ struct RadiaGatherHistory {
     RadiaTranslucencyLayout translucencyLayout;
     // 반사와 광선 추적 GI의 표본에 곱해 둔 노출이다.
     float preExposure = 1.0f;
+    // 이 텍스처들을 만든 프레임의 번호다(SceneGpuFrame::number).
+    uint64 frameNumber = 0;
     // probe의 배치다. 이번 배치와 다르면 probe의 것은 쓰지 못한다(간접광과 깊이는 화면 UV로
     // 읽으므로 크기가 달라도 쓴다).
     RadiaProbeLayout layout;

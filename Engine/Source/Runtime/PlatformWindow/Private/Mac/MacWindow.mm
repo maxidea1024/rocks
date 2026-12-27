@@ -8,6 +8,8 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
+#include <Input/TextInputMarker.h>
 #include <Platform/Atomics.h>
 #include <Platform/Sync.h>
 #include <PlatformWindow/Window.h>
@@ -271,10 +273,16 @@ public:
         DispatchFileDrags();
         LockGuard guard(mutex_);
         for (usize index = 0; index < pendingCount_; ++index) {
-            (void)queue.Push(pending_[index]);
+            if (!queue.Push(pending_[index])) {
+                KeepMarker(pending_[index]);
+            }
         }
 
         pendingCount_ = 0;
+        if (missedMarker_ && queue.Push(input::InputEvent::TextInputMethod(*missedMarker_))) {
+            missedMarker_ = {};
+        }
+
         // 넘쳐서 버린 이벤트가 있으면 마지막에 FocusLost를 넣는다. 버퍼 안 KeyDown의 짝 KeyUp이
         // 버려졌을 수 있으므로 모은 이벤트 뒤에 두어야 눌린 채 남지 않는다.
         if (overflowed_) {
@@ -526,7 +534,7 @@ public:
     //
     // view가 NSTextInputClient다. 활성 문맥이 IME를 받으면 keyDown을 입력기(NSTextInputContext)로
     // 넘기고, 입력기 콜백(setMarkedText·insertText·unmarkText)을 메인 스레드에서 TextInputSession에
-    // 기록한 뒤 그 번호를 TextInputMethod 표지로 큐에 싣는다(Windows IMM 경로와 같은 기록). 게임
+    // 기록한 뒤 그 번호를 TextInputMethod 마커로 큐에 싣는다(Windows IMM 경로와 같은 기록). 게임
     // lane이 표지 자리에서 ProcessTextInput으로 적용한다. 세션은 두 스레드가 쓰므로 textMutex_로
     // 지킨다. textMutex_를 쥔 채 메인 스레드를 기다리지 않는다(메인 스레드도 그 잠금을 기다린다).
 
@@ -811,6 +819,7 @@ public:
             LockGuard guard(mutex_);
             if (pendingCount_ == PendingEventCapacity) {
                 overflowed_ = true;
+                KeepMarker(event);
             } else {
                 pending_[pendingCount_++] = event;
             }
@@ -1873,11 +1882,24 @@ public:
     const char* failedCall = nullptr;
 
 private:
+    // 큐가 차서 넣지 못한 사건이 IME 마커면 가장 나중 번호를 기억한다. 다음 TakeEvents가 넣는다.
+    // 버리면 확정한 글자가 다음 IME 메시지까지 들어가지 않는다(Docs/Design/UiToolkit 19.2절). mutex_를
+    // 쥐고 부른다.
+    void KeepMarker(const input::InputEvent& event) noexcept {
+        if (event.type == input::InputEventType::TextInputMethod &&
+            (!missedMarker_ ||
+             input::IsTextInputRecordAtOrBefore(*missedMarker_, event.textInputRecord))) {
+            missedMarker_ = event.textInputRecord;
+        }
+    }
+
     // 창 상태와 이벤트 큐를 지킨다(메인 스레드가 쓰고 게임 스레드가 읽는다).
     mutable Mutex mutex_;
     input::InputEvent pending_[PendingEventCapacity];
     usize pendingCount_ = 0;
     bool overflowed_ = false;
+    // 큐가 차서 넣지 못한 IME 마커 번호다.
+    Optional<uint32> missedMarker_;
     bool closeRequested_ = false;
     bool resized_ = false;
     bool focused_ = false;

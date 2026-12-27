@@ -856,6 +856,8 @@ struct WorldBodyAccess {
         graph.policy.excludedFlags = excluded;
         graph.policy.retypedField = options.retypedField;
         graph.skipNodes = options.skipNodes;
+        graph.droppedReference = options.droppedReference;
+        graph.droppedReferenceUser = options.droppedReferenceUser;
 
         if (judged.readOnly) {
             graph.policy.newerVersion = NewerVersionPolicy::LoadNewerSkippingUnknown;

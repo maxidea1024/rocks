@@ -2189,13 +2189,8 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
 
             const SceneFrameTime frameTime = MakeSceneFrameTime(*host);
             // 지형 view 강제 LOD(Renderer 45.2.9절 — UE GetViewLodOverride가 r.ForceLOD를 읽는다)는
-            // render.force_lod다. UE처럼 음수는 모두 끔(−1)이다. CVar는 설정 문맥이 묶인
-            // 스레드에서만 읽는다. 설정 문맥 없이 장면을 만드는 호스트(시험·도구)는 기본값(−1)이다.
-            int32 forcedLod = render_lod_settings::DefaultForceLod;
-            if (config::detail::CurrentBinding().snapshot != nullptr) {
-                const int32 value = render_lod_settings::ForceLodVar.Get();
-                forcedLod = value < 0 ? render_lod_settings::DefaultForceLod : value;
-            }
+            // render.force_lod다. UE처럼 음수는 모두 끔(−1)이다.
+            const int32 forcedLod = render_lod_settings::ForcedLod();
 
             for (render::ViewDesc& slot : slots.Value()) {
                 slot.forcedLod = forcedLod;

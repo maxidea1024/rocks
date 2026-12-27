@@ -9,6 +9,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetReplicationStats.h>
+#include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
 #include <NetTransport/NetReliableChannel.h>
 #include <Platform/PlatformMath.h>
@@ -54,15 +55,19 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick,
 
     // 가리키던 필드가 이번 패스에 null이 되도록 담기 전에 한다.
     DropLostObjects(revision_ + 1);
+    references_->RefreshPlaced(capture_);
     // 중간에 실패해도 그 앞의 객체는 이 순번으로 담겼다. 순번을 쓴 것으로 치고 담긴 것을 보낸다.
     const auto captured = capture_.Capture(++revision_, WithReferences(context));
     serverTick_ = serverTick;
     for (const NetStateRef ref : capture_.Changed()) {
-        slots_[indexOf_[store_.Object(ref).slot]].revision = revision_;
+        const uint32 index = indexOf_[store_.Object(ref).slot];
+        NoteChanged(index, ref);
+        slots_[index].revision = revision_;
     }
 
     // 처음 상태를 담지 못하고 파괴된 부분이다. 두면 루트가 회수될 때까지 나가지 못한다.
     DropLostObjects(revision_);
+    ConfirmUntouched();
     for (const UniquePtr<Connection>& connection : connections_) {
         for (const NetStateRef ref : capture_.Changed()) {
             if (connection) {
@@ -75,7 +80,11 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick,
     SwitchInitialOnly();
     if (context.stats != nullptr) {
         context.stats->Set(StatReplSlotsAwaitingReuse, static_cast<double>(awaitingCount_));
+        context.stats->Set(StatReplUntouchedObjects, static_cast<double>(untouchedCount_));
         context.stats->Set(StatReplTokens, static_cast<double>(references_->TokenCount()));
+        context.stats->Set(StatReplPlacedNames,
+                           static_cast<double>(references_->PlacedNames().Count()));
+        levels_->ReportStats(*context.stats);
     }
 
     return captured ? Result<void>::Success() : Result<void>::Failure(captured.Error());
@@ -443,6 +452,11 @@ NetServerReplication::WriteObject(uint32 number, const Record& record, const Slo
         writer.WriteBits(slot.generation, NetObjectId::GenerationBits);
         writer.WriteBool(slot.owner == number);
         writer.WriteBool(controlling);
+        writer.WriteBool(static_cast<bool>(slot.origin));
+        if (slot.origin) {
+            references_->WriteOrigin(writer, slot.origin->Get());
+        }
+
         writer.WriteBounded(slot.baseParts - 1u, NetMaxObjectParts - 1);
         bool changed = partCount != slot.baseParts;
         for (uint32 part = 0; part < partCount; ++part) {
@@ -470,7 +484,8 @@ NetServerReplication::WriteObject(uint32 number, const Record& record, const Slo
         // 역할과 구성은 확정될 때까지 레코드마다 싣는다. 받는 쪽이 이것으로 뒤를 읽으므로 앞
         // 레코드의 도착에 기대지 않는다.
         const bool role = record.acked == 0;
-        const bool structure = slot.structure > record.acked;
+        // 레벨에 놓인 객체는 생성 레코드가 없다. 등록할 때 이미 없던 부분을 처음에 알린다.
+        const bool structure = slot.structure > record.acked || (role && LacksBasePart(slot));
         // 합을 싣는 동안에는 빈 갱신도 보낸다. 받는 쪽이 어디까지 받았는지를 이어서 알아야 한다.
         if (parts.IsEmpty() && !role && !structure && checksumInterval_ == 0) {
             return WriteOutcome::Nothing;
@@ -531,6 +546,16 @@ NetServerReplication::WriteObject(uint32 number, const Record& record, const Slo
     }
 
     return WriteOutcome::Written;
+}
+
+bool NetServerReplication::LacksBasePart(const Slot& slot) noexcept {
+    for (uint32 part = 1; slot.level != 0 && part < slot.baseParts; ++part) {
+        if (slot.parts[part].object.IsNull()) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // 등록 때의 부분 가운데 빠진 것과, 실행 중에 더한 것 전부다. 받는 쪽은 여기에 없는 것을 지운다.
@@ -830,8 +855,12 @@ NetServerReplication::WriteMessage(uint32 number, Connection& connection, uint32
 void NetServerReplication::OnMessageDelivered(uint32 connection, uint32 sequence) noexcept {
     RequireNotSending();
     Connection* target = ConnectionOf(connection);
-    if (target == nullptr || target->messages.IsEmpty() ||
-        target->messages[0].sequence != sequence) {
+    if (target == nullptr) {
+        return;
+    }
+
+    if (target->messages.IsEmpty() || target->messages[0].sequence != sequence) {
+        levels_->OnMessageDelivered(connection, sequence);
         return;
     }
 

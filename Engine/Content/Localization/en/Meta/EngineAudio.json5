@@ -4,6 +4,10 @@
   "culture": "en",
   "domain": "EngineAudio",
   "texts": {
+    "016faa28-6c89-ae72-49eb-fa425df287e7": {
+      "source": "Index",
+      "context": "rocks::ControlMixProfile::index DisplayName"
+    },
     "09012517-ed40-3155-3b30-0270e57ea8e2": {
       "source": "Buses",
       "context": "Category Buses"
@@ -15,6 +19,10 @@
     "0a2e92ea-9943-378d-f62b-d051724036a6": {
       "source": "Fading In",
       "context": "rocks::AudioPlayState::FadingIn DisplayName"
+    },
+    "0a9833d8-59bc-c736-5fea-01754555a0b1": {
+      "source": "Stages",
+      "context": "rocks::ControlMixProfile::stages DisplayName"
     },
     "0b53ce4b-97a6-0ebb-ffed-b9fec1fd8f65": {
       "source": "Volume (Max)",
@@ -184,10 +192,6 @@
       "source": "Pitch (Min)",
       "context": "rocks::AudioComponent::pitchRandomMin DisplayName"
     },
-    "46b85353-79e8-05a3-d25d-84c847076231": {
-      "source": "Parameter",
-      "context": "Category Parameter"
-    },
     "46c13c88-de63-80d0-220a-193a957dedb9": {
       "source": "High Pass Filter Frequency",
       "context": "rocks::AudioComponent::highPassFilterFrequency DisplayName"
@@ -203,6 +207,10 @@
     "492643af-634d-2b6e-b5af-bf08c5b6ce18": {
       "source": "Float",
       "context": "rocks::SoundGraphParameterType::Float DisplayName"
+    },
+    "4927a8c5-a482-acac-aab2-0996fbc08732": {
+      "source": "Release Seconds",
+      "context": "rocks::ControlMixProfileStage::releaseSeconds DisplayName"
     },
     "4b8a2c5f-1ac7-e7fc-5251-1c5341ce88d5": {
       "source": "Do not show the subtitles of the sound.",
@@ -244,9 +252,17 @@
       "source": "Volume scale applied to the sound.",
       "context": "rocks::AudioComponent::volumeMultiplier Help"
     },
+    "58adfa5a-d640-1651-5de9-1c1a9ab116ad": {
+      "source": "Value",
+      "context": "rocks::ControlMixProfileStage::value DisplayName"
+    },
     "5939f730-be2f-7876-4fd4-2a42bf6572c2": {
       "source": "Reverb Preset",
       "context": "rocks::ReverbZoneComponent::presetAsset_ DisplayName"
+    },
+    "5aa8140e-757c-8f86-fd35-9c882b688611": {
+      "source": "Control Mix Profile",
+      "context": "rocks::ControlMixProfile DisplayName"
     },
     "5b95ae52-2eec-f6e1-913f-70e97fb65754": {
       "source": "Lowest random pitch scale. A new scale is picked for every playback.",
@@ -360,6 +376,10 @@
       "source": "Reverb Zone",
       "context": "rocks::ReverbZoneComponent DisplayName"
     },
+    "87914f0b-8143-706d-b174-2eb2c764f4fc": {
+      "source": "Control mix values saved by the player.",
+      "context": "rocks::ControlMixProfileSettings Help"
+    },
     "89169123-9622-5a4d-cdb8-328f18374aa5": {
       "source": "Sine",
       "context": "rocks::AudioFadeCurve::Sine DisplayName"
@@ -371,6 +391,10 @@
     "8ecf5ef8-bad4-6a6c-3ecb-8dbe329d365b": {
       "source": "Volume Multiplier",
       "context": "rocks::AudioComponent::volumeMultiplier DisplayName"
+    },
+    "8f1fd676-97fb-77d7-3c7a-ef77b8224fa9": {
+      "source": "Audio Control Mix Profiles",
+      "context": "rocks::ControlMixProfileSettings DisplayName"
     },
     "8f41f978-6340-cdd2-a980-bfd3e82ed189": {
       "source": "Priority",
@@ -464,6 +488,10 @@
       "source": "Values",
       "context": "rocks::SoundGraphParameter::clipArray DisplayName"
     },
+    "ab49c5c0-5e6e-594e-611d-b02c53e1e157": {
+      "source": "Bus",
+      "context": "rocks::ControlMixProfileStage::bus DisplayName"
+    },
     "abc7f4cc-7268-82b1-058b-8e7b79c48f1b": {
       "source": "Modulators",
       "context": "rocks::ComponentModulationDestination::modulators DisplayName"
@@ -504,6 +532,10 @@
       "source": "Priority",
       "context": "rocks::ReverbZoneComponent::priority DisplayName"
     },
+    "bac23113-7c55-d69f-7044-f475ca665b90": {
+      "source": "Control Mix Profile Stage",
+      "context": "rocks::ControlMixProfileStage DisplayName"
+    },
     "bb6080e6-7f77-29a8-bf19-0217927bf02e": {
       "source": "Highest random volume scale. A new scale is picked for every playback.",
       "context": "rocks::AudioComponent::volumeRandomMax Help"
@@ -511,6 +543,10 @@
     "bcdcd29f-99b0-3281-74d9-128b69e84882": {
       "source": "Apply Reverb",
       "context": "rocks::ReverbZoneComponent::applyReverb DisplayName"
+    },
+    "be3865aa-e60b-9a22-dae0-d38c45ef1c97": {
+      "source": "Mix",
+      "context": "rocks::ControlMixProfile::mix DisplayName"
     },
     "be6ca261-267b-ca1f-c8fb-ded9d0b534e4": {
       "source": "Audio Volume",
@@ -548,6 +584,10 @@
       "source": "Bus Sends",
       "context": "rocks::ReverbZoneComponent::busSendAssets_ DisplayName"
     },
+    "cd43e58a-0f9b-0c2c-f1c5-afdde3cceda6": {
+      "source": "Profiles",
+      "context": "rocks::ControlMixProfileSettings::profiles DisplayName"
+    },
     "d07a5991-e675-8be5-a8ee-0b2cd3c37d16": {
       "source": "Component Modulation Destination",
       "context": "rocks::ComponentModulationDestination DisplayName"
@@ -571,6 +611,10 @@
     "d5c3aff3-f6fa-de49-a71f-bef8369e595f": {
       "source": "Int Array",
       "context": "rocks::SoundGraphParameterType::IntArray DisplayName"
+    },
+    "d63079b7-4ced-07f6-f627-adb1856b22b8": {
+      "source": "Attack Seconds",
+      "context": "rocks::ControlMixProfileStage::attackSeconds DisplayName"
     },
     "d803ab87-888d-e41a-ba8a-32a87feef895": {
       "source": "Bool Array",

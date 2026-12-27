@@ -94,7 +94,7 @@ struct Bench {
     }
 
     void BuildAll() noexcept {
-        // 목록은 다음 요청까지 그대로다.
+        // 두 목록은 다음 요청(Apply)이 비운다.
         for (const uint32 slot : geometries.Pending()) {
             geometries.MarkBuilt(slot);
         }

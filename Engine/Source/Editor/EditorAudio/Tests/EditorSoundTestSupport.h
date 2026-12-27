@@ -267,6 +267,13 @@ struct SoundScene {
         node.id = Guid{SoundNodeHigh, low};
         node.type = Intern(type);
         node.typeSchemaVersion = soundgraph::SoundDocumentNodeVersion;
+        // Clip Player는 속성 Record가 있어야 한다(3.65.2절). 비우면 기본값을 넣는다.
+        if (properties.IsEmpty() && type.StartsWith("Sound.ClipPlayer.")) {
+            const Array<uint8> defaults = Record(soundgraph::SoundClipPlayerProperties{});
+            return !defaults.IsEmpty() && node.properties.bytes.TryAppend(defaults.View()) &&
+                   main.nodes.TryPushBack(rocks::Move(node));
+        }
+
         return node.properties.bytes.TryAppend(properties) &&
                main.nodes.TryPushBack(rocks::Move(node));
     }

@@ -13,6 +13,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Object/ObjectHandle.h>
+#include <Plume/PlumeObjectSpace.h>
 #include <Plume/PlumeTypeId.h>
 #include <Plume/PlumeTypeLayout.h>
 
@@ -85,6 +86,10 @@ public:
     //   const ObjectHandle mesh = users.ObjectAt(index);
     ObjectHandle ObjectAt(int32 index) const noexcept;
 
+    // 객체 매개변수 값의 공간이다(Object 등급이 아니면 Asset — Docs/Design/Plume/09-DataPorts/
+    // 09.15-Pu8f4ExportPort.ko.md 9.15.4절, PUD314). 전제: 0 ≤ index < Count().
+    PlumeObjectSpace ObjectSpaceAt(int32 index) const noexcept;
+
     // 값 byte를 쓴다. 크기가 타입 값 크기와 달라야 InvalidArgument, 객체·포트·position은
     // TypeMismatch(전용 함수를 쓴다). 전제: 0 ≤ index < Count().
     Result<void> SetValueAt(int32 index, Span<const uint8> bytes) noexcept;
@@ -104,8 +109,15 @@ public:
     // 원값을 두고 float 값 = 원값 − LWC tile 원점으로 쓴다(5.5절).
     Result<void> SetPosition(StringView name, const Vec3d& value) noexcept;
     Result<void> SetDouble(StringView name, double value) noexcept;
-    // object·material·staticMesh·texture·renderTarget 매개변수에 쓴다.
-    Result<void> SetObject(StringView name, ObjectHandle value) noexcept;
+    // object·material·staticMesh·texture·renderTarget 매개변수에 쓴다. space는 value가 어느
+    // Registry handle인가다(빈 handle도 공간을 가진다 — 빈 World 값은 World 객체 없음, PUD314).
+    // World는 object 타입만 받는다(다른 타입이면 TypeMismatch·Warning — PUD315). 오류(값 그대로):
+    // 이름 없음 NotFound, Object 등급이 아님 TypeMismatch.
+    //
+    // 사용 예:
+    //   users.SetObject("User.Handler", actor, PlumeObjectSpace::World);
+    Result<void> SetObject(StringView name, ObjectHandle value,
+                           PlumeObjectSpace space = PlumeObjectSpace::Asset) noexcept;
     Result<void> SetPort(StringView name, ObjectHandle value) noexcept;
     // 그 밖 값 타입(enum·struct·id·randInfo 등)이다. type이 매개변수 타입과 같아야 하고 크기가 값
     // 크기와 같아야 한다(InvalidArgument).
@@ -125,6 +137,8 @@ public:
     Result<Vec3d> GetPosition(StringView name) const noexcept;
     Result<double> GetDouble(StringView name) const noexcept;
     Result<ObjectHandle> GetObject(StringView name) const noexcept;
+    // 객체 값의 공간이다(PUD314). 오류 규칙은 GetObject와 같다.
+    Result<PlumeObjectSpace> GetObjectSpace(StringView name) const noexcept;
     Result<ObjectHandle> GetPort(StringView name) const noexcept;
     // out 크기가 값 크기와 같아야 한다(InvalidArgument).
     Result<void> GetValue(StringView name, PlumeTypeId type, Span<uint8> out) const noexcept;
@@ -222,6 +236,8 @@ private:
     Array<uint64> values_; // 8 byte 정렬 값 저장소(byte로 본다)
     uint32 valueBytes_ = 0;
     Array<ObjectHandle> objects_;
+    // objects_와 같은 차례의 공간이다(PUD314).
+    Array<PlumeObjectSpace> objectSpaces_;
     Array<ObjectHandle> ports_;
     Array<Vec3d> positions_;
     Vec3d tileOrigin_;

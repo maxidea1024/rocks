@@ -238,24 +238,36 @@ struct PreviewWindow {
     SharedPtr<MeshEditorWindow> window;
 };
 
-// 미리보기 world의 스킨 메시 하나에 로드 사본 shared를 넣는다.
-inline bool GiveSkinnedMesh(World& world,
-                            const SharedPtr<const SkinnedMeshShared>& shared) noexcept {
-    uint32 given = 0;
+// 미리보기 world의 스킨 메시 하나에 edit를 부른다. 스킨 메시가 하나가 아니면 거짓이다.
+template <class Edit>
+bool EditSkinnedMesh(World& world, Edit&& edit) noexcept {
+    uint32 found = 0;
     world.ForEachActor([&](ObjectHandle actor) noexcept {
         auto component =
             world.With<SkeletalMeshActor>(actor, [](SkeletalMeshActor& value) noexcept {
                 return value.SkeletalMeshComponentHandle();
             });
         if (component) {
-            CHECK(world.With<SkeletalMeshComponent>(
-                component.Value(), [&](SkeletalMeshComponent& value) noexcept {
-                    return value.ApplyLoadedSkinnedMesh(value.GetSkinnedAsset().asset, shared);
-                }));
-            ++given;
+            CHECK(world.With<SkeletalMeshComponent>(component.Value(), edit));
+            ++found;
         }
     });
-    return given == 1;
+    return found == 1;
+}
+
+// 미리보기 world의 스킨 메시 하나에 로드 사본 shared를 넣는다.
+inline bool GiveSkinnedMesh(World& world,
+                            const SharedPtr<const SkinnedMeshShared>& shared) noexcept {
+    return EditSkinnedMesh(world, [&shared](SkeletalMeshComponent& value) noexcept {
+        CHECK(value.ApplyLoadedSkinnedMesh(value.GetSkinnedAsset().asset, shared));
+    });
+}
+
+// 시험의 World에는 렌더 연결이 없다. 렌더 장면이 화면 크기로 lod를 고른 것처럼 알린다.
+inline bool SelectSkinnedLod(World& world, int32 lod) noexcept {
+    return EditSkinnedMesh(world, [lod](SkeletalMeshComponent& value) noexcept {
+        value.SetDesiredLodFromRender(lod);
+    });
 }
 
 // 스킨 메시 미리보기에 LOD가 count개인 로드 사본을 넣는다(본 없음 — LOD 고르기만 본다).

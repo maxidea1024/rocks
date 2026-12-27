@@ -185,6 +185,7 @@ Result<void> SkeletonTreePanel::Initialize(Args&& args) noexcept {
                            .options = Move(args.options),
                            .editing = Move(args.editing),
                            .commands = Move(args.commands),
+                           .reduction = Move(args.reduction),
                            .shaper = Move(args.shaper),
                            .platform = args.platform,
                            .clearSearch =

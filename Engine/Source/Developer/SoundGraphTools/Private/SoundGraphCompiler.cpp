@@ -375,6 +375,10 @@ Result<void> SoundGraphCompilation::ClassifyNodes() noexcept {
             if (auto read = ReadSuperOscillatorProperties(index); !read) {
                 return read;
             }
+        } else if (node.document->properties == SoundDocumentProperties::ClipPlayer) {
+            if (auto read = ReadClipPlayerProperties(index); !read) {
+                return read;
+            }
         }
     }
 

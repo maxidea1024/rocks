@@ -1,12 +1,11 @@
 #include "SkeletonSocketClip.h"
 
-#include "../JsonMarker.h"
-
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Move.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/NamePool.h>
+#include <ToolElements/Editing/JsonMarker.h>
 
 // {"rocksBoneSockets":1,"sockets":[{"skeleton":true,"name":"Grip","bone":"hand",
 //   "location":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0],"scale":[1.0,1.0,1.0],
@@ -196,7 +195,7 @@ Result<void> WriteSkeletonSocketText(Span<const SkeletonSocketClipEntry> sockets
 }
 
 bool IsSkeletonSocketText(StringView text) noexcept {
-    return StartsWithJsonKey(text, MarkerKey);
+    return ui::StartsWithJsonKey(text, MarkerKey);
 }
 
 Result<void> ReadSkeletonSocketText(StringView text, NamePool& names,

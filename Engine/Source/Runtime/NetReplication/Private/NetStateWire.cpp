@@ -144,6 +144,7 @@ NetFieldMask ReadFieldMask(NetBitReader& reader, uint32 count) noexcept {
 
 void WriteObjectReference(NetBitWriter& writer, const NetObjectReference& reference,
                           uint32 indexBits) noexcept {
+    ROCKS_ASSERT(!reference.IsPlaced());
     writer.WriteBool(!reference.IsNull());
     if (reference.IsNull()) {
         return;
@@ -165,13 +166,18 @@ void WriteObjectReference(NetBitWriter& writer, const NetObjectReference& refere
     }
 }
 
-NetObjectReference ReadObjectReference(NetBitReader& reader, uint32 indexBits,
-                                       uint32 maxObjects) noexcept {
+NetObjectReference ReadObjectReference(NetBitReader& reader, uint32 indexBits, uint32 maxObjects,
+                                       bool* placed) noexcept {
     if (!reader.ReadBool()) {
         return NetObjectReference{};
     }
 
     const auto index = static_cast<uint32>(reader.ReadBits(indexBits));
+    if (index == 0 && placed != nullptr && !reader.HasFailed()) {
+        *placed = true;
+        return NetObjectReference{};
+    }
+
     const auto generation = static_cast<uint8>(reader.ReadBits(NetObjectId::GenerationBits));
     uint32 part = 0;
     bool valid = index != 0 && index < maxObjects;

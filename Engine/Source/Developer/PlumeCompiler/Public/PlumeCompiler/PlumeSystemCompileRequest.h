@@ -51,6 +51,10 @@ struct PlumeSystemCompileRequest {
     Span<const PlumeCompileConstant> rapidIterationValues;
     // 쿠킹 선택이다(4.11.2절 PlumeCookOptions의 실효 값 — 다듬기·압축은 PU4e2b).
     bool trimAttributes = false;
+    // 자기 속성을 읽는 포트(class flag ReadsOwnerEmitterAttributes — Export)가 있어도 다듬는다(UE
+    // bIgnoreParticleReadsForAttributeTrim — Docs/Design/Plume/09-DataPorts/
+    // 09.15-Pu8f4ExportPort.ko.md 9.15.6절). trimAttributes가 참일 때만 뜻이 있다.
+    bool ignoreParticleReadsForTrim = false;
     bool compressAttributes = false;
     bool optimize = true;
 };

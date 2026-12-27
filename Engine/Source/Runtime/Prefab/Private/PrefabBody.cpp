@@ -1536,6 +1536,10 @@ Result<void> ValidatePrefabNodeInfo(Allocator& allocator, Span<const uint8> body
         ValidatePrefabNodeInfoImpl(allocator, body, nodeInfo, failure, scope), failure);
 }
 
+bool IsAttachParentPath(Span<const PathStep> path) noexcept {
+    return !path.IsEmpty() && path[0].fieldId == AttachParentFieldId();
+}
+
 Result<bool> IsPrefabCrossReferenceSlot(ObjectRegistry& objects, const ObjectAccessContext& access,
                                         ObjectHandle owner, Span<const PathStep> path,
                                         bool weak) noexcept {

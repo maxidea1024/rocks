@@ -384,6 +384,7 @@ private:
     Result<void> ReadMaxDelayProperties(uint32 index) noexcept;
     Result<void> ReadArrayRandomProperties(uint32 index) noexcept;
     Result<void> ReadSuperOscillatorProperties(uint32 index) noexcept;
+    Result<void> ReadClipPlayerProperties(uint32 index) noexcept;
     Result<void> ReadVariable(uint32 index) noexcept;
     Result<ValueRead> ReadValueFields(nodegraph::NodePropertyReader& reader, SoundPinType type,
                                       uint32 index, Name pin, SoundValue& out) noexcept;

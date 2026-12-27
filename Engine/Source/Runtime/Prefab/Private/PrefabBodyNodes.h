@@ -14,6 +14,10 @@
 // 펼친 노드를 그 순서로 인코딩한다).
 namespace rocks {
 
+// path가 SceneComponent의 부착 부모(attachParent)인지다. 그 값은 부착이 정하므로 참조로 잇지
+// 않는다.
+bool IsAttachParentPath(Span<const PathStep> path) noexcept;
+
 // 쿠킹이 뺀 노드다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C5 4 — EditorOnly 노드와 그 Outer
 // 아래). handles는 ObjectHandleLess 순, entities는 뺀 노드의 주소 Entity(GuidLess 순)다.
 // 가리키는 값이 인코딩 동안 살아 있어야 한다.

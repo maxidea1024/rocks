@@ -1,5 +1,6 @@
 #include "AudioTone.h"
 #include "CookedSelfTestShaders.h"
+#include "MaterialSceneSelection.h"
 #include "MicrophoneLoopback.h"
 #include "SplashSelfTest.h"
 #include "EngineHost.h"
@@ -70,6 +71,8 @@
 //                                  글자를 띄운다(HUD가 있어야 보인다 — EngineRuntime 45.10절)
 //                                  --ignore-input은 시험용으로 창·게임패드 입력을 pawn에 넘기지
 //                                  않는다(capture가 사람 입력에 흔들리지 않게)
+//                                  --log-input은 시험용으로 게임 스레드에 온 입력 이벤트를 하나씩
+//                                  로그로 남긴다(누른 문자도 남는다 — TouchInput 4.2절 검증)
 //                                  --fixed-frame-delta는 시험용으로 창 모드도 고정 프레임
 //                                  시간(1/60초)으로 돈다(자동 노출·Time 머티리얼·게임 HUD의
 //                                  UI 시계가 프레임 수로만 정해진다). --fixed-frame-rate N은 초당
@@ -236,12 +239,13 @@ int Usage() noexcept {
             "--cooked-shader-self-test | --texture-self-test | --shader-reload-self-test | "
             "--renderer-self-test | --splash-self-test | --showcase-self-test | --hud-self-test | "
             "[--self-test-device=<d3d12|d3d12-warp|d3d11|d3d11-warp|opengl-es|"
-            "opengl-es-on-gl-core|vulkan|vulkan-software|metal>] | "
+            "opengl-es-on-gl-core|vulkan|vulkan-software|metal>] "
+            "[--self-test-scenes=<SCENE,...>] | "
             "--audio-tone [--seconds N] | --microphone [--seconds N] | "
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
-            "[--no-render] [--no-splash] [--hidden-window] [--ignore-input] [--fixed-frame-delta] "
-            "[--fixed-frame-rate N] [--hud] [--inventory] "
+            "[--no-render] [--no-splash] [--hidden-window] [--ignore-input] [--log-input] "
+            "[--fixed-frame-delta] [--fixed-frame-rate N] [--hud] [--inventory] "
             "[--conversation=dialogue|chat|subtitles] [--hud-only] "
             "[--world-panel] [--press-world-panel] "
             "[--hud-ui-only-until-frame N] [--inject-key-at-frame N]... [--debug-text] "
@@ -557,6 +561,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         } else if (Is(argument, "--hidden-window")) {
             options.hiddenWindow = true;
             options.noSplash = true;
+        } else if (Is(argument, "--log-input")) {
+            options.logInput = true;
         } else if (Is(argument, "--ignore-input")) {
             options.ignoreInput = true;
         } else if (Is(argument, "--debug-text")) {
@@ -626,6 +632,13 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             const StringView name(argument.Data() + PrefixBytes,
                                   argument.ByteCount() - PrefixBytes);
             if (!sandbox::SelectGraphicsSelfTestDevice(name)) {
+                return Usage();
+            }
+        } else if (argument.StartsWith("--self-test-scenes=",
+                                       rocks::StringComparison::CaseSensitive)) {
+            constexpr rocks::usize PrefixBytes = sizeof("--self-test-scenes=") - 1;
+            if (!sandbox::SelectMaterialScenes(StringView(argument.Data() + PrefixBytes,
+                                                          argument.ByteCount() - PrefixBytes))) {
                 return Usage();
             }
         } else if (argument.StartsWith("--graphics=", rocks::StringComparison::CaseSensitive)) {

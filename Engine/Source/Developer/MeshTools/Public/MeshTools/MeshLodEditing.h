@@ -19,7 +19,8 @@ class StaticMesh;
 //   layoutArgs.reductionAvailable = IsStaticMeshReductionAvailable();
 ROCKS_MESHTOOLS_API bool IsStaticMeshReductionAvailable() noexcept;
 
-// 스킨 메시 LOD를 축소로 만들 수 있는지다. 스킨 메시 축소기가 생길 때까지 거짓이다.
+// 스킨 메시 LOD를 축소로 만들 수 있는지다. 쿠킹의 축소기는 ReduceSkinnedMeshLod다. 편집 함수는
+// SkeletalMeshLodEditing.h에 있다.
 ROCKS_MESHTOOLS_API bool IsSkeletalMeshReductionAvailable() noexcept;
 
 // 원본 LOD 하나에 쓸 설정이다. 비운 쪽은 그대로 둔다.

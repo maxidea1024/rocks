@@ -36,7 +36,10 @@ enum class SelectionCause : uint8;
 
 namespace rocks::editor {
 
+enum class BoneReductionTarget : uint8;
+
 class SkeletonBlendHeader;
+class SkeletonBoneReduction;
 class SkeletonCommands;
 class SkeletonEditing;
 class SkeletonState;
@@ -73,6 +76,8 @@ public:
         SharedPtr<SkeletonViewOptions> options{};
         SharedPtr<SkeletonEditing> editing{};
         SharedPtr<SkeletonCommands> commands{};
+        // 없으면 문맥 메뉴에 LOD Bone Reduction 묶음이 없다.
+        SharedPtr<SkeletonBoneReduction> reduction{};
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};
         // 찾는 칸을 비우고 SetSearchText({})를 부른다. 없으면 트리만 비운다.
@@ -221,6 +226,9 @@ private:
                                      const WeakPtr<ui::MenuAnchor>& anchor) noexcept;
     // 고른 본과 자손의 retargeting 방식을 바꾸는 항목들이다.
     void AddRetargetMenu(ui::MenuBuilder& menu) noexcept;
+    // LOD에서 본을 빼는 항목들이다(19.8절).
+    void AddBoneReductionMenu(ui::MenuBuilder& menu) noexcept;
+    void AddBoneReductionSubMenu(ui::MenuBuilder& menu, BoneReductionTarget target) noexcept;
     Result<void> AddBlendColumn(ui::HeaderRow& row) noexcept;
     void ShowBlendColumn() noexcept;
     // 머리글에 고른 프로필의 이름을 보인다.

@@ -76,6 +76,8 @@ struct NetValueNode {
     bool hasBlocks = false;
     // 값이나 그 안에 객체 참조가 있다.
     bool hasObjects = false;
+    // 객체 참조를 번호로만 싣는다. 레벨에 저장된 이름으로는 가리키지 않는다(NetSchemaSource).
+    bool numberedObjects = false;
     // 필드 지정자가 하나도 없는 벡터다(net.schema가 표시한다).
     bool unreduced = false;
     // 부모 상태 안의 위치, 크기, 정렬이다. 컨테이너 원소의 위치는 원소 칸 안의 위치다.

@@ -44,6 +44,15 @@ struct ClothEditContext {
     Array<MeshDiagnostic>* warnings = nullptr;
 };
 
+// 메시를 고친 뒤 붙일 섹션을 찾지 못해 떨어진 천 바인딩이다(LOD 임포트·LOD 설정 편집이 알린다).
+// 천 에셋은 그대로다.
+struct LostClothBinding {
+    // 고친 뒤의 원본 LOD 번호다.
+    uint32 lod = 0;
+    // 천 번호(SkeletalMesh::clothing)다.
+    uint32 cloth = 0;
+};
+
 // 섹션에서 천 만들기 설정이다(UE FSkeletalMeshClothBuildParams의 데이터 칸).
 struct ClothFromSectionSettings {
     // 천 이름이다(만들기는 앞뒤 공백을 자르지 않는다 — UE Factory). 가리키는 문자열은 부르는 동안
@@ -85,7 +94,7 @@ struct ClothLodFromSectionSettings {
 //   auto index = CreateClothFromSection(mesh, context, 0, 2, settings, &failure);
 //
 // 반환: 새 천 번호다.
-// 오류: LOD·섹션 번호 밖·원본 없는 LOD·빈 섹션·섹션이 이미 묶임(UE HasClothingData)
+// 오류: LOD·섹션 번호 밖·지을 원본이 없는 LOD·빈 섹션·섹션이 이미 묶임(UE HasClothingData)
 // ClothEditSection, 추출 오류(ExtractClothSection),
 // 이름 ClothEditName, 원본 로드·빌드 오류는 그 진단, 할당 실패, Registry 오류.
 ROCKS_MESHTOOLS_API Result<uint32>

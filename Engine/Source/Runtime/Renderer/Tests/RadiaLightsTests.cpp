@@ -33,6 +33,12 @@ RenderLightDesc LocalLight(RenderLightKind kind, const Vec3d& position) noexcept
     desc.position = position;
     desc.color = Vec3d(1.0, 2.0, 4.0);
     desc.attenuationRadius = 500.0;
+    // 사각 광원의 반 크기다. 0이면 표가 받지 않는다.
+    if (kind == RenderLightKind::Rect) {
+        desc.sourceRadius = 20.0f;
+        desc.sourceLength = 10.0f;
+    }
+
     return desc;
 }
 

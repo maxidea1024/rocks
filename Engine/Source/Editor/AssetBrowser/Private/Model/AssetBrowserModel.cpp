@@ -10,6 +10,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
+#include <Core/Text/NameOrder.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <Localization/TextSort.h>
@@ -65,8 +66,9 @@ StringView ToView(Span<const char> text) noexcept {
     return StringView(text.Data(), text.Size());
 }
 
-// 배치의 마운트를 보이는 뿌리 순서로 모은다: `/Game`, 플러그인(이름 순), `/Engine`(UE Content
-// Browser처럼 프로젝트 콘텐츠가 맨 위, 엔진이 맨 아래 — AssetSystem 4.8절 9). 오류: 할당 실패.
+// 배치의 마운트를 보이는 뿌리 순서로 모은다: `/Game`, 플러그인(이름 순 — 끝의 숫자는 값),
+// `/Engine`(UE Content Browser처럼 프로젝트 콘텐츠가 맨 위, 엔진이 맨 아래 — AssetSystem 4.8절 9).
+// 오류: 할당 실패.
 Result<void> ListBrowserMounts(const ProjectLayout& layout, Array<AssetMount>& out) noexcept {
     if (auto reserved = out.TryReserve(layout.MountCount()); !reserved) {
         return reserved;
@@ -78,7 +80,10 @@ Result<void> ListBrowserMounts(const ProjectLayout& layout, Array<AssetMount>& o
     }
 
     algo::Sort(out.View(), [&layout](AssetMount left, AssetMount right) noexcept {
-        return KeyLess(layout.MountKey(left), layout.MountKey(right));
+        const StringView a = layout.MountKey(left);
+        const StringView b = layout.MountKey(right);
+        const int compared = CompareNamesByNumberSuffix(a, b);
+        return compared != 0 ? compared < 0 : KeyLess(a, b);
     });
     if (layout.HasMount(AssetMount::Game)) {
         if (auto inserted = out.TryInsert(AssetMount::Game, 0); !inserted) {
@@ -403,7 +408,7 @@ Result<uint32> AssetBrowserModel::AddPendingFolder(uint32 parent, StringView nam
     }
 
     folders_[added.Value()]->pending = true;
-    // 형제 사이 자리는 비교 키 순이다(트리·자산 보기가 다른 폴더와 같은 차례로 보인다).
+    // 형제 사이 자리는 이름 순이다(트리·자산 보기가 다른 폴더와 같은 차례로 보인다).
     SortChildren();
     return added;
 }
@@ -461,14 +466,20 @@ Result<void> AssetBrowserModel::AddItem(StringView path, StringView key, uint32 
 }
 
 void AssetBrowserModel::SortChildren() noexcept {
-    // 자식 수가 작아 삽입 정렬로 충분하다(키 byte 순 — 색인 순서와 같다).
+    // 이름 순이고(끝의 숫자는 값 — UE SPathView 기본 정렬) 같은 값은 경로 비교 키 오름이다. 자식
+    // 수가 작아 삽입 정렬로 충분하다.
+    const auto precedes = [this](uint32 left, uint32 right) noexcept {
+        const AssetBrowserFolder& a = *folders_[left];
+        const AssetBrowserFolder& b = *folders_[right];
+        const int compared = CompareNamesByNumberSuffix(a.Name(), b.Name());
+        return compared != 0 ? compared < 0 : KeyLess(a.key.View(), b.key.View());
+    };
     for (const UniquePtr<AssetBrowserFolder>& folder : folders_) {
         Array<uint32>& children = folder->children;
         for (usize at = 1; at < children.Size(); ++at) {
             const uint32 moving = children[at];
             usize hole = at;
-            while (hole > 0 && KeyLess(folders_[moving]->key.View(),
-                                       folders_[children[hole - 1]]->key.View())) {
+            while (hole > 0 && precedes(moving, children[hole - 1])) {
                 children[hole] = children[hole - 1];
                 --hole;
             }
@@ -715,11 +726,11 @@ bool AssetBrowserModel::Precedes(uint64 left, uint64 right, const AssetBrowserQu
         const uint32 right = typeRanks[items_[b.index]->type];
         compared = left < right ? -1 : static_cast<int>(left > right);
     } else if (query.sort == AssetBrowserSortColumn::Path) {
-        compared = StringView::CompareBytes(keyOf(a), keyOf(b));
+        compared = CompareNamesByNumberSuffix(keyOf(a), keyOf(b));
     }
 
     if (compared == 0) {
-        compared = CompareIgnoringAsciiCase(nameOf(a), nameOf(b));
+        compared = CompareNamesByNumberSuffix(nameOf(a), nameOf(b));
     }
 
     if (compared != 0) {

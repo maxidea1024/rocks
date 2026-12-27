@@ -13,7 +13,8 @@ namespace {
 class WorldSaveModule final : public ModuleImplementation {
 public:
     Result<void> Startup(ModuleStartContext& context) noexcept override {
-        static const WorldSubsystemType types[] = {WorldSaveSubsystem::Type()};
+        static const WorldSubsystemType types[] = {WorldSaveSubsystem::Type(),
+                                                   WorldSaveSubsystem::ClientGuardType()};
         return offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(), "WorldSave",
                             Span<const WorldSubsystemType>(types));
     }

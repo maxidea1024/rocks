@@ -2,11 +2,12 @@
 #include "RenderSceneTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 #include <TestSupport/Test.h>
 #include <WorldIntegration/Components/InstancedStaticMeshInstances.h>
 
 // 인스턴스 정적 메시가 장면 packet으로 나가는 규칙의 시험이다(Docs/Design/EngineRuntime 43.12절
-// 시험 6, ERD243).
+// 시험 6, ERD263).
 namespace rocks::test {
 
 namespace render_scene_instanced_tests_file {
@@ -56,6 +57,10 @@ struct InstancedRig : SceneRig {
             StaticMeshLoadInfo info(allocator);
             info.materialSlotCount = 1;
             info.renderLodCount = MeshLodCount;
+            if (!info.lodScreenSizes.TryAppend(lodScreenSizes)) {
+                return false;
+            }
+
             return info.renderSlotMaterials.TryPushBack(material).IsOk() &&
                    mesh.ApplyLoadedMeshInfo(MeshAsset, info).IsOk();
         });
@@ -75,6 +80,34 @@ struct InstancedRig : SceneRig {
 
         const bool applied = !accepted || Receive();
         connection->Commit(accepted);
+        return applied;
+    }
+
+    // 카메라 하나를 camera에 두고 packet 하나를 만들어 받아들인다. LOD는 앞 프레임의 view로 고른다.
+    bool StepFrom(const Vec3d& camera) noexcept {
+        (void)arena.Reset();
+        if (!world->Tick(1.0 / 60.0)) {
+            return false;
+        }
+
+        connection->Update();
+        Vec3d location = camera;
+        const auto fill = [](void* user, World&, Span<render::ViewDesc> out) noexcept -> uint32 {
+            render::ViewDesc& view = out[0];
+            view.id = render::ViewId{SlotHandle{0, 1}};
+            view.cameraLocation = *static_cast<const Vec3d*>(user);
+            view.horizontalFov = math::Pi<double> * 0.5;
+            view.renderSize = IntVec2(1000, 1000);
+            view.bufferSize = IntVec2(1000, 1000);
+            view.outputSize = IntVec2(1000, 1000);
+            return 1;
+        };
+        if (!connection->BuildFrame(arena, fill, &location, frame)) {
+            return false;
+        }
+
+        const bool applied = Receive();
+        connection->Commit(true);
         return applied;
     }
 
@@ -127,6 +160,8 @@ struct InstancedRig : SceneRig {
     RenderSceneFrame frame;
     render::RenderInstanceId instance;
     SceneCopy shown;
+    // Reload가 넣는 LOD마다의 화면 크기다. 비면 자동으로 고르지 않는다.
+    Span<const float> lodScreenSizes;
 };
 
 } // namespace render_scene_instanced_tests_file
@@ -183,6 +218,27 @@ TEST(WorldIntegration_RenderSceneInstancedBesideStaticMesh) {
 
     CHECK(groups == 1);
     rig.connection->Commit(true);
+}
+
+// 묶음은 멀어도 화면 크기로 LOD를 고르지 않는다(43.12절). 컴포넌트의 최소 LOD와 고정 LOD는 따른다.
+TEST(WorldIntegration_RenderSceneInstancedKeepsComponentLod) {
+    constexpr float ScreenSizes[MeshLodCount] = {1.0f, 0.5f, 0.25f};
+    const Vec3d camera(-100000.0, 0.0, 0.0);
+    InstancedRig rig;
+    REQUIRE(rig.Show(3));
+    rig.lodScreenSizes = ScreenSizes;
+    REQUIRE(rig.Reload(MaterialAsset) && rig.StepFrom(camera) && rig.StepFrom(camera));
+    REQUIRE(rig.StepFrom(camera));
+    CHECK(rig.KeepsInstance() && rig.scene->FindInstanceLod(rig.instance) == 0u);
+
+    REQUIRE(rig.Edit([](InstancedStaticMeshComponent& mesh) noexcept {
+        mesh.SetOverrideMinLod(true);
+        return mesh.SetMinLod(1).IsOk();
+    }));
+    REQUIRE(rig.StepFrom(camera) && rig.StepFrom(camera));
+    CHECK(rig.scene->FindInstanceLod(rig.instance) == 1u && rig.Matches());
+    REQUIRE(rig.ForceLod(2) && rig.StepFrom(camera) && rig.StepFrom(camera));
+    CHECK(rig.scene->FindInstanceLod(rig.instance) == 2u && rig.Matches());
 }
 
 // 고를 수 없는 컴포넌트는 그 표시를 달고 나가고, 바꾸면 다시 실린다.

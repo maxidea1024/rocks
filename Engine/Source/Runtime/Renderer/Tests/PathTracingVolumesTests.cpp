@@ -35,6 +35,7 @@ struct VolumeLights {
         render::RenderLightDesc sun;
         sun.kind = render::RenderLightKind::Directional;
         sun.direction = Vec3d(0.6, 0.0, 0.8);
+        sun.tangent = Vec3d(0.0, 1.0, 0.0);
         sun.color = Vec3d(10.0, 8.0, 6.0);
         sun.atmosphereSunLightIndex = 0;
         sun.sourceRadius = 0.6f;

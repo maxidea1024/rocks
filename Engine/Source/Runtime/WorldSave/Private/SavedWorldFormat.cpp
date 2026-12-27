@@ -14,6 +14,7 @@ constexpr usize GuidBytes = 16;
 constexpr usize CountBytes = 4;
 // 항목 하나의 가장 작은 크기다. 앞에 적힌 수가 남은 byte로 될 수 있는지 먼저 본다.
 constexpr usize MinObjectBytes = CountBytes + GuidBytes + CountBytes;
+constexpr usize RemovedBytes = GuidBytes + 1;
 constexpr usize MinActorBytes = GuidBytes + 1 + CountBytes;
 // 읽기 전에 미리 잡는 Actor 자리의 상한이다.
 constexpr usize MaxActorReserve = 4096;
@@ -45,18 +46,10 @@ public:
     Result<void> Write(const SavedWorld& saved, Span<const SavedSpawn> live) noexcept {
         writer_.WriteBytes(SavedWorldMagic);
         writer_.WriteU32LE(SavedWorldFormatVersion);
-        Array<Guid> removed(allocator_);
-        ErrorCode failure = ErrorCode::None;
-        saved.removed.ForEach([&](const Guid& entity) noexcept {
-            if (auto pushed = removed.TryPushBack(entity); !pushed) {
-                failure = pushed.Error();
-            }
-        });
-        if (failure != ErrorCode::None) {
-            return Result<void>::Failure(failure);
+        if (auto removed = WriteRemoved(saved.removed); !removed) {
+            return removed;
         }
 
-        WriteGuids(removed);
         if (auto spawns = WriteSpawns(saved.spawned.View(), live); !spawns) {
             return spawns;
         }
@@ -95,6 +88,34 @@ private:
         for (const Guid& value : values) {
             WriteGuid(value);
         }
+    }
+
+    Result<void> WriteRemoved(const HashMap<Guid, bool>& removed) noexcept {
+        struct Entry {
+            Guid entity;
+            bool onClients = false;
+        };
+        Array<Entry> entries(allocator_);
+        ErrorCode failure = ErrorCode::None;
+        removed.ForEach([&](const Guid& entity, bool onClients) noexcept {
+            if (auto pushed = entries.TryPushBack(Entry{entity, onClients}); !pushed) {
+                failure = pushed.Error();
+            }
+        });
+        if (failure != ErrorCode::None) {
+            return Result<void>::Failure(failure);
+        }
+
+        entries.Sort([](const Entry& left, const Entry& right) noexcept {
+            return GuidLess(left.entity, right.entity);
+        });
+        WriteCount(entries.Size());
+        for (const Entry& entry : entries) {
+            WriteGuid(entry.entity);
+            writer_.WriteU8(entry.onClients ? 1 : 0);
+        }
+
+        return Result<void>::Success();
     }
 
     Result<void> WriteActors(const HashMap<Guid, SavedActor>& actors) noexcept {
@@ -247,20 +268,13 @@ public:
             return Out::Failure(ErrorCode::CorruptData);
         }
 
-        if (version > SavedWorldFormatVersion) {
+        if (version != SavedWorldFormatVersion) {
             return Out::Failure(ErrorCode::Unsupported);
         }
 
         SavedWorld saved(allocator_);
-        Array<Guid> removed(allocator_);
-        if (auto read = ReadGuids(removed); !read) {
+        if (auto read = ReadRemoved(saved.removed); !read) {
             return Out::Failure(read.Error());
-        }
-
-        for (const Guid& entity : removed) {
-            if (auto added = saved.removed.Add(entity); !added) {
-                return Out::Failure(added.Error());
-            }
         }
 
         if (auto read = ReadSpawns(saved.spawned); !read) {
@@ -335,6 +349,29 @@ private:
             previous = ReadKey(previous);
             if (auto pushed = out.TryPushBack(previous); !pushed) {
                 return pushed;
+            }
+        }
+
+        return reader_.Failed() ? Corrupt() : Result<void>::Success();
+    }
+
+    Result<void> ReadRemoved(HashMap<Guid, bool>& out) noexcept {
+        const usize count = ReadCount(RemovedBytes);
+        if (auto reserved = out.Reserve(count < MaxActorReserve ? count : MaxActorReserve);
+            !reserved) {
+            return reserved;
+        }
+
+        Guid previous;
+        for (usize index = 0; index < count; ++index) {
+            previous = ReadKey(previous);
+            const uint8 onClients = reader_.ReadU8();
+            if (reader_.Failed() || onClients > 1) {
+                return Corrupt();
+            }
+
+            if (auto inserted = out.Insert(previous, onClients != 0); !inserted) {
+                return Result<void>::Failure(inserted.Error());
             }
         }
 

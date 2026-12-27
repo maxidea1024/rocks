@@ -158,9 +158,11 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       freePrimitives_(allocator), heldInstances_(allocator), releasedMeshes_(allocator),
       releasedMaterials_(allocator), instanceGenerations_(allocator),
       instancePrimitives_(allocator), freeInstances_(allocator), removes_(allocator),
-      sparseVolumeTextureRequests_(allocator), streamingViews_(allocator), lights_(allocator),
-      freeLights_(allocator), lightIdGenerations_(allocator), freeLightIds_(allocator),
-      lightRemoves_(allocator), captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
+      sparseVolumeTextureRequests_(allocator), streamingViews_(allocator), lodViews_(allocator),
+      lodViewIds_(allocator), lodViewsKept_(allocator), meshLods_(allocator),
+      lodPreloads_(allocator), lights_(allocator), freeLights_(allocator),
+      lightIdGenerations_(allocator), freeLightIds_(allocator), lightRemoves_(allocator),
+      captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
       heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
       visualizerLines_(allocator), visualizerForegroundLines_(allocator),
       visualizerPoints_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
@@ -275,6 +277,10 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
             }
         }
 
+        ClearMeshLods();
+        // 다음 연결은 자기 view로 고른다.
+        ClearLodViews();
+        streamingViews_.Clear();
         FlushReleasedUses();
         heldInstances_.Clear();
         removes_.Clear();
@@ -1171,6 +1177,7 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     heldInstances_.ForEach(
         [this](const ObjectHandle&, const uint32& index) noexcept { DropInstance(index); });
     heldInstances_.Clear();
+    PrepareMeshLods();
     // 다시 시작하면 칸이 늘 수 있다 — 늘어난 칸은 볼 것이 없는 옛 인스턴스다.
     const uint32 count = static_cast<uint32>(primitives_.Size());
     for (uint32 index = 0; index < count; ++index) {
@@ -2088,7 +2095,7 @@ RenderSceneSubsystem::GroupTarget(const Primitive& primitive) const noexcept {
         return render::RenderInstanceId{};
     }
 
-    // 새 인스턴스를 기다리는 동안에는 앞 인스턴스가 지금 값을 받는다(ERD243).
+    // 새 인스턴스를 기다리는 동안에는 앞 인스턴스가 지금 값을 받는다(ERD263).
     return PacketInstance(primitive);
 }
 

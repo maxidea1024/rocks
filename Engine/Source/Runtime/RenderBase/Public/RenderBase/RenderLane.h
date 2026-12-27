@@ -7,6 +7,7 @@
 #include <Core/Optional.h>
 #include <Graphics/Device.h>
 #include <Meta/LaneTransfer.h>
+#include <Platform/Thread.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/RenderNotices.h>
 #include <RenderBase/RenderSettings.h>
@@ -46,6 +47,9 @@ inline constexpr uint32 FrameWaitPumpIntervalMs = 1;
 
 // 대기 진단 상한의 기본값이다(UE 120초 hang 판정과 같다). 진단 전용이며 0이면 끈다.
 inline constexpr uint32 DefaultHangTimeoutMs = 120000;
+
+// 막힌 lane의 위치를 로그에 남기기까지의 기본 대기 시간이다(RenderLaneConfig::stallReportMs).
+inline constexpr uint32 DefaultStallReportMs = 2000;
 
 class EngineRenderResources;
 class RenderLane;
@@ -172,6 +176,9 @@ struct RenderLaneConfig {
     // 대기 진단 상한이다(위 DefaultHangTimeoutMs). 넘으면 hang 계수를 올리고 그 대기가 실패한다.
     // 시작 작업이 끝나기 전에는 Warning만 남기고 계속 기다린다(처음 실행은 셰이더를 컴파일한다).
     uint32 hangTimeoutMs = DefaultHangTimeoutMs;
+    // 게임 lane이 이보다 오래 기다리면 lane 스레드가 서 있는 호출 위치를 로그에 남긴다(5.7절).
+    // 0이면 남기지 않는다. 시작 작업을 기다리는 동안과 Inline 모드에서는 남기지 않는다.
+    uint32 stallReportMs = DefaultStallReportMs;
     // lane 쪽 처리기다(선택). RenderLane보다 오래 살아야 한다.
     RenderLaneProcessor* processor = nullptr;
     // 시험용 lane 스레드 시작 경계다(DedicatedLaneConfig::launch).
@@ -231,6 +238,8 @@ struct RenderLaneStats {
     uint64 startupWaitReports = 0;
     // 넘긴 뒤 GPU가 끝낼 때까지 SlowFrameNanoseconds를 넘긴 프레임 수다.
     uint64 slowFrames = 0;
+    // 막힌 lane의 위치를 로그에 남긴 횟수다(stallReportMs).
+    uint64 stallReports = 0;
     uint64 drains[RenderDrainReasonCount] = {};
     // Retire를 받았고 아직 GPU 완료·회수를 마치지 않은 handle 수다.
     uint64 retiresPending = 0;
@@ -580,6 +589,11 @@ private:
     void ProcessInbox() noexcept;
     void PushInbox(const InboxItem& item) noexcept;
     void RunStartup() noexcept;
+    // lane 스레드가 서 있는 호출 위치를 로그에 남기게 한다. 읽기는 stallWriter_가 한다: lane이
+    // 드라이버 안에 서 있으면 그 위치를 읽는 스레드도 함께 멈출 수 있다. 게임 lane이 gate_를 쥐지
+    // 않고 부른다.
+    void ReportStall(uint64 waitedMs) noexcept;
+    static void WriteStall(void* lane) noexcept;
     // SubmitFrame이 게시 전에 slot을 Queued로 바꾼다(Inline 모드는 게시 안에서 처리까지 끝난다).
     bool BeginSubmit(uint32 slot, uint64 frame) noexcept;
     void CancelSubmit(uint32 slot) noexcept;
@@ -609,6 +623,17 @@ private:
     RenderLaneConfig config_;
     char threadName_[platform::MaxThreadNameBytes + 1] = {};
     uint64 gameThread_ = 0;
+    // lane 스레드의 번호다(gate_ 보호). Inline 모드와 시작 작업 전에는 0이다.
+    uint64 laneThread_ = 0;
+    // stallWriter_가 읽는 값이다. 게임 lane이 그 스레드가 돌지 않을 때만 쓴다.
+    struct StallRecord {
+        uint64 thread = 0;
+        uint64 frame = 0;
+        uint64 waitedMs = 0;
+    };
+
+    StallRecord stall_;
+    platform::Thread stallWriter_;
     UniquePtr<FrameArena> arenas_[MaxFrameSlots];
     // slot마다 담긴 렌더 설정 snapshot이다. 게임 lane이 Recording 중에 쓰고 slot을 다시 확보할 때
     // 놓는다. 렌더 lane은 그 프레임 작업 안에서만 읽는다(게시가 순서를 정한다).

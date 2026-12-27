@@ -1,4 +1,4 @@
-#include "NetPlacementTestSupport.h"
+#include "NetPrefabTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Physics/PhysicsWorldSubsystem.h>
@@ -381,6 +381,53 @@ TEST(NetTransform_ReleasedCratesKeepFalling) {
                          WorldTolerance));
         }
     }
+}
+
+// 딸린 상자는 붙은 동안의 용접까지 서버를 따르고, 떼면 이쪽의 물리로 움직인다.
+TEST(NetPrefabCompanion_WeldsAndFallsHere) {
+    constexpr Guid Crates{0x4e505245'46414211ull, 1};
+    GameLogCounter logs(NetAllocator());
+    PrefabLink link(true, {}, PhysicsTypes());
+    ObjectHandle roots[] = {link.Author<PlacedCrate>(false), link.Author<PlacedCrate>(false)};
+    link.Sort(roots);
+    link.Flag(roots[0], true);
+    MoveActor(link.Source(), roots[0], Vec3d(0.0, 0.0, Height));
+    MoveActor(link.Source(), roots[1], Vec3d(0.0, 0.0, 3.0 * Height));
+    link.Publish(Crates, roots);
+    auto spawned = link.TrySpawn(Crates);
+    REQUIRE((spawned && spawned.Value().actors.Size() == 2));
+    const ObjectHandle carrier = spawned.Value().actors[0];
+    const ObjectHandle rider = spawned.Value().actors[1];
+    // 시뮬레이션하지 않는 부모에는 용접되지 않는다. 떠 있는 상자에 붙인다.
+    for (const ObjectHandle crate : {carrier, rider}) {
+        ChangeBox(link.Server(), crate,
+                  [](BoxComponent& box) noexcept { box.SetEnableGravity(false); });
+    }
+
+    link.Settle();
+    const ObjectHandle mine = link.Remote(rider);
+    const ObjectHandle remoteCarrier = link.Remote(carrier);
+    REQUIRE((link.client.IsLive(mine) && link.client.IsLive(remoteCarrier)));
+    CHECK(link.server.Server().IsCompanion(link.server.Find(rider)));
+    CHECK((Read(link.Client(), mine).simulates && link.client.HasAuthority(mine)));
+
+    Attach(link.Server(), rider, carrier, true);
+    link.Settle();
+    REQUIRE(Read(link.Server(), rider).weldRoot == RootOf(link.Server(), carrier));
+    CHECK(Read(link.Client(), mine).weldRoot == RootOf(link.Client(), remoteCarrier));
+    MoveActor(link.Server(), carrier, Vec3d(70.0, 0.0, Height));
+    link.Settle();
+    CHECK(
+        IsNear(LocationOf(link.Client(), mine), LocationOf(link.Server(), rider), WorldTolerance));
+
+    DetachActor(link.Server(), rider);
+    link.Settle();
+    CHECK(Read(link.Client(), mine).weldRoot.IsNull());
+    CHECK((Read(link.Server(), rider).simulates && Read(link.Client(), mine).simulates));
+    const double before = LocationOf(link.Client(), mine).z;
+    link.Settle(10);
+    CHECK(LocationOf(link.Client(), mine).z < before - 1.0);
+    CHECK((IsQuiet(logs) && link.error == ErrorCode::None));
 }
 
 } // namespace rocks::net::test::net_transform_physics_tests_file

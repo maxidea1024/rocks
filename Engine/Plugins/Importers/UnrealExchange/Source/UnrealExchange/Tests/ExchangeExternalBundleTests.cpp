@@ -745,7 +745,7 @@ usize CheckClip(const ExchangeBundle& bundle, uint32 asset, Span<const LoadedSke
                 event.triggerChance = static_cast<float>(chance);
                 event.triggerOnDedicatedServer = item.Find("triggerOnDedicatedServer").GetBool();
                 event.triggerOnFollower = item.Find("triggerOnFollower").GetBool();
-                clipOk = static_cast<bool>(clip->events.TryPushBack(event));
+                clipOk = static_cast<bool>(clip->events.TryPushBack(Move(event)));
             }
         }
 

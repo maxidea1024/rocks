@@ -60,6 +60,11 @@ UE 이름공간(`NIC/` `PARAM_MAP_*_STR`)을 그대로 쓴다. 이름은 사용�
 - **User 매개변수 redirection**: `User.X`와 `X` 둘 다로 설정할 수 있다(UE `FNiagaraUserRedirectionParameterStore`).
 - 값 읽기·쓰기는 형 검사 함수만 연다(`SetFloat(name, v)` 등). 형이 다르면 `TypeMismatch`.
 
+**객체 slot 공간(PU8f4 — 개정 166, 9.15.4절)**:
+- 객체 slot마다 `PlumeObjectSpace`(`Asset`·`World`)를 둔다. `SetObject(name, value, space = Asset)`이고, World는 `object` 타입만 받는다(아니면 Warning 뒤 `TypeMismatch` — 값 그대로).
+- `ObjectSpaceAt(index)`·`GetObjectSpace(name)`으로 읽는다. 결합 복사(`CopyAll`·`CopyDirty`)와 slot 다시 놓기(매개변수 더하기·지우기)가 공간도 옮긴다.
+- 저장(`PlumeParameterArchive`)은 World slot을 `InvalidArgument`로 거절하고, 읽은 slot은 `Asset`이다.
+
 ## 5.4 즉시 상수
 
 모듈 입력에 직접 넣은 상수는 `Constants.<이미터>.<모듈>.<입력>` 이름의 즉시 상수가 된다(UE Rapid Iteration Parameter).
@@ -82,6 +87,7 @@ UE 이름공간(`NIC/` `PARAM_MAP_*_STR`)을 그대로 쓴다. 이름은 사용�
 - **할당**: 모드는 UE `EParticleAllocationMode` 셋이다. `AutomaticEstimate`는 인스턴스들이 보고한 최대 할당의 중앙값으로 미리 잡는다. `ManualEstimate`는 이미터의 `preAllocationCount`로 미리 잡고 더 필요하면 늘린다. `FixedCount`는 `preAllocationCount`가 상한이라 넘는 생성을 버리고 세어 둔다(디버그 HUD에 표시). 전체 상한은 전역 상수 `PlumeMaxCpuParticlesPerEmitter` = 1,000,000(UE `fx.MaxNiagaraCPUParticlesPerEmitter` 기본값, PU12에서 CVar로 옮김)이다. 넘으면 경고 로그 한 번과 버림 카운터.
 - **GPU**: 같은 layout의 float·int·half 버퍼 셋, 인스턴스 수는 인스턴스 수 버퍼의 slot 하나(8.11절).
 - **ID 표**: 영속 ID를 쓰면 `idToIndex` 표와 free ID 목록을 가진다(8.6절).
+- **생성 수**(PU8f5 — 9.16.3절): 버퍼마다 그 버퍼를 쓴 시뮬레이션 패스가 새로 만든 입자 수(`ParticleBuffer::SpawnedCount`, UE `NumSpawnedInstances`)를 가진다. 프레임 처음 0이고, 같은 프레임의 이벤트 처리기 패스는 현재 버퍼 값을 이어받으며, `SetDestinationCount`가 인스턴스 수보다 크면 줄인다. 현재 버퍼를 새 쓰기 버퍼로 복사해 바꾸는 길(`MakeCurrentWritable`·`RemoveRowSwap`·`AppendRow`)은 그대로 옮긴다. `MakeCurrentWritable`은 ID 표·`MaxUsedId`·이번 프레임 생성 ID도 지킨다(읽기 참조가 있을 때 tile을 옮겨도 ID 읽기가 끊기지 않는다).
 
 ## 5.7 시스템·이미터 인스턴스 데이터
 
