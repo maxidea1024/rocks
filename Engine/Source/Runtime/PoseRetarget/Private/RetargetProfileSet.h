@@ -45,7 +45,10 @@ public:
     // side에서 쓸 리타깃 pose의 이름이다. 없는 pose를 적은 프로필은 건너뛴다.
     Name PoseName(RetargetSide side) const noexcept;
 
+    // 켠 프로필 가운데 하나라도 name인 step에 값을 적었는지다.
     bool HasOverrides(Name step) const noexcept;
+    // profile이 스스로 적었는지다. 켜지 않은 프로필도 된다.
+    bool HasOverrides(uint32 profile, Name step) const noexcept;
 
     // name인 step의 사본을 만들고 켠 프로필의 값을 모두 쓴다. 쓰지 못하는 값은 건너뛴다. 검사가
     // 알린다. 오류: RetargetStepCopy의 것.

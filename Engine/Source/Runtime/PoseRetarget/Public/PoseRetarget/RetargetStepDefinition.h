@@ -18,7 +18,9 @@ class RetargetStepCreateContext;
 class RetargetValidateContext;
 
 // 리타깃 에셋에 step 하나를 적는 하위 객체다(Docs/Design/PoseRetarget 5.1절 — UE
-// FIKRetargetOpBase와 그 설정). step 종류를 더하려면 상속한다.
+// FIKRetargetOpBase와 그 설정). step 종류를 더하려면 상속한다. 프로필이 값을 바꾸면 저장되는 칸만
+// 옮긴 사본에서 Validate와 CreateStep을 부른다. 그래서 설정은 모두 저장되는 ROCKS_PROPERTY여야
+// 한다.
 //
 //   ROCKS_CLASS()
 //   class LiftHeadStepDefinition final : public RetargetStepDefinition {

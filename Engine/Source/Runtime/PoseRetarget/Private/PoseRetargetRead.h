@@ -56,11 +56,16 @@ void AppendRetargetIssuePlace(const PoseRetargetIssue& issue, StringBuilderBase&
 void WarnStepNotCreated(const RetargetStepCreateContext& context, uint32 goalStep,
                         ErrorCode error) noexcept;
 
+// 켠 프로필의 값을 step에 쓰지 못해 에셋의 값으로 만든다고 경고한다. goalStep이 None이면 step
+// 자신이다.
+void WarnProfilesNotUsed(const RetargetStepCreateContext& context, uint32 goalStep,
+                         ErrorCode error) noexcept;
+
 // 켠 프로필이 definition에 값을 적었으면 그 값을 쓴 사본을, 아니면 definition을 use에 준다. 사본을
-// 만들지 못하면 definition을 준다. 검사가 알린다. 오류: OutOfMemory, use의 오류.
+// 만들지 못하면 경고하고 definition을 준다. 오류: OutOfMemory, use의 오류.
 template <class Definition, class Use>
 Result<void> UseWithProfiles(RetargetStepCreateContext& context, ObjectHandle handle,
-                             const Definition& definition, Use&& use) noexcept {
+                             uint32 goalStep, const Definition& definition, Use&& use) noexcept {
     const RetargetProfileSet* const profiles = context.Profiles();
     if (profiles == nullptr || !profiles->HasOverrides(definition.name)) {
         return use(definition);
@@ -68,12 +73,21 @@ Result<void> UseWithProfiles(RetargetStepCreateContext& context, ObjectHandle ha
 
     RetargetStepCopy copy(context.Assets(), context.Access(), context.GetAllocator());
     auto made = profiles->MakeCopy(copy, handle, definition.name);
-    if (!made) {
-        return made.Error() == ErrorCode::OutOfMemory ? Move(made) : use(definition);
+    if (made) {
+        auto changed = copy.Get<Definition>();
+        if (changed) {
+            return use(*changed.Value());
+        }
+
+        made = Result<void>::Failure(changed.Error());
     }
 
-    auto changed = copy.Get<Definition>();
-    return changed ? use(*changed.Value()) : Result<void>::Failure(changed.Error());
+    if (made.Error() == ErrorCode::OutOfMemory) {
+        return made;
+    }
+
+    WarnProfilesNotUsed(context, goalStep, made.Error());
+    return use(definition);
 }
 
 // 정의 하나로 step을 만들어 add(LOD, step)에 준다. Definition은 step이거나 목표 step이다. 꺼졌거나
@@ -103,7 +117,7 @@ Result<void> CreateFromDefinition(RetargetStepCreateContext& context, ObjectHand
     };
     auto read = ReadRetargetObject<Definition>(context.Assets(), context.Access(), handle, isRead,
                                                [&](const Definition& definition) noexcept {
-                                                   return UseWithProfiles(context, handle,
+                                                   return UseWithProfiles(context, handle, goalStep,
                                                                           definition, create);
                                                });
     if (error == ErrorCode::OutOfMemory) {

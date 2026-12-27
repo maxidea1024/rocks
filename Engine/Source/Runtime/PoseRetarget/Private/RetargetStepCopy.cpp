@@ -204,8 +204,14 @@ Result<RetargetStepCopy::Problem> RetargetStepCopy::Write(StringView path,
                                                : Written::Success(Problem::InvalidValue);
     }
 
+    // 구조체의 검증 hook은 게시할 때 돈다. 거절하면 아무것도 쓰지 않는다.
     auto published = prepared.Value().Publish();
-    return published ? Written::Success(Problem::None) : Written::Failure(published.Error());
+    if (published) {
+        return Written::Success(Problem::None);
+    }
+
+    return IsCopyFailure(published.Error()) ? Written::Failure(published.Error())
+                                            : Written::Success(Problem::InvalidValue);
 }
 
 Result<usize> RetargetStepCopy::FindRow(Name chain) noexcept {

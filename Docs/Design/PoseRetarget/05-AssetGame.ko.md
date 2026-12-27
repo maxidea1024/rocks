@@ -97,6 +97,8 @@ void Validate(RetargetValidateContext& context) const noexcept override {
 | `FillRetargetSteps(…)` | 모든 step과 목표 step의 목록을 맞춘다. 짝을 바꾼 뒤에 부른다 | `OnAssignIKRig`의 목록 맞추기 |
 | `RenameRetargetChain(…, side, from, to)` | rig에서 사슬의 이름을 바꾼 뒤에 부른다. 짝과 모든 step이 새 이름을 쓴다 | `OnTargetChainRenamed` |
 | `UniqueRetargetStepName(…, base, ignoredStep)` | 다른 step과 겹치지 않는 이름. 겹치면 `IK_1`, `IK_2`로 센다. 이름을 바꾸는 step은 `ignoredStep`에 준다 | `GetUniqueOpName` |
+| `RenameRetargetStep(…, step, to)` | step의 이름을 바꾸고 프로필이 새 이름을 쓰게 한다(5.2절) | `SetOpName` |
+| `RemoveRetargetStepOverrides(…, step)` | step을 목록에서 지우기 직전에 부른다. 프로필에서 그 step의 값을 지운다(5.2절) | `RemoveRetargetOp`의 정리 |
 | `AddDefaultRetargetSteps(…)` | 골반, 사슬, IK, 루트 모션 step을 끝에 더하고 채운다. 짝은 만들지 않는다 | `AddDefaultOps`(짝도 만든다) |
 
 부르는 차례:
@@ -105,10 +107,11 @@ void Validate(RetargetValidateContext& context) const noexcept override {
 - rig를 바꾸거나 rig의 사슬을 더하고 지움: `MapRetargetChains` → `FillRetargetSteps`. 거꾸로 부르면 새 사슬에 아직 짝이 없어서, 짝이 있어야 하는 목록에 들어가지 않는다.
 - 짝만 바꿈: `FillRetargetSteps`.
 - rig에서 사슬의 이름을 바꿈: `RenameRetargetChain`.
+- step을 지움: `RemoveRetargetStepOverrides` → 목록에서 빼기.
 
 여러 step을 고치는 함수가 실패하면 앞의 step은 이미 바뀌었을 수 있다. 편집기는 트랜잭션으로 되돌린다. 목록 하나는 다 만든 뒤에 바꾼다. 에셋이나 step을 저장하느라 읽는 중이면 고치지 않고 `Busy`다.
 
-이름을 바꿀 때 새 이름의 줄이 목록에 이미 있으면 그 줄을 지운다. 전에 rig에서 지운 사슬이 남긴 줄이다. 두면 앞의 줄이 이겨서 이름을 바꾼 사슬의 설정이 쓰이지 않는다.
+옛 이름의 줄이 있는 목록에 새 이름의 줄도 있으면 새 이름의 줄을 지운다. 전에 rig에서 지운 사슬이 남긴 줄이다. 두면 앞의 줄이 이겨서 이름을 바꾼 사슬의 설정이 쓰이지 않는다. 프로필의 값은 짝과 모든 프로필을 함께 본다. 어디든 옛 이름이 있으면 모든 프로필에서 새 이름의 값을 지운다.
 
 #### 사슬의 짝
 
@@ -177,11 +180,12 @@ Result<void> EditChains(RetargetChainEdit& edit) noexcept override {
 
 - UE는 사슬의 줄을 번호로 적어서(`Chains[0]`) 줄이 바뀌면 다른 사슬의 값이 바뀐다. 우리는 이름으로 적는다(RTD20).
 - 켤 프로필을 적은 차례대로 덮는다. 프로필마다 `parent`를 거슬러 올라가 먼 것부터 켠다. 이미 켠 프로필은 다시 켜지 않는다. 같은 칸은 뒤의 것이 이긴다. 이름이 같은 step이 여럿이면 모두 바꾼다.
-- 켤 프로필은 `BuildRetargetTemplate`의 `RetargetBuildOptions`에 이름으로 준다(`usesDefaultProfiles = false`, `profiles`). 주지 않으면 `isActiveByDefault`인 것을 목록의 차례대로 켠다. 빈 목록을 주면 아무것도 켜지 않는다. 없는 이름은 경고하고 건너뛴다. 같은 에셋을 프로필만 바꿔 다시 만들 때는 `warnsIssues = false`로 에셋의 경고가 되풀이되지 않게 한다.
-- 값은 정의의 사본에 써 넣고, 그 사본으로 실행용 step을 만든다(RTD21). 사본은 공개하지 않은 객체이고 만들자마자 버린다. 에셋은 바뀌지 않는다. 다른 모듈의 step도 따로 할 일이 없다.
+- 켤 프로필은 `BuildRetargetTemplate`의 `RetargetBuildOptions`에 이름으로 준다(`usesDefaultProfiles = false`, `profiles`). 주지 않으면 `isActiveByDefault`인 것을 목록의 차례대로 켠다. 빈 목록을 주면 아무것도 켜지 않는다. 없는 이름은 경고하고 건너뛴다. 같은 에셋을 프로필만 바꿔 다시 만들 때는 `warnsIssues = false`로 검사를 건너뛴다. 만들면서 드러나는 것(없는 프로필, 만들지 못한 step, rig의 잘못)은 그래도 알린다.
+- 값은 정의의 사본에 써 넣고, 그 사본으로 실행용 step을 만든다(RTD21). 사본은 공개하지 않은 객체이고 만들자마자 버린다. 에셋은 바뀌지 않는다. 다른 모듈의 step도 따로 할 일이 없다. 다만 사본에는 저장되는 칸만 옮긴다. 저장하지 않는 칸이나 리플렉션에 없는 멤버를 `CreateStep`이나 `Validate`가 읽으면 안 된다.
 - 꺼진 step도 `isEnabled`를 덮으면 켜진다. `lodLimit`도 바꿀 수 있다.
-- 바꿀 수 있는 칸은 수, 참·거짓, 이름, 글자, 열거형이다. 벡터와 회전은 성분마다 적는다(`settings.localOffset.x`).
-- 바꿀 수 없는 칸: 프로필이 step과 줄을 찾는 열쇠(`name`, 줄의 `chain`), 에셋 참조와 하위 객체의 목록, 목록과 구조체 통째.
+- 바꿀 수 있는 칸은 수, 참·거짓, 이름, 글자, 열거형이다. 벡터와 회전은 성분마다 적는다(`settings.localOffset.x`). UE는 벡터와 회전을 통째로 덮는다. 회전은 사원수라 `x`, `y`, `z`, `w` 네 줄을 모두 적는다. 길이는 step이 1로 맞춘다. 편집기(RTG8)는 칸 하나로 보여 주고 네 줄을 함께 쓴다.
+- 바꿀 수 없는 칸: 프로필이 step과 줄을 찾는 열쇠(`name`, 줄의 `chain`), 에셋 참조와 하위 객체의 목록, 목록과 구조체 통째, 읽기 전용 칸, 화면에 보일 문구(`Text`). 저장하지 않는 칸과 `InstancedStruct`의 안은 없는 칸으로 본다.
+- 구조체의 검증 hook이 거절한 값은 읽지 못하는 값과 같다. 그 값만 건너뛴다.
 - 지운 객체를 가리키는 step은 사본을 만들 수 없다. 알리고 에셋의 값으로 만든다.
 - 쓸 수 없는 것(없는 step, 없는 사슬의 줄, 없는 칸, 읽지 못하는 값)은 경고로 알리고 그것만 건너뛴다.
 
@@ -198,12 +202,13 @@ Result<void> EditChains(RetargetChainEdit& edit) noexcept override {
 | 프로필(과 그 `parent`)을 켰을 때 step에 새로 생기는 잘못(예: 무기 step의 손 본을 비움) | step의 자리와 설명 + 프로필의 번호 |
 | 사본을 만들 수 없는 step | 위와 같다 |
 
-프로필마다 그 값을 쓰기 전과 쓴 뒤의 step을 견주어 새로 생긴 것만 적는다. `parent`가 만든 잘못은 `parent`에만 적는다. step을 켜거나 끄는 프로필이면 그 안의 목표 step도 다시 본다. 함께 켜는 다른 프로필과의 조합은 보지 않는다.
+프로필마다 그 값을 쓰기 전과 쓴 뒤의 step을 견주어 새로 생긴 것만 적는다. 이름이 같은 step이 여럿이어도 값 하나의 같은 잘못은 한 번만 적는다. 켜지 않은 프로필도 모두 보므로, 사본을 (프로필 × 값을 적은 step)만큼 만든다. `parent`가 만든 잘못은 `parent`에만 적는다. step을 켜거나 끄는 프로필이면 그 안의 목표 step도 다시 본다. 함께 켜는 다른 프로필과의 조합은 보지 않는다.
 
 편집 함수도 프로필을 고친다. `UniqueRetargetStepName`은 프로필을 보지 않는다.
 
 - `RenameRetargetChain`은 `chain`을 바꾼다. `value`에 글자로 적은 사슬과 본의 이름은 그대로다. 없는 사슬이면 검사가 알린다.
-- `RenameRetargetStep(…, step, to)`은 step 정의의 이름과 `overrides[].step`을 함께 바꾼다. 다른 step이 쓰는 이름은 거절한다. 전에 지운 step이 남긴 새 이름의 값은 지운다. 이름이 겹친 step의 이름을 바꾸면 프로필은 남은 step의 것이다.
+- `RenameRetargetStep(…, step, to)`은 step 정의의 이름과 `overrides[].step`을 함께 바꾼다. 다른 step이 쓰는 이름은 거절한다. 전에 지운 step이 남긴 새 이름의 값은 모든 프로필에서 지운다. 이름이 겹친 step의 이름을 바꾸면 프로필은 남은 step의 것이다.
+- `RemoveRetargetStepOverrides(…, step)`은 step과 그 안의 목표 step에 적은 값을 지운다. 이름이 같은 다른 step이 남으면 그 값은 둔다.
 
 ### 실행 중에 바꾸기(RTG4c2)
 

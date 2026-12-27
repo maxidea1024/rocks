@@ -26,7 +26,7 @@ public:
         UnknownField,
         // 바꿀 수 없는 칸이다.
         LockedField,
-        // 그 칸의 값으로 읽지 못한다.
+        // 그 칸의 값으로 읽지 못하거나, 구조체의 검증 hook이 거절했다.
         InvalidValue,
     };
 

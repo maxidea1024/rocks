@@ -15,8 +15,8 @@ struct RetargetBuildOptions {
     bool usesDefaultProfiles = true;
     // 켤 프로필이다. 뒤의 것이 앞의 것을 덮는다. 비우면 아무것도 켜지 않는다.
     Span<const Name> profiles{};
-    // 거짓이면 에셋의 잘못을 로그로 알리지 않는다. 같은 에셋을 프로필만 바꿔 다시 만들 때 쓴다.
-    // 없는 프로필의 이름은 언제나 알린다.
+    // 거짓이면 ValidatePoseRetarget을 부르지 않는다. 같은 에셋을 프로필만 바꿔 다시 만들 때 쓴다.
+    // 만들면서 드러나는 것(없는 프로필의 이름, 만들지 못한 step, rig의 잘못)은 언제나 알린다.
     bool warnsIssues = true;
 };
 

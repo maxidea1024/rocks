@@ -120,6 +120,26 @@ public:
         return renamed ? ErrorCode::None : renamed.Error();
     }
 
+    ErrorCode RemoveOverrides(ObjectHandle step) noexcept {
+        auto removed = RemoveRetargetStepOverrides(registry, access, Asset(), step);
+        return removed ? ErrorCode::None : removed.Error();
+    }
+
+    // profile에 값을 적은 step의 이름이 names와 차례까지 같은지다.
+    bool Changes(uint32 profile, NameList names) noexcept {
+        const Array<RetargetOverride>& overrides = Profile(profile).overrides;
+        usize index = 0;
+        for (const StringView name : names) {
+            if (index >= overrides.Size() || overrides[index].step != Intern(name)) {
+                return false;
+            }
+
+            ++index;
+        }
+
+        return index == overrides.Size();
+    }
+
     // 목록의 사슬이 names와 차례까지 같은지다.
     template <class T>
     bool HasRows(const Array<T>& rows, NameList names) noexcept {
@@ -422,6 +442,7 @@ TEST(PoseRetargetEdit_RefusesOtherObjects) {
     CHECK(!RenameRetargetChain(scene.registry, scene.access, rig, RetargetSide::Source,
                                scene.Intern("a"), scene.Intern("b")));
     CHECK(!RenameRetargetStep(scene.registry, scene.access, rig, rig, scene.Intern("a")));
+    CHECK(!RemoveRetargetStepOverrides(scene.registry, scene.access, rig, rig));
 }
 
 TEST(PoseRetargetEdit_FillsEveryStep) {
@@ -684,6 +705,10 @@ TEST(PoseRetargetEdit_RenamesTargetChainsEverywhere) {
     const uint32 profile = scene.AddProfile("Near");
     scene.Override(profile, "Chains", "arm_l", "rotationAlpha", "0.5");
     scene.Override(profile, "Chains", "leg_l", "rotationAlpha", "0.5");
+    // 전에 지운 사슬이 다른 프로필에 남긴 값이다.
+    const uint32 stale = scene.AddProfile("Far");
+    scene.Override(stale, "Chains", "left", "rotationAlpha", "0.1");
+    scene.Override(stale, "Chains", "arm_l", "rotationAlpha", "0.1");
     REQUIRE(scene.ready);
     FloorToeSettings toe;
     toe.chain = scene.Intern("leg_l");
@@ -700,6 +725,7 @@ TEST(PoseRetargetEdit_RenamesTargetChainsEverywhere) {
     CHECK(leg.chain == left);
     CHECK(leg.rotationAlpha == 0.25f);
     CHECK((scene.HasRows(scene.Profile(profile).overrides, {"arm_l", "left"})));
+    CHECK((scene.HasRows(scene.Profile(stale).overrides, {"arm_l"})));
     CHECK(steps.stride->settings.directionChain == left);
     CHECK(steps.floor->settings.toes.View().Last().chain == left);
     CHECK((scene.HasRows(steps.ik->settings.chains, {"arm_r", "arm_l", "left", "leg_r"})));
@@ -725,6 +751,11 @@ TEST(PoseRetargetEdit_RenamesSourceChains) {
     REQUIRE(scene.ready);
     CHECK(scene.Rename(RetargetSide::Source, "leg_l", "left") == ErrorCode::None);
     // 프로필은 대상의 사슬을 부른다.
+    CHECK((scene.HasRows(scene.Profile(profile).overrides, {"leg_l"})));
+    // 이 에셋이 쓰지 않는 사슬의 이름을 바꿀 때도 그대로다.
+    CHECK(scene.Rename(RetargetSide::Target, "tail", "leg_l") == ErrorCode::None);
+    CHECK((scene.HasRows(scene.Profile(profile).overrides, {"leg_l"})));
+    CHECK(scene.Rename(RetargetSide::Source, "head", "leg_l") == ErrorCode::None);
     CHECK((scene.HasRows(scene.Profile(profile).overrides, {"leg_l"})));
     CHECK(scene.Retarget().chainMap[4].targetChain == scene.Intern("leg_l"));
     CHECK(scene.Retarget().chainMap[4].sourceChain == scene.Intern("left"));
@@ -857,6 +888,79 @@ TEST(PoseRetargetEdit_RenamesOneOfTheStepsOfTheSameName) {
     const ObjectHandle floor = steps.ik->goalSteps.View()[All::Floor];
     CHECK(scene.RenameStep(floor, "Floor") == ErrorCode::None);
     CHECK(changes[0].step == scene.Intern("Floor") && changes[1].step == Name{});
+}
+
+// 전에 지운 step이 남긴 값은 어느 프로필에 있어도, 이름이 없던 step에도 되살아나지 않는다.
+TEST(PoseRetargetEdit_RenamedStepsTakeNoStaleValues) {
+    EditScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    steps.chains->name = steps.pole->name = scene.Intern("Same");
+    const uint32 first = scene.AddProfile("First");
+    const uint32 second = scene.AddProfile("Second");
+    for (const StringView name : {"A", "Same", "B", "C"}) {
+        scene.Override(first, name, "", "lodLimit", "1");
+        scene.Override(second, name == "Same" ? StringView("A") : name, "", "lodLimit", "1");
+    }
+
+    REQUIRE(scene.ready);
+    CHECK(scene.RenameStep(scene.StepHandle(All::Root), "A") == ErrorCode::None);
+    CHECK((scene.Changes(first, {"Same", "B", "C"}) && scene.Changes(second, {"B", "C"})));
+    CHECK(scene.RenameStep(scene.StepHandle(All::Chains), "B") == ErrorCode::None);
+    CHECK((scene.Changes(first, {"Same", "C"}) && scene.Changes(second, {"C"})));
+    CHECK(scene.RenameStep(scene.StepHandle(All::Pole), "C") == ErrorCode::None);
+    CHECK((scene.Changes(first, {"C"}) && scene.Changes(second, {})));
+}
+
+// 지운 step의 값은 목표 step의 것까지 지운다. 이름이 같은 step이 남으면 그 값은 둔다.
+TEST(PoseRetargetEdit_RemovesTheOverridesOfAStep) {
+    EditScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    scene.NameSteps(steps);
+    steps.root->name = steps.floor->name = scene.Intern("Same");
+    const uint32 first = scene.AddProfile("First");
+    const uint32 second = scene.AddProfile("Second");
+    for (const StringView name : {"IK", "Pin", "Goal", "Same", "Offset", ""}) {
+        scene.Override(first, name, "", "lodLimit", "1");
+    }
+
+    scene.Override(second, "Offset", "", "lodLimit", "1");
+    REQUIRE(scene.ready);
+    CHECK(scene.RemoveOverrides({}) == ErrorCode::NotFound);
+    CHECK(scene.RemoveOverrides(scene.Asset()) == ErrorCode::NotFound);
+    CHECK(scene.RemoveOverrides(steps.ik->goalSteps.View()[All::Offset]) == ErrorCode::None);
+    CHECK((scene.Changes(first, {"IK", "Pin", "Goal", "Same", ""}) && scene.Changes(second, {})));
+    steps.pole->name = Name{};
+    CHECK(scene.RemoveOverrides(scene.StepHandle(All::Pole)) == ErrorCode::None);
+    CHECK((scene.Changes(first, {"IK", "Pin", "Goal", "Same", ""})));
+    CHECK(scene.RemoveOverrides(scene.StepHandle(All::Ik)) == ErrorCode::None);
+    CHECK((scene.Changes(first, {"Pin", "Same", ""})));
+    CHECK(scene.RemoveOverrides(scene.StepHandle(All::Root)) == ErrorCode::None);
+    CHECK((scene.Changes(first, {"Pin", "Same", ""})));
+}
+
+// 저장하느라 읽는 중인 step은 고치지 않는다. 프로필도 그대로다.
+TEST(PoseRetargetEdit_RenamesNothingWhileTheStepIsBeingSaved) {
+    EditScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    scene.NameSteps(steps);
+    const uint32 profile = scene.AddProfile("Near");
+    scene.Override(profile, "Pole", "", "lodLimit", "1");
+    scene.Override(profile, "Free", "", "lodLimit", "1");
+    REQUIRE(scene.ready);
+    const ObjectHandle pole = scene.StepHandle(All::Pole);
+    {
+        const auto pin = scene.registry.PinForEncode(scene.access, pole);
+        REQUIRE(pin.IsOk());
+        CHECK(scene.RenameStep(pole, "Free") == ErrorCode::Busy);
+        CHECK(steps.pole->name == scene.Intern("Pole"));
+        CHECK((scene.Changes(profile, {"Pole", "Free"})));
+    }
+
+    CHECK(scene.RenameStep(pole, "Free") == ErrorCode::None);
+    CHECK((scene.Changes(profile, {"Free"})));
 }
 
 TEST(PoseRetargetEdit_RefusesWrongStepNames) {

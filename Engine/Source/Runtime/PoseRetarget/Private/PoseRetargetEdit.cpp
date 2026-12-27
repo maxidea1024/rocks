@@ -1,6 +1,7 @@
 #include "PoseRetargetRead.h"
 #include "RetargetNames.h"
 
+#include <Base/TypeTraits.h>
 #include <Core/Move.h>
 #include <Core/Text/EditDistance.h>
 #include <Core/Text/NamePool.h>
@@ -115,6 +116,7 @@ public:
 
     Result<void> RenameChain(const RetargetChainEdit::Rename& rename) noexcept {
         RetargetChainEdit edit(rename);
+        RemoveStaleChains(rename);
         edit.RenameRows(retarget_.chainMap, &RetargetChainMap::targetChain);
         for (RetargetChainMap& row : retarget_.chainMap) {
             edit.Chain(row.sourceChain, RetargetSide::Source);
@@ -130,50 +132,79 @@ public:
     }
 
     Result<void> RenameStep(ObjectHandle wanted, Name to) noexcept {
-        // 이름을 견주기만 하고, 바꿀 수 있는 것을 안 뒤에 바꾼다.
-        Name from;
+        StepNames names;
+        auto read = ReadStepNames(wanted, to, names);
+        if (!read) {
+            return read;
+        }
+
+        if (!names.isFound || names.isTaken) {
+            return Result<void>::Failure(names.isFound ? ErrorCode::AlreadyExists
+                                                       : ErrorCode::NotFound);
+        }
+
+        // step을 고치지 못하면 프로필도 그대로 둔다. 프로필을 고치는 것은 실패하지 않는다.
+        const auto rename = [&](auto& definition) noexcept {
+            definition.name = to;
+            return Result<void>::Success();
+        };
+        bool isOpen = false;
+        auto renamed = names.isGoalStep
+                           ? EditObject<RetargetGoalStepDefinition>(assets_, access_, wanted,
+                                                                    purpose_, isOpen, rename)
+                           : EditObject<RetargetStepDefinition>(assets_, access_, wanted, purpose_,
+                                                                isOpen, rename);
+        if (!renamed) {
+            return renamed;
+        }
+
+        // 대소문자만 바꾸는 것이 아니면, 새 이름의 값은 전에 지운 step이 남긴 것이다.
+        if (names.name != to) {
+            RemoveOverrides(&RetargetOverride::step, to);
+        }
+
+        // 이름이 없던 step을 부르는 프로필은 없다. 같은 이름의 step이 남으면 프로필은 그 step의
+        // 것이다.
+        for (RetargetProfile& profile : retarget_.profiles) {
+            for (RetargetOverride& change : profile.overrides) {
+                const bool isRenamed =
+                    change.step == names.name && names.name != Name{} && !names.isShared;
+                change.step = isRenamed ? to : change.step;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> RemoveStepOverrides(ObjectHandle wanted) noexcept {
+        Array<Name> removed(allocator_);
+        Array<Name> kept(allocator_);
         bool isFound = false;
-        bool isTaken = false;
-        auto read = VisitSteps([&](ObjectHandle step, ObjectHandle, auto& definition) noexcept {
-            if (step == wanted) {
-                from = definition.name;
-                isFound = true;
-            } else {
-                isTaken = isTaken || definition.name == to;
-            }
+        bool isInside = false;
+        auto read = VisitSteps(
+            [&](ObjectHandle step, ObjectHandle, auto& definition) noexcept {
+                using Definition = RemoveCvRefT<decltype(definition)>;
+                // step 바로 뒤에 그 목표 step이 온다.
+                if constexpr (IsSameV<Definition, RetargetStepDefinition>) {
+                    isInside = step == wanted;
+                }
 
-            return Result<void>::Success();
-        });
-        if (!read) {
-            return read;
+                const bool isRemoved = isInside || step == wanted;
+                isFound = isFound || isRemoved;
+                return (isRemoved ? removed : kept).TryPushBack(definition.name);
+            },
+            BorrowFor::Reading);
+        if (!read || !isFound) {
+            return read ? Result<void>::Failure(ErrorCode::NotFound) : Move(read);
         }
 
-        // 같은 이름의 step이 남으면 프로필은 그 step의 것이다.
-        bool isShared = false;
-        read = VisitSteps([&](ObjectHandle step, ObjectHandle, auto& definition) noexcept {
-            isShared = isShared || (step != wanted && definition.name == from);
-            return Result<void>::Success();
-        });
-        if (!read) {
-            return read;
-        }
-
-        if (!isFound || isTaken) {
-            return Result<void>::Failure(isFound ? ErrorCode::AlreadyExists : ErrorCode::NotFound);
-        }
-
-        // 이름이 없던 step을 부르는 프로필은 없다.
-        if (from != Name{} && !isShared) {
-            const RetargetChainEdit edit(RetargetChainEdit::Rename{RetargetSide::Target, from, to});
-            for (RetargetProfile& profile : retarget_.profiles) {
-                edit.RenameRows(profile.overrides, &RetargetOverride::step);
+        for (const Name name : removed) {
+            if (name != Name{} && !retarget_detail::HasName(kept.View(), name)) {
+                RemoveOverrides(&RetargetOverride::step, name);
             }
         }
 
-        return VisitSteps([&](ObjectHandle step, ObjectHandle, auto& definition) noexcept {
-            definition.name = step == wanted ? to : definition.name;
-            return Result<void>::Success();
-        });
+        return Result<void>::Success();
     }
 
     // ignored의 이름은 세지 않는다.
@@ -273,6 +304,76 @@ private:
         return edit(*data.Value());
     }
 
+    // step 하나의 이름과, 다른 step의 이름과 견준 것이다.
+    struct StepNames {
+        Name name;
+        bool isFound = false;
+        bool isGoalStep = false;
+        // 다른 step이 새 이름을 쓴다.
+        bool isTaken = false;
+        // 다른 step이 이 step의 지금 이름을 쓴다.
+        bool isShared = false;
+    };
+
+    Result<void> ReadStepNames(ObjectHandle wanted, Name to, StepNames& out) noexcept {
+        auto found = VisitSteps(
+            [&](ObjectHandle step, ObjectHandle, auto& definition) noexcept {
+                using Definition = RemoveCvRefT<decltype(definition)>;
+                if (step == wanted) {
+                    out.name = definition.name;
+                    out.isFound = true;
+                    out.isGoalStep = IsSameV<Definition, RetargetGoalStepDefinition>;
+                }
+
+                return Result<void>::Success();
+            },
+            BorrowFor::Reading);
+        if (!found) {
+            return found;
+        }
+
+        return VisitSteps(
+            [&](ObjectHandle step, ObjectHandle, auto& definition) noexcept {
+                if (step != wanted) {
+                    out.isTaken = out.isTaken || definition.name == to;
+                    out.isShared = out.isShared || definition.name == out.name;
+                }
+
+                return Result<void>::Success();
+            },
+            BorrowFor::Reading);
+    }
+
+    // 프로필에서 key가 name인 값을 모두 지운다.
+    void RemoveOverrides(Name RetargetOverride::* key, Name name) noexcept {
+        for (RetargetProfile& profile : retarget_.profiles) {
+            for (usize index = profile.overrides.Size(); index-- > 0;) {
+                if (profile.overrides[index].*key == name) {
+                    (void)profile.overrides.TryRemoveAt(index);
+                }
+            }
+        }
+    }
+
+    // 이름을 바꾸는 대상 사슬이 이 에셋의 것이면, 새 이름을 적은 프로필의 값은 전에 지운 사슬이
+    // 남긴 것이다. 옛 이름의 값이 없는 프로필에서도 지운다. 두면 이름을 바꾼 사슬에 듣는다.
+    void RemoveStaleChains(const RetargetChainEdit::Rename& rename) noexcept {
+        bool isUsed = false;
+        for (const RetargetChainMap& row : retarget_.chainMap) {
+            isUsed = isUsed || row.targetChain == rename.from;
+        }
+
+        for (const RetargetProfile& profile : retarget_.profiles) {
+            for (const RetargetOverride& change : profile.overrides) {
+                isUsed = isUsed || change.chain == rename.from;
+            }
+        }
+
+        if (isUsed && rename.side == RetargetSide::Target && rename.from != rename.to) {
+            RemoveOverrides(&RetargetOverride::chain, rename.to);
+        }
+    }
+
     // 이어 갈 수 없는 실패인지다. 저장하느라 읽는 중인 step을 건너뛰면 반만 고친 에셋이 성공으로
     // 끝난다.
     static bool IsEditFailure(const Result<void>& edited, bool isOpen) noexcept {
@@ -280,22 +381,27 @@ private:
                (!edited && edited.Error() == ErrorCode::Busy);
     }
 
-    // step과 목표 step마다 visit(handle, 목표를 읽을 rig, 정의)를 부른다. 읽지 못하는 것은
-    // 건너뛴다.
     template <class Visit>
     Result<void> VisitSteps(Visit&& visit) noexcept {
+        return VisitSteps(visit, purpose_);
+    }
+
+    // step과 목표 step마다 visit(handle, 목표를 읽을 rig, 정의)를 부른다. step 바로 뒤에 그 목표
+    // step이 온다. 읽지 못하는 것은 건너뛴다. purpose가 Reading이면 visit은 고치지 않는다.
+    template <class Visit>
+    Result<void> VisitSteps(Visit&& visit, BorrowFor purpose) noexcept {
         for (usize index = 0; index < retarget_.steps.Size(); ++index) {
             const ObjectHandle step = retarget_.steps.View()[index];
             bool isOpen = false;
             auto visited = EditObject<RetargetStepDefinition>(
-                assets_, access_, step, purpose_, isOpen,
+                assets_, access_, step, purpose, isOpen,
                 [&](RetargetStepDefinition& definition) noexcept {
                     const ObjectHandle goalRig = definition.GoalRig();
                     if (auto edited = visit(step, goalRig, definition); !edited) {
                         return edited;
                     }
 
-                    return VisitGoalSteps(definition, goalRig, visit);
+                    return VisitGoalSteps(definition, goalRig, visit, purpose);
                 });
             if (IsEditFailure(visited, isOpen)) {
                 return visited;
@@ -307,12 +413,12 @@ private:
 
     template <class Visit>
     Result<void> VisitGoalSteps(const RetargetStepDefinition& step, ObjectHandle goalRig,
-                                Visit&& visit) noexcept {
+                                Visit&& visit, BorrowFor purpose) noexcept {
         for (usize index = 0; index < step.GoalSteps().Size(); ++index) {
             const ObjectHandle goalStep = step.GoalSteps()[index];
             bool isOpen = false;
             auto visited = EditObject<RetargetGoalStepDefinition>(
-                assets_, access_, goalStep, purpose_, isOpen,
+                assets_, access_, goalStep, purpose, isOpen,
                 [&](RetargetGoalStepDefinition& definition) noexcept {
                     return visit(goalStep, goalRig, definition);
                 });
@@ -577,6 +683,13 @@ Result<void> RenameRetargetStep(ObjectRegistry& assets, const ObjectAccessContex
     return PoseRetargetEditor::Open(
         assets, access, retarget, BorrowFor::Writing,
         [&](PoseRetargetEditor& editor) noexcept { return editor.RenameStep(step, to); });
+}
+
+Result<void> RemoveRetargetStepOverrides(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                         ObjectHandle retarget, ObjectHandle step) noexcept {
+    return PoseRetargetEditor::Open(
+        assets, access, retarget, BorrowFor::Writing,
+        [&](PoseRetargetEditor& editor) noexcept { return editor.RemoveStepOverrides(step); });
 }
 
 Result<Name> UniqueRetargetStepName(ObjectRegistry& assets, const ObjectAccessContext& access,

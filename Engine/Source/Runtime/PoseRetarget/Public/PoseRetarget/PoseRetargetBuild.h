@@ -16,6 +16,8 @@ class ObjectRegistry;
 
 // 리타깃 에셋의 잘못을 모두 찾아 out 끝에 더한다(Docs/Design/PoseRetarget 5.1절). 본이 메시에
 // 있는지는 보지 않는다(BindRetarget이 본다). 꺼진 step의 칸과 rig 자신의 잘못은 보지 않는다.
+// 프로필은 하나씩(과 그 parent) 켜 보고 새로 생기는 잘못을 적는다. 여럿을 함께 켠 조합은 보지
+// 않는다.
 // assets의 소유 스레드에서 부른다. 오류: retarget이 PoseRetarget이 아니거나 읽지 못함, OutOfMemory.
 //
 //   Array<PoseRetargetIssue> issues(allocator);

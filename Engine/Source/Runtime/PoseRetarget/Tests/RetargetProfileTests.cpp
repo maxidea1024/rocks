@@ -16,6 +16,7 @@
 #include <PoseRetarget/PelvisRetargetStepDefinition.generated.h>
 #include <PoseRetarget/PinBoneStepDefinition.generated.h>
 #include <PoseRetarget/PoseRetarget.generated.h>
+#include <PoseRetarget/PoseRetargetBuild.h>
 #include <PoseRetarget/RetargetGoalStepDefinition.generated.h>
 #include <PoseRetarget/RetargetStepDefinition.generated.h>
 #include <PoseRetarget/RootMotionStepDefinition.generated.h>
@@ -457,7 +458,71 @@ TEST(RetargetProfile_KeepsTheAssetValuesWhenTheStepCannotBeCopied) {
     REQUIRE(made.Get() != nullptr && made->steps.Size() == All::StepCount);
     CHECK(made->steps[All::Ik].lodLimit == EveryRetargetLod);
     CHECK(made->steps[All::Pole].lodLimit == 2);
+
+    // 검사를 부르지 않아도 알린다.
+    RigWarnings warnings;
+    REQUIRE(warnings.ready);
+    REQUIRE(scene.BuildWith({"Near"}, false).Get() != nullptr);
+    CHECK(warnings.Count() == 1);
+    CHECK(warnings.CountWith("the step can't be copied, so the profiles don't change it") == 1);
+    CHECK(warnings.CountWith("(steps[4])") == 1);
     CHECK(scene.ready);
+}
+
+// step과 그 안의 목표 step을 함께 바꾸면 사본 둘이 함께 산다. 쿠킹한 에셋에서도 같다.
+TEST(RetargetProfile_ChangesAStepAndItsGoalStep) {
+    for (const PackageKind kind : {PackageKind::Editor, PackageKind::Cooked}) {
+        RetargetProfileScene scene(kind);
+        const All steps(scene);
+        REQUIRE(steps.ready);
+        scene.NameSteps(steps);
+        const uint32 profile = scene.AddProfile("Both");
+        scene.Override(profile, "IK", "", "lodLimit", "3");
+        scene.Override(profile, "Goal", "arm_l", "offset.z", "12");
+        scene.Override(profile, "Offset", "leg_r", "globalOffset.z", "9");
+        REQUIRE(scene.ready);
+        const auto made = scene.BuildWith({"Both"});
+        REQUIRE(made.Get() != nullptr && made->steps.Size() == All::StepCount);
+        CHECK(made->steps[All::Ik].lodLimit == 3);
+        const Array<Transform3f> changed = scene.Play(made);
+        steps.goal->settings.chains[0].offset.z = 12.0f;
+        steps.offset->settings.chains[0].globalOffset.z = 9.0f;
+        CHECK(SamePoses(scene.Play(scene.Build()), changed));
+        CHECK(scene.ready);
+    }
+}
+
+// 회전은 네 성분을 적는다. 길이는 step이 맞춘다.
+TEST(RetargetProfile_ChangesRotationsByComponent) {
+    RetargetProfileScene scene;
+    const All steps(scene);
+    REQUIRE(steps.ready);
+    scene.NameSteps(steps);
+    const uint32 profile = scene.AddProfile("Turned");
+    scene.Override(profile, "Pelvis", "", "settings.localRotationOffset.z", "2");
+    scene.Override(profile, "Pelvis", "", "settings.localRotationOffset.w", "2");
+    REQUIRE(scene.ready);
+    CHECK(scene.Issues().IsEmpty());
+    const Array<Transform3f> changed = scene.Play(scene.BuildWith({"Turned"}));
+    CHECK(!SamePoses(scene.Play(scene.Build()), changed));
+    steps.pelvis->settings.localRotationOffset = Quatd(0.0, 0.0, 2.0, 2.0);
+    CHECK(SamePoses(scene.Play(scene.Build()), changed));
+    CHECK(scene.ready);
+}
+
+// 경고에는 에셋의 이름이 있다. 이름이 없으면 에셋의 id다.
+TEST(RetargetProfile_NamesTheAssetInWarnings) {
+    RetargetProfileScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle named = asset_test::Make<PoseRetarget>(
+        scene.registry, GeneratedType<PoseRetarget>::Id(), scene.Asset(), "Named");
+    REQUIRE(!named.IsNull());
+    RigWarnings warnings;
+    REQUIRE(warnings.ready);
+    REQUIRE(scene.BuildWith({"Gone"}).Get() != nullptr);
+    CHECK(warnings.CountWith("Pose Retarget (5e570000-") == 1);
+    CHECK(!BuildRetargetTemplate(scene.registry, scene.access, named, scene.env.allocator));
+    CHECK(warnings.CountWith("Pose Retarget (Named): no IK Rig is set") == 2);
 }
 
 } // namespace rocks

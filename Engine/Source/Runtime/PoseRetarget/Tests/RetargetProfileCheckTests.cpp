@@ -158,7 +158,9 @@ TEST(RetargetProfileCheck_FindsWrongOverrides) {
         {"Pelvis", "", "settings.localOffset.x", "high", Kind::InvalidValue, "value"},
         {"Pelvis", "", "settings.localOffset.x", "", Kind::InvalidValue, "value"},
         {"Pelvis", "", "lodLimit", "1.5", Kind::InvalidValue, "value"},
+        {"Pelvis", "", "lodLimit", "4294967296", Kind::InvalidValue, "value"},
         {"Pelvis", "", "isEnabled", "maybe", Kind::InvalidValue, "value"},
+        {"Pelvis", "", "settings.localRotationOffset.w", "0.5", Fine},
         {"Chains", "arm_l", "rotationMode", "Sideways", Kind::InvalidValue, "value"},
         {"Chains", "arm_l", "rotationMode", "CopyLocal", Fine},
     };
@@ -196,6 +198,18 @@ TEST(RetargetProfileCheck_FindsNewProblemsOfTheSteps) {
                          {Kind::StepProblem, "settings.note", None, 0, None, "old"},
                          {Kind::UnknownChain, "settings.sourceChain", parent, 0},
                          {Kind::StepProblem, "settings.note", child, 0, None, "new"}})));
+
+    // 구조체의 검증 hook이 거절한 값도 그 값만 알린다. 앞의 값은 그대로 듣는다.
+    scene.Override(grandchild, "Lift", "", "settings.range.maximum", "-1");
+    scene.Override(grandchild, "Lift", "", "settings.range.maximum", "0.5");
+    REQUIRE(scene.ready);
+    CHECK((Finds(scene, {{Kind::MissingBone, "bone", None, 0},
+                         {Kind::InvalidSetting, "height", None, 0},
+                         {Kind::StepProblem, "settings.note", None, 0, None, "old"},
+                         {Kind::UnknownChain, "settings.sourceChain", parent, 0},
+                         {Kind::StepProblem, "settings.note", child, 0, None, "new"},
+                         {Kind::InvalidValue, "profiles[2].overrides[1].value"}})));
+    REQUIRE(scene.Profile(grandchild).overrides.TryRemoveAt(1, 2));
 
     // 꺼진 step은 보지 않는다. 켜면 모두 새 잘못이다.
     lift->isEnabled = false;
@@ -261,6 +275,48 @@ TEST(RetargetProfileCheck_FindsStepsThatCannotBeCopied) {
     // 꺼진 step 안의 읽지 못하는 목표 step은 에셋의 잘못이 아니다.
     ik->isEnabled = false;
     CHECK((Finds(scene, {{Kind::UncopiedStep, "", profile, 0}})));
+    CHECK(scene.ready);
+}
+
+// 사본을 만들지 못한 step은 프로필을 켜도 에셋의 값이다. 목표 step도 그렇게 본다.
+TEST(RetargetProfileCheck_TreatsUncopiedStepsAsUnchanged) {
+    RetargetProfileScene scene;
+    auto* const ik = scene.AddStep<IkRetargetStepDefinition>();
+    REQUIRE(scene.ready);
+    (void)scene.AddGoalStep<TestLiftGoalStepDefinition>(0);
+    auto* const goal = scene.AddGoalStep<TestLiftGoalStepDefinition>(0);
+    REQUIRE(scene.ready);
+    ik->name = scene.Intern("IK");
+    ik->isEnabled = false;
+    goal->name = scene.Intern("Goal");
+    const uint32 parent = scene.AddProfile("Parent");
+    const uint32 child = scene.AddProfile("Child", "Parent");
+    scene.Override(parent, "IK", "", "isEnabled", "true");
+    scene.Override(child, "Goal", "", "height", "nan");
+    REQUIRE(scene.ready);
+    CHECK((Finds(scene, {{Kind::InvalidSetting, "height", child, 0, 1}})));
+
+    // 이제 IK step은 켜지지 않으므로 그 안의 목표 step도 돌지 않는다. parent의 잘못은 한 번만
+    // 적는다.
+    REQUIRE(scene.registry.Discard(scene.access, ik->goalSteps.View()[0]));
+    CHECK((Finds(scene, {{Kind::UncopiedStep, "", parent, 0}})));
+    CHECK(scene.ready);
+}
+
+// 이름이 같은 step이 여럿이면 값 하나의 같은 잘못은 한 번만 적는다.
+TEST(RetargetProfileCheck_ReportsAnOverrideOnce) {
+    RetargetProfileScene scene;
+    auto* const pelvis = scene.AddStep<PelvisRetargetStepDefinition>();
+    auto* const chains = scene.AddStep<ChainRetargetStepDefinition>();
+    REQUIRE(scene.ready);
+    pelvis->name = chains->name = scene.Intern("Same");
+    const uint32 profile = scene.AddProfile("Near");
+    scene.Override(profile, "Same", "", "missing", "1");
+    scene.Override(profile, "Same", "", "lodLimit", "high");
+    REQUIRE(scene.ready);
+    CHECK((Finds(scene, {{Kind::RepeatedStepName, "name", None, 1},
+                         {Kind::UnknownField, "profiles[0].overrides[0].field"},
+                         {Kind::InvalidValue, "profiles[0].overrides[1].value"}})));
     CHECK(scene.ready);
 }
 

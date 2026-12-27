@@ -527,6 +527,12 @@ private:
                 return Result<void>::Failure(error);
             }
 
+            // 프로필을 켜도 에셋의 값으로 돈다. parent의 값뿐이면 parent를 볼 때 알렸다.
+            states.before = states.after = states.before && definition.isEnabled;
+            if (!active.HasOverrides(profile, definition.name)) {
+                return Result<void>::Success();
+            }
+
             RetargetValidateContext context(scope);
             context.Add(CheckIssue::UncopiedStep, "");
             return context.Finish();
@@ -536,7 +542,12 @@ private:
             return checked;
         }
 
-        RetargetValidateContext context(ScopeOf());
+        // 이름이 같은 step이 여럿이면 값 하나의 같은 잘못이 step마다 나온다. 한 번만 적는다.
+        Array<PoseRetargetIssue> rejected(out_.GetAllocator());
+        RetargetValidateContext::Input asset = ScopeOf();
+        RetargetValidateContext context({asset.assets, asset.access, asset.source, asset.target,
+                                         asset.poses, asset.step, asset.goalStep, asset.profile,
+                                         rejected});
         char storage[NestedListBytes];
         const StringView list = OverrideList(profile, storage);
         made = active.Apply(copy, profile, definition.name,
@@ -545,6 +556,10 @@ private:
                             });
         if (made) {
             made = context.Finish();
+        }
+
+        if (made) {
+            made = AddNewIssues(out_, rejected);
         }
 
         return made ? ValidateInto(*changed.Value(), scope, states.after, after) : Move(made);
@@ -730,7 +745,7 @@ const char* DescribePoseRetargetIssue(PoseRetargetIssue::Kind kind) noexcept {
     case CheckIssue::InvalidValue:
         return "the text is not a value of the field";
     case CheckIssue::UncopiedStep:
-        return "the step refers to a destroyed object, so the profile doesn't change it";
+        return "the step can't be copied, so the profile doesn't change it";
     }
 
     return "unknown issue";

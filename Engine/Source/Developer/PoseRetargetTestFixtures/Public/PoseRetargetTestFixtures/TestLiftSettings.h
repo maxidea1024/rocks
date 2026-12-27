@@ -5,6 +5,7 @@
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
+#include <PoseRetargetTestFixtures/TestLiftRange.h>
 
 namespace rocks::pose_retarget_fixture {
 
@@ -24,6 +25,7 @@ struct TestLiftSettings {
     // needsPose면 대상의 리타깃 pose여야 한다.
     ROCKS_PROPERTY(Edit, Category = "Lift") Name poseName;
     ROCKS_PROPERTY(Edit, Category = "Lift") bool needsPose = false;
+    ROCKS_PROPERTY(Edit, Category = "Lift") TestLiftRange range;
 };
 
 } // namespace rocks::pose_retarget_fixture

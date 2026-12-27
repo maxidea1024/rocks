@@ -62,10 +62,10 @@ struct PoseRetargetIssue {
         UnknownField,
         // 프로필이 바꿀 수 없는 칸이다.
         LockedField,
-        // 그 칸의 값으로 읽지 못하는 글자다.
+        // 그 칸의 값으로 읽지 못하는 글자이거나, 그 값을 담은 구조체가 받지 않는 값이다.
         InvalidValue,
-        // step이 지운 객체를 가리켜 프로필의 값을 쓸 사본을 만들지 못한다. 프로필의 값은 쓰지
-        // 않는다.
+        // 프로필의 값을 쓸 사본을 만들지 못한다. 거의 언제나 step이 지운 객체를 가리킬 때다.
+        // 프로필의 값은 쓰지 않는다.
         UncopiedStep,
     };
 
@@ -80,8 +80,8 @@ struct PoseRetargetIssue {
     uint32 step = None;
     // step의 목표 step 목록에서의 번호다.
     uint32 goalStep = None;
-    // 이 번호의 프로필(과 그 parent)을 켰을 때만 step에 생기는 잘못이다. None이면 프로필과
-    // 상관없다.
+    // 이 번호의 프로필(과 그 parent)을 켰을 때만 step에 생기는 잘못이다. 프로필 자신의 잘못은
+    // None이고 path가 프로필의 칸이다. 예: "profiles[1].overrides[2].value".
     uint32 profile = None;
     // 칸의 속성 경로다. goalStep, step, 에셋 가운데 적힌 가장 안쪽 것에서 시작한다. 예:
     // "settings.chains[1].alpha", "chainMap[2].targetChain". 칸이 비었거나 읽지 못하면 비어 있다.

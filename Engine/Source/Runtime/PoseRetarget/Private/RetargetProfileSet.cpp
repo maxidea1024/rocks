@@ -77,10 +77,18 @@ Name RetargetProfileSet::PoseName(RetargetSide side) const noexcept {
 
 bool RetargetProfileSet::HasOverrides(Name step) const noexcept {
     for (const uint32 profile : active_) {
-        for (const RetargetOverride& change : retarget_.profiles[profile].overrides) {
-            if (change.step == step && step != Name{}) {
-                return true;
-            }
+        if (HasOverrides(profile, step)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool RetargetProfileSet::HasOverrides(uint32 profile, Name step) const noexcept {
+    for (const RetargetOverride& change : retarget_.profiles[profile].overrides) {
+        if (change.step == step && step != Name{}) {
+            return true;
         }
     }
 

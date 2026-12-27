@@ -244,13 +244,33 @@ private:
 
 } // namespace
 
-void retarget_detail::WarnStepNotCreated(const RetargetStepCreateContext& context, uint32 goalStep,
-                                         ErrorCode error) noexcept {
+namespace {
+
+// 지금 만드는 step의 자리를 out 끝에 더한다. 예: steps[1].goalSteps[0].
+void AppendStepPlace(const RetargetStepCreateContext& context, uint32 goalStep,
+                     StringBuilderBase& out) noexcept {
     PoseRetargetIssue at(context.GetAllocator());
     at.step = context.StepIndex();
     at.goalStep = goalStep;
+    retarget_detail::AppendRetargetIssuePlace(at, out);
+}
+
+} // namespace
+
+void retarget_detail::WarnProfilesNotUsed(const RetargetStepCreateContext& context, uint32 goalStep,
+                                          ErrorCode error) noexcept {
     StringBuilder<RetargetPlaceBytes> place(context.GetAllocator());
-    AppendRetargetIssuePlace(at, place);
+    AppendStepPlace(context, goalStep, place);
+    Log::Warning(LogPoseRetarget,
+                 "Pose Retarget ({Asset}): the step can't be copied, so the profiles don't change "
+                 "it: {Error} ({Place})",
+                 context.AssetName(), ErrorCodeName(error), place.View());
+}
+
+void retarget_detail::WarnStepNotCreated(const RetargetStepCreateContext& context, uint32 goalStep,
+                                         ErrorCode error) noexcept {
+    StringBuilder<RetargetPlaceBytes> place(context.GetAllocator());
+    AppendStepPlace(context, goalStep, place);
     Log::Warning(LogPoseRetarget,
                  "Pose Retarget ({Asset}): the step can't be created: {Error} "
                  "({Place})",

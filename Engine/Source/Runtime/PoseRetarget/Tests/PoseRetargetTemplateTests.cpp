@@ -466,6 +466,8 @@ TEST(PoseRetargetTemplate_ReportsMissingMemory) {
     scene.Override(child, "Chains", "tail", "rotationMode", "CopyLocal");
     scene.Override(child, "Chains", "", "settings.chains[1].rotationAlpha", "high");
     scene.Override(child, "Missing", "", "isEnabled", "true");
+    steps.goal->name = scene.Intern("Goal");
+    scene.Override(child, "Goal", "arm_l", "offset.z", "3");
     REQUIRE(scene.ready);
     const RigWarnings warnings;
     REQUIRE(warnings.ready);
