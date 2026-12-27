@@ -123,8 +123,21 @@ struct SoundDocument {
         platform::Fatal("Sound graph tools test graph is missing");
     }
 
+    // Clip Player는 속성 Record가 있어야 한다(3.65.2절). 비우면 기본값을 넣는다.
     Guid AddTo(Guid graph, StringView type, const Array<uint8>& properties,
                uint32 version = SoundDocumentNodeVersion) noexcept {
+        if (properties.IsEmpty() && type.StartsWith("Sound.ClipPlayer.")) {
+            const Array<uint8> defaults = env.Save(SoundClipPlayerProperties{});
+            ready = ready && !defaults.IsEmpty();
+            return AddRecord(graph, type, defaults, version);
+        }
+
+        return AddRecord(graph, type, properties, version);
+    }
+
+    // properties를 그대로 넣는다.
+    Guid AddRecord(Guid graph, StringView type, const Array<uint8>& properties,
+                   uint32 version = SoundDocumentNodeVersion) noexcept {
         const Guid id{SoundNodeIdHigh, ++nextId};
         nodegraph::GraphNode node(env.allocator);
         node.id = id;

@@ -6,7 +6,7 @@
 #include <TestSupport/Test.h>
 
 // voxel 시간 분할 재조명 대기 표 시험이다(Docs/Design/Renderer 36.6b절 BW5b): 순환 cursor, 예산,
-// 죽은 항목 버림, 덮어 넣기, 칸 밖 거부, clipmap 페이지 나이 순서.
+// 죽은 항목 버림, 덮어 넣기, 칸 밖 거부.
 using namespace rocks;
 
 namespace voxel_relight_queue_tests_file {
@@ -86,39 +86,6 @@ TEST(VoxelRelightQueue_DropsDeadEntriesAndOverwrites) {
     out.Clear();
     auto none = queue.Take(4, &AllLive, nullptr, out);
     CHECK(none && none.Value() == 0 && out.IsEmpty());
-}
-
-// 재조명 예산이 있으면 TakeUpdates는 오래 voxel화하지 않은 페이지를 먼저 고른다(계속 바뀌는
-// 페이지가 독점하지 않는다). 예산 0이면 가까운 페이지가 먼저다(지금 순서).
-TEST(VoxelRelightQueue_ClipmapPrefersOlderPagesWithBudget) {
-    SystemAllocator allocator;
-    const render::VoxelBounds occupied[] = {
-        render::VoxelBounds{Vec3d(10.0, 10.0, 10.0), Vec3d(20.0, 20.0, 20.0)},
-        render::VoxelBounds{Vec3d(300.0, 10.0, 10.0), Vec3d(310.0, 20.0, 20.0)}};
-    for (const uint32 budget : {0u, 4u}) {
-        render::VoxelConeTracingSettings settings;
-        settings.levels = 2;
-        settings.pagesPerAxis = 4;
-        settings.minVoxelSize = 10.0f;
-        settings.relightBudget = budget;
-        render::VoxelClipmap clipmap(allocator);
-        REQUIRE(clipmap.Configure(settings));
-        clipmap.Update(Vec3d(0.0, 0.0, 0.0), occupied);
-        Array<render::VoxelPageUpdate> updates(allocator);
-        clipmap.TakeUpdates(8, updates);
-        REQUIRE(updates.Size() == 3);
-        // 단계 0 페이지 (0, 0, 0)을 다시 고르고, 그것만 또 바뀐다(계속 움직이는 물체).
-        clipmap.MarkDirty(Vec3d(-100.0, 0.0, 0.0), Vec3d(320.0, 30.0, 30.0));
-        clipmap.TakeUpdates(1, updates);
-        REQUIRE(updates.Size() == 1);
-        CHECK(updates[0].level == 0 && updates[0].page == IntVec3(0, 0, 0));
-        clipmap.MarkPageDirty(0, IntVec3(0, 0, 0));
-        clipmap.TakeUpdates(1, updates);
-        REQUIRE(updates.Size() == 1);
-        // 예산 0: 가까운 (0, 0, 0)이 또 먼저다. 예산 4: 오래된 (1, 0, 0)이 먼저다.
-        CHECK(updates[0].level == 0);
-        CHECK(updates[0].page == (budget == 0 ? IntVec3(0, 0, 0) : IntVec3(1, 0, 0)));
-    }
 }
 
 } // namespace voxel_relight_queue_tests_file

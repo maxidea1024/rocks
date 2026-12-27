@@ -491,11 +491,8 @@ Result<void> Application::BeginDrag(const PointerEvent& event, SharedPtr<DragOpe
 
     // 시작하면 그 포인터 capture를 풀고(UE와 같다) hover 경로에 Leave를 보낸다(UE 3455행).
     ReleaseCapture(event.source, event.userId, event.pointerId);
-    if (event.source == PointerSource::Mouse) {
-        ClearHover(event.userId);
-    } else {
-        CloseToolTip(event.userId);
-    }
+    ClearHover(event.source, event.userId, event.pointerId);
+    CloseToolTip(event.userId);
 
     const bool scoped = root.Get() != root_.Get();
     const uint64 id = nextDragId_++;
@@ -795,7 +792,7 @@ DragEndReason Application::EndDrag(usize index, DragEndReason reason, const Poin
             hit = root->HitTest(pointer.position);
         }
 
-        if (auto hovered = UpdateHover(drag.user, hit, root); !hovered) {
+        if (auto hovered = UpdateHover(drag.source, drag.user, drag.pointer, hit, root); !hovered) {
             Log::Warning(LogDragDrop, "Hover could not be restored after a drag: {Error}",
                          ErrorCodeName(hovered.Error()));
         }

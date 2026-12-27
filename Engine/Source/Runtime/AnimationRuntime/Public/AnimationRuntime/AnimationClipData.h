@@ -19,13 +19,15 @@ class Package;
 // 수명: 할당기는 이 값보다 오래 살아야 한다. 스레드: 만든 뒤에는 여러 스레드가 동시에 읽어도 된다.
 struct AnimationClipData {
     explicit AnimationClipData(Allocator& allocator) noexcept
-        : playback(allocator), events(allocator), skeletonReference(allocator),
-          retargetSources(allocator) {
+        : playback(allocator), events(allocator), syncMarkers(allocator),
+          skeletonReference(allocator), retargetSources(allocator) {
     }
 
     // 푼 재생 데이터다(스켈레톤 대조 통과 — ValidateCookedAnimationClip).
     ClipPlayback playback;
     Array<ClipEvent> events;
+    // 동기 마커다. 시간 순서이고 [0, playLength] 안이다(ValidateAnimationClip).
+    Array<ClipSyncMarker> syncMarkers;
     // 재생 길이(초 — UE GetPlayLength)다.
     float playLength = 0.0f;
     float rateScale = 1.0f;

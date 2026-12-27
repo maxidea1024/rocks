@@ -69,6 +69,8 @@ inline constexpr StringView TextureCubeRolePrefix = "cube:";
 // 표면 텍스처에 적용할 원본 샘플러 설정이다.
 struct SurfaceTextureSettings {
     bool srgb = true;
+    // 노멀 맵의 초록 채널이 이미지 위쪽을 가리키는 원본(glTF 등)이면 켠다.
+    bool flipGreenChannel = false;
     TextureCompressionSettings compression = TextureCompressionSettings::Default;
     TextureAddress addressX = TextureAddress::Wrap;
     TextureAddress addressY = TextureAddress::Wrap;

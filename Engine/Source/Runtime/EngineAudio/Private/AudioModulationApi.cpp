@@ -660,6 +660,7 @@ void AudioEngineSubsystem::CollectModulation(ControlBatch& batch) noexcept {
         }
     }
 
+    CollectMixCaptures(batch);
     // 스스로 끝난 믹스는 같은 활성화일 때만 표에서 뺀다(그 뒤 다시 켠 것은 남는다).
     for (const engine_audio_detail::ModulationMixEnded& ended : batch.modulationMixEnded) {
         for (ModulationState::ActiveMix& active : modulation_->mixes) {

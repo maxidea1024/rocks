@@ -164,8 +164,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // Polyte culling CS 다섯(Polyte 5.4.3절 PY5)과 래스터 타입 다섯(5.5절 PY6a)이 더해졌다.
     // Polyte 셰이딩 준비 타입 다섯(6.2.2절 PY7b)과 Overdraw·Fallback 타입 넷(6.5절 PY10b)이
     // 더해졌다. 단순 요소 묶음의 깊이 pass PS(39.5f절)가 더해졌다.
+    // 광선 축 미리 흐림 PS와 voxel AO 키우기 CS(36.7.6절 VC8d)가 더해졌다.
     // 지형 voxel화 CS(머티리얼 — 45.2.12절 TNR1d3c)가 더해졌다.
-    REQUIRE(types.Size() == 449);
+    REQUIRE(types.Size() == 451);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -720,8 +721,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 광원 profile atlas와 toon profile atlas의 채우기 PS 하나씩이다.
         constexpr usize ProfileAtlasTypeCount = 2;
         // VoxelConeTracing voxel화 CS 둘(36.5절 VC2b)과 voxel AO CS(36.4a절 VC3b — 모든 경로)다.
-        // 6방향 축소 CS(36.6d절 BW5d)와 지형 voxel화 CS(45.2.12절 TNR1d3c)를 더한다.
-        constexpr usize VoxelizeTypeCount = 8;
+        // 6방향 축소 CS(36.6d절 BW5d), voxel AO 키우기 CS(36.7.6절 VC8d), 지형 voxel화 CS(45.2.12절
+        // TNR1d3c)를 더한다.
+        constexpr usize VoxelizeTypeCount = 9;
         // 위치 전용 depth 하나 + 그림자 엔진 메시 타입 둘 + Wireframe 엔진 타입 둘(42.5c절 RN6c) ×
         // 그리는 정점 입력 다섯(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절
         // RS12c, SkinnedMeshCloth — 38.5e절 RS12e, Terrain — 45.2.8절 TNR1b2)과 velocity 엔진 타입
@@ -741,8 +743,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize SimpleElementTypeCount = 12;
         // 그림자 캐시 복사 PS 하나(43.5c절 BW3a — 모든 경로)다.
         constexpr usize ShadowCacheCopyTypeCount = 1;
-        // 광선 축 PS 다섯(40.5g절 LS1b — 모든 경로)이다.
-        constexpr usize LightShaftTypeCount = 5;
+        // 광선 축 PS 다섯(40.5g절 LS1b — 모든 경로)과 미리 흐림 PS 하나다.
+        constexpr usize LightShaftTypeCount = 6;
         // 볼륨 머티리얼 voxel화 엔진 VS 하나(40.5i절 VF5 — PS는 머티리얼 타입이라 엔진 열거에
         // 없다)다.
         constexpr usize VolumetricFogVoxelizeTypeCount = 1;

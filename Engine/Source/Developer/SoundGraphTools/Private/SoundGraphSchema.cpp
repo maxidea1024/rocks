@@ -103,8 +103,8 @@ SoundGraphSchema::CanConnect(const nodegraph::GraphReadView& view,
     return verdict;
 }
 
-Result<void> SoundGraphSchema::CreateDefaultNodes(nodegraph::GraphRole role, Guid graph,
-                                                  nodegraph::GraphIdSource& ids,
+Result<void> SoundGraphSchema::CreateDefaultNodes(nodegraph::GraphRole role, uint32 /*domainRole*/,
+                                                  Guid graph, nodegraph::GraphIdSource& ids,
                                                   nodegraph::GraphCommandList& out) const noexcept {
     if (role != nodegraph::GraphRole::Main) {
         return Result<void>::Success();

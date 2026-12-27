@@ -4,6 +4,7 @@
 #include <Core/Assert.h>
 #include <NodeGraph/GraphClone.h>
 #include <NodeGraph/GraphNameOrder.h>
+#include <NodeGraph/GraphOwnership.h>
 #include <NodeGraph/GraphReadView.h>
 #include <Serialization/Record.h>
 
@@ -381,7 +382,11 @@ Result<void> GraphMutatorCore::AddNode(const GraphCommand& command) noexcept {
         return emitted;
     }
 
-    return Emit(Move(layout));
+    if (auto emitted = Emit(Move(layout)); !emitted) {
+        return emitted;
+    }
+
+    return RecordPlaced(command.graph, source.id);
 }
 
 Result<void> GraphMutatorCore::RemoveNodes(const GraphCommand& command) noexcept {
@@ -399,7 +404,18 @@ Result<void> GraphMutatorCore::RemoveNodes(const GraphCommand& command) noexcept
         return Fail(GraphCommandReason::DuplicateNode, command.graph, duplicate.Value());
     }
 
-    for (const Guid& id : command.nodes) {
+    // 지울 노드에, 그래서 한쪽 끝을 잃는 노드(상태 기계의 전이)를 더한다(10.2절).
+    Array<Guid> targets(allocator_);
+    if (auto copied = targets.TryAppend(command.nodes.View()); !copied) {
+        return copied;
+    }
+
+    if (auto expanded = AddNodesLosingEnds(*graph, targets); !expanded) {
+        return expanded;
+    }
+
+    Array<Guid> owned(allocator_);
+    for (const Guid& id : targets) {
         const usize index = NodeIndex(*graph, id);
         if (index == IndexNone) {
             return Fail(GraphCommandReason::NodeMissing, command.graph, id);
@@ -412,19 +428,24 @@ Result<void> GraphMutatorCore::RemoveNodes(const GraphCommand& command) noexcept
             return Fail(GraphCommandReason::CannotDelete, command.graph, id);
         }
 
-        // Graph.Collapsed면 가리키던 하위 그래프 나무를 먼저 지운다(10.1절, UE
-        // UK2Node_Composite::DestroyNode). 그래프 배열이 줄었으므로 graph를 다시 찾는다.
+        // 이 노드가 가진 하위 그래프 나무를 먼저 지운다(10.1·10.2절, UE UK2Node_Composite·
+        // UAnimStateNode의 DestroyNode). 그래프 배열이 줄었으므로 graph를 다시 찾는다.
         if (registry_.IsCollapsed(graph->nodes[index].type)) {
             boundaryTouched_ = true;
-            if (const Guid owned = OwnedGraph(id); !CommandIsZero(owned)) {
-                if (auto removed = RemoveGraphTree(owned); !removed) {
-                    return removed;
-                }
+        }
 
-                graph = FindGraph(command.graph);
-                ROCKS_ASSERT(graph != nullptr);
+        if (auto collected = CollectOwnedGraphs(id, owned); !collected) {
+            return collected;
+        }
+
+        for (const Guid& child : owned) {
+            if (auto removed = RemoveGraphTree(child, true); !removed) {
+                return removed;
             }
         }
+
+        graph = FindGraph(command.graph);
+        ROCKS_ASSERT(graph != nullptr);
 
         // 닿은 간선을 빼고, 다른 노드의 ordered 출력 핀 순번을 다시 맞춘다.
         edgesA_.Clear();
@@ -943,7 +964,11 @@ Result<void> GraphMutatorCore::InsertNode(const GraphCommand& command) noexcept 
         return emitted;
     }
 
-    return Emit(Move(layout));
+    if (auto emitted = Emit(Move(layout)); !emitted) {
+        return emitted;
+    }
+
+    return RecordPlaced(command.graph, source.id);
 }
 
 Result<void> GraphMutatorCore::ResolveInsertEnd(const Graph& graph, const GraphNode& node, Name key,
@@ -1040,7 +1065,7 @@ Result<void> GraphMutatorCore::InsertConversion(Graph& graph, const GraphEdge& e
     const RegisteredNodeType* type = CommandNameNone(conversionType)
                                          ? nullptr
                                          : registry_.FindNodeType(document_.domain, conversionType);
-    if (type == nullptr || !CommandIsZero(type->descriptor.propertiesStruct)) {
+    if (type == nullptr) {
         return Fail(GraphCommandReason::ConversionInvalid, graph.id, edge.toNode, edge.toPin);
     }
 
@@ -1058,6 +1083,25 @@ Result<void> GraphMutatorCore::InsertConversion(Graph& graph, const GraphEdge& e
     GraphNode probe(allocator_);
     probe.type = conversionType;
     probe.typeSchemaVersion = type->descriptor.schemaVersion;
+    // 속성이 있는 종류는 메뉴로 만들 때와 같은 새 속성을 받는다(10.2절 — 상태 기계의 전이).
+    const GraphReadView view(document_, registry_);
+    if (!CommandIsZero(type->descriptor.propertiesStruct)) {
+        const GraphSchema* schema = registry_.FindSchema(document_.domain);
+        if (schema == nullptr) {
+            return Fail(GraphCommandReason::ConversionInvalid, graph.id, edge.toNode, edge.toPin);
+        }
+
+        if (auto written = schema->WriteNewNodeProperties(view, type->descriptor, &ids_, allocator_,
+                                                          probe.properties.bytes);
+            !written) {
+            if (written.Error() == ErrorCode::OutOfMemory) {
+                return written;
+            }
+
+            return Fail(GraphCommandReason::ConversionInvalid, graph.id, edge.toNode, edge.toPin);
+        }
+    }
+
     PinList conversionPins(allocator_);
     auto pinsKnown = PinsOf(graph, probe, conversionPins);
     if (!pinsKnown) {
@@ -1111,40 +1155,51 @@ Result<void> GraphMutatorCore::InsertConversion(Graph& graph, const GraphEdge& e
         }
     }
 
-    GraphPatchOp node = MakeOp(GraphSlotKind::Node, graph.id);
-    node.id = id.Value();
-    node.hasValue = true;
-    node.node.id = id.Value();
-    node.node.type = conversionType;
-    node.node.typeSchemaVersion = type->descriptor.schemaVersion;
-    GraphPatchOp nodeLayout = MakeOp(GraphSlotKind::NodeLayout, graph.id);
-    nodeLayout.id = id.Value();
-    nodeLayout.hasValue = true;
-    nodeLayout.layout.node = id.Value();
-    nodeLayout.layout.position = position;
     const PinDescriptor inputPin = *input;
     const PinDescriptor outputPin = *output;
-    if (auto emitted = Emit(Move(node)); !emitted) {
-        return emitted;
+    // 노드와 그 하위 그래프는 메뉴로 만들 때와 같은 명령으로 넣는다. 그래프 배열이 바뀔 수 있으므로
+    // graph를 다시 찾는다.
+    const Guid graphId = graph.id;
+    probe.id = id.Value();
+    NodeLayout nodeLayout(allocator_);
+    nodeLayout.node = probe.id;
+    nodeLayout.position = position;
+    GraphCommandList commands(allocator_);
+    if (auto added = commands.AddNode(graphId, probe, nodeLayout); !added) {
+        return added;
     }
 
-    if (auto emitted = Emit(Move(nodeLayout)); !emitted) {
-        return emitted;
+    if (auto added = AppendOwnedGraphs(view, conversionType, probe.id, ids_, commands); !added) {
+        // 하위 그래프를 함께 만들 수 없는 종류다. 그 밖(id 발급, 할당)은 그 오류 그대로다.
+        if (added.Error() != ErrorCode::Unsupported) {
+            return added;
+        }
+
+        return Fail(GraphCommandReason::ConversionInvalid, graphId, edge.toNode, edge.toPin);
     }
+
+    for (const GraphCommand& command : commands.View()) {
+        if (auto executed = ExecuteCommand(command); !executed) {
+            return executed;
+        }
+    }
+
+    Graph* changed = FindGraph(graphId);
+    ROCKS_ASSERT(changed != nullptr);
 
     // 원래 끝 핀 서술은 판정 때 값으로 잡아 둔 것을 다시 구한다(변환 노드를 거치는 두 간선은
     // schema를 다시 묻지 않는다 — 변환 노드 선택이 이미 schema 판정이다).
-    const usize fromIndex = NodeIndex(graph, edge.fromNode);
-    const usize toIndex = NodeIndex(graph, edge.toNode);
+    const usize fromIndex = NodeIndex(*changed, edge.fromNode);
+    const usize toIndex = NodeIndex(*changed, edge.toNode);
     ROCKS_ASSERT(fromIndex != IndexNone && toIndex != IndexNone);
     PinList fromPins(allocator_);
     PinList toPins(allocator_);
-    auto fromKnown = PinsOf(graph, graph.nodes[fromIndex], fromPins);
+    auto fromKnown = PinsOf(*changed, changed->nodes[fromIndex], fromPins);
     if (!fromKnown) {
         return Result<void>::Failure(fromKnown.Error());
     }
 
-    auto toKnown = PinsOf(graph, graph.nodes[toIndex], toPins);
+    auto toKnown = PinsOf(*changed, changed->nodes[toIndex], toPins);
     if (!toKnown) {
         return Result<void>::Failure(toKnown.Error());
     }
@@ -1160,7 +1215,7 @@ Result<void> GraphMutatorCore::InsertConversion(Graph& graph, const GraphEdge& e
     first.fromPin = edge.fromPin;
     first.toNode = id.Value();
     first.toPin = inputPin.key;
-    if (auto connected = ConnectResolved(graph, first, from, inputPin, false); !connected) {
+    if (auto connected = ConnectResolved(*changed, first, from, inputPin, false); !connected) {
         return connected;
     }
 
@@ -1169,7 +1224,7 @@ Result<void> GraphMutatorCore::InsertConversion(Graph& graph, const GraphEdge& e
     second.fromPin = outputPin.key;
     second.toNode = edge.toNode;
     second.toPin = edge.toPin;
-    return ConnectResolved(graph, second, outputPin, to, false);
+    return ConnectResolved(*changed, second, outputPin, to, false);
 }
 
 Result<void> GraphMutatorCore::Disconnect(const GraphCommand& command) noexcept {
@@ -1700,15 +1755,28 @@ Result<void> GraphMutatorCore::AddGraph(const GraphCommand& command) noexcept {
         return Fail(GraphCommandReason::GraphRole, command.graph);
     }
 
-    // Collapsed는 부모 Graph.Collapsed 노드 id를 받는다(그 노드는 같은 목록의 뒤에서 더한다 — 목록
-    // 끝 GI16 검사). 다른 역할은 0이다. 같은 부모를 두 그래프가 가질 수 없다.
+    // 주인 노드는 같은 목록의 앞이나 뒤에서 더한다(목록 끝 GI16·GI17 검사). Collapsed는 주인이
+    // 있어야 하고 하나뿐이다. 도메인 그래프는 주인이 없어도 되고, 한 주인에 역할마다 하나다.
     const bool collapsed = command.role == GraphRole::Collapsed;
-    if (collapsed == CommandIsZero(command.node) ||
-        (collapsed && !CommandIsZero(OwnedGraph(command.node)))) {
+    const bool owned = !CommandIsZero(command.node);
+    if (collapsed && !owned) {
         return Fail(GraphCommandReason::BoundaryNode, command.graph, command.node);
     }
 
-    boundaryTouched_ = boundaryTouched_ || collapsed;
+    if (owned) {
+        for (const Graph& other : document_.graphs) {
+            if (!(other.ownerNode == command.node) || other.role != command.role ||
+                other.domainRole != command.domainRole) {
+                continue;
+            }
+
+            return Fail(collapsed ? GraphCommandReason::BoundaryNode
+                                  : GraphCommandReason::OwnedGraphExists,
+                        command.graph, command.node);
+        }
+    }
+
+    boundaryTouched_ = boundaryTouched_ || owned;
     GraphPatchOp op = MakeOp(GraphSlotKind::Graph, command.graph);
     op.hasValue = true;
     op.graphValue.id = command.graph;
@@ -1734,13 +1802,14 @@ Result<void> GraphMutatorCore::RemoveGraph(const GraphCommand& command) noexcept
         return Fail(GraphCommandReason::MainGraph, command.graph);
     }
 
-    // 부모 Graph.Collapsed가 있는 하위 그래프는 노드를 지워야 한다(10.1절).
-    if (!CommandIsZero(graph->ownerNode) && IdExists(graph->ownerNode)) {
+    // 부모 Graph.Collapsed가 있는 접힌 그래프는 노드를 지워야 한다(10.1절). 도메인 그래프는 주인이
+    // 있어도 따로 지울 수 있다(전이 그래프 — 10.2절).
+    if (graph->role == GraphRole::Collapsed && IdExists(graph->ownerNode)) {
         return Fail(GraphCommandReason::GraphReferenced, command.graph, graph->ownerNode);
     }
 
-    // 안의 Graph.Collapsed가 가리키는 하위 그래프도 연쇄로 지운다.
-    return RemoveGraphTree(command.graph);
+    // 안의 노드가 가진 하위 그래프도 연쇄로 지운다.
+    return RemoveGraphTree(command.graph, true);
 }
 
 Result<void> GraphMutatorCore::RenameGraph(const GraphCommand& command) noexcept {
@@ -1803,18 +1872,15 @@ Result<void> GraphMutatorCore::MoveNodesToGraph(const GraphCommand& command) noe
             return Fail(GraphCommandReason::NodeMissing, command.graph, id);
         }
 
-        // 경계 노드는 옮기지 않고, Graph.Collapsed는 자기 하위 그래프 나무 안으로 옮기지 않는다
-        // (10.1절 NG3c).
+        // 경계 노드는 옮기지 않고(10.1절 NG3c), 노드를 자기가 가진 그래프 나무 안으로 옮기지 않는다
+        // (10.2절).
         const Name type = source->nodes[index].type;
         if (registry_.IsBoundary(type)) {
             return Fail(GraphCommandReason::BoundaryNode, command.graph, id);
         }
 
-        if (registry_.IsCollapsed(type)) {
-            const Guid owned = OwnedGraph(id);
-            if (!CommandIsZero(owned) && InsideTree(command.target, owned)) {
-                return Fail(GraphCommandReason::CollapsedCycle, command.graph, id);
-            }
+        if (MayOwnGraphs(source->nodes[index]) && InsideOwned(command.target, id)) {
+            return Fail(GraphCommandReason::OwnerCycle, command.graph, id);
         }
 
         edgesA_.Clear();
@@ -1893,6 +1959,10 @@ Result<void> GraphMutatorCore::MoveNodesToGraph(const GraphCommand& command) noe
 
         if (auto emitted = Emit(Move(insertLayout)); !emitted) {
             return emitted;
+        }
+
+        if (auto recorded = RecordPlaced(command.target, id); !recorded) {
+            return recorded;
         }
     }
 

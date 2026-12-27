@@ -1440,6 +1440,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMesh::postProcessGraph",
+      "id": "8471a408bca8471480086ab37c8b3a64",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::postProcessMaxLod",
+      "id": "dd5fd31831b344b085645a42762623f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMesh::renderData",
       "id": "c35a247af71e4bb8805fbacc6debced1",
       "aliases": [],
@@ -2590,6 +2604,13 @@
       "kind": "field",
       "name": "rocks::StaticMeshRenderData::sphereRadius",
       "id": "290a006af4fa46ec91f3ec11007ead6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderLod::clusters",
+      "id": "6edf5ed603dd43a3a5852095de33c5d3",
       "aliases": [],
       "retired": false
     },

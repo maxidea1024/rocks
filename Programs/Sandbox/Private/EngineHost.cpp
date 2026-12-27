@@ -3,6 +3,7 @@
 #include "CookedSelfTestShaders.h"
 #include "CookedTextureLibrary.h"
 #include "GraphicsDeviceTraits.h"
+#include "InputEventLog.h"
 #include "MaterialShowcaseExhibits.h"
 #include "MaterialShowcaseLayout.h"
 #include "MaterialShowcaseTour.h"
@@ -15,6 +16,7 @@
 #include "SandboxShaders.h"
 #include "StreamingCellsCapture.h"
 #include "SandboxGameHud.h"
+#include "SkyCarrierViewport.h"
 #include "SandboxInventory.h"
 #include "SandboxMenuScreens.h"
 #include "ScreenHost.h"
@@ -51,6 +53,7 @@
 #include <UiWorld/UiAssetBrushes.h>
 #include <UiWorld/PlayerScreenUi.h>
 #include <UiWorld/PlayerTouchControls.h>
+#include <EngineAudio/AudioEngineHostOptions.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
@@ -199,11 +202,9 @@ constexpr usize SelfTestOutputBytes = 64 * 1024;
 // 프레임 입력 큐 용량이다(한 프레임에 이보다 많은 이벤트는 버리고 DroppedCount로 센다).
 constexpr usize InputQueueCapacity = 256;
 
-// 창 모드의 프레임 간격 상한이다(약 60 Hz). 렌더가 없어 present 대기가 없으므로 호스트가 맞춘다.
+// 창 모드의 초당 프레임 상한이다. 공중 항모 데모는 그래픽스 옵션(Frame Rate Limit)이 정한다.
 constexpr uint64 NanosecondsPerSecond = 1000000000ull;
-constexpr uint64 NanosecondsPerMillisecond = 1000000ull;
-constexpr uint64 WindowFramesPerSecond = 60;
-constexpr uint64 WindowFrameNanoseconds = NanosecondsPerSecond / WindowFramesPerSecond;
+constexpr uint32 WindowFramesPerSecond = 60;
 
 // 스플래시에서 주 창으로 넘기는 프레임이다(Docs/Design/SplashScreen 9.4절): 첫 프레임을 낸 뒤 주
 // 창을 보이고(최소 표시 시간 ui.splash.min_seconds도 지나야 한다 — 9.7절), 보인 뒤 한 프레임을 더
@@ -316,6 +317,8 @@ public:
         // 시험용: 창·게임패드 입력을 pawn에 넘기지 않는다(`--ignore-input` — 사람이 창을 건드려도
         // 카메라가 시작점에 머문다). 시험이 넣는 키(injectKeyAtFrame)는 그대로 넘긴다.
         bool ignoreInput = false;
+        // 시험용: 모은 입력 이벤트를 로그로 남긴다.
+        bool logInput = false;
         // 창(선택)과 게임패드 backend(선택)다. hook보다 오래 산다.
         platform::Window* window = nullptr;
         platform::GamepadBackend* gamepads = nullptr;
@@ -331,6 +334,13 @@ public:
         StartupShaderStep* shaderStep = nullptr;
         // 0이 아니면 이 번째 프레임 끝에서 화면 capture를 요청한다(`--capture` — RS0b4e).
         uint64 captureAtFrame = 0;
+        // 소리 녹음 경로와 길이다(`--capture-audio`). null이면 녹음하지 않는다.
+        const char* captureAudioPath = nullptr;
+        uint64 captureAudioSeconds = 0;
+        // 거짓이면 소리를 다 쓴 뒤에도 --frames까지 돈다(영상을 함께 찍는다).
+        bool exitAfterAudio = true;
+        // 0이 아니면 소리를 장치 없이 프레임마다 1/audioFrameRate초씩 렌더한다(FrameLockedAudio).
+        uint32 audioFrameRate = 0;
         // HUD 표시줄 준비 캡처의 K와 상한 프레임이다(`--capture-after-hud-ready` — Docs/Design/
         // UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4c). 0이면 쓰지 않는다. 쓰면
         // captureAtFrame은 0으로 시작하고 준비된 프레임에 정해진다.
@@ -369,6 +379,8 @@ public:
           toGame_(allocator) {
         if (options_.window != nullptr) {
             platform::SetAppLifecycleWake(&platform::WakeMessageWait);
+            // 실패하면 ms 단위로 잔다.
+            (void)sleeper_.Initialize();
         }
     }
 
@@ -457,6 +469,13 @@ public:
         filter_.Reset();
     }
 
+    // 공중 항모 데모의 viewport를 붙인다(null이면 뗀다). 붙은 동안 프레임 입력을 옵션창에 먼저
+    // 보내고, 프레임 상한을 그 옵션에서 읽는다. carrier는 떼기 전까지 산다.
+    void AttachCarrier(SkyCarrierViewport* carrier) noexcept {
+        carrier_ = carrier;
+        filter_.Reset();
+    }
+
 #if SANDBOX_EDITOR_SOURCE
     // 쇼케이스 공급 판정을 붙인다(MDS-4). 장면 연결이 열린 뒤 부르고, 그 뒤 EndFrame마다 화면
     // SubmitFrame 앞에서 판정한다. supply·connection은 hook보다 오래 산다.
@@ -495,6 +514,11 @@ public:
     }
 
 #endif
+    // 소리 녹음을 파일까지 마쳤는가다.
+    bool AudioCaptured() const noexcept {
+        return audioCapture_ == AudioCaptureState::Written;
+    }
+
     // Shaders 단계를 hook 밖에서 닫았다(렌더 경로가 열리지 않음 — 첫 프레임을 기다리지 않는다).
     void ForgetShaderStep() noexcept {
         options_.shaderStep = nullptr;
@@ -507,6 +531,7 @@ public:
 
     void PumpEvents(Engine& engine) noexcept override {
         ++pumped_;
+        UpdateAudioCapture(engine);
         if (options_.requestTerminationAtFrame != 0 &&
             pumped_ == options_.requestTerminationAtFrame) {
             launch::RequestTermination();
@@ -594,6 +619,10 @@ public:
             filter_.NoteEventsLost();
         }
 
+        if (options_.logInput) {
+            inputLog_.Write(queue_.Events());
+        }
+
         const Span<const input::InputEvent> gameEvents =
             FilterGameInput(queue_.Events(), filterLost);
         input_.BeginFrame(gameEvents, dropped != droppedSeen_ || filterLost);
@@ -608,11 +637,10 @@ public:
 #endif
     }
 
-    // 창 모드면 프레임 간격을 WindowFrameNanoseconds로 맞춘다. OS sleep 해상도(Windows 기본 약
-    // 15.6 ms)가 거칠어 프레임마다 남은 시간을 자면 간격이 해상도 배수로 늘어나므로, 누적
-    // deadline을 두고 deadline 전이면 남은 만큼 잔다(늦게 깬 만큼 다음 프레임이 덜 자서
-    // 평균이 맞는다). 한 간격 넘게 밀리면 deadline을 지금으로 다시 잡는다(밀린 프레임을 몰아 돌리지
-    // 않는다). 헤드리스는 기다리지 않는다.
+    // 창 모드면 프레임 간격을 상한에 맞춘다(FrameLimit). 누적 deadline을 두고 deadline 전이면 남은
+    // 만큼 잔다(늦게 깬 만큼 다음 프레임이 덜 자서 평균이 맞는다). 한 간격 넘게 밀리면 deadline을
+    // 지금으로 다시 잡는다(밀린 프레임을 몰아 돌리지 않는다). 헤드리스와 상한이 없는 실행은
+    // 기다리지 않는다.
     void EndFrame(Engine& engine) noexcept override {
         if (options_.gamepads != nullptr && options_.client != nullptr) {
             activeMotorPads_ =
@@ -622,6 +650,7 @@ public:
 #if SANDBOX_EDITOR_SOURCE
         UpdateShowcaseSupply(engine);
 #endif
+        RenderFrameAudio(engine);
         if (screen_ != nullptr) {
             if (textures_ != nullptr) {
                 textures_->Update();
@@ -633,6 +662,14 @@ public:
 
             if (hud_ != nullptr) {
                 hud_->Update();
+            }
+
+            if (carrier_ != nullptr) {
+                carrier_->Update();
+                if (const SkyCarrierGraphicsCheck* const check = carrier_->GraphicsCheck();
+                    check != nullptr && check->IsFinished()) {
+                    engine.RequestExit();
+                }
             }
 
             UpdateHudReadyCapture(engine);
@@ -662,15 +699,29 @@ public:
             return;
         }
 
+        const uint32 limit = FrameLimit();
+        if (limit == 0) {
+            deadline_ = 0;
+            return;
+        }
+
+        const uint64 interval = NanosecondsPerSecond / limit;
         const uint64 now = platform::MonotonicNanoseconds();
-        if (deadline_ == 0 || now > deadline_ + WindowFrameNanoseconds) {
+        if (deadline_ == 0 || now > deadline_ + interval) {
             deadline_ = now;
         }
 
-        deadline_ += WindowFrameNanoseconds;
+        deadline_ += interval;
         if (now < deadline_) {
-            platform::SleepFor(static_cast<uint32>((deadline_ - now) / NanosecondsPerMillisecond));
+            sleeper_.SleepNanoseconds(deadline_ - now);
         }
+    }
+
+    // 초당 프레임의 상한이다(0이면 없음).
+    uint32 FrameLimit() const noexcept {
+        const SkyCarrierGraphics* const graphics =
+            carrier_ != nullptr ? carrier_->Graphics() : nullptr;
+        return graphics != nullptr ? graphics->FrameLimit() : WindowFramesPerSecond;
     }
 
     // 스플래시에서 주 창으로 넘긴다(Docs/Design/SplashScreen 9.4절): 첫 프레임을 낸 뒤 숨겨 둔 주
@@ -957,6 +1008,11 @@ private:
     Span<const input::InputEvent> FilterGameInput(Span<const input::InputEvent> events,
                                                   bool& lost) noexcept {
         GameViewportUi* viewport = hud_ != nullptr ? hud_->Viewport() : nullptr;
+        if (carrier_ != nullptr) {
+            carrier_->HandleKeys(events);
+            viewport = &carrier_->Viewport();
+        }
+
         if (viewport == nullptr || options_.client == nullptr) {
             return events;
         }
@@ -972,7 +1028,8 @@ private:
             }
         }
 
-        if (options_.hudUiOnlyUntilFrame != 0 && pumped_ == options_.hudUiOnlyUntilFrame) {
+        if (hud_ != nullptr && options_.hudUiOnlyUntilFrame != 0 &&
+            pumped_ == options_.hudUiOnlyUntilFrame) {
             if (auto game = hud_->SetUiOnlyInput(false); !game) {
                 Log::Error(LogSandboxHost, "The HUD player could not return to GameOnly: {Error}",
                            ErrorCodeName(game.Error()));
@@ -993,6 +1050,70 @@ private:
         }
 
         return Span<const input::InputEvent>(toGame_.Data(), toGame_.Size());
+    }
+
+    enum class AudioCaptureState : uint8 {
+        Waiting,
+        Recording,
+        Written,
+        Failed
+    };
+
+    // 녹음을 시작하고, 파일을 다 쓴 프레임에 Engine 종료를 요청한다(영상을 함께 찍지 않을 때).
+    void UpdateAudioCapture(Engine& engine) noexcept {
+        if (options_.captureAudioPath == nullptr) {
+            return;
+        }
+
+        auto* audio = engine.GetSubsystem<AudioEngineSubsystem>();
+        if (audioCapture_ == AudioCaptureState::Waiting) {
+            auto started =
+                audio != nullptr
+                    ? audio->StartOutputCapture(static_cast<float>(options_.captureAudioSeconds),
+                                                StringView(options_.captureAudioPath))
+                    : Result<void>::Failure(ErrorCode::NotFound);
+            if (started) {
+                audioCapture_ = AudioCaptureState::Recording;
+                Log::Info(LogSandboxHost, "The sound capture starts at frame {Frame}", pumped_);
+            } else if (started.Error() != ErrorCode::NotReady ||
+                       pumped_ >= AudioCaptureDeadlineFrames) {
+                Log::Error(LogSandboxHost, "The sound capture could not be started: {Error}",
+                           ErrorCodeName(started.Error()));
+                audioCapture_ = AudioCaptureState::Failed;
+                engine.RequestExit();
+            }
+        } else if (audioCapture_ == AudioCaptureState::Recording &&
+                   !audio->IsOutputCaptureActive()) {
+            // 쓰지 못한 까닭은 엔진이 로그로 남긴다.
+            audioCapture_ = audio->LastOutputCaptureResult() ? AudioCaptureState::Written
+                                                             : AudioCaptureState::Failed;
+            if (options_.exitAfterAudio) {
+                engine.RequestExit();
+            }
+        }
+    }
+
+    // 프레임 고정 소리면 이 프레임 길이만큼 렌더하고 소비한다. 나머지는 다음 프레임으로 넘겨 전체
+    // 길이가 프레임 수와 정확히 맞는다.
+    void RenderFrameAudio(Engine& engine) noexcept {
+        auto* audio =
+            options_.audioFrameRate != 0 ? engine.GetSubsystem<AudioEngineSubsystem>() : nullptr;
+        audio::AudioOutputDevice* device = audio != nullptr ? audio->Device() : nullptr;
+        if (device == nullptr || device->NullOutput() == nullptr) {
+            return;
+        }
+
+        const audio::AudioOutputFormat& format = device->Info().format;
+        audioRemainder_ += format.sampleRate;
+        uint32 frames = audioRemainder_ / options_.audioFrameRate;
+        audioRemainder_ %= options_.audioFrameRate;
+        device->RenderAvailable();
+        while (frames != 0) {
+            const uint32 chunk = math::Min(frames, format.callbackFrames);
+            device->NullOutput()->Pump(chunk);
+            device->RenderAvailable();
+            frames -= chunk;
+        }
     }
 
 #if SANDBOX_EDITOR_SOURCE
@@ -1084,8 +1205,14 @@ private:
         }
     }
 
+    // 오디오 장치가 이 프레임까지 준비되지 않으면 녹음 실패다.
+    static constexpr uint64 AudioCaptureDeadlineFrames = 120;
+    // 프레임 고정 소리에서 다음 프레임으로 넘기는 몫이다(표본 수 × audioFrameRate의 나머지).
+    uint32 audioRemainder_ = 0;
+
     input::InputQueue& queue_;
     Options options_;
+    AudioCaptureState audioCapture_ = AudioCaptureState::Waiting;
     AppLifecyclePump lifecycle_;
     // PumpEvents가 도는 동안의 엔진이다(PumpWindow가 이벤트를 전한다).
     Engine* pumping_ = nullptr;
@@ -1114,8 +1241,10 @@ private:
     StreamingCellsCapture streamingCells_;
     bool streamingCellsFailed_ = false;
     input::InputState input_;
+    InputEventLog inputLog_;
     // 게임 HUD(선택)와 게임 입력 거르기, 그 결과 버퍼다.
     SandboxGameHud* hud_ = nullptr;
+    SkyCarrierViewport* carrier_ = nullptr;
     GameInputFilter filter_;
     Array<input::InputEvent> toGame_;
     // viewport에 마지막으로 알린 창 focus다(GameViewportUi 기본과 같이 참에서 시작한다).
@@ -1127,6 +1256,7 @@ private:
     uint32 activeMotorPads_ = 0;
     // 창 모드 다음 프레임 끝 목표 시각(MonotonicNanoseconds)이다. 0이면 아직 없다.
     uint64 deadline_ = 0;
+    platform::PreciseSleeper sleeper_;
 #if SANDBOX_EDITOR_SOURCE
     // 쇼케이스 공급 판정(MDS-4)과 그 장면 연결이다. 붙이지 않았으면 null이다.
     MaterialShowcaseSupply* supply_ = nullptr;
@@ -1156,6 +1286,15 @@ Result<UniquePtr<platform::Window>> CreateSandboxWindow(Allocator& allocator, ui
         Log::Error(platform::LogPlatformWindow,
                    "Window creation failed at {Call}: {Error} (OS error {OsError})",
                    StringView(report.call), ErrorCodeName(window.Error()), report.osError);
+    }
+
+    // --window-size는 픽셀이다. 만들 때는 화면 배율을 곱한 크기가 된다.
+    if (window && window.Value()->DpiScale() != 1.0f) {
+        if (auto sized = window.Value()->SetClientPixels(
+                IntVec2(static_cast<int32>(desc.width), static_cast<int32>(desc.height)));
+            !sized) {
+            return Result<UniquePtr<platform::Window>>::Failure(sized.Error());
+        }
     }
 
     return window;
@@ -1376,6 +1515,38 @@ private:
     bool decodersRegistered_ = false;
 };
 
+// 소리를 실제 시간이 아니라 프레임에 맞춰 렌더하는 오디오 엔진 선택이다(`--capture-audio`와
+// `--fixed-frame-delta`). 장치를 열지 않고 HostLoopBridge가 프레임마다 한 프레임 길이만큼 돌린다.
+// 엔진보다 먼저 선언해 엔진 뒤에 소멸한다.
+class FrameLockedAudio {
+public:
+    FrameLockedAudio(HostServices& services, bool enabled) noexcept : services_(services) {
+        options_.controlMode = AudioControlMode::Inline;
+        options_.renderMode = audio::AudioRenderMode::Manual;
+        options_.nullMode = audio::NullAudioOutputMode::Manual;
+        options_.useBackend = false;
+        registered_ = enabled && services_.Register(options_).IsOk();
+    }
+
+    ~FrameLockedAudio() noexcept {
+        if (registered_) {
+            (void)services_.Unregister(options_);
+        }
+    }
+
+    FrameLockedAudio(const FrameLockedAudio&) = delete;
+    FrameLockedAudio& operator=(const FrameLockedAudio&) = delete;
+
+    bool Registered() const noexcept {
+        return registered_;
+    }
+
+private:
+    HostServices& services_;
+    AudioEngineHostOptions options_;
+    bool registered_ = false;
+};
+
 // 엔진을 GameInstance(기본 맵 "Main" — PlayerStart, 첫 LocalPlayer의 SandboxPawn)로 돌린다
 // (Docs/Design/EngineRuntime 21.5절). 헤드리스는 고정 delta로 options.frames만큼, 창 모드는 실제
 // 시간으로 창이 닫히거나 frames(0이면 상한 없음)까지 돈다. 프레임 입력 상태를 첫 LocalPlayer의 입력
@@ -1506,6 +1677,15 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         }
 
         window = Move(created.Value());
+        if (options.fullscreen) {
+            if (auto covered = window->SetWindowMode(platform::WindowMode::WindowedFullscreen);
+                !covered) {
+                Log::Error(LogSandboxHost, "The window could not cover the screen: {Error}",
+                           ErrorCodeName(covered.Error()));
+                return 1;
+            }
+        }
+
         gamepads = CreateSandboxGamepads(allocator);
     }
 
@@ -1517,7 +1697,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement, options.showcase,
-                     options.showcaseTour, options.sky, options.showcaseFocus);
+                     options.showcaseTour, options.sky, options.showcaseFocus,
+                     static_cast<double>(options.showcaseTourStart));
+    game.showcaseWaitStart = options.showcaseWaitStart;
     game.showcaseRecolor = options.showcaseRecolor;
     game.debugText = options.debugText;
     // 월드 패널 견본의 컴포넌트다. 맵을 채울 때 정해지고 bridge가 읽는다.
@@ -1550,6 +1732,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     hookOptions.hudUiOnlyUntilFrame = options.hudUiOnlyUntilFrame;
     hookOptions.resizeAtFrame = options.resizeAtFrame;
     hookOptions.ignoreInput = options.ignoreInput;
+    hookOptions.logInput = options.logInput;
     hookOptions.window = window.Get();
     hookOptions.gamepads = gamepads.Get();
     hookOptions.client = &client;
@@ -1561,8 +1744,12 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     const bool shaderStepDeclared = startup != nullptr && options.window && options.render;
     StartupShaderStep shaderStep(shaderStepDeclared ? startup : nullptr, shaders::Host());
     hookOptions.shaderStep = shaderStepDeclared ? &shaderStep : nullptr;
-    const bool capturing = options.capturePath != nullptr;
-    if (capturing) {
+    hookOptions.captureAudioPath = options.captureAudioPath;
+    hookOptions.captureAudioSeconds = options.captureAudioSeconds;
+    const bool capturing = options.capturePath != nullptr || options.captureVideoPath != nullptr;
+    if (options.captureVideoPath != nullptr) {
+        hookOptions.captureAtFrame = options.captureFrame != 0 ? options.captureFrame : 1;
+    } else if (capturing) {
         hookOptions.captureAtFrame =
             options.captureFrame != 0 ? options.captureFrame
                                       : (options.frames > 1 ? options.frames - 1 : options.frames);
@@ -1632,6 +1819,15 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 #endif
 
+    const bool frameLocked = options.captureAudioPath != nullptr && options.fixedFrameDelta;
+    const FrameLockedAudio frameLockedAudio(modules.Services(), frameLocked);
+    if (frameLocked && !frameLockedAudio.Registered()) {
+        Log::Error(LogSandboxHost, "The frame-locked sound options could not be registered");
+        return 1;
+    }
+
+    hookOptions.audioFrameRate = frameLocked ? options.fixedFrameRate : 0;
+    hookOptions.exitAfterAudio = options.captureVideoPath == nullptr;
     HostLoopBridge bridge(allocator, queue, hookOptions);
     EngineConfig config;
     config.hooks = &bridge;
@@ -1639,8 +1835,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     config.modules = &modules;
     config.maxFrames = options.frames;
     config.settings = &settings;
-    config.fixedFrameDeltaSeconds =
-        options.window && !options.fixedFrameDelta ? 0.0 : HeadlessFrameSeconds;
+    config.fixedFrameDeltaSeconds = options.window && !options.fixedFrameDelta ? 0.0
+                                    : options.fixedFrameDelta ? 1.0 / options.fixedFrameRate
+                                                              : HeadlessFrameSeconds;
     config.registerTypes = &RegisterSandboxEngineHostTypes;
     config.subsystems = engineCook || sourceMode ? Span<const EngineSubsystemType>(withAssets)
                                                  : Span<const EngineSubsystemType>(audioOnly);
@@ -1750,7 +1947,16 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             if (host &&
                 host.Value()->Start(*window, render::RenderLaneMode::Thread, bridge.LanePump())) {
                 screenHost = Move(host.Value());
+                screen::ScreenDebugView debugView;
+                debugView.radia = static_cast<render::RadiaVisualization>(options.radiaView);
+                screenHost->SetDebugView(debugView);
                 bridge.AttachScreen(screenHost.Get());
+                if (options.captureVideoPath != nullptr) {
+                    if (auto opened = screenHost->OpenVideo(options.captureVideoPath); !opened) {
+                        Log::Error(LogSandboxHost, "The video output could not be opened: {Path}",
+                                   StringView(options.captureVideoPath));
+                    }
+                }
             }
 
             // 쿠킹 텍스처를 요청한다(패키지 공개 뒤 프레임 끝에 올린다 — 6.5절 "업로드").
@@ -1905,6 +2111,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // 글꼴은 HUD 뒤에 부수고 렌더 lane을 멈추기(엔진 Shutdown) 전에 부순다.
     UniquePtr<SandboxFonts> fonts;
     UniquePtr<SandboxGameHud> hud;
+    // HUD가 없는 공중 항모 데모의 게임 viewport다(SkyCarrierHud가 전체 화면 층에 붙는다).
+    UniquePtr<SkyCarrierViewport> carrierViewport;
     // HUD와 글꼴을 놓는다(HUD의 Element가 셰이퍼를 쓰므로 HUD가 먼저다).
     const auto releaseHud = [&]() noexcept {
         // 월드 위젯의 Element도 셰이퍼를 쓴다.
@@ -1916,6 +2124,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             hud->Hide();
             hud.Reset();
         }
+
+        carrierViewport.Reset();
 
         if (screenHost) {
             screenHost->AttachFonts(nullptr);
@@ -1997,6 +2207,70 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         }
     }
 
+    // 데모 화면 글자는 덤이 아니라 데모의 일부다: capture에도 보이고, 못 만들면 실패다.
+    if (screenHost && !hud && IsDemoShowcase(options.showcase)) {
+        auto made = UniquePtr<SkyCarrierViewport>::TryMake(allocator, allocator, *window);
+        auto shown = made ? made.Value()->Show(engine, *screenHost, uiBrushes.Get())
+                          : Result<void>::Failure(made.Error());
+        if (!shown) {
+            Log::Error(LogSandboxHost, "The demo viewport could not be made: {Error}",
+                       ErrorCodeName(shown.Error()));
+            if (made) {
+                made.Value().Reset();
+            }
+
+            releaseHud();
+            (void)engine.Shutdown();
+            return 1;
+        }
+
+        carrierViewport = Move(made.Value());
+        // 사람이 보는 실행에만 톱니 단추가 있다. 시험 인자를 준 실행은 저장한 값을 쓰지 않는다.
+        const bool asked = options.graphicsMenu != 0 || options.graphicsOptionsCheck ||
+                           options.graphicsChoiceCount != 0;
+        if (asked || (!capturing && options.captureAudioPath == nullptr)) {
+            const bool remember = !asked && options.frames == 0 && options.showcaseTourStart == 0;
+            // 방은 Radia로 시작한다(LightingRoomShowcase.cpp의 후처리).
+            const SkyCarrierGraphicsStart start =
+                options.showcase == SandboxShowcase::LightingRoom
+                    ? SkyCarrierGraphicsStart{"LightingRoomGraphics.json", 2.0f, 2.0f}
+                    : SkyCarrierGraphicsStart{};
+            auto added = carrierViewport->AddGraphics(engine, client, remember, start);
+            for (usize index = 0; added && index < options.graphicsChoiceCount; ++index) {
+                added = carrierViewport->ChooseGraphics(options.graphicsChoices[index]);
+            }
+
+            if (added && options.graphicsMenu != 0) {
+                carrierViewport->OpenGraphics(
+                    static_cast<SkyCarrierGraphicsTab>(options.graphicsMenu - 1));
+            }
+
+            if (added && options.graphicsOptionsCheck) {
+                added = carrierViewport->StartGraphicsCheck();
+            }
+
+            if (!added) {
+                Log::Error(LogSandboxHost, "The graphics options could not be made: {Error}",
+                           ErrorCodeName(added.Error()));
+                releaseHud();
+                (void)engine.Shutdown();
+                return 1;
+            }
+        }
+
+        if (options.showcaseWaitStart) {
+            if (auto added = carrierViewport->AddStart(client); !added) {
+                Log::Error(LogSandboxHost, "The start screen could not be made: {Error}",
+                           ErrorCodeName(added.Error()));
+                releaseHud();
+                (void)engine.Shutdown();
+                return 1;
+            }
+        }
+
+        bridge.AttachCarrier(carrierViewport.Get());
+    }
+
     // `--inventory`: 첫 프레임 전에 연다(원인은 OpenInventory가 남긴다).
     if (options.inventory && (!hud || !hud->OpenInventory())) {
         releaseHud();
@@ -2048,6 +2322,16 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         bridge.AttachGameHud(nullptr);
     }
 
+    bridge.AttachCarrier(nullptr);
+    if (carrierViewport) {
+        const SkyCarrierGraphicsCheck* const check = carrierViewport->GraphicsCheck();
+        if (check != nullptr && (!check->IsFinished() || check->Failures() != 0)) {
+            exitCode = 1;
+        } else if (exitCode == 0) {
+            carrierViewport->SaveGraphics();
+        }
+    }
+
 #if SANDBOX_EDITOR_SOURCE
     if (sourceShowcase) {
         sourceShowcase->LeaveWorld();
@@ -2059,7 +2343,28 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         exitCode = 1;
     }
 
-    if (capturing && !WriteScreenCapture(allocator, screenHost.Get(), options.capturePath)) {
+    if (options.capturePath != nullptr &&
+        !WriteScreenCapture(allocator, screenHost.Get(), options.capturePath)) {
+        exitCode = 1;
+    }
+
+    if (options.captureVideoPath != nullptr) {
+        const uint64 written = screenHost ? screenHost->Renderer().VideoFrames() : 0;
+        if (written == 0) {
+            Log::Error(LogSandboxHost, "The video was not written completely: {Path}",
+                       StringView(options.captureVideoPath));
+            exitCode = 1;
+        } else {
+            Log::Info(LogSandboxHost, "Video written: {Path} ({Frames} frames of {Width}x{Height})",
+                      StringView(options.captureVideoPath), written,
+                      screenHost->Renderer().CaptureWidth(),
+                      screenHost->Renderer().CaptureHeight());
+        }
+    }
+
+    if (options.captureAudioPath != nullptr && !bridge.AudioCaptured()) {
+        Log::Error(LogSandboxHost, "The run ended before the sound capture was written: {Path}",
+                   StringView(options.captureAudioPath));
         exitCode = 1;
     }
 
@@ -2184,6 +2489,11 @@ ChildRun RunChild(Span<const platform::ProcessArgument> arguments, char* errorTe
     child.code = result.exit.code;
     child.isTruncated = result.errorTruncated;
     child.stderrText = StringView(errorText, result.errorBytes);
+    if (result.timedOut) {
+        printf("  [INFO] engine host: a child run was stopped after %u ms (it did not finish)\n",
+               SelfTestTimeoutMilliseconds);
+    }
+
     return child;
 }
 

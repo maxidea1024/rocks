@@ -25,6 +25,8 @@ void AudioEngineSubsystem::OnAppLifecycleEvent(Engine& engine,
             ReleaseAudioFocus();
         }
 
+        // 뒤에 있는 앱은 다시 돌지 못하고 끝날 수 있다.
+        FinishControlMixProfileSavesInBackground();
         break;
     case platform::AppLifecycleEvent::EnteredForeground:
         SetSuspended(false);

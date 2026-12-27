@@ -306,9 +306,8 @@ TEST(GraphPaste_ExternalEdges) {
     env.schema.reconnectExternal = false;
 }
 
-// 값 없는 고아 핀은 붙는 간선이 남지 않으면 뺀다(GI7). 값 있는 고아 핀은 남는다.
-// 하위 그래프 경계 세 종류는 복제 불가라 복사에서 빠진다(10.1절 NG3c — GI15·GI16이 붙여넣기로
-// 깨지지 않는다). 그 노드와의 간선은 바깥 간선이 된다.
+// 경계 노드는 따로 고르면 복사에서 빠진다(10.1절). 접힌 노드는 자기 그래프와 함께 복사된다
+// (10.2절). 그 그래프의 경계 노드는 그래프와 함께 간다.
 TEST(GraphPaste_ExcludesBoundaryNodes) {
     ToolsEnv tools;
     REQUIRE(tools.ready);
@@ -320,8 +319,13 @@ TEST(GraphPaste_ExcludesBoundaryNodes) {
     REQUIRE(CopyGraphFragment(m.sample.document, &m.sample.layout, env.registry, SampleMain,
                               Span<const Guid>(main, 2), Span<const Guid>(), SourceAsset,
                               fragment));
-    REQUIRE(fragment.nodes.Size() == 1);
+    REQUIRE(fragment.nodes.Size() == 2);
     CHECK(fragment.nodes[0].node.id == SampleAdd);
+    CHECK(fragment.nodes[1].node.id == SampleCollapsedNode);
+    REQUIRE(fragment.graphs.Size() == 1);
+    CHECK(fragment.graphs[0].id == SampleCollapsed);
+    CHECK(fragment.graphs[0].ownerNode == SampleCollapsedNode);
+    CHECK(fragment.graphs[0].nodes.Size() == 3);
 
     GraphFragment inner(env.allocator);
     const Guid boundary[] = {SampleInnerInput, SampleInnerOutput, SampleInner};
@@ -330,12 +334,13 @@ TEST(GraphPaste_ExcludesBoundaryNodes) {
                               inner));
     REQUIRE(inner.nodes.Size() == 1);
     CHECK(inner.nodes[0].node.id == SampleInner);
+    CHECK(inner.graphs.IsEmpty());
 }
 
-// 복사를 거치지 않은 조각(손으로 고친 클립보드 텍스트 등)에 경계 세 종류(접힌 노드·그래프 입력·
-// 그래프 출력)가 들어 있어도 붙여넣기는 그 노드를 CannotDuplicate로 빼고 간선도 뺀다. 주 그래프와
-// 하위 그래프 어느 쪽에 붙여도 전체 불변식 검사(GI15·GI16)를 지나고 undo가 바이트를 되돌린다
-// (NG3 리뷰가 미룬 시험 — 8.7절).
+// 복사를 거치지 않은 조각(손으로 고친 클립보드 텍스트 등)에 따로 고른 경계 노드나 그래프가 없는
+// 접힌 노드가 들어 있어도 붙여넣기는 그 노드와 간선을 뺀다. 경계 노드는 CannotDuplicate, 접힌
+// 노드는 SubgraphInvalid다. 주 그래프와 하위 그래프 어느 쪽에 붙여도 전체 불변식 검사(GI15·GI16)를
+// 지나고 undo가 바이트를 되돌린다 (NG3 리뷰가 미룬 시험 — 8.7절).
 TEST(GraphPaste_DropsBoundaryNodesFromFragment) {
     ToolsEnv tools;
     REQUIRE(tools.ready);
@@ -376,7 +381,7 @@ TEST(GraphPaste_DropsBoundaryNodesFromFragment) {
         GraphPasteResult result(env.allocator);
         REQUIRE(
             BuildPasteCommands(fragment, m.sample.document, env.registry, options, ids, result));
-        CHECK(HasCode(result, GraphPasteCode::CannotDuplicate, Collapsed));
+        CHECK(HasCode(result, GraphPasteCode::SubgraphInvalid, Collapsed));
         CHECK(HasCode(result, GraphPasteCode::CannotDuplicate, Input));
         CHECK(HasCode(result, GraphPasteCode::CannotDuplicate, Output));
         CHECK(HasCode(result, GraphPasteCode::EdgeDropped, Input));
@@ -397,6 +402,7 @@ TEST(GraphPaste_DropsBoundaryNodesFromFragment) {
     }
 }
 
+// 값 없는 고아 핀은 붙는 간선이 남지 않으면 뺀다(GI7). 값 있는 고아 핀은 남는다.
 TEST(GraphPaste_PrunesValuelessRetainedPins) {
     ToolsEnv tools;
     REQUIRE(tools.ready);

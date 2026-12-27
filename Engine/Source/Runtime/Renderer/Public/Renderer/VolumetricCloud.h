@@ -2,6 +2,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector2.h>
@@ -142,6 +143,9 @@ struct VolumetricCloudSettings {
     // Shadow.ReflectionRaySampleMaxCount)다.
     float shadowReflectionRaySampleMaxCount =
         VolumetricCloudDefaultShadowReflectionRaySampleMaxCount;
+    // 앞의 구름에 가려진 표본의 그림자 ray march 표본 수를 줄이는 몫이다(44.5g절 14항 — UE에 없음,
+    // 쓸 때 0–1). 표본 수 × (1 − 몫 × (1 − 그 표본까지의 투과율))이고, 0이면 늘 같은 수(UE)다.
+    float shadowOccludedSampleReduction = 0.0f;
     // 먼 sky light·대기 광원을 구름 조명에 쓰는가다(UE EnableDistantSkyLightSampling·
     // EnableAtmosphericLightsSampling — 기본 켬).
     bool distantSkyLightSampling = true;
@@ -442,6 +446,20 @@ VolumetricCloudRenderTargetOf(const IntVec2& viewRectMin, const IntVec2& viewSiz
 ROCKS_RENDERER_API VolumetricCloudRenderTarget
 VolumetricCloudDirectTargetOf(const IntVec2& viewRectMin, const IntVec2& viewSize) noexcept;
 
+// 구름 history 재투영 행렬이다(44.5g절 VC8c 11): 현재 clip → 직전 clip에, history를 만든 뒤로
+// 구름이 바람에 실려 간 거리 travel(world cm — 바람 속도 × 지난 시간)을 되돌리는 이동을 끼운다. 이
+// 자리의 구름은 그때 travel만큼 뒤에 있었다. travel이 0이면 clipToPrevClip 그대로다. 행렬 둘은 TAA
+// jitter를 뺀 현재 view의 것이다.
+//
+// 사용 예:
+//   inputs.clipToPrevClip = VolumetricCloudClipToPrevClip(
+//       result.clipToPrevClip, view.clipToTranslatedWorldNoJitter,
+//       view.translatedWorldToClipNoJitter, cloud.windVelocity * (view.time - historyTime));
+ROCKS_RENDERER_API Mat4d VolumetricCloudClipToPrevClip(const Mat4d& clipToPrevClip,
+                                                       const Mat4d& clipToTranslatedWorld,
+                                                       const Mat4d& translatedWorldToClip,
+                                                       const Vec3d& travel) noexcept;
+
 // 재구성 입력이다: history가 있는가, 노출 전 배율 보정(이번 ÷ 직전), 파란 잡음 jitter를 쓰는가(주
 // view — 반사·capture는 0.5), 현재 clip → 직전 clip, TAA jitter를 뺀 clip → translated
 // world(RenderView clipToTranslatedWorldNoJitter)다. forwardShading은 합성이 모든 픽셀을 물
@@ -602,14 +620,27 @@ ROCKS_RENDERER_API bool
 VolumetricCloudFogsCloudOnTranslucent(const VolumetricCloudSettings& settings,
                                       const VolumetricCloudConstants& constants) noexcept;
 
+// 반투명 위 구름이 읽는 구름 버퍼 텍셀 하나다(44.5f절 VC6h2): 색(rgb는 노출 배율을 나눈 값, w는
+// 투과율), 구름 앞 깊이와 추적이 끝난 깊이(km — 표면 거리보다 가까우면 표면 거리로 본다), bilinear
+// 가중이다.
+struct VolumetricCloudOnTranslucentTexel {
+    Vec4d cloud;
+    double frontKm = 0.0;
+    double traceKm = 0.0;
+    double weight = 0.0;
+};
+
 // 반투명 안개 위에 구름을 덮는다(44.5f절 VC6h2 — UE GetCloudLuminanceTransmittanceOverFog, 셰이더
-// TranslucentFog와 같은 식). fog는 (rgb 노출 전, 투과율), cloud는 구름 버퍼 bilinear 표본(rgb는
-// 노출 배율을 나눈 값), cloudFrontKm는 앞 깊이 Gather 넷의 최소, distanceKm는 카메라 → 표면
-// 거리, softKm는 soft blending 거리(> 0)다. 안쪽 거리 = distanceKm − cloudFrontKm가 0 이하면
-// fog 그대로다. 예: VolumetricCloudOverTranslucentFog(Vec4d(0, 0, 0, 1), cloud, 1.2, 5.0, 0.5).
-ROCKS_RENDERER_API Vec4d VolumetricCloudOverTranslucentFog(const Vec4d& fog, const Vec4d& cloud,
-                                                           double cloudFrontKm, double distanceKm,
-                                                           double softKm) noexcept;
+// TranslucentFog와 같은 식). fog는 (rgb 노출 전, 투과율), texels는 표면 UV를 둘러싼 구름 버퍼 텍셀
+// 넷(가중 합 1), distanceKm는 카메라 → 표면 거리, softKm는 soft blending 거리(> 0)다. 텍셀마다 안쪽
+// 거리 = distanceKm − frontKm가 0 이하면 덮지 않고, 아니면 min(softKm, traceKm − frontKm)에 걸쳐
+// 덮는다. 그래서 바로 뒤에 불투명 물체가 있는 표면은 그 물체와 같은 양의 구름을 받는다.
+// 예: VolumetricCloudOnTranslucentTexel texel{cloud, 1.2, 40.0, 1.0};
+//     VolumetricCloudOverTranslucentFog(fog, Span<const VolumetricCloudOnTranslucentTexel>(&texel,
+//     1), 5.0, 0.5).
+ROCKS_RENDERER_API Vec4d VolumetricCloudOverTranslucentFog(
+    const Vec4d& fog, Span<const VolumetricCloudOnTranslucentTexel> texels, double distanceKm,
+    double softKm) noexcept;
 
 // 배치·재구성 값을 구름 상수에 싣는다(추적 크기·합성 크기·추적 좌표·1/2 깊이 좌표·재구성 칸).
 ROCKS_RENDERER_API void

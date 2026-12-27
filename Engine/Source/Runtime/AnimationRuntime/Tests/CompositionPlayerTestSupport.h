@@ -110,7 +110,7 @@ struct PlayerFixture {
         segment.loopCount = loops;
         segment.clipEndTime = clipEnd;
         segment.length = static_cast<double>(loops) * static_cast<double>(clipEnd);
-        AnimationCompositionClip clip = NewCompositionClip(allocator);
+        SharedAnimationClip clip = NewCompositionClip(allocator);
         EditClip(clip).playLength = clipLength;
         AnimationCompositionTrack track(allocator);
         track.length = segment.length;

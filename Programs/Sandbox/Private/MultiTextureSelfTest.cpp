@@ -20,6 +20,8 @@ using namespace rocks::graphics;
 // 대상 열 수다(MultiPS의 열 0–4).
 constexpr uint32 TargetWidth = 5;
 constexpr int ColorTolerance = 2;
+// 샘플러를 번갈아 묶는 그리기 수다. table이 샘플러 셋이라 다시 쓰지 않으면 1024칸 ring을 넘는다.
+constexpr uint32 SamplerSwitchDraws = 1024;
 // RGBA8 texel 하나의 byte 수다.
 constexpr uint32 TexelBytes = 4;
 
@@ -255,6 +257,35 @@ void RunDraws(Device& device, Allocator& allocator, Bench& bench) noexcept {
         if (!bench.Shows(ClearedAlbedo)) {
             PrintPixels(bench.pixels);
         }
+
+        // 5) 샘플러 둘을 그리기마다 번갈아 묶는다. 바로 앞 그리기와만 견주면 table이 그리기 수만큼
+        //    복사되어 D3D12 shader-visible sampler heap이 차고 뒤 그리기가 사라진다(RenderBase
+        //    9.13절 4항, 개정 98).
+        SamplerDesc wrap = clamp;
+        wrap.addressU = AddressMode::Wrap;
+        wrap.addressV = AddressMode::Wrap;
+        auto albedoSampler =
+            shaders::Layout(shaders::MultiTexturePS) != nullptr
+                ? FindSamplerSlot(*shaders::Layout(shaders::MultiTexturePS), "AlbedoSampler")
+                : Result<uint32>::Failure(ErrorCode::NotFound);
+        Check(albedoSampler.IsOk(), "the albedo sampler slot is found");
+        const uint64 ignoredBeforeSwitches = device.IgnoredDraws();
+        Check(albedoSampler && bench.Draw([&](CommandContext& commands) noexcept {
+            commands.SetPipeline(first.Value());
+            (void)batch.Apply(commands);
+            for (uint32 draw = 0; draw < SamplerSwitchDraws; ++draw) {
+                (void)commands.SetSampler(ShaderStage::Pixel, albedoSampler.Value(),
+                                          draw % 2 == 0 ? &clamp : &wrap);
+                commands.Draw(3);
+            }
+        }) && bench.Shows(WrappedAlbedo),
+              "the last draw is kept after many sampler switches in one recording");
+        if (!bench.Shows(WrappedAlbedo)) {
+            PrintPixels(bench.pixels);
+        }
+
+        Check(device.IgnoredDraws() == ignoredBeforeSwitches,
+              "sampler switches in one recording ignore no draw");
 
         Check(device.NullTextureBindings() == nullBeforeClear,
               "clearing a texture slot is not counted as a null binding");

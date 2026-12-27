@@ -365,6 +365,27 @@ TEST(SkeletalMeshCompositionLoad_DisabledWhileWaiting) {
     CHECK(rig.Status(handle)->position == 0.5f);
 }
 
+// 기다리는 동안에도 덮어쓴 autoBlendOut을 갖고 있다. 끝에 닿아도 정지할 때까지 머문다.
+TEST(SkeletalMeshCompositionLoad_HoldAtEnd) {
+    LoadRig rig;
+    REQUIRE(rig.ready && rig.SpawnHero());
+    AnimationCompositionPlayOptions options;
+    options.autoBlendOut = false;
+    options.playRate = 16.0f;
+    const Handle handle = rig.Play(Attack, options);
+    REQUIRE(rig.IsLoading(handle) && rig.Settle());
+    REQUIRE(rig.Status(handle) && !rig.IsLoading(handle));
+    CHECK(!rig.Status(handle)->autoBlendOut);
+    // 0.5초 동안 8초를 지나므로 블렌드 인이 끝나고 끝에 닿는다.
+    constexpr uint32 Frames = 32;
+    for (uint32 frame = 0; frame < Frames; ++frame) {
+        REQUIRE(rig.world->Tick(FrameSeconds));
+    }
+
+    REQUIRE(rig.Status(handle));
+    CHECK(rig.Status(handle)->reachedEnd && rig.Status(handle)->weight == 1.0f);
+}
+
 // 이어 받을 상태의 섹션 연결은 부른 자리에서 복사한다.
 TEST(SkeletalMeshCompositionLoad_ResumeWhileWaiting) {
     LoadRig rig;

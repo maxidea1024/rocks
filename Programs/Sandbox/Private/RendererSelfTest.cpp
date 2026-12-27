@@ -1553,8 +1553,8 @@ void CompareVoxelBricks(const char* step, graphics::Device& device,
             for (int32 y = 0; y < pages; ++y) {
                 for (int32 x = 0; x < pages; ++x) {
                     const IntVec3 page(origin.x + x, origin.y + y, origin.z + z);
-                    const uint32 brick = clipmap.BrickOf(level, page);
-                    if (brick == render::VoxelNoBrick || !clipmap.IsOccupied(level, page)) {
+                    const uint32 brick = clipmap.BrickOf(render::VoxelLayer::Static, level, page);
+                    if (brick == render::VoxelNoBrick) {
                         continue;
                     }
 
@@ -1641,7 +1641,7 @@ void CollectVoxelPages(const render::VoxelClipmap& clipmap,
                 for (int32 x = math::Max(lo.x, origin.x);
                      x <= math::Min(hi.x, origin.x + pages - 1); ++x) {
                     const IntVec3 page(x, y, z);
-                    if (!clipmap.IsOccupied(level, page)) {
+                    if (!clipmap.IsOccupied(render::VoxelLayer::Static, level, page)) {
                         continue;
                     }
 

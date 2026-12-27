@@ -6,7 +6,7 @@
 
 #include <Base/InitializerList.h>
 
-// AR5 시험이다(Docs/Design/AnimationRuntime 8.5절): 이벤트 뽑기.
+// AR5 시험이다(Docs/Design/AnimationRuntime 8.6절): 이벤트 뽑기.
 namespace rocks::test {
 namespace clip_event_tests_file {
 

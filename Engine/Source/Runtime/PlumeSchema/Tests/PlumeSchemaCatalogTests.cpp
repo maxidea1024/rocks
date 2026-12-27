@@ -238,7 +238,7 @@ TEST(PlumeSchema_DefaultNodes) {
     REQUIRE(env.ready);
     nodegraph::SeededGraphIdSource ids(PlumeSchemaNodeIdHigh, PlumeSchemaMainGraphId);
     nodegraph::GraphCommandList commands(env.allocator);
-    REQUIRE(env.catalog.Schema().CreateDefaultNodes(nodegraph::GraphRole::Main,
+    REQUIRE(env.catalog.Schema().CreateDefaultNodes(nodegraph::GraphRole::Main, 0,
                                                     PlumeSchemaMainGraphId, ids, commands));
     REQUIRE(commands.Size() == 1);
     const nodegraph::GraphCommand& command = commands.View()[0];
@@ -248,7 +248,7 @@ TEST(PlumeSchema_DefaultNodes) {
     CHECK(command.nodeData.properties.bytes.IsEmpty());
 
     nodegraph::GraphCommandList collapsed(env.allocator);
-    REQUIRE(env.catalog.Schema().CreateDefaultNodes(nodegraph::GraphRole::Collapsed,
+    REQUIRE(env.catalog.Schema().CreateDefaultNodes(nodegraph::GraphRole::Collapsed, 0,
                                                     PlumeSchemaMainGraphId, ids, collapsed));
     CHECK(collapsed.Size() == 0);
 

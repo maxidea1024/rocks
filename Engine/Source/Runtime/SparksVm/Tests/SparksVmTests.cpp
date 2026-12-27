@@ -400,6 +400,7 @@ TEST(SparksVm_FaultKindNames) {
     CHECK(StringView(VmFaultKindName(VmFaultKind::IntegerOverflow)) == "IntegerOverflow");
     CHECK(StringView(VmFaultKindName(VmFaultKind::HookTryFailed)) == "HookTryFailed");
     CHECK(StringView(VmFaultKindName(VmFaultKind::StrippedCode)) == "StrippedCode");
+    CHECK(StringView(VmFaultKindName(VmFaultKind::ClockStopped)) == "ClockStopped");
     CHECK(StringView(VmFaultKindName(static_cast<VmFaultKind>(200))) == "?");
 }
 
