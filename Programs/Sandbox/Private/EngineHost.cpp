@@ -3599,7 +3599,8 @@ bool HasMovedCells(StringView log, uint32 cells, bool isReloaded) noexcept {
 }
 
 // shot을 자식 프로세스로 찍는다. cells는 레벨의 셀 수로, 셀을 움직이는 화면이 로그와 견준다.
-// 실패하면 원인을 출력하고 거짓이다.
+// 실패하면 원인을 출력하고 거짓이다. Error 줄도 실패다: 벽돌을 세지 못했거나 표본을 그리지 못한
+// 까닭이 판정의 숫자에는 드러나지 않는다.
 bool CaptureStreamedCornell(Allocator& allocator, StringView root, const StreamedCornellShot& shot,
                             uint32 cells, StreamedCornellCapture& out) noexcept {
     String assignment(allocator);
@@ -3648,6 +3649,7 @@ bool CaptureStreamedCornell(Allocator& allocator, StringView root, const Streame
     const bool passed =
         child.exited && child.code == 0 && LoadPng(allocator, capture.CStr(), out.decoded) &&
         out.decoded.image.width != 0 && FindVolumeLightmapReport(child.stderrText, out.report) &&
+        !child.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive) &&
         (shot.cells == nullptr ||
          HasMovedCells(child.stderrText, cells, StringView(shot.cells) == StringView("reloaded")));
     if (!passed) {
@@ -3684,10 +3686,15 @@ bool JudgeStreamedCornell(const Array<StreamedCornellCapture>& captures) noexcep
         const double ratio = part > 0.0 ? MismatchRatio(image, imageOf(expected)) / part : 1.0;
         const bool isSame = passed && ratio <= WorldScreenMaxMismatchRatio;
         printf("  [%s] engine host: streamed Cornell box %s matches %s (%.4f%% differing %s "
-               "pixels, %u bricks, %u of %u cell parts)\n",
+               "pixels, %u of %u cell parts",
                isSame ? "PASS" : "FAIL", name, StreamedCornellShots[expected].name, ratio * 100.0,
-               view >= CornellWholeSamples ? "sample" : "box", report.bricks, report.cellParts,
-               report.brickCells);
+               view >= CornellWholeSamples ? "sample" : "box", report.cellParts, report.brickCells);
+        if (view >= CornellWholeSamples) {
+            printf(", %u of %u bricks, samples fill %.2f%%", report.bricks,
+                   captures[expected].report.bricks, samples * 100.0);
+        }
+
+        printf(")\n");
         return isSame;
     };
 
@@ -3699,9 +3706,9 @@ bool JudgeStreamedCornell(const Array<StreamedCornellCapture>& captures) noexcep
         return passed;
     }
     case CornellStreamed:
+        // 볼륨의 조각을 기다리지 않고 찍으므로 조각 수는 보지 않는다(표본을 켠 화면이 본다).
         return matches(CornellWhole,
-                       static_cast<double>(CountBoxPixels(imageOf(CornellWhole))) / pixels,
-                       hasCells);
+                       static_cast<double>(CountBoxPixels(imageOf(CornellWhole))) / pixels, true);
     case CornellUnloaded: {
         const bool passed = box <= StreamedCornellMaxEmptyRatio;
         printf("  [%s] engine host: streamed Cornell box is empty without its cells (%.4f%% lit "
