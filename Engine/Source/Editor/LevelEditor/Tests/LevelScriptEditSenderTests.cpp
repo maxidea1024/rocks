@@ -114,7 +114,7 @@ struct SenderBench {
     }
 
     // folder는 프로젝트 폴더다. URI는 절대 경로만 받으므로 VS Code 시험은 절대 경로를 넘긴다.
-    Result<void> Send(StringView file) noexcept {
+    Result<bool> Send(StringView file) noexcept {
         return SendLevelScriptEdit(*access, platform::PhysicalFileSystem(),
                                    {.path = file, .folder = {}}, request, edit);
     }
@@ -138,7 +138,8 @@ struct SenderBench {
 TEST(LevelScriptEditSender_AsksVisualStudioCode) {
     SystemAllocator allocator;
     SenderBench bench(allocator);
-    REQUIRE(bench.Send("C:/Game/Stage.spark"));
+    auto sent = bench.Send("C:/Game/Stage.spark");
+    REQUIRE(sent && sent.Value());
     CHECK(bench.launcher.launches == 1);
     CHECK(bench.launcher.location.View().StartsWith(
         "vscode://rocks.sparks/levelScript/addReference?"));
@@ -147,13 +148,20 @@ TEST(LevelScriptEditSender_AsksVisualStudioCode) {
     // 주소를 지을 수 없으면 띄우지 않는다.
     CHECK(bench.Send("Stage.spark").Error() == ErrorCode::InvalidArgument);
     CHECK(bench.launcher.launches == 1);
+
+    // 띄우지 못하면 보낸 것이 없다.
+    bench.launcher.fails = true;
+    sent = bench.Send("C:/Game/Stage.spark");
+    CHECK(sent && !sent.Value());
+    CHECK(bench.FileIs(OldSource));
 }
 
 TEST(LevelScriptEditSender_WritesTheFileForOtherEditors) {
     SystemAllocator allocator;
     SenderBench bench(allocator);
     bench.UseSystemDefault();
-    REQUIRE(bench.Send(bench.path.View()));
+    auto sent = bench.Send(bench.path.View());
+    REQUIRE(sent && sent.Value());
     CHECK(bench.launcher.launches == 0);
     CHECK(bench.launcher.defaultOpens == 1);
     CHECK(bench.launcher.location.View() == bench.path.View());
@@ -162,9 +170,17 @@ TEST(LevelScriptEditSender_WritesTheFileForOtherEditors) {
     // 이미 있는 필드면 넣을 것이 없다. 쓰지 않고 열기만 한다.
     bench.WriteFile(OldSource);
     bench.edit.insertions.Clear();
-    REQUIRE(bench.Send(bench.path.View()));
+    sent = bench.Send(bench.path.View());
+    REQUIRE(sent && sent.Value());
     CHECK(bench.launcher.defaultOpens == 2);
     CHECK(bench.FileIs(OldSource));
+
+    // 쓴 뒤에 열지 못한 것은 보낸 것이다.
+    REQUIRE(bench.edit.insertions.TryPushBack(LevelScriptInsertion(allocator)));
+    bench.launcher.fails = true;
+    sent = bench.Send(bench.path.View());
+    CHECK(sent && sent.Value());
+    CHECK(bench.FileIs(NewSource));
 }
 
 TEST(LevelScriptEditSender_FindsThePosition) {

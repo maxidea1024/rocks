@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../LevelScript/LevelScriptActorEvent.h"
 #include "../Modes/LevelEditCommands.h"
 #include "../Selection/LevelSelection.h"
 #include "OutlinerActions.h"
@@ -49,6 +50,7 @@ class EditorLevelSession;
 class EditorModeManager;
 class EditorWorldSource;
 class LevelScriptOpener;
+class LevelScriptReferences;
 class LevelViewportTracker;
 class MenuRegistry;
 class OutlinerDragOperation;
@@ -116,6 +118,17 @@ inline constexpr TextLiteral OutlinerRemoveLevelScriptText =
 inline constexpr TextLiteral OutlinerRemoveLevelScriptToolTipText =
     Loc("Outliner.LevelScript.Remove.ToolTip",
         "Removes the level script and its values from this level. The script file is kept.");
+// 고른 Actor를 레벨 스크립트에 넣는 Actor Options 항목이다(11.10절 "참조와 이벤트 추가").
+inline constexpr TextLiteral OutlinerAddReferenceText =
+    Loc("Outliner.LevelScript.AddReference", "Add Reference to Level Script");
+inline constexpr TextLiteral OutlinerAddReferenceToolTipText =
+    Loc("Outliner.LevelScript.AddReference.ToolTip",
+        "Adds a field for this actor to the level script and sets it to this actor.");
+inline constexpr TextLiteral OutlinerAddEventText =
+    Loc("Outliner.LevelScript.AddEvent", "Add Level Script Event");
+inline constexpr TextLiteral OutlinerAddEventToolTipText =
+    Loc("Outliner.LevelScript.AddEvent.ToolTip",
+        "Adds a handler for an event of this actor to the level script.");
 
 // 현재 폴더 이름 뒤의 표시와 툴팁이다(46.6절 — UE SActorFolderTreeLabel). 이름과 띄우는 것은 행이
 // 한다.
@@ -208,10 +221,12 @@ public:
         modes_ = modes;
     }
 
-    // 레벨 스크립트 줄을 여는 명령이다(두 번 누르기와 Edit Level Script — LevelScript 11.10절,
-    // LevelEditor 모듈 수명). null이면 열지 않는다(셸 밖 시험).
-    void SetLevelScripts(LevelScriptOpener* opener) noexcept {
+    // 레벨 스크립트 줄을 여는 명령(두 번 누르기와 Edit Level Script)과 고른 Actor를 레벨
+    // 스크립트에 넣는 명령이다(LevelScript 11.10절, LevelEditor 모듈 수명). null이면 열지 않고,
+    // 넣는 항목이 없다(셸 밖 시험).
+    void SetLevelScripts(LevelScriptOpener* opener, LevelScriptReferences* references) noexcept {
         levelScripts_ = opener;
+        levelScriptReferences_ = references;
     }
 
     // 범위 명령 목록이다(없을 수 있다 — self-test·문맥 메뉴).
@@ -387,6 +402,9 @@ private:
     void EditLevelScript() noexcept;
     bool CanRemoveLevelScript() const noexcept;
     void RemoveLevelScript() noexcept;
+    // actor를 레벨 스크립트에 넣는 항목 둘이다.
+    void FillLevelScriptActor(ui::MenuBuilder& menu, ObjectHandle actor) noexcept;
+    Result<void> FillLevelScriptEvents(ui::MenuBuilder& menu, ObjectHandle actor) noexcept;
     // 문서 선택 중 트리에 보이는 항목의 키다. 할당 실패면 거짓(Warning).
     bool DocumentSelectionKeys(Array<uint64>& out) const noexcept;
     // 트리 선택이 바뀌었다. 사용자 선택(Pointer·Navigation·Key)만 문서 선택 명령으로 보낸다.
@@ -597,6 +615,9 @@ private:
     LevelViewportTracker* viewports_ = nullptr;
     EditorModeManager* modes_ = nullptr;
     LevelScriptOpener* levelScripts_ = nullptr;
+    LevelScriptReferences* levelScriptReferences_ = nullptr;
+    // 마지막으로 연 Add Level Script Event 하위 메뉴의 이벤트다.
+    Array<LevelScriptActorEvent> levelScriptEvents_;
     // 행의 클래스 아이콘이다(TypeId마다 기억한다 — ClassIcon).
     ClassIconCache classIcons_;
     // Generic 편집 명령을 모드에 먼저 묻는다(commands_가 가리킨다).

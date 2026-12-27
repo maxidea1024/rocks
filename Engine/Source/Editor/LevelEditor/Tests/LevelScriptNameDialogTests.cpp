@@ -12,7 +12,7 @@
 #include <UiFramework/Controls/TextComboBox.h>
 
 // 레벨 스크립트의 이름을 묻는 대화상자의 시험이다(Docs/Design/LevelScript 4.8절): 이름 검사와
-// Create 단추, 패키지 고르기, 답 한 번, 취소와 놓기.
+// Create 단추, 필드 이름, 패키지 고르기, 답 한 번, 취소와 놓기.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -21,6 +21,7 @@ namespace level_script_name_dialog_tests_file {
 
 using namespace level_script_test;
 using editor::LevelScriptNameDialog;
+using editor::LevelScriptNameKind;
 
 namespace {
 
@@ -37,6 +38,7 @@ struct DialogBench {
     Result<void> Show(Span<const StringView> packages) noexcept {
         return dialog->Show({.from = *window.root,
                              .shaper = window.shaper,
+                             .kind = kind,
                              .note = Text::FromValue("Choose a package."),
                              .name = "Maps/Stage01",
                              .packages = packages,
@@ -64,6 +66,7 @@ struct DialogBench {
     SystemAllocator allocator;
     LevelScriptWindow window;
     UniquePtr<LevelScriptNameDialog> dialog;
+    LevelScriptNameKind kind = LevelScriptNameKind::File;
     String name;
     uint32 replies = 0;
     usize package = 0;
@@ -112,6 +115,30 @@ TEST(LevelScriptNameDialog_ChoosesThePackage) {
     CHECK(bench.created);
     CHECK(bench.name.View() == "Maps/Stage01");
     CHECK(bench.package == 1);
+}
+
+TEST(LevelScriptNameDialog_AsksForAField) {
+    DialogBench bench;
+    bench.kind = LevelScriptNameKind::Field;
+    // 필드는 패키지를 고르지 않는다.
+    const StringView packages[] = {"Game"};
+    CHECK(bench.Show(packages).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(bench.Show({}));
+    CHECK(bench.dialog->PackageBox() == nullptr);
+    // 파일 이름과 달리 '/'를 쓸 수 없다.
+    CHECK(!bench.CanCreate());
+    for (const StringView bad : {StringView("gate"), StringView("Gate 01"), StringView("01Gate"),
+                                 StringView("Maps/Gate"), StringView("Gate_01")}) {
+        bench.Type(bad);
+        CHECK(bench.dialog->NameBox()->HasError());
+        CHECK(!bench.CanCreate());
+    }
+
+    bench.Type("Gate01");
+    CHECK(bench.CanCreate());
+    REQUIRE(bench.dialog->Dialog()->PressButton(CreateButton));
+    CHECK(bench.created);
+    CHECK(bench.name.View() == "Gate01");
 }
 
 TEST(LevelScriptNameDialog_CancelsAndCloses) {

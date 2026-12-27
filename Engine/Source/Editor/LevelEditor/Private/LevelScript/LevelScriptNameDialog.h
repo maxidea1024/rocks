@@ -23,10 +23,19 @@ class TextShaper;
 
 namespace rocks::editor {
 
-// 새 레벨 스크립트의 이름과 패키지를 묻는 대화상자다(Docs/Design/LevelScript 4.8절 "생성 경로"):
-// 묻는 까닭, 이름 칸, 패키지 칸, Create와 Cancel 단추. 이름은 패키지의 Levels 폴더 아래 경로이고
-// 폴더를 '/'로 나눈다(`Maps/Stage01`). 쓸 수 없는 이름이면 까닭을 칸에 보이고 Create를 끈다. 한
-// 번만 연다. 놓으면 답 없이 닫는다. UI 스레드 전용이다.
+// LevelScriptNameDialog가 묻는 이름의 종류다.
+enum class LevelScriptNameKind : uint8 {
+    // 새 레벨 스크립트의 파일이다. 패키지의 Levels 폴더 아래 경로이고 폴더를 '/'로 나눈다
+    // (`Maps/Stage01`).
+    File,
+    // Actor를 가리킬 새 필드다. 이름 하나이고 패키지를 묻지 않는다.
+    Field
+};
+
+// 레벨 스크립트에 새로 만드는 것의 이름을 묻는 대화상자다(Docs/Design/LevelScript 4.8절 "생성
+// 경로"): 묻는 까닭, 이름 칸, 패키지 칸(File만), 확인(Create나 Add)과 Cancel 단추. 쓸 수 없는
+// 이름이면 까닭을 칸에 보이고 확인 단추를 끈다. 한 번만 연다. 놓으면 답 없이 닫는다. UI 스레드
+// 전용이다.
 //
 // 사용 예:
 //   auto dialog = UniquePtr<LevelScriptNameDialog>::TryMake(allocator, allocator);
@@ -36,7 +45,7 @@ namespace rocks::editor {
 class LevelScriptNameDialog final {
 public:
     // 닫힐 때 한 번 부른다. created가 거짓이면 취소이고 name은 비어 있다. package는 고른 패키지의
-    // 번호다. 이 안에서 대화상자를 놓아도 된다.
+    // 번호다(Field면 0). 이 안에서 대화상자를 놓아도 된다.
     using Reply = Delegate<void(bool created, StringView name, usize package)>;
 
     struct Args {
@@ -44,11 +53,13 @@ public:
         const ui::Element& from;
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};
+        LevelScriptNameKind kind = LevelScriptNameKind::File;
         // 묻는 까닭이다. 비면 줄이 없다.
         Text note{};
         // 이름의 초안이다.
         StringView name{};
         // 고를 패키지의 이름이다. 하나면 고르는 칸 대신 그 이름을 보인다. 첫째가 처음 값이다.
+        // Field면 비운다.
         Span<const StringView> packages{};
         Reply reply{};
     };
@@ -63,7 +74,7 @@ public:
     // 불리지 않는다).
     Result<void> Show(Args&& args) noexcept;
 
-    // 시험이 보는 부품이다(열기 전 null). 패키지가 하나면 PackageBox도 null이다.
+    // 시험이 보는 부품이다(열기 전 null). 고를 패키지가 없으면 PackageBox도 null이다.
     ui::CustomDialog* Dialog() const noexcept;
     ui::EditableTextBox* NameBox() const noexcept;
     ui::TextComboBox* PackageBox() const noexcept;
@@ -84,6 +95,7 @@ private:
     SharedPtr<ui::EditableTextBox> name_;
     SharedPtr<ui::TextComboBox> package_;
     Reply reply_;
+    LevelScriptNameKind kind_ = LevelScriptNameKind::File;
 };
 
 } // namespace rocks::editor

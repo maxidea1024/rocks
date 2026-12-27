@@ -141,6 +141,10 @@ public:
 
     Result<source_code::SourceLaunch> Launch(StringView,
                                              Span<const StringView> arguments) noexcept override {
+        if (fails) {
+            return Result<source_code::SourceLaunch>::Failure(ErrorCode::NotFound);
+        }
+
         ++launches;
         CHECK(!arguments.IsEmpty());
         CHECK(location.TryAssign(arguments[arguments.Size() - 1]));
@@ -148,6 +152,10 @@ public:
     }
 
     Result<void> OpenWithDefaultApp(StringView path) noexcept override {
+        if (fails) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
         ++defaultOpens;
         return location.TryAssign(path);
     }
@@ -160,6 +168,8 @@ public:
     String location;
     uint32 launches = 0;
     uint32 defaultOpens = 0;
+    // 참이면 편집기를 열지 못한다.
+    bool fails = false;
 };
 
 // 대화상자의 내용을 다른 Application에 붙인다.

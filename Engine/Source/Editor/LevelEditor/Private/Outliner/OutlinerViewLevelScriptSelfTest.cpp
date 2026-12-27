@@ -24,16 +24,19 @@
 
 // Outliner 레벨 스크립트 줄 self-test다(Docs/Design/LevelScript 11.10절 — self-test 프로젝트의 레벨
 // 흐름 안): 맨 위 줄과 눈 없음, 고르면 문서에서도 골라지고 Rename·Delete가 꺼짐, 끌기와 놓기 거부,
-// 실제 Ctrl+A가 스크립트를 빼고 고름, 문맥 메뉴의 Edit Level Script, Remove Level Script와 undo를
-// 본다.
+// 실제 Ctrl+A가 스크립트를 빼고 고름, 문맥 메뉴의 Edit Level Script, Remove Level Script와
+// undo, 고른 Actor를 스크립트에 넣는 항목을 본다.
 namespace rocks::editor {
 
 namespace {
 
 constexpr StringView LevelScriptSelfTestRowCapture = "OutlinerLevelScriptRow.ppm";
 constexpr StringView LevelScriptSelfTestMenuCapture = "OutlinerLevelScriptMenu.ppm";
+constexpr StringView LevelScriptSelfTestActorCapture = "OutlinerLevelScriptActorMenu.ppm";
 constexpr StringView LevelScriptSelfTestEditRow = "Edit Level Script";
 constexpr StringView LevelScriptSelfTestRemoveRow = "Remove Level Script";
+constexpr StringView LevelScriptSelfTestReferenceRow = "Add Reference to Level Script";
+constexpr StringView LevelScriptSelfTestEventRow = "Add Level Script Event";
 
 // root 아래에서 글이 label인 메뉴 행을 찾는다(깊이 우선 — 없으면 null).
 ui::MenuRow* FindLevelScriptSelfTestRow(ui::Element* root, StringView label) noexcept {
@@ -145,6 +148,28 @@ bool OutlinerView::CheckLevelScriptRow(ObjectHandle parent, ObjectHandle child,
         FlushRebuild();
         expect(world->GetLevelScript(level) == made.created && tree_->IsSelected(key),
                "undo brings the level script row back selected");
+    }
+
+    if (contextMenu_ && contextMenu_->IsOpen()) {
+        contextMenu_->Close();
+    }
+
+    // Actor를 넣는 두 항목은 보이고 꺼져 있다(지금 스크립트는 고칠 원문이 없는 C++ 클래스다).
+    const ObjectHandle one[] = {child};
+    WarnOutlinerCommand(OutlinerActions::Select(Target(), one), "select the self-test child");
+    FlushRebuild();
+    const bool actorMenu =
+        contextMenu_ && contextMenu_->OpenAt(Vec2{}, 0, ui::FocusCause::Pointer).IsOk();
+    ui::Element* const actorRows = actorMenu ? contextMenu_->MenuContent() : nullptr;
+    const ui::MenuRow* reference =
+        FindLevelScriptSelfTestRow(actorRows, LevelScriptSelfTestReferenceRow);
+    const ui::MenuRow* event = FindLevelScriptSelfTestRow(actorRows, LevelScriptSelfTestEventRow);
+    expect(reference != nullptr && !reference->IsEnabled() && event != nullptr &&
+               event->HasSubMenu() && !event->IsEnabled(),
+           "an actor can't be added to a C++ level script");
+    if (actorMenu && context.capture.IsBound()) {
+        expect(context.capture.Execute(LevelScriptSelfTestActorCapture),
+               "the level script items of an actor are captured");
     }
 
     if (contextMenu_ && contextMenu_->IsOpen()) {

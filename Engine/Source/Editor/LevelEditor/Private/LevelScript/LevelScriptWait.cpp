@@ -1,24 +1,20 @@
 #include "LevelScriptWait.h"
 
 #include "../LevelEditorLog.h"
+#include "LevelScriptNotice.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
-#include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <Localization/Loc.h>
-#include <Object/ClassRef.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 #include <UiFramework/Text/CommonText.h>
-#include <World/LevelScript.generated.h>
-#include <World/LevelScript.h>
-#include <World/World.h>
 
 namespace rocks::editor {
 
@@ -26,10 +22,6 @@ namespace level_script_wait_file {
 
 namespace {
 
-constexpr TextLiteral WaitingText =
-    Loc("LevelEditor.LevelScript.Waiting", "Waiting for the level script to compile");
-constexpr TextLiteral AddedText =
-    Loc("LevelEditor.LevelScript.Added", "The level script was added to the level");
 constexpr TextLiteral CompileFailedText =
     Loc("LevelEditor.LevelScript.CompileFailed",
         "The Sparks scripts do not compile. Fix the errors and save.");
@@ -41,13 +33,6 @@ constexpr TextLiteral RefusedText =
         "The compiled scripts could not be applied. The Output Log has the reason.");
 constexpr TextLiteral BlockedText =
     Loc("LevelEditor.LevelScript.Blocked", "Reopen the level to apply the compiled scripts.");
-constexpr TextLiteral NotLevelScriptText =
-    Loc("LevelEditor.LevelScript.NotLevelScript",
-        "The class {Class} does not derive from LevelScript.");
-constexpr TextLiteral CannotAssignText =
-    Loc("LevelEditor.LevelScript.CannotAssign",
-        "The class {Class} could not be added to the level ({Error}).");
-
 void WarnNotice(const Result<void>& result) noexcept {
     if (!result) {
         Log::Warning(LogLevelEditor, "The level script notification could not change ({Error})",
@@ -62,26 +47,22 @@ void WarnNotice(const Result<void>& result) noexcept {
 using namespace level_script_wait_file;
 
 LevelScriptWait::LevelScriptWait(Allocator& allocator) noexcept
-    : allocator_(allocator), toolName_(allocator), file_(allocator) {
+    : allocator_(allocator), file_(allocator) {
 }
 
 LevelScriptWait::~LevelScriptWait() noexcept {
     End();
 }
 
-Result<void> LevelScriptWait::Start(const LevelEditorMenuContext& context, StringView toolName,
-                                    StringView file) noexcept {
+Result<void> LevelScriptWait::Start(const LevelEditorMenuContext& context,
+                                    UniquePtr<LevelScriptWaitTask> task, StringView file) noexcept {
     End();
-    if (context.levels == nullptr || context.types == nullptr || context.sparks == nullptr ||
+    if (!task || context.levels == nullptr || context.sparks == nullptr ||
         !context.levels->IsOpen()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    Result<void> ready = toolName_.TryAssign(toolName);
-    if (ready) {
-        ready = file_.TryAssign(file);
-    }
-
+    Result<void> ready = file_.TryAssign(file);
     if (ready) {
         auto added = context.sparks->OnProgramChanged().TryAddRaw(
             this, &LevelScriptWait::HandleProgramChanged);
@@ -92,16 +73,16 @@ Result<void> LevelScriptWait::Start(const LevelEditorMenuContext& context, Strin
     }
 
     if (!ready) {
-        toolName_.Clear();
         file_.Clear();
         return ready;
     }
 
     context_ = context;
+    task_ = Move(task);
     level_ = context.levels->LevelId();
     compile_ = context.sparks->CompileState();
     waiting_ = true;
-    TryAssign();
+    TryTask();
     if (waiting_) {
         ShowNotice();
     }
@@ -119,8 +100,8 @@ void LevelScriptWait::Update() noexcept {
         return;
     }
 
-    if (HasOtherScript()) {
-        // 기다리는 동안 다른 것이 지정됐다. 사용자가 고른 것을 바꾸지 않는다.
+    if (task_->IsObsolete(*context_.levels)) {
+        // 기다리는 동안 사용자가 다른 것을 골랐다. 바꾸지 않는다.
         End();
         return;
     }
@@ -135,9 +116,9 @@ void LevelScriptWait::Update() noexcept {
         away_ = false;
         change_ = SparksProgramChange::Applied;
         ShowReason();
-        TryAssign();
+        TryTask();
     } else if (retry_) {
-        TryAssign();
+        TryTask();
     }
 }
 
@@ -164,10 +145,10 @@ void LevelScriptWait::Release() noexcept {
     changed_ = {};
     context_ = {};
     level_ = {};
-    toolName_.Clear();
+    task_.Reset();
     file_.Clear();
     notice_.Reset();
-    assignProblem_ = {};
+    problem_ = {};
     change_ = SparksProgramChange::Applied;
     waiting_ = false;
     retry_ = false;
@@ -196,22 +177,18 @@ void LevelScriptWait::HandleProgramChanged(SparksProgramChange change) noexcept 
     const bool applied =
         change == SparksProgramChange::Applied || change == SparksProgramChange::Rebuilt;
     if (applied) {
-        assignProblem_ = {};
+        problem_ = {};
     }
 
     ShowReason();
     if (applied) {
-        TryAssign();
+        TryTask();
     }
 }
 
-bool LevelScriptWait::HasOtherScript() const noexcept {
-    return !context_.levels->GetWorld()->GetLevelScript(context_.levels->Level()).IsNull();
-}
-
 Text LevelScriptWait::Reason() const noexcept {
-    if (!assignProblem_.IsEmpty()) {
-        return assignProblem_.Clone();
+    if (!problem_.IsEmpty()) {
+        return problem_.Clone();
     }
 
     switch (compile_) {
@@ -253,9 +230,10 @@ bool LevelScriptWait::IsBusy() const noexcept {
             context_.levels->Document()->History().IsOpen());
 }
 
-void LevelScriptWait::TryAssign() noexcept {
+void LevelScriptWait::TryTask() noexcept {
     retry_ = false;
-    if (HasOtherScript()) {
+    EditorLevelSession& levels = *context_.levels;
+    if (task_->IsObsolete(levels)) {
         End();
         return;
     }
@@ -265,46 +243,34 @@ void LevelScriptWait::TryAssign() noexcept {
         return;
     }
 
-    ClassReferenceTextFailure failure{};
-    auto type = ParseClassReferenceText(*context_.types, toolName_.View(),
-                                        ObjectTypeIdOf<LevelScript>(), &failure);
-    if (!type) {
-        if (failure == ClassReferenceTextFailure::NotDerived ||
-            failure == ClassReferenceTextFailure::NotAClass) {
-            assignProblem_ =
-                Text::Format(NotLevelScriptText, {{"Class", Text::FromValue(toolName_.View())}});
-        } else if (type.Error() != ErrorCode::NotFound) {
-            assignProblem_ = Text::Format(
-                CannotAssignText, {{"Class", Text::FromValue(toolName_.View())},
-                                   {"Error", Text::FromValue(ErrorCodeName(type.Error()))}});
+    Text problem;
+    switch (task_->Try(levels, problem)) {
+    case LevelScriptWaitResult::Pending:
+        problem_ = Move(problem);
+        ShowReason();
+        break;
+    case LevelScriptWaitResult::Busy:
+        retry_ = true;
+        break;
+    case LevelScriptWaitResult::Done:
+        FinishNotice(task_->DoneText(), {}, ui::NotificationCompletionState::Success);
+        Release();
+        break;
+    case LevelScriptWaitResult::Failed:
+        if (notice_.Lock()) {
+            FinishNotice(task_->FailedText(), Move(problem), ui::NotificationCompletionState::Fail);
+        } else if (context_.notifications != nullptr) {
+            // 시작하자마자 실패했다.
+            ShowLevelScriptProblem(allocator_, *context_.notifications, task_->FailedText(),
+                                   Result<bool>::Success(false), problem);
         }
 
-        ShowReason();
-        return;
-    }
-
-    EditorLevelSession& levels = *context_.levels;
-    const ObjectHandle level = levels.Level();
-    const ClassRef<LevelScript> script(type.Value());
-    CommandHeader header;
-    header.document = levels.Document()->Id();
-    const CommandResult made =
-        levels.StructureCommands().SetLevelScript(header, level, script, true);
-    if (made.IsSuccess() || !made.created.IsNull()) {
-        FinishNotice();
         Release();
-        return;
+        break;
+    case LevelScriptWaitResult::Obsolete:
+        End();
+        break;
     }
-
-    if (made.issue == CommandIssue::Busy) {
-        retry_ = true;
-        return;
-    }
-
-    assignProblem_ =
-        Text::Format(CannotAssignText, {{"Class", Text::FromValue(toolName_.View())},
-                                        {"Error", Text::FromValue(ErrorCodeName(made.error))}});
-    ShowReason();
 }
 
 void LevelScriptWait::ShowNotice() noexcept {
@@ -313,7 +279,7 @@ void LevelScriptWait::ShowNotice() noexcept {
     }
 
     ui::NotificationInfo info(allocator_);
-    info.text = Text(WaitingText);
+    info.text = task_->WaitingText();
     info.subText = Reason();
     info.fireAndForget = false;
     info.defaultState = ui::NotificationCompletionState::Pending;
@@ -334,15 +300,16 @@ void LevelScriptWait::ShowReason() noexcept {
     }
 }
 
-void LevelScriptWait::FinishNotice() noexcept {
+void LevelScriptWait::FinishNotice(Text title, Text reason,
+                                   ui::NotificationCompletionState state) noexcept {
     if (const SharedPtr<ui::NotificationItem> notice = notice_.Lock()) {
-        WarnNotice(notice->SetText(Text(AddedText)));
-        WarnNotice(notice->SetSubText({}));
+        WarnNotice(notice->SetText(Move(title)));
+        WarnNotice(notice->SetSubText(Move(reason)));
         if (notice->HyperlinkElement() != nullptr) {
             WarnNotice(notice->SetHyperlink({}));
         }
 
-        notice->SetCompletionState(ui::NotificationCompletionState::Success);
+        notice->SetCompletionState(state);
         notice->ExpireAndFadeout();
     }
 }

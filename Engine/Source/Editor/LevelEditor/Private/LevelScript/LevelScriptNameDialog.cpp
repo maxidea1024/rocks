@@ -41,10 +41,17 @@ constexpr TextLiteral BadNameText =
         "Use only English letters and digits. The name and each folder must start with a capital "
         "letter.");
 
+constexpr TextLiteral FieldTitleText =
+    Loc("LevelEditor.LevelScript.AddReference.Title", "Add Reference to Level Script");
+constexpr TextLiteral AddText = Loc("LevelEditor.LevelScript.AddReference.Add", "Add");
+constexpr TextLiteral BadFieldNameText =
+    Loc("LevelEditor.LevelScript.AddReference.BadName",
+        "Use only English letters and digits. The name must start with a capital letter.");
+
 constexpr float DialogWidth = 420.0f;
 constexpr float NoteGap = 10.0f;
 constexpr Vec4 CellPadding{2.0f, 2.0f, 2.0f, 2.0f};
-// 단추 차례다(Create, Cancel).
+// 단추 차례다(확인, Cancel).
 constexpr usize CreateButton = 0;
 
 } // namespace
@@ -127,11 +134,6 @@ Result<SharedPtr<ui::Element>> LevelScriptNameDialog::MakeContent(const Args& ar
         return Made::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto package = MakePackageCell(args);
-    if (!package) {
-        return package;
-    }
-
     auto ready = name.Value()->Initialize(args.name, ui::NormalFontSize);
     if (ready) {
         ready = grid.Value()->SetColumnFill(1, 1.0f);
@@ -141,8 +143,10 @@ Result<SharedPtr<ui::Element>> LevelScriptNameDialog::MakeContent(const Args& ar
         ready = AddRow(*grid.Value(), args, Text(NameText), name.Value(), 0);
     }
 
-    if (ready) {
-        ready = AddRow(*grid.Value(), args, Text(PackageText), package.Value(), 1);
+    if (ready && args.kind == LevelScriptNameKind::File) {
+        auto package = MakePackageCell(args);
+        ready = package ? AddRow(*grid.Value(), args, Text(PackageText), package.Value(), 1)
+                        : Result<void>::Failure(package.Error());
     }
 
     if (ready) {
@@ -179,7 +183,8 @@ Result<SharedPtr<ui::Element>> LevelScriptNameDialog::MakeContent(const Args& ar
 }
 
 Result<void> LevelScriptNameDialog::Show(Args&& args) noexcept {
-    if (!args.shaper || !args.reply.IsBound() || args.packages.IsEmpty()) {
+    const bool field = args.kind == LevelScriptNameKind::Field;
+    if (!args.shaper || !args.reply.IsBound() || args.packages.IsEmpty() != field) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -198,12 +203,15 @@ Result<void> LevelScriptNameDialog::Show(Args&& args) noexcept {
     }
 
     ui::CustomDialogButton buttons[] = {
-        {.text = Text(CreateText), .role = ui::CustomDialogButtonRole::Confirm, .primary = true},
+        {.text = field ? Text(AddText) : Text(CreateText),
+         .role = ui::CustomDialogButtonRole::Confirm,
+         .primary = true},
         {.text = Text(ui::CommonText::Cancel), .role = ui::CustomDialogButtonRole::Cancel}};
-    auto ready = dialog.Value()->Initialize({.title = Text(TitleText),
-                                             .content = content.Value(),
-                                             .buttons = buttons,
-                                             .useScrollBox = false});
+    auto ready =
+        dialog.Value()->Initialize({.title = field ? Text(FieldTitleText) : Text(TitleText),
+                                    .content = content.Value(),
+                                    .buttons = buttons,
+                                    .useScrollBox = false});
     if (ready) {
         ready = dialog.Value()->Show(args.from, ui::CustomDialog::ClosedCallback::CreateRaw(
                                                     this, &LevelScriptNameDialog::HandleClosed));
@@ -215,10 +223,13 @@ Result<void> LevelScriptNameDialog::Show(Args&& args) noexcept {
 
     dialog_ = Move(dialog.Value());
     reply_ = Move(args.reply);
+    kind_ = args.kind;
     name_->Editor().SetOnTextChanged(
         Delegate<void(StringView)>::CreateRaw(this, &LevelScriptNameDialog::HandleNameChanged));
     name_->Editor().SetOnTextCommitted(Delegate<void(StringView, ui::TextCommitReason)>::CreateRaw(
         this, &LevelScriptNameDialog::HandleCommitted));
+    // 처음 이름도 쓸 수 없으면 확인 단추를 끈다.
+    (void)Verify(name_->Editor().GetText());
     // 바로 칠 수 있게 이름 칸이 초점을 받는다. 글은 모두 골라진다.
     if (ui::Application* const app = ui::Application::Find(*name_)) {
         if (auto focused = app->SetFocus(0, *name_); !focused) {
@@ -237,14 +248,16 @@ bool LevelScriptNameDialog::Verify(StringView name) noexcept {
     } else {
         // 바꿀 것이 없는 이름이 바른 이름이다.
         LevelScriptNameDraft draft(allocator_);
-        auto made = MakeLevelScriptPath(name, draft);
+        const bool field = kind_ == LevelScriptNameKind::Field;
+        auto made = field ? MakeLevelScriptName(name, LevelScriptFieldPrefix, draft)
+                          : MakeLevelScriptPath(name, draft);
         if (!made) {
             Log::Warning(LogLevelEditor, "The level script name could not be checked: {Error}",
                          ErrorCodeName(made.Error()));
         }
 
         if (!made || draft.needsReview || draft.text.View() != name) {
-            problem = Text(BadNameText);
+            problem = field ? Text(BadFieldNameText) : Text(BadNameText);
         }
     }
 
@@ -254,7 +267,8 @@ bool LevelScriptNameDialog::Verify(StringView name) noexcept {
     }
 
     if (auto enabled = dialog_->SetButtonEnabled(CreateButton, problem.IsEmpty()); !enabled) {
-        Log::Warning(LogLevelEditor, "The Create button could not be updated: {Error}",
+        Log::Warning(LogLevelEditor,
+                     "The confirm button of the level script dialog could not be updated: {Error}",
                      ErrorCodeName(enabled.Error()));
     }
 

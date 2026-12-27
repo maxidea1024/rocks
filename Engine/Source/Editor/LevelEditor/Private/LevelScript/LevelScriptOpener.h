@@ -71,11 +71,7 @@ private:
     // 새 파일의 자리와 이름을 정할 재료다.
     struct Draft;
 
-    // 원문을 읽는다. withSchemas가 거짓이면 클래스의 파일만 찾는다(저장 컴파일이 꺼져 있어도 된다).
     // 값 false는 할 수 없음이고 까닭이 problem에 있다. 아래 함수들도 같다.
-    Result<bool> LoadSources(const LevelEditorMenuContext& context, bool withSchemas,
-                             sparks::tools::LevelScriptWorkspace& scripts,
-                             Text& problem) const noexcept;
     Result<bool> OpenExisting(const LevelEditorMenuContext& context, ObjectHandle script,
                               Text& problem) noexcept;
     Result<bool> Create(const LevelEditorMenuContext& context, const ui::Element& anchor,

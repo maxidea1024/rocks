@@ -1,3 +1,4 @@
+#include "../Private/LevelScript/LevelScriptClassTask.h"
 #include "../Private/LevelScript/LevelScriptWait.h"
 #include "LevelScriptTestSupport.h"
 
@@ -23,6 +24,7 @@ using namespace rocks;
 namespace level_script_wait_tests_file {
 
 using namespace level_script_test;
+using editor::LevelScriptClassTask;
 using editor::LevelScriptWait;
 
 namespace {
@@ -46,8 +48,17 @@ class AwaitedPlainObject final : public Object {
     ROCKS_NATIVE_TYPE(AwaitedPlainObject, Object, 0x6b2e8d0f43a7419cull, 0xb15c7e9a02d4f863ull)
 };
 
+// 클래스를 지정하는 일로 기다리기 시작한다.
+Result<void> StartClass(LevelScriptWait& wait, Allocator& allocator, TypeRegistry& types,
+                        const LevelEditorMenuContext& context, StringView toolName) noexcept {
+    auto task = UniquePtr<LevelScriptClassTask>::TryMake(allocator, allocator, types);
+    CHECK(task && task.Value()->Initialize(toolName));
+    return wait.Start(context, Move(task.Value()), AwaitedFile);
+}
+
 struct WaitBench {
-    explicit WaitBench(AssetEnv& env) noexcept : bench(env), types(env.types), wait(env.allocator) {
+    explicit WaitBench(AssetEnv& env) noexcept
+        : allocator(env.allocator), bench(env), types(env.types), wait(env.allocator) {
     }
 
     ~WaitBench() noexcept {
@@ -60,7 +71,11 @@ struct WaitBench {
     }
 
     void Start() noexcept {
-        REQUIRE(wait.Start(bench.context, AwaitedClass, AwaitedFile));
+        REQUIRE(TryStart(bench.context));
+    }
+
+    Result<void> TryStart(const LevelEditorMenuContext& context) noexcept {
+        return StartClass(wait, allocator, types, context, AwaitedClass);
     }
 
     // 클래스를 등록한다. 저장 컴파일이 끝난 것과 같다.
@@ -85,6 +100,7 @@ struct WaitBench {
                                        bench.Edited().Access(), script);
     }
 
+    Allocator& allocator;
     LevelScriptBench bench;
     TypeRegistry& types;
     LevelScriptWait wait;
@@ -182,7 +198,7 @@ TEST(LevelScriptWait_SaysWhyAClassCannotBeAssigned) {
     {
         // 이미 등록되어 있어 시작할 때 거부된다. 알림은 그 뒤에 뜨지만 까닭을 보인다.
         LevelScriptWait wait(env.allocator);
-        REQUIRE(wait.Start(bench.context, PlainClass, AwaitedFile));
+        REQUIRE(StartClass(wait, env.allocator, env.types, bench.context, PlainClass));
         CHECK(wait.IsWaiting());
         REQUIRE(bench.list->Count() == 1);
         CHECK(NoticeSubText(*bench.list, 0).Contains("does not derive from LevelScript"));
@@ -286,9 +302,10 @@ TEST(LevelScriptWait_NeedsAnOpenLevel) {
     AssetEnv env;
     REQUIRE(env.Ready());
     WaitBench waits(env);
-    CHECK(waits.wait.Start({}, AwaitedClass, AwaitedFile).Error() == ErrorCode::InvalidArgument);
+    CHECK(waits.TryStart({}).Error() == ErrorCode::InvalidArgument);
     REQUIRE(waits.bench.scene.levels->Close(true));
-    CHECK(waits.wait.Start(waits.bench.context, AwaitedClass, AwaitedFile).Error() ==
+    CHECK(waits.TryStart(waits.bench.context).Error() == ErrorCode::InvalidArgument);
+    CHECK(waits.wait.Start(waits.bench.context, {}, AwaitedFile).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(!waits.wait.IsWaiting());
     CHECK(waits.bench.list->Count() == 0);

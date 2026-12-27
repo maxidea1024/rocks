@@ -1,10 +1,13 @@
 #include "LevelScriptOpener.h"
 
 #include "../LevelEditorLog.h"
+#include "LevelScriptClassTask.h"
 #include "LevelScriptDefaultClass.h"
 #include "LevelScriptFilePlan.h"
 #include "LevelScriptNames.h"
+#include "LevelScriptNotice.h"
 #include "LevelScriptSource.h"
+#include "LevelScriptSources.h"
 
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ProjectLayout.h>
@@ -15,7 +18,6 @@
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
-#include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorFramework/Shell/SparksProject.h>
 #include <EditorFramework/SourceCode/SourceCodeAccess.h>
@@ -26,7 +28,6 @@
 #include <Platform/File.h>
 #include <PlatformWindow/Clipboard.h>
 #include <SparksTools/LevelScriptWorkspace.h>
-#include <UiFramework/Notifications/NotificationInfo.h>
 #include <World/LevelScript.h>
 #include <World/World.h>
 
@@ -40,15 +41,9 @@ using sparks::tools::LevelScriptClass;
 using sparks::tools::LevelScriptWorkspace;
 
 constexpr usize ScriptNameBytes = 512;
-// 까닭을 읽을 시간(초)이다.
-constexpr float ProblemNoticeSeconds = 8.0f;
 
 constexpr TextLiteral CannotOpenText =
     Loc("LevelEditor.LevelScript.CannotOpen", "Could not open the level script");
-constexpr TextLiteral ErrorText =
-    Loc("LevelEditor.LevelScript.Error", "An error occurred ({Error}).");
-constexpr TextLiteral NoProjectText =
-    Loc("LevelEditor.LevelScript.NoProject", "No project is open.");
 constexpr TextLiteral NoFileText =
     Loc("LevelEditor.LevelScript.NoFile",
         "The project has no Sparks file for the class {Class}. A C++ class is edited in its own "
@@ -85,33 +80,6 @@ constexpr TextLiteral NewPackageReviewNameNote =
         "The project has no Sparks package. A new one is created in the Scripts folder. Check the "
         "name too. The level's path has characters a script name can't use.");
 
-bool IsComplete(const LevelEditorMenuContext& context) noexcept {
-    return context.levels != nullptr && context.types != nullptr && context.settings != nullptr &&
-           context.assets != nullptr && context.sparks != nullptr &&
-           context.sourceCode != nullptr && context.notifications != nullptr;
-}
-
-StringView ToolName(const TypeSchema& schema) noexcept {
-    const Span<const char> name = schema.toolName.Size() != 0 ? schema.toolName : schema.name;
-    return StringView(name.Data(), name.Size());
-}
-
-// 읽지 못한 까닭(영어 한 문장)을 화면의 글로 바꾼다.
-Result<bool> Refuse(const String& reason, Text& problem) noexcept {
-    problem = Text::FromValue(reason.View());
-    return Result<bool>::Success(false);
-}
-
-Result<void> ViewAll(const Array<String>& texts, Array<StringView>& out) noexcept {
-    for (const String& text : texts) {
-        if (auto added = out.TryPushBack(text.View()); !added) {
-            return added;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 Result<bool> IsSameFolder(Allocator& allocator, StringView left, StringView right) noexcept {
     auto inside = Path::IsUnder(allocator, left, right);
     return inside && inside.Value() ? Path::IsUnder(allocator, right, left) : Move(inside);
@@ -133,7 +101,7 @@ Result<bool> ReadBaseName(const LevelEditorMenuContext& context, String& name,
         return Result<bool>::Failure(lease.Error());
     }
 
-    auto named = name.TryAssign(ToolName(lease.Value().Schema()));
+    auto named = name.TryAssign(LevelScriptTypeName(lease.Value().Schema()));
     return named ? Result<bool>::Success(true) : Result<bool>::Failure(named.Error());
 }
 
@@ -162,7 +130,7 @@ LevelScriptOpener::~LevelScriptOpener() noexcept {
 }
 
 bool LevelScriptOpener::CanOpen(const LevelEditorMenuContext& context) noexcept {
-    if (!IsComplete(context) || !context.levels->IsOpen() ||
+    if (!HasLevelScriptServices(context) || !context.levels->IsOpen() ||
         context.levels->GetWorld() == nullptr) {
         return false;
     }
@@ -212,50 +180,6 @@ void LevelScriptOpener::Detach() noexcept {
     askedPackages_.Clear();
 }
 
-Result<bool> LevelScriptOpener::LoadSources(const LevelEditorMenuContext& context, bool withSchemas,
-                                            LevelScriptWorkspace& scripts,
-                                            Text& problem) const noexcept {
-    platform::FileSystem& files = platform::PhysicalFileSystem();
-    Array<String> packages(allocator_);
-    Array<String> schemas(allocator_);
-    String reason(allocator_);
-    auto found = context.sparks->FindPackageFolders(files, packages, reason);
-    if (!found && found.Error() == ErrorCode::NotReady) {
-        problem = Text(NoProjectText);
-        return Result<bool>::Success(false);
-    }
-
-    if (found && found.Value() && withSchemas) {
-        found = context.sparks->FindSchemaFolders(files, schemas, reason);
-    }
-
-    if (!found) {
-        return found;
-    }
-
-    if (!found.Value()) {
-        return Refuse(reason, problem);
-    }
-
-    Array<StringView> packageViews(allocator_);
-    Array<StringView> schemaViews(allocator_);
-    auto viewed = ViewAll(packages, packageViews);
-    if (viewed) {
-        viewed = ViewAll(schemas, schemaViews);
-    }
-
-    if (!viewed) {
-        return Result<bool>::Failure(viewed.Error());
-    }
-
-    auto loaded = scripts.Load(files, packageViews.View(), schemaViews.View(), reason);
-    if (loaded && !loaded.Value()) {
-        return Refuse(reason, problem);
-    }
-
-    return loaded;
-}
-
 Result<bool> LevelScriptOpener::OpenExisting(const LevelEditorMenuContext& context,
                                              ObjectHandle script, Text& problem) noexcept {
     World& world = *context.levels->GetWorld();
@@ -264,9 +188,10 @@ Result<bool> LevelScriptOpener::OpenExisting(const LevelEditorMenuContext& conte
         return Result<bool>::Failure(lease.Error());
     }
 
-    const StringView toolName = ToolName(lease.Value().Schema());
+    const StringView toolName = LevelScriptTypeName(lease.Value().Schema());
     LevelScriptWorkspace scripts(allocator_);
-    auto loaded = LoadSources(context, false, scripts, problem);
+    LevelScriptSources sources(allocator_);
+    auto loaded = sources.Load(context, false, scripts, problem);
     if (!loaded || !loaded.Value()) {
         return loaded;
     }
@@ -361,7 +286,8 @@ Result<bool> LevelScriptOpener::Create(const LevelEditorMenuContext& context,
     }
 
     LevelScriptWorkspace scripts(allocator_);
-    ready = LoadSources(context, true, scripts, problem);
+    LevelScriptSources sources(allocator_);
+    ready = sources.Load(context, true, scripts, problem);
     if (!ready || !ready.Value()) {
         return ready;
     }
@@ -502,7 +428,8 @@ Result<bool> LevelScriptOpener::CreateInPackage(StringView root, StringView name
                                                 Text& problem) noexcept {
     // 창이 떠 있는 동안 원문이 바뀌었을 수 있어 다시 읽는다.
     LevelScriptWorkspace scripts(allocator_);
-    auto loaded = LoadSources(asked_, true, scripts, problem);
+    LevelScriptSources sources(allocator_);
+    auto loaded = sources.Load(asked_, true, scripts, problem);
     if (!loaded || !loaded.Value()) {
         return loaded;
     }
@@ -557,26 +484,23 @@ Result<bool> LevelScriptOpener::CreateFile(const LevelEditorMenuContext& context
 
     // 열지 못해도 파일은 있으므로 계속한다. 까닭은 SourceCodeAccess가 알린다.
     (void)context.sourceCode->OpenFileAtLine(plan.file.View(), 1, 1);
-    auto started = wait_.Start(context, plan.toolName.View(), plan.file.View());
+    auto task = UniquePtr<LevelScriptClassTask>::TryMake(allocator_, allocator_, *context.types);
+    if (!task) {
+        return Result<bool>::Failure(task.Error());
+    }
+
+    if (auto named = task.Value()->Initialize(plan.toolName.View()); !named) {
+        return Result<bool>::Failure(named.Error());
+    }
+
+    auto started = wait_.Start(context, Move(task.Value()), plan.file.View());
     return started ? Result<bool>::Success(true) : Result<bool>::Failure(started.Error());
 }
 
 void LevelScriptOpener::Report(const LevelEditorMenuContext& context, const Result<bool>& result,
                                const Text& problem) const noexcept {
-    if (result && result.Value()) {
-        return;
-    }
-
-    ui::NotificationInfo info(allocator_);
-    info.text = Text(CannotOpenText);
-    info.subText =
-        result
-            ? problem.Clone()
-            : Text::Format(ErrorText, {{"Error", Text::FromValue(ErrorCodeName(result.Error()))}});
-    info.defaultState = ui::NotificationCompletionState::Fail;
-    info.expireDuration = ProblemNoticeSeconds;
-    // 띄우지 못하면 Add가 그 글을 로그에 남긴다.
-    (void)context.notifications->Add(Move(info));
+    ShowLevelScriptProblem(allocator_, *context.notifications, Text(CannotOpenText), result,
+                           problem);
 }
 
 } // namespace rocks::editor
