@@ -6,7 +6,7 @@
 
 입력 액션·입력 컨텍스트·진동 효과 에셋을 Strata에서 만들고 고치는 화면이다. UE 5.8.4의 `InputEditor` 모듈(`Engine/Plugins/EnhancedInput/Source/InputEditor`), 키 고르기 칸(`Engine/Source/Editor/UnrealEd/Private/SKeySelector.cpp`), 진동 효과의 에셋 정의(`AssetDefinition_ForceFeedbackEffect.cpp`)에 해당한다.
 
-상태: 설계(2026-12-27). IA6c1은 끝났다(2026-12-27). IA6c3의 화면(`InputKeyBox`)과 IA6c6의 재생기(`HapticPreviewPlayer`), IA6c5의 이름 검사(`InputMappingNames`)도 끝났다(2026-12-27, 창에 잇는 일은 남음). IA6c2와 나머지는 Strata의 ME7–ME9 묶음이 트렁크에 오른 뒤 시작한다(9.10절).
+상태: 설계(2026-12-27). IA6c1은 끝났다(2026-12-27). IA6c2–IA6c6은 코드가 끝났다(2026-12-28). 매핑 목록 복사·붙여넣기와 창 확인(IA6c7)이 남았다(9.10절).
 
 ### 9.1 범위
 
@@ -15,6 +15,7 @@
 | 에셋 종류 셋(Input Action, Input Mapping Context, Force Feedback Effect)과 만들기 | 종류 등록과 만들기 함수 | 9.3 |
 | 고른 액션으로 Input Mapping Context 만들기 | 같은 메뉴 항목 | 9.3 |
 | 매핑을 액션마다 묶어 보이기, 더하기·지우기·비우기·액션 바꾸기·끌어서 순서 바꾸기 | 매핑 배치 | 9.4 |
+| 매핑 목록 복사·붙여넣기 | 같다(아직 없음 — IA6c7 앞에 한다) | 9.4 |
 | 키 고르기 칸(분류 트리, 검색, 눌러서 고르기) | `InputKeyBox` | 9.5 |
 | 매핑 아래에 액션의 트리거·모디파이어를 읽기 전용으로 보이기 | 같다 | 9.4 |
 | 매핑 이름(리바인딩 저장 키) 검사 | 같다 | 9.7 |
@@ -29,7 +30,8 @@
 
 - 모듈은 `Engine/Source/Editor/EditorInputActions`다(RocksStrata 9.3절). 셸 뒤에 싣는 에디터 기능 모듈이고 `StrataFeatureModules` 목록에 더한다.
 - UE는 이 에셋들을 전용 창 없이 Details 창 하나로 연다. Rocks도 창 내용은 공용 Details 하나다. 다만 셸의 일반 에셋 창에 맡기지 않고 창을 등록한다(`ShellExtensions::RegisterAssetEditor`). 행 단추가 창의 문서와 편집 명령(`AssetDetailsArgs::document`·`commands`)을 써야 하는데, 클래스 배치 등록부의 함수는 상태가 없어 닿지 못한다(IAD21).
-- 창마다 배치 객체 하나가 산다: `InputContextLayout`, `InputActionLayout`, `HapticEffectLayout`. `AssetDetailsArgs::instanceLayouts`로 건다. 창 내용의 `release`가 문서 구독과 콜백을 끊는다.
+- 입력 컨텍스트 창에는 배치 객체 `InputContextLayout`이 산다. `AssetDetailsArgs::instanceLayouts`로 건다. 액션과 진동 효과의 창에는 따로 배치가 없다. 다르게 보일 것이 필드의 값 칸뿐이라 모듈이 그 칸을 Inspector에 등록한다(`RegisterInputFieldCells` — 9.6·9.7절). 그래서 어느 창에서나 같은 칸이다.
+- 창 셋 모두 커브 정리(`InputCurveCleanup` — 9.6절)를 문서에 건다. 창 내용의 `release`가 보기, 배치, 정리의 차례로 놓는다.
 - 값 쓰기는 두 길이다.
   - 필드 하나를 고치는 일은 Inspector의 보통 행이 한다(되돌리기·복사·편집 조건·Transaction 제목이 그대로다).
   - 여러 필드를 함께 고치는 일(9.4절 액션 바꾸기, 9.6절 커브 에셋)은 `EditCommands::EditFields` 하나로 한다. undo 하나로 묶인다.
@@ -121,21 +123,24 @@ Mapping Profile Overrides
 
 ### 9.6 액션·커브를 가리키는 칸
 
-- **Chord Action**(`InputTrigger::chordActionId`): Guid 글자 대신 에셋 칸(`InspectorAssetEntryBox`, `InputAction`만)이다. 고르면 실효 id를 적는다. 하위 객체 액션의 id처럼 에셋이 아닌 id는 "Embedded action"과 id로 보이고 바꾸거나 비울 수 있다.
+- **Chord Action**(`InputTrigger::chordActionId`): Guid 글자 대신 에셋 칸(`InspectorAssetEntryBox`, `InputAction`만)이다. 고르면 실효 id를 적는다. 에셋이 아닌 id는 칸 아래에 까닭을 보인다. 컨텍스트가 하위 객체로 담은 액션이면 "This is an action stored inside the context ({Id}), not an asset."이고, 어디에도 없으면 "The action {Id} cannot be found. Choose another action."이다. 둘 다 바꾸거나 비울 수 있다.
 - **ChordBlocker**: 종류 콤보에서 뺀다(UE도 편집기에서 숨긴다). enum 열거자에 `Hidden`을 준다. 데이터에 이미 있으면 콤보가 그 이름을 보인다(Inspector의 enum 칸 공통 규칙 — 숨김 값은 빈칸이 아니라 이름이고, 고를 수만 없다).
-- **커브 에셋**: `ResponseCurveUser`의 X·Y·Z와 진동 채널에 에셋 칸(`FloatCurveAsset`)을 둔다. 고르면 `curveAssets`에 넣고(이미 있으면 그 번호) slot 번호를 적는다. 비우면 slot을 `NoCurveAssetSlot`으로 하고 인라인 커브가 다시 쓰인다. 에셋을 고른 동안 인라인 커브 행은 꺼지고 툴팁이 까닭을 말한다.
+- **커브 에셋**: `ResponseCurveUser`의 X·Y·Z와 진동 채널에 에셋 칸(`FloatCurveAsset`)을 둔다. 고르면 `curveAssets`에 넣고(이미 있으면 그 번호) slot 번호를 적는다. 비우면 slot을 `NoCurveAssetSlot`으로 하고 인라인 커브가 다시 쓰인다. 칸은 커브 필드의 행에 있고 목록과 slot을 한 편집으로 쓴다(RocksStrata 29장 ST6d16).
+  - 인라인 커브는 아직 화면에서 고칠 수 없다(`TangentCurve`의 멤버에 `Edit`가 없다 — 공용 커브 편집기가 생기면 이 행 아래에 붙인다). 그동안 에셋이 없는데 인라인 키가 있으면 칸 아래에 "Uses the curve stored in this asset ({Count} keys)."를 보인다. 칸이 비어 보여도 평가는 그 커브를 쓰기 때문이다.
+  - slot이 목록 밖을 가리키면 오류 이름과 함께 다시 고르라고 알린다.
 - **적힌 slot은 모두 쓰는 것이다.** 모디파이어의 종류를 응답 커브가 아닌 것으로 바꿔도 slot은 남는다(다른 매개변수처럼 종류를 되돌리면 그대로 나온다).
-- **`curveAssets` 정리**: 아무 slot도 쓰지 않는 원소는 빼고 남은 slot 번호를 당긴다(`CurveSlotPlan` — 순수 계산과 쓰기로 나눈다). 커브 칸 편집과, 모디파이어·채널을 지우는 편집 뒤에 부른다. 남은 원소가 Hard 참조로 함께 쿠킹되는 것을 막는다.
+- **`curveAssets` 정리**: 아무 slot도 쓰지 않는 원소는 빼고 남은 slot 번호를 당긴다(`CurveSlotPlan` — 순수 계산과 쓰기로 나눈다). 남은 원소가 Hard 참조로 함께 쿠킹되는 것을 막는다. 커브를 놓는 편집은 커브 칸 말고도 많으므로(모디파이어·채널·매핑·프로필 지우기, 붙여넣기) 편집마다 부르지 않고, 창이 연 문서의 Transaction이 닫히기 직전에 한 번 한다(`TransactionClosingListener`). 그래서 정리도 그 편집의 undo에 든다. 정리하지 못하면 경고만 남긴다. 데이터는 여전히 맞고 다음 편집이 다시 정리한다.
 - slot 필드(`responseXAsset` 등)는 번호 그대로 화면에 내지 않는다.
 
 ### 9.7 매핑 이름 검사
 
 `PlayerMappingSettings::name`은 리바인딩을 저장하는 키다. 겹치면 두 매핑의 저장이 섞인다.
 
-- 이름 칸은 입력하는 동안 검사하고, 맞지 않으면 칸 아래에 까닭을 보이고 확정하지 않는다.
+- 이름 칸은 입력하는 동안 검사하고, 맞지 않으면 칸 아래에 까닭을 보이고 확정하지 않는다. Enter는 친 글과 까닭을 두어 고쳐 칠 수 있게 하고, 초점을 잃으면 앞 이름으로 돌아간다(RocksStrata 29장 ST6d17).
 - 거부: 1023 byte를 넘는 이름(UE `NAME_SIZE`와 같다. Rocks 이름 풀에는 이름 하나의 상한이 없다), 다른 곳에서 쓰는 이름("Name is already in use by '{Asset}'").
 - "다른 곳"은 편집 집합에 열린 `InputAction`·`InputContext` 객체다. UE도 메모리에 있는 설정 객체만 본다(`FindMappingByName`). 빈 이름은 검사하지 않는다. 저장 때 검증이 막는다(2.7절).
-- 검사는 `InputMappingNames`(UI 없는 계산)가 한다. 이름 칸을 열 때 편집 집합의 이름을 모으고, 입력하는 동안 묻는다.
+- 검사는 `InputMappingNames`(UI 없는 계산)가 한다. 글이 바뀔 때마다 편집 집합의 이름을 새로 모아 묻는다. 칸이 열려 있는 동안 다른 창이 이름을 바꿀 수 있기 때문이다.
+  - 컨텍스트가 담은 하위 객체 액션의 이름도 센다. 알리는 에셋은 그 컨텍스트다.
   - 같은 컨텍스트의 다른 바인딩과 프로필 바인딩도 다른 곳이다. `Override`가 아니라서 지금 쓰지 않는 설정의 이름도 센다. 다시 켜면 겹친다(UE도 메모리의 설정 객체를 모두 본다).
   - 바꾸지 않은 이름은 이미 겹쳐 있어도 막지 않는다. 고른 매핑이 여럿이면 새 이름 하나를 나눠 가질 수 없으므로 거부한다("Several mappings cannot share one name"). 고르지 않은 곳이 그 이름을 쓰면 그 에셋을 알린다.
   - 대소문자를 가린다. 저장된 키를 찾는 비교(`InputUserSettings`)와 같다. UE의 이름은 가리지 않는다.
@@ -177,7 +182,7 @@ Mapping Profile Overrides
 | IA6c2 (코드 끝, 2026-12-28 — `InputEditorRegistration`, 창 확인은 IA6c7) | 모듈, 종류 셋과 만들기, 창 셋, 아이콘, 고른 액션으로 컨텍스트 만들기 | 등록·해제 순서와 실패 되돌리기, 만든 에셋의 내용, 이름 겹침, 섞인 선택, 셸 테이블과 겹치지 않음 |
 | IA6c3 | `InputKeyCatalog`·`InputKeyBox` | 모든 `InputKeySlotCount` 키가 목록에 한 번씩, 이름이 비지 않고 겹치지 않음, 검색 낱말·따옴표, 듣기(키·버튼·휠·패드 버튼·축 임계·포커스 잃음·다시 누름·터치·읽기 전용·누르고 있는 키·이미 열린 접점), 모르는 이름, 여러 값 |
 | IA6c4 | IA6c4a 매핑 편집 계층(`InputContextEditing` — 코드 끝, 2026-12-28), IA6c4b 매핑 배치(9.4절, `InputContextLayout` — 코드 끝, 2026-12-28, 창 확인과 실제 끌어 놓기는 IA6c7) | 규칙 1–10마다 양성·음성, undo·redo 뒤 화면과 `actions`, 프로필 매핑, 합쳐짐 알림, 액션 이름 변경 |
-| IA6c5 | Chord Action·커브 에셋 칸, 매핑 이름 검사 | 실효 id 쓰기, 하위 객체 id 표시, slot 쓰기·비우기·번호 당기기, 모디파이어를 지운 뒤 정리, 이름 겹침·길이·자기 이름 |
+| IA6c5 (코드 끝, 2026-12-28 — `RegisterInputFieldCells`·`InputCurveCleanup`, 창 확인은 IA6c7) | Chord Action·커브 에셋 칸, 매핑 이름 검사 | 실효 id 쓰기, 하위 객체 id와 없는 id의 알림, slot 쓰기·비우기·번호 당기기, 모디파이어를 지운 뒤 정리, 이름 겹침·길이·자기 이름 |
 | IA6c6 (코드 끝, 2026-12-28 — `HapticPreview`, 실제 패드와 창 확인은 IA6c7) | 진동 재생 | 재생·멈춤·바꿔 틀기·끝남·포커스 잃음의 모터 값 시간열(패드 대역), 패드 없음 알림, 저장하지 않은 값, Tryout 중 막기, 메뉴와 툴바 |
 | IA6c7 | 화면 확인 | 창 셋의 self-test와 스냅숏(밝은·어두운 테마), UE 화면과 견주기 |
 

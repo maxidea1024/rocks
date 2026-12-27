@@ -32,7 +32,6 @@ namespace rocks::editor {
 namespace {
 
 constexpr usize ShownInlineBytes = 1024;
-constexpr usize GuidInlineBytes = 40;
 
 constexpr TextLiteral CombinedText =
     Loc("InputEditor.Mapping.Combined",
@@ -51,12 +50,6 @@ constexpr TextLiteral MissingNoteText =
         "The action {Id} cannot be found. Choose another action or remove its mappings.");
 constexpr TextLiteral UnnamedProfileText =
     Loc("InputEditor.Mapping.UnnamedProfile", "Unnamed Profile");
-
-Text IdText(const Guid& id) noexcept {
-    SystemAllocator scratch;
-    StringBuilder<GuidInlineBytes> text(scratch);
-    return text.TryAppendFormat("{}", id) ? Text::FromValue(text.View()) : Text();
-}
 
 // 길이를 앞에 적어 이어 붙인 값이 섞이지 않게 한다.
 Result<void> AppendValue(StringBuilderBase& out, StringView value) noexcept {
@@ -373,7 +366,7 @@ Text InputContextLayout::ActionNote(const Guid& action) const noexcept {
     }
 
     return Text::Format(Text(FindAction(action) != nullptr ? EmbeddedNoteText : MissingNoteText),
-                        {{"Id", IdText(action)}});
+                        {{"Id", ActionIdText(action)}});
 }
 
 Text InputContextLayout::ProfileName(uint32 profile) const noexcept {

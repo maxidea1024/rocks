@@ -9,6 +9,7 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <InputActions/InputAction.generated.h>
 #include <InputActions/InputAction.h>
@@ -16,6 +17,12 @@
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::editor {
+
+namespace {
+
+constexpr usize GuidInlineBytes = 40;
+
+} // namespace
 
 Result<ObjectHandle> OpenAssetObject(EditorPackageSet& packages, AssetId id, TypeId type) noexcept {
     using Opened = Result<ObjectHandle>;
@@ -52,6 +59,23 @@ Text AssetNameText(EditorAssetSession& session, AssetId id) noexcept {
     SystemAllocator scratch;
     const auto path = ParseLogicalPath(scratch, entry.Value()->path.View());
     return Text::FromValue(path ? path.Value().Name() : entry.Value()->path.View());
+}
+
+Result<AssetId> OwnerAssetOf(EditorPackageSet& packages, ObjectHandle object) noexcept {
+    auto package = packages.Registry().GetOutermost(packages.Access(), object);
+    if (!package) {
+        return Result<AssetId>::Failure(package.Error());
+    }
+
+    const EditorPackageInfo* info = packages.FindByPackage(package.Value());
+    return info != nullptr ? Result<AssetId>::Success(info->id)
+                           : Result<AssetId>::Failure(ErrorCode::NotFound);
+}
+
+Text ActionIdText(const Guid& id) noexcept {
+    SystemAllocator scratch;
+    StringBuilder<GuidInlineBytes> text(scratch);
+    return text.TryAppendFormat("{}", id) ? Text::FromValue(text.View()) : Text();
 }
 
 } // namespace rocks::editor

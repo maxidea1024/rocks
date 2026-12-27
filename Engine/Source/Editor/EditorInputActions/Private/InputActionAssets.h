@@ -36,6 +36,13 @@ Result<ObjectHandle> OpenInputAction(EditorPackageSet& packages, AssetId id) noe
 // 화면에 보일 에셋의 이름이다(논리 경로의 끝). 색인에 없으면 빈 Text다. session은 열려 있어야 한다.
 Text AssetNameText(EditorAssetSession& session, AssetId id) noexcept;
 
+// object가 든 에셋의 id다(하위 객체면 그것을 담은 에셋). 오류: 열린 패키지의 객체가 아니면
+// NotFound.
+Result<AssetId> OwnerAssetOf(EditorPackageSet& packages, ObjectHandle object) noexcept;
+
+// 화면에 보일 id 글이다.
+Text ActionIdText(const Guid& id) noexcept;
+
 } // namespace rocks::editor
 
 #endif // ROCKS_WITH_EDITOR_DATA

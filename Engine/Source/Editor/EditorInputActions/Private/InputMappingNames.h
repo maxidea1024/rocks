@@ -47,7 +47,8 @@ struct InputMappingNameVerdict {
 
 // 열려 있는 액션과 컨텍스트의 매핑 이름을 모아 새 이름을 검사한다(Docs/Design/InputActions 9.7절 —
 // UE FEnhancedInputPlayerMappableNameValidator). 매핑 이름은 사용자가 바꾼 키를 저장하는 키라서 두
-// 매핑이 같은 이름을 쓰면 저장이 섞인다. 이름 칸을 열 때 모으고 입력하는 동안 Check를 부른다.
+// 매핑이 같은 이름을 쓰면 저장이 섞인다. 이름 칸은 글이 바뀔 때마다 새로 모아
+// Check를 부른다.
 //
 // 사용 예:
 //   InputMappingNames names(allocator);

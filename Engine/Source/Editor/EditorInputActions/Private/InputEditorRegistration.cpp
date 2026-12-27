@@ -9,6 +9,7 @@
 #include "HapticPreviewMenu.h"
 #include "InputContextCreation.h"
 #include "InputContextLayout.h"
+#include "InputCurveCleanup.h"
 #include "PlatformGamepadLink.h"
 
 #include <Core/Containers/Array.h>
@@ -77,6 +78,7 @@ constexpr TextLiteral CreateFailedText =
 
 // 창 하나의 내용이다. 배치는 보기가 빌리므로 보기를 놓은 뒤에 놓는다.
 struct InputEditorRegistration::WindowContent {
+    InputCurveCleanup cleanup;
     SharedPtr<InputContextLayout> layout;
     AssetDetailsContent details;
 
@@ -85,6 +87,8 @@ struct InputEditorRegistration::WindowContent {
         if (layout) {
             layout->Release();
         }
+
+        cleanup.Release();
     }
 };
 
@@ -293,9 +297,23 @@ Result<AssetEditorContent> InputEditorRegistration::Make(TypeId type,
     }
 
     AssetDetailsArgs details = args.details;
+    if (details.assets == nullptr || !details.assets->IsOpen()) {
+        return Made::Failure(ErrorCode::NotReady);
+    }
+
+    const Result<void> cleaning =
+        window.Value()->cleanup.Start({.packages = &details.assets->Packages(),
+                                       .document = details.document,
+                                       .commands = details.commands,
+                                       .object = details.object});
+    if (!cleaning) {
+        return Made::Failure(cleaning.Error());
+    }
+
     if (type == ObjectTypeIdOf<input::InputContext>()) {
         auto layout = MakeContextLayout(args);
         if (!layout) {
+            window.Value()->Release();
             return Made::Failure(layout.Error());
         }
 

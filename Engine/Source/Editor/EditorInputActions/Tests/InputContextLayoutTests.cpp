@@ -7,6 +7,7 @@
 #include "../Private/InputKeyBox.h"
 #include "../Private/InputMappingRow.h"
 #include "InputContextScene.h"
+#include "InputViewTestSupport.h"
 
 #include <EditorFramework/Shell/ShellAssetEvents.h>
 #include <Inspector/InspectorAssetEntryBox.h>
@@ -26,6 +27,7 @@
 // Inspector 보기에 걸고 줄은 화면 없이 원본에서 찾는다.
 using namespace rocks;
 using namespace rocks::input_context_test;
+using namespace rocks::input_view_test;
 using editor::InputDropSide;
 using editor::InputMappingRowPlace;
 
@@ -35,25 +37,6 @@ namespace {
 
 constexpr StringView List = "Mappings";
 constexpr StringView Profiles = "Mapping Profile Overrides";
-
-template <class T>
-T* FindElement(ui::Element* root, usize& skip) noexcept {
-    if (root == nullptr) {
-        return nullptr;
-    }
-
-    if (T* self = ui::ElementCast<T>(root); self != nullptr && skip-- == 0) {
-        return self;
-    }
-
-    for (usize index = 0; index < root->ChildCount(); ++index) {
-        if (T* found = FindElement<T>(root->ChildAt(index), skip)) {
-            return found;
-        }
-    }
-
-    return nullptr;
-}
 
 // 단추를 누른다.
 void Click(ui::Button& button) noexcept {
@@ -91,11 +74,6 @@ struct LayoutScene : EditingScene {
         return view->Grid()->Source();
     }
 
-    static bool Shows(const Text& text, StringView expected) noexcept {
-        auto shown = ResolveText(text, TextContextSnapshot::Source());
-        return shown && shown.Value().value.View() == expected;
-    }
-
     uint32 CountOf(uint64 parent) noexcept {
         return parent == 0 ? Source().RootCount() : Source().ChildCount(parent);
     }
@@ -112,7 +90,7 @@ struct LayoutScene : EditingScene {
             for (uint32 index = 0; found == 0 && index < CountOf(key); ++index) {
                 ui::PropertyGridItem item;
                 const uint64 child = KeyAt(key, index);
-                if (Source().Describe(child, item) && Shows(item.displayName.text, name)) {
+                if (Source().Describe(child, item) && ShowsText(item.displayName.text, name)) {
                     found = child;
                 }
             }
@@ -141,7 +119,7 @@ struct LayoutScene : EditingScene {
         for (const StringView name : names) {
             ui::PropertyGridItem item;
             isSame = isSame && Source().Describe(KeyAt(parent, index++), item) &&
-                     Shows(item.displayName.text, name);
+                     ShowsText(item.displayName.text, name);
         }
 
         for (index = 0; !isSame && index < CountOf(parent); ++index) {
@@ -188,40 +166,6 @@ struct LayoutScene : EditingScene {
 
         Click(*button);
         return true;
-    }
-
-    // document의 object에서 field 하나를 change로 고친다(다른 화면의 편집을 흉내 낸다).
-    template <class T, class Change>
-    bool EditObject(editor::EditDocument& document, ObjectHandle object, StringView field,
-                    const Change& change) noexcept {
-        ObjectRegistry& registry = Packages().Registry();
-        const ObjectAccessContext access = Packages().Access();
-        PropertyPathBuffer path;
-        if (!ParsePropertyPath(registry, access, object, field, path)) {
-            return false;
-        }
-
-        const Guid fields[] = {path.View().steps[0].fieldId};
-        const auto apply = [&](ObjectHandle handle, uint32) noexcept -> Result<bool> {
-            auto borrowed = registry.ResolveForWrite<T>(access, handle);
-            auto value = borrowed ? borrowed.Value().Get() : Result<T*>::Failure(borrowed.Error());
-            if (!value) {
-                return Result<bool>::Failure(value.Error());
-            }
-
-            const Result<void> changed = change(*value.Value());
-            return changed ? Result<bool>::Success(true) : Result<bool>::Failure(changed.Error());
-        };
-        editor::CommandHeader header;
-        header.document = document.Id();
-        return edits
-            .EditFields(header, Span<const ObjectHandle>(&object, 1), fields,
-                        Delegate<Result<bool>(ObjectHandle, uint32)>::CreateLambda(
-                            [&apply](ObjectHandle handle, uint32 index) noexcept {
-                                return apply(handle, index);
-                            }),
-                        "Edit")
-            .IsSuccess();
     }
 
     SharedPtr<ui::TextShaper> shaper;

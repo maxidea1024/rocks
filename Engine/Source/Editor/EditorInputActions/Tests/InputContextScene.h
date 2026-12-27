@@ -14,6 +14,7 @@
 #include <InputActions/InputActionsModule.h>
 #include <InputActions/InputContext.generated.h>
 #include <InputActions/InputContext.h>
+#include <Object/PropertyPath.h>
 
 // 연 입력 컨텍스트를 고치는 시험의 장면이다(Docs/Design/InputActions 9.10절 IA6c4).
 #if ROCKS_WITH_EDITOR_DATA
@@ -106,6 +107,40 @@ struct EditingScene : OpenedSession {
         editor::CommandHeader header;
         header.document = target.document->Id();
         return edits.Redo(header).IsSuccess();
+    }
+
+    // document의 object에서 field 하나를 change로 고친다(다른 화면의 편집을 흉내 낸다).
+    template <class T, class Change>
+    bool EditObject(editor::EditDocument& document, ObjectHandle object, StringView field,
+                    const Change& change) noexcept {
+        ObjectRegistry& registry = Packages().Registry();
+        const ObjectAccessContext access = Packages().Access();
+        PropertyPathBuffer path;
+        if (!ParsePropertyPath(registry, access, object, field, path)) {
+            return false;
+        }
+
+        const Guid fields[] = {path.View().steps[0].fieldId};
+        const auto apply = [&](ObjectHandle handle, uint32) noexcept -> Result<bool> {
+            auto borrowed = registry.ResolveForWrite<T>(access, handle);
+            auto value = borrowed ? borrowed.Value().Get() : Result<T*>::Failure(borrowed.Error());
+            if (!value) {
+                return Result<bool>::Failure(value.Error());
+            }
+
+            const Result<void> changed = change(*value.Value());
+            return changed ? Result<bool>::Success(true) : Result<bool>::Failure(changed.Error());
+        };
+        editor::CommandHeader header;
+        header.document = document.Id();
+        return edits
+            .EditFields(header, Span<const ObjectHandle>(&object, 1), fields,
+                        Delegate<Result<bool>(ObjectHandle, uint32)>::CreateLambda(
+                            [&apply](ObjectHandle handle, uint32 index) noexcept {
+                                return apply(handle, index);
+                            }),
+                        "Edit")
+            .IsSuccess();
     }
 
     EditorPackageSet& Packages() noexcept {
