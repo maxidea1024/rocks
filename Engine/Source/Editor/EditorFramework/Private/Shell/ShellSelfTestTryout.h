@@ -4,6 +4,13 @@
 #include <Core/Memory/Allocator.h>
 #include <Meta/TypeSchema.h>
 
+namespace rocks {
+
+struct AssetId;
+class World;
+
+} // namespace rocks
+
 namespace rocks::ui {
 
 class UiWindow;
@@ -46,12 +53,13 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        ShellExtensions& extensions, config::ConfigContext* settings,
                        const TryoutDirectorPick& pickDirector) noexcept;
 
-// Tryout 게임 화면 self-test다(53장 — ST10e1, 새로 만든 기본 레벨이 열린 채 부른다). Play하면 레벨
-// viewport 자리에 게임 화면이 붙고 플레이어 카메라를 찾는다. 게임 World의 에셋과 장면 로드가 끝난
-// 뒤(상태로 판정하고 시간은 실패 판정만) 게임 화면 타깃이 거의 검지 않은지 보고 창을 찍는다. Stop
-// 뒤에는 게임 화면과 그 view 등록·렌더 타깃이 남지 않는다. 레벨은 열린 채 둔다. 실패한 검사마다
-// Error 로그를 남기고 거짓이다.
+// Tryout 게임 화면 self-test다(53장 — ST10e1). level은 열린 빈 레벨의 편집 World다. 검사하는 동안만
+// 상자 메시(box)와 하늘을 놓는다. Play하면 레벨 viewport 자리에 게임 화면이 붙고 플레이어 카메라를
+// 찾는다. 게임 World의 에셋과 장면 로드가 끝난 뒤(상태로 판정하고 시간은 실패 판정만) 게임 화면
+// 타깃이 거의 검지 않은지 보고 창을 찍는다. Stop 뒤에는 게임 화면과 그 view 등록·렌더 타깃이 남지
+// 않는다. 레벨은 열린 채 둔다. 실패한 검사마다 Error 로그를 남기고 거짓이다.
 bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
-                           ShellTryout& tryout, ShellSceneRendering& scenes) noexcept;
+                           ShellTryout& tryout, ShellSceneRendering& scenes, World& level,
+                           AssetId box) noexcept;
 
 } // namespace rocks::editor

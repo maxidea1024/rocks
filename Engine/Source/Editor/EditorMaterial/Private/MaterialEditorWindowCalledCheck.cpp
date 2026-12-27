@@ -122,12 +122,14 @@ bool MaterialEditorWindow::SelfCheckCalledParameters(
         .pointer = {ui::PointerEventType::Move, *spot}, .modifiers = {}, .operation = drag.Value()};
     if (expect(canvas_->OnDragOver(event) == ui::DragOverReply::Accept && canvas_->OnDrop(event),
                "dropping the function adds a call")) {
+        // 놓은 노드를 고르면 다음 프레임에 Details가 앞에 선다. 먼저 끝낸다.
+        FlushDetails();
         expect(docks_->ActivateTab(MaterialEditorParametersTab).IsOk() && draw() &&
                    list.Parameters().Size() == before + CalledCheckCount &&
                    list.GetVisibility() == ui::Visibility::Visible,
                "the Parameters tab lists the parameters of the function");
         // 새 줄이 다 놓인 다음 프레임을 남긴다.
-        expect(draw() && context.capture.Execute(CalledCheckCapture),
+        expect(draw() && IsShowingParameters() && context.capture.Execute(CalledCheckCapture),
                "the parameters of the function can be captured");
         expect(canvas_->UndoEdit() && draw() && list.Parameters().Size() == before,
                "undoing the call removes its parameters");

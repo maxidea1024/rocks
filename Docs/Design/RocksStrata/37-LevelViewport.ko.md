@@ -510,6 +510,9 @@ UE 5.8 확인 위치: `UE/Editor/UnrealEd/Private/EditorViewportClient.cpp`(`Inv
      - 판정: `RenderSceneConnection::IsWaitingForMaterialShaders`. 쓰이는 머티리얼 가운데 자원은 Ready이고 묶음이 기다림인 것이 있으면 참이다. 실패한 묶음은 기다림이 아니다.
      - `ShellSceneRendering::IsContentLoading`이 이 판정을 함께 본다. 그래서 내용 대기 cut은 제 머티리얼이 처음 그려지는 프레임에 켜지고, self-test 캡처도 그때까지 기다린다.
      - 컴파일이 끝난 것은 packet의 바뀜이 아니다. 기다리는 동안과 끝난 첫 프레임에 모든 view 공급자에 `NotifyContentChanged`를 보내 다시 그린다. Realtime이 꺼진 viewport도 제 머티리얼로 바뀐다. `ShellSceneConnection::HasPendingWork`도 참이라 유휴 대기가 짧다.
+     - STD391 그릴 장면이 없어도 새 셰이더를 채택하게 한다(2026-12-27). 렌더 lane은 장면이나 UI 프레임을 받을 때만 새 묶음을 채택한다. 머티리얼 편집기에 평면 미리보기만 보이고 레벨 viewport가 가려져 있으면 보낼 장면이 없고 창도 바뀌지 않아, 그 미리보기가 새 묶음을 끝없이 기다렸다.
+       - `RenderSceneConnection::ShaderLibraryRevision`이 공급자의 라이브러리 순번을 돌려준다. `ShellSceneRendering`은 마지막으로 보낸 프레임의 순번과 다르면 실을 것이 없어도 프레임을 하나 보낸다. 순번마다 한 번이라 STD202의 건너뛰기는 그대로다.
+       - EditorTests `ShellSceneRenderingSendsNewShaders`: World도 view도 없는 연결에서 순번이 오를 때마다 프레임이 정확히 하나 나가는지 본다.
      - 다시 저장한 머티리얼의 새 판이 묶음을 기다리는 동안에도 참이다(2026-12-26). 새 판을 기다리는 동안에는 옛 판을 그리므로 장면의 바뀜이 없다. 그러나 렌더 lane은 프레임을 받을 때만 새 묶음을 채택한다. 프레임을 보내지 않으면 화면에 다른 움직임이 있을 때까지 새 판이 나타나지 않는다.
 5. **시험.**
    - EngineTests: 묶음 상태(기다림·실패·모름·게시)마다 `IsWaitingForMaterialShaders`를 본다.

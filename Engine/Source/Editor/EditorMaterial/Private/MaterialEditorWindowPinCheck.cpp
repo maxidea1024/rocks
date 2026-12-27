@@ -35,10 +35,11 @@ constexpr StringView PinCheckTypesCapture = "MaterialConvertTypes.ppm";
 constexpr StringView PinCheckInnerCapture = "MaterialConvertPins.ppm";
 
 // 벡터를 나눈 노드에서 첫 성분을 둘째 출력에 옮겨 잇는다. 문서를 고쳤으면 참이다.
-template <typename Drag, typename Expect>
-bool SelfCheckInnerPins(GraphCanvas& canvas, Guid node, const Drag& drag,
+template <typename Drag, typename Draw, typename Expect>
+bool SelfCheckInnerPins(GraphCanvas& canvas, Guid node, const Drag& drag, const Draw& draw,
                         const Expect& expect) noexcept {
-    const bool isReady = !(node == Guid{}) && canvas.JumpToNode(node);
+    // 옮긴 화면을 한 번 그려야 포인터가 새 자리의 핀을 찾는다.
+    const bool isReady = !(node == Guid{}) && canvas.JumpToNode(node) && draw();
     const GraphNodeElement* element = isReady ? canvas.FindNodeElement(node) : nullptr;
     if (!expect(element != nullptr && element->Content().innerLinks.Size() == 3 &&
                     element->Content().outputs.Size() == 3,
@@ -154,7 +155,7 @@ bool MaterialEditorWindow::SelfCheckNodeControls(const PanelSelfCheckContext& co
                    canvas_->ContextMenuOpen() && context.capture.Execute(PinCheckTypesCapture),
                "the convert node offers the pin types");
         canvas_->CloseContextMenu();
-        edits += SelfCheckInnerPins(*canvas_, split, drag, expect) ? 1 : 0;
+        edits += SelfCheckInnerPins(*canvas_, split, drag, draw, expect) ? 1 : 0;
         expect(context.capture.Execute(PinCheckInnerCapture), "the inner pins can be captured");
     }
 

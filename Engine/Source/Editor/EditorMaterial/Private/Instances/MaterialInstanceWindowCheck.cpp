@@ -17,6 +17,7 @@
 #include "MaterialInstanceEditing.h"
 #include "MaterialInstanceRow.h"
 
+#include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -39,6 +40,8 @@
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
 #include <MaterialCook/MaterialCookCatalog.h>
+#include <MaterialCook/MaterialCookGatherContext.h>
+#include <MaterialCook/MaterialReferenceSync.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <NodeGraph/NodePropertyWriter.h>
 #include <Object/NativeClass.h>
@@ -235,7 +238,19 @@ Result<void> FillCheckParent(Allocator& allocator, const MaterialCookCatalog& ca
 
     MaterialCheckGraph graph(allocator, catalog, *objects.Names(), pointer.Value()->graph,
                              pointer.Value()->layout);
-    return CheckParentGraph(graph, IsFunction).Build(texture);
+    if (auto built = CheckParentGraph(graph, IsFunction).Build(texture); !built || IsFunction) {
+        return built;
+    }
+
+    // 만들 때는 저장 전 hook이 돌지 않는다. 참조를 맞추지 않으면 쿠킹이 텍스처를 찾지 못한다.
+    uint64 opens = 0;
+    EditorDependencyOpener opener(args.packages, opens);
+    const MaterialCookGatherContext gather{.registry = &objects,
+                                           .access = args.packages.Access(),
+                                           .opener = &opener,
+                                           .nodes = &catalog.Nodes()};
+    bool changed = false;
+    return SyncMaterialReferences(gather, args.object, changed);
 }
 
 } // namespace
@@ -324,8 +339,10 @@ bool MaterialInstanceWindow::CheckWarnings(const PanelSelfCheckContext& context)
         return false;
     }
 
+    // 바뀐 줄은 다음 프레임에 다시 만들어진다.
     ui::PropertyGridItem item;
     bool passed =
+        context.drawFrames.Execute() &&
         grid->Source().Describe(FindCheckRow(grid->Source(), 0, InstanceCheckTexture), item) &&
         item.nameWarning.text.IsValid() && item.nameWarningIsError;
     // 셰이더를 망가뜨리면 로그에 오류가 남으므로 띠는 글만 넣어 그린다.

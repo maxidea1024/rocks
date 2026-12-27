@@ -264,7 +264,8 @@ private:
     bool HasConnectionWork() const noexcept;
     // 연결 일·시험 일을 한 프레임으로 보내고 결과를 남긴다(Frame·StopConnection 공통).
     void SendFrame() noexcept;
-    Result<void> SubmitPending(bool connectionWork) noexcept;
+    // hasNewShaders면 실을 것이 없어도 빈 프레임을 보낸다(렌더 lane이 새 셰이더를 채택할 자리다).
+    Result<void> SubmitPending(bool connectionWork, bool hasNewShaders) noexcept;
     // 연결 packet 만들기 오류를 남긴다(같은 오류가 이어지면 처음 한 번).
     void ReportConnectionError(ErrorCode error) noexcept;
     // 시험 packet을 arena에 만든다(packets 뒤에 붙인다).
@@ -341,6 +342,8 @@ private:
     bool testRemovePending_ = false;
     // 앞 프레임에 머티리얼 셰이더 묶음을 기다렸는가다(기다림이 끝난 프레임에 한 번 더 그린다).
     bool shadersWaiting_ = false;
+    // 마지막으로 보낸 프레임이 채택하게 한 셰이더 라이브러리의 순번이다(37.16절 STD391).
+    uint64 sentShaderRevision_ = 0;
     // 시험 장면이 렌더러에 들어가 있다(보낸 뒤·빼기 전).
     bool testSceneLive_ = false;
     uint64 framesSubmitted_ = 0;

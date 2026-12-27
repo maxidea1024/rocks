@@ -167,6 +167,12 @@ public:
     //   const bool settled = !loading && !connection.IsWaitingForMaterialShaders();
     bool IsWaitingForMaterialShaders() const noexcept;
 
+    // 공급자가 마지막으로 만든 엔진·머티리얼 셰이더 라이브러리의 순번이다. 어느 쪽이든 다시
+    // 만들면 오른다. 렌더 lane은 프레임을 받을 때만 새 라이브러리를 채택하므로, 호스트는 순번이
+    // 바뀌면 그릴 것이 없어도 프레임을 하나 보낸다. 셰이더 호스트나 공급자가 없는 실행(쿠킹된
+    // 게임)과 lane이 아직 열리지 않은 동안에는 0이다.
+    uint64 ShaderLibraryRevision() const noexcept;
+
     // --- 월드(RenderSceneSubsystem이 부른다) ---
     Result<render::RenderSceneId> AddWorld(RenderSceneSubsystem& world) noexcept;
     void RemoveWorld(RenderSceneSubsystem& world) noexcept;
