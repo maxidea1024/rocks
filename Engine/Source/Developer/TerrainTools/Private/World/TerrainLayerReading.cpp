@@ -121,7 +121,10 @@ Result<void> TerrainLayerReading::ReadBodyMaterial(ObjectRegistry& registry,
                                                    BodyMaterial& out) noexcept {
     // ReadPhysicalBodyMaterial은 실패하면 out을 바꾸지 않는다.
     if (auto read = ReadPhysicalBodyMaterial(registry, access, physicalMaterial, out); !read) {
-        return Result<void>::Failure(TerrainLayerClassError(read.Error()));
+        // 물리 재질이지만 값이 물리의 범위 밖이면 InvalidArgument다. 다른 클래스와 가른다.
+        return Result<void>::Failure(read.Error() == ErrorCode::InvalidArgument
+                                         ? ErrorCode::CorruptData
+                                         : TerrainLayerClassError(read.Error()));
     }
 
     return Result<void>::Success();

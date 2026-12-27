@@ -132,7 +132,7 @@ TEST(TerrainTools_TexturePatchInternalWeights) {
 TEST(TerrainTools_TexturePatchInternalKeepsTheGround) {
     TextureScene scene;
     REQUIRE(scene.ready);
-    const float values[] = {-300.0f, 100.0f, 200.0f, 400.0f};
+    const float values[] = {-200.0f, 50.0f, 100.0f, 250.0f};
     scene.images.Set(PatchHeightMap, TerrainPatchImageChannel::Red, TextureTwo, values);
     const ObjectHandle placed = AddTexturePatch(scene.patches, TextureCenter, PatchLow,
                                                 [](TerrainTexturePatch& patch) noexcept {
@@ -144,6 +144,7 @@ TEST(TerrainTools_TexturePatchInternalKeepsTheGround) {
     const Array<uint16> wanted = Move(scene.merged);
     scene.merged = Array<uint16>(TerrainAllocator());
     CHECK(!OpsSameHeights(scene.base, wanted));
+    CHECK(scene.ops.logs.Warnings() == 0);
     CHECK(
         scene.GetWorld().With<TerrainTexturePatch>(placed, [](TerrainTexturePatch& patch) noexcept {
             CHECK(patch.SetHeightSource(TerrainPatchSourceKind::Internal));
@@ -158,6 +159,28 @@ TEST(TerrainTools_TexturePatchInternalKeepsTheGround) {
     }
 
     CHECK(isSame);
+    CHECK(scene.ops.logs.Warnings() == 0);
+}
+
+// 지형이 담지 못하는 높이(scale.Z가 1이면 ±256 cm 밖)는 자르고 한 번 알린다.
+TEST(TerrainTools_TexturePatchInternalClampsHeights) {
+    TextureScene scene;
+    REQUIRE(scene.ready);
+    const float values[] = {-300.0f, 100.0f, 200.0f, 400.0f};
+    scene.images.Set(PatchHeightMap, TerrainPatchImageChannel::Red, TextureTwo, values);
+    const ObjectHandle placed =
+        AddTexturePatch(scene.patches, TextureCenter, PatchLow,
+                        [](TerrainTexturePatch& patch) noexcept { UsePatchHeights(patch); });
+    REQUIRE(!placed.IsNull());
+    CHECK(
+        scene.GetWorld().With<TerrainTexturePatch>(placed, [](TerrainTexturePatch& patch) noexcept {
+            CHECK(patch.SetHeightSource(TerrainPatchSourceKind::Internal));
+            const auto data = patch.FindData(patch.HeightData());
+            REQUIRE(data && data->Heights().Size() == 4);
+            CHECK(data->Heights()[0] == 0 && data->Heights()[1] == 32768 + 12800);
+            CHECK(data->Heights()[2] == 32768 + 25600 && data->Heights()[3] == 65535);
+        }));
+    CHECK(scene.ops.logs.Warnings() == 1);
 }
 
 // 없는 데이터를 가리키면 읽지 못한 텍스처와 같다: 저장된 지형을 그대로 두고 한 번 알린다.

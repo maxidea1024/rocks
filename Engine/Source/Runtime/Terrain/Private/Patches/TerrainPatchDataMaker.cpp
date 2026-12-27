@@ -145,14 +145,25 @@ TerrainPatchDataMaker::Heights(const AssetId& texture,
         isNative ? 1.0 : TerrainHeightCodec::InverseHeightScale * range / terrainScale;
     const double zero = isNative ? TerrainHeightCodec::MidValue : patch_.ZeroInEncoding();
     const IntVec2 size = FitSize(texture, *image.Value());
+    usize clampedCount = 0;
     auto heights =
         PatchMakerConvert<uint16>(*image.Value(), size, [&](double value) noexcept -> uint16 {
-            const double height = TerrainHeightCodec::MidValue + scale * (value - zero);
-            return static_cast<uint16>(
-                math::Floor(math::Clamp(height, 0.0, double{TerrainHeightCodec::MaxValue}) + 0.5));
+            const double height =
+                math::Floor(TerrainHeightCodec::MidValue + scale * (value - zero) + 0.5);
+            const double kept = math::Clamp(height, 0.0, double{TerrainHeightCodec::MaxValue});
+            clampedCount += height != kept ? 1u : 0u;
+            return static_cast<uint16>(kept);
         });
     if (!heights) {
         return DataResult::Failure(heights.Error());
+    }
+
+    if (clampedCount != 0) {
+        Log::Warning(
+            terrain::LogTerrain,
+            "Terrain texture patch data clamped {Count} heights of texture {Texture}: they "
+            "are outside the range of the terrain (a larger terrain scale Z widens it)",
+            clampedCount, texture);
     }
 
     auto alphaValues = ReadAlpha(texture, alpha, size);
