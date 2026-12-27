@@ -72,8 +72,8 @@ Mapping Profile Overrides
 5. **묶음의 지우기**: 그 액션의 바인딩을 모두 지운다.
 6. **행의 지우기**: 바인딩 하나를 지운다.
 7. **액션 바꾸기**: 묶음의 바인딩을 모두 고른 액션으로 바꾼다. 그 액션의 묶음이 이미 있으면 합쳐지고 알림을 띄운다("'{Action}' already has mappings in this context. They were combined."). UE는 이 알림을 묶음 자신 안에서만 찾아서 실제로는 뜨지 않는다. Rocks는 배열 전체에서 찾는다.
-8. **순서 바꾸기**: 행은 같은 묶음 안에서만 끌어 옮긴다. 그 액션이 차지한 배열 자리들 안에서만 돌리므로 다른 액션의 바인딩과 묶음 순서는 그대로다. 묶음은 묶음끼리 옮긴다. 위나 아래에만 놓는다. 묶음을 옮기면 배열을 묶음 순서로 안정 정렬한다. UE는 행을 옮길 때 두 원소를 맞바꾸는데(`SwapItems`), 두 칸 넘게 옮기면 사이의 순서가 뒤집힌다. Rocks는 뽑아서 넣는다.
-9. **펼친 행**: 트리거, 모디파이어, 액션의 트리거·모디파이어(읽기 전용, 비면 보이지 않는다), `settingBehavior`, `mappingSettings` 차례다. 앞의 둘과 뒤의 둘은 필드 경로 행(`InspectorCustomRow::field`)이라 배열 편집이 그대로 된다. 액션의 행은 다른 패키지의 객체라 필드 경로 행을 쓸 수 없다. 배치가 요약 글을 만든다(예: "Hold (0.5 s), Released").
+8. **순서 바꾸기**: 행은 같은 묶음 안에서만 끌어 옮긴다. 그 액션이 차지한 배열 자리들 안에서만 돌리므로 다른 액션의 바인딩과 묶음 순서는 그대로다. 묶음은 묶음끼리 옮긴다. 위나 아래에만 놓는다. 묶음을 옮기면 배열을 묶음 순서로 안정 정렬한다. UE는 행을 옮길 때 두 원소를 맞바꾸는데(`SwapItems`), 두 칸 넘게 옮기면 사이의 순서가 뒤집힌다. Rocks는 뽑아서 넣는다. 끄는 사이에 화면이 다시 지어지면 놓지 못한다(적어 둔 번호가 다른 매핑일 수 있다).
+9. **펼친 행**: 트리거, 모디파이어, 액션의 트리거·모디파이어(읽기 전용, 비면 보이지 않는다), `settingBehavior`, `mappingSettings` 차례다. 앞의 둘과 뒤의 둘은 필드 경로 행(`InspectorCustomRow::field`)이라 배열 편집이 그대로 된다. 액션의 행은 다른 패키지의 객체라 필드 경로 행을 쓸 수 없다. 배치가 요약 글을 만든다(`InputRuleText` — 예: "Hold (0.5 s), Released"). 행 이름은 "Action Triggers", "Action Modifiers"다.
 10. **순서와 뜻**: 바인딩 순서는 같은 키를 나누는 규칙(4.2절)에 쓰이므로 순서 바꾸기는 보이는 것만 바꾸는 일이 아니다. UE와 같다.
 
 **`actions` 맞추기**: 바인딩은 액션을 실효 id로 적고 액션 객체는 `actions`가 붙잡는다(2.7절). 모든 매핑 편집(`InputContextEditing`)은 `data`와 `actions`를 한 명령으로 고치고 끝에 같은 함수를 부른다(`SyncContextActions`). 더할 액션은 편집을 시작하기 전에 연다.
@@ -84,11 +84,18 @@ Mapping Profile Overrides
 
 **액션 고르기 칸**은 공용 에셋 칸(`InspectorObjectEntryBox`, `InputAction`만)이다. 고른 에셋은 편집 집합에서 열린다. 지우면 그 묶음은 "None"이 된다.
 
-**다시 짓기**: 매핑 필드의 변경 통지(undo·redo 포함)에서 묶음을 다시 지어야 하면 `RefreshRequest`를 부른다. 묶음 구성이 같고 값만 바뀌었으면 행만 갱신한다. 액션 에셋의 이름·트리거·모디파이어가 바뀌어도 갱신한다.
+색인에 없는 액션은 칸 아래에 까닭과 id를 보인다. 컨텍스트 안에 저장된 액션과 찾을 수 없는 액션을 가른다.
+
+**다시 짓기**: 문서의 revision, 다른 객체의 편집과 undo·redo, 에셋 색인의 변경(이름 바꾸기)마다 보이는 것을 글로 적어 앞의 것과 견준다. 적는 것은 읽기 전용 여부, 프로필 이름, 바인딩의 액션과 키, 액션의 이름과 요약이다. 달라졌을 때만 `RefreshRequest`를 부른다. 키만 바뀌어도 다시 짓는다(펼침은 남는다). 트리거 같은 필드 경로 행의 값은 Inspector가 스스로 갱신한다. 다시 짓기 전에 만든 줄의 동작은 버린다.
+- 접힌 묶음에 매핑을 더하면 그 묶음을 한 번 펼친다(`InspectorCustomGroup::expandOnBuild`).
+
+**상한**: Inspector의 묶음 256개, 행 1024개를 넘는 것은 보이지 않고 그 수를 경고 줄로 알린다("{Count} more entries are not shown because the list is too long."). 액션이 몇 개면 매핑 약 250개까지 보인다. 짓기에 실패하면 까닭을 줄로 보인다. 원래의 필드 행은 어느 때도 나오지 않는다(`actions`와 어긋나게 고칠 수 있다).
+
+**프로필**: "Mapping Profile Overrides" 묶음에 프로필마다 묶음 하나가 있다. 안에는 프로필 이름 행과, 기본 목록과 같은 모양의 매핑 목록이 있다. 더하기, 지우기, 모두 지우기가 있고 순서는 바꾸지 않는다.
 
 ### 9.5 키 고르기 칸(`InputKeyBox`)
 
-`InputBinding::key` 필드의 값 칸이다(`InspectorValueEditors::RegisterField`). 매핑 행의 이름 자리도 같은 칸을 쓴다.
+매핑 행의 키 칸이다. 매핑 배치가 만든다. 배치가 `data`의 필드 행을 숨기므로 `InputBinding::key`를 필드의 값 칸으로 등록하지는 않는다.
 
 - **모양**: 앞에 듣기 단추(지금 키의 종류 아이콘), 뒤에 콤보다. 콤보를 열면 검색 칸과 분류 트리가 나온다(트리 300×400, UE와 같다. 검색 칸과 여백은 그 밖이다).
   - 열면 검색 칸이 초점을 가진다. 지금 키의 분류만 펼쳐지고 그 키가 골라져 있다. 분류를 누르면 접거나 편다.
@@ -109,7 +116,7 @@ Mapping Profile Overrides
 - **여러 대상**: 값이 다르면 "Multiple Values"다.
 - **알림**: 보이던 키를 다시 고르면 알리지 않는다. 모르는 이름이거나 여러 값이면 늘 알린다. 칸은 값을 쥐지 않는다. 쓰는 쪽이 트랜잭션으로 쓰고 다시 보인다.
 
-키 목록·분류·검색 판정(`InputKeyCatalog`)과 듣기 판정(`InputKeyListener`)은 UI 없는 계산으로 두고 시험한다. 화면은 `InputKeyBox`(칸), `InputKeyListenButton`(듣기 단추), `InputKeyPicker`(메뉴)다. `InputBinding::key`의 값 칸으로 등록하는 일은 IA6c4가 한다.
+키 목록·분류·검색 판정(`InputKeyCatalog`)과 듣기 판정(`InputKeyListener`)은 UI 없는 계산으로 두고 시험한다. 화면은 `InputKeyBox`(칸), `InputKeyListenButton`(듣기 단추), `InputKeyPicker`(메뉴)다.
 
 ### 9.6 액션·커브를 가리키는 칸
 
@@ -167,7 +174,7 @@ Mapping Profile Overrides
 | IA6c1 | 데이터: 실효 id 규칙(9.9절), `ChordBlocker` 숨김(숨김 값의 이름 표시 포함), 순수 계산(`InputBindingGroups`·`InputBindingOrder`·`ContextActionPlan`·`CurveSlotPlan` — 모듈 `EditorInputActions`) | 대표·하위 객체·코드 객체의 실효 id, 복제한 액션·컨텍스트·진동의 id가 다름, 하위 객체 액션이 든 컨텍스트 복제 뒤 모으기, 계산마다 빈 입력·중복·하위 객체·프로필만 가리키는 액션·두 칸 넘는 옮기기 |
 | IA6c2 (코드 끝, 2026-12-28 — `InputEditorRegistration`, 창 확인은 IA6c7) | 모듈, 종류 셋과 만들기, 창 셋, 아이콘, 고른 액션으로 컨텍스트 만들기 | 등록·해제 순서와 실패 되돌리기, 만든 에셋의 내용, 이름 겹침, 섞인 선택, 셸 테이블과 겹치지 않음 |
 | IA6c3 | `InputKeyCatalog`·`InputKeyBox` | 모든 `InputKeySlotCount` 키가 목록에 한 번씩, 이름이 비지 않고 겹치지 않음, 검색 낱말·따옴표, 듣기(키·버튼·휠·패드 버튼·축 임계·포커스 잃음·다시 누름·터치·읽기 전용·누르고 있는 키·이미 열린 접점), 모르는 이름, 여러 값 |
-| IA6c4 | IA6c4a 매핑 편집 계층(`InputContextEditing` — 코드 끝, 2026-12-28), IA6c4b 매핑 배치(9.4절) | 규칙 1–10마다 양성·음성, undo·redo 뒤 화면과 `actions`, 프로필 매핑, 합쳐짐 알림, 액션 이름 변경 |
+| IA6c4 | IA6c4a 매핑 편집 계층(`InputContextEditing` — 코드 끝, 2026-12-28), IA6c4b 매핑 배치(9.4절, `InputContextLayout` — 코드 끝, 2026-12-28, 창 확인과 실제 끌어 놓기는 IA6c7) | 규칙 1–10마다 양성·음성, undo·redo 뒤 화면과 `actions`, 프로필 매핑, 합쳐짐 알림, 액션 이름 변경 |
 | IA6c5 | Chord Action·커브 에셋 칸, 매핑 이름 검사 | 실효 id 쓰기, 하위 객체 id 표시, slot 쓰기·비우기·번호 당기기, 모디파이어를 지운 뒤 정리, 이름 겹침·길이·자기 이름 |
 | IA6c6 | 진동 재생 | 재생·멈춤·바꿔 틀기·끝남·포커스 잃음의 모터 값 시간열(패드 대역), 패드 없음 알림, 저장하지 않은 값 |
 | IA6c7 | 화면 확인 | 창 셋의 self-test와 스냅숏(밝은·어두운 테마), UE 화면과 견주기 |

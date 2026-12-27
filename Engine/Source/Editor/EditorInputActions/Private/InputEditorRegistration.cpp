@@ -6,6 +6,8 @@
 
 #include "EditorInputActionsLog.h"
 #include "InputContextCreation.h"
+#include "InputContextLayout.h"
+#include "PlatformGamepadLink.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
@@ -66,6 +68,19 @@ constexpr TextLiteral CreateFailedText =
     Loc("InputEditor.CreateFailed", "{Name} could not be created");
 
 } // namespace
+
+// 창 하나의 내용이다. 배치는 보기가 빌리므로 보기를 놓은 뒤에 놓는다.
+struct InputEditorRegistration::WindowContent {
+    AssetDetailsContent details;
+    SharedPtr<InputContextLayout> layout;
+
+    void Release() noexcept {
+        details.release.ExecuteIfBound();
+        if (layout) {
+            layout->Release();
+        }
+    }
+};
 
 InputEditorRegistration::InputEditorRegistration(Allocator& allocator) noexcept
     : allocator_(allocator) {
@@ -135,7 +150,9 @@ Result<void> InputEditorRegistration::RegisterAll(const Shell& shell,
             row.type, {.name = row.editor,
                        .displayName = Text(row.editorText),
                        .make = AssetEditorFactory::CreateLambda(
-                           [this](const AssetEditorArgs& args) noexcept { return Make(args); }),
+                           [this, type = row.type](const AssetEditorArgs& args) noexcept {
+                               return Make(type, args);
+                           }),
                        .windowWidth = WindowWidth,
                        .windowHeight = WindowHeight,
                        .lease = lease});
@@ -184,28 +201,73 @@ Result<void> InputEditorRegistration::RegisterMenu(MenuRegistry& menus,
              })});
 }
 
-Result<AssetEditorContent> InputEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
+Result<AssetEditorContent> InputEditorRegistration::Make(TypeId type,
+                                                         const AssetEditorArgs& args) noexcept {
     using Made = Result<AssetEditorContent>;
-    auto details = extensions_->MakeAssetDetails(args.details);
-    if (!details) {
-        return Made::Failure(details.Error());
-    }
-
-    // 내용의 lease까지 창이 닫힐 때까지 쥔다.
-    auto kept = SharedPtr<AssetDetailsContent>::TryMake(allocator_, Move(details.Value()));
-    if (!kept) {
-        details.Value().release.ExecuteIfBound();
-        return Made::Failure(kept.Error());
+    // 내용의 lease와 배치를 창이 닫힐 때까지 쥔다.
+    auto window = SharedPtr<WindowContent>::TryMake(allocator_);
+    if (!window) {
+        return Made::Failure(window.Error());
     }
 
     auto release = Delegate<void()>::TryCreateLambda(
-        allocator_, [content = kept.Value()]() noexcept { content->release.ExecuteIfBound(); });
+        allocator_, [kept = window.Value()]() noexcept { kept->Release(); });
     if (!release) {
-        kept.Value()->release.ExecuteIfBound();
         return Made::Failure(release.Error());
     }
 
-    return Made::Success({.element = kept.Value()->element, .release = Move(release.Value())});
+    AssetDetailsArgs details = args.details;
+    if (type == ObjectTypeIdOf<input::InputContext>()) {
+        auto layout = MakeContextLayout(args);
+        if (!layout) {
+            return Made::Failure(layout.Error());
+        }
+
+        window.Value()->layout = Move(layout.Value());
+        details.instanceLayouts = window.Value()->layout->Layouts();
+    }
+
+    auto content = extensions_->MakeAssetDetails(details);
+    if (!content) {
+        window.Value()->Release();
+        return Made::Failure(content.Error());
+    }
+
+    window.Value()->details = Move(content.Value());
+    return Made::Success(
+        {.element = window.Value()->details.element, .release = Move(release.Value())});
+}
+
+Result<SharedPtr<InputContextLayout>>
+InputEditorRegistration::MakeContextLayout(const AssetEditorArgs& args) noexcept {
+    using LayoutResult = Result<SharedPtr<InputContextLayout>>;
+    auto layout = SharedPtr<InputContextLayout>::TryMake(allocator_, allocator_);
+    auto gamepads = SharedPtr<PlatformGamepadLink>::TryMake(allocator_, allocator_);
+    if (!layout || !gamepads) {
+        return LayoutResult::Failure(layout ? gamepads.Error() : layout.Error());
+    }
+
+    const Result<void> started =
+        layout.Value()->Start({.document = args.details.document,
+                               .commands = args.details.commands,
+                               .context = args.details.object,
+                               .assets = args.details.assets,
+                               .assetEvents = args.assetEvents,
+                               .gamepads = gamepads.Value(),
+                               .notify = Delegate<void(const Text&)>::CreateLambda(
+                                   [this](const Text& text) noexcept { NotifyMapping(text); })});
+    return started ? Move(layout) : LayoutResult::Failure(started.Error());
+}
+
+void InputEditorRegistration::NotifyMapping(const Text& text) noexcept {
+    if (notifications_ == nullptr) {
+        return;
+    }
+
+    ui::NotificationInfo info(allocator_);
+    info.text = text.Clone();
+    // 띄우지 못하면 Add가 원인을 남긴다.
+    (void)notifications_->Add(Move(info));
 }
 
 Result<void> InputEditorRegistration::FillActionMenu(ui::MenuBuilder& menu,
@@ -242,7 +304,7 @@ void InputEditorRegistration::CreateContextFrom(Span<const AssetId> actions,
     String name(allocator_);
     Result<void> done =
         session == nullptr || !session->IsOpen() ? Result<void>::Failure(ErrorCode::NotReady)
-        : actions.IsEmpty() ? Result<void>::Failure(ErrorCode::InvalidArgument)
+        : actions.IsEmpty()                      ? Result<void>::Failure(ErrorCode::InvalidArgument)
                             : SuggestInputContextPath(*session, actions[0], folder, name);
     if (done && browsing != nullptr) {
         // 이름을 짓는 동안 메뉴의 목록이 사라지므로 따로 쥔다.

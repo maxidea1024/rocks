@@ -16,6 +16,8 @@
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/AssetKindToken.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
+#include <Localization/Text.h>
+#include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
 
 namespace rocks::ui {
@@ -28,6 +30,7 @@ namespace rocks::editor {
 
 class AssetKindRegistry;
 class EditorNotifications;
+class InputContextLayout;
 class MenuFillContext;
 class MenuRegistry;
 class ShellAssetBrowsing;
@@ -40,7 +43,7 @@ inline constexpr StringView HapticEffectEditorName = "HapticEffectEditor";
 
 // 입력 액션·입력 컨텍스트·진동 효과의 종류, 만들기, 편집기 창, 액션 메뉴의 "Create an Input
 // Context"를 셸에 올린다(Docs/Design/InputActions 9.2·9.3절 — UE InputEditorModule). 창 내용은
-// 공용 Details다. 소유 스레드 전용이다.
+// 공용 Details이고, 입력 컨텍스트는 매핑 배치(InputContextLayout)를 건다. 소유 스레드 전용이다.
 //
 // 사용 예(모듈 Startup·Shutdown):
 //   (void)registration.Register({.extensions = shell->Extensions(),
@@ -83,9 +86,15 @@ public:
     void CreateContextFrom(Span<const AssetId> actions, ShellAssetBrowsing* browsing) noexcept;
 
 private:
+    struct WindowContent;
+
     Result<void> RegisterAll(const Shell& shell, const ModuleLease& lease) noexcept;
     Result<void> RegisterMenu(MenuRegistry& menus, const ModuleLease& lease) noexcept;
-    Result<AssetEditorContent> Make(const AssetEditorArgs& args) noexcept;
+    Result<AssetEditorContent> Make(TypeId type, const AssetEditorArgs& args) noexcept;
+    // 입력 컨텍스트 창의 매핑 배치다.
+    Result<SharedPtr<InputContextLayout>> MakeContextLayout(const AssetEditorArgs& args) noexcept;
+    // 매핑 편집이 알릴 글을 셸 알림으로 띄운다.
+    void NotifyMapping(const Text& text) noexcept;
     Result<void> FillActionMenu(ui::MenuBuilder& menu, const MenuFillContext& context) noexcept;
     // 기본값인 새 에셋이다.
     Result<AssetId> CreateDefault(const AssetCreateArgs& args) noexcept;

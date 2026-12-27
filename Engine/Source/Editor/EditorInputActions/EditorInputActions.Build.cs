@@ -22,6 +22,7 @@ public sealed class EditorInputActions : EngineModuleRules
     // key search. UiFramework and TextLayout: the controls of the key box. PlatformWindow: the gamepads it listens to and the clipboard of the
     // search box. PlatformBase: the failure of an invalid category. ModuleLoader, EditorShellApi: the module entry finding the shell.
     // EditorFramework, EditorBackend: the asset kinds, windows, menus and notifications of the shell and its asset session. AssetDatabase,
-    // AssetRuntime: opening the selected actions and filling the new input context (stage IA6c2).
-    protected override string[] PrivateDependencies => ["ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "AssetDatabase", "AssetRuntime", "InputActions", "CurveAssets", "ObjectRuntime", "Input", "UiCore", "UiFramework", "TextLayout", "Localization", "ToolElements", "PlatformWindow", "PlatformBase"];
+    // AssetRuntime: opening the selected actions and filling the new input context (stage IA6c2). Inspector: the layout of the
+    // mappings and its asset boxes (stage IA6c4).
+    protected override string[] PrivateDependencies => ["ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "Inspector", "AssetDatabase", "AssetRuntime", "InputActions", "CurveAssets", "ObjectRuntime", "Input", "UiCore", "UiFramework", "TextLayout", "Localization", "ToolElements", "PlatformWindow", "PlatformBase"];
 }
