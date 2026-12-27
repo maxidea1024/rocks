@@ -37,8 +37,9 @@ private:
     PelvisRetargetSettings settings_;
     Bone source_;
     Bone target_;
-    // 대상의 키 / 원본의 키다.
+    // 대상의 키 / 원본의 키다. 어느 쪽이든 골반이 바닥에 있으면 구하지 못하고 1이다.
     double heightRatio_ = 1.0;
+    bool hasHeightRatio_ = false;
 };
 
 } // namespace rocks

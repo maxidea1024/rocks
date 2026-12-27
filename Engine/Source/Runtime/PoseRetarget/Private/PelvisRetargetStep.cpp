@@ -35,6 +35,11 @@ Vec3 ClampToUnit(const Vec3& value) noexcept {
                 math::Clamp(value.z, 0.0f, 1.0f));
 }
 
+Vec3d ScaleOf(const PelvisRetargetSettings& settings) noexcept {
+    const double horizontal = static_cast<double>(settings.scaleHorizontal);
+    return Vec3d(horizontal, horizontal, static_cast<double>(settings.scaleVertical));
+}
+
 // 축마다 다른 정도로 섞는다.
 Vec3d LerpAxes(const Vec3d& from, const Vec3d& to, const Vec3d& alpha) noexcept {
     return from + (to - from) * alpha;
@@ -98,19 +103,17 @@ Result<bool> PelvisRetargetStep::Bind(RetargetBindContext& context) noexcept {
         return Result<bool>::Success(false);
     }
 
-    heightRatio_ = 1.0;
-    if (source_.position.z > MinimumPelvisHeight && target_.position.z > MinimumPelvisHeight) {
-        heightRatio_ = target_.position.z / source_.position.z;
-    } else {
-        const RetargetSide side =
-            source_.position.z > MinimumPelvisHeight ? RetargetSide::Target : RetargetSide::Source;
-        const Bone& low = side == RetargetSide::Source ? source_ : target_;
-        const RetargetSkeleton& skeleton =
-            side == RetargetSide::Source ? context.Source() : context.Target();
-        context.Report(RetargetBindIssue::Kind::PelvisOnFloor,
-                       skeleton.Hierarchy().BoneName(low.index), side);
+    hasHeightRatio_ = true;
+    for (const auto& end : ends) {
+        if (end.out.position.z <= MinimumPelvisHeight) {
+            hasHeightRatio_ = false;
+            context.Report(RetargetBindIssue::Kind::PelvisOnFloor,
+                           end.skeleton.Hierarchy().BoneName(end.out.index), end.side);
+        }
     }
 
+    heightRatio_ = hasHeightRatio_ ? target_.position.z / source_.position.z : 1.0;
+    context.SetPelvisScale(ScaleOf(settings_) * heightRatio_);
     return Result<bool>::Success(true);
 }
 
@@ -143,17 +146,16 @@ double PelvisRetargetStep::ConstrainHeight(double sourceHeight, double height) c
 }
 
 Vec3d PelvisRetargetStep::MovePosition(const Vec3d& source) const noexcept {
-    const Vec3d scaled = source * heightRatio_;
     const Vec3d absolute = target_.position + (source - source_.position);
+    // 비율을 구하지 못하면 움직인 거리만 옮긴다. 자리를 옮기면 골반의 높이만큼 묻히거나 뜬다.
+    const Vec3d scaled = hasHeightRatio_ ? source * heightRatio_ : absolute;
     Vec3d position = LerpAxes(scaled, absolute, Vec3d(settings_.blendToAbsolute));
     position.z = ConstrainHeight(source.z, position.z);
     return position;
 }
 
 bool PelvisRetargetStep::Run(RetargetFrame& frame, RetargetStepWork&) const noexcept {
-    const Vec3d scale(static_cast<double>(settings_.scaleHorizontal),
-                      static_cast<double>(settings_.scaleHorizontal),
-                      static_cast<double>(settings_.scaleVertical));
+    const Vec3d scale = ScaleOf(settings_);
     const Transform3d& source = frame.source[source_.index];
     const Quatd rotation = MakeRotation(source.rotation);
     const Vec3d moved = MovePosition(source.translation);
@@ -168,19 +170,21 @@ bool PelvisRetargetStep::Run(RetargetFrame& frame, RetargetStepWork&) const noex
     position += rotation.RotateVector(Vec3d(settings_.localOffset));
     position = Lerp(target_.position, position, static_cast<double>(settings_.translationAlpha));
 
-    frame.pelvis.scale = scale * heightRatio_;
+    if (frame.target.IsEvaluated(target_.index)) {
+        Transform3d component = frame.target.Component(target_.index);
+        component.rotation = rotation;
+        component.translation = position;
+        // 골반을 옮기지 못했으면 뒤의 step이 볼 거리도 없다.
+        if (!frame.target.MoveBone(target_.index, component)) {
+            return false;
+        }
+    }
+
     frame.pelvis.correction = position - moved;
     const double followHorizontal = static_cast<double>(settings_.affectIkHorizontal);
     frame.pelvis.ikFollow =
         Vec3d(followHorizontal, followHorizontal, static_cast<double>(settings_.affectIkVertical));
-    if (!frame.target.IsEvaluated(target_.index)) {
-        return true;
-    }
-
-    Transform3d component = frame.target.Component(target_.index);
-    component.rotation = rotation;
-    component.translation = position;
-    return frame.target.MoveBone(target_.index, component);
+    return true;
 }
 
 } // namespace rocks

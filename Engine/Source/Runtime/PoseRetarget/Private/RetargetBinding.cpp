@@ -169,6 +169,10 @@ Result<void> RetargetBinding::BindSteps(Allocator& allocator) noexcept {
             continue;
         }
 
+        if (context.PelvisScale().HasValue()) {
+            pelvisScale_ = context.PelvisScale().Value();
+        }
+
         if (auto added =
                 steps_.TryPushBack(Step{listed.index, listed.lodLimit, Move(cloned.Value())});
             !added) {

@@ -91,12 +91,16 @@ RetargetResult RetargetRunner::RunLoaded(const RetargetInput& input,
                                          Span<Transform3f> targetLocal) noexcept {
     RetargetResult result;
     LoadSource(input, result);
-    RetargetFrame frame{
-        .source = source_.View(), .target = target_, .deltaSeconds = input.deltaSeconds};
+    RetargetFrame frame{.source = source_.View(),
+                        .target = target_,
+                        .pelvis = {.scale = binding_->PelvisScale()},
+                        .deltaSeconds = input.deltaSeconds};
     const Span<const RetargetBinding::Step> steps = binding_->Steps();
     for (usize index = 0; index < steps.Size(); ++index) {
         const RetargetBinding::Step& entry = steps[index];
         if (entry.lodLimit >= 0 && input.lod > static_cast<uint32>(entry.lodLimit)) {
+            // 쉬는 동안의 움직임을 보지 못했으므로, 다시 돌 때는 새로 시작한다.
+            works_[index]->Forget();
             continue;
         }
 

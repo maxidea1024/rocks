@@ -59,7 +59,8 @@ struct PelvisRetargetSettings {
     // 바닥에서 멀수록 위의 맞추기를 줄인다.
     ROCKS_PROPERTY(Edit, Category = "Floor Constraint", EnableIf = "floorConstraintWeight != 0")
     bool usesGroundFalloff = false;
-    // 줄이기 시작하는 높이다. 리타깃 pose의 골반 높이에 대한 비율이다(0.1–1).
+    // 맞추기가 시작되는 높이다. 이 위에서는 맞추지 않고, 바닥에 닿으면 다 맞춘다. 리타깃 pose의
+    // 골반 높이에 대한 비율이다(0.1–1).
     ROCKS_PROPERTY(Edit, Category = "Floor Constraint", Min = 0.1, Max = 1,
                    EnableIf = "usesGroundFalloff")
     float groundFalloffPercent = 0.9f;

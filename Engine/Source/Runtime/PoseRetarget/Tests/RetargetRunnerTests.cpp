@@ -1,7 +1,9 @@
+#include "../Private/PelvisRetargetStep.h"
 #include "RetargetProbeStep.h"
 #include "RetargetTestScene.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Move.h>
 #include <Platform/PlatformMath.h>
 #include <Platform/Thread.h>
 #include <TestSupport/NFailAllocator.h>
@@ -25,7 +27,7 @@ RetargetChainSettings Stretching() noexcept {
 
 // 골반과 모든 사슬을 옮기는 두 몸이다. 원본은 이미 움직였다.
 struct MovingBody : RetargetScene {
-    MovingBody() noexcept : random(101) {
+    explicit MovingBody(uint64 seed = 101) noexcept : random(seed) {
         const BodyShape from{.spineBones = 5, .axes = &random};
         const BodyShape to{.size = 0.7f, .axes = &random, .lengths = &random};
         FillBody(source, from);
@@ -192,13 +194,145 @@ TEST(RetargetRunner_RestsStepsAboveTheirLod) {
     CHECK(every.runs == 4);
     CHECK(first.runs == 1);
     CHECK(second.runs == 2);
+    // 쉬는 프레임마다 기억을 지운다.
+    CHECK(every.forgets == 0);
+    CHECK(first.forgets == 3);
+    CHECK(second.forgets == 2);
     CHECK(every.deltaSeconds == 0.25);
     CHECK(every.pelvis.scale == Vec3d::One());
     CHECK(every.pelvis.correction == Vec3d::Zero());
 
     scene.runner.Forget();
     CHECK(every.forgets == 1);
-    CHECK(first.forgets == 1);
+    CHECK(first.forgets == 4);
+}
+
+// 골반 step이 LOD로 쉬거나 사슬보다 뒤에 있어도 비율은 같다.
+TEST(RetargetRunner_KeepsThePelvisScaleWhenThePelvisRests) {
+    for (const bool isPelvisFirst : {false, true}) {
+        RetargetScene scene;
+        const BodyShape small{.size = 0.5f};
+        FillBody(scene.source, {});
+        FillBody(scene.target, small);
+        AddBodyChains(scene, {}, small);
+        RetargetChainSettings settings;
+        settings.translationMode = RetargetTranslationMode::GloballyScaled;
+        for (const bool isPelvis : {isPelvisFirst, !isPelvisFirst}) {
+            if (!isPelvis) {
+                scene.AddChainsWith(settings);
+                continue;
+            }
+
+            auto pelvis =
+                UniquePtr<PelvisRetargetStep>::TryMake(scene.allocator, PelvisRetargetSettings{});
+            REQUIRE(pelvis.IsOk());
+            scene.AddStep(Move(pelvis.Value()), 0);
+        }
+
+        REQUIRE(scene.Bind());
+        const uint32 chest = scene.source.Find("spine_2");
+        scene.source.pose[chest].translation += Vec3(8, 0, 0);
+        const Array<Transform3f> component = scene.source.PoseComponent();
+        RetargetInput input;
+        input.source = component.View();
+        for (const uint32 lod : {0u, 1u}) {
+            input.lod = lod;
+            (void)scene.Run(input);
+            CHECK(Distance(scene.result[scene.target.Find("spine_2")].translation,
+                           Vec3d(component[chest].translation) * 0.5) < 1.0e-3);
+        }
+    }
+}
+
+// 옮기지 못한 골반은 고친 거리도 알리지 않는다.
+TEST(RetargetRunner_KeepsTheCorrectionWhenThePelvisIsRejected) {
+    RetargetScene scene;
+    FillBody(scene.source, {});
+    FillBody(scene.target, {});
+    AddBodyChains(scene, {}, {});
+    ProbeLog seen;
+    PelvisRetargetSettings settings;
+    settings.globalOffset = Vec3(0, 0, 5);
+    scene.AddPelvis(settings);
+    scene.AddStep(ProbeStep::Make(seen, scene.allocator));
+    REQUIRE(scene.Bind());
+    CHECK(scene.Run().rejectedStep == RetargetResult::None);
+    CHECK(Distance(seen.pelvis.correction, Vec3d(0, 0, 5)) < 1.0e-9);
+    scene.source.pose[1].translation = Vec3(3.0e38f, 0, 0);
+    CHECK(scene.Run().rejectedStep == 0);
+    CHECK(seen.pelvis.correction == Vec3d::Zero());
+}
+
+// 한 사슬을 옮기지 못해도 나머지 사슬은 옮긴다.
+TEST(RetargetRunner_MovesTheOtherChainsAfterARejectedOne) {
+    RetargetScene scene;
+    FillBody(scene.source, {});
+    FillBody(scene.target, {});
+    AddBodyChains(scene, {}, {});
+    RetargetChainSettings settings;
+    settings.translationMode = RetargetTranslationMode::Absolute;
+    scene.AddChainsWith(settings);
+    REQUIRE(scene.Bind());
+    Array<Transform3f> component = scene.source.PoseComponent();
+    component[scene.source.Find("spine_1")].translation = Vec3(0, 3.0e38f, 0);
+    const uint32 hand = scene.source.Find("hand_l");
+    component[hand].translation += Vec3(0, 0, 9);
+    RetargetInput input;
+    input.source = component.View();
+    CHECK(scene.Run(input).rejectedStep == 0);
+    CHECK(Distance(scene.result[scene.target.Find("hand_l")].translation,
+                   Vec3d(component[hand].translation)) < 1.0e-3);
+}
+
+TEST(RetargetRunner_MovesToAnotherRunner) {
+    MovingBody body;
+    MovingBody other(202);
+    REQUIRE(body.ready);
+    REQUIRE(other.ready);
+    (void)body.Run();
+    RetargetRunner runner(other.allocator);
+    REQUIRE(runner.Bind(other.binding));
+    const Array<Transform3f> component = body.source.PoseComponent();
+    RetargetInput input;
+    input.source = component.View();
+    Array<Transform3f> local(body.allocator);
+    REQUIRE(local.TryResize(body.local.Size()));
+    runner = Move(body.runner);
+    CHECK(runner.Binding() == body.binding.Get());
+    CHECK(runner.Run(input, local.View()).rejectedStep == RetargetResult::None);
+    CHECK(SameLocal(local.View(), body.local.View()));
+}
+
+// 기준 pose에 0이거나 음수이거나 축마다 다른 크기가 있어도 유한하고, 크기는 그대로다.
+TEST(RetargetRunner_StaysFiniteWithOddReferenceScales) {
+    for (const Vec3& scale :
+         {Vec3(1, 2, 0.5f), Vec3(-1, 1, 1), Vec3(-1, -1, -1), Vec3(0, 1, 1), Vec3(0, 0, 0)}) {
+        for (const RetargetSide side : {RetargetSide::Source, RetargetSide::Target}) {
+            RetargetScene scene;
+            FillBody(scene.source, {});
+            FillBody(scene.target, {});
+            TestSkeleton& skeleton = side == RetargetSide::Source ? scene.source : scene.target;
+            for (const StringView name : {"root", "spine_1", "upperarm_l"}) {
+                skeleton.reference[skeleton.Find(name)].scale = scale;
+            }
+
+            skeleton.ResetPose();
+            AddBodyChains(scene, {}, {});
+            scene.Rig(side).pose.pelvisOffset = Vec3(1, 2, 3);
+            scene.AddPelvis();
+            scene.AddChainsWith(Stretching());
+            REQUIRE(scene.Bind());
+            scene.source.Turn(scene.source.Find("upperarm_l"),
+                              Quatd::FromUnitAxisAngle(Vec3d::UnitX(), 0.5));
+            (void)scene.Run();
+            for (uint32 bone = 0; bone < scene.target.Count(); ++bone) {
+                CHECK(scene.local[bone].translation.IsFinite());
+                CHECK(scene.local[bone].rotation.IsFinite());
+                CHECK(Distance(scene.local[bone].scale, scene.target.reference[bone].scale) <
+                      1.0e-4f);
+            }
+        }
+    }
 }
 
 // 처음 거절된 step을 에셋의 번호로 알리고, 뒤의 step도 돈다.
@@ -237,7 +371,7 @@ TEST(RetargetRunner_StaysFiniteWithHugeInput) {
     component[body.source.Find("calf_l")].translation = Vec3(Huge, Huge, Huge);
     RetargetInput input;
     input.source = component.View();
-    (void)body.Run(input);
+    CHECK(body.Run(input).rejectedStep == 0);
     for (const Transform3f& bone : body.local) {
         CHECK(bone.translation.IsFinite() && bone.rotation.IsFinite());
     }
@@ -274,7 +408,7 @@ TEST(RetargetRunner_RunsWithoutAllocating) {
 
 TEST(RetargetRunner_KeepsTheOldBindingWithoutMemory) {
     MovingBody body;
-    MovingBody other;
+    MovingBody other(202);
     REQUIRE(body.ready);
     REQUIRE(other.ready);
     const Array<Transform3f> component = body.source.PoseComponent();
@@ -298,12 +432,15 @@ TEST(RetargetRunner_KeepsTheOldBindingWithoutMemory) {
 
         ++failures;
         CHECK(bound.Error() == ErrorCode::OutOfMemory);
+        CHECK(runner.Binding() == body.binding.Get());
         (void)runner.Run(input, local.View());
         CHECK(SameLocal(local.View(), body.local.View()));
     }
 
     CHECK(failures > 5);
     CHECK(runner.Bind(other.binding));
+    (void)runner.Run(input, local.View());
+    CHECK(!SameLocal(local.View(), body.local.View()));
 }
 
 TEST(RetargetRunner_SharesTheBindingBetweenThreads) {

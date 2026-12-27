@@ -38,8 +38,8 @@ private:
         const RetargetChain* source = nullptr;
         const RetargetChain* target = nullptr;
         RetargetChainSettings settings;
-        // 원본 사슬의 부모를 대상 사슬의 부모에서 본 변환이다(리타깃 pose, 크기 없음).
-        Transform3d parentOffset = Transform3d::Identity();
+        // 원본 사슬의 부모의 회전을 대상 사슬의 부모에서 본 것이다(리타깃 pose).
+        Quatd parentOffset = Quatd::Identity();
         // 길이는 대상의 본 수다.
         Array<ChainRetargetLink> links;
     };

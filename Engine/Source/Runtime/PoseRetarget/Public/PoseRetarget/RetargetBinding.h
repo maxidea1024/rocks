@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
@@ -55,6 +56,11 @@ public:
         return steps_.View();
     }
 
+    // 원본의 자리를 대상의 크기로 바꾸는 비율이다. 골반 step이 정하고, 없으면 1이다.
+    const Vec3d& PelvisScale() const noexcept {
+        return pelvisScale_;
+    }
+
     // 이 메시 짝에서 쓰지 못하는 것이다.
     Span<const RetargetBindIssue> Issues() const noexcept {
         return issues_.View();
@@ -77,6 +83,7 @@ private:
     Array<RetargetChainPair> pairs_;
     Array<Step> steps_;
     Array<RetargetBindIssue> issues_;
+    Vec3d pelvisScale_ = Vec3d::One();
 };
 
 // 리타깃을 메시 짝에 연결한다. 쓰지 못하는 사슬과 step은 Issues에 적고 나머지는 돈다. retarget은

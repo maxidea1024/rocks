@@ -9,7 +9,7 @@
 | `RetargetBinding` | (원본 메시, 대상 메시)마다 | 두 뼈대, 푼 리타깃 pose, 푼 사슬, 연결한 step, 쉬는 까닭 | 불변 |
 | `RetargetRunner` | 캐릭터마다 | 대상 pose, 목표, step의 작업 메모리와 기억 | 한 번에 한 스레드 |
 
-RTG1에서는 `RetargetTemplate`을 코드로 채운다. 에셋에서 만드는 것은 RTG4다.
+RTG4까지는 모듈의 시험이 `RetargetTemplate`을 코드로 채운다. step의 클래스는 모듈 안에 있어, 바깥에서는 에셋의 정의로만 만든다(RTG4).
 
 ```cpp
 auto binding = BindRetarget(made, {sourceHierarchy, targetHierarchy}, allocator); // 메시 짝마다
@@ -31,6 +31,7 @@ runner.Run(input, targetLocal, required);
 
 - 적는 값: 본마다의 회전(메시 기준 pose의 local 회전 뒤에 곱한다), 골반의 이동(메시 공간). 적지 않은 본은 메시의 기준 pose 그대로다.
 - 푸는 차례(UE `AddOrUpdateRetargetPose`): 기준 pose의 component를 구한다 → 골반에 이동을 더한다 → 적은 회전으로 local 회전을 바꾼다 → component를 다시 구한다.
+- 같은 본을 두 번 적으면 뒤의 것이다. 에셋의 검사(5.1절)가 알린다.
 - 메시에 없는 본의 회전은 쓰지 않고 알리지 않는다. 본이 더 많은 메시에서 만든 pose를 함께 쓰기 때문이다.
 - 원본과 대상이 따로 여러 개를 가질 수 있고 이름으로 고른다. 이름이 비면 메시의 기준 pose다.
 - 원본의 크기 step(4.4절)이 있으면 원본의 리타깃 pose에도 같은 크기를 곱한다.
@@ -102,4 +103,4 @@ public:
 - 노드에도 전체와 IK만의 상한이 있다(5.3절).
 - LOD로 빠진 본은 `required`에 없다. 사슬의 가운데 본이 빠질 수는 없고(부모가 늘 들어 있다) 끝 본들이 빠질 수 있다. 빠진 본은 계산하지 않고 비율은 바꾸지 않는다. 그래서 LOD가 바뀌어도 남은 본의 결과가 같다. IK step은 끝 본이 빠진 목표만 쉰다.
 - 원본은 모든 본이 있어야 한다. 원본 메시의 LOD로 빠진 본은 원본의 리타깃 pose의 local로 부모에 잇는다. UE는 원본의 마지막 값을 쓴다.
-- 기억이 있는 step(발 고정, 필터)은 `RetargetRunner::Forget()`이 지운다. 클립을 처음부터 다시 틀거나 순간 이동했을 때 부른다.
+- 기억이 있는 step(발 고정, 필터)은 `RetargetRunner::Forget()`이 지운다. 클립을 처음부터 다시 틀거나 순간 이동했을 때 부른다. LOD로 쉬는 step의 기억도 지운다. 남겨 두면 다시 돌 때 오래전에 고정한 자리로 발이 끌려간다.

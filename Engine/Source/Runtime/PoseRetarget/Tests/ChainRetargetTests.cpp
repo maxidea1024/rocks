@@ -246,6 +246,25 @@ TEST(ChainRetarget_OrientedBonesTurnWithTheParent) {
 
 // 늘어난 만큼 대상의 뼈도 늘고, 짧은 뼈에는 늘어난 거리를 더한다.
 TEST(ChainRetarget_OrientedBonesStretch) {
+    // 대상의 뼈만 짧아도 늘어난 거리를 더한다.
+    {
+        RetargetScene scene;
+        FillBody(scene.source, {});
+        FillBody(scene.target, {});
+        const uint32 bone = scene.target.Find("calf_l");
+        scene.source.reference[bone].translation = Vec3(0, 0, -40);
+        scene.source.ResetPose();
+        scene.target.reference[bone].translation = Vec3(0, 0, -0.08f);
+        AddBodyChains(scene, {}, {});
+        scene.AddPelvis();
+        scene.AddChainsWith(
+            With(RetargetRotationMode::Interpolated, RetargetTranslationMode::OrientAndScale));
+        REQUIRE(scene.Bind());
+        scene.source.pose[bone].translation = Vec3(0, 0, -50);
+        (void)scene.Run();
+        CHECK(Distance(scene.local[bone].translation, Vec3(0, 0, -10.08f)) < 1.0e-3f);
+    }
+
     for (const bool isShort : {false, true}) {
         RetargetScene scene;
         const BodyShape shape;
@@ -459,7 +478,9 @@ TEST(ChainRetarget_AppliesSettingsByName) {
     FillBody(scene.source, {});
     FillBody(scene.target, {});
     AddBodyChains(scene, {}, {});
-    RetargetChainSettings settings[2];
+    // 같은 사슬을 두 번 적으면 앞의 것이다.
+    RetargetChainSettings settings[3];
+    settings[2].chain = scene.Intern("arm_r");
     settings[0].chain = scene.Intern("nothing");
     settings[0].isEnabled = false;
     settings[1].chain = scene.Intern("arm_r");

@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <IkRig/IkHierarchy.h>
+#include <IkRig/IkRigChain.h>
 #include <PoseRetarget/RetargetChainPoint.h>
 
 namespace rocks {
@@ -17,12 +18,19 @@ class ROCKS_POSERETARGET_API RetargetChain {
 public:
     explicit RetargetChain(Allocator& allocator) noexcept;
 
-    // start에서 end까지의 본을 담고 비율을 잰다. start는 end의 조상이거나 같은 본이어야 한다.
-    // hierarchy의 기준 pose는 리타깃 pose여야 한다. 오류: OutOfMemory.
-    Result<void> Build(const IkHierarchy& hierarchy, Name name, uint32 start, uint32 end) noexcept;
+    // start에서 end까지의 본을 담고 비율을 잰다. start와 end는 chain의 본을 찾은 번호이고, start는
+    // end의 조상이거나 같은 본이어야 한다. hierarchy의 기준 pose는 리타깃 pose여야 한다. 오류:
+    // OutOfMemory.
+    Result<void> Build(const IkHierarchy& hierarchy, const IkRigChain& chain, uint32 start,
+                       uint32 end) noexcept;
 
     Name ChainName() const noexcept {
         return name_;
+    }
+
+    // 끝 본을 끄는 IK 목표의 이름이다. 없으면 빈 이름이다.
+    Name Goal() const noexcept {
+        return goal_;
     }
 
     // 시작 본에서 끝 본의 차례다. 하나 이상이다.
@@ -62,6 +70,7 @@ private:
     bool HasSameRatios(const RetargetChain& other) const noexcept;
 
     Name name_;
+    Name goal_;
     Array<uint32> bones_;
     Array<double> ratios_;
     double length_ = 0.0;

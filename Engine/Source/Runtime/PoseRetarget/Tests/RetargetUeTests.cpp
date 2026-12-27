@@ -35,6 +35,8 @@ PelvisRetargetSettings RandomPelvis(RandomStream& random) noexcept {
     settings.targetCrotchOffset = RandomFloat(random, 0, 20);
     settings.usesGroundFalloff = random.NextDouble01() < 0.5;
     settings.groundFalloffPercent = RandomFloat(random, 0.1, 1);
+    settings.affectIkHorizontal = RandomFloat(random, 0, 1);
+    settings.affectIkVertical = RandomFloat(random, 0, 1);
     return settings;
 }
 
@@ -47,9 +49,15 @@ TEST(RetargetUe_PelvisMatches) {
         const PelvisRetargetSettings settings = RandomPelvis(random);
         ProbeLog seen;
         RetargetScene scene;
-        const BodyShape source{.spineBones = 1, .axes = &random};
-        const BodyShape target{
-            .size = RandomFloat(random, 0.3, 2), .spineBones = 1, .axes = &random};
+        // 두 골반이 원점의 바로 위에 있지 않다. 어긋난 거리도 비율을 곱하면 달라진다.
+        const Vec3d sourceAside = ik_test::RandomVector(random, 20.0);
+        const Vec3d targetAside = ik_test::RandomVector(random, 20.0);
+        const BodyShape source{
+            .spineBones = 1, .axes = &random, .pelvis = Vec3d(sourceAside.x, sourceAside.y, 100)};
+        const BodyShape target{.size = RandomFloat(random, 0.3, 2),
+                               .spineBones = 1,
+                               .axes = &random,
+                               .pelvis = Vec3d(targetAside.x, targetAside.y, 100)};
         FillBody(scene.source, source);
         FillBody(scene.target, target);
         AddBodyChains(scene, source, target);
@@ -75,7 +83,9 @@ TEST(RetargetUe_PelvisMatches) {
         const Vec3d scale(horizontal, horizontal,
                           static_cast<double>(settings.scaleVertical) * ratio);
         CHECK(ik_test::NearPoint(scale, seen.pelvis.scale, 1.0e-5));
-        CHECK(seen.pelvis.ikFollow == Vec3d(1, 1, 0));
+        const double follow = static_cast<double>(settings.affectIkHorizontal);
+        CHECK(seen.pelvis.ikFollow ==
+              Vec3d(follow, follow, static_cast<double>(settings.affectIkVertical)));
     }
 
     // 두 갈래를 모두 지난다.
@@ -95,9 +105,13 @@ TEST(RetargetUe_ChainsMatch) {
                 RetargetChainSettings settings;
                 settings.rotationMode = rotation;
                 settings.translationMode = translation;
-                if (round % 3 != 0) {
-                    settings.rotationAlpha = RandomFloat(random, 0, 1);
-                    settings.translationAlpha = RandomFloat(random, 0, 1);
+                // 세기는 0–1을 벗어나도 된다. 하나만 1이 아닌 때도 본다.
+                if (round % 4 != 0) {
+                    settings.rotationAlpha = RandomFloat(random, -0.4, 1.4);
+                }
+
+                if (round % 4 != 1) {
+                    settings.translationAlpha = RandomFloat(random, -0.4, 1.4);
                 }
 
                 PelvisRetargetSettings pelvis;

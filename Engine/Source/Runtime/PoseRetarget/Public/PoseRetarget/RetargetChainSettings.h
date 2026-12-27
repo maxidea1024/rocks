@@ -20,13 +20,13 @@ struct RetargetChainSettings {
     ROCKS_PROPERTY(Edit, Category = "Chain", DisplayName = "Enabled") bool isEnabled = true;
     ROCKS_PROPERTY(Edit, Category = "Chain", EnableIf = "isEnabled")
     RetargetRotationMode rotationMode = RetargetRotationMode::Interpolated;
-    // 0이면 리타깃 pose의 회전이다(0–1).
-    ROCKS_PROPERTY(Edit, Category = "Chain", Min = 0, Max = 1, EnableIf = "isEnabled")
+    // 0이면 리타깃 pose의 회전, 1이면 옮긴 회전이다. 1보다 크면 움직임이 과장되고 음수면 뒤집힌다.
+    ROCKS_PROPERTY(Edit, Category = "Chain", EnableIf = "isEnabled")
     float rotationAlpha = 1.0f;
     ROCKS_PROPERTY(Edit, Category = "Chain", EnableIf = "isEnabled")
     RetargetTranslationMode translationMode = RetargetTranslationMode::None;
-    // 0이면 리타깃 pose의 자리다(0–1).
-    ROCKS_PROPERTY(Edit, Category = "Chain", Min = 0, Max = 1, EnableIf = "isEnabled")
+    // 0이면 리타깃 pose의 자리, 1이면 옮긴 자리다. 범위는 rotationAlpha와 같다.
+    ROCKS_PROPERTY(Edit, Category = "Chain", EnableIf = "isEnabled")
     float translationAlpha = 1.0f;
 };
 

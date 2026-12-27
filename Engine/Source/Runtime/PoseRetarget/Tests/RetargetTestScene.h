@@ -7,6 +7,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Math/Transform.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
@@ -93,6 +94,8 @@ struct BodyShape {
     RandomStream* lengths = nullptr;
     // 팔을 이만큼 내린다(라디안). 0이면 T자다.
     double armDrop = 0.0;
+    // 원점에서 골반까지의 거리다. size를 곱한다.
+    Vec3d pelvis = Vec3d(0, 0, 100);
 };
 
 // root, pelvis, spine_N, neck_N, head, 좌우 clavicle·upperarm·lowerarm·hand·finger와

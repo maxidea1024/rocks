@@ -26,7 +26,7 @@ struct Line {
         }
 
         ready = ready && skeleton.ready && hierarchy.Build(skeleton.Input()).IsOk() &&
-                chain.Build(hierarchy, Name{}, 1, last).IsOk();
+                chain.Build(hierarchy, IkRigChain{}, 1, last).IsOk();
     }
 
     SystemAllocator allocator;
@@ -126,6 +126,29 @@ TEST(RetargetChain_SameRatiosUseTheSameLink) {
     CHECK(small.chain.NearestIn(other.chain, 2) == 1);
     CHECK(small.chain.PointIn(longer.chain, 1).link == 2);
     CHECK(small.chain.PointIn(longer.chain, 1).alpha == 0.0);
+
+    // 앞의 비율이 모두 같아도 본 수가 다르면 비율로 찾는다.
+    const Line two({10.0f});
+    const Line twist({10.0f, 0.0f});
+    REQUIRE(two.ready);
+    REQUIRE(twist.ready);
+    CHECK(two.chain.PointIn(twist.chain, 1).link == 2);
+}
+
+TEST(RetargetChain_KeepsTheNames) {
+    Line line({10.0f});
+    REQUIRE(line.ready);
+    auto name = line.names.TryIntern("arm");
+    auto goal = line.names.TryIntern("hand_goal");
+    REQUIRE(name.IsOk());
+    REQUIRE(goal.IsOk());
+    IkRigChain chain;
+    chain.name = name.Value();
+    chain.goal = goal.Value();
+    RetargetChain made(line.allocator);
+    REQUIRE(made.Build(line.hierarchy, chain, 1, 2));
+    CHECK(made.ChainName() == name.Value());
+    CHECK(made.Goal() == goal.Value());
 }
 
 TEST(RetargetChain_SamplesTheShortWay) {

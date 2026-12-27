@@ -28,16 +28,18 @@
 
 위치:
 
-1. 비율 `k = T0높이 / S0높이`. 높이는 Z다. 어느 쪽이든 1e-4cm 이하면 `k = 1`이고 알린다.
-2. `P = S자리 · k`. `blendToAbsolute`로 `T0자리 + (S자리 − S0자리)`와 축마다 섞는다.
+1. 비율 `k = T0높이 / S0높이`. 높이는 Z다. 어느 쪽이든 1e-4cm 이하면 비율을 구하지 못한다. 그쪽을 알리고 `k = 1`로 둔다.
+2. `P = S자리 · k`. 비율을 구하지 못했으면 `T0자리 + (S자리 − S0자리)`다. 자리를 그대로 옮기면 골반의 높이만큼 묻히거나 뜬다. `blendToAbsolute`로 `T0자리 + (S자리 − S0자리)`와 축마다 섞는다.
 3. 바닥 맞추기: `floorConstraintWeight`가 0이 아니고 원본의 골반이 리타깃 pose보다 낮거나 같을 때만 한다. 원본의 가랑이 높이가 리타깃 pose의 몇 배인지 구해 대상의 가랑이 높이에 곱하고, 그 높이로 섞는다. 높을 때는 2의 결과가 그대로다. 기준 높이에서 두 값이 같으므로 이어진다.
 4. 여기까지를 "옮긴 자리"로 기억한다.
 5. `blendToSource` → 높이에 `scaleVertical` → 리타깃 pose에서 벗어난 수평 거리에 `scaleHorizontal` → `globalOffset` → 돌린 축으로 `localOffset` → `translationAlpha`로 `T0자리`와 섞는다.
-6. `고친 거리 = 마지막 자리 − 옮긴 자리`를 `RetargetFrame`에 적는다. 목표를 만드는 step이 쓴다(4.1절).
+6. `고친 거리 = 마지막 자리 − 옮긴 자리`를 `RetargetFrame`에 적는다. 목표를 만드는 step이 쓴다(4.1절). 자리가 유한하지 않아 골반을 옮기지 못했으면 적지 않는다.
+
+2는 UE처럼 원점에서 잰 자리에 비율을 곱한다. 리타깃 pose의 골반이 원점의 바로 위에 있지 않고 어긋난 거리가 키 비율과 다르면, 원본이 리타깃 pose에 있어도 대상의 골반은 수평으로 조금 옮겨 간다. 예: 원본의 골반이 앞으로 5cm, 대상이 0cm이고 비율이 0.5면 2.5cm다. 싫으면 리타깃 pose의 골반 이동(2.2절)으로 맞춘다.
 
 가랑이까지의 거리는 양수로 적는다. UE의 설명에는 음수라고 적혀 있지만 계산도 화면 표시도 `높이 − offset`이라 양수여야 가랑이가 골반보다 낮다. 그래서 가져올 때(RTG9) 값을 그대로 쓴다.
 
-`RetargetFrame`에 적는 전체 비율은 `k · (scaleHorizontal, scaleHorizontal, scaleVertical)`이다. 사슬의 `GloballyScaled`가 쓴다. 골반 step이 없으면 1이다. 골반 step이 둘이면 뒤의 것이 남는다. UE는 처음 것만 쓴다. 뒤에 도는 step이 대상의 골반을 정하므로 그 값이 맞다.
+전체 비율은 `k · (scaleHorizontal, scaleHorizontal, scaleVertical)`이다. 사슬의 `GloballyScaled`가 쓴다. 연결할 때 정해 `RetargetFrame`으로 모든 step에 준다. 그래서 골반 step이 LOD로 쉬거나 목록의 뒤에 있어도 사슬의 자리가 튀지 않는다. 골반 step이 없으면 1이다. 골반 step이 둘이면 비율도 고친 거리도 뒤의 것이 남는다. UE는 처음 것만 쓴다. 뒤에 도는 step이 대상의 골반을 정하므로 그 값이 맞다.
 
 ## 3.2 사슬의 회전 — `ChainRetargetStep`
 
@@ -47,9 +49,11 @@
 |---|---|---|
 | `isEnabled` | 참 | 거짓이면 리타깃 pose의 모양으로 부모를 따라간다 |
 | `rotationMode` | `Interpolated` | 아래 |
-| `rotationAlpha` | 1 | 0이면 리타깃 pose |
+| `rotationAlpha` | 1 | 0이면 리타깃 pose(3.5절) |
 | `translationMode` | `None` | 3.3절 |
-| `translationAlpha` | 1 | 0이면 리타깃 pose |
+| `translationAlpha` | 1 | 0이면 리타깃 pose(3.5절) |
+
+같은 사슬의 설정을 두 번 적으면 앞의 것을 쓴다.
 
 먼저 원본 사슬을 대상 사슬의 부모에 옮겨 붙인다. 리타깃 pose에서 두 부모가 어긋난 만큼은 지킨다.
 
@@ -82,6 +86,8 @@
 | `StretchNonUniformly` | 위와 같되 비율을 원본의 가장 가까운 뼈에서 잰다 |
 | `OrientAndScale` | 아래 |
 
+`GloballyScaled`와 `Absolute`의 자리는 원본에서만 나온다. 골반 step의 offset이나 바닥 맞추기로 대상의 골반을 옮겨도 이 사슬은 따라가지 않는다.
+
 `OrientAndScale`은 원본의 뼈가 가리키는 쪽과 늘어난 정도를 따른다. 본마다:
 
 1. 원본의 본은 본 수가 같으면 같은 번째, 다르면 비율이 가장 가까운 본이다. 회전 방식과 상관없다.
@@ -106,4 +112,4 @@ UE는 4의 괄호가 언제나 `D`다(1.5절). `Q`가 항등일 때, 곧 리타�
 
 ## 3.5 세기
 
-`rotationAlpha`와 `translationAlpha`는 사슬의 local에서 리타깃 pose와 섞는다. component에서 섞으면 뼈의 길이가 달라지기 때문이다. 앞에서부터 부모에 다시 잇는다.
+`rotationAlpha`와 `translationAlpha`는 사슬의 local에서 리타깃 pose와 섞는다. component에서 섞으면 뼈의 길이가 달라지기 때문이다. 앞에서부터 부모에 다시 잇는다. UE처럼 범위를 막지 않는다. 1보다 크면 움직임이 과장되고 음수면 뒤집힌다. 유한하지 않은 값이면 그 사슬만 쉬고 알린다.

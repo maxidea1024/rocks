@@ -26,7 +26,7 @@ Transform3d WithoutScale(const Transform3d& transform) noexcept {
                        Vec3d::One());
 }
 
-// bone의 component 변환이다. 본이 없으면(−1) 메시의 원점이다.
+// bone의 component 변환이다. 본이 없으면(−1) 메시의 축이다.
 Transform3d ReferenceOf(const RetargetSkeleton& skeleton, int32 bone) noexcept {
     return bone < 0 ? Transform3d::Identity()
                     : WithoutScale(skeleton.PoseComponent(static_cast<uint32>(bone)));
@@ -45,7 +45,8 @@ bool FitsToLine(RetargetRotationMode mode) noexcept {
 struct ChainPass {
     const RetargetChainSettings& settings;
     const RetargetChain& chain;
-    // 원본의 본마다의 component 변환과, 대상의 부모에 옮겨 붙인 원본 사슬과 그 부모다.
+    // 원본의 본마다의 component 변환과, 대상의 부모에 옮겨 붙인 원본 사슬과 그 부모다. 옮겨 붙인
+    // 것의 자리는 그 부모에서 잰다.
     Span<const Transform3d> source;
     Span<const Transform3d> moved;
     const Transform3d& movedParent;
@@ -161,7 +162,7 @@ void BlendWithRest(const RetargetChainSettings& settings, const Transform3d& par
                    Span<const ChainRetargetLink> links, Span<Transform3d> made) noexcept {
     const double rotationAlpha = static_cast<double>(settings.rotationAlpha);
     const double translationAlpha = static_cast<double>(settings.translationAlpha);
-    if (rotationAlpha >= 1.0 && translationAlpha >= 1.0) {
+    if (rotationAlpha == 1.0 && translationAlpha == 1.0) {
         return;
     }
 
@@ -233,8 +234,6 @@ Result<bool> ChainRetargetStep::Bind(RetargetBindContext& context) noexcept {
             continue;
         }
 
-        pair.settings.rotationAlpha = math::Clamp(pair.settings.rotationAlpha, 0.0f, 1.0f);
-        pair.settings.translationAlpha = math::Clamp(pair.settings.translationAlpha, 0.0f, 1.0f);
         if (auto bound = BindPair(context, pair); !bound) {
             return Result<bool>::Failure(bound.Error());
         }
@@ -258,7 +257,7 @@ Result<void> ChainRetargetStep::BindPair(const RetargetBindContext& context, Pai
     const Span<const uint32> targetBones = target.Bones();
     const Transform3d sourceParent = ReferenceOf(context.Source(), source.ParentBone());
     const Transform3d targetParent = ReferenceOf(context.Target(), target.ParentBone());
-    pair.parentOffset = sourceParent.RelativeToDiscardShear(targetParent);
+    pair.parentOffset = targetParent.rotation.Conjugate() * sourceParent.rotation;
 
     const auto sourceAt = [&](uint32 link) noexcept {
         return WithoutScale(context.Source().PoseComponent(sourceBones[link]));
@@ -400,8 +399,8 @@ bool ChainRetargetStep::RunPair(const Pair& pair, RetargetFrame& frame,
     const int32 parentBone = pair.target->ParentBone();
     const Transform3d parent =
         parentBone < 0 ? Transform3d::Identity() : pose.Component(static_cast<uint32>(parentBone));
-    const Transform3d movedParent =
-        Transform3d::MultiplyDiscardShear(pair.parentOffset, WithoutScale(parent));
+    const Transform3d movedParent(ik_math::Renormalize(parent.rotation) * pair.parentOffset,
+                                  Vec3d::Zero(), Vec3d::One());
     const Transform3d sourceParent =
         pair.source->ParentBone() < 0 ? Transform3d::Identity()
                                       : frame.source[static_cast<usize>(pair.source->ParentBone())];
@@ -409,11 +408,9 @@ bool ChainRetargetStep::RunPair(const Pair& pair, RetargetFrame& frame,
     const Span<Transform3d> moved = work.moved.View().Left(sourceBones.Size());
     for (usize link = 0; link < sourceBones.Size(); ++link) {
         const Transform3d& bone = frame.source[sourceBones[link]];
-        moved[link] =
-            Transform3d(turn * bone.rotation,
-                        movedParent.translation +
-                            turn.RotateVector(bone.translation - sourceParent.translation),
-                        Vec3d::One());
+        moved[link] = Transform3d(turn * bone.rotation,
+                                  turn.RotateVector(bone.translation - sourceParent.translation),
+                                  Vec3d::One());
     }
 
     const double sourceLength = CurrentLength(*pair.source, frame.source);

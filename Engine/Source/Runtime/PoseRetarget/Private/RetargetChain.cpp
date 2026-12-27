@@ -30,9 +30,10 @@ RetargetChain::RetargetChain(Allocator& allocator) noexcept
     : bones_(allocator), ratios_(allocator) {
 }
 
-Result<void> RetargetChain::Build(const IkHierarchy& hierarchy, Name name, uint32 start,
-                                  uint32 end) noexcept {
-    name_ = name;
+Result<void> RetargetChain::Build(const IkHierarchy& hierarchy, const IkRigChain& chain,
+                                  uint32 start, uint32 end) noexcept {
+    name_ = chain.name;
+    goal_ = chain.goal;
     parentBone_ = hierarchy.ParentIndex(start);
     if (auto gathered = hierarchy.GatherPath(start, end, bones_); !gathered) {
         return gathered;

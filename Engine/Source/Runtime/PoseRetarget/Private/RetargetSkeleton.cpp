@@ -133,7 +133,7 @@ Result<void> RetargetSkeleton::AddChain(const IkRigChain& chain, RetargetSide si
     }
 
     RetargetChain made(chains_.GetAllocator());
-    if (auto built = made.Build(hierarchy_, chain.name, first, last); !built) {
+    if (auto built = made.Build(hierarchy_, chain, first, last); !built) {
         return built;
     }
 

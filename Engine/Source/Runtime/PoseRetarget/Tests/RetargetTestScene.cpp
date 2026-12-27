@@ -179,7 +179,7 @@ RetargetResult RetargetScene::Run(const RetargetInput& input) noexcept {
 void FillBody(TestSkeleton& skeleton, const BodyShape& shape) noexcept {
     BodyBuilder body(skeleton, shape);
     const uint32 root = body.Add("root", -1, Vec3d::Zero());
-    const uint32 pelvis = body.Add("pelvis", static_cast<int32>(root), Vec3d(0, 0, 100));
+    const uint32 pelvis = body.Add("pelvis", static_cast<int32>(root), shape.pelvis);
     uint32 chest = pelvis;
     for (uint32 bone = 0; bone < shape.spineBones; ++bone) {
         chest = body.AddNumbered(

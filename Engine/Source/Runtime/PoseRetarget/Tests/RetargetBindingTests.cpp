@@ -130,28 +130,133 @@ TEST(RetargetBinding_ReportsRestingSteps) {
     CHECK(NearPose(reference.View(), scene.result.View(), 1.0e-4, 1.0e-5));
 }
 
-// 바닥에 있는 골반은 알리고, 움직임을 비율 없이 옮긴다.
+// 바닥에 있는 골반은 알리고, 움직인 거리만 비율 없이 옮긴다. 움직이지 않으면 리타깃 pose다.
 TEST(RetargetBinding_ReportsAPelvisOnTheFloor) {
-    for (const RetargetSide low : {RetargetSide::Source, RetargetSide::Target}) {
-        TwoBodies scene;
-        TestSkeleton& skeleton = low == RetargetSide::Source ? scene.source : scene.target;
-        skeleton.reference[1].translation.z = 0.0f;
-        skeleton.ResetPose();
-        ProbeLog seen;
-        scene.AddPelvis();
-        scene.AddStep(ProbeStep::Make(seen, scene.allocator));
-        REQUIRE(scene.Bind());
-        CHECK(scene.CountIssues(Issue::PelvisOnFloor, "pelvis") == 1);
-        const RetargetBindIssue* const issue = FindIssue(*scene.binding, Issue::PelvisOnFloor);
-        REQUIRE(issue != nullptr);
-        CHECK(issue->side == low);
-        CHECK(!issue->isResting);
-        CHECK(issue->step == 0);
-        scene.source.pose[1].translation += Vec3(5, 6, 7);
-        (void)scene.Run();
-        CHECK(seen.pelvis.scale == Vec3d::One());
-        CHECK(scene.result[1].translation == Vec3d(scene.source.pose[1].translation));
+    for (const bool isSourceLow : {false, true}) {
+        for (const bool isTargetLow : {false, true}) {
+            for (const bool isConstrained : {false, true}) {
+                if (!isSourceLow && !isTargetLow) {
+                    continue;
+                }
+
+                TwoBodies scene;
+                scene.source.reference[1].translation = Vec3(3, 4, isSourceLow ? 0.0f : 100.0f);
+                scene.target.reference[1].translation = Vec3(-9, 2, isTargetLow ? 0.0f : 50.0f);
+                scene.source.ResetPose();
+                PelvisRetargetSettings settings;
+                settings.floorConstraintWeight = isConstrained ? 1.0f : 0.0f;
+                settings.usesGroundFalloff = isConstrained;
+                ProbeLog seen;
+                scene.AddPelvis(settings);
+                scene.AddStep(ProbeStep::Make(seen, scene.allocator));
+                REQUIRE(scene.Bind());
+                const uint32 lowCount = (isSourceLow ? 1u : 0u) + (isTargetLow ? 1u : 0u);
+                CHECK(scene.CountIssues(Issue::PelvisOnFloor, "pelvis") == lowCount);
+                const RetargetBindIssue* const issue =
+                    FindIssue(*scene.binding, Issue::PelvisOnFloor);
+                REQUIRE(issue != nullptr);
+                CHECK(issue->side == (isSourceLow ? RetargetSide::Source : RetargetSide::Target));
+                CHECK(!issue->isResting);
+                CHECK(issue->step == 0);
+
+                const Vec3d rest(scene.target.reference[1].translation);
+                CHECK(scene.Run().rejectedStep == RetargetResult::None);
+                CHECK(Distance(scene.result[1].translation, rest) < 1.0e-4);
+                CHECK(seen.pelvis.scale == Vec3d::One());
+                // 기준보다 높으면 바닥에 맞추지 않는다.
+                scene.source.pose[1].translation += Vec3(5, 6, 7);
+                CHECK(scene.Run().rejectedStep == RetargetResult::None);
+                CHECK(Distance(scene.result[1].translation, rest + Vec3d(5, 6, 7)) < 1.0e-4);
+            }
+        }
     }
+}
+
+// 골반이 아닌 본을 적어도 된다.
+TEST(RetargetBinding_MovesTheNamedPelvisBones) {
+    TwoBodies scene;
+    PelvisRetargetSettings settings;
+    settings.sourceBone = scene.Intern("head");
+    settings.targetBone = scene.Intern("spine_1");
+    scene.AddPelvis(settings);
+    REQUIRE(scene.Bind());
+    CHECK(scene.binding->Issues().IsEmpty());
+    const Quatd turn = Quatd::FromUnitAxisAngle(Vec3d::UnitX(), 0.5);
+    const uint32 head = scene.source.Find("head");
+    const uint32 spine = scene.target.Find("spine_1");
+    scene.source.Turn(head, turn);
+    scene.source.pose[head].translation += Vec3(10, 0, 0);
+    (void)scene.Run();
+    const Vec3d before = scene.source.ComponentOf(scene.source.reference.View())[head].translation;
+    const Vec3d rest = scene.target.ComponentOf(scene.target.reference.View())[spine].translation;
+    CHECK(AngularDistance(scene.result[spine].rotation, turn) < 1.0e-4);
+    CHECK(Distance(scene.result[spine].translation,
+                   (before + Vec3d(10, 0, 0)) * (rest.z / before.z)) < 1.0e-3);
+    CHECK(Distance(scene.result[1].translation, Vec3d(0, 0, 100)) < 1.0e-4);
+}
+
+// 가상 본은 골반으로 쓰지 못한다. 원본에서는 된다.
+TEST(RetargetBinding_RejectsAVirtualPelvis) {
+    for (const RetargetSide side : {RetargetSide::Source, RetargetSide::Target}) {
+        TwoBodies scene;
+        (void)scene.source.AddVirtual("attach", 1);
+        (void)scene.target.AddVirtual("attach", 1);
+        PelvisRetargetSettings settings;
+        (side == RetargetSide::Source ? settings.sourceBone : settings.targetBone) =
+            scene.Intern("attach");
+        scene.AddPelvis(settings);
+        REQUIRE(scene.Bind());
+        const bool isTarget = side == RetargetSide::Target;
+        CHECK(scene.CountIssues(Issue::VirtualBone, "attach") == (isTarget ? 1u : 0u));
+        CHECK(scene.binding->Issues().Size() == (isTarget ? 1u : 0u));
+        CHECK(scene.binding->Steps().Size() == (isTarget ? 0u : 1u));
+    }
+}
+
+// 원본의 사슬은 가상 본이어도 옮긴다.
+TEST(RetargetBinding_FollowsAVirtualSourceChain) {
+    TwoBodies scene;
+    const uint32 attach = scene.source.AddVirtual("attach", 1);
+    scene.AddChain(RetargetSide::Source, "attach", "attach", "attach");
+    scene.AddChain(RetargetSide::Target, "head", "head", "head");
+    scene.Map("head", "attach");
+    scene.AddChains();
+    REQUIRE(scene.Bind());
+    CHECK(scene.binding->Issues().IsEmpty());
+    const Quatd turn = Quatd::FromUnitAxisAngle(Vec3d::UnitX(), 0.5);
+    scene.source.Turn(attach, turn);
+    (void)scene.Run();
+    CHECK(AngularDistance(scene.result[scene.target.Find("head")].rotation, turn) < 1.0e-4);
+}
+
+// 전체 비율은 마지막 골반 step의 것이고, 앞에 있는 step도 본다. 쉬는 step의 것은 쓰지 않는다.
+TEST(RetargetBinding_KeepsTheLastPelvisScale) {
+    TwoBodies scene;
+    scene.target.reference[1].translation = Vec3(0, 0, 50);
+    ProbeLog before;
+    ProbeLog after;
+    PelvisRetargetSettings first;
+    first.scaleHorizontal = 3.0f;
+    first.globalOffset = Vec3(1, 1, 1);
+    PelvisRetargetSettings second;
+    second.scaleVertical = 2.0f;
+    PelvisRetargetSettings resting;
+    resting.scaleVertical = 7.0f;
+    resting.targetBone = scene.Intern("hips");
+    scene.AddStep(ProbeStep::Make(before, scene.allocator));
+    scene.AddPelvis(first);
+    scene.AddPelvis(second);
+    scene.AddPelvis(resting);
+    scene.AddStep(ProbeStep::Make(after, scene.allocator));
+    REQUIRE(scene.Bind());
+    (void)scene.Run();
+    const Vec3d expected(0.5, 0.5, 1.0);
+    CHECK(scene.binding->PelvisScale() == expected);
+    CHECK(before.pelvis.scale == expected);
+    CHECK(after.pelvis.scale == expected);
+    CHECK(before.pelvis.correction == Vec3d::Zero());
+    CHECK(Distance(after.pelvis.correction, Vec3d(0, 0, 50)) < 1.0e-4);
+    CHECK(Distance(scene.result[1].translation, Vec3d(0, 0, 100)) < 1.0e-4);
 }
 
 // 부모의 사슬이 먼저 돌고, 한 본이 두 사슬에 들면 뒤의 것이 이긴다.
@@ -209,24 +314,35 @@ TEST(RetargetBinding_SkipsAChainWithInvalidSettings) {
     TwoBodies scene;
     scene.AddBoth("left", "clavicle_l", "hand_l");
     scene.AddBoth("right", "clavicle_r", "hand_r");
-    RetargetChainSettings settings[2];
+    scene.AddBoth("leg", "thigh_l", "foot_l");
+    RetargetChainSettings settings[3];
     settings[0].chain = scene.Intern("left");
     settings[0].rotationAlpha = NotANumber;
     settings[1].chain = scene.Intern("right");
-    settings[1].rotationAlpha = 7.0f;
+    settings[1].rotationAlpha = 2.0f;
+    settings[2].chain = scene.Intern("leg");
+    settings[2].translationAlpha = NotANumber;
     scene.AddChains(settings);
     REQUIRE(scene.Bind());
     CHECK(scene.CountIssues(Issue::InvalidSetting, "left") == 1);
-    CHECK(scene.binding->Issues().Size() == 1);
+    CHECK(scene.CountIssues(Issue::InvalidSetting, "leg") == 1);
+    CHECK(scene.binding->Issues().Size() == 2);
     CHECK(!scene.binding->Issues()[0].isResting);
     const Quatd turn = Quatd::FromUnitAxisAngle(Vec3d::UnitX(), 0.5);
     scene.source.Turn(scene.source.Find("upperarm_l"), turn);
     scene.source.Turn(scene.source.Find("upperarm_r"), turn);
-    (void)scene.Run();
+    scene.source.Turn(scene.source.Find("thigh_l"), turn);
+    CHECK(scene.Run().rejectedStep == RetargetResult::None);
     CHECK(AngularDistance(scene.result[scene.target.Find("hand_l")].rotation, Quatd::Identity()) <
           1.0e-4);
-    // 1보다 큰 세기는 1이다.
-    CHECK(AngularDistance(scene.result[scene.target.Find("hand_r")].rotation, turn) < 1.0e-4);
+    CHECK(AngularDistance(scene.result[scene.target.Find("foot_l")].rotation, Quatd::Identity()) <
+          1.0e-4);
+    // 1보다 큰 세기는 과장한다.
+    auto more = Quatd(2.0 * turn.x, 0, 0, 2.0 * turn.w - 1.0).TryNormalize();
+    REQUIRE(more.IsOk());
+    CHECK(AngularDistance(more.Value(), Quatd::Identity()) > 0.9);
+    CHECK(AngularDistance(scene.result[scene.target.Find("hand_r")].rotation, more.Value()) <
+          1.0e-4);
 }
 
 // 리타깃 pose는 메시의 기준 pose에서 골반을 옮기고 적은 본만 돌린 것이다.
@@ -262,27 +378,43 @@ TEST(RetargetPose_ChangesTheReference) {
     }
 }
 
-// 원본은 T자, 대상은 A자다. 리타깃 pose로 팔을 맞추면 T자에서 T자가 나온다.
+// 골반의 이동은 적은 회전보다 먼저 한다. 골반의 부모를 돌리면 옮긴 골반도 함께 돈다.
+TEST(RetargetPose_TurnsTheMovedPelvisWithItsParent) {
+    TwoBodies scene;
+    RetargetPose& pose = scene.Rig(RetargetSide::Target).pose;
+    pose.pelvisOffset = Vec3(10, 0, 0);
+    const Quatd turn = Quatd::FromUnitAxisAngle(Vec3d::UnitX(), 0.6);
+    REQUIRE(pose.rotations.TryPushBack({scene.Intern("root"), turn}));
+    REQUIRE(scene.Bind());
+    CHECK(Distance(scene.binding->Target().PoseComponent(1).translation,
+                   turn.RotateVector(Vec3d(10, 0, 100))) < 1.0e-4);
+}
+
+// 한쪽은 T자, 다른 쪽은 A자다. A자 쪽의 리타깃 pose로 팔을 맞추면 원본의 팔이 그대로 나온다.
 TEST(RetargetPose_MatchesDifferentReferences) {
     constexpr double Drop = 0.8;
-    RetargetScene scene;
-    const BodyShape shape;
-    FillBody(scene.source, shape);
-    FillBody(scene.target, {.armDrop = Drop});
-    AddBodyChains(scene, shape, shape);
-    scene.AddPelvis();
-    scene.AddChains();
-    RetargetPose& pose = scene.Rig(RetargetSide::Target).pose;
-    REQUIRE(pose.rotations.TryPushBack(
-        {scene.Intern("upperarm_r"), Quatd::FromUnitAxisAngle(Vec3d::UnitX(), Drop)}));
-    REQUIRE(pose.rotations.TryPushBack(
-        {scene.Intern("upperarm_l"), Quatd::FromUnitAxisAngle(Vec3d::UnitX(), -Drop)}));
-    REQUIRE(scene.Bind());
-    (void)scene.Run();
-    const Array<Transform3d> expected = scene.source.ComponentOf(scene.source.pose.View());
-    for (const StringView name : {"hand_l", "hand_r", "finger_l", "head", "toe_r"}) {
-        CHECK(Distance(scene.result[scene.target.Find(name)].translation,
-                       expected[scene.source.Find(name)].translation) < 1.0e-3);
+    for (const RetargetSide dropped : {RetargetSide::Source, RetargetSide::Target}) {
+        RetargetScene scene;
+        const BodyShape shape;
+        const BodyShape low{.armDrop = Drop};
+        const bool isSource = dropped == RetargetSide::Source;
+        FillBody(scene.source, isSource ? low : shape);
+        FillBody(scene.target, isSource ? shape : low);
+        AddBodyChains(scene, shape, shape);
+        scene.AddPelvis();
+        scene.AddChains();
+        RetargetPose& pose = scene.Rig(dropped).pose;
+        REQUIRE(pose.rotations.TryPushBack(
+            {scene.Intern("upperarm_r"), Quatd::FromUnitAxisAngle(Vec3d::UnitX(), Drop)}));
+        REQUIRE(pose.rotations.TryPushBack(
+            {scene.Intern("upperarm_l"), Quatd::FromUnitAxisAngle(Vec3d::UnitX(), -Drop)}));
+        REQUIRE(scene.Bind());
+        (void)scene.Run();
+        const Array<Transform3d> expected = scene.source.ComponentOf(scene.source.pose.View());
+        for (const StringView name : {"hand_l", "hand_r", "finger_l", "head", "toe_r"}) {
+            CHECK(Distance(scene.result[scene.target.Find(name)].translation,
+                           expected[scene.source.Find(name)].translation) < 1.0e-3);
+        }
     }
 }
 
@@ -336,6 +468,32 @@ TEST(RetargetBinding_FailsWithoutMemory) {
 
     const uint64 attempts = failing.Attempts();
     CHECK(attempts > 20);
+    for (uint64 attempt = 1; attempt <= attempts; ++attempt) {
+        test::NFailAllocator limited(scene.allocator);
+        limited.FailOnAttempt(attempt);
+        auto made = BindRetarget(scene.retarget, input, limited);
+        limited.DisableFailure();
+        CHECK(!made);
+        CHECK(made.Error() == ErrorCode::OutOfMemory);
+    }
+}
+
+// step이 적는 까닭이 처음이라 그때 메모리를 잡는다.
+TEST(RetargetBinding_FailsWithoutMemoryForAStepIssue) {
+    TwoBodies scene;
+    PelvisRetargetSettings missing;
+    missing.sourceBone = scene.Intern("hips");
+    scene.AddPelvis(missing);
+    REQUIRE(scene.ready);
+    const RetargetBindInput input{scene.source.Input(), scene.target.Input()};
+    test::NFailAllocator failing(scene.allocator);
+    {
+        auto whole = BindRetarget(scene.retarget, input, failing);
+        REQUIRE(whole.IsOk());
+        CHECK(whole.Value()->Issues().Size() == 1);
+    }
+
+    const uint64 attempts = failing.Attempts();
     for (uint64 attempt = 1; attempt <= attempts; ++attempt) {
         test::NFailAllocator limited(scene.allocator);
         limited.FailOnAttempt(attempt);
