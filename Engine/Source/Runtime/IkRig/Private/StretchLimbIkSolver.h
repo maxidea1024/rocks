@@ -34,8 +34,11 @@ private:
     // 끝 본이 start에서 pole만큼 떨어지게 모든 본을 자기 몫만큼 옮긴다.
     void ShiftAlong(StretchLimbIkWork& work, const Vec3d& pole) const noexcept;
 
-    // 기준 pose보다 접힌 만큼 가운데 본들을 바깥으로 민다.
-    void Squash(StretchLimbIkWork& work) const noexcept;
+    // 기준 pose보다 접힌 만큼 가운데 본들을 바깥으로 민다. restLength는 지금 pose의 뼈 길이 합이다.
+    void Squash(StretchLimbIkWork& work, double restLength) const noexcept;
+
+    // 접어야 하는데 거의 곧은 사슬을 조금 굽힌다. 늘이지 않을 때만 쓴다.
+    void BendStraight(StretchLimbIkWork& work, const Vec3d& pole, double restLength) const noexcept;
 
     // 뼈의 길이를 맞춘다. 끝은 되도록 end에 둔다.
     void RestoreLengths(StretchLimbIkWork& work, const Vec3d& end) const noexcept;
@@ -47,6 +50,8 @@ private:
     Array<SquashDirection> squash_;
     // 기준 pose에서 처음과 끝 사이 거리의 제곱이다.
     double referenceLengthSquared_ = 0.0;
+    // 기준 pose에서 사슬의 뼈 길이를 더한 값이다. 크기를 바꾼 뼈대와 견줄 때 쓴다.
+    double referenceReach_ = 0.0;
     usize goal_ = 0;
 };
 

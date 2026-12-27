@@ -9,6 +9,7 @@ namespace rocks {
 
 Result<bool> SetTransformIkSolver::Bind(const IkBindContext& context,
                                         IkBindReport& report) noexcept {
+    report = {};
     if (!math::IsFinite(settings_.positionAlpha) || !math::IsFinite(settings_.rotationAlpha) ||
         !math::IsFinite(settings_.alpha)) {
         report = {IkBindIssue::InvalidSetting, {}};
@@ -43,7 +44,7 @@ IkSolveOutcome SetTransformIkSolver::Solve(const IkSolveInput& input, IkPose& po
         return IkSolveOutcome::Unchanged;
     }
 
-    if (!goal.IsFinite()) {
+    if (!goal.IsUsable()) {
         return IkSolveOutcome::Rejected;
     }
 

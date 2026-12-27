@@ -128,7 +128,7 @@ TEST(LimbIk_TwoBonesMatchUnreal) {
 TEST(LimbIk_LongLimbsMatchUnreal) {
     RandomStream random(12);
     usize compared = 0;
-    for (int32 trial = 0; trial < 600; ++trial) {
+    for (int32 trial = 0; trial < 1200; ++trial) {
         LimbRig rig(random, 4 + static_cast<usize>(trial % 5));
         REQUIRE(rig.ready);
         LimbIkOptions& options = rig.settings.options;
@@ -138,6 +138,8 @@ TEST(LimbIk_LongLimbsMatchUnreal) {
         options.pullDistribution = static_cast<float>(random.NextDouble01());
         options.reachStepAlpha = static_cast<float>(0.3 + random.NextDouble01() * 0.7);
         options.maxIterations = 1 + trial % 20;
+        // 멈추는 문턱을 재는 때가 UE와 다르다. 문턱을 낮춰 되풀이하는 수를 같게 한다.
+        options.reachPrecision = 1.0e-4f;
         rig.goals[0].position = rig.Position(0) + RandomVector(random, rig.Reach() * 0.7);
         rig.goals[0].rotation = RandomRotation(random);
         compared += CompareWithReference(rig) ? 1 : 0;
@@ -357,6 +359,70 @@ TEST(LimbIk_RemembersTheBendOfAStraightLeg) {
     rig.local[0].rotation = Quat::Identity();
     work.Value()->Forget();
     CHECK(NearPoint(solve(true, true), hingeBend, 1.0e-6));
+
+    // 솔버 하나를 여럿이 쓴다. 기억은 작업 메모리마다 따로다.
+    auto other = solver.CreateWork(rig.allocator);
+    REQUIRE(other);
+    CHECK(NearPoint(solve(false, true), bentWay, 1.0e-6));
+    rig.local[1].translation.x = 0.0f;
+    rig.local[2].translation.x = 0.0f;
+    rig.Reload();
+    rig.goals[0].position = Vec3d(0.0, 0.0, 30.0);
+    CHECK(solver.Solve({rig.goals.View()}, rig.pose, *other.Value()) == IkSolveOutcome::Changed);
+    CHECK(NearPoint(LimbKneeBend(rig), hingeBend, 1.0e-6));
+    CHECK(NearPoint(solve(true, true), bentWay, 1.0e-6));
+}
+
+TEST(LimbIk_KeepsTheKneeSideOfAStraightLeg) {
+    // 곧은 다리의 엉덩이가 조금씩 흔들려도 무릎이 한쪽으로만 굽는다.
+    StraightLeg rig;
+    REQUIRE(rig.ready);
+    Vec3d first = Vec3d::Zero();
+    RandomStream random(18);
+    for (int32 frame = 0; frame < 200; ++frame) {
+        const Vec3d axis = RandomVector(random, 1.0).NormalizedOr(Vec3d::UnitX());
+        rig.local[0].rotation = Quat(Quatd::FromUnitAxisAngle(axis, 0.05 * random.NextDouble01()));
+        rig.Reload();
+        rig.goals[0].position = Vec3d(0.0, 0.0, 30.0);
+        LimbIkSolver solver(rig.settings, rig.allocator);
+        CHECK(rig.Run(solver) == IkSolveOutcome::Changed);
+        const Vec3d bend = LimbKneeBend(rig);
+        first = frame == 0 ? bend : first;
+        CHECK(Dot(first, bend) > 0.95);
+    }
+}
+
+TEST(LimbIk_FoldsAStraightLongLimb) {
+    // 곧은 사슬도 가까운 목표에 닿는다. 아주 작게 어긋난 것은 결과를 바꾸지 않는다.
+    SystemAllocator allocator;
+    LimbIkScratch scratch(allocator);
+    REQUIRE(scratch.Reserve(6));
+    for (const usize count : {usize{4}, usize{6}}) {
+        const double length = 90.0 / static_cast<double>(count - 1);
+        for (const double distance : {85.0, 60.0, 30.0}) {
+            Vec3d first[6];
+            for (const double sway : {0.0, 1.0e-6, -1.0e-6, 1.0e-3, -1.0e-3}) {
+                Vec3d joints[6];
+                for (usize joint = 0; joint < count; ++joint) {
+                    const double side = joint == 0 || joint + 1 == count ? 0.0 : sway;
+                    joints[joint] = Vec3d(side, -side, 100.0 - length * static_cast<double>(joint));
+                }
+
+                const Vec3d goal(0.0, 0.0, 100.0 - distance);
+                LimbIkOptions options;
+                options.maxIterations = 60;
+                CHECK(SolveLimb(Span<Vec3d>(joints, count), goal, Quatd::Identity(), options,
+                                scratch));
+                CHECK(Distance(joints[count - 1], goal) <= 0.1);
+                for (usize joint = 0; joint < count; ++joint) {
+                    first[joint] = sway == 0.0 ? joints[joint] : first[joint];
+                    CHECK(NearPoint(joints[joint], first[joint], 0.5));
+                    CHECK(joint == 0 ||
+                          math::Abs(Distance(joints[joint], joints[joint - 1]) - length) <= 0.01);
+                }
+            }
+        }
+    }
 }
 
 TEST(LimbIk_TwistTurnsTheKneeWithTheFoot) {

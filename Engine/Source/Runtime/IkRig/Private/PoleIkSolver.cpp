@@ -16,6 +16,7 @@ constexpr usize MinimumPoleBones = 3;
 } // namespace
 
 Result<bool> PoleIkSolver::Bind(const IkBindContext& context, IkBindReport& report) noexcept {
+    report = {};
     if (!math::IsFinite(settings_.alpha)) {
         report = {IkBindIssue::InvalidSetting, {}};
         return Result<bool>::Success(false);
@@ -52,7 +53,7 @@ IkSolveOutcome PoleIkSolver::Solve(const IkSolveInput& input, IkPose& pose,
         return IkSolveOutcome::Unchanged;
     }
 
-    if (!goal.IsFinite()) {
+    if (!goal.IsUsable()) {
         return IkSolveOutcome::Rejected;
     }
 
@@ -78,7 +79,7 @@ IkSolveOutcome PoleIkSolver::Solve(const IkSolveInput& input, IkPose& pose,
     chain.Rotate(Quatd::FromUnitAxisAngle(axis, angle));
     chain.positions.View().Last() = end;
     chain.rotations.View().Last() = endRotation;
-    return pose.MoveChain(chain_.View(), chain.positions.View(), chain.rotations.View())
+    return pose.MoveBones(chain_.View(), chain.positions.View(), chain.rotations.View())
                ? IkSolveOutcome::Changed
                : IkSolveOutcome::Rejected;
 }

@@ -11,6 +11,11 @@ bool IsStorableIkPosition(const Vec3d& position) noexcept {
     return Vec3(position).IsFinite();
 }
 
+bool IsStorableIkTransform(const Transform3d& component) noexcept {
+    return IsStorableIkPosition(component.translation) && component.rotation.IsFinite() &&
+           Vec3(component.scale).IsFinite();
+}
+
 // 상대 변환을 구할 때 0으로 보는 크기가 있는지 본다(Transform3d::RelativeToDiscardShear와 같은
 // 기준).
 bool HasZeroIkScale(const Vec3d& scale) noexcept {
@@ -56,7 +61,7 @@ void IkPose::Store(Span<Transform3f> local) const noexcept {
 }
 
 bool IkPose::MoveBone(uint32 bone, const Transform3d& component) noexcept {
-    if (!IsStorableIkPosition(component.translation) || !component.rotation.IsFinite()) {
+    if (!IsStorableIkTransform(component)) {
         return false;
     }
 
@@ -70,7 +75,12 @@ bool IkPose::MoveBone(uint32 bone, const Transform3d& component) noexcept {
 }
 
 bool IkPose::MoveBoneOnly(uint32 bone, const Transform3d& component) noexcept {
-    if (!IsStorableIkPosition(component.translation) || !component.rotation.IsFinite()) {
+    // 크기에 0이 있으면 자식을 제자리에 둘 수 없다.
+    if (HasZeroIkScale(component.scale)) {
+        return MoveBone(bone, component);
+    }
+
+    if (!IsStorableIkTransform(component)) {
         return false;
     }
 
@@ -86,34 +96,35 @@ bool IkPose::MoveBoneOnly(uint32 bone, const Transform3d& component) noexcept {
     return true;
 }
 
-bool IkPose::MoveChain(Span<const uint32> chain, Span<const Vec3d> positions,
+bool IkPose::MoveBones(Span<const uint32> bones, Span<const Vec3d> positions,
                        Span<const Quatd> rotations) noexcept {
-    ROCKS_ASSERT(!chain.IsEmpty() && positions.Size() == chain.Size() &&
-                 rotations.Size() == chain.Size());
-    for (usize link = 0; link < chain.Size(); ++link) {
-        if (!IsStorableIkPosition(positions[link]) || !rotations[link].IsFinite()) {
+    ROCKS_ASSERT(!bones.IsEmpty() && positions.Size() == bones.Size() &&
+                 rotations.Size() == bones.Size());
+    for (usize index = 0; index < bones.Size(); ++index) {
+        if (!IsStorableIkPosition(positions[index]) || !rotations[index].IsFinite()) {
             return false;
         }
     }
 
-    for (usize link = 0; link < chain.Size(); ++link) {
-        Transform3d& component = component_[chain[link]];
-        component.translation = positions[link];
-        component.rotation = rotations[link];
-        UpdateLocal(chain[link]);
-    }
-
-    // 가지의 차례에서 사슬의 본은 사슬의 차례대로 나온다.
-    usize link = 1;
-    for (const uint32 below : hierarchy_->Descendants(chain[0])) {
-        if (link < chain.Size() && below == chain[link]) {
-            ++link;
-            continue;
+    const auto place = [&](usize index) noexcept {
+        Transform3d& component = component_[bones[index]];
+        component.translation = positions[index];
+        component.rotation = rotations[index];
+        UpdateLocal(bones[index]);
+    };
+    place(0);
+    // 부모가 늘 먼저 나오므로 한 번 훑으면 된다.
+    usize next = 1;
+    for (const uint32 below : hierarchy_->Descendants(bones[0])) {
+        if (next < bones.Size() && below == bones[next]) {
+            place(next);
+            ++next;
+        } else {
+            UpdateComponent(below);
         }
-
-        UpdateComponent(below);
     }
 
+    ROCKS_ASSERT(next == bones.Size());
     return true;
 }
 
@@ -125,7 +136,9 @@ void IkPose::UpdateLocal(uint32 bone) noexcept {
     }
 
     const Transform3d& parentComponent = component_[static_cast<usize>(parent)];
-    if (!HasZeroIkScale(parentComponent.scale)) {
+    if (HasZeroIkScale(parentComponent.scale)) {
+        UpdateComponent(bone);
+    } else {
         local_[bone] = component_[bone].RelativeToDiscardShear(parentComponent);
     }
 }

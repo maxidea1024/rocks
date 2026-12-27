@@ -1,6 +1,7 @@
 #include "IkMath.h"
 
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Math/VectorUtility.h>
 
 namespace rocks::ik_detail {
@@ -47,6 +48,22 @@ Vec3d AxisOf(const Quatd& rotation, IkAxis axis) noexcept {
     }
 
     return Vec3d::Zero();
+}
+
+Quatd Renormalize(const Quatd& rotation) noexcept {
+    auto normalized = rotation.TryNormalize();
+    return normalized ? normalized.Value() : rotation;
+}
+
+Quatd ScaleRotation(const Quatd& rotation, const Vec3& axisAlpha) noexcept {
+    auto angles = Rotator<double>::TryFromQuaternion(rotation);
+    if (!angles) {
+        return Quatd::Identity();
+    }
+
+    return Rotator<double>(angles.Value().pitch * axisAlpha.y, angles.Value().yaw * axisAlpha.z,
+                           angles.Value().roll * axisAlpha.x)
+        .ToQuaternion();
 }
 
 } // namespace rocks::ik_detail

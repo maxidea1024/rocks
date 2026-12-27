@@ -24,9 +24,17 @@ int32 FindMovableBone(const IkBindContext& context, Name name, IkBindReport& rep
 
 int32 FindGoal(const IkBindContext& context, Name name, IkBindReport& report) noexcept {
     for (usize index = 0; index < context.goals.Size() && name != Name{}; ++index) {
-        if (context.goals[index].goal == name) {
-            return static_cast<int32>(index);
+        if (context.goals[index].goal != name) {
+            continue;
         }
+
+        // 계산하지 않는 본은 기준 pose에 머물러 있어 목표와 섞거나 견줄 수 없다.
+        if (!context.hierarchy.IsEvaluated(context.goals[index].bone)) {
+            report = {IkBindIssue::BoneNotEvaluated, name};
+            return -1;
+        }
+
+        return static_cast<int32>(index);
     }
 
     report = {IkBindIssue::MissingGoal, name};

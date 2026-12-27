@@ -1,6 +1,7 @@
 #include "StretchLimbIkSolver.h"
 
 #include "IkBinding.h"
+#include "IkChainBend.h"
 #include "IkChainWork.h"
 #include "IkMath.h"
 
@@ -59,6 +60,7 @@ void HoldStretchLength(Vec3d& joint, const Vec3d& anchor, double length) noexcep
 
 Result<bool> StretchLimbIkSolver::Bind(const IkBindContext& context,
                                        IkBindReport& report) noexcept {
+    report = {};
     if (!math::IsFinite(settings_.maxStretchDistance) ||
         !math::IsFinite(settings_.stretchStartPercent) ||
         !math::IsFinite(settings_.endRotationAlpha) || !math::IsFinite(settings_.squashStrength)) {
@@ -96,7 +98,12 @@ Result<bool> StretchLimbIkSolver::Bind(const IkBindContext& context,
     const Vec3d pole = hierarchy.ReferenceComponent(chain_.View().Last()).translation - start;
     referenceLengthSquared_ = pole.LengthSquared();
     const bool hasPole = referenceLengthSquared_ >= MinimumReferenceLengthSquared;
+    referenceReach_ = 0.0;
     for (usize link = 0; link < chain_.Size(); ++link) {
+        referenceReach_ +=
+            link == 0 ? 0.0
+                      : Distance(hierarchy.ReferenceComponent(chain_[link]).translation,
+                                 hierarchy.ReferenceComponent(chain_[link - 1]).translation);
         // 처음과 끝이 겹친 사슬은 본의 차례로 고르게 나눈다.
         const Vec3d offset = hierarchy.ReferenceComponent(chain_[link]).translation - start;
         alongChain_[link] =
@@ -106,18 +113,22 @@ Result<bool> StretchLimbIkSolver::Bind(const IkBindContext& context,
 
     for (const StretchLimbIkBone& setting : settings_.bones) {
         const int32 bone = hierarchy.FindBone(setting.bone);
+        if (bone < 0 || !setting.squashDirection.IsFinite()) {
+            report = {bone < 0 ? IkBindIssue::MissingBone : IkBindIssue::InvalidSetting,
+                      setting.bone};
+            continue;
+        }
+
         bool isFound = false;
         for (usize link = 0; link < chain_.Size(); ++link) {
-            if (static_cast<int32>(chain_[link]) == bone && setting.squashDirection.IsFinite()) {
+            if (static_cast<int32>(chain_[link]) == bone) {
                 squash_[link] = {Vec3d(setting.squashDirection), true};
                 isFound = true;
             }
         }
 
         if (!isFound) {
-            report = {setting.squashDirection.IsFinite() ? IkBindIssue::MissingBone
-                                                         : IkBindIssue::InvalidSetting,
-                      setting.bone};
+            report = {IkBindIssue::BoneNotInChain, setting.bone};
         }
     }
 
@@ -155,7 +166,7 @@ IkSolveOutcome StretchLimbIkSolver::Solve(const IkSolveInput& input, IkPose& pos
         return IkSolveOutcome::Unchanged;
     }
 
-    if (!goal.IsFinite()) {
+    if (!goal.IsUsable()) {
         return IkSolveOutcome::Rejected;
     }
 
@@ -182,7 +193,11 @@ IkSolveOutcome StretchLimbIkSolver::Solve(const IkSolveInput& input, IkPose& pos
                                  restLength * static_cast<double>(settings_.stretchStartPercent))
             : toGoal;
     ShiftAlong(limb, unstretched);
-    Squash(limb);
+    Squash(limb, restLength);
+    if (!settings_.allowsStretching) {
+        BendStraight(limb, toGoal, restLength);
+    }
+
     RestoreLengths(limb, start + unstretched);
     if (settings_.allowsStretching) {
         ShiftAlong(limb,
@@ -202,7 +217,7 @@ IkSolveOutcome StretchLimbIkSolver::Solve(const IkSolveInput& input, IkPose& pos
     Quatd& endRotation = limb.rotations.View().Last();
     endRotation = ik_detail::BlendRotation(endRotation, goal.rotation,
                                            static_cast<double>(settings_.endRotationAlpha));
-    return pose.MoveChain(chain_.View(), limb.positions.View(), limb.rotations.View())
+    return pose.MoveBones(chain_.View(), limb.positions.View(), limb.rotations.View())
                ? IkSolveOutcome::Changed
                : IkSolveOutcome::Rejected;
 }
@@ -214,18 +229,21 @@ void StretchLimbIkSolver::ShiftAlong(StretchLimbIkWork& work, const Vec3d& pole)
     }
 }
 
-void StretchLimbIkSolver::Squash(StretchLimbIkWork& work) const noexcept {
+void StretchLimbIkSolver::Squash(StretchLimbIkWork& work, double restLength) const noexcept {
     const Vec3d start = work.positions[0];
     const Vec3d pole = work.positions.View().Last() - start;
     const double lengthSquared = math::Max(MinimumSquashLengthSquared, pole.LengthSquared());
-    if (settings_.squashMode == StretchLimbSquashMode::None ||
-        lengthSquared >= referenceLengthSquared_) {
+    // 크기를 바꾼 뼈대에서는 접지 않은 길이도 그만큼 다르다.
+    const double fullLengthSquared =
+        referenceReach_ > 0.0 ? referenceLengthSquared_ * math::Square(restLength / referenceReach_)
+                              : referenceLengthSquared_;
+    if (settings_.squashMode == StretchLimbSquashMode::None || lengthSquared >= fullLengthSquared) {
         return;
     }
 
     const Vec3d direction = ik_detail::SafeNormal(pole);
-    const double amount = static_cast<double>(settings_.squashStrength) *
-                          (1.0 - lengthSquared / referenceLengthSquared_);
+    const double amount =
+        static_cast<double>(settings_.squashStrength) * (1.0 - lengthSquared / fullLengthSquared);
     for (usize link = 1; link + 1 < chain_.Size(); ++link) {
         const Vec3d offset = work.positions[link] - start;
         const Vec3d outward =
@@ -235,6 +253,25 @@ void StretchLimbIkSolver::Squash(StretchLimbIkWork& work) const noexcept {
         work.positions[link] +=
             outward * (amount * StretchSquashShape(settings_.squashMode, alongChain_[link]));
     }
+}
+
+void StretchLimbIkSolver::BendStraight(StretchLimbIkWork& work, const Vec3d& pole,
+                                       double restLength) const noexcept {
+    const Vec3d direction = ik_detail::SafeNormal(pole);
+    if (direction == Vec3d::Zero() || pole.Length() >= restLength) {
+        return;
+    }
+
+    double offset = 0.0;
+    const Vec3d middle = work.positions[ik_detail::FarthestFromLine(
+                             work.positions.View(), work.positions[0] + pole, offset)] -
+                         work.positions[0];
+    const Vec3d bent = (middle - ProjectOntoUnit(middle, direction))
+                           .NormalizedOr(Vec3d::Zero(), ik_detail::MinimumBendOffset);
+    ik_detail::BendStraightChain(
+        work.positions.View(),
+        bent != Vec3d::Zero() ? bent : ik_detail::StraightLimbBend(direction, work.rotations[0]),
+        offset, restLength);
 }
 
 void StretchLimbIkSolver::RestoreLengths(StretchLimbIkWork& work, const Vec3d& end) const noexcept {

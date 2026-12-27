@@ -52,17 +52,19 @@ public:
 
     // 아래 셋은 본을 옮긴다. 자리는 component 공간이고 회전은 길이가 1이어야 한다. 옮길 자리가
     // 유한하지 않거나 float으로 담을 수 없으면 아무것도 바꾸지 않고 거짓을 준다. 부모의 크기에
-    // 0이 있는 본은 local을 구할 수 없어 local이 그대로다.
+    // 0이 있는 본은 local을 구할 수 없어 옮기지 않고 부모를 따라간다.
 
     // 본 하나를 옮긴다. 아래의 본이 모두 따라 움직인다.
     bool MoveBone(uint32 bone, const Transform3d& component) noexcept;
 
-    // 본 하나만 옮긴다. 자식은 component 공간에서 제자리에 있다.
+    // 본 하나만 옮긴다. 자식은 component 공간에서 제자리에 있다. 본의 크기에 0이 있으면 그럴 수
+    // 없어 자식이 따라 움직인다.
     bool MoveBoneOnly(uint32 bone, const Transform3d& component) noexcept;
 
-    // 사슬의 본을 한꺼번에 옮긴다. chain은 조상에서 자손의 차례이고 서로 부모와 자식이어야 한다.
-    // 크기 변환은 그대로다. 사슬에 없는 자식은 따라 움직인다.
-    bool MoveChain(Span<const uint32> chain, Span<const Vec3d> positions,
+    // 본 여럿을 한꺼번에 옮긴다. bones의 첫 본은 나머지의 조상이고, 나머지는 그 본의
+    // IkHierarchy::Descendants와 같은 차례여야 한다(조상에서 자손으로 내려가는 사슬은 늘 그렇다).
+    // 크기 변환은 그대로다. bones에 없는 자손은 부모를 따라 움직인다.
+    bool MoveBones(Span<const uint32> bones, Span<const Vec3d> positions,
                    Span<const Quatd> rotations) noexcept;
 
 private:

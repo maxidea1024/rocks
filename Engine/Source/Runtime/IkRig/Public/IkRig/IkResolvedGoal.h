@@ -12,8 +12,9 @@ struct IkResolvedGoal {
     Quatd rotation;
     bool isEnabled = false;
 
-    bool IsFinite() const noexcept {
-        return position.IsFinite() && rotation.IsFinite();
+    // 유한하고 float으로 담을 수 있는 자리인지 본다. 아니면 솔버가 버린다.
+    bool IsUsable() const noexcept {
+        return Vec3(position).IsFinite() && rotation.IsFinite();
     }
 };
 

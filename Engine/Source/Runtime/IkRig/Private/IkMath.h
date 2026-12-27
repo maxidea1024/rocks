@@ -25,4 +25,10 @@ Quatd BlendRotation(const Quatd& from, const Quatd& to, double alpha) noexcept;
 // rotation으로 돌린 축이다. None이면 0 벡터다.
 Vec3d AxisOf(const Quatd& rotation, IkAxis axis) noexcept;
 
+// 길이를 1로 맞춘다. 맞출 수 없으면 그대로다.
+Quatd Renormalize(const Quatd& rotation) noexcept;
+
+// 축마다 정도를 곱한 회전이다. 각은 X, Y, Z 축의 순서로 잰다(UE Euler).
+Quatd ScaleRotation(const Quatd& rotation, const Vec3& axisAlpha) noexcept;
+
 } // namespace rocks::ik_detail

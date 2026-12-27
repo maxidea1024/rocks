@@ -1,6 +1,6 @@
+#include "IkChainBend.h"
 #include "IkMath.h"
 
-#include <Base/InitializerList.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/VectorUtility.h>
@@ -11,10 +11,10 @@ namespace rocks {
 namespace {
 
 using ik_detail::AxisOf;
+using ik_detail::MinimumBendOffset;
 using ik_detail::SafeNormal;
+using ik_detail::StraightLimbBend;
 
-// 무릎이 다리의 선에서 이보다 가까우면 굽은 쪽을 모르는 것으로 본다(cm).
-constexpr double MinimumBendOffset = 0.01;
 // 허벅지와 다리의 방향이 이보다 나란하면 굽은 쪽을 믿지 않는다.
 constexpr double StraightLimbDot = 0.99;
 // 관절이 이보다 많고 slop이 이보다 크면 앞뒤로 당긴 결과의 평균을 쓴다.
@@ -39,19 +39,6 @@ struct LimbReach {
     double sinMinAngle = 0.0;
     bool limitsRotation = false;
 };
-
-// 굽은 쪽을 알 길이 없을 때의 방향이다. 다리와 가장 덜 나란한 시작 본의 축으로 정한다.
-Vec3d StraightLimbBend(const Vec3d& limbDirection, const Quatd& startRotation) noexcept {
-    Vec3d best = startRotation.GetAxisX();
-    for (const IkAxis axis : {IkAxis::Y, IkAxis::Z}) {
-        const Vec3d candidate = AxisOf(startRotation, axis);
-        if (math::Abs(Dot(candidate, limbDirection)) < math::Abs(Dot(best, limbDirection))) {
-            best = candidate;
-        }
-    }
-
-    return SafeNormal(Cross(best, limbDirection));
-}
 
 // 무릎이 다리의 선에서 벗어날 방향이다(단위, limbDirection에 수직).
 Vec3d LimbBendDirection(const Vec3d& hipToKnee, const Vec3d& limbDirection, double upperLength,
@@ -267,8 +254,24 @@ void OrientLimbPlanes(Span<const Vec3d> joints, const Vec3d& goal, Span<Vec3d> p
     }
 }
 
+// 접어야 하는데 거의 곧은 다리를 조금 굽힌다.
+void BendStraightLimb(Span<Vec3d> joints, const Vec3d& goal, const Quatd& startRotation,
+                      IkAxis hingeAxis, double chainLength) noexcept {
+    const Vec3d direction = SafeNormal(goal - joints[0]);
+    if (direction == Vec3d::Zero() || Distance(goal, joints[0]) >= chainLength) {
+        return;
+    }
+
+    double offset = 0.0;
+    const Vec3d knee = joints[ik_detail::FarthestFromLine(joints, goal, offset)] - joints[0];
+    const Vec3d bend =
+        LimbBendDirection(knee, direction, knee.Length(), startRotation, hingeAxis, nullptr);
+    ik_detail::BendStraightChain(joints, bend, offset, chainLength);
+}
+
 // 관절 넷 이상을 되풀이해 푼다(FABRIK).
-void SolveLongLimb(Span<Vec3d> joints, const Vec3d& goal, const LimbIkOptions& options,
+void SolveLongLimb(Span<Vec3d> joints, const Vec3d& goal, const Quatd& startRotation,
+                   double chainLength, const LimbIkOptions& options,
                    LimbIkScratch& scratch) noexcept {
     const double minAngle = math::DegreesToRadians(
         static_cast<double>(math::Clamp(options.minRotationAngle, 0.0f, MaximumMinRotationAngle)));
@@ -279,12 +282,13 @@ void SolveLongLimb(Span<Vec3d> joints, const Vec3d& goal, const LimbIkOptions& o
     reach.cosMinAngle = math::Cos(minAngle);
     reach.sinMinAngle = math::Sin(minAngle);
     reach.limitsRotation = options.limitsRotation;
+    const usize last = joints.Size() - 1;
+    const Vec3d hip = joints[0];
+    BendStraightLimb(joints, goal, startRotation, options.hingeAxis, chainLength);
     if (reach.limitsRotation) {
         OrientLimbPlanes(joints, goal, scratch.planes.View());
     }
 
-    const usize last = joints.Size() - 1;
-    const Vec3d hip = joints[0];
     reach.straightDirection =
         (goal - hip).NormalizedOr((joints[last] - hip).NormalizedOr(Vec3d::Up()));
     const double precision =
@@ -384,7 +388,7 @@ bool SolveLimb(Span<Vec3d> joints, const Vec3d& goal, const Quatd& startRotation
                                 scratch.lengths.View(), memory);
     }
 
-    SolveLongLimb(joints, goal, options, scratch);
+    SolveLongLimb(joints, goal, startRotation, total, options, scratch);
     return true;
 }
 

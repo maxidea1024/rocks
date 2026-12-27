@@ -5,6 +5,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 
 namespace rocks {
@@ -102,11 +103,18 @@ TEST(StretchLimbIk_MatchesUnreal) {
         Transform3d reference[MaximumReferenceBones];
         Vec3d rest[MaximumReferenceBones];
         double lengths[MaximumReferenceBones] = {};
+        double restReach = 0.0;
         for (usize joint = 0; joint < rig.count; ++joint) {
             const uint32 bone = static_cast<uint32>(joint);
             reference[joint] = rig.pose.Component(bone);
             rest[joint] = rig.hierarchy.ReferenceComponent(bone).translation;
             lengths[joint] = joint == 0 ? 0.0 : rig.Length(joint);
+            restReach += joint == 0 ? 0.0 : Distance(rest[joint], rest[joint - 1]);
+        }
+
+        // UE는 접은 정도를 기준 pose의 길이로 잰다. 여기서는 지금 뼈의 길이에 맞춰 잰다.
+        for (usize joint = 0; joint < rig.count; ++joint) {
+            rest[joint] *= rig.Reach() / restReach;
         }
 
         rig.goals[0].position = rig.Position(0) + RandomVector(random, rig.Reach() * 1.2);
@@ -164,6 +172,82 @@ TEST(StretchLimbIk_KeepsTheLengthsWithoutStretching) {
             }
         }
     }
+}
+
+TEST(StretchLimbIk_FoldsAStraightChainWithoutStretching) {
+    for (const usize boneCount : {3u, 4u, 5u}) {
+        StraightArm rig(boneCount);
+        REQUIRE(rig.ready);
+        const double reach = 50.0 * static_cast<double>(boneCount - 1);
+        rig.settings.allowsStretching = false;
+        rig.settings.squashMode = StretchLimbSquashMode::None;
+        rig.settings.iterations = 100;
+        for (const double percent : {0.98, 0.8, 0.5}) {
+            rig.Reload();
+            rig.goals[0].position = Vec3d(0.0, 0.0, -reach * percent);
+            CHECK(rig.Solve() == IkSolveOutcome::Changed);
+            CHECK(NearPoint(rig.Position(static_cast<uint32>(boneCount) - 1), rig.goals[0].position,
+                            0.5));
+            for (uint32 bone = 1; bone < boneCount; ++bone) {
+                CHECK(math::Abs(Distance(rig.Position(bone), rig.Position(bone - 1)) - 50.0) <=
+                      1.0e-3);
+            }
+        }
+    }
+}
+
+TEST(StretchLimbIk_MeasuresTheSquashAgainstTheScaledChain) {
+    // 크기를 반으로 줄인 팔이다. 접지 않고 돌리기만 하면 옆으로 밀리지 않는다.
+    for (const float scale : {0.5f, 1.0f, 3.0f}) {
+        StraightArm rig(4);
+        REQUIRE(rig.ready);
+        rig.settings.stretchStartPercent = 1.0f;
+        rig.local[0].scale = Vec3::Splat(scale);
+        rig.Reload();
+        const double length = 50.0 * static_cast<double>(scale);
+        rig.goals[0].position = Vec3d(3.0 * length, 0.0, 0.0);
+        CHECK(rig.Solve() == IkSolveOutcome::Changed);
+        for (uint32 bone = 0; bone < 4; ++bone) {
+            CHECK(NearPoint(rig.Position(bone), Vec3d(length * bone, 0.0, 0.0), 1.0e-3));
+        }
+    }
+}
+
+TEST(StretchLimbIk_SquashDirectionTurnsWithTheBone) {
+    // 방향은 본의 축으로 적는다. 본이 90도 돌아 있으면 미는 쪽도 돈다.
+    StraightArm rig;
+    REQUIRE(rig.ready);
+    rig.settings.iterations = 0;
+    REQUIRE(rig.settings.bones.TryPushBack({rig.Intern("b1"), Vec3::UnitY()}));
+    rig.local[1].rotation = Quat::FromUnitAxisAngle(Vec3::Up(), math::HalfPi<float>);
+    rig.Reload();
+    rig.goals[0].position = Vec3d(0.0, 0.0, -60.0);
+    CHECK(rig.Solve() == IkSolveOutcome::Changed);
+    CHECK(NearPoint(rig.Position(1), Vec3d(-32.0, 0.0, -30.0), 1.0e-4));
+}
+
+TEST(StretchLimbIk_ReportsBonesItDoesNotUse) {
+    StraightArm rig;
+    rig.Add("aside", 0, Vec3(5.0f, 0.0f, 0.0f));
+    REQUIRE(rig.Finish());
+    const auto reportOf = [&rig](StringView bone, const Vec3& direction) noexcept {
+        StretchLimbIkSettings settings(rig.allocator);
+        settings.startBone = rig.settings.startBone;
+        settings.endBone = rig.settings.endBone;
+        settings.goal = rig.settings.goal;
+        CHECK(settings.bones.TryPushBack({rig.Intern(bone), direction}));
+        StretchLimbIkSolver solver(Move(settings), rig.allocator);
+        // 그 설정만 쓰지 않는다. 솔버는 돈다.
+        CHECK(rig.Bind(solver));
+        CHECK(rig.report.issue == IkBindIssue::None || rig.report.name == rig.Intern(bone));
+        return rig.report.issue;
+    };
+
+    CHECK(reportOf("b1", Vec3::UnitY()) == IkBindIssue::None);
+    CHECK(reportOf("aside", Vec3::UnitY()) == IkBindIssue::BoneNotInChain);
+    CHECK(reportOf("none", Vec3::UnitY()) == IkBindIssue::MissingBone);
+    CHECK(reportOf("b1", Vec3(platform::PlatformMath::QuietNaN<float>(), 0.0f, 0.0f)) ==
+          IkBindIssue::InvalidSetting);
 }
 
 TEST(StretchLimbIk_SquashesAlongTheGivenAxis) {

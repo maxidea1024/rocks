@@ -28,9 +28,9 @@ public:
     IkSolver& operator=(const IkSolver&) = delete;
     virtual ~IkSolver() noexcept = default;
 
-    // 본과 목표의 이름을 번호로 바꾼다. 거짓이면 이 메시에서 쉰다(report에 까닭). 참인데
-    // report에 까닭이 있으면 그 목표나 본 설정만 빼고 돈다. 오류: OutOfMemory. 거짓이나 오류면
-    // Solve를 부르지 않는다.
+    // 본과 목표의 이름을 번호로 바꾼다. report는 지우고 새로 적는다. 까닭이 여럿이면 마지막 것이다.
+    // 거짓이면 이 메시에서 쉰다(report에 까닭). 참인데 report에 까닭이 있으면 그 목표나 본 설정만
+    // 빼고 돈다. 오류: OutOfMemory. 거짓이나 오류면 Solve를 부르지 않는다.
     virtual Result<bool> Bind(const IkBindContext& context, IkBindReport& report) noexcept = 0;
 
     // Bind가 참을 준 뒤에 부른다. 다시 연결하면 work도 다시 만든다. 오류: OutOfMemory.

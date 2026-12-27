@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Assert.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Quaternion.h>
@@ -29,6 +30,7 @@ public:
 
     // chain의 component 자리를 담는다.
     void Read(const IkPose& pose, Span<const uint32> chain) noexcept {
+        ROCKS_ASSERT(chain.Size() == positions.Size());
         for (usize link = 0; link < chain.Size(); ++link) {
             positions[link] = pose.Component(chain[link]).translation;
             rotations[link] = pose.Component(chain[link]).rotation;

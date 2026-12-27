@@ -108,6 +108,8 @@ TEST(PoleIk_LeavesUndecidedLimbsAlone) {
     CHECK(rig.Solve(Vec3d(0.0, 0.0, 500.0)) == IkSolveOutcome::Unchanged);
     CHECK(rig.Solve(Vec3d(0.0, 0.0, 100.0)) == IkSolveOutcome::Unchanged);
     CHECK(rig.Solve(Vec3d(400.0, 0.0, 0.0)) == IkSolveOutcome::Unchanged);
+    // 아주 멀리 있는 목표가 선에서 조금 벗어난 것은 방향이 아니다.
+    CHECK(rig.Solve(Vec3d(0.0, 1.0e-3, 1.0e6)) == IkSolveOutcome::Unchanged);
     PoleIkSolver solver(rig.settings, rig.allocator);
     rig.Reload();
     rig.goals[0] = {Vec3d(0.0, 300.0, 0.0), Quatd::Identity(), false};

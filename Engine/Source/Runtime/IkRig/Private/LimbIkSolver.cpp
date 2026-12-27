@@ -48,6 +48,7 @@ bool AimLimb(IkChainWork& work, const Vec3d& goal) noexcept {
 } // namespace
 
 Result<bool> LimbIkSolver::Bind(const IkBindContext& context, IkBindReport& report) noexcept {
+    report = {};
     LimbIkOptions& options = settings_.options;
     if (!math::IsFinite(options.reachPrecision) || !math::IsFinite(options.minRotationAngle) ||
         !math::IsFinite(options.pullDistribution) || !math::IsFinite(options.reachStepAlpha)) {
@@ -98,7 +99,7 @@ IkSolveOutcome LimbIkSolver::Solve(const IkSolveInput& input, IkPose& pose,
         return IkSolveOutcome::Unchanged;
     }
 
-    if (!goal.IsFinite()) {
+    if (!goal.IsUsable()) {
         return IkSolveOutcome::Rejected;
     }
 
@@ -146,7 +147,7 @@ IkSolveOutcome LimbIkSolver::Solve(const IkSolveInput& input, IkPose& pose,
     }
 
     limb.rotations[last] = goal.rotation;
-    if (!pose.MoveChain(chain_.View(), limb.positions.View(), limb.rotations.View())) {
+    if (!pose.MoveBones(chain_.View(), limb.positions.View(), limb.rotations.View())) {
         return IkSolveOutcome::Rejected;
     }
 

@@ -224,7 +224,7 @@ TEST(IkPose_MoveBoneOnlyLeavesTheChildren) {
     CHECK(!SameTransform(stored[3], rig.local[3]) && !SameTransform(stored[4], rig.local[4]));
 }
 
-TEST(IkPose_MoveChainCarriesOtherChildren) {
+TEST(IkPose_MoveBonesCarriesOtherChildren) {
     BranchedRig rig;
     REQUIRE(rig.Finish());
     const uint32 chain[] = {0, 1, 3};
@@ -238,7 +238,7 @@ TEST(IkPose_MoveChainCarriesOtherChildren) {
 
     const Transform3d headLocal = rig.pose.Local(4);
     const Transform3d footLocal = rig.pose.Local(6);
-    REQUIRE(rig.pose.MoveChain(chain, positions, rotations));
+    REQUIRE(rig.pose.MoveBones(chain, positions, rotations));
     CHECK(rig.IsConsistent());
     for (usize link = 0; link < 3; ++link) {
         CHECK(rig.Position(chain[link]) == positions[link]);
@@ -264,16 +264,20 @@ TEST(IkPose_RejectsValuesItCannotStore) {
         CHECK(!rig.pose.MoveBone(1, moved));
         CHECK(!rig.pose.MoveBoneOnly(1, moved));
         positions[1].z = wrong;
-        CHECK(!rig.pose.MoveChain(chain, positions, rotations));
+        CHECK(!rig.pose.MoveBones(chain, positions, rotations));
         positions[1] = rig.Position(3);
     }
 
+    Transform3d stretched = rig.pose.Component(1);
+    stretched.scale.x = 1.0e60;
+    CHECK(!rig.pose.MoveBone(1, stretched));
+    CHECK(!rig.pose.MoveBoneOnly(1, stretched));
     Transform3d turned = rig.pose.Component(1);
     turned.rotation.w = platform::PlatformMath::QuietNaN<double>();
     CHECK(!rig.pose.MoveBone(1, turned));
     CHECK(!rig.pose.MoveBoneOnly(1, turned));
     rotations[0] = turned.rotation;
-    CHECK(!rig.pose.MoveChain(chain, positions, rotations));
+    CHECK(!rig.pose.MoveBones(chain, positions, rotations));
     Transform3f stored[8];
     rig.pose.Store(stored);
     for (usize bone = 0; bone < 8; ++bone) {
@@ -281,7 +285,7 @@ TEST(IkPose_RejectsValuesItCannotStore) {
     }
 }
 
-TEST(IkPose_KeepsTheLocalUnderAZeroScale) {
+TEST(IkPose_StaysWithAParentOfZeroScale) {
     TestRig rig;
     rig.Add("root", -1, Vec3::Zero(), Quat::Identity(), Vec3(1.0f, 0.0f, 1.0f));
     rig.Add("child", 0, Vec3(1.0f, 2.0f, 3.0f));
@@ -291,6 +295,15 @@ TEST(IkPose_KeepsTheLocalUnderAZeroScale) {
     REQUIRE(rig.pose.MoveBone(1, moved));
     CHECK(rig.pose.Local(1).translation == Vec3d(1.0, 2.0, 3.0));
     CHECK(rig.pose.Local(1).scale == Vec3d::One());
+    CHECK(rig.Position(1) == Vec3d(1.0, 0.0, 3.0));
+    CHECK(rig.IsConsistent());
+
+    // 자식을 제자리에 둘 수 없으므로 함께 옮긴다.
+    Transform3d root = rig.pose.Component(0);
+    root.translation = Vec3d(0.0, 0.0, 7.0);
+    REQUIRE(rig.pose.MoveBoneOnly(0, root));
+    CHECK(rig.Position(1) == Vec3d(1.0, 0.0, 10.0));
+    CHECK(rig.IsConsistent());
 }
 
 TEST(IkPose_KeepsTheOldBonesWithoutMemory) {

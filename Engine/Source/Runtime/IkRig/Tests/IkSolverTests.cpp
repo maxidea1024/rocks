@@ -49,6 +49,7 @@ struct SolverRig : TestRig {
         rawBoneCount = 7;
         evaluated[6] = false;
         AddGoal("goal", 3);
+        AddGoal("culledGoal", 6);
         Finish();
     }
 
@@ -134,6 +135,13 @@ TEST(IkSolver_ReportsWhyItCannotBind) {
         CHECK(rig.FailsWith(kind, "virtual", "foot", "goal", IkBindIssue::VirtualBone, "virtual"));
         CHECK(
             rig.FailsWith(kind, "culled", "foot", "goal", IkBindIssue::BoneNotEvaluated, "culled"));
+        // 계산하지 않는 본의 목표는 견줄 pose가 없다.
+        CHECK(rig.FailsWith(kind, "thigh", "foot", "culledGoal", IkBindIssue::BoneNotEvaluated,
+                            "culledGoal"));
+        // 앞에서 남긴 까닭은 연결하면 지워진다.
+        auto again = usable->Bind(rig.Context(), rig.report);
+        CHECK(again && again.Value() && rig.report.issue == IkBindIssue::None);
+        CHECK(rig.report.name == Name{});
         if (!HasChain(kind)) {
             continue;
         }
@@ -189,18 +197,73 @@ TEST(IkSolver_LeavesThePoseForAGoalThatIsNotFinite) {
             // 유한하지만 float에 담지 못하는 자리도 버린다.
             rig.ResetGoals();
             rig.goals[0].position = Vec3d(0.0, 1.0e300, 0.0);
-            const IkSolveOutcome far = rig.Run(*solver);
-            CHECK(kind == SolverKind::BodyMover || kind == SolverKind::SetTransform ||
-                          kind == SolverKind::StretchLimb
-                      ? far == IkSolveOutcome::Rejected
-                      : true);
-            if (far == IkSolveOutcome::Rejected) {
-                for (uint32 bone = 0; bone < 8; ++bone) {
-                    CHECK(rig.Position(bone) == before[bone]);
-                }
+            CHECK(rig.Run(*solver) == IkSolveOutcome::Rejected);
+            for (uint32 bone = 0; bone < 8; ++bone) {
+                CHECK(rig.Position(bone) == before[bone]);
             }
 
             CHECK(rig.IsConsistent());
+        }
+    }
+}
+
+TEST(IkSolver_BindsAgainToAnotherSkeleton) {
+    // 앞에 본이 하나 더 있어 번호가 하나씩 밀린 뼈대로 옮겨 붙인다. 답은 같아야 한다.
+    for (const SolverKind kind : AllSolverKinds) {
+        SolverRig rig;
+        REQUIRE(rig.ready);
+        UniquePtr<IkSolver> solver = rig.Make(kind, "thigh", "foot", "goal", rig.allocator);
+        REQUIRE(solver);
+        rig.goals[0].position += Vec3d(4.0, 3.0, 20.0);
+        REQUIRE(rig.Run(*solver) == IkSolveOutcome::Changed);
+
+        // 이름이 하나도 맞지 않는 뼈대에는 붙지 못한다.
+        TestRig other;
+        other.Add("a", -1, Vec3::Zero());
+        REQUIRE(other.Finish());
+        CHECK(!other.Bind(*solver));
+
+        TestRig shifted;
+        REQUIRE(shifted.boneNames.TryPushBack(rig.Intern("extra")));
+        REQUIRE(shifted.parents.TryPushBack(-1));
+        REQUIRE(shifted.local.TryPushBack(Transform3f::Identity()));
+        REQUIRE(shifted.evaluated.TryPushBack(true));
+        for (usize bone = 0; bone < rig.boneNames.Size(); ++bone) {
+            REQUIRE(shifted.boneNames.TryPushBack(rig.boneNames[bone]));
+            REQUIRE(shifted.parents.TryPushBack(rig.parents[bone] + 1));
+            REQUIRE(shifted.local.TryPushBack(rig.local[bone]));
+            REQUIRE(shifted.evaluated.TryPushBack(rig.evaluated[bone]));
+        }
+
+        shifted.rawBoneCount = 8;
+        REQUIRE(shifted.goalBones.TryPushBack({rig.Intern("goal"), 4}));
+        REQUIRE(shifted.goals.TryPushBack(IkResolvedGoal{}));
+        REQUIRE(shifted.Finish());
+        shifted.goals[0].position += Vec3d(4.0, 3.0, 20.0);
+        CHECK(shifted.Run(*solver) == IkSolveOutcome::Changed);
+        for (uint32 bone = 0; bone < 8; ++bone) {
+            CHECK(NearPoint(shifted.Position(bone + 1), rig.Position(bone), 1.0e-9));
+        }
+    }
+}
+
+TEST(IkSolver_WorksOnScaledBones) {
+    // 뿌리의 크기가 달라도 pose는 어긋나지 않는다. 0이면 목표에 닿지 못하지만 값은 유한하다.
+    for (const SolverKind kind : AllSolverKinds) {
+        for (const Vec3& scale : {Vec3::Splat(2.0f), Vec3(1.0f, 2.0f, 0.5f), Vec3::Splat(-1.0f),
+                                  Vec3(1.0f, -1.0f, 1.0f), Vec3(1.0f, 0.0f, 1.0f), Vec3::Zero()}) {
+            SolverRig rig;
+            REQUIRE(rig.ready);
+            UniquePtr<IkSolver> solver = rig.Make(kind, "thigh", "foot", "goal", rig.allocator);
+            REQUIRE(solver);
+            rig.local[0].scale = scale;
+            rig.Reload();
+            rig.goals[0].position += Vec3d(4.0, 3.0, 20.0);
+            CHECK(rig.Run(*solver) != IkSolveOutcome::Rejected);
+            CHECK(rig.ready && rig.IsConsistent(1.0e-3));
+            for (uint32 bone = 0; bone < 8; ++bone) {
+                CHECK(rig.Position(bone).IsFinite() && rig.Rotation(bone).IsFinite());
+            }
         }
     }
 }

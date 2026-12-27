@@ -5,7 +5,6 @@
 #include "IkPointFit.h"
 
 #include <Core/Math/MathUtility.h>
-#include <Core/Math/Rotator.h>
 
 namespace rocks {
 
@@ -27,21 +26,10 @@ Vec3 ClampBodyAlpha(const Vec3& alpha) noexcept {
     return ComponentMin(ComponentMax(alpha, Vec3::Zero()), Vec3::One());
 }
 
-// 축마다 정도를 곱한 회전이다. 각은 X, Y, Z 축의 순서로 잰다(UE Euler).
-Quatd ScaleBodyRotation(const Quatd& rotation, const Vec3& axisAlpha) noexcept {
-    auto angles = Rotator<double>::TryFromQuaternion(rotation);
-    if (!angles) {
-        return Quatd::Identity();
-    }
-
-    return Rotator<double>(angles.Value().pitch * axisAlpha.y, angles.Value().yaw * axisAlpha.z,
-                           angles.Value().roll * axisAlpha.x)
-        .ToQuaternion();
-}
-
 } // namespace
 
 Result<bool> BodyMoverIkSolver::Bind(const IkBindContext& context, IkBindReport& report) noexcept {
+    report = {};
     goals_.Clear();
     if (!math::IsFinite(settings_.positionAlpha) || !math::IsFinite(settings_.rotationAlpha) ||
         !settings_.positionPositive.IsFinite() || !settings_.positionNegative.IsFinite() ||
@@ -117,7 +105,7 @@ IkSolveOutcome BodyMoverIkSolver::Solve(const IkSolveInput& input, IkPose& pose,
             continue;
         }
 
-        if (!goal.IsFinite()) {
+        if (!goal.IsUsable()) {
             return IkSolveOutcome::Rejected;
         }
 
@@ -143,7 +131,7 @@ IkSolveOutcome BodyMoverIkSolver::Solve(const IkSolveInput& input, IkPose& pose,
     const Quatd fitted =
         ik_detail::FitRotation(points.from.View(), points.to.View(), fromCenter, toCenter);
     const Quatd turn = ik_detail::BlendRotation(
-        Quatd::Identity(), ScaleBodyRotation(fitted, settings_.rotationAxisAlpha),
+        Quatd::Identity(), ik_detail::ScaleRotation(fitted, settings_.rotationAxisAlpha),
         static_cast<double>(settings_.rotationAlpha));
     if (move == Vec3d::Zero() && turn == Quatd::Identity()) {
         return IkSolveOutcome::Unchanged;
