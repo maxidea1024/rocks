@@ -97,6 +97,8 @@ constexpr ReflectionMethod ReflectionMethods[] = {
     ReflectionMethod::None, ReflectionMethod::ScreenSpace, ReflectionMethod::Radia};
 // Radia를 고른 값이다(두 표의 자리).
 constexpr StringView RadiaValue = "2";
+// 화면 공간 반사를 고른 값이다.
+constexpr StringView ScreenReflectionValue = "1";
 
 constexpr uint32 StartFrameLimit = 60;
 constexpr double ValueTolerance = 1.0e-4;
@@ -225,7 +227,6 @@ void SkyCarrierGraphics::Stage(usize option, usize choice) noexcept {
     }
 
     LinkScaling();
-    LinkLighting();
 }
 
 void SkyCarrierGraphics::DraftSingle(StringView name, StringView value) noexcept {
@@ -268,13 +269,6 @@ void SkyCarrierGraphics::LinkScaling() noexcept {
     }
 
     draft_[OptionOf(AntiAliasingName)] = Custom;
-}
-
-// Radia 반사는 간접광이 Radia일 때만 돈다. 간접광을 바꾸면 반사도 화면 공간으로 돌린다.
-void SkyCarrierGraphics::LinkLighting() noexcept {
-    if (WillMatch(ReflectionsName, RadiaValue) && !WillMatch(GiName, RadiaValue)) {
-        draft_[OptionOf(ReflectionsName)] = Custom;
-    }
 }
 
 int32 SkyCarrierGraphics::OptionOf(StringView name) noexcept {
@@ -824,7 +818,7 @@ bool SkyCarrierGraphics::IsPending(StringView name) const noexcept {
     }
 
     // 모니터가 허락하지 않은 창 크기처럼 적용해도 그대로인 값은 다시 기다리지 않는다.
-    return applied ? !SameValue(before, after) : !Matches(name, after);
+    return applied ? !SameValue(before, after) : !Holds(name, after);
 }
 
 bool SkyCarrierGraphics::IsPending(usize option) const noexcept {
@@ -835,7 +829,8 @@ bool SkyCarrierGraphics::IsPending(usize option) const noexcept {
         StringView name;
         StringView value;
         while (NextSkyCarrierAssignment(rest, name, value)) {
-            pending |= IsPending(name);
+            // 반사는 간접광을 따른다(Matches).
+            pending |= IsPending(name) || (Same(name, ReflectionsName) && IsPending(GiName));
         }
     }
 
@@ -900,6 +895,12 @@ bool SkyCarrierGraphics::WillMatch(const SkyCarrierGraphicsChoice& choice) const
 }
 
 bool SkyCarrierGraphics::WillMatch(StringView name, StringView value) const noexcept {
+    const bool screen =
+        Same(name, ReflectionsName) && WillHold(name, RadiaValue) && !WillHold(GiName, RadiaValue);
+    return screen ? Same(value, ScreenReflectionValue) : WillHold(name, value);
+}
+
+bool SkyCarrierGraphics::WillHold(StringView name, StringView value) const noexcept {
     StringView known;
     if (FindValue(draft_, name, known)) {
         return SameValue(known, value);
@@ -908,11 +909,15 @@ bool SkyCarrierGraphics::WillMatch(StringView name, StringView value) const noex
     // 초안이 지운 값은 시작할 때의 값으로 돌아간다.
     return FindValue(chosen_, name, known)
                ? FindValue(start_, name, known) && SameValue(known, value)
-               : Matches(name, value);
+               : Holds(name, value);
 }
 
 bool SkyCarrierGraphics::IsShown(usize option) const noexcept {
-    StringView rest(SkyCarrierGraphicsOptions()[option].shownWhen);
+    return MeetsAll(StringView(SkyCarrierGraphicsOptions()[option].shownWhen));
+}
+
+bool SkyCarrierGraphics::MeetsAll(StringView conditions) const noexcept {
+    StringView rest = conditions;
     StringView name;
     StringView value;
     while (NextSkyCarrierAssignment(rest, name, value)) {
@@ -951,7 +956,15 @@ bool SkyCarrierGraphics::Matches(const SkyCarrierGraphicsChoice& choice) const n
     return true;
 }
 
+// Radia 반사는 간접광이 Radia일 때만 돌고, 아니면 렌더러가 화면 공간 반사를 그린다. 고른 값은
+// 그대로 두고 그리는 것으로 비교한다: 간접광을 Radia로 되돌리면 반사도 Radia로 돌아온다.
 bool SkyCarrierGraphics::Matches(StringView name, StringView value) const noexcept {
+    const bool screen =
+        Same(name, ReflectionsName) && Holds(name, RadiaValue) && !Holds(GiName, RadiaValue);
+    return screen ? Same(value, ScreenReflectionValue) : Holds(name, value);
+}
+
+bool SkyCarrierGraphics::Holds(StringView name, StringView value) const noexcept {
     if (IsEngineSetting(name)) {
         const config::ConfigContext* const settings = engine_.Settings();
         if (settings == nullptr) {
@@ -1025,11 +1038,24 @@ bool SkyCarrierGraphics::Matches(StringView name, StringView value) const noexce
 }
 
 bool SkyCarrierGraphics::IsOffered(usize option, usize choice) const noexcept {
-    StringView rest(SkyCarrierGraphicsOptions()[option].choices[choice].assignments);
+    return IsConnected(option, choice) &&
+           MeetsAll(StringView(SkyCarrierGraphicsOptions()[option].choices[choice].offeredWhen));
+}
+
+bool SkyCarrierGraphics::IsConnected(usize option, usize choice) const noexcept {
+    StringView monitor;
+    return !FindAssignment(SkyCarrierGraphicsOptions()[option].choices[choice], MonitorName,
+                           monitor) ||
+           CountOf(monitor) < window_.MonitorCount();
+}
+
+void SkyCarrierGraphics::StageNeeds(usize option, usize choice) noexcept {
+    StringView rest(SkyCarrierGraphicsOptions()[option].choices[choice].offeredWhen);
     StringView name;
     StringView value;
-    return !NextSkyCarrierAssignment(rest, name, value) || !Same(name, MonitorName) ||
-           CountOf(value) < window_.MonitorCount();
+    while (NextSkyCarrierAssignment(rest, name, value)) {
+        DraftSingle(name, value);
+    }
 }
 
 const char* SkyCarrierGraphics::Blocked(usize option, usize choice) const noexcept {
@@ -1138,7 +1164,8 @@ void SkyCarrierGraphics::Load() noexcept {
         const auto choices = options[option].choices;
         for (usize index = 0; index < choices.Size(); ++index) {
             // 뽑은 모니터는 고르지 않은 것으로 본다.
-            if (saved.GetString() == StringView(choices[index].label) && IsOffered(option, index)) {
+            if (saved.GetString() == StringView(choices[index].label) &&
+                IsConnected(option, index)) {
                 draft_[option] = static_cast<int32>(index);
             }
         }
@@ -1150,7 +1177,6 @@ void SkyCarrierGraphics::Load() noexcept {
     }
 
     LinkScaling();
-    LinkLighting();
     Commit();
     uint32 count = 0;
     for (const int32 choice : chosen_) {
