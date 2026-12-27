@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
 #include <IkRig/IkPose.h>
@@ -16,6 +17,10 @@ struct RetargetFrame {
     RetargetPelvisMotion pelvis = {};
     // 앞 프레임에서 지난 시간이다(초). 0이면 기억을 바꾸지 않는다.
     double deltaSeconds = 0.0;
+    // 대상 메시의 LOD다. 안에 든 step의 lodLimit에 쓴다.
+    uint32 lod = 0;
+    // 거짓이면 IK를 풀지 않는다(4.1절).
+    bool isIkEnabled = true;
 };
 
 } // namespace rocks

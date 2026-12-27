@@ -37,6 +37,16 @@ public:
         : assetName_(allocator), goals_(allocator), solvers_(allocator), excludedBones_(allocator) {
     }
 
+    // 에셋 없이 만든다. 실행 중에 만든 뼈대에 쓴다. 솔버는 연결하지 않은 것이고 비어 있지 않아야
+    // 한다. 이름은 비어 있다. 오류: 목표의 이름이나 본이 없거나 이름이 겹치면 InvalidArgument.
+    // OutOfMemory.
+    //
+    //   Array<IkRigTemplate::Solver> solvers(allocator);
+    //   (void)solvers.TryPushBack({0, Move(solver)});
+    //   auto rig = IkRigTemplate::Make(goals, Move(solvers), allocator);
+    static Result<SharedPtr<const IkRigTemplate>>
+    Make(Span<const IkRigGoal> goals, Array<Solver> solvers, Allocator& allocator) noexcept;
+
     IkRigTemplate(const IkRigTemplate&) = delete;
     IkRigTemplate& operator=(const IkRigTemplate&) = delete;
 

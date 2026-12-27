@@ -17,6 +17,8 @@ struct RetargetInput {
     double deltaSeconds = 0.0;
     // 대상 메시의 LOD다.
     uint32 lod = 0;
+    // 거짓이면 IK step이 풀지 않는다. 멀리 있는 캐릭터에서 끈다. 사슬과 골반은 옮긴다.
+    bool isIkEnabled = true;
 };
 
 } // namespace rocks

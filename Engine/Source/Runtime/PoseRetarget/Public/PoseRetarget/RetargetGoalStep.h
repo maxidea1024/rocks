@@ -1,0 +1,42 @@
+#pragma once
+
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <PoseRetarget/RetargetFrame.h>
+#include <PoseRetarget/RetargetGoalBindContext.h>
+#include <PoseRetarget/RetargetGoalFrame.h>
+#include <PoseRetarget/RetargetStepWork.h>
+
+namespace rocks {
+
+// IK step 안에서 목표를 고치는 것 하나다(Docs/Design/PoseRetarget 4.2절 — UE에서 Run IK Rig op의
+// 자식 op). 메시 짝마다 하나를 연결해 두고 캐릭터가 함께 쓴다. 캐릭터마다 다른 것은 work에 있다.
+class ROCKS_POSERETARGET_API RetargetGoalStep {
+public:
+    RetargetGoalStep() noexcept = default;
+    RetargetGoalStep(const RetargetGoalStep&) = delete;
+    RetargetGoalStep& operator=(const RetargetGoalStep&) = delete;
+    virtual ~RetargetGoalStep() noexcept = default;
+
+    // 설정이 같고 아직 연결하지 않은 step을 만든다. 여러 스레드에서 함께 불러도 된다. 성공하면
+    // 비어 있지 않은 것을 준다(어기면 단언). 오류: OutOfMemory.
+    virtual Result<UniquePtr<RetargetGoalStep>>
+    CloneUnbound(Allocator& allocator) const noexcept = 0;
+
+    // 사슬과 본을 찾아 둔다. 한 번만 부른다. 거짓이면 이 메시 짝에서 쉰다. 쓰지 못하는 것은
+    // context에 적는다. 할 일이 없는 설정이면 적지 않고 쉰다. 오류: OutOfMemory.
+    virtual Result<bool> Bind(RetargetGoalBindContext& context) noexcept = 0;
+
+    // Bind가 참을 준 뒤에 부른다. 기억이 없는 step은 고치지 않아도 된다. 오류: OutOfMemory.
+    virtual Result<UniquePtr<RetargetStepWork>> CreateWork(Allocator& allocator) const noexcept;
+
+    // 목표를 구하기 앞에서, IK와 상관없는 본을 옮긴다. IK를 끈 프레임에도 부르므로 work의 기억은
+    // 쓰지 않는다. 할당하지 않는다. 옮기지 못한 본이 있으면 거짓이다.
+    virtual bool MoveBones(RetargetFrame& frame, RetargetStepWork& work) const noexcept;
+
+    // 켜진 목표를 고친다. 앞 step이 고친 목표를 받는다. 할당하지 않는다.
+    virtual void Run(RetargetGoalFrame& frame, RetargetStepWork& work) const noexcept;
+};
+
+} // namespace rocks

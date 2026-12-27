@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/Transform.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -24,6 +26,9 @@ struct ProbeLog {
     uint32 works = 0;
     RetargetPelvisMotion pelvis;
     double deltaSeconds = -1.0;
+    // 있으면 대상의 component 변환을 담는다. 본 수만큼 길이가 있어야 한다. 계산하지 않는 본의 칸은
+    // 그대로다.
+    Array<Transform3d>* pose = nullptr;
 };
 
 // pose를 고치지 않고 본 것만 적는 step이다. log는 step보다 오래 살아야 한다.

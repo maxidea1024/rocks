@@ -56,7 +56,7 @@ Result<void> RetargetBinding::Build(const RetargetBindInput& input, Allocator& a
         return checked;
     }
 
-    return BindSteps(allocator);
+    return BindSteps(input.target, allocator);
 }
 
 Result<void> RetargetBinding::PairChains() noexcept {
@@ -142,7 +142,8 @@ Result<void> RetargetBinding::CheckSharedBones(Allocator& allocator) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> RetargetBinding::BindSteps(Allocator& allocator) noexcept {
+Result<void> RetargetBinding::BindSteps(const IkHierarchyInput& targetMesh,
+                                        Allocator& allocator) noexcept {
     for (const RetargetTemplate::Step& listed : retarget_->steps) {
         auto cloned = listed.step->CloneUnbound(allocator);
         if (!cloned) {
@@ -150,8 +151,8 @@ Result<void> RetargetBinding::BindSteps(Allocator& allocator) noexcept {
         }
 
         ROCKS_ASSERT(cloned.Value().Get() != nullptr);
-        const usize firstIssue = issues_.Size();
-        RetargetBindContext context(source_, target_, pairs_.View(), listed.index, issues_);
+        RetargetBindContext context({source_, target_, targetMesh, pairs_.View(), listed.index},
+                                    issues_);
         auto bound = cloned.Value()->Bind(context);
         if (!bound) {
             return Result<void>::Failure(bound.Error());
@@ -162,10 +163,7 @@ Result<void> RetargetBinding::BindSteps(Allocator& allocator) noexcept {
         }
 
         if (!bound.Value()) {
-            for (usize index = firstIssue; index < issues_.Size(); ++index) {
-                issues_[index].isResting = true;
-            }
-
+            context.MarkResting(0);
             continue;
         }
 

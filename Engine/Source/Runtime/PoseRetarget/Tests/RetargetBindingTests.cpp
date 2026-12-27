@@ -508,7 +508,9 @@ TEST(RetargetBindIssue_DescribesEveryKind) {
     StringView before;
     for (const Issue kind :
          {Issue::MissingBone, Issue::NotAnAncestor, Issue::VirtualBone, Issue::MissingChain,
-          Issue::SharedBone, Issue::NoChains, Issue::PelvisOnFloor, Issue::InvalidSetting}) {
+          Issue::SharedBone, Issue::NoChains, Issue::PelvisOnFloor, Issue::InvalidSetting,
+          Issue::MissingGoal, Issue::GoalNotOnChainEnd, Issue::ShortChain, Issue::ChainWithoutGoal,
+          Issue::HandWithoutGoal, Issue::NoGoals, Issue::IkRig}) {
         const StringView text(DescribeRetargetBindIssue(kind));
         CHECK(!text.IsEmpty());
         CHECK(text != before);

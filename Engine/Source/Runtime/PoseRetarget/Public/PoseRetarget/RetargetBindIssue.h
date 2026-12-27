@@ -3,6 +3,7 @@
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Text/Name.h>
+#include <IkRig/IkBindIssue.h>
 #include <PoseRetarget/RetargetSide.h>
 
 namespace rocks {
@@ -26,6 +27,22 @@ struct RetargetBindIssue {
         PelvisOnFloor,
         // 유한하지 않거나 쓸 수 없는 값이다. name은 본이나 사슬이다. 없으면 step의 설정이다.
         InvalidSetting,
+        // 사슬에 적은 목표가 IK step의 rig에 없거나, 목표의 본이 메시에 없다. name은 목표다.
+        MissingGoal,
+        // 목표가 사슬의 끝 본에 있지 않다. 돌기는 한다. name은 사슬이다.
+        GoalNotOnChainEnd,
+        // 원본 사슬의 본이 하나이거나 사슬의 길이가 0이라, 원본에서 목표를 만들 수 없다. 목표는
+        // 본의 자리에 머문다. name은 사슬이다.
+        ShortChain,
+        // 목표를 만들지 않는 사슬에 적은 설정이다. name은 사슬이다.
+        ChainWithoutGoal,
+        // 손에 놓인 목표가 없다. name은 손의 본이다.
+        HandWithoutGoal,
+        // rig의 목표 가운데 이 메시에서 쓸 것이 하나도 없다.
+        NoGoals,
+        // IK step의 rig에서 쓰지 못하는 목표나 솔버다. 까닭은 ikIssue이고 name은 그 까닭의
+        // 이름이다.
+        IkRig,
     };
 
     // step이 아니라 rig나 사슬 짝의 까닭이다.
@@ -36,8 +53,14 @@ struct RetargetBindIssue {
     Name name;
     // 에셋의 step 목록에서의 번호다.
     uint32 step = NoStep;
-    // step이 이 메시 짝에서 쉬는지다. 거짓이면 name의 본이나 사슬만 쓰지 않는다.
+    // step에 든 목표 step의 까닭이면, 그 목록에서의 번호다.
+    uint32 goalStep = NoStep;
+    // step(goalStep이 있으면 목표 step, ikSolver가 있으면 솔버)이 이 메시 짝에서 쉬는지다. 거짓이면
+    // name의 본이나 사슬만 쓰지 않는다.
     bool isResting = false;
+    // kind가 IkRig일 때의 까닭과, rig의 솔버 목록에서의 번호다. 목표의 까닭이면 NoStep이다.
+    IkBindIssue ikIssue = IkBindIssue::None;
+    uint32 ikSolver = NoStep;
 };
 
 // 까닭을 설명하는 영어 문장이다.

@@ -20,6 +20,20 @@ const char* DescribeRetargetBindIssue(RetargetBindIssue::Kind kind) noexcept {
         return "the pelvis of the retarget pose is on the floor, so its motion is not scaled";
     case RetargetBindIssue::Kind::InvalidSetting:
         return "a value is not finite or cannot be used";
+    case RetargetBindIssue::Kind::MissingGoal:
+        return "the goal of the chain is not in the IK rig, or its bone is not in the mesh";
+    case RetargetBindIssue::Kind::GoalNotOnChainEnd:
+        return "the goal is not on the end bone of the chain";
+    case RetargetBindIssue::Kind::ShortChain:
+        return "the chain has one bone or no length, so its goal stays on the bone";
+    case RetargetBindIssue::Kind::ChainWithoutGoal:
+        return "the chain drives no IK goal, so its settings are not used";
+    case RetargetBindIssue::Kind::HandWithoutGoal:
+        return "no IK goal is on the hand bone";
+    case RetargetBindIssue::Kind::NoGoals:
+        return "the mesh has no bone for any goal of the IK rig";
+    case RetargetBindIssue::Kind::IkRig:
+        return "the IK rig cannot use a goal or a solver in this mesh";
     }
 
     return "";
@@ -31,9 +45,19 @@ void RetargetBindContext::Report(RetargetBindIssue::Kind kind, Name name,
     issue.kind = kind;
     issue.side = side;
     issue.name = name;
+    Report(issue);
+}
+
+void RetargetBindContext::Report(RetargetBindIssue issue) noexcept {
     issue.step = step_;
     if (auto added = issues_.TryPushBack(issue); !added) {
         isOutOfMemory_ = true;
+    }
+}
+
+void RetargetBindContext::MarkResting(usize first) noexcept {
+    for (RetargetBindIssue& issue : issues_.View().Mid(firstIssue_ + first)) {
+        issue.isResting = true;
     }
 }
 

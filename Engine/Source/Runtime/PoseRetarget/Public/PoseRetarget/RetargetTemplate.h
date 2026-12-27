@@ -6,6 +6,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <PoseRetarget/RetargetChainMap.h>
+#include <PoseRetarget/RetargetLodLimit.h>
 #include <PoseRetarget/RetargetRig.h>
 #include <PoseRetarget/RetargetStep.h>
 
@@ -16,7 +17,7 @@ namespace rocks {
 struct RetargetTemplate {
     struct Step {
         // 메시의 LOD가 이 값보다 크면 쉰다. 음수면 늘 돈다.
-        static constexpr int32 EveryLod = -1;
+        static constexpr int32 EveryLod = EveryRetargetLod;
 
         // 에셋의 step 목록에서의 번호다. 꺼진 step이 있으면 이 목록의 번호와 다르다.
         uint32 index = 0;

@@ -1,0 +1,40 @@
+#pragma once
+
+#include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Quaternion.h>
+#include <Core/Math/Vector3.h>
+
+// 목표 step이 함께 쓰는 설정 값의 계산이다.
+namespace rocks::goal_settings {
+
+// 값이 모두 유한하면 0–1로 맞추고 참을 준다.
+inline bool ClampAlphas(std::initializer_list<float*> values) noexcept {
+    for (float* const value : values) {
+        if (!math::IsFinite(*value)) {
+            return false;
+        }
+
+        *value = math::Clamp(*value, 0.0f, 1.0f);
+    }
+
+    return true;
+}
+
+// 길이를 1로 맞춘다. 맞출 수 없으면 거짓이다.
+inline bool Normalize(Quatd& rotation) noexcept {
+    auto normalized = rotation.TryNormalize();
+    if (!normalized) {
+        return false;
+    }
+
+    rotation = normalized.Value();
+    return true;
+}
+
+// 축마다 다른 정도로 섞는다.
+inline Vec3d LerpAxes(const Vec3d& from, const Vec3d& to, const Vec3d& alpha) noexcept {
+    return from + (to - from) * alpha;
+}
+
+} // namespace rocks::goal_settings

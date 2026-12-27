@@ -56,6 +56,12 @@ bool ProbeStep::Run(RetargetFrame& frame, RetargetStepWork&) const noexcept {
     ++log_.runs;
     log_.pelvis = frame.pelvis;
     log_.deltaSeconds = frame.deltaSeconds;
+    for (uint32 bone = 0; log_.pose != nullptr && bone < log_.pose->Size(); ++bone) {
+        if (frame.target.IsEvaluated(bone)) {
+            (*log_.pose)[bone] = frame.target.Component(bone);
+        }
+    }
+
     return log_.succeeds;
 }
 

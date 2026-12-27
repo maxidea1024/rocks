@@ -8,6 +8,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <IkRig/IkHierarchyInput.h>
 #include <PoseRetarget/RetargetBindInput.h>
 #include <PoseRetarget/RetargetBindIssue.h>
 #include <PoseRetarget/RetargetChainPair.h>
@@ -74,7 +75,7 @@ private:
     Result<void> Build(const RetargetBindInput& input, Allocator& allocator) noexcept;
     Result<void> PairChains() noexcept;
     Result<void> CheckSharedBones(Allocator& allocator) noexcept;
-    Result<void> BindSteps(Allocator& allocator) noexcept;
+    Result<void> BindSteps(const IkHierarchyInput& targetMesh, Allocator& allocator) noexcept;
 
     SharedPtr<const RetargetTemplate> retarget_;
     // 연결한 step이 아래 둘을 가리킨다.

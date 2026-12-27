@@ -7,6 +7,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <IkRig/IkHierarchyInput.h>
 #include <PoseRetarget/RetargetBindIssue.h>
 #include <PoseRetarget/RetargetChainPair.h>
 #include <PoseRetarget/RetargetSide.h>
@@ -18,10 +19,19 @@ namespace rocks {
 // 된다.
 class ROCKS_POSERETARGET_API RetargetBindContext {
 public:
-    RetargetBindContext(const RetargetSkeleton& source, const RetargetSkeleton& target,
-                        Span<const RetargetChainPair> pairs, uint32 step,
-                        Array<RetargetBindIssue>& issues) noexcept
-        : source_(source), target_(target), pairs_(pairs), step_(step), issues_(issues) {
+    // 연결할 것이다. targetMesh와 pairs는 연결하는 동안만 있으면 된다.
+    struct Input {
+        const RetargetSkeleton& source;
+        const RetargetSkeleton& target;
+        const IkHierarchyInput& targetMesh;
+        Span<const RetargetChainPair> pairs;
+        // 에셋의 step 목록에서의 번호다.
+        uint32 step = 0;
+    };
+
+    RetargetBindContext(const Input& input, Array<RetargetBindIssue>& issues) noexcept
+        : source_(input.source), target_(input.target), targetMesh_(input.targetMesh),
+          pairs_(input.pairs), step_(input.step), issues_(issues), firstIssue_(issues.Size()) {
     }
 
     const RetargetSkeleton& Source() const noexcept {
@@ -32,6 +42,12 @@ public:
         return target_;
     }
 
+    // 대상 메시의 원래 뼈대다. 기준 pose가 리타깃 pose로 바뀌지 않은 것이다. Bind가 끝나면 쓰지
+    // 못한다.
+    const IkHierarchyInput& TargetMesh() const noexcept {
+        return targetMesh_;
+    }
+
     // 짝지은 사슬이다. 도는 차례다(2.3절).
     Span<const RetargetChainPair> ChainPairs() const noexcept {
         return pairs_;
@@ -40,6 +56,18 @@ public:
     // 쓰지 못한 것을 적는다. 메모리가 모자라면 Finish가 알린다.
     void Report(RetargetBindIssue::Kind kind, Name name = {},
                 RetargetSide side = RetargetSide::Target) noexcept;
+
+    // step의 번호는 이 step의 것으로 바꿔 적는다.
+    void Report(RetargetBindIssue issue) noexcept;
+
+    // 지금까지 적은 까닭의 수다. MarkResting에 준다.
+    usize IssueCount() const noexcept {
+        return issues_.Size() - firstIssue_;
+    }
+
+    // first번째부터 적은 까닭을 쉬는 까닭으로 바꾼다. step 안의 것이 쉴 때 쓴다. step 자신이 쉬는
+    // 것은 Bind의 답으로 알린다.
+    void MarkResting(usize first) noexcept;
 
     // 본을 찾는다. 없으면 까닭을 적고 −1을 준다. 대상에서는 가상 본도 쓰지 못한다.
     int32 FindBone(Name name, RetargetSide side) noexcept;
@@ -63,9 +91,12 @@ public:
 private:
     const RetargetSkeleton& source_;
     const RetargetSkeleton& target_;
+    const IkHierarchyInput& targetMesh_;
     Span<const RetargetChainPair> pairs_;
     uint32 step_;
     Array<RetargetBindIssue>& issues_;
+    // issues_에서 이 step의 첫 까닭의 자리다.
+    usize firstIssue_;
     Optional<Vec3d> pelvisScale_;
     bool isOutOfMemory_ = false;
 };

@@ -1,5 +1,6 @@
 #include "IkRigLog.h"
 
+#include <Core/Assert.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <IkRig/IkRig.generated.h>
@@ -227,6 +228,33 @@ const char* DescribeIkRigIssue(IkRigIssue::Kind kind) noexcept {
     }
 
     return "unknown issue";
+}
+
+Result<SharedPtr<const IkRigTemplate>> IkRigTemplate::Make(Span<const IkRigGoal> goals,
+                                                           Array<Solver> solvers,
+                                                           Allocator& allocator) noexcept {
+    using Made = Result<SharedPtr<const IkRigTemplate>>;
+    for (usize index = 0; index < goals.Size(); ++index) {
+        if (!IsCompleteGoal(goals[index]) || IsRepeatedGoal(goals, index)) {
+            return Made::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    for (const Solver& entry : solvers) {
+        ROCKS_ASSERT(entry.solver.Get() != nullptr);
+    }
+
+    auto made = SharedPtr<IkRigTemplate>::TryMake(allocator, allocator);
+    if (!made) {
+        return Made::Failure(made.Error());
+    }
+
+    if (auto copied = made.Value()->goals_.TryAppend(goals); !copied) {
+        return Made::Failure(copied.Error());
+    }
+
+    made.Value()->solvers_ = Move(solvers);
+    return Made::Success(Move(made.Value()));
 }
 
 int32 IkRigTemplate::FindGoal(Name name) const noexcept {
