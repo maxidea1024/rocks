@@ -809,7 +809,8 @@ struct RegistryScene {
         atlas.hqCoefficients = texture;
         bool filled = texture.IsNull() || part.atlases.TryPushBack(atlas).IsOk();
         const auto visited = rig.manager->With(lease, [&](ObjectHandle object) noexcept {
-            const auto* lighting = Pointer<LevelLightingData>(rig.manager->Registry(), object);
+            const auto* lighting =
+                asset_test::Pointer<LevelLightingData>(rig.manager->Registry(), object);
             if (lighting == nullptr || lighting->volumes.IsEmpty()) {
                 filled = false;
                 return;
