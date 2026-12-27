@@ -25,6 +25,9 @@ struct TextBoxEdit {
     ValueKind kind = ValueKind::Opaque;
     String shown;
     Allocator* allocator = nullptr;
+    // 묶였으면 이 검사를 지난 글만 쓴다(MakeCheckedTextCell).
+    InspectorTextCheck check{};
+    WeakPtr<ui::EditableTextBox> box{};
 
     // 행 값을 shown에 읽는다(다르거나 읽지 못하면 빈 글자).
     Result<void> ReadShown(const InspectorValueArgs& args) noexcept {
@@ -53,11 +56,49 @@ struct TextBoxEdit {
         return box.Editor().SetHintText(undetermined ? Text(InspectorMultipleValuesText) : Text{});
     }
 
+    // 까닭을 칸 아래에 보이거나 지운다. 보이지 못해도 확정이 막는다.
+    void ShowProblem(const Text& problem) noexcept {
+        const SharedPtr<ui::EditableTextBox> target = box.Lock();
+        if (!target || (problem.IsEmpty() && !target->HasError())) {
+            return;
+        }
+
+        if (auto shownProblem = target->SetError(problem); !shownProblem) {
+            Log::Warning(LogInspector, "The problem of the typed text could not be shown ({Error})",
+                         ErrorCodeName(shownProblem.Error()));
+        }
+    }
+
+    // 검사에 걸린 글의 확정이다. 초점을 잃었으면 앞 값으로 돌린다.
+    void Refuse(ui::TextCommitReason reason) noexcept {
+        if (reason != ui::TextCommitReason::FocusLost) {
+            return;
+        }
+
+        ShowProblem({});
+        if (const SharedPtr<ui::EditableTextBox> target = box.Lock()) {
+            if (auto restored = target->Editor().SetText(shown.View()); !restored) {
+                Log::Warning(LogInspector, "The Inspector could not restore the text ({Error})",
+                             ErrorCodeName(restored.Error()));
+            }
+        }
+    }
+
     void Committed(StringView text, ui::TextCommitReason reason) noexcept {
         // Esc(되돌림)는 쓰지 않는다. 처음 글자 그대로 초점을 잃은 것도 쓰지 않는다.
         if (reason == ui::TextCommitReason::Cleared ||
             (reason == ui::TextCommitReason::FocusLost && text == shown.View())) {
+            ShowProblem({});
             return;
+        }
+
+        if (check.IsBound()) {
+            const Text problem = check.Execute(text);
+            ShowProblem(problem);
+            if (!problem.IsEmpty()) {
+                Refuse(reason);
+                return;
+            }
         }
 
         FieldValue value(*allocator);
@@ -71,9 +112,8 @@ struct TextBoxEdit {
     }
 };
 
-} // namespace
-
-Result<InspectorValueCell> MakeTextBoxValue(const InspectorValueArgs& args) noexcept {
+Result<InspectorValueCell> MakeTextCell(const InspectorValueArgs& args,
+                                        InspectorTextCheck&& check) noexcept {
     const FieldSchema* field = args.handle.Field();
     if (field == nullptr) {
         return Result<InspectorValueCell>::Failure(ErrorCode::NotFound);
@@ -112,6 +152,13 @@ Result<InspectorValueCell> MakeTextBoxValue(const InspectorValueArgs& args) noex
     }
 
     const SharedPtr<TextBoxEdit> state = edit.Value();
+    if (check.IsBound()) {
+        state->check = Move(check);
+        state->box = box.Value();
+        box.Value()->Editor().SetOnTextChanged(Delegate<void(StringView)>::CreateLambda(
+            [state](StringView text) noexcept { state->ShowProblem(state->check.Execute(text)); }));
+    }
+
     box.Value()->Editor().SetOnTextCommitted(
         Delegate<void(StringView, ui::TextCommitReason)>::CreateLambda(
             [state](StringView text, ui::TextCommitReason reason) noexcept {
@@ -128,11 +175,25 @@ Result<InspectorValueCell> MakeTextBoxValue(const InspectorValueArgs& args) noex
             return read;
         }
 
+        // 치던 글이 값의 글로 바뀌므로 그 글의 까닭도 지운다.
+        state->ShowProblem({});
         return state->Show(*shownBox, next.item.undetermined);
     };
     InspectorValueCell cell{.element = box.Value(), .sync = InspectorValueSync::CreateLambda(sync)};
     return args.handle.OffersSuggestions() ? MakeSuggestedValue(args, Move(cell))
                                            : Result<InspectorValueCell>::Success(Move(cell));
+}
+
+} // namespace
+
+Result<InspectorValueCell> MakeTextBoxValue(const InspectorValueArgs& args) noexcept {
+    return MakeTextCell(args, {});
+}
+
+Result<InspectorValueCell> MakeCheckedTextCell(const InspectorValueArgs& args,
+                                               InspectorTextCheck&& check) noexcept {
+    return check.IsBound() ? MakeTextCell(args, Move(check))
+                           : Result<InspectorValueCell>::Failure(ErrorCode::InvalidArgument);
 }
 
 } // namespace rocks::editor

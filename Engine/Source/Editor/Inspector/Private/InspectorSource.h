@@ -221,6 +221,12 @@ public:
     // key 행의 대상 객체마다 path를 풀어 읽는다(규칙은 FieldHandle::ReadTarget 주석).
     Result<InspectorValueState> ReadTarget(uint64 key, StringView path,
                                            FieldValue& out) const noexcept;
+    // 규칙은 FieldHandle::Path·Targets·EditTargets 주석이다.
+    PropertyPath PathOf(uint64 key) const noexcept;
+    Span<const ObjectHandle> TargetsOfRow(uint64 key) const noexcept;
+    Result<CommandResult> EditTargets(uint64 key, Span<const Guid> fields,
+                                      const Delegate<Result<bool>(ObjectHandle, uint32)>& apply,
+                                      StringView title) noexcept;
     Result<CommandResult> WriteText(uint64 key, Span<const TextEditRequest> requests) noexcept;
     Result<CommandResult> BeginDrag(uint64 key) noexcept;
     Result<CommandResult> StepDrag(uint64 key, const FieldValue& value, bool commit) noexcept;
