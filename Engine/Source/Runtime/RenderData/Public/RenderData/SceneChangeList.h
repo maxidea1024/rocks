@@ -142,6 +142,9 @@ inline constexpr uint32 RenderInstanceEditorOutlineCount = 28;
 // component(TerrainRenderDesc::polyteInstance)가 있고 Polyte를 그리는 view에만 보인다. 거리장,
 // Radia 카드, voxel, 물체별 그림자에는 들어가지 않는다.
 inline constexpr uint32 RenderInstancePolyteOnly = 1u << 27;
+// 광선 추적 장면에 넣지 않는다(UE bVisibleInRayTracing 거짓 — Docs/Design/RayScene 4.11절). 비트
+// 28–30은 라이트맵이 쓴다(Docs/Design/Ignis).
+inline constexpr uint32 RenderInstanceNoRayTracing = 1u << 31;
 // 편집 선택이 쓰는 비트 전체다(TerrainRenderDesc::editorFlags가 받는 비트이기도 하다).
 inline constexpr uint32 RenderInstanceEditorSelectionMask =
     RenderInstanceEditorSelected | RenderInstanceEditorSubdued | RenderInstanceEditorOutlineMask;

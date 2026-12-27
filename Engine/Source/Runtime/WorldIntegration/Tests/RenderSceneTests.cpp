@@ -553,20 +553,24 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     REQUIRE(addedFlags(flags));
     CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow));
 
-    // 주 pass·capture 표시 셋(Renderer 53.2절 FU2)은 끌 때만 플래그가 켜진다.
+    // 주 pass·capture 표시 셋(Renderer 53.2절 FU2)과 광선 추적(RayScene 4.11절)은 끌 때만 플래그가
+    // 켜진다.
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetRenderInMainPass(false);
         value.SetVisibleInReflectionCaptures(false);
         value.SetVisibleInRealTimeSkyCaptures(false);
+        value.SetVisibleInRayTracing(false);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-                    render::RenderInstanceNoMainPass | render::RenderInstanceNoReflectionCapture |
-                    render::RenderInstanceNoRealTimeSkyCapture));
+    CHECK(flags ==
+          (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
+           render::RenderInstanceNoMainPass | render::RenderInstanceNoReflectionCapture |
+           render::RenderInstanceNoRealTimeSkyCapture | render::RenderInstanceNoRayTracing));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetRenderInMainPass(true);
         value.SetVisibleInReflectionCaptures(true);
         value.SetVisibleInRealTimeSkyCaptures(true);
+        value.SetVisibleInRayTracing(true);
     }));
     REQUIRE(addedFlags(flags));
 

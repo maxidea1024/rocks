@@ -449,6 +449,36 @@ TEST(RenderInstanceGroup_BoundsFollowPrimitive) {
     CHECK(IsNear(bench.Group().LocalBounds().extent, Vec3d(60.0, 20.0, 30.0)));
 }
 
+// chunk의 가장 큰 반지름은 그리는 크기를 따르고, 큰 인스턴스가 사라지면 줄어든다.
+TEST(RenderInstanceGroup_ChunksKnowTheirLargestInstance) {
+    LineScene bench(70);
+    REQUIRE(bench.ready);
+    // 메시 구의 반지름은 상자에서 얻은 √1400 = 37.417로 준다.
+    const auto isNear = [](float value, double expected) noexcept {
+        return value >= expected && value < expected * 1.00001;
+    };
+    const double plain = math::Sqrt(1400.0);
+    CHECK(isNear(bench.Group().Chunk(0).largestRadius, plain));
+    CHECK(isNear(bench.Group().Chunk(1).largestRadius, plain));
+
+    GroupUpdate larger(bench.allocator, LineScene::Id, GroupValues(70));
+    larger.Place(66, renderer_test::GroupLocal(Mat4d::Scale(Vec3d(3.0, 3.0, 3.0))));
+    REQUIRE(bench.ApplyUpdate(larger.View()));
+    CHECK(isNear(bench.Group().Chunk(0).largestRadius, plain));
+    CHECK(isNear(bench.Group().Chunk(1).largestRadius, 3.0 * plain));
+
+    RenderInstanceTransform scaled{LineScene::Id, Mat4d::Scale(Vec3d(2.0, 2.0, 2.0)), Vec3d{}};
+    SceneChangeList changes;
+    changes.transforms = Span<const RenderInstanceTransform>(&scaled, 1);
+    REQUIRE(bench.Apply(changes));
+    CHECK(isNear(bench.Group().Chunk(1).largestRadius, 6.0 * plain));
+
+    GroupUpdate emptied(bench.allocator, LineScene::Id, GroupValues(70));
+    GroupUpdate::Push(emptied.emptied, 66u);
+    REQUIRE(bench.ApplyUpdate(emptied.View()));
+    CHECK(isNear(bench.Group().Chunk(1).largestRadius, 2.0 * plain));
+}
+
 // 용량 확보가 어디에서 실패해도 묶음은 그대로이고, 성공한 뒤의 적용은 할당하지 않는다.
 TEST(RenderInstanceGroup_ReserveFailureKeepsTheGroup) {
     SystemAllocator system;

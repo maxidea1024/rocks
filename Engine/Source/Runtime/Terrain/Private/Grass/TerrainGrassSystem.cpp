@@ -294,7 +294,12 @@ void TerrainGrassSystem::Tick(World& world, TerrainWorldSubsystem& terrains,
         state.exclusionsSerial = state.NextSerial();
     }
 
+    const bool changesRayTracing = console.rayTracing != state.console.rayTracing;
     state.console = console;
+    if (changesRayTracing) {
+        state.ApplyRayTracing(world);
+    }
+
     if (state.flushRequested) {
         state.flushRequested = false;
         state.ClearAll(world);

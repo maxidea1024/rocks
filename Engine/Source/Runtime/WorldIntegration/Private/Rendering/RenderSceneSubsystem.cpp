@@ -1783,6 +1783,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     flags |= render::RenderInstanceNoRealTimeSkyCapture;
                 }
 
+                if (!component.IsVisibleInRayTracing()) {
+                    flags |= render::RenderInstanceNoRayTracing;
+                }
+
                 // 양면 시전·물체별 그림자·자기 전용 그림자(Renderer 53.3절 FU3 — 기본 끔)다.
                 if (component.CastsShadowAsTwoSided()) {
                     flags |= render::RenderInstanceCastShadowTwoSided;

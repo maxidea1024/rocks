@@ -1986,7 +1986,8 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         CHECK(countOf(defaults.View(), render::TerrainVertexInputName.hash) ==
               expected.defaultCount + DefaultRayDeformTypes);
         CHECK(countOf(defaults.View(), render::SplineMeshVertexInputName.hash) ==
-              expected.defaultCount + DefaultVelocityTypes - VoxelMaterialTypes);
+              expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes -
+                  VoxelMaterialTypes);
         CHECK(countOf(defaults.View(), render::PolyteVertexInputName.hash) ==
               expected.polyteCount + (expected.polyteCount != 0 ? DefaultVelocityTypes : 0));
         for (const shader::ShaderLibraryCombination& plan : defaults) {

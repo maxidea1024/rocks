@@ -178,6 +178,7 @@ TEST(Primitive_DefaultsMatchUe) {
         CHECK(!shape.AffectsIndirectLightingWhileHidden() && !shape.IsEmissiveLightSource());
         CHECK(shape.ReceivesDecals() && shape.RendersInMainPass() && shape.RendersInDepthPass());
         CHECK(shape.IsVisibleInReflectionCaptures() && shape.IsVisibleInRealTimeSkyCaptures());
+        CHECK(shape.IsVisibleInRayTracing());
         CHECK(!shape.IsVisibleInSceneCaptureOnly() && !shape.IsHiddenInSceneCapture());
         CHECK(!shape.IsOwnerNoSee() && !shape.IsOnlyOwnerSee() && !shape.IsHoldout());
         CHECK(!shape.TreatsAsBackgroundForOcclusion() && !shape.UsesAsOccluder());

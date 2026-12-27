@@ -612,12 +612,14 @@ void RenderInstanceGroup::UpdateChunk(uint32 chunk, const BoxSphereBounds<double
 
     BoxSum relative;
     BoxSum local;
+    double largestRadius = 0.0;
     for (uint64 left = occupied_[chunk]; left != 0; left &= left - 1) {
         const uint32 slot =
             chunk * InstanceChunkSlots + platform::PlatformMath::CountTrailingZeros64(left);
         const BoxSphereBounds<double> drawn =
             TransformBoxSphereBounds(mesh, InstanceWorldMatrix(locals_[slot], linearToWorld));
         relative.Add(drawn.origin - drawn.boxExtent, drawn.origin + drawn.boxExtent);
+        largestRadius = math::Max(largestRadius, drawn.sphereRadius);
         const BoxSphereBounds<double> placed =
             TransformBoxSphereBounds(mesh, InstanceLocalMatrix(locals_[slot]));
         local.Add(placed.origin - placed.boxExtent, placed.origin + placed.boxExtent);
@@ -628,6 +630,7 @@ void RenderInstanceGroup::UpdateChunk(uint32 chunk, const BoxSphereBounds<double
     out.relativeMax = OutwardFloat3(relative.maximum, true);
     out.localMin = OutwardFloat3(local.minimum, false);
     out.localMax = OutwardFloat3(local.maximum, true);
+    out.largestRadius = OutwardFloat(largestRadius, true);
 }
 
 void RenderInstanceGroup::MergeChunks() noexcept {

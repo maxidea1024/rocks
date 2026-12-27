@@ -228,6 +228,35 @@ TEST(Terrain_GrassCullScaleKeepsThePlacement) {
     CHECK(grass.Shown().IsEmpty());
 }
 
+// 풀은 기본으로 광선 추적 장면에 없다. 변수를 바꾸면 다시 놓지 않고 있는 컴포넌트에 적용한다.
+TEST(Terrain_GrassRayTracingFollowsTheVariable) {
+    GrassRig grass;
+    REQUIRE(grass.Start(OneBase));
+    REQUIRE(grass.LookFrom(NearView));
+    REQUIRE(grass.Tick(2));
+    const Array<GrassShown> before = grass.Shown();
+    REQUIRE(before.Size() == 1);
+    CHECK(!before[0].rayTraced);
+    REQUIRE(grass.Console("terrain.grass.ray_tracing true"));
+    REQUIRE(grass.Tick());
+    const Array<GrassShown> after = grass.Shown();
+    REQUIRE(after.Size() == 1);
+    CHECK(after[0].component == before[0].component && after[0].rayTraced);
+    CHECK(grass.Stats().startedJobs == 1);
+
+    // 켜 둔 채로 새로 놓은 것도 보인다.
+    grass.Grass().Flush();
+    REQUIRE(grass.Tick(3));
+    const Array<GrassShown> placed = grass.Shown();
+    REQUIRE(placed.Size() == 1);
+    CHECK(placed[0].component != before[0].component && placed[0].rayTraced);
+    REQUIRE(grass.Console("terrain.grass.ray_tracing false"));
+    REQUIRE(grass.Tick());
+    const Array<GrassShown> hidden = grass.Shown();
+    REQUIRE(hidden.Size() == 1);
+    CHECK(!hidden[0].rayTraced);
+}
+
 // 제외 상자가 닿는 구역만 다시 놓고, 주인이 사라지면 되돌린다.
 TEST(Terrain_GrassStaysOutOfExclusionBoxes) {
     GrassRig grass;

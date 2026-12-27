@@ -6233,6 +6233,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::visibleInRayTracing_",
+      "id": "b786cf9574f047aba04a53865a761d4e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::visibleInRealTimeSkyCaptures_",
       "id": "47a3761fd4974a97a722e1c83900e3a0",
       "aliases": [],

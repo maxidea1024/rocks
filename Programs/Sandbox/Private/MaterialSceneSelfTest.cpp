@@ -76,6 +76,7 @@
 #include "MaterialSceneLocalFogVolume.h"
 #include "MaterialSceneHeterogeneousVolume.h"
 #include "MaterialSceneInstanceGroups.h"
+#include "MaterialSceneInstanceRays.h"
 #include "MaterialSceneSplineMesh.h"
 #include "MaterialSceneLightShaft.h"
 #include "MaterialSceneLightmap.h"
@@ -14260,6 +14261,9 @@ struct InstanceSceneRun {
     bool isVoxel = false;
     // 원근 view만 그리고 장면 색만 읽는다.
     bool isValues = false;
+    // isValues인 run이 광선 추적 장면의 법선을 그린다. 장치가 지원해야 한다.
+    bool isRays = false;
+    render::RayWorldOffsetMode rayWorldOffset = render::RayWorldOffsetMode::Evaluate;
     // Polyte가 있는 메시를 Polyte로 그린다. 장치가 지원해야 한다.
     bool isPolyte = false;
     // Polyte가 고르는 cluster의 모서리 길이(픽셀)다. 기본값은 가장 자세한 cluster만 그린다.
@@ -14334,6 +14338,12 @@ void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
         settings.polyte.loadAllPages = true;
     }
 
+    if (run.isRays) {
+        settings.rayScene.worldOffset = run.rayWorldOffset;
+        renderer.SetRaySceneCaps(gpu.RaySceneCapsFor(device));
+        gpu.SetSystemSettings(settings);
+    }
+
     renderer.SetSystemSettings(settings);
     renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
@@ -14358,6 +14368,10 @@ void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
         if (isVoxel) {
             views[0].post.dynamicGlobalIlluminationMethod =
                 render::DynamicGiMethod::VoxelConeTracing;
+        }
+
+        if (run.isRays) {
+            views[0].raySceneVisualization = render::RaySceneVisualization::Normals;
         }
 
         render::RendererFramePacket packet;
@@ -14430,6 +14444,10 @@ void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
                                  static_cast<usize>(InstanceGroupSceneSize.y);
             if (isValues) {
                 ok = ReadExported(device, handles, exported[0], pixels * 8, record.sceneColor);
+                const render::RaySceneStats& stats = gpu.RayScenes().Stats();
+                record.rayInstances = stats.instances;
+                record.rayBuilt = stats.builtGeometries;
+                record.rayUpdated = stats.updatedGeometries;
             } else {
                 Array<uint8> stencil(allocator);
                 const usize atlasSize = renderer.Shadows().atlas.size;
@@ -14497,7 +14515,8 @@ void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
 }
 
 // 장면 IG(인스턴스 묶음 — 55.8절 RSI2c, MaterialSceneInstanceGroups.h)를 mode의 방법으로 그린다.
-void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
+// isRays면 화면 대신 광선 추적 장면의 법선을 그린다.
+void RunInstanceGroupScene(InstanceGroupSceneMode mode, bool isRays, render::RenderPath path,
                            graphics::Device& device, Allocator& allocator,
                            render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                            render::ShaderSet& projectShaders,
@@ -14510,7 +14529,10 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
     run.limits = InstanceGroupSceneLimitsOf(mode);
     run.frameCount = InstanceGroupSceneFramesOf(mode);
     run.isVoxel = IsInstanceGroupSceneVoxelMode(mode);
-    run.isValues = mode == InstanceGroupSceneMode::Values;
+    run.isValues = isRays || mode == InstanceGroupSceneMode::Values;
+    run.isRays = isRays;
+    // 묶음은 정점 변위를 평가하지 않는다(RayScene RYD201). 낱개 메시도 변위 없는 모양을 쓴다.
+    run.rayWorldOffset = render::RayWorldOffsetMode::Undeformed;
     const render::RenderMeshId cubeMesh{SlotHandle{0, 1}};
     const render::RenderMeshId planeMesh{SlotHandle{1, 1}};
     const render::RenderMeshAdd meshAdds[] = {{cubeMesh, MeshDescOf(cube, false)},
@@ -14562,9 +14584,9 @@ void RunInstanceGroupScenes(render::RenderPath path, graphics::Device& device, A
             continue;
         }
 
-        RunInstanceGroupScene(static_cast<InstanceGroupSceneMode>(mode), path, device, allocator,
-                              handles, engineShaders, projectShaders, slots, content, cube, plane,
-                              removals, runs[mode]);
+        RunInstanceGroupScene(static_cast<InstanceGroupSceneMode>(mode), false, path, device,
+                              allocator, handles, engineShaders, projectShaders, slots, content,
+                              cube, plane, removals, runs[mode]);
     }
 
     const auto run =
@@ -14593,6 +14615,35 @@ void RunInstanceGroupScenes(render::RenderPath path, graphics::Device& device, A
 
     CheckInstanceGroupSceneRuns(runs.View(), &Check);
     CheckInstanceGroupSceneValues(run(InstanceGroupSceneMode::Values), &Check);
+    // 광선 추적 장면은 렌더 경로와 상관없다. 한 경로에서만 본다(RayScene 4.9절).
+    if (path != render::RenderPath::Deferred) {
+        return;
+    }
+
+    if (!device.Caps().features.rayQuery) {
+        printf("    scene IG ray runs skipped: the device has no ray queries\n");
+        return;
+    }
+
+    struct RayPair {
+        const char* name;
+        InstanceGroupSceneMode meshes;
+        InstanceGroupSceneMode groups;
+    };
+
+    constexpr RayPair Pairs[] = {
+        {"scene IG", InstanceGroupSceneMode::Meshes, InstanceGroupSceneMode::Groups},
+        {"scene IG distance limits", InstanceGroupSceneMode::LimitedMeshes,
+         InstanceGroupSceneMode::LimitedGroups}};
+    for (const RayPair& pair : Pairs) {
+        InstanceGroupSceneReadback meshes(allocator);
+        InstanceGroupSceneReadback groups(allocator);
+        RunInstanceGroupScene(pair.meshes, true, path, device, allocator, handles, engineShaders,
+                              projectShaders, slots, content, cube, plane, removals, meshes);
+        RunInstanceGroupScene(pair.groups, true, path, device, allocator, handles, engineShaders,
+                              projectShaders, slots, content, cube, plane, removals, groups);
+        CheckInstanceSceneRays(pair.name, meshes, groups, InstanceGroupRayCounts(), &Check);
+    }
 }
 
 // 장면 SM의 메시 버퍼다.
@@ -14759,6 +14810,21 @@ void RunSplineMeshScene(render::RenderPath path, graphics::Device& device, Alloc
         draw(SplineMeshSceneMode::Baked, baked);
         draw(SplineMeshSceneMode::Bent, bent);
         CheckSplineMeshScene(baked, bent, SplineMeshSceneMode::Bent, &Check);
+        // 광선 추적 장면은 렌더 경로와 상관없다. 한 경로에서만 본다(RayScene 4.10절).
+        if (path == render::RenderPath::Deferred && device.Caps().features.rayQuery) {
+            InstanceGroupSceneReadback bakedRays(allocator);
+            InstanceGroupSceneReadback bentRays(allocator);
+            const InstanceSceneRun drawn = run;
+            run.isValues = true;
+            run.isRays = true;
+            draw(SplineMeshSceneMode::Baked, bakedRays);
+            draw(SplineMeshSceneMode::Bent, bentRays);
+            run = drawn;
+            CheckInstanceSceneRays("scene SM", bakedRays, bentRays, SplineMeshRayCounts(), &Check);
+        } else {
+            printf("    scene SM ray runs skipped: they need the deferred path and ray queries\n");
+        }
+
 #if SANDBOX_POLYTE_BUILD
         if (path == render::RenderPath::Deferred && render::PolyteCapsOf(device).supported) {
             PolyteTestMesh polyte[SplineMeshSceneSourceMeshes] = {
@@ -16588,7 +16654,8 @@ uint32 FillRayHitObjects(bool layered, render::RenderMeshId mesh,
                          render::RenderInstanceAdd (&objects)[RayHitSceneObjects]) noexcept {
     constexpr TestMaterial Materials[RayHitSceneObjects] = {
         TestMaterial::LitConstant, TestMaterial::PolyteAttributes, TestMaterial::PolyteAttributes,
-        TestMaterial::LitTwoSided, TestMaterial::UnlitTexture,     TestMaterial::Wpo};
+        TestMaterial::LitTwoSided, TestMaterial::UnlitTexture,     TestMaterial::Wpo,
+        TestMaterial::LitTwoSided};
     constexpr TestMaterial LayeredMaterials[RayHitLayeredObjects] = {
         TestMaterial::LayerA, TestMaterial::LayerB, TestMaterial::LayerMix};
     const uint32 count = layered ? RayHitLayeredObjects : RayHitSceneObjects;

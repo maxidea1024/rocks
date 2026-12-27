@@ -116,7 +116,7 @@ int32 ToGrassCullDistance(float distance) noexcept {
 // 새 컴포넌트의 값이다(UE FGrassBuilderBase 뒤의 컴포넌트 설정 — LandscapeGrass.cpp:3010–3110).
 Result<void> SetUpGrassComponent(GrassInstancedStaticMeshComponent& component,
                                  const TerrainGrassPatch& patch, int32 seed, bool movable,
-                                 bool holdout) noexcept {
+                                 bool holdout, bool rayTracing) noexcept {
     const TerrainGrassVarietyValues& values = patch.Values();
     component.SetMobility(movable ? ComponentMobility::Movable : ComponentMobility::Static);
     if (auto set = component.SetCollisionEnabled(CollisionEnabled::NoCollision); !set) {
@@ -154,6 +154,7 @@ Result<void> SetUpGrassComponent(GrassInstancedStaticMeshComponent& component,
     component.SetCastStaticShadow(false);
     component.SetAffectDistanceFieldLighting(values.affectDistanceFieldLighting);
     component.SetReceivesDecals(values.receivesDecals);
+    component.SetVisibleInRayTracing(rayTracing);
     component.SetLightingChannels(values.lightingChannels);
     component.SetHoldout(holdout);
     component.SetSelectable(false);
@@ -381,6 +382,29 @@ Result<void> TerrainGrassSystem::State::RefreshVariety(World& world, TerrainGras
     }
 
     return Result<void>::Success();
+}
+
+void TerrainGrassSystem::State::ApplyRayTracing(World& world) noexcept {
+    const auto apply = [&](ObjectHandle component) noexcept {
+        if (!component.IsNull()) {
+            (void)world.With<GrassInstancedStaticMeshComponent>(
+                component, [&](GrassInstancedStaticMeshComponent& value) noexcept {
+                    value.SetVisibleInRayTracing(console.rayTracing);
+                });
+        }
+    };
+    for (const UniquePtr<TerrainGrassEntry>& entry : entries) {
+        for (const TerrainGrassPatch& patch : entry->patches) {
+            for (const TerrainGrassSection& section : patch.sections) {
+                apply(section.component);
+            }
+
+            // 새것이 다 놓일 때까지 보이는 옛 컴포넌트다.
+            for (const ObjectHandle component : patch.retired) {
+                apply(component);
+            }
+        }
+    }
 }
 
 void TerrainGrassSystem::State::VisitSections(World& world) noexcept {
@@ -774,7 +798,7 @@ Result<void> TerrainGrassSystem::State::PlaceSection(World& world, TerrainGrassE
     Result<void> ready = world.With<GrassInstancedStaticMeshComponent>(
         component, [&](GrassInstancedStaticMeshComponent& value) noexcept {
             if (auto set = SetUpGrassComponent(value, patch, job.placement.seed, frame.movable,
-                                               entry.holdout);
+                                               entry.holdout, console.rayTracing);
                 !set) {
                 return set;
             }

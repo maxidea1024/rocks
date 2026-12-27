@@ -188,8 +188,12 @@ struct InstanceGroupSceneReadback {
         // D16이고 한 변이 atlasSize다.
         rocks::Array<rocks::uint8> atlas;
         rocks::uint32 atlasSize = 0;
-        // RGBA16Float다. 값 run만 읽는다.
+        // RGBA16Float다. 값 run과 광선 run만 읽는다.
         rocks::Array<rocks::uint8> sceneColor;
+        // 광선 run의 인스턴스와, 빌드하고 갱신한 BLAS의 수다(RaySceneStats).
+        rocks::uint32 rayInstances = 0;
+        rocks::uint32 rayBuilt = 0;
+        rocks::uint32 rayUpdated = 0;
         // voxel run만 채운다.
         InstanceGroupSceneVoxels voxels;
         // 이 프레임을 그린 뒤 GPU Scene 버퍼의 행 수와, 자리를 기다리는 물체 수다.

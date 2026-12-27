@@ -59,6 +59,7 @@ struct GrassShown {
     ObjectHandle component;
     int32 count = 0;
     bool visible = false;
+    bool rayTraced = false;
     int32 endCull = 0;
     Vec3d location;
 };
@@ -288,6 +289,7 @@ struct GrassRig {
                 listed[index], [&](GrassInstancedStaticMeshComponent& value) noexcept {
                     item.count = value.GetInstanceCount();
                     item.visible = value.GetVisibleFlag();
+                    item.rayTraced = value.IsVisibleInRayTracing();
                     item.endCull = value.InstanceEndCullDistance();
                     item.location = value.WorldLocation();
                 });

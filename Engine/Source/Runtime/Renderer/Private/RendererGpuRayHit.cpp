@@ -162,8 +162,11 @@ Result<bool> RendererGpu::RayHitPasses::PlanMesh(const SceneGpuFrame& frame, con
         return Out::Success(false);
     }
 
+    const RayMeshInput unskinnedInput =
+        bin.key.splineMesh ? RayMeshInput::Spline : RayMeshInput::Static;
     auto evaluator =
-        EvaluatorOf(frame, bin.key.material, RayMeshInputOf(*mesh, bin.key.section, skinned));
+        EvaluatorOf(frame, bin.key.material,
+                    skinned ? RaySkinnedInputOf(*mesh, bin.key.section) : unskinnedInput);
     if (!evaluator || evaluator.Value() == NotReady) {
         return evaluator ? Out::Success(false) : Out::Failure(evaluator.Error());
     }

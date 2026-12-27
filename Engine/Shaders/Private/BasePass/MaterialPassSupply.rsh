@@ -224,6 +224,10 @@ float MaterialPassDepthOfFieldFunctionOf(float depth, uint mode) {
 #if !defined(MATERIAL_PASS_FOG_VOXELIZE)
 #define MATERIAL_PASS_FOG_VOXELIZE 0
 #endif
+// isFrontFace가 물체 공간의 앞뒤인가다. 광선 추적의 히트가 그렇다(RayMaterialCommon.rsh).
+#if !defined(MATERIAL_PASS_OBJECT_FACING)
+#define MATERIAL_PASS_OBJECT_FACING 0
+#endif
 #if !defined(MATERIAL_PASS_SHADOW_DEPTH)
 #define MATERIAL_PASS_SHADOW_DEPTH 0
 #endif
@@ -433,9 +437,15 @@ float3 MaterialPassPreviousWorldPositionToLocal(GpuSceneInstance instance, Mater
     MaterialPassWorldVectorToLocal(MaterialPassInstanceSpace, (a0))
 
 // 양면 머티리얼의 법선 부호다(UE MaterialTemplate.ush:4713–4728 — facing × view culling 부호 × 물체 행렬식 부호).
+// 래스터는 화면에서 앞뒤를 정하므로 거울상의 부호를 곱한다. 광선의 앞뒤는 이미 물체 공간의 것이다(UE RAYHITGROUPSHADER).
 float MaterialPassTwoSidedSign(bool isFrontFace) {
-    return (isFrontFace ? 1.0 : -1.0) * ((viewFlags & VIEW_FLAG_MIRRORED) != 0u ? -1.0 : 1.0) *
+    const float facing = isFrontFace ? 1.0 : -1.0;
+#if MATERIAL_PASS_OBJECT_FACING
+    return facing;
+#else
+    return facing * ((viewFlags & VIEW_FLAG_MIRRORED) != 0u ? -1.0 : 1.0) *
            GpuSceneDeterminantSign(MaterialPassInstance);
+#endif
 }
 
 // world 경계(UE FBoxSphereBounds::TransformBy — BoxSphereBounds.h:517–537)다.

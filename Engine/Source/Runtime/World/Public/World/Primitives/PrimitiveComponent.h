@@ -300,6 +300,16 @@ public:
         ChangeField(&PrimitiveComponent::AssignVisibleInRealTimeSkyCaptures, visible);
     }
 
+    // 광선 추적 장면에 있는지다(UE bVisibleInRayTracing). 끄면 광선 추적 반사와 그림자, 간접광,
+    // 경로 추적에 보이지 않는다.
+    bool IsVisibleInRayTracing() const noexcept {
+        return visibleInRayTracing_;
+    }
+
+    void SetVisibleInRayTracing(bool visible) noexcept {
+        ChangeField(&PrimitiveComponent::AssignVisibleInRayTracing, visible);
+    }
+
     bool IsVisibleInSceneCaptureOnly() const noexcept {
         return visibleInSceneCaptureOnly_;
     }
@@ -1527,6 +1537,13 @@ protected:
                    Name = "visibleInRealTimeSkyCaptures", Edit, Advanced, Category = "Rendering")
     bool visibleInRealTimeSkyCaptures_ = true;
     ROCKS_SETTER(AssignVisibleInRealTimeSkyCaptures, visibleInRealTimeSkyCaptures_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "visibleInRayTracing", Edit, Advanced, Category = "Rendering",
+                   Help = "Visible in ray tracing effects. Turning it off removes the primitive "
+                          "from ray traced reflections, shadows and indirect lighting and from "
+                          "path tracing.")
+    bool visibleInRayTracing_ = true;
+    ROCKS_SETTER(AssignVisibleInRayTracing, visibleInRayTracing_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
                    Name = "visibleInSceneCaptureOnly", Edit, Advanced, Category = "Rendering",
                    Help = "Visible only in scene captures.")

@@ -2674,13 +2674,13 @@ private:
         Skinned,
         Morph,
         Cloth,
+        Spline,
         Terrain
     };
 
     static uint64 RayMeshInputHash(RayMeshInput input) noexcept;
-    // 메시의 구획이 읽는 정점 입력이다. skinned는 행이 skinned 메시인가다.
-    static RayMeshInput RayMeshInputOf(const RenderMesh& mesh, uint32 section,
-                                       bool skinned) noexcept;
+    // skinned 메시의 구획이 읽는 정점 입력이다.
+    static RayMeshInput RaySkinnedInputOf(const RenderMesh& mesh, uint32 section) noexcept;
     // 그 정점 입력의 pass들이다. owner가 null이거나 그 입력의 pass가 없으면 null이다.
     static MaterialGpu* RayMeshPassesOf(MaterialGpu* owner, RayMeshInput input) noexcept;
 

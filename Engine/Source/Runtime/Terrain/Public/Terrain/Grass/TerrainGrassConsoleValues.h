@@ -27,6 +27,8 @@ struct TerrainGrassConsoleValues {
     int32 maxCreatePerFrame = 1;
     // 참이면 제외 상자를 보지 않는다.
     bool ignoreExcludeBoxes = false;
+    // 참이면 풀을 광선 추적 장면에 넣는다(UE r.RayTracing.Geometry.LandscapeGrass).
+    bool rayTracing = false;
     // grass를 살피는 프레임 간격이다.
     int32 tickInterval = 1;
     // 명령 terrain.grass.flush를 부른 횟수다.

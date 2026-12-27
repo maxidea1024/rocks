@@ -26,6 +26,8 @@ struct InstanceChunk {
     // local 행렬로만 옮긴 primitive local 상자다(머티리얼의 object bounds).
     Vec3 localMin;
     Vec3 localMax;
+    // 가장 큰 인스턴스의 world 경계 구 반지름(cm)이다.
+    float largestRadius = 0.0f;
 };
 
 } // namespace rocks::render
