@@ -19,6 +19,7 @@
 namespace rocks::nodegraph {
 
 class SemanticNodeWriter;
+struct GraphIdMapping;
 class GraphCommandList;
 class GraphIdSource;
 struct GraphDiagnosticList;
@@ -117,9 +118,11 @@ public:
     virtual ConnectVerdict CanConnect(const GraphReadView& view,
                                       const ConnectQuery& query) const noexcept;
 
-    // 새 그래프(role)의 기본 노드 명령을 out에 덧붙인다(예: 머티리얼 출력 노드). id는 ids에서
-    // 받는다. 기본은 아무것도 더하지 않는다.
-    virtual Result<void> CreateDefaultNodes(GraphRole role, Guid graph, GraphIdSource& ids,
+    // 새 그래프의 기본 노드 명령을 out에 덧붙인다(예: 머티리얼 출력 노드). domainRole은 role이
+    // DomainDefined일 때의 역할 번호이고 그 밖에는 0이다. id는 ids에서 받는다. 기본은 아무것도
+    // 더하지 않는다.
+    virtual Result<void> CreateDefaultNodes(GraphRole role, uint32 domainRole, Guid graph,
+                                            GraphIdSource& ids,
                                             GraphCommandList& out) const noexcept;
 
     // 도메인 구조 검사다(컴파일 진단과 별개, 빠름). 진단을 out에 더한다. 기본은 없음이다.
@@ -140,6 +143,29 @@ public:
                                            Span<const GraphIdMapping> ids, GraphIdSource& source,
                                            Allocator& allocator,
                                            Span<GraphNode> nodes) const noexcept;
+
+    // context에 type 노드를 둘 수 있는지다(10.2절). context는 노드를 놓는 그래프이고, 접힌 그래프면
+    // 주인을 따라 올라가 처음 만나는 접히지 않은 그래프다(FindContextGraph). 명령 목록 끝의 판정,
+    // 노드 메뉴, 붙여넣기가 묻는다. 경계 노드와 등록되지 않은 종류는 묻지 않는다. 동기·빠름. 기본은
+    // 참이다.
+    //
+    // 사용 예(상태 기계 그래프에는 상태와 전이만):
+    //   bool CanPlaceNode(const Graph& context,
+    //                     const NodeTypeDescriptor& type) const noexcept override {
+    //       return context.domainRole != StateMachineRole || type.type == stateType_ ||
+    //              type.type == transitionType_;
+    //   }
+    virtual bool CanPlaceNode(const Graph& context, const NodeTypeDescriptor& type) const noexcept;
+
+    // 붙여넣을 노드(node)의 속성 안에 있는 노드 id를 새 id로 바꾼다(10.2절 — 예: 상태 별칭이
+    // 가리키는 상태). ids는 이번에 붙이는 모든 노드의 옛 id와 새 id이고 옛 id 순이다. 표에 없는
+    // id를 남길지는 도메인이 view(대상 문서)를 보고 정한다. properties는 node의 속성으로 채워
+    // 들어온다. 기본은 그대로 둔다.
+    //
+    // 오류: Record 읽기·쓰기·할당 오류(붙여넣기 전체가 실패한다).
+    virtual Result<void> RemapNodeReferences(const GraphReadView& view, const GraphNode& node,
+                                             Span<const GraphIdMapping> ids,
+                                             PropertyRecord& properties) const noexcept;
 
     // 같은 문서 붙여넣기에서 바깥 간선(조각 노드와 밖 노드 사이)을 다시 이을지다. 기본은 거짓(끊기
     // — UE와 같다)이다.

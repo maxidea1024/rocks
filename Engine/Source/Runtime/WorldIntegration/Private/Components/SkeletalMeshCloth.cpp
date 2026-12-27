@@ -27,6 +27,7 @@
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSettings.h"
 #include "SkeletalMeshClothSources.h"
+#include "SkeletalMeshPreviewBase.h"
 #include "SkeletalMeshPreviewPose.h"
 
 // SkeletalMeshComponent 천이다(Docs/Design/ClothSimulation 13.3절 — CX7b1b1·CX7b1b2a): 천 칸
@@ -76,8 +77,6 @@ bool ClothLeaderBonesMissingFor(const SkeletalMeshComponent& follower) noexcept 
 
 } // namespace
 
-SkeletalMeshComponent::~SkeletalMeshComponent() noexcept = default;
-
 bool SkeletalMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
     if (!SkinnedMeshComponent::TryLocalBounds(local)) {
         return false;
@@ -101,6 +100,21 @@ ComponentBounds SkeletalMeshComponent::CalcBounds(const Transform& world) const 
 
     return UnionBoxSphereBounds(
         mesh, TransformBoxSphereBounds(clothInstance_->Bounds(), world.ToMatrix()));
+}
+
+bool SkeletalMeshComponent::TryBoundsFromAssets(const Transform& world,
+                                                ComponentAssetBoundsSource& source,
+                                                ComponentBounds& bounds) const noexcept {
+    if (!SkinnedMeshComponent::TryBoundsFromAssets(world, source, bounds)) {
+        return false;
+    }
+
+    if (clothInstance_) {
+        bounds = UnionBoxSphereBounds(
+            bounds, TransformBoxSphereBounds(clothInstance_->Bounds(), world.ToMatrix()));
+    }
+
+    return true;
 }
 
 Result<void> SkeletalMeshComponent::SetClothVelocityScale(float scale) noexcept {

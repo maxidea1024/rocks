@@ -232,10 +232,11 @@ TEST(WorldIntegration_RenderSceneLongWaitSkipsEmptyMesh) {
     class WaitSink final : public RuntimeLogSink {
     public:
         Result<void> Write(const LogEvent& event) noexcept override {
-            waits +=
-                StringView(event.message).Contains("has waited", StringComparison::CaseSensitive)
-                    ? 1
-                    : 0;
+            waits += StringView(event.message)
+                             .Contains("frames for its mesh or materials",
+                                       StringComparison::CaseSensitive)
+                         ? 1
+                         : 0;
             return Result<void>::Success();
         }
 

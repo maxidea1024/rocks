@@ -608,18 +608,20 @@ void InstancedStaticMeshComponent::SetCullDistances(int32 start, int32 end) noex
 
 // --- bounds ---
 
-ComponentBounds InstancedStaticMeshComponent::CalcBounds(const Transform& world) const noexcept {
-    if (!HasLoadedMeshInfo() || perInstanceSmData_.IsEmpty()) {
-        return StaticMeshComponent::CalcBounds(world);
+ComponentBounds
+InstancedStaticMeshComponent::CalcMeshBounds(const Transform& world,
+                                             const ComponentBounds& mesh) const noexcept {
+    if (perInstanceSmData_.IsEmpty()) {
+        return MeshComponent::CalcBounds(world);
     }
 
     // UE CalcBoundsImpl(:3133): 메시 상자를 인스턴스 × bound 행렬로 옮겨 상자 bounds로 합치고
     // (Builder — 상자에서 구), 끝에 BoundsScale을 곱한다(CalcBounds :3057).
-    ComponentBounds meshBox = LoadedMeshInfo().bounds;
+    ComponentBounds meshBox = mesh;
     meshBox.sphereRadius = 0.0;
     const Mat4d boundMatrix = world.ToMatrix();
     ComponentBounds result;
-    if (hasPreparedBounds_ && SameBounds(preparedMeshBounds_, LoadedMeshInfo().bounds)) {
+    if (hasPreparedBounds_ && SameBounds(preparedMeshBounds_, mesh)) {
         // 워커가 컴포넌트 공간에서 합친 상자를 옮긴다(UE HISM이 cluster tree의 상자를 옮기는 것과
         // 같다). 컴포넌트가 돌아 있으면 인스턴스마다 옮긴 것보다 조금 크다.
         result = TransformComponentBounds(preparedLocalBounds_, boundMatrix,

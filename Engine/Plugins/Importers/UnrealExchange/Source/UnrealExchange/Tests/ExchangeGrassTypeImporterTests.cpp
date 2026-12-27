@@ -23,7 +23,7 @@
 #include <stdio.h>
 
 // 교환 지형 grass 종류 임포터를 메모리 문맥에서 바로 부르는 시험이다(Docs/Design/UnrealExchange
-// 23.4절): 어디서 할당이 실패해도 OutOfMemory이고 진단이 없음, 타입이 다른 메시와 재질의 거부,
+// 24.4절): 어디서 할당이 실패해도 OutOfMemory이고 진단이 없음, 타입이 다른 메시와 재질의 거부,
 // Soft 참조의 값, 어긋난 variety의 번호.
 using namespace rocks;
 using namespace rocks::exchange_test;

@@ -35,6 +35,7 @@ constexpr StringView StrataRuntimeModules[] = {
     "AbilityCues",
     "AbilityFeatures",
     "Ai",
+    "AnimationDebug",
     "EngineAudio",
     "EnginePlume",
     "GameFeatures",

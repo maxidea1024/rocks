@@ -346,13 +346,11 @@ Result<void> SplineMeshComponent::OnRegister() noexcept {
 
 // --- bounds·상태 ---
 
-bool SplineMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
-    if (!HasLoadedMeshInfo()) {
-        return false;
-    }
-
+bool SplineMeshComponent::TryLocalMeshBounds(const ComponentBounds& mesh,
+                                             ComponentBounds& local) const noexcept {
     const double scale = static_cast<double>(BoundsScale());
-    local = Curve().DeformBounds();
+    local =
+        CurveFor(mesh, HasLoadedMeshInfo() ? LoadedMeshInfo().sourceBounds : mesh).DeformBounds();
     local.boxExtent = local.boxExtent * scale;
     local.sphereRadius = local.sphereRadius * scale;
     return true;

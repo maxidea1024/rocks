@@ -224,7 +224,7 @@ Result<void> EvaluateAdditiveClipCurves(const ClipPlayback& playback, double sec
 
 ## 7.8 AR4d — 가중 root motion 누적
 
-`RootMotionAccumulator`(6.3절)에 UE `FRootMotionMovementParams`의 나머지 연산을 더한다. 쓰는 곳은 UE와 같다: 섞기 공간·그래프가 표본 root motion을 가중으로 모으고(`BlendSpace.cpp:890`·`AnimSync.cpp:99–103`), 인스턴스가 montage 가중 root motion을 더한 뒤 모자란 가중을 항등으로 채운다(`AnimInstance.cpp:904–925`). 이동 쪽은 일부만 꺼내 쓴다(`ConsumeRootMotion`).
+`RootMotionAccumulator`(6.3절)에 UE `FRootMotionMovementParams`의 나머지 연산을 더한다. 쓰는 곳은 UE와 같다: 애니메이션 블렌드·그래프가 표본 root motion을 가중으로 모으고(`BlendSpace.cpp:890`·`AnimSync.cpp:99–103`), 인스턴스가 montage 가중 root motion을 더한 뒤 모자란 가중을 항등으로 채운다(`AnimInstance.cpp:904–925`). 이동 쪽은 일부만 꺼내 쓴다(`ConsumeRootMotion`).
 
 | 함수 | UE | 동작 |
 |---|---|---|

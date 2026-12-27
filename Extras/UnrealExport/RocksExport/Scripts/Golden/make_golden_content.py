@@ -7,6 +7,8 @@
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py substrate"
 # The clothing golden bundle (section 20.1) has its own step too (glTF from make_cloth_gltf.py):
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py cloth <path to SK_GoldenCloth.gltf>"
+# The blend space golden bundle (section 23.7) has its own step as well (the same glTF as the content step):
+#   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py blend <path to SK_Column.gltf>"
 # The terrain grass golden bundle (section 23.1) is made by one more step:
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py grass"
 # The glTF comes from make_column_gltf.py. The content step deletes /Game/RxGolden first, so the result does not depend
@@ -46,6 +48,12 @@
 # - SK_GoldenCloth_PhysicsAsset: the physics asset the import makes, with non-default body, constraint and profile values
 #   and one disabled collision pair (section 22.1).
 #
+# Blend step (/Game/RxGoldenBlend):
+# - SK_Column and its clip as in the main step, plus copies of the clip cut to 24 and 18 frames (A_GoldenJog, A_GoldenRun).
+# - BS_GoldenLine, BS_GoldenPlane and BS_GoldenGrid, made by URocksExportGoldenLibrary (Python cannot write samples or axes).
+#   The step plays each at 60 Hz with changing input and logs "RXGOLDEN blend <name> <frame> <position> <sample weights>",
+#   which the Rocks golden test compares.
+#
 # Grass step (/Game/RxGoldenGrass):
 # - SM_GoldenGrass: copy of the engine cube. M_Golden: the same material as the main step.
 # - GT_Golden: grass type with two varieties. The first has a non-default value in every field Rocks maps, different per
@@ -70,10 +78,10 @@ def save(path):
         raise RuntimeError("cannot save %s" % path)
 
 
-def import_column(gltf):
+def import_column(gltf, root=ROOT):
     task = unreal.AssetImportTask()
     task.filename = gltf
-    task.destination_path = ROOT
+    task.destination_path = root
     task.automated = True
     task.save = True
     task.replace_existing = True
@@ -386,6 +394,37 @@ def make_montage(clip_path):
     log("montage %s/AM_Golden" % ROOT)
 
 
+BLEND_ROOT = "/Game/RxGoldenBlend"
+
+
+def find_clip(paths):
+    clips = [path.split(".")[0] for path in paths if isinstance(unreal.load_asset(path), unreal.AnimSequence)]
+    if len(clips) != 1:
+        raise RuntimeError("expected one imported clip, got %s" % clips)
+
+    return clips[0]
+
+
+def make_blends(clip_path):
+    golden = unreal.RocksExportGoldenLibrary
+    clips = [unreal.load_asset(clip_path)]
+    for name, frames in (("A_GoldenJog", 24), ("A_GoldenRun", 18)):
+        path = "%s/%s" % (BLEND_ROOT, name)
+        clip = library.duplicate_asset(clip_path, path)
+        if clip is None or not golden.set_clip_frames(clip, frames):
+            raise RuntimeError("cannot make %s" % path)
+
+        save(path)
+        clips.append(clip)
+
+    if not golden.create_blend_assets(BLEND_ROOT, *clips):
+        raise RuntimeError("cannot create the blend spaces of %s" % clip_path)
+
+    for name in ("BS_GoldenLine", "BS_GoldenPlane", "BS_GoldenGrid"):
+        save("%s/%s" % (BLEND_ROOT, name))
+        log("blend space %s/%s" % (BLEND_ROOT, name))
+
+
 def redirect_soft_target():
     if not library.consolidate_assets(unreal.load_asset(SOFT_NEW), [unreal.load_asset(SOFT_OLD)]):
         raise RuntimeError("cannot consolidate %s into %s" % (SOFT_OLD, SOFT_NEW))
@@ -400,14 +439,11 @@ if step == "content" and len(sys.argv) > 2:
         library.delete_directory(ROOT)
 
     imported = import_column(sys.argv[2])
-    clips = [path for path in imported if isinstance(unreal.load_asset(path), unreal.AnimSequence)]
-    if len(clips) != 1:
-        raise RuntimeError("expected one imported clip, got %s" % clips)
-
+    clip = find_clip(imported)
     make_degenerate_mesh()
     make_material(physical=make_physical_material())
-    make_soft_targets(clips[0].split(".")[0])
-    make_montage(clips[0].split(".")[0])
+    make_soft_targets(clip)
+    make_montage(clip)
 elif step == "redirect":
     redirect_soft_target()
 elif step == "substrate":
@@ -423,6 +459,11 @@ elif step == "cloth" and len(sys.argv) > 2:
         library.delete_directory(CLOTH_ROOT)
 
     make_cloth_mesh(sys.argv[2])
+elif step == "blend" and len(sys.argv) > 2:
+    if library.does_directory_exist(BLEND_ROOT):
+        library.delete_directory(BLEND_ROOT)
+
+    make_blends(find_clip(import_column(sys.argv[2], BLEND_ROOT)))
 elif step == "grass":
     if library.does_directory_exist(GRASS_ROOT):
         library.delete_directory(GRASS_ROOT)
@@ -430,6 +471,6 @@ elif step == "grass":
     make_grass_type()
 else:
     raise RuntimeError("usage: make_golden_content.py content <path to SK_Column.gltf> | redirect | substrate"
-                       " | cloth <path to SK_GoldenCloth.gltf> | grass")
+                       " | cloth <path to SK_GoldenCloth.gltf> | blend <path to SK_Column.gltf> | grass")
 
 log("done %s" % step)

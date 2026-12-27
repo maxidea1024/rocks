@@ -14,9 +14,9 @@
 // 핀 값을 저장할 때 객체 Registry 없이 schema 필드 이름으로 Record byte를 만든다(NodeGraph는
 // TypeLease를 쥐지 않는다 — nodegraph-boundary). wire는 리플렉션 codec과 같은 규칙(정수 폭 한도
 // 포함)이다. 단일 값 필드(Bool·정수·Float32·Float64·Guid·에셋 id·String·Name·enum), 값 struct 필드,
-// 배열 필드(문자열, 값 struct)를 받는다. 필드는 schema 순서로 담는다(부른 순서와 무관하게 같은 값은
-// 같은 byte). 모든 필드를 쓴 Record는 SaveStructRecord와 byte가 같다. 쓰지 않은 필드는 읽을 때
-// 기본값이다(누락 = 기준).
+// 배열 필드(문자열, Guid, 값 struct)를 받는다. 필드는 schema 순서로 담는다(부른 순서와 무관하게
+// 같은 값은 같은 byte). 모든 필드를 쓴 Record는 SaveStructRecord와 byte가 같다. 쓰지 않은 필드는
+// 읽을 때 기본값이다(누락 = 기준).
 //
 // 사용 예(머티리얼 핀 값):
 //   NodePropertyWriter writer(allocator, GeneratedType<MaterialPinValue>::Schema());
@@ -67,6 +67,8 @@ public:
     // String·Name 배열 필드의 원소 원문이다(차례 그대로). 필드의 원소 수 상한을 넘으면
     // CapacityExceeded다.
     Result<void> WriteTextArray(StringView field, Span<const StringView> values) noexcept;
+    // Guid·에셋 id 배열 필드다. 차례와 원소 수 상한은 WriteTextArray와 같다.
+    Result<void> WriteGuidArray(StringView field, Span<const Guid> values) noexcept;
     // 값 struct 배열 필드다. items는 원소마다 만든 Record(NodePropertyWriter::Finish 결과)이고
     // element는 그 schema다. 필드의 원소 타입이 element가 아니면 TypeMismatch, 원소가 element의
     // 지금 판 Record가 아니면 InvalidArgument, 원소 수가 필드 상한을 넘으면 CapacityExceeded다.

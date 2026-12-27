@@ -6,7 +6,8 @@
 namespace rocks {
 
 // 본별 블렌드 프로필에서 본 하나의 값이다(UE FBlendProfileBoneEntry —
-// Docs/Design/AnimationComposition 7.3절). 자식 본에는 적용하지 않는다.
+// Docs/Design/AnimationComposition 7.3절). 컴포지션은 적은 본에만 쓰고, 애니메이션 블렌드는 그 본의
+// 자손에도 쓴다(Docs/Design/AnimationBlend 5.2절).
 ROCKS_STRUCT()
 struct BoneBlendScale {
     ROCKS_GENERATED_BODY()

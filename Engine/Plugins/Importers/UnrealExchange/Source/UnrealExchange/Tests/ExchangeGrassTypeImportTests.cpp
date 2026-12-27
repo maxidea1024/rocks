@@ -4,7 +4,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <UnrealExchange/ExchangeGrassTypeSettings.h>
 
-// 교환 지형 grass 종류 임포트 시험이다(Docs/Design/UnrealExchange 23.4절 UX13b): 설정 테이블의
+// 교환 지형 grass 종류 임포트 시험이다(Docs/Design/UnrealExchange 24.4절 UX13b): 설정 테이블의
 // 경고와 버리는 칸, 명령의 새 임포트·재임포트(플랫폼별·품질 수준별), 없는 메시, 덤프 내용 오류.
 using namespace rocks;
 using namespace rocks::asset_database_test;
@@ -107,7 +107,7 @@ bool OutHasAll(Tool& tool, Span<const StringView> lines) noexcept {
 
 } // namespace
 
-// 설정 테이블(23.2절 2번): 버리는 칸은 기본값이 아니면 GrassVarieties 행의 경고 하나, 고르지 않은
+// 설정 테이블(24.2절 2번): 버리는 칸은 기본값이 아니면 GrassVarieties 행의 경고 하나, 고르지 않은
 // 쪽의 값은 결과에도 경고에도 없다, Rocks 인스턴스 버퍼 칸과 해시는 조용히 버린다.
 TEST(UnrealExchange_GrassTypeSettingRows) {
     SystemAllocator allocator;
@@ -277,7 +277,7 @@ TEST(UnrealExchangeGrassType_ImportCommand) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 묶음과 프로젝트에 없는 메시와 재질은 경고이고 참조만 비운다. 재질 칸의 자리는 남는다(23.3절 1번).
+// 묶음과 프로젝트에 없는 메시와 재질은 경고이고 참조만 비운다. 재질 칸의 자리는 남는다(24.3절 1번).
 TEST(UnrealExchangeGrassType_MissingTargets) {
     SystemAllocator allocator;
     {

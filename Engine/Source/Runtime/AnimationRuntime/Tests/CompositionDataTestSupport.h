@@ -23,6 +23,20 @@ inline constexpr uint32 Base = 2;
 inline constexpr float SmallExcess = 0.00005f;
 inline constexpr usize MaxAssets = 6;
 
+// 본 하나를 (marker, 0, 0)에 두는 30 fps 재생 데이터를 clip에 넣는다.
+inline bool StoreMarkerPlayback(Allocator& allocator, MemoryBulkSource& bulk, AnimationClip& clip,
+                                uint32 samples, float marker) noexcept {
+    ClipPlayback playback(allocator);
+    playback.sampleRate = Rate(30);
+    playback.sampleCount = samples;
+    ClipPlaybackTrack track(allocator);
+    return track.translation.TryPushBack(Vec3(marker, 0.0f, 0.0f)) &&
+           track.rotation.TryPushBack(Quat::Identity()) && track.scale.TryPushBack(Vec3::One()) &&
+           playback.trackToBone.TryPushBack(AnimatedBone) &&
+           playback.tracks.TryPushBack(Move(track)) &&
+           StoreClipPlayback(playback, bulk, clip.playback).IsOk();
+}
+
 // 에디터 Registry의 컴포지션 장면을 쿠킹 패키지로 쓰고 다른 Registry에 로드한다. 로드하기 전에
 // 장면을 고칠 수 있다.
 struct DataFixture {
@@ -34,18 +48,8 @@ struct DataFixture {
                 StorePlayback(base, 31, 3.0f);
     }
 
-    // 본 하나를 (marker, 0, 0)에 두는 30 fps 재생 데이터를 clip에 넣는다.
     bool StorePlayback(const SceneAsset& clip, uint32 samples, float marker) noexcept {
-        ClipPlayback playback(env.allocator);
-        playback.sampleRate = Rate(30);
-        playback.sampleCount = samples;
-        ClipPlaybackTrack track(env.allocator);
-        return track.translation.TryPushBack(Vec3(marker, 0.0f, 0.0f)) &&
-               track.rotation.TryPushBack(Quat::Identity()) &&
-               track.scale.TryPushBack(Vec3::One()) &&
-               playback.trackToBone.TryPushBack(AnimatedBone) &&
-               playback.tracks.TryPushBack(Move(track)) &&
-               StoreClipPlayback(playback, bulk, scene.Clip(clip)->playback).IsOk();
+        return StoreMarkerPlayback(env.allocator, bulk, *scene.Clip(clip), samples, marker);
     }
 
     // swing은 base의 0번 프레임을, recover는 swing을 기준으로 삼는 가산 클립으로 바꾼다.
@@ -106,7 +110,7 @@ struct DataFixture {
 };
 
 // 트랙이 하나인 클립이 marker로 만든 것인지다.
-inline bool HasMarker(const AnimationCompositionClip& clip, float marker) noexcept {
+inline bool HasMarker(const SharedAnimationClip& clip, float marker) noexcept {
     return clip.data->playback.tracks.Size() == 1 &&
            clip.data->playback.tracks[0].translation[0].x == marker;
 }

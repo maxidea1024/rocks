@@ -1,8 +1,6 @@
 #include "SlotLayerRig.h"
 
-#include <Animation/Composition/AnimationBlendMode.h>
-#include <AnimationRuntime/InertialOffset.h>
-#include <Core/Math/MathUtility.h>
+#include <Animation/Composition/CompositionBlendMode.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Component.generated.h>
@@ -26,22 +24,15 @@ constexpr float PlayedRoot = 2.0f;
 constexpr float PlayedArm = 30.0f;
 constexpr double WholeBlend = 0.25;
 
-// from에서 to로 바꾸고 seconds가 지난 값이다. speed는 바꾸기 전에 초당 변하던 양이다.
-float Blended(float from, float to, float speed = 0.0f, double seconds = HalfBlend) noexcept {
-    const float sign = from < to ? -1.0f : 1.0f;
-    return to + sign * EvaluateInertialOffset(math::Abs(from - to), speed * sign,
-                                              static_cast<float>(seconds), BlendTime);
-}
-
 struct InertialRig : SlotRig {
     MutableComposition Inertial(bool in, bool out, float morph = -1.0f) noexcept {
         const MutableComposition data = Pose("Body", "DefaultSlot", PlayedRoot, PlayedArm, morph);
         if (data && in) {
-            data->blendIn.mode = AnimationBlendMode::Inertial;
+            data->blendIn.mode = CompositionBlendMode::Inertial;
         }
 
         if (data && out) {
-            data->blendOut.mode = AnimationBlendMode::Inertial;
+            data->blendOut.mode = CompositionBlendMode::Inertial;
         }
 
         return data;
@@ -68,7 +59,7 @@ struct InertialRig : SlotRig {
 AnimationCompositionBlendOverride InertialOverride() noexcept {
     AnimationCompositionBlendOverride blend;
     blend.time = BlendTime;
-    blend.mode = AnimationBlendMode::Inertial;
+    blend.mode = CompositionBlendMode::Inertial;
     return blend;
 }
 
@@ -187,7 +178,7 @@ TEST(SkeletalMeshInertialBlend_EvaluatesOutsideTick) {
     CHECK(rig.IsPlayedFromReference(HalfBlend));
     // 단일 클립 모드를 끝내면 바로 다시 평가한다.
     REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept {
-        c.SetAnimationMode(AnimationMode::AnimationBlueprint);
+        c.SetAnimationMode(AnimationMode::AnimationGraph);
         return true;
     }));
     CHECK(rig.IsPlayedFromReference(HalfBlend));

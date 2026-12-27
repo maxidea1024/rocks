@@ -2,7 +2,7 @@
 
 #include "ExchangeMeshSettingTables.h"
 
-// 지형 grass 종류 설정 번역 테이블이다(Docs/Design/UnrealExchange 23.2절 2번).
+// 지형 grass 종류 설정 번역 테이블이다(Docs/Design/UnrealExchange 24.2절 2번).
 
 namespace rocks {
 

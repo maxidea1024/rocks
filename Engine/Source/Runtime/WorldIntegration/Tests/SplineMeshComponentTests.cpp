@@ -6,6 +6,7 @@
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <World/ComponentAssetBoundsSource.h>
 #include <World/Level.generated.h>
 #include <World/Physics/PhysicsScene.h>
 #include <WorldIntegration/Components/SplineMeshCookedCollision.h>
@@ -49,6 +50,29 @@ Result<void> WriteDouble(SplineMeshWorld& scene, ObjectHandle component, const c
     value.kind = ValueKind::Float64;
     value.float64 = number;
     return PathWrite(scene.world->Objects(), scene.world->Access(), component, path.View(), value);
+}
+
+// 판 메시의 상자만 아는 source다(레벨 저장이 원본에서 읽은 상자를 주는 자리).
+class SlabBoundsSource final : public ComponentAssetBoundsSource {
+public:
+    explicit SlabBoundsSource(const ComponentBounds& bounds) noexcept : bounds_(bounds) {
+    }
+
+    bool Find(const AssetId& asset, ComponentBounds& local) noexcept override {
+        if (asset != SlabAsset) {
+            return false;
+        }
+
+        local = bounds_;
+        return true;
+    }
+
+private:
+    ComponentBounds bounds_;
+};
+
+bool SameComponentBounds(const ComponentBounds& a, const ComponentBounds& b) noexcept {
+    return a.origin == b.origin && a.boxExtent == b.boxExtent && a.sphereRadius == b.sphereRadius;
 }
 
 ErrorCode CodeOf(const Result<void>& result) noexcept {
@@ -221,6 +245,47 @@ TEST(SplineMesh_BoundsExtensionKeepsFit) {
                          Vec3d(SlabLength, 0.0, 0.0)));
         CHECK(NearVector(mesh.Bounds().boxExtent,
                          Vec3d(SlabLength * 0.5, SlabHalfWidth, SlabHalfHeight + 15.0)));
+    }));
+}
+
+// 메시를 읽기 전의 저장도 휜 상자를 적는다(Docs/Design/WorldStreaming 2.5.1절): 에셋의 상자로 구한
+// 월드 경계가 메시를 읽은 뒤의 값과 bit까지 같다. 모르는 에셋과 읽은 메시는 묻지 않는다.
+TEST(SplineMesh_UnloadedBoundsMatchLoaded) {
+    SplineMeshWorld scene;
+    REQUIRE(scene.started);
+    const ObjectHandle handle = scene.Add();
+    REQUIRE(!handle.IsNull());
+    StaticMeshLoadInfo info(scene.allocator);
+    REQUIRE(MakeSlabInfo(scene.allocator, true, false, info));
+    REQUIRE(scene.world->With<SplineMeshComponent>(handle, [&](SplineMeshComponent& mesh) noexcept {
+        SoftObjectRef<StaticMesh> reference(scene.allocator);
+        REQUIRE(reference.TryAssign(OtherAsset, {}));
+        REQUIRE(mesh.SetStaticMesh(reference));
+        CHECK(mesh.SetSpline(ArchParams()));
+        CHECK(mesh.SetBoundsScale(1.5f));
+        CHECK(mesh.SetRelativeLocation(Vec3d(10.0, -20.0, 50.0)));
+        CHECK(mesh.SetRelativeRotation(Rotator<double>(20.0, 35.0, 0.0).ToQuaternion()));
+
+        SlabBoundsSource source(info.bounds);
+        ComponentBounds unloaded;
+        CHECK(!mesh.TryWorldBoundsFromAssets(source, unloaded));
+
+        REQUIRE(reference.TryAssign(SlabAsset, {}));
+        REQUIRE(mesh.SetStaticMesh(reference));
+        REQUIRE(!mesh.HasLoadedMeshInfo());
+        const auto placed = mesh.TryWorldTransform();
+        REQUIRE(placed);
+        const Transform world = placed.Value();
+        ComponentBounds calculated;
+        REQUIRE(mesh.TryWorldBoundsFromAssets(source, unloaded));
+        REQUIRE(mesh.TryBoundsFromAssets(world, source, calculated));
+
+        REQUIRE(mesh.ApplyLoadedMeshInfo(SlabAsset, info));
+        CHECK(SameComponentBounds(unloaded, mesh.Bounds()));
+        CHECK(SameComponentBounds(calculated, mesh.CalcBounds(world)));
+        // 곧은 메시 상자(반지름 60 cm쯤)가 아니라 길이 1,000 cm의 활이다.
+        CHECK(unloaded.sphereRadius > 500.0);
+        CHECK(!mesh.TryWorldBoundsFromAssets(source, unloaded));
     }));
 }
 

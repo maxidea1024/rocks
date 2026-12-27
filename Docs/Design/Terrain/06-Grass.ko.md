@@ -182,7 +182,7 @@ seed는 이름 키, grass type 에셋의 id, component 자리, 구역, variety �
 | TN11e2 | `terrain-grass` 명령, 에디터 화면(6.8.5절)(2026-12-25 구현, 미빌드) | TN11d1 |
 | TN11d2 | TNR10 연결(`TerrainSceneGrassRenderer`, `ShellSceneRendering::Advance`), 창 없는 명령의 장면(RocksStrata 55.3.1절), 우선 모드 연결, "nothing reads" Warning 지우기(2026-12-26 구현, 미빌드) | TN11d1, TNR10, `render-fu13` |
 
-TN11f는 `ULandscapeGrassType` 교환이다(2026-12-25 구현, 미빌드): UE 추출과 Rocks 임포터이고 선행은 TN11a다. 설계는 [UnrealExchange 23장](../UnrealExchange/23-GrassType.ko.md)이다.
+TN11f는 `ULandscapeGrassType` 교환이다(2026-12-25 구현, 미빌드): UE 추출과 Rocks 임포터이고 선행은 TN11a다. 설계는 [UnrealExchange 24장](../UnrealExchange/24-GrassType.ko.md)이다.
 
 TN11d2 앞의 단계는 렌더러를 기다리지 않는다. 시험은 손으로 만든 grass map을 쓴다. 화면에 나오는 것은 RSI2 뒤다.
 
