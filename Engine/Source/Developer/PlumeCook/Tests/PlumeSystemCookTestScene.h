@@ -142,6 +142,11 @@ struct SystemCookShape {
     // GetMeshLocalBounds(번호 0)를 Particles.InfoCount·InfoSize에 쓰는가다(PU8f3 렌더러 정보 쿠킹
     // 시험 — 09.14-Pu8f3RendererInfoPorts.ko.md 9.14.12절). 렌더러와 기본값 원소는 시험이 둔다.
     bool rendererInfoPort = false;
+    // User.EX(ExportPort)·User.H(object — handler 매개변수) 선언을 더하고 입자 갱신이
+    // ExportParticleData(Store Data 참, 상수 Position·Size·Velocity — SystemCookExport*)를
+    // 부르는가다 (PU8f4 World 전달 시험 — 09.15-Pu8f4ExportPort.ko.md 9.15.11절). 기본 객체는
+    // 시험이 둔다.
+    bool userExportPort = false;
 };
 
 inline constexpr StringView SystemCookObjectThingName = "User.Thing";
@@ -171,6 +176,15 @@ inline constexpr StringView SystemCookSpriteInfoTypeName = "SpriteRendererInfoPo
 inline constexpr StringView SystemCookMeshInfoTypeName = "MeshRendererInfoPort";
 inline constexpr StringView SystemCookSpriteInfoMemberPin = "SpriteRendererInfo";
 inline constexpr StringView SystemCookMeshInfoMemberPin = "MeshRendererInfo";
+// PU8f4 Export 포트 모양의 이름·상수 입력이다(9.15.2절 — 멤버 핀은 UE 첫 입력 이름).
+inline constexpr StringView SystemCookExportUserName = "User.EX";
+inline constexpr StringView SystemCookExportHandlerName = "User.H";
+inline constexpr StringView SystemCookExportTypeName = "ExportPort";
+inline constexpr StringView SystemCookExportMemberPin = "Export interface";
+inline constexpr int32 SystemCookExportStore = -1;
+inline constexpr float SystemCookExportPosition[] = {1.0f, 2.0f, 3.0f};
+inline constexpr float SystemCookExportSize = 4.0f;
+inline constexpr float SystemCookExportVelocity[] = {5.0f, 6.0f, 7.0f};
 
 // 등록된 Plume 포트 타입이다(없으면 Fatal — 엔진 포트는 Plume 모듈이 등록한다).
 inline PlumeTypeId SystemCookPortType(StringView name) noexcept {
@@ -461,7 +475,8 @@ struct SystemCookScene {
 
         emitterMapNode = emitterDoc.map;
         particleUpdateNode = emitterDoc.particleUpdate;
-        if (shape.emitterPort || shape.userPort || shape.userCurvePort || shape.rendererInfoPort) {
+        if (shape.emitterPort || shape.userPort || shape.userCurvePort || shape.rendererInfoPort ||
+            shape.userExportPort) {
             Guid front = emitterDoc.map;
             StringView frontPin = "Output";
             if (shape.emitterPort) {
@@ -530,6 +545,10 @@ struct SystemCookScene {
 
             if (shape.rendererInfoPort) {
                 RendererInfoReads(emitterDoc.doc, front, frontPin);
+            }
+
+            if (shape.userExportPort) {
+                ExportCall(emitterDoc.doc, emitterDoc.map, front, frontPin);
             }
 
             emitterDoc.doc.Connect(front, frontPin, emitterDoc.particleUpdate, "Source");
@@ -608,10 +627,37 @@ struct SystemCookScene {
             AddObjectUser(SystemCookUnusedArrayName, SystemCookPortType(shape.userArrayType));
         }
 
+        if (shape.userExportPort) {
+            AddObjectUser(SystemCookExportUserName, SystemCookPortType(SystemCookExportTypeName));
+            AddObjectUser(SystemCookExportHandlerName, PlumeTypes::Object);
+        }
+
         if (shape.systemPort || shape.emitterPort || shape.modulePort || shape.userPort ||
-            shape.userCurvePort || shape.secondEmitter || shape.rendererInfoPort) {
+            shape.userCurvePort || shape.secondEmitter || shape.rendererInfoPort ||
+            shape.userExportPort) {
             At<PlumeSystem>(system).cookOptions.trimAttributesOnCook = false;
         }
+    }
+
+    // User.EX(map에서 읽음)의 ExportParticleData 호출을 front 사슬 끝에 잇는다
+    // (SystemCookShape::userExportPort).
+    void ExportCall(ScriptDoc& doc, Guid map, Guid& front, StringView& frontPin) noexcept {
+        const Guid get = doc.MapGet({{SystemCookExportUserName, SystemCookExportTypeName}});
+        doc.Connect(map, "Output", get, "Source");
+        const Guid call =
+            PortCall(doc, SystemCookPortType(SystemCookExportTypeName), "ExportParticleData");
+        doc.Connect(get, SystemCookExportUserName, call, SystemCookExportMemberPin);
+        doc.Connect(front, frontPin, call, "Source");
+        doc.SetValue(call, "Store Data", IntBytes({SystemCookExportStore}));
+        doc.SetValue(call, "Position",
+                     FloatBytes({SystemCookExportPosition[0], SystemCookExportPosition[1],
+                                 SystemCookExportPosition[2]}));
+        doc.SetValue(call, "Size", FloatBytes({SystemCookExportSize}));
+        doc.SetValue(call, "Velocity",
+                     FloatBytes({SystemCookExportVelocity[0], SystemCookExportVelocity[1],
+                                 SystemCookExportVelocity[2]}));
+        front = call;
+        frontPin = "Dest";
     }
 
     // 렌더러 정보 포트 Input 둘의 읽기를 front 사슬 끝에 잇는다(SystemCookShape::rendererInfoPort).

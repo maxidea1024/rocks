@@ -166,6 +166,16 @@ public:
     Result<void> AdvanceEffectByTime(PlumeEffectHandle effect, float seconds,
                                      float deltaTime) noexcept;
 
+    // 포트가 미룬 호출(Export 포트 handler 호출 — Docs/Design/Plume/09-DataPorts/
+    // 09.15-Pu8f4ExportPort.ko.md 9.15.5절)을 호스트 보관함에서 꺼내 넣은 차례대로 부른다. 부르는
+    // 동안 들어온 호출도 이어 부른다. 이 subsystem이 phase 항목 끝(완료 알림 앞)·무리 밖 API
+    // 끝·프레임 끝에서 부르고, 효과 컴포넌트가 다시 활성(warmup)한 뒤 부른다.
+    //   (void)plume->DeliverDeferredCalls();
+    // 오류: 무리 tick 안 WrongContext. 전달 중(handler가 부른 API의 끝)이면 아무것도 하지 않고
+    // 성공이다(바깥 전달이 이어 받는다). 정리 뒤에는 아무것도 하지 않는다. handler가 정리를
+    // 일으키면 남은 호출을 부르지 않고 버린다(Info 로그).
+    Result<void> DeliverDeferredCalls() noexcept;
+
     // 정리됐는가(UE bIsTearingDown).
     bool IsCleanedUp() const noexcept {
         return cleanedUp_;
@@ -198,6 +208,10 @@ public:
                                                    usize emitter) const noexcept;
 
 private:
+    // 남은 미룬 호출을 버리고(Info 로그) 호스트·묶음 표·추정 기록을 놓는다(정리의 끝 —
+    // 전달 중이면 전달 끝에서 부른다).
+    void ReleaseHost() noexcept;
+
     // 공유 값 하나의 이미터 할당 추정이다(8.22.4절 — 실행 중 바뀌므로 공유 값 밖).
     struct EstimateRecord {
         explicit EstimateRecord(Allocator& allocator) noexcept : estimates(allocator) {
@@ -291,6 +305,8 @@ private:
     // 옮기기 중(알림을 모은다)인 깊이다.
     uint32 deferNotices_ = 0;
     bool dispatching_ = false;
+    // 미룬 호출 전달 중이다(정리는 호스트 해제를 전달 끝으로 미룬다 — 9.15.5절).
+    bool delivering_ = false;
     bool cleanedUp_ = false;
     bool beginWarned_ = false;
     bool tickWarned_ = false;

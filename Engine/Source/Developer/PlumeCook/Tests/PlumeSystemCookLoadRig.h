@@ -25,6 +25,8 @@
 #include <Object/SoftObjectRef.h>
 #include <Plume/CurvePort.generated.h>
 #include <Plume/CurvePort.h>
+#include <Plume/ExportPort.generated.h>
+#include <Plume/ExportPort.h>
 #include <Plume/FloatArrayPort.generated.h>
 #include <Plume/FloatArrayPort.h>
 #include <Plume/MatrixArrayPort.generated.h>
@@ -95,6 +97,12 @@ inline constexpr float LoadArrayDefaults[] = {2.0f, 4.0f, 8.0f};
 inline constexpr int32 LoadArraySpawnCount = 2;
 inline constexpr StringView LoadArrayCurveObjectName = "UserCurve";
 inline constexpr StringView LoadArrayUnusedObjectName = "UnusedPort";
+
+// PU8f4 Export 포트 시험(9.15.11절)의 패키지 id다: User.EX(ExportPort — handler 매개변수 User.H)·
+// User.H(object, 기본 객체 없음), 이미터 갱신이 프레임마다 LoadArraySpawnCount개를 만들고 입자
+// 갱신이 ExportParticleData를 부른다.
+inline constexpr uint64 LoadExportLow = 17;
+inline constexpr StringView LoadExportObjectName = "UserExport";
 
 class CookLoadActor final : public Actor {
     ROCKS_NATIVE_TYPE(CookLoadActor, Actor, 0x6c1e4a92d7b35f08ull, 0xb2f07d18e94a6c35ull)
@@ -226,6 +234,39 @@ Array<uint8> LoadCookedArrayPortSystem(Allocator& allocator, uint64 low, StringV
     return bytes;
 }
 
+// Export 포트 시스템 패키지(id LoadExportLow) byte다(PU8f4 — 9.15.11절). User.EX 기본 객체는 시스템
+// 하위 ExportPort(callbackHandlerParameter = User.H)이고 User.H 기본 객체는 없다.
+inline Array<uint8> LoadCookedExportSystem(Allocator& allocator) noexcept {
+    PortCookScene scene;
+    Need(scene.ready, "export port cook scene did not start");
+    SystemCookShape shape;
+    shape.systemLow = LoadExportLow;
+    shape.callScript = false;
+    shape.userExportPort = true;
+    shape.spawnCount = LoadArraySpawnCount;
+    scene.Build(shape);
+    const ObjectHandle port = scene.NewInner<ExportPort>(scene.system, LoadExportObjectName);
+    scene.At<ExportPort>(port).callbackHandlerParameter.name =
+        scene.env.Intern(SystemCookExportHandlerName);
+    // 객체 선언 차례(User.EX, User.H)대로 객체를 놓는다.
+    scene.WithOwner<PlumeSystem>(scene.system, [&](PlumeSystem& value) noexcept {
+        const ObjectHandle targets[2] = {port, ObjectHandle()};
+        return scene.Objects()
+            .AssignReferences(scene.Access(), scene.system, value.userParameterObjects,
+                              Span<const ObjectHandle>(targets))
+            .IsOk();
+    });
+    const PackageWriteOptions cooked = CookedOptions();
+    scene.profileSettings = cooked.profileSettings;
+    scene.cookerVersion = cooked.cookerVersion;
+    SystemCookOut out(scene.env.allocator);
+    SystemCookOpener opener;
+    Need(static_cast<bool>(scene.Cook(out, &opener)), "export port system cook failed");
+    Array<uint8> bytes(allocator);
+    Need(bytes.TryAppend(out.sink.Bytes()).IsOk(), "copy failed");
+    return bytes;
+}
+
 // Float 배열 기본 객체 값(LoadArrayDefaults)이다.
 inline void FillFloatDefaults(FloatArrayPort& port) noexcept {
     for (const float value : LoadArrayDefaults) {
@@ -289,8 +330,9 @@ struct CookLoadRig {
 
     // 정상 시스템과 손상 시스템을 쓰고 AssetManager를 시작한다. ports면 포트 시스템도 쓰고
     // (9.10.7절 시험), tickPorts면 Tick 포트 시스템 둘을, arrayPorts면 배열 포트 시스템 둘을 쓴다
-    // (9.13.9절 시험).
-    bool StartAssets(bool ports = false, bool tickPorts = false, bool arrayPorts = false) noexcept {
+    // (9.13.9절 시험). exportPorts면 Export 포트 시스템을 쓴다(9.15.11절 시험).
+    bool StartAssets(bool ports = false, bool tickPorts = false, bool arrayPorts = false,
+                     bool exportPorts = false) noexcept {
         if (!ready ||
             !AddFile(SystemCookSystemLow,
                      LoadCookedSystem(allocator, SystemCookSystemLow, false)) ||
@@ -341,6 +383,10 @@ struct CookLoadRig {
              !AddFile(LoadArrayWriteLow, LoadCookedArrayPortSystem<FloatArrayPort>(
                                              allocator, LoadArrayWriteLow, "FloatArrayPort",
                                              "float", false, FillFloatDefaults, true)))) {
+            return false;
+        }
+
+        if (exportPorts && !AddFile(LoadExportLow, LoadCookedExportSystem(allocator))) {
             return false;
         }
 

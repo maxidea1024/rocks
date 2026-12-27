@@ -473,10 +473,19 @@ def test_duplicate_call_names():
 
 
 def port_duplicate():
-    """call_chain with the second call a port call (no FunctionScript)."""
+    """call_chain with the second call a port call (no FunctionScript — an exec call, its map pins need the flag)."""
     nodes = call_chain(["Change", "Change"])
     nodes[2]["props"]["FunctionScript"] = {}
+    nodes[2]["props"].setdefault("Signature", {})["bRequiresExecPin"] = True
     return nodes
+
+
+def test_port_call_map_pins():
+    # exec 포트 호출(09.15.7 PU8f4)의 맵 핀은 Source·Dest로 바뀌고, 맵 핀이 있는데 UE 서명이 exec 핀을 쓰지 않으면
+    # ConvertError다(순수 포트 호출에는 맵 핀이 없다).
+    nodes = call_chain(["Change", "Other"])
+    nodes[2]["props"]["FunctionScript"] = {}
+    return raises(nodes, "port call has a map pin but no exec pin flag")
 
 
 def callee_source(asset, nodes):
@@ -849,6 +858,66 @@ def test_renderer_info_port_mapping():
     return all(checks)
 
 
+EXPORT_DI_CLASS = "NiagaraDataInterfaceExport"
+EXPORT_DI = f"/Script/Niagara.{EXPORT_DI_CLASS}"
+UOBJECT_CLASS = "/Script/CoreUObject.Object"
+
+
+def export_binding(name, ref=UOBJECT_CLASS):
+    parameter = {"_struct": "NiagaraVariableBase", "Name": name}
+    if ref is not None:
+        parameter["type"] = {"ClassStructOrEnum": {"ref": ref}}
+    return {"_struct": "NiagaraUserParameterBinding", "Parameter": parameter}
+
+
+def test_export_port_mapping():
+    # Export DI(09.15.10 PU8f4): 생략 태그는 UE 기본값(빈 binding, FixedSize, 64, 1.0), binding 타입 칸이 없으면
+    # UObject, GPU 칸은 값 그대로 옮긴다. UObject가 아닌 타입·모르는 enum·음수·NaN·모르는 칸은 ConvertError다.
+    def entry(props):
+        document, _, luts = curve_graph(props, EXPORT_DI_CLASS, EXPORT_DI)
+        if luts:
+            return None
+        return document["version"]["portDefaults"][0]
+
+    def fails(props, text):
+        return curve_fails(props, text, EXPORT_DI_CLASS, EXPORT_DI)
+
+    defaults = {"callbackHandlerParameter": {"name": ""}, "gpuAllocationMode": "FixedSize",
+                "gpuAllocationFixedSize": 64, "gpuAllocationPerParticleSize": 1.0}
+    written = {"CallbackHandlerParameter": export_binding("User.Handler"),
+               "GPUAllocationMode": "ENDIExport_GPUAllocationMode::PerParticle", "GPUAllocationFixedSize": 12,
+               "GPUAllocationPerParticleSize": 2.5}
+    checks = [
+        entry({})["class"] == "ExportPort",
+        entry({})["properties"] == defaults,
+        entry(written)["properties"] == {"callbackHandlerParameter": {"name": "User.Handler"},
+                                         "gpuAllocationMode": "PerParticle", "gpuAllocationFixedSize": 12,
+                                         "gpuAllocationPerParticleSize": 2.5},
+        # 타입 칸이 없으면 UObject(UE 생성자), None 이름은 빈 binding이다.
+        entry({"CallbackHandlerParameter": export_binding("User.Handler", None)})["properties"]
+        ["callbackHandlerParameter"] == {"name": "User.Handler"},
+        entry({"CallbackHandlerParameter": export_binding("None")})["properties"]["callbackHandlerParameter"]
+        == {"name": ""},
+        # 0 크기·음수 고정 크기는 UE 범위 안이다(PerParticle은 ClampMin 0, FixedSize는 범위 없음).
+        entry({"GPUAllocationPerParticleSize": 0.0})["properties"]["gpuAllocationPerParticleSize"] == 0.0,
+        entry({"GPUAllocationFixedSize": -1})["properties"]["gpuAllocationFixedSize"] == -1,
+        fails({"CallbackHandlerParameter": export_binding("User.Handler", "/Script/Engine.StaticMesh")},
+              "is not UObject"),
+        fails({"CallbackHandlerParameter": {"_struct": "NiagaraVariable"}}, "not a NiagaraUserParameterBinding"),
+        fails({"CallbackHandlerParameter": {"_struct": "NiagaraUserParameterBinding", "Extra": 1}},
+              "not a NiagaraUserParameterBinding"),
+        fails({"CallbackHandlerParameter": {"_struct": "NiagaraUserParameterBinding", "Parameter": {"Bogus": 1}}},
+              "not a parameter variable"),
+        fails({"GPUAllocationMode": "ENDIExport_GPUAllocationMode::Bogus"}, "has no Rocks value"),
+        fails({"GPUAllocationPerParticleSize": -1.0}, "is not a finite size"),
+        fails({"GPUAllocationPerParticleSize": float("nan")}, "is not a finite size"),
+        fails({"GPUAllocationPerParticleSize": float("inf")}, "is not a finite size"),
+        fails({"GPUAllocationFixedSize": 1 << 31}, "GPUAllocationFixedSize"),
+        fails({"Bogus": 1}, "unknown NiagaraDataInterfaceExport fields"),
+    ]
+    return all(checks)
+
+
 def test_renderer_info_enums():
     # 렌더러 정보 출력 enum 셋(09.14.2 PU8f3): UE 타입 → Plume 엔진 enum, UE C++ 항목 차례가 Rocks 엔진 enum
     # 테이블의 값과 이름 그대로 맞는다.
@@ -977,7 +1046,7 @@ def test_curl_noise_golden_header():
             and counts.findall(written) == counts.findall(model))
 
 
-TESTS = [test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
+TESTS = [test_export_port_mapping, test_port_call_map_pins, test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
          test_op_enum_numeric_input, test_static_switch_exposed_selector, test_text_dev_notes, test_int_default,
          test_usage_selector_struct, test_enum_value_redirect, test_function_output_pins, test_duplicate_call_names,
          test_nested_module_alias, test_rich_curve_key_read, test_curve_omitted_defaults, test_curve_written_fields,

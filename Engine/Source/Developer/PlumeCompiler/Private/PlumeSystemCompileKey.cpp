@@ -36,6 +36,8 @@ constexpr uint32 CompileKeyOptimizeBit = 1u << 0;
 constexpr uint32 CompileKeyRapidIterationBit = 1u << 1;
 constexpr uint32 CompileKeyTrimBit = 1u << 2;
 constexpr uint32 CompileKeyCompressBit = 1u << 3;
+// 다듬기 때만 결과에 영향이 있어 그때만 켠다(9.15.6절).
+constexpr uint32 CompileKeyIgnoreParticleReadsBit = 1u << 4;
 // 활성 이미터 문서 있음·없음 마커다.
 constexpr uint32 CompileKeyDocumentMissing = 0;
 constexpr uint32 CompileKeyDocumentPresent = 1;
@@ -255,6 +257,9 @@ private:
         return (request_.optimize ? CompileKeyOptimizeBit : 0) |
                (request_.rapidIteration ? CompileKeyRapidIterationBit : 0) |
                (request_.trimAttributes ? CompileKeyTrimBit : 0) |
+               (request_.trimAttributes && request_.ignoreParticleReadsForTrim
+                    ? CompileKeyIgnoreParticleReadsBit
+                    : 0) |
                (request_.compressAttributes ? CompileKeyCompressBit : 0);
     }
 
@@ -635,6 +640,7 @@ private:
             CompileKeyWriter classWriter(*record);
             if (!classWriter.Text(name) || !classWriter.Text(described->memberPinName) ||
                 !classWriter.U32(static_cast<uint32>(described->targets)) ||
+                !classWriter.U32(static_cast<uint32>(described->classFlags)) ||
                 !classWriter.U32(static_cast<uint32>(described->functions.Size()))) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }

@@ -250,3 +250,4 @@
 - [24.138 PU8f3 설계 리뷰](24-Revisions/24.138-Pu8f3DesignReview.ko.md)
 - [24.139 PU8f3 구현 리뷰](24-Revisions/24.139-Pu8f3ImplementationReview.ko.md)
 - [24.140 PU8f4 설계 리뷰](24-Revisions/24.140-Pu8f4DesignReview.ko.md)
+- [24.141 PU8f4 World 객체 값 설계 리뷰](24-Revisions/24.141-Pu8f4WorldObjectReview.ko.md)

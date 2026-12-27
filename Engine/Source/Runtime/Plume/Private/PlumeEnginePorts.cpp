@@ -6,6 +6,8 @@
 #include "PlumeEmitterPropertiesInstance.h"
 #include "PlumeEmitterPropertiesPortNames.h"
 #include "PlumeEnginePorts.h"
+#include "PlumeExportInstanceData.h"
+#include "PlumeExportPortNames.h"
 #include "PlumeRendererInfoPortNames.h"
 
 #include <Base/TypeTraits.h>
@@ -29,6 +31,7 @@
 #include <Plume/CurlNoisePort.generated.h>
 #include <Plume/CurvePort.generated.h>
 #include <Plume/EmitterPropertiesPort.generated.h>
+#include <Plume/ExportPort.generated.h>
 #include <Plume/MeshRendererInfoPort.generated.h>
 #include <Plume/PlumeDataPort.h>
 #include <Plume/PlumeEngineTypes.h>
@@ -222,6 +225,68 @@ constexpr PlumePortFunction EmitterPropertiesFunctions[] = {
                       .flags = PlumePortFunctionFlags::Member |
                                PlumePortFunctionFlags::RequiresExecPin |
                                PlumePortFunctionFlags::RequiresSerial},
+};
+
+namespace export_port = plume_export_port;
+
+constexpr PlumePortArgument ExportInputs[] = {
+    {"Store Data",
+     "bool",
+     {"Plume.ExportPort.StoreData", "Only rows with Store Data set are exported"},
+     {},
+     {}},
+    {"Position", "vec3", {"Plume.ExportPort.Position", "Particle position"}, {}, {}},
+    {"Size", "float", {"Plume.ExportPort.Size", "Particle size"}, {}, {}},
+    {"Velocity", "vec3", {"Plume.ExportPort.Velocity", "Particle velocity"}, {}, {}},
+};
+
+constexpr PlumePortArgument StoreOutputs[] = {
+    {"Success",
+     "bool",
+     {"Plume.ExportPort.Success", "True if the particle data was stored"},
+     {},
+     {}},
+};
+
+constexpr PlumePortArgument ExportOutputs[] = {
+    {"WasExported",
+     "bool",
+     {"Plume.ExportPort.WasExported", "True if the particle data was stored"},
+     {},
+     {}},
+};
+
+// 두 함수의 설명은 UE에서 같은 key다(ExportDataFunctionDescription — 9.15.1절).
+constexpr PlumePortText ExportDataText{
+    "Plume.ExportPort.ExportData",
+    "This function takes the particle data and stores it to be exported to the registered "
+    "callback handler after the simulation has ticked."};
+
+constexpr PlumePortFunction ExportFunctions[] = {
+    PlumePortFunction{.name = export_port::StoreParticleData,
+                      .inputs = ExportInputs,
+                      .outputs = StoreOutputs,
+                      .specifiers = {},
+                      .description = ExportDataText,
+                      .experimentalMessage = {},
+                      .version = 0,
+                      .targets = PlumePortTargets::Cpu,
+                      .roles = 0,
+                      .flags = PlumePortFunctionFlags::Member |
+                               PlumePortFunctionFlags::RequiresSerial |
+                               PlumePortFunctionFlags::SoftDeprecated},
+    PlumePortFunction{.name = export_port::ExportParticleData,
+                      .inputs = ExportInputs,
+                      .outputs = ExportOutputs,
+                      .specifiers = {},
+                      .description = ExportDataText,
+                      .experimentalMessage = {},
+                      .version = 0,
+                      .targets = PlumePortTargets::Cpu,
+                      .roles = 0,
+                      .flags = PlumePortFunctionFlags::Member |
+                               PlumePortFunctionFlags::RequiresSerial |
+                               PlumePortFunctionFlags::RequiresExecPin},
 };
 
 namespace renderer_info = plume_renderer_info_port;
@@ -492,6 +557,12 @@ constexpr EnginePort EnginePortTable[] = {
     {EngineDesc<EmitterPropertiesPort>(emitter_properties::MemberPin, EmitterPropertiesFunctions,
                                        static_cast<uint32>(sizeof(PlumeEmitterPropertiesInstance))),
      emitter_properties::Type},
+    {EngineDesc<ExportPort>(export_port::MemberPin, ExportFunctions,
+                            static_cast<uint32>(sizeof(PlumeExportInstanceData)),
+                            PlumePortRuntimeFlags::PreTick | PlumePortRuntimeFlags::PostTick |
+                                RefreshInPlace,
+                            nullptr, PlumePortClassFlags::ReadsOwnerEmitterAttributes),
+     export_port::Type},
     {EngineDesc<SpriteRendererInfoPort>(renderer_info::SpriteMemberPin, SpriteRendererInfoFunctions,
                                         NoInstanceData, RefreshInPlace, nullptr,
                                         PlumePortClassFlags::NoUserParameter |

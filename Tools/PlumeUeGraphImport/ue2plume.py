@@ -163,7 +163,8 @@ CURVE_PORT_CLASSES = {item[0] for item in CURVE_PORTS.values()}
 DATA_PORTS = {"NiagaraDataInterfaceCurlNoise": "CurlNoisePort",
               "NiagaraDataInterfaceEmitterProperties": "EmitterPropertiesPort",
               "NiagaraDataInterfaceSpriteRendererInfo": "SpriteRendererInfoPort",
-              "NiagaraDataInterfaceMeshRendererInfo": "MeshRendererInfoPort"}
+              "NiagaraDataInterfaceMeshRendererInfo": "MeshRendererInfoPort",
+              "NiagaraDataInterfaceExport": "ExportPort"}
 # 렌더러 정보 DI class → 렌더러 참조 UE 칸(09.14.11 PU8f3). 스크립트 원본은 렌더러가 없어 빈 참조만 옮긴다.
 RENDERER_INFO_FIELDS = {"NiagaraDataInterfaceSpriteRendererInfo": "SpriteRenderer",
                         "NiagaraDataInterfaceMeshRendererInfo": "MeshRenderer"}
@@ -188,6 +189,10 @@ ARRAY_IGNORED_FIELDS = ("InternalFloatData", "InternalQuatData", "InternalMatrix
 # UE ENiagaraGpuSyncMode 글 → Rocks PlumeGpuSyncMode 열거자(같은 이름).
 UE_GPU_SYNC_MODES = {f"ENiagaraGpuSyncMode::{mode}": mode
                      for mode in ("None", "SyncCpuToGpu", "SyncGpuToCpu", "SyncBoth")}
+# UE ENDIExport_GPUAllocationMode 글 → Rocks PlumeExportGpuAllocationMode 열거자(같은 이름 — 09.15.10 PU8f4).
+UE_EXPORT_GPU_MODES = {f"ENDIExport_GPUAllocationMode::{mode}": mode for mode in ("FixedSize", "PerParticle")}
+# UE UObject 타입 참조다(Export handler binding의 타입 — UE 생성자가 UObject로 정한다).
+UE_OBJECT_TYPE = "/Script/CoreUObject.Object"
 # 벡터 원소 꼴 → 리플렉션 JSON 성분 이름(CoreTypeBindings Vec2·Vec3·Vec4·Quat·LinearColor 미러).
 ARRAY_COMPONENTS = {"vec2": ("x", "y"), "vec3": ("x", "y", "z"), "position": ("x", "y", "z"),
                     "vec4": ("x", "y", "z", "w"), "quat": ("x", "y", "z", "w"), "color": ("r", "g", "b", "a")}
@@ -446,6 +451,8 @@ def convert_data_port(di_class, props, where):
     if di_class in ARRAY_PORTS:
         return convert_array_port(di_class, props, where)
     port = DATA_PORTS[di_class]
+    if di_class == "NiagaraDataInterfaceExport":
+        return port, convert_export_port(props, where)
     if di_class == "NiagaraDataInterfaceCurlNoise":
         unknown = set(props) - {"Seed"}
         if unknown:
@@ -485,6 +492,44 @@ def convert_data_port(di_class, props, where):
     # UE NAME_None은 빈 이름이다(IsNone — 풀이가 −1).
     name = "" if name == "None" else name
     return port, {"emitterBinding": {"mode": UE_EMITTER_BINDING_MODES[mode], "emitterName": name}}
+
+
+def convert_export_port(props, where):
+    """Export DI 하위 객체 칸 → 리플렉션 JSON 속성(09.15.10 PU8f4). 생략된 태그는 UE 기본값(빈 binding, FixedSize,
+    64, 1.0)이다. binding의 타입 칸이 없으면 UObject로 보고(UE 생성자), 있는데 UObject가 아니면 ConvertError다."""
+    unknown = set(props) - {"CallbackHandlerParameter", "GPUAllocationMode", "GPUAllocationFixedSize",
+                            "GPUAllocationPerParticleSize"}
+    if unknown:
+        raise ConvertError(f"{where}: unknown NiagaraDataInterfaceExport fields {sorted(unknown)}")
+    name = ""
+    binding = props.get("CallbackHandlerParameter")
+    if binding is not None:
+        if not isinstance(binding, dict) or binding.get("_struct", "NiagaraUserParameterBinding") != \
+                "NiagaraUserParameterBinding" or set(binding) - {"_struct", "Parameter"}:
+            raise ConvertError(f"{where}.CallbackHandlerParameter: not a NiagaraUserParameterBinding")
+        parameter = binding.get("Parameter", {})
+        if not isinstance(parameter, dict) or set(parameter) - {"_struct", "name", "Name", "type", "data"}:
+            raise ConvertError(f"{where}.CallbackHandlerParameter.Parameter: not a parameter variable")
+        name = parameter.get("name", parameter.get("Name", ""))
+        if not isinstance(name, str):
+            raise ConvertError(f"{where}.CallbackHandlerParameter: {name!r} is not a name")
+        name = "" if name == "None" else name
+        kind = parameter.get("type")
+        if kind is not None:
+            ref = kind.get("ClassStructOrEnum", {}).get("ref") if isinstance(kind, dict) else None
+            if ref != UE_OBJECT_TYPE:
+                raise ConvertError(f"{where}.CallbackHandlerParameter: type {ref!r} is not UObject")
+    mode = props.get("GPUAllocationMode", "ENDIExport_GPUAllocationMode::FixedSize")
+    if mode not in UE_EXPORT_GPU_MODES:
+        raise ConvertError(f"{where}.GPUAllocationMode: {mode!r} has no Rocks value")
+    fixed = int32_value(props.get("GPUAllocationFixedSize", 64), f"{where}.GPUAllocationFixedSize")
+    per_particle = props.get("GPUAllocationPerParticleSize", 1.0)
+    if not isinstance(per_particle, (int, float)) or isinstance(per_particle, bool) or \
+            per_particle != per_particle or per_particle in (float("inf"), float("-inf")) or per_particle < 0:
+        raise ConvertError(f"{where}.GPUAllocationPerParticleSize: {per_particle!r} is not a finite size")
+    return {"callbackHandlerParameter": {"name": name}, "gpuAllocationMode": UE_EXPORT_GPU_MODES[mode],
+            "gpuAllocationFixedSize": fixed,
+            "gpuAllocationPerParticleSize": curve_float(per_particle, f"{where}.GPUAllocationPerParticleSize")}
 
 
 def parse_int_default(text):
@@ -1172,6 +1217,15 @@ def convert(spec):
         ref = (props.get("FunctionScript") or {}).get("ref")
         if not ref:
             plans[name] = {"port": True}
+            # exec 포트 함수의 맵 핀은 Rocks Source·Dest다(PlumeMakePortCallPins 차례 — 9.7.4·9.15.7 PU8f4).
+            for direction, key in (("in", "Source"), ("out", "Dest")):
+                maps = [pin for pin in real_pins(export, direction) if pin_type(pin) == "parameterMap"]
+                if len(maps) > 1:
+                    raise ConvertError(f"{name}: port call has {len(maps)} {direction} map pins")
+                if maps and not props.get("Signature", {}).get("bRequiresExecPin"):
+                    raise ConvertError(f"{name}: port call has a map pin but no exec pin flag")
+                if maps:
+                    alias[(name, direction, maps[0]["name"])] = key
             continue
         path = ref_name_path(ref)
         selected = props.get("SelectedScriptVersion") or ""
@@ -1501,7 +1555,8 @@ def convert(spec):
         elif cls == "NiagaraNodeFunctionCall" and plans[name].get("port"):
             # 데이터 포트 함수 호출(PU8 전에는 컴파일러가 UnsupportedFeature — 06.12.17 Mesh 분기 전례).
             ins = real_pins(export, "in")
-            port_class = ref_name(ins[0]["type"].get("object") or "") if ins else ""
+            values = [pin for pin in ins if pin_type(pin) != "parameterMap"]
+            port_class = ref_name(values[0]["type"].get("object") or "") if values else ""
             if not port_class.startswith(DATA_INTERFACE_PREFIX):
                 raise ConvertError(f"{name}: port call without a data interface first pin")
             defaults = {}
@@ -1513,8 +1568,10 @@ def convert(spec):
             call = {
                 "name": call_names[name], "script": ZERO_GUID, "scriptVersion": ZERO_GUID,
                 "function": props["Signature"]["Name"], "portType": rocks_type(port_class),
-                "debugState": "NoDebug", "inputs": [pin_record(pin["name"], pin_type(pin)) for pin in ins],
-                "outputs": [pin_record(pin["name"], pin_type(pin)) for pin in real_pins(export, "out")]}
+                "debugState": "NoDebug",
+                "inputs": [pin_record(pin_name(name, "in", pin["name"]), pin_type(pin)) for pin in ins],
+                "outputs": [pin_record(pin_name(name, "out", pin["name"]), pin_type(pin))
+                            for pin in real_pins(export, "out")]}
             # UE Signature.FunctionVersion(없으면 0)이다. 0은 쓰지 않는다(지금까지의 원본 그대로 — PUD294).
             version = props["Signature"].get("FunctionVersion", 0)
             if not isinstance(version, int) or isinstance(version, bool) or not 0 <= version < UINT32_LIMIT:

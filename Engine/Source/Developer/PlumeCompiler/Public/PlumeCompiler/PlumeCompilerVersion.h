@@ -53,6 +53,8 @@ namespace rocks {
 // 이름 포트 읽기가 Parameter 원소, 메시지 code 셋 더함).
 // 22: 포트 class 선언 제한(09.14절 PU8f3 — classFlags의 User 선언·System 이름공간 오류, 메시지
 // code 둘 더함).
-inline constexpr uint32 PlumeCompilerVersion = 22;
+// 23: 자기 속성을 읽는 포트 class(ReadsOwnerEmitterAttributes — 09.15.6절 PU8f4)를 쓰는 이미터는
+// 다듬지 않음(요청 ignoreParticleReadsForTrim), key의 포트 class 기록에 classFlags.
+inline constexpr uint32 PlumeCompilerVersion = 23;
 
 } // namespace rocks
