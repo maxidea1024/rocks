@@ -403,6 +403,13 @@ void InspectorSource::DescribeCustom(const InspectorNode& node,
         return;
     }
 
+    const Delegate<Text()>& currentName = Customs()[node.custom].currentName;
+    if (currentName.IsBound()) {
+        if (Text name = currentName.Execute(); name.IsValid()) {
+            out.displayName = Move(name);
+        }
+    }
+
     const InspectorCustomRow& row = Customs()[node.custom].row;
     // 검색 글자는 원문이다(격자 filterText는 문자열 — 내부 이름처럼 번역 화면에서도 영어로 찾는다,
     // 번역한 이름은 격자가 행 label 언어로 찾는다).

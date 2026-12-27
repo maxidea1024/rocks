@@ -75,6 +75,8 @@ struct PathLayout {
     bool shown = true;
     Optional<bool> pathsAdvanced{};
     bool expandGroup = false;
+    // 비지 않으면 묶음의 지금 이름이다.
+    StringView currentName{};
     uint32 customizes = 0;
 
     bool Enabled() noexcept {
@@ -155,6 +157,12 @@ struct PathLayout {
         group.name = Text::FromValue("Group");
         group.rows = Span<InspectorCustomRow>(made, children.Size());
         group.expandOnBuild = expandGroup;
+        if (!currentName.IsEmpty()) {
+            group.currentName = Delegate<Text()>::CreateLambda([this]() noexcept {
+                return currentName.IsEmpty() ? Text() : Text::FromValue(currentName);
+            });
+        }
+
         return layout.AddCustomGroup("LOD", Move(group));
     }
 
@@ -1259,6 +1267,32 @@ TEST(InspectorPathRow_GroupExpandsOnBuild) {
     REQUIRE(grid.SetExpanded(view.FindField(GroupKey).Key(), false).IsOk());
     REQUIRE(view.SetTargets(fixture.Targets(targets)).IsOk());
     CHECK(!isExpanded());
+}
+
+// currentName은 다시 짓지 않고 바뀐 이름을 준다. 빈 이름을 주면 지을 때의 이름이다.
+TEST(InspectorPathRow_GroupAsksItsCurrentName) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorPathProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    const RowSpec children[] = {{.tag = "Plain", .field = "plain"}};
+    PathLayout layout{.children = children, .currentName = "First"};
+    SourceSetup setup(fixture, layout);
+    InspectorSource& source = setup.source;
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    const uint64 group = RowKey(source, "LOD/Group");
+    REQUIRE(group != 0u);
+    const auto isNamed = [&](StringView name) noexcept {
+        ui::PropertyGridItem item;
+        return source.Describe(group, item) && item.displayName.text.SourcePattern() == name;
+    };
+    CHECK(isNamed("First"));
+    const uint32 customizes = layout.customizes;
+    layout.currentName = "Second";
+    CHECK(isNamed("Second") && layout.customizes == customizes);
+    layout.currentName = {};
+    CHECK(isNamed("Group"));
 }
 
 } // namespace inspector_path_row_tests_file
