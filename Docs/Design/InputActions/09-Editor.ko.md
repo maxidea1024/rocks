@@ -6,7 +6,7 @@
 
 입력 액션·입력 컨텍스트·진동 효과 에셋을 Strata에서 만들고 고치는 화면이다. UE 5.8.4의 `InputEditor` 모듈(`Engine/Plugins/EnhancedInput/Source/InputEditor`), 키 고르기 칸(`Engine/Source/Editor/UnrealEd/Private/SKeySelector.cpp`), 진동 효과의 에셋 정의(`AssetDefinition_ForceFeedbackEffect.cpp`)에 해당한다.
 
-상태: 설계(2026-12-27). IA6c1은 끝났다(2026-12-27). IA6c2부터는 Strata의 ME7–ME9 묶음이 트렁크에 오른 뒤 시작한다(9.10절).
+상태: 설계(2026-12-27). IA6c1은 끝났다(2026-12-27). IA6c3의 순수 부분(`InputKeyCatalog`)도 끝났다(2026-12-27). IA6c2부터는 Strata의 ME7–ME9 묶음이 트렁크에 오른 뒤 시작한다(9.10절).
 
 ### 9.1 범위
 
@@ -91,9 +91,9 @@ Mapping Profile Overrides
 `InputBinding::key` 필드의 값 칸이다(`InspectorValueEditors::RegisterField`). 매핑 행의 이름 자리도 같은 칸을 쓴다.
 
 - **모양**: 앞에 듣기 단추(지금 키의 종류 아이콘), 뒤에 콤보다. 콤보를 열면 검색 칸과 분류 트리가 나온다.
-- **분류**: Gamepad, Keyboard, Mouse, Touch, Gesture 차례다. UE는 앞의 셋을 고정하고 나머지를 나온 차례로 둔다. 비우는 항목("None")은 맨 끝이다.
+- **분류**: Gamepad, Keyboard, Mouse, Touch, Gesture 차례다. UE는 앞의 셋을 고정하고 나머지를 나온 차례로 둔다. 비우는 항목("None")은 맨 끝이다. 분류 안에서는 축이 버튼보다 앞이고(UE 등록 차례), 그다음은 엔진 enum의 차례다.
 - **이름**: 키보드·마우스 버튼·패드 버튼은 UiCore의 `KeyDisplayName`·`MouseButtonDisplayName`·`GamepadButtonDisplayName`이다. 마우스 축·패드 축·터치·제스처 이름은 이 모듈이 `Loc`으로 가진다.
-- **검색**: 공백으로 나눈 낱말이 모두 이름에 들어 있어야 한다. 큰따옴표로 묶은 것은 한 낱말이다. 대소문자는 가리지 않는다. 검색 중에는 분류가 펼쳐진다. Enter는 처음 맞는 키를 고른다.
+- **검색**: 공백으로 나눈 낱말이 모두 이름에 들어 있어야 한다. 큰따옴표로 묶은 것은 한 낱말이다. 대소문자는 가리지 않는다. 낱말의 가운데도 맞는다("space"는 Backspace에도 맞고, 목록에서 앞선 그것이 먼저다 — UE와 같다). 보이는 언어의 이름만 보고, 분류 이름은 보지 않는다. 검색 중에는 분류가 펼쳐진다. Enter는 처음 맞는 키를 고른다.
 - **듣기**: 단추를 누르면 다음 입력을 키로 받는다. 키보드 키, 마우스 버튼, 휠(`MouseWheel`), 패드 버튼, 절댓값 0.5를 넘은 패드 축을 받는다. 포커스를 잃으면 그만둔다. 듣는 동안 아이콘 색이 바뀐다.
   - Escape도 키로 받는다(UE와 같다). 그만두려면 단추를 다시 누르거나 다른 곳을 고른다. UE는 이때 왼쪽 버튼을 키로 받는다. Rocks는 듣기 단추 위의 왼쪽 버튼만 그만두기로 보고, 칸 밖에서 누른 버튼은 키로 받는다.
   - 패드 축은 UI 이벤트에 없다. 듣는 동안만 셸이 준 `InputState`를 프레임마다 읽는다.
