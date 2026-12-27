@@ -122,6 +122,10 @@ struct ConversionScene {
 
     ~ConversionScene() noexcept {
         app.SetRoot({});
+        // 답하지 않은 질문의 콜백이 대화 상자를 쥔다. 창이 닫힐 때처럼 놓는다.
+        if (dialogs) {
+            dialogs->answer = {};
+        }
     }
 
     void Start() noexcept {
