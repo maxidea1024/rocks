@@ -34,13 +34,14 @@
 
 ### 44.2 네트워크 엔진 단계(15.4절)
 
-`EngineStage`에 여섯 자리를 더한다. 등록은 다른 자리와 같다(자리마다 하나, `World::SetEngineStage`). 등록 주체는 `NetHost`이고 네트워크 세션이 없는 World에는 등록하지 않는다.
+`EngineStage`에 일곱 자리를 더한다. 등록은 다른 자리와 같다(자리마다 하나, `World::SetEngineStage`). 등록 주체는 `NetHost`이고 네트워크 세션이 없는 World에는 등록하지 않는다.
 
 | 자리 | 언제 | 문맥 phase | pause 중 |
 |---|---|---|---|
 | `NetReceive` | 시계 진행 뒤, `ScriptInput` 앞 | PrePhysics | 돈다 |
 | `NetReconcile` | `NetReceive` 바로 뒤 | PrePhysics | 돈다(판단은 콜백) |
 | `NetInterpolate` | `NetReconcile` 바로 뒤 | PrePhysics | 돈다(판단은 콜백) |
+| `NetStarted` | 시작 처리 바로 뒤, `CrowdUpdate`와 PrePhysics Tick 항목 앞 | PrePhysics | 돈다 |
 | `NetStepBegin` | 고정 스텝마다 맨 앞, `ScriptFixedResume` 앞 | Physics(그 스텝 문맥) | 고정 스텝이 없어 돌지 않는다 |
 | `NetStepEnd` | 고정 스텝마다 맨 뒤 | Physics(그 스텝 문맥) | 돌지 않는다 |
 | `NetSend` | `LevelStreaming` 뒤, GC 조각 앞 | PreRender | 돈다 |
@@ -48,7 +49,8 @@
 - 앞의 세 자리는 시작 처리보다 앞이다. 그래서 `NetReceive`가 복제로 만든 Actor는 같은 프레임 시작 처리에서 `OnStart`를 받고, 첫 가변 Tick은 보간된 관찰 객체를 본다.
 - 고정 스텝 하나의 순서: `NetStepBegin` → `ScriptFixedResume` → 사용자 Fixed hook → 미룬 kinematic 반영 → `PhysicsSimulate` → (44.3절을 켠 World만) `PhysicsResults` → `NetStepEnd`.
 - `NetSend`가 `LevelStreaming` 뒤라 그 프레임에 편입한 레벨의 복제 객체도 같은 프레임에 등록하고 보낼 수 있다. `NetSend` 콜백은 게임 객체를 만들거나 파괴하지 않는다. 이 구간에 worker가 게임 객체를 읽는다(게임 네트워킹 2.4절).
-- 여섯 자리 모두 World가 Initialized(BeginPlay 전)인 프레임에도 돈다. 클라이언트 World는 복제로 GameState를 받아야 시작하기 때문이다(44.6절).
+- `NetStarted`는 받은 Actor의 RPC를 그 Actor의 `OnStart` 뒤, 첫 Tick 앞에 돌리는 자리다(게임 네트워킹 8.15절). 콜백이 Spawn한 Actor는 다음 프레임의 시작 처리에서 시작한다.
+- 일곱 자리 모두 World가 Initialized(BeginPlay 전)인 프레임에도 돈다. 클라이언트 World는 복제로 GameState를 받아야 시작하기 때문이다(44.6절).
 - `NetStepBegin`·`NetStepEnd`와 스텝마다의 `PhysicsResults`도 문맥에 스텝 번호와 스텝 수를 채운다. 지금 `World::RunEngineStage`는 `PhysicsSimulate`·`ScriptFixedResume`에만 채운다.
 - 실패 집계, 진단 시간, 스크립트 변경 지연 창은 15.4절 규칙을 그대로 따른다. 열거 값은 `LevelStreaming` 뒤, `Count` 앞에 더한다.
 
@@ -184,7 +186,8 @@
 | ID | 결정 | 이유 |
 |---|---|---|
 | ERD170 | 누적 배율과 멈춤은 `TimeStepPolicy`가 아니라 `GameClock` 상태 | 44.1절 |
-| ERD171 | 네트워크 자리 여섯, 등록은 `NetHost`, Initialized World에서도 실행 | 44.2절 |
+| ERD171 | 네트워크 자리 일곱(ERD252로 하나 더함), 등록은 `NetHost`, Initialized World에서도 실행 | 44.2절 |
+| ERD252 | `NetStarted`를 따로 둔다 | `NetReceive`는 시작 처리 앞이라 받은 RPC가 `OnStart`보다 먼저 돌고, 시작 알림 안에서 돌리면 같은 묶음의 다른 Actor가 시작 전이다 |
 | ERD172 | 스텝마다 물리 결과 반영은 World 단위로 켜고 기본은 끔 | 단독 실행의 비용과 이벤트 시점을 바꾸지 않는다 |
 | ERD173 | `GameInstanceClient`가 인스턴스 여럿을 가진다. Engine의 client는 하나 | Engine의 수명 계약(18.2절)을 바꾸지 않는다 |
 | ERD174 | 화면·소리만을 위한 World Subsystem은 스스로 표지를 달고 서버 인스턴스가 뺀다 | 렌더·오디오가 이미 Subsystem 유무로 붙고, 목록은 모듈이 자동으로 더하므로 설정에서 빼는 것으로는 모자란다 |
@@ -232,7 +235,7 @@
 
 NW4c를 셋으로 나눈다. **c1**은 이 장의 World·Gameplay 부분이고, **c2**는 `NetGame` 모듈(`NetInstanceSubsystem`·`NetHost`·`NetPlayer`), **c3**은 명령·CVar·통계다. c2와 c3은 [게임 네트워킹 5.11절](../GameNetworking/05-Session.ko.md)에 적는다.
 
-**엔진 단계.** `NetReceive`와 `NetSend` 둘만 더한다. 나머지 넷은 쓰는 쪽이 생기는 NW11에서 더한다.
+**엔진 단계.** `NetReceive`와 `NetSend` 둘만 더한다. `NetStarted`와 `NetStepBegin`은 NW7에서, 나머지 셋은 쓰는 쪽이 생기는 NW11에서 더한다.
 
 **GameInstance Subsystem hook.** 셋 다 `GameInstance&`를 받는다. Subsystem은 GameInstance 포인터를 남길 수 없는데 `OnInstanceTick`은 `OpenWorld`를 불러야 한다.
 

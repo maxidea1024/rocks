@@ -154,15 +154,15 @@ staleness      마지막 송신 뒤 지난 패스 수(1–255). 생성 대기는
 ```text
 State    := worldEpoch(4) rev(32) serverTick(32) indexBits(5) inputAck? record* (End 또는 frame 끝)
 record   := kind(2: End 0·Destroy 1·Create 2·Update 3) index body
-Destroy  := reason(2: Destroyed 0·OutOfScope 1·Detached 2)
-Create   := generation(8) role partCount schema* spawnInfo hasStructure(1) structure? inputLayout? fields(전체, 부분마다) rpc* tail
-role     := owned(1) controlling(1)
+Destroy  := reason(2: Destroyed 0·OutOfScope 1·Detached 2) hasRpcs(1) [stream(8) rpcs]
+Create   := generation(8) role partCount schema* spawnInfo hasStructure(1) structure? inputLayout? fields(전체, 부분마다) rpcs tail
+role     := owned(1) controlling(1) stream(8)          (stream은 신뢰 RPC의 회차 — 8.14절)
 structure:= hasRemoved(1) removedMask? count (serial(16) schema hasType(1) typeId(128)?)*   (실행 중에 더하고 뺀 부분 — 6.7절. typeId는 필드가 없어 물려받은 타입의 schema로 보내는 것만 — 6.35절)
 inputLayout := count (slot(8) memberIndex)*            (조종 객체만: 예측 묶음의 입력 구성 — 9.2절)
 Update   := extra(1) [hasRole(1) role? inputLayout? hasStructure(1) structure?] [NetDelta: sinceRevs baselineRef]
-            [부분이 둘 이상이면 partMask] (fieldMask fields)* rpc* tail
+            [부분이 둘 이상이면 partMask] (fieldMask fields)* rpcs tail
 tail     := net.debug.checksum을 켰을 때만: from(32, Update만) hasSums(1) [(fieldMask sum(32))*]   (10.11절)
-rpc      := rpcIndex flags(reliable, seq) args            (8.3절)
+rpcs     := (1 rpc)* 0                                     (rpc의 형식은 8.15절)
 fieldMask:= 필드 8개 이하면 bit 그대로, 아니면 2 bit로 번호 목록·bitmap·전부 중 가장 짧은 것
 inputAck := 그 연결의 조종 객체가 마지막으로 쓴 입력 tick(9.4절)
 ```
