@@ -1087,7 +1087,7 @@ TEST(LevelViewportPanel_MovesActorsOfTheEjectedGame) {
         const ObjectHandle movingRoot = ViewportPanelRoot(world, moving);
         LevelViewportPicking& picking = panel.Picking();
         picking.SetResolver(LevelViewportComponentResolver::CreateLambda(
-            [movingRoot](render::RenderInstanceId, uint32) noexcept {
+            [movingRoot](render::RenderInstanceId, render::EditorPickInstanceSlot) noexcept {
                 return Optional<ObjectHandle>(movingRoot);
             }));
         REQUIRE(picking.RequestClick(EditorViewportClick{}, panel.Viewport().PixelSize()));
