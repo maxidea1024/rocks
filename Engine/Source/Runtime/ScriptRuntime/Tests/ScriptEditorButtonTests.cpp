@@ -186,6 +186,14 @@ constexpr StringView ReloadV4 = R"(class Panel : Probe {
 }
 )";
 
+// Panel만 있는 reload 프로그램의 manifest다(선언이 없는 타입의 항목은 S1005다).
+constexpr StringView ReloadManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Panel", "id": "00000000000000000000000000000501", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Panel.Count", "id": "00000000000000000000000000000511", "aliases": [], "retired": false },
+{ "kind": "function", "name": "Game/Main.Panel.Reset", "id": "00000000000000000000000000000521", "aliases": [], "retired": false },
+{ "kind": "function", "name": "Game/Main.Panel.Mark", "id": "00000000000000000000000000000525", "aliases": [], "retired": false }
+] })json";
+
 // Reset의 ID가 아직 없는 manifest다.
 constexpr StringView PendingManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Panel", "id": "00000000000000000000000000000501", "aliases": [], "retired": false },
@@ -456,10 +464,10 @@ TEST(ScriptEditorButton_ReloadAddsAndRemoves) {
     ButtonStage stage(allocator);
     REQUIRE(
         stage.Prepare(&generated::ReflectionTestFixtures::RegisterModuleTypes, ButtonSchemaText));
-    ButtonModule first(allocator, stage, ReloadV1, ButtonManifest);
-    ButtonModule body(allocator, stage, ReloadV2, ButtonManifest);
-    ButtonModule grown(allocator, stage, ReloadV3, ButtonManifest);
-    ButtonModule shrunk(allocator, stage, ReloadV4, ButtonManifest);
+    ButtonModule first(allocator, stage, ReloadV1, ReloadManifest);
+    ButtonModule body(allocator, stage, ReloadV2, ReloadManifest);
+    ButtonModule grown(allocator, stage, ReloadV3, ReloadManifest);
+    ButtonModule shrunk(allocator, stage, ReloadV4, ReloadManifest);
     REQUIRE(first.module != nullptr && body.module != nullptr && grown.module != nullptr &&
             shrunk.module != nullptr);
     ButtonBench bench(allocator, stage);
