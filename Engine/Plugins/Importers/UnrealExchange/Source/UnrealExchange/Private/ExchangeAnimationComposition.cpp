@@ -28,13 +28,10 @@ constexpr StringView EasingNames[] = {
 static_assert(sizeof(EasingNames) / sizeof(EasingNames[0]) == BlendEasingCount,
               "easing names must list every BlendEasing value in order");
 
-// Rocks 열거자 이름(번역 EnumMap의 결과 — AnimationBlendMode 열거 순서)이다.
+// Rocks 열거자 이름(번역 EnumMap의 결과 — CompositionBlendMode 열거 순서)이다.
 constexpr StringView BlendModeNames[] = {"Standard", "Inertial"};
-static_assert(sizeof(BlendModeNames) / sizeof(BlendModeNames[0]) == AnimationBlendModeCount,
-              "blend mode names must list every AnimationBlendMode value in order");
-
-// UE 하위 객체 경로("/Game/A/Sk.Sk:Fast")에서 에셋과 하위 객체를 나누는 글자다.
-constexpr char SubobjectSeparator = ':';
+static_assert(sizeof(BlendModeNames) / sizeof(BlendModeNames[0]) == CompositionBlendModeCount,
+              "blend mode names must list every CompositionBlendMode value in order");
 
 // 반드시 있어야 하는 실수다.
 bool ReadFloat(JsonValue value, float& out) noexcept {
@@ -156,7 +153,8 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
             if (!ReadString(Member(item, "name"), section.name) ||
                 !ReadFloat(Member(item, "startTime"), section.startTime) ||
                 (!next.IsNull() && !ReadString(next, section.nextSection)) ||
-                !OptInt32(Member(item, "metadataCount"), metadata)) {
+                !OptInt32(Member(item, "metadataCount"), metadata) ||
+                !ReadExchangeLink(item, section.linkMethod, section.linkSlot)) {
                 return Corrupt(index);
             }
 
@@ -246,12 +244,12 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
 
         StringView name;
         const usize mode =
-            ReadString(value, name) ? FindName(BlendModeNames, name) : AnimationBlendModeCount;
-        if (mode == AnimationBlendModeCount) {
+            ReadString(value, name) ? FindName(BlendModeNames, name) : CompositionBlendModeCount;
+        if (mode == CompositionBlendModeCount) {
             return Corrupt(static_cast<uint64>(row));
         }
 
-        blend.mode = static_cast<AnimationBlendMode>(mode);
+        blend.mode = static_cast<CompositionBlendMode>(mode);
         return Result<void>::Success();
     }
 
@@ -261,34 +259,20 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
                                   CompositionImportBlend& blend) noexcept {
         using namespace exchange_animation_composition;
         const JsonValue settings = input.asset->settings;
-        const JsonValue value = Member(settings, key);
-        if (!value.IsValid() || value.IsNull()) {
-            return Result<void>::Success();
-        }
-
-        StringView path;
-        if (!ReadString(Member(value, "objectPath"), path)) {
+        StringView foreign;
+        if (!ReadOwnBlendProfile(settings, Member(settings, key), blend.boneProfile, foreign)) {
             return Corrupt(static_cast<uint64>(row));
         }
 
-        // 스켈레톤이 없는 AnimMontage는 ReadSettings의 끝에서 따로 다룬다. 여기서는 짝이 맞지 않을
-        // 뿐이다.
-        StringView skeleton;
-        (void)ReadString(Member(Member(settings, "Skeleton"), "objectPath"), skeleton);
-        const usize split = skeleton.ByteCount();
-        const bool own = split != 0 && path.ByteCount() > split + 1 &&
-                         path.Data()[split] == SubobjectSeparator &&
-                         EqualsIgnoringAsciiCase(StringView(path.Data(), split), skeleton);
-        if (!own) {
+        if (!foreign.IsEmpty()) {
             Log::Warning(
                 LogUnrealExchangeComposition,
                 "Unreal AnimMontage {Path} blends with {Profile}, which is not a blend profile "
                 "of its own skeleton; the blend now uses no profile",
-                input.asset->objectPath, path);
+                input.asset->objectPath, foreign);
             return WarnRow(row, key);
         }
 
-        blend.boneProfile = StringView(path.Data() + split + 1, path.ByteCount() - split - 1);
         return Result<void>::Success();
     }
 
@@ -307,6 +291,39 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
                                valuePrecision == DefaultStretchValuePrecision;
         return isDefault ? Result<void>::Success()
                          : WarnRow(SettingRow::TimeStretchCurve, "TimeStretchCurve");
+    }
+
+    // 동기 그룹과, 마커를 뽑을 트랙의 슬롯이다. 그룹이 없으면 둘 다 비운다.
+    Result<void> ReadSync(JsonValue root) noexcept {
+        using namespace exchange_animation_composition;
+        constexpr auto SlotRow = static_cast<uint64>(SettingRow::SyncSlotIndex);
+        StringView group;
+        if (!OptString(Member(root, "SyncGroup"), group)) {
+            return Corrupt(static_cast<uint64>(SettingRow::SyncGroup));
+        }
+
+        int32 slot = 0;
+        if (!OptInt32(Member(root, "SyncSlotIndex"), slot)) {
+            return Corrupt(SlotRow);
+        }
+
+        group = WithoutNone(group);
+        if (group.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        out.spec_.syncGroup = group;
+        if (slot >= 0 && static_cast<usize>(slot) < out.tracks_.Size()) {
+            out.spec_.syncSlot = out.tracks_[static_cast<usize>(slot)].slot;
+            return Result<void>::Success();
+        }
+
+        // UE는 이런 AnimMontage를 동기 그룹에 넣지 않는다. 슬롯을 비우면 첫 트랙을 쓴다.
+        Log::Warning(LogUnrealExchangeComposition,
+                     "Unreal AnimMontage {Path} syncs with slot {Slot}, which does not exist; the "
+                     "composition now syncs with its first slot",
+                     input.asset->objectPath, slot);
+        return WarnRow(SettingRow::SyncSlotIndex, "SyncSlotIndex");
     }
 
     Result<void> ReadSettings() noexcept {
@@ -371,6 +388,10 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
             if (auto checked = CheckStretchBake(); !checked) {
                 return checked;
             }
+        }
+
+        if (auto read = ReadSync(root); !read) {
+            return read;
         }
 
         return TranslatedReference(Member(root, "Skeleton"), spec.skeleton,

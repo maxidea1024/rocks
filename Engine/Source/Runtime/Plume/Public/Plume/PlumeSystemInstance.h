@@ -9,6 +9,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <Object/AssetId.h>
 #include <Plume/PlumeBounds.h>
 #include <Plume/PlumeEmitterInstance.h>
 #include <Plume/PlumeEngineFrame.h>
@@ -17,6 +18,8 @@
 #include <Plume/PlumeParameterStore.h>
 #include <Plume/PlumePortTickGroups.h>
 #include <Plume/PlumeResetMode.h>
+#include <Plume/PlumeUserPortChange.h>
+#include <Plume/PlumeUserPortView.h>
 #include <Plume/PlumeSystemInstanceState.h>
 #include <PlumeVm/PlumeVmExternal.h>
 
@@ -132,6 +135,9 @@ public:
     // 다시 정하기가 바꾼다. 시스템이 LWC를 쓰지 않으면 늘 0).
     Vec3 LwcTile() const noexcept;
 
+    // 인스턴스 설정의 시스템 자산이다(PlumeInstanceSimSettings::systemAsset — 비면 null).
+    AssetId SystemAsset() const noexcept;
+
     // 실행 중 이미터 고정 경계를 둔다(UE SetEmitterFixedBounds — 8.19.4절 우선순위 1). 무효
     // 경계를 주면 지운다. 값은 API 칸과 실행 칸에 함께 쓴다(Docs/Design/Plume/09-DataPorts/
     // 09.12-Pu8fDataPorts.ko.md 9.12.4절). API 칸은 모든 Activate 모드에서 남고(인스턴스를 지우면
@@ -152,18 +158,34 @@ public:
     const PlumeBounds& LocalBounds() const noexcept;
 
     // User 포트 실행 객체를 바꾼다(효과 컴포넌트 override — Docs/Design/Plume/09-DataPorts/
-    // 09.10-Pu8dPortRuntime.ko.md 9.10.3절). userPorts(User 근원 차례)는 복사한다. 포트 데이터가
-    // 있는 인스턴스는 다시 초기화한다: 실행·생성 대기면 ReInit 재설정(UE override 변경 — 끄는
-    // 중이면 요청이 Active로 돌아온다), 일시정지면 그 자리에서 포트만(해제 → 바꿈 → 초기화 → 다시
-    // 결합). 포트 데이터가 없는 인스턴스(Inactive·Complete·Disabled)는 바꾸기만 하고 활성하지
-    // 않는다.
+    // 09.10-Pu8dPortRuntime.ko.md 9.10.3절). userPorts(User 근원 차례)는 복사한다. change는 바꾼
+    // 이유다(9.13.5절).
+    // - Replace: 포트 데이터가 있는 인스턴스는 다시 초기화한다. 실행·생성 대기면 ReInit 재설정(UE
+    //   override 변경 — 끄는 중이면 요청이 Active로 돌아온다), 일시정지면 그 자리에서 포트만(해제 →
+    //   바꿈 → 초기화 → 다시 결합).
+    // - ValuesOnly: 바뀐 User 근원(초기화 기록과 포인터가 다른 자리)이 없으면 아무것도 하지 않는다.
+    //   모두 RefreshInPlace class면 그 근원만 제자리에서 다시 만든다(목록·상태·나이 그대로 — 실행·
+    //   생성 대기·일시정지 모두). 하나라도 flag가 없으면 Replace와 같다.
+    // 포트 데이터가 없는 인스턴스(Inactive·Complete·Disabled)는 change와 상관없이 바꾸기만 하고
+    // 활성하지 않는다.
     //   const PlumePortRuntime* const ports[] = {overrideRuntime.Get()};
-    //   (void)instance->SetUserPorts(ports);
+    //   (void)instance->SetUserPorts(ports, PlumeUserPortChange::ValuesOnly);
     // 오류: 수·null InvalidArgument(바꾸지 않는다), 지운 인스턴스·꺼진 묶음 WrongContext, ReInit
     // 재설정 오류(그 인스턴스는 완료된다). 할당하지 않는다(User 칸은 AddInstance가 잡았다). 포트
-    // 초기화·결합 실패는 오류가 아니라 Error 로그와 인스턴스 완료다(9.10.4절).
+    // 초기화·결합 실패는 오류가 아니라 Error 로그와 인스턴스 완료다(9.10.4절, 제자리 갱신도 같다).
     // 수명: 돌아온 뒤 옛 실행 객체를 놓아도 된다(해제는 초기화에 쓴 객체로 했다).
-    Result<void> SetUserPorts(Span<const PlumePortRuntime* const> userPorts) noexcept;
+    Result<void> SetUserPorts(Span<const PlumePortRuntime* const> userPorts,
+                              PlumeUserPortChange change = PlumeUserPortChange::Replace) noexcept;
+
+    // User 포트 근원 하나의 실행 상태다(Docs/Design/Plume/09-DataPorts/09.13-Pu8f2ArrayPorts.ko.md
+    // 9.13.6절 — 게임 쪽 배열 읽기). userIndex는 User 근원 차례(SetUserPorts 표 차례)다. 포트
+    // 데이터가 있으면 runtime은 초기화 기록이고 data는 그 근원 인스턴스 데이터, 없으면
+    // (Inactive·Complete·Disabled·활성 전) runtime은 지금 표이고 data는 null이다.
+    //   auto view = instance->UserPortData(0);
+    //   if (view) { auto values = PlumeReadArrayPort<FloatArrayPort>(view.Value()); }
+    // 오류: userIndex가 범위 밖이면 InvalidArgument.
+    // 수명: 돌려준 view는 이 인스턴스의 다음 tick·SetUserPorts·재설정 전까지 유효하다.
+    Result<PlumeUserPortView> UserPortData(uint32 userIndex) const noexcept;
 
     // 포트 tick 그룹 요구의 교집합이다(flag TickGroups 근원들 — first 최대, last 최소, 9.10.8절).
     // 그런 근원이 없거나 포트 데이터가 없으면(Complete·Disabled) 제한 없음이다.
@@ -292,6 +314,7 @@ private:
     int32 tickCount_ = 0;
     int32 randomSeed_ = 0;
     int32 randomSeedOffset_ = 0;
+    AssetId systemAsset_{};
     int32 row_ = -1;
     // warmup override(8.20.3절 — 수 −1이면 시스템 값).
     int32 warmupTickCount_ = -1;

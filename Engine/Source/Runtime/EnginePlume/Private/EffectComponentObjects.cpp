@@ -15,6 +15,7 @@
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Atomics.h>
+#include <Plume/PlumeObjectSpace.h>
 #include <Plume/PlumeParameterStore.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <Plume/PlumeTypeClass.h>
@@ -115,6 +116,9 @@ Result<void> EffectComponent::SetObjectParameter(StringView name, AssetId asset,
         return stored;
     }
 
+    // 같은 이름의 World 값은 지운다(마지막 호출이 이긴다 — 9.15.4절 개정 166). slot 맞추기가 그
+    // 이름을 건너뛰었으므로 지운 뒤 에셋 값을 다시 넣는다.
+    DropWorldObject(storedName);
     return Result<void>::Success();
 }
 
@@ -129,9 +133,15 @@ Result<ObjectHandle> EffectComponent::GetObject(StringView name) const noexcept 
         return Result<ObjectHandle>::Failure(ErrorCode::TypeMismatch);
     }
 
+    // World 값(9.15.4절 개정 166)은 돌려주지 않는다 — 그 이름은 아래 에셋 차례다.
     if (const PlumeSystemInstance* instance = CurrentInstance();
         instance != nullptr && declared != nullptr) {
-        return instance->Users().GetObject(declared->name);
+        auto space = instance->Users().GetObjectSpace(declared->name);
+        if (!space || space.Value() == PlumeObjectSpace::Asset) {
+            return instance->Users().GetObject(declared->name);
+        }
+
+        return Result<ObjectHandle>::Success(AssetObjectValue(*declared));
     }
 
     // 거절된 자리(선언과 맞지 않음)는 활성과 같이 기본 객체다.
@@ -555,7 +565,8 @@ void EffectComponent::ResetObjectUsers() noexcept {
     }
 
     for (const PlumeSimUserParameter& user : data_->userParameters) {
-        if (!IsObjectClass(user.type)) {
+        // World 값이 있는 이름은 덮지 않는다(9.15.4절 개정 166).
+        if (!IsObjectClass(user.type) || HasWorldObject(user.name)) {
             continue;
         }
 
@@ -573,7 +584,8 @@ void EffectComponent::PushObjectOverride(usize order) noexcept {
     }
 
     const PlumeSimUserParameter* declared = ObjectOverrideDeclared(order);
-    if (declared == nullptr) {
+    // World 값이 있는 이름은 덮지 않는다(로드 준비·refreshed 통지 포함 — 9.15.4절 개정 166).
+    if (declared == nullptr || HasWorldObject(declared->name)) {
         return;
     }
 

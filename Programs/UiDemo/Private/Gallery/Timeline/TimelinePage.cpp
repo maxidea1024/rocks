@@ -21,7 +21,8 @@ constexpr float TimeColumnWidth = 750;
 constexpr float RulerHeight = 30;
 constexpr float CurveHeight = 180;
 constexpr float LanesHeight =
-    TimelineSampleTracks::LaneHeight * static_cast<float>(TimelineSampleTracks::LaneTotal);
+    TimelineSampleTracks::LaneHeight * static_cast<float>(TimelineSampleTracks::LaneTotal - 1) +
+    TimelineSampleTracks::AnimationLaneHeight;
 constexpr Vec4 NamePadding{8, 5, 4, 0};
 constexpr Vec4 FormatPadding{0, 8, 0, 0};
 constexpr uint32 SampleFrameRate = 30;
@@ -105,12 +106,12 @@ Result<SharedPtr<Element>> MakeLaneNames(GalleryContext& context) noexcept {
         return Result<SharedPtr<Element>>::Failure(names.Error());
     }
 
-    for (const StringView name : TimelineSampleTracks::LaneNames) {
-        auto label = MakeText(context, name, SmallFont);
+    for (usize lane = 0; lane < TimelineSampleTracks::LaneTotal; ++lane) {
+        auto label = MakeText(context, TimelineSampleTracks::LaneNames[lane], SmallFont);
         auto padded = label ? PadContent(context, label.Value(), NamePadding)
                             : Result<SharedPtr<Element>>::Failure(label.Error());
         auto sized = padded ? Sized(context, padded.Value(),
-                                    {NameColumnWidth, TimelineSampleTracks::LaneHeight})
+                                    {NameColumnWidth, TimelineSampleTracks::LaneHeightOf(lane)})
                             : Move(padded);
         auto added = sized ? names.Value()->TryAddChild(sized.Value())
                            : Result<void>::Failure(sized.Error());

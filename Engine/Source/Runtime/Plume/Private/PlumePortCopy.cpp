@@ -24,7 +24,7 @@ Result<void> PortCopyFail(ErrorCode error, const char* cause) noexcept {
 Result<void> PlumeCopyPort(ObjectRegistry& registry, const ObjectAccessContext& access,
                            ObjectHandle source, ObjectHandle destination) noexcept {
     return PlumeCopyPort(PlumePortCopySource{registry, access, source},
-                         PlumePortCopyTarget{registry, access, destination});
+                         PlumePortCopyTarget{registry, access, destination, nullptr});
 }
 
 Result<void> PlumeCopyPort(const PlumePortCopySource& source,
@@ -74,7 +74,9 @@ Result<void> PlumeCopyPort(const PlumePortCopySource& source,
         return PortCopyFail(to.Error(), "the destination object is not a data port");
     }
 
-    if (auto copied = from.Value()->CopyToInternal(target, *to.Value()); !copied) {
+    const PlumePortCopyTarget inner{target.registry, target.access, target.destination,
+                                    &source.registry};
+    if (auto copied = from.Value()->CopyToInternal(inner, *to.Value()); !copied) {
         return PortCopyFail(copied.Error(), "the port class could not copy its fields");
     }
 

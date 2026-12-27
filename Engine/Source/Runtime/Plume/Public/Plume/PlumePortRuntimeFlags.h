@@ -11,15 +11,18 @@ namespace rocks {
 // - PreTick: 시뮬레이션 앞 tick(PlumePortRuntime::TickInstance).
 // - PostTick: 시뮬레이션 뒤 tick(TickInstancePostSimulate).
 // - TickGroups: tick 그룹 요구(TickGroups — EnginePlume이 실효 phase에 쓴다).
+// - RefreshInPlace: 값만 다른 같은 class 실행 객체로 바꿀 때 그 근원 포트 데이터만 다시 만들면
+//   된다(SetUserPorts ValuesOnly — 09.13-Pu8f2ArrayPorts.ko.md 9.13.5절). 없으면 ReInit이다.
 enum class PlumePortRuntimeFlags : uint8 {
     None = 0,
     PreTick = 1u << 0,
     PostTick = 1u << 1,
     TickGroups = 1u << 2,
+    RefreshInPlace = 1u << 3,
 };
 
 // 아는 bit 전부다(포트 등록이 모르는 bit를 거절한다).
-inline constexpr uint8 PlumePortKnownRuntimeFlags = 0x07;
+inline constexpr uint8 PlumePortKnownRuntimeFlags = 0x0F;
 
 constexpr PlumePortRuntimeFlags operator|(PlumePortRuntimeFlags left,
                                           PlumePortRuntimeFlags right) noexcept {

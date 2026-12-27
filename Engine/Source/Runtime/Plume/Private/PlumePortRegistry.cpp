@@ -88,7 +88,7 @@ bool SameDesc(const PlumePortClassDesc& left, const PlumePortClassDesc& right) n
            left.functions.Size() == right.functions.Size() &&
            left.memberPinName == right.memberPinName && left.targets == right.targets &&
            left.upgrade == right.upgrade && left.instanceDataSize == right.instanceDataSize &&
-           left.runtime == right.runtime;
+           left.runtime == right.runtime && left.classFlags == right.classFlags;
 }
 
 bool KnownTargets(PlumePortTargets targets) noexcept {
@@ -257,6 +257,10 @@ Result<void> CheckDesc(StringView port, const PlumePortClassDesc& desc) noexcept
 
     if ((static_cast<uint8>(desc.runtime) & ~PlumePortKnownRuntimeFlags) != 0) {
         return Reject(port, StringView(), StringView(), "the runtime flags are unknown");
+    }
+
+    if ((static_cast<uint8>(desc.classFlags) & ~PlumePortKnownClassFlags) != 0) {
+        return Reject(port, StringView(), StringView(), "the class flags are unknown");
     }
 
     for (usize index = 0; index < desc.functions.Size(); ++index) {

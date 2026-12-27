@@ -415,7 +415,7 @@ TEST(PlumeCurlNoisePort_Functions) {
     CHECK(desc->memberPinName == "NoiseField");
     CHECK(desc->instanceDataSize == 0);
     CHECK(desc->targets == PlumePortTargets::Cpu);
-    CHECK(desc->runtime == PlumePortRuntimeFlags::None);
+    CHECK(desc->runtime == PlumePortRuntimeFlags::RefreshInPlace); // 9.13.5절
     REQUIRE(desc->functions.Size() == 1);
     const PlumePortFunction& function = desc->functions[0];
     CHECK(function.name == "SampleNoiseField");

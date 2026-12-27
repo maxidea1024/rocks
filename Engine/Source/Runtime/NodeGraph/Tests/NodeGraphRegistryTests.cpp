@@ -445,4 +445,40 @@ TEST(NodeGraph_RegistryCollectPins) {
     CHECK(pins.Size() == 2);
 }
 
+// context가 가리키는 이름의 출력 핀 하나를 낸다.
+Result<void> NamedPin(const DynamicPinsInput& input, PinList& out) noexcept {
+    return out.Add(OutputPin(*static_cast<const Name*>(input.context), TestFloatType, "Named"));
+}
+
+// 함수 하나를 두 종류가 함께 쓴다. 저마다 자기 context를 받는다.
+TEST(NodeGraph_RegistryDynamicPinsContext) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    const Name keys[] = {env.pinA, env.pinB};
+    const Name types[] = {env.Intern("Test.First"), env.Intern("Test.Second")};
+    for (usize index = 0; index < 2; ++index) {
+        NodeTypeDescriptor descriptor = MakeDescriptor(types[index], Span<const PinDescriptor>());
+        descriptor.dynamicPins = &NamedPin;
+        descriptor.dynamicPinsContext = &keys[index];
+        REQUIRE(env.registry.RegisterNodeType(env.domain, descriptor, ModuleLease()));
+    }
+
+    Sample sample(env);
+    REQUIRE(sample.ok);
+    PinList pins(env.allocator);
+    for (usize index = 0; index < 2; ++index) {
+        const GraphNode node = MakeNode(env, Id(99), types[index]);
+        REQUIRE(env.registry.CollectPins(sample.document, sample.Main(), node, pins));
+        REQUIRE(pins.Size() == 1);
+        CHECK(pins.View()[0].key == keys[index]);
+    }
+
+    // 받을 함수가 없는 context는 실수다.
+    NodeTypeDescriptor unused = MakeDescriptor(env.Intern("Test.Third"), {});
+    unused.dynamicPinsContext = &keys[0];
+    const auto refused = env.registry.RegisterNodeType(env.domain, unused, ModuleLease());
+    REQUIRE(!refused);
+    CHECK(refused.Error() == ErrorCode::InvalidArgument);
+}
+
 } // namespace node_graph_registry_tests_file

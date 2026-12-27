@@ -68,6 +68,7 @@ struct ROCKS_PLUMECOMPILER_API PlumeSystemCompileInputs {
     Array<Array<uint8>> constantValues;
     bool rapidIteration = true;
     bool trimAttributes = false;
+    bool ignoreParticleReadsForTrim = false;
     bool compressAttributes = false;
     bool optimize = true;
     // 프로젝트 렌더 기본값이다(호출자가 Build 앞에 둔다 — 설정 로드는 11.9절, PUD202).

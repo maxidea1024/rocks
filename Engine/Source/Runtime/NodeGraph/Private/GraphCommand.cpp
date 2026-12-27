@@ -436,8 +436,14 @@ const char* GraphCommandReasonName(GraphCommandReason reason) noexcept {
         return "BoundaryInvalid";
     case GraphCommandReason::GraphReferenced:
         return "GraphReferenced";
-    case GraphCommandReason::CollapsedCycle:
-        return "CollapsedCycle";
+    case GraphCommandReason::OwnerCycle:
+        return "OwnerCycle";
+    case GraphCommandReason::OwnerInvalid:
+        return "OwnerInvalid";
+    case GraphCommandReason::OwnedGraphExists:
+        return "OwnedGraphExists";
+    case GraphCommandReason::NodeNotAllowed:
+        return "NodeNotAllowed";
     case GraphCommandReason::GraphFull:
         return "GraphFull";
     case GraphCommandReason::InvariantBroken:

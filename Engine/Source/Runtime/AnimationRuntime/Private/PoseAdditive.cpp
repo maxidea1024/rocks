@@ -43,6 +43,12 @@ void NormalizeRotations(Span<Transform3f> pose, Span<const uint16> bones) noexce
 
 } // namespace
 
+void ResetToAdditiveIdentity(Span<const uint16> bones, Span<Transform3f> local) noexcept {
+    for (const uint16 bone : bones) {
+        local[bone] = Transform3f(Quat::Identity(), Vec3::Zero(), Vec3::Zero());
+    }
+}
+
 void ConvertToAdditive(Span<Transform3f> target, Span<const Transform3f> base,
                        Span<const uint16> bones) noexcept {
     ROCKS_ASSERT(target.Size() == base.Size());

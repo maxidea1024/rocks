@@ -221,11 +221,12 @@ EventCheck CheckWithWidgets(Allocator& allocator, StringView source) noexcept {
     return CheckWithSchemas(allocator, Modules, source);
 }
 
-// 애니메이션 컴포지션을 쓰는 원본을 검사한다(Docs/Design/AnimationComposition 6.11절).
+// 애니메이션 컴포지션과 그래프를 쓰는 원본을 검사한다(Docs/Design/AnimationComposition 6.11절,
+// Docs/Design/AnimationGraph 20.2절).
 EventCheck CheckWithAnimation(Allocator& allocator, StringView source) noexcept {
     // WorldIntegration의 함수가 Material의 타입(MaterialBase)을 쓴다.
-    constexpr StringView Modules[] = {"CoreTypeBindings", "World", "Animation", "Material",
-                                      "WorldIntegration"};
+    constexpr StringView Modules[] = {"CoreTypeBindings", "World",    "Animation",
+                                      "AnimationGraph",   "Material", "WorldIntegration"};
     return CheckWithSchemas(allocator, Modules, source);
 }
 
@@ -614,6 +615,98 @@ TEST(SparksBinding_AnimationCompositionCompiles) {
                                           "\n"
                                           "    on Body.ClipEvent(name: int32) { _ = name; }\n"
                                           "}\n");
+        CHECK(mismatched.exit == ExitFailure);
+        CHECK(mismatched.output.View().Contains("S0810", StringComparison::CaseSensitive));
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 애니메이션 그래프의 함수와 이벤트도 스크립트에 보인다(Docs/Design/AnimationGraph 20.2절). 모든
+// 함수와 이벤트를 쓰는 원본이 진단 없이 컴파일되고, 인자 타입이 다른 handler는 S0810이다.
+TEST(SparksBinding_AnimationGraphCompiles) {
+    SystemAllocator allocator;
+    {
+        const EventCheck accepted = CheckWithAnimation(
+            allocator,
+            "class Runner : Actor {\n"
+            "    @edit var Body: SkeletalMeshComponent?;\n"
+            "    @edit var Moves: Soft<AnimationGraph>?;\n"
+            "    @edit var Rifle: Soft<AnimationGraph>?;\n"
+            "    @edit var LookAt: Soft<AnimationGraph>?;\n"
+            "    var Speed: float32 = 0.0;\n"
+            "    var Landings: int32 = 0;\n"
+            "\n"
+            "    fn Prepare(mesh: SkeletalMeshComponent): Result<void> {\n"
+            "        try mesh.SetAnimationGraph(Moves);\n"
+            "        try mesh.SetPostProcessGraph(LookAt);\n"
+            "        mesh.SetPostProcessEnabled(true);\n"
+            "        try mesh.SetAnimationLayer(\"Upper\", Rifle);\n"
+            "        try mesh.ResetAnimationLayer(\"Lower\");\n"
+            "        try mesh.SetAnimationParameterBool(\"IsAiming\", true);\n"
+            "        try mesh.SetAnimationParameterInt(\"Weapon\", 2);\n"
+            "        try mesh.SetAnimationParameterVec2(\"Lean\", vec2(0.0, 1.0));\n"
+            "        try mesh.SetAnimationParameterVec3(\"PostProcess/Target\", vec3(1.0, 2.0, "
+            "3.0));\n"
+            "        try mesh.SetAnimationParameterName(\"Stance\", \"Crouch\");\n"
+            "        try mesh.RequestAnimationTransition(\"Jump\", 0.2);\n"
+            "        mesh.ClearAnimationTransitionRequests(\"Jump\");\n"
+            "        return;\n"
+            "    }\n"
+            "\n"
+            "    fn IsCrouching(mesh: SkeletalMeshComponent): bool {\n"
+            "        if (!mesh.IsAnimationGraphPlaying() || "
+            "mesh.IsAnimationLayerLoadPending(\"Upper\")) {\n"
+            "            return false;\n"
+            "        }\n"
+            "        if (let stance = mesh.AnimationParameterName(\"Stance\")) {\n"
+            "            if (let state = mesh.CurrentAnimationState(\"Locomotion\")) {\n"
+            "                return stance == \"Crouch\" && state == \"Idle\";\n"
+            "            }\n"
+            "        }\n"
+            "        return false;\n"
+            "    }\n"
+            "\n"
+            "    fn Readiness(mesh: SkeletalMeshComponent): float32 {\n"
+            "        let isAiming = mesh.AnimationParameterBool(\"IsAiming\") ?? false;\n"
+            "        let weapon = mesh.AnimationParameterInt(\"Weapon\") ?? 0;\n"
+            "        let lean = mesh.AnimationParameterVec2(\"Lean\") ?? vec2(0.0, 0.0);\n"
+            "        let target = mesh.AnimationParameterVec3(\"PostProcess/Target\") ?? vec3(0.0, "
+            "0.0, 0.0);\n"
+            "        let weight = mesh.AnimationStateWeight(\"Locomotion\", \"Run\") ?? 0.0;\n"
+            "        let seconds = mesh.AnimationStateSeconds(\"Locomotion\") ?? 0.0;\n"
+            "        if (isAiming && weapon > 0) {\n"
+            "            return weight + seconds + float32(lean.X + target.Z);\n"
+            "        }\n"
+            "        return mesh.AnimationParameterFloat(\"Speed\") ?? 0.0;\n"
+            "    }\n"
+            "\n"
+            "    on Start() {\n"
+            "        if (let mesh = Body) {\n"
+            "            _ = Prepare(mesh);\n"
+            "        }\n"
+            "    }\n"
+            "\n"
+            "    on Tick() {\n"
+            "        if (let mesh = Body) {\n"
+            "            _ = mesh.SetAnimationParameterFloat(\"Speed\", Speed);\n"
+            "            if (IsCrouching(mesh)) { Speed = Readiness(mesh); }\n"
+            "        }\n"
+            "    }\n"
+            "\n"
+            "    on Body.AnimationStateChanged(machine: string, _: string, next: string) {\n"
+            "        if (machine == \"Locomotion\" && next == \"Land\") { Landings = Landings + 1; "
+            "}\n"
+            "    }\n"
+            "}\n");
+        CHECK(accepted.exit == ExitSuccess);
+        CHECK(accepted.output.View() == "0 errors in 1 modules\n");
+
+        const EventCheck mismatched = CheckWithAnimation(
+            allocator, "class Runner : Actor {\n"
+                       "    @edit var Body: SkeletalMeshComponent?;\n"
+                       "\n"
+                       "    on Body.AnimationStateChanged(machine: int32) { _ = machine; }\n"
+                       "}\n");
         CHECK(mismatched.exit == ExitFailure);
         CHECK(mismatched.output.View().Contains("S0810", StringComparison::CaseSensitive));
     }

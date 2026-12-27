@@ -4117,6 +4117,15 @@ struct ScriptClassOps {
             runtime.session_.AttachInstance(encoded.Value(), *record.module, record.classIndex,
                                             record.captured ? &record.initial : nullptr);
         if (!attached) {
+            // 편집 World에는 C++ 생성이 스크립트 안에서 돌 자리(ScriptCreationScope)가 없다(55장
+            // 13a-D10).
+            if (runtime.EditMode() && runtime.session_.Running()) {
+                Log::Error(LogScriptClass,
+                           "Sparks class {Class} cannot be created while script code runs in an "
+                           "edited world",
+                           record.name.View());
+            }
+
             return Result<void>::Failure(attached.Error());
         }
 

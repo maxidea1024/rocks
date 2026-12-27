@@ -448,10 +448,6 @@
       "source": "State Tree Tag Set Match Condition",
       "context": "rocks::StateTreeTagSetMatchCondition DisplayName"
     },
-    "4b08ab2b-6ac1-9c36-e067-7a1ad62e9ba8": {
-      "source": "State",
-      "context": "Category State"
-    },
     "4c36a1c6-53e8-b2c1-e772-fc8baa22b518": {
       "source": "Medium",
       "context": "rocks::StateTreeTransitionPriority::Medium DisplayName"

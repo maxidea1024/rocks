@@ -15,7 +15,12 @@ public:
     virtual void CollectMenuEntries(const MenuContext&, NodeMenuSink&) const = 0;
 
     // 새 그래프의 기본 노드(머티리얼 출력 노드 등)
-    virtual void CreateDefaultNodes(GraphRole, GraphCommandList&) const {}
+    // domainRole은 DomainDefined의 역할 번호다(10.2절).
+    virtual void CreateDefaultNodes(GraphRole, uint32 domainRole, GraphCommandList&) const {}
+    // context 그래프에 놓을 수 있는 종류인지(10.2절).
+    virtual bool CanPlaceNode(const Graph& context, const NodeTypeDescriptor&) const { return true; }
+    // 붙여넣는 노드의 속성 안에 있는 노드 id를 새 id로 바꾼다(10.2절).
+    virtual void RemapNodeReferences(const GraphNode&, Span<const GraphIdMapping>, PropertyRecord&) const {}
 
     // 메뉴로 새로 만드는 노드의 속성 Record(UE 노드 생성·편집기 생성 초기화 — 개정 40). 기본: 속성
     // struct 없는 종류는 빈 바이트, 있는 종류는 Unsupported

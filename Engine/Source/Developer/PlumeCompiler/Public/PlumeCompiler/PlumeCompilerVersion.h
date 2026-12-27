@@ -51,6 +51,14 @@ namespace rocks {
 // 해석기 판(PlumeResolvedScript::version — 빈 판은 ScriptNotFound), 메시지 code 열 더함.
 // 21: 포트 근원 풀이(09.9절 PU8c1 — 원소 source·시스템 portSources, 인스턴스 스크립트의 인스턴스
 // 이름 포트 읽기가 Parameter 원소, 메시지 code 셋 더함).
-inline constexpr uint32 PlumeCompilerVersion = 21;
+// 22: 포트 class 선언 제한(09.14절 PU8f3 — classFlags의 User 선언·System 이름공간 오류, 메시지
+// code 둘 더함).
+// 23: 자기 속성을 읽는 포트 class(ReadsOwnerEmitterAttributes — 09.15.6절 PU8f4)를 쓰는 이미터는
+// 다듬지 않음(요청 ignoreParticleReadsForTrim), key의 포트 class 기록에 classFlags.
+// 24: 이미터 요청 attributesReadByPorts(09.16.6절 PU8f5 — 쿠킹이 판정한 포트 속성 읽기)면 다듬지
+// 않음, 다듬기를 볼 때 key의 이미터 기록에 그 칸.
+// 25: 입자 스크립트(생성·갱신·이벤트 처리기)가 이벤트를 쓰는 이미터는 다듬지 않음(06.12.11절
+// 다듬기 5항 — 그동안 빠져 있던 규칙, UE TrimAttributes의 AdditionalDataSetWrites).
+inline constexpr uint32 PlumeCompilerVersion = 25;
 
 } // namespace rocks

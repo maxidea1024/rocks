@@ -84,6 +84,10 @@
       "source": "Looping",
       "context": "rocks::TimelineComponent::looping_ DisplayName"
     },
+    "07ddc2c7-36d1-effd-7214-f1d122ba7f24": {
+      "source": "Post Process Enabled",
+      "context": "rocks::SkeletalMeshComponent::postProcessEnabled_ DisplayName"
+    },
     "07fed964-965d-b0a4-ed21-6ced59d98c4a": {
       "source": "Component Transform Is Kinematic",
       "context": "rocks::PhysicsTransformUpdateMode::ComponentTransformIsKinematic DisplayName"
@@ -104,6 +108,14 @@
       "source": "Teleport Rotation Threshold",
       "context": "rocks::SkeletalMeshComponent::teleportRotationThreshold_ DisplayName"
     },
+    "0be4e156-64bd-2e58-a144-eee989a6aa2f": {
+      "source": "Name of a parameter declared by the animation graph.",
+      "context": "rocks::AnimationGraphParameterValue::name Help"
+    },
+    "0e48c91b-63ff-c2be-053f-0c668f8fd496": {
+      "source": "Type",
+      "context": "rocks::AnimationGraphParameterValue::type DisplayName"
+    },
     "0e868e2e-cd42-c038-5e0c-3c54c37af3ea": {
       "source": "Started",
       "context": "rocks::AnimationCompositionChangeKind::Started DisplayName"
@@ -111,6 +123,10 @@
     "0fe2f325-e3c3-8c92-6fab-4ae668924f39": {
       "source": "Branches",
       "context": "rocks::AnimationSlotLayer::branches DisplayName"
+    },
+    "1043ca67-637f-08ba-92c7-67c8ada001ce": {
+      "source": "Animation State Changed",
+      "context": "rocks::SkeletalMeshComponent::animationStateChanged DisplayName"
     },
     "1150282e-522a-cb17-1c8d-f6684320c686": {
       "source": "Overridden Light Map Res",
@@ -174,7 +190,7 @@
     },
     "1a6eadcf-de81-028a-231d-ffd1fd9c1f9a": {
       "source": "Animation Graph",
-      "context": "rocks::AnimationMode::AnimationBlueprint DisplayName"
+      "context": "rocks::AnimationMode::AnimationGraph DisplayName"
     },
     "1ba5396a-e24e-a62f-f517-032413f52e67": {
       "source": "Length Mode",
@@ -340,6 +356,10 @@
       "source": "Mesh Component",
       "context": "rocks::MeshComponent DisplayName"
     },
+    "3b291ff5-c820-4d14-d409-0e408f84c5b7": {
+      "source": "Last LOD at which the post process graph runs. -1 runs it at every LOD. The limit set on the mesh applies as well.",
+      "context": "rocks::SkeletalMeshComponent::postProcessMaxLod_ Help"
+    },
     "3b566c8d-1030-016d-8333-39e32204eede": {
       "source": "Shrink the arrow with distance from the camera.",
       "context": "rocks::ArrowComponent::screenSizeScaled_ Help"
@@ -472,6 +492,10 @@
       "source": "Immediate",
       "context": "rocks::SkeletalMeshClipEvent::immediate DisplayName"
     },
+    "52412a04-6107-fca8-9169-7512f5cdfeb8": {
+      "source": "Script Animation State Changed",
+      "context": "rocks::SkeletalMeshComponent::scriptAnimationStateChanged DisplayName"
+    },
     "53daa8c6-f2ca-054e-2792-e37878964551": {
       "source": "Animation Single Node",
       "context": "rocks::AnimationMode::AnimationSingleNode DisplayName"
@@ -492,6 +516,10 @@
       "source": "Root bone rotation that counts as a cloth teleport. Zero or less disables it.",
       "context": "rocks::SkeletalMeshComponent::teleportRotationThreshold_ Help"
     },
+    "56000d53-ba45-b90b-a5e7-0fb1aec3cacc": {
+      "source": "Animation Random Seed",
+      "context": "rocks::SkeletalMeshComponent::animationRandomSeed_ DisplayName"
+    },
     "5620b72b-8ef5-4898-59b8-7c2c2d93523c": {
       "source": "Skip All Bones",
       "context": "rocks::KinematicBonesUpdateToPhysics::SkipAllBones DisplayName"
@@ -499,6 +527,10 @@
     "587a4ae9-c0ec-6463-0372-f16fd0f00fd7": {
       "source": "Skip Simulating Bones",
       "context": "rocks::KinematicBonesUpdateToPhysics::SkipSimulatingBones DisplayName"
+    },
+    "59264b14-ab40-edee-61ff-5e3c6c6aff99": {
+      "source": "Post Process Graph",
+      "context": "rocks::SkeletalMeshComponent::postProcessGraph_ DisplayName"
     },
     "599c728e-70df-eeaa-60a8-47c8a5f54789": {
       "source": "Culling",
@@ -660,6 +692,10 @@
       "source": "Phase",
       "context": "rocks::SkeletalMeshClipEvent::phase DisplayName"
     },
+    "72ea9161-71bc-8f63-ab65-1b246fe7b952": {
+      "source": "Initial Parameters",
+      "context": "rocks::SkeletalMeshComponent::initialParameters_ DisplayName"
+    },
     "733a06b1-1bdf-5557-ea6f-795adfd9f772": {
       "source": "Physics asset used instead of the physics asset of the mesh.",
       "context": "rocks::SkinnedMeshComponent::physicsAssetOverride_ Help"
@@ -687,6 +723,10 @@
     "765f2f29-9f87-3e44-5505-d987ed7e0b8e": {
       "source": "Use GPU LOD Selection",
       "context": "rocks::InstancedStaticMeshComponent::useGpuLodSelection_ DisplayName"
+    },
+    "76c02473-b704-4a78-baff-c29a2a960995": {
+      "source": "Type of the value. It must match the declared parameter.",
+      "context": "rocks::AnimationGraphParameterValue::type Help"
     },
     "76cc48bc-0966-2e74-7cf8-8aed87ee7674": {
       "source": "Section",
@@ -779,6 +819,10 @@
     "82de8308-51a7-3951-33f7-6ebce049e5ae": {
       "source": "Distance of the near plane.",
       "context": "rocks::DrawFrustumComponent::frustumStartDistance_ Help"
+    },
+    "835a02ce-3bc2-fff3-1ff3-8a001e876962": {
+      "source": "Animation Graph",
+      "context": "rocks::SkeletalMeshComponent::animationGraph_ DisplayName"
     },
     "85109427-cfe1-1d39-a81a-8629399f557a": {
       "source": "Pause Anims",
@@ -924,6 +968,10 @@
       "source": "Duration",
       "context": "rocks::SkeletalMeshClipEvent::duration DisplayName"
     },
+    "a2c7ca51-c2ef-efa9-fc6d-9c0bf448f5c1": {
+      "source": "Seed for random players in the animation graph. 0 gives every component its own seed.",
+      "context": "rocks::SkeletalMeshComponent::animationRandomSeed_ Help"
+    },
     "a3ab85a4-36bb-cbea-b69a-7b485cbb29b8": {
       "source": "Per Bone Motion Blur",
       "context": "rocks::SkinnedMeshComponent::perBoneMotionBlur_ DisplayName"
@@ -935,6 +983,10 @@
     "a5f5e4b8-03c5-ad19-dadc-248d0a84358f": {
       "source": "Capsule Indirect Shadow",
       "context": "rocks::SkinnedMeshComponent::castCapsuleIndirectShadow_ DisplayName"
+    },
+    "a70fdc5f-5c47-2658-b913-62bc5c57d10a": {
+      "source": "Animation Graph Parameter Value",
+      "context": "rocks::AnimationGraphParameterValue DisplayName"
     },
     "a965ae14-22da-454f-40aa-74dd627f949a": {
       "source": "Skin Cache Usage",
@@ -1031,6 +1083,10 @@
     "b936110f-6455-5ff0-db47-90b643725ce3": {
       "source": "Instance End Cull Distance",
       "context": "rocks::InstancedStaticMeshComponent::instanceEndCullDistance_ DisplayName"
+    },
+    "b97ae701-1961-1d13-3ce4-19e5a641061c": {
+      "source": "Runs the post process graph of this component or its mesh.",
+      "context": "rocks::SkeletalMeshComponent::postProcessEnabled_ Help"
     },
     "ba68221c-9f55-530e-e4e0-4aee3128f3da": {
       "source": "Timeline Event Key",
@@ -1144,6 +1200,10 @@
       "source": "Num Lods",
       "context": "rocks::LodSyncComponent::numLods_ DisplayName"
     },
+    "ca4218ec-d802-14eb-8b31-29018ca05e70": {
+      "source": "Axis values an animation blend starts with. Clips ignore it.",
+      "context": "rocks::SkeletalMeshComponent::initialBlendInput_ Help"
+    },
     "caef3578-330f-d879-41a4-feae76cda3be": {
       "source": "Lod Sync Mapping",
       "context": "rocks::LodSyncMapping DisplayName"
@@ -1232,6 +1292,10 @@
       "source": "Allow Anim Curve Evaluation",
       "context": "rocks::SkeletalMeshComponent::allowAnimCurveEvaluation_ DisplayName"
     },
+    "d9d14d4b-e90d-ba2f-35d0-d85e1cc403f5": {
+      "source": "Post Process Maximum LOD",
+      "context": "rocks::SkeletalMeshComponent::postProcessMaxLod_ DisplayName"
+    },
     "da313114-85ce-4aa6-9144-e3e6e03417f2": {
       "source": "Sprite",
       "context": "Category Sprite"
@@ -1240,9 +1304,21 @@
       "source": "Texture drawn as a camera facing sprite.",
       "context": "rocks::BillboardComponent::sprite_ Help"
     },
+    "da91b387-f9f5-00ae-4818-535360b41575": {
+      "source": "Animation graph that adjusts the final pose. When it is empty, the graph set on the mesh is used.",
+      "context": "rocks::SkeletalMeshComponent::postProcessGraph_ Help"
+    },
     "db2f2ba1-c638-1a14-2398-85a0cd0269d5": {
       "source": "Instance Start Cull Distance",
       "context": "rocks::InstancedStaticMeshComponent::instanceStartCullDistance_ DisplayName"
+    },
+    "dbcac498-c9a5-9a83-08e9-89b9767570c0": {
+      "source": "Start position in seconds. For an animation blend, 0 is the start and 1 is the end.",
+      "context": "rocks::SkeletalMeshComponent::initialPosition_ Help"
+    },
+    "dc73b470-26d7-bc2b-c9ca-3269a89f322d": {
+      "source": "Animation graph played when the animation mode is Animation Graph.",
+      "context": "rocks::SkeletalMeshComponent::animationGraph_ Help"
     },
     "dd82c2fc-9371-522d-2db0-c5076111604e": {
       "source": "Animation to Play",
@@ -1287,6 +1363,10 @@
     "e7fa6d0e-d204-b898-dce4-c70bb9bb945d": {
       "source": "Display Debug Update Rate Optimizations",
       "context": "rocks::SkinnedMeshComponent::displayDebugUpdateRateOptimizations_ DisplayName"
+    },
+    "e842cfe4-da47-906f-bc4c-ee50e28ebfe1": {
+      "source": "Name",
+      "context": "rocks::AnimationGraphParameterValue::name DisplayName"
     },
     "e8a7afd0-46a5-4fc4-4356-9fd3865e0104": {
       "source": "Optimization",
@@ -1376,9 +1456,17 @@
       "source": "Vector Track Updated",
       "context": "rocks::TimelineComponent::vectorTrackUpdated DisplayName"
     },
+    "f5e85c68-c655-c5ff-ab04-4d46f0128f92": {
+      "source": "Initial Blend Input",
+      "context": "rocks::SkeletalMeshComponent::initialBlendInput_ DisplayName"
+    },
     "f6613a50-33f9-5e43-a118-5f7cae20f12b": {
       "source": "Vector Tracks",
       "context": "rocks::TimelineComponent::vectorTracks_ DisplayName"
+    },
+    "f68bc436-4b12-802f-c934-c5a4b46742cf": {
+      "source": "Value",
+      "context": "rocks::AnimationGraphParameterValue::value DisplayName"
     },
     "f6e21b9b-138e-2e3d-3a28-3cbe51562d50": {
       "source": "Composition",
@@ -1411,6 +1499,10 @@
     "fa78da11-9229-7abd-f161-2f3054478d52": {
       "source": "Sort Triangles",
       "context": "rocks::StaticMeshComponent::sortTriangles_ DisplayName"
+    },
+    "facb5cc4-f062-492f-ff9c-3d5448f1e6a5": {
+      "source": "Parameter values the animation graph starts with. Parameters that are not listed start with the default declared by the graph. Names that start with PostProcess/ belong to the post process graph.",
+      "context": "rocks::SkeletalMeshComponent::initialParameters_ Help"
     },
     "fb11e077-a76a-92d2-1496-83635b91575c": {
       "source": "Slot Layer",

@@ -274,8 +274,8 @@ TEST(UnrealExchange_MapPathFailures) {
         CHECK(outcome.failure == ExchangePathOutcome::Failure::InvalidRoot);
         CHECK(out.IsEmpty());
 
-        // 짧은 경로, 그리고 64 byte를 넘는 정리(builder가 자람)·예약 이름·결합 문자 root를 함께
-        // 쓰는 경로. 구성 요소의 정규화는 짧아서 할당하지 않는다.
+        // 짧은 경로, 64 byte를 넘는 정리(builder가 자람)·예약 이름·결합 문자 root를 함께 쓰는 경로,
+        // 그리고 결합 문자가 길게 이어져 정규화기가 할당하는 경로.
         StringBuilder<16> longPath(allocator);
         REQUIRE(longPath.TryAppend("/Game/con/\xCC\x81"));
         for (uint32 index = 0; index < 25; ++index) {
@@ -283,10 +283,20 @@ TEST(UnrealExchange_MapPathFailures) {
         }
 
         REQUIRE(longPath.TryAppend(" z.x"));
-        const StringView paths[] = {"/Game/My Props/\xCC\x81 x.x", longPath.View()};
-        const StringView roots[] = {DefaultRoot, "/Game/x\xCC\x81"};
-        uint32 failures = 0;
-        for (usize which = 0; which < 2; ++which) {
+        // 정규화기는 한 조각이 32글자를 넘을 때만 할당한다.
+        constexpr uint32 LongMarkRun = 40;
+        StringBuilder<16> marksPath(allocator);
+        REQUIRE(marksPath.TryAppend("/Game/x"));
+        for (uint32 index = 0; index < LongMarkRun; ++index) {
+            REQUIRE(marksPath.TryAppend("\xCC\x81"));
+        }
+
+        REQUIRE(marksPath.TryAppend(".x"));
+        const StringView paths[] = {"/Game/My Props/\xCC\x81 x.x", longPath.View(),
+                                    marksPath.View()};
+        const StringView roots[] = {DefaultRoot, "/Game/x\xCC\x81", DefaultRoot};
+        for (usize which = 0; which < 3; ++which) {
+            uint32 failures = 0;
             StringBuilder<256> expected(allocator);
             REQUIRE(MapUnrealObjectPath(paths[which], roots[which], expected, outcome));
             for (uint64 attempt = 1;; ++attempt) {
@@ -307,9 +317,10 @@ TEST(UnrealExchange_MapPathFailures) {
                     break;
                 }
             }
-        }
 
-        CHECK(failures > 6);
+            // 경로마다 할당 실패를 실제로 겪었는지다(횟수는 구현에 달려 있어 못박지 않는다).
+            CHECK(failures > 0);
+        }
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
