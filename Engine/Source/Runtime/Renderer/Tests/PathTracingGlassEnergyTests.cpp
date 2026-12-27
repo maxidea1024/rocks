@@ -91,10 +91,13 @@ TEST(PathTracingGlassEnergy_TableHoldsTheFunctions) {
     CHECK(IsNear(LowOf(mirror), render::PathMirrorAlbedoOf(NoV, Roughness), 1.0e-4f));
     CHECK((mirror >> 16u) == 0u);
 
+    // 가장 작은 값은 굴절률이 1에 가까운 거친 유리를 안에서 스쳐 볼 때의 0.046이다.
+    constexpr float Smallest = 0.04f;
     bool filled = true;
     for (uint32 index = 0; index < render::PathGlassEnergyTexels; ++index) {
         const bool glass = index < CellOf(0, 0, render::PathGlassEnergySide);
-        filled = filled && LowOf(table[index]) > 0.1f && (!glass || HighOf(table[index]) > 0.1f);
+        filled = filled && LowOf(table[index]) > Smallest &&
+                 (!glass || HighOf(table[index]) > Smallest);
     }
 
     CHECK(filled);

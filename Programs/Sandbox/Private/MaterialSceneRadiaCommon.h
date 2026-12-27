@@ -87,6 +87,9 @@ struct RadiaSceneLight {
     // 바닥이 M_SsrMirror(금속, 자체발광 없음)다. 튕긴 빛에서는 확산으로 어림한다(surface cache와
     // 같다).
     bool mirrorFloor = false;
+    // 처음 맞은 자리부터 이 수까지는 해의 정반사(GGX)를 거친 어림(0.45 × F0) 대신 그대로 센다.
+    // 히트의 머티리얼을 비추는 방식의 답이다(RayScene 8.4절).
+    rocks::uint32 glossyHits = 0;
 };
 
 // 자리에 닿는 조도다. 간접광은 여러 번 튕긴 빛과 하늘빛의 합이고, seed가 같으면 값이 같다.
