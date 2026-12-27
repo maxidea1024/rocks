@@ -45,7 +45,11 @@ struct NetSessionServerDesc {
     NetSessionLimits limits;
     // 접속하는 쪽의 값과 같아야 한다.
     NetSessionHash schemaHash;
+    // 접속하는 쪽의 값과 같고 0이 아니어야 한다. 0은 콘텐츠를 견줄 수 없다는 뜻이다.
     NetSessionHash contentHash;
+    // 콘텐츠가 다르거나 견줄 수 없어도 받는다(net.dev.skip_content_check). 다른 상대를 받으면
+    // 경고한다. 배포 빌드에서는 켜지 않는다.
+    bool skipContentCheck = false;
     // 접속한 쪽이 처음 로드할 월드다.
     StringView worldName;
     StringView worldOptions;
@@ -258,6 +262,10 @@ public:
         return schemaHash_;
     }
 
+    const NetSessionHash& ContentHash() const noexcept {
+        return contentHash_;
+    }
+
     // 처음 상태를 다 보냈다. 상대가 플레이어를 시작한다. hasPlayerState는 그 상태에 이 플레이어의
     // PlayerState가 있는지다. 오류: Ready가 아니면 NotReady, 그 밖은
     // NetConnection::TrySendMessage와 같다.
@@ -343,6 +351,7 @@ private:
     uint8 sendInterval_ = 1;
     uint8 stateChecks_ = 0;
     bool describeMismatch_ = false;
+    bool skipContentCheck_ = false;
     NetTick tick_;
     uint64 nextAuthRequest_ = 1;
     // 접속한 차례다. 연결이 닫힌 것은 Send의 끝에서 뺀다.

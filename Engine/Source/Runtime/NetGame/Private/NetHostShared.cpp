@@ -6,6 +6,7 @@
 #include <Core/AtomicFileWrite.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Time/DateTime.h>
+#include <EngineAssets/EngineAssetsSubsystem.h>
 #include <NetGame/NetGameSettings.h>
 
 namespace rocks::net {
@@ -25,6 +26,27 @@ bool NetHostShared::AllowsUnverifiedPlayers() const noexcept {
 
 bool NetHostShared::TrustsAnyKey() const noexcept {
     return settings != nullptr ? NetTrustAnyKeySetting() : ROCKS_BUILD_RELEASE == 0;
+}
+
+bool NetHostShared::SkipsContentCheck() const noexcept {
+    return settings != nullptr && NetSkipContentCheckSetting();
+}
+
+NetSessionHash NetHostShared::ContentHash() const noexcept {
+    static_assert(NetSessionHashBytes == rocks::ContentHash::Bytes);
+    NetSessionHash hash = desc.contentHash;
+    if (!(hash == NetSessionHash{})) {
+        return hash;
+    }
+
+    if (const auto* assets = engine->GetSubsystem<EngineAssetsSubsystem>(); assets != nullptr) {
+        const rocks::ContentHash& cooked = assets->Manifest().contentHash;
+        for (usize index = 0; index < NetSessionHashBytes; ++index) {
+            hash.bytes[index] = cooked.bytes[index];
+        }
+    }
+
+    return hash;
 }
 
 NetReplicationSettings NetHostShared::Replication() const noexcept {

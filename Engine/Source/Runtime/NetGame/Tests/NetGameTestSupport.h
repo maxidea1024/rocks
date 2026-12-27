@@ -425,6 +425,13 @@ Result<void> RegisterTestModules(ModuleRegistration& modules) noexcept;
 // 지금 이 엔진에 등록된 타입의 schema 묶음 해시다.
 NetSessionHash SchemaHashOf(Engine& engine) noexcept;
 
+// 엔진과 상대가 같이 쿠킹한 콘텐츠의 해시다.
+inline NetSessionHash CookedContent() noexcept {
+    NetSessionHash hash;
+    hash.bytes[0] = 0xC0;
+    return hash;
+}
+
 // 엔진 하나와 상대들이다. 시험은 game·config·rules.host를 고치고 Start한다.
 struct Table {
     explicit Table(NetMode mode) noexcept {
@@ -447,6 +454,7 @@ struct Table {
         state.host.auth = &openAuth;
         state.host.handler = &log;
         state.host.port = GamePort;
+        state.host.contentHash = CookedContent();
         // 상대 서버는 대개 PlayerController를 보내지 않는다.
         state.host.startTimeoutMs = 0;
     }
@@ -588,6 +596,10 @@ struct Table {
             desc.request.schemaHash = session->SchemaHash();
         }
 
+        if (desc.request.contentHash == NetSessionHash{} && !peersAreUncooked) {
+            desc.request.contentHash = session->ContentHash();
+        }
+
         if (desc.request.playerName.IsEmpty()) {
             desc.request.playerName = "Kim";
         }
@@ -607,6 +619,7 @@ struct Table {
         desc.worldOptions = "?mode=ctf";
         desc.tickRate = tickRate;
         desc.stateChecks = stateChecks;
+        desc.contentHash = servedContent;
         desc.auth = &server.openAuth;
         REQUIRE(server.session.TryInitialize(Move(desc), server));
         server.running = true;
@@ -647,6 +660,10 @@ struct Table {
     PeerClient peers[3];
     // 셋보다 많이 접속하는 시험이 채운다.
     PeerClient* extra = nullptr;
+    // 참이면 상대 클라이언트가 콘텐츠 해시 없이 접속한다.
+    bool peersAreUncooked = false;
+    // 상대 서버의 콘텐츠다.
+    NetSessionHash servedContent = CookedContent();
     // Serve가 채운다.
     NetConnectDesc connect;
     NetTick tick{1};

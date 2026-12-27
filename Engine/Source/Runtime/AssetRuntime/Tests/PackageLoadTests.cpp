@@ -454,10 +454,9 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 Plume 렌더러 정보 포트가 시스템 밖 렌더러를 가리키는 쿠킹
-    // 오류다(Docs/Design/Plume/ 09-DataPorts/09.14-Pu8f3RendererInfoPorts.ko.md 9.14.6절).
-    constexpr uint32 last =
-        static_cast<uint32>(AssetDiagnosticCode::PlumePortRendererOutsideSystem);
+    // 마지막 값은 콘텐츠 해시가 있어야 할 항목에 없거나 그 반대인 쿠킹
+    // 오류다(Docs/Design/GameNetworking 6.69절).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::InvalidContentHash);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));

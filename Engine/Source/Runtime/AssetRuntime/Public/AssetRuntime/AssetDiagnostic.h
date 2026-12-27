@@ -498,7 +498,11 @@ enum class AssetDiagnosticCode : uint16 {
     // Plume 렌더러 정보 포트 쿠킹(Docs/Design/Plume/09-DataPorts/09.14-Pu8f3RendererInfoPorts.ko.md
     // 9.14.6절 — 오류): 포트 사본이 이 시스템 활성 slot 고른 판의 렌더러가 아닌 렌더러를 가리킨다
     // (detail = 포트 근원 번호, related = 시스템 에셋 id).
-    PlumePortRendererOutsideSystem
+    PlumePortRendererOutsideSystem,
+    // 쿠킹한 레벨이나 prefab에 콘텐츠 해시가 없거나, 갖지 않을 타입에 있다(쿠킹 처리기나 게시의
+    // 결함이다 — 오류, Docs/Design/GameNetworking 6.69절). 그대로 게시하면 서버와 클라이언트가
+    // 서로 다른 콘텐츠를 알아채지 못한다.
+    InvalidContentHash
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

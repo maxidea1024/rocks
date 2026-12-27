@@ -39,6 +39,7 @@ struct CellCook {
     MemoryPackageSink sidecar;
     AssetDiagnostic failure;
     Array<CookDiagnostic> warnings;
+    ContentHash contentHash{};
 };
 
 struct CellCookOptions {
@@ -93,7 +94,9 @@ inline Result<void> CookMain(DescriptorScene& scene, CellCook& out,
     context.dependencies = options.dependencies != nullptr ? options.dependencies : &opener;
     context.warnings = &out.warnings;
     const LevelCookProcessor& processor = options.processor != nullptr ? *options.processor : plain;
-    return processor.Cook(context);
+    auto cooked = processor.Cook(context);
+    out.contentHash = context.contentHash;
+    return cooked;
 }
 
 // 시험 격자로 스트리밍을 켠다.

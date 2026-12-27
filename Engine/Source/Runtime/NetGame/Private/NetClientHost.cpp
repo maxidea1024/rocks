@@ -53,7 +53,7 @@ Result<void> NetClientHost::TryStart(const NetConnectDesc& desc) noexcept {
     request.buildId = shared_.desc.buildId;
     request.playerName = desc.playerName;
     request.schemaHash = schema_.Hash();
-    request.contentHash = shared_.desc.contentHash;
+    request.contentHash = shared_.ContentHash();
     request.token = desc.token;
     request.options = desc.options;
     request.rate = desc.rate;

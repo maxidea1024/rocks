@@ -22,9 +22,22 @@ double ElapsedMilliseconds(uint64 startNs, uint64 endNs) noexcept {
 }
 
 void AppendHashPrefix(StringBuilderBase& out, const NetSessionHash& hash) noexcept {
+    if (hash == NetSessionHash{}) {
+        (void)out.TryAppend("none");
+        return;
+    }
+
     for (usize index = 0; index < MismatchHashBytes; ++index) {
         (void)out.TryAppendFormat("{:02x}", hash.bytes[index]);
     }
+}
+
+void AppendMismatch(StringBuilderBase& out, const NetSessionHash& server,
+                    const NetSessionHash& client) noexcept {
+    (void)out.TryAppend("server ");
+    AppendHashPrefix(out, server);
+    (void)out.TryAppend(", client ");
+    AppendHashPrefix(out, client);
 }
 
 NetSessionPlayer* PlayerOf(NetConnection& connection) noexcept {
@@ -120,6 +133,7 @@ Result<void> NetSessionServer::TryInitialize(NetSessionServerDesc desc,
     sendInterval_ = desc.sendInterval;
     stateChecks_ = desc.stateChecks;
     describeMismatch_ = desc.describeMismatch;
+    skipContentCheck_ = desc.skipContentCheck;
     queryLimits_ = desc.queryLimits;
     if (desc.answersStatusQueries) {
         desc.endpoint.socket.multicastGroup = NetLanMulticastGroup(0);
@@ -438,7 +452,10 @@ bool NetSessionServer::RejectsBuild(NetSessionPlayer& player) noexcept {
         return true;
     }
 
-    if (!(request.contentHash == contentHash_)) {
+    // 둘 다 0이면 같은 것이 아니라 어느 쪽도 견줄 값이 없는 것이다.
+    const bool sameContent =
+        request.contentHash == contentHash_ && !(contentHash_ == NetSessionHash{});
+    if (!sameContent && !skipContentCheck_) {
         RejectMismatch(player, NetCloseReason::ContentMismatch, contentHash_, request.contentHash);
         return true;
     }
@@ -508,6 +525,16 @@ void NetSessionServer::AcceptPlayer(NetSessionPlayer& player) noexcept {
               player.id_, player.Name(), elapsedMs, player.Account(),
               NetPlatformName(player.request_.platform), player.request_.buildId, SeatCount(),
               limits_.maxPlayers);
+    // 이 뒤에 생기는 이상한 증상의 원인일 수 있으므로 받은 자리에 남긴다.
+    if (!(player.request_.contentHash == contentHash_)) {
+        char storage[MismatchDetailBytes];
+        FixedStringBuilder detail{Span<char>(storage)};
+        AppendMismatch(detail, contentHash_, player.request_.contentHash);
+        Log::Warning(LogNetSession,
+                     "Player {Conn} '{Name}' has other content than this server and was let in "
+                     "because the content check is off: {Detail}. Levels and prefabs may differ",
+                     player.id_, player.Name(), detail.View());
+    }
 }
 
 void NetSessionServer::RejectMismatch(NetSessionPlayer& player, NetCloseReason reason,
@@ -515,10 +542,7 @@ void NetSessionServer::RejectMismatch(NetSessionPlayer& player, NetCloseReason r
                                       const NetSessionHash& actual) noexcept {
     char storage[MismatchDetailBytes];
     FixedStringBuilder detail{Span<char>(storage)};
-    (void)detail.TryAppend("server ");
-    AppendHashPrefix(detail, expected);
-    (void)detail.TryAppend(", client ");
-    AppendHashPrefix(detail, actual);
+    AppendMismatch(detail, expected, actual);
     RejectPlayer(player, reason, {}, detail.View());
 }
 

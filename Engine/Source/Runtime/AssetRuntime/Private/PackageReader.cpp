@@ -1329,6 +1329,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "EmptyMesh";
     case AssetDiagnosticCode::PlumePortRendererOutsideSystem:
         return "PlumePortRendererOutsideSystem";
+    case AssetDiagnosticCode::InvalidContentHash:
+        return "InvalidContentHash";
     case AssetDiagnosticCode::ImportedMorphDropped:
         return "ImportedMorphDropped";
     case AssetDiagnosticCode::EncoderUnavailable:

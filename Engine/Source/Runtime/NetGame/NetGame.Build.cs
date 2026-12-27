@@ -16,7 +16,7 @@ public sealed class NetGame : EngineModuleRules
     protected override string[] PublicDependencies => ["ObjectRuntime", "Gameplay", "NetSession"];
 
     // Prefab, AssetRuntime: actors the server spawned from a prefab are created from the same prefab. ContentHashing: their entity IDs and the
-    // schema hash of the join request. ObjectSerialization: the class defaults in that hash.
+    // schema hash of the join request. ObjectSerialization: the class defaults in that hash. EngineAssets: the content hash of the cooked manifest.
     protected override string[] PrivateDependencies =>
-        ["AssetRuntime", "Config", "ContentHashing", "Engine", "NetDiagnostics", "NetReplication", "ObjectSerialization", "Prefab"];
+        ["AssetRuntime", "Config", "ContentHashing", "Engine", "EngineAssets", "NetDiagnostics", "NetReplication", "ObjectSerialization", "Prefab"];
 }

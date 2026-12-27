@@ -1,4 +1,7 @@
 #include <TestSupport/Test.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <NetSession/NetServerBrowser.h>
 #include <NetSession/NetSessionStats.h>
 #include <NetTestFixtures/NetSessionBed.h>
@@ -170,8 +173,52 @@ struct DelayedAuth final : public NetAuthProvider {
 };
 
 // 서버 하나와 접속하는 쪽 최대 넷이다. 시험은 desc를 고치고 Start한다.
+// 서버와 접속하는 쪽이 같이 쿠킹한 콘텐츠의 해시다.
+NetSessionHash CookedContent() noexcept {
+    NetSessionHash hash;
+    hash.bytes[0] = 0xC0;
+    return hash;
+}
+
+// 살아 있는 동안 세션이 남긴 경고를 센다.
+class SessionWarnings final : public RuntimeLogSink {
+public:
+    SessionWarnings() noexcept {
+        REQUIRE(logs_.AddSink(*this));
+        REQUIRE(logs_.Start());
+    }
+
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.category == StringView("NetSession") && event.level == LogLevel::Warning) {
+            ++count;
+            CHECK(last.TryAssign(event.message));
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> Flush() noexcept override {
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+    String last{NetAllocator()};
+
+private:
+    static LogSystemConfig Immediate() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Sync;
+        return config;
+    }
+
+    SystemAllocator allocator_;
+    LogSystem logs_{allocator_, Immediate()};
+    LogInstallScope installed_{logs_};
+};
+
 struct Table {
     Table() noexcept {
+        desc.server.contentHash = CookedContent();
         desc.server.auth = &openAuth;
         desc.server.worldName = "/Game/Maps/Arena";
         desc.server.worldOptions = "mode=ctf";
@@ -188,6 +235,11 @@ struct Table {
     NetSessionClient* Join(uint32 index, NetSessionClientDesc client = {}) noexcept {
         if (client.request.playerName.IsEmpty()) {
             client.request.playerName = "Kim";
+        }
+
+        // 정하지 않으면 같은 콘텐츠다.
+        if (sendsContentHash && client.request.contentHash == NetSessionHash{}) {
+            client.request.contentHash = CookedContent();
         }
 
         auto joined = bed.TryJoin(Move(client), clients[index]);
@@ -241,6 +293,8 @@ struct Table {
     NetSessionBedDesc desc;
     ServerGame game;
     ClientGame clients[4];
+    // 거짓이면 쿠킹하지 않은 클라이언트처럼 해시 없이 접속한다.
+    bool sendsContentHash = true;
     NetSessionBed bed; // 위의 것들보다 먼저 없어진다
 };
 
@@ -395,16 +449,79 @@ TEST(NetSession_RejectsDifferentBuildsWithAnExplanation) {
         table.CheckRejected(0, NetCloseReason::SchemaMismatch);
         const StringView detail = table.clients[0].detail.View();
         CHECK(detail.IsEmpty() == !described);
-        CHECK(!described || detail == StringView("server ab00000000000000, client "
-                                                 "0000000000000000"));
+        CHECK(!described || detail == StringView("server ab00000000000000, client none"));
+        CHECK(table.game.approvals == 0);
+    }
+}
+
+// 콘텐츠가 다르면 레벨에 놓인 객체의 값이 어긋난다. 어느 쪽이든 값이 없으면 견줄 수 없으므로 같이
+// 없어도 들이지 않는다.
+TEST(NetSession_RejectsContentItCannotMatch) {
+    struct Case {
+        bool serverCooked;
+        bool clientCooked;
+        const char* detail;
+    };
+    const Case cases[] = {{true, false, "server c000000000000000, client none"},
+                          {false, true, "server none, client c000000000000000"},
+                          {false, false, "server none, client none"}};
+    for (const Case& each : cases) {
+        Table table;
+        table.desc.server.contentHash = each.serverCooked ? CookedContent() : NetSessionHash{};
+        table.sendsContentHash = each.clientCooked;
+        table.Start();
+        table.Join(0);
+        table.CheckRejected(0, NetCloseReason::ContentMismatch);
+        CHECK(table.clients[0].detail == StringView(each.detail));
         CHECK(table.game.approvals == 0);
     }
 
+    // 마지막 byte만 다르다.
     Table table;
-    table.desc.server.contentHash.bytes[0] = 1;
     table.Start();
-    table.Join(0);
+    NetSessionClientDesc desc;
+    desc.request.contentHash = CookedContent();
+    desc.request.contentHash.bytes[NetSessionHashBytes - 1] = 1;
+    table.Join(0, Move(desc));
     table.CheckRejected(0, NetCloseReason::ContentMismatch);
+}
+
+// 검사를 끈 서버는 모두 받되, 다른 상대마다 경고를 남긴다. 타입의 검사는 끄지 않는다.
+TEST(NetSession_LetsOtherContentInWhenAsked) {
+    Table table;
+    table.desc.server.skipContentCheck = true;
+    table.Start();
+    SessionWarnings warnings;
+    table.Join(0);
+    REQUIRE(table.RunUntilPlaying(0));
+    CHECK(warnings.count == 0);
+
+    table.sendsContentHash = false;
+    table.Join(1);
+    REQUIRE(table.RunUntilPlaying(1));
+    CHECK(warnings.count == 1);
+    CHECK(warnings.last.View().Contains("server c000000000000000, client none"));
+
+    NetSessionClientDesc desc;
+    desc.request.schemaHash.bytes[0] = 1;
+    table.Join(2, Move(desc));
+    REQUIRE(table.RunUntilClosed(2));
+    CHECK(table.clients[2].reason == NetCloseReason::SchemaMismatch);
+    CHECK(warnings.count == 1 && table.PlayerCount() == 2);
+}
+
+// 쿠킹하지 않은 편집기에서 서버와 클라이언트를 함께 돌릴 때다. 다르다는 증거가 없으므로 경고하지
+// 않는다.
+TEST(NetSession_UncookedSidesPlayWithoutTheCheck) {
+    Table table;
+    table.desc.server.contentHash = {};
+    table.desc.server.skipContentCheck = true;
+    table.sendsContentHash = false;
+    table.Start();
+    SessionWarnings warnings;
+    table.Join(0);
+    REQUIRE(table.RunUntilPlaying(0));
+    CHECK(warnings.count == 0);
 }
 
 TEST(NetSession_FullServerTurnsPlayersAway) {

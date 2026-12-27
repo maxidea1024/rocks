@@ -55,6 +55,13 @@ constinit CVar<bool> TrustAnyKeyVar =
         .Help("Connect with the public key the server itself reports when none is known. Open to "
               "a man in the middle; meant for development and LAN play.")
         .ConsoleReadOnly();
+#if !ROCKS_BUILD_RELEASE
+constinit CVar<bool> SkipContentCheckVar =
+    cvar::Var("net.dev.skip_content_check", false)
+        .Help("Let clients join whose levels and prefabs were cooked from other content, or whose "
+              "content cannot be compared because it is not cooked. Objects placed in levels may "
+              "then be missing or wrong. Applies to servers started afterwards.");
+#endif
 
 constexpr NetReplicationSettings Defaults{};
 
@@ -144,6 +151,12 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
         return registered;
     }
 
+#if !ROCKS_BUILD_RELEASE
+    if (auto development = context.Register(SkipContentCheckVar); !development) {
+        return development;
+    }
+#endif
+
     return net_game_detail::RegisterCommands(context);
 }
 
@@ -181,6 +194,14 @@ uint32 NetOverlaySetting() noexcept {
 
 bool NetTrustAnyKeySetting() noexcept {
     return TrustAnyKeyVar.Get();
+}
+
+bool NetSkipContentCheckSetting() noexcept {
+#if ROCKS_BUILD_RELEASE
+    return false;
+#else
+    return SkipContentCheckVar.Get();
+#endif
 }
 
 NetReplicationSettings NetReplicationSetting() noexcept {

@@ -38,12 +38,12 @@
 
 1. **프로토콜 번호.** 정확히 같아야 한다. handshake에서 이미 봤다(3.3절). wire 형식(3–9장)이 바뀌면 올린다. **빌드 ID는 검증하지 않는다.** 로그와 캡처에 남길 뿐이다. 서버만 고친 빌드나 플랫폼별 빌드가 서로 붙을 수 있어야 하고, 붙어도 되는지는 아래 두 해시가 정한다.
 2. **schema 묶음 해시.** 모든 복제 schema와 RPC 서명의 해시(6.2절)를 안정 타입 ID 순으로 모아 BLAKE3로 묶은 값이다(타입 이름을 바꿔도 값이 같다). 다르면 `SchemaMismatch`다. 개발 빌드는 클라이언트가 이어서 schema별 해시 목록을 보내고 서버가 다른 schema 이름을 돌려준다(어느 타입의 어느 필드가 다른지 양쪽 로그에 남는다). 배포 빌드는 이름을 보내지 않는다.
-3. **콘텐츠 manifest 해시.** 쿠킹 manifest의 네트워크 관련 부분(레벨 패키지의 복제 객체 목록)의 해시다. 이 부분은 쿠킹 대상(클라이언트·서버)과 무관한 입력으로 만든다. 다르면 `ContentMismatch`. 에디터·개발 빌드는 `net.dev.skip_content_check 1`로 건너뛸 수 있다(쿠킹하지 않은 콘텐츠로 시험할 때).
+3. **콘텐츠 manifest 해시.** 쿠킹한 레벨과 prefab의 저장 내용의 해시다(6.69절). 쿠킹 대상(클라이언트·서버)이 달라도 같다. 다르거나 어느 쪽이든 값이 없으면 `ContentMismatch`. 개발 빌드는 서버가 `net.dev.skip_content_check 1`로 건너뛸 수 있다(쿠킹하지 않은 콘텐츠로 시험할 때).
 4. **정원.** 접속 수가 정원(`net.session.max_players`)에 닿았으면 `ServerFull`이다. 외부 호출이 드는 다음 단계보다 먼저 본다. 승인을 기다리는 연결도 센다(여럿이 함께 기다리다 정원을 넘지 않는다).
 5. **승인 토큰.** `NetAuthProvider`가 검증한다(5.4절).
 6. **게임 규칙 승인.** GameDirector의 `ApproveJoin`(5.3절).
 
-schema별 해시 목록과 `net.dev.skip_content_check`는 두 해시를 실제로 만드는 NW6에서 넣는다. 승인과 접속 전체에 걸린 시간(`net.session.join.auth_ms`·`time_ms`)과 사유별 거절 수를 센다.
+두 해시를 만드는 법과 schema별 해시 목록은 6.69절이다. 승인과 접속 전체에 걸린 시간(`net.session.join.auth_ms`·`time_ms`)과 사유별 거절 수를 센다.
 
 ## 5.3 게임 프레임워크 연결
 
@@ -243,6 +243,7 @@ public:
 | `net.player.name` | `net.open`과 `net.connect`가 쓰는 이름(기본 `Player`) |
 | `net.server.name` | 상태 질의에 답하는 이름. `NetHostDesc::serverName`이 비었을 때 쓴다 |
 | `net.server.allow_unverified_players`·`net.dev.trust_any_key` | 위 규칙. 둘 다 콘솔에서는 바꿀 수 없다(명령줄과 설정 파일) |
+| `net.dev.skip_content_check` | 콘텐츠가 다르거나 쿠킹하지 않은 상대도 받는다(서버, 기본 0). 그 뒤에 연 서버부터다. 배포 빌드에는 없다(6.69절) |
 | `net.overlay` | 화면 표시 단계(10.7절). c3에서는 값만 두고 그리기는 UI가 붙인다 |
 
 `net.tick.*` 통계(10.3절)는 전용 서버 루프의 `ServerLoopStats`에서 채운다. `DedicatedServer`가 `NetGame`을 링크하고, 엔진을 시작한 뒤 `NetHost::SetTickStatsSource`로 읽는 함수를 준다(`NetGame`은 클라이언트도 링크하므로 `ServerOnly`인 `DedicatedServer`에 의존할 수 없다). `NetHost`는 tick마다 그 값을 끝점의 호스트 통계에 더한다. 그래서 전용 서버 실행 파일은 따로 링크하지 않아도 접속을 받는다. `net.server.port`와 두 허용 설정은 c2의 동작에 필요하므로 c2에서 만든다.

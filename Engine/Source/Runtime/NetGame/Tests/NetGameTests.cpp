@@ -663,6 +663,7 @@ TEST(NetGame_ConnectsByNameWithAPassword) {
         desc.endpoint.socket.bindAddress = NetAddress::Ipv4Loopback(0);
         desc.endpoint.stats.role = NetStatRole::Server;
         desc.worldName = "Arena";
+        desc.contentHash = CookedContent();
         auto secret = NetSharedSecret::TryDerive("open sesame", desc.endpoint.serverKey.Id());
         REQUIRE(secret);
         NetAuthSharedSecret auth(Move(secret.Value()));

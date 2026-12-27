@@ -214,7 +214,10 @@ Result<void> NetServerHost::TryListen(World& world, const MapDesc& map) noexcept
     checksumInterval_ = settings.checksumInterval;
     desc.stateChecks = static_cast<uint8>((recordGuards_ ? NetCheckRecordGuards : 0) |
                                           (checksumInterval_ != 0 ? NetCheckStateSums : 0));
-    desc.contentHash = host.contentHash;
+    desc.contentHash = shared_.ContentHash();
+    desc.skipContentCheck = shared_.SkipsContentCheck();
+    const bool comparesContent = !(desc.contentHash == NetSessionHash{});
+    const bool skipsContentCheck = desc.skipContentCheck;
     desc.worldName = map.name;
     desc.worldOptions = map.options;
     desc.serverName = host.serverName.IsEmpty() && shared_.settings != nullptr
@@ -246,6 +249,16 @@ Result<void> NetServerHost::TryListen(World& world, const MapDesc& map) noexcept
     shared_.SetRole(config::NetworkRole::Server);
     Log::Info(LogNetGame, "Server listens on {Address} at {Rate} ticks per second",
               session_.Endpoint().LocalAddress(), tickRate.Value());
+    if (skipsContentCheck) {
+        Log::Warning(LogNetGame, "net.dev.skip_content_check is on: clients with other levels and "
+                                 "prefabs can join");
+    } else if (!comparesContent) {
+        Log::Warning(LogNetGame,
+                     "This server has no content hash because its content is not cooked, so every "
+                     "client will be refused. Cook the content or turn on "
+                     "net.dev.skip_content_check");
+    }
+
     if (recordGuards_ || checksumInterval_ != 0) {
         Log::Info(LogNetGame,
                   "Replication checks are on and make every record larger: guards {Guards}, a sum "
