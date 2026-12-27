@@ -2,13 +2,12 @@
 #include "JoltPhysicsScene.h"
 #include "PhysicsLog.h"
 
-#include <Config/ConfigContext.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Object/ObjectHandle.h>
-#include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsWorldSubsystem.h>
+#include <Physics/WorldPhysicsSettings.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
@@ -73,16 +72,8 @@ WorldSubsystemType PhysicsWorldSubsystem::Type() noexcept {
 
 Result<void> PhysicsWorldSubsystem::Initialize(World& world) noexcept {
     // 설정 문맥에 등록된 물리 설정을 쓰고, 없으면 기본값이다(CollisionSettings와 같은 방식).
-    PhysicsSettings defaults;
-    const PhysicsSettings* settings = &defaults;
-    if (config::ConfigContext* context = world.Settings(); context != nullptr) {
-        if (const void* registered = context->FindSettings(GeneratedType<PhysicsSettings>::Id());
-            registered != nullptr) {
-            settings = static_cast<const PhysicsSettings*>(registered);
-        }
-    }
-
-    auto created = physics::JoltPhysicsScene::Create(allocator_, *settings, world.GcScheduler());
+    const PhysicsSettings settings = WorldPhysicsSettings(world);
+    auto created = physics::JoltPhysicsScene::Create(allocator_, settings, world.GcScheduler());
     if (!created) {
         return Result<void>::Failure(created.Error());
     }

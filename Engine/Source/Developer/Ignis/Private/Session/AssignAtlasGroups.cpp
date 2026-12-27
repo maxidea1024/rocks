@@ -38,6 +38,7 @@ Result<void> AddCellsUnavailable(ErrorCode error, BakeExtractResult& extracted) 
 } // namespace AssignAtlasGroups_cpp
 
 Result<void> AssignAtlasGroups(World& world, EditorPackageSet& packages,
+                               LevelStreamingRowSource source,
                                BakeExtractResult& extracted) noexcept {
     using namespace AssignAtlasGroups_cpp;
     extracted.allocationGroups.Clear();
@@ -49,7 +50,7 @@ Result<void> AssignAtlasGroups(World& world, EditorPackageSet& packages,
     Allocator& allocator = detail::IgnisAllocator();
     LevelStreamingOwners owners(allocator);
     if (auto listed =
-            ListLevelStreamingOwners(allocator, world, world.MainLevel(), packages, owners);
+            ListLevelStreamingOwners(allocator, world, world.MainLevel(), packages, source, owners);
         !listed) {
         return listed.Error() == ErrorCode::OutOfMemory
                    ? Result<void>::Failure(ErrorCode::OutOfMemory)

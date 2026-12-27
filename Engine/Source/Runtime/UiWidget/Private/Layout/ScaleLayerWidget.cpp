@@ -17,16 +17,33 @@ Result<SharedPtr<Element>> ScaleLayerWidget::CreatePanel(Allocator& allocator) n
     return MakeWidgetElement<FitBox>(allocator);
 }
 
-Result<void> ScaleLayerWidget::SetAlignment(Vec2 value) noexcept {
-    if (!value.IsFinite() || value.x < 0 || value.y < 0 || value.x > 1 || value.y > 1) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+Result<void> ScaleLayerWidget::AttachChild(ObjectRegistry& objects, ObjectHandle handle,
+                                           Element& panel,
+                                           const SharedPtr<Element>& child) noexcept {
+    auto slot = objects.Resolve<ScaleLayerWidgetSlot>(objects.OwnerAccess(), handle);
+    if (!slot) {
+        return Result<void>::Failure(slot.Error());
     }
 
-    alignment_ = value;
-    if (auto live = CachedElement()) {
-        ReapplyProperties(*live);
+    // 정렬은 배율을 아는 FitBox가 한다. 자식의 slot 배치는 다른 패널에서 쓰던 값을 지운다(20.10절).
+    const SlotPlacement layout = slot.Value().Get().Value()->Layout();
+    if (auto cleared = child->SetSlotPlacement({}); !cleared) {
+        return cleared;
     }
 
+    StaticElementCast<FitBox>(panel).SetAlignment(layout.horizontal, layout.vertical);
+    return panel.TryAddChild(child);
+}
+
+Result<void> ScaleLayerWidget::UpdateAlignedSlot(ObjectRegistry& objects, ObjectHandle,
+                                                 Element& panel, Element& child,
+                                                 const SlotPlacement& layout) noexcept {
+    (void)objects;
+    if (child.Parent() != &panel) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    StaticElementCast<FitBox>(panel).SetAlignment(layout.horizontal, layout.vertical);
     return Result<void>::Success();
 }
 
@@ -57,15 +74,10 @@ Result<void> ScaleLayerWidget::SetUserScale(float value) noexcept {
     return Result<void>::Success();
 }
 
-Vec2 ScaleLayerWidget::Alignment() const noexcept {
-    return alignment_;
-}
-
 void ScaleLayerWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     auto& native = StaticElementCast<FitBox>(element);
     native.SetFit(ToElement(fitMode_), ToElement(fitDirection_));
     report.Check("userScale", native.SetUserScale(userScale_));
-    report.Check("alignment", native.SetAlignment(alignment_));
 }
 
 } // namespace rocks::ui

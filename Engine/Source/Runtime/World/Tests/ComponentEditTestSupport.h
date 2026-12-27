@@ -221,6 +221,55 @@ private:
     UniquePtr<DetachedValue> values_[MaxUndoFields];
 };
 
+// watched 필드의 다음 통지 안에서 edit을 한 번 부른다. 실행 중 API가 낸 통지 안의 편집을 만든다.
+//
+// 사용 예:
+//   NotifiedEdit nested(target, "initialLooping",
+//                       [&]() noexcept { return target.Edit("initialPosition", 0.5f); });
+//   ... 실행 중 API 호출 ...
+//   CHECK(nested.Edited());
+template <class EditCall>
+class NotifiedEdit final {
+public:
+    NotifiedEdit(ComponentEditTarget& target, StringView watched, EditCall edit) noexcept
+        : target_(target), edit_(Move(edit)) {
+        PropertyPathBuffer path;
+        if (!target.PathOf(watched, path)) {
+            return;
+        }
+
+        auto subscribed = target.world->Objects().TrySubscribe(
+            target.world->Access(), target.component, NotifyTarget{path.View().steps[0].fieldId},
+            FieldChangeDelegate::CreateLambda([this](ObjectHandle, Guid) noexcept {
+                if (!called_) {
+                    called_ = true;
+                    edited_ = edit_();
+                }
+            }));
+        if (subscribed) {
+            handle_ = subscribed.Value();
+        }
+    }
+
+    ~NotifiedEdit() {
+        (void)target_.world->Objects().Unsubscribe(target_.world->Access(), handle_);
+    }
+
+    NotifiedEdit(const NotifiedEdit&) = delete;
+    NotifiedEdit& operator=(const NotifiedEdit&) = delete;
+
+    bool Edited() const noexcept {
+        return edited_;
+    }
+
+private:
+    ComponentEditTarget& target_;
+    EditCall edit_;
+    FieldNotifyHandle handle_{};
+    bool called_ = false;
+    bool edited_ = false;
+};
+
 // 필드 선언 이름이 names에 있는지다.
 inline bool Contains(Span<const char* const> names, StringView field) noexcept {
     for (const char* const name : names) {

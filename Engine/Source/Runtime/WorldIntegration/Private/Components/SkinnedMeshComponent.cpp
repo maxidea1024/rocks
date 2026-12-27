@@ -481,11 +481,9 @@ SkinnedMeshComponent::SetSkinnedAsset(const SoftObjectRef<SkinnedAsset>& asset) 
         return ready;
     }
 
-    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    HoldEditEffect(EditEffect::Rebuild);
     auto assigned = AssignSkinnedAsset(asset);
-    if (!held) {
-        ReleaseEditEffect(EditEffect::Rebuild);
-    }
+    ReleaseEditEffect(EditEffect::Rebuild);
 
     if (meshReloadWaits_) {
         RestartMeshLoad();

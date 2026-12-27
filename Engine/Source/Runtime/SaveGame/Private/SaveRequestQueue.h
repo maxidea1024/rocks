@@ -15,7 +15,7 @@ namespace rocks {
 //
 // 수명: allocator와 store는 이 객체보다 오래 산다. Start에 성공했으면 파괴 전에 Close한다.
 // 스레드: 만든 게임 스레드에서만 부른다.
-class SaveRequestQueue {
+class ROCKS_SAVEGAME_API SaveRequestQueue {
 public:
     SaveRequestQueue(Allocator& allocator, SaveSlotStore& store) noexcept;
     ~SaveRequestQueue();
