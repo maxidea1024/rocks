@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -38,6 +39,34 @@ struct LevelScriptClass {
     bool levelScript = false;
     // `open class`인지다(다른 파일에서 상속할 수 있다).
     bool open = false;
+};
+
+// 참조 필드의 타입이 가진 이벤트 하나다. 글자는 LevelScriptWorkspace가 가진다.
+struct LevelScriptReferenceEvent {
+    StringView name;
+    // 이벤트를 가진 클래스의 이름이다(`Actor`).
+    StringView owner;
+};
+
+// 레벨 스크립트에 넣을 참조 필드의 타입이다. type과 events의 글자는 LevelScriptWorkspace가 가진다.
+struct LevelScriptReferenceType {
+    explicit LevelScriptReferenceType(Allocator& allocator) noexcept
+        : module(allocator), events(allocator) {
+    }
+
+    void Clear() noexcept {
+        type = StringView();
+        module.Clear();
+        events.Clear();
+    }
+
+    // 원문에 적는 타입 이름이다(`Door`).
+    StringView type;
+    // Sparks 클래스면 그 모듈이다(`Game/Props/Door` — LevelScriptReference::module). C++ 클래스면
+    // 비어 있다.
+    String module;
+    // 가까운 클래스의 이벤트부터다. 같은 이름은 하나뿐이다.
+    Array<LevelScriptReferenceEvent> events;
 };
 
 // 새 레벨 스크립트를 둘 경로의 상태다.
@@ -83,8 +112,9 @@ public:
 
     // 원문을 읽는다. paths와 schemaFolders는 `sparks check`의 인자와 같다(패키지를 담은 폴더,
     // binding schema 폴더). 값 false는 읽지 못함이고 까닭이 problem에 있다(영어 한 문장). 원문의
-    // 컴파일 오류는 실패가 아니다. 다시 부르면 앞 결과를 버린다. 실패: 할당 실패. 읽지 못했거나
-    // 실패했으면 패키지가 없는 작업 공간이다.
+    // 컴파일 오류는 실패가 아니다. paths가 비면 패키지 없이 schema만 읽는다(CanDerive만 답할 수
+    // 있다). 다시 부르면 앞 결과를 버린다. 실패: 할당 실패. 읽지 못했거나 실패했으면 패키지가 없는
+    // 작업 공간이다.
     Result<bool> Load(platform::FileSystem& files, Span<const StringView> paths,
                       Span<const StringView> schemaFolders, String& problem) noexcept;
 
@@ -100,6 +130,18 @@ public:
     // 엔진과 게임의 C++ 클래스(binding schema 이름)를 Sparks에서 상속할 수 있는지다. Sparks에
     // 노출되지 않은 이름은 거짓이다. 구현해야 하는 추상 함수가 있는지는 CheckNewFile이 본다.
     bool CanDerive(StringView engineType) const noexcept;
+
+    // package의 레벨 스크립트가 필드로 가리킬 수 있는 타입을 찾는다. classes는 객체의 클래스부터
+    // 기반까지의 도구 이름이다. Sparks가 모르는 C++ 클래스와, package가 import할 수 없는 Sparks
+    // 클래스는 건너뛴다. 값 false는 맞는 것이 하나도 없음이다. 오류: 패키지가 아닌 번호
+    // InvalidArgument, 할당 실패(out은 빈다). out의 글자는 다음 Load까지 유효하다.
+    //
+    // 사용 예:
+    //   const StringView classes[] = {"Props.Door.Door", "InteractiveActor", "Actor"};
+    //   LevelScriptReferenceType target(allocator);
+    //   auto found = scripts.FindReferenceType(script.package, classes, target);
+    Result<bool> FindReferenceType(usize package, Span<const StringView> classes,
+                                   LevelScriptReferenceType& out) const noexcept;
 
     // package 안 경로 path(`Levels/Stage01` — 확장자 없음, 구분자 '/')의 상태다. 대소문자를
     // 무시한다. LevelScript면 found(선택)에 그 클래스를 둔다.

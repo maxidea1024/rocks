@@ -35,4 +35,39 @@ bool DerivesFromLevelScript(const Compilation& compilation, uint32 symbol) noexc
     return false;
 }
 
+bool IsMemberNameDiagnostic(DiagnosticCode code) noexcept {
+    switch (code) {
+    case DiagnosticCode::ReservedName:
+    case DiagnosticCode::DuplicateDeclaration:
+    case DiagnosticCode::NameConflict:
+    case DiagnosticCode::MemberTypeName:
+    case DiagnosticCode::HidesInheritedMember:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool IsExtensionEventSymbol(const Compilation& compilation, uint32 symbol) noexcept {
+    const Span<const Symbol> symbols = compilation.Symbols();
+    const Symbol& entry = symbols[symbol];
+    return entry.kind == SymbolKind::Event && entry.owner != NoSymbol &&
+           symbols[entry.owner].kind == SymbolKind::EngineType;
+}
+
+bool CanImportPackage(const Compilation& compilation, uint32 package, uint32 target) noexcept {
+    if (package == NoPackage || target == NoPackage || package == target) {
+        return package != NoPackage && package == target;
+    }
+
+    const PackageManifest& manifest = compilation.Manifest(package);
+    for (const ManifestName& name : manifest.Dependencies()) {
+        if (manifest.Text(name) == compilation.Manifest(target).Name()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace rocks::sparks::tools::detail

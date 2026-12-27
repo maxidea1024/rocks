@@ -132,6 +132,7 @@ public:
         CHECK(edit.text.TryAssign("stale"));
         CHECK(edit.problem.TryAssign("stale"));
         edit.cursor = 3;
+        edit.nameTaken = true;
     }
 
     LspFolder folder;
@@ -390,6 +391,50 @@ TEST(SparksLevelScriptEdit_Refusals) {
                "is not the reference 'Gate'");
         CHECK(workspace.folder.Write("Game/TwiceB.spark", LevelEditTwice));
         refuse(LevelEditOneField, {"", "", "", "Target", "Twice"}, "Several modules declare");
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+TEST(SparksLevelScriptEdit_NameTaken) {
+    // 다른 이름이면 되는 거부와 이름과 상관없는 거부를 가른다.
+    SystemAllocator allocator;
+    {
+        const LevelEditWorkspace workspace(allocator);
+        const auto expect = [&](StringView text, const LevelEditAsk& ask, bool taken) noexcept {
+            LevelScriptEdit edit(allocator);
+            workspace.Soil(edit);
+            auto done = workspace.Edit(allocator, text, RequestOf(ask), edit);
+            CHECK(done && !done.Value());
+            CHECK(edit.nameTaken == taken);
+            if (edit.nameTaken != taken) {
+                LspExpectText(edit.problem.View(), "", "level script edit name");
+            }
+        };
+        const LevelEditAsk target{"Target", "Actor", "", "", ""};
+        // 다른 멤버, `@edit`가 없는 필드, 대소문자만 다른 필드와 지역 값.
+        expect("class Lv : LevelScript {\n    @edit var Target: Pawn?;\n}\n", target, true);
+        expect("class Lv : LevelScript {\n    var Target: Actor?;\n}\n", target, true);
+        expect(LevelEditOneField, {"TARGET", "Actor", "", "", ""}, true);
+        expect("class Lv : LevelScript {\n    fn Show() {\n        let target = 1;\n"
+               "        Log.Info(\"${target}\");\n    }\n}\n",
+               target, true);
+        // 타입과 같은 이름, 물려받은 멤버와 같은 이름, 예약된 이름.
+        expect(LevelEditEmpty, {"Actor", "Actor", "", "", ""}, true);
+        expect(LevelEditEmpty, {"Door", "Door", "Game/Characters/Door", "", ""}, true);
+        expect(LevelEditEmpty, {"Location", "Actor", "", "", ""}, true);
+
+        expect("class Lv : LevelScript {\n    var\n}\n", target, false);
+        expect(LevelEditEmpty, {"Target", "Missing", "", "", ""}, false);
+        // 이름도 겹치지만 import할 수 없는 타입이라 다른 이름으로도 되지 않는다.
+        expect(LevelEditEmpty, {"Drum", "Drum", "Other/Drum", "", ""}, false);
+        expect(LevelEditOneField, {"", "", "", "Target", "Missing"}, false);
+
+        LevelScriptEdit edit(allocator);
+        workspace.Soil(edit);
+        auto done = workspace.Edit(allocator, LevelEditEmpty, RequestOf(target), edit);
+        CHECK(done && done.Value());
+        CHECK(!edit.nameTaken);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

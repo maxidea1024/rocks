@@ -31,19 +31,9 @@ struct WorkspaceCompilation {
 
 // 이름을 바꾸면 없어질 수 있는 진단인지다.
 bool IsNameDiagnostic(DiagnosticCode code) noexcept {
-    switch (code) {
-    case DiagnosticCode::ReservedName:
-    case DiagnosticCode::DuplicateDeclaration:
-    case DiagnosticCode::NameConflict:
-    case DiagnosticCode::ImportConflict:
-    case DiagnosticCode::MemberTypeName:
-    case DiagnosticCode::HidesInheritedMember:
-    case DiagnosticCode::ModulePathCaseConflict:
-    case DiagnosticCode::ModuleFolderConflict:
-        return true;
-    default:
-        return false;
-    }
+    return IsMemberNameDiagnostic(code) || code == DiagnosticCode::ImportConflict ||
+           code == DiagnosticCode::ModulePathCaseConflict ||
+           code == DiagnosticCode::ModuleFolderConflict;
 }
 
 // path가 folder 아래(그 자신 제외)인지다. 대소문자를 무시한다.
@@ -60,6 +50,23 @@ StringView LastPathName(StringView path) noexcept {
     }
 
     return StringView(path.Data() + begin, path.ByteCount() - begin);
+}
+
+// 도구 이름(`Levels.Stage01.Stage01`)을 모듈 경로와 클래스 이름으로 나눈다. 점이 없는 이름(C++
+// 클래스)이거나 한쪽이 비면 거짓이다.
+bool SplitToolName(StringView toolName, StringView& modulePath, StringView& name) noexcept {
+    usize dot = toolName.ByteCount();
+    while (dot > 0 && toolName.Data()[dot - 1] != WorkspaceNameSeparator) {
+        --dot;
+    }
+
+    if (dot <= 1 || dot == toolName.ByteCount()) {
+        return false;
+    }
+
+    modulePath = StringView(toolName.Data(), dot - 1);
+    name = StringView(toolName.Data() + dot, toolName.ByteCount() - dot);
+    return true;
 }
 
 StringView WithoutSourceExtension(StringView path) noexcept {
@@ -93,6 +100,87 @@ struct LevelScriptWorkspace::State {
             if (auto pushed = dependencyEnds.TryPushBack(dependencies.Size()); !pushed) {
                 return pushed;
             }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 도구 이름이 toolName인 타입의 심볼이다. Sparks 클래스면 file에 그 파일의 번호를 둔다.
+    // 모르는 이름이거나 package의 모듈이 import할 수 없으면 NoSymbol이다.
+    uint32 FindUsableType(usize package, StringView toolName, usize& file) const noexcept {
+        const Compilation& compilation = compiled.compilation;
+        StringView modulePath;
+        StringView name;
+        if (SplitToolName(toolName, modulePath, name)) {
+            file = FindModuleFile(modulePath);
+            if (file == workspace.Files().Size() ||
+                !CanImportPackage(compilation, compiled.packages[package],
+                                  compiled.packages[workspace.Files()[file].package])) {
+                return NoSymbol;
+            }
+
+            return FindModuleClass(compilation, compiled.modules[file], name);
+        }
+
+        file = workspace.Files().Size();
+        const Span<const Symbol> symbols = compilation.Symbols();
+        for (uint32 at = 0; at < symbols.Size(); ++at) {
+            if (symbols[at].kind == SymbolKind::EngineType && symbols[at].name == toolName) {
+                return at;
+            }
+        }
+
+        return NoSymbol;
+    }
+
+    // 모듈 import 경로가 modulePath인 작업 공간 파일의 번호다. 없으면 파일 수다.
+    usize FindModuleFile(StringView modulePath) const noexcept {
+        const usize count = workspace.Files().Size();
+        for (usize at = 0; at < count; ++at) {
+            const uint32 module = compiled.modules[at];
+            if (module != NoModule && compiled.compilation.ModuleImportPath(module) == modulePath) {
+                return at;
+            }
+        }
+
+        return count;
+    }
+
+    // type과 기반 체인의 이벤트를 가까운 클래스부터 out에 더한다. package의 모듈이 볼 수 없는 확장
+    // 이벤트와 가려진 이름은 뺀다.
+    Result<void> CollectEvents(usize package, uint32 type,
+                               Array<LevelScriptReferenceEvent>& out) const noexcept {
+        const Compilation& compilation = compiled.compilation;
+        const Span<const Symbol> symbols = compilation.Symbols();
+        uint32 owner = type;
+        // 상속 순환이 있는 원문에서도 끝나게 심볼 수만큼만 따라간다.
+        for (usize step = 0; owner != NoSymbol && step < symbols.Size(); ++step) {
+            for (uint32 at = 0; at < symbols.Size(); ++at) {
+                const Symbol& entry = symbols[at];
+                if (entry.owner != owner ||
+                    (entry.kind != SymbolKind::EngineEvent && entry.kind != SymbolKind::Event)) {
+                    continue;
+                }
+
+                if (IsExtensionEventSymbol(compilation, at) &&
+                    !CanImportPackage(compilation, compiled.packages[package],
+                                      compilation.ModulePackage(entry.module))) {
+                    continue;
+                }
+
+                bool listed = false;
+                for (const LevelScriptReferenceEvent& known : out) {
+                    listed = listed || known.name == entry.name;
+                }
+
+                if (!listed) {
+                    if (auto pushed = out.TryPushBack({entry.name, symbols[owner].name}); !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+
+            owner = symbols[owner].base;
         }
 
         return Result<void>::Success();
@@ -200,28 +288,61 @@ LevelScriptPackage LevelScriptWorkspace::Package(usize index) const noexcept {
 }
 
 bool LevelScriptWorkspace::FindClass(StringView toolName, LevelScriptClass& out) const noexcept {
-    usize dot = toolName.ByteCount();
-    while (dot > 0 && toolName.Data()[dot - 1] != WorkspaceNameSeparator) {
-        --dot;
-    }
-
-    if (!state_ || dot <= 1 || dot == toolName.ByteCount()) {
+    StringView modulePath;
+    StringView name;
+    if (!state_ || !SplitToolName(toolName, modulePath, name)) {
         return false;
     }
 
-    const StringView modulePath(toolName.Data(), dot - 1);
-    const StringView name(toolName.Data() + dot, toolName.ByteCount() - dot);
-    const Span<const WorkspaceFile> files = state_->workspace.Files();
-    for (usize at = 0; at < files.Size(); ++at) {
-        const uint32 module = state_->compiled.modules[at];
-        if (module != NoModule &&
-            state_->compiled.compilation.ModuleImportPath(module) == modulePath) {
-            state_->Describe(at, name, out);
-            return true;
-        }
+    const usize file = state_->FindModuleFile(modulePath);
+    if (file == state_->workspace.Files().Size()) {
+        return false;
     }
 
-    return false;
+    state_->Describe(file, name, out);
+    return true;
+}
+
+Result<bool> LevelScriptWorkspace::FindReferenceType(usize package, Span<const StringView> classes,
+                                                     LevelScriptReferenceType& out) const noexcept {
+    out.Clear();
+    if (package >= PackageCount()) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const State& state = *state_;
+    for (const StringView toolName : classes) {
+        usize file = 0;
+        const uint32 type = state.FindUsableType(package, toolName, file);
+        if (type == NoSymbol) {
+            continue;
+        }
+
+        if (file < state.workspace.Files().Size()) {
+            const WorkspaceFile& found = state.workspace.Files()[file];
+            StringBuilder<WorkspaceNewPathBytes> module(allocator_);
+            module.Append(Package(found.package).name);
+            module.Append(StringView(&WorkspacePathSeparator, 1));
+            module.Append(WithoutSourceExtension(found.modulePath.View()));
+            if (module.HasFailed()) {
+                return Result<bool>::Failure(module.Status().Error());
+            }
+
+            if (auto assigned = out.module.TryAssign(module.View()); !assigned) {
+                return Result<bool>::Failure(assigned.Error());
+            }
+        }
+
+        out.type = state.compiled.compilation.Symbols()[type].name;
+        if (auto collected = state.CollectEvents(package, type, out.events); !collected) {
+            out.Clear();
+            return Result<bool>::Failure(collected.Error());
+        }
+
+        return Result<bool>::Success(true);
+    }
+
+    return Result<bool>::Success(false);
 }
 
 bool LevelScriptWorkspace::CanDerive(StringView engineType) const noexcept {

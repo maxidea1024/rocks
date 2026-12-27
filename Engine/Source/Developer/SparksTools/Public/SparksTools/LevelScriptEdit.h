@@ -56,6 +56,7 @@ struct LevelScriptEdit {
         text.Clear();
         cursor = 0;
         problem.Clear();
+        nameTaken = false;
     }
 
     // 위치 순이다. 같은 위치면 배열 순서대로 넣는다. 이미 있는 필드와 handler는 넣지 않으므로 비어
@@ -67,6 +68,8 @@ struct LevelScriptEdit {
     uint32 cursor = 0;
     // 편집하지 못한 까닭이다(영어 한 문장).
     String problem;
+    // 거부한 까닭이 reference.name뿐인지다. 다른 이름이면 될 수 있다.
+    bool nameTaken = false;
 };
 
 // 디스크의 file에 request의 편집을 계산한다. 파일을 쓰지 않는다(호출자가 out.text를 쓴다). paths와

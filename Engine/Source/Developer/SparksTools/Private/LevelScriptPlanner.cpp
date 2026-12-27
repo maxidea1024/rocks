@@ -177,7 +177,6 @@ private:
     bool HasEditAttribute(uint32 field) const noexcept;
     uint32 FindHandler() const noexcept;
     bool IsVisibleModule(uint32 module, StringView& alias) const noexcept;
-    bool IsExtensionEvent(uint32 symbol) const noexcept;
     uint32 ClassMembers() const noexcept;
     uint32 MovedOffset(uint32 original) const noexcept;
 
@@ -374,27 +373,41 @@ bool LevelScriptPlanner::IsKnown(const Diagnostic& diagnostic) const noexcept {
 }
 
 Result<bool> LevelScriptPlanner::CheckDiagnostics() noexcept {
+    // 이름과 상관없는 진단이 하나라도 있으면 그것이 까닭이다. 다른 이름으로도 되지 않는다.
+    const Diagnostic* reason = nullptr;
+    bool nameOnly = true;
     for (const Diagnostic& diagnostic : compiled_.diagnostics->View()) {
         if (IsKnown(diagnostic)) {
             continue;
         }
 
-        StringBuilder<LevelScriptTextBytes> code(allocator_);
-        if (auto appended = AppendDiagnosticCode(code, static_cast<uint32>(diagnostic.Code()));
-            !appended) {
-            return Result<bool>::Failure(appended.Error());
+        const bool name = IsMemberNameDiagnostic(diagnostic.Code());
+        if (reason == nullptr || (nameOnly && !name)) {
+            reason = &diagnostic;
         }
 
-        // 이 클래스에서 파생한 클래스의 파일도 깨질 수 있다.
-        if (diagnostic.Source().index != OwnSource()) {
-            return Reject("The edit would not compile ({} in '{}'): {}", code.View(),
-                          compiled_.sources->Get(diagnostic.Source()).Path(), diagnostic.Message());
-        }
-
-        return Reject("The edit would not compile ({}): {}", code.View(), diagnostic.Message());
+        nameOnly = nameOnly && name;
     }
 
-    return Result<bool>::Success(true);
+    if (reason == nullptr) {
+        return Result<bool>::Success(true);
+    }
+
+    out_.nameTaken = nameOnly;
+    const Diagnostic& diagnostic = *reason;
+    StringBuilder<LevelScriptTextBytes> code(allocator_);
+    if (auto appended = AppendDiagnosticCode(code, static_cast<uint32>(diagnostic.Code()));
+        !appended) {
+        return Result<bool>::Failure(appended.Error());
+    }
+
+    // 이 클래스에서 파생한 클래스의 파일도 깨질 수 있다.
+    if (diagnostic.Source().index != OwnSource()) {
+        return Reject("The edit would not compile ({} in '{}'): {}", code.View(),
+                      compiled_.sources->Get(diagnostic.Source()).Path(), diagnostic.Message());
+    }
+
+    return Reject("The edit would not compile ({}): {}", code.View(), diagnostic.Message());
 }
 
 // 편집 전 원문 위치가 지금 원문에서 있는 자리다.
@@ -563,27 +576,8 @@ bool LevelScriptPlanner::IsVisibleModule(uint32 module, StringView& alias) const
 // 이 모듈이 import할 수 있는 모듈인지다(같은 패키지나 manifest의 의존 패키지).
 bool LevelScriptPlanner::CanImport(uint32 module) const noexcept {
     const Compilation& compilation = *compiled_.compilation;
-    const uint32 package = compilation.ModulePackage(compiled_.module);
-    const uint32 target = compilation.ModulePackage(module);
-    if (package == NoPackage || target == NoPackage || package == target) {
-        return package != NoPackage && package == target;
-    }
-
-    const PackageManifest& manifest = compilation.Manifest(package);
-    for (const ManifestName& name : manifest.Dependencies()) {
-        if (manifest.Text(name) == compilation.Manifest(target).Name()) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-// 확장 이벤트(`event Actor.X`)인지다. 선언한 모듈을 import해야 보인다(S0815).
-bool LevelScriptPlanner::IsExtensionEvent(uint32 symbol) const noexcept {
-    const Symbol& entry = SymbolAt(symbol);
-    return entry.kind == SymbolKind::Event && entry.owner != NoSymbol &&
-           SymbolAt(entry.owner).kind == SymbolKind::EngineType;
+    return CanImportPackage(compilation, compilation.ModulePackage(compiled_.module),
+                            compilation.ModulePackage(module));
 }
 
 // symbol의 이름을 이 모듈에서 쓰는 모양으로 붙인다. import하지 않은 모듈이면 imports_에 더한다.
@@ -776,11 +770,13 @@ Result<bool> LevelScriptPlanner::AddReference() noexcept {
     if (member != NoSymbol) {
         const Symbol& entry = SymbolAt(member);
         if (entry.kind != SymbolKind::Field || TypeSymbol(entry.type) != target) {
+            out_.nameTaken = true;
             return Reject("'{}' already has a member '{}' of another type.", request_.className,
                           reference.name);
         }
 
         if (!compiled_.compilation->HasAttribute(member, LevelScriptEditAttribute)) {
+            out_.nameTaken = true;
             return Reject("The field '{}' has no '@edit', so the editor cannot set it.",
                           reference.name);
         }
@@ -855,7 +851,8 @@ Result<bool> LevelScriptPlanner::FindEvent(uint32 type, uint32& event) noexcept 
             }
 
             StringView alias;
-            if (!IsExtensionEvent(at) || IsVisibleModule(entry.module, alias)) {
+            if (!IsExtensionEventSymbol(*compiled_.compilation, at) ||
+                IsVisibleModule(entry.module, alias)) {
                 event = at;
                 return Result<bool>::Success(true);
             }

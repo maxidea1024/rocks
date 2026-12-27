@@ -2,7 +2,7 @@
 #include "SparksToolsLspTestSupport.h"
 
 // 레벨 스크립트 작업 공간 조회 시험이다(Docs/Design/LevelScript 11.10절 LS4c3): 패키지 목록, 클래스
-// 찾기, 경로의 상태, 새 파일 검사, 읽지 못하는 작업 공간, 할당 실패.
+// 찾기, 경로의 상태, 새 파일 검사, 참조 필드의 타입과 이벤트, 읽지 못하는 작업 공간, 할당 실패.
 using namespace rocks;
 namespace sparks_tools_level_script_workspace_tests_file {
 
@@ -11,6 +11,7 @@ using sparks::tools::LevelScriptClass;
 using sparks::tools::LevelScriptFileCheck;
 using sparks::tools::LevelScriptPackage;
 using sparks::tools::LevelScriptPathState;
+using sparks::tools::LevelScriptReferenceType;
 using sparks::tools::LevelScriptWorkspace;
 
 namespace {
@@ -247,6 +248,72 @@ TEST(SparksLevelScriptWorkspace_CheckNewFile) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+TEST(SparksLevelScriptWorkspace_FindReferenceType) {
+    SystemAllocator allocator;
+    {
+        const ScriptFolder files(allocator);
+        CHECK(files.folder.Write("Shared/Props/Gate.spark",
+                                 "class Gate : Actor {\n    event Opened();\n"
+                                 "    event Destroyed2();\n}\n"));
+        CHECK(files.folder.Write("Shared/Signals.spark", "event Actor.Rang();\n"));
+        CHECK(files.folder.Write("Plain/Signals.spark", "event Actor.Hidden();\n"));
+        LevelScriptWorkspace scripts(allocator);
+        String problem(allocator);
+        LevelScriptReferenceType target(allocator);
+        const StringView gate[] = {"Props.Gate.Gate", "Actor"};
+        CHECK(scripts.FindReferenceType(0, gate, target).Error() == ErrorCode::InvalidArgument);
+        auto loaded = files.Load(scripts, problem);
+        REQUIRE(loaded && loaded.Value());
+        const auto has = [&](StringView name, StringView owner) noexcept {
+            for (const auto& event : target.events) {
+                if (event.name == name) {
+                    return event.owner == owner;
+                }
+            }
+
+            return false;
+        };
+
+        // Sparks 클래스와 의존 패키지: 모듈을 함께 답하고, 자기 이벤트가 기반의 것보다 앞이다.
+        auto found = scripts.FindReferenceType(GamePackage, gate, target);
+        CHECK(found && found.Value());
+        CHECK(target.type == "Gate");
+        CHECK(target.module.View() == "Shared/Props/Gate");
+        CHECK(target.events.Size() > 2 && target.events[0].name == "Opened" &&
+              target.events[1].name == "Destroyed2");
+        CHECK(has("Opened", "Gate"));
+        CHECK(has("Destroyed", "Actor"));
+        // 확장 이벤트는 import할 수 있는 패키지의 것만이다.
+        CHECK(has("Rang", "Actor"));
+        CHECK(!has("Hidden", "Actor"));
+
+        // 의존하지 않는 패키지의 클래스는 건너뛰고 기반으로 답한다.
+        found = scripts.FindReferenceType(PlainPackage, gate, target);
+        CHECK(found && found.Value());
+        CHECK(target.type == "Actor");
+        CHECK(target.module.IsEmpty());
+        CHECK(!has("Opened", "Gate"));
+        CHECK(!has("Rang", "Actor"));
+        CHECK(has("Hidden", "Actor"));
+
+        // Sparks가 모르는 C++ 클래스도 건너뛴다.
+        const StringView native[] = {"UnknownDoor", "Actor"};
+        found = scripts.FindReferenceType(GamePackage, native, target);
+        CHECK(found && found.Value());
+        CHECK(target.type == "Actor");
+        const StringView unknown[] = {"UnknownDoor", "Props.Missing.Missing", "Props.Gate.Missing"};
+        found = scripts.FindReferenceType(GamePackage, unknown, target);
+        CHECK(found && !found.Value());
+        CHECK(target.type.IsEmpty());
+        CHECK(target.module.IsEmpty());
+        CHECK(target.events.IsEmpty());
+        CHECK(scripts.FindReferenceType(scripts.PackageCount(), native, target).Error() ==
+              ErrorCode::InvalidArgument);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 TEST(SparksLevelScriptWorkspace_LoadFailures) {
     SystemAllocator allocator;
     {
@@ -290,6 +357,16 @@ TEST(SparksLevelScriptWorkspace_AllocationFailure) {
                                ? scripts.CheckNewFile(GamePackage, "Levels/Actor",
                                                       "class Actor : LevelScript {\n}\n", problem)
                                : Result<LevelScriptFileCheck>::Failure(loaded.Error());
+            LevelScriptReferenceType target(allocator);
+            if (checked) {
+                const StringView classes[] = {"Stages.StageBase.Marker", "Actor"};
+                auto found = scripts.FindReferenceType(GamePackage, classes, target);
+                if (!found) {
+                    CHECK(target.events.IsEmpty());
+                    checked = Result<LevelScriptFileCheck>::Failure(found.Error());
+                }
+            }
+
             const uint64 used = allocator.Attempts();
             allocator.DisableFailure();
             CHECK(loaded || scripts.PackageCount() == 0);
