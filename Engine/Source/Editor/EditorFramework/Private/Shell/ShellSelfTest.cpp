@@ -313,8 +313,10 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      false,
      false},
 };
-// 정적 메시 미리보기 검사가 여는 엔진 메시다(48장 AP4).
-constexpr StringView StaticMeshPreviewSelfTestPath = "/Engine/BasicShapes/Cube";
+// 정적 메시 미리보기 검사가 여는 메시의 원본 엔진 메시와, 사본을 둘 폴더다(48장 AP4). 엔진 에셋은
+// 읽기 전용이라 소켓과 충돌을 고치는 검사는 사본에서 한다.
+constexpr StringView StaticMeshPreviewSelfTestSource = "/Engine/BasicShapes/Cube";
+constexpr StringView StaticMeshPreviewSelfTestDirectory = "/Game/SelfTest";
 // 미리보기 창 검사가 여는 엔진 에셋과 그 편집기 이름이다.
 struct PreviewWindowSelfTest {
     StringView path;
@@ -2865,10 +2867,19 @@ void CheckEditorWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
             return DrawShellFrames(windows) && CaptureShellWindow(windows, *window, shown) &&
                    WriteShellCapture(allocator, shown, fileName);
         };
+        const auto captureElement = [&allocator, &windows, window](const ui::Element& element,
+                                                                   StringView fileName) noexcept {
+            ShellImage shown(allocator);
+            return DrawShellFrames(windows) &&
+                   CaptureShellWindow(
+                       windows, WindowOfSubject(allocator, windows, *window, &element), shown) &&
+                   WriteShellCapture(allocator, shown, fileName);
+        };
         expect(extensions.RunAssetEditorSelfCheck(
                    type, *content,
                    {.scratchProject = true,
                     .capture = PanelSelfCheckCapture::CreateLambda(captureWindow),
+                    .captureElement = PanelSelfCheckElementCapture::CreateLambda(captureElement),
                     .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
                         [&windows]() noexcept { return DrawShellFrames(windows); })}),
                "the asset editor checks its window content");
@@ -3601,8 +3612,9 @@ void CheckMeshPreview(Allocator& allocator, ui::UiWindowSet& windows, AssetKindR
 }
 
 // 메시 미리보기 검사다(48장 48.7절 AP4, MeshEditor 13.9절 — 에셋 원천과 장면 연결이 준비된 뒤):
-// 엔진 큐브를 정적 메시 편집기로 열고(StaticMeshPreview.ppm), 프로젝트에 임포트한 스킨 메시를 스킨
-// 메시 편집기로 연다(SkeletalMeshPreview.ppm). /Game에 쓰므로 self-test 프로젝트에서만 부른다.
+// 엔진 큐브의 사본을 정적 메시 편집기로 열고(StaticMeshPreview.ppm), 프로젝트에 임포트한 스킨
+// 메시를 스킨 메시 편집기로 연다(SkeletalMeshPreview.ppm). /Game에 쓰므로 self-test 프로젝트에서만
+// 부른다.
 void CheckMeshPreviews(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
                        AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
                        const ShellExtensions& extensions, ShellSceneRendering& scenes,
@@ -3625,7 +3637,15 @@ void CheckMeshPreviews(Allocator& allocator, ui::UiWindowSet& windows, ShellAsse
         CheckMeshPreview(allocator, windows, kinds, *assetEditors, extensions, *connection,
                          found.Value()->type, found.Value()->id, expect);
     };
-    check(StaticMeshPreviewSelfTestPath);
+    AssetOperationReport copied(allocator);
+    const bool copy =
+        assets.Session()
+            .Copy(StaticMeshPreviewSelfTestSource, StaticMeshPreviewSelfTestDirectory, copied)
+            .IsOk();
+    expect(copy, "the engine cube is copied into the self-test project");
+    if (copy) {
+        check(copied.path.View());
+    }
 
     StringBuilder<> source(allocator);
     AssetOperationReport report(allocator);

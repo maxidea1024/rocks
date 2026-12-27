@@ -146,6 +146,7 @@ mobile은 Android를 먼저 한다(PlatformLayer "모바일 플랫폼"). 지금 
   2. `AndroidManifest.xml`을 만든다. manifest 값은 다음과 같다.
      - `minSdkVersion`은 Toolchain의 Android API, `targetSdkVersion`은 설치된 가장 높은 platform이다.
      - `NativeActivity`, `android:configChanges`(회전·크기·키보드 등, UE `UEDeployAndroid.cs:2833`), `android:extractNativeLibs="false"`.
+     - `android:label`은 `AndroidPackage.DisplayName`의 문자열 자원(번역 포함 — Localization 6.6절)이고, 없으면 모듈 이름이다.
      - LAUNCHER intent filter를 단다. Debug·Development는 debuggable이다.
   3. `aapt2 link -I <platform>/android.jar --manifest …`로 기본 APK를 만든다.
   4. `lib/<abi>/lib<Program>.so`와 `classes.dex`를 비압축(stored)으로 넣는다.

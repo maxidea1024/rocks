@@ -24,6 +24,7 @@
 #include <Gameplay/Pawn.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
+#include <GameplayAudio/PlayerListenerSubsystem.h>
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <SubtitleUi/SubtitleDisplaySubsystem.h>
@@ -242,7 +243,7 @@ protected:
     }
 
 private:
-    // 리스너를 Pawn 시점(위치·control 회전)으로 두고, 키 1–3을 처리하며, 도는 loop를 옮긴다.
+    // 키 1–3을 처리하고 도는 loop를 옮긴다.
     void UpdateAudio(const input::InputState& state, double deltaSeconds) noexcept {
         AudioWorldSubsystem* audio = GetWorld().GetSubsystem<AudioWorldSubsystem>();
         if (audio == nullptr || RootComponent().IsNull()) {
@@ -253,8 +254,6 @@ private:
         (void)GetWorld().With<SceneComponent>(
             RootComponent(),
             [&location](SceneComponent& root) noexcept { location = root.WorldLocation(); });
-        const Rotator<double> view = GetControlRotation();
-        audio->SetListener(location, view.ToQuaternion());
         if (!sounds_.click.IsValid()) {
             auto made = MakeSandboxSounds(allocator_);
             if (!made) {
@@ -289,8 +288,8 @@ private:
         Vec3d offset;
         if (fixedRight_) {
             // 시선의 수평 오른쪽(+Y가 오른쪽인 UE 좌표 — pitch는 뺀다).
-            offset = Rotator<double>(0.0, view.yaw, 0.0).RotateVector(Vec3d(0.0, 1.0, 0.0)) *
-                     AudioOrbitRadius;
+            const Rotator<double> heading(0.0, GetControlRotation().yaw, 0.0);
+            offset = heading.RotateVector(Vec3d(0.0, 1.0, 0.0)) * AudioOrbitRadius;
         } else {
             const double angle = math::TwoPi<double> * orbitSeconds_ / AudioOrbitPeriodSeconds;
             offset = Vec3d(math::Cos(angle), math::Sin(angle), 0.0) * AudioOrbitRadius;
@@ -551,9 +550,11 @@ SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowca
     worldSubsystems[9] = rocks::SubtitleDisplaySubsystem::Type();
     // 플레이어 시점을 받는다(Docs/Design/UiToolkit 53.11.4절). 디버그 글자도 이 시점으로 보인다.
     worldSubsystems[10] = rocks::ui::WorldWidgetSubsystem::Type();
+    // 플레이어의 시점을 듣는 자리로 넣는다(Docs/Design/AudioSystem 3.64절).
+    worldSubsystems[11] = rocks::PlayerListenerSubsystem::Type();
 #if SANDBOX_EDITOR_SOURCE
     // 지형 색인(Docs/Design/Terrain 2.7절)이다.
-    worldSubsystems[11] = SourceShowcaseWorldSubsystem();
+    worldSubsystems[12] = SourceShowcaseWorldSubsystem();
 #endif
     config.worldSubsystems = rocks::Span<const rocks::WorldSubsystemType>(worldSubsystems);
     config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();

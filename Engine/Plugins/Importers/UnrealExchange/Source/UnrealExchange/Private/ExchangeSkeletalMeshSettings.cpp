@@ -157,7 +157,7 @@ constexpr ExchangeSettingRow SkeletalMeshRows[] = {
     Row("SkelMirrorAxis", Kind::Ignore),
     Row("SkelMirrorFlipAxis", Kind::Ignore),
     // 24–53: Rocks 필드가 없다(UE 기본값 — USkeletalMesh·UStreamableRenderAsset 생성자). 천
-    // MeshClothingAssets만 코드가 따로 읽는다.
+    // MeshClothingAssets와 AssetUserData는 코드가 따로 읽는다.
     UnsupportedRow("SkelMirrorTable", "[]"),
     UnsupportedRow("MinQualityLevelLOD", R"({"Default": 0, "PerQuality": []})"),
     UnsupportedRow("DisableBelowMinLodStripping", R"({"Default": false, "PerPlatform": []})"),
@@ -180,8 +180,9 @@ constexpr ExchangeSettingRow SkeletalMeshRows[] = {
     // 천은 변환 코드가 읽는다(20.2절 — ExchangeSkeletalMeshCloth.cpp).
     Row("MeshClothingAssets", Kind::Ignore),
     StructRow("SamplingInfo", Kind::Struct, SamplingMembers),
-    UnsupportedRow("AssetUserData", "[]"),
-    UnsupportedRow("AssetUserDataEditorOnly", "[]"),
+    // 커브 메타데이터는 data.curves로 옮기고 나머지는 변환 코드가 알린다(6.4절 4번).
+    Row("AssetUserData", Kind::Ignore),
+    Row("AssetUserDataEditorOnly", Kind::Ignore),
     UnsupportedRow("DefaultMeshDeformer", "null"),
     UnsupportedRow("TargetMeshDeformers", "null"),
     UnsupportedRow("OverlayMaterial", "null"),
@@ -196,11 +197,12 @@ static_assert(sizeof(SkeletalMeshRows) / sizeof(SkeletalMeshRows[0]) ==
                   ExchangeSkeletalMeshSettingRowCount,
               "skeletal mesh setting rows must match ExchangeSkeletalMeshSettingRowCount");
 
-// data 객체: materials만 슬롯으로 번역한다(6.3절 13번).
+// data 객체: materials만 슬롯으로 번역한다(6.3절 13번). 나머지는 변환 코드가 읽는다.
 constexpr ExchangeSettingRow DataRows[] = {
     Row("bones", Kind::Ignore),
     Row("lods", Kind::Ignore),
     StructRow("materials", Kind::StructArray, SlotMembers),
+    Row("curves", Kind::Ignore),
 };
 
 } // namespace exchange_skeletal_mesh_settings

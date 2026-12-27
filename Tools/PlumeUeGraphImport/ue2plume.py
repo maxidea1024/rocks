@@ -150,6 +150,14 @@ CURVE_PORTS = {
                            ("AlphaCurve", "alphaCurve")], "Color Curve"),
 }
 CURVE_PORT_CLASSES = {item[0] for item in CURVE_PORTS.values()}
+# 데이터만 쓰는 DI class → Rocks 포트 class(09.12.6 PU8f1). 칸 변환은 convert_data_port다.
+DATA_PORTS = {"NiagaraDataInterfaceCurlNoise": "CurlNoisePort",
+              "NiagaraDataInterfaceEmitterProperties": "EmitterPropertiesPort"}
+PORT_CLASSES = CURVE_PORT_CLASSES | set(DATA_PORTS.values())
+# UE ENiagaraDataInterfaceEmitterBindingMode 글 → Rocks PlumeEmitterBindingMode 열거자.
+UE_EMITTER_BINDING_MODES = {"ENiagaraDataInterfaceEmitterBindingMode::Self": "Self",
+                            "ENiagaraDataInterfaceEmitterBindingMode::Other": "Other"}
+UINT32_LIMIT = 1 << 32
 # 커브 DI 공통 칸: UE 칸 → (Rocks 칸, 생략된 태그의 UE 기본값 — UNiagaraDataInterfaceCurveBase 생성자).
 CURVE_PORT_FIELDS = {
     "bUseLUT": ("useLut", True), "bOptimizeLUT": ("optimizeLut", True),
@@ -205,6 +213,8 @@ def rocks_type(ref):
         return UE_STRUCTS[name]
     if name in CURVE_PORTS:
         return CURVE_PORTS[name][0]
+    if name in DATA_PORTS:
+        return DATA_PORTS[name]
     if name.startswith(DATA_INTERFACE_PREFIX):
         # 대응이 없는 데이터 인터페이스는 그 포트 단계까지 dataPort다(막힌 포트 마커 — PUD112).
         return "dataPort"
@@ -315,6 +325,38 @@ def convert_curve_port(di_class, props, where, warnings):
     for ue_field, default in CURVE_LUT_FIELDS.items():
         lut[ue_field] = f32_bits(props.get(ue_field, default))
     return port, properties, lut
+
+
+def convert_data_port(di_class, props, where):
+    """데이터만 쓰는 DI 하위 객체 → (포트 class, 리플렉션 JSON 속성)(09.12.6 PU8f1).
+    생략된 태그는 UE 기본값(Seed 0, BindingMode Other, EmitterName 빈 이름)이고 모르는 칸은 ConvertError다."""
+    port = DATA_PORTS[di_class]
+    if di_class == "NiagaraDataInterfaceCurlNoise":
+        unknown = set(props) - {"Seed"}
+        if unknown:
+            raise ConvertError(f"{where}: unknown {di_class} fields {sorted(unknown)}")
+        seed = props.get("Seed", 0)
+        if not isinstance(seed, int) or isinstance(seed, bool) or not 0 <= seed < UINT32_LIMIT:
+            raise ConvertError(f"{where}.Seed: {seed!r} is not a uint32")
+        return port, {"seed": seed}
+    unknown = set(props) - {"EmitterBinding"}
+    if unknown:
+        raise ConvertError(f"{where}: unknown {di_class} fields {sorted(unknown)}")
+    binding = props.get("EmitterBinding", {"_struct": "NiagaraDataInterfaceEmitterBinding"})
+    if not isinstance(binding, dict) or binding.get("_struct") != "NiagaraDataInterfaceEmitterBinding":
+        raise ConvertError(f"{where}.EmitterBinding: not a NiagaraDataInterfaceEmitterBinding")
+    unknown = set(binding) - {"_struct", "BindingMode", "EmitterName"}
+    if unknown:
+        raise ConvertError(f"{where}.EmitterBinding: unknown fields {sorted(unknown)}")
+    mode = binding.get("BindingMode", "ENiagaraDataInterfaceEmitterBindingMode::Other")
+    if mode not in UE_EMITTER_BINDING_MODES:
+        raise ConvertError(f"{where}.EmitterBinding.BindingMode: {mode!r} has no Rocks value")
+    name = binding.get("EmitterName", "")
+    if not isinstance(name, str):
+        raise ConvertError(f"{where}.EmitterBinding.EmitterName: {name!r} is not a name")
+    # UE NAME_None은 빈 이름이다(IsNone — 풀이가 −1).
+    name = "" if name == "None" else name
+    return port, {"emitterBinding": {"mode": UE_EMITTER_BINDING_MODES[mode], "emitterName": name}}
 
 
 def parse_int_default(text):
@@ -1132,7 +1174,7 @@ def convert(spec):
             hidden = bool(exposure.get("bHidden", False))
             type_name = rocks_type(value["type"]["ClassStructOrEnum"]["ref"])
             data = bytes.fromhex(value.get("data", ""))
-            if type_name in ("genericNumeric", "parameterMap", "dataPort") or type_name in CURVE_PORT_CLASSES:
+            if type_name in ("genericNumeric", "parameterMap", "dataPort") or type_name in PORT_CLASSES:
                 data = b""
             di_ref = (props.get("DataInterface") or {}).get("ref") or ""
             if di_ref:
@@ -1140,11 +1182,16 @@ def convert(spec):
                 di = exports_by_path.get(di_ref)
                 if di is None:
                     raise ConvertError(f"{name}: data interface {di_ref!r} is not an export of the package")
-                if di["class"] not in CURVE_PORTS:
+                where = f"{name} {value['name']!r}"
+                if di["class"] in CURVE_PORTS:
+                    port, port_properties, lut = convert_curve_port(di["class"], di.get("props", {}), where,
+                                                                    warnings)
+                elif di["class"] in DATA_PORTS:
+                    port, port_properties = convert_data_port(di["class"], di.get("props", {}), where)
+                    lut = None
+                else:
                     raise ConvertError(f"{name}: data interface default of {value['name']!r} is a {di['class']} "
                                        "(no port rule)")
-                port, port_properties, lut = convert_curve_port(di["class"], di.get("props", {}),
-                                                                f"{name} {value['name']!r}", warnings)
                 if port != type_name:
                     raise ConvertError(f"{name}: data interface {di['class']} does not match the input type {type_name}")
                 earlier = port_inputs.setdefault(value["name"], (port, port_properties))
@@ -1153,11 +1200,11 @@ def convert(spec):
                     raise ConvertError(f"{name}: input {value['name']!r} has a different data interface default "
                                        "than an earlier node of the same name")
                 port_defaults.append({"node": node_id(name), "class": port, "properties": port_properties})
-                if spec.get("ue_luts") is not None:
+                if spec.get("ue_luts") is not None and lut is not None:
                     spec["ue_luts"].append({"script": spec["path"], "node": node_id(name), "input": value["name"],
                                             "class": port, "lut": lut})
-            elif type_name in CURVE_PORT_CLASSES:
-                raise ConvertError(f"{name}: curve port input {value['name']!r} has no data interface object")
+            elif type_name in PORT_CLASSES:
+                raise ConvertError(f"{name}: port input {value['name']!r} has no data interface object")
             if not exposed and auto_bind and usage == "Parameter":
                 # 숨은 자동 binding 매개변수 Input은 엔진 상수 읽기다(6.12.15절 SimulationPosition 전례).
                 # 다른 용도(TranslatorConstant·Attribute·SystemConstant)는 UE 값을 그대로 둔다.
@@ -1281,7 +1328,7 @@ def convert(spec):
                         edges.append({"from": source_ref(link["label"]), "to": [node_id(name), target]})
                     continue
                 raw = pin_default(default_pin, type_name)
-                if raw is None and type_name != "dataPort":
+                if raw is None and type_name != "dataPort" and type_name not in PORT_CLASSES:
                     raw = zero_bytes(type_name)
                 if raw is not None:
                     defaults[target] = raw

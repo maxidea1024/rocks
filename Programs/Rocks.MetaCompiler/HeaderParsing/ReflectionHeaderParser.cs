@@ -631,7 +631,7 @@ internal sealed partial class ReflectionHeaderParser
             return;
         }
 
-        if (declaration.Tokens.Count == 0)
+        if (declaration.Tokens.Count == 0 || IsOpaqueRecord(declaration.Tokens))
         {
             return;
         }
@@ -646,6 +646,19 @@ internal sealed partial class ReflectionHeaderParser
         {
             owner.UnannotatedDataMembers.Add((name.Text, name.Line));
         }
+    }
+
+    // 본문 없는 중첩 형식 선언('class Impl;')인지다. 이름만 알리므로 데이터 멤버가 아니다. 'struct Impl* held;'처럼 이름 뒤에 선언자가 오면
+    // 멤버다.
+    private static bool IsOpaqueRecord(List<CppToken> tokens)
+    {
+        if (tokens[0].Kind != CppTokenKind.Identifier || tokens[0].Text is not ("class" or "struct" or "union"))
+        {
+            return false;
+        }
+
+        List<CppToken> names = [.. tokens.Skip(1).Where(token => token.Kind != CppTokenKind.Identifier || !ApiMacro().IsMatch(token.Text))];
+        return names.Count == 1 && names[0].Kind == CppTokenKind.Identifier;
     }
 
     // 멤버 함수 선언 하나를 OtherFunctions에 더한다(이름은 매개변수 괄호 앞 토큰 — 연산자는 'operator' 다음 철자, 소멸자는 '~' 다음 이름).

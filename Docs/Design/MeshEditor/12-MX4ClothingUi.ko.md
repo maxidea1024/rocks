@@ -2,7 +2,7 @@
 
 ## 12. MX4 — 천 화면(Details Clothing 콤보, Clothing 탭)
 
-상태: MX4b·MX4c 구현(개정 38), MX4a는 Strata의 push를 기다림. 3장 MXC4·MXC6 가운데 viewport 없이 되는 부분의 세부다. 데이터 함수는 MX3(`ClothingEditing.h`)이 이미 갖췄다. UE 근거의 줄임말은 P = `PersonaMeshDetails.cpp`, CS = `SClothAssetSelector.cpp`, CT = `SClothPaintTab.cpp`, TM = `TabManager.cpp`, DD = `FDockingDragOperation.cpp`(모두 UE 5.8)다.
+상태: MX4b·MX4c 구현(개정 38), MX4a 구현(개정 106). 3장 MXC4·MXC6 가운데 viewport 없이 되는 부분의 세부다. 데이터 함수는 MX3(`ClothingEditing.h`)이 이미 갖췄다. UE 근거의 줄임말은 P = `PersonaMeshDetails.cpp`, CS = `SClothAssetSelector.cpp`, CT = `SClothPaintTab.cpp`, TM = `TabManager.cpp`, DD = `FDockingDragOperation.cpp`(모두 UE 5.8)다.
 
 ### 12.1 UE 동작
 
@@ -22,21 +22,21 @@
 - **MXD27 천 고치기는 모두 `EditFields` 한 번이다.** 고칠 필드는 `clothing`이고, 바인딩을 바꾸는 명령은 `sourceLods`(LOD의 `clothBindings`)도 함께 밝힌다. 데이터 함수는 쓰기 함수 안에서 부르고, Transaction 제목은 MXC3 테이블이다. 실패하면 메시는 그대로이고 Warning 로그와 알림을 낸다. 콤보의 묶기 실패만 끊은 상태로 남긴다(MXC4).
 - **MXD28 고른 천·LOD·마스크는 창의 상태 객체가 쥔다.** `ClothingState`는 고른 것, 문서에서 읽은 천의 사본(`ClothSnapshot`), 바뀜 알림, 편집 명령(`ClothEditing`)을 갖는다. Clothing 탭·천 Details가 읽고, 뒤 단계(칠하기 — MX6, 미리보기 — MX7)도 같은 것을 읽는다. 실행 취소 대상이 아니다. 탭을 닫아도 창이 살아 있는 동안 남는다.
 - **MXD29 천 Details는 세부 공장을 한 번 더 쓴다.** 대상은 같은 메시 객체이고, 인스턴스 배치가 메시의 모든 필드를 숨긴 뒤 고른 천의 칸을 필드 경로 행(`clothing[i].config.…`)으로 넣는다. 값 칸·편집 조건·실행 취소·공유 설정 퍼뜨리기(MXC13)를 새로 만들지 않는다.
-- **MXD30 뒤 단계 항목은 넣지 않는다.** Add Clothing, Rebuild Asset Parameter Masks, Copy From Vertex Color는 MX7에서 기능과 함께 더한다. 눌러도 아무 일도 없는 단추를 두지 않는다.
+- **MXD30 뒤 단계 항목은 넣지 않는다.** Add Clothing(15.4절 — 더함), Rebuild Asset Parameter Masks(15.2절 — 더함), Copy From Vertex Color(15.3절 — 더함)는 MX7에서 기능과 함께 더한다. 눌러도 아무 일도 없는 단추를 두지 않는다.
 
 ### 12.3 MX4a — 에셋 창의 떠 있는 탭
 
-ToolElements `DockWindowController`와 EditorFramework `ShellAssetEditors`를 고친다. Strata 문서(33장 에셋 창, UiToolkit 33장)를 함께 개정하고, 구현은 Strata의 다음 push(접는 사이드바·탭 강조) 위에서 한다(2026-12-23 Strata 확인).
+ToolElements `DockWindowController`와 EditorFramework `ShellAssetEditors`가 한다. 독 쪽 계약은 UiToolkit 33.24절이다.
 
 1. **독 묶음.** `Attach(window, area)`로 붙인 영역마다 집(home)이 된다. 거기서 떠난 창은 같은 집을 갖는다.
    - 떠 있는 창이 닫히면 탭은 닫힌 채 집 영역의 등록으로 돌아간다. 주 창에서 띄운 패널의 동작은 그대로다.
    - 탭은 같은 집의 영역에만 놓인다(UE DD 244행). 다른 편집기 창 위에 놓으면 새 떠 있는 창이 된다.
    - OS owner는 집의 창이다. 주 창의 탭이면 지금과 같다.
    - 탭 id는 집 안에서만 하나다. 메시 창이 둘이면 "Details" 탭도 둘이다. `RevealTab`·`IsTabOpen`·`CloseTab`은 집 창을 받는다. 접는 사이드바에 든 탭도 그 대상이다.
-2. **집 창이 닫히면** 그 창에서 떠난 창을 먼저 닫고 탭을 돌려놓는다. 내용 release와 배치 저장은 그 뒤다. 그래서 release 뒤에 탭 내용이 다른 창에 남지 않는다. 닫기 물음이 창을 살려 두면(적용하지 않은 값 — 33.15절) 떠 있는 창도 그대로다.
-3. **명령.** 떠 있는 창에서도 Ctrl+Z·Ctrl+S와 편집기 명령이 그 에셋에 듣는다. `Attach`가 창 열림 알림을 받고, `ShellAssetEditors`가 새 창의 Application에 그 에셋의 명령 목록(Generic·AssetEditor·편집기 목록)을 단다. 내용을 놓을 때 같은 창에서 뗀다.
-4. **Window 메뉴.** `OpenEditorTab`이 셸 패널(STD167)과 같은 순서로 연다: 열려 있으면 그 탭과 창을 앞으로, 닫힌 자리가 있으면 되살리기, 없으면 새 떠 있는 창이다. 크기는 1000×600(UE `FallbackWindowSize`)이다.
-5. **한계.** 떠 있는 창의 위치는 저장하지 않는다(셸 패널과 같음). 다시 열면 새 창 가운데다. 사용자가 편집기 창에 붙인 자리는 배치 파일에 남는다.
+2. **집 창이 닫히면** 배치 저장, 내용 release, 떠난 창 닫기와 탭 돌려놓기 차례다. 탭을 닫으면 치던 칸이 초점을 잃으며 값을 확정하는데, 내용이 놓인 뒤라 닫히는 문서를 고치지 않는다. 떠 있는 창만 닫을 때는 문서가 살아 있으므로 치던 값이 확정된다. 한 번에 하므로 release 뒤에 탭 내용이 다른 창에 남지 않는다. 창을 닫기 전의 확정은 떠 있는 창의 칸까지 함께 한다. 닫기 물음이 창을 살려 두면(적용하지 않은 값 — 33.15절) 떠 있는 창도 그대로다. 에디터 끝내기를 거둔 때도 같다.
+3. **명령.** 떠 있는 창에서도 Ctrl+Z·Ctrl+S와 편집기 명령이 그 에셋에 듣는다. `Attach`가 창 열림 알림을 받고, `ShellAssetEditors`가 새 창의 Application에 그 에셋의 명령 목록(Generic·AssetEditor·편집기 목록)을 단다. 내용을 놓을 때 같은 창에서 뗀다. 편집기 코드는 `DockManager::InvokeTab`·`IsOpenInGroup` 등으로 띄운 탭까지 본다. 그래서 `AssetEditorContent::docks`는 공유 참조다.
+4. **Window 메뉴.** `OpenEditorTab`이 셸 패널(STD167)과 같은 순서로 연다: 열려 있으면 그 탭과 창을 앞으로, 닫힌 자리가 있으면 되살리기, 없으면 새 떠 있는 창이다. 크기는 1000×600(UE `FallbackWindowSize`)이다. 탭 항목은 띄운 탭도 처음 등록된 순서로 보인다(순서는 창을 열 때 적는다).
+5. **창 자리.** 떠 있는 창의 자리·크기·배치는 편집기 배치 파일에 남는다(셸 패널과 같음 — UiToolkit 33.25절). 닫은 창의 탭을 다시 열면 그 자리에 열리고, 띄운 채 닫은 편집기를 다시 열면 떠 있던 창도 열린다. 그래서 배치는 떠 있는 창을 닫기 전에 저장하고, 편집기 창을 독 창 제어에 붙인 뒤에 되살린다. 사용자가 편집기 창에 붙인 자리는 탭을 닫은 뒤에도 배치 파일에 남는다(UiToolkit 33.19절 1). 배치 파일에 없는 탭은 기본 배치에 있던 탭이라도 새 창에 열린다(UE와 같다).
 
 ### 12.4 MX4b — Details
 
@@ -69,7 +69,7 @@ ToolElements `DockWindowController`와 EditorFramework `ShellAssetEditors`를 �
 | `ClothDetailsLayout` | 천 Details의 경로 행 |
 | `ClothingSelfCheck` | 셸 self-test |
 
-1. **탭.** id `ClothPainting`, 글 "Clothing"이다(UE 도움말 "Tab for Painting Cloth properties"는 독 탭 등록에 도움말 자리가 없어 넣지 않는다). 스킨 메시 창만 등록하고 기본 배치에는 없다. 열면 세부와 같은 묶음에 놓인다(닫힌 자리). 자리가 없으면 Viewport 위에 열려 칠할 화면을 덮기 때문이다. MX4a에서 떠 있는 창이 되면 이 자리를 지워 UE처럼 새 창에 연다(12.1절 6). 처음 열 때 내용을 만들고, 닫아도 창이 쥔다.
+1. **탭.** id `ClothPainting`, 글 "Clothing"이다(UE 도움말 "Tab for Painting Cloth properties"는 독 탭 등록에 도움말 자리가 없어 넣지 않는다). 스킨 메시 창만 등록하고 기본 배치에는 없다. UE처럼 새 창에 열린다(12.1절 6). 사용자가 편집기 창에 붙이면 그 자리를 기억한다. 처음 열 때 내용을 만들고, 닫아도 창이 쥔다.
 2. **천 목록.** 행은 이름 하나다(`InlineEditableText`). F2, 고른 행을 다시 누르기, 메뉴 Rename으로 고친다. 확정하면 `RenameCloth`이고, 실제 이름(정리·고유화 뒤)이 보인다. 빈 이름과 "None"은 확정 전에 칸에 오류를 보인다.
    - Delete 키와 메뉴 Delete는 `DeleteCloth`, "Delete LOD{n}"은 `DeleteLastClothLod`다. UE처럼 묻지 않는다(실행 취소로 돌아온다).
    - LOD 콤보는 글 "LOD{n}", 항목 도움말 "Select LOD{n}"이다. 천을 고르지 않았으면 보이지 않는다.
@@ -92,7 +92,7 @@ ToolElements `DockWindowController`와 EditorFramework `ShellAssetEditors`를 �
 2. 천을 고르지 않았을 때 Details는 기본값 대신 글 한 줄이다. Rocks의 천은 객체가 아니라 메시의 값이라 보일 기본 객체가 없다.
 3. 마스크를 더하면 그 마스크를 고르고 이름 편집을 시작한다.
 4. 천 Details의 행에는 기본값으로 되돌리는 화살표가 없다. 배열 원소를 지나는 경로 행의 규칙이다(Strata 29장 ST6d7).
-5. 떠 있는 창의 자리는 저장하지 않는다.
+5. 떠 있는 창의 자리는 12.3절 5를 따른다(개정 109부터 저장한다).
 6. UE는 탭 전체가 스크롤 상자 하나다. Rocks는 위아래로 나누고 목록 영역과 Details가 저마다 스크롤한다. Details 격자가 보이는 행만 만들기 때문이다. 나눈 자리는 막대로 옮긴다.
 7. 마스크 문맥 메뉴에 Rename이 있다. UE는 다시 누르기로만 이름을 고친다.
 
@@ -104,9 +104,9 @@ ToolElements `DockWindowController`와 EditorFramework `ShellAssetEditors`를 �
 | MX4b | 12.4절. Clothing 콤보와 Clothing 범주 |
 | MX4c | 12.5절. Clothing 탭 |
 
-구현 순서는 MX4b → MX4c → MX4a다. MX4a가 고칠 파일을 Strata도 고치고 있어 그 push를 기다린다. 앞의 둘은 `EditorMesh` 안의 일이라 기다리지 않는다. MX4a 전에는 Window 메뉴의 Clothing이 편집기 창 안에 탭으로 열린다.
+구현 순서는 MX4b → MX4c → MX4a였다. 셋 다 구현했다.
 
-- **MX4a(EditorTests, 가짜 창):** 띄운 탭이 집으로 돌아감, 같은 id의 탭이 있는 에셋 창 둘이 섞이지 않음, 다른 집에는 놓이지 않음, 집 창을 닫으면 떠 있는 창이 먼저 닫히고 그 뒤 release, 닫기 물음에서 취소하면 떠 있는 창이 남음, 떠 있는 창에서 실행 취소, 창 만들기 실패면 탭이 원래 자리에 남음. 주 창 패널 시험은 그대로 통과한다.
+- **MX4a(EngineTests `ToolElements_DockWindow*`, EditorTests `AssetEditorHost_FloatingTab*`, 가짜 창):** 띄운 탭이 집으로 돌아감, 같은 id의 탭이 있는 에셋 창 둘이 섞이지 않음, 다른 집에는 놓이지 않음, 집 창을 닫으면 release와 함께 떠 있는 창도 닫힘, 닫기 물음에서 취소하면 떠 있는 창이 남음, 떠 있는 창에서 저장과 편집기 명령, 띄운 탭이 든 Window 메뉴의 순서, 띄운 창에서 치던 칸의 확정, 창 만들기 실패면 탭이 원래 자리에 남음. 주 창 패널 시험은 그대로 통과한다.
 - **MX4b:** 항목 글, 묶기·바꾸기·끊기와 실행 취소·다시 실행, 이미 다른 LOD에 매핑된 천 LOD(알림과 "None"), 끊을 것이 없는 실패는 기록 없음, 열린 메뉴가 옛 문서를 가리킬 때, 읽기 전용, 천에 묶이면 슬롯 콤보 꺼짐, 통계 값.
 - **MX4c:** 천·마스크 명령마다 값과 Transaction 제목과 실행 취소, 고르기 규칙(12.1절 5), 문서가 바뀐 뒤 고르기(12.5절 6의 갈래마다), 이름 오류 글, 같은 대상 마스크 끄기, 경로 행이 고른 천을 가리킴, 공유 설정이 모든 천에 퍼짐, 할당 실패마다 메시 그대로, 저장 뒤 다시 열어도 같음.
-- **self-test:** 버려도 되는 프로젝트의 스킨 메시에 천 둘을 만들고 Clothing 탭을 열어, 천을 고르기 전과 마스크를 더한 뒤를 캡처한다. 떠 있는 창 캡처는 MX4a가 더한다. 빈 메시에는 섹션이 없어 섹션 콤보는 EditorTests가 본다. 그림은 직접 본다.
+- **self-test:** 버려도 되는 프로젝트의 스킨 메시에 천 둘을 만들고 Clothing 탭을 열어, 천을 고르기 전과 마스크를 더한 뒤를 캡처한다. 탭은 새 창에 열리므로 그 창을 찍고, 칠하기는 편집기 창도 따로 찍는다. 빈 메시에는 섹션이 없어 섹션 콤보는 EditorTests가 본다. 그림은 직접 본다.

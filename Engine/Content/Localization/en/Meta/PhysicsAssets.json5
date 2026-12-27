@@ -44,6 +44,14 @@
       "source": "Is Local Simulation",
       "context": "rocks::PhysicalAnimationData::isLocalSimulation DisplayName"
     },
+    "15539522-c430-1062-5983-1114674cba06": {
+      "source": "Sphere",
+      "context": "Category Sphere"
+    },
+    "16a2a490-9246-087b-5388-8eb708665d17": {
+      "source": "Cylinder",
+      "context": "Category Cylinder"
+    },
     "1a13f692-ff12-0379-945a-35aa3736fbcb": {
       "source": "Surface Type",
       "context": "rocks::PhysicalMaterial::surfaceType DisplayName"
@@ -71,6 +79,10 @@
     "2293b43d-e22d-41ef-1977-a3173ac26d3b": {
       "source": "Surface type: 0 is Default, 1 to 62 name the project's Physical Surface entries.",
       "context": "rocks::PhysicalMaterial::surfaceType Help"
+    },
+    "23aa1d98-0f20-d66d-edcf-42ecc5369e83": {
+      "source": "Shape",
+      "context": "Category Shape"
     },
     "25cb8408-e626-937f-66f8-14d9b044732c": {
       "source": "Rest Offset",
@@ -172,6 +184,10 @@
       "source": "Static friction. Kept for import; the solver uses friction only.",
       "context": "rocks::PhysicalMaterial::staticFriction Help"
     },
+    "49fdecf2-77e5-b4c5-0414-ddc469ddaa17": {
+      "source": "Capsule",
+      "context": "Category Capsule"
+    },
     "4b5c6aa3-d706-c3e1-5365-9d487ac4908b": {
       "source": "Constraints",
       "context": "rocks::PhysicsAsset::constraints DisplayName"
@@ -233,7 +249,7 @@
       "context": "rocks::CollisionComplexity::Default DisplayName"
     },
     "5d6bf05c-bd6c-6c6b-0589-530a31913bf6": {
-      "source": "Convexes",
+      "source": "Convex Elements",
       "context": "rocks::SimpleCollision::convexes DisplayName"
     },
     "5ecc5788-bfbd-95f8-4247-4e6be94e1d1e": {
@@ -435,6 +451,10 @@
     "b4cfc40a-81d5-f523-dd8b-a4e3bf818771": {
       "source": "Body Setup",
       "context": "Category Body Setup"
+    },
+    "b6f8d090-7936-058e-437b-985c2b78f0c7": {
+      "source": "Aggregate Geometry",
+      "context": "Category Aggregate Geometry"
     },
     "bb46ab5b-9339-a438-db6e-4a4c879b4faa": {
       "source": "Sleep Linear Velocity Threshold",

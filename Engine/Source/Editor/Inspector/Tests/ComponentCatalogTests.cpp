@@ -13,6 +13,7 @@
 
 #include <Core/Text/String.h>
 #include <Input/InputEvent.h>
+#include <Localization/TextCollator.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
@@ -148,11 +149,13 @@ TEST(ComponentCatalog_OrdersGroupsAndNames) {
             continue;
         }
 
-        const int group =
-            StringView::CompareBytes(before.group.SourcePattern(), entry.group.SourcePattern());
-        CHECK(group < 0 ||
-              (group == 0 && StringView::CompareBytes(before.name.SourcePattern(),
-                                                      entry.name.SourcePattern()) <= 0));
+        // 시험에는 문맥 공급자가 없어 보이는 글자가 원문이고 순서는 루트다.
+        const TextCollator collator = TextCollator::Root();
+        const int group = collator.Compare(
+            before.group.SourcePattern(), entry.group.SourcePattern(), TextCompareLevel::Identical);
+        CHECK(group < 0 || (group == 0 && collator.Compare(before.name.SourcePattern(),
+                                                           entry.name.SourcePattern(),
+                                                           TextCompareLevel::Identical) <= 0));
     }
 
     CHECK(shapes == PickerShapeCount);

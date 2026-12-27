@@ -58,6 +58,10 @@ inline constexpr EngineVersion TestEngineVersion{1, 2, 3};
 // TypeRegistry가 쓴다 — 정의는 AssetTestSupport.cpp, 모듈 생성 헤더를 거기서만 include한다).
 Result<void> RegisterAssetTestTypes(ModuleRegistration& modules) noexcept;
 
+// 저장소 Engine 폴더 아래 relative 파일(예: "Config/EngineContent.json5")을 out에 읽는다. 1 MiB보다
+// 크거나 없으면 거짓이다.
+bool ReadEngineFile(StringView relative, Allocator& allocator, Array<uint8>& out) noexcept;
+
 // 패키지 정책 에셋 Registry 둘(쓰기·읽기)과 타입 Registry를 가진 환경이다. 수명 순서: Registry →
 // ModuleRegistration → TypeRegistry(멤버 선언 역순 소멸).
 struct AssetEnv {

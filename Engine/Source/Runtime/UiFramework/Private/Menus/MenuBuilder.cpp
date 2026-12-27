@@ -226,9 +226,9 @@ void MenuBuilder::AddHeading(const Text& heading) noexcept {
         return;
     }
 
-    // 묶음 제목은 대문자로 보인다(UE SHeadingBlock — ASCII만 바꾸고 다른 글자는 그대로). 레이블의
-    // 변환 정책이라 언어가 바뀌어 다시 풀어도 대문자다. 묶이지 않은 레이블(레이블 factory 계약
-    // 위반 — LZ2c까지의 셸 다리)에는 정책이 닿지 않으므로 원인을 남긴다.
+    // 묶음 제목은 대문자로 보인다(UE SHeadingBlock — 화면 언어의 규칙, Localization 5.10절).
+    // 레이블의 변환 정책이라 언어가 바뀌어 다시 풀어도 대문자다. 묶이지 않은 레이블(레이블 factory
+    // 계약 위반 — LZ2c까지의 셸 다리)에는 정책이 닿지 않으므로 원인을 남긴다.
     if (!text.Value()->IsTextBound()) {
         Log::Error(LogMenuBuilder, "A menu heading label is not bound to its text, so it is not "
                                    "shown in upper case (the menu label factory must bind it)");

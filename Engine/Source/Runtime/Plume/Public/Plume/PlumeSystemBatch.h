@@ -291,7 +291,9 @@ private:
                                         Span<const PlumePortRuntime* const> users) const noexcept;
     // 근원 source의 인스턴스 데이터다(크기 0이면 null).
     void* PortData(const PlumeSystemInstance& instance, uint32 source) const noexcept;
-    PlumePortInstanceContext PortContext(const PlumeSystemInstance& instance,
+    // 근원 source의 문맥이다(실행 고정 경계 칸을 쓰기로 내놓으므로 인스턴스는 non-const
+    // — 9.12.4절).
+    PlumePortInstanceContext PortContext(PlumeSystemInstance& instance,
                                          uint32 source) const noexcept;
     // 포트 데이터를 초기화하고 결합한다(9.10.4절 — 해제된 인스턴스에만). 실패면 Error 로그를
     // 남기고 초기화한 근원을 역순으로 해제한 뒤 거짓이다(인스턴스를 끝내는 것은 부르는 쪽).

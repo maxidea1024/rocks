@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Tooling.Checks;
 
@@ -7,7 +8,7 @@ public static partial class PolicyChecks
     // 줄 시작의 #error 지시문이다. 줄 이음(\)으로 이어진 다음 줄까지 문구에 넣는다.
     private static readonly Regex ErrorDirective = new(
         "^[ \\t]*#[ \\t]*error\\b(?<text>(?:[^\\n\\\\]|\\\\\\r?\\n|\\\\)*)",
-        RegexOptions.Multiline | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        RegexOptions.Multiline | RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     private static readonly Regex StaticAssertStart = Pattern("\\bstatic_assert\\s*\\(");
 

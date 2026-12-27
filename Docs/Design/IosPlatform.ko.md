@@ -227,6 +227,7 @@ iOS는 백그라운드 앱이 GPU 명령을 제출하면 그 command buffer를 �
 - **`package-ios`:** 빌드 뒤 `<Program>.app/`을 만든다.
   1. 실행 파일, `Info.plist`, 자료 디렉터리, 쿠킹 데이터(`Cooked/`)를 넣는다.
   2. `Info.plist` 값: `CFBundleIdentifier`·`CFBundleExecutable`·`CFBundleName`·`CFBundlePackageType`(`APPL`)·`CFBundleShortVersionString`·`CFBundleVersion`(`Build/Build.version`), `MinimumOSVersion`(17.0), `CFBundleSupportedPlatforms`(`iPhoneOS` 또는 `iPhoneSimulator`), `UIDeviceFamily`(1, 2), `UIRequiredDeviceCapabilities`(`arm64`, `metal`), `UILaunchScreen`(빈 dict), `UIApplicationSceneManifest`(scene 하나, `RocksSceneDelegate` — ND11), `UISupportedInterfaceOrientations`(모두), `UIStatusBarHidden`, `UIRequiresFullScreen`.
+     `CFBundleDisplayName`은 `IosPackage.DisplayName`이고(없으면 모듈 이름), 번역은 `<언어>.lproj/InfoPlist.strings`다(Localization 6.6절).
   3. 서명:
      - 시뮬레이터: ad-hoc(`codesign --force --sign - --timestamp=none`).
      - 기기: `ROCKS_IOS_SIGNING_IDENTITY`(Apple Development 인증서)와 `ROCKS_IOS_PROVISIONING_PROFILE`(`.mobileprovision`)로 서명한다. 프로필을 `embedded.mobileprovision`으로 넣고, entitlements(`application-identifier`·`com.apple.developer.team-identifier`, Debug·Development는 `get-task-allow`)는 프로필에서 만든다. 둘이 없으면 빌드는 되고 `package-ios`가 설정 방법과 함께 실패한다.

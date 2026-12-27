@@ -18,7 +18,8 @@ constexpr uint32 ClothTestVertices = 3;
 inline ClothingLod MakeClothLod(Allocator& allocator, int32 fixed) noexcept {
     ClothingLod lod(allocator);
     for (uint32 vertex = 0; vertex < ClothTestVertices; ++vertex) {
-        CHECK(lod.simMesh.positions.TryPushBack(Vec3(static_cast<float>(vertex) * 10.0f, 0, 0)));
+        CHECK(lod.simMesh.positions.TryPushBack(
+            Vec3(static_cast<float>(vertex) * 10.0f, vertex == 2 ? 10.0f : 0.0f, 0)));
         CHECK(lod.simMesh.normals.TryPushBack(Vec3(0, 0, 1)));
         CHECK(lod.simMesh.indices.TryPushBack(vertex));
     }
@@ -83,6 +84,23 @@ inline bool AddCloths(Scene& scene, bool masks) noexcept {
         }
     });
     return edited && made;
+}
+
+// Rig 스킨 메시에 LOD 하나와 마스크 "Hem"(Max Distance, 켬, 값 9)이 있는 천을 더한다.
+inline bool AddRigCloth(Scene& scene, StringView name) noexcept {
+    bool made = true;
+    const auto add = [&](SkeletalMesh& mesh) noexcept {
+        made = scene.Registry().AddElement(scene.Access(), scene.rig, mesh.clothing).IsOk();
+        if (!made) {
+            return;
+        }
+
+        ClothingData& data = mesh.clothing[mesh.clothing.Size() - 1];
+        data.name = scene.Intern(name);
+        made = data.lods.TryPushBack(MakeClothLod(scene.allocator, 0)).IsOk() &&
+               PushMask(scene, data.lods[0], "Hem", ClothWeightTarget::MaxDistance, true, 9.0f);
+    };
+    return scene.EditMesh<SkeletalMesh>(scene.rigDoc, scene.rig, ClothFields, add) && made;
 }
 
 // name이 글 text의 이름인지다.

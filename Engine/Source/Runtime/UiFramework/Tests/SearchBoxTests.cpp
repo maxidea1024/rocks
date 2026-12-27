@@ -114,6 +114,14 @@ TEST(UiFramework_SearchBoxDelaysChangesTogglesClearAndReportsResults) {
     CHECK(changes == 1);
     (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter));
     CHECK(changes == 2 && lastChange.View() == "abc" && commits == 1);
+    // 앱이 다른 글을 넣으면 기다리던 바뀜은 버린다. 같은 글이면 그대로 기다린다.
+    (void)app.RouteKey(0, input::InputEvent::Text('d'));
+    REQUIRE(search.HasPendingChange() && search.SetText("abcd"));
+    CHECK(search.HasPendingChange());
+    REQUIRE(search.SetText("abc"));
+    CHECK(!search.HasPendingChange());
+    frame(1.0);
+    CHECK(changes == 2);
     // X는 비우고 바로 알린다(확정은 아니다), 초점은 상자로.
     frame(0);
     const Geometry& clear = search.ClearButton()->GetGeometry();
@@ -131,6 +139,13 @@ TEST(UiFramework_SearchBoxDelaysChangesTogglesClearAndReportsResults) {
     CHECK(changes == 3 && lastChange.View().IsEmpty() && commits == 1);
     CHECK(search.GetText().IsEmpty());
     CHECK(app.GetFocus(0).Get() == &search.Box()->Editor());
+    // 앱이 글을 넣으면 늦춘 알림은 버린다(지운 글이 뒤늦게 되살아나지 않는다).
+    (void)app.RouteKey(0, input::InputEvent::Text('q'));
+    REQUIRE(search.HasPendingChange());
+    REQUIRE(search.SetText({}));
+    CHECK(!search.HasPendingChange());
+    frame(0.3);
+    CHECK(changes == 3 && search.GetText().IsEmpty());
     // 초점 없는 바뀜은 바로다.
     REQUIRE(app.SetFocus(0, {}));
     REQUIRE(search.SetText("x"));

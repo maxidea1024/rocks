@@ -15,9 +15,10 @@ public sealed class EngineAssets : EngineModuleRules
 
     // TextCatalog: HostCookedTexts.h gives hosts the cooked text files of a cooked manifest as TextCatalog CookedTextFile rows
     // (Docs/Design/Localization section 7.6 LZ5b2c3).
-    protected override string[] PublicDependencies => ["Engine", "AssetRuntime", "TextCatalog"];
+    // Localization: the culture of an asset group is a CultureTag (Docs/Design/Localization section 6.5 LZ11). The asset culture
+    // also follows the default text context provider (LZ5d4).
+    protected override string[] PublicDependencies => ["Engine", "AssetRuntime", "TextCatalog", "Localization"];
 
-    // Localization: the asset culture follows the default text context provider (Docs/Design/Localization section 6.5 LZ5d4 —
-    // DefaultTextContextProvider, CultureTag). Not used by the public headers.
-    protected override string[] PrivateDependencies => ["Localization"];
+    // Config: the asset.* console variables and AssetCultureGroupSettings.
+    protected override string[] PrivateDependencies => ["Config"];
 }

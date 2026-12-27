@@ -109,7 +109,7 @@ bool BindingsAre(const PlayerActionInput& input, const Expect (&expected)[Count]
 }
 
 bool Apply(PlayerActionInput& input, const InputState& state) noexcept {
-    return input.ApplyPendingChanges(state, 0).IsOk();
+    return input.ApplyPendingChanges(state, 0, nullptr).IsOk();
 }
 
 // 경고 코드 수를 센다.
@@ -625,7 +625,7 @@ TEST(PlayerActionInput_RebuildAllocationFailureKeepsPreviousLists) {
     bool rebuilt = false;
     for (uint64 attempt = 1; attempt < MaxRebuildAttempts && !rebuilt; ++attempt) {
         failing.FailOnAttempt(attempt);
-        auto applied = input.ApplyPendingChanges(state, 0);
+        auto applied = input.ApplyPendingChanges(state, 0, nullptr);
         failing.DisableFailure();
         if (applied) {
             rebuilt = true;

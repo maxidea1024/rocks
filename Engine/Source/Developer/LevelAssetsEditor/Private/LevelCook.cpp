@@ -458,7 +458,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     // 셀 본문이다(셀 번호 순 — 쿠킹 패키지를 다 쓸 때까지 bulk가 byte를 빌린다).
     Array<level_detail::LevelRecodePart> parts(allocator);
     {
-        Array<SoftObjectRef<>> placementSoft(allocator);
+        Array<WorldBodySoftUse> placementSoft(allocator);
         level_detail::LevelPlacementCookRun run;
         run.context = &context;
         run.cookers = placementCookers_.View();
@@ -467,7 +467,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         placements.cook = &level_detail::CookLevelPlacements;
         placements.user = &run;
         placements.hooks = context.hooks;
-        placements.softValues = &placementSoft;
+        placements.softUses = &placementSoft;
         placements.entityValues = &placementEntities;
         placements.classTypes = scriptClasses_ != nullptr ? &placementTypes : nullptr;
         level_detail::LevelRecodeComponentData componentData;
@@ -503,8 +503,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
 
         // 배치 payload 안 Soft 값은 본문 Soft 쓰임과 같은 정렬·병합 규칙으로 합친다(저장 N4와 같다
         // — Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절).
-        if (auto merged = AddWorldBodyPlainSoftUses(placementSoft.View(), cooked.softUses);
-            !merged) {
+        if (auto merged = MergeWorldBodySoftUses(placementSoft.View(), cooked.softUses); !merged) {
             return LevelCookFail(context, AssetDiagnosticCode::None, merged.Error());
         }
     }

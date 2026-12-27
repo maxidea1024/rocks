@@ -1,12 +1,18 @@
 #include "EngineAssetsTestSupport.h"
 
 #include <AssetTestFixtures/AssetTestFixtures.module.generated.h>
+#include <EngineAssets/EngineAssets.module.generated.h>
 
 // EngineAssets 시험 공용 도구의 정의다(EngineAssetsTestSupport.h).
 namespace rocks::engine_assets_test {
 
 Result<void> RegisterFixtureTypes(ModuleRegistration& modules) noexcept {
     return generated::AssetTestFixtures::RegisterModuleTypes(modules);
+}
+
+AssetConfigFixture::AssetConfigFixture(const config::ConfigContextOptions& options) noexcept
+    : ConfigFixture(options) {
+    REQUIRE(generated::EngineAssets::RegisterModuleTypes(registration));
 }
 
 namespace {

@@ -12,7 +12,7 @@ public static class CompilerTypeTraits
         "array_(?:rank|extent)|underlying_type|decay|type_pack_element)\\b";
 
     private static readonly Regex TypeTrait = new(TypeTraitPattern,
-        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     // 출력에는 사용자가 지정한 표시 이름·진단 문자열도 있다. 그 문자열이나 주석의 철자를
     // 내장 호출로 오인하지 않도록 C++ 문자열(원시 문자열 포함)·문자 리터럴·주석을 먼저 소비한다.
@@ -23,7 +23,7 @@ public static class CompilerTypeTraits
         "\"(?:\\\\[\\s\\S]|[^\"\\\\])*\"|'(?:\\\\[\\s\\S]|[^'\\\\])*')|" +
         "(?<builtin>" + TypeTraitPattern +
         "|\\b__(?:builtin|atomic|sync|c11_atomic)_[A-Za-z0-9_]+\\b|\\b__ATOMIC_[A-Z_]+\\b)",
-        RegexOptions.CultureInvariant | RegexOptions.Multiline, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.Multiline, RegexLimits.MatchTimeout);
 
     // 주석과 문자열도 검사한다. C#에서는 생성 코드 문자열이 바로 검사 대상이므로 지우지 않는다.
     public static string? FirstUse(string source)
