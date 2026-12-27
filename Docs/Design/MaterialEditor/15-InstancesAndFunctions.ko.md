@@ -176,7 +176,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
    - Inspector에 더하는 것: 필드 행 뒤에 오는 맞춤 줄, 처음에 접힌 분류, 흐린 이름, 이름 아래 글(RocksStrata 29장 ST6d13).
    - 새 필드가 필요한 것: Refraction Depth Bias(`MaterialTraitOverrides::refractionDepthBias`), Enumeration Objects. 앞의 것은 바탕이 굴절을 쓰는 반투명일 때만 보인다. 셰이더에 상수로 들어가므로 static 변형을 만든다. 뒤의 것은 Rocks의 열거 파라미터가 노드에 열거를 갖고 있어 두지 않는다.
 3. **부모.** Parent 줄은 에셋 칸이다. 자기 자신과 자기를 조상으로 둔 인스턴스를 고르면 거절하고 알린다. 판정은 열린 패키지의 저장하지 않은 부모도 본다. 부모를 바꾸면 목록과 미리보기를 다시 한다. 화면에 보이던 줄의 접힘은 묶음 이름으로 남는다. override는 이름으로 옮긴다(MED119). 갈 곳이 없는 것은 남아 MED107의 줄에 보인다. UE는 커브 atlas가 다른 스칼라의 override를 끄지만, 우리는 이름이 같으면 행 번호를 옮기고 칸이 새 atlas의 커브를 보인다. 끄면 값을 잃고, 그대로 두면 보고 고칠 수 있다.
-   - 부모가 비었으면 파라미터가 사라지고, 미리보기는 기본 머티리얼과 "This material instance has no parent."를 보인다.
+   - 부모가 비었으면 파라미터가 사라지고, 미리보기는 기본 머티리얼과 "This instance has no parent."를 보인다.
    - 부모를 찾지 못하면(지운 에셋) 세부에 "The parent material is missing."을 보이고 Parent 칸에는 없는 에셋으로 보인다. 부모는 있지만 읽지 못했으면 세부의 글이 다르다. 미리보기는 둘을 나누지 않고 "The parent material could not be read. See the Output Log for details."를 보인다. 창이 열린 동안 부모가 지워져도 같다. override는 그대로 둔다.
 4. **바뀜 따라가기.** 부모 사슬, 루트 그래프, 부르는 함수 가운데 하나의 적용된 판(MED118)이 바뀌면 목록을 다시 만든다. `MaterialDependencies`(11장)는 모은 참조와 함수 인스턴스의 바탕만 따른다. 머티리얼 인스턴스의 부모 사슬을 더한다. 값을 끄는 중이면 놓은 뒤에 한다.
 5. **거르기.** 툴바의 Show Inactive와 세부 거르기 메뉴의 Show Only Overridden Parameters다. 메뉴 항목은 UE처럼 Show Only Modified Properties 바로 뒤에 온다(UiToolkit 35.4절 `customFilter`). 뒤의 것은 파라미터뿐 아니라 Light Bake Settings, Material Property Overrides, Post Process Overrides의 줄도 거른다. 둘 다 `MaterialEditorSettings`에 저장한다. 꺼진 파라미터의 줄은 이름이 흐리다. UE는 구분하지 않아서 바꿔도 변화가 없는 까닭을 알 수 없다.
