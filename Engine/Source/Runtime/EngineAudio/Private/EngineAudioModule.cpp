@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Module/ModuleEntry.h>
+#include <Core/Move.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <TraceCapture/TraceSession.h>
@@ -11,6 +12,7 @@
 #include <EngineAudio/AudioWorldSubsystem.h>
 #include <EngineAudio/SubtitleWorldSubsystem.h>
 #include <EngineAudio/AudioEngineSettings.h>
+#include <EngineAudio/ControlMixProfiles.h>
 #include <EngineAudio/EngineAudio.module.generated.h>
 #include <EngineAudio/EngineAudioTypes.h>
 
@@ -27,7 +29,8 @@ inline constexpr LogCategory LogEngineAudioModule{"EngineAudioModule"};
 class EngineAudioModule final : public ModuleImplementation {
 public:
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
-        return RegisterEngineAudioSettings(context);
+        auto registered = RegisterEngineAudioSettings(context);
+        return registered ? RegisterControlMixProfileSettings(context) : Move(registered);
     }
 
     // 오디오 World Subsystem을 World catalog에 올리고(40장 ERD135), 실행 중인 trace 세션에 audio

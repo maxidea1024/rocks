@@ -40,8 +40,7 @@ public:
 
     // 다음 사건이 쓸 광선이다.
     void SetRay(const Vec3d& origin, const Vec3d& direction) noexcept;
-    // 가리키는 위젯을 바꾼다. 마우스면 옛 위젯에서 이 사용자의 hover를 지운다(Application의 hover는
-    // 사용자마다 하나이고 손가락은 hover를 만들지 않는다). 바뀌었으면 참이다.
+    // 가리키는 위젯을 바꾸고 옛 위젯에서 이 포인터의 hover를 지운다. 바뀌었으면 참이다.
     bool SetHovered(World& world, uint32 user, ObjectHandle component) noexcept;
     // 누름을 잡은 위젯이 있는지다.
     bool HasCapture(World& world, uint32 user) noexcept;
@@ -56,6 +55,8 @@ public:
     void Reset(World& world, uint32 user) noexcept;
 
 private:
+    // component에서 이 포인터의 hover를 지운다(없는 위젯이면 아무 일도 없다).
+    void Leave(World& world, uint32 user, ObjectHandle component) noexcept;
     ObjectHandle Target(World& world, uint32 user) noexcept;
 
     PointerSource source_;

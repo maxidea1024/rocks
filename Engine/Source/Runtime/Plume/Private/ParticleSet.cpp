@@ -79,8 +79,12 @@ Result<ParticleBuffer*> ParticleSet::BeginSimulate(bool resetDestination,
         destination_->SetInstanceCount(0);
     }
 
+    // 생성 수는 프레임 처음 0이고, 같은 프레임 처리기 버퍼는 주 패스 값을 이어받는다(09.16.3절).
     if (clearSpawnedIds) {
         spawnedCount_ = 0;
+        destination_->spawnedCount_ = 0;
+    } else {
+        destination_->spawnedCount_ = current_ != nullptr ? current_->spawnedCount_ : 0;
     }
 
     return Result<ParticleBuffer*>::Success(destination_);
@@ -237,14 +241,29 @@ Result<void> ParticleSet::MakeCurrentWritable() noexcept {
         return Result<void>::Success();
     }
 
+    // 생성 ID 목록·생성 수(BeginSimulate 거짓)와 영속 ID 표·MaxUsedId(Allocate가 −1로 채움)를
+    // 지킨다. 이 복사는 시뮬레이션이 아니라 ID를 다시 채우는 실행이 없다(09.16.3절).
     const int32 rows = current_->InstanceCount();
-    if (auto begun = BeginSimulate(); !begun) {
+    const int32 usedId = maxUsedId_;
+    ParticleBuffer* source = current_;
+    if (auto begun = BeginSimulate(true, false); !begun) {
         return Result<void>::Failure(begun.Error());
     }
 
     if (auto allocated = Allocate(rows, true); !allocated) {
         EndSimulate(false);
         return allocated;
+    }
+
+    if (layout_->RequiresPersistentIds()) {
+        const Span<const int32> from = source->IdToIndex();
+        Span<int32> to = destination_->MutableIdToIndex();
+        const usize count = from.Size() < to.Size() ? from.Size() : to.Size();
+        if (count != 0) {
+            platform::MemoryCopy(to.Data(), from.Data(), count * sizeof(int32));
+        }
+
+        maxUsedId_ = usedId;
     }
 
     SetDestinationCount(rows);
@@ -269,6 +288,11 @@ Result<void> ParticleSet::RemoveRowSwap(int32 row) noexcept {
     if (!current_->IsBeingRead()) {
         CopyParticleRow(*layout_, *current_, last, *current_, row);
         current_->SetInstanceCount(last);
+        // 생성 수는 남은 행 수를 넘지 않는다(복사하는 길의 SetDestinationCount와 같다 — 09.16.3절).
+        if (current_->spawnedCount_ > last) {
+            current_->spawnedCount_ = last;
+        }
+
         return Result<void>::Success();
     }
 
@@ -279,6 +303,8 @@ Result<void> ParticleSet::RemoveRowSwap(int32 row) noexcept {
         return Result<void>::Failure(begun.Error());
     }
 
+    // 생성 수를 옮긴다(SetDestinationCount가 남은 행 수로 줄인다 — 09.16.3절).
+    destination_->spawnedCount_ = source->spawnedCount_;
     if (auto allocated = Allocate(last, true); !allocated) {
         EndSimulate(false);
         return allocated;
@@ -318,9 +344,13 @@ Result<int32> ParticleSet::AppendRow(const ParticleBuffer& source, int32 row) no
     }
 
     const int32 count = current_ != nullptr ? current_->InstanceCount() : 0;
+    const int32 spawned = current_ != nullptr ? current_->spawnedCount_ : 0;
     if (auto begun = BeginSimulate(); !begun) {
         return RowResult::Failure(begun.Error());
     }
+
+    // 생성 수를 옮긴다(09.16.3절).
+    destination_->spawnedCount_ = spawned;
 
     if (auto allocated = Allocate(count + 1, true); !allocated) {
         EndSimulate(false);
@@ -393,6 +423,13 @@ Result<void> ParticleSet::CarryIds(uint32 idColumn, int32 rows) noexcept {
 
 void ParticleSet::SetDestinationCount(int32 count) noexcept {
     destination_->SetInstanceCount(count);
+    if (destination_->spawnedCount_ > count) {
+        destination_->spawnedCount_ = count;
+    }
+}
+
+void ParticleSet::SetDestinationSpawnedCount(int32 count) noexcept {
+    destination_->spawnedCount_ = count;
 }
 
 Span<const int32> ParticleSet::FreeIds() const noexcept {

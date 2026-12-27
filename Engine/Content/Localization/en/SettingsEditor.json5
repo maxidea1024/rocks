@@ -20,6 +20,12 @@
     "SettingsEditor.Menu.EditorPreferencesToolTip": {
       "source": "Configure the behavior and features of this editor"
     },
+    "SettingsEditor.Menu.PlaySettings": {
+      "source": "Advanced Settings..."
+    },
+    "SettingsEditor.Menu.PlaySettingsToolTip": {
+      "source": "Open the settings that control how Tryout plays"
+    },
     "SettingsEditor.Menu.ProjectSettings": {
       "source": "Project Settings..."
     },

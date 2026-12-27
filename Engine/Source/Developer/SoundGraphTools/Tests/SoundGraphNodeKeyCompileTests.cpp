@@ -137,6 +137,39 @@ TEST(SoundGraphNodeKeys_PropertiesChangeKey) {
     CHECK(KeyOf(*before, "Sound.Oscillator") == KeyOf(*after, "Sound.Oscillator"));
 }
 
+// Clip Player의 속성은 런타임 설정이 된다. 속성 Record가 없는 노드는 컴파일하지 않는다.
+TEST(SoundGraphNodeKeys_ClipPlayerSyncSetting) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    const auto setting = [&](bool stored, bool sync) noexcept {
+        SoundDocument document(env);
+        SoundClipPlayerProperties properties;
+        properties.maintainAudioSync = sync;
+        const Guid play = document.Add("Sound.OnPlay");
+        const Guid player =
+            document.AddRecord(SoundMainGraphId, "Sound.ClipPlayer.Mono",
+                               stored ? env.Save(properties) : Array<uint8>(env.allocator));
+        const Guid output = document.Add("Sound.Output.Mono");
+        document.Connect(play, "On Play", player, "Play");
+        document.Connect(player, "Out 0", output, "Out 0");
+        CHECK(document.ready);
+        const SharedPtr<const SoundGraphProgram> program = CompileKeys(document, true);
+        int32 found = -1;
+        if (program) {
+            for (const SoundGraphNodeRecord& node : program->Nodes()) {
+                found =
+                    node.type->id == StringView("Sound.ClipPlayer") ? node.settings.ints[1] : found;
+            }
+        }
+
+        return found;
+    };
+
+    CHECK(setting(false, false) == -1);
+    CHECK(setting(true, false) == 0);
+    CHECK(setting(true, true) == 1);
+}
+
 // 변수가 만든 노드의 키는 변수의 것이다: 같은 변수의 Get Delayed를 하나 지워도 그대로고, 이름이
 // 다른 변수는 다르다.
 TEST(SoundGraphNodeKeys_VariableOwnsDelayedNodes) {

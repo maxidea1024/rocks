@@ -86,6 +86,7 @@ constexpr usize PreviewArrowLines = 5;
 constexpr TypeId PreviewDropType{0x5044, 1};
 constexpr TypeId PreviewOtherType{0x5044, 2};
 // 아래 글 상자의 자식 자리다(그림, 안내 글 다음).
+constexpr usize PreviewHintChild = 1;
 constexpr usize PreviewNoticeChild = 2;
 constexpr usize PreviewCornerChild = 3;
 constexpr usize PreviewToolBarChild = 4;
@@ -348,8 +349,12 @@ struct PreviewBench {
     }
 
     bool Frame() noexcept {
+        return Frame(PreviewViewSize);
+    }
+
+    bool Frame(Vec2 size) noexcept {
         app.BeginFrame();
-        return static_cast<bool>(app.UpdatePaintCache(ui::Geometry::Root(PreviewViewSize, {}), 1));
+        return static_cast<bool>(app.UpdatePaintCache(ui::Geometry::Root(size, {}), 1));
     }
 
     // 장면 프레임 하나를 흉내 낸다(채운 view 수를 돌려준다).
@@ -1217,6 +1222,66 @@ TEST(EditorPreviewViewport_CornerTextsDoNotOverlap) {
     viewport.SetCornerText(Text());
     REQUIRE(bench.Frame());
     CHECK(boxOf(PreviewNoticeChild).max.y == corner.max.y);
+}
+
+// 글 상자는 좁은 화면에서 줄을 나눠 글을 모두 담고, 화면이 넓어지면 한 줄로 돌아온다.
+TEST(EditorPreviewViewport_CornerTextsWrap) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    viewport.SetTargetBounds(EditorPreviewViewport::TargetBounds::CreateLambda([]() noexcept {
+        return Optional<Box<double>>(
+            Box<double>{Vec3d(-50.0, -50.0, 0.0), Vec3d(50.0, 50.0, 100.0)});
+    }));
+    viewport.SetScene(bench.scene.Get());
+    (void)bench.SceneFrame();
+    const auto boxOf = [&viewport](usize child) noexcept {
+        auto bounds = viewport.ChildAt(child)->GetGeometry().WindowBounds();
+        CHECK(bounds);
+        return bounds ? bounds.Value() : Box2<float>{};
+    };
+    // 글이 상자 안에 들어 있는가다.
+    const auto holdsText = [&](usize child) noexcept {
+        const ui::Element* const box = viewport.ChildAt(child);
+        const auto* const label = static_cast<const ui::TextLabel*>(box->ChildAt(0));
+        const Vec2 size = label->ComputeDesiredSize(1.0f);
+        return size.x <= label->GetGeometry().size.x && size.y <= label->GetGeometry().size.y &&
+               label->GetGeometry().size.x < box->GetGeometry().size.x;
+    };
+    constexpr Vec2 wide{2000.0f, 240.0f};
+    const Text words = Invariant("The latest changes could not be shown. See the Output Log for "
+                                 "details, then change the graph and look at the preview again.");
+    viewport.SetNotice(words.Clone());
+    REQUIRE(bench.Frame(wide));
+    REQUIRE(viewport.IsNoticeShown());
+    const Box2<float> line = boxOf(PreviewNoticeChild);
+    CHECK(holdsText(PreviewNoticeChild));
+    REQUIRE(line.max.x - line.min.x > PreviewViewSize.x);
+
+    REQUIRE(bench.Frame());
+    const Box2<float> wrapped = boxOf(PreviewNoticeChild);
+    CHECK(holdsText(PreviewNoticeChild));
+    CHECK(wrapped.max.y - wrapped.min.y > line.max.y - line.min.y);
+    CHECK(wrapped.min.x > 0.0f && wrapped.max.x < PreviewViewSize.x);
+    CHECK(wrapped.max.y < PreviewViewSize.y);
+
+    // 다음 프레임에도 그대로다.
+    REQUIRE(bench.Frame());
+    const Box2<float> kept = boxOf(PreviewNoticeChild);
+    CHECK(kept.min == wrapped.min && kept.max == wrapped.max);
+
+    REQUIRE(bench.Frame(wide));
+    const Box2<float> back = boxOf(PreviewNoticeChild);
+    CHECK(back.min == line.min && back.max == line.max);
+    CHECK(holdsText(PreviewNoticeChild));
+
+    // 가운데의 안내 글도 같다.
+    viewport.SetProblem(words.Clone());
+    REQUIRE(bench.Frame());
+    const Box2<float> hint = boxOf(PreviewHintChild);
+    CHECK(holdsText(PreviewHintChild));
+    CHECK(hint.max.y - hint.min.y > line.max.y - line.min.y);
+    CHECK(hint.min.x > 0.0f && hint.max.x < PreviewViewSize.x);
 }
 
 // 띠는 툴바 바로 아래에 가로로 꽉 차고 글은 그 안에 있다. 안내 글이 있어도 남고, 빈 글이면

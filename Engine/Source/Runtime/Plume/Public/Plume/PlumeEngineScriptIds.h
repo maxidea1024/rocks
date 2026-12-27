@@ -387,6 +387,15 @@ inline constexpr AssetId PlumeEngineScriptSystemStateId{
 inline constexpr Guid PlumeEngineScriptSystemStateVersionId{0x6db7a024e737421eull,
                                                             0x96e4224ac3f51cb3ull};
 
+// 입자 값 내보내기 모듈(Modules/ExportParticleData/ — Docs/Design/Plume/09-DataPorts/
+// 09.15-Pu8f4ExportPort.ko.md 9.15.7절 PU8f4)이다.
+// Export Particle Data To Blueprint: 조건(지연 timer 포함)이 참인 입자의 위치·크기·속도를 Export
+// 포트로 handler에 보낸다.
+inline constexpr AssetId PlumeEngineScriptExportParticleDataToBlueprintId{
+    Guid{0xfca6cf9923424b59ull, 0x93247c7d061f1b42ull}};
+inline constexpr Guid PlumeEngineScriptExportParticleDataToBlueprintVersionId{
+    0x58c254609ee248d3ull, 0x9abca6f320d51598ull};
+
 // 모든 엔진 스크립트다(경로 순).
 inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDirectionAndLengthSafeId, PlumeEngineScriptDirectionAndLengthSafeVersionId,
@@ -539,6 +548,10 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptSpawnRateId, PlumeEngineScriptSpawnRateVersionId,
      "/Engine/Plume/Modules/Emitter/SpawnRate",
      "SourceArt/Plume/Modules/Emitter/SpawnRate.rplumescript"},
+    {PlumeEngineScriptExportParticleDataToBlueprintId,
+     PlumeEngineScriptExportParticleDataToBlueprintVersionId,
+     "/Engine/Plume/Modules/ExportParticleData/ExportParticleDataToBlueprint",
+     "SourceArt/Plume/Modules/ExportParticleData/ExportParticleDataToBlueprint.rplumescript"},
     {PlumeEngineScriptApplyRotationVectorId, PlumeEngineScriptApplyRotationVectorVersionId,
      "/Engine/Plume/Modules/Solvers/ApplyRotationVector",
      "SourceArt/Plume/Modules/Solvers/ApplyRotationVector.rplumescript"},

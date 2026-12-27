@@ -297,6 +297,8 @@ bool SourceSameTable(const PlumeCompiledSystemData& data,
 // 렌더러 정보 포트 이름이다(9.14.1절).
 constexpr StringView SourceSpriteInfoType = "SpriteRendererInfoPort";
 constexpr StringView SourceMeshInfoType = "MeshRendererInfoPort";
+// ParticleRead 포트도 NoUserParameter다(9.16.1절 PU8f5 — PlumeParticleRead_UserRejected).
+constexpr StringView SourceParticleReadType = "ParticleReadPort";
 constexpr StringView SourceSpriteMemberPin = "SpriteRendererInfo";
 constexpr StringView SourceMeshMemberPin = "MeshRendererInfo";
 
@@ -749,10 +751,12 @@ TEST(PlumeCompiler_PortNamespaceFlags) {
     // PU8f3 이름공간 제한(9.14.4절 — PUD298): 렌더러 정보 포트의 User 선언은 읽지 않아도
     // PortUserParameterNotAllowed(자리 시스템 생성)이고, Sprite 값의 System. 쓰기·시스템과 입자의
     // System. 읽기는 PortNamespaceNotAllowed 하나다(막힌 이름은 뒤 포트 메시지가 없다).
+    // ParticleRead(PU8f5)의 User 선언도 같다.
     PortScriptEnv env;
     const PlumeTypeId sprite = SourceTypeOf(SourceSpriteInfoType);
     const PlumeTypeId mesh = SourceTypeOf(SourceMeshInfoType);
-    for (const PlumeTypeId type : {mesh, sprite}) {
+    const PlumeTypeId read = SourceTypeOf(SourceParticleReadType);
+    for (const PlumeTypeId type : {mesh, sprite, read}) {
         SourceScene scene(env);
         const PlumeUserParameterDecl users[] = {{env.Intern("User.Info"), type}};
         const PlumeCompiledSystem compiled = scene.Compile(users);

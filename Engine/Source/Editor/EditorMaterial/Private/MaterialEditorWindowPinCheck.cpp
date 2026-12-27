@@ -121,6 +121,13 @@ bool MaterialEditorWindow::SelfCheckNodeControls(const PanelSelfCheckContext& co
         return added && canvas_->Selection().Count() == 1 ? *canvas_->Selection().begin() : Guid{};
     };
 
+    // 낮은 배율의 노드는 단추를 받지 않는다. 창 크기에 따라 앞 검사가 남긴 배율이 다르므로 1:1로
+    // 맞추고 끝나면 되돌린다.
+    const GraphViewTransform keptView = canvas_->View();
+    GraphViewTransform actualView = keptView;
+    actualView.SetZoomAmount(1.0f);
+    canvas_->SetView(actualView);
+
     usize edits = 0;
     const Guid sum = add(PinCheckOperator, PinCheckOperatorPlace);
     edits += sum == Guid{} ? 0 : 1;
@@ -148,7 +155,8 @@ bool MaterialEditorWindow::SelfCheckNodeControls(const PanelSelfCheckContext& co
                "the operator menu opens");
         canvas_->CloseContextMenu();
 
-        const bool hasTypes = shown(convert) != nullptr &&
+        // 좁은 창에서도 단추가 화면 안에 오게 한다.
+        const bool hasTypes = canvas_->JumpToNode(convert) && draw() && shown(convert) != nullptr &&
                               shown(convert)->Layout().addInput.isShown &&
                               shown(convert)->Layout().addOutput.isShown;
         expect(hasTypes && click(convert, shown(convert)->Layout().addOutput.box.Center()) &&
@@ -166,6 +174,7 @@ bool MaterialEditorWindow::SelfCheckNodeControls(const PanelSelfCheckContext& co
 
     expect(undone && draw(), "the node buttons' edits can be undone");
     canvas_->ClearSelection();
+    canvas_->SetView(keptView);
     return passed;
 }
 

@@ -4,6 +4,7 @@
 
 #include <Core/Move.h>
 #include <Platform/Memory.h>
+#include <Plume/PlumeObjectSpace.h>
 #include <Plume/PlumeParameterStore.h>
 #include <Plume/PlumeTypeRegistry.h>
 
@@ -72,6 +73,11 @@ Result<void> AppendArchiveParameter(const PlumeParameterStore& store, int32 inde
     entry.name = internedName.Value();
     entry.type = internedType.Value();
     if (layout->typeClass == PlumeTypeClass::Object) {
+        // World 값은 World Registry handle이라 저장할 수 없다(에셋 참조가 아니다 — PUD314).
+        if (store.ObjectSpaceAt(index) == PlumeObjectSpace::World) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         return objects.TryPushBack(store.GetObject(name).Value());
     }
 

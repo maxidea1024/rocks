@@ -712,9 +712,6 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         usize superResolutionCombinations;
         // Radia(37장)와 거리장(37.5a–c절) 타입이다. OpenGL에는 없다.
         usize radiaCombinations;
-        // 하드웨어 광선 추적 장면·그림자·path tracing(RayScene)의 엔진 CS와 PS다. 광선 추적을 쓰는
-        // 형식에만 있다.
-        usize rayTracingCombinations;
         usize distanceFieldCombinations;
         // Polyte 타입이다. 64 bit 저장 이미지가 있는 형식에만 있다(Polyte 5.5절).
         usize polyteCombinations;
@@ -723,11 +720,14 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // illuminance 계 stamp PS(51.4.5절 PP1e4 — GBuffer D 판은 색 대상 다섯이라 GLES에서
         // 빠진다)다.
         usize illuminanceMeterStampCombinations;
-        // 다층 표면(LayeredSurface 8.7절)의 해독 PS 여덟, 조명 PS 넷 둘, Radia 표면 PS 둘과 거친
-        // 굴절 PS 하나다. adaptiveSurface가 있는 형식에만 있다.
+        // 다층 표면(LayeredSurface 8.7절)의 해독 PS 여덟과 조명 PS 넷 둘, 거친 굴절 PS 하나, Radia
+        // 표면 PS 둘이다. adaptiveSurface가 있는 형식에만 있다.
         usize layeredSurfaceCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 37, 80, 31, 20, 31, 18, 13, 2, 19},
-                        {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0}};
+        // 광선 장면·그림자·간접광 CS 스물하나(RayScene)와 path tracing 열(RayScene 10장)이다. ray
+        // query가 있는 형식에만 있다.
+        usize rayTracingCombinations;
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 37, 80, 20, 31, 18, 13, 2, 19, 31},
+                        {"GLES31_PC", 1, 0, 0, 0, 0, 0, 8, 6, 1, 0, 0}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
         Array<shader::ShaderLibraryCombination> combinations(manager_test::TestAllocator());
@@ -793,7 +793,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize MsaaPassCombinationCount = 13 * 2;
         // rect light 텍스처 atlas 채움·축소 PS 둘(32.14절 RS9e2c)이다.
         constexpr usize RectLightAtlasTypeCount = 2;
-        // 광원, toon, specular profile atlas의 채우기 PS 하나씩이다.
+        // 광원·toon·specular profile atlas의 채우기 PS 하나씩이다.
         constexpr usize ProfileAtlasTypeCount = 3;
         // VoxelConeTracing voxel화 CS 둘(36.5절 VC2b)과 voxel AO CS(36.4a절 VC3b — 모든 경로)다.
         // 6방향 축소 CS(36.6d절 BW5d), voxel AO 키우기 CS(36.7.6절 VC8d), 지형 voxel화 CS(45.2.12절
@@ -852,7 +852,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             DebugPrintTypeCount + DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
             ConvolutionBloomTypeCount + CustomStencilCopyTypeCount + MotionVectorOffsetTypeCount +
             expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
-            expected.illuminanceMeterStampCombinations;
+            expected.illuminanceMeterStampCombinations + expected.rayTracingCombinations;
         if (combinations.Size() != expectedCount) {
             PrintRendererShaderCombinationCounts(expected.format, combinations);
         }
@@ -892,8 +892,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 더해진다(정점 입력 축 없음). 표지 소비(52.11절 TLV5b3)가 주입·필터·temporal CS를 Bool
         // 퍼뮤테이션 둘로 늘리고(+3) 표지 CS 넷(dilate·gather·간접 인자·표지 밖 복사)을 더한다.
         // voxel 구 시각화 VS·PS(52.12절 TLV7a), 볼륨 debug CS 둘(TLV7b2)과 illuminance 노출 계산
-        // CS 퍼뮤테이션 넷(51.4.6절 PP1f4), Toon 조명·반사 합성 PS 퍼뮤테이션 여덟씩과 다층 표면
-        // PS를 더한다.
+        // CS 퍼뮤테이션 넷(51.4.6절 PP1f4), Toon 조명·반사 합성 PS 퍼뮤테이션 여덟씩, 표면 저장
+        // 시각화 PS 하나(LayeredSurface 13.4절)와 다층 표면 PS를 더한다.
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());
@@ -1949,7 +1949,8 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
     // 엔진 기본 머티리얼은 움직이는 표면의 정점 CS(RayScene 4.7절)도 메시와 지형 정점 입력마다
     // 갖는다.
     constexpr usize DefaultRayDeformTypes = 1;
-    // 마스크의 불투명도 CS(RayScene 8.2절)는 StaticMesh와 지형 정점 입력에만 있다.
+    // 광선 불투명도 CS(RayScene 8.2.3절)는 정적 메시와 지형에만 있다. 스킨 메시의 마스크도 정적
+    // 메시의 것으로 읽는다.
     constexpr usize DefaultRayOpacityTypes = 1;
     // grass map VS·PS(55.7절)는 지형 정점 입력에만 있다.
     constexpr usize DefaultTerrainGrassTypes = 2;

@@ -831,9 +831,10 @@ internal static class ActionGraph
                         if (module.AndroidPackage is not null)
                         {
                             // APK 실행 파일: 공유 라이브러리로 링크하고 액티비티 진입 기호를 강제 참조한다(Launch Private/Android가 정의). 16 KB
-                            // 페이지 기기(Android 15)에서 .so를 APK에서 바로 mmap하려고 페이지 정렬을 16 KB로 둔다.
+                            // 페이지 기기(Android 15)에서 .so를 APK에서 바로 mmap하려고 페이지 정렬을 16 KB로 둔다. -z defs가 없으면 빠진 정의가
+                            // 링크를 지나 기기에서 앱이 뜰 때에야 UnsatisfiedLinkError로 드러난다.
                             finalArguments.AddRange(["-shared", "-Wl,-soname," + Path.GetFileName(finalPath),
-                                "-Wl,-u," + AndroidPackage.EntrySymbol, "-Wl,-z,max-page-size=16384"]);
+                                "-Wl,-u," + AndroidPackage.EntrySymbol, "-Wl,-z,max-page-size=16384", "-Wl,-z,defs"]);
                         }
 
                         if (request.LinkType == NativeLinkType.Modular)

@@ -94,7 +94,7 @@ struct Bench {
     }
 
     void BuildAll() noexcept {
-        // 목록은 다음 요청까지 그대로다.
+        // 두 목록은 다음 요청(Apply)이 비운다.
         for (const uint32 slot : geometries.Pending()) {
             geometries.MarkBuilt(slot);
         }
@@ -243,7 +243,7 @@ TEST(RaySceneTerrain_UpdatesWhenTheTerrainChanges) {
     REQUIRE(bench.Apply());
     CHECK(cache.Updates().IsEmpty());
 
-    // 잃어버린 BLAS는 모양이 그대로여도 다시 빌드한다. 목록에 없던 칸은 다음 요청 때 오른다.
+    // 잃어버린 BLAS는 모양이 그대로여도 다음 요청 때 다시 빌드한다.
     cache.MarkLost(bench.SlotOf(0));
     CHECK(!cache.IsCurrent(bench.SlotOf(0)) && cache.Pending().IsEmpty());
     REQUIRE(bench.Apply());

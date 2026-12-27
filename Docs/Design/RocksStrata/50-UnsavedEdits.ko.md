@@ -48,7 +48,7 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 ### 50.4 머티리얼 창
 
 - 그래프를 고치면 저장 전에 구가 바뀐다. 컴파일하는 동안은 옛 모습이고, 상태바의 셰이더 수가 진행을 보인다.
-- 고치는 중의 그래프는 틀릴 수 있다. 새 판이 실패하면 옛 모습을 두고 viewport 왼쪽 아래의 글 상자(`EditorPreviewViewport::SetNotice`)에 "The latest changes could not be shown. See the Output Log for details."를 보인다. 다음에 성공하면 지운다. 다시 준비하는 동안에는 남겨 두어 고칠 때마다 깜박이지 않게 한다. 렌더 캐시가 `MaterialRenderInfo::refreshFailed`로 답한다.
+- 고치는 중의 그래프는 틀릴 수 있다. 새 판이 실패하면 옛 모습을 두고 viewport 왼쪽 아래의 글 상자(`EditorPreviewViewport::SetNotice`)에 "The latest changes could not be shown. See the Output Log for details."를 보인다. 창이 좁으면 줄을 나눈다. 다음에 성공하면 지운다. 다시 준비하는 동안에는 남겨 두어 고칠 때마다 깜박이지 않게 한다. 렌더 캐시가 `MaterialRenderInfo::refreshFailed`로 답한다.
 - 도메인을 바꾸면 안내 글([MaterialEditor 6장](../MaterialEditor/06-Preview.ko.md) MED17)은 문서 값으로 바로 바뀐다.
 
 ### 50.5 비용과 한계

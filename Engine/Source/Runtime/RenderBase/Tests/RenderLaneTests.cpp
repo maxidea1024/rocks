@@ -753,6 +753,53 @@ TEST(RenderLane_WaitReadyOutlastsSlowStart) {
     CHECK(lane.WaitReady().Error() == ErrorCode::ShuttingDown);
 }
 
+namespace {
+
+// lane을 붙잡는 작업의 처리기다. 막힌 위치를 두 번 남긴 뒤에 놓는다.
+class StalledProcessor final : public RenderLaneProcessor {
+public:
+    static void Hold(RenderLaneContext& context, OrderMark& mark) noexcept {
+        (void)mark;
+        (void)static_cast<StalledProcessor*>(context.Processor())->gate.Wait();
+    }
+
+    static void Pump(void* context) noexcept {
+        auto& self = *static_cast<StalledProcessor*>(context);
+        if (self.lane->Stats().stallReports >= 2) {
+            self.gate.Signal();
+        }
+    }
+
+    RenderLane* lane = nullptr;
+    platform::ManualResetEvent gate;
+};
+
+} // namespace
+
+// 게임 lane이 막힌 렌더 lane을 기다리면 그 위치를 되풀이해 남긴다. 대기는 실패하지 않는다.
+TEST(RenderLane_ReportsWhereAStalledLaneStands) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    StalledProcessor processor;
+    RenderLane lane(allocator, device);
+    processor.lane = &lane;
+    RenderLaneConfig config;
+    config.mode = RenderLaneMode::Thread;
+    config.processor = &processor;
+    config.pump = {&StalledProcessor::Pump, &processor};
+    config.hangTimeoutMs = 0;
+    config.stallReportMs = 1;
+    REQUIRE(lane.Start(config));
+    REQUIRE(lane.WaitReady());
+    REQUIRE(lane.PostResource(OrderMark{}, &StalledProcessor::Hold));
+    auto marker = lane.PostMarker();
+    REQUIRE(marker);
+    CHECK(lane.WaitMarker(marker.Value()));
+    CHECK(lane.Stats().stallReports >= 2);
+    CHECK(lane.Stats().hangReports == 0);
+    CHECK(lane.Shutdown());
+}
+
 // 종료 작업(OnLaneStop)이 lane 안에서 게시한 Retire는 게임 lane이 앞서 게시한 마커보다 뒤에 선다.
 // Shutdown은 그 Retire까지 끝내고 남은 handle이 없다고 답해야 한다.
 TEST(RenderLane_ShutdownWaitsForRetiresPostedByLaneStop) {

@@ -38,7 +38,10 @@ namespace rocks {
 // 순서대로)가 함께 표현한다 — LoadPlumeParameters로 실행 저장소에 옮긴다.
 //
 // 스레드: 자산 객체 Registry의 소유 스레드 전용이다.
-ROCKS_CLASS()
+//
+// Sparks 타입이다(UE UNiagaraSystem도 Blueprint 타입): Export 포트 처리기
+// (IPlumeParticleCallbackHandler::ReceiveParticleData)가 시스템 참조를 받는다(9.15.3절).
+ROCKS_CLASS(ScriptType)
 class ROCKS_PLUME_API PlumeSystem final : public Asset {
     ROCKS_GENERATED_BODY()
 
