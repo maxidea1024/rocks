@@ -46,7 +46,7 @@ TEST(UiWidget_ButtonEventsAndBorderImageStyleSurviveRebuilds) {
     CHECK(image.GetBrush().mirrorX && image.GetBrush().tint == image.Tint());
     REQUIRE(border.SetBrush(brush));
     REQUIRE(border.AddChild(objects, imageRef.Value().Handle()));
-    REQUIRE(button.AddChild(objects, borderRef.Value().Handle()));
+    REQUIRE(button.AddAlignedChild(objects, borderRef.Value().Handle(), {}));
     REQUIRE(button.SetBackgroundColor({1, 0.5f, 1, 1}));
     CHECK(button.GetBackgroundColor() == LinearColor(1, 0.5f, 1, 1));
     // 기본은 게임 위젯 스타일 "Button"이다(UE DefaultStyleCache·UMGCoreStyle — UiToolkit 20.11절).
