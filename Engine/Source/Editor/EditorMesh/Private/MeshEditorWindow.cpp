@@ -1273,6 +1273,13 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                              "the skeleton tree shows a blend profile", passed);
     }
 
+    // 아래 검사는 기하가 없는 원본 LOD와 본이 없는 천을 메시에 일부러 넣는다. 쿠킹이 이를 거부하는
+    // 것이 맞으므로, 로그를 읽는 사람이 결함으로 보지 않게 앞뒤로 알린다.
+    if (context.scratchProject) {
+        Log::Info(LogEditorMesh, "The self check edits a mesh without geometry; InvalidSource "
+                                 "errors of its source preparation are expected from here");
+    }
+
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {
         passed = SelfCheckBuildSettings(context) && passed;
         MeshEditorSelfExpect(collision_ && CheckMeshCollision(*docks_, *collision_, context),
@@ -1314,6 +1321,10 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         MeshEditorSelfExpect(SelfCheckContentSources() && contentImport_->ReadSources() &&
                                  contentImport_->ReadSources().Value().separate,
                              "the mesh records a separate geometry source", passed);
+    }
+
+    if (context.scratchProject) {
+        Log::Info(LogEditorMesh, "The self check finished editing the mesh without geometry");
     }
 
     return passed;
