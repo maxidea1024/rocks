@@ -11,6 +11,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/ScriptObjectHost.h>
 #include <World/World.h>
+#include <World/WorldCreationPermit.h>
 
 // 실행 취소로 기록하는 에디터 버튼 호출 안의 구조 변경 거부 시험이다(Docs/Design/ScriptRuntime/
 // 55-EI13.ko.md 55.4절 13b-D10): 관찰하는 구간에서 World는 Actor·Component·Level·스크립트 객체의
@@ -124,6 +125,33 @@ struct ChangeFixture {
         return config;
     }
 
+    // 아직 World의 장부에 없는 Actor다(AdoptActors가 받는 것 — prefab spawn과 같은 길로 만든다).
+    Result<RootRef<Object>> MakeLooseActor() noexcept {
+        using Out = Result<RootRef<Object>>;
+        auto permit = world->BeginExternalCreation();
+        if (!permit) {
+            return Out::Failure(permit.Error());
+        }
+
+        auto context = permit.Value().CreateContext(allocator);
+        if (!context) {
+            return Out::Failure(context.Error());
+        }
+
+        auto actor = context.Value()->Create<Actor>(TypeIdOf<Actor>());
+        if (!actor) {
+            return Out::Failure(actor.Error());
+        }
+
+        RootRef<Object> out[1];
+        const ObjectHandle roots[] = {actor.Value()};
+        if (auto committed = context.Value()->Commit(roots, out); !committed) {
+            return Out::Failure(committed.Error());
+        }
+
+        return Out::Success(Move(out[0]));
+    }
+
     uint32 Refusals() noexcept {
         static_cast<void>(logs.Pump());
         return sink.refusals;
@@ -155,7 +183,7 @@ TEST(WorldEditorButtonChange_RefusedWhileObserved) {
     REQUIRE(component);
     auto level = world.CreateLevel("Side");
     REQUIRE(level);
-    auto loose = world.Objects().NewObject<Actor>(world.Access(), TypeIdOf<Actor>());
+    auto loose = fixture.MakeLooseActor();
     REQUIRE(loose);
     const ObjectHandle looseActor = loose.Value().Handle();
 
