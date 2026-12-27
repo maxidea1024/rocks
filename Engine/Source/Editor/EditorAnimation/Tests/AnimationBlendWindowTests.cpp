@@ -131,7 +131,8 @@ TEST(EditorAnimation_BlendWindowOpensTheGridAndDetails) {
     // 미리 보기 점은 축의 가운데에서 시작한다.
     REQUIRE(bench.View().Preview());
     CHECK(Near(bench.View().Preview()->x, 300.0));
-    CHECK(bench.detailsMade == 1 && bench.detailsReleased == 0);
+    CHECK(bench.detailsMade == 1 && bench.detailsReleased == 0 && bench.hasLayout);
+    CHECK(docks.IsOpen(AnimationBlendAssetBrowserTab));
 
     bench.editor->Release();
     bench.editor->Release();
@@ -282,6 +283,36 @@ TEST(EditorAnimation_BlendWindowOpensAndBrowsesClips) {
     CHECK(invoke("Open Asset"));
     CHECK(bench.window.notices == 2);
     CHECK(ShowsAs(bench.window.notice, "The animation clip could not be opened"));
+}
+
+// Asset Browser 탭은 놓을 수 있는 클립만 보이고, 밖으로 끌 수 있다. 두 번 누르면 연다.
+TEST(EditorAnimation_BlendWindowListsUsableClips) {
+    WindowBench bench;
+    REQUIRE(bench.ready && bench.pickers == 1 && !bench.picksSkeleton);
+    const AssetPickerConfig& config = bench.picked;
+    CHECK(config.allowDragging && !config.focusSearch && config.view == AssetPickerViewMode::List);
+    CHECK(config.selection == AssetPickerSelectionMode::Multi);
+    REQUIRE(bench.assets.MakeClip("/Game/Horse_Run", ExtraId, OtherSkeletonId));
+    CHECK(config.filter.Execute(FixedId(JogId)) && !config.filter.Execute(FixedId(ExtraId)));
+
+    // 에셋이 늘거나 표본의 가산 종류가 바뀌면 다시 거른다. 다른 편집에는 그대로다.
+    REQUIRE(bench.screen.Paint());
+    const int32 refreshes = bench.pickerRefreshes;
+    CHECK(refreshes >= 1);
+    REQUIRE(bench.Place(1, 400.0f));
+    CHECK(bench.pickerRefreshes == refreshes);
+    REQUIRE(bench.RemoveSamples());
+    CHECK(bench.pickerRefreshes > refreshes);
+
+    // 클립의 편집기가 없어 알린다.
+    const AssetId clips[] = {FixedId(JogId)};
+    config.onConfirmed.Execute(clips);
+    CHECK(bench.window.notices == 1);
+    CHECK(ShowsAs(bench.window.notice, "The animation clip could not be opened"));
+
+    // 놓은 창은 아무것도 보이지 않는다.
+    bench.editor->Release();
+    CHECK(!config.filter.Execute(FixedId(JogId)));
 }
 
 TEST(EditorAnimation_BlendStatusSummary) {

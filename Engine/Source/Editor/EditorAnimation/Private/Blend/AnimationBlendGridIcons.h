@@ -22,5 +22,7 @@ inline constexpr ui::VectorImageKey BlendNames =
     ui::VectorImageKey::FromPath("AnimationBlend/Names");
 inline constexpr ui::VectorImageKey BlendStretch =
     ui::VectorImageKey::FromPath("AnimationBlend/Stretch");
+// 표본을 잰 자리로 옮긴다(UE "Icons.ArrowRight").
+inline constexpr ui::VectorImageKey BlendMove = ui::VectorImageKey::FromPath("AnimationBlend/Move");
 
 } // namespace rocks::editor::icons

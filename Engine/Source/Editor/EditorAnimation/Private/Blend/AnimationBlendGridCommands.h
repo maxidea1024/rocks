@@ -7,6 +7,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Inspector/InspectorLayoutBuilder.h>
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
 #include <UiFramework/Application/Platform.h>
@@ -26,6 +27,7 @@ namespace rocks::editor {
 
 class AnimationBlendEdits;
 class AnimationBlendGrid;
+class AnimationBlendSampleCells;
 class EditorCommands;
 
 // 블렌드 격자의 표본 명령(Delete, Copy, Cut, Paste)과 오른쪽 메뉴, 두 번 누르기다(Docs/Design/
@@ -54,6 +56,9 @@ public:
         // 표본의 클립을 연다, Asset Browser에서 보인다. 없으면 그 항목이 꺼진다.
         AssetHandler openAsset{};
         AssetHandler browseAsset{};
+        // 메뉴 안에서 표본의 값을 고치는 칸과 그 재료다. samples가 없으면 명령만 보인다.
+        SharedPtr<AnimationBlendSampleCells> samples{};
+        InspectorRowUi rowUi{};
         // 클립보드를 쓰거나 읽지 못한 까닭이다(없어도 된다). 편집의 실패는 edits가 알린다.
         Delegate<void(const Text&)> onNotice{};
     };
@@ -92,6 +97,8 @@ private:
     Result<SharedPtr<ui::Element>> MakeMenu() noexcept;
     void AddAssetEntry(ui::MenuBuilder& menu, TextLiteral label, const AssetHandler& handler,
                        AssetId clip) noexcept;
+    // 표본의 값 칸을 메뉴의 맨 위에 더한다. 만들지 못하면 Warning이고 메뉴는 그대로 열린다.
+    void AddSampleFields(ui::MenuBuilder& menu, uint32 sample) noexcept;
     bool Copy() noexcept;
     void Remove(StringView title) noexcept;
     void Paste(const Optional<Vec2d>& at) noexcept;

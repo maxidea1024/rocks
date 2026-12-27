@@ -146,10 +146,13 @@ struct BlendEditorBench {
         auto madeRoot = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
         auto madeList = SharedPtr<ui::NotificationList>::TryMake(
             allocator, allocator, screen.MakeShaper(), ui::Platform{});
-        auto madeDetails = extensions.RegisterAssetDetails(
-            {.make = AssetDetailsFactory::CreateLambda(
-                 [this](const AssetDetailsArgs&) noexcept { return MakeDetails(); }),
-             .lease = {}});
+        auto madeDetails =
+            extensions.RegisterAssetDetails({.make = AssetDetailsFactory::CreateLambda(
+                                                 [this](const AssetDetailsArgs& args) noexcept {
+                                                     hasLayout = args.instanceLayouts.Size() == 1;
+                                                     return MakeDetails();
+                                                 }),
+                                             .lease = {}});
         auto madePicker = extensions.RegisterAssetPicker(
             {.make = AssetPickerFactory::CreateLambda(
                  [this](const AssetPickerArgs&, AssetPickerConfig&& config) noexcept {
@@ -195,6 +198,11 @@ struct BlendEditorBench {
         picksSkeleton = config.types.Size() == 1 && config.types[0] == ObjectTypeIdOf<Skeleton>();
         picked = Move(config);
         picked.types = {};
+        if (picked.refresh != nullptr) {
+            *picked.refresh =
+                AssetPickerRefresh::CreateLambda([this]() noexcept { ++pickerRefreshes; });
+        }
+
         auto frame = SharedPtr<ui::Frame>::TryMake(screen.allocator, screen.allocator);
         return frame
                    ? Result<SharedPtr<ui::Element>>::Success(SharedPtr<ui::Element>(frame.Value()))
@@ -231,9 +239,12 @@ struct BlendEditorBench {
     ShellExtensionToken picker;
     AssetPickerConfig picked{};
     int32 pickers = 0;
+    int32 pickerRefreshes = 0;
     int32 detailsMade = 0;
     int32 detailsReleased = 0;
     bool picksSkeleton = false;
+    // 속성 화면에 창의 배치를 걸었는지다.
+    bool hasLayout = false;
     bool ready = false;
 };
 

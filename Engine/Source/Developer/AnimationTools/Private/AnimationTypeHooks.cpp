@@ -7,6 +7,7 @@
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Composition/AnimationComposition.h>
 #include <Animation/Skeleton.generated.h>
+#include <AnimationTools/AnimationAdditiveTag.h>
 #include <AnimationTools/AnimationNameEditing.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Base/Compiler.h>
@@ -258,7 +259,7 @@ Result<void> CompositionTags(const AssetTypeHookContext& context, AssetTagSink& 
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-// 클립의 커브·이벤트·동기 마커 이름이다.
+// 클립의 가산 종류와 커브·이벤트·동기 마커 이름이다.
 Result<void> ClipTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
     if (auto base = context.CallBaseTags(sink); !base) {
         return base;
@@ -275,6 +276,12 @@ Result<void> ClipTags(const AssetTypeHookContext& context, AssetTagSink& sink) n
     }
 
     const AnimationClip& clip = *value.Value();
+    if (auto added =
+            sink.Add(AnimationAdditiveTagKey, AnimationAdditiveTagValue(clip.additive.type));
+        !added) {
+        return added;
+    }
+
     return AddKindTags(context, sink, [&clip](AnimationNameKind kind, Array<Name>& names) noexcept {
         return CollectClipNames(clip, kind, names);
     });

@@ -307,6 +307,87 @@ TEST(EditorAnimation_BlendEditsReadClipProblems) {
     CHECK(bench.edits.Samples().Size() == 2 && bench.StoredClips() == 2);
 }
 
+// 목록을 거를 때는 패키지를 열지 않는다. 닫힌 클립은 색인을 본다.
+TEST(EditorAnimation_BlendEditsCouldUse) {
+    EditsBench bench;
+    REQUIRE(bench.ready);
+    const auto lean = [](AnimationClip& clip) noexcept {
+        clip.additive.type = AdditiveType::LocalSpace;
+        return true;
+    };
+    REQUIRE(bench.MakeClip("/Game/Horse_Run", ExtraId, OtherSkeletonId) &&
+            bench.MakeClip("/Game/Lean", ExtraId + 1, SkeletonId, lean));
+    AnimationBlendEdits& edits = bench.edits;
+    for (const bool isOpen : {true, false}) {
+        CHECK(edits.CouldUse(FixedId(JogId), {}) && edits.CouldUse(FixedId(JogId), 1));
+        CHECK(!edits.CouldUse(FixedId(ExtraId), {}));
+        CHECK(!edits.CouldUse(FixedId(ExtraId + 1), {}));
+        for (const uint64 id : {JogId, ExtraId, ExtraId + 1}) {
+            REQUIRE(!isOpen || bench.Packages().Close(FixedId(id)));
+            CHECK(bench.Packages().Find(FixedId(id)) == nullptr);
+        }
+    }
+
+    CHECK(!edits.CouldUse({}, {}) && !edits.CouldUse(FixedId(0x9999), {}));
+    CHECK(!edits.CouldUse(FixedId(SkeletonId), {}) && !edits.CouldUse(FixedId(BlendId), {}));
+    // 표본이 하나면 그 표본의 클립은 가산 종류를 바꿀 수 있다.
+    REQUIRE(edits.RemoveSample("Remove", 1));
+    CHECK(edits.CouldUse(FixedId(ExtraId + 1), 0) && !edits.CouldUse(FixedId(ExtraId + 1), {}));
+    // 표본이 없으면 가산 종류를 가리지 않는다.
+    REQUIRE(edits.RemoveSample("Remove", 0));
+    CHECK(edits.CouldUse(FixedId(ExtraId + 1), {}) && !edits.CouldUse(FixedId(ExtraId), {}));
+    edits.Release();
+    CHECK(!edits.CouldUse(FixedId(JogId), {}));
+}
+
+TEST(EditorAnimation_BlendEditsReplaceClip) {
+    EditsBench bench;
+    REQUIRE(bench.ready && bench.MakeClip("/Game/Horse_Run", ExtraId, OtherSkeletonId));
+    AnimationBlendEdits& edits = bench.edits;
+    REQUIRE(bench.Packages().Close(FixedId(JogId)));
+    REQUIRE(edits.ReplaceClip(1, FixedId(JogId)));
+    // 닫힌 클립은 열고, 쓰지 않게 된 클립은 뺀다.
+    CHECK(edits.SampleClip(1) == FixedId(JogId) && bench.StoredClips() == 2);
+    CHECK(edits.Samples()[1].position.x == 300.0f);
+    CHECK(edits.ReplaceClip(1, FixedId(ExtraId)).Error() == ErrorCode::InvalidArgument);
+    CHECK(!edits.ReplaceClip(1, FixedId(0x9999)) && !edits.ReplaceClip(7, FixedId(RunId)));
+    CHECK(bench.failures == 3 && edits.SampleClip(1) == FixedId(JogId));
+
+    const auto frames = edits.SampleFrames(1);
+    REQUIRE(frames.HasValue());
+    CHECK(frames->rate == 30.0 && frames->last == 30 && frames->length == 1.0);
+    CHECK(!edits.SampleFrames(2));
+}
+
+TEST(EditorAnimation_BlendEditsEditAsset) {
+    EditsBench bench;
+    REQUIRE(bench.ready);
+    AnimationBlendEdits& edits = bench.edits;
+    const auto smooth = AnimationBlendAssetEdit::CreateLambda([](AnimationBlend& blend) noexcept {
+        blend.weightSpeed = 3.0f;
+        return Result<void>::Success();
+    });
+    const auto stored = [&edits]() noexcept {
+        float speed = -1.0f;
+        CHECK(edits.ReadBlend(Delegate<void(const AnimationBlend&)>::CreateLambda(
+            [&speed](const AnimationBlend& blend) noexcept { speed = blend.weightSpeed; })));
+        return speed;
+    };
+    const float before = stored();
+    const usize records = bench.History().UndoCount();
+    REQUIRE(edits.EditAsset("Smooth", smooth));
+    CHECK(stored() == 3.0f && bench.History().UndoCount() == records + 1);
+    REQUIRE(bench.History().Undo());
+    CHECK(stored() == before);
+
+    REQUIRE(edits.BeginEdit(MoveLabel()));
+    CHECK(edits.EditAsset("Smooth", smooth).Error() == ErrorCode::Busy);
+    edits.EndEdit(false);
+    bench.document->SetReadOnly(true);
+    CHECK(edits.EditAsset("Smooth", smooth).Error() == ErrorCode::PermissionDenied);
+    CHECK(stored() == before && bench.failures == 2);
+}
+
 TEST(EditorAnimation_BlendEditsCopyAndPaste) {
     EditsBench bench;
     REQUIRE(bench.ready);

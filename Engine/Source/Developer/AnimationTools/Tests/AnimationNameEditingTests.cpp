@@ -1,4 +1,5 @@
 #include <Animation/Tests/ClipTestSupport.h>
+#include <AnimationTools/AnimationAdditiveTag.h>
 #include <AnimationTools/AnimationNameEditing.h>
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <AnimationTools/NameReplacePlan.h>
@@ -273,7 +274,10 @@ TEST(AnimationNameEditing_TagsNames) {
         AssetTagSink none(env.allocator);
         REQUIRE(collect(clip, ClipType(), 0x7a0, none) &&
                 collect(skeleton, SkeletonType(), 0x7a1, none));
-        CHECK(none.Tags().IsEmpty());
+        // 이름이 없어도 클립의 가산 종류는 남는다.
+        REQUIRE(none.Tags().Size() == 1u);
+        CHECK(none.Tags()[0].key.View() == AnimationAdditiveTagKey &&
+              none.Tags()[0].value.View() == AnimationAdditiveTagValue(AdditiveType::None));
     }
 
     REQUIRE(asset_test::WithBorrow<AnimationClip>(source, clip, [&](AnimationClip& value) noexcept {
@@ -285,19 +289,22 @@ TEST(AnimationNameEditing_TagsNames) {
         marker.name = Intern(*source.Names(), "Foot_L");
         ClipCurve curve(source.ObjectAllocator());
         curve.name = Intern(*source.Names(), "Smile");
+        value.additive.type = AdditiveType::MeshSpaceRotation;
         return value.events.TryPushBack(Move(event)) && value.events.TryPushBack(Move(again)) &&
                value.syncMarkers.TryPushBack(marker) &&
                value.source.curves.TryPushBack(Move(curve));
     }));
     AssetTagSink sink(env.allocator);
     REQUIRE(collect(clip, ClipType(), 0x7a0, sink));
-    REQUIRE(sink.Tags().Size() == 3u);
-    CHECK(sink.Tags()[0].key.View() == AnimationNameTagKey(AnimationNameKind::Curve) &&
-          sink.Tags()[0].value.View() == "Smile");
-    CHECK(sink.Tags()[1].key.View() == AnimationNameTagKey(AnimationNameKind::Notify) &&
-          sink.Tags()[1].value.View() == "Step");
-    CHECK(sink.Tags()[2].key.View() == AnimationNameTagKey(AnimationNameKind::SyncMarker) &&
-          sink.Tags()[2].value.View() == "Foot_L");
+    REQUIRE(sink.Tags().Size() == 4u);
+    CHECK(sink.Tags()[0].key.View() == AnimationAdditiveTagKey &&
+          sink.Tags()[0].value.View() == "MeshSpaceRotation");
+    CHECK(sink.Tags()[1].key.View() == AnimationNameTagKey(AnimationNameKind::Curve) &&
+          sink.Tags()[1].value.View() == "Smile");
+    CHECK(sink.Tags()[2].key.View() == AnimationNameTagKey(AnimationNameKind::Notify) &&
+          sink.Tags()[2].value.View() == "Step");
+    CHECK(sink.Tags()[3].key.View() == AnimationNameTagKey(AnimationNameKind::SyncMarker) &&
+          sink.Tags()[3].value.View() == "Foot_L");
 
     REQUIRE(asset_test::WithBorrow<Skeleton>(source, skeleton, [&](Skeleton& value) noexcept {
         SkeletonCurveInfo curve(source.ObjectAllocator());

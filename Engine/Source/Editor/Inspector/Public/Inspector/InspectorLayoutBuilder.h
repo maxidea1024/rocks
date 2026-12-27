@@ -52,9 +52,10 @@ inline constexpr usize InspectorMaxSectionRows = 16;
 inline constexpr usize InspectorMaxObjectFields = MaxClassSubobjects;
 
 // 짓기 한 번의 사용자 정의 행 수(묶음 자식 포함)·묶음 수 상한이다(29장 ST6d 세부 6 ST6d4 — 넘으면
-// CapacityExceeded). 행 상한은 LOD 8 × 섹션 64를 넘는다.
-inline constexpr usize InspectorMaxCustomRows = 1024;
-inline constexpr usize InspectorMaxCustomGroups = 256;
+// CapacityExceeded). 표본이 256개인 애니메이션 블렌드(표본마다 묶음 하나와 여덟 행)가 모두
+// 들어간다.
+inline constexpr usize InspectorMaxCustomRows = 2560;
+inline constexpr usize InspectorMaxCustomGroups = 320;
 
 // 사용자 정의 행 하나의 메뉴 항목 수 상한이다(29장 ST6d6 — 넘으면 CapacityExceeded).
 inline constexpr usize InspectorMaxRowMenuItems = 16;

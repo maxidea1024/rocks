@@ -314,6 +314,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
      - `AssetPickerSelectionMode selection = Multi`(Single·Multi), `AssetPickerViewMode view = Tile`(Tile·List).
      - `AssetId initialSelection`. 빈 고름 항목(UE `bAllowNullSelection`, 기본 거짓)은 쓰는 곳이 없어 후속이다(Inspector는 Clear가 지운다).
      - `bool focusSearch = true`.
+     - `bool allowDragging = false`, `AssetPickerRefresh* refresh = nullptr` — 밖으로 끌기와 다시 거르기(애니메이션 블렌드 10.2절).
      - `AssetPickerCallback onSelected`·`onConfirmed`(`Delegate<void(Span<const AssetId>)>` — 고름이 바뀜·두 번 누르기/Enter).
    - `AssetPicker`(AssetBrowser private `Picker/AssetPicker.h`)는 Element다. 다른 모듈은 셸 공장(ST8d5b)으로만 만든다. 자기 `AssetBrowserModel`을 쥐고 색인 Revision이 바뀌면 다시 만든다(고름 유지).
      - 모양: [검색 상자] / [타일·목록] / [항목 수 줄]. 검색은 Asset Browser와 같은 이름 부분 일치다. 마운트는 전부(`/Engine` 포함 — 엔진 기본 에셋을 고를 수 있게, UE는 설정이 켤 때만)다. 폴더 카드는 없다.

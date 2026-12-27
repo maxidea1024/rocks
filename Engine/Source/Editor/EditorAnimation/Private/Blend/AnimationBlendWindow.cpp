@@ -5,10 +5,12 @@
 #include "AnimationBlendWindow.h"
 
 #include "../EditorAnimationLog.h"
+#include "AnimationBlendDetails.h"
 #include "AnimationBlendDropTarget.h"
 #include "AnimationBlendGrid.h"
 #include "AnimationBlendGridCommands.h"
 #include "AnimationBlendIssueTexts.h"
+#include "AnimationBlendSampleCells.h"
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
@@ -38,12 +40,14 @@ namespace rocks::editor {
 
 namespace animation_blend_window {
 
-// Asset Details 탭의 몫이다(10.2절).
+// 양옆 기둥의 몫이다(10.2절).
 constexpr float DetailsShare = 0.25f;
+constexpr float ClipsShare = 0.2f;
 // 까닭을 읽을 만큼 알림을 둔다(초).
 constexpr float NoticeSeconds = 5.0f;
 constexpr TextLiteral GridText = Loc("AnimationBlendEditor.Tab.Grid", "Blend Grid");
 constexpr TextLiteral DetailsText = Loc("AnimationBlendEditor.Tab.Details", "Asset Details");
+constexpr TextLiteral ClipsText = Loc("AnimationBlendEditor.Tab.AssetBrowser", "Asset Browser");
 
 constexpr TextLiteral ReadyText =
     Loc("AnimationBlendEditor.Status.Ready", "Ready",
@@ -117,7 +121,7 @@ Optional<Vec2d> CenterOf(Span<const AnimationBlendAxis> axes) noexcept {
 } // namespace animation_blend_window
 
 AnimationBlendWindow::AnimationBlendWindow(Allocator& allocator) noexcept
-    : allocator_(allocator), edits_(allocator), measurements_(allocator) {
+    : allocator_(allocator), edits_(allocator), measurements_(allocator), cells_(allocator) {
 }
 
 AnimationBlendWindow::~AnimationBlendWindow() noexcept {
@@ -140,10 +144,24 @@ Result<void> AnimationBlendWindow::Build(const AnimationBlendWindowArgs& args) n
     blend_ = details.object;
     Result<void> built = BuildGrid(args);
     if (built) {
-        auto made = args.extensions->MakeAssetDetails(details);
+        AssetDetailsArgs shown;
+        shown.allocator = details.allocator;
+        shown.document = details.document;
+        shown.commands = details.commands;
+        shown.object = details.object;
+        shown.assets = details.assets;
+        shown.browsing = details.browsing;
+        shown.kinds = details.kinds;
+        shown.thumbnails = details.thumbnails;
+        shown.shaper = details.shaper;
+        shown.instanceLayouts = layout_->Layouts();
+        auto made = args.extensions->MakeAssetDetails(shown);
         if (made) {
             details_ = Move(made.Value());
-            built = BuildDocks();
+            built = BuildClips();
+            if (built) {
+                built = BuildDocks();
+            }
         } else {
             built = Result<void>::Failure(made.Error());
         }
@@ -174,6 +192,10 @@ Result<void> AnimationBlendWindow::BuildGrid(const AnimationBlendWindowArgs& arg
     }
 
     measurements_.Start(packages, blend_);
+    if (auto made = BuildDetails(); !made) {
+        return made;
+    }
+
     auto grid = SharedPtr<AnimationBlendGrid>::TryMake(allocator_, allocator_, shaper_);
     auto commands = SharedPtr<AnimationBlendGridCommands>::TryMake(allocator_, allocator_);
     auto drops = SharedPtr<AnimationBlendDropTarget>::TryMake(allocator_, allocator_);
@@ -205,6 +227,14 @@ Result<void> AnimationBlendWindow::BuildGrid(const AnimationBlendWindowArgs& arg
                  AssetHandler::CreateLambda([this](AssetId clip) noexcept { OpenClip(clip); }),
              .browseAsset =
                  AssetHandler::CreateLambda([this](AssetId clip) noexcept { BrowseClip(clip); }),
+             .samples = samples_,
+             .rowUi = {.shaper = shaper_,
+                       .platform = args.platform,
+                       .fontSize = ui::SmallFontSize,
+                       .assets = {.assets = details.assets,
+                                  .browsing = details.browsing,
+                                  .kinds = details.kinds,
+                                  .thumbnails = details.thumbnails}},
              .onNotice = Delegate<void(const Text&)>::CreateLambda(noticed)});
         !started) {
         return started;
@@ -217,6 +247,74 @@ Result<void> AnimationBlendWindow::BuildGrid(const AnimationBlendWindowArgs& arg
          .packages = &packages,
          .view = SharedPtr<AnimationBlendGridView>(grid_, &grid_->View()),
          .onNotice = AnimationBlendDropTarget::NoticeHandler::CreateLambda(noticed)});
+}
+
+Result<void> AnimationBlendWindow::BuildDetails() noexcept {
+    using namespace animation_blend_window;
+    auto samples = SharedPtr<AnimationBlendSampleCells>::TryMake(allocator_, allocator_);
+    auto layout = SharedPtr<AnimationBlendDetails>::TryMake(allocator_, allocator_);
+    if (!samples || !layout) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    analyzer_.Start({.edits = &edits_,
+                     .measurements = &measurements_,
+                     .onNotice = Delegate<void(const Text&)>::CreateLambda(
+                         [this](const Text& reason) noexcept { Notify(reason, {}, true); })});
+    samples_ = Move(samples.Value());
+    samples_->Start(
+        {.edits = &edits_,
+         .analyzer = &analyzer_,
+         .cells = &cells_,
+         .onRefused = Delegate<void(ErrorCode)>::CreateLambda([this](ErrorCode error) noexcept {
+             Notify(Text(EditFailedText), AnimationBlendEditErrorText(error), true);
+         }),
+         .onAdded = Delegate<void(uint32)>::CreateLambda(
+             [this](uint32 sample) noexcept { SelectSample(sample); })});
+    layout_ = Move(layout.Value());
+    layout_->Start({.edits = &edits_,
+                    .analyzer = &analyzer_,
+                    .cells = &cells_,
+                    .samples = samples_,
+                    .selected = Delegate<Optional<uint32>()>::CreateLambda(
+                        [this]() noexcept -> Optional<uint32> {
+                            return grid_ ? grid_->View().Selected() : Optional<uint32>();
+                        }),
+                    .select = Delegate<void(uint32)>::CreateLambda(
+                        [this](uint32 sample) noexcept { SelectSample(sample); })});
+    return Result<void>::Success();
+}
+
+Result<void> AnimationBlendWindow::BuildClips() noexcept {
+    if (browsing_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const TypeId types[] = {ObjectTypeIdOf<AnimationClip>()};
+    listedIndex_ = session_->Revision();
+    listedAdditive_ = edits_.FindAdditiveType({});
+    // 탭의 내용은 창보다 오래 남을 수 있다.
+    const SharedPtr<AnimationBlendWindow> self = SharedFromThis();
+    auto made = browsing_->MakeAssetPicker(
+        {.types = types,
+         .filter = AssetPickerFilter::CreateWeakLambda(
+             self, [this](AssetId clip) noexcept { return edits_.CouldUse(clip, {}); }),
+         .view = AssetPickerViewMode::List,
+         .focusSearch = false,
+         .allowDragging = true,
+         .refresh = &refreshClips_,
+         .onConfirmed = AssetPickerCallback::CreateWeakLambda(
+             self, [this](Span<const AssetId> clips) noexcept {
+                 for (const AssetId& clip : clips) {
+                     OpenClip(clip);
+                 }
+             })});
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    clips_ = Move(made.Value());
+    return Result<void>::Success();
 }
 
 Result<void> AnimationBlendWindow::BuildDocks() noexcept {
@@ -232,8 +330,11 @@ Result<void> AnimationBlendWindow::BuildDocks() noexcept {
         ui::MakeDockTabSpawner(allocator_, shaper_, GridText, SharedPtr<ui::Element>(grid_));
     auto details =
         ui::MakeDockTabSpawner(allocator_, shaper_, DetailsText, details_.element, details_.lease);
-    if (!grid || !details) {
-        return Result<void>::Failure(!grid ? grid.Error() : details.Error());
+    auto clips = ui::MakeDockTabSpawner(allocator_, shaper_, ClipsText, clips_);
+    if (!grid || !details || !clips) {
+        return Result<void>::Failure(!grid      ? grid.Error()
+                                     : !details ? details.Error()
+                                                : clips.Error());
     }
 
     Result<void> ready = area.RegisterSpawner(AnimationBlendGridTab, Text(GridText), {},
@@ -247,9 +348,23 @@ Result<void> AnimationBlendWindow::BuildDocks() noexcept {
         ready = area.SetTabIcon(AnimationBlendDetailsTab, panel_icons::Details);
     }
 
-    // 격자 화면이 남은 자리를 쓰고(탭 줄 숨김) Asset Details가 왼쪽 기둥이다.
+    if (ready) {
+        ready = area.RegisterSpawner(AnimationBlendAssetBrowserTab, Text(ClipsText), {},
+                                     ui::DockRole::Panel, true, true, Move(clips.Value()));
+    }
+
+    if (ready) {
+        ready = area.SetTabIcon(AnimationBlendAssetBrowserTab, ui::icons::BrowseContent);
+    }
+
+    // 격자 화면이 남은 자리를 쓰고(탭 줄 숨김) 양옆이 Asset Details와 Asset Browser다. 나중에 붙인
+    // 것의 몫이 전체에 대한 것이다.
     if (ready) {
         ready = area.OpenTab(AnimationBlendGridTab);
+    }
+
+    if (ready) {
+        ready = area.DockAtEdge(AnimationBlendAssetBrowserTab, ui::DockSide::Right, ClipsShare);
     }
 
     if (ready) {
@@ -283,6 +398,19 @@ void AnimationBlendWindow::Release() noexcept {
         drops_->Stop();
     }
 
+    // 칸이 끌던 묶음을 닫고 edits_를 놓는다.
+    if (samples_) {
+        samples_->Release();
+    }
+
+    if (layout_) {
+        layout_->Release();
+    }
+
+    cells_.Clear();
+    analyzer_.Release();
+    refreshClips_.Unbind();
+    clips_.Reset();
     if (grid_) {
         grid_->SetOnMoveRefused({});
         grid_->SetSource(nullptr);
@@ -371,9 +499,18 @@ void AnimationBlendWindow::ShowIssue(const Optional<uint32>& sample) noexcept {
     }
 
     if (sample) {
-        grid_->View().Refresh();
-        grid_->View().Select(sample);
+        SelectSample(*sample);
     }
+}
+
+void AnimationBlendWindow::SelectSample(uint32 sample) noexcept {
+    if (isReleased_ || !grid_) {
+        return;
+    }
+
+    // 화면이 새 표본을 읽은 뒤에 고른다.
+    grid_->View().Refresh();
+    grid_->View().Select(sample);
 }
 
 void AnimationBlendWindow::StartWatching() noexcept {
@@ -383,7 +520,7 @@ void AnimationBlendWindow::StartWatching() noexcept {
     }
 
     auto timer = app->StartFrameTimer(
-        docks_, Delegate<void(double)>::CreateLambda([this](double) noexcept { WatchStatus(); }));
+        docks_, Delegate<void(double)>::CreateLambda([this](double) noexcept { Watch(); }));
     if (!timer) {
         Log::Warning(LogEditorAnimation, "The blend editor cannot follow its issues ({Error})",
                      ErrorCodeName(timer.Error()));
@@ -393,8 +530,23 @@ void AnimationBlendWindow::StartWatching() noexcept {
     watch_ = Move(timer.Value());
 }
 
-void AnimationBlendWindow::WatchStatus() noexcept {
+void AnimationBlendWindow::Watch() noexcept {
     const uint64 revision = edits_.Revision();
+    if (const Optional<uint32>& selected = grid_->View().Selected();
+        revision != followed_ || !(selected == followedSample_)) {
+        followed_ = revision;
+        followedSample_ = selected;
+        cells_.Refresh();
+        layout_->Refresh();
+    }
+
+    if (const Optional<AdditiveType> additive = edits_.FindAdditiveType({});
+        session_->Revision() != listedIndex_ || !(additive == listedAdditive_)) {
+        listedIndex_ = session_->Revision();
+        listedAdditive_ = additive;
+        refreshClips_.ExecuteIfBound();
+    }
+
     if (revision == watched_) {
         return;
     }

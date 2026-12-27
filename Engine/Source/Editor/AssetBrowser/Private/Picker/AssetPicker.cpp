@@ -4,6 +4,7 @@
 #include "../AssetBrowserLog.h"
 #include "../Views/AssetBrowserAssetSource.h"
 #include "../Views/AssetBrowserClipboard.h"
+#include "../Views/AssetBrowserDragStart.h"
 #include "../Views/AssetBrowserScrollPanel.h"
 #include "../Views/AssetBrowserTexts.h"
 #include "../Views/AssetBrowserViewMetrics.h"
@@ -12,6 +13,7 @@
 #include <AssetDatabase/AssetService.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
@@ -76,6 +78,18 @@ Result<void> AssetPicker::Initialize(AssetPickerConfig&& config) noexcept {
     config_.types = {};
     if (auto built = BuildParts(); !built) {
         return built;
+    }
+
+    if (config_.refresh != nullptr) {
+        auto token = SharedPtr<LifetimeToken>::TryMake(allocator_);
+        if (!token) {
+            return Result<void>::Failure(token.Error());
+        }
+
+        token_ = Move(token.Value());
+        *config_.refresh =
+            AssetPickerRefresh::CreateWeakLambda(token_, [this]() noexcept { RefreshList(); });
+        config_.refresh = nullptr;
     }
 
     initialized_ = true;
@@ -177,6 +191,11 @@ Result<void> AssetPicker::BuildParts() noexcept {
         }));
     list.SetOnItemDoubleClicked(
         Delegate<void(uint64)>::CreateLambda([self](uint64) noexcept { self->Confirm(); }));
+    if (config_.allowDragging) {
+        list.SetOnRowDragDetected(
+            ui::ListView::RowDragHandler::CreateRaw(this, &AssetPicker::BeginAssetDrag));
+    }
+
     footer.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     stack_ = stack.Value();
     searchBox_ = search.Value();
@@ -300,6 +319,39 @@ void AssetPicker::Refresh() noexcept {
     }
 }
 
+void AssetPicker::RefreshList() noexcept {
+    RebuildIfStale();
+    Refresh();
+}
+
+ui::PointerReply AssetPicker::BeginAssetDrag(uint64 key, const ui::PointerEvent&) noexcept {
+    if (!view_) {
+        return {};
+    }
+
+    const bool isSelected = view_->IsSelected(key);
+    Array<AssetDragItem> items(allocator_);
+    StringView name;
+    for (const uint64 shownKey : shown_) {
+        const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(shownKey);
+        const bool isDragged = isSelected ? view_->IsSelected(shownKey) : shownKey == key;
+        if (!isDragged || !entry.IsValid()) {
+            continue;
+        }
+
+        const AssetBrowserItem& item = model_.ItemAt(entry.index);
+        if (!items.TryPushBack(
+                {.path = item.path.View(), .asset = item.id, .type = model_.Type(item.type).id})) {
+            Log::Warning(LogAssetBrowser, "The asset picker could not start a drag");
+            return {};
+        }
+
+        name = item.Name();
+    }
+
+    return StartAssetDrag(allocator_, shaper_, items.View(), name);
+}
+
 AssetId AssetPicker::AssetIdOf(uint64 key) const noexcept {
     return FindAssetOfViewKey(model_, key);
 }
@@ -358,8 +410,7 @@ void AssetPicker::SetSearch(StringView text) noexcept {
         return;
     }
 
-    RebuildIfStale();
-    Refresh();
+    RefreshList();
 }
 
 Result<void> AssetPicker::SelectAsset(AssetId id) noexcept {

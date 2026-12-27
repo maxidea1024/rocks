@@ -14,6 +14,8 @@ namespace rocks::editor {
 using AssetPickerFilter = Delegate<bool(AssetId)>;
 // 에셋 선택기 고름 알림이다(보기 순서 id — 호출 동안만 산다).
 using AssetPickerCallback = Delegate<void(Span<const AssetId>)>;
+// 에셋 선택기의 목록을 다시 거르게 한다(UE FRefreshAssetViewDelegate).
+using AssetPickerRefresh = Delegate<void()>;
 
 // 에셋 선택기 설정이다(Docs/Design/RocksStrata 33.13절 3 — UE FAssetPickerConfig). 셸
 // ShellAssetBrowsing::MakeAssetPicker로 선택기를 만드는 쪽(Inspector 에셋 칸·Open Level 대화상자)이
@@ -36,6 +38,13 @@ struct AssetPickerConfig {
     AssetId initialSelection{};
     // 열릴 때 검색 상자에 초점을 줄지다(UE bFocusSearchBoxWhenOpened).
     bool focusSearch = true;
+    // 보이는 에셋을 다른 화면으로 끌 수 있는지다(UE bAllowDragging — UE의 기본값은 참이다). 끌면
+    // AssetDragOperation이고, 여럿을 골랐으면 모두 실린다. 메뉴와 대화상자에서는 끌 곳이 없다.
+    bool allowDragging = false;
+    // null이 아니면 선택기가 만들어질 때 채운다(UE RefreshAssetViewDelegates). filter의 답이 바뀌면
+    // 부른다. 색인이 바뀐 것도 이때 본다. 선택기가 사라진 뒤 불러도 된다. 가리킨 것은 만드는 동안만
+    // 쓴다.
+    AssetPickerRefresh* refresh = nullptr;
     // 고름이 바뀜(누름·화살표)과 확정(두 번 누르기·Enter)이다.
     AssetPickerCallback onSelected{};
     AssetPickerCallback onConfirmed{};

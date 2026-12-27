@@ -21,11 +21,11 @@ public sealed class EditorAnimation : EngineModuleRules
     // sample moves of the blend draft. ToolElements, UiFramework, UiCore: the grid view, its tool bar and number fields. Localization: the texts. EditorBackend, AssetDatabase, ObjectRuntime: reading the open blend
     // asset and writing it as one undo record (Docs/Design/AnimationBlend section 10.6.1). AssetRuntime: the key frames of the clips that
     // the blend analysis measures. EditorFramework: the shell extensions and asset kinds, the assets dragged from the Asset Browser and the
-    // shared edit commands (section 10.5.5).
+    // shared edit commands (section 10.5.5). Inspector: the layout of the Asset Details and its asset fields (section 10.6.2).
     protected override string[] PrivateDependencies =>
     [
         "Animation", "AnimationRuntime", "AnimationTools", "ToolElements", "UiFramework", "UiCore", "Localization",
-        "EditorBackend", "AssetDatabase", "ObjectRuntime", "AssetRuntime", "EditorFramework",
+        "EditorBackend", "AssetDatabase", "ObjectRuntime", "AssetRuntime", "EditorFramework", "Inspector",
         "ModuleLoader", "EditorShellApi", "PlatformWindow"
     ];
 }

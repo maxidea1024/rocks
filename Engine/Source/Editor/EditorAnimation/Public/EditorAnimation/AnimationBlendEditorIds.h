@@ -10,6 +10,7 @@ namespace rocks::editor {
 inline constexpr StringView AnimationBlendEditorName = "AnimationBlendEditor";
 inline constexpr StringView AnimationBlendGridTab = "AnimationBlendEditor.Grid";
 inline constexpr StringView AnimationBlendDetailsTab = "AnimationBlendEditor.Details";
+inline constexpr StringView AnimationBlendAssetBrowserTab = "AnimationBlendEditor.AssetBrowser";
 
 // 툴바와 상태 아이콘의 묶음이다.
 inline constexpr StringView AnimationBlendEditorToolBarName =

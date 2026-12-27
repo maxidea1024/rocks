@@ -1,13 +1,17 @@
 #pragma once
 
+#include "AnimationBlendAnalyzer.h"
+#include "AnimationBlendCells.h"
 #include "AnimationBlendEdits.h"
 #include "AnimationBlendMeasurements.h"
 #include "AnimationBlendStatus.h"
 
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Shell/AssetPickerConfig.h>
 #include <Object/AssetId.h>
 #include <UiFramework/Application/Platform.h>
 
@@ -23,9 +27,11 @@ class UiTimer;
 
 namespace rocks::editor {
 
+class AnimationBlendDetails;
 class AnimationBlendDropTarget;
 class AnimationBlendGrid;
 class AnimationBlendGridCommands;
+class AnimationBlendSampleCells;
 class AssetEditorWindow;
 class AssetKindRegistry;
 class ShellAssetBrowsing;
@@ -41,8 +47,8 @@ struct AnimationBlendWindowArgs {
 };
 
 // 블렌드 편집기 창의 내용이다(Docs/Design/AnimationBlend 10.2절 — UE
-// FAnimationBlendSpaceEditorToolkit). 독 영역에 격자 화면과 Asset Details를 두고, 편집 클래스,
-// 명령, 끌어 놓기를 잇는다. UI 스레드 전용이다.
+// FAnimationBlendSpaceEditorToolkit). 독 영역에 격자 화면, Asset Details, 놓을 수 있는 클립의 Asset
+// Browser를 두고, 편집 클래스, 명령, 끌어 놓기를 잇는다. UI 스레드 전용이다.
 //
 // 수명: 독 영역과 탭 내용은 셸 창이 쥔다. 이 객체는 host가 부를 release가 쥐고, 그 뒤 부서진다.
 //
@@ -89,13 +95,19 @@ public:
 
 private:
     Result<void> BuildGrid(const AnimationBlendWindowArgs& args) noexcept;
+    // 표본의 칸과 속성 화면의 배치다. 격자 화면보다 먼저 만든다.
+    Result<void> BuildDetails() noexcept;
+    // 놓을 수 있는 클립만 보이는 에셋 선택기다.
+    Result<void> BuildClips() noexcept;
     Result<void> BuildDocks() noexcept;
-    // 문제가 바뀌면 툴바를 다시 짓게 한다. 격자 탭이 가려져도 돈다.
+    // 프레임마다 값과 고른 표본을 본다. 속성 화면의 칸과 클립 목록을 맞추고, 문제가 바뀌면 툴바를
+    // 다시 짓게 한다. 격자 탭이 가려져도 돈다.
     void StartWatching() noexcept;
-    void WatchStatus() noexcept;
+    void Watch() noexcept;
     Result<void> FillStatusMenu(ui::MenuBuilder& menu) noexcept;
     // 문제가 있는 표본을 고르고, 표본의 문제가 아니면 Asset Details를 보인다.
     void ShowIssue(const Optional<uint32>& sample) noexcept;
+    void SelectSample(uint32 sample) noexcept;
     void OpenClip(AssetId clip) noexcept;
     void BrowseClip(AssetId clip) noexcept;
     void Notify(const Text& title, const Text& detail, bool isFailure) noexcept;
@@ -112,16 +124,28 @@ private:
     // 격자 화면, 명령, 끌어 놓기가 빌린다. 먼저 선언해 나중에 부순다.
     AnimationBlendEdits edits_;
     AnimationBlendMeasurements measurements_;
+    AnimationBlendAnalyzer analyzer_;
+    AnimationBlendCells cells_;
+    SharedPtr<AnimationBlendSampleCells> samples_;
+    SharedPtr<AnimationBlendDetails> layout_;
     SharedPtr<AnimationBlendGrid> grid_;
     SharedPtr<AnimationBlendGridCommands> commands_;
     SharedPtr<AnimationBlendDropTarget> drops_;
     AssetDetailsContent details_{};
+    SharedPtr<ui::Element> clips_;
+    AssetPickerRefresh refreshClips_{};
     SharedPtr<ui::DockManager> docks_;
 
     SharedPtr<ui::UiTimer> watch_;
     // 툴바가 보이는 상태와, 그것을 마지막으로 견준 edits_의 번호다.
     AnimationBlendStatus shown_{};
     uint64 watched_ = 0;
+    // 속성 화면의 칸을 마지막으로 맞춘 번호와 고른 표본이다.
+    uint64 followed_ = 0;
+    Optional<uint32> followedSample_{};
+    // 클립 목록을 마지막으로 거른 에셋 색인의 번호와 표본들의 가산 종류다.
+    uint64 listedIndex_ = 0;
+    Optional<AdditiveType> listedAdditive_{};
     bool isReleased_ = false;
 };
 

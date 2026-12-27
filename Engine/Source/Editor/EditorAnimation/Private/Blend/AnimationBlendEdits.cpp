@@ -8,6 +8,9 @@
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/Blend/AnimationBlend.generated.h>
 #include <Animation/ClipSource.h>
+#include <Animation/Skeleton.generated.h>
+#include <Animation/Skeleton.h>
+#include <AnimationTools/AnimationAdditiveTag.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Base/NumericLimits.h>
 #include <Core/Assert.h>
@@ -31,10 +34,13 @@ namespace animation_blend_edits {
 
 constexpr StringView MoveTitle = "Move Sample";
 constexpr StringView PasteTitle = "Paste Sample";
+constexpr StringView ReplaceClipTitle = "Change Sample Animation";
 
 constexpr TextLiteral MissingClipText =
     Loc("AnimationBlendEditor.Edit.ClipNotFound",
         "The animation clip of the copied sample is not in this project.");
+constexpr TextLiteral ClipGoneText =
+    Loc("AnimationBlendEditor.Edit.ClipGone", "The animation clip is no longer in this project.");
 constexpr TextLiteral BadTextText =
     Loc("AnimationBlendEditor.Edit.BadClipboard", "The clipboard does not contain a blend sample.");
 constexpr TextLiteral NewerTextText =
@@ -251,6 +257,8 @@ Result<void> AnimationBlendEdits::Read() noexcept {
     sources_.Clear();
     frameRates_.Clear();
     issues_.Clear();
+    skeleton_ = {};
+    skeletonAsset_ = {};
     // 읽다가 실패해도 다시 읽을 때를 안다.
     if (auto added = AddSource(args_.blend); !added) {
         return added;
@@ -289,8 +297,17 @@ Result<void> AnimationBlendEdits::Read() noexcept {
                 }
             }
 
-            if (auto added = AddSource(blend.skeleton.Handle()); !added) {
+            skeleton_ = blend.skeleton.Handle();
+            if (auto added = AddSource(skeleton_); !added) {
                 return added;
+            }
+
+            // 풀리지 않는 스켈레톤이면 비워 둔다. 문제로 보인다.
+            if (const auto asset = skeleton_.IsNull()
+                                       ? Result<AssetId>::Failure(ErrorCode::NotFound)
+                                       : AssetOf(skeleton_);
+                asset) {
+                skeletonAsset_ = asset.Value();
             }
 
             usesGrid_ = blend.useGrid;
@@ -402,6 +419,110 @@ AnimationBlendEdits::ReadClip(ObjectHandle clip, AnimationBlendDraftClip& out) c
     return Problem::None;
 }
 
+Optional<AdditiveType>
+AnimationBlendEdits::FindAdditiveType(const Optional<uint32>& sample) const noexcept {
+    // 초안과 같이 앞 번호의 클립이 정한다.
+    const Span<const AnimationBlendSample> samples = read_.Samples();
+    const Span<const AnimationBlendDraftClip> clips = read_.Clips();
+    for (uint32 clip = 0; clip < clips.Size(); ++clip) {
+        for (uint32 index = 0; index < samples.Size(); ++index) {
+            if (!(sample == Optional<uint32>(index)) && samples[index].clip == clip &&
+                math::IsFinite(clips[clip].length) && clips[clip].length >= 0.0) {
+                return clips[clip].additiveType;
+            }
+        }
+    }
+
+    return {};
+}
+
+bool AnimationBlendEdits::CouldUse(AssetId clip, const Optional<uint32>& sample) const noexcept {
+    if (args_.packages == nullptr || clip.IsNull() || skeletonAsset_.IsNull()) {
+        return false;
+    }
+
+    const Optional<AdditiveType> additive = FindAdditiveType(sample);
+    if (args_.packages->Find(clip) != nullptr) {
+        // 이미 열려 있어 여는 일이 없다. 저장하지 않은 값도 본다.
+        const auto handle = OpenAssetObject(*args_.packages, clip);
+        AnimationBlendDraftClip value;
+        return handle && ReadClip(handle.Value(), value) == AnimationBlendClipProblem::None &&
+               (!additive || *additive == value.additiveType);
+    }
+
+    const AssetIndex* const index = args_.packages->Index();
+    const auto entry = index != nullptr
+                           ? index->FindById(clip)
+                           : Result<const AssetIndexEntry*>::Failure(ErrorCode::NotFound);
+    if (!entry) {
+        return false;
+    }
+
+    bool hasSkeleton = false;
+    for (const PackageDependencyEntry& dependency : entry.Value()->dependencies) {
+        hasSkeleton = hasSkeleton || (dependency.asset == skeletonAsset_ &&
+                                      dependency.kind == PackageDependencyKind::Hard);
+    }
+
+    for (const PackageTag& tag : entry.Value()->tags) {
+        if (additive && tag.key.View() == AnimationAdditiveTagKey) {
+            return hasSkeleton && tag.value.View() == AnimationAdditiveTagValue(*additive);
+        }
+    }
+
+    return hasSkeleton;
+}
+
+Optional<AnimationBlendClipFrames> AnimationBlendEdits::SampleFrames(uint32 sample) const noexcept {
+    const Span<const AnimationBlendSample> samples = Samples();
+    const Span<const AnimationBlendDraftClip> clips = Current().Clips();
+    if (sample >= samples.Size() || samples[sample].clip >= clips.Size() ||
+        samples[sample].clip >= frameRates_.Size()) {
+        return {};
+    }
+
+    const double rate = frameRates_[samples[sample].clip];
+    const double length = clips[samples[sample].clip].length;
+    if (!math::IsFinite(rate) || rate <= 0.0 || !math::IsFinite(length) || length < 0.0) {
+        return {};
+    }
+
+    const double last = math::Floor(length * rate + 0.5);
+    return AnimationBlendClipFrames{
+        .rate = rate,
+        .last = static_cast<int32>(math::Min(last, animation_blend_edits::LastFrame)),
+        .length = length};
+}
+
+bool AnimationBlendEdits::ReadBlend(
+    const Delegate<void(const AnimationBlend&)>& read) const noexcept {
+    return args_.packages != nullptr && animation_blend_edits::ReadOpen<AnimationBlend>(
+                                            *args_.packages, args_.blend,
+                                            [&](const AnimationBlend& blend) noexcept {
+                                                read.ExecuteIfBound(blend);
+                                                return Result<void>::Success();
+                                            })
+                                            .IsOk();
+}
+
+Result<void> AnimationBlendEdits::ReadProfileNames(Array<Name>& out) const noexcept {
+    out.Clear();
+    if (args_.packages == nullptr || skeleton_.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    return animation_blend_edits::ReadOpen<Skeleton>(
+        *args_.packages, skeleton_, [&](const Skeleton& skeleton) noexcept {
+            for (const BoneBlendProfile& profile : skeleton.blendProfiles) {
+                if (auto added = out.TryPushBack(profile.name); !added) {
+                    return added;
+                }
+            }
+
+            return Result<void>::Success();
+        });
+}
+
 // ---- 편집 ----
 
 ErrorCode AnimationBlendEdits::Fail(StringView title, ErrorCode error,
@@ -503,6 +624,49 @@ Result<void> AnimationBlendEdits::Edit(StringView title,
     return Result<void>::Success();
 }
 
+Result<void> AnimationBlendEdits::EditAsset(StringView title,
+                                            const AnimationBlendAssetEdit& edit) noexcept {
+    if (isEditing_ || !CanEdit()) {
+        return Result<void>::Failure(
+            Fail(title, isEditing_ ? ErrorCode::Busy : ErrorCode::PermissionDenied));
+    }
+
+    EditorPackageSet& packages = *args_.packages;
+    const ObjectHandle blend = args_.blend;
+    const auto write = RecordedWrite::CreateLambda([&]() noexcept {
+        return WriteObject<AnimationBlend>(
+            packages.Registry(), packages.Access(), blend,
+            [&](AnimationBlend& target) noexcept { return edit.Execute(target); });
+    });
+    if (auto written = EditRecorded(args_.document->History(), packages, title,
+                                    Span<const ObjectHandle>(&blend, 1), write);
+        !written) {
+        return Result<void>::Failure(Fail(title, written.Error()));
+    }
+
+    // 부른 쪽이 바로 새 값을 본다.
+    (void)Revision();
+    return Result<void>::Success();
+}
+
+Result<void> AnimationBlendEdits::ReplaceClip(uint32 sample, AssetId clip) noexcept {
+    using namespace animation_blend_edits;
+    if (isEditing_ || !CanEdit()) {
+        return Result<void>::Failure(
+            Fail(ReplaceClipTitle, isEditing_ ? ErrorCode::Busy : ErrorCode::PermissionDenied));
+    }
+
+    const auto value = OpenForSample(ReplaceClipTitle, clip, Text(ClipGoneText));
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    return Edit(ReplaceClipTitle,
+                AnimationBlendDraftEdit::CreateLambda([&](AnimationBlendDraft& draft) noexcept {
+                    return draft.ReplaceClip(sample, value.Value());
+                }));
+}
+
 Result<void> AnimationBlendEdits::RemoveSample(StringView title, uint32 sample) noexcept {
     return Edit(
         title, AnimationBlendDraftEdit::CreateLambda([sample](AnimationBlendDraft& draft) noexcept {
@@ -532,6 +696,28 @@ Result<ObjectHandle> AnimationBlendEdits::OpenClip(AssetId clip) noexcept {
     return OpenAssetObject(*args_.packages, clip);
 }
 
+Result<AnimationBlendDraftClip> AnimationBlendEdits::OpenForSample(StringView title, AssetId clip,
+                                                                   const Text& missing) noexcept {
+    using namespace animation_blend_edits;
+    using Opened = Result<AnimationBlendDraftClip>;
+    const auto handle = OpenClip(clip);
+    if (!handle) {
+        return Opened::Failure(Fail(title, handle.Error(),
+                                    handle.Error() == ErrorCode::NotFound
+                                        ? missing.Clone()
+                                        : AnimationBlendClipNotOpenedText()));
+    }
+
+    AnimationBlendDraftClip value;
+    if (const auto problem = ReadClip(handle.Value(), value);
+        problem != AnimationBlendClipProblem::None) {
+        return Opened::Failure(
+            Fail(title, ErrorCode::InvalidArgument, AnimationBlendClipProblemText(problem)));
+    }
+
+    return Opened::Success(value);
+}
+
 Result<uint32> AnimationBlendEdits::PasteSample(StringView text, Vec2 position) noexcept {
     using namespace animation_blend_edits;
     using Pasted = Result<uint32>;
@@ -550,19 +736,9 @@ Result<uint32> AnimationBlendEdits::PasteSample(StringView text, Vec2 position) 
             Fail(PasteTitle, copied.Error(), CopiedTextErrorText(copied.Error())));
     }
 
-    const auto handle = OpenClip(copied.Value().clip);
-    if (!handle) {
-        return Pasted::Failure(Fail(PasteTitle, handle.Error(),
-                                    handle.Error() == ErrorCode::NotFound
-                                        ? Text(MissingClipText)
-                                        : AnimationBlendClipNotOpenedText()));
-    }
-
-    AnimationBlendDraftClip clip;
-    if (const auto problem = ReadClip(handle.Value(), clip);
-        problem != AnimationBlendClipProblem::None) {
-        return Pasted::Failure(
-            Fail(PasteTitle, ErrorCode::InvalidArgument, AnimationBlendClipProblemText(problem)));
+    const auto clip = OpenForSample(PasteTitle, copied.Value().clip, Text(MissingClipText));
+    if (!clip) {
+        return Pasted::Failure(clip.Error());
     }
 
     AnimationBlendSample sample = copied.Value().value;
@@ -570,7 +746,7 @@ Result<uint32> AnimationBlendEdits::PasteSample(StringView text, Vec2 position) 
     uint32 number = 0;
     const auto done = Edit(
         PasteTitle, AnimationBlendDraftEdit::CreateLambda([&](AnimationBlendDraft& draft) noexcept {
-            const auto added = draft.AddSample(sample, clip);
+            const auto added = draft.AddSample(sample, clip.Value());
             number = added ? added.Value() : 0;
             return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
         }));
@@ -616,16 +792,20 @@ bool AnimationBlendEdits::HasPlacementIssue() const noexcept {
     return read_.Samples().IsEmpty();
 }
 
-Text AnimationBlendEdits::AxisName(uint32 axis) const noexcept {
-    const Span<const AnimationBlendAxis> axes = Axes();
+Text AnimationBlendEdits::NameText(Name name) const noexcept {
     NamePool* const names =
         args_.packages != nullptr ? args_.packages->Registry().Names() : nullptr;
-    if (names == nullptr || axis >= axes.Size() || axes[axis].name.IsNone()) {
+    if (names == nullptr || name.IsNone()) {
         return Text();
     }
 
-    const auto name = names->Acquire(axes[axis].name);
-    return name ? Text::FromValue(name.Value().View()) : Text();
+    const auto acquired = names->Acquire(name);
+    return acquired ? Text::FromValue(acquired.Value().View()) : Text();
+}
+
+Text AnimationBlendEdits::AxisName(uint32 axis) const noexcept {
+    const Span<const AnimationBlendAxis> axes = Axes();
+    return axis < axes.Size() ? NameText(axes[axis].name) : Text();
 }
 
 Text AnimationBlendEdits::SampleName(uint32 sample) const noexcept {
