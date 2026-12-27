@@ -1472,8 +1472,8 @@ ErrorCode LevelLoader::CopyCellBody(Request& request, const LevelAsset& level) c
         return ErrorCode::InvalidArgument;
     }
 
-    // 셀의 구운 결과는 셀 몫에, 광원과 볼륨은 주 몫에 있다(Docs/Design/WorldStreaming 3.6절 규칙
-    // 5).
+    // 셀의 구운 결과와 고운 벽돌은 셀 몫에, 광원과 거친 볼륨은 주 몫에 있다
+    // (Docs/Design/WorldStreaming 3.6절 규칙 5).
     if (loadLighting_) {
         if (auto opened =
                 request.lightingPart.Open(request.asset, level, request.options.streamingCell);

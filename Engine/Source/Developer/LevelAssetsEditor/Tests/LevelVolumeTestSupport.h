@@ -73,6 +73,8 @@ struct VolumeSource {
     Guid instance{};
     uint32 seed = 1;
     bool hasSky = true;
+    // 거짓이면 바탕이어도 색인 대신 고운 벽돌의 자리만 둔다.
+    bool hasIndex = true;
     graphics::PixelFormat color = graphics::PixelFormat::BGRA8Unorm;
     // 바탕과 다르면 합칠 수 없는 격자다.
     double cellSize = VolumeCellSize;
@@ -97,6 +99,23 @@ inline Array<uint8> LayerBytesOf(const VolumeSource& source, const IntVec3& atla
             for (usize channel = 0; channel < texelBytes; ++channel) {
                 const usize stored = source.IsBgra(layer) && channel < 3 ? 2 - channel : channel;
                 out[stored] = source.ByteAt(brick, layer, texel, channel);
+            }
+        }
+    }
+
+    return bytes;
+}
+
+// 벽돌 하나뿐인 셀의 이은 byte다. 층의 형식은 source와 같다.
+inline Array<uint8> PackedBrickBytes(const VolumeSource& source, usize brick) noexcept {
+    Array<uint8> bytes(source.bricks.GetAllocator());
+    for (usize layer = 0; layer < PackedVolumeLayerCount; ++layer) {
+        const usize texelBytes = VolumeSource::TexelBytes(layer);
+        for (usize texel = 0; texel < BrickTexels && (layer != SkyLayer || source.hasSky);
+             ++texel) {
+            for (usize place = 0; place < texelBytes; ++place) {
+                const usize channel = source.IsBgra(layer) && place < 3 ? 2 - place : place;
+                CHECK(bytes.TryPushBack(source.ByteAt(brick, layer, texel, channel)));
             }
         }
     }
@@ -135,7 +154,7 @@ inline bool MakeEntry(LitLevel& level, const VolumeSource& source,
                                                          : source.color);
     }
 
-    if (source.instance != Guid{}) {
+    if (source.instance != Guid{} || !source.hasIndex) {
         for (const VolumeBrick& brick : source.bricks) {
             if (!data.subLevelBrickPositions.TryPushBack(brick.cell)) {
                 return false;

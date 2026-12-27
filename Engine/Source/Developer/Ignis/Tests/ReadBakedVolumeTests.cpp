@@ -11,6 +11,7 @@
 #include <IgnisCore/Volume/BakedVolumeFile.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
 #include <StaticLighting/Volume/VolumeBrickAtlas.h>
+#include <StaticLighting/Volume/VolumeLightmapBricks.h>
 #include <TestSupport/Test.h>
 
 namespace rocks::read_baked_volume_test {
@@ -242,6 +243,20 @@ bool MergesTo(const BakedVolumeParts& volume, const ignis::BakedVolume& baked,
     return true;
 }
 
+// 주 Level의 몫 main과 그 색인에서 쿠킹이 벽돌을 모두 되찾는지다. 다른 Level이 고운 벽돌을 가져간
+// 자리에도 거친 벽돌이 있어야 한다.
+bool ListsBricks(const BakedVolumeParts& volume, const BakedVolumePart& main) noexcept {
+    SystemAllocator allocator;
+    VolumeLightmapView view;
+    view.indirectionDimensions = volume.indexCells;
+    view.indirection = volume.mainIndirection.View();
+    view.brickSize = ignis::BakeVolumeBrickSize;
+    view.brickDataDimensions = main.atlasBricks * ignis::BakedVolumeBrickSize;
+    VolumeLightmapBricks bricks(allocator);
+    return ListVolumeLightmapBricks(view, bricks).IsOk() &&
+           bricks.coarseCount + bricks.fine.Size() == main.brickCount;
+}
+
 } // namespace
 
 TEST(ReadBakedVolume_PartsMergeToTheWhole) {
@@ -301,6 +316,7 @@ TEST(ReadBakedVolume_KeepsPublishedLevels) {
     REQUIRE(part.parts.Size() == 3);
     CHECK((part.parts[0].isMain && part.parts[2].levelInstance == SecondPlacement));
     CHECK(part.mainIndirection == whole.mainIndirection);
+    CHECK((ListsBricks(whole, whole.parts[0]) && ListsBricks(part, part.parts[0])));
     CHECK(MergesTo(part, scene.baked, [](uint32 level) noexcept { return level != SubNumber; }));
 
     scene.extracted.publishLevels[0] = SubLevel;

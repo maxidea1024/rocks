@@ -196,9 +196,10 @@ TEST(VolumeLightmapBricks_RefusesDamagedIndex) {
         SmallBrick,
         LargeBrick,
         NoBrick,
-        NoCells
+        NoCells,
+        HugeIndex
     };
-    for (uint32 step = 0; step <= static_cast<uint32>(Damage::NoCells); ++step) {
+    for (uint32 step = 0; step <= static_cast<uint32>(Damage::HugeIndex); ++step) {
         SystemAllocator allocator;
         Index index(allocator);
         AddMixed(index);
@@ -260,6 +261,11 @@ TEST(VolumeLightmapBricks_RefusesDamagedIndex) {
             break;
         case Damage::NoCells:
             view.indirectionDimensions = IntVec3(0, 0, 0);
+            view.indirection = {};
+            break;
+        case Damage::HugeIndex:
+            // 칸 수와 큰 벽돌의 수가 모두 64 bit를 넘쳐 0이 된다.
+            view.indirectionDimensions = IntVec3(1 << 30, 1 << 30, 1 << 16);
             view.indirection = {};
             break;
         }

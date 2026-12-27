@@ -31,8 +31,8 @@ public:
     LevelVolumeCook(Allocator& allocator, const LevelStreamingSplitState& state,
                     PackageBulkSource& source, Array<Array<uint8>>& kept) noexcept;
 
-    // 층을 읽어 벽돌을 새 자리로 옮긴다. 층 하나씩만 메모리에 둔다. 오류: bulk 읽기 오류, 읽은 byte
-    // 수가 자료와 다름 CorruptData, 할당 실패.
+    // 층을 읽어 벽돌을 새 자리로 옮긴다. 원본의 층은 하나씩만, 옮긴 byte는 kept에 넘길 때까지 모두
+    // 메모리에 둔다. 오류: bulk 읽기 오류, 읽은 byte 수가 자료와 다름 CorruptData, 할당 실패.
     Result<void> Read() noexcept;
 
     // 바탕의 거친 벽돌과 색인을 bulk에 두고 refs에 더하고 entry를 채운다. 오류: bulk 오류, 할당

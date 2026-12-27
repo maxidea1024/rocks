@@ -395,10 +395,12 @@ TEST(LightingPart_PackedVolumeRefusesOtherShapes) {
         Indirection,
         SecondVolume,
         OtherBulk,
-        MissingLayer
+        ExtraBytes,
+        MissingBytes
     };
-    for (const Break damage : {Break::None, Break::NotInTable, Break::Indirection,
-                               Break::SecondVolume, Break::OtherBulk, Break::MissingLayer}) {
+    for (const Break damage :
+         {Break::None, Break::NotInTable, Break::Indirection, Break::SecondVolume, Break::OtherBulk,
+          Break::ExtraBytes, Break::MissingBytes}) {
         SystemAllocator allocator;
         PartFixture fixture(allocator);
         FillPacked(fixture);
@@ -422,10 +424,15 @@ TEST(LightingPart_PackedVolumeRefusesOtherShapes) {
         case Break::OtherBulk:
             data.ambientVector.data.bulkId = 81;
             break;
-        case Break::MissingLayer:
-            // 이은 byte를 다 쓰지 않는다.
-            data.directionalLightShadowing = VolumeLightmapLayer{};
+        case Break::ExtraBytes:
+        case Break::MissingBytes: {
+            // 층은 모두 맞고 이은 byte의 수만 한 층만큼 남거나 모자란다.
+            const uint64 bytes =
+                damage == Break::ExtraBytes ? PackedBytes + BrickTexels : PackedBytes - BrickTexels;
+            fixture.part.packedVolume.rawBytes = bytes;
+            fixture.bulk[0].rawBytes = bytes;
             break;
+        }
         }
 
         Array<uint8> bytes(allocator);

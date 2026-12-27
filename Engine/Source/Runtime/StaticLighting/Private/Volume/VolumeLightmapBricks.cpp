@@ -13,6 +13,8 @@ constexpr usize IndirectionTexelBytes = 4;
 constexpr uint32 NoBrick = NumericLimits<uint32>::Max();
 // 이보다 큰 벽돌은 덮는 칸 수(제곱)가 8 bit를 넘는다.
 constexpr int32 MaximumBrickSize = 15;
+// 색인 한 축의 칸 수의 상한이다. 어느 GPU의 볼륨 텍스처보다 크고, 칸 수의 곱이 넘치지 않는다.
+constexpr int32 MaximumAxisCells = 65536;
 
 Result<void> Corrupt() noexcept {
     return Result<void>::Failure(ErrorCode::CorruptData);
@@ -102,6 +104,7 @@ Result<void> List(const VolumeLightmapView& base, VolumeLightmapBricks& out) noe
     const IntVec3& cells = base.indirectionDimensions;
     // 크기 1이면 세 단계의 벽돌이 덮는 칸 수가 모두 같다.
     if (middle <= 1 || middle > MaximumBrickSize || !IsMultiple(cells, middle * middle) ||
+        cells.x > MaximumAxisCells || cells.y > MaximumAxisCells || cells.z > MaximumAxisCells ||
         !IsMultiple(base.brickDataDimensions, padded) ||
         base.indirection.Size() != CountOf(cells) * IndirectionTexelBytes) {
         return Corrupt();

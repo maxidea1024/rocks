@@ -312,25 +312,38 @@ TEST(LevelVolumeCook_PlacesEmbeddedInstances) {
     }
 }
 
-// 색인이 없는 자료(다른 주 Level과 함께 구운 레벨)는 나누지 않고 주 몫에 둔다.
+// 색인이 없는 자료(다른 주 Level과 함께 구운 레벨)는 나누지 않고 주 몫에 둔다. 인스턴스의 항목뿐인
+// 자료도, 레벨 자신의 항목에 색인이 없는 자료도 그렇다.
 TEST(LevelVolumeCook_KeepsVolumesWithoutIndirection) {
     VolumeScene volume("level-volume-cook-no-index");
     REQUIRE(volume.ready);
     DescriptorScene& scene = volume.scene;
-    VolumeSource instance(scene.env.allocator);
-    instance.instance = Guid{0x564f4c55ull, 1};
-    instance.Add(1, [](const IntVec3& cell) noexcept { return cell.x == 3 && cell.y == 1; });
-    const VolumeSource* const sources[] = {&instance};
-    REQUIRE(SetVolumes(volume.level, sources));
-    CellCook cook(scene.env.allocator);
-    REQUIRE(CookMain(scene, cook, {}));
-    CookedStreamingLevel level(scene, cook, 50);
-    CookedVolumes cooked(scene.env.allocator);
-    REQUIRE(cooked.Read(level));
-    REQUIRE((cooked.main.Size() == 1 && cooked.cells.IsEmpty()));
-    CHECK(cooked.main[0].entry.levelInstance == instance.instance);
-    CHECK(cooked.main[0].entry.data.subLevelBrickPositions.Size() == instance.bricks.Size());
-    CHECK(level.asset->streamingCells.Size() == 3);
+    uint64 serial = 50;
+    for (const Guid& instance : {Guid{0x564f4c55ull, 1}, Guid{}}) {
+        VolumeSource source(scene.env.allocator);
+        source.instance = instance;
+        source.hasIndex = false;
+        source.Add(1, [](const IntVec3& cell) noexcept { return cell.x == 3 && cell.y == 1; });
+        const VolumeSource* const sources[] = {&source};
+        REQUIRE(SetVolumes(volume.level, sources));
+        CellCook cook(scene.env.allocator);
+        REQUIRE(CookMain(scene, cook, {}));
+        CookedStreamingLevel level(scene, cook, serial++);
+        CookedVolumes cooked(scene.env.allocator);
+        REQUIRE(cooked.Read(level));
+        REQUIRE((cooked.main.Size() == 1 && cooked.cells.IsEmpty()));
+        const CookedVolume& kept = cooked.main[0];
+        CHECK((kept.entry.levelInstance == instance && kept.indirection.IsEmpty()));
+        REQUIRE(kept.entry.data.subLevelBrickPositions.Size() == source.bricks.Size());
+        for (uint32 brick = 0; brick < source.bricks.Size(); ++brick) {
+            CHECK(kept.entry.data.subLevelBrickPositions[brick] == source.bricks[brick].cell);
+            CHECK(kept.HasBrick(
+                VolumeBrickAtlasSlot(kept.entry.data.brickDataDimensions / PaddedBrickSize, brick),
+                source, brick));
+        }
+
+        CHECK(level.asset->streamingCells.Size() == 3);
+    }
 }
 
 // 색인이 벽돌의 순서와 어긋나면 쿠킹이 멈춘다. 스트리밍하지 않는 레벨은 자료를 나누지 않으므로 보지
@@ -355,6 +368,12 @@ TEST(LevelVolumeCook_RefusesDamagedIndirection) {
             CHECK((cook.failure.code == AssetDiagnosticCode::CorruptPackage &&
                    cook.failure.asset == FixedId(MainId) &&
                    cook.failure.related == FixedId(LightingId)));
+        } else {
+            CookedStreamingLevel level(scene, cook, 55);
+            REQUIRE(level.asset != nullptr);
+            CHECK(level.asset->lightingData.asset == FixedId(LightingId));
+            CHECK((level.asset->streamingCells.IsEmpty() && level.asset->lightingPart.IsEmpty() &&
+                   level.asset->lightingBulk.IsEmpty()));
         }
     }
 }

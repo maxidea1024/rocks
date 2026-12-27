@@ -36,10 +36,14 @@ Result<void> LevelLoaderLighting::Open(AssetId asset, const LevelAsset& level,
     part_ = part;
     codec_ = record != nullptr ? record->lightingCodec : level.lightingCodec;
     rawBytes_ = record != nullptr ? record->lightingRawBytes : level.lightingRawBytes;
-    // 셀 몫은 bulk를 쓰지 않는다(광원과 볼륨은 주 몫에 있다).
+    // 셀 몫이 가리키는 bulk는 고운 벽돌을 이은 것 하나뿐이다(벽돌이 없는 셀은 없다).
     if (record == nullptr) {
         if (auto copied = bulk_.TryAppend(level.lightingBulk.View()); !copied) {
             return copied;
+        }
+    } else if (!record->lightingVolume.IsEmpty()) {
+        if (auto pushed = bulk_.TryPushBack(record->lightingVolume); !pushed) {
+            return pushed;
         }
     }
 

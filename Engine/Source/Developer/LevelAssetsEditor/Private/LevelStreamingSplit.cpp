@@ -579,10 +579,12 @@ private:
     // 구운 볼륨의 고운 벽돌을 셀에 놓을 자료로 만든다(Docs/Design/Ignis 14.17.7절).
     Result<void> BuildVolumeRegions() noexcept {
         auto built = state_.volumes.BuildRegions(state_.level, state_.embeddedInstances.View());
-        return built || built.Error() != ErrorCode::CorruptData
-                   ? built
-                   : Report(AssetDiagnosticCode::CorruptPackage, built.Error(),
-                            state_.volumes.Lighting());
+        if (built || built.Error() != ErrorCode::CorruptData) {
+            return built;
+        }
+
+        return Report(AssetDiagnosticCode::CorruptPackage, built.Error(),
+                      state_.volumes.Lighting());
     }
 
     // 경고는 알리고 넘어가고 오류는 쿠킹을 멈춘다.
