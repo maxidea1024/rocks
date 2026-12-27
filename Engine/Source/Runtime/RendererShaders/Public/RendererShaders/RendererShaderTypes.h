@@ -1465,6 +1465,11 @@ TerrainGrassMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) no
 // (RendererShaders/VirtualTextureShaderTypes.h RuntimeVirtualTexturePassOutputs).
 ROCKS_RENDERERSHADERS_API bool
 RuntimeVirtualTexturePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// RuntimeVirtualTexturePixel의 퍼뮤테이션(RuntimeVirtualTexturePassOutput)마다다: 머티리얼이 그
+// 출력을 하나라도 낸다. 엔진 기본 머티리얼은 표면의 값으로 모두 낸다.
+ROCKS_RENDERERSHADERS_API bool
+RuntimeVirtualTexturePixelNeeded(const material::MaterialShaderTraitsFixed& traits,
+                                 uint32 permutationId) noexcept;
 // DepthPassPixel: 마스크 또는 PDO를 쓴다.
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;

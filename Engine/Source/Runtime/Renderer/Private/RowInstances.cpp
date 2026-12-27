@@ -1,5 +1,7 @@
 #include "RowInstances.h"
 
+#include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/InstanceBatches.h>
@@ -114,6 +116,37 @@ Result<void> RowInstances::Append(InstanceFacing facing, uint32 count, uint32 ca
             }
         });
     return Result<void>::Success();
+}
+
+graphics::CullMode FlippedCull(graphics::CullMode cull) noexcept {
+    switch (cull) {
+    case graphics::CullMode::Front:
+        return graphics::CullMode::Back;
+    case graphics::CullMode::Back:
+        return graphics::CullMode::Front;
+    case graphics::CullMode::None:
+        break;
+    }
+
+    return cull;
+}
+
+FacingParts SplitFacing(const RowInstances& drawn, graphics::CullMode cull) noexcept {
+    FacingParts out;
+    if (!drawn.IsGroup() || cull == graphics::CullMode::None) {
+        out.Add(FacingPart{InstanceFacing::Any, cull, drawn.Count(InstanceFacing::Any)});
+        return out;
+    }
+
+    out.Add(FacingPart{InstanceFacing::Upright, cull, drawn.Count(InstanceFacing::Upright)});
+    out.Add(FacingPart{InstanceFacing::Mirrored, FlippedCull(cull),
+                       drawn.Count(InstanceFacing::Mirrored)});
+    return out;
+}
+
+uint32 IndexRoom(const Array<uint32>& indices, usize maxIndices) noexcept {
+    const usize left = maxIndices > indices.Size() ? maxIndices - indices.Size() : 0;
+    return static_cast<uint32>(math::Min<usize>(left, NumericLimits<uint32>::Max()));
 }
 
 } // namespace rocks::render

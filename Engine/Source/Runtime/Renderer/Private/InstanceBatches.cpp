@@ -1,6 +1,5 @@
 #include <Renderer/InstanceBatches.h>
 
-#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Renderer/BasePassDrawState.h>
 #include <Renderer/GpuScene.h>
@@ -64,8 +63,32 @@ bool SameKey(const BatchEntry& left, const BatchEntry& right) noexcept {
 }
 
 bool Before(const BatchEntry& left, const BatchEntry& right) noexcept {
-    const uint32 leftKey[] = {left.meshIndex, left.meshGeneration, left.cull, left.materialIndex, left.materialGeneration, left.section, left.passKey, left.skinRow, left.splineMesh, left.lightmapIndex, left.lightmapGeneration, left.lightmapTexCoordPair, left.sceneRow};
-    const uint32 rightKey[] = {right.meshIndex, right.meshGeneration, right.cull, right.materialIndex, right.materialGeneration, right.section, right.passKey, right.skinRow, right.splineMesh, right.lightmapIndex, right.lightmapGeneration, right.lightmapTexCoordPair, right.sceneRow};
+    const uint32 leftKey[] = {left.meshIndex,
+                              left.meshGeneration,
+                              left.cull,
+                              left.materialIndex,
+                              left.materialGeneration,
+                              left.section,
+                              left.passKey,
+                              left.skinRow,
+                              left.splineMesh,
+                              left.lightmapIndex,
+                              left.lightmapGeneration,
+                              left.lightmapTexCoordPair,
+                              left.sceneRow};
+    const uint32 rightKey[] = {right.meshIndex,
+                               right.meshGeneration,
+                               right.cull,
+                               right.materialIndex,
+                               right.materialGeneration,
+                               right.section,
+                               right.passKey,
+                               right.skinRow,
+                               right.splineMesh,
+                               right.lightmapIndex,
+                               right.lightmapGeneration,
+                               right.lightmapTexCoordPair,
+                               right.sceneRow};
     for (usize index = 0; index < sizeof(leftKey) / sizeof(leftKey[0]); ++index) {
         if (leftKey[index] != rightKey[index]) {
             return leftKey[index] < rightKey[index];
@@ -107,61 +130,6 @@ Result<InstanceBatch> MakeParticleBatch(ParticleDrawTable& particles, const Rend
     batch.count = range.Value().count;
     batch.particleDraw = key.section;
     return Result<InstanceBatch>::Success(batch);
-}
-
-// 뒤집힌 인스턴스를 그리는 컬 방향이다.
-graphics::CullMode FlippedCull(graphics::CullMode cull) noexcept {
-    switch (cull) {
-    case graphics::CullMode::Front:
-        return graphics::CullMode::Back;
-    case graphics::CullMode::Back:
-        return graphics::CullMode::Front;
-    case graphics::CullMode::None:
-        break;
-    }
-
-    return cull;
-}
-
-// 행 하나를 컬 방향마다 나눈 부분이다. 낱개 행과 양면은 부분 하나다.
-struct FacingPart {
-    InstanceFacing facing = InstanceFacing::Any;
-    graphics::CullMode cull = graphics::CullMode::None;
-    uint32 count = 0;
-};
-
-struct FacingParts {
-    FacingPart parts[2];
-    usize count = 0;
-
-    Span<const FacingPart> View() const noexcept {
-        return Span<const FacingPart>(parts, count);
-    }
-
-    void Add(const FacingPart& part) noexcept {
-        if (part.count != 0) {
-            parts[count++] = part;
-        }
-    }
-};
-
-FacingParts SplitFacing(const RowInstances& drawn, graphics::CullMode cull) noexcept {
-    FacingParts out;
-    if (!drawn.IsGroup() || cull == graphics::CullMode::None) {
-        out.Add(FacingPart{InstanceFacing::Any, cull, drawn.Count(InstanceFacing::Any)});
-        return out;
-    }
-
-    out.Add(FacingPart{InstanceFacing::Upright, cull, drawn.Count(InstanceFacing::Upright)});
-    out.Add(FacingPart{InstanceFacing::Mirrored, FlippedCull(cull),
-                       drawn.Count(InstanceFacing::Mirrored)});
-    return out;
-}
-
-// 목록 상한까지 남은 수다.
-uint32 IndexRoom(const Array<uint32>& indices, usize maxIndices) noexcept {
-    const usize left = maxIndices > indices.Size() ? maxIndices - indices.Size() : 0;
-    return static_cast<uint32>(math::Min<usize>(left, NumericLimits<uint32>::Max()));
 }
 
 // primitive 자체가 움직였는가다.
@@ -483,13 +451,13 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             const uint32 splineMesh = scene.SplineMesh(row) != nullptr ? 1u : 0u;
             const FacingParts parts = SplitFacing(drawn, cull);
             for (const FacingPart& part : parts.View()) {
-                if (auto pushed = entries.TryPushBack(BatchEntry{
-                        key.mesh.slot.index, key.mesh.slot.generation,
-                        static_cast<uint32>(part.cull), key.material.slot.index,
-                        key.material.slot.generation, key.section, passKey, skinRow, splineMesh,
-                        key.lightmapAtlas.slot.index, key.lightmapAtlas.slot.generation,
-                        key.lightmapTexCoordPair, row, part.facing, part.count,
-                        static_cast<uint32>(item), candidate});
+                if (auto pushed = entries.TryPushBack(
+                        BatchEntry{key.mesh.slot.index, key.mesh.slot.generation,
+                                   static_cast<uint32>(part.cull), key.material.slot.index,
+                                   key.material.slot.generation, key.section, passKey, skinRow,
+                                   splineMesh, key.lightmapAtlas.slot.index,
+                                   key.lightmapAtlas.slot.generation, key.lightmapTexCoordPair, row,
+                                   part.facing, part.count, static_cast<uint32>(item), candidate});
                     !pushed) {
                     return Result<uint32>::Failure(pushed.Error());
                 }

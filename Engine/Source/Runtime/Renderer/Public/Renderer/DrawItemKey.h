@@ -83,10 +83,15 @@ enum class MeshPass : uint8 {
     RadiaCardCapture = 22,
     // 앞층 반사의 표면(37.5r절 RD9c — 표면 조명을 받는 반투명 section만, UE
     // EMeshPass::LumenFrontLayerTranslucencyGBuffer)이다. 깊이를 쓰며 맨 앞의 표면만 남긴다.
-    RadiaFrontLayer = 23
+    RadiaFrontLayer = 23,
+    // 런타임 가상 텍스처의 페이지다(Docs/Design/VirtualTexture 6장, UE EMeshPass::VirtualTexture).
+    // 행에 항목이 없는 그리기 전용 pass다. 페이지마다 물체와 LOD를 따로 골라
+    // (AppendRuntimeVirtualTextureDraws) RuntimeVirtualTextureVertex·RuntimeVirtualTexturePixel로
+    // 그린다.
+    RuntimeVirtualTexture = 24
 };
 
-inline constexpr uint32 MeshPassCount = 24;
+inline constexpr uint32 MeshPassCount = 25;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;

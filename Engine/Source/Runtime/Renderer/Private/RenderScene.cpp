@@ -1646,6 +1646,13 @@ const char* RenderScene::AddKindViolation(const RenderInstanceDesc& desc,
     return SectionStatesViolation(desc.sectionStates, desc.sectionMaterials.Size());
 }
 
+graphics::CullMode RenderScene::ObjectCull(uint32 row) const noexcept {
+    const bool isMirrored =
+        negativeDeterminant_[row] !=
+        (IsSplineMesh(row) && IsSplineMeshStartMirrored(splines_[row]->current));
+    return isMirrored ? graphics::CullMode::Front : graphics::CullMode::Back;
+}
+
 bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept {
     RowSections& sections = rows_[row];
     ++sections.materialStamp;
@@ -1669,13 +1676,8 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     bool maskedSection = false;
     float worldOffsetExtent = 0.0f;
     sections.items.Clear();
-    // 거울상으로 시작하는 스플라인 메시는 한 번 더 뒤집힌다(56.5절).
-    const bool isMirrored =
-        negativeDeterminant_[row] !=
-        (IsSplineMesh(row) && IsSplineMeshStartMirrored(splines_[row]->current));
     const bool isPolyteOnly = (flags_[row] & RenderInstancePolyteOnly) != 0;
-    const graphics::CullMode objectCull =
-        isMirrored ? graphics::CullMode::Front : graphics::CullMode::Back;
+    const graphics::CullMode objectCull = ObjectCull(row);
     for (uint32 section = 0; section < sections.materials.Size(); ++section) {
         // 숨겼거나 메시가 끈 섹션(49.10절 SP-RN2d)은 항목이 없어 모든 pass에서 빠지고, 대기·WPO
         // 변위에도 세지 않는다.

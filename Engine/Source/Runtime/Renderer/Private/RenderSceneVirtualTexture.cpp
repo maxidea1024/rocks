@@ -213,16 +213,19 @@ uint64 RenderScene::VirtualTextureStamp(uint32 row,
     return stamp;
 }
 
+bool RenderScene::DrawsInVirtualTextures(uint32 row) const noexcept {
+    // Flags는 주 pass의 값이라 게임이 보낸 플래그를 본다.
+    const VirtualTexturePrimitive& primitive = *virtualTextureRows_.Find(row);
+    return primitive.canDraw && (primitive.flags & RenderInstanceVisible) != 0 && HasInstances(row);
+}
+
 void RenderScene::CollectVirtualTextureDamage(const RenderMaterialTable& materials) noexcept {
     for (const uint32 row : virtualTextureRows_.TouchedRows()) {
-        const VirtualTexturePrimitive* const primitive = virtualTextureRows_.Find(row);
-        if (primitive == nullptr) {
+        if (virtualTextureRows_.Find(row) == nullptr) {
             continue;
         }
 
-        // 8.2절로 주 pass에서 뺀 물체는 그린다. 게임이 보낸 플래그를 본다.
-        const bool draws = primitive->canDraw && (primitive->flags & RenderInstanceVisible) != 0 &&
-                           HasInstances(row);
+        const bool draws = DrawsInVirtualTextures(row);
         virtualTextureRows_.Settle(row, draws, draws ? VirtualTextureStamp(row, materials) : 0,
                                    PageBoxOf(meshBounds_[row]));
     }

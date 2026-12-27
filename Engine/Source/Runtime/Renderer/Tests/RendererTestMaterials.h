@@ -86,6 +86,8 @@ struct TestMaterialOptions {
     uint32 specularProfiles = 0;
     // 상수 첫 벡터가 텍스처 0의 크기(xyz)다(usesTexture와 함께 쓴다).
     bool textureSizeConstant = false;
+    // 런타임 가상 텍스처에 내는 출력의 bit(VirtualTextureOutputBit)다.
+    uint8 virtualTextureOutputs = 0;
     // 엔진 기본 머티리얼로 쿠킹한 것이다.
     bool engineDefaultMaterial = false;
 };
@@ -100,6 +102,7 @@ struct TestMaterial {
         traits.decalWrites = options.decalWrites;
         traits.isSky = options.isSky;
         traits.engineDefaultMaterial = options.engineDefaultMaterial;
+        traits.virtualTextureOutputs = options.virtualTextureOutputs;
         traits.blendMode = options.blendMode;
         traits.twoSided = options.twoSided;
         traits.shadingModels = options.shadingModels;

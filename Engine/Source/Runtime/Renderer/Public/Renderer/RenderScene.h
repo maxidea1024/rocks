@@ -393,6 +393,15 @@ public:
         return worldBounds_[row];
     }
 
+    // WPO 변위를 더하지 않은 world bounds다. 가상 텍스처의 페이지는 WPO를 그리지 않아 이것을 쓴다.
+    const BoxSphereBounds<double>& MeshBounds(uint32 row) const noexcept {
+        return meshBounds_[row];
+    }
+
+    // 단면 머티리얼로 그릴 때의 컬 방향이다. 거울상으로 시작하는 스플라인 메시는 한 번 더
+    // 뒤집힌다(56.5절). 인스턴스 묶음은 자리마다의 부호를 따로 본다.
+    graphics::CullMode ObjectCull(uint32 row) const noexcept;
+
     // localToWorld 행렬식이 음수인가.
     bool NegativeDeterminant(uint32 row) const noexcept {
         return negativeDeterminant_[row];
@@ -605,6 +614,10 @@ public:
     VirtualTextureDamage& PendingVirtualTextureDamage() noexcept {
         return virtualTextureRows_.Damage();
     }
+
+    // 가상 텍스처를 가진 row(VirtualTextureRows에 있는 행)를 지금 페이지에 그리는가다. 게임이 숨긴
+    // 것과 인스턴스가 없는 묶음은 그리지 않는다. 8.2절로 주 pass에서 뺀 것은 그린다.
+    bool DrawsInVirtualTextures(uint32 row) const noexcept;
 
     // 런타임 가상 텍스처에 그리는 행이다(Docs/Design/VirtualTexture 8.2절).
     const VirtualTexturePrimitives& VirtualTextureRows() const noexcept {

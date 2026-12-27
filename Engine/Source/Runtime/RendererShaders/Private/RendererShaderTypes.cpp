@@ -811,22 +811,13 @@ bool IsVirtualTextureVertexInput(shader::VertexInputTypeId vertexInputType) noex
            vertexInputType == TerrainVertexInputName.hash;
 }
 
-// 머티리얼이 그 PS의 출력을 하나라도 내는가다. 엔진 기본 머티리얼은 표면의 값으로 모두 낸다.
-bool RuntimeVirtualTexturePixelNeeded(const material::MaterialShaderTraitsFixed& traits,
-                                      uint32 permutationId) noexcept {
-    const uint8 outputs = RuntimeVirtualTexturePassOutputs(
-        static_cast<RuntimeVirtualTexturePassOutput>(permutationId));
-    return RuntimeVirtualTexturePassNeeded(traits) &&
-           (traits.engineDefaultMaterial || (traits.virtualTextureOutputs & outputs) != 0);
-}
-
 bool RuntimeVirtualTexturePixelShouldCompile(Span<const uint8> traitsBytes,
                                              shader::VertexInputTypeId vertexInputType,
                                              uint32 permutationId,
                                              const shader::ShaderFormatFacts& format) noexcept {
     material::MaterialShaderTraitsFixed traits;
-    return MaterialPassShouldCompile<&RuntimeVirtualTexturePassNeeded>(
-               traitsBytes, vertexInputType, permutationId, format) &&
+    return MaterialPassShouldCompile<&RuntimeVirtualTexturePassNeeded>(traitsBytes, vertexInputType,
+                                                                       permutationId, format) &&
            ReadTraits(traitsBytes, traits) &&
            RuntimeVirtualTexturePixelNeeded(traits, permutationId);
 }
@@ -4307,9 +4298,9 @@ bool RenderTargetQuadInputShouldCompile(const shader::ShaderTypeDesc& type, uint
 // 정점 입력마다 없는 머티리얼 pass다. 머티리얼과 상관없는 사실이라 여기서 거른다(쿠킹의 완결 검사
 // DefaultMaterialComplete가 이 거르기를 읽는다). 지형은 움직이지 않아 velocity가 없고(45.2.6절),
 // 입자와 스플라인 메시는 재질 voxel화에 넣지 않으며(53.13·56.7절), Radia 카드는 정적 메시에만
-// 있다(37.5g절 3.1). grass map(55.7절)은 지형만 그리고, 가상 텍스처의 페이지(VirtualTexture 6.3절)는
-// 정적 메시, 스플라인 메시, 지형만 그린다. Polyte 전용 pass는 다른 정점 입력에 없고, sprite 입자
-// voxel화(53.13d절)는 PlumeSprite만이며, OpenGL에는 Radia가 없다.
+// 있다(37.5g절 3.1). grass map(55.7절)은 지형만 그리고, 가상 텍스처의
+// 페이지(VirtualTexture 6.3절)는 정적 메시, 스플라인 메시, 지형만 그린다. Polyte 전용 pass는 다른
+// 정점 입력에 없고, sprite 입자 voxel화(53.13d절)는 PlumeSprite만이며, OpenGL에는 Radia가 없다.
 template <uint64 Input>
 bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
                                       const shader::ShaderFormatFacts& format) noexcept {
@@ -4644,6 +4635,14 @@ bool TerrainGrassMaterialNeeded(const material::MaterialShaderTraitsFixed& trait
 bool RuntimeVirtualTexturePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::Surface &&
            (traits.engineDefaultMaterial || traits.virtualTextureOutputs != 0);
+}
+
+bool RuntimeVirtualTexturePixelNeeded(const material::MaterialShaderTraitsFixed& traits,
+                                      uint32 permutationId) noexcept {
+    const uint8 outputs = RuntimeVirtualTexturePassOutputs(
+        static_cast<RuntimeVirtualTexturePassOutput>(permutationId));
+    return RuntimeVirtualTexturePassNeeded(traits) &&
+           (traits.engineDefaultMaterial || (traits.virtualTextureOutputs & outputs) != 0);
 }
 
 bool DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
