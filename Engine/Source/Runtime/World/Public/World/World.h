@@ -1681,8 +1681,8 @@ public:
     // 출처·같은 hook 자신·Fixed hook과 다른 hook
     //   사이 의존은 InvalidArgument, 사용자 간선이 순환을 만들면 CycleDetected(상태 불변,
     //   World.Tick Warning — 시작 전 선언을 포함한 선언 전체에서 검사한다). 자동
-    //   출처(Attachment·Framework)는 순환이면 걸지 않고 Warning 뒤 성공이다. 이미 있는 의존은
-    //   성공(출처만 더한다)이다.
+    //   출처(Attachment·Framework)는 순환이면 걸지 않고 Warning 뒤 성공이다. World가 기억했다가
+    //   막던 의존이 없어지면 건다. 이미 있는 의존은 성공(출처만 더한다)이다.
     //
     // 사용 예:
     //   world.AddTickPrerequisite({turret}, {vehicle});                    // vehicle OnTick 먼저
@@ -3942,14 +3942,16 @@ private:
     };
 
     // (객체, hook) 하나의 선언이다. 등록 여부와 무관하게 의존 선언 전체를 담아 순환 검사와 늦은
-    // 등록의 적용에 쓴다. 해제된 객체를 가리키는 항목은 다음 선언·적용 때 지운다.
+    // 등록의 적용에 쓴다. 해제된 객체를 가리키는 항목은 다음 선언·적용 때 지운다. 순환이라 걸지
+    // 않은 자동 간선은 skipped에 두었다가, 막던 간선이 없어지면 건다(15.3절 ERD254).
     struct TickDeclarations {
         explicit TickDeclarations(Allocator& allocator) noexcept
-            : prerequisites(allocator), dependents(allocator) {
+            : prerequisites(allocator), skipped(allocator), dependents(allocator) {
         }
 
         TickPoint self;
         Array<TickDependency> prerequisites;
+        Array<TickDependency> skipped;
         Array<TickPoint> dependents;
         uint32 mark = 0;
     };
@@ -3975,6 +3977,17 @@ private:
     Result<void> WriteTickSetting(ObjectHandle object, TickSettingField field,
                                   const TickSettings& source) noexcept;
     void PruneTickDeclarations(TickDeclarations& node) noexcept;
+    // 순환이라 걸지 않은 자동 간선을 기억한다. 처음이면 경고한다. 오류: 할당 실패.
+    Result<void> SkipTickPrerequisite(TickDeclarations& after, const TickPoint& prerequisite,
+                                      TickEdgeSource source) noexcept;
+    // 기억한 간선에서 sources를 빼고, 뺀 출처를 준다.
+    uint8 ForgetSkippedTickEdge(TickDeclarations& after, const TickPoint& prerequisite,
+                                uint8 sources) noexcept;
+    // 간선이나 객체가 없어진 뒤에 부른다. 이제 순환이 아닌 것을 건다.
+    void RetrySkippedTickEdges() noexcept;
+    // 선언 둘의 순서를 잇거나 끊는다. RemoveTickPrerequisite의 본체다.
+    Result<void> UnlinkTickPrerequisite(const TickPoint& dependent, const TickPoint& prerequisite,
+                                        TickEdgeSource source) noexcept;
     Result<bool> TickDeclarationReaches(const TickPoint& from, const TickPoint& to) noexcept;
     void WarnTickCycle(const TickPoint& before, const TickPoint& after, bool automatic) noexcept;
     // 막 등록한 지점 self(handle)에 선언된 의존(양방향)을 스케줄러에 건다. primary가 있으면 그
@@ -4430,6 +4443,8 @@ private:
     // (객체 slot × 4 + hook) → 선언이다. 순환 검사 방문 번호와 탐색 스택은 재사용한다.
     HashMap<uint64, TickDeclarations> tickDeclarations_{allocator_};
     uint32 tickDeclarationMark_ = 0;
+    // 모든 선언의 skipped를 합친 수다. 0이면 다시 걸어 볼 것이 없다.
+    uint32 skippedTickEdges_ = 0;
     Array<TickPoint> tickDeclarationStack_{allocator_};
     EngineStageSlot engineStages_[EngineStageCount];
     uint32 engineStageFailures_ = 0;
