@@ -9,6 +9,7 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/ScopeExit.h>
+#include <Object/ObjectAccessContext.h>
 #include <Progress/ProgressHub.h>
 #include <Progress/ProgressSnapshot.h>
 #include <Terrain/Components/TerrainCollisionComponent.generated.h>
@@ -383,6 +384,15 @@ TEST(TerrainEditor_GrassTypesReadOpenAssets) {
     auto open = types.Read(FixedId(GrassTypeId), visit);
     REQUIRE(open);
     CHECK(open.Value() && calls == 1 && cull == EditedCull);
+    // 지형은 World의 프레임 안에서 읽는다. 그때의 접근 범위는 World의 것이다.
+    cull = 0.0f;
+    {
+        ObjectAccessScope frame(scene.setup.GetWorld().Access());
+        auto inside = types.Read(FixedId(GrassTypeId), visit);
+        CHECK(inside && inside.Value() && cull == EditedCull);
+    }
+
+    calls = 1;
     auto missing = types.Read(FixedId(GrassMissingId), visit);
     REQUIRE(missing);
     CHECK(!missing.Value() && calls == 1);

@@ -18,6 +18,7 @@
 #include <Plume/PlumeInstanceSimSettings.h>
 #include <Plume/PlumeLwcTileUpdateMode.h>
 #include <Plume/PlumeParameterColumns.h>
+#include <Plume/PlumePortDeferredCalls.h>
 #include <Plume/PlumePortInstanceContext.h>
 #include <Plume/PlumePortRuntimeFlags.h>
 #include <Plume/PlumePortTickGroups.h>
@@ -168,6 +169,12 @@ public:
 
     // 호스트 무리 번호다(settings.tickGroup — solo 묶음은 home 값, 8.22.2절).
     uint32 TickGroup() const noexcept;
+
+    // 뒤 tick 포트가 미룬 호출을 넣는 보관함이다(Docs/Design/Plume/09-DataPorts/
+    // 09.15-Pu8f4ExportPort.ko.md 9.15.5절). 차례: 호스트가 만든 묶음은 호스트 보관함, 아니면
+    // settings.deferredCalls, 그것도 없으면 이 묶음의 보관함(묶음과 함께 없어진다 — 남은 호출도
+    // 버린다).
+    PlumePortDeferredCalls& DeferredCalls() noexcept;
 
 private:
     friend class PlumeSimulationHost;
@@ -471,6 +478,9 @@ private:
     Array<PortCall> spawnPortCalls_;
     Array<PortCall> updatePortCalls_;
     Array<PlumeSystemInstance*> portFailed_;
+    // 미룬 호출 보관함(9.15.5절): 설정이 준 바깥 보관함(호스트 없는 묶음)과 자기 보관함.
+    PlumePortDeferredCalls* externalDeferred_ = nullptr;
+    PlumePortDeferredCalls ownDeferred_;
 };
 
 } // namespace rocks

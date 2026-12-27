@@ -10,6 +10,8 @@
 #include <Core/Math/Vector2.h>
 #include <Platform/PlatformMath.h>
 #include <TerrainTools/Edit/TerrainComponentPrepare.h>
+#include <TerrainTools/World/TerrainWorldEdit.h>
+#include <TerrainTools/Merge/TerrainAlphaCodec.h>
 #include <TerrainTools/World/TerrainComponentOps.h>
 #include <TestSupport/Test.h>
 
@@ -26,6 +28,7 @@ constexpr usize AddCount = 6;
 constexpr int32 AddLimit = TerrainSizing::MaxComponentsPerSide;
 // 편집 도구로 고치지 못하는 spline layer의 높이다(새 칸이 이어 받지 않아야 한다).
 constexpr uint16 AddSplineHeight = 40000;
+constexpr usize AddSide = static_cast<usize>(OpsSide);
 constexpr Guid AddMissingTerrain{0x6d697373696e6721ull, 2};
 
 struct AddScene {
@@ -166,6 +169,23 @@ const PartsValues* AddFind(const Array<PartsValues>& values, IntVec2 key) noexce
     }
 
     return nullptr;
+}
+
+// layerInfo의 weight가 왼쪽 이웃과 겹치는 줄은 value이고 나머지는 0인지다.
+bool AddContinuesLeft(const TerrainEditLayerData& data, const AssetId& layerInfo,
+                      uint8 value) noexcept {
+    const TerrainEditLayerWeights* found = data.FindWeights(layerInfo);
+    if (found == nullptr || found->weights.Size() != OpsVertices) {
+        return false;
+    }
+
+    for (usize index = 0; index < OpsVertices; ++index) {
+        if (found->weights[index] != (index % AddSide == 0 ? value : uint8{0})) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 // 거부는 InvalidArgument와 Warning 하나이고, sink를 부르지 않고 지형과 예약도 그대로다.
@@ -310,7 +330,7 @@ TEST(TerrainComponentOps_AddNothing) {
 }
 
 // 새 칸은 주인의 layer마다 항목을 갖는다. 도구 layer는 이웃 높이를 잇고 spline layer는 중립이며,
-// 칠한 weight와 alpha는 옮기지 않는다.
+// 칠한 weight와 alpha는 겹치는 정점만 잇는다.
 TEST(TerrainComponentOps_AddLayers) {
     OpsScene scene(OpsLayerCount, true);
     REQUIRE(scene.ready);
@@ -336,8 +356,71 @@ TEST(TerrainComponentOps_AddLayers) {
         REQUIRE(entry.found);
         CHECK(entry.position == layer);
         CHECK(OpsAllHeights(entry.data, expected[layer]));
-        CHECK(entry.data.weights.IsEmpty());
-        CHECK(entry.data.heightAlpha.IsEmpty());
+    }
+
+    const OpsFoundEntry base = OpsEntryOf(world, added[0], OpsLayerGuid(OpsBase));
+    CHECK(base.data.weights.Size() == 1 && base.data.heightAlpha.IsEmpty());
+    CHECK(AddContinuesLeft(base.data, OpsGrass, OpsGrassWeight));
+    CHECK(OpsEntryOf(world, added[0], OpsLayerGuid(OpsSplines)).data.weights.IsEmpty());
+
+    const OpsFoundEntry upper = OpsEntryOf(world, added[0], OpsLayerGuid(OpsUpper));
+    CHECK(upper.data.weights.Size() == 3);
+    CHECK(AddContinuesLeft(upper.data, OpsGrass, OpsGrassWeight));
+    CHECK(AddContinuesLeft(upper.data, OpsRock, OpsRockWeight));
+    CHECK(AddContinuesLeft(upper.data, EngineTerrainHoleLayerId, OpsHoleWeight));
+    const TerrainEditLayerWeights* rock = upper.data.FindWeights(OpsRock);
+    REQUIRE(rock != nullptr && rock->alpha.Size() == OpsVertices);
+    REQUIRE(upper.data.heightAlpha.Size() == OpsVertices);
+    const uint16 blended = TerrainAlphaCodec::Pack(1.0f, TerrainAlphaCodec::FlagAlphaBlend);
+    for (usize index = 0; index < OpsVertices; ++index) {
+        const bool isShared = index % AddSide == 0;
+        CHECK(rock->alpha[index] == (isShared ? blended : TerrainAlphaCodec::PackedOpaqueAdditive));
+        CHECK(upper.data.heightAlpha[index] == (isShared ? OpsUpperHeightAlpha : uint16{0}));
+    }
+}
+
+// 정점마다 다른 칠이다(줄이나 칸을 잘못 읽으면 값이 다르다).
+uint8 AddVariedWeight(usize index) noexcept {
+    constexpr usize StepX = 7;
+    constexpr usize StepY = 13;
+    constexpr usize Period = 241;
+    return static_cast<uint8>(1 + (index % AddSide * StepX + index / AddSide * StepY) % Period);
+}
+
+// 여덟 방향 모두 이웃과 겹치는 정점의 weight가 같다. 레벨을 다시 열 때 맞출 값이 없다.
+TEST(TerrainComponentOps_AddContinuesPaint) {
+    OpsScene scene(OpsLayerCount, true);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    CHECK(world.With<TerrainComponent>(scene.component, [&](TerrainComponent& value) noexcept {
+        REQUIRE(value.EditData() != nullptr);
+        for (TerrainEditLayerWeights& weights : value.EditData()->layers[OpsBase].weights) {
+            for (usize index = 0; index < weights.weights.Size(); ++index) {
+                weights.weights[index] = AddVariedWeight(index);
+            }
+        }
+    }));
+
+    const IntVec2 keys[] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
+    TerrainDiscardChangeSink sink;
+    Array<ObjectHandle> added(TerrainAllocator());
+    REQUIRE(AddTerrainComponents(world, OpsTerrainGuid(), keys, sink, added));
+    REQUIRE(added.Size() == 8);
+    auto edit = TerrainWorldEdit::Open(world, OpsTerrainGuid(), sink);
+    REQUIRE(edit);
+    auto fixed = edit.Value().Data().ReconcileSharedVertices("Terrain");
+    REQUIRE(fixed);
+    CHECK(fixed.Value() == 0);
+
+    // 안쪽은 비어 있고, 모서리 이웃은 정점 하나만 받는다.
+    const IntVec2 corner[] = {{1, 1}};
+    const ObjectHandle diagonal = PartsComponent(world, OpsTerrainGuid(), corner[0]);
+    const OpsFoundEntry entry = OpsEntryOf(world, diagonal, OpsLayerGuid(OpsBase));
+    REQUIRE(entry.found);
+    const TerrainEditLayerWeights* grass = entry.data.FindWeights(OpsGrass);
+    REQUIRE(grass != nullptr);
+    for (usize index = 0; index < OpsVertices; ++index) {
+        CHECK(grass->weights[index] == (index == 0 ? AddVariedWeight(OpsVertices - 1) : uint8{0}));
     }
 }
 

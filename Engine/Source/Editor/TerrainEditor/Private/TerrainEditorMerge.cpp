@@ -546,6 +546,8 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
         return Result<usize>::Failure(ErrorCode::Busy);
     }
 
+    // 방금 옮긴 지형과 패치의 자리를 읽는다(편집은 변환 전파를 프레임까지 미룬다).
+    world_.FlushDeferredEditEffects();
     TerrainWorldMergeOptions options;
     options.deferFieldWrites = history_.OpenEditCount() > 0;
     auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
@@ -1252,6 +1254,7 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
         sockets_.ClearTransaction(event.id);
     }
 
+    world_.FlushDeferredEditEffects();
     // 붙일 패치는 닫히기 직전(OnTransactionClosing)에만 붙인다. 그 뒤에 남은 것은 뒤이은
     // Transaction의 것이 아니다.
     patchBindings_.ForgetWaiting();
@@ -1304,6 +1307,8 @@ void TerrainEditorMerge::OnTransactionClosing(editor::TransactionHistory& histor
         return;
     }
 
+    // 아래 검사들이 이 Transaction이 옮긴 자리를 본다.
+    world_.FlushDeferredEditEffects();
     // 병합할 수 없는 때(끄는 중)에도 한다. 나중에 다시 할 자리가 없다(15.7절).
     patchBindings_.PlaceCreated();
     patchBindings_.BindWaiting();
@@ -1363,6 +1368,7 @@ void TerrainEditorMerge::Tick() noexcept {
 }
 
 void TerrainEditorMerge::TickMerge() noexcept {
+    world_.FlushDeferredEditEffects();
     if (history_.OpenEditCount() > 0) {
         // 패치는 관찰자가 보지 않으므로 여기서 본다.
         if (!dragStopped_ && CheckPatches()) {

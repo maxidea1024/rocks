@@ -110,8 +110,8 @@ inline bool ServiceReadEngineFile(StringView relative, Allocator& allocator,
 // 지형 색인(TerrainWorldSubsystem)을 올린 World subsystem catalog다(소멸 때 offer를 뗀다).
 struct ServiceCatalog {
     explicit ServiceCatalog(Allocator& allocator) noexcept : catalog(allocator) {
-        types[0] = TerrainWorldSubsystem::Type();
-        auto added = catalog.Add(ServiceSubsystemOwner, Span<const WorldSubsystemType>(types));
+        auto added =
+            catalog.Add(ServiceSubsystemOwner, Span<const WorldSubsystemType>(&terrainType, 1));
         ready = added.IsOk();
         if (ready) {
             token = added.Value();
@@ -120,8 +120,8 @@ struct ServiceCatalog {
 
     // World의 에셋 읽기(ComponentAssetLoader)도 올린다. World를 열기 전에 부른다.
     bool AddAssetLoader() noexcept {
-        const WorldSubsystemType loader = ComponentAssetLoader::Type();
-        auto added = catalog.Add(ServiceLoaderOwner, Span<const WorldSubsystemType>(&loader, 1));
+        auto added =
+            catalog.Add(ServiceLoaderOwner, Span<const WorldSubsystemType>(&loaderType, 1));
         if (added) {
             loaderToken = added.Value();
         }
@@ -139,7 +139,9 @@ struct ServiceCatalog {
         }
     }
 
-    WorldSubsystemType types[1];
+    // catalog는 목록을 복사하지 않는다. 그래서 떼기 전까지 여기에 둔다.
+    WorldSubsystemType terrainType = TerrainWorldSubsystem::Type();
+    WorldSubsystemType loaderType = ComponentAssetLoader::Type();
     WorldSubsystemCatalog catalog;
     SubsystemCatalogToken token{};
     Optional<SubsystemCatalogToken> loaderToken;

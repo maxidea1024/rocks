@@ -92,6 +92,12 @@ public:
     ROCKS_FUNCTION(ScriptCallable)
     Result<void> SetMaterial(int32 index, const SoftObjectRef<MaterialBase>& material) noexcept;
 
+    // 렌더 장면에 프리미티브가 있는지다. 숨었거나 메시나 렌더 장면이 없으면 Render 상태가 있어도
+    // 거짓이다.
+    bool HasRenderPrimitive() const noexcept {
+        return renderPrimitiveGeneration_ != 0;
+    }
+
     // --- 실행 중 만든 메시(Docs/Design/UiToolkit 53.11.7절 UH6e2) ---
 
     // 이 컴포넌트가 그리는 실행 중 메시다(없으면 null). 파생이 재정의하고, 메시가 바뀌면 render
@@ -282,11 +288,6 @@ protected:
     // 바뀌면 Render 상태를 다시 만든다). 오류: 장면 할당 실패.
     Result<void> CreateRenderPrimitive(bool hasMesh) noexcept;
     void DestroyRenderPrimitive() noexcept;
-    // 장면에 프리미티브로 들어가 있는가다(숨었거나 렌더 장면이 없으면 Render 상태가 있어도 거짓).
-    bool HasRenderPrimitive() const noexcept {
-        return renderPrimitiveGeneration_ != 0;
-    }
-
     // 프리미티브가 있으면 변환 마커를 세운다.
     void MarkRenderPrimitiveTransformDirty() noexcept;
     // 프리미티브가 있으면 곡선을 다시 보내게 한다(RenderSceneSubsystem::MarkSplineMeshDirty).

@@ -157,7 +157,7 @@ seed는 이름 키, grass type 에셋의 id, component 자리, 구역, variety �
 
 **끄기.** `Terrain::SetGrassEnabled(false)`와 `terrain.grass.enable 0`은 있는 것을 모두 지우고 돌고 있는 작업의 결과를 버린다.
 
-**편집 중인 종류(TND33).** 저장하지 않은 값이 바로 보인다. World가 종류를 읽을 때 `TerrainGrassTypeSource`에 먼저 묻고, 열려 있지 않으면 저장된 에셋을 싣는다. 에디터는 `TerrainEditorGrassTypes`(열린 패키지의 대표 에셋을 답한다)를 `TerrainGrassSystem::SetTypeSource`로 단다. 편집 World 서비스가 패키지 바뀜 통지마다 `TypesChanged(ids)`를 부르고(빈 목록은 "모름"이라 모두), 시스템은 다음 Tick에 그 종류만 다시 읽는다. 통지받은 종류가 닫혀 있으면 저장된 에셋을 다시 싣고(저장하지 않고 닫기, 다시 읽기, 삭제), 다 읽을 때까지 앞의 값을 둔다. 읽은 값이 앞과 같으면 다시 놓지 않는다. 지운 종류는 읽지 못하므로 grass도 없어진다. `terrain.grass.flush` 뒤에도 열린 값이 남는다.
+**편집 중인 종류(TND33).** 저장하지 않은 값이 바로 보인다. World가 종류를 읽을 때 `TerrainGrassTypeSource`에 먼저 묻고, 열려 있지 않으면 저장된 에셋을 싣는다. 에디터는 `TerrainEditorGrassTypes`(열린 패키지의 대표 에셋을 답한다. World의 프레임 안에서 불리므로 패키지 집합의 `ObjectAccessScope`를 연다)를 `TerrainGrassSystem::SetTypeSource`로 단다. 편집 World 서비스가 패키지 바뀜 통지마다 `TypesChanged(ids)`를 부르고(빈 목록은 "모름"이라 모두), 시스템은 다음 Tick에 그 종류만 다시 읽는다. 통지받은 종류가 닫혀 있으면 저장된 에셋을 다시 싣고(저장하지 않고 닫기, 다시 읽기, 삭제), 다 읽을 때까지 앞의 값을 둔다. 읽은 값이 앞과 같으면 다시 놓지 않는다. 지운 종류는 읽지 못하므로 grass도 없어진다. `terrain.grass.flush` 뒤에도 열린 값이 남는다.
 
 **CVar.** 6.6절 목록에 `terrain.grass.map.max_rendering`(3 — TN11d1)을 더한다. 명령 `terrain.grass.flush`는 모든 World의 grass를 지우고 다시 만든다. 명령 `terrain.grass.map.rebuild`(TN11e2, 에디터 데이터 빌드)는 열린 레벨의 grass map을 낡지 않은 것까지 모두 다시 만든다: 텍스처처럼 생성 키가 따르지 않는 것을 고쳤을 때 쓴다. 실패한 component도 다시 한다.
 

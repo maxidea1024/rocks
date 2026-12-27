@@ -57,6 +57,9 @@ struct EngineHostOptions {
     // 시험용: 창·게임패드 입력을 pawn에 넘기지 않는다(`--ignore-input` — capture 시험이 사람
     // 입력에 흔들리지 않게).
     bool ignoreInput = false;
+    // 시험용: 게임 스레드에 온 입력 이벤트를 하나씩 로그로 남긴다(`--log-input` —
+    // Docs/Design/TouchInput.ko.md 4.2절 검증).
+    bool logInput = false;
     // 게임 HUD를 capture 실행에서도 띄우고, 띄우지 못하면 실행 실패다(`--hud` — Docs/Design/
     // UiToolkit 51.5절 "Sandbox HUD"). 없으면 창 렌더 실행은 HUD가 쿠킹에 있을 때 띄우고
     // capture 실행은 띄우지 않는다.

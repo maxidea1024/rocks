@@ -31,6 +31,13 @@ constexpr usize ClassPickerSelect = 0;
 constexpr usize ClassPickerCancel = 1;
 
 struct ClassPickerBench {
+    // 열린 창은 닫힐 때까지 자신을 잡으므로 닫고 끝낸다.
+    ~ClassPickerBench() {
+        if (dialog && dialog->Dialog() != nullptr && dialog->Dialog()->IsOpen()) {
+            CHECK(dialog->Dialog()->Close());
+        }
+    }
+
     // WorldSettings의 하위 클래스를 고르는 창을 연다.
     bool Open() noexcept {
         if (!scene.ready || !bench.Make()) {

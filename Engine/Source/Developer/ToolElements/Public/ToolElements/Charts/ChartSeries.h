@@ -5,6 +5,7 @@
 #include <Core/Text/String.h>
 #include <ToolElements/Charts/ChartPoint.h>
 #include <ToolElements/Charts/ChartSeriesKind.h>
+#include <ToolElements/Charts/ChartValueFormat.h>
 
 namespace rocks::ui {
 
@@ -46,6 +47,8 @@ public:
     // 켰을 때다.
     bool siPrefix = false;
     bool visible = true;
+    // 판독 값의 글자다. 묶지 않으면 유효 숫자 3자리다(siPrefix를 따른다).
+    ChartValueFormat readoutFormat{};
 
 private:
     String name_;

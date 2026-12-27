@@ -93,10 +93,13 @@ struct RestoreScene {
         return *engine->GetSubsystem<WorldSaveEngineSubsystem>();
     }
 
-    World* MakeWorld() noexcept {
-        const WorldSubsystemType subsystems[] = {WorldSaveSubsystem::Type()};
+    // authority가 거짓이면 클라이언트의 World다.
+    World* MakeWorld(bool authority = true) noexcept {
+        const WorldSubsystemType subsystems[] = {WorldSaveSubsystem::Type(),
+                                                 WorldSaveSubsystem::ClientGuardType()};
         WorldCreateDesc desc;
         desc.name = "Arena";
+        desc.hasAuthority = authority;
         desc.subsystems = subsystems;
         auto made = engine->CreateWorld(desc);
         return made ? made.Value() : nullptr;
@@ -289,7 +292,7 @@ TEST(WorldSave_RestoreRejectsDamagedState) {
     REQUIRE(log.started);
     CHECK(restores.Restore(save, OnRestored(scene.allocator, receipt)).Error() ==
           ErrorCode::CorruptData);
-    const uint8 newer[] = {'R', 'W', 'S', 'T', 2, 0, 0, 0};
+    const uint8 newer[] = {'R', 'W', 'S', 'T', world_save::SavedWorldFormatVersion + 1, 0, 0, 0};
     REQUIRE(save.SetWorldState(MapAsset.value, newer));
     CHECK(restores.Restore(save, OnRestored(scene.allocator, receipt)).Error() ==
           ErrorCode::Unsupported);
@@ -442,6 +445,83 @@ TEST(WorldSave_CaptureDuringRespawnIsComplete) {
     }
 
     CHECK(ReadDrop(*world, DropEntity).coins == 1 && ReadDrop(*world, OtherDropEntity).coins == 2);
+}
+
+// 클라이언트의 상태는 서버가 정한다. 클라이언트 World를 열면 맡겨 둔 상태를 버려, 접속을 끊고 여는
+// World가 가져가지 않는다.
+TEST(WorldSave_ClientWorldDropsTheState) {
+    RestoreScene scene(69);
+    REQUIRE(scene.ready);
+    PlainSave save(scene.allocator);
+    World* world = scene.Open();
+    REQUIRE(world != nullptr && RestoreScene::SetCoins(*world, FirstEntity, ChangedCoins));
+    REQUIRE(RestoreScene::Save(*world).Capture(*world, save) && scene.Close(world));
+    REQUIRE(scene.Restore(save) && scene.Restores().HasPendingState());
+
+    LogProbe log("is dropped because World Arena is a client");
+    REQUIRE(log.started);
+    world = scene.MakeWorld(false);
+    REQUIRE(world != nullptr);
+    CHECK(world->GetSubsystem<WorldSaveSubsystem>() == nullptr);
+    CHECK(world->GetSaveSource() == nullptr);
+    CHECK(!scene.Restores().HasPendingState());
+    CHECK(log.Count() == 1);
+    REQUIRE(scene.OpenMap(*world));
+    CHECK(RestoreScene::Coins(*world, FirstEntity) == LevelCoins);
+    REQUIRE(scene.Close(world));
+
+    world = scene.Open();
+    REQUIRE(world != nullptr);
+    CHECK(RestoreScene::Coins(*world, FirstEntity) == LevelCoins);
+    REQUIRE(scene.Close(world));
+
+    // 맡긴 것이 없으면 조용하다.
+    world = scene.MakeWorld(false);
+    REQUIRE(world != nullptr);
+    CHECK(log.Count() == 1);
+}
+
+// 아직 끝나지 않은 Restore도 버린다. 콜백은 Cancelled로 한 번 온다.
+TEST(WorldSave_ClientWorldCancelsARunningRestore) {
+    RestoreScene scene(70);
+    REQUIRE(scene.ready);
+    PlainSave save(scene.allocator);
+    WorldSaveEngineSubsystem& restores = scene.Restores();
+    Receipt receipt;
+    REQUIRE(restores.Restore(save, OnRestored(scene.allocator, receipt)));
+    REQUIRE(restores.IsRestoring());
+    LogProbe log("is dropped because World Arena is a client");
+    REQUIRE(log.started);
+    REQUIRE(scene.MakeWorld(false) != nullptr);
+    CHECK(!restores.IsRestoring() && log.Count() == 1);
+    REQUIRE(scene.engine->RunFrame());
+    CHECK(receipt.calls == 1 && receipt.error == ErrorCode::Cancelled);
+    CHECK(!restores.HasPendingState());
+}
+
+// 클라이언트도 알아야 했던 파괴는 저장을 거쳐도 남는다. 다음 서버가 접속한 클라이언트에 알린다.
+TEST(WorldSave_RestoreTellsClientsOfOldDestroys) {
+    RestoreScene scene(71);
+    REQUIRE(scene.ready);
+    PlainSave save(scene.allocator);
+    World* world = scene.Open();
+    REQUIRE(world != nullptr);
+    // 레벨에서는 둘 다 복제하지 않는다. 하나만 게임이 켰다.
+    REQUIRE(world->With<Actor>(world->FindActorByEntityId(SecondEntity),
+                               [](Actor& actor) noexcept { return actor.SetReplicated(true); }));
+    REQUIRE(world->DestroyActor(world->FindActorByEntityId(FirstEntity)));
+    REQUIRE(world->DestroyActor(world->FindActorByEntityId(SecondEntity)));
+    REQUIRE(RestoreScene::Save(*world).Capture(*world, save) && scene.Close(world));
+    REQUIRE(scene.Restore(save));
+
+    world = scene.MakeWorld();
+    REQUIRE(world != nullptr);
+    world->SetKeepsPlacedNetActors(true);
+    REQUIRE(scene.OpenMap(*world) && scene.engine->RunFrame());
+    CHECK(RestoreScene::Save(*world).IsActorRemoved(FirstEntity));
+    CHECK(RestoreScene::Save(*world).IsActorRemoved(SecondEntity));
+    const Span<const Guid> removed = world->RemovedNetActors(world->MainLevel());
+    CHECK(removed.Size() == 1 && removed[0] == SecondEntity);
 }
 
 } // namespace rocks::world_save_restore_tests_file

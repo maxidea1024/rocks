@@ -92,15 +92,6 @@
     "AssetKind.MaterialAggregate": {
       "source": "Material Aggregate"
     },
-    "AssetKind.MaterialFunction": {
-      "source": "Material Function"
-    },
-    "AssetKind.MaterialFunctionInstance": {
-      "source": "Material Function Instance"
-    },
-    "AssetKind.MaterialInstance": {
-      "source": "Material Instance"
-    },
     "AssetKind.ParameterCollection": {
       "source": "Material Parameter Collection"
     },
@@ -431,6 +422,12 @@
     "Shell.Commands.MainFrameCategory": {
       "source": "Main Frame"
     },
+    "Shell.Commands.MouseControl": {
+      "source": "Mouse Control"
+    },
+    "Shell.Commands.MouseControlToolTip": {
+      "source": "Gives the mouse and keyboard back to the editor while Tryout runs"
+    },
     "Shell.Commands.NewLevel": {
       "source": "New Level..."
     },
@@ -466,6 +463,18 @@
     },
     "Shell.Commands.Play": {
       "source": "Play"
+    },
+    "Shell.Commands.PlayInNewWindow": {
+      "source": "New Editor Window"
+    },
+    "Shell.Commands.PlayInNewWindowToolTip": {
+      "source": "Play this level in a new window"
+    },
+    "Shell.Commands.PlayInViewport": {
+      "source": "Selected Viewport"
+    },
+    "Shell.Commands.PlayInViewportToolTip": {
+      "source": "Play this level in the active level editor viewport"
     },
     "Shell.Commands.PlayToolTip": {
       "source": "Plays the open level in the editor"
@@ -1199,12 +1208,6 @@
     "Shell.ToolBar.PlayOptionsToolTip": {
       "source": "Change Play Mode and Play Settings"
     },
-    "Shell.ToolBar.PlaySelectedViewport": {
-      "source": "Selected Viewport"
-    },
-    "Shell.ToolBar.PlaySelectedViewportToolTip": {
-      "source": "Play this level in the active level editor viewport"
-    },
     "Shell.ToolBar.PlayTip": {
       "source": "Launching a game (preview or on device) with a different mode will change your default 'Play' mode in the toolbar"
     },
@@ -1213,6 +1216,9 @@
     },
     "Shell.ToolBar.SettingsToolTip": {
       "source": "Project and Editor settings"
+    },
+    "Shell.Tryout.NetModeStandalone": {
+      "source": "Standalone"
     },
     "Shell.Tryout.RestartButton": {
       "source": "Restart Tryout"
@@ -1241,8 +1247,14 @@
     "Shell.Tryout.StartFailed": {
       "source": "Tryout could not start"
     },
+    "Shell.Tryout.UnnamedWindowTitle": {
+      "source": "Preview [NetMode: {NetMode}] ({Bits}-bit/{Backend})"
+    },
     "Shell.Tryout.WaitingForSparks": {
       "source": "Waiting for the Sparks compile before Play..."
+    },
+    "Shell.Tryout.WindowTitle": {
+      "source": "{Project} Preview [NetMode: {NetMode}] ({Bits}-bit/{Backend})"
     },
     "Shell.UnsavedWork.DontSave": {
       "source": "Don''t Save"
@@ -1251,7 +1263,7 @@
       "source": "Save Changes"
     },
     "Shell.WorldSettingsClass.ResolveFailed": {
-      "source": "Project WorldSettings class '{Name}' could not be resolved. Levels use WorldSettings until it is fixed in Project Settings."
+      "source": "Project WorldSettings class ''{Name}'' could not be resolved. Levels use WorldSettings until it is fixed in Project Settings."
     },
     "Shell.WorldSettingsClass.ResolveFailedUnnamed": {
       "source": "The project WorldSettings class could not be resolved. Levels use WorldSettings until it is fixed in Project Settings."
@@ -1261,6 +1273,12 @@
     },
     "Strata.AssetEditor.FindInAssetBrowserToolTip": {
       "source": "Browses and selects the asset in the Asset Browser"
+    },
+    "Tryout.MouseHint.Click": {
+      "source": "Click for Mouse Control"
+    },
+    "Tryout.MouseHint.Release": {
+      "source": "{Keys} for Mouse Cursor"
     }
   }
 }

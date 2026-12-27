@@ -116,8 +116,9 @@ TEST(TerrainEditorPatch_FollowsItsParentActor) {
     CHECK(scene.Shape() == moved);
 }
 
-// 다른 객체를 끄는 동안(Interactive 편집) 만든 패치도 그 Transaction이 닫힐 때 붙고 병합된다.
-TEST(TerrainEditorPatch_PlacedDuringDrag) {
+// 놓은 패치의 Transaction에서 다른 객체를 끌고(Interactive 편집) 있어도, 패치는 그 Transaction이
+// 닫힐 때 붙고 병합된다.
+TEST(TerrainEditorPatch_PlacedBeforeDrag) {
     PatchWatchScene scene;
     REQUIRE(scene.ready);
     World& world = scene.editor.GetWorld();
@@ -150,17 +151,18 @@ TEST(TerrainEditorPatch_PlacedDuringDrag) {
     };
     ObjectHandle patch{};
     {
+        // 끄는 동안에는 Actor를 놓을 수 없으므로 같은 Transaction에서 먼저 놓는다.
         TransactionScope scope(scene.editor.History(), "Drag And Place");
-        auto drag = InteractiveEdit::Begin(world.Objects(), world.Access(),
-                                           {targets, items, EditOrigin::User});
-        REQUIRE(drag);
-        REQUIRE(drag.Value().Update(write, &world));
         auto actor = editor::SpawnActorRecorded<Actor>(scene.editor.History(), world);
         REQUIRE(actor);
         auto added = editor::AddComponentRecorded<TerrainCircleHeightPatch>(scene.editor.History(),
                                                                             world, actor.Value());
         REQUIRE(added);
         patch = added.Value();
+        auto drag = InteractiveEdit::Begin(world.Objects(), world.Access(),
+                                           {targets, items, EditOrigin::User});
+        REQUIRE(drag);
+        REQUIRE(drag.Value().Update(write, &world));
         scene.merge.Tick();
         REQUIRE(drag.Value().Commit(write, &world));
     }

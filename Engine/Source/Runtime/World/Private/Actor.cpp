@@ -161,7 +161,7 @@ void Actor::OnOwnerAssigned() noexcept {
 
 void Actor::OnReplicationAssigned() noexcept {
     if (world_ != nullptr) {
-        world_->NoticeAnnouncedActor(ActorNoticeKind::ReplicationChanged, Handle(), ObjectHandle{});
+        world_->OnActorReplicationAssigned(Handle(), replication_.enabled);
     }
 }
 

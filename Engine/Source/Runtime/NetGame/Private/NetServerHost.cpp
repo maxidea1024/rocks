@@ -1,8 +1,10 @@
 #include "NetServerHost.h"
 
+#include "NetConnectionSender.h"
 #include "NetGameLog.h"
 #include "NetHostShared.h"
 #include "NetJoinOptions.h"
+#include "NetRosterText.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -22,12 +24,16 @@
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetReplicationStats.h>
+#include <NetReplication/NetServerLevels.h>
 #include <NetSession/NetSessionSettings.h>
 #include <World/World.h>
 #include <math.h>
 
 namespace rocks::net {
 namespace {
+
+// 명단 파일은 레벨이 달라도 이만큼까지만 쓴다. 상대가 디스크를 채우지 못한다.
+constexpr usize MaxWrittenRosters = 16;
 
 // World의 고정 스텝에 맞는 tick rate다. 오류: 정수가 아니거나 범위 밖이면 InvalidArgument.
 Result<uint16> TickRateOf(const World& world) noexcept {
@@ -81,24 +87,6 @@ Result<PlayerJoinInfo> MakeJoinInfo(NetSessionPlayer& player, bool masksAddresse
     return Made::Success(info);
 }
 
-// 큰 레코드를 한 연결의 신뢰 메시지로 보낸다.
-class ConnectionSender final : public NetMessageSender {
-public:
-    explicit ConnectionSender(NetConnection& connection) noexcept : connection_(connection) {
-    }
-
-    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override {
-        return connection_.TrySendMessage(message);
-    }
-
-    NetMessageRoom MessageRoom() const noexcept override {
-        return connection_.MessageRoom();
-    }
-
-private:
-    NetConnection& connection_;
-};
-
 } // namespace
 
 NetServerHost::NetServerHost(NetHostShared& shared) noexcept : shared_(shared) {
@@ -149,6 +137,7 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
     desc.maxObjects = settings.maxObjects;
     desc.maxGroups = settings.maxGroups;
     desc.maxTokens = settings.maxTokens;
+    desc.skipUntouched = settings.skipUntouched;
     // 접속하는 쪽에 알린 것이다. 그사이 바뀐 설정을 읽으면 레코드를 읽지 못한다.
     desc.recordGuards = recordGuards_;
     desc.checksumInterval = checksumInterval_;
@@ -348,13 +337,44 @@ void NetServerHost::Replicate() noexcept {
     replication_->Replication().SetTrafficDetail(settings.fieldStats);
     replication_->Replication().AdvanceTraffic(session_.Endpoint().NowNs());
     replication_->Replication().ReportMissingTargets(session_.Endpoint().NowNs());
+    const NetServerLevels& levels = replication_->Replication().Levels();
     for (const Entry& entry : players_) {
         NetSessionPlayer* player =
             entry.link != 0 && !entry.left ? session_.FindPlayer(entry.connectionId) : nullptr;
         if (player != nullptr) {
-            ConnectionSender sender(player->Connection());
-            replication_->SendLargeRecords(entry.link, sender);
+            NetConnectionSender sender(player->Connection());
+            replication_->SendMessages(entry.link, sender);
+            if (const NetLevelMismatch* mismatch = levels.MismatchOf(entry.link)) {
+                WriteRoster(mismatch->key);
+                // 다른 내용의 레벨로는 이어 갈 수 없다. 까닭은 등록한 쪽이 남겼다.
+                player->Connection().Close(NetCloseReason::ContentMismatch);
+            }
         }
+    }
+}
+
+void NetServerHost::WriteRoster(const Guid& key) noexcept {
+    // 그사이 내린 레벨이면 쓸 것이 없다. 다시 올린 뒤에 어긋나면 그때 쓴다.
+    const ObjectHandle level = replication_->FindReplicatedLevel(key);
+    // 틀린 클라이언트가 거듭 들어와도 파일은 레벨마다 하나다. 적을 메모리가 없으면 쓰지 않는다.
+    if (level.IsNull() || writtenRosters_.Contains(key) ||
+        writtenRosters_.Size() >= MaxWrittenRosters || !writtenRosters_.TryPushBack(key)) {
+        return;
+    }
+
+    StringBuilder<> text(NetAllocator());
+    String path(NetAllocator());
+    auto written = DescribeNetRoster(*world_, level, {}, text);
+    written =
+        written ? shared_.TryWriteStateFile("server-levels", text.View(), path) : Move(written);
+    if (written) {
+        Log::Error(LogNetGame,
+                   "Wrote the actors placed in that level to {Path}. Compare it with the file of "
+                   "the client to find the ones that differ",
+                   path.View());
+    } else {
+        Log::Error(LogNetGame, "Cannot write the actors placed in that level: {Error}",
+                   ErrorCodeName(written.Error()));
     }
 }
 
@@ -406,6 +426,14 @@ bool NetServerHost::WriteFrames(NetSessionPlayer& player, NetPacketWriter& packe
 
 NetFrameOutcome NetServerHost::OnMessage(NetSessionPlayer& player,
                                          Span<const uint8> message) noexcept {
+    if (!message.IsEmpty() && message[0] == NetLevelReportMessageKind) {
+        // World를 바꾸는 동안이면 엇갈린 것이다. 앞 World의 레벨은 이제 없다.
+        const uint32 sender = ReplicationLinkOf(player.Id());
+        return sender != 0 ? replication_->Replication().Levels().ReadReport(
+                                 sender, message, &session_.Endpoint().Stats().Host())
+                           : NetFrameOutcome::Accepted;
+    }
+
     NetStateRequest request;
     if (checksumInterval_ == 0 || !ReadStateRequest(message, request)) {
         return NetFrameOutcome::Rejected;

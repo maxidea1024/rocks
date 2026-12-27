@@ -426,12 +426,13 @@ TEST(TerrainEditorGroup_SourceOpensOutsideGroup) {
     World& world = scene.editor.GetWorld();
     constexpr Guid Source{0x6c656674756e7365ull, 1};
     const Guid& left = scene.guids[WatchLeft];
+    // 저장된 줄을 가진 지형이 그룹에 들어온다. 감시자는 그때 줄의 소스를 적는다.
+    REQUIRE(GroupPutRow(world, left, IntVec2{0, 0}, WatchRightDirection, Source, WatchRaised));
     {
         TransactionScope scope(scene.editor.History(), "Group Terrain");
         REQUIRE(GroupSetKey(world, left, GroupKey));
     }
 
-    REQUIRE(GroupPutRow(world, left, IntVec2{0, 0}, WatchRightDirection, Source, WatchRaised));
     scene.merge.Tick();
     CHECK(scene.Rows(WatchLeft) == 1);
     ObjectHandle source;
@@ -501,7 +502,13 @@ TEST(TerrainEditorGroup_UngroupedTerrain) {
     watch.RecheckAll();
     CHECK(watch.Check());
     CHECK(scene.Rows(WatchRight) == 0);
-    scene.merge.Tick();
+    {
+        // 병합 서비스 밖의 감시자가 한 예약이라 Tick은 모른다.
+        auto unrecorded = scene.editor.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        REQUIRE(scene.merge.ProcessPending());
+    }
+
     CHECK(!scene.AnyPending());
     scene.CheckQuiet();
 }

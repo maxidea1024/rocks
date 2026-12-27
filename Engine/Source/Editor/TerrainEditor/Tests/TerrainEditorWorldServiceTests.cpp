@@ -705,10 +705,21 @@ TEST(TerrainEditor_SaveProcessesLeftoverRequests) {
     CHECK(setup.HasMerge() && !setup.LevelDirty());
     CHECK(subsystem.SampleHeight(OpsTerrainGuid(), ServiceSampleVertex).ValueOr(0.0f) == *before);
 
+    // 서비스를 달면 남은 것을 병합하고 새 결과가 저장되도록 레벨을 수정됨으로 둔다.
     REQUIRE(setup.Register());
+    CHECK(!setup.HasMerge() && setup.LevelDirty());
+    const Optional<float> opened = subsystem.SampleHeight(OpsTerrainGuid(), ServiceSampleVertex);
+    CHECK(opened && *opened != *before);
+    REQUIRE(setup.level.SaveSettled());
+
+    // 기록부를 거치지 않은 바꿈과 예약은 처리기가 모른다. 저장이 처리한다.
+    TerrainDiscardChangeSink direct;
+    REQUIRE(ClearTerrainEditLayer(world, setup.spawned.owner, OpsLayerGuid(OpsBase),
+                                  TerrainEditLayerClearTargets::Heightmap, direct));
+    REQUIRE(subsystem.RequestFullMerge(OpsTerrainGuid(), TerrainMergeKind::Heightmap));
     TerrainEditorMerge* merge = setup.service.Find(world);
     REQUIRE(merge != nullptr);
-    CHECK(!merge->HasNewRequests() && !setup.LevelDirty());
+    CHECK(setup.HasMerge() && !merge->HasNewRequests() && !setup.LevelDirty());
     TransactionHistory& history = setup.History();
     const usize undo = history.UndoCount();
     const usize redo = history.RedoCount();
@@ -716,8 +727,8 @@ TEST(TerrainEditor_SaveProcessesLeftoverRequests) {
     const uint32 warningsBefore = setup.BackendWarnings();
     REQUIRE(setup.level.SaveSettled());
     CHECK(!setup.HasMerge() && !setup.LevelDirty());
-    CHECK(subsystem.SampleHeight(OpsTerrainGuid(), ServiceSampleVertex).ValueOr(*before) !=
-          *before);
+    CHECK(subsystem.SampleHeight(OpsTerrainGuid(), ServiceSampleVertex).ValueOr(*opened) !=
+          *opened);
     CHECK(setup.Revision() > revision);
     CHECK(history.UndoCount() == undo && history.RedoCount() == redo);
     CHECK(setup.BackendWarnings() == warningsBefore);

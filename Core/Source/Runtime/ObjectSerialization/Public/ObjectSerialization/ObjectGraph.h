@@ -416,6 +416,19 @@ ROCKS_OBJECTSERIALIZATION_API Result<Array<uint8>>
 SaveObjectGraph(Allocator&, ObjectRegistry&, const ObjectAccessContext&, ObjectHandle root,
                 ObjectGraphSaveOptions = {}) noexcept;
 
+// 만들지 않은 노드나 null import를 가리켜 비운 참조 하나다
+// (ObjectGraphLoadOptions::droppedReference).
+struct GraphDroppedReference {
+    // 참조를 담은 노드의 위치(local ID − 1)와 그 안의 경로다. 경로는 부르는 동안만 유효하다. Map
+    // 항목과 Set 원소는 FieldDiagnostic처럼 삽입 순번 Index다.
+    uint32 objectIndex = 0;
+    Span<const PathStep> path{};
+    // 가리키던 것이다. external이면 외부 참조 번호(1부터)이고, 아니면 노드의 위치(local ID − 1)다.
+    uint32 target = 0;
+    bool external = false;
+    bool weak = false;
+};
+
 // 복원 옵션이다. limits·policy·migrate·migrateStruct·migrationUser·hooks는 단계형 복원
 // (ObjectGraphStage)과 편의 복원(LoadObjectGraph)이 같이 쓰고, baseOuter·imports·prepare·
 // prepareUser·worldOnlyCreationKey는 편의 복원 전용이다(단계형 복원은 무시한다 — 기준 Outer는
@@ -490,6 +503,13 @@ struct ObjectGraphLoadOptions {
     // hook은 Validate를 부른 스레드에서, RequiredMissing은 소유 스레드(CheckRequired)에서 불린다
     // (ObjectGraphStage 주석의 스레드 계약).
     FieldCodecHooks* hooks = nullptr;
+    // 선택 — 필드를 적용하다가 참조를 비울 때마다 부른다. 대상이 skipNodes나 skipUnknownNodeTypes로
+    // 만들지 않은 노드이거나 null handle import인 참조다. 저장된 값이 처음부터 null인 것은 부르지
+    // 않는다. 실패하면 그 오류로 복원이 실패한다. 소유 스레드에서 부르고, 안에서 Registry를 바꾸지
+    // 않는다. null이면 경로를 만드는 비용도 없다.
+    Result<void> (*droppedReference)(const GraphDroppedReference& dropped,
+                                     void* user) noexcept = nullptr;
+    void* droppedReferenceUser = nullptr;
     // 편의 복원 전용: BaseOuter 비트가 있는 그래프의 기준 Outer다(생존 객체 — outer 0 노드의
     // Outer가 된다). null이면 BaseOuter 비트가 없는 그래프여야 한다(비트와 다르면 InvalidArgument).
     ObjectHandle baseOuter{};
@@ -968,7 +988,7 @@ LoadObjectGraph(Allocator&, ObjectRegistry&, TypeRegistry&, const ObjectAccessCo
 inline constexpr uint8 GraphNodeKindObject = 0;
 inline constexpr uint8 GraphNodeKindDeclaredSubobject = 1;
 
-// NodeTable 항목 하나다(ReadGraphNodeTable — 이름은 담지 않는다).
+// NodeTable 항목 하나다(ReadGraphNodeTable).
 struct GraphNodeTableEntry {
     // 노드 객체의 타입이다. 선언 subobject 노드(kind 1)는 0이다 — 그 타입은 소유 타입의 subobject
     // 표에서만 나오므로 registry 없이는 모른다.
@@ -982,6 +1002,9 @@ struct GraphNodeTableEntry {
     // 노드 Record 전체 byte다(입력 bytes 안 — 입력이 사는 동안 유효). 내용은 검사하지 않는다(프리팹
     // override 수집이 원형 본문 노드 값을 단위로 찾는다 — Docs/Design/Prefab 13.4절).
     Span<const uint8> record{};
+    // 노드의 이름이다(입력 bytes 안). 선언 subobject 노드는 비어 있다. 그 이름은 소유 타입의 필드가
+    // 정한다.
+    StringView name{};
 };
 
 // graph v2 bytes의 머리와 NodeTable을 registry 없이 읽어 노드마다 out에 담는다(Docs/Design/Prefab/

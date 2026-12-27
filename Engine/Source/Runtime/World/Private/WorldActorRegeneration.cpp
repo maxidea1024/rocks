@@ -567,6 +567,7 @@ Result<uint32> World::RemapRegeneratedHandles(ActorRegenerationRemap remap, void
     }
 
     changed += RemapEntityLinks(remap, user);
+    RemapPlacedComponents(remap, user);
     // 끝낸 객체 테이블은 이 참조 교체가 유일한 소비자다(32.79절 c6b-D1).
     regenerationEnded_.Clear();
     remappingHandles_ = false;
@@ -626,6 +627,12 @@ Result<void> World::ReserveRegenerationEnded(Span<const ObjectHandle> actors,
         return Result<void>::Success();
     }
 
+    if (auto reserved = regenerationPlaced_.TryReserve(
+            regenerationPlaced_.Size() + CountPlacedForRegeneration(actors, components));
+        !reserved) {
+        return reserved;
+    }
+
     return regenerationEnded_.Reserve(regenerationEnded_.Count() + count);
 }
 
@@ -635,12 +642,16 @@ void World::RecordRegenerationEnded(Span<const ObjectHandle> actors,
     for (const ObjectHandle actor : actors) {
         if (RecordsRegenerationEnd(actor, true)) {
             static_cast<void>(regenerationEnded_.Add(actor));
+            for (const ObjectHandle component : FindActorRecord(actor)->components) {
+                KeepPlacedForRegeneration(component);
+            }
         }
     }
 
     for (const ObjectHandle component : components) {
         if (RecordsRegenerationEnd(component, false)) {
             static_cast<void>(regenerationEnded_.Add(component));
+            KeepPlacedForRegeneration(component);
         }
     }
 }
@@ -798,6 +809,9 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         slot.spawnedList = entry->spawnedList;
         slot.transient = entry->transient;
         slot.fromLevel = entry->fromLevel;
+        slot.netPlaced = entry->netPlaced;
+        slot.prefabIndices = entry->prefabIndices;
+        slot.placementAnnounced = entry->placementAnnounced;
         slot.netReceived = entry->netReceived;
 #if ROCKS_WITH_EDITOR_DATA
         slot.editorPreview = entry->editorPreview;
@@ -865,9 +879,21 @@ void World::KeepReplicationForRegeneration(ActorRecord& record) noexcept {
         if (!slot.released && holder == record.handle) {
             slot.netStopped = record.netStopped;
             slot.netRefused = record.netRefused;
+            slot.goneOnClients = record.goneOnClients;
             slot.netSubobjects = Move(record.netSubobjects);
+            slot.prefab = Move(record.prefab);
         }
     }
+}
+
+bool World::IsActorBeingRegenerated(ObjectHandle actor) const noexcept {
+    for (const RegenerationSlot& slot : regenerationSlots_) {
+        if (!slot.filled && !slot.released && slot.actor == actor) {
+            return !actor.IsNull();
+        }
+    }
+
+    return false;
 }
 
 usize World::FindOpenRegenerationSlot(Guid entity) const noexcept {
@@ -1136,7 +1162,15 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     fresh->netReleased = filled.netReleased;
     fresh->netStopped = filled.netStopped;
     fresh->netRefused = filled.netRefused;
+    fresh->goneOnClients = filled.goneOnClients;
+    fresh->placementAnnounced = filled.placementAnnounced;
+    if (filled.netPlaced) {
+        TakePlacedNetActor(*fresh, filled.entity);
+    }
+
     fresh->netSubobjects = Move(filled.netSubobjects);
+    fresh->prefabIndices = filled.prefabIndices;
+    TakePrefabOrigin(*fresh, Move(filled.prefab));
     filled.ledgerEntry = 0;
     filled.ledgerInstance = 0;
     filled.filled = true;

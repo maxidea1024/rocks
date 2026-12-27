@@ -1,5 +1,6 @@
 #include "RenderSceneTestSupport.h"
 
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
 #include <TestSupport/Test.h>
 #include <WorldIntegration/Components/SplineMeshComponent.generated.h>
@@ -56,6 +57,10 @@ struct SplineRig : SceneRig {
             StaticMeshLoadInfo info(allocator);
             info.materialSlotCount = 1;
             info.renderLodCount = MeshLodCount;
+            if (!info.lodScreenSizes.TryAppend(lodScreenSizes)) {
+                return false;
+            }
+
             info.hasPolyte = hasPolyte;
             info.bounds.origin = Vec3d(50.0, 0.0, 0.0);
             info.bounds.boxExtent = Vec3d(50.0, 20.0, 5.0);
@@ -80,6 +85,34 @@ struct SplineRig : SceneRig {
 
         const bool applied = !accepted || Receive();
         connection->Commit(accepted);
+        return applied;
+    }
+
+    // 카메라 하나를 camera에 두고 packet 하나를 만들어 받아들인다. LOD는 앞 프레임의 view로 고른다.
+    bool StepFrom(const Vec3d& camera) noexcept {
+        (void)arena.Reset();
+        if (!world->Tick(1.0 / 60.0)) {
+            return false;
+        }
+
+        connection->Update();
+        Vec3d location = camera;
+        const auto fill = [](void* user, World&, Span<render::ViewDesc> out) noexcept -> uint32 {
+            render::ViewDesc& view = out[0];
+            view.id = render::ViewId{SlotHandle{0, 1}};
+            view.cameraLocation = *static_cast<const Vec3d*>(user);
+            view.horizontalFov = math::Pi<double> * 0.5;
+            view.renderSize = IntVec2(1000, 1000);
+            view.bufferSize = IntVec2(1000, 1000);
+            view.outputSize = IntVec2(1000, 1000);
+            return 1;
+        };
+        if (!connection->BuildFrame(arena, fill, &location, frame)) {
+            return false;
+        }
+
+        const bool applied = Receive();
+        connection->Commit(true);
         return applied;
     }
 
@@ -139,6 +172,8 @@ struct SplineRig : SceneRig {
     render::RenderInstanceId instance;
     render::RenderSplineMeshDesc shown;
     render::RenderLocalBounds bounds;
+    // Reload가 넣는 LOD마다의 화면 크기다. 비면 자동으로 고르지 않는다.
+    Span<const float> lodScreenSizes;
 };
 
 } // namespace render_scene_spline_mesh_tests_file
@@ -287,6 +322,23 @@ TEST(WorldIntegration_RenderSceneSplineMeshPolyteValues) {
     REQUIRE(rig.Bend(800.0) && rig.Step());
     REQUIRE(rig.Changes().splineMeshUpdates.Size() == 1);
     CHECK(rig.shown.polyteMaxStretch > stretch * 1.5f);
+}
+
+// 화면 크기로 LOD를 고른다. 카메라와 컴포넌트가 그대로여도 곡선이 길어지면 다시 고른다.
+TEST(WorldIntegration_RenderSceneSplineMeshSelectsLod) {
+    constexpr float ScreenSizes[MeshLodCount] = {1.0f, 0.5f, 0.25f};
+    const Vec3d camera(0.0, -1000.0, 0.0);
+    SplineRig rig;
+    REQUIRE(rig.Show());
+    rig.lodScreenSizes = ScreenSizes;
+    REQUIRE(rig.Reload(MaterialAsset) && rig.StepFrom(camera) && rig.StepFrom(camera));
+    REQUIRE(rig.StepFrom(camera));
+    CHECK(rig.KeepsInstance() && rig.scene->FindInstanceLod(rig.instance) == 2u);
+
+    REQUIRE(rig.Bend(4000.0) && rig.StepFrom(camera));
+    CHECK(rig.scene->FindInstanceLod(rig.instance) == 0u && rig.Matches());
+    REQUIRE(rig.StepFrom(camera));
+    CHECK(rig.KeepsInstance());
 }
 
 // 그리던 컴포넌트를 없애면 보내던 곡선도 나가지 않는다.

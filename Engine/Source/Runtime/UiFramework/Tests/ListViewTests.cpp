@@ -960,6 +960,39 @@ TEST(UiFramework_ListSpaceScrollsSelectorItemIntoView) {
     app.SetRoot({});
 }
 
+constexpr uint32 ListTouchFinger = 3;
+
+// 목록은 행 대신 누름을 잡지만 손가락 아래 행이 강조된다. 팬이 시작되면 행이 나간다
+// (Docs/Design/UiToolkit 20.18절).
+TEST(UiFramework_TouchHoverReachesListRows) {
+    SystemAllocator allocator;
+    RowSource source;
+    source.roots = 80;
+    Application app(allocator);
+    auto made = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(made);
+    ListView& list = *made.Value();
+    REQUIRE(list.SetRowHeight(30));
+    app.SetRoot(made.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({90, 60}, {}), 1));
+    const auto touch = [&app](PointerEventType type, Vec2 at) noexcept {
+        return app.RoutePointer({type, at, ListTouchFinger, 0, PointerSource::Touch});
+    };
+    REQUIRE(touch(PointerEventType::Down, {10, 45}));
+    REQUIRE(app.HasPointerCapture(PointerSource::Touch, 0, ListTouchFinger));
+    CHECK(app.IsHovered(*list.ChildAt(1)) && !app.IsHovered(*list.ChildAt(0)));
+    // 문턱 안 움직임은 그대로다.
+    REQUIRE(touch(PointerEventType::Move, {12, 46}));
+    CHECK(app.IsHovered(*list.ChildAt(1)));
+    REQUIRE(touch(PointerEventType::Move, {12, 20}));
+    REQUIRE(list.ScrollOffset() > 0);
+    CHECK(app.IsHovered(list) && !app.IsHovered(*list.ChildAt(0)) &&
+          !app.IsHovered(*list.ChildAt(1)));
+    REQUIRE(touch(PointerEventType::Up, {12, 20}));
+    CHECK(!app.IsHoveredByAnyUser(list));
+    app.SetRoot({});
+}
+
 TEST(UiFramework_TouchListSelectsOnTapAndLeavesSelectionAloneWhenPanning) {
     SystemAllocator allocator;
     RowSource source;

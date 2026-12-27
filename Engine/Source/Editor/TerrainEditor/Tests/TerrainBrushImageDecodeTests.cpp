@@ -52,12 +52,12 @@ Span<const uint8> DecodeBytes(const float (&values)[Count]) noexcept {
 } // namespace
 
 TEST(TerrainBrushImage_DecodeChannels) {
-    const uint8 colors[] = {10, 20, 30, 40, 50, 60, 70, 80};
-    const TextureSource color = DecodeSource(TextureSourceFormat::RGBA8, 2, 1);
-    CHECK(DecodesTo(color, colors, TerrainImageChannel::Red, {{10, 50}}));
-    CHECK(DecodesTo(color, colors, TerrainImageChannel::Green, {{20, 60}}));
-    CHECK(DecodesTo(color, colors, TerrainImageChannel::Blue, {{30, 70}}));
-    CHECK(DecodesTo(color, colors, TerrainImageChannel::Alpha, {{40, 80}}));
+    const uint8 colors[] = {10, 20, 30, 40, 50, 60, 70, 80, 15, 25, 35, 45, 55, 65, 75, 85};
+    const TextureSource color = DecodeSource(TextureSourceFormat::RGBA8, 2, 2);
+    CHECK(DecodesTo(color, colors, TerrainImageChannel::Red, {{10, 50, 15, 55}}));
+    CHECK(DecodesTo(color, colors, TerrainImageChannel::Green, {{20, 60, 25, 65}}));
+    CHECK(DecodesTo(color, colors, TerrainImageChannel::Blue, {{30, 70, 35, 75}}));
+    CHECK(DecodesTo(color, colors, TerrainImageChannel::Alpha, {{40, 80, 45, 85}}));
 
     // 형식에 없는 channel은 Red다.
     const uint8 grays[] = {0, 100, 255, 7};
@@ -68,23 +68,25 @@ TEST(TerrainBrushImage_DecodeChannels) {
         CHECK(DecodesTo(gray, grays, channel, grays));
     }
 
-    const uint8 pairs[] = {11, 22, 33, 44};
-    const TextureSource pair = DecodeSource(TextureSourceFormat::GA8, 2, 1);
-    CHECK(DecodesTo(pair, pairs, TerrainImageChannel::Red, {{11, 33}}));
-    CHECK(DecodesTo(pair, pairs, TerrainImageChannel::Blue, {{11, 33}}));
-    CHECK(DecodesTo(pair, pairs, TerrainImageChannel::Alpha, {{22, 44}}));
+    const uint8 pairs[] = {11, 22, 33, 44, 55, 66, 77, 88};
+    const TextureSource pair = DecodeSource(TextureSourceFormat::GA8, 2, 2);
+    CHECK(DecodesTo(pair, pairs, TerrainImageChannel::Red, {{11, 33, 55, 77}}));
+    CHECK(DecodesTo(pair, pairs, TerrainImageChannel::Blue, {{11, 33, 55, 77}}));
+    CHECK(DecodesTo(pair, pairs, TerrainImageChannel::Alpha, {{22, 44, 66, 88}}));
 }
 
 // 색은 선형으로 풀고 알파는 그대로다. 실수는 0과 1 사이로 자른다.
 TEST(TerrainBrushImage_DecodeValues) {
-    const uint8 half[] = {128, 255, 0, 128};
-    const TextureSource color = DecodeSource(TextureSourceFormat::RGBA8, 1, 1);
+    const uint8 half[] = {128, 255, 0, 128, 0, 0, 0, 0, 255, 0, 0, 255, 128, 0, 0, 1};
+    const TextureSource color = DecodeSource(TextureSourceFormat::RGBA8, 2, 2);
     // ((128 / 255 + 0.055) / 1.055)^2.4 = 0.2159
-    CHECK(DecodesTo(color, half, TerrainImageChannel::Red, {{55}}, TextureSourceGamma::Srgb));
-    CHECK(DecodesTo(color, half, TerrainImageChannel::Alpha, {{128}}, TextureSourceGamma::Srgb));
+    CHECK(DecodesTo(color, half, TerrainImageChannel::Red, {{55, 0, 255, 55}},
+                    TextureSourceGamma::Srgb));
+    CHECK(DecodesTo(color, half, TerrainImageChannel::Alpha, {{128, 0, 255, 1}},
+                    TextureSourceGamma::Srgb));
 
     const float values[] = {-3.0f, 0.5f, 7.0f, platform::PlatformMath::QuietNaN<float>()};
-    CHECK(DecodesTo(DecodeSource(TextureSourceFormat::R32F, 4, 1), DecodeBytes(values),
+    CHECK(DecodesTo(DecodeSource(TextureSourceFormat::R32F, 2, 2), DecodeBytes(values),
                     TerrainImageChannel::Red, {{0, 128, 255, 0}}));
 }
 

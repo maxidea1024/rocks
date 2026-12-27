@@ -1,6 +1,6 @@
 # Android 실행 기반 — 앱 진입·창·수명·APK·입력
 
-개정 3 (2026-11-24, 구현 착수: Java·Gradle·glue 없이 — AD1·AD10·AD11). ShaderSystem 선행 P13(`ShaderSystem/05-Prerequisites.ko.md`)의 설계다. 입력 변환은 [터치 입력](TouchInput.ko.md) 4.2절이 정하고, 이 문서는 그 밖의 실행 기반을 정한다. AP1–AP4 구현은 2026-11-24에 착수했다(9절).
+개정 4 (2026-12-27, 5절 입력 변환을 터치 입력 4.2절의 순수 코드로 옮김 — TI5a). 이전: 개정 3(2026-11-24, 구현 착수: Java·Gradle·glue 없이 — AD1·AD10·AD11). ShaderSystem 선행 P13(`ShaderSystem/05-Prerequisites.ko.md`)의 설계다. 입력 변환은 [터치 입력](TouchInput.ko.md) 4.2절이 정하고, 이 문서는 그 밖의 실행 기반을 정한다. AP1–AP4 구현은 2026-11-24에 착수했다(9절).
 
 ## 1. 목적과 범위
 
@@ -58,7 +58,7 @@ mobile은 Android를 먼저 한다(PlatformLayer "모바일 플랫폼"). 지금 
 - **native 진입:** Launch가 `ANativeActivity_onCreate`를 정의한다(Launch `Private/Android`).
   - 빌드 규칙의 `AndroidPackage`가 그 실행 파일 모듈에 define `ROCKS_ANDROID_APK=1`을 준다. 그러면 `EntryPoint.h`는 `main` 대신 앱 기술(`Describe`)을 Launch에 넘기는 export 함수 `RocksAndroidApplicationDescription`을 만든다.
   - 콘솔 시험 실행 파일(adb로 올리는 것)은 지금처럼 `main`이다(AD5).
-  - APK 프로그램은 공유 라이브러리 `lib<Program>.so`다. 링크에 `-shared`·`-Wl,-u,ANativeActivity_onCreate`·`-Wl,-z,max-page-size=16384`를 준다. APK 프로그램은 Monolithic만 받는다.
+  - APK 프로그램은 공유 라이브러리 `lib<Program>.so`다. 링크에 `-shared`·`-Wl,-u,ANativeActivity_onCreate`·`-Wl,-z,max-page-size=16384`·`-Wl,-z,defs`를 준다. 마지막 것은 정의가 빠진 심볼을 링크 오류로 만든다(없으면 기기에서 앱이 뜰 때에야 `UnsatisfiedLinkError`가 난다). APK 프로그램은 Monolithic만 받는다.
 - **스레드(AD2):**
   - UI 스레드는 `ANativeActivity` 콜백(창·포커스·입력 큐·수명)을 받는다. 콜백은 게임 상태를 만지지 않고 다음만 한다.
     - 등록된 창 listener(PlatformWindow Android backend)에 알린다.
@@ -109,8 +109,8 @@ mobile은 Android를 먼저 한다(PlatformLayer "모바일 플랫폼"). 지금 
 - 입력 스레드가 looper에서 `AInputQueue_getEvent`·`AInputQueue_preDispatchEvent`로 꺼낸 `AInputEvent`를 TouchInput 4.2절 규칙으로 `input::InputEvent`로 바꿔 창 큐에 넣는다. 터치 번호 배정기는 게임 스레드의 `EndInputFrame`이 프레임 경계를 알릴 때까지 끝난 번호를 잡아 둔다.
 - `AInputQueue_finishEvent`에 처리한 이벤트는 1, 처리하지 않은 것은 0을 준다. 볼륨 키는 0이어서 OS가 처리한다. Back은 1(소비 — TouchInput 4.2절)이다.
 - `Window::PumpEvents`(게임 스레드)는 데스크톱과 같은 모양으로 큐를 호스트 `InputQueue`로 옮긴다. 넘쳐서 버린 수는 손실로 센다.
-- **터치(TI1 반영, 2026-11-24):** `ACTION_DOWN`·`POINTER_DOWN`은 `TouchIndexAllocator`가 `pointerId`에 번호를 배정해 `TouchBegan`, `MOVE`는 그 이벤트의 모든 포인터의 `TouchMoved`, `UP`·`POINTER_UP`은 `TouchEnded`, `CANCEL`은 닿아 있던 모든 손가락의 취소 끝이다. 배정기의 프레임 경계는 `PumpEvents`다. 압력은 `AMotionEvent_getPressure`를 0–1로 자른 값이다. `hasForce`는 입력 장치마다 한 번 `InputDevice.getDevice(id).getMotionRange(AXIS_PRESSURE)`를 JNI로 물어(입력 스레드를 JavaVM에 붙인다) 범위가 있고 폭이 0보다 크면 참이다. 결과는 장치 ID별로 8칸까지 기억한다. adb 주입 이벤트(장치 -1)는 거짓으로 판정되는 것을 확인했고, 실제 터치 장치는 사람 확인이 남았다. 마우스 소스(`AINPUT_SOURCE_MOUSE`)는 마우스 이벤트다. Back은 `Key::Back`으로 넘기고 소비한다.
-- 게임패드(2026-11-24 구현): 입력 스레드가 `AINPUT_SOURCE_GAMEPAD`·`JOYSTICK`의 버튼 키와 축을 프로세스 공용 패드 저장소에 모으고, `GamepadBackend::Poll`(게임 스레드)이 바뀐 패드만 `GamepadState`로 낸다(XInput과 같은 계약). 폴링 사이에 눌렀다 뗀 버튼은 "눌림 → 현재" 두 상태로 내 edge를 잃지 않는다. 배치는 UE `AndroidGameControllerMapper` 표준이다: A·B·X·Y → South·East·West·North, L1·R1, SELECT → Back, START, THUMBL·THUMBR, DPAD 키·HAT 축 → 방향 버튼, 스틱 X·Y와 Z·RZ(Y는 뒤집음), 트리거는 LTRIGGER·BRAKE와 RTRIGGER·GAS 중 큰 값. 슬롯은 장치의 첫 이벤트 때 아래 연결 해제·다시 연결 규칙으로 정한다. 에뮬레이터에서 `adb shell input gamepad keyevent KEYCODE_BUTTON_A/B`가 South·East로 Pawn까지 오는 것을 확인했다.
+- **터치(TI1 반영, 2026-11-24):** `ACTION_DOWN`·`POINTER_DOWN`은 `TouchIndexAllocator`가 `pointerId`에 번호를 배정해 `TouchBegan`, `MOVE`는 그 이벤트의 모든 포인터의 `TouchMoved`, `UP`·`POINTER_UP`은 `TouchEnded`, `CANCEL`은 닿아 있던 모든 손가락의 취소 끝이다. 배정기의 프레임 경계는 `PumpEvents`다. 압력은 `AMotionEvent_getPressure`를 0–1로 자른 값이다. `hasForce`는 입력 장치마다 한 번 `InputDevice.getDevice(id).getMotionRange(AXIS_PRESSURE)`를 JNI로 물어(입력 스레드를 JavaVM에 붙인다) 범위가 있고 폭이 0보다 크면 참이다. 결과는 장치 ID별로 8칸까지 기억한다. adb 주입 이벤트(장치 -1)는 거짓으로 판정되는 것을 확인했고, 실제 터치 장치는 사람 확인이 남았다. 마우스 소스(`AINPUT_SOURCE_MOUSE`)는 마우스 이벤트다. 2026-12-27(TI5a)부터 터치·마우스·키·문자·패드 상태의 규칙은 `PlatformWindow/Private/Common`의 순수 코드이고, 세부는 터치 입력 4.2절이 정한다. Back은 `Key::Back`으로 넘기고 소비한다.
+- 게임패드(2026-11-24 구현): 입력 스레드가 `AINPUT_SOURCE_GAMEPAD`·`JOYSTICK`의 버튼 키와 축을 프로세스 공용 패드 저장소에 모으고, `GamepadBackend::Poll`(게임 스레드)이 바뀐 패드만 `GamepadState`로 낸다(XInput과 같은 계약). 폴링 사이에 눌렀다 뗀 버튼은 "눌림 → 현재" 두 상태로 내 edge를 잃지 않는다. 배치는 UE `AndroidGameControllerMapper` 표준이다: A·B·X·Y → South·East·West·North, L1·R1, SELECT → Back, START, THUMBL·THUMBR, DPAD 키·HAT 축 → 방향 버튼, 스틱 X·Y와 Z·RZ(Y는 뒤집음), 트리거는 LTRIGGER·BRAKE와 RTRIGGER·GAS 중 큰 값(축이 없는 장치는 L2·R2 버튼), `DPAD_CENTER` → South, `MENU` → Start, 패드의 `BACK` → Back. 슬롯은 장치의 첫 이벤트 때 아래 연결 해제·다시 연결 규칙으로 정한다. 에뮬레이터에서 `adb shell input gamepad keyevent KEYCODE_BUTTON_A/B`가 South·East로 Pawn까지 오는 것을 확인했다.
 - 패드 연결 해제·다시 연결(2026-11-26, AD12):
   - 확인 요청: 게임 스레드 `GamepadBackend::Poll`이 1초(`GamepadDeviceCheckIntervalMilliseconds` — XInput의 빈 슬롯 확인 간격과 같다)마다 입력 스레드에 장치 확인을 요청하고 looper를 깨운다. 연결된 패드가 없으면 요청하지 않는다.
   - 확인: JavaVM에 붙은 입력 스레드가 JNI `InputDevice.getDeviceIds()`로 지금 장치 ID 목록을 읽는다. 목록에 없는 연결된 패드는 끊긴 것으로 둔다. 상태는 비우고 `connected = false`다. 다음 `Poll`이 XInput 해제와 같은 `GamepadState` 이벤트를 낸다. 목록을 읽지 못하면(Java 예외·JNI 없음) 아무것도 끊지 않는다.

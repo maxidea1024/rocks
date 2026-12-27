@@ -590,9 +590,9 @@ TEST(TerrainEditor_TexturePatchDataUndo) {
         REQUIRE(unrecorded);
         CHECK(world.With<TerrainTexturePatch>(scene.patch, [](TerrainTexturePatch& patch) noexcept {
             Transform place = patch.RelativeTransform();
-            place.translation.x += 30.0;
+            place.translation.x += 33.0;
             CHECK(patch.SetRelativeTransform(place));
-            CHECK(patch.SetUnscaledCoverage(patch.UnscaledCoverage() + Vec2d(20.0, 20.0)));
+            CHECK(patch.SetUnscaledCoverage(patch.UnscaledCoverage() + Vec2d(23.0, 23.0)));
         }));
     }
 

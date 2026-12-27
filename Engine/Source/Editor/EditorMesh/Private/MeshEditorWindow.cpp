@@ -101,6 +101,7 @@ constexpr StringView BuildSettingsCaptureName = "StaticMeshBuildSettings.ppm";
 // 펼친 축소 묶음과 Polyte Settings 범주의 self-test 캡처다.
 constexpr StringView ReductionSettingsCaptureName = "StaticMeshReductionSettings.ppm";
 constexpr StringView PolyteSettingsCaptureName = "StaticMeshPolyteSettings.ppm";
+constexpr StringView SkeletalReductionCaptureName = "SkeletalMeshReductionSettings.ppm";
 // 펼친 LOD Import 콤보와 LOD를 임포트한 뒤의 self-test 캡처다.
 constexpr StringView LodImportMenuCaptureName = "StaticMeshLodImportMenu.ppm";
 constexpr StringView LodImportedCaptureName = "StaticMeshLodImported.ppm";
@@ -166,6 +167,18 @@ MeshEditorTabs MeshEditorTabsOf(MeshEditorKind kind) noexcept {
     return {StaticMeshEditorViewportTab,     StaticMeshEditorDetailsTab,
             StaticMeshEditorPreviewSceneTab, StaticMeshEditorViewportText,
             StaticMeshEditorDetailsText,     StaticMeshEditorDetailsShare};
+}
+
+// 세부의 field 행을 보이게 하고 name으로 찍는다. 화면 밖의 행은 요소가 없으므로 그 행으로 스크롤한
+// 뒤 강조를 지운다.
+bool CaptureField(const PanelSelfCheckContext& context, InspectorView& view, StringView field,
+                  StringView name) noexcept {
+    const uint64 key = view.FindField(field).Key();
+    ui::PropertyGrid* grid = view.Grid();
+    return key != 0 && grid != nullptr && grid->HighlightItem(key).IsOk() &&
+           context.drawFrames.Execute() && grid->HighlightItem(0).IsOk() &&
+           context.drawFrames.Execute() &&
+           (!context.capture.IsBound() || context.capture.Execute(name));
 }
 
 // element의 조상에 ancestor가 있는지 본다(탭 내용이 독 영역에 붙었는지).
@@ -828,6 +841,7 @@ Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args
                                  .services = args.settingsServices,
                                  .packages = assets != nullptr ? &assets->Packages() : nullptr,
                                  .commands = args.commands,
+                                 .editCommands = editor.details.commands,
                                  .window = editor.window,
                                  .poseSource = SharedPtr<SkeletonPoseSource>(source.Value()),
                                  .posePaused = Move(paused),
@@ -1271,6 +1285,8 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                                                     .mesh = mesh_},
                                                    context),
                              "the morph target previewer shows the morph targets", passed);
+        // morph 검사가 LOD 1을 만든다.
+        passed = SelfCheckSkeletalLods(context) && passed;
         MeshEditorSelfExpect(curves_ && skeleton_ && document_ != nullptr &&
                                  CheckCurveInfos({.docks = *docks_,
                                                   .tools = *curves_,
@@ -1497,32 +1513,61 @@ bool MeshEditorWindow::SelfCheckStagedSettings(const PanelSelfCheckContext& cont
     }
 
     ui::PropertyGrid& grid = *view.Grid();
-    // 화면 밖의 행은 요소가 없다. 그 행으로 스크롤한 뒤 강조를 지우고 찍는다.
-    const auto captureAt = [&](StringView field, StringView name) noexcept {
-        const uint64 key = view.FindField(field).Key();
-        return key != 0 && grid.HighlightItem(key).IsOk() && context.drawFrames.Execute() &&
-               grid.HighlightItem(0).IsOk() && context.drawFrames.Execute() &&
-               (!context.capture.IsBound() || context.capture.Execute(name));
-    };
     const uint64 group = view.FindField("StaticMesh/LOD0/ReductionSettings").Key();
-    MeshEditorSelfExpect(group != 0 && grid.SetExpanded(group, true).IsOk() &&
-                             context.drawFrames.Execute() &&
-                             captureAt("StaticMesh/LOD0/ReductionSettings/ApplyChanges",
-                                       ReductionSettingsCaptureName),
-                         "LOD 0 shows its reduction settings", passed);
+    MeshEditorSelfExpect(
+        group != 0 && grid.SetExpanded(group, true).IsOk() && context.drawFrames.Execute() &&
+            CaptureField(context, view, "StaticMesh/LOD0/ReductionSettings/ApplyChanges",
+                         ReductionSettingsCaptureName),
+        "LOD 0 shows its reduction settings", passed);
 
     const VirtualGeometrySettings stored = *layout_->FindPolyte();
     VirtualGeometrySettings next = stored;
     next.enabled = true;
     next.shapePreservation = VirtualGeometryShapePreservation::Voxelize;
     // 위로 스크롤하면 그 행이 맨 위에 온다. 첫 행이어야 범주 전체가 보인다.
-    MeshEditorSelfExpect(
-        layout_->StagePolyte(next) && context.drawFrames.Execute() &&
-            captureAt("StaticMesh/Polyte Settings/enabled", PolyteSettingsCaptureName),
-        "the Polyte settings are shown", passed);
+    MeshEditorSelfExpect(layout_->StagePolyte(next) && context.drawFrames.Execute() &&
+                             CaptureField(context, view, "StaticMesh/Polyte Settings/enabled",
+                                          PolyteSettingsCaptureName),
+                         "the Polyte settings are shown", passed);
     MeshEditorSelfExpect(layout_->StagePolyte(stored) && !layout_->IsPolyteStaged() &&
                              context.drawFrames.Execute(),
                          "the Polyte settings return to the stored values", passed);
+    return passed;
+}
+
+bool MeshEditorWindow::SelfCheckSkeletalLods(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    auto* view = ui::ElementCast<InspectorView>(details_.element.Get());
+    if (!MeshEditorSelfExpect(layout_ && view != nullptr && context.drawFrames.IsBound() &&
+                                  docks_->ActivateTab(MeshEditorTabsOf(kind_).details).IsOk() &&
+                                  layout_->LodCount() > 1,
+                              "the skeletal mesh details show the LODs", passed)) {
+        return false;
+    }
+
+    layout_->SelectLod(1);
+    const uint64 group = context.drawFrames.Execute()
+                             ? view->FindField("SkeletalMesh/LOD1/ReductionSettings").Key()
+                             : 0;
+    MeshEditorSelfExpect(group != 0 && view->Grid() != nullptr &&
+                             view->Grid()->SetExpanded(group, true).IsOk() &&
+                             context.drawFrames.Execute() &&
+                             CaptureField(context, *view, "SkeletalMesh/LOD1/LODButtons",
+                                          SkeletalReductionCaptureName),
+                         "LOD 1 shows its reduction settings and its buttons", passed);
+    const SkeletalMeshReductionSettings* now = layout_->FindSkeletalReduction(1);
+    if (MeshEditorSelfExpect(now != nullptr, "LOD 1 has reduction settings", passed)) {
+        const SkeletalMeshReductionSettings stored = *now;
+        SkeletalMeshReductionSettings next = stored;
+        next.lockEdges = !next.lockEdges;
+        MeshEditorSelfExpect(layout_->StageSkeletalReduction(1, next) && HasUnapplied(),
+                             "a changed reduction setting waits for Apply Changes", passed);
+        MeshEditorSelfExpect(layout_->StageSkeletalReduction(1, stored) && !HasUnapplied(),
+                             "the reduction settings return to the stored values", passed);
+    }
+
+    layout_->SelectLod(MeshDetailsLayout::AutoLod);
+    MeshEditorSelfExpect(context.drawFrames.Execute(), "LOD 0 is shown again", passed);
     return passed;
 }
 

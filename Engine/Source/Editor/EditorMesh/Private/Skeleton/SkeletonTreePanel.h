@@ -23,6 +23,7 @@ class TextShaper;
 
 namespace rocks::editor {
 
+class SkeletonBoneReduction;
 class SkeletonCommands;
 class SkeletonEditing;
 class SkeletonState;
@@ -45,6 +46,8 @@ public:
         SharedPtr<SkeletonViewOptions> options{};
         SharedPtr<SkeletonEditing> editing{};
         SharedPtr<SkeletonCommands> commands{};
+        // 없어도 된다(SkeletonTree::Args::reduction).
+        SharedPtr<SkeletonBoneReduction> reduction{};
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};
     };

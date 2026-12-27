@@ -4,6 +4,7 @@
 
 #include "AudioInspectorModulationView.h"
 
+#include "../ControlParameterUnit.h"
 #include "AudioInspectorNames.h"
 #include "AudioInspectorText.h"
 #include "AudioInspectorValueTable.h"
@@ -32,13 +33,7 @@ using MixColumn = AudioInspectorMixColumn;
 constexpr float TitlePadding = 4.0f;
 constexpr float SectionMinHeight = 60.0f;
 
-// 단위 값에 붙는 단위다. 값에 함께 적어 같은 값이면 글자도 같게 한다.
-enum class Unit : uint8 {
-    None,
-    Hertz,
-    Decibels
-};
-
+// 단위를 값에 함께 적어 같은 값이면 글자도 같게 한다.
 constexpr int64 UnitCount = 4;
 constexpr float DecibelScale = 10.0f;
 constexpr float SecondScale = 10.0f;
@@ -132,37 +127,18 @@ TextLiteral KindText(ControlModulatorKind kind) noexcept {
     return Loc("AudioInspector.Modulators.Kind.EnvelopeFollower", "Envelope Follower");
 }
 
-Unit UnitOf(audio::ControlParameterKind kind) noexcept {
-    switch (kind) {
-    case audio::ControlParameterKind::Frequency:
-    case audio::ControlParameterKind::FilterFrequency:
-    case audio::ControlParameterKind::LowPass:
-    case audio::ControlParameterKind::HighPass:
-        return Unit::Hertz;
-    case audio::ControlParameterKind::Volume:
-        return Unit::Decibels;
-    case audio::ControlParameterKind::Linear:
-    case audio::ControlParameterKind::Scaled:
-    case audio::ControlParameterKind::Bipolar:
-    case audio::ControlParameterKind::Additive:
-        break;
-    }
-
-    return Unit::None;
-}
-
 int64 UnitStamp(const audio::ControlParameterValues& parameter, float normalized) noexcept {
     const float value = audio::ControlNormalizedToUnit(parameter, normalized);
-    const Unit unit = UnitOf(parameter.kind);
+    const ControlUnit unit = ControlUnitOf(parameter.kind);
     int64 stamp = 0;
     switch (unit) {
-    case Unit::None:
+    case ControlUnit::None:
         stamp = AudioInspectorNumberStamp(value);
         break;
-    case Unit::Hertz:
+    case ControlUnit::Hertz:
         stamp = static_cast<int64>(math::Round(value));
         break;
-    case Unit::Decibels:
+    case ControlUnit::Decibels:
         stamp = static_cast<int64>(math::Round(value * DecibelScale));
         break;
     }
@@ -174,12 +150,12 @@ Text UnitText(int64 stamp) noexcept {
     // 음수도 나머지는 0에서 UnitCount - 1이다.
     const int64 unit = ((stamp % UnitCount) + UnitCount) % UnitCount;
     const int64 value = (stamp - unit) / UnitCount;
-    switch (static_cast<Unit>(unit)) {
-    case Unit::Hertz:
+    switch (static_cast<ControlUnit>(unit)) {
+    case ControlUnit::Hertz:
         return AudioInspectorHertzText(value);
-    case Unit::Decibels:
+    case ControlUnit::Decibels:
         return AudioInspectorDecibelsText(value);
-    case Unit::None:
+    case ControlUnit::None:
         break;
     }
 

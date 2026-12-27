@@ -693,7 +693,8 @@ void TerrainPanelLayout::LogSync(const Result<void>& shown) noexcept {
 TerrainPanelLayout::ElementResult TerrainPanelLayout::MakeTextCell(
     Allocator& allocator,
     Text (*text)(const TerrainPanelLayout&, const TerrainToolSettings&) noexcept) noexcept {
-    auto label = ui::MakePlainLabel(allocator, rowUi_.shaper, Text(), rowUi_.fontSize);
+    auto label =
+        ui::MakePlainLabel(allocator, rowUi_.shaper, ui::BlankIfEmpty(Text()), rowUi_.fontSize);
     if (!label) {
         return ElementResult::Failure(label.Error());
     }

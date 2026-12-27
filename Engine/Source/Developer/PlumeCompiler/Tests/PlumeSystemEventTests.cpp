@@ -593,43 +593,51 @@ TEST(PlumeCompiler_SystemEventInterpolated) {
 TEST(PlumeCompiler_SystemEventHandlerGather) {
     // 처리기만 쓰는 속성(Particles.Count — 렌더러가 읽는다)도 이미터 layout에 모인다. 다듬기는
     // 처리기만 읽는 속성(Particles.Age)을 남긴다(읽는 곳 없는 생성 Age는 처리기가 없으면
-    // 다듬어진다).
+    // 다듬어진다). 처리기 이미터 B(slot 0)는 이벤트를 쓰지 않고 A(slot 1)의 Hit를 받는다. 이벤트를
+    // 쓰는 A는 다듬지 않는다(06.12.11절 다듬기 5항 — 읽는 곳 없는 Age도 남는다).
     ScriptEnv env;
     for (const bool withHandler : {false, true}) {
-        SystemEmitterDoc emitter(env);
-        SystemEventChains(emitter, "Hit", SystemEventPayload);
+        SystemEmitterDoc emitterB(env);
+        SystemDefaultChains(emitterB);
         PlumeSystemCompileEventHandler handlers[1];
         if (withHandler) {
-            const Guid output = emitter.doc.Output(PlumeScriptRole::ParticleEvent,
-                                                   SystemEventId(SystemEventHandlerLow));
-            const Guid get = emitter.doc.MapGet({{"Particles.Age", "float"}});
-            const Guid set = emitter.doc.MapSet({{"Particles.Count", "float"}});
-            emitter.doc.Connect(emitter.map, "Output", get, "Source");
-            emitter.doc.Connect(emitter.map, "Output", set, "Source");
-            emitter.doc.Connect(get, "Particles.Age", set, "Particles.Count");
-            emitter.doc.Connect(set, "Dest", output, "Source");
-            handlers[0] = SystemEventHandler(env, output, Guid(), "Hit");
+            const Guid output = emitterB.doc.Output(PlumeScriptRole::ParticleEvent,
+                                                    SystemEventId(SystemEventHandlerLow));
+            const Guid get = emitterB.doc.MapGet({{"Particles.Age", "float"}});
+            const Guid set = emitterB.doc.MapSet({{"Particles.Count", "float"}});
+            emitterB.doc.Connect(emitterB.map, "Output", get, "Source");
+            emitterB.doc.Connect(emitterB.map, "Output", set, "Source");
+            emitterB.doc.Connect(get, "Particles.Age", set, "Particles.Count");
+            emitterB.doc.Connect(set, "Dest", output, "Source");
+            handlers[0] = SystemEventHandler(env, output, StageEmitterId(1), "Hit");
         }
 
-        PlumeSystemCompileEmitter emitters[] = {emitter.Entry(0, SystemEmitterA)};
+        SystemEmitterDoc emitterA(env);
+        SystemEventChains(emitterA, "Hit", SystemEventPayload);
+        PlumeSystemCompileEmitter emitters[] = {emitterB.Entry(0, SystemEmitterB),
+                                                emitterA.Entry(1, SystemEmitterA)};
         const usize handlerCount = withHandler ? 1 : 0;
         emitters[0].eventHandlers =
             Span<const PlumeSystemCompileEventHandler>(handlers, handlerCount);
         const Name renderer[] = {env.Intern("Particles.Count")};
         emitters[0].rendererAttributes = Span<const Name>(renderer, handlerCount);
-        SystemEventGraph system(env, 1);
+        SystemEventGraph system(env, 2);
         system.trim = true;
         const PlumeCompiledSystem compiled = system.Compile(env, emitters);
         REQUIRE(compiled.succeeded);
         CHECK(compiled.messages.IsEmpty());
-        const PlumeCompiledEmitter& a = compiled.emitters[0];
-        CHECK(static_cast<bool>(a.particleLayout.FindVariable("Particles.Age")) == withHandler);
-        CHECK(static_cast<bool>(a.particleLayout.FindVariable("Particles.Count")) == withHandler);
+        const PlumeCompiledEmitter& b = compiled.emitters[0];
+        CHECK(static_cast<bool>(b.particleLayout.FindVariable("Particles.Age")) == withHandler);
+        CHECK(static_cast<bool>(b.particleLayout.FindVariable("Particles.Count")) == withHandler);
         if (withHandler) {
-            REQUIRE(a.eventHandlerScripts.Size() == 1);
-            CHECK(a.eventHandlerScripts[0].particleLayout.VariableCount() ==
-                  a.particleLayout.VariableCount());
+            REQUIRE(b.eventHandlerScripts.Size() == 1);
+            CHECK(b.eventHandlerScripts[0].particleLayout.VariableCount() ==
+                  b.particleLayout.VariableCount());
         }
+
+        const PlumeCompiledEmitter& a = compiled.emitters[1];
+        CHECK(static_cast<bool>(a.particleLayout.FindVariable("Particles.Age")));
+        CHECK(static_cast<bool>(a.particleLayout.FindVariable("Particles.Mass")));
     }
 }
 

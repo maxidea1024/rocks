@@ -260,6 +260,7 @@ TEST(TerrainHoleMode_LayerRegionAndKeys) {
     // 영역은 보이지 않지만 붓은 그 안만 뚫는다(UE).
     const float chosen[] = {1.0f};
     REQUIRE(scene.tools.Selection().WriteRegion(IntVec2(3, 3), IntVec2(3, 3), chosen));
+    REQUIRE(scene.Set([](TerrainSculptValues& values) noexcept { values.invertsRegion = false; }));
     scene.Hover(scene.At(IntVec2(0, 0)));
     CHECK(!scene.Shown().tool.showRegion && !scene.Shown().tool.useMask);
     REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));

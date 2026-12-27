@@ -24,6 +24,10 @@ struct Win64FrontWindow {
 
     static Win64FrontWindow Current() noexcept;
 
+    // OS가 앞 창을 바꾸는 동안 잠깐 앞에 두는 창인지다(탐색기의 ForegroundStaging). 사용자가 옮긴
+    // 곳은 이 다음에 앞에 나오는 창이다.
+    bool IsTransition() const noexcept;
+
     // 앞 창이나 그 프로그램의 다른 창이 화면에 보이는지다. 최상위 창을 모두 훑으므로 앞 자리를
     // 잃은 동안에만 부른다.
     bool IsSeen() const noexcept;

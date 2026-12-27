@@ -32,6 +32,10 @@
       "source": "Influence Count",
       "context": "rocks::SkinnedClothSection::influenceCount DisplayName"
     },
+    "021df0d0-b053-56a3-f404-6b0cfb3bb411": {
+      "source": "Clusters",
+      "context": "rocks::StaticMeshRenderLod::clusters DisplayName"
+    },
     "030e10d4-965f-e0ad-ab4e-d334e4b7f796": {
       "source": "Vertices",
       "context": "rocks::SkeletalMeshReductionTermination::Vertices DisplayName"
@@ -319,6 +323,10 @@
     "24ca9b38-a3d8-ba93-fd72-d4606cea3ccd": {
       "source": "Values",
       "context": "rocks::ClothWeightMap::values DisplayName"
+    },
+    "24d70c9b-a364-8933-79ae-5b6ba4c2fa40": {
+      "source": "Last LOD at which the post process graph runs. -1 runs it at every LOD.",
+      "context": "rocks::SkeletalMesh::postProcessMaxLod Help"
     },
     "252cf195-0173-db36-4594-a834f392f244": {
       "source": "Max Angular Velocity",
@@ -1432,6 +1440,10 @@
       "source": "Cloth Weight Target",
       "context": "rocks::ClothWeightTarget DisplayName"
     },
+    "a3996884-eb6a-6a35-b3ce-f35b175da8ba": {
+      "source": "Post Process Maximum LOD",
+      "context": "rocks::SkeletalMesh::postProcessMaxLod DisplayName"
+    },
     "a3d05334-88de-c0b1-bd9e-92ee98be9b68": {
       "source": "Primitives",
       "context": "rocks::StaticMesh::simpleCollision DisplayName"
@@ -1640,6 +1652,10 @@
       "source": "Recalculate Normals",
       "context": "rocks::SkeletalMeshReductionSettings::recalculateNormals DisplayName"
     },
+    "ba952112-8d81-3956-7f09-c12dc3727c54": {
+      "source": "Post Process Graph",
+      "context": "rocks::SkeletalMesh::postProcessGraph DisplayName"
+    },
     "bada5d1e-da21-9315-44e9-038a4b792b45": {
       "source": "Cloth Sim Mesh",
       "context": "rocks::ClothSimMesh DisplayName"
@@ -1679,6 +1695,10 @@
     "bd4a0dcd-b535-c5cd-7af7-e4aa0047b774": {
       "source": "Skeleton",
       "context": "rocks::SkeletalMesh::skeleton DisplayName"
+    },
+    "bd60002a-4090-c42f-837b-52b2e1fd6a2a": {
+      "source": "Animation graph that adjusts the final pose of every component that uses this mesh. It needs exactly one Input Pose node.",
+      "context": "rocks::SkeletalMesh::postProcessGraph Help"
     },
     "bd6d03fa-2c01-0342-bd34-4de041ff770b": {
       "source": "Part Count",

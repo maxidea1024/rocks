@@ -458,7 +458,7 @@ inline Result<void> WriteSourceKey(NuggetKeyWriter& writer, NamePool& names,
 }
 
 // 원본 LOD lod의 섹션 groups개의 유효 섹션 정보를 키에 쓴다(5.5.2절 10). generateUpToLodIndex는
-// 쿠킹 결과를 바꾸지 않으므로 쓰지 않는다(4.4절).
+// 이 섹션을 줄이는 LOD의 결과만 바꾸므로 그 LOD의 키(WriteSkeletalLodKey)에 쓴다.
 inline void WriteSectionKey(NuggetKeyWriter& writer, Span<const MeshSectionInfoEntry> table,
                             uint32 lod, uint32 groups) noexcept {
     writer.WriteList(groups);

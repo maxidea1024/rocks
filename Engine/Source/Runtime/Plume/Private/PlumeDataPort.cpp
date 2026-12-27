@@ -10,4 +10,9 @@ Result<void> PlumeDataPort::EmitterDependencies(Array<String>& out) const noexce
     return Result<void>::Success();
 }
 
+Result<void> PlumeDataPort::ReadsEmitterAttributes(PlumePortAttributeReads& out) const noexcept {
+    (void)out;
+    return Result<void>::Success();
+}
+
 } // namespace rocks

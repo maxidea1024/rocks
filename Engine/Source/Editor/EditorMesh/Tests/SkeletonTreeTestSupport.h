@@ -73,6 +73,7 @@ struct TreeBench {
                                           .shaper = scene.shaper,
                                           .packages = &scene.assets.session.Packages(),
                                           .commands = &shell.commands,
+                                          .editCommands = &scene.commands,
                                           .window = &window,
                                           .platform = {.readClipboardText = &ReadTestClipboard,
                                                        .writeClipboardText = &WriteTestClipboard}};

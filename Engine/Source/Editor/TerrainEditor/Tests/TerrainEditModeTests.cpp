@@ -324,6 +324,8 @@ TEST(TerrainEditMode_KeepsOnlyTerrainSelected) {
         other = spawned.Value();
     }
 
+    // 지형을 놓아 수정된 레벨을 저장해, 아래의 선택이 레벨을 바꾸지 않는지 본다.
+    REQUIRE(scene.tools.setup.level.SaveSettled() && !scene.tools.setup.LevelDirty());
     const ObjectHandle terrain = PartsInfo(world, second)->Owner();
     const auto selection = [&]() noexcept {
         return scene.tools.setup.level.levels->Document()->Selection().Elements();
@@ -443,7 +445,8 @@ TEST(TerrainEditMode_ImportFileFitsSizing) {
     REQUIRE(env.Ready());
     ModeScene scene(env);
     REQUIRE(scene.Start(env));
-    REQUIRE(scene.Settle());
+    // 새 지형의 크기는 New 도구에서만 파일에 맞춘다.
+    REQUIRE(scene.Mode()->SetTool(TerrainToolKind::New) && scene.Settle());
     import_support::ImportTestFolder folder;
     constexpr int32 Side = 190;
     REQUIRE(folder.created && folder.Write("Peak.r16", Side * Side * sizeof(uint16)));
@@ -763,6 +766,8 @@ TEST(TerrainEditMode_NoOwnerPrompts) {
         REQUIRE(setup.GetWorld().DestroyActor(setup.spawned.owner));
     }
 
+    // 지운 Actor는 World가 정리한 뒤에 사라진다.
+    REQUIRE(setup.GetWorld().Settle());
     TerrainEditMode& mode = *scene.Mode();
     REQUIRE(scene.Settle());
     REQUIRE(mode.SetTerrain(OpsTerrainGuid()));
@@ -862,7 +867,7 @@ TEST(TerrainEditMode_AnswersAndRestart) {
     scene.modes.LeaveForWorldEnd();
     CHECK(scene.modes.Active() == nullptr);
     scene.tools.target.Reset();
-    REQUIRE(scene.tools.setup.level.levels->Close());
+    REQUIRE(scene.tools.setup.level.levels->Close(true));
     CHECK(scene.modes.Activate(TerrainEditMode::Id).Error() == ErrorCode::NotReady);
     scene.services.levels = nullptr;
     CHECK(scene.modes.Activate(TerrainEditMode::Id).Error() == ErrorCode::NotReady);

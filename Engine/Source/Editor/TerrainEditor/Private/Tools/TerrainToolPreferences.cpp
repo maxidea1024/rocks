@@ -17,6 +17,7 @@
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/TypeRegistry.h>
 #include <Platform/File.h>
 #include <ReflectionText/TextAssignments.h>
 #include <ReflectionText/TextCodecOptions.h>
@@ -88,7 +89,7 @@ template <typename Struct>
 Result<void> ToolPreferencesWriteStruct(ObjectRegistry& objects, JsonWriter& writer,
                                         Struct value) noexcept {
     const ObjectAccessContext access = objects.OwnerAccess();
-    auto type = objects.AcquireRegisteredType(access, GeneratedType<Struct>::Id());
+    auto type = objects.Types().AcquireValueType(GeneratedType<Struct>::Id(), TypeKind::Struct);
     if (!type) {
         return Result<void>::Failure(type.Error());
     }

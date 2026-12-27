@@ -87,6 +87,30 @@ Result<void> SoundGraphCompilation::ReadSuperOscillatorProperties(uint32 index) 
     return Result<void>::Success();
 }
 
+// Clip Player의 Maintain Audio Sync를 설정 ints[1]에 둔다(3.65.2절).
+Result<void> SoundGraphCompilation::ReadClipPlayerProperties(uint32 index) noexcept {
+    CompileNode& node = nodes_[index];
+    auto reader =
+        nodegraph::NodePropertyReader::Open(allocator_, node.node->properties.bytes.View(),
+                                            GeneratedType<SoundClipPlayerProperties>::Schema());
+    if (!reader) {
+        return reader.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                            "The clip player properties cannot be read");
+    }
+
+    auto sync =
+        reader.Value().ReadBool("maintainAudioSync", SoundClipPlayerProperties{}.maintainAudioSync);
+    if (!sync) {
+        return Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                      "The clip player properties cannot be read");
+    }
+
+    node.settings.ints[1] = sync.Value() ? 1 : 0;
+    return Result<void>::Success();
+}
+
 Result<bool> SoundGraphCompilation::Diagnosed(Result<void> reported) noexcept {
     return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
 }

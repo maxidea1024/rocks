@@ -98,6 +98,7 @@ Result<bool> FillWeights(uint32 patch, const AssetId& paintLayer, float layerAlp
                          Span<uint16> alpha) const noexcept;
 ```
 
+- **접근 범위.** 패치를 읽는 쪽은 지형 World의 객체를 쥔 채(`World::With`) 텍스처를 묻는다. 텍스처는 에셋 패키지 집합의 객체라 그 범위에서는 `WrongContext`다. 에디터 구현이 여는 동안과 읽는 동안 집합의 `ObjectAccessScope`를 연다(개정 296).
 - **텍스처 값.** `TerrainPatchImageSource`의 `Describe(id)`는 텍스처를 풀지 않고 크기와 상태 해시(소스 byte의 해시, 형식, 감마)를 준다. `Find(id, channel)`은 channel 하나를 푼 `TerrainPatchImage`를 `SharedPtr<const>`로 준다: 4096 × 4096 텍스처가 64 MB이고 RGBA를 다 풀면 256 MB다. sRGB 텍스처는 선형으로 푼 값이고, 회색 텍스처는 세 색 channel이 같고, 없는 alpha는 1이고, 유한하지 않은 값은 0이다. set이 함께 쥐므로 병합하는 동안 에셋이 바뀌어도 값이 그대로다. 지형 편집 World 서비스의 `TerrainEditorPatchImages`가 구현해 `TerrainWorldSubsystem::SetPatchImages`로 등록한다. 상태 해시가 바뀐 것은 다시 풀고, 쥔 것이 256 MB를 넘으면 오래 쓰지 않은 것부터 버린다. 풀지 못한 것과 이미 알린 것도 에셋이 바뀔 때까지 기억한다. 등록한 것이 없으면 텍스처를 읽는 패치는 `NotReady`로 실패한다.
 - **만드는 때.** 병합(`TerrainWorldMerge::Process`)이 처리할 지형에 보이는 패치 layer가 있을 때 만들고, 예약된 component에 닿는 패치가 예약된 종류에 쓰는 텍스처만 푼다. 그 종류의 alpha가 0인 layer의 것도 풀지 않는다. 합성 읽기는 고른 layer 아래에 보이는 패치 layer가 있을 때만 만들고(`TerrainWorldEdit`가 첫 읽기에 만들어 끝까지 쓴다), `TerrainEditData::ReadCombinedHeights`는 인자로 받는다. 보이는 패치 layer가 있는데 인자가 null이면 `InvalidArgument`다. 도구는 `TerrainWorldEdit::ReadCombinedHeights`를 쓴다. 그래서 텍스처를 읽지 못해도 조각, 칠, layer 지우기 같은 다른 조작은 된다.
 - **닿음.** 패치의 정점 사각형(감쇠 포함, 바깥쪽으로 올림)과 component의 정점 사각형이 겹치는지다.
@@ -162,7 +163,7 @@ component마다 **적용한 패치 행**을 저장한다(`TerrainMergedData::pat
 - **텍스처의 자리**는 패치가 덮는 정점 사각형의 세 모서리가 읽는 uv(한 단위 1e−6)로 적고, 패치의 자리는 세 모서리가 놓인 정점(한 단위 1e−4)으로 적는다. 한 단위보다 작은 어긋남은 같은 상태다.
 - **쓰기.** 병합이 component 하나의 높이나 weight를 실제로 쓴 뒤 그 종류의 `state`만 바꾼다. 높이만 병합했으면 weight의 `state`는 옛 값이라 weight가 낡은 것으로 남는다. 두 `state`가 모두 0이고 `missing`이 아닌 행은 지운다.
 - **보임과 alpha**는 행에 넣지 않는다. 숨긴 layer의 패치도 행은 있다. 보임, alpha, layer 순서를 바꾸면 지금처럼 그 조작이 병합을 예약한다. 패치 layer를 지우면 그 GUID의 행이 있는 component만 예약한다.
-- **판정.** `TerrainEditorPatchWatch::Check()`가 지금의 `TerrainPatchSet`에서 component마다 있어야 할 행을 만들고 저장된 행과 견준다. 다르면 다른 종류의 병합을 그 component에 예약한다. 다른 component에 닿는 패치의 텍스처는 예약하기 전에 푼다: 병합이 곧 쓸 값이고, 풀지 못하면 병합도 할 수 없다. 해시를 얻지 못했거나 풀지 못한 패치는 그 종류의 저장된 행 그대로로 보고, 한 번 알리고, 에셋이 바뀌거나 저장할 때 다시 묻는다. 그래서 읽지 못하는 텍스처 하나가 레벨을 여는 것만으로 레벨을 바뀐 것으로 만들지 않는다.
+- **판정.** `TerrainEditorPatchWatch::Check()`가 지금의 `TerrainPatchSet`에서 component마다 있어야 할 행을 만들고 저장된 행과 견준다. 다르면 다른 종류의 병합을 그 component에 예약한다. 다른 component에 닿는 패치의 텍스처는 예약하기 전에 푼다: 병합이 곧 쓸 값이고, 풀지 못하면 병합도 할 수 없다. 해시를 얻지 못했거나 풀지 못한 패치는 그 종류의 저장된 행 그대로로 보고, 한 번 알리고, 에셋이 바뀌거나 저장할 때 다시 묻는다. 그래서 읽지 못하는 텍스처 하나가 레벨을 여는 것만으로 레벨을 바뀐 것으로 만들지 않는다. 읽지 못하던 패치가 다시 읽히면, 내용이 저장된 행과 같아도 그 패치가 막아 남아 있던 예약을 마저 처리한다.
 - 옮기기, 값 바꾸기, 끄기, 지우기, undo, 지형 옮기기, 텍스처 다시 가져오기, 레벨 다시 열기가 모두 이 판정 하나로 처리된다. UE는 바뀔 때마다 지형 전체를 다시 병합한다.
 - **비용.** `PatchSerial()`, 지형 색인의 번호, 칠 layer 테이블의 번호(`TerrainInfo::LayersRevision`), 지형의 위치, 텍스처 값의 번호가 앞과 같으면 바로 돌아온다. 다르면 모든 지형의 행을 견준다. 로드된 레벨의 목록(레벨 에셋의 id까지: 다른 이름으로 저장하면 바뀐다)과 component 목록의 번호도 함께 본다. edit layer 목록은 보지 않는다: 그 조작과 undo가 병합을 예약한다.
 - **끄는 동안**(gizmo): 놓을 때 한 번 병합한다. `updateEditLayersDuringInteractiveChanges`가 켜졌으면 끄는 동안에도 한다. 5.4절의 다른 값과 같은 규칙이고, UE는 프레임마다 한다.

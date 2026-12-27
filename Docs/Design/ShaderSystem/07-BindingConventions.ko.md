@@ -165,7 +165,7 @@
    - **워커 규칙.** 요구 기능에 `pixelStorage`를 적은 타입의 **PS** job만 storage image(`RWTexture2D`·`RWTexture2DArray`·`RWTexture3D`, `ROCKS_IMAGE_FORMAT` 필수)를 선언할 수 있다. PS RW 버퍼와 VS UAV는 그대로 컴파일 오류다. PS storage image는 형식 `storageImages`·`uavTotal`에 센다.
    - **위치.** D3D12 PS UAV table, Vulkan PS set의 storage image binding, GLES image 유닛(0부터)은 지금 규칙 그대로다. D3D11은 PS `u` register가 render target 출력과 같은 공간이다: FXC 경로는 FXC 자동 배정(가장 큰 `SV_Target` + 1부터)을 받고, SPIRV-Cross 경로는 PS `u`를 render target 수부터 매긴다(4항 D3D11 항의 "FXC가 u0을 주는 일이 없다"는 이 기능 없는 PS에만 맞다).
 
-14. **가속 구조(개정 98·99, [RayScene 3장](../RayScene/03-ShaderBinding.ko.md)).** `RaytracingAccelerationStructure`는 읽기 버퍼(`StorageBufferRead`, 모양 `AccelerationStructure`)다. 버퍼 view 이름 테이블과 t register를 함께 쓰고, 원소 타입과 stride는 없다. 형식 기능 `rayQuery`(`ShaderFeatureRayQuery`, SC10 `ROCKS_FEATURE_RAY_QUERY`)가 셰이더 타입의 요구 기능과 형식 양쪽에 있어야 선언할 수 있고, 아니면 컴파일 오류다. 생성 HLSL은 이 선언을 `#if ROCKS_FEATURE_RAY_QUERY`로 감싸므로(개정 101), 광선을 쏘지 않는 셰이더가 같은 파라미터 구조체를 모든 형식에서 쓸 수 있다. **런타임 확인 기능**이다(장치 `DeviceCaps::features.rayQuery`). 넣는 형식은 `D3D12_SM6`과 `VULKAN_SM5`다. 상한은 형식의 `storageBuffers`에 센다.
+14. **가속 구조(개정 101·102, [RayScene 3장](../RayScene/03-ShaderBinding.ko.md)).** `RaytracingAccelerationStructure`는 읽기 버퍼(`StorageBufferRead`, 모양 `AccelerationStructure`)다. 버퍼 view 이름 테이블과 t register를 함께 쓰고, 원소 타입과 stride는 없다. 형식 기능 `rayQuery`(`ShaderFeatureRayQuery`, SC10 `ROCKS_FEATURE_RAY_QUERY`)가 셰이더 타입의 요구 기능과 형식 양쪽에 있어야 선언할 수 있고, 아니면 컴파일 오류다. 생성 HLSL은 이 선언을 `#if ROCKS_FEATURE_RAY_QUERY`로 감싸므로(개정 104), 광선을 쏘지 않는 셰이더가 같은 파라미터 구조체를 모든 형식에서 쓸 수 있다. **런타임 확인 기능**이다(장치 `DeviceCaps::features.rayQuery`). 넣는 형식은 `D3D12_SM6`과 `VULKAN_SM5`다. 상한은 형식의 `storageBuffers`에 센다.
 
 ### 7.3 시험과 완료 기준
 

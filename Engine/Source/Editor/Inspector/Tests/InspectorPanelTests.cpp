@@ -142,7 +142,7 @@ TEST(InspectorPanel_LockedTreeKeepsEditorSelection) {
 // 편집 모드가 보여 달라고 한 객체를 다음 선택 변경까지 보인다(51.7절). 레벨 선택은 그대로다.
 TEST(InspectorPanel_InspectRequest) {
     constexpr StringView ChildField = "SceneComponent/Transform/relativeTransform.translation";
-    constexpr StringView ActorField = "Actor/Activation/enabled";
+    constexpr StringView ActorField = "SaveActor/Activation/enabled";
     AssetEnv env;
     REQUIRE(env.Ready());
     InspectorPanelScene setup(env);
@@ -221,7 +221,7 @@ TEST(InspectorPanel_InspectsOtherObjects) {
     CHECK(setup.SelectionIs(one));
     CHECK(!setup.TreeShown());
     CHECK(setup.panel->View()->TargetCount() == 1u);
-    CHECK(!setup.panel->View()->FindField("Actor/Activation/enabled").IsValid());
+    CHECK(!setup.panel->View()->FindField("SaveActor/Activation/enabled").IsValid());
 
     const ObjectHandle mixed[] = {part, setup.second};
     setup.scene.levels->RequestInspect(mixed);

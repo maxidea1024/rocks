@@ -35,6 +35,7 @@ constexpr uint32 CueLabelOut = 6;
 constexpr uint32 LoopRatioOut = 7;
 constexpr uint32 LocationOut = 8;
 constexpr uint32 TimeOut = 9;
+constexpr uint32 FirstAudioOut = 10;
 // 입력 핀 번호다.
 constexpr uint32 PlayIn = 0;
 constexpr uint32 StopIn = 1;
@@ -121,6 +122,31 @@ TEST(SoundGraph_ClipPlayerNearlyFinished) {
     player.Run();
     CHECK(player.TriggerOut(OnNearlyOut).count == 0);
     CHECK(SameFrames(player.TriggerOut(OnFinishedOut), {NearlyClip - Block * 2}));
+}
+
+// 상주 clip은 기다리지 않으므로 Maintain Audio Sync가 아무것도 바꾸지 않는다(3.65.2절).
+TEST(SoundGraph_ClipPlayerSyncKeepsResidentClip) {
+    SystemAllocator allocator;
+    const SoundGraphClip clip = MakeClip(allocator, NearlyClip);
+    SoundNodeSettings synced = MonoPlayer();
+    synced.ints[1] = 1;
+    NodeHarness player("Sound.ClipPlayer", MonoPlayer());
+    NodeHarness other("Sound.ClipPlayer", synced);
+    player.SetClip(ClipIn, &clip);
+    other.SetClip(ClipIn, &clip);
+    player.TriggerIn(PlayIn).Add(0);
+    other.TriggerIn(PlayIn).Add(0);
+    for (uint32 block = 0; block < NearlyClip / Block + 1; ++block) {
+        player.Run();
+        other.Run();
+        CHECK(player.TimeOut(TimeOut) == other.TimeOut(TimeOut));
+        CHECK(player.TriggerOut(OnFinishedOut).count == other.TriggerOut(OnFinishedOut).count);
+        for (uint32 frame = 0; frame < Block; ++frame) {
+            CHECK(player.AudioOut(FirstAudioOut)[frame] == other.AudioOut(FirstAudioOut)[frame]);
+        }
+    }
+
+    CHECK(SameFrames(other.TriggerOut(OnFinishedOut), {NearlyClip - Block * 2}));
 }
 
 // cue: 블록 안 frame에 trigger, ID·Label은 블록의 마지막 cue다. loop면 감긴 뒤에도 낸다.

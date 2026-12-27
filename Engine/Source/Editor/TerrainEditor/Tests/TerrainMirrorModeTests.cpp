@@ -351,12 +351,13 @@ TEST(TerrainMirrorMode_ApplyRefusals) {
     REQUIRE(SetTerrainEditLayerLocked(world, scene.Owner(), layer, true));
     CHECK(mode.CanApplyMirror());
     CHECK(scene.Key(MirrorTestEnter));
+    // 잠긴 layer는 숨길 수 없으므로 풀고 숨긴다.
+    REQUIRE(SetTerrainEditLayerLocked(world, scene.Owner(), layer, false));
     REQUIRE(SetTerrainEditLayerVisible(world, scene.Owner(), layer, false));
     CHECK(scene.Key(MirrorTestEnter));
     REQUIRE(scene.blocks.Size() == 2);
     CHECK(scene.blocks[0] == TerrainEditBlock::LayerLocked);
     CHECK(scene.blocks[1] == TerrainEditBlock::LayerHidden);
-    REQUIRE(SetTerrainEditLayerLocked(world, scene.Owner(), layer, false));
     REQUIRE(SetTerrainEditLayerVisible(world, scene.Owner(), layer, true));
 
     scene.block = EditorModeBlock::Tryout;

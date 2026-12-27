@@ -21,7 +21,9 @@ class PlumeParameterStore;
 //   if (auto saved = SavePlumeParameters(store, names, stored, objects); !saved) { ... }
 //   // stored를 PlumeSystem::userParameters에, objects를 userParameterObjects에 쓴다
 //
-// 오류(매개변수 이름을 담은 Error 로그와 함께): intern·할당 실패(OutOfMemory 등 — 출력은 비운다).
+// 오류(매개변수 이름을 담은 Error 로그와 함께, 출력은 비운다): World 공간 객체 값(World handle은
+// 저장할 수 없다 — PUD314) InvalidArgument, intern·할당 실패(OutOfMemory 등). 읽기는 늘 Asset
+// 공간이다.
 ROCKS_PLUME_API Result<void> SavePlumeParameters(const PlumeParameterStore& store, NamePool& names,
                                                  Array<PlumeStoredParameter>& parameters,
                                                  Array<ObjectHandle>& objects) noexcept;

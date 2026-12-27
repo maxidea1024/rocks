@@ -316,6 +316,16 @@ bool TerrainEditorPatchWatch::Check(bool retryFailed) noexcept {
         }
     }
 
+    // 읽지 못한 패치가 막은 병합은 예약만 남는다. 다시 읽히면 바뀐 것이 없어도 마저 하게 한다.
+    bool isAnyReadable = false;
+    for (const ObjectHandle patch : unknownPatches_) {
+        isAnyReadable = isAnyReadable || !unknown.Contains(patch);
+    }
+
+    for (usize index = 0; isAnyReadable && !requested && index < subsystem->InfoCount(); ++index) {
+        requested = subsystem->HasMergeRequests(subsystem->InfoAt(index).TerrainGuid());
+    }
+
     // 다시 읽힌 텍스처가 또 없어지면 다시 알린다.
     hasFailed_ = hasFailed_ || !unknown.IsEmpty();
     unknownPatches_ = Move(unknown);

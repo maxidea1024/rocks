@@ -1074,7 +1074,7 @@ TEST(TerrainToolSettings_PreferencesCheckStoredValues) {
     REQUIRE(scene.ready);
 
     // 사용자 값이 비면 프로젝트 설정의 머티리얼이고, 범위 밖 붓은 잘린다.
-    REQUIRE(scene.config->AddAssignment(config::ConfigLayer::User, config::UserChangeTag,
+    REQUIRE(scene.config->AddAssignment(config::ConfigLayer::Project, "test",
                                         "Engine.Terrain.defaultTerrainMaterial",
                                         ToolTestCliffPath));
     REQUIRE(scene.Assign("Editor.TerrainEditor.brushComponentSize", "500"));

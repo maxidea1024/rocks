@@ -1,6 +1,6 @@
 # 3. 셰이더 바인딩
 
-ShaderSystem 문서 개정 98·99가 이 장을 가리킨다. 구현함(RT2, 삼각형 법선 읽기는 테이블이 생기는 RT3).
+ShaderSystem 문서 개정 101·102가 이 장을 가리킨다. 구현함(RT2, 삼각형 법선 읽기는 테이블이 생기는 RT3).
 
 - **종류와 모양.** `RaytracingAccelerationStructure`는 종류 `StorageBufferRead`, 새 모양 `ShaderResourceShape::AccelerationStructure`(값 13)다. 버퍼 읽기 view와 같은 register(t)와 같은 slot 이름 테이블(`bindings.bufferViews`)을 쓴다. 원소 타입과 구조화 원소 byte는 없다. 배치 버전(5)은 그대로다. 앞서 쿠킹한 셰이더의 byte가 바뀌지 않는다.
 - **D3D12 리플렉션.** `D3D_SIT_RTACCELERATIONSTRUCTURE`를 위 종류와 모양으로 옮긴다.

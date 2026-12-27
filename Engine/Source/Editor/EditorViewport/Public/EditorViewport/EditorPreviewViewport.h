@@ -244,7 +244,8 @@ public:
         return framePending_;
     }
 
-    // 장면을 보일 수 없는 까닭을 보인다(예: 대상 로드 실패). 빈 글이면 지운다.
+    // 장면을 보일 수 없는 까닭을 보인다(예: 대상 로드 실패). 빈 글이면 지운다. 한 줄에 들어가지
+    // 않으면 줄을 나눈다(아래 두 글도 같다).
     void SetProblem(Text&& problem) noexcept;
 
     // 장면은 보이지만 알릴 것이 있을 때 왼쪽 아래에 보이는 글이다(예: 마지막 변경을 보이지 못해
@@ -424,7 +425,9 @@ private:
         bool hasText = false;
     };
 
-    Result<void> BuildCornerBox(CornerBox& corner) noexcept;
+    Result<void> BuildCornerBox(CornerBox& corner, text::TextAlignment alignment) noexcept;
+    // 폭 available 안에서 줄을 나눈 글 상자의 크기다.
+    Vec2 CornerSize(const CornerBox& corner, float available) const noexcept;
     void SetCorner(CornerBox& corner, Text&& text) noexcept;
     void UpdateCornerVisibility(CornerBox& corner) noexcept;
     Result<void> BuildBanner() noexcept;
@@ -452,7 +455,8 @@ private:
     SharedPtr<ui::Element> replacement_{};
     SharedPtr<ui::Element> replacementBar_{};
     bool isReplaced_ = false;
-    SharedPtr<ui::TextLabel> hint_{};
+    // 가운데의 안내 글이다. 밝은 그림 위에서도 읽히게 모서리 글과 같은 판에 놓는다.
+    CornerBox hint_{};
     // 그림의 왼쪽 위에 놓인 크기 없는 anchor다.
     SharedPtr<ui::MenuAnchor> contextMenu_{};
     CornerBox notice_{};

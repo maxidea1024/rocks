@@ -109,10 +109,12 @@ inline Result<PreparedLevel> PrepareBody(Allocator& allocator, World& world,
 Result<void> RegisterFixtureTypes(ModuleRegistration& modules) noexcept;
 
 struct SaveScene {
-    explicit SaveScene(uint64 context, WorldKind kind = WorldKind::Game) noexcept
+    // authority가 거짓이면 world는 클라이언트의 World다.
+    explicit SaveScene(uint64 context, WorldKind kind = WorldKind::Game,
+                       bool authority = true) noexcept
         : types(allocator), modules(types, allocator), context_(context * 100) {
         registered = RegisterWorldTypes(modules).IsOk() && RegisterFixtureTypes(modules).IsOk();
-        world = MakeWorld(kind);
+        world = MakeWorld(kind, authority);
         if (world.Get() != nullptr) {
             save = world->GetSubsystem<WorldSaveSubsystem>();
             ready = registered && (kind != WorldKind::Game || world->BeginPlay().IsOk());
@@ -128,13 +130,15 @@ struct SaveScene {
         CHECK(modules.Unregister());
     }
 
-    UniquePtr<World> MakeWorld(WorldKind kind) noexcept {
-        const WorldSubsystemType subsystems[] = {WorldSaveSubsystem::Type()};
+    UniquePtr<World> MakeWorld(WorldKind kind, bool authority = true) noexcept {
+        const WorldSubsystemType subsystems[] = {WorldSaveSubsystem::Type(),
+                                                 WorldSaveSubsystem::ClientGuardType()};
         WorldDesc desc;
         desc.name = "WorldSave";
         desc.context = {0x57535654ull, context_++};
         desc.timeStep = {FrameSeconds, 0.25, 8};
         desc.kind = kind;
+        desc.hasAuthority = authority;
         desc.subsystems = subsystems;
         auto made = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!made || !made.Value()->Initialize()) {
