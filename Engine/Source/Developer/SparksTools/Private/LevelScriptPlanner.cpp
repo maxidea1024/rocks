@@ -1,4 +1,5 @@
 #include "LevelScriptPlanner.h"
+#include "LevelScriptSymbols.h"
 #include "SourceEdits.h"
 
 namespace rocks::sparks::tools::detail {
@@ -7,7 +8,6 @@ namespace {
 
 constexpr usize LevelScriptTextBytes = 256;
 constexpr uint32 LevelScriptWholeFile = NumericLimits<uint32>::Max();
-constexpr StringView LevelScriptBaseName = "LevelScript";
 constexpr StringView LevelScriptEditAttribute = "edit";
 constexpr StringView LevelScriptIndentStep = "    ";
 constexpr char LevelScriptPathSeparator = '/';
@@ -172,8 +172,6 @@ private:
     const SyntaxTree* TreeOfSource(uint32 source) const noexcept;
     bool CanImport(uint32 module) const noexcept;
     StringView IndentStep(StringView outer) const noexcept;
-    uint32 FindClass() const noexcept;
-    bool IsLevelScript(uint32 symbol) const noexcept;
     uint32 FindMember(uint32 owner, StringView name) const noexcept;
     uint32 TypeSymbol(uint32 type) const noexcept;
     bool HasEditAttribute(uint32 field) const noexcept;
@@ -297,12 +295,12 @@ Result<bool> LevelScriptPlanner::Start(StringView text) noexcept {
         }
     }
 
-    class_ = FindClass();
+    class_ = FindModuleClass(*compiled_.compilation, compiled_.module, request_.className);
     if (class_ == NoSymbol) {
         return Reject("The file has no class '{}'.", request_.className);
     }
 
-    if (!IsLevelScript(class_)) {
+    if (!DerivesFromLevelScript(*compiled_.compilation, class_)) {
         return Reject("'{}' does not derive from LevelScript.", request_.className);
     }
 
@@ -332,7 +330,7 @@ Result<bool> LevelScriptPlanner::Recompile() noexcept {
         return checked;
     }
 
-    class_ = FindClass();
+    class_ = FindModuleClass(*compiled_.compilation, compiled_.module, request_.className);
     return class_ == NoSymbol ? Reject("The file has no class '{}'.", request_.className)
                               : Result<bool>::Success(true);
 }
@@ -478,32 +476,6 @@ Result<bool> LevelScriptPlanner::InsertImports() noexcept {
 
     imports_.Clear();
     return Result<bool>::Success(true);
-}
-
-uint32 LevelScriptPlanner::FindClass() const noexcept {
-    const Span<const Symbol> symbols = compiled_.compilation->Symbols();
-    for (uint32 at = 0; at < symbols.Size(); ++at) {
-        if (symbols[at].kind == SymbolKind::Class && symbols[at].module == compiled_.module &&
-            symbols[at].owner == NoSymbol && symbols[at].name == request_.className) {
-            return at;
-        }
-    }
-
-    return NoSymbol;
-}
-
-bool LevelScriptPlanner::IsLevelScript(uint32 symbol) const noexcept {
-    const usize count = compiled_.compilation->Symbols().Size();
-    for (usize step = 0; symbol != NoSymbol && step < count; ++step) {
-        if (SymbolAt(symbol).kind == SymbolKind::EngineType &&
-            SymbolAt(symbol).name == LevelScriptBaseName) {
-            return true;
-        }
-
-        symbol = SymbolAt(symbol).base;
-    }
-
-    return false;
 }
 
 // owner와 기반 체인의 멤버다.
