@@ -48,7 +48,7 @@
 | 단계 | 내용 | 선행 |
 |---|---|---|
 | MW1(구현) | 계산(3장). World를 모르는 순수 함수와 상태, 상태와 알림의 전이. 설정은 리플렉션이 없는 struct다 | — |
-| MW2 | 구간 이벤트의 설정(2.1절): MW1의 설정 struct 둘을 `ClipEventSettings`에서 상속한 리플렉션 형식으로 바꾸고, 검증과 구간 모으기를 더한다 | AnimationComposition 세션이 `ClipEvent::settings`를 더함 |
+| MW2(구현) | 구간 이벤트의 설정(2.1절): MW1의 설정 struct 둘을 `ClipEventSettings`에서 상속한 리플렉션 형식으로 바꾸고, 검증과 구간 모으기를 더한다 | AnimationComposition 세션이 `ClipEvent::settings`를 더함 |
 | MW3 | 접점(4.1절, 4.2절): `IRootMotionModifier`, 캐릭터 이동과 메시가 스스로 옮기는 경로, 재생의 읽기 API | AnimationComposition 세션이 읽기 API를 더함 |
 | MW4 | `MotionWarpingComponent`: 목표, 구간 찾기, 시작·진행·끝 알림, Sparks | MW1–MW3 |
 | MW5 | 디버그 표시와 CVar(4.5절) | MW4 |
@@ -73,3 +73,4 @@
 | MWD10 | 목표를 복제하지 않는다 | 관찰 클라이언트는 root motion을 이동에 쓰지 않고 보간한 위치를 따른다(네트워킹 9.15절). UE는 관찰 쪽도 root motion을 재생해서 복제한다 |
 | MWD11 | 물러날 자리는 목표의 방향이 아니라 메시가 있게 될 방향으로 구한다 | 방향을 맞추지 않거나 다 돌지 못하는 구간에서도 손이 손잡이에 닿아야 한다. UE의 식은 기준점의 거리만큼까지 어긋난다(2.3절) |
 | MWD12 | `Facing`은 목표가 아니라 설 자리를 바라본다 | 기준점이 옆에 있을 때 목표를 바라보면 다가갈수록 방향이 계속 돈다. 설 자리를 보면 곧게 간다(3.4절, UE도 설 자리를 본다) |
+| MWD13 | 설정의 규칙은 이벤트의 검증이 보는 표에 등록한다. 어기면 쿠킹과 컴포지션의 로드가 실패하고, 저장은 된다 | `Animation`은 설정의 바탕만 알아 규칙을 직접 볼 수 없다. 만들다 만 에셋도 저장해야 한다(AnimationComposition ACD8) |

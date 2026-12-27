@@ -128,6 +128,8 @@ struct ClipEventRules {
     usize tracks = 0;
     // 즉시 이벤트를 받는지다(컴포지션만).
     bool allowImmediate = false;
+    // 이벤트 설정의 규칙이 본을 찾을 스켈레톤이다. null이면 스켈레톤이 필요한 규칙은 보지 않는다.
+    const Skeleton* skeleton = nullptr;
 };
 
 using ClipIssueSink = IssueSink<ClipDiagnostic>;
@@ -139,8 +141,12 @@ inline void AddClipIssue(ClipIssueSink& issues, ClipIssue issue, uint32 index,
                               issue, index, related});
 }
 
-// events가 rules를 지키는지 본다(시간, 길이, 확률, 거르기 값, 트랙, 즉시 이벤트, 순서). 어긴 것마다
-// 진단(index = 이벤트)을 issues에 더한다.
+// 이벤트의 설정이 어긴 규칙을 진단으로 issues에 더한다.
+void CheckClipEventSettings(const ClipEvent& event, uint32 index, const Skeleton* skeleton,
+                            ClipIssueSink& issues) noexcept;
+
+// events가 rules를 지키는지 본다(시간, 길이, 확률, 거르기 값, 트랙, 즉시 이벤트, 설정, 순서). 어긴
+// 것마다 진단(index = 이벤트)을 issues에 더한다.
 void CheckClipEvents(Span<const ClipEvent> events, const ClipEventRules& rules,
                      ClipIssueSink& issues) noexcept;
 

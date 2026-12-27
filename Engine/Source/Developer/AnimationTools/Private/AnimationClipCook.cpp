@@ -1,3 +1,5 @@
+#include "EventSettingsIssueLog.h"
+
 #include <AnimationTools/AnimationClipCook.h>
 
 #include <Animation/AnimationClip.generated.h>
@@ -31,6 +33,9 @@ Result<void> CookFail(const CookContext& context, AssetDiagnosticCode code, Erro
 Result<void> ClipCookFail(const CookContext& context, const ClipDiagnostic& diagnostic,
                           ErrorCode error) noexcept {
     const uint64 detail = diagnostic.index == ClipNoIndex ? 0 : diagnostic.index;
+    animation_tools_detail::LogEventSettingsIssue(context.entry != nullptr ? context.entry->id
+                                                                           : AssetId{},
+                                                  diagnostic.index, diagnostic.settingsIssue);
     return CookFail(context, diagnostic.code, error, detail);
 }
 
@@ -134,6 +139,12 @@ Result<void> AnimationClipCookProcessor::Cook(CookContext& context) const noexce
         auto skeleton = skeletonBorrow.Value().Get();
         if (!skeleton) {
             return CookFail(context, AssetDiagnosticCode::MissingDependency, skeleton.Error());
+        }
+
+        if (auto valid =
+                ValidateClipEventSettings(clip.events.View(), *skeleton.Value(), &diagnostic);
+            !valid) {
+            return ClipCookFail(context, diagnostic, valid.Error());
         }
 
         ClipSource source(allocator);

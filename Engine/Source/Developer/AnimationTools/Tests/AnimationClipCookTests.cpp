@@ -1,4 +1,5 @@
 #include <Animation/Tests/ClipTestSupport.h>
+#include <Animation/Tests/EventSettingsTestSupport.h>
 
 #include <AnimationTools/AnimationClipCook.h>
 #include <AnimationTools/AnimationTypeHooks.h>
@@ -439,6 +440,43 @@ TEST(AnimationClipCook_Registration) {
     REQUIRE(found);
     CHECK(found.Value() == &processor &&
           processor.Identity().processor == AnimationClipCookProcessorId.processor);
+}
+
+// 이벤트의 설정이 규칙을 어기면 쿠킹하지 않는다. 값은 스켈레톤을 풀기 전에, 본은 푼 뒤에 본다.
+TEST(AnimationClipCook_EventSettingsRule) {
+    CookScene scene;
+    REQUIRE(scene.ready && event_settings_test::RegisterSettings(scene.env.modules));
+    ClipEvent event;
+    // 이벤트는 시간 순서여야 한다. 끝 가까이에 둔다.
+    event.time = 0.99f;
+    Array<ClipEvent>& events = scene.Clip()->events;
+    const usize index = events.Size();
+    REQUIRE(event_settings_test::AddAim(scene.env.types, scene.env.source->ObjectAllocator(), event,
+                                        Intern(scene.env.names, "nowhere")) &&
+            events.TryPushBack(Move(event)));
+    const AnimationClipCookProcessor processor;
+    CookOut free(scene.env.allocator);
+    REQUIRE(scene.Cook(processor, free));
+
+    const event_settings_test::RuleScope rule(TypeIdOf<event_settings_test::AimEventSettings>(),
+                                              &event_settings_test::CheckAim);
+    REQUIRE(rule.added);
+    const auto rejects = [&] {
+        CookOut out(scene.env.allocator);
+        const ErrorCode error = scene.Cook(processor, out).Error();
+        return error == ErrorCode::InvalidArgument &&
+               out.failure.code == AssetDiagnosticCode::InvalidClipData &&
+               out.failure.detail == index && out.sink.Bytes().IsEmpty() && scene.EditorUntouched();
+    };
+    CHECK(rejects());
+    event_settings_test::AimEventSettings& aim =
+        *events[index].settings.Get<event_settings_test::AimEventSettings>();
+    aim.target = Intern(scene.env.names, "spine");
+    aim.strength = 0.0f;
+    CHECK(rejects());
+    aim.strength = 1.0f;
+    CookOut accepted(scene.env.allocator);
+    CHECK(scene.Cook(processor, accepted));
 }
 
 } // namespace animation_clip_cook_tests_file

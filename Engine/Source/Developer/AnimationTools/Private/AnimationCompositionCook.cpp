@@ -1,3 +1,5 @@
+#include "EventSettingsIssueLog.h"
+
 #include <AnimationTools/AnimationCompositionCook.h>
 
 #include <Animation/Composition/AnimationComposition.generated.h>
@@ -57,6 +59,9 @@ Result<void> AnimationCompositionCookProcessor::Cook(CookContext& context) const
         if (auto valid = ValidateAnimationComposition(registry, access, *value.Value(), &failure);
             !valid) {
             const uint64 detail = failure.index == AnimationCompositionNoIndex ? 0 : failure.index;
+            animation_tools_detail::LogEventSettingsIssue(
+                context.entry != nullptr ? context.entry->id : AssetId{}, failure.index,
+                failure.settingsIssue);
             return CookFail(context, failure.code, valid.Error(), detail);
         }
     }

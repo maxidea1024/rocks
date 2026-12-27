@@ -119,9 +119,16 @@ ROCKS_ANIMATION_API Result<void> CopyClipEvents(Span<const ClipEvent> events,
 // 설정이 있는 이벤트가 하나라도 있는지다.
 ROCKS_ANIMATION_API bool HasClipEventSettings(Span<const ClipEvent> events) noexcept;
 
+// events의 설정이 그 타입의 규칙(ClipEventSettingsRule)을 지키는지 skeleton의 본 이름까지 넣어
+// 본다. 클립은 스켈레톤을 함께 로드하지 않아도 검증하므로(ValidateAnimationClip) 스켈레톤을 아는
+// 쿠킹이 이 함수를 더 부른다. 오류: 처음 어긴 이벤트의 InvalidArgument(issue EventSettings).
+ROCKS_ANIMATION_API Result<void>
+ValidateClipEventSettings(Span<const ClipEvent> events, const Skeleton& skeleton,
+                          ClipDiagnostic* failure = nullptr) noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
 // clip의 에디터 데이터를 본다(7.5절 11): 원본 머리(비율·프레임 수), 커브(이름·중복·키·변환 커브
-// 채널), 이벤트(시간·길이·확률·트랙·즉시 이벤트 아님·정렬), 동기 마커(이름·시간·트랙·정렬),
+// 채널), 이벤트(시간·길이·확률·트랙·즉시 이벤트 아님·설정·정렬), 동기 마커(이름·시간·트랙·정렬),
 // rateScale, basePoseFrame, 목표 frame rate. 본 트랙 bulk는 보지 않는다(LoadClipSource가 본다).
 // 에디터 데이터 빌드에만 있다(임포트·쿠킹이 부른다).
 //

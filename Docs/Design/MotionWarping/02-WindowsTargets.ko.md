@@ -4,17 +4,7 @@
 
 구간은 길이가 있는 `ClipEvent`(AnimationRuntime 7.3절)이고, 설정 값에 `MotionWarpEventSettings`가 들어 있다. 이벤트의 `type`은 보지 않는다.
 
-지금 `ClipEvent`에는 이름과 종류만 있고 값을 실을 자리가 없다. AnimationComposition 세션이 다음 필드를 더한다.
-
-```cpp
-// Animation/ClipEventSettings.h: 이벤트가 싣는 설정의 바탕이다(UE UAnimNotify·UAnimNotifyState의 속성).
-ROCKS_STRUCT()
-struct ClipEventSettings { ROCKS_GENERATED_BODY() };
-
-// ClipEvent에 더하는 필드. 비어 있으면 설정이 없는 이벤트다.
-ROCKS_PROPERTY(Edit, Category = "Anim Notify Event")
-InstancedStruct<ClipEventSettings> settings;
-```
+이벤트의 설정은 AnimationComposition 8.8절에 있다. `ClipEvent::settings`는 `InstancedStruct<ClipEventSettings>`이고, 기능을 가진 모듈이 바탕 struct에서 파생한 타입을 싣는다.
 
 - 값은 재생 자료에도 그대로 들어가고, 이벤트 처리기가 받는 `ClipEvent`에서 읽을 수 있다. Motion Warping 말고 다른 이벤트도 쓴다.
 - `InstancedStruct`는 강한 참조를 담지 못한다. 에셋이 필요하면 `SoftObjectRef`를 쓴다.
@@ -55,11 +45,31 @@ struct RootMotionScaleEventSettings : ClipEventSettings {
 
 이벤트의 발동 확률(`triggerChance`), LOD, 전용 서버 거르기는 구간에 쓰지 않는다. 서버와 클라이언트가 다르게 움직이게 되기 때문이다(UE와 같다).
 
-**검증.** 다음은 편집기의 저장과 쿠킹에서 오류다: `target`이 비어 있음, `pointSource`가 `Bone`인데 `pointBone`이 비었거나 스켈레톤에 없음, `rotationTimeRatio`가 (0, 1] 밖, 음수이거나 유한하지 않은 값, `ConstantRate`나 `ClampedSlerp`인데 `maxRotationRate`가 0, `Custom`인데 커브에 키가 없거나 마지막 값이 1이 아님, 길이가 0인 이벤트. 다음은 Warning이다: root motion이 없는 컴포지션의 구간(움직임을 옮길 것이 없어 아무 일도 하지 않는다), 자동 블렌드 아웃이 시작한 뒤에 끝나는 구간(그 뒤에는 움직임이 멈추므로 목표에 닿지 않는다). UE는 이름이 없을 때 편집기에 경고만 남기고, 실행하면 그 구간은 아무 일도 하지 않는다.
+**검증.** 다음은 오류다.
 
-**섹션의 경계.** 구간의 시작과 끝은 이벤트를 뽑는 규칙(AnimationComposition 8.1절)과 같은 허용 오차로 섹션의 시작에 맞춘다. 시작 + 길이의 반올림이 다음 섹션의 시작을 조금 넘으면, 그대로 두었을 때 끝에 닿지 못한 채 벗어난 것이 된다. 구간을 모을 때(MW2) 한 번 맞춘다.
+| 규칙 | 보는 때 |
+|---|---|
+| `target`이 비어 있음 | 늘 |
+| 길이가 0인 이벤트 | 늘 |
+| `pointSource`가 `Bone`인데 `pointBone`이 비었거나, 스켈레톤의 본과 가상 본에 없음 | 스켈레톤을 알 때 |
+| `pointSource`가 `Fixed`인데 `pointTransform`이 유한하지 않거나 회전이 정규화되지 않음 | 늘 |
+| `rotationTimeRatio`가 (0, 1] 밖, `maxSpeedRatio`나 `maxRotationRate`가 음수이거나 유한하지 않음, `rotationOffset`이나 배율 구간의 `scale`이 유한하지 않음 | 늘 |
+| `ConstantRate`나 `ClampedSlerp`인데 `maxRotationRate`가 0 | 방향을 맞출 때 |
+| `Custom`인데 커브에 키가 없거나 마지막 키의 값이 1이 아님(0.0001까지 받는다) | 이동을 맞출 때 |
 
-**클립 안의 구간.** 컴포지션이 쓰는 클립의 이벤트에도 구간을 둘 수 있다. 세그먼트의 시작, 배율, 반복을 적용한 자리가 구간이다. UE는 `bSearchForWindowsInAnimsWithinMontages`를 켜야 찾고 세그먼트의 배율과 반복을 넣지 않는다. Rocks는 `MotionWarpingComponent::usesClipWindows`(기본 거짓, UE와 같음)로 켜고, 위치는 이벤트를 뽑는 규칙(AnimationComposition 8.1절)과 같게 구한다. 첫 슬롯 트랙의 클립만 본다. root motion이 그 트랙에서만 나오기 때문이다. UE는 모든 슬롯 트랙의 클립을 훑는다.
+- 규칙은 `RegisterClipEventSettingsRule`(AnimationComposition 8.8절)로 넣는다. 모듈이 시작할 때 넣고 끝날 때 뺀다. 에셋 도구가 이 모듈을 올리도록 `AssetTypeModules`에 넣었다.
+- 컴포지션은 쿠킹과 로드가, 클립은 임포트와 쿠킹이 본다. 클립의 임포트는 본을 보지 않고, 쿠킹은 클립의 스켈레톤으로 본까지 본다. 저장은 막지 않는다. 만들다 만 에셋도 저장해야 하기 때문이다. 편집기는 문제 목록에 어긴 규칙의 문장을 보여 준다.
+- 배율 구간의 `scale`은 음수여도 된다. 그 축의 이동이 뒤집힌다(UE와 같다).
+- UE는 이름이 없을 때 편집기에 경고만 남기고, 실행하면 그 구간은 아무 일도 하지 않는다.
+
+다음은 틀린 설정이 아니어서 쿠킹이 막지 않는다. `FindMotionWarpWindowProblem`이 찾고, 컴포넌트가 재생마다 한 번 Warning을 낸다(MW4).
+
+- 구간을 지나는 첫 트랙의 클립에 root motion이 켜져 있지 않다. 움직임을 옮길 것이 없어 아무 일도 하지 않는다.
+- 움직임이 끝난 뒤에 구간이 끝난다. 목표에 닿지 않는다. 움직임이 끝나는 자리는 `FindMotionWarpMotionEnd`가 구한다. 자동 블렌드 아웃이 시작하는 타임라인 위치이고, 블렌드 아웃을 끄면 컴포지션의 길이다. 블렌드 시간은 실제 시간이라 재생 배율이 크면 앞당겨진다. 그래서 에셋만 보고 정할 수 없다. 섹션의 연결과 시간 늘이기는 보지 않는다.
+
+**섹션의 경계.** 구간의 시작과 끝은 이벤트를 뽑는 규칙(AnimationComposition 8.1절)과 같은 허용 오차로 섹션의 시작에 맞춘다. 시작 + 길이의 반올림이 다음 섹션의 시작을 조금 넘으면, 그대로 두었을 때 끝에 닿지 못한 채 벗어난 것이 된다. 구간을 모을 때(`CollectMotionWarpWindows`) 한 번 맞춘다. 허용 오차보다 짧아서 두 끝이 같은 자리가 되는 구간은 맞추지 않는다. 컴포지션의 길이를 넘는 끝은 길이로 자른다. 넘은 채로 두면 끝에 닿지 않는다.
+
+**클립 안의 구간.** 컴포지션이 쓰는 클립의 이벤트에도 구간을 둘 수 있다. 세그먼트의 시작, 배율, 반복을 적용한 자리가 구간이다. UE는 `bSearchForWindowsInAnimsWithinMontages`를 켜야 찾고 세그먼트의 배율과 반복을 넣지 않는다. Rocks는 `MotionWarpingComponent::usesClipWindows`(기본 거짓, UE와 같음)로 켜고, 위치는 이벤트를 뽑는 규칙(AnimationComposition 8.1절)과 같게 구한다. 첫 슬롯 트랙의 클립만 본다. root motion이 그 트랙에서만 나오기 때문이다. UE는 모든 슬롯 트랙의 클립을 훑는다. 세그먼트가 쓰는 범위 밖의 부분은 잘리고, 거꾸로 재생하는 세그먼트에서는 이벤트의 끝이 구간의 시작이 된다. 반복마다 구간이 하나씩 생긴다. 클립 시간이 놓이는 자리는 `FindAnimationCompositionSegmentPosition`이 이벤트를 뽑을 때와 같은 계산으로 구한다.
 
 ## 2.2 목표
 

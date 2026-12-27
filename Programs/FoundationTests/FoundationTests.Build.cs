@@ -174,6 +174,8 @@ public abstract class TestsModule : ModuleRules
         ["Animation"] = ["AnimationTestFixtures", "AssetTestFixtures", "ContentHashing"],
         // The composition data tests (Docs/Design/AnimationComposition) cook their clips with the asset test scene support of Animation/Tests.
         ["AnimationRuntime"] = ["AnimationTestFixtures", "AssetTestFixtures", "ContentHashing"],
+        // CompositionDataTestSupport.h: the window tests read their settings from cooked compositions (Docs/Design/MotionWarping section 4.7).
+        ["MotionWarping"] = ["AnimationTestFixtures", "AssetTestFixtures", "ContentHashing"],
         // The StateTree compile tests (Docs/Design/StateTree section 3.10) build trees from the fixture nodes and round trip the asset package.
         // The trace tests (section 14.9) read the recorded runs back with StateTreeDebug.
         ["StateTree"] = ["StateTreeTestFixtures", "AssetTestFixtures", "ContentHashing", "StateTreeDebug", "TraceAnalysis", "TraceCapture"],

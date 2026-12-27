@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Animation/AnimationClip.generated.h>
+#include <Animation/ClipEventSettingsRule.h>
 #include <Animation/ClipSource.h>
+#include <Animation/Skeleton.h>
 #include <AnimationTestFixtures/AimEventSettings.generated.h>
 #include <Object/ModuleRegistration.h>
 
@@ -37,5 +39,39 @@ inline bool HasAim(const InstancedStruct<ClipEventSettings>& settings, Name targ
     return aim != nullptr && aim->target == target && aim->strength == AimStrength &&
            aim->note.View() == AimNote;
 }
+
+inline constexpr const char* WeakIssue = "the strength is below 0.5";
+inline constexpr const char* BoneIssue = "the skeleton does not have the target";
+
+// 시험용 설정의 규칙이다. 스켈레톤을 알 때만 target 본을 찾는다.
+inline const char* CheckAim(const ClipEvent& event, const Skeleton* skeleton) noexcept {
+    const AimEventSettings& aim = *event.settings.GetAs<AimEventSettings>();
+    if (aim.strength < 0.5f) {
+        return WeakIssue;
+    }
+
+    return skeleton == nullptr || FindBoneIndex(skeleton->bones, aim.target) != NoParentBone
+               ? nullptr
+               : BoneIssue;
+}
+
+// 시험이 끝나면 규칙을 뺀다.
+struct RuleScope {
+    RuleScope(TypeId ruleType, ClipEventSettingsRule rule) noexcept
+        : type(ruleType), added(RegisterClipEventSettingsRule(ruleType, rule).IsOk()) {
+    }
+
+    ~RuleScope() {
+        if (added) {
+            (void)UnregisterClipEventSettingsRule(type);
+        }
+    }
+
+    RuleScope(const RuleScope&) = delete;
+    RuleScope& operator=(const RuleScope&) = delete;
+
+    TypeId type;
+    bool added = false;
+};
 
 } // namespace rocks::event_settings_test

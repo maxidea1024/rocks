@@ -313,7 +313,7 @@ void AddClipIssue(Issues& issues, Issue issue, const ClipDiagnostic& clip) noexc
 
     issues.Add(AnimationCompositionDiagnostic{AssetDiagnosticCode::InvalidAnimationComposition,
                                               clip.error, issue, clip.issue, clip.index,
-                                              clip.related});
+                                              clip.related, clip.settingsIssue});
 }
 
 // 클립 규칙을 보는 check(ClipIssueSink&)를 부르고 찾은 것을 issues로 옮긴다. 목록에 모으는 때만
@@ -448,6 +448,7 @@ void Check(ObjectRegistry& registry, const ObjectAccessContext& access,
     rules.length = length;
     rules.tolerance = AnimationCompositionTimeTolerance;
     rules.allowImmediate = true;
+    rules.skeleton = skeleton;
 #if ROCKS_WITH_EDITOR_DATA
     rules.tracks = composition.eventTracks.Size();
 #endif

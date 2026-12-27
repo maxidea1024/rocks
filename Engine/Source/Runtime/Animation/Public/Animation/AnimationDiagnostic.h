@@ -110,6 +110,7 @@ enum class ClipIssue : uint8 {
     EventTrack,             // track이 음수이거나 eventTracks 범위 밖
     EventOrder,             // 이벤트가 (시간, track) 순이 아님
     ImmediateEvent,         // 클립에 즉시 이벤트가 있음(컴포지션에서만 쓴다)
+    EventSettings,          // 이벤트의 설정이 그 타입의 규칙을 어김(문장은 settingsIssue)
     InvalidSyncMarker,      // 동기 마커 이름이 None
     SyncMarkerTime,         // 동기 마커 시간이 비유한이거나 [0, 길이] 밖
     SyncMarkerTrack,        // 동기 마커 track이 음수이거나 eventTracks 범위 밖
@@ -144,6 +145,9 @@ struct ClipDiagnostic {
     uint32 index = ClipNoIndex;
     // 관련 번호(성분·앞 항목)다. 없으면 ClipNoIndex다.
     uint32 related = ClipNoIndex;
+    // issue가 EventSettings일 때 설정이 어긴 규칙이다(ClipEventSettingsRule의 문장 — 규칙을 등록한
+    // 모듈이 올라가 있는 동안 유효하다). 아니면 null이다.
+    const char* settingsIssue = nullptr;
 };
 
 // diagnostic을 AssetSystem 4.6절 형식으로 옮긴다: code·error는 그대로, asset은 인자, section은 0,
