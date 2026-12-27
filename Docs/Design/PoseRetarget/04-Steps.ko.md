@@ -269,25 +269,177 @@ UE의 op은 모두 전체 세기 `alpha`(1)가 있다. 0이면 아무것도 하�
 
 One-Euro 필터(UE `FOneEuroScalarFilter`): `dt`를 1/240–1/15초로 맞추고, 진동수는 `0.5 / dt`를 넘지 않게 한다. `저역(앞, 지금, f) = 앞 + (지금 − 앞) · w / (1 + w)`, `w = 2π · f · dt`. 값의 속도를 `toeVelocityCutoffFrequency`로 거른 뒤, 값을 `toeCutoffFrequency + toeResponsiveness · |속도|`로 거른다. 본 필터(4.3절)와 함께 쓴다.
 
-## 4.3 본 step(RTG3)
+## 4.3 본 step(RTG3a)
 
 | step | UE | 하는 일 |
 |---|---|---|
-| `CopyBasePoseStep` | `CopyBasePoseOp` | 들어온 대상 pose(그래프의 입력)를 고른 본 아래에 복사한다. 리타깃으로 만들지 않는 부분을 살릴 때 쓴다 |
-| `PinBoneStep` | `PinBoneOp` | 한 본을 다른 본(대상이나 원본)에 맞춘다. 위치 방식 다섯, 회전 방식 둘, 크기, offset, 자손에게 전하기 |
-| `FilterBoneStep` | `FilterBoneOp` | 떨리는 본을 One-Euro 필터로 부드럽게 한다 |
 | `StretchChainStep` | `StretchChainOp` | 사슬의 길이를 원본에 맞추거나 곱한다 |
-| `AlignPoleStep` | `AlignPoleVectorOp` | 무릎과 팔꿈치의 방향을 원본에 맞춘다 |
-| `AdditivePoseStep` | `AdditivePoseOp` | 리타깃 pose로 적어 둔 차이를 결과에 더한다 |
+| `AlignPoleStep` | `AlignPoleVectorOp` | 무릎과 팔꿈치가 향하는 쪽을 원본에 맞춘다 |
+| `PinBoneStep` | `PinBoneOp` | 한 본을 다른 본(대상이나 원본)에 맞춘다 |
+| `CopySourcePoseStep` | `CopyBasePoseOp` | 이름이 같은 본에 원본의 pose를 그대로 복사한다 |
+| `FilterBoneStep` | `FilterBoneOp` | 떨리는 본의 회전을 부드럽게 한다 |
+| `AdditivePoseStep` | `AdditivePoseOp` | 적어 둔 pose의 차이를 결과에 더한다 |
 
-## 4.4 전체에 듣는 step(RTG3)
+모두 앞 step까지의 결과를 고친다. LOD로 빠진 본은 건너뛴다. 메시에 없는 본이나 짝이 없는 사슬은 그것만 쉬고 알린다. 할 일이 하나도 남지 않으면 step이 쉰다.
 
-| step | UE | 하는 일 |
+### 늘이기 — `StretchChainStep`
+
+| 설정(사슬마다) | 기본 | 뜻 |
 |---|---|---|
-| `RootMotionStep` | `RootMotionGeneratorOp` | 대상의 루트 본을 원본의 루트에서 비율로 옮기거나, 대상의 골반 아래 바닥에 만든다 |
-| `CurveRemapStep` | `CurveRemapOp` | 커브의 이름을 바꿔 넘긴다. 나머지 커브를 넘길지 고른다 |
-| `ScaleSourceStep` | `ScaleSourceOp` | 원본의 pose를 원점이나 본을 중심으로 키운다. 목록의 어디에 적어도 가장 먼저 한다 |
+| `isEnabled` | 거짓 | |
+| `matchSourceLength` | 0 | 0이면 지금 길이, 1이면 원본 사슬의 지금 길이(0–1) |
+| `lengthScale` | 1 | 그 뒤에 곱한다(0 이상) |
+
+`배율 = lerp(T길이, S길이, matchSourceLength) / T길이 · lengthScale`. 길이는 지금 pose에서 본 사이의 거리를 더한 것이다. 시작 본은 제자리에 두고, 뒤의 본마다 앞 본에서 온 거리에 배율을 곱한다. 회전은 그대로다. 사슬에 없는 자손은 따라간다. T길이가 1e-4cm 이하면 쉰다.
+
+`matchSourceLength`가 0보다 크면 원본 사슬과 짝지어 있어야 한다. 본이 하나인 사슬은 늘일 뼈가 없어 알린다. LOD로 끝 본이 빠지면 그 뼈는 리타깃 pose의 길이로 잰다. 그래서 남은 본의 결과가 LOD마다 같다.
+
+### 무릎의 방향 — `AlignPoleStep`
+
+사슬의 시작 본에서 끝 본으로 그은 선(사슬 축)을 중심으로 사슬을 돌려, 무릎이나 팔꿈치가 원본과 같은 쪽을 보게 한다. 팔다리가 곧게 펴져도 튀지 않게, 굽은 쪽이 아니라 시작 본의 축으로 방향을 잰다.
+
+| 설정 | 기본 | 뜻 |
+|---|---|---|
+| `alpha` | 1 | 전체 세기(0–1) |
+| `chains[].isEnabled` | 거짓 | |
+| `chains[].alpha` | 1 | |
+| `chains[].angleOffset` | 0 | 더 돌릴 각(도, −180–180). 사슬 축 둘레의 오른손 방향이다 |
+| `chains[].keepsOffset` | 거짓 | 리타깃 pose에서 두 사슬이 어긋난 각을 지킨다 |
+
+연결할 때: 대상 시작 본의 세 축 가운데 사슬 축과 가장 수직인 것을 고른다(극). 원본 시작 본에서는 여섯 방향(±세 축) 가운데, 리타깃 pose에서 아래의 방법으로 옮겼을 때 대상의 극과 가장 가까운 것을 고른다. 두 뼈대의 축을 짓는 법이 달라도 같은 쪽을 가리키게 하려는 것이다.
+
+매 프레임:
+
+1. 원본의 사슬 축을 대상의 사슬 축으로 돌리는 짧은 회전을 원본의 극에 준다. 두 극을 대상의 사슬 축에 수직인 면에 내린다.
+2. 대상의 극에서 원본의 극까지의 부호 있는 각 `θ`를 잰다. `keepsOffset`이면 리타깃 pose에서 같은 방법으로 잰 각을 뺀다. −180–180도로 맞춘다.
+3. 시작 본을 지나는 사슬 축 둘레로 `(θ + angleOffset) · alpha · 사슬의 alpha`만큼 사슬의 본들을 돌린다. 끝 본은 축 위에 있으므로 자리가 그대로다. 끝 본의 회전과 그 자손도 그대로 둔다. 그래서 손과 발이 IK가 놓은 대로 남는다.
+
+사슬 축이나 내린 극의 길이가 1e-4 이하면 그 프레임은 돌리지 않는다. 끝 본이 LOD로 빠지면 축을 알 수 없어 쉰다. 본이 둘 이상이고 원본과 짝지은 사슬이어야 한다.
+
+### 본 고정 — `PinBoneStep`
+
+IK 본(`ik_hand_l` 같은 것)이나 소품 본을 다른 본에 붙인다. 적은 차례대로 하고, 뒤의 짝은 앞의 짝이 옮긴 결과를 본다.
+
+| 설정 | 기본 | 뜻 |
+|---|---|---|
+| `pins[].from`, `pins[].to` | — | 볼 본과 옮길 본. `to`는 늘 대상의 본이다 |
+| `fromSide` | `Target` | `from`을 찾을 쪽 |
+| `copiesTranslation`, `translationMode` | 참, `Position` | 아래 |
+| `copiesRotation`, `rotationMode` | 참, `Rotation` | 아래 |
+| `copiesScale` | 참 | component 크기를 복사한다. 원본에는 크기가 없으므로(2.6절) `fromSide`가 `Target`일 때만 한다 |
+| `movesChildren` | 거짓 | 거짓이면 자손은 component 공간에서 제자리에 남는다 |
+| `localOffset`, `localRotationOffset` | 0 | 옮긴 본의 축으로 더한다 |
+| `globalOffset`, `globalRotationOffset` | 0 | 메시의 원점을 중심으로 돌린 뒤 옮긴다 |
+| `scaleOffset` | 1 | 복사한 크기에 곱한다 |
+
+| `translationMode` | UE | 자리 |
+|---|---|---|
+| `Position` | `CopyGlobalPosition` | `from`의 자리 |
+| `PositionWithOffset` | `CopyGlobalPositionAndMaintainOffset` | 리타깃 pose에서 `from`에서 본 `to`의 자리를, 지금 `from`에 붙인 것 |
+| `BoneVector` | `CopyLocalPosition` | `to`의 부모 자리 + `v` |
+| `BoneVectorAddLength` | `CopyLocalPositionRelativeOffset` | `to`의 부모 자리 + `v`의 방향 · (`v`의 길이 + `to`의 기준 길이 − `from`의 기준 길이) |
+| `BoneVectorScaleLength` | `CopyLocalPositionRelativeScaled` | `to`의 부모 자리 + `v`의 방향 · (`to`의 기준 길이 · `v`의 길이 / `from`의 기준 길이) |
+
+`v`는 component 공간에서 `from`의 부모에서 `from`까지의 벡터다. 기준 길이는 리타깃 pose에서의 그 길이다. 루트의 부모는 원점이다. `from`의 기준 길이가 1e-4cm 이하면 마지막 방식은 비율을 1로 본다.
+
+| `rotationMode` | UE | 회전 |
+|---|---|---|
+| `Rotation` | `CopyGlobalRotation` | `from`의 회전 |
+| `RotationWithOffset` | `MaintainOffsetFromBoneToCopyFrom` | `from`의 회전 · `from0`의 회전⁻¹ · `to0`의 회전 |
+
+`결과 = localOffset 다음 새 변환 다음 globalOffset`이다. 그 뒤에 끈 항목(이동, 회전, 크기)을 `to`의 지금 값으로 되돌린다. 그래서 끈 항목에는 offset도 듣지 않는다.
+
+### 원본의 pose 복사 — `CopySourcePoseStep`
+
+두 메시의 뼈대에서 본 이름과 축이 같은 부분(예: 같은 몸에 머리만 다른 캐릭터)은 옮길 것 없이 복사하는 편이 정확하다. 보통 목록의 맨 앞에 두고, 다른 부분만 사슬로 옮긴다.
+
+| 설정 | 기본 | 뜻 |
+|---|---|---|
+| `startBone` | 빈 이름 | 이 대상 본과 그 자손에 복사한다. 비면 모든 본이다 |
+| `excludedBones` | 없음 | 이 본들과 자손은 복사하지 않는다 |
+
+이름이 같은 원본 본이 있는 대상 본마다, 부모에서 본 원본의 회전과 이동을 준다. 대상의 부모와 이름이 같은 본이 원본에 있으면 그 본에서 본 것이고, 없으면 원본의 부모에서 본 것이다. 크기는 대상의 것을 지킨다. 원본에 없는 본과 뺀 본은 지금 local로 부모를 따라간다. 부모부터 차례로 하므로 할당하지 않는다.
+
+UE의 이름은 Copy Base Pose이지만 들어온 대상 pose가 아니라 원본의 pose를 복사하므로 이름을 바꿨다.
+
+### 필터 — `FilterBoneStep`
+
+| 설정 | 기본 | 뜻 |
+|---|---|---|
+| `bones` | 없음 | 대상의 본 |
+| `alpha` | 1 | 거른 회전으로 섞는 정도(0–1) |
+| `cutoffFrequency` | 1.5 | 멈춰 있을 때의 진동수(Hz, 0 이상). 낮을수록 부드럽고 늦다 |
+| `responsiveness` | 0.5 | 빨리 돌 때 덜 거르는 정도(0 이상) |
+| `velocityCutoffFrequency` | 20 | 속도를 거르는 진동수(Hz, 0 이상) |
+
+회전의 One-Euro 필터다(UE `FOneEuroQuatFilter`). `dt`와 진동수의 범위와 `저역`은 바닥 step의 것과 같다(4.2절). 회전의 차이는 짧은 쪽의 로그(축 · 각의 절반)로 다룬다.
+
+1. 기억이 없으면 지금 회전에서 시작하고 바꾸지 않는다.
+2. `속도 = 저역(앞의 속도, log(지금 · 앞의 입력⁻¹) / dt, velocityCutoffFrequency)`.
+3. `진동수 = min(cutoffFrequency, 0.5 / dt) + responsiveness · 2|속도|`. `2|속도|`는 각속도(라디안/초)다.
+4. `결과 = exp(log(지금 · 앞의 결과⁻¹) · w / (1 + w)) · 앞의 결과`, `w = 2π · 진동수 · dt`.
+5. 본의 회전을 결과로 `alpha`만큼 섞는다. 자손은 따라간다.
+
+component 공간에서 거르므로, 메시 안에서 몸 전체가 도는 것도 늦춘다. 부모부터 차례로 하고, 자손의 입력은 거른 부모를 따라간 것이다. 같은 본을 두 번 적으면 한 번만 거른다. `deltaSeconds`가 0이면 기억을 바꾸지 않고 앞의 결과로 섞는다.
+
+### pose 더하기 — `AdditivePoseStep`
+
+어깨를 조금 내리거나 손가락을 오므리는 것처럼, 모든 클립에 같은 고침을 준다. 고침은 `PoseRetarget`에 적은 대상의 리타깃 pose 하나다.
+
+| 설정 | 기본 | 뜻 |
+|---|---|---|
+| `pose` | 빈 이름 | 대상의 리타깃 pose 가운데 하나. 비면 쉰다. 에셋에 없으면 검사가 알린다(RTG4) |
+| `alpha` | 1 | 세기(0–1) |
+
+골반에 `pelvisOffset · alpha`를 더한 뒤, 적은 본마다 `local 회전 = 지금 local 회전 · slerp(항등, 적은 회전, alpha)`로 바꾼다. 부모부터 한다. 자손은 따라간다. 메시에 없는 본의 회전은 알리지 않는다(2.2절).
+
+## 4.4 전체에 듣는 것(RTG3b)
+
+### 루트 모션 — `RootMotionStep`
+
+대상의 루트 본을 정한다. 골반과 사슬은 이미 component 공간에서 맞춰졌으므로 제자리에 둔다. 보통 목록의 마지막이다.
+
+| 설정 | 기본 | 뜻 |
+|---|---|---|
+| `sourceRoot`, `targetRoot`, `targetPelvis` | 빈 이름 | 비면 rig의 `rootBone`, `pelvisBone` |
+| `motion` | `CopySourceRoot` | `CopySourceRoot`: 원본의 루트를 비율로 옮긴다. `FollowTargetPelvis`: 대상의 골반 아래에 만든다. 루트가 움직이지 않는 클립에 쓴다 |
+| `height` | `CopySource` | `CopySource`: 원본의 루트 높이가 변한 만큼. `Ground`: 0 |
+| `turnsWithPelvis` | 거짓 | `FollowTargetPelvis`에서 골반이 돈 만큼 루트도 돌린다 |
+| `keepsPelvisOffset` | 참 | `FollowTargetPelvis`에서 리타깃 pose의 골반과 루트 사이의 거리를 지킨다 |
+| `movesOtherChildren` | 참 | 골반과 사슬이 아닌 자손(IK 본, 카메라 본)을 루트와 함께 옮긴다 |
+| `globalOffset`, `globalRotationOffset` | 0 | 메시의 원점을 중심으로 돌린 뒤 옮긴다 |
+
+`k`는 전체 비율(3.1절)이고, `D = P회전 · P0회전⁻¹`은 골반이 돈 것이다. `P`는 대상의 골반이다.
+
+- `CopySourceRoot`: `회전 = S회전 · S0회전⁻¹ · T0회전`, `자리 = T0자리 + (S자리 − S0자리) · k`.
+- `FollowTargetPelvis`: `회전 = T0회전`(`turnsWithPelvis`면 `D · T0회전`), `자리 = P자리 + (T0자리 − P0자리)`(`turnsWithPelvis`면 괄호를 `D`로 돌리고, `keepsPelvisOffset`이 거짓이면 더하지 않는다).
+- 높이: 두 방식 모두 `CopySource`면 `T0자리.z + (S자리.z − S0자리.z) · k.z`, `Ground`면 0이다.
+- 마지막에 `globalRotationOffset`과 `globalOffset`을 준다.
+
+제자리에 두는 본은 대상의 골반과 짝지은 사슬의 시작 본 가운데, 그런 조상이 없는 것들이다. 루트가 그 가운데 하나면 자손이 모두 루트를 따라간다. `movesOtherChildren`이 거짓이면 모든 자손이 제자리에 남는다.
+
+### 커브 — `RetargetCurveOutput`
+
+커브는 pose를 바꾸지 않으므로 step이 아니라 `PoseRetarget`의 설정이다(RTD14).
+
+| 설정 | 기본 | 뜻 |
+|---|---|---|
+| `copiesSource` | 거짓 | 원본의 커브를 모두 같은 이름으로 넘긴다 |
+| `maps[].source`, `maps[].target` | — | 원본의 커브를 다른 이름으로 넘긴다. `copiesSource`로 넘긴 같은 이름의 커브보다 이긴다 |
+
+`MapRetargetCurves(output, source, out)`가 넘길 목록을 만든다. 노드(5.3절)와 클립 만들기(5.4절)가 부른다. 원본에 없는 커브의 줄은 넘기지 않는다. 같은 `target`을 두 번 적으면 앞의 것을 쓴다. 같은 원본을 여러 이름으로 넘겨도 된다. `out`의 자리는 다시 쓰므로 커브가 늘지 않으면 할당하지 않는다.
+
+### 원본의 크기 — `RetargetSourceScale`
+
+원본을 키우거나 줄여 놓고 리타깃한다. 단위가 다르게 가져온 뼈대나, 큰 캐릭터의 움직임을 작은 원본으로 다룰 때 쓴다. 모든 step보다 먼저 듣고 차례가 없으므로 step이 아니라 `PoseRetarget`의 설정이다(RTD14).
+
+| 설정 | 기본 | 뜻 |
+|---|---|---|
+| `scale` | 1 | 0.01 이상 |
+| `pivot` | `Origin` | `Origin`, `Bone` |
+| `pivotBone` | 빈 이름 | `Bone`일 때 중심으로 삼는 원본의 본. 비면 rig의 `rootBone` |
+| `isPivotOnFloor` | 거짓 | 중심의 높이를 0으로 본다 |
+
+원본의 모든 본의 자리를 `중심 + (자리 − 중심) · scale`로 바꾼다. 중심이 본이면 이번 프레임의 그 본이다. 원본의 리타깃 pose는 리타깃 pose에서의 그 본을 중심으로 한 번 바꿔 둔다. 회전은 그대로다. 유한하지 않거나 메시에 없는 본이면 크기를 바꾸지 않고 알린다.
 
 UE의 `RetargetPoseOp`(리타깃 pose를 바꿔 끼우는 op)은 만들지 않는다. 프로필(5.2절)이 같은 일을 한다.
-
-`ScaleSourceStep`은 앞뒤 step과 상관없이 원본을 바꾸므로 목록에 두면 차례를 오해하기 쉽다. RTG3에서 에셋의 설정(`sourceScale`)으로 옮길지 정한다.
