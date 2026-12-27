@@ -132,3 +132,5 @@ UE 5.8 DI를 모두 대응한다. **등급**은 단계 배치다: A = PU8(첫 �
 - [9.9 PU8c 포트 근원 풀이·포트 객체 쿠킹](09-DataPorts/09.9-Pu8cPortCook.ko.md)
 - [9.10 PU8d 포트 실행](09-DataPorts/09.10-Pu8dPortRuntime.ko.md)
 - [9.11 PU8e 커브 포트](09-DataPorts/09.11-Pu8eCurvePorts.ko.md)
+- [9.12 PU8f 데이터만 쓰는 포트](09-DataPorts/09.12-Pu8fDataPorts.ko.md)
+- [9.13 PU8f2 배열 포트](09-DataPorts/09.13-Pu8f2ArrayPorts.ko.md)
