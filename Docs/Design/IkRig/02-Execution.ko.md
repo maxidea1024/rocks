@@ -19,17 +19,20 @@ runner.Solve(componentToWorld, pose.Local());                  // 할당하지 �
 
 ## 2.2 `IkPose`
 
-본마다 local과 component 변환을 갖는다. 본 번호는 `PoseSkeleton`의 번호이고 부모가 늘 자식보다 앞이다.
+본마다 local과 component 변환을 갖는다. 본 번호는 `PoseSkeleton`의 번호이고 부모가 늘 자식보다 앞이다. 뼈대의 모양(부모, 이름, 기준 pose, 가지의 차례)은 `IkHierarchy`에 있고 여러 pose가 함께 쓴다.
 
 | 함수 | 뜻 |
 |---|---|
 | `Load(local)` | 입력을 받아 component를 구한다 |
-| `SetComponent(bone, transform)` | 본 하나를 옮기고 그 본의 local을 맞춘다. 자식의 component는 아직 옛것이다 |
-| `RefreshChildren(bone)` | 자식의 local을 그대로 두고 component를 다시 잇는다. 자식이 따라 움직인다 |
-| `RefreshChain(chain)` | 사슬의 본은 component를 그대로 두고 local을 맞춘 뒤, 사슬에 없는 자식을 다시 잇는다 |
+| `MoveBone(bone, transform)` | 본 하나를 옮긴다. 자식이 모두 따라 움직인다 |
+| `MoveBoneOnly(bone, transform)` | 본 하나만 옮긴다. 자식은 component 공간에서 제자리에 있다 |
+| `MoveChain(chain, positions, rotations)` | 사슬의 본을 한꺼번에 옮긴다. 사슬에 없는 자식이 따라 움직인다 |
 | `Store(local)` | local을 내보낸다 |
 
-- 가지의 본은 번호가 이어진다고 볼 수 없다(가상 본은 뒤에 붙는다). 자식 목록은 연결할 때 만들어 둔다. UE는 번호가 이어진다고 본다.
+- 옮기는 함수는 끝났을 때 모든 본의 local과 component가 맞는다. 맞지 않는 중간 상태는 밖에서 볼 수 없다(IKD3).
+- 옮길 자리가 유한하지 않거나 float으로 담을 수 없으면 아무것도 바꾸지 않고 거짓을 준다(IKD7).
+- 움직이지 않은 본의 local은 입력과 비트까지 같다.
+- 가지의 본은 번호가 이어진다고 볼 수 없다(가상 본은 뒤에 붙는다). `IkHierarchy`가 가지의 본이 이어지는 차례를 만들어 둔다. UE는 번호가 이어진다고 본다.
 - 크기 변환도 이어 간다. 솔버는 크기를 바꾸지 않는다.
 - 부모의 크기에 0이 있으면 local을 구할 수 없다. 그 본의 local은 입력 그대로 둔다.
 
@@ -41,7 +44,7 @@ runner.Solve(componentToWorld, pose.Local());                  // 할당하지 �
 | `position`, `rotation` | 0 | 목표의 위치와 회전 |
 | `positionSpace`, `rotationSpace` | `Component` | 아래 표 |
 | `positionAlpha`, `rotationAlpha` | 1 | 입력 pose의 본에서 목표까지 가는 비율(0–1). 0이면 목표가 본을 따라다닌다 |
-| `sourceBone` | 없음 | 있으면 목표의 본 대신 이 본의 자리에서 시작한다. `Additive`의 기준도 이 본이다 |
+| `sourceBone` | 없음 | 있으면 입력 pose에서 이 본의 위치와 회전이 목표다. 위의 위치, 회전, 공간은 쓰지 않는다. 비율은 그대로 쓴다(목표의 본에서 이 본까지). 예: 손 IK 본이 총을 따라갈 때 |
 | `isEnabled` | 참 | 거짓이면 이 목표가 없는 것처럼 푼다 |
 
 | 공간 | 목표의 자리 |
@@ -51,6 +54,7 @@ runner.Solve(componentToWorld, pose.Local());                  // 할당하지 �
 | `Additive` | 위치는 본의 자리에 더하고(component 축), 회전은 본의 회전에 앞에서 곱한다 |
 
 - 목표를 주지 않으면 비율이 0인 것과 같다(에셋의 비율로 입력 pose의 본을 목표로 삼는다). 전신 솔버에서는 그 자리에 붙들어 두는 역할을 한다. 풀이에서 빼려면 `isEnabled`를 끈다. UE와 같다.
+- `sourceBone`이 메시에 없으면 목표는 본의 자리에 머문다. 연결할 때 알린다.
 - 에셋에 적은 비율에 실행 중의 비율을 곱하지 않는다. 준 값이 에셋의 값을 대신한다(UE와 같다).
 - 모르는 이름의 목표는 버리고 이름마다 한 번 알린다. UE는 말없이 버린다.
 - 유한하지 않은 값은 받지 않는다(오류 `InvalidArgument`). 앞의 값이 남는다. 회전은 정규화한다.
@@ -73,3 +77,17 @@ runner.Solve(componentToWorld, pose.Local());                  // 할당하지 �
 ## 2.6 기억하는 것
 
 대부분의 솔버는 프레임 사이에 기억하는 것이 없다. 팔다리 솔버만 다리가 곧게 펴졌을 때 쓰려고 마지막으로 굽었던 방향을 기억한다(3.2절). 순간 이동하거나 그래프가 다시 시작하면 지운다. 질의 평가(`isQuery`)는 기억을 바꾸지 않는다.
+
+## 2.7 연결과 솔버
+
+```
+IkHierarchy ─┐
+목표의 이름과 본 ─┴▶ IkSolver::Bind ─▶ 사슬과 본 번호(메시마다 하나)
+                          └▶ CreateWork ─▶ IkSolverWork(캐릭터마다 하나. 작업 메모리와 기억)
+매 프레임: Solve(목표, pose, work)
+```
+
+- `Bind`는 메시에 없는 본, 조상이 아닌 시작 본, 짧은 사슬, 없는 목표, 움직일 수 없는 가상 본, 계산하지 않는 본, 유한하지 않은 설정이면 거짓을 준다. 까닭(`IkBindIssue`)과 이름을 함께 준다. 그 솔버는 쉰다(IKD5).
+- 설정의 값은 `Bind`에서 표의 범위로 자른다.
+- `Solve`는 `IkSolveOutcome`을 준다: 바꾼 것이 없음, 바꿈, 버림(IKD7). 쓰는 목표가 꺼져 있으면 바꾼 것이 없다.
+- `Solve`는 상수 함수이고 할당하지 않는다. work가 다르면 여러 스레드가 같은 솔버를 함께 쓴다.

@@ -1,0 +1,26 @@
+#pragma once
+
+#include <Base/Types.h>
+
+namespace rocks {
+
+// 솔버를 메시에 연결하지 못한 까닭이다(Docs/Design/IkRig 2.7절).
+enum class IkBindIssue : uint8 {
+    None,
+    // 메시에 없는 본이다(이름을 비워 둔 것도).
+    MissingBone,
+    // 시작 본이 끝 본의 조상이 아니다.
+    NotAnAncestor,
+    // 사슬의 본이 솔버가 필요한 수보다 적다.
+    ChainTooShort,
+    // 목록에 없는 목표다(이름을 비워 둔 것도).
+    MissingGoal,
+    // 가상 본은 솔버가 움직이지 못한다.
+    VirtualBone,
+    // 이번 LOD에서 계산하지 않는 본이다.
+    BoneNotEvaluated,
+    // 설정에 유한하지 않은 값이 있다.
+    InvalidSetting,
+};
+
+} // namespace rocks
