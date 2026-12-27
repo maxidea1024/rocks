@@ -5,6 +5,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
 #include <PolyteBuild/PolyteDag.h>
+#include <PolyteBuild/PolyteFallback.h>
 
 // Polyte 빌드 시험에 쓰는 메시다.
 namespace rocks::polyte_test {
@@ -56,5 +57,11 @@ void MakeTerrain(TestMesh& mesh, uint32 cells, float size, float height);
 
 // 서로 떨어진 잎사귀 카드(사각형)다.
 void MakeCards(TestMesh& mesh, uint32 count);
+
+// 배열의 크기와 번호, 섹션 구간이 맞는지 본다.
+void CheckShape(const PolyteFallbackMesh& mesh);
+
+// 이웃이 없는 모서리의 수다. 자리로 이웃을 찾으므로 정점이 나뉜 경계는 세지 않는다.
+usize OpenEdges(const PolyteFallbackMesh& mesh, Allocator& allocator);
 
 } // namespace rocks::polyte_test
