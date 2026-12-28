@@ -35,17 +35,17 @@
 |---|---|---|
 | `Parent Constraint`, `Position`, `Rotation`, `Scale Constraint` | 가중을 준 여러 요소를 따른다. 축마다 끌 수 있고 처음 간격을 지킬 수 있다 | rig |
 | `Aim`, `Aim Constraint` | 축을 목표로 돌리고 위쪽을 맞춘다 | rig |
-| `Two Bone IK` | 두 마디를 푼다. 늘리기, 극 | `IkRig`의 `LimbIk` |
+| `Two Bone IK` | 두 마디를 푼다. 늘리기, 극 | `IkRig` |
 | `Pole Position` | 풀린 세 본에서 극의 자리를 구한다. IK에서 FK로 맞출 때 쓴다 | rig |
-| `FABRIK`, `CCDIK` | 긴 사슬 | `Animation`의 사슬 풀이 |
+| `FABRIK`, `CCDIK` | 긴 사슬 | `IkRig` |
 | `Full Body IK` | 목표 여럿으로 온몸 | `IkRig`의 전신 IK |
-| `Spring IK`, `Point Simulation` | 점과 스프링으로 꼬리와 줄 | rig |
-| `Distribute Rotation`, `Twist Bones`, `Fit Chain on Curve`, `Slide Chain`, `Chain Harmonics`, `Item Harmonics`, `Sliding Rotation` | 사슬에 회전과 곡선을 나눈다 | rig |
-| `Spring Interpolate`, `Alpha Interpolate`, `Accumulate`, `Delta From Previous`, `Kalman`, `Verlet`, `Time Offset`, `Timeline`, `Toggled`, `Flip Flop`, `Once`, `Timer`, `Time Loop` | 시간에 따라 바뀌는 값 | rig |
-| `Multi FABRIK` | 뿌리 하나에서 갈라지는 사슬 여럿 | rig |
+| `Spring IK`, `Spring IK Over Time` | 점과 스프링으로 꼬리와 줄 | rig |
+| `Distribute Rotation`, `Twist Bones`, `Fit Chain On Curve`, `Slide Chain`, `Chain Reach`, `Chain Wave`, `Chain Pendulum`, `Item Harmonics` | 사슬에 회전과 곡선을 나눈다 | rig |
+| `Spring Interpolate`, `Damp`, `Alpha Interpolate`, `Accumulate`, `Delta From Previous`, `Average Over Time`(UE `Kalman`), `Verlet`, `Value Over Time`(UE `Time Offset`), `Accumulated Time`(UE `Timeline`), `Toggled`, `Flip Flop`, `Once`, `Timer`, `Time Loop` | 시간에 따라 바뀌는 값 | rig |
+| `Multi FABRIK` | 뿌리 하나에서 갈라지는 사슬 여럿 | `IkRig` |
 | `Chain Info`, `Modify Transforms`, `RBF Interpolate`, `Spherical Pose Reader` | 사슬의 길이와 비율, 여러 요소를 한꺼번에 고치기, 자세의 가까움으로 값을 섞기 | rig |
 
-같은 문제의 풀이를 두 벌 두지 않는다. IK는 이미 있는 풀이를 부르고, 노드는 계층에서 사슬을 읽고 결과를 쓰는 일만 한다. 사슬 풀이가 `Animation`에 없으면 CTR7에서 그 모듈에 넣고 애니메이션 그래프 노드와 함께 쓴다.
+같은 문제의 풀이를 두 벌 두지 않는다. IK는 이미 있는 풀이를 부르고, 노드는 계층에서 사슬을 읽고 결과를 쓰는 일만 한다. 풀이는 모두 `IkRig`에 두고 애니메이션 그래프 노드와 함께 쓴다(CTRD39). 핀과 규칙은 [13장](13-SolverNodes.ko.md)과 [14장](14-MotionNodes.ko.md)에 있다.
 
 ## 5.3 나중 단계의 노드
 

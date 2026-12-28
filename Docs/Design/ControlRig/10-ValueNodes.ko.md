@@ -216,9 +216,9 @@
 
 | UE | 어디로 |
 |---|---|
-| `Toggled`, `Flip Flop`, `Once`, `Run Once`, `Timer`, `Time Loop` | 시간에 따라 바뀌는 노드와 함께 CTR7 |
-| `Damp`, `Spring Damp` | CTR7의 스프링 |
-| `RBF Interpolate`, `Spherical Pose Reader`, `Chain Info`, `Slide Chain`, `Modify Transforms`, `Multi FABRIK`, `Item Harmonics` | 5.2절(CTR7) |
+| `Toggled`, `Flip Flop`, `Once`, `Run Once`, `Timer`, `Time Loop` | 시간에 따라 바뀌는 노드와 함께 CTR7(14.3절) |
+| `Damp`, `Spring Damp` | CTR7의 `Damp`와 `Spring Interpolate`(14.3절) |
+| `RBF Interpolate`, `Spherical Pose Reader`, `Chain Info`, `Slide Chain`, `Modify Transforms`, `Multi FABRIK`, `Item Harmonics` | 13장과 14장(CTR7) |
 | `Frames To Seconds`, `Seconds To Frames` | 프레임 비율이 rig의 입력이 아니다. 나눗셈으로 된다 |
 | `Matrix`, `Box`, `Ray`, `Euler Transform`의 타입 | 10.5절 |
 | `String`의 노드, `Int To Name`, `Is Name Valid` | 10.7절. `Append Number`, `Is Name Empty` |
