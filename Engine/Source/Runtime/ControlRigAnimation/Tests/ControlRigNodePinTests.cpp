@@ -4,6 +4,7 @@
 #include <AnimationGraph/AnimationNodePinList.h>
 #include <AnimationGraph/AnimationNodeRegistry.h>
 #include <ControlRig/Tests/RigInstanceTestScene.h>
+#include <Platform/PlatformMath.h>
 
 // Control Rig 노드의 속성이 내는 핀과 그 값이 가는 곳이다(Docs/Design/ControlRig 11.7절).
 namespace control_rig_node_pin_tests {
@@ -143,6 +144,17 @@ TEST(ControlRigNodePins_VariablesAndControlsShareNames) {
                      WeightPin,
                      {"Variable.hand", AnimationPinType::Float},
                      {"Control.hand", AnimationPinType::Float}}));
+}
+
+// 변환의 핀과 키가 겹치는 이름은 함께 쓸 수 없다(11.7절).
+TEST(ControlRigNodePins_KeysOfTransformsMustNotRepeat) {
+    PinScene scene;
+    REQUIRE(scene.ready);
+    scene.Variable("Aim", AnimationRigVariableType::Transform);
+    scene.Variable("Aim.Speed", AnimationRigVariableType::Vec3);
+    CHECK(scene.Describe());
+    scene.Variable("Aim.Translation", AnimationRigVariableType::Vec3);
+    CHECK(scene.Describe().Error() == ErrorCode::InvalidArgument);
 }
 
 // 읽지 못한 설정은 그래프 자료가 깨진 것이다.
@@ -415,7 +427,7 @@ TEST(ControlRigNodePins_UnusableVariablesAreReported) {
     }
 }
 
-// 컨트롤은 만들기가 더할 수 있으므로 만든 뒤에 본다. 만들 때마다 한 번 알린다.
+// 컨트롤은 만들기가 더할 수 있으므로 만든 뒤에 본다. 다시 만들어도 한 번만 알린다.
 TEST(ControlRigNodePins_UnusableControlsAreReportedOnce) {
     rig_test::RigLogCapture log;
     log.Find(0, "the rig has no such control");
@@ -438,6 +450,10 @@ TEST(ControlRigNodePins_UnusableControlsAreReportedOnce) {
         const uint32 made = owner.Find(rig, RigElementKind::Control, "made");
         owner.seen.x = rig.ControlValue(made).AsFloat();
     };
+    (void)scene.tables.Variable(scene.N("count"), scene.tables.Constant(RigValueType::Int, 1),
+                                true);
+    const AnimationValueRef count = scene.Param("Count", AnimationValueType::Int, Slot::FromInt(5));
+    scene.VariablePin("count", AnimationRigVariableType::Int, {count}, true);
     const AnimationValueRef place = scene.t.Constant(4.0f);
     scene.ControlPin("made", RigControlType::Float, {place});
     scene.ControlPin("missing", RigControlType::Float, {place});
@@ -445,6 +461,10 @@ TEST(ControlRigNodePins_UnusableControlsAreReportedOnce) {
     REQUIRE((scene.StartRig() && scene.Frame() && scene.Frame()));
     CHECK(scene.seen.x == 4.0 && scene.binding->Warnings().IsEmpty());
     CHECK(log.Count(0) == 1 && log.Count(1) == 1);
+    scene.Set(count, Slot::FromInt(6));
+    scene.seen.x = 0.0;
+    REQUIRE((scene.Frame() && scene.Frame()));
+    CHECK(scene.seen.x == 4.0 && log.Count(0) == 1 && log.Count(1) == 1);
 }
 
 // rebuildsRig인 핀이 바뀌면 만들기를 다시 한다. 만들기는 새 값을 읽는다.
@@ -475,6 +495,37 @@ TEST(ControlRigNodePins_ChangedPinsRebuildTheRig) {
     scene.Set(fingers, Slot::FromInt(4));
     REQUIRE((scene.Frame() && scene.Frame()));
     CHECK(scene.calls == 2 && scene.seen.x == 4.0);
+}
+
+// 넣지 않은 값은 만들기를 요청하지 않는다: rig에 없는 변수의 핀과 유한하지 않은 핀이다.
+TEST(ControlRigNodePins_UnusedPinsDoNotRebuildTheRig) {
+    RigNodeScene scene;
+    REQUIRE(scene.ready);
+    (void)scene.tables.Variable(scene.N("size"), scene.tables.Number(1.0), true);
+    scene.On(RigEvent::Construction);
+    scene.On(RigEvent::Forward, 1);
+    scene.action = [](RigNodeScene& owner, RigExecutionContext&, int32 step, double&) noexcept {
+        owner.calls += step == 0 ? 1 : 0;
+    };
+    const AnimationValueRef missing = scene.Float("Missing", 1.0f);
+    const AnimationValueRef size = scene.Float("Size", 2.0f);
+    scene.VariablePin("missing", AnimationRigVariableType::Float, {missing}, true);
+    scene.VariablePin("size", AnimationRigVariableType::Float, {size}, true);
+    REQUIRE((scene.StartRig() && scene.Frame() && scene.Frame()));
+    CHECK(scene.calls == 1);
+    scene.Set(missing, 3.0f);
+    REQUIRE((scene.Frame() && scene.Frame()));
+    CHECK(scene.calls == 1);
+    scene.Set(size, platform::PlatformMath::Infinity<float>());
+    REQUIRE((scene.Frame() && scene.Frame()));
+    CHECK(scene.calls == 1);
+    // 마지막으로 넣은 값으로 돌아오면 바뀐 것이 없다.
+    scene.Set(size, 2.0f);
+    REQUIRE((scene.Frame() && scene.Frame()));
+    CHECK(scene.calls == 1);
+    scene.Set(size, 4.0f);
+    REQUIRE((scene.Frame() && scene.Frame()));
+    CHECK(scene.calls == 2);
 }
 
 } // namespace control_rig_node_pin_tests

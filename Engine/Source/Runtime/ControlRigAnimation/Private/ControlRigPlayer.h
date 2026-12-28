@@ -97,9 +97,9 @@ private:
         bool isGiven = false;
     };
 
-    // 거짓이면 유한하지 않은 핀이 있다.
+    // 거짓이면 유한하지 않은 핀이 있다. rebuildsRig인 변수가 바뀌었으면 만들기를 요청한다.
     bool SetVariables(const ControlRigRun& run) noexcept;
-    void RequestRebuild(const ControlRigRun& run) noexcept;
+    void RequestRebuild(const ControlRigRun& run, const RigVariablePinSettings& pin) noexcept;
     // 만든 rig의 본과 커브를 찾는다. 오류: OutOfMemory.
     Result<void> FindElements(const ControlRigRun& run) noexcept;
     bool SetControls(const ControlRigRun& run) noexcept;
@@ -115,8 +115,8 @@ private:
     Array<RigCurve> curves_;
     // 마지막으로 만들 때의 핀이다. rebuildsRig인 변수의 칸만 본다.
     Array<AnimationValueSlot> builtPins_;
-    // 컨트롤의 핀을 알린 만들기다.
-    uint64 reportedSerial_ = 0;
+    // 쓸 수 없다고 알린 컨트롤의 핀이다. settings.controls의 차례로 비트 하나씩이다.
+    uint64 reportedControls_ = 0;
 };
 
 } // namespace rocks

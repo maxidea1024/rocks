@@ -11,6 +11,7 @@
 #include <ControlRig/RigExecuteResult.h>
 #include <ControlRig/RigPoseTransferOptions.h>
 #include <ControlRig/RigProgram.h>
+#include <ControlRigAnimation/ControlRigNodeKeys.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector2.h>
@@ -145,6 +146,7 @@ Result<void> ControlRigPlayer::Bind(const ControlRigNodeSettings& settings,
     const ControlRigInstanceOptions options{.usesMeshReferencePose =
                                                 settings.usesMeshReferencePose};
     serial_ = 0;
+    reportedControls_ = 0;
     return rig_.Bind(shared.Rig(), shared.Bones(), options);
 }
 
@@ -165,10 +167,9 @@ Result<ControlRigRunResult> ControlRigPlayer::Run(const ControlRigRun& run) noex
     // 만들기가 변수를 읽으므로 변수를 먼저 넣고, 만들기가 컨트롤을 더할 수 있으므로 컨트롤을 나중에
     // 넣는다. 컨트롤 아래의 본은 컨트롤보다 나중에 넣어야 받은 자리에 있다(CTRD27).
     result.isRejected = !SetVariables(run);
-    RequestRebuild(run);
     RigExecuteInput input = ExecuteInputOf(run);
     if (!rig_.ConstructIfRequested(input)) {
-        result.restReason = NotConstructed;
+        result.restReason = rig_.IsConstructionStopped() ? NotConstructed : NoMemory;
         return Ran::Success(result);
     }
 
@@ -229,18 +230,20 @@ bool ControlRigPlayer::SetVariables(const ControlRigRun& run) noexcept {
 
         control_rig_player::WriteVariable(pin.type, values, rig_.Rig().program->Names(),
                                           rig_.Variable(variables[index]));
+        if (pin.rebuildsRig) {
+            RequestRebuild(run, pin);
+        }
     }
 
     return isUsable;
 }
 
-void ControlRigPlayer::RequestRebuild(const ControlRigRun& run) noexcept {
-    for (const RigVariablePinSettings& pin : run.settings.variables) {
-        for (uint32 index = pin.firstPin; index < pin.firstPin + RigPinCountOf(pin.type); ++index) {
-            if (pin.rebuildsRig && builtPins_[index] != run.pins[index]) {
-                builtPins_[index] = run.pins[index];
-                rig_.RequestConstruction();
-            }
+void ControlRigPlayer::RequestRebuild(const ControlRigRun& run,
+                                      const RigVariablePinSettings& pin) noexcept {
+    for (uint32 index = pin.firstPin; index < pin.firstPin + RigPinCountOf(pin.type); ++index) {
+        if (builtPins_[index] != run.pins[index]) {
+            builtPins_[index] = run.pins[index];
+            rig_.RequestConstruction();
         }
     }
 }
@@ -281,9 +284,12 @@ Result<void> ControlRigPlayer::FindElements(const ControlRigRun& run) noexcept {
 }
 
 bool ControlRigPlayer::SetControls(const ControlRigRun& run) noexcept {
-    const bool isReporting = run.reportsProblems && reportedSerial_ != rig_.ConstructionSerial();
+    static_assert(MaxControlRigPins <= 64);
     bool isUsable = true;
+    uint64 bit = 1;
     for (const RigControlPinSettings& pin : run.settings.controls) {
+        const uint64 own = bit;
+        bit <<= 1;
         const RigControlValue value = control_rig_player::ControlOfPins(
             pin.type, run.pins.Slice(pin.firstPin, RigPinCountOf(pin.type)));
         const auto set = rig_.SetControlValue(pin.name, pin.type, value);
@@ -293,13 +299,10 @@ bool ControlRigPlayer::SetControls(const ControlRigRun& run) noexcept {
 
         if (set.Error() == ErrorCode::InvalidArgument) {
             isUsable = false;
-        } else if (isReporting) {
+        } else if (run.reportsProblems && (reportedControls_ & own) == 0) {
+            reportedControls_ |= own;
             ReportControl(pin, set.Error());
         }
-    }
-
-    if (isReporting) {
-        reportedSerial_ = rig_.ConstructionSerial();
     }
 
     return isUsable;

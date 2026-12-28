@@ -9,6 +9,8 @@ namespace rocks {
 struct RigExecuteResult {
     // 거짓이면 명령의 한도에 걸려 중간에 멈췄다.
     bool isComplete = true;
+    // 메모리가 모자라 일을 하지 못한 노드가 있다.
+    bool isOutOfMemory = false;
     // 이번 실행에서 난 오류의 수다. 반복 안에서 차례마다 난 것도 센다.
     uint32 failureCount = 0;
     // failureCount가 0이 아니면 처음 난 오류다.

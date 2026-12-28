@@ -29,13 +29,21 @@ public:
     // 만든 뒤에 넣을 값을 더한다. 같은 이름의 앞 값을 바꾼다. 오류: OutOfMemory.
     Result<void> Add(Name control, RigControlType type, const RigControlValue& value) noexcept;
 
-    // 적은 것을 넣고 비운다. Add로 더했는데 넣지 못한 이름은 dropped에 더한다. 오류: OutOfMemory.
-    // 그때는 적은 것이 남는다.
+    // 적은 것을 넣고 비운다. Add로 더했는데 넣지 못한 이름은 dropped에 없으면 더한다. 오류:
+    // OutOfMemory. 그때는 적은 것이 남는다.
     Result<void> Restore(RigHierarchy& hierarchy, Array<Name>& dropped) noexcept;
 
     Result<void> CopyFrom(const RigKeptControls& source) noexcept;
 
 private:
+    enum class ParentsRestored : uint8 {
+        Done,
+        // 따르던 부모가 없어졌다.
+        Gone,
+        // 아직 되돌리지 않은 컨트롤과 서로를 따르게 된다.
+        Blocked
+    };
+
     struct Entry {
         Name name;
         RigControlType type = RigControlType::Float;
@@ -53,13 +61,16 @@ private:
     Result<void> CollectOne(const RigHierarchy& hierarchy, uint32 element) noexcept;
     // 없거나 종류가 다르면 NoElement다.
     static uint32 FindControl(const RigHierarchy& hierarchy, const Entry& entry) noexcept;
-    // 거짓이면 그 부모를 따를 수 없다.
-    Result<bool> RestoreParents(RigHierarchy& hierarchy, uint32 element,
-                                const Entry& entry) noexcept;
+    // 부모와 값을 넣는다. 오류: OutOfMemory.
+    Result<ParentsRestored> RestoreOne(RigHierarchy& hierarchy, const Entry& entry) noexcept;
+    Result<ParentsRestored> RestoreParents(RigHierarchy& hierarchy, uint32 element,
+                                           const Entry& entry) noexcept;
 
     Array<Entry> entries_;
     Array<Parent> parents_;
     Array<Entry> given_;
+    // 아직 되돌리지 못한 entries_의 번호다.
+    Array<uint32> waiting_;
     // RestoreParents가 쓰는 자리다.
     Array<uint32> elements_;
     Array<RigParentWeight> weights_;

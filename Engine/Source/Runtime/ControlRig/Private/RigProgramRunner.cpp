@@ -408,6 +408,7 @@ void RigProgramRunner::Record(uint32 node, uint32 errors, RigExecuteResult& resu
 
         const RigNodeFailure failure{node, static_cast<RigNodeError>(error),
                                      elements.IsEmpty() ? RigElementKey() : elements[error]};
+        result.isOutOfMemory = result.isOutOfMemory || failure.error == RigNodeError::OutOfMemory;
         if (result.failureCount++ == 0) {
             result.firstFailure = failure;
         }

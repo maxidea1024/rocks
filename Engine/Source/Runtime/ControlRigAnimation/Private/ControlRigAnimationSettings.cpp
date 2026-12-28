@@ -20,7 +20,8 @@ constinit CVar<int32> MaxInstructionsVar =
     cvar::Var("animation.control_rig.max_instructions", DefaultMaxInstructions)
         .Range(1000, 100000000)
         .Help("The instructions one event of a control rig may run in one frame. An event that "
-              "needs more stops and the node passes its input pose through.");
+              "needs more stops and the node passes its input pose through. Raising it also "
+              "retries rigs whose construction stopped.");
 
 constinit CVar<bool> DrawVar = cvar::Var("animation.control_rig.draw", DefaultDraws)
                                    .Help("Shows what the debug nodes of control rigs draw and "

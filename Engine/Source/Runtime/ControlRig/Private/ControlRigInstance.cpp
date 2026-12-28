@@ -91,15 +91,26 @@ struct ControlRigInstance::Body {
         Ready,
         // 만들기를 기다린다.
         Requested,
-        // 만들기가 명령의 한도에 걸렸다. 다시 요청할 때까지 쓰지 못한다.
+        // 만들기가 명령의 한도에 걸렸다. 다시 요청하거나 한도를 올릴 때까지 쓰지 못한다.
         Stopped,
         // CopyFrom이 실패했다.
         Broken
     };
 
     explicit Body(Allocator& allocator) noexcept
-        : hierarchy(allocator), runner(allocator), kept(allocator), dropped(allocator),
-          stopped(allocator) {
+        : hierarchy(allocator), runner(allocator), kept(allocator), reported(allocator),
+          dropped(allocator), stopped(allocator) {
+    }
+
+    // 걸린 요소는 보지 않는다. 실행기의 목록도 노드와 오류로 하나씩이다.
+    bool IsReported(const RigNodeFailure& failure) const noexcept {
+        for (const RigNodeFailure& known : reported) {
+            if (known.node == failure.node && known.error == failure.error) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     void NoteStop(RigEvent event, Name name) noexcept {
@@ -117,16 +128,20 @@ struct ControlRigInstance::Body {
     RigHierarchy hierarchy;
     RigProgramRunner runner;
     RigKeptControls kept;
+    // 로그에 적은 노드의 오류다.
+    Array<RigNodeFailure> reported;
     // 만든 뒤에도 넣을 곳이 없던 컨트롤이다.
     Array<Name> dropped;
     Array<StoppedEvent> stopped;
-    // 앞에서부터 로그에 적은 수다.
+    // 앞에서부터 로그에 적은 수다. 오류는 만들 때마다 비우고 처음부터 본다.
     usize loggedFailures = 0;
     usize loggedDropped = 0;
     usize loggedStops = 0;
     uint64 serial = 0;
     // 마지막으로 만든 결과다.
     RigExecuteResult construction;
+    // Stopped인 만들기가 걸린 한도다.
+    uint64 stoppedLimit = 0;
     State state = State::Requested;
 };
 
@@ -215,6 +230,10 @@ void ControlRigInstance::RequestConstruction() noexcept {
 bool ControlRigInstance::ConstructIfRequested(const RigExecuteInput& input) noexcept {
     ROCKS_ASSERT(IsBound());
     Body& body = *body_;
+    if (body.state == Body::State::Stopped && input.maxInstructions > body.stoppedLimit) {
+        body.state = Body::State::Requested;
+    }
+
     if (body.state != Body::State::Requested) {
         return body.state == Body::State::Ready;
     }
@@ -224,11 +243,7 @@ bool ControlRigInstance::ConstructIfRequested(const RigExecuteInput& input) noex
     // 만들기와 다른 이벤트가 함께 부르는 노드가 앞의 프레임을 이어받지 않게 한다.
     body.runner.ClearFailures();
     body.runner.ResetState();
-    body.dropped.Clear();
-    body.stopped.Clear();
     body.loggedFailures = 0;
-    body.loggedDropped = 0;
-    body.loggedStops = 0;
     if (!body.kept.Collect(body.hierarchy) || !body.hierarchy.CopyFrom(rig_->hierarchy)) {
         return false;
     }
@@ -249,7 +264,15 @@ bool ControlRigInstance::ConstructIfRequested(const RigExecuteInput& input) noex
         if (!result.isComplete) {
             body.construction = result;
             body.state = Body::State::Stopped;
+            body.stoppedLimit = input.maxInstructions;
             body.NoteStop(RigEvent::Construction, Name());
+            return false;
+        }
+
+        // 본이 빠진 rig로 도는 대신 메모리가 돌아오면 다시 만든다.
+        if (result.isOutOfMemory) {
+            body.construction = result;
+            body.construction.isComplete = false;
             return false;
         }
     }
@@ -264,6 +287,11 @@ bool ControlRigInstance::ConstructIfRequested(const RigExecuteInput& input) noex
     body.serial = platform::AtomicFetchAdd(&control_rig_instance::constructionCount, uint64{1}) + 1;
     body.state = Body::State::Ready;
     return true;
+}
+
+bool ControlRigInstance::IsConstructionStopped() const noexcept {
+    ROCKS_ASSERT(IsBound());
+    return body_->state == Body::State::Stopped;
 }
 
 uint64 ControlRigInstance::ConstructionSerial() const noexcept {
@@ -281,6 +309,13 @@ RigExecuteResult ControlRigInstance::Execute(RigEvent event,
     ROCKS_ASSERT(IsBound() && event != RigEvent::Named);
     if (event != RigEvent::Construction) {
         return ExecuteEvent(event, Name(), input);
+    }
+
+    if (body_->state == Body::State::Broken) {
+        // 마지막으로 만든 결과는 지금의 rig와 맞지 않는다.
+        RigExecuteResult result;
+        result.isComplete = false;
+        return result;
     }
 
     RequestConstruction();
@@ -364,6 +399,11 @@ Result<void> ControlRigInstance::CopyFrom(const ControlRigInstance& source) noex
         return copied;
     }
 
+    body.reported.Clear();
+    if (auto copied = body.reported.TryAppend(from.reported.View()); !copied) {
+        return copied;
+    }
+
     body.dropped.Clear();
     if (auto copied = body.dropped.TryAppend(from.dropped.View()); !copied) {
         return copied;
@@ -379,6 +419,7 @@ Result<void> ControlRigInstance::CopyFrom(const ControlRigInstance& source) noex
     body.loggedStops = from.loggedStops;
     body.serial = from.serial;
     body.construction = from.construction;
+    body.stoppedLimit = from.stoppedLimit;
     body.state = from.state;
     return Result<void>::Success();
 }
@@ -406,6 +447,12 @@ void ControlRigInstance::LogNewFailures() noexcept {
     const Span<const RigNodeFailure> failures = body.runner.Failures();
     for (; body.loggedFailures < failures.Size(); ++body.loggedFailures) {
         const RigNodeFailure& failure = failures[body.loggedFailures];
+        if (body.IsReported(failure)) {
+            continue;
+        }
+
+        // 적지 못하면 다시 만든 뒤에 또 알릴 뿐이다.
+        (void)body.reported.TryPushBack(failure);
         const NameLease element = textOf(failure.element.name);
         if (failure.node == RigNodeFailure::NoNode) {
             Log::Warning(LogControlRig, "Control rig {Asset}: a value was not copied: {Error}",

@@ -658,12 +658,13 @@ AnimationGraphEvaluation SkeletalMeshComponent::MakeGraphEvaluation(const Skinne
     options.isQuery = isQuery;
     options.evaluatesCurves = allowAnimCurveEvaluation_ && (!isQuery || PoseReadsCurves());
     const PoseInertializerFrame frame = SkeletalMeshInertialPose::MakeFrame(*this, mesh, required);
-    // world의 자리를 쓰는 노드(IK)는 물어볼 때도 본다.
+    // world의 자리를 쓰는 노드(IK)와 순간 이동에 끊기는 노드(Control Rig)는 물어볼 때도 본다.
     options.componentToWorld = frame.componentToWorld;
-    // 물어보기만 하면 관성 노드가 순간 이동을 보지 않는다.
+    options.teleportDistance = frame.teleportDistance;
     if (!isQuery) {
         options.attachParent = frame.attachParent;
-        options.teleportDistance = frame.teleportDistance;
+    } else if (HasCurrentRequiredBones()) {
+        options.shownBones = clipRequired_.Evaluate();
     }
 
     return options;

@@ -80,8 +80,12 @@ public:
     void RequestConstruction() noexcept;
 
     // 예약된 만들기를 한다. 예약이 없으면 바로 돌아간다. 거짓이면 rig를 쓸 수 없다: 메모리가
-    // 모자랐거나(다음에 다시 한다) 명령의 한도에 걸렸다(다시 요청할 때까지 하지 않는다).
+    // 모자랐거나(노드가 모자랐을 때도 같다. 다음에 다시 한다) 명령의 한도에 걸렸다(다시 요청하거나
+    // 한도를 올릴 때까지 하지 않는다).
     bool ConstructIfRequested(const RigExecuteInput& input) noexcept;
+
+    // 만들기가 명령의 한도에 걸려 멈춘 채인지다.
+    bool IsConstructionStopped() const noexcept;
 
     // 만들 때마다 다른 수다. 만든 적이 없으면 0이다. 요소의 번호를 기억한 쪽이 다시 찾을 때를
     // 안다.
@@ -115,7 +119,8 @@ public:
     RigHierarchy& Hierarchy() noexcept;
     const RigHierarchy& Hierarchy() const noexcept;
 
-    // 앞에서 알린 뒤 새로 난 오류를 로그에 적는다. 노드와 오류의 종류마다 만들기 한 번에 한 번이다.
+    // 앞에서 알린 뒤 새로 난 오류를 로그에 적는다. 노드와 오류의 종류마다 연결 한 번에 한 번이다.
+    // 다시 만들어도 되풀이하지 않는다.
     void LogNewFailures() noexcept;
 
 private:

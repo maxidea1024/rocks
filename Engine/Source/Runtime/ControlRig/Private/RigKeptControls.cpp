@@ -6,10 +6,23 @@
 #include <ControlRig/RigPoseKind.h>
 
 namespace rocks {
+namespace rig_kept_controls {
+
+static bool HasName(Span<const Name> names, Name name) noexcept {
+    for (const Name known : names) {
+        if (known == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace rig_kept_controls
 
 RigKeptControls::RigKeptControls(Allocator& allocator) noexcept
-    : entries_(allocator), parents_(allocator), given_(allocator), elements_(allocator),
-      weights_(allocator) {
+    : entries_(allocator), parents_(allocator), given_(allocator), waiting_(allocator),
+      elements_(allocator), weights_(allocator) {
 }
 
 Result<void> RigKeptControls::Collect(const RigHierarchy& hierarchy) noexcept {
@@ -93,8 +106,10 @@ uint32 RigKeptControls::FindControl(const RigHierarchy& hierarchy, const Entry& 
                : RigHierarchy::NoElement;
 }
 
-Result<bool> RigKeptControls::RestoreParents(RigHierarchy& hierarchy, uint32 element,
-                                             const Entry& entry) noexcept {
+Result<RigKeptControls::ParentsRestored>
+RigKeptControls::RestoreParents(RigHierarchy& hierarchy, uint32 element,
+                                const Entry& entry) noexcept {
+    using Restored = Result<ParentsRestored>;
     elements_.Clear();
     weights_.Clear();
     for (uint32 index = 0; index < entry.parentCount; ++index) {
@@ -103,55 +118,88 @@ Result<bool> RigKeptControls::RestoreParents(RigHierarchy& hierarchy, uint32 ele
         if (found == RigHierarchy::NoElement) {
             // 따르던 것이 없어졌으면 그 기준의 값도 뜻이 없다. 따르지 않던 부모는 없어도 된다.
             if (parent.weight.AffectsAny()) {
-                return Result<bool>::Success(false);
+                return Restored::Success(ParentsRestored::Gone);
             }
 
             continue;
         }
 
         if (auto added = elements_.TryPushBack(found); !added) {
-            return Result<bool>::Failure(added.Error());
+            return Restored::Failure(added.Error());
         }
 
         if (auto added = weights_.TryPushBack(parent.weight); !added) {
-            return Result<bool>::Failure(added.Error());
+            return Restored::Failure(added.Error());
         }
     }
 
     const auto set = hierarchy.SetParents(element, elements_.View(), weights_.View(),
                                           RigParentChange::KeepLocal);
-    if (!set && set.Error() == ErrorCode::OutOfMemory) {
-        return Result<bool>::Failure(set.Error());
+    if (set) {
+        return Restored::Success(ParentsRestored::Done);
     }
 
-    return Result<bool>::Success(set.IsOk());
+    if (set.Error() == ErrorCode::OutOfMemory) {
+        return Restored::Failure(set.Error());
+    }
+
+    return Restored::Success(set.Error() == ErrorCode::CycleDetected ? ParentsRestored::Blocked
+                                                                     : ParentsRestored::Gone);
+}
+
+Result<RigKeptControls::ParentsRestored> RigKeptControls::RestoreOne(RigHierarchy& hierarchy,
+                                                                     const Entry& entry) noexcept {
+    const uint32 element = FindControl(hierarchy, entry);
+    if (element == RigHierarchy::NoElement) {
+        return Result<ParentsRestored>::Success(ParentsRestored::Gone);
+    }
+
+    if (entry.parentCount != 0) {
+        auto restored = RestoreParents(hierarchy, element, entry);
+        if (!restored || restored.Value() != ParentsRestored::Done) {
+            return restored;
+        }
+    }
+
+    (void)hierarchy.SetControlValue(element, entry.value);
+    return Result<ParentsRestored>::Success(ParentsRestored::Done);
 }
 
 Result<void> RigKeptControls::Restore(RigHierarchy& hierarchy, Array<Name>& dropped) noexcept {
-    for (const Entry& entry : entries_) {
-        const uint32 element = FindControl(hierarchy, entry);
-        if (element == RigHierarchy::NoElement) {
-            continue;
+    waiting_.Clear();
+    for (uint32 index = 0; index < entries_.Size(); ++index) {
+        if (auto added = waiting_.TryPushBack(index); !added) {
+            return added;
         }
+    }
 
-        if (entry.parentCount != 0) {
-            const auto restored = RestoreParents(hierarchy, element, entry);
+    // 서로 부모를 바꾼 컨트롤은 상대가 아직 처음 부모를 따르는 동안 막힌다. 되돌린 것이 있으면 다시
+    // 해 본다. 하나도 되돌리지 못했으면 되돌린 뒤의 모습이 순환이므로 앞의 것을 처음 값으로 둔다.
+    while (!waiting_.IsEmpty()) {
+        usize left = 0;
+        for (const uint32 index : waiting_) {
+            const auto restored = RestoreOne(hierarchy, entries_[index]);
             if (!restored) {
                 return Result<void>::Failure(restored.Error());
             }
 
-            if (!restored.Value()) {
-                continue;
+            if (restored.Value() == ParentsRestored::Blocked) {
+                waiting_[left++] = index;
             }
         }
 
-        (void)hierarchy.SetControlValue(element, entry.value);
+        if (left == waiting_.Size()) {
+            (void)waiting_.TryRemoveAt(0);
+        } else {
+            (void)waiting_.TryResize(left);
+        }
     }
 
     for (const Entry& entry : given_) {
         const uint32 element = FindControl(hierarchy, entry);
-        if (element == RigHierarchy::NoElement ||
-            !hierarchy.SetControlValue(element, entry.value)) {
+        if ((element == RigHierarchy::NoElement ||
+             !hierarchy.SetControlValue(element, entry.value)) &&
+            !rig_kept_controls::HasName(dropped.View(), entry.name)) {
             // 적지 못하면 알리지 못할 뿐이다.
             (void)dropped.TryPushBack(entry.name);
         }

@@ -161,6 +161,9 @@ TEST(ControlRigNode_SkippedFramesKeepTheirTime) {
     CHECK(scene.log.count == 4);
     REQUIRE(scene.Frame());
     CHECK(scene.log.Is(4, 0, FrameSeconds) && scene.Last().memory == 2.0);
+    // 건너뛰지 않은 느린 프레임은 길어도 이어진다.
+    REQUIRE(scene.Frame(0.75));
+    CHECK(scene.log.Is(5, 0, 0.75) && scene.Last().memory == 3.0);
 }
 
 // 쉬었다 돌아오거나 순간 이동하면 이어지던 상태를 처음부터 한다.
@@ -479,6 +482,36 @@ TEST(ControlRigNode_StoppedEventsPassTheInput) {
     CHECK(scene.IsClip() && !scene.Rest().IsEmpty());
     REQUIRE((console.Run("animation.control_rig.max_instructions 1000000") && scene.Frame()));
     CHECK(scene.Rest().IsEmpty() && !scene.IsClip());
+}
+
+// 멈춘 만들기와 메모리가 모자란 만들기는 까닭이 다르다. 한도를 올리거나 메모리가 생기면 돌아온다.
+TEST(ControlRigNode_FailedConstructionsRecover) {
+    ConsoleScene console;
+    RigNodeScene scene;
+    REQUIRE((console.ready && scene.ready));
+    scene.AddBones();
+    scene.action = [](RigNodeScene& owner, RigExecutionContext& context, int32 step,
+                      double& memory) noexcept {
+        if (step == 1) {
+            LiftTip(owner, context, step, memory);
+        } else if (owner.mode == 1) {
+            context.Fail(RigNodeError::OutOfMemory);
+        } else {
+            (void)context.Spend(5000);
+        }
+    };
+    scene.On(RigEvent::Construction);
+    scene.On(RigEvent::Forward, 1);
+    REQUIRE((console.Run("animation.control_rig.max_instructions 1000") && scene.StartRig() &&
+             scene.Frame()));
+    CHECK(scene.IsClip() &&
+          scene.Rest() == "the construction event stopped at the instruction limit");
+    scene.mode = 1;
+    REQUIRE((console.Run("animation.control_rig.max_instructions 1000000") && scene.Frame()));
+    CHECK(scene.IsClip() && scene.Rest() == "there is not enough memory");
+    scene.mode = 0;
+    REQUIRE(scene.Frame());
+    CHECK(scene.IsAt(Tip, 0.0f, 10.0f, 8.0f) && scene.Rest().IsEmpty());
 }
 
 // 노드의 오류는 세기만 하고 나머지 결과는 쓴다.

@@ -191,9 +191,11 @@ private:
         pending_.isInterrupted = true;
     }
 
+    // 건너뛴 갱신이 없으면 느린 프레임 하나의 시간은 길어도 그대로 준다.
     void AddTime(double seconds) noexcept {
+        const bool isSkipped = pending_.deltaSeconds > 0.0;
         pending_.deltaSeconds += seconds;
-        if (pending_.deltaSeconds > MaxPendingSeconds) {
+        if (isSkipped && pending_.deltaSeconds > MaxPendingSeconds) {
             pending_.deltaSeconds = seconds;
             pending_.isInterrupted = true;
         }
@@ -255,7 +257,7 @@ private:
     }
 
     // 다음 평가의 결과를 바꾸지 않고 답한다.
-    Result<void> Ask(AnimationEvaluateContext& context, const ControlRigRun& run) noexcept {
+    Result<void> Ask(AnimationEvaluateContext& context, ControlRigRun& run) noexcept {
         auto given =
             answer_.Give(run.rigToWorld, run.bones, run.pose, run.curves, run.evaluatesCurves);
         if (!given) {
@@ -265,6 +267,11 @@ private:
         // 옮기지 못하면 입력을 그대로 낸다.
         if (given.Value() || !asked_.CopyFrom(player_)) {
             return Result<void>::Success();
+        }
+
+        // 진짜 평가의 rig는 LOD로 빠진 본을 받지 않는다. 그 본은 입력을 그대로 낸다.
+        if (!context.Options().shownBones.IsEmpty()) {
+            run.bones = context.Options().shownBones;
         }
 
         const auto ran = asked_.Run(run);

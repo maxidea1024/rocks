@@ -248,10 +248,11 @@ Result<void> SnapshotSlot(Name slot, AnimationSlotSnapshot& out) const noexcept;
 struct AnimationGraphEvaluation {
     Transform componentToWorld = Transform::Identity();
     ObjectHandle attachParent;
-    // 한 프레임에 이보다 멀리 가면 순간 이동이다. 0이면 보지 않는다.
+    // 한 프레임에 이보다 멀리 가면 순간 이동이다. 0이면 보지 않는다. 물어볼 때도 준다.
     float teleportDistance = 0.0f;
     bool evaluatesCurves = true;                // allowAnimCurveEvaluation
     bool isQuery = false;                       // 15.6절
+    Span<const uint16> shownBones;              // 22.3절
 };
 ```
 

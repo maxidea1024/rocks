@@ -1,5 +1,6 @@
 #include "ControlRigNodeTestScene.h"
 
+#include <AnimationRuntime/RequiredBones.h>
 #include <Core/Math/RandomStream.h>
 #include <Platform/Memory.h>
 #include <Platform/Thread.h>
@@ -236,6 +237,38 @@ TEST(ControlRigNodeQuery_AnswersBeforeTheFirstEvaluation) {
     // 평가한 뒤에는 rig를 돌리지 않고 답한다.
     REQUIRE((scene.Ask() && scene.Ask()));
     CHECK(scene.IsAt(Tip, 0.0f, 10.0f, 8.0f) && scene.calls == 2);
+}
+
+// LOD로 빠진 본을 읽는 rig도 화면과 같은 답을 한다. 화면의 평가는 그 본을 넣지 않는다.
+TEST(ControlRigNodeQuery_AnswersWithTheShownBones) {
+    RigNodeScene scene;
+    REQUIRE(scene.ready);
+    const uint32 root = scene.AddBone("root", NoElement, Moved(0.0, 0.0, 0.0));
+    const uint32 child = scene.AddBone("child", root, Moved(1.0, 10.0, 0.0));
+    (void)scene.AddBone("tip", child, Moved(0.0, 25.0, 0.0));
+    scene.action = [](RigNodeScene& owner, RigExecutionContext& context, int32, double&) noexcept {
+        RigHierarchy& rig = context.Hierarchy();
+        const uint32 end = owner.Find(rig, RigElementKind::Bone, "tip");
+        const double height = rig.Transform(end, RigSpace::Local).translation.y;
+        owner.Move3(context, "child", Vec3d(0.0, 0.0, height));
+    };
+    scene.On(RigEvent::Forward);
+    REQUIRE((scene.StartRig() && scene.Update(scene.Step())));
+    const uint16 shown[] = {Root, Child};
+    RequiredBones few(scene.Memory());
+    REQUIRE(BuildBoneChains(scene.clips.bones, shown, few));
+    AnimationGraphEvaluation query;
+    query.shownBones = few.Evaluate();
+    // 화면에 나가기 전에 물은 답, 화면의 자세, 나간 뒤에 물은 답이다.
+    REQUIRE(scene.Ask(query));
+    CHECK(scene.IsAt(Child, ClipX, 10.0f, 25.0f) && scene.IsAt(Tip, 0.0f, 10.0f, 0.0f));
+    REQUIRE(scene.graph->Evaluate(few, scene.pose, scene.poseCurves));
+    CHECK(scene.IsAt(Child, ClipX, 10.0f, 25.0f));
+    REQUIRE(scene.Ask(query));
+    CHECK(scene.IsAt(Child, ClipX, 10.0f, 25.0f) && scene.IsAt(Tip, 0.0f, 10.0f, 0.0f));
+    // 모든 본이 나가면 클립의 자리를 읽는다.
+    REQUIRE((scene.Update(scene.Step()) && scene.Ask()));
+    CHECK(scene.IsAt(Child, ClipX, 10.0f, 10.0f));
 }
 
 // 쉬는 노드는 물어도 입력 그대로다.

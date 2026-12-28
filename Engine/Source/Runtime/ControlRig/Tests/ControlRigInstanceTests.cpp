@@ -139,6 +139,69 @@ TEST(ControlRigInstance_SwitchedParentsAreKept) {
                         At(0.0, 0.0, 0.0)));
 }
 
+// 서로 부모를 맞바꾼 컨트롤은 되돌리는 동안에만 순환이다. 요소의 차례와 관계없이 되돌린다.
+TEST(ControlRigInstance_ControlsThatTradedParentsAreKept) {
+    for (const bool isUpperFirst : {true, false}) {
+        RigInstanceScene scene;
+        const uint32 root = scene.Bone("root", NoElement, At(0.0, 0.0, 0.0));
+        const uint32 first =
+            scene.Control(isUpperFirst ? "upper" : "lower", root, RigControlType::Position);
+        const uint32 second =
+            scene.Control(isUpperFirst ? "lower" : "upper", root, RigControlType::Position);
+        const RigParentWeight whole(1.0);
+        const auto follow = [&whole](RigHierarchy& rig, uint32 child, uint32 parent) noexcept {
+            return rig
+                .SetParents(child, Span<const uint32>(&parent, 1),
+                            Span<const RigParentWeight>(&whole, 1), RigParentChange::KeepLocal)
+                .IsOk();
+        };
+        const uint32 upper = isUpperFirst ? first : second;
+        const uint32 lower = isUpperFirst ? second : first;
+        REQUIRE(follow(scene.hierarchy, lower, upper));
+        scene.hierarchy.StoreAsInitial();
+        scene.On(RigEvent::Construction, Making);
+        scene.Start();
+        (void)scene.Run();
+        RigHierarchy& rig = scene.rig.Hierarchy();
+        REQUIRE((follow(rig, lower, root) && follow(rig, upper, lower)));
+        REQUIRE(rig.SetControlValue(upper, RigControlValue::FromVec3(Vec3d(3.0, 0.0, 0.0))));
+        REQUIRE(rig.SetControlValue(lower, RigControlValue::FromVec3(Vec3d(0.0, 5.0, 0.0))));
+        CHECK(scene.Run(RigEvent::Construction).isComplete);
+        CHECK(rig.FirstParent(upper) == lower && rig.FirstParent(lower) == root);
+        CHECK(NearTransform(rig.Transform(upper, RigSpace::Global), At(3.0, 5.0, 0.0)));
+    }
+}
+
+// 만들기의 노드가 메모리를 얻지 못했으면 반쯤 만든 rig로 돌지 않고 다음에 다시 만든다.
+TEST(ControlRigInstance_ConstructionRetriesWhenNodesRunOutOfMemory) {
+    RigInstanceScene scene;
+    (void)scene.Control("moved", NoElement, RigControlType::Float);
+    scene.action = [](RigInstanceScene& owner, RigExecutionContext& context, int32 step) noexcept {
+        if (step == Moving) {
+            CHECK(owner.mode == 0);
+            return;
+        }
+
+        ++owner.calls;
+        if (owner.mode == 1) {
+            context.Fail(RigNodeError::OutOfMemory);
+        }
+    };
+    scene.On(RigEvent::Construction, Making);
+    scene.On(RigEvent::Forward, Moving);
+    scene.Start();
+    CHECK(scene.Run().isComplete && scene.SetFloat("moved", 5.0));
+    const uint64 serial = scene.rig.ConstructionSerial();
+    scene.mode = 1;
+    const RigExecuteResult failed = scene.Run(RigEvent::Construction);
+    CHECK(!failed.isComplete && failed.isOutOfMemory && failed.failureCount == 1);
+    CHECK(!scene.Run().isComplete && scene.calls == 3);
+    CHECK(!scene.rig.IsConstructionStopped() && scene.rig.ConstructionSerial() == serial);
+    scene.mode = 0;
+    CHECK(scene.Run().isComplete && scene.calls == 4);
+    CHECK(scene.Float("moved") == 5.0 && scene.rig.ConstructionSerial() != serial);
+}
+
 // 만들기를 기다리는 동안 준 값은 만들기가 더하는 컨트롤에도 들어간다.
 TEST(ControlRigInstance_ValuesGivenBeforeConstructionWait) {
     RigLogCapture logs;
@@ -170,7 +233,8 @@ TEST(ControlRigInstance_ValuesGivenBeforeConstructionWait) {
     CHECK(scene.Run().isComplete && scene.Float("made") == 6.0);
 }
 
-// 한도에 걸린 만들기는 다시 요청할 때까지 하지 않는다. 처음에 적은 컨트롤의 값은 그때까지 남는다.
+// 한도에 걸린 만들기는 다시 요청하거나 한도를 올릴 때까지 하지 않는다. 처음에 적은 컨트롤의 값은
+// 그때까지 남는다.
 TEST(ControlRigInstance_StoppedConstructionWaitsForARequest) {
     RigLogCapture logs;
     logs.Find(0, "event Construction stopped");
@@ -206,14 +270,21 @@ TEST(ControlRigInstance_StoppedConstructionWaitsForARequest) {
     // 요청해도 고치지 않았으면 다시 멈춘다. 그래도 값은 남는다.
     scene.rig.RequestConstruction();
     CHECK(!scene.Run().isComplete && scene.calls == 2);
+    CHECK(scene.rig.IsConstructionStopped());
+    // 한도를 올리면 요청하지 않아도 다시 한다.
+    RigExecuteInput wider = scene.Input();
+    wider.maxInstructions *= 2;
+    CHECK(!scene.rig.Execute(RigEvent::Forward, wider).isComplete && scene.calls == 3);
+    CHECK(!scene.rig.Execute(RigEvent::Forward, wider).isComplete && scene.calls == 3);
     scene.mode = 0;
-    scene.rig.RequestConstruction();
-    CHECK(scene.Run().isComplete && scene.calls == 3);
+    wider.maxInstructions *= 2;
+    CHECK(scene.rig.Execute(RigEvent::Forward, wider).isComplete && scene.calls == 4);
+    CHECK(!scene.rig.IsConstructionStopped());
     CHECK(scene.Float("moved") == 5.0 && scene.Float("still") == 0.0);
 }
 
 // 만들기에서 난 오류도 로그에 한 번 나온다.
-TEST(ControlRigInstance_FailuresAreLoggedOncePerConstruction) {
+TEST(ControlRigInstance_FailuresAreLoggedOncePerBinding) {
     RigLogCapture logs;
     logs.Find(0, "(Test.Action) failed: the rig has no such item (item \"lost\")");
     logs.Find(1, "(Test.Action) failed: a value is not finite");
@@ -235,6 +306,11 @@ TEST(ControlRigInstance_FailuresAreLoggedOncePerConstruction) {
 
     CHECK(logs.Count(0) == 1 && logs.Count(1) == 1);
     CHECK(scene.Run(RigEvent::Construction).failureCount == 1);
+    (void)scene.Run();
+    scene.rig.LogNewFailures();
+    CHECK(logs.Count(0) == 1 && logs.Count(1) == 1);
+    // 다시 이으면 다시 알린다.
+    scene.Start();
     (void)scene.Run();
     scene.rig.LogNewFailures();
     CHECK(logs.Count(0) == 2 && logs.Count(1) == 2);
@@ -424,7 +500,8 @@ TEST(ControlRigInstance_FailedAllocationsLeaveUsableRigs) {
         }
 
         ++failures;
-        CHECK(!copy.IsBound() || !copy.Execute(RigEvent::Forward, scene.Input()).isComplete);
+        CHECK(!copy.IsBound() || (!copy.Execute(RigEvent::Forward, scene.Input()).isComplete &&
+                                  !copy.Execute(RigEvent::Construction, scene.Input()).isComplete));
         CHECK(copy.CopyFrom(scene.rig));
         CHECK(RunsTheSame(copy, expected, scene.log));
     }
