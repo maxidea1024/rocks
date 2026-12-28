@@ -6,6 +6,7 @@
 
 #include "EditorMeshLog.h"
 #include "MeshAssetName.h"
+#include "MeshIconButton.h"
 
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Documents/EditDocument.h>
@@ -32,16 +33,12 @@
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
-#include <UiCore/Brush.h>
 #include <UiCore/Styles/CoreIcons.h>
-#include <UiCore/Styles/CoreStyles.h>
-#include <UiCore/ThemeColors.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/TextCommitReason.h>
-#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Popups/TextToolTip.h>
@@ -93,8 +90,6 @@ constexpr TextLiteral DeleteWarningText =
 // 슬롯 이름 칸 최소 폭이다. UE는 160(SMaterialSlotWidget MinDesiredWidth — PCH)이지만 창 기본 폭의
 // 값 칸보다 넓어 지우기 단추가 칸 밖으로 잘린다. 남는 폭은 어차피 이름 칸이 채운다.
 constexpr float SlotNameMinWidth = 40.0f;
-// 행 안 작은 아이콘 단추의 아이콘 크기다(Inspector 값 칸 아이콘과 같다).
-constexpr Vec2 SlotIconSize{12, 12};
 // 줄 안 칸 사이 여백이다.
 constexpr float SlotLineGap = 4.0f;
 
@@ -103,49 +98,6 @@ constexpr StringView SlotNameKey = "slotName";
 constexpr StringView ImportedNameKey = "importedSlotName";
 constexpr StringView MaterialKey = "material";
 constexpr StringView OverlayKey = "overlayMaterial";
-
-// 테두리 없는 아이콘 단추다(UE HoverHintOnly·SimpleButton — 아이콘만, name은 접근성 이름).
-Result<SharedPtr<ui::Button>> MakeSlotIconButton(Allocator& allocator,
-                                                 const SharedPtr<ui::TextShaper>& shaper,
-                                                 ui::VectorImageKey icon, const Text& name,
-                                                 const Text& toolTip,
-                                                 Delegate<void()>&& onClicked) noexcept {
-    auto button = SharedPtr<ui::Button>::TryMake(allocator, allocator);
-    auto image = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
-    if (!button || !image) {
-        return Result<SharedPtr<ui::Button>>::Failure(!button ? button.Error() : image.Error());
-    }
-
-    image.Value()->SetDesiredSize(SlotIconSize);
-    image.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-    auto built = image.Value()->SetStyleBrush(
-        ui::StyleBrush::Svg(icon, SlotIconSize, ui::ThemeSlot::Foreground));
-    if (built) {
-        built = button.Value()->Construct({.content = image.Value(),
-                                           .horizontalAlignment = ui::StackAlignment::Center,
-                                           .verticalAlignment = ui::StackAlignment::Center,
-                                           .onClicked = Move(onClicked)});
-    }
-
-    if (built) {
-        built = button.Value()->SetThemeStyle(ui::SimpleButtonStyleName, ui::SimpleButtonStyle);
-    }
-
-    if (built) {
-        built = button.Value()->SetAccessibility(name, {}, ui::AccessibleBehavior::Custom,
-                                                 ui::AccessibleBehavior::Auto, false);
-    }
-
-    if (built) {
-        built = ui::SetTextToolTip(*button.Value(), allocator, shaper, toolTip);
-    }
-
-    if (!built) {
-        return Result<SharedPtr<ui::Button>>::Failure(built.Error());
-    }
-
-    return Result<SharedPtr<ui::Button>>::Success(button.Value());
-}
 
 Result<SharedPtr<ui::StackPanel>> MakeLine(Allocator& allocator,
                                            ui::StackDirection direction) noexcept {
@@ -286,7 +238,7 @@ MeshDetailsLayout::MakeHeaderValue(Allocator& allocator, const InspectorRowUi& u
     auto count = ui::MakePlainLabel(
         allocator, ui.shaper, MaterialSlotCountText.Format({{"Count", shape_.slots}}), ui.fontSize);
     auto add =
-        MakeSlotIconButton(allocator, ui.shaper, ui::icons::PlusCircle, Text(AddMaterialSlotText),
+        MakeMeshIconButton(allocator, ui.shaper, ui::icons::PlusCircle, Text(AddMaterialSlotText),
                            Text(AddMaterialSlotToolTipText),
                            Delegate<void()>::CreateLambda([weak = WeakFromThis()]() noexcept {
                                if (const SharedPtr<MeshDetailsLayout> layout = weak.Lock()) {
@@ -384,7 +336,7 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSlotValue(Allocator& alloc
     auto label = ui::MakePlainLabel(allocator, ui.shaper, Text(SlotLabelText), ui.fontSize);
     auto box = SharedPtr<ui::EditableTextBox>::TryMake(allocator, allocator, ui.shaper, ui.platform,
                                                        false);
-    auto remove = MakeSlotIconButton(
+    auto remove = MakeMeshIconButton(
         allocator, ui.shaper, ui::icons::Delete, Text(DeleteSlotToolTipText),
         Text(DeleteSlotToolTipText), Delegate<void()>::CreateLambda([weak, slot]() noexcept {
             if (const SharedPtr<MeshDetailsLayout> layout = weak.Lock()) {
