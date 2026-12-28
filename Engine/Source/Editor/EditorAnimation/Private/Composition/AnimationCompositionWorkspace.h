@@ -22,6 +22,8 @@ namespace rocks::editor {
 class AnimationCompositionEdits;
 class AnimationCompositionPreview;
 class AnimationCompositionTracks;
+class AnimationEventEditing;
+class AnimationEventTracks;
 class AnimationTimelineRowSource;
 class AnimationTimelineView;
 
@@ -31,6 +33,9 @@ struct AnimationCompositionWorkspace {
     AnimationCompositionEdits* edits = nullptr;
     // 슬롯 줄의 메뉴를 다는 곳이다. 줄과 항목은 rows에서 찾는다.
     AnimationCompositionTracks* tracks = nullptr;
+    // 이벤트의 명령이 쓰는 것이다. edits와 같은 에셋을 고친다.
+    AnimationEventEditing* eventEditing = nullptr;
+    AnimationEventTracks* eventTracks = nullptr;
     // timeline이 보이는 소스다.
     AnimationTimelineRowSource* rows = nullptr;
     EditorPackageSet* packages = nullptr;
@@ -44,8 +49,9 @@ struct AnimationCompositionWorkspace {
     Delegate<void(const Text&)> onNotice{};
 
     bool IsReady() const noexcept {
-        return edits != nullptr && tracks != nullptr && rows != nullptr && packages != nullptr &&
-               timeline && shaper;
+        return edits != nullptr && tracks != nullptr && eventEditing != nullptr &&
+               eventTracks != nullptr && rows != nullptr && packages != nullptr && timeline &&
+               shaper;
     }
 };
 

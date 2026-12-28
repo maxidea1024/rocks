@@ -1,4 +1,5 @@
 #include "../AssetName.h"
+#include "../AssetObject.h"
 #include "AnimationCompositionEdits.h"
 
 #include <Animation/Composition/AnimationCompositionValidation.h>
@@ -191,6 +192,15 @@ bool AnimationCompositionEdits::HasUnevenFrameRates() const noexcept {
 }
 
 // ---- 이름 ----
+
+AssetId AnimationCompositionEdits::Asset() const noexcept {
+    if (args_.packages == nullptr) {
+        return {};
+    }
+
+    const auto asset = AssetOfObject(*args_.packages, args_.composition);
+    return asset ? asset.Value() : AssetId{};
+}
 
 NamePool* AnimationCompositionEdits::Names() const noexcept {
     return args_.packages != nullptr ? args_.packages->Registry().Names() : nullptr;

@@ -19,6 +19,9 @@ public:
     bool IsEditing() const noexcept override;
     Allocator& GetAllocator() const noexcept override;
     NamePool* Names() const noexcept override;
+    AssetId Asset() const noexcept override;
+    ObjectHandle Skeleton() const noexcept override;
+    bool UsesLinks() const noexcept override;
 
     const AnimationEventDraft& Draft() const noexcept override;
     const AnimationEventDraft& Stored() const noexcept override;
@@ -33,6 +36,8 @@ public:
     Optional<uint32> FindEvent(uint32 number) const noexcept override;
     Optional<uint32> FindTrack(uint32 number) const noexcept override;
     Optional<uint32> FindStoredEvent(uint32 number) const noexcept override;
+    uint32 NewEventNumber(uint32 id) const noexcept override;
+    uint32 NewTrackNumber(uint32 id) const noexcept override;
 
     Result<void> Edit(StringView title, const AnimationEventEdit& edit) noexcept override;
     Result<void> Preview(StringView title, const AnimationEventEdit& edit) noexcept override;

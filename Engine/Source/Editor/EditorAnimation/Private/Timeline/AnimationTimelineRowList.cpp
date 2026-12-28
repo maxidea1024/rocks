@@ -58,7 +58,7 @@ void AnimationTimelineRowList::Release() noexcept {
 
     RemoveCells(0);
     tops_.Clear();
-    pressedRow_ = ui::TrackItemId::None;
+    PressTrack(ui::TrackItemId::None);
     args_ = {};
 }
 
@@ -210,6 +210,7 @@ void AnimationTimelineRowList::SetCollapsed(usize lane, bool collapsed) noexcept
 
 void AnimationTimelineRowList::PressRow(ui::TrackItemId row, uint32 user) noexcept {
     pressedRow_ = row;
+    lastRow_ = row;
     if (args_.lanes) {
         ui::TakePointerFocus(*args_.lanes, user);
     }

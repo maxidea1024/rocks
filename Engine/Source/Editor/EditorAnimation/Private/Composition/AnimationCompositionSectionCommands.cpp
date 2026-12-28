@@ -1,6 +1,5 @@
 #include "AnimationCompositionSectionCommands.h"
 
-#include "../EditorAnimationLog.h"
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionEdits.h"
 #include "AnimationCompositionIssueTexts.h"
@@ -9,7 +8,6 @@
 
 #include <Animation/Composition/AnimationCompositionValidation.h>
 #include <AssetDatabase/EditorPackageSet.h>
-#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -65,19 +63,7 @@ AnimationCompositionSectionCommands::AnimationCompositionSectionCommands(
 }
 
 AnimationCompositionSelection AnimationCompositionSectionCommands::Read() const noexcept {
-    AnimationCompositionSelection picked(allocator_);
-    // 다시 읽어야 번호가 지금 에셋의 자리를 가리킨다.
-    (void)workspace_.edits->Revision();
-    if (auto read = ReadAnimationCompositionSelection(workspace_.timeline->Lanes(),
-                                                      *workspace_.edits, picked);
-        !read) {
-        Log::Warning(LogEditorAnimation, "The selected timeline items could not be read: {Error}",
-                     ErrorCodeName(read.Error()));
-        picked.sections.Clear();
-        picked.segments.Clear();
-    }
-
-    return picked;
+    return ReadAnimationCompositionSelection(workspace_, allocator_);
 }
 
 double AnimationCompositionSectionCommands::FrameLength() const noexcept {
@@ -274,7 +260,7 @@ void AnimationCompositionSectionCommands::ClearLinks() noexcept {
 
 Optional<uint32> AnimationCompositionSectionCommands::OnlySelected() const noexcept {
     const AnimationCompositionSelection picked = Read();
-    return picked.sections.Size() == 1 && picked.segments.IsEmpty()
+    return picked.sections.Size() == 1 && picked.segments.IsEmpty() && picked.events.IsEmpty()
                ? Optional<uint32>(workspace_.edits->SectionNumber(picked.sections[0]))
                : Optional<uint32>();
 }

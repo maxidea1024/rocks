@@ -3,6 +3,7 @@
 #include "../Timeline/AnimationTimelineItem.h"
 #include "../Timeline/AnimationTimelineTimeText.h"
 #include "AnimationEventEditing.h"
+#include "AnimationEventShownTrack.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
@@ -57,18 +58,6 @@ constexpr TextLiteral LineText = Invariant("{Text}\n{Line}");
 
 Text AddLine(Text&& text, const Text& line) noexcept {
     return line.IsEmpty() ? Move(text) : LineText.Format({{"Text", text}, {"Line", line}});
-}
-
-// event가 보이는 트랙이다. 없는 트랙의 이벤트는 마지막 것이다. 트랙이 하나도 없으면 비어 있다.
-Optional<uint32> ShownTrack(const AnimationEventDraft& draft, uint32 event) noexcept {
-    const usize count = draft.Tracks().Size();
-    if (count == 0 || event >= draft.Events().Size()) {
-        return {};
-    }
-
-    const int32 track = draft.Events()[event].track;
-    const bool exists = track >= 0 && static_cast<usize>(track) < count;
-    return Optional<uint32>(static_cast<uint32>(exists ? static_cast<usize>(track) : count - 1));
 }
 
 } // namespace animation_event_tracks
@@ -295,7 +284,7 @@ Result<void> AnimationEventTracks::ReadItems(usize lane, const Interval<double>&
     const AnimationEventDraft& draft = editing_.Draft();
     for (uint32 event = 0; track && event < draft.Events().Size(); ++event) {
         const Interval<double> shown = editing_.ShownTime(event);
-        if (!(animation_event_tracks::ShownTrack(draft, event) == track) || shown.min > time.max ||
+        if (!(ShownAnimationEventTrack(draft, event) == track) || shown.min > time.max ||
             shown.max < time.min) {
             continue;
         }
@@ -313,7 +302,7 @@ Result<usize> AnimationEventTracks::FindItem(ui::TrackItemId id, ui::TrackItem& 
                                        ? editing_.FindEvent(NumberOfTrackItem(id))
                                        : Optional<uint32>();
     const Optional<uint32> track =
-        event ? animation_event_tracks::ShownTrack(editing_.Draft(), *event) : Optional<uint32>();
+        event ? ShownAnimationEventTrack(editing_.Draft(), *event) : Optional<uint32>();
     const Optional<usize> lane = track ? LaneOfTrack(*track) : Optional<usize>();
     if (!lane) {
         return Result<usize>::Failure(ErrorCode::NotFound);
@@ -407,7 +396,7 @@ Result<void> AnimationEventTracks::MoveItems(Span<const ui::TrackItemPlace> plac
         }
 
         lead = place.id == pressed_ ? index : lead;
-        changesTrack = changesTrack || !(ShownTrack(stored, *event) == track);
+        changesTrack = changesTrack || !(ShownAnimationEventTrack(stored, *event) == track);
         if (auto added = moves.TryPushBack({.event = *event, .track = static_cast<int32>(*track)});
             !added) {
             return added;

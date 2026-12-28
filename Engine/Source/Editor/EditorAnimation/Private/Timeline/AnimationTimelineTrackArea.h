@@ -35,7 +35,7 @@ public:
     Result<void> Initialize() noexcept;
 
     // 트랙을 누를 때마다다. 안쪽이 받기 전이고 누름을 막지 않는다. 처리기는 자기를 떼지 않는다.
-    void SetOnPressed(Delegate<void()>&& handler) noexcept;
+    void SetOnPressed(Delegate<void(const ui::PointerEvent&)>&& handler) noexcept;
     // 두 처리기의 빈 것은 그 처리기가 실행되는 동안에도 뗄 수 있다(명령이나 끌어 놓기가 창을
     // 닫는다).
     void SetOnKey(KeyHandler&& handler) noexcept;
@@ -58,7 +58,7 @@ public:
 private:
     Allocator& allocator_;
     SharedPtr<ui::MenuAnchor> menu_;
-    Delegate<void()> onPressed_{};
+    Delegate<void(const ui::PointerEvent&)> onPressed_{};
     KeyHandler onKey_{};
     AnimationTimelineDropHandler dropHandler_{};
 };

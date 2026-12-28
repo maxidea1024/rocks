@@ -111,7 +111,10 @@ public:
     void RevealLane(usize lane) noexcept;
     // 마지막에 누른 이름의 줄이다. 그 뒤에 트랙을 눌렀거나 번호가 없는 줄이면 None이다.
     ui::TrackItemId PressedRow() const noexcept;
-    // 그 줄이 지금 보이고 이름을 고칠 수 있는지다.
+    // 이름이든 트랙이든 마지막에 누른 줄이다. 번호가 없는 줄이나 줄 밖이면 None이다. 없어진 줄의
+    // 번호일 수 있다.
+    ui::TrackItemId LastPressedRow() const noexcept;
+    // PressedRow의 줄이 지금 보이고 이름을 고칠 수 있는지다.
     bool CanRenamePressedRow() const noexcept;
     // 줄을 보이고 다음 Update에서 이름의 칸을 연다. 그 사이에 메뉴가 닫히고 새 줄이 생긴다. 고칠 수
     // 없는 줄이면 줄만 보인다.

@@ -83,6 +83,8 @@ struct CommandsBench {
     AnimationCompositionWorkspace Workspace() noexcept {
         return {.edits = &assets.edits,
                 .tracks = &tracks,
+                .eventEditing = &eventEditing,
+                .eventTracks = &eventTracks,
                 .rows = &rows,
                 .packages = &assets.Packages(),
                 .timeline = view,

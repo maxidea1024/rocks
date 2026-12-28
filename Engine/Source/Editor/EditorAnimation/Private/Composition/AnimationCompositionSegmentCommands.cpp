@@ -78,19 +78,7 @@ void AnimationCompositionSegmentCommands::Notify(const Text& reason) const noexc
 }
 
 AnimationCompositionSelection AnimationCompositionSegmentCommands::Read() const noexcept {
-    AnimationCompositionSelection picked(allocator_);
-    // 다시 읽어야 번호가 지금 에셋의 자리를 가리킨다.
-    (void)workspace_.edits->Revision();
-    if (auto read = ReadAnimationCompositionSelection(workspace_.timeline->Lanes(),
-                                                      *workspace_.edits, picked);
-        !read) {
-        Log::Warning(LogEditorAnimation, "The selected timeline items could not be read: {Error}",
-                     ErrorCodeName(read.Error()));
-        picked.sections.Clear();
-        picked.segments.Clear();
-    }
-
-    return picked;
+    return ReadAnimationCompositionSelection(workspace_, allocator_);
 }
 
 // ---- 되는 때 ----

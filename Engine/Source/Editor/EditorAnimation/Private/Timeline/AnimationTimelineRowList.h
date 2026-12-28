@@ -54,13 +54,20 @@ public:
     // 열린 메뉴를 닫고 줄을 비우고 소스를 놓는다. 여러 번 불러도 된다.
     void Release() noexcept;
 
-    // 마지막에 누른 이름의 줄이다. 트랙을 누르면 지운다(ForgetPressedRow). 없으면 None이다.
+    // 마지막에 누른 이름의 줄이다. 트랙을 누르면 지운다(PressTrack). 없으면 None이다.
     ui::TrackItemId PressedRow() const noexcept {
         return pressedRow_;
     }
 
-    void ForgetPressedRow() noexcept {
+    // 트랙의 row 줄을 눌렀다. 줄 밖이거나 번호가 없는 줄이면 None이다.
+    void PressTrack(ui::TrackItemId row) noexcept {
         pressedRow_ = ui::TrackItemId::None;
+        lastRow_ = row;
+    }
+
+    // 이름이든 트랙이든 마지막에 누른 줄이다. 번호가 없는 줄이면 None이다.
+    ui::TrackItemId LastPressedRow() const noexcept {
+        return lastRow_;
     }
 
     // ---- 줄이 부른다 ----
@@ -116,6 +123,7 @@ private:
     Array<SharedPtr<AnimationTimelineRowCell>> cells_;
     usize firstLane_ = 0;
     ui::TrackItemId pressedRow_ = ui::TrackItemId::None;
+    ui::TrackItemId lastRow_ = ui::TrackItemId::None;
     uint64 revision_ = 0;
     double offset_ = 0.0;
     float height_ = -1.0f;

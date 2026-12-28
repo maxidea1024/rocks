@@ -141,4 +141,12 @@ Optional<uint32> FindAnimationCompositionTrack(const AnimationTimelineRowSource&
                : Optional<uint32>();
 }
 
+Optional<uint32> FindAnimationCompositionEventTrack(const AnimationTimelineRowSource& rows,
+                                                    usize lane) noexcept {
+    const ui::TrackItemId row = rows.RowAt(lane).id;
+    return KindOfTrackItem(row) == AnimationTimelineItemKind::EventTrack
+               ? Optional<uint32>(NumberOfTrackItem(row))
+               : Optional<uint32>();
+}
+
 } // namespace rocks::editor

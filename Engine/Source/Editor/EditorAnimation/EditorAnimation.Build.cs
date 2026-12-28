@@ -29,11 +29,12 @@ public sealed class EditorAnimation : EngineModuleRules
     // ObjectSerialization: comparing the settings of the events before a composition is written (Docs/Design/AnimationComposition
     // section 13.14.3). EditorViewport, World, WorldIntegration: the character preview (Docs/Design/AnimationGraph section 23.5). Mesh: the skeletal meshes of
     // a skeleton (section 23.4). Config: the user settings.
+    // ReflectionText: the clipboard text of the events, with their settings (Docs/Design/AnimationComposition section 13.16.7).
     protected override string[] PrivateDependencies =>
     [
         "Animation", "AnimationRuntime", "AnimationTools", "AnimationGraph", "AnimationGraphTools", "NodeGraph", "NodeGraphTools", "GraphView", "AssetCooker",
         "ToolElements", "UiFramework", "UiCore", "Localization",
-        "EditorBackend", "AssetDatabase", "ObjectSerialization", "AssetRuntime", "EditorFramework", "Inspector",
+        "EditorBackend", "AssetDatabase", "ObjectSerialization", "ReflectionText", "AssetRuntime", "EditorFramework", "Inspector",
         "ModuleLoader", "EditorShellApi", "PlatformWindow", "ContentHashing", "Config",
         "EditorViewport", "Mesh", "World", "WorldIntegration"
     ];

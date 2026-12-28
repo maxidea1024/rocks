@@ -5,6 +5,8 @@
 #include "AnimationCompositionCommands.h"
 
 #include "../EditorAnimationLog.h"
+#include "../Events/AnimationEventCommands.h"
+#include "../Events/AnimationEventEditing.h"
 #include "../Preview/AnimationPreviewCommands.h"
 #include "../Preview/AnimationPreviewKind.h"
 #include "../Preview/AnimationPreviewMeshBar.h"
@@ -49,6 +51,8 @@ constexpr TextLiteral ZoomToFitText =
 constexpr TextLiteral ZoomToFitToolTip =
     Loc("AnimationCompositionEditor.Commands.ZoomToFitToolTip",
         "Shows the selected items, or the whole composition if nothing is selected.");
+constexpr TextLiteral MixedKindsText =
+    Loc("AnimationCompositionEditor.Edit.MixedKinds", "Select only events or only segments.");
 
 } // namespace animation_composition_commands
 
@@ -92,13 +96,39 @@ Result<void> AnimationCompositionCommands::Start(StartArgs&& args) noexcept {
     browsing_ = args.browsing;
     openAsset_ = Move(args.openAsset);
     browseAsset_ = Move(args.browseAsset);
-    if (auto made = MakeLists(args.shell); !made) {
+    auto made = StartEvents();
+    made = made ? MakeLists(args.shell) : Move(made);
+    if (!made) {
         Release();
         return made;
     }
 
     AttachHandlers();
     return Result<void>::Success();
+}
+
+Result<void> AnimationCompositionCommands::StartEvents() noexcept {
+    events_.Reset();
+    auto made = SharedPtr<AnimationEventCommands>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    events_ = Move(made.Value());
+    return events_->Start({.editing = workspace_.eventEditing,
+                           .tracks = workspace_.eventTracks,
+                           .rows = workspace_.rows,
+                           .packages = workspace_.packages,
+                           .timeline = workspace_.timeline,
+                           .shaper = workspace_.shaper,
+                           .platform = workspace_.platform,
+                           .onNotice = Delegate<void(const Text&)>::CreateLambda(
+                               [weak = WeakFromThis()](const Text& reason) noexcept {
+                                   if (const SharedPtr<AnimationCompositionCommands> self =
+                                           weak.Lock()) {
+                                       self->workspace_.onNotice.ExecuteIfBound(reason);
+                                   }
+                               })});
 }
 
 void AnimationCompositionCommands::Release() noexcept {
@@ -108,6 +138,11 @@ void AnimationCompositionCommands::Release() noexcept {
         workspace_.timeline->TrackArea().SetOnKey({});
         workspace_.timeline->TrackArea().SetMenuFactory({});
         workspace_.tracks->SetRowMenu({});
+    }
+
+    if (events_) {
+        // 이벤트의 명령 안에서 놓을 수 있어 객체는 둔다.
+        events_->Release();
     }
 
     slots_.CancelQuestion();
@@ -120,6 +155,8 @@ void AnimationCompositionCommands::Release() noexcept {
     workspace_.shaper.Reset();
     workspace_.edits = nullptr;
     workspace_.tracks = nullptr;
+    workspace_.eventEditing = nullptr;
+    workspace_.eventTracks = nullptr;
     workspace_.rows = nullptr;
     workspace_.packages = nullptr;
     workspace_.platform = {};
@@ -244,7 +281,24 @@ void AnimationCompositionCommands::AttachHandlers() noexcept {
 Text AnimationCompositionCommands::DescribeCommand(Guid command) const noexcept {
     const bool copies = command == GenericCutCommand || command == GenericCopyCommand ||
                         command == GenericDuplicateCommand;
-    return copies && workspace_.IsReady() ? segments_.CopyProblem() : Text();
+    if (!copies || !workspace_.IsReady()) {
+        return Text();
+    }
+
+    return FindCopiedKind() == CopiedKind::Both
+               ? Text(animation_composition_commands::MixedKindsText)
+               : segments_.CopyProblem();
+}
+
+AnimationCompositionCommands::CopiedKind
+AnimationCompositionCommands::FindCopiedKind() const noexcept {
+    const AnimationCompositionSelection picked =
+        ReadAnimationCompositionSelection(workspace_, allocator_);
+    if (picked.events.IsEmpty()) {
+        return picked.segments.IsEmpty() ? CopiedKind::None : CopiedKind::Segments;
+    }
+
+    return picked.segments.IsEmpty() ? CopiedKind::Events : CopiedKind::Both;
 }
 
 bool AnimationCompositionCommands::CanRun(Guid command) const noexcept {
@@ -252,25 +306,33 @@ bool AnimationCompositionCommands::CanRun(Guid command) const noexcept {
         return false;
     }
 
+    const bool copies = command == GenericCutCommand || command == GenericCopyCommand ||
+                        command == GenericDuplicateCommand;
+    const CopiedKind kind = copies ? FindCopiedKind() : CopiedKind::None;
+    if (kind == CopiedKind::Both) {
+        return false;
+    }
+
+    const bool isEvents = kind == CopiedKind::Events;
     if (command == GenericCopyCommand) {
-        return segments_.CanCopy();
+        return isEvents ? events_->CanCopy() : segments_.CanCopy();
     }
 
     if (command == GenericCutCommand) {
-        return segments_.CanCut();
+        return isEvents ? events_->CanCut() : segments_.CanCut();
     }
 
     if (command == GenericPasteCommand) {
-        return segments_.CanPaste();
+        return segments_.CanPaste() || events_->CanPaste();
     }
 
     if (command == GenericDuplicateCommand) {
-        return segments_.CanDuplicate();
+        return isEvents ? events_->CanDuplicate() : segments_.CanDuplicate();
     }
 
     if (command == GenericDeleteCommand) {
         // 섹션 하나뿐이면 남겨야 하므로 지울 것이 없다.
-        return segments_.CanRemove() || sections_.CanRemove();
+        return segments_.CanRemove() || sections_.CanRemove() || events_->CanRemove();
     }
 
     if (command == GenericRenameCommand) {
@@ -287,16 +349,17 @@ void AnimationCompositionCommands::Run(Guid command, bool fromMenu) noexcept {
         return;
     }
 
+    // 알림이 이 객체를 놓을 수 있다.
+    const SharedPtr<AnimationEventCommands> events = events_;
+    const bool isEvents = FindCopiedKind() == CopiedKind::Events;
     if (command == GenericCopyCommand) {
-        (void)segments_.Copy();
+        (void)(isEvents ? events->Copy() : segments_.Copy());
     } else if (command == GenericCutCommand) {
-        segments_.Cut();
+        isEvents ? events->Cut() : segments_.Cut();
     } else if (command == GenericPasteCommand) {
-        segments_.Paste(fromMenu ? Optional<AnimationCompositionPasteSpot>(
-                                       AnimationCompositionPasteSpot{spot_.track, spot_.time})
-                                 : Optional<AnimationCompositionPasteSpot>());
+        Paste(fromMenu);
     } else if (command == GenericDuplicateCommand) {
-        segments_.Duplicate();
+        isEvents ? events->Duplicate() : segments_.Duplicate();
     } else if (command == GenericDeleteCommand) {
         RemoveSelected();
     } else if (command == GenericRenameCommand) {
@@ -308,6 +371,29 @@ void AnimationCompositionCommands::Run(Guid command, bool fromMenu) noexcept {
     } else {
         ZoomToSelection();
     }
+}
+
+void AnimationCompositionCommands::Paste(bool fromMenu) noexcept {
+    // 무엇을 붙일지는 클립보드의 글이 정한다.
+    if (segments_.CanPaste()) {
+        segments_.Paste(fromMenu ? Optional<AnimationCompositionPasteSpot>(
+                                       AnimationCompositionPasteSpot{spot_.track, spot_.time})
+                                 : Optional<AnimationCompositionPasteSpot>());
+        return;
+    }
+
+    AnimationEventPasteSpot spot{.track = spot_.eventTrack, .time = spot_.time};
+    if (!fromMenu) {
+        // 마지막에 누른 줄이 지워졌거나 이벤트의 줄이 아니면 첫 트랙이다.
+        const ui::TrackItemId row = workspace_.timeline->LastPressedRow();
+        const bool isTrack = KindOfTrackItem(row) == AnimationTimelineItemKind::EventTrack &&
+                             workspace_.eventEditing->FindTrack(NumberOfTrackItem(row));
+        spot.track = isTrack ? Optional<uint32>(NumberOfTrackItem(row)) : Optional<uint32>();
+        spot.time = workspace_.timeline->CurrentTime();
+    }
+
+    const SharedPtr<AnimationEventCommands> events = events_;
+    events->Paste(spot);
 }
 
 // ---- 화면의 처리기 ----
@@ -352,8 +438,10 @@ void AnimationCompositionCommands::OnRightClick(const ui::PointerEvent& event, d
              .user = event.userId,
              .time = math::Max(time, 0.0),
              .item = hit.id,
-             .track = lane ? FindAnimationCompositionTrack(*workspace_.rows, *lane)
-                           : Optional<uint32>()};
+             .track =
+                 lane ? FindAnimationCompositionTrack(*workspace_.rows, *lane) : Optional<uint32>(),
+             .eventTrack = lane ? FindAnimationCompositionEventTrack(*workspace_.rows, *lane)
+                                : Optional<uint32>()};
     OpenPopup(Popup::Menu, spot_.position, spot_.user);
 }
 

@@ -10,6 +10,8 @@
 #include <Core/Text/StringView.h>
 #include <Core/Time/FrameRate.h>
 #include <Localization/Text.h>
+#include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks {
 
@@ -48,6 +50,13 @@ public:
     virtual Allocator& GetAllocator() const noexcept = 0;
     // 새 이름을 만드는 곳이다. 문서를 놓았으면 null이다.
     virtual NamePool* Names() const noexcept = 0;
+    // 이벤트가 있는 에셋이다. 문서를 놓았으면 null이다.
+    virtual AssetId Asset() const noexcept = 0;
+    // 에셋의 스켈레톤이다. 고르지 않았으면 null이다.
+    virtual ObjectHandle Skeleton() const noexcept = 0;
+    // 이벤트가 세그먼트를 따라가고(ClipEvent::linkMethod, linkSlot) 즉시 이벤트일 수 있는지다.
+    // 클립이면 거짓이다.
+    virtual bool UsesLinks() const noexcept = 0;
 
     // ---- 읽기 ----
 
@@ -77,6 +86,10 @@ public:
     virtual Optional<uint32> FindTrack(uint32 number) const noexcept = 0;
     // Stored의 자리다. Preview에 줄 자리를 찾을 때 쓴다.
     virtual Optional<uint32> FindStoredEvent(uint32 number) const noexcept = 0;
+    // Edit에 준 함수 안에서 더한 것의 번호를 미리 안다. id는 초안의 안쪽 번호(EventId, TrackId)다.
+    // 편집이 되면 그 번호가 된다.
+    virtual uint32 NewEventNumber(uint32 id) const noexcept = 0;
+    virtual uint32 NewTrackNumber(uint32 id) const noexcept = 0;
 
     // ---- 편집 ----
 

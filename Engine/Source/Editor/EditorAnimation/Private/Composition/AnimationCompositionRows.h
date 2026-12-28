@@ -34,5 +34,8 @@ Result<void> RemoveAnimationCompositionItems(AnimationCompositionEdits& edits,
 // lane에 있는 슬롯 줄의 번호(AnimationCompositionEdits::TrackNumber)다. 다른 줄이면 비어 있다.
 Optional<uint32> FindAnimationCompositionTrack(const AnimationTimelineRowSource& rows,
                                                usize lane) noexcept;
+// lane에 있는 이벤트 트랙 줄의 번호(AnimationEventEditing::TrackNumber)다. 다른 줄이면 비어 있다.
+Optional<uint32> FindAnimationCompositionEventTrack(const AnimationTimelineRowSource& rows,
+                                                    usize lane) noexcept;
 
 } // namespace rocks::editor

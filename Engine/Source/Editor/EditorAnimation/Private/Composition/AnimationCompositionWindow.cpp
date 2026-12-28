@@ -257,6 +257,8 @@ AnimationCompositionWorkspace
 AnimationCompositionWindow::MakeWorkspace(const ui::Platform& platform) noexcept {
     return {.edits = &edits_,
             .tracks = &tracks_,
+            .eventEditing = &eventEditing_,
+            .eventTracks = &eventTracks_,
             .rows = &rows_,
             .packages = &session_->Packages(),
             .timeline = timeline_,

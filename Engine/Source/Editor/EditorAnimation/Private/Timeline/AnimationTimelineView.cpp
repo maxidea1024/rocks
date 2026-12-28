@@ -225,11 +225,13 @@ Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeTracks() noexcept {
         }
     }));
     // 트랙의 항목을 누르면 F2는 줄이 아니라 고른 것의 이름이다.
-    area_->SetOnPressed(Delegate<void()>::CreateLambda([this]() noexcept {
-        if (rows_) {
-            rows_->ForgetPressedRow();
-        }
-    }));
+    area_->SetOnPressed(Delegate<void(const ui::PointerEvent&)>::CreateLambda(
+        [this](const ui::PointerEvent& event) noexcept {
+            if (rows_ && args_.source != nullptr) {
+                const Optional<usize> lane = lanes_->FindLane(event.position);
+                rows_->PressTrack(lane ? args_.source->RowAt(*lane).id : ui::TrackItemId::None);
+            }
+        }));
     return Made::Success(SharedPtr<ui::Element>(stack.Value()));
 }
 
@@ -615,6 +617,10 @@ void AnimationTimelineView::RevealLane(usize lane) noexcept {
 
 ui::TrackItemId AnimationTimelineView::PressedRow() const noexcept {
     return rows_->PressedRow();
+}
+
+ui::TrackItemId AnimationTimelineView::LastPressedRow() const noexcept {
+    return rows_->LastPressedRow();
 }
 
 bool AnimationTimelineView::CanRenamePressedRow() const noexcept {

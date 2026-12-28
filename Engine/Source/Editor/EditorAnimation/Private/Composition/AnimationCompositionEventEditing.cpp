@@ -25,6 +25,18 @@ NamePool* AnimationCompositionEventEditing::Names() const noexcept {
     return edits_.Names();
 }
 
+AssetId AnimationCompositionEventEditing::Asset() const noexcept {
+    return edits_.Asset();
+}
+
+ObjectHandle AnimationCompositionEventEditing::Skeleton() const noexcept {
+    return edits_.Skeleton();
+}
+
+bool AnimationCompositionEventEditing::UsesLinks() const noexcept {
+    return true;
+}
+
 // ---- 읽기 ----
 
 const AnimationEventDraft& AnimationCompositionEventEditing::Draft() const noexcept {
@@ -86,6 +98,14 @@ Optional<uint32> AnimationCompositionEventEditing::FindTrack(uint32 number) cons
 
 Optional<uint32> AnimationCompositionEventEditing::FindStoredEvent(uint32 number) const noexcept {
     return edits_.FindStoredEvent(number);
+}
+
+uint32 AnimationCompositionEventEditing::NewEventNumber(uint32 id) const noexcept {
+    return edits_.Numbers().EventNumber(id);
+}
+
+uint32 AnimationCompositionEventEditing::NewTrackNumber(uint32 id) const noexcept {
+    return edits_.Numbers().EventTrackNumber(id);
 }
 
 // ---- 편집 ----
