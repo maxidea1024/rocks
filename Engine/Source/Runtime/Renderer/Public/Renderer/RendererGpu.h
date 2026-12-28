@@ -860,6 +860,11 @@ public:
         return virtualTextureBindings_;
     }
 
+    // 만든 가상 텍스처와 페이지의 상태다(통계와 시험). 그래프를 기록하지 않는 동안 읽는다.
+    const RuntimeVirtualTextureGpu& VirtualTextures() const noexcept {
+        return virtualTextures_;
+    }
+
     // 이 프레임에 장면이 pass를 다 더하지 못했다. 그 장면에 그린 가상 텍스처의 페이지를 버리고 다음
     // 프레임에 다시 그린다.
     void FailVirtualTextures(const RenderSceneId& scene) noexcept {

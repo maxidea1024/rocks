@@ -1,0 +1,79 @@
+// Runtime virtual texture test (make_virtual_texture.py): the plane behind every plate.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "5e16cbca-a470-5e03-b3a8-eea6dd008bc7",
+    "graphs": [
+      {
+        "id": "5e16cbca-a470-5e03-b3a8-eea6dd008bc7",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "c3a90cf4-b83a-57c7-9608-dfd54f9c9ab1",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "fc32bff4-da55-59ec-b014-37487be86d3a",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          },
+          {
+            "id": "b721a5ed-8440-56fb-b61d-cd14d06c7099",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.05,
+                  "g": 0.6,
+                  "b": 0.9,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "b721a5ed-8440-56fb-b61d-cd14d06c7099",
+              "Result"
+            ],
+            "to": [
+              "fc32bff4-da55-59ec-b014-37487be86d3a",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "fc32bff4-da55-59ec-b014-37487be86d3a",
+              "Result"
+            ],
+            "to": [
+              "c3a90cf4-b83a-57c7-9608-dfd54f9c9ab1",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

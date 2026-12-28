@@ -68,6 +68,7 @@
 #include "MaterialSceneTerrainVoxel.h"
 #include "MaterialSceneTerrainWorld.h"
 #include "MaterialSceneSkyTimeSlice.h"
+#include "MaterialSceneVirtualTexture.h"
 #include "MaterialSceneVoxelRelight.h"
 #include "MaterialSceneViewModes.h"
 #include "MaterialSceneViewportTarget.h"
@@ -24058,6 +24059,39 @@ void RunTargetDrawContent(const char* name, graphics::Device& device, Allocator&
     RunTargetDrawScene(input, &Check);
 }
 
+// 장면 VT(MaterialSceneVirtualTexture.h)에 이 self-test의 장치·lane·쿠킹 콘텐츠를 넘긴다.
+// 머티리얼은 장면이 manager에서 스스로 읽는다.
+void RunVirtualTextureContent(const char* name, graphics::Device& device, Allocator& allocator,
+                              render::RenderLane& lane, render::EngineRenderResources& resources,
+                              const render::EngineShaderHost& shaderHost, LoadedContent& content,
+                              const MaterialMesh& plane, AssetManager& manager,
+                              const CookedManifest& manifest,
+                              Array<render::RenderHandle>& removals) noexcept {
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    VirtualTextureSceneInput input;
+    input.name = name;
+    input.device = &device;
+    input.allocator = &allocator;
+    input.lane = &lane;
+    input.engineShaders = resources.Shaders();
+    input.projectShaders = resources.ProjectShaders();
+    input.slots = &shaderHost.SharedConstantSlots();
+    input.gpuDesc.screenSpaceReflectionQuality = 0;
+    input.gpuDesc.builtinResources = content.builtins;
+    input.gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    input.gpuDesc.irisNormal = content.irisNormal;
+    input.gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    input.gpuDesc.depthPrepass = true;
+    input.assets = &manager;
+    input.manifest = &manifest;
+    // 엔진 기본 머티리얼이 늘 마지막이다.
+    input.defaultMaterial = materialAdds[materialAddCount - 1].desc;
+    input.plane = MeshDescOf(plane, true);
+    input.removals = &removals;
+    RunVirtualTextureScene(input, &Check);
+}
+
 #if SANDBOX_EDITOR_SOURCE
 // 장면 TW(MaterialSceneTerrainWorld.h)에 이 self-test의 장치·lane·쿠킹 콘텐츠를 넘긴다.
 void RunTerrainWorldContent(const char* name, graphics::Device& device, Allocator& allocator,
@@ -34199,6 +34233,13 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             if (meshes && testContent) {
                 RunTargetDrawContent(name, device, allocator, lane, resources, cooked.Host(),
                                      content, plane, manager, manifest, removals);
+            }
+
+            // 장면 VT(런타임 가상 텍스처 — Docs/Design/VirtualTexture 7.9절 VT5e): 판마다 가상
+            // 텍스처에서 읽은 값과 고른 mip level이 CPU 식과 같다.
+            if (meshes && testContent && MaterialSceneSelected("VT")) {
+                RunVirtualTextureContent(name, device, allocator, lane, resources, cooked.Host(),
+                                         content, plane, manager, manifest, removals);
             }
 
             // 장면 TW(World 지형 — 지형 3.10.4절 TN4d, 45.4절 TNR1b4): World에서 만든 지형의 깊이가

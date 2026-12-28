@@ -1,0 +1,121 @@
+// Runtime virtual texture test (make_virtual_texture.py): a black surface below the decal.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "8c096531-eb92-5af5-b089-a662cc587de8",
+    "graphs": [
+      {
+        "id": "8c096531-eb92-5af5-b089-a662cc587de8",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "f9c13a32-bc47-59b8-8cb2-658c8caef10a",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "6c30465a-12f6-525d-a1de-98f9e71e4a08",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "0ee28102-c4e7-5797-8190-6e1bd3ba210e",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "f5a63597-5f61-542d-8f72-06e7147b513b",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.0
+              }
+            }
+          },
+          {
+            "id": "6b4ea173-9b85-5d44-87e1-a553fe0f5b6f",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.0
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "0ee28102-c4e7-5797-8190-6e1bd3ba210e",
+              "Result"
+            ],
+            "to": [
+              "6c30465a-12f6-525d-a1de-98f9e71e4a08",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "f5a63597-5f61-542d-8f72-06e7147b513b",
+              "Result"
+            ],
+            "to": [
+              "6c30465a-12f6-525d-a1de-98f9e71e4a08",
+              "Specular"
+            ]
+          },
+          {
+            "from": [
+              "6b4ea173-9b85-5d44-87e1-a553fe0f5b6f",
+              "Result"
+            ],
+            "to": [
+              "6c30465a-12f6-525d-a1de-98f9e71e4a08",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "6c30465a-12f6-525d-a1de-98f9e71e4a08",
+              "Result"
+            ],
+            "to": [
+              "f9c13a32-bc47-59b8-8cb2-658c8caef10a",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}
