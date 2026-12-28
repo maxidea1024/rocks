@@ -125,6 +125,8 @@
   - `ProcessTextInput(n)`은 번호 n 이하의 남은 기록을 순서대로 처리한다. 입력 큐가 넘쳐 마커 하나를 잃어도 다음 마커가 앞 기록까지 처리한다. 마커가 끝내 오지 않으면 Deactivate가 남은 기록을 먼저 처리한다.
   - `Application::ProcessTextInput`은 처리하는 동안 초점 요소를 쥔다. 확정 알림의 처리기가 편집 칸을 트리에서 떼고 마지막 참조를 놓아도, 알림이 끝난 뒤에 지워진다.
   - Deactivate는 OS 조합을 완료시키고(IMM `CPS_COMPLETE` — 초점을 옮기면 만들던 글자가 들어가는 Windows 관례), 그 확정을 처리한 뒤, 그래도 조합 중이면 미리보기를 그대로 확정한다.
+  - 확정의 처리기가 끄는 도중에 초점을 옮겨 다른 문맥을 켤 수 있다. 나중에 켠 문맥이 이긴다. 끄던 쪽은 처리기에서 돌아온 뒤 새 문맥과 창의 IME 연결을 지우지 않는다.
+  - 고칠 것(Mac): `MacWindow`는 비재진입 `textMutex_`를 쥔 채 `ProcessTextInput`과 `DeactivateTextInput`의 처리기를 부른다. 처리기가 초점을 옮기면 같은 잠금을 다시 잡아 멈춘다. 기록 하나를 잠금 안에서 꺼내고 문맥에는 잠금 밖에서 적용해야 한다. Mac에서 빌드하고 실행해 볼 수 있을 때 고친다.
   - 기록을 문맥에 적용하는 규칙(조합 범위 추적, 시작 때 선택 영역을 조합으로 바꿈)은 플랫폼 공용 `TextInputSession`(Private/Common)이 맡는다. OS 호출이 없어 EngineTests로 시험한다.
   - 비밀번호·읽기 전용 입력란은 IME를 끈다(`ImmAssociateContext(nullptr)` — UE와 같다). 이때 확정 문자는 `WM_CHAR` → `Text`로 온다.
 - **Win64 1차는 IMM이다. 순서 보장이 핵심이다.**

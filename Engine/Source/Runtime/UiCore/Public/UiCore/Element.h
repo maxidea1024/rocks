@@ -492,6 +492,17 @@ public:
     // user는 초점을 쥔 사용자다. 알림 안의 SetFocus는 Busy로 거절된다.
     virtual void OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept;
 
+    // 초점을 쥔 동안 창의 IME 기록 마커가 왔다(Docs/Design/UiToolkit 53.19절). 참이면 이 요소가
+    // 기록을 처리하기로 한 것이라 Application은 창의 서비스를 부르지 않는다. 자기 안에 다른
+    // Application을 돌리며 그 입력 차례에 맞춰 기록을 처리해야 하는 요소만 재정의한다. 편집 칸은
+    // 재정의하지 않는다(서비스가 문맥으로 바로 준다). 기본은 거짓이다.
+    //
+    // 사용 예(Strata Tryout의 게임 화면):
+    //   bool OnTextInputRecord(uint32, uint32 record) noexcept override {
+    //       return input_ != nullptr && input_->OnViewTextInput(record);
+    //   }
+    virtual bool OnTextInputRecord(uint32 user, uint32 record) noexcept;
+
     // 키보드 초점 외곽선을 켜고 끈다(Docs/Design/UiToolkit 9.1절 UW4f1). Application이 키보드·
     // 게임패드 이동으로 옮긴 초점에만 켠다. 여러 사용자가 같은 요소에 켤 수 있어 켠 수를 센다.
     // 켜져 있으면 자식과 OnPaintOverlay 뒤에 FocusOutlineBrush()를 요소 크기로 그린다.
