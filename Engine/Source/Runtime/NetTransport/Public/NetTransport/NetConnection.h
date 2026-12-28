@@ -311,6 +311,7 @@ private:
     bool AdmitReceive(usize datagramBytes, uint64 nowNs) noexcept;
     // 열린 패킷 하나를 처리한다. 번호 순서로 불린다.
     void ProcessPacket(const NetReceivedPacket& packet, NetTick tick) noexcept;
+    static bool IsBodyAckEliciting(Span<const uint8> body) noexcept;
     bool ReadBody(Span<const uint8> body, uint64 receiveNs, bool& eliciting) noexcept;
     bool HandleControlFrame(const NetFrameView& frame, uint64 receiveNs) noexcept;
     bool HandleMessage(Span<const uint8> content) noexcept;
