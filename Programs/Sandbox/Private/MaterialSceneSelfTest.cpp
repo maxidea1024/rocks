@@ -17653,6 +17653,13 @@ void RunSpecifiedCaptureScene(graphics::Device& device, Allocator& allocator,
     }
 }
 
+// 장면 LM·VL의 프레임 번호다. 프레임끼리 견주므로 다층 저장의 dither(View frameIndexMod8)가 모든
+// 프레임에서 같아야 한다.
+constexpr uint64 BakedSceneFrame(uint32 step) noexcept {
+    constexpr uint64 NoisePeriod = 8;
+    return FirstFrame + 1 + step * NoisePeriod;
+}
+
 // 장면 LM(구운 라이트맵 — 30.6.5절 RS7e1, MaterialSceneLightmap.h)을 그리고 대조한다.
 constexpr render::RenderSceneId LightmapSceneId{67, 1, 0};
 
@@ -17847,7 +17854,7 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         const LightmapSceneFrame sceneFrame = static_cast<LightmapSceneFrame>(step);
         const render::RenderLightUpdate sunUpdate{sunId, LightmapSceneSun(sceneFrame)};
         const render::ViewDesc view = MakeLightmapSceneView(path, sceneFrame);
-        const uint64 frame = FirstFrame + 1 + step;
+        const uint64 frame = BakedSceneFrame(step);
         if (sceneFrame == LightmapSceneFrame::LightmapDensity) {
             // 뒤에는 보기 모드 프레임만 있어 나머지 설정은 기본값이어도 된다.
             render::RendererSystemSettings settings;
@@ -18244,6 +18251,8 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
     desc.volumetricFog = VolumeLightmapSceneFogSettings();
+    // 화면이 작아 spot 그림자가 해상도 fade 구간(32–64 texel)에 든다. 가림만 견주도록 fade를 끈다.
+    desc.shadows.fadeResolution = 1;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;
@@ -18339,7 +18348,7 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
         const render::RenderLightUpdate lightUpdate{lightId,
                                                     VolumeLightmapSceneLight(sceneFrame, origin)};
         const render::ViewDesc view = MakeVolumeLightmapSceneView(path, sceneFrame, origin);
-        const uint64 frame = FirstFrame + 1 + step;
+        const uint64 frame = BakedSceneFrame(step);
         render::RenderVolumeLightmapUse use;
         render::RendererFramePacket packet;
         packet.scene = VolumeLightmapSceneId;
