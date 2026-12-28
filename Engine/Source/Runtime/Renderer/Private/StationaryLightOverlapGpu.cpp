@@ -21,6 +21,13 @@ namespace {
 
 TraceScopeName StationaryLightOverlapPassName("Renderer.StationaryLightOverlap");
 
+// 셰이더가 읽는 버퍼의 이름 자리다(StationaryLightOverlapParameters의 버퍼 칸과 같은 이름).
+graphics::PipelineBindingNames StationaryLightOverlapBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = "overlapLights";
+    return names;
+}
+
 // pass 람다가 값으로 잡는 기록이다.
 struct StationaryLightOverlapRecord {
     SharedConstantBindings bindings;
@@ -107,7 +114,7 @@ Result<void> OpenStationaryLightOverlap(Allocator& allocator, ShaderSet& shaders
 
     auto resourceMap = ShaderResourceMap::Build(
         allocator, shader::ShaderParameterLayoutOf<StationaryLightOverlapParameters>(), stages,
-        graphics::PipelineBindingNames{}, &reason);
+        StationaryLightOverlapBindingNames(), &reason);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer stationary light overlap resource map failed: {Reason}",
                    reason != nullptr ? reason : "no reason");
@@ -141,6 +148,7 @@ Result<void> AddStationaryLightOverlapPass(RenderGraph& graph, PipelineCache& ca
 
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
+    pipeline.state.bindings = StationaryLightOverlapBindingNames();
     pipeline.state.drawConstantBytes = sizeof(StationaryLightOverlapConstants);
     auto handle = cache.FindOrCreate(pipeline);
     if (!handle) {
