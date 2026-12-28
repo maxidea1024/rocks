@@ -4338,6 +4338,24 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
 
         return captured;
     };
+    // 검사가 낸 알림을 주 창과 함께 찍는다. 나타나는 효과(0.5초)는 기다리지 않고 끝낸다.
+    const auto captureNotifications = [&allocator, &windows, &primary,
+                                       &content](StringView fileName) noexcept {
+        ui::NotificationList* toasts = content.notifications.Get();
+        if (toasts == nullptr || toasts->Count() == 0) {
+            Log::Error(LogEditorFramework, "No notification is shown to capture to {File}",
+                       fileName);
+            return false;
+        }
+
+        for (usize index = 0; index < toasts->Count(); ++index) {
+            toasts->Item(index)->FinishIntro();
+        }
+
+        ShellImage image(allocator);
+        return DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image) &&
+               WriteShellCapture(allocator, image, fileName);
+    };
     // 패널 검사가 연 대화상자는 활성 모달 창이다(36장 36.3절 23 — Advanced Copy 보고).
     const auto captureModal = [&allocator, &windows](StringView fileName) noexcept {
         return CaptureModalWindow(allocator, windows, fileName);
@@ -4378,6 +4396,8 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
         gallerySubject = gallery;
         expect(gallery->RunSelfChecks({.scratchProject = scratchProject,
                                        .capture = PanelSelfCheckCapture::CreateLambda(capture),
+                                       .captureNotifications = PanelSelfCheckCapture::CreateLambda(
+                                           captureNotifications),
                                        .panels = &panels,
                                        .selfTestType = selfTestType}),
                "the parts gallery page checks pass");

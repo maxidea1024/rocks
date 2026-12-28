@@ -98,6 +98,7 @@
 | 새로 만든 머티리얼에서 "asset index is stale"이 나온다 | 8.7 |
 | 시험용 머티리얼이 연결했는데도 검다 | 8.8 |
 | self-test가 화면 해상도에 따라 실패한다 | 8.9 |
+| 새 Element의 `GetGeometry()` 크기가 늘 0이다 | 8.11 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -613,6 +614,13 @@
 - **원인:** 에셋 창의 크기는 화면 작업 영역의 65%다. 원격 데스크톱의 해상도가 작으면 창도 작고, 앞 검사가 그래프를 더 축소해 둔다. 낮은 배율의 노드는 단추를 받지 않는다.
 - **확인한 방법:** 앞 실행과 캡처 크기를 견준다(2236x905와 1248x671).
 - **고침:** 포인터로 누르는 검사는 배율을 스스로 1:1로 맞추고, 끝나면 되돌린다.
+
+### 8.11 새 Element의 `GetGeometry()` 크기가 늘 0이다
+
+- **증상:** 화면에는 제대로 보이는데 그 요소의 `GetGeometry().size`를 쓰는 계산만 틀린다. 부품 갤러리 self-test가 `the Inspector gallery view gets narrow`에서 실패했다.
+- **원인:** `Arrange`를 재정의하면서 `SetGeometry(geometry)`를 부르지 않았다. 기본 `Element::Arrange`가 하는 일이 그것뿐이라, 재정의하면 직접 불러야 한다.
+- **확인한 방법:** `Arrange` 재정의 가운데 `SetGeometry`도 기본 `Arrange`도 부르지 않는 것을 찾았다. `InspectorGalleryPage`와 `ToolPartsGallery` 둘이었다.
+- **고침:** 두 `Arrange`의 첫 줄에서 `SetGeometry(geometry)`를 부른다. 시험은 `InspectorGallery_PageKeepsItsSize`와 `ToolPartsGallery_KeepsItsSize`다.
 
 ## 3. 항목을 더하는 방법
 

@@ -49,7 +49,7 @@ constexpr StringView GalleryTextMenuCaptureFileName = "GalleryInspectorTextMenu.
 constexpr StringView GalleryTextCodesCaptureFileName = "GalleryInspectorTextCodes.ppm";
 
 // 버튼 줄 캡처다(Docs/Design/ScriptRuntime/55-EI13.ko.md "EI13b3 상세"): 넓은 폭, 여러 줄로
-// 넘어가는 좁은 폭, 실패 알림.
+// 넘어가는 좁은 폭, 실패 알림(알림은 주 창에 뜨므로 주 창을 찍는다).
 constexpr StringView GalleryButtonRow = "InspectorGalleryComponent/Buttons/EditorButtons";
 constexpr StringView GalleryBatchButtonRow =
     "InspectorGalleryComponent/Buttons/EditorButtons|Batch";
@@ -369,9 +369,14 @@ bool InspectorGalleryPage::CaptureButtons(const PanelSelfCheckContext& context) 
         return false;
     }
 
+    // 가리킨 줄은 강조 색이 버튼을 덮는다. 스크롤만 하고 강조를 지운 뒤 찍는다.
+    const auto captureRow = [&context, grid](uint64 row, StringView fileName) noexcept {
+        return grid->HighlightItem(row).IsOk() && context.capture.Execute(fileName) &&
+               grid->HighlightItem(0).IsOk() && context.capture.Execute(fileName);
+    };
+
     // Batch 묶음은 처음에 접혀 있다. 그 줄을 가리켜 펼친다.
-    expect(grid->HighlightItem(batch).IsOk() &&
-               context.capture.Execute(GalleryButtonsCaptureFileName),
+    expect(captureRow(batch, GalleryButtonsCaptureFileName),
            "the Inspector gallery editor buttons are captured");
     const ui::Element* wideRow = grid->RowElement(batch);
     const float wideHeight = wideRow != nullptr ? wideRow->GetGeometry().size.y : 0.0f;
@@ -380,8 +385,7 @@ bool InspectorGalleryPage::CaptureButtons(const PanelSelfCheckContext& context) 
     const float columnWidth = GetGeometry().size.x - GalleryNarrowViewWidth;
     if (expect(columnWidth > GallerySingleColumnWidth && columnBox_->SetWidthOverride(columnWidth),
                "the Inspector gallery view gets narrow")) {
-        expect(grid->HighlightItem(batch).IsOk() &&
-                   context.capture.Execute(GalleryButtonsNarrowCaptureFileName),
+        expect(captureRow(batch, GalleryButtonsNarrowCaptureFileName),
                "the Inspector gallery narrow editor buttons are captured");
         const ui::Element* narrowRow = grid->RowElement(batch);
         expect(wideHeight > 0.0f && narrowRow != nullptr &&
@@ -393,14 +397,14 @@ bool InspectorGalleryPage::CaptureButtons(const PanelSelfCheckContext& context) 
            "the Inspector gallery view gets wide again");
 
     // 넓은 폭으로 다시 그려 버튼 줄이 화면에 있게 한 뒤 누른다.
-    expect(grid->HighlightItem(buttons).IsOk() &&
-               context.capture.Execute(GalleryButtonsFailCaptureFileName),
+    expect(captureRow(buttons, GalleryButtonsCaptureFileName),
            "the Inspector gallery editor buttons are shown again");
     ui::Button* fail = FindLabeledButton(grid->RowElement(buttons), GalleryFailButtonLabel);
     if (expect(fail != nullptr, "the Inspector gallery shows the failing editor button") &&
         expect(fail->PerformAccessibleAction(ui::AccessibleAction::Invoke, {}),
-               "the Inspector gallery presses the failing editor button")) {
-        expect(context.capture.Execute(GalleryButtonsFailCaptureFileName),
+               "the Inspector gallery presses the failing editor button") &&
+        context.captureNotifications.IsBound()) {
+        expect(context.captureNotifications.Execute(GalleryButtonsFailCaptureFileName),
                "the Inspector gallery editor button failure is captured");
     }
 
@@ -507,6 +511,7 @@ Vec2 InspectorGalleryPage::ComputeDesiredSize(float) const noexcept {
 }
 
 Result<void> InspectorGalleryPage::Arrange(const ui::Geometry& geometry) noexcept {
+    SetGeometry(geometry);
     if (!root_) {
         return Result<void>::Success();
     }
