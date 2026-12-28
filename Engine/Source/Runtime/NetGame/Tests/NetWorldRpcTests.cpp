@@ -88,23 +88,46 @@ TEST(NetWorldRpc_UntouchedActorsHear) {
     CHECK(IsQuiet(link.logs));
 }
 
-// 서버가 레벨을 올렸고 이쪽은 아직이다. 부른 것은 레벨을 올린 뒤에 돈다.
-TEST(NetWorldRpc_CallsWaitForTheLevel) {
+// 서버가 레벨을 올렸고 이쪽은 아직이다. 받을 수 없는 연결에는 쌓아 두지 않는다.
+TEST(NetWorldRpc_CallsBeforeTheLevelHaveNoListener) {
     RpcLevelLink link;
     REQUIRE(!link.OpenServer().IsNull());
     link.Settle();
-    const NetRpcDrop drop = link.Shout(1);
-    link.Settle();
-    CHECK(link.Heard() == 0);
+    CHECK(link.Shout(1) == NetRpcDrop::NoRecipient);
     REQUIRE(!link.OpenClient().IsNull());
     link.Settle();
-    // 레벨이 열린 연결이 아니면 받을 사람이 없는 것이고, 기다린다고 했으면 꼭 돈다.
-    CHECK((drop == NetRpcDrop::None || drop == NetRpcDrop::NoRecipient));
-    CHECK(link.Heard() == (drop == NetRpcDrop::None ? 1 : 0));
+    CHECK(link.Heard() == 0);
     CHECK(link.Shout(2) == NetRpcDrop::None);
     link.Settle();
-    CHECK(link.Heard() == (drop == NetRpcDrop::None ? 2 : 1));
-    CHECK(IsQuiet(link.logs));
+    CHECK((link.Heard() == 1 && IsQuiet(link.logs)));
+}
+
+// 번호를 보냈지만 도착했는지 아직 모른다. 부른 것은 그 뒤에 돈다.
+TEST(NetWorldRpc_CallsWaitForTheNumber) {
+    RpcLevelLink link;
+    REQUIRE(!link.OpenServer().IsNull());
+    link.Settle();
+    REQUIRE(!link.OpenClient().IsNull());
+    {
+        DirectReports reports(link.server, link.connection);
+        link.client.receiver->SendLevelReports(reports, true);
+    }
+
+    link.server.Send();
+    DirectMessages messages(link.client, link.server.allocator);
+    link.server.replication->SendMessages(link.connection, messages);
+    REQUIRE(!messages.delivered.IsEmpty());
+    const NetObjectId id = link.server.Find(link.SpeakerThere());
+    CHECK(link.server.Server().RpcPeerOf(link.connection, id).state == NetRecordState::Binding);
+    CHECK((link.Shout(1) == NetRpcDrop::None && link.Shout(2) == NetRpcDrop::None));
+    CHECK(link.server.Server().Rpcs().PendingCalls(link.connection) == 2);
+    for (const uint32 sequence : messages.delivered) {
+        link.server.Server().OnMessageDelivered(link.connection, sequence);
+    }
+
+    link.Settle();
+    CHECK((link.Heard() == 2 && IsQuiet(link.logs)));
+    CHECK(link.server.Server().Rpcs().PendingCalls(link.connection) == 0);
 }
 
 // 이쪽이 레벨을 내린 것을 서버가 아직 모른다. 온 것은 버리고, 다시 올리면 새 회차로 듣는다.

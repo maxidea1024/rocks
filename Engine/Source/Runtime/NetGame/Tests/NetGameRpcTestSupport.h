@@ -5,6 +5,7 @@
 #include "NetWorldSessionTestSupport.h"
 
 #include <Gameplay/RpcContext.h>
+#include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetRpcStats.h>
 #include <WorldTestFixtures/RpcActorFixture.generated.h>
 #include <World/Component.generated.h>
@@ -222,6 +223,23 @@ struct Games {
         }
 
         return total;
+    }
+
+    // 서버가 부른 것의 등식이다(8.19절). 접속자는 하나다.
+    bool IsBalanced() noexcept {
+        const NetStatBlock& sent = ServerStats();
+        const NetStatBlock& got = ClientStats();
+        const NetRpcOutbox& outbox = server.Host().ServerReplication()->Rpcs();
+        return sent.Total(StatRpcEnqueued) ==
+                   sent.Total(StatRpcConfirmed) + sent.Total(StatRpcUnreliableSent) +
+                       AllDrops(sent, NetRpcStage::Send) + outbox.PendingCalls(LinkAt(server, 0)) &&
+               sent.Total(StatRpcCalled) == sent.Total(StatRpcLocal) + sent.Total(StatRpcQueued) +
+                                                AllDrops(sent, NetRpcStage::Call) +
+                                                outbox.HeldCalls() &&
+               got.Total(StatRpcReceived) ==
+                   got.Total(StatRpcExecuted) + got.Total(StatRpcEmpty) +
+                       AllDrops(got, NetRpcStage::Receive) +
+                       client.Host().ClientReplication()->WaitingRpcCount();
     }
 
     // 서버가 이 접속자를 이 까닭으로 내보내고 클라이언트가 그것을 안다.

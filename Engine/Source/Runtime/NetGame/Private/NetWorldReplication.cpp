@@ -759,6 +759,61 @@ void NetWorldReplication::AddPart(ObjectHandle actor, NetObjectId object,
     }
 }
 
+ObjectHandle NetWorldReplication::PendingRootOf(ObjectHandle object) noexcept {
+    if (world_.HasActor(object)) {
+        return MayRegister(object) ? object : ObjectHandle{};
+    }
+
+    ObjectHandle actor;
+    bool may = false;
+    if (auto owner = world_.With<Component>(
+            object, [](Component& value) noexcept { return value.GetOwner(); });
+        owner) {
+        actor = owner.Value();
+        may = MayAddComponent(object);
+    } else if (auto outer = world_.Objects().GetOuter(world_.Access(), object); outer) {
+        actor = outer.Value();
+        const Span<const ObjectHandle> listed = world_.ReplicatedSubobjects(actor);
+        for (usize index = 0; index < listed.Size() && !may; ++index) {
+            may = listed[index] == object;
+        }
+
+        may = may && !toldParts_.Contains(object);
+    }
+
+    if (!may) {
+        return ObjectHandle{};
+    }
+
+    const NetObjectId known = replication_.Find(actor);
+    return known.IsNull() ? (MayRegister(actor) ? actor : ObjectHandle{})
+           : replication_.IsCompanion(known) || world_.IsPendingDestroy(actor) ? ObjectHandle{}
+                                                                               : actor;
+}
+
+bool NetWorldReplication::MayRegister(ObjectHandle actor) noexcept {
+    if (!world_.HasActor(actor) || world_.IsPendingDestroy(actor) || world_.DidActorFail(actor) ||
+        refused_.Find(actor) != nullptr) {
+        return false;
+    }
+
+    // 시작하기 전에는 OnAwake나 OnStart가 복제를 켤 수 있다.
+    return !world_.IsActorAnnounced(actor) || CanReplicate(actor);
+}
+
+bool NetWorldReplication::MayAddComponent(ObjectHandle component) noexcept {
+    const auto state = world_.GetComponentState(component);
+    if (!state || state.Value() == ComponentState::PendingDestroy ||
+        world_.DidComponentFail(component)) {
+        return false;
+    }
+
+    // 끝내면 ComponentAdded가 온다.
+    const auto type = world_.Objects().AcquireType(world_.Access(), component);
+    return state.Value() == ComponentState::Constructed ||
+           (type && types_.Contains(type.Value().Id()) && !toldParts_.Contains(component));
+}
+
 void NetWorldReplication::ReportUnlisted(const TypeLease& type) noexcept {
     if (RememberFirst(toldTypes_, type.Id())) {
         Log::Error(LogNetGame,

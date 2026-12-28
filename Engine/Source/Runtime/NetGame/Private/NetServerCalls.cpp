@@ -1,7 +1,9 @@
 #include "NetServerCalls.h"
 
-#include <NetReplication/NetRpcOutbox.h>
+#include "NetWorldReplication.h"
+
 #include <NetReplication/NetRpcStats.h>
+#include <NetReplication/NetTypeSchema.h>
 #include <NetTransport/NetEndpoint.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Fatal.h>
@@ -9,19 +11,27 @@
 
 namespace rocks::net {
 
-NetServerCalls::NetServerCalls(World& world, NetRpcOutbox& rpcs, NetEndpoint& endpoint,
-                               const NetTick& tick) noexcept
-    : world_(world), rpcs_(rpcs), endpoint_(endpoint), tick_(tick) {
+NetServerCalls::NetServerCalls(World& world, NetWorldReplication& replication,
+                               NetEndpoint& endpoint, const NetTick& tick) noexcept
+    : world_(world), replication_(replication), rpcs_(replication.Replication().Rpcs()),
+      endpoint_(endpoint), tick_(tick) {
 }
 
 NetServerCalls::~NetServerCalls() {
     if (IsAttached() && !world_.Objects().SetNetRpcSink(world_.Access(), nullptr)) {
         platform::Fatal("The RPC calls of a server world could not be detached");
     }
+
+    rpcs_.SetHost(nullptr); // 쥔 것을 세고 버린다
 }
 
 Result<void> NetServerCalls::TryAttach() noexcept {
-    return world_.Objects().SetNetRpcSink(world_.Access(), this);
+    auto attached = world_.Objects().SetNetRpcSink(world_.Access(), this);
+    if (attached) {
+        rpcs_.SetHost(this);
+    }
+
+    return attached;
 }
 
 NetStatBlock& NetServerCalls::Stats() noexcept {
@@ -52,10 +62,10 @@ RpcRoute NetServerCalls::Route(ObjectHandle object, uint32 rpc) noexcept {
 void NetServerCalls::Submit(ObjectHandle object, uint32 rpc,
                             Span<const void* const> arguments) noexcept {
     const NetRpcSubmit sent = rpcs_.Submit(object, rpc, arguments, endpoint_.NowNs());
-    if (sent.drop == NetRpcDrop::None) {
-        Stats().Add(StatRpcQueued);
-    } else {
+    if (sent.drop != NetRpcDrop::None) {
         Drop(object, rpc, sent);
+    } else if (!sent.held) {
+        Stats().Add(StatRpcQueued);
     }
 }
 
@@ -65,10 +75,28 @@ void NetServerCalls::Fail(ObjectHandle object, uint32 rpc, ErrorCode error) noex
 }
 
 void NetServerCalls::Drop(ObjectHandle object, uint32 rpc, const NetRpcSubmit& drop) noexcept {
-    CountRpcDrop(&Stats(), NetRpcStage::Call, drop.drop);
-    // 아무도 접속하지 않은 서버나 AI가 조종하는 Pawn에서는 정상이다.
-    if (drop.drop != NetRpcDrop::NoOwner && drop.drop != NetRpcDrop::NoRecipient) {
+    if (CountDrop(drop.drop)) {
         log_.Note(world_.Objects(), world_.Access(), object, rpc, drop, endpoint_.NowNs());
+    }
+}
+
+bool NetServerCalls::CountDrop(NetRpcDrop drop) noexcept {
+    CountRpcDrop(&Stats(), NetRpcStage::Call, drop);
+    // 아무도 접속하지 않은 서버나 AI가 조종하는 Pawn에서는 정상이다. World가 끝나는 것도 그렇다.
+    return drop != NetRpcDrop::NoOwner && drop != NetRpcDrop::NoRecipient &&
+           drop != NetRpcDrop::WorldEnded;
+}
+
+ObjectHandle NetServerCalls::PendingRootOf(ObjectHandle object) noexcept {
+    return replication_.PendingRootOf(object);
+}
+
+void NetServerCalls::OnHeldCall(ObjectHandle, const NetRpcSchema& rpc,
+                                const NetRpcSubmit& result) noexcept {
+    if (result.drop == NetRpcDrop::None) {
+        Stats().Add(StatRpcQueued);
+    } else if (CountDrop(result.drop)) {
+        log_.Note(rpc.function->id, rpc.FullName(), result, endpoint_.NowNs());
     }
 }
 

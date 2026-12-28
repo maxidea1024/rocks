@@ -145,8 +145,8 @@ struct RpcDiff {
         theirs[PlaceOf(theirs, ObjectTypeIdOf<RpcActor>())].hash ^= 1;
         side.Compare(theirs.View(), diff);
         REQUIRE((diff.types.Size() == 1 && diff.types[0].hasFields));
-        REQUIRE((diff.types[0].rpcCount == 5 && diff.RpcsOf(diff.types[0]).Size() == 5));
-        REQUIRE(diff.fields.Size() == usize{diff.types[0].fieldCount} + 5);
+        REQUIRE((diff.types[0].rpcCount == 7 && diff.RpcsOf(diff.types[0]).Size() == 7));
+        REQUIRE(diff.fields.Size() == usize{diff.types[0].fieldCount} + 7);
     }
 
     // 서버의 RPC 하나다.

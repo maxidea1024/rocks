@@ -16,6 +16,24 @@ using RpcHook = void (*)(Object& object, void* user) noexcept;
 ROCKS_WORLDTESTFIXTURES_API void SetRpcHook(RpcHook hook, void* user) noexcept;
 ROCKS_WORLDTESTFIXTURES_API void CallRpcHook(Object& object) noexcept;
 
+class RpcActor;
+class RpcComponent;
+
+// 수명의 어느 자리에서 불렸는지다.
+enum class RpcMoment : uint8 {
+    Awake,
+    Enable,
+    Start,
+};
+
+// RpcActor와 RpcComponent의 수명 함수 안에서 불린다. 시험이 끝나면 null로 돌려놓는다.
+// actor와 component 가운데 하나는 null이다.
+using RpcMomentHook = void (*)(RpcActor* actor, RpcComponent* component, RpcMoment moment,
+                               void* user) noexcept;
+ROCKS_WORLDTESTFIXTURES_API void SetRpcMomentHook(RpcMomentHook hook, void* user) noexcept;
+ROCKS_WORLDTESTFIXTURES_API void CallRpcMomentHook(RpcActor* actor, RpcComponent* component,
+                                                   RpcMoment moment) noexcept;
+
 ROCKS_CLASS()
 class RpcActor final : public Actor {
     ROCKS_GENERATED_BODY()
@@ -69,6 +87,27 @@ public:
     }
     ROCKS_RPC_SENDER(SendShout, RpcActor::Shout)
 
+    ROCKS_FUNCTION(Rpc = "AllClients", Reliable)
+    void Point(WeakObjectRef<Object> other) noexcept {
+        ++points;
+        pointed = other.Handle();
+        CallRpcHook(*this);
+    }
+    ROCKS_RPC_SENDER(SendPoint, RpcActor::Point)
+
+    Result<void> OnAwake() noexcept override {
+        CallRpcMomentHook(this, nullptr, RpcMoment::Awake);
+        return Result<void>::Success();
+    }
+
+    void OnEnable() noexcept override {
+        CallRpcMomentHook(this, nullptr, RpcMoment::Enable);
+    }
+
+    void OnStart() noexcept override {
+        CallRpcMomentHook(this, nullptr, RpcMoment::Start);
+    }
+
     void OnDestroy(EndPlayReason) noexcept override {
         if (usesOnDestroy) {
             SendUse(lastAmount);
@@ -82,6 +121,8 @@ public:
     ROCKS_NATIVE() uint32 tells = 0;
     ROCKS_NATIVE() uint32 flashes = 0;
     ROCKS_NATIVE() uint32 shouts = 0;
+    ROCKS_NATIVE() uint32 points = 0;
+    ROCKS_NATIVE() ObjectHandle pointed;
     ROCKS_NATIVE() int32 lastAmount = 0;
 };
 
@@ -103,6 +144,19 @@ public:
         CallRpcHook(*this);
     }
     ROCKS_RPC_SENDER(SendRing, RpcComponent::Ring)
+
+    Result<void> OnAwake() noexcept override {
+        CallRpcMomentHook(nullptr, this, RpcMoment::Awake);
+        return Result<void>::Success();
+    }
+
+    void OnEnable() noexcept override {
+        CallRpcMomentHook(nullptr, this, RpcMoment::Enable);
+    }
+
+    void OnStart() noexcept override {
+        CallRpcMomentHook(nullptr, this, RpcMoment::Start);
+    }
 
     ROCKS_NATIVE() uint32 presses = 0;
     ROCKS_NATIVE() uint32 rings = 0;

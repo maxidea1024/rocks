@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Guid.h>
+#include <Core/Text/StringView.h>
 #include <NetReplication/NetRpc.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectHandle.h>
@@ -22,6 +23,9 @@ public:
     // drop.drop은 None이 아니다. nowNs는 줄지 않는다.
     void Note(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
               uint32 rpc, const NetRpcSubmit& drop, uint64 nowNs) noexcept;
+    // 객체가 이미 없어졌을 수 있을 때다. name은 "Door::Open"이다.
+    void Note(const Guid& function, StringView name, const NetRpcSubmit& drop,
+              uint64 nowNs) noexcept;
 
 private:
     // 간격 안에 알린 것이 이만큼이면 나머지는 쓰지 않는다.

@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <NetBase/NetStatBlock.h>
 #include <NetBase/NetTick.h>
+#include <NetReplication/NetRpcOutbox.h>
 #include <Object/NetRpcSink.h>
 
 namespace rocks {
@@ -14,15 +15,15 @@ class World;
 namespace rocks::net {
 
 class NetEndpoint;
-class NetRpcOutbox;
+class NetWorldReplication;
 
 // 서버 World에서 부른 RPC의 갈래를 정한다(Docs/Design/GameNetworking 8.11절). Server RPC는 그
-// 자리에서 돌고, 나머지는 rpcs로 보낸다. NetServerHost가 World의 복제를 열 때 만들고 World가 끝나기
-// 시작할 때 없앤다.
-class NetServerCalls final : public NetRpcSink {
+// 자리에서 돌고, 나머지는 복제의 NetRpcOutbox로 보낸다. NetServerHost가 World의 복제를 열 때 만들고
+// World가 끝나기 시작할 때 없앤다.
+class NetServerCalls final : public NetRpcSink, public NetRpcOutboxHost {
 public:
     // 모두 이것보다 오래 산다. tick은 서버의 지금 tick이고, 시각과 통계는 endpoint의 것이다.
-    NetServerCalls(World& world, NetRpcOutbox& rpcs, NetEndpoint& endpoint,
+    NetServerCalls(World& world, NetWorldReplication& replication, NetEndpoint& endpoint,
                    const NetTick& tick) noexcept;
     ~NetServerCalls();
 
@@ -35,11 +36,18 @@ public:
     void Fail(ObjectHandle object, uint32 rpc, ErrorCode error) noexcept override;
     uint64 ServerTick() const noexcept override;
 
+    ObjectHandle PendingRootOf(ObjectHandle object) noexcept override;
+    void OnHeldCall(ObjectHandle object, const NetRpcSchema& rpc,
+                    const NetRpcSubmit& result) noexcept override;
+
 private:
     NetStatBlock& Stats() noexcept;
     void Drop(ObjectHandle object, uint32 rpc, const NetRpcSubmit& drop) noexcept;
+    // 센다. 알릴 까닭이면 참이다.
+    bool CountDrop(NetRpcDrop drop) noexcept;
 
     World& world_;
+    NetWorldReplication& replication_;
     NetRpcOutbox& rpcs_;
     NetEndpoint& endpoint_;
     const NetTick& tick_;

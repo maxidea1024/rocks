@@ -1,7 +1,6 @@
 #include "NetGameRpcTestSupport.h"
 
 #include <Base/InitializerList.h>
-#include <NetReplication/NetRpcOutbox.h>
 
 // 서버 엔진이 부른 RPC가 클라이언트 엔진에서 도는 것을 끝에서 끝까지
 // 본다(Docs/Design/GameNetworking 8.15절). 항목 하나하나의 규칙은 NetReplication의
@@ -18,23 +17,6 @@ void Shout(Games& games, ObjectHandle actor, int32 amount) noexcept {
 
 uint32 Shouts(Games& games, ObjectHandle actor) noexcept {
     return games.LookHere(actor, [](RpcActor& value) noexcept { return value.shouts; });
-}
-
-// 보내는 쪽과 받는 쪽의 등식이다(8.19절).
-bool IsBalanced(Games& games) noexcept {
-    const NetStatBlock& sent = games.ServerStats();
-    const NetStatBlock& got = games.ClientStats();
-    const NetRpcOutbox& outbox = games.server.Host().ServerReplication()->Rpcs();
-    return sent.Total(StatRpcEnqueued) == sent.Total(StatRpcConfirmed) +
-                                              sent.Total(StatRpcUnreliableSent) +
-                                              Games::AllDrops(sent, NetRpcStage::Send) +
-                                              outbox.PendingCalls(LinkAt(games.server, 0)) &&
-           sent.Total(StatRpcCalled) == sent.Total(StatRpcLocal) + sent.Total(StatRpcQueued) +
-                                            Games::AllDrops(sent, NetRpcStage::Call) &&
-           got.Total(StatRpcReceived) ==
-               got.Total(StatRpcExecuted) + got.Total(StatRpcEmpty) +
-                   Games::AllDrops(got, NetRpcStage::Receive) +
-                   games.client.Host().ClientReplication()->WaitingRpcCount();
 }
 
 } // namespace
@@ -82,7 +64,7 @@ TEST(NetGameRpcEvents_CallsRunOnTheClient) {
         here, [](RpcComponent& value) noexcept { CHECK(value.rings == 1); }));
 
     CHECK(games.ServerStats().Total(StatRpcCalled) == before + 4);
-    CHECK((games.ServerStats().Total(StatRpcConfirmed) == 3 && IsBalanced(games)));
+    CHECK((games.ServerStats().Total(StatRpcConfirmed) == 3 && games.IsBalanced()));
     CHECK(games.ClientStats().Total(StatRpcExecuted) == 4);
 }
 
@@ -198,7 +180,7 @@ TEST(NetGameRpcEvents_LossyConnectionsKeepTheOrder) {
             ordered = ordered && values[static_cast<usize>(value)] == value;
         }
 
-        CHECK((ordered && IsBalanced(games)));
+        CHECK((ordered && games.IsBalanced()));
         CHECK(games.ServerStats().Total(StatRpcConfirmed) == Calls);
         CHECK(games.ClientStats().Total(StatRpcExecuted) == Calls);
         CHECK(games.ServerStats().Total(StatRpcResent) > 0);
@@ -307,10 +289,45 @@ TEST(NetGameRpcEvents_BodiesMayActOnTheSession) {
             CHECK(shared.heard == 4);
             CHECK(games.client.Current()->Name() == StringView("Harbor"));
         } else {
-            CHECK((shared.heard == 4 && games.Uses(actor) == 4 && IsBalanced(games)));
+            CHECK((shared.heard == 4 && games.Uses(actor) == 4 && games.IsBalanced()));
             CHECK(games.Look(actor, [](RpcActor& value) noexcept { return value.lastAmount; }) ==
                   13);
         }
+    }
+}
+
+// 본문이 자기나 다른 Actor를 이쪽 World에서 없앤다. 없어진 것의 남은 것은 돌지 않는다.
+TEST(NetGameRpcEvents_BodiesMayDestroyActors) {
+    for (const bool self : {true, false}) {
+        GameLogCounter logs(NetAllocator());
+        BodyLog bodies;
+        Array<int32> values(NetAllocator());
+        Games games;
+        games.Join();
+        const ObjectHandle first = games.SpawnFor({});
+        const ObjectHandle second = games.SpawnFor({});
+        struct Shared {
+            World* world;
+            ObjectHandle target;
+        } shared{games.client.Current(), games.Remote(self ? first : second)};
+        bodies.values = &values;
+        bodies.user = &shared;
+        bodies.react = [](Object&, void* user) noexcept {
+            auto& [world, target] = *static_cast<Shared*>(user);
+            if (!target.IsNull()) {
+                CHECK(world->DestroyActor(target));
+                target = {};
+            }
+        };
+        Shout(games, first, 0);
+        Shout(games, first, 1);
+        Shout(games, second, 2);
+        games.Run(10);
+        REQUIRE(values.Size() == 2);
+        CHECK((values[0] == 0 && values[1] == (self ? 2 : 1)));
+        CHECK(Games::Drops(games.ClientStats(), NetRpcStage::Receive, NetRpcDrop::NoObject) == 1);
+        CHECK((games.IsBalanced() && logs.errors == 0 && logs.replicationErrors == 0));
+        CHECK(games.client.Host().State() == NetHostState::Started);
     }
 }
 

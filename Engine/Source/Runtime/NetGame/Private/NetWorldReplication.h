@@ -107,6 +107,11 @@ public:
         return replication_;
     }
 
+    // 등록하지 않은 object가 앞으로 등록될 수 있으면 그것이 속할 Actor이고, 아니면 null이다
+    // (NetRpcOutboxHost::PendingRootOf). object는 Actor, component, 함께 복제할 객체다. 거의 언제나
+    // 다음 Prepare까지 등록된다.
+    ObjectHandle PendingRootOf(ObjectHandle object) noexcept;
+
     // 레벨에 저장된 객체의 이름이다. RPC 인자가 쓴다.
     NetPlacedDirectory& Placed() noexcept {
         return placed_;
@@ -306,6 +311,10 @@ private:
     bool SyncComponent(ObjectHandle actor, NetObjectId object, ObjectHandle component) noexcept;
     void AddPart(ObjectHandle actor, NetObjectId object, ObjectHandle part) noexcept;
     void RemovePart(ObjectHandle part) noexcept;
+    // 등록하지 않은 actor가 등록될 수 있는지다. 딸린 것은 아니다.
+    bool MayRegister(ObjectHandle actor) noexcept;
+    // 등록하지 않은 component가 그 Actor의 부분이 될 수 있는지다.
+    bool MayAddComponent(ObjectHandle component) noexcept;
     // 부분 하나를 더하지 못했다. 다시 하면 될 수 있으면 다음 Prepare가 하게 하고 참이다. 아니면 한
     // 번 알린다.
     bool NoteRefusal(ObjectHandle actor, ObjectHandle part, ErrorCode error) noexcept;

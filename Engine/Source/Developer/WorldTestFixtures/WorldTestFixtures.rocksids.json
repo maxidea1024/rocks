@@ -2742,6 +2742,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::world_fixture::RpcActor::Point",
+      "id": "a49bc29d65cd4ff1af28cba4a9f90630",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::world_fixture::RpcActor::Shout",
       "id": "1f836a5d151c47398cebf5e04984171d",
       "aliases": [],

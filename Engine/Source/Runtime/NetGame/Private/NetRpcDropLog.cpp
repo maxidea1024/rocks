@@ -19,6 +19,10 @@ StringView WhyDropped(NetRpcDrop reason) noexcept {
         return "the server does not replicate the object to this client";
     case NetRpcDrop::NotRegistered:
         return "the object is not replicated now";
+    case NetRpcDrop::TooEarly:
+        return "too many calls wait for the object to be registered";
+    case NetRpcDrop::UnreliableExpired:
+        return "the object was not registered in time, and only reliable RPCs wait for that";
     case NetRpcDrop::NotStarted:
         return "the player has not started, and only reliable RPCs wait for that";
     case NetRpcDrop::Rate:
@@ -49,12 +53,20 @@ void NetRpcDropLog::Note(ObjectRegistry& registry, const ObjectAccessContext& ac
     }
 
     const FunctionSchema& function = type.Value().NetRpcAt(rpc);
+    StringBuilder<128> name(NetAllocator());
+    name.AppendFormat("{}::{}", type.Value().Name(),
+                      StringView(function.name.Data(), function.name.Size()));
+    Note(function.id, name.View(), drop, nowNs);
+}
+
+void NetRpcDropLog::Note(const Guid& function, StringView name, const NetRpcSubmit& drop,
+                         uint64 nowNs) noexcept {
     const auto isRecent = [nowNs](const Entry& entry) noexcept {
         return entry.reason != NetRpcDrop::None && nowNs - entry.reportedNs < ReportIntervalNs;
     };
     Entry* place = nullptr;
     for (Entry& entry : entries_) {
-        if (entry.reason == drop.drop && entry.function == function.id) {
+        if (entry.reason == drop.drop && entry.function == function) {
             place = &entry;
             break;
         }
@@ -71,18 +83,16 @@ void NetRpcDropLog::Note(ObjectRegistry& registry, const ObjectAccessContext& ac
         return;
     }
 
-    if (place->reason != drop.drop || !(place->function == function.id)) {
+    if (place->reason != drop.drop || !(place->function == function)) {
         forgotten_ += place->unreported;
-        *place = Entry{.function = function.id, .reason = drop.drop};
+        *place = Entry{.function = function, .reason = drop.drop};
     } else if (isRecent(*place)) {
         ++place->unreported;
         return;
     }
 
     StringBuilder<256> text(NetAllocator());
-    text.AppendFormat("{}::{} was dropped: {}", type.Value().Name(),
-                      StringView(function.name.Data(), function.name.Size()),
-                      WhyDropped(drop.drop));
+    text.AppendFormat("{} was dropped: {}", name, WhyDropped(drop.drop));
     if (!drop.parameter.IsEmpty()) {
         text.AppendFormat(" ({}: {})", drop.parameter, ErrorCodeName(drop.error));
     }

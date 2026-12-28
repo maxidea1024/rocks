@@ -176,8 +176,8 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
     }
 
     made.Value()->Replication().Rpcs().Configure(settings.rpc, &stats);
-    auto calls = UniquePtr<NetServerCalls>::TryMake(
-        NetAllocator(), world, made.Value()->Replication().Rpcs(), session_.Endpoint(), tick_);
+    auto calls = UniquePtr<NetServerCalls>::TryMake(NetAllocator(), world, *made.Value(),
+                                                    session_.Endpoint(), tick_);
     if (!calls) {
         return Result<void>::Failure(calls.Error());
     }
