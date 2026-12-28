@@ -11,7 +11,7 @@ namespace rocks {
 //
 // 사용 예(바깥 모듈):
 //   const IPlumeInstanceOwner* owner = instance.Owner();
-//   if (owner != nullptr && owner->Kind() == &MyOwnerKind) {
+//   if (owner != nullptr && owner->Kind() == MyOwnerKind) {
 //       auto* mine = static_cast<const MyOwner*>(owner);
 //   }
 //
@@ -23,7 +23,9 @@ class IPlumeInstanceOwner {
 public:
     virtual ~IPlumeInstanceOwner() noexcept = default;
 
-    // 바깥 종류의 key다. 바깥 모듈의 정적 변수 주소를 돌려준다(모듈마다 다른 값).
+    // 바깥 종류의 key다. 바깥 모듈의 정적 상수 주소를 돌려준다. 상수 내용은 그 모듈·타입에만 있는
+    // 문자열로 한다(예: "rocks::PlumeWorldSubsystem") — 같은 값의 읽기 전용 데이터는 링커가 합칠 수
+    // 있어(/OPT:ICF 등) 0 같은 흔한 값이면 다른 종류와 주소가 같아질 수 있다.
     virtual const void* Kind() const noexcept = 0;
 };
 

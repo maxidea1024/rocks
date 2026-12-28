@@ -33,8 +33,9 @@ constexpr uint32 PlumeLastPhase = PlumePhaseCount - 1;
 // 보조 tick이 늘 열린 프레임에서 돈다(PUD188 — solo 전환은 프레임 끝으로 미뤄지고 solo 인스턴스도
 // BeginFrame이 올린 호스트 시간을 본다). 다른 phase 항목은 0이라 보조 tick 뒤에 돈다.
 constexpr int32 PlumeFrameStartPriority = -2;
-// 인스턴스 소유자 종류 key다(9.17.2절 — 주소만 쓴다).
-constexpr char PlumeWorldOwnerKind = 0;
+// 인스턴스 소유자 종류 key다(9.17.2절 — 주소만 쓴다). 내용이 이 모듈·타입에만 있는 문자열이라
+// 링커가 같은 값의 읽기 전용 데이터를 합쳐(/OPT:ICF 등) 다른 소유자 종류와 주소가 같아질 수 없다.
+constexpr char PlumeWorldOwnerKind[] = "rocks::PlumeWorldSubsystem";
 // 소유자 tag의 효과 번호 자리다(위 32 bit 번호, 아래 32 bit 세대).
 constexpr uint32 PlumeOwnerTagIndexShift = 32;
 constexpr uint64 PlumeOwnerTagGenerationMask = NumericLimits<uint32>::Max();
@@ -485,13 +486,13 @@ Result<void> PlumeWorldSubsystem::RemoveEffect(PlumeEffectHandle effect) noexcep
 }
 
 const void* PlumeWorldSubsystem::Kind() const noexcept {
-    return &PlumeWorldOwnerKind;
+    return PlumeWorldOwnerKind;
 }
 
 const PlumeWorldSubsystem*
 PlumeWorldSubsystem::FromInstance(const PlumeSystemInstance& instance) noexcept {
     const IPlumeInstanceOwner* owner = instance.Owner();
-    if (owner == nullptr || owner->Kind() != &PlumeWorldOwnerKind) {
+    if (owner == nullptr || owner->Kind() != PlumeWorldOwnerKind) {
         return nullptr;
     }
 

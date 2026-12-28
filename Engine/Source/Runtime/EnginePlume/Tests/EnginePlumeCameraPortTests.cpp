@@ -53,6 +53,17 @@ constexpr float TestFov = 73.5f;
 constexpr float TestNear = 12.5f;
 constexpr Vec2 TestViewport = Vec2(1280.0f, 720.0f);
 constexpr Vec3 TestLocation = Vec3(150.0f, -40.0f, 75.0f);
+// 가까운 입자 시험의 값이다. 다른 acquireTag의 입자 번호·tag, 첫 행만 보는지 확인할 뒤 행의 큰 n,
+// 카메라 기준 거리 시험의 두 위치(원점에서는 먼 쪽 B가 카메라에서는 가깝다 — 축마다 다른 차이로
+// 축이 바뀌면 거리가 달라진다)와 B의 거리 제곱(5² + 2² + 3² = 38).
+constexpr usize QueriedParticles = 6;
+constexpr usize PairCount = 2;
+constexpr int32 RetaggedIndex = 1;
+constexpr int32 RetaggedTag = 7;
+constexpr int32 IgnoredLaterRowCount = 100;
+constexpr Vec3 NearOriginPosition = Vec3(10.0f, -40.0f, 75.0f);
+constexpr Vec3 NearCameraPosition = Vec3(145.0f, -38.0f, 78.0f);
+constexpr double NearCameraDistanceSquared = 38.0;
 
 constexpr const char* NoCameraWarning =
     "Plume port CameraPort of system {System} found no camera; camera values are zero";
@@ -481,15 +492,16 @@ TEST(EnginePlumeCameraPort_ClosestParticles) {
     const CameraPortRuntime runtime(allocator, 0, true);
     CameraHarness harness(runtime, AddWorldEffect(fixture));
     REQUIRE(harness.initialized);
-    const PlumeParticleId particles[] = {Particle(0), Particle(1), Particle(2),
-                                         Particle(3), Particle(4), Particle(1, 7)};
+    const PlumeParticleId particles[QueriedParticles] = {
+        Particle(0), Particle(1), Particle(2),
+        Particle(3), Particle(4), Particle(RetaggedIndex, RetaggedTag)};
     constexpr usize Measured = 5;
     const Span<const PlumeParticleId> measured(particles, Measured);
     const Span<const PlumeParticleId> all(particles);
     // x 거리 30·10·20·10·50(입자 3은 1과 같은 거리, 뒤에 넣음).
-    const float x[] = {30.0f, 10.0f, 20.0f, 10.0f, 50.0f};
-    const float zero[] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-    int32 results[6] = {};
+    const float x[Measured] = {30.0f, 10.0f, 20.0f, 10.0f, 50.0f};
+    const float zero[Measured] = {};
+    int32 results[QueriedParticles] = {};
     const Span<int32> out(results);
 
     // 처음 tick 전에는 순위 표가 비어 모두 거짓이다.
@@ -511,7 +523,12 @@ TEST(EnginePlumeCameraPort_ClosestParticles) {
     // acquireTag가 다른 같은 번호(1, 7)는 다른 입자다.
     CHECK(ClosestAre(out, {true, true, true, true, true, false}));
     // n은 첫 행 값이다(뒤 행의 큰 값은 보지 않는다).
-    const int32 firstRow[] = {1, 100, 100, 100, 100, 100};
+    const int32 firstRow[QueriedParticles] = {1,
+                                              IgnoredLaterRowCount,
+                                              IgnoredLaterRowCount,
+                                              IgnoredLaterRowCount,
+                                              IgnoredLaterRowCount,
+                                              IgnoredLaterRowCount};
     harness.Query(all, firstRow, out);
     CHECK(ClosestAre(out, {false, true, false, false, false, false}));
 
@@ -523,10 +540,11 @@ TEST(EnginePlumeCameraPort_ClosestParticles) {
     // 같은 거리를 반대 차례로 넣으면 먼저 넣은 쪽(입자 3)이 앞이다.
     const PlumeParticleId reversed[] = {Particle(3), Particle(1)};
     const float tied[] = {10.0f, 10.0f};
-    harness.Distances(reversed, tied, Span<const float>(zero, 2), Span<const float>(zero, 2));
+    harness.Distances(reversed, tied, Span<const float>(zero, PairCount),
+                      Span<const float>(zero, PairCount));
     CHECK(!harness.Tick());
-    QueryAll(harness, reversed, 1, Span<int32>(results, 2));
-    CHECK(ClosestAre(Span<const int32>(results, 2), {true, false}));
+    QueryAll(harness, reversed, 1, Span<int32>(results, PairCount));
+    CHECK(ClosestAre(Span<const int32>(results, PairCount), {true, false}));
 
     // 같은 입자를 두 번(50, 5): 가까운 순위 0이다. 입자 1은 순위 1(10)이다.
     const PlumeParticleId twice[] = {Particle(0), Particle(1), Particle(0)};
@@ -534,19 +552,33 @@ TEST(EnginePlumeCameraPort_ClosestParticles) {
     harness.Distances(twice, twiceX, Span<const float>(zero, 3), Span<const float>(zero, 3));
     CHECK(!harness.Tick());
     const PlumeParticleId pair[] = {Particle(0), Particle(1)};
-    QueryAll(harness, pair, 1, Span<int32>(results, 2));
-    CHECK(ClosestAre(Span<const int32>(results, 2), {true, false}));
-    QueryAll(harness, pair, 2, Span<int32>(results, 2));
-    CHECK(ClosestAre(Span<const int32>(results, 2), {true, true}));
+    QueryAll(harness, pair, 1, Span<int32>(results, PairCount));
+    CHECK(ClosestAre(Span<const int32>(results, PairCount), {true, false}));
+    QueryAll(harness, pair, 2, Span<int32>(results, PairCount));
+    CHECK(ClosestAre(Span<const int32>(results, PairCount), {true, true}));
 
     // NaN 위치는 모든 수 뒤다(입자 0이 NaN, 입자 1은 10).
     const float nanX[] = {platform::PlatformMath::QuietNaN<float>(), 10.0f};
-    harness.Distances(pair, nanX, Span<const float>(zero, 2), Span<const float>(zero, 2));
+    harness.Distances(pair, nanX, Span<const float>(zero, PairCount),
+                      Span<const float>(zero, PairCount));
     CHECK(!harness.Tick());
-    QueryAll(harness, pair, 1, Span<int32>(results, 2));
-    CHECK(ClosestAre(Span<const int32>(results, 2), {false, true}));
-    QueryAll(harness, pair, 2, Span<int32>(results, 2));
-    CHECK(ClosestAre(Span<const int32>(results, 2), {true, true}));
+    QueryAll(harness, pair, 1, Span<int32>(results, PairCount));
+    CHECK(ClosestAre(Span<const int32>(results, PairCount), {false, true}));
+    QueryAll(harness, pair, 2, Span<int32>(results, PairCount));
+    CHECK(ClosestAre(Span<const int32>(results, PairCount), {true, true}));
+
+    // 거리는 카메라 위치 기준이다(위치 − 카메라 위치의 축마다 차이). 원점에서 가까운 A보다
+    // 카메라에서 가까운 B가 앞이고, B의 거리 제곱은 손으로 센 값이다.
+    harness.State().cameraLocation = TestLocation;
+    const float cameraX[] = {NearOriginPosition.x, NearCameraPosition.x};
+    const float cameraY[] = {NearOriginPosition.y, NearCameraPosition.y};
+    const float cameraZ[] = {NearOriginPosition.z, NearCameraPosition.z};
+    harness.Distances(pair, cameraX, cameraY, cameraZ);
+    REQUIRE(harness.State().pendingDistances.Size() == PairCount);
+    CHECK(harness.State().pendingDistances[1].distanceSquared == NearCameraDistanceSquared);
+    CHECK(!harness.Tick());
+    QueryAll(harness, pair, 1, Span<int32>(results, PairCount));
+    CHECK(ClosestAre(Span<const int32>(results, PairCount), {false, true}));
     CHECK(logs.Count(DroppedWarning) == 0);
 }
 
@@ -560,10 +592,10 @@ TEST(EnginePlumeCameraPort_AllocationFailure) {
     SwitchAllocator allocator(CameraVmAllocator());
     const CameraPortRuntime runtime(allocator, 0, true);
     PlumeSystemInstance* instance = AddWorldEffect(fixture);
-    const PlumeParticleId particles[] = {Particle(0), Particle(1)};
-    const float x[] = {20.0f, 10.0f};
-    const float zero[] = {0.0f, 0.0f};
-    int32 results[2] = {};
+    const PlumeParticleId particles[PairCount] = {Particle(0), Particle(1)};
+    const float x[PairCount] = {20.0f, 10.0f};
+    const float zero[PairCount] = {};
+    int32 results[PairCount] = {};
     {
         CameraHarness harness(runtime, instance);
         REQUIRE(harness.initialized);
@@ -574,18 +606,18 @@ TEST(EnginePlumeCameraPort_AllocationFailure) {
         CHECK(logs.Count(DroppedWarning) == 1);
         allocator.failing = false;
         CHECK(!harness.Tick());
-        QueryAll(harness, particles, 2, results);
+        QueryAll(harness, particles, static_cast<int32>(PairCount), results);
         CHECK(ClosestAre(results, {false, false}));
     }
 
     CameraHarness harness(runtime, instance);
     REQUIRE(harness.initialized);
     harness.Distances(particles, x, zero, zero);
-    CHECK(harness.State().pendingDistances.Size() == 2);
+    CHECK(harness.State().pendingDistances.Size() == PairCount);
     allocator.failing = true;
     CHECK(!harness.Tick());
     CHECK(harness.State().sortedDistances.IsEmpty());
-    QueryAll(harness, particles, 2, results);
+    QueryAll(harness, particles, static_cast<int32>(PairCount), results);
     CHECK(ClosestAre(results, {false, false}));
     CHECK(logs.Count(DroppedWarning) == 2);
     harness.Distances(particles, x, zero, zero);

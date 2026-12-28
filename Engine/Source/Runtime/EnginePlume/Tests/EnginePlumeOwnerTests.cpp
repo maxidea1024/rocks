@@ -190,19 +190,27 @@ TEST(EnginePlume_OwnerStaleTag) {
 
 // AddInstance가 실패하면(쓸 수 없는 warmup 수) 고른 칸을 돌린다: 새 칸은 없애고, 꺼낸 빈 칸은 빈
 // 칸 목록으로 돌린다. 세대는 그대로라 다음 AddEffect가 같은 번호·세대를 쓴다. 빈 묶음도 남지
-// 않는다.
+// 않는다. 돌린 칸의 tag로는 owner 컴포넌트를 찾지 못한다(더하는 중 표지가 내려간다).
 TEST(EnginePlume_OwnerAddFailureReturnsSlot) {
     EffectFixture fixture;
     REQUIRE(fixture.started);
     PlumeWorldSubsystem& plume = *fixture.plume;
     PlumeInstanceSimSettings rejected;
     rejected.warmupTickCount = RejectedWarmupTicks;
+    PlumeEffectOwner owner;
+    owner.component = fixture.Spawn();
     auto first = plume.AddEffect(fixture.data, PlumePrePhysicsPhase, {}, {});
     REQUIRE(first);
 
     // 새 칸(빈 칸 없음)에서 실패.
-    auto failedNew = plume.AddEffect(fixture.data, PlumeLateUpdatePhase, {}, rejected);
+    auto failedNew = plume.AddEffect(fixture.data, PlumeLateUpdatePhase, owner, rejected);
     CHECK((!failedNew && failedNew.Error() == ErrorCode::InvalidArgument));
+    {
+        const PlumeEffectHandle returned{first.Value().index + 1, first.Value().generation};
+        HostInstance probe(*fixture.data, OwnedBy(&plume, TagOf(returned)));
+        CHECK(plume.OwnerComponent(*probe.instance).IsNull());
+    }
+
     CHECK(plume.EffectCount() == 1);
     CHECK(plume.BatchCount() == 1);
     auto second = plume.AddEffect(fixture.data, PlumePrePhysicsPhase, {}, {});
@@ -212,8 +220,14 @@ TEST(EnginePlume_OwnerAddFailureReturnsSlot) {
 
     // 꺼낸 빈 칸에서 실패.
     REQUIRE(plume.RemoveEffect(first.Value()));
-    auto failedReused = plume.AddEffect(fixture.data, PlumePrePhysicsPhase, {}, rejected);
+    auto failedReused = plume.AddEffect(fixture.data, PlumePrePhysicsPhase, owner, rejected);
     CHECK((!failedReused && failedReused.Error() == ErrorCode::InvalidArgument));
+    {
+        const PlumeEffectHandle returned{first.Value().index, first.Value().generation + 1};
+        HostInstance probe(*fixture.data, OwnedBy(&plume, TagOf(returned)));
+        CHECK(plume.OwnerComponent(*probe.instance).IsNull());
+    }
+
     auto third = plume.AddEffect(fixture.data, PlumePrePhysicsPhase, {}, {});
     REQUIRE(third);
     CHECK(third.Value().index == first.Value().index);
