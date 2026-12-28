@@ -126,6 +126,10 @@
 #include <TestSupport/Test.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/SparseVolumeTexture.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleParameterProperties.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleProperties.generated.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleProperties.h>
 #include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
 #include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 #include <Texture/Texture.generated.h>

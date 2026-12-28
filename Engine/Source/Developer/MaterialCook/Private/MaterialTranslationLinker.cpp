@@ -77,8 +77,12 @@ uint32 ReferenceIndex(const MaterialTranslationLinkInputs& inputs, Span<const Ob
 
 // 텍스처 slot 종류의 테이블이다.
 LinkTable TextureTable(material::IrTextureKind kind) noexcept {
-    return kind == material::IrTextureKind::SparseVolumeTexture ? LinkTable::SparseVolumeTextures
-                                                                : LinkTable::Textures;
+    if (kind == material::IrTextureKind::SparseVolumeTexture) {
+        return LinkTable::SparseVolumeTextures;
+    }
+
+    return kind == material::IrTextureKind::RuntimeVirtualTexture ? LinkTable::VirtualTextures
+                                                                  : LinkTable::Textures;
 }
 
 // 텍스처 파라미터 종류의 테이블이다.

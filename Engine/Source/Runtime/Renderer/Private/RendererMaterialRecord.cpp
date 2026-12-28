@@ -28,6 +28,7 @@ RendererGpu::DefaultMaterialTexture(material::MaterialTextureKind kind) const no
         return systemTextures_.black3D;
     case material::MaterialTextureKind::None:
     case material::MaterialTextureKind::SparseVolumeTexture:
+    case material::MaterialTextureKind::RuntimeVirtualTexture:
         break;
     }
 

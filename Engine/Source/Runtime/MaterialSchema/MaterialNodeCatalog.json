@@ -3371,23 +3371,23 @@
     {
       "unrealClass": "UMaterialExpressionRuntimeVirtualTextureSample",
       "node": "Material.RuntimeVirtualTextureSample",
-      "status": "PrerequisiteMissing",
+      "status": "Implemented",
       "stage": "MS2c",
       "category": "VirtualTexture",
       "supply": "",
       "source": "",
-      "prerequisite": "MPQ-VirtualTexture",
+      "prerequisite": "",
       "propertyPrerequisites": []
     },
     {
       "unrealClass": "UMaterialExpressionRuntimeVirtualTextureSampleParameter",
       "node": "Material.RuntimeVirtualTextureSampleParameter",
-      "status": "PrerequisiteMissing",
+      "status": "Implemented",
       "stage": "MS2c",
       "category": "VirtualTexture",
       "supply": "",
       "source": "",
-      "prerequisite": "MPQ-VirtualTexture",
+      "prerequisite": "",
       "propertyPrerequisites": []
     },
     {

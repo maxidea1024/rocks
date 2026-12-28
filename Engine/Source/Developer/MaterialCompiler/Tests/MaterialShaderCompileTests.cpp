@@ -37,6 +37,8 @@
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleProperties.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleProperties.generated.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureObjectProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureObjectProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.generated.h>
@@ -128,6 +130,9 @@ constexpr Guid CorpusSkyId{0x434f5250ull, 2};
 constexpr Guid CorpusCurveId{0x434f5250ull, 3};
 constexpr Guid CorpusAtlasId{0x434f5250ull, 4};
 constexpr Guid CorpusVolumeId{0x434f5250ull, 5};
+constexpr uint64 CorpusGroundIdHigh = 0x434f5247ull;
+// 가상 텍스처 내용 종류의 수다.
+constexpr uint8 CorpusGroundContents = static_cast<uint8>(VirtualTextureContent::Displacement) + 1;
 // atlas 행 목록이다(ColorRamp 커브가 행 1 — CurveAtlasRowParameter가 찾는다).
 const Guid CorpusAtlasRows[] = {Guid{}, CorpusCurveId};
 // 시험 probe 파라미터 id의 상위 값이다("PROB").
@@ -148,6 +153,20 @@ const MaterialTextureFacts CorpusTextures[] = {
 // 축마다 주소 모드가 다른 sparse volume texture다.
 const MaterialSparseVolumeTextureFacts CorpusVolumes[] = {
     {CorpusVolumeId, {TextureAddress::Clamp, TextureAddress::Wrap, TextureAddress::Mirror}}};
+
+// 내용 종류마다 하나씩 있는 런타임 가상 텍스처다.
+struct CorpusGroundFacts {
+    CorpusGroundFacts() noexcept {
+        for (uint8 content = 0; content < CorpusGroundContents; ++content) {
+            facts[content].asset = Guid{CorpusGroundIdHigh, content};
+            facts[content].content = static_cast<VirtualTextureContent>(content);
+        }
+    }
+
+    MaterialVirtualTextureFacts facts[CorpusGroundContents];
+};
+
+const CorpusGroundFacts CorpusGrounds;
 
 // ColorRamp 커브 하나와 atlas 하나를 공급하는 provider다.
 class CorpusSources final : public MaterialSourceProvider {
@@ -490,6 +509,7 @@ struct Corpus {
                                        traits,           TestAssetId, target};
         input.textures = CorpusTextures;
         input.sparseVolumeTextures = CorpusVolumes;
+        input.virtualTextures = CorpusGrounds.facts;
         input.sources = &sources;
         firstDiagnostic.Clear();
         if (!fixture.ready || !TranslateMaterial(env.allocator, input, out).IsOk()) {
@@ -892,6 +912,63 @@ bool BuildSparseVolume(GraphFixture& fixture, StringView code, Guid& sink, bool&
     flat.texture.assetId = AssetId{CorpusBrickId};
     const Guid flatSample = fixture.Add("Material.TextureSample", env.Save(flat));
     (void)outputs.Add(fixture, flatSample, "RGBA", MaterialPinType::Float4);
+    sink = outputs.Connect(fixture, code, false);
+    hasSink = true;
+    return !outputs.Overflowed();
+}
+
+// 런타임 가상 텍스처를 내용 종류마다 읽어 출력 전부를 모은다(Docs/Design/VirtualTexture 7.6절).
+// mip 방식 다섯, 좌표와 세계 위치, 주소 방식 둘, 피드백 켬과 끔이 섞인다. 마지막은 읽은 값으로 다른
+// 가상 텍스처의 좌표를 비튼다(이웃 자리에서도 읽는다).
+bool BuildVirtualTextures(GraphFixture& fixture, StringView code, Guid& sink, bool& hasSink,
+                          const void*) noexcept {
+    using Mode = RuntimeVirtualTextureMipValueMode;
+    constexpr Mode Modes[] = {Mode::None, Mode::MipLevel, Mode::MipBias, Mode::DerivativeUV,
+                              Mode::DerivativeWorld};
+    constexpr usize ModeCount = sizeof(Modes) / sizeof(Modes[0]);
+    constexpr StringView Outputs[] = {"Specular", "Roughness",    "Normal", "WorldHeight",
+                                      "Mask",     "Displacement", "Mask4"};
+    ProbeSource probes(fixture, true);
+    SinkList outputs;
+    Guid previous{};
+    for (uint8 content = 0; content < CorpusGroundContents; ++content) {
+        const Mode mode = Modes[content % ModeCount];
+        const bool isLast = content + 1 == CorpusGroundContents;
+        RuntimeVirtualTextureSampleProperties properties;
+        properties.virtualTexture.assetId = AssetId{Guid{CorpusGroundIdHigh, content}};
+        properties.materialType = static_cast<VirtualTextureContent>(content);
+        properties.mipValueMode = mode;
+        properties.enableFeedback = mode != Mode::MipLevel;
+        properties.textureAddressMode = content % 2 == 0 ? RuntimeVirtualTextureAddressMode::Clamp
+                                                         : RuntimeVirtualTextureAddressMode::Wrap;
+        properties.worldPositionOriginType =
+            content % 4 == 2 ? PositionOrigin::CameraRelative : PositionOrigin::Absolute;
+        const Guid sample =
+            fixture.Add("Material.RuntimeVirtualTextureSample", fixture.env.Save(properties));
+        if (isLast) {
+            fixture.Connect(previous, "BaseColor", sample, "Coordinates");
+        } else if (content % 2 == 1) {
+            fixture.Connect(probes.Add(2), "Result", sample, "Coordinates");
+        } else if (content != 0) {
+            fixture.Connect(probes.Add(3), "Result", sample, "WorldPosition");
+        }
+
+        if (mode == Mode::DerivativeUV || mode == Mode::DerivativeWorld) {
+            const uint8 width = mode == Mode::DerivativeUV ? 2 : 3;
+            fixture.Connect(probes.Add(width), "Result", sample, "DDX");
+            fixture.Connect(probes.Add(width), "Result", sample, "DDY");
+        } else if (mode != Mode::None) {
+            fixture.Connect(probes.Add(1), "Result", sample, "MipValue");
+        }
+
+        (void)outputs.Add(fixture, sample, "BaseColor", MaterialPinType::Float3);
+        for (StringView output : Outputs) {
+            (void)outputs.Add(fixture, sample, output, MaterialPinType::Numeric);
+        }
+
+        previous = content == 0 ? sample : previous;
+    }
+
     sink = outputs.Connect(fixture, code, false);
     hasSink = true;
     return !outputs.Overflowed();
@@ -1526,6 +1603,7 @@ TEST(MaterialShaders_CompileCorpus) {
         HandRecipe recipe;
         MaterialTraitsDesc traits;
         bool layered = false;
+        bool virtualTextures = false;
     };
 
     const HandItem hand[] = {
@@ -1536,6 +1614,7 @@ TEST(MaterialShaders_CompileCorpus) {
         {"Noise", HandRecipe(&BuildNoise), Traits()},
         {"RampAndTextures", HandRecipe(&BuildRampAndTextures), Traits()},
         {"SparseVolume", HandRecipe(&BuildSparseVolume), Traits()},
+        {"VirtualTextures", HandRecipe(&BuildVirtualTextures), Traits(), false, true},
         {"Operators", HandRecipe(&BuildOperators, &operators), Traits()},
         {"ViewProperties", HandRecipe(&BuildViewProperties), Traits()},
         {"CurveAtlasRow", HandRecipe(&BuildCurveAtlasRow), Traits()},
@@ -1548,6 +1627,7 @@ TEST(MaterialShaders_CompileCorpus) {
          Traits(BlendMode::TranslucentColoredTransmittance)}};
     for (const HandItem& item : hand) {
         corpus.target = MaterialTranslationTarget{};
+        corpus.target.runtimeVirtualTextures = item.virtualTextures;
         if (item.layered) {
             corpus.target.surfaceStorage = MaterialSurfaceStorage::Adaptive;
             corpus.target.surfaceBytesPerPixel = 256;

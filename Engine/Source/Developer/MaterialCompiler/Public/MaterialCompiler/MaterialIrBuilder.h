@@ -11,6 +11,7 @@
 #include <MaterialCompiler/MaterialIrTexture.h>
 #include <MaterialCompiler/MaterialIrTextureSample.h>
 #include <MaterialCompiler/MaterialIrValue.h>
+#include <MaterialCompiler/MaterialIrVirtualTexture.h>
 
 // 머티리얼 IR 빌더다(Docs/Design/MaterialSystem 6.5·6.8절). 값을 만들 때 (타입, 연산, 피연산자,
 // 즉시값)이 같은 값을 찾아 그 번호를 돌려준다(hash-consing — CSE). 피연산자가 모두 상수면 정확히
@@ -143,6 +144,20 @@ public:
     Result<IrValueId> SparseVolumeCombine(IrValueId lower, IrValueId upper,
                                           IrValueId fraction) noexcept;
 
+    // 런타임 가상 텍스처 읽기의 네 조각이다(Docs/Design/VirtualTexture 7.6절 — 뜻은
+    // MaterialIrOp.h). texture는 종류 RuntimeVirtualTexture인 텍스처 형 값이다. world는 위치면
+    // Double3, 방향이면 Float3이다. 오류: 피연산자 형이나 즉시값이 규칙 밖이면 InvalidArgument.
+    Result<IrValueId> VirtualTextureUv(IrValueId texture, IrValueId world,
+                                       bool isDirection) noexcept;
+    Result<IrValueId> VirtualTextureLoad(IrValueId texture, IrValueId uv, IrValueId gradients,
+                                         IrValueId mip, uint64 addressMode, bool isLevel,
+                                         bool hasFeedback) noexcept;
+    Result<IrValueId> VirtualTextureSample(IrValueId texture, IrValueId load,
+                                           uint32 layer) noexcept;
+    Result<IrValueId> VirtualTextureUnpack(IrValueId texture, IrValueId load, IrValueId first,
+                                           IrValueId second, IrVirtualTextureProperty property,
+                                           rocks::VirtualTextureContent content) noexcept;
+
     // 텍스처 표다(Texture 값의 즉시값 [3]이 가리킨다).
     Span<const IrTexture> Textures() const noexcept {
         return textures_.View();
@@ -203,6 +218,9 @@ private:
     bool IsValid(IrValueId id) const noexcept;
     // 수 값(텍스처가 아닌 값)인가.
     bool IsNumeric(IrValueId id) const noexcept;
+    // 런타임 가상 텍스처 값인가.
+    bool IsVirtualTexture(IrValueId id) const noexcept;
+    bool IsVirtualTextureLoad(IrValueId id) const noexcept;
 
     Array<IrValue> values_;
     Array<IrParameter> parameters_;

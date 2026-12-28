@@ -62,7 +62,7 @@ constexpr MaterialNodeDefinition VirtualTextureDefinitions[] = {
         .DynamicPins(&RuntimeVirtualTextureMipPins<RuntimeVirtualTextureSampleProperties>)
         .Menu("Runtime Virtual Texture Sample", "Virtual Texture", "VirtualTexture",
               "Material expression for sampling from a runtime virtual texture.")
-        .Missing(MaterialPrerequisite::VirtualTexture),
+        .LoweringVersion(2),
     MaterialNode("Material.RuntimeVirtualTextureSampleParameter")
         .ParameterValue(&RuntimeVirtualTextureParameterValue)
         .Properties(&GeneratedType<RuntimeVirtualTextureSampleParameterProperties>::Schema,
@@ -73,7 +73,7 @@ constexpr MaterialNodeDefinition VirtualTextureDefinitions[] = {
         .Menu("Runtime Virtual Texture Sample Parameter", "Virtual Texture",
               "VirtualTexture Parameters", "Runtime Virtual Texture Sample Parameter.")
         .Flags(MaterialNodeFlags::Parameter)
-        .Missing(MaterialPrerequisite::VirtualTexture),
+        .LoweringVersion(2),
     MaterialNode("Material.RuntimeVirtualTextureCustomData")
         .Pins(RuntimeVirtualTextureCustomDataPins)
         .Menu("RuntimeVirtualTextureCustomData", "Virtual Texture", "VirtualTexture",

@@ -67,7 +67,8 @@ bool VirtualTextureFeedbackTakesSecondLevel(VirtualTextureFeedback feedback, uin
     return ((feedback.frame + tile.x + tile.y + feedback.round) & 1u) != 0u;
 }
 
-// 한 픽셀이 count번 읽을 때 적을 하나의 차례다. count는 0이 아니다.
+// 0부터 count − 1까지의 수를 고르게 고른다. count는 0이 아니다. count마다 따로 고른 값이라, 한 픽셀이 count를 늘려 가며
+// 여러 번 물어도 서로 얽히지 않는다.
 uint VirtualTextureFeedbackChoice(VirtualTextureFeedback feedback, uint2 pixel, uint count) {
-    return VirtualTextureFeedbackHash(feedback, pixel.x | (pixel.y << 16)) % count;
+    return VirtualTextureFeedbackHash(feedback, HashCombine(count, pixel.x | (pixel.y << 16))) % count;
 }

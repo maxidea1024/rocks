@@ -90,6 +90,8 @@ void WriteMaterialTranslationTarget(NuggetKeyWriter& writer,
     writer.WriteBool(target.dualSourceBlending);
     // Forward+ screen-space 반사(Renderer 34.2절 RS10d — 키 layout 9).
     writer.WriteBool(target.forwardScreenSpaceReflections);
+    // 형식의 런타임 가상 텍스처(VirtualTexture 7.6절 — 키 layout 13).
+    writer.WriteBool(target.runtimeVirtualTextures);
 }
 
 namespace {

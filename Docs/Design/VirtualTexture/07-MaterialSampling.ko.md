@@ -78,7 +78,7 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 3. **머티리얼의 테이블.** `Material::referencedVirtualTextures`와 `MaterialInstance::layerVirtualTextures`(둘 다 `ObjectRefArray<RuntimeVirtualTexture>`, Hard). 번호 공간은 `MaterialReferenceTables::virtualTextures`다. Material 모듈이 `VirtualTextureTypes`에 의존한다(VTD2).
 4. **override.** `RuntimeVirtualTextureParameterOverride { key; ObjectRef<RuntimeVirtualTexture> value; }`. `MaterialInstance`, `MaterialFunctionInstance`의 `virtualTextureOverrides`가 이 형식이 된다. 저장된 옛 값은 없다(두 노드가 쿠킹된 적이 없다). 함수 인스턴스의 override는 텍스처처럼 머티리얼 테이블에 합친다. 선행 검사의 `virtualTextureOverrides` 두 줄을 지운다.
 5. **해석.** `ResolveMaterialInstanceParameters`가 SVT와 같은 규칙으로 유효 값을 고른다. override의 내용 종류와 adaptive가 파라미터의 기본 에셋과 다르면 그 override를 버리고 Warning을 한 번 남긴다. 번역된 식이 기본 에셋의 배치를 읽기 때문이다. UE는 검사하지 않아 뒤섞인 채널을 읽는다.
-6. **쿠킹.** 참조 동기화, 번호 대조(`MaterialReferencesOutOfSync`), 번호 연결(`MaterialTranslationLinker`), 파라미터 테이블, 쓰는 텍스처 목록(`MaterialUsedTextures`), 따라가는 의존의 타입 목록, 인스턴스의 override 목록에 넣는다. 에셋 자체의 쿠킹은 VT3에서 끝났다.
+6. **쿠킹.** 참조 동기화, 번호 대조(`MaterialReferencesOutOfSync`), 번호 연결(`MaterialTranslationLinker`), 파라미터 테이블, 따라가는 의존의 타입 목록, 인스턴스의 override 목록에 넣는다. 에셋 자체의 쿠킹은 VT3에서 끝났다. 쓰는 텍스처 목록(`MaterialUsedTextures`)에는 넣지 않는다. 그 목록은 미리 불러 둘 텍스처를 정하는 데 쓰고, 가상 텍스처에는 불러올 그림이 없다. 목록을 만드는 번역은 `runtimeVirtualTextures`를 켠다. 끄면 가상 텍스처를 읽는 식이 상수가 되어, 그 식의 좌표로만 쓰인 보통 텍스처가 목록에서 빠진다.
 7. **에디터.** override의 형식이 바뀌므로 이 단계에서 함께 맞춘다. 인스턴스 편집기의 칸(`MaterialInstanceCell::VirtualTexture`)과 복사와 붙여넣기, 노드의 에셋 칸, 두 번 눌러 Asset Browser에서 보이기, 에셋을 그래프에 놓으면 생기는 노드(`Material.RuntimeVirtualTextureSample`)다. 에셋을 놓거나 고르면 노드의 `materialType`과 `adaptive`를 에셋에 맞춘다(UE와 같다).
 8. **교환.** Unreal 교환이 쓰는 인스턴스 override의 값이 에셋 참조의 모양으로 바뀐다(`ExchangeParameterOverrides`).
 
@@ -92,7 +92,7 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 
 **노드 lowering.** 순서와 오류는 UE(`MaterialExpressions.cpp:3324–3720`, `HLSLMaterialTranslator.cpp:8686–8837`)와 같다.
 
-1. 파라미터 노드의 에셋이 null이면 "Missing input Virtual Texture" 오류다. 파라미터가 아닌 노드의 에셋이 null이면 모든 출력이 상수다. 형식이 가상 텍스처를 지원하지 않거나(`runtimeVirtualTextures` 거짓) UI와 PostProcess처럼 볼륨이 있는 장면을 그리지 않는 도메인이어도 상수다. 도메인 때문이면 쿠킹이 Warning을 한 번 남긴다.
+1. 파라미터 노드의 에셋이 null이면 "Missing input Virtual Texture" 오류다. 파라미터가 아닌 노드의 에셋이 null이면 모든 출력이 상수다. 형식이 가상 텍스처를 지원하지 않거나(`runtimeVirtualTextures` 거짓) UI와 PostProcess처럼 볼륨이 있는 장면을 그리지 않는 도메인이어도 상수다. 상수가 된 노드는 진단 `VirtualTextureUnavailable`(111)을 남긴다. 도메인 때문이면 Warning이고, 셰이더 형식 때문이면 Info다. 형식은 만든 사람이 고칠 수 있는 것이 아니고 플랫폼마다 되풀이된다.
 2. 에셋의 종류나 adaptive가 노드의 속성과 다르면 오류다. "Material type is '<노드>', should be '<에셋>' to match <에셋 이름>", "Adaptive page table is '<노드>', should be '<에셋>' to match <에셋 이름>"이다.
 3. 좌표: `Coordinates`와 `WorldPosition`이 모두 이어졌으면 "Only one of 'Coordinates' and 'WorldPosition' can be used" 오류다. `Coordinates`면 그 값이 UV다. 아니면 `WorldPosition`(이어지지 않았으면 절대 세계 위치)을 `VirtualTextureUv`로 바꾼다. 카메라 기준 위치를 이으면 절대 위치로 옮긴다.
 4. mip 방식:
@@ -123,14 +123,14 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 
 **HLSL.** 가상 텍스처 slot이 하나라도 있으면 `VirtualTextureMaterial.rsh`를 include하고 `MATERIAL_USES_VIRTUAL_TEXTURE`를 1로 정의한다. 선언하는 이름은 7.2절이다. layer는 종류가 갖는 만큼 선언하고 샘플러는 선언하지 않는다. 셰이더가 읽지 않는 layer는 반영된 결과에 없으므로 묶지 않는다.
 
-**산출물.** 산출물의 slot 종류 8, slot의 내용 종류와 adaptive(`MaterialTextureSlot::virtualTextureContent`, `isAdaptive`. 묶을 때의 비교에 쓴다), 검증(`ValidateMaterialArtifact`)의 테이블 크기 인자 `virtualTextureCount`를 더하고 `MaterialTranslationVersion`을 올린다. 머티리얼이 가상 텍스처를 읽는지는 `MaterialShaderTraits::usesVirtualTexture`가 렌더러와 셰이더 타입에 알린다. 형식이 픽셀 단계의 저장 이미지를 지원하지 않으면 1의 상수라 이 값은 거짓이다.
+**산출물.** 산출물의 slot 종류 8, slot의 내용 종류와 adaptive(`MaterialTextureSlot::virtualTextureContent`, `isAdaptive`. 묶을 때의 비교에 쓴다), 검증(`ValidateMaterialArtifact`)의 테이블 크기 인자 `virtualTextures`를 더하고, 번역 키의 배치(13), 번역 너겟의 값 버전(7)과 id, 셰이더 특성의 버전(24)을 올린다. 머티리얼이 가상 텍스처를 읽는지는 `MaterialShaderTraits::usesVirtualTexture`가 렌더러와 셰이더 타입에 알린다. 형식이 픽셀 단계의 저장 이미지를 지원하지 않으면 1의 상수라 이 값은 거짓이다.
 
 ## 7.7 값을 렌더러로(VT5c)
 
 - `RenderMaterialDesc::virtualTextures`와 `RenderMaterialUpdate`의 같은 목록은 `RenderVirtualTextureId`의 배열이다. 번호 공간은 7.5절 3이다. id는 에셋의 `AssetId`라(VTD18) 만들고 없애는 순서를 맞출 것이 없다. 머티리얼은 가상 텍스처가 없어도 준비된 것이다.
 - 머티리얼 render cache는 파라미터 slot의 유효 값을 이 배열에 적는다. 에셋의 내용이 바뀌어도 머티리얼을 다시 만들지 않는다. 볼륨이 새 값을 보낸다. 종류나 adaptive가 바뀌면 에디터가 그 에셋을 쓰는 머티리얼을 다시 번역한다(텍스처 사실이 바뀔 때와 같은 길).
 - 동적 인스턴스는 보통 텍스처의 길을 따른다. `DynamicMaterialInstance::SetVirtualTexture(slot, reference)`는 테이블의 번호를 받고, `SetVirtualTextureCount`가 테이블 뒤에 붙인 런타임 칸의 수를 알린다. 런타임 칸은 인스턴스를 가진 쪽(머티리얼 render cache의 런타임 머티리얼)이 갖는다. 에셋을 받는 API(UE `SetRuntimeVirtualTextureParameterValue`)는 거기에 있고, 내용의 종류가 기본 에셋과 다르면 `InvalidArgument`이고 값은 그대로다. null이면 비어 있는 것으로 읽는다.
-- Ignis의 굽기는 가상 텍스처를 비어 있는 것으로 계산한다. 굽는 결과가 카메라가 본 페이지에 따라 달라지면 안 된다. 연산 넷의 CPU 값은 "비었음"과 1.2절 21의 상수다. 굽는 머티리얼마다 Warning을 한 번 남긴다.
+- Ignis의 굽기는 가상 텍스처를 비어 있는 것으로 계산한다. 굽는 결과가 카메라가 본 페이지에 따라 달라지면 안 된다. 굽기의 번역 대상은 `runtimeVirtualTextures`를 끄므로 노드가 1.2절 21의 상수가 된다. 연산 넷은 굽기의 평가기에 오지 않고, 오면 계약 위반이다. 상수가 된 머티리얼마다 `IGN021`을 Warning으로 한 번 남긴다(VT5b에서 구현했다).
 
 ## 7.8 묶기와 피드백(VT5d)
 
@@ -183,7 +183,7 @@ Radia 카드도 적는다(UE와 같다). 카드의 임시 atlas를 view 하나�
 
 - 실제 쿠킹의 길(`MakeMaterialTranslationTarget`)로 번역한 머티리얼의 `usesVirtualTexture`가 참이다. 시험만 켜 주면 제품에서 늘 상수여도 모른다.
 - 장치에 `pixelStores`가 없으면 피드백 없는 셰이더로 그린다. 그리기 수가 0이 아니다.
-- 한 픽셀이 가상 텍스처를 넷 읽을 때 두 바퀴 안에 네 요청이 모두 적힌다(셰이더와 같은 식의 C++ 계산).
+- 픽셀마다 가상 텍스처를 넷 읽을 때, 화면 타일 하나의 픽셀들이 한 바퀴 동안 적은 요청에 넷이 모두 있다(셰이더와 같은 식의 C++ 계산). 한 픽셀은 바퀴마다 하나를 고르므로 픽셀 하나로는 단언하지 않는다.
 - 해석적 미분을 쓰는 생성 원문에서 피드백이 있는 읽기는 노드마다 하나다.
 
 **확인할 것.** OpenGL ES의 `MAX_COMBINED_SHADER_OUTPUT_RESOURCES`(렌더 타깃과 저장 이미지의 합)를 지금은 검사하지 않는다. 장치의 상한으로 읽어 4.1절의 둘째 경우에 넣는다.

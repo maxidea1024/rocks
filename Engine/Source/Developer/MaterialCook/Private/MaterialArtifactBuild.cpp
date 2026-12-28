@@ -32,7 +32,9 @@ static_assert(static_cast<uint8>(material::IrTextureKind::None) ==
                   static_cast<uint8>(material::IrTextureKind::External) ==
                       static_cast<uint8>(material::MaterialTextureKind::External) &&
                   static_cast<uint8>(material::IrTextureKind::SparseVolumeTexture) ==
-                      static_cast<uint8>(material::MaterialTextureKind::SparseVolumeTexture),
+                      static_cast<uint8>(material::MaterialTextureKind::SparseVolumeTexture) &&
+                  static_cast<uint8>(material::IrTextureKind::RuntimeVirtualTexture) ==
+                      static_cast<uint8>(material::MaterialTextureKind::RuntimeVirtualTexture),
               "MaterialTextureKind must match IrTextureKind");
 static_assert(static_cast<uint8>(material::IrTextureSampler::None) ==
                       static_cast<uint8>(material::MaterialSamplerSource::None) &&
@@ -350,6 +352,8 @@ Result<void> MakeMaterialArtifactConstants(const MaterialArtifactConstantSource&
         slot.sampler = static_cast<material::MaterialSamplerSource>(texture.sampler);
         slot.parameter = links.textureParameters[index];
         slot.texture = links.textures[index];
+        slot.virtualTextureContent = texture.virtualTextureContent;
+        slot.isAdaptive = texture.isAdaptive;
         // 논리 크기 사용: TextureSize 명령의 피연산자(Texture 명령)가 이 slot이다.
         for (const material::IrValue& step : source.steps) {
             if (step.op != IrOp::TextureSize || step.operandCount == 0 ||

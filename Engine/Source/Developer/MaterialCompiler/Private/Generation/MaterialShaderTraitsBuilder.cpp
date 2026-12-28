@@ -158,6 +158,12 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     }
 
     out.virtualTextureOutputs = translation.virtualTextureOutputMask;
+    out.usesVirtualTexture = false;
+    for (const IrTexture& texture : module.Textures()) {
+        out.usesVirtualTexture =
+            out.usesVirtualTexture || texture.kind == IrTextureKind::RuntimeVirtualTexture;
+    }
+
     const bool movesMesh = out.usesWpo || out.usesPdo || firstPerson;
     out.writesVelocity = translucent
                              ? desc.outputTranslucentVelocity

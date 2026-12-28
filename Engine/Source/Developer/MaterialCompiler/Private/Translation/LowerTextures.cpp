@@ -8,6 +8,7 @@
 #include "LoweringTable.h"
 #include "ParameterValues.h"
 #include "PreviewColor.h"
+#include "TextureInputs.h"
 #include "Translator.h"
 
 // 텍스처 노드 lowering이다(Docs/Design/MaterialSystem 6.10절 MS2c3a). 텍스처는 IR Texture 값(slot —
@@ -287,8 +288,9 @@ const MaterialTextureFacts* FactsOf(LoweringContext& context, IrValueId texture,
     return context.FindTexture(slot.defaultAsset);
 }
 
-// value를 Float width 폭으로 맞춘다(UE ForceCast — 스칼라 복제, 짧으면 0, 길면 앞). Double은
-// addressModes로 낮춘다(UE WSApplyAddressMode — 좌표만, 그 밖 Double은 그냥 낮춘다).
+} // namespace
+
+// Double 좌표를 낮추는 식은 UE WSApplyAddressMode다.
 Result<IrValueId> FitFloat(LoweringContext& context, IrValueId value, uint8 width,
                            uint32 addressModes, StringView pin, StringView invalid,
                            bool coordinate) noexcept {
@@ -342,6 +344,8 @@ Result<IrValueId> FitFloat(LoweringContext& context, IrValueId value, uint8 widt
 
     return context.Append(current, padding.Value());
 }
+
+namespace {
 
 uint32 AddressModeOf(TextureAddress address) noexcept {
     switch (address) {
@@ -785,8 +789,9 @@ Result<void> LowerTextureSample(LoweringContext& context) noexcept {
                                  "Tex input requires a texture value");
         }
 
-        // UE TextureSample — SVT는 MCT_Texture가 아니다(HT:7020–7024).
-        if (value.type.texture == IrTextureKind::SparseVolumeTexture) {
+        // UE TextureSample — SVT는 MCT_Texture가 아니다(HT:7020–7024). 가상 텍스처를 내는 노드는
+        // 없다.
+        if (IsBundledIrTexture(value.type.texture)) {
             return context.Error(MaterialDiagnosticCode::TypeMismatch, "TextureObject",
                                  "Sampling unknown texture type: SparseVolumeTexture");
         }
@@ -1137,7 +1142,7 @@ Result<IrValueId> TextureInput(LoweringContext& context, StringView message,
         return input;
     }
 
-    if (value.op != IrOp::Texture || value.type.texture == IrTextureKind::SparseVolumeTexture) {
+    if (value.op != IrOp::Texture || IsBundledIrTexture(value.type.texture)) {
         if (auto reported =
                 context.Error(MaterialDiagnosticCode::TypeMismatch, "TextureObject", message);
             !reported) {

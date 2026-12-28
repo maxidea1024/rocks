@@ -33,7 +33,10 @@ enum class MaterialTargetField : uint8 {
     DualSourceBlending = 18,
     // Forward+ screen-space 반사다(Renderer 34.2절 RS10d — Surface 불투명·masked, fully rough가
     // 아니고 Unlit 밖 모델을 내는 번역만 읽는다).
-    ForwardScreenSpaceReflections = 19
+    ForwardScreenSpaceReflections = 19,
+    // 런타임 가상 텍스처를 읽을 수 있는 형식인가다(Docs/Design/VirtualTexture 7.6절 — 읽는 노드와
+    // Virtual Texture Feature Switch만 읽는다).
+    RuntimeVirtualTextures = 20
 };
 
 // 항목 비트 집합이다(비트 i = 항목 i).
