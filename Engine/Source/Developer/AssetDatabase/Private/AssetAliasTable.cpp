@@ -142,7 +142,6 @@ Result<void> FindUses(Span<const uint8> bytes, StringView mount, Span<const Expi
         }
 
         // 후보: 경계(또는 파일 끝)까지 — 논리 경로 상한을 넘으면 별칭일 수 없다.
-        scratch.Clear();
         usize end = at;
         while (end < bytes.Size() && !IsBoundary(bytes[end]) && end - at <= MaxAliasPathBytes) {
             ++end;
@@ -152,13 +151,17 @@ Result<void> FindUses(Span<const uint8> bytes, StringView mount, Span<const Expi
             continue;
         }
 
-        for (usize index = at; index < end; ++index) {
-            const char lower = static_cast<char>(AsciiLower(bytes[index]));
-            if (auto appended = scratch.TryAppend(StringView(&lower, 1)); !appended) {
-                return appended;
-            }
+        // 텍스트 파일은 어떤 byte든 담을 수 있다. 잘못된 UTF-8은 논리 경로가 아니다.
+        const StringView written(reinterpret_cast<const char*>(bytes.Data()) + at, end - at);
+        if (!written.ValidateUtf8()) {
+            continue;
         }
 
+        if (auto assigned = scratch.TryAssign(written); !assigned) {
+            return assigned;
+        }
+
+        scratch.ToLowerAscii();
         const StringView candidate = scratch.View();
         const usize found =
             algo::LowerBound(keys, candidate, [](const ExpiredKey& key, StringView probe) noexcept {
@@ -769,13 +772,11 @@ Result<void> AssetAliasTable::Prune(platform::FileSystem& files, const AssetData
         ExpiredKey key(*allocator_);
         key.slot = slot;
         const StringView path = entries_[expired[slot]].path.View();
-        for (usize index = 0; index < path.ByteCount(); ++index) {
-            const char lower =
-                static_cast<char>(AsciiLower(static_cast<uint8>(path.Data()[index])));
-            if (auto appended = key.lower.TryAppend(StringView(&lower, 1)); !appended) {
-                return appended;
-            }
+        if (auto assigned = key.lower.TryAssign(path); !assigned) {
+            return assigned;
         }
+
+        key.lower.ToLowerAscii();
 
         (void)keys.TryPushBack(Move(key));
     }
