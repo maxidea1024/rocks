@@ -85,7 +85,8 @@ Result<void> AnimationPreviewPanel::Build(AnimationPreviewPanelArgs&& args) noex
         return Result<void>::Failure(preview.Error());
     }
 
-    if (auto built = preview.Value()->Build(editor, args_.name, args_.viewports); !built) {
+    if (auto built = preview.Value()->Build(editor, args_.name, args_.viewports, args_.moving);
+        !built) {
         return built;
     }
 

@@ -47,6 +47,10 @@ Result<void> AnimationAppliedEdits::Start(const AnimationAppliedEditsArgs& args,
     // 붙잡으며 쓴 사본은 지금 문서다. 문제가 있으면 고친 뒤에 다시 쓴다.
     hasPlayable_ = hold_.HasPreview() && state.isPlayable;
     needsPreview_ = !hasPlayable_;
+    if (hasPlayable_) {
+        writtenRevision_ = state.revision;
+    }
+
     return Result<void>::Success();
 }
 
@@ -87,11 +91,13 @@ void AnimationAppliedEdits::UpdatePreview(const AnimationEditState& state) noexc
         needsPreview_ = false;
         hasPlayable_ = true;
         hasFailed_ = false;
+        writtenRevision_ = state.revision;
     }
 }
 
 void AnimationAppliedEdits::Stop() noexcept {
     hold_.Reset();
+    writtenRevision_ = NullOpt;
     asset_ = {};
     preview_ = {};
     needsPreview_ = false;
@@ -111,6 +117,15 @@ AssetId AnimationAppliedEdits::ShownAsset() const noexcept {
     }
 
     return PlaysOriginal() ? asset_ : preview_;
+}
+
+Optional<uint64> AnimationAppliedEdits::WrittenRevision() const noexcept {
+    if (asset_.IsNull()) {
+        return NullOpt;
+    }
+
+    // 원래 에셋에는 고치는 대로 들어간다.
+    return PlaysOriginal() ? Optional<uint64>(seenRevision_) : writtenRevision_;
 }
 
 } // namespace rocks::editor

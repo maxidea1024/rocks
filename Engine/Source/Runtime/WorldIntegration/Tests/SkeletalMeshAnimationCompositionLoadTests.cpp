@@ -71,6 +71,66 @@ TEST(SkeletalMeshCompositionLoad_Preload) {
     CHECK(rig.recorder.Are({Change(handle, Kind::Started)}));
 }
 
+// 로드한 자료와 도는 재생의 자료를 견준다. 새 자료가 와도 도는 재생은 시작할 때의 것을 쓴다.
+TEST(SkeletalMeshCompositionLoad_LoadedData) {
+    LoadRig rig;
+    REQUIRE(rig.ready && rig.SpawnHero());
+    using Loaded = Result<SharedPtr<const AnimationCompositionShared>>;
+    const auto loaded = [&](uint64 id) noexcept {
+        Loaded found = Loaded::Failure(ErrorCode::Unsupported);
+        CHECK(rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+            found = c.LoadedAnimationComposition(FixedId(id));
+            return true;
+        }));
+        return found;
+    };
+    const auto source = [&](Handle handle) noexcept {
+        Optional<AnimationCompositionPlaySource> found;
+        CHECK(rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+            found = c.FindAnimationCompositionSource(handle);
+            return true;
+        }));
+        return found;
+    };
+    CHECK(loaded(Attack).Error() == ErrorCode::NotFound && !source({}));
+    REQUIRE(rig.Preload(Attack));
+    CHECK(loaded(Attack).Error() == ErrorCode::NotReady);
+    const Handle handle = rig.Play(Attack);
+    REQUIRE(!handle.IsNull());
+    CHECK(!source(handle));
+    REQUIRE(rig.Settle());
+    const Loaded first = loaded(Attack);
+    REQUIRE(first && first.Value());
+    const auto playing = source(handle);
+    REQUIRE(playing);
+    CHECK(playing->asset == FixedId(Attack) && playing->binding &&
+          playing->data.Get() == static_cast<const AnimationCompositionData*>(first.Value().Get()));
+
+    // 새 판이 온 것과 같다.
+    auto next = SharedPtr<AnimationCompositionShared>::TryMake(rig.allocator, rig.allocator);
+    REQUIRE(next);
+    REQUIRE(rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+        return c.ApplyLoadedAnimationComposition(FixedId(Attack), next.Value()).IsOk();
+    }));
+    const Loaded second = loaded(Attack);
+    REQUIRE(second);
+    CHECK(second.Value().Get() == next.Value().Get());
+    CHECK(source(handle) && source(handle)->data.Get() == playing->data.Get());
+
+    REQUIRE(rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+        AnimationCompositionBlendOverride cut;
+        cut.time = 0.0f;
+        return c.StopAnimationComposition(handle, cut).IsOk();
+    }) && rig.world->Tick(FrameSeconds));
+    CHECK(!source(handle));
+
+    // 로드하지 못한 것과 클립의 항목은 컴포지션의 자료가 아니다.
+    CHECK(!rig.Play(Broken).IsNull() && rig.Settle());
+    CHECK(loaded(Broken).Error() == ErrorCode::NotFound);
+    REQUIRE(rig.PreloadClip(HeroClip) && rig.Settle());
+    CHECK(loaded(HeroClip).Error() == ErrorCode::TypeMismatch);
+}
+
 // 기다리는 동안 정지하면 시작하지 않는다. 그룹 정지는 그룹을 알게 됐을 때 판단한다.
 TEST(SkeletalMeshCompositionLoad_StopWhileWaiting) {
     LoadRig rig;

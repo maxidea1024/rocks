@@ -289,7 +289,7 @@ Result<void> AnimationBlendPreview::Follow(SkeletalMeshComponent& mesh,
     if (given && step.position) {
         given = mesh.SetPosition(static_cast<float>(*step.position), false);
         // 자리만으로는 캐릭터가 지나온 길을 알 수 없다.
-        given = given ? AnimationPreview::ResetCharacter(mesh) : Move(given);
+        given = given ? Preview()->ResetCharacter(mesh) : Move(given);
     }
 
     if (given) {
@@ -339,7 +339,7 @@ Result<void> AnimationBlendPreview::See(SkeletalMeshComponent& mesh,
     }
 
     seen_ = now;
-    return resets ? AnimationPreview::ResetCharacter(mesh) : Result<void>::Success();
+    return resets ? Preview()->ResetCharacter(mesh) : Result<void>::Success();
 }
 
 // --- 화면 ---

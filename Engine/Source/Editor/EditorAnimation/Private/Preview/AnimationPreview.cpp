@@ -1,7 +1,6 @@
 #include "AnimationPreview.h"
 
 #include "../EditorAnimationLog.h"
-#include "AnimationPreviewFloor.h"
 
 #include <Animation/RootMotionMode.h>
 #include <Core/Diagnostics/Log.h>
@@ -70,12 +69,14 @@ AnimationPreview::~AnimationPreview() noexcept {
 }
 
 Result<void> AnimationPreview::Build(const AssetEditorArgs& editor, StringView name,
-                                     EditorViewportModuleApi* viewports) noexcept {
+                                     EditorViewportModuleApi* viewports,
+                                     RootMotionMode moving) noexcept {
     if (viewport_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
     name_ = name;
+    moving_ = moving;
     auto viewport = SharedPtr<EditorPreviewViewport>::TryMake(
         allocator_, allocator_, editor.details.shaper,
         EditorPreviewViewportArgs{.scenes = editor.preview.scenes,
@@ -220,6 +221,7 @@ Result<void> AnimationPreview::SetRootMotion(AnimationPreviewRootMotion motion) 
     }
 
     rootMotion_ = motion;
+    placed_.Forget();
     if (!scene_) {
         return Result<void>::Success();
     }
@@ -237,13 +239,23 @@ Result<void> AnimationPreview::ResetCharacter() noexcept {
 
     return scene_->GetWorld().With<SkeletalMeshComponent>(
         mesh_.Component(),
-        [](SkeletalMeshComponent& mesh) noexcept { return ResetCharacter(mesh); });
+        [this](SkeletalMeshComponent& mesh) noexcept { return ResetCharacter(mesh); });
 }
 
 Result<void> AnimationPreview::ResetCharacter(SkeletalMeshComponent& mesh) noexcept {
-    // 화면을 가로지르는 잔상이 생기지 않게 한다.
-    mesh.ResetSceneVelocity();
-    return mesh.SetWorldLocationAndRotation(Vec3d::Zero(), Quatd::Identity());
+    return PlaceCharacter(mesh, Transform::Identity(), false);
+}
+
+Result<void> AnimationPreview::PlaceCharacter(SkeletalMeshComponent& mesh, const Transform& place,
+                                              bool isContinuous) noexcept {
+    const Vec3d location = place.translation;
+    const Vec2d at =
+        placed_.Follow(Vec2d(location.x, location.y), scene_->FloorRadius(), isContinuous);
+    if (placed_.HasJumped()) {
+        mesh.ResetSceneVelocity();
+    }
+
+    return mesh.SetWorldLocationAndRotation(Vec3d(at.x, at.y, location.z), place.rotation);
 }
 
 void AnimationPreview::UpdateFrame(double seconds) noexcept {
@@ -289,7 +301,7 @@ Result<void> AnimationPreview::Advance(SkeletalMeshComponent& mesh, double secon
                                                              : KeepOnFloor(mesh);
 }
 
-Result<void> AnimationPreview::KeepOnFloor(SkeletalMeshComponent& mesh) const noexcept {
+Result<void> AnimationPreview::KeepOnFloor(SkeletalMeshComponent& mesh) noexcept {
     const Vec3d location = mesh.WorldLocation();
     const Vec2d at(location.x, location.y);
     const Vec2d wrapped = WrapOntoPreviewFloor(at, scene_->FloorRadius());
@@ -297,15 +309,15 @@ Result<void> AnimationPreview::KeepOnFloor(SkeletalMeshComponent& mesh) const no
         return Result<void>::Success();
     }
 
+    placed_.Forget();
     mesh.ResetSceneVelocity();
     return mesh.SetWorldLocationAndRotation(Vec3d(wrapped.x, wrapped.y, location.z),
                                             mesh.WorldQuaternion());
 }
 
 void AnimationPreview::ApplyRootMotion(SkeletalMeshComponent& mesh) const noexcept {
-    mesh.SetRootMotionMode(rootMotion_ == AnimationPreviewRootMotion::Ignore
-                               ? RootMotionMode::Discard
-                               : RootMotionMode::Everything);
+    mesh.SetRootMotionMode(
+        rootMotion_ == AnimationPreviewRootMotion::Ignore ? RootMotionMode::Discard : moving_);
 }
 
 void AnimationPreview::FollowMesh(const SkeletalMeshComponent& mesh) noexcept {

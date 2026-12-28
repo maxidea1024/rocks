@@ -6,6 +6,7 @@
 #include <Animation/Composition/AnimationCompositionSlotTrack.h>
 #include <Base/Compiler.h>
 #include <Object/ObjectRefArray.h>
+#include <Object/SoftObjectRef.h>
 
 namespace rocks {
 
@@ -39,15 +40,18 @@ public:
     explicit AnimationComposition(Allocator& allocator) noexcept
         :
 #if ROCKS_WITH_EDITOR_DATA
-          eventTracks(allocator),
+          previewMesh(allocator), eventTracks(allocator),
 #endif
           clips(allocator), slotTracks(allocator), sections(allocator), events(allocator),
           curves(allocator) {
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집기가 미리 볼 때 쓰는 SkeletalMesh다. 비어 있으면 같은 스켈레톤의 메시에서 고른다.
+    // Animation은 Mesh 모듈을 모르므로 타입을 좁히지 않는다.
+    ROCKS_PROPERTY(EditorOnly) SoftObjectRef<Object> previewMesh;
     // 편집기가 보이는 이벤트 트랙 이름이다(UE AnimNotifyTracks). 비어 있지 않으면 이벤트의 track은
     // 이 배열의 번호여야 한다.
-#if ROCKS_WITH_EDITOR_DATA
     ROCKS_PROPERTY(EditorOnly) Array<Name> eventTracks;
 #endif
 

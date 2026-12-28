@@ -188,6 +188,15 @@ public:
     bool CanSeek() const noexcept override;
     double Position() const noexcept override;
     void Seek(double position) noexcept override;
+
+    void ToStart() noexcept override {
+        Seek(0.0);
+    }
+
+    void ToEnd() noexcept override {
+        Seek(1.0);
+    }
+
     Text PositionText() const noexcept override;
     Text PositionToolTip() const noexcept override;
 

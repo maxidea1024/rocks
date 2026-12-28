@@ -84,7 +84,9 @@ TEST(AnimationCompositionCook_CookedPackage) {
     CookedFile curve(allocator);
     CookedFile composition(allocator);
 #if ROCKS_WITH_EDITOR_DATA
-    // 편집기에서만 쓰는 연결 방법은 쿠킹 결과에 남지 않는다.
+    // 편집기에서만 쓰는 연결 방법과 미리 보기 메시는 쿠킹 결과에 남지 않는다.
+    constexpr uint64 PreviewMeshId = 0x8106;
+    REQUIRE(scene.Value()->previewMesh.TryAssign(asset_test::FixedId(PreviewMeshId), StringView()));
     scene.Value()->sections[1].linkMethod = AnimationLinkMethod::Proportional;
     scene.Value()->sections[1].linkSlot = scene.N("UpperBody");
     scene.Value()->events[0].linkMethod = AnimationLinkMethod::Relative;
@@ -122,6 +124,7 @@ TEST(AnimationCompositionCook_CookedPackage) {
     CHECK(loaded->events[0].settings.IsEmpty() &&
           event_settings_test::HasAim(loaded->events[1].settings, scene.N("Door")));
 #if ROCKS_WITH_EDITOR_DATA
+    CHECK(loaded->previewMesh.IsNull());
     CHECK(loaded->sections[1].name == scene.N("Loop") &&
           loaded->sections[1].linkMethod == AnimationLinkMethod::Absolute &&
           loaded->sections[1].linkSlot.IsNone());

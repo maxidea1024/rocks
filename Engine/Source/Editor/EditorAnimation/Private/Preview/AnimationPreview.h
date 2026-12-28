@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AnimationPreviewFloor.h"
+
 #include <EditorFramework/Rendering/PreviewWorldHost.h>
 #include <EditorViewport/EditorPreviewMesh.h>
 
@@ -14,6 +16,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <Animation/RootMotionMode.h>
 #include <Object/AssetId.h>
 
 namespace rocks {
@@ -36,7 +39,7 @@ enum class AnimationPreviewRootMotion : uint8 {
     // 캐릭터가 움직이고, 바닥의 끝에 닿으면 반대쪽에서 이어 간다.
     Loop,
     // Loop와 같고, 한 바퀴를 돌면 시작 자리로 돌아간다. 언제 돌았는지는 재생하는 쪽이 알므로 그쪽이
-    // ResetCharacter를 부른다.
+    // ResetCharacter나 PlaceCharacter를 부른다.
     LoopAndReset
 };
 
@@ -72,9 +75,12 @@ public:
     // viewport와 장면을 짓는다. name은 World와 로그의 이름이고 이 객체보다 오래 산다. 장면을 만들
     // 수 없으면(셸 렌더가 없음, 만들기 실패) viewport만 두고 성공이다. 까닭은 로그와 안내 글이고,
     // HasScene이 거짓이다. viewports는 viewport에서 바꾼 조명을 저장할 모듈이다(없으면 이 창에만
-    // 남는다). 오류: 이미 지음 AlreadyExists, viewport 만들기의 오류.
+    // 남는다). moving은 Ignore가 아닐 때 캐릭터에 쓸 방식이다. Everything은 화면에 보이는 비율로
+    // 섞고, AnimationCompositionsOnly는 보이는 슬롯과 상관없이 컴포지션의 움직임을 그대로 쓴다.
+    // 오류: 이미 지음 AlreadyExists, viewport 만들기의 오류.
     Result<void> Build(const AssetEditorArgs& editor, StringView name,
-                       EditorViewportModuleApi* viewports = nullptr) noexcept;
+                       EditorViewportModuleApi* viewports = nullptr,
+                       RootMotionMode moving = RootMotionMode::Everything) noexcept;
 
     // 장면을 부순다. 여러 번 불러도 된다. 뒤로는 Drive와 AfterDrive를 부르지 않는다.
     void Release() noexcept;
@@ -147,7 +153,19 @@ public:
     Result<void> ResetCharacter() noexcept;
 
     // 위와 같다. Drive와 AfterDrive 안에서는 캐릭터를 이미 잡고 있으므로 받은 컴포넌트로 부른다.
-    static Result<void> ResetCharacter(SkeletalMeshComponent& mesh) noexcept;
+    // 계약: 장면이 있다.
+    Result<void> ResetCharacter(SkeletalMeshComponent& mesh) noexcept;
+
+    // 캐릭터를 원점에서 place만큼 옮긴 자리에 놓는다. 바닥 밖이면 안으로 접은 자리다. 자리를
+    // 스스로 계산하는 재생이 프레임마다 부른다. isContinuous는 앞의 자리에서 이어서 움직인
+    // 것인지다. 거짓이거나 접으면서 반대쪽 가장자리로 건너뛰었으면 장면의 속도를 지워, 화면을
+    // 가로지르는 잔상이 생기지 않게 한다. 배율은 쓰지 않는다. 계약: 장면이 있다. 오류: 캐릭터를
+    // 옮기는 오류.
+    //
+    // 사용 예(Drive 안):
+    //   return preview.PlaceCharacter(mesh, moved, !hasRestarted);
+    Result<void> PlaceCharacter(SkeletalMeshComponent& mesh, const Transform& place,
+                                bool isContinuous) noexcept;
 
     // PreviewWorldHost가 프레임마다 부른다. 장면보다 나중이다.
     void UpdateFrame(double seconds) noexcept override;
@@ -170,7 +188,7 @@ private:
     Result<void> BuildScene(const AssetEditorArgs& editor) noexcept;
     void ReleaseScene() noexcept;
     Result<void> Advance(SkeletalMeshComponent& mesh, double seconds) noexcept;
-    Result<void> KeepOnFloor(SkeletalMeshComponent& mesh) const noexcept;
+    Result<void> KeepOnFloor(SkeletalMeshComponent& mesh) noexcept;
     void ApplyRootMotion(SkeletalMeshComponent& mesh) const noexcept;
     // 새 메시가 로드되면 바닥을 맞춘다.
     void FollowMesh(const SkeletalMeshComponent& mesh) noexcept;
@@ -193,6 +211,9 @@ private:
     uint64 stagedGeneration_ = 0;
     int32 lod_ = AutoLod;
     AnimationPreviewRootMotion rootMotion_ = AnimationPreviewRootMotion::Loop;
+    RootMotionMode moving_ = RootMotionMode::Everything;
+    // PlaceCharacter가 지나온 길이다.
+    PreviewFloorPath placed_;
     ErrorCode failure_ = ErrorCode::None;
     // 경계가 빈 메시를 맞췄다. 경계가 생기면 한 번 다시 맞춘다.
     bool isFramedEmpty_ = false;

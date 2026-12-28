@@ -30,6 +30,8 @@ using Direction = AnimationPreviewDirection;
 using Kind = AnimationPreviewKind;
 
 constexpr uint64 Domain = 0x50524556544553ull;
+constexpr double RangeStart = 0.25;
+constexpr double RangeEnd = 0.75;
 
 class FakePlayback final : public AnimationPreviewControl, public AnimationPreviewTimeline {
 public:
@@ -110,6 +112,15 @@ public:
         ++seeks;
         position = to;
         isPlaying = false;
+    }
+
+    // 재생하는 구간이 전체가 아닌 것처럼 0과 1이 아닌 자리로 간다.
+    void ToStart() noexcept override {
+        Seek(RangeStart);
+    }
+
+    void ToEnd() noexcept override {
+        Seek(RangeEnd);
     }
 
     Text PositionText() const noexcept override {
@@ -241,9 +252,9 @@ TEST(EditorAnimation_PreviewCommandsPlayBothWays) {
     CHECK(!playback.isPlaying);
 
     REQUIRE(bench.Run(Command::ToEnd));
-    CHECK(playback.position == 1.0);
+    CHECK(playback.position == RangeEnd);
     REQUIRE(bench.Run(Command::ToStart));
-    CHECK(playback.position == 0.0);
+    CHECK(playback.position == RangeStart);
     REQUIRE(bench.Run(Command::StepForward) && bench.Run(Command::StepForward) &&
             bench.Run(Command::StepBackward));
     CHECK(playback.steps == 1);

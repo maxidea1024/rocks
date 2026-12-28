@@ -6,6 +6,7 @@
 #include "AnimationPreviewKind.h"
 #include "AnimationPreviewMeshPicker.h"
 
+#include <Animation/RootMotionMode.h>
 #include <Base/Types.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
@@ -50,6 +51,8 @@ struct AnimationPreviewPanelArgs {
     StringView name{};
     // viewport에서 바꾼 조명을 저장할 모듈이다. 없어도 된다.
     EditorViewportModuleApi* viewports = nullptr;
+    // 캐릭터가 움직일 때의 방식이다(AnimationPreview::Build의 moving).
+    RootMotionMode moving = RootMotionMode::Everything;
     // 창의 에셋을 읽고 쓰는 함수다.
     AnimationPreviewAsset asset{};
     AssetId id{};

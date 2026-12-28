@@ -90,6 +90,12 @@ struct AppliedBench : EditsBench {
         return !shown.IsNull() && !(shown == FixedId(BlendId)) && !(shown == FixedId(NewBlendId));
     }
 
+    // 미리 보기 에셋에 마지막으로 쓴 편집이 of인지다.
+    bool HasWritten(uint64 of) const noexcept {
+        const Optional<uint64> written = subject.WrittenRevision();
+        return written && *written == of;
+    }
+
     uint32 Writes() const noexcept {
         return host.previewCalls;
     }
@@ -132,18 +138,23 @@ TEST(EditorAnimation_AppliedEditsWritesPlayableEdits) {
     const AssetId preview = bench.subject.ShownAsset();
     const uint32 writes = bench.Writes();
     CHECK(bench.PlaysPreview() && writes == 1);
+    CHECK(bench.HasWritten(bench.revision));
     bench.Frame();
     CHECK(bench.Writes() == writes);
 
     REQUIRE(bench.EditBlend());
+    CHECK(!bench.HasWritten(bench.revision));
     bench.Frame();
     CHECK(bench.Writes() == writes + 1 && bench.subject.ShownAsset() == preview);
+    const uint64 written = bench.revision;
+    CHECK(bench.HasWritten(written));
 
     // 문제가 있는 동안에는 앞의 것이 남는다.
     bench.isPlayable = false;
     REQUIRE(bench.EditBlend());
     bench.Frame();
     CHECK(bench.Writes() == writes + 1 && bench.subject.ShownAsset() == preview);
+    CHECK(bench.HasWritten(written));
     bench.isPlayable = true;
     REQUIRE(bench.EditBlend());
     bench.Frame();
@@ -185,7 +196,7 @@ TEST(EditorAnimation_AppliedEditsWaitsForAPlayableEdit) {
     bench.isPlayable = false;
     REQUIRE(bench.ready && bench.Start());
     bench.Frame();
-    CHECK(bench.subject.ShownAsset().IsNull());
+    CHECK(bench.subject.ShownAsset().IsNull() && !bench.subject.WrittenRevision());
     REQUIRE(bench.EditBlend());
     bench.isPlayable = true;
     // 앞의 미리 보기가 나오는 중이면 기다린다.
@@ -241,6 +252,7 @@ TEST(EditorAnimation_AppliedEditsReportsFailedWrites) {
     CHECK(bench.subject.HasFailed());
     bench.Frame();
     CHECK(bench.Writes() == writes && bench.subject.HasFailed());
+    CHECK(!bench.HasWritten(bench.revision));
 
     bench.host.previewError = ErrorCode::None;
     REQUIRE(bench.EditBlend());
@@ -253,7 +265,7 @@ TEST(EditorAnimation_AppliedEditsReportsFailedWrites) {
     bench.Frame();
     CHECK(bench.subject.HasFailed());
     bench.subject.Stop();
-    CHECK(!bench.subject.HasFailed());
+    CHECK(!bench.subject.HasFailed() && !bench.subject.WrittenRevision());
 }
 
 // 셸 서비스가 없거나 사람 없는 실행이면 원래 에셋을 재생한다.
@@ -267,6 +279,8 @@ TEST(EditorAnimation_AppliedEditsWithoutTheShell) {
     CHECK(alone.ShownAsset().IsNull());
     alone.Update({.revision = 3, .isPlayable = true});
     CHECK(alone.ShownAsset() == FixedId(BlendId));
+    // 원래 에셋에는 고치는 대로 들어간다.
+    CHECK(alone.WrittenRevision() && *alone.WrittenRevision() == 3);
     CHECK(alone.WhyNoPreview() == UnshownEditsReason::None && !alone.HasFailed());
 
     // Start를 부르지 않은 서비스는 붙잡지 못한다(NotReady).

@@ -14,6 +14,7 @@
 #include <AnimationRuntime/ClipBindingReport.h>
 #include <AnimationRuntime/ClipEventHit.h>
 #include <AnimationRuntime/Composition/AnimationCompositionLink.h>
+#include <AnimationRuntime/Composition/AnimationCompositionPlaySource.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionSource.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionSourceList.h>
 #include <AnimationRuntime/CurveSet.h>
@@ -1351,6 +1352,18 @@ public:
     Result<void>
     CopyAnimationCompositionLinkOverrides(AnimationCompositionHandle handle,
                                           Array<AnimationCompositionLink>& out) const noexcept;
+    // PlayAnimationComposition이나 PreloadAnimationComposition이 로드한 자료다. 에셋의 새 판이 오면
+    // 다른 객체가 된다. 도는 재생은 시작할 때의 자료를 끝까지 쓰므로, 편집기는 이것을
+    // FindAnimationCompositionSource의 data와 견주어 다시 시작할지 정한다.
+    //
+    // 오류: 로드하는 중이면 NotReady, 요청하지 않았거나 로드하지 못했거나 놓았으면 NotFound, 같은
+    // id를 PlayClipInSlot의 클립으로 쓰고 있으면 TypeMismatch.
+    Result<SharedPtr<const AnimationCompositionShared>>
+    LoadedAnimationComposition(AssetId composition) const noexcept;
+    // 재생 하나의 자료와, 그것을 메시와 이은 것이다. 특정 자리까지의 root motion을 미리 뽑을 때
+    // 쓴다(ExtractAnimationCompositionRootMotion). 로드를 기다리거나 끝난 재생이면 비어 있다.
+    Optional<AnimationCompositionPlaySource>
+    FindAnimationCompositionSource(AnimationCompositionHandle handle) const noexcept;
     // slotGroup에서 활성인 재생 가운데 가장 나중에 시작한 것이다. slotGroup이 None이면 모든 슬롯
     // 그룹에서 찾는다. 없으면 null이다.
     AnimationCompositionHandle ActiveAnimationComposition(Name slotGroup) const noexcept;
@@ -1500,6 +1513,17 @@ public:
     // 아니거나 shared가 null이면 InvalidArgument. 그때 그대로다.
     Result<void> ApplyLoadedPreviewBaseClip(AssetId requested,
                                             SharedPtr<const AnimationClipShared> shared) noexcept;
+
+    // --- 컴포지션의 미리 보기 슬롯(Docs/Design/AnimationComposition 13.15.3절) ---
+
+    // slot 하나만 온몸에 보인다. slotLayers 대신 쓰고 저장하지 않는다. 컴포지션이 쓰는 다른 슬롯은
+    // 보이지 않아도 알리지 않는다. 애니메이션 그래프를 재생하는 동안에는 slotLayers처럼 쓰지
+    // 않는다. 빈 이름을 주면 slotLayers로 돌아간다. 다음 pose 평가부터 쓴다. slot은 World의 이름
+    // 풀에 있는 이름이다. 오류: 할당 실패. 실패하면 그대로다.
+    //
+    // 사용 예(편집기에서 둘째 트랙만 보기):
+    //   if (auto set = mesh.SetPreviewSlot(shared->tracks[1].slot); !set) { return set; }
+    Result<void> SetPreviewSlot(Name slot) noexcept;
 #endif
 
     // 컴포지션 재생의 상태가 바뀌었다(UE OnMontageStarted·OnMontageEnded 등). 이벤트는 clipEvent로
@@ -3110,6 +3134,8 @@ private:
     ROCKS_NATIVE() UniquePtr<SkeletalMeshPreviewPose> previewPose_;
     // 가산 블렌드의 미리 보기 바탕이다. 주지 않았거나 에디터 데이터가 없는 빌드면 null이다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshPreviewBase> previewBase_;
+    // slotLayers 대신 쓸 레이어다. 미리 보기 슬롯이 없거나 에디터 데이터가 없는 빌드면 비어 있다.
+    ROCKS_NATIVE() Array<AnimationSlotLayer> previewSlotLayers_;
     // morph override(UE transient MorphTargetCurves — 저장하지 않는다)다. 같은 순서의 이름·값이다.
     ROCKS_NATIVE() Array<Name> morphOverrideNames_;
     ROCKS_NATIVE() Array<float> morphOverrideValues_;

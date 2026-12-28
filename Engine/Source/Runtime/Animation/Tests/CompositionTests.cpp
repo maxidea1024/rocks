@@ -835,6 +835,9 @@ TEST(AnimationComposition_PackageRoundTrip) {
     scene.Value()->syncGroup = scene.N("Feet");
     scene.Value()->syncSlot = scene.N("UpperBody");
 #if ROCKS_WITH_EDITOR_DATA
+    // 없는 에셋을 가리켜도 저장하고 읽는다.
+    constexpr uint64 PreviewMeshId = 0x8106;
+    REQUIRE(scene.Value()->previewMesh.TryAssign(asset_test::FixedId(PreviewMeshId), StringView()));
     scene.Value()->sections[1].linkMethod = AnimationLinkMethod::Proportional;
     scene.Value()->sections[1].linkSlot = scene.N("UpperBody");
     scene.Value()->events[0].linkMethod = AnimationLinkMethod::Relative;
@@ -898,6 +901,7 @@ TEST(AnimationComposition_PackageRoundTrip) {
 
     REQUIRE(loaded->events.Size() == 2 && loaded->curves.Size() == 2);
 #if ROCKS_WITH_EDITOR_DATA
+    CHECK(loaded->previewMesh.asset == asset_test::FixedId(PreviewMeshId));
     CHECK(loaded->sections[0].linkMethod == AnimationLinkMethod::Absolute &&
           loaded->sections[0].linkSlot.IsNone() &&
           loaded->sections[1].linkMethod == AnimationLinkMethod::Proportional &&

@@ -34,6 +34,11 @@ public:
     // 무동작이다.
     virtual void Seek(double position) noexcept = 0;
 
+    // 멈추고 재생하는 구간의 처음이나 끝으로 간다. 구간이 전체가 아니면 0이나 1이 아니다.
+    // CanSeek이 거짓이면 무동작이다.
+    virtual void ToStart() noexcept = 0;
+    virtual void ToEnd() noexcept = 0;
+
     // 자리를 보이는 글이다(예: "0.46 / 1.10 s"). 보일 것이 없으면 빈 글이다.
     virtual Text PositionText() const noexcept = 0;
     // 그 글의 툴팁이다. 없으면 빈 글이다.

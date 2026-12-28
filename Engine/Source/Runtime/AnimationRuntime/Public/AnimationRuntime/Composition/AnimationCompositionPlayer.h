@@ -133,6 +133,10 @@ public:
     // 실패.
     Result<void> CollectSources(Array<AnimationCompositionPlaySource>& out) const noexcept;
 
+    // 재생 하나의 자료다. 끝난 재생이면 비어 있다.
+    Optional<AnimationCompositionPlaySource>
+    FindSource(AnimationCompositionHandle handle) const noexcept;
+
     // 끝나지 않은 재생의 핸들을 시작한 순서로 out에 담는다. out은 시작할 때 비운다. 오류: 할당
     // 실패.
     Result<void> CollectHandles(Array<AnimationCompositionHandle>& out) const noexcept;

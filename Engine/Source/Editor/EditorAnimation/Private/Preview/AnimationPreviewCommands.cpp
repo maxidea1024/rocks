@@ -301,10 +301,10 @@ ui::CommandAction ActionOf(const ControlRef& weak, Command command) noexcept {
     }
     case Command::ToStart:
         return SeekAction(weak,
-                          [](AnimationPreviewTimeline& timeline) noexcept { timeline.Seek(0.0); });
+                          [](AnimationPreviewTimeline& timeline) noexcept { timeline.ToStart(); });
     case Command::ToEnd:
         return SeekAction(weak,
-                          [](AnimationPreviewTimeline& timeline) noexcept { timeline.Seek(1.0); });
+                          [](AnimationPreviewTimeline& timeline) noexcept { timeline.ToEnd(); });
     case Command::Loop:
         return LoopAction(weak);
     case Command::RootMotionLoopAndReset:
