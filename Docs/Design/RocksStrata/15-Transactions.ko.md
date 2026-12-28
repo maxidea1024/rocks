@@ -242,7 +242,7 @@ UE 근거: `UTransBuffer::OnObjectsReinstanced`(`Editor/UnrealEd/Private/EditorT
 
 1. **`CaptureForRecord(object, ObjectCapture&)`.** 15.14절 1과 같은 내용을 뜬다. 열린 편집·적용·추적기 콜백 안에서도 뜬다. 추적기가 있는데 패키지가 없는 객체면 사본을 비우고 성공한다.
 2. **`ObjectCapture::DropField(field)`.** 바뀌지 않은 필드를 버린다. 남은 필드가 없으면 사본이 빈다.
-3. **`RecordCaptured(id, captures)`.** 빈 것을 뺀 사본들을 "되돌릴 쪽" 값 단계 하나로 묶어 열린 Transaction의 맨 앞에 넣는다. 참조는 15.4절 규칙으로 다시 고정하고, 패키지는 뜬 때의 저장 상태로 적은 뒤 dirty로 둔다. 이미 적힌 패키지는 그대로 둔다. 관찰자는 부르지 않는다. 부르기 전에 `ShareFirstPackages`로 같은 패키지의 사본들이 맨 앞 사본의 저장 상태를 갖게 한다. 열린 Transaction의 번호가 id와 다르면 `InvalidArgument`, 확보한 구조 단계 자리가 남았으면 Busy다. 실패하면 기록부와 사본이 그대로다.
+3. **`RecordCaptured(id, captures)`.** 빈 것을 뺀 사본들을 "되돌릴 쪽" 값 단계 하나로 묶어 열린 Transaction의 맨 앞에 넣는다. 참조는 15.4절 규칙으로 다시 고정하고, 패키지는 뜬 때의 저장 상태로 적은 뒤 dirty로 둔다. 이미 적힌 패키지는 그대로 둔다. 관찰자는 부르지 않는다. 부르기 전에 `ShareFirstPackages`로 같은 패키지의 사본들이 그 패키지의 맨 앞 상태(열린 Transaction이 적은 것, 없으면 맨 앞 사본의 것)를 갖게 한다. 열린 Transaction의 번호가 id와 다르면 `InvalidArgument`, 확보한 구조 단계 자리가 남았으면 Busy다. 실패하면 기록부와 사본이 그대로다.
 4. **`RevertCaptured(captures, title, othersChanged)`.** 사본들을 기록 없이 객체에 되쓴다. 목록에 없는 Transaction 하나를 되돌리는 방향으로 적용하므로 통지와 dirty는 실행 취소와 같다. `othersChanged`가 참이면(뜨지 못한 변경이 남음) 패키지를 모두 dirty로 둔다. 적용을 시작하지 못하면 객체와 사본이 그대로다.
 5. **`HoldOpen(id)`·`HoldRefused()`·`ReleaseHold()`.** 남의 코드를 Transaction 안에서 부르는 동안 그것을 붙잡는다. 깊이 1의 `End`와 모든 `Cancel`이 Busy이고, 거절했는지를 기억한다. 겹쳐 연 범위의 `End`는 된다.
 6. **`CollectOpenFields(out)`.** 열린 Transaction의 확정된 값 기록이 담은 (객체, 필드) 목록이다.

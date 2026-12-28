@@ -39,18 +39,27 @@ Result<void> TransactionHistory::CaptureForRecord(ObjectHandle object,
     return CaptureInto(object, capture);
 }
 
-Result<void> TransactionHistory::ShareFirstPackages(Allocator& allocator,
-                                                    Span<ObjectCapture> captures) noexcept {
-    HashMap<AssetId, usize, SeededHash<AssetId>> firsts(allocator);
-    for (usize index = 0; index < captures.Size(); ++index) {
-        ObjectCapture& capture = captures[index];
+Result<void> TransactionHistory::ShareFirstPackages(Span<ObjectCapture> captures) const noexcept {
+    HashMap<AssetId, TransactionPackage, SeededHash<AssetId>> firsts(allocator_);
+    if (depth_ > 0) {
+        // 뜨기는 패키지를 dirty로 만들지 않으므로 기록된 상태가 어느 사본의 상태보다 늦지 않다.
+        for (const TransactionPackage& record :
+             transactions_[transactions_.Size() - 1]->packages_) {
+            if (auto added = firsts.Insert(record.package, record); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+    }
+
+    for (ObjectCapture& capture : captures) {
         if (capture.IsEmpty() || !capture.hasPackage_) {
             continue;
         }
 
-        if (const usize* first = firsts.Find(capture.package_.package)) {
-            capture.package_ = captures[*first].package_;
-        } else if (auto added = firsts.Insert(capture.package_.package, index); !added) {
+        const AssetId package = capture.package_.package;
+        if (const TransactionPackage* first = firsts.Find(package)) {
+            capture.package_ = *first;
+        } else if (auto added = firsts.Insert(package, capture.package_); !added) {
             return Result<void>::Failure(added.Error());
         }
     }

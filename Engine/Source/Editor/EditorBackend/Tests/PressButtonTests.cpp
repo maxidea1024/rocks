@@ -484,16 +484,11 @@ TEST(PressButton_InnerEditWithTheSameFinalValue) {
     }
 }
 
-// 읽기만 한 객체가 처음 뜬 깨끗한 상태를 쥐고 버려져도, 실패한 누르기의 패키지는 깨끗하게 돌아간다.
+// 실패한 누르기의 패키지는 누르기 전 상태로 돌아간다. 그 상태를 아는 것이 읽기만 해 버려지는
+// 사본이든, 기록된 편집뿐이든 같다. 누르기 전에 dirty였으면 dirty로 남는다.
 TEST(PressButton_FirstPackageStateIsKept) {
-    SystemAllocator allocator;
-    PressBench bench(allocator);
-    REQUIRE(bench.Start());
-    REQUIRE(bench.tracker.Assign(bench.nest, TestPackageId(ButtonPackage)));
-    REQUIRE(bench.OnClear(bench.outside, [](PressBench& self) noexcept {
-        // nest는 읽기만 한다. 새로 만든(뜨지 않는) 객체의 편집이 같은 패키지를 dirty로 만든 뒤
-        // second를 처음 빌린다.
-        (void)self.NestCount();
+    // 새로 만든(뜨지 않는) 객체의 편집이 패키지를 dirty로 만든 뒤 second를 처음 빌린다.
+    static constexpr auto EditThenBorrow = [](PressBench& self) noexcept {
         auto made = self.registry.NewObject<EditorButtonTarget>(self.access,
                                                                 TypeIdOf<EditorButtonTarget>());
         if (made) {
@@ -505,11 +500,29 @@ TEST(PressButton_FirstPackageStateIsKept) {
         CHECK(self.Dirty(ButtonPackage));
         self.SetPresses(self.second, 40);
         (void)EditorScriptScope::RefuseChange(self.registry, ErrorCode::Unsupported);
-    }));
-    const ButtonPressResult pressed = bench.Press("Clear", bench.outside);
-    CHECK(pressed.command.error == ErrorCode::Unsupported && pressed.reverted);
-    CHECK(bench.Untouched());
-    CHECK(!bench.Dirty(ButtonPackage));
+    };
+    const PressBench::Action actions[] = {
+        [](PressBench& self) noexcept {
+            (void)self.NestCount();
+            EditThenBorrow(self);
+        },
+        [](PressBench& self) noexcept { EditThenBorrow(self); },
+    };
+    const bool states[] = {false, true};
+    for (const PressBench::Action action : actions) {
+        for (const bool dirty : states) {
+            SystemAllocator allocator;
+            PressBench bench(allocator);
+            REQUIRE(bench.Start());
+            REQUIRE(bench.tracker.Assign(bench.nest, TestPackageId(ButtonPackage)));
+            bench.tracker.SetDirty(TestPackageId(ButtonPackage), dirty);
+            REQUIRE(bench.OnClear(bench.outside, action));
+            const ButtonPressResult pressed = bench.Press("Clear", bench.outside);
+            CHECK(pressed.command.error == ErrorCode::Unsupported && pressed.reverted);
+            CHECK(bench.Untouched());
+            CHECK(bench.Dirty(ButtonPackage) == dirty);
+        }
+    }
 }
 
 // 함수가 부른 쪽의 대상 목록을 바꿔도 처음 받은 객체를 누른다(선택 목록을 그대로 넘기는 경우).
