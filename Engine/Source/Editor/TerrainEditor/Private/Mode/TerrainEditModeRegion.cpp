@@ -487,6 +487,10 @@ TerrainEditMode::EditCommandState(editor::EditorModeEdit edit) const noexcept {
         return SplineCommandState(edit);
     }
 
+    if (kind_ == TerrainToolKind::ScriptBrush) {
+        return editor::EditorModeEditState::Skip; // 고른 brush는 레벨 편집기가 다룬다
+    }
+
     switch (edit) {
     case editor::EditorModeEdit::Cut:
         return editor::EditorModeEditState::Halt;

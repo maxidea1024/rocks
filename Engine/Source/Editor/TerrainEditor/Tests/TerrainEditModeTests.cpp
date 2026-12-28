@@ -810,8 +810,10 @@ TEST(TerrainEditMode_Commands) {
     CHECK(press(input::Key::Period) && mode.Tool() == TerrainToolKind::Delete);
     CHECK(press(input::Key::Period) && mode.Tool() == TerrainToolKind::Resize);
     CHECK(press(input::Key::Period) && mode.Tool() == TerrainToolKind::Splines);
+    CHECK(press(input::Key::Period) && mode.Tool() == TerrainToolKind::ScriptBrush);
     // 끝에서 멈춘다.
-    CHECK(press(input::Key::Period) && mode.Tool() == TerrainToolKind::Splines);
+    CHECK(press(input::Key::Period) && mode.Tool() == TerrainToolKind::ScriptBrush);
+    CHECK(press(input::Key::Comma) && mode.Tool() == TerrainToolKind::Splines);
     CHECK(press(input::Key::Comma) && mode.Tool() == TerrainToolKind::Resize);
     CHECK(press(input::Key::Comma) && mode.Tool() == TerrainToolKind::Delete);
     CHECK(press(input::Key::Comma) && mode.Tool() == TerrainToolKind::Add);

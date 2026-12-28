@@ -108,6 +108,17 @@ TerrainEditorBrushes::Member* TerrainEditorBrushes::FindMember(const Guid& terra
     return nullptr;
 }
 
+const TerrainEditorBrushes::Member*
+TerrainEditorBrushes::FindMember(const Guid& terrainGuid) const noexcept {
+    for (const Member& member : members_) {
+        if (member.terrainGuid == terrainGuid) {
+            return &member;
+        }
+    }
+
+    return nullptr;
+}
+
 TerrainEditorBrushes::Stage* TerrainEditorBrushes::FindStage(Member& member,
                                                              const Guid& layer) noexcept {
     for (Stage& stage : member.stages) {
@@ -323,6 +334,7 @@ bool TerrainEditorBrushes::Advance() noexcept {
 
     MarkModifiedTerrainProxies(world_, history_);
     SetPending(isRequested || IsBusy());
+    NoteStatus();
     return isRequested;
 }
 
@@ -384,6 +396,66 @@ void TerrainEditorBrushes::RequestAll() noexcept {
     }
 }
 
+void TerrainEditorBrushes::RequestStage(const Guid& terrainGuid, const Guid& layer) noexcept {
+    Member* const member = FindMember(terrainGuid);
+    Stage* const stage = member != nullptr ? FindStage(*member, layer) : nullptr;
+    if (member != nullptr) {
+        member->retriesFailure = member->failure != ErrorCode::None;
+    }
+
+    if (stage != nullptr) {
+        stage->hold = stage->hold == Hold::Device ? Hold::Device : Hold::None;
+        stage->toldError = ErrorCode::None;
+        stage->isRequested = true;
+        ClearFailure(terrainGuid, layer);
+        NoteStatus();
+    }
+}
+
+// --- 보이는 상태
+
+TerrainBrushStageStatus TerrainEditorBrushes::StageStatus(const Member& member,
+                                                          const Stage& stage) const noexcept {
+    // 상태를 읽지 못한 지형의 단은 낡았는지도 모른다.
+    if (member.failure != ErrorCode::None ||
+        FindFailure(member.terrainGuid, stage.layer) != nullptr) {
+        return TerrainBrushStageStatus::Failed;
+    }
+
+    const bool isRunning = run_.phase != Phase::Idle &&
+                           run_.work.TerrainGuid() == member.terrainGuid &&
+                           run_.work.Layer() == stage.layer;
+    return isRunning || stage.stale != TerrainMergeKind::None || stage.isRequested
+               ? TerrainBrushStageStatus::Updating
+               : TerrainBrushStageStatus::Current;
+}
+
+TerrainBrushStageStatus TerrainEditorBrushes::StatusOf(const Guid& terrainGuid,
+                                                       const Guid& layer) const noexcept {
+    if (const Member* const member = FindMember(terrainGuid)) {
+        for (const Stage& stage : member->stages) {
+            if (stage.layer == layer) {
+                return StageStatus(*member, stage);
+            }
+        }
+    }
+
+    return TerrainBrushStageStatus::Current;
+}
+
+void TerrainEditorBrushes::NoteStatus() noexcept {
+    bool isChanged = false;
+    for (Member& member : members_) {
+        for (Stage& stage : member.stages) {
+            const TerrainBrushStageStatus now = StageStatus(member, stage);
+            isChanged = isChanged || now != stage.shown;
+            stage.shown = now;
+        }
+    }
+
+    statusSerial_ += isChanged ? 1 : 0;
+}
+
 void TerrainEditorBrushes::RunCommands() noexcept {
     if (const uint32 updates = terrain::ConsoleUpdateBrushesSerial(); updates != updateSerial_) {
         updateSerial_ = updates;
@@ -397,6 +469,7 @@ void TerrainEditorBrushes::RetryFailed() noexcept {
         for (Stage& stage : member.stages) {
             stage.hold = stage.hold == Hold::Device ? Hold::Device : Hold::None;
             stage.toldError = ErrorCode::None;
+            ClearFailure(member.terrainGuid, stage.layer);
         }
     }
 
@@ -421,6 +494,7 @@ void TerrainEditorBrushes::Cancel() noexcept {
     DropRun(true);
     ReleaseTargets();
     SetPending(false);
+    NoteStatus();
 }
 
 void TerrainEditorBrushes::Clear() noexcept {
@@ -428,6 +502,7 @@ void TerrainEditorBrushes::Clear() noexcept {
     members_.Clear();
     brushes_.Clear();
     failures_.Clear();
+    ++statusSerial_;
     next_ = 0;
     brushSerial_ = 0;
     lostGroups_ = 0;

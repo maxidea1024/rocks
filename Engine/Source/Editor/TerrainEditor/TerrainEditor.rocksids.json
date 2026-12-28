@@ -500,6 +500,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainToolSettings::scriptBrush",
+      "id": "8a3fdec77ada4018a1698fe0b10a8ce0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainToolSettings::sculpt",
       "id": "5f24f069a7204520b06d6e234aabd9a4",
       "aliases": [],

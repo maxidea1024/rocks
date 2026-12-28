@@ -52,12 +52,17 @@ Result<SharedPtr<ui::Button>> MakeTerrainLayerIconButton(Allocator& allocator,
     return made ? Move(button) : Made::Failure(made.Error());
 }
 
-Result<void> SetTerrainLayerButtonIcon(ui::Button& button, ui::VectorImageKey icon) noexcept {
+Result<void> SetTerrainLayerButtonIcon(ui::Button& button, ui::VectorImageKey icon,
+                                       float opacity) noexcept {
     ui::Frame* image =
         button.ChildCount() == 1 ? ui::ElementCast<ui::Frame>(button.ChildAt(0)) : nullptr;
-    return image != nullptr
-               ? image->SetStyleBrush(ui::StyleBrush::SvgForeground(icon, LayerButtonIcon))
-               : Result<void>::Failure(ErrorCode::InvalidArgument);
+    if (image == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ui::StyleBrush brush = ui::StyleBrush::SvgForeground(icon, LayerButtonIcon);
+    brush.opacity = opacity;
+    return image->SetStyleBrush(brush);
 }
 
 } // namespace rocks

@@ -31,6 +31,9 @@ constexpr TextLiteral EditBlockLayerSplines =
     Loc("TerrainEditor.Blocked.LayerSplines", "This layer is reserved for Terrain Splines.");
 constexpr TextLiteral EditBlockLayerUnsupported = Loc(
     "TerrainEditor.Blocked.LayerUnsupported", "This layer's type doesn't support direct editing.");
+constexpr TextLiteral EditBlockLayerRefusesBrushes =
+    Loc("TerrainEditor.Blocked.LayerRefusesBrushes",
+        "This layer's type doesn't support script brushes.");
 constexpr TextLiteral EditBlockSplinesHidden =
     Loc("TerrainEditor.Blocked.SplinesHidden",
         "The Splines edit layer of this terrain is hidden. Show it to edit splines.");
@@ -289,6 +292,12 @@ constexpr TextLiteral SplinesToolTipText =
         "Create a Terrain Spline to carve your terrain, modify blendmasks and deform meshes into "
         "roads and other linear features. The settings of the selected points and segments are in "
         "the Inspector.");
+constexpr TextLiteral ScriptBrushToolNameText =
+    Loc("TerrainEditor.Tool.ScriptBrush", "Script Brush");
+constexpr TextLiteral ScriptBrushToolTipText =
+    Loc("TerrainEditor.Tool.ScriptBrush.Description",
+        "Place script brushes that change the selected edit layer. Choose a brush class, then "
+        "click the terrain.");
 constexpr TextLiteral SculptToolNameText = Loc("TerrainEditor.Tool.Sculpt", "Sculpt");
 constexpr TextLiteral SculptToolTipText =
     Loc("TerrainEditor.Tool.Sculpt.Description",
@@ -387,6 +396,8 @@ Text TerrainEditBlockText(TerrainEditBlock block) noexcept {
         return Text(EditBlockLayerSplines);
     case TerrainEditBlock::LayerUnsupported:
         return Text(EditBlockLayerUnsupported);
+    case TerrainEditBlock::LayerRefusesBrushes:
+        return Text(EditBlockLayerRefusesBrushes);
     case TerrainEditBlock::SplinesHidden:
         return Text(EditBlockSplinesHidden);
     case TerrainEditBlock::SplinesLocked:
@@ -713,6 +724,8 @@ Text TerrainToolName(TerrainToolKind kind) noexcept {
         return Text(ResizeToolNameText);
     case TerrainToolKind::Splines:
         return Text(SplinesToolNameText);
+    case TerrainToolKind::ScriptBrush:
+        return Text(ScriptBrushToolNameText);
     case TerrainToolKind::Sculpt:
         return Text(SculptToolNameText);
     case TerrainToolKind::Erase:
@@ -768,6 +781,8 @@ Text TerrainToolDescription(TerrainToolKind kind) noexcept {
         return Text(ResizeToolTipText);
     case TerrainToolKind::Splines:
         return Text(SplinesToolTipText);
+    case TerrainToolKind::ScriptBrush:
+        return Text(ScriptBrushToolTipText);
     case TerrainToolKind::Sculpt:
         return Text(SculptToolTipText);
     case TerrainToolKind::Erase:

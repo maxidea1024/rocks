@@ -564,6 +564,15 @@ Result<void> TerrainToolDocument::PlaceResize(int32 quads, int32 sections,
         }));
 }
 
+Result<void> TerrainToolDocument::PlaceScriptBrush(ClassRef<TerrainBrush> brush) noexcept {
+    return Place(Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+        [brush](TerrainToolSettings& settings) noexcept {
+            const bool isChanged = !(settings.scriptBrush.Id() == brush.Id());
+            settings.scriptBrush = brush;
+            return isChanged;
+        }));
+}
+
 Result<void>
 TerrainToolDocument::Place(const Delegate<bool(TerrainToolSettings&)>& apply) noexcept {
     // 빌린 것을 먼저 놓고 구간을 닫는다. 닫을 때 가는 알림이 설정을 읽는다.

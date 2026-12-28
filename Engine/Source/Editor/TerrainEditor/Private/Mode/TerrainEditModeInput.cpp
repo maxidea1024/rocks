@@ -85,6 +85,10 @@ bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
         return false; // 패널과 gizmo만 쓴다. 누름은 선택으로 간다(UE)
     }
 
+    if (kind_ == TerrainToolKind::ScriptBrush) {
+        return PressScriptBrush(*projection, pointer.pixel);
+    }
+
     const TerrainEditBlock block = Block();
     if (block != TerrainEditBlock::None && !IsTerrainToolBlock(block)) {
         return false;
@@ -399,7 +403,8 @@ bool TerrainEditMode::NeedsTick() const noexcept {
         return true;
     }
 
-    if (HasChangedPackages() || HasChangedPreviews() || stopsSplineDrag_) {
+    if (HasChangedPackages() || HasChangedPreviews() || HasChangedScriptBrushes() ||
+        stopsSplineDrag_) {
         return true;
     }
 
@@ -441,6 +446,10 @@ void TerrainEditMode::Tick(editor::EditorViewportView& view, double seconds) noe
     if (HasChangedPreviews()) {
         shownPreviews_ = !shownPreviews_;
         modes_.RequestUpdate();
+    }
+
+    if (HasChangedScriptBrushes()) {
+        NoteScriptBrushes();
     }
 
     UpdateImport();
@@ -574,7 +583,8 @@ Optional<input::MouseCursor> TerrainEditMode::RampCursor(const editor::EditorVie
 }
 
 bool TerrainEditMode::UsesTransformGizmo() const noexcept {
-    return false;
+    // 함께 고른 지형까지 움직이지 않게 한다.
+    return kind_ == TerrainToolKind::ScriptBrush && SelectsOnlyScriptBrushes();
 }
 
 editor::EditorViewportGizmoTarget* TerrainEditMode::GizmoTarget() noexcept {
@@ -604,7 +614,7 @@ bool TerrainEditMode::AllowsSelection(ObjectHandle actor) const noexcept {
     // Mirror의 누름은 아무것도 고르지 않고, Splines의 누름은 spline을 고른다(UE
     // IsSelectionAllowed).
     return kind_ != TerrainToolKind::Mirror && kind_ != TerrainToolKind::Splines &&
-           !(TerrainGuidOf(actor) == Guid{});
+           (!(TerrainGuidOf(actor) == Guid{}) || IsScriptBrush(actor));
 }
 
 SharedPtr<const ui::CommandList> TerrainEditMode::Commands() const noexcept {

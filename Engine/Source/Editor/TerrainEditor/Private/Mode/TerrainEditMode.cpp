@@ -214,6 +214,11 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
         return made;
     }
 
+    levelDocument_ = &level;
+    if (auto made = MakeScriptBrushes(); !made) {
+        return made;
+    }
+
     auto stroke = UniquePtr<TerrainToolStroke>::TryMake(allocator_, *target_);
     if (!stroke) {
         return Result<void>::Failure(stroke.Error());
@@ -226,7 +231,6 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     }
 
     brush_ = Move(brush.Value());
-    levelDocument_ = &level;
     if (auto listening = Listen(); !listening) {
         return listening;
     }
@@ -396,6 +400,8 @@ void TerrainEditMode::Stop() noexcept {
     layerList_.Reset();
     newLayers_.Reset();
     layers_.Reset();
+    scriptBrushList_.Reset();
+    scriptBrushes_.Reset();
     editLayerList_.Reset();
     editLayers_.Reset();
     splineDrag_.Reset();
@@ -506,6 +512,7 @@ TerrainTool* TerrainEditMode::ActiveTool() noexcept {
     case TerrainToolKind::ImportExport:
     case TerrainToolKind::Resize:
     case TerrainToolKind::Splines:
+    case TerrainToolKind::ScriptBrush:
     case TerrainToolKind::Sculpt:
     case TerrainToolKind::Erase:
     case TerrainToolKind::Smooth:
@@ -571,6 +578,10 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
     const bool wasSplines = kind_ == TerrainToolKind::Splines;
     if (wasSplines) {
         LeaveSplines();
+    }
+
+    if (kind_ == TerrainToolKind::ScriptBrush && kind != TerrainToolKind::ScriptBrush) {
+        ReleaseScriptBrushes();
     }
 
     kind_ = kind;
@@ -687,6 +698,10 @@ TerrainEditBlock TerrainEditMode::Block() const noexcept {
 
     if (kind_ == TerrainToolKind::Splines) {
         return TerrainSplineLayerBlock(*target_);
+    }
+
+    if (kind_ == TerrainToolKind::ScriptBrush) {
+        return ScriptBrushBlock();
     }
 
     if (!UsesBrush()) {

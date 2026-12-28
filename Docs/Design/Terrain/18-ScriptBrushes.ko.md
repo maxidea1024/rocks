@@ -1,6 +1,6 @@
 # 지형 — 18. 스크립트 brush(TN15s)
 
-[지형 설계](README.ko.md)의 일부. 앞 장: [17. render target](17-RenderTargets.ko.md). Sparks로 render target에 그리는 함수는 [Render target 텍스처 13장](../RenderTargetTexture/07-Sparks.ko.md), 편집 World에서 스크립트를 부르는 구간은 [ScriptRuntime 55장](../ScriptRuntime/55-EI13.ko.md)이다. 상태: 설계 확정(교차 검증 반영 — 18.13절), s1–s4 작성(아직 빌드하지 않음).
+[지형 설계](README.ko.md)의 일부. 앞 장: [17. render target](17-RenderTargets.ko.md). Sparks로 render target에 그리는 함수는 [Render target 텍스처 13장](../RenderTargetTexture/07-Sparks.ko.md), 편집 World에서 스크립트를 부르는 구간은 [ScriptRuntime 55장](../ScriptRuntime/55-EI13.ko.md)이다. 상태: 설계 확정(교차 검증 반영 — 18.13절), s1–s5 작성(아직 빌드하지 않음).
 
 ## 18.1 하는 일
 
@@ -157,7 +157,7 @@ class RaiseBrush : TerrainBrush {
 - **붓을 누르는 동안.** 병합은 임시 값으로 프레임마다 따라온다. 손을 떼면 단이 돌고 맞는 값이 된다. brush나 지형을 gizmo로 끄는 동안도 같다: 놓은 뒤에 돈다.
 - **위의 단.** 아래 단의 값이 바뀌면 위 단의 입력 해시가 달라져 저절로 낡는다. 결과가 같으면 거기서 멈춘다.
 - **실패.** fault, 거절된 그리기, `Input()`에 그리기, NaN이나 무한대, 읽기 실패는 단의 실패다. 앞의 좋은 결과가 남고 낡음도 남는다. brush의 이름과 까닭을 한 번 알린다. brush의 상태가 바뀌거나, 갱신을 요청받거나, 프로그램을 다시 불러오면 다시 해 본다. 입력만 바뀐 것으로는 다시 하지 않는다. 장치를 잃어 버려진 묶음은 알리지 않고 다시 한다. 세 번 다시 해도 잃으면 연결을 새로 이을 때까지 기다린다. 패치의 텍스처를 기다리는 것처럼 입력을 만들지 못한 단은 그 텍스처나 병합이 바뀌면 다시 한다.
-- **실패를 거두는 때.** brush를 되돌려 앞의 결과가 다시 맞으면 실패도 목록에서 사라진다. 같은 brush가 같은 까닭으로 또 실패한 것은, 그 사이에 성공하거나 사용자가 다시 해 보게 하지 않았으면 알리지 않는다. 입력을 만들지 못하는 단은 병합마다, 스스로 바뀌는 brush는 프레임마다 다시 해 본다. 상태를 읽지 못한 지형도 갱신을 요청받으면 다시 읽는다.
+- **실패를 거두는 때.** brush를 되돌려 앞의 결과가 다시 맞으면 실패도 목록에서 사라진다. 다시 그리는 동안에는 남아 있고, 성공하거나 사용자가 다시 해 보게 하면 없어진다. 같은 brush가 같은 까닭으로 또 실패한 것은, 그 사이에 성공하거나 사용자가 다시 해 보게 하지 않았으면 알리지 않는다. 입력을 만들지 못하는 단은 병합마다, 스스로 바뀌는 brush는 프레임마다 다시 해 본다. 상태를 읽지 못한 지형도 갱신을 요청받으면 다시 읽는다.
 - **막힌 병합.** 이미 예약한 병합은 다시 예약하지 않는다. 막히거나 실패한 병합의 예약은 남아 있다.
 - **저장.** 낡은 종류를 행에 적는다(18.5절 `staleInputs`, `staleStates`). 다시 열면 이어서 돈다. 맞는 값이 되면 레벨이 바뀐 것으로 표시된다.
 - **쿠킹**은 낡은 행이 있는 지형을 남은 병합처럼 거절한다(`TerrainComponentDataCooker`). 까닭에 "에디터에서 레벨을 열어 brush가 끝난 뒤 저장하라"와 layer의 GUID를 적는다. 쿠킹은 brush의 상태를 다시 계산하지 않는다. 스크립트가 돌아야 알 수 있는 값이 있어서다.
@@ -222,11 +222,48 @@ class RaiseBrush : TerrainBrush {
 
 자리와 순서는 UE 그대로다. 이름은 "Script Brush"다.
 
-- **도구** `ScriptBrush`: Manage 모드의 끝. 칸은 brush 클래스 하나(`ClassRef`, 추상이 아닌 `TerrainBrush` 파생)다. 지형을 누르면 그 자리에 Actor를 만들고(이름은 "<지형>_<클래스>"), 고르고, 클래스 칸을 비운다. undo 하나다. 이 도구에서는 이동 gizmo를 쓴다. 나가면 선택을 푼다. 고른 layer가 brush를 받지 않으면 칸을 끄고 까닭을 보인다.
-- **목록** "Edit Layer Script Brushes": 고른 edit layer의 brush. 눈, 이름, 토글 셋, 상태 표시(그리는 중, 낡음, 실패)다. 누르기, 끌기, 메뉴는 18.2절 11과 같고 메뉴에 Update를 더한다. brush를 받지 않는 layer면 까닭을 보인다.
-- **edit layer 메뉴**의 Brushes 묶음: Assign Existing Brush.
-- **Inspector**: `terrain`과 `editLayer`는 패치의 행과 같은 것을 쓴다(15.11절). `order`는 보이지 않는다. Update 단추를 둔다.
-- 단이 1초 넘게 걸리면(첫 셰이더 컴파일) 알림 자리에 "Updating script brushes"를 보인다.
+### 18.10.1 도구
+
+- `ScriptBrush`는 Manage 탭의 끝이다. 칸은 brush 클래스 하나(`ClassRef<TerrainBrush>`, 추상이 아닌 파생)다. 사용자 설정에 저장하지 않는다.
+- 클래스를 고르고 지형을 왼쪽으로 누르면 그 자리에 Actor를 만든다. 지형의 주인과 같은 레벨이고, 회전은 0, 이름은 "<지형>_<클래스>"다. 그 brush를 고르고 클래스 칸을 비운다. undo 하나다.
+- 클래스가 비었거나 누른 곳에 지형이 없으면 누름은 보통의 선택이다. 그래서 놓은 brush를 눌러 고를 수 있다. 클래스를 고른 동안은 모드가 누름을 gizmo보다 먼저 받는다. gizmo 위를 눌러도 새 brush를 놓는다.
+- `ReceivePlaced`를 부른 뒤에도 바꾸는 종류가 없으면 만든 것을 되돌리고 까닭을 보인다.
+- 고른 layer가 brush를 받지 않거나 잠겼으면 칸을 끄고 까닭을 보인다. 레벨을 고칠 수 없을 때도 같다. 패널에서 이 칸의 묶음은 "Script Brush"다.
+- brush만 골랐을 때 레벨의 이동 gizmo를 쓴다. 지형이 함께 선택되어 있으면 쓰지 않는다. 이 도구에서 Delete 같은 편집 명령은 레벨 편집기의 것이다.
+- brush는 Mirror와 Splines를 뺀 모든 도구에서 고를 수 있다. 도구를 나가면 brush의 선택을 푼다.
+
+### 18.10.2 목록
+
+"Edit Layer Script Brushes"는 고른 edit layer의 brush를 그리는 차례로 보인다. 맨 위가 처음 그리는 brush다. edit layer 목록이 보이는 도구에서 그 아래에 있다. brush를 받지 않는 layer면 까닭 하나만 보인다. 받는데 brush가 없으면 없다는 안내를 보인다.
+
+| 칸 | 하는 일 |
+| --- | --- |
+| 눈 | 보임 |
+| 이름 | Actor의 이름 |
+| 상태 | 갱신 중(그리는 중이거나 차례를 기다림), 실패, 막힘(같은 layer의 다른 brush가 실패해 단 전체가 앞 결과로 남음), 없는 칠 layer를 가리킴. 맞으면 비어 있다. 실패의 툴팁은 까닭과 "앞 결과가 남아 있음"이다. 숨긴 brush는 상태가 없다 |
+| 토글 셋 | 높이, 칠 layer, 구멍을 바꾸는지 |
+
+- 줄을 누르면 `ScriptBrush` 도구가 되고 그 brush만 선택된다. 선택된 brush의 줄이 강조된다.
+- 끌면 차례가 바뀐다. edit layer 목록의 줄에 놓으면 그 layer의 끝으로 옮기고 그 layer를 고른다. 같은 layer나 brush를 받지 않는 layer에는 놓을 수 없다. 잠긴 layer의 brush는 끌 수 없고, 잠긴 layer에 놓을 수도 없다.
+- 메뉴는 Show Only Selected, Hide Selected나 Show Selected, Update, Duplicate, Remove다. 메뉴를 연 줄 하나에 듣는다. Update는 그 brush가 있는 단을 다시 그리고, 실패해 멈춘 것도 다시 해 본다. 저장할 것이 없으므로 undo에 남지 않는다.
+- Duplicate는 Actor를 통째로 복제한다(하위 객체 포함). 편집기의 Actor 복제 기능 위에 만든다.
+- edit layer 목록의 메뉴에는 Brushes 묶음이 있다. Assign Existing Brush의 하위 메뉴에 같은 레벨의 붙지 않은 brush가 나온다. 붙은 곳의 지형이나 layer가 사라진 brush도 든다. 붙일 것이 없거나 layer가 받지 않으면 꺼진 "None" 하나고 툴팁이 까닭이다.
+
+잠긴 layer에서는 놓기, 붙이기, 차례 바꾸기, 떼기를 거절하고 까닭을 보인다. 보임과 토글, Update는 된다. UE는 목록의 끌기만 막는다. Rocks는 layer가 가진 brush의 목록을 바꾸는 조작을 모두 막는다.
+
+### 18.10.3 Inspector
+
+`TerrainBrush`의 배치는 이렇다. `editLayer`는 고른 brush 모두가 가리키는 지형에서 brush를 받는 layer의 목록이다(15.11절의 패치 행과 같다). `order`는 보이지 않는다. "Settings" 묶음에 `Update Terrain` 단추를 둔다. 편집 World 밖(prefab 원형)에서는 단추가 꺼진다.
+
+### 18.10.4 알림
+
+지형 모드의 알림 자리(15.11절)에서 패치의 알림 아래에 상자 하나를 둔다. 여럿이면 앞의 것을 보인다.
+
+1. 실패한 단: 실패가 하나면 brush의 이름과 까닭, 여럿이면 수. 앞 결과가 남아 있음을 함께 알린다.
+2. 단 하나가 1초 넘게 걸림(첫 셰이더 컴파일): "Updating script brushes".
+3. 붙지 않은 brush의 수.
+
+모드는 `TerrainEditorBrushes`의 상태 번호(`StatusSerial`)와 지금 시각으로 패널을 다시 읽을 때를 정한다. 시험은 시각을 준다.
 
 ## 18.11 만드는 것과 단계
 

@@ -5,7 +5,6 @@
 
 #include "../TerrainToolsLog.h"
 #include "../World/TerrainWorldNames.h"
-#include "TerrainScriptBrushChange.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
@@ -16,6 +15,7 @@
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/ScriptBrush/TerrainScriptBrushBinding.h>
+#include <TerrainTools/ScriptBrush/TerrainScriptBrushChange.h>
 #include <TerrainTools/ScriptBrush/TerrainScriptBrushPlacement.h>
 #include <World/World.h>
 

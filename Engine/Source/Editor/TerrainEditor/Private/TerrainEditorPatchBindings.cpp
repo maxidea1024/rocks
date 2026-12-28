@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainEditorBindingKey.h"
 #include "TerrainEditorLog.h"
 #include "TerrainEditorModifiedProxies.h"
 
@@ -10,14 +11,11 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
-#include <Core/Hash/TypeHash.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <Object/ObjectRegistry.h>
-#include <Terrain/Actors/Terrain.generated.h>
-#include <Terrain/Actors/Terrain.h>
 #include <Terrain/Patches/TerrainPatchComponent.generated.h>
 #include <Terrain/Patches/TerrainPatchComponent.h>
 #include <Terrain/Render/TerrainConsoleSettings.h>
@@ -249,29 +247,10 @@ void TerrainEditorPatchBindings::ReportProblems() noexcept {
     reported_ = Move(problems);
 }
 
-uint64 TerrainEditorPatchBindings::BindingKey() const noexcept {
-    const auto* const subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
-    if (subsystem == nullptr) {
-        return 0;
-    }
-
-    uint64 key = MixHash(subsystem->PatchSerial());
-    for (usize index = 0; index < subsystem->InfoCount(); ++index) {
-        const ObjectHandle owner = subsystem->InfoAt(index).Owner();
-        key = HashCombine(key, Hash<ObjectHandle>{}(owner));
-        // 주인이 로드되지 않은 지형은 layer가 없다. layer의 GUID와 종류는 바뀌지 않는다.
-        (void)world_.With<Terrain>(owner, [&key](Terrain& terrain) noexcept {
-            for (usize layer = 0; layer < terrain.editLayers.Size(); ++layer) {
-                key = HashCombine(key, Hash<ObjectHandle>{}(terrain.editLayers[layer]));
-            }
-        });
-    }
-
-    return key;
-}
-
 usize TerrainEditorPatchBindings::UnassignedCount() noexcept {
-    const uint64 key = BindingKey();
+    const auto* const subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    const uint64 key =
+        TerrainEditorBindingKey(world_, subsystem != nullptr ? subsystem->PatchSerial() : 0);
     if (countedKey_ && *countedKey_ == key) {
         return unassigned_;
     }

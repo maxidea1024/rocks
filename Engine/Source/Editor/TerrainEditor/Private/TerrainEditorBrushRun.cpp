@@ -13,6 +13,7 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Object/EditorScriptScope.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Clock.h>
 #include <Terrain/Brushes/TerrainBrush.generated.h>
 #include <Terrain/Brushes/TerrainBrush.h>
 #include <Terrain/Brushes/TerrainBrushLayer.h>
@@ -73,7 +74,6 @@ void TerrainEditorBrushes::Start() noexcept {
     Stage& stage = member.stages[stageIndex];
     const TerrainBrushStage& source = member.states.Stages()[stageIndex];
     const TerrainBrushStageState before = member.states.States()[stageIndex];
-    ClearFailure(member.terrainGuid, stage.layer);
     TerrainBrushFailure failure;
     failure.terrainGuid = member.terrainGuid;
     failure.layer = stage.layer;
@@ -126,6 +126,7 @@ void TerrainEditorBrushes::Start() noexcept {
 
         run_.state = after.Value();
         run_.phase = Phase::Drawing;
+        run_.startedAt = platform::MonotonicNanoseconds();
         return;
     }
 
@@ -431,6 +432,7 @@ bool TerrainEditorBrushes::Finish() noexcept {
 
     stage->hold = Hold::None;
     stage->toldError = ErrorCode::None;
+    ClearFailure(terrainGuid, layer);
     return stored.Value() > 0;
 }
 
@@ -472,9 +474,14 @@ void TerrainEditorBrushes::Fail(const TerrainBrushFailure& failure,
         stage->toldError = failure.error;
     }
 
-    if (auto added = failures_.TryPushBack(failure); !added) {
-        Log::Error(LogTerrainEditor, "A terrain brush problem could not be kept: {Error}",
-                   ErrorCodeName(added.Error()));
+    // 같은 실패를 되풀이하는 동안 화면은 그대로다.
+    if (!isKnown || FindFailure(failure.terrainGuid, failure.layer) == nullptr) {
+        ClearFailure(failure.terrainGuid, failure.layer);
+        ++statusSerial_;
+        if (auto added = failures_.TryPushBack(failure); !added) {
+            Log::Error(LogTerrainEditor, "A terrain brush problem could not be kept: {Error}",
+                       ErrorCodeName(added.Error()));
+        }
     }
 
     if (isKnown) {
@@ -496,11 +503,23 @@ void TerrainEditorBrushes::Fail(const TerrainBrushFailure& failure,
     }
 }
 
+const TerrainBrushFailure* TerrainEditorBrushes::FindFailure(const Guid& terrainGuid,
+                                                             const Guid& layer) const noexcept {
+    for (const TerrainBrushFailure& failure : failures_) {
+        if (failure.terrainGuid == terrainGuid && failure.layer == layer) {
+            return &failure;
+        }
+    }
+
+    return nullptr;
+}
+
 void TerrainEditorBrushes::ClearFailure(const Guid& terrainGuid, const Guid& layer) noexcept {
     for (usize index = failures_.Size(); index > 0; --index) {
         const TerrainBrushFailure& failure = failures_[index - 1];
         if (failure.terrainGuid == terrainGuid && failure.layer == layer) {
             (void)failures_.TryRemoveAt(index - 1);
+            ++statusSerial_;
         }
     }
 }

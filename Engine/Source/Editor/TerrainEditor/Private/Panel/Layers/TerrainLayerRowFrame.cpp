@@ -22,6 +22,8 @@ constexpr float LayerRowCorner = 4.0f;
 constexpr float LayerRowHoverOpacity = 0.45f;
 // 놓을 자리를 보이는 선이다.
 constexpr float LayerDropLineHeight = 2.0f;
+// 줄 안에 놓을 때 줄을 덮는 색이다.
+constexpr float LayerDropIntoOpacity = 0.35f;
 
 } // namespace
 
@@ -58,6 +60,13 @@ Result<void> TerrainLayerRowFrame::OnPaint(ui::PaintList& list, int32 layer) con
 }
 
 Result<void> TerrainLayerRowFrame::OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept {
+    if (dropsInto_) {
+        ui::StyleBrush cover = ui::StyleBrush::RoundedBox(ui::ThemeSlot::Primary, LayerRowCorner);
+        cover.opacity = LayerDropIntoOpacity;
+        return list.TryAddBrush(GetGeometry(), cover.Resolve(list.Theme(), list.ColorContext()),
+                                LinearColor{1, 1, 1, 1}, layer);
+    }
+
     if (!dropsBelow_) {
         return Result<void>::Success();
     }
@@ -140,9 +149,10 @@ void TerrainLayerRowFrame::OnPointerCaptureLost(ui::PointerSource source, uint32
 
 // --- 끌기
 
-void TerrainLayerRowFrame::SetDropsBelow(const Optional<bool>& below) noexcept {
-    if (dropsBelow_ != below) {
-        dropsBelow_ = below;
+void TerrainLayerRowFrame::ShowDropPlace(const DropPlace& place) noexcept {
+    if (dropsBelow_ != place.isBelow || dropsInto_ != place.isInto) {
+        dropsBelow_ = place.isBelow;
+        dropsInto_ = place.isInto;
         InvalidatePaint();
     }
 }
@@ -165,7 +175,7 @@ ui::DragOverReply TerrainLayerRowFrame::OnDragOver(const ui::DragEvent& event) n
         return ui::DragOverReply::Unhandled;
     }
 
-    SetDropsBelow(place.isBelow);
+    ShowDropPlace(place);
     acceptsDrag_ = true;
     if (auto* drag = ui::DragOperationCast<editor::EditorDragOperation>(event.operation.Get())) {
         drag->SetVerdict(ui::DragOverReply::Accept);
@@ -175,7 +185,7 @@ ui::DragOverReply TerrainLayerRowFrame::OnDragOver(const ui::DragEvent& event) n
 }
 
 void TerrainLayerRowFrame::OnDragLeave(const ui::DragEvent& event) noexcept {
-    SetDropsBelow({});
+    ShowDropPlace({});
     auto* drag = ui::DragOperationCast<editor::EditorDragOperation>(event.operation.Get());
     if (drag != nullptr && acceptsDrag_) {
         drag->SetVerdict(ui::DragOverReply::Unhandled);
@@ -185,7 +195,7 @@ void TerrainLayerRowFrame::OnDragLeave(const ui::DragEvent& event) noexcept {
 }
 
 bool TerrainLayerRowFrame::OnDrop(const ui::DragEvent& event) noexcept {
-    SetDropsBelow({});
+    ShowDropPlace({});
     acceptsDrag_ = false;
     if (!event.operation || !FindDropPlace(*event.operation).isAccepted) {
         return false;

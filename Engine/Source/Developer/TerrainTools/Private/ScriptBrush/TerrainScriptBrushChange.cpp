@@ -4,7 +4,6 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../World/TerrainEditItems.h"
-#include "TerrainScriptBrushChange.h"
 
 #include <Core/Containers/Span.h>
 #include <Core/Error.h>
@@ -13,6 +12,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Terrain/Brushes/TerrainBrush.generated.h>
 #include <Terrain/TerrainAllocator.h>
+#include <TerrainTools/ScriptBrush/TerrainScriptBrushChange.h>
 #include <World/EntityRef.h>
 #include <World/World.h>
 
@@ -45,6 +45,22 @@ Result<void> ScriptBrushApply(TerrainBrush& brush, const ScriptBrushWrite& write
 
     if (applied && change.marksPlaced) {
         applied = brush.MarkPlaced();
+    }
+
+    if (applied && change.isVisible) {
+        applied = brush.SetBrushVisible(*change.isVisible);
+    }
+
+    if (applied && change.affectsHeight) {
+        applied = brush.SetAffectsHeight(*change.affectsHeight);
+    }
+
+    if (applied && change.affectsWeights) {
+        applied = brush.SetAffectsWeights(*change.affectsWeights);
+    }
+
+    if (applied && change.affectsVisibility) {
+        applied = brush.SetAffectsVisibility(*change.affectsVisibility);
     }
 
     return applied;
@@ -80,6 +96,22 @@ Result<void> ScriptBrushListChanges(const TerrainBrush& brush,
 
     if (change.marksPlaced && !brush.IsPlaced()) {
         isKnown = items.Add<TerrainBrush>("isPlaced") && isKnown;
+    }
+
+    if (change.isVisible && brush.IsBrushVisible() != *change.isVisible) {
+        isKnown = items.Add<TerrainBrush>("isBrushVisible") && isKnown;
+    }
+
+    if (change.affectsHeight && brush.AffectsHeight() != *change.affectsHeight) {
+        isKnown = items.Add<TerrainBrush>("affectHeight") && isKnown;
+    }
+
+    if (change.affectsWeights && brush.AffectsWeights() != *change.affectsWeights) {
+        isKnown = items.Add<TerrainBrush>("affectWeights") && isKnown;
+    }
+
+    if (change.affectsVisibility && brush.AffectsVisibility() != *change.affectsVisibility) {
+        isKnown = items.Add<TerrainBrush>("affectVisibility") && isKnown;
     }
 
     return isKnown ? Result<void>::Success() : Result<void>::Failure(ErrorCode::InvalidArgument);

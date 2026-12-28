@@ -10,8 +10,10 @@
 #include <Material/MaterialBase.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
+#include <Object/ClassRef.h>
 #include <Object/Object.h>
 #include <Object/SoftObjectRef.h>
+#include <Terrain/Brushes/TerrainBrush.h>
 #include <Terrain/TerrainSizing.h>
 #include <TerrainEditor/Tools/TerrainLayerFileSet.h>
 #include <TerrainEditor/Tools/TerrainLayerFileSettings.h>
@@ -350,6 +352,11 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Target Layers", DisplayName = "Show Unused Layers",
                    Help = "Whether layers that are not painted anywhere on the terrain are listed.")
     bool showsUnusedLayers = true;
+
+    // Script Brush 도구가 놓을 brush다(18.10.1절). 놓으면 비운다. 사용자 설정에 저장하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Script Brush",
+                   Help = "The brush class that the next click on the terrain places.")
+    ClassRef<TerrainBrush> scriptBrush;
 };
 
 } // namespace rocks

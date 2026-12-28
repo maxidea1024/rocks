@@ -102,10 +102,7 @@ private:
 
     World& world_;
     editor::TransactionHistory& history_;
-    // 패치 붙이기에 드는 것(패치, 지형, 지형의 edit layer)이 같으면 같은 값이다.
-    uint64 BindingKey() const noexcept;
-
-    // 마지막으로 센 때의 BindingKey와 그 수다. 아직 세지 않았으면 비어 있다.
+    // 마지막으로 센 때의 TerrainEditorBindingKey와 그 수다. 아직 세지 않았으면 비어 있다.
     Optional<uint64> countedKey_;
     usize unassigned_ = 0;
     // 이미 알린 문제다.

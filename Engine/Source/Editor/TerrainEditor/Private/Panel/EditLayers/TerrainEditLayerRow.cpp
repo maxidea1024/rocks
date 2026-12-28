@@ -9,6 +9,7 @@
 #include "../../Mode/TerrainEditMode.h"
 #include "../../TerrainEditorLog.h"
 #include "../Layers/TerrainLayerIconButton.h"
+#include "../ScriptBrush/TerrainScriptBrushDragOperation.h"
 #include "TerrainEditLayerCommands.h"
 #include "TerrainEditLayerDragOperation.h"
 #include "TerrainEditLayerListView.h"
@@ -164,6 +165,12 @@ SharedPtr<editor::EditorDragOperation> TerrainEditLayerRow::BeginRowDrag() noexc
 
 TerrainLayerRowFrame::DropPlace
 TerrainEditLayerRow::FindDropPlace(const ui::DragOperation& drag) const noexcept {
+    if (const auto* const brush = ui::DragOperationCast<TerrainScriptBrushDragOperation>(&drag)) {
+        const bool isAccepted =
+            commands_->CanTakeBrush(brush->TerrainGuid(), brush->Layer(), layer_);
+        return {.isAccepted = isAccepted, .isBelow = {}, .isInto = isAccepted};
+    }
+
     const auto* layer = ui::DragOperationCast<TerrainEditLayerDragOperation>(&drag);
     const TerrainEditMode* mode = commands_->Mode();
     if (layer == nullptr || mode == nullptr || !(layer->TerrainGuid() == mode->TerrainGuid())) {
@@ -178,6 +185,11 @@ TerrainEditLayerRow::FindDropPlace(const ui::DragOperation& drag) const noexcept
 }
 
 void TerrainEditLayerRow::DropRow(const ui::DragOperation& drag) noexcept {
+    if (const auto* const brush = ui::DragOperationCast<TerrainScriptBrushDragOperation>(&drag)) {
+        commands_->TakeBrush(brush->Brush(), layer_);
+        return;
+    }
+
     if (const auto* layer = ui::DragOperationCast<TerrainEditLayerDragOperation>(&drag)) {
         commands_->MoveTo(layer->Layer(), layer_);
     }

@@ -264,7 +264,8 @@ int32 TerrainEditMode::BrushSize() const noexcept {
 void TerrainEditMode::StepBrushSize(int32 step) noexcept {
     const Optional<TerrainToolPreferences::Values> values = ReadValues();
     if (!values || step == 0 || kind_ == TerrainToolKind::Mirror ||
-        kind_ == TerrainToolKind::Splines || BrushKind() == TerrainBrushKind::Region) {
+        kind_ == TerrainToolKind::Splines || kind_ == TerrainToolKind::ScriptBrush ||
+        BrushKind() == TerrainBrushKind::Region) {
         return;
     }
 
@@ -346,7 +347,8 @@ bool TerrainEditMode::PressSizing(const editor::EditorViewportView& view,
     RefreshStale();
     // 붓이 없는 도구다.
     if (kind_ == TerrainToolKind::New || kind_ == TerrainToolKind::Ramp ||
-        kind_ == TerrainToolKind::Mirror || kind_ == TerrainToolKind::Splines) {
+        kind_ == TerrainToolKind::Mirror || kind_ == TerrainToolKind::Splines ||
+        kind_ == TerrainToolKind::ScriptBrush) {
         return false;
     }
 

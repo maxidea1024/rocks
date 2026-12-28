@@ -11,6 +11,7 @@
 #include "../../EditLayers/TerrainEditLayerList.h"
 #include "../../Mode/TerrainEditMode.h"
 #include "../../Mode/TerrainEditPrompter.h"
+#include "../../ScriptBrush/TerrainScriptBrushEditing.h"
 
 #include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
@@ -291,6 +292,21 @@ bool TerrainEditLayerCommands::GoesBelow(const Guid& layer, const Guid& target) 
 void TerrainEditLayerCommands::MoveTo(const Guid& layer, const Guid& target) noexcept {
     if (mode_ != nullptr && !(layer == target)) {
         (void)mode_->EditLayers().MoveTo(layer, target);
+    }
+}
+
+// --- 스크립트 brush
+
+bool TerrainEditLayerCommands::CanTakeBrush(const Guid& terrainGuid, const Guid& from,
+                                            const Guid& layer) const noexcept {
+    const TerrainEditLayerEntry* const entry = Find(layer);
+    return mode_ != nullptr && entry != nullptr && terrainGuid == mode_->TerrainGuid() &&
+           mode_->CanEditLevel() && !(from == layer) && entry->acceptsBrushes && !entry->isLocked;
+}
+
+void TerrainEditLayerCommands::TakeBrush(ObjectHandle brush, const Guid& layer) noexcept {
+    if (mode_ != nullptr) {
+        (void)mode_->ScriptBrushes().MoveToLayer(brush, layer);
     }
 }
 

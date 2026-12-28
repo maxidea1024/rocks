@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainEditorBindingKey.h"
 #include "TerrainEditorLog.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -81,6 +82,29 @@ Result<void> TerrainEditorBrushBindings::CollectProblems(Array<Problem>& out) no
     }
 
     return Result<void>::Success();
+}
+
+usize TerrainEditorBrushBindings::UnassignedCount() noexcept {
+    const auto* const subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    const uint64 key =
+        TerrainEditorBindingKey(world_, subsystem != nullptr ? subsystem->BrushSerial() : 0);
+    if (countedKey_ && *countedKey_ == key) {
+        return unassigned_;
+    }
+
+    Array<Problem> problems(TerrainAllocator());
+    if (auto listed = CollectProblems(problems); !listed) {
+        // 다음에 다시 센다.
+        return unassigned_;
+    }
+
+    unassigned_ = 0;
+    for (const Problem& found : problems) {
+        unassigned_ += IsTerrainScriptBrushBindingProblem(found.problem) ? 1 : 0;
+    }
+
+    countedKey_ = key;
+    return unassigned_;
 }
 
 void TerrainEditorBrushBindings::ReportProblems() noexcept {

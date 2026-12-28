@@ -4,9 +4,11 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Move.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/TerrainAllocator.h>
@@ -53,6 +55,10 @@ public:
     // 뒤와 저장하기 전에 부른다.
     void ReportProblems() noexcept;
 
+    // 지형에 제대로 붙지 않은 brush의 수다(IsTerrainScriptBrushBindingProblem). 숨긴 채 붙지 않은
+    // 것은 세지 않는다. brush나 지형의 edit layer가 바뀐 뒤에만 다시 센다. 지형 모드의 알림이 쓴다.
+    usize UnassignedCount() noexcept;
+
 private:
     struct Problem {
         ObjectHandle brush{};
@@ -65,6 +71,9 @@ private:
     World& world_;
     editor::TransactionHistory& history_;
     Delegate<TerrainScriptBrushPlace()> source_;
+    // 마지막으로 센 때의 TerrainEditorBindingKey와 그 수다. 아직 세지 않았으면 비어 있다.
+    Optional<uint64> countedKey_;
+    usize unassigned_ = 0;
     // 이미 알린 문제다.
     Array<Problem> reported_{TerrainAllocator()};
 };

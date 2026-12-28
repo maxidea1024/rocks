@@ -12,6 +12,7 @@
 #include "../../Mode/TerrainEditNotice.h"
 #include "../../Mode/TerrainEditText.h"
 #include "../../TerrainEditorLog.h"
+#include "../../Tools/TerrainToolKind.h"
 #include "../Layers/TerrainLayerIconButton.h"
 #include "TerrainEditLayerCommands.h"
 #include "TerrainEditLayerListView.h"
@@ -265,8 +266,14 @@ TerrainEditLayerSection::MakeNotice(Allocator& allocator, WeakPtr<ui::NoticeBox>
 
 void TerrainEditLayerSection::SyncNotices() noexcept {
     if (const SharedPtr<ui::NoticeBox> box = blockNotice_.Lock()) {
-        const TerrainEditBlock block =
+        TerrainEditBlock block =
             mode_->AffectsEditLayers() ? mode_->LayerBlock() : TerrainEditBlock::None;
+        // brush를 받지 않는 종류라는 까닭은 brush 목록이 보인다.
+        if (mode_->Tool() == TerrainToolKind::ScriptBrush &&
+            mode_->ScriptBrushBlock() != TerrainEditBlock::LayerRefusesBrushes) {
+            block = mode_->ScriptBrushBlock();
+        }
+
         ShowEditSectionNotice(*box, block != TerrainEditBlock::None, ui::NoticeKind::Warning,
                               TerrainEditBlockText(block));
     }

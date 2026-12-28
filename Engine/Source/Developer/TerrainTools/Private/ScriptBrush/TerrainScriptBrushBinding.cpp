@@ -8,7 +8,6 @@
 #include "../World/TerrainEditLayerOpsShared.h"
 #include "../World/TerrainOwnerUnder.h"
 #include "../World/TerrainWorldNames.h"
-#include "TerrainScriptBrushChange.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
@@ -25,6 +24,7 @@
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/ScriptBrush/TerrainScriptBrushBinding.h>
+#include <TerrainTools/ScriptBrush/TerrainScriptBrushChange.h>
 #include <World/EntityRef.h>
 #include <World/World.h>
 

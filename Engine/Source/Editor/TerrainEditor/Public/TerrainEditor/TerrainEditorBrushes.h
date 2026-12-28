@@ -18,6 +18,7 @@
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <TerrainEditor/TerrainBrushFailure.h>
+#include <TerrainEditor/TerrainBrushStageStatus.h>
 #include <TerrainTools/ScriptBrush/TerrainBrushStageRun.h>
 #include <TerrainTools/ScriptBrush/TerrainBrushStageState.h>
 #include <TerrainTools/ScriptBrush/TerrainBrushStates.h>
@@ -82,6 +83,9 @@ public:
     // 돈다.
     void RequestAll() noexcept;
 
+    // 단 하나를 RequestAll처럼 다시 그리게 한다. 그런 단이 없으면 아무 일도 없다.
+    void RequestStage(const Guid& terrainGuid, const Guid& layer) noexcept;
+
     // 콘솔 명령 terrain.update_brushes를 불렀으면 RequestAll을 부른다. 프레임마다 부른다.
     void RunCommands() noexcept;
 
@@ -110,7 +114,21 @@ public:
     // 도는 단이 있거나 곧 돌릴 단이 있는지다.
     bool IsBusy() const noexcept;
 
-    // 지금 실패한 채인 단이다.
+    // 단의 지금 상태다. 지형의 상태를 읽지 못했으면 Failed고 Failures에는 없다.
+    TerrainBrushStageStatus StatusOf(const Guid& terrainGuid, const Guid& layer) const noexcept;
+
+    // StatusOf나 Failures의 답이 바뀔 때마다 오른다. 화면이 다시 읽을 때를 안다. Check와 Advance를
+    // 부른 뒤에 본다.
+    uint64 StatusSerial() const noexcept {
+        return statusSerial_;
+    }
+
+    // 도는 단을 시작한 때(platform::MonotonicNanoseconds)다. 돌지 않으면 0이다.
+    uint64 RunStartedAt() const noexcept {
+        return run_.phase != Phase::Idle ? run_.startedAt : 0;
+    }
+
+    // 지금 실패한 채인 단이다. 다시 그리는 동안에도 남고, 성공하거나 다시 해 보라고 하면 없어진다.
     Span<const TerrainBrushFailure> Failures() const noexcept {
         return failures_.View();
     }
@@ -141,6 +159,8 @@ private:
         ObjectHandle toldBrush{};
         TerrainBrushFailureReason toldReason = TerrainBrushFailureReason::Input;
         ErrorCode toldError = ErrorCode::None;
+        // StatusSerial이 마지막으로 센 상태다.
+        TerrainBrushStageStatus shown = TerrainBrushStageStatus::Current;
     };
 
     // 지형과 병합의 번호다. 같으면 component의 행도 같다.
@@ -199,6 +219,7 @@ private:
 
     struct Run {
         Phase phase = Phase::Idle;
+        uint64 startedAt = 0;
         uint64 group = 0;
         bool isRequested = false;
         TerrainBrushStageRun work;
@@ -218,6 +239,7 @@ private:
     void PruneMembers(const TerrainWorldSubsystem& subsystem) noexcept;
     void PruneBrushes(const TerrainWorldSubsystem& subsystem) noexcept;
     Member* FindMember(const Guid& terrainGuid) noexcept;
+    const Member* FindMember(const Guid& terrainGuid) const noexcept;
     static Stage* FindStage(Member& member, const Guid& layer) noexcept;
     // 지형 하나의 상태를 읽고 행을 견준다. 병합을 예약했으면 참이다.
     bool CheckTerrain(const TerrainInfo& info) noexcept;
@@ -268,9 +290,14 @@ private:
               Hold hold = Hold::Failed) noexcept;
     // brush들의 지금 RequestUpdate 횟수를 그린 것으로 적는다.
     void MarkServed(Span<const ObjectHandle> brushes) noexcept;
+    const TerrainBrushFailure* FindFailure(const Guid& terrainGuid,
+                                           const Guid& layer) const noexcept;
     void ClearFailure(const Guid& terrainGuid, const Guid& layer) noexcept;
     Brush* FindBrush(ObjectHandle object) noexcept;
     Result<Brush*> FindOrAddBrush(ObjectHandle object) noexcept;
+    TerrainBrushStageStatus StageStatus(const Member& member, const Stage& stage) const noexcept;
+    // 상태가 바뀐 단이 있으면 StatusSerial을 올린다.
+    void NoteStatus() noexcept;
     void SetPending(bool isPending) noexcept;
     void TickBrush(ObjectHandle object, double seconds) noexcept;
 
@@ -289,6 +316,7 @@ private:
     usize next_ = 0;
     uint64 mergeCount_ = 0;
     uint64 brushSerial_ = 0;
+    uint64 statusSerial_ = 0;
     // 장치를 잃어 잇달아 버린 묶음의 수다.
     uint32 lostGroups_ = 0;
     // brush에 아직 알리지 않은 시간이다.

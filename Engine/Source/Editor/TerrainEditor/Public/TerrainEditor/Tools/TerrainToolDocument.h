@@ -129,6 +129,9 @@ public:
     // Resize 도구의 새 값을 undo에 남기지 않고 바꾼다. 편집 모드가 지금 지형의 값으로 되돌릴 때만
     // 쓴다. 규칙과 오류는 PlaceMirrorPoint와 같다.
     Result<void> PlaceResize(int32 quads, int32 sections, int32 gridSize) noexcept;
+    // Script Brush 도구의 brush 클래스를 undo에 남기지 않고 바꾼다. 편집 모드가 brush를 놓은 뒤
+    // 비울 때 쓴다. 규칙과 오류는 PlaceMirrorPoint와 같다.
+    Result<void> PlaceScriptBrush(ClassRef<TerrainBrush> brush) noexcept;
     // 새 지형의 자리와 component 수를 한 번에 바꾼다(undo 하나). component 수는 지금 section 크기의
     // 상한으로 자른다. 오류: 유한하지 않은 값이나 0 scale은 InvalidArgument(바꾸지 않는다), 편집
     // 명령의 거부와 실패(Warning).

@@ -30,6 +30,8 @@ struct TerrainEditLayerEntry {
     bool isLocked = false;
     // 높이와 칠을 지형에 저장하는 종류인지다. 아니면 지울 자료가 없다.
     bool storesData = false;
+    // 스크립트 brush를 받는 종류인지다(18.3절).
+    bool acceptsBrushes = false;
     // 지금 대상의 알파다. 대상이 Visibility면 비어 있다.
     Optional<float> alpha;
 };
