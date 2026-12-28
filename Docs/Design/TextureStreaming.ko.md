@@ -351,18 +351,17 @@ Rocks 규칙:
 ### 5.1 단계
 
 텍스처 하나의 전송은 다음 단계를 거친다.
-- 각 단계는 실행 lane과 취소 처리 lane을 함께 가진다.
-- 진행은 대기 계수가 0이 되는 완료 이벤트로만 한다: IO `AsyncIoEvent`, GX7 fence 완료 이벤트, 렌더 lane 작업 완료.
+- 진행은 완료 이벤트로만 한다: 읽기마다의 완료 callback(마지막 것이 다음 단계를 낸다)과 렌더 lane 작업의 완료 통지다. fence를 기다리는 단계는 없다. 같은 queue의 제출 순서가 업로드를 그리기보다 앞에 두고, staging과 옛 텍스처의 회수는 pool과 `Retire`가 fence로 한다.
 
-| 단계 | lane | 올림 | 내림 |
+| 단계 | 실행하는 곳 | 올림 | 내림 |
 |---|---|---|---|
-| 1 승인 | 렌더 lane | 임시 peak·staging·업로드 예산 승인. 실패하면 다음 프레임으로 미룬다 | 임시 peak 승인 |
-| 2 할당 | 렌더 lane | 새 mip 수의 장치 텍스처 생성(처음 상태 CopyDest), staging 확보 | 새 작은 텍스처 생성 |
-| 3 읽기 | IO 완료 worker | RenderBase 6.5절 스트리밍 덩어리를 staging에 비동기로 읽는다. 패키지 압축이 있으면 Core 압축 모듈로 해제한 뒤 staging에 쓴다 | 없음 |
-| 4 검증 | IO 완료 worker | 덩어리 크기와 쿠킹 메타의 hash를 Core 공용 hash로 대조한다. 다르면 `CorruptEntry`로 끝낸다(TX01) | 없음 |
-| 5 기록 | 렌더 lane | 구 텍스처를 복사 원본으로 전이(GX5), 공유 mip GPU 복사(구 → 신), staging → 새 mip 업로드, 새 텍스처를 SRV로 전이, 제출. 다음 프레임 그래프보다 먼저 제출한다 | 공유 mip GPU 복사와 전이 |
-| 6 게시 | 렌더 lane | 다음 프레임 경계에서 바인딩 snapshot을 새 generation으로 게시, 구 텍스처 `Retire` | 같다 |
-| 7 정리 | 렌더 lane | 제출 fence 완료 뒤 staging 반환, 완료 통지(상주 mip 수) | 같다 |
+| 1 승인 | 게임 lane | 임시 peak·staging·업로드 예산 승인. 실패하면 다음 프레임으로 미룬다 | 임시 peak 승인 |
+| 2 읽기 | 게임 lane이 내고 IO가 채운다 | staging을 확보하고, 올릴 mip마다 `StreamedBulk`로 staging에 바로 읽는다 | 없음 |
+| 3 검증 | IO 완료 worker | `StreamedBulk`가 덮는 sidecar 블록의 해시로 검증한다. 다르면 `CorruptData`로 끝낸다(TX01) | 없음 |
+| 4 할당 | 렌더 lane | 새 mip 수의 장치 텍스처를 만든다. 읽기가 모두 끝난 뒤라 구+신이 함께 있는 시간이 짧고, 취소된 전송은 장치 자원을 만들지 않는다 | 새 작은 텍스처를 만든다 |
+| 5 기록 | 렌더 lane(4와 같은 작업) | 공유 mip을 옛 텍스처에서 새 텍스처로 GPU 복사하고, 새 mip을 staging에서 올린다. 둘 다 업로드 기록에 쌓여 다음 프레임보다 먼저 실행된다 | 공유 mip GPU 복사 |
+| 6 게시 | 렌더 lane(4와 같은 작업) | 렌더 handle이 가리키는 장치 텍스처를 바꾸고 옛 텍스처를 `Retire`한다. lane 작업은 프레임과 프레임 사이에 돌므로 프레임 경계의 게시다 | 같다 |
+| 7 정리 | 렌더 lane | staging을 놓고(pool이 업로드 fence 뒤에 다시 쓴다), 완료를 통지한다(상주 mip 수) | 완료 통지 |
 
 - **resident 선언.** 기록은 같은 graphics queue 순서로 그래프보다 먼저 제출된다. 그 뒤에 게시하므로 이후의 그리기는 업로드된 mip을 본다. 그래서 "IO 완료만으로 resident 선언 금지"(계획 9.5절)를 지킨다. copy queue를 쓰는 후속 전략은 cross-queue fence 완료 이벤트 뒤에 게시한다.
 - **게임 쪽 상주 수.** 완료 통지를 받은 뒤 갱신한다. 취소되면 요청 수를 상주 수로 되돌린다(UE와 같은 두 사본 방식).
@@ -423,11 +422,46 @@ Rocks 규칙:
 - Volume: 같은 단계다. mip 하나가 subresource 하나(전체 depth)다.
 - Cube·CubeArray: 1차는 비스트리밍이다. 6.5절 배치는 스트리밍할 수 있는 형태이므로 후속에서 다시 본다(결정 T5).
 
+### 5.6 TS2 구현
+
+TS2는 다섯 단계로 나눈다. 앞의 것이 뒤의 것의 기반이다.
+
+| 단계 | 내용 |
+|---|---|
+| TS2a | 장치: `Device::CopyTextureMips`(GX4). 렌더 handle: `RenderHandleTable::ExchangeTexture`. 쿠킹 텍스처를 일부 mip만으로 만들기 |
+| TS2b | 전송 하나의 진행(`MipTransferQueue`): 읽기, 취소, 세대, 실패, 렌더 lane 작업, 완료 통지 |
+| TS2c | World 연결(WorldIntegration): 텍스처 캐시와 상주 계획의 등록, 사용 기록, 관찰 지점, worker 작업, 선택 mip, 품질 등급, CVar |
+| TS2d | 셰이더: 명시 LOD 변환, "전체 상주 전용" 표시. 렌더러의 그린 신호 |
+| TS2e | 화면 시험(mip별 색 텍스처의 올림·내림 픽셀 대조)과 측정 |
+
+**`CopyTextureMips`.** `CopyTextureMips(대상, 대상 첫 mip, 원본, 원본 첫 mip, mip 수)`는 mip 구간을 모든 slice·깊이 면과 함께 복사한다.
+- 프레임 기록이 아니라 업로드 기록에 쌓는다. `UploadTextureFromStaging`과 같은 목록이라 부른 순서대로 실행되고, 다음 제출보다 앞선다. 그래서 프레임 밖(렌더 lane의 자원 작업)에서 부를 수 있고, 상태는 업로드처럼 제출한 상태에서 바꿨다가 되돌린다.
+- 두 텍스처는 차원·형식·slice 수가 같고, 짝이 되는 mip의 크기가 같아야 한다. view, MSAA, 여러 plane, 렌더 타깃과 깊이 타깃은 받지 않는다. 같은 텍스처끼리의 복사도 받지 않는다.
+- 색과 블록 압축 형식만 받는다. 깊이 형식의 텍스처는 스트리밍하지 않는다.
+- OpenGL ES는 3.2의 `glCopyImageSubData`를 mip마다 부른다. 압축 형식도 된다.
+
+**내용을 나중에 채우는 텍스처(`TextureDesc::deferredContents`).** 지금의 `CreateTexture`는 Sampled 텍스처에 초기 픽셀 전체를 요구한다. 전송은 공유 mip을 GPU에서 복사하므로 그 픽셀이 CPU에 없다.
+- 이 칸이 참이면 초기 픽셀 없이 만든다. 픽셀을 함께 주면 `InvalidArgument`다. 렌더 타깃·깊이·Storage 텍스처는 원래 초기 픽셀이 없으므로 이 칸의 영향을 받지 않는다.
+- 만든 뒤의 상태는 셰이더 읽기다. 초기 픽셀로 만든 텍스처와 같으므로 그 뒤의 전이와 import 선언이 달라지지 않는다.
+- 올리거나 복사하지 않은 mip의 내용은 정해지지 않는다. 전송은 새 텍스처의 모든 mip을 채운 뒤에 게시한다.
+- 용도 비트(`TextureUsage`)가 아니라 따로 둔 칸인 까닭: 장치 자원의 용도가 아니라 만드는 방법이다. view 규칙과 상태 추적은 용도만 본다.
+
+**`ExchangeTexture`.** Ready인 handle이 가리키는 장치 텍스처를 바꾸고 옛 것을 돌려준다. 옛 것의 `Retire`는 부른 쪽이 한다.
+- handle 값은 바뀌지 않는다. 그래서 프레임 packet, 머티리얼의 텍스처 표, UI 등록을 다시 만들지 않는다. 그리는 쪽은 프레임마다 handle로 장치 텍스처를 찾는다.
+- lease가 남아 있으면 `Busy`다. 렌더 그래프는 프레임 작업이 끝날 때 lease를 놓으므로, 프레임 사이의 작업에서는 lease가 없다. `Busy`인 전송은 만든 것을 버리고 실패로 끝내지 않는다. 다음 lane 작업에서 다시 한다.
+- Retire 대행자(`RenderRetireSink`)가 있는 handle은 `InvalidArgument`다. 그 장치 자원의 소유자가 따로 있다.
+
+**장치 텍스처를 worker에서 만들지 않는 까닭.** UE는 장치가 지원하면 비동기로 만든다. `concurrentResourceCreation`인 장치에서는 여기서도 할 수 있지만, OpenGL ES는 할 수 없어 경로가 둘이 된다. 먼저 렌더 lane에서 만들고, TS2e에서 그 시간을 잰다. 한 프레임에 0.5 ms를 넘으면 worker로 옮긴다.
+
+**장치 할당 크기(GX1).** TS3으로 옮긴다. 예산을 강제하는 단계에서만 쓴다. TS2의 계획은 쿠킹 mip의 byte 합을 쓴다.
+
+**읽을 수 없는 텍스처.** 스트리밍 mip이 sidecar가 아니라 패키지 안에 있으면(`OpenStreamedBulk`가 `Unsupported`) 전체를 상주시킨다. 저장하지 않은 편집 중의 텍스처와 메모리로 만든 텍스처가 그렇다.
+
 ## 6. Graphics 요구(RenderBase 4.4절에 더할 것)
 
 | GX | 요구 | UE 대응 |
 |---|---|---|
-| GX1 | 장치 할당 크기 조회(텍스처 desc → 정렬 포함 바이트), 능력 표시(mip 구간 복사, 다른 스레드 자원 생성, 부분 상주) | RHI 메모리 통계, `GRHISupportsAsyncTextureCreation` |
+| GX1(TS3) | 장치 할당 크기 조회(텍스처 desc → 정렬 포함 바이트), 능력 표시(다른 스레드 자원 생성, 부분 상주) | RHI 메모리 통계, `GRHISupportsAsyncTextureCreation` |
 | GX4 | mip 구간 복사(원본 mip a → 대상 mip b, 모든 slice·face, mip마다 한 호출). OpenGL ES는 `glCopyImageSubData`(OpenGL ES 3.2 core, mip 지정·압축 형식 호환 복사 지원) | `CopySharedMips`(`RHI/Private/RHI.cpp:2146–2186`) |
 | GX5 | 복사 원본·대상과 SRV 사이 전이 | 재할당 시 CopySrc·CopyDest 전이(`RHI/Private/RHICommandList.cpp:2086–2100`) |
 | GX8 | 스트리밍 staging pool(프레임 ring과 별도, IO 목적지 가능, fence 뒤 회수) | 잠긴 텍스처 메모리·upload allocator |
@@ -480,7 +514,7 @@ Rocks 규칙:
 | 단계 | 내용 | 선행 | 완료 기준(계획 TX) |
 |---|---|---|---|
 | TS1 | 상주 계획(4절 1차 범위: 사용 기록·관찰 지점·확정 보임 신호·식·허용 범위·비스트리밍·예산 배분·hysteresis·요청 목록·실패 상한), 진단 통계 | 화면 마일스톤, A5 메타 | TX02: 다중 지점·이동·해상도·UV 변경·비정방형 텍스처·크기 기반 UV의 이상적 mip 기준값. 고정 snapshot에서 한 프레임 계산과 N프레임 분할 계산의 결과 동일, 호스트 사이 같은 결과, 정렬 전순서 |
-| TS2 | mip 전송(재할당, 2D·2DArray·Volume), staging pool, hash 검증, 바인딩 snapshot·논리 handle 해석, 셰이더 helper | TS1, GX1·GX4·GX5·GX7·GX8, Core AsyncIoContext 완료 게시 보류(시험에서 IO 완료를 gate로 막는다, `feature/render-base` 7b9395a) | TX01(손상 mip의 `CorruptEntry`), TX04(IO·업로드 취소·revision·device 교체의 stale 게시 0, 부분 성공 조건), TX05(늦은 제출·작은 staging에서 fence 전 재사용 0), mip별 색 텍스처로 올림·내림 픽셀 대조(D3D12·Vulkan·GLES 미리보기), 명시 LOD·Load 변환 시험, 게시 전후 그래프 import lease |
+| TS2 | mip 전송(재할당, 2D·2DArray·Volume), staging pool, hash 검증, 바인딩 snapshot·논리 handle 해석, 셰이더 helper | TS1, GX4(TS2a), 이미 있는 GX5·GX7·GX8, `StreamedBulkIo`(시험은 완료를 gate로 막는 구현을 끼운다) | 단계 나누기는 5.6절. TX01(손상 mip의 `CorruptData`), TX04(IO·업로드 취소·revision·device 교체의 stale 게시 0, 부분 성공 조건), TX05(늦은 제출·작은 staging에서 fence 전 재사용 0), mip별 색 텍스처로 올림·내림 픽셀 대조(D3D12·Vulkan·GLES 미리보기), 명시 LOD·Load 변환 시험, 게시 전후 그래프 import lease |
 | TS3 | 예산 항목 분리, 임시 peak 승인·상한 검증, 전환 여유분, pin 승인·철회, 포화 시 builtin 교체, 장치 할당 실패, fallback·`TargetReady` 구분, 장치 손실 복구 | TS2 | TX03(pin·요청 포화에서 상주·임시 peak 준수, 예산 강제 감소 뒤 진척·pin 철회 통지), TX06(cold·누락·폭주에서 fallback 유지, `TargetReady` 오표시 0), TX08(이동·언로드 누수 0, mip 진동·IO·CPU·GPU 비용 계측) |
 | TS4 | 시네마틱 look-ahead·기한 pin·준비 gate·job residency 기록, capture·split-screen·World 가중, 보이는 mip 먼저 분할 요청, 텍스처별 예산 bias, 진단 보기 | TS3 | TX07(Forward+·Deferred·upscale·컷씬·offscreen 준비 gate 회귀) |
 | TS5 | 메시 LOD 스트리밍(4.9절): LOD 덩어리 메타·상주 LOD·요청 LOD·LOD별 버퍼 생성·반납·메시 전용 풀 설정 | TS3, 메시 에셋 MA2(정적)·MA5(skinned), Renderer RS0 | 텍스처와 같은 시험 틀: IO 완료 gate, 상주 하한보다 자세한 LOD를 그리지 않음, 풀 공유·분리 두 경우의 예산 회계, 결정성 |
@@ -516,6 +550,7 @@ Rocks 규칙:
 
 ## 13. 개정 이력
 
+- 개정 10(2026-12-28): TS2의 구현 설계를 적었다(5.6절). 읽기를 끝낸 뒤에 장치 텍스처를 만들도록 순서를 바꾸고(5.1절), mip 구간 복사를 업로드 기록에 쌓는 `CopyTextureMips`로, 바인딩 snapshot을 handle이 가리키는 장치 텍스처의 교체(`ExchangeTexture`)로 정했다. mip 검증은 `StreamedBulk`의 블록 해시가 한다. 장치 할당 크기 조회(GX1)는 TS3으로 옮겼다.
 - 개정 9(2026-12-28): TS1을 시작하며 구현 설계를 적었다(4.10절). 사용 기록의 종류 셋, 기록이 없는 텍스처의 규칙(UE의 unknown reference), 주기의 snapshot 방식, 임시 상한으로 최대 mip을 낮추는 규칙, 실패 상한의 API를 정했다. 취소 조건에서 "너무 적게 올릴 때"를 뺐다(4.7절 — UE의 기본 설정이 취소하지 않는다). 품질·메모리 등급의 해석은 TS2로 옮겼다. 상주 꼬리는 풀에서 미리 빼지 않고 텍스처의 크기로 센다(UE와 같다). 코드 리뷰를 반영했다: 확정 전의 그린 신호를 받지 않음, 주기 중에 바꾼 기록과 상주 값의 처리, 막힌 내림의 자리 예약, 내림의 실패, 관찰 지점이 없을 때 최근에 그린 것을 지킴, 기록 모으기를 조각마다 나눔.
 - 개정 1(2026-11-16): 초안이다. UE 5.8.4 텍스처 스트리밍 조사 두 갈래를 종합했다.
   - 정책: 수요·식·허용 범위·예산·요청
