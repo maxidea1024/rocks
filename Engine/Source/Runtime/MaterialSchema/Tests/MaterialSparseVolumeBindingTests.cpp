@@ -109,6 +109,7 @@ TEST(MaterialVirtualTextureBinding_SlotValidation) {
         MaterialArtifact artifact(allocator);
         MaterialTextureSlot slot;
         slot.kind = MaterialTextureKind::RuntimeVirtualTexture;
+        slot.texture = 0;
         slot.virtualTextureContent = content;
         REQUIRE(artifact.textures.TryPushBack(slot));
         CHECK(ValidateMaterialArtifact(artifact, tables).IsOk() == (content != Outside));

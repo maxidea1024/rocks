@@ -74,6 +74,13 @@ struct ComponentEditTarget {
         return Edit(field, value);
     }
 
+    bool Edit(StringView field, uint32 number) noexcept {
+        FieldValue value(*allocator);
+        value.kind = ValueKind::UInt32;
+        value.unsignedInteger = number;
+        return Edit(field, value);
+    }
+
     bool Edit(StringView field, bool on) noexcept {
         FieldValue value(*allocator);
         value.kind = ValueKind::Bool;
