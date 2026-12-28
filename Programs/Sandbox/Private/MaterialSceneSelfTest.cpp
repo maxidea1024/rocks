@@ -34259,6 +34259,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     load(textureIds[textureIndex], GeneratedType<Texture>::Id());
                 loaded = loaded && lease != nullptr;
                 if (lease == nullptr) {
+                    printf("    test texture %zu was not loaded from the cook\n", textureIndex);
                     continue;
                 }
 
@@ -34281,6 +34282,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     auto uploaded = UploadTexture(device, handles, allocator, *textureValue.Value(),
                                                   *packageValue.Value(), mips, swizzle);
                     loaded = loaded && uploaded.IsOk();
+                    if (!uploaded) {
+                        printf("    test texture %zu was not uploaded: %s\n", textureIndex,
+                               ErrorCodeName(uploaded.Error()));
+                    }
+
                     if (uploaded) {
                         const Texture& value = *textureValue.Value();
                         (void)content.textures.TryPushBack(UploadedTexture{
@@ -34437,6 +34443,12 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                         }
                     }
 
+                    if (ref.slot.IsNull()) {
+                        printf("    material %s uses a texture in slot %zu that is not a test "
+                               "texture\n",
+                               MaterialPaths[index], slot);
+                    }
+
                     loaded = loaded && !ref.slot.IsNull() &&
                              content.textureRefs[index].TryPushBack(ref).IsOk();
                 }
@@ -34494,6 +34506,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                           : Result<Material*>::Failure(resolved.Error());
                     content.engineDefault = value ? value.Value() : nullptr;
                 });
+            }
+
+            if (content.engineDefault == nullptr) {
+                printf("    the engine default material was not loaded\n");
             }
 
             loaded = loaded && content.engineDefault != nullptr &&
