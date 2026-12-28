@@ -46,6 +46,7 @@ struct StaticMeshLoadInfo {
         deferredConvexes = 0;
         triangles.Reset();
         cookedTriangles.Reset();
+        triangleUvs.Reset();
         deferredTriangles = TriangleMeshDeferral::None;
         doubleSidedGeometry = false;
         defaultCollision.Reset();
@@ -82,6 +83,9 @@ struct StaticMeshLoadInfo {
     // complex 충돌 쿠킹 메시다(쿠킹 패키지 — 7.1.30절 PH6e3b). 있으면 삼각형이
     // 없어도(Release·스트리밍 LOD·stream 없는 LOD) 메시 원소를 만든다.
     SharedPtr<CookedShape> cookedTriangles;
+    // complex 충돌 삼각형의 모서리 UV다(PhysicsModule 14.6절). 물리 재질 마스크를 쓰지 않는 메시나
+    // UV가 없는 메시면 비어 있다.
+    SharedPtr<const TriangleUvData> triangleUvs;
     // 삼각형을 미룬 이유다(None이면 미루지 않았다).
     TriangleMeshDeferral deferredTriangles = TriangleMeshDeferral::None;
     // 삼각형을 양면으로 다룬다(StaticMesh doubleSidedGeometry — 7.1.29절 PH6d2).

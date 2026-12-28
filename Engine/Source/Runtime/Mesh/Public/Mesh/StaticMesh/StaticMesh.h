@@ -123,6 +123,13 @@ public:
     int32 lightMapResolution = StaticMeshDefaultLightMapResolution;
     ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced, SliderMin = 0, SliderMax = 3)
     int32 lightMapCoordinateIndex = 0;
+    // 복잡 충돌의 삼각형마다 UV를 둔다(UE bSupportPhysicalMaterialMasks — PhysicsModule 14.6절).
+    // 켜야 이 메시에서 머티리얼의 물리 재질 마스크를 쓴다. 충돌 데이터가 커진다.
+    ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced,
+                   DisplayName = "Support Physical Material Masks",
+                   Help = "Stores UVs with the complex collision so that physical material masks "
+                          "work on this mesh. Increases collision memory.")
+    bool supportPhysicalMaterialMasks = false;
     // bounds 확장이다(cm — 확장 bounds는 StaticMeshExtendedBounds가 계산한다).
     ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced) Vec3d positiveBoundsExtension {};
     ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced) Vec3d negativeBoundsExtension {};

@@ -2455,6 +2455,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMesh::supportPhysicalMaterialMasks",
+      "id": "8041026717f24dc5b5bf3bbed800500c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMesh::virtualGeometry",
       "id": "799d832dd6f7488e86f1f2844b13dd15",
       "aliases": [],
@@ -2520,6 +2527,20 @@
       "kind": "field",
       "name": "rocks::StaticMeshCookedCollision::triangleSlots",
       "id": "ac9b23e4959a49efb933738473fe7ab5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCookedCollision::triangleUvChannels",
+      "id": "02245b9dc7a34156b2776c148b8842bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCookedCollision::triangleUvs",
+      "id": "c443343c6f4949eb9aa6070613eba70d",
       "aliases": [],
       "retired": false
     },

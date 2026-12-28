@@ -81,11 +81,14 @@ struct MaterialMaskData {
 
    ```cpp
    // 삼각형 메시 원소의 모서리 UV다. 채널 c, 삼각형 t, 모서리 k는 [(c × 삼각형 수 + t) × 3 + k]다.
-   struct TriangleUvData { uint32 triangleCount; uint32 channelCount; Array<Vec2f> uvs; };
+   struct TriangleUvData { uint32 triangleCount; uint32 channelCount; Array<Vec2> uvs; };
    ```
 3. **쿠킹**은 `StaticMeshCookedCollision::triangleUvs`(bulk)와 채널 수를 싣는다. 켠 메시만이다. `complexCollisionMesh`가 있으면 그 메시의 UV다. 너겟 머리와 처리기의 판을 올린다.
 4. **로드**는 `BodyShapeElement::triangleUvs`(`SharedPtr<const TriangleUvData>`)로 붙인다. 개발 구성의 원본 삼각형과 Release의 쿠킹 형상이 같은 값을 쓴다. 공유 형상 키에는 넣지 않는다. 형상이 아니라 부분이 쥔다.
-5. 스플라인 메시는 굽혀도 삼각형 차례가 같아 메시의 UV를 그대로 쓴다. 인스턴스 메시도 같다. 스킨 메시의 삼각형 충돌, 절차 메시, 지형에는 없다(UE도 마스크를 쓰지 않는다).
+5. **스플라인 메시**는 거울상으로 휘는 구간에서 삼각형의 두 모서리를 바꾸므로(`BendTriangleMesh`) UV를 그대로 쓰면 어긋난다. `FindMirroredTriangles`가 그 삼각형의 번호를 찾고 `BendTriangleUvs`가 UV의 두 모서리를 바꾼다. 뒤집힌 삼각형이 없으면 메시의 UV를 나눠 쓴다. 배포 빌드에는 소스 삼각형이 없으므로 쿠킹한 행(`SplineMeshCookedCollision`)이 번호를 싣는다(EngineRuntime 46.6절).
+6. 인스턴스 메시는 메시의 UV를 그대로 쓴다. 스킨 메시의 삼각형 충돌, 절차 메시, 지형에는 없다(UE도 마스크를 쓰지 않는다).
+7. UV를 둘지는 늘 그 메시의 `supportPhysicalMaterialMasks`가 정한다. `complexCollisionMesh`의 설정은 보지 않는다.
+8. 쿠킹한 UV의 길이가 채널과 삼각형으로 나뉘지 않거나, 소스 삼각형이 있는 구성에서 삼각형 수가 다르면 손상이다. 메시를 로드하지 않고 Warning을 남긴다.
 
 ## 14.7 머티리얼
 
@@ -135,6 +138,6 @@ struct MaterialMaskData {
 - **값**: 색마다의 텍셀, 홀수 폭, 주소 방식 셋의 안·밖·음수·1.0, NaN·무한, 빈 마스크.
 - **그림**: 여덟 색과 허용 차의 경계(9와 10), 16 bit, 모르는 색의 수, 8의 배수가 아닌 폭, 상한 넘음, 할당 실패.
 - **에셋**: 저장과 다시 읽기, 길이가 다른 bulk, 틀린 번호, 그림이 없는 에셋.
-- **메시**: UV의 차례가 삼각형의 차례와 같음, 충돌을 끈 섹션 빼기, 채널 여럿, 끈 메시에는 없음, 쿠킹과 원본의 값이 같음, 손상된 길이.
+- **메시**: UV의 차례가 삼각형의 차례와 같음, 충돌을 끈 섹션 빼기, 채널 여럿, 끈 메시에는 없음, 쿠킹과 원본의 값이 같음, 손상된 길이, 복잡 충돌 메시, 서버 프로파일, 거울상으로 휜 스플라인 메시(소스와 쿠킹한 행).
 - **머티리얼**: 마스크와 칸 읽기, 인스턴스는 부모를 보지 않음, 빈 칸.
 - **장면**: 사각형 하나에 색 넷을 칠하고 칸마다 line trace. 회전·균일하지 않은 배율·거울상 배율, 원점에서 먼 곳, weld 자식, compound, 인스턴스 메시. 모르는 색과 빈 칸은 삼각형의 재질. override가 있으면 마스크를 쓰지 않음. 접촉의 마찰은 그대로. `returnPhysicalMaterial`이 꺼지면 읽지 않음. 쿠킹 형상만 있는 원소도 같음. 경고는 한 번.

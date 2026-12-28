@@ -66,17 +66,19 @@ inline constexpr uint32 StaticMeshStreamingBulkAlignment = 4096;
 // (Docs/Design/Renderer 37.5a절). 8: 카드(37.5e절). 9: LOD 축소·정점 순서·축소 오차로 정한 화면
 // 크기(Docs/Design/MeshAnimationAssets 5.7절). 10: Polyte(Docs/Design/Polyte 3.6절). 11: LOD마다
 // 읽을 라이트맵의 LOD 번호(Renderer 30.6.11절). 12: 삼각형 묶음(Docs/Design/Renderer 36.7.2절).
+// 13: 충돌 삼각형의 UV(Docs/Design/PhysicsModule 14.6절).
 inline constexpr NuggetProcessorId StaticMeshCookProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d455356ull, 0x000000000000000cull}};
+    Guid{0x524f434b4d455356ull, 0x000000000000000dull}};
 
 // 너겟 키 머리의 정체성이다(너겟 값 — 머리·LOD byte — 의 뜻이 바뀌면 버전을 올린다). 5: 머리
 // 버전 5(섹션 disabled — Docs/Design/MeshEditor 5.6절). 6: 머리 버전 6(섹션 접선 다시 구하기 —
 // MeshEditor 8.6절). 7: 머리 버전 7(축소 오차 — Docs/Design/MeshAnimationAssets 5.7절). 8: 머리
-// 버전 8(삼각형 묶음 — Docs/Design/Renderer 36.7.2절).
+// 버전 8(삼각형 묶음 — Docs/Design/Renderer 36.7.2절). 9: 머리 버전 9(충돌 삼각형의 UV —
+// Docs/Design/PhysicsModule 14.6절).
 inline constexpr NuggetProcessorId StaticMeshNuggetProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d45534eull, 0x0000000000000008ull}};
+    Guid{0x524f434b4d45534eull, 0x0000000000000009ull}};
 
 // 거리장 너겟 키 머리의 정체성이다(값의 뜻이 바뀌면 버전을 올린다).
 inline constexpr NuggetProcessorId StaticMeshDistanceFieldNuggetProcessorId{
