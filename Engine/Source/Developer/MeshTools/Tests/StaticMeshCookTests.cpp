@@ -513,7 +513,9 @@ TEST(StaticMeshCook_NuggetHeader) {
                                           outPhysics)
                    .Error() == ErrorCode::CorruptData;
     };
-    CHECK(rejects([](Array<uint8>& b) noexcept { b[0] = 9; }));
+    CHECK(rejects([](Array<uint8>& b) noexcept {
+        b[0] = static_cast<uint8>(StaticMeshNuggetHeaderVersion + 1);
+    }));
     CHECK(rejects([](Array<uint8>& b) noexcept { b[0] = 1; }));
     CHECK(rejects([](Array<uint8>& b) noexcept { b[4] = 9; }));
     // 축소 오차가 음수다.

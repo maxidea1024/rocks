@@ -211,6 +211,7 @@ struct CookScene {
         return processor.Cook(context);
     }
 
+    // 쿠킹한 메시를 로드한다. 스켈레톤처럼 이 장면이 로드하지 않는 패키지의 참조는 비운다.
     bool Load(Span<const uint8> bytes, Loaded& out) noexcept {
         Array<uint8> copy(allocator);
         if (!copy.TryAppend(bytes)) {
@@ -234,8 +235,12 @@ struct CookScene {
         PackageLoadState* pointers[1] = {state.Get()};
         ObjectHandle handles[1] = {};
         RootRef<Object> roots[1];
-        if (!InstantiatePackages(transaction, Span<PackageLoadState* const>(pointers, 1), nullptr,
-                                 Span<ObjectHandle>(handles), nullptr) ||
+        Array<PackageUnresolvedImport> unresolved(allocator);
+        PackageInstantiateOptions instantiate;
+        instantiate.imports = PackageImportPolicy::NullMissing;
+        instantiate.unresolved = &unresolved;
+        if (!InstantiatePackages(transaction, Span<PackageLoadState* const>(pointers, 1),
+                                 instantiate, Span<ObjectHandle>(handles), nullptr) ||
             !transaction.Commit(Span<ObjectHandle>(handles), Span<RootRef<Object>>(roots))) {
             return false;
         }
