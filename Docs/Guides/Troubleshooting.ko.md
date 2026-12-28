@@ -108,6 +108,7 @@
 | 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.30 |
 | 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.31 |
 | text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
+| 빌드가 `Process/pipe deadline expired: clang-cl.exe`나 `exceeded its 20-minute time limit`로 끝난다 | 7.36 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -719,6 +720,14 @@
 - **원인:** 병합 전에 만든 `RocksCommandlet`을 썼다. 번역 파일의 내용을 정하는 코드가 도구 안에 있어서, 트렁크에서 그 코드가 바뀌면 옛 도구는 새 파일을 틀렸다고 한다.
 - **확인한 방법:** 같은 트리로 만든 EngineTests의 `TextCheckCommand_RepositoryHasNoErrors`와 `TextSyncCommand_RepositoryFilesMatchTheCode`는 통과했다.
 - **고침:** 병합한 뒤에는 도구를 다시 빌드하거나 위의 두 시험으로 본다. 옛 도구로 `text-sync`를 실행해 파일을 되돌려 쓰지 않는다.
+
+### 7.36 빌드가 `Process/pipe deadline expired: clang-cl.exe`로 끝난다
+
+- **증상:** 컴파일 오류 없이 이 한 줄만 남기고 빌드가 실패한다. 다시 돌리거나 `--jobs`를 낮춰도 같은 자리에서 실패한다. 2026-12-29 뒤의 도구는 앞에 `Link action for … exceeded its 20-minute time limit.`처럼 어느 action인지 적는다.
+- **원인:** 컴파일이 아니라 링크가 5분 제한을 넘긴 것으로 보인다(짐작 — 옛 오류에는 action 이름이 없다). 링크도 `clang-cl`로 돌아서 오류에는 컴파일러 이름만 나왔다. HDD에서 쿠킹이 작은 파일을 많이 쓰는 동안 EngineTests의 링크(실행 파일 400 MB, PDB 1.5 GB)가 밀렸다.
+- **확인한 방법:** 바뀐 묶음의 object는 모두 새 시각인데 `EngineTests.exe`만 옛 시각이라, 남은 단계인 링크로 판단했다. 디스크는 처리량이 초당 3 MB뿐인데 사용률은 100%를 넘었다.
+- **고침:** 링크의 제한을 20분으로 늘리고, 시간 초과 오류에 action 종류와 출력 파일, 제한 시간을 넣었다. 그래도 넘기면 같은 디스크를 쓰는 쿠킹이나 다른 빌드가 끝난 뒤 다시 빌드한다. 이미 컴파일한 것은 다시 쓴다. 오류가 `Compile action`이면 링크가 아니라 그 소스나 묶음이 오래 걸린 것이다.
+- **스펙:** [유니티 빌드·PCH 설계](../Design/UnityBuildPch.ko.md) 13.1절.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 

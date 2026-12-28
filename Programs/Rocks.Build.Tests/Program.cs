@@ -212,6 +212,9 @@ try
     await ExecutorCleanupTests.RunAsync(request, root);
     Pass("cleanup failures preserve diagnostics, cancellation, and cache safety");
 
+    await ActionTimeLimitTests.RunAsync(request, root);
+    Pass("link actions get a longer time limit and a timeout fails the action by name");
+
     await ActionDurationTests.RunAsync(request, root);
     Pass("action durations are recorded for executed actions, zero for cached ones, and stay out of action keys");
 
