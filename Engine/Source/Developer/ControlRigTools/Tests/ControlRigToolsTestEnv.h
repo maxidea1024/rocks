@@ -97,6 +97,23 @@ inline void ExecuteEcho(RigExecutionContext&, const void*, Span<const RigValueVi
     outputs[0].Get<double>() = inputs[0].Get<double>();
 }
 
+// 값을 읽기만 하는 디버그 노드다.
+inline constexpr RigNodePin DebugPins[] = {
+    RigExecuteInputPin(),
+    RigInputPin("Value", RigValueType::Float),
+    RigExecuteOutputPin(),
+};
+
+inline void ExecuteDebug(RigExecutionContext&, const void*, Span<const RigValueView>,
+                         Span<const RigValueSlot>) noexcept {
+}
+
+inline RigNodeType DebugNode() noexcept {
+    RigNodeType type = rig_test::ExecutionNode("Test.Debug", DebugPins, &ExecuteDebug);
+    type.isDebug = true;
+    return type;
+}
+
 // 받은 두 자리를 고친다. First의 Z에 10을, Second의 Z에 20을 더한다.
 inline constexpr RigNodePin PairPins[] = {
     RigExecuteInputPin(),
@@ -156,6 +173,7 @@ struct ToolsEnv {
         CHECK(nodes.Register(rig_test::ExecutionNode("Test.Echo", EchoPins, &ExecuteEcho),
                              ModuleLease()));
         CHECK(nodes.Register(PickyNode(), ModuleLease()));
+        CHECK(nodes.Register(DebugNode(), ModuleLease()));
         RigNodeType renewed =
             rig_test::ExecutionNode("Test.Renewed", rig_test::CountPins, &rig_test::ExecuteCount);
         renewed.stateSize = sizeof(rig_test::CountState);

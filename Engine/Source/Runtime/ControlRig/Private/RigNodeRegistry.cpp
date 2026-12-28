@@ -143,6 +143,11 @@ bool IsPinSetValid(const RigNodeType& type, Span<const RigNodePin> pins,
         return false;
     }
 
+    // 결과를 내는 노드를 빼면 그것을 읽는 노드의 값이 달라진다.
+    if (type.isDebug && valueOutputs != 0) {
+        return false;
+    }
+
     if (!isFixedOnly && !hasAny && !type.anyTypes.IsEmpty()) {
         return false;
     }
@@ -190,8 +195,8 @@ bool IsNodeTypeValid(const RigNodeType& type) noexcept {
            IsNodeDataValid(type.stateSize, type.stateAlign) &&
            type.stateUse <= RigStateUse::Cache &&
            (type.stateSize != 0 || type.stateUse == RigStateUse::Continuous) &&
-           AreAnyTypesValid(type.anyTypes) && isPure == (type.evaluate != nullptr) &&
-           !isPure == (type.execute != nullptr);
+           !(type.isDebug && isPure) && AreAnyTypesValid(type.anyTypes) &&
+           isPure == (type.evaluate != nullptr) && !isPure == (type.execute != nullptr);
 }
 
 } // namespace
@@ -330,6 +335,9 @@ Result<void> RegisterBuiltInRigNodes(RigNodeRegistry& registry) noexcept {
         rig_nodes::BuildNodes(),
         rig_nodes::PoseNodes(),
         rig_nodes::AddControlNodes(),
+        rig_nodes::TimeNodes(),
+        rig_nodes::RandomNodes(),
+        rig_nodes::DebugNodes(),
     };
 
     const usize first = registry.nodes_.Size();

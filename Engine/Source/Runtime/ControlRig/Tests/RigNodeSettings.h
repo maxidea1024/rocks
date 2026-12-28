@@ -3,10 +3,12 @@
 #include <ControlRig/RigAddControlProperties.generated.h>
 #include <ControlRig/RigControlValueProperties.generated.h>
 #include <ControlRig/RigMetadataProperties.generated.h>
+#include <ControlRig/RigNoiseProperties.generated.h>
 #include <ControlRig/RigParentTargetProperties.generated.h>
 #include <ControlRig/RigParentWeightProperties.generated.h>
 #include <ControlRig/RigPinCountProperties.generated.h>
 #include <ControlRig/RigPinCountProperties.h>
+#include <ControlRig/RigRandomProperties.generated.h>
 #include <ControlRig/RigSpaceValueProperties.generated.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -44,6 +46,18 @@ struct RigNodeSettings {
 
     RigNodeSettings(RigMetadataType type) noexcept {
         WriteEnum(GeneratedType<RigMetadataProperties>::Schema(), "type", type);
+    }
+
+    RigNodeSettings(RigRandomType type) noexcept {
+        WriteEnum(GeneratedType<RigRandomProperties>::Schema(), "type", type);
+    }
+
+    RigNodeSettings(RigNoiseType type) noexcept {
+        WriteEnum(GeneratedType<RigNoiseProperties>::Schema(), "type", type);
+    }
+
+    // 이미 만든 속성이다.
+    explicit RigNodeSettings(Array<uint8>&& bytes) noexcept : bytes_(Move(bytes)) {
     }
 
     RigNodeSettings(const RigAddControlProperties& control) noexcept {

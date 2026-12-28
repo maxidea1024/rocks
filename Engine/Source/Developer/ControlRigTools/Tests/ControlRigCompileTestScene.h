@@ -11,6 +11,7 @@
 #include <ControlRig/RigProgram.h>
 #include <ControlRig/RigProgramFile.h>
 #include <ControlRig/RigProgramRunner.h>
+#include <ControlRig/RigProgramTables.h>
 #include <ControlRigTools/ControlRigCompiler.h>
 #include <ControlRigTools/ControlRigSourceMap.h>
 #include <Core/Memory/SharedPtr.h>
@@ -129,9 +130,9 @@ struct CompileScene : GraphScene {
     }
 
     ControlRigCompileInput Input() const noexcept {
-        return ControlRigCompileInput{document,      variables.View(),
-                                      &hierarchy,    env.documentNodes.Registry(),
-                                      env.Catalog(), RigAssetId};
+        return ControlRigCompileInput{
+            document,      variables.View(), &hierarchy, env.documentNodes.Registry(),
+            env.Catalog(), RigAssetId,       debugNodes};
     }
 
     Result<void> Compile(Allocator& allocator) noexcept {
@@ -198,6 +199,18 @@ struct CompileScene : GraphScene {
         return TakeLog(values...);
     }
 
+    // 컴파일한 프로그램에 든 key 노드의 수다.
+    usize CountNodes(StringView key) noexcept {
+        RigProgramFile file(env.allocator);
+        CHECK(file.Read(bytes.View(), env.names));
+        usize count = 0;
+        for (const RigProgramNode& node : file.Tables().nodes) {
+            count += node.key == key ? 1 : 0;
+        }
+
+        return count;
+    }
+
     void PrintDiagnostics() const noexcept {
         for (const nodegraph::GraphDiagnostic& each : diagnostics.items) {
             const StringView message = each.message.View();
@@ -234,6 +247,7 @@ struct CompileScene : GraphScene {
                map.instructions.IsEmpty();
     }
 
+    ControlRigDebugNodes debugNodes = ControlRigDebugNodes::Keep;
     Array<ControlRigVariable> variables;
     RigHierarchy hierarchy;
     RigHierarchyBuilder builder;

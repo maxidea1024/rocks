@@ -19,6 +19,7 @@
 
 namespace rocks {
 
+class RigDebugOutput;
 class RigProgramRunner;
 
 // 노드의 함수가 받는 문맥이다(Docs/Design/ControlRig 7.2절). 값 노드는 이것으로 계층을 읽기만 한다.
@@ -56,6 +57,28 @@ public:
     // 이번 실행이 나아가는 시간(초)이다. 0 이상이고 유한하다.
     double DeltaSeconds() const noexcept {
         return deltaSeconds_;
+    }
+
+    // World의 시간(초)이다. 이것을 읽는 노드는 RigNodeType::changesOverTime을 켠다.
+    double WorldSeconds() const noexcept {
+        return worldSeconds_;
+    }
+
+    // 디버그 노드가 그리는 곳이다. 없으면 nullptr이고 노드는 바로 돌아간다. RigNodeType::isDebug인
+    // 노드만 쓴다.
+    RigDebugOutput* Debug() const noexcept {
+        return debug_;
+    }
+
+    // 프로그램에서 이 노드의 번호다. RigDebugOutput::Print에 준다.
+    uint32 NodeIndex() const noexcept {
+        return node_;
+    }
+
+    // 반복 안의 차례 번호다. 겹친 반복에서는 차례의 조합마다 다르다. 반복 밖이면 0이다. 상태를
+    // 갖거나 isDebug인 노드에서만 센다. 다른 노드에서는 0일 수 있다.
+    uint32 Iteration() const noexcept {
+        return iteration_;
     }
 
     // rig의 원점이 World의 어디인지다. 총의 조준점이나 문손잡이처럼 World의 자리로 받은 것을 rig의
@@ -178,6 +201,7 @@ private:
     void* ScratchBytes(usize count, usize size) noexcept;
 
     RigProgramRunner* runner_ = nullptr;
+    RigDebugOutput* debug_ = nullptr;
     // 이벤트에 남은 명령의 수다.
     uint64 remaining_ = 0;
     // 계층을 훑은 수 가운데 명령으로 센 것이다.
@@ -187,8 +211,11 @@ private:
     // 실행기가 노드를 부르기 전에 채운다. 한 번의 호출에서 난 오류의 bit이다.
     void* state_ = nullptr;
     double deltaSeconds_ = 0.0;
+    double worldSeconds_ = 0.0;
     Transform3d rigToWorld_;
     uint32 stateSize_ = 0;
+    uint32 node_ = 0;
+    uint32 iteration_ = 0;
     uint32 errors_ = 0;
     // 오류마다 처음 알린 요소다. bit이 켜진 것만 뜻이 있다.
     RigElementKey failedElements_[RigNodeErrorCount];

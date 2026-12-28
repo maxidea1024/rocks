@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <ControlRigTools/ControlRigDebugNodes.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
@@ -22,16 +23,18 @@ struct ControlRigSourceMap;
 // 바꾸지 않는다.
 //
 // 계층의 잘못은 ControlRigDiagnosticCode::InvalidHierarchy로 하나씩 알리고 핀 칸에 요소의 이름을
-// 적는다. 계층이 틀려도 그래프까지 보아 한 번에 모두 알린다.
+// 적는다. 계층이 틀려도 그래프까지 보아 한 번에 모두 알린다. debugNodes가 Remove이면 디버그 노드를
+// 뺀 프로그램이다. 배포용 쿠킹이 쓴다.
 //
 // 오류: CompileControlRigGraph와 같다. 스레드: rig의 소유 스레드.
 ROCKS_CONTROLRIGTOOLS_API Result<void>
 CompileControlRigAsset(const ControlRig& rig, const ControlRigDocumentNodeRegistry& nodes,
                        Allocator& allocator, nodegraph::GraphDiagnosticList& diagnostics,
-                       Array<uint8>& out, ControlRigSourceMap* sourceMap = nullptr) noexcept;
+                       Array<uint8>& out, ControlRigSourceMap* sourceMap = nullptr,
+                       ControlRigDebugNodes debugNodes = ControlRigDebugNodes::Keep) noexcept;
 
 // 컴파일해서 rig의 프로그램에 넣는다. 편집기가 저장하거나 미리 볼 때 부른다. 실패하면 프로그램을
-// 비운다. 옛 프로그램이 새 문서인 것처럼 돌지 않게 하기 위해서다.
+// 비운다. 옛 프로그램이 새 문서인 것처럼 돌지 않게 하기 위해서다. 디버그 노드는 남긴다.
 //
 // 사용 예:
 //   nodegraph::GraphDiagnosticList diagnostics(allocator);

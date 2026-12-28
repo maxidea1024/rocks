@@ -217,10 +217,10 @@ void EvaluateToRig(RigNodeContext& context, const void* settings, Inputs inputs,
 
 constexpr RigNodeType SpaceNode(StringView key, StringView displayName, RigEvaluateFn evaluate,
                                 StringView keywords, StringView tooltip) noexcept {
-    return WithSettings<SpaceSettings, &ReadSpaceSettings>(
+    return ChangingOverTime(WithSettings<SpaceSettings, &ReadSpaceSettings>(
         WithProperties(PureNode(key, displayName, "Hierarchy|Transform", Span<const RigNodePin>(),
                                 evaluate, keywords, tooltip),
-                       &GeneratedType<RigSpaceValueProperties>::Schema, &DescribeSpacePins));
+                       &GeneratedType<RigSpaceValueProperties>::Schema, &DescribeSpacePins)));
 }
 
 constexpr StringView Category = "Hierarchy|Relative";

@@ -170,6 +170,46 @@ TEST(ControlRigCook_CookedPackage) {
     CHECK(RigPlayer(scene.env, *loaded.rig).FirstLog() == 3.0);
 }
 
+// 프로필이 디버그 노드를 빼면 처음부터 없던 것과 같은 패키지다.
+TEST(ControlRigCook_TheProfileRemovesDebugNodes) {
+    AssetScene scene;
+    REQUIRE(scene.ready);
+    scene.AddBone("hand");
+    const auto cook = [&](bool hasDebug, bool keepsDebug, CookedFile& out) noexcept {
+        CompileScene content(scene.env);
+        (void)content.MoveBone("hand", 3.0);
+        if (hasDebug) {
+            const Guid debug = content.Step("Test.Debug");
+            content.Connect(content.ReadBone("hand"), "Place.X", debug, "Value");
+        }
+
+        (void)content.Log(content.ReadBone("hand"), "Place.X");
+        scene.Put(content);
+        scene.profile.controlRigDebugNodes = keepsDebug;
+        return scene.Cook(out).IsOk();
+    };
+    CookedFile plain(scene.env.allocator);
+    CookedFile kept(scene.env.allocator);
+    CookedFile removed(scene.env.allocator);
+    REQUIRE(cook(false, false, plain) && cook(true, true, kept) && cook(true, false, removed));
+    CHECK(asset_test::SameBytes(plain.sink.Bytes(), removed.sink.Bytes()));
+    CHECK(!asset_test::SameBytes(plain.sink.Bytes(), kept.sink.Bytes()));
+
+    // 편집기에서 미리 보는 프로그램에는 프로필과 상관없이 남는다.
+    REQUIRE(scene.Update());
+    auto program = LoadRigProgram(scene.Rig().program.View(), scene.env.nodes, scene.env.names,
+                                  scene.env.allocator);
+    REQUIRE(program);
+    RigProgramFile file(scene.env.allocator);
+    REQUIRE(file.Read(scene.Rig().program.View(), scene.env.names));
+    bool hasDebug = false;
+    for (const RigProgramNode& node : file.Tables().nodes) {
+        hasDebug = hasDebug || node.key == StringView("Test.Debug");
+    }
+
+    CHECK(hasDebug);
+}
+
 TEST(ControlRigCook_Failures) {
     AssetScene scene;
     REQUIRE(scene.ready);
@@ -297,6 +337,15 @@ TEST(ControlRigCook_SettingsKeyFollowsTheNodes) {
     newer.version = 3;
     REQUIRE(second.Register(newer, ModuleLease()));
     CHECK(!(SettingsKey(second, allocator) == key));
+
+    // 디버그 노드가 되었다. 빼는 프로필에서는 결과가 다르다.
+    RigNodeRegistry plain(allocator);
+    REQUIRE(plain.Register(DebugNode(), ModuleLease()));
+    RigNodeType ordinary = DebugNode();
+    ordinary.isDebug = false;
+    RigNodeRegistry changed(allocator);
+    REQUIRE(changed.Register(ordinary, ModuleLease()));
+    CHECK(!(SettingsKey(plain, allocator) == SettingsKey(changed, allocator)));
 
     // 노드는 그대로인데 핀이 쓰는 열거형의 값이 바뀌었다.
     RigNodePin changedPins[] = {pins[0], pins[1]};

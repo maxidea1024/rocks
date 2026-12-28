@@ -632,4 +632,16 @@ TEST(NodeGraph_PinValueSchemaDefaults) {
     CHECK(GraphPinValueComponentCount(GraphPinValueKind::Integer) == 0);
 }
 
+// 값이 있거나 없는 Optional은 그 필드가 있는 ControlRig의 곡선 노드 시험이 읽는다.
+TEST(NodeGraph_OptionalFloatRefusesOtherFields) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    const Array<uint8> bytes = PinValueTestRecord(env.allocator, 1.0f, false);
+    auto reader =
+        NodePropertyReader::Open(env.allocator, bytes.View(), GeneratedType<Vec4>::Schema());
+    REQUIRE(reader);
+    CHECK(reader.Value().ReadOptionalFloat("x").Error() == ErrorCode::TypeMismatch);
+    CHECK(reader.Value().ReadOptionalFloat("missing").Error() == ErrorCode::NotFound);
+}
+
 } // namespace node_graph_pin_value_tests_file

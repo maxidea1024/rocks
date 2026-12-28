@@ -55,7 +55,8 @@ struct RigExecuteInput {
 | 함수 | 하는 일 |
 |---|---|
 | `WorldSeconds()`, `RigToWorld()`, `Debug()` | 위의 입력 |
-| `Iteration()` | 반복 안의 차례 번호(7.5절). 밖이면 0 |
+| `NodeIndex()` | 프로그램에서 이 노드의 번호. `Print`가 쓴다 |
+| `Iteration()` | 반복 안의 차례 번호(7.5절). 밖이면 0. 상태를 갖거나 `isDebug`인 노드에서만 센다. 다른 노드가 있는 반복까지 세면 그만큼 느려진다 |
 | `Spend(count)` | 명령의 수를 더한다. 한도를 넘으면 거짓이고, 노드가 끝나면 이벤트가 멈춘다 |
 | `Scratch<T>(count)` | 인스턴스가 빌려주는 임시 배열. 노드의 함수가 끝나거나 다시 부를 때까지 쓴다. 커질 때만 할당하고, 실패하면 `OutOfMemory`를 알리고 비어 있다 |
 | `ElementText(element)` | 요소 이름의 글자. 계층의 구조가 바뀐 뒤 처음 부를 때 한 번 만든다. 이름 풀의 잠금을 요소마다 지나지 않는다 |
@@ -283,9 +284,10 @@ struct RigPoseItem {
 // 스레드에서 그린다.
 class RigDebugOutput {
 public:
-    // 이어진 점 둘씩 선 하나다.
+    // 이어진 점 둘씩 선 하나다. thickness는 cm이고, 0이면 화면에서 한 픽셀이다.
     virtual void DrawLines(Span<const Vec3d> points, const LinearColor& color,
                            double thickness) noexcept = 0;
+    // size는 화면의 픽셀이다.
     virtual void DrawPoints(Span<const Vec3d> points, const LinearColor& color,
                             double size) noexcept = 0;
     // 화면이나 로그에 보일 글이다. 같은 node와 iteration의 앞 글을 바꾼다. 반복 안의 글이 마지막
@@ -294,22 +296,35 @@ public:
 };
 ```
 
-모두 `Enabled`(참), `Color`(빨강), `Thickness`(0 — 화면에서 한 픽셀), `Space`를 갖는다. 길이는 cm다.
+그리는 노드의 끝 핀은 `Color`(빨강), `Thickness`(0 — 화면에서 한 픽셀), `Space`, `Enabled`(참)의 차례다. 점은 `Thickness` 대신 `Size`(10픽셀)다. 길이는 cm다.
 
 | 노드 | 핀 |
 |---|---|
-| `Draw Point`, `Draw Points` | `Position` 또는 `Positions[]`, `Size`(10) |
+| `Draw Point`, `Draw Points` | `Position` 또는 `Positions[]` |
 | `Draw Line`, `Draw Line Strip` | `Start`와 `End` 또는 `Positions[]` |
 | `Draw Axes` | `Transform`, `Scale`(10). 색은 X 빨강, Y 초록, Z 파랑이고 `Color`는 없다 |
-| `Draw Box`, `Draw Rectangle` | `Transform`, `Extent`(10) |
-| `Draw Sphere`, `Draw Arc` | `Transform`, `Radius`(10), `Segments`(16, 3에서 64), 호는 처음과 끝의 각도(도, 0과 360) |
-| `Draw Hierarchy` | `All Items`, `Items[]`, `Scale`(10), `Initial` |
+| `Draw Box`, `Draw Rectangle` | `Transform`, `Extent`(10). 크기의 절반이다. 사각형은 XY 평면이고 `Extent`가 `Vec2`다 |
+| `Draw Sphere` | `Transform`, `Radius`(10), `Segments`(16, 3에서 64로 자른다). 원 셋이다 |
+| `Draw Arc` | 위와 같고 `Start Degrees`(0), `End Degrees`(360). XY 평면에서 X축이 0도, Y축이 90도다. 한 바퀴를 넘으면 한 바퀴다 |
+| `Draw Hierarchy` | `All Items`(참), `Items[]`, `Scale`(10), `Initial`. 요소마다 축 셋과, 가중이 있는 부모마다 선 하나다. 커브와 채널은 자리가 없어 건너뛴다. `Items[]`에 커브를 적으면 알린다 |
 | `Print` | `Label`(`Name`), `Value`(`Any`), `Enabled` |
 
-- `Space`는 `Element`다. 이것만 빈 이름이 rig의 원점이다. 그 요소의 global에서 그린다. 이름을 적었는데 없으면 그리지 않는다.
-- 선의 점은 노드의 스택에 64개씩 모아 보내므로 할당하지 않는다.
+- `Space`는 `Element`다. 이것만 빈 이름이 rig의 원점이다. 그 요소의 global에서 그린다. 이름을 적었는데 없으면 그리지 않고 알린다.
+- `debug`가 없거나 `Enabled`가 거짓이면 입력도 보지 않는다. 틀린 입력도 알리지 않는다.
+- 유한하지 않은 점이 있는 선은 그 선만 빼고 `NotFinite`를 알린다. 두께와 크기가 음수면 0이다.
+- 선의 점은 노드의 스택에 64개씩 모아 보내므로 할당하지 않는다. 배열과 계층을 그리면 원소마다 명령 하나로 센다.
+- **`Print`의 글**은 `이름표: 값`이다. 이름표가 빈 이름이면 값만이다. 수는 여섯 자리까지, 회전은 도, 열거형은 번호, 요소는 종류와 이름, 빈 이름은 `None`으로 적는다. 1,024바이트를 넘으면 뒤를 자른다. 배열은 `For Each`로 적는다. 반복 안에서는 차례마다 다른 줄이다.
 - pose는 `For Each`와 `Draw Axes`로 그린다.
-- **배포하는 빌드의 비용.** 등록은 모든 빌드에서 한다. 빌드에 따라 등록되는 노드가 다르면 쿠킹한 프로그램을 로드하지 못한다. 대신 배포용 쿠킹은 `isDebug`인 노드의 명령을 내지 않는다. 그 노드만 쓰던 값 노드도 함께 빠진다. 이 선택은 쿠킹의 설정 키에 든다. 배포 빌드에서 디버그 노드가 남은 프로그램을 돌려도 `debug`가 없어 아무 일도 하지 않는다.
+- **배포하는 빌드.** 등록은 모든 빌드에서 한다. 빌드에 따라 등록되는 노드가 다르면 쿠킹한 프로그램을 로드하지 못한다. 대신 쿠킹이 뺀다. 대상 프로필(`TargetProfile`)의 `controlRigDebugNodes`가 거짓일 때다. 기본은 참이라 개발 중인 쿠킹 빌드에서는 그려 볼 수 있다(CTRD26). 남은 프로그램을 배포 빌드에서 돌려도 `debug`가 없어 아무 일도 하지 않는다.
+
+**빼는 규칙.** 나머지 노드의 결과는 디버그 노드가 있을 때와 같다.
+
+- `isDebug`인 노드와, 그 노드만 쓰던 값 노드가 빠진다. 명령도 메모리도 남지 않는다.
+- 값 노드는 블록에서 처음 쓰일 때 한 번 계산한다(3.4절). 디버그 노드가 처음 읽던 값을 뒤의 노드도 읽으면, 그 값은 디버그 노드의 자리에서 그대로 계산한다. 예: 본을 옮기기 앞에서 `Print`가 읽은 본의 자리를 옮긴 뒤에 다른 노드가 쓴다. 자리를 뒤로 미루면 옮긴 뒤의 값을 읽는다. 빠지는 값 노드를 거쳐 읽던 것도 같다.
+- `If`와 `Select`의 고르는 값은 안쪽 블록의 것이라 다시 쓰이지 않는다. 조건과 번호만 그 자리에서 계산한다.
+- 갈래와 반복은 디버그 노드만 들어 있어도 남는다. 디버그 노드가 많은 갈래는 `Branch`로 묶지 말고 `Enabled`에 조건을 이으면 모두 빠진다.
+- 빠진 노드의 경고와 오류 가운데 명령을 만들 때 아는 것(돌지 않았을 수 있는 출력, 계층에 없는 요소의 이름)은 나오지 않는다. 편집기에서 저장할 때 이미 나온다.
+- 명령의 수가 달라지므로 한도에 걸리는 자리는 달라질 수 있다.
 
 ## 9.12 만들지 않는 것
 

@@ -267,12 +267,9 @@ constexpr StringView Category = "Name";
 template <NameWorkFn Work>
 constexpr RigNodeType NameNode(StringView key, StringView displayName, Span<const RigNodePin> pins,
                                StringView keywords, StringView tooltip) noexcept {
-    RigNodeType type =
-        PureNode(key, displayName, Category, pins, &EvaluateName<Work>, keywords, tooltip);
-    type.stateSize = sizeof(NameMemory);
-    type.stateAlign = alignof(NameMemory);
-    type.stateUse = RigStateUse::Cache;
-    return type;
+    return WithState<NameMemory>(
+        PureNode(key, displayName, Category, pins, &EvaluateName<Work>, keywords, tooltip),
+        RigStateUse::Cache);
 }
 
 constexpr RigNodeType Nodes[] = {

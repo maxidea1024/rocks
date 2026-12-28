@@ -72,22 +72,31 @@ nodegraph::Graph MakeInnerGraph(ToolsEnv& env) noexcept {
 
 } // namespace
 
-// 컴파일한 것이 규칙과 같은 값을 적고, 값을 계산하는 횟수도 같다.
-TEST(ControlRigCompile_RandomGraphsFollowTheRules) {
-    ToolsEnv env;
-    REQUIRE(env.ready);
+namespace {
+
+struct RandomTotals {
     uint32 warned = 0;
     usize logged = 0;
+    // 규칙대로면 계산하는데 프로그램은 계산하지 않은 값의 수다.
+    uint32 skipped = 0;
+};
+
+// 컴파일한 것이 규칙과 같은 값을 적는지다. 디버그 노드를 뺐으면 값을 덜 계산할 수 있다.
+void CheckRandomGraphs(uint32 debugPercent, ControlRigDebugNodes debugNodes,
+                       RandomTotals& totals) noexcept {
+    ToolsEnv env;
+    REQUIRE(env.ready);
     for (uint32 seed = 1; seed <= 400; ++seed) {
-        RandomGraph graph(env, seed, NodeCount(seed));
+        RandomGraph graph(env, seed, NodeCount(seed), debugPercent);
         CompileScene& scene = graph.scene;
+        scene.debugNodes = debugNodes;
         const ErrorCode compiled = scene.Compile();
         if (compiled != ErrorCode::None) {
             scene.PrintDiagnostics();
         }
 
         REQUIRE(compiled == ErrorCode::None);
-        warned += scene.diagnostics.items.IsEmpty() ? 0 : 1;
+        totals.warned += scene.diagnostics.items.IsEmpty() ? 0 : 1;
         REQUIRE(scene.Start(scene.diagnostics.items.Size()));
         // 두 번 돌아 변수와 결과가 남는 것도 본다.
         for (uint32 turn = 0; turn < 2; ++turn) {
@@ -95,7 +104,10 @@ TEST(ControlRigCompile_RandomGraphsFollowTheRules) {
             const uint32 failures = scene.Run().failureCount;
             const RigValueSlot written = scene.Variable("log");
             const Span<const double> found = written.Values<double>();
-            bool isSame = failures == graph.probes && found.Size() == graph.log.Size();
+            const bool isCountRight = debugNodes == ControlRigDebugNodes::Keep
+                                          ? failures == graph.probes
+                                          : failures <= graph.probes;
+            bool isSame = isCountRight && found.Size() == graph.log.Size();
             for (usize index = 0; isSame && index < found.Size(); ++index) {
                 isSame = found[index] == graph.log[index];
             }
@@ -108,13 +120,36 @@ TEST(ControlRigCompile_RandomGraphsFollowTheRules) {
             }
 
             REQUIRE(isSame);
-            logged += found.Size();
+            totals.logged += found.Size();
+            totals.skipped += graph.probes - failures;
             written.Clear();
         }
-    }
 
+        if (debugNodes == ControlRigDebugNodes::Remove) {
+            REQUIRE(scene.CountNodes("Test.Debug") == 0);
+        }
+    }
+}
+
+} // namespace
+
+// 컴파일한 것이 규칙과 같은 값을 적고, 값을 계산하는 횟수도 같다.
+TEST(ControlRigCompile_RandomGraphsFollowTheRules) {
+    RandomTotals totals;
+    CheckRandomGraphs(0, ControlRigDebugNodes::Keep, totals);
     // 시험이 헛돌지 않았는지 본다.
-    CHECK(warned > 50 && logged > 1000);
+    CHECK(totals.warned > 50 && totals.logged > 1000);
+}
+
+// 디버그 노드를 빼도 남은 노드가 적는 값은 디버그 노드가 있을 때의 규칙 그대로다.
+TEST(ControlRigCompile_RemovingDebugNodesKeepsTheResults) {
+    RandomTotals kept;
+    CheckRandomGraphs(35, ControlRigDebugNodes::Keep, kept);
+    CHECK(kept.logged > 500 && kept.skipped == 0);
+    RandomTotals removed;
+    CheckRandomGraphs(35, ControlRigDebugNodes::Remove, removed);
+    CHECK(removed.logged == kept.logged && removed.skipped > 100);
+    CHECK(removed.warned < kept.warned);
 }
 
 TEST(ControlRigCompile_TheProgramDoesNotDependOnIds) {
@@ -326,12 +361,15 @@ TEST(ControlRigCompile_NeedsTheCurrentCatalog) {
     CHECK(scene.diagnostics.items.IsEmpty() && scene.bytes.IsEmpty());
 }
 
-TEST(ControlRigCompile_EveryAllocationFailureIsReported) {
+namespace {
+
+void CheckAllocationFailures(uint32 debugPercent, ControlRigDebugNodes debugNodes) noexcept {
     ToolsEnv env;
     REQUIRE(env.ready);
     // 갈래, 반복, 고르기, 끼워 넣은 기본값이 모두 있는 것을 고른다.
-    RandomGraph graph(env, 7, 24);
+    RandomGraph graph(env, 7, 24, debugPercent);
     CompileScene& scene = graph.scene;
+    scene.debugNodes = debugNodes;
     scene.Connect(scene.Add(ControlRigNamedEventNodeKey, env.EventName("Other")), "Then",
                   scene.Add(ControlRigCallEventNodeKey, env.EventName("More")), "Execute");
     (void)scene.Add(ControlRigNamedEventNodeKey, env.EventName("More"));
@@ -356,4 +394,11 @@ TEST(ControlRigCompile_EveryAllocationFailureIsReported) {
     }
 
     CHECK(failed > attempts / 2);
+}
+
+} // namespace
+
+TEST(ControlRigCompile_EveryAllocationFailureIsReported) {
+    CheckAllocationFailures(0, ControlRigDebugNodes::Keep);
+    CheckAllocationFailures(35, ControlRigDebugNodes::Remove);
 }

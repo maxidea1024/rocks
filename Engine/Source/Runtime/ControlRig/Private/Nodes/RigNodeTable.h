@@ -77,6 +77,21 @@ constexpr RigNodeType WithProperties(RigNodeType type, RigPropertiesSchemaFn pro
     return type;
 }
 
+// 시간이나 World의 자리를 읽는 노드로 바꾼다.
+constexpr RigNodeType ChangingOverTime(RigNodeType type) noexcept {
+    type.changesOverTime = true;
+    return type;
+}
+
+// 상태를 갖는 노드로 바꾼다.
+template <typename T>
+constexpr RigNodeType WithState(RigNodeType type, RigStateUse use) noexcept {
+    type.stateSize = sizeof(T);
+    type.stateAlign = alignof(T);
+    type.stateUse = use;
+    return type;
+}
+
 // 속성을 설정으로 읽는 노드로 바꾼다.
 template <typename T, Result<void> (*Read)(RigSettingsReader&, T&) noexcept>
 constexpr RigNodeType WithSettings(RigNodeType type) noexcept {

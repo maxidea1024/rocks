@@ -91,7 +91,8 @@ Result<void> CompileControlRigAsset(const ControlRig& rig,
                                     const ControlRigDocumentNodeRegistry& nodes,
                                     Allocator& allocator,
                                     nodegraph::GraphDiagnosticList& diagnostics, Array<uint8>& out,
-                                    ControlRigSourceMap* sourceMap) noexcept {
+                                    ControlRigSourceMap* sourceMap,
+                                    ControlRigDebugNodes debugNodes) noexcept {
     using namespace control_rig_asset_compiler;
     const auto clear = [&]() noexcept {
         out.Clear();
@@ -116,7 +117,8 @@ Result<void> CompileControlRigAsset(const ControlRig& rig,
     // 계층이 틀리면 요소가 있는지는 보지 않는다. 있는 요소도 없다고 나온다.
     const ControlRigCompileInput input{
         *document.Value(), rig.variables.View(), isValid.Value() ? &hierarchy : nullptr,
-        nodes.Registry(),  nodes.Catalog(),      rig.Id().value};
+        nodes.Registry(),  nodes.Catalog(),      rig.Id().value,
+        debugNodes};
     auto compiled = CompileControlRigGraph(input, allocator, diagnostics, out, sourceMap);
     if (!compiled || isValid.Value()) {
         return compiled;

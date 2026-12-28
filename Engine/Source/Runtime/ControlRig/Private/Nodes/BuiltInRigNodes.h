@@ -54,5 +54,11 @@ Span<const RigNodeType> BuildNodes() noexcept;
 Span<const RigNodeType> PoseNodes() noexcept;
 // 만들기에서 컨트롤을 더하기다.
 Span<const RigNodeType> AddControlNodes() noexcept;
+// 시간과 그에 따라 변하는 값의 모양이다.
+Span<const RigNodeType> TimeNodes() noexcept;
+// 난수와 소음이다.
+Span<const RigNodeType> RandomNodes() noexcept;
+// 화면에 그리고 적기다.
+Span<const RigNodeType> DebugNodes() noexcept;
 
 } // namespace rocks::rig_nodes

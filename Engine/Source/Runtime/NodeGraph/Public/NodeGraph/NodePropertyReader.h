@@ -63,6 +63,9 @@ public:
     Result<float> ReadFloat(StringView field, float fallback) noexcept;
     Result<double> ReadDouble(StringView field, double fallback) noexcept;
     Result<Guid> ReadGuid(StringView field, Guid fallback) noexcept;
+    // Optional<float> 필드다. 기록되지 않았으면 비어 있다. 오류: wire가 F32의 Optional이 아니면
+    // TypeMismatch, 값의 손상은 CorruptData.
+    Result<Optional<float>> ReadOptionalFloat(StringView field) noexcept;
     // String·Name 필드의 원문이다(입력 바이트를 빌린다). 기록되지 않았으면 빈 문자열이다.
     Result<StringView> ReadText(StringView field) noexcept;
 

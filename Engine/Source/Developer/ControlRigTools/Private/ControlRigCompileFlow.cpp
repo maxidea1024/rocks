@@ -227,6 +227,12 @@ Result<void> ControlRigCompilation::EmitBody(uint32 target, uint32 start) noexce
 }
 
 Result<void> ControlRigCompilation::EmitStep(uint32& node) noexcept {
+    if (IsRemoved(node)) {
+        auto ensured = EnsureLiveInputs(node);
+        node = NextOf(node);
+        return ensured;
+    }
+
     if (auto ensured = EnsureInputs(node); !ensured) {
         return ensured;
     }

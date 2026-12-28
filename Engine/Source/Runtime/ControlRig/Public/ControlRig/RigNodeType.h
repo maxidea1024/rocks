@@ -107,6 +107,11 @@ struct RigNodeType {
     uint32 stateAlign = 1;
     // 상태를 어디에 쓰는지다. 상태가 없으면 기본값이어야 한다.
     RigStateUse stateUse = RigStateUse::Continuous;
+    // 입력이 같아도 시간이나 World의 자리에 따라 결과가 달라지는지다. 이런 노드가 있는 rig는 입력이
+    // 그대로여도 다시 푼다. 상태를 갖는 노드는 켜지 않아도 그렇게 본다.
+    bool changesOverTime = false;
+    // 보이기만 하는 노드다. 배포용 쿠킹에서 뺄 수 있도록 Execution이어야 하고 값을 내지 않는다.
+    bool isDebug = false;
     // Pure에만 있고, 꼭 있어야 한다.
     RigEvaluateFn evaluate = nullptr;
     // Execution에만 있고, 꼭 있어야 한다.

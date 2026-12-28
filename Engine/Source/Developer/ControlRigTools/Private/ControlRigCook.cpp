@@ -12,6 +12,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>
 #include <Object/ObjectRegistry.h>
+#include <TargetProfiles/TargetProfile.h>
 
 namespace rocks {
 namespace control_rig_cook {
@@ -105,6 +106,8 @@ void ControlRigCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
         const TypeSchema* properties = type->properties != nullptr ? &type->properties() : nullptr;
         writer.WriteString(type->key);
         writer.WriteU32(type->version);
+        // 배포용 쿠킹이 빼는 노드인지다. 뺄지는 프로필이 정하고 그것은 이미 키에 있다.
+        writer.WriteBool(type->isDebug);
         writer.WriteGuid(properties != nullptr ? properties->id : Guid{});
         writer.WriteU32(properties != nullptr ? properties->version : 0);
         // 열거형의 값이 바뀌면 분기와 핀의 값이 다른 수가 된다. 노드의 버전은 그대로일 수 있다.
@@ -174,8 +177,11 @@ Result<void> ControlRigCookProcessor::Cook(CookContext& context) const noexcept 
 
         const ControlRig& rig = *value.Value();
         nodegraph::GraphDiagnosticList diagnostics(*context.allocator);
-        auto compiled =
-            CompileControlRigAsset(rig, *nodes.Value(), *context.allocator, diagnostics, program);
+        const bool keepsDebugNodes =
+            context.profile == nullptr || context.profile->controlRigDebugNodes;
+        auto compiled = CompileControlRigAsset(
+            rig, *nodes.Value(), *context.allocator, diagnostics, program, nullptr,
+            keepsDebugNodes ? ControlRigDebugNodes::Keep : ControlRigDebugNodes::Remove);
         const uint64 first = LogDiagnostics(diagnostics, rig.Id(), *registry.Names());
         if (!compiled) {
             return CookFail(context,

@@ -14,10 +14,11 @@ namespace rocks::rig_tools_test {
 // 결과를 읽는 것과 갈래마다 다시 계산하는 것이 섞인다.
 class RandomGraph {
 public:
-    // maxNodes는 새 갈래와 값을 만들기를 그만두는 노드 수다.
-    RandomGraph(ToolsEnv& env, uint64 seed, uint32 maxNodes) noexcept
-        : scene(env), maxNodes_(maxNodes), random_(seed), nodes_(env.allocator),
-          memos_(env.allocator), log(env.allocator) {
+    // maxNodes는 새 갈래와 값을 만들기를 그만두는 노드 수다. debugPercent는 디버그 노드를 만들
+    // 확률이다.
+    RandomGraph(ToolsEnv& env, uint64 seed, uint32 maxNodes, uint32 debugPercent = 0) noexcept
+        : scene(env), maxNodes_(maxNodes), debugPercent_(debugPercent), random_(seed),
+          nodes_(env.allocator), memos_(env.allocator), log(env.allocator) {
         const StringView names[] = {"v0", "v1", "v2"};
         for (const StringView name : names) {
             const double initial = Number();
@@ -56,6 +57,7 @@ private:
         Get,
         Echo,
         Log,
+        Debug,
         Set,
         Branch,
         Switch,
@@ -314,6 +316,14 @@ private:
     }
 
     int32 Statement(uint32 depth, bool isInLoop) noexcept {
+        if (debugPercent_ != 0 && Chance(debugPercent_)) {
+            // 뒤의 노드가 여기서 처음 계산한 값을 자주 다시 읽는다.
+            const int32 source = Value(0);
+            const int32 node = AddModel(Kind::Debug, "Test.Debug");
+            Fill(node, 0, "Value", source, Number());
+            return node;
+        }
+
         if (Chance(35)) {
             if (const int32 result = LoopResult(); result != NoNode) {
                 return LogValue(result);
@@ -493,6 +503,9 @@ private:
         case Kind::Log:
             CHECK(log.TryPushBack(Read(model.inputs[0])));
             return Signal::None;
+        case Kind::Debug:
+            (void)Read(model.inputs[0]);
+            return Signal::None;
         case Kind::Echo:
             model.output = Read(model.inputs[0]);
             return Signal::None;
@@ -534,6 +547,7 @@ private:
     int32 lastLoopFirst_ = 0;
     int32 lastLoopEnd_ = 0;
     uint32 maxNodes_ = 0;
+    uint32 debugPercent_ = 0;
     RandomStream random_;
     Array<Model> nodes_;
     Array<Memo> memos_;

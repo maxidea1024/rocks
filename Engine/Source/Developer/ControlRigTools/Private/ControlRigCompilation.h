@@ -93,6 +93,10 @@ private:
         bool isOpened = false;
         bool isReached = false;
         Visit visit = Visit::New;
+        // 남는 실행 노드가 바로나 다른 값 노드를 거쳐 읽는 값 노드다. 디버그 노드를 뺄 때만 정한다.
+        bool isLive = false;
+        // 빼는 디버그 노드의 입력을 따라가다 마지막으로 들른 디버그 노드다.
+        uint32 removedFor = None;
         // 마지막으로 만든 명령의 자리다. places_의 첫 핀이고, block이 열려 있는 동안 다시 쓴다.
         uint32 firstPlace = None;
         uint32 block = None;
@@ -193,6 +197,17 @@ private:
     // 계층에 없는 요소를 알린다.
     Result<void> WarnUnknownElements(uint32 node, Name pin, nodegraph::PinTypeId type,
                                      const ControlRigValue& value) noexcept;
+
+    // --- 디버그 노드 빼기(ControlRigCompileRemoval.cpp) ---
+    // 프로그램에 넣지 않는 실행 노드인지다.
+    bool IsRemoved(uint32 node) const noexcept;
+    // 남는 노드가 쓰는 값 노드를 표시한다.
+    Result<void> MarkLive() noexcept;
+    Result<void> MarkLiveInputs(uint32 node) noexcept;
+    // 빼는 노드가 여기서 처음 계산하게 했을 값 가운데 남는 노드도 쓰는 것을 만든다.
+    Result<void> EnsureLiveInputs(uint32 node) noexcept;
+    // 노드를 계산하기 전에 언제나 계산하는 입력이다. If와 Select는 고르는 핀뿐이다.
+    Span<const Connection> UnconditionalInputs(uint32 node) const noexcept;
 
     // --- 값(ControlRigCompileValues.cpp) ---
     // 노드의 출력이 지금 블록에서 쓸 수 있게 값 노드의 명령을 만든다.

@@ -2,6 +2,7 @@
 
 #include <Base/Guid.h>
 #include <ControlRig/ControlRigVariable.h>
+#include <ControlRigTools/ControlRigDebugNodes.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
@@ -33,6 +34,7 @@ struct ControlRigCompileInput {
     const ControlRigCatalog& catalog;
     // 진단에 적는 rig 에셋의 id다.
     Guid asset;
+    ControlRigDebugNodes debugNodes = ControlRigDebugNodes::Keep;
 };
 
 // rig의 그래프를 프로그램의 바이트(RigProgramFile)로 컴파일한다(Docs/Design/ControlRig 8.7절).

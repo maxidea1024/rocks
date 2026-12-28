@@ -34,7 +34,8 @@ TEST(RigNodeCoverage_EveryNodeAndTypeHasACase) {
 
         for (const Span<const StringView> tested :
              {ArrayModelNodes(), ElementTransformNodeTests(), ControlNodeTests(), ParentNodeTests(),
-              SearchNodeTests(), MetadataNodeTests(), BuildNodeTests(), PoseNodeTests()}) {
+              SearchNodeTests(), MetadataNodeTests(), BuildNodeTests(), PoseNodeTests(),
+              TimeNodeTests(), RandomNodeTests(), DebugNodeTests()}) {
             for (const StringView each : tested) {
                 if (each == key) {
                     return true;

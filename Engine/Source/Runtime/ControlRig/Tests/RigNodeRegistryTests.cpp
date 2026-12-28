@@ -43,6 +43,10 @@ Result<void> MigrateNothing(const nodegraph::NodeMigrationInput&,
     return Result<void>::Success();
 }
 
+void ExecuteNothing(RigExecutionContext&, const void*, Span<const RigValueView>,
+                    Span<const RigValueSlot>) noexcept {
+}
+
 constexpr RigValueType RepeatedTypes[] = {RigValueType::Float, RigValueType::Float};
 
 } // namespace
@@ -374,4 +378,29 @@ TEST(RigNodeRegistry_OnlyAnyInputsStartAtOne) {
     RigNodePin output = RigAnyFactorPin("B");
     output.direction = RigPinDirection::Output;
     CHECK(isAnyInvalid(output));
+}
+
+// 배포용 쿠킹이 빼는 노드다. 빼도 다른 값이 달라지지 않아야 한다.
+TEST(RigNodeRegistry_DebugNodesGiveNoValues) {
+    constexpr RigNodePin Pins[] = {RigExecuteInputPin(), RigInputPin("Value", RigValueType::Float),
+                                   RigExecuteOutputPin()};
+    constexpr RigNodePin OutputPins[] = {
+        RigExecuteInputPin(), RigOutputPin("Value", RigValueType::Float), RigExecuteOutputPin()};
+    constexpr RigNodePin InOutPins[] = {
+        RigExecuteInputPin(), RigInOutPin("Value", RigValueType::Float), RigExecuteOutputPin()};
+    RigNodeType debug;
+    debug.key = "Test.Debug";
+    debug.displayName = "Debug";
+    debug.kind = RigNodeKind::Execution;
+    debug.execute = &ExecuteNothing;
+    debug.pins = Pins;
+    debug.isDebug = true;
+    CHECK(RegisterChanged(debug, [](RigNodeType&) noexcept {}) == ErrorCode::None);
+    CHECK(IsInvalid(debug, [&](RigNodeType& type) noexcept { type.pins = OutputPins; }));
+    CHECK(IsInvalid(debug, [&](RigNodeType& type) noexcept { type.pins = InOutPins; }));
+    CHECK(IsInvalid(AddNode(), [](RigNodeType& type) noexcept { type.isDebug = true; }));
+    CHECK(RegisterChanged(debug, [&](RigNodeType& type) noexcept {
+              type.isDebug = false;
+              type.pins = OutputPins;
+          }) == ErrorCode::None);
 }

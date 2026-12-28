@@ -53,6 +53,7 @@ Result<void> ControlRigCompilation::Run(Array<uint8>& out) noexcept {
         &ControlRigCompilation::WalkEvents,
         &ControlRigCompilation::CheckEventCalls,
         &ControlRigCompilation::WarnUnexecuted,
+        &ControlRigCompilation::MarkLive,
         &ControlRigCompilation::EmitEvents,
     };
     for (const Step step : Steps) {

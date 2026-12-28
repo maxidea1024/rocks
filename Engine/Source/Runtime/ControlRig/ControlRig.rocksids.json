@@ -374,8 +374,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigCurveProperties::curve",
+      "id": "b223a61c121447538fbecd0dd5ed715f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigMetadataProperties::type",
       "id": "87ab9aaebae046d091febd9041d3915b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigNoiseProperties::type",
+      "id": "164384d41c8342ff8e9264c75224e0b7",
       "aliases": [],
       "retired": false
     },
@@ -397,6 +411,13 @@
       "kind": "field",
       "name": "rocks::RigPinCountProperties::count",
       "id": "7a18c1fa83c74d66a680992994402cb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigRandomProperties::type",
+      "id": "6935382850624272ad281c796fca9246",
       "aliases": [],
       "retired": false
     },
@@ -521,6 +542,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigCurveProperties",
+      "id": "57382fbf93a14b768eac58367db22417",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigEaseType",
+      "id": "29bf7b8958c849979870bc8793e988bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigElementFilter",
       "id": "fc1a8e49baf8405a8b86d08f745c2131",
       "aliases": [],
@@ -556,6 +591,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigNoiseProperties",
+      "id": "20b8cf90fb1f45ecbd2949816db9e812",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigNoiseType",
+      "id": "e385a6bed38a4a22a0b4161feb12209a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigParentTarget",
       "id": "711a112b975c4356802adc399d9fe27b",
       "aliases": [],
@@ -579,6 +628,20 @@
       "kind": "type",
       "name": "rocks::RigPinCountProperties",
       "id": "92344cd3eac54ebc8ddd570769cdf717",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRandomProperties",
+      "id": "f4af399af4bd4436bd8848f70c069622",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRandomType",
+      "id": "f6a3015a52cd4883aa3b57344436b55e",
       "aliases": [],
       "retired": false
     },

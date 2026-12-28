@@ -41,10 +41,12 @@ void Write(void* data, const T& value) noexcept {
 RigExecuteResult RigProgramRunner::Execute(uint32 event, const RigExecuteInput& input) noexcept {
     ROCKS_ASSERT(program_ != nullptr && event < program_->events_.Size());
     ROCKS_ASSERT(math::IsFinite(input.deltaSeconds) && input.deltaSeconds >= 0.0);
-    ROCKS_ASSERT(input.rigToWorld.IsValid());
+    ROCKS_ASSERT(math::IsFinite(input.worldSeconds) && input.rigToWorld.IsValid());
     RigExecutionContext context(*hierarchy_);
     context.event_ = program_->events_[event].event;
     context.deltaSeconds_ = input.deltaSeconds;
+    context.worldSeconds_ = input.worldSeconds;
+    context.debug_ = input.debug;
     context.rigToWorld_ = input.rigToWorld;
     context.runner_ = this;
     context.remaining_ = input.maxInstructions;
@@ -273,6 +275,8 @@ bool RigProgramRunner::CallNode(uint32 index, uint32 slice, uint64 eventRun, Run
     context.errors_ = 0;
     context.state_ = nullptr;
     context.stateSize_ = 0;
+    context.node_ = index;
+    context.iteration_ = slice;
     context.isFirstRun_ = false;
     if (node.state == RigProgram::NoIndex || SelectState(node.state, slice, eventRun, context)) {
         const RigNodeType& type = node.registered.type;

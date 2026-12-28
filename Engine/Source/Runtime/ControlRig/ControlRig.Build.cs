@@ -12,6 +12,6 @@ public sealed class ControlRig : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // ObjectRuntime and CoreTypeBindings: the reflected elements and controls. AssetRuntime: the Asset base of the rig. Localization: variable
-    // tooltips.
-    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "Localization", "NodeGraph"];
+    // tooltips. Curves: the curve inside an Evaluate Curve node.
+    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "Localization", "NodeGraph", "Curves"];
 }
