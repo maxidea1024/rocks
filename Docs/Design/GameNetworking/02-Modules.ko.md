@@ -52,10 +52,10 @@ GameInstance
    │  ├─ ChannelSession        봉인·열기 객체(Crypto)
    │  ├─ NetPath               지금 쓰는 길과 후보
    │  ├─ 신뢰 메시지 상태·대역 예산·RTT
-   │  └─ 연결별 복제 상태      범위, 객체 레코드, 우선순위 누적값
+   │  └─ 연결별 복제 상태      범위, 객체 레코드, 기다린 때와 거리
    ├─ NetObjectRegistry        복제 객체와 NetObjectId
    ├─ NetStateStore            schema별 chunk
-   ├─ NetFilterSet · InterestGrid · NetPrioritizer
+   ├─ NetInterest(격자·묶음·판정) · NetFilter · NetPrioritizer
    ├─ NetClock                 tick 시계
    └─ NetStats                 이 host의 통계 블록
 ```

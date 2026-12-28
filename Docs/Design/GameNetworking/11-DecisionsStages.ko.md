@@ -27,8 +27,8 @@
 | NWD17 | 레벨 배치 객체는 `LevelBlock`으로 묶고 생성 레코드를 보내지 않는다 | 초기 동기화 비용이 바뀐 객체에만 든다(NWD82) |
 | NWD18 | 필드 조건은 `OwnerOnly`·`SkipOwner`·`InitialOnly`·그룹 + 필드 문 | UE 17개 중 replay용과 역할 중복을 뺀 것 |
 | NWD19 | 신뢰 RPC의 순서 단위는 루트 객체 | 무관한 객체끼리 막지 않는다 |
-| NWD20 | 관심 격자는 2D, 떠남은 0.2 s 지연 + 거리 10% 여유 | Iris와 같은 지연 값(6 frame @ 30 Hz), FishNet의 거리 여유 |
-| NWD21 | 우선순위 = 정적 인자 × 기다린 tick 수. 누적값 저장 없음 | 굶지 않고 상태가 없다 |
+| NWD20 | 관심 격자의 칸은 2D, 거리는 3D, 떠남은 0.2 s 지연 + 거리 10% 여유 | 경계에 멈춘 것은 시간만으로, 빠르게 드나드는 것은 거리만으로 막지 못한다(7.23절). Iris의 지연 값, FishNet의 거리 여유 |
+| NWD21 | 우선순위 = 정적 인자 × 보낼 것이 된 뒤 기다린 패스 수. 30을 넘으면 제곱 | 낮은 것도 정한 시간 안에 간다. 마지막 송신 뒤로 세면 오래 그대로이던 것이 한꺼번에 앞선다(7.18절) |
 | NWD22 | 거리 단계별 송신 주기(1·2·4 tick) | 먼 객체의 대역과 CPU를 함께 줄인다 |
 | NWD23 | 값 delta의 기준은 객체별 공유 이력(깊이는 시간으로). `NetDelta` 타입에만 | Iris의 (객체, 연결)별 기준과 객체 수 한도(기본 2,048)가 필요 없다 |
 | NWD24 | 연결 작업 병렬이 기본. 바뀐 객체는 공통 레코드를 한 번 직렬화 | 병렬을 옵션으로 두면 시험되지 않는다 |
@@ -145,6 +145,14 @@
 | NWD135 | 파괴를 미룬 객체는 없앨 때까지 다른 객체의 필드와 인자가 그대로 가리킨다 | 파괴를 읽은 때에 null로 하면 마지막 RPC의 본문이 자기 component와 조종자를 null로 본다. 참조가 비는 때와 객체가 없어지는 때가 같으면 "World에 있으면 가리킨다" 하나로 설명된다. 언리얼도 같다(8.15절) |
 | NWD136 | 콘솔 줄을 낸 조종자를 `ConsoleSink::Caller()`로 치트까지 전한다 | 줄은 다음 Sync에 돌므로 RPC의 문맥은 이미 없다. 전하지 않으면 서버에서 도는 치트가 누구를 무적으로 할지 모른다. 조종자마다 치트 객체를 두면 지금의 World마다 하나인 집합(CVar 24장)을 갈아엎어야 한다(8.18절) |
 | NWD137 | 서버 명령의 답은 대기열이 sink를 놓은 때 보낸다 | 명령마다 끝을 알리는 길을 새로 두지 않아도 되고, 거절·모르는 이름·대기열이 버린 줄도 같은 길로 끝난다(8.18절) |
+| NWD138 | 그룹·레벨·소유·사용자 필터는 문이고, 고정·의존·붙은 관계가 이기는 것은 거리뿐이다 | 감춘 것이 다른 길로 새지 않는다. Iris도 그룹에 걸린 것을 끌어오지 않는다(7.13절) |
+| NWD139 | 격자는 크기마다 층을 두고 묶음을 한 칸에만 넣는다 | 움직이는 데 할당이 없어 실패하지 않는다. 넓은 객체의 목록과 칸 수의 상한이 필요 없다(7.14절) |
+| NWD140 | 가까움은 판정 단계 한 곳에서 정하고, 나가는 것은 연결의 전체 판정에서만 한다. 주기는 시간으로 설정한다 | 답이 처리한 순서에 달리지 않고, 묵은 판정으로 없애지 않는다. 늦게 보이는 시간이 tick rate와 무관하다(7.17절) |
+| NWD141 | 붙어 이어진 `Spatial` 객체는 한 묶음으로 들고 난다. `Always` 자식은 부모를 끌어들이지 않는다 | 붙은 값이 부모를 모르는 연결에 가지 않는다. 깃발 하나로 차가 모든 연결에 가지 않는다(7.15절) |
+| NWD142 | 자리를 모르는 `Spatial` 객체는 모두에게 보내고 경고한다 | UE는 보내지 않는다. 조용히 빠지는 것이 찾기 더 어렵다(7.14절) |
+| NWD143 | 들어가지 않은 것은 종류마다 하나씩 기억해 번갈아 패킷의 맨 앞에 싣고, 메시지가 막으면 메시지보다 먼저 쓴다 | 큰 레코드·마지막 RPC를 실은 파괴·큰 RPC가 끝내 가지 못하는 일이 없다(7.18절) |
+| NWD144 | 송신 차례는 "자기 위상을 지난 적이 있는가"이고 `minInterval`은 평균 간격이다 | 예산이 없던 패스에 차례를 잃지 않고, 위상이 연결마다 어긋나지 않는다(7.19절) |
+| NWD145 | 서버가 새로 올린 셀은 연결이 올릴 때까지 기다려 준다 | 클라이언트는 늘 늦게 올린다. 층을 켤 때마다 물체가 사라졌다 나타나지 않는다(7.20절) |
 
 ## 11.2 UE와 다른 점
 
@@ -160,7 +168,7 @@
 | dormancy와 `FlushNetDormancy` | 없음 |
 | 발사체·물리 물체를 클라이언트도 스스로 움직이고 서버 값으로 고친다 | 위치를 복제하는 루트는 서버 값만 따른다(6.33절) |
 | `IsNetRelevantFor` 가상 함수(게임 스레드, 객체 접근 가능) | `NetFilter`(worker에서 실행, 게임 객체를 읽지 않는다) |
-| `NetUpdateFrequency`(Hz) | `minInterval`(tick 수)과 거리 단계 |
+| `NetUpdateFrequency`(Hz) | `minInterval`(평균 tick 수)과 거리 단계 |
 | RPC 본문 `Foo_Implementation`, 호출 `Foo()` | 본문 `Foo`, 호출 `SendFoo()` |
 | 신뢰 RPC 순서: Actor 채널 안 | 루트 객체 안(같다) |
 | `ServerMove`·`ClientAdjustPosition` | 입력 stream과 보정(9장) |
@@ -186,7 +194,7 @@
 | NW5 | schema(메타 컴파일러 지정자), 직렬화기, 양자화, 변경 통지, 상태 저장소 | `net.schema`, `verify_dirty`, `quantize.clamped` |
 | NW6 | 복제 핵심: 등록부, `LevelBlock`, 생성·파괴, subobject, 참조·토큰, 조건·그룹, 역할, `State` frame, 확정·손실, 프레임워크 객체 복제, 초기 동기화. 필터는 `Always`·`OwnerOnly`. 여섯으로 나눈다: NW6a 레코드와 확정, NW6b 그룹·필드 문·큰 레코드, NW6c 참조·토큰, NW6d World 연결, NW6e `LevelBlock`, NW6f 프레임워크 객체와 초기 동기화(6.17절) | `net.object`, `record_guards`, `checksum`, 타입별 byte, `net.top` |
 | NW7 | RPC(8장), 치트 전달. 넷으로 나눈다: NW7a 선언·생성·표·갈래, NW7b 클라이언트 → 서버, NW7c 서버 → 클라이언트와 큰 인자, NW7d 엔진이 쓰는 RPC와 진단(8.9절) | `rpc.*`, `net.rpcs` |
-| NW8 | 관심 격자, 필터 단계, 떠남 지연, 스트리밍 연동, 우선순위, 예산 배분, 송신 주기 단계 | `net.why`, `net.grid`, `draw_scope`, `interest.*`·`priority.*` |
+| NW8 | 관심 격자, 필터 단계, 떠남 지연, 스트리밍 연동, 우선순위, 예산 배분, 송신 주기 단계. NW8a–NW8f로 나눈다(7.22절) | `net.why`, `net.grid`, `draw_scope`, `interest.*`·`priority.*` |
 | NW9 | 병렬과 규모: 수신 lane, 양자화·선직렬화·연결 작업 병렬, 공통 레코드, `NetBot`(store), 규모 시험(11.4절), 게임 서버의 용량 로컬 측정(11.7절). 측정에 따라 Registered I/O·GSO | `tick.stage.*`, 필드별 bit(주석 sink), 운영 지표, 단계별 비용 측정 |
 | NW10 | delta 압축(`NetDelta`) | `delta.*` |
 | NW11 | tick 시계, 입력 stream, 예측 틀(`NetStep`·보정·재실행·`Once`), 화면 표현, 관찰 객체 보간 | `clock.*`·`input.*`·`predict.*`·`interp.*`, overlay 2·3, 보정 기록, `draw_prediction` |
@@ -238,7 +246,7 @@
 | 정상 상태 heap 할당 | 0(`mem.tick_allocs`) |
 | 진단 비용 | 단계 0 ≤ 0.5%, 단계 1 ≤ 3%(10.1절) |
 
-연결당 64,000 byte/s는 60 Hz에서 패스당 약 1,060 byte, 객체 레코드로 70–100개다. 범위 안에서 바뀌는 객체 150개가 거리 단계(7.7절)에 면적 비율 16%·33%·51%로 나뉘면 패스당 수요가 `150 × (0.16 + 0.33 / 2 + 0.51 / 4) ≈ 68`개라 예산 안에 든다. 범위 안의 바뀌는 객체가 수백 개를 넘는 장면은 이 예산으로 굶지 않을 수 없다. 그때는 `staleness` 순서로 고르게 늦어지고 연결 작업의 비용은 평가 상한(7.6절)에 묶인다.
+연결당 64,000 byte/s는 60 Hz에서 패스당 약 1,060 byte, 객체 레코드로 70–100개다. 범위 안에서 바뀌는 객체 150개가 거리 단계(7.7절)에 면적 비율 16%·33%·51%로 나뉘면 패스당 수요가 `150 × (0.16 + 0.33 / 2 + 0.51 / 4) ≈ 68`개라 예산 안에 든다. 범위 안의 바뀌는 객체가 수백 개를 넘는 장면은 이 예산으로 굶지 않을 수 없다. 그때는 기다린 순서로 고르게 늦어진다. 매기는 비용은 보낼 것의 수를 따르므로 NW9에서 잰다(7.18절).
 
 목표에 못 미치면 구간별 숫자(`tick.stage.*`)로 원인을 적고 구조를 고친다. 객체 수를 줄이라는 권고로 끝내지 않는다.
 
@@ -261,7 +269,7 @@
 | [애니메이션 컴포지션](../AnimationComposition/README.ko.md)(그 문서 8.5절이 받았다) | 재생 위치를 밖에서 정할 수 있는 재생, 상태 없이 시간으로 구간·위치 구하기, 화면 pose 없이 시간 구간만으로 이벤트와 root motion 뽑기, 필요한 뼈만 계산하는 서버 pose(9.15절) |
 | ObjectRuntime | hot 레코드의 "복제 등록됨" bit(6.4절) |
 | [변경 통지](../ChangeNotification.ko.md) 3.2절·CN-D10 | 생성 setter 끝과 중앙 쓰기 지점(Registry 참조 API, 리플렉션·경로 쓰기)에 복제 dirty hook(6.4절), `ROCKS_NET_DIRTY`, 생성 setter의 "대입 뒤" 부분(반영·통지)만 부르는 복제 적용 입구(7.11절), 재실행 중 통지를 미뤘다가 한 번 내는 입구(9.5절) |
-| 리플렉션 확장·[함수 리플렉션](../FunctionReflection.ko.md) FD12 | 필드 지정자(6.2절 표), 타입 지정자 `NetDelta`·`NetLod`·`NetInput`, 함수 지정자 `Rpc`·`Reliable`·`Unreliable`·`SkipOwner`·`NetRateLimit`·`NetBurst`·`Validate`(FD12가 예약해 둔 `Server`·`Client`·`NetMulticast`를 대체), 매개변수에 지정자를 다는 기구와 `NetRange`·`NetPrecision`·`NetMaxCount`·`NetSensitive`, 선언 매크로 `ROCKS_RPC_SENDER`. 메타 컴파일러의 schema·보내는 함수 생성 |
+| 리플렉션 확장·[함수 리플렉션](../FunctionReflection.ko.md) FD12 | 필드 지정자(6.2절 표), 타입 지정자 `NetDelta`·`NetInput`, 함수 지정자 `Rpc`·`Reliable`·`Unreliable`·`SkipOwner`·`NetRateLimit`·`NetBurst`·`Validate`(FD12가 예약해 둔 `Server`·`Client`·`NetMulticast`를 대체), 매개변수에 지정자를 다는 기구와 `NetRange`·`NetPrecision`·`NetMaxCount`·`NetSensitive`, 선언 매크로 `ROCKS_RPC_SENDER`. 메타 컴파일러의 schema·보내는 함수 생성 |
 | [Sparks 14장](../SparksLanguage/14-Network.ko.md)·6장·12장 | 8.8절 목록, 6.2절의 schema 생성과 hot reload 규칙. 반영됨(Sparks 14장 2026-12-22 개정). 14.10절의 질문 Q1–Q11은 8.8절의 표로 답했다. 개정 5에서 바뀐 것(복제 클래스 instance의 `HasAuthority`, 문맥의 `fromNetwork`, 입력 조각의 자리 번호)은 Sparks 14.7·14.4·14.6절에 영향이 있다 |
 | [월드 스트리밍](../WorldStreaming/04-Runtime.ko.md) 4.9·5.2절 | 클라이언트 셀 보고와 `LevelBlock`(7.4절), listen server 언급 삭제, 레벨이 다 들어온 뒤의 통지 `LevelChange::AdoptionFinished`(6.17절) |
 | 레벨 패키지·쿠킹 | 콘텐츠 manifest 해시(5.2·6.1절). 쿠킹 대상(클라이언트·서버)과 무관한 입력으로 만든다 |
