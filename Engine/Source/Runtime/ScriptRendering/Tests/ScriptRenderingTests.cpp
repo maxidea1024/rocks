@@ -163,7 +163,8 @@ constexpr StringView RenderingProgram = R"(class Painter : ScriptableComponent {
         Act = 0;
         Wide = Target?.Width() ?? -1;
         High = Target?.Height() ?? -1;
-        Ready = (Target?.IsReady() ?? false) ? 1 : 0;
+        Ready = 0;
+        if (Target?.IsReady() ?? false) { Ready = 1; }
     }
 }
 )";

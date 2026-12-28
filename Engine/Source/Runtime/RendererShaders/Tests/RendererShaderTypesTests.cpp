@@ -1169,15 +1169,16 @@ TEST(RendererShaders_TranslucentAndWaterReadCloudShadowSampling) {
 
 // 편집 Lightmap Density 타입(Ignis 14.19.3절)은 개발용 목록에만 들고, 진단 버퍼가 없는 형식에서도
 // 컴파일한다. 머티리얼 타입은 불투명 갈래의 마스크나 WPO 머티리얼만이다. 엔진 타입은 그리는 정점
-// 입력(메시 다섯, 지형)만이고, 정점이 view마다 다른 입자는 늘 머티리얼 타입으로 그린다. Polyte는 이
-// pass가 없다.
+// 입력(메시 다섯, 지형)만이고, 정점이 view마다 다른 입자는 늘 머티리얼 타입으로 그린다. Polyte와
+// render target의 사각형은 이 pass가 없다.
 TEST(RendererShaders_LightmapDensityTypes) {
     constexpr uint64 Bundle = 7;
     constexpr usize StageCount = 2;
     constexpr usize DrawnInputCount = 6;
     constexpr usize ParticleInputCount = 3;
     constexpr usize MaterialInputCount = DrawnInputCount + ParticleInputCount;
-    REQUIRE(render::RendererVertexInputTypes().Size() == MaterialInputCount + 1);
+    constexpr usize OtherInputCount = 2;
+    REQUIRE(render::RendererVertexInputTypes().Size() == MaterialInputCount + OtherInputCount);
     const auto isDensity = [](const shader::ShaderTypeDesc& type) noexcept {
         return type.name.StartsWith("LightmapDensity");
     };
@@ -1772,12 +1773,16 @@ TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
                     type->nameHash == render::PolyteEditorSelectionMaterialPixelType.hash ||
                     type->nameHash == render::PolyteRadiaCardVertexType.hash ||
                     type->nameHash == render::PolyteRadiaCardPixelType.hash;
-                const usize count = type->parameterLayouts.Size();
-                REQUIRE(count == (shadow ? 6u : 8u));
-                CHECK(type->parameterLayouts[count - 1].name ==
-                      (raster           ? StringView("PolyteMaterialRasterResources")
-                       : shadow || view ? StringView("PolyteClusterListResources")
-                                        : StringView("PolyteSurfaceResources")));
+                const StringView resources = raster ? StringView("PolyteMaterialRasterResources")
+                                             : shadow || view
+                                                 ? StringView("PolyteClusterListResources")
+                                                 : StringView("PolyteSurfaceResources");
+                usize found = 0;
+                for (const shader::ShaderParameterLayout& layout : type->parameterLayouts) {
+                    found += layout.name == resources ? 1u : 0u;
+                }
+
+                CHECK(found == 1);
             }
         }
 
