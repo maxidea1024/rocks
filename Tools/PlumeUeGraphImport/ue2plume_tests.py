@@ -1071,6 +1071,46 @@ def test_particle_read_port_mapping():
     return all(checks)
 
 
+def test_camera_port_mapping():
+    # Camera DI(09.18.9 PU8g1): 칸 둘을 옮기고 생략된 태그는 UE 기본값(0, 참)이다. 음수 번호도 그대로 옮긴다(실행이
+    # 범위 밖으로 다룬다). int32 아닌 번호·bool 아닌 이번 프레임 칸·모르는 칸은 ConvertError다.
+    cls = "NiagaraDataInterfaceCamera"
+    ref = array_di(cls)
+    second_player = 1
+    negative_player = -1
+
+    def read(props):
+        document, _, luts = curve_graph(props, cls, ref)
+        entry = document["version"]["portDefaults"][0]
+        return None if luts or entry["class"] != "CameraPort" else entry["properties"]
+
+    checks = [
+        read({}) == {"playerControllerIndex": 0, "requireCurrentFrameData": True},
+        read({"PlayerControllerIndex": second_player, "bRequireCurrentFrameData": False})
+        == {"playerControllerIndex": second_player, "requireCurrentFrameData": False},
+        read({"PlayerControllerIndex": negative_player})["playerControllerIndex"] == negative_player,
+        curve_fails({"PlayerControllerIndex": True}, "is not an int32", cls, ref),
+        curve_fails({"PlayerControllerIndex": 1 << 31}, "is not an int32", cls, ref),
+        curve_fails({"bRequireCurrentFrameData": 1}, "is not a bool", cls, ref),
+        curve_fails({"Other": 1}, "unknown NiagaraDataInterfaceCamera fields", cls, ref),
+    ]
+    return all(checks)
+
+
+def test_split_screen_enum():
+    # GetSplitscreenInfo 출력 enum(09.18.9 PU8g1): UE ESplitScreenType → PlumeSplitScreenType, UE 항목 차례(개수
+    # 마커 SplitTypeCount 뺌)가 EnginePlume enum 테이블의 값과 맞고 이름은 밑줄만 다르다.
+    rocks = load_rocks_enums(ENGINE)["PlumeSplitScreenType"]
+    names = ue2plume.NATIVE_ENUMS["ESplitScreenType"]
+    enums = Enums(None, ENGINE)
+    ref = "/Script/Engine.ESplitScreenType"
+    entry_count = 11
+    checks = [ue2plume.rocks_type(ref) == "PlumeSplitScreenType", len(names) == entry_count,
+              rocks == {index: name.replace("_", "") for index, name in enumerate(names)}]
+    checks.extend(enums.value(ref, name) == index for index, name in enumerate(names))
+    return all(checks) and len(checks) == 3 + entry_count
+
+
 def test_port_call_function_specifiers():
     # 포트 함수 호출 노드에 UE FunctionSpecifiers(TMap<FName, FName>)를 원본 차례로 쓴다(09.16.9 PU8f5). 칸이
     # 없거나 빈 map이면 쓰지 않고, None 값은 빈 글이다. 쌍이 아니거나 이름이 아니거나 키가 없으면 ConvertError다.
@@ -1117,7 +1157,7 @@ def test_curl_noise_golden_header():
             and counts.findall(written) == counts.findall(model))
 
 
-TESTS = [test_export_port_mapping, test_port_call_map_pins, test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
+TESTS = [test_camera_port_mapping, test_split_screen_enum, test_export_port_mapping, test_port_call_map_pins, test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
          test_op_enum_numeric_input, test_static_switch_exposed_selector, test_text_dev_notes, test_int_default,
          test_usage_selector_struct, test_enum_value_redirect, test_function_output_pins, test_duplicate_call_names,
          test_nested_module_alias, test_rich_curve_key_read, test_curve_omitted_defaults, test_curve_written_fields,
