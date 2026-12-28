@@ -2,10 +2,9 @@
 #include "../../../Developer/ToolElements/Tests/DialogTestBench.h"
 #include "../../../Runtime/ProceduralMesh/Tests/ProceduralMeshComponentTestSupport.h"
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
+#include "../../EditorFramework/Tests/ScriptedAssetDialogs.h"
 #include "../Private/ProceduralMeshDetails.h"
-#include "../Private/ShellStaticMeshDialogs.h"
 #include "../Private/StaticMeshConversion.h"
-#include "../Private/StaticMeshConversionDialogs.h"
 
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
@@ -14,6 +13,7 @@
 #include <Core/Math/Vector3.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
+#include <EditorFramework/Shell/ShellNewAssetDialogs.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorLayoutBuilder.h>
 #include <Material/Material.generated.h>
@@ -39,13 +39,11 @@ using asset_test::AssetEnv;
 using asset_test::FixedId;
 using editor::InspectorLayoutBuilder;
 using editor::InspectorRowUi;
-using editor::PathDialogCallback;
 using editor::PathPickerMode;
 using editor::ShellAssetBrowsing;
-using editor::ShellPathDialogArgs;
-using editor::ShellStaticMeshDialogs;
+using editor::ShellNewAssetDialogs;
 using editor::StartStaticMeshConversion;
-using editor::StaticMeshConversionDialogs;
+using editor::test::ScriptedAssetDialogs;
 using editor_session_test::SessionScene;
 using editor_set_test::RepresentativeOf;
 
@@ -53,59 +51,11 @@ constexpr uint64 RedId = 7501;
 constexpr uint32 TestUser = 0;
 constexpr ContextId OutsideContext{0x4f555453, 1};
 
-// 답을 시험이 정하는 대화 상자다.
-class ScriptedDialogs final : public StaticMeshConversionDialogs {
-public:
-    explicit ScriptedDialogs(Allocator& allocator) noexcept
-        : title(allocator), folder(allocator), name(allocator), error(allocator) {
-    }
-
-    Result<void> AskPath(const ui::Element& from, const ShellPathDialogArgs& args,
-                         PathDialogCallback&& done) noexcept override {
-        (void)from;
-        ++asked;
-        mode = args.mode;
-        if (!title.TryAssign(args.title.SourcePattern()) || !folder.TryAssign(args.defaultFolder) ||
-            !name.TryAssign(args.defaultName)) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        if (askError != ErrorCode::None) {
-            return Result<void>::Failure(askError);
-        }
-
-        answer = Move(done);
-        return Result<void>::Success();
-    }
-
-    Result<void> ShowError(const ui::Element& from, Text&& message) noexcept override {
-        (void)from;
-        ++errors;
-        return error.TryAssign(message.SourcePattern());
-    }
-
-    // 사용자가 path로 확인했다. 창처럼 콜백을 놓고 부른다.
-    void Confirm(StringView path) noexcept {
-        PathDialogCallback done = Move(answer);
-        done.ExecuteIfBound(path);
-    }
-
-    String title;
-    String folder;
-    String name;
-    String error;
-    PathPickerMode mode = PathPickerMode::Folder;
-    PathDialogCallback answer;
-    ErrorCode askError = ErrorCode::None;
-    uint32 asked = 0;
-    uint32 errors = 0;
-};
-
 // 사각형 하나가 있는 컴포넌트, 빈 프로젝트의 에셋 세션, 창 하나다.
 struct ConversionScene {
     ConversionScene() noexcept
         : scene(env, "static-mesh-conversion", "static-mesh-conversion-engine") {
-        auto made = SharedPtr<ScriptedDialogs>::TryMake(allocator, allocator);
+        auto made = SharedPtr<ScriptedAssetDialogs>::TryMake(allocator, allocator);
         auto box = SharedPtr<ui::SizeBox>::TryMake(allocator, allocator);
         if (!logs.ready || !bench.ready || !env.Ready() || !made || !box ||
             !RegisterMaterialTypes(env.modules) || !RegisterMeshTypes(env.modules) ||
@@ -164,7 +114,7 @@ struct ConversionScene {
     SessionScene scene;
     ui::Application app{allocator};
     SharedPtr<ui::SizeBox> opener;
-    SharedPtr<ScriptedDialogs> dialogs;
+    SharedPtr<ScriptedAssetDialogs> dialogs;
     bool ready = false;
 };
 
@@ -305,7 +255,7 @@ TEST(StaticMeshConversion_ShellDialogs) {
     REQUIRE(dialogs.Make());
     Allocator& allocator = dialogs.owner.allocator;
     ShellAssetBrowsing browsing(allocator);
-    ShellStaticMeshDialogs shell(allocator, browsing, dialogs.owner.shaper, {});
+    ShellNewAssetDialogs shell(allocator, browsing, dialogs.owner.shaper, {});
     const auto asked = shell.AskPath(*dialogs.opener, {}, {});
     CHECK(!asked && asked.Error() == ErrorCode::NotReady);
 
