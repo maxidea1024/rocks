@@ -50,7 +50,7 @@
 - **D7 반투명·입자.** velocity가 없는 것은 optical flow가 맡는다. FFX1은 두 움직임 가운데 앞뒤 색이 더 비슷한 쪽을 고른다. 반응 마스크 입력은 FFX1에 없으므로 TSR 마스크(54장)는 쓰지 않는다. 54.6절의 반투명 velocity는 장면 velocity에 들어 있으면 그대로 도움이 된다.
 - **D8 렌즈 왜곡.** 왜곡을 켜면 장면 층은 휘어 있고 깊이·motion은 곧다. FFX1은 그림의 자리에 distortion field를 더한 자리에서 깊이와 motion을 읽는다(`ffx_frameinterpolation_reconstruct_previous_depth.h`·`game_motion_vector_field.h`·`disocclusion_mask.h`). 곧, 필요한 것은 **휜 화면의 UV → 곧은 화면의 UV** 이동이고 단위는 UV다. 이것은 왜곡 LUT의 `zw`다(`LensUndistortUv`, 51.7.5절). 텍스처를 새로 만들지 않고 콜백이 LUT의 `zw`를 읽는다. 왜곡이 없으면 0이다. field가 하나뿐이라 앞 장면 층에도 이번 왜곡이 쓰인다. 화각만 바뀐 프레임은 앞 그림이 조금 어긋나는데, 알려진 차이로 둔다.
 - **D9 생성하지 않는 프레임.** 아래 가운데 하나면 생성 프레임 없이 그린 프레임만 낸다. 이유는 `FrameGenerationSkipReason`으로 남기고 통계에 센다.
-  - 이력 없음: 켠 뒤 첫 프레임, `historyReset`(카메라 cut·첫 view 프레임 — 이때는 velocity도 없다), 창·렌더 크기, 장면 사각형, 색 공간·전달 함수가 바뀐 프레임, 렌즈 왜곡을 켜거나 끈 프레임(두 `LensDistortionPlan`의 `enabled`가 다름).
+  - 이력 없음: 켠 뒤 첫 프레임, `historyReset`(카메라 cut·첫 view 프레임 — 이때는 velocity도 없다), 창 크기, 장면 사각형, 색 공간·전달 함수가 바뀐 프레임, 렌즈 왜곡을 켜거나 끈 프레임(두 `LensDistortionPlan`의 `enabled`가 다름). 렌더 크기만 바뀐 프레임은 생성한다. 이력에는 창 크기의 것만 있고 렌더 크기의 텍스처는 모두 이번 프레임에 만든다. 동적 해상도가 크기를 자주 바꿔도 생성이 끊기지 않는다(개정 811).
   - 장면 없음: 창에 월드 장면이 없거나(메뉴·로딩) 텍스처 검사 화면이다.
   - 여러 view: 창에 장면 view가 둘 이상이다(분할 화면). 첫 구현은 받지 않고 Warning을 한 번 남긴다.
   - optical flow가 장면 바뀜으로 판정한 프레임은 GPU만 안다. CPU로 읽어 오면 늦으므로 생성 프레임을 그대로 내보내되 그림은 새 장면 S(N)이다. FFX1이 이미 이렇게 한다: 초기화 pass가 장면 바뀜이면 이력 세는 값을 0으로 되돌리고, 보간 pass는 그 값이 0이면 새 그림을 빈 곳 가중치 0으로 내어 채움 pass도 건드리지 않는다. 판정은 최근 네 프레임을 보므로 바뀐 뒤 네 프레임 동안 이어진다. 수는 늦은 readback으로 센다.
@@ -81,12 +81,13 @@
   - **파일.** 원본 폴더는 `fidelityfx-sdk-v1.1.4/`이고 SDK 경로 그대로 둔다: `LICENSE.txt`와 `sdk/include/FidelityFX/gpu/`의 헤더 28개(공용 6, `spd` 1, `opticalflow` 9, `frameinterpolation` 12). 콜백 헤더 넷과 `ffx_frameinterpolation_debug_view.h`는 들이지 않는다.
   - **manifest.** `ThirdParty.json`은 `FidelityFX`와 같은 꼴이다(`"kind": "data"`, `embeddedIn`은 `RendererShaders`, 라이선스 파일은 `LICENSE.txt`). 출처는 commit c6efa6bf7f20의 GitHub archive와 그 SHA-256이다.
   - **mount.** 가상 루트 `/ThirdParty/FidelityFXFrameGeneration`이 `sdk/include/FidelityFX/gpu`를 가리킨다. `EngineThirdPartyShaderDirectories`(`ShaderSourceTree.h`)와 `EngineThirdPartyShaderSources.Directories`(`Rocks.Tooling.Common`)에 같은 순서로 더한다. 한쪽만 고치면 정책 검사가 실패한다.
-  - **패치(`Rocks.patch`).** 다섯뿐이다. 까닭은 50.6절 1과 같다.
+  - **패치(`Rocks.patch`).** 여섯뿐이다. 까닭은 50.6절 1과 같다.
     1. `ffx_core.h`: `__hlsl_dx_compiler` 조건 둘을 `ROCKS_COMPILER_DXC`로.
     2. `ffx_core_hlsl.h`: `__HLSL_VERSION >= 2021`을 `ROCKS_HLSL2021`로.
     3. `ffx_opticalflow_compute_luminance_pyramid.h`와 보간의 pyramid 헤더 둘: `"spd/ffx_spd.h"`를 `"../spd/ffx_spd.h"`로.
     4. `ffx_opticalflow_compute_optical_flow_v5.h`: 아래 "wave 연산".
     5. `ffx_opticalflow_compute_scd_divergence.h`: 아래 host 6항의 그룹 장벽(개정 810).
+    6. 보간의 pyramid 헤더 둘: `SpdLoadSourceImage`가 둘째 dispatch에서 앞 dispatch의 마지막 단을 읽는 두 줄(아래 보간 host 3항, 개정 811).
   - **두 버전.** `ffx_core`는 버전마다 제 것을 쓴다. 두 `ffx_core.h`는 include guard 이름(`FFX_CORE_H`)이 같아, 한 셰이더가 둘을 include하면 뒤의 것이 조용히 빠진다. 그래서 `.rsf` 하나는 두 가상 루트 가운데 하나만 include한다. 함께 쓰는 `FsrPrepareMotion.rsf`는 어느 쪽도 include하지 않는다.
 - **콜백.** 50.6절 2와 같다. `/Engine/Private/PostProcess/FrameGeneration/`에 optical flow와 보간의 Rocks 콜백을 쓰고 자원 선언은 Rocks 규약을 따른다. optical flow의 고정 옵션은 `FFX_OPTICALFLOW_USE_MSAD4_INSTRUCTION` 0, `FFX_OPTICALFLOW_FIX_TOP_LEFT_BIAS` 1, `FFX_LOCAL_SEARCH_FALLBACK` 1이다. FFX1도 wave64를 강제하지 않을 때는 `msad4`를 쓰지 않는다. `FFX_HALF`는 0이고 `FFX_WAVE`는 정의하지 않는다.
 - **pass(FG1b optical flow).** luma 준비 → pyramid(SPD) → 장면 바뀜 히스토그램 → 판정 → 7단계에서 검색·거르기·늘리기(마지막 단계는 늘리기 없음).
@@ -94,8 +95,8 @@
   1. **히스토그램 두 벌.** FFX1의 판정 pass는 자리를 옮긴 세 벌(shift) 가운데 하나가 이번 히스토그램을 0으로 지우고 앞 히스토그램을 새 값으로 덮는다. 나머지 두 벌이 아직 그 값을 읽고 있을 수 있다. Rocks는 앞 히스토그램을 읽고 다음 히스토그램에 쓰며, 이번 히스토그램은 그래프 임시 텍스처로 두고 셈 앞에서 지운다.
   2. **검색의 입력과 출력.** FFX1은 흐름 텍스처 하나를 UAV로 읽고 쓴다. Rocks는 예측(윗 단계를 늘린 것)을 읽고 결과를 다른 텍스처에 쓴다. `RG16Sint`의 UAV 읽기는 장치가 따로 답하는 능력이라 피한다.
   3. **검색 범위.** FFX1은 그룹 수를 luma 크기로 센다. 단계의 luma는 내림, 흐름은 올림이라 끝 블록이 검색되지 않는 크기가 있다(높이 1080의 6단계). FFX1은 그 자리에 남은 옛 값을 거르기에 쓴다. Rocks는 흐름 크기로 세어 모든 블록을 쓴다.
-  4. **이력 없음.** 앞 pyramid 자리에 이번 pyramid를, 앞 히스토그램 자리에 고른 값(1/256)을 묶는다. 처음 여섯 프레임은 셰이더가 장면 바뀜으로 보아 흐름이 0이므로 앞 그림을 읽지 않는다. 앞 그림을 지우는 pass가 없다.
-  5. **값의 범위.** 콜백이 입력 색을 [바닥, 65504]로, luma를 255로 자른다. 바닥은 0이고, scRGB에서는 휘도 범위의 최소(`최소 nit / 80`)다. 바닥보다 어두운 색은 FFX1의 식에서 음수가 되고, 음수와 무한대를 부호 없는 정수로 바꾼 값은 SPIR-V가 정하지 않는다. 범위 밖 정수를 8 bit image에 쓴 값도 D3D12와 Vulkan에서 다르다. luma와 흐름 텍스처의 밖을 읽으면 0이다(D3D12의 규칙을 콜백이 직접 지킨다). 셈 pass는 너비가 12로 나누어떨어지지 않으면 화면 밖을 몇 픽셀 읽는다.
+  4. **이력 없음.** 앞 pyramid 자리에 이번 pyramid를, 앞 히스토그램 자리에 고른 값(1/256)을 묶는다. 처음 여섯 프레임은 셰이더가 장면 바뀜으로 보아 흐름이 0이므로 앞 그림을 읽지 않는다. 앞 그림을 지우는 pass가 없다. 고른 값과의 차이는 늘 문턱을 넘으므로 첫 프레임은 판정 bit를 세우지 않는다(개정 811). 보간은 이 bit를 네 프레임 동안 보고 이번 그림만 내기 때문이다. FFX1은 앞 히스토그램을 0으로 지우고, 그때의 계산이 NaN이 되어 bit가 서지 않는다.
+  5. **값의 범위.** 콜백이 입력 색을 [바닥, 65504]로, luma를 255로 자른다. 이 바닥은 휘도를 구할 때만 쓴다. 보간이 섞어서 내는 색은 음수(sRGB 밖의 색)를 지킨다. 바닥은 0이고, scRGB에서는 휘도 범위의 최소(`최소 nit / 80`)다. 바닥보다 어두운 색은 FFX1의 식에서 음수가 되고, 음수와 무한대를 부호 없는 정수로 바꾼 값은 SPIR-V가 정하지 않는다. 범위 밖 정수를 8 bit image에 쓴 값도 D3D12와 Vulkan에서 다르다. luma와 흐름 텍스처의 밖을 읽으면 0이다(D3D12의 규칙을 콜백이 직접 지킨다). 셈 pass는 너비가 12로 나누어떨어지지 않으면 화면 밖을 몇 픽셀 읽는다.
   6. **판정의 장벽.** FFX1의 판정 pass는 히스토그램 합을 절반씩 줄이는 단계 사이에 그룹 장벽이 없다. 한 wave가 32 thread 이상일 때만 순서가 지켜지고, 16 이하(Intel GPU, WARP)에서는 합이 조용히 틀린다. 단계마다 장벽을 더한다(`Rocks.patch`). 묶음 사이의 합은 콜백이 끝난 묶음 수의 앞뒤에 `DeviceMemoryBarrier`를 두어 지킨다.
   - 출력은 블록(8×8 픽셀)마다의 움직임(`RG16Sint`, 이번 → 앞, 창 픽셀)과 장면 바뀜(`R32Uint` 3×1)이다. 이력은 창의 것(`OpticalFlowHistory`)이고 pass 묶음(`OpticalFlow`)은 창이 함께 쓴다.
   - 이력의 짝(luma, 앞 히스토그램)은 첫 두 프레임에 하나씩 만든다. 쓰지 않은 텍스처를 내보내지 않기 위해서다. 다시 시작한 프레임은 앞 짝을 들이지 않는다. 그래프의 실행이 실패하면 호출자가 `OpticalFlowHistory::Release`를 부른다.
@@ -103,7 +104,7 @@
   - 창의 두 변은 64 픽셀 이상이어야 한다(pyramid 7단). 작으면 `InvalidArgument`이고, FG4가 부르기 전에 거른다.
   - storage image 형식 태그 `ShaderImageR8ui`·`ShaderImageRg16i`를 더한다(ShaderSystem 개정 106).
 - **pass(FG2 보간).** 준비(`reconstruct_and_dilate`) → 초기화 → 가운데 깊이 → 게임 움직임 field → field pyramid → optical flow field → 가림 마스크 → 보간 → 채움 pyramid → 채움. FFX1의 debug view와 tear line은 들이지 않고, 대신 `render.frame_generation.visualize`(0 끔 · 1 생성 프레임만 표시 · 2 움직임 · 3 가림 마스크)를 둔다.
-- **보간 host(FG2, 개정 811).** 셰이더의 계산은 FFX1과 같다. 자원과 dispatch는 아래 일곱 가지가 다르다.
+- **보간 host(FG2, 개정 811).** 셰이더의 계산은 FFX1과 같다. 자원과 dispatch는 아래 아홉 가지가 다르다.
   1. **렌더 크기의 텍스처.** 넓힌 깊이·motion, 앞 깊이, 가운데 깊이, 움직임 field, 가림 마스크는 이번 렌더 크기로 그래프 임시 텍스처를 만든다. FFX1은 최대 크기로 만들고 왼쪽 위만 쓴다. 그래서 `maxRenderSize`는 `renderSize`와 같다. 장면 깊이·velocity의 view 자리(`rect`)는 준비 pass의 콜백이 더한다.
   2. **motion.** `FsrPrepareMotion`이 이미 (이전 − 현재) UV를 내므로 `motionVectorScale`은 1이고 jitter를 빼지 않는다.
   3. **pyramid 두 번.** 움직임 field와 채움 색의 pyramid(`RGBA16Float`, 반 크기부터 최대 12단)는 SPD를 6단까지만 돌려 두 dispatch로 만든다. 첫 번이 1–6단을, 둘째 번이 6단을 읽어 7–12단을 쓴다. FFX1은 한 dispatch의 마지막 묶음이 다른 묶음이 쓴 6단을 UAV로 읽는다. 나누면 원자 카운터, 묶음 사이의 순서, `RGBA16Float`의 UAV 읽기 능력이 필요 없다. 크기가 6단 이하이면 둘째는 돌리지 않는다. 만들지 않은 단계는 셰이더가 크기 0으로 보아 읽지 않는다.
@@ -111,9 +112,11 @@
   5. **색 공간.** SDR 창에서는 콜백이 두 장면 층을 읽을 때 sRGB로 부호화하고, 최종 출력에 쓸 때 선형으로 되돌린다. 보간 결과와 채움 pyramid는 부호화한 값이다. scRGB 창은 바꾸지 않는다. 읽은 색은 optical flow와 같은 범위로 자른다.
   6. **채울 색이 없음.** 화면 전체가 빈 곳이면 FFX1의 채움은 0 ÷ 0이다. 최종 출력을 쓰는 콜백이 유한하지 않은 색을 새 그림의 색으로 바꾼다.
   7. **다시 시작한 프레임.** FFX1은 준비 field를 건너뛰고 새 그림을 그대로 낸다. Rocks는 D9에 따라 생성 프레임을 내지 않으므로 보간 pass를 하나도 넣지 않고, 이력 세는 값만 0으로 지우고 새 장면 층을 이력에 복사한다. GPU만 아는 장면 바뀜은 FFX1과 같이 초기화 pass가 처리한다.
-  - optical flow의 크기는 FFX1과 같이 `창 크기 ÷ 8`의 버림이다. 창이 8로 나누어떨어지지 않으면 마지막 줄의 블록은 읽지 않는다.
+  8. **지우기.** FFX1의 초기화 pass는 렌더 크기의 범위만 돌며 움직임 field 넷과 가림 마스크를 지운다. optical flow field가 렌더 크기보다 크면 남는 자리가 생긴다. Rocks는 field를 그래프의 지우기 pass로 통째로 지우고, 초기화 pass는 묶음 하나로 이력 세는 값만 고친다. 가림 마스크는 뒤의 pass가 모든 픽셀을 쓰므로 지우지 않는다.
+  9. **창보다 작은 장면의 optical flow.** FFX1의 보간 pass는 두 움직임에 모두 `장면 사각형 ÷ 창` 비율을 곱한다. 게임 움직임은 장면 사각형의 UV라 맞지만, optical flow는 이미 창의 UV라 그만큼 짧아진다. 보간 pass의 콜백이 optical flow field를 읽을 때 그 비율로 미리 나눈다. 장면이 창을 채우면 1이라 바뀌지 않는다.
+  - optical flow의 크기는 FFX1과 같이 `창 크기 ÷ 8`의 버림이다. 창이 8로 나누어떨어지지 않으면 마지막 줄의 블록은 이웃으로만 읽는다. 흐름 텍스처 밖은 0이다(D3D12의 규칙을 콜백이 직접 지킨다. 왜곡 이동이 화면 밖을 가리키는 깊이와 motion도 같다).
   - 이력은 앞 장면 층과 세는 값(`R32Uint` 1×1)이다. `OpticalFlowHistory`와 함께 `FrameGenerationHistory`가 갖는다. 장면 층은 호출자가 들인 텍스처일 수 있으므로 그대로 내보내지 않고 복사한다.
-  - 필요한 장치 능력은 optical flow와 같다. compute CS는 준비, 초기화, 가운데 깊이, 움직임 field, field pyramid, optical flow field, 가림 마스크, 보간, 채움 pyramid, 채움의 열이고, `FsrPrepareMotion`은 있는 것을 쓴다.
+  - 필요한 장치 능력은 optical flow와 같다. compute CS는 준비, 초기화, 가운데 깊이, 움직임 field, field pyramid, optical flow field, 가림 마스크, 보간, 채움 pyramid, 채움, 진단 그림의 열하나이고, `FsrPrepareMotion`은 있는 것을 쓴다.
 - **wave 연산.** 검색 pass의 `BlockSad64`·`SadMapMinReduction256`(`ffx_opticalflow_compute_optical_flow_v5.h`)은 wave가 32나 64라고 가정하고 16 이하에서는 답이 조용히 틀린다. 두 함수의 몸을 `/Engine/Private/Common/WaveOperations.rsh`의 `GroupSumUint`·`GroupMinUint`로 바꾸고, 쓰지 않게 되는 `sWaveSad`·`sWaveMin`을 지운다(`Rocks.patch`). 패치한 헤더는 `/Engine` 파일을 include하지 않는다. Rocks 진입점이 `GROUP_OPERATION_THREADS` 64를 정의하고 `WaveOperations.rsh`를 먼저 include한다. 두 함수는 그룹의 모든 스레드가 같은 순서로 부르므로 그 API의 조건에 맞는다. 이 pass는 `numthreads(64, 1, 1)`이라 1차원 조건에 맞는다. 결과가 wave 크기와 무관하므로 새 장치 능력이 필요 없고 Intel GPU와 WARP에서도 돈다. wave 형식 기능이 없는 Vulkan은 groupshared 경로를 쓴다. SPD는 50장처럼 `FFX_SPD_NO_WAVE_OPERATIONS`다.
 - **입력 규약.** 깊이는 역 깊이·무한 far다. motion은 현재 → 이전, 렌더 해상도, jitter 없음으로 바꿔 준다. velocity가 없는 픽셀과 반투명이 "쓰지 않음"으로 표시한 픽셀(54.6절)은 깊이와 `clipToPrevClip`으로 채운다(FSR UP2d의 `FsrPrepareMotion`을 함께 쓴다). 길이 단위는 cm이므로 `viewSpaceToMetersFactor`는 0.01이다.
 - **수명.** 창마다 `FrameGenerationHistory` 하나가 앞 장면 층, optical flow pyramid와 히스토그램 두 벌을 갖는다. 나머지는 그래프의 임시 텍스처다. 끄거나 창 크기가 바뀌거나 창을 닫으면 놓는다.
@@ -178,7 +181,7 @@
 - **GPU.** 보간 쪽은 WARP에서도 돈다. 표시 queue는 실제 장치에서 확인한다.
   - wave: 검색 pass의 결과가 groupshared 경로를 강제한 것(`GROUP_OPERATION_FORCE_GROUPSHARED`)과 bit까지 같다.
   - optical flow: 통째로 (dx, dy) 옮긴 그림에서 가장자리를 뺀 블록의 움직임이 정답과 같다(0, 1블록 안, 512 픽셀에 가까운 값). 다른 그림으로 바뀌면 장면 바뀜이 선다.
-  - 보간: 정지 장면은 생성 프레임이 그린 프레임과 같다(1/255). 일정한 속도로 움직이는 장면은 가운데 시각에 실제로 그린 그림과 비교해, 앞 프레임을 그대로 다시 보인 것보다 오차가 분명히 작다(문턱은 FG2 세부). velocity가 없는 반투명도 같은 시험을 한다.
+  - 보간: 정지 장면은 생성 프레임이 그린 프레임과 같다(1/255). 일정한 속도로 움직이는 장면은 가운데 시각에 실제로 그린 그림과 비교해, 앞 프레임을 그대로 다시 보인 것보다 오차가 분명히 작다. 셰이더를 CPU로 옮겨 정상일 때와 고장 났을 때의 비를 재고 그 사이에 문턱을 둔다: 화면 전체의 움직임 0.05, 가까운 물체 둘레 0.08, 두 프레임에서 모두 가려진 틈 0.2. velocity가 없는 움직임은 optical flow를 섞기 전 오차의 0.57배 안이다. 두 그림의 같은 자리 색이 비슷하면 FFX1이 게임 움직임의 색을 남기므로, 움직임이 정확해도 0.48배쯤이다.
   - 장면 바뀜·`historyReset` 다음 프레임에 앞 장면의 색이 섞이지 않는다.
   - 장면이 창보다 작을 때 사각형 밖이 그린 프레임과 같고, 안쪽 움직임의 배율이 맞다.
   - 렌즈 왜곡을 켠 채 움직이는 장면에서 왜곡 LUT의 `zw`를 준 것이 주지 않은 것보다 오차가 작다(방향 확인).

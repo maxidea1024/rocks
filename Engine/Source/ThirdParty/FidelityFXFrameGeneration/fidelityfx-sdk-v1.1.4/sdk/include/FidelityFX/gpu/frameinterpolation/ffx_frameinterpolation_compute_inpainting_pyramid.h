@@ -35,6 +35,10 @@ FFX_GROUPSHARED FfxFloat32 spdIntermediateA[16][16];
 
 FfxFloat32x4 SpdLoadSourceImage(FfxInt32x2 tex, FfxUInt32 slice)
 {
+    /* Rocks: added. The second dispatch reduces the last level that the first one wrote. */
+    if (PyramidSourceIsLevel())
+        return LoadPyramidSourceLevel(tex);
+
     FfxFloat32x4 fColor = LoadFrameInterpolationOutput(tex) * FfxFloat32(DisplaySize().x > 0);
 
     // reverse sample weights

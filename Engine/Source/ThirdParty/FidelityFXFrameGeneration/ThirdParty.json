@@ -36,8 +36,8 @@
     "sdk/include/FidelityFX/gpu/ffx_core_portability.h": "a7c3a1c213ec083bec401181036cffe7a222af2c430c0bab6bd8c14e83e8a567",
     "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation.h": "9b9280a86a00850e2930fd6e19442d2984aa36964dd22a077a328a573f7b4830",
     "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_common.h": "3e0e8a8109e4ba19441216e1400d52370a37ab7a1520029d5456368df24a22cb",
-    "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid.h": "7b6937d55088626e9a48fb5608eb39949929478242cc540ea0ab45c36e189492",
-    "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_inpainting_pyramid.h": "e44cf591d1fe36e74b0ebb154a2865ac8f0cd7c8bd84eee66b47bc7396e87181",
+    "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid.h": "6999f96cd2f0220009e0045f7490123dbe93d505dcabea172c165b60b99f6af6",
+    "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_inpainting_pyramid.h": "d97baff14c45cc00112c8eca317d6968dbc88692ac6921695ba75dcd7cb479c5",
     "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_disocclusion_mask.h": "5e7fe2cb7a60e838c6f0d2e009db2dfa5e09b2c2813e62726795cfb983bf0ea5",
     "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_game_motion_vector_field.h": "8f998e6c2a71e70bf54dc02db63cd64df6131ee6508b5dde702cce5320d467b4",
     "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_inpainting.h": "42cc6f6b11f98d4c2a827834da9707c43f5bc817f190aeb3b1a071c5b8ca1149",
@@ -78,12 +78,12 @@
     {
       "file": "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid.h",
       "upstreamSha256": "78b97b96fda75b0aa7c84dde5594eb63883e43c39dc098b8d05c648674a4b16e",
-      "reason": "Include spd/ffx_spd.h as ../spd/ffx_spd.h: relative includes resolve against the including file, and the SDK relied on an include directory at the gpu folder."
+      "reason": "Include spd/ffx_spd.h as ../spd/ffx_spd.h: relative includes resolve against the including file, and the SDK relied on an include directory at the gpu folder. SpdLoadSourceImage reads the last level of the first dispatch when PyramidSourceIsLevel() is true: Rocks builds the levels in two dispatches of at most six, so no group reads a level that other groups are still writing."
     },
     {
       "file": "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_inpainting_pyramid.h",
       "upstreamSha256": "dd29e6171180b949342585bdfe70f8f8aec631058b19773432150f48da73d45b",
-      "reason": "Include spd/ffx_spd.h as ../spd/ffx_spd.h: relative includes resolve against the including file, and the SDK relied on an include directory at the gpu folder."
+      "reason": "Include spd/ffx_spd.h as ../spd/ffx_spd.h: relative includes resolve against the including file, and the SDK relied on an include directory at the gpu folder. SpdLoadSourceImage reads the last level of the first dispatch when PyramidSourceIsLevel() is true: Rocks builds the levels in two dispatches of at most six, so no group reads a level that other groups are still writing."
     },
     {
       "file": "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_luminance_pyramid.h",

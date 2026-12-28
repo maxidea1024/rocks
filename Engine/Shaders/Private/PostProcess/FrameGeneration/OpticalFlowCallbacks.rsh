@@ -70,8 +70,9 @@ FfxFloat32x2 MinMaxLuminance() {
     return OpticalFlow.luminance.xy;
 }
 
+// 이력을 비운 첫 프레임은 견줄 앞 그림이 없으므로 장면 바뀜이 아니다(55.5절 개정 811).
 FfxBoolean CrossedSceneChangeThreshold(FfxFloat32 sceneChangeValue) {
-    return sceneChangeValue > OpticalFlowSceneChangeThreshold;
+    return FrameIndex() != 0u && sceneChangeValue > OpticalFlowSceneChangeThreshold;
 }
 
 // 움직임 텍스처를 읽는다. 밖이면 0이다.
@@ -84,16 +85,11 @@ FfxInt32x2 LoadOpticalFlowVector(Texture2D<int2> source, FfxInt32x2 position) {
 }
 
 #if defined(OPTICAL_FLOW_LOAD_COLOR)
-#include "/Engine/Private/Color/TransferFunctions.rsh"
-
-// 입력 색을 자르는 위쪽 끝이다(half의 최댓값). 무한대가 luma 변환에 들어가지 않는다.
-static const float OpticalFlowMaxColor = 65504.0;
+#include "/Engine/Private/PostProcess/FrameGeneration/FrameGenerationColor.rsh"
 
 FfxFloat32x4 LoadInputColor(FfxUInt32x2 position) {
-    // 원본은 scRGB에서 최소 휘도를 뺀다. 그보다 어두운 색이 음수가 되지 않게 여기서 자른다.
-    const float darkest = BackbufferTransferFunction() == 2u ? max(MinMaxLuminance().x, 0.0) / 80.0 : 0.0;
-    const float3 color = clamp(opticalFlowColor.Load(int3(position, 0)).rgb, darkest, OpticalFlowMaxColor);
-    return float4(BackbufferTransferFunction() == 0u ? LinearToSrgb(color) : color, 1.0);
+    const float3 color = opticalFlowColor.Load(int3(position, 0)).rgb;
+    return float4(EncodeFrameGenerationLumaColor(color, BackbufferTransferFunction(), MinMaxLuminance().x), 1.0);
 }
 #endif
 

@@ -34,10 +34,21 @@ index 28827d9..c1d8d37 100644
  #define FFX_SELECT(cond, arg1, arg2) select(cond, arg1, arg2)
  
 diff --git a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid.h b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid.h
-index 75b3e1e..3c6132b 100644
+index 75b3e1e2cf..405c416f41 100644
 --- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid.h
 +++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid.h
-@@ -105,7 +105,7 @@ FfxFloat32x4 SpdReduce4(FfxFloat32x4 v0, FfxFloat32x4 v1, FfxFloat32x4 v2, FfxFl
+@@ -36,6 +36,10 @@ FFX_GROUPSHARED FfxFloat32 spdIntermediateA[16][16];
+ 
+ FfxFloat32x4 SpdLoadSourceImage(FfxInt32x2 tex, FfxUInt32 slice)
+ {
++    /* Rocks: added. The second dispatch reduces the last level that the first one wrote. */
++    if (PyramidSourceIsLevel())
++        return LoadPyramidSourceLevel(tex);
++
+     VectorFieldEntry gameMv;
+     FfxUInt32x2      packedGameFieldMv = LoadGameFieldMv(tex);
+     UnpackVectorFieldEntries(packedGameFieldMv, gameMv);
+@@ -105,7 +109,7 @@ FfxFloat32x4 SpdReduce4(FfxFloat32x4 v0, FfxFloat32x4 v1, FfxFloat32x4 v2, FfxFl
      return vec;
  }
  
@@ -47,10 +58,21 @@ index 75b3e1e..3c6132b 100644
  void computeFrameinterpolationGameVectorFieldInpaintingPyramid(FfxInt32x3 iGroupId, FfxInt32 iLocalIndex)
  {
 diff --git a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_inpainting_pyramid.h b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_inpainting_pyramid.h
-index da2b672..c9b3d7a 100644
+index da2b6728a3..77b9c7cbc3 100644
 --- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_inpainting_pyramid.h
 +++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_inpainting_pyramid.h
-@@ -104,7 +104,7 @@ FfxFloat32x4 SpdReduce4(FfxFloat32x4 v0, FfxFloat32x4 v1, FfxFloat32x4 v2, FfxFl
+@@ -35,6 +35,10 @@ FFX_GROUPSHARED FfxFloat32 spdIntermediateA[16][16];
+ 
+ FfxFloat32x4 SpdLoadSourceImage(FfxInt32x2 tex, FfxUInt32 slice)
+ {
++    /* Rocks: added. The second dispatch reduces the last level that the first one wrote. */
++    if (PyramidSourceIsLevel())
++        return LoadPyramidSourceLevel(tex);
++
+     FfxFloat32x4 fColor = LoadFrameInterpolationOutput(tex) * FfxFloat32(DisplaySize().x > 0);
+ 
+     // reverse sample weights
+@@ -104,7 +108,7 @@ FfxFloat32x4 SpdReduce4(FfxFloat32x4 v0, FfxFloat32x4 v1, FfxFloat32x4 v2, FfxFl
      return (v0 * w[0] + v1 * w[1] + v2 * w[2] + v3 * w[3]) / sum;
  }
  

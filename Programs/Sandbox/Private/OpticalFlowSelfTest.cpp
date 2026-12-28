@@ -1,5 +1,6 @@
 #include "OpticalFlowSelfTest.h"
 
+#include "FrameGenerationTestPattern.h"
 #include "PostTestImages.h"
 #include "SandboxShaders.h"
 #include <Core/Containers/Array.h>
@@ -15,6 +16,7 @@ namespace sandbox {
 namespace {
 
 using namespace rocks;
+using frame_generation_test::Pattern;
 using post_test::Image;
 
 uint32 opticalFlowFailures = 0;
@@ -31,8 +33,6 @@ constexpr IntVec2 WindowSize(1280, 720);
 // 큰 이동을 보는 창이다. 720p에서는 가장 거친 단계의 블록이 여섯 개뿐이라 300픽셀이 넘는 이동을
 // 알고리즘이 찾지 못한다.
 constexpr IntVec2 LargeWindowSize(1920, 1080);
-// 그림을 옮길 수 있는 가장 먼 자리다. 잡음은 이 둘레까지 미리 만든다.
-constexpr IntVec2 LargestOffset(512, 256);
 constexpr int32 BlockSize = static_cast<int32>(render::OpticalFlowBlockSize);
 // 장면이 바뀐 뒤 움직임을 0으로 두는 프레임 수다(판정 bit 넷).
 constexpr uint32 SceneChangeFrames = 4;
@@ -43,71 +43,6 @@ constexpr float CutSceneChange = 0.9f;
 constexpr uint32 FinishedGroupSlot = 2;
 // scRGB의 1.0에 해당하는 휘도(nit)다.
 constexpr float ScRgbWhite = 80.0f;
-
-// 자리마다의 [0, 1) 난수다.
-float LatticeValue(uint32 seed, uint32 x, uint32 y) noexcept {
-    uint32 value = seed * 0x9E3779B1u ^ x * 0x85EBCA77u ^ y * 0xC2B2AE3Du;
-    value = (value ^ (value >> 15)) * 0x2C1B3C6Du;
-    value = (value ^ (value >> 12)) * 0x297A2D39u;
-    value ^= value >> 15;
-    return static_cast<float>(value >> 8) / 16777216.0f;
-}
-
-// 주기가 2배씩 커지는 value noise의 합이다. 거친 단계의 검색도 무늬를 보도록 낮은 주파수를 넣는다.
-float NoiseValue(uint32 seed, int32 x, int32 y) noexcept {
-    constexpr uint32 FirstShift = 2;
-    constexpr uint32 LastShift = 8;
-    float sum = 0.0f;
-    for (uint32 shift = FirstShift; shift <= LastShift; ++shift) {
-        const uint32 cellX = static_cast<uint32>(x) >> shift;
-        const uint32 cellY = static_cast<uint32>(y) >> shift;
-        const float period = static_cast<float>(1u << shift);
-        const float blendX =
-            static_cast<float>(static_cast<uint32>(x) & ((1u << shift) - 1)) / period;
-        const float blendY =
-            static_cast<float>(static_cast<uint32>(y) & ((1u << shift) - 1)) / period;
-        const uint32 octave = seed + shift;
-        const float upper = math::Lerp(LatticeValue(octave, cellX, cellY),
-                                       LatticeValue(octave, cellX + 1, cellY), blendX);
-        const float lower = math::Lerp(LatticeValue(octave, cellX, cellY + 1),
-                                       LatticeValue(octave, cellX + 1, cellY + 1), blendX);
-        sum += math::Lerp(upper, lower, blendY);
-    }
-
-    return sum / static_cast<float>(LastShift - FirstShift + 1);
-}
-
-// 창보다 큰 잡음 그림이다. 창은 이 그림의 offset 자리를 보여 준다.
-class Pattern {
-public:
-    explicit Pattern(Allocator& allocator) noexcept : values_(allocator) {
-    }
-
-    // brightness는 그림의 밝기 범위 [low, low + range]다. 두 그림의 히스토그램을 다르게 만든다.
-    bool Build(uint32 seed, IntVec2 window, float low, float range) noexcept {
-        size_ = window + LargestOffset;
-        if (!values_.TryResize(static_cast<usize>(size_.x) * static_cast<usize>(size_.y))) {
-            return false;
-        }
-
-        usize index = 0;
-        for (int32 y = 0; y < size_.y; ++y) {
-            for (int32 x = 0; x < size_.x; ++x) {
-                values_[index++] = low + range * NoiseValue(seed, x, y);
-            }
-        }
-
-        return true;
-    }
-
-    float At(int32 x, int32 y) const noexcept {
-        return values_[static_cast<usize>(y) * static_cast<usize>(size_.x) + static_cast<usize>(x)];
-    }
-
-private:
-    IntVec2 size_;
-    Array<float> values_;
-};
 
 struct FrameDesc {
     const Pattern* pattern = nullptr;
@@ -395,13 +330,11 @@ bool WarmUp(Harness& harness, FrameDesc& frame, bool reset) noexcept {
 
         OpticalFlowCheck(harness.frameIndex == index, "the frame index restarts at zero");
         OpticalFlowCheck(AllZero(harness.flow), "the warm-up frames have no motion");
-        // 첫 프레임은 고른 히스토그램과 견주므로 판정이 그림에 달렸다. 그 뒤로는 멈춘 그림이다.
-        if (index != 0) {
-            OpticalFlowCheck(harness.sceneChange < StillSceneChange,
-                             "a still image does not change the scene");
-            OpticalFlowCheck((harness.changeHistory & 1u) == 0,
-                             "a still image is not judged a scene change");
-        }
+        // 첫 프레임의 값은 고른 히스토그램과 견준 것이라 크지만 장면 바뀜으로 판정하지 않는다.
+        OpticalFlowCheck(index == 0 || harness.sceneChange < StillSceneChange,
+                         "a still image does not change the scene");
+        OpticalFlowCheck(harness.changeHistory == 0,
+                         "neither a restart nor a still image is judged a scene change");
     }
 
     frame.reset = false;
