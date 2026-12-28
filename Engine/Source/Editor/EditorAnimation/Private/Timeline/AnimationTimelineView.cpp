@@ -56,6 +56,11 @@ constexpr TextLiteral FormatText = Loc("AnimationTimeline.Options.TimeFormat", "
 constexpr TextLiteral SecondsText = Loc("AnimationTimeline.Options.Seconds", "Seconds");
 constexpr TextLiteral FramesText = Loc("AnimationTimeline.Options.Frames", "Frames");
 
+constexpr TextLiteral ShowCurveKeysText =
+    Loc("AnimationTimeline.Options.ShowCurveKeys", "Show Curve Keys");
+constexpr TextLiteral ShowCurveKeysToolTip = Loc("AnimationTimeline.Options.ShowCurveKeysToolTip",
+                                                 "Shows the keys on the curves of the timeline.");
+
 // 이름과 트랙이 처음 나누는 비율이다(UE SAnimTimeline).
 constexpr float NamesShare = 0.25f;
 constexpr float TracksShare = 0.75f;
@@ -433,6 +438,24 @@ void AnimationTimelineView::FillOptionsMenu(ui::MenuBuilder& menu) noexcept {
                        }),
                        .check = ui::MenuCheckKind::Radio});
     }
+}
+
+void AnimationTimelineView::FillCurveOptions(ui::MenuBuilder& menu) noexcept {
+    using namespace animation_timeline_view;
+    menu.AddEntry(Text(ShowCurveKeysText),
+                  {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
+                       if (args_.preferences != nullptr) {
+                           const bool shows = args_.preferences->Options().showsCurveKeys;
+                           Warn(args_.preferences->SetShowsCurveKeys(!shows), "curve keys");
+                           Update();
+                       }
+                   }),
+                   .isChecked = Delegate<bool()>::CreateLambda([this]() noexcept {
+                       return args_.preferences != nullptr &&
+                              args_.preferences->Options().showsCurveKeys;
+                   }),
+                   .check = ui::MenuCheckKind::Check,
+                   .toolTip = Text(ShowCurveKeysToolTip)});
 }
 
 void AnimationTimelineView::Release() noexcept {

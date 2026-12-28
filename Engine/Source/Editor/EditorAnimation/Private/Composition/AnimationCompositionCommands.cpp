@@ -5,6 +5,7 @@
 #include "AnimationCompositionCommands.h"
 
 #include "../EditorAnimationLog.h"
+#include "../Curves/AnimationCurveCommands.h"
 #include "../Events/AnimationEventCommands.h"
 #include "../Events/AnimationEventEditing.h"
 #include "../Preview/AnimationPreviewCommands.h"
@@ -97,6 +98,7 @@ Result<void> AnimationCompositionCommands::Start(StartArgs&& args) noexcept {
     openAsset_ = Move(args.openAsset);
     browseAsset_ = Move(args.browseAsset);
     auto made = StartEvents();
+    made = made ? StartCurves(Move(args.editCurve)) : Move(made);
     made = made ? MakeLists(args.shell) : Move(made);
     if (!made) {
         Release();
@@ -122,13 +124,36 @@ Result<void> AnimationCompositionCommands::StartEvents() noexcept {
                            .timeline = workspace_.timeline,
                            .shaper = workspace_.shaper,
                            .platform = workspace_.platform,
-                           .onNotice = Delegate<void(const Text&)>::CreateLambda(
-                               [weak = WeakFromThis()](const Text& reason) noexcept {
-                                   if (const SharedPtr<AnimationCompositionCommands> self =
-                                           weak.Lock()) {
-                                       self->workspace_.onNotice.ExecuteIfBound(reason);
-                                   }
-                               })});
+                           .onNotice = MakeNotice()});
+}
+
+Result<void>
+AnimationCompositionCommands::StartCurves(Delegate<void(uint32)>&& editCurve) noexcept {
+    curves_.Reset();
+    auto made = SharedPtr<AnimationCurveCommands>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    curves_ = Move(made.Value());
+    return curves_->Start({.editing = workspace_.curveEditing,
+                           .tracks = workspace_.curveTracks,
+                           .rows = workspace_.rows,
+                           .packages = workspace_.packages,
+                           .timeline = workspace_.timeline,
+                           .shaper = workspace_.shaper,
+                           .platform = workspace_.platform,
+                           .editCurve = Move(editCurve),
+                           .onNotice = MakeNotice()});
+}
+
+Delegate<void(const Text&)> AnimationCompositionCommands::MakeNotice() noexcept {
+    return Delegate<void(const Text&)>::CreateLambda(
+        [weak = WeakFromThis()](const Text& reason) noexcept {
+            if (const SharedPtr<AnimationCompositionCommands> self = weak.Lock()) {
+                self->workspace_.onNotice.ExecuteIfBound(reason);
+            }
+        });
 }
 
 void AnimationCompositionCommands::Release() noexcept {
@@ -145,6 +170,10 @@ void AnimationCompositionCommands::Release() noexcept {
         events_->Release();
     }
 
+    if (curves_) {
+        curves_->Release();
+    }
+
     slots_.CancelQuestion();
 
     // 이 처리기들 안에서 창을 닫을 수 있다. 실행 중인 것은 비울 수만 있다.
@@ -157,6 +186,8 @@ void AnimationCompositionCommands::Release() noexcept {
     workspace_.tracks = nullptr;
     workspace_.eventEditing = nullptr;
     workspace_.eventTracks = nullptr;
+    workspace_.curveEditing = nullptr;
+    workspace_.curveTracks = nullptr;
     workspace_.rows = nullptr;
     workspace_.packages = nullptr;
     workspace_.platform = {};
@@ -263,9 +294,9 @@ void AnimationCompositionCommands::AttachHandlers() noexcept {
             }
         }));
     lanes.SetOnDoubleClick(ui::TrackLaneView::ClickHandler::CreateLambda(
-        [weak](const ui::PointerEvent&, double, const ui::TrackHit& hit) noexcept {
+        [weak](const ui::PointerEvent& event, double, const ui::TrackHit& hit) noexcept {
             if (const SharedPtr<AnimationCompositionCommands> self = weak.Lock()) {
-                self->OnDoubleClick(hit);
+                self->OnDoubleClick(event, hit);
             }
         }));
     workspace_.tracks->SetRowMenu(AnimationCompositionRowMenu::CreateLambda(
@@ -441,12 +472,29 @@ void AnimationCompositionCommands::OnRightClick(const ui::PointerEvent& event, d
              .track =
                  lane ? FindAnimationCompositionTrack(*workspace_.rows, *lane) : Optional<uint32>(),
              .eventTrack = lane ? FindAnimationCompositionEventTrack(*workspace_.rows, *lane)
-                                : Optional<uint32>()};
+                                : Optional<uint32>(),
+             .curve = lane ? FindAnimationCompositionCurve(*workspace_.rows, *lane)
+                           : Optional<uint32>()};
     OpenPopup(Popup::Menu, spot_.position, spot_.user);
 }
 
-void AnimationCompositionCommands::OnDoubleClick(const ui::TrackHit& hit) noexcept {
-    if (!workspace_.IsReady() || KindOfTrackItem(hit.id) != AnimationTimelineItemKind::Segment) {
+void AnimationCompositionCommands::OnDoubleClick(const ui::PointerEvent& event,
+                                                 const ui::TrackHit& hit) noexcept {
+    if (!workspace_.IsReady()) {
+        return;
+    }
+
+    // 커브 줄에는 항목이 없다.
+    const Optional<usize> lane = workspace_.timeline->Lanes().FindLane(event.position);
+    const Optional<uint32> curve =
+        lane ? FindAnimationCompositionCurve(*workspace_.rows, *lane) : Optional<uint32>();
+    if (curve) {
+        const SharedPtr<AnimationCurveCommands> curves = curves_;
+        curves->Edit(*curve);
+        return;
+    }
+
+    if (KindOfTrackItem(hit.id) != AnimationTimelineItemKind::Segment) {
         return;
     }
 

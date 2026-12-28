@@ -2,9 +2,11 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Composition/AnimationCompositionCurveEditing.h"
 #include "../Private/Composition/AnimationCompositionEventEditing.h"
 #include "../Private/Composition/AnimationCompositionRows.h"
 #include "../Private/Composition/AnimationCompositionTracks.h"
+#include "../Private/Curves/AnimationCurveTracks.h"
 #include "../Private/Events/AnimationEventTracks.h"
 #include "../Private/Timeline/AnimationTimelineRowCell.h"
 #include "../Private/Timeline/AnimationTimelineRowList.h"
@@ -21,6 +23,7 @@
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/Splitter.h>
 #include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
@@ -39,12 +42,12 @@ constexpr usize Header = 0;
 constexpr usize Base = 1;
 constexpr usize Upper = 2;
 // Events 머리 줄과 이벤트 트랙 하나다.
-constexpr usize EventRows = 2;
+constexpr usize EventRows = 3;
 
 struct TimelineBench {
     TimelineBench() noexcept
         : tracks(assets.edits), eventEditing(assets.edits), eventTracks(eventEditing),
-          rows(screen.allocator) {
+          curveEditing(assets.edits), curveTracks(curveEditing), rows(screen.allocator) {
         ready = assets.ready && Make();
     }
 
@@ -72,7 +75,8 @@ struct TimelineBench {
                 lastTime = time;
                 evaluates = evaluate;
             }));
-        if (!ConnectAnimationCompositionRows(rows, assets.edits, tracks, eventTracks) ||
+        if (!ConnectAnimationCompositionRows(rows, assets.edits, tracks, eventTracks,
+                                             curveTracks) ||
             !view->Initialize({.source = &rows,
                                .listener = &rows,
                                .shaper = screen.MakeShaper(),
@@ -126,6 +130,8 @@ struct TimelineBench {
     AnimationCompositionTracks tracks;
     AnimationCompositionEventEditing eventEditing;
     AnimationEventTracks eventTracks;
+    AnimationCompositionCurveEditing curveEditing;
+    AnimationCurveTracks curveTracks;
     AnimationTimelineRowStack rows;
     AnimationTimelinePreferences preferences;
     SharedPtr<AnimationTimelineView> view;
@@ -367,6 +373,27 @@ TEST(EditorAnimation_TimelineViewOptionsMenu) {
     REQUIRE(events != nullptr);
     events->Invoke();
     CHECK(bench.preferences.Options().snapsToEvents && bench.shown.snapsToEvents);
+}
+
+// 커브의 표시는 Options 메뉴가 아니라 커브 줄의 메뉴에 있다.
+TEST(EditorAnimation_TimelineViewCurveOptions) {
+    TimelineBench bench;
+    REQUIRE(bench.ready);
+    ui::ComboButton& options = *bench.view->OptionsButton();
+    REQUIRE(options.Open() && bench.screen.Paint());
+    CHECK(BlendWindowBench::FindRow(options.MenuContent(), "Show Curve Keys") == nullptr);
+    options.Close();
+    auto context = ui::MenuContext::ForElement(bench.screen.allocator, options,
+                                               bench.screen.MakeShaper(), options);
+    REQUIRE(context);
+    ui::MenuBuilder menu(context.Value(), &options);
+    bench.view->FillCurveOptions(menu);
+    auto panel = menu.MakePanel();
+    REQUIRE(panel);
+    ui::MenuRow* const row = BlendWindowBench::FindRow(panel.Value().Get(), "Show Curve Keys");
+    REQUIRE(row != nullptr && !bench.shown.showsCurveKeys);
+    row->Invoke();
+    CHECK(bench.preferences.Options().showsCurveKeys && bench.shown.showsCurveKeys);
 }
 
 // 줄의 단추와 오른쪽 클릭은 같은 메뉴를 연다. 포인터가 줄 위에 있을 때만 단추가 보인다.

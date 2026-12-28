@@ -5,12 +5,13 @@
 #include "AnimationEventCommands.h"
 
 #include "../AnimationNameSearch.h"
-#include "../Details/AnimationNamePicker.h"
 #include "../EditorAnimationLog.h"
 #include "../Timeline/AnimationTimelineItem.h"
 #include "../Timeline/AnimationTimelineMenuNumber.h"
+#include "../Timeline/AnimationTimelineNameMenu.h"
 #include "../Timeline/AnimationTimelineTrackArea.h"
 #include "../Timeline/AnimationTimelineView.h"
+#include "AnimationEventDuration.h"
 #include "AnimationEventEditing.h"
 
 #include <Base/InitializerList.h>
@@ -99,70 +100,46 @@ void WarnNotShown(ErrorCode error) noexcept {
 
 // ---- 이름 ----
 
-void AnimationEventCommands::AddNameMenu(ui::MenuBuilder& menu, const Text& label, Text&& toolTip,
+void AnimationEventCommands::AddNameMenu(ui::MenuBuilder& menu, Text&& label, Text&& toolTip,
                                          bool canPick, NamePicked&& picked) noexcept {
-    using namespace animation_event_commands_menu;
-    auto kept = SharedPtr<NamePicked>::TryMake(allocator_, Move(picked));
-    if (!kept) {
-        WarnNotShown(kept.Error());
-        return;
+    const WeakPtr<AnimationEventCommands> weak = WeakFromThis();
+    auto added = AddAnimationTimelineNameMenu(
+        menu, workspace_.timeline, workspace_.shaper, workspace_.platform, allocator_,
+        {.label = Move(label),
+         .toolTip = Move(toolTip),
+         .isEnabled = canPick,
+         .collect = Delegate<Result<void>(Array<String>&)>::CreateLambda(
+             [weak](Array<String>& names) noexcept {
+                 const SharedPtr<AnimationEventCommands> self = weak.Lock();
+                 return self ? self->CollectNames(names)
+                             : Result<void>::Failure(ErrorCode::NotReady);
+             }),
+         .verify = Delegate<Text(StringView)>::CreateLambda([weak](StringView name) noexcept {
+             const SharedPtr<AnimationEventCommands> self = weak.Lock();
+             return self ? self->NameProblem(name) : Text();
+         }),
+         .picked = Move(picked)});
+    if (!added) {
+        animation_event_commands_menu::WarnNotShown(added.Error());
     }
-
-    menu.AddSubMenu(label,
-                    ui::MenuFill::CreateLambda([weak = WeakFromThis(), kept = kept.Value()](
-                                                   ui::MenuBuilder& names) noexcept {
-                        const SharedPtr<AnimationEventCommands> self = weak.Lock();
-                        return self ? self->FillNames(names, kept) : Result<void>::Success();
-                    }),
-                    {.canExecute = Allows(canPick), .toolTip = Move(toolTip)});
 }
 
-Result<void> AnimationEventCommands::FillNames(ui::MenuBuilder& menu,
-                                               const SharedPtr<NamePicked>& picked) noexcept {
+Result<void> AnimationEventCommands::CollectNames(Array<String>& out) const noexcept {
     if (!Refresh() || workspace_.editing->Names() == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     const AnimationEventEditing& editing = *workspace_.editing;
     Array<Name> own(allocator_);
-    Array<String> names(allocator_);
     Result<void> done = Result<void>::Success();
     for (const ClipEvent& event : editing.Draft().Events()) {
         done = done ? own.TryPushBack(event.name) : Move(done);
     }
 
-    done = done ? AddAnimationNames(*editing.Names(), own.View(), names) : Move(done);
-    done = done ? CollectAnimationNames(*workspace_.packages, editing.Skeleton(),
-                                        AnimationNameKind::Notify, names)
+    done = done ? AddAnimationNames(*editing.Names(), own.View(), out) : Move(done);
+    return done ? CollectAnimationNames(*workspace_.packages, editing.Skeleton(),
+                                        AnimationNameKind::Notify, out)
                 : Move(done);
-    auto picker = SharedPtr<AnimationNamePicker>::TryMake(allocator_, allocator_, workspace_.shaper,
-                                                          workspace_.platform);
-    if (!done || !picker) {
-        return Result<void>::Failure(!done ? done.Error() : picker.Error());
-    }
-
-    const WeakPtr<AnimationEventCommands> weak = WeakFromThis();
-    done = picker.Value()->Initialize(
-        Move(names),
-        {.verify = Delegate<Text(StringView)>::CreateLambda([weak](StringView name) noexcept {
-             const SharedPtr<AnimationEventCommands> self = weak.Lock();
-             return self ? self->NameProblem(name) : Text();
-         }),
-         .picked =
-             Delegate<void(StringView)>::CreateLambda([weak, picked](StringView name) noexcept {
-                 // 닫으면 이 함수를 가진 목록을 메뉴가 놓는다. 목록은 부르는 동안 스스로 산다.
-                 const SharedPtr<AnimationEventCommands> self = weak.Lock();
-                 const SharedPtr<NamePicked> kept = picked;
-                 if (self && self->workspace_.IsReady()) {
-                     self->workspace_.timeline->TrackArea().Menu()->Close();
-                     kept->ExecuteIfBound(name);
-                 }
-             })});
-    if (done) {
-        menu.AddWidget(Text(), SharedPtr<ui::Element>(picker.Value()));
-    }
-
-    return done;
 }
 
 // ---- 빈 곳 ----
@@ -247,15 +224,17 @@ void AnimationEventCommands::AddTimes(ui::MenuBuilder& menu, uint32 number,
     using namespace animation_event_commands_menu;
     const double length = workspace_.editing->Length();
     const double frame = FrameLength();
-    const double time = static_cast<double>(event.time);
-    const double duration = static_cast<double>(event.duration);
+    // 비유한 값의 칸은 0에서 고친다.
+    const double time = math::IsFinite(event.time) ? static_cast<double>(event.time) : 0.0;
+    const double duration =
+        math::IsFinite(event.duration) ? static_cast<double>(event.duration) : frame;
     // 문제가 있는 에셋이면 지금 값이 한도 밖일 수 있다. 보인 값이 잘려도 치지 않으면 쓰지 않는다.
     const double lastTime = math::Max(length - duration, 0.0);
     AddTimeField(menu, Text(TimeText), number, time, 0.0, lastTime, false,
                  &AnimationEventCommands::SetTime);
     AddTimeField(menu, Text(FrameText), number, time, 0.0, lastTime, true,
                  &AnimationEventCommands::SetTime);
-    if (duration > 0.0) {
+    if (HasAnimationEventDuration(event)) {
         const double shortest = math::Min(frame, duration);
         const double longest = math::Max(length - time, frame);
         AddTimeField(menu, Text(DurationText), number, duration, shortest, longest, false,

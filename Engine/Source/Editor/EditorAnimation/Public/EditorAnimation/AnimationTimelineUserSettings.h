@@ -36,6 +36,10 @@ struct AnimationTimelineUserSettings {
                    Help = "Moves dragged items to a nearby event, or to its end if it has a "
                           "duration.")
     bool snapToEvents = false;
+
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Curves", DisplayName = "Show Curve Keys",
+                   Help = "Shows the keys on the curves of the timeline.")
+    bool showCurveKeys = false;
 };
 
 } // namespace rocks::editor

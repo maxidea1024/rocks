@@ -13,6 +13,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <Platform/PlatformMath.h>
 #include <UiFramework/Controls/SpinBox.h>
 
 // 이벤트와 이벤트 트랙의 명령과 메뉴의 시험이다(Docs/Design/AnimationComposition
@@ -306,6 +307,30 @@ TEST(EditorAnimation_EventCommandsEditOne) {
     bench.Commands().SetDuration(Span<const uint32>(&instant, 1), 0.5);
     bench.Commands().SetTime(Span<const uint32>(&gone, 1), 0.5);
     CHECK(bench.Steps() == steps);
+}
+
+// 비유한 시간과 길이는 칸 하나씩 고친다. 함께 고른 멀쩡한 것도 옮긴다.
+TEST(EditorAnimation_EventCommandsRepairNumbers) {
+    EventCommandsBench bench;
+    REQUIRE(bench.ready && bench.assets.Modify([](AnimationComposition& composition) noexcept {
+        composition.events[1].time = platform::PlatformMath::Infinity<float>();
+        composition.events[1].duration = platform::PlatformMath::Infinity<float>();
+        return true;
+    }) && bench.Refresh());
+    const uint32 swing = bench.Number(1);
+    const uint32 step = bench.Number(2);
+    bench.Commands().SetDuration(Span<const uint32>(&swing, 1), 0.5);
+    const auto find = [&](uint32 number) noexcept {
+        (void)bench.Refresh();
+        const Optional<uint32> at = bench.assets.edits.FindStoredEvent(number);
+        return at ? &bench.List()[*at] : nullptr;
+    };
+    REQUIRE(find(swing) != nullptr);
+    CHECK(Near(find(swing)->duration, 0.5) && !math::IsFinite(find(swing)->time));
+    const uint32 both[] = {step, swing};
+    bench.Commands().SetTime(Span<const uint32>(both, 2), 0.75);
+    REQUIRE(find(swing) != nullptr && find(step) != nullptr);
+    CHECK(Near(find(swing)->time, 0.75) && Near(find(step)->time, 0.75));
 }
 
 TEST(EditorAnimation_EventCommandsEditMany) {

@@ -170,7 +170,7 @@ TEST(EditorAnimation_EventTracksItems) {
     REQUIRE(tracks.ReadItems(SoundsRow, {1.9, 9.0}, items) && items.Size() == 2);
     CHECK(items[0].id == bench.Id(1) && items[0].kind == ui::TrackItemKind::Bar);
     CHECK(ShowsAs(items[0].name, "Swing") && items[0].icon == ui::VectorImageKey{});
-    CHECK(ShowsAs(items[0].toolTip, "Swing\nType: Trail\nStart: 53, length: 8"));
+    CHECK(ShowsAs(items[0].toolTip, "Swing\nType: Trail\nStart: 52, length: 7"));
     // 이름이 없으면 종류다. 즉시 이벤트는 아이콘이 있다.
     CHECK(items[1].kind == ui::TrackItemKind::Key && ShowsAs(items[1].name, "Step"));
     CHECK(items[1].icon == ui::VectorImageKey::FromPath("AnimationTimeline/Immediate"));

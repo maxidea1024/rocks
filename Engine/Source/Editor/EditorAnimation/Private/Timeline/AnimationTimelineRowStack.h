@@ -73,6 +73,7 @@ public:
     uint64 Revision() noexcept override;
     usize LaneCount() const noexcept override;
     ui::TrackLane LaneAt(usize lane) const noexcept override;
+    Text LaneCaption(usize lane) const noexcept override;
     Result<void> ReadItems(usize lane, const Interval<double>& time,
                            Array<ui::TrackItem>& out) noexcept override;
     Result<usize> FindItem(ui::TrackItemId id, ui::TrackItem& out) noexcept override;

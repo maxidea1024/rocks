@@ -30,6 +30,7 @@ public:
     double Length() const noexcept override;
     FrameRate TimelineRate() const noexcept override;
     Text NameText(Name name) const noexcept override;
+    Text NoLengthText() const noexcept override;
     Text IssueText(uint32 event) const noexcept override;
 
     uint32 EventNumber(uint32 event) const noexcept override;

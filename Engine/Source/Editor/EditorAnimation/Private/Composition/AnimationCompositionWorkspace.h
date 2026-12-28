@@ -22,6 +22,8 @@ namespace rocks::editor {
 class AnimationCompositionEdits;
 class AnimationCompositionPreview;
 class AnimationCompositionTracks;
+class AnimationCurveEditing;
+class AnimationCurveTracks;
 class AnimationEventEditing;
 class AnimationEventTracks;
 class AnimationTimelineRowSource;
@@ -36,6 +38,9 @@ struct AnimationCompositionWorkspace {
     // 이벤트의 명령이 쓰는 것이다. edits와 같은 에셋을 고친다.
     AnimationEventEditing* eventEditing = nullptr;
     AnimationEventTracks* eventTracks = nullptr;
+    // 커브의 명령이 쓰는 것이다. edits와 같은 에셋을 고친다.
+    AnimationCurveEditing* curveEditing = nullptr;
+    AnimationCurveTracks* curveTracks = nullptr;
     // timeline이 보이는 소스다.
     AnimationTimelineRowSource* rows = nullptr;
     EditorPackageSet* packages = nullptr;
@@ -50,8 +55,8 @@ struct AnimationCompositionWorkspace {
 
     bool IsReady() const noexcept {
         return edits != nullptr && tracks != nullptr && eventEditing != nullptr &&
-               eventTracks != nullptr && rows != nullptr && packages != nullptr && timeline &&
-               shaper;
+               eventTracks != nullptr && curveEditing != nullptr && curveTracks != nullptr &&
+               rows != nullptr && packages != nullptr && timeline && shaper;
     }
 };
 

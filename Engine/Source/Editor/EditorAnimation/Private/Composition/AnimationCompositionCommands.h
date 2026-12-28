@@ -29,6 +29,7 @@ struct TrackHit;
 
 namespace rocks::editor {
 
+class AnimationCurveCommands;
 class AnimationEventCommands;
 class EditorCommands;
 class ShellAssetBrowsing;
@@ -63,6 +64,8 @@ public:
         // 세그먼트의 클립을 연다, Asset Browser에서 보인다. 없으면 그 항목이 꺼진다.
         AssetHandler openAsset{};
         AssetHandler browseAsset{};
+        // 번호의 커브를 Curve Editor에서 연다. 없으면 Edit Curve가 없다.
+        Delegate<void(uint32)> editCurve{};
     };
 
     explicit AnimationCompositionCommands(Allocator& allocator) noexcept;
@@ -102,6 +105,11 @@ public:
         return events_.Get();
     }
 
+    // Start 전에는 null이다.
+    AnimationCurveCommands* Curves() const noexcept {
+        return curves_.Get();
+    }
+
 private:
     // 고른 것 가운데 복사할 수 있는 종류다. 섹션은 세지 않는다.
     enum class CopiedKind : uint8 {
@@ -130,6 +138,8 @@ private:
         Optional<uint32> track{};
         // 이벤트 트랙 줄의 번호다. 다른 줄이면 비어 있다.
         Optional<uint32> eventTrack{};
+        // 커브 줄의 번호다. 다른 줄이면 비어 있다.
+        Optional<uint32> curve{};
     };
 
     Result<SharedPtr<ui::CommandList>> MakeList(const ui::CommandSet& set,
@@ -137,6 +147,9 @@ private:
                                                 Span<const Guid> commands, bool isMenu) noexcept;
     Result<void> MakeLists(const EditorCommands* shell) noexcept;
     Result<void> StartEvents() noexcept;
+    Result<void> StartCurves(Delegate<void(uint32)>&& editCurve) noexcept;
+    // 이벤트와 커브의 명령이 알리는 곳이다. workspace_.onNotice에 전한다.
+    Delegate<void(const Text&)> MakeNotice() noexcept;
     void AttachHandlers() noexcept;
     Text DescribeCommand(Guid command) const noexcept;
     CopiedKind FindCopiedKind() const noexcept;
@@ -144,7 +157,7 @@ private:
 
     bool OnKey(const ui::KeyEvent& key) noexcept;
     void OnRightClick(const ui::PointerEvent& event, double time, const ui::TrackHit& hit) noexcept;
-    void OnDoubleClick(const ui::TrackHit& hit) noexcept;
+    void OnDoubleClick(const ui::PointerEvent& event, const ui::TrackHit& hit) noexcept;
 
     void RemoveSelected() noexcept;
     void ZoomToSelection() noexcept;
@@ -185,6 +198,7 @@ private:
     AnimationCompositionSlotCommands slots_;
     // 메뉴 항목이 약하게 가리킨다. 놓은 뒤에도 다음 Start까지 남는다. 그 안에서 놓을 수 있다.
     SharedPtr<AnimationEventCommands> events_;
+    SharedPtr<AnimationCurveCommands> curves_;
 
     // 셋이 없으면 null이다.
     SharedPtr<ui::CommandList> keys_;

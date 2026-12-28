@@ -238,9 +238,9 @@ void AnimationCompositionPlayState::Restore(const Moment& moment) noexcept {
         wantedTime_ = moment.wantedTime;
     }
 
-    if (moment.waiting && !IsReady(*moment.waiting)) {
-        waiting_ = moment.waiting;
-    }
+    // 기다리던 섹션이 그 사이 왔으면 바로 간다.
+    waiting_ = moment.waiting;
+    ResumeWaiting(false);
 }
 
 void AnimationCompositionPlayState::Play(AnimationPreviewDirection direction) noexcept {

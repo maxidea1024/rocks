@@ -5,6 +5,7 @@
 #include "AnimationCompositionCommands.h"
 
 #include "../EditorAnimationLog.h"
+#include "../Curves/AnimationCurveCommands.h"
 #include "../Events/AnimationEventCommands.h"
 #include "../Timeline/AnimationTimelineMenuNumber.h"
 #include "../Timeline/AnimationTimelineTrackArea.h"
@@ -189,6 +190,8 @@ Result<SharedPtr<ui::Element>> AnimationCompositionCommands::MakeMenu() noexcept
         AddEventItems(menu);
     } else if (spot_.eventTrack) {
         AddEventTrackItems(menu);
+    } else if (spot_.curve) {
+        curves_->FillMenu(menu, spot_.curve);
     } else {
         AddTrackItems(menu);
     }

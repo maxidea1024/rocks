@@ -193,6 +193,8 @@ private:
         // 요소 로컬의 위와 높이다.
         float top = 0;
         float height = 0;
+        // labels_의 자리다. 줄의 글(TrackLaneSource::LaneCaption)이 없으면 -1이다.
+        int32 caption = -1;
         Array<ShownItem> items;
     };
 
@@ -224,6 +226,8 @@ private:
     Result<void> ReadShownLanes() noexcept;
     Result<void> ReadMarkerLines() noexcept;
     Result<void> BuildLabels() noexcept;
+    // 줄의 글(TrackLaneSource::LaneCaption)을 왼쪽 끝에 놓는다.
+    Result<void> AddCaption(ShownLane& lane) noexcept;
     // extent 안에 아이콘과 이름을 넣는다. at은 왼쪽 끝의 가운데다.
     Result<void> AddName(ShownItem& shown, Vec2 at, Vec2 extent, ColorRef color) noexcept;
     Result<void> AddKeyNames(ShownLane& lane) noexcept;

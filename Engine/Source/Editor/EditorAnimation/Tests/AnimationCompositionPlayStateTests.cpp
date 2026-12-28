@@ -505,6 +505,13 @@ TEST(EditorAnimation_CompositionPlayStateRestoresWhatItWaitsFor) {
     second.state.Restore(waiting);
     REQUIRE(second.Give({1, 2, 3, None}, {10, 11, 12, 13}));
     CHECK(second.IsPlaced(3, 3.0f) && second.state.IsPlaying());
+    second.state.Seek(0.5);
+    second.state.Restore(waiting);
+    CHECK(second.IsPlaced(3, 3.0f) && second.TakeStart());
+    // 다 갔으니 다음 판에서 다시 가지 않는다.
+    second.state.Seek(0.5);
+    REQUIRE(second.Give({1, 2, 3, None}, {10, 11, 12, 13}));
+    CHECK(second.IsPlaced(0, 0.5f));
 }
 
 // 옮긴 뒤 새로 시작하기 전에 온 자리는 앞 재생의 것이다.

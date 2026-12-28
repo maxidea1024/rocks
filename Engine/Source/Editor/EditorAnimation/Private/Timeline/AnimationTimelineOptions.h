@@ -11,6 +11,8 @@ struct AnimationTimelineOptions {
     bool snapsToSections = true;
     bool snapsToSegments = true;
     bool snapsToEvents = false;
+    // 커브 줄의 그림에 키도 그린다.
+    bool showsCurveKeys = false;
 
     bool operator==(const AnimationTimelineOptions&) const noexcept = default;
 };

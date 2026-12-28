@@ -6,6 +6,7 @@
 
 #include "../Details/AnimationCells.h"
 #include "../Details/NameChoice.h"
+#include "AnimationEventDuration.h"
 #include "AnimationEventEditing.h"
 #include "AnimationEventLabel.h"
 
@@ -132,7 +133,7 @@ Result<void> AnimationEventDetails::ReadShape(Shape& out) const noexcept {
 
         const ClipEvent& event = editing.Draft().Events()[*at];
         out.hasIssue = out.hasIssue || !editing.IssueText(*at).IsEmpty();
-        out.areRanged = out.areRanged && event.duration > 0.0f;
+        out.areRanged = out.areRanged && HasAnimationEventDuration(event);
         if (events_->Size() == 1) {
             out.label = AnimationEventLabel(editing, *at);
             out.index = editing.FindStoredEvent(number);

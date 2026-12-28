@@ -77,6 +77,8 @@ public:
     virtual FrameRate TimelineRate() const noexcept = 0;
     // 이름의 글이다. None이면 빈 Text다.
     virtual Text NameText(Name name) const noexcept = 0;
+    // 길이가 0이라 이벤트를 더할 수 없을 때 보일 글이다. 무엇을 하면 되는지 적는다.
+    virtual Text NoLengthText() const noexcept = 0;
     // Draft의 event가 가진 문제의 글이다. 없으면 빈 Text다.
     virtual Text IssueText(uint32 event) const noexcept = 0;
 

@@ -151,9 +151,10 @@ private:
     // ---- 메뉴 ----
 
     // 이름을 고르는 하위 메뉴다. 고르면 메뉴를 닫고 picked를 부른다.
-    void AddNameMenu(ui::MenuBuilder& menu, const Text& label, Text&& toolTip, bool canPick,
+    void AddNameMenu(ui::MenuBuilder& menu, Text&& label, Text&& toolTip, bool canPick,
                      NamePicked&& picked) noexcept;
-    Result<void> FillNames(ui::MenuBuilder& menu, const SharedPtr<NamePicked>& picked) noexcept;
+    // 고를 이름이다. 이 에셋의 이벤트와 스켈레톤이 같은 에셋이 쓰는 것이다.
+    Result<void> CollectNames(Array<String>& out) const noexcept;
     void AddTimes(ui::MenuBuilder& menu, uint32 number, const ClipEvent& event) noexcept;
     // seconds와 한도는 초다. isFrame이면 프레임 번호로 보이고 고친 값을 초로 바꿔 set에 준다.
     void AddTimeField(ui::MenuBuilder& menu, const Text& label, uint32 number, double seconds,

@@ -118,17 +118,6 @@ struct EventCommandsBench : CommandsBench {
                Type(text);
     }
 
-    // 하위 메뉴 row를 열고 그 안의 이름 목록을 찾는다.
-    AnimationNamePicker* OpenPicker(StringView row) noexcept {
-        ui::MenuRow* const found = Row(row);
-        if (found == nullptr || !found->IsEnabled() || !found->HasSubMenu() ||
-            !found->OpenSubMenuFocused(0) || !screen.Paint()) {
-            return nullptr;
-        }
-
-        return Find<AnimationNamePicker>(view->Parent());
-    }
-
     usize steps = 0;
 };
 

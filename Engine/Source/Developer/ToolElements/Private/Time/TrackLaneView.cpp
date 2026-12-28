@@ -34,6 +34,8 @@ constexpr float BarMinimumWidth = 2;
 // 표시의 상자 끝과 이름, 키와 이름 사이다.
 constexpr float MarkerLabelGap = 5;
 constexpr float KeyNameGap = 3;
+// 줄의 글과 왼쪽 끝 사이다.
+constexpr float CaptionInset = 6;
 // 이름이 가장 넓을 때 아이콘까지의 폭이다.
 constexpr float LongestName = TrackItemIconSize.x + TrackIconGap + TrackNameMaximumWidth;
 
@@ -504,10 +506,40 @@ Result<void> TrackLaneView::AddKeyNames(ShownLane& lane) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> TrackLaneView::AddCaption(ShownLane& lane) noexcept {
+    const Text caption = source_->LaneCaption(lane.index);
+    if (caption.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    scratch_.Clear();
+    if (auto resolved = ResolveDisplayText(caption, scratch_);
+        !resolved && resolved.Error() == ErrorCode::OutOfMemory) {
+        return resolved;
+    }
+
+    if (scratch_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto added = labels_->Add(
+        *shaper_, scratch_.View(), fontSize_, ColorRef::FromTheme(ThemeSlot::Foreground),
+        {CaptionInset, lane.top + (lane.height - LaneSeparator) * 0.5f}, {0, 0.5f});
+    if (added) {
+        lane.caption = static_cast<int32>(labels_->Count() - 1);
+    }
+
+    return added;
+}
+
 Result<void> TrackLaneView::BuildLabels() noexcept {
     const ColorRef inBox = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
     labels_->Begin();
     for (ShownLane& lane : lanes_) {
+        if (auto added = AddCaption(lane); !added) {
+            return added;
+        }
+
         // 소스가 그리는 줄이다.
         if (lane.style.sourcePainted) {
             continue;

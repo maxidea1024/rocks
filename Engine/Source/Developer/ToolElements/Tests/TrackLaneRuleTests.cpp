@@ -573,6 +573,43 @@ TEST(ToolElements_TrackLaneInsertMark) {
     CHECK(!bench.view->FindLane({100, 30}) && bench.view->FindTime({100, 30}));
 }
 
+// 줄의 글은 항목이 없어도, 옆으로 넘겨도 왼쪽 끝에 있다. 소스가 그리는 줄에도 있다.
+TEST(ToolElements_TrackLaneCaptions) {
+    TrackBench bench;
+    REQUIRE(bench.Make());
+    const auto count = [&](float left) noexcept {
+        PaintList list(bench.allocator);
+        CHECK(bench.view->OnPaint(list, 0));
+        usize found = 0;
+        for (const PaintBox& box : list.Boxes()) {
+            const Vec2 at = box.geometry.render.Apply({0, 0});
+            // 항목이 없는 둘째 줄(20–40 px)의 왼쪽 끝이다.
+            found += at.x < left && at.y >= 20 && at.y + box.geometry.size.y <= 40 ? 1u : 0u;
+        }
+
+        return found;
+    };
+    bench.tracks.items.Clear();
+    ++bench.tracks.revision;
+    REQUIRE(bench.Paint());
+    const usize empty = count(200);
+    bench.tracks.captionLane = 1;
+    ++bench.tracks.revision;
+    REQUIRE(bench.Paint());
+    const usize shown = count(200);
+    CHECK(shown > empty);
+    REQUIRE(bench.scale->SetRange({5, 6}) && bench.Paint());
+    CHECK(count(200) == shown);
+    bench.tracks.styles[1].sourcePainted = true;
+    ++bench.tracks.revision;
+    REQUIRE(bench.Paint());
+    CHECK(count(200) == shown);
+    bench.tracks.captionLane = 0;
+    ++bench.tracks.revision;
+    REQUIRE(bench.Paint());
+    CHECK(count(200) == empty);
+}
+
 TEST(ToolElements_TrackLaneSourcePaints) {
     TrackBench bench;
     REQUIRE(bench.Make());

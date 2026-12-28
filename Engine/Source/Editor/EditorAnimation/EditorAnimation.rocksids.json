@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::editor::AnimationTimelineUserSettings::showCurveKeys",
+      "id": "2798c67f837e48c78ffbe5fc99da3568",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::AnimationTimelineUserSettings::snapToEvents",
       "id": "1bd0fc618c75432882a23efa17be50ce",
       "aliases": [],

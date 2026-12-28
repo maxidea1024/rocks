@@ -1,5 +1,6 @@
 #include "AnimationCompositionRows.h"
 
+#include "../Curves/AnimationCurveTracks.h"
 #include "../Events/AnimationEventTracks.h"
 #include "../Timeline/AnimationTimelineItem.h"
 #include "../Timeline/AnimationTimelineRowStack.h"
@@ -75,12 +76,14 @@ StringView TitleOf(const Removed& removed) noexcept {
 Result<void> ConnectAnimationCompositionRows(AnimationTimelineRowStack& rows,
                                              AnimationCompositionEdits& edits,
                                              AnimationCompositionTracks& tracks,
-                                             AnimationEventTracks& events) noexcept {
+                                             AnimationEventTracks& events,
+                                             AnimationCurveTracks& curves) noexcept {
     using Kind = AnimationTimelineItemKind;
     const AnimationTimelineRowStack::Part parts[] = {
         {.source = &tracks,
          .kinds = AnimationTimelineKinds(Kind::Section, Kind::Segment, Kind::Track)},
-        {.source = &events, .kinds = AnimationTimelineKinds(Kind::Event, Kind::EventTrack)}};
+        {.source = &events, .kinds = AnimationTimelineKinds(Kind::Event, Kind::EventTrack)},
+        {.source = &curves, .kinds = AnimationTimelineKinds(Kind::Curve)}};
     return rows.Initialize(
         {.parts = Span<const AnimationTimelineRowStack::Part>(parts),
          .beginGroup =
@@ -145,6 +148,14 @@ Optional<uint32> FindAnimationCompositionEventTrack(const AnimationTimelineRowSo
                                                     usize lane) noexcept {
     const ui::TrackItemId row = rows.RowAt(lane).id;
     return KindOfTrackItem(row) == AnimationTimelineItemKind::EventTrack
+               ? Optional<uint32>(NumberOfTrackItem(row))
+               : Optional<uint32>();
+}
+
+Optional<uint32> FindAnimationCompositionCurve(const AnimationTimelineRowSource& rows,
+                                               usize lane) noexcept {
+    const ui::TrackItemId row = rows.RowAt(lane).id;
+    return KindOfTrackItem(row) == AnimationTimelineItemKind::Curve
                ? Optional<uint32>(NumberOfTrackItem(row))
                : Optional<uint32>();
 }

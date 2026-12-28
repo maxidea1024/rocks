@@ -8,6 +8,7 @@
 #include "../Timeline/AnimationTimelineItem.h"
 #include "../Timeline/AnimationTimelineReveal.h"
 #include "../Timeline/AnimationTimelineView.h"
+#include "AnimationEventDuration.h"
 #include "AnimationEventEditing.h"
 #include "AnimationEventShownTrack.h"
 #include "AnimationEventText.h"
@@ -59,8 +60,6 @@ constexpr StringView RemoveTrackTitle = "Remove Event Track";
 
 constexpr TextLiteral CannotEditText =
     Loc("AnimationEvents.Problem.CannotEdit", "The asset cannot be edited now.");
-constexpr TextLiteral NoLengthText =
-    Loc("AnimationEvents.Problem.NoLength", "Add an animation to a slot before you add an event.");
 constexpr TextLiteral NoNameText =
     Loc("AnimationEvents.Problem.NoName", "Enter a name for the event.");
 constexpr TextLiteral BadNameText =
@@ -109,6 +108,18 @@ Extent ExtentOf(Span<const ClipEvent> events) noexcept {
 
 ui::TrackItemId ItemOf(uint32 number) noexcept {
     return ToTrackItemId(AnimationTimelineItemKind::Event, number);
+}
+
+// 비유한 값이 있는 이벤트는 초안이 옮기거나 늘일 수 없다. 그 칸만 새 값으로 바꾼다.
+Result<void> Overwrite(AnimationEventDraft& draft, uint32 index, float ClipEvent::* field,
+                       double value, Allocator& allocator) noexcept {
+    auto copy = CloneClipEvent(draft.Events()[index], allocator);
+    if (!copy) {
+        return Result<void>::Failure(copy.Error());
+    }
+
+    copy.Value().*field = static_cast<float>(value);
+    return draft.SetEvent(index, copy.Value());
 }
 
 } // namespace animation_event_commands
@@ -260,7 +271,7 @@ Text AnimationEventCommands::AddProblem() const noexcept {
         return Text(CannotEditText);
     }
 
-    return workspace_.editing->Length() > 0.0 ? Text() : Text(NoLengthText);
+    return workspace_.editing->Length() > 0.0 ? Text() : workspace_.editing->NoLengthText();
 }
 
 Text AnimationEventCommands::NameProblem(StringView name) const noexcept {
@@ -662,9 +673,20 @@ void AnimationEventCommands::SetTime(Span<const uint32> numbers, double seconds)
                     continue;
                 }
 
+                const ClipEvent& event = draft.Events()[*index];
+                if (!math::IsFinite(event.time)) {
+                    if (auto set = Overwrite(draft, *index, &ClipEvent::time,
+                                             math::Clamp(seconds, 0.0, length), allocator_);
+                        !set) {
+                        return set;
+                    }
+
+                    continue;
+                }
+
                 // 하나씩 옮겨야 모두 같은 시간에 온다.
                 const AnimationEventMove move{.event = *index, .track = static_cast<int32>(*track)};
-                const double offset = seconds - static_cast<double>(draft.Events()[*index].time);
+                const double offset = seconds - static_cast<double>(event.time);
                 if (auto moved =
                         draft.MoveEvents(Span<const AnimationEventMove>(&move, 1), offset, length);
                     !moved) {
@@ -689,11 +711,19 @@ void AnimationEventCommands::SetDuration(Span<const uint32> numbers, double seco
         AnimationEventEdit::CreateLambda([&](AnimationEventDraft& draft) noexcept {
             for (const uint32 number : numbers) {
                 const Optional<uint32> index = editing.FindEvent(number);
-                if (!index || !(draft.Events()[*index].duration > 0.0f)) {
+                if (!index || !HasAnimationEventDuration(draft.Events()[*index])) {
                     continue;
                 }
 
-                if (auto set = draft.SetDuration(*index, seconds, limits); !set) {
+                const ClipEvent& event = draft.Events()[*index];
+                const bool isSound = math::IsFinite(event.time) && math::IsFinite(event.duration);
+                const double start = math::IsFinite(event.time) ? event.time : 0.0;
+                const double longest = math::Max(limits.length - start, limits.frame);
+                auto set = isSound
+                               ? draft.SetDuration(*index, seconds, limits)
+                               : Overwrite(draft, *index, &ClipEvent::duration,
+                                           math::Clamp(seconds, limits.frame, longest), allocator_);
+                if (!set) {
                     return set;
                 }
             }

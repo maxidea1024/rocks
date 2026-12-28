@@ -2,9 +2,11 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Composition/AnimationCompositionCurveEditing.h"
 #include "../Private/Composition/AnimationCompositionEventEditing.h"
 #include "../Private/Composition/AnimationCompositionRows.h"
 #include "../Private/Composition/AnimationCompositionTracks.h"
+#include "../Private/Curves/AnimationCurveTracks.h"
 #include "../Private/Events/AnimationEventTracks.h"
 #include "../Private/Timeline/AnimationTimelineReveal.h"
 #include "AnimationTimelineRowsTestBench.h"
@@ -166,9 +168,11 @@ TEST(EditorAnimation_RowStackRemovesEveryKind) {
     AnimationCompositionTracks tracks(assets.edits);
     AnimationCompositionEventEditing eventEditing(assets.edits);
     AnimationEventTracks eventTracks(eventEditing);
+    AnimationCompositionCurveEditing curveEditing(assets.edits);
+    AnimationCurveTracks curveTracks(curveEditing);
     AnimationTimelineRowStack rows(assets.env.allocator);
     REQUIRE(assets.ready &&
-            ConnectAnimationCompositionRows(rows, assets.edits, tracks, eventTracks));
+            ConnectAnimationCompositionRows(rows, assets.edits, tracks, eventTracks, curveTracks));
     (void)rows.Revision();
     const TrackItemId items[] = {ToTrackItemId(Kind::Section, assets.edits.SectionNumber(1)),
                                  ToTrackItemId(Kind::Segment, assets.edits.SegmentNumber(0, 0)),

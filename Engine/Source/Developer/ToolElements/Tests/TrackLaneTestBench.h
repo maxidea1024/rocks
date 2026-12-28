@@ -2,6 +2,7 @@
 
 #include "CurveViewTestBench.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <ToolElements/Time/TimeScale.h>
 #include <ToolElements/Time/TrackLaneSource.h>
@@ -75,6 +76,10 @@ public:
         style.height = laneHeight;
         style.readOnly = lane == readOnlyLane;
         return style;
+    }
+
+    Text LaneCaption(usize lane) const noexcept override {
+        return lane == captionLane ? Text::FromValue("Caption") : Text();
     }
 
     Result<void> ReadItems(usize lane, const Interval<double>& time,
@@ -237,6 +242,8 @@ public:
     // 지울 수 없는 항목이다.
     TrackItemId required = TrackItemId::None;
     int32 paints = 0;
+    // 글이 있는 줄이다. 없는 줄이면 글이 없다.
+    usize captionLane = NumericLimits<usize>::Max();
     usize paintedLane = 0;
     Vec2 paintedSize{};
     Interval<double> paintedTime{0, 0};

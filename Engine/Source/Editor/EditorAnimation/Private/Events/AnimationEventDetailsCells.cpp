@@ -220,7 +220,14 @@ Optional<double> AnimationEventDetails::Read(Field field, uint32 number) const n
 
     if (field == Field::Time || field == Field::Duration) {
         const Interval<double> shown = args_.editing->ShownTime(*at);
-        return field == Field::Time ? shown.min : shown.Size();
+        // 시작이 비유한이면 길이를 끝에서 뺄 수 없다.
+        if (field == Field::Time) {
+            return shown.min;
+        }
+
+        if (math::IsFinite(shown.Size())) {
+            return shown.Size();
+        }
     }
 
     return ReadValue(field, args_.editing->Draft().Events()[*at]);
@@ -229,6 +236,11 @@ Optional<double> AnimationEventDetails::Read(Field field, uint32 number) const n
 AnimationEventDetails::Shared AnimationEventDetails::ReadAll(Field field,
                                                              const Numbers& events) const noexcept {
     Shared shared;
+    // 되돌리기 화살표는 에셋이 바뀐 바로 뒤, 창의 다음 프레임보다 먼저 물을 수 있다.
+    if (args_.editing != nullptr) {
+        (void)args_.editing->Revision();
+    }
+
     for (const uint32 number : events) {
         const Optional<double> value = Read(field, number);
         // 없어진 것이 있으면 창의 다음 프레임이 고른 것을 다시 준다.

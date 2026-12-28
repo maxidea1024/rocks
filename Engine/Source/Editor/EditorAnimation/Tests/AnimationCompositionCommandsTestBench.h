@@ -2,9 +2,12 @@
 
 #include "../Private/Composition/AnimationCompositionCommands.h"
 #include "../Private/Composition/AnimationCompositionDropTarget.h"
+#include "../Private/Composition/AnimationCompositionCurveEditing.h"
 #include "../Private/Composition/AnimationCompositionEventEditing.h"
 #include "../Private/Composition/AnimationCompositionRows.h"
 #include "../Private/Composition/AnimationCompositionTracks.h"
+#include "../Private/Curves/AnimationCurveTracks.h"
+#include "../Private/Details/AnimationNamePicker.h"
 #include "../Private/Events/AnimationEventTracks.h"
 #include "../Private/Timeline/AnimationTimelineRowStack.h"
 #include "../Private/Timeline/AnimationTimelineTrackArea.h"
@@ -12,8 +15,10 @@
 #include "AnimationCompositionEditorTestBench.h"
 
 #include <EditorAnimation/AnimationCompositionEditorIds.h>
+#include <ToolElements/Dialogs/MessageDialog.h>
 #include <ToolElements/Time/TimeScale.h>
 #include <ToolElements/Time/TrackLaneView.h>
+#include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
 // 실제 컴포지션 에셋에 타임라인 화면, 명령, 끌어 놓기를 이은 장면이다(Docs/Design/
@@ -23,17 +28,19 @@ namespace rocks::editor::animation_composition_commands_test_support {
 using namespace animation_composition_editor_test_support;
 using Kind = AnimationTimelineItemKind;
 
-// 줄의 번호다: 머리, DefaultSlot, UpperBody, Events 머리, Combat.
+// 줄의 번호다: 머리, DefaultSlot, UpperBody, Events 머리, Combat, Curves 머리.
 inline constexpr usize Header = 0;
 inline constexpr usize Base = 1;
 inline constexpr usize Upper = 2;
 inline constexpr usize EventsHeader = 3;
 inline constexpr usize Combat = 4;
+inline constexpr usize CurvesHeader = 5;
 
 struct CommandsBench {
     CommandsBench() noexcept
         : ownSet(screen.allocator), shell(screen.allocator), tracks(assets.edits),
-          eventEditing(assets.edits), eventTracks(eventEditing), rows(screen.allocator) {
+          eventEditing(assets.edits), eventTracks(eventEditing), curveEditing(assets.edits),
+          curveTracks(curveEditing), rows(screen.allocator) {
         TestClipboard::Get().Reset();
         ready = assets.ready && shell.ready && Make();
     }
@@ -68,8 +75,10 @@ struct CommandsBench {
             [this](const AnimationTimelineOptions& options) noexcept {
                 tracks.SetTimeDisplay(options.display);
                 eventTracks.SetTimeDisplay(options.display);
+                curveTracks.SetShowsKeys(options.showsCurveKeys);
             }));
-        return ConnectAnimationCompositionRows(rows, assets.edits, tracks, eventTracks) &&
+        return ConnectAnimationCompositionRows(rows, assets.edits, tracks, eventTracks,
+                                               curveTracks) &&
                view->Initialize({.source = &rows,
                                  .listener = &rows,
                                  .shaper = screen.MakeShaper(),
@@ -85,6 +94,8 @@ struct CommandsBench {
                 .tracks = &tracks,
                 .eventEditing = &eventEditing,
                 .eventTracks = &eventTracks,
+                .curveEditing = &curveEditing,
+                .curveTracks = &curveTracks,
                 .rows = &rows,
                 .packages = &assets.Packages(),
                 .timeline = view,
@@ -112,7 +123,9 @@ struct CommandsBench {
                     }
                 }),
                 .browseAsset =
-                    AssetHandler::CreateLambda([this](AssetId clip) noexcept { browsed = clip; })};
+                    AssetHandler::CreateLambda([this](AssetId clip) noexcept { browsed = clip; }),
+                .editCurve = Delegate<void(uint32)>::CreateLambda(
+                    [this](uint32 curve) noexcept { editedCurve = Optional<uint32>(curve); })};
     }
 
     // 창이 닫힐 때처럼 부품을 떼고 놓는다.
@@ -265,6 +278,24 @@ struct CommandsBench {
         return FindIn<T>(root, skip);
     }
 
+    // 떠 있는 물음에 답한다. Yes, No 순서다.
+    bool Answer(usize button) noexcept {
+        auto* const dialog = ui::ElementCast<ui::MessageDialog>(modals->content.Get());
+        return modals->isOpen && dialog != nullptr && dialog->ButtonCount() == 2 &&
+               dialog->PressButton(button) && !modals->isOpen && Refresh();
+    }
+
+    // 하위 메뉴 row를 열고 그 안의 이름 목록을 찾는다.
+    AnimationNamePicker* OpenPicker(StringView row) noexcept {
+        ui::MenuRow* const found = Row(row);
+        if (found == nullptr || !found->IsEnabled() || !found->HasSubMenu() ||
+            !found->OpenSubMenuFocused(0) || !screen.Paint()) {
+            return nullptr;
+        }
+
+        return Find<AnimationNamePicker>(view->Parent());
+    }
+
     // 항목의 이름 상자의 가운데(창 좌표)다.
     Vec2 PlaceOf(ui::TrackItemId id) const noexcept {
         const auto box = Lanes().NameBox(id);
@@ -318,6 +349,8 @@ public:
     AnimationCompositionTracks tracks;
     AnimationCompositionEventEditing eventEditing;
     AnimationEventTracks eventTracks;
+    AnimationCompositionCurveEditing curveEditing;
+    AnimationCurveTracks curveTracks;
     AnimationTimelineRowStack rows;
     AnimationTimelinePreferences preferences;
     SharedPtr<RecordingModals> modals;
@@ -326,6 +359,7 @@ public:
     SharedPtr<AnimationCompositionDropTarget> drops;
     AssetId opened{};
     AssetId browsed{};
+    Optional<uint32> editedCurve{};
     Text lastNotice;
     int32 notices = 0;
     bool closesOnNotice = false;

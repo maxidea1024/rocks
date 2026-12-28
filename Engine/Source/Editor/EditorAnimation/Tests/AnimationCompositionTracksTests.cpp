@@ -1,6 +1,8 @@
+#include "../Private/Composition/AnimationCompositionCurveEditing.h"
 #include "../Private/Composition/AnimationCompositionEventEditing.h"
 #include "../Private/Composition/AnimationCompositionRows.h"
 #include "../Private/Composition/AnimationCompositionTracks.h"
+#include "../Private/Curves/AnimationCurveTracks.h"
 #include "../Private/Events/AnimationEventTracks.h"
 #include "../Private/Timeline/AnimationTimelineRowStack.h"
 #include "AnimationCompositionEditsTestBench.h"
@@ -29,8 +31,10 @@ constexpr usize Upper = 2;
 
 struct TracksBench : CompositionBench {
     TracksBench() noexcept
-        : tracks(edits), eventEditing(edits), eventTracks(eventEditing), rows(env.allocator) {
-        ready = ready && ConnectAnimationCompositionRows(rows, edits, tracks, eventTracks);
+        : tracks(edits), eventEditing(edits), eventTracks(eventEditing), curveEditing(edits),
+          curveTracks(curveEditing), rows(env.allocator) {
+        ready =
+            ready && ConnectAnimationCompositionRows(rows, edits, tracks, eventTracks, curveTracks);
         (void)tracks.Revision();
     }
 
@@ -84,6 +88,8 @@ struct TracksBench : CompositionBench {
     AnimationCompositionTracks tracks;
     AnimationCompositionEventEditing eventEditing;
     AnimationEventTracks eventTracks;
+    AnimationCompositionCurveEditing curveEditing;
+    AnimationCurveTracks curveTracks;
     AnimationTimelineRowStack rows;
 };
 

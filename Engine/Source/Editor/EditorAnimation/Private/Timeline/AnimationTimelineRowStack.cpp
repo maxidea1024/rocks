@@ -197,6 +197,11 @@ void AnimationTimelineRowStack::KeepRequired(Array<ui::TrackItemId>& items) noex
     }
 }
 
+Text AnimationTimelineRowStack::LaneCaption(usize lane) const noexcept {
+    const Place place = PlaceOf(lane);
+    return place.source != nullptr ? place.source->LaneCaption(place.lane) : Text();
+}
+
 Result<void> AnimationTimelineRowStack::PaintLane(usize lane, ui::PaintList& list,
                                                   const ui::Geometry& area,
                                                   const Interval<double>& time,

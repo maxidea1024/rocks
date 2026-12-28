@@ -173,6 +173,11 @@ Optional<double> AnimationCompositionItemDetails::ReadNumbers(NumberField field,
                                                               bool& isMixed) const noexcept {
     Optional<double> shared;
     isMixed = false;
+    // 되돌리기 화살표는 에셋이 바뀐 바로 뒤, 창의 다음 프레임보다 먼저 물을 수 있다.
+    if (args_.edits != nullptr) {
+        (void)args_.edits->Revision();
+    }
+
     for (const uint32 number :
          field == NumberField::SectionStart ? items.sections.View() : items.segments.View()) {
         const Optional<double> value = ReadNumber(field, number);

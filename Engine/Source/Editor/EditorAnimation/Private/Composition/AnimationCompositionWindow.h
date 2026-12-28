@@ -2,9 +2,11 @@
 
 #include "../Details/AnimationCells.h"
 #include "AnimationCompositionEdits.h"
+#include "../Curves/AnimationCurveTracks.h"
 #include "../Events/AnimationEventTracks.h"
 #include "../Timeline/AnimationTimelineItem.h"
 #include "../Timeline/AnimationTimelineRowStack.h"
+#include "AnimationCompositionCurveEditing.h"
 #include "AnimationCompositionEventEditing.h"
 #include "AnimationCompositionStatus.h"
 #include "AnimationCompositionTracks.h"
@@ -227,6 +229,8 @@ private:
     AnimationCompositionTracks tracks_;
     AnimationCompositionEventEditing eventEditing_;
     AnimationEventTracks eventTracks_;
+    AnimationCompositionCurveEditing curveEditing_;
+    AnimationCurveTracks curveTracks_;
     // 화면이 보이는 소스다.
     AnimationTimelineRowStack rows_;
     // 화면이 편집 묶음을 알리는 곳이다. rows_에 전한다.

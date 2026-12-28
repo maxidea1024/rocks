@@ -12,6 +12,7 @@ constexpr StringView SnapToFramesTarget = "Editor.AnimationTimeline.snapToFrames
 constexpr StringView SnapToSectionsTarget = "Editor.AnimationTimeline.snapToSections";
 constexpr StringView SnapToSegmentsTarget = "Editor.AnimationTimeline.snapToSegments";
 constexpr StringView SnapToEventsTarget = "Editor.AnimationTimeline.snapToEvents";
+constexpr StringView ShowCurveKeysTarget = "Editor.AnimationTimeline.showCurveKeys";
 
 } // namespace animation_timeline_preferences
 
@@ -23,7 +24,8 @@ AnimationTimelineOptions AnimationTimelinePreferences::Options() const noexcept 
             .snapsToFrames = values.snapToFrames,
             .snapsToSections = values.snapToSections,
             .snapsToSegments = values.snapToSegments,
-            .snapsToEvents = values.snapToEvents};
+            .snapsToEvents = values.snapToEvents,
+            .showsCurveKeys = values.showCurveKeys};
 }
 
 Result<void> AnimationTimelinePreferences::SetDisplay(ui::TimeDisplay display) noexcept {
@@ -80,6 +82,11 @@ Result<void> AnimationTimelinePreferences::SetSnapsToSegments(bool snaps) noexce
 Result<void> AnimationTimelinePreferences::SetSnapsToEvents(bool snaps) noexcept {
     return SetFlag(&AnimationTimelineUserSettings::snapToEvents,
                    animation_timeline_preferences::SnapToEventsTarget, snaps);
+}
+
+Result<void> AnimationTimelinePreferences::SetShowsCurveKeys(bool shows) noexcept {
+    return SetFlag(&AnimationTimelineUserSettings::showCurveKeys,
+                   animation_timeline_preferences::ShowCurveKeysTarget, shows);
 }
 
 Result<void> AnimationTimelinePreferences::Attach(config::ConfigContext& config,

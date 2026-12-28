@@ -53,13 +53,6 @@ struct SlotsBench : CommandsBench {
             return true;
         }) && Refresh();
     }
-
-    // 떠 있는 물음에 답한다. Yes, No 순서다.
-    bool Answer(usize button) noexcept {
-        auto* const dialog = ui::ElementCast<ui::MessageDialog>(modals->content.Get());
-        return modals->isOpen && dialog != nullptr && dialog->ButtonCount() == 2 &&
-               dialog->PressButton(button) && !modals->isOpen && Refresh();
-    }
 };
 
 } // namespace

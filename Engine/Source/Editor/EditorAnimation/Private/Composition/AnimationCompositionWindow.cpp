@@ -152,7 +152,8 @@ bool IsFixedByEditing(AnimationCompositionIssue issue) noexcept {
 
 AnimationCompositionWindow::AnimationCompositionWindow(Allocator& allocator) noexcept
     : allocator_(allocator), edits_(allocator), tracks_(edits_), eventEditing_(edits_),
-      eventTracks_(eventEditing_), rows_(allocator), follower_(rows_), cells_(allocator) {
+      eventTracks_(eventEditing_), curveEditing_(edits_), curveTracks_(curveEditing_),
+      rows_(allocator), follower_(rows_), cells_(allocator) {
 }
 
 AnimationCompositionWindow::~AnimationCompositionWindow() noexcept {
@@ -240,8 +241,10 @@ AnimationCompositionWindow::BuildTimeline(const AnimationCompositionWindowArgs& 
                 {.sections = options.snapsToSections, .segments = options.snapsToSegments});
             eventTracks_.SetTimeDisplay(options.display);
             eventTracks_.SetSnapsToEvents(options.snapsToEvents);
+            curveTracks_.SetShowsKeys(options.showsCurveKeys);
         }));
-    if (auto connected = ConnectAnimationCompositionRows(rows_, edits_, tracks_, eventTracks_);
+    if (auto connected =
+            ConnectAnimationCompositionRows(rows_, edits_, tracks_, eventTracks_, curveTracks_);
         !connected) {
         return connected;
     }
@@ -259,6 +262,8 @@ AnimationCompositionWindow::MakeWorkspace(const ui::Platform& platform) noexcept
             .tracks = &tracks_,
             .eventEditing = &eventEditing_,
             .eventTracks = &eventTracks_,
+            .curveEditing = &curveEditing_,
+            .curveTracks = &curveTracks_,
             .rows = &rows_,
             .packages = &session_->Packages(),
             .timeline = timeline_,

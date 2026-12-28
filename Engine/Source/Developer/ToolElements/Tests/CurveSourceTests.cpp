@@ -2,6 +2,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Curves/CurveSampling.h>
+#include <ToolElements/Curves/FixedCurveSource.h>
 #include <ToolElements/Curves/TangentCurveSource.h>
 
 // 곡선 편집의 바탕 시험이다(Docs/Design/UiToolkit 53.12.3절): 화면 좌표, TangentCurve 소스의 쓰기
@@ -163,6 +164,43 @@ TEST(ToolElements_TangentCurveSourceFollowsTangentRules) {
     REQUIRE(bench.source.EditKeys({&automatic, 1}, EditChange::Final));
     CHECK(bench.curve.Keys()[1].tangentWeight == CurveTangentWeight::None);
     CHECK(Near(bench.curve.Keys()[1].leaveTangent, 2, 1e-6));
+}
+
+// 읽기만 하는 소스는 TangentCurveSource와 같은 그림을 준다.
+TEST(ToolElements_FixedCurveSourceReadsTheSameCurve) {
+    CurveBench bench;
+    bench.Add(0, -1, CurveInterp::Cubic);
+    const CurveKeyHandle middle = bench.Add(1, 3, CurveInterp::Constant);
+    bench.Add(2, 0);
+    CurveSpace space;
+    space.SetSize({300, 100});
+    REQUIRE(space.SetView({-1, 3}, {-2, 4}) && bench.Sample(space));
+
+    FixedCurveSource fixed(bench.curve, Text::FromValue("Test"), LinearColor{1, 0, 0, 1});
+    CHECK(fixed.IsReadOnly() && fixed.Color() == LinearColor(1, 0, 0, 1));
+    CHECK(fixed.Name().IsIdentical(Text::FromValue("Test")));
+    Array<CurveKeyView> keys(bench.allocator);
+    Array<Vec2> points(bench.allocator);
+    REQUIRE(fixed.ReadKeys(keys) && SampleCurve(fixed, keys.View(), space, points));
+    REQUIRE(keys.Size() == 3 && points.Size() == bench.points.Size());
+    for (usize index = 0; index < points.Size(); ++index) {
+        CHECK(points[index] == bench.points[index]);
+    }
+
+    CHECK(keys[1].time == 1 && keys[1].value == 3 && keys[1].shape.interp == CurveInterp::Constant);
+    CHECK(keys[0].handle.IsValid() && !(keys[0].handle == keys[1].handle));
+    CHECK(fixed.Evaluate(1.5) == bench.source.Evaluate(1.5));
+    const Optional<Interval<double>> range = fixed.ValueRange();
+    REQUIRE(range && bench.source.ValueRange());
+    CHECK(*range == *bench.source.ValueRange());
+
+    const uint64 revision = fixed.Revision();
+    const CurveKeyMove move[] = {{middle, 1, 1}};
+    CHECK(fixed.AddKey(0, 0, {}).Error() == ErrorCode::Unsupported);
+    CHECK(fixed.MoveKeys(move, EditChange::Final).Error() == ErrorCode::Unsupported);
+    CHECK(fixed.RemoveKeys(Span<const CurveKeyHandle>(&middle, 1)).Error() ==
+          ErrorCode::Unsupported);
+    CHECK(fixed.Revision() == revision && bench.curve.KeyCount() == 3);
 }
 
 TEST(ToolElements_CurveSamplesFollowTheCurveWithinAPixel) {

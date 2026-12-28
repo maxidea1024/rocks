@@ -3,7 +3,16 @@
 #include "AnimationCompositionEdits.h"
 #include "AnimationCompositionIssueTexts.h"
 
+#include <Localization/Loc.h>
+
 namespace rocks::editor {
+
+namespace animation_composition_event_editing {
+
+constexpr TextLiteral NoLengthText = Loc("AnimationCompositionEditor.Events.NoLength",
+                                         "Add an animation to a slot before you add an event.");
+
+} // namespace animation_composition_event_editing
 
 uint64 AnimationCompositionEventEditing::Revision() noexcept {
     return edits_.Revision();
@@ -82,6 +91,10 @@ FrameRate AnimationCompositionEventEditing::TimelineRate() const noexcept {
 
 Text AnimationCompositionEventEditing::NameText(Name name) const noexcept {
     return edits_.NameText(name);
+}
+
+Text AnimationCompositionEventEditing::NoLengthText() const noexcept {
+    return Text(animation_composition_event_editing::NoLengthText);
 }
 
 Text AnimationCompositionEventEditing::IssueText(uint32 event) const noexcept {
