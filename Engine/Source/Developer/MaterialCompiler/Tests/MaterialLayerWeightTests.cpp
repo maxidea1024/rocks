@@ -4,6 +4,7 @@
 #include <MaterialCompiler/MaterialReachQuery.h>
 #include <MaterialCompiler/MaterialStaticLayerWeight.h>
 #include <MaterialCompiler/MaterialTranslator.h>
+#include <MaterialSchema/StaticLayerWeightOverride.h>
 #include <MaterialSchema/StaticLayerWeightParameters.h>
 
 #include "MaterialFunctionFixture.h"
@@ -145,6 +146,42 @@ TEST(MaterialLayerWeight_MatchesBuiltinGraph) {
     }
 }
 
+// 정적 스위치를 켠 instance만 weightmap 좌표에 배치 파라미터를 곱하고 더한다(지형 16.5절). 끈
+// 값은 없는 것과 IR이 같다.
+TEST(MaterialLayerWeight_ScalesTheWeightmapUv) {
+    RegisteredEnv scene(TestLayerWeightModule());
+    REQUIRE(scene.ready);
+    const TestWeight weights[] = {{"Grass", FirstWeightmap}};
+    const Optional<bool> switches[] = {{}, false, true};
+    for (const bool vertex : {false, true}) {
+        for (const Optional<bool>& scales : switches) {
+            GraphFixture fixture(scene.env);
+            EmitWeight(fixture, AddLayerWeight(fixture, GrassLayer), vertex);
+            WeightInput input{weights};
+            input.scalesWeightmapUv = scales;
+            MaterialTranslation out(scene.env.allocator);
+            REQUIRE(TranslateWeights(scene, fixture, input, out));
+            REQUIRE(out.succeeded);
+
+            const bool isScaled = scales.HasValue() && scales.Value();
+            GraphFixture builtin(scene.env);
+            EmitWeight(builtin, AddWeightTerm(builtin, FirstWeightmap, "Grass", isScaled), vertex);
+            MaterialTranslation expected(scene.env.allocator);
+            REQUIRE(TranslateWeights(scene, builtin, WeightInput{}, expected));
+            REQUIRE(expected.succeeded);
+            CHECK(out.module.Hash() == expected.module.Hash());
+            CHECK(out.module.Parameters().Size() == (isScaled ? 2u : 1u));
+            const IrParameterOrigin* const layout = out.module.FindParameterOrigin(
+                GeneratedParameterId(WeightmapUvScaleBiasParameterName));
+            REQUIRE((layout != nullptr) == isScaled);
+            CHECK(!isScaled ||
+                  (layout->generated && layout->type == MaterialParameterType::Vector &&
+                   layout->defaults[0] == 1.0 && layout->defaults[1] == 1.0 &&
+                   layout->defaults[2] == 0.0 && layout->defaults[3] == 0.0));
+        }
+    }
+}
+
 // 만들어진 파라미터의 출처다: 종류, 기본값, 이름, 전역 범위.
 TEST(MaterialLayerWeight_GeneratedOrigins) {
     RegisteredEnv scene(TestLayerWeightModule());
@@ -188,6 +225,8 @@ TEST(MaterialLayerWeight_AbsentAndPreview) {
     RegisteredEnv scene(TestLayerWeightModule());
     REQUIRE(scene.ready);
     const TestWeight grass[] = {{"Grass", FirstWeightmap}};
+    // weight가 1로 정해진 layer는 텍스처를 읽지 않는다(지형의 layer 썸네일).
+    const TestWeight full[] = {{"Grass", FullLayerWeight}};
     struct Case {
         Span<const TestWeight> weights;
         float layer;
@@ -203,6 +242,9 @@ TEST(MaterialLayerWeight_AbsentAndPreview) {
         {grass, RockLayer, LayerPreviewWeight, true, LayerPreviewWeight},
         {grass, RockLayer, NoPreviewWeight, true, AbsentLayerWeight},
         {grass, GrassLayer, LayerPreviewWeight, true, -1.0f},
+        {full, GrassLayer, NoPreviewWeight, false, 1.0f},
+        {full, GrassLayer, LayerPreviewWeight, true, 1.0f},
+        {full, RockLayer, NoPreviewWeight, false, AbsentLayerWeight},
     };
     for (const Case& item : cases) {
         GraphFixture fixture(scene.env);
@@ -309,6 +351,17 @@ TEST(MaterialLayerWeight_ReachSeesAbsentLayer) {
     reached.Clear();
     REQUIRE(FindReachingUnknownNodes(scene.env.allocator, scene.InputOf(under, traits), targets,
                                      reached));
+    REQUIRE(reached.Size() == 1);
+    CHECK(reached[0].node == below);
+
+    // weight가 1로 정해진 변형에서 물어도 같다.
+    const TestWeight full[] = {{"Grass", FullLayerWeight}};
+    Array<MaterialStaticLayerWeight> list(scene.env.allocator);
+    REQUIRE(FillWeights(full, list));
+    MaterialTranslationInput whole = scene.InputOf(under, traits);
+    whole.layerWeights = list.View();
+    reached.Clear();
+    REQUIRE(FindReachingUnknownNodes(scene.env.allocator, whole, targets, reached));
     REQUIRE(reached.Size() == 1);
     CHECK(reached[0].node == below);
 }

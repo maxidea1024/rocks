@@ -24,7 +24,7 @@
 | `PhysicalMaterialMap` | 470 | `physicalMaterialMap : MaterialAssetReference[8]` | 필드 + TODO | MPQ-PhysicalMaterial |
 | `RenderTracePhysicalMaterialOutputs` | 474 | `renderTracePhysicalMaterials` | 필드 + TODO | MPQ-PhysicalMaterial, RenderTrace 플러그인 출력 노드와 짝 |
 | `MaterialDomain` | 481 | `traits.domain` | 필드 | Renderer 14.2 영역 번호표 |
-| `BlendMode` | 485 | `traits.blendMode` | 필드 | TranslucentColoredTransmittance는 TODO(19.4.1 MPQ-ColoredTransmittance), AlphaHoldout은 Renderer 46.7절 HO4 |
+| `BlendMode` | 485 | `traits.blendMode` | 필드 | TranslucentColoredTransmittance는 LayeredSurface 10장, AlphaHoldout은 Renderer 46.7절 HO4 |
 | `DecalBlendMode` | 488 | — | 제외 | deprecated |
 | `MaterialDecalResponse` | 495 | `traits.decalResponse` | 필드(효과는 Renderer) | Renderer RS7 |
 | `NaniteOverrideMaterial` | 499 | `virtualizedGeometryOverride` | 필드 + TODO | MPQ-VirtualizedGeometry |
@@ -161,7 +161,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `bUsedWithGeometryCache` | 762 | GeometryCache 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithStaticLighting` | 770 | 조명 굽기 데이터(lightmap) 변형 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithMorphTargets` | 778 | morph 특성(MeshAnimationAssets MR4) | 구현(정점 입력 타입 있음 또는 MeshAnimationAssets MR4) |
-| `bUsedWithSplineMeshes` | 786 | SplineMesh 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
+| `bUsedWithSplineMeshes` | 786 | SplineMesh 정점 입력 | 완료(8.4절 "스플라인 메시 사용 대상", 개정 179) |
 | `bUsedWithInstancedStaticMeshes` | 794 | Instanced 정적 메시 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithGeometryCollections` | 802 | GeometryCollection 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithClothing` | 823 | Cloth 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
@@ -186,7 +186,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 |---|---|---|---|---|
 | `EditorOnlyData` | 360 | — | 다른 곳 | Rocks는 EditorOnly 필드 표지로 나눈다(AssetSystem 6.2절) |
 | `SubsurfaceProfile`·`SubsurfaceProfiles` | 379·385 | `subsurfaceProfiles` | 필드 | `ObjectRefArray<SubsurfaceProfile>`(Hard — Material만). 노드 profile 속성에서 참조 동기화가 모은다(12.8절, 개정 94). UE 단일 `SubsurfaceProfile`(기본 profile)은 따로 두지 않는다 — 기본은 번역 순서의 첫 profile이다 |
-| `SpecularProfiles` | 389 | `specularProfiles` | 필드 + TODO | MPQ-SpecularProfile |
+| `SpecularProfiles` | 389 | `specularProfiles` | 필드 | `ObjectRefArray<SpecularProfile>`(Hard — 개정 181). 노드 profile에서 참조 동기화로 채운다 |
 | `ToonProfiles` | 393 | `toonProfiles` | 필드 | `ObjectRefArray<ToonProfile>`(Hard — 개정 158). 노드 profile에서 참조 동기화가 모은다. 빈 노드 profile은 기본 profile(행 0)이다 |
 | `NeuralProfile` | 397 | `neuralProfile` | 필드 + TODO | MPQ-NeuralProfile |
 | `LightmassSettings` | 410 | `lightBakeSettings` | 필드 | 정적 조명 굽기가 읽는다(19.12절) |
@@ -215,7 +215,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `PhysMaterial`·`bOverridePhysMaterial` | `overridePhysicalMaterial : bool`·`physicalMaterial : ObjectRef<PhysicalMaterial>`(거짓 = 부모, 참·null = 엔진 기본 — `ResolveMaterialPhysicalMaterial`) | 구현(물리 PH7b1a — 개정 66) |
 | MIC `PhysMaterialMask` | `physicalMaterialMask : MaterialAssetReference`(자기 값, 부모로 내려가지 않음, 4.6.2절) | 필드 + TODO(MPQ-PhysicalMaterial) |
 | `NaniteOverrideMaterial` | `virtualizedGeometryOverride` | 필드 + TODO(MPQ-VirtualizedGeometry) |
-| `bOverrideSubsurfaceProfile`·`SpecularProfileOverride`·`ToonProfileOverride`와 bool들 | `subsurfaceProfileOverride`·`specularProfileOverride`·`toonProfileOverride : Optional<MaterialAssetReference>` | 필드 + TODO(specular profile MPQ). subsurface·toon은 `override*` bool과 `ObjectRef` override로 구현했다(개정 94·158) |
+| `bOverrideSubsurfaceProfile`·`SpecularProfileOverride`·`ToonProfileOverride`와 bool들 | `subsurfaceProfileOverride`·`specularProfileOverride`·`toonProfileOverride : Optional<MaterialAssetReference>` | 필드. 셋 모두 `override*` bool과 `ObjectRef` override로 구현했다(개정 94·158·181) |
 | `bOverrideBlendableLocation`·`BlendableLocationOverride`·`bOverrideBlendablePriority`·`BlendablePriorityOverride` | `traitOverrides.blendableLocation`·`blendablePriority` | 필드(효과는 Renderer) |
 | `ReferencedTextureGuids`, MIC `ParameterStateId` | — | 다른 곳(Hard 참조 보고, 번역 키) |
 | `bOverrideBaseProperties_DEPRECATED`·`StaticParameters_DEPRECATED`·`bSavedCachedData_DEPRECATED` | — | 제외 |

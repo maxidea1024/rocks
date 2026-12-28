@@ -110,6 +110,11 @@ struct PropertyGridItem {
     // 다름("Multiple Values"), 읽기 전용(Paste 비활성).
     bool enabled = true;
     Optional<CheckState> editConditionToggle{};
+    // 그 체크 상자의 툴팁이다(원본이 쥔다 — toolTipNote와 같은 수명, null이나 빈 Text면 없음).
+    const Text* editConditionToolTip = nullptr;
+    // 읽기 전용 행에서도 체크 상자와 되돌리기를 누를 수 있는지다. 체크 상자가 그 잠금을 여닫는
+    // 행에 쓴다(지형 region의 덮어쓰기 — 35.18절). 값 칸은 그대로 잠긴다.
+    bool editConditionWhenReadOnly = false;
     bool differsFromDefault = false;
     bool customResetVisible = false;
     bool undetermined = false;

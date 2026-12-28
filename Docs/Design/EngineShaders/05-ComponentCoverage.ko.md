@@ -31,7 +31,7 @@
 | `DecalComponent`(CM8) | A13 전체(`DeferredDecalPass.rsf`·`DBufferDecalPass.rsf`·`DBufferRead.rsh`), 머티리얼 영역 `DeferredDecal`(MS MS7) | SL9 | 예 |
 | `PostProcessComponent`(CM8) | A17 전체(노출·bloom·LUT·tone map·FXAA·TAA·upscale·grain), A03 `ColorGrading.rsh`, AO 설정 A12, SSR 설정 A11, 후처리 머티리얼 `PostProcessMaterialPass.rsf` | SL8·SL9·SL10 | 예(DOF 등 일부는 5.2절) |
 | `InstancedStaticMeshComponent`(CM6) | A05 `LocalMeshVertexInput.rsh` 인스턴스 경로, A06 `InstanceCulling.rsf`·`HzbOcclusion.rsh`·`LodDitherTransition.rsf`, A21 `WorkDistribution.rsh`·scan | SL6 | 예 |
-| `SplineMeshComponent`(CM6) | A05 `VertexInput/SplineMeshDeform.rsh` | SL6 | 예 |
+| `SplineMeshComponent`(CM6) | A05 `VertexInput/SplineMeshVertexInput.rsh`(식은 `SplineMeshDeform.rsh`·`SplineMeshFormula.rsh`), Polyte 메시는 A26의 정점 입력이 같은 식을 쓴다 | SL6 | 예 |
 | `FoliageInstancedStaticMeshComponent`·`GrassInstancedStaticMeshComponent`·`InteractiveFoliageComponent`(CM18 — 앞 둘은 인스턴스, `InteractiveFoliage`는 정적 메시 + 접촉 반응 머티리얼 WPO)·`HlodInstancedStaticMeshComponent`(CM19)·`PcgProceduralIsmComponent`(CM27)·`MassVisualizationComponent`(CM30) | 인스턴스드 메시 경로(위 행). 바람은 머티리얼 WPO | SL6 | 예(지형·풀 배치 계산은 5.2절) |
 | `SkinnedMeshComponent`·`SkeletalMeshComponent`·`PoseableMeshComponent`(CM7)·`BudgetedSkeletalMeshComponent`(CM22) | A22 전체(`BoneTransforms.rsh`·`SkinnedMeshVertexInput.rsh`·`SkinningCache.rsf`·`ApplyMorphTargets.rsf`·`RecomputeTangents.rsf`) | SL10 | 예 |
 | `TextRenderComponent`(CM5) | 동적 메시(A05 `LocalMeshVertexInput.rsh`, 인스턴스 없음) + 글자 머티리얼이 A19 `Ui/GlyphSampling.rsh` 표본 함수를 쓴다(머티리얼 노드로 노출) | SL2 + SLU | 예 |
@@ -52,7 +52,7 @@
 | `PostProcessComponent`의 DOF·움직임 흐림·지역 노출·lens flare·FFT bloom 설정, `CinematicCameraComponent` 초점·조리개 DOF(CM15) | cinematic DOF·움직임 흐림·지역 노출·렌즈 효과 | A24 | EIP 26.4절 M5/M6 순서. CM15 선행에 "RN RS6(DOF 연결점)"이 있으므로 A24 DOF는 CM15와 함께 |
 | `InstancedSkinnedMeshComponent`(CM11)·`HlodInstancedSkinnedMeshComponent`(CM19) | 애니메이션 bank GPU 평가(A22의 후속 부분) | A22 후속 부분 | CM11 착수 때 A22에 더한다 |
 | `VirtualTextureVolumeComponent`(CM10) | 런타임 가상 텍스처 전체 | A33 | 가상 텍스처 렌더 기능 문서(없음)와 함께 |
-| `TerrainComponent`·`TerrainSplinesComponent`·`ControlPointMeshComponent`·`TerrainMeshProxyComponent`(CM18·CM19), 풀 자동 배치 무게 | 지형 정점 입력·컬링·편집 layer, 풀 무게 | A34 | [지형 문서](../Terrain/README.ko.md)(CR35) 3장과 함께. `ControlPointMeshComponent`는 정적 메시 경로라 지형 없이도 그려지지만 묶음이 CM18이다 |
+| `TerrainComponent`·`TerrainSplinesComponent`·`ControlPointMeshComponent`·`TerrainMeshProxyComponent`(CM18·CM19), 풀 자동 배치 무게 | 지형 정점 입력·컬링·편집 layer, 풀 무게 | A34 | [지형 문서](../Terrain/README.ko.md)(CR35) 3장과 함께. 지금 있는 것은 A05 `VertexInput/TerrainVertexInput.rsh`, 풀 무게 `BasePass/TerrainGrassPass.rsf`(엔진 타입 `TerrainGrassVertex`·`TerrainGrassPixel`), voxel화 `VoxelConeTracing/VoxelizeTerrain.rsf`다. `ControlPointMeshComponent`는 정적 메시 경로라 지형 없이도 그려지지만 묶음이 CM18이다 |
 | `EffectComponent`(CM21, Niagara 구조) | 입자 sprite·ribbon·mesh 정점 입력, GPU 시뮬레이션, 입자 정렬(정렬 자체는 A21 기본에 있다) | A36(시뮬레이션), A05(정점 입력) | [Plume 문서](../Plume/README.ko.md)가 정한다. sprite·ribbon·mesh 정점 입력은 Renderer FU13a·b·c에서 들어왔다. A21 정렬·A05 정점 입력 인터페이스·A07 메시 pass를 재사용한다 |
 | `MediaComponent`(CM17) | 미디어 YUV → RGB 변환, Android 외부 텍스처 | A35, A18 후속 부분 | 미디어 문서(CR33)와 함께. 변환 행렬은 A03에 더한다 |
 | `GeometryCacheComponent`(CM28) | geometry cache 정점 입력(프레임 보간) | A34 | CR50과 함께 |

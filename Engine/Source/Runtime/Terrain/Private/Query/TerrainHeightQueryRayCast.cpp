@@ -133,8 +133,8 @@ bool RayClipAxis(double origin, double dir, double low, double high, double& t0,
 } // namespace
 
 Optional<TerrainRayHit> TerrainHeightQuery::RayCast(const Vec3d& origin, const Vec3d& direction,
-                                                    double maxDistance,
-                                                    const Vec3d& scale) const noexcept {
+                                                    double maxDistance, const Vec3d& scale,
+                                                    TerrainRayHoles holes) const noexcept {
     ROCKS_ASSERT(origin.IsFinite() && direction.IsFinite() && direction != Vec3d::Zero());
     ROCKS_ASSERT(!math::IsNaN(maxDistance) && maxDistance >= 0.0);
     ROCKS_ASSERT(scale.IsFinite() && scale.x != 0.0 && scale.y != 0.0 && scale.z != 0.0);
@@ -157,9 +157,10 @@ Optional<TerrainRayHit> TerrainHeightQuery::RayCast(const Vec3d& origin, const V
     double bestScaled = RayInfinity;
     TerrainRayHit hit;
 
-    // 칸 하나의 두 삼각형(P0·P1·P3, P0·P3·P2 — Chaos VisitRaycast 순서). 구멍은 건너뛴다.
+    // 칸 하나의 두 삼각형(P0·P1·P3, P0·P3·P2 — Chaos VisitRaycast 순서). 구멍은 PassThrough면
+    // 건너뛴다.
     auto testQuad = [&](int32 component, int32 quadX, int32 quadY) noexcept {
-        if (IsHole(component, quadX, quadY)) {
+        if (holes == TerrainRayHoles::PassThrough && IsHole(component, quadX, quadY)) {
             return;
         }
 

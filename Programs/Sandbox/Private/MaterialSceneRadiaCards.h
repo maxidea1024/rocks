@@ -2,14 +2,17 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderMeshCards.h>
+#include <RenderData/SceneChangeList.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/RadiaScene.h>
 #include <Renderer/RendererSystemSettings.h>
+#include <Renderer/SceneInstance.h>
 
 // 장면 RD(Radia 카드 캡처 — Docs/Design/Renderer 37.5g절 RD3c)다. 돌리고 늘린 cube 넷(한 변
 // 100 cm)의 카드를 찍고, surface cache atlas를 읽어 texel마다 깊이·색·법선·자체 발광을 CPU 식과
@@ -45,6 +48,38 @@ constexpr bool RadiaCardSceneDilates(rocks::uint32 frame) noexcept {
 constexpr bool RadiaCardSceneReads(rocks::uint32 frame) noexcept {
     return (frame & 1u) != 0;
 }
+
+// 물체를 어떻게 놓는가다. 두 방법의 카드가 같은 식을 따라야 한다.
+enum class RadiaCardSceneMode : rocks::uint8 {
+    // 물체마다 낱개 메시다.
+    Meshes,
+    // 머티리얼마다 인스턴스 묶음 하나다(55.5절 RSI3b). 앞의 두 물체가 한 묶음의 떨어진 자리다.
+    Groups,
+    Count
+};
+
+inline constexpr rocks::uint32 RadiaCardSceneGroupCount = 3;
+
+// 물체를 그리는 장면 행과 자리다.
+rocks::render::SceneInstance RadiaCardSceneInstance(RadiaCardSceneMode mode,
+                                                    RadiaCardSceneObject object) noexcept;
+
+// 묶음 셋의 추가와 갱신이다(materials는 물체마다 하나이고 이 객체보다 오래 산다). 컴포넌트가
+// 회전하고 커서 인스턴스의 변환이 물체의 변환과 다르다. adds와 updates가 이 객체의 칸을 가리킨다.
+struct RadiaCardSceneGroups {
+    RadiaCardSceneGroups(rocks::render::RenderMeshId mesh,
+                         rocks::Span<const rocks::render::RenderMaterialId> materials) noexcept;
+    RadiaCardSceneGroups(const RadiaCardSceneGroups&) = delete;
+    RadiaCardSceneGroups& operator=(const RadiaCardSceneGroups&) = delete;
+
+    rocks::uint32 slots[RadiaCardSceneObjectCount] = {};
+    rocks::render::RenderInstanceMatrix locals[RadiaCardSceneObjectCount];
+    rocks::uint8 flags[RadiaCardSceneObjectCount] = {};
+    rocks::uint32 generations[RadiaCardSceneObjectCount] = {};
+    float randoms[RadiaCardSceneObjectCount] = {};
+    rocks::render::RenderInstanceAdd adds[RadiaCardSceneGroupCount];
+    rocks::render::RenderInstanceGroupUpdate updates[RadiaCardSceneGroupCount];
+};
 
 // 원점 둘레 메시의 카드 여섯이다. desc가 cards를 가리킨다. 기본은 cube 메시의 것이다.
 struct RadiaCardSceneCards {
@@ -95,7 +130,8 @@ RadiaCardTexelValue RadiaCardTexelAt(const RadiaCardSceneReadback& read,
 using RadiaCardSceneCheck = void (*)(bool, const char*) noexcept;
 
 // radia는 그 프레임을 적용한 뒤의 장면이다.
-void CheckRadiaCardScene(const rocks::render::RadiaScene& radia, const RadiaCardSceneReadback& read,
-                         bool dilated, RadiaCardSceneCheck check) noexcept;
+void CheckRadiaCardScene(const rocks::render::RadiaScene& radia, RadiaCardSceneMode mode,
+                         const RadiaCardSceneReadback& read, bool dilated,
+                         RadiaCardSceneCheck check) noexcept;
 
 } // namespace sandbox

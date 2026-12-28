@@ -147,7 +147,14 @@ const char* ValidateDepthOfFieldSettings(const ViewDepthOfFieldSettings& setting
 }
 
 bool DepthOfFieldEnabled(const RenderView& view) noexcept {
-    return !view.visualizeDepthOfField && DepthOfFieldConfigured(view);
+    return !view.visualizeDepthOfField && DepthOfFieldConfigured(view) &&
+           !ReferenceDepthOfFieldEnabled(view);
+}
+
+bool ReferenceDepthOfFieldEnabled(const RenderView& view) noexcept {
+    return view.pathTraced && view.post.pathTracing.referenceDepthOfField &&
+           !view.visualizeDepthOfField && DepthOfFieldConfigured(view) &&
+           view.post.depthOfField.focalDistance > 0.0f && view.post.cameraFstop > 0.0f;
 }
 
 bool DepthOfFieldVisualized(const RenderView& view) noexcept {
@@ -209,7 +216,7 @@ CircleDepthOfField MakeCircleDepthOfField(const RenderView& view) noexcept {
     const PostDepthOfFieldSettings& lens = view.post.depthOfField;
     CircleDepthOfField circle;
     if (!view.depthOfField || view.depthOfFieldSettings.quality <= 0 || !lens.enabled ||
-        !(lens.focalDistance > 0.0f)) {
+        !(lens.focalDistance > 0.0f) || ReferenceDepthOfFieldEnabled(view)) {
         return circle;
     }
 

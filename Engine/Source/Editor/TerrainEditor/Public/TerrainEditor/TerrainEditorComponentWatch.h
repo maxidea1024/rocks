@@ -44,7 +44,8 @@ public:
     void Clear() noexcept;
 
     // 기준과 견줘 없어진 칸마다 남은 이웃의 높이 병합을 예약하고 기준을 새로 적는다. 하나라도
-    // 예약했으면 참이다. 칸 목록이 그대로면(TerrainInfo::ComponentsRevision) 바로 돌아온다. 칸
+    // 예약했으면 참이다. 칸이 늘거나 준 지형에는 spline layer 갱신도 요청한다(8.12.3절 — 결과에는
+    // 넣지 않는다). 칸 목록이 그대로면(TerrainInfo::ComponentsRevision) 바로 돌아온다. 칸
     // 목록을 만들지 못하면 Warning과 함께 그 지형 전체의 높이 병합을 예약한다. 예약하지 못한 것은
     // Warning이다.
     bool Check() noexcept;

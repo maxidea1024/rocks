@@ -64,6 +64,12 @@ RenderStaticLightingDesc Lighting(RenderLightmapAtlasId atlas) noexcept {
     return lighting;
 }
 
+// entry가 다음 행에 라이트맵을 가진 인스턴스인가다.
+bool HasLightmapFlag(const shader::ShaderFloat4* entry) noexcept {
+    const uint32 flags = static_cast<uint32>(entry[render::GpuSceneCurrentPositionFloat4].w);
+    return (flags & render::GpuSceneInstanceFlagLightmap) != 0;
+}
+
 bool SameFloat4(const shader::ShaderFloat4& left, const Vec4& right) noexcept {
     return left.x == right.x && left.y == right.y && left.z == right.z && left.w == right.w;
 }
@@ -248,8 +254,9 @@ TEST(GpuScene_LightmapRowHoldsTheInstanceValues) {
     const shader::ShaderFloat4* lit = bench.Uploaded(1);
     const shader::ShaderFloat4* row = bench.Uploaded(2);
     REQUIRE(plain != nullptr && lit != nullptr && row != nullptr);
-    CHECK(plain[render::GpuSceneBoundsExtentFloat4].w == 0.0f);
-    CHECK(lit[render::GpuSceneBoundsExtentFloat4].w == 3.0f);
+    CHECK(!HasLightmapFlag(plain) && HasLightmapFlag(lit) && !HasLightmapFlag(row));
+    // 이 자리는 인스턴스 묶음과 스플라인 메시의 것이다.
+    CHECK(lit[render::GpuSceneBoundsExtentFloat4].w == 0.0f);
 
     const RenderStaticLightingDesc expected = Lighting(Atlas(0));
     CHECK(row[render::GpuSceneLightmapHeaderFloat4].x == 5.0f);
@@ -356,7 +363,7 @@ TEST(GpuScene_MovingALitInstanceKeepsItsLightmapRow) {
     changes.transforms = Span<const render::RenderInstanceTransform>(&moved, 1);
     REQUIRE(bench.Apply(changes));
     REQUIRE(bench.Uploaded(0) != nullptr);
-    CHECK(bench.Uploaded(0)[render::GpuSceneBoundsExtentFloat4].w == 2.0f);
+    CHECK(HasLightmapFlag(bench.Uploaded(0)));
     CHECK(bench.Uploaded(1) == nullptr);
 }
 
@@ -428,8 +435,8 @@ TEST(GpuScene_ResyncRestoresLightmapRows) {
     REQUIRE(bench.gpu.LightmapRowOf(1) != NoGpuSceneRow);
     const shader::ShaderFloat4* lit = bench.Uploaded(bench.gpu.GpuRowOf(1));
     REQUIRE(lit != nullptr);
-    CHECK(lit[render::GpuSceneBoundsExtentFloat4].w ==
-          static_cast<float>(bench.gpu.LightmapRowOf(1) + 1));
+    CHECK(HasLightmapFlag(lit) && bench.gpu.LightmapRowOf(1) == bench.gpu.GpuRowOf(1) + 1);
+    CHECK(bench.Uploaded(bench.gpu.LightmapRowOf(1)) != nullptr);
 }
 
 } // namespace render_lightmap_tests_file

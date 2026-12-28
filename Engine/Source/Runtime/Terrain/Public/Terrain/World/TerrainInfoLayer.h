@@ -9,7 +9,7 @@
 
 namespace rocks {
 
-// 지형 색인의 칠 layer 사용 표 항목이다(Docs/Design/Terrain 2.7절 TN2c2a — UE
+// 지형 색인의 칠 layer 사용 테이블 항목이다(Docs/Design/Terrain 2.7절 TN2c2a — UE
 // FLandscapeInfoLayerSettings, L/Classes/LandscapeInfo.h:66–100). 주인 Terrain의 targetLayers
 // 항목 하나에서 만든다.
 //
@@ -22,11 +22,13 @@ namespace rocks {
 //       const bool hole = layer->layerInfo == EngineTerrainHoleLayerId;
 //   }
 //
-// 에디터 데이터 빌드에만 있다. 수명: TerrainInfo가 갖고, 표를 다시 만들면(주인 등록·targetLayers
-// 편집·undo·주인 해제) 바뀐다.
+// 에디터 데이터 빌드에만 있다. 수명: TerrainInfo가 갖고, 테이블을 다시 만들면(주인
+// 등록·targetLayers 편집·undo·주인 해제) 바뀐다.
 struct TerrainInfoLayer {
     Name layerName{};
     AssetId layerInfo{};
+
+    friend bool operator==(const TerrainInfoLayer&, const TerrainInfoLayer&) noexcept = default;
 };
 
 } // namespace rocks

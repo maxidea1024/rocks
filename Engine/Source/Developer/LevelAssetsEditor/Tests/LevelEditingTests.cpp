@@ -17,8 +17,10 @@
 #include <Object/ConstructionContext.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <Localization/Text.h>
 #include <Platform/Fatal.h>
+#include <World/SceneComponent.h>
 #include <World/World.h>
 #include <WorldTestFixtures/DuplicateTextFixture.generated.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
@@ -1312,6 +1314,12 @@ TEST(LevelEditing_SaveLevelCopy) {
         SpawnParams inMain;
         inMain.level = mainLevel;
         REQUIRE(world->SpawnActor<SaveActor>(inMain));
+        // 저장하지 않는 Actor(엔진 런타임 17.3절 ERD236)와 그 Component는 저장과 사본 어디에도 들지
+        // 않는다. 아래의 Actor 수가 그것을 센다.
+        SpawnParams generated = inMain;
+        generated.transient = true;
+        auto transient = world->SpawnActor<Actor>(generated);
+        REQUIRE(transient && world->AddComponent<SceneComponent>(transient.Value()));
         REQUIRE(SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId)));
         auto doomed = world->SpawnActor<SaveActor>(inMain);
         REQUIRE(doomed);

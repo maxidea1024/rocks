@@ -671,12 +671,12 @@ void CheckRecombine(const ScatterScene& scene, const render::SubsurfaceSeparable
             }
 
             const render::SubsurfaceRecombineProfile profile =
-                render::SubsurfaceRecombineProfileOf(atlas, texel.profileEncoded);
-            const double lerp =
-                settings.halfRes ? render::SubsurfaceFullResLerp(profile.radiusScale, texel.opacity,
-                                                                 settings.sssScaleX, texel.depth,
-                                                                 static_cast<double>(extent.x))
-                                 : 1.0;
+                render::SubsurfaceRecombineProfileOf(atlas, texel);
+            const double lerp = settings.halfRes
+                                    ? render::SubsurfaceFullResLerp(
+                                          profile.radiusScale, profile.opacity, settings.sssScaleX,
+                                          texel.depth, static_cast<double>(extent.x))
+                                    : 1.0;
             const Vec3d base(StoredBaseColorBytes[0] / 255.0, StoredBaseColorBytes[1] / 255.0,
                              StoredBaseColorBytes[2] / 255.0);
             const Vec4d sample = render::SampleSubsurfaceImage(scatter, clamped, true);

@@ -8,7 +8,9 @@ using Rocks.Build.Rules;
 // feature data processor (GameFeaturesCook — Docs/Design/ModularGameplay section 6.3) stops the cook of a feature that cannot turn on. The
 // ability effect processor (AbilitiesCook — Docs/Design/Abilities section 3.6) stops the cook of an effect that cannot be applied; the set builds the tag
 // dictionary it checks with from the tag sources of the project. The set also registers the derived asset generator of the terrain
-// material combinations (TerrainMaterial — Docs/Design/Terrain section 14.5.1). The process-wide material
+// material combinations (TerrainMaterial — Docs/Design/Terrain section 14.5.1) and adds the terrain component data cookers to the level processor
+// (TerrainTools — Docs/Design/Terrain section 9.7.5) and the terrain grass type processor (section 6.8.2). MeshComponentCook adds the bent collision
+// of the spline meshes to the level processor (Docs/Design/EngineRuntime section 46.6). The process-wide material
 // shader bundle binding stays with the command-line tool, which runs the shader library cook stage.
 public sealed class ProductCookProcessors : EngineModuleRules
 {
@@ -18,8 +20,8 @@ public sealed class ProductCookProcessors : EngineModuleRules
 
     // The processor set members and the cook processor table in the public header.
     protected override string[] PublicDependencies =>
-        ["Core", "AbilitiesCook", "AssetCooker", "AnimationGraphTools", "AnimationTools", "AudioTools", "CurveAssetTools", "GameFeaturesCook", "LevelAssetsEditor", "MaterialCook", "MeshTools", "PlumeCook",
-            "PrefabEditor", "SoundGraphTools", "StaticLightingCook", "Tags", "TerrainMaterial", "TextureTools", "UiAssetTools"];
+        ["Core", "AbilitiesCook", "AssetCooker", "AnimationGraphTools", "AnimationTools", "AudioTools", "CurveAssetTools", "GameFeaturesCook", "LevelAssetsEditor", "MaterialCook", "MeshComponentCook", "MeshTools", "PlumeCook",
+            "PrefabEditor", "SoundGraphTools", "StaticLightingCook", "Tags", "TerrainMaterial", "TerrainTools", "TextureTools", "UiAssetTools"];
 
     // AssetDatabase: the project layout and its enabled plugins. Projects: the plugin set. SparksDictionaryExport: the order of the Config folders the tag
     // dictionary of a project is built from, shared with the editor shell.

@@ -14,7 +14,23 @@
 //   desc.post = post;
 namespace rocks::render {
 
+// 하드웨어 광선이 맞은 자리의 빛을 구하는 방식의 요청이다(Docs/Design/RayScene 8.4.8절 — UE
+// ELumenRayLightingModeOverride).
+enum class RadiaRayLightingMode : uint8 {
+    // 프로젝트의 설정(CVar render.radia.hardware_ray_tracing.lighting_mode)을 쓴다.
+    Default = 0,
+    // surface cache에 이미 구한 빛을 읽는다. 가장 싸다.
+    SurfaceCache = 1,
+    // 반사의 히트에서만 머티리얼을 평가해 비춘다.
+    HitLightingForReflections = 2,
+    // 간접광과 반사의 히트를 모두 그렇게 한다. 가장 비싸다.
+    HitLighting = 3
+};
+inline constexpr uint8 LastRadiaRayLightingMode = 3;
+
 struct PostRadiaSettings {
+    // 하드웨어 광선 추적을 쓰지 않으면 뜻이 없다.
+    RadiaRayLightingMode rayLighting = RadiaRayLightingMode::Default;
     // 표면이 서로 비추는 빛의 품질이다. 크면 광선이 늘고, 6 이상이면 probe도 두 배로 촘촘하다.
     float sceneLightingQuality = 1.0f;
     // 크면 더 작은 물체도 Radia 장면에 넣는다. 여러 view의 가장 큰 값을 쓴다.
@@ -50,6 +66,9 @@ struct PostRadiaSettings {
     bool reflectionScreenTraces = true;
     // 이 거칠기까지 광선을 쏜다(0–1). 더 거친 표면은 화면 probe의 빛을 읽는다.
     float reflectionMaxRoughness = 0.4f;
+    // 반사 광선이 튕기는 가장 많은 횟수(1–8)다. 1이면 거울에 비친 거울이 검다. 히트를 그 자리에서
+    // 비추는 하드웨어 광선 추적 반사만 쓴다(Docs/Design/RayScene 8.4.7절).
+    uint32 reflectionMaxBounces = 1;
     // 맨 앞의 반투명 표면(유리, 물방울)에도 반사 광선을 쏜다. 비용이 반사 하나만큼 더 든다. 끄면
     // 반투명은 world probe의 흐린 반사를 읽는다(37.5r절).
     bool reflectionFrontLayer = false;

@@ -96,6 +96,12 @@ struct VoxelBounds {
     Vec3d max;
 };
 
+// 경계를 포함한 상자 겹침이다(닿은 삼각형도 그 페이지의 경계 voxel에 든다).
+constexpr bool OverlapsVoxelBounds(const VoxelBounds& a, const VoxelBounds& b) noexcept {
+    return a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y &&
+           a.min.z <= b.max.z && b.min.z <= a.max.z;
+}
+
 // 페이지의 층이다(36.6c절 BW5c). 움직일 수 있는 행(RenderInstanceMovable)은 동적 층이다.
 enum class VoxelLayer : uint8 {
     Static = 0,

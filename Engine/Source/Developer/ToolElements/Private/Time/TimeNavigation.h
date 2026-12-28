@@ -1,7 +1,6 @@
 #pragma once
 
-#include "../Editing/ElementInput.h"
-
+#include <ToolElements/Editing/ElementInput.h>
 #include <ToolElements/Time/TimeScale.h>
 
 namespace rocks::ui {

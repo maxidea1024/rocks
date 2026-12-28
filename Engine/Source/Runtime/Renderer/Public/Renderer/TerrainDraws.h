@@ -13,6 +13,7 @@ namespace rocks::render {
 
 class RenderMaterialTable;
 class RenderTerrainTable;
+class TerrainPolyteChoice;
 
 // 그림자 캐시 서명에서 지형 caster 행에 켜는 bit다(Docs/Design/Renderer 45.2.9절 TNR1b3 — 캐시는
 // 서명을 같음으로만 비교하고 행 번호로 장면을 색인하지 않는다. 메시 행 번호와 겹치지 않게 한다).
@@ -113,11 +114,12 @@ enum class TerrainEditorBatchKind : uint8 {
 // 하나이고 terrainRow·terrainLod·terrainLodBlock만 뜻이 있다(간추리지 않고 직접 그린다 —
 // RendererGpu::RecordTerrainDraw). 머티리얼은 화면과 같게 고르며, 기다리는 행과 Volume 영역은
 // 화면의 표면이 아니라 뺀다. HitProxyMaterialNeeded면 머티리얼 셰이더, 아니면 머티리얼 없는
-// 묶음(엔진 셰이더)이다. visibleRows·lodBlock은 AppendTerrainViewDraws와 같고 lodBlockIndex는 그
-// view의 LOD 블록 번호다. 오류: 할당 실패.
+// 묶음(엔진 셰이더)이다. visibleRows는 Polyte로 그리는 component도 든 목록이다(집기와 외곽선은 늘
+// heightmap으로 그린다 — Terrain 16.6절). lodBlock은 AppendTerrainViewDraws와 같고 lodBlockIndex는
+// 그 view의 LOD 블록 번호다. 오류: 할당 실패.
 //
 // 사용 예:
-//   auto added = AppendTerrainEditorBatches(table, materials, result.visibleTerrain.View(),
+//   auto added = AppendTerrainEditorBatches(table, materials, result.editorTerrain.View(),
 //                                           result.terrainLods.View(), viewIndex,
 //                                           TerrainEditorBatchKind::Selection, true,
 //                                           result.selectionBatches);
@@ -160,11 +162,12 @@ AppendTerrainCullEntries(const RenderTerrainTable& table, const RenderMaterialTa
 // split이면 그린 caster마다 ShadowStaticCaster{TerrainShadowCasterRowBit | 행, shapeFrame,
 // 고른 머티리얼의 shadowRevision}을
 // staticCasters 끝에 붙인다(Wait로 뺀 행은 붙이지 않는다 — 준비되면 서명이 바뀌어 다시 그린다).
+// polyte를 주면 메시가 대신 드리우는 행을 뺀다(지형 16.6절). null이면 모두 heightmap이다.
 // terrain.allow_shadows·VoxelSun 거르기는 부르는 쪽 몫이다. 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void>
 AppendTerrainShadowDraws(const RenderTerrainTable& table, const RenderMaterialTable& materials,
                          const ShadowViewSetup& setup, Span<const float> lodBlock, bool split,
-                         Array<TerrainDrawItem>& out,
-                         Array<ShadowStaticCaster>& staticCasters) noexcept;
+                         Array<TerrainDrawItem>& out, Array<ShadowStaticCaster>& staticCasters,
+                         const TerrainPolyteChoice* polyte = nullptr) noexcept;
 
 } // namespace rocks::render

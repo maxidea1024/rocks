@@ -309,6 +309,11 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
         uint32 textureCount = 0;
         for (usize index = 0; recorded && index < material->textures.Size(); ++index) {
             // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
+            if (material->textureKinds[index] ==
+                material::MaterialTextureKind::SparseVolumeTexture) {
+                continue;
+            }
+
             RenderHandle textureHandle = material->textures[index];
             for (const RenderMaterialTextureOverride& entry : textureOverrides) {
                 if (entry.parameter == material->textureParameters[index]) {
@@ -316,12 +321,8 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
                 }
             }
 
-            if (textureHandle.IsNull()) {
-                continue;
-            }
-
-            auto texture =
-                ImportTextureOnce(device, handles, graph, importedTextures, textureHandle);
+            auto texture = ImportMaterialTexture(device, handles, graph, importedTextures,
+                                                 *material, index, textureHandle);
             recorded = texture.IsOk();
             if (!recorded) {
                 break;

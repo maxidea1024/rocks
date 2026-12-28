@@ -17,6 +17,7 @@
 #include <Renderer/PostShaderPass.h>
 #include <Renderer/RadiaLightingUpdate.h>
 #include <Renderer/RadiaRadiosityLayout.h>
+#include <Renderer/RadiaRaySceneBinding.h>
 #include <Renderer/RadiaSceneQuality.h>
 #include <Renderer/RadiaSceneGpu.h>
 #include <Renderer/RadiaSettings.h>
@@ -48,6 +49,9 @@ struct RadiaLightingShaders {
     PostShaderPass shadow;
     // directional 광원에 메시마다의 거리장을 추적하는 shadow다(37.5i절).
     PostShaderPass meshShadow;
+    // 광선 추적 장면에 쏘는 shadow다(Docs/Design/RayScene 5.4절). 셰이더 집합이나 장치가 받지
+    // 않으면 닫혀 있고 위의 둘을 쓴다.
+    PostShaderPass rayShadow;
     PostShaderPass direct;
     PostShaderPass combine;
     // 그림자 격자를 채우는 셋이다.
@@ -57,16 +61,20 @@ struct RadiaLightingShaders {
     // 간접광의 다섯과, 새 간접광을 atlas로 옮기며 합치는 combine이다(37.5k절).
     PostShaderPass radiosityTiles;
     PostShaderPass radiosityTrace;
+    // rayShadow와 같은 까닭으로 닫혀 있을 수 있다.
+    PostShaderPass radiosityRayTrace;
     PostShaderPass radiosityFilter;
     PostShaderPass radiosityProbes;
     PostShaderPass radiosityIntegrate;
     PostShaderPass storeIndirect;
-    // 공유 상수를 읽는 다섯의 자리다.
+    // 공유 상수를 읽는 일곱의 자리다. 닫힌 CS의 것은 비어 있다.
     SharedConstantSlotMap tileLightsSlots;
     SharedConstantSlotMap shadowSlots;
     SharedConstantSlotMap meshShadowSlots;
+    SharedConstantSlotMap rayShadowSlots;
     SharedConstantSlotMap directSlots;
     SharedConstantSlotMap radiosityTraceSlots;
+    SharedConstantSlotMap radiosityRayTraceSlots;
 
     bool IsOpen() const noexcept {
         return combine.map != nullptr;
@@ -109,6 +117,8 @@ struct RadiaLightingHandles {
 struct RadiaLightingView {
     const RenderView* view = nullptr;
     GlobalDistanceFieldBinding field{};
+    // 광선을 쏠 장면이다. 없으면 이 view는 거리장을 추적한다.
+    RadiaRaySceneBinding rays{};
 };
 
 struct RadiaLightingInputs {

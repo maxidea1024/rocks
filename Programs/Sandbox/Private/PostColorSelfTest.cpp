@@ -4,6 +4,7 @@
 #include "CpuDisplayColor.h"
 #include "PostTestImages.h"
 #include "SandboxShaders.h"
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <RenderData/PostSettings.h>
 #include <Renderer/AcesTransform.h>
@@ -715,10 +716,11 @@ render::AcesDisplay DisplayOf(const render::ViewDisplayOutput& output) noexcept 
 }
 
 // ACES LUT 칸 하나의 색(nit)이다. signal은 칸의 좌표(0–1)다. ACES이면 AP1의 PQ 신호이고, filmic
-// 색을 HDR 화면으로 옮기는 것이면 SDR 색의 PQ 신호 ÷ PQ(100 nit)다.
+// 색을 HDR 화면으로 옮기는 것이면 SDR 색의 PQ 신호 ÷ PQ(100 nit)다. reachShift는 Aces2Display의
+// 것이다.
 AcesColor ExpectedAces(const Setup& setup, const render::AcesTransformTables& tables,
-                       const render::AcesDisplay& display, bool aces,
-                       const double (&signal)[3]) noexcept {
+                       const render::AcesDisplay& display, bool aces, const double (&signal)[3],
+                       double reachShift) noexcept {
     const render::ViewColorSettings& view = setup.inputs.settings;
     const render::ViewDisplayOutput& output = setup.inputs.output;
     const bool version2 = view.acesVersion == 2 || !aces;
@@ -733,7 +735,7 @@ AcesColor ExpectedAces(const Setup& setup, const render::AcesTransformTables& ta
     }
 
     if (!aces) {
-        scene = Aces2SceneFromSdr(scene, tables.Texels());
+        scene = Aces2SceneFromSdr(scene, tables.Texels(), reachShift);
     }
 
     for (double& channel : scene.c) {
@@ -741,7 +743,7 @@ AcesColor ExpectedAces(const Setup& setup, const render::AcesTransformTables& ta
     }
 
     if (version2) {
-        return Aces2Display(scene, display, tables.Texels());
+        return Aces2Display(scene, display, tables.Texels(), reachShift);
     }
 
     const render::Aces1ToneCurve curve =
@@ -752,6 +754,27 @@ AcesColor ExpectedAces(const Setup& setup, const render::AcesTransformTables& ta
 }
 
 // ACES LUT의 값은 SDR 화면이면 sRGB 신호, HDR 화면이면 PQ 신호다.
+// LUT 한 칸의 기대 신호를 expected에 쓰고 result와의 가장 큰 차이를 돌려준다.
+double AcesSignalError(const Setup& setup, const AcesColor& nits, const double (&result)[3],
+                       double (&expected)[3]) noexcept {
+    const double peak = math::Max(nits.c[0], math::Max(nits.c[1], nits.c[2]));
+    const double dark = math::Max(AcesDarkToleranceNits, peak * AcesDarkToleranceRatio);
+    double error = 0.0;
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        if (!IsHdr(setup)) {
+            // SDR 신호는 흰색에서 잘린다.
+            expected[channel] = Encode(math::Clamp(nits.c[channel] / 100.0, 0.0, 1.0));
+        } else {
+            const bool same = math::Abs(DecodePq(result[channel]) - nits.c[channel]) <= dark;
+            expected[channel] = same ? result[channel] : EncodePq(nits.c[channel]);
+        }
+
+        error = math::Max(error, math::Abs(result[channel] - expected[channel]));
+    }
+
+    return error;
+}
+
 void CompareAces(const Setup& setup, const Images& images,
                  const render::AcesTransformTables& tables, bool aces) noexcept {
     const render::ViewColorSettings& view = setup.inputs.settings;
@@ -763,22 +786,27 @@ void CompareAces(const Setup& setup, const Images& images,
         for (int32 y = 0; y < side; ++y) {
             for (int32 x = 0; x < side; ++x) {
                 const double signal[3] = {x / last, y / last, z / last};
-                const AcesColor nits = ExpectedAces(setup, tables, display, aces, signal);
-                const double peak = math::Max(nits.c[0], math::Max(nits.c[1], nits.c[2]));
-                const double dark = math::Max(AcesDarkToleranceNits, peak * AcesDarkToleranceRatio);
                 double result[3];
-                double expected[3];
                 for (uint32 channel = 0; channel < 3; ++channel) {
                     result[channel] = images.aces.At(x, z * side + y, channel);
-                    if (!IsHdr(setup)) {
-                        // SDR 신호는 흰색에서 잘린다.
-                        expected[channel] = Encode(math::Clamp(nits.c[channel] / 100.0, 0.0, 1.0));
-                        continue;
-                    }
+                }
 
-                    const bool same =
-                        math::Abs(DecodePq(result[channel]) - nits.c[channel]) <= dark;
-                    expected[channel] = same ? result[channel] : EncodePq(nits.c[channel]);
+                double expected[3];
+                const double error =
+                    AcesSignalError(setup, ExpectedAces(setup, tables, display, aces, signal, 0.0),
+                                    result, expected);
+                if (!(error <= AcesTolerance)) {
+                    // 색역 압축의 문턱에 붙은 칸은 어느 쪽 답이든 맞다(AcesGamutReachRounding).
+                    for (const double shift : {AcesGamutReachRounding, -AcesGamutReachRounding}) {
+                        double other[3];
+                        const AcesColor nits =
+                            ExpectedAces(setup, tables, display, aces, signal, shift);
+                        if (AcesSignalError(setup, nits, result, other) <= AcesTolerance) {
+                            for (uint32 channel = 0; channel < 3; ++channel) {
+                                expected[channel] = other[channel];
+                            }
+                        }
+                    }
                 }
 
                 worst.Add(IntVec3(x, y, z), result, expected);

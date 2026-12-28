@@ -136,6 +136,7 @@ StructuralRecord {
 - **교환 하나(STD18):** 생성 기록은 "있음" 쪽에서, 삭제 기록은 "없음" 쪽에서 시작하고, 적용은 쪽을 뒤집는다.
   - 있음 → 없음: 17.3절 3–5단계(스냅샷을 다시 찍는다 — 17.11절 ST4c3c). 1·2단계 몫은 별도 기록으로 이미 있다.
   - 없음 → 있음: `RestoreActor`·`RestoreComponent` 뒤 스냅샷 byte를 버린다.
+- **새로 만든 객체:** `StructuralStep::CreatedObjects()`가 생성 기록의 부분 트리를 주고, `TransactionHistory::AppendCreated(out)`이 열린 Transaction의 것을 만든 순서로 모은다. 닫기 직전 통지가 새 객체를 마저 설정할 때 쓴다(지형 패치 — Terrain 15.7절). undo와 redo로 되살린 객체는 들지 않는다.
 - **Attach 기록:** 현재 쪽의 반대로 `AttachTo`·`Detach`를 부르고, 상대 Transform은 기록 값을 쓴다.
 - **강한 참조 값 기록(15.6 (c) 해소):** 강한 참조 필드도 상자로 기록한다. 상자는 handle 값만 담고 소유하지 않는다. 적용 때 쓸 handle은 살아 있어야 한다. 적용 순서(아래)가 그것을 보장한다. 그래도 죽어 있으면 그 객체가 대상별 실패다(객체 원자 — 17.11절 ST4c3a).
 - **봉인:** 값 target은 (객체, 필드)의 첫 기록만 남긴다(15.4절). 구조 기록이 하나 들어오면 그 앞의 값 기록은 봉인되고, 이후 같은 (객체, 필드)의 편집은 새 순번의 새 기록을 만든다.
@@ -501,6 +502,7 @@ UE 기준(5.8): 편집 Actor 삭제는 `UWorld::DestroyActor`가 붙은 자식 A
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 26 | 2026-12-25 | 17.6절: 열린 Transaction이 새로 만든 객체를 묻는 `StructuralStep::CreatedObjects`와 `TransactionHistory::AppendCreated`(지형 TN15a3c) |
 | 25 | 2026-12-23 | 17.11절 ST4c3a3: 강한 참조를 담은 struct 필드 하나의 undo 기록(사본 하나, 적용은 멤버마다 교환). 참조 끊기·교체도 struct 안 참조를 처리한다. MeshEditor MX2d2b의 선행 |
 | 24 | 2026-12-22 | 17.11절 ST4c3a2: `StructRefArray` 필드의 undo 기록(원소 블록을 멤버마다 복사, 적용은 블록 소유 교환). 참조 끊기·교체도 원소 안 참조를 처리한다. MeshEditor MX2b1 머티리얼 슬롯 편집의 선행 |
 | 23 | 2026-12-16 | 17.9절: 일반 하위 객체 진입점 `NewSubobjectRecorded`·`DestroySubobjectsRecorded`(40장 개정 23 — SO1, 지형 TNR20) |

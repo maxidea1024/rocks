@@ -1,0 +1,167 @@
+// LayeredSurface LS5b self-test material (Docs/Design/LayeredSurface 12.2): the metal slab of M_LayerB, half covered by glints, glint UV 0.1 per texture coordinate.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06ef-0003-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06ef-0003-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06ef-0003-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06ef-0003-000000000002",
+            "type": "Material.SurfaceSlab",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceSlabProperties",
+              "value": {}
+            }
+          },
+          {
+            "id": "00000000-0000-06ef-0003-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ef-0003-000000000004",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.9,
+                  "g": 0.6,
+                  "b": 0.3,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ef-0003-000000000005",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.35
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ef-0003-000000000006",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ef-0003-000000000007",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {
+                "uTiling": 0.1,
+                "vTiling": 0.1
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06ef-0003-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ef-0003-000000000002",
+              "DiffuseAlbedo"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ef-0003-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ef-0003-000000000002",
+              "F0"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ef-0003-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ef-0003-000000000002",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ef-0003-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ef-0003-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ef-0003-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ef-0003-000000000002",
+              "GlintValue"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ef-0003-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ef-0003-000000000002",
+              "GlintUV"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

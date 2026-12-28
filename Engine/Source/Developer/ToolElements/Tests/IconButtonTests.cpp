@@ -4,7 +4,7 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Tests/BasicsBench.h>
 
-// 줄 안 아이콘 단추의 시험이다(Docs/Design/RocksStrata 29장 ST6d14와 함께 옮김).
+// 줄 안 아이콘 단추의 시험이다(Docs/Design/RocksStrata 29장 ST6d19와 함께 옮김).
 namespace rocks::ui {
 
 // 누르면 동작을 부른다. 글이나 셰이퍼가 없으면 만들지 않는다.

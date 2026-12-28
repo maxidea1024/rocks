@@ -24,6 +24,7 @@
 #include <MaterialCook/MaterialFunctionCookProcessor.h>
 #include <MaterialCook/MaterialInstanceCookProcessor.h>
 #include <MaterialCook/MaterialShaderBundleTable.h>
+#include <MeshComponentCook/SplineMeshCollisionCooker.h>
 #include <MeshTools/PhysicsAssetCook.h>
 #include <MeshTools/SkeletalMeshCook.h>
 #include <MeshTools/StaticMeshCook.h>
@@ -33,7 +34,12 @@
 #include <SoundGraphTools/SoundGraphCook.h>
 #include <StaticLightingCook/LevelLightingDataCook.h>
 #include <Tags/TagDictionary.h>
+#include <TerrainMaterial/TerrainLayerPreview.h>
 #include <TerrainMaterial/TerrainMaterialCombination.h>
+#include <TerrainTools/Cook/TerrainCollisionDataCooker.h>
+#include <TerrainTools/Cook/TerrainComponentDataCooker.h>
+#include <TerrainTools/Cook/TerrainGrassTypeCook.h>
+#include <TerrainTools/Polyte/TerrainPolyteGenerator.h>
 #include <TextureTools/SparseVolumeTextureCook.h>
 #include <TextureTools/TextureCook.h>
 #include <UiAssetTools/RichTextStyleSheetCook.h>
@@ -69,7 +75,7 @@ struct ProductCookProcessors {
         : layout(project), animationGraph(allocator), soundGraph(allocator), plumeSystem(allocator),
           level(allocator), prefab(allocator), tags(allocator), abilityEffect(allocator),
           abilityKit(allocator), abilityCue(allocator), material(allocator, {}, nullptr),
-          formats(allocator), bundles(allocator) {
+          splineMeshCollision(allocator), formats(allocator), bundles(allocator) {
     }
 
     // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook은 쿠킹 프로젝트 층을 넣은
@@ -146,6 +152,21 @@ struct ProductCookProcessors {
     ScriptClassCookSourceLink scriptClasses;
     // 지형 조합 머티리얼을 만드는 파생 에셋 생성기다(Docs/Design/Terrain 14.5.1절).
     TerrainMaterialCombination terrainCombination;
+    // 칠 layer 썸네일의 머티리얼을 만드는 파생 에셋 생성기다(Docs/Design/Terrain 14.5.2절).
+    TerrainLayerPreview terrainLayerPreview;
+    // 지형의 Polyte 메시를 만드는 파생 에셋 생성기다(Docs/Design/Terrain 16.2절). Polyte를 켠
+    // 대상에서만 쿠킹한다.
+    TerrainPolyteGenerator terrainPolyte;
+    // 레벨 처리기가 지형 component와 지형 충돌 행을 쿠킹할 때 부른다(Docs/Design/Terrain 9.7.5절).
+    // 충돌 형상은 정적 메시와 같은 프로젝트 물리 설정으로 만든다.
+    TerrainComponentDataCooker terrainComponents;
+    TerrainCollisionDataCooker terrainCollision;
+    // 휘는 메시의 충돌을 레벨 행으로 굽는다(Docs/Design/EngineRuntime 46.6절). 정적 메시와 같은
+    // 프로젝트 물리 설정을 쓴다.
+    SplineMeshCollisionCooker splineMeshCollision;
+    // 지형 grass 종류(Docs/Design/Terrain 6.8.2절 — 화면이 있는 대상에서 메시와 머티리얼까지
+    // 쿠킹한다).
+    TerrainGrassTypeCookProcessor terrainGrassType;
     // 머티리얼 처리기가 빌리는 형식 사실과 실행 안 셰이더 묶음 테이블이다.
     Array<shader::ShaderFormatFacts> formats;
     MaterialShaderBundleTable bundles;

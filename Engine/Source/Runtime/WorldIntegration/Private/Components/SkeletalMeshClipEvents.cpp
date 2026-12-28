@@ -361,6 +361,7 @@ void SkeletalMeshComponent::BroadcastClipEvents(
         value.duration = event.duration;
         value.instanceId = dispatched.instanceId;
         value.reachedEnd = queued.reachedEnd;
+        value.settings = event.settings.IsEmpty() ? nullptr : &event.settings;
         clipEvent.Broadcast(context, WeakObjectRef<SkeletalMeshComponent>(Handle()), value);
         if (canCall()) {
             BroadcastScriptClipEvent(value);

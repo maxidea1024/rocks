@@ -123,7 +123,7 @@
 
 | UE 5.8 | Rocks 노드 | 상태 | 단계 | 공급·선행 | 비고 |
 |---|---|---|---|---|---|
-| `UMaterialExpressionSubstrateSlabBSDF` | `Material.SurfaceSlab` | 구현 | MS2d | `속성 TODO: MPQ-SpecularProfile` |  |
+| `UMaterialExpressionSubstrateSlabBSDF` | `Material.SurfaceSlab` | 구현 | MS2d | — |  |
 | `UMaterialExpressionSubstrateSimpleClearCoatBSDF` | `Material.SurfaceSimpleClearCoat` | 구현 | MS2d | — |  |
 | `UMaterialExpressionSubstrateUnlitBSDF` | `Material.SurfaceUnlit` | 구현 | MS2d | — |  |
 | `UMaterialExpressionSubstrateHairBSDF` | `Material.SurfaceHair` | 구현 | MS2d | — | Renderer hair 경로(P3) |

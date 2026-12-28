@@ -296,4 +296,50 @@ TEST(SkyMesh_CaptureVisibilityFlags) {
     }
 }
 
+// 대기를 지나는 경로 추적 view는 하늘 pass, 하늘 메시, 공중 원근을 그리지 않고, 볼륨 안개는
+// Raster의 안개를 대신한다(Docs/Design/RayScene 13.1절).
+TEST(SkyMesh_TracedVolumesReplaceTheRasterPasses) {
+    SkyBench bench;
+    REQUIRE(bench.ready);
+    render::RaySceneCaps caps;
+    caps.supported = caps.hitMaterials = caps.pathTracing = true;
+    bench.renderer.SetRaySceneCaps(caps);
+    bench.view.renderMode = render::RenderMode::PathTracing;
+    render::SceneChangeList changes = WithAtmosphere(true);
+    changes.fogChanged = true;
+    changes.fog.present = true;
+    changes.fog.density[0] = 2.0e-5f;
+    REQUIRE(bench.Start(changes, 0, 0));
+    REQUIRE(bench.renderer.Views().Size() == 1);
+    // 볼륨 안개를 끈 안개와 기본 설정의 대기는 Raster가 그린다.
+    const auto dropsAerial = [](const render::RenderViewResult& view) noexcept {
+        return (view.skyAtmosphereConstants.atmosphereFlags.x &
+                render::SkyAtmosphereFlagAerialPerspectiveOnSurfaces) == 0;
+    };
+    const render::RenderViewResult& raster = bench.renderer.Views()[0];
+    CHECK(raster.view.pathTraced && raster.fogPass && raster.heightFog);
+    CHECK(raster.skyAtmosphereMainPass && raster.hasSkyMaterial && !dropsAerial(raster));
+    CHECK(!raster.pathTracingVolumes.fog && !raster.pathTracingVolumes.atmosphere);
+
+    render::SceneChangeList volumetric;
+    volumetric.fogChanged = true;
+    volumetric.fog = changes.fog;
+    volumetric.fog.volumetricFog = true;
+    bench.view.post.pathTracing.referenceAtmosphere = true;
+    REQUIRE(bench.Frame(volumetric));
+    REQUIRE(bench.renderer.Views().Size() == 1);
+    const render::RenderViewResult& traced = bench.renderer.Views()[0];
+    CHECK(traced.pathTracingVolumes.fog && traced.pathTracingVolumes.atmosphere);
+    CHECK(!traced.fogPass && !traced.heightFog && !traced.volumetricFog.enabled);
+    CHECK(!traced.skyAtmosphereMainPass && !traced.hasSkyMaterial && traced.skyBatches.IsEmpty());
+    CHECK(dropsAerial(traced));
+
+    // 같은 장면의 Raster view는 그대로다.
+    bench.view.renderMode = render::RenderMode::Raster;
+    REQUIRE(bench.Frame(render::SceneChangeList{}));
+    const render::RenderViewResult& drawn = bench.renderer.Views()[0];
+    CHECK(drawn.fogPass && drawn.volumetricFog.enabled && drawn.skyAtmosphereMainPass);
+    CHECK(drawn.hasSkyMaterial && !dropsAerial(drawn) && !drawn.pathTracingVolumes.fog);
+}
+
 } // namespace sky_mesh_tests_file

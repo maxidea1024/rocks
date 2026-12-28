@@ -1,0 +1,78 @@
+// specular profile atlas 채우기 PS다(엔진 타입 SpecularProfileAtlasFillPixel — Docs/Design/LayeredSurface 12.3절, UE
+// SpecularProfile.usf). FullscreenTriangleVertex와 짝이고 대상은 atlas slice 하나 전체다.
+// - 앞 N행: 두 각도의 색이다. 곡선 둘의 곱이거나 원본 텍스처다.
+// - 다음 N행: 그 거칠기의 GGX에서 보이는 법선을 뽑아 색을 고르게 평균한다.
+// - 마지막 행: 찾는 방식이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/SpecularProfileAtlasConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SpecularProfileAtlasParameters.rsh"
+#include "/Engine/Private/Math/LowDiscrepancy.rsh"
+#include "/Engine/Private/Math/SampleWarping.rsh"
+#include "/Engine/Shared/SpecularProfileLayout.h"
+
+// 거칠기 0은 한 방향뿐이라 표본이 의미 없다(UE와 같은 하한).
+static const float SpecularProfileMinimumRoughness = 0.02;
+
+// 곡선 행 하나를 0–1 자리에서 선형으로 읽는다.
+float3 SpecularProfileCurve(uint curve, float position) {
+    const int samples = SpecularProfileAtlas.atlas.w;
+    const float texel = saturate(position) * float(samples - 1);
+    const int low = int(texel);
+    const int high = min(low + 1, samples - 1);
+    const int row = SpecularProfileAtlas.atlas.y + int(curve);
+    return lerp(profileCurves.Load(int3(low, row, 0)).rgb, profileCurves.Load(int3(high, row, 0)).rgb,
+                texel - float(low));
+}
+
+float3 SpecularProfileColor(float2 angles) {
+    float3 color = float3(0.0, 0.0, 0.0);
+    [branch] if (SpecularProfileAtlas.source.y > 0.5) {
+        color = profileTexture.SampleLevel(profileTextureSampler, angles, SpecularProfileAtlas.source.x).rgb;
+    } else {
+        color = SpecularProfileCurve(0u, angles.x) * SpecularProfileCurve(1u, angles.y);
+    }
+
+    return max(color, float3(0.0, 0.0, 0.0));
+}
+
+float3 SpecularProfileAverage(float NoV, float roughness, bool halfVector) {
+    const float alpha = roughness * roughness;
+    const float3 view = float3(sqrt(saturate(1.0 - NoV * NoV)), 0.0, NoV);
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float count = 0.0;
+    // 표본 수를 상수로 풀면 FXC가 첫 표본을 접다가 X4122를 낸다.
+    const uint samples = uint(SpecularProfileAtlas.source.z);
+    [loop]
+    for (uint index = 0u; index < samples; ++index) {
+        const float3 microNormal =
+            SampleGgxVisibleNormal(view, float2(alpha, alpha), Hammersley(index, samples));
+        const float VoH = saturate(dot(view, microNormal));
+        const float3 light = 2.0 * VoH * microNormal - view;
+        const float NoL = saturate(light.z);
+        const float weight = NoL > 0.0 ? 1.0 : 0.0;
+        sum += weight * SpecularProfileColor(halfVector ? float2(VoH, saturate(microNormal.z)) : float2(NoV, NoL));
+        count += weight;
+    }
+
+    return sum / max(count, 1.0);
+}
+
+float4 SpecularProfileAtlasFillPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int2 pixel = int2(svPosition.xy);
+    const int resolution = SpecularProfileAtlas.atlas.x;
+    const int format = SpecularProfileAtlas.atlas.z;
+    const bool environment = pixel.y >= resolution;
+    const float2 coordinate =
+        (float2(float(pixel.x), float(environment ? pixel.y - resolution : pixel.y)) + 0.5) / float(resolution);
+    float3 result = float3(0.0, 0.0, 0.0);
+    [branch] if (pixel.y >= int(SpecularProfileTables) * resolution) {
+        result.x = pixel.x == 0 ? float(format) : 0.0;
+    } else if (environment) {
+        result = SpecularProfileAverage(coordinate.x, max(coordinate.y, SpecularProfileMinimumRoughness),
+                                        format == int(SpecularProfileHalfVector));
+    } else {
+        result = SpecularProfileColor(coordinate);
+    }
+
+    return float4(result, 0.0);
+}

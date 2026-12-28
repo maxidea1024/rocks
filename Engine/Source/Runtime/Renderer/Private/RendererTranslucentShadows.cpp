@@ -99,6 +99,7 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
         }
 
         for (const uint32 row : view.visibleRows) {
+            // 인스턴스 묶음은 합친 경계로 그림자 하나를 갖는다(55.5절 RSI3a).
             if ((scene.Flags(row) & RenderInstanceCastVolumetricTranslucentShadow) != 0 &&
                 HasTranslucentDraw(scene, row)) {
                 marked[row] = true;
@@ -161,8 +162,16 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
             setup.lightRow = lightRow;
             setup.instanceRow = caster.instanceRow;
             setup.terrainRow = caster.terrain.row;
-            setup.gpuRow = caster.IsTerrain() ? terrains.GpuRow(caster.terrain.row)
-                                              : gpuScene.GpuRowOf(caster.instanceRow);
+            if (caster.IsTerrain()) {
+                setup.gpuRow = terrains.GpuRow(caster.terrain.row);
+            } else if (scene.InstanceGroup(caster.instanceRow) != nullptr) {
+                const ElementRange rows = gpuScene.GroupRowsOf(caster.instanceRow);
+                setup.gpuRow = rows.count != 0 ? rows.first : NoGpuSceneRow;
+                setup.gpuRowCount = rows.count;
+            } else {
+                setup.gpuRow = gpuScene.GpuRowOf(caster.instanceRow);
+            }
+
             setup.maxAxisScale = TranslucentShadowMaxAxisScale(
                 caster.IsTerrain() ? terrains.Desc(caster.terrain.row).localToWorld
                                    : scene.LocalToWorld(caster.instanceRow));
@@ -221,7 +230,7 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
     const Mat4d viewToClip = views.IsEmpty() ? Mat4d::Identity() : views[0].view.viewToClip;
     particles_.BeginView(
         ParticleSortView{sortOrigin, Vec3d(1.0, 0.0, 0.0), false, lodDistanceFactor, viewToClip});
-    uint32 skipped = 0;
+    uint32 undrawn = 0;
     for (usize index = 0; index < translucentShadows_.shadows.Size(); ++index) {
         const TranslucentShadowSetup& setup = translucentShadows_.shadows[index];
         TranslucentShadowBatches& range = translucentShadows_.ranges[index];
@@ -248,11 +257,11 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
             return Result<void>::Failure(appended.Error());
         }
 
-        skipped += appended.Value();
+        undrawn += appended.Value();
         range.count = static_cast<uint32>(translucentShadows_.batches.Size()) - range.offset;
     }
 
-    skippedBatches_ += skipped;
+    undrawnInstances_ += undrawn;
     if (auto tables = AppendTranslucentShadowTables(lights); !tables) {
         return tables;
     }

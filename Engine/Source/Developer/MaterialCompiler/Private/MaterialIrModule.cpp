@@ -544,12 +544,15 @@ void IrModule::SetLayeredSurface(const IrLayeredSurface& layered) noexcept {
     WriteU32(hasher, layered.complex ? 1u : 0u);
     WriteU32(hasher, layered.topClosures);
     WriteU32(hasher, layered.bottomClosures);
+    WriteU32(hasher, layered.glintClosures);
+    WriteU32(hasher, layered.specularProfileClosures);
     WriteU32(hasher, layered.basisCount);
     WriteU32(hasher, layered.basisTangents);
     for (uint8 basis : layered.basisOf) {
         WriteU32(hasher, basis);
     }
 
+    WriteU32(hasher, layered.shadingModels);
     WriteU32(hasher, layered.operatorCount);
     for (uint32 index = 0; index < layered.operatorCount; ++index) {
         const IrLayeredOperator& item = layered.operators[index];

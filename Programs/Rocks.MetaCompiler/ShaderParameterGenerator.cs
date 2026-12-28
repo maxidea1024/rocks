@@ -76,6 +76,8 @@ internal static class ShaderParameterGenerator
         ["rocks::shader::ShaderBuffer"] = new(Category.BufferSrv, "TypedBuffer", "Buffer", false, false),
         ["rocks::shader::ShaderStructuredBuffer"] = new(Category.BufferSrv, "StructuredBuffer", "StructuredBuffer", false, false),
         ["rocks::shader::ShaderByteAddressBuffer"] = new(Category.BufferSrv, "RawBuffer", "ByteAddressBuffer", false, false),
+        ["rocks::shader::ShaderAccelerationStructure"] =
+            new(Category.BufferSrv, "AccelerationStructure", "RaytracingAccelerationStructure", false, false),
         ["rocks::shader::ShaderRWTexture2D"] = new(Category.TextureUav, "Texture2D", "RWTexture2D", true, false),
         ["rocks::shader::ShaderRWTexture2DArray"] = new(Category.TextureUav, "Texture2DArray", "RWTexture2DArray", true, false),
         ["rocks::shader::ShaderRWTexture3D"] = new(Category.TextureUav, "Texture3D", "RWTexture3D", true, false),
@@ -111,6 +113,9 @@ internal static class ShaderParameterGenerator
         ["rocks::shader::ShaderImageR8"] = ("r8", Base.Float, 1),
         ["rocks::shader::ShaderImageR64ui"] = ("r64ui", Base.Uint64, 1),
     };
+
+    // 셰이더가 쓰면서 읽기도 하는 unorm 형식이다. D3D11은 선언이 unorm이 아니면 읽기를 오류로 본다(한 채널 형식만 읽을 수 있어 rgba8은 해당하지 않는다).
+    private const string ReadableUnormFormat = "ROCKS_IMAGE_FORMAT(r8) ";
 
     // 표지 뒤 구조체 이름(어휘)이다. 헤더마다 어느 구조체가 그 헤더에 있는지 정한다(AST 위치는 파일이 바뀔 때만 실려 있다).
     private static readonly Regex DeclaredStruct = new(
@@ -1068,13 +1073,13 @@ internal static class ShaderParameterGenerator
         if (!Descriptors.TryGetValue(descriptorName, out Descriptor? descriptor) || descriptor.Category != info.Category)
         {
             throw new MetadataException($"{member}: '{spelling}' needs a {CategoryText(info.Category)} descriptor of ShaderCore/ShaderResourceTypes.h",
-                "RMC6011", "Use the ShaderTexture*, ShaderBuffer*, ShaderStructuredBuffer*, ShaderByteAddressBuffer and ShaderRW* descriptors that fit " +
+                "RMC6011", "Use the ShaderTexture*, ShaderBuffer*, ShaderStructuredBuffer*, ShaderByteAddressBuffer, ShaderAccelerationStructure and ShaderRW* descriptors that fit " +
                 "the resource member type (ShaderSystem 16.2 SSD59).");
         }
 
-        if (descriptor.Shape == "RawBuffer")
+        if (descriptor.Shape is "RawBuffer" or "AccelerationStructure")
         {
-            return new ResourceEntry { Name = name, Kind = info.Kind, Offset = offset, Shape = "RawBuffer", Declaration = descriptor.Hlsl, Member = name };
+            return new ResourceEntry { Name = name, Kind = info.Kind, Offset = offset, Shape = descriptor.Shape, Declaration = descriptor.Hlsl, Member = name };
         }
 
         // Clang 정규 철자는 기본 템플릿 인자를 생략한다(ShaderTexture2D<> — 원소 ShaderFloat4, 짝 ShaderFilterSampler).
@@ -1134,7 +1139,7 @@ internal static class ShaderParameterGenerator
             Component = structured ? "None" : element.Base.ToString(),
             Stride = structured ? element.Bytes : 0,
             Sampler = sampler,
-            Declaration = $"{format}{descriptor.Hlsl}<{element.Hlsl}>",
+            Declaration = $"{format}{descriptor.Hlsl}<{(format == ReadableUnormFormat ? "unorm " : "")}{element.Hlsl}>",
             Member = name,
         };
     }
@@ -1218,7 +1223,10 @@ internal static class ShaderParameterGenerator
     {
         foreach (ResourceEntry resource in declaration.Resources.Where(entry => entry.Declaration is not null))
         {
-            text.Append(CultureInfo.InvariantCulture, $"{resource.Declaration} {resource.Name};\n");
+            // 가속 구조를 선언하지 못하는 형식이 있다. 그 형식의 셰이더도 같은 구조체의 다른 자원을 쓴다(7.2절 14항).
+            bool guarded = resource.Shape == "AccelerationStructure";
+            string declared = string.Create(CultureInfo.InvariantCulture, $"{resource.Declaration} {resource.Name};\n");
+            text.Append(guarded ? $"#if ROCKS_FEATURE_RAY_QUERY\n{declared}#endif\n" : declared);
             if (resource.Sampler != "None")
             {
                 string state = resource.Sampler == "Comparison" ? "SamplerComparisonState" : "SamplerState";

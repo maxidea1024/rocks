@@ -28,7 +28,7 @@ namespace renderer_settings_detail {
 
 constinit cvar::BootCVar<int32> GpuSceneMaxInstancesVar =
     cvar::Boot("render.gpu_scene.max_instances", static_cast<int32>(DefaultGpuSceneMaxInstances))
-        .Help("Maximum GPU Scene instance rows per scene (11 float4 each). The device typed buffer "
+        .Help("Maximum GPU Scene instance rows per scene (12 float4 each). The device typed buffer "
               "limit can lower it further.")
         .Range(1, static_cast<int32>(MaxGpuSceneInstancesSetting));
 
@@ -49,6 +49,12 @@ constinit cvar::BootCVar<int32> ToonProfileResolutionVar =
     cvar::Boot("render.toon.profile_resolution", 64)
         .Help("Width of the toon profile atlas: samples per ramp and size of the ramp offset and "
               "hatching pattern tiles. Rounded up to 64, 128 or 256.")
+        .Range(64, 256);
+
+constinit cvar::BootCVar<int32> SpecularProfileResolutionVar =
+    cvar::Boot("render.material.specular_profile_resolution", 64)
+        .Help("Width of the specular profile atlas: samples per angle and per roughness. Rounded "
+              "up to 64, 128 or 256.")
         .Range(64, 256);
 
 constinit cvar::BootCVar<int32> ToonUnifiedDiffuseVar =
@@ -1953,6 +1959,12 @@ constinit CVar<int32> TerrainAsyncLodComputationVar =
               "r.LandscapeUseAsyncTasksForLODComputation).")
         .Range(0, 1);
 
+constinit CVar<int32> TerrainRenderPolyteVar =
+    cvar::Var("terrain.render_polyte", 1)
+        .Help("Draw terrain regions that have a Polyte mesh with that mesh instead of the "
+              "heightmap (UE landscape.RenderNanite).")
+        .Range(0, 1);
+
 } // namespace renderer_settings_detail
 
 Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
@@ -2012,6 +2024,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::DepthPrepassVar, renderer_settings_detail::DBufferDecalsVar,
         renderer_settings_detail::LayeredSurfaceStorageVar,
         renderer_settings_detail::ToonProfileResolutionVar,
+        renderer_settings_detail::SpecularProfileResolutionVar,
         renderer_settings_detail::ToonUnifiedDiffuseVar,
         renderer_settings_detail::ToonReflectionQuantizationVar,
         renderer_settings_detail::SupportPrimitiveAlphaHoldoutVar,
@@ -2293,7 +2306,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::SvtStreamingRequestSizeGranularityVar,
         renderer_settings_detail::TerrainForcedLodVar,
         renderer_settings_detail::TerrainAllowShadowsVar,
-        renderer_settings_detail::TerrainAsyncLodComputationVar);
+        renderer_settings_detail::TerrainAsyncLodComputationVar,
+        renderer_settings_detail::TerrainRenderPolyteVar);
 }
 
 ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
@@ -2311,6 +2325,7 @@ TerrainRenderSettings TerrainRenderSettingsFromCVars() noexcept {
     settings.forcedLod = TerrainForcedLodVar.Get();
     settings.allowShadows = TerrainAllowShadowsVar.Get() != 0;
     settings.asyncLodComputation = TerrainAsyncLodComputationVar.Get() != 0;
+    settings.renderPolyte = TerrainRenderPolyteVar.Get() != 0;
     return settings;
 }
 
@@ -2642,6 +2657,10 @@ bool DBufferDecalsSetting() noexcept {
 
 uint32 ToonProfileResolutionSetting() noexcept {
     return static_cast<uint32>(renderer_settings_detail::ToonProfileResolutionVar.Get());
+}
+
+uint32 SpecularProfileResolutionSetting() noexcept {
+    return static_cast<uint32>(renderer_settings_detail::SpecularProfileResolutionVar.Get());
 }
 
 bool ToonUnifiedDiffuseSetting() noexcept {

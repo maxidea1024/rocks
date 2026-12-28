@@ -86,9 +86,11 @@ MorphTargetBase FindMorphTargetBase(const SkeletalMesh& mesh, uint32 lod) noexce
     }
 
     const SkeletalLodBuildChoice choice = ChooseSkeletalLodBuild(mesh, lod);
-    return choice.hasInput ? MorphTargetBase{.source = choice.data,
-                                             .normals = !choice.settings.recomputeNormals}
-                           : MorphTargetBase{};
+    // 앞 LOD를 줄이는 LOD는 자기 원본을 쓰지 않는다.
+    return choice.hasInput && choice.reduceFrom == MeshNoIndex
+               ? MorphTargetBase{.source = choice.data,
+                                 .normals = !choice.settings.recomputeNormals}
+               : MorphTargetBase{};
 }
 
 Result<void> ImportMorphTarget(SkeletalMesh& mesh, uint32 lod, Name morph, MeshSourceData&& source,

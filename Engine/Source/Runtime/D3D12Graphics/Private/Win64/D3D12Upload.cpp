@@ -20,7 +20,8 @@ Result<void> D3D12Device::ReadBuffer(BufferHandle handle, uint64 offset, Span<ui
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (out.Size() == 0 || offset > record->size || out.Size() > record->size - offset) {
+    if (out.Size() == 0 || !AllowsBufferTransfer(record->desc.usage) || offset > record->size ||
+        out.Size() > record->size - offset) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -181,7 +182,9 @@ Result<void> D3D12Device::UpdateBuffer(BufferHandle handle, uint64 offset,
     if (record == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
-    if (data.Size() == 0 || offset > record->size || data.Size() > record->size - offset) {
+
+    if (data.Size() == 0 || !AllowsBufferTransfer(record->desc.usage) || offset > record->size ||
+        data.Size() > record->size - offset) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
     return RecordBufferUpload(record->resource.Get(), offset, data);
@@ -344,7 +347,9 @@ Result<void> D3D12Device::UploadBufferFromStaging(BufferHandle handle, uint64 de
     if (record == nullptr || !memory) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
-    if (size == 0 || destinationOffset > record->size || size > record->size - destinationOffset ||
+
+    if (size == 0 || !AllowsBufferTransfer(record->desc.usage) ||
+        destinationOffset > record->size || size > record->size - destinationOffset ||
         sourceOffset > memory.Value().size || size > memory.Value().size - sourceOffset) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -438,6 +443,13 @@ Result<D3D12Device::UploadSpace> D3D12Device::StageUpload(uint64 size, uint64 al
             if (!flushed) {
                 return Result<UploadSpace>::Failure(flushed.Error());
             }
+
+            // 열린 기록 없이 ring에만 남은 할당이다(장치를 잃어 기록을 열지 못한 뒤 등). 제출할
+            // 것이 없어 더 비지 않으므로 전용 공간으로 간다.
+            if (flushed.Value() == 0) {
+                break;
+            }
+
             continue;
         }
         const uint64 oldest = ring_.OldestFence();

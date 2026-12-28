@@ -68,6 +68,15 @@ public:
         return worldServices_;
     }
 
+    Result<void> CollectCommandlets(Array<StringView>& out) const noexcept override;
+
+    bool CommandletNeedsScene(StringView name) const noexcept override {
+        return extensions_.CommandletNeedsScene(name);
+    }
+
+    Result<int32> RunCommandlet(const ShellCommandletArgs& args,
+                                CommandletOutput& output) noexcept override;
+
 private:
     // RunShell이 만든 장치 위에서 렌더 lane을 열고 셸(주 창 또는 홈 창)을 끝까지 돌린다. 돌아올 때
     // lane과 렌더러 자원이 모두 닫혀 있다 — RunShell이 그 뒤 장치 검증 오류를 센다.

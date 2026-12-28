@@ -88,7 +88,8 @@ TEST(TerrainEditor_MergeRenderDataAfterOpenAndBrush) {
     OpsScene& scene = rig.editor.scene;
     World& world = rig.editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, rig.editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, rig.editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
 
     // 병합 예약은 없지만 첫 Tick이 두 proxy의 자료를 만든다.
@@ -142,7 +143,8 @@ TEST(TerrainEditor_MergeRenderResendsAfterUndoAndRegionSync) {
     OpsScene& scene = rig.editor.scene;
     World& world = rig.editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, rig.editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, rig.editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     REQUIRE(rig.Tick(merge));
 
@@ -169,7 +171,8 @@ TEST(TerrainEditor_MergeRenderPaintsWeightmaps) {
     OpsScene& scene = rig.editor.scene;
     World& world = rig.editor.GetWorld();
     OpsPaintTable paint;
-    TerrainEditorMerge merge(world, rig.editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, rig.editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     REQUIRE(rig.Tick(merge));
     REQUIRE(rig.scene.componentCount == 2 && rig.scene.textureCount == 2);
@@ -239,7 +242,8 @@ TEST(TerrainEditor_MergeRenderFailureWaits) {
     World& world = rig.editor.GetWorld();
     TerrainWorldSubsystem& subsystem = scene.Subsystem();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, rig.editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, rig.editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     REQUIRE(rig.Tick(merge));
 

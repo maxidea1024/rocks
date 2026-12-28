@@ -347,7 +347,8 @@ inline constexpr MaterialPinDefinition TestChoosePins[] = {
 inline constexpr MaterialPinDefinition TestCheckerPins[] = {
     MaterialOutput("Result", MaterialPinType::Float1, "Result"),
 };
-inline constexpr MaterialNodeDefinition TestNodes[] = {
+// constexpr가 아니다: 모듈을 DLL로 나누면 다른 모듈의 Schema 주소가 상수식이 아니다.
+inline const MaterialNodeDefinition TestNodes[] = {
     MaterialNode(WeightedBlendType)
         .Properties(&GeneratedType<Constant4Properties>::Schema)
         .Pins(TestResultPins)
@@ -367,7 +368,7 @@ inline constexpr MaterialPinDefinition TestGlowPins[] = {
     MaterialInput("Strength", MaterialPinType::Float1, "Strength", {}, MaterialPinFlags::HideValue),
     MaterialInput("Shift", MaterialPinType::Float2, "Shift", {}, MaterialPinFlags::HideValue),
 };
-inline constexpr MaterialNodeDefinition TestWeightsNode =
+inline const MaterialNodeDefinition TestWeightsNode =
     MaterialNode(WeightsOutputType)
         .Properties(&GeneratedType<LayerStackDefaults>::Schema)
         .DynamicPins(&WeightsOutputPins)
@@ -376,7 +377,7 @@ inline constexpr MaterialNodeDefinition TestGlowNode =
     MaterialNode(GlowOutputType)
         .Pins(TestGlowPins)
         .Menu("Glow Output", "Test", "", "Outputs a glow color.");
-inline constexpr MaterialNodeDefinition TestOutputNodes[] = {TestWeightsNode, TestGlowNode};
+inline const MaterialNodeDefinition TestOutputNodes[] = {TestWeightsNode, TestGlowNode};
 inline constexpr MaterialCustomOutputInput TestGlowInputs[] = {
     MaterialRequiredOutputInput("Color", 3),
     MaterialOutputInput("Strength", 1, 1.0f),

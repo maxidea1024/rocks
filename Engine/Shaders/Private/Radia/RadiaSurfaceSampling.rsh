@@ -4,6 +4,8 @@
 // include하기 전에 ViewConstants와 RadiaSceneCommon.rsh의 버퍼 다섯, 아래 둘을 선언해야 한다(짝 샘플러는 point clamp):
 //   Texture2D<float4> radiaSurfaceDepth;    카드 깊이
 //   Texture2D<float4> radiaSurfaceValues;   읽을 atlas — 무엇인지는 부르는 쪽이 정하고 encoding으로 알린다
+// 두 atlas를 읽는 셰이더는 둘째의 이름을 매크로 RADIA_SURFACE_SECOND_VALUES로 정하고 encoding RadiaSurfaceSecond로 읽는다. 둘째의
+// 짝 샘플러의 이름은 RADIA_SURFACE_SECOND_VALUES_SAMPLER로 정한다(point clamp). 값은 그대로 쓴다.
 //
 // 위치는 카메라에 상대적인 world(cm)다.
 //
@@ -25,6 +27,7 @@ static const uint RadiaSurfaceLinear = 0u;
 static const uint RadiaSurfaceAlbedo = 1u;
 static const uint RadiaSurfaceNormal = 2u;
 static const uint RadiaSurfaceCardColor = 3u;
+static const uint RadiaSurfaceSecond = 4u;
 
 // 거의 양면인 메시는 표면의 자리가 흔들리므로 치우침(cm)을 늘린다.
 static const float RadiaTwoSidedBias = 50.0;
@@ -90,6 +93,23 @@ float3 DecodeRadiaSurfaceValue(RadiaCardData card, uint encoding, float3 value) 
     return decoded;
 }
 
+// 이웃 texel 넷의 색을 Gather의 순서로 낸다.
+void GatherRadiaSurfaceValues(float2 atlasUv, uint encoding, out float4 red, out float4 green, out float4 blue) {
+#if defined(RADIA_SURFACE_SECOND_VALUES)
+    [branch]
+    if (encoding == RadiaSurfaceSecond) {
+        red = RADIA_SURFACE_SECOND_VALUES.GatherRed(RADIA_SURFACE_SECOND_VALUES_SAMPLER, atlasUv);
+        green = RADIA_SURFACE_SECOND_VALUES.GatherGreen(RADIA_SURFACE_SECOND_VALUES_SAMPLER, atlasUv);
+        blue = RADIA_SURFACE_SECOND_VALUES.GatherBlue(RADIA_SURFACE_SECOND_VALUES_SAMPLER, atlasUv);
+    } else
+#endif
+    {
+        red = radiaSurfaceValues.GatherRed(radiaSurfaceValuesSampler, atlasUv);
+        green = radiaSurfaceValues.GatherGreen(radiaSurfaceValuesSampler, atlasUv);
+        blue = radiaSurfaceValues.GatherBlue(radiaSurfaceValuesSampler, atlasUv);
+    }
+}
+
 // 카드 하나를 더한다. position은 카드 평면 공간의 맞은 자리, facing은 카드가 보는 쪽의 법선 성분(양수)이다.
 void AddRadiaCard(inout RadiaSurfaceSum sum, RadiaCardData card, uint cardIndex, float3 position, float facing,
                   float bias, RadiaSurfaceSampling sampling) {
@@ -117,9 +137,10 @@ void AddRadiaCard(inout RadiaSurfaceSum sum, RadiaCardData card, uint cardIndex,
                 value = RadiaCardColor(cardIndex, location.atlasUv * sampling.atlasSize) *
                         dot(weights, float4(1.0, 1.0, 1.0, 1.0));
             } else {
-                const float4 red = radiaSurfaceValues.GatherRed(radiaSurfaceValuesSampler, location.atlasUv);
-                const float4 green = radiaSurfaceValues.GatherGreen(radiaSurfaceValuesSampler, location.atlasUv);
-                const float4 blue = radiaSurfaceValues.GatherBlue(radiaSurfaceValuesSampler, location.atlasUv);
+                float4 red;
+                float4 green;
+                float4 blue;
+                GatherRadiaSurfaceValues(location.atlasUv, sampling.encoding, red, green, blue);
                 [unroll]
                 for (uint index = 0u; index < 4u; ++index) {
                     value += DecodeRadiaSurfaceValue(card, sampling.encoding,

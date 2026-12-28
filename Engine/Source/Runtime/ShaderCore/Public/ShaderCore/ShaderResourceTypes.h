@@ -88,6 +88,11 @@ struct ShaderStructuredBuffer {};
 
 struct ShaderByteAddressBuffer {};
 
+// 광선 추적 장면(TLAS) 서술자다(HLSL RaytracingAccelerationStructure — Docs/Design/RayScene 3장).
+// 원소가 없고 읽기만 한다. 이 자원을 읽는 셰이더 타입은 requiredFeatures에 ShaderFeatureRayQuery를
+// 넣는다. 예: GraphBufferSrvParameter<shader::ShaderAccelerationStructure> rayScene;
+struct ShaderAccelerationStructure {};
+
 // UAV 서술자다(HLSL RWTexture2D·RWTexture2DArray·RWTexture3D·RWBuffer — 형식 지정,
 // RWStructuredBuffer·RWByteAddressBuffer).
 template <class Element, class Format>

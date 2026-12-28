@@ -36,6 +36,9 @@ namespace {
 // 속성 에셋 참조 선언이다(Docs/Design/MaterialSystem 19.4.3절 "참조 선언", Renderer 32.6.5절).
 constexpr MaterialAssetReferenceField SubsurfaceProfileReference[] = {
     {"subsurfaceProfile", MaterialAssetReferenceRole::SubsurfaceProfile}};
+constexpr MaterialAssetReferenceField SlabProfileReferences[] = {
+    {"subsurfaceProfile", MaterialAssetReferenceRole::SubsurfaceProfile},
+    {"specularProfile", MaterialAssetReferenceRole::SpecularProfile}};
 constexpr MaterialAssetReferenceField ToonProfileReference[] = {
     {"toonProfile", MaterialAssetReferenceRole::ToonProfile}};
 
@@ -374,7 +377,7 @@ constexpr MaterialPinDefinition HairColorPins[] = {
 constexpr MaterialNodeDefinition SurfaceDefinitions[] = {
     MaterialNode("Material.SurfaceSlab")
         .Properties(&GeneratedType<SurfaceSlabProperties>::Schema)
-        .AssetReferences(SubsurfaceProfileReference)
+        .AssetReferences(SlabProfileReferences)
         .Pins(SurfaceSlabPins)
         .Menu("Surface Slab", "Surface", "SubstrateSlabBSDF", "Surface Slab."),
     MaterialNode("Material.SurfaceSimpleClearCoat")

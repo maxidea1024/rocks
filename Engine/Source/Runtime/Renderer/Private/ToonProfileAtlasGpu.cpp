@@ -242,7 +242,7 @@ Result<GraphTexture> AddToonProfileAtlas(RenderGraph& graph, PipelineCache& cach
                                          Span<const ToonProfileAtlasSource> sources,
                                          uint32 resolution) noexcept {
     if (sources.IsEmpty() || sources.Size() != table.RowCount() || resolution == 0 ||
-        resolution != ResolveToonProfileResolution(resolution) ||
+        resolution != ResolveProfileAtlasResolution(resolution) ||
         (opened != nullptr && opened->fillMap == nullptr)) {
         return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
     }

@@ -8,6 +8,8 @@
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialModule.h>
 #include <Material/MaterialReferenceTables.h>
+#include <Material/SpecularProfile.generated.h>
+#include <Material/SpecularProfile.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
 #include <Material/ToonProfile.generated.h>
@@ -19,8 +21,8 @@
 #include <Texture/Texture.h>
 #include <WorldIntegration/Materials/MaterialProfileTable.h>
 
-// 렌더 머티리얼 subsurface·toon profile 표 시험이다(Docs/Design/Renderer 32.6.12절 RS9b1b4a,
-// ToonShading 5절 — MaterialRenderCache가 쓰는 칸·override 풀기).
+// 렌더 머티리얼 profile 표 시험이다(Docs/Design/Renderer 32.6.12절 RS9b1b4a, ToonShading 5절,
+// LayeredSurface 12.3절 — MaterialRenderCache가 쓰는 칸·override 풀기).
 using namespace rocks;
 
 namespace material_profile_table_tests_file {
@@ -35,6 +37,8 @@ constexpr uint64 ProfileBId = 0x9a5;
 constexpr uint64 TextureId = 0x9a6;
 constexpr uint64 ToonAId = 0x9a7;
 constexpr uint64 ToonBId = 0x9a8;
+constexpr uint64 SpecularAId = 0x9a9;
+constexpr uint64 SpecularBId = 0x9aa;
 // profile마다 다른 평균 자유 경로 거리다(값 복사 확인).
 constexpr float ProfileADistance = 0.25f;
 constexpr float ProfileBDistance = 0.75f;
@@ -138,8 +142,10 @@ struct ProfileScene {
             return tables;
         }
 
-        return BuildMaterialProfileTable(source, access, owner.subsurfaceProfiles.View(),
-                                         owner.toonProfiles.View(), material, out);
+        const MaterialProfileHandles handles{owner.subsurfaceProfiles.View(),
+                                             owner.toonProfiles.View(),
+                                             owner.specularProfiles.View()};
+        return BuildMaterialProfileTable(source, access, handles, material, out);
     }
 
     // 루트에 toon profile 칸 A·B를, override 인스턴스에 B override를 더한다. A는 ramp가 비어 있고
@@ -182,9 +188,47 @@ struct ProfileScene {
                    });
     }
 
+    // 루트에 specular profile 칸 A·B를, override 인스턴스에 B override를 더한다. A는 곡선이 비어
+    // 있고 텍스처가 있다. B는 HalfVector이고 보는 쪽 곡선의 r에만 키가 있다.
+    bool MakeSpecular() noexcept {
+        ObjectRegistry& source = *env.source;
+        const ObjectAccessContext access = source.OwnerAccess();
+        specularA = MakeProfileAsset<SpecularProfile>(env, SpecularAId, packages[9]);
+        specularB = MakeProfileAsset<SpecularProfile>(env, SpecularBId, packages[10]);
+        return !specularA.IsNull() && !specularB.IsNull() &&
+               asset_test::WithBorrow<SpecularProfile>(
+                   source, specularA,
+                   [&](SpecularProfile& value) noexcept {
+                       return source.SetReference(access, specularA, value.texture, texture).IsOk();
+                   }) &&
+               asset_test::WithBorrow<SpecularProfile>(
+                   source, specularB,
+                   [](SpecularProfile& value) noexcept {
+                       value.format = SpecularProfileFormat::HalfVector;
+                       return value.viewColor.r.TryAddKey(0.0f, 0.0f).IsOk() &&
+                              value.viewColor.r.TryAddKey(1.0f, 1.0f).IsOk();
+                   }) &&
+               asset_test::WithBorrow<Material>(
+                   source, root,
+                   [&](Material& value) noexcept {
+                       return source.AddReference(access, root, value.specularProfiles, specularA)
+                                  .IsOk() &&
+                              source.AddReference(access, root, value.specularProfiles, specularB)
+                                  .IsOk();
+                   }) &&
+               asset_test::WithBorrow<MaterialInstance>(
+                   source, overrideInstance, [&](MaterialInstance& value) noexcept {
+                       value.overrideSpecularProfile = true;
+                       return source
+                           .SetReference(access, overrideInstance, value.specularProfileOverride,
+                                         specularB)
+                           .IsOk();
+                   });
+    }
+
     asset_test::AssetEnv& env;
     SystemAllocator allocator;
-    RootRef<Object> packages[9];
+    RootRef<Object> packages[11];
     ObjectHandle root;
     ObjectHandle overrideInstance;
     ObjectHandle inheritInstance;
@@ -194,6 +238,8 @@ struct ProfileScene {
     ObjectHandle texture;
     ObjectHandle toonA;
     ObjectHandle toonB;
+    ObjectHandle specularA;
+    ObjectHandle specularB;
 };
 
 // 루트는 칸 A·B(값 복사)이고 override가 없다. override 인스턴스는 칸이 그대로이고 override가 B다.
@@ -243,23 +289,23 @@ TEST(WorldIntegration_MaterialProfileTableRejectsBrokenSlots) {
     REQUIRE(table.assets.Size() == 2 && !table.overrideProfile.IsNull());
 
     const ObjectHandle nullSlot[2] = {scene.profileA, ObjectHandle{}};
+    MaterialProfileHandles handles;
+    handles.subsurfaceProfiles = nullSlot;
     auto missing =
-        BuildMaterialProfileTable(source, access, Span<const ObjectHandle>(nullSlot, 2),
-                                  Span<const ObjectHandle>(), scene.overrideInstance, table);
+        BuildMaterialProfileTable(source, access, handles, scene.overrideInstance, table);
     REQUIRE(!missing);
     CHECK(missing.Error() == ErrorCode::NotFound);
     CHECK(table.assets.IsEmpty() && table.settings.IsEmpty() && table.overrideProfile.IsNull());
 
     const ObjectHandle wrongType[1] = {scene.texture};
-    auto wrong = BuildMaterialProfileTable(source, access, Span<const ObjectHandle>(wrongType, 1),
-                                           Span<const ObjectHandle>(), scene.root, table);
+    handles.subsurfaceProfiles = wrongType;
+    auto wrong = BuildMaterialProfileTable(source, access, handles, scene.root, table);
     CHECK(!wrong);
     CHECK(table.assets.IsEmpty());
 
     // 칸이 없는 머티리얼도 override는 푼다(override 인스턴스).
-    auto empty =
-        BuildMaterialProfileTable(source, access, Span<const ObjectHandle>(),
-                                  Span<const ObjectHandle>(), scene.overrideInstance, table);
+    auto empty = BuildMaterialProfileTable(source, access, MaterialProfileHandles{},
+                                           scene.overrideInstance, table);
     REQUIRE(empty);
     CHECK(table.assets.IsEmpty());
     CHECK(table.overrideProfile == asset_test::FixedId(ProfileBId));
@@ -330,13 +376,72 @@ TEST(WorldIntegration_MaterialProfileTableToonProfiles) {
     // null 칸은 NotFound이고 앞서 채운 표를 지운다.
     ObjectRegistry& source = *env.source;
     const ObjectHandle nullSlot[2] = {scene.toonA, ObjectHandle{}};
-    auto missing = BuildMaterialProfileTable(
-        source, source.OwnerAccess(), Span<const ObjectHandle>(),
-        Span<const ObjectHandle>(nullSlot, 2), scene.overrideInstance, table);
+    MaterialProfileHandles handles;
+    handles.toonProfiles = nullSlot;
+    auto missing = BuildMaterialProfileTable(source, source.OwnerAccess(), handles,
+                                             scene.overrideInstance, table);
     REQUIRE(!missing);
     CHECK(missing.Error() == ErrorCode::NotFound);
     CHECK(table.toonAssets.IsEmpty() && table.toonProfiles.IsEmpty());
     CHECK(table.toonOverride.IsNull() && !table.toonOverrideProfile);
+}
+
+// specular profile도 같은 규칙이다. 키가 없는 곡선은 흰색이고, 키가 하나라도 있으면 커브 값(키가
+// 없는 채널은 0)을 쓴다.
+TEST(WorldIntegration_MaterialProfileTableSpecularProfiles) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ProfileScene scene(env);
+    REQUIRE(scene.Make() && scene.MakeSpecular());
+    MaterialProfileTable table(scene.allocator);
+
+    REQUIRE(scene.Build(scene.root, table));
+    REQUIRE(table.specularAssets.Size() == 2 && table.specularProfiles.Size() == 2);
+    CHECK(table.specularAssets[0] == asset_test::FixedId(SpecularAId));
+    CHECK(table.specularAssets[1] == asset_test::FixedId(SpecularBId));
+    CHECK(table.specularOverride.IsNull() && !table.specularOverrideProfile);
+    REQUIRE(table.specularProfiles[0] && table.specularProfiles[1]);
+    const SpecularProfileRenderData& a = *table.specularProfiles[0];
+    const SpecularProfileRenderData& b = *table.specularProfiles[1];
+    CHECK(!a.halfVector && b.halfVector);
+    CHECK(a.textureAsset == asset_test::FixedId(TextureId));
+    CHECK(a.texture.texture.IsNull());
+    CHECK(b.textureAsset.IsNull());
+
+    constexpr uint32 Samples = render::RenderSpecularProfileSamples;
+    constexpr float Tolerance = 1.0e-5f;
+    const render::RenderSpecularProfileSample white;
+    bool defaults = true;
+    bool keyed = true;
+    for (uint32 index = 0; index < Samples; ++index) {
+        const float position = static_cast<float>(index) / static_cast<float>(Samples - 1);
+        const render::RenderSpecularProfileSample& sample = b.curves[index];
+        defaults = defaults && a.curves[index] == white;
+        keyed = keyed && math::Abs(sample.view[0] - position) <= Tolerance &&
+                sample.view[1] == 0.0f && sample.light[0] == 1.0f && sample.light[2] == 1.0f;
+    }
+
+    CHECK(defaults);
+    CHECK(keyed);
+
+    REQUIRE(scene.Build(scene.overrideInstance, table));
+    CHECK(table.specularAssets.Size() == 2);
+    CHECK(table.specularOverride == asset_test::FixedId(SpecularBId));
+    REQUIRE(table.specularOverrideProfile);
+    CHECK(table.specularOverrideProfile->halfVector);
+
+    // null 칸은 NotFound이고 앞서 채운 표를 지운다.
+    ObjectRegistry& source = *env.source;
+    const ObjectHandle nullSlot[2] = {scene.specularA, ObjectHandle{}};
+    MaterialProfileHandles handles;
+    handles.specularProfiles = nullSlot;
+    auto missing = BuildMaterialProfileTable(source, source.OwnerAccess(), handles,
+                                             scene.overrideInstance, table);
+    REQUIRE(!missing);
+    CHECK(missing.Error() == ErrorCode::NotFound);
+    CHECK(table.specularAssets.IsEmpty() && table.specularProfiles.IsEmpty());
+    CHECK(table.specularOverride.IsNull() && !table.specularOverrideProfile);
 }
 
 } // namespace material_profile_table_tests_file

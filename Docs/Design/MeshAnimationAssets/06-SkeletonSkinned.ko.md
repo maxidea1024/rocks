@@ -115,7 +115,7 @@ MA5a 구현(`Mesh`의 `SkinnedMeshBuildSettings`, `MeshTools`의 스킨 빌드) 
 8. **용접 비교의 스킨 항목.** 같은 원본 정점의 두 코너는 영향·morph 위치 변화량이 늘 같으므로 `MorphNormal-` 값만 비교한다. 다른 원본 정점이면 줄인 16비트 영향(기본·프로필 모두)과 모든 morph target의 위치 변화량(비트 단위), `MorphNormal-` 값을 비교한다. UE는 영향만 비교해 위치가 겹치는 서로 다른 정점의 morph 변화량이 다르면 하나를 잃는다 — Rocks는 손실을 막는다. 아래 10의 재계산 법선 변화량은 용접 뒤에 정해지므로 비교하지 않는다(렌더 정점을 만든 코너의 값을 쓴다).
 9. **가중치 프로필도 빌드한다.** `SkinWeights-<profile>`마다 같은 규칙으로 줄여 렌더 정점별 영향을 만든다. UE는 대체 가중치를 렌더 정점의 원본 점에서 가져오고 용접에는 넣지 않는다(LODUtilities.cpp `GenerateImportedSkinWeightProfileData`). bone map에 프로필 본을 넣는 것은 UE와 같다(`AlternateBoneIDs`).
 10. **쿠킹 칸과 가중치 부호화.** 정점당 칸 수는 렌더 정점의 (기본·프로필) 영향 수 최댓값이 4 이하면 `MeshCookedInfluencesLow`(4), 아니면 `MeshCookedInfluencesHigh`(8)다(UE 섹션 `MaxBoneInfluences`의 extra influence 판정과 같다 — 상한은 자르는 값이고 칸 수는 실제 최댓값의 올림). 빈 칸은 (0, 0)이다. `useHighPrecisionSkinWeights`면 16비트(합 65535) 그대로, 아니면 8비트로 `(w × 255 + 32767) / 65535`(반올림) 후 잔차(255 − 합, 음수일 수 있다)를 첫 영향(가장 큰 것, 같으면 본 번호가 작은 것)에 더하고 다시 정렬한다. UE는 8비트를 `w >> 8`로 잘라 합이 255보다 작아질 수 있다(SkinWeightVertexBuffer.cpp `SetBoneWeight`) — Rocks는 6.3절대로 합을 맞춘다. 반올림으로 0이 된 영향도 칸과 본을 유지한다.
-11. **bone map과 필요 본.** bone map은 렌더 정점이 쓰는 (기본·프로필) 영향 본의 정렬된 중복 없는 목록이다(빠진 삼각형만 쓰던 정점은 넣지 않는다). 필요 본 목록은 UE `CalculateRequiredBones`(제거 본이 없을 때)와 같이 메시 본 전체다 — 본 제거(`bonesToRemove`)는 보존 설정이라 MA5b 이후에 뺀다. 버린 대안: bone map + 조상(스킨에 안 쓰는 소켓·IK 본이 평가되지 않아 UE와 달라진다).
+11. **bone map과 필요 본.** bone map은 렌더 정점이 쓰는 (기본·프로필) 영향 본의 정렬된 중복 없는 목록이다(빠진 삼각형만 쓰던 정점은 넣지 않는다). 필요 본 목록은 UE `CalculateRequiredBones`(제거 본이 없을 때)와 같이 메시 본 전체다 — 본 제거(`bonesToRemove`)는 빌드 뒤에 한다(6.8.2절). 버린 대안: bone map + 조상(스킨에 안 쓰는 소켓·IK 본이 평가되지 않아 UE와 달라진다).
 12. **inverse-bind.** 본 번호 순으로 component[b] = local[b].ToMatrix() × component[부모](`Mat4d`, UE `CalculateInvRefMatrices`와 같은 곱 순서)를 만들고 `Mat4d::TryInverse`로 뒤집는다. UE는 float(`FMatrix44f`)로 저장하는데 그 변환은 쿠킹 패킹(MA5b) 몫이다. 행렬식이 0이라 역이 없으면(크기 0 축) `InvalidSkeletonData`·`SingularBindPose`(index = 본) 실패다 — UE는 경고만 남기고 쓸 수 없는 행렬을 둔다.
 13. **morph target.** `Morph-<이름>` 속성마다 하나(원본 속성 순서)이고 같은 이름(Name 비교 규칙)의 `MorphNormal-<이름>`을 짝으로 쓴다. 짝이 없는 `MorphNormal-`도 그 뒤에 위치 변화량 0인 target으로 둔다. 렌더 정점 번호 오름차순으로 Δp = 그 정점을 만든 코너의 원본 정점 변화량, Δn = 같은 코너의 `MorphNormal-` 값이다. `MorphNormal-`이 없으면 UE처럼 법선을 다시 계산한다: Δp가 0이 아닌 정점을 옮긴 위치로, 그 정점을 쓰는 삼각형의 세 정점에 붙은 코너 법선만 0으로 두고 5.2절 3·5단계(법선만, 같은 가중 설정)를 다시 돌려 Δn = (새 법선의 렌더 정규화) − (렌더 법선)이다. UE는 한 고리 더 넓게 0으로 두고(바뀌지 않은 면만 쓰는 코너까지) 원본 점 하나의 법선을 모든 렌더 정점에 쓰는데, Rocks는 실제로 바뀌는 코너만 다시 계산하고 렌더 정점마다 자기 코너 값을 쓴다. 담는 조건은 UE `ComputeMorphDeltas`와 같다: |Δp|² > `morphThresholdPosition`² 이거나, 법선을 추적하는 경우(`MorphNormal-`이 있거나 `recomputeNormals`) |Δn|² > `MorphNormalDeltaThresholdSquared`(0.01). 변화량이 하나도 없는 target도 빈 목록으로 남는다. morph 속성 값은 3.3절 정리 대상이 아니므로 비유한 항목은 0으로 보고 속성마다 `NonFiniteAttribute`(issue `NonFiniteMorph`, count = 항목 수) 경고를 낸다.
 14. **경고 순서.** 값 정리(NonFiniteAttribute·UvOutOfRange·NonNormalizedWeights) → `UnsupportedSetting`(필드 순) → 가중치 속성 순(기본 먼저, 프로필은 원본 순서)으로 `MissingInfluences`·`InfluencesTrimmed` → morph target 순으로 `NonFiniteAttribute`(morph) → `MaterialSlotFallback`(묶음 순)이다.
@@ -182,7 +182,7 @@ MA5a 구현(`Mesh`의 `SkinnedMeshBuildSettings`, `MeshTools`의 스킨 빌드) 
 7. **구현에서 정한 점(착수 전 — 2026-11-25).**
    - 공용화(동작 불변): 정적 패킹의 PackWriter·stream 단계(위치 → tangent 기저 → UV → 색, index·섹션)를 MeshTools 내부 `MeshLodPacking.h`(`PackWriter`는 `MeshPackWriter.h`)로, 정적 처리기의 진단·섹션 선택·LOD 번호 옮기기·머리 stream 읽기·쓰기를 `MeshCookCommon.h`로 옮긴다. 경고 struct `StaticMeshCookWarning`은 `MeshCookWarning`(`MeshTools/MeshCookWarning.h`)으로 개명해 둘이 같이 쓴다.
    - 패킹 이름: `PackSkinnedMeshLod(built, settings, sections, lodMaterialMap, slotCount, colorFormat, profileNames, morphNames, bytes, lod)` — 프로필·morph 이름은 원본 속성 이름에서 접두(`SkinWeights-`·`Morph-`, 짝 없는 법선 target은 `MorphNormal-`)를 뗀 Name이다(처리기가 원본에서 만든다 — 패킹은 순수 함수). 영향 칸은 `built.influencesPerVertex`, 번호는 bone map 위치(`UByte4` 256개 이하·아니면 `UShort4` — 정점마다 칸 순서로 원소 1·2개), 가중치는 `built.weightTotal`이 255면 `UByte4Unorm`, 아니면 `UShort4Unorm`. morph 항목은 (정점 uint32, Δp xyz·0 `Half4`, Δn xyz·0 `Half4`) — Core `Float16` RNE. 섹션 materialIndex는 섹션 번호 i < `lodMaterialMap` 길이이고 값이 [0, `slotCount`)이면 그 값이다(UE `LODMaterialMap` — 섹션 번호 기준, `IsValidMaterialIndex`일 때만 덮어쓴다. −1·범위 밖·음수는 오류가 아니고 그대로 둔다 — 리뷰 반영 2026-11-26). 패킹은 좁은 형식으로 자르기 전에 입력을 본다: `weightTotal` ∈ {255, 65535}, 영향 번호 < bone map 크기, 가중치 ≤ `weightTotal`(위반 InvalidArgument).
-   - 처리기: 입력 선택은 정적과 같은 규칙이고 생성 판정은 `IsSkeletalMeshLodGenerated(lod, 원본 번호)`다. 원본이 없으면 그 LOD를 빼고 `UnsupportedSetting` 경고, 생성인데 baked가 없으면 축소 없이 원본으로 빌드하고 같은 경고다. 화면 크기는 LOD의 `screenSize`를 프로파일로 푼 값(자동 계산 없음), `lodHysteresis`는 그대로, `minLod`는 프로파일로 풀어 쿠킹 LOD 번호로 옮기고 자른다. 빌드 전 `ValidateBoneHierarchy(bones)` 위반은 `InvalidSkeletonData`(detail = 본). inverse-bind는 쿠킹 LOD 0의 빌드 결과(본 계층만의 함수라 LOD마다 같다 — 6.5절 12)를 float로 바꿔 쓴다. 적중이면 원본을 읽지 않으므로 inverse-bind도 너겟 값에 둔다(part 0 머리 다음 값 — 비지 않는 메시는 늘 있다). 장치 없는 프로파일도 inverse-bind를 쓴다(서버의 본 계산). 원본 LOD가 하나도 없는 빈 메시도 정적과 같다(5.5.2절 5 — 쿠킹 LOD 0개, `EmptyMesh` 경고 하나). 본은 그대로 쓰고, inverse-bind는 LOD 0 빌드의 결과라 0 byte이며 `inverseBindMatrices`는 빈 참조다. 천 데이터만 있어도 쿠킹된다(`lodMap`이 비어 있다). 런타임에서 본도 렌더 LOD도 없는 메시(막 만든 에셋)는 스켈레톤이 없어도 본 0개인 사본으로 로드되고 경고가 없다. 이때 physics asset은 읽지 않는다(붙일 본이 없다). 본이 있으면 전처럼 스켈레톤이 필요하다.
+   - 처리기: 입력 선택은 정적과 같은 규칙이고 생성 판정은 `IsSkeletalMeshLodGenerated(lod, 원본 번호)`다. 원본이 없으면 그 LOD를 빼고 `UnsupportedSetting` 경고, 생성인데 baked가 없으면 기준 LOD를 줄여 만든다(개정 55 — 6.8.3절). 화면 크기는 LOD의 `screenSize`를 프로파일로 푼 값(자동 계산 없음), `lodHysteresis`는 그대로, `minLod`는 프로파일로 풀어 쿠킹 LOD 번호로 옮기고 자른다. 빌드 전 `ValidateBoneHierarchy(bones)` 위반은 `InvalidSkeletonData`(detail = 본). inverse-bind는 쿠킹 LOD 0의 빌드 결과(본 계층만의 함수라 LOD마다 같다 — 6.5절 12)를 float로 바꿔 쓴다. 적중이면 원본을 읽지 않으므로 inverse-bind도 너겟 값에 둔다(part 0 머리 다음 값 — 비지 않는 메시는 늘 있다). 장치 없는 프로파일도 inverse-bind를 쓴다(서버의 본 계산). 원본 LOD가 하나도 없는 빈 메시도 정적과 같다(5.5.2절 5 — 쿠킹 LOD 0개, `EmptyMesh` 경고 하나). 본은 그대로 쓰고, inverse-bind는 LOD 0 빌드의 결과라 0 byte이며 `inverseBindMatrices`는 빈 참조다. 천 데이터만 있어도 쿠킹된다(`lodMap`이 비어 있다). 런타임에서 본도 렌더 LOD도 없는 메시(막 만든 에셋)는 스켈레톤이 없어도 본 0개인 사본으로 로드되고 경고가 없다. 이때 physics asset은 읽지 않는다(붙일 본이 없다). 본이 있으면 전처럼 스켈레톤이 필요하다.
    - 너겟 값: part 0 = 머리(형식 버전 `SkeletalMeshNuggetHeaderVersion`, 정적 머리 항목 + LOD마다 `lodHysteresis`는 빼고(너겟 밖 값) 영향 칸·영향 stream 둘·bone map·필요 본·프로필(이름 원문·stream 둘)·morph(이름 원문·항목 수·stream)), part 1 = inverse-bind byte, part 2.. = LOD 덩어리(장치가 있을 때). 이름은 원문 UTF-8로 두고 읽을 때 intern한다. 적중 검증은 머리 읽기 + `ValidateSkeletalMeshRenderData` + LOD마다 `ValidateSkinnedRenderLodBulk`다.
    - 너겟 키: 정적 키 항목(`StaticMeshBuildVersion` 포함 — 정적 빌드·패킹 단계를 함께 쓴다, 유효 빌드 설정은 `SkinnedMeshBuildSettings` 리플렉션 값) + `SkinnedMeshBuildVersion` + 메시 본(본마다 이름 원문·부모·pose 비트) + LOD마다 `lodMaterialMap`. 스켈레톤은 넣지 않는다(3).
    - 구현에서 더 정한 점(2026-11-26): 처리기 공용 단계를 넓혀 머리의 bounds·경고·LOD 앞부분(정점 수 ~ 색)·뒷부분(index 형식 ~ 섹션) 쓰기·읽기, 원본 정체성·섹션 정보 키, 슬롯 이름, 섹션 고르기, 경고 보고 순서, Put도 `MeshCookCommon.h`로 옮겼다(정적 머리 byte·키는 그대로). 머리 함수는 `WriteSkeletalMeshNuggetHeader(renderData, warnings, names, out)`·`ReadSkeletalMeshNuggetHeader(bytes, names, out, warnings)`이고(이름 원문 — Name pool이 필요하다), 스킨 칸은 색 다음에 영향 칸 수·영향 stream 둘, 섹션 다음에 bone map·필요 본·프로필·morph다. 머리 상한은 bone map·필요 본 `MeshMaxBones`, 프로필·morph 65535개다. 처리기는 원본 LOD 수 상한 `SkeletalMeshMaxLods`(넘으면 `InvalidSetting`)를 보고, 본 계층 검사는 적중에서도 한다(쿠킹 패키지가 본을 담는다). 적중 판정은 part 수(2 + 장치면 LOD 수)·inverse-bind byte = 본 수 × 64·머리 읽기·검증 둘이다. bulk 정렬은 처리기 하한 하나(`SkeletalMeshStreamingBulkAlignment` 4 KiB — 기본 쓰기는 정렬 하나만 받고, inverse-bind의 16 byte 요구도 맞는다)이고 순서는 LOD 덩어리 → inverse-bind다. 장치 없는 프로파일의 프로필·morph는 이름만 남는다(stream 비움, `deltaCount` 0). 패킹 실패는 진단 None·detail = 쿠킹 LOD, 머리 상한 초과는 `InvalidSetting`이다. 6의 "스켈레톤 변경이 너겟 키에 들지 않음"은 키가 스켈레톤을 읽지 않는 구조로 지키고, 시험은 스켈레톤 참조를 만드는 MA5b3 때 더한다.
@@ -208,3 +208,104 @@ MA5a 구현(`Mesh`의 `SkinnedMeshBuildSettings`, `MeshTools`의 스킨 빌드) 
    - 새 진단 코드: Warning `ClothLodMapTrimmed`(이 절·Unreal 교환 20.2절 3), Warning `ClothPhysicsAssetMissing`(Unreal 교환 20.2절 2).
    - 시험: 천 둘·바인딩 둘 임포트 뒤 값·칠한 map·physics asset 참조, 검증 위반 넷(null `data`·이름 중복·LOD 표 길이·바인딩 `clothLod` 어긋남 — 코드·`meshFailure`, 저장 전이라 메시가 그대로), 없는 physics asset id(`MissingDependency`류 — `OpenAsset` 실패 그대로), 재임포트 보존(LOD 수 같음·늘어남·줄어듦 — 줄 때 경고 하나, 바인딩 옮김, 본 번호 다시 찾기 — 어긋난 번호·없는 이름은 0·기준 본), `replaceSettingsOnReimport` 참이면 명세 값으로 바뀜, 천 없는 명세로 다시 임포트하면(교체) 천이 빈다.
 
+### 6.8 MA9 — 스킨 메시 LOD 축소와 본 제거(개정 55)
+
+UE의 기본 스킨 축소기(`SkeletalMeshReductionPlugin.cpp`, 약어 SR)와 본 제거(`MeshBoneReduction.cpp`, 약어 BR)에 대응한다. 줄이는 알고리즘은 정적 메시와 같은 `SimplifyMesh`(5.7절)다.
+
+| 단계 | 내용 |
+|---|---|
+| MA9a | `ReduceSkinnedMeshLod`: 빌드 결과를 줄인다(6.8.1절). 정적 축소기와 함께 쓰는 부분을 MeshTools 안쪽 파일로 옮긴다 |
+| MA9b | `RemoveSkinnedMeshBones`: LOD에서 본을 뺀다(6.8.2절) |
+| MA9c | 쿠킹·천 편집·섹션 정보·LOD 임포트가 줄인 LOD를 쓴다(6.8.3절) |
+| MA9d | 런타임이 물리 body, 천 충돌체, 따라가는 천의 본을 필요 본에 더한다(6.8.6절) |
+
+편집 화면은 [메시 편집기](../MeshEditor/README.ko.md) 19장이다.
+
+#### 6.8.1 축소 — `ReduceSkinnedMeshLod`
+
+`SkinnedMeshBuildResult` 하나를 받아 줄인 결과를 만든다(`MeshTools/SkinnedMeshReduction.h`).
+
+1. **섹션 고르기.** 부르는 쪽이 준 "빼는 섹션"의 삼각형을 먼저 뺀다. 섹션 번호는 남고 삼각형이 0이 된다(5.7.1절과 같다).
+2. **목표**(SR 1033행 `SimplifyMesh`). 수는 남은 섹션의 것이다.
+
+   | 종료 기준 | 삼각형 목표 | 정점 목표 |
+   |---|---|---|
+   | Triangles | `min(ceil(수 × percentTriangles), maxTrianglesFromPercent)` | 없음 |
+   | Vertices | 없음 | `min(ceil(수 × percentVertices), maxVerticesFromPercent)` |
+   | TrianglesOrVertices | `ceil(수 × percentTriangles)` | `ceil(수 × percentVertices)` |
+   | AbsoluteTriangles | `maxTriangles` | 없음 |
+   | AbsoluteVertices | 없음 | `maxVertices` |
+   | AbsoluteTrianglesOrVertices | `maxTriangles` | `maxVertices` |
+
+   - 하한은 삼각형 4, 정점 6이다.
+   - 목표가 둘이면 **먼저 닿는 쪽에서 멈춘다**(SR `FSimplifierTerminator`). 정적 메시의 Any는 둘 다 맞을 때까지 줄이므로 뜻이 다르다.
+   - 축소기는 삼각형 수로만 멈춘다. 정점 목표는 5.7.1절 5처럼 삼각형 목표를 낮춰 가며 맞춘다. 목표가 둘이면 삼각형 목표로 먼저 줄여 보고, 정점이 정점 목표보다 적어졌으면 정점 목표만으로 다시 줄인다.
+3. **속성.** 법선·tangent·색·UV의 가중치는 5.7.1절 3과 같다(UE도 두 축소기가 같은 값을 쓴다). 여기에 본 영향이 더해진다.
+   - UE는 본마다 가중치 값 하나를 속성으로 두고 0.25를 곱한다. 축소기의 속성 수에는 상한(32)이 있어 본마다 둘 수 없다. 그래서 본마다 서로 다른 단위 방향을 하나씩 정하고, 영향 가중치로 섞은 벡터(값 3개)를 속성으로 쓴다. 가중치는 0.25다. 영향이 같으면 벡터가 같고, 영향이 많이 다르면 벡터도 멀다.
+   - 방향은 메시 본 번호만으로 정한다(황금비 수열 — 이웃한 번호가 멀리 떨어진다). 나란한 본도 구별된다.
+4. **영향은 새로 섞지 않는다.** 남은 정점은 줄이기 전 정점 하나에서 온 것이고, 그 정점의 영향·가중치 프로필·morph 값을 그대로 가진다. UE는 접힌 두 정점의 가중치를 섞는다. 섞으면 원래 없던 본 조합이 생기고 뒤에 다시 잘라야 한다. 위치와 속성이 같아도 morph 값이 다른 정점은 합치지 않는다(`remapMorphTargets`가 참일 때 — 다문 입술의 위아래가 따로 움직인다).
+5. **설정의 효과.**
+
+   | 설정 | 효과 |
+   |---|---|
+   | `maxBonesPerVertex` | 정점당 영향을 이 수로 줄이고(1–8로 자른다) 합을 다시 맞춘다. 기본값은 4다. 모양을 줄이지 않는 LOD에도 적용한다(SR 1826행) |
+   | `mergeCoincidentVertexBones` | 위치가 같은 정점(UV 경계 따위)은 첫 정점의 영향을 함께 쓴다. 움직일 때 틈이 벌어지지 않는다 |
+   | `enforceBoneBoundaries` | 가장 큰 영향의 본이 다른 부분 사이의 경계를 머티리얼 경계처럼 지킨다. 삼각형은 세 꼭짓점의 그 본 가운데 많은 쪽에 든다 |
+   | `lockEdges` | 열린 모서리의 정점을 움직이지도 없애지도 않는다 |
+   | `lockColorBoundaries` | 색이 다른 두 정점을 잇는 모서리와, 한 위치에 색이 여럿인 정점을 잠근다. 색의 거리가 0.001을 넘으면 다르다 |
+   | `remapMorphTargets` | 참이면 남은 정점의 morph 값을 가져온다. 거짓이면 이 LOD에 morph target이 없다(UE `ClearGeneratedMorphTarget`) |
+   | `bonesToPrioritize`, `weightOfPrioritization` | 가장 큰 영향이 이 본들인 정점을 늦게 없앤다. 다른 부분의 오차가 이 값(cm)에 이를 때까지 이 정점들을 잠그고 줄인다. 그래도 목표에 못 미치면 풀고 이어서 줄인다. 0이면 효과가 없다 |
+
+6. **마무리.** 5.7.1절 6과 같다. bone map은 남은 정점이 쓰는 본만으로 다시 만들고, 정점당 칸 수(4·8)도 다시 정한다. 가중치의 합(255·65535)은 기준과 같다. 필요 본과 inverse-bind는 기준의 것이다.
+7. **줄이지 않는 때.** 목표가 지금 수 이상이면 모양은 기준의 사본이고 오차는 0이다. 빼는 섹션, 정점당 영향 수, morph 규칙은 그대로 적용한다. 같은 위치의 영향 통일은 하지 않는다(기준의 정점 영향이 그대로 남는다). 모든 삼각형이 없어지는 결과가 나와도 사본을 쓴다.
+8. **떨어진 조각.** 축소기는 오차보다 작은 외딴 조각을 통째로 없앤다. 이 단계는 잠근 정점도 없애므로 `lockEdges`나 `lockColorBoundaries`를 켰거나 우선 본을 잠근 동안에는 하지 않는다.
+
+#### 6.8.2 본 제거 — `RemoveSkinnedMeshBones`
+
+`bonesToRemove`는 그 LOD에서 계산하지 않을 본이다. 줄이지 않은 LOD에도 적용한다(`SkeletalMeshBuilder.cpp` 542행).
+
+1. 적은 본의 자식도 모두 뺀다. 루트 본은 빼지 않는다. 메시에 없는 이름은 건너뛴다(BR 58행).
+2. 뺀 본의 영향은 남은 가장 가까운 조상으로 옮긴다. 같은 본이 되면 가중치를 더한다. 가중치 프로필도 같다. 축소보다 뒤에 한다.
+3. 필요 본에서 뺀 본을 지운다. 그 LOD에 묶인 천이 쓰는 본과 그 조상은 필요 본에 남긴다. 천이 본 행렬을 직접 읽기 때문이다([천 시뮬레이션](../ClothSimulation/08-CX2Cook.ko.md)).
+4. 앞 LOD를 줄이는 LOD는 기준의 결과(본을 뺀 뒤)에서 시작한다. 뺄 본 목록은 자기 것만 쓴다(UE와 같다). 그래서 기준이 뺀 본도 필요 본에는 다시 들어간다. 영향은 돌아오지 않는다.
+
+#### 6.8.3 쿠킹 LOD 입력
+
+생성 LOD(6.7.1절 4)이고 baked가 없으면 다음으로 만든다(SR 1930행 `ReduceSkeletalMesh`).
+
+1. **기준.** `reduction.baseLod`가 0 이상, 자기 번호 이하이면 그 LOD다. 자기 번호는 원본이 있을 때만 된다. 그 밖의 값은 LOD 0으로 바꾸고 `UnsupportedSetting` 경고다(UE도 경고하고 0을 쓴다). 원본 없는 LOD 0과 기준이 빠진 LOD는 빼고 같은 경고를 낸다.
+2. **무엇을 줄이는가.** 기준이 자기 자신이면 제 원본을 빌드해 줄인다. 앞 LOD면 그 LOD의 마지막 결과를 줄인다.
+3. **빼는 섹션**(SR 625행). 기준 LOD의 섹션 정보에서 `disabled`이거나, `generateUpToLodIndex`가 -1이 아니고 만드는 LOD 번호보다 작은 섹션이다. 이 두 값은 줄이는 LOD의 쿠킹 키에 넣는다.
+4. **섹션 정보.** 5.7.2절처럼 이 LOD의 섹션이 표에 모두 있으면 그것, 아니면 기준 LOD가 쓰는 것이다. 정적 메시와 같은 규칙을 쓰게 `SkeletalMeshSectionLod(mesh, lod)`를 둔다. `lodMaterialMap`은 자기 것만 쓴다.
+5. **천.** 줄인 섹션에도 그 LOD의 천 바인딩을 적용한다. 매핑은 줄인 정점으로 다시 계산한다. 바인딩한 섹션이 비었으면(빼는 섹션, 축소로 사라짐) 그 바인딩만 빼고 `UnsupportedSetting` 경고다. 줄이지 않는 LOD는 지금처럼 `InvalidSetting` 실패다.
+6. **morph.** 줄인 LOD의 morph 이름은 기준 원본에서 온다. `remapMorphTargets`가 거짓이면 없다.
+7. **천 편집.** 섹션에서 천을 만들 때(MeshEditor 5.2절) 줄인 LOD의 섹션도 쿠킹과 같은 방법으로 줄여 뽑는다. 천은 늘 16비트 가중치를 읽으므로, 쿠킹이 8비트면 남는 정점이 조금 다를 수 있다. 시뮬레이션 메시는 따로 저장되고 매핑은 쿠킹이 실제 정점으로 계산하므로 지장이 없다.
+8. **임포트.** 파일에서 넣은 LOD는 축소 비율을 1로 둔다(UE `InterchangeSkeletalMeshFactory.cpp` `AddLodInfo`, `FbxSkeletalMeshImport.cpp` 2031행). 축소 설정의 기본값은 절반으로 줄이는 것이라 그대로 두면 원본이 줄어든다. LOD의 원본을 바꿔 묶음의 차례가 달라지면, 그 LOD를 줄여 만드는 뒤 LOD의 섹션 정보·`lodMaterialMap`·천 바인딩도 묶음 이름을 따라 옮긴다. 섹션 정보를 이어받는 LOD는 계속 이어받는다. 정적 메시의 섹션 정보도 같다.
+9. **판.** `SkinnedMeshReductionVersion`을 두고 줄이는 LOD의 키에 축소 설정과 함께 넣는다. 처리기 버전을 올린다. 축소 없이 빌드하던 LOD의 `UnsupportedSetting` 경고는 없어진다.
+
+#### 6.8.4 UE와 다른 점
+
+1. 축소기가 다르므로 남는 정점은 UE와 같지 않다. 목표 수와 설정의 뜻은 같다.
+2. `volumeImportance`(부피 유지)와 `improveTrianglesForCloth`(기울기 계산의 옛 방식)는 UE 축소기의 내부 식을 고르는 값이라 결과에 효과가 없다. 저장·교환은 한다. 편집 화면에서는 숨긴다.
+3. UE의 우선 본 가중치는 단위가 없는 비용이고, Rocks는 cm다.
+4. UE는 삼각형이 없어진 섹션을 지우고 번호를 맞춰 넣는다. Rocks는 삼각형 0으로 남긴다.
+5. 우선 섹션(`SectionsToPrioritize`)과 본 제거 때의 pose 굽기(`BakePose`·`BakePoseOverride`)는 원본 LOD 필드가 없어 아직 하지 않는다.
+6. 모든 LOD는 필요한 만큼 앞 LOD부터 차례로 만든다. UE는 앞 LOD를 다시 줄이면 뒤 LOD를 따로 다시 만든다(`RegenerateDependentLODs`).
+
+#### 6.8.5 시험
+
+- `SkinnedMeshReduction_*`: 종료 기준 여섯의 목표와 하한, 둘 가운데 먼저 닿는 쪽, 영향·프로필·morph가 원래 정점의 것임, morph 값만 다른 겹친 정점이 따로 남음, 영향 수 줄이기와 합, bone map 다시 만들기, 같은 위치의 영향 통일과 끄기, 본 경계 유지, 열린 모서리·색 경계 잠금, 우선 본, 빼는 섹션, 섹션 정점의 연속·전용(6.5절 18), 줄이지 않는 때, 결정성, 오류.
+- `SkinnedMeshBones_*`: 조상으로 옮기기와 합치기, 자식 함께 빼기, 루트·없는 이름, 프로필, 필요 본, 천이 쓰는 본.
+- `SkeletalMeshCookReduction_*`: 기준 고르기와 경고, 차례로 줄이기, 자기 원본 줄이기, 빼는 섹션, 섹션 정보 이어받기, 머티리얼 맵, 천 바인딩, 본 제거, 너겟 키와 적중, 서버 프로파일.
+- 정적 축소의 결과는 바뀌지 않는다(`StaticMeshReduction_*` 그대로).
+- `MeshLodImport_ReducedLodsFollowBase`·`MeshLodImport_StaticReducedLodsFollowBase`·`SkeletalMeshImport_InterchangeDoesNotReduce`: 6.8.3절 8.
+- `SkeletalMeshRequiredBones_*`: 6.8.6절. LOD에서 뺀 본에 physics body가 있을 때와 없을 때, physics asset 바꾸기, 천 충돌체, 천이 있는 follower와 없는 follower, follower가 메시·LOD를 바꾸거나 떨어질 때, 숨긴 본.
+
+#### 6.8.6 런타임 필요 본
+
+LOD에서 뺀 본은 pose를 계산하지 않아, 그 LOD로 바뀔 때의 자리에 멈춘다. 그 본을 읽는 다른 기능이 있으면 `RequiredBonesInput::extraBones`로 더한다(UE `USkeletalMeshComponent::ComputeRequiredBones`).
+
+1. **물리.** 컴포넌트가 쓰는 physics asset의 body가 붙은 본을 모두 더한다(UE `GetPhysicsRequiredBones`). 물리 상태가 아직 없어도 더한다. physics asset이 바뀌면 필요 본을 다시 만든다.
+2. **천 충돌체.** 지금 LOD의 섹션이 쓰는 천의 충돌체 본을 더한다. 천이 쓰는 나머지 본은 쿠킹이 LOD에 남긴다(6.8.2절).
+3. **따라가는 천.** 이 컴포넌트를 leader로 삼은 컴포넌트의 지금 LOD에 천이 있으면, 그 LOD의 필요 본과 천 충돌체 본을 leader의 본 번호로 옮겨 더한다(UE `UChaosClothComponent::GetAdditionalRequiredBonesForLeader`). 천이 없는 follower는 더하지 않는다(UE와 같다). follower가 붙거나 떨어지거나 메시나 LOD를 바꾸면 다시 만든다.
+4. 숨긴 본은 더한 뒤에 뺀다(AnimationRuntime 3.4절의 순서).

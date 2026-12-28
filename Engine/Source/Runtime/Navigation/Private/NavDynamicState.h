@@ -107,10 +107,13 @@ struct NavInvokerSample {
     NavInvokerSettings settings;
 };
 
-// 고정 형상 요소 하나의 삼각형 범위다(frozenGeometry.indices의 [firstIndex, indexEnd)).
+// 고정 형상 요소 하나의 범위다(frozenGeometry의 indices [firstIndex, indexEnd)와 heightfields
+// [firstHeightfield, heightfieldEnd)).
 struct NavFrozenRange {
     usize firstIndex = 0;
     usize indexEnd = 0;
+    usize firstHeightfield = 0;
+    usize heightfieldEnd = 0;
 };
 
 // Static이 아닌 World의 갱신 상태다(subsystem이 Initialize에서 만든다).
@@ -129,14 +132,23 @@ struct NavDynamicState {
     // agent 번호마다 하나다.
     Array<NavPendingTiles> pending;
     // DynamicModifiersOnly가 전체 빌드 때 고정한 형상이다(UE game-static navmesh가 형상 층을 두고
-    // modifier만 다시 칠함 — 4.10절 NV4a3a 리뷰 M2). index에 없는 handle만 이 삼각형을 쓴다.
+    // modifier만 다시 칠함 — 4.10절 NV4a3a 리뷰 M2). index에 없는 handle만 이 형상을 쓴다.
     NavElementIndex frozenIndex;
     NavGeometry frozenGeometry;
     HashMap<ObjectHandle, NavFrozenRange> frozenRanges;
     // 고정 요소의 소유 레벨 → 요소 목록이다(5.5절 NV5d — 레벨을 내리면 바로 뺀다).
     HashMap<ObjectHandle, Array<ObjectHandle>> frozenByLevel;
-    // 고정 형상에서 버린 index 수다(살아 있는 수보다 많아지면 다시 채운다).
+    // 고정 형상에서 버린 삼각형 index·heightfield 수다(어느 한쪽이 살아 있는 수보다 많아지면 다시
+    // 채운다).
     usize frozenGarbage = 0;
+    usize frozenHeightfieldGarbage = 0;
+
+    // range를 버린 것으로 센다.
+    void DiscardFrozen(const NavFrozenRange& range) noexcept {
+        frozenGarbage += range.indexEnd - range.firstIndex;
+        frozenHeightfieldGarbage += range.heightfieldEnd - range.firstHeightfield;
+    }
+
     // 레벨 데이터 모드에서 아직 형상을 고정하지 않았다(첫 다시 짓기 앞에 고정한다 — NV5d).
     bool geometryPending = false;
     // 편입 창 레벨이다(OnLevelAdopting부터 다음 Tick 처음까지 — NV5d 통지 소속 판정).

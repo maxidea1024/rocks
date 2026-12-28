@@ -43,15 +43,26 @@ TEST(RadiaSceneQuality_ClampsTheValues) {
 TEST(RadiaSceneQuality_FrontLayerNeedsReflections) {
     RadiaSettings settings;
     PostRadiaSettings view;
-    CHECK(!WantsRadiaFrontLayer(settings, view, ReflectionMethod::Radia));
+    IndirectLightingResolution radia;
+    radia.gi = DynamicGiMethod::Radia;
+    radia.reflection = ReflectionMethod::Radia;
+    CHECK(!WantsRadiaFrontLayer(settings, view, radia));
     view.reflectionFrontLayer = true;
-    CHECK(WantsRadiaFrontLayer(settings, view, ReflectionMethod::Radia));
-    CHECK(!WantsRadiaFrontLayer(settings, view, ReflectionMethod::ScreenSpace));
+    CHECK(WantsRadiaFrontLayer(settings, view, radia));
+    IndirectLightingResolution methods = radia;
+    methods.reflection = ReflectionMethod::RayTraced;
+    CHECK(WantsRadiaFrontLayer(settings, view, methods));
+    methods.reflection = ReflectionMethod::ScreenSpace;
+    CHECK(!WantsRadiaFrontLayer(settings, view, methods));
+    // 앞층을 담는 볼륨은 간접광이 Radia일 때만 있다.
+    methods.reflection = ReflectionMethod::RayTraced;
+    methods.gi = DynamicGiMethod::None;
+    CHECK(!WantsRadiaFrontLayer(settings, view, methods));
     settings.reflection.frontLayerAllowed = false;
-    CHECK(!WantsRadiaFrontLayer(settings, view, ReflectionMethod::Radia));
+    CHECK(!WantsRadiaFrontLayer(settings, view, radia));
     settings.reflection.frontLayerAllowed = true;
     settings.reflection.frontLayer = true;
-    CHECK(WantsRadiaFrontLayer(settings, PostRadiaSettings{}, ReflectionMethod::Radia));
+    CHECK(WantsRadiaFrontLayer(settings, PostRadiaSettings{}, radia));
     settings.translucency.enabled = false;
-    CHECK(!WantsRadiaFrontLayer(settings, view, ReflectionMethod::Radia));
+    CHECK(!WantsRadiaFrontLayer(settings, view, radia));
 }

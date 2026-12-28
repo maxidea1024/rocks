@@ -261,6 +261,11 @@ void MeshPreview::UpdateFrame(double) noexcept {
         clothFailureReported_ = !cloth;
     }
 
+    const Optional<int32> shown = ShownLod();
+    if (state_->Lod() == MeshPreviewState::AutoLod && shown.HasValue() && shown.Value() >= 0) {
+        state_->SetAutoLod(static_cast<uint32>(shown.Value()));
+    }
+
     if (updated) {
         updated = UpdateSections(world);
     }

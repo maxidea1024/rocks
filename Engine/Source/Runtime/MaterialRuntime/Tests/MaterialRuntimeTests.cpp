@@ -456,6 +456,30 @@ TEST(MaterialRuntime_EvaluatesToonProfileRows) {
     CHECK(program.Run(allocator, inputs).Error() == ErrorCode::InvalidArgument);
 }
 
+// SpecularProfile 명령도 같은 규칙이고 자기 행 표만 본다(LayeredSurface 12.3절).
+TEST(MaterialRuntime_EvaluatesSpecularProfileRows) {
+    SystemAllocator allocator;
+    Program program(allocator);
+    MaterialConstantInstruction owned = Op(MaterialConstantOp::SpecularProfile, 1, {});
+    owned.immediates[MaterialConstantTableImmediate] = 1;
+    REQUIRE(program.Add(owned)); // 0
+    MaterialConstantInstruction fallback = Op(MaterialConstantOp::SpecularProfile, 1, {});
+    fallback.immediates[MaterialConstantTableImmediate] = DefaultSpecularProfileReference;
+    REQUIRE(program.Add(fallback)); // 1
+    REQUIRE(program.Export(0, 1, 0, MaterialConstantSlotKind::Value, 0));
+    REQUIRE(program.Export(1, 1, 0, MaterialConstantSlotKind::Value, 1));
+    const uint32 toonRows[] = {40, 41};
+    const uint32 specularRows[] = {3, 17};
+    MaterialConstantInputs inputs;
+    inputs.toonProfileRows = toonRows;
+    inputs.specularProfileRows = specularRows;
+    REQUIRE(program.Run(allocator, inputs));
+    CHECK(program.floats[0] == 17.0f / SpecularProfileRowDivisor);
+    CHECK(program.floats[1] == 0.0f);
+    inputs.specularProfileRows = Span<const uint32>(specularRows, 1);
+    CHECK(program.Run(allocator, inputs).Error() == ErrorCode::InvalidArgument);
+}
+
 // 손상·잘못된 인자다.
 TEST(MaterialRuntime_RejectsCorruptPrograms) {
     SystemAllocator allocator;
@@ -505,6 +529,8 @@ TEST(MaterialRuntime_RejectsCorruptPrograms) {
     // ToonProfile도 같다.
     CHECK(corruptShape(Op(MaterialConstantOp::ToonProfile, 2, {})));
     CHECK(corruptShape(Op(MaterialConstantOp::ToonProfile, 1, {0})));
+    CHECK(corruptShape(Op(MaterialConstantOp::SpecularProfile, 2, {})));
+    CHECK(corruptShape(Op(MaterialConstantOp::SpecularProfile, 1, {0})));
     {
         // slot이 float4 밖으로 넘치거나 명령보다 많은 성분을 내면 손상이다.
         Program program(allocator);

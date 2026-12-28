@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Modes/LevelEditCommands.h"
 #include "../Selection/LevelSelection.h"
 #include "OutlinerActions.h"
 #include "OutlinerModel.h"
@@ -45,6 +46,7 @@ class EditDocument;
 class EditorAssetSession;
 class EditorCommands;
 class EditorLevelSession;
+class EditorModeManager;
 class EditorWorldSource;
 class LevelViewportTracker;
 class MenuRegistry;
@@ -193,6 +195,12 @@ public:
     // 수명). null이면 더블클릭이 카메라를 움직이지 않는다(셸 밖 시험 — viewport가 없는 것과 같다).
     void SetViewports(LevelViewportTracker* viewports) noexcept {
         viewports_ = viewports;
+    }
+
+    // 편집 명령을 먼저 물을 편집 모드다(51장 STD336). null이면 모드가 없다. Initialize 전에 부르고,
+    // 이 객체보다 오래 산다.
+    void SetModes(EditorModeManager* modes) noexcept {
+        modes_ = modes;
     }
 
     // 범위 명령 목록이다(없을 수 있다 — self-test·문맥 메뉴).
@@ -496,6 +504,9 @@ private:
     // 트리 행 두 번 누르기다(World 줄이면 World Settings, 폴더면 펼치고 접기, Actor면 viewport
     // 초점).
     void OnItemDoubleClicked(uint64 key) noexcept;
+    // 끄는 것이 모두 Actor가 정한 부모 아래에 있고 붙어 있지 않으면(지형 region 등) 첫 항목이다.
+    // 폴더나 맨 위로 옮겨도 그 자리에 그대로 보인다. 아니면 OutlinerNoItem이다.
+    uint32 StayingItem(World& world, const OutlinerDragOperation& operation) const noexcept;
     // folder(영이면 맨 위 — 트리 빈 자리·World 줄)로 옮기기 판정이다(장식 글을 정한다).
     ui::DragOverReply MoveVerdict(OutlinerDragOperation& operation, const Guid& folder) noexcept;
     // 지금 레벨 경로의 마지막 이름이다(World 줄 이름 — 경로를 못 읽으면 Warning 뒤 경로 전체).
@@ -570,8 +581,11 @@ private:
     EditorCommands* shellCommands_ = nullptr;
     ShellExtensions* extensions_ = nullptr;
     LevelViewportTracker* viewports_ = nullptr;
+    EditorModeManager* modes_ = nullptr;
     // 행의 클래스 아이콘이다(TypeId마다 기억한다 — ClassIcon).
     ClassIconCache classIcons_;
+    // Generic 편집 명령을 모드에 먼저 묻는다(commands_가 가리킨다).
+    LevelEditCommands edits_;
     SharedPtr<ui::CommandList> commands_;
     // LevelEditor 셋 목록이다(선택 단축키 — 없을 수 있다).
     SharedPtr<ui::CommandList> levelCommands_;

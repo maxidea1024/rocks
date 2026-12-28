@@ -60,6 +60,9 @@
 | Vulkan 제출이 `Busy`로 실패한다 | 5.3 |
 | GPU trace에 빠진 프레임이 많다 | 5.4 |
 | GPU 시험이 모두 120초 뒤 `DependencyFailed`로 끝난다 | 5.5 |
+| 빛을 받는 여러 화면이 한꺼번에 비고 `buffer 'RayBuildScratch' has size 0`이 나온다 | 5.6 |
+| 하드웨어 광선이 맞은 자리가 검다 | 5.7 |
+| D3D12 검증 층이 가속 구조를 다시 빌드할 때 오류를 낸다 | 5.8 |
 | 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다 | 6.1 |
 | 다른 컴퓨터에서 스플래시만 보이고 꺼진다 | 6.2 |
 | DLSS와 XeSS가 unsupported로 나온다 | 6.3 |
@@ -86,6 +89,13 @@
 | Android에서 화면이 검고 터치가 오지 않는다 | 7.14 |
 | 증분 빌드인데 거의 전부 다시 컴파일된다 | 7.15 |
 | 빌드가 시작하자마자 도구 DLL을 쓸 수 없다며 멈춘다 | 7.16 |
+| `CVar ... read on a thread without a snapshot binding`으로 시험이나 에디터가 끝난다 | 7.17 |
+| 단일 실행 파일은 되는데 EngineModular만 `constexpr` 오류로 컴파일되지 않는다 | 7.18 |
+| 렌더 장면 시험이 `CVar ... is not registered`로 끝난다 | 7.19 |
+| self-test가 실패 0개라는데 형식 하나가 통째로 돌지 않았다 | 7.20 |
+| WARP에서만 광선 시험이 다르다 | 7.21 |
+| 에셋은 멀쩡한데 편집기 기능이 `WrongContext`로 실패한다 | 7.22 |
+| 물음이나 알림을 띄우다 `Text format arguments do not match the pattern`로 끝난다 | 7.23 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -347,7 +357,10 @@
 
 - **원인:** CPU가 붐비면 제출 fence를 돌려받는 것이 늦어 칸이 모자랐다.
 - **고침:** 칸을 늘리고, 모자라면 가장 오래된 제출을 기다린다.
-- **따로 남은 문제:** 드문 장치 손실은 원인을 모른다. 다시 보면 로그와 함께 `--set=render.graph.transient_aliasing=0`의 결과를 렌더 담당에 넘긴다.
+- **따로 남은 문제:** 장치 손실(드라이버 기록 `TEX FORMAT`)과 깨진 3D 장면은 원인을 모른다. GTX 1060에서만 확인했다.
+  - **재현:** Sandbox의 월드 패널 장면을 `--graphics=vulkan`으로 돌리면 16번 중 13번 깨졌다(2026-12-28, 다른 GPU 작업 없이). 장치 손실은 다른 GPU 시험과 겹쳤을 때만 났다.
+  - **아니었던 것:** `render.graph.transient_aliasing=0`으로 꺼도 손실이 줄지 않았다. 검증 계층과 동기화 검증의 위반은 0이다.
+  - **주의:** 손실이 나면 같은 GPU를 쓰던 다른 시험도 실패할 수 있다. 반복해서 돌리는 스크립트는 첫 손실에서 멈추게 한다.
 
 ### 5.4 GPU trace에 빠진 프레임이 많다
 
@@ -364,6 +377,24 @@
 - **푸는 방법:** 멈춘 자기 시험 프로세스를 자식까지 끝낸다. 그 직후 캡처가 다시 24초 만에 끝났다. 시험은 하나씩 처음부터 다시 돈다. 막힌 동안의 결과는 통과든 실패든 쓰지 않는다.
 - **아니었던 것:** 화면 잠금. `LogonUI` 프로세스는 다른 사용자 세션의 것일 수 있으므로 `SessionId`를 본다.
 - **다시 보면 모을 것:** 그때 돌던 GPU 프로그램의 명령줄과 시작 시각. 하드웨어 Vulkan을 빼고 돌리려면 그 프로세스에만 `VK_DRIVER_FILES`를 없는 파일로 지정한다.
+
+### 5.6 여러 화면이 한꺼번에 비고 `buffer 'RayBuildScratch' has size 0`이 나온다
+
+- **조건:** 하드웨어 광선 추적을 켰고, 그 프레임에 새 메시 없이 움직이는 메시의 갱신만 있다. D3D12 WARP에서 보았다.
+- **원인:** 장치가 갱신에 필요한 scratch를 0이라고 답했고, 렌더 그래프는 크기 0인 버퍼를 받지 않는다. 그래프 전체가 실패해 광선과 상관없는 화면까지 비었다.
+- **고침:** `RaySceneGpu::AddBuildPass`가 버퍼를 비우지 않는다.
+- **스펙:** [RayScene 2장](../Design/RayScene/02-GraphicsApi.ko.md)
+
+### 5.7 하드웨어 광선이 맞은 자리가 검다
+
+- **증상:** `Mesh N has vertex streams that ray tracing cannot read` 경고가 나오고, 광선 추적 GI가 0이다.
+- **원인:** 메시가 정점 속성을 버퍼 여러 개에 나눠 담았다. 히트의 머티리얼 셰이더는 메시마다 정점 버퍼 하나만 읽는다.
+- **고침:** 모든 속성을 버퍼 하나에 담는다. 쿠킹한 메시는 이미 그렇다.
+
+### 5.8 D3D12 검증 층이 가속 구조를 다시 빌드할 때 오류를 낸다
+
+- **원인:** 같은 기록에서 추적한 가속 구조를 다시 빌드할 때 그 사이에 UAV barrier가 없었다. 가속 구조는 상태가 하나라 상태 전이로는 순서가 생기지 않는다.
+- **고침:** 추적한 뒤의 빌드 앞에 UAV barrier를 넣었다.
 
 ### 6.1 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다
 
@@ -539,6 +570,49 @@
 - **증상:** `Building the Rocks tools failed`와 함께 `CS2012: Cannot open '…/Rocks.Tooling.Checks.dll' for writing`이나 `MSB3027: Could not copy '…/Rocks.MetaCompiler.dll'`.
 - **원인:** 빌드는 먼저 `out/dotnet`에 C# 도구를 빌드한다. 같은 worktree에서 도구 프로젝트를 빌드하거나 `--plan-only`를 돌리고 있으면 그 DLL이 잡혀 있다. 출력 폴더(`NativeOutput`)를 나눠도 도구는 같은 자리를 쓴다.
 - **고침:** 나란히 돌리던 검사를 멈추고 빌드를 다시 시작한다. 검사는 빌드 로그에 `Rocks metadata`나 `Native build:` 줄이 나온 뒤에 시작한다.
+
+### 7.17 `CVar ... read on a thread without a snapshot binding`으로 시험이나 에디터가 끝난다
+
+- **증상:** `CVar 'render.skeletal_mesh.lod_bias' read on a thread without a snapshot binding`을 남기고 프로세스가 끝난다. 뒤에 있던 시험은 돌지 않는다.
+- **원인:** CVar는 설정 snapshot을 묶은 스레드에서만 읽을 수 있다. 메시 에디터의 미리 보기 시험은 설정 없이 컴포넌트를 만든다. 그 경로에서 컴포넌트가 CVar를 바로 읽었다.
+- **고침:** 설정 없이도 불리는 함수는 묶였는지 먼저 보고, 아니면 기본값을 쓴다. `skinned_mesh_settings::LodBias()`와 `render_lod_settings`의 함수가 그 예다.
+- **아니었던 것:** 작은 시험 실행 파일에서만 나는 환경 문제로 보았다. 정식 EditorTests에서도 같은 곳에서 끝났다.
+
+### 7.18 단일 실행 파일은 되는데 EngineModular만 `constexpr` 오류로 컴파일되지 않는다
+
+- **증상:** `constexpr variable ... must be initialized by a constant expression`. `EngineTests`와 `EditorTests`는 같은 소스를 컴파일한다.
+- **원인:** EngineModular는 모듈을 DLL로 나눈다. 다른 DLL 함수의 주소(`&GeneratedType<T>::Schema` 등)는 로드할 때 정해지므로 상수식이 아니다.
+- **고침:** 그 주소를 담는 표를 `inline constexpr` 대신 `inline const`로 둔다.
+- **빨리 알아채는 법:** 다른 모듈의 함수 주소를 담는 표를 헤더에 더했으면 EngineModular도 한 번 빌드한다.
+
+### 7.19 렌더 장면 시험이 `CVar ... is not registered`로 끝난다
+
+- **증상:** `CVar 'render.force_lod' is not registered`를 남기고 프로세스가 끝난다. 뒤에 있던 시험은 돌지 않는다.
+- **원인:** 시험이 설정 context를 묶고 렌더 장면의 프레임을 만들었지만 WorldIntegration 설정을 등록하지 않았다. 렌더 장면은 context가 묶여 있으면 메시 LOD 설정을 읽는다.
+- **고침:** 시험을 준비할 때 `RegisterWorldIntegrationSettings(context)`를 부른다. `TerrainRenderSceneTests.cpp`의 `SceneTerrain::Ready()`가 그 예다.
+
+### 7.20 self-test가 실패 0개라는데 형식 하나가 통째로 돌지 않았다
+
+- **증상:** 로그에 `NOT RUN`이 있는데 마지막 줄은 실패 0개다.
+- **원인:** 시험 셰이더 하나가 컴파일되지 않으면 그 형식의 셰이더 집합이 열리지 않는다. 흔한 까닭은 `/Engine/Generated/…rsh`를 읽으면서 셰이더 타입의 `parameterLayouts`에 그 배치를 적지 않은 것이다.
+- **빨리 알아채는 법:** 실패 수와 함께 `NOT RUN`의 수를 본다.
+
+### 7.21 WARP에서만 광선 시험이 다르다
+
+- **증상 하나:** 후보 삼각형의 앞뒤로 갈라지는 셰이더가 다른 갈래로 간다. `CandidateTriangleFrontFace()`로 분기하면 WARP가 틀린다. 삼각형 테이블의 법선으로 앞뒤를 정한다.
+- **증상 둘:** 드물게(8192개에 하나쯤) 광선의 시작 거리보다 가까운 삼각형을 답하는 것으로 보인다. 시험은 이런 답을 따로 세고 WARP에서만 몇 개까지 받아들인다.
+
+### 7.22 에셋은 멀쩡한데 편집기 기능이 `WrongContext`로 실패한다
+
+- **증상:** 파일도 있고 따로 열면 열리는 에셋이 어떤 기능 안에서만 `WrongContext`다. 지형의 텍스처 패치가 그랬다.
+- **원인:** `World::With`는 함수를 부르는 동안 그 World의 접근 범위를 연다. 그 안에서 에셋 패키지 집합처럼 다른 `ObjectRegistry`의 객체를 읽으면 거부된다.
+- **고침:** 다른 쪽 객체를 읽는 곳에서 `ObjectAccessScope scope(set.Access());`를 연다. 고친 예는 `TerrainEditorAssetOpen.cpp`다.
+
+### 7.23 글을 만들다 `Text format arguments do not match the pattern`로 끝난다
+
+- **원인 하나:** `Loc` 글의 `'{Name}'`은 인자가 아니라 글자 `{Name}`이다(ICU 규칙). 넘긴 인자가 쓰이지 않아 끝난다. 작은따옴표를 보이려면 `''{Name}''`으로 쓴다.
+- **원인 둘:** 여러 글을 함수 하나로 만들면서 어떤 글이 쓰지 않는 인자까지 넘겼다. 글마다 쓰는 인자만 넘긴다.
+- **헷갈리는 것:** `Log::Error`의 글은 다른 규칙이라 `'{Name}'`이 맞다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 

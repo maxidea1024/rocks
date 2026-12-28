@@ -6,6 +6,7 @@
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
+#include <MeshTools/CookedShapeFormatKey.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Physics/PhysicsShapeCook.h>
@@ -67,7 +68,7 @@ Result<ContentHash> PhysicsAssetLocalKey(const CookContext& context,
     WriteNuggetKeyHeader(writer, PhysicsAssetNuggetProcessorId,
                          context.nuggets->ProjectGeneration());
     writer.WriteGuid(TypeIdOf<PhysicsAsset>());
-    cook_physics::WriteCookedShapeFormatKey(writer, physics);
+    WriteCookedShapeFormatKey(writer, physics);
     writer.WriteList(inputs.Size());
     for (const PhysicsAssetConvexInput& input : inputs) {
         const CollisionConvex& convex = input.convex;
@@ -449,7 +450,7 @@ Result<void> PhysicsAssetCookProcessor::Cook(CookContext& context) const noexcep
 void PhysicsAssetCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
                                                  const AssetIndexEntry& entry) const noexcept {
     (void)entry;
-    cook_physics::WriteCookedShapeFormatKey(writer, physics_);
+    WriteCookedShapeFormatKey(writer, physics_);
 }
 
 Result<void>

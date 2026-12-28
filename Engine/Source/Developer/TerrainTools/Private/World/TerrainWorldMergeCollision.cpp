@@ -129,7 +129,8 @@ ErrorCode TerrainWorldCollisionLayers(TerrainWorldMergeState& state, usize index
 ErrorCode TerrainWorldCollisionComponent(TerrainWorldMergeState& state, usize index,
                                          ObjectHandle pair, Array<uint8>& scratch,
                                          TerrainCollisionSource& collision) noexcept {
-    const TerrainMergedData& merged = state.edit.EditData(index).merged;
+    const TerrainComponentEditData& edit = state.edit.EditData(index);
+    const TerrainMergedData& merged = edit.merged;
     if (auto resized = scratch.TryResize(state.texels.MipChainByteSize()); !resized) {
         return resized.Error();
     }
@@ -161,6 +162,8 @@ ErrorCode TerrainWorldCollisionComponent(TerrainWorldMergeState& state, usize in
     input.layers = layers.View();
     input.defaultPhysicalMaterial = fields.defaultPhysicalMaterial;
     input.cachedLocalBox = fields.cachedLocalBox;
+    // 낡은 그림의 값이어도 쓴다: 다음 그림이 저장되면 다시 만든다(4.7.4절).
+    input.map = edit.grass.collision.Get();
     TerrainCollisionData built(TerrainAllocator());
     {
         // 물리 재질 Warning에 component를 붙인다(4.6절 4 — Warning에는 재질 id만 있다).

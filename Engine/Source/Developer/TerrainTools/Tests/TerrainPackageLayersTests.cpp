@@ -33,6 +33,7 @@ constexpr uint64 LayersBrokenId = 0x7b12;
 constexpr float LayersGrassMinimum = 0.25f;
 constexpr float LayersStoneFriction = 0.75f;
 constexpr float LayersOutsideMinimum = 1.5f;
+constexpr float LayersHardness = 0.75f;
 constexpr LinearColor LayersUsageColor(0.25f, 0.5f, 0.125f, 1.0f);
 // 이웃한 정점의 rock weight가 이만큼 벌어진다(256과 서로소).
 constexpr usize LayersRockStep = 37;
@@ -90,6 +91,7 @@ struct LayersScene {
                 value.blendMethod = TerrainLayerBlendMethod::PremultipliedAlphaBlending;
                 value.blendGroup = group.Value();
                 value.minimumCollisionRelevanceWeight = minimum;
+                value.hardness = LayersHardness;
                 value.layerUsageDebugColor = LayersUsageColor;
                 return physical.IsNull() || Source()
                                                 .SetReference(Source().OwnerAccess(), layer,
@@ -265,6 +267,9 @@ TEST(TerrainPackageLayers_ReadsLayerAssets) {
     CHECK(stone.source == FixedId(LayersStoneId));
     CHECK(static_cast<float>(stone.friction) == LayersStoneFriction);
 
+    auto hardness = layers.FindHardness(OpsRock);
+    REQUIRE(hardness);
+    CHECK(hardness.Value() == LayersHardness);
     auto color = layers.Find(OpsRock);
     REQUIRE(color);
     CHECK(color.Value() == LayersUsageColor);
@@ -298,6 +303,7 @@ TEST(TerrainPackageLayers_ReadsInsideOtherContext) {
     BodyMaterial stone;
     CHECK(layers.FindBodyMaterial(FixedId(LayersStoneId), stone));
     CHECK(layers.Find(OpsRock));
+    CHECK(layers.FindHardness(OpsRock));
     auto current = ObjectAccessScope::Current();
     REQUIRE(current);
     CHECK(current.Value().context == Other);
@@ -333,6 +339,8 @@ TEST(TerrainPackageLayers_ReportsFailures) {
 
     CHECK(layers.Find(FixedId(LayersMissingId)).Error() == ErrorCode::NotFound);
     CHECK(layers.Find(stone).Error() == ErrorCode::InvalidArgument);
+    CHECK(layers.FindHardness(FixedId(LayersMissingId)).Error() == ErrorCode::NotFound);
+    CHECK(layers.FindHardness(stone).Error() == ErrorCode::InvalidArgument);
 
     BodyMaterial body;
     body.source = OpsSand;

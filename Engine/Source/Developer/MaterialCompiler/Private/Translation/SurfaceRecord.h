@@ -148,6 +148,9 @@ struct SurfaceRecord {
     float threshold = 0.0f;
     // 내보낸 표면의 coverage다(반투명 Opacity 진입점 — 6.11절 MS2d2, 없으면 opacity 칸).
     IrValueId coverage = NoIrValue;
+    // 덮인 부분이 뒤의 빛을 통과시키는 비율(색)이다(반투명 합성 — LayeredSurface 10.3절, Unlit
+    // 노드의 TransmittanceColor). NoIrValue면 통과시키지 않는다.
+    IrValueId transmittance = NoIrValue;
     // Slab 기록의 입력이다(UE 단순화 적용 — MeanFreePath는 입력 MFP, RadiusScale 자리는 MFP
     // Scale, Coverage·두께·표지는 접을 때 정한다). SimpleClearCoat 표지만 기록 때 정한다.
     SurfaceSlab slab;

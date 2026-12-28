@@ -7,6 +7,7 @@
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <CoreTypeBindings/CoreValueTypes.h>
 #include <UiCore/Element.h>
+#include <World/SoftEntityId.generated.h>
 
 namespace rocks::editor {
 
@@ -46,7 +47,8 @@ constexpr DefaultEditor DefaultEditors[] = {
     {ValueKind::SoftObjectReference, &MakeAssetValue},
 };
 
-// 기본 struct 공장 표다(Core 값 타입 미러 TypeId → 공장 — 29장 ST6b3a 세부 4). Transform은 머리
+// 기본 struct 공장 테이블이다(Core 값 타입 미러 TypeId → 공장 — 29장 ST6b3a 세부 4, 엔티티 참조 —
+// ST6d16). Transform은 헤더
 // 값 칸이 없고 자식 행이 이 공장을 쓴다(세부 5).
 struct DefaultStructEditor {
     TypeId type;
@@ -68,6 +70,7 @@ constexpr DefaultStructEditor DefaultStructEditors[] = {
     {GeneratedType<Quatd>::Id(), &MakeQuatValue},
     {GeneratedType<Color>::Id(), &MakeColorValue},
     {GeneratedType<LinearColor>::Id(), &MakeColorValue},
+    {GeneratedType<SoftEntityId>::Id(), &MakeObjectValue},
 };
 
 } // namespace

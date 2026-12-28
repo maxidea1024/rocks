@@ -15,6 +15,8 @@
 #include <Renderer/RadiaSettings.h>
 #include <Renderer/RadiaSurfaceCache.h>
 #include <Renderer/RadiaSurfaceFeedback.h>
+#include <Renderer/SceneInstance.h>
+#include <Renderer/SceneInstanceMap.h>
 
 namespace rocks::render {
 
@@ -49,7 +51,8 @@ struct RadiaSceneInput {
 // 인스턴스 하나에 놓은 카드 묶음이다. 카드 공간은 world에서 원점을 빼고 회전(뒤집힘 포함)을 되돌린
 // 공간이고 크기는 world와 같다.
 struct RadiaMeshCards {
-    uint32 sceneRow = 0;
+    // 카드를 놓은 인스턴스다.
+    SceneInstance instance;
     uint32 meshIndex = 0;
     Vec3d origin;
     // 메시 X·Y·Z축의 world 방향(단위)과 배율이다.
@@ -66,6 +69,8 @@ struct RadiaMeshCards {
     uint32 directionMasks[RenderMeshCardDirections] = {};
     // 마지막으로 본 RenderScene::MaterialStamp다.
     uint64 materialStamp = 0;
+    // 묶음 인스턴스의 머티리얼 입력(random, custom data, 세대)의 해시다. 낱개 행은 0이다.
+    uint64 instanceValues = 0;
 };
 
 // 장면 카드 하나다.
@@ -90,8 +95,9 @@ struct RadiaCard {
 };
 
 // 장면 하나의 카드와 surface cache다(Docs/Design/Renderer 37.5f절 3.4 — UE FLumenSceneData의 CPU
-// 쪽). 장면 적용의 변경 행으로 후보를 고치고, view와 가까운 인스턴스에 카드를 놓고, 거리로 카드의
-// 해상도를 정한다. 장면마다 하나이고 그 장면의 view가 함께 쓴다.
+// 쪽). 인스턴스 묶음은 인스턴스마다 따로 놓는다(55.5절 RSI3b). 장면 적용의 변경 행으로 후보를
+// 고치고, view와 가까운 인스턴스에 카드를 놓고, 거리로 카드의 해상도를 정한다. 장면마다 하나이고 그
+// 장면의 view가 함께 쓴다.
 //
 // 사용 예(렌더 lane — 장면 적용 뒤):
 //   (void)radia.Update(scene, meshCards, input);
@@ -127,9 +133,9 @@ public:
         return meshCards_.LiveCount();
     }
 
-    // 장면 행의 카드 묶음 번호다(없으면 NoRadiaMeshCards).
-    uint32 MeshCardsOf(uint32 sceneRow) const noexcept {
-        const uint32 group = sceneRow < groupOfRow_.Size() ? groupOfRow_[sceneRow] : NoGroup;
+    // 장면 인스턴스의 카드 묶음 번호다(없으면 NoRadiaMeshCards). 낱개 행의 자리는 0이다.
+    uint32 MeshCardsOf(uint32 sceneRow, uint32 slot = 0) const noexcept {
+        const uint32 group = groupOf_.Get(SceneInstance{sceneRow, slot});
         return group != NoGroup ? groups_[group].meshCards : NoRadiaMeshCards;
     }
 
@@ -157,7 +163,7 @@ public:
 
     // 카드를 놓은 인스턴스의 world 경계다. index는 쓰는 번호여야 한다.
     const Box<double>& MeshCardsBounds(uint32 index) const noexcept {
-        return groups_[groupOfRow_[meshCards_[index].sceneRow]].bounds;
+        return groups_[groupOf_.Get(meshCards_[index].instance)].bounds;
     }
 
     // MarkUploaded 뒤에 바뀐 카드 묶음이다. 바뀐 카드와 페이지는 SurfaceCache에 있다.
@@ -181,12 +187,12 @@ public:
     void MarkUploaded() noexcept;
 
 private:
-    static constexpr uint32 NoGroup = NumericLimits<uint32>::Max();
+    static constexpr uint32 NoGroup = SceneInstanceMap::None;
     static constexpr uint32 DistanceBins = 16;
 
     // 카드를 둘 수 있는 인스턴스다.
     struct Group {
-        uint32 sceneRow = 0;
+        SceneInstance instance;
         uint32 meshIndex = 0;
         uint32 meshCards = NoRadiaMeshCards;
         Box<double> bounds;
@@ -215,7 +221,24 @@ private:
                          const RadiaSceneInput& input) noexcept;
     Result<void> UpdateRow(uint32 row, const RenderScene& scene, const RadiaMeshCardTable& meshes,
                            float minCardSize) noexcept;
+    // 인스턴스 하나를 후보에 넣거나 고친다. 너무 작으면 뺀다. instance의 자리는 열려 있고 비어 있지
+    // 않다.
+    Result<void> UpdateInstance(const SceneInstance& instance, const RadiaMeshCardSet& set,
+                                const RenderScene& scene, float minCardSize) noexcept;
+    // 후보가 있으면 뺀다.
+    Result<void> RemoveInstance(const SceneInstance& instance) noexcept;
+    // 행의 후보를 모두 빼고 행을 닫는다.
+    Result<void> RemoveRow(uint32 row) noexcept;
     Result<void> RemoveGroup(uint32 group) noexcept;
+    // 놓은 카드 가운데 뺄 것을 removals_에 담고, 머티리얼이 바뀐 카드를 다시 찍게 한다.
+    Result<void> CollectRemovals(const RenderScene& scene, const RadiaSceneInput& input,
+                                 const FrameValues& values) noexcept;
+    // 거리의 제곱이 distanceSquared인 후보에 카드를 둘 만한가다.
+    bool IsVisible(const Group& group, double distanceSquared,
+                   const FrameValues& values) const noexcept;
+    // 카드를 놓을 후보를 가까운 순서로 placements_에 담는다.
+    Result<void> CollectPlacements(const RenderScene& scene, const RadiaSceneInput& input,
+                                   const FrameValues& values) noexcept;
     Result<void> CullGroups(const RenderScene& scene, const RadiaMeshCardTable& meshes,
                             const RadiaSceneInput& input, const FrameValues& values) noexcept;
     Result<void> PlaceMeshCards(uint32 group, const RenderScene& scene,
@@ -237,7 +260,11 @@ private:
     Result<void> AddRequest(uint32 card, uint32 level, uint32 page, double distance) noexcept;
 
     Array<Group> groups_;
-    Array<uint32> groupOfRow_;
+    SceneInstanceMap groupOf_;
+    // 후보를 둔 장면 행이다(중복 없음). 닫힌 행은 다음 CollectPlacements가 뺀다.
+    Array<uint32> candidateRows_;
+    // 장면 행마다, candidateRows_에 있는가다.
+    Array<uint8> isRowListed_;
     IndexPool<RadiaMeshCards> meshCards_;
     Array<RadiaCard> cards_;
     ElementRangeAllocator cardRanges_;
@@ -263,7 +290,8 @@ private:
     bool synced_ = false;
 };
 
-// 장면 행이 Radia 장면에 들어가는가다(37.5f절 1 — 메시에 카드가 있는지와 크기는 보지 않는다).
+// 장면 행이 Radia 장면에 들어가는 종류인가다(37.5f절 1 — 메시에 카드가 있는지와 크기는 보지
+// 않는다).
 ROCKS_RENDERER_API bool IsRadiaRow(const RenderScene& scene, uint32 row) noexcept;
 
 } // namespace rocks::render

@@ -232,6 +232,10 @@ public:
         return NeedsFrames();
     }
 
+    MulticastDelegate<void()>* OnChanged() const noexcept override {
+        return &changed_;
+    }
+
     // ShellTryoutHost다.
     Result<void> RunInSession(const Delegate<void(Engine&)>& run) noexcept override;
     // 창 집합의 입력 단계나 프레임 갱신에서 부른다. 창의 그리기 목록을 만드는 동안 부르면 이미 쌓은
@@ -369,6 +373,10 @@ private:
     bool inSession_ = false;
     bool reentryReported_ = false;
     bool pendingWorkFailing_ = false;
+    // 마지막으로 알린 IsTryoutInProgress 값이다.
+    bool reportedInProgress_ = false;
+    // 듣는 쪽은 상태를 const로 받는다(ShellTryoutState).
+    mutable MulticastDelegate<void()> changed_;
 };
 
 } // namespace rocks::editor

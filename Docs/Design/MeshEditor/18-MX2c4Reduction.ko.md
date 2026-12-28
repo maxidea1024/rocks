@@ -10,7 +10,7 @@
 
 ## 18.1 결정
 
-1. **정적 메시만 켠다.** 스킨 메시 축소기는 아직 없다. `IsMeshReductionAvailable()`을 `IsStaticMeshReductionAvailable()`(참)과 `IsSkeletalMeshReductionAvailable()`(거짓)로 나눈다. 스킨 메시의 축소 묶음, LOD 수, "Regenerate"(9.9절 4)는 그 축소기를 만드는 단계가 켠다.
+1. **정적 메시만 다룬다.** `IsMeshReductionAvailable()`을 `IsStaticMeshReductionAvailable()`과 `IsSkeletalMeshReductionAvailable()`로 나눈다. 스킨 메시는 [19장](19-MX10SkeletalReduction.ko.md)이다.
 2. **적용 단추는 둘이다.** UE처럼 LOD Settings·빌드 묶음·축소 묶음의 단추는 LOD 설정을, Polyte 범주의 단추는 Polyte 설정을 쓴다. 닫기 물음의 Yes는 둘을 실행 취소 하나로 쓴다.
 3. **새 LOD의 설정은 적용할 때 정한다.** 모으는 동안에는 늘어난 LOD의 범주가 없다(UE도 적용하고 다시 지은 뒤 생긴다).
 
@@ -107,5 +107,5 @@
 
 - **MeshTools**: 설정 쓰기(축소만, 빌드만, 둘 다, 같은 값), LOD 늘리기(기준·비율·화면 크기, 앞에 직접 만든 LOD가 있을 때, 상한), 줄이기(섹션 정보), 범위 밖 거부 뒤 그대로, 빈 메시, baked 원본 지우기와 남기기, 지울 때 일부만 적힌 섹션 정보. `StaticMeshSectionLod`(이어받기, 두 단계, 일부만 있는 항목, baked), 섹션 쓰기(채우기, 같은 값, 직접 만든 LOD), 슬롯 지우기와 이어받는 LOD, 쿠킹이 고친 값을 씀. 화면 크기 끄기(결과 있음·없음·줄인 LOD 없음). Remove LOD의 비율.
 - **Mesh**: 같은지 보기 함수가 모든 필드를 본다.
-- **EditorMesh**: 행 차례·이름·범위, Termination마다 보이는 행, 비율의 100배, `baseLod` 상한, 모으기·되돌리기·적용·실행 취소, LOD 수 늘리기·줄이기와 다시 지은 뒤의 범주, 모은 채 LOD 수가 밖에서 바뀜, 스킨 메시에는 축소 묶음이 없음, 읽기 전용. 줄인 LOD의 섹션 값과 쓰기. 머리의 수(결과 전·후, LOD 수가 다름). 옛 결과로는 화면 크기를 옮기지 않음. 다시 짓기 전 옛 LOD 수 칸. Polyte 행 차례·켜짐·콤보 항목과 저장 값, 목록에 없는 값, 알림 행, LOD 단추와 Polyte 단추가 서로의 값을 쓰지 않음, 닫기 물음 Yes가 둘 다 씀, viewport 통계.
+- **EditorMesh**: 행 차례·이름·범위, Termination마다 보이는 행, 비율의 100배, `baseLod` 상한, 모으기·되돌리기·적용·실행 취소, LOD 수 늘리기·줄이기와 다시 지은 뒤의 범주, 모은 채 LOD 수가 밖에서 바뀜, 읽기 전용. 줄인 LOD의 섹션 값과 쓰기. 머리의 수(결과 전·후, LOD 수가 다름). 옛 결과로는 화면 크기를 옮기지 않음. 다시 짓기 전 옛 LOD 수 칸. Polyte 행 차례·켜짐·콤보 항목과 저장 값, 목록에 없는 값, 알림 행, LOD 단추와 Polyte 단추가 서로의 값을 쓰지 않음, 닫기 물음 Yes가 둘 다 씀, viewport 통계.
 - **self-test**: 정적 메시 창에서 펼친 Reduction Settings와 Polyte Settings를 캡처해 직접 본다.

@@ -46,6 +46,11 @@ public:
     // 모든 표시를 없앤다.
     void Clear(RenderMaterialTable& materials) noexcept;
 
+    // 행에 표시가 있는가다.
+    bool Has(uint32 row) const noexcept {
+        return Find(row) != nullptr;
+    }
+
     // 표시가 있는 행 수다.
     usize Count() const noexcept {
         return displays_.Count();

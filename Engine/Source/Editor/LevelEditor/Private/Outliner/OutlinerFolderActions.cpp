@@ -4,6 +4,7 @@
 #include "../Selection/LevelSelection.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/NameOrder.h>
 #include <EditorBackend/Commands/CommandScope.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
@@ -293,7 +294,7 @@ Result<void> OutlinerFolderActions::MoveCandidates(Allocator& allocator,
     }
 
     out.Sort([](const OutlinerFolderCandidate& a, const OutlinerFolderCandidate& b) noexcept {
-        const int compared = CompareIgnoringAsciiCase(a.path.View(), b.path.View());
+        const int compared = CompareNamesNaturally(a.path.View(), b.path.View());
         return compared != 0 ? compared < 0 : GuidLess(a.id, b.id);
     });
     return collected;

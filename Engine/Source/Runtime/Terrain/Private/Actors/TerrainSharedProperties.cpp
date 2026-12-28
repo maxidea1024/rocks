@@ -6,6 +6,9 @@
 #include <Terrain/Actors/TerrainRegion.generated.h>
 #include <Terrain/Actors/TerrainSharedProperties.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.generated.h>
+#include <Terrain/Grass/TerrainGrassTypeOverride.generated.h>
+#include <Terrain/Polyte/TerrainPolyteGroup.generated.h>
+#include <Terrain/Polyte/TerrainPolyteSettings.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/Render/TerrainPerLodMaterial.generated.h>
 #include <Terrain/Render/TerrainPerQualityFloat.generated.h>
@@ -78,10 +81,22 @@ namespace {
     X(collisionMipLevel, Overridable)                                                              \
     X(simpleCollisionMipLevel, Overridable)                                                        \
     X(bodyCollision, Overridable)                                                                  \
-    X(generateOverlapEvents, Overridable)
+    X(generateOverlapEvents, Overridable)                                                          \
+    X(usedForNavigation, Overridable)                                                              \
+    X(fillCollisionUnderTerrainForNavmesh, Overridable)                                            \
+    X(stripPhysicsWhenCookedServer, Overridable)                                                   \
+    X(grassTypeOverrides, Overridable)                                                             \
+    X(enablePolyte, Inherited)
 
 // 에디터 데이터 빌드에만 있는 공유 속성이다(UE WITH_EDITORONLY_DATA).
-#define ROCKS_TERRAIN_SHARED_PROPERTIES_EDITOR(X) X(maxPaintedLayersPerComponent, Overridable)
+#define ROCKS_TERRAIN_SHARED_PROPERTIES_EDITOR(X)                                                  \
+    X(maxPaintedLayersPerComponent, Overridable)                                                   \
+    X(bakeMaterialPositionOffsetIntoCollision, Inherited)                                          \
+    X(polyteLodIndex, Inherited)                                                                   \
+    X(polyteSkirtEnabled, Inherited)                                                               \
+    X(polyteSkirtDepth, Inherited)                                                                 \
+    X(polytePositionPrecision, Inherited)                                                          \
+    X(polyteMaxEdgeLengthFactor, Inherited)
 
 // 테이블 항목 하나의 비교·쓰기다. 비교는 편집 시스템의 같은 값 규칙(ValueSame — 실수는 비트
 // 같음)이고 쓰기는 깊은 복사(TryCopyValue — 실패하면 대상이 그대로)다.
@@ -1073,6 +1088,18 @@ Result<bool> AlignTerrainRegionTransform(World& world, ObjectHandle terrain,
     }
 
     return TerrainSharedAlignPlacements(world, terrain, owner.Value(), region, proxy.Value());
+}
+
+Result<void> AssignTerrainSharedProperties(World& world, const TerrainProxy& source,
+                                           TerrainProxy& target) noexcept {
+    for (const TerrainSharedPropertyOps& ops : TerrainSharedPropertyOpsTable) {
+        if (auto assigned = ops.assign(target, source, world.Objects().ObjectAllocator());
+            !assigned) {
+            return assigned;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<TerrainRegionSync> SyncTerrainRegionWithOwner(World& world, const Terrain& owner,

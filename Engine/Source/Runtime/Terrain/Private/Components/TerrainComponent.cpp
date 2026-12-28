@@ -3,6 +3,7 @@
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainEditDataFormat.h>
+#include <Terrain/Grass/TerrainGrassTypeTable.h>
 #include <Terrain/Render/TerrainPendingRenderData.h>
 #include <Terrain/Render/TerrainWeightmaps.h>
 #include <Terrain/TerrainAllocator.h>
@@ -68,8 +69,13 @@ TerrainComponentPendingWeightmaps(NamePool& names, TerrainPendingRenderData& dat
 
 TerrainComponent::TerrainComponent(Allocator& allocator) noexcept
     : PrimitiveComponent(allocator), weightmapLayerAllocations(allocator),
-      mipToMipMaxDeltas(allocator), overrideMaterial(allocator), overrideHoleMaterial(allocator),
-      perLodOverrideMaterials(allocator) {
+      mipToMipMaxDeltas(allocator), grassTypes(allocator), overrideMaterial(allocator),
+      overrideHoleMaterial(allocator), perLodOverrideMaterials(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+      ,
+      layerAllowList(allocator)
+#endif
+{
     // UE 생성자와 같다(충돌 profile NoCollision — DefaultCollisionProfileName, 충돌은 짝
     // TerrainCollisionComponent가 맡는다).
     SetMobility(ComponentMobility::Static);
@@ -170,6 +176,17 @@ Result<void> TerrainComponent::OnRegister() noexcept {
         }
     }
 
+    // 저장한 이름 목록이 어긋나면 grass만 없다.
+    if (auto table = MakeGrassTypeTable(grassTypes.View()); table) {
+        grassTypes_ = Move(table.Value());
+    } else {
+        grassTypes_ = SharedPtr<const TerrainGrassTypeTable>{};
+        Log::Error(terrain::LogTerrain,
+                   "Terrain component at section ({X}, {Y}) has no grass: its saved grass types "
+                   "are not valid: {Error}",
+                   sectionBase.x, sectionBase.y, ErrorCodeName(table.Error()));
+    }
+
     auto registered = PrimitiveComponent::OnRegister();
     if (!registered) {
         return registered;
@@ -189,10 +206,85 @@ void TerrainComponent::OnUnregister() noexcept {
         }
     }
 
+    polyteMesh_ = ObjectHandle{};
     PrimitiveComponent::OnUnregister();
 }
 
+Result<void> TerrainComponent::SetGrassMap(SharedPtr<const TerrainGrassMap> map) noexcept {
+    if (map && map->ComponentSizeQuads() != componentSizeQuads) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    grassMap_ = Move(map);
+    NotifyGrassChanged();
+    return Result<void>::Success();
+}
+
+Result<SharedPtr<const TerrainGrassTypeTable>>
+TerrainComponent::MakeGrassTypeTable(Span<const TerrainNamedGrassType> types) noexcept {
+    using Made = Result<SharedPtr<const TerrainGrassTypeTable>>;
+    if (types.IsEmpty() || !HasWorld()) {
+        return Made::Success(SharedPtr<const TerrainGrassTypeTable>{});
+    }
+
+    NamePool* names = GetWorld().Objects().Names();
+    if (names == nullptr) {
+        return Made::Failure(ErrorCode::NotReady);
+    }
+
+    return TerrainGrassTypeTable::FromNames(types, *names);
+}
+
+Result<void> TerrainComponent::SetGrassTypes(Array<TerrainNamedGrassType>&& types) noexcept {
+    auto table = MakeGrassTypeTable(types.View());
+    if (!table) {
+        return Result<void>::Failure(table.Error());
+    }
+
+    grassTypes = Move(types);
+    grassTypes_ = Move(table.Value());
+    NotifyGrassChanged();
+    return Result<void>::Success();
+}
+
+void TerrainComponent::NotifyGrassChanged() noexcept {
+    if (!HasWorld()) {
+        return;
+    }
+
+    if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->ComponentGrassChanged(*this);
+    }
+}
+
 #if ROCKS_WITH_EDITOR_DATA
+Result<void> TerrainComponent::StoreGrassMap(TerrainStoredGrassMap&& stored,
+                                             Array<TerrainNamedGrassType>&& types) noexcept {
+    if (!editData_) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (stored.map && stored.map->ComponentSizeQuads() != componentSizeQuads) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (stored.collision &&
+        (!stored.map || stored.collision->ComponentSizeQuads() != componentSizeQuads)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto table = MakeGrassTypeTable(types.View());
+    if (!table) {
+        return Result<void>::Failure(table.Error());
+    }
+
+    editData_->grass = Move(stored);
+    grassTypes = Move(types);
+    grassTypes_ = Move(table.Value());
+    NotifyGrassChanged();
+    return Result<void>::Success();
+}
+
 Result<void> TerrainComponent::SetEditData(TerrainComponentEditData&& data) noexcept {
     if (data.componentSizeQuads != componentSizeQuads) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -218,8 +310,23 @@ Result<void> TerrainComponent::WriteNativeEditData(NativeEditDataWriter& out) co
         return Result<void>::Success();
     }
 
+    TerrainMergeKind pending = TerrainMergeKind::None;
+    TerrainEditDataOwner owner;
+    owner.sectionBase = sectionBase;
+    if (HasWorld()) {
+        if (const auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
+            pending = subsystem->PendingMergeOf(*this);
+        }
+
+        // World에 등록하지 못한 지형도 자기 값은 안다.
+        (void)GetWorld().With<TerrainProxy>(GetOwner(), [&](TerrainProxy& proxy) noexcept {
+            owner.terrainGuid = proxy.terrainGuid;
+        });
+    }
+
     Array<uint8> bytes(TerrainAllocator());
-    if (auto written = TerrainEditDataFormat::TryWrite(*editData_, bytes); !written) {
+    if (auto written = TerrainEditDataFormat::TryWrite(*editData_, bytes, pending, owner);
+        !written) {
         return written;
     }
 

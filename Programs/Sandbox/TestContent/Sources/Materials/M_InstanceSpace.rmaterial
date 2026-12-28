@@ -1,0 +1,220 @@
+// Renderer RSI2c self-test material (Docs/Design/Renderer 55.8, scene IG): Unlit, world position offset = (0, 0, 40) from local to world space + (0, 0, 0.05) x object position y (cm), emissive = constant (0.3, 0.6, 0.2). SplineMesh usage for scene SM (Docs/Design/Renderer 56.11).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh,SplineMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-07a2-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-07a2-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-07a2-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-07a2-0001-000000000002",
+            "type": "Material.SurfaceUnlit",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-07a2-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.3,
+                  "g": 0.6,
+                  "b": 0.2,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a2-0001-000000000004",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 40.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a2-0001-000000000005",
+            "type": "Material.TransformVector",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TransformVectorProperties",
+              "value": {
+                "transformSourceType": "Local",
+                "transformType": "World"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a2-0001-000000000006",
+            "type": "Material.ObjectPosition",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ObjectPositionProperties",
+              "value": {}
+            }
+          },
+          {
+            "id": "00000000-0000-07a2-0001-000000000007",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": false,
+                "g": true,
+                "b": false,
+                "a": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a2-0001-000000000008",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.05,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a2-0001-000000000009",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-07a2-0001-00000000000a",
+            "type": "Material.Add",
+            "typeVersion": 1
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-07a2-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a2-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a2-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a2-0001-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a2-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a2-0001-000000000005",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a2-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a2-0001-000000000007",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a2-0001-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a2-0001-000000000009",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a2-0001-000000000008",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a2-0001-000000000009",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a2-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a2-0001-00000000000a",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a2-0001-000000000009",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a2-0001-00000000000a",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a2-0001-00000000000a",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a2-0001-000000000001",
+              "WorldPositionOffset"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

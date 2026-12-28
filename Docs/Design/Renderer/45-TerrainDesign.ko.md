@@ -173,8 +173,8 @@
 - **heightmap 크기(45.2.2·45.2.7 정정).** 렌더러 CPU에는 텍스처 테이블이 없다(크기를 아는 곳은 텍스처를 만든 쪽이다 — rect light가 `rectSourceTextureSize`를 싣는 것과 같다). `TerrainRenderDesc::heightmapSize`(`IntVec2` — mip 0 텍셀 크기)를 더한다. `WorldIntegration`이 삽입 텍스처 등록부에서 채운다(등록부에 없는 heightmap은 `SetTerrainValues`가 `InvalidArgument`로 거부한다 — 공급자 값은 무시한다). `ValidateDesc`는 0을 거부한다.
 - **heightmap 내용 revision.** `TerrainRenderDesc::heightmapRevision`(uint32)을 더한다. `WorldIntegration`이 삽입 텍스처 사각형 갱신(TNR2)마다 그 텍스처의 revision을 올리고, 그 텍스처를 쓰는 살아 있는 지형 항목을 갱신으로 다시 보낸다(같은 텍스처를 여러 component가 쓴다). 그림자 캐시 서명이 읽는다(아래).
 - **마커(UE 동등).** `TerrainRenderDesc::receivesDecals`·`castContactShadow`(기본 참 — UE primitive 기본 decal 수신, 지형 proxy `bCastContactShadow`)를 더한다. base 그리기의 스텐실 기준 값과 contact shadow 그리기 flag가 읽는다(메시 묶음과 같은 값).
-- **설정.** CVar 셋을 Renderer(`RendererSettings.cpp`)에 둔다(이름은 지형 3.8절 테이블): `terrain.forced_lod`(int, −1…7, 기본 −1 — 7은 `TerrainMaxLodCount − 1`), `terrain.allow_shadows`(0·1, 기본 1), `terrain.async_lod_computation`(0·1, 기본 1).
-  - 렌더 lane은 설정을 읽지 않는다(41.6c절). 게임 lane이 `TerrainRenderSettingsFromCVars()`로 `TerrainRenderSettings{forcedLod, allowShadows, asyncLodComputation}`을 만들어 `SceneFrameSettings::terrain`(엔진 lane)과 Sandbox `ScreenPacket::terrain`에 싣는다. 렌더 lane이 `RendererLaneScenes::SetTerrainSettings` → `Renderer::SetTerrainSettings`로 넘긴다(`maxAnisotropy`와 같은 길).
+- **설정.** CVar 넷을 Renderer(`RendererSettings.cpp`)에 둔다(이름은 지형 3.8절 테이블): `terrain.forced_lod`(int, −1…7, 기본 −1 — 7은 `TerrainMaxLodCount − 1`), `terrain.allow_shadows`(0·1, 기본 1), `terrain.async_lod_computation`(0·1, 기본 1), `terrain.render_polyte`(0·1, 기본 1 — 개정 902, 지형 16.6절).
+  - 렌더 lane은 설정을 읽지 않는다(41.6c절). 게임 lane이 `TerrainRenderSettingsFromCVars()`로 `TerrainRenderSettings{forcedLod, allowShadows, asyncLodComputation, renderPolyte}`을 만들어 `SceneFrameSettings::terrain`(엔진 lane)과 Sandbox `ScreenPacket::terrain`에 싣는다. 렌더 lane이 `RendererLaneScenes::SetTerrainSettings` → `Renderer::SetTerrainSettings`로 넘긴다(`maxAnisotropy`와 같은 길).
   - `Renderer`의 기본값은 CVar 기본값과 같다(−1·참·참). 지금 `SceneFrameSettings`를 채우는 곳은 `SceneLaneSelfTest`뿐이고 `MaterialSceneSelfTest`는 setter를 직접 부른다. Strata RS14 호스트가 생기면 같은 값을 채워야 한다(그 호스트의 할 일 목록에 넣는다).
   - `ViewDesc::forcedLod`(int32, 기본 −1)를 더한다. `RenderSceneConnection`이 view 칸에 시간을 채우는 자리에서 `render.force_lod` 값을 채운다(공급 함수가 덮어쓸 수 있다 — 45.2.5). `CheckView`가 −1 미만을 거부한다(그 view를 그리지 않고 Error). `RenderView::forcedLod`로 옮긴다. capture view(반사·sky)는 −1이다.
   - 구현 정정(TNR1b3a): UE `r.ForceLOD`처럼 음수는 모두 끔이라 연결이 −1로 바꿔 채운다(`render.force_lod`에는 범위가 없다). CVar는 설정 문맥이 묶인 스레드에서만 읽으므로, 설정 문맥 없이 장면을 만드는 호스트(시험·도구)는 −1이다(`DevelopmentShaderProvider`와 같은 판정).
@@ -234,7 +234,7 @@
   - 묶기 자리: `TerrainBindingSlots{texture[2], sampler[2]}`(단계 정점·픽셀, 없으면 `NoMaterialBindingSlot`)를 `PassShaders`와 `MaterialPassShaders`에 둔다. `graphics::FindTextureSlot`·`FindSamplerSlot`으로 찾는다.
   - 엔진 셰이더: 지형 위치 전용 셋(depth·그림자·Wireframe)을 `OpenEngineShaders`에서 `TerrainVertexInputName`으로 연다(`depthTerrainShaders_`·`shadowTerrainShaders_`·`wireframeTerrainShaders_`, 열림 표시 `terrainPositionOpen_`·`wireframeTerrainOpen_`). 엔진 집합에 없으면(옛 쿠킹) 그리기 때 Error 한 번이다(skinned와 같다).
   - 머티리얼: `MaterialGpu::terrain`(`UniquePtr<MaterialGpu>`)과 `terrainFallbackReported`다. 묶음이 `Terrain` pass를 모두 가질 때만 연다(`MaterialBundlePasses(…, TerrainVertexInputName.hash, …)` — skinned와 같은 규칙). 없으면 그리기 때 엔진 기본 머티리얼로 대체하고 Warning 한 번이다(45.2.6).
-  - 정점 배치: `BuildTerrainVertexLayout(MaterialVertexLayout&)`(`TerrainSharedGeometry.h`) — location 0(위치), `UByte4`(셰이더 `uint4`), stride 4(`TerrainVertexStride`), stream 하나다. 위치 전용 파이프라인은 `SkinnedPositionPipelineFor`를 그대로 쓴다(배치·셰이더를 받는 같은 모양 — 실패 로그의 정점 입력 이름만 인자로 받는다).
+  - 정점 배치: `BuildTerrainVertexLayout(MaterialVertexLayout&)`(`TerrainSharedGeometry.h`) — location 0(위치), `UByte4`(셰이더 `uint4`), stride 4(`TerrainVertexStride`), stream 하나다. 위치 전용 파이프라인은 `VertexInputPositionPipelineFor`를 그대로 쓴다(배치·셰이더를 받는 같은 모양 — 실패 로그의 정점 입력 이름만 인자로 받는다).
   - 시험: 판정(`TerrainHeightmap`·`TerrainHeightmapSampler`는 둘 다 바깥, 머티리얼 이름은 머티리얼 판정만 바깥, 장면 자원 이름은 지도), `FindTerrainBindingSlots`(단계마다 자리·없으면 마커), 정점 배치 값, 공유 기하 캐시(RecordingDevice — 같은 키 재사용·다른 키 새로 만듦·LOD 범위·16·32 bit index·크기 오류는 항목 없음·만들기 실패 한 번·`Release` 회수), `MeshPassBindingNames` slot 8 이름. 셰이더 열기는 Sandbox(엔진·Project 집합이 있는 장치 경로)에서 TNR1b3b2와 같이 본다.
 - **TNR1b3b2 — 그리기 기록.**
   - `DrawBatch`에 heightmap 그래프 텍스처와 `TerrainBindingSlots`를 더한다. `ExecuteMeshPass`가 머티리얼 다음에 단계마다 텍스처·샘플러를 묶는다(정점 point·clamp, 픽셀 bilinear·clamp — UE `LandscapeRender.cpp:2350–2352`). 샘플러 값은 기록이 끝날 때까지 장치에 남고 자기 샘플러 자리는 묶인 값이 텍스처 desc 샘플러보다 앞이므로(D3D11·Vulkan·GL ES 같은 구조), 지형 그리기 뒤 그 샘플러 자리를 `SetSampler(…, nullptr)`로 푼다(다음 머티리얼 그리기의 같은 자리 자기 샘플러가 지형 point·clamp를 쓰지 않게).
@@ -304,7 +304,7 @@
 
 - **고르기.** `ChooseMaterial`은 투명·물·Volume 머티리얼을 더는 거부하지 않는다. `TerrainMaterialPick`을 받은 쪽이 traits로 나눈다. 메시의 항목 만들기(`RenderScene`)와 같은 테이블이다.
 - **`Terrain` 셰이더가 없는 머티리얼.** 고르기 단계에서 엔진 기본 머티리얼로 바꾼다(UE도 proxy를 만들 때 사용 대상을 보고 기본 머티리얼 전체로 바꾼다). 엔진 기본은 불투명이므로 depth·base 항목이 생긴다. 지금처럼 그리기 단계에서 셰이더만 바꾸면 투명·물 pass에는 엔진 기본의 셰이더가 없어 아무것도 그려지지 않는다. 판정은 머티리얼 문맥의 묶음 상태 hook에 `Terrain` 정점 입력을 더해 읽는다. Warning은 고르기의 "엔진 기본으로 그린다" 하나로 모으고, `TerrainPassesOf`의 대체는 엔진 기본에도 셰이더가 없을 때의 Error만 남긴다.
-- **`Terrain` 셰이더만 있는 머티리얼(개정 659).** 지형 조합 머티리얼(지형 14.6절)은 메시 정점 입력을 빼고 쿠킹한다. 그래서 머티리얼 판정은 `StaticMesh`(`meshReady`)와 `Terrain`(`terrainReady`)을 따로 보고, 하나라도 완결이면 그릴 수 있다. 쓰는 쪽이 자기 정점 입력을 확인한다: 지형은 위 규칙이고, 메시 section은 `meshReady`가 거짓이면 엔진 기본으로 바꾸고 이유 `NoMeshShaders`로 Warning을 한 번 낸다. `RendererGpu`는 `meshReady`일 때만 정적 메시 pass를 연다. 엔진 기본 머티리얼은 메시의 대체라 `StaticMesh`가 있어야 한다. 스켈레탈 메시 셰이더만 있는 머티리얼은 지금처럼 불완전이다.
+- **`Terrain` 셰이더만 있는 머티리얼(개정 659).** 지형 조합 머티리얼(지형 14.6절)은 메시 정점 입력을 빼고 쿠킹한다. 그래서 머티리얼 판정은 `StaticMesh`(`meshReady`)와 `Terrain`(`terrainReady`)을 따로 보고, 하나라도 완결이면 그릴 수 있다. 쓰는 쪽이 자기 정점 입력을 확인한다: 지형은 위 규칙이고, 메시 section은 `meshReady`가 거짓이면 엔진 기본으로 바꾸고 이유 `NoMeshShaders`로 Warning을 한 번 낸다. `RendererGpu`는 `meshReady`일 때만 정적 메시 pass를 연다. 엔진 기본 머티리얼은 메시의 대체라 `StaticMesh`가 있어야 한다. 스켈레탈 메시 셰이더만 있는 머티리얼은 지금처럼 불완전이다. `Polyte` 셰이더만 있는 머티리얼(지형 16.5절, 개정 901)도 그릴 수 있다. `RenderInstancePolyteOnly` 행만 그것으로 그리고, 셰이더가 없으면 이유는 `NoPolyteShaders`다.
 
 | 머티리얼 | view 항목 | 그림자 항목 |
 |---|---|---|
@@ -388,7 +388,7 @@
 
 - `HitProxyMaterialNeeded`인 머티리얼은 머티리얼 셰이더로 그린다. 구멍을 뚫은 지형은 구멍 뒤의 물체가 골라진다. 나머지는 엔진 셰이더다.
 - 선택 깊이는 선택 표시가 있는 행만, cull 없이 그린다(메시와 같다).
-- LOD 블록은 그 view의 것이다. 편집 view 상수는 jitter가 없을 뿐 같은 카메라라 화면과 같은 모양이다.
+- LOD 블록은 그 view의 것이다. 편집 view 상수는 jitter가 없을 뿐 같은 카메라라 화면과 같은 모양이다. 화면이 Polyte로 그리는 component도 heightmap으로 그린다(Terrain 16.6절).
 - `RecordTerrainDraw`는 `HitProxy`·`HitProxyTranslucent`·`EditorSelection`의 엔진 셰이더를 고르고 표본 수를 1로 둔다. `Terrain`용 엔진 셰이더가 없으면(옛 쿠킹) 기존 "위치 전용 셰이더 없음" Error와 같은 규칙으로 한 번 알린다.
 
 **선택 표시와 외곽선 묶음.** 지금 고유 id는 GPU Scene 행이라 인스턴스마다 다르다(49.7절 2). 지형에서는 component마다 줄이 생긴다. UE 규칙으로 고치고 메시에도 같이 적용한다.
@@ -397,6 +397,7 @@
 - 묶음은 `EditorSelectionMark`가 정한다. `Selected`·`Subdued`는 소유 Actor, 새 값 `SelectedComponent`(컴포넌트를 직접 고름 — UE `IsIndividuallySelected`)는 컴포넌트 자신이다. 레벨 편집기는 직접 고른 컴포넌트에 이 값을 준다. 프리미티브가 아닌 컴포넌트(소리·광원 등)도 고른 동안 자기 선을 그리려고 표시를 받지만(RocksStrata 42.9절 5), 외곽선이 없으므로 번호를 쓰지 않는다.
 - 번호는 인스턴스 표시 비트로 간다: `RenderInstanceEditorOutlineShift`(21)부터 5 bit. GPU Scene 표시에는 bit 16–20으로 싣는다. 새 갱신 통로가 필요 없다. 셰이더와 `EditorSelectionCode`는 행 대신 이 번호로 코드를 만든다(선택 = 번호 + 4, 하위 선택 = 32 + 번호).
 - 지형은 `TerrainRenderDesc::editorFlags`(같은 세 가지 비트)로 받고, 선택만 바뀌면 `SceneChangeList::terrainEditorFlagUpdates`로 보낸다. 값 교체(`terrainUpdates`)로 보내지 않는 이유는 행 revision이다. revision이 오르면 그림자 캐시가 버려져, 지형을 고를 때마다 그림자를 다시 그린다.
+- 집기와 외곽선은 Polyte 메시가 대신 그리는 component도 heightmap으로 그린다(`RenderViewResult::editorTerrain`). 메시 하나에는 component가 여럿이라 어느 component인지 가릴 수 없다. `RenderInstancePolyteOnly` 행은 둘에 들어가지 않는다(지형 16.6절).
 
 **게임 쪽.**
 
@@ -516,6 +517,7 @@
   - 시험: `TerrainDrawsTests.cpp`(`Renderer_TerrainBatchedDraws` — 네 종류의 항목·그림자·Wireframe·Volume 묶음과 상한, `Renderer_TerrainMaterialWithoutTerrainShaders`), `TerrainTranslucentTests.cpp`(새 — Renderer 프레임의 메시와 섞은 순서 넷, 볼륨 반투명 그림자), `TranslucentShadowsTests.cpp`(마지막 행), `TerrainRenderSendTests.cpp`(우선순위 −1과 편집).
   - Sandbox: 장면 TB(`MaterialSceneTerrainBlend.h/.cpp` — 판 열둘. 한 층만 그린 판에서 섞인 색을 계산해 순서를 본다. 투명·IOR 굴절·물 지형의 holdout), 장면 VV의 지형 판(local bounds가 같은 상자인 지형이 메시 상자와 같은 그림). 시험 머티리얼 `M_Translucent`·`M_RefractionIor`·`M_Water`의 사용 대상에 `Terrain`을 더했다(TestContent를 다시 쿠킹해야 한다).
   - 리뷰 반영(2026-12-22): 반투명 볼륨 그림자 시험의 화면을 512로 키웠다(64에서는 그림자가 최소 해상도 아래라 빠진다). 장면 TB의 굴절 holdout은 AfterDepthOfField 묶음만 지난다. BeforeDepthOfField를 따로 합치는 길은 메시 장면 TH와 마찬가지로 시험하지 않는다.
+  - 시험 정정(2026-12-26, 지형 개정 279): 장면 TB가 층마다 색과 알파의 투과를 따로 셈한다. holdout을 지원하는 view의 알파는 holdout 누적(46.7절 HO4)이 정하고 AlphaComposite는 그 누적을 바꾸지 않는데, 앞 시험은 알파에도 메시의 opacity를 곱해 옳은 그림을 실패로 셌다.
 - **TNR1d3a(2026-12-22, 개정 645).** 45.2.12절 d3의 자료 몫을 구현했다(빌드·시험 전). 높이 묶음 배치 `RenderData/TerrainHeightBlocks.h`, 계산 `TerrainRenderData::ComputeHeightBlocks`, 보관 `TerrainHeightmapSlot::heightBlocks`(Tryout 복제 형식 2), 전달 `TerrainRenderDesc::heightBlocks`. `heightmapRevision`은 자기 영역이 바뀐 component만 오른다(`RenderSceneTerrain.cpp`). 시험: `TerrainRenderDataTests.cpp`(`TerrainTools_HeightBlocksMatchVertices`), `TerrainWorldRenderDataTests.cpp`, `TerrainTryoutCopyTests.cpp`, `TerrainRenderSendTests.cpp`, `RenderTerrainTableTests.cpp`, `RenderSceneTerrainTests.cpp`(`WorldIntegration_RenderSceneTerrainHeightmapAreas`).
 - **TNR1d3b(2026-12-22, 개정 646).** 45.2.12절 d3의 LOD 블록·점유·바뀜 추적을 구현했다(빌드·시험 전). 이 단계만으로는 지형 페이지가 빈 voxel이다(불투명도·재질·VoxelSun은 d3c).
   - 새 파일: Renderer `TerrainVoxels.h/.cpp`(`TerrainVoxelLod`·`FillTerrainVoxelLods`·`AppendTerrainVoxelBounds`·`MarkTerrainVoxelPages`), `TerrainVoxelTracker.h/.cpp`(view마다의 행 상태와 단계별 점유), `TerrainVoxelRow.h`, `TerrainVoxelChange.h`.
@@ -532,6 +534,7 @@
   - 표시는 렌더러 `RenderTerrainEditorDisplays`가 행마다 갖고, 게임 쪽에서는 `TerrainEditorDisplaySender`가 준비된 표시만 보낸다. 준비를 기다리는 표시는 `RenderSceneSubsystem`의 로드 대기 수에 들어간다.
   - 머티리얼 pass의 채우기 방식은 `MaterialPassStateDesc::wireframe`이 정한다. Wireframe view와 wireframe 덧그리기가 같은 값을 쓴다.
   - 장면 TE는 view 넷(편집 Forward+, 편집 Deferred, 게임, Wireframe 보기의 편집 view)으로 판 열 개를 그린다. 그림자가 그대로인지는 벽에 드리운 그림자 픽셀로 보고, 그림자를 끈 판으로 그 픽셀이 실제 그림자인지 확인한다. 이 장면을 위해 `M_UnlitConstant`와 `M_AlphaComposite`에 `Terrain` 사용을 더했다. 지형을 카메라 앞에 세우는 배치는 장면 TB와 함께 쓰도록 `PlaceTerrainSceneUpright`로 옮겼다.
+  - 시험 정정(2026-12-26, 지형 개정 279): 장면 TE의 지형은 LOD를 하나만 갖는다(`lastLodIndex` 0, `forcedLod` 0). 앞 시험은 `lastLodIndex` 2에 강제 LOD 0을 주어 렌더러가 지형을 받지 않았다.
   - 기다리는 표시(2026-12-23, 개정 656): `RenderViewResult::terrainDisplaysWaiting`은 보이는 행의 편집 표시 가운데 머티리얼을 기다려 그리지 못한 수다(`CountWaitingTerrainDisplays`). 화면을 남기는 쪽이 표시가 다 보이는지 안다. capture view를 다시 찍는 판정에는 쓰지 않는다.
   - 리뷰 반영(2026-12-23, 개정 655): 볼륨 반투명 그림자의 시전 지형을 그리기 항목이 아니라 원래 머티리얼로 고른다(투명 덧그리기가 불투명 지형을 시전자로 만들던 것). LOD별 바탕 가운데 하나가 실패하면 목록을 모두 비운다. 컴파일을 기다리는 머티리얼은 알리지 않는다. 렌더러가 표시를 할당하지 못하면 앞 표시도 없앤다. 장면 TE의 wireframe 판은 모서리가 겹친 픽셀과 가장자리 밖으로 나간 선을 받아들인다.
   - 남은 것: 지형 기록이 heightmap 접근을 한 번만 선언하려고 앞의 목록을 처음부터 찾는다(`RecordTerrainDraw`의 `declared`). heightmap이 다른 component 1,000개에 덧그리기가 둘씩 있으면 비교가 프레임마다 약 300만 번이다. TN6a에서 전체 mask 표시로 재고, 0.5 ms를 넘으면 표시 배열로 바꾼다.

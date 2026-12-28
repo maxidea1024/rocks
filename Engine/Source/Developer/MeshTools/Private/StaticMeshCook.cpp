@@ -12,6 +12,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
+#include <MeshTools/CookedShapeFormatKey.h>
 #include <MeshTools/StaticMeshLightmapRules.h>
 #include <MeshTools/StaticMeshReduction.h>
 #include <MeshTools/StaticMeshVertexOrder.h>
@@ -98,16 +99,7 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
         mesh_cook::WriteReductionKey(writer, input);
     }
 
-    const CookedShapeFormat format =
-        CurrentCookedShapeFormat(physics.collisionMarginFraction, physics.collisionMarginMax);
-    writer.WriteU64(format.libraryVersion);
-    writer.WriteU64(format.libraryCommit);
-    writer.WriteU32(format.libraryPatch);
-    writer.WriteU32(format.schema);
-    writer.WriteU32(format.axisMapping);
-    writer.WriteU32(format.unitConversion);
-    writer.WriteF32(format.collisionMarginFraction);
-    writer.WriteF32(format.collisionMarginMax);
+    WriteCookedShapeFormatKey(writer, physics);
     writer.WriteI64(mesh.lodForCollision);
     writer.WriteBool(complexTriangles);
     // complex 충돌 메시(7.1.30절 PH6e5a — 없으면 표지만).
@@ -1353,7 +1345,7 @@ void StaticMeshCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
     writer.WriteU32(StaticMeshVertexOrderVersion);
     writer.WriteU32(PolyteBuildVersion);
     writer.WriteU32(PolytePageLayoutVersion);
-    cook_physics::WriteCookedShapeFormatKey(writer, physics_);
+    WriteCookedShapeFormatKey(writer, physics_);
 }
 
 Result<void> StaticMeshCookProcessor::SetPhysicsSettings(const PhysicsSettings& settings) noexcept {

@@ -33,6 +33,8 @@ struct ForwardLightRows {
     Vec3d cameraLocation;
     // 간접광에 쓰는 자료면 참이다. 기록의 색에 광원의 간접광 배율을 곱한다.
     bool indirectLighting = false;
+    // 거짓이면 화소별 대기 투과율의 기록을 붙이지 않는다.
+    bool atmosphereTransmittance = true;
 };
 
 // 자료가 상한을 넘어 붙이지 못한 기록의 수다.
