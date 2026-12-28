@@ -70,6 +70,8 @@ struct PlannedViewpoint {
     Vector3<double> position;
     double screenSize = 0.0;
     double visibleBoost = 1.0;
+    // 0보다 크면 거리 대신 쓴다.
+    double fixedDistance = 0.0;
 };
 
 } // namespace detail
@@ -113,8 +115,7 @@ public:
     // ---- 설정 ----
 
     // 다음 Begin부터 쓸 설정이다. 풀, 여유분, 임시 상한이 바뀌면 유효 예산도 다음 계산에서 바로
-    // 새로 정한다. 값의 범위가 틀리면 InvalidArgument, 임시 상한이 등록된 텍스처의 상주 꼬리보다
-    // 작으면 CapacityExceeded다.
+    // 새로 정한다. 값의 범위가 틀리면 InvalidArgument다.
     Result<void> SetSettings(const ResidencySettings& settings) noexcept;
     const ResidencySettings& Settings() const noexcept {
         return settings_;
@@ -123,9 +124,7 @@ public:
     // ---- 텍스처 ----
 
     // 텍스처를 등록한다. residentMips는 지금 상주하는 mip 수이며 상주 꼬리 이상, 전체 이하다.
-    // desc나 residentMips가 틀리면 InvalidArgument, 상주 꼬리가 임시 상한보다 크면
-    // CapacityExceeded, 메모리가 모자라면 OutOfMemory다. CapacityExceeded인 텍스처는 스트리밍하지
-    // 말고 전체를 상주시킨다.
+    // desc나 residentMips가 틀리면 InvalidArgument, 메모리가 모자라면 OutOfMemory다.
     Result<StreamingTextureHandle> AddTexture(const StreamingTextureDesc& desc,
                                               uint32 residentMips) noexcept;
 

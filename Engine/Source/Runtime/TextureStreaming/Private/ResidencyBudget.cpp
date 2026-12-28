@@ -61,12 +61,15 @@ void ResidencyPlanner::UpdateEffectiveBudget(uint64 nonStreamingBytes) noexcept 
 }
 
 void ResidencyPlanner::DistributeBudget() noexcept {
-    // 유지 우선순위가 큰 것부터 늘어놓는다. 같으면 번호가 큰 것이 먼저라 순서가 늘 하나로 정해진다.
+    // 유지 우선순위가 큰 것부터 늘어놓는다. 같으면 WinsTie가 순서를 하나로 정한다.
     const auto sortByRetention = [this]() noexcept {
         order_.Sort([this](uint32 left, uint32 right) noexcept {
             const int32 leftPriority = plannedTextures_[left].result.retentionPriority;
             const int32 rightPriority = plannedTextures_[right].result.retentionPriority;
-            return leftPriority != rightPriority ? leftPriority > rightPriority : left > right;
+            return leftPriority != rightPriority
+                       ? leftPriority > rightPriority
+                       : detail::WinsTie(plannedTextures_[left].desc.tieBreaker, left,
+                                         plannedTextures_[right].desc.tieBreaker, right);
         });
     };
 

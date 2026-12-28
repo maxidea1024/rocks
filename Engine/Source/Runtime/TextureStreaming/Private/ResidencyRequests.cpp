@@ -113,12 +113,15 @@ void ResidencyPlanner::BuildRequests() noexcept {
     order_.Sort([this](uint32 left, uint32 right) noexcept {
         const int32 leftPriority = plannedTextures_[left].result.loadPriority;
         const int32 rightPriority = plannedTextures_[right].result.loadPriority;
-        return leftPriority != rightPriority ? leftPriority > rightPriority : left > right;
+        return leftPriority != rightPriority
+                   ? leftPriority > rightPriority
+                   : detail::WinsTie(plannedTextures_[left].desc.tieBreaker, left,
+                                     plannedTextures_[right].desc.tieBreaker, right);
     });
 
     // 한 방향의 요청을 담고, 자리가 없어 막힌 첫 전송의 크기를 돌려준다(없으면 0). 막히면 그 방향은
     // 거기서 멈춘다. 작은 것을 계속 먼저 보내면 큰 전송이 자리를 얻지 못하기 때문이다. 진행 중인
-    // 전송이 끝나면 다음 계산에서 나간다.
+    // 전송이 끝나면 다음 계산에서 나간다. 상한보다 큰 전송은 다른 것이 하나도 없을 때 혼자 나간다.
     const auto addRequests = [this](Array<MipTransferRequest>& requests, bool streamsOut,
                                     uint64 available) noexcept {
         uint64 blockedBytes = 0;
@@ -130,13 +133,14 @@ void ResidencyPlanner::BuildRequests() noexcept {
             }
 
             const uint64 bytes = texture.desc.BytesFor(target);
-            if (blockedBytes != 0 || bytes > available) {
+            const bool fits = bytes <= available || available == cycleSettings_.temporaryBytes;
+            if (blockedBytes != 0 || !fits) {
                 blockedBytes = blockedBytes != 0 ? blockedBytes : bytes;
                 ++stats_.deferredTransfers;
                 continue;
             }
 
-            available -= bytes;
+            available = SaturatingSubtract(available, bytes);
             texture.listed = true;
             (void)requests.TryPushBack(MipTransferRequest{
                 .texture = StreamingTextureHandle{SlotHandle{index, texture.generation}},

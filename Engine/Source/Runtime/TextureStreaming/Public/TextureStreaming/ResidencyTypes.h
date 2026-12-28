@@ -56,6 +56,9 @@ struct StreamingViewpoint {
     float sampleWidth = 0.0f;
     // 요구를 키우는 배율이다. 좁은 FOV로 확대해 볼 때 1보다 크다. 0보다 커야 한다.
     float boost = 1.0f;
+    // 0보다 크면 물체까지의 거리(cm) 대신 쓴다. 어디서나 크기가 같은 직교 view가 화면 폭이 덮는
+    // 길이의 절반을 넣는다. 0이면 position에서 bounds까지의 거리를 잰다.
+    float fixedDistance = 0.0f;
 };
 
 // 상주 계획의 설정이다. 기본값은 UE 5.8과 같다. 창은 모두 프레임 수이며 기본은 초당 60프레임으로
@@ -68,7 +71,8 @@ struct ResidencySettings {
     uint64 poolBytes = 1000ull * 1024 * 1024;
     // 풀에서 늘 비워 두는 양이다.
     uint64 marginBytes = 5ull * 1024 * 1024;
-    // 진행 중인 전송이 새로 만드는 텍스처를 합친 크기의 상한이다. 0보다 커야 한다.
+    // 진행 중인 전송이 새로 만드는 텍스처를 합친 크기의 상한이다. 0보다 커야 한다. 이보다 큰
+    // 전송은 진행 중인 것이 없을 때 하나씩 나간다.
     uint64 temporaryBytes = 50ull * 1024 * 1024;
 
     // 숨은 것의 요구 크기에 곱하는 값이다(0 초과 1 이하). 0.5이면 숨은 것은 한 mip 낮게 둔다.
@@ -124,8 +128,6 @@ enum class MipLimitReason : uint8 {
     OptionalMips = 1 << 1,
     // 전송이 실패한 mip이다. 텍스처의 판이 바뀌거나 ClearFailures를 부르면 풀린다.
     Failure = 1 << 2,
-    // 전송 한 번이 임시 상한(ResidencySettings::temporaryBytes)보다 크다.
-    TemporaryLimit = 1 << 3,
 };
 
 constexpr MipLimitReason operator|(MipLimitReason left, MipLimitReason right) noexcept {

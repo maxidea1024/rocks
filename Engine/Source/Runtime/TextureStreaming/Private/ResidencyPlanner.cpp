@@ -40,7 +40,8 @@ bool IsUseValid(const TextureUseDesc& desc) noexcept {
 
 bool IsViewpointValid(const StreamingViewpoint& viewpoint) noexcept {
     return viewpoint.position.IsFinite() && IsPositiveFinite(viewpoint.sampleWidth) &&
-           IsPositiveFinite(viewpoint.boost);
+           IsPositiveFinite(viewpoint.boost) && math::IsFinite(viewpoint.fixedDistance) &&
+           viewpoint.fixedDistance >= 0.0f;
 }
 
 // 관찰 지점의 화면 크기를 구한다. 계수가 화면 절반을 기준으로 하므로 0.5를 곱한다.
@@ -52,7 +53,8 @@ PlannedViewpoint PlanViewpoint(const StreamingViewpoint& viewpoint,
     const double hiddenBoost = math::Min(viewpoint.boost, settings.maxHiddenBoost);
     return PlannedViewpoint{.position = viewpoint.position,
                             .screenSize = static_cast<double>(width) * 0.5 * hiddenBoost,
-                            .visibleBoost = static_cast<double>(viewpoint.boost) / hiddenBoost};
+                            .visibleBoost = static_cast<double>(viewpoint.boost) / hiddenBoost,
+                            .fixedDistance = viewpoint.fixedDistance};
 }
 
 } // namespace
@@ -73,14 +75,6 @@ Result<void> ResidencyPlanner::SetSettings(const ResidencySettings& settings) no
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (usize index = 0; index < textures_.SlotCount(); ++index) {
-        const TextureRow* row = textures_.FindAt(index);
-        if (row != nullptr &&
-            row->desc.BytesFor(row->desc.residentTailMips) > settings.temporaryBytes) {
-            return Result<void>::Failure(ErrorCode::CapacityExceeded);
-        }
-    }
-
     settings_ = settings;
     return Result<void>::Success();
 }
@@ -95,10 +89,6 @@ Result<void> ResidencyPlanner::CheckTexture(const StreamingTextureDesc& desc,
 
     if (residentMips < desc.residentTailMips || residentMips > desc.mipCount) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    if (desc.BytesFor(desc.residentTailMips) > settings_.temporaryBytes) {
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
     return Result<void>::Success();

@@ -401,26 +401,28 @@ TEST(TextureStreaming_MaximumLimits) {
     CHECK(maximum(desc, 5).minMips == 7 && maximum(desc, 5).maxMips == 7);
 }
 
-TEST(TextureStreaming_TemporaryLimitLowersMaximum) {
+TEST(TextureStreaming_FixedDistanceReplacesTheDistance) {
     Fixture fixture;
-    ResidencySettings settings;
-    settings.temporaryBytes = Mebibyte;
-    fixture.Configure(settings);
-    const auto texture = fixture.Add(SquareTexture(11, 5));
+    StreamingTextureDesc desc = SquareTexture(13, 1);
+    desc.assetScale = 1.0f;
+    const auto texture = fixture.Add(desc);
+    // 폭 2048 texel이 덮는 길이가 1024 cm인 직교 view다. 멀리 있어도 크기가 같다.
+    constexpr float OrthoWidth = 1024.0f;
+    const auto use = fixture.Use(texture, UseAt(1000000.0, 512.0f));
+    StreamingViewpoint view = ViewAt(0.0, 2048.0f);
+    view.fixedDistance = OrthoWidth * 0.5f;
+    fixture.input.viewpoints = Span<const StreamingViewpoint>(&view, 1);
     fixture.Run();
-    CHECK(fixture.Get(texture).maxMips == 10);
-    CHECK(HasLimit(fixture.Get(texture).limits, MipLimitReason::TemporaryLimit));
+    // 필요한 크기 = 계수 512 × 2048 ÷ 1024 = 1024 texel이다.
+    CHECK(fixture.Get(texture).idealMips == 11);
 
-    // 상주 꼬리조차 들지 않는 텍스처는 등록할 수 없다.
-    auto refused = fixture.planner.AddTexture(SquareTexture(11, 11), 11);
-    CHECK(!refused && refused.Error() == ErrorCode::CapacityExceeded);
-    // 등록된 꼬리보다 작은 상한도 받지 않는다. 설정은 그대로다.
-    settings.temporaryBytes = SquareTexture(11, 5).BytesFor(5) - 1;
-    auto lowered = fixture.planner.SetSettings(settings);
-    CHECK(!lowered && lowered.Error() == ErrorCode::CapacityExceeded);
-    CHECK(fixture.planner.Settings().temporaryBytes == Mebibyte);
-    ++settings.temporaryBytes;
-    CHECK(fixture.planner.SetSettings(settings));
+    REQUIRE(fixture.planner.UpdateUse(use, UseAt(1.0, 512.0f)));
+    fixture.Run();
+    CHECK(fixture.Get(texture).idealMips == 11);
+
+    view.fixedDistance = -1.0f;
+    auto refused = fixture.planner.Begin(fixture.input);
+    CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument);
 }
 
 TEST(TextureStreaming_FailureLowersMaximumUntilCleared) {

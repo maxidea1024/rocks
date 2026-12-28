@@ -17,6 +17,13 @@ inline constexpr uint64 SmallTextureBytes = 200ull * 1024;
 // 숨은 텍스처의 우선순위는 이 값에서 시작해 1까지 떨어진다. 다른 가중치보다 늘 작다.
 inline constexpr int32 HiddenPriorityRange = 255;
 
+// 우선순위가 같은 두 텍스처 가운데 left가 먼저인지다. 등록 순서는 실행마다 다를 수 있으므로 desc의
+// 값을 먼저 보고, 그것도 같으면 자리 번호가 큰 것이 먼저다.
+constexpr bool WinsTie(uint64 leftBreaker, uint32 leftIndex, uint64 rightBreaker,
+                       uint32 rightIndex) noexcept {
+    return leftBreaker != rightBreaker ? leftBreaker > rightBreaker : leftIndex > rightIndex;
+}
+
 // frame에서 now까지 지난 프레임 수다. 그린 적이 없으면 최댓값이고, frame이 now보다 뒤면 0이다.
 constexpr uint64 FramesSince(uint64 frame, uint64 now) noexcept {
     if (frame == NeverDrawnFrame) {

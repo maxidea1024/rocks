@@ -70,6 +70,7 @@ void MakeScene(Scene& scene, uint64 seed) noexcept {
         desc.hierarchicalLod = random.NextUInt32Below(12) == 0;
         desc.highPriority = random.NextUInt32Below(5) == 0;
         desc.lightmap = random.NextUInt32Below(8) == 0;
+        desc.tieBreaker = random.NextUInt32Below(3);
         texture.desc = desc;
         texture.resident = tail + random.NextUInt32Below(mips - tail + 1);
         texture.requested = random.NextUInt32Below(3) == 0
@@ -187,10 +188,6 @@ void PlanModel(const Scene& scene, usize index, Model& model) noexcept {
     model.maximum = math::Clamp(
         desc.mipCount - math::Min(bias, desc.mipCount - tail), tail,
         desc.optionalMipsAvailable && texture.resident >= required ? desc.mipCount : required);
-    while (model.maximum > tail && desc.BytesFor(model.maximum) > scene.settings.temporaryBytes) {
-        --model.maximum;
-    }
-
     model.minimum = desc.streamedMips > 0
                         ? math::Clamp(desc.mipCount - static_cast<uint32>(desc.streamedMips), tail,
                                       model.maximum)
@@ -266,8 +263,16 @@ void PlanModel(const Scene& scene, usize index, Model& model) noexcept {
     model.retention += seen ? 0 : ModelDecay(LastDrawn(scene, index), scene.drawnFramesKnown);
 }
 
-// 유지 우선순위의 내림차순이다. 같으면 번호가 큰 것이 먼저다.
-void SortModels(const Model (&models)[TextureCount], usize (&order)[TextureCount]) noexcept {
+// 우선순위가 같을 때 left가 먼저인지다. desc의 값이 큰 것, 그다음 번호가 큰 것이 먼저다.
+bool ModelWinsTie(const Scene& scene, usize left, usize right) noexcept {
+    const uint64 leftBreaker = scene.textures[left].desc.tieBreaker;
+    const uint64 rightBreaker = scene.textures[right].desc.tieBreaker;
+    return leftBreaker != rightBreaker ? leftBreaker > rightBreaker : left > right;
+}
+
+// 유지 우선순위의 내림차순이다.
+void SortModels(const Scene& scene, const Model (&models)[TextureCount],
+                usize (&order)[TextureCount]) noexcept {
     for (usize at = 0; at < TextureCount; ++at) {
         order[at] = at;
     }
@@ -277,7 +282,8 @@ void SortModels(const Model (&models)[TextureCount], usize (&order)[TextureCount
             const usize left = order[back - 1];
             const usize right = order[back];
             const bool swap = models[left].retention < models[right].retention ||
-                              (models[left].retention == models[right].retention && left < right);
+                              (models[left].retention == models[right].retention &&
+                               ModelWinsTie(scene, right, left));
             if (!swap) {
                 break;
             }
@@ -300,7 +306,7 @@ void BudgetModels(const Scene& scene, Model (&models)[TextureCount]) noexcept {
     }
 
     usize order[TextureCount];
-    SortModels(models, order);
+    SortModels(scene, models, order);
     for (bool changed = true; changed && total > budget;) {
         changed = false;
         for (usize at = TextureCount; at > 0 && total > budget; --at) {
@@ -481,7 +487,9 @@ void CheckRequests(const ResidencyPlanner& planner, const Scene& scene, const Ha
             for (usize index = 0; index < TextureCount; ++index) {
                 const bool sameWay = waits[index] && (models[index].budgeted >
                                                       scene.textures[index].resident) == rises;
-                if (sameWay && (best == TextureCount || models[index].load >= models[best].load)) {
+                if (sameWay && (best == TextureCount || models[index].load > models[best].load ||
+                                (models[index].load == models[best].load &&
+                                 ModelWinsTie(scene, index, best)))) {
                     best = index;
                 }
             }
@@ -493,7 +501,9 @@ void CheckRequests(const ResidencyPlanner& planner, const Scene& scene, const Ha
             waits[best] = false;
             const int64 bytes =
                 static_cast<int64>(scene.textures[best].desc.BytesFor(models[best].budgeted));
-            if (blocked != 0 || bytes > available) {
+            // 상한보다 큰 전송은 자리가 통째로 비었을 때만 나간다.
+            const bool alone = available == static_cast<int64>(scene.settings.temporaryBytes);
+            if (blocked != 0 || (bytes > available && !alone)) {
                 blocked = blocked != 0 ? blocked : bytes;
                 ++deferred;
                 continue;

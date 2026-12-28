@@ -58,8 +58,10 @@ void MeasureUse(const TextureUseDesc& desc, Span<const PlannedViewpoint> viewpoi
     }
 
     for (const PlannedViewpoint& viewpoint : viewpoints) {
-        const double distance = math::Sqrt(math::Max(
-            DistanceSquaredToBox(viewpoint.position, desc.bounds), MinimumDistanceSquared));
+        const double distanceSquared = viewpoint.fixedDistance > 0.0
+                                           ? viewpoint.fixedDistance * viewpoint.fixedDistance
+                                           : DistanceSquaredToBox(viewpoint.position, desc.bounds);
+        const double distance = math::Sqrt(math::Max(distanceSquared, MinimumDistanceSquared));
         const double size = desc.texelFactor * viewpoint.screenSize / distance;
         demand.hiddenSize = math::Max(demand.hiddenSize, size);
         if (visible) {

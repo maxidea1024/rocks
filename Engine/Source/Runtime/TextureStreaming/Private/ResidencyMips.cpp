@@ -11,8 +11,7 @@ using detail::PlannedTexture;
 constexpr double LowResolutionRatio = 2.0;
 
 // mip 수의 허용 범위와, 최대를 낮춘 이유를 result에 적는다.
-void PlanMipRange(const PlannedTexture& texture, uint64 temporaryBytes,
-                  TextureResidency& result) noexcept {
+void PlanMipRange(const PlannedTexture& texture, TextureResidency& result) noexcept {
     const StreamingTextureDesc& desc = texture.desc;
     const uint32 count = desc.mipCount;
     const uint32 tail = desc.residentTailMips;
@@ -39,11 +38,6 @@ void PlanMipRange(const PlannedTexture& texture, uint64 temporaryBytes,
         result.limits = result.limits | MipLimitReason::Failure;
     }
 
-    while (maximum > tail && desc.BytesFor(maximum) > temporaryBytes) {
-        --maximum;
-        result.limits = result.limits | MipLimitReason::TemporaryLimit;
-    }
-
     result.maxMips = maximum;
     result.minMips = tail;
     if (desc.streamedMips > 0) {
@@ -59,7 +53,7 @@ void ResidencyPlanner::PlanTexture(PlannedTexture& texture) const noexcept {
     TextureResidency result;
     result.residentMips = texture.residentMips;
     result.requestedMips = texture.requestedMips;
-    PlanMipRange(texture, cycleSettings_.temporaryBytes, result);
+    PlanMipRange(texture, result);
 
     double hiddenSize = texture.hiddenSize;
     double visibleSize = texture.visibleSize;

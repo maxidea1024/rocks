@@ -279,6 +279,73 @@ TEST(TextureStreaming_TemporaryLimitHoldsBackTransfers) {
     CHECK(fixture.planner.StreamIns()[0].texture == textures[0]);
 }
 
+TEST(TextureStreaming_TransferLargerThanTheLimitGoesAlone) {
+    Fixture fixture;
+    const StreamingTextureDesc large = SquareTexture(11, 1);
+    const StreamingTextureDesc small = SquareTexture(6, 1);
+    ResidencySettings settings;
+    settings.temporaryBytes = 2 * small.BytesFor(6);
+    fixture.Configure(settings);
+    StreamingTextureDesc important = large;
+    important.highPriority = true;
+    const auto pending = fixture.Add(small);
+    const auto first = fixture.Add(important);
+    const auto second = fixture.Add(important);
+    const auto waiting = fixture.Add(small);
+    fixture.Use(pending, UseAt(1.0, 32.0f));
+    fixture.Use(first, UseAt(1.0, 1024.0f));
+    fixture.Use(second, UseAt(1.0, 1024.0f));
+    fixture.Use(waiting, UseAt(1.0, 32.0f));
+    REQUIRE(fixture.planner.SetResidency(pending, 1, 6));
+
+    // 상한보다 크다고 최대 mip을 낮추지 않는다. 다른 전송이 있는 동안은 기다린다.
+    fixture.Run();
+    CHECK(fixture.Get(first).maxMips == 11 && fixture.Get(first).limits == MipLimitReason::None);
+    CHECK(fixture.planner.StreamIns().Size() == 0);
+
+    REQUIRE(fixture.planner.SetResidency(pending, 6, 6));
+    fixture.Run();
+    REQUIRE(fixture.planner.StreamIns().Size() == 1);
+    CHECK(fixture.planner.StreamIns()[0].texture == second);
+    REQUIRE(fixture.planner.SetResidency(second, 1, 11));
+    fixture.Run();
+    CHECK(fixture.planner.StreamIns().Size() == 0);
+    REQUIRE(fixture.planner.SetResidency(second, 11, 11));
+    fixture.Run();
+    REQUIRE(fixture.planner.StreamIns().Size() == 1);
+    CHECK(fixture.planner.StreamIns()[0].texture == first);
+}
+
+TEST(TextureStreaming_TieBreakerDecidesEqualTextures) {
+    // 같은 텍스처 셋을 다른 순서로 등록해도 같은 것이 먼저 올라가고, 예산이 모자라면 같은 것이
+    // 깎인다.
+    const uint64 breakers[] = {7, 9, 8};
+    for (uint32 rotation = 0; rotation < 3; ++rotation) {
+        Fixture fixture;
+        StreamingTextureDesc desc = SquareTexture(9, 1);
+        ResidencySettings settings;
+        settings.poolBytes = 3 * desc.BytesFor(9) - 1;
+        settings.marginBytes = 0;
+        fixture.Configure(settings);
+        StreamingTextureHandle byBreaker[3];
+        for (uint32 index = 0; index < 3; ++index) {
+            desc.tieBreaker = breakers[(index + rotation) % 3];
+            const auto texture = fixture.Add(desc);
+            fixture.Use(texture, UseAt(1.0, 256.0f));
+            byBreaker[desc.tieBreaker - 7] = texture;
+        }
+
+        fixture.Run();
+        CHECK(fixture.Get(byBreaker[0]).budgetedMips == 8);
+        CHECK(fixture.Get(byBreaker[1]).budgetedMips == 9);
+        CHECK(fixture.Get(byBreaker[2]).budgetedMips == 9);
+        REQUIRE(fixture.planner.StreamIns().Size() == 3);
+        CHECK(fixture.planner.StreamIns()[0].texture == byBreaker[2]);
+        CHECK(fixture.planner.StreamIns()[1].texture == byBreaker[1]);
+        CHECK(fixture.planner.StreamIns()[2].texture == byBreaker[0]);
+    }
+}
+
 TEST(TextureStreaming_LargeTransferIsNotStarvedBySmallOnes) {
     Fixture fixture;
     const StreamingTextureDesc large = SquareTexture(11, 1);

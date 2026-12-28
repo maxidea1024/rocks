@@ -57,6 +57,10 @@ struct StreamingTextureDesc {
     // 라이트맵과 섀도맵이다. 크기가 커도 "아주 큰 텍스처"의 불이익을 받지 않는다.
     bool lightmap = false;
 
+    // 우선순위가 같은 텍스처의 순서를 정하는 값이다. 큰 것이 먼저 올라가고 나중에 깎인다. 텍스처의
+    // 정체성에서 만들면 등록한 순서와 상관없이 결과가 같다.
+    uint64 tieBreaker = 0;
+
     // mip 수마다의 메모리 크기다. mipBytes[M − 1]은 가장 작은 mip부터 M개를 합친 바이트다. 앞의
     // mipCount개만 읽으며, 0보다 크고 앞의 값보다 작지 않아야 한다.
     uint64 mipBytes[MaxStreamingMips] = {};
