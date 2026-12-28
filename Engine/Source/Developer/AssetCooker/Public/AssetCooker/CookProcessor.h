@@ -134,6 +134,8 @@ struct CookContext {
     // 대상 id로 넣고, 실행기가 실행 진단으로 옮긴다(게시를 막지 않는다). push의 할당 실패는
     // OutOfMemory로 돌려준다.
     Array<CookDiagnostic>* warnings = nullptr;
+    // 처리기가 채우는 콘텐츠 해시다(CookProcessor::HasContentHash가 참인 처리기만 — 0이면 안 된다).
+    ContentHash contentHash{};
 };
 
 // 처리기가 대상의 의존 간선 하나를 어떻게 쓰는지다(Docs/Design/AssetSystem 10.2절 "IG1c1 개정").
@@ -252,6 +254,21 @@ public:
     // 게시 전에 에셋마다 Hard 의존 폐포의 패키지 크기를 본다(PrimaryAsset은 타입과 무관하게 본다).
     // 한 번에 통째로 만드는 에셋(prefab)이 참이다. 기본은 거짓이다.
     virtual bool BudgetsHardDependencies() const noexcept {
+        return false;
+    }
+
+    // 이 타입의 에셋이 게임 서버와 클라이언트에서 같아야 하는지다(레벨과 prefab —
+    // Docs/Design/GameNetworking 6.69절). 참이면 Cook이 context.contentHash를 채운다. 그것이
+    // 매니페스트에 남아 접속할 때 견주는 전체 해시가 된다. 쿠킹 대상과 압축이 달라도 같은 값이어야
+    // 한다. 답을 바꾸면 버전 Guid도 바꾼다(재사용한 항목에는 해시가 없다). 기본은 거짓이다.
+    //
+    // 사용 예(Cook 안):
+    //   NuggetKeyWriter writer;
+    //   WriteWorldBodyContent(writer, body, types, subobjects);
+    //   auto hash = writer.Finish();
+    //   if (!hash) { return Result<void>::Failure(hash.Error()); }
+    //   context.contentHash = hash.Value();
+    virtual bool HasContentHash() const noexcept {
         return false;
     }
 

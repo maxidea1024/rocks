@@ -23,6 +23,7 @@ class UiTimer;
 namespace rocks::editor {
 
 class EditorLevelSession;
+class EditorNotifications;
 class InspectorClassLayouts;
 class InspectorValueEditors;
 class InspectorView;
@@ -62,6 +63,12 @@ public:
 
     InspectorView* View() const noexcept {
         return view_.Get();
+    }
+
+    // 버튼 함수의 실패를 보일 셸 알림이다(null이면 로그만 — Initialize 앞에 부른다, 패널보다 오래
+    // 산다).
+    void SetNotifications(EditorNotifications* notifications) noexcept {
+        notifications_ = notifications;
     }
 
     // self-test가 Settings 메뉴 항목을 볼 메뉴 등록부다(null이면 그 검사가 실패한다 — 셸 패널
@@ -115,6 +122,7 @@ private:
     SharedPtr<InspectorView> view_;
     SharedPtr<ui::UiTimer> frameTimer_;
     MenuRegistry* menus_ = nullptr;
+    EditorNotifications* notifications_ = nullptr;
     uint64 requestId_ = 0;
     // listener를 단 World와 그때의 세션 세대다.
     World* watched_ = nullptr;

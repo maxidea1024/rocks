@@ -5,6 +5,8 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringBuilder.h>
+#include <Object/EditorScriptScope.h>
+#include <Object/EditorWriteObserver.h>
 #include <Object/ObjectSlotHold.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <TestSupport/Test.h>
@@ -628,6 +630,39 @@ TEST(WorldSettings_ReservationReleasedOnAdoptionFailure) {
     CHECK(world.AdoptLevel(Move(map.Value())).Error() == ErrorCode::InvalidArgument);
     CHECK(world.WorldSettingsActor() == persistentSettings);
     CHECK(events.count == 2 && events.current == persistentSettings);
+    CHECK(world.MainLevel().IsNull());
+    REQUIRE(world.Shutdown());
+}
+
+// 실행 취소로 기록하는 에디터 버튼 호출은 Level을 편입하지 못한다(Docs/Design/ScriptRuntime/
+// 55-EI13.ko.md 13b-D10). 다른 실패와 같이 예약이 풀린다.
+TEST(WorldSettings_EditorButtonAdoptionReleasesReservation) {
+    class Observer final : public EditorWriteObserver {
+    public:
+        Result<void> OnBeforeWrite(ObjectHandle, EditorWriteCertainty) noexcept override {
+            return Result<void>::Success();
+        }
+    };
+
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle persistentSettings = world.WorldSettingsActor();
+    auto map = fixture.Build({ObjectTypeIdOf<WorldSettings>()});
+    REQUIRE(map);
+    REQUIRE(world.ReserveMainLevel(map.Value().Handle()));
+    CHECK(world.WorldSettingsActor() != persistentSettings);
+    Observer observer;
+    {
+        EditorScriptScope scope(world.Objects(), observer);
+        CHECK(world.AdoptLevel(Move(map.Value()), SettingsFixture::Main()).Error() ==
+              ErrorCode::Unsupported);
+        CHECK(EditorScriptScope::Failure(world.Objects()) == ErrorCode::Unsupported);
+    }
+
+    CHECK(world.ReservedMainLevel().IsNull());
+    CHECK(world.WorldSettingsActor() == persistentSettings);
     CHECK(world.MainLevel().IsNull());
     REQUIRE(world.Shutdown());
 }

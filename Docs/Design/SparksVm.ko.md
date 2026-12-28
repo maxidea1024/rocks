@@ -59,7 +59,7 @@
 - 실수 산술(`.F32`·`.F64`): 결과가 NaN·Inf면 `NonFinite`. F32는 float로 계산한다(입력이 float 값이므로 double로 계산해 float로 반올림한 것과 같다), float 범위 밖이면 `NonFinite`. FMA 축약 없음(빌드 규칙이 모든 C++ 번역 단위에 `-ffp-contract=off`를 준다 — §7). `Call`은 실행을 `platform::RunWithDeterministicFloatingPoint` 안에서 한다(nearest-even, FTZ·DAZ 끔 — 스레드 환경이 바뀌어 있어도 같은 결과). 묶음 실수 비교 `EQN.F`는 비트로 판정한다(비트가 같고 NaN이 아님, 또는 둘 다 ±0 — IEEE 같음과 같고 있음 표지 slot에도 안전).
 - `CONV`: 정수 → 정수는 대상 범위 밖이면 `IntegerOverflow`, 정수 → 실수는 정확히 표현되지 않으면(2^53 초과 등) `IntegerOverflow`, `F32 → F64`는 그대로, `F64 → F32`는 최근접 짝수, 범위 밖 `NonFinite`. 실수 → 정수와 숫자가 아닌 종류(bool·enum·이름·표지·AssetId)의 `CONV`는 컴파일러가 내지 않으므로 `Unreachable`이다(`Math.*ToInt` — LC5c).
 - **합성 곱:** `MUL.QUAT`·`MUL.MAT4`는 Core `Quaternion<double>`·`Matrix4<double>`의 `operator*`(UE `FQuat`·`FMatrix`와 같은 누적 순서)를 쓴다. 성분이 유한하지 않으면 `NonFinite`.
-- **fault 기록:** 종류(SL §8.3 표 + VM의 `Unreachable`(`FAULT 1`·정의하지 않은 `CONV`)·`HookTryFailed`(`FAULT 2` — SD43)·`ClockStopped`(시계가 멈춘 session의 `await`·`Launch` — ScriptRuntime 55장)), 함수 번호, 명령 주소, 원문 위치(BC `locations`). fault는 실행 문맥 전체를 끝낸다(frame을 모두 내리며 Buf를 놓는다). 같은 (모듈 hash, 함수, 주소, 종류)의 보고 횟수 집계는 LC6 실행 모델이 한다.
+- **fault 기록:** 종류(SL §8.3 표 + VM의 `Unreachable`(`FAULT 1`·정의하지 않은 `CONV`)·`HookTryFailed`(`FAULT 2` — SD43)·`ClockStopped`(시계가 멈춘 session의 `await`·`Launch` — ScriptRuntime 55장)·`EditRefused`(에디터 버튼의 되돌릴 수 없는 쓰기를 host가 막음 — 같은 장)), 함수 번호, 명령 주소, 원문 위치(BC `locations`). fault는 실행 문맥 전체를 끝낸다(frame을 모두 내리며 Buf를 놓는다). 같은 (모듈 hash, 함수, 주소, 종류)의 보고 횟수 집계는 LC6 실행 모델이 한다.
 - `FAULT 1`(도달하지 않는 경로 — BC §3.1a)은 `ContractViolation`이 아니라 VM 불변식 위반이다(verifier를 통과한 컴파일러 출력에서는 나오지 않는다 — 나오면 엔진 버그로 보고, SL §8.4 "실행").
 
 ## 4. 예산(LC5a·LC5b)

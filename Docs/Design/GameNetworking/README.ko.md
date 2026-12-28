@@ -1,6 +1,6 @@
 # 게임 네트워킹
 
-기준일: 2026-12-27 · 개정 92 · 상태: **구현 중(NW1–NW5·NW6a–NW6d 끝, NW6e 구현 중)**
+기준일: 2026-12-28 · 개정 101 · 상태: **구현 중(NW1–NW5·NW6a–NW6e 끝, NW6f 구현 중)**
 
 서버 권한 멀티플레이를 위한 전송·복제·RPC·예측·매치메이킹과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
 
@@ -175,3 +175,12 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 
 | 90 | 2026-12-27 | 재생 기록에 `autoBlendOut`을 더함(9.15절): 끝의 자세로 머무는 재생의 위치·가중·끝나는 때와 늦은 접속 |
 | 91 | 2026-12-27 | NW6f의 스펙(새 6g장)과 설계 리뷰 반영: 프레임워크 클래스의 필드와 기본값, 잇기와 알리기, 클라이언트의 시작과 시작 자리, 서버의 초기 집합, schema와 콘텐츠 해시, 불일치 진단, 결정 NWD93–NWD97 |
 | 92 | 2026-12-27 | NW6f 스펙의 두 번째 리뷰 반영: PlayerController가 둘일 때 고르는 번호, 서버와 같은 알리기 순서(새 hook 없음), 초기 집합에서 빠지는 길의 표, 로딩이 끝났는지 묻는 `World::IsLoadSettled`, 저장의 기준을 덮는 기본값 지문, 에셋마다의 `contentHash`, 결정 NWD98·NWD99 |
+| 93 | 2026-12-27 | NW6f1을 구현하며 정한 것(6.63·6.65절): 재생성 때 옮기는 값, 이름과 계정 ID의 상한, 작은 번호의 PlayerController로 돌아가지 않음, 놓기가 정하는 `ControllerState`, 같은 Pawn을 다시 조종할 때의 hook |
+| 94 | 2026-12-28 | NW6f1 코드 리뷰 반영(6.63·6.65절): 같은 번호로 다시 온 PlayerController, 옛 PlayerController에서 `Player`를 떼기, 알리는 중에 없어진 Pawn과 PlayerController, 쓰던 GameState가 없어졌을 때 고르는 것, `directorType`의 클래스 조건, `net.player` |
+| 95 | 2026-12-28 | NW6f2를 구현하며 정한 것(6.63·6.66·6.67절, 5장): 다시 이을 때 새 PlayerController의 컴포넌트가 받는 `OnReceivedPlayer`, 클라이언트의 `LogoutPlayer`는 `PermissionDenied`, `World::AddLoadQuery`, `streamingOrigin`을 정하는 때와 `SetStreamingOrigin`, `ready`에 World의 시작을 더함, `PlayerStart`의 형식, `StartTimeout`과 `Started` |
+| 96 | 2026-12-28 | NW6f2 리뷰 반영(6.66절): `OnPlayerJoined`는 World에서 Subsystem마다 한 번이고 끊긴 알림은 다음 PlayerController로 잇는다, 시작한 뒤 PlayerController가 없어진 것을 알린다, 셀은 `PlayerStart` 전에만 까닭으로 적는다 |
+| 97 | 2026-12-28 | NW6f3을 구현하며 정한 것(6.68절, 5·10장): 보낸 번호의 도착은 기다리지 않고 센다, 레벨이 정해졌는지 보는 `IsRegisteringLevelOf`, PlayerController는 기다리는 동안 수신마다 본다, `PlayerStart`를 보내지 못할 때, `OnPlayerStarted`를 부르는 때와 `NotifyPlayerStarted`, 통계의 뜻 |
+| 98 | 2026-12-28 | NW6f4를 셋(schema 해시, 콘텐츠 해시, 불일치 진단)으로 나누고 첫째를 구현하며 정한 것(6.69절): `NetSchemaDigest`, 서버는 World를 열 때마다 `SetSchemaHash`, 클라이언트는 `TryConnect`에서 구하고 World를 열 때 다시 견줌, `NetHostDesc::schemaHash`를 없앰, 복제 필드의 처음 값(`Transient` 포함)을 해시에 더함, `EditorOnly` 클래스를 표에서 뺌, schema 해시가 덮지 않는 것. 콘텐츠 해시에 레벨과 prefab의 기본값 지문 표를 더함 |
+| 99 | 2026-12-28 | NW6f4의 첫째 리뷰 반영과 둘째(콘텐츠 해시)를 구현하며 정한 것(6.69·6.70절, 5.2·5.11절): 해시는 신원 확인이 끝났을 때 다시 견줌, 거절한 hook이 준 값도 해시에 듦, World를 열지 못한 서버는 계속 들음. `HasContentHash`와 `InvalidContentHash`로 빠뜨린 해시를 쿠킹·게시·읽기에서 드러냄, 레벨과 prefab의 해시가 보는 칸과 보지 않는 칸, `cookedRevision` 때문에 생기는 거짓 불일치, 실행 중에 값을 읽는 길, `net.dev.skip_content_check`의 뜻과 경고 |
+| 100 | 2026-12-28 | NW6f4의 셋째(불일치 진단)를 정함(6.69·6.70절, 5.1·5.2절): `asksForTypes`, `SchemaList`·`SchemaDiff`의 형식과 상한, 필드의 해시, 콘텐츠 요약, 프로토콜 번호 2와 그것을 올리는 규칙(NWD100) |
+| 101 | 2026-12-28 | NW6f4의 셋째 리뷰 반영(6.69절): 같아 보이는 필드는 하나씩 짝짓는다, 한 줄에 적는 이름의 상한, 견주는 타입의 상한. 구경만 하는 접속의 시작 자리는 남은 것으로 적음(6.67절). 전송: 손실로 처리한 뒤에 온 ACK로도 RTT를 잼(3.4절). 확인에 걸린 시간의 최댓값을 손실 시한에 넣고, 다음 송신이 늦으면 ACK를 앞당겨 보내고, `late`는 ACK를 부르는 패킷만 셈(3.4절) |

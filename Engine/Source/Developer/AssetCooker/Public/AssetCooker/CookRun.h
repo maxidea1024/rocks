@@ -58,6 +58,8 @@ struct CookedPackage {
     Span<const uint8> optionalSidecar{};
     ContentHash optionalSidecarHash{};
     ContentHash cookKey{};
+    // 서버와 클라이언트가 같아야 하는 내용의 해시다(CookProcessor::HasContentHash — 그 밖은 0).
+    ContentHash contentHash{};
 };
 
 // 쿠킹 결과를 받는 곳이다(A4d 게시 — 시험은 메모리). Put의 오류는 실행을 멈추고 그대로 돌아온다.

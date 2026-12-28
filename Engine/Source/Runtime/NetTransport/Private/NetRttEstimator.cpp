@@ -6,11 +6,25 @@ namespace {
 // 최솟값은 이 길이의 구간 둘로 잰다.
 constexpr uint64 RttMinimumWindowNs = 5'000'000'000;
 constexpr uint64 RttMinimumLossDelayNs = 20'000'000;
-// 상대의 ACK 지연도 구간 둘로 잰다. 이보다 긴 값은 tick이 아니라 사라진 ACK 때문이다.
+// 상대의 ACK 지연과 확인에 걸린 시간도 구간 둘로 잰다. 이보다 긴 지연은 tick이 아니라 사라진 ACK
+// 때문이다.
 constexpr uint64 PeerDelayWindowNs = 10'000'000'000;
 constexpr uint64 PeerDelayLimitNs = 125'000'000;
+// 회선이 끊겼다 이어지면 확인이 아주 늦다. 그것이 진짜 손실을 오래 가리지 않게 한다.
+constexpr uint64 ConfirmationLimitNs = 1'000'000'000;
+constexpr uint64 ForgottenLimitNs = 10'000'000'000;
 
 } // namespace
+
+void NetRttEstimator::RecentMaximum::Add(uint64 value, uint64 nowNs, uint64 windowNs) noexcept {
+    if (nowNs >= startNs + windowNs) {
+        previous = nowNs < startNs + windowNs * 2 ? current : 0;
+        current = 0;
+        startNs = nowNs;
+    }
+
+    current = value > current ? value : current;
+}
 
 void NetRttEstimator::AddSample(uint64 sentNs, uint64 receivedNs, uint64 delayNs) noexcept {
     const uint64 elapsed = receivedNs > sentNs ? receivedNs - sentNs : 1;
@@ -40,14 +54,19 @@ void NetRttEstimator::AddSample(uint64 sentNs, uint64 receivedNs, uint64 delayNs
 }
 
 void NetRttEstimator::AddPeerDelay(uint64 delayNs, uint64 nowNs) noexcept {
-    if (nowNs >= delayWindowNs_ + PeerDelayWindowNs) {
-        previousDelayNs_ = nowNs < delayWindowNs_ + PeerDelayWindowNs * 2 ? currentDelayNs_ : 0;
-        currentDelayNs_ = 0;
-        delayWindowNs_ = nowNs;
-    }
+    peerDelay_.Add(delayNs < PeerDelayLimitNs ? delayNs : PeerDelayLimitNs, nowNs,
+                   PeerDelayWindowNs);
+}
 
-    const uint64 delay = delayNs < PeerDelayLimitNs ? delayNs : PeerDelayLimitNs;
-    currentDelayNs_ = delay > currentDelayNs_ ? delay : currentDelayNs_;
+void NetRttEstimator::AddConfirmation(uint64 elapsedNs, uint64 nowNs) noexcept {
+    const uint64 limit = smoothedNs_ + ConfirmationLimitNs;
+    confirmation_.Add(elapsedNs < limit ? elapsedNs : limit, nowNs, PeerDelayWindowNs);
+}
+
+void NetRttEstimator::AddForgottenArrival(uint64 nowNs) noexcept {
+    const uint64 doubled = LossDelayNs(0) * 2;
+    confirmation_.Add(doubled < ForgottenLimitNs ? doubled : ForgottenLimitNs, nowNs,
+                      PeerDelayWindowNs);
 }
 
 void NetRttEstimator::Reset() noexcept {
@@ -64,10 +83,13 @@ uint64 NetRttEstimator::MinimumNs() const noexcept {
 }
 
 uint64 NetRttEstimator::LossDelayNs(uint64 ackDelayNs) const noexcept {
-    const uint64 scaled = smoothedNs_ + smoothedNs_ / 4;
+    const auto withMargin = [](uint64 valueNs) noexcept { return valueNs + valueNs / 4; };
+    const uint64 scaled = withMargin(smoothedNs_);
     const uint64 base = scaled > RttMinimumLossDelayNs ? scaled : RttMinimumLossDelayNs;
-    const uint64 seen = currentDelayNs_ > previousDelayNs_ ? currentDelayNs_ : previousDelayNs_;
-    return base + variationNs_ * 4 + (seen > ackDelayNs ? seen : ackDelayNs);
+    const uint64 seen = peerDelay_.Value();
+    const uint64 expected = base + variationNs_ * 4 + (seen > ackDelayNs ? seen : ackDelayNs);
+    const uint64 confirmed = withMargin(confirmation_.Value());
+    return expected > confirmed ? expected : confirmed;
 }
 
 } // namespace rocks::net

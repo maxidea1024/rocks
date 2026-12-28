@@ -259,6 +259,10 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
         return Out::Failure(ErrorCode::Destroyed);
     }
 
+    if (auto allowed = CheckEditorButtonChange("Setting the level script"); !allowed) {
+        return Out::Failure(allowed.Error());
+    }
+
     ObjectAccessScope scope(Access());
     LogContextScope context("World", Name());
     const TypeId type = scriptClass.Id();
