@@ -152,13 +152,9 @@ TEST(TerrainVolumes_AlignsVertexValues) {
         REQUIRE(scene.History().Undo());
 
         // region을 더해 넓어진 지형은 덮지 못한다.
-        {
-            auto unrecorded = scene.History().BeginUnrecorded();
-            ObjectHandle region;
-            ObjectHandle component;
-            REQUIRE(unrecorded && scene.setup.SpawnRegion(region, component));
-        }
-
+        ObjectHandle region;
+        ObjectHandle component;
+        REQUIRE(scene.AddRegion(region, component));
         outcome = scene.Create();
         REQUIRE(outcome.created == 1 && scene.Volumes().Size() == 1);
         CHECK(outcome.unaligned == 1);
@@ -252,12 +248,8 @@ TEST(TerrainVolumeDetails_ButtonOnARegion) {
     REQUIRE(scene.ready && scene.OpenInspector());
     REQUIRE(scene.AddTerrain(AssetId{}));
     ObjectHandle region;
-    {
-        auto unrecorded = scene.History().BeginUnrecorded();
-        ObjectHandle component;
-        REQUIRE(unrecorded && scene.setup.SpawnRegion(region, component));
-    }
-
+    ObjectHandle component;
+    REQUIRE(scene.AddRegion(region, component));
     REQUIRE(scene.ListTexture(region, OtherTexture));
     REQUIRE(
         scene.MakeTexture(GroundTexture, GroundTexturePath, 1, VirtualTextureTileSize::Texels256));

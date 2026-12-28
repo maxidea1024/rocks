@@ -227,6 +227,8 @@ TEST(TerrainTargetWait_StopsWhenTerrainChanges) {
         REQUIRE(unrecorded && scene.GetWorld().DestroyActor(scene.spawned.owner));
     }
 
+    // 없앤 Actor는 프레임 끝에 사라진다.
+    REQUIRE(scene.GetWorld().Settle());
     CHECK(scene.Stopped("is no longer in the level"));
 }
 
