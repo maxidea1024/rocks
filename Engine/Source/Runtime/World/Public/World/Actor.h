@@ -487,6 +487,13 @@ public:
         return true;
     }
 
+    // 편집기가 이 Actor를 복제해도 되는지다(UE AActor::ShouldExport — Docs/Design/RocksStrata/
+    // 59-ActorDuplicate.ko.md STD424). 기본은 Outliner에 보이고 레벨 스크립트가 아닌 Actor다. 다른
+    // Actor나 World가 하나만 있다고 보는 Actor(지형과 그 region)가 거짓으로 재정의한다.
+    virtual bool CanBeDuplicated() const noexcept {
+        return IsListedInOutliner() && !IsLevelScript();
+    }
+
     // viewport에서 이 Actor의 그림을 눌렀을 때 고를 Actor다(Docs/Design/RocksStrata 42.9절 4).
     // 기본은 자신이다. 다른 Actor가 만들어 보이는 Actor(지형 spline의 메시)가 만든 Actor를
     // 돌려준다. 자신이 아니면 눌린 component는 전하지 않는다. 없어진 Actor를 돌려주면 아무것도

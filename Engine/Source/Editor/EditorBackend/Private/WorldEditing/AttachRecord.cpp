@@ -168,6 +168,54 @@ Result<bool> AttachRecord::Detach(ObjectHandle child, AttachmentRule rule) noexc
     });
 }
 
+Result<void> AttachRecord::AddCurrent(ObjectHandle child) noexcept {
+    auto made = UniquePtr<AttachEntry>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    made.Value()->child = child;
+    if (auto read = ReadCurrent(*made.Value()); !read) {
+        return read;
+    }
+
+    if (made.Value()->before.parent.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    return entries_.TryPushBack(Move(made.Value()));
+}
+
+Result<void> AttachRecord::RefreshCurrent() noexcept {
+    for (UniquePtr<AttachEntry>& entry : entries_) {
+        if (!IsLive(world_, entry->child)) {
+            continue;
+        }
+
+        if (auto read = ReadCurrent(*entry); !read) {
+            return read;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AttachRecord::ReadCurrent(AttachEntry& entry) noexcept {
+    if (auto read = Read(entry.child, entry.before); !read) {
+        return read;
+    }
+
+    // 나타낼 수 없는 World 값(shear)이면 상대 값을 그대로 둔다 — 없애기 직전의 자리일 뿐이다.
+    entry.after.relative = entry.before.relative;
+    auto world = world_.With<SceneComponent>(
+        entry.child, [](SceneComponent& scene) noexcept { return scene.TryWorldTransform(); });
+    if (world) {
+        entry.after.relative = world.Value();
+    }
+
+    return Result<void>::Success();
+}
+
 Result<bool> AttachRecord::MoveTo(ObjectHandle child, const AttachState& state) noexcept {
     // 지금 상태가 목표와 같으면 건너뛴다. 색인은 부모 목록을 본다.
     auto current = world_.With<SceneComponent>(child, [&state](SceneComponent& scene) noexcept {

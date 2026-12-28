@@ -6,7 +6,7 @@
 
 편집 World의 Actor 여럿을 한 번에 복제하고 기록하는 함수 `DuplicateActorsRecorded`다. Duplicate 명령(Strata)과 지형의 script brush 목록이 쓴다. [40장](40-PeerRequests.ko.md) NP3(편집 데이터 hook의 용도 `Duplicate`)을 여기서 쓴다.
 
-상태: 개정 2(2026-12-29 — 교차 검증 반영, 구현 전). 바뀐 것은 59.10절에 있다.
+상태: 개정 3(2026-12-29 — AD1 구현). 바뀐 것은 59.10절에 있다.
 
 ### 59.1 확인한 UE 5.8 사실
 
@@ -68,7 +68,7 @@ Result<void> DuplicateActorsRecorded(TransactionHistory& history, World& world,
 
 - Transaction은 부르는 쪽이 연다. 이 함수는 구조 단계 하나를 더한다. 열린 Transaction이 없을 때의 동작과 진입 검사는 `SpawnActorsRecorded`와 같다.
 - 선택은 바꾸지 않는다. 지형의 규칙(사본을 edit layer의 끝에 더하기)도 부르는 쪽이 같은 Transaction에서 한다.
-- `Actor::CanBeDuplicated() const`는 에디터 전용 가상 함수다. 기본값은 "Outliner에 보이고(`IsListedInOutliner`) 레벨 스크립트가 아니다"이다. `Terrain`과 `TerrainRegion`이 거짓으로 재정의한다. `LevelMeshBatchActor`는 보통 Actor처럼 복제한다.
+- `Actor::CanBeDuplicated() const`는 에디터 전용 가상 함수다. 기본값은 "Outliner에 보이고(`IsListedInOutliner`) 레벨 스크립트가 아니다"이다. `TerrainProxy`가 거짓으로 재정의하므로 `Terrain`과 `TerrainRegion`을 복제하지 않는다. `LevelMeshBatchActor`는 보통 Actor처럼 복제한다.
 
 ### 59.4 순서
 
@@ -85,7 +85,7 @@ Result<void> DuplicateActorsRecorded(TransactionHistory& history, World& world,
 9. 옮기기와 이름: 2에서 계산한 상대 위치를 쓴다. 회전과 크기는 쓰지 않는다. 이름은 59.6절이다.
 10. 이벤트 잇기(`BindEvents`, 함수를 찾지 못한 연결은 남긴다).
 11. 부모부터 `FinishSpawning`을 부른다.
-12. 기록: 사본 전부와 루트를 넘는 부착을 생성 기록 하나로 남긴다. 사본끼리의 강한 참조 가운데 끊을 수 없는 것(Required 필드, 되쓸 수 없는 모양)이 있으면 undo할 수 없으므로 `Unsupported`로 실패한다. 삭제의 규칙과 같다.
+12. 기록: 사본 전부와 루트를 넘는 부착을 생성 기록 하나로 남긴다. 사본끼리의 강한 참조 가운데 끊을 수 없는 것(Required 필드, 되쓸 수 없는 모양)이 있으면 undo할 수 없으므로 `Unsupported`로 실패한다. 삭제의 규칙과 같다. 되쓸 수 없는 모양이라도 자기 Actor 안만 가리키면 끊을 일이 없으므로 받는다. 소스의 부모가 다른 Level에 있으면 부착의 기록이 그 Level의 package도 바뀐 것으로 표시한다.
 
 7부터 실패하면 만든 사본을 모두 지우고 오류를 돌려준다. 아직 넣지 않은 Level의 것은 `DiscardUnadopted`로 버린다. `copies`는 모두 null이다. 6까지의 실패는 World를 바꾸지 않는다.
 
@@ -111,7 +111,7 @@ undo는 부착을 떼고, 사본끼리의 강한 참조를 끊고, 스냅샷을 
 ### 59.6 이름
 
 - 바탕은 소스의 보이는 이름이다(label, 비었으면 타입 도구 이름, 그것도 없으면 타입 이름).
-- 겹치지 않게 짓는 규칙은 `MakeUniqueActorLabel`과 같다. 사본이 많아도 World를 한 번만 훑도록 여러 이름을 짓는 `ActorLabelSet`을 `ActorLabels.h`에 두고, `MakeUniqueActorLabel`도 같은 구현을 쓴다.
+- 겹치지 않게 짓는 규칙은 `MakeUniqueActorLabel`과 같다. 사본이 많아도 World를 한 번만 훑도록 여러 이름은 비공개 `ActorLabelSet`이 짓는다. 이름 하나를 짓는 `MakeUniqueActorLabel`은 모으지 않고 한 번 훑는 방식을 지킨다. 숫자를 나누고 붙이는 규칙과 보이는 이름을 읽는 코드(`ActorLabelText`)는 함께 쓴다.
 - 숫자를 붙여 `Actor::MaxLabelBytes`를 넘으면 앞부분을 UTF-8 글자 경계에서 줄인다. 복제가 긴 이름 때문에 실패하지 않는다. `MakeUniqueActorLabel`은 지금처럼 `InvalidArgument`다.
 - 이름은 `sources`의 차례로 짓는다.
 
@@ -126,7 +126,8 @@ undo는 부착을 떼고, 사본끼리의 강한 참조를 끊고, 스냅샷을 
 | 옮긴 자리를 부모 기준으로 나타낼 수 없음 | `InvalidArgument`와 Warning. 아무것도 만들지 않는다 |
 | 사본끼리의 강한 참조를 끊을 수 없음(기록할 때만) | `Unsupported`와 Warning |
 | 그래프 한도 초과 | `CapacityExceeded` |
-| 등록 실패(`OnRegister` 등) | `FinishSpawning`의 오류. 사본을 모두 지운다 |
+| Actor의 등록 실패 | `FinishSpawning`의 오류. 사본을 모두 지운다 |
+| component의 등록 실패(`OnRegister`) | `DependencyFailed`와 Warning. World는 그 component만 없애고 Actor를 남기지만, 소스와 다른 사본을 주지 않도록 사본을 모두 지운다 |
 | 할당 실패 | `OutOfMemory` |
 
 부모와 자식이 함께 목록에 있는 것은 오류가 아니다. 자식의 사본은 부모의 사본에 붙는다.

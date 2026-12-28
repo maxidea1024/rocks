@@ -555,6 +555,12 @@ public:
     Result<void> ResendRenderValues() noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
+    // 지형과 region은 Actor 복제로 만들지 않는다(terrainGuid와 region·patch·brush의 연결을 새로
+    // 지어야 한다 — Docs/Design/RocksStrata/59-ActorDuplicate.ko.md AD3).
+    bool CanBeDuplicated() const noexcept override {
+        return false;
+    }
+
     // Tryout World 복제가 렌더 자료(공유 텍스처와 component마다의 자리)를 싣는 hook 짝이다
     // (Docs/Design/Terrain 3.10.3절 "Tryout", <Object/NativeEditData.h>). 직접 부르지 않는다 —
     // AppendNativeEditData·ApplyNativeEditData가 부른다.

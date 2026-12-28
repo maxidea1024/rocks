@@ -58,6 +58,8 @@ Result<ObjectHandle> World::RestoreActor(ObjectHandle level, Span<const uint8> s
     options.imports = imports;
     options.revive = &hold;
     options.worldOnlyCreationKey = CreationKey();
+    options.keepUnresolvedEventBindings = true;
+    options.deferredEvents = onLoaded.deferredEvents;
     if (clustered) {
         // Actor가 소속이면 그 아래 노드도 소속이다(JoinLevelCluster·Spawn과 같다).
         options.prepare = +[](ConstructionContext& transaction, Span<const ObjectHandle> nodes,
@@ -215,6 +217,8 @@ Result<ObjectHandle> World::RestoreComponent(ObjectHandle actor, Span<const uint
     options.imports = imports;
     options.revive = &hold;
     options.worldOnlyCreationKey = CreationKey();
+    options.keepUnresolvedEventBindings = true;
+    options.deferredEvents = onLoaded.deferredEvents;
     if (record->clustered) {
         // Actor가 소속이면 Component도 가입한다(AddComponent와 같다 — Component 자신만).
         options.prepare = +[](ConstructionContext& transaction, Span<const ObjectHandle> nodes,
