@@ -135,8 +135,13 @@ void EvaluateSetLength(RigNodeContext& context, const void*, Inputs inputs,
 void EvaluateClampLength(RigNodeContext& context, const void*, Inputs inputs,
                          Outputs outputs) noexcept {
     RigNumbers value = ReadNumbers(inputs[0]);
-    const double minimum = math::Max(inputs[1].Get<double>(), 0.0);
-    const double maximum = math::Max(inputs[2].Get<double>(), minimum);
+    const double minimum = math::MaxPropagateNaN(inputs[1].Get<double>(), 0.0);
+    const double maximum = math::MaxPropagateNaN(inputs[2].Get<double>(), minimum);
+    if (math::IsNaN(maximum)) {
+        context.Fail(RigNodeError::NotFinite);
+        return;
+    }
+
     const double length = LengthOf(value);
     if (length < minimum) {
         WriteWithLength(context, value, minimum, outputs[0]);

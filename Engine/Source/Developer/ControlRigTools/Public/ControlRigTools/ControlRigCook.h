@@ -12,7 +12,7 @@ namespace rocks {
 // 버전은 WriteSettingsKey가 따로 적는다.
 inline constexpr NuggetProcessorId ControlRigCookProcessorId{
     Guid{0x524f434b43524947ull, 0x0000000000000001ull},
-    Guid{0x524f434b43524956ull, 0x0000000000000001ull}};
+    Guid{0x524f434b43524956ull, 0x0000000000000002ull}};
 
 // 컨트롤 rig의 쿠킹 처리기다(Docs/Design/ControlRig 8.9절). 문서를 다시 컴파일해 쿠킹 패키지에
 // 싣는다. 편집한 에셋은 바뀌지 않는다.

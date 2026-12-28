@@ -381,6 +381,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigAxis",
+      "id": "5c18e555e2634b64912921d339c15557",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigClampShape",
+      "id": "65e7f62e1f234ccfa07ea127fa63169d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigControlAxis",
       "id": "c1c1309325f64904812f189d2a6bf7ad",
       "aliases": [],

@@ -1,5 +1,6 @@
 #include "ControlRigToolsTestEnv.h"
 
+#include <ControlRig/RigNodeRegistry.h>
 #include <ControlRig/RigValueType.h>
 #include <ControlRigTools/ControlRigPinType.h>
 #include <NodeGraph/GraphCommand.h>
@@ -426,6 +427,27 @@ TEST(ControlRigEdit_PinValuesOutsideTheTypeAreRefused) {
           ErrorCode::CorruptData);
 }
 
+// 적지 않은 핀은 컴파일러가 쓸 값을 보인다. 곱의 B는 1이다.
+TEST(ControlRigEdit_UnwrittenFactorsShowOne) {
+    ToolsEnv env;
+    REQUIRE(env.ready && RegisterBuiltInRigNodes(env.nodes) && env.documentNodes.Update());
+    GraphScene scene(env);
+    const Guid source = scene.Add("Test.Source");
+    const auto shown = [&](Guid node, StringView pin) noexcept {
+        EditScene edit(scene);
+        PinEditor editor(edit, node, pin);
+        CHECK(edit.ready && editor.found);
+        return editor.info.defaultValue;
+    };
+    const Guid whole = scene.Add("Rig.Math.Multiply");
+    scene.Connect(source, "Int", whole, "A");
+    CHECK(shown(whole, "B").integer == 1);
+    const Guid vector = scene.Add("Rig.Math.Multiply");
+    scene.Connect(source, "Vec3", vector, "A");
+    const GraphPinValue ones = shown(vector, "B");
+    CHECK(ones.components[0] == 1.0 && ones.components[1] == 1.0 && ones.components[2] == 1.0);
+}
+
 // Any 핀의 값은 이어진 타입으로 고친다. 바꾸지 않는 연결이 가장 많은 타입이다.
 TEST(ControlRigEdit_AnyPinValuesFollowTheConnections) {
     ToolsEnv env;
@@ -453,14 +475,15 @@ TEST(ControlRigEdit_AnyPinValuesFollowTheConnections) {
     scene.Connect(source, "Float", number, "Value1");
     CHECK(kindIs(number, "Value3", GraphPinValueKind::Float));
 
-    // Int를 받아 Float로 내면 하나씩이라 Float다. Int가 더 많으면 Int다.
+    // Float가 하나라도 있으면 Int가 더 많아도 Float다.
     const Guid mixed = scene.Add(ControlRigSelectNodeKey, env.PinCount(4));
     scene.Connect(source, "Int", mixed, "Value0");
     CHECK(kindIs(mixed, "Value3", GraphPinValueKind::Integer));
     scene.Connect(mixed, "Result", target, "Vec3.X");
     CHECK(kindIs(mixed, "Value3", GraphPinValueKind::Float));
     scene.Connect(source, "Int", mixed, "Value1");
-    CHECK(kindIs(mixed, "Value3", GraphPinValueKind::Integer));
+    scene.Connect(source, "Int", mixed, "Value2");
+    CHECK(kindIs(mixed, "Value3", GraphPinValueKind::Float));
 
     // 회전은 서로 바뀐다. 하나씩이면 번호가 작은 것이고 많은 쪽을 따른다.
     const Guid rotation = scene.Add(ControlRigSelectNodeKey, env.PinCount(4));

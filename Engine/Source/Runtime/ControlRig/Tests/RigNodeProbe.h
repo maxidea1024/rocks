@@ -2,14 +2,16 @@
 
 #include "RigTestProgram.h"
 
+#include <TestSupport/NFailAllocator.h>
+
 namespace rocks::rig_test {
 
 // 노드 하나의 입력과 출력을 모두 변수로 잇고 부른다. 연결은 한 번만 하고 값을 바꿔 여러 번 돌린다.
 // 상수로 적을 수 없는 NaN도 넣을 수 있다. 처음 입력은 핀의 기본값이다.
 struct RigNodeProbe : RigScene {
     RigNodeProbe(StringView key, RigValueType any) noexcept
-        : tables(allocator), program(allocator), runner(allocator), inputs(allocator),
-          outputs(allocator) {
+        : counting(allocator), tables(allocator), program(allocator), runner(counting),
+          inputs(allocator), outputs(allocator) {
         const RegisteredRigNode* node = EngineRigNodes().Find(key);
         REQUIRE(node != nullptr);
         const uint32 number = tables.Node(node->type.key, any);
@@ -87,37 +89,43 @@ struct RigNodeProbe : RigScene {
     }
 
     // 값 하나를 수로 읽는다. 이름과 요소는 읽지 않는다.
-    static uint32 ReadValue(const RigValueSlot& value, double* numbers) noexcept {
-        const uint32 count = RigValueLayoutOf(value.Type()).numberCount;
-        switch (value.Type()) {
+    static uint32 ReadValue(RigValueType type, const void* data, double* numbers) noexcept {
+        const uint32 count = RigValueLayoutOf(type).numberCount;
+        switch (type) {
         case RigValueType::Bool:
-            numbers[0] = value.Get<bool>() ? 1.0 : 0.0;
+            numbers[0] = *static_cast<const bool*>(data) ? 1.0 : 0.0;
             break;
         case RigValueType::Int:
         case RigValueType::Enum:
-            numbers[0] = value.Get<int32>();
+            numbers[0] = *static_cast<const int32*>(data);
             break;
         case RigValueType::Transform: {
-            const auto& transform = value.Get<Transform3d>();
+            const auto& transform = *static_cast<const Transform3d*>(data);
             platform::MemoryCopy(numbers, &transform.rotation, 4 * sizeof(double));
             platform::MemoryCopy(numbers + 4, &transform.translation, 3 * sizeof(double));
             platform::MemoryCopy(numbers + 7, &transform.scale, 3 * sizeof(double));
             break;
         }
         case RigValueType::Color: {
-            const LinearColor& color = value.Get<LinearColor>();
+            const auto& color = *static_cast<const LinearColor*>(data);
             const double channels[] = {color.r, color.g, color.b, color.a};
             platform::MemoryCopy(numbers, channels, sizeof(channels));
             break;
         }
         default:
-            platform::MemoryCopy(numbers, value.Data(), count * sizeof(double));
+            platform::MemoryCopy(numbers, data, count * sizeof(double));
             break;
         }
 
         return count;
     }
 
+    static uint32 ReadValue(const RigValueSlot& value, double* numbers) noexcept {
+        return ReadValue(value.Type(), value.Data(), numbers);
+    }
+
+    // 실행기의 할당을 센다. 실패시키지는 않는다.
+    test::NFailAllocator counting;
     RigTestTables tables;
     RigProgram program;
     RigProgramRunner runner;

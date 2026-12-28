@@ -1,58 +1,12 @@
-#include "RigNodeProbe.h"
+#include "RigNodeCase.h"
 
-#include <stdio.h>
-
-// 값 노드의 시험이다(Docs/Design/ControlRig 10.11절). 표에 노드마다, 받는 타입마다 한 줄이 넘게
-// 있어야 한다. 빠지면 RigValueNodes_TheTableCoversEveryNode가 실패한다.
+// 값 노드의 시험이다(Docs/Design/ControlRig 10.11절).
 using namespace rocks;
 using namespace rocks::rig_test;
 
 namespace {
 
 using Type = RigValueType;
-
-constexpr double Huge = 1.0e308;
-constexpr double Pi = math::Pi<double>;
-constexpr double NotNumber = __builtin_nan("");
-
-struct Numbers {
-    static constexpr uint32 MaxCount = 24;
-
-    template <typename... Values>
-    constexpr Numbers(Values... numbers) noexcept
-        : values{static_cast<double>(numbers)...}, count(sizeof...(numbers)) {
-    }
-
-    double values[MaxCount];
-    uint32 count;
-};
-
-// 입력 핀의 값을 핀의 차례로 이어 적는다. 모자란 핀은 기본값이다. 배열은 끝까지 읽는다. expected는
-// 출력 핀의 값을 이어 적은 것이다.
-struct NodeCase {
-    static constexpr uint32 NoError = RigNodeErrorCount;
-
-    constexpr NodeCase(StringView nodeKey, Type any, Numbers inputs, Numbers outputs,
-                       uint32 failure = NoError) noexcept
-        : key(nodeKey), type(any), given(inputs), expected(outputs), error(failure) {
-    }
-
-    constexpr NodeCase(StringView nodeKey, Type any, Numbers inputs, Numbers outputs,
-                       RigNodeError failure) noexcept
-        : NodeCase(nodeKey, any, inputs, outputs, static_cast<uint32>(failure)) {
-    }
-
-    StringView key;
-    Type type;
-    Numbers given;
-    Numbers expected;
-    uint32 error;
-};
-
-constexpr auto Invalid = RigNodeError::InvalidValue;
-constexpr auto NotFinite = RigNodeError::NotFinite;
-constexpr int32 Lowest = -2147483647 - 1;
-constexpr int32 Highest = 2147483647;
 
 // 항등 변환의 열 수다.
 #define IDENTITY 0, 0, 0, 1, 0, 0, 0, 1, 1, 1
@@ -152,18 +106,18 @@ constexpr NodeCase Cases[] = {
     {"Rig.Math.Exponential", Type::Float, {1}, {2.718281828459045}},
     {"Rig.Math.Exponential", Type::Float, {1000}, {0}, NotFinite},
     {"Rig.Math.Sum", Type::Int, {}, {0}},
-    {"Rig.Math.Sum", Type::Int, {1, 2, 3}, {6}},
-    {"Rig.Math.Sum", Type::Int, {Highest, 1}, {Lowest}},
-    {"Rig.Math.Sum", Type::Float, {0.5, 0.25}, {0.75}},
-    {"Rig.Math.Sum", Type::Vec2, {1, 2, 3, 4}, {4, 6}},
-    {"Rig.Math.Sum", Type::Vec3, {1, 2, 3, 4, 5, 6}, {5, 7, 9}},
-    {"Rig.Math.Average", Type::Int, {1, 2, 4}, {2}},
-    {"Rig.Math.Average", Type::Int, {-1, -2}, {-1}},
-    {"Rig.Math.Average", Type::Int, {Highest, Highest}, {Highest}},
+    {"Rig.Math.Sum", Type::Int, {3, 1, 2, 3}, {6}},
+    {"Rig.Math.Sum", Type::Int, {2, Highest, 1}, {Lowest}},
+    {"Rig.Math.Sum", Type::Float, {2, 0.5, 0.25}, {0.75}},
+    {"Rig.Math.Sum", Type::Vec2, {2, 1, 2, 3, 4}, {4, 6}},
+    {"Rig.Math.Sum", Type::Vec3, {2, 1, 2, 3, 4, 5, 6}, {5, 7, 9}},
+    {"Rig.Math.Average", Type::Int, {3, 1, 2, 4}, {2}},
+    {"Rig.Math.Average", Type::Int, {2, -1, -2}, {-1}},
+    {"Rig.Math.Average", Type::Int, {2, Highest, Highest}, {Highest}},
     {"Rig.Math.Average", Type::Float, {}, {0}},
-    {"Rig.Math.Average", Type::Float, {1, 2}, {1.5}},
-    {"Rig.Math.Average", Type::Vec2, {1, 2, 3, 4}, {2, 3}},
-    {"Rig.Math.Average", Type::Vec3, {1, 2, 3, 4, 5, 6}, {2.5, 3.5, 4.5}},
+    {"Rig.Math.Average", Type::Float, {2, 1, 2}, {1.5}},
+    {"Rig.Math.Average", Type::Vec2, {2, 1, 2, 3, 4}, {2, 3}},
+    {"Rig.Math.Average", Type::Vec3, {2, 1, 2, 3, 4, 5, 6}, {2.5, 3.5, 4.5}},
     {"Rig.Math.MathConstant", Type::Float, {}, {Pi}},
     {"Rig.Math.MathConstant", Type::Float, {1}, {Pi / 2}},
     {"Rig.Math.MathConstant", Type::Float, {2}, {Pi * 2}},
@@ -228,6 +182,15 @@ constexpr NodeCase Cases[] = {
      {0, 0, 0, 1, 0, 0, 1, 0, 0.5},
      {0, 0, 0.7071067811865476, 0.7071067811865476}},
     {"Rig.Math.Lerp", Type::Quaternion, {}, {0, 0, 0, 1}},
+    // 부호가 반대인 사원수로 적어도 짧은 쪽으로 간다.
+    {"Rig.Math.Lerp",
+     Type::Quaternion,
+     {0, 0, 0, 1, 0, 0, -0.7071067811865476, -0.7071067811865476, 2},
+     {0, 0, 1, 0}},
+    {"Rig.Math.Lerp",
+     Type::Quaternion,
+     {0, 0, 0, 1, 0, 0, 1, 0, -0.5},
+     {0, 0, -0.7071067811865476, 0.7071067811865476}},
     {"Rig.Math.Lerp",
      Type::Quaternion,
      {0, 0, 0, 1, 0, 0, 0, 1, NotNumber},
@@ -235,8 +198,8 @@ constexpr NodeCase Cases[] = {
      NotFinite},
     {"Rig.Math.Lerp",
      Type::Transform,
-     {IDENTITY, 0, 0, 0, 1, 2, 4, 6, 3, 3, 3, 0.5},
-     {0, 0, 0, 1, 1, 2, 3, 2, 2, 2}},
+     {IDENTITY, 0, 0, 1, 0, 2, 4, 6, 3, 3, 3, 0.5},
+     {0, 0, 0.7071067811865476, 0.7071067811865476, 1, 2, 3, 2, 2, 2}},
 
     {"Rig.Math.Sine", Type::Float, {Pi / 2}, {1}},
     {"Rig.Math.Cosine", Type::Float, {Pi}, {-1}},
@@ -324,19 +287,23 @@ constexpr NodeCase Cases[] = {
     {"Rig.Logic.Nand", Type::Bool, {1, 1}, {0}},
     {"Rig.Logic.Nand", Type::Bool, {0, 1}, {1}},
     {"Rig.Logic.AnyTrue", Type::Bool, {}, {0}},
-    {"Rig.Logic.AnyTrue", Type::Bool, {0, 1, 0}, {1}},
-    {"Rig.Logic.AnyTrue", Type::Bool, {0, 0}, {0}},
+    {"Rig.Logic.AnyTrue", Type::Bool, {3, 0, 1, 0}, {1}},
+    {"Rig.Logic.AnyTrue", Type::Bool, {2, 0, 0}, {0}},
     {"Rig.Logic.AllTrue", Type::Bool, {}, {1}},
-    {"Rig.Logic.AllTrue", Type::Bool, {1, 1}, {1}},
-    {"Rig.Logic.AllTrue", Type::Bool, {1, 0}, {0}},
+    {"Rig.Logic.AllTrue", Type::Bool, {2, 1, 1}, {1}},
+    {"Rig.Logic.AllTrue", Type::Bool, {2, 1, 0}, {0}},
     {"Rig.Logic.Less", Type::Int, {1, 2}, {1}},
     {"Rig.Logic.Less", Type::Float, {2, 2}, {0}},
     {"Rig.Logic.Less", Type::Float, {NotNumber, 2}, {0}},
     {"Rig.Logic.LessEqual", Type::Int, {2, 2}, {1}},
+    {"Rig.Logic.LessEqual", Type::Int, {1, 2}, {1}},
+    {"Rig.Logic.LessEqual", Type::Float, {1.5, 2}, {1}},
     {"Rig.Logic.LessEqual", Type::Float, {2.5, 2}, {0}},
     {"Rig.Logic.Greater", Type::Int, {1, 2}, {0}},
     {"Rig.Logic.Greater", Type::Float, {2.5, 2}, {1}},
     {"Rig.Logic.GreaterEqual", Type::Int, {2, 2}, {1}},
+    {"Rig.Logic.GreaterEqual", Type::Int, {3, 2}, {1}},
+    {"Rig.Logic.GreaterEqual", Type::Float, {2.5, 2}, {1}},
     {"Rig.Logic.GreaterEqual", Type::Float, {1.5, 2}, {0}},
     {"Rig.Logic.NearlyEqual", Type::Float, {1, 1.00005}, {1}},
     {"Rig.Logic.NearlyEqual", Type::Float, {1, 1.001}, {0}},
@@ -349,6 +316,8 @@ constexpr NodeCase Cases[] = {
     {"Rig.Logic.NearlyEqual", Type::Quaternion, {0, 0, 0, 1, 0, 0, 1, 0}, {0}},
     {"Rig.Logic.NearlyEqual", Type::Transform, {IDENTITY, 0, 0, 0, -1, 0, 0, 0, 1, 1, 1}, {1}},
     {"Rig.Logic.NearlyEqual", Type::Transform, {IDENTITY, 0, 0, 0, 1, 0, 0, 0, 1, 2, 1}, {0}},
+    {"Rig.Logic.NearlyEqual", Type::Transform, {IDENTITY, 0, 0, 0, 1, 0, 0, 5, 1, 1, 1}, {0}},
+    {"Rig.Logic.NearlyEqual", Type::Transform, {IDENTITY, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1}, {0}},
 
     {"Rig.Math.MakeVector2D", Type::Float, {1, 2}, {1, 2}},
     {"Rig.Math.MakeVector", Type::Float, {1, 2, 3}, {1, 2, 3}},
@@ -396,6 +365,8 @@ constexpr NodeCase EqualCases[] = {
     {"Rig.Logic.Equal", Type::Quaternion, {0, 0, 0, 1, 0, 0, 0, -1}, {0}},
     {"Rig.Logic.Equal", Type::Transform, {IDENTITY, IDENTITY}, {1}},
     {"Rig.Logic.Equal", Type::Transform, {IDENTITY, 0, 0, 0, 1, 0, 0, 0, 1, 1, 2}, {0}},
+    {"Rig.Logic.Equal", Type::Transform, {IDENTITY, 0, 0, 0, 1, 0, 0, 5, 1, 1, 1}, {0}},
+    {"Rig.Logic.Equal", Type::Transform, {IDENTITY, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1}, {0}},
     {"Rig.Logic.Equal", Type::Color, {1, 0, 0, 1, 1, 0, 0, 1}, {1}},
     {"Rig.Logic.Equal", Type::Color, {1, 0, 0, 1, 1, 0, 0, 0.5}, {0}},
     {"Rig.Logic.Equal", Type::Element, {0, 1, 0, 1}, {1}},
@@ -405,58 +376,19 @@ constexpr NodeCase EqualCases[] = {
 
 #undef IDENTITY
 
-void GiveInputs(RigNodeProbe& probe, const Numbers& given) noexcept {
-    uint32 next = 0;
-    for (uint32 pin = 0; pin < probe.inputs.Size() && next < given.count; ++pin) {
-        const RigValueSlot slot = probe.Input(pin);
-        if (!slot.IsArray()) {
-            next += probe.WriteValue(slot.Type(), given.values + next, slot.Data());
-            continue;
-        }
-
-        const uint32 stride = RigValueLayoutOf(slot.Type()).numberCount;
-        CHECK(slot.Resize((given.count - next) / stride));
-        for (uint32 item = 0; next < given.count; ++item) {
-            // 배열은 원소의 타입을 알아야 쓸 자리를 준다. 시험은 타입을 모른 채 채운다.
-            next += probe.WriteValue(slot.Type(), given.values + next,
-                                     const_cast<void*>(slot.AsArray().At(item)));
-        }
-    }
-
-    CHECK(next == given.count);
-}
-
-void CheckCase(const NodeCase& each, uint32 index) noexcept {
-    RigNodeProbe probe(each.key, each.type);
-    GiveInputs(probe, each.given);
-    const RigExecuteResult result = probe.Run();
-    bool isRight = result.isComplete &&
-                   (each.error == NodeCase::NoError
-                        ? result.failureCount == 0
-                        : result.failureCount != 0 &&
-                              static_cast<uint32>(result.firstFailure.error) == each.error);
-    uint32 next = 0;
-    for (uint32 pin = 0; pin < probe.outputs.Size(); ++pin) {
-        double found[10] = {};
-        const RigValueSlot output = probe.Output(pin);
-        const uint32 count = RigNodeProbe::ReadValue(output, found);
-        for (uint32 number = 0; number < count; ++number, ++next) {
-            const double expected = each.expected.values[next];
-            const double tolerance = output.Type() == Type::Color ? 1.0e-6 : 1.0e-12;
-            isRight = isRight && next < each.expected.count &&
-                      math::Abs(found[number] - expected) <=
-                          tolerance * math::Max(1.0, math::Abs(expected));
-        }
-    }
-
-    CHECK(isRight && next == each.expected.count);
-    if (!isRight) {
-        fprintf(stderr, "  case %u: %.*s\n", index, static_cast<int>(each.key.ByteCount()),
-                each.key.Data());
-    }
-}
-
 } // namespace
+
+namespace rocks::rig_test {
+
+Span<const NodeCase> ValueNodeCases() noexcept {
+    return Cases;
+}
+
+Span<const NodeCase> EqualNodeCases() noexcept {
+    return EqualCases;
+}
+
+} // namespace rocks::rig_test
 
 TEST(RigValueNodes_CasesGiveTheirResults) {
     uint32 index = 0;
@@ -475,46 +407,51 @@ TEST(RigValueNodes_NotEqualIsTheOppositeOfEqual) {
     }
 }
 
-// 노드를 더하고 시험을 빠뜨리면 여기서 걸린다.
-TEST(RigValueNodes_TheTableCoversEveryNode) {
-    const auto isTested = [](StringView key, Type type, bool usesAny) noexcept {
-        const auto matches = [&](const NodeCase& each) noexcept {
-            return each.key == key && (!usesAny || each.type == type);
-        };
-        for (const NodeCase& each : Cases) {
-            if (matches(each)) {
-                return true;
-            }
-        }
-
-        for (NodeCase each : EqualCases) {
-            if (matches(each)) {
-                return true;
-            }
-
-            each.key = "Rig.Logic.NotEqual";
-            if (matches(each)) {
-                return true;
-            }
-        }
-
-        return false;
+// 적지 않으면 1인 핀이다. 표의 빈 입력으로는 결과에 드러나지 않는 것이 있다.
+TEST(RigValueNodes_FactorsAndUpperLimitsStartAtOne) {
+    struct Case {
+        StringView key;
+        uint32 pin;
     };
 
-    for (const RegisteredRigNode& node : EngineRigNodes().Nodes()) {
-        const bool usesAny = !node.type.anyTypes.IsEmpty();
-        CHECK(usesAny || isTested(node.type.key, Type::Bool, false));
-        for (const Type type : node.type.anyTypes) {
-            const bool found = isTested(node.type.key, type, true);
-            CHECK(found);
-            if (!found) {
-                fprintf(stderr, "  no case: %.*s, type %u\n",
-                        static_cast<int>(node.type.key.ByteCount()), node.type.key.Data(),
-                        static_cast<uint32>(type));
-            }
+    constexpr Case Ones[] = {
+        {"Rig.Math.Multiply", 1}, {"Rig.Math.Divide", 1}, {"Rig.Math.Modulo", 1},
+        {"Rig.Math.Clamp", 2},    {"Rig.Math.Power", 1},  {"Rig.Math.Wrap", 2},
+        {"Rig.Math.Remap", 2},    {"Rig.Math.Remap", 4},  {"Rig.Math.Lerp", 1},
+    };
+    for (const Case& each : Ones) {
+        RigNodeProbe probe(each.key, Type::Float);
+        const bool isOne = probe.Input(each.pin).Get<double>() == 1.0;
+        CHECK(isOne);
+        if (!isOne) {
+            fprintf(stderr, "  %.*s\n", static_cast<int>(each.key.ByteCount()), each.key.Data());
         }
+    }
 
-        CHECK(!node.type.tooltip.IsEmpty() && !node.type.category.IsEmpty() &&
-              !node.type.keywords.IsEmpty());
+    RigNodeProbe scale("Rig.Math.Scale", Type::Vec3);
+    CHECK(scale.Input(1).Get<double>() == 1.0);
+    RigNodeProbe set("Rig.Math.SetLength", Type::Vec3);
+    CHECK(set.Input(1).Get<double>() == 1.0);
+    RigNodeProbe limit("Rig.Math.ClampLength", Type::Vec3);
+    CHECK(limit.Input(2).Get<double>() == 1.0);
+    RigNodeProbe vectors("Rig.Math.Lerp", Type::Vec3);
+    CHECK(vectors.Input(1).Get<Vec3d>() == Vec3d(1.0, 1.0, 1.0));
+    RigNodeProbe turns("Rig.Math.Lerp", Type::Quaternion);
+    CHECK(turns.Input(1).Get<Quatd>() == Quatd::Identity());
+}
+
+// 한도가 NaN이면 값을 조용히 내지 않고 알린다.
+TEST(RigValueNodes_LimitsThatAreNotNumbersAreReported) {
+    constexpr NodeCase Limits[] = {
+        {"Rig.Math.Clamp", Type::Float, {5, 0, NotNumber}, {0}, NotFinite},
+        {"Rig.Math.Clamp", Type::Float, {5, NotNumber, 9}, {0}, NotFinite},
+        {"Rig.Math.Wrap", Type::Float, {5, 0, NotNumber}, {0}, NotFinite},
+        {"Rig.Math.Wrap", Type::Float, {5, NotNumber, 9}, {0}, NotFinite},
+        {"Rig.Math.ClampLength", Type::Vec3, {3, 4, 0, 0, NotNumber}, {0, 0, 0}, NotFinite},
+        {"Rig.Math.ClampLength", Type::Vec3, {3, 4, 0, NotNumber, 9}, {0, 0, 0}, NotFinite},
+    };
+    uint32 index = 0;
+    for (const NodeCase& each : Limits) {
+        CheckCase(each, index++);
     }
 }

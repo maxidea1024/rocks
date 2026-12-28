@@ -18,5 +18,11 @@ Span<const RigNodeType> VectorNodes() noexcept;
 Span<const RigNodeType> LogicNodes() noexcept;
 // 성분을 묶고 나누기다.
 Span<const RigNodeType> MakeNodes() noexcept;
+// 회전을 만들고 잇고 나누기다.
+Span<const RigNodeType> RotationNodes() noexcept;
+// 변환을 잇고 공간을 바꾸기다.
+Span<const RigNodeType> TransformNodes() noexcept;
+// 평면, 반직선, 상자다.
+Span<const RigNodeType> GeometryNodes() noexcept;
 
 } // namespace rocks::rig_nodes

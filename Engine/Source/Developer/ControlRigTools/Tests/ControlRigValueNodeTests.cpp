@@ -18,10 +18,12 @@ struct EngineNodesEnv : ToolsEnv {
         ready = ready && RegisterBuiltInRigNodes(nodes) && documentNodes.Update();
     }
 
-    Array<uint8> Constant(RigValueType type, bool isArray = false) noexcept {
+    Array<uint8> Constant(RigValueType type, bool isArray = false,
+                          StringView enumType = StringView()) noexcept {
         return Properties<ControlRigConstantProperties>([&](auto& writer) noexcept {
             CHECK(writer.WriteEnum("type", type));
             CHECK(writer.WriteBool("isArray", isArray));
+            CHECK(writer.WriteText("enumType", enumType));
         });
     }
 };
@@ -157,13 +159,88 @@ TEST(ControlRigValueNodes_ConstantsHoldEveryShape) {
     scene.Connect(place, "Result", length, "Value");
     scene.Log(length, "Result");
     scene.Log(place, "Result.Y");
-    // 빈 배열이다.
+    // 배열은 적은 원소를 모두 담고, 적지 않으면 비어 있다.
+    const Guid full = scene.Add(ControlRigConstantNodeKey, env.Constant(RigValueType::Float, true));
+    const double items[] = {1.0, 2.0, 4.0};
+    scene.SetPin(full, "Value", items);
+    const Guid total = scene.Add("Rig.Math.Sum");
+    scene.Connect(full, "Result", total, "Values");
+    scene.Log(total, "Result");
     const Guid list = scene.Add(ControlRigConstantNodeKey, env.Constant(RigValueType::Float, true));
     const Guid sum = scene.Add("Rig.Math.Sum");
     scene.Connect(list, "Result", sum, "Values");
     scene.Log(sum, "Result");
     REQUIRE(scene.Start());
-    CHECK(scene.Logs(5.0, 4.0, 0.0));
+    // 열거형의 상수다. 재경유를 지나도 같다.
+    const Guid order = scene.Add(ControlRigConstantNodeKey,
+                                 env.Constant(RigValueType::Enum, false, OrderEnumName));
+    scene.SetNumber(order, "Value", static_cast<double>(RigRotationOrder::ZYX));
+    const Guid middle = scene.Add(nodegraph::RerouteNodeTypeName);
+    scene.Connect(order, "Result", middle, nodegraph::ReroutePinIn);
+    const Guid number = scene.Add("Rig.Math.EnumToInt");
+    scene.Connect(middle, nodegraph::ReroutePinOut, number, "Value");
+    scene.Log(number, "Result");
+    REQUIRE(scene.Start());
+    CHECK(scene.Logs(5.0, 4.0, 7.0, 0.0, static_cast<double>(RigRotationOrder::ZYX)));
+}
+
+// 상수의 성분에 이은 값은 그 성분만 바꾼다. 갈래마다 써도 값이 같다.
+TEST(ControlRigValueNodes_ConstantsTakeComponentsAndServeBranches) {
+    EngineNodesEnv env;
+    REQUIRE(env.ready);
+    CompileScene scene(env);
+    scene.AddVariable("value", RigValueType::Float, false, Span<const double>({3.0}));
+    scene.AddVariable("isOn", RigValueType::Bool, false, Span<const double>({1.0}));
+    const Guid place = scene.Add(ControlRigConstantNodeKey, env.Constant(RigValueType::Vec3));
+    const double written[] = {1.0, 2.0, 4.0};
+    scene.SetPin(place, "Value", written);
+    scene.Connect(scene.Get("value", RigValueType::Float), "Value", place, "Value.Y");
+    const Guid branch = scene.Step(ControlRigBranchNodeKey);
+    scene.Connect(scene.Get("isOn", RigValueType::Bool), "Value", branch, "Condition");
+    scene.From(branch, "True");
+    scene.Log(place, "Result.X");
+    scene.Log(place, "Result.Y");
+    scene.From(branch, "False");
+    scene.Log(place, "Result.Z");
+    scene.Log(place, "Result.Y");
+    REQUIRE(scene.Start());
+    CHECK(scene.Logs(1.0, 3.0));
+    scene.Variable("isOn").Get<bool>() = false;
+    CHECK(scene.Logs(4.0, 3.0));
+}
+
+// 타입을 바꾼 뒤 남은 값은 알린다. 소수의 안내는 소수에만 붙는다.
+TEST(ControlRigValueNodes_ValuesOfAnotherTypeAreReported) {
+    EngineNodesEnv env;
+    REQUIRE(env.ready);
+    CompileScene scene(env);
+    const Guid constant = scene.Add(ControlRigConstantNodeKey, env.Constant(RigValueType::Int));
+    const double vector[] = {1.0, 2.0, 3.0};
+    scene.SetPin(constant, "Value", vector);
+    scene.Log(constant, "Result");
+    CHECK(scene.FailsWith(Code::InvalidPinValue, constant, "Value"));
+
+    CompileScene large(env);
+    const Guid divide = AddWholeDivision(large, 3.0e9);
+    REQUIRE(large.FailsWith(Code::InvalidPinValue, divide, "B"));
+    CHECK(!large.diagnostics.items[0].message.View().Contains("To Float"));
+}
+
+// Int가 더 많이 이어져도 Float가 하나 있으면 비율이 나온다.
+TEST(ControlRigValueNodes_IntMajorityStillGivesARatio) {
+    EngineNodesEnv env;
+    REQUIRE(env.ready);
+    CompileScene scene(env);
+    scene.AddVariable("count", RigValueType::Int, false, Span<const double>({4.0}));
+    const Guid loop = scene.Step(ControlRigForLoopNodeKey);
+    scene.SetNumber(loop, "Count", 3.0);
+    scene.From(loop, "Body");
+    const Guid divide = scene.Add("Rig.Math.Divide");
+    scene.Connect(loop, "Index", divide, "A");
+    scene.Connect(scene.Get("count", RigValueType::Int), "Value", divide, "B");
+    scene.Log(divide, "Result");
+    REQUIRE(scene.Start());
+    CHECK(scene.Logs(0.0, 0.25, 0.5));
 }
 
 // 값을 이은 상수는 처음 쓸 때의 값을 담는다. 변수를 나중에 바꿔도 그대로다.

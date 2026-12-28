@@ -20,13 +20,13 @@
 | `Add`, `Subtract` | 수, 벡터, `Color`, `Rotator` | 각도는 성분마다 더한다. 돌리는 것은 10.5절의 `Combine Rotations`다. 사원수를 이으면 각도로 바뀌므로 도움말에 적는다 |
 | `Multiply`(`B` 1) | 수, 벡터, `Color` | |
 | `Divide`(`B` 1) | 수, 벡터 | |
-| `Modulo`(`B` 1) | 수, 벡터 | 나누는 수가 0 이하면 0(UE와 같다). 부호는 나뉘는 수를 따른다 |
+| `Modulo`(`B` 1) | 수, 벡터 | 나누는 수가 0 이하면 0이고 `InvalidValue`다. UE는 0에 아주 가까운 수도 0으로 본다. 부호는 나뉘는 수를 따른다 |
 | `Scale`(`Factor` 1) | 벡터, `Color`, `Rotator` × `Float` | |
 | `Minimum`, `Maximum` | 수, 벡터 | |
 | `Clamp`(`Maximum` 1) | 수, 벡터 | 최소가 최대보다 크면 최소다 |
 | `Negate`, `Absolute`, `Sign` | 수, 벡터 | `Sign`은 0이면 1이다(UE와 같다) |
 | `One Minus` | `Float` | |
-| `Power`(`Exponent` 1) | 수 | 정수의 음수 지수는 0이고 밑이 1이나 −1이면 그대로 계산한다. 밑이 0이고 지수가 음수면 `InvalidValue` |
+| `Power`(`Exponent` 1) | 수 | 정수의 음수 지수는 0이고 밑이 1이나 −1이면 그대로 계산한다(UE는 (−1)의 −5제곱을 1로 한다). 밑이 0이고 지수가 음수면 `InvalidValue` |
 | `Square Root`, `Exponential` | `Float` | |
 | `Floor`, `Ceiling`, `Round` | `Float`, 벡터 | `Round`는 절반을 위로 올린다. UE처럼 0.5를 더한 뒤 내리지 않는다. 2의 52제곱을 넘는 수에서 한 칸 밀린다 |
 | `Floor To Int`, `Ceiling To Int`, `Round To Int`, `Truncate To Int` | `Float` → `Int` | `int32` 밖이면 가까운 끝값. UE의 `To Int`는 `Floor To Int`다 |
@@ -34,11 +34,13 @@
 | `Enum To Int` | `Enum` → `Int` | |
 | `Wrap`(`Maximum` 1) | `Float` | 범위 안으로 감는다. 양 끝은 그대로다. 폭이 0이면 최소다. 최소가 최대보다 크면 최소이고 `InvalidValue`다 |
 | `Remap`(두 `Maximum`이 1) | `Float`, 벡터 | `Clamp` 핀(거짓). 들어오는 폭이 0인 성분은 나가는 최소이고 `InvalidValue`다. 나머지 성분은 그대로 계산한다. UE는 벡터의 한 성분만 폭이 0이어도 전체를 최소로 한다 |
-| `Lerp`(`B` 1) | `Float`, 벡터, `Color`, `Quaternion`, `Transform` | 회전과 변환의 `B`는 항등이다. 비율을 자르지 않는다. 회전은 짧은 쪽의 slerp. 각도를 이으면 사원수로 바뀌어 섞인다 |
-| `Sum`, `Average` | 배열의 `Int`, `Float`, 벡터 | 비면 0이다. 정수의 평균은 버린다 |
+| `Lerp`(`B` 1) | `Float`, 벡터, `Color`, `Quaternion`, `Transform` | 회전과 변환의 `B`는 항등이다. 비율을 자르지 않는다. 회전은 짧은 쪽의 slerp이고, 두 회전이 가까워도 비율이 0에서 1 밖이어도 각이 비율에 비례한다. UE는 약 1.6° 안에서 선형으로 섞어 비율이 크면 어긋난다. 각도를 이으면 사원수로 바뀌어 섞인다 |
+| `Sum`, `Average` | 배열의 `Int`, `Float`, 벡터 | 비면 0이고 알리지 않는다(UE의 평균은 경고한다). 정수의 평균은 버린다. 실수의 합이 `Float`를 넘치면 평균도 0이고 `NotFinite`다 |
 | `Math Constant` | `Float` | 열거형 핀으로 고른다: `Pi`, `Half Pi`, `Two Pi`, `E` |
 
-`Int`와 `Float`를 섞으면 `Float`로 계산한다(8.6절). 예: `For Loop`의 `Index`를 4로 나눠 `Float` 핀에 이으면 0, 0.25, 0.5다. 양쪽이 모두 `Int`일 때만 정수의 나눗셈이다. 이어진 것이 `Index`뿐이고 핀에 0.5를 적었으면 `Int`로 정해져 오류다. 오류의 글이 `To Float`를 쓰라고 알린다.
+`Int`와 `Float`를 섞으면 `Float`로 계산한다(8.6절). 예: `For Loop`의 `Index`를 4나 `Int` 변수로 나눠 `Float` 핀에 이으면 0, 0.25, 0.5다. 이어진 것이 모두 `Int`일 때만 정수의 나눗셈이다. 이어진 것이 `Index`뿐이고 핀에 0.5를 적었으면 `Int`로 정해져 오류다. 오류의 글이 `To Float`를 쓰라고 알린다.
+
+범위의 한도가 NaN이면 값을 그대로 내지 않고 `NotFinite`를 알린다. NaN은 게임이 넣은 변수로만 들어온다.
 
 ## 10.3 삼각 함수와 벡터
 
@@ -66,7 +68,7 @@
 | `Any True`, `All True` | 배열. 비면 `Any`는 거짓, `All`은 참이다(UE와 같다) |
 | `Equal`, `Not Equal` | `PoseItem`을 뺀 모든 타입. 사원수는 부호가 다르면 다르다 |
 | `Less`, `Less Equal`, `Greater`, `Greater Equal` | 수 |
-| `Nearly Equal` | `Float`, 벡터, `Quaternion`, `Transform`. `Tolerance`의 기본은 1e-4. 사원수는 부호가 반대여도 같다 |
+| `Nearly Equal` | `Float`, 벡터, `Quaternion`, `Transform`. `Tolerance`의 기본은 1e-4. 사원수는 부호가 반대여도 같다. 1e-8보다 작거나 음수인 허용치는 1e-8이다(UE는 음수면 경고한다) |
 | `Constant` | `[Type]`. 적은 값을 그대로 낸다. 같은 값을 여러 곳에 줄 때 쓴다. 배열과 열거형도 된다 |
 | `Make Vector 2D`, `Make Vector`, `Make Rotator`, `Make Transform`, `Make Color` | 성분 → 값 |
 | `Break Vector 2D`, `Break Vector`, `Break Rotator`, `Break Transform`, `Break Color` | 값 → 성분. `Transform`은 이동, 회전, 크기 |
@@ -81,30 +83,35 @@
 |---|---|
 | `Combine Rotations`, `Combine Transforms` | `First`를 먼저, `Then`을 나중에 한다. 9.3절의 `Offset`이 `First`다 |
 | `Inverse` | `Quaternion`, `Transform`. 크기가 0인 축은 0이다 |
-| `Make Relative`, `Make Absolute` | `Vec3`, `Quaternion`, `Transform`: 부모 기준으로, 부모에서 global로. 부모의 핀은 `Transform`이다 |
-| `Axis Angle To Rotation`(축 X), `Rotation To Axis Angle` | 라디안. 축의 길이가 0이면 항등이고 `InvalidValue`. 각은 −π에서 π |
+| `Make Relative`, `Make Absolute` | `Vec3`, `Quaternion`, `Transform`: 부모 기준으로, 부모에서 global로. 부모의 핀은 `Transform`이고, `Quaternion`은 부모의 회전만 본다. 크기가 0인 축은 0이다 |
+| `Axis Angle To Rotation`(축 X), `Rotation To Axis Angle` | 라디안. 축의 길이가 0이면 항등이고 `InvalidValue`. 나오는 각은 −π보다 크고 π 이하다. 돌지 않으면 축 X와 0이다 |
 | `Euler To Rotation`, `Rotation To Euler` | `Rotator`와 `RigRotationOrder` |
-| `Rotation Between` | 벡터 둘. 반대 방향이면 수직인 축 하나를 늘 같은 것으로 고른다 |
-| `Look Rotation` | X축이 벡터를 본다(UE `FromXVector`) |
-| `Rotate Vector`, `Unrotate Vector` | `Quaternion` |
+| `Rotation Between` | 벡터 둘의 가장 짧은 회전. 반대 방향이면 수직인 축 하나를 늘 같은 것으로 고른다. 길이가 0인 것이 있으면 항등이고 `InvalidValue` |
+| `Look Rotation` | X축이 벡터를 보고 roll은 0이다. 벡터의 길이가 0이면 항등이고 `InvalidValue`(UE `FromXVector`) |
+| `Rotate Vector`, `Unrotate Vector` | `Vec3`와 `Quaternion` |
 | `Transform Point`, `Transform Vector`, `Inverse Transform Point`, `Inverse Transform Vector` | `Transform`. 축마다 크기가 다르고 돌아가 있으면 `Inverse`를 거친 것은 정확한 역이 아니다. 그래서 따로 둔다 |
 | `Get Axis` | `Quaternion`, `Transform`의 축 하나. `RigAxis`(X, Y, Z와 반대쪽) |
-| `Swing Twist`(축 X) | 축을 기준으로 둘로 나눈다 |
-| `Scale Rotation`(1) | 각을 배로 한다. 0이면 항등 |
-| `Mirror` | `Vec3`, `Quaternion`, `Transform`. 거울 축(X), 뒤집을 축(Z), 기준 변환. `Vec3`는 자리로 본다 |
+| `Swing Twist`(축 X) | 축을 도는 `Twist`와 나머지인 `Swing`으로 나눈다. `Twist`를 먼저, `Swing`을 나중에 하면 원래 회전이다. 축과 직각으로 반 바퀴 돌아 몫을 정할 수 없으면 모두 `Swing`이다 |
+| `Scale Rotation`(1) | 짧은 쪽으로 잰 각(−π에서 π)을 배로 한다. 0이면 항등이고 −1이면 거꾸로다 |
+| `Mirror` | `Vec3`, `Quaternion`, `Transform`. 거울 축(X), 뒤집을 축(Z), 기준 변환. `Vec3`는 자리로 본다. `Quaternion`은 기준의 회전만 본다. 축의 `Negative`는 같은 축이다 |
 | `Accumulate Transforms` | `Transforms[]`, `Parent Indices[]`, `Root`, `To Global`(참) → `Results[]` |
-| `Clamp Spatially` | `Vec3`, `Transform`. 모양(평면, 원통, 구, 캡슐), 축(X), 최소, 최대, 기준 변환. 안으로는 최소, 밖으로는 최대까지 자른다. 최대가 최소 이하면 최대가 없다 |
+| `Clamp Spatially` | `Vec3`, `Transform`. 모양(평면, 원통, 구, 캡슐), 축(X), 최소, 최대(100), 기준 변환. 아래에 적는다 |
 | `Intersect Ray Plane` | 시작과 방향, 평면의 점과 법선 → 자리, 거리, `Hit`. 나란하거나 뒤쪽이면 거짓 |
 | `Closest Points On Rays` | 두 반직선 → 가장 가까운 두 점과 거리. UE는 양쪽으로 뻗은 선으로 보고 가운데 점 하나를 준다 |
 | `Distance To Plane` | 가장 가까운 점과 부호 있는 거리 |
 | `Bounds Of Points` | 점의 배열 → 최소, 최대, 중심, 크기. 비면 모두 0 |
-| `Transform Bounds` | 최소와 최대, `Transform` → 옮긴 상자를 감싸는 최소와 최대 |
+| `Transform Bounds` | 최소와 최대, `Transform` → 옮긴 상자를 감싸는 최소와 최대. 최소가 최대보다 큰 성분은 바꿔 읽는다. 아래의 두 노드도 같다 |
 | `Is In Box`, `Distance To Box` | `Point`, `Minimum`, `Maximum`. 안이면 거리는 0이다 |
 | `Axes To Rotation` | `X`, `Y` → 회전. `X`는 그대로, `Y`는 직각으로 맞춘다. 나란하면 `X`만 맞추고 `InvalidValue` |
 
 - **차례.** UE의 변환 곱(`A * B`)은 `A`가 먼저이고 사원수의 곱은 `B`가 먼저다. 그래서 `Multiply`라는 이름을 쓰지 않는다. UE rig를 가져올 때(CTR13) 사원수의 곱은 핀을 바꿔 잇는다.
-- **`Accumulate Transforms`**: 부모의 번호가 비면 바로 앞이 부모다. −1은 `Root`가 부모다. 자기나 뒤의 번호면 `Root`로 보고 `InvalidValue`를 알린다(UE는 알리지 않는다). `To Global`이 거짓이면 global을 받아 local을 낸다.
+- **`Accumulate Transforms`**: 부모의 번호가 비면 바로 앞이 부모다. −1은 `Root`가 부모다. 자기나 뒤의 번호면 `Root`로 보고 `InvalidValue`를 알린다(UE는 알리지 않는다). 번호의 수가 변환의 수와 다르면 빈 배열을 내고 `InvalidValue`를 알린다. `To Global`이 거짓이면 global을 받아 local을 낸다.
 - **상자와 반직선**은 값 타입을 두지 않는다. 상자는 최소와 최대, 반직선은 시작과 방향인 `Vec3` 둘이다. UE의 상자 노드 열한 개 가운데 나머지(밀기, 넓히기, 부피 등)는 벡터의 셈으로 된다.
+- **`Clamp Spatially`**: 평면은 축을 따라 잰 자리를, 원통은 축까지의 거리를, 구는 원점까지의 거리를 최소와 최대 사이로 한다. 최대가 최소 이하면 최대가 없다. 캡슐은 밖으로 밀어내기만 하고, 최소가 반지름, 최대가 끝에서 끝까지의 길이다. 길이가 지름보다 짧으면 구다. UE와 다른 것은 셋이다.
+  - 거리의 최소가 음수면 0으로 본다. UE는 최소와 최대가 모두 음수인 원통에서 자리를 반대쪽으로 넘긴다.
+  - 축이나 원점에 놓인 점도 정한 방향으로 밀어낸다. UE는 그대로 두어 물체 속에 남는다.
+  - 고치지 않은 자리는 기준 변환을 오가지 않고 그대로 낸다.
+- **`Transform`의 `Clamp Spatially`**는 자리만 고친다.
 - **행렬**은 두지 않는다. `Axes To Rotation`이 대신한다.
 
 ## 10.6 배열

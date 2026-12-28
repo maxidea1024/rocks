@@ -1,5 +1,6 @@
 #include "BuiltInRigNodes.h"
 #include "RigNodeOperation.h"
+#include "RigSpatialMath.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
@@ -99,9 +100,15 @@ void EvaluateEnumToInt(RigNodeContext&, const void*, Inputs inputs, Outputs outp
     outputs[0].Get<int32>() = inputs[0].Get<int32>();
 }
 
-// 최소가 최대보다 크면 최소다.
+// 최소가 최대보다 크면 최소다. 한도가 NaN이면 NaN이다.
 template <typename T>
 T ClampToMinimum(T value, T minimum, T maximum) noexcept {
+    if constexpr (IsSameV<T, double>) {
+        if (math::IsNaN(maximum)) {
+            return maximum;
+        }
+    }
+
     return minimum < maximum ? math::Clamp(value, minimum, maximum) : minimum;
 }
 
@@ -130,7 +137,9 @@ void EvaluateWrap(RigNodeContext& context, const void*, Inputs inputs, Outputs o
     const double maximum = inputs[2].Get<double>();
     const double width = maximum - minimum;
     double result = value;
-    if (width <= 0.0) {
+    if (math::IsNaN(width)) {
+        result = width;
+    } else if (width <= 0.0) {
         result = minimum;
     } else if (value < minimum) {
         const double rest = math::Fmod(minimum - value, width);
@@ -177,8 +186,8 @@ void EvaluateRemap(RigNodeContext& context, const void*, Inputs inputs, Outputs 
 void EvaluateLerp(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
     const double ratio = inputs[2].Get<double>();
     if (inputs[0].Type() == Type::Quaternion) {
-        const Quatd result = Slerp(inputs[0].Get<Quatd>(), inputs[1].Get<Quatd>(), ratio);
-        WriteNumbers(context, ReadNumbers(Type::Quaternion, &result), false, outputs[0]);
+        WriteRotation(context, MixedRotation(inputs[0].Get<Quatd>(), inputs[1].Get<Quatd>(), ratio),
+                      outputs[0]);
         return;
     }
 
@@ -190,7 +199,7 @@ void EvaluateLerp(RigNodeContext& context, const void*, Inputs inputs, Outputs o
                          math::Lerp(start.z, end.z, ratio));
         };
         WriteTransform(context,
-                       Transform3d(Slerp(from.rotation, to.rotation, ratio),
+                       Transform3d(MixedRotation(from.rotation, to.rotation, ratio),
                                    mix(from.translation, to.translation),
                                    mix(from.scale, to.scale)),
                        outputs[0]);

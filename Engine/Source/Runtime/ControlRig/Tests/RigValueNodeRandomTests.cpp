@@ -100,10 +100,18 @@ TEST(RigValueNodes_ResultsAreAlwaysFinite) {
                 CHECK(probe.Run().isComplete);
                 bool isFinite = true;
                 for (uint32 pin = 0; pin < probe.outputs.Size(); ++pin) {
-                    double found[10] = {};
-                    const uint32 count = RigNodeProbe::ReadValue(probe.Output(pin), found);
-                    for (uint32 number = 0; number < count; ++number) {
-                        isFinite = isFinite && math::IsFinite(found[number]);
+                    const RigValueSlot output = probe.Output(pin);
+                    const usize items = output.IsArray() ? output.AsArray().Count() : 1;
+                    for (usize item = 0; item < items; ++item) {
+                        double found[10] = {};
+                        const uint32 count = RigNodeProbe::ReadValue(
+                            output.Type(),
+                            output.IsArray() ? output.AsArray().At(static_cast<uint32>(item))
+                                             : output.Data(),
+                            found);
+                        for (uint32 number = 0; number < count; ++number) {
+                            isFinite = isFinite && math::IsFinite(found[number]);
+                        }
                     }
                 }
 
@@ -228,7 +236,53 @@ TEST(RigValueNodes_VectorsFollowTheirMeaning) {
     }
 }
 
-// 같은 입력으로 다시 돌릴 때 할당하지 않고, 앞의 결과가 남지 않는다.
+// 두 회전이 아주 가까워도, 비율이 0에서 1 밖이어도 각은 비율에 비례한다.
+TEST(RigValueNodes_RotationsMixInProportion) {
+    RandomStream random(14);
+    RigNodeProbe lerp("Rig.Math.Lerp", Type::Quaternion);
+    for (uint32 round = 0; round < 1000; ++round) {
+        const Vec3d axis(Between(random, -1.0, 1.0), Between(random, -1.0, 1.0), 1.5);
+        const auto start =
+            Quatd::TryFromAxisAngle(Vec3d(1.0, 2.0, 3.0), Between(random, -3.0, 3.0));
+        const double angle = Between(random, 0.0, round % 2 == 0 ? 0.1 : 3.1);
+        const double ratio = Between(random, -20.0, 20.0);
+        const auto turn = Quatd::TryFromAxisAngle(axis, angle);
+        const auto mixed =
+            Quatd::TryFromAxisAngle(axis, math::Fmod(angle * ratio, math::TwoPi<double>));
+        REQUIRE(start && turn && mixed);
+        lerp.Input(0).Get<Quatd>() = start.Value();
+        lerp.Input(1).Get<Quatd>() = turn.Value() * start.Value();
+        lerp.Input(2).Get<double>() = ratio;
+        CHECK(lerp.Run().failureCount == 0);
+        const Vec3d probe(3.0, -2.0, 5.0);
+        CHECK((lerp.Output(0).Get<Quatd>().RotateVector(probe) -
+               (mixed.Value() * start.Value()).RotateVector(probe))
+                  .GetAbs()
+                  .MaxComponent() < 1.0e-6);
+    }
+}
+
+// 노드마다 한 번 돈 뒤에는 할당하지 않는다.
+TEST(RigValueNodes_NothingAllocatesAfterTheFirstRun) {
+    for (const RegisteredRigNode& node : EngineRigNodes().Nodes()) {
+        RigNodeProbe probe(node.type.key,
+                           node.type.anyTypes.IsEmpty() ? Type::Float : node.type.anyTypes[0]);
+        for (uint32 pin = 0; pin < probe.inputs.Size(); ++pin) {
+            CHECK(!probe.Input(pin).IsArray() || probe.Input(pin).Resize(3));
+        }
+
+        CHECK(probe.Run().isComplete);
+        const uint64 attempts = probe.counting.Attempts();
+        CHECK(attempts != 0);
+        for (uint32 run = 0; run < 3; ++run) {
+            CHECK(probe.Run().isComplete);
+        }
+
+        CHECK(probe.counting.Attempts() == attempts);
+    }
+}
+
+// 앞의 결과가 남지 않는다.
 TEST(RigValueNodes_RunsDoNotKeepResults) {
     RigNodeProbe divide("Rig.Math.Divide", Type::Vec3);
     divide.Input(0).Get<Vec3d>() = Vec3d(2.0, 4.0, 6.0);

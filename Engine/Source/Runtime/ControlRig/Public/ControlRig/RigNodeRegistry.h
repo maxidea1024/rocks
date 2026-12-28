@@ -70,8 +70,9 @@ private:
     uint64 revision_ = 0;
 };
 
-// 엔진의 노드를 모두 등록한다(Docs/Design/ControlRig 9·10장). 이미 있으면 그대로 성공한다. 시험과
-// 도구가 자기 등록표에 부른다. 오류: 할당 실패. 그때 표는 그대로다.
+// 엔진의 노드를 모두 등록한다(Docs/Design/ControlRig 9·10장). 이미 있는 키는 그대로 두고
+// 없는 것만 더한다. 시험과 도구가 자기 등록표에 부른다. 오류: 할당 실패, 대소문자만 다른 키가
+// 있으면 AlreadyExists. 그때 등록된 노드는 부르기 전과 같다.
 ROCKS_CONTROLRIG_API Result<void> RegisterBuiltInRigNodes(RigNodeRegistry& registry) noexcept;
 
 // 프로세스가 함께 쓰는 등록표다. 엔진의 노드가 들어 있다. 게임 모듈의 시작 함수와 쿠킹 도구가 엔진

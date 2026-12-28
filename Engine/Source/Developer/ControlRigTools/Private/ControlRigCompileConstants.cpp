@@ -7,6 +7,7 @@
 #include <ControlRigTools/ControlRigPinType.h>
 #include <ControlRigTools/ControlRigValueRecord.h>
 #include <Core/Hash/TypeHash.h>
+#include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
 
 // 핀과 변수에 적은 값을 프로그램의 상수로 만든다.
@@ -134,15 +135,19 @@ Result<RigOperand> ControlRigCompilation::PinConstant(uint32 node, uint32 pin) n
     }
 
     if (!isValid.Value()) {
-        // 이어진 것이 모두 Int라 정수로 정해진 노드에 소수를 적은 것이다.
-        const bool isWhole = PinsOf(node)[pin].pin.kind == RigPinKind::Any &&
-                             RigPinValueType(type) == RigValueType::Int;
+        // 이어진 것에 Float가 없어 정수로 정해진 노드에 소수를 적은 것이다.
+        const Span<const double> numbers = value.numbers.View();
+        const bool isFraction = PinsOf(node)[pin].pin.kind == RigPinKind::Any &&
+                                type == RigPinTypeOf(RigValueType::Int, false) &&
+                                numbers.Size() == 1 && math::IsFinite(numbers[0]) &&
+                                math::Trunc(numbers[0]) != numbers[0];
         auto reported =
-            isWhole ? Report(Code::InvalidPinValue, node, key.Value(),
-                             "The node computes with Int because every connection is Int. Connect "
-                             "the input through To Float to use fractions")
-                    : ReportFormat(Code::InvalidPinValue, node, key.Value(),
-                                   "The value of the pin is not a valid {}", TypeName(type));
+            isFraction
+                ? Report(Code::InvalidPinValue, node, key.Value(),
+                         "The node computes with Int because no connection is Float. Connect an "
+                         "input through To Float to use fractions")
+                : ReportFormat(Code::InvalidPinValue, node, key.Value(),
+                               "The value of the pin is not a valid {}", TypeName(type));
         return reported ? DefaultConstant(type) : Result<RigOperand>::Failure(reported.Error());
     }
 

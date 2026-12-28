@@ -255,7 +255,8 @@ private:
         return true;
     }
 
-    // 바꾸지 않는 연결이 가장 많은 타입을 고른다. 같으면 번호가 작은 것이다.
+    // 바꾸지 않는 연결이 가장 많은 타입을 고른다. 같으면 번호가 작은 것이다. Int와 Float가 섞이면
+    // 수에 상관없이 Float다.
     void Choose() noexcept {
         out_.status = ControlRigAnyStatus::Conflict;
         uint32 best = 0;
@@ -274,11 +275,11 @@ private:
                 continue;
             }
 
-            // 반복의 번호를 나눠 비율을 만드는 일이 흔해 Int와 Float가 같으면 Float다.
+            // 반복의 번호를 나눠 비율을 만드는 일이 흔하다. Int로 계산하면 0과 1만 나온다.
             const bool isWider =
                 type == RigValueType::Float && RigPinValueType(out_.element) == RigValueType::Int;
-            if (out_.status == ControlRigAnyStatus::Resolved &&
-                (exact < best || (exact == best && !isWider))) {
+            const bool isBetter = isWider ? exact > 0 || best == 0 : exact > best;
+            if (out_.status == ControlRigAnyStatus::Resolved && !isBetter) {
                 continue;
             }
 

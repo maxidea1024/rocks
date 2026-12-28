@@ -300,17 +300,18 @@ const RegisteredRigNode* RigNodeRegistry::Find(StringView key) const noexcept {
 
 Result<void> RegisterBuiltInRigNodes(RigNodeRegistry& registry) noexcept {
     const Span<const RigNodeType> groups[] = {
-        rig_nodes::ArithmeticNodes(), rig_nodes::RangeNodes(), rig_nodes::TrigonometryNodes(),
-        rig_nodes::VectorNodes(),     rig_nodes::LogicNodes(), rig_nodes::MakeNodes(),
+        rig_nodes::ArithmeticNodes(), rig_nodes::RangeNodes(),     rig_nodes::TrigonometryNodes(),
+        rig_nodes::VectorNodes(),     rig_nodes::LogicNodes(),     rig_nodes::MakeNodes(),
+        rig_nodes::RotationNodes(),   rig_nodes::TransformNodes(), rig_nodes::GeometryNodes(),
     };
-
-    if (registry.Find(groups[0][0].key) != nullptr) {
-        return Result<void>::Success();
-    }
 
     const usize first = registry.nodes_.Size();
     for (const Span<const RigNodeType>& group : groups) {
         for (const RigNodeType& type : group) {
+            if (registry.Find(type.key) != nullptr) {
+                continue;
+            }
+
             auto added = registry.Register(type, ModuleLease());
             if (added) {
                 continue;
