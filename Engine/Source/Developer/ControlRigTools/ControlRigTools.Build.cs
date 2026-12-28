@@ -17,4 +17,7 @@ public sealed class ControlRigTools : EngineModuleRules
     // ControlRig: the rig asset, runtime node types and the program format. NodeGraph: documents, schema and registry. ObjectRuntime and
     // CoreTypeBindings: the reflected properties of the event and flow nodes.
     protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "ControlRig", "NodeGraph"];
+
+    // ContentHashing: the program hash of the source map the editor matches with a running rig.
+    protected override string[] PrivateDependencies => ["ContentHashing"];
 }

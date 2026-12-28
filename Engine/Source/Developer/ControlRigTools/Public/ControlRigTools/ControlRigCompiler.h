@@ -1,0 +1,64 @@
+#pragma once
+
+#include <Base/Guid.h>
+#include <ControlRig/ControlRigVariable.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <NodeGraph/GraphDiagnostic.h>
+#include <NodeGraph/GraphDocument.h>
+
+namespace rocks::nodegraph {
+
+class NodeTypeRegistry;
+
+} // namespace rocks::nodegraph
+
+namespace rocks {
+
+class ControlRigCatalog;
+class RigHierarchy;
+struct ControlRigSourceMap;
+
+// 컴파일 입력이다. 모두 컴파일하는 동안 살아 있어야 한다.
+struct ControlRigCompileInput {
+    const nodegraph::GraphDocument& document;
+    // 에셋의 변수다. 쓰지 않는 것도 순서대로 프로그램에 들어간다.
+    Span<const ControlRigVariable> variables;
+    // 에셋의 계층이다. 핀이 가리키는 요소가 있는지 본다. 없으면 보지 않는다.
+    const RigHierarchy* hierarchy = nullptr;
+    // catalog를 등록하고 맞춘 등록표다.
+    const nodegraph::NodeTypeRegistry& registry;
+    const ControlRigCatalog& catalog;
+    // 진단에 적는 rig 에셋의 id다.
+    Guid asset;
+};
+
+// rig의 그래프를 프로그램의 바이트(RigProgramFile)로 컴파일한다(Docs/Design/ControlRig 8.7절).
+// out은 먼저 비운다.
+//
+// 진단은 diagnostics 끝에 더한다. 코드는 ControlRigDiagnosticCode이고, 문서의 불변식을 어겼으면
+// NodeGraph의 규칙 번호다. 접힌 그래프 안의 노드는 원래 그래프와 노드로 적는다. 변수의 진단은 핀
+// 칸에 변수의 이름을 적는다. 경고만 있으면 컴파일은 성공한다.
+//
+// 같은 입력에서는 같은 바이트가 나온다. 노드의 id와 문서 안의 순서가 달라도 이어진 모양과 속성이
+// 같으면 같다.
+//
+// 사용 예:
+//   nodegraph::GraphDiagnosticList diagnostics(allocator);
+//   Array<uint8> program(allocator);
+//   auto compiled = CompileControlRigGraph(input, allocator, diagnostics, program);
+//   if (!compiled && compiled.Error() == ErrorCode::InvalidArgument) {
+//       // diagnostics.items에 까닭과 위치가 있다
+//   }
+//
+// 오류: 문서가 잘못됨 InvalidArgument(오류 진단이 하나 이상 있다), catalog가 등록되지 않았거나 실행
+// 등록표보다 낡음 NotReady, 이름과 할당의 오류. 실패하면 out과 sourceMap은 비어 있다.
+// 스레드: 게임 스레드. 노드의 등록이 바뀌는 동안 부르지 않는다.
+ROCKS_CONTROLRIGTOOLS_API Result<void>
+CompileControlRigGraph(const ControlRigCompileInput& input, Allocator& allocator,
+                       nodegraph::GraphDiagnosticList& diagnostics, Array<uint8>& out,
+                       ControlRigSourceMap* sourceMap = nullptr) noexcept;
+
+} // namespace rocks

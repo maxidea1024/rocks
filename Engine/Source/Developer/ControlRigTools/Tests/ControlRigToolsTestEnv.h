@@ -72,6 +72,70 @@ inline constexpr RigNodePin TargetPins[] = {
     RigOutputPin("Result", RigValueType::Float),
 };
 
+// 값을 그대로 내고, 계산할 때마다 실패 하나를 남긴다. 몇 번 계산했는지를 실패의 수로 센다.
+inline constexpr RigNodePin ProbePins[] = {
+    RigInputPin("Value", RigValueType::Float),
+    RigOutputPin("Result", RigValueType::Float),
+};
+
+inline void EvaluateProbe(RigNodeContext& context, const void*, Span<const RigValueView> inputs,
+                          Span<const RigValueSlot> outputs) noexcept {
+    context.Fail(RigNodeError::InvalidValue);
+    outputs[0].Get<double>() = inputs[0].Get<double>();
+}
+
+// 실행할 때 받은 값을 그대로 낸다.
+inline constexpr RigNodePin EchoPins[] = {
+    RigExecuteInputPin(),
+    RigInputPin("Value", RigValueType::Float),
+    RigOutputPin("Result", RigValueType::Float),
+    RigExecuteOutputPin(),
+};
+
+inline void ExecuteEcho(RigExecutionContext&, const void*, Span<const RigValueView> inputs,
+                        Span<const RigValueSlot> outputs) noexcept {
+    outputs[0].Get<double>() = inputs[0].Get<double>();
+}
+
+// 받은 두 자리를 고친다. First의 Z에 10을, Second의 Z에 20을 더한다.
+inline constexpr RigNodePin PairPins[] = {
+    RigExecuteInputPin(),
+    RigInOutPin("First", RigValueType::Vec3),
+    RigInOutPin("Second", RigValueType::Vec3),
+    RigExecuteOutputPin(),
+};
+
+inline void ExecutePair(RigExecutionContext&, const void*, Span<const RigValueView>,
+                        Span<const RigValueSlot> outputs) noexcept {
+    outputs[0].Get<Vec3d>().z += 10.0;
+    outputs[1].Get<Vec3d>().z += 20.0;
+}
+
+// 핀은 속성과 상관없지만 count가 13이면 설정을 읽지 못하는 노드다.
+struct PickySettings {
+    double scale = 1.0;
+};
+
+inline Result<void> ReadPickySettings(RigSettingsReader& reader, PickySettings&) noexcept {
+    auto count = reader.Properties().ReadInteger("count", 0);
+    return count && count.Value() != 13 ? Result<void>::Success()
+                                        : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+inline RigNodeType PickyNode() noexcept {
+    RigNodeType type = rig_test::PureNode("Test.Picky", ProbePins, &EvaluateProbe);
+    type.properties = &GeneratedType<ControlRigPinCountProperties>::Schema;
+    type.settingsSize = sizeof(PickySettings);
+    type.settingsAlign = alignof(PickySettings);
+    type.readSettings = &ReadRigSettings<PickySettings, &ReadPickySettings>;
+    return type;
+}
+
+inline Result<void> MigrateNothing(const nodegraph::NodeMigrationInput&,
+                                   nodegraph::NodeMigrationResult&) noexcept {
+    return Result<void>::Success();
+}
+
 inline void EvaluateNothing(RigNodeContext&, const void*, Span<const RigValueView>,
                             Span<const RigValueSlot>) noexcept {
 }
@@ -85,6 +149,20 @@ struct ToolsEnv {
                              ModuleLease()));
         CHECK(nodes.Register(rig_test::PureNode("Test.Target", TargetPins, &EvaluateNothing),
                              ModuleLease()));
+        CHECK(nodes.Register(rig_test::PureNode("Test.Probe", ProbePins, &EvaluateProbe),
+                             ModuleLease()));
+        CHECK(nodes.Register(rig_test::ExecutionNode("Test.Pair", PairPins, &ExecutePair),
+                             ModuleLease()));
+        CHECK(nodes.Register(rig_test::ExecutionNode("Test.Echo", EchoPins, &ExecuteEcho),
+                             ModuleLease()));
+        CHECK(nodes.Register(PickyNode(), ModuleLease()));
+        RigNodeType renewed =
+            rig_test::ExecutionNode("Test.Renewed", rig_test::CountPins, &rig_test::ExecuteCount);
+        renewed.stateSize = sizeof(rig_test::CountState);
+        renewed.stateAlign = alignof(rig_test::CountState);
+        renewed.version = 2;
+        renewed.migrate = &MigrateNothing;
+        CHECK(nodes.Register(renewed, ModuleLease()));
         ready = documentNodes.Update().IsOk();
     }
 
@@ -158,6 +236,10 @@ struct GraphScene {
     }
 
     Guid Add(StringView type, const Array<uint8>& properties) noexcept {
+        return AddTo(Main(), type, properties);
+    }
+
+    Guid AddTo(nodegraph::Graph& graph, StringView type, const Array<uint8>& properties) noexcept {
         nodegraph::GraphNode node(env.allocator);
         node.id = Guid{NodeIdHigh, nextId++};
         node.type = env.N(type);
@@ -165,7 +247,7 @@ struct GraphScene {
         const ControlRigCatalogNode* const found = env.Catalog().Find(node.type);
         node.typeSchemaVersion = found != nullptr ? found->Version() : 1;
         CHECK(node.properties.bytes.TryAppend(properties.View()));
-        CHECK(Main().nodes.TryPushBack(Move(node)));
+        CHECK(graph.nodes.TryPushBack(Move(node)));
         return id;
     }
 
@@ -193,12 +275,17 @@ struct GraphScene {
     }
 
     void Connect(Guid from, StringView fromPin, Guid to, StringView toPin) noexcept {
+        ConnectIn(Main(), from, fromPin, to, toPin);
+    }
+
+    void ConnectIn(nodegraph::Graph& graph, Guid from, StringView fromPin, Guid to,
+                   StringView toPin) noexcept {
         nodegraph::GraphEdge edge;
         edge.fromNode = from;
         edge.fromPin = env.N(fromPin);
         edge.toNode = to;
         edge.toPin = env.N(toPin);
-        CHECK(Main().edges.TryPushBack(edge));
+        CHECK(graph.edges.TryPushBack(edge));
     }
 
     void SetPin(Guid node, StringView pin, Span<const double> numbers,
