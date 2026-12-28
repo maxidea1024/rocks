@@ -29,9 +29,11 @@ class RigExecutionContext;
 //   RigProgramRunner runner(allocator);
 //   if (auto created = runner.Create(program, hierarchy); !created) { return created; }
 //   const uint32 forward = program.FindEvent(RigEvent::Forward);
-//   RigExecuteInput input;
-//   input.deltaSeconds = deltaSeconds;
-//   const RigExecuteResult result = runner.Execute(forward, input);
+//   if (forward != RigProgram::NoIndex) {
+//       RigExecuteInput input;
+//       input.deltaSeconds = deltaSeconds;
+//       const RigExecuteResult result = runner.Execute(forward, input);
+//   }
 class ROCKS_CONTROLRIG_API RigProgramRunner {
 public:
     // Failures()가 갖는 기록의 수의 상한이다.
@@ -53,8 +55,8 @@ public:
 
     // 이벤트 하나를 끝까지 돈다. event는 RigProgram::FindEvent의 번호다.
     //
-    // 노드가 실패해도 멈추지 않는다. 그 노드의 결과는 기본값이고, 계층에는 쓰지 않는다. 노드의 함수
-    // 안에서 부르지 않는다.
+    // 노드가 실패해도 멈추지 않는다. 그 노드의 결과는 노드가 쓴 값이고, 쓰지 않았으면
+    // 기본값이다(7.6절). 노드의 함수 안에서 부르지 않는다.
     RigExecuteResult Execute(uint32 event, const RigExecuteInput& input) noexcept;
 
     // 변수의 자리다. variable은 RigProgram::FindVariable의 번호다. 읽고 쓴다. 다음 Create까지
@@ -150,10 +152,11 @@ private:
     void CallNode(uint32 index, uint32 slice, uint64 eventRun, Run& run) noexcept;
     bool SelectState(uint32 index, uint32 slice, uint64 eventRun,
                      RigExecutionContext& context) noexcept;
-    void RunCopy(const Copy& copy, Run& run) noexcept;
+    // 거짓이면 명령의 한도를 넘었다.
+    bool RunCopy(const Copy& copy, Run& run) noexcept;
     uint32 FindJump(const RigInstruction& instruction, uint32 next) const noexcept;
     void Record(uint32 node, uint32 errors, RigExecuteResult& result) noexcept;
-    static bool Spend(Run& run, uint32 instructions) noexcept;
+    static bool Spend(Run& run, uint64 instructions) noexcept;
 
     Allocator& allocator_;
     const RigProgram* program_ = nullptr;

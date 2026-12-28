@@ -20,7 +20,7 @@ inline constexpr RigNodePin AddPins[] = {
 };
 
 inline void EvaluateAdd(RigNodeContext&, const void*, Span<const RigValueView> inputs,
-                        Span<RigValueSlot> outputs) noexcept {
+                        Span<const RigValueSlot> outputs) noexcept {
     outputs[0].Get<double>() = inputs[0].Get<double>() + inputs[1].Get<double>();
 }
 
@@ -31,7 +31,7 @@ inline constexpr RigNodePin LessPins[] = {
 };
 
 inline void EvaluateLess(RigNodeContext&, const void*, Span<const RigValueView> inputs,
-                         Span<RigValueSlot> outputs) noexcept {
+                         Span<const RigValueSlot> outputs) noexcept {
     outputs[0].Get<bool>() = inputs[0].Get<double>() < inputs[1].Get<double>();
 }
 
@@ -44,7 +44,8 @@ inline constexpr RigNodePin AppendPins[] = {
 };
 
 inline void ExecuteAppend(RigExecutionContext& context, const void*,
-                          Span<const RigValueView> inputs, Span<RigValueSlot> outputs) noexcept {
+                          Span<const RigValueView> inputs,
+                          Span<const RigValueSlot> outputs) noexcept {
     const uint32 count = outputs[0].AsArray().Count();
     if (context.Resize(outputs[0], count + 1)) {
         outputs[0].Values<double>()[count] = inputs[0].Get<double>();
@@ -59,7 +60,8 @@ inline constexpr RigNodePin ResizePins[] = {
 };
 
 inline void ExecuteResize(RigExecutionContext& context, const void*,
-                          Span<const RigValueView> inputs, Span<RigValueSlot> outputs) noexcept {
+                          Span<const RigValueView> inputs,
+                          Span<const RigValueSlot> outputs) noexcept {
     (void)context.Resize(outputs[0], static_cast<uint32>(inputs[0].Get<int32>()));
 }
 
@@ -77,7 +79,7 @@ inline constexpr RigNodePin CountPins[] = {
 };
 
 inline void ExecuteCount(RigExecutionContext& context, const void*, Span<const RigValueView>,
-                         Span<RigValueSlot> outputs) noexcept {
+                         Span<const RigValueSlot> outputs) noexcept {
     CountState& state = context.State<CountState>();
     CHECK(!context.IsFirstRun() || state.count == 0);
     ++state.count;
@@ -93,7 +95,7 @@ inline constexpr RigNodePin PlacePins[] = {
 };
 
 inline void ExecutePlace(RigExecutionContext& context, const void*, Span<const RigValueView> inputs,
-                         Span<RigValueSlot>) noexcept {
+                         Span<const RigValueSlot>) noexcept {
     const uint32 bone = context.FindElement(inputs[0], RigElementKind::Bone);
     if (bone != RigHierarchy::NoElement) {
         const Transform3d place(Quatd::Identity(), inputs[1].Get<Vec3d>(), Vec3d::One());
@@ -107,7 +109,7 @@ inline constexpr RigNodePin ReadPlacePins[] = {
 };
 
 inline void EvaluateReadPlace(RigNodeContext& context, const void*, Span<const RigValueView> inputs,
-                              Span<RigValueSlot> outputs) noexcept {
+                              Span<const RigValueSlot> outputs) noexcept {
     const uint32 element = context.FindElement(inputs[0]);
     if (element != RigHierarchy::NoElement) {
         outputs[0].Get<Vec3d>() =
@@ -125,7 +127,7 @@ inline constexpr RigNodePin FailPins[] = {
 };
 
 inline void ExecuteFail(RigExecutionContext& context, const void*, Span<const RigValueView> inputs,
-                        Span<RigValueSlot> outputs) noexcept {
+                        Span<const RigValueSlot> outputs) noexcept {
     CHECK(outputs[0].Get<double>() == 0.0);
     if (inputs[0].Get<int32>() >= 0) {
         context.Fail(static_cast<RigNodeError>(inputs[0].Get<int32>()));
@@ -148,7 +150,7 @@ inline constexpr RigValueType PassTypes[] = {
 };
 
 inline void EvaluatePass(RigNodeContext&, const void*, Span<const RigValueView> inputs,
-                         Span<RigValueSlot> outputs) noexcept {
+                         Span<const RigValueSlot> outputs) noexcept {
     platform::MemoryCopy(outputs[0].Data(), inputs[0].Data(),
                          RigValueLayoutOf(inputs[0].Type()).size);
 }
@@ -159,7 +161,7 @@ inline constexpr RigNodePin PassArrayPins[] = {
 };
 
 inline void EvaluatePassArray(RigNodeContext& context, const void*, Span<const RigValueView> inputs,
-                              Span<RigValueSlot> outputs) noexcept {
+                              Span<const RigValueSlot> outputs) noexcept {
     CHECK(outputs[0].AsArray().Count() == 0);
     (void)context.Copy(inputs[0].AsArray(), outputs[0]);
 }
@@ -223,7 +225,7 @@ inline constexpr RigNodePin SumPins[] = {
 };
 
 inline void EvaluateSum(RigNodeContext&, const void* settings, Span<const RigValueView> inputs,
-                        Span<RigValueSlot> outputs) noexcept {
+                        Span<const RigValueSlot> outputs) noexcept {
     const SumSettings& values = *static_cast<const SumSettings*>(settings);
     double sum = 0.0;
     for (const RigValueView& input : inputs) {
@@ -246,11 +248,26 @@ inline constexpr RigNodePin AddBonePins[] = {
 };
 
 inline void ExecuteAddBone(RigExecutionContext& context, const void*,
-                           Span<const RigValueView> inputs, Span<RigValueSlot>) noexcept {
+                           Span<const RigValueView> inputs, Span<const RigValueSlot>) noexcept {
     if (RigHierarchyBuilder* const builder = context.Builder()) {
         CHECK(builder->AddBone(inputs[0].Get<Name>(), RigHierarchy::NoElement,
                                Transform3d::Identity()));
     }
+}
+
+// 결과가 둘이고 읽기만 하는 배열이 있는 노드다. 자리가 겹치는지 보는 시험이 쓴다.
+inline constexpr RigNodePin SplitPins[] = {
+    RigExecuteInputPin(),
+    RigArrayPin(RigInOutPin("Values", RigValueType::Float)),
+    RigArrayPin(RigInputPin("More", RigValueType::Float)),
+    RigInputPin("Value", RigValueType::Float),
+    RigOutputPin("First", RigValueType::Float),
+    RigOutputPin("Second", RigValueType::Float),
+    RigExecuteOutputPin(),
+};
+
+inline void ExecuteSplit(RigExecutionContext&, const void*, Span<const RigValueView>,
+                         Span<const RigValueSlot>) noexcept {
 }
 
 inline RigNodeType PureNode(StringView key, Span<const RigNodePin> pins,
@@ -293,6 +310,7 @@ inline void RegisterTestNodes(RigNodeRegistry& nodes) noexcept {
     add(PureNode("Test.ReadPlace", ReadPlacePins, &EvaluateReadPlace));
     add(ExecutionNode("Test.Fail", FailPins, &ExecuteFail));
     add(ExecutionNode("Test.AddBone", AddBonePins, &ExecuteAddBone));
+    add(ExecutionNode("Test.Split", SplitPins, &ExecuteSplit));
     add(SumNode());
     RigNodeType count = ExecutionNode("Test.Count", CountPins, &ExecuteCount);
     count.stateSize = sizeof(CountState);

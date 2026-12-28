@@ -31,6 +31,8 @@ public:
     RigSettingsReader(const RigSettingsReader&) = delete;
     RigSettingsReader& operator=(const RigSettingsReader&) = delete;
 
+    // 여기서 읽은 글자와 바이트는 연결이 끝나면 없어진다. 설정에 두려면 NewArray에 옮긴다. 이름은
+    // ReadName으로 읽는다.
     nodegraph::NodePropertyReader& Properties() noexcept {
         return properties_;
     }

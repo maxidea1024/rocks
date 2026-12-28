@@ -129,6 +129,27 @@ TEST(RigProgramState_AdvancesOnEachEventCall) {
     CHECK(scene.TakeLog(1.0, 2.0, 3.0, 4.0));
 }
 
+// 한도로 멈춘 실행에서 닿은 차례의 상태는 이어지고, 닿지 못한 차례는 다음에 처음부터다.
+TEST(RigProgramState_RestartsTheIterationsNotReached) {
+    RigProgramScene scene;
+    RigTestTables& t = scene.tables;
+    const RigOperand count = t.Work(RigValueType::Float);
+    t.Event(RigEvent::Forward);
+    const uint32 loop = t.BeginLoop(t.Constant(RigValueType::Int, 4));
+    (void)t.Call("Test.Count", count, t.Work(RigValueType::Bool));
+    scene.Append(count);
+    t.EndLoop(loop);
+    (void)t.Emit(RigOpcode::End);
+    scene.Start();
+    CHECK(scene.Run().isComplete);
+    CHECK(scene.TakeLog(1, 1, 1, 1));
+    // 이벤트의 명령 다섯과 차례마다 셋이다. 두 차례만 돈다.
+    CHECK(!scene.Run(RigEvent::Forward, 11).isComplete);
+    CHECK(scene.TakeLog(2, 2));
+    CHECK(scene.Run().isComplete);
+    CHECK(scene.TakeLog(3, 3, 1, 1));
+}
+
 TEST(RigProgramState_LimitsStates) {
     RigProgramScene scene;
     RigTestTables& t = scene.tables;

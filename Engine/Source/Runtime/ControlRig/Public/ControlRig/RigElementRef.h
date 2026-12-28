@@ -7,12 +7,12 @@
 namespace rocks {
 
 // 핀이 나르는 rig 요소다. 이름으로 가리키고, 찾은 번호를 함께 기억한다. 노드는
-// RigNodeContext::FindElement로 번호를 얻는다. 기억한 것이 맞으면 이름을 다시 찾지 않는다.
+// RigNodeContext::FindElement로 번호를 얻는다. key는 마음대로 바꿔도 된다. 기억한 번호의 요소가
+// key와 다르면 다시 찾는다.
 struct RigElementRef {
     RigElementKey key;
-    // key를 찾은 번호와 그때의 RigHierarchy::TopologyVersion()이다.
-    uint32 element = NumericLimits<uint32>::Max();
-    uint32 topologyVersion = 0;
+    // 마지막으로 key를 찾은 번호다. 낡았을 수 있다.
+    uint32 lastFound = NumericLimits<uint32>::Max();
 
     // 같은 요소를 가리키는지다. 기억한 번호는 보지 않는다.
     friend bool operator==(const RigElementRef& left, const RigElementRef& right) noexcept {

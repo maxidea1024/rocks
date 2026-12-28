@@ -38,10 +38,10 @@ public:
     // Pure나 Execution 노드를 등록한다. 돌려준 번호로 해제한다.
     //
     // 오류: 서술이 규칙에 맞지 않음 InvalidArgument(키의 글자와 길이, 버전 0, 1보다 큰 버전인데
-    // migrate가 없음, 핀의 key가 비었거나 겹침, 기본값을 읽을 수 없음, 종류에 맞지 않는 핀이나
-    // 함수, Any 핀과 anyTypes가 어긋남, 설정의 크기와 함수가 어긋남, 정렬이나 크기가 상한을 넘음),
-    // 다른 종류 Unsupported, 같은 키가 이미 있음(대소문자 무시) AlreadyExists, 할당 실패. 실패하면
-    // 표는 그대로다.
+    // migrate가 없음, displayName이 비었음, 핀의 key가 비었거나 겹침, 기본값을 읽을 수 없음, 종류에
+    // 맞지 않는 핀이나 함수, Any 핀과 anyTypes가 어긋남, 설정의 크기와 함수가 어긋남, 정렬이나
+    // 크기가 상한을 넘음), 다른 종류 Unsupported, 같은 키가 이미 있음(대소문자 무시) AlreadyExists,
+    // 할당 실패. 실패하면 표는 그대로다.
     Result<uint64> Register(const RigNodeType& type, ModuleLease lease) noexcept;
 
     // 등록을 푼다. 오류: 없는 번호 NotFound.

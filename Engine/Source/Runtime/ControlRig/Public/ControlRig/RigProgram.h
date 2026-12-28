@@ -133,8 +133,6 @@ private:
         uint32 outputCount = 0;
         // 상태가 있으면 그 번호다.
         uint32 state = NoIndex;
-        // 이 노드를 부르는 이벤트다.
-        uint32 event = 0;
     };
 
     enum class CopyMode : uint8 {
@@ -174,7 +172,6 @@ private:
 
     struct State {
         uint32 size = 0;
-        uint32 node = 0;
     };
 
     struct ArrayStart {

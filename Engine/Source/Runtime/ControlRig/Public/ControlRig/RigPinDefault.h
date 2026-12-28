@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <ControlRig/RigElementKind.h>
 #include <ControlRig/RigValueType.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector2.h>
@@ -40,6 +41,15 @@ struct RigPinDefault {
     }
 
     constexpr RigPinDefault(StringView value) noexcept : name(value) {
+    }
+
+    // 글자 리터럴이다. 없으면 포인터를 받는 bool 생성자가 골라진다.
+    constexpr RigPinDefault(const char* value) noexcept : name(value) {
+    }
+
+    // 예: RigInputPin("Hand", RigValueType::Element, {RigElementKind::Bone, "hand_r"})
+    constexpr RigPinDefault(RigElementKind kind, StringView value) noexcept
+        : numbers{static_cast<double>(kind)}, name(value) {
     }
 
     // type의 기본값이다. 사원수와 변환은 항등이다.

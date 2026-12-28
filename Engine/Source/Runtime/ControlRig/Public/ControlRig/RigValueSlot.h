@@ -6,6 +6,7 @@
 #include <ControlRig/RigValueType.h>
 #include <Core/Assert.h>
 #include <Core/Containers/Span.h>
+#include <Core/Result.h>
 
 namespace rocks {
 
@@ -41,15 +42,32 @@ public:
         return *static_cast<T*>(data_);
     }
 
-    // 배열의 원소들이다. 길이는 RigNodeContext::Resize로 바꾼다. 바꾸면 전에 받은 Span은 낡는다.
+    // 배열의 원소들이다. 길이를 바꾸면 전에 받은 Span은 낡는다.
     template <typename T>
     Span<T> Values() const noexcept {
-        return AsArray().template Values<T>();
+        return MutableArray().template Values<T>();
     }
 
-    RigArray& AsArray() const noexcept {
-        ROCKS_ASSERT(isArray_);
-        return *static_cast<RigArray*>(data_);
+    const RigArray& AsArray() const noexcept {
+        return MutableArray();
+    }
+
+    // 배열의 길이를 바꾼다. 늘어난 자리는 기본값이다. 노드는 오류를 알려 주는
+    // RigNodeContext::Resize를 쓴다. 오류: RigArray::MaxCount보다 길면 CapacityExceeded, 할당 실패.
+    // 그때 배열은 그대로다.
+    Result<void> Resize(uint32 count) const noexcept {
+        return count <= RigArray::MaxCount ? MutableArray().Resize(count)
+                                           : Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    // source와 같은 내용으로 만든다. 타입이 같아야 한다. 오류: 할당 실패. 그때 배열은 그대로다.
+    Result<void> CopyFrom(const RigArray& source) const noexcept {
+        return MutableArray().CopyFrom(source);
+    }
+
+    // 배열의 길이를 0으로 한다.
+    void Clear() const noexcept {
+        MutableArray().Clear();
     }
 
     // 배열이 아닌 값의 메모리다. 타입마다 나누지 않고 옮기는 노드가 쓴다.
@@ -59,6 +77,12 @@ public:
     }
 
 private:
+    // 타입을 바꾸면 연결한 프로그램과 어긋나므로 밖에는 내놓지 않는다.
+    RigArray& MutableArray() const noexcept {
+        ROCKS_ASSERT(isArray_);
+        return *static_cast<RigArray*>(data_);
+    }
+
     void* data_ = nullptr;
     RigValueType type_ = RigValueType::Bool;
     bool isArray_ = false;

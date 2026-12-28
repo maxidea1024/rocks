@@ -93,7 +93,7 @@ Result<void> RigProgramLinker::LinkInstruction(uint32 index, uint32 event) noexc
     case RigOpcode::Jump:
         return Result<void>::Success();
     case RigOpcode::Call:
-        return LinkCall(instruction, event);
+        return LinkCall(instruction);
     case RigOpcode::Copy:
         return instruction.first < program_.copies_.Size() ? Result<void>::Success() : Corrupt();
     case RigOpcode::JumpIfFalse:
@@ -119,7 +119,7 @@ Result<void> RigProgramLinker::LinkInstruction(uint32 index, uint32 event) noexc
     return Corrupt();
 }
 
-bool RigProgramLinker::AreJumpsValid(uint32 index, const RigProgram::Event& event) const noexcept {
+bool RigProgramLinker::AreJumpsValid(uint32 index, const RigProgram::Event& event) noexcept {
     const RigInstruction& instruction = program_.instructions_[index];
     const auto isTarget = [&](uint32 target) noexcept {
         return target > index && target < event.endInstruction && owners_[target] == owners_[index];
@@ -130,7 +130,9 @@ bool RigProgramLinker::AreJumpsValid(uint32 index, const RigProgram::Event& even
         return isTarget(instruction.first);
     case RigOpcode::JumpTable: {
         const uint64 end = static_cast<uint64>(instruction.second) + instruction.third;
-        if (end > program_.jumps_.Size()) {
+        // 여러 명령이 같은 항목을 가리킬 수 있어, 확인하는 시간이 표의 크기로 묶이도록 합을 본다.
+        jumpEntries_ += instruction.third;
+        if (end > program_.jumps_.Size() || jumpEntries_ > RigProgramLimits::Jumps) {
             return false;
         }
 

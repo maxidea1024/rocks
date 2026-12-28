@@ -53,11 +53,12 @@ using RigReadSettingsFn = Result<void> (*)(RigSettingsReader& reader, void* sett
 // 계산하므로 전역 상태를 바꾸지 않는다.
 using RigEvaluateFn = void (*)(RigNodeContext& context, const void* settings,
                                Span<const RigValueView> inputs,
-                               Span<RigValueSlot> outputs) noexcept;
+                               Span<const RigValueSlot> outputs) noexcept;
 
 // 실행 노드의 함수다. 규칙은 RigEvaluateFn과 같고, 계층을 쓸 수 있다.
 using RigExecuteFn = void (*)(RigExecutionContext& context, const void* settings,
-                              Span<const RigValueView> inputs, Span<RigValueSlot> outputs) noexcept;
+                              Span<const RigValueView> inputs,
+                              Span<const RigValueSlot> outputs) noexcept;
 
 // 노드 종류 하나의 서술이다. 문서의 노드와 실행 함수를 함께 정한다. 도구가 이 내용으로 편집기의
 // 노드를 만든다.
@@ -66,7 +67,7 @@ using RigExecuteFn = void (*)(RigExecutionContext& context, const void* settings
 //
 // 사용 예(게임 모듈의 값 노드):
 //   void EvaluateSquare(RigNodeContext&, const void*, Span<const RigValueView> inputs,
-//                       Span<RigValueSlot> outputs) noexcept {
+//                       Span<const RigValueSlot> outputs) noexcept {
 //       const double value = inputs[0].Get<double>();
 //       outputs[0].Get<double>() = value * value;
 //   }

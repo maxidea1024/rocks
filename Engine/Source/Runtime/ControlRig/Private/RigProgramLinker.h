@@ -59,13 +59,13 @@ private:
     Result<void> LinkLoops() noexcept;
     Result<void> LinkInstructions() noexcept;
     Result<void> LinkInstruction(uint32 index, uint32 event) noexcept;
-    Result<void> LinkCall(RigInstruction& instruction, uint32 event) noexcept;
+    Result<void> LinkCall(RigInstruction& instruction) noexcept;
     // 이 노드가 이미 쓰는 자리이거나, 쓸 자리를 이미 읽는지다.
     bool IsPlaceShared(const RigProgram::Node& node, const Location& location,
                        bool isWritten) const noexcept;
     Result<void> OpenLoopAt(uint32 index, const RigProgram::Event& event) noexcept;
     Result<void> AddCondition(uint32& operand, bool isSwitch) noexcept;
-    bool AreJumpsValid(uint32 index, const RigProgram::Event& event) const noexcept;
+    bool AreJumpsValid(uint32 index, const RigProgram::Event& event) noexcept;
     bool AreEventCallsValid() noexcept;
 
     // 인스턴스의 블록이나 배열 표에 자리를 잡는다.
@@ -92,6 +92,8 @@ private:
     OpenLoop openLoops_[RigProgramLimits::LoopDepth];
     uint32 openLoopCount_ = 0;
     uint64 instanceBytes_ = 0;
+    // JumpTable들이 쓰는 항목의 합이다.
+    uint64 jumpEntries_ = 0;
 };
 
 } // namespace rocks

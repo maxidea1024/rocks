@@ -201,8 +201,8 @@ public:
     // --- 메타데이터 --- 요소마다 이름과 값이나 배열을 단다. 자세가 아니므로 ResetToInitial이
     // 지우지 않는다.
 
-    // 거짓이면 그 이름이 없고 value는 그대로다. value는 이 요소들의 메타데이터를 더하거나 빼거나
-    // 타입을 바꾸기 전까지 유효하다.
+    // 거짓이면 그 이름이 없고 value는 그대로다. value는 이 계층의 어느 요소든 메타데이터를
+    // 더하거나 빼거나 타입을 바꾸기 전까지 유효하다.
     //
     // 사용 예:
     //   RigValueView value;
@@ -360,6 +360,8 @@ private:
     // CopyFrom이 실패하지 않고 옮길 자리를 얻는다. 지금 내용은 그대로다.
     Result<void> ReserveMetadata(const RigHierarchy& source) noexcept;
     void CopyMetadata(const RigHierarchy& source) noexcept;
+    // 목록에서 뺀 항목을 다시 쓸 수 있게 한다.
+    void FreeMetadata(uint32 index) noexcept;
 
     // 읽는 함수가 낡은 변환을 구해 넣는다.
     mutable Array<Element> elements_;

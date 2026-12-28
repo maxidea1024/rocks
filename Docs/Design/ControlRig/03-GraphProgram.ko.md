@@ -41,12 +41,13 @@
 
 ```cpp
 void SetControlWeight(RigExecutionContext& context, const void*, Span<const RigValueView> inputs,
-                      Span<RigValueSlot> outputs) noexcept;
+                      Span<const RigValueSlot> outputs) noexcept;
 
 constexpr RigNodePin SetControlWeightPins[] = {
-    RigExecutionPin(),
+    RigExecuteInputPin(),
     RigInputPin("Control", RigValueType::Element),
     RigInputPin("Weight", RigValueType::Float, 1.0),
+    RigExecuteOutputPin(),
 };
 
 RigNodeType type;
@@ -54,6 +55,7 @@ type.key = "Game.SetControlWeight";
 type.kind = RigNodeKind::Execution;
 type.pins = SetControlWeightPins;
 type.execute = &SetControlWeight;
+type.displayName = "Set Control Weight";
 auto registered = EngineRigNodes().Register(type, moduleLease);
 ```
 

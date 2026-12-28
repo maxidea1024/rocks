@@ -71,8 +71,7 @@ bool RigHierarchy::RemoveMetadata(uint32 element, Name name) noexcept {
         const uint32 index = *previous;
         if (metadata_[index].name == name) {
             *previous = metadata_[index].next;
-            metadata_[index].next = freeMetadata_;
-            freeMetadata_ = index;
+            FreeMetadata(index);
             return true;
         }
 
@@ -87,9 +86,15 @@ void RigHierarchy::ClearMetadata(uint32 element) noexcept {
     while (first != NoElement) {
         const uint32 index = first;
         first = metadata_[index].next;
-        metadata_[index].next = freeMetadata_;
-        freeMetadata_ = index;
+        FreeMetadata(index);
     }
+}
+
+void RigHierarchy::FreeMetadata(uint32 index) noexcept {
+    // 비우면 계층을 복사할 때 쓰지 않는 내용을 옮기지 않는다.
+    metadata_[index].value.Clear();
+    metadata_[index].next = freeMetadata_;
+    freeMetadata_ = index;
 }
 
 uint32 RigHierarchy::MetadataCount(uint32 element) const noexcept {

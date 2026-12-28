@@ -136,8 +136,12 @@ TEST(RigNodeRegistry_ChecksPins) {
         pins[0].isArray = true;
         pins[0].defaultValue.numbers[0] = 1.0;
     }));
+    CHECK(!IsPinInvalid(
+        [](RigNodePin* pins) noexcept { pins[0] = RigInputPin("A", RigValueType::Name, "hand"); }));
     CHECK(!IsPinInvalid([](RigNodePin* pins) noexcept {
-        pins[0] = RigInputPin("A", RigValueType::Name, StringView("hand"));
+        pins[0] = RigInputPin("A", RigValueType::Element, {RigElementKind::Control, "hand"});
+        CHECK(pins[0].defaultValue.numbers[0] == static_cast<double>(RigElementKind::Control));
+        CHECK(pins[0].defaultValue.name == StringView("hand"));
     }));
     // 값 노드에는 실행 핀과 고치는 핀이 없고 결과가 있다.
     CHECK(IsPinInvalid([](RigNodePin* pins) noexcept { pins[0] = RigExecuteInputPin(); }));

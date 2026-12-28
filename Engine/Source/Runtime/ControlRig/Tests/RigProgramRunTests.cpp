@@ -363,6 +363,93 @@ TEST(RigProgramRun_FindsElementsByName) {
     CHECK(scene.runner.Failures().Size() == 3);
 }
 
+// 기억한 번호는 이름과 함께 본다. 이름만 바꾸거나 다른 계층에서 옮겨 온 값도 맞는 요소를 찾는다.
+TEST(RigProgramRun_FindsChangedElements) {
+    RigProgramScene scene;
+    RigTestTables& t = scene.tables;
+    (void)scene.Bone("hand", NoElement, At(1.0, 0.0, 0.0));
+    (void)scene.Bone("foot", NoElement, At(2.0, 0.0, 0.0));
+    (void)scene.Pivot("hand", NoElement, At(3.0, 0.0, 0.0));
+    const RigOperand item =
+        t.Variable(scene.Text("item"), t.Element(RigElementKind::Bone, scene.Text("hand")));
+    const RigOperand place = t.Work(RigValueType::Vec3);
+    const RigOperand x = t.Work(RigValueType::Float);
+    t.Event(RigEvent::Forward);
+    (void)t.Call("Test.ReadPlace", item, place);
+    t.Copy(place, x, RigValueComponent::X);
+    scene.Append(x);
+    (void)t.Emit(RigOpcode::End);
+    scene.Start();
+    CHECK(scene.Run().failureCount == 0);
+    CHECK(scene.TakeLog(1.0));
+    RigElementRef& reference = scene.Variable("item").Get<RigElementRef>();
+    CHECK(reference.lastFound == 0);
+    reference.key.name = scene.Text("foot");
+    CHECK(scene.Run().failureCount == 0);
+    CHECK(scene.TakeLog(2.0));
+    reference.key = RigElementKey{RigElementKind::Pivot, scene.Text("hand")};
+    CHECK(scene.Run().failureCount == 0);
+    CHECK(scene.TakeLog(3.0));
+    // 없는 이름을 찾은 뒤에 있는 이름으로 바꾼다.
+    reference.key.name = scene.Text("missing");
+    CHECK(scene.Run().firstFailure.error == RigNodeError::MissingElement);
+    CHECK(scene.TakeLog(0.0));
+    reference.key = RigElementKey{RigElementKind::Bone, scene.Text("foot")};
+    CHECK(scene.Run().failureCount == 0);
+    CHECK(scene.TakeLog(2.0));
+
+    // 요소의 차례와 수가 다른 계층이다. 구조의 버전은 같을 수 있다.
+    RigHierarchy other(scene.allocator);
+    REQUIRE(RigHierarchyBuilder(other).AddBone(scene.Text("foot"), NoElement, At(9.0, 0.0, 0.0)));
+    RigProgramRunner runner(scene.allocator);
+    REQUIRE(runner.Create(scene.program, other));
+    runner.Variable(item.Index()).Get<RigElementRef>() = reference;
+    CHECK(reference.lastFound == 1);
+    CHECK(runner.Execute(0, RigExecuteInput()).failureCount == 0);
+    CHECK(runner.Variable(scene.log.Index()).Values<double>()[0] == 9.0);
+    CHECK(runner.Variable(item.Index()).Get<RigElementRef>().lastFound == 0);
+}
+
+// 큰 배열의 복사는 크기만큼 명령으로 센다.
+TEST(RigProgramRun_CountsArrayCopies) {
+    RigProgramScene scene;
+    RigTestTables& t = scene.tables;
+    const RigOperand copied = t.Work(RigValueType::Float, true);
+    t.Event(RigEvent::Forward);
+    t.Copy(scene.log, copied);
+    (void)t.Emit(RigOpcode::End);
+    scene.Start();
+    REQUIRE(scene.Variable("log").Resize(800));
+    // 명령 둘과 6400바이트다.
+    CHECK(scene.Run(RigEvent::Forward, 102).isComplete);
+    CHECK(!scene.Run(RigEvent::Forward, 101).isComplete);
+}
+
+// 색의 성분은 float다. 들어가지 않는 수는 0이 되고 알린다.
+TEST(RigProgramRun_ReportsNumbersTooLargeForAColor) {
+    RigProgramScene scene;
+    RigTestTables& t = scene.tables;
+    const RigOperand value = t.Variable(scene.Text("value"), t.Number(2.0));
+    const RigOperand color = t.Work(RigValueType::Color);
+    const RigOperand read = t.Work(RigValueType::Float);
+    t.Event(RigEvent::Forward);
+    t.Copy(value, color, RigValueComponent::Whole, RigValueComponent::Green);
+    t.Copy(color, read, RigValueComponent::Green);
+    scene.Append(read);
+    (void)t.Emit(RigOpcode::End);
+    scene.Start();
+    CHECK(scene.Run().failureCount == 0);
+    CHECK(scene.TakeLog(2.0));
+    const double tooLarge[] = {1e300, -1e39, platform::PlatformMath::QuietNaN<double>()};
+    for (const double each : tooLarge) {
+        scene.Variable("value").Get<double>() = each;
+        const RigExecuteResult result = scene.Run();
+        CHECK(result.failureCount == 1 && result.firstFailure.error == RigNodeError::NotFinite &&
+              result.firstFailure.node == RigNodeFailure::NoNode);
+        CHECK(scene.TakeLog(0.0));
+    }
+}
+
 TEST(RigProgramRun_BuildsElementsOnlyInConstruction) {
     RigProgramScene scene;
     RigTestTables& t = scene.tables;

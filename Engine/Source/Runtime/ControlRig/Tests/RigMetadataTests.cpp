@@ -40,7 +40,7 @@ TEST(RigMetadata_StoresValuesByName) {
     auto list = rig.EnsureMetadata(left, weights, RigValueType::Float, true);
     REQUIRE(list);
     CHECK(list.Value().AsArray().Count() == 0);
-    REQUIRE(list.Value().AsArray().Resize(2));
+    REQUIRE(list.Value().Resize(2));
     list.Value().Values<double>()[1] = 0.5;
     // 있는 것을 다시 부르면 값이 그대로다.
     auto again = rig.EnsureMetadata(left, weights, RigValueType::Float, true);
@@ -106,7 +106,7 @@ TEST(RigMetadata_IsCopiedWithTheHierarchy) {
     SetNumber(scene.hierarchy, bone, a, 1.0);
     auto list = scene.hierarchy.EnsureMetadata(bone, b, RigValueType::Vec3, true);
     REQUIRE(list);
-    REQUIRE(list.Value().AsArray().Resize(5));
+    REQUIRE(list.Value().Resize(5));
     list.Value().Values<Vec3d>()[4] = Vec3d(1.0, 2.0, 3.0);
 
     // 대상에는 다른 타입의 메타데이터가 더 많이 있다.
@@ -144,7 +144,7 @@ TEST(RigMetadata_KeepsContentWhenMemoryRunsOut) {
     const uint32 bone = scene.Bone("bone", NoElement, At(0.0, 0.0, 0.0));
     auto list = scene.hierarchy.EnsureMetadata(bone, a, RigValueType::Vec3, true);
     REQUIRE(list);
-    REQUIRE(list.Value().AsArray().Resize(100));
+    REQUIRE(list.Value().Resize(100));
     NFailAllocator failing(scene.allocator);
     uint64 attempt = 1;
     for (;; ++attempt) {

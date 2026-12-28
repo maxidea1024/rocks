@@ -1,6 +1,7 @@
 #include "RigTestProgram.h"
 
 #include <ControlRig/RigProgramLimits.h>
+#include <Core/Memory/DebugAllocator.h>
 
 using namespace rocks;
 using namespace rocks::rig_test;
@@ -206,14 +207,30 @@ TEST(RigProgramLink_ChecksOperands) {
     CHECK(IsCorrupt([](LinkScene& s, T& t) noexcept { t.operands[0] = s.log; }));
     // 입력의 자리에 결과를 쓴다. 결과 둘을 같은 자리에 쓰는 것도 안 된다.
     CHECK(IsCorrupt([](LinkScene& s, T& t) noexcept { t.operands[2] = s.number; }));
+    const auto split = [](bool sharesArray, bool sharesInput, bool sharesOutput) noexcept {
+        return LinkChanged([=](LinkScene& s, T& t) noexcept {
+            const RigOperand first = t.Work(RigValueType::Float);
+            const RigOperand second = t.Work(RigValueType::Float);
+            t.Event(RigEvent::Backward);
+            (void)t.Call(
+                "Test.Split", s.log, sharesArray ? s.log : t.Work(RigValueType::Float, true),
+                sharesInput ? second : t.Number(1.0), first, sharesOutput ? first : second);
+            (void)t.Emit(RigOpcode::End);
+        });
+    };
+    CHECK(split(false, false, false) == ErrorCode::None);
+    CHECK(split(true, false, false) == ErrorCode::CorruptData);
+    CHECK(split(false, true, false) == ErrorCode::CorruptData);
+    CHECK(split(false, false, true) == ErrorCode::CorruptData);
+    // 먼저 읽고 나중에 쓰는 자리다.
+    CHECK(LinkChanged([](LinkScene& s, T& t) noexcept {
+              t.Event(RigEvent::Backward);
+              (void)t.Call("Test.Add", s.number, t.Number(1.0), s.element);
+              (void)t.Emit(RigOpcode::End);
+          }) == ErrorCode::None);
     CHECK(IsCorrupt([](LinkScene& s, T& t) noexcept {
         t.Event(RigEvent::Backward);
-        (void)t.Call("Test.Resize", s.log, s.log);
-        (void)t.Emit(RigOpcode::End);
-    }));
-    CHECK(IsCorrupt([](LinkScene& s, T& t) noexcept {
-        t.Event(RigEvent::Backward);
-        (void)t.Call("Test.Fail", s.count, s.flag, s.count);
+        (void)t.Call("Test.Add", s.number, t.Number(1.0), s.number);
         (void)t.Emit(RigOpcode::End);
     }));
     // 조건의 타입이다.
@@ -223,6 +240,12 @@ TEST(RigProgramLink_ChecksOperands) {
         [](LinkScene& s, T& t) noexcept { t.operands[t.instructions[s.table].first] = s.flag; }));
     CHECK(IsCorrupt([](LinkScene& s, T& t) noexcept {
         t.instructions[s.skip].second = static_cast<uint32>(t.operands.Size());
+    }));
+    CHECK(IsCorrupt([](LinkScene& s, T& t) noexcept {
+        t.operands[t.instructions[s.skip].second] = t.Work(RigValueType::Bool, true);
+    }));
+    CHECK(IsCorrupt([](LinkScene& s, T& t) noexcept {
+        t.operands[t.instructions[s.table].first] = t.Work(RigValueType::Int, true);
     }));
 }
 
@@ -384,8 +407,117 @@ TEST(RigProgramLink_LimitsTableSizes) {
     CHECK(links(RigProgramLimits::Events + 1) == ErrorCode::CorruptData);
 }
 
-// 표를 아무렇게나 바꿔도 거절하거나 끝까지 돈다. 실행기는 검사하지 않으므로 놓친 것이 있으면 배열의
-// 범위 검사에서 멈춘다.
+// 이벤트 말고 나머지 표의 한도다. 내용이 0인 항목이 한도보다 하나 많다.
+TEST(RigProgramLink_LimitsEveryTable) {
+    using Limits = RigProgramLimits;
+    const auto refuses = [](auto member, uint32 limit) noexcept {
+        LinkScene scene;
+        CHECK((scene.tables.*member).TryResize(static_cast<usize>(limit) + 1));
+        return scene.Link() == ErrorCode::CorruptData;
+    };
+    CHECK(refuses(&T::operands, Limits::Operands));
+    CHECK(refuses(&T::numbers, Limits::Numbers));
+    CHECK(refuses(&T::names, Limits::Names));
+    CHECK(refuses(&T::works, Limits::Works));
+    CHECK(refuses(&T::jumps, Limits::Jumps));
+    // 나머지는 0인 항목이 다른 까닭으로도 거절되므로, 있는 항목을 되풀이해 한도까지는 되는 것을
+    // 함께 본다.
+    const auto constants = [](uint32 count) noexcept {
+        RigProgramScene scene;
+        const RigProgramConstant one = scene.tables.constants[0];
+        while (scene.tables.constants.Size() < count) {
+            CHECK(scene.tables.constants.TryPushBack(one));
+        }
+
+        return scene.Link();
+    };
+    CHECK(constants(Limits::Constants) == ErrorCode::None);
+    CHECK(constants(Limits::Constants + 1) == ErrorCode::CorruptData);
+    const auto copies = [](uint32 count) noexcept {
+        LinkScene scene;
+        const RigProgramCopy one = scene.tables.copies[0];
+        while (scene.tables.copies.Size() < count) {
+            CHECK(scene.tables.copies.TryPushBack(one));
+        }
+
+        return scene.Link();
+    };
+    CHECK(copies(Limits::Copies) == ErrorCode::None);
+    CHECK(copies(Limits::Copies + 1) == ErrorCode::CorruptData);
+    const auto variables = [](uint32 count) noexcept {
+        RigProgramScene scene;
+        const RigOperand zero = scene.tables.Number(0.0);
+        while (scene.tables.variables.Size() < count) {
+            (void)scene.tables.Variable(
+                scene.Numbered("value", static_cast<uint32>(scene.tables.variables.Size())), zero);
+        }
+
+        return scene.Link();
+    };
+    CHECK(variables(Limits::Variables) == ErrorCode::None);
+    CHECK(variables(Limits::Variables + 1) == ErrorCode::CorruptData);
+}
+
+// 여러 항목이 같은 내용을 가리키는 작은 파일이 큰 메모리나 긴 시간이 되지 않는다.
+TEST(RigProgramLink_LimitsSharedContent) {
+    const auto constants = [](uint32 shares) noexcept {
+        RigProgramScene scene;
+        constexpr uint32 Width = RigNodeContext::MaxArrayCount;
+        const uint32 first = static_cast<uint32>(scene.tables.numbers.Size());
+        CHECK(scene.tables.numbers.TryResize(first + Width));
+        for (uint32 index = 0; index < shares; ++index) {
+            CHECK(scene.tables.constants.TryPushBack(
+                RigProgramConstant{RigValueType::Float, true, Width, first}));
+        }
+
+        return scene.Link();
+    };
+    constexpr uint32 Shares = RigProgramLimits::Numbers / RigNodeContext::MaxArrayCount;
+    CHECK(constants(Shares) == ErrorCode::None);
+    CHECK(constants(Shares + 1) == ErrorCode::CorruptData);
+
+    const auto variables = [](uint32 count) noexcept {
+        RigProgramScene scene;
+        constexpr uint32 Width = RigNodeContext::MaxArrayCount;
+        const RigOperand initial = RigOperand::Make(
+            RigOperandTable::Constant, static_cast<uint32>(scene.tables.constants.Size()));
+        const uint32 first = static_cast<uint32>(scene.tables.numbers.Size());
+        CHECK(scene.tables.numbers.TryResize(first + Width));
+        CHECK(scene.tables.constants.TryPushBack(
+            RigProgramConstant{RigValueType::Float, true, Width, first}));
+        for (uint32 index = 0; index < count; ++index) {
+            (void)scene.tables.Variable(scene.Numbered("list", index), initial);
+        }
+
+        return scene.Link();
+    };
+    CHECK(variables(Shares) == ErrorCode::None);
+    CHECK(variables(Shares + 1) == ErrorCode::CorruptData);
+
+    const auto jumps = [](uint32 shares) noexcept {
+        RigProgramScene scene;
+        RigTestTables& t = scene.tables;
+        constexpr uint32 Entries = RigProgramLimits::Jumps / 4;
+        const RigOperand value = t.Constant(RigValueType::Int, 0);
+        CHECK(t.operands.TryPushBack(value));
+        t.Event(RigEvent::Forward);
+        for (uint32 index = 0; index < shares; ++index) {
+            (void)t.Emit(RigOpcode::JumpTable, 0, 0, Entries);
+        }
+
+        for (uint32 index = 0; index < Entries; ++index) {
+            CHECK(t.jumps.TryPushBack(RigProgramJump{static_cast<int32>(index), t.Next()}));
+        }
+
+        (void)t.Emit(RigOpcode::End);
+        return scene.Link();
+    };
+    CHECK(jumps(4) == ErrorCode::None);
+    CHECK(jumps(5) == ErrorCode::CorruptData);
+}
+
+// 표를 아무렇게나 바꿔도 거절하거나 끝까지 돈다. 실행기는 검사하지 않고 포인터로 쓰므로, 할당마다
+// 앞뒤를 지키는 allocator로 범위 밖에 쓴 것을 잡는다.
 TEST(RigProgramLink_SurvivesRandomChanges) {
     RandomStream random(20261228);
     uint32 linkedCount = 0;
@@ -402,7 +534,7 @@ TEST(RigProgramLink_SurvivesRandomChanges) {
         };
         const uint32 changes = 1 + pick(3);
         for (uint32 change = 0; change < changes; ++change) {
-            switch (pick(9)) {
+            switch (pick(12)) {
             case 0: {
                 RigInstruction& entry = t.instructions[pick(t.instructions.Size())];
                 uint32* const fields[] = {&entry.first, &entry.second, &entry.third};
@@ -425,7 +557,10 @@ TEST(RigProgramLink_SurvivesRandomChanges) {
                 RigProgramCopy& entry = t.copies[pick(t.copies.Size())];
                 entry.sourceComponent =
                     static_cast<RigValueComponent>(pick(RigValueComponentCount + 1));
-                entry.source = RigOperand::Make(static_cast<RigOperandTable>(pick(4)), pick(12));
+                entry.targetComponent =
+                    static_cast<RigValueComponent>(pick(RigValueComponentCount + 1));
+                RigOperand& side = pick(2) == 0 ? entry.source : entry.target;
+                side = RigOperand::Make(static_cast<RigOperandTable>(pick(4)), pick(12));
                 break;
             }
             case 5: {
@@ -441,8 +576,36 @@ TEST(RigProgramLink_SurvivesRandomChanges) {
                     RigOperand::Make(static_cast<RigOperandTable>(pick(4)), pick(12));
                 break;
             }
-            case 7:
-                t.events[pick(t.events.Size())].firstInstruction = value();
+            case 7: {
+                RigProgramEvent& entry = t.events[pick(t.events.Size())];
+                if (pick(2) == 0) {
+                    entry.firstInstruction = value();
+                } else {
+                    entry.event = static_cast<RigEvent>(pick(RigEventCount + 1));
+                }
+
+                break;
+            }
+            case 8: {
+                RigProgramConstant& entry = t.constants[pick(t.constants.Size())];
+                entry.type = static_cast<RigValueType>(pick(RigValueTypeCount + 1));
+                entry.isArray = pick(2) == 0;
+                entry.count = pick(4) == 0 ? value() : 1;
+                entry.firstNumber = value();
+                break;
+            }
+            case 9: {
+                RigProgramVariable& entry = t.variables[pick(t.variables.Size())];
+                entry.initial = pick(static_cast<uint32>(t.constants.Size()) + 1);
+                if (pick(2) == 0 && entry.initial < t.constants.Size()) {
+                    entry.type = t.constants[entry.initial].type;
+                    entry.isArray = t.constants[entry.initial].isArray;
+                }
+
+                break;
+            }
+            case 10:
+                t.numbers[pick(t.numbers.Size())] = static_cast<double>(value());
                 break;
             default:
                 t.nodes[pick(t.nodes.Size())].anyType =
@@ -451,13 +614,14 @@ TEST(RigProgramLink_SurvivesRandomChanges) {
             }
         }
 
-        RigProgram program(scene.allocator);
+        DebugAllocator guarded(scene.allocator);
+        RigProgram program(guarded);
         if (!program.Link(t.View(), scene.nodes, scene.names)) {
             continue;
         }
 
         ++linkedCount;
-        RigProgramRunner runner(scene.allocator);
+        RigProgramRunner runner(guarded);
         REQUIRE(runner.Create(program, scene.hierarchy));
         RigExecuteInput input;
         input.maxInstructions = 2000;
@@ -465,6 +629,9 @@ TEST(RigProgramLink_SurvivesRandomChanges) {
             (void)runner.Execute(event, input);
             (void)runner.Execute(event, input);
         }
+
+        const auto report = guarded.Validate();
+        REQUIRE(report && report.Value().issue == DebugMemoryIssue::None);
     }
 
     // 둘 다 충분히 나와야 시험이 뜻이 있다.

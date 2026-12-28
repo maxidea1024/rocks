@@ -247,7 +247,7 @@ Result<void> RigProgramRunner::ResetVariables() noexcept {
         }
 
         const uint32 constant = program_->instanceArrays_[source.location].constant;
-        if (auto copied = slot.AsArray().CopyFrom(program_->constantArrays_[constant]); !copied) {
+        if (auto copied = slot.CopyFrom(program_->constantArrays_[constant]); !copied) {
             return copied;
         }
     }

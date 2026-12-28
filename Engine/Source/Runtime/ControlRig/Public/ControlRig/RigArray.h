@@ -21,6 +21,9 @@ namespace rocks {
 //   places.Values<Vec3d>()[0] = Vec3d(1.0, 0.0, 0.0);
 class ROCKS_CONTROLRIG_API RigArray {
 public:
+    // 그래프가 만드는 배열의 길이의 상한이다. RigValueSlot::Resize가 지킨다.
+    static constexpr uint32 MaxCount = 65536;
+
     RigArray(RigValueType type, Allocator& allocator) noexcept : blocks_(allocator), type_(type) {
     }
 
@@ -74,6 +77,11 @@ public:
         type_ = type;
     }
 
+    // 내용의 크기(byte)다.
+    usize ByteCount() const noexcept {
+        return static_cast<usize>(count_) * RigValueLayoutOf(type_).size;
+    }
+
     // 원소의 자리다. index는 Count()보다 작아야 한다.
     void* At(uint32 index) noexcept {
         ROCKS_ASSERT(index < count_);
@@ -109,10 +117,6 @@ private:
 
     const uint8* Bytes() const noexcept {
         return static_cast<const uint8*>(static_cast<const void*>(blocks_.Data()));
-    }
-
-    usize ByteCount() const noexcept {
-        return static_cast<usize>(count_) * RigValueLayoutOf(type_).size;
     }
 
     // 있는 내용을 지키고 메모리만 늘린다.

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Base/TypeTraits.h>
 #include <Base/Types.h>
+#include <ControlRig/RigArray.h>
 #include <ControlRig/RigElementKind.h>
 #include <ControlRig/RigElementRef.h>
 #include <ControlRig/RigEvent.h>
@@ -17,7 +19,7 @@ namespace rocks {
 //
 // 사용 예(본 하나의 자리를 읽는 노드):
 //   void EvaluatePlace(RigNodeContext& context, const void*, Span<const RigValueView> inputs,
-//                      Span<RigValueSlot> outputs) noexcept {
+//                      Span<const RigValueSlot> outputs) noexcept {
 //       const uint32 bone = context.FindElement(inputs[0], RigElementKind::Bone);
 //       if (bone != RigHierarchy::NoElement) {
 //           outputs[0].Get<Vec3d>() =
@@ -27,7 +29,7 @@ namespace rocks {
 class ROCKS_CONTROLRIG_API RigNodeContext {
 public:
     // 배열 하나의 길이의 상한이다.
-    static constexpr uint32 MaxArrayCount = 65536;
+    static constexpr uint32 MaxArrayCount = RigArray::MaxCount;
 
     RigNodeContext(const RigNodeContext&) = delete;
     RigNodeContext& operator=(const RigNodeContext&) = delete;
@@ -68,9 +70,12 @@ public:
     void Fail(RigNodeError error) noexcept;
 
     // 프레임을 넘는 이 노드의 상태다. T는 서술의 stateSize와 stateAlign을 정한 타입이다. 반복
-    // 안에서는 차례마다 다른 상태다.
+    // 안에서는 차례마다 다른 상태다. 처음에는 모든 바이트가 0이다. T의 생성자는 돌지 않으므로 0인
+    // Quatd는 항등이 아니다. 자리가 늘면 바이트로 옮긴다.
     template <typename T>
     T& State() const noexcept {
+        static_assert(IsTriviallyCopyableV<T> && IsTriviallyDestructibleV<T>,
+                      "Rig node state is moved as bytes and never destroyed");
         ROCKS_ASSERT(state_ != nullptr && sizeof(T) == stateSize_);
         return *static_cast<T*>(state_);
     }

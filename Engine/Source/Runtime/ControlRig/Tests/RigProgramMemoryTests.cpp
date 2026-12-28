@@ -31,6 +31,52 @@ void WriteProgram(RigProgramScene& scene, Span<const uint8> properties) noexcept
 
 } // namespace
 
+// 프로그램이 등록한 모듈을 붙잡으므로, 노드를 해제해도 프로그램은 돈다.
+TEST(RigProgramMemory_ProgramKeepsTheNodeModule) {
+    struct Module {
+        static void Retain(void* context) noexcept {
+            ++static_cast<Module*>(context)->holders;
+        }
+        static void Release(void* context) noexcept {
+            --static_cast<Module*>(context)->holders;
+        }
+
+        uint32 holders = 0;
+    };
+
+    Module module;
+    RigProgramScene scene;
+    auto lease = ModuleLease::Acquire(&module, &Module::Retain, &Module::Release);
+    REQUIRE(lease);
+    const auto id =
+        scene.nodes.Register(PureNode("Game.Add", AddPins, &EvaluateAdd), Move(lease.Value()));
+    REQUIRE(id);
+    CHECK(module.holders == 1);
+    {
+        RigTestTables& t = scene.tables;
+        const RigOperand sum = t.Work(RigValueType::Float);
+        t.Event(RigEvent::Forward);
+        (void)t.Call("Game.Add", t.Number(2.0), t.Number(3.0), sum);
+        scene.Append(sum);
+        (void)t.Emit(RigOpcode::End);
+        RigProgram program(scene.allocator);
+        REQUIRE(program.Link(t.View(), scene.nodes, scene.names));
+        CHECK(module.holders == 2);
+        REQUIRE(scene.nodes.Unregister(id.Value()));
+        CHECK(module.holders == 1);
+        REQUIRE(scene.runner.Create(program, scene.hierarchy));
+        CHECK(scene.runner.Execute(0, RigExecuteInput()).failureCount == 0);
+        CHECK(scene.TakeLog(5.0));
+        // 실행기를 비우고 프로그램을 없앤다.
+        RigProgramRunner& runner = scene.runner;
+        RigProgram empty(scene.allocator);
+        REQUIRE(empty.Link(RigProgramTables(), scene.nodes, scene.names));
+        REQUIRE(runner.Create(empty, scene.hierarchy));
+    }
+
+    CHECK(module.holders == 0);
+}
+
 TEST(RigProgramMemory_LinkFailsCleanly) {
     RigProgramScene scene;
     const Array<uint8> properties = scene.SumProperties(2, "wrist");
@@ -93,7 +139,7 @@ TEST(RigProgramMemory_StopsAllocatingAfterTheFirstRun) {
     }
 
     // 줄었다가 돌아온 배열과 횟수도 할당하지 않는다.
-    RigArray& list = runner.Variable(scene.program.FindVariable(scene.Text("list"))).AsArray();
+    const RigValueSlot list = runner.Variable(scene.program.FindVariable(scene.Text("list")));
     CHECK(list.Resize(1));
     CHECK(runner.Execute(0, RigExecuteInput()).failureCount == 0);
     REQUIRE(runner.ResetVariables());

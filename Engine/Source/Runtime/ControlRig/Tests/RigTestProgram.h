@@ -217,7 +217,7 @@ struct RigProgramScene : RigScene {
     template <typename... Numbers>
     bool TakeLog(Numbers... values) noexcept {
         const double expected[] = {0.0, static_cast<double>(values)...};
-        RigArray& written = runner.Variable(log.Index()).AsArray();
+        const RigValueSlot written = runner.Variable(log.Index());
         const Span<const double> found = written.Values<double>();
         bool isSame = found.Size() == sizeof...(values);
         for (usize index = 0; isSame && index < found.Size(); ++index) {

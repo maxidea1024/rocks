@@ -133,6 +133,7 @@ Result<void> RigProgramLinker::LinkConstants() noexcept {
     }
 
     uint64 bytes = 0;
+    uint64 readNumbers = 0;
     for (const RigProgramConstant& constant : tables_.constants) {
         if (static_cast<uint32>(constant.type) >= RigValueTypeCount ||
             constant.count > RigNodeContext::MaxArrayCount ||
@@ -142,7 +143,10 @@ Result<void> RigProgramLinker::LinkConstants() noexcept {
 
         const RigValueLayout layout = RigValueLayoutOf(constant.type);
         const uint64 numberCount = static_cast<uint64>(constant.count) * layout.numberCount;
-        if (constant.firstNumber + numberCount > tables_.numbers.Size()) {
+        // 여러 상수가 같은 수를 가리킬 수 있다. 작은 파일이 큰 메모리가 되지 않게 합도 본다.
+        readNumbers += numberCount;
+        if (constant.firstNumber + numberCount > tables_.numbers.Size() ||
+            readNumbers > RigProgramLimits::Numbers) {
             return Corrupt();
         }
 
@@ -211,6 +215,7 @@ Result<void> RigProgramLinker::LinkVariables() noexcept {
     }
 
     HashMap<Name, uint32> used(allocator_);
+    uint64 initialNumbers = 0;
     for (const RigProgramVariable& variable : tables_.variables) {
         if (!variable.name.IsValid() || variable.name.IsNone() || used.Contains(variable.name) ||
             variable.initial >= constantPlaces_.Size()) {
@@ -219,6 +224,13 @@ Result<void> RigProgramLinker::LinkVariables() noexcept {
 
         const Place& initial = constantPlaces_[variable.initial];
         if (initial.location.type != variable.type || initial.isArray != variable.isArray) {
+            return Corrupt();
+        }
+
+        // 변수마다 처음 내용의 사본을 갖는다.
+        initialNumbers += static_cast<uint64>(tables_.constants[variable.initial].count) *
+                          RigValueLayoutOf(variable.type).numberCount;
+        if (initialNumbers > RigProgramLimits::Numbers) {
             return Corrupt();
         }
 
@@ -393,7 +405,7 @@ bool RigProgramLinker::IsPlaceShared(const RigProgram::Node& node, const Locatio
     return false;
 }
 
-Result<void> RigProgramLinker::LinkCall(RigInstruction& instruction, uint32 event) noexcept {
+Result<void> RigProgramLinker::LinkCall(RigInstruction& instruction) noexcept {
     const uint32 index = instruction.first;
     if (index >= program_.nodes_.Size() || usedNodes_[index]) {
         return Corrupt();
@@ -408,7 +420,6 @@ Result<void> RigProgramLinker::LinkCall(RigInstruction& instruction, uint32 even
         return PropertyFailure(collected.Error());
     }
 
-    node.event = event;
     node.firstInput = static_cast<uint32>(program_.inputs_.Size());
     node.firstOutput = static_cast<uint32>(program_.outputs_.Size());
     bool isAnyAllowed = false;
@@ -458,7 +469,7 @@ Result<void> RigProgramLinker::LinkCall(RigInstruction& instruction, uint32 even
         program_.loops_[openLoops_[loop].loop].needsSlice = true;
     }
 
-    return program_.states_.TryPushBack(RigProgram::State{type.stateSize, index});
+    return program_.states_.TryPushBack(RigProgram::State{type.stateSize});
 }
 
 Result<void> RigProgramLinker::LinkCopies() noexcept {

@@ -58,7 +58,14 @@ TEST(RigValue_DefaultsMatchThePinDefaults) {
         FillRigValueDefaults(type, filled.bytes, 1);
         CHECK(ReadRigValue(type, Span<const double>(value.numbers, layout.numberCount),
                            Span<const Name>(&none, 1), read.bytes));
-        CHECK(platform::MemoryCompare(filled.bytes, read.bytes, layout.size) == 0);
+        // 이름이 든 타입에는 뜻이 없는 바이트가 있다.
+        if (type == RigValueType::Name) {
+            CHECK(filled.As<Name>() == read.As<Name>());
+        } else if (type == RigValueType::Element) {
+            CHECK(filled.As<RigElementRef>() == read.As<RigElementRef>());
+        } else {
+            CHECK(platform::MemoryCompare(filled.bytes, read.bytes, layout.size) == 0);
+        }
     }
 }
 

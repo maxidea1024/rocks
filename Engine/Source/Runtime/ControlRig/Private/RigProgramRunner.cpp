@@ -15,6 +15,9 @@ namespace {
 constexpr uint32 SliceLimit = NumericLimits<uint32>::Max();
 constexpr uint32 SliceOutOfMemory = SliceLimit - 1;
 
+// 배열의 복사는 이만큼마다 명령 하나로 센다. 큰 배열을 반복에서 옮겨도 명령의 한도가 막는다.
+constexpr usize ArrayBytesPerInstruction = 64;
+
 constexpr uint32 ErrorBit(RigNodeError error) noexcept {
     return 1u << static_cast<uint32>(error);
 }
@@ -42,7 +45,7 @@ RigExecuteResult RigProgramRunner::Execute(uint32 event, const RigExecuteInput& 
     return run.result;
 }
 
-bool RigProgramRunner::Spend(Run& run, uint32 instructions) noexcept {
+bool RigProgramRunner::Spend(Run& run, uint64 instructions) noexcept {
     if (instructions > run.remaining) {
         return false;
     }
@@ -73,7 +76,10 @@ bool RigProgramRunner::RunEvent(uint32 index, Run& run) noexcept {
             CallNode(instruction.first, depth == 0 ? 0 : frames[depth - 1].slice, eventRun, run);
             break;
         case RigOpcode::Copy:
-            RunCopy(copies_[instruction.first], run);
+            if (!RunCopy(copies_[instruction.first], run)) {
+                return false;
+            }
+
             break;
         case RigOpcode::Jump:
             next = instruction.first;
@@ -219,7 +225,7 @@ bool RigProgramRunner::SelectState(uint32 index, uint32 slice, uint64 eventRun,
 void RigProgramRunner::CallNode(uint32 index, uint32 slice, uint64 eventRun, Run& run) noexcept {
     const RigProgram::Node& node = program_->nodes_[index];
     const Span<const RigValueView> inputs(inputs_.Data() + node.firstInput, node.inputCount);
-    const Span<RigValueSlot> outputs(outputs_.Data() + node.firstOutput, node.outputCount);
+    const Span<const RigValueSlot> outputs(outputs_.Data() + node.firstOutput, node.outputCount);
     for (uint32 output = 0; output < node.outputCount; ++output) {
         if (!program_->outputs_[node.firstOutput + output].isReset) {
             continue;
@@ -227,7 +233,7 @@ void RigProgramRunner::CallNode(uint32 index, uint32 slice, uint64 eventRun, Run
 
         const RigValueSlot& slot = outputs[output];
         if (slot.IsArray()) {
-            slot.AsArray().Clear();
+            slot.Clear();
         } else {
             FillRigValueDefaults(slot.Type(), slot.Data(), 1);
         }
@@ -252,18 +258,24 @@ void RigProgramRunner::CallNode(uint32 index, uint32 slice, uint64 eventRun, Run
     }
 }
 
-void RigProgramRunner::RunCopy(const Copy& copy, Run& run) noexcept {
+bool RigProgramRunner::RunCopy(const Copy& copy, Run& run) noexcept {
     switch (copy.mode) {
     case CopyMode::Bytes:
         // 같은 값의 다른 성분이나 같은 자리로도 옮긴다.
         platform::MemoryMove(copy.target, copy.source, copy.size);
         break;
-    case CopyMode::Array:
-        if (!static_cast<RigArray*>(copy.target)->CopyFrom(Read<RigArray>(copy.source))) {
+    case CopyMode::Array: {
+        const RigArray& source = Read<RigArray>(copy.source);
+        if (!Spend(run, source.ByteCount() / ArrayBytesPerInstruction)) {
+            return false;
+        }
+
+        if (!static_cast<RigArray*>(copy.target)->CopyFrom(source)) {
             Record(RigNodeFailure::NoNode, ErrorBit(RigNodeError::OutOfMemory), run.result);
         }
 
         break;
+    }
     case CopyMode::BoolToInt:
         Write<int32>(copy.target, Read<bool>(copy.source) ? 1 : 0);
         break;
@@ -276,9 +288,16 @@ void RigProgramRunner::RunCopy(const Copy& copy, Run& run) noexcept {
     case CopyMode::SingleToDouble:
         Write<double>(copy.target, static_cast<double>(Read<float>(copy.source)));
         break;
-    case CopyMode::DoubleToSingle:
-        Write<float>(copy.target, static_cast<float>(Read<double>(copy.source)));
+    case CopyMode::DoubleToSingle: {
+        const double value = Read<double>(copy.source);
+        const bool fits = math::Abs(value) <= static_cast<double>(NumericLimits<float>::Max());
+        Write<float>(copy.target, fits ? static_cast<float>(value) : 0.0f);
+        if (!fits) {
+            Record(RigNodeFailure::NoNode, ErrorBit(RigNodeError::NotFinite), run.result);
+        }
+
         break;
+    }
     case CopyMode::QuaternionToRotator: {
         auto angles = Rotator<double>::TryFromQuaternion(Read<Quatd>(copy.source));
         Write<Rotator<double>>(copy.target, angles ? angles.Value() : Rotator<double>());
@@ -292,6 +311,8 @@ void RigProgramRunner::RunCopy(const Copy& copy, Run& run) noexcept {
         Write<Quatd>(copy.target, Read<Rotator<double>>(copy.source).ToQuaternion());
         break;
     }
+
+    return true;
 }
 
 uint32 RigProgramRunner::FindJump(const RigInstruction& instruction, uint32 next) const noexcept {
