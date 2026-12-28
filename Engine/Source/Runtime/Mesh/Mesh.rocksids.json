@@ -2553,6 +2553,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMeshCookedCollision::trianglesFromOtherMesh",
+      "id": "72aa473bc52d4c1bb11e8710f4e6c2f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMeshDistanceField::bounds",
       "id": "c7c901e9641a47f9a8fb939c92665610",
       "aliases": [],

@@ -62,7 +62,7 @@ struct MaterialMaskData {
 | `cells` | 색 번호의 bulk다. 압축한다(색이 넓게 이어져 잘 준다) |
 
 - 한 변의 상한은 8192다. 넘으면 임포트가 실패한다.
-- `Validate`는 채널, 크기와 bulk 길이, 번호(0–7과 15)를 본다. 로드한 데이터가 어긋나면 CorruptData다.
+- `Validate`는 채널, 주소 방식, 크기와 bulk 길이, 번호(0–7과 15)를 본다. 채널과 주소 방식이 범위를 벗어나면 InvalidArgument, 크기·길이·번호가 어긋나면 CorruptData다.
 - `MakeMaskData`가 `SharedPtr<const MaterialMaskData>`를 만든다. 그림이 없으면 null이다.
 
 ## 14.5 그림 읽기(MeshTools)
@@ -87,8 +87,9 @@ struct MaterialMaskData {
 4. **로드**는 `BodyShapeElement::triangleUvs`(`SharedPtr<const TriangleUvData>`)로 붙인다. 개발 구성의 원본 삼각형과 Release의 쿠킹 형상이 같은 값을 쓴다. 공유 형상 키에는 넣지 않는다. 형상이 아니라 부분이 쥔다.
 5. **스플라인 메시**는 거울상으로 휘는 구간에서 삼각형의 두 모서리를 바꾸므로(`BendTriangleMesh`) UV를 그대로 쓰면 어긋난다. `FindMirroredTriangles`가 그 삼각형의 번호를 찾고 `BendTriangleUvs`가 UV의 두 모서리를 바꾼다. 뒤집힌 삼각형이 없으면 메시의 UV를 나눠 쓴다. 배포 빌드에는 소스 삼각형이 없으므로 쿠킹한 행(`SplineMeshCookedCollision`)이 번호를 싣는다(EngineRuntime 46.6절).
 6. 인스턴스 메시는 메시의 UV를 그대로 쓴다. 스킨 메시의 삼각형 충돌, 절차 메시, 지형에는 없다(UE도 마스크를 쓰지 않는다).
-7. UV를 둘지는 늘 그 메시의 `supportPhysicalMaterialMasks`가 정한다. `complexCollisionMesh`의 설정은 보지 않는다.
+7. UV를 둘지는 늘 그 메시의 `supportPhysicalMaterialMasks`가 정한다. `complexCollisionMesh`의 설정은 보지 않는다. UE는 대상 메시의 설정(또는 프로젝트의 `bSupportUVFromHitResults`)이 UV를 정하고 body의 표지는 자기 메시가 정하므로, 둘 다 켜야 마스크가 동작한다(SM 9267·9310·9542행). Rocks는 쓰는 메시에서만 켜면 된다.
 8. 쿠킹한 UV의 길이가 채널과 삼각형으로 나뉘지 않거나, 소스 삼각형이 있는 구성에서 삼각형 수가 다르면 손상이다. 메시를 로드하지 않고 Warning을 남긴다.
+9. 다른 메시의 삼각형으로 구운 형상에는 `StaticMeshCookedCollision::trianglesFromOtherMesh`가 있다. 이때 자기 렌더 LOD는 그 형상의 소스가 아니므로 개발 구성도 LOD 삼각형을 읽지 않는다. 배포 구성과 같은 동작이다. 쿠킹한 행이 없는 스플라인 메시는 이런 메시의 삼각형 충돌을 휠 수 없고, Warning을 남긴다.
 
 ## 14.7 머티리얼
 

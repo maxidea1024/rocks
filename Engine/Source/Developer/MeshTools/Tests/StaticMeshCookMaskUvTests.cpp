@@ -70,6 +70,7 @@ struct CookedUvs {
     uint32 channels = 0;
     bool loaded = false;
     bool hasTriangles = false;
+    bool fromOtherMesh = false;
 };
 
 // 쿠킹한 패키지의 충돌 UV다.
@@ -89,6 +90,7 @@ CookedUvs ReadCookedUvs(CookScene& scene, Span<const uint8> package) noexcept {
     uvs.loaded = true;
     uvs.channels = mesh->cookedCollision.triangleUvChannels;
     uvs.hasTriangles = !mesh->cookedCollision.triangles.IsEmpty();
+    uvs.fromOtherMesh = mesh->cookedCollision.trianglesFromOtherMesh;
     if (!mesh->cookedCollision.triangleUvs.IsEmpty()) {
         auto bytes = owner->BulkBytes(mesh->cookedCollision.triangleUvs);
         uvs.loaded = bytes && uvs.bytes.TryAppend(bytes.Value());
@@ -247,7 +249,9 @@ TEST(StaticMeshCookMaskUv_ComplexCollisionMesh) {
     SceneDependencies dependencies(scene);
     CookOut complex(scene.allocator);
     REQUIRE(scene.Cook(processor, complex, nullptr, false, &dependencies));
-    CHECK(SameUvs(ReadCookedUvs(scene, complex.sink.Bytes()), expected));
+    const CookedUvs target = ReadCookedUvs(scene, complex.sink.Bytes());
+    CHECK(SameUvs(target, expected));
+    CHECK(target.fromOtherMesh && !expected.fromOtherMesh);
 
     REQUIRE(scene.EditOther([](StaticMesh& value) noexcept {
         value.supportPhysicalMaterialMasks = true;

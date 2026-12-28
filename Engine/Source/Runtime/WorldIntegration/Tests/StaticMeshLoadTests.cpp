@@ -130,10 +130,14 @@ constexpr uint64 MaterialGrip = 51;
 // 물리 재질 마스크를 쓰는 메시다(PhysicsModule 14.6절). 단순 형상이 없다. TriUv: Tri의 렌더 LOD에
 // UV 채널 하나. CookedTriUv: CookedTri에 쿠킹한 UV 채널 둘. CookedTriUvShort: 그 UV의 길이가
 // 짧다(로드 실패). CookedTriUvCount: 렌더 LOD와 쿠킹 삼각형은 하나인데 UV가 삼각형 둘이다.
+// CookedTriUvLod: CookedTriUvCount와 같고 UV도 삼각형 하나다. CookedTriUvOther: CookedTriUvCount와
+// 같고 쿠킹 삼각형을 다른 메시에서 만들었다는 표시가 있다.
 constexpr uint64 MeshTriUv = 52;
 constexpr uint64 MeshCookedTriUv = 53;
 constexpr uint64 MeshCookedTriUvShort = 54;
 constexpr uint64 MeshCookedTriUvCount = 55;
+constexpr uint64 MeshCookedTriUvLod = 56;
+constexpr uint64 MeshCookedTriUvOther = 57;
 constexpr uint32 CookedUvChannels = 2;
 constexpr float GripFriction = 1.0f;
 constexpr float IceFriction = 0.05f;
@@ -450,20 +454,23 @@ bool AddRenderLod(Allocator& allocator, StaticMesh& mesh, MemoryBulkSource& bulk
                                 graphics::VertexFormatSize(graphics::VertexFormat::Byte4Snorm) *
                                 TangentElements;
     lod.indexFormat = graphics::IndexFormatNumber(format);
-    lod.indices.offset = AlignStream(lod.tangentBasis.offset + lod.tangentBasis.byteSize);
-    lod.indices.byteSize = indices.Size() * width;
-    uint64 total = lod.indices.offset + lod.indices.byteSize;
+    // 스트림은 위치, tangent, UV, index 차례다.
+    uint64 streamsEnd = lod.tangentBasis.offset + lod.tangentBasis.byteSize;
     constexpr uint64 UvBytes = 2 * sizeof(float);
     if (uvs) {
         MeshRenderStream stream;
         stream.vertexFormat = graphics::VertexFormatNumber(graphics::VertexFormat::Float2);
-        stream.offset = AlignStream(total);
+        stream.offset = AlignStream(streamsEnd);
         stream.byteSize = uint64{vertices} * UvBytes;
-        total = stream.offset + stream.byteSize;
+        streamsEnd = stream.offset + stream.byteSize;
         if (!lod.texCoords.TryPushBack(stream)) {
             return false;
         }
     }
+
+    lod.indices.offset = AlignStream(streamsEnd);
+    lod.indices.byteSize = indices.Size() * width;
+    const uint64 total = lod.indices.offset + lod.indices.byteSize;
 
     Array<uint8> bytes(allocator);
     if (!bytes.TryReserve(static_cast<usize>(total))) {
@@ -820,7 +827,7 @@ struct LoadRig {
     }
 
     static bool IsMaskMesh(uint64 id) noexcept {
-        return id >= MeshTriUv && id <= MeshCookedTriUvCount;
+        return id >= MeshTriUv && id <= MeshCookedTriUvOther;
     }
 
     // 삼각형 메시 시험 메시의 complexity·렌더 LOD다(MeshTri 위 — 위 상수 설명).
@@ -909,7 +916,8 @@ struct LoadRig {
     // 쿠킹한 모서리 UV를 더한다(위 MeshCookedTriUv들의 설명).
     bool AddCookedUvs(uint64 id, StaticMeshCookedCollision& cooked,
                       MemoryBulkSource& bulk) noexcept {
-        const uint32 corners = id == MeshCookedTriUvCount ? 2 * PlaneVertices : PlaneVertices;
+        const bool twoTriangles = id == MeshCookedTriUvCount || id == MeshCookedTriUvOther;
+        const uint32 corners = (twoTriangles ? 2 : 1) * PlaneVertices;
         Array<Vec2> uvs(allocator);
         for (uint32 channel = 0; channel < CookedUvChannels; ++channel) {
             for (uint32 corner = 0; corner < corners; ++corner) {
@@ -932,6 +940,7 @@ struct LoadRig {
 
         cooked.triangleUvs = ref.Value();
         cooked.triangleUvChannels = CookedUvChannels;
+        cooked.trianglesFromOtherMesh = id == MeshCookedTriUvOther;
         return true;
     }
 
@@ -1062,7 +1071,7 @@ struct LoadRig {
             return false;
         }
 
-        for (uint64 id = MeshTriUv; id <= MeshCookedTriUvCount; ++id) {
+        for (uint64 id = MeshTriUv; id <= MeshCookedTriUvOther; ++id) {
             if (!AddMesh(id, SlotsD, HalfTri)) {
                 return false;
             }
@@ -3063,6 +3072,33 @@ TEST(MeshMaskUv_RejectsCorruptUvs) {
     REQUIRE(rig.Settle());
     CHECK(rig.View(meshes[1]).loaded == (ROCKS_BUILD_RELEASE != 0));
     CHECK((logs.Warnings() > afterShort) == (ROCKS_BUILD_RELEASE == 0));
+}
+
+// 쿠킹 삼각형을 다른 메시에서 만들었으면 렌더 LOD의 삼각형을 읽지 않고 수도 견주지 않는다. 이
+// 메시에서 만든 것은 읽는다.
+TEST(MeshMaskUv_OtherMeshTrianglesHaveNoSource) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actors[2];
+    ObjectHandle meshes[2];
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshCookedTriUvLod, actors[0], meshes[0]));
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshCookedTriUvOther, actors[1], meshes[1]));
+    const uint32 before = logs.Warnings();
+    REQUIRE(rig.Settle());
+    CHECK(logs.Warnings() == before);
+    REQUIRE(rig.HasBody(meshes[0]) && rig.HasBody(meshes[1]));
+    BodyShapeElement own;
+    REQUIRE(rig.Elements(meshes[0], own) == 1);
+    CHECK(own.cooked && static_cast<bool>(own.triangles) == (ROCKS_BUILD_RELEASE == 0));
+    REQUIRE(own.triangleUvs);
+    CHECK(own.triangleUvs->triangleCount == 1);
+    BodyShapeElement other;
+    REQUIRE(rig.Elements(meshes[1], other) == 1);
+    CHECK(other.cooked && !other.triangles);
+    REQUIRE(other.triangleUvs);
+    CHECK(other.triangleUvs->triangleCount == 2);
 }
 
 // PhysicsModule 7.1.30절 PH6e3b: 형식이 다른 쿠킹 hull은 개발 구성에서 원천 점으로 대체되고(불일치

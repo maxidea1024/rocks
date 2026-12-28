@@ -1337,6 +1337,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             auto added = bulk.Add(cooked.triangleShape.View());
             if (added) {
                 physics.triangles = added.Value();
+                physics.trianglesFromOtherMesh = !complex.mesh.IsNull();
                 filled = physics.triangleSlots.TryAppend(cooked.triangleSlots.View());
             } else {
                 filled = Result<void>::Failure(added.Error());

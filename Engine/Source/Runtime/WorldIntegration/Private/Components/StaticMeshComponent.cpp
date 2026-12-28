@@ -243,7 +243,8 @@ Result<void> ReadTriangleMesh(const StaticMesh& mesh, const Package* package,
     const bool reduced =
         mesh.polyte.IsPresent() &&
         StaticMeshCollisionLod(mesh.lodForCollision, mesh.renderData.lods.Size()) == 0;
-    if (!reduced) {
+    // 다른 메시의 삼각형으로 만든 쿠킹 형상도 이 메시의 LOD가 소스가 아니다.
+    if (!reduced && !cooked.trianglesFromOtherMesh) {
         if (auto read = ReadTriangleSource(mesh, package, out); !read) {
             return read;
         }

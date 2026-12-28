@@ -1,5 +1,6 @@
 #include "SplineMeshCookTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelComponentTable.h>
@@ -131,6 +132,11 @@ TEST(SplineMeshCook_RowKeepsMirroredTriangles) {
     REQUIRE(!node.IsNull());
     StaticMeshLoadInfo info(scene.env.allocator);
     REQUIRE(scene.LoadCookedMesh(RoadId, info));
+    if constexpr (ROCKS_BUILD_RELEASE != 0) {
+        // Release는 소스 삼각형을 읽지 않아 견줄 번호가 없다.
+        return;
+    }
+
     REQUIRE(info.triangles);
     for (const bool mirrored : {false, true}) {
         SplineMeshParams params = SlopeParams();

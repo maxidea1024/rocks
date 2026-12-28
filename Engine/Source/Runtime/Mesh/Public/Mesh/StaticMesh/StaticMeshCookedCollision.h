@@ -39,6 +39,7 @@ struct StaticMeshCookedCollision {
         triangleSlots.Clear();
         triangleUvs = BulkDataRef{};
         triangleUvChannels = 0;
+        trianglesFromOtherMesh = false;
     }
 
     // 쿠킹 형식이다(모든 형상이 같다 — PC05).
@@ -55,6 +56,9 @@ struct StaticMeshCookedCollision {
     ROCKS_PROPERTY() BulkDataRef triangleUvs;
     // triangleUvs의 UV 채널 수다. triangleUvs가 비면 0이다.
     ROCKS_PROPERTY() uint32 triangleUvChannels = 0;
+    // triangles를 다른 메시(StaticMesh::complexCollisionMesh)에서 만들었는지다. 그 필드는
+    // 에디터에만 있으므로 로드 경로는 이 값으로 렌더 LOD가 triangles의 소스가 아님을 안다.
+    ROCKS_PROPERTY() bool trianglesFromOtherMesh = false;
 };
 
 } // namespace rocks

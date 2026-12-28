@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 203 | 2026-12-28 | 4장·19장(PhysicsModule PH15c): 물리 재질 마스크를 `ObjectRef<PhysicalMaterialMask>`, 색마다의 물리 재질을 색 이름의 필드를 가진 `MaskPhysicalMaterials`로 바꾸고 두 필드의 선행 검사를 없앰. 셰이더 번역 키는 그대로다. 198–202는 다른 브랜치의 몫이다 |
 | 197 | 2026-12-28 | 6.8절: 번역 규칙 버전 6. 지형 레이어 가중치가 weightmap 좌표의 배율과 오프셋을 읽고 지형 출력 노드가 셰이더 특성을 바꿔 같은 그래프의 번역이 달라짐 |
 | 196 | 2026-12-28 | 6.8절: 번역 규칙 버전 5. 표면 lowering과 LayeredSurface(specular profile, 색 투과 블렌드)가 바뀌어 같은 그래프의 번역이 달라짐 |
 | 192 | 2026-12-27 | 19.4.3절: `Opaque` 참조 선언이 받는 클래스를 준다(`MaterialAssetReferenceField::assetType`). 전에는 에디터의 참조 칸이 클래스를 몰라 지형 grass 노드의 에셋을 고를 수 없었다 |
