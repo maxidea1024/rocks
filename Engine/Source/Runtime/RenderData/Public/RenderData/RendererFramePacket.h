@@ -5,6 +5,7 @@
 #include <RenderData/EditorPicking.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderParticles.h>
+#include <RenderData/RenderPolyteReport.h>
 #include <RenderData/RenderSimpleElements.h>
 #include <RenderData/SceneChangeList.h>
 #include <RenderData/ViewDesc.h>
@@ -25,6 +26,9 @@ struct RendererFramePacket {
     // 편집 picking 요청이다(49.4절 SP-RN2a — 이 프레임의 에디터 view 카메라로 판정, 결과는 readback
     // 통지). 비면 hit proxy pass가 없다.
     Span<const EditorPickRequest> editorPicks;
+    // view가 있으면 렌더러가 이 장면의 답을 적는다(Docs/Design/Polyte 8.1.1절). null이면 적지
+    // 않는다.
+    RenderPolyteReport* polyteReport = nullptr;
 };
 
 } // namespace rocks::render

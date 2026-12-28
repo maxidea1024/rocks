@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <MaterialSchema/PolyteMaterialSupport.h>
 #include <Renderer/BasePassDrawState.h>
 #include <Renderer/MaterialVertexLayout.h>
 #include <Renderer/PolyteDisplacement.h>
@@ -1438,8 +1439,11 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         const bool ownPass =
             SingleLayerWaterPassNeeded(material->traits) || SkyPassNeeded(material->traits);
         excludedSection = excludedSection || ownPass;
-        polyteSupported = polyteSupported && !ownPass && !TranslucentPassNeeded(material->traits);
-        maskedSection = maskedSection || material->traits.blendMode == BlendMode::Masked;
+        const material::PolyteMaterialSupport polyteSupport =
+            material::PolyteMaterialSupportOf(material->traits);
+        polyteSupported =
+            polyteSupported && polyteSupport != material::PolyteMaterialSupport::Unsupported;
+        maskedSection = maskedSection || polyteSupport == material::PolyteMaterialSupport::Masked;
 
         // 양면 머티리얼은 컬하지 않는다(21.3절 — UE DepthRendering.cpp:1016–1017).
         const graphics::CullMode cull =
