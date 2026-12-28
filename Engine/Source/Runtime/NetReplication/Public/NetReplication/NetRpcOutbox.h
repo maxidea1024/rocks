@@ -225,6 +225,10 @@ private:
     void Add(Peer& peer, uint32 index, const SharedPtr<const Call>& call) noexcept;
     Stream* OpenStream(Peer& peer, uint32 index) noexcept;
     NetRpcDrop AddReliable(Peer& peer, Stream& stream, const SharedPtr<const Call>& call) noexcept;
+    // call의 인자가 가리키는 객체가 이 연결에 곧 생긴다.
+    bool MustWait(uint32 connection, const Call& call) const noexcept;
+    // 더 기다리지 않는 것을 앞에서부터 푼다. release면 모두 푼다.
+    void Clear(const Peer& peer, Stream& stream, bool release) noexcept;
     void WarnHalfFull(Peer& peer, Stream& stream, StringView name) noexcept;
     // 기다리는 것 가운데 why가 까닭을 내는 것을 버린다. 바뀐 것이 있으면 참이다.
     template <class Why>

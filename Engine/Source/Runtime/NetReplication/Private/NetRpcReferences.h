@@ -68,6 +68,10 @@ protected:
         return false;
     }
 
+    // 번호로 쓴 객체다.
+    virtual void OnNumbered(const NetObjectReference&) noexcept {
+    }
+
     // 상대에 없는 객체다. 센다. 타입마다 한 번 알린다.
     void NoteMissing(ObjectHandle object) noexcept;
 
@@ -76,6 +80,7 @@ private:
     static constexpr uint32 UnregisteredPart = 0x8000'0000;
 
     static void WriteId(NetBitWriter& writer, const NetToken& token) noexcept;
+    void WriteNumber(NetBitWriter& writer, const NetObjectReference& reference) noexcept;
 
     ObjectRegistry* registry_;
     ObjectAccessContext access_;
@@ -117,13 +122,27 @@ public:
     // 끝내 번호를 얻지 못해 null로 가는 것을 세고 알린다. 쓰기 앞에 한 번 부른다.
     void NoteUnregistered(const NetRpcLiterals& literals) noexcept;
 
+    // 뒤에 쓰는 객체의 번호를 겹치지 않게 targets에 더한다. null이면 그만둔다.
+    void CollectTargets(Array<NetObjectReference>* targets) noexcept {
+        targets_ = targets;
+        lostTarget_ = false;
+    }
+
+    // 메모리가 없어 적지 못한 번호가 있다.
+    bool HasLostTarget() const noexcept {
+        return lostTarget_;
+    }
+
 private:
     NetObjectReference NumberOf(ObjectHandle object) const noexcept override;
     uint32 IndexBits() const noexcept override;
     bool WillHaveNumber(ObjectHandle object) const noexcept override;
+    void OnNumbered(const NetObjectReference& reference) noexcept override;
 
     const NetServerReplication* replication_;
     NetRpcOutboxHost* host_ = nullptr;
+    Array<NetObjectReference>* targets_ = nullptr;
+    bool lostTarget_ = false;
 };
 
 // 클라이언트가 보낸 RPC 인자의 참조 변환이다. 보낸 연결이 아는 객체만 푼다. 풀지 못한 것이 하나라도

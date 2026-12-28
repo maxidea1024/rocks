@@ -85,22 +85,29 @@ void NetRpcLiteralReferences::NoteMissing(ObjectHandle object) noexcept {
 
 void NetRpcLiteralReferences::WriteObject(NetBitWriter& writer,
                                           const NetObjectReference& reference) noexcept {
-    const uint32 indexBits = IndexBits();
     if (!reference.IsPlaced()) {
-        WriteObjectReference(writer, reference, indexBits);
+        WriteNumber(writer, reference);
         return;
     }
 
     if ((reference.part & UnregisteredPart) != 0) {
         // 그사이 번호를 얻었다. 아니면 null이다.
         const ObjectHandle object = literals_->unregistered[reference.part & ~UnregisteredPart];
-        WriteObjectReference(writer, NumberOf(object), indexBits);
+        WriteNumber(writer, NumberOf(object));
         return;
     }
 
     writer.WriteBool(true);
-    writer.WriteBits(0, indexBits);
+    writer.WriteBits(0, IndexBits());
     WriteId(writer, NetToken::Of(PlacedNameOf(reference)));
+}
+
+void NetRpcLiteralReferences::WriteNumber(NetBitWriter& writer,
+                                          const NetObjectReference& reference) noexcept {
+    WriteObjectReference(writer, reference, IndexBits());
+    if (!reference.IsNull()) {
+        OnNumbered(reference);
+    }
 }
 
 NetPlacedName NetRpcLiteralReferences::PlacedNameOf(const NetObjectReference& reference) noexcept {
@@ -168,6 +175,20 @@ uint32 NetRpcSharedReferences::IndexBits() const noexcept {
 
 bool NetRpcSharedReferences::WillHaveNumber(ObjectHandle object) const noexcept {
     return host_ != nullptr && !host_->PendingRootOf(object).IsNull();
+}
+
+void NetRpcSharedReferences::OnNumbered(const NetObjectReference& reference) noexcept {
+    if (targets_ == nullptr) {
+        return;
+    }
+
+    for (const NetObjectReference& known : *targets_) {
+        if (known == reference) {
+            return;
+        }
+    }
+
+    lostTarget_ = !targets_->TryPushBack(reference) || lostTarget_;
 }
 
 bool NetRpcSharedReferences::MustWait(const NetRpcLiterals& literals) const noexcept {

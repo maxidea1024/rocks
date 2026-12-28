@@ -191,6 +191,7 @@ TEST(NetRpcHold_ArgumentsWaitForTheirObjects) {
 
     Register(bed, other);
     (void)bed.Sync();
+    bed.Drain(); // 이제 그 생성이 도착하기를 기다린다
     CHECK(Ran(bed, object, {6, 0, 5}));
     REQUIRE(bed.On(other) != nullptr);
     CHECK(bed.On(object)->target == bed.On(other)->Handle());
@@ -384,6 +385,7 @@ TEST(NetRpcHold_CallsWithoutMemoryAreNotSilent) {
                 Register(bed, object);
             }
 
+            (void)bed.Sync();
             (void)bed.Sync();
             CHECK(bed.HeardCount(object) == (lost ? 0u : 1u));
         }
