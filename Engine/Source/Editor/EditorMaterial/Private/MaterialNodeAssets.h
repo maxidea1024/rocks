@@ -44,7 +44,8 @@ class ShellAssetBrowsing;
 // CreateMaterialExpressionEx, UMaterialExpressionTextureBase::AutoSetSampleType,
 // UMaterialExpressionMaterialFunctionCall::SetMaterialFunctionEx).
 //   - 새 노드: 함수 항목으로 만들면 그 함수를, 아니면 Asset Browser에서 고른 에셋이 맞으면 넣는다.
-//   - Details에서 에셋을 바꿈: 텍스처면 샘플러 종류를 맞추고, 함수면 핀 목록과 연결을 다시 만든다.
+//   - Details에서 에셋을 바꿈: 텍스처면 샘플러 종류를, 가상 텍스처면 내용 종류를 맞추고, 함수면 핀
+//   목록과 연결을 다시 만든다.
 //
 // 수명: packages·index·browsing·catalog는 이 객체보다 오래 산다. 소유 스레드 전용이다.
 //
@@ -97,7 +98,7 @@ public:
     // 비었다. 오류: 할당 실패.
     Result<StringView> DroppedNodeType(AssetId asset) noexcept;
 
-    // type 노드가 텍스처를 담고 asset이 그 자리에 맞는지다. 오류: 할당 실패.
+    // type 노드가 텍스처나 가상 텍스처를 담고 asset이 그 자리에 맞는지다. 오류: 할당 실패.
     Result<bool> TakesTexture(Name type, AssetId asset) noexcept;
 
     // properties가 담은 에셋을 asset으로 바꾸고 그 에셋이 정하는 속성도 맞춘다. 실패하면
@@ -204,8 +205,8 @@ public:
     Result<ObjectHandle> OpenFunction(AssetId function) noexcept;
 
 private:
-    // definition이 선언한 참조 가운데 에셋을 저절로 넣는 첫 것이다(텍스처·함수·컬렉션, 배열 원소의
-    // 참조 제외 — 없으면 null).
+    // definition이 선언한 참조 가운데 에셋을 저절로 넣는 첫 것이다(텍스처·가상 텍스처·함수·컬렉션,
+    // 배열 원소의 참조 제외 — 없으면 null).
     static const material::MaterialAssetReferenceField*
     FilledReference(const material::MaterialNodeDefinition* definition) noexcept;
     // definition이 선언한 첫 텍스처나 Sparse Volume Texture 참조다(없으면 null).
@@ -253,6 +254,9 @@ private:
     Result<Optional<material::SamplerType>> ReadSamplerType(AssetId texture) noexcept;
     // 텍스처에 맞는 samplerType을 쓴다. 텍스처가 아니면 쓰지 않고 거짓이다.
     Result<bool> WriteSamplerType(AssetId texture, nodegraph::NodePropertyWriter& writer) noexcept;
+    // 가상 텍스처의 내용 종류와 adaptive를 쓴다. 가상 텍스처가 아니면 쓰지 않고 거짓이다.
+    Result<bool> WriteVirtualTexture(AssetId texture,
+                                     nodegraph::NodePropertyWriter& writer) noexcept;
     // function의 핀 목록을 inputs·outputs에 쓴다(function이 null이면 빈 목록). 부모 없는 인스턴스는
     // NotFound다.
     Result<void> WriteFunctionPins(AssetId function,
@@ -264,6 +268,10 @@ private:
     // properties의 texture에 맞춰 samplerType을 바꾼다. 읽지 못하면 Warning이고 그대로다.
     Result<void> AdjustTexture(const material::MaterialNodeDefinition& definition, AssetId texture,
                                Array<uint8>& properties) noexcept;
+    // properties의 내용 종류와 adaptive를 가상 텍스처 texture에 맞춘다. 읽지 못하면 Warning이고
+    // 그대로다.
+    Result<void> AdjustVirtualTexture(const material::MaterialNodeDefinition& definition,
+                                      AssetId texture, Array<uint8>& properties) noexcept;
     Result<void> AdjustFunction(const material::MaterialNodeDefinition& definition,
                                 AssetId function, Array<uint8>& properties) noexcept;
 

@@ -103,6 +103,7 @@ Result<void> ResolveMaterialReferenceTables(ObjectRegistry& registry,
     out.collections.Clear();
     out.subsurfaceProfiles.Clear();
     out.sparseVolumeTextures.Clear();
+    out.virtualTextures.Clear();
     out.toonProfiles.Clear();
     out.specularProfiles.Clear();
     if (owner.IsNull()) {
@@ -173,6 +174,12 @@ Result<void> ResolveMaterialReferenceTables(ObjectRegistry& registry,
             return appended;
         }
 
+        if (auto appended =
+                AppendHandles(value.Value()->referencedVirtualTextures, out.virtualTextures);
+            !appended) {
+            return appended;
+        }
+
         if (auto appended = AppendHandles(value.Value()->toonProfiles, out.toonProfiles);
             !appended) {
             return appended;
@@ -210,6 +217,11 @@ Result<void> ResolveMaterialReferenceTables(ObjectRegistry& registry,
 
         if (auto appended =
                 AppendHandles(value.Value()->layerSparseVolumeTextures, out.sparseVolumeTextures);
+            !appended) {
+            return appended;
+        }
+
+        if (auto appended = AppendHandles(value.Value()->layerVirtualTextures, out.virtualTextures);
             !appended) {
             return appended;
         }

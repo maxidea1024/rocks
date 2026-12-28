@@ -81,6 +81,7 @@ inline constexpr uint64 TwinFunctionId = 4309;
 // 기본 형식(RGBA16f)과 sRGB 형식의 2D render target이다.
 inline constexpr uint64 RenderTargetId = 4310;
 inline constexpr uint64 SrgbRenderTargetId = 4311;
+inline constexpr uint64 GroundTextureId = 4312;
 inline constexpr uint64 AbsentAssetId = 4399;
 
 inline constexpr Guid NodeAssetsGraph{0x4e41, 1};
@@ -601,6 +602,8 @@ struct NodeAssetsBench {
         AssetId asset;
         bool classIsTexture2D = false;
         int64 sampler = -1;
+        // 가상 텍스처 노드의 내용 종류다.
+        int64 content = -1;
     };
 
     Seen Look(StringView type, StringView field, Span<const uint8> properties) noexcept {
@@ -623,6 +626,8 @@ struct NodeAssetsBench {
         seen.classIsTexture2D = reference.Value().ReadText("expectedClass").Value() == "Texture2D";
         auto sampler = reader.Value().ReadInteger("samplerType", -1);
         seen.sampler = sampler ? sampler.Value() : -1;
+        auto content = reader.Value().ReadInteger("materialType", -1);
+        seen.content = content ? content.Value() : -1;
         return seen;
     }
 

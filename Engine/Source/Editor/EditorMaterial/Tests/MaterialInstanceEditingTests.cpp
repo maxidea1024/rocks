@@ -555,6 +555,38 @@ TEST(MaterialInstanceEditing_ReadsTheAppliedRoot) {
     }));
 }
 
+// 에셋을 담는 칸은 저마다의 필드로 값을 주고받고, 다른 칸의 필드는 건드리지 않는다.
+TEST(MaterialInstanceRow_AssetCells) {
+    SystemAllocator allocator;
+    const struct {
+        MaterialInstanceCell cell;
+        StringView field;
+        material::MaterialAssetReference editor::MaterialParameterObject::* member;
+    } cases[] = {
+        {MaterialInstanceCell::Texture, "texture", &editor::MaterialParameterObject::texture},
+        {MaterialInstanceCell::SparseVolumeTexture, "sparseVolumeTexture",
+         &editor::MaterialParameterObject::sparseVolumeTexture},
+        {MaterialInstanceCell::VirtualTexture, "virtualTexture",
+         &editor::MaterialParameterObject::virtualTexture}};
+    for (const auto& item : cases) {
+        CHECK(editor::MaterialInstanceCellField(item.cell) == item.field);
+        MaterialInstanceRow row(allocator);
+        row.cell = item.cell;
+        row.own.isOverridden = true;
+        row.own.value.asset = Guid{0x4d49, 90};
+        editor::MaterialParameterObject object(allocator);
+        editor::ShowMaterialInstanceRow(row, object);
+        for (const auto& other : cases) {
+            CHECK((object.*other.member).assetId.IsNull() == (other.cell != item.cell));
+        }
+
+        CHECK((object.*item.member).assetId == AssetId{row.own.value.asset});
+        (object.*item.member).assetId = AssetId{Guid{0x4d49, 91}};
+        const editor::MaterialInstanceRowValue taken = editor::TakeMaterialInstanceRow(row, object);
+        CHECK((taken.isOverridden && taken.value.asset == Guid{0x4d49, 91}));
+    }
+}
+
 } // namespace material_instance_test
 
 #endif // ROCKS_WITH_EDITOR_DATA

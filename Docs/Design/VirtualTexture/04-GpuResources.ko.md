@@ -43,11 +43,10 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
 
 `ShaderTypeDesc`에 `materialFeatures`를 더했다(VT0b, 구현함 — [ShaderSystem 16.5절](../ShaderSystem/16-LaterStages/16.05-MaterialBundles.ko.md) SSD105). (머티리얼 사실, 정점 입력, permutation, 형식 사실) → 기능 bit인 함수이고, 없으면 0이다. 조합을 늘어놓을 때 결과를 조합에 기록하고, 컴파일 job과 라이브러리 항목이 모두 그 기록을 읽는다. 실행 중의 확인(`ShaderSet::RuntimeFeaturesSupported`)은 항목의 값을 본다. base pass 계열은 "머티리얼이 피드백을 쓰고 형식이 픽셀 저장을 지원함"일 때만 이 bit를 낸다.
 
-피드백을 쓰는 셰이더에는 쓰지 않는 permutation을 함께 둔다. 이 차원은 피드백을 쓰는 머티리얼에만 있다. 쓰지 않는 쪽을 고르는 경우는 셋이다.
+피드백을 쓰는 셰이더에는 쓰지 않는 permutation을 함께 둔다. 이 차원은 가상 텍스처를 읽는 머티리얼에만 있다. 쓰지 않는 쪽을 고르는 경우는 둘이다. 셰이더 형식은 지원하지만 장치가 지원하지 않을 때 물체가 사라지지 않게 하는 길이다.
 
 - 장치에 `pixelStores`가 없다.
 - 픽셀 단계의 저장 이미지 수가 장치의 상한을 넘는다. layered base pass는 이미 하나를 쓴다.
-- pass가 깊이를 쓰는 상태다(4.4절).
 
 ### GPU 블록 압축(셰이더)
 

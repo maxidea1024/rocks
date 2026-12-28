@@ -342,6 +342,7 @@ TEST(MaterialCook_ProcessorClassifiesBuildDependencies) {
                  {GeneratedType<MaterialInstance>::Id(), CookDependencyRule::Through},
                  {GeneratedType<Texture2D>::Id(), CookDependencyRule::Follow},
                  {GeneratedType<StaticSparseVolumeTexture>::Id(), CookDependencyRule::Follow},
+                 {GeneratedType<RuntimeVirtualTexture>::Id(), CookDependencyRule::Follow},
                  {GeneratedType<ParameterCollection>::Id(), CookDependencyRule::Follow},
                  {GeneratedType<SubsurfaceProfile>::Id(), CookDependencyRule::Follow},
                  {GeneratedType<ToonProfile>::Id(), CookDependencyRule::Follow},

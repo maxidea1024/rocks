@@ -12,8 +12,8 @@
   - 에셋이 null이면 파라미터 노드는 "Missing input Virtual Texture"다. 파라미터가 아닌 노드는 UE처럼 상수를 낸다.
   - 에셋의 종류나 adaptive가 노드와 다르면 오류다. 문구에 두 값을 적는다. 에셋을 고르면 에디터가 노드의 두 속성을 맞춘다.
   - 파라미터 override와 실행 중 교체는 컴파일 때 알 수 없다. 렌더러가 묶을 때 종류를 비교해 다르면 비어 있는 것으로 묶고 Warning을 한 번 남긴다.
-- 형식이 가상 텍스처를 지원하지 않으면(`MaterialTranslationTarget::virtualTexturing` 거짓) 1.2절 21의 상수다.
-- 정점과 compute 단계, 표시만 하는 pass에서도 읽을 수 있다. 이때 화면 미분이 없으므로 `MipLevel` 방식이 아니면 오류다. 지금의 텍스처 규칙과 같다.
+- 형식이 가상 텍스처를 지원하지 않으면(`MaterialTranslationTarget::runtimeVirtualTextures` 거짓) 1.2절 21의 상수다.
+- 정점 단계에서도 읽을 수 있다. 화면 미분이 없으므로 미분을 주지 않은 방식은 level 방식으로 바뀐다(7.6절).
 - 읽기에 쓰는 속성만 layer를 읽는다. 색만 쓰는 노드는 법선 layer를 읽지 않는다. 같은 가상 텍스처를 같은 좌표와 방식으로 읽는 노드들은 페이지 테이블을 한 번만 읽는다.
 
 IR 연산은 넷이다. 피연산자는 연산마다 많아야 넷이라 미분과 페이지 읽기의 결과를 묶어 넘긴다. 세부는 7.6절이다.
@@ -33,7 +33,6 @@ slot k의 이름은 sparse volume texture와 같은 규칙이다.
 | --- | --- |
 | `MaterialTexture<k>` | 페이지 테이블(`Texture2D<uint>`) |
 | `MaterialTexture<k>Layer0`–`2` | 풀의 layer. 종류가 쓰는 만큼만 |
-| `MaterialTexture<k>Layer0Sampler`–`2` | bilinear, clamp. `anisotropic_filtering`을 켜면 비등방 |
 | `MaterialTexture<k>Uniforms` | 아래 상수 블록 |
 
 상수 블록(float4 단위):
@@ -48,15 +47,18 @@ slot k의 이름은 sparse volume texture와 같은 규칙이다.
 
 앞의 셋은 볼륨과 상관없는 부분(`VirtualTextureLookupConstants`)이고 VT2에서 만든다. 나머지는 VT5다.
 
-view 상수에는 피드백 이미지의 칸 크기와 이번 프레임의 자리, trilinear 여부(VTD12)를 더한다. 없는 가상 텍스처는 1×1의 0인 페이지 테이블, 검정 layer, 켜짐 0으로 묶는다.
+layer는 모두 공유 샘플러 `SharedClampSampler`로 읽는다(UE도 공유 샘플러를 쓴다). 그래서 가상 텍스처는 샘플러를 하나도 쓰지 않는다. 풀에는 mip이 하나뿐이라 trilinear와 bilinear가 같다. `anisotropic_filtering`을 끄면 상한이 1이고, 셰이더가 미분에 0을 넣어 비등방을 막는다. 텍스처는 slot마다 1 + layer 수로 센다.
+
+없는 가상 텍스처는 1×1의 0인 페이지 테이블, 검정 layer, 켜짐 0으로 묶는다.
 
 ## 7.3 계산
 
 `Engine/Shaders/Private/VirtualTexture/VirtualTextureCommon.rsh`에 두고, 다른 엔진 셰이더도 같은 함수를 쓴다.
 
 1. UV = ((위치 − 원점)·U축, (위치 − 원점)·V축). 빼기는 Double이고 결과는 float다. 주소 방식은 `Clamp`(페이지 안쪽 반 texel에서 자름)와 `Wrap`이다.
-2. 변화량은 level 0의 texel 단위다: UV 미분 × 타일 수 × 타일 크기. level = 0.5 × log2(변화량²) + 풀의 bias + view의 자동 mip bias(보통 텍스처가 쓰는 `MaterialTextureMipBias`와 같은 값). 비스듬한 면은 짧은 쪽 변화량을 쓰되 비율을 `max_anisotropy`로 자른다. 샘플러가 비등방이 아니어도 그렇다(UE와 같다). 노드가 mip bias나 mip level, 미분을 주면 그것을 쓴다.
-3. noise를 쓰는 view는 (픽셀, 프레임 mod 8)의 noise를 더해 내린다. 아니면 두 level을 읽어 섞는다. 둘째가 비었으면 첫째만 쓴다. 가장 높은 level에서 자른다.
+2. 변화량은 level 0의 texel 단위다: UV 미분 × 타일 수 × 타일 크기. level = 0.5 × log2(변화량²) + 풀의 bias + 노드의 bias. 비스듬한 면은 짧은 쪽 변화량을 쓰되 비율을 `max_anisotropy`로 자른다. 샘플러가 비등방이 아니어도 그렇다(UE와 같다). view의 자동 mip bias는 번역이 미분이나 mip 값에 넣는다(7.6절). 여기서는 다시 더하지 않는다.
+   - level 방식은 미분을 쓰지 않는다. level = 내림(mip 값 + 풀의 bias)이고, noise도 두 level 섞기도 없다. 피드백도 그 level 하나다(UE와 같다).
+3. 미분 방식에서 noise를 쓰는 view는 (픽셀, 프레임 mod 8)의 noise를 더해 내린다. 아니면 두 level을 읽어 섞는다. 둘째가 비었으면 첫째만 쓴다. 가장 높은 level에서 자른다.
 4. 페이지 = UV × 타일 수를 level만큼 내린 것. 페이지 테이블의 그 mip을 읽는다.
 5. 값이 0이면 비었음이고 결과는 1.2절 21의 상수다.
 6. 아니면 항목의 level로 페이지 안의 자리를 다시 구하고 풀의 UV를 만든다. 미분은 그 level의 texel 단위로 바꾼다.
@@ -76,7 +78,9 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 3. **머티리얼의 테이블.** `Material::referencedVirtualTextures`와 `MaterialInstance::layerVirtualTextures`(둘 다 `ObjectRefArray<RuntimeVirtualTexture>`, Hard). 번호 공간은 `MaterialReferenceTables::virtualTextures`다. Material 모듈이 `VirtualTextureTypes`에 의존한다(VTD2).
 4. **override.** `RuntimeVirtualTextureParameterOverride { key; ObjectRef<RuntimeVirtualTexture> value; }`. `MaterialInstance`, `MaterialFunctionInstance`의 `virtualTextureOverrides`가 이 형식이 된다. 저장된 옛 값은 없다(두 노드가 쿠킹된 적이 없다). 함수 인스턴스의 override는 텍스처처럼 머티리얼 테이블에 합친다. 선행 검사의 `virtualTextureOverrides` 두 줄을 지운다.
 5. **해석.** `ResolveMaterialInstanceParameters`가 SVT와 같은 규칙으로 유효 값을 고른다. override의 내용 종류와 adaptive가 파라미터의 기본 에셋과 다르면 그 override를 버리고 Warning을 한 번 남긴다. 번역된 식이 기본 에셋의 배치를 읽기 때문이다. UE는 검사하지 않아 뒤섞인 채널을 읽는다.
-6. **쿠킹.** 참조 동기화, 번호 대조(`MaterialReferencesOutOfSync`), 인스턴스의 override 목록에 넣는다. 에셋 자체의 쿠킹은 VT3에서 끝났다.
+6. **쿠킹.** 참조 동기화, 번호 대조(`MaterialReferencesOutOfSync`), 번호 연결(`MaterialTranslationLinker`), 파라미터 테이블, 쓰는 텍스처 목록(`MaterialUsedTextures`), 따라가는 의존의 타입 목록, 인스턴스의 override 목록에 넣는다. 에셋 자체의 쿠킹은 VT3에서 끝났다.
+7. **에디터.** override의 형식이 바뀌므로 이 단계에서 함께 맞춘다. 인스턴스 편집기의 칸(`MaterialInstanceCell::VirtualTexture`)과 복사와 붙여넣기, 노드의 에셋 칸, 두 번 눌러 Asset Browser에서 보이기, 에셋을 그래프에 놓으면 생기는 노드(`Material.RuntimeVirtualTextureSample`)다. 에셋을 놓거나 고르면 노드의 `materialType`과 `adaptive`를 에셋에 맞춘다(UE와 같다).
+8. **교환.** Unreal 교환이 쓰는 인스턴스 override의 값이 에셋 참조의 모양으로 바뀐다(`ExchangeParameterOverrides`).
 
 ## 7.6 번역(VT5b)
 
@@ -84,9 +88,11 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 
 **종류.** `IrTextureKind::RuntimeVirtualTexture` = 8. 샘플러 출처는 None이다. `TextureSample` 계열, Custom 입력, `TextureProperty`는 sparse volume texture처럼 거부한다. 이 값을 내는 노드 핀은 없다. 두 노드가 속성으로만 받는다.
 
+**번역 대상.** `MaterialTranslationTarget::runtimeVirtualTextures`를 더한다. 셰이더 형식에 `pixelStorage` 기능이 있으면 참이고 `MakeMaterialTranslationTarget`이 정한다. 번역이 읽으면 `MaterialTargetField::RuntimeVirtualTextures`로 기록하고 번역 키에 든다. 스트리밍 가상 텍스처의 `virtualTexturing`은 따로 남고 거짓이다. 하나로 쓰면 가상 샘플러 종류를 고른 보통 텍스처 노드가 모두 선행 오류가 된다. `VirtualTextureFeatureSwitch`는 새 값을 읽는다. 지금 이 스위치가 고르는 것은 런타임 가상 텍스처뿐이다.
+
 **노드 lowering.** 순서와 오류는 UE(`MaterialExpressions.cpp:3324–3720`, `HLSLMaterialTranslator.cpp:8686–8837`)와 같다.
 
-1. 파라미터 노드의 에셋이 null이면 "Missing input Virtual Texture" 오류다. 파라미터가 아닌 노드의 에셋이 null이면 모든 출력이 상수다. 형식이 가상 텍스처를 지원하지 않아도(`virtualTexturing` 거짓) 상수다.
+1. 파라미터 노드의 에셋이 null이면 "Missing input Virtual Texture" 오류다. 파라미터가 아닌 노드의 에셋이 null이면 모든 출력이 상수다. 형식이 가상 텍스처를 지원하지 않거나(`runtimeVirtualTextures` 거짓) UI와 PostProcess처럼 볼륨이 있는 장면을 그리지 않는 도메인이어도 상수다. 도메인 때문이면 쿠킹이 Warning을 한 번 남긴다.
 2. 에셋의 종류나 adaptive가 노드의 속성과 다르면 오류다. "Material type is '<노드>', should be '<에셋>' to match <에셋 이름>", "Adaptive page table is '<노드>', should be '<에셋>' to match <에셋 이름>"이다.
 3. 좌표: `Coordinates`와 `WorldPosition`이 모두 이어졌으면 "Only one of 'Coordinates' and 'WorldPosition' can be used" 오류다. `Coordinates`면 그 값이 UV다. 아니면 `WorldPosition`(이어지지 않았으면 절대 세계 위치)을 `VirtualTextureUv`로 바꾼다. 카메라 기준 위치를 이으면 절대 위치로 옮긴다.
 4. mip 방식:
@@ -99,7 +105,10 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 | `DerivativeUV` | 두 입력 | 0 | 미분 |
 | `DerivativeWorld` | 두 입력을 `VirtualTextureUv`의 방향 방식으로 바꾼 값 | 0 | 미분 |
 
-   미분 방식의 두 입력 가운데 하나라도 없으면 "Derivative MipValueMode requires connected DDX and DDY pins." 오류다. 화면 미분이 없는 단계(정점, compute)는 `Ddx`의 단계 규칙이 이미 막는다.
+   미분 방식의 두 입력 가운데 하나라도 없으면 "Derivative MipValueMode requires connected DDX and DDY pins." 오류다.
+   - 정점 단계에서는 `None`과 `MipBias`를 level 방식으로 바꾼다. mip 값은 입력이고, 없으면 0이다. 미분을 준 방식은 그대로 둔다. 보통 텍스처와 같은 규칙이다(MaterialSystem 6.10절. UE는 미분을 준 방식도 level로 바꾼다).
+   - 광선과 Polyte의 compute는 해석적 미분을 쓰므로 픽셀 단계와 같다.
+   - view의 자동 mip bias: Surface와 DeferredDecal 도메인의 픽셀 단계이고 모바일이 아니면 미분에 `MaterialTextureDerivativeMultiply`를 곱하고, level 방식의 mip 값에는 `MaterialTextureMipBias`를 더한다. 보통 텍스처와 같은 자리와 조건이다. 넣지 않으면 TAA와 업스케일에서 가상 텍스처만 흐리다.
 5. 피드백은 늘 켜져 있고, `MipLevel` 방식이면서 `enableFeedback`을 끈 노드만 끈다(UE와 같다).
 6. 출력마다 그 속성이 읽는 layer만 `VirtualTextureSample`로 읽고 `VirtualTextureUnpack`으로 푼다. 종류에 없는 속성은 연산 없이 상수다. 읽을 속성이 하나도 없으면 페이지 테이블도 읽지 않는다.
 
@@ -110,17 +119,18 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 - `VirtualTextureSample`: 비었으면 읽지 않고 0이다. 섞는 비율이 0이면 첫째만 읽는다. 미분을 직접 주므로(`SampleGrad`) 어느 단계에서나 쓸 수 있다.
 - `VirtualTextureUnpack`: 비었으면 1.2절 21의 상수다. 높이는 자원의 상수로 세계 Z가 된다. 셋째 layer를 함께 읽는 속성은 없으므로 피연산자 넷으로 충분하다. 쓰지 않는 자리에는 0을 넣는다.
 - 넷 모두 텍스처 읽기의 규칙(빈도, 단계, CPU에서 접지 않음)을 따른다. 같은 피연산자와 즉시값은 한 값으로 합쳐진다. 그래서 같은 노드의 여러 출력과, 같은 방식으로 읽는 여러 노드가 페이지 테이블을 한 번만 읽는다. 피드백 여부가 다르면 합치지 않는다.
+- 해석적 미분에서 이웃 자리의 값을 다시 계산할 때 `VirtualTextureLoad`는 피드백 없는 형태로 나온다. 요청은 픽셀 자신의 자리에서 한 번이다. 미분 피연산자는 이웃 자리의 값이 필요 없으므로 `TextureSample`처럼 뺀다.
 
-**HLSL.** 가상 텍스처 slot이 하나라도 있으면 `VirtualTextureMaterial.rsh`를 include하고 `MATERIAL_USES_VIRTUAL_TEXTURE`를 1로 정의한다. 선언하는 이름은 7.2절이다. layer는 종류가 갖는 만큼 선언한다. 셰이더가 읽지 않는 layer는 반영된 결과에 없으므로 묶지 않는다.
+**HLSL.** 가상 텍스처 slot이 하나라도 있으면 `VirtualTextureMaterial.rsh`를 include하고 `MATERIAL_USES_VIRTUAL_TEXTURE`를 1로 정의한다. 선언하는 이름은 7.2절이다. layer는 종류가 갖는 만큼 선언하고 샘플러는 선언하지 않는다. 셰이더가 읽지 않는 layer는 반영된 결과에 없으므로 묶지 않는다.
 
-**산출물.** 산출물의 slot 종류 8, 검증(`ValidateMaterialArtifact`)의 테이블 크기 인자 `virtualTextureCount`, `MaterialTranslationVersion`을 올린다. 머티리얼이 가상 텍스처를 읽는지는 `MaterialShaderTraits::usesVirtualTexture`가 렌더러와 셰이더 타입에 알린다. 형식이 픽셀 단계의 저장 이미지를 지원하지 않으면 1의 상수라 이 값은 거짓이다.
+**산출물.** 산출물의 slot 종류 8, slot의 내용 종류와 adaptive(`MaterialTextureSlot::virtualTextureContent`, `isAdaptive`. 묶을 때의 비교에 쓴다), 검증(`ValidateMaterialArtifact`)의 테이블 크기 인자 `virtualTextureCount`를 더하고 `MaterialTranslationVersion`을 올린다. 머티리얼이 가상 텍스처를 읽는지는 `MaterialShaderTraits::usesVirtualTexture`가 렌더러와 셰이더 타입에 알린다. 형식이 픽셀 단계의 저장 이미지를 지원하지 않으면 1의 상수라 이 값은 거짓이다.
 
 ## 7.7 값을 렌더러로(VT5c)
 
 - `RenderMaterialDesc::virtualTextures`와 `RenderMaterialUpdate`의 같은 목록은 `RenderVirtualTextureId`의 배열이다. 번호 공간은 7.5절 3이다. id는 에셋의 `AssetId`라(VTD18) 만들고 없애는 순서를 맞출 것이 없다. 머티리얼은 가상 텍스처가 없어도 준비된 것이다.
 - 머티리얼 render cache는 파라미터 slot의 유효 값을 이 배열에 적는다. 에셋의 내용이 바뀌어도 머티리얼을 다시 만들지 않는다. 볼륨이 새 값을 보낸다. 종류나 adaptive가 바뀌면 에디터가 그 에셋을 쓰는 머티리얼을 다시 번역한다(텍스처 사실이 바뀔 때와 같은 길).
-- `DynamicMaterialInstance::SetVirtualTextureParameterValue(name, texture)`. 종류가 기본 에셋과 다르면 `InvalidArgument`이고 값은 그대로다. null이면 비어 있는 것으로 읽는다.
-- UI 머티리얼과 Ignis의 굽기 머티리얼은 가상 텍스처를 비어 있는 것으로 묶는다. UI에는 볼륨이 있는 장면이 없고, 굽는 결과가 카메라가 본 페이지에 따라 달라지면 안 된다. 둘 다 쿠킹 때 Warning을 한 번 남긴다.
+- 동적 인스턴스는 보통 텍스처의 길을 따른다. `DynamicMaterialInstance::SetVirtualTexture(slot, reference)`는 테이블의 번호를 받고, `SetVirtualTextureCount`가 테이블 뒤에 붙인 런타임 칸의 수를 알린다. 런타임 칸은 인스턴스를 가진 쪽(머티리얼 render cache의 런타임 머티리얼)이 갖는다. 에셋을 받는 API(UE `SetRuntimeVirtualTextureParameterValue`)는 거기에 있고, 내용의 종류가 기본 에셋과 다르면 `InvalidArgument`이고 값은 그대로다. null이면 비어 있는 것으로 읽는다.
+- Ignis의 굽기는 가상 텍스처를 비어 있는 것으로 계산한다. 굽는 결과가 카메라가 본 페이지에 따라 달라지면 안 된다. 연산 넷의 CPU 값은 "비었음"과 1.2절 21의 상수다. 굽는 머티리얼마다 Warning을 한 번 남긴다.
 
 ## 7.8 묶기와 피드백(VT5d)
 
@@ -133,41 +143,53 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 
 빈 것은 1×1의 0인 페이지 테이블, 검정 layer, 켜짐 0인 블록이다. 엔진이 가진 자원이고 늘 준비되어 있다.
 
+- 한 slot이 묶는 텍스처는 많아야 넷이다. `MaterialTextureBindingsPerSlot`을 4로 올리고, sparse volume texture가 같은 상수로 크기를 정하던 배열은 자기 상수를 쓴다. 이 상수를 쓰는 묶기 배열(base pass, 볼륨 셋, light function, 머티리얼 기록, 후처리, 안개)은 함께 커진다.
+- 셰이더의 자리는 `MaterialPassShaders::virtualTextureSlots`에 둔다. 메시 pass와 render target 그리기의 slot map이 채운다.
+- slot의 종류를 보는 곳은 모두 가상 텍스처를 건너뛰거나 처리한다: `RenderMaterialTable`의 크기, 상수 계산, 준비 판정, 메시 pass의 묶기, 머티리얼 기록, 안개, render target 그리기. 빠뜨리면 가상 텍스처의 번호로 보통 텍스처를 읽는다. 종류마다의 switch로 바꿔 다음 종류를 더할 때 컴파일러가 알리게 한다.
+- 묶은 slot과 빈 것으로 묶은 slot의 수를 통계로 센다. 시험이 이 수를 단언한다. 그렇지 않으면 하나도 묶이지 않아도 화면만 보고는 모를 수 있다.
+
 **언제나 빈 것으로 묶는 pass.** 페이지 그리기(VTD16), render target 그리기, 지형 풀 지도다. 뒤의 둘은 페이지보다 먼저 기록하고 결과를 여러 프레임에 걸쳐 쓴다. 그때 우연히 있던 페이지에 따라 풀의 자리가 달라지면 안 된다. voxel cone tracing과 레이 트레이싱의 준비는 페이지 다음으로 옮겨 보통대로 묶는다. 광선이 만난 면은 피드백을 적지 않는다.
 
-**view 상수.** `ViewConstants`에 float4 하나와 uint4 하나를 더한다.
+**view 상수.** `ViewConstants`의 크기는 늘리지 않는다. OpenGL ES의 compute 상수 상한까지 남은 자리가 거의 없다. noise를 쓰는지는 `viewFlags`의 bit 하나이고, 프레임 번호는 이미 있는 값을 쓴다. 다른 카메라의 view(그림자, 반사 capture)는 bit가 꺼져 두 level을 섞는다. level의 noise는 view의 값이라 깊이 pass와 base pass가 같은 픽셀에서 같은 level을 고른다. 다르면 opacity mask가 두 pass에서 달라져 구멍이 난다.
 
-| 이름 | 내용 |
-| --- | --- |
-| `virtualTextureFeedback`(uint4) | 칸의 크기(0이면 적지 않음), 이번 프레임의 자리 x와 y, 바퀴 번호 |
-| `virtualTextureSampling`(float4) | noise를 쓰면 1, 프레임 mod 8, 이 view의 판 안의 첫 줄, 0 |
-
-그림자, 반사 capture, Radia 카드처럼 다른 카메라의 view는 둘 다 0이다. 두 level을 섞고 적지 않는다. level의 noise는 view의 값이라 깊이 pass와 base pass가 같은 픽셀에서 같은 level을 고른다. 다르면 opacity mask가 두 pass에서 달라져 구멍이 난다.
+**피드백 상수.** 판과 함께 pass의 자원 구조체 `VirtualTextureFeedbackPass`에 둔다: 판(저장 이미지)과 `VirtualTextureFeedbackConstants`의 두 uint4(칸의 크기, 이번 프레임의 자리, 바퀴 번호, view의 첫 줄, 전체 프레임 번호). 피드백 permutation의 셰이더만 이 구조체를 선언한다. 해시에는 전체 프레임 번호가 필요하다. 8로 나눈 나머지를 쓰면 칸의 픽셀 수가 8의 배수라 한 픽셀이 늘 같은 요청을 고른다.
 
 **셰이더.** `VirtualTextureMaterial.rsh`가 정적 변수 하나에 이 픽셀의 상태(noise, 피드백 여부, 요청)를 둔다. `MATERIAL_PASS_FILL_VIEW_FIELDS`가 view 상수와 픽셀 위치로 채운다. 채우지 않는 pass에서는 0이고, 두 level을 섞고 적지 않는 안전한 기본값이다. `VirtualTextureLoad`는 요청을 만나면 하나를 고른다(k번째 요청이 1/k의 확률로 남는다). pass의 픽셀 셰이더는 머티리얼을 계산한 뒤 남은 요청 하나를 판에 적는다(`MaterialVirtualTextureFeedback`).
 
-**적는 pass.** 불투명 base pass(Forward, GBuffer, layer 표면, Polyte, 지형), 물, 데칼(DBuffer와 deferred), 투명이다. `MATERIAL_USES_VIRTUAL_TEXTURE`이고 pass가 `MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK`을 정의할 때만 판을 선언한다. 그래서 가상 텍스처를 읽지 않는 머티리얼의 셰이더는 한 byte도 달라지지 않는다. 판은 pass 파라미터 구조체의 저장 이미지 하나이고 이름으로 묶는다. 이 셰이더에는 픽셀 단계 저장 이미지 기능이 필요하다고 `ShaderTypeDesc::materialFeatures`(VT0b)로 알린다. 판이 없는 view에는 1×1의 판을 묶고 칸의 크기가 0이다.
+**적는 pass.** 불투명 base pass(Forward, GBuffer, layer 표면, Polyte, 지형), 물, 데칼(DBuffer와 deferred), 투명이다. `MATERIAL_USES_VIRTUAL_TEXTURE`이고 pass가 `MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK`을 정의할 때만 판을 선언한다. 그래서 가상 텍스처를 읽지 않는 머티리얼의 셰이더는 한 byte도 달라지지 않는다. 이 셰이더에는 픽셀 단계 저장 이미지 기능이 필요하다고 `ShaderTypeDesc::materialFeatures`(VT0b)로 알린다. 피드백이 없는 permutation을 함께 두고 4.1절의 두 경우에 고른다. 판이 없는 view에는 1×1의 판을 묶고 칸의 크기가 0이다.
 
-**깊이.** 4.4절의 규칙을 다음처럼 구체화한다. 피드백이 없는 permutation은 따로 두지 않는다.
+Radia 카드도 적는다(UE와 같다). 카드의 임시 atlas를 view 하나로 보고 자기 자리를 판에 받는다. 적지 않으면 처음 찍힌 때의 거친 페이지가 카드에 남는다. 카드는 돌아가며 다시 찍히므로 페이지가 온 다음 바퀴에 자세해진다. 반사 capture는 찍는 순간이 한 번이라 적지 않고, 그때 있던 페이지로 읽는다.
+
+덧그림 칸을 고르는 key는 물체의 GPU Scene 행이다. 행이 없는 데칼은 데칼의 번호, 입자는 emitter의 그리기 번호다.
+
+**깊이.** 4.4절의 규칙을 다음처럼 구체화한다.
 
 | 머티리얼 | 이른 깊이 시험 | 적는 칸 |
 | --- | --- | --- |
 | 불투명, 자르지 않음 | 켬. 깊이를 써도 자르는 픽셀이 없어 안전하다 | 불투명 |
 | 자름(masked) | 켬. 깊이는 깊이 pass만 쓴다 | 불투명 |
 | 픽셀 깊이를 고침 | 끔 | 덧그림 |
+| Polyte(자름과 픽셀 깊이 포함) | 켬. 깊이는 이미 정해졌다 | 불투명 |
 | 물: 자르지 않음 / 자름 | 켬 / 끔 | 덧그림 |
 | 데칼, 투명(깊이를 쓰지 않음) | 켬 | 덧그림 |
 
-- 자르면서 가상 텍스처를 읽는 머티리얼이 장면에 있으면 그 장면의 view는 깊이 pass를 반드시 돌리고, 그 머티리얼의 base pass는 깊이를 쓰지 않는다. layer 표면 view의 규칙과 같은 자리다.
+- 자르면서 가상 텍스처를 읽는 머티리얼이 장면에 있으면 그 장면의 view는 깊이 pass를 반드시 돌리고, 그 머티리얼의 base pass는 깊이를 쓰지 않는다. layer 표면 view의 규칙과 같은 자리다. 이 까닭만으로 돌린 깊이 pass는 AO와 가림 컬링을 켤지 정하는 데 쓰지 않는다. 물체가 드나들 때 그 효과가 켜졌다 꺼지기 때문이다.
 - 이른 깊이 시험을 켤 수 없는 것은 가려진 픽셀도 적는다. 불투명 칸에 적으면 뒤에 있는 것이 앞에 보이는 것의 요청을 덮어, 보이는 면이 끝내 자세해지지 않을 수 있다. 덧그림 칸은 넷이고 프레임마다 자리가 흩어지므로 덮어도 다음에 적힌다.
 - wireframe view에서는 잘린 픽셀이 깊이를 남길 수 있다. 선의 픽셀뿐이라 그대로 둔다.
 
 **렌더러의 순서.** 장면의 view들을 준비한 뒤 `PrepareFeedback`을 부르고, view 상수에 `Feedback(view)`의 값을 넣는다. 피드백 판을 쓰는 view는 화면을 그리는 view뿐이다. 판을 만들지 못하면 Error를 한 번 남기고 그 프레임은 적지 않는다.
 
-**시험.** 번역은 golden과 규칙마다의 오류, 묶기는 기록 장치에서 pass의 선언과 상수, 셰이더는 세 형식의 컴파일이다. 픽셀은 VT5e다.
+**시험.** 번역은 golden과 규칙마다의 오류, 묶기는 기록 장치에서 pass의 선언과 상수, 셰이더는 세 형식의 컴파일이다. 픽셀은 VT5e다. 다음은 실수를 놓치기 쉬워 따로 둔다.
+
+- 실제 쿠킹의 길(`MakeMaterialTranslationTarget`)로 번역한 머티리얼의 `usesVirtualTexture`가 참이다. 시험만 켜 주면 제품에서 늘 상수여도 모른다.
+- 장치에 `pixelStores`가 없으면 피드백 없는 셰이더로 그린다. 그리기 수가 0이 아니다.
+- 한 픽셀이 가상 텍스처를 넷 읽을 때 두 바퀴 안에 네 요청이 모두 적힌다(셰이더와 같은 식의 C++ 계산).
+- 해석적 미분을 쓰는 생성 원문에서 피드백이 있는 읽기는 노드마다 하나다.
+
+**확인할 것.** OpenGL ES의 `MAX_COMBINED_SHADER_OUTPUT_RESOURCES`(렌더 타깃과 저장 이미지의 합)를 지금은 검사하지 않는다. 장치의 상한으로 읽어 4.1절의 둘째 경우에 넣는다.
 
 ## 7.9 시험 장면(VT5e)
 
 - `TestContentTerrain`이 아니라 `TestContent`에 둔다. 다른 묶음이 먼저 쓴다. 에셋: 종류 여덟의 `RuntimeVirtualTexture`, 그것에 쓰는 머티리얼과 읽는 머티리얼, 파라미터 인스턴스 하나.
-- Sandbox 장면 `VT`(self-test): 볼륨 하나 안에 색과 법선을 적는 바닥과 그것을 읽는 판을 나란히 둔다. `IsSettled`를 기다린 뒤 두 판의 픽셀을 비교한다(10.2절 "채널"). 이어서 물체를 옮겨 옛 자리가 지워지는지, masked 판의 뒤가 보이는지, 투명 셋을 겹친 뒤의 페이지가 오는지 본다.
+- Sandbox 장면 `VT`(self-test): 볼륨 하나 안에 색과 법선을 적는 바닥과 그것을 읽는 판을 나란히 둔다. `IsSettled`를 기다린 뒤 두 판의 픽셀을 비교한다(10.2절 "채널"). 이어서 물체를 옮겨 옛 자리가 지워지는지, masked 판의 뒤가 보이는지, 투명 셋을 겹친 뒤의 페이지가 오는지 본다. mip 방식 다섯과 `Wrap`, 정점에서 높이를 읽는 판, 종류가 다른 override(부모 값), 두 view도 이 장면에 있다. 묶은 slot의 수와 상주한 페이지의 수를 함께 단언한다.
 - 판 하나는 render target 텍스처가 아니라 실제 백버퍼에서 읽는다. 피드백이 도는 길을 그대로 지난다.

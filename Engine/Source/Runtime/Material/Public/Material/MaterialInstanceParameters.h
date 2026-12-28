@@ -30,13 +30,15 @@ inline constexpr usize MaxMaterialInstanceChain = 64;
 // - textures: parameters와 같은 길이다. Texture 파라미터면 가장 가까운 override 텍스처 또는 표의
 //   texture 번호(주인 텍스처 번호 공간 — ResolveMaterialReferenceTables, 12.10절 MS7a 5항)의
 //   텍스처, SparseVolumeTexture 파라미터면 같은 규칙의 SVT(주인 SVT 번호 공간 — 6.14절 3항),
-//   아니면 null이다. 렌더는 텍스처 slot의 parameter 번호로 이 표를 본다 — parameters[i].texture는
-//   번호 그대로라 override를 담지 않는다. 값이 null인 override는 건너뛴다(UE
-//   IsValidParameterValue). override 텍스처 종류가 slot kind와 맞는지는 렌더가 대조한다(UE
-//   ValidateTextureOverrides — 이 함수는 slot을 모른다).
+//   RuntimeVirtualTexture 파라미터면 같은 규칙의 가상 텍스처다. 가상 텍스처 override는 내용의
+//   종류가 파라미터의 것과 다르면 Warning을 남기고 버린다(VirtualTexture 7.5절). 다른 종류의
+//   파라미터는 null이다. 렌더는 텍스처 slot의 parameter 번호로 이 표를 본다 —
+//   parameters[i].texture는 번호 그대로라 override를 담지 않는다. 값이 null인 override는
+//   건너뛴다(UE IsValidParameterValue). override 텍스처 종류가 slot kind와 맞는지는 렌더가
+//   대조한다(UE ValidateTextureOverrides — 이 함수는 slot을 모른다).
 // - drafts: 주인 표의 기본값 대신 쓸 값이다(머티리얼 에디터가 아직 적용하지 않은 값).
 // 종류가 다른 같은 키 override와 아직 적용하지 않는 종류(TextureCollection·Font·
-// RuntimeVirtualTexture·ParameterCollection)의 override는 Warning을 남기고 기본값을 둔다. 쿠킹
+// ParameterCollection)의 override는 Warning을 남기고 기본값을 둔다. 쿠킹
 // 안 된 패키지에서 static override(값·변형 trait·레이어 스택 —
 // HasMaterialStaticVariantOverrides)를 가진 인스턴스가 주인보다 잎 쪽이면 Warning이다(쿠킹 패키지는
 // 쿠커가 판정했다). 주인 표에 없는 키의 override는 무시한다(UE와 같다). 에셋 Registry 접근 범위
@@ -69,7 +71,8 @@ ROCKS_MATERIAL_API Result<MaterialInstanceResolution> ResolveMaterialInstancePar
 // 내지 않는다.
 // - table: 주인 파라미터 표다(CompareParameterKeys 순·유일). parameters와 겹치면 안 된다.
 // - referenced: table의 texture 번호가 가리키는 번호 공간이다(ResolveMaterialReferenceTables —
-//   Texture는 textures, SparseVolumeTexture는 sparseVolumeTextures).
+//   Texture는 textures, SparseVolumeTexture는 sparseVolumeTextures, RuntimeVirtualTexture는
+//   virtualTextures).
 // - parameters·textures: ResolveMaterialInstanceParameters와 같은 결과다.
 //
 // 사용 예:

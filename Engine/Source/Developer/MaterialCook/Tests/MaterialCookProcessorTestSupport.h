@@ -126,6 +126,8 @@
 #include <TestSupport/Test.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/SparseVolumeTexture.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <ContentHashing/ContentHasher.h>

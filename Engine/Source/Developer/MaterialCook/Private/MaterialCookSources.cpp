@@ -43,6 +43,8 @@
 #include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 
 // 번역 입력 모으기다(Docs/Design/MaterialSystem 12.8절 MS3c).
 namespace rocks {
@@ -156,8 +158,8 @@ Result<AssetId> AssetOfObject(const MaterialCookGatherContext& context,
 MaterialCookSources::MaterialCookSources(Allocator& allocator) noexcept
     : allocator_(&allocator), graphs_(allocator), curves_(allocator), atlases_(allocator),
       ownedCollections_(allocator), aggregates_(allocator), textures_(allocator),
-      sparseVolumeTextures_(allocator), collections_(allocator), references_(allocator),
-      bases_(allocator) {
+      sparseVolumeTextures_(allocator), virtualTextures_(allocator), collections_(allocator),
+      references_(allocator), bases_(allocator) {
 }
 
 MaterialCookSources::~MaterialCookSources() = default;
@@ -170,6 +172,7 @@ void MaterialCookSources::Clear() noexcept {
     aggregates_.Clear();
     textures_.Clear();
     sparseVolumeTextures_.Clear();
+    virtualTextures_.Clear();
     collections_.Clear();
     references_.Clear();
     bases_.Clear();
@@ -259,6 +262,15 @@ Result<void> MaterialCookSources::Gather(const MaterialCookGatherContext& contex
             const material::MaterialSparseVolumeTextureFacts swap = sparseVolumeTextures_[at];
             sparseVolumeTextures_[at] = sparseVolumeTextures_[at - 1];
             sparseVolumeTextures_[at - 1] = swap;
+        }
+    }
+
+    for (usize index = 1; index < virtualTextures_.Size(); ++index) {
+        for (usize at = index;
+             at > 0 && GuidLess(virtualTextures_[at].asset, virtualTextures_[at - 1].asset); --at) {
+            const material::MaterialVirtualTextureFacts swap = virtualTextures_[at];
+            virtualTextures_[at] = virtualTextures_[at - 1];
+            virtualTextures_[at - 1] = swap;
         }
     }
 
@@ -399,6 +411,14 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
 
         reference.object = object.Value();
         return AddSparseVolumeTexture(context, asset, object.Value());
+    case MaterialAssetReferenceRole::VirtualTexture:
+        // 다른 클래스면 테이블에 넣지 않는다(Texture 역할과 같다). 번역이 그 노드에서 진단한다.
+        if (!type.Value().IsA(TypeIdOf<RuntimeVirtualTexture>())) {
+            return Result<void>::Success();
+        }
+
+        reference.object = object.Value();
+        return AddVirtualTexture(context, asset, object.Value());
     case MaterialAssetReferenceRole::PhysicalMaterial:
         // 번역은 내용을 읽지 않는다. 잘못 고른 에셋만 알린다.
         if (!type.Value().IsA(TypeIdOf<PhysicalMaterial>())) {
@@ -624,13 +644,42 @@ MaterialCookSources::CollectFunctionOverrides(const MaterialCookGatherContext& c
             }
         }
 
+        // 가상 텍스처 override도 같은 규칙이다(VirtualTexture 7.5절 4).
+        for (usize at = 0; at < instance.virtualTextureOverrides.Size(); ++at) {
+            const RuntimeVirtualTextureParameterOverride& item =
+                instance.virtualTextureOverrides[at];
+            if (item.value.Handle().IsNull()) {
+                continue;
+            }
+
+            const AssetId texture = PackageOf(registry, context.access, item.value.Handle());
+            if (texture == AssetId{}) {
+                Log::Warning(LogMaterialCook,
+                             "Material function instance {Asset}: the virtual texture override of "
+                             "parameter {Parameter} has no package; it is not applied",
+                             instance.Id(), item.key.parameterId);
+                continue;
+            }
+
+            if (auto added = add(item.key, MaterialParameterType::RuntimeVirtualTexture, nullptr, 0,
+                                 texture.value);
+                !added) {
+                return added;
+            }
+
+            if (auto pushed = pending.TryPushBack(MaterialCookReference{
+                    material::MaterialAssetReferenceRole::VirtualTexture, texture, {}});
+                !pushed) {
+                return pushed;
+            }
+        }
+
         // 아직 적용하지 않는 종류다(조용히 버리지 않는다 — MS6a와 같은 대기 종류).
         const struct {
             usize count;
             StringView kind;
         } pendingKinds[] = {{instance.fontOverrides.Size(), "font"},
                             {instance.textureCollectionOverrides.Size(), "texture collection"},
-                            {instance.virtualTextureOverrides.Size(), "runtime virtual texture"},
                             {instance.collectionOverrides.Size(), "parameter collection"},
                             {instance.staticEnumOverrides.Size(), "static enum"}};
         for (const auto& kind : pendingKinds) {
@@ -1011,6 +1060,20 @@ Result<void> MaterialCookSources::AddSparseVolumeTexture(const MaterialCookGathe
     return sparseVolumeTextures_.TryPushBack(facts);
 }
 
+Result<void> MaterialCookSources::AddVirtualTexture(const MaterialCookGatherContext& context,
+                                                    Guid asset, ObjectHandle object) noexcept {
+    // 참조 닫힘이 (역할, asset)마다 한 번만 부르므로 겹치지 않는다.
+    auto borrow = context.registry->Resolve<RuntimeVirtualTexture>(context.access, object);
+    auto pointer =
+        borrow ? borrow.Value().Get() : Result<RuntimeVirtualTexture*>::Failure(borrow.Error());
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    return virtualTextures_.TryPushBack(
+        material::MaterialVirtualTextureFacts{.asset = asset, .content = pointer.Value()->content});
+}
+
 Result<void> MaterialCookSources::AddBase(const MaterialCookGatherContext& context,
                                           ObjectHandle object) noexcept {
 #if !ROCKS_WITH_EDITOR_DATA
@@ -1109,6 +1172,17 @@ const material::MaterialTextureFacts* MaterialCookSources::FindTexture(Guid asse
 const material::MaterialSparseVolumeTextureFacts*
 MaterialCookSources::FindSparseVolumeTexture(Guid asset) const noexcept {
     for (const material::MaterialSparseVolumeTextureFacts& facts : sparseVolumeTextures_) {
+        if (facts.asset == asset) {
+            return &facts;
+        }
+    }
+
+    return nullptr;
+}
+
+const material::MaterialVirtualTextureFacts*
+MaterialCookSources::FindVirtualTexture(Guid asset) const noexcept {
+    for (const material::MaterialVirtualTextureFacts& facts : virtualTextures_) {
         if (facts.asset == asset) {
             return &facts;
         }

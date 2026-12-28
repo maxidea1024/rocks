@@ -108,8 +108,6 @@ Result<void> CollectUsedPrerequisites(const MaterialInstance& instance,
     const Use uses[] = {
         {!instance.textureCollectionOverrides.IsEmpty(), MaterialPrerequisite::TextureCollection,
          "textureCollectionOverrides"},
-        {!instance.virtualTextureOverrides.IsEmpty(), MaterialPrerequisite::VirtualTexture,
-         "virtualTextureOverrides"},
         {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides"},
         {!instance.physicalMaterialMask.IsNull(), MaterialPrerequisite::PhysicalMaterial,
          "physicalMaterialMask"},
@@ -128,8 +126,6 @@ Result<void> CollectUsedPrerequisites(const MaterialFunctionInstance& instance,
     const Use uses[] = {
         {!instance.textureCollectionOverrides.IsEmpty(), MaterialPrerequisite::TextureCollection,
          "textureCollectionOverrides"},
-        {!instance.virtualTextureOverrides.IsEmpty(), MaterialPrerequisite::VirtualTexture,
-         "virtualTextureOverrides"},
         {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides"},
     };
     return AddUses(out, uses);

@@ -43,6 +43,8 @@
 #include <NodeGraph/NodePropertyWriter.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
 #include <Object/TypeRegistry.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 
 namespace rocks::editor {
 
@@ -59,6 +61,9 @@ using nodegraph::NodePropertyWriter;
 constexpr StringView NodeAssetIdField = "assetId";
 constexpr StringView NodeAssetClassField = "expectedClass";
 constexpr StringView NodeSamplerTypeField = "samplerType";
+// 가상 텍스처가 정하는 노드 필드다.
+constexpr StringView NodeVirtualContentField = "materialType";
+constexpr StringView NodeVirtualAdaptiveField = "adaptive";
 // 텍스처를 받는 입력 핀이다. 이어져 있으면 노드의 텍스처는 쓰이지 않는다.
 constexpr StringView NodeTextureInput = "TextureObject";
 constexpr StringView NodeFunctionInputsField = "inputs";
@@ -108,6 +113,7 @@ constexpr DroppedAssetNode DroppedAssetNodes[] = {
     {MaterialAssetReferenceRole::Function, material::MaterialFunctionCallNodeTypeName},
     {MaterialAssetReferenceRole::Texture, "Material.TextureSample"},
     {MaterialAssetReferenceRole::SparseVolumeTexture, "Material.SparseVolumeTextureSample"},
+    {MaterialAssetReferenceRole::VirtualTexture, "Material.RuntimeVirtualTextureSample"},
     {MaterialAssetReferenceRole::Collection, "Material.ParameterCollectionValue"},
 };
 
@@ -316,6 +322,7 @@ MaterialNodeAssets::FilledReference(const MaterialNodeDefinition* definition) no
         }
 
         if (reference.role == MaterialAssetReferenceRole::Texture ||
+            reference.role == MaterialAssetReferenceRole::VirtualTexture ||
             reference.role == MaterialAssetReferenceRole::Function ||
             reference.role == MaterialAssetReferenceRole::Collection) {
             return &reference;
@@ -447,6 +454,40 @@ Result<bool> MaterialNodeAssets::WriteSamplerType(AssetId texture,
     }
 
     return Result<bool>::Success(true);
+}
+
+Result<bool> MaterialNodeAssets::WriteVirtualTexture(AssetId texture,
+                                                     NodePropertyWriter& writer) noexcept {
+    auto object = OpenAsset(texture);
+    if (!object) {
+        return Result<bool>::Failure(object.Error());
+    }
+
+    ObjectRegistry& registry = sources_.packages.Registry();
+    const ObjectAccessContext access = sources_.packages.Access();
+    auto type = registry.AcquireType(access, object.Value());
+    if (!type) {
+        return Result<bool>::Failure(type.Error());
+    }
+
+    if (!type.Value().IsA(TypeIdOf<RuntimeVirtualTexture>())) {
+        return Result<bool>::Success(false);
+    }
+
+    auto borrow = registry.Resolve<RuntimeVirtualTexture>(access, object.Value());
+    auto pointer =
+        borrow ? borrow.Value().Get() : Result<RuntimeVirtualTexture*>::Failure(borrow.Error());
+    if (!pointer) {
+        return Result<bool>::Failure(pointer.Error());
+    }
+
+    Result<void> written = writer.WriteEnum(NodeVirtualContentField, pointer.Value()->content);
+    if (written) {
+        // 에셋의 adaptive 페이지 테이블은 아직 없다(Docs/Design/VirtualTexture VT8).
+        written = writer.WriteBool(NodeVirtualAdaptiveField, false);
+    }
+
+    return written ? Result<bool>::Success(true) : Result<bool>::Failure(written.Error());
 }
 
 Result<void> MaterialNodeAssets::CollectSamplerFixes(const nodegraph::GraphReadView& view,
@@ -674,6 +715,14 @@ Result<StringView> MaterialNodeAssets::DroppedNodeType(AssetId asset) noexcept {
 Result<bool> MaterialNodeAssets::TakesTexture(Name type, AssetId asset) noexcept {
     const MaterialNodeDefinition* definition = sources_.catalog.Find(type);
     const MaterialAssetReferenceField* reference = TextureReference(definition);
+    if (reference == nullptr) {
+        // 가상 텍스처는 텍스처 메뉴(Use Current Texture)에는 없지만 노드에 놓을 수 있다.
+        const MaterialAssetReferenceField* filled = FilledReference(definition);
+        if (filled != nullptr && filled->role == MaterialAssetReferenceRole::VirtualTexture) {
+            reference = filled;
+        }
+    }
+
     StringView typeName;
     return reference == nullptr || asset.IsNull() ? Result<bool>::Success(false)
                                                   : Fits(*definition, *reference, asset, typeName);
@@ -782,6 +831,8 @@ Result<void> MaterialNodeAssets::FillAsset(const MaterialNodeDefinition& definit
                                            Array<uint8>& properties) noexcept {
     NodePropertyWriter writer(allocator_, definition.propertiesSchema());
     const StringView textureFields[] = {reference.field, NodeSamplerTypeField};
+    const StringView virtualTextureFields[] = {reference.field, NodeVirtualContentField,
+                                               NodeVirtualAdaptiveField};
     const StringView functionFields[] = {reference.field, NodeFunctionInputsField,
                                          NodeFunctionOutputsField};
     const StringView assetFields[] = {reference.field};
@@ -790,6 +841,11 @@ Result<void> MaterialNodeAssets::FillAsset(const MaterialNodeDefinition& definit
         replaced = textureFields;
         if (auto sampled = WriteSamplerType(asset, writer); !sampled) {
             return Result<void>::Failure(sampled.Error());
+        }
+    } else if (reference.role == MaterialAssetReferenceRole::VirtualTexture) {
+        replaced = virtualTextureFields;
+        if (auto described = WriteVirtualTexture(asset, writer); !described) {
+            return Result<void>::Failure(described.Error());
         }
     } else if (reference.role == MaterialAssetReferenceRole::Function) {
         replaced = functionFields;
@@ -842,6 +898,32 @@ Result<void> MaterialNodeAssets::AdjustTexture(const MaterialNodeDefinition& def
     }
 
     const StringView replaced[] = {NodeSamplerTypeField};
+    if (auto copied = CopyOtherFields(allocator_, definition, properties.View(), replaced, writer);
+        !copied) {
+        return copied;
+    }
+
+    return FinishProperties(writer, properties);
+}
+
+Result<void> MaterialNodeAssets::AdjustVirtualTexture(const MaterialNodeDefinition& definition,
+                                                      AssetId texture,
+                                                      Array<uint8>& properties) noexcept {
+    NodePropertyWriter writer(allocator_, definition.propertiesSchema());
+    const auto described = WriteVirtualTexture(texture, writer);
+    if (!described) {
+        Log::Warning(LogEditorMaterial,
+                     "The runtime virtual texture {Asset} could not be read ({Error}); the content "
+                     "of the {Node} node is unchanged",
+                     texture.value, ErrorCodeName(described.Error()), definition.type);
+        return Result<void>::Success();
+    }
+
+    if (!described.Value()) {
+        return Result<void>::Success();
+    }
+
+    const StringView replaced[] = {NodeVirtualContentField, NodeVirtualAdaptiveField};
     if (auto copied = CopyOtherFields(allocator_, definition, properties.View(), replaced, writer);
         !copied) {
         return copied;
@@ -1332,6 +1414,16 @@ Result<void> MaterialNodeAssets::Adjust(GraphNodePropertyChange& change) noexcep
             }
 
             if (auto adjusted = AdjustTexture(*definition, after.Value(), edit.properties);
+                !adjusted) {
+                return adjusted;
+            }
+        } else if (reference->role == MaterialAssetReferenceRole::VirtualTexture) {
+            // 비우면 내용 종류는 그대로다(UE InitVirtualTextureDependentSettings).
+            if (after.Value().IsNull()) {
+                continue;
+            }
+
+            if (auto adjusted = AdjustVirtualTexture(*definition, after.Value(), edit.properties);
                 !adjusted) {
                 return adjusted;
             }

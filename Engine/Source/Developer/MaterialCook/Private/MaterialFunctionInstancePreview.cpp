@@ -13,6 +13,7 @@
 #include <MaterialCook/MaterialInstanceParameter.h>
 #include <MaterialCook/MaterialInstanceParameterList.h>
 #include <MaterialCook/MaterialInstanceParameterWrite.h>
+#include <MaterialSchema/MaterialParameterReference.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks {
@@ -22,7 +23,7 @@ namespace material_function_instance_preview_file {
 
 namespace {
 
-// override 원소가 에셋 객체를 가리키면(텍스처 두 종류) 그 객체다.
+// override 원소가 에셋 객체를 가리키면(텍스처 세 종류) 그 객체다.
 template <typename Item>
 ObjectHandle OverrideObject(const Item& item) noexcept {
     if constexpr (requires { item.value.Handle(); }) {
@@ -208,8 +209,7 @@ private:
             return Result<void>::Failure(read.Error());
         }
 
-        const bool isObject = type == material::MaterialParameterType::Texture ||
-                              type == material::MaterialParameterType::SparseVolumeTexture;
+        const bool isObject = material::HasReferenceValue(type);
         if (isObject && object.IsNull() && !(value.asset == Guid{})) {
             // 같은 파라미터를 텍스처로 덮은 원소가 또 있다. 그 원소가 이긴다.
             return Result<void>::Success();

@@ -168,6 +168,7 @@ Result<bool> Collect(const MaterialCookGatherContext& context,
     input.attributes = attributes;
     input.sources = &sources;
     input.sparseVolumeTextures = sources.SparseVolumeTextures();
+    input.virtualTextures = sources.VirtualTextures();
     input.nodes = context.nodes;
     input.layerWeights = inputs.layerWeights.View();
     if (inputs.overridesLayers) {

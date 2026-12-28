@@ -146,6 +146,7 @@ material::MaterialTranslationInput MaterialTranslationPrepared::InputWithTraits(
     input.layerWeights = LayerWeights();
     input.nodes = &catalog.Nodes();
     input.sparseVolumeTextures = sources_.SparseVolumeTextures();
+    input.virtualTextures = sources_.VirtualTextures();
     return input;
 }
 

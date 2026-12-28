@@ -15,6 +15,9 @@ namespace rocks::material::detail {
 
 namespace {
 
+constexpr MaterialAssetReferenceField VirtualTextureReference[] = {
+    {"virtualTexture", MaterialAssetReferenceRole::VirtualTexture}};
+
 constexpr MaterialPinDefinition RuntimeVirtualTextureSamplePins[] = {
     MaterialInput("Coordinates", MaterialPinType::Numeric, "Coordinates", {},
                   MaterialPinFlags::HideValue),
@@ -55,6 +58,7 @@ constexpr MaterialNodeDefinition VirtualTextureDefinitions[] = {
     MaterialNode("Material.RuntimeVirtualTextureSample")
         .Properties(&GeneratedType<RuntimeVirtualTextureSampleProperties>::Schema)
         .Pins(RuntimeVirtualTextureSamplePins)
+        .AssetReferences(VirtualTextureReference)
         .DynamicPins(&RuntimeVirtualTextureMipPins<RuntimeVirtualTextureSampleProperties>)
         .Menu("Runtime Virtual Texture Sample", "Virtual Texture", "VirtualTexture",
               "Material expression for sampling from a runtime virtual texture.")
@@ -64,6 +68,7 @@ constexpr MaterialNodeDefinition VirtualTextureDefinitions[] = {
         .Properties(&GeneratedType<RuntimeVirtualTextureSampleParameterProperties>::Schema,
                     RuntimeVirtualTextureSampleParameterNonSemantic)
         .Pins(RuntimeVirtualTextureSampleParameterPins)
+        .AssetReferences(VirtualTextureReference)
         .DynamicPins(&RuntimeVirtualTextureMipPins<RuntimeVirtualTextureSampleParameterProperties>)
         .Menu("Runtime Virtual Texture Sample Parameter", "Virtual Texture",
               "VirtualTexture Parameters", "Runtime Virtual Texture Sample Parameter.")

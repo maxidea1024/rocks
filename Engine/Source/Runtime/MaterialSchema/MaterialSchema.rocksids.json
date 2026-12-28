@@ -2995,7 +2995,7 @@
       "name": "rocks::material::RuntimeVirtualTextureSampleParameterProperties::singlePhysicalSpace",
       "id": "c22324d876a94faabc685f0151752859",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -3058,7 +3058,7 @@
       "name": "rocks::material::RuntimeVirtualTextureSampleProperties::singlePhysicalSpace",
       "id": "ae309a2a242a4a5e912ae234a2c9c8c0",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -6264,7 +6264,7 @@
       "name": "rocks::material::RuntimeVirtualTextureMaterialType",
       "id": "c9e1d3177a9d4cd2aaefaebbcccf02e8",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "type",

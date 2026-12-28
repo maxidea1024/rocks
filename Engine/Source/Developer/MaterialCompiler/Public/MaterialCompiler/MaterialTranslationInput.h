@@ -8,6 +8,7 @@
 #include <MaterialCompiler/MaterialLayerOverride.h>
 #include <MaterialCompiler/MaterialSourceProvider.h>
 #include <MaterialCompiler/MaterialSparseVolumeTextureFacts.h>
+#include <MaterialCompiler/MaterialVirtualTextureFacts.h>
 #include <MaterialCompiler/MaterialStaticLayerWeight.h>
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialCompiler/MaterialTextureFacts.h>
@@ -71,6 +72,8 @@ struct MaterialTranslationInput {
     // 머티리얼이 참조하는 sparse volume texture 에셋 사실이다(6.14절 6항 — 없는 asset 참조는
     // "Requires valid SparseVolumeTexture" 오류다).
     Span<const MaterialSparseVolumeTextureFacts> sparseVolumeTextures{};
+    // 런타임 가상 텍스처 사실이다(참조마다 하나 — Docs/Design/VirtualTexture 7.6절).
+    Span<const MaterialVirtualTextureFacts> virtualTextures{};
     // catalog를 만든 노드 스냅숏이다(지형 14.6.1절 — 등록한 모듈 노드의 lowering). null이면 엔진
     // 노드만 번역한다.
     const MaterialNodeSnapshot* nodes = nullptr;
