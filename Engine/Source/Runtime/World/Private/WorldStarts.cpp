@@ -136,18 +136,25 @@ bool World::WaitsToStart(ObjectHandle object) noexcept {
                                           [](Actor& value) noexcept { return value.IsEnabled(); });
     bool enabled = actorEnabled && actorEnabled.Value();
     if (component == nullptr) {
-        return actor->state != ActorState::Playing && (enabled || !actor->startDeferred);
+        return actor->state != ActorState::Playing ? enabled || !actor->startDeferred
+                                                   : enabled && actor->startHeld;
     }
 
     const auto state = ReadComponentState(object);
-    if (!state || state.Value() == ComponentState::Playing ||
-        state.Value() == ComponentState::PendingDestroy) {
+    if (!state || state.Value() == ComponentState::PendingDestroy) {
         return false;
     }
 
-    const auto componentEnabled =
-        With<Component>(object, [](Component& value) noexcept { return value.IsEnabled(); });
+    bool held = false;
+    const auto componentEnabled = With<Component>(object, [&held](Component& value) noexcept {
+        held = value.externalStartHeld_;
+        return value.IsEnabled();
+    });
     enabled = enabled && componentEnabled && componentEnabled.Value();
+    if (state.Value() == ComponentState::Playing) {
+        return enabled && held;
+    }
+
     return enabled || (actor->state != ActorState::Playing && !actor->startDeferred);
 }
 

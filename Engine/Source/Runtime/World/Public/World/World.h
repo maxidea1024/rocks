@@ -2067,8 +2067,9 @@ public:
     bool IsActorStartAnnounced(ObjectHandle actor) const noexcept;
 
     // 아직 시작하지 않은 Actor나 Component가 곧 시작할 것인지다. 꺼진 채 첫 시작 처리를 지난 것은
-    // 켜질 때까지 시작하지 않으므로 거짓이다. Component는 자기나 Actor가 꺼졌으면 꺼진 것이다. 이미
-    // 시작했거나 끝나는 중이거나 이 World에 없는 handle도 거짓이다.
+    // 켜질 때까지 시작하지 않으므로 거짓이다. Component는 자기나 Actor가 꺼졌으면 꺼진 것이다. 외부
+    // 언어의 시작 함수가 멈춰 있는 것(CompleteExternalStart 전)은 켜져 있는 동안 참이다. 이미
+    // 시작했거나 끝나는 중이거나 이 World에 없는 handle은 거짓이다.
     //
     // 사용 예:
     //   // 시작한 뒤에 할 일을 미룬다
