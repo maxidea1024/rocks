@@ -3,14 +3,42 @@
 #include <Core/Guid.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/LocalizationLog.h>
+#include <Localization/TextContractOverride.h>
 
 // Format의 pattern·인자 대조다(Docs/Design/Localization 4.6절). 처리는 pattern의 출처로 나눈다:
 // 코드 문구(intern한 Loc·Invariant, Invariant·FromValue를 pattern으로 쓴 것)는 코드 버그라 계약
-// 위반(Fatal), 데이터(에셋 Localized)는 디자이너의 편집이 에디터를 죽이지 않도록 Error 로그와
-// pattern 그대로다.
+// 위반(Fatal — Release는 Error 로그 뒤 계속, "LZ21b 구현 규칙"), 데이터(에셋 Localized)는
+// 디자이너의 편집이 에디터를 죽이지 않도록 Error 로그와 pattern 그대로다.
+namespace rocks {
+
+namespace {
+
+thread_local constinit TextContractMode textContractMode =
+    IsReleaseBuild ? TextContractMode::Report : TextContractMode::Stop;
+
+} // namespace
+
+ScopedTextContractOverride::ScopedTextContractOverride(TextContractMode mode) noexcept
+    : previous_(textContractMode) {
+    textContractMode = mode;
+}
+
+ScopedTextContractOverride::~ScopedTextContractOverride() noexcept {
+    textContractMode = previous_;
+}
+
+} // namespace rocks
+
 namespace rocks::detail {
 
 namespace {
+
+// 자세한 Error 로그를 이미 남긴 코드 pattern 위반이다. Stop이면 돌아오지 않는다.
+void StopOnTextContract(const char* message) noexcept {
+    if (textContractMode == TextContractMode::Stop) {
+        platform::Fatal(message);
+    }
+}
 
 // pattern을 진단에 적을 이름이다(키·TextId·Invariant).
 void ReportPatternProblem(const TextNode& pattern, StringView problem, StringView name) noexcept {
@@ -34,11 +62,11 @@ bool IsCodePattern(const TextNode& pattern) noexcept {
     return pattern.interned || pattern.kind == TextKind::Invariant;
 }
 
-// 불일치 처리다. 코드 pattern은 Fatal, 데이터 pattern은 false(호출자가 pattern 그대로를 낸다).
+// 불일치 처리다. 코드 pattern은 계약 위반이고, 계속하면 false다(호출자가 pattern 그대로를 낸다).
 bool Mismatch(const TextNode& pattern, StringView problem, StringView name) noexcept {
     ReportPatternProblem(pattern, problem, name);
     if (IsCodePattern(pattern)) {
-        platform::Fatal("Text format arguments do not match the pattern");
+        StopOnTextContract("Text format arguments do not match the pattern");
     }
 
     return false;
@@ -46,15 +74,23 @@ bool Mismatch(const TextNode& pattern, StringView problem, StringView name) noex
 
 } // namespace
 
+void ReportTextContract(const char* message) noexcept {
+    Log::Error(LogLocalization, "{Problem}", message);
+    StopOnTextContract(message);
+}
+
 bool FormatArgumentsMatchPattern(const TextNode& pattern, Span<const TextArgument> arguments,
-                                 Span<const TextArgumentUse> provided) noexcept {
+                                 Span<const TextArgumentUse> provided,
+                                 Span<bool> dropped) noexcept {
     if (pattern.kind != TextKind::Localized && pattern.kind != TextKind::Invariant) {
-        platform::Fatal("Text::Format received a pattern that is not source text");
+        ReportTextContract("Text::Format received a pattern that is not source text");
+        return false;
     }
 
     // 메타데이터 문구(패턴 표지 없는 Localized — 6.2절)는 서식 문법을 따르지 않는다.
     if (pattern.kind == TextKind::Localized && !pattern.patternSyntax) {
-        platform::Fatal("Text::Format received a metadata text as its pattern");
+        ReportTextContract("Text::Format received a metadata text as its pattern");
+        return false;
     }
 
     // 원문의 인자 목록이다. intern한 Loc은 미리 모아 둔 것을, 그 밖은 지금 읽는다.
@@ -72,7 +108,7 @@ bool FormatArgumentsMatchPattern(const TextNode& pattern, Span<const TextArgumen
             (void)where.TryAppendFormat("at byte {}", failure.offset);
             ReportPatternProblem(pattern, TextPatternErrorName(failure.error), where.View());
             if (IsCodePattern(pattern)) {
-                platform::Fatal("Text::Format received a pattern with invalid format syntax");
+                StopOnTextContract("Text::Format received a pattern with invalid format syntax");
             }
 
             return false;
@@ -128,9 +164,17 @@ bool FormatArgumentsMatchPattern(const TextNode& pattern, Span<const TextArgumen
             used = nameAt(index) == arguments[candidate].name;
         }
 
-        if (!used) {
-            return Mismatch(pattern, "unused", arguments[candidate].name);
+        if (used) {
+            continue;
         }
+
+        (void)Mismatch(pattern, "unused", arguments[candidate].name);
+        if (!IsCodePattern(pattern)) {
+            return false;
+        }
+
+        // 계속하는 처리(Release)다. 남는 인자는 문구를 바꾸지 않으므로 빼고 만든다.
+        dropped[candidate] = true;
     }
 
     return true;

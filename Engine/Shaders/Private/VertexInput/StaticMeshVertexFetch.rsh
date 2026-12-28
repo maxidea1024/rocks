@@ -205,10 +205,12 @@ float3 GetVertexInputPreviousLocalPosition(VertexInputAttributes input, GpuScene
     return lerp(SkinApplyPosition(SkinBlendOf(input, true), input.position), cloth.xyz, cloth.w);
 #elif STATIC_MESH_SKINNED
     return SkinApplyPosition(SkinBlendOf(input, true), input.position);
-#elif STATIC_MESH_POLYTE
-    return input.previousPosition;
+#else
+#if STATIC_MESH_POLYTE
+    float3 local = input.previousPosition;
 #else
     float3 local = input.position;
+#endif
 #if STATIC_MESH_CAN_BEND
     if (StaticMeshBends(instance)) {
         local = SplineMeshDeformPoint(LoadSplineMesh(instance, true), local);

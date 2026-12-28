@@ -8,13 +8,15 @@
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <Localization/TextContext.h>
+#include <Localization/TextContractOverride.h>
 #include <Localization/TextKeyView.h>
 #include <Platform/Process.h>
 #include <TestSupport/ProcessProbe.h>
 #include <string.h>
 
-// 계약 위반이 Fatal로 끝나는지 자식 프로세스로 확인한다(Docs/Design/Localization 4.2·4.6절 —
-// 계약 위반은 모든 구성에서 Fatal, Base/Compiler.h 규칙).
+// 계약 위반이 Fatal로 끝나는지 자식 프로세스로 확인한다(Docs/Design/Localization 4.2·4.6절).
+// Text::Format의 계약 위반은 Release에서 Error 로그를 남기고 계속하므로(4.6절 "LZ21b 구현 규칙"),
+// 두 처리를 어느 구성에서나 보도록 처리를 정하고 시나리오를 돈다.
 using namespace rocks;
 
 namespace rocks::test {
@@ -29,6 +31,8 @@ namespace {
 constexpr char FatalProbeMode[] = "localization-text-fatal";
 // probe가 시나리오 이름을 받는 인자 위치다(실행 파일, --process-probe, 모드, 시나리오).
 constexpr int ScenarioArgument = 3;
+// 시나리오 이름 앞에 붙이면 계약 위반을 알리기만 한다(TextContractMode::Report).
+constexpr StringView ReportPrefix = "report:";
 
 // 자식 쪽이다. Fatal이 나면 돌아오지 않는다. 돌아오면 검출이 빠졌다는 뜻이라 0으로 끝내 부모가
 // 실패로 본다.
@@ -38,7 +42,21 @@ int FatalProbe(int argc, const char* const* argv) noexcept {
         return 0;
     }
 
-    const StringView scenario(argv[ScenarioArgument], strlen(argv[ScenarioArgument]));
+    StringView scenario(argv[ScenarioArgument], strlen(argv[ScenarioArgument]));
+    const bool reports = scenario.StartsWith(ReportPrefix, StringComparison::CaseSensitive);
+    if (reports) {
+        scenario = scenario.SliceBytes(ReportPrefix.ByteCount(),
+                                       scenario.ByteCount() - ReportPrefix.ByteCount());
+    }
+
+    if (scenario == "default-contract") {
+        // 구성의 기본 처리다(override 없음).
+        (void)Loc("FatalTest.Default", "{Name}").Format({});
+        return 0;
+    }
+
+    const ScopedTextContractOverride contract(reports ? TextContractMode::Report
+                                                      : TextContractMode::Stop);
     Text pattern = Text::FromValue("{Name}");
     Text value = Text::FromValue("x");
     if (scenario == "from-value-invalid-utf8") {
@@ -91,6 +109,19 @@ int FatalProbe(int argc, const char* const* argv) noexcept {
         // 코드 pattern(FromValue)의 문법 오류는 계약 위반이다(데이터 pattern은 Error와 pattern
         // 그대로).
         (void)Text::Format(Text::FromValue("{Name"), {{"Name", value}});
+    } else if (scenario == "contract-scope-end") {
+        {
+            const ScopedTextContractOverride outer(TextContractMode::Stop);
+            {
+                const ScopedTextContractOverride inner(TextContractMode::Report);
+                (void)Loc("FatalTest.InnerScope", "{Name}").Format({});
+            }
+
+            // 안쪽 범위가 끝나 바깥의 Stop으로 돌아왔으므로 여기서 멈춘다.
+            (void)Loc("FatalTest.OuterScope", "{Name}").Format({});
+        }
+
+        (void)Loc("FatalTest.AfterScope", "{Name}").Format({});
     } else if (scenario == "format-code-missing") {
         (void)Loc("FatalTest.Missing", "{Count} {Name}").Format({{"Count", 1}});
     } else if (scenario == "format-code-unused") {
@@ -212,6 +243,20 @@ void CheckFatal(const char* scenario, const char* message) {
     CHECK(strstr(run.error, message) != nullptr);
 }
 
+// 같은 위반을 알리기만 하면 Error 로그(LogSystem 설치 전이라 표준 오류로 간다)를 남기고 끝까지
+// 간다. scenario는 ReportPrefix가 붙은 이름이다.
+void CheckReported(const char* scenario, const char* message) {
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
+
+    REQUIRE(FatalProbeRegistered);
+    const FatalRun run = RunFatalProbe(scenario);
+    REQUIRE(run.ran);
+    CHECK(!run.abnormal);
+    CHECK(strstr(run.error, message) != nullptr);
+}
+
 } // namespace
 
 TEST(TextFromValueInvalidUtf8IsFatal) {
@@ -234,6 +279,44 @@ TEST(TextFormatCodePatternMismatchesAreFatal) {
     CheckFatal("format-not-source", "Text::Format received a pattern that is not source text");
     CheckFatal("format-case-pattern", "Text::Format received a pattern that is not source text");
     CheckFatal("format-metadata-pattern", "Text::Format received a metadata text as its pattern");
+}
+
+TEST(TextFormatContractViolationsAreReportedInReportMode) {
+    CheckReported("report:format-empty-pattern", "Text::Format received an empty pattern");
+    CheckReported("report:format-too-many",
+                  "Text::Format received more than MaxTextArguments arguments");
+    CheckReported("report:format-bad-name", "Text::Format received an invalid argument name");
+    CheckReported("report:format-duplicate-name",
+                  "Text::Format received a duplicate argument name");
+    CheckReported("report:format-empty-argument", "Text::Format received an empty Text argument");
+    CheckReported("report:format-not-source",
+                  "Text::Format received a pattern that is not source text");
+    CheckReported("report:format-metadata-pattern",
+                  "Text::Format received a metadata text as its pattern");
+    CheckReported("report:format-code-syntax", "Text format arguments do not match");
+    // 코드 문구는 키와 원인을 적는다.
+    CheckReported("report:format-code-missing",
+                  "do not match the source of 'FatalTest.Missing': missing Name");
+    CheckReported("report:format-code-unused",
+                  "do not match the source of 'FatalTest.Unused': unused Extra");
+    CheckReported("report:format-code-kind",
+                  "do not match the source of 'FatalTest.Kind': a number is needed for Count");
+}
+
+// 범위가 끝나면 바깥 처리로 돌아가고, 멈추기 전에 Error 로그가 남는다.
+TEST(TextContractOverrideEndsWithItsScope) {
+    CheckFatal("report:contract-scope-end", "source of 'FatalTest.InnerScope': missing Name");
+    CheckFatal("report:contract-scope-end", "source of 'FatalTest.OuterScope': missing Name");
+}
+
+// override가 없으면 Release만 계속한다.
+TEST(TextContractDefaultFollowsTheConfiguration) {
+    constexpr const char* Message = "source of 'FatalTest.Default': missing Name";
+    if (IsReleaseBuild) {
+        CheckReported("default-contract", Message);
+    } else {
+        CheckFatal("default-contract", Message);
+    }
 }
 
 TEST(LocInvalidUtf8IsFatalOnFirstConversion) {

@@ -130,18 +130,26 @@ Result<void> FailRowName(AssetImportContext& context, ErrorCode error, uint64 po
 }
 
 Result<Name> MakeRowName(NamePool& names, StringView raw, Allocator& allocator) noexcept {
+    // 금지 문자(모두 ASCII) 사이의 구간을 통째로 붙인다(byte 하나씩 붙이면 여러 byte 글자가 잘못된
+    // UTF-8로 거절된다).
     String fixed(allocator);
-    for (usize index = 0; index < raw.ByteCount(); ++index) {
-        bool invalid = false;
-        for (usize check = 0; check < CurveTableInvalidNameCharacters.ByteCount(); ++check) {
-            invalid = invalid || raw.Data()[index] == CurveTableInvalidNameCharacters.Data()[check];
+    usize start = 0;
+    for (usize index = 0; index <= raw.ByteCount(); ++index) {
+        bool split = index == raw.ByteCount();
+        for (usize check = 0; !split && check < CurveTableInvalidNameCharacters.ByteCount();
+             ++check) {
+            split = raw.Data()[index] == CurveTableInvalidNameCharacters.Data()[check];
         }
 
-        if (!invalid) {
-            if (auto appended = fixed.TryAppend(StringView(raw.Data() + index, 1)); !appended) {
-                return Result<Name>::Failure(appended.Error());
-            }
+        if (!split) {
+            continue;
         }
+
+        if (auto appended = fixed.TryAppend(raw.SliceBytes(start, index - start)); !appended) {
+            return Result<Name>::Failure(appended.Error());
+        }
+
+        start = index + 1;
     }
 
     if (fixed.View().IsEmpty()) {
