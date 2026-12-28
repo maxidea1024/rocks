@@ -444,6 +444,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigChainReachProperties::isTargetInSpace",
+      "id": "3047cc5f6eae4f30956a507f4e07cb3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigChainReachProperties::targetKind",
+      "id": "45781500608f4f22be25d23f5a53ec20",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigChainWaveProperties::curve",
+      "id": "f93a95bfec4d4a8a8d705914dd4f25a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigChainWaveProperties::rotationOrder",
+      "id": "42ca1f3440fe47518a80b07fde28e3ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigConstraintProperties::followsX",
       "id": "9acfb915774047458da2b1f1ab1bc379",
       "aliases": [],
@@ -586,6 +614,13 @@
       "kind": "field",
       "name": "rocks::RigFullBodyIkProperties::subIterations",
       "id": "0338956265a0464b817e25cee9881e6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigItemHarmonicsProperties::rotationOrder",
+      "id": "5ed57e19c3044e8ebffd6ca9d6b7d113",
       "aliases": [],
       "retired": false
     },
@@ -780,6 +815,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigSpringIkOverTimeProperties::isPoleInSpace",
+      "id": "b149b91283124d81b8055937ab994746",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSpringIkOverTimeProperties::keepsLengths",
+      "id": "91aeda2db0914d34b52a61ca3e0f9f94",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSpringIkOverTimeProperties::poleKind",
+      "id": "8ae8b5f9239d4946b9195dd81e7ccebd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSpringIkProperties::isPoleInSpace",
+      "id": "bc7a49a01023442b83d8d6a0e7672b02",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSpringIkProperties::iterations",
+      "id": "dc8a34f9edd44a5aad073ee5e1b3a90f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSpringIkProperties::keepsLengths",
+      "id": "eb2bfc998c9849d6b1f1d6a60d2e560f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSpringIkProperties::poleKind",
+      "id": "346f3af0b53d485eaf638f286b1c116e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigTwoBoneIkProperties::allowsStretch",
       "id": "55165c3dc1754efb8f0bc149da77cbd6",
       "aliases": [],
@@ -920,6 +1004,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigChainReachProperties",
+      "id": "2f3ebcd8876e4bb9af041eb7fc09e488",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigChainWaveProperties",
+      "id": "9774f5d28c874e16802dd0bad41fa65a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigClampShape",
       "id": "65e7f62e1f234ccfa07ea127fa63169d",
       "aliases": [],
@@ -1006,6 +1104,13 @@
       "kind": "type",
       "name": "rocks::RigFullBodyIkProperties",
       "id": "b0c7640249844c01b250b692921d6ba3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigItemHarmonicsProperties",
+      "id": "710e5be0ddc24731821c412f6bc99511",
       "aliases": [],
       "retired": false
     },
@@ -1160,6 +1265,20 @@
       "kind": "type",
       "name": "rocks::RigSpaceValueType",
       "id": "01326f49d94146c98da46c3ec9805551",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSpringIkOverTimeProperties",
+      "id": "e372a33aec7f494c9c2d55ec8cd8f5c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSpringIkProperties",
+      "id": "d9110fd857c74384895c6a0ce9d39d92",
       "aliases": [],
       "retired": false
     },

@@ -76,6 +76,12 @@ Span<const RigNodeType> ChainShapeNodes() noexcept;
 Span<const RigNodeType> CurveChainNodes() noexcept;
 // 몸 전체를 여러 목표로 끌기다.
 Span<const RigNodeType> FullBodyNodes() noexcept;
+// 물결과 기울이기다.
+Span<const RigNodeType> HarmonicsNodes() noexcept;
+// 마디마다의 진자다.
+Span<const RigNodeType> PendulumNodes() noexcept;
+// 양끝을 붙든 스프링이다.
+Span<const RigNodeType> SpringNodes() noexcept;
 // 화면에 그리고 적기다.
 Span<const RigNodeType> DebugNodes() noexcept;
 

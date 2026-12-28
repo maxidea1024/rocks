@@ -77,6 +77,11 @@ double EaseRatio(RigEaseType type, double value) noexcept {
     }
 }
 
+double EaseBetween(RigEaseType type, double minimum, double maximum, double ratio) noexcept {
+    const double value = math::Lerp(minimum, maximum, ratio);
+    return type == RigEaseType::Linear ? value : EaseRatio(type, value);
+}
+
 bool ReadEase(RigNodeContext& context, const RigValueView& value, RigEaseType& out) noexcept {
     const int32 type = value.Get<int32>();
     if (type < 0 || type >= static_cast<int32>(RigEaseTypeCount)) {

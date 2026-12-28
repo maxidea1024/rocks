@@ -33,11 +33,17 @@ TEST(RigNodeCoverage_EveryNodeAndTypeHasACase) {
         }
 
         for (const Span<const StringView> tested :
-             {ArrayModelNodes(), ElementTransformNodeTests(), ControlNodeTests(), ParentNodeTests(),
-              SearchNodeTests(), MetadataNodeTests(), BuildNodeTests(), PoseNodeTests(),
-              TimeNodeTests(), RandomNodeTests(), DebugNodeTests(), ConstraintNodeTests(),
-              AimNodeTests(), TwoBoneNodeTests(), ChainNodeTests(), FullBodyNodeTests(),
-              ChainShapeNodeTests(), CurveChainNodeTests(), ListTransformNodeTests()}) {
+             {ArrayModelNodes(),        ElementTransformNodeTests(),
+              ControlNodeTests(),       ParentNodeTests(),
+              SearchNodeTests(),        MetadataNodeTests(),
+              BuildNodeTests(),         PoseNodeTests(),
+              TimeNodeTests(),          RandomNodeTests(),
+              DebugNodeTests(),         ConstraintNodeTests(),
+              AimNodeTests(),           TwoBoneNodeTests(),
+              ChainNodeTests(),         FullBodyNodeTests(),
+              ChainShapeNodeTests(),    CurveChainNodeTests(),
+              ListTransformNodeTests(), HarmonicsNodeTests(),
+              PendulumNodeTests(),      SpringNodeTests()}) {
             for (const StringView each : tested) {
                 if (each == key) {
                     return true;

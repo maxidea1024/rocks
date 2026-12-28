@@ -5,6 +5,7 @@
 #include "RigNumbers.h"
 #include "RigSpatialMath.h"
 
+#include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 
 namespace rocks::rig_nodes {
@@ -96,6 +97,15 @@ bool FindChain(RigNodeContext& context, Span<const RigElementRef> items,
     }
 
     return isValid;
+}
+
+uint64 OwnerOf(Span<const RigElementRef> items) noexcept {
+    uint64 owner = items.Size();
+    for (const RigElementRef& item : items) {
+        owner = HashCombine(owner, Hash<RigElementKey>{}(item.key));
+    }
+
+    return owner;
 }
 
 double RestLength(const RigHierarchy& hierarchy, uint32 from, uint32 to) noexcept {

@@ -50,6 +50,19 @@ bool ReadWeight(RigNodeContext& context, const RigValueView& value, double& out)
     return weight > NearlyZeroNumber;
 }
 
+bool ReadWeightOrZero(RigNodeContext& context, const RigValueView& value, double& out) noexcept {
+    if (!math::IsFinite(value.Get<double>())) {
+        context.Fail(RigNodeError::NotFinite);
+        return false;
+    }
+
+    if (!ReadWeight(context, value, out)) {
+        out = 0.0;
+    }
+
+    return true;
+}
+
 Transform3d ReadElement(const RigHierarchy& hierarchy, uint32 element, RigSpace space,
                         RigPoseKind pose) noexcept {
     const bool isPlaced = pose == RigPoseKind::Initial && space == RigSpace::Local;

@@ -2,6 +2,7 @@
 #include "RigEase.h"
 #include "RigElementAccess.h"
 #include "RigElementWriter.h"
+#include "RigListTurn.h"
 #include "RigNodeTable.h"
 #include "RigNumbers.h"
 #include "RigPropertyFields.h"
@@ -53,11 +54,6 @@ struct RotationStop {
     double ratio = 0.0;
     usize item = 0;
 };
-
-// count개를 고르게 놓을 때 index의 비율이다. 하나뿐이면 0이다.
-double EvenRatio(usize index, usize count) noexcept {
-    return count > 1 ? static_cast<double>(index) / static_cast<double>(count - 1) : 0.0;
-}
 
 // 회전과 비율을 비율의 차례로 놓는다. 같은 비율이면 배열에서 뒤의 것만 남긴다. 남은 수이고, 0이면
 // 오류를 알렸다.
@@ -141,28 +137,12 @@ void ExecuteDistribute(RigExecutionContext& context, const void*, Inputs inputs,
         return;
     }
 
-    const RigElementWriter writer(context, RigSpace::Local, RigPoseKind::Current,
-                                  ReadChildMotion(inputs[5]));
     usize next = 0;
-    usize used = 0;
-    for (usize item = 0; item < count; ++item) {
-        const Quatd turn = RotationAt(stops.Left(stopCount), EvenRatio(item, count), ease, next);
-        const uint32 element = FindPlacedElement(context, items[item]);
-        if (element == RigHierarchy::NoElement) {
-            continue;
-        }
-
-        const Transform3d before = writer.Read(element);
-        Transform3d target = before;
-        target.rotation = before.rotation * turn;
-        if (NormalizeTarget(context, element, target)) {
-            writes[used++] =
-                RigTransformWrite{weight < 1.0 ? BlendTransforms(before, target, weight) : target,
-                                  Rotator<double>(), element, static_cast<uint32>(item), 0};
-        }
-    }
-
-    WriteAll(context.Hierarchy(), writer, writes.Left(used));
+    TurnItems(context, items, weight, ReadChildMotion(inputs[5]), writes,
+              [&](usize item, Quatd& turn) noexcept {
+                  turn = RotationAt(stops.Left(stopCount), EvenRatio(item, count), ease, next);
+                  return true;
+              });
 }
 
 Result<void> ReadSettings(RigSettingsReader& reader, RigModifyTransformsProperties& out) noexcept {

@@ -33,6 +33,10 @@ inline RigChildMotion ReadChildMotion(const RigValueView& movesChildren) noexcep
 // 알렸다. 1에 아주 가까우면 1이다.
 bool ReadWeight(RigNodeContext& context, const RigValueView& value, double& out) noexcept;
 
+// 가중이 0이어도 기억을 이어 가는 노드가 읽는다. 할 일이 없는 가중이면 out이 0이다. 거짓이면
+// NotFinite를 알렸다.
+bool ReadWeightOrZero(RigNodeContext& context, const RigValueView& value, double& out) noexcept;
+
 // 노드가 보이는 변환이다. 컨트롤의 Initial에서 local은 값 × 오프셋이다. 그 밖에는 계층의 것이다.
 Transform3d ReadElement(const RigHierarchy& hierarchy, uint32 element, RigSpace space,
                         RigPoseKind pose) noexcept;

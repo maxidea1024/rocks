@@ -346,6 +346,9 @@ Result<void> RegisterBuiltInRigNodes(RigNodeRegistry& registry) noexcept {
         rig_nodes::ChainShapeNodes(),
         rig_nodes::CurveChainNodes(),
         rig_nodes::FullBodyNodes(),
+        rig_nodes::HarmonicsNodes(),
+        rig_nodes::PendulumNodes(),
+        rig_nodes::SpringNodes(),
         rig_nodes::DebugNodes(),
     };
 

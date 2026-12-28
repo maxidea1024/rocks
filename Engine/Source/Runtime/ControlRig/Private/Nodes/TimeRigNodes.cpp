@@ -1,18 +1,15 @@
 #include "BuiltInRigNodes.h"
+#include "RigCurveSettings.h"
 #include "RigEase.h"
 #include "RigNodeTable.h"
 #include "RigNumbers.h"
 
-#include <Base/NumericLimits.h>
 #include <ControlRig/RigCurveProperties.generated.h>
 #include <ControlRig/RigCurveProperties.h>
 #include <ControlRig/RigEaseType.generated.h>
 #include <ControlRig/RigEaseType.h>
 #include <ControlRig/RigSettingsReader.h>
 #include <Core/Math/MathUtility.h>
-#include <Core/Optional.h>
-#include <Curves/CurveTypes.generated.h>
-#include <NodeGraph/NodePropertyReader.h>
 
 // 시간과, 시간에 따라 변하는 값의 모양을 정하는 노드다(Docs/Design/ControlRig 10.8절).
 namespace rocks::rig_nodes {
@@ -49,144 +46,8 @@ void EvaluateEase(RigNodeContext& context, const void*, Inputs inputs, Outputs o
     }
 }
 
-// 곡선의 키는 프로그램의 메모리에 있다. 설정에는 소멸자가 없어 TangentCurve를 둘 수 없다.
-struct CurveSettings {
-    // 손상된 파일이 메모리를 모두 차지하지 않게 한다.
-    static constexpr usize MaxKeys = 65536;
-
-    Span<const TangentCurveKey> keys;
-    Optional<float> defaultValue;
-    CurveExtrapolation preExtrapolation = CurveExtrapolation::Constant;
-    CurveExtrapolation postExtrapolation = CurveExtrapolation::Constant;
-};
-
-// count개의 값이 있는 열거형 필드다.
-template <typename E>
-Result<void> ReadEnum(nodegraph::NodePropertyReader& properties, StringView field, int64 count,
-                      E& out) noexcept {
-    auto value = properties.ReadInteger(field, static_cast<int64>(out));
-    if (!value) {
-        return Result<void>::Failure(value.Error());
-    }
-
-    if (value.Value() < 0 || value.Value() >= count) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    out = static_cast<E>(value.Value());
-    return Result<void>::Success();
-}
-
-Result<void> ReadKey(nodegraph::NodePropertyReader& properties, TangentCurveKey& out) noexcept {
-    struct Number {
-        StringView field;
-        float& value;
-    };
-
-    const Number numbers[] = {
-        {"time", out.time},
-        {"value", out.value},
-        {"arriveTangent", out.arriveTangent},
-        {"arriveTangentWeight", out.arriveTangentWeight},
-        {"leaveTangent", out.leaveTangent},
-        {"leaveTangentWeight", out.leaveTangentWeight},
-    };
-    for (const Number& number : numbers) {
-        auto read = properties.ReadFloat(number.field, number.value);
-        if (!read) {
-            return Result<void>::Failure(read.Error());
-        }
-
-        if (!math::IsFinite(read.Value())) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        number.value = read.Value();
-    }
-
-    // tangentMode는 편집할 때 접선을 정하는 데만 쓴다.
-    auto interp = ReadEnum(properties, "interp", 3, out.interp);
-    return interp ? ReadEnum(properties, "tangentWeight", 4, out.tangentWeight) : Move(interp);
-}
-
-Result<void> ReadKeys(RigSettingsReader& reader, nodegraph::NodePropertyReader& curve,
-                      Span<const TangentCurveKey>& out) noexcept {
-    auto items = curve.OpenStructArray("keys_", GeneratedType<TangentCurveKey>::Schema());
-    if (!items) {
-        return Result<void>::Failure(items.Error());
-    }
-
-    const usize count = items.Value().Count();
-    if (count > CurveSettings::MaxKeys) {
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
-    }
-
-    auto keys = reader.NewArray<TangentCurveKey>(count);
-    if (!keys) {
-        return Result<void>::Failure(keys.Error());
-    }
-
-    for (usize index = 0; index < count; ++index) {
-        auto item = items.Value().Element(index);
-        auto read =
-            item ? ReadKey(item.Value(), keys.Value()[index]) : Result<void>::Failure(item.Error());
-        if (!read) {
-            return read;
-        }
-
-        // 곡선의 검사(TangentCurve::Validate)를 거치지 않으므로 여기서 본다.
-        if (index != 0 && keys.Value()[index - 1].time > keys.Value()[index].time) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-    }
-
-    out = keys.Value();
-    return Result<void>::Success();
-}
-
-Result<void> ReadCurveSettings(RigSettingsReader& reader, CurveSettings& out) noexcept {
-    auto field = reader.Properties().Find("curve");
-    if (!field) {
-        return Result<void>::Failure(field.Error());
-    }
-
-    if (!field.Value().HasValue()) {
-        // 적지 않은 속성은 RigCurveProperties의 처음 값인 직선이다. 키를 모두 지운 곡선은 적힌다.
-        auto keys = reader.NewArray<TangentCurveKey>(2);
-        if (!keys) {
-            return Result<void>::Failure(keys.Error());
-        }
-
-        keys.Value()[1].time = 1.0f;
-        keys.Value()[1].value = 1.0f;
-        out.keys = keys.Value();
-        return Result<void>::Success();
-    }
-
-    auto curve = reader.Properties().OpenStruct("curve", GeneratedType<TangentCurve>::Schema());
-    if (!curve) {
-        return Result<void>::Failure(curve.Error());
-    }
-
-    auto defaultValue = curve.Value().ReadOptionalFloat("defaultValue");
-    if (!defaultValue) {
-        return Result<void>::Failure(defaultValue.Error());
-    }
-
-    out.defaultValue = defaultValue.Value();
-    if (out.defaultValue.HasValue() && !math::IsFinite(*out.defaultValue)) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    if (auto read = ReadEnum(curve.Value(), "preExtrapolation", 5, out.preExtrapolation); !read) {
-        return read;
-    }
-
-    if (auto read = ReadEnum(curve.Value(), "postExtrapolation", 5, out.postExtrapolation); !read) {
-        return read;
-    }
-
-    return ReadKeys(reader, curve.Value(), out.keys);
+Result<void> ReadCurve(RigSettingsReader& reader, RigCurveSettings& out) noexcept {
+    return ReadRigCurve(reader, "curve", out);
 }
 
 void EvaluateCurve(RigNodeContext& context, const void* settings, Inputs inputs,
@@ -197,13 +58,8 @@ void EvaluateCurve(RigNodeContext& context, const void* settings, Inputs inputs,
         return;
     }
 
-    // 곡선은 float로 계산한다.
-    constexpr double Limit = static_cast<double>(NumericLimits<float>::Max());
-    const auto& curve = *static_cast<const CurveSettings*>(settings);
-    const float result = EvaluateTangentCurveKeys(
-        curve.defaultValue, curve.preExtrapolation, curve.postExtrapolation, curve.keys,
-        static_cast<float>(math::Clamp(value, -Limit, Limit)));
-    WriteNumber(context, static_cast<double>(result), false, outputs[0]);
+    WriteNumber(context, static_cast<const RigCurveSettings*>(settings)->Evaluate(value), false,
+                outputs[0]);
 }
 
 constexpr StringView Category = "Time";
@@ -220,7 +76,7 @@ constexpr RigNodeType Nodes[] = {
              "Easing Curve Smooth Bounce Elastic Interpolate",
              "Changes how a value moves from 0 to 1, for example slowly at the start and the end. "
              "Values outside 0 to 1 are clamped."),
-    WithSettings<CurveSettings, &ReadCurveSettings>(WithProperties(
+    WithSettings<RigCurveSettings, &ReadCurve>(WithProperties(
         PureNode("Rig.EvaluateCurve", "Evaluate Curve", "Math|Interpolation", CurvePins,
                  &EvaluateCurve, "Float Rich Curve Remap Graph Easing",
                  "Returns the height of the curve at Value. The curve is stored in the node. "
