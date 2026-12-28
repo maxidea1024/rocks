@@ -37,6 +37,7 @@ struct MaterialInstanceRows {
     usize unknownOverrides = 0;
     // 그래프가 profile을 쓴다(MaterialInstanceGraphFacts).
     bool usesSubsurfaceProfile = false;
+    bool usesSpecularProfile = false;
     bool usesToonProfile = false;
 };
 

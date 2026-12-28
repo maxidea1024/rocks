@@ -255,12 +255,24 @@ struct MaterialInstanceBench {
     }
 
     bool WriteTexture(NodePropertyWriter& out, uint64 texture) noexcept {
+        return WriteAsset(out, "texture", texture);
+    }
+
+    // 에셋 id 하나를 노드 속성 field에 쓴다.
+    bool WriteAsset(NodePropertyWriter& out, StringView field, uint64 asset) noexcept {
         const TypeSchema& schema = GeneratedType<material::MaterialAssetReference>::Schema();
         NodePropertyWriter reference(env.allocator, schema);
-        auto bytes = reference.WriteGuid("assetId", FixedId(texture).value)
+        auto bytes = reference.WriteGuid("assetId", FixedId(asset).value)
                          ? reference.Finish()
                          : Result<Array<uint8>>::Failure(ErrorCode::InvalidArgument);
-        return bytes && out.WriteRecord("texture", schema, bytes.Value().View());
+        return bytes && out.WriteRecord(field, schema, bytes.Value().View());
+    }
+
+    // 이미 그래프가 있는 머티리얼을 고친다.
+    template <class Body>
+    bool WithMaterial(uint64 id, Body&& body) noexcept {
+        return WithBorrow<Material>(set->Registry(), RepresentativeOf(*set, id),
+                                    static_cast<Body&&>(body));
     }
 
     template <class Body>

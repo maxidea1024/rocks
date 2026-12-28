@@ -18,6 +18,8 @@
 #include <Material/Material.h>
 #include <Material/MaterialFunctionBase.generated.h>
 #include <Material/MaterialFunctionBase.h>
+#include <Material/SpecularProfile.generated.h>
+#include <Material/SpecularProfile.h>
 #include <Material/MaterialPreviewSettings.generated.h>
 #include <Material/MaterialPreviewSettings.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
@@ -144,10 +146,13 @@ TEST(MaterialReferenceCell_InstanceTypes) {
         }
     }
 
-    CHECK(count == 10);
+    CHECK(count == 11);
     const Optional<TypeId> function = MaterialReferenceType(
         FieldId(GeneratedType<editor::MaterialInstanceObject>::Schema(), "functionParent"));
     CHECK(function && function.Value() == GeneratedType<MaterialFunctionBase>::Id());
+    const Optional<TypeId> profile = MaterialReferenceType(
+        FieldId(GeneratedType<editor::MaterialInstanceObject>::Schema(), "specularProfile"));
+    CHECK(profile && profile.Value() == GeneratedType<SpecularProfile>::Id());
     const Optional<TypeId> curve = MaterialReferenceType(
         FieldId(GeneratedType<editor::MaterialParameterObject>::Schema(), "curve"));
     CHECK(curve && curve.Value() == GeneratedType<ColorCurveAsset>::Id());

@@ -19,9 +19,10 @@ struct MaterialInstanceGraphFacts {
     Array<AssetId> assets;
     // 그래프가 읽는 사용자 scene texture의 이름이다(User Scene Texture 노드 — 이름 순, 중복 없음).
     Array<Name> sceneTextures;
-    // 그래프가 SubsurfaceProfile이나 ToonProfile 에셋을 읽는다(부르는 함수와 레이어까지 — 저장된
-    // 참조 표가 아니라 지금 그래프).
+    // 그래프가 SubsurfaceProfile, SpecularProfile, ToonProfile 에셋을 읽는다(부르는 함수와
+    // 레이어까지 — 저장된 참조 표가 아니라 지금 그래프).
     bool usesSubsurfaceProfile = false;
+    bool usesSpecularProfile = false;
     bool usesToonProfile = false;
 };
 

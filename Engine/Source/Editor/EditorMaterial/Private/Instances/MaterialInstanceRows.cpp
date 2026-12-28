@@ -433,6 +433,7 @@ Result<void> ListRows(EditorPackageSet& packages, const MaterialCookCatalog& cat
 
     out.unknownOverrides = unknown.Value();
     out.usesSubsurfaceProfile = facts.usesSubsurfaceProfile;
+    out.usesSpecularProfile = facts.usesSpecularProfile;
     out.usesToonProfile = facts.usesToonProfile;
     if (auto added = AppendParameterRows(packages, parameters, out); !added) {
         return added;
@@ -532,12 +533,14 @@ Result<void> ListMaterialInstanceRows(EditorPackageSet& packages,
     out.assets.Clear();
     out.unknownOverrides = 0;
     out.usesSubsurfaceProfile = false;
+    out.usesSpecularProfile = false;
     out.usesToonProfile = false;
     auto listed = ListRows(packages, catalog, instance, applied, function, out);
     if (!listed) {
         out.rows.Clear();
         out.unknownOverrides = 0;
         out.usesSubsurfaceProfile = false;
+        out.usesSpecularProfile = false;
         out.usesToonProfile = false;
     }
 
