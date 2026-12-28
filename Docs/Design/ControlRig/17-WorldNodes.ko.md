@@ -135,7 +135,7 @@ UE의 profile로 묻는 구는 반지름의 기본이 0이다. 옮길 때(CTR13)
 
 ## 17.7 애니메이션 속성(CTR9b)
 
-UE의 `Get/Set Animation Attribute`는 클립에 든 값(본마다 이름이 있는 정수, 실수, 글, 벡터, 회전, 변환)을 그래프에서 읽고 쓴다. 우리 클립과 pose에는 그런 값이 없다. 클립의 트랙, 표본, 섞기, 가져오기를 [애니메이션 런타임](../AnimationRuntime/README.ko.md)에 먼저 만든다. 다른 쓰임(속성으로 정하는 root motion)도 같은 것을 기다린다.
+UE의 `Get/Set Animation Attribute`는 클립에 든 값(본마다 이름이 있는 정수, 실수, 글, 벡터, 회전, 변환)을 그래프에서 읽고 쓴다. 우리 클립과 pose에는 그런 값이 없다. 클립의 트랙, 표본, 섞기, 가져오기를 [애니메이션 런타임 10장](../AnimationRuntime/10-Attributes.ko.md)의 AR7로 먼저 만든다. 노드의 규칙은 그 10.7절에 있다. 다른 쓰임(속성으로 정하는 root motion)도 같은 것을 기다린다.
 
 ## 17.8 시험
 
