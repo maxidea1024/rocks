@@ -179,6 +179,13 @@ RenderMeshCard TerrainCardOf(const RadiaTerrain& terrain, const Vec3d& scale,
     return card;
 }
 
+// 지형이 카드를 받을 만큼 큰가다. 넓히기 전의 크기로 잰다: margin만으로 상한을 넘기는 작은 지형은
+// 받지 않는다.
+bool IsTerrainLargeEnough(const RadiaTerrain& terrain, const Vec3d& scale,
+                          double minArea) noexcept {
+    return IsCardLargeEnough(ScaledCardExtent(TerrainCardOf(terrain, scale, 0.0), scale), minArea);
+}
+
 RadiaCaptureBudget BudgetOf(const RadiaSettings& settings, uint32 captures,
                             uint32 capturePages) noexcept {
     RadiaCaptureBudget budget;
@@ -555,9 +562,7 @@ Result<void> RadiaScene::UpdateTerrain(uint32 index, const RadiaTerrain& terrain
     // 놓지 못할 지형을 프레임마다 다시 고르지 않는다.
     group.placeable =
         HasPerpendicularAxes(terrain.localToWorld, scale) &&
-        IsCardLargeEnough(
-            ScaledCardExtent(TerrainCardOf(terrain, scale, settings.terrainMargin), scale),
-            MinCardArea(settings.minCardSize, group.emissive));
+        IsTerrainLargeEnough(terrain, scale, MinCardArea(settings.minCardSize, group.emissive));
     if (group.meshCards == NoRadiaMeshCards) {
         return Result<void>::Success();
     }
@@ -825,8 +830,10 @@ Result<void> RadiaScene::PlaceMeshCards(uint32 groupIndex, const RenderScene& sc
     Span<const RenderMeshCard> sources;
     if (HasPerpendicularAxes(localToWorld, scale)) {
         if (terrain != nullptr) {
-            terrainCard = TerrainCardOf(*terrain, scale, input.settings.terrainMargin);
-            sources = Span<const RenderMeshCard>(&terrainCard, 1);
+            if (IsTerrainLargeEnough(*terrain, scale, minArea)) {
+                terrainCard = TerrainCardOf(*terrain, scale, input.settings.terrainMargin);
+                sources = Span<const RenderMeshCard>(&terrainCard, 1);
+            }
         } else if (set != nullptr) {
             sources = set->cards.View();
         }

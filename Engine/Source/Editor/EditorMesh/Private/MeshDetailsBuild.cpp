@@ -339,6 +339,7 @@ void MeshDetailsLayout::SyncLodSettings() noexcept {
     }
 
     SyncSettings(PolyteTarget);
+    SyncDisplacement();
     SyncApplyButtons();
 }
 

@@ -169,6 +169,18 @@ struct HeterogeneousVolumeVoxelGrid {
         return topResolution.x <= 0 || topResolution.y <= 0 || topResolution.z <= 0;
     }
 
+    // 볼륨과 만들기 view가 없는 빈 격자로 되돌린다. 설정(options)과 잡아 둔 메모리는 그대로다.
+    // view 결과는 프레임마다 다시 쓰므로, 격자를 만들지 않는 프레임에도 부른다.
+    void Clear() noexcept {
+        volumes.Clear();
+        views.Clear();
+        origin = Vec3d(0.0, 0.0, 0.0);
+        boundsMin = Vec3d(0.0, 0.0, 0.0);
+        boundsMax = Vec3d(0.0, 0.0, 0.0);
+        minimumVoxelSize = 0.0f;
+        topResolution = IntVec3(0, 0, 0);
+    }
+
     // top 칸 수 N이다(빈 격자 0).
     uint64 TopCellCount() const noexcept {
         return IsEmpty()

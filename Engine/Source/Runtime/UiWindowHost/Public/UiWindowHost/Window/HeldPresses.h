@@ -8,7 +8,7 @@ namespace rocks::ui {
 // 뗌만으로 메뉴를 열거나 항목을 실행하는 요소가 있다. 정지가 끝난 뒤에 온 뗌도 마찬가지다.
 //
 //   if (presses.Take(event)) { ... }       // 누름이면 기억하고, 기억한 누름의 뗌이면 지운다
-class HeldPresses final {
+class ROCKS_UIWINDOWHOST_API HeldPresses final {
 public:
     // 누름 event를 기억한다. 누름이 아니면 아무 일도 하지 않는다.
     void Add(const input::InputEvent& event) noexcept;

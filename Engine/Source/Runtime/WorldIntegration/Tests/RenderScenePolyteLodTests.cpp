@@ -354,6 +354,7 @@ TEST(WorldIntegration_PolyteLodRemembersTheBlockingMaterial) {
 }
 
 // 런타임 머티리얼은 부모가 막으면 막는다. 막은 것을 잡으므로 다른 LOD를 그리는 동안에도 남는다.
+// 런타임 머티리얼은 부모의 새 판이 나왔다는 알림(listedMaterials)을 받아 다시 읽는다.
 TEST(WorldIntegration_PolyteLodRemembersARuntimeMaterial) {
     PolyteRig rig;
     runtime_material_test_support::ParentMaterial parent(rig.allocator);
@@ -367,9 +368,11 @@ TEST(WorldIntegration_PolyteLodRemembersARuntimeMaterial) {
     }));
     CHECK(rig.Settles(FarLod, 0));
     rig.resources.Ensure(NearMaterial).polyte = PolyteMaterialSupport::Unsupported;
+    rig.resources.listedMaterials[0] = NearMaterial;
     CHECK(rig.Settles(FarLod, FarLod));
     CHECK(rig.scene->RuntimeMaterials().Find(made) != nullptr);
     rig.resources.Ensure(NearMaterial).polyte = PolyteMaterialSupport::Opaque;
+    rig.resources.listedMaterials[0] = NearMaterial;
     CHECK(rig.Settles(FarLod, 0));
 }
 

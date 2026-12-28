@@ -57,6 +57,7 @@ class CheckBox;
 class ComboButton;
 class EditableTextBox;
 class Element;
+class MenuAnchor;
 class MessageDialog;
 class NumericEntryBox;
 class StackPanel;
@@ -77,6 +78,7 @@ class EditCommands;
 class EditDocument;
 class MeshLodImport;
 enum class MeshLodImportMode : uint8;
+class InspectorAssetEntryBox;
 class InspectorObjectEntryBox;
 
 // 메시 편집기 창의 Details 상태다(Docs/Design/MeshEditor 8.2절 — UE FPersonaMeshDetails·
@@ -300,8 +302,44 @@ public:
     bool StageSkeletalReduction(uint32 lod, const SkeletalMeshReductionSettings& value) noexcept;
     // Polyte 칸이 보일 값이다. 스킨 메시면 null이다.
     const VirtualGeometrySettings* FindPolyte() const noexcept;
+    // Polyte 설정이나 높이 그림 목록을 모았는지다(함께 적용한다).
     bool IsPolyteStaged() const noexcept;
     bool StagePolyte(const VirtualGeometrySettings& value) noexcept;
+
+    // 높이 그림 하나의 값이다(StaticMesh::displacementMaps의 원소 — 번호가 머티리얼 슬롯이다).
+    struct DisplacementEntry {
+        // 손상된 에셋의 NaN도 바뀌지 않았으면 같다고 본다.
+        bool operator==(const DisplacementEntry& other) const noexcept;
+
+        // 텍스처의 에셋 id다. 적용할 때 연다.
+        AssetId texture{};
+        // id를 알 수 없는 참조다(texture가 비었을 때만 있고, 고치지 않는 한 그대로 쓴다).
+        ObjectHandle unknown{};
+        float magnitude = 0.0f;
+        float center = 0.0f;
+    };
+
+    // 고칠 수 있는 높이 그림 수의 상한이다. 넘는 메시는 기본 필드 행으로 보인다.
+    static constexpr usize MaxDisplacementMaps = 128;
+
+    // Displacement Maps 묶음이 보일 목록이다(모은 목록, 없으면 메시의 것 — 스킨 메시는 빈다,
+    // MeshDetailsDisplacement.cpp, 18.7절 7). 유효한 동안은 FindBuild와 같다.
+    Span<const DisplacementEntry> FindDisplacementMaps() const noexcept;
+    bool AreDisplacementMapsStaged() const noexcept {
+        return displacementStaged_;
+    }
+
+    // 목록을 maps로 모은다(메시 값과 같으면 모은 것을 지운다). 텍스처는 열지 않는다. 거짓이면
+    // 그대로다: 스킨 메시·읽기 전용 문서·상한을 넘는 수·유한하지 않은 값·할당 실패(모두 Warning).
+    bool StageDisplacementMaps(Span<const DisplacementEntry> maps) noexcept;
+    // 원소 하나를 고친 목록을 모은다. 없는 번호면 Warning이다. 더하기는 끝에, 끼워 넣기는 index
+    // 앞에 빈 원소를, 복제는 index 바로 뒤에 같은 원소를 둔다.
+    void AddDisplacementMap() noexcept;
+    void InsertDisplacementMap(uint32 index) noexcept;
+    void DuplicateDisplacementMap(uint32 index) noexcept;
+    void RemoveDisplacementMap(uint32 index) noexcept;
+    void ClearDisplacementMaps() noexcept;
+
     // Number of LODs 칸이 보일 수다(모은 수, 없으면 메시의 LOD 수).
     uint32 ShownLodCount() const noexcept;
     bool IsLodCountStaged() const noexcept;
@@ -510,7 +548,8 @@ private:
     // 메시의 지금 모양이다.
     struct Shape {
         explicit Shape(Allocator& allocator) noexcept
-            : used(allocator), overlay(allocator), lods(allocator), cloths(allocator) {
+            : used(allocator), overlay(allocator), lods(allocator), cloths(allocator),
+              displacement(allocator) {
         }
 
         // 행 구성이 같은지다(다르면 다시 짓는다 — 섹션 머티리얼은 행 검색 글이라 본다). 슬롯 사용·
@@ -533,6 +572,8 @@ private:
         Array<LodState> lods;
         // 메시의 천이다(정적 메시는 빈다).
         Array<ClothState> cloths;
+        // 정적 메시의 높이 그림이다.
+        Array<DisplacementEntry> displacement;
     };
 
     // Highlight·Isolate 체크가 가리키는 섹션이나 슬롯이다(slot이면 lod는 쓰지 않는다).
@@ -644,6 +685,35 @@ private:
         bool built = false;
     };
 
+    // 높이 그림 하나의 살아 있는 요소다.
+    struct DisplacementWidgets {
+        WeakPtr<InspectorAssetEntryBox> texture;
+        // Magnitude, Center 차례다(DisplacementNumber).
+        WeakPtr<ui::NumericEntryBox> numbers[2];
+        WeakPtr<ui::MenuAnchor> menu;
+        // 마지막으로 맞춘 값이다.
+        DisplacementEntry shown{};
+    };
+
+    // Displacement Maps 묶음의 살아 있는 요소다.
+    struct DisplacementListWidgets {
+        explicit DisplacementListWidgets(Allocator& allocator) noexcept : maps(allocator) {
+        }
+
+        void Reset() noexcept {
+            built = false;
+            add = {};
+            clear = {};
+            maps.Clear();
+        }
+
+        // 묶음을 지었는지다(거짓이면 기본 필드 행이거나 다시 짓기를 기다린다).
+        bool built = false;
+        WeakPtr<ui::Button> add;
+        WeakPtr<ui::Button> clear;
+        Array<DisplacementWidgets> maps;
+    };
+
     // LOD 범주 머리의 살아 있는 글이다.
     struct HeaderWidgets {
         WeakPtr<ui::TextLabel> triangles;
@@ -679,6 +749,66 @@ private:
                                    uint32 lod) noexcept;
     // Polyte Settings 범주다(정적 메시). 행 자리가 모자라면 Warning 뒤 기본 필드 행이 남는다.
     Result<void> AddPolyteCategory(InspectorLayoutBuilder& layout, usize& rowsLeft) noexcept;
+
+    // ---- 높이 그림(MeshDetailsDisplacement.cpp — 18.7절 7) ----
+
+    // 높이 그림의 수 필드다.
+    enum class DisplacementNumber : uint8 {
+        Magnitude,
+        Center,
+    };
+    // 높이 그림 메뉴의 동작이다.
+    using DisplacementAction = void (MeshDetailsLayout::*)(uint32);
+
+    // Polyte 행이 켜지는지다: 문서를 고칠 수 있고 모은 enabled가 참이다.
+    bool CanEditPolyte() const noexcept;
+    // 두 목록의 값이 모두 같은지다.
+    static bool AreDisplacementMapsEqual(Span<const DisplacementEntry> left,
+                                         Span<const DisplacementEntry> right) noexcept;
+    // 메시 mesh의 높이 그림을 out에 읽는다(텍스처는 handle로만 적는다 — Borrow 동안 부른다). 오류:
+    // 할당 실패.
+    static Result<void> CopyDisplacementMaps(const StaticMesh& mesh,
+                                             Array<DisplacementEntry>& out) noexcept;
+    // maps의 handle을 에셋 id로 바꾼다. 모르는 참조는 handle로 남는다(Borrow 밖에서 부른다).
+    void IdentifyDisplacementTextures(Array<DisplacementEntry>& maps) const noexcept;
+    // maps의 텍스처를 out에 연다(빈 텍스처는 빈 handle). 오류: 에셋 문맥 없음 NotReady, 텍스처가
+    // 아님 TypeMismatch, 패키지 열기·할당의 오류.
+    Result<void> OpenDisplacementTextures(Span<const DisplacementEntry> maps,
+                                          Array<ObjectHandle>& out) const noexcept;
+    // 메시에 maps를 쓴다(textures는 OpenDisplacementTextures가 채운 것 — 바꿨으면 참).
+    Result<bool> WriteDisplacementMaps(StaticMesh& mesh, Span<const DisplacementEntry> maps,
+                                       Span<const ObjectHandle> textures) const noexcept;
+    // 묶음이 쓰는 사용자 정의 행 수다.
+    usize DisplacementRowCount() const noexcept;
+    Result<void> AddDisplacementGroups(InspectorLayoutBuilder& layout,
+                                       StringView category) noexcept;
+    Result<void> AddDisplacementGroup(InspectorLayoutBuilder& layout, StringView category,
+                                      uint32 index) noexcept;
+    Result<SharedPtr<ui::Element>> MakeDisplacementHeader(Allocator& allocator) noexcept;
+    Result<SharedPtr<ui::Element>> MakeDisplacementElementHeader(Allocator& allocator,
+                                                                 uint32 index) noexcept;
+    Result<SharedPtr<ui::Element>> MakeDisplacementMenu(ui::MenuAnchor& anchor, uint32 generation,
+                                                        uint32 index) noexcept;
+    Result<SharedPtr<ui::Element>> MakeDisplacementTexture(Allocator& allocator,
+                                                           uint32 index) noexcept;
+    Result<SharedPtr<ui::Element>> MakeDisplacementNumber(Allocator& allocator, uint32 index,
+                                                          DisplacementNumber number) noexcept;
+    // 지금 행 구성의 원소인지다. 거짓이면 앞 판의 칸이다.
+    bool IsDisplacementCurrent(uint32 generation, uint32 index) const noexcept;
+    // 메뉴 항목이 원소 index에 action을 한다.
+    Delegate<void()> DisplacementEdit(uint32 generation, uint32 index,
+                                      DisplacementAction action) noexcept;
+    // 원소를 더 둘 수 있고 고칠 수 있는지다.
+    bool CanAddDisplacementMap() const noexcept;
+    void CommitDisplacementTexture(uint32 generation, uint32 index, AssetId texture) noexcept;
+    // box가 살아 있는 칸이 아니면 모으지 않는다.
+    void CommitDisplacementNumber(uint32 generation, uint32 index, DisplacementNumber number,
+                                  const WeakPtr<ui::NumericEntryBox>& box, double value) noexcept;
+    // 모은 목록만 지운다.
+    void ClearStagedDisplacement() noexcept;
+    // 살아 있는 요소를 지금 목록에 맞춘다. 원소 수가 달라졌으면 다시 짓는다.
+    void SyncDisplacement() noexcept;
+
     Result<SharedPtr<ui::Element>> MakeSettingCell(Allocator& allocator, uint32 target,
                                                    usize row) noexcept;
     Result<SharedPtr<ui::Element>> MakeSettingCheck(Allocator& allocator, uint32 target,
@@ -694,9 +824,20 @@ private:
     // 콤보의 index번 항목을 모은다(값에 맞춘 고름이면 아무 일도 없다).
     void CommitSettingChoice(uint32 target, usize row, int32 index) noexcept;
     void CommitLodCount(const WeakPtr<ui::NumericEntryBox>& box, double value) noexcept;
-    // 새 모양 next와 어긋난 모은 값을 버린다(9.6절 5·18.5절 2 — shape_를 바꾸기 전에 부른다). 지금
-    // 적용하는 갈래는 조용히 버린다.
-    void DropStaleSettings(const Shape& next) noexcept;
+    // 이 화면이 방금 슬롯에 한 일이다. 모은 높이 그림은 슬롯 번호로 짝지으므로, 모르는 까닭으로
+    // 슬롯 수가 바뀌면 버린다.
+    struct SlotEdit {
+        // 슬롯을 끝에 더했거나 removed를 지웠다.
+        bool known = false;
+        Optional<uint32> removed{};
+    };
+    // before에서 next로 바뀌어 어긋난 모은 값을 버린다(9.6절 5·18.5절 2). 지운 슬롯이 있으면
+    // before의 높이 그림도 맞춘다.
+    void DropStaleSettings(Shape& before, const Shape& next, const SlotEdit& slots) noexcept;
+    // 메시를 다시 읽어 모은 값, 행, 칸을 맞춘다.
+    void ReadMesh(const SlotEdit& slots) noexcept;
+    // 지운 슬롯의 높이 그림을 모은 목록과 앞 모양의 목록 stored에서 지운다.
+    void DropRemovedSlot(uint32 slot, Array<DisplacementEntry>& stored) noexcept;
     // LOD 머리의 글이다(보일 수가 없으면 빈 글).
     Text HeaderTrianglesText(uint32 lod) const noexcept;
     Text HeaderVerticesText(uint32 lod) const noexcept;
@@ -943,6 +1084,8 @@ private:
     bool ApplySkeletalChanges() noexcept;
     // 모은 LOD 설정을 쓴 뒤에 모두 지운다(Polyte 설정은 남긴다).
     void ClearStagedLods() noexcept;
+    // 모은 Polyte 설정과 높이 그림을 지운다.
+    void ClearStagedPolyte() noexcept;
     // LOD Settings 범주에 LOD Import, Number of LODs, Apply Changes, LOD Settings, Minimum LOD 행을
     // 더한다. 행 자리가 모자라면 Warning 뒤 빠진다.
     Result<void> AddSkeletalLodSettings(InspectorLayoutBuilder& layout, usize& rowsLeft) noexcept;
@@ -1140,19 +1283,26 @@ private:
     // LOD마다 축소 묶음 요소다(Customize가 모양대로 잡는다).
     Array<SettingWidgets> reductionWidgets_;
     SettingWidgets polyteWidgets_{};
+    DisplacementListWidgets displacementWidgets_;
     Array<HeaderWidgets> headerWidgets_;
     // 모은 빌드 설정이다(LOD마다 많아야 하나, 순서 없음).
     Array<StagedBuild> stagedBuilds_;
     // 모은 축소·Polyte 설정이다(target마다 많아야 하나, 순서 없음).
     Array<StagedSettings> stagedSettings_;
     Optional<StagedCount> stagedLodCount_;
+    // 모은 높이 그림이다. displacementStaged_가 참일 때만 쓴다(빈 목록도 모은 값이다).
+    Array<DisplacementEntry> stagedDisplacement_;
+    bool displacementStaged_ = false;
     // Number of LODs 칸에 마지막으로 맞춘 수다.
     uint32 shownLodCount_ = 0;
     // 미리보기가 그리는 쿠킹 결과다(SetBuiltLods).
     Array<BuiltLod> builtLods_;
     BuiltLodsCurrent builtLodsCurrent_{};
-    // ApplyChanges가 쓰는 동안의 갈래다(이 갈래의 모은 값은 Warning 없이 버린다).
-    Optional<ApplyScope> applying_;
+    // 이 화면이 쓰는 동안 참이다. 그동안 오는 문서 알림은 다 쓴 뒤에 한 번에 처리한다. 쓰다
+    // 실패하면 반쯤 쓴 메시의 알림이 먼저 오므로, 그때 읽으면 되돌아올 값과 견줘 모은 값을 잃는다.
+    bool writing_ = false;
+    // 쓰는 동안 화면을 다시 지었으면 쓰기 전의 모양이다. 다 쓴 뒤 모은 값을 이것과 견준다.
+    Optional<Shape> beforeWrite_;
     // 고른 LOD를 가진 창의 미리보기 값이다.
     MeshPreviewState* preview_ = nullptr;
     DelegateHandle previewChanged_{};

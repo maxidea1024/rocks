@@ -111,7 +111,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
 7. **슬롯 지우기.**
    - 조건: 슬롯을 쓰는 섹션이 없고 모든 LOD 원본을 읽었을 때만 된다(아니면 단추가 꺼져 있다 — PCH 2088행).
    - 경고: 상태 객체에서 처음 지울 때 한 번 묻는다. `MessageDialog` OkCancel, 글은 "WARNING - Deleting a material slot can break the game play blueprint or the game play code. All indexes after the delete slot will change"다. Cancel이면 아무것도 하지 않는다.
-   - 쓰기: 슬롯을 지우고 섹션 번호를 고친다(8.5절 `ShiftSlotIndicesAfterRemove`). 지운 슬롯 뒤를 쓰던 섹션은 지운 뒤에도 같은 슬롯을 쓴다. 고칠 필드는 `materialSlots`·`sectionInfo`이고, 스킨 메시는 `sourceLods`(`lodMaterialMap`)도 고친다.
+   - 쓰기: 슬롯을 지우고 섹션 번호를 고친다(8.5절 `ShiftSlotIndicesAfterRemove`). 지운 슬롯 뒤를 쓰던 섹션은 지운 뒤에도 같은 슬롯을 쓴다. 고칠 필드는 `materialSlots`·`sectionInfo`이고, 스킨 메시는 `sourceLods`(`lodMaterialMap`), 정적 메시는 `displacementMaps`(18.7절 7)도 고친다.
    - UE 스킨 메시(P 5400–5418행 — 지운 번호보다 큰 슬롯을 쓰는 섹션마다 `LODMaterialMap`에 줄인 번호를 써 넣음)와 같은 결과다(8.8절 4).
 8. **머티리얼 바꾸기**(UE SM 10170행 `UStaticMesh::SetMaterial`과 P 5052행 — 규칙이 같다):
    - `material`을 새 값으로 쓴다.

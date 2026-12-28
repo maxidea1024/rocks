@@ -17,7 +17,7 @@ inline constexpr uint32 VolumeLightmapMaxBricksPerAxis = 256;
 // 쌓은 텍스처(RGBA8Unorm)는 z로 벽돌 층 일곱을 쌓고 그 뒤에 합친 색인을 둔다. ambient 텍스처의
 // 크기는 층 하나와 같다. 벽돌 자리 s는 x, y, z 순으로 놓인다. 색인 구역은 칸을 x, y, z 순으로 펴서
 // 텍스처의 가로, 세로, z 순으로 담는다.
-struct VolumeLightmapLayout {
+struct ROCKS_RENDERER_API VolumeLightmapLayout {
     // 벽돌 한 변의 칸 수다(테두리 제외). 0이면 배치가 없다.
     uint32 brickSize = 0;
     // 축마다의 벽돌 수다.
