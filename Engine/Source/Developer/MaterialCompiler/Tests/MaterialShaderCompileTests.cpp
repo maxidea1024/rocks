@@ -361,7 +361,8 @@ public:
     // Custom sink를 더해 목록을 모두 잇고 결과를 AO(픽셀) 또는 WPO(정점)에 낸다.
     // pixelPin은 픽셀 단계의 값을 받을 출력 핀이다.
     Guid Connect(GraphFixture& fixture, StringView code, bool vertex,
-                 StringView pixelPin = StringView("AmbientOcclusion")) const noexcept {
+                 StringView pixelPin = StringView("AmbientOcclusion"),
+                 Guid pixelNode = OutputNodeId) const noexcept {
         CustomHlslProperties properties(fixture.env.allocator);
         (void)properties.code.TryAssign(code);
         (void)properties.description.TryAssign("Sink");
@@ -381,7 +382,7 @@ public:
             fixture.Connect(items_[index].node, items_[index].pin, sink, name.View());
         }
 
-        fixture.Connect(sink, "Result", OutputNodeId,
+        fixture.Connect(sink, "Result", vertex ? OutputNodeId : pixelNode,
                         vertex ? StringView("WorldPositionOffset") : pixelPin);
         return sink;
     }
@@ -1296,17 +1297,19 @@ bool BuildTargetQuad(GraphFixture& fixture, StringView code, Guid& sink, bool& h
 
     (void)outputs.Add(fixture, fixture.Add("Material.TextureCoordinate"), "Result",
                       MaterialPinType::Float2);
+    // Surface 핀을 이으면 출력 노드의 표면 핀은 쓰이지 않는다.
+    Guid surface = OutputNodeId;
     if (recipe.thinTranslucent) {
         SurfaceFromShadingModelProperties properties;
         properties.shadingModelOverride = ShadingModelPreset::ThinTranslucent;
-        const Guid preset = fixture.Add("Material.SurfaceFromShadingModel", env.Save(properties));
-        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        surface = fixture.Add("Material.SurfaceFromShadingModel", env.Save(properties));
+        fixture.Connect(surface, "Result", OutputNodeId, "Surface");
     }
 
     // 이 pass가 내보내는 값에 이어야 컴파일러가 읽기를 지우지 않는다.
-    sink = outputs.Connect(fixture, code, recipe.vertex, StringView("EmissiveColor"));
+    sink = outputs.Connect(fixture, code, recipe.vertex, StringView("EmissiveColor"), surface);
     if (recipe.opacity && !recipe.vertex) {
-        fixture.Connect(sink, "Result", OutputNodeId, "Opacity");
+        fixture.Connect(sink, "Result", surface, "Opacity");
     }
 
     hasSink = true;
