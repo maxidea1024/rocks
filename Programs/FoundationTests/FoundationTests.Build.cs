@@ -276,7 +276,8 @@ public abstract class TestsModule : ModuleRules
         // The asset editing tests open test asset packages in an editor package set (Docs/Design/RocksStrata section 19.10).
         // The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md section 16.39 PA1f3c3) includes the prefab and product hook headers.
         // The Tryout Sparks test (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.93 f-D1) starts the script game service and checks the world service.
-        ["EditorBackend"] = ["ObjectSerialization", "ReflectionTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ContentHashing", "Prefab", "PrefabEditor", "ProductAssetHooks", "ScriptGame", "ScriptWorld"],
+        // The Sparks button press test compiles a script class with the compiler and presses its button (section 18.6).
+        ["EditorBackend"] = ["ObjectSerialization", "ReflectionTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ContentHashing", "Prefab", "PrefabEditor", "ProductAssetHooks", "ScriptGame", "ScriptWorld", "SparksCompiler"],
         // The sound preview tests save sound packages in an editor asset session (EditorBackend/Tests/EditorAssetSessionTestSupport.h —
         // Docs/Design/AudioSystem section 3.60.5).
         ["EditorAudio"] = ["AssetTestFixtures", "ConfigTestFixtures"],
@@ -351,7 +352,8 @@ public abstract class TestsModule : ModuleRules
         // (section 41.3) open levels with the EditorBackend level session test support. The component catalog tests list the mesh component
         // types (WorldIntegration, section 47.6.1). The asset cell thumbnail tests fill raster images through the thumbnail test support
         // (section 52.6).
-        ["Inspector"] = ["WorldTestFixtures", "AssetTestFixtures", "Curves", "WorldIntegration", "RasterCodec"],
+        // The editor button tests press the button fixture classes (section 29.8, ST6d).
+        ["Inspector"] = ["WorldTestFixtures", "AssetTestFixtures", "Curves", "WorldIntegration", "RasterCodec", "ReflectionTestFixtures"],
         // The placement catalog tests list the world, gameplay and navigation actor types and the world fixture placement actors
         // (Docs/Design/RocksStrata section 36.4); the level viewport panel tests open a level in the editor asset session scene
         // (EditorBackend/Tests/EditorAssetSessionTestSupport.h — Docs/Design/RocksStrata section 37.12). The Shapes placement tests
@@ -673,7 +675,7 @@ public abstract class TestsModule : ModuleRules
         // The EnginePlume runtime data and World subsystem tests convert and run the hand assembled system (PlumeTestFixtures — section 8.22.11);
         // the PU7a renderer tests make mesh renderers and static meshes with the asset test rig (AssetTestFixtures, ContentHashing —
         // Docs/Design/Plume/10-Renderers/10.14-Pu7RibbonMeshLight.ko.md section 10.14.9).
-        ["EnginePlume"] = ["PlumeTestFixtures", "AssetTestFixtures", "ContentHashing"],
+        ["EnginePlume"] = ["PlumeTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing"],
         // The Plume schema tests write node property records (Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md section 6.11.6); the PU8a
         // port tests use the shared fixture ports and save graph owners with the asset test rig (Docs/Design/Plume/09-DataPorts/
         // 09.7-Pu8aPortFoundation.ko.md section 9.7.7).

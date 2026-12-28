@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Transactions/Transaction.h>
 #include <Object/ObjectHandle.h>
@@ -36,6 +37,16 @@ public:
         return IsEmpty() ? ObjectHandle{} : target_->object;
     }
 
+    // 뜬 때 그 객체의 패키지를 고칠 수 없었는지다(PackageDirtyState::readOnly — 패키지를 모르면
+    // 거짓이다).
+    bool IsReadOnly() const noexcept {
+        return readOnly_;
+    }
+
+    // 뜬 필드 field를 버린다(없으면 아무것도 하지 않는다). 남은 필드가 없으면 빈다. 바뀐 필드만
+    // 기록하려는 쪽(TransactionHistory::RecordCaptured)이 부른다.
+    void DropField(const Guid& field) noexcept;
+
 private:
     friend class TransactionHistory;
 
@@ -43,6 +54,7 @@ private:
     // 뜬 때의 패키지 저장 상태다. 패키지를 모르면(추적기 없음·패키지 없는 객체) 거짓이다.
     TransactionPackage package_{};
     bool hasPackage_ = false;
+    bool readOnly_ = false;
 };
 
 } // namespace rocks::editor

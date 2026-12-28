@@ -2,8 +2,8 @@
 #include <SparksCompiler/Lexer.h>
 #include <SparksCompiler/SyntaxTree.h>
 
-// 공식 formatter다(Docs/Design/SparksTools.ko.md 8절): 단위(토큰·문자열·주석)를 원문 순서로 걸으며
-// 단위 사이의 줄바꿈·빈 줄·들여쓰기·공백만 정한다.
+// 공식 formatter다(Docs/Design/SparksTools/04-Formatter.ko.md 8절): 단위(토큰·문자열·주석)를 원문
+// 순서로 걸으며 단위 사이의 줄바꿈·빈 줄·들여쓰기·공백만 정한다.
 namespace rocks::sparks {
 
 namespace {

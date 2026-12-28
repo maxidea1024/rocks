@@ -137,6 +137,7 @@ internal static partial class MetaTests
         RegisterNetSpecifiers(context);
         RegisterBindUsage(context);
         RegisterCheats(context);
+        RegisterEditorButtons(context);
         RegisterSetters(context);
         RegisterEditHooks(context);
         RegisterCookedLevelData(context);

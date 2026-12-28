@@ -4,8 +4,8 @@
 #include <Platform/StandardStream.h>
 #include <SparksTools/SparksCommand.h>
 
-// Sparks CLI 프로그램이다(Docs/Design/SparksTools.ko.md 2절 — LC8): 명령은 SparksTools가 실행하고
-// 이 프로그램은 결과를 표준 스트림(SE-B7)에 잇는다.
+// Sparks CLI 프로그램이다(Docs/Design/SparksTools/02-StagesStructure.ko.md 2절 — LC8): 명령은
+// SparksTools가 실행하고 이 프로그램은 결과를 표준 스트림(SE-B7)에 잇는다.
 namespace {
 
 using namespace rocks;

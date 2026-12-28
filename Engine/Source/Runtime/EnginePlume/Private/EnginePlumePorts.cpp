@@ -1,9 +1,12 @@
 #include "CameraPortInstanceData.h"
 #include "CameraPortNames.h"
+#include "DebugDrawPortDesc.h"
+#include "DebugDrawPortNames.h"
 
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
 #include <EnginePlume/CameraPort.generated.h>
+#include <EnginePlume/DebugDrawPort.generated.h>
 #include <EnginePlume/EnginePlumePorts.h>
 #include <EnginePlume/PlumeSplitScreenType.h>
 #include <Plume/PlumeDataPort.generated.h>
@@ -19,8 +22,9 @@
 #include <Plume/PlumeTypeRegistry.h>
 
 // EnginePlume 포트 서술과 등록이다(Docs/Design/Plume/09-DataPorts/09.17-Pu8gEngineObjectPorts.ko.md
-// 9.17.2절, 09.18-Pu8g1CameraPort.ko.md 9.18.1·9.18.2절). 대상은 모두 CPU다(GPU 함수는 PU9). 설명
-// 글은 UE 원문이다(NiagaraDataInterfaceCamera.cpp GetFunctionsInternal).
+// 9.17.2절, 09.18-Pu8g1CameraPort.ko.md 9.18.1·9.18.2절, 09.19-Pu8g2DebugDrawPort.ko.md 9.19.1절).
+// 대상은 모두 CPU다(GPU 함수는 PU9). Camera 설명 글은 UE 원문이다(NiagaraDataInterfaceCamera.cpp
+// GetFunctionsInternal). DebugDraw 서술은 DebugDrawPortDesc.cpp에 있다.
 namespace rocks {
 
 namespace {
@@ -208,6 +212,14 @@ Result<void> RegisterEnginePlumePorts() noexcept {
     }
 
     if (auto registered = RegisterPlumeEngineModulePort<CameraPort>(CameraDesc, camera_desc::Type);
+        !registered) {
+        return Result<void>::Failure(registered.Error());
+    }
+
+    // 좌표 공간·축 enum(PlumeCoordinateSpace·PlumeOrientationAxis)은 Plume 라이브러리 enum이라 엔진
+    // 타입 등록이 먼저 올렸다(9.19.9절).
+    if (auto registered = RegisterPlumeEngineModulePort<DebugDrawPort>(DebugDrawPortDesc(),
+                                                                       debug_draw_port::Type);
         !registered) {
         return Result<void>::Failure(registered.Error());
     }

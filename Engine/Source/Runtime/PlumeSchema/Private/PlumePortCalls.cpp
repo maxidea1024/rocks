@@ -7,6 +7,7 @@
 #include <ObjectSerialization/StructRecord.h>
 #include <Plume/PlumePortArgumentDefault.h>
 #include <Plume/PlumePortRegistry.h>
+#include <Plume/PlumeTypeEditorDefault.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCallPinKey.h>
@@ -137,7 +138,10 @@ Result<void> MakePins(PlumeTypeId portType, StringView function, ObjectRegistry&
             return added;
         }
 
-        if (argument.defaultFloats.IsEmpty() && argument.defaultInts.IsEmpty()) {
+        // 서술 기본값이 없어도 타입 편집기 기본값이 0이 아니면(color·quat·matrix) 저장 값을 쓴다
+        // (편집기 핀 값 = 컴파일 값 — 09.19.9절 PUD340).
+        if (argument.defaultFloats.IsEmpty() && argument.defaultInts.IsEmpty() &&
+            PlumeTypeEditorDefaultIsZero(type.Value())) {
             continue;
         }
 

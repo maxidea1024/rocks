@@ -91,7 +91,8 @@ def main():
         if not wanted(path):
             continue
         fresh(path); made = run(["asset-import", path, glb.relative_to(carrier.REPO).as_posix(), f"--asset-id={asset_id(glb.stem)}"])
-        run(["asset-set", path, *[f"materialSlots[{i}].material={ROOT}/Materials/{instance_of[s]}" for i, s in enumerate(carrier.slots(glb))], *carrier.MESH_SETTINGS])
+        run(["asset-set", path, *[f"materialSlots[{i}].material={ROOT}/Materials/{instance_of[s]}" for i, s in enumerate(carrier.slots(glb))], *carrier.MESH_SETTINGS,
+             *carrier.POLYTE_SETTINGS])                         # every material of the room is opaque
         for line in made.splitlines():                              # the importer's own flat materials are not used
             if ": output Material_" in line:
                 run(["asset-delete", line.split()[3]])
