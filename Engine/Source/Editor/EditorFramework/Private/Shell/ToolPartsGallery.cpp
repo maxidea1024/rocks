@@ -31,6 +31,7 @@ ToolPartsGallery::ToolPartsGallery(Allocator& allocator, ShellExtensions& extens
                 .types = context.types,
                 .kinds = context.kinds,
                 .levels = context.levels,
+                .worldView = context.worldView,
                 .menus = context.menus,
                 .commands = context.commands,
                 .mainFrameCommands = context.mainFrameCommands,
@@ -158,6 +159,7 @@ Result<void> ToolPartsGallery::ShowPage(StringView id) noexcept {
                                .types = services_.types,
                                .kinds = services_.kinds,
                                .levels = services_.levels,
+                               .worldView = services_.worldView,
                                .menus = services_.menus,
                                .commands = services_.commands,
                                .mainFrameCommands = services_.mainFrameCommands,
@@ -254,6 +256,7 @@ Vec2 ToolPartsGallery::ComputeDesiredSize(float) const noexcept {
 }
 
 Result<void> ToolPartsGallery::Arrange(const ui::Geometry& geometry) noexcept {
+    SetGeometry(geometry);
     if (!stack_) {
         return Result<void>::Success();
     }

@@ -43,8 +43,10 @@ ROCKS_RAY_SCENE_CONSTANT RayGeometryWater = 32u;
 ROCKS_RAY_SCENE_CONSTANT RayGeometryNoDecals = 64u;
 // 표면 아래로 걷는 머티리얼의 구획이다(12.5절). 경로 추적하는 장면에만 있다.
 ROCKS_RAY_SCENE_CONSTANT RayGeometrySubsurface = 128u;
-ROCKS_RAY_SCENE_CONSTANT RayGeometryFlagMask = 255u;
-ROCKS_RAY_SCENE_CONSTANT RayGeometryBinShift = 8u;
+// holdout인 인스턴스의 구획이다(13.12절).
+ROCKS_RAY_SCENE_CONSTANT RayGeometryHoldout = 256u;
+ROCKS_RAY_SCENE_CONSTANT RayGeometryFlagMask = 511u;
+ROCKS_RAY_SCENE_CONSTANT RayGeometryBinShift = 9u;
 
 // ---- 삼각형 테이블: 삼각형마다 4 byte(local 면 법선의 8면체 16 + 16 bit) ----
 ROCKS_RAY_SCENE_CONSTANT RayTriangleBytes = 4u;
@@ -82,12 +84,18 @@ ROCKS_RAY_SCENE_CONSTANT RayHitNone = ~0u;
 ROCKS_RAY_SCENE_CONSTANT RayHitMedium = 4294967294u;
 // RayHitMedium인 기록의 GPU Scene 행이 이것이면 매질이 아니라 행성의 땅이다(13.4절).
 ROCKS_RAY_SCENE_CONSTANT RayHitGroundRow = 1u;
+// 이것이면 국소 광원의 빛을 광선 위에서 이미 더한 볼륨의 자리다(13.10절).
+ROCKS_RAY_SCENE_CONSTANT RayHitSegmentRow = 2u;
 ROCKS_RAY_SCENE_CONSTANT RayHitFrontFace = 2147483648u;
 // 표면(RayTracing/RaySurface.rsh)의 첫 word는 거칠기(16 bit) | 셰이딩 모델 | 있음이다.
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceBytes = 32u;
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceFound = 2147483648u;
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceModelShift = 16u;
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceModelMask = 15u;
+// 경로 추적이 받는 표면에서만 쓰는 모델이다: 볼륨 조명을 받는 반투명(13.11절). 셰이딩 모델의 번호와 겹치지 않는다.
+ROCKS_RAY_SCENE_CONSTANT RaySurfaceModelVolumetric = 15u;
+// 첫 word의 flag다: 블렌드가 AlphaHoldout인 표면(13.12절).
+ROCKS_RAY_SCENE_CONSTANT RaySurfaceHoldout = 1048576u;
 // 경로 추적이 모든 표면의 뒤에 광선마다 붙여 받는 것이다: 투과(RayTracing/RaySurfaceTransparency.rsh, 10.13.2절)와 그 뒤의
 // 모델의 세부(RayTracing/RaySurfaceDetail.rsh, 12.2절).
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceTransparencyBytes = 16u;
@@ -110,6 +118,8 @@ ROCKS_RAY_SCENE_CONSTANT RayHitPlaceLit = 268435456u;
 ROCKS_RAY_SCENE_CONSTANT RayHitPlaceReadsCache = 536870912u;
 // 광선을 쏜 표면에서 볼 때 움직인다.
 ROCKS_RAY_SCENE_CONSTANT RayHitPlaceMoving = 1073741824u;
+// 카메라에서 곧게 온 광선이 만난 holdout인 물체나 땅이다(13.12절).
+ROCKS_RAY_SCENE_CONSTANT RayHitPlaceHoldout = 2147483648u;
 // 튕긴 광선의 경로(RayTracing/RayPath.rsh, 8.4.7절): 시작, 방향, 무게와 거칠기, 광선의 폭, 아래 flag다.
 ROCKS_RAY_SCENE_CONSTANT RayPathBytes = 32u;
 ROCKS_RAY_SCENE_CONSTANT RayPathAlive = 1u;
@@ -278,19 +288,45 @@ ROCKS_RAY_SCENE_CONSTANT PathTracingAdaptiveSamples = 8u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingGuides = 8192u;
 // 거친 반사와 유리가 잃는 빛을 돌려준다(12.6절).
 ROCKS_RAY_SCENE_CONSTANT PathTracingConservesEnergy = 16384u;
-// 경로 안에서 적분하는 볼륨이다(13장): 안개, 대기. 투과율은 식으로 구하고(아니면 걸으며 어림한다), 행성의 땅은 카메라에서도
-// 보인다. PathTracingVolumeMask는 볼륨 모두다.
+// 경로 안에서 적분하는 볼륨이다(13장): 안개, 대기, 이질 볼륨의 격자. 투과율은 식으로 구하고(아니면 걸으며 어림한다), 행성의 땅은 카메라에서도
+// 보인다. 구름은 대기와 함께만 있고 머티리얼 CS(PathTracing/PathTracingCloud.rsf)가 걷는다. PathTracingVolumeMask는 볼륨 모두다.
 ROCKS_RAY_SCENE_CONSTANT PathTracingFog = 32768u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingAtmosphere = 65536u;
-ROCKS_RAY_SCENE_CONSTANT PathTracingVolumeMask = 98304u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingHeterogeneous = 524288u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingClouds = 1048576u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingVolumeMask = 1671168u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingAnalyticTransmittance = 131072u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingShowsGround = 262144u;
-// 볼륨 자료의 줄(float4)이다: 안개, 대기, 대기 광원 둘의 원반(PathTracing/PathTracingFog.rsh, PathTracingAtmosphere.rsh).
+// 볼륨을 지나는 광선마다 국소 광원 하나를 골라 광선 위에서 빛을 더한다(13.10절).
+ROCKS_RAY_SCENE_CONSTANT PathTracingSegments = 2097152u;
+// 가린 비율을 모은다(13.12절): view가 알파를 전파한다. 뒤의 넷은 holdout인 볼륨이다.
+ROCKS_RAY_SCENE_CONSTANT PathTracingHoldout = 4194304u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingHoldsFog = 8388608u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingHoldsAtmosphere = 16777216u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingHoldsHeterogeneous = 33554432u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingHoldsClouds = 67108864u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingHeldVolumeMask = 125829120u;
+// 볼륨 자료의 줄(float4)이다: 안개, 대기, 대기 광원 둘의 원반(PathTracing/PathTracingFog.rsh, PathTracingAtmosphere.rsh),
+// 이질 볼륨의 격자(PathTracingVoxelGrid.rsh), 구름(PathTracingCloudMap.rsh).
 ROCKS_RAY_SCENE_CONSTANT PathVolumeFogRow = 0u;
 ROCKS_RAY_SCENE_CONSTANT PathVolumeAtmosphereRow = 4u;
 ROCKS_RAY_SCENE_CONSTANT PathVolumeDiscRow = 12u;
 ROCKS_RAY_SCENE_CONSTANT PathVolumeDiscs = 2u;
-ROCKS_RAY_SCENE_CONSTANT PathVolumeRows = 16u;
+ROCKS_RAY_SCENE_CONSTANT PathVolumeGridRow = 16u;
+ROCKS_RAY_SCENE_CONSTANT PathVolumeCloudRow = 19u;
+ROCKS_RAY_SCENE_CONSTANT PathVolumeRows = 24u;
+// 구름 맵의 칸 하나다: 가장 큰 소멸(1/cm)과, 구름이 있는 높이(km, 카메라에서 위쪽으로 잰다)의 시작과 끝이다.
+ROCKS_RAY_SCENE_CONSTANT PathCloudMapBytes = 12u;
+// 구름에 가릴 수 있는 빛의 기록이다(PathTracing/PathTracingCloudRay.rsh, 13.9절): 방향, 거리, 빛 rgb, 소멸 배수. 광선마다 둘이고
+// 모든 빛과 안내의 뒤에 온다.
+ROCKS_RAY_SCENE_CONSTANT PathCloudRayBytes = 24u;
+ROCKS_RAY_SCENE_CONSTANT PathCloudRays = 2u;
+// 국소 광원을 고를 광선의 구간이다(PathTracing/PathTracingSegment.rsh, 13.10절): 볼륨을 지나기 전의 무게 rgb와 끝의 거리.
+// PathTracingSegments가 있을 때만, 모든 구름의 기록 뒤에 온다.
+ROCKS_RAY_SCENE_CONSTANT PathSegmentBytes = 16u;
+// holdout이 가린 비율(float 하나)이다(PathTracing/PathTracingHoldout.rsh, 13.12절). PathTracingHoldout이 있을 때만, 모든 구간의
+// 뒤에 온다.
+ROCKS_RAY_SCENE_CONSTANT PathHoldoutBytes = 4u;
 // 광선의 매질 칸이 볼륨에서 산란한 위상 함수를 담았다는 표시다(13.2절). 매질의 넷째 word에서 쓰지 않는 bit다.
 ROCKS_RAY_SCENE_CONSTANT PathMediumHoldsPhase = 2147483648u;
 // 거친 유리의 알베도 테이블이다(12.6절, PathTracing/PathTracingEnergy.rsh). 축마다 이만큼이고, 굴절률의 층들 뒤에 반사만의 층이
@@ -318,8 +354,14 @@ ROCKS_SHADER_STATIC_ASSERT(RayHitPlaceLit == 1u << (2u * RayHitPlaceNormalBits),
                            "the flags of a hit place fill the bits above its normal");
 ROCKS_SHADER_STATIC_ASSERT((RayPathScatterMask << RayPathScatterShift) < (1u << RayPathBounceShift),
                            "the scatter kind of a path ends below its bounces");
-ROCKS_SHADER_STATIC_ASSERT(PathTracingVolumeMask == (PathTracingFog | PathTracingAtmosphere),
-                           "the volumes of a path are the fog and the atmosphere");
+ROCKS_SHADER_STATIC_ASSERT(PathTracingVolumeMask ==
+                               (PathTracingFog | PathTracingAtmosphere | PathTracingHeterogeneous | PathTracingClouds),
+                           "the volumes of a path are the fog, the atmosphere, the voxel grid and the clouds");
+ROCKS_SHADER_STATIC_ASSERT(PathTracingHeldVolumeMask == (PathTracingHoldsFog | PathTracingHoldsAtmosphere |
+                                                       PathTracingHoldsHeterogeneous | PathTracingHoldsClouds),
+                           "every volume of a path can be held out");
+ROCKS_SHADER_STATIC_ASSERT(((RaySurfaceModelMask << RaySurfaceModelShift) & RaySurfaceHoldout) == 0u,
+                           "the holdout flag of a surface is above its shading model");
 ROCKS_SHADER_STATIC_ASSERT(PathGlassEnergyCells ==
                                PathGlassEnergySide * PathGlassEnergySide * (PathGlassEnergySide + 1u),
                            "the glass energy table has one layer per ior and one for reflection alone");

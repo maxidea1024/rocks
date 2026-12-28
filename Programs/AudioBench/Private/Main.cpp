@@ -780,22 +780,28 @@ void PrintCell(Allocator& allocator, const CellResult& cell) noexcept {
     fflush(stdout);
 }
 
-// JSON 문자열 값 안의 따옴표·역슬래시·제어 문자를 escape한다.
+// JSON 문자열 값 안의 따옴표·역슬래시를 escape하고 제어 문자를 공백으로 바꾼다. 그 사이의 구간은
+// 통째로 붙인다(byte 하나씩 붙이면 여러 byte 글자가 잘못된 UTF-8로 거절된다).
 bool AppendJsonText(StringBuilderBase& out, StringView text) noexcept {
-    constexpr char FirstPrintable = ' ';
+    constexpr unsigned char FirstPrintable = ' ';
+    usize start = 0;
     for (usize index = 0; index < text.ByteCount(); ++index) {
         const char c = text.Data()[index];
-        const bool ok = c == '"' || c == '\\'
-                            ? out.TryAppendFormat("\\{}", StringView(&c, 1)).IsOk()
-                        : static_cast<unsigned char>(c) < static_cast<unsigned char>(FirstPrintable)
-                            ? out.TryAppend(" ").IsOk()
-                            : out.TryAppend(StringView(&c, 1)).IsOk();
-        if (!ok) {
+        const bool escaped = c == '"' || c == '\\';
+        if (!escaped && static_cast<unsigned char>(c) >= FirstPrintable) {
+            continue;
+        }
+
+        if (!out.TryAppend(text.SliceBytes(start, index - start)) ||
+            !out.TryAppend(escaped ? "\\" : " ")) {
             return false;
         }
+
+        // escape한 글자는 다음 구간의 첫 글자고, 제어 문자는 버린다.
+        start = escaped ? index : index + 1;
     }
 
-    return true;
+    return out.TryAppend(text.SliceBytes(start, text.ByteCount() - start)).IsOk();
 }
 
 bool AppendHistogramJson(StringBuilderBase& out, StringView name,

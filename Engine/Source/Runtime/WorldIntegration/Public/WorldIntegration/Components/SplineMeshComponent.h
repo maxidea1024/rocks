@@ -213,6 +213,9 @@ private:
     Result<bool> UseCookedShapes(const SplineMeshCurve& curve) const noexcept;
     // 메시의 형상을 실행 중에 휜다(만들지 못하는 구성은 빼고 알린다). 오류: 할당 실패.
     Result<void> BendShapes(const SplineMeshCurve& curve) const noexcept;
+    // 휜 소스 삼각형의 모서리 UV를 만든다.
+    Result<void> BendSourceUvs(const SplineMeshCurve& curve,
+                               const StaticMeshLoadInfo& mesh) const noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "splineParams", Edit, Category = "Spline Mesh",
                    Apply = "OnSplineAssigned", FlattenStruct)
@@ -266,6 +269,7 @@ private:
     ROCKS_NATIVE() mutable Array<BodyShapeElement> bentElements_;
     ROCKS_NATIVE() mutable SharedPtr<TriangleMeshData> bentTriangles_;
     ROCKS_NATIVE() mutable SharedPtr<CookedShape> bentCookedTriangles_;
+    ROCKS_NATIVE() mutable SharedPtr<const TriangleUvData> bentTriangleUvs_;
     ROCKS_NATIVE() mutable SharedPtr<ClothEnvironmentGeometry> bentCloth_;
     // 레벨 쿠킹이 구운 충돌이다. 곡선을 바꿔도 쥐고 있다가 값이 다시 맞으면 쓴다.
     ROCKS_NATIVE() SharedPtr<SplineMeshCookedCollision> cookedCollision_;

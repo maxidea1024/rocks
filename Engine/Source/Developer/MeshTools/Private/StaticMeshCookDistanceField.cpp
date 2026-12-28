@@ -95,8 +95,9 @@ Result<void> ResolveSectionValues(const CookContext& context, const DistanceFiel
                 ResolveMaterialSurfaceSides(*context.registry, context.access, materials[index]);
             if (!resolved) {
                 auto id = OutermostPackageId(*context.registry, context.access, materials[index]);
-                return ReferencedMeshFail(context, id ? id.Value() : AssetId{},
-                                          AssetDiagnosticCode::MissingDependency, resolved.Error());
+                return ReferencedAssetFail(context, id ? id.Value() : AssetId{},
+                                           AssetDiagnosticCode::MissingDependency,
+                                           resolved.Error());
             }
 
             sides = resolved.Value();

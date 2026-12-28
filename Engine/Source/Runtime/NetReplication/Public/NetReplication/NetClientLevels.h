@@ -82,6 +82,11 @@ public:
     // 번, 알릴 것이 없어도 준비가 끝났다고 보낸다.
     ROCKS_NETREPLICATION_API void SendReports(NetMessageSender& sender, bool settled) noexcept;
 
+    // SendReports가 준비가 끝났다고 보냈는지다. 그 뒤로 settled는 보지 않는다.
+    bool HasSentReady() const noexcept {
+        return readySent_;
+    }
+
     // 권한 쪽이 다시 올리라고 한 레벨의 번호를 하나 꺼낸다. 없으면 0이다.
     ROCKS_NETREPLICATION_API uint32 TakeReload() noexcept;
 

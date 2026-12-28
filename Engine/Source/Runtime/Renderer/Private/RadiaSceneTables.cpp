@@ -73,10 +73,11 @@ void EncodeCard(const RadiaScene& radia, uint32 index, ShaderUint4* out) noexcep
     ShaderFloat3 high;
     ShaderFloat3 low;
     SplitDoubleFloat(card.origin, high, low);
-    const uint32 flags = bias.x | (bias.y << RadiaCardBiasYShift) |
-                         (card.direction << RadiaCardDirectionShift) |
-                         (RadiaDefaultLightingChannels << RadiaCardLightingChannelsShift) |
-                         (baseLevel != 0 ? RadiaCardVisible : 0u);
+    const bool terrain = radia.MeshCards(card.meshCards).terrain;
+    const uint32 flags =
+        bias.x | (bias.y << RadiaCardBiasYShift) | (card.direction << RadiaCardDirectionShift) |
+        (RadiaDefaultLightingChannels << RadiaCardLightingChannelsShift) |
+        (baseLevel != 0 ? RadiaCardVisible : 0u) | (terrain ? RadiaCardHeightfield : 0u);
     out[RadiaCardOriginHigh] = PackVector(high, flags);
     out[RadiaCardAxes] = PackVector(Vec3(card.axisX.x, card.axisY.x, card.axisZ.x),
                                     platform::BitCast<uint32>(low.x));
@@ -118,7 +119,8 @@ void EncodeMeshCards(const RadiaScene& radia, uint32 index, ShaderUint4* out) no
     out[RadiaMeshCardsAxes + 2] = PackVector(placed.axes[2], platform::BitCast<uint32>(low.z));
     out[RadiaMeshCardsRange] =
         ShaderUint4{placed.firstCard,
-                    placed.cardCount | (placed.mostlyTwoSided ? RadiaMeshCardsMostlyTwoSided : 0u),
+                    placed.cardCount | (placed.mostlyTwoSided ? RadiaMeshCardsMostlyTwoSided : 0u) |
+                        (placed.terrain ? RadiaMeshCardsHeightfield : 0u),
                     placed.directionMasks[0], placed.directionMasks[1]};
     out[RadiaMeshCardsMasks] = ShaderUint4{placed.directionMasks[2], placed.directionMasks[3],
                                            placed.directionMasks[4], placed.directionMasks[5]};
@@ -176,7 +178,8 @@ void ForEachChanged(bool all, uint32 count, Span<const ElementRange> dirty,
 
 RadiaSceneTables::RadiaSceneTables(Allocator& allocator) noexcept
     : cards_(allocator), meshCards_(allocator), pages_(allocator), cardPages_(allocator),
-      instances_(allocator), gpuRows_(allocator), dirtyInstances_(allocator) {
+      instances_(allocator), gpuRows_(allocator), heightfields_(allocator),
+      dirtyInstances_(allocator) {
 }
 
 Result<void> RadiaSceneTables::Update(const RadiaScene& radia, const GpuScene& gpuScene) noexcept {
@@ -187,6 +190,7 @@ Result<void> RadiaSceneTables::Update(const RadiaScene& radia, const GpuScene& g
         cardPages_.Clear();
         instances_.Clear();
         gpuRows_.Clear();
+        heightfields_.Clear();
         dirtyInstances_.Clear();
         all_ = true;
     }
@@ -234,7 +238,31 @@ Result<void> RadiaSceneTables::Refresh(const RadiaScene& radia, const GpuScene& 
         EncodePage(cache, index, pages_[index],
                    &cardPages_[usize{index} * RadiaCardPageUint4Count]);
     });
+    if (auto listed = UpdateHeightfields(radia); !listed) {
+        return listed;
+    }
+
     return UpdateInstances(radia, gpuScene);
+}
+
+Result<void> RadiaSceneTables::UpdateHeightfields(const RadiaScene& radia) noexcept {
+    heightfields_.Clear();
+    for (uint32 index = 0; index < radia.MeshCardsSlotCount(); ++index) {
+        if (!radia.HasMeshCards(index) || !radia.MeshCards(index).terrain) {
+            continue;
+        }
+
+        const RadiaMeshCards& placed = radia.MeshCards(index);
+        uint32 entry[RadiaHeightfieldUints] = {};
+        entry[RadiaHeightfieldCard] = RadiaHeightfieldEntry | placed.firstCard |
+                                      (placed.terrainCastsShadow ? RadiaHeightfieldCastShadow : 0u);
+        entry[RadiaHeightfieldRow] = placed.terrainGpuRow;
+        if (auto pushed = heightfields_.TryAppend(Span<const uint32>(entry)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> RadiaSceneTables::UpdateInstances(const RadiaScene& radia,
@@ -259,9 +287,13 @@ Result<void> RadiaSceneTables::UpdateInstances(const RadiaScene& radia,
     // 장면 행은 늦게 GPU 행을 받기도 하고 받은 행이 바뀌기도 한다. 놓은 묶음을 모두 견준다. 다른
     // 묶음이 물려받을 수 있으므로 옛 칸을 먼저 비운다.
     const auto wantedRow = [&](uint32 index) noexcept {
-        return radia.HasMeshCards(index)
-                   ? SceneInstanceGpuRow(gpuScene, radia.MeshCards(index).instance)
-                   : NoGpuSceneRow;
+        if (!radia.HasMeshCards(index)) {
+            return NoGpuSceneRow;
+        }
+
+        const RadiaMeshCards& placed = radia.MeshCards(index);
+        return placed.terrain ? placed.terrainGpuRow
+                              : SceneInstanceGpuRow(gpuScene, placed.instance);
     };
     for (uint32 index = 0; index < gpuRows_.Size(); ++index) {
         const uint32 written = gpuRows_[index];

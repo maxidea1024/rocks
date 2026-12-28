@@ -1,0 +1,304 @@
+{
+  "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort",
+  "class": "IKRigDefinition",
+  "ueClass": "/Script/IKRig.IKRigDefinition",
+  "dependencies": [
+    {
+      "objectPath": "/Game/RxGoldenRetarget/SK_GoldenShort/SkeletalMeshes/SK_GoldenShort.SK_GoldenShort",
+      "class": "SkeletalMesh",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "PreviewSkeletalMesh": {
+      "objectPath": "/Game/RxGoldenRetarget/SK_GoldenShort/SkeletalMeshes/SK_GoldenShort.SK_GoldenShort"
+    },
+    "BoneSize": 2,
+    "DrawGoals": true,
+    "GoalSize": 7,
+    "GoalThickness": 0.699999988
+  },
+  "data": {
+    "goals": [
+      {
+        "GoalName": "Hand",
+        "BoneName": "hand_l",
+        "PositionAlpha": 1,
+        "RotationAlpha": 1,
+        "PreviewMode": "Absolute",
+        "SizeMultiplier": 1,
+        "ThicknessMultiplier": 0.699999988,
+        "bExposePosition": false,
+        "bExposeRotation": false
+      },
+      {
+        "GoalName": "Foot",
+        "BoneName": "foot_l",
+        "PositionAlpha": 0.800000012,
+        "RotationAlpha": 1,
+        "PreviewMode": "Additive",
+        "SizeMultiplier": 1,
+        "ThicknessMultiplier": 0.699999988,
+        "bExposePosition": false,
+        "bExposeRotation": false
+      },
+      {
+        "GoalName": "Knee",
+        "BoneName": "calf_r",
+        "PositionAlpha": 1,
+        "RotationAlpha": 1,
+        "PreviewMode": "Additive",
+        "SizeMultiplier": 1,
+        "ThicknessMultiplier": 0.699999988,
+        "bExposePosition": false,
+        "bExposeRotation": false
+      }
+    ],
+    "solvers": [
+      {
+        "type": "/Script/IKRig.IKRigLimbSolver",
+        "properties": {
+          "Settings": {
+            "StartBone": "upperarm_l",
+            "GoalName": "Hand",
+            "EndBone": "hand_l",
+            "ReachPrecision": 0.5,
+            "HingeRotationAxis": "Z",
+            "MaxIterations": 20,
+            "bEnableLimit": true,
+            "MinRotationAngle": 25,
+            "bAveragePull": false,
+            "PullDistribution": 0.25,
+            "ReachStepAlpha": 0.75,
+            "bEnableTwistCorrection": true,
+            "EndBoneForwardAxis": "X"
+          },
+          "bIsEnabled": false
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRigStretchLimbSolver",
+        "properties": {
+          "Settings": {
+            "StartBone": "thigh_l",
+            "EndBone": "foot_l",
+            "Goal": "Foot",
+            "bEnableStretching": false,
+            "MaximumStretchDistance": 12.5,
+            "StretchStartPercent": 0.5,
+            "RotationMode": "None",
+            "RotateEndBoneWithGoal": 0.25,
+            "Iterations": 4,
+            "SquashMode": "Bulge",
+            "SquashStrength": 30
+          },
+          "AllBoneSettings": [
+            {
+              "SquashDirection": {
+                "X": 1,
+                "Y": 2,
+                "Z": 3
+              },
+              "Bone": "calf_l"
+            }
+          ],
+          "bIsEnabled": true
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRigPoleSolver",
+        "properties": {
+          "Settings": {
+            "StartBone": "thigh_r",
+            "EndBone": "foot_r",
+            "AimAtGoal": "Knee",
+            "Alpha": 0.5
+          },
+          "bIsEnabled": true
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRigBodyMoverSolver",
+        "properties": {
+          "Settings": {
+            "StartBone": "pelvis",
+            "PositionAlpha": 0.899999976,
+            "PositionPositiveX": 0.100000001,
+            "PositionNegativeX": 0.200000003,
+            "PositionPositiveY": 0.300000012,
+            "PositionNegativeY": 0.400000006,
+            "PositionPositiveZ": 0.5,
+            "PositionNegativeZ": 0.600000024,
+            "RotationAlpha": 0.800000012,
+            "RotateXAlpha": 0.699999988,
+            "RotateYAlpha": 0.649999976,
+            "RotateZAlpha": 0.550000012
+          },
+          "AllGoalSettings": [
+            {
+              "BoneName": "foot_l",
+              "InfluenceMultiplier": 1,
+              "Goal": "Foot"
+            },
+            {
+              "BoneName": "hand_l",
+              "InfluenceMultiplier": 2.5,
+              "Goal": "Hand"
+            }
+          ],
+          "bIsEnabled": true
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRigSetTransform",
+        "properties": {
+          "Settings": {
+            "Goal": "Hand",
+            "BoneToAffect": "hand_l",
+            "PositionAlpha": 0.100000001,
+            "RotationAlpha": 0.200000003,
+            "Alpha": 0.300000012,
+            "bPropagateToChildren": false
+          },
+          "bIsEnabled": true
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRigFullBodyIKSolver",
+        "properties": {
+          "Settings": {
+            "RootBone": "pelvis",
+            "Iterations": 40,
+            "SubIterations": 3,
+            "MassMultiplier": 2,
+            "bAllowStretch": true,
+            "RootBehavior": "PinToInput",
+            "PrePullRootSettings": {
+              "RotationAlpha": 0.150000006,
+              "RotationAlphaX": 0.25,
+              "RotationAlphaY": 1,
+              "RotationAlphaZ": 1,
+              "PositionAlpha": 1,
+              "PositionAlphaX": 1,
+              "PositionAlphaY": 1,
+              "PositionAlphaZ": 0.850000024
+            },
+            "GlobalPullChainAlpha": 0.949999988,
+            "MaxAngle": 20,
+            "OverRelaxation": 1.5
+          },
+          "AllGoalSettings": [
+            {
+              "BoneName": "hand_l",
+              "ChainDepth": 3,
+              "StrengthAlpha": 0.600000024,
+              "PullChainAlpha": 0.699999988,
+              "PinRotation": 0.800000012,
+              "Goal": "Hand"
+            },
+            {
+              "BoneName": "foot_l",
+              "ChainDepth": 0,
+              "StrengthAlpha": 1,
+              "PullChainAlpha": 1,
+              "PinRotation": 1,
+              "Goal": "Foot"
+            }
+          ],
+          "AllBoneSettings": [
+            {
+              "RotationStiffness": 0.100000001,
+              "PositionStiffness": 0.200000003,
+              "X": "Limited",
+              "MinX": -10,
+              "MaxX": 20,
+              "Y": "Locked",
+              "MinY": 0,
+              "MaxY": 0,
+              "Z": "Free",
+              "MinZ": 0,
+              "MaxZ": 0,
+              "bUsePreferredAngles": true,
+              "PreferredAngles": {
+                "X": 5,
+                "Y": 6,
+                "Z": 7
+              },
+              "Bone": "lowerarm_l"
+            }
+          ],
+          "bIsEnabled": true
+        }
+      }
+    ],
+    "excludedBones": [
+      "upperarm_twist_01_l",
+      "thigh_twist_01_l"
+    ],
+    "pelvisBone": "pelvis",
+    "rootBone": "root",
+    "chains": [
+      {
+        "ChainName": "Spine",
+        "StartBone": {
+          "BoneName": "spine_01"
+        },
+        "EndBone": {
+          "BoneName": "spine_03"
+        },
+        "IKGoalName": "None"
+      },
+      {
+        "ChainName": "Head",
+        "StartBone": {
+          "BoneName": "neck_01"
+        },
+        "EndBone": {
+          "BoneName": "head"
+        },
+        "IKGoalName": "None"
+      },
+      {
+        "ChainName": "LeftArm",
+        "StartBone": {
+          "BoneName": "upperarm_l"
+        },
+        "EndBone": {
+          "BoneName": "hand_l"
+        },
+        "IKGoalName": "Hand"
+      },
+      {
+        "ChainName": "RightArm",
+        "StartBone": {
+          "BoneName": "upperarm_r"
+        },
+        "EndBone": {
+          "BoneName": "hand_r"
+        },
+        "IKGoalName": "None"
+      },
+      {
+        "ChainName": "LeftLeg",
+        "StartBone": {
+          "BoneName": "thigh_l"
+        },
+        "EndBone": {
+          "BoneName": "foot_l"
+        },
+        "IKGoalName": "Foot"
+      },
+      {
+        "ChainName": "RightLeg",
+        "StartBone": {
+          "BoneName": "thigh_r"
+        },
+        "EndBone": {
+          "BoneName": "foot_r"
+        },
+        "IKGoalName": "None"
+      }
+    ]
+  }
+}

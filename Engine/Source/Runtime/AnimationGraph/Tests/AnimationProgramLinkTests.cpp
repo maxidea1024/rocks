@@ -130,6 +130,11 @@ TEST(AnimationProgramLink_RejectsBadParametersAndReferences) {
         CHECK(t.tables.references.TryPushBack({AnimationReferenceKind::Clip, asset}));
         CHECK(t.tables.references.TryPushBack({AnimationReferenceKind::Curve, asset}));
     }));
+    CHECK(LinkFailsWith(env, ErrorCode::CorruptData, [](TableBuilder& t) noexcept {
+        const Guid asset{3, 4};
+        CHECK(t.tables.references.TryPushBack({AnimationReferenceKind::NodeAsset, asset}));
+        CHECK(t.tables.references.TryPushBack({AnimationReferenceKind::NodeAsset, asset}));
+    }));
 }
 
 TEST(AnimationProgramLink_RejectsBadCommands) {

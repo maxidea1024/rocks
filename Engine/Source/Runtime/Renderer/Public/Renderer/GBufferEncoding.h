@@ -13,7 +13,8 @@
 //   B RGBA8Unorm     (metallic, specular, roughness, (shading model & 0xF) / 255 — bit 4 여러
 //   closure,
 //                    bit 5 라이트맵)
-//   C RGBA8UnormSrgb rgb = base color(sRGB 인코딩), a = 머티리얼 AO
+//   C RGBA8UnormSrgb rgb = base color(sRGB 인코딩), a = 머티리얼 AO. 구운 조명이 있는 view는
+//                    a = 로그로 부호화한 간접 조도 × AO다(30.6.8절 RS7e3)
 //   D RGBA8Unorm     GBuffer D 모델만(32.3절 RS9a1 — UE SetGBufferForShadingModel): Subsurface·
 //                    TwoSidedFoliage rgb = √subsurface 색, a = opacity / ClearCoat (coat, coat
 //                    roughness, 0, 0 — 아래 법선 설정이 켜지면 z·a = 아래 법선, 32.4절 RS9a2) /
@@ -32,8 +33,15 @@ namespace rocks::render {
 
 // shading model 칸의 bit mask다(4 bit — UE SHADINGMODELID_MASK).
 inline constexpr uint32 GBufferShadingModelMask = MaxShadingModelCount - 1;
-// B a의 라이트맵 화소 bit다(셰이더 GBufferShadingModel.rsh GBufferStaticLightingBit와 같다).
+// B a의 정적 조명 표지다(셰이더 GBufferShadingModel.rsh와 같다 — 30.6.7절 RS7e1·30.6.10절 RS7e4c).
+// 라이트맵으로 그려 GBuffer E에 그림자 mask 넷이 있다.
 inline constexpr uint32 GBufferStaticLightingBit = 0x20;
+// 하늘 확산을 base pass가 이미 더했다(볼륨 정책).
+inline constexpr uint32 GBufferBaseSkyDiffuseBit = 0x40;
+// GBuffer E의 채널 0이 directional의 한 점 그림자다(볼륨 정책).
+inline constexpr uint32 GBufferSingleSampleShadowBit = 0x80;
+inline constexpr uint32 GBufferStaticLightingMarksMask =
+    GBufferStaticLightingBit | GBufferBaseSkyDiffuseBit | GBufferSingleSampleShadowBit;
 // GBufferA 법선 채널의 최댓값(10 bit UNORM)과 alpha 최댓값(2 bit)이다.
 inline constexpr uint32 GBufferNormalMax = 1023;
 inline constexpr uint32 GBufferAlphaMax = 3;
@@ -55,11 +63,13 @@ struct GBufferSurface {
     float specular = 0.5f;
     float roughness = 0.5f;
     float ambientOcclusion = 1.0f;
+    // 정적 간접 조도의 휘도(확산 색을 곱하기 전, 노출 전 단위)다. 구운 조명이 있는 view만 저장하고,
+    // 그 해독은 AO를 1로 낸다. 없는 view의 해독은 1이다.
+    float indirectIrradiance = 0.0f;
     // shading model 번호(ShadingModel 값 — 해독은 0–15 아무 값이나 낸다)다.
     uint32 shadingModel = static_cast<uint32>(ShadingModel::DefaultLit);
-    // 라이트맵으로 그린 화소다(B a의 bit 5 — 셰이더 GBufferStaticLightingBit, 30.6.7절 RS7e1).
-    // Unlit은 싣지 않는다.
-    bool staticLighting = false;
+    // B a의 정적 조명 표지(GBufferStaticLightingMarksMask 안의 bit)다. Unlit은 싣지 않는다.
+    uint32 staticLightingMarks = 0;
     // 프리미티브 GBuffer 값(UE PerObjectGBufferData — RS7 전에는 0)이다.
     float perObjectData = 0.0f;
     // GBuffer D 모델 값(32.3절 RS9a1 — SurfaceAttributes 같은 이름 필드, [0, 1]): subsurface
@@ -93,7 +103,17 @@ struct GBufferSurface {
 struct GBufferShaderSettings {
     bool clearCoatBottomNormal = false;
     bool irisNormal = false;
+    // 구운 조명이 있는 view인가와 그 view의 preExposure다(셰이더 GBufferOcclusionStorage —
+    // 30.6.8절 RS7e3). 셰이더가 저장할 때 더하는 반 칸 dither는 없다. GPU 값과 비교할 때는 한 칸을
+    // 허용한다.
+    bool bakedLighting = false;
+    float preExposure = 1.0f;
 };
+
+// 간접 조도의 저장 값(UNORM으로 자르기 전)과 그 역이다(셰이더 Deferred/GBufferOcclusion.rsh — UE
+// EncodeIndirectIrradiance·DecodeIndirectIrradiance). 조도 0은 0이고 되돌린 값도 0이다.
+ROCKS_RENDERER_API float EncodeGBufferIrradiance(float irradiance, float preExposure) noexcept;
+ROCKS_RENDERER_API float DecodeGBufferIrradiance(float encoded, float preExposure) noexcept;
 
 // 홍채 법선 설정의 caustic 법선·홍채 법선 차이 코드 해독 배율·중심(셰이더 IrisNormal.rsh — UE
 // 2·256/255)과 조명 specular(UE 0.25)다.

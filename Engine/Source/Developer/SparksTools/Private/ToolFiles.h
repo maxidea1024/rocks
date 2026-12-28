@@ -7,8 +7,8 @@
 #include <Core/Text/StringView.h>
 #include <Platform/File.h>
 
-// 도구 출력 파일의 비교·원자적 교체다(Docs/Design/SparksTools.ko.md 7절 — build의 `.sparkc`, ids의
-// ID manifest).
+// 도구 출력 파일의 비교·원자적 교체다(Docs/Design/SparksTools/03-CheckBuildIds.ko.md 7절 — build의
+// `.sparkc`, ids의 ID manifest).
 namespace rocks::sparks::tools::detail {
 
 // GUID 32자 소문자 16진 표기(구분자 없음 — C# `Guid.ToString("N")`)의 글자 수다.

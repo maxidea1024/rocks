@@ -3,6 +3,7 @@
 #include <World/WorldLog.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
+#include <Object/EditorScriptScope.h>
 #include <Object/ObjectAccessContext.h>
 
 namespace rocks {
@@ -18,10 +19,27 @@ Result<void> World::SetScriptObjectHost(ScriptObjectHost* host) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> World::CheckEditorButtonChange(StringView request) noexcept {
+    if (!objects_.ObservesEditorWrites()) {
+        return Result<void>::Success();
+    }
+
+    LogContextScope context("World", Name());
+    Log::Error(LogWorld,
+               "{Request} was refused: code run by an editor button cannot create, destroy or "
+               "adopt objects because undo could not restore them",
+               request);
+    return EditorScriptScope::RefuseChange(objects_, ErrorCode::Unsupported);
+}
+
 Result<RootRef<Object>> World::CreateScriptObject(TypeId type, ObjectHandle outer,
                                                   const ScriptObjectPrepare& prepare) noexcept {
     if (scriptObjectHost_ == nullptr) {
         return Result<RootRef<Object>>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (auto allowed = CheckEditorButtonChange("Creating a script object"); !allowed) {
+        return Result<RootRef<Object>>::Failure(allowed.Error());
     }
 
     // 부르는 쪽이 다른 Registry의 문맥(엔진 프레임, 에셋 객체)에 있을 수 있다.
@@ -30,6 +48,14 @@ Result<RootRef<Object>> World::CreateScriptObject(TypeId type, ObjectHandle oute
 }
 
 void World::DestroyScriptObject(ObjectHandle object) noexcept {
+    if (object.IsNull()) {
+        return;
+    }
+
+    if (auto allowed = CheckEditorButtonChange("Destroying a script object"); !allowed) {
+        return;
+    }
+
     ObjectAccessScope scope(Access());
     if (scriptObjectHost_ != nullptr) {
         scriptObjectHost_->DestroyScriptObject(object);

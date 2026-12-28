@@ -6,6 +6,7 @@
 
 #include "EditorMeshLog.h"
 #include "MeshAssetName.h"
+#include "MeshIconButton.h"
 
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Documents/EditDocument.h>
@@ -32,16 +33,12 @@
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
-#include <UiCore/Brush.h>
 #include <UiCore/Styles/CoreIcons.h>
-#include <UiCore/Styles/CoreStyles.h>
-#include <UiCore/ThemeColors.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/TextCommitReason.h>
-#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Popups/TextToolTip.h>
@@ -93,8 +90,6 @@ constexpr TextLiteral DeleteWarningText =
 // 슬롯 이름 칸 최소 폭이다. UE는 160(SMaterialSlotWidget MinDesiredWidth — PCH)이지만 창 기본 폭의
 // 값 칸보다 넓어 지우기 단추가 칸 밖으로 잘린다. 남는 폭은 어차피 이름 칸이 채운다.
 constexpr float SlotNameMinWidth = 40.0f;
-// 행 안 작은 아이콘 단추의 아이콘 크기다(Inspector 값 칸 아이콘과 같다).
-constexpr Vec2 SlotIconSize{12, 12};
 // 줄 안 칸 사이 여백이다.
 constexpr float SlotLineGap = 4.0f;
 
@@ -103,49 +98,6 @@ constexpr StringView SlotNameKey = "slotName";
 constexpr StringView ImportedNameKey = "importedSlotName";
 constexpr StringView MaterialKey = "material";
 constexpr StringView OverlayKey = "overlayMaterial";
-
-// 테두리 없는 아이콘 단추다(UE HoverHintOnly·SimpleButton — 아이콘만, name은 접근성 이름).
-Result<SharedPtr<ui::Button>> MakeSlotIconButton(Allocator& allocator,
-                                                 const SharedPtr<ui::TextShaper>& shaper,
-                                                 ui::VectorImageKey icon, const Text& name,
-                                                 const Text& toolTip,
-                                                 Delegate<void()>&& onClicked) noexcept {
-    auto button = SharedPtr<ui::Button>::TryMake(allocator, allocator);
-    auto image = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
-    if (!button || !image) {
-        return Result<SharedPtr<ui::Button>>::Failure(!button ? button.Error() : image.Error());
-    }
-
-    image.Value()->SetDesiredSize(SlotIconSize);
-    image.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-    auto built = image.Value()->SetStyleBrush(
-        ui::StyleBrush::Svg(icon, SlotIconSize, ui::ThemeSlot::Foreground));
-    if (built) {
-        built = button.Value()->Construct({.content = image.Value(),
-                                           .horizontalAlignment = ui::StackAlignment::Center,
-                                           .verticalAlignment = ui::StackAlignment::Center,
-                                           .onClicked = Move(onClicked)});
-    }
-
-    if (built) {
-        built = button.Value()->SetThemeStyle(ui::SimpleButtonStyleName, ui::SimpleButtonStyle);
-    }
-
-    if (built) {
-        built = button.Value()->SetAccessibility(name, {}, ui::AccessibleBehavior::Custom,
-                                                 ui::AccessibleBehavior::Auto, false);
-    }
-
-    if (built) {
-        built = ui::SetTextToolTip(*button.Value(), allocator, shaper, toolTip);
-    }
-
-    if (!built) {
-        return Result<SharedPtr<ui::Button>>::Failure(built.Error());
-    }
-
-    return Result<SharedPtr<ui::Button>>::Success(button.Value());
-}
 
 Result<SharedPtr<ui::StackPanel>> MakeLine(Allocator& allocator,
                                            ui::StackDirection direction) noexcept {
@@ -286,7 +238,7 @@ MeshDetailsLayout::MakeHeaderValue(Allocator& allocator, const InspectorRowUi& u
     auto count = ui::MakePlainLabel(
         allocator, ui.shaper, MaterialSlotCountText.Format({{"Count", shape_.slots}}), ui.fontSize);
     auto add =
-        MakeSlotIconButton(allocator, ui.shaper, ui::icons::PlusCircle, Text(AddMaterialSlotText),
+        MakeMeshIconButton(allocator, ui.shaper, ui::icons::PlusCircle, Text(AddMaterialSlotText),
                            Text(AddMaterialSlotToolTipText),
                            Delegate<void()>::CreateLambda([weak = WeakFromThis()]() noexcept {
                                if (const SharedPtr<MeshDetailsLayout> layout = weak.Lock()) {
@@ -384,7 +336,7 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSlotValue(Allocator& alloc
     auto label = ui::MakePlainLabel(allocator, ui.shaper, Text(SlotLabelText), ui.fontSize);
     auto box = SharedPtr<ui::EditableTextBox>::TryMake(allocator, allocator, ui.shaper, ui.platform,
                                                        false);
-    auto remove = MakeSlotIconButton(
+    auto remove = MakeMeshIconButton(
         allocator, ui.shaper, ui::icons::Delete, Text(DeleteSlotToolTipText),
         Text(DeleteSlotToolTipText), Delegate<void()>::CreateLambda([weak, slot]() noexcept {
             if (const SharedPtr<MeshDetailsLayout> layout = weak.Lock()) {
@@ -544,16 +496,20 @@ MeshDetailsLayout::Materials MeshDetailsLayout::SlotMaterials(uint32 slot) const
 
 void MeshDetailsLayout::AddSlot() noexcept {
     const StringView fields[] = {"materialSlots"};
-    Edit(fields, Title("Persona editor: Add material slot", "Staticmesh editor: Add material slot"),
-         MeshVisitor::CreateLambda([this](const MeshView& view) noexcept -> Result<bool> {
-             auto added = document_->History().Registry().AddElement(document_->History().Access(),
-                                                                     mesh_, *view.slots);
-             if (!added) {
-                 return Result<bool>::Failure(added.Error());
-             }
+    writing_ = true;
+    const bool added = Edit(
+        fields, Title("Persona editor: Add material slot", "Staticmesh editor: Add material slot"),
+        MeshVisitor::CreateLambda([this](const MeshView& view) noexcept -> Result<bool> {
+            auto element = document_->History().Registry().AddElement(document_->History().Access(),
+                                                                      mesh_, *view.slots);
+            if (!element) {
+                return Result<bool>::Failure(element.Error());
+            }
 
-             return Result<bool>::Success(true);
-         }));
+            return Result<bool>::Success(true);
+        }));
+    writing_ = false;
+    ReadMesh(SlotEdit{.known = added});
 }
 
 void MeshDetailsLayout::DeleteSlot(uint32 slot) noexcept {
@@ -644,34 +600,49 @@ void MeshDetailsLayout::RemoveSlot(uint32 slot) noexcept {
 
     Array<StringView> fields(allocator_);
     if (!fields.TryPushBack("materialSlots") || !fields.TryPushBack("sectionInfo") ||
-        (kind_ == MeshEditorKind::Skeletal && !fields.TryPushBack("sourceLods"))) {
+        !fields.TryPushBack(kind_ == MeshEditorKind::Skeletal ? StringView("sourceLods")
+                                                              : StringView("displacementMaps"))) {
         Warn("delete the material slot", ErrorCode::OutOfMemory);
         return;
     }
 
-    Edit(fields.View(),
-         Title("Persona editor: Delete material slot", "Staticmesh editor: Deleted material slot"),
-         MeshVisitor::CreateLambda([&](const MeshView& view) noexcept -> Result<bool> {
-             if (slot >= view.slots->Size()) {
-                 return Result<bool>::Failure(ErrorCode::InvalidArgument);
-             }
+    writing_ = true;
+    const bool removed = Edit(
+        fields.View(),
+        Title("Persona editor: Delete material slot", "Staticmesh editor: Deleted material slot"),
+        MeshVisitor::CreateLambda([&](const MeshView& view) noexcept -> Result<bool> {
+            if (slot >= view.slots->Size()) {
+                return Result<bool>::Failure(ErrorCode::InvalidArgument);
+            }
 
-             if (auto removed = document_->History().Registry().RemoveElementAt(
-                     document_->History().Access(), mesh_, *view.slots, slot);
-                 !removed) {
-                 return Result<bool>::Failure(removed.Error());
-             }
+            ObjectRegistry& registry = document_->History().Registry();
+            const ObjectAccessContext& access = document_->History().Access();
+            if (auto erased = registry.RemoveElementAt(access, mesh_, *view.slots, slot); !erased) {
+                return Result<bool>::Failure(erased.Error());
+            }
 
-             auto shifted =
-                 view.staticMesh != nullptr
-                     ? ShiftSlotIndicesAfterRemove(*view.staticMesh, resolved.View(), slot)
-                     : ShiftSlotIndicesAfterRemove(*view.skeletalMesh, resolved.View(), slot);
-             if (!shifted) {
-                 return Result<bool>::Failure(shifted.Error());
-             }
+            // 높이 그림의 번호도 슬롯 번호다. 뒤 슬롯의 그림이 제 슬롯을 따라가게 한다(UE는 옮기지
+            // 않는다 — 18.8절).
+            if (view.staticMesh != nullptr && slot < view.staticMesh->displacementMaps.Size()) {
+                if (auto erased = registry.RemoveElementAt(access, mesh_,
+                                                           view.staticMesh->displacementMaps, slot);
+                    !erased) {
+                    return Result<bool>::Failure(erased.Error());
+                }
+            }
 
-             return Result<bool>::Success(true);
-         }));
+            auto shifted =
+                view.staticMesh != nullptr
+                    ? ShiftSlotIndicesAfterRemove(*view.staticMesh, resolved.View(), slot)
+                    : ShiftSlotIndicesAfterRemove(*view.skeletalMesh, resolved.View(), slot);
+            if (!shifted) {
+                return Result<bool>::Failure(shifted.Error());
+            }
+
+            return Result<bool>::Success(true);
+        }));
+    writing_ = false;
+    ReadMesh(removed ? SlotEdit{.known = true, .removed = slot} : SlotEdit{});
 }
 
 void MeshDetailsLayout::CommitSlotName(uint32 slot, const WeakPtr<ui::EditableTextBox>& box,

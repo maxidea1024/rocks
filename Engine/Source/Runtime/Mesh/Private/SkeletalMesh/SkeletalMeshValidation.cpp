@@ -1,5 +1,6 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshValidation.h>
 
+#include <Mesh/Common/MeshPolyteValidation.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothRenderMappingCodec.h>
 #include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
 
@@ -529,8 +530,16 @@ Result<void> ValidateSkeletalMesh(const SkeletalMesh& mesh, Allocator& scratch,
         return mesh_render_checks::Corrupt(failure, MeshIssue::RenderInverseBind, MeshNoIndex);
     }
 
-    return ValidateSkeletalMeshRenderData(mesh.renderData, mesh.bones.bones.Size(), mesh.clothing,
-                                          failure);
+    if (auto render = ValidateSkeletalMeshRenderData(mesh.renderData, mesh.bones.bones.Size(),
+                                                     mesh.clothing, failure);
+        !render) {
+        return render;
+    }
+
+    const bool hasLod = !mesh.renderData.lods.IsEmpty();
+    const usize sections = hasLod ? mesh.renderData.lods[0].sections.Size() : 0;
+    const usize mapped = hasLod ? mesh.renderData.lods[0].boneMap.Size() : 0;
+    return ValidateMeshPolyte(mesh.polyte, sections, mapped, failure);
 }
 
 MeshBounds SkeletalMeshExtendedBounds(const SkeletalMesh& mesh) noexcept {

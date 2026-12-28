@@ -295,6 +295,38 @@ inline constexpr ShaderTypeDesc PathTracingVolumeProbe = [] {
     desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
     return desc;
 }();
+// 경로 추적이 이질 볼륨의 격자를 걷는 계산이다(Docs/Design/RayScene 13.8절).
+inline constexpr ShaderTypeDesc PathTracingVoxelGridProbe = [] {
+    ShaderTypeDesc desc = EngineShaderComputeProbeType(
+        "EngineShaderPathTracingVoxelGridProbe", "PathTracingVoxelGridProbe",
+        "/Plugin/EngineShaderTests/PathTracing/PathTracingVoxelGridProbes.rsf");
+    desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
+    return desc;
+}();
+
+// 경로 추적이 구름을 걷는 계산을 잘게 나눈 적분과 견준다(RayScene 13.9절).
+inline constexpr ShaderTypeDesc PathTracingCloudProbe = [] {
+    ShaderTypeDesc desc = EngineShaderComputeProbeType(
+        "EngineShaderPathTracingCloudProbe", "PathTracingCloudProbe",
+        "/Plugin/EngineShaderTests/PathTracing/PathTracingCloudProbes.rsf");
+    desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
+    return desc;
+}();
+
+// 변위 tessellation의 격자와 변위 식을 CPU 기준과 견준다(Polyte 9.9절).
+inline constexpr ShaderTypeDesc PolyteTessellationProbe =
+    EngineShaderComputeProbeType("EngineShaderPolyteTessellationProbe", "PolyteTessellationProbe",
+                                 "/Plugin/EngineShaderTests/Polyte/PolyteTessellationProbes.rsf");
+
+// 경로 추적이 광선 위에서 국소 광원을 고르는 계산이다(RayScene 13.10·13.11절).
+inline constexpr ShaderTypeDesc PathTracingSegmentProbe = [] {
+    ShaderTypeDesc desc = EngineShaderComputeProbeType(
+        "EngineShaderPathTracingSegmentProbe", "PathTracingSegmentProbe",
+        "/Plugin/EngineShaderTests/PathTracing/PathTracingSegmentProbes.rsf");
+    desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
+    desc.parameterLayouts = ProbeViewLayouts;
+    return desc;
+}();
 inline constexpr ShaderTypeDesc LayeredRoughRefractionProbe = EngineShaderComputeProbeType(
     "EngineShaderLayeredRoughRefractionProbe", "LayeredRoughRefractionProbe",
     "/Plugin/EngineShaderTests/Layered/LayeredRoughRefractionProbes.rsf");

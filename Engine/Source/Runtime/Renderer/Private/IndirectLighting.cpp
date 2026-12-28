@@ -196,8 +196,7 @@ void TurnOffBakedDiffuse(ViewConstants& constants) noexcept {
 
 RenderSkyLightDiffuse SkyLightDiffuseWithDynamicGi(RenderSkyLightDiffuse baked,
                                                    bool lightmapKeepsBaked) noexcept {
-    const bool keeps = lightmapKeepsBaked && baked != RenderSkyLightDiffuse::Dynamic;
-    return keeps ? RenderSkyLightDiffuse::BakedInLightmap : RenderSkyLightDiffuse::Dynamic;
+    return lightmapKeepsBaked ? baked : RenderSkyLightDiffuse::Dynamic;
 }
 
 IndirectLightingScales

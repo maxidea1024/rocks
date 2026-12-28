@@ -49,7 +49,7 @@ bool IsBakeSkyMaterial(const material::MaterialTraitsDesc& traits,
                        const material::IrModule& module) noexcept;
 
 // program.module에서 뿌리를 찾고 traits(그 번역의 유효 traits)의 값을 옮긴다.
-void LinkBakeSkyProgram(BakeSkyProgram& program,
-                        const material::MaterialTraitsDesc& traits) noexcept;
+ROCKS_IGNIS_API void LinkBakeSkyProgram(BakeSkyProgram& program,
+                                        const material::MaterialTraitsDesc& traits) noexcept;
 
 } // namespace rocks::bake_material

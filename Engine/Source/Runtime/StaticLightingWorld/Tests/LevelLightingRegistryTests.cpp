@@ -416,6 +416,28 @@ TEST(StaticLightingWorld_RegistryReloadsRebakedData) {
     REQUIRE(registry.RemoveChangeListener(&ChangeRecord::Record, &changes));
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+// 편집기는 올린 자료의 publishId로 옆의 파일을 견준다(14.19.6절). 쿠킹한 패키지에서 읽은 값이다.
+// 올리지 않은 자료의 것은 주지 않는다.
+TEST(StaticLightingWorld_RegistryTellsThePublishId) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    const AuthoredLevel source = scene.Author(true);
+    const LitSpec spec = SpecOf(LitAId, 1);
+    REQUIRE((scene.Cook(Span<const LitSpec>(&spec, 1)) && scene.MakeWorld(true)));
+    const ObjectHandle level = scene.Adopt(source, LitAId, {}, true);
+    LevelLightingRegistry& registry = *scene.registry;
+    CHECK(registry.RegisteredPublishId(level) == Guid{});
+    REQUIRE((scene.rig.Settle() && registry.IsRegistered(level)));
+    CHECK(registry.RegisteredPublishId(level) == LitPublishId(LitAId));
+    CHECK(registry.RegisteredPublishId(ObjectHandle{}) == Guid{});
+    REQUIRE(scene.world->SetLevelLightingData(level, AssetId{}));
+    CHECK(registry.RegisteredPublishId(level) == Guid{});
+}
+#endif
+
 // 같은 자료를 다시 구우면 옛 atlas 텍스처가 모두 내려갈 때까지 기다린다. 텍스처 하나만 다른 곳이
 // 쥐고 있어도 새 자료가 옛 텍스처와 함께 읽히기 때문이다. 새로 올린 자료는 판 번호가 다르다.
 TEST(StaticLightingWorld_RegistryWaitsForStaleTextures) {

@@ -36,12 +36,16 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
                                              uint32 textureCount, uint32 renderPaths,
                                              MaterialGpu& target) noexcept {
     const uint64 input = PolyteVertexInputName.hash;
+    const material::MaterialShaderTraitsFixed traits =
+        MaterialTraitsForVertexInput(found.traits, input);
     const auto open = [&](const shader::ShaderTypeName& vertexType,
                           const shader::ShaderTypeName& pixelType,
-                          const shader::ShaderParameterLayout& polyte,
-                          MaterialPassShaders& out) noexcept -> const char* {
-        auto vertex = project_->FindMaterialEntry(found.bundleId, vertexType.hash, input);
-        auto pixel = project_->FindMaterialEntry(found.bundleId, pixelType.hash, input);
+                          const shader::ShaderParameterLayout& polyte, MaterialPassShaders& out,
+                          uint32 permutation = 0) noexcept -> const char* {
+        auto vertex =
+            project_->FindMaterialEntry(found.bundleId, vertexType.hash, input, permutation);
+        auto pixel =
+            project_->FindMaterialEntry(found.bundleId, pixelType.hash, input, permutation);
         if (!vertex || !pixel) {
             return "Polyte shaders are missing from the project shader set";
         }
@@ -54,7 +58,7 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
     const shader::ShaderParameterLayout& surface =
         shader::ShaderParameterLayoutOf<PolyteSurfaceParameters>();
     // 깊이를 정하는 머티리얼은 스스로 래스터한다(5.7절).
-    if (DepthPassVertexNeeded(found.traits)) {
+    if (DepthPassVertexNeeded(traits)) {
         if (const char* reason = open(
                 PolyteMaterialRasterVertexType, PolyteMaterialRasterPixelType,
                 shader::ShaderParameterLayoutOf<PolyteMaterialRasterParameters>(), target.depth)) {
@@ -82,7 +86,7 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
     }
 
     // 5.8.2절
-    if (PolyteMaterialShadowNeeded(found.traits)) {
+    if (PolyteMaterialShadowNeeded(traits)) {
         if (const char* reason = open(
                 PolyteShadowMaterialVertexType, PolyteShadowMaterialPixelType,
                 shader::ShaderParameterLayoutOf<PolyteClusterListParameters>(), target.shadow)) {
@@ -93,7 +97,7 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
     }
 
     // 6.1.2절
-    if (PolyteMaterialVelocityNeeded(found.traits)) {
+    if (PolyteMaterialVelocityNeeded(traits)) {
         if (const char* reason = open(VelocityMaterialVertexType, VelocityMaterialPixelType,
                                       surface, target.velocity)) {
             return reason;
@@ -110,20 +114,41 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
     }
 
     target.hasRadia = true;
+    // base pass 하나의 셰이더와 그 정적 조명 정책 둘(Renderer 30.7.13절, 30.8절)을 연다.
+    const auto openBasePass = [&](const shader::ShaderTypeName& vertexType,
+                                  const shader::ShaderTypeName& pixelType, MaterialPassShaders& out,
+                                  StaticLightingPassShaders& baked) noexcept -> const char* {
+        const char* reason = open(vertexType, pixelType, surface, out);
+        const struct {
+            StaticLightingPolicy policy;
+            MaterialPassShaders& shaders;
+        } policies[] = {{StaticLightingPolicy::Lightmap, baked.lightmap},
+                        {StaticLightingPolicy::Volume, baked.volume}};
+        for (const auto& entry : policies) {
+            if (reason == nullptr &&
+                StaticLightingPolicyNeeded(StaticLightingPass::GBuffer, entry.policy, found.traits,
+                                           input, project_->Library().Facts())) {
+                reason = open(vertexType, pixelType, surface, entry.shaders,
+                              static_cast<uint32>(entry.policy));
+            }
+        }
+
+        return reason;
+    };
     // 두 저장의 조건은 보통 메시의 것과 같다(PrepareMaterial).
     if ((renderPaths & shader::ShaderRenderPathDeferredLayered) != 0 &&
         device.Caps().features.pixelStores) {
-        if (const char* reason = open(LayeredGBufferVertexType, LayeredGBufferPixelType, surface,
-                                      target.layeredGBuffer)) {
+        if (const char* reason = openBasePass(LayeredGBufferVertexType, LayeredGBufferPixelType,
+                                              target.layeredGBuffer, target.layeredGBufferBaked)) {
             return reason;
         }
     }
 
     if ((renderPaths & shader::ShaderRenderPathDeferred) != 0) {
-        target.gbufferUnsupported =
-            !GBufferPassFitsFormat(found.traits, project_->Library().Facts());
+        target.gbufferUnsupported = !GBufferPassFitsFormat(traits, project_->Library().Facts());
         if (!target.gbufferUnsupported) {
-            return open(GBufferVertexType, GBufferPixelType, surface, target.gbuffer);
+            return openBasePass(GBufferVertexType, GBufferPixelType, target.gbuffer,
+                                target.gbufferBaked);
         }
     }
 
@@ -135,8 +160,8 @@ bool RendererGpu::RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteSh
                                       const graphics::PipelineDesc& state,
                                       GraphPassAccesses& accesses,
                                       Array<ImportedTexture>& importedTextures,
-                                      Array<GraphTexture>& declared,
-                                      polyte_bins::Draw& out) noexcept {
+                                      Array<GraphTexture>& declared, polyte_bins::Draw& out,
+                                      const StaticLightingTextures& staticLighting) noexcept {
     GraphicsPipelineRequest request;
     request.set = shaders.vertexSet;
     request.vertexEntry = shaders.vertexEntry;
@@ -144,9 +169,10 @@ bool RendererGpu::RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteSh
     request.pixelEntry = shaders.pixelEntry;
     request.state = state;
     auto pipeline = frame.cache.FindOrCreate(request);
-    auto bound = pipeline ? RecordMaterialDraw(frame.device, frame.handles, frame.graph, material,
-                                               shaders, accesses, importedTextures, declared)
-                          : Result<const MaterialDraw*>::Failure(pipeline.Error());
+    auto bound =
+        pipeline ? RecordMaterialDraw(frame.device, frame.handles, frame.graph, material, shaders,
+                                      accesses, importedTextures, declared, staticLighting)
+                 : Result<const MaterialDraw*>::Failure(pipeline.Error());
     if (!bound) {
         if (!material.recordFailureReported) {
             Log::Error(LogRenderer,
@@ -176,6 +202,41 @@ bool RendererGpu::RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteSh
     return true;
 }
 
+bool RendererGpu::FindPolyteLightmap(const RenderHandleTable& handles, const PolyteShadingBin& bin,
+                                     const MaterialPassShaders& shaders,
+                                     RenderHandle (&out)[LightmapTextureCount]) noexcept {
+    const RenderLightmapAtlasDesc* const atlas =
+        bin.key.lightmapAtlas.IsNull() ? nullptr
+                                       : renderer_->LightmapAtlases().Find(bin.key.lightmapAtlas);
+    if (atlas == nullptr) {
+        return false;
+    }
+
+    if (!shaders.ready) {
+        if (!lightmapUnavailableReported_) {
+            lightmapUnavailableReported_ = true;
+            Log::Warning(
+                LogRenderer,
+                "Render material {Index}:{Generation} is drawn by Polyte without its baked "
+                "lightmap: the project shaders were cooked without static lighting "
+                "(reported once)",
+                bin.key.material.slot.index, bin.key.material.slot.generation);
+        }
+
+        return false;
+    }
+
+    LightmapAtlasHandles(*atlas, out);
+    for (const RenderHandle& handle : out) {
+        auto state = handles.State(handle);
+        if (!state || state.Value() != RenderResourceState::Ready) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 Result<void> RendererGpu::AddPolyteBasePass(const SceneGpuFrame& frame,
                                             const polyte_bins::TilePassInputs& tiles,
                                             const PolyteBasePassInputs& inputs,
@@ -198,10 +259,22 @@ Result<void> RendererGpu::AddPolyteBasePass(const SceneGpuFrame& frame,
             continue;
         }
 
-        const MaterialPassShaders& shaders =
-            layered ? material->polyte->layeredGBuffer : material->polyte->gbuffer;
+        const MaterialGpu& passes = *material->polyte;
+        // Unlit 머티리얼에는 정적 조명 정책이 없다. 정적 조명 없이 쿠킹한 프로젝트에도 없다.
+        const StaticLightingPassShaders& baked =
+            layered ? passes.layeredGBufferBaked : passes.gbufferBaked;
+        StaticLightingTextures staticLighting;
+        staticLighting.volume = inputs.volumeLightmap;
+        const bool lightmapDraw =
+            FindPolyteLightmap(frame.handles, bin, baked.lightmap, staticLighting.lightmap);
+        const bool volumeDraw =
+            bin.key.lightmapAtlas.IsNull() && !inputs.volumeLightmap.IsNull() && baked.volume.ready;
+        const MaterialPassShaders& shaders = lightmapDraw ? baked.lightmap
+                                             : volumeDraw ? baked.volume
+                                             : layered    ? passes.layeredGBuffer
+                                                          : passes.gbuffer;
         const uint8 failure =
-            layered ? uint8{0} : GBufferDrawFailure(*material->polyte, inputs.gbufferD, features);
+            layered ? uint8{0} : GBufferDrawFailure(passes, inputs.attached.customData, features);
         if (failure != 0) {
             ReportGBufferDrawFailure(*material, failure);
             continue;
@@ -211,16 +284,20 @@ Result<void> RendererGpu::AddPolyteBasePass(const SceneGpuFrame& frame,
             continue;
         }
 
+        const bool writesStaticShadow = (lightmapDraw || volumeDraw) && WritesGBufferE(shaders);
         graphics::PipelineDesc state = polyte_bins::TilePassState();
         if (layered) {
-            SetLayeredBasePassColorTargets(state);
+            SetLayeredBasePassColorTargets(state, inputs.attached.staticShadow, writesStaticShadow);
             state.bindings.writableTextures[0] = LayeredStorageName;
         } else {
-            SetBasePassColorTargets(state, true, inputs.gbufferD, WritesGBufferD(shaders));
+            GBufferOptionalTargets written;
+            written.customData = WritesGBufferD(shaders);
+            written.staticShadow = writesStaticShadow;
+            SetBasePassColorTargets(state, true, inputs.attached, written);
         }
 
         if (RecordPolyteBinDraw(frame, bin, *material, shaders, state, accesses, importedTextures,
-                                declared, draws.Value()[drawCount])) {
+                                declared, draws.Value()[drawCount], staticLighting)) {
             ++drawCount;
         }
     }

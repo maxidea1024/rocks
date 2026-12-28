@@ -7,6 +7,11 @@ namespace Rocks.Build;
 
 internal static class Executor
 {
+    // 프로세스 시간 제한이다(Docs/Design/UnityBuildPch.ko.md 13.1절). 큰 실행 파일의 링크는 디스크 속도에 묶여 느린 디스크가 바쁘면
+    // 컴파일 제한을 넘긴다. 산출물에 영향을 주지 않으므로 action key에 넣지 않는다.
+    internal static readonly TimeSpan LinkTimeLimit = TimeSpan.FromMinutes(20);
+    internal static readonly TimeSpan ActionTimeLimit = TimeSpan.FromMinutes(5);
+
     public static async Task<NativeActionResult> RunAsync(NativeBuildRequest request, NativeAction action,
         string outputRoot, string toolchainKey, IncrementalStore store, CancellationToken cancellationToken,
         Func<ProcessSpec, CancellationToken, Task<ProcessResult>>? runProcess = null,
@@ -85,7 +90,8 @@ internal static class Executor
                 }
 
                 process = await (runProcess ?? ProcessRunner.RunAsync)(new ProcessSpec(action.Tool,
-                    processArguments, workingDirectory, request.Toolchain.Environment, MeasureUsage: request.MeasureProcesses), cancellationToken);
+                    processArguments, workingDirectory, request.Toolchain.Environment, Timeout: TimeLimitOf(action),
+                    MeasureUsage: request.MeasureProcesses), cancellationToken);
                 usage = process.Usage;
             }
 
@@ -139,8 +145,14 @@ internal static class Executor
                     error, cancelled.CancellationToken);
             }
 
-            result = Result(action, true, false, -1, "", error.ToString() +
+            string timedOut = error.InnerException is TimeoutException ? TimeoutDiagnostic(action) + "\n" : "";
+            result = Result(action, true, false, -1, "", timedOut + error.ToString() +
                 $"\nTemporary output retained because process cleanup is incomplete: {temporaryRoot}");
+        }
+        catch (TimeoutException error) when (error is not System.Text.RegularExpressions.RegexMatchTimeoutException)
+        {
+            store.Forget(action.Id);
+            result = Result(action, true, false, -1, "", $"{TimeoutDiagnostic(action)} {error.Message}");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception)
         {
@@ -200,6 +212,12 @@ internal static class Executor
             ProcessMeasured = usage is not null
         };
     }
+
+    private static TimeSpan TimeLimitOf(NativeAction action) => action.Kind == "Link" ? LinkTimeLimit : ActionTimeLimit;
+
+    // 시간 초과의 오류 글이다. 링크도 컴파일러 드라이버로 돌므로 도구 이름만으로는 어느 action인지 알 수 없다.
+    private static string TimeoutDiagnostic(NativeAction action) =>
+        $"{action.Kind} action for {action.Outputs[0]} exceeded its {TimeLimitOf(action).TotalMinutes:0}-minute time limit.";
 
     // action 임시 디렉터리 안의 depfile 이름이다(response file 이름과 같은 이유로 '+'를 쓴다).
     internal const string DepfileName = "dependencies+.d";

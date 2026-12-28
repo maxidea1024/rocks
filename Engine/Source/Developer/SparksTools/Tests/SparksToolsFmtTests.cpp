@@ -1,9 +1,9 @@
 #include <TestSupport/NFailAllocator.h>
 #include "SparksToolsTestSupport.h"
 
-// `sparks fmt` 시험이다(Docs/Design/SparksTools.ko.md 8.3절·8.4절 — LC8c): 서식이 다른 파일만
-// 바꾸고(같은 파일은 수정 시각 그대로), `--check`는 쓰지 않고 알리며, 구문 오류 파일은 건드리지
-// 않는다. 파일 인자, 교체 실패, 할당 실패 전수.
+// `sparks fmt` 시험이다(Docs/Design/SparksTools/04-Formatter.ko.md 8.3절·8.4절 — LC8c): 서식이 다른
+// 파일만 바꾸고(같은 파일은 수정 시각 그대로), `--check`는 쓰지 않고 알리며, 구문 오류 파일은
+// 건드리지 않는다. 파일 인자, 교체 실패, 할당 실패 전수.
 using namespace rocks;
 namespace sparks_tools_fmt_tests_file {
 

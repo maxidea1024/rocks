@@ -4,7 +4,8 @@
 //
 // 모양: coat(closure 0, 기저 1)가 mix(closure 1, closure 2, 비율)를 덮는다.
 // 사례 0은 coat가 반만 덮은 얇은 부피라 셋 다 보인다. 1은 coat 없이 closure 1만, 2는 불투명한 coat만
-// 보인다. 3은 아무것도 보이지 않는다.
+// 보인다. 3은 아무것도 보이지 않는다. 4는 1의 closure에 단순 clear coat와 산란 profile을 함께 준다. 단일 배치는 clear
+// coat만 저장하므로 산란 표지가 없어야 한다.
 //
 // 사례마다 기록 열둘:
 // 0: 배치 종류, closure 수, 읽은 단어 수 = 쓴 단어 수, 화면 공간 산란 표지
@@ -57,8 +58,8 @@ static const uint ExportRecords = 12u;
 static const uint ExportClosures = 3u;
 
 LayeredMaterialClosures ExportedClosures(uint testCase, float one) {
-    const float coatCoverage[4] = {0.5, 0.0, 1.0, 0.0};
-    const float mixRatio[4] = {0.25, 0.0, 0.5, 0.5};
+    const float coatCoverage[5] = {0.5, 0.0, 1.0, 0.0, 0.0};
+    const float mixRatio[5] = {0.25, 0.0, 0.5, 0.5, 0.0};
     LayeredMaterialClosures closures = (LayeredMaterialClosures)0;
     closures.ambientOcclusion = one;
     closures.normals[0] = float3(0.0, 0.0, one);
@@ -80,6 +81,16 @@ LayeredMaterialClosures ExportedClosures(uint testCase, float one) {
     closures.items[1].roughness = 0.3;
     closures.items[1].coverage = baseCoverage;
     closures.items[1].emissive = float3(1.0, 0.0, 0.0);
+    if (testCase == 4u) {
+        closures.items[1].hasHaze = true;
+        closures.items[1].simpleClearCoat = true;
+        closures.items[1].hazeWeight = 0.5;
+        closures.items[1].hazeRoughness = 0.1;
+        closures.items[1].scatter = LayeredScatterProfile;
+        closures.items[1].scatterProfile = 2.0 / 255.0;
+        closures.items[1].scatterRadius = 1.0;
+    }
+
     closures.items[2].diffuseAlbedo = float3(0.0, 0.4, 0.8) * one;
     closures.items[2].roughness = 0.6;
     closures.items[2].coverage = baseCoverage;
@@ -87,22 +98,24 @@ LayeredMaterialClosures ExportedClosures(uint testCase, float one) {
     return closures;
 }
 
-[numthreads(4, 1, 1)]
+[numthreads(5, 1, 1)]
 void LayeredExportProbe(uint3 thread : SV_DispatchThreadID) {
     const uint testCase = thread.x;
     LayeredClosureFrame frame;
     frame.cameraVector = float3(0.0, 0.6, 0.8);
     frame.normalSign = 1.0;
     frame.mirror = false;
-    const LayeredClosurePixel layered =
-        LayeredPixelFromClosures(ExportedClosures(testCase, Probe.parameters.x), frame, 0u, 0.5, false);
+    const LayeredMaterialClosures closures = ExportedClosures(testCase, Probe.parameters.x);
+    const LayeredSurfaceClosures exported =
+        SummarizeLayeredClosures(closures, PlaceLayeredClosures(closures, frame));
+    const LayeredPixelData data = PackLayeredClosures(exported, 0u, 0.5, false, exported.ambientOcclusion);
     [unroll]
     for (uint slot = 0u; slot < ROCKS_LAYERED_SURFACE_WORDS; ++slot) {
-        ProbeWords[slot] = layered.data.words.values[slot];
+        ProbeWords[slot] = data.words.values[slot];
     }
 
     const uint first = testCase * ExportRecords;
-    const LayeredTopLayer topLayer = UnpackLayeredTopLayer(layered.data.topLayer);
+    const LayeredTopLayer topLayer = UnpackLayeredTopLayer(data.topLayer);
     const bool hasTop = topLayer.kind == LayeredTopSurface;
     LayeredReader reader = BeginLayeredReader(uint2(0u, 0u));
     const LayeredPixel surface = ReadLayeredHeader(reader);
@@ -123,12 +136,12 @@ void LayeredExportProbe(uint3 thread : SV_DispatchThreadID) {
         ProbeRecords[first + 3u + 2u * ExportClosures + index] = asuint(above);
     }
 
-    // 빈 화소는 단어를 쓰지 않고 머리 0만 읽는다.
-    const bool sameWords = reader.next == max(layered.data.words.count, 1u);
+    // 빈 화소는 단어를 쓰지 않고 헤더 0만 읽는다.
+    const bool sameWords = reader.next == max(data.words.count, 1u);
     ProbeRecords[first] =
         asuint(float4(float(surface.header.kind), float(surface.header.closureCount), sameWords ? 1.0 : 0.0,
                       (surface.header.flags & LayeredFlagSubsurface) != 0u ? 1.0 : 0.0));
-    ProbeRecords[first + 1u] = asuint(float4(layered.emissive, hasTop ? topLayer.roughness : 0.0));
+    ProbeRecords[first + 1u] = asuint(float4(exported.emissive, hasTop ? topLayer.roughness : 0.0));
     ProbeRecords[first + 2u] =
-        asuint(float4(hasTop ? topLayer.normal : float3(0.0, 0.0, 0.0), surface.header.ambientOcclusion));
+        asuint(float4(hasTop ? topLayer.normal : float3(0.0, 0.0, 0.0), surface.header.occlusionCode));
 }

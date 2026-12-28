@@ -67,6 +67,20 @@ constexpr PlumePortArgument CaseEchoOutputs[] = {
     {"value", "float", {"Plume.Fixture.CaseEcho.Out", "Same value"}, {}, {}},
 };
 
+// Mark 입력·specifier다(컴파일 태그 생성 시험 — 09.19-Pu8g2DebugDrawPort.ko.md 9.19.3절). 접두는
+// Identifier specifier 값이고 서술 기본값은 빈 글이다(노드가 주지 않으면 접두 없음).
+constexpr float MarkRadiusDefault[] = {10.0f};
+
+constexpr PlumePortArgument MarkInputs[] = {
+    {"Center", "vec3", {"Plume.Fixture.Mark.Center", "Center"}, {}, {}},
+    {"Radius", "float", {"Plume.Fixture.Mark.Radius", "Radius"}, MarkRadiusDefault, {}},
+    {"Visible", "bool", {"Plume.Fixture.Mark.Visible", "Visible"}, {}, {}},
+};
+
+constexpr PlumePortSpecifier MarkSpecifiers[] = {
+    {"Identifier", ""},
+};
+
 // Tick 포트 함수 입출력이다(9.10.9절 — 인스턴스 데이터 시험).
 constexpr PlumePortArgument TickScaleInputs[] = {
     {"value", "float", {"Plume.FixtureTick.Scale.Value", "Value to scale"}, {}, {}},
@@ -170,6 +184,17 @@ const PlumePortFunction FixtureFunctions[] = {
      .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
      .roles = 0,
      .flags = PlumePortFunctionFlags::Member},
+    {.name = "Mark",
+     .inputs = MarkInputs,
+     .outputs = {},
+     .specifiers = MarkSpecifiers,
+     .description = {"Plume.Fixture.Mark", "Leaves compile tags for its inputs"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member | PlumePortFunctionFlags::RequiresExecPin |
+              PlumePortFunctionFlags::CompileTagGenerator},
 };
 
 constexpr PlumePortArgument OtherOutputs[] = {

@@ -414,6 +414,7 @@ TEST(NetApply_RolesAreStoredBeforeTheyAreTold) {
     rig.client.host.spawnError = ErrorCode::None;
     CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     CHECK(rig.Traced("spawn:1 finish:1 "));
+    CHECK(rig.client.host.givenUp == 0); // 메모리가 모자란 것은 다시 한다
     CHECK((rig.client.host.lastOwned && rig.client.host.lastRole == NetRole::Controlling));
 
     // 만들었지만 부분이 없어 끝내지 못한 동안이다.

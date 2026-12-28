@@ -11,6 +11,9 @@
 //   6–8  안개 속으로 내려가다 멈추는 광선과 고르지 않은 무게로 3–5와 같은 것
 //   9  위상 함수로 고른 방향의 무게의 평균 − 1
 //   10 (무게 × 앞쪽 성분)의 평균 − Henyey-Greenstein의 몫 × g
+//   11 안개가 holdout일 때 가린 비율의 평균 − 적분
+//   12 그때 걸으며 모은 산란의 평균 − 한 번 산란의 적분
+//   13–14 대기가 holdout일 때의 같은 것
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
 
@@ -23,14 +26,20 @@ struct ProbeVolumeRoot {
 static ProbeVolumeRoot PathTracingRoot;
 // 이 probe는 광선을 직접 채우므로 읽지 않는다.
 ByteAddressBuffer pathTracingVolumes;
+// 격자는 PathTracingVoxelGridProbes.rsf가 본다. 여기의 광선은 격자를 지나지 않는다.
+static uint ProbeNoGrid[2];
+#define PATH_GRID_TOP ProbeNoGrid
+#define PATH_GRID_INDIRECTION ProbeNoGrid
+#define PATH_GRID_DENSEST ProbeNoGrid
+#define PATH_GRID_EXTINCTION ProbeNoGrid
 
 #include "/Engine/Private/PathTracing/PathTracingVolumes.rsh"
 
 RWStructuredBuffer<uint4> ProbeRecords;
 
 #define VolumeLaneCount 64
-#define VolumeCaseCount 6
-#define VolumeThreadCount 384
+#define VolumeCaseCount 8
+#define VolumeThreadCount 512
 static const uint VolumeSamplesPerLane = 2048u;
 static const uint VolumeSumSteps = 4096u;
 static const float ProbeRadius = 6360.0;
@@ -82,6 +91,9 @@ PathVolumeRay ProbeRay(float one, float altitude, float3 start, float3 direction
     ray.airRay = MakePathAtmosphereRay(ray.air, start, direction);
     ray.fogSpan = PathFogSpan(ray.fog, start, direction);
     ray.airSpan = PathAtmosphereSpan(ray.air, ray.airRay) * PathKilometer;
+    ray.grid = (PathVoxelGrid)0;
+    ray.gridSpan = float2(0.0, -1.0);
+    ray.holds = 0u;
     return ray;
 }
 
@@ -175,28 +187,34 @@ ProbeWalkCase ProbeWalkOf(float one, uint number) {
     return chosen;
 }
 
-// 한 번 산란하는 빛을 잘게 나누어 더한 값이다.
-float3 ProbeScattered(ProbeWalkCase walk, float from, float to) {
+struct ProbeVolumeSum {
+    float3 scattered;
+    float3 held;
+};
+
+// 한 번 산란하는 빛과 holdout인 볼륨이 가린 비율을 잘게 나누어 더한 값이다.
+void AddProbeVolume(inout ProbeVolumeSum sum, ProbeWalkCase walk, float from, float to) {
     float3 passed = exp(-PathVolumeDepth(walk.ray, from));
-    float3 sum = float3(0.0, 0.0, 0.0);
     const float width = (to - from) / float(VolumeSumSteps);
     [loop]
     for (uint step = 0u; step < VolumeSumSteps; ++step) {
         const PathVolumePlace place = PathVolumePlaceAt(walk.ray, from + (float(step) + 0.5) * width);
         const float3 across = exp(-0.5 * width * place.extinction);
         passed *= across;
-        sum += passed * place.scattering * width;
+        sum.scattered += passed * place.scattering * width;
+        sum.held += passed * place.held * width;
         passed *= across;
     }
-
-    return sum;
 }
 
-float3 ProbeScatteredAll(ProbeWalkCase walk) {
+ProbeVolumeSum ProbeVolumeSumOf(ProbeWalkCase walk) {
     // 짧은 안개와 긴 대기를 따로 나눈다.
     const float inner = min(walk.ray.fogSpan.y, walk.reach);
-    return ProbeScattered(walk, 0.0, walk.ray.fogSpan.x) + ProbeScattered(walk, walk.ray.fogSpan.x, inner) +
-           ProbeScattered(walk, inner, walk.reach);
+    ProbeVolumeSum sum = (ProbeVolumeSum)0;
+    AddProbeVolume(sum, walk, 0.0, walk.ray.fogSpan.x);
+    AddProbeVolume(sum, walk, walk.ray.fogSpan.x, inner);
+    AddProbeVolume(sum, walk, inner, walk.reach);
+    return sum;
 }
 
 void ProbeWalks(ProbeWalkCase chosen, uint number, uint lane, uint slot) {
@@ -220,10 +238,24 @@ void ProbeWalks(ProbeWalkCase chosen, uint number, uint lane, uint slot) {
     ProbeThirdSums[slot] = float4(scattered, 0.0);
 }
 
+void ProbeHeldWalks(ProbeWalkCase chosen, uint number, uint lane, uint slot) {
+    float3 held = float3(0.0, 0.0, 0.0);
+    float3 gathered = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint step = 0u; step < VolumeSamplesPerLane; ++step) {
+        const uint4 seed = uint4(lane, step, number, 0u);
+        const PathVolumeWalk walk = WalkPathVolumes(chosen.ray, chosen.reach, chosen.weight, true, seed);
+        held += walk.held;
+        gathered += walk.gathered;
+    }
+
+    ProbeFirstSums[slot] = float4(held, 0.0);
+    ProbeSecondSums[slot] = float4(gathered, 0.0);
+}
+
 PathPhase ProbePhase(float one) {
-    PathPhase phase;
+    PathPhase phase = MakePathPhase(0.6);
     phase.rayleigh = float3(0.2, 0.5, 0.8) * one;
-    phase.g = 0.6;
     return phase;
 }
 
@@ -264,7 +296,11 @@ void PathTracingVolumeProbe(uint3 thread : SV_GroupThreadID) {
     ProbeFirstSums[slot] = float4(0.0, 0.0, 0.0, 0.0);
     ProbeSecondSums[slot] = float4(0.0, 0.0, 0.0, 0.0);
     ProbeThirdSums[slot] = float4(0.0, 0.0, 0.0, 0.0);
-    const ProbeWalkCase chosen = ProbeWalkOf(one, number - 3u);
+    ProbeWalkCase chosen = ProbeWalkOf(one, number - 3u);
+    if (number >= 6u) {
+        chosen.ray.holds = number == 6u ? PathTracingHoldsFog : PathTracingHoldsAtmosphere;
+    }
+
     [branch]
     if (number == 0u) {
         ProbeFirstSums[slot] = ProbeFogDepth(one, thread.x);
@@ -274,8 +310,10 @@ void PathTracingVolumeProbe(uint3 thread : SV_GroupThreadID) {
         ProbeFirstSums[slot] = ProbeDistances(one);
     } else if (number < 5u) {
         ProbeWalks(chosen, number, thread.x, slot);
-    } else {
+    } else if (number == 5u) {
         ProbePhases(one, thread.x, slot);
+    } else {
+        ProbeHeldWalks(chosen, number, thread.x, slot);
     }
 
     GroupMemoryBarrierWithGroupSync();
@@ -304,10 +342,15 @@ void PathTracingVolumeProbe(uint3 thread : SV_GroupThreadID) {
         const float3 through = exp(-PathVolumeDepth(chosen.ray, chosen.reach));
         StoreProbe(record, float4(first * share - through, 0.0));
         StoreProbe(record + 1u, float4(second * share - through, 0.0));
-        StoreProbe(record + 2u, float4(third * share - ProbeScatteredAll(chosen), 0.0));
-    } else {
+        StoreProbe(record + 2u, float4(third * share - ProbeVolumeSumOf(chosen).scattered, 0.0));
+    } else if (number == 5u) {
         const PathPhase phase = ProbePhase(one);
         StoreProbe(9u, float4(first * share - 1.0, 0.0));
         StoreProbe(10u, float4(second * share - (1.0 - phase.rayleigh) * phase.g, 0.0));
+    } else {
+        const uint record = 11u + (number - 6u) * 2u;
+        const ProbeVolumeSum sum = ProbeVolumeSumOf(chosen);
+        StoreProbe(record, float4(first * share - sum.held, 0.0));
+        StoreProbe(record + 1u, float4(second * share - sum.scattered, 0.0));
     }
 }

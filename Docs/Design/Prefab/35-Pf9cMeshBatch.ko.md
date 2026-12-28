@@ -98,6 +98,10 @@ Result<bool> IsLevelMeshBatchCurrent(...) noexcept;
 // 레벨이나 prefab asset이 바뀌면 결과가 달라질 수 있는 묶음 prefab을 AssetId 순으로 모은다.
 Result<void> CollectMeshBatchesOf(Allocator&, const AssetIndex&, AssetId asset,
                                   Array<AssetId>& out) noexcept;
+// 반대 방향이다: asset을 묶을 때 읽는 레벨과 prefab을 asset부터 끝까지 모은다(RocksStrata 58.3절 —
+// 묶기 전에 저장할 것이 있는지 본다).
+Result<void> CollectMeshBatchInputs(Allocator&, const AssetIndex&, AssetId asset,
+                                    Array<AssetId>& out) noexcept;
 // 묶음 prefab의 원본 레벨이다(색인의 태그). 묶음이 아니면 null id다(PF9c2).
 AssetId FindMeshBatchSource(const AssetIndex&, AssetId prefab) noexcept;
 // edit World의 LevelMeshBatchActor를 제자리에서 다시 묶는 것은 16.43.9절이다(PF9c3).
@@ -161,7 +165,7 @@ level-mesh-batch --update-of=<레벨이나 prefab> [--check|--force] [--project=
 3. **에셋 이름 풀기**: `level-data-drop`이 혼자 갖고 있던 풀이를 `AssetCommandletSupport`의 `ResolveAssetArgument`로 옮겨 함께 쓴다. 줄 문구와 종료 코드는 그대로다. AssetId는 색인에 있는지 보지 않는다(여는 쪽이 `NotFound`를 낸다). `bake-lighting`에도 같은 풀이가 있고, 바꾸는 일은 Ignis 세션 몫이다.
 4. **새 prefab**: `--prefab`이 비어 있는 경로면 `PrefabAsset`을 만들어 묶는다. 묶기에 실패하면 파일이 생기지 않는다(첫 저장이 파일을 만든다). `--check`에서는 만들지 않고 낡은 것으로 센다.
 5. **잠금**: `--check`가 아니면 프로젝트 쓰기 잠금을 잡는다. `--check`는 읽기로만 연다.
-6. **타입과 설정**: 레벨에 놓을 수 있지만 에셋 타입 모듈의 의존에 없는 모듈(`Ai`, `EnginePlume`, `ScriptWorld`)을 올린다. 모르는 타입이 있는 레벨은 온전히 열리지 않아 묶이지 않는다(MB7). Sparks 프로그램은 올리지 않으므로 Sparks 클래스의 Actor가 있는 레벨도 이 명령으로는 묶지 못한다(`bake-lighting`과 같다). 편집기에서는 된다. 편집기와 같은 값을 읽도록 프로젝트의 `Engine.json5`도 적용한다.
+6. **타입과 설정**: 레벨에 놓을 수 있지만 에셋 타입 모듈의 의존에 없는 모듈을 올린다. 목록과 함수(`StartLevelTypeModules`)는 `bake-lighting`과 함께 쓴다(Ignis 14.16.5절). 모르는 타입이 있는 레벨은 온전히 열리지 않아 묶이지 않는다(MB7). Sparks 프로그램은 올리지 않으므로 Sparks 클래스의 Actor가 있는 레벨도 이 명령으로는 묶지 못한다(`bake-lighting`과 같다). 편집기에서는 된다. 편집기와 같은 값을 읽도록 프로젝트의 `Engine.json5`도 적용한다.
 7. **`--update-of`**: `CollectMeshBatchesOf`가 찾은 prefab마다 `FindMeshBatchSource`의 레벨로 묶는다. 하나가 실패해도 나머지를 계속하고, 하나라도 실패하면 종료 코드는 1이다. 메모리 부족은 바로 끝낸다. 찾은 것이 없으면 그렇다고 쓰고 0이다. 찾은 것이 없고 그 AssetId도 색인에 없으면 `NotFound`로 실패한다(잘못 적은 id가 빌드 확인을 지나가지 않게).
 8. **출력**: prefab마다 표준 출력에 한 줄을 쓴다. 묶지 못한 컴포넌트와 Actor가 잃은 것은 묶기 함수가 Warning 로그로 이미 쓰므로 되풀이하지 않는다. 실패는 다른 에셋 명령처럼 표준 오류에 `level-mesh-batch: <코드>: <prefab>: <설명>` 한 줄이다.
 

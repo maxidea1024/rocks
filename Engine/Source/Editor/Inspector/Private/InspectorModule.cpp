@@ -14,6 +14,7 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
+#include <EditorFramework/Worlds/EditorWorldView.h>
 #include <EditorShellApi/EditorShell.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorModuleApi.h>
@@ -185,6 +186,7 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
+        notifications_ = &shell->Notifications();
         auto registered = RegisterDefaultValueEditors(editors_);
         if (registered) {
             registered = editors_.SetPlatformNames(
@@ -388,6 +390,7 @@ private:
 
         panel.Value()->AttachSettings(context.settings);
         panel.Value()->SetMenus(context.menus);
+        panel.Value()->SetNotifications(context.notifications);
         if (auto ready = panel.Value()->Initialize(); !ready) {
             Log::Error(LogInspector, "The World Settings panel could not be built ({Error})",
                        ErrorCodeName(ready.Error()));
@@ -407,9 +410,13 @@ private:
 
         const ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,
                                     .writeClipboardText = &platform::WriteClipboardText};
+        // Tryout이 돌면 게임 World를 보인다(54장 STD371 — Outliner와 같은 것을 나눠 쓴다).
+        EditorWorldSource& worlds = context.worldView != nullptr
+                                        ? static_cast<EditorWorldSource&>(*context.worldView)
+                                        : static_cast<EditorWorldSource&>(*context.levels);
         auto panel = SharedPtr<InspectorPanel>::TryMake(
-            context.allocator, context.allocator, *context.levels, *context.levels, context.shaper,
-            platform, editors_, layouts_,
+            context.allocator, context.allocator, *context.levels, worlds, context.shaper, platform,
+            editors_, layouts_,
             InspectorAssetContext{.assets = context.assets,
                                   .browsing = context.assetBrowsing,
                                   .kinds = context.kinds,
@@ -422,7 +429,8 @@ private:
         panel.Value()->AttachSettings(context.settings);
         panel.Value()->SetShell({.commands = context.commands,
                                  .tryout = context.tryout,
-                                 .levelKeys = context.levelKeys});
+                                 .levelKeys = context.levelKeys,
+                                 .notifications = context.notifications});
         if (auto ready = panel.Value()->Initialize(); !ready) {
             Log::Error(LogInspector, "The Inspector panel could not be built ({Error})",
                        ErrorCodeName(ready.Error()));
@@ -458,6 +466,7 @@ private:
                                            .state = &detailsState_,
                                            .layouts = &layouts_,
                                            .preferences = &preferences_,
+                                           .notifications = notifications_,
                                            .instanceLayouts = args.instanceLayouts,
                                            .emptyText = args.emptyText,
                                            .customFilter = args.customFilter});
@@ -536,6 +545,7 @@ private:
         }
 
         page.Value()->AttachSettings(context.settings);
+        page.Value()->SetNotifications(context.notifications);
         if (auto ready = page.Value()->Initialize(); !ready) {
             return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
         }
@@ -551,6 +561,8 @@ private:
     InspectorViewState viewStates_[InspectorTabCount];
     // Inspector 사용자 설정이다(배율 잠금 — 탭마다가 아니라 하나, 29장 ST6d2c2·31장 세부 12).
     InspectorPreferences preferences_;
+    // 셸 알림이다(셸 모듈 수명 — Startup이 둔다).
+    EditorNotifications* notifications_ = nullptr;
     // 일반 에셋 창 보기 기억이다(창마다 따로 두지 않는다 — 33.10절 3).
     InspectorViewState detailsState_;
     // World Settings 패널 보기 기억이다(41.3절 1).

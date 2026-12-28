@@ -1,0 +1,128 @@
+// 볼륨 라이트맵 표본 구다(엔진 셰이더 타입 VolumeLightmapSamplesVertex·VolumeLightmapSamplesPixel —
+// Docs/Design/Ignis 14.19.5절, UE VisualizeVolumetricLightmap.usf). 벽돌마다 인스턴스 하나, 표본마다 사각형 하나를
+// 그리고, 구는 화소마다 광선 교차로 찾는다. 깊이는 구의 가운데를 지나는 사각형의 값이다(UE와 같다). CPU 참조는
+// Renderer/VolumeLightmapSamples.h, 기록은 Renderer/VolumeLightmapSamplesGpu.h다.
+//
+// volumeLightmapSampleBricks는 벽돌마다 낱말 둘이다: 첫 칸의 번호, 합친 색인과 같은 꼴의 낱말(아래 byte부터 atlas
+// 벽돌 x, y, z, 한 변의 칸 수). root 상수 volumeLightmapSampleScales = (반지름 배율, 화면의 최소 크기, 0, 0)이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ViewMode.rsh"
+#include "/Engine/Private/Math/RayIntersection.rsh"
+#include "/Engine/Generated/RendererShaders/VolumeLightmapSamplesParameters.rsh"
+#include "/Engine/Generated/RendererShaders/VolumeLightmapSamplesConstants.rsh"
+#define VOLUME_LIGHTMAP_CONSTANT(index) volumeLightmapConstants[index]
+#define VOLUME_LIGHTMAP_STACK volumeLightmapStack
+#define VOLUME_LIGHTMAP_STACK_SAMPLER volumeLightmapStackSampler
+#include "/Engine/Private/StaticLighting/VolumeLightmapLookup.rsh"
+
+// 구의 확산 반사율이다(UE).
+static const float VolumeLightmapSampleDiffuse = 0.18;
+// 화면에서 구가 작아질 때 방향 없는 조도로 옮기는 식의 값이다(UE saturate(SizeOnScreen * 100 - .01f)).
+static const float VolumeLightmapSampleDirectionalScale = 100.0;
+static const float VolumeLightmapSampleDirectionalBias = 0.01;
+// 카메라가 구의 가운데에 있어도 0으로 나누지 않는다(cm).
+static const float VolumeLightmapSampleMinimumDistance = 1e-3;
+// 구를 바라보는 사각형은 원근에서 구보다 커야 한다(UE sqrt(2)).
+static const float VolumeLightmapSampleQuadScale = 1.41421356;
+static const uint VolumeLightmapSampleQuadVertices = 6u;
+static const uint VolumeLightmapSampleCorners[6] = {0u, 1u, 2u, 2u, 1u, 3u};
+
+struct VolumeLightmapSampleVaryings {
+    float4 position : SV_Position;
+    float3 translatedPosition : TEXCOORD0;
+    // 구의 카메라 기준 가운데와 반지름이다.
+    nointerpolation float4 sphere : TEXCOORD1;
+    // 첫 층의 texel과, 법선마다 다른 조도의 비율이다.
+    nointerpolation float4 texelAndDirectional : TEXCOORD2;
+};
+
+bool VolumeLightmapSampleOrthographic() {
+    return viewToClip._44 >= 1.0;
+}
+
+VolumeLightmapSampleVaryings VolumeLightmapSamplesVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    const uint brickSize = uint(VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapOriginLowFloat4).w);
+    const float3 cellsPerUnit = VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapCellsFloat4).xyz;
+    const uint3 dimensions = uint3(VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapIndirectionFloat4).xyz);
+    const uint brickCell = volumeLightmapSampleBricks[instanceId * 2u];
+    const uint entryBits = volumeLightmapSampleBricks[instanceId * 2u + 1u];
+    const uint4 entry = uint4(entryBits & 0xFFu, (entryBits >> 8u) & 0xFFu, (entryBits >> 16u) & 0xFFu, entryBits >> 24u);
+    const uint3 firstCell = uint3(brickCell % dimensions.x, (brickCell / dimensions.x) % dimensions.y,
+                                  brickCell / dimensions.x / dimensions.y);
+    const uint index = vertexId / VolumeLightmapSampleQuadVertices;
+    const uint3 local = uint3(index % brickSize, (index / brickSize) % brickSize, index / brickSize / brickSize);
+    const uint3 cell = firstCell + local * entry.w / brickSize;
+
+    // 화면이 이 표본을 쓰는가다. 다른 Level의 조각이 이 칸을 덮으면 색인이 그 조각을 가리킨다.
+    const uint3 loadedCell = min(cell, dimensions - 1u);
+    const uint4 current =
+        uint4(round(VOLUME_LIGHTMAP_STACK.Load(VolumeLightmapIndirectionTexel(loadedCell)) * 255.0));
+    const bool shown = all(cell < dimensions) && all(current == entry);
+
+    const float cells = float(entry.w);
+    const float3 cellPosition = float3(firstCell) + float3(local) * cells / float(brickSize);
+    const float3 center = cellPosition / cellsPerUnit - VolumeLightmapOffset(float3(0.0, 0.0, 0.0));
+    const float clipScale = viewToClip._11;
+    const float distanceToCamera =
+        VolumeLightmapSampleOrthographic() ? 1.0 : max(length(center), VolumeLightmapSampleMinimumDistance);
+    const float2 scales = VolumeLightmapSamplesRoot.volumeLightmapSampleScales.xy;
+    const float onScreen = cells / cellsPerUnit.x * scales.x * clipScale / distanceToCamera;
+    const float radius = max(onScreen, scales.y * sqrt(cells)) * distanceToCamera / clipScale;
+
+    const uint corner = VolumeLightmapSampleCorners[vertexId % VolumeLightmapSampleQuadVertices];
+    const float2 offset = float2((corner & 1u) != 0u ? 1.0 : -1.0, (corner & 2u) != 0u ? 1.0 : -1.0) *
+                          (radius * VolumeLightmapSampleQuadScale);
+    const float3 viewRight = mul(float4(1.0, 0.0, 0.0, 0.0), viewToTranslatedWorld).xyz;
+    const float3 viewUp = mul(float4(0.0, 1.0, 0.0, 0.0), viewToTranslatedWorld).xyz;
+    VolumeLightmapSampleVaryings output;
+    output.translatedPosition = center + viewRight * offset.x + viewUp * offset.y;
+    output.sphere = float4(center, radius);
+    output.texelAndDirectional =
+        float4(float3(entry.xyz * (brickSize + 1u) + local),
+               saturate(onScreen * VolumeLightmapSampleDirectionalScale - VolumeLightmapSampleDirectionalBias));
+    // 쓰지 않는 표본의 사각형은 한 점이 되어 그려지지 않는다.
+    output.position =
+        shown ? mul(float4(output.translatedPosition, 1.0), translatedWorldToClip) : float4(0.0, 0.0, 0.0, 0.0);
+    return output;
+}
+
+float4 VolumeLightmapSampleLayer(int3 texel, uint layer) {
+    const uint depth = uint(VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapIndirectionFloat4).w);
+    return VOLUME_LIGHTMAP_STACK.Load(int4(texel.xy, texel.z + int(layer * depth), 0));
+}
+
+float4 VolumeLightmapSamplesPixel(VolumeLightmapSampleVaryings input) : SV_Target0 {
+    const float3 center = input.sphere.xyz;
+    const float radius = input.sphere.w;
+    const float3 viewForward = mul(float4(0.0, 0.0, 1.0, 0.0), viewToTranslatedWorld).xyz;
+    // 직교 view의 광선은 모두 앞쪽을 본다. 구보다 앞에서 시작한다.
+    const bool orthographic = VolumeLightmapSampleOrthographic();
+    const float3 origin =
+        orthographic ? input.translatedPosition - viewForward * (radius * 2.0) : float3(0.0, 0.0, 0.0);
+    const float3 direction = orthographic ? viewForward : normalize(input.translatedPosition);
+    float2 hits;
+    const bool hit = RaySphereIntersection(origin, direction, center, radius, hits);
+    // 구를 비켜 가거나 카메라가 구 안이면 버린다(UE clip(SphereIntersections.x)).
+    if (!hit || hits.x < 0.0) {
+        discard;
+    }
+
+    const float3 normal = normalize(origin + direction * hits.x - center);
+    const int3 texel = int3(input.texelAndDirectional.xyz);
+    const float3 ambient = volumeLightmapAmbient.Load(int4(texel, 0)).rgb;
+    const VolumeSh3 transfer = VolumeDiffuseTransferSh3(normal);
+    const float3 irradiance = max(
+        float3(DotVolumeSh3(DecodeVolumeSh3(ambient.r, VolumeLightmapSampleLayer(texel, 0u),
+                                            VolumeLightmapSampleLayer(texel, 1u)), transfer),
+               DotVolumeSh3(DecodeVolumeSh3(ambient.g, VolumeLightmapSampleLayer(texel, 2u),
+                                            VolumeLightmapSampleLayer(texel, 3u)), transfer),
+               DotVolumeSh3(DecodeVolumeSh3(ambient.b, VolumeLightmapSampleLayer(texel, 4u),
+                                            VolumeLightmapSampleLayer(texel, 5u)), transfer)),
+        float3(0.0, 0.0, 0.0));
+    // 방향 없는 값은 SH의 첫 계수만 푼 조도다.
+    const float3 directionless = max(ambient, float3(0.0, 0.0, 0.0)) * (VolumeShBand0 * Pi);
+    const float3 lighting = lerp(directionless, irradiance, input.texelAndDirectional.w) / Pi;
+    const float4 diffuseOverride = ViewModeDiffuseOverride();
+    const float3 diffuse = VolumeLightmapSampleDiffuse * diffuseOverride.w + diffuseOverride.xyz;
+    return float4(diffuse * lighting * preExposure, 1.0);
+}

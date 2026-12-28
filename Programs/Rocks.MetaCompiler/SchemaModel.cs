@@ -752,6 +752,9 @@ internal static class FunctionRules
 
     public const int MaxFunctions = 4096;
 
+    // 클래스 하나가 선언하는 세부 패널 버튼 수 상한이다(런타임 MaxTypeEditorButtons — EditorMetadata.h와 같다).
+    public const int MaxEditorButtons = 256;
+
     private const string ResultPrefix = "rocks::Result<";
 
     // `rocks::Result<T>`의 T(void 포함)다. Result가 아니면 null이다.
@@ -860,6 +863,10 @@ internal sealed class FunctionModel
 
     // 재정의 dispatch 키다(IR-D14면 interface 함수 ID, 아니면 자기 ID).
     public string DispatchId => InterfaceFunction.Length != 0 ? InterfaceFunction : Id;
+
+    // 세부 패널 버튼의 이름이다. Sparks 클래스가 재정의하며 버튼 표시를 다시 달면 같은 이름으로 접히도록, 재정의 가능 함수는 Sparks 이름을
+    // 쓴다(ScriptRuntime 55장 13b-D4).
+    public string ButtonName => Spec.ScriptOverridable ? SparksBinding.ScriptFunctionName(this) : EffectiveToolName;
 
     // 순수 가상 재정의 가능 함수(FunctionFlags::ScriptAbstract)다.
     public bool ScriptAbstract => Spec.ScriptOverridable && IsPureVirtual;

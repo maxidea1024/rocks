@@ -79,7 +79,7 @@
 | `OnWorldClosing(GameInstance&, World&)` | 21.3절 정리와 `EndPlay` 뒤, World 파괴 앞. 열기에 실패해 정리할 때와 게임 코드가 World를 직접 파괴할 때도 부른다 | 등록을 풀고 World 참조를 놓는다 |
 | `OnInstanceTick(GameInstance&)` | `OnEngineTick`에서, 미룬 `OpenWorld` 처리 앞 | 붙은 World가 없으면 수신·세션 처리·송신을 직접 한다 |
 
-넷째 hook `OnPlayerJoined(GameInstance&, World&, ObjectHandle playerController)`은 네트워크가 아니라 게임 기능([Modular Gameplay](../ModularGameplay/07-OtherActions.ko.md) 7.2절)이 쓴다. 로컬이든 접속한 사람이든 Player·PlayerController·PlayerState가 이어지고 컴포넌트가 `OnReceivedPlayer`를 받은 바로 뒤, `PostLogin`이 Pawn을 만들기 전에 초기화 순서로 부른다. 나갈 때의 짝은 없다.
+넷째 hook `OnPlayerJoined(GameInstance&, World&, ObjectHandle playerController)`은 네트워크가 아니라 게임 기능([Modular Gameplay](../ModularGameplay/07-OtherActions.ko.md) 7.2절)이 쓴다. 로컬이든 접속한 사람이든 Player·PlayerController·PlayerState가 이어지고 컴포넌트가 `OnReceivedPlayer`를 받은 바로 뒤, `PostLogin`이 Pawn을 만들기 전에 초기화 순서로 부른다. 접속한 쪽(클라이언트)에서는 받은 PlayerController를 이은 뒤 World마다 한 번 부른다. 그때 Pawn이 이미 있을 수 있다. 나갈 때의 짝은 없다.
 
 - `OnInstanceTick`이 필요한 까닭: 엔진 단계는 World에 있는데, 클라이언트는 세션 World를 열기 전에 접속 승인을 받아야 한다. 메뉴 World가 떠 있어도 그 World에는 `NetHost`가 붙지 않는다. `OpenWorld`가 실패해 World가 없을 때도 이 길로 접속을 닫는다.
 - 동기 `prepare`가 오래 걸리는 동안의 keep-alive는 송신 lane이 한다(게임 네트워킹 3.9절).
@@ -114,6 +114,7 @@
 | `ApproveJoin(const PlayerJoinInfo&, StringBuilderBase& reason) → Result<void>` | 정원·승인 토큰 검사 뒤 | 허용. 실패하면 `reason`이 거절 문구로 간다 | `PreLogin` |
 | `Login(player) → Result<ObjectHandle>` | LocalPlayer는 `OpenWorld`에서, 원격은 클라이언트가 월드를 다 읽었을 때 | 지금과 같은 흐름. 코드의 서명은 이미 handle(`Login(ObjectHandle)`)이라 받는 대상만 `LocalPlayer`에서 `Player`로 넓힌다 | `Login` |
 | `PostLogin(controller)` | `SetPlayer` 뒤 | 지금과 같다 | `PostLogin` |
+| `OnPlayerStarted(controller)` | 원격은 레벨을 읽고 처음 상태를 다 받았을 때([게임 네트워킹](../GameNetworking/06g-ReplicationFramework.ko.md) 6.68절), LocalPlayer는 `PostLogin` 바로 뒤 | 아무것도 하지 않음 | 없음 |
 | `OnPlayerDisconnected(controller)` | 연결이 끊겨 재접속을 기다리기 시작할 때 | Pawn을 그대로 두고 입력은 없음 | 없음(UE는 바로 `Logout`) |
 | `OnPlayerReconnected(controller)` | 같은 플레이어가 새 연결로 돌아왔을 때 | 아무것도 하지 않음 | 없음 |
 | `Logout(controller)` | 정상 종료, 또는 재접속 시간이 지났을 때 | 지금과 같다 | `Logout` |
@@ -134,14 +135,14 @@
 3. 복제로 GameState·PlayerController·PlayerState·Pawn을 받는다. 이 객체들은 `OnAwake`까지만 진행한다.
 4. 복제된 GameState의 `hasBegunPlay`가 참이 되면 `GameplayWorldSubsystem::RequestReplicatedBeginPlay()`로 **요청만 남긴다**. 이 값은 `NetReceive`, 곧 World Tick 안에서 오는데 `World::BeginPlay`는 Tick 안에서 `Busy`다. GameInstance가 다음 `OnEngineTick`에서 `World::BeginPlay`를 부르므로 시작은 한 프레임 뒤다.
 5. 받은 PlayerController가 스트리밍 소스를 내므로 공간 셀을 읽고, `ready`를 세운 `LevelReport`를 보낸다(스트리밍이 없는 월드는 PlayerController를 받은 직후 항목 없는 보고). 서버는 이 보고를 처리한 뒤의 범위를 초기 집합으로 삼는다(게임 네트워킹 5.6절).
-6. 초기 동기화가 끝나 `PlayerStart`를 받으면 LocalPlayer와 받은 PlayerController를 `SetPlayer`로 잇고, `World::RequestStreamingBlock`을 한 번 부른다. 플레이어 둘레의 셀이 없는 채로 이동을 시작해 바닥 아래로 떨어지지 않게 하려는 것이다.
+6. 초기 동기화가 끝나 `PlayerStart`를 받으면 `GameInstance::LinkReceivedPlayer`가 LocalPlayer와 받은 PlayerController를 잇고 참가와 조종을 알린다(게임 네트워킹 6.66절). `NetHost`는 그 뒤 `World::RequestStreamingBlock`을 한 번 부른다. 플레이어 둘레의 셀이 없는 채로 이동을 시작해 바닥 아래로 떨어지지 않게 하려는 것이다.
 
 - **클라이언트의 PlayerController는 잇기 전에도 로컬이다.** 5번은 `SetPlayer`보다 앞이다. 지금 `PlayerController::AppendStreamingSources`는 LocalPlayer와 이어졌거나 권한이 있을 때만 소스를 내므로, 그대로면 클라이언트는 셀을 읽지 못하고 서버는 첫 보고를, 클라이언트는 `PlayerStart`를 기다리며 멈춘다. PlayerController는 소유 연결에만 복제되어 클라이언트 World에 있는 것은 언제나 자기 것이다. 그래서 `NetMode::Client` World에서 `PlayerController::IsLocalController()`는 연결과 무관하게 참이다. 입력은 여전히 `SetPlayer` 뒤에만 들어온다.
 - 요청은 World마다 하나이고 되풀이해도 같다. 이미 시작했으면 무시하고, World가 먼저 닫히면 함께 버린다. `BeginPlay`가 실패하면 Error 한 줄을 남기고 `NetHost`가 `InternalError`로 접속을 닫는다. 자동으로 다시 시도하지 않는다.
 - **권한 없는 Controller.** 지금 `Controller::OnFrameworkPostAwake`는 권한을 보지 않고 PlayerState를 만든다. 클라이언트에서는 복제로 온 것과 둘이 된다. 권한이 없으면 만들지 않고, 정리할 때도 파괴하지 않는다(UE `Controller.cpp:654`·`PlayerController.cpp:1073`의 `NM_Client` 검사).
 - **복제된 연결 되살리기.** Controller의 `playerState`·`pawn`은 복제 필드다. 도착 순서가 정해져 있지 않으므로 어느 쪽이 나중에 와도 `Controller::LinkReplicated()`가 둘 다 있을 때 잇는다: Pawn의 Controller·PlayerState, Pawn Tick이 Controller Tick 뒤라는 간선, 이전 Pawn의 연결 해제. 로컬 PlayerController면 입력 컴포넌트와 카메라 view target도 정한다. `OnPossess`·`OnPossessed`는 권한 쪽 hook이라 부르지 않고 `OnControllerChanged`만 부른다. CameraDirector는 복제하지 않고 양쪽이 각자 만든다.
 - `NetHost` 없이 `NetMode::Client`로 여는 시험은 요청을 직접 남긴다. 조용히 바로 시작하는 경로는 없다.
-- NW4에는 GameState 복제가 없다. 그 단계의 클라이언트 World는 1·2번까지 가고 Initialized로 남는다. 3번부터는 NW6이다.
+- NW4에는 GameState 복제가 없다. 그 단계의 클라이언트 World는 1·2번까지 가고 Initialized로 남았다. 3번부터는 NW6f가 잇는다.
 - 2번은 World가 Initialized일 때도 월드 스트리밍이 공간 밖 셀을 읽고 편입한다는 뜻이다. WS6에서 시험으로 확인한다.
 
 ### 44.7 월드 전환 이어받기(21.3절)
@@ -258,7 +259,7 @@ NW4c를 셋으로 나눈다. **c1**은 이 장의 World·Gameplay 부분이고, 
 - `Player`는 PlayerController handle과 접속 값 `PlayerJoinInfo`의 복사본을 가진다. 접속 값은 계정 ID, 표시 이름, 옵션 글(`?key=value`), 주소 글, 관리자·개발자 표시다. LocalPlayer의 접속 값은 비어 있다.
 - `GameInstance::LoginPlayer(player)`가 LocalPlayer와 원격 플레이어의 로그인 하나다: `Login` → 잇기 → PlayerState에 이름과 계정 넣기 → `PostLogin`. 원격 플레이어는 World가 Playing이고 Director가 있어야 한다(아니면 `NotReady`). 이미 PlayerController가 있으면 `AlreadyExists`다. World Tick 밖이나 엔진 단계(`NetReceive`)에서 부른다.
 - PlayerController는 `GameDirector::SpawnPlayerController(player, type)`가 만든다(UE 같은 이름). 원격 표시와 이을 PlayerState를 어떤 hook보다 먼저 정한다. `Login`을 재정의하는 게임도 이것을 쓴다.
-- `GameInstance::LogoutPlayer(player)`는 연결을 먼저 끊고, 그 자리에서 `Logout`과 PlayerState 간직을 하고, PlayerController를 파괴 대기에 넣는다. 연결이 없으므로 Pawn도 파괴된다(20.5절). 간직을 프레임 끝까지 미루지 않으므로 같은 프레임에 다시 들어와도 PlayerState를 잇는다.
+- `GameInstance::LogoutPlayer(player)`는 연결을 먼저 끊고, 그 자리에서 `Logout`과 PlayerState 간직을 하고, PlayerController를 파괴 대기에 넣는다. 연결이 없으므로 Pawn도 파괴된다(20.5절). 간직을 프레임 끝까지 미루지 않으므로 같은 프레임에 다시 들어와도 PlayerState를 잇는다. 서버에 접속한 World에서는 이어진 플레이어면 `PermissionDenied`다(게임 네트워킹 6.66절).
 - **로그인 hook 안에서 부르는 것.** 그 player의 `LoginPlayer`는 `Busy`다. 그 player의 `LogoutPlayer`는 로그인이 끝나는 자리로 미루고, `LoginPlayer`는 `Cancelled`로 끝난다. 다른 player의 로그인은 된다. `OpenWorld`는 쓰는 중인 World를 없애지 않게 다음 `OnEngineTick`으로 미룬다.
 - 끝나지 못한 로그인은 `Logout`을 부르지 않는다. 이었던 PlayerState는 `KeepInactivePlayerState`를 묻지 않고 목록으로 돌려보내고, 새로 만든 것은 파괴한다.
 - hot reload로 PlayerController가 재생성되는 것은 퇴장이 아니다. `Logout` 없이 새 PlayerController가 Player와 PlayerState를 잇는다(41.2절).
@@ -296,6 +297,13 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | `ReplicationStopped` | `Actor::StopReplication` 뒤. `keepOnClients`가 함께 온다 |
 | `SubobjectAdded`·`SubobjectRemoved` | 함께 복제할 객체를 목록에 넣거나 뺀 뒤. 객체는 이미 없을 수 있다 |
 | `ComponentReplicationChanged` | `Component::SetReplicated`나 `SceneComponent::SetReplicateTransform`이 값을 바꾼 뒤(NW6d5d). `OnAwake`가 끝난 component만이다. 그 전에 바꾼 것은 `ComponentAdded`에서 읽는다. `OnEnable`이나 스크립트의 Awake·Enable에서 바꾸면 `ComponentAdded`보다 먼저 온다 |
+
+ST10d1b(RocksStrata 54장)가 더하는 알림은 다음과 같다.
+
+| 알림 | 시점 |
+|---|---|
+| `AttachmentChanged` | Actor의 루트가 다른 부모에 붙었거나 부모에서 떨어진 뒤. 부모가 없어져 떨어진 것도 온다. 같은 부모의 다른 socket으로 옮긴 것은 오지 않는다. 새 부모는 읽을 수 있지만 위치는 아직 앞 부모 기준일 수 있다. `SetRootComponent`로 루트를 바꿔 부모가 달라진 것도 온다 |
+| `LabelChanged` | `Actor::SetLabel`이 편집 이름을 바꾼 뒤. 에디터 데이터가 있는 빌드에만 온다. 편집기의 값 명령은 필드를 바로 쓰므로 오지 않는다(문서가 알린다) |
 
 - 버린 객체를 다음 `AddReplicatedSubobject`가 치울 때도 `SubobjectRemoved`가 온다.
 - 모두 `Starting`과 `Ending` 사이에만 온다. 명단의 Actor(44.16절)는 편입할 때부터 온다. 함수의 규칙은 게임 네트워킹 6.23절에 있다.

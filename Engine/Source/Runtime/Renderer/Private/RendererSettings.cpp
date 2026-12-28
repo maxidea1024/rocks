@@ -8,6 +8,7 @@
 #include "PostLensCVars.h"
 #include "PostMotionBlurCVars.h"
 #include "CustomDepthCVars.h"
+#include "ReflectionMixingCVars.h"
 #include "RendererSystemCVars.h"
 #include "PostMaterialCVars.h"
 
@@ -1989,6 +1990,10 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
     }
 
     if (auto registered = RegisterCustomDepthCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterReflectionMixingCVars(context); !registered) {
         return registered;
     }
 

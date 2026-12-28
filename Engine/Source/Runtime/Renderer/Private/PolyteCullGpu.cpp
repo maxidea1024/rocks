@@ -54,6 +54,7 @@ graphics::PipelineBindingNames PolyteCullNames() noexcept {
     names.bufferViews[6] = PolyteLeavesName;
     names.bufferViews[7] = PolyteInstanceGroupsName;
     names.bufferViews[8] = PolyteInstanceCustomDataName;
+    names.bufferViews[9] = PolyteSkinName;
     names.writableBuffers[0] = PolyteStateName;
     names.writableBuffers[1] = PolyteNodesName;
     names.writableBuffers[2] = PolyteClustersName;
@@ -206,6 +207,7 @@ Result<PolyteCullOutput> PolyteCullGpu::AddMain(const SceneGpuFrame& frame,
     output.state = lists_.state;
     output.visible = lists_.visible;
     output.scene = lists_.scene;
+    output.skin = lists_.skin;
     output.instanceCustomData = lists_.instanceCustomData;
     output.views = lists_.views;
     output.capacity = lists_.capacity;
@@ -225,6 +227,9 @@ Result<void> PolyteCullGpu::CreateLists(const SceneGpuFrame& frame, const Polyte
     lists_.capacity.clusters = math::Clamp(capacity_.clusters, 1u, deviceLimit);
     lists_.capacity.visible = math::Clamp(capacity_.visible, 1u, deviceLimit);
     lists_.capacity.material = math::Clamp(capacity_.material, 1u, deviceLimit);
+    // 변위의 버퍼 하나에 함께 드는 둘은 PolyteTessellateGpu가 장치 크기에 맞춘다.
+    lists_.capacity.patches = math::Max(capacity_.patches, 1u);
+    lists_.capacity.microTriangles = math::Max(capacity_.microTriangles, 1u);
     lists_.candidateCount = static_cast<uint32>(inputs.candidates.Size());
     struct Request {
         GraphBuffer* target;
@@ -282,6 +287,19 @@ Result<void> PolyteCullGpu::CreateLists(const SceneGpuFrame& frame, const Polyte
                                                  : status.Error());
     }
 
+    lists_.skin = inputs.skin;
+    if (lists_.skin.IsNull()) {
+        // 셰이더가 묶는 이름을 채운다. 스킨 메시가 없으면 아무도 읽지 않는다.
+        const shader::ShaderFloat4 noSkin{};
+        auto empty =
+            UploadFloat4Buffer(graph, Span<const shader::ShaderFloat4>(&noSkin, 1), "PolyteNoSkin");
+        if (!empty) {
+            return Result<void>::Failure(empty.Error());
+        }
+
+        lists_.skin = empty.Value();
+    }
+
     lists_.scene = inputs.scene;
     lists_.instanceGroups = inputs.instanceGroups;
     lists_.instanceCustomData = inputs.instanceCustomData;
@@ -311,6 +329,7 @@ Result<void> PolyteCullGpu::AddPhase(const SceneGpuFrame& frame, uint32 phase,
 
     radia_lighting::GraphViews views(graph);
     parameters->polyteScene.view = lists_.scene;
+    parameters->polyteSkin.view = lists_.skin;
     parameters->polyteCandidates.view = lists_.candidates;
     parameters->polyteViews.view = lists_.views;
     parameters->polytePages.view = lists_.meshes->pages;
@@ -448,17 +467,20 @@ void PolyteCullGpu::Accept(const PolyteCullCounters& counters,
         overflowReported_ = true;
         Log::Warning(LogRenderer,
                      "Polyte culling lists are full: {Nodes} nodes, {Clusters} candidate clusters, "
-                     "{Visible} visible clusters and {Material} material clusters are needed, so "
-                     "some clusters are not drawn. Raise render.polyte.max_nodes, "
-                     "render.polyte.max_candidate_clusters, render.polyte.max_visible_clusters or "
-                     "render.polyte.max_material_clusters",
-                     counters.nodes, counters.clusters, counters.visible,
-                     counters.materialClusters);
+                     "{Visible} visible clusters, {Material} material clusters, {Patches} patches "
+                     "and {Triangles} displaced triangles are needed, so some surfaces are not "
+                     "drawn. Raise render.polyte.max_nodes, render.polyte.max_candidate_clusters, "
+                     "render.polyte.max_visible_clusters, render.polyte.max_material_clusters, "
+                     "render.polyte.max_patches or render.polyte.max_micro_triangles",
+                     counters.nodes, counters.clusters, counters.visible, counters.materialClusters,
+                     counters.patches, counters.microTriangles);
     }
 
     overflows_ += counters.nodes > capacity_.nodes || counters.clusters > capacity_.clusters ||
                           counters.visible > capacity_.visible ||
-                          counters.materialClusters > capacity_.material
+                          counters.materialClusters > capacity_.material ||
+                          counters.patches > capacity_.patches ||
+                          counters.microTriangles > capacity_.microTriangles
                       ? 1u
                       : 0u;
     // 상한을 낮춘 설정은 다음 프레임부터 따른다.

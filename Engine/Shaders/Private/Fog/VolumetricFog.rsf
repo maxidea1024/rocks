@@ -4,17 +4,18 @@
 // froxel 격자는 공유 slot Fog의 volumetricFog* 칸이다.
 //   0. ConservativeDepth(8×8): 셀 화면 사각형(반 셀 여유)의 가장 먼 장치 깊이(보수 깊이 켬일 때만).
 //   1. MaterialSetup(4³): froxel 중심 world 높이의 height fog 매질 — 밀도 Σ 밀도ᵢ·2^(−falloffᵢ·(z − 높이ᵢ)) × 0.5,
-//      소멸 = 밀도 × 소멸 배율, 산란 = albedo × 소멸, 발광은 상수다(VBufferA = (산란, 소멸), VBufferB = 발광).
+//      소멸 = 밀도 × 소멸 배율, 산란 = albedo × 소멸, 발광은 상수다. 볼륨 라이트맵이 있으면 구운 산란광 × 산란을
+//      발광에 더한다(30.7.3절 RS7e5a). VBufferA = (산란, 소멸), VBufferB = (preExposure × 발광, 묶은 가림)이다.
 //   2. LightScattering(4³): directional 전부 + froxel의 light grid 셀 local 광원의 색 × volumetric 배율 × 감쇠(역제곱은
 //      froxel 반경 bias) × 그림자(볼륨 그림자 광원만 — 그림자 atlas, directional 번호 0은 구름 그림자 맵도 —
-//      Renderer 44.5d절 VC4b4) × HG 위상, sky(SH 확산 × sky 색 — 40.5b절 VF2r) × sky 배율. 출력은
+//      Renderer 44.5d절 VC4b4) × HG 위상, sky(SH 확산 × sky 색 — 40.5b절 VF2r) × sky 배율 × 하늘 가림. 출력은
 //      (preExposure·(산란광 × 산란 + 발광), 소멸)이다.
 //   3. FinalIntegration(8×8): 열마다 Z 순서로 에너지 보존 적분(Frostbite)한다 — (내산란, 투과율).
 //   LightScattering은 보수 깊이 뒤 셀을 0으로 두고, 지난 프레임 산란을 재투영해 섞으며(history 가중치), history가
 //   없는 셀은 Halton jitter 표본 여럿(supersample)의 평균이다(40.5c절 VF3).
 // UE와 다른 점: 그림자 있는 local 광원은 따로 주입하지 않고 셀 루프에서 그림자를 바로 곱한다(40.2절), 보수 깊이는
-// HZB 대신 장면 깊이를 직접 읽는다(40.5c절), directional 광원 함수도 atlas로 읽는다(40.5d절), sky 가림(DFAO)·정적
-// GI 볼륨은 없다.
+// HZB 대신 장면 깊이를 직접 읽는다(40.5c절), directional 광원 함수도 atlas로 읽는다(40.5d절), sky 가림(DFAO)은
+// 없다. 볼륨 라이트맵은 조명 CS가 아니라 매질 CS가 읽고, 위상의 부호를 SH 기저에 맞춘다(30.7.3절 RL15·RL16).
 
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VolumetricFogParameters.rsh"
@@ -53,6 +54,12 @@
 #define LOCAL_FOG_VOLUME_DATA localFogVolumeData
 #define LOCAL_FOG_VOLUME_TILES localFogVolumeTiles
 #include "/Engine/Private/Fog/LocalFogVolumeCommon.rsh"
+#define VOLUME_LIGHTMAP_CONSTANT(index) volumeLightmapConstants[index]
+#define VOLUME_LIGHTMAP_STACK volumeLightmapStack
+#define VOLUME_LIGHTMAP_STACK_SAMPLER volumeLightmapStackSampler
+#define VOLUME_LIGHTMAP_AMBIENT volumeLightmapAmbient
+#define VOLUME_LIGHTMAP_AMBIENT_SAMPLER volumeLightmapAmbientSampler
+#include "/Engine/Private/StaticLighting/VolumeLightmapLookup.rsh"
 
 // height fog 밀도를 볼륨 안개 소멸에 맞추는 배율(UE MatchHeightFogFactor)과 적분 σt 하한이다.
 static const float VolumetricFogHeightFogMatchFactor = 0.5;
@@ -113,6 +120,71 @@ bool VolumetricFogInGrid(uint3 cell) {
     return all(cell < volumetricFogGridSize.xyz);
 }
 
+// 볼륨 라이트맵이 froxel에 주는 값이다(30.7.3절 RS7e5a).
+struct VolumetricFogBaked {
+    // 눈 쪽으로 보내는 빛이다. 산란 계수를 곱하기 전이다.
+    float3 light;
+    // 보이는 하늘의 비율과 채널 0 directional의 정적 그림자다.
+    float skyVisibility;
+    float sunVisibility;
+};
+
+// 위상은 두 band이고 g의 배율은 UE와 같다(엄밀한 HG 투영은 아니다). 볼륨이 없으면 행이 0이라 읽지 않는다. 볼륨 밖은
+// 가장자리 값이지만 태양의 가림은 1이다: 가장자리가 땅속이면 바깥의 열린 안개까지 꺼진다.
+VolumetricFogBaked EvaluateVolumetricFogBaked(uint3 cell) {
+    VolumetricFogBaked result;
+    result.light = float3(0.0, 0.0, 0.0);
+    result.skyVisibility = 1.0;
+    result.sunVisibility = 1.0;
+    if (volumeLightmapConstants[GpuSceneVolumeLightmapIndirectionFloat4].x < 1.0) {
+        return result;
+    }
+
+    // 조명 CS의 첫 표본과 같은 자리다.
+    float3 offset = VolumetricFogJitterOffset(0u);
+    VolumetricFogApplyDepthConstraint(cell, offset);
+    float viewDepth;
+    const float3 position = VolumetricFogCellPositionAt(cell, offset, viewDepth);
+    const VolumeLightmapLocation location = LocateVolumeLightmap(position);
+    const float intensity = volumetricFogLighting.z;
+    if (intensity > 0.0) {
+        const float3 V = normalize(position);
+        const float g = volumetricFogEmissive.w;
+        // SH 기저의 순서(1, −y, z, −x)다.
+        const float4 phase = float4(1.0, -g * V.y, g * V.z, -g * V.x);
+        const float3 ambient = SampleVolumeLightmapAmbient(location);
+        const float3 light = float3(dot(DecodeVolumeSh2(ambient.r, SampleVolumeLightmapLayer(location, 0u)), phase),
+                                    dot(DecodeVolumeSh2(ambient.g, SampleVolumeLightmapLayer(location, 2u)), phase),
+                                    dot(DecodeVolumeSh2(ambient.b, SampleVolumeLightmapLayer(location, 4u)), phase));
+        result.light = max(light, 0.0) * (intensity / Pi);
+    }
+
+    const float4 sky = SampleVolumeLightmapLayer(location, VolumeLightmapSkyLayer);
+    result.sunVisibility = IsInsideVolumeLightmap(position) ? sky.w : 1.0;
+    if (volumetricFogLighting.w > 0.0) {
+        result.skyVisibility = length(DecodeVolumeSkyBentNormal(sky));
+    }
+
+    return result;
+}
+
+// 가림 둘을 6 bit씩 묶은 정수다. −2048–2047이라 half가 정확히 담는다. 거르지 않고 읽는다.
+static const float VolumetricFogVisibilitySteps = 63.0;
+static const float VolumetricFogVisibilityRadix = 64.0;
+static const float VolumetricFogVisibilityBias = 2048.0;
+
+float PackVolumetricFogVisibility(float skyVisibility, float sunVisibility) {
+    const float2 steps = round(saturate(float2(skyVisibility, sunVisibility)) * VolumetricFogVisibilitySteps);
+    return steps.x * VolumetricFogVisibilityRadix + steps.y - VolumetricFogVisibilityBias;
+}
+
+// (보이는 하늘의 비율, 태양의 정적 그림자)다.
+float2 UnpackVolumetricFogVisibility(float code) {
+    const float value = round(code + VolumetricFogVisibilityBias);
+    const float sky = floor(value / VolumetricFogVisibilityRadix);
+    return float2(sky, value - sky * VolumetricFogVisibilityRadix) / VolumetricFogVisibilitySteps;
+}
+
 [numthreads(4, 4, 4)]
 void VolumetricFogMaterialSetupCompute(uint3 cell : SV_DispatchThreadID) {
     if (!VolumetricFogInGrid(cell)) {
@@ -158,7 +230,10 @@ void VolumetricFogMaterialSetupCompute(uint3 cell : SV_DispatchThreadID) {
     }
 
     vBufferATarget[cell] = float4(scattering, totalExtinction);
-    vBufferBTarget[cell] = float4(emissive, 0.0);
+    const VolumetricFogBaked baked = EvaluateVolumetricFogBaked(cell);
+    // 구운 빛은 광원 단위라 노출을 곱해야 half에 든다.
+    vBufferBTarget[cell] = float4(preExposure * (emissive + scattering * baked.light),
+                                 PackVolumetricFogVisibility(baked.skyVisibility, baked.sunVisibility));
 }
 
 // UE HenyeyGreensteinPhase다(Common/HenyeyGreenstein.rsh — 지역 안개 볼륨과 같은 함수).
@@ -167,8 +242,8 @@ float VolumetricFogPhase(float g, float cosTheta) {
 }
 
 // froxel 위치 P(view 깊이 viewDepth)의 산란광이다(광원 색 × volumetric 배율 × 감쇠 × 그림자 × 위상 + sky — 노출 전
-// 배율 없음).
-float3 VolumetricFogInscattering(uint3 cell, float3 P, float viewDepth, float biasSqr) {
+// 배율 없음). visibility는 볼륨 라이트맵의 (하늘 가림, 채널 0 directional의 정적 그림자)다.
+float3 VolumetricFogInscattering(uint3 cell, float3 P, float viewDepth, float biasSqr, float2 visibility) {
     const float3 V = normalize(P);
     const float g = volumetricFogEmissive.w;
     const float4 svPosition = float4(viewRectMin + (float2(cell.xy) + 0.5) * float(volumetricFogGridSize.w), 0.0, 1.0);
@@ -238,7 +313,9 @@ float3 VolumetricFogInscattering(uint3 cell, float3 P, float viewDepth, float bi
         float shadow = 1.0;
         if (light.castsVolumetricShadow) {
             if (light.castsShadows) {
-                shadow = ForwardLightShadow(light, P, L, viewDepth, 1.0, ShadowNoSubsurfaceDensity, noTransmission, false).x;
+                shadow = ForwardLightShadowTerms(light, P, L, viewDepth, 1.0, ShadowNoSubsurfaceDensity, noTransmission,
+                                                 false, false, ObjectShadowReceiverNone,
+                                                 VolumeForwardStaticShadow(light, viewDepth, visibility.y)).x;
             }
 
             // 대표 directional(번호 0)의 구름 그림자다(44.5d절 VC4b4 — UE VolumetricFog.usf:969–973, 볼륨
@@ -255,7 +332,7 @@ float3 VolumetricFogInscattering(uint3 cell, float3 P, float viewDepth, float bi
                              VolumetricFogPhase(g, dot(L, -V)));
     }
 
-    // sky(UE LightScatteringCS :1017–1039 — 배율은 sky light가 없으면 0, 가림 없음 — 40.5b절 VF2r)다. 덮어쓰기는 상수 SH의
+    // sky(UE LightScatteringCS :1017–1039 — 배율은 sky light가 없으면 0 — 40.5b절 VF2r)다. 덮어쓰기는 상수 SH의
     // HG zonal 내적 (1/(2√π)) × 안개 inscattering 색이고, 아니면 skyLightColor × SH 확산(−g·V)이다(capture가 없으면 0).
     // Radia view는 볼륨이 덮는 곳까지 하늘 대신 간접광 볼륨의 산란을 쓴다. 하늘만의 빛이 아니라서 sky 배율은 곱하지
     // 않는다(37.5p절 4.1).
@@ -275,7 +352,7 @@ float3 VolumetricFogInscattering(uint3 cell, float3 P, float viewDepth, float bi
             sky = skyLightColor.rgb * SkyLightingShDiffuse(V * -g);
         }
 
-        lighting += sky * (volumetricFogControls.w * skyShare);
+        lighting += sky * (volumetricFogControls.w * skyShare * visibility.x);
     }
 
     return lighting;
@@ -390,6 +467,8 @@ void VolumetricFogLightScatteringCompute(uint3 cell : SV_DispatchThreadID) {
         sampleCount = historyAlpha < VolumetricFogHistoryMissAlpha ? volumetricFogTemporal.y : 1u;
     }
 
+    const float4 bakedAndEmissive = vBufferB[cell];
+    const float2 visibility = UnpackVolumetricFogVisibility(bakedAndEmissive.a);
     float3 lighting = float3(0.0, 0.0, 0.0);
     [loop] for (uint sampleIndex = 0u; sampleIndex < sampleCount; ++sampleIndex) {
         float3 offset = VolumetricFogJitterOffset(sampleIndex);
@@ -401,13 +480,12 @@ void VolumetricFogLightScatteringCompute(uint3 cell : SV_DispatchThreadID) {
         // froxel 반경(대각 반)으로 역제곱 거리를 bias한다(UE DistanceBiasSqr — 1 cm 하한).
         const float cellRadius = length(neighbor - P) * 0.5;
         const float biasSqr = Pow2(max(cellRadius * volumetricFogLighting.x, 1.0));
-        lighting += VolumetricFogInscattering(cell, P, viewDepth, biasSqr);
+        lighting += VolumetricFogInscattering(cell, P, viewDepth, biasSqr, visibility);
     }
 
     lighting /= float(sampleCount);
     const float4 media = vBufferA[cell];
-    const float3 emissive = vBufferB[cell].rgb;
-    float4 result = float4(preExposure * (lighting * media.rgb + emissive), media.a);
+    float4 result = float4(preExposure * lighting * media.rgb + bakedAndEmissive.rgb, media.a);
     if (historyAlpha > 0.0) {
         // 지난 프레임 산란(노출 전 배율 비로 지금 배율에 맞춤 — 소멸은 그대로)과 섞는다(UE lerp(이번, history, α)).
         float4 history = LoadTrilinear3D(lightScatteringHistory, volumetricFogGridSize.xyz,

@@ -2,10 +2,9 @@
 
 #include <Meta/Annotations.h>
 
-// displacement·테셀레이션 기본 속성 묶음이다(Docs/Design/MaterialSystem 19.9절). 쓰는 pass가 아직
-// 없다.
-// TODO(MPQ-VirtualizedGeometry): 가상화 geometry·테셀레이션 pass가 생기면 그 pass가 읽는다. 그 전에
-// 기본값이 아닌 값이 있으면 쿠킹이 PrerequisiteMissing을 낸다. 기본값은 UE FDisplacementScaling·
+// 변위와 tessellation의 속성 묶음이다(Docs/Design/Polyte 9장). Polyte로 그리는 메시에만 효과가
+// 있다. enableTessellation은 셰이더를 바꾸고, 나머지는 머티리얼 인스턴스마다 셰이더를 다시 쿠킹하지
+// 않고 바꿀 수 있다. 기본값은 UE FDisplacementScaling·
 // FDisplacementFadeRange(RE/Classes/Engine/EngineTypes.h:3444–3510)와 같다.
 namespace rocks::material {
 

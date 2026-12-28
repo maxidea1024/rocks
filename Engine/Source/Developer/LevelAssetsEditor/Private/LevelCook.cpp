@@ -16,6 +16,7 @@
 #include <WorldBodyEditor/WorldBodyClassUses.h>
 
 #include "LevelComponentCook.h"
+#include "LevelContentHash.h"
 #include "LevelCookParts.h"
 #include "LevelDerivedAssetCook.h"
 #include "LevelEmbedCook.h"
@@ -591,6 +592,14 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     }
 
     values.layerTypes = Move(streaming.layerTypes);
+    auto contentHash =
+        level_detail::HashLevelContent({cooked, values.entities.View(), values.layerTypes.View(),
+                                        values.cells.View(), parts.View()});
+    if (!contentHash) {
+        return LevelCookFail(context, AssetDiagnosticCode::InvalidContentHash, contentHash.Error());
+    }
+
+    context.contentHash = contentHash.Value();
 
     // navigation 데이터는 다시 짓지 않고 저장한 tile을 옮긴다(Navigation 5.6·8.4절).
     level_detail::LevelCookBody placedNavigation;

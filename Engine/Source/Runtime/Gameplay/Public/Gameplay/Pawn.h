@@ -10,6 +10,7 @@ namespace rocks {
 
 class InputComponent;
 class PawnMovementComponent;
+class PlayerState;
 
 // AI Controller를 자동으로 붙일 때다(UE EAutoPossessAI, Docs/Design/EngineRuntime 20.4절).
 enum class AutoPossessAi : uint8 {
@@ -55,7 +56,7 @@ public:
 
     // 조종하는 Controller의 PlayerState다(없으면 null).
     ObjectHandle PlayerStateHandle() const noexcept {
-        return playerState_;
+        return playerState_.Handle();
     }
 
     // 입력이 켜져 있는지다(UE bInputEnabled — 기본 참).
@@ -261,6 +262,8 @@ protected:
     virtual void OnControllerChanged(ObjectHandle, ObjectHandle) noexcept {
     }
 
+    // 조종을 시작한 직후다. 서버와 클라이언트 모두 OnStart보다 먼저 온다. 접속하는 동안 이미 잡고
+    // 있던 첫 Pawn만 클라이언트에서 OnStart 뒤에 올 수 있다(GameNetworking 6.65절).
     virtual void OnRestart() noexcept {
     }
 
@@ -296,6 +299,14 @@ private:
     friend class PlayerController;
     friend class PawnMovementComponent;
 
+    // PlayerState의 거꾸로 가는 handle을 맞춘다(클라이언트).
+    void OnPlayerStateReplicated(const WeakObjectRef<PlayerState>& previous) noexcept;
+    void SetPlayerState(ObjectHandle playerState) noexcept;
+    // 받은 조종이 끝났다: 입력 컴포넌트를 없애고 OnControllerChanged(controller, null)을 부르고
+    // 쌓인 입력을 버린다. 다른 Controller가 이미 잡았으면 아무것도 하지 않는다.
+    void ReleaseReceived(ObjectHandle controller) noexcept;
+    void DestroyPlayerInput() noexcept;
+
     // UE Internal_AddMovementInput·Internal_ConsumeMovementInputVector다.
     void InternalAddMovementInput(const Vec3d& worldAccel, bool force) noexcept;
     Vec3d InternalConsumeMovementInputVector() noexcept;
@@ -305,7 +316,10 @@ private:
     ROCKS_NATIVE() bool processingOutsideWorldBounds_ = false;
     ROCKS_NATIVE() ObjectHandle playerInputComponent_;
     ROCKS_NATIVE() bool inputEnabled_ = true;
-    ROCKS_NATIVE() ObjectHandle playerState_;
+    // 누구의 Pawn인지다. 모두가 받는다.
+    ROCKS_PROPERTY(ReadOnly, Replicated, Transient, OnReplicated = "OnPlayerStateReplicated",
+                   Name = "playerState")
+    WeakObjectRef<PlayerState> playerState_;
     ROCKS_NATIVE() bool placedInWorld_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "useControllerRotationPitch", Edit, Category = "Pawn")
     bool useControllerRotationPitch_ = false;

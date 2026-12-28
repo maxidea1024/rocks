@@ -108,6 +108,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelLightingData::publishId",
+      "id": "88454e2f28aa405b9276c07c280204df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelLightingData::seed",
       "id": "b6f99391b22b4050abcff12e7360c1a4",
       "aliases": [],

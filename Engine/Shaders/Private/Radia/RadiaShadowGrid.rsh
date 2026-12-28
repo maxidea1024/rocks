@@ -6,8 +6,10 @@
 // include하기 전에 파라미터 묶음이 아래 이름의 자원을 선언해야 한다:
 //   Buffer<float4> radiaLightingViews;     view 표와, 그 뒤의 격자 표
 //   Buffer<float4> distanceFieldObjects;   장면 거리장의 객체 표
+//   Buffer<uint4> radiaCards;              카드 표(지형 — 37.5s절 5)
 #pragma once
 
+#include "/Engine/Private/Radia/RadiaCardCommon.rsh"
 #include "/Engine/Shared/DistanceFieldSceneLayout.h"
 #include "/Engine/Shared/RadiaLightingLayout.h"
 #include "/Engine/Shared/RadiaShadowLayout.h"
@@ -63,7 +65,7 @@ bool FindRadiaShadowTile(RadiaShadowGrid grid, float3 position, out uint tile) {
     return inside;
 }
 
-// 객체의 거리장 상자를 광원 공간으로 옮긴 것이다.
+// 객체의 거리장 상자나 지형의 카드 상자를 광원 공간으로 옮긴 것이다.
 struct RadiaShadowBox {
     float3 center;
     // 축에 나란한 상자의 반 크기와, 세 축의 반 모서리다.
@@ -86,6 +88,33 @@ RadiaShadowBox LoadRadiaShadowBox(RadiaShadowGrid grid, uint object) {
     box.edges[1] = RadiaShadowFromView(grid, float3(worldX.y, worldY.y, worldZ.y) * extent.y);
     box.edges[2] = RadiaShadowFromView(grid, float3(worldX.z, worldY.z, worldZ.z) * extent.z);
     box.halfSize = abs(box.edges[0]) + abs(box.edges[1]) + abs(box.edges[2]);
+    return box;
+}
+
+RadiaShadowBox LoadRadiaShadowHeightfieldBox(RadiaShadowGrid grid, uint cardIndex) {
+    const RadiaCardData card = LoadRadiaCard(cardIndex);
+    const float3 cameraHigh = radiaLightingViews.Load(RadiaLightingViewCameraHigh).xyz;
+    const float3 cameraLow = radiaLightingViews.Load(RadiaLightingViewCameraLow).xyz;
+    precise const float3 center = (card.originHigh - cameraHigh) + (card.originLow - cameraLow);
+    RadiaShadowBox box;
+    box.center = RadiaShadowFromView(grid, center);
+    box.edges[0] = RadiaShadowFromView(grid, card.axisX * card.halfExtent.x);
+    box.edges[1] = RadiaShadowFromView(grid, card.axisY * card.halfExtent.y);
+    box.edges[2] = RadiaShadowFromView(grid, card.axisZ * card.halfExtent.z);
+    box.halfSize = abs(box.edges[0]) + abs(box.edges[1]) + abs(box.edges[2]);
+    return box;
+}
+
+// 목록의 번호(객체 번호나 RadiaHeightfieldEntry | 카드 번호)가 가리키는 것의 상자다.
+RadiaShadowBox LoadRadiaShadowCasterBox(RadiaShadowGrid grid, uint caster) {
+    RadiaShadowBox box;
+    [branch]
+    if ((caster & RadiaHeightfieldEntry) != 0u) {
+        box = LoadRadiaShadowHeightfieldBox(grid, caster & RadiaHeightfieldCardMask);
+    } else {
+        box = LoadRadiaShadowBox(grid, caster);
+    }
+
     return box;
 }
 

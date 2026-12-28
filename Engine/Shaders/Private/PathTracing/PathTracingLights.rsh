@@ -58,6 +58,11 @@ float3 PathLocalLightColor(ForwardLight light, float3 toLight) {
     return light.color * (mask * (light.falloffExponent == 0.0 ? 1.0 : distanceSquared));
 }
 
+// 국소 광원의 중심에서 가장 먼 면까지의 거리를 넘지 않는 크기(cm)다.
+float PathLightSize(ForwardLight light) {
+    return light.sourceRadius + light.sourceLength;
+}
+
 RectLightRect PathLightRect(ForwardLight light, float3 toLight) {
     return MakeRectLightRect(toLight, light.direction, light.tangent, light.sourceRadius, light.sourceLength,
                              light.rectBarnCosAngle, light.rectBarnLength, light.rectAtlasUv, light.rectAtlasMaxMip);

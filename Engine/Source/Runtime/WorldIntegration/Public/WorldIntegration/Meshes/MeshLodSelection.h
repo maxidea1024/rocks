@@ -26,6 +26,8 @@ struct MeshLodView {
     bool isPerspective = true;
     // 정적 메시 문턱에 곱한다(ViewDesc::lodDistanceFactor).
     double lodDistanceFactor = 1.0;
+    // Polyte를 그리는 view다(Docs/Design/Polyte 8.1.1절). LOD를 고르는 데는 쓰지 않는다.
+    bool drawsPolyte = false;
 };
 
 // view 하나도 고르지 못했다는 값이다(view가 없다).

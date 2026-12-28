@@ -19,7 +19,7 @@ static_assert(sizeof(EditorViewportGizmoSpaceCommands) /
                   sizeof(EditorViewportGizmoSpaceCommands[0]) ==
               static_cast<size_t>(EditorViewportGizmoSpace::Parent) + 1);
 static_assert(static_cast<size_t>(EditorViewportType::Back) + 1 + render::LastRenderViewMode + 1 +
-                  4 + static_cast<size_t>(EditorViewportGizmoMode::Scale) + 1 + 2 +
+                  5 + static_cast<size_t>(EditorViewportGizmoMode::Scale) + 1 + 2 +
                   static_cast<size_t>(EditorViewportGizmoSpace::Parent) + 1 + 6 ==
               EditorViewportCommandCount);
 
@@ -77,6 +77,14 @@ Result<void> DefineEditorViewportCommands(ui::CommandSet& set) noexcept {
             AddViewportCommand(set, EditorViewportUseDefaultShowFlagsCommand,
                                EditorViewportUseDefaultShowFlagsLabelText,
                                EditorViewportUseDefaultShowFlagsDescriptionText, ui::KeyChord{});
+        !added) {
+        return added;
+    }
+
+    if (auto added =
+            AddViewportCommand(set, EditorViewportToggleVolumeLightmapSamplesCommand,
+                               EditorViewportVolumeLightmapSamplesLabelText,
+                               EditorViewportVolumeLightmapSamplesDescriptionText, ui::KeyChord{});
         !added) {
         return added;
     }
@@ -171,7 +179,7 @@ EditorViewportViewModeCommandOf(render::RenderViewMode mode) noexcept {
         }
     }
 
-    // 렌더러 보기 모드 여섯이 모두 테이블에 있다 — 여기 오지 않는다.
+    // 렌더러 보기 모드가 모두 테이블에 있다 — 여기 오지 않는다.
     return EditorViewportViewModeCommands[0];
 }
 

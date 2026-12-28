@@ -140,6 +140,8 @@ FileStatus GetStandardDirectory(StandardDirectory kind, char* buffer, usize capa
         return HomeChild("/Library/Application Support", buffer, capacity, bytes);
     case StandardDirectory::UserCache:
         return HomeChild("/Library/Caches", buffer, capacity, bytes);
+    case StandardDirectory::Documents:
+        return HomeChild("/Documents", buffer, capacity, bytes);
     }
     return {FileCode::InvalidArgument, 0};
 }

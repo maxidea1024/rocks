@@ -33,6 +33,8 @@ graphics::PipelineBindingNames ShadowGridNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[0] = RadiaLightingViewsName;
     names.bufferViews[1] = DistanceFieldObjectsName;
+    names.bufferViews[2] = RadiaCardsName;
+    names.bufferViews[3] = RadiaHeightfieldsName;
     names.writableBuffers[0] = RadiaShadowStateName;
     names.writableBuffers[1] = RadiaShadowBlocksName;
     names.writableBuffers[2] = RadiaShadowTilesName;
@@ -47,8 +49,10 @@ Result<ShadowLists> AddShadowGridPasses(const SceneGpuFrame& frame,
     using Out = Result<ShadowLists>;
     const uint32 gridCount = static_cast<uint32>(inputs.shadowGrids.Size());
     const uint32 objectCount = inputs.meshFields.objectCount;
+    // 지형은 객체 뒤의 번호를 쓴다.
+    const uint32 casterCount = objectCount + inputs.scene.heightfieldCount;
     const RadiaShadowCapacity capacity = RadiaShadowCapacityOf(
-        inputs.shadowGrids, objectCount, inputs.settings.lighting.objectsPerShadowTile);
+        inputs.shadowGrids, casterCount, inputs.settings.lighting.objectsPerShadowTile);
     auto state = CreateRawBuffer(frame.graph, RadiaShadowStateUints, "RadiaShadowState");
     auto blocks = CreateRawBuffer(frame.graph, uint64{capacity.blocks} * RadiaShadowBlockUints,
                                   "RadiaShadowBlocks");
@@ -71,6 +75,8 @@ Result<ShadowLists> AddShadowGridPasses(const SceneGpuFrame& frame,
     GraphViews views(frame.graph);
     parameters->radiaLightingViews.view = viewTable;
     parameters->distanceFieldObjects.view = inputs.meshFields.objects;
+    parameters->radiaCards.view = inputs.scene.cards;
+    parameters->radiaHeightfields.view = inputs.scene.heightfields;
     parameters->radiaShadowState.view = views.Write(state.Value());
     parameters->radiaShadowBlocks.view = views.Write(blocks.Value());
     parameters->radiaShadowTiles.view = views.Write(tiles.Value());
@@ -91,7 +97,8 @@ Result<ShadowLists> AddShadowGridPasses(const SceneGpuFrame& frame,
     constants.shadowControl = shader::ShaderUint4{
         objectCount, gridCount,
         static_cast<uint32>(inputs.views.Size() * RadiaLightingViewFloat4Count), capacity.blocks};
-    constants.shadowLimits = shader::ShaderUint4{capacity.tiles, capacity.listed, 0u, 0u};
+    constants.shadowLimits =
+        shader::ShaderUint4{capacity.tiles, capacity.listed, 0u, inputs.scene.heightfieldCount};
     const auto dispatch = [&](const PostShaderPass& pass, ComputeGroupCount groups,
                               TraceScopeName& name,
                               engine_compute::IndirectGroups indirect = {}) noexcept {
@@ -104,7 +111,7 @@ Result<ShadowLists> AddShadowGridPasses(const SceneGpuFrame& frame,
                                                   RadiaLightingArgumentsPerElement};
     Result<void> added =
         dispatch(shaders.shadowObjects,
-                 WrapGroupCount(GroupsFor(objectCount * gridCount, RadiaShadowGroupSize)),
+                 WrapGroupCount(GroupsFor(casterCount * gridCount, RadiaShadowGroupSize)),
                  RadiaShadowObjectsPassName);
     if (added) {
         added = AddArgumentsPass(frame, shaders,

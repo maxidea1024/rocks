@@ -22,6 +22,7 @@ using ignis::test::BakeFileTestScene;
 using ignis::test::BakeRunFolder;
 
 constexpr uint32 UnitCount = 20;
+constexpr uint32 TotalUnits = UnitCount + BakeFileTestScene::VolumeUnits;
 constexpr uint32 Samples = 2;
 constexpr uint32 Threads = 2;
 constexpr uint32 MemoryBudgetMiB = 512;
@@ -90,14 +91,14 @@ TEST(RunBakeWorker_ResumesAfterForcedExit) {
     REQUIRE(RunBakeWorker(fixture.Desc(), result));
     REQUIRE(result.status == BakeWorkerRunStatus::Ok);
     CHECK(result.diagnostics.IsEmpty());
-    CHECK(result.file.unitCount == UnitCount);
+    CHECK(result.file.unitCount == TotalUnits);
 
     WorkerFixture once(allocator);
     BakeWorkerRunResult onceResult;
     REQUIRE(RunBakeWorker(once.Desc(), onceResult));
     REQUIRE(onceResult.status == BakeWorkerRunStatus::Ok);
     CHECK(onceResult.file.checksum == result.file.checksum);
-    CHECK(BakeRunFolder::SameResults(fixture.Folder(), once.Folder(), UnitCount));
+    CHECK(BakeRunFolder::SameResults(fixture.Folder(), once.Folder(), TotalUnits));
 }
 
 TEST(RunBakeWorker_EndsStalledWorker) {

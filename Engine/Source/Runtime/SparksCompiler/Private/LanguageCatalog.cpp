@@ -5,7 +5,7 @@
 #include "LanguageNames.h"
 
 // 언어 단어 목록 중 hook·Unity 이름·언어 이름 판정과 hook·attribute 이름 제안이다
-// (Docs/Design/SparksTools.ko.md 11.6절·11.7절).
+// (Docs/Design/SparksTools/07-EditorFeatures.ko.md 11.6절·11.7절).
 // attribute 목록은 CheckContexts.cpp, 키워드 목록은 Lexer.cpp에 있다(검사가 쓰는 표 옆).
 
 namespace rocks::sparks {

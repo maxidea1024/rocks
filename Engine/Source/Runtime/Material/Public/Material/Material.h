@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/String.h>
+#include <Material/MaskPhysicalMaterials.h>
 #include <Material/MaterialBase.h>
 #include <Material/MaterialPreviewSettings.h>
 #include <Material/ParameterCollection.h>
@@ -16,6 +17,7 @@
 #include <NodeGraph/GraphDocument.h>
 #include <Object/ObjectRefs.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
+#include <PhysicsAssets/PhysicalMaterialMask.h>
 #include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.h>
 
@@ -92,14 +94,17 @@ public:
     // 인스턴스·메시)의 cookKey가 바뀌어 다시 쿠킹된다 — 셰이더는 캐시에서 다시 쓴다.
     ROCKS_PROPERTY(Edit, Category = "Physical Material", DisplayName = "Phys Material")
     ObjectRef<PhysicalMaterial> physicalMaterial;
-    // TODO(MPQ-PhysicalMaterial): 물리 재질 마스크(텍셀 재질 — UE PhysMaterialMask·
-    // RenderTracePhysicalMaterialOutputs) 에셋이 생기면 대상 클래스를 검사한다.
+    // 표면을 그림의 색으로 나눠 색마다 다른 물리 재질을 주는 마스크다(UE PhysMaterialMask —
+    // PhysicsModule 14장). 질의의 hit 재질에만 쓴다. physicalMaterial과 같은 까닭으로 hard 참조이고
+    // 셰이더 키에 들어가지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Physical Material", DisplayName = "Phys Material Mask")
-    material::MaterialAssetReference physicalMaterialMask;
+    ObjectRef<PhysicalMaterialMask> physicalMaterialMask;
+    // TODO(MPQ-PhysicalMaterial): UE RenderTracePhysicalMaterialOutputs다. RenderTrace 출력 노드와
+    // 함께 대상 클래스를 검사한다.
     ROCKS_PROPERTY() Array<material::MaterialAssetReference> renderTracePhysicalMaterials;
-    // UE PhysicalMaterialMap[8](물리 재질 마스크 색 칸마다)이다.
+    // 마스크의 색마다 주는 물리 재질이다(UE PhysicalMaterialMap[8]).
     ROCKS_PROPERTY(Edit, Category = "Physical Material Mask")
-    material::MaterialAssetReference physicalMaterialMap[MaterialPhysicalMaterialMapSize];
+    MaskPhysicalMaterials physicalMaterialMap;
     // TODO(MPQ-VirtualizedGeometry): 가상화 geometry 경로용 대체 머티리얼(UE
     // NaniteOverrideMaterial).
     ROCKS_PROPERTY(Edit, Category = "Polyte", DisplayName = "Polyte Override Material")

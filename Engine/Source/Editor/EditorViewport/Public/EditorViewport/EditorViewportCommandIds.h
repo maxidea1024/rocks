@@ -64,5 +64,17 @@ inline constexpr Guid EditorViewportNextProfileCommand{EditorViewportCommandDoma
 inline constexpr Guid EditorViewportPreviousProfileCommand{EditorViewportCommandDomain, 31};
 // 표시 항목을 기본값으로 돌린다(37.20절 — UE LevelViewport UseDefaultShowFlags).
 inline constexpr Guid EditorViewportUseDefaultShowFlagsCommand{EditorViewportCommandDomain, 32};
+// 구운 조명의 명령은 40부터다(33–39는 비워 둔다).
+// 라이트맵 밀도 보기 모드다(Docs/Design/Ignis 14.19.7절 — UE LightmapDensityMode).
+inline constexpr Guid EditorViewportLightmapDensityModeCommand{EditorViewportCommandDomain, 40};
+// Stationary 광원의 겹침 보기 모드다(Docs/Design/Ignis 14.19.7절 — UE StationaryLightOverlapMode).
+inline constexpr Guid EditorViewportStationaryLightOverlapModeCommand{EditorViewportCommandDomain,
+                                                                      41};
+// 구운 라이트맵의 texel 상태 보기 모드다(Docs/Design/Ignis 14.19.7절 — Rocks가 더한 것).
+inline constexpr Guid EditorViewportLightmapTexelsModeCommand{EditorViewportCommandDomain, 42};
+// 볼륨 라이트맵 표본의 표시 토글이다(Docs/Design/Ignis 14.19.7절 — UE Show > Visualize >
+// Volumetric Lightmap).
+inline constexpr Guid EditorViewportToggleVolumeLightmapSamplesCommand{EditorViewportCommandDomain,
+                                                                       43};
 
 } // namespace rocks::editor

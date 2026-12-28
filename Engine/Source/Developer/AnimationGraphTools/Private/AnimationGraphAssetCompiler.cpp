@@ -109,6 +109,31 @@ Result<void> ReadAssets(ObjectRegistry& registry, const ObjectAccessContext& acc
     return Result<void>::Success();
 }
 
+// 다른 모듈의 에셋이다. 맞는 칸이 없으면 그 에셋을 쓰는 노드를 모르는 것이다.
+Result<void> ReadNodeAssets(ObjectRegistry& registry, const ObjectAccessContext& access,
+                            const AnimationGraph& graph, const AnimationNodeRegistry& nodes,
+                            Array<AnimationGraphAssetInfo>& out) noexcept {
+    for (const ObjectHandle handle : graph.nodeAssets.View()) {
+        auto read = ReadAsset<Asset>(registry, access, handle, [&](const Asset& asset) noexcept {
+            auto type = registry.AcquireType(access, handle);
+            if (!type) {
+                return Result<void>::Failure(type.Error());
+            }
+
+            AnimationGraphAssetInfo info;
+            info.reference = {AnimationReferenceKind::NodeAsset, asset.Id().value};
+            info.nodeAsset = nodes.FindAssetField(type.Value().Id());
+            return info.nodeAsset != nullptr ? AddAsset(out, info)
+                                             : Result<void>::Failure(ErrorCode::NotFound);
+        });
+        if (!read) {
+            return read;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 적용한 서명이 있으면 문서에서 읽은 입력 pose와 파라미터를 그것으로 바꾼다.
 Result<void> UseAppliedSignature(Span<const AnimationGraphAppliedSignature> applied, AssetId graph,
                                  AnimationGraphSignature& signature) noexcept {
@@ -207,6 +232,11 @@ Result<void> CompileAnimationGraphAsset(ObjectRegistry& registry, const ObjectAc
     Array<AnimationGraphSignature> signatures(allocator);
     if (auto read = ReadCalledGraphs(registry, access, graph, nodes, options.appliedSignatures,
                                      signatures, assets);
+        !read) {
+        return read;
+    }
+
+    if (auto read = ReadNodeAssets(registry, access, graph, nodes.Catalog().Nodes(), assets);
         !read) {
         return read;
     }

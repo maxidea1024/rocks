@@ -12,6 +12,8 @@
 
 struct RaySurface {
     bool found;
+    // 블렌드가 AlphaHoldout이다. 경로 추적만 쓴다(13.12절).
+    bool holdout;
     uint shadingModel;
     float roughness;
     float3 diffuse;
@@ -49,6 +51,7 @@ void StoreRaySurface(RWByteAddressBuffer output, uint slot, RaySurface surface) 
     // half의 최댓값이다.
     const float3 emissive = min(max(surface.emissive, 0.0), 65504.0);
     const uint state = surface.found ? RaySurfaceFound | (surface.shadingModel << RaySurfaceModelShift) |
+                                           (surface.holdout ? RaySurfaceHoldout : 0u) |
                                            EncodeUnorm(saturate(surface.roughness), 16u)
                                      : 0u;
     const uint address = slot * RaySurfaceBytes;
@@ -65,6 +68,7 @@ RaySurface LoadRaySurface(ByteAddressBuffer surfaces, uint slot) {
     const float2 last = UnpackHalf2(second.w);
     RaySurface surface;
     surface.found = (first.x & RaySurfaceFound) != 0u;
+    surface.holdout = (first.x & RaySurfaceHoldout) != 0u;
     surface.shadingModel = (first.x >> RaySurfaceModelShift) & RaySurfaceModelMask;
     surface.roughness = DecodeUnorm(first.x & 0xFFFFu, 16u);
     surface.diffuse = UnpackRaySurfaceColor(first.y);

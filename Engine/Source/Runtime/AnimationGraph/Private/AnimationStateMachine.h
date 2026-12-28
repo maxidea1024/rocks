@@ -1,9 +1,8 @@
 #pragma once
 
-#include "Nodes/AnimationNodeEasing.h"
-
 #include <AnimationGraph/AnimationProgramIndex.h>
 #include <AnimationGraph/AnimationValueRef.h>
+#include <AnimationGraph/Nodes/AnimationNodeEasing.h>
 #include <AnimationGraph/Nodes/AnimationTransitionMode.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>

@@ -33,6 +33,8 @@ struct PolyteCullReferenceInputs {
     PolyteCullTables tables;
     // GPU Scene 항목이다(행마다 GpuSceneInstanceFloat4Count개).
     Span<const shader::ShaderFloat4> scene;
+    // skin 자료(SkinRecords.h)다. 스킨 메시가 없으면 비워도 된다.
+    Span<const shader::ShaderFloat4> skin;
     // 인스턴스 묶음의 값이다(묶음마다 InstanceGroupFloat4Count개). 묶음의 인스턴스가 없으면 비어도
     // 된다.
     Span<const shader::ShaderFloat4> instanceGroups;

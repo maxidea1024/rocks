@@ -10,6 +10,7 @@
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <Renderer/LightShadowRule.h>
 #include <Renderer/ReflectionCaptureSlot.h>
+#include <Renderer/ReflectionMixing.h>
 #include <Renderer/RenderView.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
@@ -57,6 +58,17 @@ inline constexpr uint32 ForwardLightFlagShadows = 1u << 0;
 inline constexpr uint32 ForwardLightFlagTransmission = 1u << 1;
 // 볼륨 안개 그림자(UE bCastVolumetricShadow — 40.5a절 VF1)다.
 inline constexpr uint32 ForwardLightFlagVolumetricShadow = 1u << 2;
+// 구운 그림자 mask를 쓰는 광원의 채널 표지 넷(bit 3–6)의 첫 bit다(30.6.6절 RS7e2b). mask를 쓰지
+// 않으면 모두 0이다.
+inline constexpr uint32 ForwardLightStaticShadowShift = 3;
+// 구운 물체만 그린 그림자 view가 동적 그림자 view 바로 뒤에 같은 수만큼 있다(local만 — 30.6.6절
+// RS7e2c). 구운 mask가 없는 화소가 읽는다. 렌더러가 그림자 view를 붙일 때 켠다.
+inline constexpr uint32 ForwardLightFlagStaticCasters = 1u << 7;
+// 그림자가 구운 mask뿐이다(동적 그림자 없음 — UE ShadowedBits 1). contact shadow와 광선 추적
+// 그림자를 추적하지 않는다. light grid를 만들 때 켠다.
+inline constexpr uint32 ForwardLightFlagMaskOnly = 1u << 8;
+// 광원 데이터에서 위 표지들이 있는 칸이다(z 성분).
+inline constexpr uint32 ForwardLightFlagsRow = 5;
 // CPU 참조 판정의 상대 여유다(GPU float 경계 차이 — 24.4절).
 inline constexpr double LightGridReferenceMargin = 1.0 / 65536.0;
 // 역반경의 반경 하한이다(UE 1/max(1e-5, R)).
@@ -69,6 +81,10 @@ inline constexpr uint32 LightGridDefaultMaxLightsPerCell = 32;
 inline constexpr uint32 LightGridDefaultMaxReflectionCapturesPerCell = 8;
 // 반사 capture 셰이딩 데이터 float4 수(30.3절 RS7b3 — UE FReflectionCaptureShaderData)다.
 inline constexpr uint32 ReflectionCaptureDataFloat4Count = 7;
+// capture slot 평균 밝기 한 행의 slot 수와, 내용이 없는 slot의 값이다(30.6.8절 RS7e3 — 셰이더
+// Lighting/ReflectionCaptures.rsh는 음수 slot을 평균에 넣지 않는다).
+inline constexpr uint32 ReflectionCaptureBrightnessPerRow = 4;
+inline constexpr float ReflectionCaptureEmptyBrightness = -1.0f;
 // UE UE_OLD_HALF_WORLD_MAX / 5(cm)다. CVar가 float이라 float로 정확한 값을 둔다.
 inline constexpr double LightCullingDefaultMaxDistance = 1048576.0f / 5.0f;
 // near 앞 여유(cm — UE NearOffset .095·100)와 분포 배율(UE DepthDistributionScale)이다.
@@ -96,6 +112,14 @@ struct LightGridSettings {
     // 굽지 않은 정적 광원의 미리 보기 그림자(30.6.6절 RS7e2 — ShadowSettings::unbuilt와 같은 값)다.
     // 광원의 그림자 표지를 정한다.
     UnbuiltShadowSettings unbuiltShadows{};
+    // 이 view가 구운 그림자 mask를 읽는가다(StaticShadowCaps.h ReadsStaticShadows — 렌더러가
+    // view마다 채운다).
+    bool readsStaticShadows = false;
+    // 반사 capture와 구운 조명을 섞는 계수(30.6.8절 RS7e3)다. 광원 데이터의 capture 행 바로 뒤에 한
+    // 행으로 둔다. 렌더러가 view마다 채운다.
+    ReflectionMixing reflectionMixing{};
+    // 평균 밝기 행을 둘 capture slot 수다. 구운 조명이 없는 view는 0이고 행을 두지 않는다.
+    uint32 reflectionCaptureSlots = 0;
 };
 
 // slice = log2(z·b + o)·s다(UE CalculateGridZParams).
@@ -210,6 +234,15 @@ struct ViewLightGrid {
     uint32 captureCount = 0;
     uint32 captureDataStart = 0;
     uint32 droppedCaptures = 0;
+    // capture slot마다의 평균 밝기 행의 시작(float4 번호)과 행 수다(한 행에 slot 넷 — 30.6.8절
+    // RS7e3). CPU는 "빈 slot"(ReflectionCaptureEmptyBrightness)으로 채우고, 렌더러 GPU가 장면의
+    // 평균 버퍼를 이 자리에 복사한다. 구운 조명이나 capture가 없는 view는 0행이다.
+    uint32 reflectionBrightnessStart = 0;
+    uint32 reflectionBrightnessRows = 0;
+    // sky light 조도 여덟 행의 시작(float4 번호 — captureDataStart 바로 앞, 30.6.12절)이다. CPU는
+    // 0으로 채우고, 구운 조명이 있는 view는 렌더러 GPU가 조도 텍스처의 값을 이 자리에
+    // 복사한다(AddSkyIrradianceUploadPass).
+    uint32 skyIrradianceStart = 0;
 };
 
 // view의 light grid 입력을 만든다(24.4절): 광원 데이터 묶기(directional 먼저), 판정 데이터, 먼

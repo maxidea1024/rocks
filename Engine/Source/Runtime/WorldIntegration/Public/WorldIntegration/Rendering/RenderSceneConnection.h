@@ -7,10 +7,12 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/FrameArena.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderData/RendererFramePacket.h>
+#include <RenderData/RenderPolyteReport.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
 #include <WorldIntegration/Rendering/RenderLightmapAtlasKey.h>
@@ -28,6 +30,7 @@ class RenderSceneSubsystem;
 class SceneMesh;
 struct SceneMeshRecord;
 class World;
+struct RenderVolumeLightmapHold;
 
 // 렌더 장면 연결이 한 프레임에 만든 값이다(프레임 arena 안).
 struct RenderSceneFrame {
@@ -177,6 +180,11 @@ public:
     Result<render::RenderSceneId> AddWorld(RenderSceneSubsystem& world) noexcept;
     void RemoveWorld(RenderSceneSubsystem& world) noexcept;
 
+    // 렌더러가 world의 스킨 메시를 Polyte로 그릴 수 있는지다. view의 렌더 경로는 보지
+    // 않는다(Docs/Design/Polyte 8.1.1절). 렌더러가 앞 packet들을 적용하며 적은 답이다. 아직 답이
+    // 없으면 그린다고 본다.
+    render::RenderPolyteUse PolyteUseOf(const RenderSceneSubsystem& world) const noexcept;
+
     // --- 전역 id(월드 프리미티브가 쓴다 — 사용자 수) ---
     // 렌더 자원이 에셋을 manager에서 읽는가다. World가 다른 manager를 쓰면(에디터의 Tryout은
     // 자기 AssetManager로 로드하고 셸의 렌더 캐시로 그린다) UseMesh에 held를 주지 않는다.
@@ -231,6 +239,9 @@ public:
     void UnuseSceneMesh(const SceneMesh& mesh) noexcept;
     // 메시 추가가 렌더러에 갔거나 이번 BuildFrame에 실렸는가다.
     bool IsSceneMeshSendable(const SceneMesh& mesh) const noexcept;
+    // 렌더 버퍼에 올라간 정점의 판 번호다(SceneMesh::VertexRevision). 올리기에 실패했으면 메시의
+    // 판보다 작다. UseSceneMesh로 잡은 메시여야 한다.
+    uint64 UploadedSceneMeshVertices(const SceneMesh& mesh) const noexcept;
 
     uint32 LiveSceneMeshes() const noexcept {
         return static_cast<uint32>(sceneMeshes_.Count());
@@ -277,6 +288,26 @@ public:
     UseLightmapAtlas(const RenderLightmapAtlasKey& atlas) noexcept;
     void UnuseLightmapAtlas(const RenderLightmapAtlasKey& atlas) noexcept;
     RenderLightmapAtlasState LightmapAtlasState(const RenderLightmapAtlasKey& atlas) const noexcept;
+
+    // --- 볼륨 라이트맵(장면마다 따로 갖는다 — Renderer 30.6.11절 RS7e4) ---
+    // 렌더러 id를 하나 준다. 쓰고 나면 반드시 RetireVolumeLightmap으로 돌려준다. 오류: id 한도
+    // CapacityExceeded, 할당 실패.
+    //
+    // 사용 예(RenderSceneVolumeLightmaps):
+    //   auto id = connection.AllocateVolumeLightmap();
+    //   ... 추가 packet의 desc.status가 hold->status를 가리킨다 ...
+    //   ... 제거 packet이 받아들여진 뒤(Commit 안) ...
+    //   connection.RetireVolumeLightmap(id.Value(), Move(hold), true);
+    Result<render::RenderVolumeLightmapId> AllocateVolumeLightmap() noexcept;
+    // id와 hold를 돌려준다. wasSent가 참이면 렌더러가 받은 볼륨이다. 다음 Commit(true)의 lane
+    // 마커가 도달한 뒤에 hold를 놓고 id를 다시 쓴다. 거짓이면 바로 놓는다. 부르는 쪽은 그
+    // Commit까지의 packet이 볼륨이나 장면을 제거하게 한다.
+    void RetireVolumeLightmap(render::RenderVolumeLightmapId id,
+                              UniquePtr<RenderVolumeLightmapHold> hold, bool wasSent) noexcept;
+
+    uint32 LiveVolumeLightmaps() const noexcept {
+        return liveVolumeLightmaps_;
+    }
 
     // 구운 조명을 읽는가다(render::ProjectShaderSettings::allowStaticLighting과 같은 값). 거짓이면
     // 월드는 굽지 않은 것처럼 모든 광원을 동적으로 그린다. 월드를 붙이기 전에 정한다. 기본은
@@ -377,6 +408,21 @@ public:
         return static_cast<uint32>(lightmapAtlases_.Count());
     }
 
+    // 쥔 atlas가 늘거나 줄 때마다 커지는 번호다. 같으면 ForEachLightmapAtlas의 답이 같다.
+    uint64 LightmapAtlasRevision() const noexcept {
+        return lightmapAtlasRevision_;
+    }
+
+    // 쥔 atlas마다 visitor(const RenderLightmapAtlasKey&, render::RenderLightmapAtlasId)를 부른다.
+    // 순서는 정해져 있지 않다. visitor 안에서 atlas를 쥐거나 놓지 않는다.
+    template <class Visitor>
+    void ForEachLightmapAtlas(Visitor&& visitor) const noexcept {
+        lightmapAtlases_.ForEach(
+            [&visitor](const RenderLightmapAtlasKey& key, const Shared& shared) noexcept {
+                visitor(key, render::RenderLightmapAtlasId{shared.slot});
+            });
+    }
+
     uint32 LiveSubsurfaceProfiles() const noexcept {
         return static_cast<uint32>(subsurfaceProfiles_.Count());
     }
@@ -406,7 +452,12 @@ public:
 
     // Release를 기다리는 자원 수다(마커 대기).
     uint32 PendingReleases() const noexcept {
-        return static_cast<uint32>(releases_.Size());
+        return static_cast<uint32>(releases_.Size() + volumeReleases_.Size());
+    }
+
+    // PendingReleases 가운데 볼륨 라이트맵의 상태 칸 수다.
+    uint32 PendingVolumeReleases() const noexcept {
+        return static_cast<uint32>(volumeReleases_.Size());
     }
 
 private:
@@ -562,6 +613,14 @@ private:
         SharedPtr<SceneMeshRecord> sceneMesh;
     };
 
+    // 렌더러에서 뺀 볼륨 라이트맵이다. 제거는 이미 받아들여졌고 lane 마커만 기다린다.
+    struct VolumeRelease {
+        SlotHandle slot;
+        UniquePtr<RenderVolumeLightmapHold> hold;
+        render::LaneMarker marker;
+        bool markerSet = false;
+    };
+
     // index 할당기다(index는 제거가 받아들여진 뒤 다시 쓴다 — generation을 올린다).
     struct SlotPool {
         explicit SlotPool(Allocator& allocator) noexcept : generations(allocator), free(allocator) {
@@ -589,6 +648,10 @@ private:
     void OnLastUnuse(const RenderMeshKey& mesh, Retiring& entry) noexcept;
     void OnLastUnuse(const SceneMaterialRef& material, Retiring& entry) noexcept;
     void OnLastUnuse(const RenderLightmapAtlasKey& atlas, Retiring& entry) noexcept;
+    // 마커가 없는 볼륨에 마커를 단다(packet이 받아들여진 뒤).
+    void MarkVolumeReleases() noexcept;
+    // 마커가 도달한 볼륨을 놓는다. all이면 모두 놓는다(lane이 멈췄다).
+    void FreeVolumeReleases(bool all) noexcept;
     render::RenderLightmapAtlasDesc
     MakeLightmapAtlasDesc(const RenderLightmapAtlasKey& atlas) const noexcept;
     // 로그에 적을 에셋이다(런타임 머티리얼이면 부모).
@@ -665,8 +728,11 @@ private:
     void RetireSceneMeshBuffer(render::RenderHandle buffer) noexcept;
     // 사용자가 없는 기록을 지우고 제거를 줄 세운다(월드의 Prepare 뒤, 추가를 세기 전).
     void RetireUnusedSceneMeshes() noexcept;
-    // 이번 packet에 실을 추가를 정하고 그 수를 준다.
+    // 이번 packet에 실을 추가를 정하고 그 수를 준다. 바뀐 정점을 lane에 올린다.
     usize PrepareSceneMeshes() noexcept;
+    // 버퍼에 아직 없는 정점을 올린다. 실패는 Warning이고 다음 프레임에 다시 한다.
+    void UpdateSceneMeshVertices(SceneMeshRecord& record) noexcept;
+    Result<void> SendSceneMeshVertices(const SceneMeshRecord& record) noexcept;
     void FillSceneMeshes(Span<render::RenderMeshAdd> adds) const noexcept;
     void CommitSceneMeshes(bool accepted) noexcept;
     // 남은 메시의 버퍼를 모두 회수한다(ReleaseAll).
@@ -729,8 +795,23 @@ private:
     SlotPool specularProfileSlots_;
     SlotPool sparseVolumeTextureSlots_;
     SlotPool lightmapAtlasSlots_;
+    uint64 lightmapAtlasRevision_ = 0;
+    SlotPool volumeLightmapSlots_;
     Array<Retiring> releases_;
+    // 용량은 늘 살아 있는 볼륨 수를 더 담는다(RetireVolumeLightmap이 실패하지 않는다).
+    Array<VolumeRelease> volumeReleases_;
+    uint32 liveVolumeLightmaps_ = 0;
     Array<render::RenderSceneId> removedScenes_;
+    // 렌더 lane이 World마다 답을 적는 자리다. 보낸 packet이 가리키므로 연결이 사라질 때 놓고,
+    // 떠난 World의 자리(world가 null)는 다음 World가 쓴다.
+    struct PolyteReportSlot {
+        const RenderSceneSubsystem* world = nullptr;
+        UniquePtr<render::RenderPolyteReport> report;
+    };
+    Result<void> AttachPolyteReport(const RenderSceneSubsystem& world) noexcept;
+    void DetachPolyteReport(const RenderSceneSubsystem& world) noexcept;
+    const PolyteReportSlot* FindPolyteReport(const RenderSceneSubsystem& world) const noexcept;
+    Array<PolyteReportSlot> polyteReports_;
     // PublishRefreshed가 다시 쓰는 목록이다.
     RenderResourceSwap swap_;
     // DeliverTerrainGrassMaps가 본, lane이 메모리 부족으로 버린 통지 수다.

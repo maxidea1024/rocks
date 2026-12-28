@@ -29,7 +29,7 @@
 |---|---|---|
 | SLP1 | 원문 하나로 `D3D12_SM6`·`D3D11_SM5`·`VULKAN_SM5`·`METAL_SM5`·`GLES31_*` 모두에서 컴파일된다. 형식에 없는 기능은 거르기(SS 12.2절)로 빼고, 원문 분기는 SS SC10 정의로만 한다 | SS 1·2절 |
 | SLP2 | GLES 3.2(SM5 아래)에서 기본 경로가 돈다: compute·SSBO는 있고 웨이브·64-bit atomic·SM 6 기능은 없다. 기본 영역의 셰이더는 웨이브 없이도 같은 결과를 내는 대체 경로를 갖는다 | SS 2절, RN 13절 backend 지원표 |
-| SLP3 | 단계당 SRV 상한(GLES·D3D11 16)과 MRT 4 하한 안에서 기본 layout이 성립한다 | RN 결정 RN13, RN 7.1절 |
+| SLP3 | 단계당 SRV 상한(GLES 16)과 MRT 4 하한 안에서 기본 layout이 성립한다 | RN 결정 RN13, RN 7.1절 |
 | SLP4 | 상수 버퍼 멤버 규칙(4 byte 스칼라·벡터·`float4x4`, 명시 padding)과 루트 상수 128 byte | SS 7.2절 2·5항 |
 | SLP5 | Forward+와 Deferred가 **같은 조명 함수**를 쓴다(`EvaluateDirectLighting`). 투명도 같은 함수 | RN 1·14.4절 |
 | SLP6 | 머티리얼 생성 파일 계약(MS 7.3절)과 `SurfaceAttributes`(RN 14.1절)를 그대로 쓴다 | MS·RN |

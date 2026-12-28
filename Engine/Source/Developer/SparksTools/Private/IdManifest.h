@@ -5,8 +5,8 @@
 #include <Core/Text/StringBuilder.h>
 
 // 안정 ID manifest(`<패키지>.rocksids.json`, Docs/Design/SparksBytecode.ko.md 6.1절)의 편집이다
-// (Docs/Design/SparksTools.ko.md 7.2절 — `sparks ids`). 규칙과 출력 byte는 메타 컴파일러
-// `StableIdManifest.cs`(Register·Rename·Serialize)와 같다.
+// (Docs/Design/SparksTools/03-CheckBuildIds.ko.md 7.2절 — `sparks ids`). 규칙과 출력 byte는 메타
+// 컴파일러 `StableIdManifest.cs`(Register·Rename·Serialize)와 같다.
 namespace rocks::sparks::tools::detail {
 
 // C# `BoundedFile.MaximumIdentityBytes`와 같은 manifest 크기 상한이다.

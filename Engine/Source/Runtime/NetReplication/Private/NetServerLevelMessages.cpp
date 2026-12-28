@@ -507,9 +507,11 @@ bool NetServerLevels::SendPiece(uint32 connection, Peer& peer, Entry& entry, uin
             continue;
         }
 
-        NetServerReplication::RecordOf(target, member.index).end =
+        NetServerReplication::Record& record = NetServerReplication::RecordOf(target, member.index);
+        record.end =
             static_cast<uint8>(member.end == NetMemberEnd::Detached ? NetRecordEnd::Detached
                                                                     : NetRecordEnd::Destroyed);
+        NetServerReplication::EndInitial(target, record);
         if (member.late != 0 && level.lates[member.late - 1].end != NetMemberEnd::None) {
             entry.heard[member.late - 1].revision = level.lates[member.late - 1].revision;
         }

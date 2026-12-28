@@ -72,7 +72,14 @@ Result<void> RendererDistanceFields::Update(const RenderScene& scene, const GpuS
         return updated;
     }
 
-    return UpdateGlobalViews(entry.Value()->objects, scene.Id(), views, frame);
+    TerrainFieldInput terrains;
+    terrains.enabled = settings_.global.terrain;
+    terrains.thickness = settings_.global.terrainThickness;
+    if (auto updated = entry.Value()->terrains.Update(scene.Terrains(), terrains); !updated) {
+        return updated;
+    }
+
+    return UpdateGlobalViews(*entry.Value(), views, frame);
 }
 
 double RendererDistanceFields::GlobalViewDistance(const ViewDesc& view) const noexcept {
@@ -106,10 +113,11 @@ bool RendererDistanceFields::WantsScene(Span<const ViewDesc> views) const noexce
     return false;
 }
 
-Result<void> RendererDistanceFields::UpdateGlobalViews(const DistanceFieldScene& objects,
-                                                       RenderSceneId scene,
+Result<void> RendererDistanceFields::UpdateGlobalViews(const SceneEntry& entry,
                                                        Span<const ViewDesc> views,
                                                        uint64 frame) noexcept {
+    const RenderSceneId scene = entry.id;
+    const DistanceFieldScene& objects = entry.objects;
     bool wanted = false;
     for (const ViewDesc& view : views) {
         wanted = wanted || WantsGlobalField(view);
@@ -141,9 +149,14 @@ Result<void> RendererDistanceFields::UpdateGlobalViews(const DistanceFieldScene&
         changes.refinedAll = objects.RefinedEverything();
     }
 
+    // 지형은 움직이지 않는 층에만 든다.
+    GlobalDistanceFieldChanges terrainChanges;
+    terrainChanges.staticBounds = entry.terrains.ModifiedBounds();
+    terrainChanges.all = entry.terrains.EverythingChanged();
     for (const UniquePtr<GlobalDistanceFieldViewState>& state : globalViews_) {
         if (state->scene == scene) {
             state->clipmaps.AddChanges(changes);
+            state->clipmaps.AddChanges(terrainChanges);
         }
     }
 
@@ -245,6 +258,36 @@ const DistanceFieldScene* RendererDistanceFields::FindScene(RenderSceneId scene)
     }
 
     return nullptr;
+}
+
+TerrainFieldScene* RendererDistanceFields::FindTerrains(RenderSceneId scene) noexcept {
+    for (UniquePtr<SceneEntry>& entry : scenes_) {
+        if (entry->id == scene) {
+            return &entry->terrains;
+        }
+    }
+
+    return nullptr;
+}
+
+const TerrainFieldScene* RendererDistanceFields::FindTerrains(RenderSceneId scene) const noexcept {
+    for (const UniquePtr<SceneEntry>& entry : scenes_) {
+        if (entry->id == scene) {
+            return &entry->terrains;
+        }
+    }
+
+    return nullptr;
+}
+
+bool RendererDistanceFields::HasTerrains() const noexcept {
+    for (const UniquePtr<SceneEntry>& entry : scenes_) {
+        if (!entry->terrains.Entries().IsEmpty() || entry->terrains.WaitingCount() != 0) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<RendererDistanceFields::SceneEntry*>

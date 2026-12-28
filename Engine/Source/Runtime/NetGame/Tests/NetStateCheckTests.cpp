@@ -534,7 +534,8 @@ TEST(NetStateCheck_WorldsKeepTheirLimits) {
         PeerWorld view;
         Table table(NetMode::DedicatedServer);
         if (limited) {
-            table.state.host.replication.maxObjects = 3;
+            // 자리 0, 서버의 GameState, 아래의 앞 둘이다.
+            table.state.host.replication.maxObjects = 4;
             table.state.host.replication.maxGroups = 1;
             table.state.host.replication.maxTokens = 0;
         }
@@ -547,7 +548,7 @@ TEST(NetStateCheck_WorldsKeepTheirLimits) {
         (void)SpawnReplicated(table);
         AttachActor(world, actor, MountOf(world, parent), "Grip");
         table.Step();
-        CHECK(replication.ObjectCount() == (limited ? 2u : 3u));
+        CHECK(replication.ObjectCount() == (limited ? 3u : 4u));
         CHECK(logs.errors == (limited ? 1u : 0u));
         REQUIRE(replication.AddGroup("Red"));
         CHECK(static_cast<bool>(replication.AddGroup("Blue")) == !limited);

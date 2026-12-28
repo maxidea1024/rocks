@@ -18,4 +18,10 @@ namespace rocks {
 inline constexpr AssetId EngineDefaultSurfaceMaterialId{
     Guid{0x740a1bef33014c55ull, 0xbd571e11ac78a5f3ull}};
 
+// 정점 색을 그대로 보이는 머티리얼이다(`/Engine/Materials/M_VertexColor`, 원본
+// Engine/SourceArt/Materials/M_VertexColor.rmaterial — Docs/Design/DynamicMesh 6.6절). 이것도
+// 필수 항목이고, 다시 임포트할 때 이 id를 준다.
+inline constexpr AssetId EngineVertexColorMaterialId{
+    Guid{0xb954623906024339ull, 0x843c30b748eb1464ull}};
+
 } // namespace rocks

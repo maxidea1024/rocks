@@ -966,6 +966,68 @@ Span<const Transform3f> SkeletalMeshComponent::AnimationComponentPose() const no
     return pose;
 }
 
+SkeletalMeshPoseView SkeletalMeshComponent::PoseView() const noexcept {
+    SkeletalMeshPoseView view;
+    view.mesh = LoadedSkinnedMeshShared();
+    if (!view.mesh) {
+        return view;
+    }
+
+    view.component = ComponentSpaceTransforms();
+    const ObjectHandle leader = LeaderPoseComponent();
+    if (leader.IsNull()) {
+        view.curves = &clipCurves_;
+        if (clipLocalShown_) {
+            view.evaluated = clipRequired_.Component();
+        }
+
+        return view;
+    }
+
+    (void)GetWorld().With<SkeletalMeshComponent>(
+        leader, [&](const SkeletalMeshComponent& component) noexcept {
+            view.curves = &component.clipCurves_;
+            if (component.clipLocalShown_) {
+                view.evaluated = FollowedBones(component.clipRequired_.Component());
+            }
+        });
+    return view;
+}
+
+Span<const uint16>
+SkeletalMeshComponent::FollowedBones(Span<const uint16> leaderBones) const noexcept {
+    const auto contains = [](Span<const uint16> bones, int32 bone) noexcept {
+        usize low = 0;
+        usize high = bones.Size();
+        while (low < high) {
+            const usize middle = low + (high - low) / 2;
+            if (static_cast<int32>(bones[middle]) < bone) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        return low < bones.Size() && static_cast<int32>(bones[low]) == bone;
+    };
+    const PoseSkeleton& bones = LoadedSkinnedMesh()->bones;
+    const Span<const int32> map = LeaderBoneMap();
+    followedBones_.Clear();
+    for (uint32 bone = 0; bone < bones.BoneCount(); ++bone) {
+        // leader에 없는 본은 부모에 이어 두었으므로 부모와 같다. 부모가 먼저 나온다.
+        const int32 source = bone < map.Size() ? map[bone] : -1;
+        const int32 parent = bones.ParentIndex(bone);
+        const bool isGiven = source >= 0 ? contains(leaderBones, source)
+                                         : parent < 0 || contains(followedBones_.View(), parent);
+        if (isGiven && !followedBones_.TryPushBack(static_cast<uint16>(bone))) {
+            // 모든 본에 있다고 답한다.
+            return {};
+        }
+    }
+
+    return followedBones_.View();
+}
+
 Result<void> SkeletalMeshComponent::AnimationLocalPose(Span<Transform3f> out) const noexcept {
     Span<const Transform3f> pose = AnimationComponentPose();
     if (out.Size() != pose.Size()) {

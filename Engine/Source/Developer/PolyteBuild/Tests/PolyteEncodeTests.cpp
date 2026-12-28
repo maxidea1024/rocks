@@ -65,7 +65,7 @@ uint64 SourceVertex(const PolyteDag& dag, const PolyteEncodedMesh& mesh,
     }
 
     const float* values =
-        dag.set.Attributes(cluster).Data() + static_cast<usize>(vertex) * format.AttributeCount();
+        dag.set.Attributes(cluster).Data() + static_cast<usize>(vertex) * format.Stride();
     const uint32 code = EncodePolyteNormal(Vec3(values[0], values[1], values[2]), mesh.normalBits);
     hash = MixVector(hash, DecodePolyteNormal(code, mesh.normalBits));
     for (uint32 channel = 0; channel < 4; ++channel) {
@@ -218,7 +218,8 @@ void CheckTables(const PolyteDag& dag, const PolyteEncodedMesh& mesh, Allocator&
     for (uint32 node = 0; node < nodes; ++node) {
         const uint32* words = mesh.hierarchyWords.Data() + node * layout::PolyteNodeWords;
         for (uint32 slot = 0; slot < layout::PolyteNodeChildren; ++slot) {
-            const uint32* info = words + layout::PolyteNodeChildInfo + slot * 2;
+            const uint32* info =
+                words + layout::PolyteNodeChildInfo + slot * layout::PolyteNodeChildInfoWords;
             const uint32* box = words + layout::PolyteNodeBoxCenter + slot * 4;
             const uint32* reach = words + layout::PolyteNodeBoxExtent + slot * 4;
             if ((info[1] & layout::PolyteNodeInterior) != 0) {
@@ -229,7 +230,8 @@ void CheckTables(const PolyteDag& dag, const PolyteEncodedMesh& mesh, Allocator&
                 float lowest = platform::PlatformMath::Infinity<float>();
                 float highest = 0.0f;
                 for (uint32 inner = 0; inner < layout::PolyteNodeChildren; ++inner) {
-                    if (child[layout::PolyteNodeChildInfo + inner * 2 + 1] == 0) {
+                    if (child[layout::PolyteNodeChildInfo +
+                              inner * layout::PolyteNodeChildInfoWords + 1] == 0) {
                         continue;
                     }
 
@@ -358,7 +360,8 @@ void WalkHierarchy(const PolyteEncodedMesh& mesh, uint32 loadedPages, const Vec3
         REQUIRE(stack.TryPopBack());
         const uint32* words = mesh.hierarchyWords.Data() + node * layout::PolyteNodeWords;
         for (uint32 slot = 0; slot < layout::PolyteNodeChildren; ++slot) {
-            const uint32* info = words + layout::PolyteNodeChildInfo + slot * 2;
+            const uint32* info =
+                words + layout::PolyteNodeChildInfo + slot * layout::PolyteNodeChildInfoWords;
             const uint32* sphere = words + layout::PolyteNodeLodSphere + slot * 4;
             const float parentError =
                 HalfFloat(words[layout::PolyteNodeBoxCenter + slot * 4 + 3] >> 16);

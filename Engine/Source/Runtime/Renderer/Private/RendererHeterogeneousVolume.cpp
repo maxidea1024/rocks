@@ -2368,7 +2368,8 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
     if ((gridLights || gridCamera) && !voxelGrid.built) {
         if (auto built = AddHeterogeneousVolumeVoxelGridPasses(
                 device, handles, graph, cache, importedTextures, view, sceneParameters, bindings,
-                blueNoise.Value(), voxelGrid);
+                blueNoise.Value(), renderer_->GetHeterogeneousVolumeVoxelGrid(),
+                view.constants.stateFrameIndex, voxelGrid);
             !built) {
             return ResultType::Failure(built.Error());
         }

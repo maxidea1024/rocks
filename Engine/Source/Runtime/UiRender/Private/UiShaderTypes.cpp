@@ -104,6 +104,10 @@ constexpr shader::ShaderTypeDesc RoundedBoxVertexDesc =
     Vertex(UiRoundedBoxVertexType, RoundedBoxPath);
 constexpr shader::ShaderTypeDesc RoundedBoxPixelDesc =
     OutputPixel(UiRoundedBoxPixelType, RoundedBoxPath);
+constexpr shader::ShaderTypeDesc RoundedImageVertexDesc =
+    Vertex(UiRoundedImageVertexType, RoundedBoxPath);
+constexpr shader::ShaderTypeDesc RoundedImagePixelDesc =
+    SourcePixel(UiRoundedImagePixelType, RoundedBoxPath);
 constexpr shader::ShaderTypeDesc LineVertexDesc = Vertex(UiLineVertexType, LinesPath);
 constexpr shader::ShaderTypeDesc LinePixelDesc = OutputPixel(UiLinePixelType, LinesPath);
 constexpr shader::ShaderTypeDesc DistanceFieldTextVertexDesc =
@@ -117,18 +121,19 @@ constexpr shader::ShaderTypeDesc MaterialVertexDesc =
 constexpr shader::ShaderTypeDesc MaterialPixelDesc = MaterialPixelPass();
 
 constexpr const shader::ShaderTypeDesc* Types[] = {
-    &SolidVertexDesc,       &SolidPixelDesc,
-    &ImageVertexDesc,       &ImagePixelDesc,
-    &MaskPixelDesc,         &RetainedPixelDesc,
-    &BlurVertexDesc,        &BlurPixelDesc,
-    &RoundedBoxVertexDesc,  &RoundedBoxPixelDesc,
-    &LineVertexDesc,        &LinePixelDesc,
-    &MaterialVertexDesc,    &MaterialPixelDesc,
-    &BlurResamplePixelDesc, &BlurUpsamplePixelDesc,
-    &GlassVertexDesc,       &GlassPixelDesc,
-    &AlphaMaskPixelDesc,    &DistanceFieldTextVertexDesc,
-    &SdfTextPixelDesc,      &MsdfTextPixelDesc,
-    &ColorVisionPixelDesc,  &HdrCompositePixelDesc};
+    &SolidVertexDesc,        &SolidPixelDesc,
+    &ImageVertexDesc,        &ImagePixelDesc,
+    &MaskPixelDesc,          &RetainedPixelDesc,
+    &BlurVertexDesc,         &BlurPixelDesc,
+    &RoundedBoxVertexDesc,   &RoundedBoxPixelDesc,
+    &LineVertexDesc,         &LinePixelDesc,
+    &MaterialVertexDesc,     &MaterialPixelDesc,
+    &BlurResamplePixelDesc,  &BlurUpsamplePixelDesc,
+    &GlassVertexDesc,        &GlassPixelDesc,
+    &AlphaMaskPixelDesc,     &DistanceFieldTextVertexDesc,
+    &SdfTextPixelDesc,       &MsdfTextPixelDesc,
+    &ColorVisionPixelDesc,   &HdrCompositePixelDesc,
+    &RoundedImageVertexDesc, &RoundedImagePixelDesc};
 
 Result<graphics::ShaderHandle> DeviceShader(render::ShaderSet& shaders,
                                             const shader::ShaderTypeName& type,

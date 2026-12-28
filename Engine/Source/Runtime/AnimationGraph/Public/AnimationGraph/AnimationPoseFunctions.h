@@ -1,10 +1,12 @@
 #pragma once
 
+#include <AnimationGraph/AnimationDebugVisitor.h>
 #include <Base/Types.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Move.h>
 #include <Core/Result.h>
 #include <Core/Traits.h>
+#include <Core/TypeKey.h>
 
 // pose 노드가 하는 일의 표다(Docs/Design/AnimationGraph 14.3절).
 namespace rocks {
@@ -67,6 +69,12 @@ struct AnimationPoseFunctions {
     // 이 설정의 노드가 하는 재생을 상태의 남은 시간에 세는지다(16.8절).
     // AnimationUpdateContext::Play를 부르는 노드에는 꼭 있다.
     bool (*countsForRemainingTime)(const void* settings) noexcept = nullptr;
+
+    // 상태를 보이는 타입의 키와, 상태를 그 타입으로 만들어 receive에 주는 함수다
+    // (AnimationGraphInstance::ForEachDebugView). 보이지 않는 노드에는 둘 다 없다.
+    const void* (*debugKey)() noexcept = nullptr;
+    void (*describe)(const void* state, void* user,
+                     AnimationDebugReceiver receive) noexcept = nullptr;
 };
 
 namespace animation_pose_detail {
@@ -88,6 +96,9 @@ concept MakesInertialRequests = requires { &Node::MakesInertialRequests; };
 
 template <typename Node>
 concept CountsForRemainingTime = requires { &Node::CountsForRemainingTime; };
+
+template <typename Node>
+concept HasDebugView = requires { &Node::Describe; };
 
 // fn을 노드가 가진 설정과 공유 자료로 부른다.
 template <typename Node, typename Fn>
@@ -202,6 +213,16 @@ struct RemainingTimeFunctions {
     }
 };
 
+template <typename Node>
+struct DebugFunctions {
+    using View = decltype(static_cast<const Node*>(nullptr)->Describe());
+
+    static void Describe(const void* state, void* user, AnimationDebugReceiver receive) noexcept {
+        const View view = static_cast<const Node*>(state)->Describe();
+        receive(user, &view);
+    }
+};
+
 } // namespace animation_pose_detail
 
 // 클래스 하나에서 함수 표를 만든다. Node는 노드의 상태 그 자체다.
@@ -219,6 +240,8 @@ struct RemainingTimeFunctions {
 //   static bool MakesInertialRequests(const Settings&)                  관성을 부탁하면
 //   static bool CountsForRemainingTime(const Settings&)   AnimationUpdateContext::Play를 부르면.
 //                                      참이면 상태 기계의 자동 전이가 이 재생의 끝을 기다린다
+//   View Describe() const              디버그 표시에 상태를 보이면. 멤버가 있는 노드만 된다. View는
+//                                      읽는 쪽이 고르는 타입이고 할당하지 않는다
 // …에는 const Settings&와 const Shared&가 있는 것만 차례로 온다. 멤버가 없는 클래스는 상태를 갖지
 // 않고, 부를 때마다 새로 만들어 쓴다.
 //
@@ -273,6 +296,12 @@ constexpr AnimationPoseFunctions AnimationPoseFunctionsOf() noexcept {
 
     if constexpr (CountsForRemainingTime<Node>) {
         functions.countsForRemainingTime = &RemainingTimeFunctions<Node>::Counts;
+    }
+
+    if constexpr (HasDebugView<Node>) {
+        static_assert(!IsEmptyV<Node>, "A node without state has nothing to describe");
+        functions.debugKey = &TypeKeyOf<typename DebugFunctions<Node>::View>;
+        functions.describe = &DebugFunctions<Node>::Describe;
     }
 
     functions.update = &FrameFunctions<Node>::Update;

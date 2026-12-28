@@ -76,12 +76,34 @@ public:
                    Help = "Shapes that pick cells. Empty uses the loading range of each grid.")
     Array<StreamingSourceShape> streamingSourceShapes;
 
-    // 보는 대상의 눈 시점(없으면 조종 Pawn의 것)에 소스 하나를 낸다. 이 프로세스가 조종하거나
-    // 권한이 있을 때만이다. 볼 것이 없으면 내지 않는다.
+    // 보는 대상의 눈 시점(없으면 조종 Pawn의 것, 그것도 없으면 StreamingOrigin)에 소스 하나를 낸다.
+    // 이 프로세스가 조종하거나 권한이 있을 때만이다. 셋 다 없으면 내지 않는다.
     Result<void> AppendStreamingSources(Array<StreamingSource>& out) const noexcept override;
 
     ObjectHandle StreamingSourceOwner() const noexcept override {
         return Handle();
+    }
+
+    bool IsPlayerView() const noexcept override {
+        return true;
+    }
+
+    // 볼 것도 조종할 Pawn도 없는 동안 셀을 읽을 World 자리(cm)를 정한다(권한 쪽 — 클라이언트는
+    // 받는다). RestartPlayer가 시작 자리로, 조종을 잡고 놓는 것이 그때 Pawn의 자리로 정하므로, Pawn
+    // 없이 시작하는 게임(관전자)만 부르면 된다. 정하지 않으면 그동안 둘레의 셀을 읽지 않는다. 오류:
+    // 권한이 없거나 유한하지 않으면 InvalidArgument.
+    //
+    // 사용 예(GameDirector 파생의 OnPostLogin에서 관전석 둘레를 읽힌다):
+    //   (void)playerController.SetStreamingOrigin(Vec3d(0.0, 0.0, 5000.0));
+    Result<void> SetStreamingOrigin(const Vec3d& location) noexcept;
+
+    // 정한 적이 없으면 거짓이고 자리는 0이다.
+    bool HasStreamingOrigin() const noexcept {
+        return hasStreamingOrigin_;
+    }
+
+    const Vec3d& StreamingOrigin() const noexcept {
+        return streamingOrigin_;
     }
 
     // 카메라가 갱신된 적이 있으면 카메라 시점, 아니면 보는 대상(없으면 조종 Pawn)의 눈 시점이다.
@@ -157,7 +179,8 @@ public:
     bool HitResultUnderFinger(uint32 finger, const QueryFilter& filter, bool traceComplex,
                               HitResult& hit) const noexcept;
 
-    // 연결된 Player다(엔진 Registry handle, 없으면 null — 접속 끊김).
+    // 연결된 Player다(엔진 Registry handle, 없으면 null — 접속 끊김). 클라이언트에서는 OnStart 때
+    // 아직 없을 수 있다. OnStart에서 찾지 말고 ControllerComponent::OnReceivedPlayer를 쓴다.
     ObjectHandle PlayerHandle() const noexcept {
         return player_;
     }
@@ -415,6 +438,21 @@ public:
         return isGameUiHidden_;
     }
 
+    // 받은 조종이 어디까지 이어졌는지다(net.player — Docs/Design/GameNetworking 6.65절). 서버에서는
+    // 번호와 횟수만 뜻이 있다.
+    struct PossessionView {
+        // 이 플레이어의 몇 번째 PlayerController인지(잇지 않았으면 0)와 조종한 횟수다.
+        uint32 serial = 0;
+        uint16 possessCount = 0;
+        // 연결해 둔 Pawn과, 게임에 조종한다고 알린 Pawn이다.
+        ObjectHandle linkedPawn;
+        ObjectHandle announcedPawn;
+        // 이쪽 사람과 이어져 조종을 알리는 중이다.
+        bool isPlaying = false;
+    };
+
+    PossessionView ViewPossession() const noexcept;
+
     // Player 연결을 끊는다(LocalPlayer 제거, 접속한 사람의 퇴장). 끊긴 PlayerController는 파괴될 때
     // Pawn도 지운다(UE PawnLeavingGame).
     void ClearPlayer() noexcept {
@@ -425,6 +463,7 @@ public:
         actionInput_.SetUserSettings(nullptr);
         // 플레이어가 없으면 진동을 내지 않는다(효과는 남는다 — UE Player == nullptr).
         motorOutput_ = {};
+        playerReady_ = false;
     }
 
 protected:
@@ -439,8 +478,11 @@ protected:
     virtual void OnControllerTick(const TickContext&) noexcept {
     }
 
-    Result<void> OnPossess(ObjectHandle pawn) noexcept override;
     void OnUnPossess() noexcept override;
+    void BeginControl(ObjectHandle pawn) noexcept override;
+    void EndControl() noexcept override;
+    void LinkReplicated(ObjectHandle ending) noexcept final;
+    void ReleaseReplicated() noexcept final;
 
     bool HasPlayer() const noexcept override {
         return !player_.IsNull();
@@ -450,6 +492,35 @@ private:
     friend class ControllerComponent;
     friend class GameDirector;
     friend class GameInstance;
+    friend class GameplayWorldSubsystem;
+    // 시험이 서버의 번호와 받은 값을 바로 쓴다(Private/ReceivedPlayTestAccess.h — Tests/ 전용).
+    friend struct detail::ReceivedPlayTestAccess;
+
+    // --- 받은 조종(클라이언트 — Docs/Design/GameNetworking 6.65절) ---
+
+    // 한 번에 되풀이하는 상한이다. hook이 조종을 계속 바꾸는 경우를 끊는다.
+    static constexpr uint32 MaxPossessionRounds = 8;
+
+    void OnPlayerSerialReplicated() noexcept {
+        LinkReplicated({});
+    }
+
+    // 서버가 이 플레이어의 몇 번째 PlayerController인지 적는다(1부터).
+    void SetPlayerSerial(uint32 serial) noexcept;
+    // Player와 잇고 참가를 알린 뒤 GameInstance가 부른다. 이때부터 조종을 게임에 알린다.
+    void BeginReplicatedPlay() noexcept;
+    // 이어야 할 Pawn이다. 끝나는 중이거나 없으면 null이다.
+    ObjectHandle ReceivedPawn() const noexcept;
+    // 연결과 Tick 간선을 받은 값에 맞춘다. 게임 코드를 부르지 않는다.
+    void LinkReceivedPawn() noexcept;
+    // 잇고 알린다. hook 안에서 다시 불리면 잇기만 하고, 알리기는 바깥의 것이 잇는다.
+    void SyncPossession() noexcept;
+    void AnnouncePossession() noexcept;
+    void AnnounceRelease() noexcept;
+    void AnnounceControl(ObjectHandle previous, ObjectHandle pawn) noexcept;
+    // ticket번째로 알리는 pawn을 계속 알려도 되는지다. hook이 조종을 바꾸거나 둘 가운데 하나를
+    // 없앴으면 거짓이다.
+    bool IsAnnouncing(uint32 ticket, ObjectHandle pawn) const noexcept;
 
     // 붙은 ControllerComponent를 기억한다(등록·해제 때 컴포넌트가 부른다 —
     // Docs/Design/ModularGameplay 2.3절). 오류: 할당 실패.
@@ -474,8 +545,10 @@ private:
     void LeavePointers() noexcept;
     PointerHit TracePointer(PointerHitSource source, uint32 finger, Vec2 pixel) const noexcept;
 
-    // 스트리밍 소스의 자리와 방향이다. 볼 것이 없으면 거짓이다.
+    // 스트리밍 소스의 자리와 방향이다. 볼 것도 정한 자리도 없으면 거짓이다.
     bool StreamingSourceViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept;
+    // actor의 자리를 StreamingOrigin으로 한다. 권한이 없거나 루트가 없으면 그대로 둔다.
+    void NoteStreamingOrigin(ObjectHandle actor) noexcept;
 
     // 쥔 에셋 컨텍스트 하나다(5.4절 — UE AppliedInputContextData가 컨텍스트를 쥐는 역할).
     struct AppliedInputAsset {
@@ -578,6 +651,28 @@ private:
     // 접속한 사람의 PlayerController다(SpawnPlayerController가 켜고 연결이 끊겨도
     // 그대로다).
     ROCKS_NATIVE() bool remote_ = false;
+    // 한 플레이어의 PlayerController가 재생성되는 동안 둘이 함께 있을 수 있다. 받는 쪽은 가장 큰
+    // 것을 쓴다. 플레이어와 잇지 않은 것은 0이다.
+    ROCKS_PROPERTY(ReadOnly, Replicated, Transient, OnReplicated = "OnPlayerSerialReplicated",
+                   Name = "playerSerial")
+    uint32 playerSerial_ = 0;
+    // 재생성은 편집에 없는 ReadOnly 필드를 옮기지 않으므로 RemapRegenerationHandles가 옮긴다.
+    ROCKS_PROPERTY(ReadOnly, Replicated, Transient, Name = "hasStreamingOrigin")
+    bool hasStreamingOrigin_ = false;
+    ROCKS_PROPERTY(ReadOnly, Replicated, Transient, Name = "streamingOrigin")
+    Vec3d streamingOrigin_{};
+    // 이어 둔 Pawn과, 게임에 조종한다고 알린 Pawn이다.
+    ROCKS_NATIVE() ObjectHandle linkedPawn_;
+    ROCKS_NATIVE() ObjectHandle announcedPawn_;
+    // 끝나는 중이라고 알려 온 Pawn이다. 그것을 놓는 동안만 있다.
+    ROCKS_NATIVE() ObjectHandle endingPawn_;
+    ROCKS_NATIVE() uint16 announcedCount_ = 0;
+    // announcedPawn_이 바뀔 때마다 는다. hook 뒤에 달라졌으면 남은 hook을 부르지 않는다.
+    ROCKS_NATIVE() uint32 announceTicket_ = 0;
+    ROCKS_NATIVE() bool playerReady_ = false;
+    ROCKS_NATIVE() bool releasing_ = false;
+    ROCKS_NATIVE() bool syncingPossession_ = false;
+    ROCKS_NATIVE() bool resyncPossession_ = false;
     ROCKS_NATIVE() ObjectHandle cameraDirector_;
     // 이번 Tick에 모은 시점 입력이다(UE RotationInput).
     ROCKS_NATIVE() Rotator<double> rotationInput_;

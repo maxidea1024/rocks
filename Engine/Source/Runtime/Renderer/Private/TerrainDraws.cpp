@@ -40,17 +40,18 @@ uint64 TerrainShadowShapeFrame(uint64 revision, uint32 heightmapRevision, uint32
 Result<uint32> AppendTerrainViewDraws(const RenderTerrainTable& table,
                                       const RenderMaterialTable& materials,
                                       Span<const uint32> visibleRows, Span<const float> lodBlock,
-                                      bool wireframe, Array<TerrainDrawItem>& out,
+                                      TerrainViewDrawMode mode, Array<TerrainDrawItem>& out,
                                       Array<TerrainDrawItem>& batched, bool editorView) noexcept {
-    const usize perRow = wireframe ? 1 : 2;
+    const bool surface = mode == TerrainViewDrawMode::Surface;
+    const usize perRow = surface ? 2 : 1;
     if (auto reserved = out.TryEnsureCapacity(out.Size() + visibleRows.Size() * perRow);
         !reserved) {
         return Result<uint32>::Failure(reserved.Error());
     }
 
-    // 투명은 굴절까지 둘, 물·Volume은 하나다. Wireframe view에는 섞는 항목이 없다.
+    // 투명은 굴절까지 둘, 물·Volume은 하나다. 보기 모드 view에는 섞는 항목이 없다.
     if (auto reserved =
-            batched.TryEnsureCapacity(batched.Size() + (wireframe ? 0 : visibleRows.Size() * 2));
+            batched.TryEnsureCapacity(batched.Size() + (surface ? visibleRows.Size() * 2 : 0));
         !reserved) {
         return Result<uint32>::Failure(reserved.Error());
     }
@@ -63,9 +64,9 @@ Result<uint32> AppendTerrainViewDraws(const RenderTerrainTable& table,
         }
 
         const uint32 lod = TerrainDrawLod(table.Desc(row), lodBlock[cell]);
-        // Wireframe view는 모서리 색만 보이므로 바탕을 바꾸지 않는다.
+        // 보기 모드 view는 모드의 색만 보이므로 바탕을 바꾸지 않는다.
         TerrainMaterialPick pick;
-        if (editorView && !wireframe) {
+        if (editorView && surface) {
             pick = table.EditorDisplays().ChooseBase(row, lod, materials);
         }
 
@@ -84,9 +85,9 @@ Result<uint32> AppendTerrainViewDraws(const RenderTerrainTable& table,
 
         const material::MaterialShaderTraitsFixed& traits = pick.material->traits;
         const graphics::CullMode cull = TerrainCull(table, row, *pick.material);
-        // Volume 영역은 볼륨 안개 voxel화 항목 하나다(메시와 같다 — Wireframe도 없다).
+        // Volume 영역은 볼륨 안개 voxel화 항목 하나다(메시와 같다 — 보기 모드에도 없다).
         if (traits.domain == MaterialDomain::Volume) {
-            if (!wireframe) {
+            if (surface) {
                 (void)batched.TryPushBack(TerrainDrawItem{
                     row, lod, pick.id, MeshPass::VolumetricFogVoxelize, graphics::CullMode::None});
             }
@@ -94,13 +95,25 @@ Result<uint32> AppendTerrainViewDraws(const RenderTerrainTable& table,
             continue;
         }
 
-        if (wireframe) {
+        if (mode == TerrainViewDrawMode::Wireframe) {
             // 메시 WireframeItem과 같다: WPO 머티리얼은 머티리얼·cull, 나머지는 머티리얼 없음·cull
             // 없음(UE WireframeMaterial)이다.
             (void)out.TryPushBack(
                 WireframeMaterialNeeded(traits)
                     ? TerrainDrawItem{row, lod, pick.id, MeshPass::Wireframe, cull}
                     : TerrainDrawItem{row, lod, {}, MeshPass::Wireframe, graphics::CullMode::None});
+            continue;
+        }
+
+        if (mode == TerrainViewDrawMode::LightmapDensity) {
+            // 메시와 같이 base pass에 그리는 것만이고 cull도 원래 머티리얼의
+            // 것이다(Ignis 14.19.3절).
+            if (!TranslucentPassNeeded(traits) && !SingleLayerWaterPassNeeded(traits)) {
+                (void)out.TryPushBack(TerrainDrawItem{
+                    row, lod, LightmapDensityMaterialNeeded(traits) ? pick.id : RenderMaterialId{},
+                    MeshPass::LightmapDensity, cull});
+            }
+
             continue;
         }
 
@@ -193,6 +206,25 @@ bool FindTerrainTranslucentItem(const RenderTerrainTable& table,
     out = TerrainDrawItem{row, lod, pick.id, MeshPass::Translucent,
                           TerrainCull(table, row, *pick.material)};
     return true;
+}
+
+TerrainMaterialOutcome ChooseTerrainCardItem(const RenderTerrainTable& table,
+                                             const RenderMaterialTable& materials, uint32 row,
+                                             TerrainDrawItem& out) noexcept {
+    const TerrainMaterialPick pick = table.ChooseMaterial(row, 0, materials);
+    if (pick.outcome != TerrainMaterialOutcome::Draw) {
+        return pick.outcome;
+    }
+
+    const material::MaterialShaderTraitsFixed& traits = pick.material->traits;
+    if (traits.domain == MaterialDomain::Volume || TranslucentPassNeeded(traits) ||
+        SingleLayerWaterPassNeeded(traits)) {
+        return TerrainMaterialOutcome::Skip;
+    }
+
+    out = TerrainDrawItem{row, 0, pick.id, MeshPass::RadiaCardCapture,
+                          TerrainCull(table, row, *pick.material)};
+    return TerrainMaterialOutcome::Draw;
 }
 
 uint32 CountWaitingTerrainDisplays(const RenderTerrainTable& table,
@@ -306,6 +338,44 @@ Result<void> AppendTerrainEditorBatches(const RenderTerrainTable& table,
         batch.terrainRow = row;
         batch.terrainLod = lod;
         batch.terrainLodBlock = lodBlockIndex;
+        if (auto pushed = out.TryPushBack(batch); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AppendTerrainCustomDepthBatches(const RenderTerrainTable& table,
+                                             const RenderMaterialTable& materials,
+                                             Span<const uint32> visibleRows,
+                                             Span<const float> lodBlock, uint32 lodBlockIndex,
+                                             Array<InstanceBatch>& out) noexcept {
+    for (const uint32 row : visibleRows) {
+        const TerrainRenderDesc& desc = table.Desc(row);
+        const uint32 cell = table.LodCell(row);
+        if (!desc.renderCustomDepth || cell == NoTerrainLodCell || cell >= lodBlock.Size()) {
+            continue;
+        }
+
+        const uint32 lod = TerrainDrawLod(desc, lodBlock[cell]);
+        const TerrainMaterialPick pick = table.ChooseMaterial(row, lod, materials);
+        if (pick.outcome != TerrainMaterialOutcome::Draw ||
+            !CustomDepthPassNeeded(pick.material->traits)) {
+            continue;
+        }
+
+        InstanceBatch batch;
+        batch.pass = MeshPass::CustomDepth;
+        batch.cull = TerrainCull(table, row, *pick.material);
+        batch.material =
+            CustomDepthMaterialNeeded(pick.material->traits) ? pick.id : RenderMaterialId{};
+        batch.count = 1;
+        batch.terrainRow = row;
+        batch.terrainLod = lod;
+        batch.terrainLodBlock = lodBlockIndex;
+        batch.customStencilValue = desc.customDepthStencilValue;
+        batch.customStencilMask = desc.customDepthStencilMask;
         if (auto pushed = out.TryPushBack(batch); !pushed) {
             return pushed;
         }

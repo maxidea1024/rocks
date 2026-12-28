@@ -3,6 +3,7 @@
 #include <AnimationGraph/AnimationGraphParameter.h>
 #include <AnimationGraph/AnimationPoseSpace.h>
 #include <AnimationGraph/AnimationReference.h>
+#include <AnimationGraph/AnimationNodeAssetField.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -31,6 +32,9 @@ struct AnimationGraphAssetInfo {
     // 불린 그래프의 서명이다(ReadAnimationGraphSignature). 불린 그래프에는 꼭 있어야 하고, 나머지는
     // 비운다.
     const AnimationGraphSignature* signature = nullptr;
+    // NodeAsset의 타입에 맞는 칸이다(AnimationNodeRegistry::FindAssetField). NodeAsset에는 꼭
+    // 있어야 하고, 나머지는 비운다. 노드의 칸과 에셋 타입이 다르면 컴파일이 알린다.
+    const AnimationNodeAssetField* nodeAsset = nullptr;
 };
 
 // 컴파일 입력이다. 모두 컴파일하는 동안 살아 있어야 한다.
@@ -38,8 +42,8 @@ struct AnimationGraphCompileInput {
     const nodegraph::GraphDocument& document;
     // 에셋의 파라미터다. 쓰지 않는 것도 순서대로 프로그램에 들어간다.
     Span<const AnimationGraphParameter> parameters;
-    // 에셋의 참조 배열이다: 클립, 블렌드, 커브, 불린 그래프의 순서로 배열을 이어 붙인다. 이
-    // 순서대로 프로그램에 들어간다.
+    // 에셋의 참조 배열이다: 클립, 블렌드, 커브, 불린 그래프, 다른 모듈의 에셋 순서로 배열을
+    // 이어 붙인다. 이 순서대로 프로그램에 들어간다.
     Span<const AnimationGraphAssetInfo> assets;
     // catalog를 등록하고 맞춘 등록표다.
     const nodegraph::NodeTypeRegistry& registry;

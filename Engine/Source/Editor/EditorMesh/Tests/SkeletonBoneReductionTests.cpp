@@ -1,5 +1,5 @@
 // LOD Bone Reduction 메뉴 시험이다(Docs/Design/MeshEditor 19.8절): 켜지는 조건, LOD와 그 아래에
-// 더하기, 자식, 실행 취소, 쓰이지 않는 본, 읽지 못한 원본.
+// 더하기, 자식, 실행 취소, LOD 설정 에셋, 쓰이지 않는 본, 읽지 못한 원본.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -8,6 +8,8 @@
 #include "SkeletonTreeEditTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.h>
 
 namespace skeleton_bone_reduction_tests_file {
 
@@ -138,6 +140,43 @@ TEST(SkeletonBoneReduction_RemovesSelected) {
     CHECK(bench.Removes("||"));
     REQUIRE(bench.assets.Redo());
     CHECK(bench.Removes("|hand|hand") && bench.window.notices == 0u);
+}
+
+// LOD 설정 에셋이 정하는 LOD의 본은 메시에서 뺄 수 없다. 알리고 기록하지 않는다. 뒤 LOD는 뺄 수
+// 있다.
+TEST(SkeletonBoneReduction_AssetLods) {
+    ReductionBench bench;
+    REQUIRE(bench.ready);
+    auto& scene = bench.assets.scene;
+    constexpr uint64 SettingsId = 7402;
+    REQUIRE(scene.Create("/Game/OneLod", ObjectTypeIdOf<SkeletalMeshLodSettings>(), SettingsId));
+    auto document = scene.editing->OpenDocument(FixedId(SettingsId));
+    REQUIRE(document);
+    const ObjectHandle settings = RepresentativeOf(scene.assets.session.Packages(), SettingsId);
+    const StringView lods[] = {"lods"};
+    const StringView reference[] = {"lodSettings"};
+    bool made = false;
+    REQUIRE(scene.EditMesh<SkeletalMeshLodSettings>(
+        document.Value(), settings, lods, [&](SkeletalMeshLodSettings& value) noexcept {
+            made = value.lods.TryPushBack(SkeletalMeshLodPreset(scene.allocator)).IsOk() &&
+                   value.lods.TryPushBack(SkeletalMeshLodPreset(scene.allocator)).IsOk();
+        }));
+    REQUIRE(made && scene.EditBody(reference, [&](SkeletalMesh& mesh) noexcept {
+        made = scene.Registry()
+                   .SetReference(scene.Access(), scene.body, mesh.lodSettings, settings)
+                   .IsOk();
+    }));
+    REQUIRE(made);
+    const usize undos = bench.UndoCount();
+    bench.tools.Reduction()->SetShownLod(1);
+    bench.OpenOn("hand");
+    REQUIRE(bench.RunSub(Selected, "From LOD 1 and below"));
+    CHECK(bench.Removes("||") && bench.UndoCount() == undos && bench.window.notices == 1u);
+    bench.tools.Reduction()->SetShownLod(2);
+    bench.OpenOn("hand");
+    REQUIRE(bench.RunSub(Selected, "From LOD 2 only"));
+    CHECK(bench.Removes("||hand") && bench.UndoCount() == undos + 1);
+    CHECK(bench.window.notices == 1u);
 }
 
 // 고른 본의 바로 아래 자식만 더한다. 메시에 없는 자식(tail)은 빠진다.

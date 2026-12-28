@@ -9,8 +9,14 @@
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py cloth <path to SK_GoldenCloth.gltf>"
 # The blend space golden bundle (section 23.7) has its own step as well (the same glTF as the content step):
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py blend <path to SK_Column.gltf>"
+# The skeletal mesh LOD settings golden bundle (chapter 27) has its own step (the same glTF as the content step):
+#   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py lods <path to SK_Column.gltf>"
 # The terrain grass golden bundle (section 23.1) is made by one more step:
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py grass"
+# The physical material mask golden bundle (section 19.7) has its own step:
+#   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py mask"
+# The retargeting golden bundle (sections 25.7 and 26.7) has its own step (glTF from make_biped_gltf.py tall and short):
+#   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py retarget <folder of SK_GoldenTall.gltf and SK_GoldenShort.gltf>"
 # The glTF comes from make_column_gltf.py. The content step deletes /Game/RxGolden first, so the result does not depend
 # on earlier runs (expression and import GUIDs are new each time; the golden test does not compare them).
 #
@@ -54,11 +60,30 @@
 #   The step plays each at 60 Hz with changing input and logs "RXGOLDEN blend <name> <frame> <position> <sample weights>",
 #   which the Rocks golden test compares.
 #
+# LOD settings step (/Game/RxGoldenLods):
+# - SK_Column and its clip as in the main step. The mesh uses LS_GoldenLods and gets a second LOD that UE reduces with it.
+# - LS_GoldenLods: a USkeletalMeshLODSettings asset with two LODs. LOD 1 removes the bone Tip and bakes the clip's pose.
+#
 # Grass step (/Game/RxGoldenGrass):
 # - SM_GoldenGrass: copy of the engine cube. M_Golden: the same material as the main step.
 # - GT_Golden: grass type with two varieties. The first has a non-default value in every field Rocks maps, different per
 #   platform and per quality level densities and distances, and an empty first material override. The second has the
 #   default values and the mesh.
+#
+# Mask step (/Game/RxGoldenMask):
+# - PMM_Golden: physical material mask with the eight mask colors, made by URocksExportGoldenLibrary (the function that
+#   sets the picture is C++ only).
+# - PM_Red, PM_Blue: physical materials that differ only in friction.
+# - M_Masked: uses PMM_Golden with PM_Red for red and PM_Blue for blue. MI_Masked: its child without a mask of its own.
+#   MI_MaskedOwn: its child with PMM_Golden and only PM_Blue, for white.
+# - SM_Masked: copy of the engine cube that supports physical material masks and uses M_Masked.
+#
+# Retarget step (/Game/RxGoldenRetarget):
+# - SK_GoldenTall (with the clip Step) and SK_GoldenShort: bipeds with the bone names of the UE mannequin.
+# - IK_GoldenTall, IK_GoldenShort and RTG_Golden, made by URocksExportGoldenLibrary (every solver, every retarget op, poses,
+#   profiles and override sets with values other than the defaults).
+# - GoldenRetargetPoses.txt in the glTF folder: a short motion retargeted by UE with different ops enabled, which the Rocks
+#   golden test compares (Engine/Plugins/Importers/UnrealExchange/Tests/Golden/GoldenRetargetPoses.txt).
 import sys
 
 import unreal
@@ -367,6 +392,65 @@ def make_grass_type():
     log("grass type %s" % grass.get_path_name())
 
 
+MASK_ROOT = "/Game/RxGoldenMask"
+# UE EPhysicalMaterialMaskColor.
+MASK_RED = 0
+MASK_BLUE = 2
+MASK_WHITE = 6
+
+
+def set_mask_materials(material, **slots):
+    # PhysicalMaterialMap is a static array: Python gives a fixed array that is written back as a whole.
+    materials_by_color = material.get_editor_property("physical_material_map")
+    for index, physical in slots.values():
+        materials_by_color[index] = physical
+
+    material.set_editor_property("physical_material_map", materials_by_color)
+    written = material.get_editor_property("physical_material_map")
+    for index, physical in slots.values():
+        if written[index] != physical:
+            raise RuntimeError("cannot set the mask color %d of %s" % (index, material.get_path_name()))
+
+
+def make_masked_assets():
+    mask = unreal.RocksExportGoldenLibrary.create_material_mask(MASK_ROOT, "PMM_Golden")
+    if mask is None:
+        raise RuntimeError("cannot create the physical material mask")
+
+    save(mask.get_path_name())
+    physicals = {}
+    for name, friction in (("PM_Red", 0.25), ("PM_Blue", 0.75)):
+        physical = tools.create_asset(name, MASK_ROOT, unreal.PhysicalMaterial, unreal.PhysicalMaterialFactoryNew())
+        physical.set_editor_property("friction", friction)
+        save(physical.get_path_name())
+        physicals[name] = physical
+
+    material = tools.create_asset("M_Masked", MASK_ROOT, unreal.Material, unreal.MaterialFactoryNew())
+    material.set_editor_property("phys_material_mask", mask)
+    set_mask_materials(material, red=(MASK_RED, physicals["PM_Red"]), blue=(MASK_BLUE, physicals["PM_Blue"]))
+    materials.recompile_material(material)
+    save(material.get_path_name())
+
+    for name in ("MI_Masked", "MI_MaskedOwn"):
+        instance = tools.create_asset(name, MASK_ROOT, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+        materials.set_material_instance_parent(instance, material)
+        if name == "MI_MaskedOwn":
+            instance.set_editor_property("phys_material_mask", mask)
+            set_mask_materials(instance, white=(MASK_WHITE, physicals["PM_Blue"]))
+
+        save(instance.get_path_name())
+
+    mesh_path = MASK_ROOT + "/SM_Masked"
+    mesh = library.duplicate_asset("/Engine/BasicShapes/Cube", mesh_path)
+    if mesh is None:
+        raise RuntimeError("cannot copy the engine cube to %s" % mesh_path)
+
+    configure(mesh, bSupportPhysicalMaterialMasks="True")
+    mesh.set_material(0, material)
+    save(mesh_path)
+    log("mask %s, material %s, mesh %s" % (mask.get_path_name(), material.get_path_name(), mesh_path))
+
+
 SOFT_OLD = ROOT + "/SK_SoftTarget_Old"
 SOFT_NEW = ROOT + "/SK_SoftTarget"
 
@@ -395,6 +479,7 @@ def make_montage(clip_path):
 
 
 BLEND_ROOT = "/Game/RxGoldenBlend"
+RETARGET_ROOT = "/Game/RxGoldenRetarget"
 
 
 def find_clip(paths):
@@ -425,10 +510,73 @@ def make_blends(clip_path):
         log("blend space %s/%s" % (BLEND_ROOT, name))
 
 
+LODS_ROOT = "/Game/RxGoldenLods"
+
+
+def make_lod_settings(paths):
+    clip_path = find_clip(paths)
+    meshes = [path.split(".")[0] for path in paths if isinstance(unreal.load_asset(path), unreal.SkeletalMesh)]
+    if len(meshes) != 1:
+        raise RuntimeError("expected one imported skeletal mesh, got %s" % meshes)
+
+    path = "%s/LS_GoldenLods" % LODS_ROOT
+    settings = tools.create_asset("LS_GoldenLods", LODS_ROOT, unreal.SkeletalMeshLODSettings, unreal.DataAssetFactory())
+    if settings is None:
+        raise RuntimeError("cannot create %s" % path)
+
+    clip = unreal.load_asset(clip_path).get_path_name()
+    configure(settings, MinLod="(Default=1)",
+              LODGroups='((ScreenSize=(Default=1.0),ReductionSettings=(NumOfTrianglesPercentage=1.0)),'
+                        '(ScreenSize=(Default=0.375),LODHysteresis=0.0625,WeightOfPrioritization=2.5,BoneFilterActionOption=Remove,'
+                        'BoneList=((bExcludeSelf=False,BoneName="Tip")),SectionsToPrioritize=(0),BakePose="%s",'
+                        'ReductionSettings=(NumOfTrianglesPercentage=0.5,BaseLOD=0)))' % clip)
+    save(path)
+    log("LOD settings %s" % path)
+
+    # Assigning the attribute calls SetLODSettings, which copies the values of the asset into the LODs the mesh has
+    # (set_editor_property writes only the reference). LOD 1 does not exist before the first regeneration, so the
+    # values are copied and the LOD is reduced once more after it.
+    editor = unreal.get_editor_subsystem(unreal.SkeletalMeshEditorSubsystem)
+    mesh = unreal.load_asset(meshes[0])
+    for _ in range(2):
+        mesh.lod_settings = settings
+        if not editor.regenerate_lod(mesh, 2):
+            raise RuntimeError("cannot make LOD 1 of %s" % meshes[0])
+
+    if editor.get_lod_count(mesh) != 2 or mesh.lod_settings != settings:
+        raise RuntimeError("%s does not follow %s" % (meshes[0], path))
+
+    log("vertices %s" % [editor.get_num_verts(mesh, lod) for lod in range(2)])
+    save(meshes[0])
+    log("mesh %s uses %s" % (meshes[0], path))
+
+
 def redirect_soft_target():
     if not library.consolidate_assets(unreal.load_asset(SOFT_NEW), [unreal.load_asset(SOFT_OLD)]):
         raise RuntimeError("cannot consolidate %s into %s" % (SOFT_OLD, SOFT_NEW))
     log("redirector %s -> %s" % (SOFT_OLD, SOFT_NEW))
+
+
+def make_retarget(folder):
+    meshes = []
+    for name in ("SK_GoldenTall", "SK_GoldenShort"):
+        paths = import_column("%s/%s.gltf" % (folder, name), RETARGET_ROOT)
+        found = [asset for asset in map(unreal.load_asset, paths) if isinstance(asset, unreal.SkeletalMesh)]
+        if len(found) != 1:
+            raise RuntimeError("expected one skeletal mesh in %s.gltf, got %s" % (name, paths))
+
+        meshes.append(found[0])
+
+    if not unreal.RocksExportGoldenLibrary.create_retarget_assets(RETARGET_ROOT, *meshes):
+        raise RuntimeError("cannot create the rigs and the retargeter of %s" % RETARGET_ROOT)
+
+    retargeter = unreal.load_asset("%s/RTG_Golden" % RETARGET_ROOT)
+    if not unreal.RocksExportGoldenLibrary.write_retarget_poses(retargeter, meshes[0], meshes[1], "%s/GoldenRetargetPoses.txt" % folder):
+        raise RuntimeError("cannot write the retargeted poses")
+
+    for name in ("IK_GoldenTall", "IK_GoldenShort", "RTG_Golden"):
+        save("%s/%s" % (RETARGET_ROOT, name))
+        log("retarget %s/%s" % (RETARGET_ROOT, name))
 
 
 step = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -464,13 +612,29 @@ elif step == "blend" and len(sys.argv) > 2:
         library.delete_directory(BLEND_ROOT)
 
     make_blends(find_clip(import_column(sys.argv[2], BLEND_ROOT)))
+elif step == "lods" and len(sys.argv) > 2:
+    if library.does_directory_exist(LODS_ROOT):
+        library.delete_directory(LODS_ROOT)
+
+    make_lod_settings(import_column(sys.argv[2], LODS_ROOT))
 elif step == "grass":
     if library.does_directory_exist(GRASS_ROOT):
         library.delete_directory(GRASS_ROOT)
 
     make_grass_type()
+elif step == "retarget" and len(sys.argv) > 2:
+    if library.does_directory_exist(RETARGET_ROOT):
+        library.delete_directory(RETARGET_ROOT)
+
+    make_retarget(sys.argv[2])
+elif step == "mask":
+    if library.does_directory_exist(MASK_ROOT):
+        library.delete_directory(MASK_ROOT)
+
+    make_masked_assets()
 else:
     raise RuntimeError("usage: make_golden_content.py content <path to SK_Column.gltf> | redirect | substrate"
-                       " | cloth <path to SK_GoldenCloth.gltf> | blend <path to SK_Column.gltf> | grass")
+                       " | cloth <path to SK_GoldenCloth.gltf> | blend <path to SK_Column.gltf> | lods <path to SK_Column.gltf>"
+                       " | grass | mask | retarget <glTF folder>")
 
 log("done %s" % step)

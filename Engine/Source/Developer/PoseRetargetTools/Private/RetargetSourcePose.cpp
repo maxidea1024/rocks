@@ -1,0 +1,176 @@
+#include "RetargetSourcePose.h"
+
+#include "AssetAccess.h"
+#include "OpenedRetarget.h"
+#include "SkeletonEdit.h"
+
+#include <Animation/Skeleton.generated.h>
+#include <Animation/Skeleton.h>
+#include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/LogicalPath.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <PoseRetargetTools/ClipRetarget.h>
+
+namespace rocks::clip_retarget {
+
+namespace {
+
+// 짓는 이름의 칸이다. 에셋 이름 하나에 번호를 붙인 것이 들어간다.
+constexpr usize PoseNameBytes = 96;
+// 이름이 이미 있을 때 붙이는 첫 번호다.
+constexpr uint32 FirstNameNumber = 2;
+
+bool IsNearVector(const Vec3d& a, const Vec3d& b, double tolerance) noexcept {
+    return (a - b).GetAbs().MaxComponent() <= tolerance;
+}
+
+// q와 −q는 같은 회전이다.
+bool IsNearRotation(const Quatd& a, const Quatd& b, double tolerance) noexcept {
+    const double side = Dot(a, b) < 0.0 ? -1.0 : 1.0;
+    return math::Abs(a.x - side * b.x) <= tolerance && math::Abs(a.y - side * b.y) <= tolerance &&
+           math::Abs(a.z - side * b.z) <= tolerance && math::Abs(a.w - side * b.w) <= tolerance;
+}
+
+bool IsNearTransform(const Transform& a, const Transform& b) noexcept {
+    return IsNearVector(a.translation, b.translation, ClipRetargetTranslationTolerance) &&
+           IsNearRotation(a.rotation, b.rotation, ClipRetargetRotationTolerance) &&
+           IsNearVector(a.scale, b.scale, ClipRetargetScaleTolerance);
+}
+
+// 뼈대의 본 차례로 놓은 메시의 기준 local이다. 메시에 없는 본은 뼈대의 것이다.
+Result<void> ReadMeshPose(const Skeleton& skeleton, const SkeletalMesh& mesh,
+                          Array<Transform>& out) noexcept {
+    if (auto copied = out.TryAppend(skeleton.bones.referencePose.View()); !copied) {
+        return copied;
+    }
+
+    for (usize bone = 0; bone < out.Size(); ++bone) {
+        const int32 found = FindBoneIndex(mesh.bones, skeleton.bones.bones[bone].name);
+        if (found != NoParentBone) {
+            out[bone] = mesh.bones.referencePose[static_cast<usize>(found)];
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool IsSamePose(Span<const Transform> a, Span<const Transform> b) noexcept {
+    if (a.Size() != b.Size()) {
+        return false;
+    }
+
+    for (usize bone = 0; bone < a.Size(); ++bone) {
+        if (!IsNearTransform(a[bone], b[bone])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool HasPoseNamed(const Skeleton& skeleton, Name name) noexcept {
+    for (const NamedReferencePose& named : skeleton.retargetSources) {
+        if (named.name == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<Name> MakePoseName(const Skeleton& skeleton, StringView meshName, NamePool& names) noexcept {
+    auto name = names.TryIntern(meshName);
+    for (uint32 number = FirstNameNumber;
+         name && (name.Value().IsNone() || HasPoseNamed(skeleton, name.Value())); ++number) {
+        StringBuilder<PoseNameBytes> text(skeleton.retargetSources.GetAllocator());
+        text.AppendFormat("{}_{}", meshName, number);
+        if (auto written = text.Status(); !written) {
+            return Result<Name>::Failure(written.Error());
+        }
+
+        name = names.TryIntern(text.View());
+    }
+
+    return name;
+}
+
+// 색인에 있는 경로나 아직 저장하지 않은 에셋의 경로에서 이름을 읽는다.
+StringView AssetName(EditorPackageSet& set, AssetId id) noexcept {
+    StringView path;
+    if (auto entry = set.Index()->FindById(id); entry) {
+        path = entry.Value()->path.View();
+    } else if (const EditorPackageInfo* info = set.Find(id); info != nullptr) {
+        path = info->logicalPath.View();
+    }
+
+    const usize slash =
+        path.Find("/", StringComparison::CaseSensitive, StringSearchDirection::FromEnd);
+    return slash == IndexNone ? path : path.SliceBytes(slash + 1, path.ByteCount() - slash - 1);
+}
+
+} // namespace
+
+Result<void> FindRetargetSourcePose(const Skeleton& skeleton, const SkeletalMesh& mesh,
+                                    StringView meshName, NamePool& names,
+                                    RetargetSourcePose& out) noexcept {
+    out.name = Name{};
+    out.isNew = false;
+    out.pose.Clear();
+    if (auto read = ReadMeshPose(skeleton, mesh, out.pose); !read) {
+        return read;
+    }
+
+    // 지금 비율을 보는 이동 방식의 본이 없어도 적는다. 방식은 나중에 바뀔 수 있다.
+    if (IsSamePose(skeleton.bones.referencePose.View(), out.pose.View())) {
+        return Result<void>::Success();
+    }
+
+    for (const NamedReferencePose& named : skeleton.retargetSources) {
+        if (!named.name.IsNone() && IsSamePose(named.pose.View(), out.pose.View())) {
+            out.name = named.name;
+            return Result<void>::Success();
+        }
+    }
+
+    auto name = MakePoseName(skeleton, meshName, names);
+    if (!name) {
+        return Result<void>::Failure(name.Error());
+    }
+
+    out.name = name.Value();
+    out.isNew = true;
+    return Result<void>::Success();
+}
+
+Result<void> FindRetargetSourcePose(EditorPackageSet& set, const OpenedRetarget& assets,
+                                    AssetId meshId, RetargetSourcePose& out) noexcept {
+    const StringView name = AssetName(set, meshId);
+    return ReadAsset<SkeletalMesh>(set, assets.targetMesh, [&](const SkeletalMesh& mesh) noexcept {
+        return ReadAsset<Skeleton>(
+            set, assets.targetSkeleton, [&](const Skeleton& skeleton) noexcept {
+                return FindRetargetSourcePose(skeleton, mesh, name, *set.Registry().Names(), out);
+            });
+    });
+}
+
+Result<void> SaveRetargetSourcePose(EditorPackageSet& set, const AssetDatabaseLock& lock,
+                                    const OpenedRetarget& assets, const RetargetSourcePose& added,
+                                    AssetDiagnostic* failure) noexcept {
+    const auto add = [&](Skeleton& skeleton) noexcept {
+        NamedReferencePose pose(set.Registry().ObjectAllocator());
+        pose.name = added.name;
+        auto copied = pose.pose.TryAppend(added.pose.View());
+        return copied ? skeleton.retargetSources.TryPushBack(Move(pose)) : Move(copied);
+    };
+    const auto undo = [](Skeleton& skeleton) noexcept {
+        (void)skeleton.retargetSources.TryRemoveAt(skeleton.retargetSources.Size() - 1, 1);
+    };
+    return SaveSkeletonEdit(set, lock, assets, add, undo, failure);
+}
+
+} // namespace rocks::clip_retarget

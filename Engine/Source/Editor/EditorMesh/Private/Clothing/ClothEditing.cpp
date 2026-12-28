@@ -8,6 +8,8 @@
 #include "../MeshNotice.h"
 #include "Paint/ClothPaintMesh.h"
 
+#include <AssetCooker/EditorDependencyOpener.h>
+#include <AssetDatabase/EditorPackageSet.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Config/ConfigContext.h>
@@ -26,6 +28,7 @@
 #include <MeshTools/Clothing/ClothPaintOps.h>
 #include <MeshTools/Clothing/ClothPaintTopology.h>
 #include <MeshTools/Clothing/ClothingEditing.h>
+#include <MeshTools/SkeletalMeshBakePose.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::editor {
@@ -166,10 +169,12 @@ ClothEditing::ClothEditing(Allocator& allocator) noexcept : allocator_(allocator
 }
 
 void ClothEditing::Set(EditDocument& document, EditCommands& commands, ObjectHandle mesh,
-                       AssetEditorWindow* window, const config::ConfigContext* settings) noexcept {
+                       AssetEditorWindow* window, EditorPackageSet* packages,
+                       const config::ConfigContext* settings) noexcept {
     target_.Set(MeshEditorKind::Skeletal, document, commands, mesh);
     document_ = &document;
     window_ = window;
+    packages_ = packages;
     settings_ = settings;
 }
 
@@ -177,6 +182,7 @@ void ClothEditing::Reset() noexcept {
     target_.Reset();
     document_ = nullptr;
     window_ = nullptr;
+    packages_ = nullptr;
     settings_ = nullptr;
 }
 
@@ -316,14 +322,63 @@ bool ClothEditing::EditWith(StringView title, Span<const StringView> fields,
     return edited.IsOk();
 }
 
+bool ClothEditing::ReadBakePoses(uint32 lod, SkeletalMeshBakePoses& out) noexcept {
+    const AssetDocument* asset = document_ != nullptr ? document_->AsAssetDocument() : nullptr;
+    if (asset == nullptr || packages_ == nullptr) {
+        return false;
+    }
+
+    // 클립은 읽을 때만 필요하다. 여기서 연 것은 읽은 뒤 닫는다.
+    Array<AssetId> before(allocator_);
+    if (auto collected = packages_->CollectOpen(before); !collected) {
+        Log::Warning(LogEditorMesh, "The open packages could not be listed: {Error}",
+                     ErrorCodeName(collected.Error()));
+        return false;
+    }
+
+    uint64 opens = 0;
+    EditorDependencyOpener opener(*packages_, opens);
+    const ObjectAccessContext access = packages_->Access();
+    SkeletalMeshBakePoseInput input;
+    input.registry = &packages_->Registry();
+    input.access = &access;
+    input.mesh = target_.Mesh();
+    input.asset = asset->GetAssetId();
+    input.package = asset->Package();
+    input.bulk = opener.BulkSource(input.asset);
+    input.dependencies = &opener;
+    input.lod = lod;
+    AssetDiagnostic failure;
+    const auto read = ReadSkeletalMeshBakePoses(input, out, &failure);
+    if (!read) {
+        Log::Warning(LogEditorMesh,
+                     "The bake poses of the mesh could not be read: {Error} ({Code}, {Asset})",
+                     ErrorCodeName(read.Error()), AssetDiagnosticName(failure.code),
+                     failure.related.value);
+    }
+
+    if (auto closed = packages_->CloseTemporary(before.View()); !closed) {
+        Log::Warning(LogEditorMesh,
+                     "The packages opened to read the bake poses could not be closed: {Error}",
+                     ErrorCodeName(closed.Error()));
+    }
+
+    return read.IsOk();
+}
+
 Optional<uint32> ClothEditing::CreateFromSection(StringView title, uint32 lod, uint32 section,
                                                  const ClothMake& make) noexcept {
+    // 클립 패키지를 열 수 있으므로 메시를 빌리기 전에 읽는다. 읽지 못해도 pose를 굽지 않는
+    // LOD에서는 만들 수 있다. 필요한 LOD면 만들기가 실패한다(LOD 번호가 밖일 때의 진단도 만들기가
+    // 낸다).
+    SkeletalMeshBakePoses poses(allocator_);
+    const SkeletalMeshBakePoses* const bakePoses = ReadBakePoses(lod, poses) ? &poses : nullptr;
     uint32 made = 0;
     MeshDiagnostic failure;
     Array<MeshDiagnostic> warnings(allocator_);
     const bool created = EditWith(
         title, ClothCreateFields, ClothCreateFailedText,
-        ClothChange::CreateLambda([this, &make, &made, &failure, &warnings](
+        ClothChange::CreateLambda([this, &make, &made, &failure, &warnings, bakePoses](
                                       SkeletalMesh& mesh,
                                       const ClothEditContext& context) noexcept -> Result<bool> {
             const AssetDocument* asset = document_->AsAssetDocument();
@@ -344,6 +399,7 @@ Optional<uint32> ClothEditing::CreateFromSection(StringView title, uint32 lod, u
             ClothEditContext source = context;
             source.package = pointer.Value();
             source.warnings = &warnings;
+            source.bakePoses = bakePoses;
             auto index = make.Execute(mesh, source, &failure);
             if (!index) {
                 return Result<bool>::Failure(index.Error());
@@ -359,6 +415,16 @@ Optional<uint32> ClothEditing::CreateFromSection(StringView title, uint32 lod, u
                      "({Index})",
                      section, lod, StringView(MeshIssueName(failure.issue)), failure.index);
         return {};
+    }
+
+    for (const MeshDiagnostic& warning : warnings) {
+        if (warning.issue == MeshIssue::ClothEditBakePose) {
+            Log::Warning(
+                LogEditorMesh,
+                "LOD {Lod} removes bones without its bake pose because the skeleton of the "
+                "animation differs from the mesh",
+                warning.index);
+        }
     }
 
     ReportBudget(warnings.View());

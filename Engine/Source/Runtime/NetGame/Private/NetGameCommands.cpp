@@ -243,6 +243,24 @@ Result<void> RunAssets(cvar::CommandContext& context, StringView) noexcept {
     return Finish(context, host->DescribeAssets(text), text);
 }
 
+// "[연결]"
+Result<void> RunPlayer(cvar::CommandContext& context, StringView arguments) noexcept {
+    NetHost* host = HostOf(context);
+    if (host == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const StringView given = arguments.TrimAscii();
+    const auto parsed = TryParseUInt64(given);
+    if (!given.IsEmpty() && (!parsed || parsed.Value() > NumericLimits<uint32>::Max())) {
+        return context.Write("usage: net.player [connection]\n");
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    const uint32 connection = given.IsEmpty() ? 0 : static_cast<uint32>(parsed.Value());
+    return Finish(context, host->DescribePlayers(connection, text), text);
+}
+
 constinit cvar::ConsoleCommand OpenCommand =
     cvar::Command<&RunOpen>("net.open").Help("Join a server: net.open 127.0.0.1:7777");
 constinit cvar::ConsoleCommand DisconnectCommand =
@@ -279,20 +297,24 @@ constinit cvar::ConsoleCommand AssetsCommand =
     cvar::Command<&RunAssets>("net.assets")
         .Help("List the prefabs the server spawned from that this client is still loading or "
               "cannot use");
+constinit cvar::ConsoleCommand PlayerCommand =
+    cvar::Command<&RunPlayer>("net.player")
+        .Help("Print the controller, player state and pawn of each player and how far this side "
+              "has linked them: net.player, net.player 3 for connection 3");
 
 } // namespace
 
 Result<void> RegisterCommands(config::ConfigContext& context) noexcept {
     return context.Register(OpenCommand, DisconnectCommand, StatusCommand, KickCommand,
                             SchemaCommand, ObjectCommand, SchemasCommand, TopCommand,
-                            DumpStateCommand, LevelsCommand, AssetsCommand);
+                            DumpStateCommand, LevelsCommand, AssetsCommand, PlayerCommand);
 }
 
 Span<const cvar::ConsoleCommand* const> Commands() noexcept {
     static const cvar::ConsoleCommand* const List[] = {
         &OpenCommand,      &DisconnectCommand, &StatusCommand,  &KickCommand,
         &SchemaCommand,    &ObjectCommand,     &SchemasCommand, &TopCommand,
-        &DumpStateCommand, &LevelsCommand,     &AssetsCommand};
+        &DumpStateCommand, &LevelsCommand,     &AssetsCommand,  &PlayerCommand};
     return Span<const cvar::ConsoleCommand* const>(List);
 }
 

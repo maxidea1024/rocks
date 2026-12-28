@@ -111,6 +111,16 @@ public:
         return cloud_;
     }
 
+    // 보기 모드 Stationary Light Overlap의 광원 목록을 받았는가다(Ignis 14.19.4절). 거짓이면
+    // 목록이 없는 장면이다(게임). 빈 목록과 다르다.
+    bool HasStationaryLightOverlap() const noexcept {
+        return hasStationaryLightOverlap_;
+    }
+
+    Span<const RenderOverlapLight> StationaryLightOverlap() const noexcept {
+        return stationaryLightOverlap_.View();
+    }
+
     // 대기 광원 번호(0·1)의 광원이다(28.5절 — 번호마다 색 휘도가 가장 큰 directional, 같으면 행이
     // 작은 것). 없으면 nullptr다. 대기가 없어도 고른다(원반·산란은 대기가 있을 때만 쓴다).
     const RenderLightDesc* AtmosphereLight(uint32 index) const noexcept;
@@ -149,6 +159,10 @@ public:
     // 광원 기술 검사다(유한·종류·반경·원뿔·크기). 어긋나면 이유(영어 정적 문구), 맞으면 nullptr다.
     static const char* ValidateDesc(const RenderLightDesc& desc) noexcept;
 
+    // Stationary Light Overlap 목록의 항목 검사다(종류·유한·반지름·단위 방향·채널 — 종류가 보는
+    // 값만 본다). 어긋나면 이유(영어 정적 문구), 맞으면 nullptr다.
+    static const char* ValidateOverlapLight(const RenderOverlapLight& light) noexcept;
+
     // 볼륨 구름 값 검사다(44.5a절 VC1 — 유한·양수 거리와 배율, [0, 1] 가림·문턱, 알려진 방식).
     // present 거짓이면 통과다. 어긋나면 이유(영어 정적 문구), 맞으면 nullptr다.
     static const char* ValidateVolumetricCloud(const RenderVolumetricCloudDesc& cloud) noexcept;
@@ -162,6 +176,7 @@ private:
     bool IsLive(RenderLightId id) const noexcept;
     // 대기 광원과 그 지면 transmittance를 다시 고른다(Apply 끝).
     void RefreshAtmosphereLights() noexcept;
+    void ApplyStationaryLightOverlap(const SceneChangeList& changes) noexcept;
     void Violation(const char* command, RenderLightId id, const char* reason) noexcept;
 
     Array<uint32> generations_;
@@ -171,6 +186,8 @@ private:
     RenderHeightFogDesc fog_;
     RenderSkyAtmosphereDesc atmosphere_;
     RenderVolumetricCloudDesc cloud_;
+    Array<RenderOverlapLight> stationaryLightOverlap_;
+    bool hasStationaryLightOverlap_ = false;
     // 대기 광원 행(없으면 NoAtmosphereLightRow)과 그 지면 transmittance다.
     static constexpr uint32 NoAtmosphereLightRow = NumericLimits<uint32>::Max();
     uint32 atmosphereRows_[RenderAtmosphereLightCount] = {NoAtmosphereLightRow,

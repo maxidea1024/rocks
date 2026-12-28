@@ -37,6 +37,13 @@ public:
     virtual void OnFrameRequested(EditorWorldSource&, Span<const ObjectHandle>) noexcept {
     }
 
+    // 도는 World가 한 프레임을 지났다. 편집 World에서는 오지 않는다. 게임이 값을 바꿨을 수 있으므로
+    // 보이는 값을 다시 읽는다. 문서 revision은 그대로다. structureChanged면 앞 알림 뒤에 Actor나
+    // 컴포넌트가 생기거나 없어졌거나 Actor의 부모가 바뀌었다. 기본은 아무것도 하지 않는다.
+    virtual void OnWorldAdvanced(EditorWorldSource&, bool structureChanged) noexcept {
+        (void)structureChanged;
+    }
+
     // objects의 속성을 보여 달라는 요청이다(EditorWorldSource::RequestInspect — 잠기지 않은
     // Inspector가 받는다). 비었으면 선택으로 돌아간다. objects는 부르는 동안만 유효하다.
     // 기본은 아무것도 하지 않는다.

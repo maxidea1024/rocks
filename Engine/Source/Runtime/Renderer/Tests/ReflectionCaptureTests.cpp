@@ -288,6 +288,18 @@ TEST(Renderer_ReflectionCaptureFaceBasis) {
     CHECK(NearVector(render::ReflectionCaptureFaceRotation(6).Row(0).Xyz(), Vec3d(1.0, 0.0, 0.0)));
 }
 
+// 모두 구운 sky light(Static)의 하늘은 capture가 직접 찍는다.
+TEST(Renderer_ReflectionCaptureExcludesSky) {
+    render::RenderSkyLightDesc sky;
+    CHECK(!render::ReflectionCaptureExcludesSky(sky));
+    sky.present = true;
+    CHECK(render::ReflectionCaptureExcludesSky(sky));
+    sky.diffuse = render::RenderSkyLightDiffuse::OccludedInLightmap;
+    CHECK(render::ReflectionCaptureExcludesSky(sky));
+    sky.diffuse = render::RenderSkyLightDiffuse::Baked;
+    CHECK(!render::ReflectionCaptureExcludesSky(sky));
+}
+
 TEST(Renderer_ReflectionCaptureSkyAlphaAndFullyRough) {
     constexpr double Threshold = 1000.0;
     CHECK(render::ReflectionCaptureSkyAlpha(5000.0, Threshold, false) == 1.0);
@@ -447,6 +459,96 @@ TEST(Renderer_ReflectionCaptureComposite) {
     const Vec3d tiny = render::CompositeReflectionCaptures(
         Span<const ReflectionCaptureShading>(captures, 3), position, ray, 0.0005, sky, sample);
     CHECK(NearVector(tiny, sky * 0.0005));
+}
+
+// 구운 조명이 있는 view의 합성(30.6.8절 RS7e3): 평균 밝기는 capture의 밝기 설정과 알파를 곱하지
+// 않고 거리 알파로만 모은다. 구울 수 있는 sky light의 반사는 배율을 함께 받고, Dynamic이면 배율
+// 뒤에 더한다.
+TEST(Renderer_ReflectionCaptureCompositeMixed) {
+    ReflectionCaptureShading captures[2];
+    captures[0].radius = 100.0;
+    captures[0].brightness = 3.0;
+    captures[0].fade = 0.5;
+    captures[0].arraySlot = 0;
+    captures[1].radius = 400.0;
+    captures[1].fade = 0.5;
+    captures[1].arraySlot = 1;
+    const Vector4<double> colors[2] = {Vector4<double>(0.5, 0.25, 0.125, 0.5),
+                                       Vector4<double>(1.0, 2.0, 3.0, 1.0)};
+    const auto sample = [&](const render::ReflectionCaptureSampleRequest& request) noexcept {
+        return colors[request.arraySlot];
+    };
+    const Vec3d position(0.0, 0.0, 0.0);
+    const Vec3d ray(0.0, 0.0, 1.0);
+    const Vec3d sky(10.0, 20.0, 30.0);
+    const auto composite = [&](const render::ReflectionCaptureMixInputs& mix) noexcept {
+        return render::CompositeReflectionCaptures(
+            Span<const ReflectionCaptureShading>(captures, 2), position, ray, 1.0, sky, sample,
+            &mix);
+    };
+
+    // 색: 0번 c0 × 3 × 0.5, 남은 알파 1 − 0.5 × 0.5 = 0.75. 1번 c1 × 0.5 × 0.75, 남은 0.375.
+    const Vec3d captured = Vec3d(0.5, 0.25, 0.125) * 1.5 + Vec3d(1.0, 2.0, 3.0) * 0.375;
+    const float averages[2] = {0.8f, 1.6f};
+    render::ReflectionCaptureMixInputs mix;
+    mix.mixing = render::ReflectionMixing{0.0f, 1.0f, 10000.0f};
+    mix.indirectIrradiance = 0.6;
+    mix.slotBrightness = Span<const float>(averages, 2);
+    // 평균: 0.8 × 0.5 + 1.6 × 0.5 × 0.5 = 0.8, 남은 비율 0.25.
+    CHECK(NearVector(composite(mix), captured * (0.6 / 0.8) + sky * 0.375, 1e-5));
+
+    // 구울 수 있는 하늘: 평균 0.8 + 0.25 × 2 = 1.3이고 하늘 반사도 배율을 받는다.
+    mix.bakedSky = true;
+    mix.skyBrightness = 2.0;
+    CHECK(NearVector(composite(mix), (captured + sky * 0.375) * (0.6 / 1.3), 1e-5));
+
+    // 간접 반사광 배율은 capture 색과 그 평균에만 곱한다.
+    mix.indirectSpecularScale = Vec3d(0.5, 0.5, 0.5);
+    mix.indirectSpecularScaleLuminance = 0.5;
+    CHECK(NearVector(composite(mix), (captured * 0.5 + sky * 0.375) * (0.6 / 0.9), 1e-5));
+
+    // 섞는 정도 0(매끈한 표면)이면 구운 조명이 없는 view와 같다.
+    mix.indirectSpecularScale = Vec3d(1.0, 1.0, 1.0);
+    mix.indirectSpecularScaleLuminance = 1.0;
+    mix.mixing = render::ReflectionMixing{5.0f, -0.5f, 10000.0f};
+    CHECK(NearVector(composite(mix), render::CompositeReflectionCaptures(
+                                         Span<const ReflectionCaptureShading>(captures, 2),
+                                         position, ray, 1.0, sky, sample)));
+}
+
+// 내용이 없는 slot(음수 평균)은 평균에도 남은 비율에도 넣지 않는다. 넣으면 투명한 slot 위의 하늘
+// 반사가 상한까지 밝아진다. 섞는 중인 두 slot은 있는 쪽의 값을 쓴다.
+TEST(Renderer_ReflectionCaptureEmptySlotBrightness) {
+    ReflectionCaptureShading capture;
+    capture.radius = 100.0;
+    capture.arraySlot = 0;
+    const float averages[3] = {render::ReflectionCaptureEmptyBrightness, 0.5f, 1.5f};
+    const Span<const float> view(averages, 3);
+    CHECK(render::ReflectionCaptureBlendedBrightness(capture, view) < 0.0);
+    capture.blendSlot = 1;
+    capture.blend = 0.25;
+    CHECK(render::ReflectionCaptureBlendedBrightness(capture, view) == 0.5);
+    capture.arraySlot = 2;
+    CHECK(render::ReflectionCaptureBlendedBrightness(capture, view) == 0.75);
+    capture.blendSlot = 0;
+    CHECK(render::ReflectionCaptureBlendedBrightness(capture, view) == 1.5);
+
+    capture.arraySlot = 0;
+    capture.blendSlot = render::ReflectionCaptureNoSlot;
+    render::ReflectionCaptureMixInputs mix;
+    mix.mixing = render::ReflectionMixing{0.0f, 1.0f, 10000.0f};
+    mix.indirectIrradiance = 0.5;
+    mix.slotBrightness = view;
+    mix.bakedSky = true;
+    mix.skyBrightness = 2.0;
+    const Vec3d sky(10.0, 20.0, 30.0);
+    const Vec3d result = render::CompositeReflectionCaptures(
+        Span<const ReflectionCaptureShading>(&capture, 1), Vec3d(), Vec3d(0.0, 0.0, 1.0), 1.0, sky,
+        [](const render::ReflectionCaptureSampleRequest&) noexcept {
+            return Vector4<double>(0.0, 0.0, 0.0, 0.0);
+        },
+        &mix);
+    CHECK(NearVector(result, sky * 0.25, 1e-5));
 }
 
 // capture 계획(30.3절 찍는 시점·예산): 첫 적재분은 예산 1이어도 내용 판 순서로 모두 찍고(개정 628),

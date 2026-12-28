@@ -8,11 +8,15 @@
 #include <IgnisCore/Backend/BakeBackend.h>
 #include <IgnisCore/Backend/BakeBudgetAllocator.h>
 #include <IgnisCore/Backend/BakeMemoryBudget.h>
+#include <IgnisCore/Backend/BakeResultFile.h>
+#include <IgnisCore/Backend/BakeSampleTotals.h>
 #include <IgnisCore/Backend/BakeUnitData.h>
+#include <IgnisCore/Backend/BakeVolumeUnitData.h>
 #include <IgnisCore/Backend/BakeWorkSplitter.h>
 #include <IgnisCore/Backend/BakeWorkUnit.h>
 #include <IgnisCore/Estimate/BakeTileTriangles.h>
 #include <IgnisCore/Scene/BakeScene.h>
+#include <IgnisCore/Volume/BakeVolumeTree.h>
 #include <IgnisCore/Worker/BakeRunDiagnostic.h>
 #include <IgnisCore/Worker/BakeWorkerExit.h>
 #include <IgnisCore/Worker/BakeWorkerFailure.h>
@@ -34,8 +38,9 @@ public:
                Allocator& allocator) noexcept
         : desc_(desc), threads_(threads), system_(allocator), budget_(budgetBytes),
           allocator_(allocator, budget_), store_(platform::PhysicalFileSystem(), desc.outDirectory),
-          scheduler_(allocator), diagnostics_(allocator), scene_(allocator_), units_(allocator_),
-          stored_(allocator_), pending_(allocator_), tiles_(allocator_), finished_(allocator_) {
+          scheduler_(allocator), diagnostics_(allocator), scene_(allocator_), volume_(allocator_),
+          volumeBricks_(allocator_), units_(allocator_), stored_(allocator_), pending_(allocator_),
+          tiles_(allocator_), finished_(allocator_) {
     }
 
     BakeWorkerExit Run() noexcept;
@@ -48,10 +53,24 @@ private:
         uint32 row = 0;
     };
 
+    // 묶음 안 볼륨 표본점 몇 개다.
+    struct PointJob {
+        uint32 slot = 0;
+        uint32 firstPoint = 0;
+    };
+
     ErrorCode Execute() noexcept;
     ErrorCode StartScheduler() noexcept;
     ErrorCode ReadScene() noexcept;
     ErrorCode ReadSceneFile(Array<uint8>& bytes) noexcept;
+    ErrorCode MakeBackend() noexcept;
+    // 백엔드에 장면을 준비한다. 두 번째부터는 아무것도 하지 않는다.
+    ErrorCode PrepareBackend() noexcept;
+    // 볼륨의 벽돌과 표본을 뽑을 벽돌을 정한다(Docs/Design/Ignis 14.18.6절). 단위 목록이 벽돌 수에
+    // 달렸으므로 이어 구울 때도 늘 한다.
+    ErrorCode PlanVolume() noexcept;
+    ErrorCode RecordVolumePlan() noexcept;
+    ErrorCode ListUnits() noexcept;
     ErrorCode FindFinishedUnits() noexcept;
     // kind인 단위의 앞선 결과를 stored_에 읽는다.
     ErrorCode LoadUnits(BakeWorkUnitKind kind) noexcept;
@@ -59,8 +78,13 @@ private:
     ErrorCode ComputeLightmaps(Span<const uint32> units) noexcept;
     ErrorCode ComputeShadow(uint32 unit) noexcept;
     ErrorCode ComputeDepthMap(uint32 unit) noexcept;
+    ErrorCode ComputeVolume(Span<const uint32> units) noexcept;
+    ErrorCode ComputeVolumeBatch(Span<const uint32> batch) noexcept;
+    ErrorCode AccumulateVolumeBatch(Array<Optional<BakeVolumeUnitData>>& data) noexcept;
+    ErrorCode WriteVolumeUnit(const BakeVolumeUnitData& data) noexcept;
     // 진행률에 쓰는 단위 하나의 일이다.
     uint64 WorkOf(const BakeWorkUnit& unit) const noexcept;
+    uint64 VolumeWorkOf(uint64 points) const noexcept;
     ErrorCode ComputeBatch(Span<const uint32> batch) noexcept;
     ErrorCode PrepareTiles(Span<const uint32> batch) noexcept;
     ErrorCode AccumulateBatch(Array<Optional<BakeUnitData>>& data) noexcept;
@@ -77,6 +101,11 @@ private:
     ErrorCode MakeDenoiser() noexcept;
     // 단위 파일을 할당 파일로 바꾼다(Docs/Design/Ignis 14.15.2절).
     ErrorCode FinishAllocations() noexcept;
+    // 볼륨 단위 파일을 볼륨 파일로 바꾼다(Docs/Design/Ignis 14.18.7절). 볼륨이 없으면 옛 파일을
+    // 지운다.
+    ErrorCode FinishVolume() noexcept;
+    // 계산한 뒤에 단위 파일이 바뀌었음을 남긴다(IGN018).
+    void RecordChangedUnit() noexcept;
     ErrorCode WriteResult() noexcept;
 
     ErrorCode StartProgress() noexcept;
@@ -87,7 +116,9 @@ private:
     void CountWork() noexcept;
     void RecordFailure(ErrorCode error) noexcept;
     ErrorCode RecordMismatches() noexcept;
-    ErrorCode RecordSamples(Span<const BakeAllocationResult> allocations) noexcept;
+    ErrorCode RecordSamples(const BakeResultFile& result) noexcept;
+    // IGN020과 IGN022를 남긴다. out에는 할당과 표본의 출처가 있다.
+    ErrorCode RecordTotals(const BakeSampleTotals& totals, BakeRunDiagnostic out) noexcept;
     // IGN013을 남긴다.
     ErrorCode RecordInvalidTexels(uint32 allocation, const BakeAllocationResult& result) noexcept;
 
@@ -117,6 +148,12 @@ private:
     // 백엔드를 돌려준 뒤에도 결과 파일에 쓴다.
     BakeBackendKind backendKind_ = BakeBackendKind::Cpu;
     uint32 backendVersion_ = 0;
+    bool isBackendPrepared_ = false;
+    BakeVolumeTree volume_;
+    // 표본을 뽑을 벽돌의 번호(volume_.bricks)다. 볼륨 단위의 벽돌 번호는 이 안의 자리다.
+    Array<uint32> volumeBricks_;
+    // 벽돌이 없으면 0이다.
+    ContentHash volumeHash_;
     Array<BakeWorkUnit> units_;
     // units_마다의 해시와 표본 수다.
     Array<StoredBakeUnit> stored_;
@@ -127,9 +164,12 @@ private:
     Array<BakeTileTriangles> tiles_;
     // 할당마다의 후처리 결과다.
     Array<FinishedAllocation> finished_;
+    // 볼륨 파일의 해시다. 볼륨이 없으면 비어 있다.
+    Optional<ContentHash> bakedVolume_;
     ProgressCounter counter_;
     uint32 targetSamples_ = 0;
     uint32 shadowSamples_ = 0;
+    uint32 volumeSamples_ = 0;
     uint32 writtenUnits_ = 0;
     // 실패를 이미 진단으로 남겼다. IGN017을 더하지 않는다.
     bool isFailureRecorded_ = false;

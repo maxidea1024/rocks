@@ -1,7 +1,6 @@
 #pragma once
 
 #include <IgnisCore/Scene/BakeShadowChannels.h>
-#include <IgnisCore/Scene/BakeSurfaceSize.h>
 
 #include "BakeTraceTestScene.h"
 
@@ -13,6 +12,8 @@ class BakeFileTestScene {
 public:
     static constexpr uint32 PlateResolution = 5;
     static constexpr float RoomHalfSize = 100.0f;
+    // 장면마다 마지막 단위는 볼륨 단위다.
+    static constexpr uint32 VolumeUnits = 1;
 
     BakeFileTestScene(uint32 plateCount, uint32 samples, Allocator& allocator) noexcept
         : builder_(allocator) {
@@ -39,21 +40,42 @@ public:
         light.attenuationRadius = 500.0f;
         light.brightness = 1000.0f;
         BakeScene& scene = builder_.Scene();
+        // 방 전체가 거친 볼륨 셀 하나에 들어 볼륨 단위는 하나다.
+        Check(static_cast<bool>(scene.bakedLevels.TryPushBack(0u)));
         scene.settings.seed = 77;
         scene.settings.maxBounces = 2;
         // 가장 싼 잡음 제거기다. Oidn은 그 시험이 따로 본다.
         scene.settings.denoiser = LightBakeDenoiser::FireflyRemover;
         scene.settings.giSamples = static_cast<int32>(samples);
-        for (BakeMaterialSurface& surface : scene.materialSurfaces) {
-            MakeWritable(surface);
-        }
+        builder_.MakeWritable();
+    }
+
+    // 바로 아래를 비추는 Static directional 광원을 더한다. 방 안에는 닿지 않는다.
+    void AddSun() noexcept {
+        BakeLight& light = builder_.AddLight(BakeLightType::Directional);
+        light.direction = -Vec3::UnitZ();
+        light.brightness = 10.0f;
     }
 
     // 라이트맵이 있는 판을 더한다. 할당 번호는 더한 순서다.
     void AddPlate(const Vec3& center, float halfSize, uint32 resolution, bool isTwoSided) noexcept {
         const uint32 instance = builder_.AddQuad(center, Vec3::UnitX() * halfSize,
                                                  Vec3::UnitY() * halfSize, wallMaterial_);
-        AddAllocation(instance, resolution, isTwoSided);
+        builder_.AddAllocation(instance, resolution, isTwoSided);
+    }
+
+    // +X쪽 절반이 막힌 상자 안에 든 판이다. 상자 안의 표본은 뒷면만 만나 무효다. 라이트맵 UV는
+    // 할당의 아래쪽(V가 작은) 절반만 쓴다.
+    void AddHalfBuriedPlate(const Vec3& center, float halfSize, uint32 resolution) noexcept {
+        AddPlate(center, halfSize, resolution, false);
+        BakeScene& scene = builder_.Scene();
+        const BakeInstance& plate = scene.instances[scene.instances.Size() - 1];
+        for (Vec2& uv : scene.meshes[plate.mesh].lightmapUvs) {
+            uv.y *= 0.5f;
+        }
+
+        // 크기가 음수면 면이 바깥을 본다.
+        builder_.AddRoom(center + Vec3::UnitX() * halfSize, -halfSize * 1.05f, wallMaterial_);
     }
 
     // 판들과 광원 사이를 유리 layers겹으로 덮는다. 투과 층 상한(8)을 넘기면 광선마다 넘친 것으로
@@ -64,23 +86,6 @@ public:
             (void)builder_.AddQuad(Vec3(-10.0f, 0.0f, height), Vec3::UnitX() * 80.0f,
                                    Vec3::UnitY() * 10.0f, glassMaterial_);
         }
-    }
-
-    // instance에 라이트맵 할당을 더한다. 인스턴스 번호 순서로 부른다.
-    void AddAllocation(uint32 instance, uint32 resolution, bool isTwoSided) noexcept {
-        BakeScene& scene = builder_.Scene();
-        BakeInstance& target = scene.instances[instance];
-        target.allocation = static_cast<uint32>(scene.allocations.Size());
-        if (isTwoSided) {
-            target.flags |= BakeInstanceFlagBit(BakeInstanceFlags::UseTwoSidedLighting);
-        }
-
-        BakeMesh& mesh = scene.meshes[target.mesh];
-        Check(static_cast<bool>(mesh.lightmapUvs.TryAppend(mesh.uv0.View())));
-        BakeAllocation allocation;
-        allocation.instance = instance;
-        allocation.resolution = resolution;
-        Check(static_cast<bool>(scene.allocations.TryPushBack(allocation)));
     }
 
     // 광원을 면적 그림자를 쓰는 Stationary rect로 바꾸고 채널을 배정한다. 판마다 그림자 단위가 하나
@@ -120,30 +125,6 @@ public:
 private:
     void Check(bool isDone) noexcept {
         isReady_ = isReady_ && isDone;
-    }
-
-    // 값 하나짜리 채널을 파일이 받는 가장 작은 크기로 늘리고, 쓰지 않는 채널을 비운다.
-    void MakeWritable(BakeMaterialSurface& surface) noexcept {
-        const BakeSurfaceChannelUse use =
-            BakeChannelsOf(surface.blendMode, surface.castShadowAsMasked);
-        for (const BakeSurfaceChannelInfo& info : BakeSurfaceChannelTable) {
-            BakeSurfaceImage& image = surface.channels.*info.image;
-            if (!(use.*info.use)) {
-                image.values.Clear();
-                image.size = 0;
-                image.components = 0;
-                continue;
-            }
-
-            image.size = BakeMaterialSurfaceMinSize;
-            const usize pixels = static_cast<usize>(image.size) * image.size;
-            for (usize pixel = 1; pixel < pixels; ++pixel) {
-                for (uint32 component = 0; component < info.components; ++component) {
-                    Check(static_cast<bool>(
-                        image.values.TryPushBack(uint16{image.values[component]})));
-                }
-            }
-        }
     }
 
     static constexpr float PlateHeight = -40.0f;

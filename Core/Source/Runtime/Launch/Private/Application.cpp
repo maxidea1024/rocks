@@ -816,18 +816,14 @@ void ApplicationRunner::AttachProject(ModuleLoader& loader) noexcept {
     ModuleLoadReport report;
     bool built = true;
     if (manifestName_ != nullptr) {
-        built = projectManifest_.TryAppend(projectDirectory_.View()) &&
+        String lowerName(allocator_);
+        built = lowerName.TryAssign(projectName_.View()).IsOk();
+        lowerName.ToLowerAscii();
+        built = built && projectManifest_.TryAppend(projectDirectory_.View()) &&
                 projectManifest_.TryAppend("/out/") &&
-                projectManifest_.TryAppend(ProjectBuildHost) && projectManifest_.TryAppend("-");
-        const StringView name = projectName_.View();
-        for (usize index = 0; built && index < name.ByteCount(); ++index) {
-            const char value = name.Data()[index];
-            const char lower =
-                value >= 'A' && value <= 'Z' ? static_cast<char>(value - 'A' + 'a') : value;
-            built = projectManifest_.TryAppend(StringView(&lower, 1)).IsOk();
-        }
-
-        built = built && projectManifest_.TryAppend(ProjectEditorTargetSuffix) &&
+                projectManifest_.TryAppend(ProjectBuildHost) && projectManifest_.TryAppend("-") &&
+                projectManifest_.TryAppend(lowerName.View()) &&
+                projectManifest_.TryAppend(ProjectEditorTargetSuffix) &&
                 projectManifest_.TryAppend("-") &&
                 projectManifest_.TryAppend(ProjectBuildConfiguration) &&
                 projectManifest_.TryAppend("/bin/") &&

@@ -74,6 +74,9 @@
     "AssetKind.ColorCurveAsset": {
       "source": "Color Curve"
     },
+    "AssetKind.CreateFailed": {
+      "source": "{Name} could not be created"
+    },
     "AssetKind.CurveTableAsset": {
       "source": "Curve Table"
     },
@@ -97,6 +100,9 @@
     },
     "AssetKind.PhysicalMaterial": {
       "source": "Physical Material"
+    },
+    "AssetKind.PhysicalMaterialMask": {
+      "source": "Physical Material Mask"
     },
     "AssetKind.PrefabAsset": {
       "source": "Prefab"
@@ -494,6 +500,12 @@
     "Shell.Commands.PlayWorldCategory": {
       "source": "Play World"
     },
+    "Shell.Commands.PossessEject": {
+      "source": "Possess or Eject Player"
+    },
+    "Shell.Commands.PossessEjectToolTip": {
+      "source": "Possesses or ejects the player from the camera"
+    },
     "Shell.Commands.RedoToolTip": {
       "source": "Redoes the last undone action"
     },
@@ -517,6 +529,12 @@
     },
     "Shell.Commands.SelectAllToolTip": {
       "source": "Selects everything in the current scope"
+    },
+    "Shell.Commands.Simulate": {
+      "source": "Simulate"
+    },
+    "Shell.Commands.SimulateToolTip": {
+      "source": "Simulate this level in the active level editor viewport"
     },
     "Shell.Commands.Skip": {
       "source": "Skip"
@@ -599,8 +617,8 @@
     "Shell.Home.NewProject": {
       "source": "New Project"
     },
-    "Shell.Home.NewProjectOff": {
-      "source": "Creating a project is not available yet"
+    "Shell.Home.NewProjectToolTip": {
+      "source": "Creates a new project from a template"
     },
     "Shell.Home.NewerProject": {
       "source": "Unable to open this project, as it was made with a newer version of Rocks"
@@ -673,6 +691,12 @@
       "args": {
         "Time": "duration"
       }
+    },
+    "Shell.MajorTab.Home": {
+      "source": "Home"
+    },
+    "Shell.MajorTab.LevelEditor": {
+      "source": "Level Editor"
     },
     "Shell.Menu.Build": {
       "source": "Build"
@@ -751,6 +775,12 @@
     },
     "Shell.Menu.File.ExitToolTip": {
       "source": "Closes Rocks Strata"
+    },
+    "Shell.Menu.File.NewProject": {
+      "source": "New Project..."
+    },
+    "Shell.Menu.File.NewProjectToolTip": {
+      "source": "Opens a window to create a new project"
     },
     "Shell.Menu.File.NoRecentProjects": {
       "source": "No Recent Projects"
@@ -838,6 +868,87 @@
     },
     "Shell.MessageLog.Warnings": {
       "source": "Warnings"
+    },
+    "Shell.NewProject.BadLocation": {
+      "source": "The folder path is invalid"
+    },
+    "Shell.NewProject.BrowseTitle": {
+      "source": "Choose a Project Location"
+    },
+    "Shell.NewProject.BrowseToolTip": {
+      "source": "Browse for a folder"
+    },
+    "Shell.NewProject.Building": {
+      "source": "Building {Name}..."
+    },
+    "Shell.NewProject.BuildingLine": {
+      "source": "Building {Name}... {Line}"
+    },
+    "Shell.NewProject.Cancelling": {
+      "source": "Cancelling..."
+    },
+    "Shell.NewProject.CheckFailed": {
+      "source": "The project folder could not be read"
+    },
+    "Shell.NewProject.CopyFailure": {
+      "source": "Copy the reason and the whole output to the clipboard"
+    },
+    "Shell.NewProject.Create": {
+      "source": "Create"
+    },
+    "Shell.NewProject.Creating": {
+      "source": "Creating project..."
+    },
+    "Shell.NewProject.FailedTitle": {
+      "source": "Create Project"
+    },
+    "Shell.NewProject.FolderNotEmpty": {
+      "source": "Project cannot be saved in a folder with existing files. Please choose a different directory/project name."
+    },
+    "Shell.NewProject.Generating": {
+      "source": "Generating project files..."
+    },
+    "Shell.NewProject.Location": {
+      "source": "Project Location"
+    },
+    "Shell.NewProject.Name": {
+      "source": "Project Name"
+    },
+    "Shell.NewProject.NameCharacters": {
+      "source": "Project names may not contain the following characters: {Characters}"
+    },
+    "Shell.NewProject.NameHasSpace": {
+      "source": "Project names may not contain a space."
+    },
+    "Shell.NewProject.NameHasTemplate": {
+      "source": "Project names may not contain the template name {Template}."
+    },
+    "Shell.NewProject.NameLength": {
+      "source": "Project names must be {Min} to {Max} characters long."
+    },
+    "Shell.NewProject.NameMissing": {
+      "source": "You must specify a project name."
+    },
+    "Shell.NewProject.NameReserved": {
+      "source": "The name {Name} is reserved. Please choose a different name."
+    },
+    "Shell.NewProject.NameStart": {
+      "source": "Project names must begin with an uppercase letter."
+    },
+    "Shell.NewProject.NoTemplates": {
+      "source": "No project templates were found"
+    },
+    "Shell.NewProject.NoTool": {
+      "source": "Creating a project needs an installed Rocks SDK. This editor was started from the engine source."
+    },
+    "Shell.NewProject.PathTooLong": {
+      "source": "A project's path must not be longer than {Max} characters."
+    },
+    "Shell.NewProject.UnderEngine": {
+      "source": "Project cannot be saved under the Engine folder. Please choose a different directory."
+    },
+    "Shell.NewProject.UnderSdk": {
+      "source": "Project cannot be saved under the Rocks SDK folder. Please choose a different directory."
     },
     "Shell.Notification.KeyBindingsSaveFailed": {
       "source": "Keyboard shortcuts could not be saved"
@@ -1008,6 +1119,9 @@
     },
     "Shell.Projects.SwitchOff": {
       "source": "Rocks Strata cannot restart itself in this run"
+    },
+    "Shell.ProjectsWindow.NewTitle": {
+      "source": "New Project"
     },
     "Shell.ProjectsWindow.Title": {
       "source": "Open Project"
@@ -1220,6 +1334,15 @@
     "Shell.ToolBar.PlayOptionsToolTip": {
       "source": "Change Play Mode and Play Settings"
     },
+    "Shell.ToolBar.PlayPlayers": {
+      "source": "Number of Players"
+    },
+    "Shell.ToolBar.PlayPlayersHeading": {
+      "source": "Multiplayer Options"
+    },
+    "Shell.ToolBar.PlayPlayersToolTip": {
+      "source": "How many games do you want to run? The first one follows the play mode, the others open in their own windows."
+    },
     "Shell.ToolBar.PlayTip": {
       "source": "Launching a game (preview or on device) with a different mode will change your default 'Play' mode in the toolbar"
     },
@@ -1229,8 +1352,23 @@
     "Shell.ToolBar.SettingsToolTip": {
       "source": "Project and Editor settings"
     },
+    "Shell.Tryout.Eject": {
+      "source": "Eject"
+    },
+    "Shell.Tryout.EjectToolTip": {
+      "source": "Detaches from the player controller, allowing regular editor controls"
+    },
     "Shell.Tryout.NetModeStandalone": {
       "source": "Standalone"
+    },
+    "Shell.Tryout.NumberedNetMode": {
+      "source": "{NetMode} {Number}"
+    },
+    "Shell.Tryout.Possess": {
+      "source": "Possess"
+    },
+    "Shell.Tryout.PossessToolTip": {
+      "source": "Attaches to the player controller, allowing normal gameplay controls"
     },
     "Shell.Tryout.RestartButton": {
       "source": "Restart Tryout"

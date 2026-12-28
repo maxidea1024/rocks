@@ -4,6 +4,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
 #include <Renderer/RenderLightTable.h>
+#include <Renderer/SkyLight.h>
 
 namespace rocks::render {
 
@@ -212,11 +213,19 @@ void PackForwardLightData(const RenderLightDesc& desc, const Vec3d& cameraLocati
     // 5: scale 둘, 표지(정수 값 float — bit 0 동적 그림자, UE ShadowedBits: 그림자 없는 광원은
     // Deferred 직접광에 화면 AO를 곱한다, Renderer 30.4절 개정 121. bit 1 투과, 그림자 광원만 —
     // 32.6.19절)와 예약(RS5 volumetric — 24.4절 표).
+    // bit 3–6은 구운 그림자 mask의 채널이다(30.6.6절 RS7e2b — ApplyLightShadowRule이 mask를 쓰는
+    // 광원에만 채널을 남긴다).
+    const bool usesMask = desc.castShadows && desc.shadowMapChannel >= 0;
     uint32 flags = desc.castVolumetricShadow ? ForwardLightFlagVolumetricShadow : 0u;
     if (desc.castShadows) {
         flags |= ForwardLightFlagShadows;
         if (desc.transmission) {
             flags |= ForwardLightFlagTransmission;
+        }
+
+        if (usesMask) {
+            flags |=
+                1u << (ForwardLightStaticShadowShift + static_cast<uint32>(desc.shadowMapChannel));
         }
     }
 
@@ -230,6 +239,13 @@ void PackForwardLightData(const RenderLightDesc& desc, const Vec3d& cameraLocati
     // 번호(RS9e3·RS9e4 전에는 없음).
     out[7] = shader::ShaderFloat4{desc.rectBarnCosAngle, desc.rectBarnLength,
                                   ForwardLightNoIesSlice, 0.0f};
+    // mask를 쓰는 directional은 xy가 거리 fade다. CSM이 없으면 모든 거리에서 구운 값이고(0, 1),
+    // 렌더러가 CSM을 만든 광원만 고친다.
+    if (!local && usesMask) {
+        out[7].x = 0.0f;
+        out[7].y = 1.0f;
+    }
+
     // 8: rect source texture atlas UV(RS9e2c 전에는 없음 — 0이면 texture 없음).
     out[8] = shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
     // 9: contact shadow(34.2절 RS10e1 — UE LightRendering.cpp:671–688: WS면 길이 × −1, 설정이
@@ -305,7 +321,18 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
         static_cast<uint64>(
             GridTilesOver(static_cast<uint32>(view.renderSize.x), settings.pixelSize)) *
         GridTilesOver(static_cast<uint32>(view.renderSize.y), settings.pixelSize) * settings.sizeZ;
-    const uint64 dataLimit = (texelBufferElements - captureData) / ForwardLightFloat4Count;
+    // capture 행 뒤에 섞기 계수 한 행과 slot 평균 밝기 행이 온다(30.6.8절 RS7e3).
+    out.reflectionBrightnessRows =
+        captureKept > 0
+            ? (settings.reflectionCaptureSlots + ReflectionCaptureBrightnessPerRow - 1) /
+                  ReflectionCaptureBrightnessPerRow
+            : 0u;
+    const uint64 mixingData = 1 + uint64{out.reflectionBrightnessRows};
+    // capture 행 앞에는 sky light 조도 행이 늘 있다(30.6.12절).
+    const uint64 reflectionData = SkyIrradianceElementCount + captureData + mixingData;
+    const uint64 dataLimit = texelBufferElements > reflectionData
+                                 ? (texelBufferElements - reflectionData) / ForwardLightFloat4Count
+                                 : 0;
     const uint64 byData = dataLimit > out.directionalCount ? dataLimit - out.directionalCount : 0;
     const uint64 byCulling = (texelBufferElements - captureCulling) / LightCullingFloat4Count;
     const uint64 byList = maxCells > 0 ? (uint64{1} << 32) / maxCells - 1 : byCulling;
@@ -316,8 +343,8 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     out.droppedLocal = static_cast<uint32>(localTotal - kept);
     out.localCount = static_cast<uint32>(kept);
     const usize total = lights.directional.Size() + kept;
-    if (auto resized = out.forwardLightData.TryResize(
-            total * ForwardLightFloat4Count + captureKept * ReflectionCaptureDataFloat4Count);
+    if (auto resized = out.forwardLightData.TryResize(total * ForwardLightFloat4Count +
+                                                      static_cast<usize>(reflectionData));
         !resized) {
         return resized;
     }
@@ -336,16 +363,21 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     }
 
     usize slot = 0;
+    const auto pack = [&](const RenderLightDesc& desc, const LightShadowRule& rule) noexcept {
+        shader::ShaderFloat4* const cells = &out.forwardLightData[slot++ * ForwardLightFloat4Count];
+        PackForwardLightData(desc, view.cameraLocation, cells, settings.contactShadows);
+        if (rule.usesMask && !rule.isDynamic) {
+            cells[ForwardLightFlagsRow].z += static_cast<float>(ForwardLightFlagMaskOnly);
+        }
+    };
     for (const uint32 row : lights.directional) {
         // 대기 광원은 지면 transmittance를 곱한 색이다(28.5절).
         const RenderLightDesc& source = table.Desc(row);
-        RenderLightDesc desc =
-            ApplyLightShadowRule(source, ResolveLightShadowRule(source, settings.unbuiltShadows,
-                                                                StaticShadowMasksReadable));
+        const LightShadowRule rule =
+            ResolveLightShadowRule(source, settings.unbuiltShadows, settings.readsStaticShadows);
+        RenderLightDesc desc = ApplyLightShadowRule(source, rule);
         desc.color = table.LightingColor(row);
-        PackForwardLightData(desc, view.cameraLocation,
-                             &out.forwardLightData[slot++ * ForwardLightFloat4Count],
-                             settings.contactShadows);
+        pack(desc, rule);
     }
 
     // 판정 데이터와 가장 먼 광원(UE FurthestLight — 하한 1000, view z + 반경의 최대)이다.
@@ -353,13 +385,11 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     for (usize index = 0; index < kept; ++index) {
         // 거리 fade(53.4절)를 곱한 색이다.
         const RenderLightDesc& source = table.Desc(lights.local[index]);
-        RenderLightDesc desc =
-            ApplyLightShadowRule(source, ResolveLightShadowRule(source, settings.unbuiltShadows,
-                                                                StaticShadowMasksReadable));
+        const LightShadowRule rule =
+            ResolveLightShadowRule(source, settings.unbuiltShadows, settings.readsStaticShadows);
+        RenderLightDesc desc = ApplyLightShadowRule(source, rule);
         desc.color = desc.color * static_cast<double>(lights.localFade[index]);
-        PackForwardLightData(desc, view.cameraLocation,
-                             &out.forwardLightData[slot++ * ForwardLightFloat4Count],
-                             settings.contactShadows);
+        pack(desc, rule);
         LightGridLight& light = out.localLights[index];
         light.viewPosition =
             view.translatedWorldToView.TransformPoint(desc.position - view.cameraLocation);
@@ -388,7 +418,23 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     out.furthestLight = furthest;
     // 반사 capture(30.3절 RS7b3): 셰이딩 데이터는 local 광원 데이터 뒤, 판정 구는 local 판정 뒤다.
     // 가장 먼 capture는 카메라 거리 + 반경이다(UE FurthestReflectionCaptureDistance).
-    out.captureDataStart = static_cast<uint32>(total * ForwardLightFloat4Count);
+    out.skyIrradianceStart = static_cast<uint32>(total * ForwardLightFloat4Count);
+    for (uint32 row = 0; row < SkyIrradianceElementCount; ++row) {
+        out.forwardLightData[out.skyIrradianceStart + row] = shader::ShaderFloat4{};
+    }
+
+    out.captureDataStart = out.skyIrradianceStart + SkyIrradianceElementCount;
+    const usize mixingRow = out.captureDataStart + static_cast<usize>(captureData);
+    out.forwardLightData[mixingRow] =
+        shader::ShaderFloat4{settings.reflectionMixing.scale, settings.reflectionMixing.bias,
+                             settings.reflectionMixing.largestWeight, 0.0f};
+    out.reflectionBrightnessStart = static_cast<uint32>(mixingRow + 1);
+    for (uint32 row = 0; row < out.reflectionBrightnessRows; ++row) {
+        out.forwardLightData[out.reflectionBrightnessStart + row] = shader::ShaderFloat4{
+            ReflectionCaptureEmptyBrightness, ReflectionCaptureEmptyBrightness,
+            ReflectionCaptureEmptyBrightness, ReflectionCaptureEmptyBrightness};
+    }
+
     double furthestCapture = 0.0;
     for (usize index = 0; index < captureKept; ++index) {
         const RenderReflectionCaptureDesc& desc = captures[index];

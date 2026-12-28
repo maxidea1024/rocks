@@ -91,9 +91,7 @@ Result<void> ShellHostProfile::ReadRenderPaths(uint32& renderPaths) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> ShellHostProfile::Read(TargetProfile& profile,
-                                    Array<shader::ShaderFormatFacts>& formats,
-                                    Array<String>* compilable) noexcept {
+Result<void> ShellHostProfile::ReadProfile(TargetProfile& profile) noexcept {
     if (auto ready = LoadConfigModule(); !ready) {
         return ready;
     }
@@ -117,6 +115,16 @@ Result<void> ShellHostProfile::Read(TargetProfile& profile,
         LogHostProfileDiagnostics("Host target profile", diagnostics);
         Log::Error(LogEditorFramework, "The host target profile could not be read ({Error})",
                    ErrorCodeName(read.Error()));
+        return read;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ShellHostProfile::Read(TargetProfile& profile,
+                                    Array<shader::ShaderFormatFacts>& formats,
+                                    Array<String>* compilable) noexcept {
+    if (auto read = ReadProfile(profile); !read) {
         return read;
     }
 

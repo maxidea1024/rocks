@@ -1,6 +1,6 @@
 using Rocks.Build.Rules;
 
-// The Sparks command line tool target (Docs/Design/SparksTools.ko.md, LC8).
+// The Sparks command line tool target (Docs/Design/SparksTools/README.ko.md, LC8).
 //   dotnet msbuild Rocks.proj /t:Build /p:RocksTarget=SparksCli
 public sealed class SparksCliTarget : TargetRules
 {

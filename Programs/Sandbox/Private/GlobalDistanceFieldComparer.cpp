@@ -92,8 +92,8 @@ GlobalDistanceFieldComparer::GlobalDistanceFieldComparer(
     Allocator& allocator, Span<const UniquePtr<FieldMesh>> meshes) noexcept
     : meshes_(meshes), pageTable_(allocator), freePages_(allocator), pageObjects_(allocator),
       pageAtlas_(allocator), coverageAtlas_(allocator), mip_(allocator), rows_(allocator),
-      objects_(allocator), candidates_(allocator),
-      mipValues_{Array<double>(allocator), Array<double>(allocator)} {
+      objects_(allocator), candidates_(allocator), terrains_(allocator), terrainRows_(allocator),
+      pageTerrains_(allocator), mipValues_{Array<double>(allocator), Array<double>(allocator)} {
 }
 
 bool GlobalDistanceFieldComparer::Read(
@@ -136,7 +136,10 @@ bool GlobalDistanceFieldComparer::CollectObjects(const render::RendererDistanceF
     const render::DistanceFieldScene* objects = fields.FindScene(scene);
     objects_.Clear();
     rows_.Clear();
-    if (objects == nullptr || !rows_.TryAppend(objects->Rows())) {
+    const render::TerrainFieldScene* terrains = fields.FindTerrains(scene);
+    terrains_.Clear();
+    if (objects == nullptr || terrains == nullptr || !rows_.TryAppend(objects->Rows()) ||
+        !terrains_.TryAppend(terrains->Entries())) {
         return false;
     }
 
@@ -208,7 +211,83 @@ bool GlobalDistanceFieldComparer::CollectCandidates(uint32 clipmap, uint32 layer
         }
     }
 
+    // 지형은 움직이지 않는 층에 든다.
+    pageTerrains_.Clear();
+    if (layer != render::GlobalDistanceFieldLayerMoving) {
+        for (uint32 index = 0; index < terrains_.Size(); ++index) {
+            const Box<double> grown = terrains_[index].bounds.ExpandedBy(Vec3d::Splat(pageExtent));
+            if (GapToBox(center, grown) < influence && !pageTerrains_.TryPushBack(index)) {
+                return false;
+            }
+        }
+    }
+
     return true;
+}
+
+bool GlobalDistanceFieldComparer::PackTerrains(uint32 clipmap) noexcept {
+    if (!terrainRows_.TryResize(terrains_.Size() * render::GlobalFieldTerrainRowFloat4s)) {
+        return false;
+    }
+
+    for (usize index = 0; index < terrains_.Size(); ++index) {
+        render::PackGlobalFieldTerrain(terrains_[index], placed_[clipmap].center,
+                                       terrainThickness_ * layout_.VoxelSize(clipmap),
+                                       terrainRows_.Data() +
+                                           index * render::GlobalFieldTerrainRowFloat4s);
+    }
+
+    return true;
+}
+
+uint32
+GlobalDistanceFieldComparer::HitTerrains(uint32 clipmap, const Vec3d& position, double reach,
+                                         TerrainHit (&hits)[MaxTerrainBatches]) const noexcept {
+    // 이만큼(voxel) 옮긴 네 점의 거리가 이보다 많이 다르면 그 자리에서 튄다.
+    constexpr double Nudge = 0.02;
+    constexpr double TornStep = 0.08;
+    const double voxel = layout_.VoxelSize(clipmap);
+    const Vec3d relative = position - placed_[clipmap].center;
+    uint32 count = 0;
+    const render::TerrainFieldEntry* previous = nullptr;
+    for (const uint32 index : pageTerrains_) {
+        const render::TerrainFieldEntry& entry = terrains_[index];
+        if (previous == nullptr || !(previous->heightmap == entry.heightmap) ||
+            !(previous->holes == entry.holes)) {
+            if (count == MaxTerrainBatches) {
+                break;
+            }
+
+            hits[count++] = TerrainHit{};
+        }
+
+        previous = &entry;
+        TerrainHit& hit = hits[count - 1];
+        if (hit.found || GapToBox(position, entry.bounds) >= reach) {
+            continue;
+        }
+
+        const ShaderFloat4* row =
+            terrainRows_.Data() + usize{index} * render::GlobalFieldTerrainRowFloat4s;
+        const auto at = [&](double x, double y, double z) noexcept {
+            return render::DistanceToGlobalFieldTerrain(row, terrainImages_, voxel,
+                                                        relative + Vec3d(x, y, z) * voxel);
+        };
+        const render::GlobalFieldTerrainDistance center = at(0.0, 0.0, 0.0);
+        const render::GlobalFieldTerrainDistance around[] = {
+            at(Nudge, Nudge, Nudge), at(-Nudge, -Nudge, Nudge), at(-Nudge, Nudge, -Nudge),
+            at(Nudge, -Nudge, -Nudge)};
+        for (const render::GlobalFieldTerrainDistance& nudged : around) {
+            hit.torn = hit.torn || nudged.found != center.found ||
+                       math::Abs(nudged.distance - center.distance) > TornStep * voxel;
+        }
+
+        hit.found = center.found;
+        hit.distance = center.distance;
+        hit.sceneRow = entry.gpuRow;
+    }
+
+    return count;
 }
 
 GlobalDistanceFieldComparer::Expected
@@ -244,6 +323,24 @@ GlobalDistanceFieldComparer::Evaluate(uint32 clipmap, const Vec3d& position) con
                                 surface <= -influence;
     }
 
+    TerrainHit hits[MaxTerrainBatches];
+    const uint32 hitCount = HitTerrains(clipmap, position, influence, hits);
+    for (uint32 index = 0; index < hitCount; ++index) {
+        const TerrainHit& hit = hits[index];
+        out.torn = out.torn || hit.torn;
+        if (hit.found) {
+            const double tolerance = layout_.VoxelSize(clipmap) * 2.0e-3;
+            const double margin = tolerance + influence * EncodedStep;
+            out.distance = math::Min(out.distance, hit.distance);
+            out.tolerance = math::Max(out.tolerance, tolerance);
+            // 지형은 꽉 찬 표면이다.
+            oneSided = oneSided || math::Abs(hit.distance) < influence;
+            out.coverageAmbiguous = out.coverageAmbiguous ||
+                                    math::Abs(math::Abs(hit.distance) - influence) < margin ||
+                                    hit.distance <= -influence;
+        }
+    }
+
     out.distance = math::Max(out.distance, -influence);
     out.partlyCovered = twoSided && !oneSided;
     return out;
@@ -265,7 +362,7 @@ void GlobalDistanceFieldComparer::ComparePage(uint32 clipmap, uint32 layer, cons
         return;
     }
 
-    if (candidates_.IsEmpty()) {
+    if (candidates_.IsEmpty() && pageTerrains_.IsEmpty()) {
         counts.unneeded += allocated ? 1u : 0u;
         return;
     }
@@ -296,6 +393,10 @@ void GlobalDistanceFieldComparer::ComparePage(uint32 clipmap, uint32 layer, cons
 
         const Expected expected =
             Evaluate(clipmap, corner + Vec3d(voxel[0], voxel[1], voxel[2]) * voxelSize);
+        if (expected.torn) {
+            continue;
+        }
+
         // 부호화의 반 칸이고, 움직이는 층은 이미 부호화한 값을 읽어 한 번 더 줄인다.
         const double quantization =
             influence * EncodedStep *
@@ -324,7 +425,9 @@ void GlobalDistanceFieldComparer::ComparePage(uint32 clipmap, uint32 layer, cons
 
     if (allocated) {
         const bool marked = (entry & render::GlobalDistanceFieldPageCoverageBit) != 0;
-        counts.wrongCoverageBits += marked == partlyCovered ? 0u : 1u;
+        // 메시를 합칠 때 적은 bit는 지형이 coverage를 채워도 남는다.
+        const bool filled = marked && !pageTerrains_.IsEmpty();
+        counts.wrongCoverageBits += marked == partlyCovered || filled ? 0u : 1u;
     }
 
     if (allocated && layout_.objectGrid) {
@@ -376,6 +479,18 @@ bool GlobalDistanceFieldComparer::ObjectCellMatches(uint32 clipmap, const Vec3d&
             ? closest + step * (entries[3] >> render::GlobalDistanceFieldObjectDistanceShift)
             : farthest;
     uint32 known = 0;
+    const auto findListed = [&](uint32 sceneRow, double& stored) noexcept {
+        bool found = false;
+        for (uint32 index = 0; index < listed; ++index) {
+            if ((entries[index] & render::GlobalDistanceFieldObjectRowMask) == sceneRow) {
+                stored = closest +
+                         step * (entries[index] >> render::GlobalDistanceFieldObjectDistanceShift);
+                found = true;
+            }
+        }
+
+        return found;
+    };
     for (const uint32 candidate : candidates_) {
         const Object& object = objects_[candidate];
         const Box<double> grown = object.bounds.ExpandedBy(Vec3d::Splat(cellExtent));
@@ -386,27 +501,37 @@ bool GlobalDistanceFieldComparer::ObjectCellMatches(uint32 clipmap, const Vec3d&
                                                                object.resident, position, farthest);
         const double tolerance = step + object.tolerance + object.mipTolerance;
         const double gap = GapToBox(position, grown);
-        const double* found = nullptr;
         double stored = 0.0;
-        for (uint32 index = 0; index < listed; ++index) {
-            if ((entries[index] & render::GlobalDistanceFieldObjectRowMask) == object.sceneRow) {
-                stored = closest +
-                         step * (entries[index] >> render::GlobalDistanceFieldObjectDistanceShift);
-                found = &stored;
-            }
-        }
-
-        if (found != nullptr) {
+        if (findListed(object.sceneRow, stored)) {
             ++known;
             // 깊은 안쪽은 가장 작은 값에 모인다.
             matches = matches && gap <= range * 1.001 &&
-                      math::Abs(*found - math::Max(surface, closest)) <= tolerance;
+                      math::Abs(stored - math::Max(surface, closest)) <= tolerance;
         } else {
             // 빠진 객체는 멀거나, 적힌 넷보다 가깝지 않다.
             const bool skipped = gap >= range * 0.999 ||
                                  math::Abs(surface) >= farthest - tolerance ||
                                  surface >= last - tolerance;
             matches = matches && skipped;
+        }
+    }
+
+    TerrainHit hits[MaxTerrainBatches];
+    const uint32 hitCount = HitTerrains(clipmap, position, farthest, hits);
+    for (uint32 index = 0; index < hitCount; ++index) {
+        const TerrainHit& hit = hits[index];
+        if (hit.torn) {
+            return true;
+        }
+
+        const double tolerance = step + layout_.VoxelSize(clipmap) * 2.0e-3;
+        double stored = 0.0;
+        if (hit.found && findListed(hit.sceneRow, stored)) {
+            ++known;
+            matches = matches && math::Abs(stored - math::Max(hit.distance, closest)) <= tolerance;
+        } else if (hit.found) {
+            matches = matches && (math::Abs(hit.distance) >= farthest - tolerance ||
+                                  hit.distance >= last - tolerance);
         }
     }
 
@@ -428,6 +553,11 @@ uint32 GlobalDistanceFieldComparer::Compare(const char* step, uint32 clipmapCoun
     const bool layered = layout_.layers > 1;
     for (uint32 clipmap = 0; clipmap < math::Min(clipmapCount, layout_.clipmapCount); ++clipmap) {
         Counts counts;
+        if (!PackTerrains(clipmap)) {
+            check(false, "the terrain rows are packed");
+            break;
+        }
+
         for (uint32 index = 0; index < clipmapWords; ++index) {
             const uint32 page[3] = {index % pages, index / pages % pages, index / (pages * pages)};
             const usize slot = clipmap * clipmapWords +

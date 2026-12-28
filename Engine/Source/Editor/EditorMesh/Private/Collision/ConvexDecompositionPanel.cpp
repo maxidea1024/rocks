@@ -10,6 +10,7 @@
 #include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextOverflow.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::editor {
@@ -139,13 +140,20 @@ Result<SharedPtr<ui::SpinBox>> ConvexDecompositionPanel::AddField(const Field& f
     auto line =
         SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Horizontal);
     auto label = ui::MakePlainLabel(allocator_, args_.shaper, Text(field.name), ui::NormalFontSize);
+    auto marker = ui::MakeEllipsisMarker(allocator_, args_.shaper, ui::NormalFontSize);
     auto box =
         SharedPtr<ui::SpinBox>::TryMake(allocator_, allocator_, args_.shaper, args_.platform);
-    if (!line || !label || !box) {
-        return BoxResult::Failure(!line ? line.Error() : !label ? label.Error() : box.Error());
+    if (!line || !label || !marker || !box) {
+        return BoxResult::Failure(!line     ? line.Error()
+                                  : !label  ? label.Error()
+                                  : !marker ? marker.Error()
+                                            : box.Error());
     }
 
+    // 도움말은 설정의 설명이므로 줄인 글로 덮지 않는다.
     label.Value()->SetClipping(ui::ElementClipping::OnDemand);
+    label.Value()->SetEllipsisMarker(Move(marker.Value()));
+    label.Value()->SetOverflow(ui::TextOverflow::End);
     ui::SpinBox& spin = *box.Value();
     Result<void> made = spin.Initialize(ui::NormalFontSize);
     if (made) {

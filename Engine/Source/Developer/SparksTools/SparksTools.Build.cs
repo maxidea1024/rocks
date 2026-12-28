@@ -1,7 +1,7 @@
 using Rocks.Build;
 using Rocks.Build.Rules;
 
-// Sparks tools (Docs/Design/SparksTools.ko.md, LC8): workspace loading, the commands of the `sparks` CLI (check, dump, build, ids,
+// Sparks tools (Docs/Design/SparksTools/README.ko.md, LC8): workspace loading, the commands of the `sparks` CLI (check, dump, build, ids,
 // fmt, test), the language server core and the debug adapter. Development module: the Sparks programs and the tests link it; game targets do not.
 public sealed class SparksTools : EngineModuleRules
 {

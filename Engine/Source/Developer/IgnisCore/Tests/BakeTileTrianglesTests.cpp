@@ -79,7 +79,7 @@ TEST(BakeTileTriangles_MatchFullScan) {
     BakeScene& scene = made.Scene();
     REQUIRE(MakeGrid(scene, scene.allocations[0].instance));
     scene.allocations[0].resolution = GridResolution;
-    auto units = ListBakeWorkUnits(scene, allocator);
+    auto units = ListBakeWorkUnits(scene, 0, allocator);
     REQUIRE(units);
     REQUIRE(units.Value().Size() == 9);
     auto tiles = BakeTileTriangles::TryMake(scene, 0, allocator);
@@ -112,7 +112,7 @@ TEST(BakeTileTriangles_RejectsWrongInput) {
     // 다른 할당의 목록을 쓰면 거부한다.
     auto tiles = BakeTileTriangles::TryMake(scene, 1, allocator);
     REQUIRE(tiles);
-    auto units = ListBakeWorkUnits(scene, allocator);
+    auto units = ListBakeWorkUnits(scene, 0, allocator);
     REQUIRE(units);
     CHECK(MakeBakeUnitData(scene, units.Value()[0], tiles.Value(), allocator).Error() ==
           ErrorCode::InvalidArgument);

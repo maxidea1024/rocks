@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Math/Float16.h>
+#include <IgnisCore/Scene/BakeSurfaceSize.h>
 #include <IgnisCore/Scene/BakeScene.h>
 #include <IgnisCore/Scene/BakeSurfaceChannelInfo.h>
 #include <StaticLighting/Lightmap/LightmapConstants.h>
@@ -134,6 +135,30 @@ public:
         return scene_.sky.Value();
     }
 
+    // instance에 라이트맵 할당을 더한다. 인스턴스 번호 순서로 부른다.
+    void AddAllocation(uint32 instance, uint32 resolution, bool isTwoSided) noexcept {
+        BakeInstance& target = scene_.instances[instance];
+        target.allocation = static_cast<uint32>(scene_.allocations.Size());
+        target.lightmapResolution = resolution;
+        if (isTwoSided) {
+            target.flags |= BakeInstanceFlagBit(BakeInstanceFlags::UseTwoSidedLighting);
+        }
+
+        BakeMesh& mesh = scene_.meshes[target.mesh];
+        Check(static_cast<bool>(mesh.lightmapUvs.TryAppend(mesh.uv0.View())));
+        BakeAllocation allocation;
+        allocation.instance = instance;
+        allocation.resolution = resolution;
+        Check(static_cast<bool>(scene_.allocations.TryPushBack(allocation)));
+    }
+
+    // 장면을 파일로 쓸 수 있게 한다. 머티리얼을 모두 더한 뒤에 부른다.
+    void MakeWritable() noexcept {
+        for (BakeMaterialSurface& surface : scene_.materialSurfaces) {
+            MakeWritable(surface);
+        }
+    }
+
     BakeScene& Scene() noexcept {
         return scene_;
     }
@@ -145,6 +170,30 @@ public:
 private:
     void Check(bool isDone) noexcept {
         isReady_ = isReady_ && isDone;
+    }
+
+    // 값 하나짜리 채널을 파일이 받는 가장 작은 크기로 늘리고, 쓰지 않는 채널을 비운다.
+    void MakeWritable(BakeMaterialSurface& surface) noexcept {
+        const BakeSurfaceChannelUse use =
+            BakeChannelsOf(surface.blendMode, surface.castShadowAsMasked);
+        for (const BakeSurfaceChannelInfo& info : BakeSurfaceChannelTable) {
+            BakeSurfaceImage& image = surface.channels.*info.image;
+            if (!(use.*info.use)) {
+                image.values.Clear();
+                image.size = 0;
+                image.components = 0;
+                continue;
+            }
+
+            image.size = BakeMaterialSurfaceMinSize;
+            const usize pixels = static_cast<usize>(image.size) * image.size;
+            for (usize pixel = 1; pixel < pixels; ++pixel) {
+                for (uint32 component = 0; component < info.components; ++component) {
+                    Check(static_cast<bool>(
+                        image.values.TryPushBack(uint16{image.values[component]})));
+                }
+            }
+        }
     }
 
     void Fill(BakeSurfaceImage& image, const Vec3& value, uint8 components) noexcept {

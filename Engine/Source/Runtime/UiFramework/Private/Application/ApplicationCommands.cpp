@@ -114,23 +114,25 @@ Result<void> Application::SetCommands(const SharedPtr<Element>& scope,
                     : Result<void>::Success();
 }
 
-Result<void> Application::AddWindowCommands(const SharedPtr<CommandList>& commands) noexcept {
+Result<void> Application::AddWindowCommands(const SharedPtr<CommandList>& commands,
+                                            const SharedPtr<Element>& scope) noexcept {
     if (!commands) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     for (const auto& entry : windowCommands_) {
-        if (entry.Get() == commands.Get()) {
+        if (entry.list.Get() == commands.Get()) {
             return Result<void>::Failure(ErrorCode::AlreadyExists);
         }
     }
 
-    return windowCommands_.TryPushBack(commands);
+    return windowCommands_.TryPushBack(
+        {.list = commands, .scope = WeakPtr<Element>(scope), .scoped = static_cast<bool>(scope)});
 }
 
 void Application::RemoveWindowCommands(const CommandList& commands) noexcept {
     for (usize i = 0; i < windowCommands_.Size(); ++i) {
-        if (windowCommands_[i].Get() == &commands) {
+        if (windowCommands_[i].list.Get() == &commands) {
             (void)windowCommands_.TryRemoveAt(i);
             return;
         }
@@ -146,7 +148,15 @@ bool Application::ProcessCommands(const Element* scope, KeyChord chord,
 
         // 창 단위 목록(메뉴 막대 가속키 등)이다. 실행이 목록을 뗄 수 있어 참조를 잡고 부른다.
         for (usize i = 0; i < windowCommands_.Size(); ++i) {
-            const SharedPtr<CommandList> list = windowCommands_[i];
+            const WindowCommands& entry = windowCommands_[i];
+            if (entry.scoped) {
+                const SharedPtr<Element> shown = entry.scope.Lock();
+                if (!shown || !root_ || !shown->IsInputPathActive(*root_, false, false)) {
+                    continue;
+                }
+            }
+
+            const SharedPtr<CommandList> list = entry.list;
             if (list && list->Process(chord, repeat)) {
                 return true;
             }

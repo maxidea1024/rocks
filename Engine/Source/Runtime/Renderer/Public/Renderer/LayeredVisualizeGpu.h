@@ -48,8 +48,9 @@ struct LayeredVisualizeInputs {
 
 // view와 그 장면 출력의 입력이다. 덮을 화면(color·target·targetSize·targetFormat·font)은 비어 있다.
 // 출력 픽셀인 ViewDesc::layeredVisualizationPixel은 render 크기의 픽셀로 바꾼다.
-ROCKS_RENDERER_API LayeredVisualizeInputs
-MakeLayeredVisualizeInputs(const RenderView& view, const RendererSceneOutput& output) noexcept;
+// irradianceExposure는 구운 조명이 있는 view(ViewFlagBakedLighting)의 노출 배율이고, 없으면 0이다.
+ROCKS_RENDERER_API LayeredVisualizeInputs MakeLayeredVisualizeInputs(
+    const RenderView& view, const RendererSceneOutput& output, float irradianceExposure) noexcept;
 
 // 표면 저장의 상태를 색과 글자로 보인다(Docs/Design/LayeredSurface 13장 — UE
 // SubstrateVisualize). 후처리 사슬이 톤 매핑 뒤에 부르고, 이름은 AddLayeredVisualizationLabels가

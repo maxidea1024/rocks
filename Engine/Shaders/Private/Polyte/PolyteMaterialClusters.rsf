@@ -14,19 +14,9 @@
 #include "/Engine/Generated/RendererShaders/PolyteMaterialClusterConstants.rsh"
 #include "/Engine/Generated/RendererShaders/PolyteMaterialClusterParameters.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/Polyte/PolyteAddedCluster.rsh"
 #include "/Engine/Private/Polyte/PolyteInstance.rsh"
-#include "/Engine/Private/Polyte/PolytePage.rsh"
 #include "/Engine/Shared/PolyteShadingLayout.h"
-
-// 이번 단계에 더해진 cluster 하나다. 앞쪽(소프트웨어)과 뒤쪽(하드웨어) 구간을 잇는다.
-struct PolyteAddedCluster {
-    bool used;
-    // 보이는 목록의 자리다.
-    uint visible;
-    uint row;
-    uint view;
-    PolyteCluster cluster;
-};
 
 // 어느 목록에도 들지 않는다.
 static const uint PolyteNoList = ~0u;
@@ -44,22 +34,6 @@ uint PolyteMaterialListEnd() {
     return PolyteMaterialListBegin() + PolyteMaterialClusters.polyteMaterialClusterSizes.y;
 }
 
-PolyteAddedCluster LoadPolyteAddedCluster(uint index) {
-    const uint2 ends = polyteStateRead.Load2(PolyteStateSoftware * 4u);
-    const uint2 begins = polyteStateRead.Load2(PolyteStateMainSoftware * 4u);
-    const uint software = ends.x - begins.x;
-    const uint capacity = PolyteMaterialClusters.polyteMaterialClusterSizes.z;
-    PolyteAddedCluster added;
-    added.used = index < software + (ends.y - begins.y);
-    const uint place = index < software ? begins.x + index : capacity - 1u - (begins.y + (index - software));
-    added.visible = added.used ? place : 0u;
-    const PolyteDrawCluster draw = LoadPolyteDrawCluster(added.visible);
-    added.row = draw.row;
-    added.view = draw.view;
-    added.cluster = LoadPolyteCluster(polytePages, draw.place);
-    return added;
-}
-
 // 섹션 구간이 드는 목록이다.
 uint PolyteRangeList(PolyteAddedCluster added, uint range) {
     const uint state = PolyteSectionState(added.row, LoadPolyteRangeSection(polytePages, added.cluster, range));
@@ -67,9 +41,13 @@ uint PolyteRangeList(PolyteAddedCluster added, uint range) {
     const bool everyBin = (PolyteMaterialClusters.polyteMaterialClusterSizes.w & PolyteListEveryBin) != 0u;
     const bool shown = (state & PolyteSectionHidden) == 0u;
     const bool material = (state & PolyteSectionMaterialRaster) != 0u;
+    // 미는 섹션은 작은 삼각형의 목록이 따로 그린다(9.4절). bin을 모두 그리는 목록은 밀지 않고 그린다.
+    const bool diced = (state & PolyteSectionDisplaced) != 0u && !everyBin;
     const uint bin = state >> PolyteSectionBinShift;
     uint list = PolyteNoList;
-    if (columns != 0u) {
+    if (diced) {
+        list = PolyteNoList;
+    } else if (columns != 0u) {
         const uint column = material || everyBin ? polyteBinRemap[bin] : 0u;
         list = shown ? added.view * columns + column : PolyteNoList;
     } else if (shown && material && bin != 0u) {
@@ -94,7 +72,8 @@ uint TakePolyteRangeList(PolyteAddedCluster added, uint range) {
 [numthreads(PolyteMaterialClusterGroupSize, 1, 1)]
 void PolyteMaterialClusterCountCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
     const PolyteAddedCluster added =
-        LoadPolyteAddedCluster(UnwrapDispatchThreadId(groupId, groupIndex, PolyteMaterialClusterGroupSize));
+        LoadPolyteAddedCluster(UnwrapDispatchThreadId(groupId, groupIndex, PolyteMaterialClusterGroupSize),
+                               PolyteMaterialClusters.polyteMaterialClusterSizes.z);
     const uint ranges = added.used ? PolyteSectionRangeCount(added.cluster) : 0u;
     for (uint range = 0u; range < ranges; ++range) {
         const uint list = TakePolyteRangeList(added, range);
@@ -132,7 +111,8 @@ void PolyteMaterialClusterArgsCompute(uint3 groupId : SV_GroupID, uint groupInde
 [numthreads(PolyteMaterialClusterGroupSize, 1, 1)]
 void PolyteMaterialClusterListCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
     const PolyteAddedCluster added =
-        LoadPolyteAddedCluster(UnwrapDispatchThreadId(groupId, groupIndex, PolyteMaterialClusterGroupSize));
+        LoadPolyteAddedCluster(UnwrapDispatchThreadId(groupId, groupIndex, PolyteMaterialClusterGroupSize),
+                               PolyteMaterialClusters.polyteMaterialClusterSizes.z);
     const uint ranges = added.used ? PolyteSectionRangeCount(added.cluster) : 0u;
     for (uint range = 0u; range < ranges; ++range) {
         const uint list = TakePolyteRangeList(added, range);

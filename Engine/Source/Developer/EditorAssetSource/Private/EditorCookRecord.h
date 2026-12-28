@@ -12,8 +12,9 @@ namespace rocks::detail {
 // 항목도 전이적으로 함께 뺀다(ValidateCookedManifest의 Hard 대상 규칙 — 남는 기록이 늘 유효하다).
 // 전이는 역방향 표(대상 → 참조자)로 큐 한 번에 돈다(준비마다 부른다 — O(항목 + 의존·구성원 수 ·
 // log 항목)). verified가 비지 않았으면 기록 항목과 같은 수의 표지 배열로 보고 같은 칸을 함께
-// 뺀다. 뺀 수를 돌려준다. drop은 record 항목 수와 같아야 한다(호출자 계약). 오류: 역방향 표의 할당
-// 실패(그때 record·drop·verified는 그대로다).
+// 뺀다. 전체 콘텐츠 해시는 뺀 것이 없어도 남은 항목으로 다시 구한다. 뺀 수를 돌려준다. drop은
+// record 항목 수와 같아야 한다(호출자 계약). 오류: 역방향 표의 할당 실패(그때
+// record·drop·verified는 그대로다).
 Result<usize> DropCookRecordEntries(CookedManifest& record, Span<uint8> drop,
                                     Array<uint8>& verified) noexcept;
 

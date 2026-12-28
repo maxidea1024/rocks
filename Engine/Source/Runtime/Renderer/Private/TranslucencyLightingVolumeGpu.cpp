@@ -60,6 +60,7 @@ graphics::PipelineBindingNames TranslucencyLightingVolumeInjectBindingNames() no
     names.bufferViews[1] = "forwardLight_lightGrid";
     names.bufferViews[2] = "translucencyVolumeInjectEntries";
     names.bufferViews[3] = HeterogeneousVolumeShadowAvsmName;
+    names.bufferViews[4] = "volumeLightmapConstants";
     names.writableTextures[0] = "ambientTarget";
     names.writableTextures[1] = "directionalTarget";
     return names;
@@ -88,11 +89,11 @@ graphics::PipelineBindingNames TranslucencyLightingVolumeAmbientCubemapBindingNa
     return names;
 }
 
-// 주입 indirect 갈래의 이름 표다(주입 CS 표 + 버퍼 view slot 4 표지된 voxel 목록 — 52.11절
+// 주입 indirect 갈래의 이름 표다(주입 CS 표 + 버퍼 view slot 5 표지된 voxel 목록 — 52.11절
 // TLV5b3).
 graphics::PipelineBindingNames TranslucencyLightingVolumeInjectIndirectBindingNames() noexcept {
     graphics::PipelineBindingNames names = TranslucencyLightingVolumeInjectBindingNames();
-    names.bufferViews[4] = "translucencyVolumeMarkedVoxels";
+    names.bufferViews[5] = "translucencyVolumeMarkedVoxels";
     return names;
 }
 
@@ -588,7 +589,8 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
         inputs.lightData.IsNull() || inputs.shadowAtlas.IsNull() ||
         inputs.lightProfileAtlas.IsNull() || inputs.cloudShadowMaps[0].IsNull() ||
         inputs.cloudShadowMaps[1].IsNull() || inputs.heterogeneousVolumeShadowMaps.IsNull() ||
-        inputs.heterogeneousVolumeShadowAvsm.IsNull() || dim < TranslucencyLightingVolumeMinDim ||
+        inputs.heterogeneousVolumeShadowAvsm.IsNull() || inputs.volumeLightmapConstants.IsNull() ||
+        inputs.volumeLightmapStack.IsNull() || dim < TranslucencyLightingVolumeMinDim ||
         dim > TranslucencyLightingVolumeMaxDim) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
@@ -756,6 +758,9 @@ Result<TranslucencyLightingVolumeTextures> AddTranslucencyLightingVolumeInjectPa
             SamplerOverride::Of(HeterogeneousVolumeShadowMapSampler());
         parameters->heterogeneousVolumeShadowAvsm.view = inputs.heterogeneousVolumeShadowAvsm;
         parameters->translucencyVolumeInjectEntries.view = entries.Value();
+        parameters->volumeLightmapConstants.view = inputs.volumeLightmapConstants;
+        parameters->volumeLightmapStack.texture = inputs.volumeLightmapStack;
+        parameters->volumeLightmapStack.sampler = SamplerOverride::Of(VolumetricCloudSampler());
         parameters->previousAmbient.texture = current.ambient[dispatch.cascade];
         parameters->previousDirectional.texture = current.directional[dispatch.cascade];
         parameters->ambientTarget.view = ambientWrite.Value();

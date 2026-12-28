@@ -1,0 +1,54 @@
+// 볼륨 라이트맵 벽돌 올리기 CS다(Docs/Design/Renderer 30.6.10절 RS7e4 — 엔진 타입
+// VolumeLightmapUploadCompute, UE FVolumetricLightmapBrickLayer 갱신). 묶음 하나가 벽돌 하나를 쓴다.
+//
+// 입력은 raw 버퍼 둘이다(C++ VolumeLightmapBrickUpload):
+//   - volumeLightmapUploadSlots: 벽돌마다의 자리,
+//   - volumeLightmapUploadTexels: 벽돌 순서로 이어진 texel. texel마다 낱말 여덟이다: ambient(RG11B10 bit), SH 층
+//     여섯(RGBA8), bent normal과 directional 그림자(RGBA8).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/VolumeLightmapUploadParameters.rsh"
+#include "/Engine/Generated/RendererShaders/VolumeLightmapUploadConstants.rsh"
+#include "/Engine/Private/StaticLighting/VolumeLightmapTargets.rsh"
+
+static const uint VolumeLightmapUploadGroupSize = 64u;
+// texel 하나의 byte다(C++ VolumeLightmapTexelWords × 4).
+static const uint VolumeLightmapUploadTexelBytes = 32u;
+
+// RG11B10 float의 bit를 푼다(r이 아래 bit). 성분마다 half의 지수와 위 가수라 half로 옮겨 푼다.
+float3 UnpackVolumeLightmapAmbient(uint bits) {
+    return float3(f16tof32((bits << 4u) & 0x7FF0u), f16tof32((bits >> 7u) & 0x7FF0u),
+                  f16tof32((bits >> 17u) & 0x7FE0u));
+}
+
+float4 UnpackVolumeLightmapColor(uint bits) {
+    return float4(bits & 0xFFu, (bits >> 8u) & 0xFFu, (bits >> 16u) & 0xFFu, bits >> 24u) / 255.0;
+}
+
+[numthreads(64, 1, 1)]
+void VolumeLightmapUploadCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint brick = UnwrapLinearGroupId(groupId);
+    if (brick >= VolumeLightmapUploadRoot.uploadBricks.x) {
+        return;
+    }
+
+    const uint paddedSize = VolumeLightmapUploadRoot.uploadBricks.y;
+    const uint layerDepth = VolumeLightmapUploadRoot.uploadLayer.x;
+    const uint texelCount = paddedSize * paddedSize * paddedSize;
+    const uint3 origin = VolumeLightmapBrickOrigin(volumeLightmapUploadSlots.Load(brick << 2u),
+                                                   VolumeLightmapUploadRoot.uploadBricks.zw, paddedSize);
+    for (uint index = groupIndex; index < texelCount; index += VolumeLightmapUploadGroupSize) {
+        const uint address = (brick * texelCount + index) * VolumeLightmapUploadTexelBytes;
+        const uint4 low = volumeLightmapUploadTexels.Load4(address);
+        const uint4 high = volumeLightmapUploadTexels.Load4(address + 16u);
+        const uint3 texel = origin + VolumeLightmapBrickTexel(index, paddedSize);
+        StoreVolumeLightmapAmbient(texel, UnpackVolumeLightmapAmbient(low.x));
+        StoreVolumeLightmapLayer(texel, layerDepth, 0u, UnpackVolumeLightmapColor(low.y));
+        StoreVolumeLightmapLayer(texel, layerDepth, 1u, UnpackVolumeLightmapColor(low.z));
+        StoreVolumeLightmapLayer(texel, layerDepth, 2u, UnpackVolumeLightmapColor(low.w));
+        StoreVolumeLightmapLayer(texel, layerDepth, 3u, UnpackVolumeLightmapColor(high.x));
+        StoreVolumeLightmapLayer(texel, layerDepth, 4u, UnpackVolumeLightmapColor(high.y));
+        StoreVolumeLightmapLayer(texel, layerDepth, 5u, UnpackVolumeLightmapColor(high.z));
+        StoreVolumeLightmapLayer(texel, layerDepth, 6u, UnpackVolumeLightmapColor(high.w));
+    }
+}

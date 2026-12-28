@@ -40,7 +40,8 @@ inline constexpr uint32 AllDependencyKinds = DependencyKindBit(PackageDependency
                                              DependencyKindBit(PackageDependencyKind::ImportOwner);
 
 // 색인 항목의 ImportRecord 요약이다(7.1절 15 — A2c2a). present는 ImportRecord를 읽었는지다(섹션이
-// 없거나 다른 스키마·더 새 버전·형식 위반이면 거짓 — 뒤 둘은 진단이 남는다). 참조 기록은 owner만
+// 없거나 다른 스키마·더 새 버전·형식 위반이면 거짓). 기록이 있는데 읽지 못했으면 unreadable이고
+// 진단이 남는다. 그런 파일은 색인 캐시에 넣지 않으므로 캐시에는 이 칸이 없다. 참조 기록은 owner만
 // 의미가 있다(owner ≠ 항목 id). outputs는 소유 기록의 출력 AssetId 목록이다(기록의 outputKey
 // byte 순 — 고아 판정, 7.1절 17 A2e4).
 struct AssetIndexImportSummary {
@@ -52,6 +53,7 @@ struct AssetIndexImportSummary {
     AssetIndexImportSummary& operator=(AssetIndexImportSummary&&) noexcept = default;
 
     bool present = false;
+    bool unreadable = false;
     AssetId owner{};
     Guid importerId{};
     String importerName;
@@ -64,6 +66,12 @@ struct AssetIndexImportSummary {
     // 않는다.
     bool CanReimport(AssetId id) const noexcept {
         return present && owner == id && !generated;
+    }
+
+    // 기록이 아예 없는 에셋인지다. 원본을 처음 넣을 수 있다(7.1절 32). 읽지 못한 기록은 다른 에셋의
+    // 출력일 수 있어 거짓이다.
+    bool IsAbsent() const noexcept {
+        return !present && !unreadable;
     }
 };
 

@@ -4,7 +4,6 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Text/StringBuilder.h>
 #include <LevelMeshBatchingCommandlets/LevelMeshBatchCommandlet.h>
-#include <ModuleLoader/ModuleLoader.h>
 #include <Platform/File.h>
 #include <Prefab/PrefabAsset.generated.h>
 
@@ -14,9 +13,8 @@ namespace LevelMeshBatchRun_cpp {
 
 namespace {
 
-// 레벨에 놓을 수 있는 타입의 모듈이다. 여기와 AssetTypeModules의 의존에 없는 타입이 레벨에 있으면
-// 온전히 열리지 않아 묶지 않는다.
-constexpr StringView LevelTypeModules[] = {"LevelMeshBatching", "Ai", "EnginePlume", "ScriptWorld"};
+// 이 명령의 타입이 있는 모듈이다.
+constexpr StringView CommandModule = "LevelMeshBatching";
 constexpr ContextId BatchingWorldContext{0x4d4553484241544full, 1};
 
 } // namespace
@@ -65,21 +63,11 @@ Result<int32> LevelMeshBatchRun::Run() noexcept {
 
 Result<int32> LevelMeshBatchRun::LoadTypes() noexcept {
     using namespace LevelMeshBatchRun_cpp;
-    for (const StringView module : LevelTypeModules) {
-        const ModuleLoadReport loaded = session_.context->modules->Load(module);
-        if (loaded.IsOk()) {
-            continue;
-        }
-
-        const ErrorCode error =
-            loaded.error != ErrorCode::None ? loaded.error : ErrorCode::Unsupported;
-        return error == ErrorCode::OutOfMemory
-                   ? Result<int32>::Failure(error)
-                   : Fail(output_, allocator_, LevelMeshBatchName, LevelMeshBatchFailed,
-                          "{}: {}: cannot start the module", ErrorCodeName(error), module);
-    }
-
-    return Result<int32>::Success(ContinueCommand);
+    // 모르는 타입이 있는 레벨은 온전히 열리지 않아 묶지 않는다.
+    auto code = Result<int32>::Success(ContinueCommand);
+    (void)StartLevelTypeModules(output_, allocator_, LevelMeshBatchName, session_, CommandModule,
+                                code);
+    return code;
 }
 
 Result<int32> LevelMeshBatchRun::ReadProjectSettings() noexcept {

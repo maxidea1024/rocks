@@ -131,9 +131,9 @@ struct RadiaLightingInputs {
     // 하나에서 RadiaLightingMaxViews개까지다. radiosity가 켜져 있으면 모두 객체 격자가 있어야 한다.
     Span<const RadiaLightingView> views{};
     const RadiaLights* lights = nullptr;
-    // 메시마다의 거리장으로 추적하는 directional 광원의 격자와, 장면의 거리장 객체다. 격자가 비면
-    // 모든 광원이 전역 거리장을 추적하고 meshFields를 읽지 않는다. 있으면 객체가 하나 이상이어야
-    // 한다.
+    // 메시마다의 거리장과 지형의 카드로 추적하는 directional 광원의 격자와, 장면의 거리장 객체다.
+    // 격자가 비면 모든 광원이 전역 거리장을 추적하고 meshFields를 읽지 않는다. 있으면 객체나 지형이
+    // 하나 이상이어야 한다.
     Span<const RadiaShadowGrid> shadowGrids{};
     DistanceFieldBinding meshFields{};
     double firstClipmapExtent = 0.0;

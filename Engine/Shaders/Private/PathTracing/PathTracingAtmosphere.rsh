@@ -108,19 +108,23 @@ float PathGroundDistance(PathAtmosphereRay ray) {
     return meets ? ray.heightTerm / (sqrt(crossing) - ray.toward) * PathKilometer : PathNoDistance;
 }
 
-// 대기에 들어가고 나오는 거리(km)다. 만나지 않으면 끝이 시작보다 작다.
-float2 PathAtmosphereSpan(PathAtmosphere air, PathAtmosphereRay ray) {
-    const float term = ray.heightTerm - air.topTerm;
-    const float crossing = ray.toward * ray.toward - term;
+// 구에 들어가고 나오는 거리(km)다. 만나지 않으면 끝이 시작보다 작다. term은 시작의 |o|² − r², toward는 o · 방향이다.
+float2 PathSphereSpan(float term, float toward) {
+    const float crossing = toward * toward - term;
     const float reach = sqrt(max(crossing, 0.0));
     float2 span = float2(0.0, -1.0);
     if (term <= 0.0) {
-        span.y = ray.toward > 0.0 ? -term / (reach + ray.toward) : reach - ray.toward;
-    } else if (ray.toward < 0.0 && crossing > 0.0) {
-        span = float2(term / (reach - ray.toward), reach - ray.toward);
+        span.y = toward > 0.0 ? -term / (reach + toward) : reach - toward;
+    } else if (toward < 0.0 && crossing > 0.0) {
+        span = float2(term / (reach - toward), reach - toward);
     }
 
     return span;
+}
+
+// 대기에 들어가고 나오는 거리(km)다. 만나지 않으면 끝이 시작보다 작다.
+float2 PathAtmosphereSpan(PathAtmosphere air, PathAtmosphereRay ray) {
+    return PathSphereSpan(ray.heightTerm - air.topTerm, ray.toward);
 }
 
 // 고도마다의 밀도다: Rayleigh, Mie, 오존.

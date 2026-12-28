@@ -504,7 +504,7 @@ Result<const RadiaProbeParameters*> MakeRadiaGatherParameters(RenderGraph& graph
             post_pass::BilinearSampler(graphics::AddressMode::Clamp);
     }
 
-    parameters->gbufferD.view = views.Read(orFallback(inputs.gbufferD));
+    parameters->gbufferD.view = views.ReadArray(orFallback(inputs.gbufferD));
     parameters->radiaGather.view = views.Read(work.integrated);
     parameters->radiaOcclusion.view = views.Read(orFallback(work.occlusion));
     const bool previous = HasPreviousGather(inputs);

@@ -99,6 +99,35 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
         return Result<void>::Success();
     }
 
+    // UE FSectionReference `{SectionIndex}` 배열의 번호를 mesh.sections_ 뒤에 더한다. 음수(UE의 빈
+    // 참조)는 뺀다.
+    Result<void> ReadSectionReferences(JsonValue items, ExchangeSkeletalMesh::LodParts& parts,
+                                       uint64 detail) noexcept {
+        using namespace exchange_skeletal_mesh;
+        parts.sectionStart = mesh.sections_.Size();
+        if (!OptArray(items)) {
+            return Corrupt(detail);
+        }
+
+        for (usize index = 0; index < items.Size(); ++index) {
+            int32 section = 0;
+            if (!ReadInt32(Member(items.At(index), "SectionIndex"), section)) {
+                return Corrupt(detail);
+            }
+
+            if (section < 0) {
+                continue;
+            }
+
+            if (auto pushed = mesh.sections_.TryPushBack(section); !pushed) {
+                return pushed;
+            }
+        }
+
+        parts.sectionCount = mesh.sections_.Size() - parts.sectionStart;
+        return Result<void>::Success();
+    }
+
     // LOD마다 설정·원본이다(6.4절 2·3번).
     Result<void> ReadLods() noexcept {
         using namespace exchange_skeletal_mesh;
@@ -152,6 +181,23 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
 
             if (auto read = ReadBoneReferences(Member(model, "BonesToPrioritize"),
                                                parts.prioritizeStart, parts.prioritizeCount, index);
+                !read) {
+                return read;
+            }
+
+            if (auto read =
+                    ReadSectionReferences(Member(model, "SectionsToPrioritize"), parts, index);
+                !read) {
+                return read;
+            }
+
+            if (auto read = TranslatedReference(Member(model, "BakePose"), entry.bakePose, index);
+                !read) {
+                return read;
+            }
+
+            if (auto read = TranslatedReference(Member(model, "BakePoseOverride"),
+                                                entry.bakePoseOverride, index);
                 !read) {
                 return read;
             }
@@ -284,6 +330,12 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
             return read;
         }
 
+        if (auto read = TranslatedReference(Member(root, "LODSettings"), spec.lodSettings,
+                                            static_cast<uint64>(SettingRow::LODSettings));
+            !read) {
+            return read;
+        }
+
         return TranslatedReference(Member(root, "PhysicsAsset"), spec.physicsAsset,
                                    static_cast<uint64>(SettingRow::PhysicsAsset));
     }
@@ -300,6 +352,8 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
                                                        parts.removeCount);
             lod.bonesToPrioritize = Span<const StringView>(
                 mesh.boneNames_.Data() + parts.prioritizeStart, parts.prioritizeCount);
+            lod.sectionsToPrioritize =
+                Span<const int32>(mesh.sections_.Data() + parts.sectionStart, parts.sectionCount);
             lod.clothBindings = Span<const SkeletalMeshClothBinding>(
                 mesh.clothBindings_.Data() + parts.bindingStart, parts.bindingCount);
         }
@@ -319,9 +373,9 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
 ExchangeSkeletalMesh::ExchangeSkeletalMesh(Allocator& allocator) noexcept
     : allocator_(&allocator), translated_(allocator), translatedData_(allocator),
       meshes_(allocator), lodParts_(allocator), lods_(allocator), materialMaps_(allocator),
-      boneNames_(allocator), bones_(allocator), slots_(allocator), sockets_(allocator),
-      profiles_(allocator), curves_(allocator), cloths_(allocator), clothSpecs_(allocator),
-      clothBindings_(allocator), warnings_(allocator) {
+      boneNames_(allocator), sections_(allocator), bones_(allocator), slots_(allocator),
+      sockets_(allocator), profiles_(allocator), curves_(allocator), cloths_(allocator),
+      clothSpecs_(allocator), clothBindings_(allocator), warnings_(allocator) {
 }
 
 const MeshSource* ExchangeSkeletalMesh::LodSource(usize lod) const noexcept {

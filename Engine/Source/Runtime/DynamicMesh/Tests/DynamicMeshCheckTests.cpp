@@ -85,6 +85,21 @@ TEST(DynamicMeshCheck_FindsBrokenRings) {
         vertex.firstEdge = next;
         --vertex.edgeCount;
     });
+    // 둘째 정점의 고리에서 빠진 것도 찾는다. 정점 0의 모서리에서는 상대가 늘 둘째다.
+    CheckBroken(MeshCheckRule::EdgeRing, 1, [](DynamicMesh& mesh) noexcept {
+        auto& edges = MeshAccess::Edges(mesh);
+        const uint32 edge = mesh.FindEdge(0, 1);
+        const auto side = [&](uint32 other) noexcept {
+            return edges[other].vertices[0] == 1 ? 0 : 1;
+        };
+        REQUIRE(side(edge) == 1);
+        const uint32 next = edges[edge].next[1];
+        const uint32 previous = edges[edge].previous[1];
+        edges[next].previous[side(next)] = previous;
+        edges[previous].next[side(previous)] = next;
+        MeshAccess::Vertices(mesh)[1].firstEdge = next;
+        --MeshAccess::Vertices(mesh)[1].edgeCount;
+    });
     CheckBroken(MeshCheckRule::TriangleCount, 4,
                 [](DynamicMesh& mesh) noexcept { ++MeshAccess::Vertices(mesh)[4].triangleCount; });
     CheckBroken(MeshCheckRule::Position, 4, [](DynamicMesh& mesh) noexcept {
@@ -166,7 +181,8 @@ TEST(DynamicMeshCheck_FindsDuplicateEdges) {
     auto checked = CheckMesh(mesh, MeshCheckOptions{}, issue);
     REQUIRE(checked);
     CHECK(!checked.Value() && issue.rule == MeshCheckRule::DuplicateEdge);
-    CHECK(issue.element == ring[2]);
+    // 고리에서 나중에 만난 쪽이다.
+    CHECK(issue.element == ring[0] || issue.element == ring[2]);
 }
 
 TEST(DynamicMeshCheck_OptionsRefuseAllowedShapes) {

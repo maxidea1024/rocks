@@ -37,6 +37,11 @@ public:
         *this = NetSendBudget();
     }
 
+    // 송신 간격의 평활값이다(100 ms까지).
+    uint64 IntervalNs() const noexcept {
+        return static_cast<uint64>(intervalNs_);
+    }
+
 private:
     double total_ = 0.0;
     double messages_ = 0.0;

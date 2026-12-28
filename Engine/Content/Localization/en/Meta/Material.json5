@@ -72,6 +72,10 @@
       "source": "Specular Profile",
       "context": "rocks::MaterialInstance::specularProfileOverride DisplayName"
     },
+    "19cd6cd8-70ee-1cd0-f404-43e7d12a0508": {
+      "source": "Red",
+      "context": "rocks::MaskPhysicalMaterials::red DisplayName"
+    },
     "1cd4f559-59d2-2fcd-9caf-846c663ec8b9": {
       "source": "Post Process Material",
       "context": "Category Post Process Material"
@@ -192,6 +196,10 @@
       "source": "Linked to Parent",
       "context": "rocks::MaterialLayerLinkState::LinkedToParent DisplayName"
     },
+    "3edb4ca5-941e-0547-f1a8-a4d86c385dc3": {
+      "source": "Blue",
+      "context": "rocks::MaskPhysicalMaterials::blue DisplayName"
+    },
     "40bb6a41-ebcb-e0e0-07dd-1864bd9b1084": {
       "source": "Restrict to Blend Relatives",
       "context": "rocks::MaterialLayerEntry::restrictToBlendRelatives DisplayName"
@@ -207,6 +215,10 @@
     "449515da-71e7-dc12-ff60-73e70f0729f2": {
       "source": "Texture Collection Overrides",
       "context": "rocks::MaterialFunctionInstance::textureCollectionOverrides DisplayName"
+    },
+    "48c77d01-d8a7-c003-f396-7223543c0505": {
+      "source": "Green",
+      "context": "rocks::MaskPhysicalMaterials::green DisplayName"
     },
     "4b2c6587-7376-8eef-a023-4de80981ad7c": {
       "source": "Material Aggregate Attribute",
@@ -272,6 +284,10 @@
       "source": "Toon Profile",
       "context": "rocks::MaterialInstance::toonProfileOverride DisplayName"
     },
+    "5c0b7ae7-ed56-2d8c-1984-28043f94d972": {
+      "source": "Magenta",
+      "context": "rocks::MaskPhysicalMaterials::magenta DisplayName"
+    },
     "5d10f38e-fc72-b3fb-5853-20b686442719": {
       "source": "Material Aggregate Attribute",
       "context": "rocks::MaterialAggregateAttribute DisplayName"
@@ -295,6 +311,10 @@
     "635340c6-de1a-fd4d-f522-dcc007d68196": {
       "source": "Link State",
       "context": "rocks::MaterialLayerEntry::linkState DisplayName"
+    },
+    "659074f0-5ebc-b473-5d2e-4c448f249b93": {
+      "source": "White",
+      "context": "rocks::MaskPhysicalMaterials::white DisplayName"
     },
     "65cb786d-7123-636e-15c2-abffa8abbb4a": {
       "source": "Parent",
@@ -343,6 +363,10 @@
     "712ea150-c9cf-83dc-4f4c-17d511da6927": {
       "source": "Specular Indirect Scale",
       "context": "rocks::ToonProfile::specularIndirectScale DisplayName"
+    },
+    "7144d6fe-fe55-79e4-2639-c38d7baf19fa": {
+      "source": "Yellow",
+      "context": "rocks::MaskPhysicalMaterials::yellow DisplayName"
     },
     "71778ad6-facd-288c-b934-2172e6e06e6c": {
       "source": "User Scene Texture Override",
@@ -415,6 +439,10 @@
     "8b911189-7dd7-f54c-ab62-d5a5f08bfc4c": {
       "source": "Specular Profile",
       "context": "rocks::SpecularProfile DisplayName"
+    },
+    "8cf2a434-7ecc-8ee4-996e-703e1f09ddb8": {
+      "source": "Black",
+      "context": "rocks::MaskPhysicalMaterials::black DisplayName"
     },
     "8f444db8-bbed-96e8-4ca9-8b5d18db85e5": {
       "source": "Material Static Permutation",
@@ -507,6 +535,10 @@
     "a480d17d-443e-cd1b-1323-ba27057fae6c": {
       "source": "Scalar Base Overrides",
       "context": "rocks::ParameterCollection::scalarBaseOverrides DisplayName"
+    },
+    "a4a324ec-ec99-243c-6250-aa650007cc0a": {
+      "source": "Cyan",
+      "context": "rocks::MaskPhysicalMaterials::cyan DisplayName"
     },
     "a5065d1d-1e98-c063-8c68-149bc874ba76": {
       "source": "Layer Specular Profiles",
@@ -671,6 +703,10 @@
     "e109e956-93af-80ab-9ee6-4914ebedd453": {
       "source": "Library Categories",
       "context": "rocks::MaterialFunction::libraryCategories DisplayName"
+    },
+    "e1b271d8-2efb-5cf3-5a2d-c35d6a7934ed": {
+      "source": "Mask Physical Materials",
+      "context": "rocks::MaskPhysicalMaterials DisplayName"
     },
     "e224489b-0c51-6ea2-d0bb-467d6c6d6325": {
       "source": "Parameter Groups",

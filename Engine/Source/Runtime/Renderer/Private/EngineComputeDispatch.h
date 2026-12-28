@@ -19,6 +19,7 @@
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RendererLog.h>
+#include <ShaderCore/ShaderParameterTypes.h>
 
 // 장면 자원을 만드는 엔진 CS의 기록이다: 올리는 raw 버퍼와, 파라미터 묶음·root 상수로 부르는
 // dispatch 하나. sparse volume texture와 거리장이 쓴다.
@@ -37,6 +38,11 @@ struct NoConstants {};
 // raw 읽기 버퍼를 만들어 올린다(빈 데이터는 0 word 하나 — 버퍼 크기는 0일 수 없다).
 Result<GraphBufferView> UploadRawBuffer(RenderGraph& graph, Span<const uint8> bytes,
                                         const char* name) noexcept;
+
+// float4 표를 만들어 올리고 셰이더가 Buffer<float4>로 읽는 view를 낸다. values는 비어 있지 않다.
+Result<GraphBufferView> UploadFloat4Table(RenderGraph& graph,
+                                          Span<const shader::ShaderFloat4> values,
+                                          const char* name) noexcept;
 
 // raw 쓰기 view들을 value로 채운다(view마다 원소 범위 전체). name은 오류에 쓰는 이름이다.
 Result<void> AddRawClear(RenderGraph& graph, Span<const GraphBufferView> targets, uint32 value,

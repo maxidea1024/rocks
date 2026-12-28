@@ -7,9 +7,9 @@
 // root 상수 LayeredVisualize(uint4 넷과 float4 하나):
 // - layeredVisualizeView = (장면 텍스처 안 view 사각형의 시작 xy, 크기 zw)
 // - layeredVisualizeTarget = (출력 크기 xy, 종류 z, 다층 저장이면 w = 1)
-// - layeredVisualizeProbe = (속성을 볼 출력 픽셀 xy, GBuffer의 화소당 byte z, 0)
+// - layeredVisualizeProbe = (속성을 볼 출력 픽셀 xy, GBuffer의 화소당 byte z, 다층 저장 화소마다 더하는 정적 그림자 byte w)
 // - layeredVisualizeTable = (표의 열 수 x, 묶음 수 y, 색 표본의 첫 배치 z, 색 표본의 수 w)
-// - layeredVisualizeForward.xyz = 카메라가 보는 방향(world)
+// - layeredVisualizeForward = (카메라가 보는 방향(world) xyz, 구운 조명이 있는 view의 노출 배율 w — 없으면 0)
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/LayeredVisualizeConstants.rsh"
 #include "/Engine/Generated/RendererShaders/LayeredVisualizeParameters.rsh"
@@ -50,6 +50,23 @@ static const int LayeredVisualizeProbeRadius = 4;
 // 이웃한 배치의 색상이 멀어지는 간격(황금비)이다.
 static const float LayeredVisualizeHueStep = 0.61803399;
 
+// 이 view가 AO 자리에 담은 값의 규칙이다(Docs/Design/Renderer 30.6.8절).
+GBufferOcclusionStorage LayeredVisualizeOcclusionStorage() {
+    GBufferOcclusionStorage storage = PlainGBufferOcclusion();
+    const float exposure = LayeredVisualize.layeredVisualizeForward.w;
+    if (exposure > 0.0) {
+        storage.bakedLighting = true;
+        storage.preExposure = exposure;
+    }
+
+    return storage;
+}
+
+// AO 자리의 값이다. 구운 조명이 있는 view는 간접 조도, 아니면 AO다.
+float LayeredVisualizeOcclusionValue(float ambientOcclusion, float indirectIrradiance) {
+    return LayeredVisualize.layeredVisualizeForward.w > 0.0 ? indirectIrradiance : ambientOcclusion;
+}
+
 // 화소 하나와 그 화소의 closure 하나다.
 struct LayeredVisualizeSurface {
     // LayeredVisualizeKind*다.
@@ -57,7 +74,8 @@ struct LayeredVisualizeSurface {
     uint closureCount;
     uint byteCount;
     uint basisCount;
-    float ambientOcclusion;
+    // LayeredVisualizeOcclusionValue다.
+    float occlusion;
     float topRoughness;
     float3 topNormal;
     // slab이 아니면 slab.diffuseAlbedo에 base color가, modelValues에 고유 값이 있다.
@@ -91,7 +109,9 @@ void ReadLayeredVisualizeClosures(uint2 pixel, uint wanted, inout LayeredVisuali
     surface.kind = LayeredVisualizeKindOf(layered);
     surface.closureCount = layered.header.closureCount;
     surface.basisCount = layered.header.basisCount;
-    surface.ambientOcclusion = layered.header.ambientOcclusion;
+    const float2 occlusion =
+        DecodeGBufferOcclusion(layered.header.occlusionCode, LayeredVisualizeOcclusionStorage());
+    surface.occlusion = LayeredVisualizeOcclusionValue(occlusion.x, occlusion.y);
     if (kind == LayeredKindHair) {
         const LayeredHair hair = ReadLayeredHair(reader);
         surface.isSlab = false;
@@ -132,23 +152,25 @@ void ReadLayeredVisualizeClosures(uint2 pixel, uint wanted, inout LayeredVisuali
         }
     }
 
-    // 최상층 데이터는 단어 하나이고, 산란 표지나 눈·거친 굴절이 있으면 산란 데이터도 읽는다.
+    // 최상층 데이터는 단어 하나이고, 산란 마커나 눈·거친 굴절이 있으면 산란 데이터도 읽는다.
     const bool scatters = (layered.header.flags & LayeredFlagSubsurface) != 0u || kind == LayeredKindEye ||
                           surface.kind == LayeredVisualizeKindRoughRefraction;
     const uint words = reader.next + 1u + (scatters ? LayeredScatterWords : 0u);
-    surface.byteCount = kind == LayeredKindNone ? 0u : words * 4u;
+    surface.byteCount = kind == LayeredKindNone ? 0u : words * 4u + LayeredVisualize.layeredVisualizeProbe.w;
 }
 
 void ReadGBufferVisualizeSurface(uint2 pixel, inout LayeredVisualizeSurface surface) {
     const int3 place = int3(int2(pixel), 0);
     const GBufferData data = DecodeGBuffer(layeredVisualizeGBufferA.Load(place), layeredVisualizeGBufferB.Load(place),
-                                           layeredVisualizeGBufferC.Load(place), layeredVisualizeGBufferD.Load(place));
+                                           layeredVisualizeGBufferC.Load(place),
+                                           layeredVisualizeGBufferD.Load(int4(place.xy, GBufferCustomDataLayer, 0)),
+                                           LayeredVisualizeOcclusionStorage());
     if (data.shadingModel != ShadingModelUnlit) {
         const SurfaceAttributes attributes = GBufferSurfaceAttributes(data);
         surface.kind = LayeredVisualizeKindGBuffer;
         surface.closureCount = 1u;
         surface.byteCount = LayeredVisualize.layeredVisualizeProbe.z;
-        surface.ambientOcclusion = data.ambientOcclusion;
+        surface.occlusion = LayeredVisualizeOcclusionValue(data.ambientOcclusion, data.indirectIrradiance);
         surface.topRoughness = data.roughness;
         surface.topNormal = data.normal;
         surface.normal = data.normal;
@@ -171,7 +193,7 @@ LayeredVisualizeSurface LoadLayeredVisualizeSurface(uint2 pixel, uint wanted) {
     surface.closureCount = 0u;
     surface.byteCount = 0u;
     surface.basisCount = 0u;
-    surface.ambientOcclusion = 1.0;
+    surface.occlusion = 1.0;
     surface.topRoughness = 0.0;
     surface.topNormal = float3(0.0, 0.0, 1.0);
     surface.isSlab = true;
@@ -351,7 +373,7 @@ LayeredVisualizeCell LayeredPixelCell(LayeredVisualizeSurface surface, uint2 pix
     } else if (row != LayeredVisualizeRowPixel) {
         const uint count = surface.kind == LayeredKindNone ? 0u : 1u;
         if (row == LayeredVisualizeRowOcclusion) {
-            cell = LayeredNumbers(count, float3(surface.ambientOcclusion, 0.0, 0.0));
+            cell = LayeredNumbers(count, float3(surface.occlusion, 0.0, 0.0));
         } else if (row == LayeredVisualizeRowTopRoughness) {
             cell = LayeredNumbers(count, float3(surface.topRoughness, 0.0, 0.0));
         } else {

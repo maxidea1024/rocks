@@ -12,6 +12,8 @@ RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features,
                                        MaterialGpu& passes,
                                        const MaterialPassSelection& selection) noexcept {
     MaterialPassShaderChoice choice;
+    // 고른 pass의 정적 조명 정책 셰이더다(정책이 없는 pass는 null).
+    const StaticLightingPassShaders* baked = nullptr;
     switch (selection.pass) {
     case MeshPass::MaterialDepth:
         // Deferred view의 머티리얼 depth는 GBuffer가 거부하는 머티리얼을 뺀다(깊이만 남아 검은
@@ -65,27 +67,29 @@ RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features,
     case MeshPass::BasePass:
     case MeshPass::Sky:
         if (!selection.gbuffer) {
-            choice.lightmap = selection.lightmap && passes.baseLightmap.ready;
-            choice.shaders = choice.lightmap ? &passes.baseLightmap : &passes.base;
+            choice.shaders = &passes.base;
+            baked = &passes.baseBaked;
             break;
         }
 
         if (selection.layered) {
             choice.shaders = &passes.layeredGBuffer;
+            baked = &passes.layeredGBufferBaked;
             break;
         }
 
         // GBuffer D 그리기 거부(32.3절 RS9a1 — 조용히 대체하지 않는다, 원인마다 revision마다 Error
         // 한 번)다.
-        choice.writesGBufferD = WritesGBufferD(passes.gbuffer);
-        if (const uint8 failure = GBufferDrawFailure(passes, selection.gbufferD, features);
+        choice.written.customData = WritesGBufferD(passes.gbuffer);
+        if (const uint8 failure =
+                GBufferDrawFailure(passes, selection.attached.customData, features);
             failure != 0) {
             ReportGBufferDrawFailure(owner, failure);
             break;
         }
 
-        choice.lightmap = selection.lightmap && passes.gbufferLightmap.ready;
-        choice.shaders = choice.lightmap ? &passes.gbufferLightmap : &passes.gbuffer;
+        choice.shaders = &passes.gbuffer;
+        baked = &passes.gbufferBaked;
         break;
     case MeshPass::ShadowMaterial:
         choice.shaders = passes.hasShadow ? &passes.shadow : nullptr;
@@ -97,6 +101,7 @@ RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features,
 
         if (!selection.translucentVolumeView || !passes.translucentVolumeLighting) {
             choice.shaders = &passes.translucent;
+            baked = &passes.translucentBaked;
             break;
         }
 
@@ -116,6 +121,7 @@ RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features,
         }
 
         choice.shaders = &passes.translucentVolume;
+        baked = &passes.translucentVolumeBaked;
         choice.translucentVolume = true;
         break;
     case MeshPass::TranslucencyVolumeMark:
@@ -160,6 +166,7 @@ RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features,
     case MeshPass::SingleLayerWater: {
         const MaterialPassShaders& water = selection.gbuffer ? passes.waterGBuffer : passes.water;
         choice.shaders = passes.hasWater && water.ready ? &water : nullptr;
+        baked = selection.gbuffer ? &passes.waterGBufferBaked : &passes.waterBaked;
         break;
     }
     case MeshPass::VoxelMaterial:
@@ -167,6 +174,9 @@ RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features,
         break;
     case MeshPass::Wireframe:
         choice.shaders = passes.hasWireframe ? &passes.wireframe : nullptr;
+        break;
+    case MeshPass::LightmapDensity:
+        choice.shaders = passes.hasLightmapDensity ? &passes.lightmapDensity : nullptr;
         break;
     case MeshPass::HitProxy:
     case MeshPass::HitProxyTranslucent:
@@ -183,7 +193,58 @@ RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features,
         break;
     }
 
+    // 하늘 메시와 holdout 누적은 조명을 쓰지 않으므로 정책 없이 그린다.
+    const bool readsBakedLighting = selection.pass != MeshPass::Sky &&
+                                    (selection.pass != MeshPass::Translucent ||
+                                     selection.translucentBlend != TranslucentBlendPass::Holdout);
+    if (choice.shaders != nullptr && baked != nullptr && readsBakedLighting) {
+        ChooseBakedShaders(owner, passes, *baked, selection, choice);
+    }
+
     return choice;
+}
+
+void RendererGpu::ChooseBakedShaders(const MaterialGpu& owner, const MaterialGpu& passes,
+                                     const StaticLightingPassShaders& baked,
+                                     const MaterialPassSelection& selection,
+                                     MaterialPassShaderChoice& choice) noexcept {
+    const bool wantsVolume =
+        !selection.lightmap && selection.volumeLightmap && passes.receivesStaticLighting;
+    if (!selection.lightmap && !wantsVolume) {
+        return;
+    }
+
+    const MaterialPassShaders& shaders = selection.lightmap ? baked.lightmap : baked.volume;
+    if (shaders.ready) {
+        choice.lightmap = selection.lightmap;
+        choice.volumeLightmap = wantsVolume;
+        choice.shaders = &shaders;
+        choice.written.staticShadow =
+            selection.pass == MeshPass::BasePass && selection.gbuffer && WritesGBufferE(shaders);
+        return;
+    }
+
+    // 자리가 모자란 형식에서 정책이 없는 것은 투명과 지형이다(StaticLightingPassFitsFormat).
+    const bool translucent = selection.pass == MeshPass::Translucent;
+    bool& reported = baked.formatIsFull   ? (translucent ? translucentBakedUnavailableReported_
+                                                         : terrainBakedUnavailableReported_)
+                     : selection.lightmap ? lightmapUnavailableReported_
+                                          : volumeLightmapUnavailableReported_;
+    if (reported) {
+        return;
+    }
+
+    reported = true;
+    Log::Warning(LogRenderer,
+                 "Render material {Index}:{Generation} is drawn without its {Lighting}: {Reason} "
+                 "(reported once)",
+                 owner.id.slot.index, owner.id.slot.generation,
+                 selection.lightmap ? "baked lightmap" : "volume lightmap of the scene",
+                 !baked.formatIsFull ? "the project shaders were cooked without static lighting"
+                 : translucent       ? "the shader format has too few texture slots for baked "
+                                       "lighting on translucent surfaces"
+                                     : "the shader format has too few texture slots for baked "
+                                       "lighting on terrain in Forward+ views");
 }
 
 } // namespace rocks::render

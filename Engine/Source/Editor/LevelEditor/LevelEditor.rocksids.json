@@ -31,6 +31,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::LevelViewportInstanceSettings::volumeLightmapSamples",
+      "id": "656594481fd2428593519c73514326dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::LevelViewportUserSettings::viewports",
       "id": "ff3680f9962249b1ac9d84018130ef43",
       "aliases": [],

@@ -398,7 +398,7 @@ TEST(IndirectLighting_ScalesFollowColorIntensityAndRadia) {
 }
 
 // 동적 확산 GI를 그리는 view의 상수다: 라이트맵 배율만 0이 되고, 구운 하늘빛은 동적으로 바뀐다.
-// 라이트맵 화소가 구운 간접광을 유지하는 형식에서는 그 화소에만 하늘빛을 더하지 않는다.
+// 라이트맵 화소가 구운 간접광을 유지하는 형식에서는 하늘빛 방식을 바꾸지 않는다.
 TEST(IndirectLighting_DynamicDiffuseReplacesBakedLighting) {
     render::IndirectLightingResolution resolved;
     CHECK(!render::DynamicGiReplacesBakedDiffuse(resolved));
@@ -420,11 +420,11 @@ TEST(IndirectLighting_DynamicDiffuseReplacesBakedLighting) {
           constants.precomputedIndirectSpecularColorScale.y == 6.0f);
 
     using Diffuse = render::RenderSkyLightDiffuse;
-    const Diffuse all[] = {Diffuse::Dynamic, Diffuse::Baked, Diffuse::BakedInLightmap};
+    const Diffuse all[] = {Diffuse::Dynamic, Diffuse::Baked, Diffuse::BakedInLightmap,
+                           Diffuse::OccludedInLightmap};
     for (const Diffuse mode : all) {
         CHECK(render::SkyLightDiffuseWithDynamicGi(mode, false) == Diffuse::Dynamic);
-        CHECK(render::SkyLightDiffuseWithDynamicGi(mode, true) ==
-              (mode == Diffuse::Dynamic ? Diffuse::Dynamic : Diffuse::BakedInLightmap));
+        CHECK(render::SkyLightDiffuseWithDynamicGi(mode, true) == mode);
     }
 }
 

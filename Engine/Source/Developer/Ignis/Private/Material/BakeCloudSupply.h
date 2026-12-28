@@ -20,7 +20,7 @@
 // 스레드: 평가 작업마다 하나를 만든다.
 namespace rocks::bake_material {
 
-class BakeCloudSupply final : public BakeMaterialInputs {
+class ROCKS_IGNIS_API BakeCloudSupply final : public BakeMaterialInputs {
 public:
     BakeCloudSupply(const BakeContextTable& table, const BakeMaterialValues& values,
                     const BakeSupplyView& view, const Vec3d& cameraCm) noexcept;

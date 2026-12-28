@@ -1,9 +1,11 @@
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <stdio.h>
 #include <string.h>
@@ -145,6 +147,10 @@ const char* ObserverText(ActorNoticeKind kind) noexcept {
         return "subobject removed";
     case ActorNoticeKind::ComponentReplicationChanged:
         return "component replication";
+    case ActorNoticeKind::AttachmentChanged:
+        return "attachment";
+    case ActorNoticeKind::LabelChanged:
+        return "label";
     }
 
     return "?";
@@ -521,6 +527,134 @@ TEST(WorldActorObserver_RejectsWrongRegistrations) {
     REQUIRE(world.RemoveActorObserver(&ObserverHear, nullptr));
     REQUIRE(world.RemoveActorObserver(&ObserverHear, &other));
 }
+
+// 루트의 부모가 바뀔 때만 알린다: 붙이기, 부모 바꾸기, 떼기, 부모가 없어짐. 루트가 아닌 Component의
+// 붙이기와 같은 부모에 다시 붙이기는 알리지 않는다.
+TEST(WorldActorObserver_RootAttachmentIsAnnounced) {
+    ObserverWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    REQUIRE(world.BeginPlay());
+    ObjectHandle actors[3];
+    ObjectHandle roots[3];
+    for (usize index = 0; index < 3; ++index) {
+        auto actor = world.SpawnActor<ObserverActor>();
+        REQUIRE(actor);
+        auto root = world.AddComponent<SceneComponent>(actor.Value());
+        REQUIRE(root);
+        REQUIRE(world.With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+            return value.SetRootComponent(root.Value());
+        }));
+        actors[index] = actor.Value();
+        roots[index] = root.Value();
+    }
+
+    auto part = world.AddComponent<SceneComponent>(actors[0]);
+    REQUIRE(part);
+    fixture.Frame();
+    observerEventCount = 0;
+    REQUIRE(world.AddActorObserver(&ObserverHear, nullptr));
+    const auto attach = [&](ObjectHandle child, ObjectHandle parent) noexcept {
+        return world.With<SceneComponent>(
+            child, [parent](SceneComponent& value) noexcept { return value.AttachTo(parent); });
+    };
+    REQUIRE(attach(part.Value(), roots[0]));
+    CHECK(ObserverHeardNothing());
+
+    REQUIRE(attach(roots[1], roots[0]));
+    CHECK(observerEvents[0].actor == actors[1]);
+    CHECK(ObserverEventsAre({"attachment"}));
+    REQUIRE(attach(roots[1], roots[0]));
+    CHECK(ObserverHeardNothing());
+
+    // 다른 부모로 옮기면 한 번이다.
+    REQUIRE(attach(roots[1], roots[2]));
+    CHECK(ObserverEventsAre({"attachment"}));
+    REQUIRE(world.With<SceneComponent>(
+        roots[1], [](SceneComponent& value) noexcept { return value.Detach(); }));
+    CHECK(ObserverEventsAre({"attachment"}));
+
+    // 부모가 없어지면 떨어진 쪽만 알린다. 끝나는 Actor는 Ending 하나다.
+    REQUIRE(attach(roots[1], roots[2]));
+    observerEventCount = 0;
+    REQUIRE(world.DestroyActor(actors[2]));
+    fixture.Frame();
+    usize attachments = 0;
+    for (usize index = 0; index < observerEventCount; ++index) {
+        if (strcmp(observerEvents[index].text, "attachment") == 0) {
+            ++attachments;
+            CHECK(observerEvents[index].actor == actors[1]);
+        }
+    }
+
+    CHECK(attachments == 1);
+    REQUIRE(world.RemoveActorObserver(&ObserverHear, nullptr));
+}
+
+// 루트를 바꿔 부모가 달라지면 붙이기와 같이 알리고, 같으면 알리지 않는다.
+TEST(WorldActorObserver_NewRootCanChangeTheParent) {
+    ObserverWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    REQUIRE(world.BeginPlay());
+    ObjectHandle actors[2];
+    ObjectHandle roots[2];
+    const auto setRoot = [&world](ObjectHandle actor, ObjectHandle root) noexcept {
+        return world.With<Actor>(
+            actor, [root](Actor& value) noexcept { return value.SetRootComponent(root); });
+    };
+    for (usize index = 0; index < 2; ++index) {
+        auto actor = world.SpawnActor<ObserverActor>();
+        REQUIRE(actor);
+        auto root = world.AddComponent<SceneComponent>(actor.Value());
+        REQUIRE(root);
+        REQUIRE(setRoot(actor.Value(), root.Value()));
+        actors[index] = actor.Value();
+        roots[index] = root.Value();
+    }
+
+    auto loose = world.AddComponent<SceneComponent>(actors[1]);
+    auto other = world.AddComponent<SceneComponent>(actors[1]);
+    REQUIRE(loose && other);
+    REQUIRE(world.With<SceneComponent>(
+        roots[1], [&](SceneComponent& value) noexcept { return value.AttachTo(roots[0]); }));
+    fixture.Frame();
+    observerEventCount = 0;
+    REQUIRE(world.AddActorObserver(&ObserverHear, nullptr));
+    REQUIRE(setRoot(actors[1], loose.Value()));
+    CHECK(observerEvents[0].actor == actors[1]);
+    CHECK(ObserverEventsAre({"attachment"}));
+    REQUIRE(setRoot(actors[1], other.Value()));
+    CHECK(ObserverHeardNothing());
+    REQUIRE(setRoot(actors[1], roots[1]));
+    CHECK(ObserverEventsAre({"attachment"}));
+    REQUIRE(world.RemoveActorObserver(&ObserverHear, nullptr));
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+// 게임이 바꾼 편집 이름도 알린다. 같은 이름이면 알리지 않는다.
+TEST(WorldActorObserver_LabelChangesAreAnnounced) {
+    ObserverWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    REQUIRE(world.BeginPlay());
+    auto actor = world.SpawnActor<ObserverActor>();
+    REQUIRE(actor);
+    fixture.Frame();
+    observerEventCount = 0;
+    REQUIRE(world.AddActorObserver(&ObserverHear, nullptr));
+    const auto label = [&](StringView name) noexcept {
+        return world.With<Actor>(actor.Value(),
+                                 [name](Actor& value) noexcept { return value.SetLabel(name); });
+    };
+    REQUIRE(label("Door"));
+    CHECK(observerEvents[0].actor == actor.Value());
+    CHECK(ObserverEventsAre({"label"}));
+    REQUIRE(label("Door"));
+    CHECK(ObserverHeardNothing());
+    REQUIRE(world.RemoveActorObserver(&ObserverHear, nullptr));
+}
+#endif
 
 // 늦게 더한 관찰자도 앞서 시작한 Actor의 나머지 알림을 받는다.
 TEST(WorldActorObserver_LateObserversHearTheRest) {

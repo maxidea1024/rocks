@@ -15,6 +15,13 @@ static const uint ForwardLightChannelScale = 4u;
 static const uint ForwardLightFlagShadows = 1u;
 static const uint ForwardLightFlagTransmission = 2u;
 static const uint ForwardLightFlagVolumetricShadow = 4u;
+// 구운 그림자 mask를 쓰는 광원의 채널 bit 넷(bit 3–6)이다(30.6.6절 RS7e2b — 없으면 0).
+static const uint ForwardLightStaticShadowShift = 3u;
+static const uint ForwardLightStaticShadowMask = 0xFu;
+// 구운 물체만 그린 그림자 view가 동적 그림자 view 뒤에 같은 수만큼 있는 local 광원이다(30.6.6절 RS7e2c).
+static const uint ForwardLightFlagStaticCasters = 128u;
+// 그림자가 구운 mask뿐인 광원이다(UE ShadowedBits 1).
+static const uint ForwardLightFlagMaskOnly = 256u;
 
 // 정수 값 float 칸을 푼다.
 uint ForwardLightInteger(float packed) {

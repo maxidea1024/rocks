@@ -544,7 +544,122 @@ TEST(LevelViewportMode_GizmoTargetChoosesMode) {
     CHECK(router.gizmo->Mode() == EditorViewportGizmoMode::Rotate);
 }
 
-// gizmo를 끌기 전에 쥔 키는 끄는 동안 편집하지 않고, 뗌만 온다.
+// 조종을 놓은 화면은 활성 모드를 건너뛴다(54장 STD396): 쥔 입력을 끝내고, 그동안 선택만 움직이며,
+// 모드가 바뀌어도 끌던 선택은 이어진다.
+TEST(LevelViewportMode_SkipsModes) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RouterScene router(env);
+    REQUIRE(router.Start(env));
+    LevelViewportInteraction& input = *router.interaction;
+    int32 clicks = 0;
+    input.SetOnClick(LevelViewportInteraction::ClickHandler::CreateLambda(
+        [&clicks](const EditorViewportClick&) noexcept { ++clicks; }));
+    const auto skip = [&router](bool skips) noexcept {
+        router.interaction->SkipModes(skips);
+        router.gizmo->SkipModes(skips);
+    };
+    const usize undoStart = router.UndoCount();
+    router.a.takesPress = true;
+    router.a.takesClick = true;
+    router.a.takesKey = true;
+    router.a.usesTransformGizmo = false;
+
+    // 모드가 쥔 누름, 키, hover를 끝내고 남은 끌기와 뗌은 버린다.
+    input.OnHover(router.At(ModeFarPixel));
+    REQUIRE(router.Down(input::Key::G));
+    REQUIRE(input.OnPress(router.At(ModeFarPixel)));
+    CHECK(router.a.Take("HKP"));
+    skip(true);
+    CHECK(router.a.Take("Lkh"));
+    input.OnDrag(router.DraggedHandle());
+    input.OnRelease(router.DraggedHandle());
+    (void)router.Up(input::Key::G);
+
+    // 모드가 없는 viewport와 같다. 모드가 숨긴 기즈모도 보인다.
+    CHECK(!router.Down(input::Key::G) && !router.Up(input::Key::G));
+    input.OnClick({});
+    CHECK(clicks == 1);
+    CHECK(!input.OnPicked({}, router.actor));
+    input.OnHover(router.Handle());
+    CHECK(router.gizmo->Hovered() == EditorViewportGizmoPart::TranslateX);
+    REQUIRE(input.OnPress(router.Handle()));
+    REQUIRE(router.gizmo->IsDragging());
+    CHECK(router.a.Take(""));
+
+    // 끄는 도중 모드가 바뀌어도 끌기는 이어진다.
+    REQUIRE(router.modes.Activate("B"));
+    CHECK(router.a.Take("X") && router.b.Take("E"));
+    CHECK(router.gizmo->IsDragging());
+    input.OnDrag(router.DraggedHandle());
+    input.OnRelease(router.DraggedHandle());
+    CHECK(router.UndoCount() == undoStart + 1);
+    CHECK(router.b.Take(""));
+
+    // 돌아오면 지금 모드가 지금 자리부터 받는다.
+    skip(false);
+    input.RefreshHover();
+    CHECK(router.b.Take("H"));
+    router.b.takesPress = true;
+    REQUIRE(input.OnPress(router.DraggedHandle()));
+    CHECK(!router.gizmo->IsDragging());
+    input.OnRelease(router.DraggedHandle());
+    CHECK(router.b.Take("PR"));
+
+    // 두 번 켜거나 꺼도 한 번과 같다.
+    skip(false);
+    skip(true);
+    CHECK(router.b.Take("h"));
+    skip(true);
+    CHECK(router.b.Take(""));
+    skip(false);
+}
+
+// 모드의 gizmo 대상도 건너뛴다. 모드가 바꾼 gizmo 종류는 되돌렸다가 돌아올 때 다시 바꾼다.
+TEST(LevelViewportMode_SkippedModesGiveTheGizmoBack) {
+    using Mode = EditorViewportGizmoMode;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RouterScene router(env);
+    REQUIRE(router.Start(env));
+    LevelViewportGizmo& gizmo = *router.gizmo;
+    CountingTarget target;
+    router.a.target = &target;
+    CHECK(gizmo.ModeTarget() == &target);
+    gizmo.SetMode(Mode::Rotate);
+    gizmo.TakeMode(Mode::Scale);
+    gizmo.SkipModes(true);
+    CHECK(gizmo.ModeTarget() == nullptr);
+    CHECK(gizmo.Mode() == Mode::Rotate);
+
+    // 그동안 사용자가 고른 것이 돌아갈 자리가 된다.
+    gizmo.SetMode(Mode::Translate);
+    gizmo.SkipModes(false);
+    CHECK(gizmo.ModeTarget() == &target);
+    CHECK(gizmo.Mode() == Mode::Scale);
+    gizmo.ReturnMode();
+    CHECK(gizmo.Mode() == Mode::Translate);
+
+    // 건너뛰는 동안의 요청은 돌아온 뒤에 듣는다. 거두면 듣지 않는다.
+    gizmo.SkipModes(true);
+    gizmo.TakeMode(Mode::Scale);
+    CHECK(gizmo.Mode() == Mode::Translate);
+    gizmo.SkipModes(false);
+    CHECK(gizmo.Mode() == Mode::Scale);
+    gizmo.SkipModes(true);
+    gizmo.ReturnMode();
+    gizmo.SkipModes(false);
+    CHECK(gizmo.Mode() == Mode::Translate);
+
+    // 모드가 끝나면 잊는다.
+    gizmo.TakeMode(Mode::Scale);
+    gizmo.SkipModes(true);
+    gizmo.ForgetTakenMode();
+    gizmo.SkipModes(false);
+    CHECK(gizmo.Mode() == Mode::Translate);
+    router.a.target = nullptr;
+}
+
 // 모드가 바꾼 gizmo 모드는 되돌리면 처음 것이다. 끄는 중에는 바꾸지 않는다.
 TEST(LevelViewportMode_TakesGizmoMode) {
     using Mode = EditorViewportGizmoMode;
@@ -589,6 +704,7 @@ TEST(LevelViewportMode_TakesGizmoMode) {
     router.view->SetInteraction(nullptr);
 }
 
+// gizmo를 끌기 전에 쥔 키는 끄는 동안 편집하지 않고, 뗌만 온다.
 TEST(LevelViewportMode_HeldKeyDuringGizmo) {
     AssetEnv env;
     REQUIRE(env.Ready());

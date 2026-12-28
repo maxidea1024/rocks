@@ -11,6 +11,7 @@
 #include <EditorBackend/Documents/EditDocument.h>
 #include <Inspector/InspectorLayoutBuilder.h>
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
@@ -61,6 +62,8 @@ constexpr uint32 VoxelNoticeBit = 1u << 30;
 static_assert(MeshSettingMaxRows <= 30);
 
 constexpr StringView PolyteEnabledField = "enabled";
+// 이 행 뒤에 Displacement Maps 묶음이 온다(UE NaniteLayout.h).
+constexpr StringView DisplacementUvField = "displacementUvChannel";
 constexpr StringView BaseLodField = "baseLod";
 
 ui::CheckState SettingCheckState(bool on) noexcept {
@@ -165,7 +168,7 @@ bool MeshDetailsLayout::StageSettings(uint32 target, const MeshSettingValues& va
     const StringView action =
         target == PolyteTarget ? "change the Polyte settings" : "change the reduction settings";
     const MeshSettingValues* stored = StoredSettings(shape_, target);
-    if (stored == nullptr || !CanEdit()) {
+    if (stored == nullptr || !CanEdit() || IsLodLocked(target)) {
         Warn(action, ErrorCode::InvalidArgument);
         return false;
     }
@@ -235,7 +238,7 @@ const VirtualGeometrySettings* MeshDetailsLayout::FindPolyte() const noexcept {
 }
 
 bool MeshDetailsLayout::IsPolyteStaged() const noexcept {
-    return IsSettingsStaged(PolyteTarget);
+    return IsSettingsStaged(PolyteTarget) || displacementStaged_;
 }
 
 bool MeshDetailsLayout::StagePolyte(const VirtualGeometrySettings& value) noexcept {
@@ -278,28 +281,23 @@ bool MeshDetailsLayout::StageLodCount(uint32 count) noexcept {
 
 bool MeshDetailsLayout::IsApplyNeeded(ApplyScope scope) const noexcept {
     const bool polyte = IsPolyteStaged();
-    const usize reductions = stagedSettings_.Size() - (polyte ? 1 : 0);
+    const usize reductions = stagedSettings_.Size() - (IsSettingsStaged(PolyteTarget) ? 1 : 0);
     const bool lods = !stagedBuilds_.IsEmpty() || reductions > 0 || stagedLodCount_.HasValue();
     return (scope != ApplyScope::Polyte && lods) || (scope != ApplyScope::Lods && polyte);
 }
 
-void MeshDetailsLayout::DropStaleSettings(const Shape& next) noexcept {
-    const auto isApplying = [this](ApplyScope scope) noexcept {
-        return applying_.HasValue() &&
-               (applying_.Value() == ApplyScope::All || applying_.Value() == scope);
-    };
-    const auto warnLod = [&](StringView kind, uint32 lod) noexcept {
-        if (!isApplying(ApplyScope::Lods)) {
-            Log::Warning(LogEditorMesh,
-                         "The unapplied {Kind} settings of LOD {Lod} were dropped because the mesh "
-                         "changed",
-                         kind, lod);
-        }
+void MeshDetailsLayout::DropStaleSettings(Shape& before, const Shape& next,
+                                          const SlotEdit& slots) noexcept {
+    const auto warnLod = [](StringView kind, uint32 lod) noexcept {
+        Log::Warning(LogEditorMesh,
+                     "The unapplied {Kind} settings of LOD {Lod} were dropped because the mesh "
+                     "changed",
+                     kind, lod);
     };
 
-    // LOD 수가 바뀌면 번호가 다른 LOD일 수 있다. 메시가 모은 값이 됐으면(적용했거나 밖에서 같은
-    // 값으로 바꿨다) 남은 일이 없다.
-    const bool lodsChanged = next.lods.Size() != shape_.lods.Size();
+    // LOD 수가 바뀌면 번호가 다른 LOD일 수 있다. 밖에서 모은 값과 같은 값으로 바꿨으면 남은 일이
+    // 없다.
+    const bool lodsChanged = next.lods.Size() != before.lods.Size();
     for (usize index = stagedBuilds_.Size(); index-- > 0;) {
         const StagedBuild& staged = stagedBuilds_[index];
         const bool missing = lodsChanged || !next.lods[staged.lod].showsBuild;
@@ -319,33 +317,58 @@ void MeshDetailsLayout::DropStaleSettings(const Shape& next) noexcept {
         const int32 base = kind_ == MeshEditorKind::Skeletal
                                ? staged.value.skeletalReduction.baseLod
                                : staged.value.reduction.baseLod;
-        return shape_.lods[staged.target].hasSource && !next.lods[staged.target].hasSource &&
+        return before.lods[staged.target].hasSource && !next.lods[staged.target].hasSource &&
                base == static_cast<int32>(staged.target);
     };
     for (usize index = stagedSettings_.Size(); index-- > 0;) {
         const StagedSettings& staged = stagedSettings_[index];
-        const bool polyte = staged.target == PolyteTarget;
+        if (staged.target == PolyteTarget) {
+            continue;
+        }
+
         const MeshSettingGroup group = GroupOf(staged.target);
-        const bool unusable = !polyte && (lodsChanged || lostItsBase(staged));
+        const bool unusable = lodsChanged || lostItsBase(staged);
         const MeshSettingValues* stored = unusable ? nullptr : StoredSettings(next, staged.target);
         if (stored != nullptr && AreMeshSettingsEqual(group, *stored, staged.base)) {
             continue;
         }
 
         if (stored == nullptr || !AreMeshSettingsEqual(group, *stored, staged.value)) {
-            if (!polyte) {
-                warnLod("reduction", staged.target);
-            } else if (!isApplying(ApplyScope::Polyte)) {
-                Log::Warning(LogEditorMesh, "The unapplied Polyte settings were dropped because "
-                                            "the mesh changed");
-            }
+            warnLod("reduction", staged.target);
         }
 
         (void)stagedSettings_.TryRemoveAt(index);
     }
 
+    // Polyte 설정과 높이 그림은 함께 적용하는 한 묶음이다. 모은 동안 before의 값이 모으기 시작할
+    // 때의 메시 값이다(메시 값이 바뀌면 여기서 버린다).
+    const auto samePolyte = [&next](const MeshSettingValues& values,
+                                    Span<const DisplacementEntry> maps) noexcept {
+        return AreMeshSettingsEqual(MeshSettingGroup::Polyte, next.polyte, values) &&
+               AreDisplacementMapsEqual(next.displacement.View(), maps);
+    };
+    if (slots.removed.HasValue()) {
+        DropRemovedSlot(slots.removed.Value(), before.displacement);
+    }
+
+    if (IsPolyteStaged() && !samePolyte(before.polyte, before.displacement.View())) {
+        if (!samePolyte(*FindSettings(PolyteTarget), FindDisplacementMaps())) {
+            Log::Warning(LogEditorMesh,
+                         "The unapplied Polyte settings were dropped because the mesh changed");
+        }
+
+        ClearStagedPolyte();
+    }
+
+    // 높이 그림의 번호는 머티리얼 슬롯 번호다. 무엇이 바뀌었는지 모르면 다른 슬롯에 붙을 수 있다.
+    if (displacementStaged_ && !slots.known && next.slots != before.slots) {
+        Log::Warning(LogEditorMesh, "The unapplied displacement maps were dropped because the "
+                                    "material slots of the mesh changed");
+        ClearStagedDisplacement();
+    }
+
     if (lodsChanged && stagedLodCount_.HasValue()) {
-        if (stagedLodCount_.Value().value != next.lods.Size() && !isApplying(ApplyScope::Lods)) {
+        if (stagedLodCount_.Value().value != next.lods.Size()) {
             Log::Warning(LogEditorMesh, "The unapplied number of LODs was dropped because the mesh "
                                         "changed");
         }
@@ -370,9 +393,8 @@ bool MeshDetailsLayout::ApplyChanges(ApplyScope scope) noexcept {
     }
 
     const bool lods = scope != ApplyScope::Polyte && IsApplyNeeded(ApplyScope::Lods);
-    const bool polyte = scope != ApplyScope::Lods && IsPolyteStaged();
 
-    // 쓰는 동안 오는 문서 알림이 모은 값을 줄이므로(DropStaleSettings) 따로 복사해 쓴다.
+    // LOD마다 모은 값을 한 항목으로 합친다.
     Array<StaticMeshLodChange> changes(allocator_);
     const auto changeOf = [&changes](uint32 lod) noexcept -> StaticMeshLodChange* {
         for (StaticMeshLodChange& change : changes) {
@@ -418,8 +440,36 @@ bool MeshDetailsLayout::ApplyChanges(ApplyScope scope) noexcept {
         return false;
     }
 
-    const VirtualGeometrySettings polyteValue = polyte ? *FindPolyte() : VirtualGeometrySettings{};
-    StringView fields[3];
+    // Polyte 쪽에서 쓸 값이다. 텍스처는 쓰기 전에 연다(패키지 열기는 Borrow 밖). 열지 못하면
+    // 아무것도 쓰지 않는다.
+    struct PolyteChange {
+        bool write = false;
+        bool writeMaps = false;
+        VirtualGeometrySettings settings{};
+        Array<DisplacementEntry> maps;
+        Array<ObjectHandle> textures;
+    };
+    PolyteChange polyte{.write = scope != ApplyScope::Lods && IsPolyteStaged(),
+                        .maps = Array<DisplacementEntry>(allocator_),
+                        .textures = Array<ObjectHandle>(allocator_)};
+    if (polyte.write) {
+        polyte.settings = *FindPolyte();
+        polyte.writeMaps = displacementStaged_;
+    }
+
+    if (polyte.writeMaps) {
+        auto opened = polyte.maps.TryAppend(stagedDisplacement_.View());
+        if (opened) {
+            opened = OpenDisplacementTextures(polyte.maps.View(), polyte.textures);
+        }
+
+        if (!opened) {
+            Warn("open the textures of the displacement maps", opened.Error());
+            return false;
+        }
+    }
+
+    StringView fields[4];
     usize fieldCount = 0;
     if (lods) {
         fields[fieldCount++] = "sourceLods";
@@ -434,41 +484,67 @@ bool MeshDetailsLayout::ApplyChanges(ApplyScope scope) noexcept {
         }
     }
 
-    if (polyte) {
+    if (polyte.write) {
         fields[fieldCount++] = "virtualGeometry";
     }
 
-    applying_ = lods && polyte ? ApplyScope::All : lods ? ApplyScope::Lods : ApplyScope::Polyte;
-    const bool applied = Edit(
-        Span<const StringView>(fields, fieldCount), "Apply Changes",
-        MeshVisitor::CreateLambda([&](const MeshView& view) noexcept -> Result<bool> {
-            StaticMesh& mesh = *view.staticMesh;
-            bool changed = false;
-            if (lods) {
-                auto written = ApplyStaticMeshLodSettings(
-                    mesh, {.lodCount = lodCount, .changes = changes.View()});
-                if (!written) {
-                    return written;
-                }
+    if (polyte.writeMaps) {
+        fields[fieldCount++] = "displacementMaps";
+    }
 
-                changed = written.Value();
-            }
+    writing_ = true;
+    const bool applied =
+        Edit(Span<const StringView>(fields, fieldCount), "Apply Changes",
+             MeshVisitor::CreateLambda([&](const MeshView& view) noexcept -> Result<bool> {
+                 StaticMesh& mesh = *view.staticMesh;
+                 bool changed = false;
+                 if (lods) {
+                     auto written = ApplyStaticMeshLodSettings(
+                         mesh, {.lodCount = lodCount, .changes = changes.View()});
+                     if (!written) {
+                         return written;
+                     }
 
-            if (polyte && !AreVirtualGeometrySettingsEqual(mesh.virtualGeometry, polyteValue)) {
-                mesh.virtualGeometry = polyteValue;
-                changed = true;
-            }
+                     changed = written.Value();
+                 }
 
-            return Result<bool>::Success(changed);
-        }));
-    applying_.Reset();
+                 if (polyte.write &&
+                     !AreVirtualGeometrySettingsEqual(mesh.virtualGeometry, polyte.settings)) {
+                     mesh.virtualGeometry = polyte.settings;
+                     changed = true;
+                 }
+
+                 if (polyte.writeMaps) {
+                     auto written =
+                         WriteDisplacementMaps(mesh, polyte.maps.View(), polyte.textures.View());
+                     if (!written) {
+                         return written;
+                     }
+
+                     changed = changed || written.Value();
+                 }
+
+                 return Result<bool>::Success(changed);
+             }));
+    writing_ = false;
     if (!applied) {
+        // 편집이 메시를 되돌렸으므로 모은 값은 남는다.
+        ReadMesh(SlotEdit{});
         return false;
     }
 
-    // 문서 알림이 메시를 다시 읽지 못했어도 칸은 적용한 값을 보인다.
     if (lods) {
         ClearStagedLods();
+    }
+
+    if (polyte.write) {
+        ClearStagedPolyte();
+    }
+
+    ReadMesh(SlotEdit{});
+
+    // 메시를 다시 읽지 못했어도 칸은 적용한 값을 보인다.
+    if (lods) {
         for (const StaticMeshLodChange& change : changes) {
             if (change.lod >= shape_.lods.Size()) {
                 continue;
@@ -485,14 +561,11 @@ bool MeshDetailsLayout::ApplyChanges(ApplyScope scope) noexcept {
         }
     }
 
-    if (polyte) {
-        for (usize index = stagedSettings_.Size(); index-- > 0;) {
-            if (stagedSettings_[index].target == PolyteTarget) {
-                (void)stagedSettings_.TryRemoveAt(index);
-            }
+    if (polyte.write) {
+        shape_.polyte.polyte = polyte.settings;
+        if (polyte.writeMaps) {
+            shape_.displacement = Move(polyte.maps);
         }
-
-        shape_.polyte.polyte = polyteValue;
     }
 
     SyncLodSettings();
@@ -504,6 +577,15 @@ void MeshDetailsLayout::ClearStagedLods() noexcept {
     stagedLodCount_.Reset();
     for (usize index = stagedSettings_.Size(); index-- > 0;) {
         if (stagedSettings_[index].target != PolyteTarget) {
+            (void)stagedSettings_.TryRemoveAt(index);
+        }
+    }
+}
+
+void MeshDetailsLayout::ClearStagedPolyte() noexcept {
+    ClearStagedDisplacement();
+    for (usize index = stagedSettings_.Size(); index-- > 0;) {
+        if (stagedSettings_[index].target == PolyteTarget) {
             (void)stagedSettings_.TryRemoveAt(index);
         }
     }
@@ -723,14 +805,10 @@ Result<void> MeshDetailsLayout::AppendSettingRows(uint32 target,
 
         const bool needsPolyte =
             group == MeshSettingGroup::Polyte && setting.field != PolyteEnabledField;
-        row.enabled = Delegate<bool()>::CreateLambda([weak, needsPolyte]() noexcept {
+        row.enabled = Delegate<bool()>::CreateLambda([weak, needsPolyte, target]() noexcept {
             const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
-            if (!layout || !layout->CanEdit()) {
-                return false;
-            }
-
-            const VirtualGeometrySettings* polyte = needsPolyte ? layout->FindPolyte() : nullptr;
-            return !needsPolyte || (polyte != nullptr && polyte->enabled);
+            return layout && !layout->IsLodLocked(target) &&
+                   (needsPolyte ? layout->CanEditPolyte() : layout->CanEdit());
         });
         row.makeValue =
             InspectorRowFactory::CreateLambda([weak, target, index](Allocator& allocator) noexcept {
@@ -800,18 +878,22 @@ Result<void> MeshDetailsLayout::AddReductionGroup(InspectorLayoutBuilder& layout
 Result<void> MeshDetailsLayout::AddPolyteCategory(InspectorLayoutBuilder& layout,
                                                   usize& rowsLeft) noexcept {
     polyteWidgets_ = SettingWidgets{};
-    const usize needed = SettingRowCount(PolyteTarget);
-    if (rowsLeft < needed) {
+    displacementWidgets_.Reset();
+    const usize needed = SettingRowCount(PolyteTarget) + DisplacementRowCount();
+    const usize maps = FindDisplacementMaps().Size();
+    if (rowsLeft < needed || maps > MaxDisplacementMaps) {
         Log::Warning(LogEditorMesh,
                      "The mesh details show the plain Polyte settings: the panel has {Room} rows "
-                     "left",
-                     rowsLeft);
+                     "left and the mesh has {Maps} displacement maps",
+                     rowsLeft, maps);
         return Result<void>::Success();
     }
 
     rowsLeft -= needed;
-    if (auto hidden = layout.HideField("virtualGeometry"); !hidden) {
-        return hidden;
+    for (const StringView field : {StringView("virtualGeometry"), StringView("displacementMaps")}) {
+        if (auto hidden = layout.HideField(field); !hidden) {
+            return hidden;
+        }
     }
 
     if (auto edited = layout.EditCategory(PolyteCategory, InspectorCategoryPriority::Important,
@@ -826,8 +908,15 @@ Result<void> MeshDetailsLayout::AddPolyteCategory(InspectorLayoutBuilder& layout
     }
 
     for (InspectorCustomRow& row : rows) {
+        const bool mapsNext = row.tag == DisplacementUvField;
         if (auto added = layout.AddCustomRow(PolyteCategory, Move(row)); !added) {
             return added;
+        }
+
+        if (mapsNext) {
+            if (auto added = AddDisplacementGroups(layout, PolyteCategory); !added) {
+                return added;
+            }
         }
     }
 

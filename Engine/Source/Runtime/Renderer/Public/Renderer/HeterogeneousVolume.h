@@ -619,6 +619,12 @@ struct HeterogeneousVolumeView {
     Array<uint8> lightVolumetricShadows;
 };
 
+// 보이고 머티리얼이 있는 볼륨을 행 순서로 out에 담는다. 광원, 캐시 해상도, CLOD의 칸은 기본값이다.
+// 오류: 할당 실패.
+ROCKS_RENDERER_API Result<void>
+GatherHeterogeneousVolumes(const RenderHeterogeneousVolumeTable& table,
+                           Array<HeterogeneousVolumeViewItem>& out) noexcept;
+
 // 장면 표에서 view 목록을 만든다(47.5b절): 보이고 머티리얼이 있고 world bounds가 frustum과 겹치는
 // 볼륨을 depthSort면 world bounds 중심과 카메라의 거리 제곱 오름차순(같으면 행 순서 — UE
 // FDepthCompareHeterogeneousVolumes), 아니면 행 순서로 놓고 볼륨마다 광원·CLOD(47.5d절 HV5)를

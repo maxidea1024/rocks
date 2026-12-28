@@ -55,6 +55,7 @@ struct PackageDirtyState {
     bool dirty = false;
     bool unsaved = false;   // 파일이 아직 없는 새 패키지 — 늘 dirty
     uint64 saves = 0;       // fence — 자동 저장이 아닌 저장이 성공할 때마다 오른다
+    bool readOnly = false;  // 고치거나 저장할 수 없다 — 떠 두기(15.15절)가 본다
 };
 
 class PackageDirtyTracker {
@@ -85,6 +86,7 @@ protected:
   - 구조 진입점(StructuralEdits)은 기록하지 못한 경로에서 `TransactionHistory::MarkPackages(objects)`(Spawn한 Actor·지울 Actor·Component — 지우기 전에) 또는 `MarkStepPackages(step)`(기록하지 못한 단계의 기준 객체)를 부른 뒤 `NoteUnrecorded`한다. 모은 패키지는 `Unrecorded` 통지의 `packages`가 된다(모으지 못했으면 빈 목록 — 모름).
   - 계산한 값처럼 dirty를 켜지 않고 넣은 변경은, 넣은 쪽이 `TransactionHistory::FindPackageState(object, state)`의 `saves`를 적어 두고 그 뒤 저장됐는지를 스스로 견준다. 저장이 필요해지면 `MarkPackages` 뒤 `NoteUnrecorded`한다.
 - 열린 Transaction 안의 기록 밖 변경(기록 실패 경로의 `MarkPackages`)은 그 Transaction에 표지(`outsideChange_`)를 남긴다. 표지나 `incomplete_`가 있는 Transaction은 버릴 때 dirty를 되돌리지 않고, 적용 fence는 dirty로 둔다(되돌리지 못한 변경이 남는다).
+- 기록하지 않은 변경(`MarkPackages`, Transaction 밖 편집)은 그 패키지의 이미 있는 기록마다 `wasDirty`를 참으로 바꾼다. 앞의 기록을 되돌려도 그 변경은 남으므로 디스크와 다르다. 그대로 두면 되돌리기가 패키지를 깨끗하다고 표시해 변경을 저장하지 못한다. 그 뒤 저장하면 저장 수가 달라져 다시 fence를 따른다.
 - 기록 밖 Actor 삭제는 지울 Actor와 그 부분 트리 노드의 부착 이웃(부모·자식 — 다른 Actor·Level일 수 있다)을, 기록 밖 Component 삭제는 승격 기록의 기준 객체를 표시한다.
 - 추적기 콜백 안의 기록부 연산(Begin·End·Cancel·Undo·Redo·Reset·장벽·구조 진입·끊기 되돌리기)은 `Busy`다(호출 깊이를 센다 — 기록·적용 경로 모두).
 - 할당: 패키지 기록은 `Array`에 더한다(미리 확보하지 않는다 — 패키지 수는 기준 객체 수보다 훨씬 적다). 할당이 실패하면 그 패키지는 기록 없이 `SetDirty(true)`하고 Warning을 남긴다. 아래 적용 3단계가 그 패키지를 dirty로 둔다(기록을 잃어도 dirty를 잃지 않는다). 값 기록의 패키지 할당 실패도 같다 — 대상 기록에서 빼지 않는다.

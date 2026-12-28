@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AnimationGraph/AnimationGraphInput.h>
+#include <AnimationGraph/AnimationNodeInputs.h>
 #include <Core/Math/Transform.h>
 #include <Object/ObjectHandle.h>
 
@@ -18,6 +19,9 @@ struct AnimationGraphEvaluation {
     bool evaluatesCurves = true;
     // InputPose 노드가 낼 자세다. 후처리 그래프로 쓸 때만 준다.
     AnimationGraphInput input;
+    // 컴포넌트가 노드에 주는 값이다. 불린 그래프와 레이어의 노드도 같은 것을 본다. 포인터는 이 평가
+    // 동안만 유효하다. AnimationGraphInstance::UsesInputs가 거짓이면 모으지 않아도 된다.
+    AnimationNodeInputs inputs;
     // 자세를 물어보기만 한다. 관성을 뺀 자세를 주고, 다음 갱신과 평가를 바꾸지 않는다.
     bool isQuery = false;
 };

@@ -148,7 +148,7 @@ Result<void> AnimationGraphCompilation::Open(uint32 index) noexcept {
 
     node.pins.count = static_cast<uint32>(pins_.Size()) - node.pins.first;
     node.type = type;
-    return Result<void>::Success();
+    return pinTexts_.TryPushBack(Move(pins));
 }
 
 Result<void> AnimationGraphCompilation::OpenInputs(uint32 index) noexcept {

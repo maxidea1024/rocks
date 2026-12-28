@@ -24,7 +24,7 @@ constexpr usize LengthPrefixBytes = sizeof(uint64);
 constexpr usize MinFileBytes = MagicBytes + 3 * sizeof(uint32);
 // 항목 하나의 최소 byte다(문자열은 길이 칸만, 개수 칸은 0) — 개수 칸을 남은 byte로 묶는다.
 constexpr usize MinEntryBytes = 2 * ManifestGuidBytes + LengthPrefixBytes + DigestBytes +
-                                4 * sizeof(uint64) + 3 * DigestBytes + 3 * sizeof(uint32);
+                                4 * sizeof(uint64) + 4 * DigestBytes + 3 * sizeof(uint32);
 // bundle 하나의 최소 byte다(이름 길이 칸 + 구성원 개수 칸).
 constexpr usize MinBundleBytes = LengthPrefixBytes + sizeof(uint32);
 constexpr usize DependencyBytes = ManifestGuidBytes + sizeof(uint32);
@@ -44,6 +44,8 @@ constexpr usize ArtifactHashChars = 16;
 // 비교 키·식별자 문자열 builder의 내장 용량이다. 키 길이는 경로 상한까지 다양하므로 작게 두고
 // allocator로 자라게 한다(할당 실패는 그 오류로 돌려준다).
 constexpr usize KeyInlineBytes = 8;
+// 전체 콘텐츠 해시에 넣는 것이나 차례를 바꾸면 올린다.
+constexpr uint32 ContentHashVersion = 1;
 // u16 엔진 버전 칸의 상한이다.
 constexpr uint32 MaxEngineVersionPart = 0xFFFF;
 
@@ -678,6 +680,7 @@ Result<void> CopyCookedManifestEntry(const CookedManifestEntry& from,
     out.optionalSidecarBytes = from.optionalSidecarBytes;
     out.optionalSidecarHash = from.optionalSidecarHash;
     out.cookKey = from.cookKey;
+    out.contentHash = from.contentHash;
     out.flags = from.flags;
     return Result<void>::Success();
 }
@@ -691,8 +694,8 @@ bool SameCookedManifestEntry(const CookedManifestEntry& left,
         !(left.sidecarHash == right.sidecarHash) ||
         left.optionalSidecarBytes != right.optionalSidecarBytes ||
         !(left.optionalSidecarHash == right.optionalSidecarHash) ||
-        !(left.cookKey == right.cookKey) || left.flags != right.flags ||
-        left.bundles.Size() != right.bundles.Size() ||
+        !(left.cookKey == right.cookKey) || !(left.contentHash == right.contentHash) ||
+        left.flags != right.flags || left.bundles.Size() != right.bundles.Size() ||
         left.dependencies.Size() != right.dependencies.Size()) {
         return false;
     }
@@ -723,12 +726,56 @@ bool SameCookedManifestEntry(const CookedManifestEntry& left,
 
 namespace {
 
+void HashInteger(ContentHasher& hasher, uint64 value) noexcept {
+    uint8 bytes[sizeof(value)];
+    StoreLittleEndian<uint64>(bytes, value);
+    hasher.Update(Span<const uint8>(bytes));
+}
+
+// 항목의 해시를 옮기지 않은 길이 있으면 여기서 드러난다. 0인 머리는 해시를 구하지 않은
+// 매니페스트다.
+Result<void> ValidateContentHash(const CookedManifest& manifest,
+                                 AssetDiagnostic* failure) noexcept {
+    bool valid = manifest.contentHash == ComputeCookedContentHash(manifest);
+    if (manifest.contentHash == ContentHash{}) {
+        valid = true;
+        for (const CookedManifestEntry& entry : manifest.entries) {
+            valid = valid && entry.contentHash == ContentHash{};
+        }
+    }
+
+    return valid ? Result<void>::Success()
+                 : ManifestCorrupt<void>(failure, Field::TotalContentHash, CookedManifestNoEntry);
+}
+
 // 모델 규칙 판정이다: 위반은 CorruptPackage / CorruptData(읽기 — 파싱한 모델의 손상). 공개
 // ValidateCookedManifest·쓰기는 호출자가 넘긴 모델이라 InvalidArgument로 바꾼다(AssetSystem 19장).
 Result<void> ValidateManifestModel(const CookedManifest& manifest, Allocator& scratch,
                                    AssetDiagnostic* failure) noexcept;
 
 } // namespace
+
+ContentHash ComputeCookedContentHash(const CookedManifest& manifest) noexcept {
+    uint64 count = 0;
+    for (const CookedManifestEntry& entry : manifest.entries) {
+        count += entry.contentHash == ContentHash{} ? 0 : 1;
+    }
+
+    ContentHasher hasher;
+    HashInteger(hasher, ContentHashVersion);
+    HashInteger(hasher, count);
+    for (const CookedManifestEntry& entry : manifest.entries) {
+        if (entry.contentHash == ContentHash{}) {
+            continue;
+        }
+
+        HashInteger(hasher, entry.asset.value.high);
+        HashInteger(hasher, entry.asset.value.low);
+        hasher.Update(Span<const uint8>(entry.contentHash.bytes));
+    }
+
+    return hasher.Finish();
+}
 
 Result<void> ValidateCookedManifest(const CookedManifest& manifest, Allocator& scratch,
                                     AssetDiagnostic* failure) noexcept {
@@ -842,7 +889,11 @@ Result<void> ValidateManifestModel(const CookedManifest& manifest, Allocator& sc
         return variants;
     }
 
-    return ValidateTexts(manifest, failure);
+    if (auto texts = ValidateTexts(manifest, failure); !texts) {
+        return texts;
+    }
+
+    return ValidateContentHash(manifest, failure);
 }
 
 } // namespace
@@ -904,6 +955,7 @@ Result<void> WriteCookedManifestWithLimit(Allocator& allocator, const CookedMani
     step(writer.WriteRaw(Span<const uint8>(manifest.profileSettings.bytes, DigestBytes)));
     step(writer.WriteRaw(Span<const uint8>(manifest.cookSettings.bytes, DigestBytes)));
     step(writer.WriteRaw(Span<const uint8>(manifest.engineContentSettings.bytes, DigestBytes)));
+    step(writer.WriteRaw(Span<const uint8>(manifest.contentHash.bytes, DigestBytes)));
     step(writer.WriteU32(manifest.shaderSettings));
     step(writer.WriteU32(manifest.cookerVersion));
     step(writer.WriteU32(manifest.cookedBy.majorVersion));
@@ -932,6 +984,7 @@ Result<void> WriteCookedManifestWithLimit(Allocator& allocator, const CookedMani
         step(writer.WriteU64(entry.optionalSidecarBytes));
         step(writer.WriteRaw(Span<const uint8>(entry.optionalSidecarHash.bytes, DigestBytes)));
         step(writer.WriteRaw(Span<const uint8>(entry.cookKey.bytes, DigestBytes)));
+        step(writer.WriteRaw(Span<const uint8>(entry.contentHash.bytes, DigestBytes)));
         step(writer.WriteU32(entry.flags));
         step(writer.WriteU32(static_cast<uint32>(entry.bundles.Size())));
         for (const CookedManifestBundle& bundle : entry.bundles) {
@@ -1069,6 +1122,10 @@ Result<CookedManifest> ReadCookedManifest(Allocator& allocator, Span<const uint8
 
     if (!readDigest(manifest.engineContentSettings)) {
         return ManifestCorrupt<Out>(failure, Field::EngineContentSettings, CookedManifestNoEntry);
+    }
+
+    if (!readDigest(manifest.contentHash)) {
+        return ManifestCorrupt<Out>(failure, Field::TotalContentHash, CookedManifestNoEntry);
     }
 
     auto shaderSettings = in.ReadU32();
@@ -1215,6 +1272,10 @@ Result<CookedManifest> ReadCookedManifest(Allocator& allocator, Span<const uint8
 
         if (!readDigest(entry.cookKey)) {
             return ManifestCorrupt<Out>(failure, Field::CookKey, index, entry.asset);
+        }
+
+        if (!readDigest(entry.contentHash)) {
+            return ManifestCorrupt<Out>(failure, Field::EntryContentHash, index, entry.asset);
         }
 
         auto flags = in.ReadU32();

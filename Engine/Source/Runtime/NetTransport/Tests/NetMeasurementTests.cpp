@@ -68,6 +68,44 @@ TEST(NetRtt_LossDelayFollowsThePeerTick) {
     CHECK(rtt.LossDelayNs(25 * Ms) == before);
 }
 
+TEST(NetRtt_LossDelayCoversSlowConfirmations) {
+    constexpr uint64 Ms = 1'000'000;
+    NetRttEstimator rtt;
+    for (uint64 index = 0; index < 300; ++index) {
+        rtt.AddSample(Second, Second + 20 * Ms, 0);
+    }
+
+    const uint64 before = rtt.LossDelayNs(25 * Ms);
+    rtt.AddConfirmation(30 * Ms, 1000 * Ms); // 이미 기다리는 시간 안이다
+    CHECK(rtt.LossDelayNs(25 * Ms) == before);
+    rtt.AddConfirmation(200 * Ms, 1100 * Ms);
+    CHECK(rtt.LossDelayNs(25 * Ms) == 250 * Ms);
+    // 끊겼다 이어진 회선의 늦은 ACK가 시한을 끝없이 늘리지 않는다.
+    rtt.AddConfirmation(9000 * Ms, 1200 * Ms);
+    CHECK(rtt.LossDelayNs(25 * Ms) < 1300 * Ms);
+    // 늦은 것이 더 없으면 잊는다.
+    rtt.AddConfirmation(0, 12'000 * Ms);
+    CHECK(rtt.LossDelayNs(25 * Ms) > 1000 * Ms);
+    rtt.AddConfirmation(0, 23'000 * Ms);
+    CHECK(rtt.LossDelayNs(25 * Ms) == before);
+}
+
+TEST(NetRtt_LossDelayGrowsWhenPacketsAreForgotten) {
+    NetRttEstimator rtt;
+    rtt.AddSample(Second, Second + 20 * Millisecond, 0);
+    uint64 last = rtt.LossDelayNs(0);
+    // 몇 번이면 어떤 왕복 시간이든 넘는다. 끝없이 늘지는 않는다.
+    for (uint32 count = 0; count < 12; ++count) {
+        rtt.AddForgottenArrival(2 * Second);
+        CHECK(rtt.LossDelayNs(0) >= last);
+        last = rtt.LossDelayNs(0);
+    }
+
+    CHECK((last >= 10 * Second && last < 13 * Second));
+    rtt.Reset();
+    CHECK(rtt.LossDelayNs(0) < Second);
+}
+
 TEST(NetRtt_LossDelayHasAFloor) {
     NetRttEstimator rtt;
     for (uint64 index = 0; index < 300; ++index) {

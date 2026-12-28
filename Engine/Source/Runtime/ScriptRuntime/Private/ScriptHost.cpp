@@ -9,6 +9,7 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Object/ConstructionContext.h>
+#include <Object/EditorScriptScope.h>
 #include <Object/FunctionCall.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRegistryOptions.h>
@@ -422,6 +423,21 @@ constexpr ErrorCase ScriptErrorCodes[] = {
     {ErrorCode::Busy, sparks::VmScriptError::Busy},
     {ErrorCode::DependencyFailed, sparks::VmScriptError::Failed},
 };
+
+// Sparks `Result`의 코드(0은 성공)를 엔진 오류로 옮긴다. 대응이 없는 코드는 CorruptData다.
+Result<ErrorCode> ErrorOfResultCode(uint64 code) noexcept {
+    if (code == 0) {
+        return Result<ErrorCode>::Success(ErrorCode::None);
+    }
+
+    for (const ErrorCase& entry : ScriptErrorCodes) {
+        if (sparks::VmErrorResultCode(entry.script) == code) {
+            return Result<ErrorCode>::Success(entry.code);
+        }
+    }
+
+    return Result<ErrorCode>::Failure(ErrorCode::CorruptData);
+}
 
 // 값 형식이 수학 미러면 그 테이블 항목이다(12절 EI2f4).
 const script_math::MathMirror* MirrorOf(const ValueType& type) noexcept {
@@ -2364,6 +2380,16 @@ Result<void> ScriptHost::PlanShape(const FunctionSchema& function, const Runtime
     return Out::Success();
 }
 
+Result<ErrorCode> ScriptHost::VoidOutcome(const sparks::VmSyncResult& synced) noexcept {
+    if (synced.slots == 0) {
+        return Result<ErrorCode>::Success(ErrorCode::None);
+    }
+
+    return synced.slots == 1 && synced.bank == ScalarBank
+               ? ErrorOfResultCode(synced.values[0])
+               : Result<ErrorCode>::Failure(ErrorCode::CorruptData);
+}
+
 Result<void> ScriptHost::WriteOverrideResult(const ScriptOverridePlan& plan,
                                              const sparks::VmSyncResult& synced,
                                              void* frame) noexcept {
@@ -2411,18 +2437,16 @@ Result<void> ScriptHost::WriteOverrideResult(const ScriptOverridePlan& plan,
         }
 
         auto* error = reinterpret_cast<ErrorCode*>(bytes + plan.functionOps->errorOffset);
-        if (code != 0) {
-            for (const ErrorCase& entry : ScriptErrorCodes) {
-                if (sparks::VmErrorResultCode(entry.script) == code) {
-                    *error = entry.code;
-                    return Out::Success();
-                }
-            }
-
-            return Out::Failure(ErrorCode::CorruptData);
+        auto converted = ErrorOfResultCode(code);
+        if (!converted) {
+            return Out::Failure(converted.Error());
         }
 
-        *error = ErrorCode::None;
+        *error = converted.Value();
+        if (code != 0) {
+            return Out::Success();
+        }
+
         if (result.kind == ValueKind::Opaque) {
             return slots.IsEmpty() ? Out::Success() : Out::Failure(ErrorCode::CorruptData);
         }
@@ -2743,6 +2767,11 @@ sparks::VmFaultKind ScriptHost::SetField(sparks::VmHostCall& call, uint64 object
         return sparks::VmFaultKind::None;
     }
 
+    if (const sparks::VmFaultKind refused = NoteEditorWrite(handle);
+        refused != sparks::VmFaultKind::None) {
+        return refused;
+    }
+
     if (binding.computed) {
         return SetComputedField(call, binding, handle);
     }
@@ -2934,7 +2963,9 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
     // host 언어 함수(22절 a-D3)·host 정의 엔진 함수(25장 29.18절 b-D6)는 공급자 함수로 간다.
     if (call.Binding() < bindings_.Size() && bindings_[call.Binding()].language != nullptr) {
         const Binding& language = bindings_[call.Binding()];
-        return language.language(language.provider, language.providerValue, call);
+        const sparks::VmFaultKind fault =
+            language.language(language.provider, language.providerValue, call);
+        return fault != sparks::VmFaultKind::None ? fault : EditorRefusal();
     }
 
     ObserveScope observe(*this, call);
@@ -2988,6 +3019,15 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
         }
     }
 
+    // 편집 호출: 값을 바꿀 수 있는 함수의 대상을 부르기 전에 알린다. 함수가 바꾸는 다른 객체는
+    // Registry가 빌려줄 때 알린다(55장 13b-D6).
+    if (!HasFunctionFlag(schema.flags, FunctionFlags::Const) && !self.IsNull()) {
+        if (const sparks::VmFaultKind refused = NoteEditorWrite(self);
+            refused != sparks::VmFaultKind::None) {
+            return refused;
+        }
+    }
+
     // 엔진이 요청 때 거부한 요청(레벨 스크립트 파괴 — LevelScript LD16)은 World 대신 위치마다 한
     // 번 알린다(42장 34.3절 ls3-D2·D3). 오류 값은 그대로 엔진 함수의 결과다.
     RefusedRequestCapture capture;
@@ -3000,7 +3040,30 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
         return invoked;
     }
 
+    if (const sparks::VmFaultKind refused = EditorRefusal(); refused != sparks::VmFaultKind::None) {
+        return refused;
+    }
+
     return WriteFunctionResult(call, binding, invocation);
+}
+
+sparks::VmFaultKind ScriptHost::NoteEditorWrite(ObjectHandle object) noexcept {
+    if (registry_ == nullptr || !registry_->ObservesEditorWrites()) {
+        return sparks::VmFaultKind::None;
+    }
+
+    return EditorScriptScope::NoteWrite(*registry_, object) ? sparks::VmFaultKind::None
+                                                            : sparks::VmFaultKind::EditRefused;
+}
+
+sparks::VmFaultKind ScriptHost::EditorRefusal() const noexcept {
+    return registry_ != nullptr && EditorScriptScope::Failure(*registry_) != ErrorCode::None
+               ? sparks::VmFaultKind::EditRefused
+               : sparks::VmFaultKind::None;
+}
+
+sparks::VmFaultKind ScriptHost::OnFieldWriting(uint64 handle) noexcept {
+    return NoteEditorWrite(FromVm(handle));
 }
 
 void ScriptHost::NoteRefused(sparks::VmHostCall& call, StringView function, ObjectHandle target,
@@ -3050,6 +3113,13 @@ void ScriptHost::OnFault(const sparks::VmFault& fault, uint64 instance) noexcept
         Log::Error(LogSparks,
                    "Sparks code cannot wait or use Launch in an edited world, where game time "
                    "does not advance (the fault below)");
+    }
+
+    if (fault.kind == sparks::VmFaultKind::EditRefused && registry_ != nullptr) {
+        Log::Error(LogSparks,
+                   "Sparks code run by an editor button tried a change that undo cannot restore "
+                   "({Error}, the fault below)",
+                   ErrorCodeName(EditorScriptScope::Failure(*registry_)));
     }
 
     if (instance == 0) {
@@ -3598,9 +3668,14 @@ sparks::VmFaultKind ScriptHost::SetComputedField(sparks::VmHostCall& call, const
         *allocator_, FunctionHandle(Move(owner.Value()), *binding.setter, *binding.setterOps));
     WindowCursor cursor;
     const sparks::VmFaultKind invoked = InvokeFromWindow(call, binding, invocation, object, cursor);
-    if (invoked != sparks::VmFaultKind::None || call.Error() != ErrorCode::None ||
-        !HasFunctionFlag(binding.setter->flags, FunctionFlags::ReturnsResult)) {
+    if (invoked != sparks::VmFaultKind::None || call.Error() != ErrorCode::None) {
         return invoked;
+    }
+
+    if (const sparks::VmFaultKind refused = EditorRefusal();
+        refused != sparks::VmFaultKind::None ||
+        !HasFunctionFlag(binding.setter->flags, FunctionFlags::ReturnsResult)) {
+        return refused;
     }
 
     // setter의 실패는 EI2f1과 같이 나눈다: 메모리 고갈은 실행 실패, 문맥·스레드·종료는 계약 위반,

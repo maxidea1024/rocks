@@ -21,7 +21,7 @@ inline constexpr uint32 BakeSurfaceFillLayers = 4;
 // FilledBakeTexelOwner로 바뀐다(grid의 평가 목록은 더 쓰지 않는다). channels는 한 변이 grid.side인
 // 채널만 채운다. 노멀 평균은 정규화하지 않는다. 결정적 부동소수 환경을 안에서 연다.
 // 오류: 할당 실패.
-Result<void> FillBakeSurfaceNeighbors(Allocator& allocator, BakeSurfaceGrid& grid,
-                                      BakeSurfaceChannels& channels) noexcept;
+ROCKS_IGNIS_API Result<void> FillBakeSurfaceNeighbors(Allocator& allocator, BakeSurfaceGrid& grid,
+                                                      BakeSurfaceChannels& channels) noexcept;
 
 } // namespace rocks::bake_surface

@@ -184,6 +184,17 @@ struct RenderLightmapAtlasId {
     bool operator==(const RenderLightmapAtlasId&) const noexcept = default;
 };
 
+// 볼륨 라이트맵 id다(장면의 볼륨 라이트맵 테이블 — 30.6.10절 RS7e4).
+struct RenderVolumeLightmapId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderVolumeLightmapId&) const noexcept = default;
+};
+
 // view id다(ViewHistory 키 — 장면 id와 함께).
 struct ViewId {
     SlotHandle slot;

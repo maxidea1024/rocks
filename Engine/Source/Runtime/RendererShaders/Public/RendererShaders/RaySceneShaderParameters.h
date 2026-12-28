@@ -158,7 +158,7 @@ struct alignas(16) RayShadowTraceParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
-    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
     GraphTextureUavParameter<
         shader::ShaderRWTexture2DArray<shader::ShaderFloat2, shader::ShaderImageRg16f>>

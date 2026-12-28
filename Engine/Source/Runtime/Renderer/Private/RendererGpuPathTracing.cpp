@@ -10,6 +10,7 @@
 #include <Renderer/SceneGpuFrame.h>
 
 #include "OwnedBuffer.h"
+#include "RendererGpuPathTracingClouds.h"
 #include "RendererGpuRayDecals.h"
 #include "RendererGpuRayHit.h"
 
@@ -24,6 +25,7 @@ constexpr char PathTracingImageLabel[] = "Path tracing image";
 struct KeptPathTracingBuffers {
     RenderHandle medium;
     RenderHandle skyTable;
+    RenderHandle cloudMap;
 };
 
 // 이력의 버퍼를 읽는다. 없으면 null이다.
@@ -54,6 +56,7 @@ struct PathTracingImage {
     GraphTexture* texture;
     RenderHandle* handle;
     const char* name;
+    uint32 mips = 1;
 };
 
 // 이번 그림을 다음 프레임에 넘긴다.
@@ -95,6 +98,12 @@ Result<void> RecordPathTracing(const SceneGpuFrame& frame, ViewId view,
         error = table ? ErrorCode::None : table.Error();
     }
 
+    if (error == ErrorCode::None) {
+        auto map = KeepBuffer(frame.graph, kept.cloudMap, traced.cloudMap, made.cloudMap);
+        history.cloudMap = map ? map.Value() : RenderHandle{};
+        error = map ? ErrorCode::None : map.Error();
+    }
+
     auto recorded = error == ErrorCode::None ? list.Record(history, frame.retired)
                                              : Result<void>::Failure(error);
     if (!recorded) {
@@ -104,18 +113,20 @@ Result<void> RecordPathTracing(const SceneGpuFrame& frame, ViewId view,
 
         HandBackResource(made.medium, frame.retired, PathTracingImageLabel);
         HandBackResource(made.skyTable, frame.retired, PathTracingImageLabel);
+        HandBackResource(made.cloudMap, frame.retired, PathTracingImageLabel);
     }
 
     return recorded;
 }
 
-// 이력의 그림과 버퍼를 이번 그래프로 가져온다.
-Result<void> ImportPathTracing(RenderGraph& graph, PathTracingHistory& history,
+// 이력의 그림과 버퍼를 이번 그래프로 가져온다. renderSize는 이력을 만든 그림의 크기다.
+Result<void> ImportPathTracing(RenderGraph& graph, PathTracingHistory& history, IntVec2 renderSize,
                                PathTracingTargets& image) noexcept {
     const PathTracingImage images[] = {
         {&image.color, &history.color, "PathTracingPreviousColor"},
         {&image.background, &history.background, "PathTracingPreviousBackground"},
-        {&image.stats, &history.stats, "PathTracingPreviousStats"},
+        {&image.stats, &history.stats, "PathTracingPreviousStats",
+         PathTracingStatsMips(renderSize)},
         {&image.albedo, &history.albedo, "PathTracingPreviousAlbedo"},
         {&image.normal, &history.normal, "PathTracingPreviousNormal"}};
     for (const PathTracingImage& previous : images) {
@@ -123,7 +134,9 @@ Result<void> ImportPathTracing(RenderGraph& graph, PathTracingHistory& history,
             continue;
         }
 
-        auto imported = graph.ImportTexture(*previous.handle, previous.name);
+        GraphImportOptions options;
+        options.mipLevels = previous.mips;
+        auto imported = graph.ImportTexture(*previous.handle, previous.name, options);
         if (!imported) {
             return Result<void>::Failure(imported.Error());
         }
@@ -133,24 +146,72 @@ Result<void> ImportPathTracing(RenderGraph& graph, PathTracingHistory& history,
 
     auto medium = ImportKeptBuffer(graph, history.medium, "PathTracingPreviousMedium");
     auto skyTable = ImportKeptBuffer(graph, history.skyTable, "PathTracingPreviousSkyTable");
-    if (!medium || !skyTable) {
-        return Result<void>::Failure(!medium ? medium.Error() : skyTable.Error());
+    auto cloudMap = ImportKeptBuffer(graph, history.cloudMap, "PathTracingPreviousCloudMap");
+    if (!medium || !skyTable || !cloudMap) {
+        return Result<void>::Failure(!medium     ? medium.Error()
+                                     : !skyTable ? skyTable.Error()
+                                                 : cloudMap.Error());
     }
 
     image.medium = medium.Value();
     image.skyTable = skyTable.Value();
+    image.cloudMap = cloudMap.Value();
     image.skyLevels = history.skyLevels;
     return Result<void>::Success();
 }
 
 } // namespace
 
-Result<PathTracingFrame> RendererGpu::PathTracingFrameOf(const SceneGpuFrame& frame,
-                                                         const SceneBuffers& buffers,
-                                                         RenderSceneId scene,
-                                                         const RenderViewResult& view,
-                                                         const RayHitContext& context,
-                                                         const RaySceneBinding& rays) noexcept {
+uint64
+RendererGpu::PathTracingVoxelGridContents(graphics::Device& device,
+                                          const HeterogeneousVolumeVoxelGrid& grid) noexcept {
+    uint64 contents = HeterogeneousVolumeVoxelGridContents(grid);
+    for (const HeterogeneousVolumeViewItem& item : grid.volumes) {
+        const MaterialGpu* const material = PrepareMaterial(device, item.material);
+        const bool ready = material != nullptr && material->hasHeterogeneousVolume &&
+                           material->hasHeterogeneousVolumeGridRasterize;
+        contents = HashCombine(contents, ready ? 1u : 0u);
+    }
+
+    return contents;
+}
+
+Result<void> RendererGpu::AddPathTracingVoxelGrid(const SceneGpuFrame& frame,
+                                                  const RenderViewResult& view,
+                                                  const RayHitContext& context,
+                                                  PathTracingInputs& inputs) noexcept {
+    inputs.volumes.heterogeneous = false;
+    if (view.pathTracingGrid.IsEmpty() || systemTextures_.blueNoise.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto blueNoise = ImportTextureOnce(frame.device, frame.handles, frame.graph,
+                                       context.importedTextures, systemTextures_.blueNoise);
+    if (!blueNoise) {
+        return Result<void>::Failure(blueNoise.Error());
+    }
+
+    // 프레임 번호를 쓰지 않는다. 같은 장면은 같은 그림이다.
+    HeterogeneousVolumeVoxelGridResources grid;
+    if (auto built = AddHeterogeneousVolumeVoxelGridPasses(
+            frame.device, frame.handles, frame.graph, frame.cache, context.importedTextures, view,
+            context.parameters, *inputs.bindings, blueNoise.Value(), view.pathTracingGrid,
+            inputs.sample, grid);
+        !built) {
+        return built;
+    }
+
+    inputs.volumes.heterogeneous = !grid.top.IsNull();
+    inputs.grid = PathTracingVoxelGrid{grid.top,        grid.indirection, grid.majorant,
+                                       grid.extinction, grid.scattering,  grid.emission};
+    return Result<void>::Success();
+}
+
+Result<PathTracingFrame>
+RendererGpu::PathTracingFrameOf(const SceneGpuFrame& frame, const SceneBuffers& buffers,
+                                RenderSceneId scene, const RenderViewResult& view,
+                                const RayHitContext& context, const RaySceneBinding& rays,
+                                const PathTracingClouds* clouds) noexcept {
     RayHitPasses surfaces(*this, scene, context);
     auto readiness = surfaces.Contents(frame, view.view.id);
     if (!readiness) {
@@ -166,9 +227,19 @@ Result<PathTracingFrame> RendererGpu::PathTracingFrameOf(const SceneGpuFrame& fr
     state.renderSize = view.view.renderSize;
     state.settings = PathTracingSettingsOf(view.view.post, renderer_->PathTracing());
     state.settings.lens = PathTracingLensOf(view.view);
+    bool volumeHoldout = false;
+    for (const HeterogeneousVolumeViewItem& volume : view.pathTracingGrid.volumes) {
+        volumeHoldout = volumeHoldout || volume.desc.holdout;
+    }
+
+    state.settings.holdout = PathTracingHoldoutOf(view.constants.viewFlags, volumeHoldout);
     const uint64 surfaceContents = HashCombine(readiness.Value(), context.decals->Contents());
-    state.contents =
-        HashCombine(HashCombine(rays.contents, surfaceContents), buffers.skyCaptureSerial);
+    const uint64 cloudContents = clouds != nullptr ? HashCombine(clouds->Contents(), 1u) : 0u;
+    const uint64 volumeContents =
+        HashCombine(HashCombine(PathTracingVoxelGridContents(frame.device, view.pathTracingGrid),
+                                cloudContents),
+                    buffers.skyCaptureSerial);
+    state.contents = HashCombine(HashCombine(rays.contents, surfaceContents), volumeContents);
     state.cut = view.historyReset;
     return Result<PathTracingFrame>::Success(state);
 }
@@ -240,7 +311,14 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
         return planned;
     }
 
-    auto state = PathTracingFrameOf(frame, buffers, scene, view, context, *rays);
+    PathTracingClouds clouds(*this, view, context);
+    auto cloudsReady = clouds.Prepare(frame);
+    if (!cloudsReady) {
+        return Result<void>::Failure(cloudsReady.Error());
+    }
+
+    auto state = PathTracingFrameOf(frame, buffers, scene, view, context, *rays,
+                                    cloudsReady.Value() ? &clouds : nullptr);
     if (!state) {
         return Result<void>::Failure(state.Error());
     }
@@ -257,6 +335,8 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
     inputs.skyCubeSize = renderer_->SkyLight().present ? buffers.skyCubeSize : 0u;
     inputs.skyVolumetricScattering = renderer_->SkyLight().desc.volumetricScatteringIntensity;
     inputs.volumes = view.pathTracingVolumes;
+    inputs.volumes.clouds = cloudsReady.Value();
+    inputs.clouds = cloudsReady.Value() ? &clouds : nullptr;
     if (PathTracingNeedsGlassEnergy(inputs.settings, inputs.scene)) {
         if (pathTracingGlassEnergy_.IsEmpty()) {
             if (auto sized = pathTracingGlassEnergy_.TryResize(PathGlassEnergyTexels); !sized) {
@@ -274,8 +354,9 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
     KeptPathTracingBuffers kept;
     if (inputs.sample != 0) {
         // 표본이 있었다면 이력도 있다.
-        kept = KeptPathTracingBuffers{history->medium, history->skyTable};
-        if (auto imported = ImportPathTracing(frame.graph, *history, image); !imported) {
+        kept = KeptPathTracingBuffers{history->medium, history->skyTable, history->cloudMap};
+        if (auto imported = ImportPathTracing(frame.graph, *history, inputs.renderSize, image);
+            !imported) {
             return imported;
         }
     }
@@ -292,6 +373,11 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
         inputs.historyMedium = image.medium;
         inputs.historySkyTable = image.skyTable;
         inputs.historySkyLevels = image.skyLevels;
+        inputs.historyCloudMap = image.cloudMap;
+        if (auto grid = AddPathTracingVoxelGrid(frame, view, context, inputs); !grid) {
+            return grid;
+        }
+
         auto traced = AddPathTracingPasses(frame, pathTracing_, inputs);
         if (!traced) {
             return Result<void>::Failure(traced.Error());

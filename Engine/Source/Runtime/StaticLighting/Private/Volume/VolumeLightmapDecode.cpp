@@ -32,9 +32,12 @@ constexpr float VolumeUnormMaximum = 255.0f;
 constexpr float VolumeSignedUnpackScale = 2.0f;
 constexpr float VolumeSignedUnpackOffset = -1.0f;
 
-float VolumeSignedUnpack(uint8 value) noexcept {
-    return static_cast<float>(value) / VolumeUnormMaximum * VolumeSignedUnpackScale +
-           VolumeSignedUnpackOffset;
+float VolumeUnorm(uint8 value) noexcept {
+    return static_cast<float>(value) / VolumeUnormMaximum;
+}
+
+float VolumeSignedUnpack(float value) noexcept {
+    return value * VolumeSignedUnpackScale + VolumeSignedUnpackOffset;
 }
 
 float VolumeColorChannel(const Vec3& color, uint32 channel) noexcept {
@@ -92,15 +95,31 @@ float VolumeLightmapShDenormalizationScale(uint32 coefficient) noexcept {
 }
 
 VolumeLightmapSample DecodeVolumeLightmapTexel(const VolumeLightmapTexel& texel) noexcept {
+    VolumeLightmapFilteredTexel filtered;
+    filtered.ambient = texel.ambient.ToVector();
+    for (uint32 layer = 0; layer < VolumeLightmapShLayerCount; ++layer) {
+        const Color& color = texel.shCoefficients[layer];
+        filtered.shCoefficients[layer] = Vec4(VolumeUnorm(color.r), VolumeUnorm(color.g),
+                                              VolumeUnorm(color.b), VolumeUnorm(color.a));
+    }
+
+    filtered.skyBentNormal =
+        Vec3(VolumeUnorm(texel.skyBentNormal.r), VolumeUnorm(texel.skyBentNormal.g),
+             VolumeUnorm(texel.skyBentNormal.b));
+    filtered.directionalLightShadowing = VolumeUnorm(texel.directionalLightShadowing);
+    return DecodeVolumeLightmapTexel(filtered);
+}
+
+VolumeLightmapSample DecodeVolumeLightmapTexel(const VolumeLightmapFilteredTexel& texel) noexcept {
     VolumeLightmapSample sample;
-    const Vec3 ambient = texel.ambient.ToVector();
+    const Vec3& ambient = texel.ambient;
     sample.shCoefficients[0] = ambient;
     for (uint32 channel = 0; channel < VolumeShColorChannels; ++channel) {
         const float channelAmbient = VolumeColorChannel(ambient, channel);
         for (uint32 layerIndex = 0; layerIndex < VolumeShLayersPerChannel; ++layerIndex) {
-            const Color& layer =
+            const Vec4& layer =
                 texel.shCoefficients[channel * VolumeShLayersPerChannel + layerIndex];
-            const uint8 values[VolumeShCoefficientsPerLayer] = {layer.r, layer.g, layer.b, layer.a};
+            const float values[VolumeShCoefficientsPerLayer] = {layer.x, layer.y, layer.z, layer.w};
             for (uint32 component = 0; component < VolumeShCoefficientsPerLayer; ++component) {
                 const uint32 coefficient =
                     1 + layerIndex * VolumeShCoefficientsPerLayer + component;
@@ -112,10 +131,9 @@ VolumeLightmapSample DecodeVolumeLightmapTexel(const VolumeLightmapTexel& texel)
     }
 
     sample.skyBentNormal =
-        Vec3(VolumeSignedUnpack(texel.skyBentNormal.r), VolumeSignedUnpack(texel.skyBentNormal.g),
-             VolumeSignedUnpack(texel.skyBentNormal.b));
-    sample.directionalLightShadowing =
-        static_cast<float>(texel.directionalLightShadowing) / VolumeUnormMaximum;
+        Vec3(VolumeSignedUnpack(texel.skyBentNormal.x), VolumeSignedUnpack(texel.skyBentNormal.y),
+             VolumeSignedUnpack(texel.skyBentNormal.z));
+    sample.directionalLightShadowing = texel.directionalLightShadowing;
     return sample;
 }
 

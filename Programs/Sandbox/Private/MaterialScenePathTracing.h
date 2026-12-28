@@ -16,8 +16,10 @@
 // MaterialScenePathSky.h, 빛의 몫은 MaterialScenePathParts.h, 렌즈는 MaterialScenePathLens.h, 적응
 // 표본은 MaterialScenePathAdaptive.h, 잡음 제거는 MaterialScenePathDenoiser.h, 셰이딩 모델은
 // MaterialScenePathModels.h, 표면 아래의 산란은 MaterialScenePathScatter.h, 거친 면의 에너지는
-// MaterialScenePathEnergy.h, 안개와 대기는 MaterialScenePathVolume.h에 있다. 광선을 추적하고 히트의
-// 머티리얼을 평가하는 장치에서만 돈다.
+// MaterialScenePathEnergy.h, 안개와 대기, 구름은 MaterialScenePathVolume.h, 안개 속의
+// 국소 광원과 볼륨 조명을 받는 판은 MaterialScenePathVolumeLit.h, 연기는 MaterialScenePathSmoke.h,
+// holdout은 MaterialScenePathHoldout.h에 있다. 광선을 추적하고 히트의 머티리얼을 평가하는
+// 장치에서만 돈다.
 //
 // 내용마다 첫 표본, 여덟째 표본까지, 목표 수까지 쌓은 그림, 다 쌓은 뒤의 그림, 다시 시작한 첫
 // 표본을 읽는다. 난수가 프레임 번호를 쓰지 않으므로 첫 표본 둘과 다 쌓은 그림 둘은 byte까지 같아야
@@ -82,6 +84,19 @@ enum class PathTracingSceneContent : rocks::uint8 {
     MarchedFog,
     // 대기를 올려다본다. 해 하나는 보이고, 하나는 카메라 뒤에서 판을 비춘다.
     Atmosphere,
+    // Atmosphere에 얇은 구름 층을 더한다. 구름이 판에 그림자를 드리운다.
+    Clouds,
+    // 안개 속의 점광원과 스폿이다(MaterialScenePathVolumeLit.h). 뒤의 것은 광선 위에서 광원을
+    // 고르지 않는다.
+    FogLights,
+    FogLightsUnsampled,
+    // 볼륨 조명을 받는 반투명 판 둘이다.
+    VolumeLitPlates,
+    // 바닥 위에 뜬 연기다. 이질 볼륨의 셰이더가 있는 형식에서만 그린다.
+    Smoke,
+    // holdout인 물체와 판, 안개다(MaterialScenePathHoldout.h). 출력 알파도 본다.
+    Holdout,
+    HeldFog,
     Count
 };
 
@@ -110,7 +125,8 @@ struct PathTracingSceneStep {
 // 여러 겹 표면의 설정으로 쿠킹한 콘텐츠의 내용인가다.
 bool PathTracingSceneIsLayered(PathTracingSceneContent content) noexcept;
 rocks::uint32 PathTracingSceneFrames(PathTracingSceneContent content) noexcept;
-PathTracingSceneStep PathTracingSceneStepOf(rocks::uint32 frame) noexcept;
+PathTracingSceneStep PathTracingSceneStepOf(PathTracingSceneContent content,
+                                            rocks::uint32 frame) noexcept;
 
 const char* PathTracingSceneName(PathTracingSceneContent content) noexcept;
 // 이 내용이 radia_test의 물체 object를 그리는가다. 반투명 내용은 자기 상자를 그린다.

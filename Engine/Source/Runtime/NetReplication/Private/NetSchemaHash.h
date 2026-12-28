@@ -8,4 +8,7 @@ namespace rocks::net {
 // 달라지는 것은 모두 넣고, 이름은 넣지 않는다.
 ContentHash HashNetSchema(const NetSchema& schema) noexcept;
 
+// 필드 하나의 정규 표현이다. 몇 번째 필드인지는 넣지 않는다.
+ContentHash HashNetSchemaField(const NetSchema& schema, usize field) noexcept;
+
 } // namespace rocks::net

@@ -56,7 +56,7 @@ struct PanelDesc {
 };
 
 // 패널 내용 함수에 넘기는 셸 재료 중 셸 수명 동안 같은 것이다(PanelContext의 shaper·assets·
-// assetEvents·types·kinds·levels·menus·commands·mainFrameCommands·tryout·notifications·
+// assetEvents·types·kinds·levels·worldView·menus·commands·mainFrameCommands·tryout·notifications·
 // assetBrowsing·saving·settings·modules·sourceCode·messageLogs·scenes·renderer — 22.4절 2, 24.5절
 // 세부 9, 25–27장, 31장 세부 11, 38장 세부 6, 36장 36.3절 16, 37장 STD191). 모두 등록부보다 오래
 // 산다.
@@ -67,11 +67,15 @@ struct PanelServices {
     TypeRegistry* types = nullptr;
     AssetKindRegistry* kinds = nullptr;
     EditorLevelSession* levels = nullptr;
+    EditorWorldView* worldView = nullptr;
     MenuRegistry* menus = nullptr;
     EditorCommands* commands = nullptr;
     SharedPtr<const ui::CommandList> mainFrameCommands{};
     const ShellTryoutState* tryout = nullptr;
     ShellLightingState* lighting = nullptr;
+    // 구운 조명을 보는 보기 모드의 자료를 만드는 셸이다(Docs/Design/Ignis 14.19.7절, 셸 수명). 없을
+    // 수 있다(시험).
+    ShellLightingViews* lightingViews = nullptr;
     EditorNotifications* notifications = nullptr;
     ShellAssetBrowsing* assetBrowsing = nullptr;
     ShellContentSaving* saving = nullptr;
@@ -140,6 +144,12 @@ public:
     // 떠 있는 창 일을 맡을 자리를 단다(null이면 뗀다 — 셸, 20.12절 5). host는 등록부보다 오래 산다.
     void SetWindowHost(PanelWindowHost* host) noexcept {
         windowHost_ = host;
+    }
+
+    // 주 독 영역에 패널을 열거나 앞으로 낼 때 먼저 부르는 함수다: 독 영역이 든 탭을 앞으로 낸다(셸
+    // — 43.4.4절 5). 떠 있는 창의 패널에는 부르지 않는다. 비우면 뗀다.
+    void SetAreaRevealer(Delegate<void()>&& revealer) noexcept {
+        areaRevealer_ = Move(revealer);
     }
 
     // 패널의 닫힌 자리를 정한다(기본 배치 선언 — UE ClosedTab, 20.12절 STD168): Open이 relativeTo
@@ -240,6 +250,7 @@ private:
     PanelLabelFactory makeLabel_;
     PanelServices services_;
     PanelWindowHost* windowHost_ = nullptr;
+    Delegate<void()> areaRevealer_;
     Array<UniquePtr<Entry>> entries_;
     // 독 영역에 spawner를 올린 id다(독 영역에는 등록 해제가 없어 빼지 않는다 — 같은 id를 다시
     // 등록하면 있는 spawner를 그대로 쓴다). spawner 중계가 이 문자열을 가리킨다.

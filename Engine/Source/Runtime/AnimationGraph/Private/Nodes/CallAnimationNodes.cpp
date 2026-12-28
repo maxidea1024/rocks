@@ -1,7 +1,5 @@
 #include "AnimationInputPoseSettings.h"
 #include "AnimationNodeNames.h"
-#include "AnimationPoseNodeTable.h"
-#include "AnimationPropertyFields.h"
 #include "BuiltInAnimationNodes.h"
 
 #include <AnimationGraph/AnimationCallSettings.h>
@@ -15,6 +13,8 @@
 #include <AnimationGraph/Nodes/AnimationInputPoseProperties.h>
 #include <AnimationGraph/Nodes/AnimationLayerProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationLayerProperties.h>
+#include <AnimationGraph/Nodes/AnimationPoseNodeTable.h>
+#include <AnimationGraph/Nodes/AnimationPropertyFields.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Meta/GeneratedType.h>

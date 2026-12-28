@@ -18,7 +18,10 @@
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <EnginePlume/EffectComponent.generated.h>
 #include <EnginePlume/EffectComponent.h>
+#include <EnginePlume/DebugDrawPort.generated.h>
+#include <EnginePlume/DebugDrawPort.h>
 #include <EnginePlume/EnginePlumeModule.h>
+#include <EnginePlume/EnginePlumePorts.h>
 #include <EnginePlume/PlumeWorldSubsystem.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PathTarget.h>
@@ -47,6 +50,7 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Debug/LineBatchSubsystem.h>
 #include <World/World.h>
 
 // PU5h3b2 쿠킹 → 로드 왕복 시험 틀이다(Docs/Design/Plume/08-Simulation/
@@ -108,6 +112,29 @@ inline constexpr uint64 LoadExportLow = 17;
 inline constexpr uint64 LoadExportWarmupLow = 18;
 inline constexpr int32 LoadExportWarmupTicks = 3;
 inline constexpr StringView LoadExportObjectName = "UserExport";
+
+// PU8g2 DebugDraw 끝에서 끝 시험(9.19.11절)의 패키지 id다: User.Draw(DebugDrawPort — 기본 객체는
+// 시스템 하위 객체), 이미터 갱신이 DrawLinePersistent를 부르고 프레임마다 LoadArraySpawnCount개를
+// 만든다.
+inline constexpr uint64 LoadDebugDrawLow = 19;
+inline constexpr StringView LoadDebugDrawObjectName = "UserDraw";
+
+// EnginePlume 포트(DebugDrawPort)를 PlumeTypeRegistry에 넣는다. 쿠킹 장면의 ScriptEnv보다 먼저
+// 만들어진다(기반 클래스 차례 — PortFixtureStart와 같은 틀).
+struct EnginePlumePortStart {
+    EnginePlumePortStart() noexcept {
+        Need(RegisterEnginePlumePorts().IsOk(), "Plume engine ports were not registered");
+    }
+};
+
+// EnginePlume 포트를 쓰는 쿠킹 장면이다(User DebugDrawPort 기본 객체를 만들 수 있게
+// World·EnginePlume 객체 타입도 등록한다).
+struct EnginePlumeCookScene : EnginePlumePortStart, PortCookScene {
+    EnginePlumeCookScene() noexcept {
+        ready = ready && RegisterWorldTypes(env.modules).IsOk() &&
+                RegisterEnginePlumeTypes(env.modules).IsOk();
+    }
+};
 
 class CookLoadActor final : public Actor {
     ROCKS_NATIVE_TYPE(CookLoadActor, Actor, 0x6c1e4a92d7b35f08ull, 0xb2f07d18e94a6c35ull)
@@ -280,6 +307,36 @@ inline Array<uint8> LoadCookedExportSystem(Allocator& allocator, uint64 low,
     return bytes;
 }
 
+// DebugDraw 시스템 패키지(id low) byte다(PU8g2 — 9.19.11절). User.Draw 기본 객체는 시스템 하위
+// DebugDrawPort(선 상한 없음)이다.
+inline Array<uint8> LoadCookedDebugDrawSystem(Allocator& allocator, uint64 low) noexcept {
+    EnginePlumeCookScene scene;
+    Need(scene.ready, "debug draw cook scene did not start");
+    SystemCookShape shape;
+    shape.systemLow = low;
+    shape.callScript = false;
+    shape.userDebugDraw = true;
+    shape.spawnCount = LoadArraySpawnCount;
+    scene.Build(shape);
+    const ObjectHandle port = scene.NewInner<DebugDrawPort>(scene.system, LoadDebugDrawObjectName);
+    scene.WithOwner<PlumeSystem>(scene.system, [&](PlumeSystem& value) noexcept {
+        const ObjectHandle targets[1] = {port};
+        return scene.Objects()
+            .AssignReferences(scene.Access(), scene.system, value.userParameterObjects,
+                              Span<const ObjectHandle>(targets))
+            .IsOk();
+    });
+    const PackageWriteOptions cooked = CookedOptions();
+    scene.profileSettings = cooked.profileSettings;
+    scene.cookerVersion = cooked.cookerVersion;
+    SystemCookOut out(scene.env.allocator);
+    SystemCookOpener opener;
+    Need(static_cast<bool>(scene.Cook(out, &opener)), "debug draw system cook failed");
+    Array<uint8> bytes(allocator);
+    Need(bytes.TryAppend(out.sink.Bytes()).IsOk(), "copy failed");
+    return bytes;
+}
+
 // Float 배열 기본 객체 값(LoadArrayDefaults)이다.
 inline void FillFloatDefaults(FloatArrayPort& port) noexcept {
     for (const float value : LoadArrayDefaults) {
@@ -365,9 +422,10 @@ struct CookLoadRig {
 
     // 정상 시스템과 손상 시스템을 쓰고 AssetManager를 시작한다. ports면 포트 시스템도 쓰고
     // (9.10.7절 시험), tickPorts면 Tick 포트 시스템 둘을, arrayPorts면 배열 포트 시스템 둘을 쓴다
-    // (9.13.9절 시험). exportPorts면 Export 포트 시스템을 쓴다(9.15.11절 시험).
+    // (9.13.9절 시험). exportPorts면 Export 포트 시스템을 쓴다(9.15.11절 시험). debugDraw면
+    // DebugDraw 시스템을 쓴다(9.19.11절 시험).
     bool StartAssets(bool ports = false, bool tickPorts = false, bool arrayPorts = false,
-                     bool exportPorts = false) noexcept {
+                     bool exportPorts = false, bool debugDraw = false) noexcept {
         if (!ready ||
             !AddFile(SystemCookSystemLow,
                      LoadCookedSystem(allocator, SystemCookSystemLow, false)) ||
@@ -428,6 +486,11 @@ struct CookLoadRig {
             return false;
         }
 
+        if (debugDraw &&
+            !AddFile(LoadDebugDrawLow, LoadCookedDebugDrawSystem(allocator, LoadDebugDrawLow))) {
+            return false;
+        }
+
         FillManifestHeader(manifest);
         if (!ValidateCookedManifest(manifest, allocator)) {
             return false;
@@ -466,7 +529,11 @@ struct CookLoadRig {
         desc.context = {0x504c4c4f4144ull, 1};
         desc.timeStep = {LoadFrameSeconds, 0.25, 8};
         desc.kind = kind;
-        desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes);
+        // lineBatch면 LineBatchSubsystem을 Plume 뒤에 더한다(DebugDraw 시험 — 9.19.11절).
+        constexpr usize BaseSubsystems = 2;
+        subsystemTypes[BaseSubsystems] = LineBatchSubsystem::Type();
+        desc.subsystems =
+            Span<const WorldSubsystemType>(subsystemTypes, BaseSubsystems + (lineBatch ? 1 : 0));
         // override 이름은 World name pool 이름이다(객체 override 시험).
         desc.objects.names = &names;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
@@ -625,9 +692,11 @@ struct CookLoadRig {
     TestPackageIo io;
     TestLoaderWorker worker;
     UniquePtr<AssetManager> manager;
-    WorldSubsystemType subsystemTypes[2];
+    WorldSubsystemType subsystemTypes[3];
     UniquePtr<World> world;
     bool ready = false;
+    // StartWorld 전에 고른다: World에 LineBatchSubsystem을 넣는가다.
+    bool lineBatch = false;
 };
 
 // 슬롯 0 이미터 입자 중 float 속성 name이 value인 수다.

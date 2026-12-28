@@ -16,7 +16,9 @@
 
 namespace rocks {
 
+class EditorPackageSet;
 class NamePool;
+struct SkeletalMeshBakePoses;
 struct ClothEditContext;
 class TextLiteral;
 struct MeshDiagnostic;
@@ -45,7 +47,7 @@ class EditDocument;
 //
 // 사용 예:
 //   ClothEditing editing(allocator);
-//   editing.Set(*document, *commands, mesh, window);
+//   editing.Set(*document, *commands, mesh, window, &packages);
 //   if (const Optional<uint32> mask = editing.AddMask(cloth, lod)) { state.SelectMask(*mask); }
 class ClothEditing final {
 public:
@@ -75,10 +77,13 @@ public:
         bool removeFromMesh = false;
     };
 
-    // 문서·편집 명령·창·설정은 Reset까지 빌린다. window가 null이면 알림을 띄우지 않는다. settings는
-    // 정점 예산(ClothEditSettings)을 읽는 곳이고, null이면 예산을 보지 않는다.
+    // 문서·편집 명령·창·패키지·설정은 Reset까지 빌린다. window가 null이면 알림을 띄우지 않는다.
+    // packages는 섹션에서 천을 만들 때 LOD의 굽는 pose 클립을 여는 곳이다. null이면 pose를 굽는
+    // LOD에서는 만들지 못한다. settings는 정점 예산(ClothEditSettings)을 읽는 곳이고, null이면
+    // 예산을 보지 않는다.
     void Set(EditDocument& document, EditCommands& commands, ObjectHandle mesh,
-             AssetEditorWindow* window, const config::ConfigContext* settings = nullptr) noexcept;
+             AssetEditorWindow* window, EditorPackageSet* packages = nullptr,
+             const config::ConfigContext* settings = nullptr) noexcept;
     void Reset() noexcept;
 
     // 문서를 고칠 수 있는지다(Set 전이거나 읽기 전용이면 거짓).
@@ -152,6 +157,9 @@ private:
     // 고치는 필드가 fields이고 실패하면 failed를 알리는 Edit다.
     bool EditWith(StringView title, Span<const StringView> fields, const TextLiteral& failed,
                   const ClothChange& change) noexcept;
+    // 원본 LOD lod와 그것이 줄이는 앞 LOD들이 굽는 pose를 읽었는지다. 읽으려고 연 클립 패키지는
+    // 다시 닫는다. 읽지 못한 까닭은 로그에 남긴다.
+    bool ReadBakePoses(uint32 lod, SkeletalMeshBakePoses& out) noexcept;
     // 원본을 읽을 패키지를 빌린 채 make를 부르고 그 번호를 준다. 실패 까닭은 로그에 남긴다.
     Optional<uint32> CreateFromSection(StringView title, uint32 lod, uint32 section,
                                        const ClothMake& make) noexcept;
@@ -165,6 +173,7 @@ private:
     MeshEditTarget target_;
     EditDocument* document_ = nullptr;
     AssetEditorWindow* window_ = nullptr;
+    EditorPackageSet* packages_ = nullptr;
     const config::ConfigContext* settings_ = nullptr;
 };
 

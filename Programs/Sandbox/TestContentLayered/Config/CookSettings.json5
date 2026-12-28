@@ -1,4 +1,6 @@
 {
   "alwaysCook": ["/Game/Materials/"],
-  "renderPaths": ["ForwardPlus", "Deferred", "DeferredLayered"]
+  "renderPaths": ["ForwardPlus", "Deferred", "DeferredLayered"],
+  // The Lightmap Density view of the renderer self test draws with development-only shaders.
+  "cookDevelopmentShaders": true
 }

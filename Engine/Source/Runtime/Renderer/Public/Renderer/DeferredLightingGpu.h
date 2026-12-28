@@ -138,10 +138,10 @@ OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders, const SharedConst
 // view의 Deferred 직접광에 DefaultLit 전용 PS(DeferredDefaultLitPixelType — 43.5b절 BW2)를
 // 쓰는가다. shadingModelMask는 view base pass 묶음의 shading model 비트
 // OR(RendererSceneOutput::shadingModelMask — 비트 번호는 ShadingModel 값)이다. mask가 0이 아니고
-// DefaultLit·Unlit 비트만 있으며 GBuffer D가 없으면 참이다(UE 모바일 Deferred "DefaultLit만" 경로 —
-// ShadingModelMaskInView).
+// DefaultLit·Unlit 비트만 있으며 GBuffer D에 커스텀 데이터가 없으면 참이다(UE 모바일 Deferred
+// "DefaultLit만" 경로 — ShadingModelMaskInView).
 ROCKS_RENDERER_API bool DeferredLightingUsesDefaultLitPixel(uint32 shadingModelMask,
-                                                            bool hasGBufferD) noexcept;
+                                                            bool hasCustomData) noexcept;
 
 // view 하나의 조명 pass를 넣는다(SceneColor Load·가산, view 사각형 viewport·scissor). 실패: 그래프
 // arena·파이프라인 오류(그래프 오류로도 남는다).
@@ -156,8 +156,8 @@ ROCKS_RENDERER_API Result<void> AddDeferredLightingPass(RenderGraph& graph, Pipe
                                                         const DeferredLightingInputs& inputs,
                                                         bool reflection = false) noexcept;
 
-// GBuffer D가 없는 view의 조명 pass 입력인 1×1 RGBA8Unorm 0 텍스처를 그래프에 만든다(32.3절 RS9a1 —
-// 그래프 수명, 여러 view가 같이 쓴다). 실패: 그래프 텍스처 생성·업로드 오류.
+// GBuffer D가 없는 view의 조명 pass 입력인 1×1 RGBA8Unorm 0 배열 텍스처(층 하나)를 그래프에
+// 만든다(32.3절 RS9a1 — 그래프 수명, 여러 view가 같이 쓴다). 실패: 그래프 텍스처 생성·업로드 오류.
 ROCKS_RENDERER_API Result<GraphTexture> CreateGBufferDEmptyTexture(RenderGraph& graph) noexcept;
 
 } // namespace rocks::render

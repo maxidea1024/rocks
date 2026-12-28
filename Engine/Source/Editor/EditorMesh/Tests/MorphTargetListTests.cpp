@@ -20,6 +20,7 @@
 #include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextOverflow.h>
 
 // Morph Target Previewer 탭의 화면 시험이다(Docs/Design/MeshEditor 17.10절 MX9f1 1·3·4, MX9f2).
 namespace morph_target_list_tests_file {
@@ -94,6 +95,9 @@ TEST(MorphTargetList_ShowsRows) {
     CHECK(ShowsAs(blink->NameLabel()->BoundText(), "Blink") &&
           ShowsAs(blink->Suffix()->BoundText(), "(Imported with LOD geometry)") &&
           ShowsAs(blink->Vertices()->BoundText(), "120"));
+    // 좁으면 말줄임표로 줄인다.
+    CHECK(blink->NameLabel()->GetOverflow() == ui::TextOverflow::End &&
+          blink->Suffix()->GetOverflow() == ui::TextOverflow::End);
     CHECK(TipShows(blink->NameLabel(), "This morph target was imported with the LOD geometry.\n"
                                        "LOD 1 was imported with the LOD geometry"));
     CHECK(blink->Weight()->IsEnabled() && blink->Automatic()->IsEnabled() &&

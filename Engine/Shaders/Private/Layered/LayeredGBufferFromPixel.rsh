@@ -10,6 +10,7 @@
 
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
 #include "/Engine/Private/Layered/LayeredClosureSurface.rsh"
+#include "/Engine/Private/Layered/LayeredStaticLightingState.rsh"
 #include "/Engine/Private/Layered/LayeredSurfaceUnpack.rsh"
 #include "/Engine/Private/Shading/SubsurfacePerPixel.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
@@ -21,8 +22,9 @@ float4 LayeredPerPixelScatterData(LayeredSlab slab) {
 }
 
 // closure 여럿을 시선 무게로 합친 근사 표면이다. AO·SSR·장면 텍스처·decal이 읽고, 조명은 closure마다 따로 한다.
-// 산란하는 closure가 있으면(바닥층 하나뿐이다) 화면 공간 산란이 이 화소를 찾도록 SubsurfaceProfile로 두고 base
-// color에 그 closure의 무게를 곱한 확산색을 둔다. 산란한 확산광에 나중에 곱하는 색이다. scatterData는 MFP로 산란할
+// 산란하는 closure가 있으면 화면 공간 산란이 이 화소를 찾도록 SubsurfaceProfile로 두고 base color에 그 closure들의
+// 무게를 곱한 확산색의 합을 둔다. 산란한 확산광에 나중에 곱하는 색이다. closure는 자기 색 ÷ 이 색을 확산색으로 쓰므로
+// (LayeredScatterDiffuseColor) 여럿이어도 합이 맞다. profile과 반경은 마지막 것을 쓴다. scatterData는 MFP로 산란할
 // 때의 GBuffer D이고 r이 0이면 쓰지 않는다.
 SurfaceAttributes LayeredApproximateSurface(inout LayeredReader reader, LayeredPixel layered, float topRoughness,
                                             out float4 scatterData) {
@@ -40,11 +42,11 @@ SurfaceAttributes LayeredApproximateSurface(inout LayeredReader reader, LayeredP
         f0 += slab.weight * slab.f0 * LayeredGlintMean(slab);
         total += slab.weight;
         if (LayeredScatterKind(slab.state) == LayeredScatterProfile) {
-            scatterColor = slab.weight * slab.diffuseAlbedo;
+            scatterColor += slab.weight * slab.diffuseAlbedo;
             profile = float(slab.scatterProfile) / 255.0;
             radius = slab.scatterRadius;
         } else if (LayeredScatterKind(slab.state) == LayeredScatterDiffusion) {
-            scatterColor = slab.weight * slab.diffuseAlbedo;
+            scatterColor += slab.weight * slab.diffuseAlbedo;
             scatterData = LayeredPerPixelScatterData(slab);
             profile = scatterData.r;
             radius = 1.0;
@@ -75,11 +77,13 @@ GBufferTargets LayeredGBufferFromPixel(uint2 pixel, LayeredTopLayer topLayer, ui
     const LayeredPixel layered = ReadLayeredHeader(reader);
     SurfaceAttributes surface = DefaultSurfaceAttributes();
     GBufferData data;
-    data.staticLighting = false;
+    data.staticLightingMarks = LayeredStaticLightingMarks(layered.header.flags);
     data.normal = topLayer.normal;
     data.perObjectData = EncodeGBufferPerObjectData((layered.header.flags & LayeredFlagContactShadow) != 0u,
                                                     (layered.header.flags & LayeredFlagSelfShadowOnly) != 0u);
-    data.ambientOcclusion = layered.header.ambientOcclusion;
+    // 헤더의 값은 이미 부호화한 것이라 그대로 옮긴다(아래 PlainGBufferOcclusion).
+    data.ambientOcclusion = layered.header.occlusionCode;
+    data.indirectIrradiance = 0.0;
     data.shadingModel = ShadingModelUnlit;
     data.customData = float4(0.0, 0.0, 0.0, 0.0);
     data.metallic = 0.0;
@@ -161,7 +165,7 @@ GBufferTargets LayeredGBufferFromPixel(uint2 pixel, LayeredTopLayer topLayer, ui
     data.shadingModel = layered.header.kind == LayeredKindNone ? ShadingModelUnlit : surface.shadingModel;
     data.baseColor = surface.baseColor;
     data.roughness = surface.roughness;
-    GBufferTargets targets = EncodeGBuffer(data);
+    GBufferTargets targets = EncodeGBuffer(data, PlainGBufferOcclusion());
     if (closureLighting) {
         targets.b.w = MarkGBufferLayeredPixel(targets.b.w);
     }

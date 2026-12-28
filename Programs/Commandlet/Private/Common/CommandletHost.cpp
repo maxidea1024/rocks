@@ -33,6 +33,7 @@
 #include <NetCommandlets/NetReportCommandlet.h>
 #include <NodeGraphTools/GraphCommandlets.h>
 #include <Platform/File.h>
+#include <PoseRetargetCommandlets/ClipRetargetCommandlet.h>
 #include <ShaderCompiler/ModuleShaderCookRegistrySource.h>
 #include <ShaderCompiler/ShaderCompileCommandlet.h>
 #include <TraceAnalysis/TraceModel.h>
@@ -556,6 +557,12 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     registered =
         registry.Register({LevelMeshBatchName, "Batch the static meshes of a level into a prefab.",
                            &RunLevelMeshBatchCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
+    registered = registry.Register({ClipRetargetName, "Make animation clips for another mesh.",
+                                    &RunClipRetargetCommand, &assetContext});
     if (!registered) {
         return 1;
     }

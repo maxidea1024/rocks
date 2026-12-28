@@ -173,6 +173,8 @@ void VisitPostProcessFields(Visitor& visitor) noexcept {
     visitor.Lerp(&Settings::overrideFilmGrainScale, &Settings::filmGrainScale);
     visitor.Lerp(&Settings::overrideAmbientOcclusionIntensity, &Settings::ambientOcclusionIntensity,
                  PostProcessRange{0.0f, 1.0f});
+    visitor.Lerp(&Settings::overrideAmbientOcclusionStaticFraction,
+                 &Settings::ambientOcclusionStaticFraction, PostProcessRange{0.0f, 1.0f});
     visitor.Lerp(&Settings::overrideAmbientOcclusionRadius, &Settings::ambientOcclusionRadius,
                  PostProcessRange{0.1f});
     visitor.Set(&Settings::overrideAmbientOcclusionRadiusInWorldSpace,

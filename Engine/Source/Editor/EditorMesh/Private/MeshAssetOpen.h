@@ -11,8 +11,9 @@ class EditorPackageSet;
 
 namespace rocks::editor {
 
-// 다른 메시의 값을 가져오려고 그 에셋을 연다(이미 열렸으면 그대로다). 돌려주는 것은 메시 객체다.
-// 여는 동안의 진단은 Warning으로 남긴다. 오류: 패키지 열기의 오류, 대표 객체가 없음 NotFound.
+// 메시 편집에 쓸 다른 에셋(값을 가져올 메시, LOD 설정)을 연다(이미 열렸으면 그대로다). 돌려주는
+// 것은 그 대표 객체다. 여는 동안의 진단은 Warning으로 남긴다. 오류: 패키지 열기의 오류, 대표 객체가
+// 없음 NotFound.
 //
 // 사용 예:
 //   auto mesh = OpenMeshAsset(allocator, session.Packages(), asset);

@@ -61,6 +61,7 @@
 #include <Renderer/RadiaCardView.h>
 #include <Renderer/RadiaScene.h>
 #include <Renderer/RectLightLtc.h>
+#include <Renderer/ReflectionBrightnessGpu.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/RendererSettings.h>
 #include <Renderer/SceneSupply.h>
@@ -104,6 +105,7 @@ uint32 HitProxySectionValue(MeshPass pass, uint32 section) noexcept {
     const bool hitProxy = pass == MeshPass::HitProxy || pass == MeshPass::HitProxyTranslucent;
     return hitProxy && section < EditorPickMaxSectionValue ? section + 1u : 0u;
 }
+
 // 위치 전용·편집 pass의 로그 이름이다.
 const char* PositionPassLabel(MeshPass pass) noexcept {
     switch (pass) {
@@ -113,6 +115,8 @@ const char* PositionPassLabel(MeshPass pass) noexcept {
         return "shadow depth pass";
     case MeshPass::Wireframe:
         return "wireframe pass";
+    case MeshPass::LightmapDensity:
+        return "lightmap density pass";
     case MeshPass::HitProxy:
     case MeshPass::HitProxyTranslucent:
         return "hit proxy pass";
@@ -134,6 +138,7 @@ TraceScopeName ClothDeformPassName("Renderer.ClothDeform");
 TraceScopeName BasePassName("Renderer.BasePass");
 TraceScopeName IlluminanceMeterStampPassName("Renderer.IlluminanceMeterStamp");
 TraceScopeName WireframePassName("Renderer.Wireframe");
+TraceScopeName LightmapDensityPassName("Renderer.LightmapDensity");
 TraceScopeName HitProxyPassName("Renderer.HitProxy");
 TraceScopeName EditorSelectionPassName("Renderer.EditorSelectionDepth");
 TraceScopeName CustomDepthPassName("Renderer.CustomDepth");
@@ -619,6 +624,8 @@ void RendererGpu::SetSystemSettings(const RendererSystemSettings& settings) noex
     desc_.forwardScreenSpaceReflectionIntensity = settings.forwardScreenSpaceReflectionIntensity;
     desc_.skyLightTimeSlice = settings.skyLightTimeSlice;
     desc_.voxelConeTracing = settings.voxelConeTracing;
+    desc_.volumeLightmapMaxUploadKib = settings.volumeLightmapMaxUploadKib;
+    desc_.volumeLightmapSamples = settings.volumeLightmapSamples;
 }
 
 RendererGpu::~RendererGpu() {
@@ -1128,6 +1135,32 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // Stationary Light Overlap(Ignis 14.19.4절)은 개발 전용이다(NotFound면 렌더러가 그 view를
+    // Lit으로 바꾼다).
+    StationaryLightOverlapShaders stationaryLightOverlap;
+    // 볼륨 라이트맵 표본 구(Ignis 14.19.5절)도 개발 전용이다(NotFound면 그 표시를 켠 view를 만날 때
+    // Error 한 번이다).
+    VolumeLightmapSamplesShaders volumeLightmapSamples;
+    if (auto opened = OpenVolumeLightmapSamples(*allocator_, shaders, slots, volumeLightmapSamples);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    if (auto opened =
+            OpenStationaryLightOverlap(*allocator_, shaders, slots, stationaryLightOverlap);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    // 구운 조명의 화면 AO(30.6.8절 RS7e3): Deferred와 같이 쿠킹된다(NotFound면 구운 조명이 있는
+    // Deferred view에서 알린다).
+    StaticAmbientOcclusionShaders staticAmbientOcclusion;
+    if (auto opened =
+            OpenStaticAmbientOcclusion(*allocator_, shaders, slots, staticAmbientOcclusion);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // 다층 표면 화소 데이터 해독(LayeredSurface 8.7절): DeferredLayered와 같이 쿠킹된다(NotFound면
     // Project가 DeferredLayered를 쿠킹한 Deferred view에서 알린다).
     LayeredGBufferResolveShaders layeredGBufferResolve;
@@ -1466,6 +1499,11 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    VolumeLightmapShaders volumeLightmapShaders;
+    if (auto opened = OpenVolumeLightmap(*allocator_, shaders, volumeLightmapShaders); !opened) {
+        return opened;
+    }
+
     // 장면 거리장 CS(37.5b절)다. 옛 쿠킹이거나 OpenGL이면 없다(거리장 준비가 알린다).
     DistanceFieldShaders distanceFieldShaders;
     if (auto opened = OpenDistanceFieldShaders(*allocator_, shaders, distanceFieldShaders);
@@ -1734,6 +1772,9 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     decalCustomDepthReported_ = false;
     forwardGBufferReadsReported_ = false;
     lightmapUnavailableReported_ = false;
+    volumeLightmapUnavailableReported_ = false;
+    translucentBakedUnavailableReported_ = false;
+    terrainBakedUnavailableReported_ = false;
     deferredDBufferLookupReported_ = false;
     heightFog_ = Move(fog);
     volumetricFog_ = Move(volumetricFog);
@@ -1751,6 +1792,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     heterogeneousVolumeVoxelGrid_ = Move(heterogeneousVolumeVoxelGrid);
     heterogeneousVolumeVoxelGridMissingReported_ = false;
     sparseVolumeTextureShaders_ = Move(sparseVolumeTextureShaders);
+    volumeLightmapShaders_ = Move(volumeLightmapShaders);
     distanceFields_.SetShaders(Move(distanceFieldShaders));
     globalDistanceFields_.SetShaders(Move(globalDistanceFieldShaders));
     distanceFieldVisualize_ = Move(distanceFieldVisualize);
@@ -1846,7 +1888,12 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     waterCompositeOpen_ = waterCompositeOpen;
     waterCompositeMissingReported_ = false;
     ambientCubemapComposite_ = Move(ambientCubemapComposite);
+    stationaryLightOverlap_ = Move(stationaryLightOverlap);
+    volumeLightmapSamples_ = Move(volumeLightmapSamples);
+    volumeLightmapSamplesMissingReported_ = false;
     ambientCubemapCompositeMissingReported_ = false;
+    staticAmbientOcclusion_ = Move(staticAmbientOcclusion);
+    staticAmbientOcclusionMissingReported_ = false;
     layeredGBufferResolve_ = Move(layeredGBufferResolve);
     layeredClosureLighting_ = Move(layeredClosureLighting);
     layeredClosureReflection_ = Move(layeredClosureReflection);
@@ -1996,6 +2043,14 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         editorSelectionOpen_[input] =
             OpenPass(shaders, slots, HitProxyVertexType, EditorSelectionPixelType,
                      editorInputs[input], editorSelectionShaders_[input], editorInputs[input])
+                .IsOk();
+        // Lightmap Density(Ignis 14.19.3절)는 개발 전용이라 Shipping과 개발 셰이더를 뺀 집합에는
+        // 없다. 없는 것이 정상이므로 여기서는 알리지 않고, 보기를 청할 때 Error를 한 번 낸다.
+        lightmapDensityOpen_[input] =
+            shaders.FindEntry(LightmapDensityVertexType.hash, editorInputs[input]).IsOk() &&
+            shaders.FindEntry(LightmapDensityPixelType.hash, editorInputs[input]).IsOk() &&
+            OpenPass(shaders, slots, LightmapDensityVertexType, LightmapDensityPixelType,
+                     editorInputs[input], lightmapDensityShaders_[input], editorInputs[input])
                 .IsOk();
     }
 
@@ -2158,6 +2213,11 @@ Result<void> RendererGpu::ReplaceProjectShaders(PipelineCache& cache,
     materials_.Clear();
     project_ = projectShaders;
     projectEpoch_ = epoch;
+    // 정적 조명을 못 쓰는 까닭은 새 집합의 형식에 달려 있어 다시 알린다.
+    lightmapUnavailableReported_ = false;
+    volumeLightmapUnavailableReported_ = false;
+    translucentBakedUnavailableReported_ = false;
+    terrainBakedUnavailableReported_ = false;
     Log::Info(LogRenderer,
               "Renderer project shader set replaced (epoch {Epoch}, {Entries} entries)", epoch,
               static_cast<uint64>(project_ != nullptr ? project_->EntryCount() : 0));
@@ -2232,6 +2292,8 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
                                Array<RenderHandle>& retired) noexcept {
     // 그림자 캐시 항목(43.5c절 BW3a)이다.
     ReleaseShadowCache(scene, retired);
+    scene.volumeLightmap.Release(retired);
+    scene.lightmapTexels.Release(retired);
     scene.sceneConstants->Release(device);
     for (UniquePtr<ConstantBlock>& block : scene.viewConstants) {
         block->Release(device);
@@ -2740,7 +2802,17 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         }
     }
 
+    if (!scene.reflectionBrightness.IsNull()) {
+        if (auto pushed = retired.TryPushBack(scene.reflectionBrightness); !pushed) {
+            Log::Error(LogRenderer,
+                       "Reflection brightness handle {Index} could not be handed back for retire: "
+                       "{Error}",
+                       scene.reflectionBrightness.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
     scene.reflectionArray = RenderHandle{};
+    scene.reflectionBrightness = RenderHandle{};
     scene.reflectionArrayCubes = 0;
     scene.reflectionArraySize = 0;
 }
@@ -2752,6 +2824,7 @@ RendererGpu::LatestReflectionCaptures(RenderSceneId scene) const noexcept {
         out.cubeArray = buffers->reflectionArray;
         out.cubes = buffers->reflectionArrayCubes;
         out.size = buffers->reflectionArraySize;
+        out.brightness = buffers->reflectionBrightness;
         out.faces = buffers->latestReflectionCaptureFaces;
         out.facesSlot = buffers->latestReflectionCaptureFacesSlot;
     }
@@ -2768,7 +2841,9 @@ Result<void> RendererGpu::PrepareReflectionCaptureArray(RenderHandleTable& handl
     bool usable = false;
     if (!buffers.reflectionArray.IsNull()) {
         auto state = handles.State(buffers.reflectionArray);
-        usable = state && state.Value() == RenderResourceState::Ready &&
+        auto brightnessState = handles.State(buffers.reflectionBrightness);
+        usable = state && state.Value() == RenderResourceState::Ready && brightnessState &&
+                 brightnessState.Value() == RenderResourceState::Ready &&
                  buffers.reflectionArraySize == size;
         if (!usable) {
             Log::Warning(
@@ -2789,13 +2864,20 @@ Result<void> RendererGpu::PrepareReflectionCaptureArray(RenderHandleTable& handl
             return Result<void>::Failure(imported.Error());
         }
 
+        auto brightness = graph.ImportBuffer(buffers.reflectionBrightness, "ReflectionBrightness");
+        if (!brightness) {
+            return Result<void>::Failure(brightness.Error());
+        }
+
         if (buffers.reflectionArrayCubes >= required) {
             out.array = imported.Value();
+            out.brightness = brightness.Value();
             out.cubes = buffers.reflectionArrayCubes;
             return Result<void>::Success();
         }
 
         out.previous = imported.Value();
+        out.previousBrightness = brightness.Value();
         out.previousCubes = buffers.reflectionArrayCubes;
         out.copyPending = true;
     }
@@ -2817,7 +2899,13 @@ Result<void> RendererGpu::PrepareReflectionCaptureArray(RenderHandleTable& handl
         return Result<void>::Failure(created.Error());
     }
 
+    auto brightness = CreateReflectionBrightnessBuffer(graph, cubes);
+    if (!brightness) {
+        return Result<void>::Failure(brightness.Error());
+    }
+
     out.array = created.Value();
+    out.brightness = brightness.Value();
     out.cubes = cubes;
     out.created = true;
     out.clearPending = true;
@@ -2855,6 +2943,12 @@ Result<void> RendererGpu::CopyReflectionCaptureArray(RenderGraph& graph, Pipelin
     if (auto copied = AddReflectionCaptureArrayCopyPasses(
             graph, cache, *shaders_, skyLight_, bindings, array.previous, array.array,
             array.previousCubes, renderer_->ReflectionCaptures().resolution);
+        !copied) {
+        return copied;
+    }
+
+    if (auto copied = AddReflectionBrightnessCopyPass(graph, array.previousBrightness,
+                                                      array.brightness, array.previousCubes);
         !copied) {
         return copied;
     }
@@ -2917,6 +3011,11 @@ Result<void> RendererGpu::AddSpecifiedReflectionCaptures(const graphics::Device&
                 return cleared;
             }
 
+            if (auto cleared = AddReflectionBrightnessClearPass(graph, array.brightness, job.slot);
+                !cleared) {
+                return cleared;
+            }
+
             array.written = true;
             continue;
         }
@@ -2924,7 +3023,7 @@ Result<void> RendererGpu::AddSpecifiedReflectionCaptures(const graphics::Device&
         if (auto added = AddReflectionCaptureCubemapPasses(
                 graph, cache, *shaders_, skyLight_, bindings, source,
                 static_cast<float>(job.sourceCubemapAngle), frame.resolution, array.array,
-                job.slot);
+                array.brightness, job.slot);
             !added) {
             return added;
         }
@@ -2968,6 +3067,17 @@ Result<void> RendererGpu::AddReflectionCaptureFace(RenderGraph& graph, PipelineC
         }
 
         scratch = created.Value();
+        array.brightnessScratch = GraphTexture{};
+        // 평균 밝기는 하늘을 빼기 전의 색으로 잰다(30.6.8절 RS7e3 — UE는 알파를 곱하기 전에 잰다).
+        // 하늘을 빼는 capture는 하늘까지 담은 cube를 따로 만든다.
+        if (frame.skyLightPresent) {
+            auto brightnessScratch = CreateReflectionCaptureScratch(graph, frame.resolution);
+            if (!brightnessScratch) {
+                return Result<void>::Failure(brightnessScratch.Error());
+            }
+
+            array.brightnessScratch = brightnessScratch.Value();
+        }
     }
 
     ReflectionCaptureFaceInputs inputs;
@@ -2985,6 +3095,16 @@ Result<void> RendererGpu::AddReflectionCaptureFace(RenderGraph& graph, PipelineC
         return added;
     }
 
+    const bool separateBrightness = !array.brightnessScratch.IsNull();
+    if (separateBrightness) {
+        inputs.scratch = array.brightnessScratch;
+        inputs.skyLightPresent = false;
+        if (auto added = AddReflectionCaptureFacePass(graph, cache, *shaders_, skyLight_, inputs);
+            !added) {
+            return added;
+        }
+    }
+
     if (view.captureFace + 1 < ReflectionCaptureFaceCount) {
         return Result<void>::Success();
     }
@@ -2996,6 +3116,23 @@ Result<void> RendererGpu::AddReflectionCaptureFace(RenderGraph& graph, PipelineC
                                        frame.resolution, graphics::Filter::Bilinear);
         !downsampled) {
         return downsampled;
+    }
+
+    if (separateBrightness) {
+        if (auto downsampled = AddSkyCubeDownsamplePasses(
+                graph, cache, *shaders_, skyLight_, bindings, array.brightnessScratch,
+                frame.resolution, graphics::Filter::Bilinear);
+            !downsampled) {
+            return downsampled;
+        }
+    }
+
+    if (auto measured = AddReflectionCaptureBrightnessPass(
+            graph, cache, *shaders_, skyLight_, bindings,
+            separateBrightness ? array.brightnessScratch : scratch, frame.resolution,
+            array.brightness, frame.jobs[view.captureJob].slot);
+        !measured) {
+        return measured;
     }
 
     array.written = true;
@@ -3252,6 +3389,9 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     waterComposite_ = SingleLayerWaterCompositeShaders{};
     waterCompositeOpen_ = false;
     ambientCubemapComposite_ = AmbientCubemapCompositeShaders{};
+    stationaryLightOverlap_ = StationaryLightOverlapShaders{};
+    volumeLightmapSamples_ = VolumeLightmapSamplesShaders{};
+    staticAmbientOcclusion_ = StaticAmbientOcclusionShaders{};
     layeredGBufferResolve_ = LayeredGBufferResolveShaders{};
     layeredClosureLighting_ = DeferredLightingShaders{};
     layeredClosureReflection_ = DeferredLightingShaders{};
@@ -3622,9 +3762,9 @@ Result<RenderHandle> RendererGpu::CreateInstanceDataBuffer(graphics::Device& dev
                                                            RenderHandleTable& handles,
                                                            uint32 rows) const noexcept {
     // 빈 행은 0이다(아직 배정된 적 없는 행은 InstanceIndices에 나오지 않는다). 장치에 0 초기화
-    // 생성이 없어 초기 자료로 넘긴다.
+    // 생성이 없어 초기 자료로 넘긴다. rows 뒤의 한 행은 볼륨 라이트맵 행이다(30.6.10절 RS7e4).
     Array<uint8> zeros(*allocator_);
-    if (auto sized = zeros.TryResize(rows * GpuSceneEntryBytes); !sized) {
+    if (auto sized = zeros.TryResize((usize{rows} + 1) * GpuSceneEntryBytes); !sized) {
         return Result<RenderHandle>::Failure(sized.Error());
     }
 
@@ -3728,6 +3868,27 @@ Result<ConstantBlock*> RendererGpu::CustomDepthViewConstantBlock(SceneBuffers& s
     }
 
     return Result<ConstantBlock*>::Success(scene.customDepthViewConstants[index].Get());
+}
+
+void RendererGpu::FinishVolumeLightmaps(bool executed, Array<RenderHandle>& retired) noexcept {
+    for (UniquePtr<SceneBuffers>& buffers : scenes_) {
+        if (RenderVolumeLightmapTable* table = renderer_->FindVolumeLightmaps(buffers->scene)) {
+            buffers->volumeLightmap.Finish(executed, *table, retired);
+        }
+    }
+}
+
+const VolumeLightmapGpu* RendererGpu::VolumeLightmapOf(RenderSceneId scene) const noexcept {
+    const SceneBuffers* buffers = FindScene(scene);
+    return buffers != nullptr ? &buffers->volumeLightmap : nullptr;
+}
+
+VolumeLightmapStats RendererGpu::VolumeLightmapStatsOf(RenderSceneId scene) const noexcept {
+    const SceneBuffers* buffers = FindScene(scene);
+    const RenderScene* rendered = renderer_->FindScene(scene);
+    return buffers != nullptr && rendered != nullptr
+               ? buffers->volumeLightmap.Stats(rendered->VolumeLightmaps())
+               : VolumeLightmapStats{};
 }
 
 Result<ConstantBlock*> RendererGpu::TranslucentVelocityViewConstantBlock(SceneBuffers& scene,
@@ -4335,118 +4496,26 @@ RendererGpu::PipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode
     return pipeline;
 }
 
-Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
-    graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    Array<ImportedTexture>& importedTextures, Array<GraphTexture>& declared,
-    GraphPassAccesses& accesses, const MaterialGpu& material, const MaterialPassShaders& shaders,
-    const char*& failedStep, const MaterialDrawOverrides& overrides) noexcept {
-    auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
-    auto bindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-        material.textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1 +
-        LightmapTextureBindings);
-    auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
-        material.sparseVolumeSlots.Size() * MaterialStageCount + 1);
-    if (!drawMaterial || !bindings || !sparseBindings) {
-        failedStep = "frame arena";
-        return Result<MaterialDraw*>::Failure(ErrorCode::OutOfMemory);
+void RendererGpu::ReportLightmapDensityMissing(MaterialGpu& material) noexcept {
+    if (material.lightmapDensityMissingReported) {
+        return;
     }
 
-    // import한 텍스처 가운데 처음 보는 것만 이 pass의 SRV로 선언한다.
-    const auto declareTexture = [&](Result<GraphTexture> texture,
-                                    const char* step) noexcept -> Result<GraphTexture> {
-        if (!texture) {
-            failedStep = step;
-            return texture;
-        }
+    material.lightmapDensityMissingReported = true;
+    Log::Error(LogRenderer,
+               "Render material {Index}:{Generation} has no Lightmap Density shaders (recook it "
+               "with development shaders); Lightmap Density views draw it without its opacity mask "
+               "and world position offset",
+               material.id.slot.index, material.id.slot.generation);
+}
 
-        for (const GraphTexture& entry : declared) {
-            if (entry == texture.Value()) {
-                return texture;
-            }
-        }
-
-        accesses.Texture(texture.Value(), graphics::ResourceAccess::SrvGraphics);
-        if (auto pushed = declared.TryPushBack(texture.Value()); !pushed) {
-            failedStep = "frame arena";
-            return Result<GraphTexture>::Failure(pushed.Error());
-        }
-
-        return texture;
-    };
-
-    uint32 textureBindings = 0;
-    for (usize slot = 0; slot < material.textures.Size(); ++slot) {
-        // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
-        if (material.textureKinds[slot] == material::MaterialTextureKind::SparseVolumeTexture) {
-            continue;
-        }
-
-        RenderHandle textureHandle = material.textures[slot];
-        for (const RenderMaterialTextureOverride& entry : overrides.textures) {
-            if (entry.parameter == material.textureParameters[slot]) {
-                textureHandle = RenderHandle{entry.texture.slot};
-            }
-        }
-
-        auto texture =
-            declareTexture(ImportMaterialTexture(device, handles, graph, importedTextures, material,
-                                                 slot, textureHandle),
-                           "texture import");
-        if (!texture) {
-            return Result<MaterialDraw*>::Failure(texture.Error());
-        }
-
-        for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
-            const uint32 bindSlot = shaders.textureSlots[slot * MaterialStageCount + stage];
-            if (bindSlot != NoMaterialBindingSlot) {
-                bindings.Value()[textureBindings++] =
-                    MaterialTextureBinding{MaterialStages[stage], bindSlot, texture.Value()};
-            }
-        }
+bool RendererGpu::HasLightmapDensityShaders() const noexcept {
+    bool open = true;
+    for (const bool input : lightmapDensityOpen_) {
+        open = open && input;
     }
 
-    // 메시 pass는 SVT 프레임 0이다(48.10절 4).
-    uint32 sparseVolumeBindings = 0;
-    if (auto appended = AppendMaterialSparseVolumeBindings(
-            graph, accesses, graphics::ResourceAccess::SrvGraphics, material, shaders, 0,
-            bindings.Value().Data(), textureBindings, sparseBindings.Value().Data(),
-            sparseVolumeBindings, &declared);
-        !appended) {
-        failedStep = "sparse volume texture bindings";
-        return Result<MaterialDraw*>::Failure(appended.Error());
-    }
-
-    MaterialDraw& bound = *drawMaterial.Value();
-    if (!overrides.lightmap.IsNull()) {
-        auto lightmap = declareTexture(
-            ImportTextureOnce(device, handles, graph, importedTextures, overrides.lightmap),
-            "lightmap atlas import");
-        if (!lightmap) {
-            return Result<MaterialDraw*>::Failure(lightmap.Error());
-        }
-
-        if (shaders.lightmapTextureSlot != NoMaterialBindingSlot) {
-            bindings.Value()[textureBindings++] = MaterialTextureBinding{
-                graphics::ShaderStage::Pixel, shaders.lightmapTextureSlot, lightmap.Value()};
-        }
-
-        bound.lightmapSamplerSlot = shaders.lightmapSamplerSlot;
-    }
-
-    bound.slotMap = shaders.slotMap;
-    bound.resourceMap = shaders.resourceMap.Get();
-    bound.constants = overrides.constants.IsNull() ? material.constants : overrides.constants;
-    for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
-        bound.constantSlots[stage] = shaders.constantSlots[stage];
-        bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
-        bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
-    }
-
-    bound.textures = bindings.Value().Data();
-    bound.textureCount = textureBindings;
-    bound.sparseVolumes = sparseBindings.Value().Data();
-    bound.sparseVolumeCount = sparseVolumeBindings;
-    return Result<MaterialDraw*>::Success(drawMaterial.Value());
+    return open;
 }
 
 Optional<RendererGpu::DeformedMeshInput>
@@ -4490,9 +4559,9 @@ Result<graphics::PipelineHandle> RendererGpu::VertexInputPositionPipelineFor(
     } else if (shadowDepth) {
         request.state.colorTargetCount = 0;
         request.state.depthStencil = ShadowDepthState();
-    } else if (pass == MeshPass::Wireframe) {
-        // 편집 Wireframe(42.5c절 RN6c): 장면 색 하나, 깊이 시험·쓰기다(UE Wireframe base pass —
-        // 따로 지운 깊이에 쓴다).
+    } else if (pass == MeshPass::Wireframe || pass == MeshPass::LightmapDensity) {
+        // 보기 모드 pass(42.5c절 RN6c, Ignis 14.19.3절): 장면 색 하나, 깊이 시험·쓰기다(UE
+        // Wireframe base pass — 따로 지운 깊이에 쓴다).
         request.state.colorTargetCount = 1;
         request.state.colorFormats[0] = RendererSceneColorFormat;
         request.state.depthStencil = DepthReadWrite();
@@ -4958,11 +5027,14 @@ RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSe
     out.resourceMap = Move(map.Value());
     out.terrainSlots = FindTerrainBindingSlots(*stages[0], *stages[1]);
     static_assert(NoMaterialBindingSlot == 0xFFFF'FFFFu,
-                  "MaterialPassShaders lightmap slots start as the none marker");
-    out.lightmapTextureSlot =
-        SlotOrNone(graphics::FindTextureSlot(*stages[1], StaticLightingCoefficientsName));
-    out.lightmapSamplerSlot =
-        SlotOrNone(graphics::FindSamplerSlot(*stages[1], StaticLightingCoefficientsSamplerName));
+                  "MaterialPassShaders static lighting slots start as the none marker");
+    for (uint32 index = 0; index < StaticLightingTextureCount; ++index) {
+        out.staticLightingSlots.textures[index] =
+            SlotOrNone(graphics::FindTextureSlot(*stages[1], StaticLightingTextureNames[index]));
+        out.staticLightingSlots.samplers[index] =
+            SlotOrNone(graphics::FindSamplerSlot(*stages[1], StaticLightingSamplerNames[index]));
+    }
+
     out.ready = true;
     return Result<void>::Success();
 }
@@ -5047,8 +5119,22 @@ void RendererGpu::ReleaseMaterial(graphics::Device& device, MaterialGpu& materia
         material.constants = graphics::ConstantBufferHandle{};
     }
 
-    MaterialPassShaders* passes[] = {&material.base, &material.baseLightmap,
-                                     &material.gbufferLightmap, &material.depth};
+    MaterialPassShaders* passes[] = {&material.base,
+                                     &material.baseBaked.lightmap,
+                                     &material.baseBaked.volume,
+                                     &material.gbufferBaked.lightmap,
+                                     &material.gbufferBaked.volume,
+                                     &material.layeredGBufferBaked.lightmap,
+                                     &material.layeredGBufferBaked.volume,
+                                     &material.translucentBaked.lightmap,
+                                     &material.translucentBaked.volume,
+                                     &material.translucentVolumeBaked.lightmap,
+                                     &material.translucentVolumeBaked.volume,
+                                     &material.waterBaked.lightmap,
+                                     &material.waterBaked.volume,
+                                     &material.waterGBufferBaked.lightmap,
+                                     &material.waterGBufferBaked.volume,
+                                     &material.depth};
     for (MaterialPassShaders* pass : passes) {
         pass->resourceMap = UniquePtr<ShaderResourceMap>{};
         pass->textureSlots.Clear();
@@ -5283,6 +5369,11 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             return fail(reason);
         }
 
+        // 경로가 지나는 구름의 CS도 연다(Docs/Design/RayScene 13.9절).
+        if (const char* reason = PreparePathTracingCloudPasses(*found, textureCount, *entry)) {
+            return fail(reason);
+        }
+
         // 이종 볼륨 CS도 연다(47.5b절 HV2).
         if (const char* reason = PrepareHeterogeneousVolumePass(*found, textureCount, *entry)) {
             return fail(reason);
@@ -5307,13 +5398,33 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             MaterialTraitsForVertexInput(found->traits, meshInput);
         // 투명 머티리얼(28.3절)은 투명 pass만 연다(base·depth·그림자 타입이 없다).
         const bool translucent = !meshless && TranslucentPassNeeded(traits);
-        // 라이트맵 정책의 base pass도 연다(30.6.4절 RS7e1 — 셰이더 거르기와 같은 조건).
-        constexpr uint32 LightmapPermutation = static_cast<uint32>(StaticLightingPolicy::Lightmap);
-        const bool lightmaps = !meshless && project_->Library().Facts().staticLighting &&
-                               HasLightmapPolicy(meshInput) && StaticLightingPassNeeded(traits);
+        target->receivesStaticLighting = !meshless && StaticLightingPassNeeded(traits);
+        // pass의 정적 조명 정책 셰이더도 연다(30.6.4절 RS7e1·30.6.10절 RS7e4c·30.7절 RS7e5b).
+        const auto openBaked = [&](StaticLightingPass pass,
+                                   const shader::ShaderTypeName& vertexType,
+                                   const shader::ShaderTypeName& pixelType,
+                                   StaticLightingPassShaders& out) noexcept -> const char* {
+            const shader::ShaderFormatFacts& facts = project_->Library().Facts();
+            out.formatIsFull = target->receivesStaticLighting && facts.staticLighting &&
+                               !StaticLightingPassFitsFormat(pass, meshInput, facts);
+            const auto open = [&](StaticLightingPolicy policy,
+                                  MaterialPassShaders& shaders) noexcept -> const char* {
+                return StaticLightingPolicyNeeded(pass, policy, traits, meshInput, facts)
+                           ? openBase(vertexType, pixelType, shaders, static_cast<uint32>(policy))
+                           : nullptr;
+            };
+            const char* const reason = open(StaticLightingPolicy::Lightmap, out.lightmap);
+            return reason != nullptr ? reason : open(StaticLightingPolicy::Volume, out.volume);
+        };
         if (translucent) {
             if (const char* reason =
                     openBase(TranslucentVertexType, TranslucentPixelType, target->translucent)) {
+                return reason;
+            }
+
+            if (const char* reason =
+                    openBaked(StaticLightingPass::Translucent, TranslucentVertexType,
+                              TranslucentPixelType, target->translucentBaked)) {
                 return reason;
             }
 
@@ -5332,6 +5443,12 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                                           volumePixel.Value(), textureCount,
                                           target->translucentVolume)) {
                         return "material translucent volume binding maps could not be built";
+                    }
+
+                    if (const char* reason = openBaked(
+                            StaticLightingPass::TranslucentVolume, TranslucentVolumeVertexType,
+                            TranslucentVolumePixelType, target->translucentVolumeBaked)) {
+                        return reason;
                     }
 
                     target->hasTranslucentVolume = true;
@@ -5394,12 +5511,24 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                                  target->water)) {
                     return reason;
                 }
+
+                if (const char* reason =
+                        openBaked(StaticLightingPass::SingleLayerWater, SingleLayerWaterVertexType,
+                                  SingleLayerWaterForwardPixelType, target->waterBaked)) {
+                    return reason;
+                }
             }
 
             if ((renderPaths & shader::DeferredShaderRenderPaths) != 0) {
                 if (const char* reason =
                         openBase(SingleLayerWaterVertexType, SingleLayerWaterGBufferPixelType,
                                  target->waterGBuffer)) {
+                    return reason;
+                }
+
+                if (const char* reason =
+                        openBaked(StaticLightingPass::SingleLayerWater, SingleLayerWaterVertexType,
+                                  SingleLayerWaterGBufferPixelType, target->waterGBufferBaked)) {
                     return reason;
                 }
             }
@@ -5414,11 +5543,10 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 return reason;
             }
 
-            if (lightmaps) {
-                if (const char* reason = openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType,
-                                                  target->baseLightmap, LightmapPermutation)) {
-                    return reason;
-                }
+            if (const char* reason =
+                    openBaked(StaticLightingPass::ForwardOpaque, ForwardOpaqueVertexType,
+                              ForwardOpaquePixelType, target->baseBaked)) {
+                return reason;
             }
         }
 
@@ -5429,6 +5557,12 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             device.Caps().features.pixelStores) {
             if (const char* reason = openBase(LayeredGBufferVertexType, LayeredGBufferPixelType,
                                               target->layeredGBuffer)) {
+                return reason;
+            }
+
+            if (const char* reason =
+                    openBaked(StaticLightingPass::GBuffer, LayeredGBufferVertexType,
+                              LayeredGBufferPixelType, target->layeredGBufferBaked)) {
                 return reason;
             }
 
@@ -5445,12 +5579,10 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             } else if (const char* reason =
                            openBase(GBufferVertexType, GBufferPixelType, target->gbuffer)) {
                 return reason;
-            } else if (lightmaps) {
-                if (const char* lightmapReason =
-                        openBase(GBufferVertexType, GBufferPixelType, target->gbufferLightmap,
-                                 LightmapPermutation)) {
-                    return lightmapReason;
-                }
+            } else if (const char* bakedReason =
+                           openBaked(StaticLightingPass::GBuffer, GBufferVertexType,
+                                     GBufferPixelType, target->gbufferBaked)) {
+                return bakedReason;
             }
         }
 
@@ -5538,6 +5670,24 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             target->hasWireframe = true;
         }
 
+        // 마스크나 WPO 머티리얼의 Lightmap Density(Ignis 14.19.3절)다. 개발 전용 셰이더라 없어도
+        // 묶음은 완전하다(그 view가 Error 한 번과 함께 엔진 셰이더로 그린다).
+        if (!meshless && LightmapDensityMaterialNeeded(traits)) {
+            auto densityVertex = project_->FindMaterialEntry(
+                found->bundleId, LightmapDensityMaterialVertexType.hash, meshInput);
+            auto densityPixel = project_->FindMaterialEntry(
+                found->bundleId, LightmapDensityMaterialPixelType.hash, meshInput);
+            if (densityVertex && densityPixel) {
+                if (!OpenMaterialPass(*project_, densityVertex.Value(), *project_,
+                                      densityPixel.Value(), textureCount,
+                                      target->lightmapDensity)) {
+                    return "material lightmap density binding maps could not be built";
+                }
+
+                target->hasLightmapDensity = true;
+            }
+        }
+
         // 편집 hit proxy·선택 깊이(49.4·49.5절 SP-RN2 — 마스크·양면·WPO·PDO 머티리얼, VS·PS 모두
         // Project 집합, 묶음 필수 pass)다.
         if (!meshless && HitProxyMaterialNeeded(traits)) {
@@ -5579,7 +5729,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 target->hasVoxel = true;
             }
 
-            // Radia 카드 캡처(37.5g절 3.1)도 같은 머티리얼이다. 정적 메시 입력에만 있다.
+            // Radia 카드 캡처(37.5g절 3.1)도 같은 머티리얼이다. 정적 메시와 지형 입력에만 있다.
             auto cardVertex = project_->FindMaterialEntry(
                 found->bundleId, RadiaCardCaptureVertexType.hash, meshInput);
             auto cardPixel = project_->FindMaterialEntry(found->bundleId,
@@ -5955,8 +6105,34 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
         return uploaded;
     }
 
+    // 버퍼가 늘면 다음 프레임부터 새 버퍼를 쓰므로 지금 버퍼의 마지막 행을 쓴다.
     GrowInstanceData(device, handles, *buffers, *gpuScene);
-    if (auto set = buffers->sceneConstants->SetStruct(renderer_->LastSceneConstants()); !set) {
+    RenderVolumeLightmapTable* volumes = renderer_->FindVolumeLightmaps(scene);
+    if (volumes == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto prepared = buffers->volumeLightmap.Prepare(device, handles, volumeLightmapShaders_,
+                                                        *volumes, desc_.volumeLightmapMaxUploadKib);
+        !prepared) {
+        return prepared;
+    }
+
+    SceneConstants sceneConstants = renderer_->LastSceneConstants();
+    if (volumes->IsEnabled()) {
+        shader::ShaderFloat4 row[GpuSceneInstanceFloat4Count];
+        PackGpuSceneVolumeLightmapRow(volumes->Bounds(), volumes->Layout(), row);
+        const Span<const uint8> bytes(reinterpret_cast<const uint8*>(row), sizeof(row));
+        if (auto updated = device.UpdateBuffer(deviceBuffer.Value(),
+                                               buffers->capacity * GpuSceneEntryBytes, bytes);
+            !updated) {
+            return updated;
+        }
+
+        sceneConstants.volumeLightmapRow = buffers->capacity + 1;
+    }
+
+    if (auto set = buffers->sceneConstants->SetStruct(sceneConstants); !set) {
         return set;
     }
 
@@ -6462,7 +6638,8 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
                                    static_cast<float>(frame.desc.color.z * frame.colorScale), 1.0f};
         constants.skyLightParameters = {
             static_cast<float>(SkyLightCubeMipCount(frame.resolution) - 1),
-            static_cast<float>(static_cast<uint32>(frame.desc.diffuse)), 0.0f, 0.0f};
+            static_cast<float>(static_cast<uint32>(frame.desc.diffuse)),
+            frame.desc.castShadows ? 1.0f : 0.0f, 0.0f};
     } else {
         // sky light가 없으면 capture를 놓고 검은 cube·0 버퍼를 묶는다(셰이딩 없음 상수).
         const RenderHandle previous[] = {buffers.skyCube, buffers.skyIrradiance};
@@ -6665,6 +6842,44 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     SceneBuffers& buffers = *found;
+    // 볼륨 라이트맵 올리기도 읽는 pass보다 먼저다(30.6.10절 RS7e4).
+    if (auto recorded =
+            buffers.volumeLightmap.Record(graph, cache, *shaders_, volumeLightmapShaders_, retired);
+        !recorded) {
+        return recorded;
+    }
+
+    // 보기 모드 Lightmap Density·Lightmap Texels의 view가 읽는 texel 상태(42.5g절)다.
+    const RenderScene* const texelScene = renderer_->FindScene(scene);
+    if (texelScene == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    bool hasDensityView = false;
+    bool hasTexelView = false;
+    for (const RenderViewResult& view : renderer_->Views()) {
+        hasDensityView = hasDensityView || view.view.lightmapDensity;
+        hasTexelView = hasTexelView || view.view.viewMode == RenderViewMode::LightmapTexels;
+    }
+
+    GraphBufferView lightmapTexelMarks;
+    if (hasDensityView) {
+        auto marks = buffers.lightmapTexels.Record(graph, handles, texelScene->LightmapTexels(),
+                                                   hasTexelView, retired);
+        if (!marks) {
+            return Result<void>::Failure(marks.Error());
+        }
+
+        lightmapTexelMarks = marks.Value();
+    } else if (texelScene->LightmapTexels().Words().IsEmpty()) {
+        buffers.lightmapTexels.Release(retired);
+    }
+
+    // 켜진 볼륨 라이트맵이 있으면 라이트맵 없는 물체를 볼륨 정책으로 그린다(30.6.10절 RS7e4c).
+    const RenderVolumeLightmapTable* const volumeLightmaps = renderer_->FindVolumeLightmaps(scene);
+    const bool hasVolumeLightmap = volumeLightmaps != nullptr && volumeLightmaps->IsEnabled() &&
+                                   !buffers.volumeLightmap.GraphStack().IsNull();
+
     const Span<const RenderViewResult> frameViews = renderer_->Views();
     // 직전 HZB: 이번 프레임에도 있고 이어지며(historyReset 아님) 크기가 같고 handle이 Ready인(직전
     // 그래프가 성공한) view만 PreviousHzb로 둔다. 담겨 있던 handle은 모두 retired로 넘긴다(주인은
@@ -7200,8 +7415,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     parameters->sceneResources.instanceData.view = instanceDataView.Value();
     parameters->sceneResources.instanceGroups.view = groupViews.groups;
     parameters->sceneResources.instanceCustomData.view = groupViews.custom;
-    const PolyteSceneBuffers polyteScene{instanceDataView.Value(), groupViews.groups,
-                                         groupViews.custom, polyteSections};
     parameters->sceneResources.instanceIndices.view = instanceIndicesView.Value();
     // InstanceIndices와 나란한 후보 목록(27.4절 — 간추리기 입력)이다.
     auto entryCandidates =
@@ -7216,9 +7429,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    // skin 레코드(38.5a절 RS12a — skinned 행마다 헤더 + 현재·이전 본, RGBA32Float typed)다. 원소가
-    // 장치 typed buffer 상한을 넘으면 skinned를 그리지 않는다(Error 한 번 — 조용히 빼지 않는다,
-    // RenderBase 결정 R18). 비면 0 하나를 올린다(view는 0원소일 수 없다).
+    // skin 레코드(38.5a절 RS12a — 헤더들 + skinned 행마다 현재·이전 본, RGBA32Float typed)다.
+    // 원소가 장치 typed buffer 상한을 넘으면 skinned를 그리지 않는다(Error 한 번 — 조용히 빼지
+    // 않는다, RenderBase 결정 R18). 비면 0 하나를 올린다(view는 0원소일 수 없다).
     Array<float> skinValues(*allocator_);
     Array<uint32> skinRows(*allocator_);
     MorphFrameData morphFrame(*allocator_);
@@ -7236,8 +7449,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             skinCapacityReported_ = true;
             Log::Error(LogRenderer,
                        "Skinned mesh bone matrices or morph deltas exceed the device typed buffer "
-                       "limit ({Limit} elements); skinned meshes are not drawn (reported once)",
+                       "limit ({Limit} elements); skinned meshes are not drawn, and those that use "
+                       "Polyte keep their bind pose (reported once)",
                        device.Caps().limits.texelBufferElements);
+        }
+
+        const uint64 slots = math::Min(uint64{renderScene->SkinSlotCount()},
+                                       uint64{device.Caps().limits.texelBufferElements});
+        if (auto emptied = BuildEmptySkinRecords(static_cast<uint32>(slots), skinValues);
+            !emptied) {
+            return emptied;
         }
     }
 
@@ -7295,6 +7516,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     parameters->sceneResources.skinData.view = skinDataView.Value();
+    const PolyteSceneBuffers polyteScene{instanceDataView.Value(), skinDataView.Value(),
+                                         groupViews.groups, groupViews.custom, polyteSections};
     // 지형 자료(45.2.9·45.2.10절 TNR1b3b1 — LOD 블록 + 레코드, RGBA32Float typed)다. 비었거나
     // 상한을 넘은 프레임(overLimit — 렌더러가 이미 알렸다)은 0 float4 하나다(skin 자료와 같다 —
     // 그래프는 만든 pass 없는 버퍼 읽기를 거부한다).
@@ -7373,6 +7596,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     terrainDraw.imported = &imported;
     terrainDraw.importedTextures = &importedTextures;
     terrainDraw.retired = &retired;
+    terrainDraw.volumeLightmap = hasVolumeLightmap;
     lastFrameTerrainDraws_.Clear();
     ++buffers.terrainRecordFrame;
     const uint32 terrainLodCells = terrainFrame.lodCellCount;
@@ -7580,7 +7804,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     // view MSAA 표본 수다(31.9절 RS8b2 — Forward+ 주 view만 렌더러 수). View 상수 msaaSampleCount도
     // 이 값이다(31.10절 RS8c1).
-    const auto viewSampleCount = [&](const RenderViewResult& view) noexcept {
+    const auto viewSampleCount = [&](const RenderViewResult& view) noexcept -> uint32 {
+        // 겹침 pass는 1표본 깊이를 읽는다(Ignis 14.19.4절).
+        if (view.view.stationaryLightOverlap) {
+            return 1;
+        }
+
         const ViewMaterialSupport support = viewMaterialSupport(view);
         return RendererViewMsaaSampleCount(
             msaaSamples_, view.view.renderPath == RenderPath::Deferred,
@@ -7683,16 +7912,30 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             const Optional<DeformedMeshInput> deformedInput = DeformedInputOf(batch, mesh);
-            if (deformedInput.HasValue()) {
-                const uint32 inputIndex = static_cast<uint32>(deformedInput.Value());
-                const StringView inputName = DeformedVertexInputOf(inputIndex).name;
-                DeformedPositionPasses& passes = deformedPositions_[inputIndex];
-                // 편집 pass(49.4·49.5절 SP-RN2)의 정점 입력 순번이다.
-                const uint32 editorInput = inputIndex + 1;
+            // Lightmap Density는 정적 메시도 라이트맵 UV를 읽으므로 이 갈래의 정점 배치를
+            // 쓴다(Ignis 14.19.3절).
+            const bool densityPass = pass == MeshPass::LightmapDensity;
+            if (deformedInput.HasValue() || densityPass) {
+                // 편집 pass(49.4·49.5절 SP-RN2)와 Lightmap Density의 정점 입력 순번이다(정적 메시는
+                // 0).
+                const uint32 editorInput =
+                    deformedInput.HasValue() ? static_cast<uint32>(deformedInput.Value()) + 1 : 0u;
+                const StringView inputName = editorInput == 0
+                                                 ? StaticMeshVertexInputName.name
+                                                 : DeformedVertexInputOf(editorInput - 1).name;
+                // 정적 메시(Lightmap Density만 온다)는 null이다.
+                DeformedPositionPasses* const passes =
+                    editorInput == 0 ? nullptr : &deformedPositions_[editorInput - 1];
                 const bool editorPass = IsEditorMeshPass(pass);
-                const bool positionOpen = pass == MeshPass::Wireframe ? passes.isWireframeOpen
+                const bool positionOpen = densityPass  ? lightmapDensityOpen_[editorInput]
                                           : editorPass ? EditorPassOpen(pass, editorInput)
-                                                       : passes.isOpen;
+                                          : pass == MeshPass::Wireframe ? passes->isWireframeOpen
+                                                                        : passes->isOpen;
+                // 하나라도 없는 집합이면 렌더러가 Lightmap Density view를 Lit으로 바꾸고 알렸다.
+                if (!positionOpen && densityPass) {
+                    continue;
+                }
+
                 if (!positionOpen && editorPass) {
                     if (!hitProxyMissingReported_) {
                         hitProxyMissingReported_ = true;
@@ -7707,8 +7950,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 if (!positionOpen) {
-                    if (!passes.isMissingReported) {
-                        passes.isMissingReported = true;
+                    if (!passes->isMissingReported) {
+                        passes->isMissingReported = true;
                         Log::Error(LogRenderer,
                                    "The engine shader set has no {Input} position-only shaders "
                                    "(an old cook); those meshes are not drawn in depth, velocity "
@@ -7720,22 +7963,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 const PassShaders& deformedShaders =
-                    pass == MeshPass::Velocity      ? passes.velocity
-                    : pass == MeshPass::ShadowDepth ? passes.shadow
-                    : pass == MeshPass::Wireframe   ? passes.wireframe
+                    pass == MeshPass::Velocity      ? passes->velocity
+                    : pass == MeshPass::ShadowDepth ? passes->shadow
+                    : pass == MeshPass::Wireframe   ? passes->wireframe
                     : editorPass                    ? EditorPassShaders(pass, editorInput)
-                                                    : passes.depth;
+                    : densityPass                   ? lightmapDensityShaders_[editorInput]
+                                                    : passes->depth;
                 MaterialVertexLayout layout;
-                const MaterialLayoutResult laid =
-                    BuildMaterialVertexLayout(*mesh, deformedShaders.attributeMask, layout);
+                const MaterialLayoutResult laid = BuildMaterialVertexLayout(
+                    *mesh, deformedShaders.attributeMask, layout, batch.lightmapTexCoordPair);
                 if (laid != MaterialLayoutResult::Ready) {
                     MeshState* meshState = MeshStateOf(batch.mesh);
                     if (meshState == nullptr || !meshState->materialLayoutReported) {
                         Log::Warning(LogRenderer,
-                                     "Render mesh {Index}:{Generation} is not drawn by {Input} "
-                                     "position passes: {Reason}",
+                                     "Render mesh {Index}:{Generation} is not drawn by the "
+                                     "{Input} {Pass}: {Reason}",
                                      batch.mesh.slot.index, batch.mesh.slot.generation, inputName,
-                                     MaterialLayoutResultName(laid));
+                                     PositionPassLabel(pass), MaterialLayoutResultName(laid));
                         if (meshState != nullptr) {
                             meshState->materialLayoutReported = true;
                         }
@@ -7948,7 +8192,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     };
     const auto recordMaterialDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
-            bool gbuffer = false, bool gbufferD = false, bool withoutDepth = false,
+            bool gbuffer = false, GBufferOptionalTargets gbufferTargets = {},
+            bool withoutDepth = false,
             TranslucentBlendPass translucentBlend =
                 TranslucentBlendPass::Standard) noexcept -> Result<Span<const DrawBatch>> {
         auto draws = graph.Arena().TryNewArray<DrawBatch>(batches.Size());
@@ -7984,7 +8229,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 terrainRequest.sampleCount = viewSamples;
                 terrainRequest.viewConstantSamples = viewConstantSamples;
                 terrainRequest.gbuffer = gbuffer;
-                terrainRequest.gbufferD = gbufferD;
+                terrainRequest.attached = gbufferTargets;
                 terrainRequest.prepass = prepass;
                 terrainRequest.withoutDepth = withoutDepth;
                 terrainRequest.translucentBlend = translucentBlend;
@@ -7994,6 +8239,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                    translucentResponsivePass &&
                                                    usesResponsiveAA(batch.material);
                 terrainRequest.roughDistortion = distortionRoughPass;
+                terrainRequest.customStencil =
+                    CustomDepthStencil{customDepthWritesStencil, batch.customStencilMask};
+                terrainRequest.customStencilValue = batch.customStencilValue;
                 TerrainDrawOutcome outcome;
                 auto recorded =
                     RecordTerrainDraw(terrainDraw, terrainRequest, item, accesses, declared,
@@ -8004,6 +8252,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 captureDrawsPending =
                     captureDrawsPending || (recordingCaptureView && outcome.pending);
+                radiaDrawsPending = radiaDrawsPending || (recordingRadiaCards && outcome.pending);
                 translucentVolumeDrawn = translucentVolumeDrawn || outcome.translucentVolume;
                 translucencyVolumeMarkIncomplete =
                     translucencyVolumeMarkIncomplete || outcome.translucencyVolumeMarkMissing;
@@ -8100,15 +8349,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 continue;
             }
 
-            // 묶음 키에 atlas가 있으면 라이트맵 정책의 base pass 셰이더로 그린다(30.6.4절 RS7e1).
+            // 묶음 키에 atlas가 있으면 라이트맵 정책이다. 볼륨 정책(30.6.10절 RS7e4c)은 묶음 키에
+            // 넣지 않으므로 볼륨이 켜지거나 꺼져도 그리기 항목을 다시 만들지 않는다.
             const RenderLightmapAtlasDesc* const lightmapAtlas =
-                pass == MeshPass::BasePass && !batch.lightmapAtlas.IsNull()
-                    ? renderer_->LightmapAtlases().Find(batch.lightmapAtlas)
-                    : nullptr;
+                batch.lightmapAtlas.IsNull()
+                    ? nullptr
+                    : renderer_->LightmapAtlases().Find(batch.lightmapAtlas);
+            MaterialPassSelection selection;
+            selection.pass = pass;
+            selection.gbuffer = gbuffer;
+            selection.attached = gbufferTargets;
+            selection.translucentVolumeView = translucentVolumeView;
+            selection.translucentBlend = translucentBlend;
+            selection.layered = gbuffer && layeredView;
+            selection.lightmap = lightmapAtlas != nullptr;
+            selection.volumeLightmap = hasVolumeLightmap && batch.lightmapAtlas.IsNull();
             const MaterialPassShaderChoice choice =
-                ChooseMaterialPassShaders(device.Caps().features, *material, *passes,
-                                          {pass, gbuffer, gbufferD, translucentVolumeView,
-                                           gbuffer && layeredView, lightmapAtlas != nullptr});
+                ChooseMaterialPassShaders(device.Caps().features, *material, *passes, selection);
             translucentVolumeDrawn = translucentVolumeDrawn || choice.translucentVolume;
             translucencyVolumeMarkIncomplete =
                 translucencyVolumeMarkIncomplete || choice.translucencyVolumeMarkMissing;
@@ -8117,19 +8374,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             const MaterialPassShaders& shaders = *choice.shaders;
-            // 라이트맵 셰이더가 없는 두 경우(정적 조명을 끄고 쿠킹한 라이브러리, 다층 저장 view)는
-            // 라이트맵 없이 그리고 한 번 알린다(30.6.4절 RS7e1).
-            if (lightmapAtlas != nullptr && !choice.lightmap && !lightmapUnavailableReported_) {
-                lightmapUnavailableReported_ = true;
-                Log::Warning(LogRenderer,
-                             "Render mesh {Index}:{Generation} has a baked lightmap but is drawn "
-                             "without it: {Reason} (reported once)",
-                             batch.mesh.slot.index, batch.mesh.slot.generation,
-                             gbuffer && layeredView
-                                 ? "layered material storage views do not read lightmaps yet"
-                                 : "the project shaders were cooked without static lighting");
-            }
-
             MaterialVertexLayout layout;
             const MaterialLayoutResult laid =
                 meshDraw ? BuildMaterialVertexLayout(*mesh, shaders.attributeMask, layout,
@@ -8227,11 +8471,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             // 라이트맵 atlas도 머티리얼 텍스처와 같다(장면은 준비된 atlas만 쓰므로 보통 Ready다).
-            const RenderHandle lightmapHandle =
-                choice.lightmap ? RenderHandle{lightmapAtlas->coefficients.slot} : RenderHandle{};
-            if (choice.lightmap && state == RenderResourceState::Ready) {
-                auto lightmapState = handles.State(lightmapHandle);
-                state = !lightmapState ? RenderResourceState::Failed : lightmapState.Value();
+            StaticLightingTextures staticLighting;
+            if (choice.lightmap) {
+                LightmapAtlasHandles(*lightmapAtlas, staticLighting.lightmap);
+            } else if (choice.volumeLightmap) {
+                staticLighting.volume = {buffers.volumeLightmap.GraphStack(),
+                                         buffers.volumeLightmap.GraphAmbient()};
+            }
+
+            for (const RenderHandle& handle : staticLighting.lightmap) {
+                if (choice.lightmap && state == RenderResourceState::Ready) {
+                    auto lightmapState = handles.State(handle);
+                    state = !lightmapState ? RenderResourceState::Failed : lightmapState.Value();
+                }
             }
 
             if (!streamsReady || state != RenderResourceState::Ready) {
@@ -8261,8 +8513,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             passState.material = renderer_->Materials().Find(batch.material);
             passState.hasDepth = passes->hasDepth;
             passState.gbuffer = gbuffer;
-            passState.gbufferD = gbufferD;
-            passState.writesGBufferD = choice.writesGBufferD;
+            passState.attached = gbufferTargets;
+            passState.written = choice.written;
             passState.prepass = prepass;
             passState.withoutDepth = withoutDepth;
             passState.layered = gbuffer && layeredView;
@@ -8320,7 +8572,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 const char* step = "frame arena";
                 MaterialDrawOverrides overrides;
                 overrides.textures = textureOverrides;
-                overrides.lightmap = lightmapHandle;
+                overrides.staticLighting = staticLighting;
                 if (particleSet != nullptr) {
                     overrides.constants = buffers.particleMaterialConstants[particle->materialSet];
                 }
@@ -8658,8 +8910,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                               Span<const PolyteListTile> tiles) noexcept {
                 GraphPassAccesses accesses(graph);
                 declareMeshInputs(accesses);
-                accesses.BufferView(instanceDataView.Value(),
-                                    graphics::ResourceAccess::SrvGraphics);
+                accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics);
                 PolyteListPassInputs inputs;
                 inputs.pass = PolyteListPass::Shadow;
                 inputs.plan = &polytePlan.clusters;
@@ -9099,7 +9351,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     const auto cloudMapsDrawn = [&](const RenderViewResult& view) noexcept {
         const ViewMaterialSupport support = viewMaterialSupport(view);
         return materials && support.pathCooked && support.deferredSupported &&
-               !view.view.wireframe && (view.volumetricCloudShadow || view.volumetricCloudSkyAo) &&
+               !view.view.IsViewModePass() &&
+               (view.volumetricCloudShadow || view.volumetricCloudSkyAo) &&
                volumetricCloud_.IsOpen();
     };
     const auto cloudShadowMapsDrawn = [&](const RenderViewResult& view) noexcept {
@@ -9109,8 +9362,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return cloudMapsDrawn(view) && view.reflectionCapture;
     };
     // 맵 공간 주인 view 번호다(그림자 맵이나 sky AO 맵을 그리는 첫 view — 없으면 views.Size()).
-    // 그리지 못하는 view(wireframe·경로 미쿠킹)는 주인이 되지 않는다: 주인이면 sky light capture와
-    // 다른 view가 맵 없이(1×1 검정) 진행되기 때문이다.
+    // 그리지 못하는 view(보기 모드 pass·경로 미쿠킹)는 주인이 되지 않는다: 주인이면 sky light
+    // capture와 다른 view가 맵 없이(1×1 검정) 진행되기 때문이다.
     usize cloudShadowOwner = views.Size();
     for (usize candidateIndex = 0; candidateIndex < views.Size(); ++candidateIndex) {
         const RenderViewResult& candidate = views[candidateIndex];
@@ -9208,9 +9461,57 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 같은 텍스처를 읽는다)다.
     bool skySceneLutsReady = false;
     SkyAtmosphereSceneLuts skySceneLuts;
-    // 대기가 없는 view가 읽는 1×1 검정 LUT와 빈 AP 볼륨이다(그래프마다 처음 쓸 때 만든다).
+    // 대기가 없는 view가 읽는 1×1 검정 LUT와 빈 AP 볼륨이다(그래프마다 처음 쓸 때 만든다). 볼륨
+    // 라이트맵이 없는 볼륨 안개도 빈 볼륨을 읽는다.
     GraphTexture skyBlackLut{};
     GraphTexture skyEmptyVolume{};
+    const auto useSkyEmptyVolume = [&]() noexcept -> Result<void> {
+        if (skyEmptyVolume.IsNull()) {
+            auto empty = AddSkyAtmosphereEmptyVolume(graph);
+            if (!empty) {
+                return Result<void>::Failure(empty.Error());
+            }
+
+            skyEmptyVolume = empty.Value();
+        }
+
+        return Result<void>::Success();
+    };
+
+    // GPU Scene 상수를 묶지 않는 CS(볼륨 안개, 반투명 조명 볼륨 주입)가 읽는 볼륨 라이트맵 행과
+    // 텍스처 둘이다(30.7.3절 — 그래프마다 처음 쓸 때 만든다). 켜진 볼륨이 없으면 0인 행과 빈
+    // 볼륨이다.
+    GraphBufferView volumeLightmapConstants;
+    GraphTexture volumeLightmapStack{};
+    GraphTexture volumeLightmapAmbient{};
+    const auto useVolumeLightmap = [&]() noexcept -> Result<void> {
+        if (!volumeLightmapConstants.IsNull()) {
+            return Result<void>::Success();
+        }
+
+        shader::ShaderFloat4 row[GpuSceneInstanceFloat4Count] = {};
+        if (hasVolumeLightmap) {
+            PackGpuSceneVolumeLightmapRow(volumeLightmaps->Bounds(), volumeLightmaps->Layout(),
+                                          row);
+            volumeLightmapStack = buffers.volumeLightmap.GraphStack();
+            volumeLightmapAmbient = buffers.volumeLightmap.GraphAmbient();
+        } else {
+            if (auto empty = useSkyEmptyVolume(); !empty) {
+                return empty;
+            }
+
+            volumeLightmapStack = skyEmptyVolume;
+            volumeLightmapAmbient = skyEmptyVolume;
+        }
+
+        auto constants = UploadFloat4Buffer(graph, row, "VolumeLightmapRow");
+        if (!constants) {
+            return Result<void>::Failure(constants.Error());
+        }
+
+        volumeLightmapConstants = constants.Value();
+        return Result<void>::Success();
+    };
     // sky light(30.2절 RS7a2): 장면 capture(다시 찍을 때만 — 대기 LUT를 먼저 만든다)와 셰이딩 자원·
     // 상수다.
     SkyLightGraphResources sky;
@@ -9245,9 +9546,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // Polyte를 그리는 화면이 있으면 카드도 Polyte로 찍는다(Docs/Design/Polyte 5.8.4절).
         const PolyteRowSource polyteRows(*renderScene, *gpuScene, renderer_->Meshes(),
                                          renderer_->Polyte());
-        if (auto built = BuildRadiaCaptureDraws(*radiaScene, *renderScene, *gpuScene,
-                                                AnyViewDrawsPolyte(views) ? &polyteRows : nullptr,
-                                                *allocator_, captureDraws);
+        if (auto built = BuildRadiaCaptureDraws(
+                *radiaScene, *renderScene, *gpuScene,
+                AnyViewDrawsPolyte(views) ? &polyteRows : nullptr, *allocator_, captureDraws,
+                RadiaMaxPolytePages,
+                RadiaCaptureTerrain{&renderer_->Materials(), renderer_->TerrainCardLodBlock()});
             !built) {
             return built;
         }
@@ -9481,8 +9784,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (!polytePages.IsEmpty()) {
             GraphPassAccesses polyteAccesses(graph);
             declareMeshInputs(polyteAccesses);
-            polyteAccesses.BufferView(instanceDataView.Value(),
-                                      graphics::ResourceAccess::SrvGraphics);
+            polyteAccesses
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics);
             PolyteListPassInputs polyteTargets;
             polyteTargets.colors =
                 Span<const GraphTexture>(captureTargets.colors, RadiaCaptureColorCount);
@@ -10163,11 +10467,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 집합의 조명 pass도) 있어야 머티리얼 pass를 그린다. 아니면 그 view는 머티리얼 pass
         // 없이(sceneColor 없음) 렌더러마다 경로별 Error 한 번이다(조용히 다른 경로로 바꾸지
         // 않는다).
-        // Wireframe view(42.5c절 RN6c)는 렌더 경로와 무관하게 Wireframe pass 하나로 장면 색을
-        // 만든다(GBuffer·조명·prepass·decal 없음 — UE도 따로 지운 대상에 Wireframe base pass를
-        // 그린다).
-        const bool wireframeView = view.view.wireframe;
-        const bool deferred = !wireframeView && view.view.renderPath == RenderPath::Deferred;
+        // 보기 모드 view(Wireframe — 42.5c절 RN6c, Lightmap Density — Ignis 14.19.3절,
+        // Stationary Light Overlap — 14.19.4절)는 렌더 경로와 무관하게 pass 하나로 장면 색을
+        // 만든다(GBuffer·조명·decal 없음 — UE도 따로 지운 대상에 그 pass만 그린다). prepass는
+        // Stationary Light Overlap만 그린다.
+        const bool viewModePassView = view.view.IsViewModePass();
+        const bool deferred = !viewModePassView && view.view.renderPath == RenderPath::Deferred;
         const ViewMaterialSupport support = viewMaterialSupport(view);
         const bool pathCooked = support.pathCooked;
         if (deferred && materials && !layeredGBufferResolve_.IsOpen() &&
@@ -10452,7 +10757,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 로그)이다. capture face view(반사·sky)도 그린다(RS7d5 — UE CaptureSceneToScratchCubemap은
         // decal을 끄지 않는다). 감김 반전은 UE bReverseCulling 식이다(cube face는 반전 아님).
         Array<ViewDecal> viewDecals(*allocator_);
-        const bool decalView = drawMaterials && !wireframeView && !view.view.pathTraced;
+        const bool decalView = drawMaterials && !viewModePassView && !view.view.pathTraced;
         if (decalView) {
             Array<DecalSkip> skipped(*allocator_);
             if (auto built =
@@ -10506,14 +10811,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // Radia의 자원 없이 광선만 쏘는 view다(RayScene 9장).
         const bool rayTracedIndirect =
             rayTracedReflections || view.view.indirectLighting.gi == DynamicGiMethod::RayTraced;
-        prepass = !wireframeView && (desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass ||
-                                     gatherForcesPrepass || viewSamples > 1 || layeredView);
+        const bool overlapView = view.view.stationaryLightOverlap;
+        prepass = overlapView || (!viewModePassView &&
+                                  (desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass ||
+                                   gatherForcesPrepass || viewSamples > 1 || layeredView));
 
         // 확산 간접광을 모으거나 voxel 확산 GI를 그리는 view는 라이트맵을 끄고 하늘빛을 동적으로
         // 더한다(30.6.5절). 앞에서 이 view의 상수를 올렸어도 pass는 그래프 실행 때 블록의 지금 값을
         // 묶는다.
-        if (drawMaterials && (DynamicGiReplacesBakedDiffuse(view.view.indirectLighting) ||
-                              DrawsVoxelDiffuse(buffers, view, deferred, prepass))) {
+        const bool replacesBakedDiffuse =
+            drawMaterials && (DynamicGiReplacesBakedDiffuse(view.view.indirectLighting) ||
+                              DrawsVoxelDiffuse(buffers, view, deferred, prepass));
+        if (replacesBakedDiffuse) {
             ViewConstants constants = view.constants;
             constants.msaaSampleCount = viewConstantSamples;
             if (auto changed =
@@ -10854,6 +11163,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 프레임에는 빠지고 다음 프레임부터 대체 메시로 그린다(PYD24).
         PolyteViewInputs polyteInputs;
         PolyteViewOutput polyteDrawn;
+        // AddPost까지 살아 있어야 한다.
+        Array<PolyteDisplacedColumn> polyteDisplaced(*allocator_);
         PolyteMaterialRasterInputs polyteMaterialRaster;
         // AddMain과 AddPost가 고정 기능 래스터 뒤에 부른다.
         auto addPolyteMaterialRaster =
@@ -10861,7 +11172,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 const PolyteMaterialClusterOutput& clusters) noexcept -> Result<void> {
             GraphPassAccesses accesses(graph);
             declareMeshInputs(accesses);
-            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics);
             return AddPolyteMaterialRaster(sceneFrame, polyteMaterialRaster, drawn, clusters,
                                            accesses, importedTextures);
         };
@@ -10875,6 +11187,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             polyteInputs.renderSize = view.view.renderSize;
             polyteInputs.candidates = view.polyte.candidates.View();
             polyteInputs.scene = polyteScene.instances;
+            polyteInputs.skin = polyteScene.skin;
             polyteInputs.instanceGroups = polyteScene.instanceGroups;
             polyteInputs.instanceCustomData = polyteScene.instanceCustomData;
             polyteInputs.sections = polyteScene.sections;
@@ -10890,6 +11203,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (NeedsPolyteMaterialRaster(device, view.polyte.bins.View())) {
                 polyteInputs.materialRaster = PolyteMaterialRasterHook::Of(addPolyteMaterialRaster);
                 polyteInputs.binLimit = PolyteBinLimitOf(view.polyte.bins.View());
+                for (const PolyteShadingBin& bin : view.polyte.bins) {
+                    if (auto pushed = AppendPolyteDisplacedColumn(bin.key.material, bin.number,
+                                                                  polyteDisplaced);
+                        !pushed) {
+                        return pushed;
+                    }
+                }
+
+                polyteInputs.displaced = polyteDisplaced.View();
             }
 
             auto drawn =
@@ -10943,7 +11265,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             GraphPassAccesses accesses(graph);
             declareMeshInputs(accesses);
-            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics);
             if (auto added = AddPolyteMaterialVelocity(
                     sceneFrame, *tiles, targets, motionVectorOffset, accesses, importedTextures);
                 !added) {
@@ -11198,8 +11521,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             // 실패해도 앞 단계에서 그린 것은 남는다.
-            if (auto added = polyteViews_.AddPost(sceneFrame, polyteInputs, polyteDrawn,
-                                                  currentView.Value());
+            if (auto added = polyteViews_.AddPost(sceneFrame, renderer_->Polyte().Settings(),
+                                                  polyteInputs, polyteDrawn, currentView.Value());
                 !added) {
                 renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
             }
@@ -11242,6 +11565,38 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 AddLightGridPasses(graph, lightGrid_, view.view, view.lightGrid, lightGridOutput);
             !added) {
             return added;
+        }
+
+        // 구운 조명이 있는 view는 capture slot의 평균 밝기를 광원 데이터 끝에서 읽는다(30.6.8절
+        // RS7e3). capture가 있으면 배열과 버퍼가 늘 있다.
+        if (!captureArray.brightness.IsNull()) {
+            if (auto added = AddReflectionBrightnessUploadPass(
+                    graph, captureArray.brightness, view.lightGrid, lightGridOutput.lightData);
+                !added) {
+                return added;
+            }
+        }
+
+        // 구운 조명 정책이 있는 Forward+ pass는 sky 조도를 광원 데이터에서 읽는다(30.6.12절). sky
+        // capture를 찍는 프레임에는 조도 텍스처가 view 사이에 바뀌므로 바뀔 때마다 다시 옮긴다.
+        if ((view.constants.viewFlags & ViewFlagBakedLighting) != 0 &&
+            sky.values.skyLightColor.w > 0.0f) {
+            if (sky.irradianceRowsSource != sky.irradiance) {
+                auto rows = AddSkyIrradianceRowsPass(graph, cache, *shaders_, skyLight_, bindings,
+                                                     sky.irradiance);
+                if (!rows) {
+                    return Result<void>::Failure(rows.Error());
+                }
+
+                sky.irradianceRows = rows.Value();
+                sky.irradianceRowsSource = sky.irradiance;
+            }
+
+            if (auto added = AddSkyIrradianceUploadPass(graph, sky.irradianceRows, view.lightGrid,
+                                                        lightGridOutput.lightData);
+                !added) {
+                return added;
+            }
         }
 
         output.lightData = lightGridOutput.lightData;
@@ -11718,13 +12073,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return Result<void>::Failure(black.Error());
                 }
 
-                auto empty = AddSkyAtmosphereEmptyVolume(graph);
-                if (!empty) {
-                    return Result<void>::Failure(empty.Error());
-                }
-
                 skyBlackLut = black.Value();
-                skyEmptyVolume = empty.Value();
+            }
+
+            if (auto empty = useSkyEmptyVolume(); !empty) {
+                return empty;
             }
 
             skyTransmittance = skyBlackLut;
@@ -11771,8 +12124,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             for (usize index = 0; index < polyteBins.Size(); ++index) {
-                surfaceBatchArray.Value()[meshBatchCount + index].material =
-                    polyteBins[index].key.material;
+                // GBuffer E를 붙일지는 라이트맵도 본다(ViewNeedsGBufferE).
+                InstanceBatch& batch = surfaceBatchArray.Value()[meshBatchCount + index];
+                batch.material = polyteBins[index].key.material;
+                batch.lightmapAtlas = polyteBins[index].key.lightmapAtlas;
             }
 
             for (usize index = 0; index < meshBatchCount; ++index) {
@@ -11791,10 +12146,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 deferred ? ViewShadingModelMask(device, surfaceBatches, view.terrainDraws.View(),
                                                 layeredView)
                          : 0u;
-            const bool gbufferD =
+            // E는 라이트맵이나 볼륨 정책으로 그릴 것이 있을 때 붙이고, 그때는 D 층도
+            // 있다(30.6.7절 RS7e2b). 다층 저장 view는 화소 데이터 배열의 끝 장에 쓰고 해독 pass가
+            // E로 푼다(30.7.6절).
+            GBufferOptionalTargets gbufferTargets;
+            gbufferTargets.staticShadow =
+                deferred && ViewNeedsGBufferE(device, surfaceBatches, view.terrainDraws.View(),
+                                              hasVolumeLightmap, layeredView);
+            output.gbufferStaticShadow = gbufferTargets.staticShadow;
+            output.gbufferCustomData =
                 layeredView ? (output.shadingModelMask & GBufferCustomDataShadingModels) != 0
                             : deferred && ViewNeedsGBufferD(device, surfaceBatches,
                                                             view.terrainDraws.View());
+            const bool gbufferD = gbufferTargets.staticShadow || output.gbufferCustomData;
+            gbufferTargets.customData = gbufferD;
             // GBuffer 저장 view에는 DBuffer가 없어(Deferred decal은 GBuffer에 쓴다 — 30.5절)
             // 머티리얼 DBuffer 조회가 (0, 0, 0, 1)이다(28.7.2절 RS5f2b — UE r.DBuffer 0과 같다).
             // 조용히 그 값이 되지 않게 처음 하나를 알린다.
@@ -11816,7 +12181,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             auto baseDraws = recordMaterialDraws(MeshPass::BasePass, view.baseBatches.View(),
-                                                 baseAccesses, deferred, gbufferD);
+                                                 baseAccesses, deferred, gbufferTargets);
             if (!baseDraws) {
                 return Result<void>::Failure(baseDraws.Error());
             }
@@ -11829,7 +12194,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             terrainRequest.sampleCount = viewSamples;
             terrainRequest.viewConstantSamples = viewConstantSamples;
             terrainRequest.gbuffer = deferred;
-            terrainRequest.gbufferD = gbufferD;
+            terrainRequest.attached = gbufferTargets;
             terrainRequest.layered = layeredView;
             terrainRequest.prepass = prepass;
             terrainRequest.phase = TerrainDrawPhase::Final;
@@ -11839,7 +12204,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             auto skyDraws = recordMaterialDraws(MeshPass::Sky, view.skyBatches.View(), baseAccesses,
-                                                deferred, gbufferD);
+                                                deferred, gbufferTargets);
             if (!skyDraws) {
                 return Result<void>::Failure(skyDraws.Error());
             }
@@ -11901,7 +12266,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     CreateLayeredSurfaceTargets(graph,
                                                 IntVec2(static_cast<int32>(depthDesc.width),
                                                         static_cast<int32>(depthDesc.height)),
-                                                use.words);
+                                                use.words, gbufferTargets.staticShadow);
                 if (!created) {
                     return Result<void>::Failure(created.Error());
                 }
@@ -11923,6 +12288,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 topTarget.texture = layeredTargets.topLayer;
                 topTarget.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
                 addBaseTarget(topTarget);
+                // 정적 그림자 채널은 머리의 표지가 있는 화소에서만 읽으므로 지우지 않는다.
+                if (gbufferTargets.staticShadow) {
+                    GraphColorTarget shadowTarget;
+                    shadowTarget.texture = layeredTargets.surface;
+                    shadowTarget.slice = layeredTargets.staticShadowSlice;
+                    shadowTarget.load = GraphLoadAction::DontCare;
+                    addBaseTarget(shadowTarget);
+                }
+
                 baseAccesses.TextureView(layeredTargets.storage,
                                          graphics::ResourceAccess::UavGraphics);
                 // PDO 머티리얼은 깊이 시험을 앞당길 수 없어 prepass 깊이 사본과 직접 비교한다.
@@ -11948,10 +12322,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 const char* names[] = {"GBufferA", "GBufferB", "GBufferC", "GBufferD"};
                 GraphTexture* outputsOf[] = {&output.gbufferA, &output.gbufferB, &output.gbufferC,
                                              &output.gbufferD};
-                const usize gbufferTargets = gbufferD ? 4 : 3;
-                for (usize index = 0; index < gbufferTargets; ++index) {
+                const usize gbufferCount = gbufferD ? 4 : 3;
+                for (usize index = 0; index < gbufferCount; ++index) {
                     graphics::TextureDesc gbufferDesc = colorDesc;
                     gbufferDesc.format = formats[index];
+                    const bool isLayers = index == RendererGBufferDTarget - 1;
+                    if (isLayers) {
+                        gbufferDesc.dimension = graphics::TextureDimension::Texture2DArray;
+                        gbufferDesc.arraySize = gbufferTargets.staticShadow ? 2 : 1;
+                    }
+
                     auto texture = graph.CreateTexture(gbufferDesc, names[index]);
                     if (!texture) {
                         return Result<void>::Failure(texture.Error());
@@ -11966,6 +12346,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     target.texture = texture.Value();
                     target.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
                     addBaseTarget(target);
+                    if (isLayers && gbufferTargets.staticShadow) {
+                        target.slice = GBufferStaticShadowLayer;
+                        target.clear = graphics::ClearColor{1.0f, 1.0f, 1.0f, 1.0f};
+                        addBaseTarget(target);
+                    }
                 }
             }
 
@@ -12057,7 +12442,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             declareBaseReads(baseAccesses);
 
             if (!deferred) {
-                // 물체별 반투명 그림자 받기(52.12절 TLV6c4 — D3D11·OpenGL ES 형식의 셰이더는
+                // 물체별 반투명 그림자 받기(52.12절 TLV6c4 — OpenGL ES 형식의 셰이더는
                 // 읽지 않는다)다.
                 if (auto used =
                         useTranslucentShadowAtlas(baseAccesses, baseParameters->translucentShadow);
@@ -12115,7 +12500,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 PolyteBasePassInputs polyteBase;
                 polyteBase.targets = Span<const GraphColorTarget>(baseTargets, baseTargetCount);
                 polyteBase.layeredStorage = layeredTargets.storage;
-                polyteBase.gbufferD = gbufferD;
+                polyteBase.attached = gbufferTargets;
+                if (hasVolumeLightmap) {
+                    polyteBase.volumeLightmap = {buffers.volumeLightmap.GraphStack(),
+                                                 buffers.volumeLightmap.GraphAmbient()};
+                }
+
                 GraphPassAccesses polyteAccesses(graph);
                 declareMeshInputs(polyteAccesses);
                 declareBaseReads(polyteAccesses);
@@ -12131,7 +12521,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 const LayeredGBufferResolveInputs resolveInputs{
                     output.layeredSurface, output.layeredTopLayer, output.gbufferA,
                     output.gbufferB,       output.gbufferC,        output.gbufferD,
-                    view.view.viewRectMin, view.view.renderSize};
+                    view.view.viewRectMin, view.view.renderSize,   gbufferTargets.staticShadow};
                 if (auto resolved = AddLayeredGBufferResolvePass(
                         graph, cache, *shaders_, layeredGBufferResolve_, resolveInputs);
                     !resolved) {
@@ -12243,32 +12633,71 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return stamped ? Result<void>::Success() : Result<void>::Failure(stamped.Error());
         };
 
-        // 편집 Wireframe pass(42.5c절 RN6c — UE Wireframe base pass): 장면 색을 배경색으로, 깊이를
-        // 먼 값으로 지우고 Wireframe 묶음을 fill mode Wireframe으로 깊이 시험·쓰기와 함께 그린다.
-        // WPO section은 머티리얼 셰이더, 나머지는 엔진 셰이더다(간추리지 않은 인스턴스 목록 —
-        // 투명과 같다).
-        const auto addWireframePass = [&]() noexcept -> Result<void> {
-            if (!wireframeOpen_ && !wireframeMissingReported_) {
+        // 마스크나 WPO 머티리얼의 셰이더로 그릴 Lightmap Density 묶음인가다(Ignis 14.19.3절). 그런
+        // 머티리얼에 셰이더가 없으면(개발 전용 셰이더 없이 쿠킹) Error 한 번과 함께 엔진 셰이더로
+        // 그린다(색은 맞고 구멍과 정점 이동이 빠진다). 준비하지 못한 머티리얼은 다른 pass처럼
+        // 그리지 않는다(원인은 PrepareMaterial이 알린다).
+        const auto drawsDensityWithMaterial = [&](const InstanceBatch& batch) noexcept {
+            const RenderMaterial* table = renderer_->Materials().Find(batch.material);
+            if (!materials || table == nullptr || !LightmapDensityMaterialNeeded(table->traits)) {
+                return false;
+            }
+
+            MaterialGpu* const material = PrepareMaterial(device, batch.material);
+            if (material == nullptr) {
+                return true;
+            }
+
+            const Optional<DeformedMeshInput> deformedInput =
+                DeformedInputOf(batch, renderer_->Meshes().Find(batch.mesh));
+            const MaterialGpu* const passes =
+                deformedInput.HasValue()
+                    ? material->deformed[static_cast<uint32>(deformedInput.Value())].Get()
+                    : material;
+
+            if (passes != nullptr && passes->hasLightmapDensity) {
+                return true;
+            }
+
+            ReportLightmapDensityMissing(*material);
+
+            return false;
+        };
+
+        // 보기 모드 pass(42.5c절 RN6c — UE Wireframe base pass, Ignis 14.19.3절 — UE Lightmap
+        // Density): 장면 색과 깊이를 지우고 그 모드의 묶음을 깊이 시험·쓰기와 함께 그린다.
+        // Wireframe은 WPO section, Lightmap Density는 마스크나 WPO section이 머티리얼 셰이더이고
+        // 나머지는 엔진 셰이더다(간추리지 않은 인스턴스 목록 — 투명과 같다).
+        const auto addViewModePass = [&]() noexcept -> Result<void> {
+            const bool densityView = view.view.lightmapDensity;
+            const MeshPass modePass = densityView ? MeshPass::LightmapDensity : MeshPass::Wireframe;
+            // Lightmap Density 셰이더가 없는 집합이면 렌더러가 view를 Lit으로 바꿨다.
+            const bool engineOpen = densityView ? HasLightmapDensityShaders() : wireframeOpen_;
+            const PassShaders& engineShaders =
+                densityView ? lightmapDensityShaders_[0] : wireframeShaders_;
+            if (!densityView && !wireframeOpen_ && !wireframeMissingReported_) {
                 wireframeMissingReported_ = true;
                 Log::Error(LogRenderer, "The engine shader set has no Wireframe shaders (an old "
                                         "cook); Wireframe views are drawn without meshes");
             }
 
-            GraphPassAccesses wireAccesses(graph);
+            GraphPassAccesses modeAccesses(graph);
             Array<InstanceBatch> engineBatches(*allocator_);
             Array<InstanceBatch> materialBatches(*allocator_);
-            for (const InstanceBatch& batch : view.wireframeBatches.View()) {
-                Array<InstanceBatch>& target =
-                    batch.material.IsNull() ? engineBatches : materialBatches;
+            const Span<const InstanceBatch> modeBatches =
+                densityView ? view.lightmapDensityBatches.View() : view.wireframeBatches.View();
+            for (const InstanceBatch& batch : modeBatches) {
+                const bool withMaterial =
+                    densityView ? drawsDensityWithMaterial(batch) : !batch.material.IsNull();
+                Array<InstanceBatch>& target = withMaterial ? materialBatches : engineBatches;
                 if (auto pushed = target.TryPushBack(batch); !pushed) {
                     return Result<void>::Failure(pushed.Error());
                 }
             }
 
             Span<const DrawBatch> engineDraws;
-            if (wireframeOpen_) {
-                auto recorded =
-                    recordDraws(MeshPass::Wireframe, engineBatches.View(), wireAccesses);
+            if (engineOpen) {
+                auto recorded = recordDraws(modePass, engineBatches.View(), modeAccesses);
                 if (!recorded) {
                     return Result<void>::Failure(recorded.Error());
                 }
@@ -12278,8 +12707,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             Span<const DrawBatch> materialDraws;
             if (materials && !materialBatches.IsEmpty()) {
-                auto recorded =
-                    recordMaterialDraws(MeshPass::Wireframe, materialBatches.View(), wireAccesses);
+                auto recorded = recordMaterialDraws(modePass, materialBatches.View(), modeAccesses);
                 if (!recorded) {
                     return Result<void>::Failure(recorded.Error());
                 }
@@ -12287,24 +12715,26 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 materialDraws = recorded.Value();
             }
 
-            // 지형 Wireframe(45.2.10절 TNR1b3b2 — 위치 전용은 엔진 지형 셋, WPO는 머티리얼)이다.
+            // 지형 Wireframe(45.2.10절 TNR1b3b2 — 위치 전용은 엔진 지형 셋, WPO는 머티리얼)이나
+            // Lightmap Density(Ignis 14.19.3절 — 라이트맵을 받지 않는 색)다.
             TerrainDrawRequest terrainRequest;
-            terrainRequest.group = TerrainPassGroup::Wireframe;
+            terrainRequest.group =
+                densityView ? TerrainPassGroup::LightmapDensity : TerrainPassGroup::Wireframe;
             terrainRequest.items = view.terrainDraws.View();
             terrainRequest.blockStart = static_cast<uint32>(viewIndex) * terrainLodCells;
             terrainRequest.sampleCount = viewSamples;
             terrainRequest.viewConstantSamples = viewConstantSamples;
-            auto wireTerrain = recordTerrain(terrainRequest, wireAccesses);
-            if (!wireTerrain) {
-                return Result<void>::Failure(wireTerrain.Error());
+            auto terrainDraws = recordTerrain(terrainRequest, modeAccesses);
+            if (!terrainDraws) {
+                return Result<void>::Failure(terrainDraws.Error());
             }
 
             const usize drawCount =
-                engineDraws.Size() + materialDraws.Size() + wireTerrain.Value().Size();
+                engineDraws.Size() + materialDraws.Size() + terrainDraws.Value().Size();
             auto draws = graph.Arena().TryNewArray<DrawBatch>(drawCount + 1);
-            MeshPassParameters* wireParameters = graph.AllocateParameters<MeshPassParameters>();
-            auto wireFailures = graph.Arena().TryNew<PassFailures>();
-            if (!draws || wireParameters == nullptr || !wireFailures) {
+            MeshPassParameters* modeParameters = graph.AllocateParameters<MeshPassParameters>();
+            auto modeFailures = graph.Arena().TryNew<PassFailures>();
+            if (!draws || modeParameters == nullptr || !modeFailures) {
                 return Result<void>::Failure(!draws ? draws.Error() : ErrorCode::OutOfMemory);
             }
 
@@ -12316,9 +12746,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 draws.Value()[engineDraws.Size() + index] = materialDraws[index];
             }
 
-            for (usize index = 0; index < wireTerrain.Value().Size(); ++index) {
+            for (usize index = 0; index < terrainDraws.Value().Size(); ++index) {
                 draws.Value()[engineDraws.Size() + materialDraws.Size() + index] =
-                    wireTerrain.Value()[index];
+                    terrainDraws.Value()[index];
             }
 
             graphics::TextureDesc colorDesc;
@@ -12333,7 +12763,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(sceneColor.Error());
             }
 
-            const LinearColor& background = view.view.wireframeBackground;
+            // Lightmap Density의 빈 배경은 검정이다(UE).
+            const LinearColor background =
+                densityView ? LinearColor{0.0f, 0.0f, 0.0f, 1.0f} : view.view.wireframeBackground;
             GraphColorTarget colorTarget;
             colorTarget.texture = sceneColor.Value();
             colorTarget.clear = graphics::ClearColor{background.r, background.g, background.b,
@@ -12341,8 +12773,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             GraphDepthTarget depthTarget;
             depthTarget.texture = depthAttachment;
             depthTarget.clearDepth = 0.0f;
-            *wireParameters = *parameters;
-            wireAccesses.ColorTarget(colorTarget)
+            *modeParameters = *parameters;
+            if (densityView) {
+                modeParameters->lightmapTexelMarks.view = lightmapTexelMarks;
+                modeAccesses.BufferView(lightmapTexelMarks, graphics::ResourceAccess::SrvGraphics);
+            }
+
+            modeAccesses.ColorTarget(colorTarget)
                 .DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
@@ -12352,24 +12789,63 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
                             graphics::ResourceAccess::SrvGraphics);
-            MeshPassRecord wireRecord = record;
-            wireRecord.slotMap = wireframeShaders_.slotMap;
-            wireRecord.resourceMap = wireframeShaders_.resourceMap.Get();
-            wireRecord.parameters = wireParameters;
-            wireRecord.draws = Span<const DrawBatch>(draws.Value().Data(), drawCount);
-            wireRecord.failures = wireFailures.Value();
-            wireRecord.passLabel = "wireframe pass";
-            if (auto added = graph.AddPass(WireframePassName, GraphPassKind::Raster,
-                                           GraphPassFlags::None, wireAccesses,
-                                           [wireRecord](GraphPassContext& pass) noexcept {
-                                               ExecuteMeshPass(pass, wireRecord);
-                                           });
+            MeshPassRecord modeRecord = record;
+            modeRecord.slotMap = engineShaders.slotMap;
+            modeRecord.resourceMap = engineShaders.resourceMap.Get();
+            modeRecord.parameters = modeParameters;
+            modeRecord.draws = Span<const DrawBatch>(draws.Value().Data(), drawCount);
+            modeRecord.failures = modeFailures.Value();
+            modeRecord.passLabel = PositionPassLabel(modePass);
+            if (auto added =
+                    graph.AddPass(densityView ? LightmapDensityPassName : WireframePassName,
+                                  GraphPassKind::Raster, GraphPassFlags::None, modeAccesses,
+                                  [modeRecord](GraphPassContext& pass) noexcept {
+                                      ExecuteMeshPass(pass, modeRecord);
+                                  });
                 !added) {
                 return Result<void>::Failure(added.Error());
             }
 
             output.sceneColor = sceneColor.Value();
             return Result<void>::Success();
+        };
+
+        // Stationary Light Overlap(Ignis 14.19.4절): depth prepass의 깊이에서 광원을 센다.
+        const auto addStationaryLightOverlap = [&]() noexcept -> Result<void> {
+            const RenderLightTable& lights = renderScene->Lights();
+            const bool isListMissing = !lights.HasStationaryLightOverlap();
+            if (isListMissing && !buffers.stationaryLightOverlapMissingReported) {
+                Log::Warning(LogRenderer,
+                             "The scene has no stationary light overlap list (only the editor "
+                             "provides it); Stationary Light Overlap views stay black (scene "
+                             "{Session}:{Index})",
+                             buffers.scene.session, buffers.scene.index);
+            }
+
+            buffers.stationaryLightOverlapMissingReported = isListMissing;
+
+            graphics::TextureDesc colorDesc;
+            colorDesc.width = depthDesc.width;
+            colorDesc.height = depthDesc.height;
+            colorDesc.format = RendererSceneColorFormat;
+            colorDesc.usage = SceneColorUsageFor(device, view, viewSamples);
+            auto sceneColor = graph.CreateTexture(colorDesc, "SceneColor");
+            if (!sceneColor) {
+                return Result<void>::Failure(sceneColor.Error());
+            }
+
+            StationaryLightOverlapInputs inputs;
+            inputs.sceneColor = sceneColor.Value();
+            inputs.depth = depth.Value();
+            inputs.bindings = &bindings;
+            inputs.viewRectMin = view.view.viewRectMin;
+            inputs.renderSize = view.view.renderSize;
+            inputs.cameraLocation = view.view.cameraLocation;
+            inputs.hasLights = lights.HasStationaryLightOverlap();
+            inputs.lights = lights.StationaryLightOverlap();
+            output.sceneColor = sceneColor.Value();
+            return AddStationaryLightOverlapPass(graph, cache, *shaders_, stationaryLightOverlap_,
+                                                 inputs);
         };
 
         // custom depth, 집기, 선택을 Polyte로 그리는 물체다(Docs/Design/Polyte 5.8.3절). 목록은
@@ -12399,7 +12875,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             inputs.sections = polyteSections;
             GraphPassAccesses accesses(graph);
             declareMeshInputs(accesses);
-            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics);
             if (auto added = AddPolyteViewList(sceneFrame, view.polyteLists, polyteViewPlan, inputs,
                                                accesses, importedTextures);
                 !added) {
@@ -12442,8 +12919,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             Array<InstanceBatch> engineBatches(*allocator_);
             Array<InstanceBatch> materialBatches(*allocator_);
             for (const InstanceBatch& batch : view.customDepthBatches.View()) {
+                // 지형 묶음은 엔진 셰이더로 그려도 지형 기록이 만든다(37.5s절 6).
                 Array<InstanceBatch>& target =
-                    batch.material.IsNull() ? engineBatches : materialBatches;
+                    batch.material.IsNull() && batch.terrainRow == NoTerrainRow ? engineBatches
+                                                                                : materialBatches;
                 if (auto pushed = target.TryPushBack(batch); !pushed) {
                     return Result<void>::Failure(pushed.Error());
                 }
@@ -12613,12 +13092,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return black;
             }
 
+            // D는 배열 텍스처라 대체 값도 배열이다.
+            if (gbufferDEmpty.IsNull()) {
+                auto empty = CreateGBufferDEmptyTexture(graph);
+                if (!empty) {
+                    return Result<void>::Failure(empty.Error());
+                }
+
+                gbufferDEmpty = empty.Value();
+            }
+
             const bool gbuffer4 = deferred && gbufferReads;
-            const GraphTexture gbuffer[] = {
-                gbuffer4 ? output.gbufferA : sceneColorCopyBlack,
-                gbuffer4 ? output.gbufferB : sceneColorCopyBlack,
-                gbuffer4 ? output.gbufferC : sceneColorCopyBlack,
-                gbuffer4 && !output.gbufferD.IsNull() ? output.gbufferD : sceneColorCopyBlack};
+            const GraphTexture gbuffer[] = {gbuffer4 ? output.gbufferA : sceneColorCopyBlack,
+                                            gbuffer4 ? output.gbufferB : sceneColorCopyBlack,
+                                            gbuffer4 ? output.gbufferC : sceneColorCopyBlack,
+                                            gbuffer4 && !output.gbufferD.IsNull() ? output.gbufferD
+                                                                                  : gbufferDEmpty};
             target.sceneGBufferA.texture = gbuffer[0];
             target.sceneGBufferB.texture = gbuffer[1];
             target.sceneGBufferC.texture = gbuffer[2];
@@ -12759,10 +13248,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // prepass 끔: base pass가 깊이를 만든다(velocity·HZB가 그 깊이를 읽는다). Wireframe view는
-        // base pass 대신 Wireframe pass다(42.5c절 RN6c).
-        if (wireframeView) {
-            if (auto added = addWireframePass(); !added) {
+        // prepass 끔: base pass가 깊이를 만든다(velocity·HZB가 그 깊이를 읽는다). 보기 모드
+        // view는 base pass 대신 그 pass다(42.5c절 RN6c, Ignis 14.19.3·14.19.4절).
+        if (overlapView) {
+            if (auto added = addStationaryLightOverlap(); !added) {
+                return added;
+            }
+        } else if (viewModePassView) {
+            if (auto added = addViewModePass(); !added) {
                 return added;
             }
         } else if (drawMaterials && !prepass) {
@@ -13223,7 +13716,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         // prepass 켬: base pass는 velocity·HZB·Forward+ 화면 AO 뒤다(23.5절 순서 — prepass →
         // velocity → HZB → base).
-        if (drawMaterials && prepass) {
+        if (drawMaterials && prepass && !viewModePassView) {
             if (auto added = addBasePass(); !added) {
                 return added;
             }
@@ -13243,10 +13736,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         // illuminance 노출(51.4.6절 PP1f4 — UE r.AutoExposure.IgnoreMaterials)이다. 텍스처를 미리
         // 만들지 않거나 만들 셰이더가 없는 view는 histogram이 전체 해상도 장면 색을 센다(UE
-        // UsePrecalculated 0). 머티리얼 pass가 없는 view(Wireframe 포함)도 그렇다.
+        // UsePrecalculated 0). 머티리얼 pass가 없는 view(보기 모드 pass 포함)도 그렇다.
         const ExposureIlluminanceOptions& illuminanceOptions = view.view.eyeAdaptation.illuminance;
         const bool illuminanceRequested =
-            drawMaterials && !wireframeView && !view.view.pathTraced &&
+            drawMaterials && !viewModePassView && !view.view.pathTraced &&
             illuminanceOptions.usePrecalculatedIlluminance &&
             UsesExposureIlluminance(
                 illuminanceOptions,
@@ -13480,6 +13973,30 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 만들어졌을 때만 그 최종 출력에 곱한다. 흰 대체·GTAO 이력에는 쓰지 않는다).
         if (decalView && deferred && screenAo != aoWhite) {
             if (auto added = addDecals(DecalRenderStage::AmbientOcclusion, screenAo); !added) {
+                return added;
+            }
+        }
+
+        // 구운 조명에 화면 AO를 곱한다(30.6.8절 RS7e3 — AO decal 뒤, 직접광을 더하기 전).
+        if (drawMaterials && deferred &&
+            StaticAmbientOcclusionNeeded(view.view,
+                                         (view.constants.viewFlags & ViewFlagBakedLighting) != 0,
+                                         screenAo != aoWhite, view.view.indirectLighting)) {
+            if (!staticAmbientOcclusion_.IsOpen()) {
+                if (!staticAmbientOcclusionMissingReported_) {
+                    staticAmbientOcclusionMissingReported_ = true;
+                    Log::Error(LogRenderer,
+                               "StaticAmbientOcclusionPixel is missing from the engine shader set "
+                               "(recook the engine shaders); Deferred views draw baked lighting "
+                               "without ambient occlusion");
+                }
+            } else if (auto added = AddStaticAmbientOcclusionPass(
+                           graph, cache, *shaders_, staticAmbientOcclusion_,
+                           StaticAmbientOcclusionInputs{
+                               output.sceneColor, output.gbufferB, screenAo, view.view.viewRectMin,
+                               view.view.renderSize,
+                               view.view.post.ambientOcclusionStaticFraction});
+                       !added) {
                 return added;
             }
         }
@@ -13837,7 +14354,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.bindings = &bindings;
             // DefaultLit·Unlit만 그린 view는 전용 PS다(43.5b절 BW2).
             output.deferredLightingDefaultLit = DeferredLightingUsesDefaultLitPixel(
-                output.shadingModelMask, !output.gbufferD.IsNull());
+                output.shadingModelMask, output.gbufferCustomData);
             const DeferredLightingShaders& directLighting =
                 output.deferredLightingDefaultLit ? defaultLitLighting_ : deferredLighting_;
             // Toon 픽셀은 전용 PS가 조명한다(ToonShading 6.5절 — 위 PS는 그 픽셀을 거른다).
@@ -13944,6 +14461,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     inject.cloudShadowMaps[1] = lighting.cloudShadowMaps[1];
                     inject.heterogeneousVolumeShadowMaps = lighting.heterogeneousVolumeShadowMaps;
                     inject.heterogeneousVolumeShadowAvsm = lighting.heterogeneousVolumeShadowAvsm;
+                    if (auto used = useVolumeLightmap(); !used) {
+                        return used;
+                    }
+
+                    inject.volumeLightmapConstants = volumeLightmapConstants;
+                    inject.volumeLightmapStack = volumeLightmapStack;
                     inject.bindings = &bindings;
                     inject.injection = &injection;
                     inject.accurateRectLights = translucencyVolumeSettings.accurateRectLights;
@@ -14719,6 +15242,51 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const bool translucentDraws = drawMaterials && !view.translucentBatches.IsEmpty();
         // 이종 볼륨(47.5d절 HV5)도 안개 평가에 먼 하늘빛 LUT·Fog 묶음·볼륨 안개 적분 볼륨을 읽는다.
         const bool heterogeneousVolumesDrawn = !view.heterogeneousVolumes.volumes.IsEmpty();
+        // 볼륨 라이트맵 표본 구(Ignis 14.19.5절)다. 불투명 장면·하늘 뒤, 안개 앞이라 구에도 안개가
+        // 낀다.
+        if (view.view.showVolumeLightmapSamples && hasVolumeLightmap && drawMaterials &&
+            !view.reflectionCapture) {
+            if (!volumeLightmapSamples_.IsOpen()) {
+                if (!volumeLightmapSamplesMissingReported_) {
+                    volumeLightmapSamplesMissingReported_ = true;
+                    Log::Error(LogRenderer,
+                               "The engine shader set has no VolumeLightmapSamples shaders (they "
+                               "are cooked for development only); volume lightmap samples are not "
+                               "drawn");
+                }
+            } else {
+                auto bricks = renderer_->FindVolumeLightmaps(scene)->SampleBricks();
+                if (!bricks) {
+                    return Result<void>::Failure(bricks.Error());
+                }
+
+                if (auto used = useVolumeLightmap(); !used) {
+                    return used;
+                }
+
+                VolumeLightmapSamplesInputs samples;
+                samples.sceneColor = output.sceneColor;
+                samples.sceneDepth = depthAttachment;
+                samples.depthFormat = sceneDepthFormat_;
+                samples.sampleCount = viewSamples;
+                samples.bindings = &bindings;
+                samples.viewRectMin = view.view.viewRectMin;
+                samples.renderSize = view.view.renderSize;
+                samples.volumeConstants = volumeLightmapConstants;
+                samples.stack = volumeLightmapStack;
+                samples.ambient = volumeLightmapAmbient;
+                samples.bricks = bricks.Value();
+                samples.brickSize = volumeLightmaps->Layout().brickSize;
+                samples.texelBufferElements = device.Caps().limits.texelBufferElements;
+                samples.settings = desc_.volumeLightmapSamples;
+                if (auto added = AddVolumeLightmapSamplesPass(graph, cache, *shaders_,
+                                                              volumeLightmapSamples_, samples);
+                    !added) {
+                    return added;
+                }
+            }
+        }
+
         // 단순 요소 일반 경로(39.5a절 RS13a — 불투명 장면·하늘 뒤, 안개 앞: UE base pass 단순
         // 요소처럼 안개를 받는다)다. 셰이더가 없으면(옛 쿠킹) 그리지 않고 Error 한 번이다.
         if (!view.simpleElements.IsEmpty()) {
@@ -14837,6 +15405,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 if (view.reflectionCapture || view.skyLightCapture) {
                     fogConstants.volumetricFogTemporal.w = 0;
                 }
+
+                // 구운 산란광과 하늘 가림(30.7.3절 RS7e5a)이다. 동적 확산 GI를 그리는 view는
+                // 구운 간접광 대신 동적 하늘빛을 쓴다(30.6.5절).
+                const shader::ShaderFloat4& skyParameters = sky.values.skyLightParameters;
+                ApplyVolumetricFogVolumeLightmap(
+                    hasVolumeLightmap && !replacesBakedDiffuse,
+                    static_cast<RenderSkyLightDiffuse>(static_cast<uint32>(skyParameters.y)),
+                    skyParameters.z > 0.0f, fogConstants);
             }
 
             if (auto set = fogBlock.Value()->SetStruct(fogConstants); !set) {
@@ -14941,6 +15517,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumeInputs.voxels = voxels.Value();
             volumeInputs.localFogVolumeData = localFogVolumeData;
             volumeInputs.localFogVolumeTiles = localFogVolumeTiles;
+            // 볼륨 라이트맵(30.7.3절 RS7e5a)이다.
+            if (auto used = useVolumeLightmap(); !used) {
+                return used;
+            }
+
+            volumeInputs.volumeLightmapConstants = volumeLightmapConstants;
+            volumeInputs.volumeLightmapStack = volumeLightmapStack;
+            volumeInputs.volumeLightmapAmbient = volumeLightmapAmbient;
             if (volumetricFogHistoryUsable) {
                 auto history = graph.ImportTexture(volumetricFogHistoryEntry->scattering,
                                                    "VolumetricFogScatteringHistory");
@@ -16289,7 +16873,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentVolumeView = deferred;
             translucentVolumeDrawn = false;
             auto drawsOf = recordMaterialDraws(MeshPass::Translucent, batches, translucentAccesses,
-                                               false, false, !depthTest, blendPass);
+                                               false, {}, !depthTest, blendPass);
             translucentVolumeView = false;
             translucentResponsivePass = false;
             MeshPassParameters* translucentParameters =
@@ -18017,8 +18601,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     polyteStatistics = PolyteStatisticsNow();
                     source.statistics = &polyteStatistics;
                     if (source.mode == PolyteVisualization::Fallback) {
-                        const bool drawsPolyte =
-                            view.view.renderPath == RenderPath::Deferred && !view.view.wireframe;
+                        const bool drawsPolyte = view.view.renderPath == RenderPath::Deferred &&
+                                                 !view.view.wireframe && !view.view.lightmapDensity;
                         if (auto collected = CollectPolyteFallbacks(
                                 {renderScene, gpuScene, &renderer_->Meshes(), &renderer_->Polyte(),
                                  view.MeshRows(), drawsPolyte,
@@ -18052,9 +18636,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 if (layeredVisualize_.IsOpen() && stored) {
                     layeredVisualization.pass = &layeredVisualize_;
                     layeredVisualization.frame = &sceneFrame;
-                    layeredVisualization.source = MakeLayeredVisualizeInputs(view.view, output);
+                    layeredVisualization.source = MakeLayeredVisualizeInputs(
+                        view.view, output,
+                        (view.constants.viewFlags & ViewFlagBakedLighting) != 0
+                            ? view.constants.preExposure
+                            : 0.0f);
                     post.layeredVisualization = &layeredVisualization;
-                } else if (!layeredVisualizeReported_ && !view.view.wireframe) {
+                } else if (!layeredVisualizeReported_ && !view.view.IsViewModePass()) {
                     layeredVisualizeReported_ = true;
                     Log::Warning(LogRenderer, "Layered surfaces cannot be visualized: {Reason}",
                                  layeredVisualize_.IsOpen()
@@ -18773,19 +19361,33 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     // 새로 만든 cube array는 다음 프레임에 이어 쓴다(옛 handle은 회수 — 30.3절 RS7b2).
     if (captureArray.created && captureArray.written) {
+        // 옛 handle 둘의 자리를 먼저 잡아 export 뒤에는 실패하지 않게 한다.
+        if (auto reserved = retired.TryReserve(retired.Size() + 3); !reserved) {
+            return reserved;
+        }
+
         auto exported = graph.ExportTexture(captureArray.array);
         if (!exported) {
             return Result<void>::Failure(exported.Error());
         }
 
+        auto exportedBrightness =
+            graph.ExportBuffer(captureArray.brightness, graphics::ResourceAccess::CopySource);
+        if (!exportedBrightness) {
+            (void)retired.TryPushBack(exported.Value());
+            return Result<void>::Failure(exportedBrightness.Error());
+        }
+
         if (!buffers.reflectionArray.IsNull()) {
-            if (auto pushed = retired.TryPushBack(buffers.reflectionArray); !pushed) {
-                (void)retired.TryPushBack(exported.Value());
-                return pushed;
-            }
+            (void)retired.TryPushBack(buffers.reflectionArray);
+        }
+
+        if (!buffers.reflectionBrightness.IsNull()) {
+            (void)retired.TryPushBack(buffers.reflectionBrightness);
         }
 
         buffers.reflectionArray = exported.Value();
+        buffers.reflectionBrightness = exportedBrightness.Value();
         buffers.reflectionArrayCubes = captureArray.cubes;
         buffers.reflectionArraySize = renderer_->ReflectionCaptures().resolution;
     }

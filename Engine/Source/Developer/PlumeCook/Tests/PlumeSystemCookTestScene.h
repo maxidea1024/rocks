@@ -161,6 +161,12 @@ struct SystemCookShape {
     // 부르는가다 (PU8f4 World 전달 시험 — 09.15-Pu8f4ExportPort.ko.md 9.15.11절). 기본 객체는
     // 시험이 둔다.
     bool userExportPort = false;
+    // User.Draw(DebugDrawPort) 선언을 더하고 이미터 갱신(시스템 스크립트 안 이미터 단계)이
+    // DrawLinePersistent(Identifier Draw, 상수 Start·End·Color — SystemCookDebugDraw*)를 부르는가다
+    // (PU8g2 끝에서 끝 — 09.19-Pu8g2DebugDrawPort.ko.md 9.19.11절, PUD333). spawnCount와 함께
+    // 고른다(이미터가 살아 있게). 기본 객체는 시험이 둔다. DebugDrawPort는 EnginePlume 포트라
+    // EnginePlume 포트를 먼저 등록한 장면에서만 고른다.
+    bool userDebugDraw = false;
     // ParticleRead 읽기 자리다(위 SystemCookParticleRead — None이 아니면 secondEmitter도 고른다).
     // 다듬기 끄기는 하지 않는다(다듬기 막기를 보는 모양이다).
     SystemCookParticleRead particleRead = SystemCookParticleRead::None;
@@ -202,6 +208,15 @@ inline constexpr int32 SystemCookExportStore = -1;
 inline constexpr float SystemCookExportPosition[] = {1.0f, 2.0f, 3.0f};
 inline constexpr float SystemCookExportSize = 4.0f;
 inline constexpr float SystemCookExportVelocity[] = {5.0f, 6.0f, 7.0f};
+// PU8g2 DebugDraw 모양의 이름·상수 입력이다(9.19.2절 — 멤버 핀은 UE 첫 입력 이름).
+inline constexpr StringView SystemCookDebugDrawUserName = "User.Draw";
+inline constexpr StringView SystemCookDebugDrawTypeName = "DebugDrawPort";
+inline constexpr StringView SystemCookDebugDrawMemberPin = "DebugDrawInterface";
+inline constexpr StringView SystemCookDebugDrawFunction = "DrawLinePersistent";
+inline constexpr StringView SystemCookDebugDrawIdentifier = "Draw";
+inline constexpr float SystemCookDebugDrawStart[] = {10.0f, 20.0f, 30.0f};
+inline constexpr float SystemCookDebugDrawEnd[] = {40.0f, -50.0f, 60.0f};
+inline constexpr float SystemCookDebugDrawColor[] = {1.0f, 0.0f, 0.0f, 1.0f};
 // PU8f5 ParticleRead 모양의 이름이다(9.16.1절 — 멤버 핀은 UE 첫 입력 이름).
 inline constexpr StringView SystemCookParticleReadTypeName = "ParticleReadPort";
 inline constexpr StringView SystemCookParticleReadMemberPin = "Particle Reader";
@@ -469,6 +484,10 @@ struct SystemCookScene {
             Guid front;
             StringView frontPin;
             emitterDoc.Front(emitterDoc.emitterUpdate, front, frontPin);
+            if (shape.userDebugDraw) {
+                DebugDrawCall(emitterDoc.doc, emitterDoc.map, front, frontPin);
+            }
+
             if (shape.userPort && shape.userArrayPort && shape.userArrayEmitterAdd) {
                 const Guid get =
                     emitterDoc.doc.MapGet({{SystemCookUserPortName, shape.userArrayType}});
@@ -674,9 +693,15 @@ struct SystemCookScene {
             AddObjectUser(SystemCookExportHandlerName, PlumeTypes::Object);
         }
 
+        if (shape.userDebugDraw) {
+            Need(shape.spawnCount > 0, "debug draw shape needs a spawning emitter");
+            AddObjectUser(SystemCookDebugDrawUserName,
+                          SystemCookPortType(SystemCookDebugDrawTypeName));
+        }
+
         if (shape.systemPort || shape.emitterPort || shape.modulePort || shape.userPort ||
             shape.userCurvePort || shape.secondEmitter || shape.rendererInfoPort ||
-            shape.userExportPort) {
+            shape.userExportPort || shape.userDebugDraw) {
             At<PlumeSystem>(system).cookOptions.trimAttributesOnCook =
                 shape.particleRead != SystemCookParticleRead::None;
         }
@@ -699,6 +724,29 @@ struct SystemCookScene {
         doc.SetValue(call, "Velocity",
                      FloatBytes({SystemCookExportVelocity[0], SystemCookExportVelocity[1],
                                  SystemCookExportVelocity[2]}));
+        front = call;
+        frontPin = "Dest";
+    }
+
+    // User.Draw(map에서 읽음)의 DrawLinePersistent 호출을 front 사슬 끝에 잇는다
+    // (SystemCookShape::userDebugDraw). 좌표 공간 입력은 기본값(Local)이다.
+    void DebugDrawCall(ScriptDoc& doc, Guid map, Guid& front, StringView& frontPin) noexcept {
+        const Guid get = doc.MapGet({{SystemCookDebugDrawUserName, SystemCookDebugDrawTypeName}});
+        doc.Connect(map, "Output", get, "Source");
+        const Guid call =
+            PortCall(doc, SystemCookPortType(SystemCookDebugDrawTypeName),
+                     SystemCookDebugDrawFunction, {{"Identifier", SystemCookDebugDrawIdentifier}});
+        doc.Connect(get, SystemCookDebugDrawUserName, call, SystemCookDebugDrawMemberPin);
+        doc.Connect(front, frontPin, call, "Source");
+        doc.SetValue(call, "StartLocation",
+                     FloatBytes({SystemCookDebugDrawStart[0], SystemCookDebugDrawStart[1],
+                                 SystemCookDebugDrawStart[2]}));
+        doc.SetValue(call, "EndLocation",
+                     FloatBytes({SystemCookDebugDrawEnd[0], SystemCookDebugDrawEnd[1],
+                                 SystemCookDebugDrawEnd[2]}));
+        doc.SetValue(call, "Color",
+                     FloatBytes({SystemCookDebugDrawColor[0], SystemCookDebugDrawColor[1],
+                                 SystemCookDebugDrawColor[2], SystemCookDebugDrawColor[3]}));
         front = call;
         frontPin = "Dest";
     }

@@ -5,6 +5,7 @@
 #include "../../../Runtime/EngineAudio/Tests/AudioEngineTestSupport.h"
 #include "../../EditorBackend/Tests/TryoutSessionTestSupport.h"
 #include "../Private/TryoutAudio.h"
+#include "EditorControlMixesTestSupport.h"
 
 #include <AudioAssets/SoundSubtitles.h>
 #include <Config/ConfigContext.h>
@@ -147,6 +148,35 @@ TEST(EditorAudio_TryoutAudioAppliesPreferences) {
     CHECK(session.audio->TransientMasterVolume() == 1.0f);
     Notify(extensions, session.engine, true);
     CHECK(session.audio->TransientMasterVolume() == 0.0f);
+    extensions.AttachEngineContext({});
+}
+
+// Solo Audio in First Player를 켜면 둘째 게임부터는 소리가 나지 않는다. 음량을 바꿔도 그렇다.
+TEST(EditorAudio_TryoutAudioSolosTheFirstPlayer) {
+    SystemAllocator allocator;
+    PreferencesConfig settings(allocator);
+    const HostOptionsScope host(DeterministicOptions(true));
+    REQUIRE(host.Registered());
+    ShellExtensions extensions(allocator);
+    extensions.AttachEngineContext({.settings = settings.config.Get()});
+    TryoutAudio tryout;
+    REQUIRE(tryout.Register(extensions, {}));
+    control_mix_test::TestTryout games(allocator);
+    extensions.AttachTryout(&games);
+
+    REQUIRE(settings.config->AddAssignment(config::ConfigLayer::Console, "test",
+                                           "Editor.Tryout.soloAudioInFirstPlayer", "true"));
+    REQUIRE(settings.config->Sync());
+    CHECK(tryout.AnyAudio() == nullptr);
+    REQUIRE(games.Start(extensions) && games.StartSecond(extensions));
+    CHECK(tryout.AnyAudio() == games.Audio());
+    CHECK(games.Audio()->TransientMasterVolume() == 1.0f);
+    CHECK(games.SecondAudio()->TransientMasterVolume() == 0.0f);
+    REQUIRE(tryout.SetVolume(0.5f, false));
+    CHECK(games.Audio()->TransientMasterVolume() == 0.5f);
+    CHECK(games.SecondAudio()->TransientMasterVolume() == 0.0f);
+    REQUIRE(games.Stop(extensions));
+    extensions.AttachTryout(nullptr);
     extensions.AttachEngineContext({});
 }
 

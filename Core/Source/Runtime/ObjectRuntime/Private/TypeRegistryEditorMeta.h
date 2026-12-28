@@ -19,12 +19,15 @@ struct EditorMetaBlockLayout {
     usize values = 0;
     usize ops = 0;
     usize views = 0;
+    // 버튼 함수(TypeEditorMeta::buttons) 수다.
+    usize buttons = 0;
     usize textBytes = 0;
     usize metaOffset = 0;
     usize guidOffset = 0;
     usize valueOffset = 0;
     usize opOffset = 0;
     usize viewOffset = 0;
+    usize buttonOffset = 0;
     // metas 칸 하나의 크기·정렬이다(필드·타입·enum 블록마다 다르다).
     usize metaSize = 0;
     usize metaAlign = 1;
@@ -55,11 +58,13 @@ bool SameFieldEditorMeta(const FieldEditorMeta* left, const FieldEditorMeta* rig
 // EditorMetadata 2.9절). 거부는 원인을 Object.TypeRegistry Error 로그로 남긴다. 선언 순서
 // 목록(fieldOrder)의 ID는 모두 fields(그 타입의 필드 표)에 있고 겹치지 않아야 한다. 필드 숨김·여러
 // 줄 목록(2.12절)의 ID는 fields의 노출된 필드이고 겹치지 않으며 MaxTypeFieldOverrides 이하이고,
-// 여러 줄 대상은 문자열·Text(와 그 컨테이너)다.
+// 여러 줄 대상은 문자열·Text(와 그 컨테이너)다. 버튼은 클래스에만 있고 ID와 이름이 겹치지 않는다.
+// 스크립트 타입(TypeFlags::Script)이 아니면 functions(그 타입의 함수 표)에 있는 instance
+// 함수이고 매개변수와 값이 없어야 한다.
 Result<EditorMetaBlockLayout> ValidateTypeEditorMeta(const TypeEditorMeta* meta,
                                                      Span<const char> typeName, uint32 typeFlags,
-                                                     bool isStruct,
-                                                     Span<const FieldSchema> fields) noexcept;
+                                                     bool isStruct, Span<const FieldSchema> fields,
+                                                     Span<const FunctionSchema> functions) noexcept;
 
 // 타입 블록 복사본을 돌려준다(null이면 null — 선언 순서 목록은 layout의 Guid 칸에 복사한다).
 const TypeEditorMeta* CopyTypeEditorMeta(const EditorMetaBlockLayout& layout, uint8* block,

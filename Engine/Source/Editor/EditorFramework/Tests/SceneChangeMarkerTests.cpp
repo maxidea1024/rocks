@@ -50,6 +50,7 @@ TEST(EditorFramework_SceneChangeMarkerLists) {
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::removes));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::adds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::transforms));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::boundsUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::instanceGroupUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::flagUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::sectionStateUpdates));

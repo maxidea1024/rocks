@@ -39,11 +39,27 @@ const char* MissingName(AnimationGraphWarningKind kind) noexcept {
         return "bone blend profile";
     case AnimationGraphWarningKind::Clip:
     case AnimationGraphWarningKind::BlendClip:
+    case AnimationGraphWarningKind::NodeProblem:
         break;
     }
 
     ROCKS_ASSERT(false);
     return "";
+}
+
+void ReportNodeProblem(AssetId graph, const SkinnedMeshShared& mesh,
+                       const AnimationGraphWarning& warning) noexcept {
+    const auto name = MeshNameText(mesh, warning.name);
+    if (warning.item == AnimationGraphWarning::NoItem) {
+        Log::Warning(LogSkeletalMeshGraphPlayback,
+                     "Animation graph {Asset}: {Problem} ({Name}, pose node {Node})", graph,
+                     warning.problem, name.View(), warning.index);
+        return;
+    }
+
+    Log::Warning(LogSkeletalMeshGraphPlayback,
+                 "Animation graph {Asset}: {Problem} ({Name}, item {Item}, pose node {Node})",
+                 graph, warning.problem, name.View(), warning.item, warning.index);
 }
 
 void ReportWarnings(AssetId graph, const SkinnedMeshShared& mesh,
@@ -74,6 +90,9 @@ void ReportWarnings(AssetId graph, const SkinnedMeshShared& mesh,
                          "its skeleton does not have (pose node {Node})",
                          graph, MissingName(warning.kind), MeshNameText(mesh, warning.name).View(),
                          warning.index);
+            break;
+        case AnimationGraphWarningKind::NodeProblem:
+            ReportNodeProblem(graph, mesh, warning);
             break;
         }
     }
@@ -328,7 +347,7 @@ Result<void> SkeletalMeshGraphPlayback::Update(const AnimationGraphStep& step) n
         invalidValueReported_ = true;
         Log::Warning(skeletal_mesh_graph_playback::LogSkeletalMeshGraphPlayback,
                      "Animation graph {Asset} computed an invalid value, such as a division by "
-                     "zero; it uses 0 instead",
+                     "zero, and did not use it",
                      asset_);
     }
 

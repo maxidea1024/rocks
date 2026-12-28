@@ -61,11 +61,11 @@
 
 ## 18.5 모으기와 적용
 
-1. **상태**는 LOD 수, LOD마다의 축소 설정, Polyte 설정이 더해진다. 저마다 `{base, value}`이고 9.6절 1의 규칙을 따른다.
+1. **상태**는 LOD 수, LOD마다의 축소 설정, Polyte 설정, 높이 그림 목록이 더해진다. 저마다 모으기 시작할 때의 메시 값과 견주며 9.6절 1의 규칙을 따른다. Polyte 설정과 높이 그림 목록은 한 묶음이다: 한쪽이 밖에서 바뀌면 둘 다 버리고 Warning은 한 번이다.
 2. **메시 값이 바뀌면** 9.6절 5의 표를 저마다 적용한다. LOD 수가 바뀌면 빌드·축소·LOD 수를 버리고 Polyte 설정은 남긴다. 축소 묶음이 없어진 LOD의 값은 버린다.
    - Warning은 종류마다 "The unapplied {kind} settings of LOD {n} were dropped because the mesh changed", "The unapplied number of LODs was dropped …", "The unapplied Polyte settings were dropped …"다.
    - 이 적용이 부른 알림에서는 방금 쓴 종류를 조용히 지운다. LOD 수가 바뀌어도 Warning이 없다.
-3. **쓰기**는 `EditFields` 한 번이고 제목은 "Apply Changes"다. 필드는 LOD 쪽이 `sourceLods`(LOD 수나 축소 설정을 바꾸면 `sectionInfo`도), Polyte가 `virtualGeometry`다.
+3. **쓰기**는 `EditFields` 한 번이고 제목은 "Apply Changes"다. 필드는 LOD 쪽이 `sourceLods`(LOD 수나 축소 설정을 바꾸면 `sectionInfo`도), Polyte가 `virtualGeometry`와 `displacementMaps`(높이 그림을 고쳤을 때)다.
 
 ## 18.6 섹션 행과 LOD 머리
 
@@ -76,8 +76,8 @@
 
 ## 18.7 Polyte Settings 범주(NL)
 
-1. **자리.** Material Slots 바로 뒤다(UE `SetSortOrder(10)`). 기본 필드 행 `virtualGeometry`는 숨긴다. 스킨 메시는 지금처럼 필드 행이다(스킨 Polyte가 없어 보존 값이다).
-2. **행 차례**: `enabled`, `explicitTangents`, `lerpUvs`, `positionPrecision`, `normalPrecision`, `tangentPrecision`(explicitTangents일 때), `targetMinimumResidencyInKb`, `keepPercentTriangles`, `trimRelativeError`, `generateFallback`, `fallbackTarget`, `fallbackPercentTriangles`(Percent Triangles일 때), `fallbackRelativeError`(Relative Error일 때), `displacementUvChannel`, `maxEdgeLengthFactor`, `shapePreservation`, 알림 행(켜져 있고 Voxelize일 때), `ApplyChanges`다.
+1. **자리.** Material Slots 바로 뒤다(UE `SetSortOrder(10)`). 기본 필드 행 `virtualGeometry`와 `displacementMaps`는 숨긴다. 스킨 메시는 지금처럼 필드 행이다(스킨 Polyte가 없어 보존 값이다).
+2. **행 차례**: `enabled`, `explicitTangents`, `lerpUvs`, `positionPrecision`, `normalPrecision`, `tangentPrecision`(explicitTangents일 때), `targetMinimumResidencyInKb`, `keepPercentTriangles`, `trimRelativeError`, `generateFallback`, `fallbackTarget`, `fallbackPercentTriangles`(Percent Triangles일 때), `fallbackRelativeError`(Relative Error일 때), `displacementUvChannel`, Displacement Maps 묶음(7), `maxEdgeLengthFactor`, `shapePreservation`, 알림 행(켜져 있고 Voxelize일 때), `ApplyChanges`다.
    - `enabled` 아래 행은 모은 `enabled`가 참일 때 켜진다.
    - 비율 둘은 0–100으로 보인다.
 3. **콤보의 항목**(NL 87–340행). 목록에 없는 저장 값은 가장 가까운 항목으로 보이고, 고르기 전에는 바뀌지 않는다. 최소 상주 크기는 UE처럼 그 값 이상인 첫 항목이다(130KB → 256KB).
@@ -90,22 +90,30 @@
    | `targetMinimumResidencyInKb` | "Minimal (32KB)", 32KB … 512KB, 1MB … 32MB, "Full" |
 
 4. **Voxelize 알림**: "Voxels are not supported yet. The mesh is built with Preserve Area instead." 쿠킹이 실제로 그렇게 한다(Polyte 1.4절). voxel 설정 여섯 행은 UE에서 voxel을 지원하지 않는 프로젝트처럼 보이지 않는다.
-5. **없는 것**: high-res 원본(Import·Remove·Reimport 단추, Source Import Filename), Displacement Maps, assembly 목록. 데이터가 없다.
+5. **없는 것**: high-res 원본(Import·Remove·Reimport 단추, Source Import Filename), assembly 목록. 데이터가 없다.
 6. **viewport 통계**(`StaticMeshEditorViewportClient.cpp` 843–920행). 그리는 메시에 Polyte 데이터가 있으면 LOD 줄 대신 아래를 보인다.
    - "Polyte Enabled", "Position Precision: {Value}", "Normal Precision: {Value}", "GPU Memory: Always allocated {Root} MB. Streaming {Streaming} MB. Total {Total} MB."
    - 삼각형·정점 줄 대신 "Polyte Triangles: {Count}", "Polyte Clusters: {Count}", "Fallback Triangles: {Count}", "Fallback Vertices: {Count}". 쿠킹 데이터에 Polyte 원본의 정점 수가 없어 cluster 수를 보인다.
    - 메모리는 표와 page의 원본 byte 수다. 표와 루트 page가 늘 올라와 있는 쪽이다.
+7. **Displacement Maps**(UE `NaniteLayout.h` 1066행). `StaticMesh::displacementMaps`(Polyte 9.8절)를 고치는 묶음이다. 메시에 바로 쓰지 않고 다른 Polyte 설정과 함께 모아 Apply Changes가 실행 취소 하나로 쓴다.
+   - 머리는 이름과 원소 수("{Count} Array elements"), 더하기와 모두 지우기 단추다. 원소마다 "Index [n]" 묶음에 Texture(에셋 칸), Magnitude, Center가 있다. 원소 머리의 메뉴와 행 메뉴에 Insert, Delete, Duplicate가 있다. 문구와 아이콘은 속성 격자의 배열과 같다.
+   - 다른 행처럼 모은 `enabled`가 참이고 문서를 고칠 수 있을 때 켜진다. 처음에 펼쳐 있다(UE는 접혀 있다 — 더한 원소가 바로 보이게 한다).
+   - 텍스처는 에셋 id로 모은다. 고를 때 열지 않고 적용할 때 연다. 하나라도 열지 못하면 아무것도 쓰지 않고 Warning 뒤 모은 값이 남는다. id를 알 수 없는 참조는 고치지 않는 한 그대로 남는다. 그 객체가 없어졌거나 텍스처가 아니면 열지 못한 것과 같다.
+   - 번호는 머티리얼 슬롯 번호다. 슬롯을 지우면(8.3절 7) 메시와 모은 목록에서 그 번호의 원소도 지운다. 슬롯을 더하면 모은 목록이 남는다. 되돌리기나 다시 가져오기처럼 다른 까닭으로 슬롯 수가 바뀌면 모은 목록을 Warning 뒤 버린다.
+   - 원소는 128개까지 더할 수 있다. 메시에 그보다 많거나 행 자리가 모자라면 Warning 뒤 이 범주 전체가 기본 필드 행으로 보인다.
+   - 원소 수가 바뀌면 보기를 다시 짓는다. 그 전의 칸·단추·메뉴는 번호가 다른 원소일 수 있어 아무 일도 하지 않는다.
 
 ## 18.8 UE와 다른 점
 
 1. 적용이 실행 취소된다(9.10절 1과 같다).
 2. Max Deviation, Pixel Error, 중요도, Recompute Normals, Hard Edge Angle 행은 없다. UE도 기본 축소기에서는 숨긴다(Simplygon 전용).
-3. 메시 LOD 그룹이 없어 그룹이 축소 설정을 덮는 동작(S 4423행)이 없다.
+3. LOD 그룹을 고르면 그룹 기본값이 축소 설정을 덮는 동작(S 4423행)은 [MeshAnimationAssets 5.8.4절](../MeshAnimationAssets/05-StaticMesh.ko.md)이다.
 4. 섹션 하나를 고친 줄인 LOD는 그 뒤로 기준 LOD의 섹션 변경을 따르지 않는다. UE는 쿠킹 때 만든 LOD마다 항목을 가지므로 처음부터 따르지 않는다.
+5. 머티리얼 슬롯을 지우면 뒤 슬롯의 높이 그림이 제 슬롯을 따라간다. UE는 `DisplacementMaps`를 옮기지 않아 다른 머티리얼에 붙는다.
 
 ## 18.9 시험
 
 - **MeshTools**: 설정 쓰기(축소만, 빌드만, 둘 다, 같은 값), LOD 늘리기(기준·비율·화면 크기, 앞에 직접 만든 LOD가 있을 때, 상한), 줄이기(섹션 정보), 범위 밖 거부 뒤 그대로, 빈 메시, baked 원본 지우기와 남기기, 지울 때 일부만 적힌 섹션 정보. `StaticMeshSectionLod`(이어받기, 두 단계, 일부만 있는 항목, baked), 섹션 쓰기(채우기, 같은 값, 직접 만든 LOD), 슬롯 지우기와 이어받는 LOD, 쿠킹이 고친 값을 씀. 화면 크기 끄기(결과 있음·없음·줄인 LOD 없음). Remove LOD의 비율.
 - **Mesh**: 같은지 보기 함수가 모든 필드를 본다.
-- **EditorMesh**: 행 차례·이름·범위, Termination마다 보이는 행, 비율의 100배, `baseLod` 상한, 모으기·되돌리기·적용·실행 취소, LOD 수 늘리기·줄이기와 다시 지은 뒤의 범주, 모은 채 LOD 수가 밖에서 바뀜, 읽기 전용. 줄인 LOD의 섹션 값과 쓰기. 머리의 수(결과 전·후, LOD 수가 다름). 옛 결과로는 화면 크기를 옮기지 않음. 다시 짓기 전 옛 LOD 수 칸. Polyte 행 차례·켜짐·콤보 항목과 저장 값, 목록에 없는 값, 알림 행, LOD 단추와 Polyte 단추가 서로의 값을 쓰지 않음, 닫기 물음 Yes가 둘 다 씀, viewport 통계.
+- **EditorMesh**: 행 차례·이름·범위, Termination마다 보이는 행, 비율의 100배, `baseLod` 상한, 모으기·되돌리기·적용·실행 취소, LOD 수 늘리기·줄이기와 다시 지은 뒤의 범주, 모은 채 LOD 수가 밖에서 바뀜, 읽기 전용. 줄인 LOD의 섹션 값과 쓰기. 머리의 수(결과 전·후, LOD 수가 다름). 옛 결과로는 화면 크기를 옮기지 않음. 다시 짓기 전 옛 LOD 수 칸. 적용하다 실패하면 모은 값이 남음. Polyte 행 차례·켜짐·콤보 항목과 저장 값, 목록에 없는 값, 알림 행, LOD 단추와 Polyte 단추가 서로의 값을 쓰지 않음, 닫기 물음 Yes가 둘 다 씀, viewport 통계.
 - **self-test**: 정적 메시 창에서 펼친 Reduction Settings와 Polyte Settings를 캡처해 직접 본다.

@@ -72,6 +72,7 @@
 #include "SwapChainColorSpaceSelfTest.h"
 #include "SwapChainShareSelfTest.h"
 #include "ViewDimensionSelfTest.h"
+#include "VolumeLightmapSelfTest.h"
 #include "TextureViewSelfTest.h"
 #include "ToonProfileAtlasSelfTest.h"
 #include "TransientHeapSelfTest.h"
@@ -653,6 +654,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunRendererChecks(name, device, result.triangle.GetAllocator());
         failures += RunLightGridChecks(name, device, result.triangle.GetAllocator());
         failures += RunSparseVolumeTextureChecks(name, device, result.triangle.GetAllocator());
+        failures += RunVolumeLightmapChecks(name, device, result.triangle.GetAllocator());
         failures += RunDistanceFieldChecks(name, device, result.triangle.GetAllocator());
         failures += RunGlobalDistanceFieldChecks(name, device, result.triangle.GetAllocator());
         failures += RunRadiaSceneChecks(name, device, result.triangle.GetAllocator());

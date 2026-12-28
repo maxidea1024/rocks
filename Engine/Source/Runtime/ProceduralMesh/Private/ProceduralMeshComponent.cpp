@@ -1,7 +1,6 @@
 // 절차 메시 컴포넌트의 구간·경계·재질이다(Docs/Design/DynamicMesh 4.1·4.2절). 충돌은
-// ProceduralMeshCollision.cpp에 있다.
+// ProceduralMeshCollision.cpp, 그리기는 ProceduralMeshDrawing.cpp에 있다.
 #include "MeshInputChecks.h"
-#include "ProceduralCollisionShape.h"
 #include "ProceduralMeshLog.h"
 #include "ProceduralSectionCopy.h"
 #include "SolidShapeChecks.h"
@@ -9,7 +8,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
-#include <Platform/Atomics.h>
 #include <ProceduralMesh/ProceduralMeshComponent.generated.h>
 #include <ProceduralMesh/ProceduralMeshComponent.h>
 #include <ProceduralMesh/ProceduralSectionBuild.h>
@@ -31,20 +29,10 @@ bool HasFinitePositions(const ProceduralMeshSection& section) noexcept {
     return true;
 }
 
-// 그리기(DM4)를 더하기 전까지 프로세스에서 한 번 알린다. 빈 화면의 까닭을 찾게 한다.
-void WarnNotDrawnOnce() noexcept {
-    static uint32 reported = 0;
-    if (platform::AtomicExchange(&reported, 1u) == 0) {
-        Log::Warning(LogProceduralMesh,
-                     "Procedural mesh components collide but are not drawn yet; use a static mesh "
-                     "for geometry that must be visible");
-    }
-}
-
 } // namespace
 
 ProceduralMeshComponent::ProceduralMeshComponent(Allocator& allocator) noexcept
-    : MeshComponent(allocator), sections_(allocator), collisionConvexes_(allocator),
+    : RuntimeCollisionMeshComponent(allocator), sections_(allocator), collisionConvexes_(allocator),
       sectionStates_(allocator) {
 }
 
@@ -93,19 +81,22 @@ ProceduralMeshComponent::UpdateMeshSection(int32 index,
     }
 
     if (streams.positions.IsEmpty()) {
-        CommitSections(CollisionChange::None);
+        CommitSections(CollisionChange::None, DrawChange::Vertices, at);
         return Result<void>::Success();
     }
 
     const bool collided = IsCollisionSection(at);
+    const bool drawn = IsDrawnSection(at);
     if (at < sectionStates_.Size()) {
         sectionStates_[at] = MeasureSection(sections_[at]);
     }
 
     const bool collides = IsCollisionSection(at);
+    // 깨진 위치를 고친 구간은 이제 그린다.
     CommitSections(collided != collides ? CollisionChange::Shape
                    : collides           ? CollisionChange::Vertices
-                                        : CollisionChange::None);
+                                        : CollisionChange::None,
+                   drawn != IsDrawnSection(at) ? DrawChange::Mesh : DrawChange::Vertices, at);
     return Result<void>::Success();
 }
 
@@ -135,7 +126,7 @@ Result<void> ProceduralMeshComponent::ClearAllMeshSections() noexcept {
 
     sections_.Clear();
     sectionStates_.Clear();
-    CommitSections(collided ? CollisionChange::Shape : CollisionChange::None);
+    CommitSections(collided ? CollisionChange::Shape : CollisionChange::None, DrawChange::Mesh);
     return Result<void>::Success();
 }
 
@@ -147,10 +138,10 @@ Result<void> ProceduralMeshComponent::SetMeshSectionVisible(int32 index, bool vi
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    ProceduralMeshSection& section = sections_[static_cast<usize>(index)];
-    if (section.visible != visible) {
-        section.visible = visible;
-        CommitSections(CollisionChange::None);
+    const auto at = static_cast<usize>(index);
+    if (sections_[at].visible != visible) {
+        sections_[at].visible = visible;
+        CommitSections(CollisionChange::None, DrawChange::Visibility, at);
     }
     return Result<void>::Success();
 }
@@ -199,24 +190,11 @@ ProceduralMeshComponent::ReplaceContents(Array<ProceduralMeshSection>&& sections
     collisionConvexes_ = Move(convexes);
     // 자리를 앞에서 잡았으므로 실패하지 않는다.
     (void)MeasureSections();
-    if (IsRegistered()) {
-        WarnNotDrawnIfNeeded();
-    }
-
-    CommitSections(CollisionChange::Shape);
+    CommitSections(CollisionChange::Shape, DrawChange::Mesh);
     if (auto notified = NotifyChanged<&ProceduralMeshComponent::collisionConvexes_>(); !notified) {
         WarnFieldNotify(notified.Error());
     }
     return Result<void>::Success();
-}
-
-void ProceduralMeshComponent::WarnNotDrawnIfNeeded() const noexcept {
-    for (const SectionState& state : sectionStates_) {
-        if (state.usable) {
-            WarnNotDrawnOnce();
-            return;
-        }
-    }
 }
 
 Result<void> ProceduralMeshComponent::CheckSectionEdit(int32 index) const noexcept {
@@ -336,26 +314,26 @@ Result<void> ProceduralMeshComponent::PlaceSection(int32 index,
     const bool collided = IsCollisionSection(at);
     sections_[at] = Move(section);
     sectionStates_[at] = MeasureSection(sections_[at]);
-    if (IsRegistered() && IsSectionUsable(at)) {
-        WarnNotDrawnOnce();
-    }
-
     CommitSections(collided || IsCollisionSection(at) ? CollisionChange::Shape
-                                                      : CollisionChange::None);
+                                                      : CollisionChange::None,
+                   DrawChange::Mesh);
     return Result<void>::Success();
 }
 
-void ProceduralMeshComponent::CommitSections(CollisionChange collision) noexcept {
+void ProceduralMeshComponent::CommitSections(CollisionChange collision, DrawChange draw,
+                                             usize section) noexcept {
     ++contentRevision_;
     InvalidateBounds();
-    MarkRenderStateDirtyIfPresent();
-    // 알림을 받은 코드가 광선을 쏴도 새 형상에 맞도록 충돌을 먼저 바꾼다.
-    if (collision == CollisionChange::Shape) {
-        RefreshCollision();
-    } else if (collision == CollisionChange::Vertices) {
-        MoveCollisionVertices();
+    if (draw == DrawChange::Mesh) {
+        RebuildDrawMesh();
+    } else if (draw == DrawChange::Vertices) {
+        MoveDrawVertices(section);
+    } else if (draw == DrawChange::Visibility) {
+        ShowDrawSection(section);
     }
 
+    // 알림을 받은 코드가 광선을 쏴도 새 형상에 맞도록 충돌을 먼저 바꾼다.
+    UpdateCollisionShape(collision);
     if (auto notified = NotifyChanged<&ProceduralMeshComponent::sections_>(); !notified) {
         WarnFieldNotify(notified.Error());
     }
@@ -389,30 +367,21 @@ bool ProceduralMeshComponent::TryLocalBounds(ComponentBounds& local) const noexc
     return true;
 }
 
-BodyMaterial ProceduralMeshComponent::FallbackBodyMaterial() const noexcept {
-    const BodyMaterial* material = OverrideSlotBodyMaterial(0);
-    return material != nullptr ? *material : BodyMaterial{};
-}
-
 Result<void> ProceduralMeshComponent::OnRegister() noexcept {
     // 읽어 온 값은 함수를 거치지 않는다. 물리 상태를 만들기 전에 검사한다.
     if (auto measured = MeasureSections(); !measured) {
         return measured;
     }
 
-    DropCollisionShape();
-    bodyShapeStale_ = false;
-    vertexMoveFailed_ = false;
+    // 등록 밖에서 바뀐 값을 그린다.
+    drawMeshStale_ = true;
     InvalidateBounds();
-    WarnNotDrawnIfNeeded();
-    return MeshComponent::OnRegister();
+    return RuntimeCollisionMeshComponent::OnRegister();
 }
 
 void ProceduralMeshComponent::OnUnregister() noexcept {
-    DropCollisionShape();
-    MeshComponent::OnUnregister();
-    // 물리 상태를 지우는 동안 겹침 이벤트를 받은 코드가 메시를 바꾸면 작업을 다시 부탁할 수 있다.
-    DropCollisionShape();
+    RuntimeCollisionMeshComponent::OnUnregister();
+    drawMesh_.Reset();
 }
 
 void ProceduralMeshComponent::OnConvexesAssigned() noexcept {
@@ -428,21 +397,11 @@ void ProceduralMeshComponent::OnComplexAsSimpleAssigned() noexcept {
     }
 }
 
-void ProceduralMeshComponent::OnAsyncCookingAssigned() noexcept {
-    // setter가 부르면 setter가 스스로 다시 만든다. 쥔 것을 남기면 알림을 받은 코드의 편집이 그것을
-    // 쓴다.
-    if (ConsumeEditEffectHold(EditEffect::Rebuild) || useAsyncCooking_ || !IsCollisionPending()) {
-        return;
-    }
-
-    DropCollisionShape();
-    (void)DeferEditEffect(EditEffect::Rebuild);
-}
-
 void ProceduralMeshComponent::OnSectionsAssigned() noexcept {
     ++contentRevision_;
     // 앞 구간의 요약으로 새 구간을 읽지 않게 한다.
     sectionStates_.Clear();
+    drawMeshStale_ = true;
     DropCollisionShape();
     DeferEditEffect(EditEffect::Rebuild);
 }
@@ -456,16 +415,11 @@ void ProceduralMeshComponent::ApplyEditEffects(uint16 effects) noexcept {
                        Handle().slot, ErrorCodeName(measured.Error()));
         }
 
-        // 편집과 되돌리기는 작업을 기다리지 않고 바로 만든다.
-        DropCollisionShape();
-        bodyShapeStale_ = false;
-        vertexMoveFailed_ = false;
         InvalidateBounds();
-        MarkRenderStateDirtyIfPresent();
+        RebuildDrawMesh();
     }
 
-    // 기반이 body를 새 형상으로 다시 만든다.
-    MeshComponent::ApplyEditEffects(effects);
+    RuntimeCollisionMeshComponent::ApplyEditEffects(effects);
 }
 
 } // namespace rocks

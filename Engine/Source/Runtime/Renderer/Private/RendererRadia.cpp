@@ -16,7 +16,8 @@ constexpr float RadiaMinSurfaceCacheResolution = 0.5f;
 
 } // namespace
 
-Result<void> RendererRadia::Update(const RenderScene& scene, RendererDistanceFields& distanceFields,
+Result<void> RendererRadia::Update(const RenderScene& scene, const RenderMaterialTable& materials,
+                                   RendererDistanceFields& distanceFields,
                                    Span<const ViewDesc> views, uint64 frame) noexcept {
     bool requested = settings_.keepScene;
     for (const ViewDesc& view : views) {
@@ -80,6 +81,16 @@ Result<void> RendererRadia::Update(const RenderScene& scene, RendererDistanceFie
         }
     }
 
+    terrains_.Clear();
+    if (const TerrainFieldScene* fields = distanceFields.FindTerrains(scene.Id());
+        fields != nullptr) {
+        if (auto built = BuildRadiaTerrains(*fields, scene.Terrains(), materials, terrains_);
+            !built) {
+            return built;
+        }
+    }
+
+    input.terrains = terrains_.View();
     input.resolution = resolution_;
     input.views = views_.View();
     input.settings = settings_;

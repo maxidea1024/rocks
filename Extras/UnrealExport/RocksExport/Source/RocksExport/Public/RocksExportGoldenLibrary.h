@@ -11,6 +11,9 @@ class UBlendSpace;
 class UBlendSpace1D;
 class UClothingAssetBase;
 class UCurveFloat;
+class UIKRetargeter;
+class UIKRigDefinition;
+class UPhysicalMaterialMask;
 class UPhysicsAsset;
 class USkeletalMesh;
 class USkeleton;
@@ -82,6 +85,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
 	static bool DisablePhysicsCollision(UPhysicsAsset* Asset, int32 First, int32 Second);
 
+	// 물리 재질 마스크를 Folder/Name에 만들고 여덟 색 그림을 넣는다(UnrealExchange 19.7절). 그림을 넣는 함수가 C++
+	// 전용이라 둔다. 저장은 부르는 쪽이 한다.
+	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
+	static UPhysicalMaterialMask* CreateMaterialMask(const FString& Folder, const FString& Name);
+
+	// 빈 마스크를 위 내용으로 채운다: UV 채널 1, X는 Clamp, Y는 Mirror, 폭 8·높이 2의 BGRA8 그림이다. 윗줄은 빨강, 초록,
+	// 파랑, 청록, 자홍, 노랑, 흰색, 검정이고 아랫줄은 그 역순이다. UE의 색 번호 만들기는 폭이 8의 배수인 그림만 받는다.
+	static void FillMaterialMask(UPhysicalMaterialMask& Mask);
+
 	// 재생 비교용 Blend Space 셋을 Folder 아래에 만들고, 고정 60 Hz로 진행한 재생 위치와 표본 가중을 로그로 남긴다
 	// (UnrealExchange 23.7절). 길이가 다른 클립 셋(걷기, 뛰기, 달리기 순서)의 스켈레톤이 같아야 한다. 저장은 부르는 쪽이 한다.
 	// - BS_GoldenLine: 1차원. 입력은 스프링, 가중은 일정한 속도로 완화하고, 재생 속도를 축에 맞춘다.
@@ -100,4 +112,27 @@ public:
 
 	// 표본 하나를 고칠 수 있게 돌려준다(UE의 배열은 protected다). 자기 시험이 유효하지 않은 표본을 만들 때도 쓴다.
 	static FBlendSample& EditBlendSample(UBlendSpace& BlendSpace, int32 Index);
+
+	// 리타기팅 golden의 에셋 셋을 Folder 아래에 만든다: IK_GoldenTall(Source의 rig), IK_GoldenShort(Target의 rig), 둘을 잇는
+	// RTG_Golden. 내용은 FillIkRig와 FillRetargeter가 채운다. 저장은 부르는 쪽이 한다.
+	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
+	static bool CreateRetargetAssets(const FString& Folder, USkeletalMesh* Source, USkeletalMesh* Target);
+
+	// 재생 비교용 pose를 글자 파일로 쓴다(UnrealExchange 26.7절). Retargeter는 CreateRetargetAssets가 만든 것이어야 한다. 저장하기
+	// 전에 부르며, op과 솔버와 팔 IK의 켜짐을 잠시 바꿨다가 되돌린다. 자리는 component 공간이고 30 Hz로 12 프레임을 진행한다.
+	// - source <프레임> <본> <이동 셋> <회전 넷>: 넣은 pose다. 모든 프레임이 있다.
+	// - run <이름> <켠 솔버> <켠 op>: 다음 target 줄들의 설정이다. op이나 솔버를 하나씩 켜 본다. 솔버가 없으면 -1이다.
+	// - target <프레임> <본> <이동 셋> <회전 넷>: UE의 결과다. 프레임 5와 11만 쓴다.
+	// - goal <프레임> <목표> <이동 셋> <회전 넷>: op이 정한 목표다(Hand, Foot, Knee 차례). IK op을 켠 때만 있다.
+	// 한 번에 걸린 시간은 로그 "RXGOLDEN retarget <이름> <시간> us"로 남긴다.
+	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
+	static bool WriteRetargetPoses(UIKRetargeter* Retargeter, USkeletalMesh* Source, USkeletalMesh* Target, const FString& File);
+
+	// 빈 IK rig를 UE 편집기와 같은 순서로 채운다(UnrealExchange 25.7절): 목표 셋, 여섯 솔버 하나씩(값은 기본값과 다르고
+	// 첫 솔버는 꺼짐), 뺀 본 둘, 골반과 루트, 사슬 여섯. 메시의 본 이름은 UE 마네킹과 같아야 한다. 거부된 것이 있으면 거짓이다.
+	static bool FillIkRig(UIKRigDefinition& Rig, USkeletalMesh& Mesh);
+
+	// 빈 리타기터를 채운다(UnrealExchange 26.7절): op 스물하나(IK op 하나와 그 목표 op 여덟), 두 뼈대의 pose, 프로필 둘,
+	// 부모가 있는 오버라이드 묶음 둘, 변수 셋. rig는 FillIkRig로 채운 것이어야 한다. 거부된 것이 있으면 거짓이다.
+	static bool FillRetargeter(UIKRetargeter& Retargeter, UIKRigDefinition& Source, UIKRigDefinition& Target);
 };

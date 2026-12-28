@@ -1,11 +1,13 @@
 #include <Renderer/HeterogeneousVolumeVoxelGrid.h>
 
 #include <Base/NumericLimits.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Math/Float16.h>
 #include <Core/Math/IntersectionContainment.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/RenderHeterogeneousVolumeTable.h>
 #include <Renderer/RenderView.h>
 
 namespace rocks::render {
@@ -260,6 +262,34 @@ bool GridVoxel(const HeterogeneousVolumeVoxelGrid& grid,
     return true;
 }
 
+// 볼륨과 만들기 view가 없는 격자로 되돌린다.
+void ClearGrid(const HeterogeneousVolumeVoxelGridOptions& options,
+               HeterogeneousVolumeVoxelGrid& out) noexcept {
+    out.Clear();
+    out.options = options;
+}
+
+// 상자와 가장 작은 칸에서 top 해상도를 정한다(UE CalculateTopLevelGridResolution).
+void SizeGrid(const Vec3d& boundsMin, const Vec3d& boundsMax, float minimumVoxelSize,
+              HeterogeneousVolumeVoxelGrid& out) noexcept {
+    const HeterogeneousVolumeVoxelGridOptions& options = out.options;
+    const double child =
+        static_cast<double>(options.bottomLevelResolution) *
+        static_cast<double>(options.indirection ? options.indirectionResolution : 1) *
+        static_cast<double>(minimumVoxelSize);
+    const Vec3d size = boundsMax - boundsMin;
+    const auto axisResolution = [child](double extent, int32 limit) noexcept {
+        const double cells = PlatformMath::Ceil(extent / child);
+        return static_cast<int32>(math::Clamp(cells, 1.0, static_cast<double>(limit)));
+    };
+    out.boundsMin = boundsMin;
+    out.boundsMax = boundsMax;
+    out.minimumVoxelSize = minimumVoxelSize;
+    out.topResolution = IntVec3(axisResolution(size.x, HeterogeneousVolumeVoxelGridMaxTopXY),
+                                axisResolution(size.y, HeterogeneousVolumeVoxelGridMaxTopXY),
+                                axisResolution(size.z, HeterogeneousVolumeVoxelGridMaxTopZ));
+}
+
 } // namespace
 
 HeterogeneousVolumeVoxelGridOptions
@@ -377,14 +407,7 @@ Result<void>
 SetupHeterogeneousVolumeVoxelGrid(const HeterogeneousVolumeSettings& settings,
                                   Span<const HeterogeneousVolumeVoxelGridSource> sources,
                                   HeterogeneousVolumeVoxelGrid& out) noexcept {
-    out.volumes.Clear();
-    out.views.Clear();
-    out.origin = Vec3d(0.0, 0.0, 0.0);
-    out.boundsMin = Vec3d(0.0, 0.0, 0.0);
-    out.boundsMax = Vec3d(0.0, 0.0, 0.0);
-    out.minimumVoxelSize = 0.0f;
-    out.topResolution = IntVec3(0, 0, 0);
-    out.options = HeterogeneousVolumeVoxelGridOptionsOf(settings);
+    ClearGrid(HeterogeneousVolumeVoxelGridOptionsOf(settings), out);
     if (!out.options.orthoGrid) {
         return Result<void>::Success();
     }
@@ -490,23 +513,81 @@ SetupHeterogeneousVolumeVoxelGrid(const HeterogeneousVolumeSettings& settings,
         return Result<void>::Success();
     }
 
-    // top 해상도(UE CalculateTopLevelGridResolution).
-    const double child =
-        static_cast<double>(options.bottomLevelResolution) *
-        static_cast<double>(options.indirection ? options.indirectionResolution : 1) *
-        static_cast<double>(minimumVoxelSize);
-    const Vec3d size = boundsMax - boundsMin;
-    const auto axisResolution = [child](double extent, int32 limit) noexcept {
-        const double cells = PlatformMath::Ceil(extent / child);
-        return static_cast<int32>(math::Clamp(cells, 1.0, static_cast<double>(limit)));
-    };
-    out.boundsMin = boundsMin;
-    out.boundsMax = boundsMax;
-    out.minimumVoxelSize = minimumVoxelSize;
-    out.topResolution = IntVec3(axisResolution(size.x, HeterogeneousVolumeVoxelGridMaxTopXY),
-                                axisResolution(size.y, HeterogeneousVolumeVoxelGridMaxTopXY),
-                                axisResolution(size.z, HeterogeneousVolumeVoxelGridMaxTopZ));
+    SizeGrid(boundsMin, boundsMax, minimumVoxelSize, out);
     return Result<void>::Success();
+}
+
+Result<void> SetupHeterogeneousVolumePathTracingGrid(const HeterogeneousVolumeSettings& settings,
+                                                     const RenderHeterogeneousVolumeTable& table,
+                                                     const RenderView& view, float voxelSize,
+                                                     HeterogeneousVolumeVoxelGrid& out) noexcept {
+    HeterogeneousVolumeVoxelGridOptions options = HeterogeneousVolumeVoxelGridOptionsOf(settings);
+    options.orthoGrid = true;
+    options.jitter = settings.jitter;
+    options.majorant = true;
+    options.majorantMax = false;
+    ClearGrid(options, out);
+    if (auto gathered = GatherHeterogeneousVolumes(table, out.volumes); !gathered) {
+        return gathered;
+    }
+
+    if (out.volumes.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    HeterogeneousVolumeGridReferenceView gridView =
+        MakeHeterogeneousVolumeGridView(settings, view, view.cameraLocation);
+    gridView.pixelWidth = 0.0;
+    if (auto pushed = out.views.TryPushBack(gridView); !pushed) {
+        return pushed;
+    }
+
+    out.origin = view.cameraLocation;
+    const HeterogeneousVolumeBounds& first = out.volumes[0].worldBounds;
+    Vec3d boundsMin = first.origin - first.extent;
+    Vec3d boundsMax = first.origin + first.extent;
+    float minimumVoxelSize = options.minVoxelSizeOutsideFrustum;
+    for (const HeterogeneousVolumeViewItem& item : out.volumes) {
+        const HeterogeneousVolumeBounds& bounds = item.worldBounds;
+        boundsMin = ComponentMin(boundsMin, bounds.origin - bounds.extent);
+        boundsMax = ComponentMax(boundsMax, bounds.origin + bounds.extent);
+        minimumVoxelSize =
+            math::Min(minimumVoxelSize, math::Max(voxelSize, item.desc.minimumVoxelSize));
+    }
+
+    SizeGrid(boundsMin, boundsMax, minimumVoxelSize, out);
+    return Result<void>::Success();
+}
+
+uint64 HeterogeneousVolumeVoxelGridContents(const HeterogeneousVolumeVoxelGrid& grid) noexcept {
+    const HeterogeneousVolumeVoxelGridOptions& options = grid.options;
+    const double lengths[] = {grid.boundsMin.x,
+                              grid.boundsMin.y,
+                              grid.boundsMin.z,
+                              grid.boundsMax.x,
+                              grid.boundsMax.y,
+                              grid.boundsMax.z,
+                              options.minVoxelSizeInFrustum,
+                              options.minVoxelSizeOutsideFrustum,
+                              options.homogeneousThreshold};
+    const uint64 counts[] = {static_cast<uint64>(grid.topResolution.x),
+                             static_cast<uint64>(grid.topResolution.y),
+                             static_cast<uint64>(grid.topResolution.z),
+                             options.bottomVoxelCount,
+                             static_cast<uint64>(options.bottomLevelResolution),
+                             static_cast<uint64>(options.indirectionResolution),
+                             (options.jitter ? 1u : 0u) | (options.indirection ? 2u : 0u) |
+                                 (options.homogeneousAggregation ? 4u : 0u)};
+    uint64 contents = grid.volumes.Size();
+    for (const double length : lengths) {
+        contents = HashCombine(contents, platform::BitCast<uint64>(length));
+    }
+
+    for (const uint64 count : counts) {
+        contents = HashCombine(contents, count);
+    }
+
+    return contents;
 }
 
 uint32 HeterogeneousVolumeMortonEncode3(const IntVec3& voxel) noexcept {

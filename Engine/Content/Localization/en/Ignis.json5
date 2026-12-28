@@ -9,7 +9,7 @@
       "source": "Lighting cannot be built for the level."
     },
     "Ignis.Diagnostic.BricksDropped": {
-      "source": "Volume lightmap bricks were dropped to stay inside the memory limit (count: {Count})."
+      "source": "Volume lightmap bricks were dropped to stay inside the {Limit} MiB memory limit (dropped: {Count}, kept: {Kept})."
     },
     "Ignis.Diagnostic.CloudDomain": {
       "source": "The cloud material is not in the Volume domain. The captured sky has no clouds."
@@ -209,6 +209,9 @@
     "Ignis.Diagnostic.TerrainNotBaked": {
       "source": "Terrain is not included in baking yet."
     },
+    "Ignis.Diagnostic.TexelMarksNotWritten": {
+      "source": "The lightmap texel states could not be written ({Error}). The Lightmap Texel State view shows the level as unknown until its lighting is built again."
+    },
     "Ignis.Diagnostic.TextureSourceMissing": {
       "source": "A texture has no source data. Its compressed data was used."
     },
@@ -218,8 +221,29 @@
     "Ignis.Diagnostic.Unknown": {
       "source": "Unknown light bake diagnostic {Code}."
     },
+    "Ignis.Diagnostic.VolumeCellSizeIndex": {
+      "source": "The level is too large for a volume lightmap with {Configured} cm cells, so {Used} cm cells were used. Use a larger cell size, or add importance volumes around the parts that need it."
+    },
+    "Ignis.Diagnostic.VolumeCellSizeMemory": {
+      "source": "A volume lightmap with {Configured} cm cells does not fit in its memory limit, so {Used} cm cells were used. Raise the limit, use a larger cell size, or add importance volumes around the parts that need it."
+    },
+    "Ignis.Diagnostic.VolumeGridMismatch": {
+      "source": "The volume lightmap of this level was not saved because the main level has no matching one. Build lighting for both levels together."
+    },
+    "Ignis.Diagnostic.VolumeNeighborBricks": {
+      "source": "The volume lightmap of the main level is older than this level's, so seams can show between them. Build lighting for both levels together."
+    },
+    "Ignis.Diagnostic.VolumeSamplesDiscarded": {
+      "source": "Volume lightmap samples with invalid values were discarded ({Count} of {Total})."
+    },
     "Ignis.Diagnostic.VolumeShapeMissing": {
       "source": "The volume has no shape and is ignored. Attach it to a shape component."
+    },
+    "Ignis.Diagnostic.VolumeStalePart": {
+      "source": "The volume lightmap of the main level changed shape, so the one baked for this level is not used. Build lighting for both levels together."
+    },
+    "Ignis.Diagnostic.VolumeTranslucentLayers": {
+      "source": "Some rays of the volume lightmap crossed too many translucent layers and were treated as blocked (count: {Count})."
     },
     "Ignis.Diagnostic.WorkerComputeFailed": {
       "source": "The lighting computation failed ({Error})."

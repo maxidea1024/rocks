@@ -5,10 +5,10 @@
 
 #include <AssetRuntime/Package.h>
 #include <Base/Endian.h>
-#include <Core/Math/Float16.h>
 #include <Core/Math/VertexPacking.h>
 #include <GraphicsTypes/VertexFormat.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
+#include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
 #include <Platform/Memory.h>
 
@@ -19,8 +19,6 @@ using graphics::VertexFormat;
 
 constexpr uint32 BasisElements = 2;
 constexpr uint32 BasisComponents = 4;
-constexpr uint32 ChannelsPerTexCoordStream = 2;
-constexpr uint32 TexCoordComponents = 2;
 constexpr uint32 ColorBytes = 4;
 
 // 검증한 stream의 형식이다.
@@ -81,16 +79,8 @@ StaticMeshLodVertices::StaticMeshLodVertices(const StaticMeshRenderLod& lod,
     if (HasColors()) {
         blueFirst_ = FormatOf(lod.colors) == VertexFormat::Bgra8Unorm;
     }
-    if (lod.texCoords.IsEmpty()) {
-        return;
-    }
 
-    // 정밀도는 모든 stream이 같고, 채널 하나짜리는 마지막 stream뿐이다(검증한 규칙).
-    const VertexFormat last = FormatOf(lod.texCoords[lod.texCoords.Size() - 1]);
-    const bool single = last == VertexFormat::Half2 || last == VertexFormat::Float2;
-    halfTexCoords_ = last == VertexFormat::Half2 || last == VertexFormat::Half4;
-    texCoordChannels_ =
-        static_cast<uint32>(lod.texCoords.Size()) * ChannelsPerTexCoordStream - (single ? 1u : 0u);
+    texCoordChannels_ = StaticMeshRenderLodTexCoordCount(lod);
 }
 
 usize StaticMeshLodVertices::IndexCount() const noexcept {
@@ -133,17 +123,7 @@ float StaticMeshLodVertices::BinormalSign(uint32 vertex) const noexcept {
 }
 
 Vec2 StaticMeshLodVertices::TexCoord(uint32 channel, uint32 vertex) const noexcept {
-    const MeshRenderStream& stream = lod_->texCoords[channel / ChannelsPerTexCoordStream];
-    const usize stride = graphics::VertexFormatSize(FormatOf(stream));
-    const usize width = halfTexCoords_ ? sizeof(uint16) : sizeof(float);
-    const uint8* at = data_ + stream.offset + vertex * stride +
-                      (channel % ChannelsPerTexCoordStream) * TexCoordComponents * width;
-    if (halfTexCoords_) {
-        return Vec2(Float16::FromBits(LoadLittleEndian<uint16>(at)).ToFloat(),
-                    Float16::FromBits(LoadLittleEndian<uint16>(at + width)).ToFloat());
-    }
-    return Vec2(platform::BitCast<float>(LoadLittleEndian<uint32>(at)),
-                platform::BitCast<float>(LoadLittleEndian<uint32>(at + width)));
+    return mesh_render_lod::ReadTexCoord(*lod_, data_, channel, vertex);
 }
 
 Color StaticMeshLodVertices::VertexColor(uint32 vertex) const noexcept {

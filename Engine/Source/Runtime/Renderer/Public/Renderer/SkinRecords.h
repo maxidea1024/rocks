@@ -7,13 +7,15 @@
 
 // skinned 인스턴스의 skin 레코드다(Docs/Design/Renderer 38.5a절 RS12a, RenderBase 결정 R18).
 // 렌더러가 프레임마다 장면의 skinned 행마다 레코드 하나를 RGBA32Float typed
-// buffer(SceneResources::skinData)에 쓰고, 그리기는 헤더 원소 번호를
-// MeshDrawConstants::vertexInputRecord로 받는다. 레코드: 헤더 float4 하나(정수값 float — 현재 본 첫
-// 원소, 이전 본 첫 원소, 본 수, morph 헤더 원소 또는 SkinNoMorph; 비트 패턴은 typed fetch가
-// denormal로 지울 수 있어 쓰지 않는다 — 21.7절), morph가 있으면 morph 헤더 float4 하나(정수값 —
-// 현재 변화량 첫 uint 원소, 이전 변화량 첫 uint 원소, 정점 수, 0 — 38.5c절 RS12c), 그 뒤 현재 본 ×
-// 3, 이전 본 × 3 float4(행 벡터 4×3 affine의 열 셋)다. pose가 한 번도 오지 않은 행은 단위 행렬(bind
-// pose)이다.
+// buffer(SceneResources::skinData)에 쓴다. 버퍼의 앞은 헤더 float4만 모은 것이고 헤더 번호는
+// RenderScene::SkinSlot이다. 행의 번호가 프레임마다 같으므로 GPU Scene 항목이 그 번호를
+// 담고(Polyte가 읽는다 — Docs/Design/Polyte 8.5절), 보통 그리기는 같은 번호를
+// MeshDrawConstants::vertexInputRecord로 받는다. 헤더: 정수값 float 넷 — 현재 본 첫 원소, 이전 본
+// 첫 원소, 본 수, morph 헤더 원소 또는 SkinNoMorph(비트 패턴은 typed fetch가 denormal로 지울 수
+// 있어 쓰지 않는다 — 21.7절). 쓰지 않는 자리의 헤더는 0이다. 헤더들 뒤에 행마다 morph가 있으면
+// morph 헤더 float4 하나(정수값 — 현재 변화량 첫 uint 원소, 이전 변화량 첫 uint 원소, 정점 수, 0
+// — 38.5c절 RS12c), 현재 본 × 3, 이전 본 × 3 float4(행 벡터 4×3 affine의 열 셋)가 온다. pose가 한
+// 번도 오지 않은 행은 단위 행렬(bind pose)이다.
 //
 // morph 변화량(MorphDeltas — R32Uint, 정점마다 uint 8 = 위치 xyz·0·법선 xyz·0의 float 비트)은
 // 렌더러가 gather CS(MorphGatherJob마다 dispatch 하나)로 쓴다. 가중치는 MorphWeights(R32Float)다.
@@ -64,7 +66,7 @@ struct MorphFrameData {
     uint64 deltaElements = 0;
 };
 
-// scene의 살아 있는 skinned 행마다 레코드를 data(float — 원소마다 4개) 끝에 붙이고 records[행]에
+// scene의 살아 있는 skinned 행마다 레코드를 data(float — 원소마다 4개)에 새로 쓰고 records[행]에
 // 헤더 원소 번호를 둔다(records는 장면 행 수로 다시 채운다 — 다른 행은 NoSkinRecord). 이전
 // pose·가중치는 frame에 pose 갱신이 있었던 행만 따로다(RenderScene::PreviousSkinBones). morph
 // 메시의 행은 현재·이전 가중치 중 0이 아닌 값이 있으면 morph 헤더를 두고 morph에 gather 작업(현재
@@ -76,5 +78,10 @@ ROCKS_RENDERER_API Result<void> BuildSkinRecords(const RenderScene& scene,
                                                  uint64 maxElements, uint64 maxMorphElements,
                                                  Array<float>& data, Array<uint32>& records,
                                                  MorphFrameData& morph) noexcept;
+
+// 헤더 slotCount개를 모두 0으로 쓴다(본이 없다는 뜻이다). BuildSkinRecords가 Unsupported인 프레임에
+// GPU Scene 항목이 가리키는 헤더가 남의 자료가 되지 않게 한다. 오류: 할당 실패.
+ROCKS_RENDERER_API Result<void> BuildEmptySkinRecords(uint32 slotCount,
+                                                      Array<float>& data) noexcept;
 
 } // namespace rocks::render

@@ -65,6 +65,11 @@ public:
     ROCKS_PROPERTY(ReadOnly, DisplayOnly, Category = "Lighting Data")
     uint32 formatVersion = LevelLightingDataFormatVersion;
 
+    // 게시할 때마다 새로 만드는 번호다(Docs/Design/Ignis 14.16.1절). 같은 id의 자료가 어느 게시의
+    // 것인지 가린다. 에디터 화면도 쿠킹한 자료를 읽으므로 쿠킹한 자료에도 남긴다. 이 칸이 생기기
+    // 전에 구운 자료면 비어 있다.
+    ROCKS_PROPERTY(ReadOnly, DisplayOnly, Category = "Lighting Data") Guid publishId;
+
 #if ROCKS_WITH_EDITOR_DATA
     // 굽기 장면 판(4장 — 입력 장면의 내용 해시)이다.
     ROCKS_PROPERTY(EditorOnly, ReadOnly, DisplayOnly, Category = "Lighting Data")

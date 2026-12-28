@@ -18,7 +18,6 @@ namespace {
 constexpr StringView LodFields[] = {"sourceLods"};
 constexpr StringView SlotFields[] = {"materialSlots"};
 constexpr StringView AutoFields[] = {"autoComputeLodScreenSize", "sourceLods"};
-constexpr StringView PolyteFields[] = {"virtualGeometry"};
 
 // 빌드 묶음의 행 차례다(9.5절 2).
 constexpr StringView BuildTags[] = {"recomputeNormals",

@@ -3,7 +3,7 @@
   "format": "rocks.material-source",
   "formatVersion": 1,
   "properties": {
-    "usage.vertexInputs": "StaticMesh,Polyte"
+    "usage.vertexInputs": "StaticMesh,SkinnedMesh,Polyte"
   },
   "graph": {
     "format": "rocks.graph-document",

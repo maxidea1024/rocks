@@ -37,15 +37,16 @@ namespace rocks::bake_material {
 // module의 상수 부분(floatVectors·constants·program·parameters·textures)을 out에 만든다. links는 이
 // 조합의 연결이고 profile 연결은 읽지 않는다(모두 기본 행 — 결정 IGD53). 오류: 할당 실패, 손상
 // 모듈·연결 위반(InvalidArgument).
-Result<void> MakeBakeMaterialConstants(Allocator& allocator, const material::IrModule& module,
-                                       const MaterialArtifactLinks& links,
-                                       material::MaterialArtifact& out) noexcept;
+ROCKS_IGNIS_API Result<void> MakeBakeMaterialConstants(Allocator& allocator,
+                                                       const material::IrModule& module,
+                                                       const MaterialArtifactLinks& links,
+                                                       material::MaterialArtifact& out) noexcept;
 
 // 상수 블록 float(floatVectors × 4개)를 out에 채운다(앞 내용은 지운다). 결정적 부동소수 환경에서
 // 계산한다. 오류: 할당 실패, 프로그램 손상(CorruptData), 입력 위반(InvalidArgument — 텍스처 크기
 // 수가 slot 수와 다름, sizedTextures의 크기가 0이거나 번호가 범위 밖, profile 행이 255를 넘음).
-Result<void> EvaluateBakeMaterialConstants(Allocator& allocator,
-                                           const BakeMaterialConstantInputs& inputs,
-                                           Array<float>& out) noexcept;
+ROCKS_IGNIS_API Result<void> EvaluateBakeMaterialConstants(Allocator& allocator,
+                                                           const BakeMaterialConstantInputs& inputs,
+                                                           Array<float>& out) noexcept;
 
 } // namespace rocks::bake_material

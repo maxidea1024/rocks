@@ -4,6 +4,8 @@
 
 ## 11. 개정 기록
 
+- 개정 26(2026-12-27): CR41의 IK Rig 부분을 [IK Rig](../IkRig/README.ko.md)로 쓰고 9.6절 CR41 행에 링크.
+- 개정 25(2026-12-27): CR44의 상세 설계를 [애니메이션 예산](../AnimationBudget.ko.md)으로 쓰고 9.6절 CR44 행에 링크.
 - 개정 24(2026-12-26): CR15를 CR15a(render target 에셋 — [설계](../RenderTargetTexture.ko.md), 지형 세션 담당)와 CR15b(추가 view, 담당 미정)로 나눴다(컴포넌트 세션과 합의).
 - 개정 23(2026-12-25): CM6b 스플라인 메시 설계 — [엔진 런타임 46장](../EngineRuntime/46-SplineMesh.ko.md)(지형 세션 담당, 컴포넌트 세션과 합의). `SplineComponent`는 선행이 아니다(양 끝 값만 쓴다).
 - 개정 22(2026-12-27): CR42의 상세 설계를 [Motion Warping](../MotionWarping/README.ko.md)으로 쓰고 9.6절 CR42 행에 링크.

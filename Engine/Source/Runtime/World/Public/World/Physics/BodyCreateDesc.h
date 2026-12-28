@@ -9,6 +9,7 @@
 #include <Collision/BodyMaterial.h>
 #include <World/Physics/BodyMotion.h>
 #include <World/Physics/HitResult.h>
+#include <World/Physics/TriangleMaterialMask.h>
 
 namespace rocks {
 
@@ -38,6 +39,10 @@ struct BodyCreateDesc {
     // 머티리얼 슬롯마다). 삼각형의 슬롯 번호(TriangleMeshData::materialSlots)로 고르고, 비었거나
     // 범위 밖이면 material이다. 장면이 복사한다.
     Span<const BodyMaterial> triangleMaterials;
+    // 슬롯별 물리 재질 마스크 표다(PhysicsModule 14.8절). 칸이 null이거나 표가 짧으면 그 슬롯은
+    // 마스크가 없다. UV가 있는 삼각형 메시 원소(BodyShapeElement::triangleUvs)에 맞은 질의가 hit의
+    // 물리 재질을 고르는 데 쓴다. 장면이 복사한다.
+    Span<const SharedPtr<const TriangleMaterialMask>> triangleMasks;
     // body 번호다(UE InstanceBodyIndex — PhysicsModule 9.4절·13.2절). NoBodyIndex면 컴포넌트
     // body이고, 0 이상이면 번호 body(physics asset 뼈 body·ISM 인스턴스 body)다: 결과 반영이
     // 컴포넌트에 쓰지 않고(뼈 body는 컴포넌트가 end physics에서 읽는다) 질의·접촉 hit의 item이

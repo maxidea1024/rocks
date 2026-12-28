@@ -16,6 +16,10 @@ struct TickContext;
 
 namespace rocks::net {
 
+namespace detail {
+struct NetHostTestAccess;
+} // namespace detail
+
 class NetClientHost;
 class NetClientJob;
 class NetClientReplication;
@@ -128,6 +132,11 @@ public:
     Result<void> DescribeLevels(StringView target, uint32 connectionId,
                                 StringBuilderBase& out) noexcept;
 
+    // 플레이어의 PlayerController·PlayerState·Pawn과 GameState가 이어진 상태를 적는다(net.player).
+    // 서버는 접속자마다, 연결 번호를 주면 그 접속자만 적는다. 클라이언트는 자기 것을 적고, 받은
+    // 것과 게임이 아는 것이 다르면 그 차이도 적는다. 계정은 적지 않는다.
+    Result<void> DescribePlayers(uint32 connectionId, StringBuilderBase& out) noexcept;
+
     // 서버의 net.tick.* 통계를 읽을 곳이다. tick마다 부른다. null이면 뗀다. context는 NetHost보다
     // 오래 살거나 먼저 뗀다. DedicatedServer가 부르므로 스스로 루프를 돌리는 서버만 쓴다.
     void SetTickStatsSource(NetTickStatsSource source, void* context) noexcept;
@@ -169,6 +178,8 @@ public:
 
 private:
     friend class NetInstanceSubsystem;
+    // 시험이 받은 World의 에셋을 대신 답한다(Private/NetHostTestAccess.h — Tests/ 전용).
+    friend struct detail::NetHostTestAccess;
 
     Result<void> Initialize(GameInstance& game) noexcept;
     void Deinitialize(GameInstance& game) noexcept;

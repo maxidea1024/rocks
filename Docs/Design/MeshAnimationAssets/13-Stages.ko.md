@@ -20,7 +20,8 @@ ID는 이 문서가 부여한다(MA). 착수는 사용자가 정하고, 고정 �
 | MA6b | 클립 쿠킹·임포트(7.6절): MA6b1 = Build 의존 hook(스켈레톤)·`AnimationClipCookProcessor`(너겟 없음 — v1)·쿠킹 로드 검증 `ValidateCookedAnimationClip`(스켈레톤 대조)·스켈레톤 병합 뒤 재쿠킹 시험, MA6b2 = `ImportAnimationClip`(경고 `UnknownBoneTrack`·`EventPropertiesDropped`, 재임포트 보존). **MA6b1 구현(2026-11-26)**: `RegisterAnimationTypeHooks`·`AnimationClipCookProcessor`·`ValidateCookedAnimationClip`(새 issue `TrackBoneIndex`·`DuplicateTrackBone`)·`LoadClipSource` bulk 원본 오버로드, 시험 8개, 리뷰 반영(playback을 객체 할당기로, hook은 바깥 끝 패키지). **MA6b2 구현(2026-11-26)**: `ImportAnimationClip`·명세 struct 여덟, AssetDatabase `TransferImportBulk` 공용화(메시 임포트도 쓴다), 시험 4개, 리뷰 반영(보존 모드는 명세 설정을 검증하지 않음, 커브는 UE처럼 옛 커브를 남김, 플랫폼 키 None 거부) — MA6b 전체 완료 | MA6a, MA4b |
 | MA7 | 명령행·문서·검증 보고(13.1절). **구현(2026-11-26)**: 제품 명령 연결 `ProductAssetSetup`(쿠킹 처리기 넷·타입 hook 둘), `AssetTypeModules`에 Mesh, 연결 시험 2개(Rocks.Commandlet.Tests), 8절 모듈 표·AssetSystem 13절, 12.7절 요구 대조표와 coverage(줄 90.45%·분기 85.66%), 측정으로 드러난 시험 공백 `SkeletalMesh_ReductionCriteria` — MA 전체 b 단계 완료 | MA1–MA6b |
 | MA8 | 정점 입력 태그(5.6절 — 머티리얼 MS3g 요청): MeshTools `RegisterMeshTypeHooks`, 제품 명령 연결 | MA7, MaterialSchema `VertexInputTypeTagKey` |
-| MA9 | 스킨 메시 LOD 축소와 본 제거(6.8절): MA9a 축소기 `ReduceSkinnedMeshLod`, MA9b 본 제거 `RemoveSkinnedMeshBones`, MA9c 쿠킹·천 편집·LOD 임포트 연결, MA9d 런타임 필요 본(물리 body·따라가는 천) | MA5b, 정적 메시 축소(5.7절) |
+| MA9 | 스킨 메시 LOD 축소와 본 제거(6.8절): MA9a 축소기 `ReduceSkinnedMeshLod`, MA9b 본 제거 `RemoveSkinnedMeshBones`, MA9c 쿠킹·천 편집·LOD 임포트 연결, MA9d 런타임 필요 본(물리 body·따라가는 천), MA9e 우선 섹션과 pose 굽기(6.8.7절) | MA5b, 정적 메시 축소(5.7절) |
+| MA10 | LOD 설정 공유: MA10a 정적 메시 LOD 그룹 테이블과 쿠킹(5.8.1–5.8.3절), MA10b LOD Group 편집(5.8.4절), MA10c 스킨 메시 LOD 설정 에셋과 쿠킹(6.9.1–6.9.3절), MA10d 에셋 종류와 메시 편집기(6.9.4절) | MA9, 정적 메시 축소(5.7절), TargetProfile |
 
 렌더 쪽 소비: Renderer RS0(정적 메시)가 MA2 결과를, RS12(skinned)가 MA5 결과를 쓴다(Renderer 17절 RQ19).
 

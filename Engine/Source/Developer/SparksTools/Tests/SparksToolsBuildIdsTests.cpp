@@ -5,9 +5,9 @@
 #include <TestSupport/NFailAllocator.h>
 #include "SparksToolsTestSupport.h"
 
-// `sparks build`·`sparks ids` 시험이다(Docs/Design/SparksTools.ko.md 7.3절 — LC8b): 출력 경로·byte,
-// 같은 내용은 다시 쓰지 않음, 원자적 교체, ID 발급·rename의 manifest byte(C# 직렬화와 공용 golden),
-// 잠금·동시 변경·교체 실패, 할당 실패 전수.
+// `sparks build`·`sparks ids` 시험이다(Docs/Design/SparksTools/03-CheckBuildIds.ko.md 7.3절 —
+// LC8b): 출력 경로·byte, 같은 내용은 다시 쓰지 않음, 원자적 교체, ID 발급·rename의 manifest byte(C#
+// 직렬화와 공용 golden), 잠금·동시 변경·교체 실패, 할당 실패 전수.
 using namespace rocks;
 using namespace rocks::sparks;
 namespace sparks_tools_build_ids_tests_file {

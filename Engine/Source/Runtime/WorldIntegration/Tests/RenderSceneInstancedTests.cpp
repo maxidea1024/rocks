@@ -258,13 +258,15 @@ TEST(WorldIntegration_RenderSceneInstancedUnselectable) {
 
 // 장면이 담는 인스턴스 수는 장치의 typed 버퍼 원소 수와 버퍼 크기에서 나온다.
 TEST(WorldIntegration_RenderSceneInstanceLimit) {
+    // 인스턴스 하나의 float4 수다(Shared/GpuSceneLayout.h GpuSceneInstanceFloat4Count).
+    constexpr uint32 InstanceRows = 13;
     InstancedRig rig;
     REQUIRE(rig.Begin());
     graphics::DeviceLimits& limits = rig.device.MutableCaps().limits;
     limits.texelBufferElements = 65536;
     limits.bufferBytes = 1u << 30;
-    CHECK(rig.scene->MaxSceneInstances() == 5461);
-    limits.bufferBytes = 192 * 100;
+    CHECK(rig.scene->MaxSceneInstances() == 65536 / InstanceRows);
+    limits.bufferBytes = uint64{16} * InstanceRows * 100;
     CHECK(rig.scene->MaxSceneInstances() == 100);
     REQUIRE(rig.scene->AttachConnection(nullptr));
     CHECK(rig.scene->MaxSceneInstances() == NumericLimits<uint32>::Max());

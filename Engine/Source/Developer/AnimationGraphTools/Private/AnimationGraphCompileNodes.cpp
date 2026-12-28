@@ -71,7 +71,7 @@ Result<void> AnimationGraphCompilation::CheckNodes() noexcept {
         }
 
         bool resolved = true;
-        if (type.collectReferences != nullptr || type.poseRule == AnimationPoseRule::Asset) {
+        if (HasAnimationReferences(type) || type.poseRule == AnimationPoseRule::Asset) {
             if (auto checked = CheckReferences(index, resolved); !checked) {
                 return checked;
             }
@@ -281,16 +281,58 @@ Result<void> AnimationGraphCompilation::CheckConstant(uint32 index) noexcept {
     return Result<void>::Success();
 }
 
+// 배열에 있는 다른 모듈의 에셋이 그 칸의 타입인지 본다. 배열에 없는 것은 CheckReferences가 알렸다.
+Result<void> AnimationGraphCompilation::CheckNodeAssets(uint32 index, bool& missing) noexcept {
+    const AnimationNodeType& type = *nodes_[index].type;
+    if (type.assetFields.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto properties = OpenAnimationNodeProperties(type, PropertiesOf(index), allocator_);
+    if (!properties) {
+        return Result<void>::Failure(properties.Error());
+    }
+
+    for (const AnimationNodeAssetField& field : type.assetFields) {
+        auto asset = properties.Value().ReadGuid(field.field, Guid{});
+        if (!asset) {
+            return Result<void>::Failure(asset.Error());
+        }
+
+        const AnimationReference reference{AnimationReferenceKind::NodeAsset, asset.Value()};
+        for (const AnimationGraphAssetInfo& info : input_.assets) {
+            if (!(info.reference == reference)) {
+                continue;
+            }
+
+            ROCKS_ASSERT(info.nodeAsset != nullptr);
+            if (info.nodeAsset->assetType() == field.assetType()) {
+                continue;
+            }
+
+            missing = true;
+            if (auto reported =
+                    ReportFormat(Code::UnresolvedAsset, index, Name(),
+                                 "The asset {} is missing or has the wrong type", reference.asset);
+                !reported) {
+                return reported;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> AnimationGraphCompilation::CheckReferences(uint32 index, bool& resolved) noexcept {
     resolved = false;
     Node& node = nodes_[index];
     Array<AnimationReference> references(allocator_);
     AnimationReferenceSink sink(references);
-    if (node.type->collectReferences != nullptr) {
+    if (HasAnimationReferences(*node.type)) {
         auto properties = OpenAnimationNodeProperties(*node.type, PropertiesOf(index), allocator_);
-        const Result<void> collected = properties
-                                           ? node.type->collectReferences(properties.Value(), sink)
-                                           : Result<void>::Failure(properties.Error());
+        const Result<void> collected =
+            properties ? CollectAnimationNodeReferences(*node.type, properties.Value(), sink)
+                       : Result<void>::Failure(properties.Error());
         if (!collected) {
             return ReportUnless(collected.Error(), Code::InvalidProperties, index, Name(),
                                 "The assets of the node cannot be read");
@@ -324,7 +366,8 @@ Result<void> AnimationGraphCompilation::CheckReferences(uint32 index, bool& reso
             continue;
         }
 
-        if (reference.kind == AnimationReferenceKind::Curve) {
+        if (reference.kind == AnimationReferenceKind::Curve ||
+            reference.kind == AnimationReferenceKind::NodeAsset) {
             continue;
         }
 
@@ -334,6 +377,10 @@ Result<void> AnimationGraphCompilation::CheckReferences(uint32 index, bool& reso
         if (auto checked = CheckAsset(index, asset); !checked) {
             return checked;
         }
+    }
+
+    if (auto checked = CheckNodeAssets(index, missing); !checked) {
+        return checked;
     }
 
     if (missing) {

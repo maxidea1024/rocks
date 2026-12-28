@@ -1,8 +1,5 @@
 #include "AnimationIndexedPins.h"
-#include "AnimationNodeLod.h"
 #include "AnimationNodeNames.h"
-#include "AnimationPoseNodeTable.h"
-#include "AnimationPropertyFields.h"
 #include "BuiltInAnimationNodes.h"
 
 #include <AnimationGraph/AnimationEvaluateContext.h>
@@ -11,6 +8,9 @@
 #include <AnimationGraph/AnimationUpdateContext.h>
 #include <AnimationGraph/Nodes/AnimationModifyCurvesProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationModifyCurvesProperties.h>
+#include <AnimationGraph/Nodes/AnimationNodeLod.h>
+#include <AnimationGraph/Nodes/AnimationPoseNodeTable.h>
+#include <AnimationGraph/Nodes/AnimationPropertyFields.h>
 #include <AnimationGraph/Nodes/AnimationRemoveCurvesProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationRemoveCurvesProperties.h>
 #include <AnimationRuntime/Blend/AnimationBlendWeight.h>

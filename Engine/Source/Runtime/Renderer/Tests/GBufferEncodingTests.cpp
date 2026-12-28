@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector3.h>
@@ -114,6 +115,50 @@ TEST(GBufferEncoding_BaseColorSrgbRoundTrip) {
     }
 }
 
+// 구운 조명이 있는 view의 C 알파는 AO를 곱한 간접 조도다(30.6.8절 RS7e3). 노출을 곱한 값의 로그 한
+// 칸 (2^(16/255) − 1 ≈ 4.4 %) 안에서 되돌아오고, 0은 byte 0이며 정확히 0으로 풀린다. 다른 byte는 끈
+// view와 같다.
+TEST(GBufferEncoding_BakedIrradiance) {
+    const float exposures[] = {0.05f, 1.0f, 8.0f};
+    const float irradiances[] = {0.0f, 0.02f, 0.3f, 1.0f, 12.0f};
+    for (const float exposure : exposures) {
+        render::GBufferShaderSettings settings;
+        settings.bakedLighting = true;
+        settings.preExposure = exposure;
+        for (const float irradiance : irradiances) {
+            GBufferSurface surface = Lit(Vec3(0.0f, 0.0f, 1.0f));
+            surface.ambientOcclusion = 0.5f;
+            surface.indirectIrradiance = irradiance;
+            const GBufferTexels texels = EncodeGBuffer(surface, settings);
+            const GBufferSurface decoded = DecodeGBuffer(texels, settings);
+            CHECK(decoded.ambientOcclusion == 1.0f);
+            if (irradiance == 0.0f) {
+                CHECK(texels.c[3] == 0);
+                CHECK(decoded.indirectIrradiance == 0.0f);
+            } else {
+                // 어두운 쪽은 로그의 하한 2^-8까지 더한 값이 한 칸 안이다.
+                constexpr float HalfStep = 0.0222f;
+                constexpr float BlackPoint = 1.0f / 256.0f;
+                const float expected = irradiance * 0.5f;
+                CHECK(math::Abs(decoded.indirectIrradiance - expected) <=
+                      HalfStep * (expected + BlackPoint / exposure));
+            }
+
+            const GBufferTexels plain = EncodeGBuffer(surface, {});
+            CHECK(plain.c[3] == 128);
+            CHECK(plain.a == texels.a);
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                CHECK(plain.b[channel] == texels.b[channel]);
+                CHECK(plain.d[channel] == texels.d[channel]);
+                CHECK((channel == 3 || plain.c[channel] == texels.c[channel]));
+            }
+
+            // 끈 view의 해독은 간접 조도를 1로 낸다.
+            CHECK(DecodeGBuffer(plain, {}).indirectIrradiance == 1.0f);
+        }
+    }
+}
+
 // metallic·specular·roughness는 8 bit UNORM 반 단계 안이고, 범위 밖·NaN은 UNORM 변환처럼 자른다.
 TEST(GBufferEncoding_MaterialChannels) {
     const float values[] = {0.0f, 0.04f, 0.45f, 0.5f, 0.999f, 1.0f};
@@ -153,12 +198,22 @@ TEST(GBufferEncoding_ShadingModelAndUnlit) {
         const GBufferTexels texels = EncodeGBuffer(surface, {});
         CHECK(texels.b[3] == model);
         CHECK(DecodeGBuffer(texels, {}).shadingModel == model);
-        CHECK(!DecodeGBuffer(texels, {}).staticLighting);
-        // 라이트맵 화소 표지는 모델 칸을 바꾸지 않는다(30.6.7절 RS7e1).
-        surface.staticLighting = true;
-        const GBufferSurface lit = DecodeGBuffer(EncodeGBuffer(surface, {}), {});
-        CHECK(lit.shadingModel == model);
-        CHECK(lit.staticLighting);
+        CHECK(DecodeGBuffer(texels, {}).staticLightingMarks == 0);
+        // 정적 조명 표지는 모델 칸을 바꾸지 않고 서로 섞이지 않는다(30.6.7절 RS7e1·30.6.10절
+        // RS7e4c).
+        for (const uint32 marks :
+             {render::GBufferStaticLightingBit, render::GBufferBaseSkyDiffuseBit,
+              render::GBufferSingleSampleShadowBit, render::GBufferStaticLightingMarksMask}) {
+            surface.staticLightingMarks = marks;
+            const GBufferTexels marked = EncodeGBuffer(surface, {});
+            CHECK(marked.b[3] == (marks | model));
+            CHECK(DecodeGBuffer(marked, {}).shadingModel == model);
+            CHECK(DecodeGBuffer(marked, {}).staticLightingMarks == marks);
+        }
+
+        // 표지 칸 밖의 bit는 싣지 않는다.
+        surface.staticLightingMarks = ~render::GBufferStaticLightingMarksMask;
+        CHECK(EncodeGBuffer(surface, {}).b[3] == model);
     }
 
     GBufferSurface masked = Lit(Vec3(0.0f, 0.0f, 1.0f));
@@ -170,7 +225,7 @@ TEST(GBufferEncoding_ShadingModelAndUnlit) {
     unlit.shadingModel = static_cast<uint32>(ShadingModel::Unlit);
     unlit.metallic = 1.0f;
     unlit.ambientOcclusion = 0.5f;
-    unlit.staticLighting = true;
+    unlit.staticLightingMarks = render::GBufferStaticLightingMarksMask;
     const GBufferTexels texels = EncodeGBuffer(unlit, {});
     CHECK(texels.a == 0);
     for (uint32 channel = 0; channel < 4; ++channel) {

@@ -59,7 +59,7 @@ MeshClusterLimits PolyteClusterLimits() noexcept {
 Result<void> AppendPolyteClusters(const WorkMesh& work, const MeshClusterList& list,
                                   PolyteClusterSet& set, PolyteDagIssue& issue) noexcept {
     Allocator& allocator = work.positions.GetAllocator();
-    const usize stride = work.format.AttributeCount();
+    const usize stride = work.format.Stride();
     // 정점마다 마지막으로 쓴 cluster와 그 안의 번호다.
     Array<uint32> usedBy(allocator);
     Array<uint8> local(allocator);

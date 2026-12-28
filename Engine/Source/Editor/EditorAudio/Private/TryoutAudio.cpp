@@ -18,13 +18,12 @@ namespace rocks::editor {
 
 namespace {
 
-// 셸 설정의 게임 소리 켜짐이다. 설정 문맥이나 절이 없으면 기본값이다.
-bool GameSoundEnabled(const ShellExtensions& extensions) noexcept {
+// 셸의 Tryout 설정이다. 설정 문맥이나 절이 없으면 기본값이다.
+TryoutPlaySettings ReadPlaySettings(const ShellExtensions& extensions) noexcept {
     const config::ConfigContext* config = extensions.EngineContext().settings;
     const void* found =
         config != nullptr ? config->FindSettings(GeneratedType<TryoutPlaySettings>::Id()) : nullptr;
-    return found != nullptr ? static_cast<const TryoutPlaySettings*>(found)->enableGameSound
-                            : TryoutPlaySettings{}.enableGameSound;
+    return found != nullptr ? *static_cast<const TryoutPlaySettings*>(found) : TryoutPlaySettings{};
 }
 
 } // namespace
@@ -54,15 +53,40 @@ Result<void> TryoutAudio::Register(ShellExtensions& extensions, const ModuleLeas
 void TryoutAudio::Release() noexcept {
     token_.Reset();
     // Tryout 프레임 안에서 놓으면 ending이 오지 않는다.
-    audio_ = nullptr;
-    engine_ = nullptr;
+    for (Game& game : games_) {
+        game = {};
+    }
+
+    started_ = 0;
     extensions_ = nullptr;
+}
+
+AudioEngineSubsystem* TryoutAudio::AudioOf(const Engine& engine) const noexcept {
+    for (const Game& game : games_) {
+        if (game.engine == &engine) {
+            return game.audio;
+        }
+    }
+
+    return nullptr;
+}
+
+AudioEngineSubsystem* TryoutAudio::AnyAudio() const noexcept {
+    for (const Game& game : games_) {
+        if (game.audio != nullptr) {
+            return game.audio;
+        }
+    }
+
+    return nullptr;
 }
 
 void TryoutAudio::SetForeground(bool foreground) noexcept {
     foreground_ = foreground;
-    if (audio_ != nullptr) {
-        audio_->SetApplicationForeground(foreground);
+    for (const Game& game : games_) {
+        if (game.audio != nullptr) {
+            game.audio->SetApplicationForeground(foreground);
+        }
     }
 }
 
@@ -73,14 +97,18 @@ Result<void> TryoutAudio::SetVolume(float volume, bool muted) noexcept {
     }
 
     ShellTryoutHost* host = extensions_ != nullptr ? extensions_->Tryout() : nullptr;
-    if (audio_ == nullptr || host == nullptr) {
+    if (AnyAudio() == nullptr || host == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    AudioEngineSubsystem* audio = audio_;
-    const float applied = muted ? 0.0f : volume;
-    auto ran = host->RunInSession(Delegate<void(Engine&)>::CreateLambda(
-        [audio, applied](Engine&) noexcept { (void)audio->SetTransientMasterVolume(applied); }));
+    auto ran = host->RunInEverySession(
+        Delegate<void(Engine&)>::CreateLambda([this, volume, muted](Engine& engine) noexcept {
+            for (const Game& game : games_) {
+                if (game.engine == &engine) {
+                    ApplyVolume(game, volume, muted);
+                }
+            }
+        }));
     if (ran) {
         volume_ = volume;
         muted_ = muted;
@@ -89,33 +117,60 @@ Result<void> TryoutAudio::SetVolume(float volume, bool muted) noexcept {
     return ran;
 }
 
-void TryoutAudio::OnStarted(Engine& engine) noexcept {
-    audio_ = engine.GetSubsystem<AudioEngineSubsystem>();
-    if (audio_ == nullptr) {
-        // 만들지 못한 까닭은 Engine이 기록했다.
+void TryoutAudio::ApplyVolume(const Game& game, float volume, bool muted) const noexcept {
+    if (game.audio == nullptr) {
         return;
     }
 
-    engine_ = &engine;
-    ++sessionSerial_;
+    const bool silent = muted || (solo_ && &game != &games_[0]);
+    // SetVolume이 범위를 확인했다. 0은 늘 받는 값이다.
+    (void)game.audio->SetTransientMasterVolume(silent ? 0.0f : volume);
+}
 
-    audio_->SetApplicationForeground(foreground_);
-    volume_ = 1.0f;
-    muted_ = !GameSoundEnabled(*extensions_);
-    if (muted_) {
-        // 0은 늘 받는 값이다.
-        (void)audio_->SetTransientMasterVolume(0.0f);
-        Log::Info(LogEditorAudio, "Tryout runs without game sound (Enable Game Sound is off)");
+void TryoutAudio::OnStarted(Engine& engine) noexcept {
+    if (started_ == TryoutMaxPlayers) {
+        // 셸이 그보다 많이 시작하지 않는다.
+        return;
     }
 
-    if (started_.IsBound()) {
-        started_.Execute(*audio_);
+    if (started_ == 0) {
+        const TryoutPlaySettings settings = ReadPlaySettings(*extensions_);
+        ++sessionSerial_;
+        volume_ = 1.0f;
+        muted_ = !settings.enableGameSound;
+        solo_ = settings.soloAudioInFirstPlayer;
+        if (muted_) {
+            Log::Info(LogEditorAudio, "Tryout runs without game sound (Enable Game Sound is off)");
+        }
+    }
+
+    // 만들지 못한 게임도 자리를 갖는다. 까닭은 Engine이 기록했다.
+    Game& game = games_[started_++];
+    game = {.engine = &engine, .audio = engine.GetSubsystem<AudioEngineSubsystem>()};
+    if (game.audio == nullptr) {
+        return;
+    }
+
+    game.audio->SetApplicationForeground(foreground_);
+    ApplyVolume(game, volume_, muted_);
+    if (startHandler_.IsBound()) {
+        startHandler_.Execute(*game.audio);
     }
 }
 
-void TryoutAudio::OnEnding(Engine&) noexcept {
-    audio_ = nullptr;
-    engine_ = nullptr;
+void TryoutAudio::OnEnding(Engine& engine) noexcept {
+    bool running = false;
+    for (Game& game : games_) {
+        if (game.engine == &engine) {
+            game = {};
+        }
+
+        running = running || game.engine != nullptr;
+    }
+
+    if (!running) {
+        started_ = 0;
+    }
 }
 
 } // namespace rocks::editor

@@ -14,6 +14,7 @@
 #include "/Engine/Generated/RendererShaders/ExposureIlluminanceConstants.rsh"
 #include "/Engine/Shared/SubsurfaceProfileLayout.h"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Deferred/GBufferViewOcclusion.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
 #include "/Engine/Private/PostProcess/ExposureIlluminanceCommon.rsh"
 #define PREINTEGRATED_GF_TABLE preintegratedGf
@@ -27,8 +28,9 @@ float4 ExposureIlluminanceCustomData(uint shadingModel, int2 pixel) {
     [branch] if (ShadingModelUsesCustomData(shadingModel)) {
         uint width = 0u;
         uint height = 0u;
-        gbufferD.GetDimensions(width, height);
-        customData = gbufferD.Load(int3(min(pixel, int2(width, height) - int2(1, 1)), 0));
+        uint layers = 0u;
+        gbufferD.GetDimensions(width, height, layers);
+        customData = gbufferD.Load(int4(min(pixel, int2(width, height) - int2(1, 1)), GBufferCustomDataLayer, 0));
     }
 
     return customData;
@@ -91,7 +93,8 @@ void ExposureIlluminanceCompute(uint3 id : SV_DispatchThreadID) {
         const uint storedModel = DecodeGBufferShadingModel(encodedB.w);
         [branch] if (depth > 0.0 && storedModel != ShadingModelUnlit) {
             const GBufferData gbuffer = DecodeGBuffer(gbufferA.Load(pixel), encodedB, gbufferC.Load(pixel),
-                                                      ExposureIlluminanceCustomData(storedModel, pixel.xy));
+                                                      ExposureIlluminanceCustomData(storedModel, pixel.xy),
+                                                      ViewGBufferOcclusion());
             ShadingParameters shading = MakeShadingParameters(GBufferSurfaceAttributes(gbuffer));
             if (ShadingModelUsesSubsurfaceProfile(gbuffer.shadingModel) &&
                 (viewFlags & SubsurfaceViewScattering) != 0u) {

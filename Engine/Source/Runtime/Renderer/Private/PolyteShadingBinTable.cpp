@@ -6,13 +6,22 @@ namespace rocks::render {
 
 static_assert(PolyteShadingBinCapacity == polyte_layout::PolyteShadingBinLimit - 1u);
 
+namespace polyte_shading_bin_table_file {
+
+uint64 WordOf(SlotHandle slot) noexcept {
+    return static_cast<uint64>(slot.generation) << 32 | static_cast<uint64>(slot.index);
+}
+
+} // namespace polyte_shading_bin_table_file
+
+using namespace polyte_shading_bin_table_file;
+
 uint64 PolyteShadingKeyHash::operator()(const PolyteShadingKey& key) const noexcept {
-    const uint64 slot = static_cast<uint64>(key.material.slot.generation) << 32 |
-                        static_cast<uint64>(key.material.slot.index);
     const uint64 state = (key.state.receivesDecals ? 1u : 0u) |
                          (key.state.castContactShadow ? 2u : 0u) |
                          (key.state.alphaHoldout ? 4u : 0u) | (key.state.selfShadowOnly ? 8u : 0u);
-    return HashCombine(MixHash(slot), state);
+    return HashCombine(HashCombine(MixHash(WordOf(key.material.slot)), state),
+                       MixHash(WordOf(key.lightmapAtlas.slot)));
 }
 
 PolyteShadingBinTable::PolyteShadingBinTable(Allocator& allocator, uint32 capacity) noexcept

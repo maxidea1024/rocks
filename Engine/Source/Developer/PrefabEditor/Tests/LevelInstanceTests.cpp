@@ -7,6 +7,7 @@
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
 #include <LevelAssets/LevelInstanceActor.generated.h>
 #include <LevelAssets/LevelInstanceActor.h>
 #include <LevelAssets/LevelInstanceSubsystem.h>
@@ -905,6 +906,63 @@ TEST(LevelInstance_NestedUnloadsWithOuter) {
     }));
     CHECK(game.State(nested.outerActor) == LevelInstanceState::None);
     CHECK(game.State(nested.innerActor) == LevelInstanceState::None);
+}
+
+// 안쪽 인스턴스까지 읽어야 World::IsLoadSettled가 참이다. 읽지 못한 것과 내려간 것은 기다리지
+// 않는다.
+TEST(LevelInstance_LoadSettlesAfterTheInnermost) {
+    PlacementScene scene("level-instance-settled");
+    REQUIRE(scene.ready);
+    InstanceScene game(scene);
+    REQUIRE(game.Prepare());
+    REQUIRE(game.StartWorld(40));
+    const auto waitsFor = [&](StringView expected) noexcept {
+        StringBuilder<128> text(scene.env.allocator);
+        CHECK(game.world->DescribeUnsettledLoads(text));
+        CHECK(text.IsEmpty() == game.world->IsLoadSettled());
+        return text.View() == expected;
+    };
+    CHECK(waitsFor(""));
+    const ObjectHandle outer = game.SpawnInstance(OuterId, At(0.0, RuntimeY, 0.0));
+    const ObjectHandle missing = game.SpawnInstance(UncookedId, At(0.0, 0.0, 0.0));
+    REQUIRE((!outer.IsNull() && !missing.IsNull()));
+    CHECK(waitsFor("2 level instances"));
+    REQUIRE(game.StepUntil([&]() noexcept { return game.world->IsLoadSettled(); }));
+    CHECK(waitsFor(""));
+    CHECK(game.State(outer) == LevelInstanceState::Loaded);
+    CHECK(game.State(missing) == LevelInstanceState::Failed);
+    const ObjectHandle inner =
+        game.FirstActor<LevelInstanceActor>(game.instances->GetLoadedLevel(outer));
+    REQUIRE(!inner.IsNull());
+    CHECK(game.State(inner) == LevelInstanceState::Loaded);
+
+    const ObjectHandle innerLevel = game.instances->GetLoadedLevel(inner);
+    REQUIRE(game.world->RequestLevelReload(innerLevel));
+    CHECK(waitsFor("1 level instance"));
+    REQUIRE(!game.StepUntilReplaced(inner, innerLevel).IsNull());
+    CHECK(waitsFor(""));
+
+    REQUIRE(game.world->DestroyActor(outer));
+    REQUIRE(game.StepUntil([&]() noexcept {
+        return game.State(outer) == LevelInstanceState::None &&
+               game.State(inner) == LevelInstanceState::None && game.world->IsLoadSettled();
+    }));
+}
+
+// 서버가 아직 레벨을 정하지 않은 인스턴스는 읽을 것이 없다. 정하면 기다린다.
+TEST(LevelInstance_ReceivedInstancesSettleWithoutASource) {
+    PlacementScene scene("level-instance-settled-received");
+    REQUIRE(scene.ready);
+    InstanceScene game(scene);
+    REQUIRE(game.Prepare());
+    REQUIRE(game.StartWorld(41, true, WorldKind::Game, false));
+    const ObjectHandle actor = game.SpawnReceived(At(0.0, 0.0, 0.0));
+    REQUIRE((!actor.IsNull() && game.Steps(2)));
+    CHECK(game.world->IsLoadSettled());
+    REQUIRE(game.ReceiveSource(actor, {ServerGuid, FixedId(InnerId), Transform{}}));
+    CHECK(!game.world->IsLoadSettled());
+    REQUIRE(!game.StepUntilReplaced(actor, ObjectHandle{}).IsNull());
+    CHECK(game.world->IsLoadSettled());
 }
 
 // Game·Tryout이 아닌 World(편집·Preview)에는 Subsystem이 없고 Actor는 조용히 건너뛴다(Error 없음 —

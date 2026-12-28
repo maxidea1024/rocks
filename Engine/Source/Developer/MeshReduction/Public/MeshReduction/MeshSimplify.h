@@ -32,7 +32,8 @@ enum class MeshSimplifyMode : uint8 {
 struct MeshSimplifyInput {
     // 정점 위치(cm)다. 축소는 남은 정점을 가장 알맞은 자리로 옮긴다.
     Span<Vec3> positions;
-    // 정점마다 attributeWeights.Size()개의 값이다(정점 0의 모든 값, 정점 1의 모든 값, …). 남은
+    // 정점마다 attributeWeights.Size()개의 값이다(정점 0의 모든 값, 정점 1의 모든 값, …). 값이
+    // attributeStride개마다 놓였으면 그 뒤의 것은 보지도 바꾸지도 않는다. 남은
     // 정점의 값도 새로 구한다. 가중치가 0인 값은 바뀌지 않는다. 단위 벡터는 길이가 달라질 수 있으니
     // 호출자가 다시 정규화한다.
     Span<float> attributes;
@@ -40,6 +41,9 @@ struct MeshSimplifyInput {
     // 것과 같게 볼지다. 예: 가중치가 1이고 크기가 20 cm인 부분의 법선이 0.1만큼 틀리면 2 cm
     // 틀린 것이다. 그래서 메시 크기를 바꿔도 가중치는 그대로 쓴다. 음수일 수 없다.
     Span<const float> attributeWeights;
+    // 정점과 다음 정점 사이의 float 수다. 0이면 attributeWeights.Size()다. 축소와 관계없는 값(본의
+    // 영향 따위)을 정점마다 함께 둘 때 쓴다: 남은 정점은 자기 것을 그대로 가진다.
+    uint32 attributeStride = 0;
     // 정점마다의 표시다. 비어 있으면 모두 0이다. 위치가 같은 정점은 하나만 잠가도 함께 잠긴다.
     Span<const uint8> vertexFlags;
     // 삼각형 목록이다. 앞에서부터 줄인 결과를 쓴다. 정점은 지우지 않으므로 쓰이지 않는 정점이

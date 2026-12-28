@@ -14,9 +14,11 @@
 #include <Plume/PlumeSimulationHostSettings.h>
 #include <Plume/PlumeSystemSimSettings.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Debug/LineBatchSubsystem.h>
 #include <World/SceneComponent.h>
 
 #include "EnginePlumeLog.h"
+#include "PlumeDebugLineSource.h"
 #include "PlumeOwnerVelocity.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PlumeWorldSubsystem)
@@ -82,6 +84,12 @@ WorldSubsystemType PlumeWorldSubsystem::Type() noexcept {
 
 Result<void> PlumeWorldSubsystem::Initialize(World& world) noexcept {
     world_ = &world;
+    auto debugLines = UniquePtr<PlumeDebugLineSource>::TryMake(allocator_, allocator_);
+    if (!debugLines) {
+        return Result<void>::Failure(debugLines.Error());
+    }
+
+    debugLines_ = Move(debugLines.Value());
     PlumeSimulationHostSettings settings;
     settings.seed = PlumeWorldHostSeed;
     auto host = UniquePtr<PlumeSimulationHost>::TryMake(allocator_, settings);
@@ -156,6 +164,17 @@ void PlumeWorldSubsystem::Cleanup(World& world) noexcept {
     if (!delivering_) {
         ReleaseHost();
     }
+
+    // 디버그 선 공급자를 뗀다(09.19-Pu8g2DebugDrawPort.ko.md 9.19.8절). 편집 World의
+    // Deinitialize에서 LineBatch가 먼저 정리됐으면 GetSubsystem이 null이고 공급자 목록도 함께
+    // 없어졌다.
+    if (debugLines_) {
+        debugLines_->Detach(world.GetSubsystem<LineBatchSubsystem>());
+    }
+}
+
+PlumeDebugLineSource* PlumeWorldSubsystem::DebugLines() const noexcept {
+    return debugLines_.Get();
 }
 
 void PlumeWorldSubsystem::ReleaseHost(usize taken) noexcept {

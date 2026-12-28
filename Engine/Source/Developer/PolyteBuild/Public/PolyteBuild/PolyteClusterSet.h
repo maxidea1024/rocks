@@ -62,9 +62,9 @@ struct PolyteClusterSet {
         return positions.View().Slice(cluster.firstVertex, cluster.vertexCount);
     }
 
-    // 정점마다 format.AttributeCount()개다.
+    // 정점마다 format.Stride()개다.
     Span<const float> Attributes(const PolyteCluster& cluster) const noexcept {
-        const usize stride = format.AttributeCount();
+        const usize stride = format.Stride();
         return attributes.View().Slice(cluster.firstVertex * stride, cluster.vertexCount * stride);
     }
 

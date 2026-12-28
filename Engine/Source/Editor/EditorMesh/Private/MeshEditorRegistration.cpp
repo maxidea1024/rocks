@@ -6,6 +6,7 @@
 
 #include "EditorMeshLog.h"
 #include "MeshEditorCommands.h"
+#include "SkeletalMeshLodSettingsKind.h"
 #include "Sockets/MeshSocketTools.h"
 
 #include <EditorFramework/Shell/AssetCategory.h>
@@ -107,8 +108,8 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    // 명령 셋 → 툴바 → 종류·편집기(정적) → 종류·편집기(스킨) → 썸네일 순서다. 하나라도 실패하면
-    // 올린 것을 모두 놓는다(6.5절 3).
+    // 명령 셋 → 툴바 → 종류·편집기(정적) → 종류·편집기(스킨) → LOD 설정 종류 → 썸네일 순서다.
+    // 하나라도 실패하면 올린 것을 모두 놓는다(6.5절 3).
     Result<void> ready = RegisterCommands(shell, lease);
     if (ready) {
         // 툴바는 host가 창을 열 때 등록한다(등록 전 이름에도 더한다 — RocksStrata 25장 STD74).
@@ -127,6 +128,16 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
     if (ready) {
         ready =
             RegisterKind(shell, MeshEditorKind::Skeletal, lease, skeletalKind_, skeletalEditor_);
+    }
+
+    if (ready) {
+        auto kind = RegisterSkeletalMeshLodSettingsKind(allocator_, shell.extensions, shell.kinds,
+                                                        shell.notifications, lease);
+        if (kind) {
+            lodSettingsKind_ = Move(kind.Value());
+        } else {
+            ready = Result<void>::Failure(kind.Error());
+        }
     }
 
     if (ready) {
@@ -165,6 +176,7 @@ void MeshEditorRegistration::ReleaseTokens() noexcept {
     skeletalEditor_.Reset();
     staticKind_.Reset();
     skeletalKind_.Reset();
+    lodSettingsKind_.Reset();
     menuOwner_.Reset();
     staticCommandsToken_.Reset();
     skeletalCommandsToken_.Reset();

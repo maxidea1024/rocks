@@ -744,6 +744,10 @@
       "source": "Nav Agent Settings",
       "context": "rocks::NavAgentSettings DisplayName"
     },
+    "be19af8c-4eb0-566d-411e-f3893ac9a768": {
+      "source": "Mask Fill Collision Underneath",
+      "context": "rocks::NavModifierVolume::maskFillCollisionUnderneath DisplayName"
+    },
     "beaad02f-c3a7-ca61-7eb8-5a37a5e37eab": {
       "source": "Corner Offset",
       "context": "rocks::NavTestActor::cornerOffset DisplayName"
@@ -791,6 +795,10 @@
     "c9bf823d-d404-91cf-5c21-08c302879efd": {
       "source": "Name",
       "context": "rocks::NavAreaDefinition::name DisplayName"
+    },
+    "ca412565-4ccf-b1a7-e350-e9e8956c55be": {
+      "source": "Ignore Fill Collision Underneath For Navigation in the 2D space of the volume box.",
+      "context": "rocks::NavModifierVolume::maskFillCollisionUnderneath Help"
     },
     "cb280dd9-b5cb-cece-e99c-c98c0d3537b8": {
       "source": "Separation Dir Clamp",

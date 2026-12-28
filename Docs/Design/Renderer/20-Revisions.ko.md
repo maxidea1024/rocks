@@ -4,6 +4,16 @@
 
 ## 20. 개정 이력
 
+- 개정 820(2026-12-28): Radia 지형 카드의 최소 크기는 여유(`terrain_margin`)만큼 넓히기 전의 상자로 잰다(37.5s절 4). 전에는 넓힌 상자로 재서 `mesh_cards.min_size`보다 작은 지형도 카드를 받았다.
+- 개정 818(2026-12-28): 뒷면 그리기를 인스턴스 플래그에서 `RenderInstanceDesc::drawBackFaces`로 옮겼다(53.3절). 플래그의 비트 27이 지형의 `RenderInstancePolyteOnly`와 겹쳐, 뒷면을 그리는 메시가 Polyte로만 그리는 인스턴스로 읽혔다. 바꾸면 인스턴스를 다시 추가한다.
+- 개정 817(2026-12-27): 인스턴스 플래그 `RenderInstanceDrawBackFaces`를 더했다. 켜진 인스턴스는 모든 pass에서 뒷면도 그린다(53.3절).
+- 개정 816(2026-12-28): 스킨 Polyte와 변위(개정 797·815)를 인스턴스 묶음·스플라인 메시와 합쳤다. 스플라인 메시의 Polyte 정점은 나누기와 변위에서도 휘고, 변위의 방향은 휜 법선이다(56.10.4절). 항목은 13 float4라 기본 용량의 버퍼도 그만큼 커진다(22.7절).
+- 개정 815(2026-12-28): 이름 붙은 버퍼 자리의 상한(`MaxPipelineNamedSlots`, `MaxDrawBufferViews`)을 16에서 24로 올린다(45.2.10절). skin 레코드의 자리 + 1은 GPU Scene 항목 9번의 w에서 12번의 y로 옮긴다(21.7절).
+- 개정 814(2026-12-28): 정적 조명 묶음(RS7e2b–e6, IG7g의 보기 모드)을 지형의 인스턴스 묶음·스플라인 메시와 합쳤다. 굽지 않은 물체의 채널·해상도·texel 상태는 라이트맵 행처럼 인스턴스의 다음 행에 두고 표시 `GpuSceneInstanceFlagUnbuiltLightmap`(256)으로 안다(30.6.3절). 항목 9번 w는 묶음과 스플라인의 연결만 담는다. 스플라인 메시도 라이트맵·볼륨 정책의 셰이더, Polyte의 라이트맵, 두 보기 모드를 정적 메시와 같이 쓴다(30.8절). 한 점 그림자 표시는 인스턴스 묶음도 받는다. GPU 행의 수는 장치 버퍼의 행에서 하나를 뺀 것까지다(끝 행이 볼륨 라이트맵 행이다). texel 상태 버퍼의 머티리얼 자리는 15로 옮겼다(13·14는 묶음의 버퍼다). 그 버퍼는 raw 대신 typed 버퍼이고 장치의 원소 한도를 따른다(42.5g절 — OpenGL ES의 PS는 raw 버퍼를 읽지 못한다).
+- 개정 813(2026-12-27): RS7e2b–e6을 레이 트레이싱, 다층 표면 LS3–LS7, 지형 그리기와 합쳤다. 그리기는 고른 정책을 `MaterialPassShaderChoice`로, 정적 조명 텍스처를 `MaterialDrawOverrides::staticLighting`으로 넘긴다(30.6.4절). 광선 추적 그림자는 구운 mask와 합쳐지고, 그림자가 mask뿐인 광원은 광선을 쏘지 않는다(30.6.6절, RayScene 7장). 지형 base pass가 볼륨 라이트맵을 읽는다(30.7.7절). 다층 Forward+가 볼륨 라이트맵과 정적 그림자를 받는다(30.7.6절). View 표시 `VIEW_FLAG_BAKED_LIGHTING`은 bit 12로 옮겼다.
+- 개정 812(2026-12-26): Polyte 메시의 라이트맵 설계(30.8절 RS7e6, 결정 RL25–RL27). 셰이딩 bin의 키에 atlas를 더하고, 라이트맵 UV와 그 기울기를 page에서 되찾은 삼각형에서 구한다. 라이트맵을 가진 물체를 대체 메시로 그리던 조건을 없앤다.
+- 개정 811(2026-12-26): 볼륨 라이트맵 정책을 Polyte와 입자(sprite, ribbon, mesh)의 정점 입력에도 컴파일한다(30.7.13절 RS7e5f, 결정 RL24). 전에는 볼륨이 켜진 장면에서 이 표면들이 구운 간접광을 받지 못했다.
+- 개정 810(2026-12-26): RS7e2b–e5와 라이트맵 보기 모드를 Polyte·Radia와 합쳤다. 라이트맵이 없는 물체의 채널·해상도·texel 상태를 GPU Scene 항목 9번 w의 음수로, atlas 번호를 라이트맵 행 float4 7의 y로 옮겼다(앞의 셋은 개정 814에서 다음 행으로 옮겼다). 정적 조명 view 표시는 bit 10, 한 점 그림자 물체 표시는 GPU Scene 비트 7, 인스턴스 표시 셋은 bit 28–30이다(지형 브랜치가 비트 6과 bit 21–27을 쓴다). Radia view도 구운 안개 조명을 쓰지 않고, Polyte의 base pass는 정적 그림자 대상이 붙은 view에서 그 대상을 쓰지 않는다.
 - 개정 908(2026-12-28): 장면 IG의 voxel run이 `VoxelRowMoveThreshold`보다 크게 움직이게 고쳤다. 개정 906 뒤로 낱개 메시만 문턱을 따라 옛 voxel을 유지해, 묶음과 낱개의 대조가 프레임 3–5에서 실패했다. 묶음 안의 인스턴스에 문턱을 두지 않는 까닭을 55.5절에 적었다.
 - 개정 906(2026-12-27): 인스턴스 묶음의 voxel화(55.5절 RSI3a)를 두 층 clipmap과 삼각형 묶음 고르기(36.7절)에 합쳤다. 낱개 행은 `VoxelRowTracker`가, 인스턴스 묶음은 `VoxelGroupTracker`(전의 `VoxelMeshTracker`)가 맡는다. 묶음도 움직임 문턱, 머티리얼 값의 간격, 빠른 행 빼기(36.8절)를 따른다. `RenderInstancePolyteOnly`와 `RenderInstanceNoDistanceField`인 행은 낱개와 묶음 모두 넣지 않는다. 프레임 생성 장은 55장에서 57장으로 옮겼다.
 - 개정 905(2026-12-26): self-test의 화면 비교(engine host: world screen)가 Vulkan 장치 손실을 [NOT RUN]으로 감추던 것을 고쳤다. 자식 로그에 장치를 만든 줄이 있으면 그 뒤의 실패는 [FAIL]이고 자식 로그를 함께 찍는다. 장치를 만들지 못했을 때만 [NOT RUN]이다.
@@ -14,6 +24,15 @@
 - 개정 900(2026-12-27): 지형 세션이 장면 IG와 SM을 장치에서 처음 돌려 찾은 것을 고쳤다. 인스턴스 묶음도 직교 view에서 그리기 거리로 자른다(55.5절 — 낱개 메시와 UE의 규칙이다. 묶음만 자르지 않아 같은 메시의 직교 화면이 달랐다). 카드 capture의 정점 셰이더는 거리 판정을 부르지 않는다. 휘어 쓰는 Polyte 메시의 `maxEdgeLengthFactor`를 적었다(56.10.6절). 그림자 캐시 대조의 허용을 텍셀의 기울기로 정했다(55.8절). 번호 900–919는 지형 세션 몫이다.
 - 개정 809(2026-12-28): 프레임 생성(57장)의 FidelityFX v1.1.4를 새 라이브러리 폴더 `FidelityFXFrameGeneration`에 들이는 것으로 고쳤다. 전에 적은 `FidelityFX/` 안에는 manifest와 정책 규칙 때문에 둘 수 없다. 반입 파일 28개, 패치 넷, optical flow의 고정 옵션을 정했고, 공용 헤더의 MIT 고지 확인을 마쳤다.
 - 개정 808(2026-12-28): 화면 공간 반사의 노이즈 주기를 8프레임에서 32프레임으로 늘렸다(34.2절). UE와 같은 8에서는 카메라가 멈춰도 바닥의 반사에 그물무늬가 굳어 남았다.
+- 개정 797(2026-12-27): skin 레코드의 헤더를 버퍼 앞에 모으고 행마다 고정된 자리를 준다(38.5a절). GPU Scene 항목 9번의 w는 스킨 메시에서 그 자리 + 1이다(21.7절). Polyte의 스킨 메시가 쓴다(Docs/Design/Polyte 8장, PY11c).
+- 개정 796(2026-12-27): custom depth를 켠 지형을 custom depth pass에 그린다(37.5s절 6, RD2d4). `TerrainRenderDesc`에 `customDepthStencilMask`를 더한다. 셰이더는 그대로라 다시 쿠킹하지 않는다.
+- 개정 795(2026-12-27): 가까운 Radia 추적, surface cache의 directional 그림자, 시각화가 지형 카드의 깊이를 따라간다(37.5s절 5, RD2d3). 설정은 `render.radia.trace.terrain_steps`, `render.radia.trace.terrain_bias`, `render.radia.direct_lighting.terrain_shadow_bias`다. RDD165의 규칙을 UE와 같게 고쳤다.
+- 개정 794(2026-12-27): 지형 component마다 위에서 내려다보는 Radia 카드 한 장을 둔다(37.5s절 4, RD2d2). 카드 캡처 셰이더를 지형 정점 입력으로도 컴파일하므로 지형에 쓰는 머티리얼과 엔진 기본 머티리얼을 다시 쿠킹한다. 설정은 `render.radia.surface_cache.terrain_margin`이다.
+- 개정 793(2026-12-27): RD2d 설계([37.5s절](37-RadiaDesign/37.05s-RD2d-Terrain.ko.md)). 지형을 전역 거리장에 합치고, component마다 위에서 내려다보는 Radia 카드를 두고, 가까운 추적과 directional 그림자가 카드의 깊이를 따라간다. `TerrainRenderDesc`에 `affectDistanceFieldLighting`과 구멍 텍스처·channel을 더한다. 지형의 custom depth도 그린다.
+- 개정 792(2026-12-27): 경로 추적하는 view가 alpha holdout을 한다(46장, RayScene 13.12절 PT6). 인스턴스, 지형, `AlphaHoldout` 머티리얼, 안개, 대기, 구름, 이질 볼륨이 카메라에서 곧게 온 경로에 빛을 내지 않고 가린 만큼 장면 알파에 구멍을 남긴다. 잡음 제거의 색 안내에 볼륨의 색도 담는다(13.13절).
+- 개정 791(2026-12-27): 경로 추적이 볼륨을 지나는 광선 위에서 국소 광원에 가까운 자리를 따로 고른다(RayScene 13.10절 PT5d). CS `PathTracingSegmentLightsCompute`와 CVar `render.path_tracing.volume_light_sampling`이 는다. 볼륨 조명 방식의 반투명(52장)은 경로 추적에서도 두 쪽의 빛을 받는 lobe 하나로 비춘다(13.11절).
+- 개정 790(2026-12-27): 경로 추적이 볼륨 구름을 경로 안에서 적분한다(RayScene 13.9절 PT5c). 그 view의 Raster는 구름과 구름 그림자 맵을 그리지 않는다. 머티리얼 셰이더 `PathTracingCloudMapCompute`·`PathTracingCloudWalkCompute`·`PathTracingCloudShadowCompute`와 CVar 다섯이 는다. 구름 머티리얼을 부르는 코드를 `Fog/VolumetricCloudMaterialSupply.rsh`로 옮겨 같이 쓴다.
+- 개정 789(2026-12-27): 경로 추적이 이질 볼륨을 경로 안에서 적분한다(RayScene 13.8절 PT5b). 경로 추적 view의 Raster는 이질 볼륨과 그 그림자를 그리지 않고, voxel 격자(47.5f절)를 그 view의 것으로 따로 만든다. 격자를 만드는 함수가 격자와 jitter의 프레임을 받는다. CVar `render.path_tracing.heterogeneous_voxel_size`가 는다.
 - 개정 787(2026-12-27): RayScene 개정 29. OpenGL ES가 만들지 못하는 형식의 빈 그림자 마스크 때문에 직접광을 그리는 모든 view가 실패하던 결함을 고친다.
 - 개정 786(2026-12-27): RayScene 개정 28(후보 삼각형의 앞뒤). 장면 LS의 기대값: 법선 decal을 광원 반대쪽으로 기울이고, Forward+ 금속은 환경 BRDF 근사식(30.2절)의 차이를 허용한다.
 - 개정 785(2026-12-27): 경로 추적이 volumetric fog를 켠 height fog와 참조 대기를 경로 안에서 적분한다. 그때 그 view는 height fog, 볼륨 안개, 하늘 pass를 그리지 않는다. 후처리 `pathTracingEnableReferenceAtmosphere`와 CVar 다섯이 는다(RayScene 13장 PT5a).

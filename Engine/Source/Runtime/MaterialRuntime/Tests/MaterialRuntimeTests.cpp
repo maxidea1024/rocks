@@ -563,6 +563,8 @@ TEST(MaterialRuntime_RenderStateAndTextureReference) {
     traits.shadingModels = 0x3;
     traits.usesOpacityMask = true;
     traits.usesPdo = true;
+    traits.castsShadow = false;
+    traits.castsRayTracedShadow = false;
     traits.engineDefaultMaterial = true;
     MaterialArtifact artifact(allocator);
     REQUIRE(WriteMaterialShaderTraits(traits, artifact.traits));
@@ -580,6 +582,7 @@ TEST(MaterialRuntime_RenderStateAndTextureReference) {
     REQUIRE(MakeMaterialRenderState(artifact, state));
     CHECK(state.blendMode == BlendMode::Masked && state.twoSided && state.shadingModels == 0x3);
     CHECK(state.usesOpacityMask && state.usesPdo && !state.usesWpo && state.engineDefaultMaterial);
+    CHECK(!state.castsShadow && !state.castsRayTracedShadow);
     CHECK(state.floatVectors == 2 && state.textureSlots == 2);
 
     Array<MaterialParameterInfo> parameters(allocator);

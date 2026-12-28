@@ -246,7 +246,14 @@ public:
     // 창 단위 명령 목록을 더한다(Docs/Design/UiToolkit 9.1절 UW7c R4). 초점 경로·전역 목록이
     // 처리하지 않은 키를 본다 — 메뉴 막대 가속키처럼 그 창에만 있는 명령이다. 같은 목록을 다시
     // 더하면 AlreadyExists다. 목록 소유자가 사라지기 전에 RemoveWindowCommands로 뗀다.
-    Result<void> AddWindowCommands(const SharedPtr<CommandList>& commands) noexcept;
+    //
+    // scope를 주면 그 요소가 창에 보이는 동안만 키를 받는다(보이지 않는 탭 안이거나 숨었거나
+    // 사라졌으면 받지 않는다 — Docs/Design/RocksStrata 43장 STD394). 요소를 쥐지 않는다.
+    //
+    // 사용 예(레벨 탭이 앞에 있을 때만 Ctrl+S가 레벨을 저장한다):
+    //   (void)app.AddWindowCommands(levelCommands, levelContent);
+    Result<void> AddWindowCommands(const SharedPtr<CommandList>& commands,
+                                   const SharedPtr<Element>& scope = {}) noexcept;
     void RemoveWindowCommands(const CommandList& commands) noexcept;
     // 마지막으로 키를 보냈거나 포인터를 누른 사용자다(처음엔 0 — UE
     // FSlateApplication::GetUserIndexForKeyboard). 명령 동작(CommandAction)은 사용자 인자를 받지
@@ -1183,7 +1190,13 @@ private:
     // 배치 뒤·그리기 전에 대상 geometry가 앞 그리기와 다르면 층을 다시 그린다.
     void RepaintMovedDebugHighlight() noexcept;
     SharedPtr<CommandList> globalCommands_;
-    Array<SharedPtr<CommandList>> windowCommands_;
+    struct WindowCommands {
+        SharedPtr<CommandList> list;
+        WeakPtr<Element> scope;
+        // scope를 받은 목록이다(요소가 사라진 뒤에도 창 전체 목록이 되지 않게 한다).
+        bool scoped = false;
+    };
+    Array<WindowCommands> windowCommands_;
     Array<UserNavigation> navigationConfigs_;
     String appStyleName_;
     Result<KeyChord> UpdateChord(uint32 userId, const input::InputEvent& event) noexcept;

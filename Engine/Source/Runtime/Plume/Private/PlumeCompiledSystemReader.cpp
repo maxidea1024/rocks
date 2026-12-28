@@ -6,7 +6,9 @@
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
+#include <Plume/PlumeCompileTagLookup.h>
 #include <Plume/PlumeCompiledPortSourceData.h>
+#include <Plume/PlumeCompiledTagData.h>
 #include <Plume/PlumeControlColumns.h>
 #include <Plume/PlumeEmitterNameRules.h>
 #include <Plume/PlumeEngineConstants.h>
@@ -59,7 +61,7 @@ constexpr usize CompiledReadPortSuffixMinimum = 2;
 constexpr const char* CompiledReadSectionNames[PlumeCompiledSectionCount] = {
     "SystemScripts", "EmitterScripts", "ParticleLayouts",  "SystemLayout", "ParameterLayouts",
     "PortBindings",  "LiveConstants",  "RendererBindings", "Stats",        "EventGenerators",
-    "EventHandlers", "EmitterOrder",   "StaticVariables",  "PortSources"};
+    "EventHandlers", "EmitterOrder",   "StaticVariables",  "PortSources",  "CompileTags"};
 
 Result<void> CompiledReadCorrupt(PlumeCompiledSection section, const char* cause) noexcept {
     Log::Error(LogPlume, "Compiled Plume system data is corrupt in {Section}: {Cause}",
@@ -1655,7 +1657,11 @@ Result<bool> CompiledReadExternal(CompiledReadCursor& cursor,
         return Result<bool>::Success(cursor.Fail("an external function version does not match"));
     }
 
-    if (specifierCount != described->specifiers.Size()) {
+    // 태그 생성 함수는 서명 specifier 뒤에 컴파일러가 더한 CompilerTagKey 하나가 있다(9.19.3절 4).
+    const usize signatureCount = described->specifiers.Size();
+    const bool generator =
+        HasPlumePortFunctionFlag(described->flags, PlumePortFunctionFlags::CompileTagGenerator);
+    if (specifierCount != signatureCount + (generator ? 1u : 0u)) {
         return Result<bool>::Success(
             cursor.Fail("external specifiers do not match the function signature"));
     }
@@ -1671,9 +1677,15 @@ Result<bool> CompiledReadExternal(CompiledReadCursor& cursor,
             return Result<bool>::Success(false);
         }
 
-        if (key != described->specifiers[index].key) {
+        const StringView expected = index < signatureCount ? described->specifiers[index].key
+                                                           : PlumeCompilerTagKeySpecifier;
+        if (key != expected) {
             return Result<bool>::Success(
                 cursor.Fail("external specifier keys are not in signature order"));
+        }
+
+        if (index >= signatureCount && value.IsEmpty()) {
+            return Result<bool>::Success(cursor.Fail("a compiler tag key is empty"));
         }
 
         PlumeCompiledSpecifierData pair(detail::PlumeAllocator());
@@ -1931,6 +1943,115 @@ bool CompiledReadPortElementSource(CompiledReadCursor& cursor, const PlumeCompil
     return true;
 }
 
+// 컴파일 태그 종류다(9.19.4절 — 값 byte 0, uniform 근원 1).
+constexpr uint8 CompiledReadTagValue = 0;
+constexpr uint8 CompiledReadTagSource = 1;
+
+// 태그 하나를 script에 더한다(9.19.4절 tag 꼴).
+Result<bool> CompiledReadCompileTag(CompiledReadCursor& cursor,
+                                    PlumeCompiledScriptData& script) noexcept {
+    StringView name;
+    PlumeTypeId type;
+    uint8 kind = 0;
+    uint8 reserved = 0;
+    if (!cursor.Text(name) || !cursor.Type(type) || !cursor.U8(kind) || !cursor.U8(reserved) ||
+        !cursor.Zero16()) {
+        return Result<bool>::Success(false);
+    }
+
+    if (reserved != 0) {
+        return Result<bool>::Success(cursor.Fail("a reserved field is not zero"));
+    }
+
+    if (name.IsEmpty()) {
+        return Result<bool>::Success(cursor.Fail("a compile tag name is empty"));
+    }
+
+    if (kind != CompiledReadTagValue && kind != CompiledReadTagSource) {
+        return Result<bool>::Success(cursor.Fail("a compile tag kind is unknown"));
+    }
+
+    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
+    if (layout == nullptr || !layout->IsDataSetType()) {
+        return Result<bool>::Success(cursor.Fail("a compile tag type is not a value type"));
+    }
+
+    Span<const uint8> value;
+    StringView source;
+    if (kind == CompiledReadTagValue) {
+        if (!cursor.Bytes(value, CompiledReadTextAlignment)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (value.Size() != layout->valueBytes) {
+            return Result<bool>::Success(
+                cursor.Fail("a compile tag value size does not match its type"));
+        }
+    } else {
+        if (!cursor.Text(source)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (source.IsEmpty()) {
+            return Result<bool>::Success(cursor.Fail("a compile tag source is empty"));
+        }
+    }
+
+    // 이름 비교는 byte 그대로다(9.19.4절 — 태그 이름은 서명 입력 이름으로 만든다).
+    for (const PlumeCompiledTagData& earlier : script.compileTags) {
+        if (earlier.type == type && earlier.name.View() == name) {
+            return Result<bool>::Success(cursor.Fail("a compile tag appears twice in a script"));
+        }
+    }
+
+    PlumeCompiledTagData tag(detail::PlumeAllocator());
+    tag.type = type;
+    if (!tag.name.TryAppend(name) || !tag.value.TryAppend(value) || !tag.source.TryAppend(source) ||
+        !script.compileTags.TryPushBack(Move(tag))) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// 컴파일 태그 구역이다(9.19.4절 — 선택 구역). 스크립트 수는 형식 스크립트 수와 같고, 태그가
+// 하나도 없으면 구역을 쓰지 않는다(정규 꼴).
+Result<bool> CompiledReadCompileTags(CompiledReadCursor& cursor,
+                                     Span<PlumeCompiledScriptData* const> scripts) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (count != scripts.Size()) {
+        return Result<bool>::Success(
+            cursor.Fail("the compile tag script count does not match the scripts"));
+    }
+
+    usize total = 0;
+    for (PlumeCompiledScriptData* script : scripts) {
+        uint32 tags = 0;
+        if (!cursor.U32(tags)) {
+            return Result<bool>::Success(false);
+        }
+
+        for (uint32 index = 0; index < tags; ++index) {
+            auto read = CompiledReadCompileTag(cursor, *script);
+            if (!read || !read.Value()) {
+                return read;
+            }
+        }
+
+        total += tags;
+    }
+
+    if (total == 0) {
+        return Result<bool>::Success(cursor.Fail("an empty section is present"));
+    }
+
+    return Result<bool>::Success(true);
+}
+
 // 포트 근원 구역이다(9.9.4절 — PortBindings를 읽은 뒤). 근원은 하나 이상이고, 원소마다 근원과
 // 맞으며, 번호는 처음 쓰인 차례다.
 Result<bool> CompiledReadPortSources(CompiledReadCursor& cursor, PlumeCompiledSystemData& data,
@@ -2076,6 +2197,15 @@ Result<void> CompiledReadAll(const PlumeCompiledSections& sections,
                              sections.Get(PlumeCompiledSection::Stats));
     if (auto read = CompiledReadFinish(CompiledReadStats(stats, scripts.View()), stats); !read) {
         return read;
+    }
+
+    const Span<const uint8> tagBytes = sections.Get(PlumeCompiledSection::CompileTags);
+    if (!tagBytes.IsEmpty()) {
+        CompiledReadCursor tags(PlumeCompiledSection::CompileTags, tagBytes);
+        if (auto read = CompiledReadFinish(CompiledReadCompileTags(tags, scripts.View()), tags);
+            !read) {
+            return read;
+        }
     }
 
     // 포트 결합·근원(09.8.8·9.9.4절 — 선택 구역 둘은 함께 있거나 함께 없다. 없으면 모든

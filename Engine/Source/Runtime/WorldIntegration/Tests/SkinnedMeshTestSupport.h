@@ -315,10 +315,11 @@ struct SkinnedAssets {
 
             screenSize *= 0.5f;
             rocks::SkinnedMeshLodInfo info(allocator);
+            // skinning 본은 늘 필요 본 안에 있다.
             const uint16 bones[] = {0, 1};
-            if (!info.boneMap.TryAppend(rocks::Span<const uint16>(bones, 2)) ||
-                !info.requiredBones.TryAppend(rocks::Span<const uint16>(
-                    bones, rootOnlyLastLod && lod + 1 == lodCount ? 1 : 2)) ||
+            const rocks::Span<const uint16> used(bones,
+                                                 rootOnlyLastLod && lod + 1 == lodCount ? 1 : 2);
+            if (!info.boneMap.TryAppend(used) || !info.requiredBones.TryAppend(used) ||
                 !info.morphTargets.TryResize(lod + 1) || !info.morphDriven.TryResize(lod + 1)) {
                 return {};
             }

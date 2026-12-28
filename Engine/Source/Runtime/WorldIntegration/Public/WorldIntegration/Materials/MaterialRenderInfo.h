@@ -4,6 +4,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <MaterialSchema/PolyteMaterialSupport.h>
 #include <MaterialSchema/SubsurfaceProfileSettings.h>
 #include <Object/AssetId.h>
 #include <RenderData/RenderMaterialDesc.h>
@@ -98,6 +99,9 @@ struct MaterialRenderInfo {
     // 47.5g절 6). 이종 볼륨이 해상도·프레임을 받고 스트리밍을 요청할 SVT다. 파라미터가 없거나 값이
     // null이면 null이다.
     AssetId firstSparseVolumeTexture;
+    // 이 머티리얼의 섹션을 Polyte로 그릴 수 있는지다(Docs/Design/Polyte 8.1.1절). desc가 있을 때만
+    // 뜻이 있다.
+    material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
 };
 
 // 준비가 끝난 머티리얼 새 판을 지금 보일지다(Docs/Design/RocksStrata 49.4절 2항).
