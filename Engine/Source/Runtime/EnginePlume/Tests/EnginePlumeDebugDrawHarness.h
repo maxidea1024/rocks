@@ -25,7 +25,8 @@
 // DebugDrawPort 실행 객체 하나와 인스턴스 데이터 블록이다(Docs/Design/Plume/09-DataPorts/
 // 09.19-Pu8g2DebugDrawPort.ko.md 9.19.11절). 묶음처럼 0으로 채운 16 byte 정렬 블록에
 // InitInstance하고, 시험이 tick·결합·VM 함수를 직접 부른다. instance는 경고 글·World 찾기·User
-// 저장소·변환에, compiled는 지속 도형 태그에 쓴다.
+// 저장소·변환에, compiled는 지속 도형 태그에 쓴다. instance는 포트 계약처럼 null이 아니다(null이면
+// Fatal — 경고 경로가 시스템 이름을 읽는다).
 namespace rocks::engine_plume_debug_draw_test {
 
 inline constexpr float DebugDrawHarnessDelta = 1.0f / 60.0f;
@@ -118,6 +119,10 @@ struct DebugDrawHarness {
                      const PlumeSystemInstance* systemInstance,
                      const PlumeCompiledSystemData* compiledData = nullptr) noexcept
         : runtime(portRuntime) {
+        if (systemInstance == nullptr) {
+            platform::Fatal("DebugDraw harness needs a system instance");
+        }
+
         context.instance = systemInstance;
         context.compiled = compiledData;
         memset(storage, 0, sizeof(storage));

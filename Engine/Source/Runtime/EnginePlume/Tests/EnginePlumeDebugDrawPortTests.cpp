@@ -530,9 +530,13 @@ TEST(EnginePlumeDebugDrawPort_Object) {
 // 상관없음)로 된다. 데이터 없음·판·출력·성분 수·이름·빈 key·specifier 모양이 다르면 NotFound다.
 // 같은 (key, 도형)은 한 번만 더하고, 더하면 다시 찾게 한다.
 TEST(EnginePlumeDebugDrawPort_Bind) {
+    EffectFixture fixture;
+    REQUIRE(fixture.started);
+    PlumeSystemInstance* instance = AddWorldEffect(fixture, fixture.data);
+    REQUIRE(instance != nullptr);
     SystemAllocator allocator;
     const DebugDrawPortRuntime runtime(allocator, 0);
-    DebugDrawHarness harness(runtime, nullptr);
+    DebugDrawHarness harness(runtime, instance);
     REQUIRE(harness.initialized);
     const auto notFound = [](const Result<PlumeVmBoundExternal>& bound) noexcept {
         return !bound && bound.Error() == ErrorCode::NotFound;
@@ -615,9 +619,13 @@ TEST(EnginePlumeDebugDrawPort_Bind) {
 // 즉시 함수 golden: 경우마다 선 수·차례·좌표(경우 크기의 4 ulp)·색이 UE 식 모의와 같다. VM clamp
 // 경계, 원기둥 칸 0·음수, 격자 칸 0, 겹친 격자, 색 clamp(−1·2·NaN)를 덮는다.
 TEST(EnginePlumeDebugDrawPort_ImmediateGoldens) {
+    EffectFixture fixture;
+    REQUIRE(fixture.started);
+    PlumeSystemInstance* instance = AddWorldEffect(fixture, fixture.data);
+    REQUIRE(instance != nullptr);
     SystemAllocator allocator;
     const DebugDrawPortRuntime runtime(allocator, 0);
-    DebugDrawHarness harness(runtime, nullptr);
+    DebugDrawHarness harness(runtime, instance);
     REQUIRE(harness.initialized);
     for (const goldens::ImmediateCase& golden : goldens::ImmediateCases) {
         CHECK(!harness.Tick());
@@ -629,9 +637,13 @@ TEST(EnginePlumeDebugDrawPort_ImmediateGoldens) {
 
 // Execute: 거짓 행은 그리지 않지만 그 행 입력을 소비한다(다음 행 값이 맞다). 앞 tick이 선을 비운다.
 TEST(EnginePlumeDebugDrawPort_ExecuteRows) {
+    EffectFixture fixture;
+    REQUIRE(fixture.started);
+    PlumeSystemInstance* instance = AddWorldEffect(fixture, fixture.data);
+    REQUIRE(instance != nullptr);
     SystemAllocator allocator;
     const DebugDrawPortRuntime runtime(allocator, 0);
-    DebugDrawHarness harness(runtime, nullptr);
+    DebugDrawHarness harness(runtime, instance);
     REQUIRE(harness.initialized);
     const goldens::ImmediateCase& circle = ImmediateCaseNamed("CircleDefault");
     const goldens::ImmediateCase& rotated = ImmediateCaseNamed("BoxRotated");
@@ -667,12 +679,16 @@ TEST(EnginePlumeDebugDrawPort_ExecuteRows) {
 // 상한: overrideMaxLineInstances 5면 상자(12선) 뒤 선이 5개이고 다음 선도 더하지 않는다. 0이면
 // 상한이 없다.
 TEST(EnginePlumeDebugDrawPort_LineLimit) {
+    EffectFixture fixture;
+    REQUIRE(fixture.started);
+    PlumeSystemInstance* instance = AddWorldEffect(fixture, fixture.data);
+    REQUIRE(instance != nullptr);
     SystemAllocator allocator;
     const goldens::ImmediateCase& box = ImmediateCaseNamed("BoxDefault");
     const goldens::ImmediateCase& line = ImmediateCaseNamed("LineDefault");
     {
         const DebugDrawPortRuntime runtime(allocator, LimitedLines);
-        DebugDrawHarness harness(runtime, nullptr);
+        DebugDrawHarness harness(runtime, instance);
         REQUIRE(harness.initialized);
         CHECK(!harness.Tick());
         CHECK(harness.State().maxLines == LimitedLines);
@@ -684,7 +700,7 @@ TEST(EnginePlumeDebugDrawPort_LineLimit) {
     }
 
     const DebugDrawPortRuntime unlimited(allocator, 0);
-    DebugDrawHarness harness(unlimited, nullptr);
+    DebugDrawHarness harness(unlimited, instance);
     REQUIRE(harness.initialized);
     CHECK(!harness.Tick());
     CHECK(harness.State().maxLines == 0);
@@ -693,7 +709,7 @@ TEST(EnginePlumeDebugDrawPort_LineLimit) {
     CHECK(harness.Lines().Size() == 2 * BoxLines);
 
     const DebugDrawPortRuntime huge(allocator, NumericLimits<uint32>::Max());
-    DebugDrawHarness clamped(huge, nullptr);
+    DebugDrawHarness clamped(huge, instance);
     REQUIRE(clamped.initialized);
     CHECK(!clamped.Tick());
     CHECK(clamped.State().maxLines == static_cast<uint32>(NumericLimits<int32>::Max()));

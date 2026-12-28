@@ -419,10 +419,12 @@ Color BatcherColor(uint32 packed) noexcept {
 }
 
 #if ROCKS_DEBUG_DRAWING
-// 모은 선을 World 좌표로 바꿔 World 공급자에 넘긴다(9.19.8절).
+// 모은 선을 World 좌표로 바꿔 World 공급자에 넘긴다(9.19.8절). World·LineBatch가 없는 tick은 넘긴
+// 선을 비운다(등록이 남아 있어도 지난 프레임 선이 남지 않는다).
 void Submit(DebugDrawPortInstanceData& state, const PlumePortInstanceContext& context) noexcept {
     const PlumeWorldSubsystem* plume = PlumeWorldSubsystem::FromInstance(*context.instance);
     if (plume == nullptr) {
+        state.submitted.Clear();
         WarnNoWorld(state);
         return;
     }
@@ -432,6 +434,7 @@ void Submit(DebugDrawPortInstanceData& state, const PlumePortInstanceContext& co
         world != nullptr ? world->GetSubsystem<LineBatchSubsystem>() : nullptr;
     PlumeDebugLineSource* source = plume->DebugLines();
     if (lineBatch == nullptr || source == nullptr) {
+        state.submitted.Clear();
         WarnNoLineBatch(state);
         return;
     }
