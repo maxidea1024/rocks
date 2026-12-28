@@ -1676,6 +1676,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::VirtualTextureVolumeComponent::boundsAlignActor_",
+      "id": "aab50a91e8c943e392013e57cc579cea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::VirtualTextureVolumeComponent::enableForPolyteOnly_",
       "id": "8eb4337a7bc04273819a818e83abf649",
       "aliases": [],
@@ -1697,6 +1704,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::VirtualTextureVolumeComponent::expandBounds_",
+      "id": "b5536475b2f548d89f325e28450fe375",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::VirtualTextureVolumeComponent::hidePrimitives_",
       "id": "b938617fd46e469186d8714a88a92d35",
       "aliases": [],
@@ -1706,6 +1720,13 @@
       "kind": "field",
       "name": "rocks::VirtualTextureVolumeComponent::scalabilityGroup_",
       "id": "0a7a7e0c8af84fbeae7a4228048ebac4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualTextureVolumeComponent::snapBoundsToTerrain_",
+      "id": "2b2109553ff646238e4a3c38121a36d7",
       "aliases": [],
       "retired": false
     },

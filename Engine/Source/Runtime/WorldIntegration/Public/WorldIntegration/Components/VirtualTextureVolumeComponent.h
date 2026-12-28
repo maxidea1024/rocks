@@ -15,10 +15,12 @@
 #include <RenderData/RuntimeVirtualTextureValues.h>
 #include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 #include <World/SceneComponent.h>
+#include <World/SoftEntityId.h>
 
 namespace rocks {
 
 class RenderSceneSubsystem;
+class ShapeLineList;
 struct ComponentAssetReady;
 
 namespace render {
@@ -130,6 +132,44 @@ public:
     Result<void> ApplyLoadedTexture(AssetId asset,
                                     const RuntimeVirtualTextureValues& values) noexcept;
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집기의 Set Bounds가 읽는 값 셋이다(Docs/Design/VirtualTexture 9.1.1절). 실행 중에는 쓰지
+    // 않는다. 범위를 맞출 Actor(볼륨의 레벨 기준), texel을 지형의 정점에 맞추는지, 모든 방향으로
+    // 넓힐 길이(cm)다.
+    const SoftEntityId& BoundsAlignActor() const noexcept {
+        return boundsAlignActor_;
+    }
+
+    bool SnapsBoundsToTerrain() const noexcept {
+        return snapBoundsToTerrain_;
+    }
+
+    float ExpandBounds() const noexcept {
+        return expandBounds_;
+    }
+
+    // 볼륨을 만드는 편집 도구가 쓴다. 실행 취소에 남기지 않는다. actor는
+    // World::MakeEntityRef(allocator, actor, 볼륨의 레벨)로 만든다. 오류: 경로 할당 실패
+    // OutOfMemory.
+    Result<void> SetBoundsAlignActor(const EntityRef& actor) noexcept {
+        return boundsAlignActor_.Assign(actor);
+    }
+
+    void SetSnapsBoundsToTerrain(bool snaps) noexcept {
+        snapBoundsToTerrain_ = snaps;
+    }
+
+    // 오류: 음수이거나 유한하지 않은 distance InvalidArgument.
+    Result<void> SetExpandBounds(float distance) noexcept;
+
+    // 고르면 덮는 범위를 상자 선으로 보인다. 화면에 그리는 것도 아이콘도 없으므로 늘 참이다.
+    bool HasEditorSelectionLines() const noexcept override {
+        return true;
+    }
+
+    void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept override;
+#endif
+
     // 렌더 장면의 볼륨이다. 넣지 않았으면 null이다.
     render::RenderVirtualTextureVolumeId VolumeId() const noexcept {
         return volume_;
@@ -140,6 +180,7 @@ protected:
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
     void OnTransformUpdated() noexcept override;
+    Result<void> OnRegister() noexcept override;
     void OnUnregister() noexcept override;
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
@@ -195,6 +236,24 @@ private:
                    Help = "Create the virtual texture only while Polyte is in use.")
     bool enableForPolyteOnly_ = false;
     ROCKS_SETTER(AssignEnableForPolyteOnly, enableForPolyteOnly_)
+#if ROCKS_WITH_EDITOR_DATA
+    // UE BoundsAlignActor, bSnapBoundsToLandscape, ExpandBounds다. Set Bounds를 누를 때만 읽으므로
+    // 바꾸어도 할 일이 없다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Name = "boundsAlignActor", Category = "Transform From Bounds",
+                   Help = "Set Bounds takes the rotation of this actor and covers all of its "
+                          "primitives.")
+    SoftEntityId boundsAlignActor_;
+    ROCKS_PROPERTY(EditorOnly, Edit, Advanced, Name = "snapBoundsToTerrain",
+                   Category = "Transform From Bounds",
+                   Help = "Set Bounds places the texels on the vertices of the terrain when the "
+                          "bounds align actor is a terrain. Use it for virtual textures that "
+                          "store height.")
+    bool snapBoundsToTerrain_ = false;
+    ROCKS_PROPERTY(EditorOnly, Edit, Advanced, Name = "expandBounds",
+                   Category = "Transform From Bounds", Min = 0, Units = "Centimeters",
+                   Help = "Distance that Set Bounds adds on every side.")
+    float expandBounds_ = 0.0f;
+#endif
 
     // 요청한(또는 요청할) 에셋이다. 등록 순서와 values_가 이 에셋의 것이다.
     ROCKS_NATIVE() AssetId loadedAsset_;

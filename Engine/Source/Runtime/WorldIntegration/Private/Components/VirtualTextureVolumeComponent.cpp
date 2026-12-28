@@ -12,6 +12,8 @@
 #include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Primitives/ShapeComponent.h>
+#include <World/Primitives/ShapeLineList.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/VirtualTextureVolumeComponent.generated.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
@@ -30,7 +32,12 @@ static_assert(VirtualTextureVolumeComponent::MaxScalabilityGroup + 1 ==
               render::VirtualTextureScalabilityGroupCount);
 
 VirtualTextureVolumeComponent::VirtualTextureVolumeComponent(Allocator& allocator) noexcept
-    : SceneComponent(allocator), virtualTexture_(allocator), enableInGame_(allocator) {
+    : SceneComponent(allocator), virtualTexture_(allocator), enableInGame_(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+      ,
+      boundsAlignActor_(allocator)
+#endif
+{
     enableInGame_.defaultValue = true;
     SetMobility(ComponentMobility::Stationary);
 }
@@ -140,7 +147,18 @@ void VirtualTextureVolumeComponent::OnTransformUpdated() noexcept {
     SendVolume();
 }
 
+Result<void> VirtualTextureVolumeComponent::OnRegister() noexcept {
+    auto registered = SceneComponent::OnRegister();
+    RenderSceneSubsystem* const scene = RenderScene();
+    return registered && scene != nullptr ? scene->RegisterVirtualTextureVolume(Handle())
+                                          : Move(registered);
+}
+
 void VirtualTextureVolumeComponent::OnUnregister() noexcept {
+    if (RenderSceneSubsystem* const scene = RenderScene()) {
+        scene->UnregisterVirtualTextureVolume(Handle());
+    }
+
     ForgetTexture();
     SceneComponent::OnUnregister();
 }
@@ -345,6 +363,22 @@ VirtualTextureVolumeComponent::RequestPreload(const Box<double>& world, uint32 l
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+Result<void> VirtualTextureVolumeComponent::SetExpandBounds(float distance) noexcept {
+    if (!math::IsFinite(distance) || distance < 0.0f) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    expandBounds_ = distance;
+    return Result<void>::Success();
+}
+
+void VirtualTextureVolumeComponent::AppendEditorSelectionLines(
+    ShapeLineList& lines) const noexcept {
+    // 로컬 [0, 1]³ 상자다. 회전과 음수 배율도 따른다.
+    const Vec3d half = Vec3d::Splat(0.5);
+    lines.AddBox(Mat4d::Translation(half) * WorldMatrix(), half, ShapeComponent::DefaultShapeColor);
+}
+
 Result<void> VirtualTextureVolumeComponent::SettleEditedField(Guid field) noexcept {
     using Type = GeneratedType<VirtualTextureVolumeComponent>;
     if (field == Type::NotifyId<&VirtualTextureVolumeComponent::scalabilityGroup_>()) {

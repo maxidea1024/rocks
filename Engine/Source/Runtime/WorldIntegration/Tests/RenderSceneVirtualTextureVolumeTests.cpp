@@ -5,13 +5,16 @@
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
 #include <VirtualTextureTypes/RuntimeVirtualTexture.h>
+#include <World/Primitives/ShapeLineList.h>
 #include <WorldIntegration/Actors/VirtualTextureVolume.generated.h>
 #include <WorldIntegration/Actors/VirtualTextureVolume.h>
 #include <WorldIntegration/Components/VirtualTextureVolumeComponent.generated.h>
@@ -180,6 +183,34 @@ TEST(VirtualTextureVolume_ReachesTheRenderer) {
     REQUIRE(rig.changes->virtualTextureVolumeRemoves.Size() == 1);
     CHECK(rig.changes->virtualTextureVolumeRemoves[0] == added.id);
     CHECK(rig.changes->virtualTextureVolumeUpdates.IsEmpty());
+}
+
+// 등록된 볼륨의 목록에는 에셋이 없거나 장면에 넣지 않은 것도 있고, 렌더 연결을 떼어도 남는다.
+TEST(VirtualTextureVolume_ListsRegisteredComponents) {
+    VolumeRig rig;
+    REQUIRE(rig.scene.Begin());
+    CHECK(rig.scene.scene->VirtualTextureVolumeComponents().IsEmpty());
+    const ObjectHandle empty = rig.Spawn(AssetId{});
+    const ObjectHandle waiting = rig.Spawn(VolumeTexture);
+    const ObjectHandle last = rig.Spawn(OtherVolumeTexture);
+    REQUIRE(!empty.IsNull() && !waiting.IsNull() && !last.IsNull());
+    const auto lists = [&rig](std::initializer_list<ObjectHandle> expected) noexcept {
+        const auto held = rig.scene.scene->VirtualTextureVolumeComponents();
+        bool isSame = held.Size() == expected.size();
+        usize index = 0;
+        for (const ObjectHandle volume : expected) {
+            isSame = isSame && held[index++] == volume;
+        }
+
+        return isSame;
+    };
+    CHECK(lists({empty, waiting, last}));
+
+    REQUIRE(rig.scene.world->DestroyComponent(waiting));
+    CHECK(lists({empty, last}));
+    CHECK(rig.scene.scene->VirtualTextureVolumes().Count() == 0);
+    REQUIRE(rig.scene.scene->AttachConnection(nullptr));
+    CHECK(lists({empty, last}));
 }
 
 // 게임이 부르는 다시 그리기와 미리 부르기는 장면에 들어간 볼륨에서만 렌더러로 간다.
@@ -376,6 +407,41 @@ TEST(VirtualTextureVolume_ActorAndBounds) {
     REQUIRE(rig.Frame());
     CHECK(rig.HasNoVolumeChanges());
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+
+// 고르면 덮는 범위의 모서리 열둘을 그린다. 원점이 구석이고 회전과 배율을 따른다. 범위를 맞추는
+// 필드는 기본이 비었다.
+TEST(VirtualTextureVolume_EditorLinesAndDefaults) {
+    constexpr double Near = 1.0e-6;
+    VolumeRig rig;
+    REQUIRE(rig.scene.Begin());
+    const ObjectHandle volume = rig.Spawn(VolumeTexture);
+    REQUIRE(!volume.IsNull());
+    ShapeLineList lines(rig.scene.allocator);
+    REQUIRE(rig.scene.world->With<Volume>(volume, [&](Volume& component) noexcept {
+        CHECK(component.BoundsAlignActor().IsNull() && !component.SnapsBoundsToTerrain());
+        CHECK(component.ExpandBounds() == 0.0f);
+        CHECK(component.HasEditorSelectionLines());
+        // Yaw 90도: 로컬 +X가 world +Y로, 로컬 +Y가 world −X로 간다.
+        const Quatd quarter = Quatd::FromUnitAxisAngle(Vec3d::Up(), math::DegreesToRadians(90.0));
+        CHECK(component.SetRelativeTransform(
+            Transform(quarter, Vec3d(1000.0, 500.0, 30.0), Vec3d(200.0, 100.0, 50.0))));
+        component.AppendEditorSelectionLines(lines);
+    }));
+    REQUIRE(!lines.HasFailed() && lines.Lines().Size() == 12);
+    Vec3d low = lines.Lines()[0].start;
+    Vec3d high = low;
+    for (const ShapeLine& line : lines.Lines()) {
+        low = ComponentMin(low, ComponentMin(line.start, line.end));
+        high = ComponentMax(high, ComponentMax(line.start, line.end));
+    }
+
+    CHECK((low - Vec3d(900.0, 500.0, 30.0)).Length() < Near);
+    CHECK((high - Vec3d(1000.0, 700.0, 80.0)).Length() < Near);
+}
+
+#endif // ROCKS_WITH_EDITOR_DATA
 
 namespace {
 

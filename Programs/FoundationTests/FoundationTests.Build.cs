@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAnimation", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport", "EditorProceduralMesh", "TranslationEditor"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "VirtualTextureEditor", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAnimation", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport", "EditorProceduralMesh", "TranslationEditor"];
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
@@ -563,6 +563,10 @@ public abstract class TestsModule : ModuleRules
         ["Ignis"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "D3D12Graphics", "Graphics", "GraphicsTypes",
             "IgnisRunner", "ObjectSerialization", "LevelAssets", "LevelAssetsEditor", "Material", "MaterialRuntime", "Mesh", "MeshSource", "MeshTools", "RenderData", "RendererShaders", "ShaderCompiler", "StaticLightingWorld", "Terrain", "Texture", "World",
             "WorldIntegration", "WorldTestFixtures"],
+        // The bounds tests of the virtual texture volume (Docs/Design/VirtualTexture section 9.1.1) place boxes and a terrain in the level scene of
+        // the terrain editor tests and look at the rows with the notification test shaper.
+        ["VirtualTextureEditor"] = ["AssetDatabase", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "EngineAssets", "LevelAssets",
+            "LevelAssetsEditor", "Material", "Mesh", "ObjectSerialization", "PhysicsAssets", "Tags", "TerrainEditor", "TerrainTools", "Texture", "WorldTestFixtures"],
         // The terrain editor drag merge tests (Docs/Design/Terrain section 5.7, TN2d4c2) turn the project setting
         // TerrainSettings::updateEditLayersDuringInteractiveChanges on through a config fixture (ConfigTestSupportSource). The world
         // service tests (TN2d4c3) open levels in the EditorBackend level session scene (EditorLevelSessionTestSupport.h — asset and
@@ -806,6 +810,7 @@ public abstract class TestsModule : ModuleRules
         ["DynamicMeshFramework"] = ["ProceduralMesh"],
         ["StaticLightingWorld"] = ["AssetRuntime"],
         ["Terrain"] = ["AssetRuntime"],
+        ["VirtualTextureEditor"] = ["AssetRuntime"],
         // AssetThumbnailKey.h, AssetThumbnailStore.h: the layer thumbnail tests use the thumbnail test support of the shell.
         ["TerrainEditor"] = ["AssetRuntime", "EditorFramework"],
         ["TerrainTools"] = ["AssetRuntime"],

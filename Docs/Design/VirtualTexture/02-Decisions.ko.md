@@ -40,6 +40,7 @@
 | VTD17 | 열거형, 에셋의 값 구조, 크기와 level과 메모리의 계산은 RenderData에 둔다 | Renderer와 MaterialSchema는 이미 RenderData에 의존하고, 에셋 모듈에는 의존하지 않아야 한다. `MaterialEnums.h`와 같은 자리다 |
 | VTD18 | `RenderVirtualTextureId`는 에셋의 `AssetId`를 감싼 값이다. 볼륨은 장면 안의 자리 번호 `RenderVirtualTextureVolumeId`를 따로 갖는다 | id를 만들고 없애는 표가 필요 없다. 머티리얼과 물체와 볼륨이 서로를 모른 채 같은 에셋으로 만난다. 어느 것이 먼저 와도 된다 |
 | VTD19 | `enableInGame`은 플랫폼마다의 값이고, 쿠킹이 저장할 때 대상 플랫폼의 값으로 푼다(5.4절, VT3b) | 지금은 에셋의 쿠킹만 플랫폼마다의 값을 푼다. 레벨 안의 값은 풀리지 않아 실행 중에 기본값만 읽힌다. 볼륨만의 예외를 두지 않고 모든 component에 되는 일로 만든다 |
+| VTD20 | 가상 텍스처를 쓰는 레벨의 문제는 속성 창의 Status 행이 알린다(9.1.3절, VT7e). 판정 함수는 창과 나눈다 | UE의 map check 창이 Rocks에 아직 없다. 그 창을 기다리면 볼륨이 없어서 아무것도 그려지지 않는 흔한 실수를 알 방법이 없다. 고른 물체 옆에 이유가 있으면 바로 고칠 수 있고, 뒤에 map check가 생기면 같은 함수를 부른다 |
 
 ## 2.3 모듈과 흐름
 

@@ -181,6 +181,23 @@ public:
         return virtualTextureVolumes_;
     }
 
+    // 이 World에 등록된 VirtualTextureVolumeComponent 모두다(등록 순). 렌더 연결이 없거나 장면에
+    // 넣지 않은 볼륨도 있다. 어느 볼륨이 에셋을 쓰는지를 Actor 전체를 돌지 않고 찾을 때 쓴다.
+    // 볼륨의 등록과 해제가 무효로 한다.
+    //
+    // 사용 예:
+    //   for (const ObjectHandle volume : scene->VirtualTextureVolumeComponents()) {
+    //       (void)world.With<VirtualTextureVolumeComponent>(volume, ...);
+    //   }
+    Span<const ObjectHandle> VirtualTextureVolumeComponents() const noexcept {
+        return virtualTextureVolumeComponents_.View();
+    }
+
+    // VirtualTextureVolumeComponent의 등록과 해제가 부른다. 오류: 할당 실패. 없는 것을 빼면
+    // 무동작이다.
+    Result<void> RegisterVirtualTextureVolume(ObjectHandle volume) noexcept;
+    void UnregisterVirtualTextureVolume(ObjectHandle volume) noexcept;
+
     // 볼륨의 새 등록 순서 번호다. 넣기 전에 받아 desc.order로 쓴다.
     uint64 NextVirtualTextureVolumeOrder() noexcept {
         return virtualTextureVolumes_.NextOrder();
@@ -1389,6 +1406,8 @@ private:
     TerrainPolyteLinks terrainPolyteLinks_;
     TerrainGrassMapQueue terrainGrassMaps_;
     VirtualTextureVolumeSender virtualTextureVolumes_;
+    // 등록된 볼륨 컴포넌트다. 연결과 상관없이 남는다.
+    Array<ObjectHandle> virtualTextureVolumeComponents_;
     VirtualTextureLodLists virtualTextureLods_;
     // 삽입 텍스처의 내용이 바뀔 때마다 오른다(머티리얼이 어느 것을 읽는지는 모른다).
     uint64 terrainTextureSerial_ = 0;

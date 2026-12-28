@@ -20,6 +20,19 @@ void CheckVirtualTextureVolumesOpen(const RenderSceneConnection* connection) noe
 
 } // namespace
 
+Result<void> RenderSceneSubsystem::RegisterVirtualTextureVolume(ObjectHandle volume) noexcept {
+    return virtualTextureVolumeComponents_.TryPushBack(volume);
+}
+
+void RenderSceneSubsystem::UnregisterVirtualTextureVolume(ObjectHandle volume) noexcept {
+    for (usize index = 0; index < virtualTextureVolumeComponents_.Size(); ++index) {
+        if (virtualTextureVolumeComponents_[index] == volume) {
+            (void)virtualTextureVolumeComponents_.TryRemoveAt(index, 1);
+            return;
+        }
+    }
+}
+
 Result<render::RenderVirtualTextureVolumeId> RenderSceneSubsystem::AddVirtualTextureVolume(
     const render::RenderVirtualTextureVolumeDesc& desc) noexcept {
     if (connection_ == nullptr) {

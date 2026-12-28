@@ -163,7 +163,8 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       terrains_(allocator), freeTerrains_(allocator), terrainRemoves_(allocator),
       terrainEditorDisplays_(allocator), terrainPolyteLinks_(allocator),
       terrainGrassMaps_(allocator), virtualTextureVolumes_(allocator),
-      virtualTextureLods_(allocator), decalRemoves_(allocator) {
+      virtualTextureVolumeComponents_(allocator), virtualTextureLods_(allocator),
+      decalRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
