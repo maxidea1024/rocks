@@ -386,10 +386,10 @@ bool AssignHlslRegisters(const SpirvCrossFunctions& cross, spvc_compiler compile
         }
     }
 
-    // 원문이 직접 적은 u 번호다. 자동 배정은 이 번호를 건너뛴다.
+    // 원문이 직접 적은 u 번호다. 자동 배정은 이 번호를 건너뛴다. set은 RewriteSpirv가 단계로
+    // 바꾸었으므로 binding만 본다.
     const auto isExplicit = [&](const Item& item) noexcept {
-        return item.space == UnorderedSpace && item.set == 0 &&
-               item.binding >= ExplicitUavBindingShift;
+        return item.space == UnorderedSpace && item.binding >= ExplicitUavBindingShift;
     };
     const auto isTaken = [&](unsigned reg) noexcept {
         for (usize index = 0; index < count; ++index) {

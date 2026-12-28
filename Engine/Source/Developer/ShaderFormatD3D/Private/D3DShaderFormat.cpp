@@ -223,6 +223,7 @@ ShaderToolOutcome CompileFallback(const ShaderFormatDefinition& format, const Sh
     SpirvRewriteOptions options;
     options.stage = job.stage;
     options.stageLocations = true;
+    options.keptBindings = ExplicitUavBindingShift;
     if (!RewriteSpirv(words.View(), options, rewritten, diagnostics)) {
         return ShaderToolOutcome::CompileError;
     }
