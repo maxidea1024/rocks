@@ -1,0 +1,80 @@
+// Render target draw test (make_target_draw.py): red is above the largest 16 bit float, Opaque blend.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "RenderTargetQuad",
+    "traits.blendMode": "Opaque"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "e24dd9a1-048f-58eb-b5fb-f38070f86021",
+    "graphs": [
+      {
+        "id": "e24dd9a1-048f-58eb-b5fb-f38070f86021",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "f6085bed-f82b-5a13-a95b-89c1a127f686",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "e2cdf5af-d3e1-538e-a7ff-265b10cca7ff",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          },
+          {
+            "id": "26b0bcee-7b14-5d42-9aad-1587edda181e",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 1000000.0,
+                  "g": 1.0,
+                  "b": 0.0,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "26b0bcee-7b14-5d42-9aad-1587edda181e",
+              "Result"
+            ],
+            "to": [
+              "e2cdf5af-d3e1-538e-a7ff-265b10cca7ff",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "e2cdf5af-d3e1-538e-a7ff-265b10cca7ff",
+              "Result"
+            ],
+            "to": [
+              "f6085bed-f82b-5a13-a95b-89c1a127f686",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

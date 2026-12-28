@@ -8,6 +8,21 @@
     "AssetEditor.Preview.Unavailable": {
       "source": "The preview is not available"
     },
+    "AssetKind.RenderTargetTexture": {
+      "source": "Any Render Target"
+    },
+    "AssetKind.RenderTargetTexture2D": {
+      "source": "Render Target"
+    },
+    "AssetKind.RenderTargetTexture2DArray": {
+      "source": "2D Array Render Target"
+    },
+    "AssetKind.RenderTargetTextureCube": {
+      "source": "Cube Render Target"
+    },
+    "AssetKind.RenderTargetVolumeTexture": {
+      "source": "Volume Render Target"
+    },
     "AssetKind.Texture2D": {
       "source": "Texture"
     },
@@ -22,6 +37,60 @@
     },
     "AssetKind.VolumeTexture": {
       "source": "Volume Texture"
+    },
+    "RenderTarget.CreateFailed": {
+      "source": "Failed to create asset"
+    },
+    "RenderTarget.CreateSection": {
+      "source": "Render Target"
+    },
+    "RenderTarget.Export.Done": {
+      "source": "{Name} was saved"
+    },
+    "RenderTarget.Export.Exr": {
+      "source": "OpenEXR Image"
+    },
+    "RenderTarget.Export.Failed": {
+      "source": "{Name} could not be exported"
+    },
+    "RenderTarget.Export.Png": {
+      "source": "PNG Image"
+    },
+    "RenderTarget.Export.Title": {
+      "source": "Export Render Target"
+    },
+    "RenderTarget.Menu.Export": {
+      "source": "Export to File..."
+    },
+    "RenderTarget.Menu.ExportToolTip": {
+      "source": "Saves the current contents of the render target as a PNG or OpenEXR file."
+    },
+    "RenderTarget.Menu.Heading": {
+      "source": "Render Target"
+    },
+    "RenderTarget.Menu.Static": {
+      "source": "Create Static Texture"
+    },
+    "RenderTarget.Menu.StaticToolTip": {
+      "source": "Creates a texture asset from the current contents of the render target."
+    },
+    "RenderTarget.Output.Integer": {
+      "source": "Integer render targets are not supported."
+    },
+    "RenderTarget.Output.NotRendering": {
+      "source": "The editor is not rendering the scene."
+    },
+    "RenderTarget.Output.ReadOnly": {
+      "source": "The folder is read-only."
+    },
+    "RenderTarget.Output.TooLarge": {
+      "source": "The render target is too large."
+    },
+    "RenderTarget.Static.Done": {
+      "source": "{Name} was created"
+    },
+    "RenderTarget.Static.Failed": {
+      "source": "A static texture could not be created from {Name}"
     },
     "TextureEditor.Commands.ActualSize": {
       "source": "Scale To 100%"
@@ -157,6 +226,12 @@
     },
     "TextureEditor.Details.Megabytes": {
       "source": "{Whole}.{Tenth} MB"
+    },
+    "TextureEditor.Details.MemoryWarning": {
+      "source": "Memory Warning"
+    },
+    "TextureEditor.Details.MemoryWarningText": {
+      "source": "Large render target: {Size} of GPU memory"
     },
     "TextureEditor.Details.Mips": {
       "source": "Number of Mips"

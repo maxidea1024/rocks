@@ -47,6 +47,10 @@ public:
     // 텍스처 미리보기 → 장면 → UI → 자원 Retire 순서다(37장 STD201).
     void OnLaneStop(render::RenderLaneContext& context) noexcept override;
 
+    render::EngineRenderResources* EngineResources() noexcept override {
+        return &resources_;
+    }
+
     ui::UiLaneRenderer& Ui() noexcept {
         return ui_;
     }

@@ -152,11 +152,13 @@ private:
     };
 
     // 텍스처 표 칸이 처음 받은 텍스처의 차원이다. 새 판의 차원이 다르면 지금 셰이더가 읽을 수 없다.
-    // waiting은 텍스처의 새 판을 기다리며 비워 둔 칸이다.
+    // waiting은 텍스처의 새 판을 기다리며 비워 둔 칸이다. reportedInteger는 정수 형식이라 비운 것을
+    // 이미 알린 칸이다(정수 형식으로 남는 동안 다시 알리지 않는다).
     struct TextureShape {
         bool known = false;
         bool waiting = false;
         graphics::TextureDimension dimension = graphics::TextureDimension::Texture2D;
+        bool reportedInteger = false;
     };
 
     // 기술 저장소다(항목이 옮겨져도 desc가 가리키는 칸의 주소가 그대로다).
@@ -165,7 +167,7 @@ private:
             : parameters(allocator), textureAssets(allocator), textureErrors(allocator),
               textures(allocator), textureExtents(allocator), textureShapes(allocator),
               profiles(allocator), userSceneTextures(allocator), baseValues(allocator),
-              sparseVolumeTextureAssets(allocator) {
+              sparseVolumeTextureAssets(allocator), virtualTextures(allocator) {
         }
 
         Array<material::MaterialParameterInfo> parameters;
@@ -189,8 +191,11 @@ private:
         bool isInstance = false;
         // SVT 표 칸마다 에셋이다(MaterialRenderInfo::sparseVolumeTextureAssets).
         Array<AssetId> sparseVolumeTextureAssets;
+        // desc.virtualTextures다.
+        Array<render::RenderVirtualTextureId> virtualTextures;
         // 첫 SVT 파라미터의 유효 값이다(MaterialRenderInfo::firstSparseVolumeTexture).
         AssetId firstSparseVolumeTexture;
+        material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
         render::RenderMaterialDesc desc;
     };
 
@@ -266,6 +271,8 @@ private:
     void AcquireProfileTextures(AssetId material, Storage& storage) noexcept;
     // profile 텍스처가 모두 정해졌으면 렌더 텍스처를 채우고 참이다.
     bool ProfileTexturesSettled(AssetId material, Storage& storage) noexcept;
+    // 정수 형식이라 읽지 못하는 텍스처를 Error로 알린다(그 칸은 비워 둔다).
+    void ReportIntegerTexture(AssetId material, AssetId texture) const noexcept;
     // profile 텍스처 하나의 지금 렌더 텍스처다(없거나 2D가 아니면 빈 값 — 그 텍스처 없이 그린다).
     render::RenderProfileTexture ProfileTexture(AssetId material, AssetId texture) const noexcept;
     // Failed로 바꾸고 알린다(첫 판은 Warning, 새 판은 Error).

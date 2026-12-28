@@ -25,13 +25,15 @@ TEST(TextureEditor_InitialChannels) {
     Texture texture(allocator);
     for (TextureCompressionSettings settings : colorOnly) {
         texture.compressionSettings = settings;
-        CHECK(editor::InitialTextureChannels(texture) == render::TextureInspectorColorChannels);
+        CHECK(editor::InitialTextureChannels(texture, false) ==
+              render::TextureInspectorColorChannels);
     }
 
     texture.compressionSettings = TextureCompressionSettings::Default;
-    CHECK(editor::InitialTextureChannels(texture) == editor::TextureViewAllChannels);
+    CHECK(editor::InitialTextureChannels(texture, false) == editor::TextureViewAllChannels);
+    CHECK(editor::InitialTextureChannels(texture, true) == render::TextureInspectorColorChannels);
     texture.compressionNoAlpha = 1;
-    CHECK(editor::InitialTextureChannels(texture) == render::TextureInspectorColorChannels);
+    CHECK(editor::InitialTextureChannels(texture, false) == render::TextureInspectorColorChannels);
 }
 
 } // namespace texture_editor_window_tests_file

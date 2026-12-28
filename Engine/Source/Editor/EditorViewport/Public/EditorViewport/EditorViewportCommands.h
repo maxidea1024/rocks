@@ -73,6 +73,13 @@ inline constexpr EditorViewportTypeCommand EditorViewportTypeCommands[] = {
      EditorViewportType::Right},
 };
 
+// 보기 모드의 묶음이다(Docs/Design/Ignis 14.19.7절). Common은 View Modes 메뉴에 바로 놓이고,
+// Optimization은 하위 메뉴 "Optimization Viewmodes"에 놓인다. 뒤의 묶음은 레벨 viewport만 쓴다.
+enum class EditorViewportViewModeGroup : uint8 {
+    Common,
+    Optimization
+};
+
 // 보기 모드 명령 한 줄이다. name은 툴바 콤보 글이다(UE 보기 모드 표시 이름).
 struct EditorViewportViewModeCommand {
     Guid id;
@@ -81,9 +88,10 @@ struct EditorViewportViewModeCommand {
     ui::KeyChord chord;
     render::RenderViewMode mode;
     TextLiteral name;
+    EditorViewportViewModeGroup group = EditorViewportViewModeGroup::Common;
 };
 
-// 보기 모드 명령 전부다(UE View Modes 메뉴 순서 — 렌더러 RenderViewMode 여섯).
+// 보기 모드 명령 전부다(UE View Modes 메뉴 순서 — 렌더러 RenderViewMode 전부).
 inline constexpr EditorViewportViewModeCommand EditorViewportViewModeCommands[] = {
     {EditorViewportLitModeCommand,
      Loc("EditorViewport.Commands.LitMode", "Lit View Mode"),
@@ -124,6 +132,48 @@ inline constexpr EditorViewportViewModeCommand EditorViewportViewModeCommands[] 
      {},
      render::RenderViewMode::Reflections,
      Loc("EditorViewport.ViewMode.Reflections", "Reflections")},
+    {EditorViewportLightmapDensityModeCommand,
+     Loc("EditorViewport.Commands.LightmapDensityMode", "Lightmap Density View Mode"),
+     Loc("EditorViewport.Commands.LightmapDensityModeToolTip",
+         "Renders the scene with lightmap density visualization"),
+     {.key = input::Key::Digit0, .alt = true},
+     render::RenderViewMode::LightmapDensity,
+     Loc("EditorViewport.ViewMode.LightmapDensity", "Lightmap Density"),
+     EditorViewportViewModeGroup::Optimization},
+    {EditorViewportStationaryLightOverlapModeCommand,
+     Loc("EditorViewport.Commands.StationaryLightOverlapMode",
+         "Stationary Light Overlap View Mode"),
+     Loc("EditorViewport.Commands.StationaryLightOverlapModeToolTip",
+         "Visualizes overlap of stationary lights"),
+     {},
+     render::RenderViewMode::StationaryLightOverlap,
+     Loc("EditorViewport.ViewMode.StationaryLightOverlap", "Stationary Light Overlap"),
+     EditorViewportViewModeGroup::Optimization},
+    {EditorViewportLightmapTexelsModeCommand,
+     Loc("EditorViewport.Commands.LightmapTexelsMode", "Lightmap Texel State View Mode"),
+     Loc("EditorViewport.Commands.LightmapTexelsModeToolTip",
+         "Shows which texels of the built lightmaps are valid, invalid or empty"),
+     {},
+     render::RenderViewMode::LightmapTexels,
+     Loc("EditorViewport.ViewMode.LightmapTexels", "Lightmap Texel State"),
+     EditorViewportViewModeGroup::Optimization},
+    {EditorViewportVirtualTextureResidencyModeCommand,
+     Loc("EditorViewport.Commands.VirtualTextureResidencyMode",
+         "Virtual Texture Residency View Mode"),
+     Loc("EditorViewport.Commands.VirtualTextureResidencyModeToolTip",
+         "Shows how much detail of the runtime virtual textures is still missing"),
+     {},
+     render::RenderViewMode::VirtualTextureResidency,
+     Loc("EditorViewport.ViewMode.VirtualTextureResidency", "Virtual Texture Residency"),
+     EditorViewportViewModeGroup::Optimization},
+    {EditorViewportVirtualTexturePagesModeCommand,
+     Loc("EditorViewport.Commands.VirtualTexturePagesMode", "Virtual Texture Pages View Mode"),
+     Loc("EditorViewport.Commands.VirtualTexturePagesModeToolTip",
+         "Shows the pages of the runtime virtual textures and the mip level of each page"),
+     {},
+     render::RenderViewMode::VirtualTexturePages,
+     Loc("EditorViewport.ViewMode.VirtualTexturePages", "Virtual Texture Pages"),
+     EditorViewportViewModeGroup::Optimization},
 };
 
 // Realtime 토글 글·툴팁이다(UE ToggleRealTime — Ctrl+R).
@@ -146,6 +196,18 @@ inline constexpr TextLiteral EditorViewportGridLabelText =
     Loc("EditorViewport.Commands.ToggleGrid", "Grid");
 inline constexpr TextLiteral EditorViewportGridDescriptionText =
     Loc("EditorViewport.Commands.ToggleGridToolTip", "Show Grid");
+// 볼륨 라이트맵 표본 토글 글·툴팁이다(UE VisualizeVolumetricLightmapSF — 단축키 없음).
+inline constexpr TextLiteral EditorViewportVolumeLightmapSamplesLabelText =
+    Loc("EditorViewport.Commands.ToggleVolumeLightmapSamples", "Volumetric Lightmap");
+inline constexpr TextLiteral EditorViewportVolumeLightmapSamplesDescriptionText =
+    Loc("EditorViewport.Commands.ToggleVolumeLightmapSamplesToolTip",
+        "Shows the samples of the built volumetric lightmap as spheres");
+// 가상 텍스처에만 그리는 물체의 토글 글·툴팁이다(UE VirtualTexturePrimitivesSF — 단축키 없음).
+inline constexpr TextLiteral EditorViewportVirtualTexturePrimitivesLabelText =
+    Loc("EditorViewport.Commands.ToggleVirtualTexturePrimitives", "Virtual Texture Primitives");
+inline constexpr TextLiteral EditorViewportVirtualTexturePrimitivesDescriptionText =
+    Loc("EditorViewport.Commands.ToggleVirtualTexturePrimitivesToolTip",
+        "Also shows the primitives that are drawn only into runtime virtual textures");
 // 표시 항목을 기본값으로 돌리는 글과 툴팁이다(UE UseDefaultShowFlags — 단축키 없음).
 inline constexpr TextLiteral EditorViewportUseDefaultShowFlagsLabelText =
     Loc("EditorViewport.Commands.UseDefaultShowFlags", "Use Defaults");
@@ -257,10 +319,10 @@ inline constexpr EditorViewportGizmoSpaceCommand EditorViewportGizmoSpaceCommand
      EditorViewportGizmoSpace::Parent},
 };
 
-// 명령 수다(보기 종류 일곱 + 보기 모드 여섯 + Realtime + Frame Selected + Grid + 노출 + gizmo 모드
-// 넷 + 모드 차례 + 좌표계 차례 + 좌표계 셋 + 미리보기 바닥·배경·후처리와 앞뒤 프로필 + 표시 항목
-// 되돌리기).
-inline constexpr uint32 EditorViewportCommandCount = 32;
+// 명령 수다(보기 종류 일곱 + 보기 모드 아홉 + Realtime + Frame Selected + Grid + 표시 항목 되돌리기
+// + 볼륨 표본 + 노출 + gizmo 모드 넷 + 모드 차례 + 좌표계 차례 + 좌표계 셋 + 미리보기
+// 바닥·배경·후처리와 앞뒤 프로필).
+inline constexpr uint32 EditorViewportCommandCount = 39;
 
 // set에 위의 명령을 모두 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
 // ui::CommandSet::Add의 것이다.

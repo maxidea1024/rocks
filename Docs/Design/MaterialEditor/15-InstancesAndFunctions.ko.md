@@ -148,7 +148,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
   - 출력 노드의 핀 가운데 지금 도메인과 블렌드 모드에서 꺼진 것(8장)은 따라가지 않는다. UE는 꺼진 핀에 이은 파라미터도 보인다. 고쳐도 아무 변화가 없는 줄이므로 빼고, Show Inactive를 켜면 보인다.
 - **같은 키가 둘 이상**이면 하나다. 복사한 노드는 `parameterId`가 같을 수 있다. 닿는 노드가 먼저고, 둘 다 닿으면 앞의 것이다. 값이 다르면 쿠킹이 충돌을 진단한다.
 - **재귀.** 도는 호출은 처음 만난 데서 멈춘다. 번역이 진단한다.
-- **부모의 값.** 사슬을 거슬러 처음 만난 override다. 없으면 노드의 기본값이고, 기본값을 덮은 함수 인스턴스가 있으면 그 값이다. 텍스처를 None으로 덮은 것은 건너뛴다. 실행(`ApplyMaterialInstanceOverrides`)과 같다. 글꼴, 텍스처 컬렉션, RVT, 파라미터 컬렉션은 실행이 아직 적용하지 않지만 저장한 값은 그대로 보인다.
+- **부모의 값.** 사슬을 거슬러 처음 만난 override다. 없으면 노드의 기본값이고, 기본값을 덮은 함수 인스턴스가 있으면 그 값이다. 텍스처를 None으로 덮은 것은 건너뛴다. 실행(`ApplyMaterialInstanceOverrides`)과 같다. 글꼴, 텍스처 컬렉션, 파라미터 컬렉션은 실행이 아직 적용하지 않지만 저장한 값은 그대로 보인다.
 - **오류.** 부모가 없으면 NotFound, 사슬이 돌거나 너무 길면 CorruptData다. 찾지 못한 함수가 있으면 그 안의 파라미터만 빠지고 목록은 나온다. 읽을 수 없는 파라미터 노드가 있어도 나온다.
 - **함수 인스턴스**(15.7절)는 임시 머티리얼 인스턴스로 바꿔 같은 길로 읽는다(MED120).
 
@@ -159,7 +159,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 1. **대리 객체.** 창은 자기 문서 하나에 객체를 둘 종류 만든다. 속성 객체 `MaterialInstanceObject` 하나와, 줄마다 `MaterialParameterObject` 하나다. UE `UMaterialEditorInstanceConstant`와 `UDEditor*ParameterValue`의 구실이다. 값 객체가 담는 것은 `isOverridden`과 값의 칸(수, 색, 벡터, 켜고 끔, 정수, 마스크, 채널, 종류마다의 에셋 참조)이다. 줄은 종류에 맞는 칸 하나를 보인다. 노드의 속성 사본에서 슬라이더 범위, 채널 이름, 텍스처의 종류 제한을 읽어 그 칸에 준다. 노드 속성을 그대로 고치게 하지 않는 까닭은 줄마다 다른 타입의 객체가 되어 묶음 단위 일과 복사가 갈라지기 때문이다.
    - 대리 편집이 확정되면 바뀐 줄과 속성을 인스턴스에 `EditCommands::EditFields` 하나로 쓴다. UE처럼 꺼진 줄의 칸은 회색이고, 이름 앞의 체크로 켠다.
    - 켜고 끈 사용 대상과 사용자 scene texture의 이름도 배열이므로 줄이다. 파라미터의 줄과 같은 객체를 쓴다. 머티리얼이 쓰는 출력 이름의 override는 키 None에 담는다(UE와 같다). 렌더도 그 키를 읽는다.
-   - 줄을 두지 않는 종류: 에셋 클래스가 아직 없거나(글꼴, RVT, 텍스처 컬렉션, Specular Profile) 값이 렌더에 닿지 않는 것(파라미터 컬렉션), custom primitive data에서 값을 얻는 것이다. 저장된 override는 그대로 둔다.
+   - 줄을 두지 않는 종류: 에셋 클래스가 아직 없거나(글꼴, 텍스처 컬렉션, Specular Profile) 값이 렌더에 닿지 않는 것(파라미터 컬렉션), custom primitive data에서 값을 얻는 것이다. 저장된 override는 그대로 둔다.
    - override 배열은 키 순서로 둔다. 같은 키가 둘이면 처음 것만 쓰고 편집할 때 나머지를 지운다.
    - 끄는 동안은 프레임마다 지금 값을 열린 Transaction에 쓴다. 놓으면 undo 하나가 남고 취소하면 끌기 전 값이다. Transaction은 필드마다 처음 값만 담으므로 여러 번 써도 자라지 않는다.
    - 끄는 동안의 값도 미리보기와 레벨에 보인다(ME9b4). 창은 자기 에셋을 `ShellAppliedEdits::SetShownWhileEditing`으로 표시하고, 저장하지 않은 사본은 이 에셋만 Transaction이 열려 있어도 쓴다(RocksStrata 50장 STD320).
@@ -274,7 +274,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 
 #### 부르는 쪽의 쿠킹(ME9d1)
 
-머티리얼은 함수 안의 텍스처·컬렉션·profile까지 자기 참조 표에 갖고 있고, 표는 그 머티리얼을 저장할 때만 채운다. 함수에 텍스처를 더하고 적용하면 부르는 에셋이 모두 `MaterialReferencesOutOfSync`로 쿠킹에 실패한다. 함수 인스턴스가 텍스처를 덮을 때도 같다. UE는 표를 열 때 다시 만들므로 실패하지 않는다.
+머티리얼은 함수 안의 텍스처·컬렉션·profile까지 자기 참조 표에 갖고 있고, 표는 그 머티리얼을 저장할 때만 채운다. ME9d1 전에는 함수에 텍스처를 더하고 적용하면 부르는 에셋이 모두 `MaterialReferencesOutOfSync`로 쿠킹에 실패했다. 함수 인스턴스가 텍스처를 덮을 때도 같았다. UE는 표를 열 때 다시 만들므로 실패하지 않는다.
 
 - 쿠킹은 표를 늘 그래프에서 다시 만든다. artifact의 번호와 Hard 의존은 다시 만든 표를 따른다. 저장된 표는 색인의 의존 기록으로만 쓴다(MaterialSystem 12.8절 개정 184).
 - 함수도 자기 텍스처·컬렉션·profile을 Build 의존으로 적는다. 쿠킹 대상 고르기는 함수를 거쳐 그것들까지 넓힌다. 에디터의 준비 폐포와 전체 쿠킹이 같은 규칙을 쓴다(AssetSystem 10.2절 개정 61).

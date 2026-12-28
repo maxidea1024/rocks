@@ -296,8 +296,10 @@ class MaterialGraph:
             self.link(source, self.output, pin)
 
     def document(self, comment, properties):
+        """머티리얼 소스의 글이다. 값이 None인 속성은 빼고 적는다(기본 usage를 뺄 때)."""
         props = {"usage.vertexInputs": "StaticMesh"}
         props.update(properties)
+        props = {key: value for key, value in props.items() if value is not None}
         doc = {
             "format": "rocks.material-source", "formatVersion": 1, "properties": props,
             "graph": {

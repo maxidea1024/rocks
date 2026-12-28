@@ -10,6 +10,7 @@
 #include <Graphics/PipelineState.h>
 #include <RenderData/RenderCustomDepth.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderTerrainVirtualTexture.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/TerrainBatchSource.h>
 #include <Renderer/TerrainDrawItem.h>
@@ -93,6 +94,9 @@ struct InstanceBatch {
     uint32 terrainLodBlock = 0;
     // 삼각형 모서리만 그리는 지형 편집 덧그리기다(TerrainDrawItem::wireframe).
     bool terrainWireframe = false;
+    // 가상 텍스처의 페이지에 그리는 지형의 높이를 정하는 곳이다(Docs/Design/VirtualTexture 6.4절).
+    // 그 pass는 terrainLodBlock 대신 이 값과 terrainLod를 읽는다.
+    RenderTerrainVirtualTextureHeight terrainHeight = RenderTerrainVirtualTextureHeight::Mesh;
     // 입자 그리기 번호(ParticleDrawTable — 53.13절 FU13)다. 있으면 메시가 null이고, count는 입자
     // 수, offset은 particleData 안 색인 목록의 첫 dword(없으면 ParticleIdentityIndices)다.
     // InstanceIndices에 항목이 없어 GPU 간추리기와 간접 그리기에 들어가지 않는다.

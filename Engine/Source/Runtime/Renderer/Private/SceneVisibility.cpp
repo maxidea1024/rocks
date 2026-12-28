@@ -22,6 +22,17 @@ bool IsInstanceVisible(const BoxSphereBounds<double>& worldBounds, uint32 flags,
     return Overlap(view.frustum, box) == QueryResult::Hit;
 }
 
+namespace {
+
+// 다른 view가 보이라고 해서 장면에 남은 물체를 이 view가 빼야 하면 그
+// 표다(Docs/Design/VirtualTexture 8.2절 6).
+const VirtualTexturePrimitives* PerViewRows(const VirtualTexturePrimitives& rows,
+                                            bool showsAll) noexcept {
+    return !showsAll && rows.HasShownRows() ? &rows : nullptr;
+}
+
+} // namespace
+
 Result<void> ComputeVisibleRows(const RenderScene& scene, const RenderView& view,
                                 WorkerScheduler& scheduler, Allocator& scratch,
                                 Array<uint32>& visibleRows, uint32 hiddenFlags) noexcept {
@@ -34,14 +45,17 @@ Result<void> ComputeVisibleRows(const RenderScene& scene, const RenderView& view
 
     ParallelForOptions options;
     options.minBatchSize = VisibilityMinBatchRows;
+    const VirtualTexturePrimitives* const perView =
+        PerViewRows(scene.VirtualTextureRows(), view.showVirtualTexturePrimitives);
     auto done = ParallelFor(
         scheduler, scratch, rows,
-        [&scene, &view, &visible, hiddenFlags](usize begin, usize end) noexcept {
+        [&scene, &view, &visible, hiddenFlags, perView](usize begin, usize end) noexcept {
             for (usize row = begin; row < end; ++row) {
                 const uint32 index = static_cast<uint32>(row);
                 visible[row] =
                     scene.IsRowAlive(index) && (scene.Flags(index) & hiddenFlags) == 0 &&
                             scene.HasInstances(index) &&
+                            (perView == nullptr || !perView->HidesPerView(index)) &&
                             IsInstanceVisible(scene.WorldBounds(index), scene.Flags(index),
                                               scene.DrawDistance(index), view)
                         ? 1
@@ -71,9 +85,10 @@ Result<void> ComputeVisibleRows(const RenderScene& scene, const RenderView& view
     return Result<void>::Success();
 }
 
-Result<void> ComputeVisibleTerrain(const RenderTerrainTable& table, const RenderView& view,
-                                   WorkerScheduler& scheduler, Allocator& scratch,
-                                   Array<uint32>& visibleRows) noexcept {
+Result<void> ComputeVisibleTerrain(const RenderTerrainTable& table,
+                                   const VirtualTexturePrimitives& virtualTextureRows,
+                                   const RenderView& view, WorkerScheduler& scheduler,
+                                   Allocator& scratch, Array<uint32>& visibleRows) noexcept {
     visibleRows.Clear();
     const uint32 rows = table.RowCount();
     Array<uint8> visible(scratch);
@@ -83,13 +98,16 @@ Result<void> ComputeVisibleTerrain(const RenderTerrainTable& table, const Render
 
     ParallelForOptions options;
     options.minBatchSize = VisibilityMinBatchRows;
+    const VirtualTexturePrimitives* const perView =
+        PerViewRows(virtualTextureRows, view.showVirtualTexturePrimitives);
     auto done = ParallelFor(
         scheduler, scratch, rows,
-        [&table, &view, &visible](usize begin, usize end) noexcept {
+        [&table, &view, &visible, perView](usize begin, usize end) noexcept {
             for (usize row = begin; row < end; ++row) {
                 const uint32 index = static_cast<uint32>(row);
                 if (!table.IsRowAlive(index) || table.GpuRow(index) == NoTerrainGpuRow ||
-                    table.LodCell(index) == NoTerrainLodCell) {
+                    table.LodCell(index) == NoTerrainLodCell ||
+                    (perView != nullptr && perView->HidesPerView(index))) {
                     visible[row] = 0;
                     continue;
                 }

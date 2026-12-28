@@ -13,6 +13,7 @@
 #include <Renderer/PostLens.h>
 #include <Renderer/PostMotionBlur.h>
 #include <Renderer/CustomDepth.h>
+#include <Renderer/ReflectionMixing.h>
 #include <Renderer/TemporalAA.h>
 #include <Renderer/TemporalSuperResolutionMath.h>
 #include <Renderer/ViewResolution.h>
@@ -228,6 +229,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return reason;
     }
 
+    if (const char* reason = ValidateReflectionMixingSettings(desc.reflectionMixingSettings)) {
+        return reason;
+    }
+
     // NaN도 거부한다(53.8절 FU8).
     // 엔진의 super resolution은 AA 방식이 고른다(54.0절 TSD2).
     if (desc.post.temporalUpscaler == TemporalUpscalerMethod::SuperResolution) {
@@ -412,11 +417,17 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.renderPath = desc.renderPath;
     view.pathTraced = desc.renderMode == RenderMode::PathTracing;
     view.post = desc.post;
-    // 편집 보기 모드 파생값(42.5a절 RN6a — UE EngineShowFlagOverride: Unlit·Wireframe은 Lighting·
-    // PostProcessing 끔)이다.
+    // 편집 보기 모드 파생값(42.5a절 RN6a — UE EngineShowFlagOverride: Unlit·Wireframe·Lightmap
+    // Density·Lightmap Texels·Stationary Light Overlap과 가상 텍스처 둘은 Lighting·PostProcessing
+    // 끔)이다.
     view.viewMode = desc.viewMode;
-    view.lighting =
-        desc.viewMode != RenderViewMode::Unlit && desc.viewMode != RenderViewMode::Wireframe;
+    view.lighting = desc.viewMode != RenderViewMode::Unlit &&
+                    desc.viewMode != RenderViewMode::Wireframe &&
+                    desc.viewMode != RenderViewMode::LightmapDensity &&
+                    desc.viewMode != RenderViewMode::LightmapTexels &&
+                    desc.viewMode != RenderViewMode::StationaryLightOverlap &&
+                    desc.viewMode != RenderViewMode::VirtualTextureResidency &&
+                    desc.viewMode != RenderViewMode::VirtualTexturePages;
     view.postProcessing = view.lighting;
     // 이어서 갱신하지 않는 view는 표본을 쌓을 프레임이 없다(UE
     // FSceneView::SetupAntiAliasingMethod).
@@ -427,6 +438,11 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.directLighting = view.lighting && desc.viewMode != RenderViewMode::Reflections;
     view.wireframe = desc.viewMode == RenderViewMode::Wireframe;
     view.wireframeBackground = desc.wireframeBackground;
+    // 두 모드는 pass가 같고 셰이더가 viewMode로 색을 가른다(42.5g절).
+    view.lightmapDensity = desc.viewMode == RenderViewMode::LightmapDensity ||
+                           desc.viewMode == RenderViewMode::LightmapTexels;
+    view.stationaryLightOverlap = desc.viewMode == RenderViewMode::StationaryLightOverlap;
+    view.showVolumeLightmapSamples = desc.showVolumeLightmapSamples && view.lighting;
     view.forcedLod = desc.forcedLod;
     if (!view.lighting) {
         view.post.ambientOcclusionIntensity = 0.0f;
@@ -461,6 +477,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.cameraMotionBlur = desc.cameraMotionBlur;
     view.motionBlurSettings = desc.motionBlurSettings;
     view.customDepthSettings = desc.customDepthSettings;
+    view.reflectionMixingSettings = desc.reflectionMixingSettings;
     view.postMaterialSettings = desc.postMaterialSettings;
     view.post.motionBlur = ResolveMotionBlurSettings(desc.motionBlurSettings, desc.post.motionBlur);
     view.lensDistortion = desc.lensDistortion;
@@ -525,7 +542,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.offlineRender = desc.offlineRender;
     view.visualizeLocalExposure = desc.visualizeLocalExposure;
     // UE bVisualizeHDR = VisualizeHDR && !Wireframe(PostProcessing.cpp:492).
-    view.visualizeHdr = desc.visualizeHdr && !view.wireframe;
+    view.visualizeHdr = desc.visualizeHdr && !view.IsViewModePass();
     view.subsurfaceMode = !desc.subsurfaceScatteringPass ? SubsurfaceMode::Bypass
                           : desc.subsurfaceHalfRes       ? SubsurfaceMode::HalfRes
                                                          : SubsurfaceMode::FullRes;
@@ -544,6 +561,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.subsurfaceBurleyBilateralNormal = desc.subsurfaceBurleyBilateralNormal;
     view.translucencyStandardSeparated = desc.translucencyStandardSeparated;
     view.editorView = desc.editorView;
+    view.showVirtualTexturePrimitives = desc.editorView && desc.showVirtualTexturePrimitives;
     view.editorSelectionColor = desc.editorSelectionColor;
     view.editorSubduedSelectionColor = desc.editorSubduedSelectionColor;
     view.editorSelectionHighlightIntensity =
@@ -785,7 +803,9 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
         (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular | ViewFlagDeferred
                                                     : 0u) |
         (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u) |
-        (GathersIndirectDiffuse(current.indirectLighting.gi) ? ViewFlagRadiaGather : 0u);
+        (GathersIndirectDiffuse(current.indirectLighting.gi) ? ViewFlagRadiaGather : 0u) |
+        // noise는 시간 누적이 있어야 사라진다(VirtualTexture VTD12).
+        (IsTemporalAntiAliasing(current.post.antiAliasing) ? ViewFlagVirtualTextureNoise : 0u);
     out.viewMode = static_cast<uint32>(current.viewMode);
     // 간접광 배율 셋(35.2절 RS11a — UE
     // IndirectLightingColorScale·PrecomputedIndirect*ColorScale)이다.

@@ -7,6 +7,7 @@
 #include <RenderBase/SharedConstantBindings.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/RendererDecalConstants.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -14,7 +15,6 @@
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/DecalDefinitions.h>
 
-#include "RendererDecalConstants.h"
 #include "RendererMaterialDraw.h"
 
 // deferred decal pass다(Docs/Design/Renderer 30.5절 RS7d2 — UE PostProcessDeferredDecals.cpp
@@ -125,7 +125,8 @@ DecalConstants MakeDecalConstants(const ViewDecal& decal, const RenderView& view
     constants.decalOrientation = {static_cast<float>(decal.transforms.orientation.x),
                                   static_cast<float>(decal.transforms.orientation.y),
                                   static_cast<float>(decal.transforms.orientation.z), 0.0f};
-    constants.decalParams = {decal.fadeAlpha, decal.lifetimeAlpha, 0.0f, 0.0f};
+    constants.decalParams = {decal.fadeAlpha, decal.lifetimeAlpha,
+                             static_cast<float>(decal.id.slot.index), 0.0f};
     constants.decalColor = {decal.color.x, decal.color.y, decal.color.z, decal.color.w};
     return constants;
 }
@@ -221,7 +222,8 @@ RendererGpu::MaterialPassShaders& RendererGpu::DecalShadersOf(MaterialGpu& entry
     }
 }
 
-const char* RendererGpu::PrepareDecalPasses(const RenderMaterial& material, uint32 textureCount,
+const char* RendererGpu::PrepareDecalPasses(const graphics::Device& device,
+                                            const RenderMaterial& material, uint32 textureCount,
                                             uint32 renderPaths, MaterialGpu& entry) noexcept {
     auto vertex = shaders_->FindEntry(DeferredDecalVertexType.hash, shader::NoVertexInputType);
     if (!vertex) {
@@ -248,8 +250,10 @@ const char* RendererGpu::PrepareDecalPasses(const RenderMaterial& material, uint
             continue;
         }
 
+        const bool feedback = UsesVirtualTextureFeedback(device, material.traits, 0);
         auto pixel = project_->FindMaterialEntry(material.bundleId, pass.type->hash,
-                                                 shader::NoVertexInputType);
+                                                 shader::NoVertexInputType,
+                                                 VirtualTextureFeedbackPermutation(feedback));
         if (!pixel) {
             return "decal shaders are missing from the project shader set";
         }

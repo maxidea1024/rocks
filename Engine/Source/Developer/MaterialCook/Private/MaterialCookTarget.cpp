@@ -17,6 +17,7 @@ MakeMaterialTranslationTarget(material::MaterialQualityLevel quality,
     }
 
     target.dualSourceBlending = facts.dualSourceBlending;
+    target.runtimeVirtualTextures = (facts.features & shader::ShaderFeaturePixelStorage) != 0;
 
     return target;
 }
@@ -76,7 +77,9 @@ bool SameConsultedTarget(const material::MaterialTranslationTarget& left,
            (!read(MaterialTargetField::DualSourceBlending) ||
             left.dualSourceBlending == right.dualSourceBlending) &&
            (!read(MaterialTargetField::ForwardScreenSpaceReflections) ||
-            left.forwardScreenSpaceReflections == right.forwardScreenSpaceReflections);
+            left.forwardScreenSpaceReflections == right.forwardScreenSpaceReflections) &&
+           (!read(MaterialTargetField::RuntimeVirtualTextures) ||
+            left.runtimeVirtualTextures == right.runtimeVirtualTextures);
 }
 
 } // namespace rocks

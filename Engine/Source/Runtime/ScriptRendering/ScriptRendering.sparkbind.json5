@@ -1,0 +1,92 @@
+{
+    // C++ 함수 없이 ScriptRenderingBridge가 정의하는 Sparks 선언이다
+    // (Docs/Design/RenderTargetTexture 13장). ID와 서술자는 ScriptRenderingBridge와 같아야 한다.
+    format: 1,
+    package: "Rocks",
+    module: "ScriptRendering",
+    hostDefined: true,
+    types: [
+        // render target 하나의 사용자다. 값을 버리면 사용자 하나가 준다.
+        {
+            name: "RenderTarget", id: "0000000053524e440000005254475401", kind: "object", held: true,
+            functions: [
+                { name: "Width", id: "0000000053524e440000005744544801", returns: "int", pure: true },
+                { name: "Height", id: "0000000053524e440000004847485401", returns: "int", pure: true },
+                { name: "IsReady", id: "0000000053524e440000004952445901", returns: "bool", pure: true },
+                {
+                    name: "Resize", id: "0000000053524e440000005253495a01",
+                    parameters: [
+                        { name: "width", type: "int" },
+                        { name: "height", type: "int" },
+                    ],
+                },
+                {
+                    name: "Clear", id: "0000000053524e44000000434c455201",
+                    parameters: [ { name: "color", type: "Color" } ],
+                },
+                {
+                    name: "Draw", id: "0000000053524e440000004452415701",
+                    parameters: [ { name: "material", type: "DynamicMaterial?" } ],
+                },
+            ],
+        },
+        // 실행 중에 값을 바꾸는 머티리얼의 사용자다. 값을 버리면 사용자 하나가 준다.
+        {
+            name: "DynamicMaterial", id: "0000000053524e44000000444d415401", kind: "object", held: true,
+            functions: [
+                {
+                    name: "SetScalar", id: "0000000053524e440000005353434c01",
+                    parameters: [
+                        { name: "name", type: "string" },
+                        { name: "value", type: "float" },
+                    ],
+                },
+                {
+                    name: "SetVector", id: "0000000053524e440000005356454301",
+                    parameters: [
+                        { name: "name", type: "string" },
+                        { name: "value", type: "Color" },
+                    ],
+                },
+                {
+                    name: "SetTexture", id: "0000000053524e440000005354455801",
+                    parameters: [
+                        { name: "name", type: "string" },
+                        { name: "texture", type: "Texture" },
+                    ],
+                },
+                {
+                    name: "SetRenderTarget", id: "0000000053524e440000005354475401",
+                    parameters: [
+                        { name: "name", type: "string" },
+                        { name: "target", type: "RenderTarget?" },
+                    ],
+                },
+            ],
+        },
+        {
+            extends: "RenderingSystem",
+            functions: [
+                {
+                    name: "CreateRenderTarget", id: "0000000053524e440000004352455401", effects: ["acquire"],
+                    parameters: [
+                        { name: "width", type: "int" },
+                        { name: "height", type: "int" },
+                        { name: "format", type: "RenderTargetTextureFormat" },
+                    ],
+                    returns: "RenderTarget?",
+                },
+                {
+                    name: "OpenRenderTarget", id: "0000000053524e440000004f50454e01", effects: ["acquire"],
+                    parameters: [ { name: "asset", type: "RenderTargetTexture2D" } ],
+                    returns: "RenderTarget?",
+                },
+                {
+                    name: "CreateMaterial", id: "0000000053524e44000000434d415401", effects: ["acquire"],
+                    parameters: [ { name: "parent", type: "MaterialBase" } ],
+                    returns: "DynamicMaterial?",
+                },
+            ],
+        },
+    ],
+}

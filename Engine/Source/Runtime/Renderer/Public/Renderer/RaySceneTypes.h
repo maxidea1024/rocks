@@ -39,6 +39,8 @@ struct RaySceneViewDesc {
     // 경로 추적 view다. 거리와 크기로 인스턴스를 빼지 않고(10.2절 — 그리기 거리는 지킨다), 반투명
     // 구획의 히트의 묶음과 투과 테이블을 요청한다(10.13절).
     bool pathTraced = false;
+    // 런타임 가상 텍스처에만 그리는 물체를 보이는 view다(Docs/Design/VirtualTexture 8.2절).
+    bool showVirtualTexturePrimitives = false;
 };
 
 // 마스크나 반투명 구획의 기록 번호와, 그 구획이 받은 테이블이다(테이블을 쓰지 않으면 빈 값).

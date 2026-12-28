@@ -8,9 +8,9 @@ view마다 CPU(`SelectRayShadowLights`)가 고른다. 아래를 모두 만족하
 
 | 조건 | 규칙 |
 | --- | --- |
-| view | Deferred이고, 조명과 직접광을 그리고, 반사·하늘빛 capture view가 아니다. Forward+는 그림자 맵만 쓴다(UE와 같다) |
+| view | Deferred이고, 조명과 직접광을 그리고, 반사·하늘빛 capture view가 아니다. 보기 모드 pass 하나로 그리는 view(와이어프레임, 라이트맵 밀도, Stationary 광원 겹침)도 뺀다. Forward+는 그림자 맵만 쓴다(UE와 같다) |
 | 장치 | `RayScene`을 만들 수 있다(RYD2, `render.ray_scene.enabled`) |
-| 광원 | 동적 그림자를 드리운다(그림자 규칙 30.6.6절을 적용한 뒤의 `castShadows`) |
+| 광원 | 동적 그림자를 드리운다(그림자 규칙 30.6.6절을 적용한 뒤의 `castShadows`). 그림자가 구운 mask뿐인 광원(광원 자료 칸 5.z의 bit 8)은 빼고, 상한에도 세지 않는다 |
 | 광원의 설정 | `RenderLightDesc::rayShadow`가 `Enabled`이거나, `UseProjectSetting`이고 `render.ray_shadows.enabled`가 참이다 |
 | 종류의 설정 | `render.ray_shadows.directional`, `.point`, `.spot`, `.rect`(모두 기본 참) |
 
@@ -26,6 +26,7 @@ view마다 CPU(`SelectRayShadowLights`)가 고른다. 아래를 모두 만족하
 - 투과를 켠 광원의 `SubsurfaceProfile` 픽셀에서 y는 부호화한 광학 깊이 `1 − 깊이 / 최대 깊이`다. 그림자 맵의 y와 같은 뜻이다(Renderer 32.6.19절).
 - 조명 셰이더는 `ForwardLightContribution`에서 `ForwardLightShadowFiltered` 대신 마스크를 읽는다. 기능 `ROCKS_FEATURE_RAY_QUERY`가 있는 형식의 Deferred 조명 셰이더만 이 갈래를 갖는다. 퍼뮤테이션은 늘지 않는다.
 - 이번 프레임에 마스크가 없으면 1 × 1 텍스처를 묶는다. 셰이더는 텍스처의 폭이 1이면 그림자 맵을 읽는다. 층 번호는 CPU가 장면의 준비를 모른 채 주므로 이 확인이 필요하다.
+- 구운 그림자 mask가 있는 화소는 마스크의 값에 그 mask를 합친다. 지역 광원은 곱하고, 방향광은 CSM이 끝나는 거리의 fade로 섞는다(Renderer 30.6.6절).
 - 접촉 그림자와 물체별 반투명 그림자는 지금처럼 마스크의 값에 이어서 곱하거나 최솟값을 취한다. 광선은 반투명 물체를 보지 않는다(UE `r.RayTracing.Shadows.Translucency` 0).
 - 여러 겹 화소(LayeredSurface)의 closure는 x를 읽는다. 한 픽셀에 산란이 다른 closure가 여럿 있을 수 있으므로, 투과나 산란 그림자를 쓰는 closure의 y는 그림자 맵에서 읽는다. 나머지 closure의 y는 x와 같다.
 

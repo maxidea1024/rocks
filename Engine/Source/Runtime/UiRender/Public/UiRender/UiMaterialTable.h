@@ -108,6 +108,7 @@ struct ROCKS_UIRENDER_API UiMaterialSource {
     uint32 referencedTextureCount = 0;
     uint32 parameterCollectionCount = 0;
     uint32 referencedSparseVolumeTextureCount = 0;
+    uint32 virtualTextureCount = 0;
     bool freezeTime = false;
 };
 

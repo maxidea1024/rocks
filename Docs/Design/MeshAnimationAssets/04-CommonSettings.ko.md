@@ -85,7 +85,7 @@ StaticMesh: simpleCollision, complexity CollisionComplexity { Default, SimpleAnd
 
 ### 4.7 LOD 화면 크기와 플랫폼별 값
 
-LOD 화면 크기(UE `FPerPlatformFloat ScreenSize` — Rocks `PerPlatformFloat`, 5.5.1절 2, StaticMeshSourceData.h:177-182)와 최소 LOD는 플랫폼별 값이다. 텍스처의 플랫폼별 설정과 같은 장치(기본값 + TargetProfile 이름별 덮어쓰기 표, AssetSystem 12.4절)를 쓴다. `autoComputeLodScreenSize`(UE `GetAutoComputeLODScreenSize()` — 멤버 직접 접근은 5.7부터 deprecated, StaticMesh.h:720)와 `lodGroup Name`도 둔다. 메시 LOD 그룹 표는 TargetProfile에 텍스처 LOD 그룹과 나란히 둔다(요구 MR9).
+LOD 화면 크기(UE `FPerPlatformFloat ScreenSize` — Rocks `PerPlatformFloat`, 5.5.1절 2, StaticMeshSourceData.h:177-182)와 최소 LOD는 플랫폼별 값이다. 텍스처의 플랫폼별 설정과 같은 장치(기본값 + TargetProfile 이름별 덮어쓰기 표, AssetSystem 12.4절)를 쓴다. `autoComputeLodScreenSize`(UE `GetAutoComputeLODScreenSize()` — 멤버 직접 접근은 5.7부터 deprecated, StaticMesh.h:720)와 `lodGroup Name`도 둔다. 메시 LOD 그룹 테이블은 TargetProfile에 텍스처 LOD 그룹과 나란히 둔다(요구 MR9 — 5.8절). 스킨 메시는 그룹 대신 LOD 설정 에셋을 쓴다(6.9절).
 
 ### 4.8 구현에서 정한 점(MA3a)
 

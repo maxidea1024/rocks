@@ -341,6 +341,10 @@ TEST(Renderer_HeterogeneousVolumesWanted) {
     view.renderPath = render::RenderPath::Deferred;
     CHECK(render::HeterogeneousVolumesWanted(settings, view, false));
     CHECK(!render::HeterogeneousVolumesWanted(settings, view, true));
+    // 경로 추적은 볼륨을 경로 안에서 적분한다(RayScene 13.8절).
+    view.pathTraced = true;
+    CHECK(!render::HeterogeneousVolumesWanted(settings, view, false));
+    view.pathTraced = false;
     view.heterogeneousVolumes = false;
     CHECK(!render::HeterogeneousVolumesWanted(settings, view, false));
     view.heterogeneousVolumes = true;

@@ -1,0 +1,96 @@
+// Render target draw test (make_target_draw.py): User Interface: additive.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh",
+    "traits.domain": "UserInterface",
+    "traits.blendMode": "Additive"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "36dd39a9-dd5a-549a-babe-e5409686580b",
+    "graphs": [
+      {
+        "id": "36dd39a9-dd5a-549a-babe-e5409686580b",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "42658bd7-1d74-51a9-931f-a85fd2d73d0a",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "3253081f-3eda-59d8-95ab-308e0ccd0629",
+            "type": "Material.SurfaceUserInterface",
+            "typeVersion": 1
+          },
+          {
+            "id": "cfb54e97-cec0-5730-bd9c-28f3a82b3b6d",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.6,
+                  "g": 0.3,
+                  "b": 0.1,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "22516eb1-50ca-5051-8888-5dfd130d6a0a",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "cfb54e97-cec0-5730-bd9c-28f3a82b3b6d",
+              "Result"
+            ],
+            "to": [
+              "3253081f-3eda-59d8-95ab-308e0ccd0629",
+              "Color"
+            ]
+          },
+          {
+            "from": [
+              "22516eb1-50ca-5051-8888-5dfd130d6a0a",
+              "Result"
+            ],
+            "to": [
+              "3253081f-3eda-59d8-95ab-308e0ccd0629",
+              "Opacity"
+            ]
+          },
+          {
+            "from": [
+              "3253081f-3eda-59d8-95ab-308e0ccd0629",
+              "Result"
+            ],
+            "to": [
+              "42658bd7-1d74-51a9-931f-a85fd2d73d0a",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -436,9 +436,12 @@ bool AuthorManyActorPrefab(PlacementScene& scene, uint64 id, const char* path, u
 // layerRoot)를 레벨 인스턴스 편집(AddLevelInstanceAddedNested)으로 더한다. layerValues면(G = Lamp,
 // AuthorMarkedPrefab 뒤) G 층 EditorValueScene(EditorOnly 노드)에 MarkerValue, G 층 part(남는
 // 노드)에 ChangedSetting을 둔다. layerComponent면 G 층 뿌리 Actor에 SaveComponent를 더한다(부모가
-// [G, …] 원형 주소인 추가 노드).
+// [G, …] 원형 주소인 추가 노드). edit가 있으면 G 층 뿌리 Actor로 한 번 부른다(거짓이면 실패한다).
 inline bool SaveNestedPlacementLevel(PlacementScene& scene, uint64 nested, Guid layerRoot,
-                                     bool layerValues, bool layerComponent) noexcept {
+                                     bool layerValues, bool layerComponent,
+                                     bool (*edit)(World& world, ObjectHandle actor,
+                                                  void* user) noexcept = nullptr,
+                                     void* user = nullptr) noexcept {
     EditorSide side(scene);
     if (!side.Start(2) || !side.Open()) {
         return false;
@@ -481,6 +484,10 @@ inline bool SaveNestedPlacementLevel(PlacementScene& scene, uint64 nested, Guid 
     }
 
     if (layerComponent && !world.AddComponent<SaveComponent>(layerActor.Value())) {
+        return false;
+    }
+
+    if (edit != nullptr && !edit(world, layerActor.Value(), user)) {
         return false;
     }
 

@@ -25,8 +25,10 @@ VkAttachmentStoreOp StoreOf(StoreAction action) noexcept {
                                         : VK_ATTACHMENT_STORE_OP_DONT_CARE;
 }
 
-// clear 값은 형식의 셰이더 값 계열로 쓴다(정수 형식은 D3D처럼 실수를 정수로 바꾼 값).
-VkClearColorValue ClearValueOf(PixelFormat format, const ClearColor& clear) noexcept {
+} // namespace
+
+VkClearColorValue ClearValueOf(PixelFormat format, const ClearColor& color) noexcept {
+    const ClearColor clear = ResolveClearColor(format, color);
     const float values[4] = {clear.r, clear.g, clear.b, clear.a};
     VkClearColorValue value = {};
     const PixelShaderType type = GetPixelFormatInfo(format).shaderType;
@@ -42,8 +44,6 @@ VkClearColorValue ClearValueOf(PixelFormat format, const ClearColor& clear) noex
 
     return value;
 }
-
-} // namespace
 
 Result<VkFramebuffer> VulkanDevice::FramebufferFor(VkRenderPass renderPass,
                                                    const VkImageView* views, uint32 count,

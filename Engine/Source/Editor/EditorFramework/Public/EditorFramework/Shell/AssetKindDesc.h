@@ -36,6 +36,8 @@ using AssetCreator = Delegate<Result<AssetId>(const AssetCreateArgs&)>;
 //   FAssetCategoryPath의 하위 범주). 같은 이름끼리 모인다. 비면 범주에 바로 보인다.
 // - createSection: 만들기 메뉴에서 이 이름의 머리글 아래에 모은다(33.12절 11 — UE
 //   ECategoryMenuType::Section). 비면 머리글 없는 앞 묶음이다. createMenu가 있으면 보지 않는다.
+// - isAbstract: 이 타입 그대로인 에셋이 없는 묶음이다(파생 종류의 문맥 메뉴가 이 종류의 것을
+//   물려받고, 섞어 고르면 이 종류의 메뉴가 열린다). Filters 메뉴에 보이지 않는다.
 // - preview: 열지 않고 틀어 보는 방법(없어도 된다 — 파생 타입은 가장 가까운 종류의 것을 쓴다).
 // - placement: 레벨 viewport에 끌어 놓을 때 만들 Actor(없어도 된다 — 파생 타입은 가장 가까운 종류의
 //   것을 쓴다).
@@ -53,6 +55,7 @@ struct AssetKindDesc {
     AssetCreator create{};
     Text createMenu{};
     Text createSection{};
+    bool isAbstract = false;
     AssetPreview preview{};
     AssetPlacement placement{};
     ModuleLease lease{};

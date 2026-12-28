@@ -231,7 +231,8 @@ TEST(LevelViewportPreferences_AttachedWritesUserLayerAndReloads) {
     CHECK(RealtimeIs(preferences, ViewportPrefsSecondKey, true));
 }
 
-// 노출 덮어쓰기(렌더러 51.4.6절 PP1f5)는 Realtime과 같은 항목에 저장되고 되살아난다.
+// 노출 덮어쓰기(렌더러 51.4.6절 PP1f5)와 볼륨 표본 표시(Ignis 14.19.7절)는 Realtime과 같은 항목에
+// 저장되고 되살아난다.
 TEST(LevelViewportPreferences_ExposureRoundTrips) {
     ViewportPrefsFixture fixture("exposure", true);
     LevelViewportPreferences preferences(fixture.allocator);
@@ -240,6 +241,8 @@ TEST(LevelViewportPreferences_ExposureRoundTrips) {
     value.realtime = false;
     value.fixedExposure = true;
     value.fixedEv100 = -2.5f;
+    value.volumeLightmapSamples = true;
+    value.virtualTexturePrimitives = true;
     REQUIRE(preferences.SetViewport(LevelViewportDefaultKey, value));
     // Realtime을 바꿔도 노출이 남는다.
     REQUIRE(SetRealtime(preferences, LevelViewportDefaultKey, true));
@@ -260,6 +263,8 @@ TEST(LevelViewportPreferences_ExposureRoundTrips) {
         CHECK(read.Value().realtime);
         CHECK(read.Value().fixedExposure);
         CHECK(read.Value().fixedEv100 == -2.5f);
+        CHECK(read.Value().volumeLightmapSamples);
+        CHECK(read.Value().virtualTexturePrimitives);
         reloaded.Release();
     }
 

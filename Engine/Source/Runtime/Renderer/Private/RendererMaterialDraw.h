@@ -16,8 +16,11 @@
 #include <RenderBase/ShaderResourceMap.h>
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderStaticLightingDesc.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/StaticLightingBindingSlots.h>
 #include <Renderer/TerrainBindingSlots.h>
+#include <Renderer/VirtualTextureProducer.h>
 
 namespace rocks::render {
 
@@ -48,22 +51,46 @@ inline constexpr uint32 RadiaTranslucencyProbeCellsSlot = 12;
 // 인스턴스 묶음 값과 custom data(SceneResources::instanceGroups·instanceCustomData — 55.4절)다.
 inline constexpr uint32 InstanceGroupsSlot = 13;
 inline constexpr uint32 InstanceCustomDataSlot = 14;
+// 구운 라이트맵의 texel 상태(MeshPassParameters::lightmapTexelMarks —
+// Docs/Design/Ignis 14.19.6절)다.
+inline constexpr uint32 LightmapTexelMarksSlot = 15;
 // Polyte 정점 입력의 버퍼(PolyteSurfaceParameters와 PolyteMaterialRasterParameters —
-// Docs/Design/Polyte 6.2.3절과 5.7절)다. 그 정점 입력이 쓰지 않는 메시 자료의 slot을 다시
-// 쓴다(PolyteMeshPassBindingNames의 표에서만).
-inline constexpr uint32 PolytePagesSlot = SkinDataSlot;
+// Docs/Design/Polyte 6.2.3절과 5.7절)다. 그 정점 입력이 쓰지 않는 메시 자료의 slot을 다시 쓰고,
+// 모자란 것은 뒤에 잇는다(PolyteMeshPassBindingNames의 표에서만). 13–15는 보통 메시 자료의 몫으로
+// 비워 둔다. skin 자료는 Polyte도 읽는다.
+inline constexpr uint32 PolytePagesSlot = 16;
 inline constexpr uint32 PolyteVisibleSlot = MorphDeltasSlot;
 inline constexpr uint32 PolyteBinStateSlot = ClothVerticesSlot;
 inline constexpr uint32 PolyteTileListSlot = TerrainDataSlot;
 inline constexpr uint32 PolyteSectionsSlot = ParticleDataSlot;
+inline constexpr uint32 PolyteTessellationReadSlot = 17;
+inline constexpr uint32 PolyteDisplacementSlot = 18;
 // 지형 정점 입력의 heightmap 텍스처·샘플러 이름이다(TerrainVertexFetch.rsh — 그리기마다 묶는다).
 inline constexpr StringView TerrainHeightmapName("TerrainHeightmap");
 inline constexpr StringView TerrainHeightmapSamplerName("TerrainHeightmapSampler");
-// 라이트맵 계수 atlas와 샘플러 이름이다(StaticLighting/LightmapSample.rsh — 그리기마다 묶는다,
-// 30.6.4절 RS7e1).
-inline constexpr StringView StaticLightingCoefficientsName("StaticLightingCoefficients");
-inline constexpr StringView
-    StaticLightingCoefficientsSamplerName("StaticLightingCoefficientsSampler");
+// 라이트맵 atlas와 볼륨 라이트맵의 텍스처·샘플러 이름이다(StaticLightingBindingSlots 순서,
+// StaticLighting/LightmapSample.rsh·VolumeLightmapSample.rsh — 그리기마다 묶는다, 30.6.4절 RS7e1·
+// 30.6.10절 RS7e4c).
+inline constexpr StringView StaticLightingTextureNames[StaticLightingTextureCount] = {
+    StringView("StaticLightingCoefficients"), StringView("StaticLightingShadow"),
+    StringView("StaticLightingSkyOcclusion"), StringView("VolumeLightmapStack"),
+    StringView("VolumeLightmapAmbient")};
+inline constexpr StringView StaticLightingSamplerNames[StaticLightingTextureCount] = {
+    StringView("StaticLightingCoefficientsSampler"), StringView("StaticLightingShadowSampler"),
+    StringView("StaticLightingSkyOcclusionSampler"), StringView("VolumeLightmapStackSampler"),
+    StringView("VolumeLightmapAmbientSampler")};
+
+// 라이트맵 정책 그리기가 묶는 atlas 텍스처다(StaticLightingBindingSlots 순서). 정적 그림자나 하늘
+// 가림이 없는 atlas는 계수를 대신 묶는다. 라이트맵 행의 bit가 0이라 셰이더가 읽은 값을 버린다.
+inline void LightmapAtlasHandles(const RenderLightmapAtlasDesc& atlas,
+                                 RenderHandle (&out)[LightmapTextureCount]) noexcept {
+    const RenderHandle coefficients{atlas.coefficients.slot};
+    out[LightmapCoefficientsTexture] = coefficients;
+    out[LightmapStaticShadowTexture] =
+        atlas.staticShadow.IsNull() ? coefficients : RenderHandle{atlas.staticShadow.slot};
+    out[LightmapSkyOcclusionTexture] =
+        atlas.skyOcclusion.IsNull() ? coefficients : RenderHandle{atlas.skyOcclusion.slot};
+}
 
 // 머티리얼 생성 원문의 자원 이름은 MaterialSchema MaterialBindingNames.h다(원문 작성기·UI 렌더러와
 // 공유 — MaterialSystem 7.4절 9항).
@@ -103,11 +130,20 @@ struct MaterialTextureBinding {
     GraphTexture texture;
 };
 
-// 텍스처 slot 하나가 단계마다 내는 텍스처 묶기 최대 수다(SVT slot은 page table·tile A·B — 48.10절
-// 4). 묶기 배열은 slot 수 × MaterialStageCount × 이 값 + 1이다.
-inline constexpr uint32 MaterialTextureBindingsPerSlot = 3;
-// 라이트맵 정책 그리기가 더하는 텍스처 묶기 수다(계수 atlas — 30.6.4절 RS7e1).
-inline constexpr uint32 LightmapTextureBindings = 1;
+// 텍스처 slot 하나가 단계마다 내는 텍스처 묶기 최대 수다. 가상 텍스처의 페이지 테이블과 layer
+// 셋이 가장 많다(VirtualTexture 7.8절).
+inline constexpr uint32 MaterialTextureBindingsPerSlot = 4;
+
+// slot이 slotCount개인 머티리얼의 MaterialTextureBinding 배열의 크기다.
+constexpr usize MaterialTextureBindingCapacity(usize slotCount) noexcept {
+    return slotCount * MaterialStageCount * MaterialTextureBindingsPerSlot + 1;
+}
+
+// 같은 머티리얼의 MaterialPagedTextureBinding 배열의 크기다.
+constexpr usize MaterialPagedTextureBindingCapacity(usize slotCount) noexcept {
+    return slotCount * MaterialStageCount + 1;
+}
+
 // SVT slot 하나가 단계마다 쓰는 MaterialPassShaders::sparseVolumeSlots 자리 수다(tile A·tile B·tile
 // A 샘플러·tile B 샘플러·packed 상수 블록 — page table은 textureSlots의 MaterialTexture<k> 자리).
 inline constexpr uint32 MaterialSparseVolumeSlotsPerStage = 5;
@@ -116,10 +152,18 @@ inline constexpr uint32 MaterialSparseVolumeTileBSlot = 1;
 inline constexpr uint32 MaterialSparseVolumeTileASamplerSlot = 2;
 inline constexpr uint32 MaterialSparseVolumeTileBSamplerSlot = 3;
 inline constexpr uint32 MaterialSparseVolumeUniformsSlot = 4;
+// SVT slot 하나가 단계마다 묶는 텍스처 수다(page table, tile A, tile B).
+inline constexpr uint32 MaterialSparseVolumeTextures = 3;
+// 런타임 가상 텍스처 slot 하나가 단계마다 쓰는 MaterialPassShaders::virtualTextureSlots 자리 수다.
+// 앞의 VirtualTextureMaxLayers개가 layer이고 끝이 상수 블록이다. 페이지 테이블은 textureSlots의
+// 자리다.
+inline constexpr uint32 MaterialVirtualTextureSlotsPerStage = VirtualTextureMaxLayers + 1;
+inline constexpr uint32 MaterialVirtualTextureConstantsSlot = VirtualTextureMaxLayers;
 
-// 머티리얼 SVT slot의 샘플러·packed 상수 블록 묶기 하나다(48.10절 4 — 텍스처 셋은
-// MaterialTextureBinding). 샘플러는 늘 bilinear·clamp다(UE SF_Bilinear·AM_Clamp).
-struct MaterialSparseVolumeBinding {
+// 페이지로 나뉜 텍스처(SVT와 런타임 가상 텍스처) slot의 샘플러·상수 블록 묶기 하나다(48.10절 4 —
+// 텍스처는 MaterialTextureBinding). 샘플러는 SVT에만 있고 늘 bilinear·clamp다(UE
+// SF_Bilinear·AM_Clamp). 가상 텍스처의 layer는 공유 샘플러로 읽는다.
+struct MaterialPagedTextureBinding {
     graphics::ShaderStage stage = graphics::ShaderStage::Pixel;
     uint32 tileASamplerSlot = NoMaterialBindingSlot;
     uint32 tileBSamplerSlot = NoMaterialBindingSlot;
@@ -136,6 +180,16 @@ graphics::SamplerDesc SparseVolumeTileSamplerDesc() noexcept;
 void FindMaterialSparseVolumeSlots(const shader::ShaderBindingLayout& layout, uint32 slot,
                                    uint32* out) noexcept;
 
+// 텍스처 slot의 가상 텍스처 자리(MaterialTexture<slot>Layer0–2, Uniforms — VirtualTexture 7.2절)를
+// layout에서 찾아 out[MaterialVirtualTextureSlotsPerStage]에 쓴다. 없으면
+// NoMaterialBindingSlot이다.
+void FindMaterialVirtualTextureSlots(const shader::ShaderBindingLayout& layout, uint32 slot,
+                                     uint32* out) noexcept;
+
+// 피드백 판의 쓰기 텍스처 자리다(VirtualTexture 7.8절). 자리 0은 다층 저장과 Polyte의 것이고,
+// 반투명 조명 볼륨의 표지 pass는 이 자리도 자기 이미지로 바꾼다.
+inline constexpr uint32 VirtualTextureFeedbackSlot = 1;
+
 // 머티리얼 그리기의 묶기 값이다(그래프 arena — 23.5절). 지도는 머티리얼 GPU 자원의 것이다(그래프
 // 실행까지 그대로다: 머티리얼 자원은 다음 AddScenePasses에서만 바뀐다).
 struct MaterialDraw {
@@ -149,12 +203,16 @@ struct MaterialDraw {
     uint32 sharedClampSlots[MaterialStageCount] = {};
     const MaterialTextureBinding* textures = nullptr;
     uint32 textureCount = 0;
-    // SVT slot의 샘플러·상수 블록 묶기다(48.10절 4 — 없으면 0개).
-    const MaterialSparseVolumeBinding* sparseVolumes = nullptr;
-    uint32 sparseVolumeCount = 0;
-    // 라이트맵 계수 atlas의 픽셀 단계 샘플러 자리다(30.6.4절 RS7e1 — 라이트맵 정책 그리기만,
-    // 텍스처는 textures에 있다). 샘플러는 trilinear·clamp다.
-    uint32 lightmapSamplerSlot = NoMaterialBindingSlot;
+    // 페이지로 나뉜 텍스처 slot의 샘플러·상수 블록 묶기다(48.10절 4 — 없으면 0개).
+    const MaterialPagedTextureBinding* pagedTextures = nullptr;
+    uint32 pagedTextureCount = 0;
+    // 라이트맵 atlas의 자리다(30.6.4절 RS7e1 — 라이트맵 정책 그리기만, 텍스처는 textures에 있다).
+    // 샘플러는 모두 trilinear·clamp다.
+    StaticLightingBindingSlots staticLightingSlots;
+    // 피드백을 적는 셰이더의 상수 자리다(VirtualTexture 7.8절). 없으면 아래 둘을 묶지 않는다.
+    uint32 feedbackConstantsSlot = NoMaterialBindingSlot;
+    GraphTextureView feedbackBoard;
+    GraphConstantBuffer feedbackConstants;
 };
 
 ROCKS_RENDERER_API graphics::PipelineBindingNames MeshPassBindingNames() noexcept;
@@ -170,8 +228,7 @@ bool IsMaterialResource(const shader::ShaderBindingResource& resource) noexcept;
 ROCKS_RENDERER_API bool
 IsTerrainHeightmapResource(const shader::ShaderBindingResource& resource) noexcept;
 
-// 라이트맵 계수 atlas·샘플러(StaticLightingCoefficients·StaticLightingCoefficientsSampler)인가다
-// (30.6.4절 RS7e1).
+// 라이트맵의 계수·정적 그림자 atlas와 샘플러(StaticLighting*)인가다(30.6.4·30.6.7절).
 bool IsStaticLightingResource(const shader::ShaderBindingResource& resource) noexcept;
 
 // 머티리얼 메시 pass에서 장면 자원 지도 밖으로 따로 묶는 자원인가다(45.2.10절 TNR1b3b1):
@@ -190,12 +247,12 @@ uint32 SlotOrNone(Result<uint32> slot) noexcept;
 ROCKS_RENDERER_API TerrainBindingSlots FindTerrainBindingSlots(
     const shader::ShaderBindingLayout& vertex, const shader::ShaderBindingLayout& pixel) noexcept;
 
-// 라이트맵 계수 atlas의 샘플러다(trilinear·clamp — UE LightMapSampler).
-graphics::SamplerDesc LightmapSamplerDesc() noexcept;
+// 라이트맵 atlas와 볼륨 라이트맵의 샘플러다(trilinear·clamp — UE LightMapSampler).
+graphics::SamplerDesc StaticLightingSamplerDesc() noexcept;
 
 // 머티리얼 상수·텍스처·공유 샘플러·SVT 샘플러와 상수 블록을 묶는다. 샘플러 값 묶기가 실패하면
 // 거짓이다(그 그리기는 건너뛴다).
-bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept;
+ROCKS_RENDERER_API bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept;
 
 // view 설정이 가리키는 2D 텍스처를 import한 결과다. reason이 null이 아니면 쓸 수 없는 이유(영어,
 // "The … {reason}" 꼴)이고 texture는 null이다.

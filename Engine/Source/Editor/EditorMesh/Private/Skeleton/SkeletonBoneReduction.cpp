@@ -8,6 +8,7 @@
 #include "../MeshNotice.h"
 #include "SkeletonState.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
@@ -27,6 +28,10 @@ constexpr TextLiteral RemoveFailedText =
     Loc("SkeletonTree.RemoveBonesFailed", "The bones could not be removed from the LOD.");
 constexpr TextLiteral NoUnusedBonesText =
     Loc("SkeletonTree.NoUnusedBones", "Every bone of the mesh is used.");
+constexpr TextLiteral SharedLodText =
+    Loc("SkeletonTree.BonesFromLodSettings",
+        "The LOD settings asset of the mesh sets the bones of LOD {Lod}. Change them in that "
+        "asset, or clear the asset first.");
 
 } // namespace
 
@@ -204,6 +209,20 @@ Result<void> SkeletonBoneReduction::AppendUnusedOf(const SkeletalMesh& mesh,
 
 Result<void> SkeletonBoneReduction::Write(const Array<Name>& bones, uint32 lod,
                                           bool andBelow) noexcept {
+    // 에셋은 LOD 0부터 정하므로 가장 앞의 LOD만 본다. 써도 에셋의 값으로 돌아간다.
+    const auto locked = target_.CountLockedLods();
+    if (!locked) {
+        return NotifyFailed(locked.Error());
+    }
+
+    if (lod < locked.Value()) {
+        Log::Warning(LogEditorMesh,
+                     "\"{Title}\" did not change the mesh: the LOD settings asset sets LOD {Lod}",
+                     RemoveTitle, lod);
+        ShowMeshNotice(allocator_, window_, SharedLodText.Format({{"Lod", lod}}));
+        return Result<void>::Failure(ErrorCode::PermissionDenied);
+    }
+
     const StringView fields[] = {"sourceLods"};
     auto written = target_.Edit(
         fields, RemoveTitle,

@@ -9,9 +9,11 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
+#include <MaterialSchema/MaterialParameterReference.h>
 #include <Object/ObjectRegistry.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/Texture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
 
 namespace rocks {
 
@@ -276,6 +278,18 @@ bool AssignOverride(material::FontParameterOverride& item,
     return changed;
 }
 
+// asset이 type 파라미터에 쓸 수 있는 클래스인가다(아니면 Resolve의 오류).
+ErrorCode CheckAssetType(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         material::MaterialParameterType type, ObjectHandle asset) noexcept {
+    if (type == material::MaterialParameterType::SparseVolumeTexture) {
+        return registry.Resolve<SparseVolumeTexture>(access, asset).Error();
+    }
+
+    return type == material::MaterialParameterType::RuntimeVirtualTexture
+               ? registry.Resolve<RuntimeVirtualTexture>(access, asset).Error()
+               : registry.Resolve<Texture>(access, asset).Error();
+}
+
 // isRemoved(key, type, match)가 참인 override를 모두 지운다.
 template <typename Predicate>
 Result<bool> RemoveOverridesWhere(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -351,28 +365,30 @@ Result<bool> SetMaterialParameterOverride(ObjectRegistry& registry,
                                           const MaterialInstanceParameter& parameter,
                                           const MaterialParameterValue& value,
                                           ObjectHandle asset) noexcept {
-    const bool isTexture = parameter.type == material::MaterialParameterType::Texture;
-    const bool isVolume = parameter.type == material::MaterialParameterType::SparseVolumeTexture;
+    const bool isObject = material::HasReferenceValue(parameter.type);
     return WithAnyInstance<true>(registry, access, instance, [&](auto& target) noexcept {
-        if ((isTexture || isVolume) && asset.IsNull() != (value.asset == Guid{})) {
+        if (isObject && asset.IsNull() != (value.asset == Guid{})) {
             return Result<bool>::Failure(ErrorCode::InvalidArgument);
         }
 
         const ParameterOverrideWriter writer(registry, access, instance, parameter,
                                              detail::OverrideMatchOf<decltype(target)>());
-        if (isTexture || isVolume) {
+        if (isObject) {
             // 원소를 넣기 전에 형을 본다. 넣은 뒤 실패하면 빈 override가 남는다.
             if (!asset.IsNull()) {
-                const ErrorCode error =
-                    isTexture ? registry.Resolve<Texture>(access, asset).Error()
-                              : registry.Resolve<SparseVolumeTexture>(access, asset).Error();
-                if (error != ErrorCode::None) {
+                if (const ErrorCode error = CheckAssetType(registry, access, parameter.type, asset);
+                    error != ErrorCode::None) {
                     return Result<bool>::Failure(error);
                 }
             }
 
-            return isTexture ? writer.StoreObject(target.textureOverrides, asset)
-                             : writer.StoreObject(target.sparseVolumeTextureOverrides, asset);
+            if (parameter.type == material::MaterialParameterType::Texture) {
+                return writer.StoreObject(target.textureOverrides, asset);
+            }
+
+            return parameter.type == material::MaterialParameterType::SparseVolumeTexture
+                       ? writer.StoreObject(target.sparseVolumeTextureOverrides, asset)
+                       : writer.StoreObject(target.virtualTextureOverrides, asset);
         }
 
         return detail::VisitMaterialOverrides(
@@ -381,7 +397,7 @@ Result<bool> SetMaterialParameterOverride(ObjectRegistry& registry,
                     if constexpr (requires { AssignOverride(overrides[index], value); }) {
                         return Result<bool>::Success(AssignOverride(overrides[index], value));
                     } else {
-                        // 텍스처 두 종류는 위에서 썼다.
+                        // 객체를 가리키는 종류는 위에서 썼다.
                         return Result<bool>::Failure(ErrorCode::InvalidArgument);
                     }
                 });

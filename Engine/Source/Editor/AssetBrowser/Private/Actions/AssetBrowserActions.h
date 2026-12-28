@@ -204,6 +204,10 @@ public:
     // path를 file(절대 OS 경로 — 새 원본 전체)로 다시 임포트한다("Reimport with New File").
     // 나머지는 Reimport와 같다.
     Result<void> ReimportWithFile(StringView path, StringView file, DoneCallback&& onDone) noexcept;
+    // 임포트 기록이 없는 path에 file(절대 OS 경로)을 처음 넣는다("Import..." — 23.5절 7,
+    // EditorAssetSession::CanImportInto가 참인 에셋). id와 사용자가 고친 설정은 남는다. 물음·실패
+    // 목록·결과는 ReimportWithFile과 같고 문구만 임포트다. 되돌리기 기록은 없다.
+    Result<void> ImportInto(StringView path, StringView file, DoneCallback&& onDone) noexcept;
     // paths(OS 경로) 가운데 확장자 기본 임포터가 있는 파일 수다(23.5절 세부 5 — OS 끌기 놓을 곳
     // 판정, STD54: 파일을 읽지 않고 번역기도 부르지 않는다). 확장자는 마지막 경로 성분의 마지막 점
     // 뒤(Path::Extension)이고 대소문자를 가리지 않는다. 확장자 없는 경로(디렉터리 이름 포함)는
@@ -306,6 +310,9 @@ private:
     void LogImportWarnings(StringView source) noexcept;
     void FinishImports() noexcept;
     void RunReimports() noexcept;
+    // path 하나를 file로 읽는다(ReimportWithFile·ImportInto — action은 문구만 가른다).
+    Result<void> ReadFileInto(AssetBrowserActionKind action, StringView path, StringView file,
+                              DoneCallback&& onDone) noexcept;
     // 지금 경로 하나를 재임포트한다.
     ImportStep ReimportCurrent() noexcept;
 

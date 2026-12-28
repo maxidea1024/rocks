@@ -2,7 +2,6 @@
 
 | 항목 | UE 5.8 파일 | 시기 |
 |---|---|---|
-| 런타임 mip 생성 | `GenerateMips.*` | 쿠킹 mip이 기본. 런타임 생성 렌더 타깃이 필요한 기능 단계 |
 | 부분 clear·UAV clear 셰이더·compute 복사 | `ClearQuad.*`, `ClearReplacementShaders.*`, `CopyTextureShaders.*`, `OneColorShader.*` | 렌더 그래프 RG2 뒤 필요할 때 |
 | MSAA resolve | `ResolveShader.*` | 11.2절 그리기 유틸리티로 설계(Renderer RQ16, 개정 15), 구현은 Renderer RS8 |
 | 프레임 동적 버퍼·scatter upload | `DynamicBufferAllocator.*`, `UnifiedBuffer.*` | GPU Scene(계획 13절) |

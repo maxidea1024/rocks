@@ -9,6 +9,11 @@
 // 정점 입력 Polyte가 타일 대신 삼각형을 그린다.
 #define MESH_PASS_POLYTE_RASTER 1
 #define MESH_PASS_POLYTE_EVERY_SECTION 1
+// 가상 텍스처의 피드백을 카드의 자리에 적는다(Docs/Design/VirtualTexture 7.8절). 버린 면이 깊이를 남기면 안 되므로 이른
+// 깊이 시험을 켤 수 없다.
+#define MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK 1
+#define MATERIAL_PASS_FEEDBACK_WHOLE_TARGET 1
+#define MATERIAL_PASS_NEEDS_LATE_DEPTH 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Generated/RendererShaders/PolyteClusterListParameters.rsh"
 #include "/Engine/Private/BasePass/MeshPassPolyteCorner.rsh"
@@ -25,7 +30,7 @@ PolyteRadiaCardVaryings PolyteRadiaCardVertex(uint vertexId : SV_VertexID, uint 
     PolyteRadiaCardVaryings varyings = (PolyteRadiaCardVaryings)0;
     varyings.vertex.position = MeshPassPolyteNoPosition();
     if (corner.visible) {
-        varyings.vertex = RadiaCardVertex(corner.input, corner.row);
+        varyings.vertex = MeshPassMaterialVertexWithoutOffset(corner.input, corner.row);
         varyings.side = corner.surface.y;
     }
 
@@ -43,4 +48,5 @@ void PolyteRadiaCardPixel(PolyteRadiaCardVaryings varyings, bool isFrontFace : S
     albedo = texel.albedo;
     normal = texel.normal;
     emissive = texel.emissive;
+    WriteMaterialVirtualTextureFeedback(VertexInputGetInstanceIndex(varyings.vertex));
 }

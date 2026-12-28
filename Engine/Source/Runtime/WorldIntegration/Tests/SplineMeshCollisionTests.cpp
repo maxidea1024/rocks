@@ -261,6 +261,119 @@ TEST(SplineMesh_BendsTriangles) {
     CHECK(flipped.Value()->materialSlots[3] == 3u);
 }
 
+// 거울상 번호는 BendTriangleMesh가 차례를 바꾼 삼각형과 같고, 그 번호로 바꾼 UV는 정점마다 붙어
+// 있던 값을 지킨다. 뒤집힌 삼각형이 없으면 UV를 나눠 쓴다.
+TEST(SplineMesh_MirroredTrianglesSwapUvs) {
+    SystemAllocator allocator;
+    StaticMeshLoadInfo info(allocator);
+    REQUIRE(MakeSlabInfo(allocator, false, true, info));
+    const TriangleMeshData& source = *info.triangles;
+    constexpr uint32 Triangles = SlabSegments * 2;
+    REQUIRE(source.indices.Size() == Triangles * 3);
+    const SharedPtr<const TriangleUvData> uvs = MakeCornerUvs(allocator, Triangles);
+    REQUIRE(uvs);
+
+    Array<uint32> mirrored(allocator);
+    REQUIRE(FindMirroredTriangles(SlabCurve(ArchParams()), source, mirrored));
+    CHECK(mirrored.IsEmpty());
+    auto shared = BendTriangleUvs(uvs, mirrored.View(), allocator);
+    REQUIRE(shared);
+    CHECK(shared.Value().Get() == uvs.Get());
+
+    // 단면 배율이 가운데에서 부호를 바꾼다. 앞쪽만 뒤집힌다.
+    SplineMeshParams params;
+    params.startScale = Vec2d(-1.0, 1.0);
+    params.endScale = Vec2d(1.0, 1.0);
+    const SplineMeshCurve curve = SlabCurve(params);
+    REQUIRE(FindMirroredTriangles(curve, source, mirrored));
+    REQUIRE(!mirrored.IsEmpty() && mirrored.Size() < Triangles);
+    auto bent = BendTriangleMesh(curve, source, allocator);
+    REQUIRE(bent && bent.Value());
+    auto swapped = BendTriangleUvs(uvs, mirrored.View(), allocator);
+    REQUIRE(swapped && swapped.Value());
+    REQUIRE(swapped.Value()->triangleCount == Triangles && swapped.Value()->channelCount == 2u);
+    REQUIRE(swapped.Value()->uvs.Size() == uvs->uvs.Size());
+    usize next = 0;
+    for (uint32 triangle = 0; triangle < Triangles; ++triangle) {
+        const usize first = usize{triangle} * 3;
+        const bool flips = bent.Value()->indices[first + 1] != source.indices[first + 1];
+        const bool listed = next < mirrored.Size() && mirrored[next] == triangle;
+        next += listed ? 1u : 0u;
+        CHECK(flips == listed);
+        for (uint32 corner = 0; corner < 3; ++corner) {
+            const uint32 from = flips && corner != 0 ? 3 - corner : corner;
+            CHECK(bent.Value()->indices[first + corner] == source.indices[first + from]);
+            for (uint32 channel = 0; channel < 2; ++channel) {
+                CHECK(swapped.Value()->At(channel, triangle, corner) ==
+                      uvs->At(channel, triangle, from));
+            }
+        }
+    }
+
+    CHECK(next == mirrored.Size());
+    // 원래 값은 그대로다.
+    CHECK(uvs->uvs[1].x == 1.0f && uvs->uvs[2].x == 2.0f);
+
+    const uint32 beyond[] = {0, Triangles};
+    CHECK(BendTriangleUvs(uvs, beyond, allocator).Error() == ErrorCode::CorruptData);
+    auto none = BendTriangleUvs({}, mirrored.View(), allocator);
+    CHECK(none && !none.Value());
+
+    test::NFailAllocator gate(allocator);
+    constexpr uint64 MaxAttempts = 16;
+    bool finished = false;
+    uint64 failures = 0;
+    for (uint64 attempt = 1; attempt < MaxAttempts && !finished; ++attempt) {
+        gate.FailOnAttempt(attempt);
+        auto made = BendTriangleUvs(uvs, mirrored.View(), gate);
+        gate.DisableFailure();
+        finished = made.IsOk();
+        failures += finished ? 0u : 1u;
+        CHECK(made || made.Error() == ErrorCode::OutOfMemory);
+    }
+
+    CHECK(finished && failures == 2u);
+}
+
+// 소스 삼각형을 휘는 컴포넌트의 삼각형 원소는 휜 차례에 맞는 UV를 가진다. 다른 allocator의 메시
+// 사본은 UV도 복사한다.
+TEST(SplineMesh_BodyCarriesBentUvs) {
+    SplineMeshWorld scene;
+    REQUIRE(scene.started);
+    const ObjectHandle handle = scene.Add();
+    REQUIRE(!handle.IsNull());
+    SystemAllocator other;
+    StaticMeshLoadInfo info(other);
+    REQUIRE(MakeSlabInfo(other, false, true, info));
+    info.triangleUvs = MakeCornerUvs(other, SlabSegments * 2);
+    REQUIRE(info.triangleUvs);
+    REQUIRE(scene.world->With<SplineMeshComponent>(handle, [&](SplineMeshComponent& mesh) noexcept {
+        SoftObjectRef<StaticMesh> reference(scene.allocator);
+        REQUIRE(reference.TryAssign(SlabAsset, {}));
+        REQUIRE(mesh.SetStaticMesh(reference));
+        REQUIRE(mesh.ApplyLoadedMeshInfo(SlabAsset, info));
+        REQUIRE(mesh.LoadedMeshInfo().triangleUvs);
+        CHECK(mesh.LoadedMeshInfo().triangleUvs.Get() != info.triangleUvs.Get());
+
+        SplineMeshParams params;
+        params.startScale = params.endScale = Vec2d(-1.0, 1.0);
+        CHECK(mesh.SetSpline(params));
+        const PrimitiveComponent& primitive = mesh;
+        BodyGeometry mirrored(scene.allocator);
+        REQUIRE(primitive.BuildBodyGeometry(mirrored));
+        REQUIRE(mirrored.View().Size() == 1u && mirrored.View()[0].triangleUvs);
+        const TriangleUvData& swapped = *mirrored.View()[0].triangleUvs;
+        CHECK(swapped.At(0, 0, 0).x == 0.0f && swapped.At(0, 0, 1).x == 2.0f &&
+              swapped.At(0, 0, 2).x == 1.0f);
+
+        CHECK(mesh.SetSpline(ArchParams()));
+        BodyGeometry arched(scene.allocator);
+        REQUIRE(primitive.BuildBodyGeometry(arched));
+        REQUIRE(arched.View().Size() == 1u);
+        CHECK(arched.View()[0].triangleUvs.Get() == mesh.LoadedMeshInfo().triangleUvs.Get());
+    }));
+}
+
 // 할당이 어디서 실패해도 OutOfMemory로 끝난다.
 TEST(SplineMesh_BendingSurvivesAllocationFailure) {
     SystemAllocator allocator;

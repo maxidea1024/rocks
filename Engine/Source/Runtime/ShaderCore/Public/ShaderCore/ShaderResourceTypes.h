@@ -43,6 +43,7 @@ struct ShaderImageR32f {};
 struct ShaderImageRg32f {};
 struct ShaderImageR32ui {};
 struct ShaderImageR32i {};
+struct ShaderImageRgba16ui {};
 struct ShaderImageRgba32ui {};
 // 64 bit 정수 한 채널이다(원소 uint64, 원자 연산용 — ShaderSystem 개정 93). D3D12와 Vulkan에서
 // DeviceFeatures::atomic64가 참인 장치만 쓸 수 있다.

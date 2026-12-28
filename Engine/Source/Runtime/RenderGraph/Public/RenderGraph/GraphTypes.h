@@ -212,6 +212,8 @@ struct GraphImportOptions {
     // InvalidArgument다(지원하지 않는 장치는 이 선언을 그대로 믿는다).
     uint32 mipLevels = 1;
     uint32 slices = 1;
+    // 3D 텍스처의 깊이다. 깊이 한 장에 그리거나 쓰기 view를 만들 때 필요하다(1이면 3D가 아니다).
+    uint32 depth = 1;
 };
 
 // 계산한 전이 하나다(진단·시험). pass는 이 전이를 prologue에서 내는(분리 전이면 end하는) pass

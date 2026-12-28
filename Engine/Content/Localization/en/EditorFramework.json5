@@ -74,6 +74,9 @@
     "AssetKind.ColorCurveAsset": {
       "source": "Color Curve"
     },
+    "AssetKind.CreateFailed": {
+      "source": "{Name} could not be created"
+    },
     "AssetKind.CurveTableAsset": {
       "source": "Curve Table"
     },
@@ -98,8 +101,14 @@
     "AssetKind.PhysicalMaterial": {
       "source": "Physical Material"
     },
+    "AssetKind.PhysicalMaterialMask": {
+      "source": "Physical Material Mask"
+    },
     "AssetKind.PrefabAsset": {
       "source": "Prefab"
+    },
+    "AssetKind.RuntimeVirtualTexture": {
+      "source": "Runtime Virtual Texture"
     },
     "AssetKind.Skeleton": {
       "source": "Skeleton"

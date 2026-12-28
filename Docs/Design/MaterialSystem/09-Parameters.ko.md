@@ -44,7 +44,7 @@
 | Layer Stack | 레이어·혼합 함수 목록 | static 변형 | MAT3 |
 | Double Vector(절대 위치 등) | `Double4`(5.3절 — uniform은 double high·low 두 slot) | 없음 | MS2c(19장) |
 | sparse volume | `SparseVolumeTexture` 참조 | 없음 | 6.14절(MS12). 번호는 SVT 번호 공간이다 |
-| 가상 텍스처·텍스처 컬렉션·커브 atlas | 해당 에셋 참조 | 없음 | TODO — 노드 서술과 속성은 MS1b, lowering은 선행(19.4.1절 `MPQ-RuntimeVirtualTexture`·`MPQ-TextureCollection`) 뒤. 커브 atlas는 MS2c5(6.10절)에서 구현 — 행 번호 scalar 파라미터 |
+| 가상 텍스처·텍스처 컬렉션·커브 atlas | 해당 에셋 참조 | 없음 | 런타임 가상 텍스처는 구현([VirtualTexture](../VirtualTexture/07-MaterialSampling.ko.md) 7.5·7.6절). 텍스처 컬렉션은 TODO — 노드 서술과 속성은 MS1b, lowering은 선행(19.4.1절 `MPQ-TextureCollection`) 뒤. 커브 atlas는 MS2c5(6.10절)에서 구현 — 행 번호 scalar 파라미터 |
 | font | — | — | TODO(`MPQ-Font`, 19.4.1절). 파라미터 노드 `FontSampleParameter`, 값은 (미리 구운 Font, 페이지). 함께 들일 비파라미터 노드 `FontSample`·`FontSignedDistance`, 단계 FT7 — [글꼴 설계](../Font/07-Consumers.ko.md) 7.4절 |
 | 지형 layer weight | (layer 이름, weightmap 번호) | static 변형 | 지형 TN5b, 아래 |
 
@@ -68,7 +68,7 @@
 - **상수 블록 수명.** 머티리얼 렌더 상태의 상수 블록은 `Persistent`(RenderBase 9.4절)다. 값이 바뀌면 새 블록을 할당하고 이전 블록은 `Retire`한다(진행 중 프레임이 읽고 있을 수 있다). GLES는 CPU 사본이고 업로드 판단은 RenderBase 9.4절대로다.
 
 **MS4a 런타임 평가(MaterialRuntime — Renderer 17.1절 "MS4 최소", 개정 47).** 렌더 lane이 쓰는 순수 계산만 둔다(장치·상수 블록 할당·업로드는 RS0b 렌더러 몫). 모듈 `MaterialRuntime`(Engine Runtime, 의존 MaterialSchema·Core — 3.2절 표의 RenderBase·ShaderCore·GraphicsTypes 의존은 셰이더 집합 열기·상수 블록을 더할 때 붙인다).
-- **렌더 상태** `MaterialRenderState`: artifact traits를 `ReadMaterialShaderTraitsFixed`(할당 없음)로 읽은 domain·blendMode·twoSided·shadingModels·usesOpacityMask·usesWpo·usesPdo·castsShadow·engineDefaultMaterial과 `floatVectors`·텍스처 slot 수다. `MakeMaterialRenderState(artifact, out)` — traits 손상은 CorruptData. 마스크 기준값은 생성 원문 정의(`MATERIAL_OPACITY_MASK_CLIP`)라 상태에 없다.
+- **렌더 상태** `MaterialRenderState`: artifact traits를 `ReadMaterialShaderTraitsFixed`(할당 없음)로 읽은 domain·blendMode·twoSided·shadingModels·usesOpacityMask·usesWpo·usesPdo·castsShadow·castsRayTracedShadow·engineDefaultMaterial과 `floatVectors`·텍스처 slot 수다. `MakeMaterialRenderState(artifact, out)` — traits 손상은 CorruptData. 마스크 기준값은 생성 원문 정의(`MATERIAL_OPACITY_MASK_CLIP`)라 상태에 없다.
 - **상수 평가** `EvaluateMaterialConstants(artifact, inputs, workspace, out)`: `out`은 `floatVectors × 4` float(상수 블록 byte 그대로 — float4 배열). 명령 번호 순으로 한 번 실행하고(피연산자는 앞 명령 — 로드 검증 `ValidateMaterialArtifact`가 보장, 평가도 범위를 다시 보고 위반은 CorruptData), slot마다 그 명령 값의 성분을 `vector·firstComponent`에 쓴다. `workspace`는 명령마다 값 4칸을 담는 재사용 버퍼(`MaterialConstantWorkspace` — 처음 크기를 맞춘 뒤 할당 없음)다.
   - 입력 `MaterialConstantInputs`: 파라미터 값 표(`Span<const MaterialParameterInfo>` — 지금은 `Material::parameters` 기본값, 인스턴스 override 평탄화는 MS6)와 텍스처 slot마다 크기(`MaterialTextureExtent` x·y·z — 수는 slot 수와 같아야 하고 아니면 InvalidArgument, 텍스처가 없는 slot은 0 — 렌더러가 해석한 텍스처의 크기, UE `GetResource()->GetSizeX/Y/Z`).
   - 값 형: Float 명령은 float32로, Double 명령은 double로 계산한다(UE `FValue` 성분 형). 결과 성분 수는 명령 `components`다. 피연산자가 1성분이면 넓히고 성분 수 밖은 0이다(UE `AsType` — 컴파일러는 같은 형만 만든다). 연산별 피연산자 수(`MaterialConstantOperandCount`)·TextureSize 모드는 로드 검증과 평가가 같은 규칙으로 본다.

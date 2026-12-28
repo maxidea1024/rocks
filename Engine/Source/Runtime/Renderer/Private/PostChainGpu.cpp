@@ -1629,6 +1629,20 @@ Result<void> OpenPostChain(Allocator& allocator, ShaderSet& shaders, PipelineCac
     return Result<void>::Success();
 }
 
+IntVec2 PostChainScreenSize(const PostChainInputs& inputs) noexcept {
+    const bool native = inputs.outputSize.x == 0 && inputs.outputSize.y == 0;
+    if (native || inputs.settings == nullptr) {
+        return inputs.renderSize;
+    }
+
+    // 외부 어댑터는 늘 출력 크기다(50.5절 UP1 — 고른 뒤 내장으로 돌아가도 jitter와 판이 맞게
+    // UsesTemporalUpsampling).
+    const bool upsampling = TemporalOutputAtOutputSize(
+        IsTemporalAntiAliasing(inputs.settings->antiAliasing),
+        UsesTemporalUpsampling(*inputs.settings), inputs.temporalAdapter != nullptr);
+    return upsampling ? inputs.outputSize : inputs.renderSize;
+}
+
 Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& cache,
                                             const PostChainShaders& opened,
                                             const PostChainInputs& inputs) noexcept {
@@ -1757,11 +1771,9 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // 크기라 render ≠ 출력이면 tone map·FXAA 뒤 spatial upscale이 붙는다.
     PostChainInputs chain = inputs;
     if (IsTemporalAntiAliasing(settings.antiAliasing)) {
-        // 외부 어댑터는 늘 출력 크기다(50.5절 UP1 — 고른 뒤 내장으로 돌아가도 jitter와 판이 맞게
-        // UsesTemporalUpsampling).
         const bool upsampling = TemporalOutputAtOutputSize(true, UsesTemporalUpsampling(settings),
                                                            inputs.temporalAdapter != nullptr);
-        const IntVec2 temporalSize = upsampling ? outputSize : inputs.renderSize;
+        const IntVec2 temporalSize = PostChainScreenSize(inputs);
         TemporalUpscaler builtin(upsampling ? opened.temporal : opened.temporalMain, upsampling);
         Upscaler& upscaler = inputs.temporalAdapter != nullptr
                                  ? static_cast<Upscaler&>(*inputs.temporalAdapter)
@@ -2834,6 +2846,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const bool labelsSuperResolution =
         chain.visualizeSuperResolution &&
         IsSuperResolutionOverview(ResolveSuperResolutionVisualization(settings.superResolution));
+    const bool overlaysText = chain.overlayText != nullptr && !chain.overlayText->Lines().IsEmpty();
     // 알파 전파와 반전(46.4절 HO1): 반전은 마지막 단만 한다.
     const bool propagateAlpha = settings.propagateAlpha;
     PostChainStages stages;
@@ -2848,6 +2861,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     stages.visualizeHdr = visualizeHdr;
     stages.visualizeLocalExposure = visualize;
     stages.visualizeReprojection = visualizeReprojection;
+    stages.overlayText = overlaysText;
     stages.upscale = upscale;
     const PostChainStage lastStage = PostChainLastStage(stages);
     const bool invertAlpha = propagateAlpha && chain.alphaInvert;
@@ -3145,7 +3159,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     GraphTexture miniFont{};
     if (visualizeHdr || visualizeDof || visualizeColorGrading || visualizeMotionBlur ||
         visualizeReprojection || visualizePolyte || visualizeLayers || overview ||
-        labelsSuperResolution) {
+        labelsSuperResolution || overlaysText) {
         auto font = AddMiniFontTexture(graph);
         if (!font) {
             return Result<PostChainOutputs>::Failure(font.Error());
@@ -3725,6 +3739,27 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         }
 
         current = reprojectionTarget.texture;
+    }
+
+    // 렌더 통계의 글자(Docs/Design/VirtualTexture 9.1.5절)다. 가시화 위에도 얹는다.
+    if (overlaysText) {
+        PostStageTarget textTarget = display;
+        if (lastStage != PostChainStage::OverlayText) {
+            auto ldr = CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostOverlayTextLdr");
+            if (!ldr) {
+                return Result<PostChainOutputs>::Failure(ldr.Error());
+            }
+
+            textTarget = ldr.Value();
+            outputs.overlayTextLdr = textTarget.texture;
+        }
+
+        const bool invert = invertAlpha && lastStage == PostChainStage::OverlayText;
+        if (auto pass = addLabels(current, textTarget, *chain.overlayText, invert); !pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        current = textTarget.texture;
     }
 
     if (upscale) {

@@ -40,6 +40,7 @@ void VulkanDevice::QueryDeviceCaps() noexcept {
     limits.pipelineUavs = NotApplicableLimit;
     limits.boundDescriptorSets = device.maxBoundDescriptorSets;
     limits.colorAttachments = device.maxColorAttachments;
+    limits.pixelOutputs = device.maxFragmentCombinedOutputResources;
     limits.viewports = enabledFeatures_.multiViewport == VK_TRUE ? device.maxViewports : 1u;
     limits.constantBufferBytes = device.maxUniformBufferRange;
     limits.rootConstantBytes = device.maxPushConstantsSize;
@@ -89,6 +90,7 @@ void VulkanDevice::QueryDeviceCaps() noexcept {
     features.indirectFirstInstance = enabledFeatures_.drawIndirectFirstInstance == VK_TRUE;
     features.multiDrawIndirect = enabledFeatures_.multiDrawIndirect == VK_TRUE;
     features.textureCubeArray = enabledFeatures_.imageCubeArray == VK_TRUE;
+    features.textureRegionCopyReinterpret = true;
     // VkComponentMapping은 core다. AnisotropicPoint는 mipmapMode NEAREST에 이방성 배율을 더하므로
     // 늘 된다(배율은 samplerAnisotropy 한도로 줄인다).
     features.textureViewSwizzle = true;

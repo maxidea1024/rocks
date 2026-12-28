@@ -121,6 +121,8 @@ struct RenderLightDesc {
     uint32 rectSourceTextureSize[2] = {};
     graphics::ChannelSwizzle rectSourceTextureSwizzle;
     float rectSourceTextureScaleOffset[4] = {1.0f, 1.0f, 0.0f, 0.0f};
+    // rectSourceTexture가 render target이면 그 내용의 번호다. 바뀌면 렌더러가 atlas를 다시 채운다.
+    uint64 rectSourceTextureRevision = 0;
     // IES light profile(Renderer 32.14.6절 RS9e3 — local 광원만, 없으면 null): TextureLightProfile
     // handle(장면 연결이 Ready만 싣는다)과 GPU mip 수다. 렌더러가 광원 profile atlas slice로
     // 복사한다.
@@ -193,6 +195,9 @@ struct RenderLightDesc {
     // CSM 거리 fade 비율(UE ShadowDistanceFadeoutFraction — [0, 1])이다. 구름 불투명 그림자의 거리
     // fade가 쓴다(Renderer 44.5d절 VC4b2).
     float shadowDistanceFadeoutFraction = RenderLightDefaultShadowDistanceFadeoutFraction;
+    // Stationary directional이 구운 그림자가 없는 물체마다 그림자를 따로 만드는가다(UE
+    // bUseInsetShadowsForMovableObjects — Renderer 30.6.6절 RS7e2c).
+    bool insetShadowsForMovableObjects = true;
     // 대기 태양 번호(UE AtmosphereSunLightIndex — directional만, 0·1, 대기 태양이 아니면 −1)와
     // 원반 색 배율(UE AtmosphereSunDiskColorScale)이다(Renderer 28.5절 RS5d).
     int32 atmosphereSunLightIndex = RenderNoAtmosphereSunLight;
@@ -297,7 +302,7 @@ struct RenderHeightFogDesc {
     // 볼륨 안개 값이다(Renderer 40.5a절 VF1 — UE FExponentialHeightFogSceneInfo,
     // SceneCore.cpp:404–430): 위상 g([−0.99, 0.99]), albedo(선형), 발광(선형 × 1e-4), 소멸 배율,
     // 원평면(시작 + view 거리 — cm), 시작 거리, 근접 fade 거리 역수(0이면 1e8), 정적 조명 산란
-    // 배율(데이터만), 광원 색을 안개 inscattering 색으로 바꾸는가다.
+    // 배율(볼륨 라이트맵의 구운 빛 — 30.7.3절), 광원 색을 안개 inscattering 색으로 바꾸는가다.
     float volumetricFogScatteringDistribution = 0.2f;
     Vec3d volumetricFogAlbedo{1.0, 1.0, 1.0};
     Vec3d volumetricFogEmissive;
@@ -424,7 +429,10 @@ enum class RenderSkyLightDiffuse : uint8 {
     // 어디에도 더하지 않는다(구운 Static — 라이트맵과 볼륨 라이트맵에 들어 있다).
     Baked,
     // 라이트맵을 쓰는 화소에만 더하지 않는다(저품질 라이트맵의 Stationary).
-    BakedInLightmap
+    BakedInLightmap,
+    // 라이트맵을 쓰는 화소에는 base pass가 하늘 가림을 곱해 더한다(고품질 라이트맵의 Stationary —
+    // RS7e2d). 나머지 화소는 Dynamic과 같다.
+    OccludedInLightmap
 };
 
 // sky light 광원 출처다(UE ESkyLightSourceType).
@@ -466,6 +474,9 @@ struct RenderSkyLightDesc {
     uint32 cubemapResolution = DefaultSkyLightCubemapResolution;
     RenderSkyLightSource source = RenderSkyLightSource::CapturedScene;
     RenderSkyLightDiffuse diffuse = RenderSkyLightDiffuse::Dynamic;
+    // 그림자를 드리우는가다(UE CastShadows). OccludedInLightmap일 때 라이트맵의 하늘 가림을 곱할지
+    // 정한다. 끄면 가림 없이 더한다.
+    bool castShadows = true;
     // 장면을 찍는 sky light를 다시 찍게 하는 번호다. 구운 조명이 바뀌면 게임 lane이
     // 올린다(30.6.10절 RS7e1). 실시간 capture와 지정 cube는 보지 않는다.
     uint32 captureRevision = 0;
@@ -480,6 +491,8 @@ struct RenderSkyLightDesc {
     // 지정 cube GPU 텍스처의 mip 수다(렌더 그래프 import 선언 — 쿠킹 mip 수 − 건너뛴 선택 mip 수,
     // 30.3절 RS7b5b). cubemap이 null이면 0이다.
     uint32 cubemapMips = 0;
+    // 지정 cube가 render target이면 그 내용의 번호다. 바뀌면 렌더러가 다시 찍는다.
+    uint64 cubemapContentRevision = 0;
     // 지정 cube의 Z축 회전(도 — UE SourceCubemapAngle, 범위를 자르지 않는다)이다.
     double sourceCubemapAngle = 0.0;
     // 볼륨 안개 sky 산란 배율(UE SkyLight VolumetricScatteringIntensity — ≥ 0, 40.5a절 VF1)이다.

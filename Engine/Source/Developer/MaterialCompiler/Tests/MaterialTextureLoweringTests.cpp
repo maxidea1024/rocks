@@ -51,6 +51,7 @@ constexpr Guid MaskId{0x54455854ull, 4};
 constexpr Guid MissingId{0x54455854ull, 9};
 constexpr Guid MovieId{0x54455854ull, 5};
 constexpr Guid ClampedId{0x54455854ull, 6};
+constexpr Guid IntegerTargetId{0x54455854ull, 7};
 constexpr Guid ParameterId{0x50415254ull, 1};
 
 MaterialTextureFacts
@@ -74,6 +75,14 @@ MaterialTextureFacts ClampedFacts() noexcept {
     return facts;
 }
 
+// 정수 형식의 render target이다.
+MaterialTextureFacts IntegerTargetFacts() noexcept {
+    MaterialTextureFacts facts = Facts(IntegerTargetId, IrTextureKind::Texture2D,
+                                       TextureCompressionSettings::Default, false);
+    facts.integerFormat = true;
+    return facts;
+}
+
 const MaterialTextureFacts TestTextures[] = {
     Facts(BrickId),
     Facts(NormalId, IrTextureKind::Texture2D, TextureCompressionSettings::Normalmap, false),
@@ -81,6 +90,7 @@ const MaterialTextureFacts TestTextures[] = {
     Facts(MaskId, IrTextureKind::Texture2D, TextureCompressionSettings::Normalmap, true),
     Facts(MovieId, IrTextureKind::External),
     ClampedFacts(),
+    IntegerTargetFacts(),
 };
 
 bool TranslateTextures(GraphFixture& fixture, MaterialTranslation& out,
@@ -231,6 +241,74 @@ TEST(MaterialTexture_MissingAndUnresolved) {
     expected << "Could not resolve referenced texture '" << AssetId{MissingId} << "'.";
     REQUIRE(expected.Status());
     CHECK(HasMessage(unresolved, expected.View()));
+}
+
+// 정수 형식의 render target은 샘플러 종류가 맞아도 읽지 못한다. 샘플하지 않는 텍스처 객체도 같다.
+TEST(MaterialTexture_RejectsIntegerRenderTargets) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    SystemAllocator scratch;
+    StringBuilder<> expected(scratch);
+    expected << "Materials cannot sample an integer render target: " << AssetId{IntegerTargetId};
+    REQUIRE(expected.Status());
+    GraphFixture sampled(env);
+    const Guid sample =
+        sampled.Add("Material.TextureSample",
+                    env.Save(SampleOf(env, IntegerTargetId, SamplerType::LinearColor)));
+    ToAo(sampled, sample);
+    MaterialTranslation rejected(env.allocator);
+    REQUIRE(TranslateTextures(sampled, rejected));
+    CHECK(HasOnlyErrorAt(rejected, MaterialDiagnosticCode::InvalidProperty, sample));
+    CHECK(HasMessage(rejected, expected.View()));
+
+    // 크기만 읽어도 셰이더의 float 텍스처 자리에 묶인다.
+    GraphFixture measured(env);
+    TextureObjectProperties object;
+    object.texture.assetId = AssetId{IntegerTargetId};
+    object.samplerType = SamplerType::LinearColor;
+    const Guid texture = measured.Add("Material.TextureObject", env.Save(object));
+    TexturePropertyProperties property;
+    property.property = ExposedTextureProperty::TexelSize;
+    const Guid size = measured.Add("Material.TextureProperty", env.Save(property));
+    measured.Connect(texture, "Result", size, "TextureObject");
+    const Guid dot = measured.Add("Material.DotProduct");
+    measured.Connect(size, "Result", dot, "A");
+    measured.Connect(size, "Result", dot, "B");
+    measured.Connect(dot, "Result", OutputNodeId, "AmbientOcclusion");
+    MaterialTranslation unsampled(env.allocator);
+    REQUIRE(TranslateTextures(measured, unsampled));
+    CHECK(HasOnlyErrorAt(unsampled, MaterialDiagnosticCode::InvalidProperty, texture));
+    CHECK(HasMessage(unsampled, expected.View()));
+
+    // 파라미터의 기본 텍스처도 같다(샘플 파라미터와 객체 파라미터).
+    TextureSampleParameter2DProperties named(env.allocator);
+    named.parameterName = env.Intern("Target");
+    named.parameterId = ParameterId;
+    named.texture.assetId = AssetId{IntegerTargetId};
+    named.samplerType = SamplerType::LinearColor;
+    GraphFixture parameter(env);
+    const Guid input = parameter.Add("Material.TextureSampleParameter2D", env.Save(named));
+    parameter.Connect(input, "R", OutputNodeId, "AmbientOcclusion");
+    MaterialTranslation defaulted(env.allocator);
+    REQUIRE(TranslateTextures(parameter, defaulted));
+    CHECK(HasOnlyErrorAt(defaulted, MaterialDiagnosticCode::InvalidProperty, input));
+    CHECK(HasMessage(defaulted, expected.View()));
+
+    TextureObjectParameterProperties namedObject(env.allocator);
+    namedObject.parameterName = env.Intern("Target");
+    namedObject.parameterId = ParameterId;
+    namedObject.texture.assetId = AssetId{IntegerTargetId};
+    namedObject.samplerType = SamplerType::LinearColor;
+    GraphFixture passed(env);
+    const Guid source = passed.Add("Material.TextureObjectParameter", env.Save(namedObject));
+    const Guid user =
+        passed.Add("Material.TextureSample", env.Save(TextureSampleProperties(env.allocator)));
+    passed.Connect(source, "Result", user, "TextureObject");
+    ToAo(passed, user);
+    MaterialTranslation objected(env.allocator);
+    REQUIRE(TranslateTextures(passed, objected));
+    CHECK(HasOnlyErrorAt(objected, MaterialDiagnosticCode::InvalidProperty, source));
+    CHECK(HasMessage(objected, expected.View()));
 }
 
 // V10: 노멀맵을 Color로 샘플하면 UE 문구, sRGB 노멀맵을 Normal로 샘플하면 sRGB 문구다. 맞는

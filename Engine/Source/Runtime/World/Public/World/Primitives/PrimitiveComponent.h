@@ -11,6 +11,7 @@
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
 #include <Object/Event.h>
+#include <Object/SoftObjectRef.h>
 #include <World/Lights/LightingChannels.h>
 #include <World/MovementOverlap.h>
 #include <World/Navigation/NavElementChange.h>
@@ -28,6 +29,7 @@
 #include <World/Physics/QueryParams.h>
 #include <World/Pointer/PointerHit.h>
 #include <World/SceneComponent.h>
+#include <World/Physics/TriangleMaterialMask.h>
 #include <World/Primitives/PrimitiveTypes.h>
 #include <World/Primitives/LightBakePrimitiveSettings.h>
 #include <World/Primitives/LightmapType.h>
@@ -65,6 +67,13 @@ public:
     static constexpr int32 MaxCustomDepthStencilValue = 255;
     // custom primitive data의 float 수 상한(UE NumCustomPrimitiveDataFloats)이다.
     static constexpr usize MaxCustomPrimitiveDataFloats = 36;
+    // 물체 하나가 그려 넣을 수 있는 런타임 가상 텍스처의 수다.
+    static constexpr usize MaxVirtualTextures = 8;
+    // 가상 텍스처 level 값의 범위다(UE와 같다).
+    static constexpr int32 MinVirtualTextureLodBias = -7;
+    static constexpr int32 MaxVirtualTextureLodBias = 8;
+    static constexpr int32 MaxVirtualTextureCullMips = 7;
+    static constexpr int32 MaxVirtualTextureMinCoverage = 7;
     // 클래스 기본 충돌 profile(UE PrimitiveComponent.cpp:361)이다.
     static constexpr const char* PrimitiveCollisionProfileName = "BlockAll";
 
@@ -75,10 +84,11 @@ public:
           componentPhysicsStateChanged(allocator), componentPointerPressed(allocator),
           componentPointerReleased(allocator), componentPointerEntered(allocator),
           componentPointerLeft(allocator), customPrimitiveData_(allocator),
-          customPrimitiveDataOverride_(allocator), collisionProfileName_(allocator),
-          bodySettings_(allocator), moveIgnoreActors_(allocator), moveIgnoreComponents_(allocator),
-          overlappingComponents_(allocator), scopedOverlaps_(allocator), scopedHits_(allocator),
-          moveHits_(allocator), moveOverlaps_(allocator) {
+          customPrimitiveDataOverride_(allocator), virtualTextures_(allocator),
+          collisionProfileName_(allocator), bodySettings_(allocator), moveIgnoreActors_(allocator),
+          moveIgnoreComponents_(allocator), overlappingComponents_(allocator),
+          scopedOverlaps_(allocator), scopedHits_(allocator), moveHits_(allocator),
+          moveOverlaps_(allocator) {
     }
 
     // --- 거리 ---
@@ -406,6 +416,60 @@ public:
 
     // 오류: 범위 밖 enum.
     Result<void> SetCustomDepthStencilWriteMask(RendererStencilMask mask) noexcept;
+
+    // --- 런타임 가상 텍스처 (Docs/Design/VirtualTexture 8장) ---
+
+    // 이 물체를 그려 넣을 RuntimeVirtualTexture 에셋이다(UE RuntimeVirtualTextures). 같은 에셋을
+    // 쓰는 VirtualTextureVolumeComponent의 범위 안에 있을 때 그 가상 텍스처에 그려진다. 다음
+    // setter까지 유효하다.
+    Span<const SoftObjectRef<Object>> VirtualTextures() const noexcept {
+        return virtualTextures_.View();
+    }
+
+    // 목록을 바꾼다. 빈 참조와 되풀이된 참조는 저장되지만 그릴 때는 뺀다. 오류:
+    // MaxVirtualTextures를 넘음(InvalidArgument), 잘못된 참조(SoftObjectRef::Validate), 할당 실패.
+    // 실패하면 그대로다.
+    //
+    // 사용 예(길을 지형의 가상 텍스처에 그려 넣고, 그 볼륨이 있으면 화면에는 직접 그리지 않는다):
+    //   SoftObjectRef<Object> ground(allocator);
+    //   ... ground가 RuntimeVirtualTexture 에셋을 가리키게 한다 ...
+    //   if (auto set = road.SetVirtualTextures(Span<const SoftObjectRef<Object>>(&ground, 1));
+    //   !set) {
+    //       return set;
+    //   }
+    //   road.SetVirtualTextureMainPass(VirtualTextureMainPass::FromVirtualTexture);
+    Result<void> SetVirtualTextures(Span<const SoftObjectRef<Object>> textures) noexcept;
+
+    int32 VirtualTextureLodBias() const noexcept {
+        return virtualTextureLodBias_;
+    }
+
+    // 가상 텍스처에 그릴 때의 메시 LOD에 더한다. 큰 값이 더 거친 LOD다. 오류:
+    // [MinVirtualTextureLodBias, MaxVirtualTextureLodBias] 밖.
+    Result<void> SetVirtualTextureLodBias(int32 bias) noexcept;
+
+    int32 VirtualTextureCullMips() const noexcept {
+        return virtualTextureCullMips_;
+    }
+
+    // 가장 거친 level부터 이 수만큼에는 그리지 않는다. 오류: [0, MaxVirtualTextureCullMips] 밖.
+    Result<void> SetVirtualTextureCullMips(int32 mips) noexcept;
+
+    int32 VirtualTextureMinCoverage() const noexcept {
+        return virtualTextureMinCoverage_;
+    }
+
+    // 페이지에서 2의 이 값 제곱 texel보다 작게 나오면 그리지 않는다. 0이면 1 texel이다. 오류:
+    // [0, MaxVirtualTextureMinCoverage] 밖.
+    Result<void> SetVirtualTextureMinCoverage(int32 coverage) noexcept;
+
+    // 목록이 비면 뜻이 없다.
+    rocks::VirtualTextureMainPass VirtualTextureMainPass() const noexcept {
+        return virtualTextureMainPass_;
+    }
+
+    // 오류: 범위 밖 enum.
+    Result<void> SetVirtualTextureMainPass(rocks::VirtualTextureMainPass pass) noexcept;
 
     // --- custom primitive data (24.3.11절) ---
 
@@ -1658,6 +1722,41 @@ protected:
     ROCKS_NATIVE() Array<float> customPrimitiveDataOverride_;
     ROCKS_NATIVE() bool hasCustomPrimitiveDataOverride_ = false;
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "virtualTextures", Edit, Category = "Virtual Texture", MaxElements = 8,
+                   DisplayName = "Draw In Virtual Textures",
+                   Help = "Runtime virtual textures the primitive draws into. A volume that uses "
+                          "the same asset and covers the primitive is needed.")
+    Array<SoftObjectRef<Object>> virtualTextures_;
+    ROCKS_SETTER(AssignVirtualTextures, virtualTextures_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "virtualTextureLodBias", Edit, Advanced, Category = "Virtual Texture",
+                   Min = -7, Max = 8, DisplayName = "Virtual Texture LOD Bias",
+                   Help = "Added to the mesh LOD when drawing into virtual textures. Higher values "
+                          "use coarser LODs.")
+    int32 virtualTextureLodBias_ = 0;
+    ROCKS_SETTER(AssignVirtualTextureLodBias, virtualTextureLodBias_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "virtualTextureCullMips", Edit, Advanced, Category = "Virtual Texture",
+                   Min = 0, Max = 7, DisplayName = "Virtual Texture Skip Mips",
+                   Help = "Number of the lowest detail mips the primitive is not drawn into.")
+    int32 virtualTextureCullMips_ = 0;
+    ROCKS_SETTER(AssignVirtualTextureCullMips, virtualTextureCullMips_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "virtualTextureMinCoverage", Edit, Advanced, Category = "Virtual Texture",
+                   Min = 0, Max = 7,
+                   Help = "Skips drawing when the primitive covers fewer texels than 2 to this "
+                          "power in a virtual texture page.")
+    int32 virtualTextureMinCoverage_ = 0;
+    ROCKS_SETTER(AssignVirtualTextureMinCoverage, virtualTextureMinCoverage_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "virtualTextureMainPass", Edit, Category = "Virtual Texture",
+                   DisplayName = "Draw In Main Pass",
+                   Help = "Whether a primitive that draws into virtual textures is also drawn in "
+                          "the main pass.")
+    rocks::VirtualTextureMainPass virtualTextureMainPass_ =
+        rocks::VirtualTextureMainPass::FromVirtualTexture;
+    ROCKS_SETTER(AssignVirtualTextureMainPass, virtualTextureMainPass_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
                    Name = "translucencySortPriority", Edit, Advanced, Category = "Rendering",
                    Help = "Sort order among translucent primitives. Higher values draw later.")
     int32 translucencySortPriority_ = 0;
@@ -1770,6 +1869,12 @@ protected:
     // 모르는 컴포넌트 — 모든 삼각형이 부분 재질). 오류: 할당 실패.
     virtual Result<void> BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept;
 
+    // 슬롯별 물리 재질 마스크 표를 out 끝에 더한다(PhysicsModule 14.8절). 칸의 번호는
+    // BuildTriangleMaterials의 표와 같고 마스크가 없는 슬롯은 null이다. 어느 슬롯에도 없으면
+    // 비운다. 삼각형 재질 표와 같은 때에 부른다. 기본은 비움이다. 오류: 할당 실패.
+    virtual Result<void>
+    BuildTriangleMasks(Array<SharedPtr<const TriangleMaterialMask>>& out) const noexcept;
+
     // 물리 상태가 있거나 원하면 지금 값으로 body를 다시 만들고 풀린 자손을 합친다(편집 뒤 — 실패는
     // Warning SystemStateRecreateFailed).
     void RebuildBody() noexcept;
@@ -1865,7 +1970,7 @@ protected:
     // 여러 body를 가진 파생은 모든 body를 바꾼다(PhysicsModule 9.5절 PH9d3b).
     virtual void PushBodyCollision() noexcept;
 
-    // body가 있으면 삼각형 슬롯별 재질 표를 장면에 보낸다(접촉 값만 — 할당 실패는 Warning).
+    // body가 있으면 삼각형 슬롯별 재질 표와 마스크 표를 장면에 보낸다(할당 실패는 Warning).
     // RefreshBodyMaterial·RefreshBodyContactMaterial이 슬롯 0 재질과 상관없이 부른다(슬롯 0이 아닌
     // 슬롯만 바뀌어도). 기본은 자기 body(weld면 루트 body)다. 여러 body가 같은 표를 쓰는 파생이
     // 모든 body에 보낸다(InstancedStaticMeshComponent — EngineRuntime 43.10절 ERD166).

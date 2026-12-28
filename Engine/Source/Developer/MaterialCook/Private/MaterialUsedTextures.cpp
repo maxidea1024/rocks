@@ -168,6 +168,10 @@ Result<bool> Collect(const MaterialCookGatherContext& context,
     input.attributes = attributes;
     input.sources = &sources;
     input.sparseVolumeTextures = sources.SparseVolumeTextures();
+    input.virtualTextures = sources.VirtualTextures();
+    // 가상 텍스처를 쓸 수 있는 형식으로 번역한다. VirtualTextureFeatureSwitch가 데스크톱 형식과
+    // 같은 쪽을 고른다.
+    input.target.runtimeVirtualTextures = true;
     input.nodes = context.nodes;
     input.layerWeights = inputs.layerWeights.View();
     if (inputs.overridesLayers) {
@@ -190,6 +194,11 @@ Result<bool> Collect(const MaterialCookGatherContext& context,
     }
 
     for (const material::IrTexture& slot : translation.module.Textures()) {
+        // 런타임 가상 텍스처는 텍스처 에셋이 아니다(UE GetUsedTextures도 넣지 않는다).
+        if (slot.kind == material::IrTextureKind::RuntimeVirtualTexture) {
+            continue;
+        }
+
         ObjectHandle texture{};
         if (slot.source == material::IrTextureSource::Parameter) {
             if (const material::IrParameterOrigin* origin =

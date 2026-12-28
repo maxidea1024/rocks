@@ -5,6 +5,7 @@
 #include "TextureEditorRegistration.h"
 
 #include "EditorTextureLog.h"
+#include "RenderTargetKinds.h"
 #include "TextureEditorCommands.h"
 #include "TextureThumbnail.h"
 
@@ -67,6 +68,21 @@ TextureKindRow TextureKindOf(usize index) noexcept {
                 Loc("AssetKind.TextureCubeArray", "Texture Cube Array"), TextureCubeKindIcon};
     }
 }
+
+// 이 편집기와 썸네일을 쓰는 타입이다: 텍스처 종류 다섯과 render target 종류 넷이다.
+struct TextureEditorTypes {
+    TextureEditorTypes() noexcept {
+        for (usize index = 0; index < TextureEditorKindCount; ++index) {
+            values[index] = TextureKindOf(index).type;
+        }
+
+        for (usize index = 0; index < RenderTargetKindCount; ++index) {
+            values[TextureEditorKindCount + index] = RenderTargetKindType(index);
+        }
+    }
+
+    TypeId values[TextureEditorKindCount + RenderTargetKindCount];
+};
 
 } // namespace
 
@@ -206,14 +222,10 @@ Result<void> TextureEditorRegistration::RegisterKind(const Shell& shell, usize i
 
 Result<void> TextureEditorRegistration::RegisterEditor(const Shell& shell,
                                                        const ModuleLease& lease) noexcept {
-    TypeId types[TextureEditorKindCount];
-    for (usize index = 0; index < TextureEditorKindCount; ++index) {
-        types[index] = TextureKindOf(index).type;
-    }
-
+    const TextureEditorTypes types;
     TextureEditorRegistration* self = this;
     auto editor = shell.extensions.RegisterAssetEditor(
-        Span<const TypeId>(types),
+        Span<const TypeId>(types.values),
         {.name = TextureEditorName,
          .displayName = Text(TextureEditorDisplayText),
          .make = AssetEditorFactory::CreateLambda(
@@ -236,13 +248,9 @@ Result<void> TextureEditorRegistration::RegisterEditor(const Shell& shell,
 
 Result<void> TextureEditorRegistration::RegisterThumbnail(const Shell& shell,
                                                           const ModuleLease& lease) noexcept {
-    TypeId types[TextureEditorKindCount];
-    for (usize index = 0; index < TextureEditorKindCount; ++index) {
-        types[index] = TextureKindOf(index).type;
-    }
-
+    const TextureEditorTypes types;
     auto thumbnail = shell.extensions.RegisterAssetThumbnail(
-        Span<const TypeId>(types),
+        Span<const TypeId>(types.values),
         {.make = AssetThumbnailMaker::CreateLambda(
              [](const AssetThumbnailArgs& args) noexcept { return MakeTextureThumbnail(args); }),
          .version = TextureThumbnailVersion,

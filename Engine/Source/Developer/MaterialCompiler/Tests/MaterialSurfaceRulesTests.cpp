@@ -1,4 +1,5 @@
 #include <MaterialCompiler/MaterialSourceWriter.h>
+#include <MaterialSchema/MaterialVirtualTextureOutput.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.h>
 #include <MaterialSchema/Nodes/Outputs/VolumetricAdvancedOutputProperties.generated.h>
@@ -403,7 +404,7 @@ TEST(MaterialSurfaceRules_VolumetricDefines) {
     }
 }
 
-// RVT 속성 마스크는 연결된 입력의 UE 속성 비트다(BaseColor 0, Mask 4).
+// RVT 속성 마스크는 연결된 입력의 비트다. 불투명도는 비트가 없다.
 TEST(MaterialSurfaceRules_VirtualTextureMask) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -416,6 +417,32 @@ TEST(MaterialSurfaceRules_VirtualTextureMask) {
     REQUIRE(Translate(fixture, Traits(), out));
     REQUIRE(out.succeeded);
     CHECK(out.virtualTextureOutputMask == ((1u << 0) | (1u << 4)));
+}
+
+// 입력마다 정해진 비트 하나다. 입력의 순서와 비트의 순서가 다르다.
+TEST(MaterialSurfaceRules_VirtualTextureOutputBits) {
+    const struct {
+        const char* pin;
+        MaterialVirtualTextureOutput output;
+    } cases[] = {{"BaseColor", MaterialVirtualTextureOutput::BaseColor},
+                 {"Specular", MaterialVirtualTextureOutput::Specular},
+                 {"Roughness", MaterialVirtualTextureOutput::Roughness},
+                 {"Normal", MaterialVirtualTextureOutput::Normal},
+                 {"WorldHeight", MaterialVirtualTextureOutput::WorldHeight},
+                 {"Mask", MaterialVirtualTextureOutput::Mask},
+                 {"Displacement", MaterialVirtualTextureOutput::Displacement},
+                 {"Mask4", MaterialVirtualTextureOutput::Mask4}};
+    for (const auto& expected : cases) {
+        TranslatorEnv env;
+        REQUIRE(env.ready);
+        GraphFixture fixture(env);
+        const Guid rvt = fixture.Add("Material.RuntimeVirtualTextureOutput");
+        fixture.Connect(AddVarying(fixture, 0.5f), "Result", rvt, expected.pin);
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out));
+        REQUIRE(out.succeeded);
+        CHECK(out.virtualTextureOutputMask == VirtualTextureOutputBit(expected.output));
+    }
 }
 
 } // namespace material_surface_rules_tests_file

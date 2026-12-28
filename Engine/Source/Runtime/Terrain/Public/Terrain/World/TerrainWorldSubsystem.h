@@ -4,6 +4,7 @@
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
@@ -21,12 +22,15 @@
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainLodGroups.h>
+#include <Terrain/World/TerrainTargetArea.h>
 #if ROCKS_WITH_EDITOR_DATA
 #include <Terrain/World/TerrainMergeBatch.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainRenderRequests.h>
 #include <Terrain/World/TerrainWorldRayHit.h>
 #endif
+#include <World/Terrain/TerrainHeightChannels.h>
+#include <World/Textures/RenderTargetRef.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -37,6 +41,7 @@ class TerrainComponent;
 class TerrainProxy;
 class TerrainRegion;
 struct TerrainMaterialParameterValue;
+struct SceneTerrainTarget;
 #if ROCKS_WITH_EDITOR_DATA
 class TerrainPatchComponent;
 class TerrainPatchImageSource;
@@ -169,6 +174,43 @@ public:
     Optional<AssetId> CollisionPhysicalMaterialAtLocation(const Guid& terrainGuid,
                                                           const Vec3d& worldLocation,
                                                           TerrainHeightfieldSource source) noexcept;
+
+    // 지형의 높이나 칠 layer의 weight를 render target에 그린다(Docs/Design/Terrain 17.9절 — UE
+    // ALandscape::RenderHeightmap·RenderWeightmap·RenderWeightmaps, 모든 빌드). 부른 때의 지형을 한
+    // 번 그린다. 지형이 바뀌면 다시 부른다. 에디터에서는 화면에 보이는 병합 결과다. 로드된
+    // component만 그리고, 숨긴 것도 그린다. 부르는 쪽이 대상의 사용자여야 한다.
+    //
+    // 높이는 channels대로 담는다. 0–65535 값이고 TerrainHeightCodec으로 푼다. weight는 0–1이다.
+    // layer를 채널 순서로 놓고 채널이 차면 다음 층으로 간다. 지형 밖과 칠하지 않은 곳은 0이다.
+    // mip은 대상의 설정대로 다시 만든다. BuildFrame과 Commit 사이에 부르면 Fatal이다.
+    //
+    // 사용 예:
+    //   RenderTargetScene& targets = world.GetSubsystem<RenderSceneSubsystem>()->RenderTargets();
+    //   auto target = targets.Create(desc);    // 505 x 505, RGBA8
+    //   (void)terrains->RenderHeightmap(guid, target.Value());
+    //   const Name layers[] = {grass, rock};
+    //   (void)terrains->RenderWeightmaps(guid, weights.Value(), Span<const Name>(layers), area);
+    //
+    // 오류(대상은 그대로다): 지형이나 대상이 없음, 범위를 비웠는데 로드된 component가 없음,
+    // targetLayers에도 로드된 component에도 없는 layer(Error 로그) NotFound. 렌더 연결이 없음
+    // Unsupported. 범위에 닿는 component나 대상의 텍스처가 아직 없음 NotReady(다음 프레임에 다시
+    // 부른다). 넓이가 없거나 유한하지 않은 범위, 담을 수 없는 형식이나 차원, 모자란 채널, 빈 layer
+    // 목록 InvalidArgument. 할당·lane 오류. mip을 다시 만드는 작업을 올리지 못한 오류만 그린 뒤에
+    // 난다. 성공은 렌더 lane에 올렸다는 뜻이고, 그 뒤의 셰이더나 장치 실패는 lane이 Error를 남긴다.
+    Result<void>
+    RenderHeightmap(const Guid& terrainGuid, const RenderTargetRef& target,
+                    const TerrainTargetArea& area = {},
+                    TerrainHeightChannels channels = TerrainHeightChannels::RedGreen) noexcept;
+    Result<void> RenderWeightmap(const Guid& terrainGuid, const RenderTargetRef& target, Name layer,
+                                 const TerrainTargetArea& area = {}) noexcept;
+    Result<void> RenderWeightmaps(const Guid& terrainGuid, const RenderTargetRef& target,
+                                  Span<const Name> layers,
+                                  const TerrainTargetArea& area = {}) noexcept;
+
+    // 위 함수가 범위를 비웠을 때 그리는 범위다: 로드된 component를 감싸는 정점의 상자를 사방으로 반
+    // 칸 넓힌 것이다. 지형이나 로드된 component가 없으면 비움이다. 그린 것을 다른 화면에서 같은
+    // 자리에 맞출 때 쓴다.
+    Optional<TerrainTargetArea> LoadedTargetArea(const Guid& terrainGuid) noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 병합 예약 테이블이다(2.7절 TN2c2a·5.4절 — 예약하는 쪽과 처리는 에디터 TN2d). 예약은 종류를
@@ -555,6 +597,12 @@ private:
     };
     bool FindCollisionQueryTarget(const Guid& terrainGuid, const Vec3d& worldLocation,
                                   CollisionQueryTarget& out) noexcept;
+    // RenderHeightmap과 RenderWeightmaps의 공통 몸이다. layers가 비면 높이다. wanted의 대상과 높이
+    // 채널은 부르는 쪽이 채운다.
+    Result<void> RenderToTarget(const Guid& terrainGuid, SceneTerrainTarget& wanted,
+                                Span<const Name> layers, const TerrainTargetArea& area) noexcept;
+    // 구멍 layer이거나 주인의 targetLayers에 있는 이름인지다.
+    bool IsKnownTargetLayer(TerrainInfo& info, Name layer) noexcept;
 #if ROCKS_WITH_EDITOR_DATA
     // 주인과 region 하나를 맞춘다(에디터 World만 — 2.7절). 둘 중 등록 hook 안에서 빌린 쪽은
     // 참조로, 나머지는 handle로 빌린다. 값이 바뀌면 region을 info의 재저장 목록에 넣는다.

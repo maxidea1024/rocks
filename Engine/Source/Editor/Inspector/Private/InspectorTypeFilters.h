@@ -17,6 +17,9 @@ namespace rocks::editor {
 // meta가 null이면 참이다.
 bool PassesTypeFilters(const FieldEditorMeta* meta, const TypeLease& candidate) noexcept;
 
+// candidate가 필터 타입 filter를 만족하는지다(그 타입이나 파생, 클래스면 interface 구현도).
+bool MatchesTypeFilter(const TypeLease& candidate, TypeId filter) noexcept;
+
 // 참조 행(객체·Soft 에셋)에 candidate 형을 둘 수 있는지다: 기대 형식 expected(빈 lease면 모두)를
 // 만족하고(TypeLease::SatisfiesReference) 필드 필터를 지킨다.
 bool AcceptsReferenceType(const FieldEditorMeta* meta, const TypeLease& expected,

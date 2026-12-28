@@ -204,8 +204,25 @@ struct TextureRecord {
     SlotHandle heap;
 };
 
+// 기록에서 되찾은 텍스처 설정이다(공용 검사에 넘긴다 — 용도와 샘플러는 넣지 않는다).
+inline TextureDesc DescribeRecord(const TextureRecord& record) noexcept {
+    TextureDesc desc;
+    desc.dimension = record.dimension;
+    desc.width = record.width;
+    desc.height = record.height;
+    desc.depth = record.depth;
+    desc.arraySize = TextureArraySizeFromSlices(record.dimension, record.slices);
+    desc.format = record.format;
+    desc.mipLevels = record.mipLevels;
+    desc.sampleCount = record.sampleCount;
+    return desc;
+}
+
 // 접근 상태의 image layout이다(VulkanAccess.cpp LayoutFor — native 접근이 지금 상태를 알린다).
 VkImageLayout ImageLayoutOf(ResourceAccess access, VkImageAspectFlags aspect) noexcept;
+
+// 색 clear 값이다. 형식의 셰이더 값 계열로 쓴다(정수 형식은 D3D처럼 실수를 정수로 바꾼 값).
+VkClearColorValue ClearValueOf(PixelFormat format, const ClearColor& clear) noexcept;
 
 // mip level의 깊이 면 수다(3D만 1보다 크다).
 inline uint32 MipDepth(const TextureRecord& record, uint32 level) noexcept {
@@ -581,6 +598,8 @@ public:
     Result<void> UpdateTextureRegion(TextureHandle texture, uint32 mipLevel,
                                      const TextureRegion2D& region, uint64 sourceRowPitch,
                                      Span<const uint8> pixels) noexcept override;
+    Result<void> ClearRenderTexture(TextureHandle texture,
+                                    const ClearColor& color) noexcept override;
     Result<GpuFencePoint> SubmitUploads() noexcept override;
     UploadStats UploadStatistics() const noexcept override;
     Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
@@ -591,7 +610,8 @@ public:
                                          uint64 size) noexcept override;
     void ReleaseStaging(StagingHandle staging) noexcept override;
     StagingStats StagingStatistics() const noexcept override;
-    Result<ReadbackRequest> RequestReadback(TextureHandle target) noexcept override;
+    Result<ReadbackRequest> RequestReadback(TextureHandle target, uint32 mipLevel,
+                                            uint32 layer) noexcept override;
     Result<bool> TryReadback(ReadbackHandle readback, Span<uint8> out) noexcept override;
     void ReleaseReadback(ReadbackHandle readback) noexcept override;
     usize CollectTimestamps(Span<TimestampSample> out) noexcept override;
@@ -612,6 +632,8 @@ public:
     uint64 IgnoredDraws() const noexcept override;
     uint64 NullTextureBindings() const noexcept override;
     Result<void> SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept override;
+    Result<void> SetTextureSampler(TextureHandle texture,
+                                   const SamplerDesc& sampler) noexcept override;
     uint32 DefaultMaxAnisotropy() const noexcept override;
     uint64 ValidationErrorCount() const noexcept override;
     usize PendingRetireCount() const noexcept override;
@@ -684,6 +706,8 @@ private:
     Result<void> CopyBuffer(BufferHandle destination, uint64 destinationOffset, BufferHandle source,
                             uint64 sourceOffset, uint64 size) noexcept override;
     Result<void> CopyTexture(TextureHandle destination, TextureHandle source) noexcept override;
+    Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle source,
+                                   const TextureCopyRegion& region) noexcept override;
     Result<void> ClearWritableBufferView(BufferViewHandle view, uint32 value) noexcept override;
     Result<void> BuildBottomLevels(Span<const BottomLevelBuild> builds) noexcept override;
     Result<void> BuildTopLevel(const TopLevelBuild& build) noexcept override;
@@ -1081,7 +1105,8 @@ private:
     void RecordTextureCopy(const TextureRecord& record, uint32 mipLevel, VkBuffer source,
                            const uint64* offsets, bool initial) noexcept;
     Result<uint64> FlushUploadsLocked() noexcept;
-    Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target) noexcept;
+    Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target, uint32 mipLevel,
+                                                  uint32 layer) noexcept;
     Result<bool> TryReadbackLocked(ReadbackHandle handle, Span<uint8> out) noexcept;
     void ReleaseReadbackLocked(ReadbackHandle handle) noexcept;
 

@@ -120,6 +120,8 @@ StringView LoweringTypeName(IrType type) noexcept {
             return "TextureExternal";
         case IrTextureKind::SparseVolumeTexture:
             return "SparseVolumeTexture";
+        case IrTextureKind::RuntimeVirtualTexture:
+            return "RuntimeVirtualTexture";
         default:
             return "texture2D";
         }
@@ -571,6 +573,16 @@ const MaterialTextureFacts* LoweringContext::FindTexture(Guid asset) const noexc
 const MaterialSparseVolumeTextureFacts*
 LoweringContext::FindSparseVolumeTexture(Guid asset) const noexcept {
     for (const MaterialSparseVolumeTextureFacts& facts : translator_.Input().sparseVolumeTextures) {
+        if (facts.asset == asset) {
+            return &facts;
+        }
+    }
+
+    return nullptr;
+}
+
+const MaterialVirtualTextureFacts* LoweringContext::FindVirtualTexture(Guid asset) const noexcept {
+    for (const MaterialVirtualTextureFacts& facts : translator_.Input().virtualTextures) {
         if (facts.asset == asset) {
             return &facts;
         }

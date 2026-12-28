@@ -94,9 +94,27 @@ public:
     }
 
     // 행 값 revision이다(45.2.9절 — 추가·값 교체마다 테이블 전체 counter에서 새 값을 받는다. 제거·
-    // 재추가에도 앞 값으로 돌아가지 않는다). 그림자 캐시 서명이 읽는다.
+    // 재추가에도 앞 값으로 돌아가지 않는다). 가상 텍스처의 편집만 실은 교체는 올리지 않는다. 그림자
+    // 캐시 서명이 읽는다.
     uint64 Revision(uint32 row) const noexcept {
         return rows_[row].revision;
+    }
+
+    // 게임이 보낸 visibleInMainPass와 castShadow다(RenderInstanceVisible과
+    // RenderInstanceCastShadow). Desc의 것은 SetMainPass가 정한 값이다.
+    uint32 SentFlags(uint32 row) const noexcept {
+        return rows_[row].sentFlags;
+    }
+
+    // 주 pass와 그림자에 실제로 그릴지 정한다. 가상 텍스처에만 그리는 component를 뺄 때
+    // 쓴다(Docs/Design/VirtualTexture 8.2절). 다음 값 교체까지 Desc가 이 값을 준다. 값이 달라졌으면
+    // 행의 revision을 올리고 참이다. row는 살아 있어야 한다.
+    bool SetMainPass(uint32 row, bool visible, bool castShadow) noexcept;
+
+    // 추가, 제거, 값 교체를 받아들였거나 LOD 격자를 다시 만든 적용마다 오른다. 편집 표시와 Polyte
+    // 메시만 바뀐 적용에서는 그대로다.
+    uint64 ChangeCount() const noexcept {
+        return changeCount_;
     }
 
     // local → world 행렬식이 음수인가다(감김이 뒤집혀 cull이 Front다 — 메시와 같다).
@@ -165,7 +183,7 @@ public:
     // heightmap이 있고, lastLodIndex가 subsection 정점 수의 LOD 범위 안이고, 강제 LOD는 없거나
     // lastLodIndex와 같고(UE가 강제 LOD를 마지막 LOD로 둔다), LOD 화면 크기가 UE 불변식(LOD0² >
     // LOD1², 분포² > 1)을 지키고, lodToMaterial 수가 lastLodIndex + 1이며 모두 머티리얼 목록 안을
-    // 가리킨다. 머티리얼이 살아 있는지는 Apply가 본다.
+    // 가리킨다. 가상 텍스처의 값도 범위 안이다. 머티리얼이 살아 있는지는 Apply가 본다.
     static const char* ValidateDesc(const TerrainRenderDesc& desc) noexcept;
 
 private:
@@ -182,7 +200,7 @@ private:
     struct Row {
         explicit Row(Allocator& allocator) noexcept
             : materials(allocator), lodToMaterial(allocator), mipToMipMaxDeltas(allocator),
-              heightBlocks(allocator), choices(allocator) {
+              heightBlocks(allocator), virtualTextures(allocator), choices(allocator) {
         }
 
         TerrainRenderDesc desc;
@@ -190,10 +208,12 @@ private:
         Array<uint8> lodToMaterial;
         Array<float> mipToMipMaxDeltas;
         Array<Vec2> heightBlocks;
+        Array<RenderVirtualTextureId> virtualTextures;
         // 목록 번호마다(끝 칸은 구멍 머티리얼) 직전 고르기다(ChooseMaterial — const에서 바꾼다).
         mutable Array<MaterialState> choices;
         uint64 revision = 0;
         uint32 generation = 0;
+        uint32 sentFlags = 0;
         bool negativeDeterminant = false;
         uint32 gpuRow = NoTerrainGpuRow;
         // GPU 행 값 교체가 실패해 다음 Apply가 다시 올린다.
@@ -236,6 +256,7 @@ private:
     bool lodGroupsDirty_ = false;
     // 행 값 revision counter다(Revision).
     uint64 revisionCounter_ = 0;
+    uint64 changeCount_ = 0;
     RenderTerrainEditorDisplays editorDisplays_;
 };
 

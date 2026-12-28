@@ -35,7 +35,11 @@ uint32 EditorGpuSceneFlags(uint32 renderFlags) noexcept {
 
 // 장면 행의 표시 비트 가운데 행렬식 부호와 Polyte를 뺀 것이다.
 uint32 InstanceGpuSceneFlags(const RenderScene& scene, uint32 sceneRow) noexcept {
-    return EditorGpuSceneFlags(scene.Flags(sceneRow)) |
+    const uint32 renderFlags = scene.Flags(sceneRow);
+    return EditorGpuSceneFlags(renderFlags) |
+           ((renderFlags & RenderInstanceSingleSampleStationaryShadow) != 0
+                ? GpuSceneInstanceFlagSingleSampleShadow
+                : 0u) |
            (scene.EvaluatesWorldOffset(sceneRow) ? 0u : GpuSceneInstanceFlagWorldOffsetOff);
 }
 
@@ -50,11 +54,15 @@ shader::ShaderFloat4 ActorFloat4(const RenderScene& scene, uint32 sceneRow,
             static_cast<float>(packedWire)};
 }
 
-// GPU 행 수의 상한이다: 설정과 장치 버퍼 크기 가운데 작은 쪽이다.
+// GPU 행 수의 상한이다: 설정과 장치 버퍼 크기 가운데 작은 쪽이다. 버퍼 끝의 한 행은 볼륨 라이트맵
+// 행이다(30.6.10절).
 uint32 MaxRowsOf(const GpuSceneDesc& desc) noexcept {
-    return desc.maxBufferElements == 0
-               ? desc.capacity
-               : math::Min(desc.capacity, desc.maxBufferElements / GpuSceneInstanceFloat4Count);
+    if (desc.maxBufferElements == 0) {
+        return desc.capacity;
+    }
+
+    const uint32 deviceRows = desc.maxBufferElements / GpuSceneInstanceFloat4Count;
+    return math::Min(desc.capacity, deviceRows == 0 ? 0u : deviceRows - 1u);
 }
 
 // 묶음 테이블 하나의 원소 수 상한이다.
@@ -77,6 +85,7 @@ void PackExternalGpuSceneEntry(const GpuSceneExternalEntry& entry,
     const Vec3d high = GpuScenePositionHigh(entry.localToWorld.GetTranslation());
     const uint32 flags =
         (entry.localToWorld.Determinant() < 0.0 ? GpuSceneInstanceFlagNegativeDeterminant : 0u) |
+        (entry.singleSampleStationaryShadow ? GpuSceneInstanceFlagSingleSampleShadow : 0u) |
         EditorGpuSceneFlags(entry.editorFlags);
     out[GpuSceneCurrentPositionFloat4] = GpuScenePositionFloat4(high, static_cast<float>(flags));
     WriteGpuSceneMatrixColumns(entry.localToWorld, high, out + GpuSceneCurrentMatrixFloat4);
@@ -96,20 +105,19 @@ void PackExternalGpuSceneEntry(const GpuSceneExternalEntry& entry,
                                 static_cast<float>(actor.z), static_cast<float>(white)};
     // 바깥 행은 WPO를 늘 평가하고 자르지 않는다(53.5절).
     out[GpuSceneWorldOffsetFloat4] = {};
+    out[GpuSceneBoundsPadFloat4] = {};
 }
 
 } // namespace
 
 bool IsPolyteKind(RenderInstanceKind kind) noexcept {
-    return kind == RenderInstanceKind::StaticMesh ||
-           kind == RenderInstanceKind::InstancedStaticMesh ||
-           kind == RenderInstanceKind::SplineMesh;
+    return kind != RenderInstanceKind::Particles;
 }
 
 uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
                    const RenderMeshTable& meshes) noexcept {
     if (!IsPolyteKind(scene.Kind(sceneRow)) ||
-        (scene.Flags(sceneRow) & RenderInstanceNoPolyte) != 0 || scene.HasLightmap(sceneRow) ||
+        (scene.Flags(sceneRow) & RenderInstanceNoPolyte) != 0 ||
         scene.PolyteMaterialsOf(sceneRow) == PolyteMaterials::Unsupported) {
         return NoPolyteMesh;
     }
@@ -119,6 +127,17 @@ uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
 }
 
 namespace {
+
+// 인스턴스 행의 다음 행이 무엇인지 알리는 비트다(라이트맵 행, 굽기 전 라이트맵 행 — 없으면 0).
+uint32 CompanionRowFlag(const RenderScene& scene, uint32 sceneRow) noexcept {
+    if (scene.HasLightmap(sceneRow)) {
+        return GpuSceneInstanceFlagLightmap;
+    }
+
+    return scene.UnbuiltLightmap(sceneRow).innerResolution != 0
+               ? GpuSceneInstanceFlagUnbuiltLightmap
+               : 0u;
+}
 
 // 부호를 뺀 표시 비트다.
 uint32 PrimitiveGpuSceneFlags(const RenderScene& scene, uint32 sceneRow) noexcept {
@@ -141,6 +160,12 @@ shader::ShaderFloat4 WorldOffsetFloat4(const RenderScene& scene, uint32 sceneRow
             static_cast<float>(polyteRow + 1u), static_cast<float>(sectionStart)};
 }
 
+shader::ShaderFloat4 BoundsPadFloat4(const RenderScene& scene, uint32 sceneRow) noexcept {
+    // skin 헤더 자리가 없으면(NoSkinSlot) 더해서 0이 된다.
+    return {scene.BoundsPad(sceneRow), static_cast<float>(scene.SkinSlot(sceneRow) + 1u), 0.0f,
+            0.0f};
+}
+
 } // namespace
 
 void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMeshTable& meshes,
@@ -160,8 +185,7 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
     // 표시 비트는 정수값 float다(21.7절 — denormal 손실 방지).
     const uint32 flags =
         (scene.NegativeDeterminant(sceneRow) ? GpuSceneInstanceFlagNegativeDeterminant : 0u) |
-        (scene.HasLightmap(sceneRow) ? GpuSceneInstanceFlagLightmap : 0u) |
-        PrimitiveGpuSceneFlags(scene, sceneRow);
+        CompanionRowFlag(scene, sceneRow) | PrimitiveGpuSceneFlags(scene, sceneRow);
     out[GpuSceneCurrentPositionFloat4] =
         GpuScenePositionFloat4(currentHigh, static_cast<float>(flags));
     WriteGpuSceneMatrixColumns(current, currentHigh, out + GpuSceneCurrentMatrixFloat4);
@@ -179,6 +203,7 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
         splineElement != NoSplineMeshElement ? -static_cast<float>(splineElement + 1u) : 0.0f};
     out[GpuSceneActorFloat4] = ActorFloat4(scene, sceneRow, currentHigh);
     out[GpuSceneWorldOffsetFloat4] = WorldOffsetFloat4(scene, sceneRow, meshes, sections);
+    out[GpuSceneBoundsPadFloat4] = BoundsPadFloat4(scene, sceneRow);
 }
 
 namespace {
@@ -202,6 +227,7 @@ struct GroupEntryContext {
     shader::ShaderFloat4 boundsExtent;
     shader::ShaderFloat4 actor;
     shader::ShaderFloat4 worldOffset;
+    shader::ShaderFloat4 boundsPad;
     float sphereRadius = 0.0f;
 };
 
@@ -226,6 +252,7 @@ GroupEntryContext MakeGroupContext(const RenderScene& scene, uint32 sceneRow,
     context.sphereRadius = static_cast<float>(bounds.sphereRadius);
     context.actor = ActorFloat4(scene, sceneRow, context.currentHigh);
     context.worldOffset = WorldOffsetFloat4(scene, sceneRow, meshes, sections);
+    context.boundsPad = BoundsPadFloat4(scene, sceneRow);
     return context;
 }
 
@@ -251,6 +278,7 @@ void PackGroupEntry(const GroupEntryContext& context, uint32 slot,
     out[GpuSceneBoundsExtentFloat4] = context.boundsExtent;
     out[GpuSceneActorFloat4] = context.actor;
     out[GpuSceneWorldOffsetFloat4] = context.worldOffset;
+    out[GpuSceneBoundsPadFloat4] = context.boundsPad;
 }
 
 // 해제한 행이다: 빈 항목에 해제 표시를 단다(UE도 해제 행을 무효 값으로 지운다).
@@ -288,9 +316,10 @@ uint32 ElementsPerSlot(const RenderInstanceGroup& group) noexcept {
     return (group.Values().customDataCount + 3) / 4;
 }
 
-// 묶음이 아닌 장면 행이 쓰는 GPU 행 수다. 라이트맵 행은 인스턴스 행의 바로 다음이다.
+// 묶음이 아닌 장면 행이 쓰는 GPU 행 수다. 라이트맵 행이나 굽기 전 라이트맵 행은 인스턴스 행의 바로
+// 다음이다.
 uint32 InstanceRowsNeeded(const RenderScene& scene, uint32 sceneRow) noexcept {
-    return scene.HasLightmap(sceneRow) ? 2u : 1u;
+    return CompanionRowFlag(scene, sceneRow) != 0 ? 2u : 1u;
 }
 
 shader::ShaderFloat4 LightmapRowFloat4(const Vec4& value) noexcept {
@@ -299,16 +328,19 @@ shader::ShaderFloat4 LightmapRowFloat4(const Vec4& value) noexcept {
 
 } // namespace
 
-void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting, bool highQuality,
+void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting,
+                             const RenderLightmapAtlasDesc& atlas,
                              shader::ShaderFloat4* out) noexcept {
     for (uint32 float4 = 0; float4 < GpuSceneInstanceFloat4Count; ++float4) {
         out[float4] = {};
     }
 
-    const uint32 header =
-        lighting.shadowChannelMask | (highQuality ? GpuSceneLightmapHighQualityBit : 0u);
-    out[GpuSceneLightmapHeaderFloat4] = {static_cast<float>(header), 0.0f, 0.0f,
-                                         static_cast<float>(GpuSceneInstanceFlagFree)};
+    const uint32 header = lighting.shadowChannelMask |
+                          (atlas.highQuality ? GpuSceneLightmapHighQualityBit : 0u) |
+                          (atlas.skyOcclusion.IsNull() ? 0u : GpuSceneLightmapSkyOcclusionBit);
+    out[GpuSceneLightmapHeaderFloat4] = {
+        static_cast<float>(header), static_cast<float>(atlas.width),
+        static_cast<float>(atlas.height), static_cast<float>(GpuSceneInstanceFlagFree)};
     out[GpuSceneLightmapCoordinateFloat4] = LightmapRowFloat4(lighting.coordinateScaleBias);
     for (uint32 index = 0; index < RenderLightmapCoefficientCount; ++index) {
         out[GpuSceneLightmapScaleFloat4 + index] = LightmapRowFloat4(lighting.scaleVectors[index]);
@@ -316,7 +348,47 @@ void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting, bool high
     }
 
     out[GpuSceneLightmapPenumbraFloat4] = LightmapRowFloat4(lighting.invUniformPenumbraSize);
-    out[GpuSceneLightmapMeshFloat4].x = static_cast<float>(lighting.texCoordIndex);
+    static_assert(RenderIdIndexLimit <= (1u << 24), "the atlas index must be exact in a float");
+    out[GpuSceneLightmapMeshFloat4] = {static_cast<float>(lighting.texCoordIndex),
+                                       static_cast<float>(lighting.atlas.slot.index), 0.0f, 0.0f};
+}
+
+void PackGpuSceneUnbuiltLightmapRow(const RenderUnbuiltLightmapDesc& lightmap,
+                                    shader::ShaderFloat4* out) noexcept {
+    PackFreeEntry(out);
+    const float resolution = static_cast<float>(lightmap.innerResolution);
+    out[GpuSceneLightmapCoordinateFloat4] = {resolution, resolution, 0.0f, 0.0f};
+    out[GpuSceneLightmapMeshFloat4] = {static_cast<float>(lightmap.texCoordIndex),
+                                       static_cast<float>(static_cast<uint32>(lightmap.mark)), 0.0f,
+                                       0.0f};
+}
+
+void PackGpuSceneVolumeLightmapRow(const Box<double>& bounds, const VolumeLightmapLayout& layout,
+                                   shader::ShaderFloat4* out) noexcept {
+    for (uint32 float4 = 0; float4 < GpuSceneInstanceFloat4Count; ++float4) {
+        out[float4] = {};
+    }
+
+    const Vec3d high = GpuScenePositionHigh(bounds.min);
+    out[GpuSceneVolumeLightmapOriginHighFloat4] =
+        GpuScenePositionFloat4(high, static_cast<float>(GpuSceneInstanceFlagFree));
+    out[GpuSceneVolumeLightmapOriginLowFloat4] =
+        GpuScenePositionFloat4(bounds.min - high, static_cast<float>(layout.brickSize));
+    const IntVec3& cells = layout.indirectionDimensions;
+    const Vec3d size = bounds.max - bounds.min;
+    out[GpuSceneVolumeLightmapCellsFloat4] = {
+        static_cast<float>(cells.x / size.x), static_cast<float>(cells.y / size.y),
+        static_cast<float>(cells.z / size.z), static_cast<float>(layout.IndirectionFirstZ())};
+    const IntVec3 layer = layout.LayerSize();
+    out[GpuSceneVolumeLightmapIndirectionFloat4] = {
+        static_cast<float>(cells.x), static_cast<float>(cells.y), static_cast<float>(cells.z),
+        static_cast<float>(layer.z)};
+    const IntVec3 stack = layout.StackSize();
+    out[GpuSceneVolumeLightmapTexelFloat4] = {
+        1.0f / static_cast<float>(stack.x), 1.0f / static_cast<float>(stack.y),
+        1.0f / static_cast<float>(stack.z), 1.0f / static_cast<float>(layer.z)};
+    out[GpuSceneVolumeLightmapStackFloat4] = {static_cast<float>(stack.x),
+                                              static_cast<float>(stack.y), 0.0f, 0.0f};
 }
 
 GpuScene::GpuScene(Allocator& allocator, const GpuSceneDesc& desc) noexcept
@@ -981,8 +1053,13 @@ void GpuScene::PackRows(const RenderScene& scene, const RenderMeshTable& meshes,
         }
 
         if (gpuRow == LightmapRowOf(sceneRow)) {
-            PackGpuSceneLightmapRow(scene.StaticLighting(sceneRow),
-                                    scene.IsLightmapHighQuality(sceneRow), out);
+            if (scene.HasLightmap(sceneRow)) {
+                PackGpuSceneLightmapRow(scene.StaticLighting(sceneRow),
+                                        scene.LightmapAtlasOf(sceneRow), out);
+            } else {
+                PackGpuSceneUnbuiltLightmapRow(scene.UnbuiltLightmap(sceneRow), out);
+            }
+
             continue;
         }
 

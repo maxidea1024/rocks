@@ -56,6 +56,8 @@
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <ToolElements/PropertyGrid/PropertyGridValueWidth.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 
 namespace rocks::editor {
 
@@ -137,6 +139,8 @@ TypeId MaterialReferenceRoleType(MaterialAssetReferenceRole role) noexcept {
         return GeneratedType<SubsurfaceProfile>::Id();
     case MaterialAssetReferenceRole::SparseVolumeTexture:
         return GeneratedType<SparseVolumeTexture>::Id();
+    case MaterialAssetReferenceRole::VirtualTexture:
+        return GeneratedType<RuntimeVirtualTexture>::Id();
     case MaterialAssetReferenceRole::ToonProfile:
         return GeneratedType<ToonProfile>::Id();
     case MaterialAssetReferenceRole::PhysicalMaterial:
@@ -191,8 +195,6 @@ Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
          GeneratedType<MaterialFunctionBase>::Id()},
         {&GeneratedType<MaterialPreviewSettings>::Schema, PreviewMeshField,
          GeneratedType<Asset>::Id()},
-        {&GeneratedType<Material>::Schema, "physicalMaterialMap",
-         GeneratedType<PhysicalMaterial>::Id()},
         {&GeneratedType<Material>::Schema, "virtualizedGeometryOverride",
          GeneratedType<MaterialBase>::Id()},
         {&GeneratedType<MaterialInstance>::Schema, "virtualizedGeometryOverride",
@@ -214,6 +216,8 @@ Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
         {&GeneratedType<MaterialParameterObject>::Schema, "texture", GeneratedType<Texture>::Id()},
         {&GeneratedType<MaterialParameterObject>::Schema, "sparseVolumeTexture",
          GeneratedType<SparseVolumeTexture>::Id()},
+        {&GeneratedType<MaterialParameterObject>::Schema, "virtualTexture",
+         GeneratedType<RuntimeVirtualTexture>::Id()},
         {&GeneratedType<MaterialParameterObject>::Schema, "curve",
          GeneratedType<ColorCurveAsset>::Id()},
     };

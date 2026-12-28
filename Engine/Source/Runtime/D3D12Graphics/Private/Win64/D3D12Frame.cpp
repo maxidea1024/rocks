@@ -380,7 +380,11 @@ void D3D12Device::StartPass(const PassDesc& pass) noexcept {
                               FALSE, depth != nullptr ? &target_.dsv : nullptr);
     for (uint32 index = 0; index < target_.colorCount; ++index) {
         if (pass.colors[index].load == LoadAction::Clear) {
-            const ClearColor& clear = pass.colors[index].clear;
+            // swap chain 패스는 텍스처 기록이 없다(정수 형식이 아니다).
+            const TextureRecord* attached = textures_.Find(pass.colors[index].texture.slot);
+            const ClearColor clear =
+                ResolveClearColor(attached != nullptr ? attached->format : PixelFormat::Unknown,
+                                  pass.colors[index].clear);
             const float color[4] = {clear.r, clear.g, clear.b, clear.a};
             list_->ClearRenderTargetView(target_.rtvs[index], color, 0, nullptr);
         }

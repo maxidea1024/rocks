@@ -46,6 +46,8 @@ struct SceneFramePacket {
     Span<const RendererFramePacket> scenes;
     Span<const RenderSceneId> removedScenes;
     SceneFrameSettings settings;
+    // 바뀔 때만 그리는 view(ViewDesc::realtimeUpdate가 거짓)가 있는가다. Submit이 채운다.
+    bool hasPausedViews = false;
 };
 
 } // namespace rocks::render

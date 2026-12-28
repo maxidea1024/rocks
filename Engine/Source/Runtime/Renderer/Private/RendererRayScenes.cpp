@@ -192,6 +192,7 @@ Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene&
             traced.view = view.id;
             traced.origin = view.cameraLocation;
             traced.pathTraced = view.renderMode == RenderMode::PathTracing;
+            traced.showVirtualTexturePrimitives = view.showVirtualTexturePrimitives;
             for (const RayTerrainViewLods& entry : terrainLods) {
                 if (entry.view == view.id) {
                     traced.terrainLods = entry.lods;

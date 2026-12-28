@@ -1,0 +1,101 @@
+// Render target draw test (make_target_draw.py): red is above the largest 16 bit float, Modulate blend.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "RenderTargetQuad",
+    "traits.blendMode": "Modulate"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "34406f91-dbe9-505d-8b0f-d35db76c80e3",
+    "graphs": [
+      {
+        "id": "34406f91-dbe9-505d-8b0f-d35db76c80e3",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "d50d7ec0-6fbc-5df1-beb9-77d9d224bfc3",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "f2ad8d34-b64b-5f64-94a5-3b25e884a786",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          },
+          {
+            "id": "99c7f6fd-37f1-5007-8035-e871da593d82",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 1000000.0,
+                  "g": 1.0,
+                  "b": 0.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "a49449b5-7db6-55dc-849b-0ec08e861b95",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.25
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "99c7f6fd-37f1-5007-8035-e871da593d82",
+              "Result"
+            ],
+            "to": [
+              "f2ad8d34-b64b-5f64-94a5-3b25e884a786",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "a49449b5-7db6-55dc-849b-0ec08e861b95",
+              "Result"
+            ],
+            "to": [
+              "f2ad8d34-b64b-5f64-94a5-3b25e884a786",
+              "Opacity"
+            ]
+          },
+          {
+            "from": [
+              "f2ad8d34-b64b-5f64-94a5-3b25e884a786",
+              "Result"
+            ],
+            "to": [
+              "d50d7ec0-6fbc-5df1-beb9-77d9d224bfc3",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

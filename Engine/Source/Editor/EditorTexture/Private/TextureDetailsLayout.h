@@ -1,5 +1,7 @@
 #pragma once
 
+#include "RenderTargetMemoryRow.h"
+
 #include <Core/Result.h>
 #include <EditorFramework/Shell/AssetDetailsLayout.h>
 #include <Inspector/InspectorLayoutBuilder.h>
@@ -13,7 +15,8 @@ class TexturePreviewPanel;
 // 세부 탭 맨 위 "Texture Info" 범주다(Docs/Design/TextureEditor.ko.md 3장 4 — UE
 // FTextureEditorToolkit::PopulateQuickInfo). 읽기 전용 행 여섯: 가져온 크기, 보이는 크기, 형식, mip
 // 수, GPU 크기, 원본 형식. 보이는 값은 지금 데스크톱 프로필의 쿠킹 결과이고, 아직 모르면
-// "Compiling"이다.
+// "Compiling"이다. render target은 원본이 없어 가져온 크기와 원본 형식 행이 없고, 큰 대상이면
+// 메모리 경고 줄이 맨 위에 있다(RenderTargetMemoryRow).
 //
 // 사용 예:
 //   layout.Attach(*panel);
@@ -58,10 +61,12 @@ public:
 
     // 행 하나의 값이다(시험).
     Text ValueOf(Row row) const noexcept;
+    // 마지막으로 지은 대상에 이 행이 있는지다.
+    bool ShowsRow(Row row) const noexcept;
 
 private:
     Result<void> Customize(InspectorLayoutBuilder& layout) noexcept;
-    // 가져온 원본의 크기·형식을 읽어 둔다.
+    // 가져온 원본의 크기·형식과 render target인지를 읽어 둔다.
     void ReadSource(InspectorLayoutBuilder& layout) noexcept;
 
     const TexturePreviewPanel* panel_ = nullptr;
@@ -73,6 +78,8 @@ private:
     uint32 sourceWidth_ = 0;
     uint32 sourceHeight_ = 0;
     uint32 sourceSlices_ = 1;
+    bool isRenderTarget_ = false;
+    RenderTargetMemoryRow memoryRow_;
 };
 
 } // namespace rocks::editor

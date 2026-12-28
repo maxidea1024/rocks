@@ -12,7 +12,9 @@ namespace rocks::net {
 namespace {
 
 constexpr double SessionNanosecondsPerMillisecond = 1e6;
-constexpr usize MismatchDetailBytes = 128;
+constexpr usize MismatchDetailBytes = 256;
+// 거절한 상대의 타입 목록에서 다음 메시지를 기다리는 시간이다.
+constexpr uint32 SchemaListTimeoutMs = 2'000;
 // 두 값이 다르다는 것을 알아볼 만큼만 적는다.
 constexpr usize MismatchHashBytes = 8;
 
@@ -22,8 +24,19 @@ double ElapsedMilliseconds(uint64 startNs, uint64 endNs) noexcept {
 }
 
 void AppendHashPrefix(StringBuilderBase& out, const NetSessionHash& hash) noexcept {
+    if (hash == NetSessionHash{}) {
+        (void)out.TryAppend("none");
+        return;
+    }
+
     for (usize index = 0; index < MismatchHashBytes; ++index) {
         (void)out.TryAppendFormat("{:02x}", hash.bytes[index]);
+    }
+}
+
+void AppendAssetCount(StringBuilderBase& out, const NetContentSummary& content) noexcept {
+    if (content.IsKnown()) {
+        (void)out.TryAppendFormat(" of {} assets", content.assetCount);
     }
 }
 
@@ -54,6 +67,8 @@ const char* NetPlayerStateName(NetPlayerState state) noexcept {
         return "ready";
     case NetPlayerState::Playing:
         return "playing";
+    case NetPlayerState::WaitingSchemaList:
+        return "waiting_schema_list";
     case NetPlayerState::Rejected:
         return "rejected";
     }
@@ -116,10 +131,12 @@ Result<void> NetSessionServer::TryInitialize(NetSessionServerDesc desc,
     limits_ = desc.limits;
     schemaHash_ = desc.schemaHash;
     contentHash_ = desc.contentHash;
+    content_ = desc.content;
     tickRate_ = desc.tickRate;
     sendInterval_ = desc.sendInterval;
     stateChecks_ = desc.stateChecks;
     describeMismatch_ = desc.describeMismatch;
+    skipContentCheck_ = desc.skipContentCheck;
     queryLimits_ = desc.queryLimits;
     if (desc.answersStatusQueries) {
         desc.endpoint.socket.multicastGroup = NetLanMulticastGroup(0);
@@ -230,15 +247,19 @@ void NetSessionServer::AddPlayer(NetConnection& connection) noexcept {
 void NetSessionServer::LimitPending() noexcept {
     // 거절한 연결을 먼저 닫는다. 거절 메시지는 이미 한 번 나갔고(Send의 뒤에서 부른다), ACK하지
     // 않는 상대를 기다리느라 자리를 내주지 않는다.
+    constexpr NetPlayerState CloseOrder[] = {
+        NetPlayerState::Rejected, NetPlayerState::WaitingSchemaList, NetPlayerState::Joining};
     uint32 pending = 0;
     for (const UniquePtr<NetSessionPlayer>& player : players_) {
-        pending += player->connection_ != nullptr && (IsOpenIn(*player, NetPlayerState::Joining) ||
-                                                      IsOpenIn(*player, NetPlayerState::Rejected))
-                       ? 1
-                       : 0;
+        if (player->connection_ == nullptr) {
+            continue;
+        }
+
+        for (const NetPlayerState state : CloseOrder) {
+            pending += IsOpenIn(*player, state) ? 1 : 0;
+        }
     }
 
-    constexpr NetPlayerState CloseOrder[] = {NetPlayerState::Rejected, NetPlayerState::Joining};
     for (const NetPlayerState state : CloseOrder) {
         for (usize index = 0; index < players_.Size() && pending > limits_.maxPending; ++index) {
             NetSessionPlayer& player = *players_[index];
@@ -250,6 +271,8 @@ void NetSessionServer::LimitPending() noexcept {
             if (state == NetPlayerState::Joining) {
                 endpoint_.Stats().Host().Add(StatSessionJoinPendingTimeout);
                 player.connection_->Close(NetCloseReason::JoinTimeout);
+            } else if (state == NetPlayerState::WaitingSchemaList) {
+                player.connection_->Close(NetCloseReason::SchemaMismatch);
             } else {
                 // 메시지를 잃은 상대도 닫기 frame에서 문구를 읽는다.
                 player.connection_->Close(player.connection_->CloseReason(),
@@ -342,6 +365,9 @@ NetFrameOutcome NetSessionServer::OnMessage(NetConnection& connection,
     case NetSessionMessageKind::WorldReady:
         handled = HandleWorldReady(*player, message);
         break;
+    case NetSessionMessageKind::SchemaList:
+        handled = HandleSchemaList(*player, message);
+        break;
     default:
         break;
     }
@@ -367,15 +393,7 @@ bool NetSessionServer::HandleJoinRequest(NetSessionPlayer& player,
         return false;
     }
 
-    if (!(player.request_.schemaHash == schemaHash_)) {
-        RejectMismatch(player, NetCloseReason::SchemaMismatch, schemaHash_,
-                       player.request_.schemaHash);
-        return true;
-    }
-
-    if (!(player.request_.contentHash == contentHash_)) {
-        RejectMismatch(player, NetCloseReason::ContentMismatch, contentHash_,
-                       player.request_.contentHash);
+    if (RejectsBuild(player)) {
         return true;
     }
 
@@ -433,7 +451,37 @@ void NetSessionServer::OnVerified(uint64 request, Result<NetAuthResult> result) 
     }
 
     player->identity_ = Move(identity);
-    ApprovePlayer(*player);
+    // 확인하는 동안 다음 World가 해시를 바꿨을 수 있다.
+    if (!RejectsBuild(*player)) {
+        ApprovePlayer(*player);
+    }
+}
+
+bool NetSessionServer::RejectsBuild(NetSessionPlayer& player) noexcept {
+    const NetJoinRequest& request = player.request_;
+    if (!(request.schemaHash == schemaHash_)) {
+        char storage[MismatchDetailBytes];
+        FixedStringBuilder detail{Span<char>(storage)};
+        (void)detail.TryAppend("server ");
+        AppendHashPrefix(detail, schemaHash_);
+        (void)detail.TryAppend(", client ");
+        AppendHashPrefix(detail, request.schemaHash);
+        RejectPlayer(player, NetCloseReason::SchemaMismatch, {}, detail.View(), describeMismatch_);
+        return true;
+    }
+
+    // 둘 다 0이면 같은 것이 아니라 어느 쪽도 견줄 값이 없는 것이다.
+    const bool sameContent =
+        request.contentHash == contentHash_ && !(contentHash_ == NetSessionHash{});
+    if (!sameContent && !skipContentCheck_) {
+        char storage[MismatchDetailBytes];
+        FixedStringBuilder detail{Span<char>(storage)};
+        DescribeContent(request, detail);
+        RejectPlayer(player, NetCloseReason::ContentMismatch, {}, detail.View());
+        return true;
+    }
+
+    return false;
 }
 
 void NetSessionServer::ApprovePlayer(NetSessionPlayer& player) noexcept {
@@ -498,22 +546,37 @@ void NetSessionServer::AcceptPlayer(NetSessionPlayer& player) noexcept {
               player.id_, player.Name(), elapsedMs, player.Account(),
               NetPlatformName(player.request_.platform), player.request_.buildId, SeatCount(),
               limits_.maxPlayers);
+    // 이 뒤에 생기는 이상한 증상의 원인일 수 있으므로 받은 자리에 남긴다.
+    if (!(player.request_.contentHash == contentHash_)) {
+        char storage[MismatchDetailBytes];
+        FixedStringBuilder detail{Span<char>(storage)};
+        DescribeContent(player.request_, detail);
+        Log::Warning(LogNetSession,
+                     "Player {Conn} '{Name}' has other content than this server and was let in "
+                     "because the content check is off: {Detail}. Levels and prefabs may differ",
+                     player.id_, player.Name(), detail.View());
+    }
 }
 
-void NetSessionServer::RejectMismatch(NetSessionPlayer& player, NetCloseReason reason,
-                                      const NetSessionHash& expected,
-                                      const NetSessionHash& actual) noexcept {
-    char storage[MismatchDetailBytes];
-    FixedStringBuilder detail{Span<char>(storage)};
-    (void)detail.TryAppend("server ");
-    AppendHashPrefix(detail, expected);
-    (void)detail.TryAppend(", client ");
-    AppendHashPrefix(detail, actual);
-    RejectPlayer(player, reason, {}, detail.View());
+void NetSessionServer::DescribeContent(const NetJoinRequest& request,
+                                       StringBuilderBase& out) const noexcept {
+    (void)out.TryAppend("server ");
+    AppendHashPrefix(out, contentHash_);
+    AppendAssetCount(out, content_);
+    (void)out.TryAppend(", client ");
+    AppendHashPrefix(out, request.contentHash);
+    AppendAssetCount(out, request.content);
+    if (content_.IsKnown() && request.content.IsKnown()) {
+        const bool sameAssets = content_.assetCount == request.content.assetCount &&
+                                content_.assetsHash == request.content.assetsHash;
+        (void)out.TryAppend(sameAssets ? "; the assets are the same but the data of some differs"
+                                       : "; the two sides did not cook the same assets");
+    }
 }
 
 void NetSessionServer::RejectPlayer(NetSessionPlayer& player, NetCloseReason reason,
-                                    StringView text, StringView detail) noexcept {
+                                    StringView text, StringView detail,
+                                    bool asksForTypes) noexcept {
     player.state_ = NetPlayerState::Rejected;
     endpoint_.Stats().Host().Add(NetSessionRejectedStat(reason));
     Log::Info(LogNetSession,
@@ -524,20 +587,73 @@ void NetSessionServer::RejectPlayer(NetSessionPlayer& player, NetCloseReason rea
     rejected.reason = reason;
     rejected.text = text;
     rejected.detail = describeMismatch_ ? detail : StringView();
+    rejected.asksForTypes = asksForTypes;
     uint8 buffer[NetMaxSessionMessageBytes];
-    if (auto written = TryWriteJoinRejected(rejected, Span<uint8>(buffer))) {
-        // 보내지 못해도 Close가 사유를 싣는다.
-        (void)player.connection_->TrySendMessage(Span<const uint8>(buffer, written.Value()));
+    auto written = TryWriteJoinRejected(rejected, Span<uint8>(buffer));
+    // 보내지 못해도 Close가 사유를 싣는다.
+    const bool sent =
+        written && player.connection_->TrySendMessage(Span<const uint8>(buffer, written.Value()));
+    if (sent && asksForTypes) {
+        player.state_ = NetPlayerState::WaitingSchemaList;
+        player.listNs_ = endpoint_.NowNs();
+        return;
     }
 
     player.connection_->CloseAfterMessages(reason, text);
 }
 
+bool NetSessionServer::HandleSchemaList(NetSessionPlayer& player,
+                                        Span<const uint8> message) noexcept {
+    if (player.state_ != NetPlayerState::WaitingSchemaList) {
+        return false;
+    }
+
+    auto added = player.schemaList_.TryAdd(message);
+    if (added) {
+        // 느린 망에서도 다 받게 메시지마다 다시 센다. 메시지의 수가 정해져 있어 끝이 있다.
+        player.listNs_ = endpoint_.NowNs();
+        if (added.Value()) {
+            AnswerSchemaList(player);
+        }
+
+        return true;
+    }
+
+    player.schemaList_.Clear();
+    player.state_ = NetPlayerState::Rejected;
+    if (added.Error() != ErrorCode::OutOfMemory) {
+        return false; // 연결이 위반으로 닫는다
+    }
+
+    // 설명하지 못할 뿐 거절은 그대로다.
+    player.connection_->CloseAfterMessages(NetCloseReason::SchemaMismatch);
+    return true;
+}
+
+void NetSessionServer::AnswerSchemaList(NetSessionPlayer& player) noexcept {
+    NetSchemaDiff diff;
+    Array<uint8> message{NetAllocator()};
+    auto answered = handler_->DescribeSchemaDiff(player, player.schemaList_, diff);
+    if (answered) {
+        answered = TryWriteSchemaDiff(diff, message);
+    }
+
+    player.schemaList_.Clear();
+    player.state_ = NetPlayerState::Rejected;
+    if (answered) {
+        (void)player.connection_->TrySendMessage(message.View());
+    } else if (answered.Error() != ErrorCode::Unsupported) {
+        Log::Warning(LogNetSession, "Cannot tell player {Conn} which types differ: {Error}",
+                     player.id_, ErrorCodeName(answered.Error()));
+    }
+
+    player.connection_->CloseAfterMessages(NetCloseReason::SchemaMismatch);
+}
+
 bool NetSessionServer::HandleWorldReady(NetSessionPlayer& player,
                                         Span<const uint8> message) noexcept {
     uint32 worldNumber = 0;
-    if (player.state_ != NetPlayerState::Loading ||
-        !ReadWorldMessage(NetSessionMessageKind::WorldReady, message, worldNumber) ||
+    if (player.state_ != NetPlayerState::Loading || !ReadWorldReady(message, worldNumber) ||
         worldNumber != worldNumber_) {
         return false;
     }
@@ -548,14 +664,15 @@ bool NetSessionServer::HandleWorldReady(NetSessionPlayer& player,
     return true;
 }
 
-Result<void> NetSessionServer::TryStartPlayer(NetSessionPlayer& player) noexcept {
+Result<void> NetSessionServer::TryStartPlayer(NetSessionPlayer& player,
+                                              bool hasPlayerState) noexcept {
     if (player.connection_ == nullptr || player.state_ != NetPlayerState::Ready) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     uint8 buffer[NetMaxSessionMessageBytes];
-    auto written =
-        TryWriteWorldMessage(NetSessionMessageKind::PlayerStart, worldNumber_, Span<uint8>(buffer));
+    auto written = TryWritePlayerStart(
+        {.worldNumber = worldNumber_, .hasPlayerState = hasPlayerState}, Span<uint8>(buffer));
     if (!written) {
         return Result<void>::Failure(written.Error());
     }
@@ -591,6 +708,9 @@ void NetSessionServer::UpdateTimeouts() noexcept {
                    nowNs >= player.verifyNs_ + NetMsToNs(limits_.authTimeoutMs)) {
             CancelVerification(player);
             RejectPlayer(player, NetCloseReason::AuthTimeout);
+        } else if (player.state_ == NetPlayerState::WaitingSchemaList &&
+                   nowNs >= player.listNs_ + NetMsToNs(SchemaListTimeoutMs)) {
+            player.connection_->Close(NetCloseReason::SchemaMismatch);
         }
     }
 

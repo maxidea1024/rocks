@@ -809,6 +809,68 @@ TEST(UiRender_LaneRendererMaterialLifetime) {
     }
 }
 
+// 바깥 텍스처의 handle과 크기를 바꾼다(Docs/Design/RenderTargetTexture 6.1절): id와 머티리얼은
+// 그대로이고 머티리얼 칸이 새 handle을 읽는다. 옛 handle은 바로 Retire해도 된다. 받지 않는 값이면
+// 아무것도 바뀌지 않는다.
+TEST(UiRender_LaneRendererReplacesExternalTextures) {
+    testing::LaneBench bench;
+    REQUIRE(bench.Start());
+    {
+        LaneUiRenderer owner(bench.allocator, bench.lane, bench.laneRenderer);
+        LaneUiRenderer user(bench.allocator, bench.lane, bench.laneRenderer);
+        auto first = owner.CreateRenderTarget(8, 4, UiTextureSampling::Image);
+        auto second = owner.CreateRenderTarget(16, 32, UiTextureSampling::Image);
+        REQUIRE(first && second);
+        REQUIRE(bench.Settle());
+        const render::RenderHandle before = owner.HandleOf(first.Value());
+        const render::RenderHandle after = owner.HandleOf(second.Value());
+        auto external = user.RegisterExternalTexture(before, 8, 4);
+        REQUIRE(external);
+        const UiTextureId slots[] = {external.Value()};
+        UiMaterialDesc desc;
+        desc.referencedTextureCount = 1;
+        desc.textures = slots;
+        auto material = user.CreateMaterial(desc);
+        REQUIRE(material);
+        REQUIRE(bench.Settle());
+
+        CHECK(user.UpdateExternalTexture(external.Value(), {}, 16, 32).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(user.UpdateExternalTexture(external.Value(), after, 0, 32).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(owner.UpdateExternalTexture(first.Value(), after, 16, 32).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(user.UpdateExternalTexture(UiTextureId{}, after, 16, 32).Error() ==
+              ErrorCode::NotFound);
+        CHECK(user.HandleOf(external.Value()) == before);
+
+        const uint64 content = user.TextureContentRevision(external.Value());
+        REQUIRE(user.UpdateExternalTexture(external.Value(), before, 8, 4));
+        CHECK(user.TextureContentRevision(external.Value()) == content);
+        REQUIRE(user.UpdateExternalTexture(external.Value(), after, 16, 32));
+        CHECK(user.HandleOf(external.Value()) == after);
+        CHECK(user.TextureContentRevision(external.Value()) > content);
+        auto described = user.DescribeTexture(external.Value());
+        REQUIRE(described);
+        CHECK(described.Value().width == 16 && described.Value().height == 32);
+        CHECK(described.Value().format == UiTextureFormat::External);
+        owner.ReleaseTexture(first.Value());
+        REQUIRE(bench.Settle());
+        const UiMaterialRow* row = bench.laneRenderer.Materials().Find(material.Value());
+        REQUIRE(row != nullptr && row->textures.Size() == 1);
+        CHECK(row->textures[0].kind == UiMaterialTextureKind::Live);
+        CHECK(row->textures[0].handle == after);
+        CHECK(row->textures[0].extent.x == 16 && row->textures[0].extent.y == 32);
+
+        user.ReleaseMaterial(material.Value());
+        user.ReleaseTexture(external.Value());
+        owner.ReleaseTexture(second.Value());
+    }
+
+    REQUIRE(bench.lane.Shutdown());
+    CHECK(bench.lane.Handles().Count() == 0);
+}
+
 // 바깥 텍스처(Docs/Design/UiToolkit 41.16절 5항 AB1): 남이 만든 handle을 id로 이어 그리기 명령이 그
 // handle을 읽고, 해제·소멸은 id만 치워 handle을 Retire하지 않는다. 쓸 수 없는 handle과 External
 // 형식의 다른 입구는 거부한다.

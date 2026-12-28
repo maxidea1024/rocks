@@ -14,7 +14,8 @@ class ObjectRegistry;
 struct MaterialReferenceTables {
     explicit MaterialReferenceTables(Allocator& allocator) noexcept
         : textures(allocator), collections(allocator), subsurfaceProfiles(allocator),
-          sparseVolumeTextures(allocator), toonProfiles(allocator), specularProfiles(allocator) {
+          sparseVolumeTextures(allocator), virtualTextures(allocator), toonProfiles(allocator),
+          specularProfiles(allocator) {
     }
 
     // 텍스처(artifact 텍스처 번호·파라미터 표 기본 텍스처 번호).
@@ -26,6 +27,8 @@ struct MaterialReferenceTables {
     // sparse volume texture(SVT slot texture 번호·SVT 파라미터 기본 번호 — MaterialSystem 6.14절
     // 1항).
     Array<ObjectHandle> sparseVolumeTextures;
+    // 런타임 가상 텍스처(slot texture 번호·파라미터 기본 번호 — Docs/Design/VirtualTexture 7.5절).
+    Array<ObjectHandle> virtualTextures;
     // toon profile(artifact toon profile 상수 번호 — ToonShading 4.2절).
     Array<ObjectHandle> toonProfiles;
     // specular profile(artifact specular profile 상수 번호 — LayeredSurface 12.3절).
@@ -35,11 +38,11 @@ struct MaterialReferenceTables {
 // artifact 주인(Material 또는 static 변형 MaterialInstance)의 참조 번호 공간을 푼다
 // (Docs/Design/MaterialSystem 12.10절 MS7a 5항, Renderer 32.6.5절): 루트 Material의
 // referencedTextures·parameterCollections·subsurfaceProfiles·referencedSparseVolumeTextures·
-// toonProfiles·specularProfiles 뒤에
-// 사슬(루트 쪽 → 주인)의 MaterialInstance::layerTextures·layerCollections·layerSubsurfaceProfiles·
-// layerSparseVolumeTextures·layerToonProfiles·layerSpecularProfiles를 차례로 이은 표다. artifact의
-// 텍스처·컬렉션·profile·SVT 번호와 파라미터 표의 기본 텍스처·SVT 번호가 이 표를 본다. 에셋 Registry
-// 접근 범위 안에서 부른다.
+// referencedVirtualTextures·toonProfiles·specularProfiles 뒤에 사슬(루트 쪽 → 주인)의
+// MaterialInstance::layerTextures·layerCollections·layerSubsurfaceProfiles·
+// layerSparseVolumeTextures·layerVirtualTextures·layerToonProfiles·layerSpecularProfiles를 차례로
+// 이은 테이블이다. artifact와 파라미터 테이블의 번호가 이 테이블을 본다. 에셋 Registry 접근 범위
+// 안에서 부른다.
 //
 // 사용 예(렌더 — ResolveMaterialInstanceParameters의 artifactOwner로):
 //   MaterialReferenceTables tables(allocator);

@@ -896,6 +896,61 @@ Result<void> D3D11Device::CopyTexture(TextureHandle destination, TextureHandle s
     return Result<void>::Success();
 }
 
+Result<void> D3D11Device::CopyTextureRegion(TextureHandle destination, TextureHandle source,
+                                            const TextureCopyRegion& region) noexcept {
+    platform::LockGuard lock(gate_);
+    if (!recording_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const TextureRecord* to = textures_.Find(destination.slot);
+    const TextureRecord* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const auto attached = [this](TextureHandle handle) noexcept {
+        for (uint32 index = 0; index < target_.colorCount; ++index) {
+            if (target_.colors[index] == handle) {
+                return true;
+            }
+        }
+
+        return handle == target_.depth;
+    };
+    const bool usable = destination != source && !to->view && !from->view &&
+                        !attached(destination) && !attached(source);
+    auto layout =
+        usable ? CheckTextureCopyRegion(Caps(), DescribeRecord(*to), DescribeRecord(*from), region)
+               : Result<TextureCopyLayout>::Failure(ErrorCode::InvalidArgument);
+    if (!layout) {
+        auto failed =
+            Fail("texture region copy needs two distinct non-view 2D textures outside the current "
+                 "pass, copyable formats and a region inside both mips");
+        (void)failed;
+        return Result<void>::Failure(layout.Error());
+    }
+
+    const uint32 blockWidth = GetPixelFormatInfo(from->format).blockWidth;
+    const uint32 blockHeight = GetPixelFormatInfo(from->format).blockHeight;
+    const auto left = static_cast<UINT>(region.sourceOffset.x);
+    const auto top = static_cast<UINT>(region.sourceOffset.y);
+    // 블록 압축 원본의 상자는 mip 끝에서도 블록 크기로 올린다.
+    const D3D11_BOX box = {left,
+                           top,
+                           0,
+                           left + layout.Value().blockColumns * blockWidth,
+                           top + layout.Value().blockRows * blockHeight,
+                           1};
+    deferred_->CopySubresourceRegion(
+        to->texture.Get(),
+        D3D11CalcSubresource(region.destinationMip, region.destinationSlice, to->mipLevels),
+        static_cast<UINT>(region.destinationOffset.x),
+        static_cast<UINT>(region.destinationOffset.y), 0, from->texture.Get(),
+        D3D11CalcSubresource(region.sourceMip, region.sourceSlice, from->mipLevels), &box);
+    return Result<void>::Success();
+}
+
 Result<void> D3D11Device::ClearWritableBufferView(BufferViewHandle view, uint32 value) noexcept {
     platform::LockGuard lock(gate_);
     if (!recording_) {

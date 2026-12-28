@@ -133,7 +133,8 @@ bool BindTerrainHeightmap(GraphPassContext& pass, const TerrainBindingSlots& slo
 
 // 지형 그리기 뒤 heightmap 텍스처·샘플러 자리를 기록 시작 상태로 푼다(다음 머티리얼 그리기의 같은
 // 자리 자기 샘플러가 지형 point·clamp를 쓰지 않게 — 45.2.10절).
-void UnbindTerrainHeightmap(graphics::CommandContext& commands, const TerrainBindingSlots& slots,
-                            bool compute) noexcept;
+ROCKS_RENDERER_API void UnbindTerrainHeightmap(graphics::CommandContext& commands,
+                                               const TerrainBindingSlots& slots,
+                                               bool compute) noexcept;
 
 } // namespace rocks::render

@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/String.h>
+#include <Material/MaskPhysicalMaterials.h>
 #include <Material/MaterialBase.h>
 #include <Material/MaterialPreviewSettings.h>
 #include <Material/ParameterCollection.h>
@@ -16,8 +17,10 @@
 #include <NodeGraph/GraphDocument.h>
 #include <Object/ObjectRefs.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
+#include <PhysicsAssets/PhysicalMaterialMask.h>
 #include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 
 // 그래프를 가진 머티리얼 에셋이다(Docs/Design/MaterialSystem 4.2·4.6·19.9절, UE UMaterial).
 namespace rocks {
@@ -50,8 +53,9 @@ public:
           graph(allocator), layout(allocator), parameterGroups(allocator),
 #endif
           usage(allocator), parameterCollections(allocator), referencedTextures(allocator),
-          referencedSparseVolumeTextures(allocator), renderTracePhysicalMaterials(allocator),
-          parameters(allocator), artifacts(allocator), formatArtifacts(allocator) {
+          referencedSparseVolumeTextures(allocator), referencedVirtualTextures(allocator),
+          renderTracePhysicalMaterials(allocator), parameters(allocator), artifacts(allocator),
+          formatArtifacts(allocator) {
     }
 
     // ---- 에디터 데이터 ----
@@ -86,20 +90,25 @@ public:
     // 48.10절 2). SparseVolumeTexture 역할 참조와 함수 인스턴스 SVT override 대상을 AssetId 순으로
     // 담는다.
     ROCKS_PROPERTY() ObjectRefArray<SparseVolumeTexture> referencedSparseVolumeTextures;
+    // 같은 규칙의 런타임 가상 텍스처 테이블이다(Docs/Design/VirtualTexture 7.5절).
+    ROCKS_PROPERTY() ObjectRefArray<RuntimeVirtualTexture> referencedVirtualTextures;
     // 물리 재질이다(UE PhysMaterial — hard 참조라 머티리얼과 함께 로드, null이면 엔진 기본 물리
     // 재질, PhysicsModule 7.1.32절 PH7b1a). 셰이더 번역·셰이더 job 키에는 들어가지 않는다(번역 키
     // 입력에 머티리얼 객체가 없다). Hard 의존이라 물리 재질을 바꾸면 이 머티리얼(과 그것을 쓰는
     // 인스턴스·메시)의 cookKey가 바뀌어 다시 쿠킹된다 — 셰이더는 캐시에서 다시 쓴다.
     ROCKS_PROPERTY(Edit, Category = "Physical Material", DisplayName = "Phys Material")
     ObjectRef<PhysicalMaterial> physicalMaterial;
-    // TODO(MPQ-PhysicalMaterial): 물리 재질 마스크(텍셀 재질 — UE PhysMaterialMask·
-    // RenderTracePhysicalMaterialOutputs) 에셋이 생기면 대상 클래스를 검사한다.
+    // 표면을 그림의 색으로 나눠 색마다 다른 물리 재질을 주는 마스크다(UE PhysMaterialMask —
+    // PhysicsModule 14장). 질의의 hit 재질에만 쓴다. physicalMaterial과 같은 까닭으로 hard 참조이고
+    // 셰이더 키에 들어가지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Physical Material", DisplayName = "Phys Material Mask")
-    material::MaterialAssetReference physicalMaterialMask;
+    ObjectRef<PhysicalMaterialMask> physicalMaterialMask;
+    // TODO(MPQ-PhysicalMaterial): UE RenderTracePhysicalMaterialOutputs다. RenderTrace 출력 노드와
+    // 함께 대상 클래스를 검사한다.
     ROCKS_PROPERTY() Array<material::MaterialAssetReference> renderTracePhysicalMaterials;
-    // UE PhysicalMaterialMap[8](물리 재질 마스크 색 칸마다)이다.
+    // 마스크의 색마다 주는 물리 재질이다(UE PhysicalMaterialMap[8]).
     ROCKS_PROPERTY(Edit, Category = "Physical Material Mask")
-    material::MaterialAssetReference physicalMaterialMap[MaterialPhysicalMaterialMapSize];
+    MaskPhysicalMaterials physicalMaterialMap;
     // TODO(MPQ-VirtualizedGeometry): 가상화 geometry 경로용 대체 머티리얼(UE
     // NaniteOverrideMaterial).
     ROCKS_PROPERTY(Edit, Category = "Polyte", DisplayName = "Polyte Override Material")

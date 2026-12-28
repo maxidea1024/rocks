@@ -48,6 +48,8 @@ const char* NetHostStateName(NetHostState state) noexcept {
         return "syncing";
     case NetHostState::Playing:
         return "playing";
+    case NetHostState::Started:
+        return "started";
     case NetHostState::Closing:
         return "closing";
     }

@@ -7,6 +7,10 @@
 
 #include <Core/Move.h>
 #include <Core/Optional.h>
+#include <Gameplay/Controller.generated.h>
+#include <Gameplay/GameState.generated.h>
+#include <Gameplay/GameplayWorldSubsystem.h>
+#include <Gameplay/PlayerController.generated.h>
 #include <NetBase/NetMemory.h>
 #include <NetGame/NetComponentState.generated.h>
 #include <NetGame/NetTransform.generated.h>
@@ -69,6 +73,19 @@ Result<void> NetWorldReceiver::TryOpen(const NetClientReplicationDesc& options) 
         if (StringView(field.name.Data(), field.name.Size()) == StringView("placement")) {
             partPlacementField_ = field.id;
         }
+    }
+
+    if (auto controller = objects.Types().Acquire(ObjectTypeIdOf<Controller>()); controller) {
+        bool found = false;
+        for (const FieldSchema& field : controller.Value().Schema().fields) {
+            if (StringView(field.name.Data(), field.name.Size()) == StringView("playerState_")) {
+                playerStateField_ = field.id;
+                found = true;
+            }
+        }
+
+        // 모르는 채로는 PlayerState를 기다리지 못하고, 그렇다는 것이 드러나지 않는다.
+        ROCKS_ASSERT(found);
     }
 
     if (desc.warnClientWrites) {
@@ -336,6 +353,37 @@ Result<NetFinishResult> NetWorldReceiver::FinishSpawn(NetObjectId id, ObjectHand
     }
 
     return Finished::Success(result);
+}
+
+void NetWorldReceiver::OnGivenUp(NetObjectId, TypeId type, bool owned, ErrorCode) noexcept {
+    auto made = world_.Objects().Types().Acquire(type);
+    if (!made || failedEssential_ != Essential::None) {
+        return;
+    }
+
+    // PlayerController는 자기 것만 온다. 남의 PlayerState는 그 객체만 빠진다.
+    if (made.Value().IsA(ObjectTypeIdOf<GameState>())) {
+        failedEssential_ = Essential::GameState;
+    } else if (made.Value().IsA(ObjectTypeIdOf<PlayerController>())) {
+        failedEssential_ = Essential::PlayerController;
+    } else if (owned && made.Value().IsA(ObjectTypeIdOf<PlayerState>())) {
+        failedEssential_ = Essential::PlayerState;
+    }
+}
+
+bool NetWorldReceiver::IsPlayerStateMissing(ObjectHandle controller) const noexcept {
+    const NetObjectId id = Find(controller);
+    return !id.IsNull() && replication_->IsUnresolved(id, playerStateField_);
+}
+
+bool NetWorldReceiver::IsReadyToStart() const noexcept {
+    if (replication_->Levels().HasSentReady()) {
+        return true;
+    }
+
+    const auto* gameplay = world_.GetSubsystem<GameplayWorldSubsystem>();
+    return world_.State() == WorldState::Playing && gameplay != nullptr &&
+           !gameplay->ReceivedPlayerController().IsNull() && world_.IsLoadSettled();
 }
 
 void NetWorldReceiver::Destroy(NetObjectId, ObjectHandle root, NetDestroyReason) noexcept {

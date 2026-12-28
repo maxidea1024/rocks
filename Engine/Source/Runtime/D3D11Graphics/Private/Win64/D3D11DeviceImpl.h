@@ -84,6 +84,9 @@ struct TextureRecord {
     // 다른 텍스처의 자원을 공유하는 view다(SRV와 texture 참조가 자원을 붙든다). 업로드·readback·
     // 그리기 대상이 될 수 없다.
     bool view = false;
+    // view면 원 텍스처의 기록이다(원 텍스처의 샘플러를 바꿀 때 따라간다, SetTextureSampler). 자원은
+    // view가 스스로 붙들므로 원 텍스처를 먼저 Retire해 stale이어도 된다.
+    SlotHandle source;
     // 샘플러 캐시의 객체다(장치 수명 동안 산다).
     ID3D11SamplerState* sampler = nullptr;
     // 요청 샘플러다(maxAnisotropy 0 그대로 — 장치 기본 이방성이 바뀌면 sampler를 다시 푼다,
@@ -92,6 +95,20 @@ struct TextureRecord {
     // 샘플러가 깊이 비교 샘플러다(view는 깊이 plane만 읽을 수 있다).
     bool comparison = false;
 };
+
+// 기록에서 되찾은 텍스처 설정이다(공용 검사에 넘긴다 — 용도와 샘플러는 넣지 않는다).
+inline TextureDesc DescribeRecord(const TextureRecord& record) noexcept {
+    TextureDesc desc;
+    desc.dimension = record.dimension;
+    desc.width = record.width;
+    desc.height = record.height;
+    desc.depth = record.depth;
+    desc.arraySize = TextureArraySizeFromSlices(record.dimension, record.slices);
+    desc.format = record.format;
+    desc.mipLevels = record.mipLevels;
+    desc.sampleCount = record.sampleCount;
+    return desc;
+}
 
 // mip level의 깊이 면 수다(3D만 1보다 크다).
 inline uint32 MipDepth(const TextureRecord& record, uint32 level) noexcept {
@@ -201,10 +218,8 @@ struct UploadOp {
     enum class Kind : uint8 {
         // UpdateSubresource(destination, subresource, box, source, rowPitch, depthPitch)
         Update,
-        // CopyResource(destination, copySource) — readback
-        Copy,
         // CopySubresourceRegion(destination, subresource, copySource, sourceSubresource, box) —
-        // 깊이· 비디오 staging 업로드와 mip·plane readback, 버퍼 구간 readback(hasBox면 원본 구간)
+        // 깊이·비디오 staging 업로드와 readback(hasBox면 원본 구간 — 3D의 깊이 면, 버퍼 구간)
         CopyRegion
     };
 
@@ -327,6 +342,8 @@ public:
     Result<void> UpdateTextureRegion(TextureHandle texture, uint32 mipLevel,
                                      const TextureRegion2D& region, uint64 sourceRowPitch,
                                      Span<const uint8> pixels) noexcept override;
+    Result<void> ClearRenderTexture(TextureHandle texture,
+                                    const ClearColor& color) noexcept override;
     Result<GpuFencePoint> SubmitUploads() noexcept override;
     UploadStats UploadStatistics() const noexcept override;
     Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
@@ -337,7 +354,8 @@ public:
                                          uint64 size) noexcept override;
     void ReleaseStaging(StagingHandle staging) noexcept override;
     StagingStats StagingStatistics() const noexcept override;
-    Result<ReadbackRequest> RequestReadback(TextureHandle target) noexcept override;
+    Result<ReadbackRequest> RequestReadback(TextureHandle target, uint32 mipLevel,
+                                            uint32 layer) noexcept override;
     Result<bool> TryReadback(ReadbackHandle readback, Span<uint8> out) noexcept override;
     void ReleaseReadback(ReadbackHandle readback) noexcept override;
     usize CollectTimestamps(Span<TimestampSample> out) noexcept override;
@@ -358,6 +376,8 @@ public:
     uint64 IgnoredDraws() const noexcept override;
     uint64 NullTextureBindings() const noexcept override;
     Result<void> SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept override;
+    Result<void> SetTextureSampler(TextureHandle texture,
+                                   const SamplerDesc& sampler) noexcept override;
     uint32 DefaultMaxAnisotropy() const noexcept override;
     uint64 ValidationErrorCount() const noexcept override;
     usize PendingRetireCount() const noexcept override;
@@ -465,6 +485,8 @@ private:
     Result<void> CopyBuffer(BufferHandle destination, uint64 destinationOffset, BufferHandle source,
                             uint64 sourceOffset, uint64 size) noexcept override;
     Result<void> CopyTexture(TextureHandle destination, TextureHandle source) noexcept override;
+    Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle source,
+                                   const TextureCopyRegion& region) noexcept override;
     Result<void> ClearWritableBufferView(BufferViewHandle view, uint32 value) noexcept override;
     // 파이프라인 고정 기능 상태 객체(blend·raster·depth-stencil)를 만든다(잠금 안).
     Result<void> CreatePipelineStates(const PipelineDesc& desc, PipelineRecord& record) noexcept;
@@ -584,7 +606,8 @@ private:
     // 단계·slot에 묶인 텍스처 기록이다(없거나 SRV가 없으면 흰 텍스처).
     const TextureRecord* BoundTexture(uint32 stage, uint32 slot) const noexcept;
     // --- 버퍼 view(D3D11Buffers.cpp) ---
-    Result<TextureHandle> CreateWritableTextureView(const TextureRecord& source, PixelFormat format,
+    Result<TextureHandle> CreateWritableTextureView(TextureHandle texture,
+                                                    const TextureRecord& source, PixelFormat format,
                                                     const ResolvedSubresourceRange& range,
                                                     TextureDimension dimension) noexcept;
     // 지금 파이프라인이 읽는 버퍼 view slot이 모두 맞는 view로 채워졌는지다(잠금 안).
@@ -609,9 +632,10 @@ private:
     // CPU 사본 constantValues_ 전체를 상수 버퍼에 WRITE_DISCARD로 쓴다.
     void WriteConstants() noexcept;
     // attachment (mip, slice)의 RTV·DSV를 만든다(배열·cube는 2D 배열 view의 층 하나, 3D RTV는 깊이
-    // 면 하나, 텍스처 GX2 C부).
+    // 면 하나, 텍스처 GX2 C부). RTV는 sliceCount로 이어진 층이나 깊이 면을 함께 담을 수 있다.
     HRESULT CreateAttachmentView(const TextureRecord& record, uint32 mipLevel, uint32 slice,
-                                 ComRef<ID3D11RenderTargetView>& out) noexcept;
+                                 ComRef<ID3D11RenderTargetView>& out,
+                                 uint32 sliceCount = 1) noexcept;
     HRESULT CreateAttachmentView(const TextureRecord& record, uint32 mipLevel, uint32 slice,
                                  bool readOnly, ComRef<ID3D11DepthStencilView>& out) noexcept;
     void ApplyVertexBuffer(uint32 stream) noexcept;
@@ -646,7 +670,8 @@ private:
                                  const uint8* pixels) noexcept;
     Result<uint64> FlushUploadsLocked() noexcept;
     Result<void> WaitIdleLocked() noexcept;
-    Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target) noexcept;
+    Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target, uint32 mipLevel,
+                                                  uint32 layer) noexcept;
     Result<bool> TryReadbackLocked(ReadbackHandle handle, Span<uint8> out) noexcept;
     void ReleaseReadbackLocked(ReadbackHandle handle) noexcept;
 

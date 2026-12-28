@@ -16,23 +16,6 @@ enum class RuntimeVirtualTextureAddressMode : uint8 {
     Wrap = 1
 };
 
-// RuntimeVirtualTextureMaterialType 값이다(UE ERuntimeVirtualTextureMaterialType —
-// RE/Public/VT/RuntimeVirtualTextureEnum.h).
-ROCKS_ENUM()
-enum class RuntimeVirtualTextureMaterialType : uint8 {
-    BaseColor = 0,
-    Mask4 ROCKS_ENUMERATOR(DisplayName = "Mask4") = 1,
-    BaseColorNormalRoughness ROCKS_ENUMERATOR(DisplayName = "Base Color, Normal, Roughness") = 2,
-    BaseColorNormalSpecular
-    ROCKS_ENUMERATOR(DisplayName = "Base Color, Normal, Roughness, Specular") = 3,
-    BaseColorNormalSpecularYCoCg
-    ROCKS_ENUMERATOR(DisplayName = "YCoCg Base Color, Normal, Roughness, Specular") = 4,
-    BaseColorNormalSpecularMaskYCoCg
-    ROCKS_ENUMERATOR(DisplayName = "YCoCg Base Color, Normal, Roughness, Specular, Mask") = 5,
-    WorldHeight = 6,
-    Displacement = 7
-};
-
 // RuntimeVirtualTextureMipValueMode 값이다(UE ERuntimeVirtualTextureMipValueMode —
 // RE/Public/Materials/MaterialExpressionRuntimeVirtualTextureSample.h).
 ROCKS_ENUM()

@@ -411,7 +411,7 @@ Result<void> LowerDistanceFieldFeatureSwitch(LoweringContext& context) noexcept 
 Result<void> LowerVirtualTextureFeatureSwitch(LoweringContext& context) noexcept {
     return LowerFeatureSwitch(
         context, "VirtualTextureFeatureSwitch",
-        context.Target(MaterialTargetField::VirtualTexturing).virtualTexturing);
+        context.Target(MaterialTargetField::RuntimeVirtualTextures).runtimeVirtualTextures);
 }
 
 // UE MaterialProxyReplace(MaterialExpressions.cpp:17684–17692).

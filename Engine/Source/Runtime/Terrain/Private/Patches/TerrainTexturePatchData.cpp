@@ -81,16 +81,16 @@ const TexturePatchFieldIds& TexturePatchFields() noexcept {
     return ids;
 }
 
-SoftObjectRef<Texture2D> NoPatchTexture() noexcept {
-    return SoftObjectRef<Texture2D>(TerrainAllocator());
+SoftObjectRef<Texture> NoPatchTexture() noexcept {
+    return SoftObjectRef<Texture>(TerrainAllocator());
 }
 
 // 고른 소스에 텍스처 참조와 데이터를 맞춘다(UE TransitionSourceMode). isChosen은 이 편집이 바로 이
 // 소스를 바꾼 것인지다. make(텍스처)는 데이터를 만든다. 실패하면 아무것도 바꾸지 않는다.
 template <class Make>
 Result<void> MatchPatchSource(bool isInternal, bool isAsset, bool isChosen,
-                              SoftObjectRef<Texture2D>& texture, Guid& data,
-                              TerrainPatchDataSet& set, Make&& make) noexcept {
+                              SoftObjectRef<Texture>& texture, Guid& data, TerrainPatchDataSet& set,
+                              Make&& make) noexcept {
     if (!isInternal) {
         data = Guid{};
         if (!isAsset && isChosen) {

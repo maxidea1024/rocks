@@ -409,15 +409,29 @@
   - 리뷰 반영: 색인의 정리는 훑다가 실패한 다음이 아니라 훑기 전에 한다(World API 밖의 파괴는 번호를 올리지 않는다). 파괴를 기다리는 메시와 Actor도 사라진 것으로 본다.
 - 개정 276(2026-12-26): 3.10.4절에 열린 결함을 적었다 — `terrain-display`의 component 경계에 배경색 픽셀 하나가 보인다. 아는 것과 할 일만 적었고 고치지 않았다.
 - 개정 277(2026-12-26): 개정 276의 배경색 픽셀은 결함이 아니라 강제한 LOD 사이의 T자 이음매였다(3.10.4절). 정점의 격자 반올림까지 넣은 계산이 사진과 같은 픽셀 하나를 낸다. `TerrainDisplayJudge`가 표시 없는 화면에서 지형 안쪽 픽셀을 모두 보고 틈을 실패로 센다(7.8.6절).
-- 개정 278(2026-12-26): TN15의 render target 몫을 설계했다. 에셋과 GPU 자원은 새 문서 [Render target 텍스처](../RenderTargetTexture.ko.md)이고, 지형 쪽은 그 문서 9장의 TN15r1–r3이다. 구현은 아직 없다.
+- 개정 278(2026-12-26): TN15의 render target 몫을 설계했다. 에셋과 GPU 자원은 새 문서 [Render target 텍스처](../RenderTargetTexture/README.ko.md)이고, 지형 쪽은 그 문서 9장의 TN15r1–r3이다. 구현은 아직 없다.
 - 개정 279(2026-12-26): 렌더러 장면 TB·TE의 시험을 고쳤다(Renderer 45.2.12·45.2.14절). 두 장면은 `--renderer-self-test`에만 있고 병합 뒤 한 번도 돌리지 않아, 트렁크에서 다른 세션이 실패를 찾았다. 지형을 push하기 전에는 `--self-test`와 함께 D3D12 `--renderer-self-test` 전체를 돌린다.
+- 개정 280(2026-12-26): TN15r1의 설계와 구현([17장](17-RenderTargets.ko.md), 미빌드). 콘솔 명령 `terrain.render_target.export_heights`, `import_heights`, `export_weights`, `import_weights`를 더했다.
+  - 명령줄의 출력(`TerrainCommandReport`)이 셸 문맥 대신 출력 함수를 갖는다. 콘솔 명령의 결과는 로그에 남는다.
+  - 남은 병합을 끝내는 코드(`FinishTerrainMerge`)를 파일 내보내기와 함께 쓴다.
+- 개정 281(2026-12-27): TN15r1의 리뷰를 반영했다(17.5·17.7·17.8절).
+  - 앞에서 실패해 남은 병합도 내보내기 전에 다시 한다. 파일 내보내기도 같다.
+  - 아무도 쓰지 않은 render target에서는 가져오지 않는다. 지형이 지우기 색의 한 높이로 덮였다.
+  - 병합한 값의 내보내기는 열린 Transaction이 닫힐 때까지 기다린다.
+- 개정 282(2026-12-27): TN15r2의 세부를 정했다(17.9절, TND51–TND54). 실행 중에 높이와 weight를 render target에 그린다. UE의 임시 atlas 대신 component마다 바로 그린다.
 - 개정 283(2026-12-27): grass의 화면 확인을 스크립트로 정했다(6.8.7절 6). 산맥 콘텐츠에 풀과 돌의 메시, 머티리얼, `TerrainGrassType` 둘, `M_TerrainMountainGrass`를 더하고 `check_grass_level.sh`가 저장부터 쿠킹한 게임의 화면까지 돌린다. glb를 쓰는 함수는 쇼케이스와 함께 쓰도록 `Tools/Mesh/glb_writer.py`로 옮겼다. (개정 280–282는 render target 작업 브랜치에 있다.)
+- 개정 284(2026-12-27): TN15r2를 구현했다(미빌드). `TerrainWorldSubsystem::RenderHeightmap`, `RenderWeightmap`, `RenderWeightmaps`, `LoadedTargetArea`다. 접점의 행 우선 순서와 모서리 규칙을 17.9.4·17.9.5절에 적었다.
+- 개정 285(2026-12-27): TN15r3의 세부를 정했다(17.10절, TND55–TND58). 텍스처 패치가 render target 에셋을 읽는다. 구현은 아직 없다.
+- 개정 286(2026-12-27): TN15r3을 구현했다(미빌드). `TerrainPatchTargets`가 render target을 읽고 `TerrainEditorPatchImages`가 텍스처 에셋과 같은 창구로 준다. 그린 적이 없는 render target은 `NotFound`, 읽는 중은 `NotReady`로 갈랐다.
+- 개정 287(2026-12-27): TN15r2 리뷰를 반영했다(미빌드). 범위에 닿지 않는 component의 텍스처를 묻지 않는다. `RGBA16Float`의 R을 65504에서 자른다. 비율이 1인 자리의 weight가 정점의 값과 byte까지 같다. 기록하다가 실패해도 대상이 읽는 상태로 돌아온다.
+- 개정 288(2026-12-27): TN15r3 리뷰를 반영했다(미빌드). 막힌 병합이 같은 그림을 다시 그려도 이어진다. 그린 render target은 패치가 쓰지 않게 돼도 레벨을 닫을 때까지 잡는다. 셸이 없으면 `Unsupported`다. 풀지 못한 까닭은 그릴 때마다 되풀이하지 않는다.
 - 개정 290(2026-12-26): 14.4.1절 — UI의 동적 머티리얼(UiToolkit UH6e1)을 런타임 머티리얼로 합치며 두 규칙을 더했다. 삽입 텍스처를 아직 준비되지 않은 에셋으로 바꾸면 부모 텍스처를 그리고, 부모의 교체가 기다리는 동안 바뀐 값은 옛 판의 배치로 보낸다. 14.4.2절의 `CreateRuntimeMaterial`·`RenderMaterial`은 virtual이다(월드 위젯이 재정의한다).
 - 개정 289(2026-12-27): 지형 콘텐츠를 새 프로젝트 `Programs/Sandbox/TestContentTerrain`으로 옮겼다(12.1.1절). 산맥 머티리얼이 GLES 미리보기 형식의 텍스처 16개를 넘어 `TestContent`에서는 쿠킹되지 않는다. (개정 284-288은 다른 브랜치에 있다.)
   - 처음으로 쿠킹한 게임에서 풀과 돌, Polyte 지형의 화면을 보았다. 두 경로의 차이와 한도를 적었다(16.11절).
   - 돌이 떠 보이는 것은 해의 첫 cascade가 넓어 그림자가 사라진 탓이었다. 산맥 장면의 해가 가까운 cascade를 좁히고 contact shadow를 쓴다. 돌은 더 깊이 묻는다(6.8.7절).
   - `check_grass_level.sh`가 풀을 끄는 값을 고치고, 화면을 견주지 못한 때도 실패로 끝낸다. `compare_views.py`에 `--at-least`를 더했다.
 - 개정 291(2026-12-27): 화면 확인 스크립트 셋은 화면을 찍는 데까지만 한다. 저장소 규칙이 셸 스크립트의 Python 실행을 막는다. 두 벌을 견주는 명령과 한도는 스크립트 머리에 적고 따로 돌린다.
+- 개정 292(2026-12-27): TN15 스크립트 brush의 선행을 정했다(10.2절): Sparks의 EI13a와, render target에 그리는 함수의 스크립트 공개.
 - 개정 293(2026-12-27): 풀을 광선 추적 장면에 넣는 CVar `terrain.grass.ray_tracing`을 더했다(6.6절, RayScene 4.11절). 기본은 거짓이다. 지형 컴포넌트의 `visibleInRayTracing`도 따른다.
 - 개정 294(2026-12-27): 풀 화면 확인에서 나온 것을 고쳤다(6.8.7절 6). 돌의 머티리얼이 절벽 텍스처의 원래 색을 그대로 써서 주변보다 붉었다. Rock layer의 채도와 색을 쓴다. `check_grass_level.sh`는 Deferred로 찍는다. 해가 비탈을 스치면 그림자 맵의 bias가 돌 밑에 틈을 남기고, 그 틈은 contact shadow가 메우기 때문이다. contact shadow 길이는 레벨의 해에 저장되므로 레벨을 다시 저장해야 나온다.
 - 개정 295(2026-12-27): 단위 시험에서 나온 제품 오류 셋을 고쳤다. 음수 scale 지형은 병합이 만든 법선의 기울기가 틀어졌다: scale의 크기만 쓴다(5.3절 4). 다른 종류의 에셋이 아니라 값이 범위를 벗어난 물리 머티리얼(음수 마찰 등)을 읽으면 기본 재질로 바꾸지 않고 CorruptData로 멈춘다(`TerrainLayerReading`). 텍스처 패치를 Internal로 바꿀 때 지형이 담지 못하는 높이를 자르면 Warning을 남긴다(15장).
@@ -436,3 +450,5 @@
   - 코드 리뷰: edit layer 형식의 이름을 읽지 못하면 거절 글을 만들다가 에디터가 끝났다(무효인 `Text`는 글의 인자가 될 수 없다): 그때는 실패 글을 보인다.
   - Resize의 실패 알림이 다른 도구로 바꿔도 남았다: 도구나 대상을 바꾸면 지운다.
   - 읽지 못하던 텍스처 패치가 다시 읽혀도, 내용이 저장된 것과 같으면 미뤄 둔 병합이 예약만 남은 채 멈췄다: 다시 읽히면 남은 예약을 마저 처리한다(15.7절).
+- 개정 298(2026-12-28): 지형 component의 설정 가운데 렌더러에 가지 않던 셋을 잇는다. heightmap 경로는 양면 그림자(`castShadowTwoSided`)와 거리장 조명(`affectDistanceFieldLighting`)을 보내지 않아 늘 기본값이었다. Polyte 메시는 양면 그림자와 custom depth의 stencil 쓰기 마스크를 받지 않았다(16.7절).
+- 개정 299(2026-12-28): 지형을 런타임 가상 텍스처에 그린다(TN15의 가상 텍스처 항목, [가상 텍스처](../VirtualTexture/README.ko.md) VT6). 공유 속성 여섯을 더했다(2.5절). 렌더러가 기다리던 구멍 weightmap을 보낸다(3.10.2절). 전에는 거리장과 Radia 카드가 지형의 구멍을 막았다.

@@ -418,6 +418,9 @@ struct PostChainInputs {
     const PostPolyteVisualizationInputs* polyteVisualization = nullptr;
     // 표면 저장 시각화다. null이면 하지 않는다. gamma만 사슬도 그리지 않는다.
     const PostLayeredVisualizationInputs* layeredVisualization = nullptr;
+    // 가시화가 끝난 화면에 얹는 글자다(렌더 통계 — Docs/Design/VirtualTexture 9.1.5절). null이거나
+    // 줄이 없으면 하지 않는다. gamma만 사슬도 그린다.
+    const PostCanvasText* overlayText = nullptr;
     // 렌즈·필름 텍스처와 셰이더(51.7절 PP4)다. null이면 텍스처나 셰이더가 필요한 효과(먼지 mask·
     // vignette 텍스처·film grain·lens flare)를 하지 않는다. 나머지는 settings->lens만으로 한다.
     const PostLensInputs* lens = nullptr;
@@ -452,6 +455,7 @@ enum class PostChainStage : uint8 {
     VisualizeHdr,
     VisualizeLocalExposure,
     VisualizeReprojection,
+    OverlayText,
     Upscale,
 };
 
@@ -469,6 +473,8 @@ struct PostChainStages {
     bool visualizeHdr = false;
     bool visualizeLocalExposure = false;
     bool visualizeReprojection = false;
+    // 가시화가 아닌 글자(통계)다.
+    bool overlayText = false;
     bool upscale = false;
 };
 
@@ -478,6 +484,7 @@ struct PostChainStages {
 //   PostChainLastStage({.fxaa = true, .visualizeHdr = true}) == PostChainStage::VisualizeHdr
 constexpr PostChainStage PostChainLastStage(const PostChainStages& stages) noexcept {
     return stages.upscale                    ? PostChainStage::Upscale
+           : stages.overlayText              ? PostChainStage::OverlayText
            : stages.visualizeReprojection    ? PostChainStage::VisualizeReprojection
            : stages.visualizeLocalExposure   ? PostChainStage::VisualizeLocalExposure
            : stages.visualizeHdr             ? PostChainStage::VisualizeHdr
@@ -596,6 +603,8 @@ struct PostChainOutputs {
     GraphTexture visualizeSuperResolutionLdr;
     GraphTexture visualizeReprojectionPixels;
     GraphTexture visualizeReprojectionLdr;
+    // 글자(overlayText)를 얹은 LDR 중간이다. 뒤에 upscale이 있을 때만 있다.
+    GraphTexture overlayTextLdr;
     // 재투영 가시화가 읽은 지금 프레임 LDR(PostLdrFormat, reprojectionColorSize 원점 사각형)이다.
     // 호출자가 다음 프레임 previousColor로 export한다. 꺼져 있으면 null이다.
     GraphTexture reprojectionColor;
@@ -621,6 +630,11 @@ struct PostChainOutputs {
 // 쿠킹이 오래됨) NotFound, 파이프라인 오류 — 모두 Log Error와 그 오류다.
 ROCKS_RENDERER_API Result<void> OpenPostChain(Allocator& allocator, ShaderSet& shaders,
                                               PipelineCache& cache, PostChainShaders& out) noexcept;
+
+// 사슬이 tone map부터 글자까지 그리는 화면의 크기다. 시간 방식이 출력 크기로 키우면 outputSize이고,
+// 아니면 renderSize다. overlayText의 자리를 잡을 때 쓴다.
+// settings·renderSize·outputSize·temporalAdapter를 채운 뒤 부른다.
+ROCKS_RENDERER_API IntVec2 PostChainScreenSize(const PostChainInputs& inputs) noexcept;
 
 // view 하나의 사슬을 넣는다. 실패: 열리지 않음 NotReady, settings null·빈 크기·SceneColor 크기
 // 없음·출력 없음·render ÷ 출력 비가 [0.01, 4] 밖·모르는 AA 방식·TAA 입력 오류 InvalidArgument(Log

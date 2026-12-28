@@ -154,6 +154,10 @@ struct NullScene final : PhysicsScene {
                                   Span<const BodyMaterial>) noexcept override {
     }
 
+    void SetBodyTriangleMasks(PhysicsBodyHandle, ObjectHandle,
+                              Span<const SharedPtr<const TriangleMaterialMask>>) noexcept override {
+    }
+
     Result<bool> ComputePenetration(PhysicsBodyHandle, ObjectHandle, const CollisionShape&,
                                     const Vec3d&, const Quatd&,
                                     MtdResult&) const noexcept override {
@@ -232,6 +236,10 @@ struct NullScene final : PhysicsScene {
     Result<bool> TraceLine(const Vec3d&, const Vec3d&, const QueryFilter&, const QueryParams&,
                            TraceMode, HitResult*, Array<HitResult>*) const noexcept override {
         return Result<bool>::Success(false);
+    }
+
+    Result<Vec2> FindHitUv(const HitResult&, uint32) const noexcept override {
+        return Result<Vec2>::Failure(ErrorCode::StaleHandle);
     }
 
     Result<bool> TraceShape(const Vec3d&, const Vec3d&, const Quatd&, const CollisionShape&,

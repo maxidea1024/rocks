@@ -272,10 +272,12 @@ bool ShellSceneConnection::HasPendingWork() const noexcept {
 
     // 로드·업로드 대기는 캐시 상태로 본다(캐시가 AssetManager에 요청한다 — 37.13절 4). 남은 재시도
     // 시간은 일이 아니다(다음 프레임에 잰다).
-    // 머티리얼 셰이더 컴파일이 끝난 것도 프레임이 알아챈다(37.16절 STD321).
+    // 머티리얼 셰이더 컴파일이 끝난 것도 프레임이 알아챈다(37.16절 STD321). render target 그리기도
+    // 프레임이 돌아야 끝난다. Realtime이 꺼진 view의 가상 텍스처도 그렇다.
     return !connection_->IsReady() || gcPending_ || brushesLoading_ ||
            SceneLoadsInFlight(*connection_, *caches_, *textures_) ||
-           connection_->IsWaitingForMaterialShaders();
+           connection_->IsWaitingForMaterialShaders() || connection_->HasRenderTargetDraws() ||
+           scenes_.IsWaitingForViews();
 }
 
 ui::UiAssetResolver* ShellSceneConnection::UiAssets() const noexcept {

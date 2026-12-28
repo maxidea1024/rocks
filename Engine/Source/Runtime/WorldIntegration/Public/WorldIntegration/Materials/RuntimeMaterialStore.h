@@ -13,6 +13,8 @@
 
 namespace rocks {
 
+class RuntimeRenderTargetStore;
+
 // World 하나의 런타임 머티리얼 값이다(Docs/Design/Terrain 14.4.1절 TNR1c1 — UE
 // UMaterialInstanceDynamic의 값 테이블). 부모 에셋, 사용자 수와 바꾼 값만 갖고 렌더를 모른다. 렌더
 // 연결이 없거나(전용 서버) 늦게 붙거나 다시 붙어도 값이 남는다. 렌더 쪽 사본은 연결의
@@ -22,6 +24,8 @@ namespace rocks {
 //   값을 옮긴다.
 // - 여기서는 파라미터가 있는지, 종류가 맞는지 모른다(부모를 읽기 전일 수 있다). 그 확인은 렌더 쪽
 //   사본이 한다(RuntimeMaterialRenderCache::Check).
+// - 실행 중 render target을 가리키는 값은 그 저장소의 사용자 하나다(Docs/Design/
+//   RenderTargetTexture 6장). 값이 바뀌거나 지워지면 놓는다.
 //
 // 사용 예(게임 lane):
 //   auto id = scene.RuntimeMaterials().Create(rockMaterial);
@@ -33,7 +37,7 @@ namespace rocks {
 class ROCKS_WORLDINTEGRATION_API RuntimeMaterialStore {
 public:
     struct Record {
-        explicit Record(Allocator& allocator) noexcept : values(allocator) {
+        explicit Record(Allocator& allocator) noexcept : values(allocator), reported(allocator) {
         }
 
         AssetId parent;
@@ -46,9 +50,18 @@ public:
         // 적은 순서다(마지막에 바꾼 값이 뒤). 이름과 키가 같은 파라미터를 가리키면 뒤의 값이
         // 이긴다.
         Array<RuntimeMaterialValue> values;
+        // 값을 담아 온 원본이다(CaptureValues). 담아 온 적이 없으면 null이다.
+        RuntimeMaterialId source;
+        // 이미 알린 문제다(NoteReported). 값이 아니라 로그의 기억이라 읽는 쪽도 적는다.
+        mutable Array<uint64> reported;
     };
 
-    explicit RuntimeMaterialStore(Allocator& allocator) noexcept;
+    // renderTargets는 SetTexture가 받을 실행 중 render target의 저장소다(null이면 받지 않는다). 이
+    // 객체보다 오래 산다.
+    explicit RuntimeMaterialStore(Allocator& allocator,
+                                  RuntimeRenderTargetStore* renderTargets = nullptr) noexcept;
+    // 남은 값이 가리키는 render target의 사용자를 놓는다.
+    ~RuntimeMaterialStore() noexcept;
 
     RuntimeMaterialStore(const RuntimeMaterialStore&) = delete;
     RuntimeMaterialStore& operator=(const RuntimeMaterialStore&) = delete;
@@ -67,8 +80,8 @@ public:
     Result<void> Release(RuntimeMaterialId id) noexcept;
 
     // 값을 적는다. 비트까지 같은 값이면 version이 오르지 않는다. optional이면 부모에 그 파라미터가
-    // 없어도 알리지 않는다(RuntimeMaterialValue::optional). 오류: 모르는 번호 NotFound, 빈
-    // 이름 InvalidArgument, 할당 실패(값은 그대로다).
+    // 없어도 알리지 않는다(RuntimeMaterialValue::optional). 오류(값은 그대로다): 모르는 번호나
+    // 모르는 render target NotFound, 빈 이름 InvalidArgument, 할당 실패.
     Result<void> SetScalar(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
                            float value, bool optional = false) noexcept;
     Result<void> SetVector(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
@@ -80,6 +93,11 @@ public:
                          bool value, bool optional = false) noexcept;
     Result<void> SetTexture(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
                             const RuntimeMaterialTexture& value, bool optional = false) noexcept;
+    // 런타임 가상 텍스처 에셋이다(null이면 비어 있는 것으로 읽는다). 저장소는 번호만 갖고 에셋을
+    // 읽지 않으므로 내용의 종류를 모른다. 종류가 부모의 것과 다르면 그릴 때 비어 있는 것으로 읽고
+    // Warning을 남긴다.
+    Result<void> SetVirtualTexture(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
+                                   AssetId value, bool optional = false) noexcept;
     // 바꾼 값을 지워 부모 값으로 되돌린다(바꾼 적이 없으면 무동작). 이름으로 적은 값은 이름으로,
     // 키로 적은 값은 키로 지운다. 오류: 모르는 번호 NotFound.
     Result<void> Clear(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter) noexcept;
@@ -87,6 +105,14 @@ public:
     // to의 값을 from의 값으로 바꾼다(UE CopyParameterOverrides). 오류: 모르는 번호 NotFound, 할당
     // 실패(to는 그대로다).
     Result<void> CopyValues(RuntimeMaterialId from, RuntimeMaterialId to) noexcept;
+    // CopyValues와 같지만 to가 from의 지금 값을 잠시 대신하는 사본이다(render target에 그리는
+    // 순간의 값 — Docs/Design/RenderTargetTexture 7.4절). 값의 번호를 그대로 옮기고 원본을 적어
+    // 둔다. 같은 문제는 사본이 몇이든 원본의 것으로 한 번만 알린다(NoteReported). 오류:
+    // CopyValues와 같다.
+    Result<void> CaptureValues(RuntimeMaterialId from, RuntimeMaterialId to) noexcept;
+    // problem을 처음 알리는 것이면 적어 두고 참을 준다. 사본이면 원본의 기록에 적는다(원본이
+    // 없어졌으면 사본의 기록). 기억하지 못하면 되풀이해 알릴 뿐이다. 모르는 번호면 참이다.
+    bool NoteReported(RuntimeMaterialId id, uint64 problem) const noexcept;
     // 삽입 텍스처를 가리키는 값을 모두 지운다(부모 텍스처로 돌아간다). 렌더 연결이 떨어져 삽입
     // 텍스처가 사라졌을 때 부른다.
     void DropLaneTextures() noexcept;
@@ -107,17 +133,20 @@ public:
 
 private:
     Record* FindRecord(RuntimeMaterialId id) noexcept;
-    // 값 하나가 삽입 텍스처를 가리키기 시작하거나 그만둔다(삽입 텍스처가 아니면 무동작). 오류: 할당
-    // 실패.
-    Result<void> AddLaneUse(const RuntimeMaterialTexture& texture) noexcept;
-    void DropLaneUse(const RuntimeMaterialTexture& texture) noexcept;
-    void DropLaneUses(const Array<RuntimeMaterialValue>& values) noexcept;
+    // target의 값을 source의 값으로 바꾼다. keepsSerials면 값의 번호도 옮긴다.
+    Result<void> ReplaceValues(const Record& source, Record& target, bool keepsSerials) noexcept;
+    // 값 하나가 삽입 텍스처나 render target을 가리키기 시작하거나 그만둔다(에셋이면 무동작). 오류:
+    // 할당 실패, 모르는 render target NotFound.
+    Result<void> AddTextureUse(const RuntimeMaterialTexture& texture) noexcept;
+    void DropTextureUse(const RuntimeMaterialTexture& texture) noexcept;
+    void DropTextureUses(const Array<RuntimeMaterialValue>& values) noexcept;
     Result<void> Store(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
                        material::MaterialParameterType type, const double* numbers,
                        usize components, const RuntimeMaterialTexture& texture,
                        bool optional) noexcept;
 
     Allocator& allocator_;
+    RuntimeRenderTargetStore* renderTargets_ = nullptr;
     uint32 storeId_ = 0;
     SlotArray<Record> records_;
     // 삽입 텍스처마다 그것을 가리키는 값의 수다.

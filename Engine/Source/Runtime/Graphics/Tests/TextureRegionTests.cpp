@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Graphics/DeviceTypes.h>
@@ -81,24 +82,62 @@ TEST(TextureRegion_RejectsBadRegions) {
     CHECK(Rejects(desc, 0, TextureRegion2D{0, 0, 4, 1}, 4 * ColorTexelBytes - 1, whole));
 }
 
-TEST(TextureRegion_RejectsNonSingle2DTargets) {
-    const TextureRegion2D region{0, 0, 2, 2};
+// layer는 배열의 층, cube의 면(cube 배열은 cube × 6 + 면), 3D의 그 mip 깊이 면이다.
+TEST(TextureRegion_LayerRange) {
     const uint64 pitch = 2 * ColorTexelBytes;
     const uint64 bytes = pitch * 2;
+    const auto accepts = [=](const TextureDesc& desc, uint32 mip, uint32 layer) noexcept {
+        return CheckTextureRegion(desc, mip, TextureRegion2D{0, 0, 2, 2, layer}, pitch, bytes)
+            .IsOk();
+    };
+    CHECK(accepts(ColorDesc(), 0, 0));
+    CHECK(!accepts(ColorDesc(), 0, 1));
+
     TextureDesc array = ColorDesc();
     array.dimension = TextureDimension::Texture2DArray;
-    array.arraySize = 2;
-    CHECK(Rejects(array, 0, region, pitch, bytes));
+    array.arraySize = 3;
+    CHECK(accepts(array, 2, 2));
+    CHECK(!accepts(array, 2, 3));
 
     TextureDesc cube = ColorDesc();
     cube.dimension = TextureDimension::TextureCube;
-    CHECK(Rejects(cube, 0, region, pitch, bytes));
+    CHECK(accepts(cube, 0, 5));
+    CHECK(!accepts(cube, 0, 6));
+
+    TextureDesc cubes = ColorDesc();
+    cubes.dimension = TextureDimension::TextureCubeArray;
+    cubes.arraySize = 2;
+    CHECK(accepts(cubes, 0, 11));
+    CHECK(!accepts(cubes, 0, 12));
 
     TextureDesc volume = ColorDesc();
     volume.dimension = TextureDimension::Texture3D;
     volume.depth = 4;
-    CHECK(Rejects(volume, 0, region, pitch, bytes));
+    CHECK(accepts(volume, 0, 3));
+    CHECK(!accepts(volume, 0, 4));
+    // mip 1의 깊이는 2다.
+    CHECK(accepts(volume, 1, 1));
+    CHECK(!accepts(volume, 1, 2));
+}
 
+TEST(TextureRegion_ArraySizeFromSlices) {
+    TextureDesc desc;
+    for (const TextureDimension dimension :
+         {TextureDimension::Texture2D, TextureDimension::Texture2DArray,
+          TextureDimension::TextureCube, TextureDimension::TextureCubeArray,
+          TextureDimension::Texture3D}) {
+        desc.dimension = dimension;
+        const bool layered = dimension == TextureDimension::Texture2DArray ||
+                             dimension == TextureDimension::TextureCubeArray;
+        desc.arraySize = layered ? 3 : 1;
+        CHECK(TextureArraySizeFromSlices(dimension, TextureSliceCount(desc)) == desc.arraySize);
+    }
+}
+
+TEST(TextureRegion_RejectsMultisampleAndDepth) {
+    const TextureRegion2D region{0, 0, 2, 2};
+    const uint64 pitch = 2 * ColorTexelBytes;
+    const uint64 bytes = pitch * 2;
     TextureDesc msaa = ColorDesc();
     msaa.mipLevels = 1;
     msaa.sampleCount = 4;

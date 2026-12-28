@@ -141,7 +141,7 @@ bool TerrainSharedNear(double left, double right) noexcept {
 }
 
 // 공유 속성 수다(에디터 데이터 빌드 — 에디터 전용 둘 포함).
-constexpr usize TerrainSharedFieldCount = 53;
+constexpr usize TerrainSharedFieldCount = 59;
 
 // 주인에 둘 값이다(모두 TerrainProxy 기본과 다르다).
 constexpr uint64 TerrainSharedGuidHigh = 0x11;
@@ -176,6 +176,10 @@ constexpr int32 TerrainSharedPolyteLod = 1;
 constexpr float TerrainSharedPolyteSkirt = 0.5f;
 constexpr int32 TerrainSharedPolytePrecision = 2;
 constexpr float TerrainSharedPolyteEdge = 8.0f;
+constexpr uint64 TerrainSharedVirtualTextureHigh = 0x99;
+constexpr uint64 TerrainSharedVirtualTextureLow = 0xaa;
+constexpr int32 TerrainSharedVirtualTextureLods = 3;
+constexpr int32 TerrainSharedVirtualTextureLodBias = 2;
 // 덮어쓴 region에서 주인과 다른 채 남는 필드 수다(castShadow·holdout·stencil·castFarShadow).
 constexpr usize TerrainSharedKeptOverrides = 4;
 
@@ -251,6 +255,11 @@ Result<void> TerrainSharedSetEveryOwnerValue(TerrainProxy& proxy, Name layer,
     proxy.simpleCollisionMipLevel = TerrainSharedSimpleCollisionMip;
     proxy.generateOverlapEvents = true;
     proxy.usedForNavigation = false;
+    proxy.virtualTextureRenderWithQuad = true;
+    proxy.virtualTextureQuadHighQuality = false;
+    proxy.virtualTextureNumLods = TerrainSharedVirtualTextureLods;
+    proxy.virtualTextureLodBias = TerrainSharedVirtualTextureLodBias;
+    proxy.virtualTextureMainPass = VirtualTextureMainPass::Never;
     proxy.fillCollisionUnderTerrainForNavmesh = true;
     proxy.stripPhysicsWhenCookedServer = true;
     proxy.useDynamicMaterialInstance = true;
@@ -296,6 +305,18 @@ Result<void> TerrainSharedSetEveryOwnerValue(TerrainProxy& proxy, Name layer,
     }
 
     if (auto added = proxy.grassTypeOverrides.TryPushBack(Move(grass)); !added) {
+        return added;
+    }
+
+    AssetId virtualTexture;
+    virtualTexture.value.high = TerrainSharedVirtualTextureHigh;
+    virtualTexture.value.low = TerrainSharedVirtualTextureLow;
+    SoftObjectRef<Object> ground(allocator);
+    if (auto assigned = ground.TryAssign(virtualTexture, StringView()); !assigned) {
+        return assigned;
+    }
+
+    if (auto added = proxy.virtualTextures.TryPushBack(Move(ground)); !added) {
         return added;
     }
 
@@ -397,6 +418,14 @@ void TerrainSharedCompare(const TerrainProxy& region, const TerrainProxy& owner,
         region.stripPhysicsWhenCookedServer == owner.stripPhysicsWhenCookedServer);
     put("grassTypeOverrides",
         detail::SameValue(region.grassTypeOverrides, owner.grassTypeOverrides));
+    put("virtualTextures", detail::SameValue(region.virtualTextures, owner.virtualTextures));
+    put("virtualTextureRenderWithQuad",
+        region.virtualTextureRenderWithQuad == owner.virtualTextureRenderWithQuad);
+    put("virtualTextureQuadHighQuality",
+        region.virtualTextureQuadHighQuality == owner.virtualTextureQuadHighQuality);
+    put("virtualTextureNumLods", region.virtualTextureNumLods == owner.virtualTextureNumLods);
+    put("virtualTextureLodBias", region.virtualTextureLodBias == owner.virtualTextureLodBias);
+    put("virtualTextureMainPass", region.virtualTextureMainPass == owner.virtualTextureMainPass);
     put("useScalableLodSettings", region.useScalableLodSettings == owner.useScalableLodSettings);
     put("scalableLod0ScreenSize",
         detail::SameValue(region.scalableLod0ScreenSize, owner.scalableLod0ScreenSize));

@@ -9,7 +9,7 @@
 namespace rocks {
 
 // 축소의 결과 bit가 바뀌면 올린다(쿠킹 키가 쓴다).
-inline constexpr uint32 SkinnedMeshReductionVersion = 1;
+inline constexpr uint32 SkinnedMeshReductionVersion = 2;
 
 // 줄이지 않는 하한이다(UE — SkeletalMeshReductionPlugin.cpp SimplifyMesh).
 inline constexpr uint32 SkinnedMeshReductionMinTriangles = 4;
@@ -20,9 +20,11 @@ struct SkinnedMeshReductionInput {
     // 줄일 빌드 결과다(필수).
     const SkinnedMeshBuildResult* base = nullptr;
     SkeletalMeshReductionSettings settings;
-    // 가장 큰 영향이 이 본(메시 본 번호)인 정점을 늦게 없앤다. 나머지의 오차가 priorityWeight(cm)에
-    // 이를 때까지 그 정점들을 그대로 둔다. priorityWeight가 0 이하면 효과가 없다.
+    // 가장 큰 영향이 이 본(메시 본 번호)이거나 이 섹션에 든 정점을 늦게 없앤다. 나머지의 오차가
+    // priorityWeight(cm)에 이를 때까지 그 정점들을 그대로 둔다. 둘 다에 드는 정점은 그 두 배까지다.
+    // priorityWeight가 0 이하면 효과가 없다. base에 없는 번호는 건너뛴다.
     Span<const uint16> priorityBones{};
+    Span<const uint32> prioritySections{};
     float priorityWeight = 1.0f;
     // 섹션마다 하나다. 0이 아니면 그 섹션의 삼각형을 먼저 뺀다. 비어 있으면 모두 쓴다.
     Span<const uint8> droppedSections{};

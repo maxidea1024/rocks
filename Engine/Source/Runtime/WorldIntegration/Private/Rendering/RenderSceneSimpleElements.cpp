@@ -545,7 +545,7 @@ bool RenderSceneSubsystem::ResolveVisualizerSprite(Visualizer& visualizer, Asset
     }
 
     if (info.state == TextureRenderState::Failed ||
-        info.state == TextureRenderState::CpuPlaceholder) {
+        info.state == TextureRenderState::CpuPlaceholder || !ReadsAsFloat(info)) {
         if (!visualizer.textureReported) {
             visualizer.textureReported = true;
             Log::Warning(

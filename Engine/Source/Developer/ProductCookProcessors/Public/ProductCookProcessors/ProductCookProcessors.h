@@ -40,6 +40,8 @@
 #include <TerrainTools/Cook/TerrainComponentDataCooker.h>
 #include <TerrainTools/Cook/TerrainGrassTypeCook.h>
 #include <TerrainTools/Polyte/TerrainPolyteGenerator.h>
+#include <TextureTools/RenderTargetTextureCook.h>
+#include <TextureTools/RuntimeVirtualTextureCook.h>
 #include <TextureTools/SparseVolumeTextureCook.h>
 #include <TextureTools/TextureCook.h>
 #include <UiAssetTools/RichTextStyleSheetCook.h>
@@ -88,6 +90,9 @@ struct ProductCookProcessors {
     TextureCookProcessor texture;
     // sparse volume texture(Docs/Design/Renderer 48.11절 7).
     SparseVolumeTextureCookProcessor sparseVolumeTexture;
+    RenderTargetTextureCookProcessor renderTargetTexture;
+    // 런타임 가상 텍스처(Docs/Design/VirtualTexture 5.1절 — 만들 수 없는 값이면 쿠킹 오류).
+    RuntimeVirtualTextureCookProcessor runtimeVirtualTexture;
     StaticMeshCookProcessor staticMesh;
     SkeletalMeshCookProcessor skeletalMesh;
     // physics asset 쿠킹 hull(PhysicsModule 9.9.3절 PH9e4 — 정적 메시와 같은 프로젝트 물리 설정).

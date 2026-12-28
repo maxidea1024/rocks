@@ -13,125 +13,13 @@
 #include <TerrainTools/World/TerrainTargetLayerOps.h>
 #include <TestSupport/Test.h>
 
-#include "../../../Developer/TerrainTools/Tests/TerrainGroupTestSupport.h"
-#include "../../../Developer/TerrainTools/Tests/TerrainTexturePatchTestSupport.h"
-#include "TerrainEditorServiceTestSupport.h"
+#include "TerrainEditorTexturePatchTestSupport.h"
 
 namespace rocks::test::terrain_editor::texture_patch_tests_file {
 
 using namespace service_support;
 using namespace terrain_edit_layer_ops;
-
-namespace {
-
-constexpr StringView PatchTexturePath = "/Game/Terrain/PatchHeight";
-constexpr AssetId PatchTextureId{Guid{0x7061746368746578ull, 1}};
-constexpr IntVec2 PatchTextureSize{2, 1};
-// 레벨의 패치가 쓰는 텍스처다. 한 줄짜리는 테두리를 빼면 남는 자리가 없다.
-constexpr IntVec2 PatchLevelSize{2, 2};
-constexpr int32 PatchCenter = 20;
-
-bool PatchValueNear(float left, float right) noexcept {
-    return math::Abs(left - right) <= 1.0e-4f;
-}
-
-// 텍스처로 높이를 정한 패치가 있는 열린 레벨이다. 병합이 끝나 있다.
-struct TexturePatchLevel {
-    explicit TexturePatchLevel(AssetEnv& env) noexcept : setup(env) {
-    }
-
-    bool Start(AssetEnv& env, uint8 value) noexcept {
-        const uint8 values[] = {value, value, value, value};
-        if (!setup.Start(env, false) ||
-            !setup.MakeLayerInfo(ServiceGrassPath, OpsGrass, TerrainLayerBlendMethod::None) ||
-            !setup.MakeLayerInfo(ServiceRockPath, OpsRock, TerrainLayerBlendMethod::None) ||
-            !setup.MakeTexture(PatchTexturePath, PatchTextureId, PatchLevelSize, values,
-                               TextureSourceFormat::G8) ||
-            !setup.Register() || !setup.OpenLevel()) {
-            return false;
-        }
-
-        {
-            auto unrecorded = setup.History().BeginUnrecorded();
-            if (!unrecorded || !setup.SpawnTerrain(false) || !AddPatch()) {
-                return false;
-            }
-        }
-
-        setup.services.Tick();
-        return !setup.HasMerge();
-    }
-
-    bool AddPatch() noexcept {
-        World& world = setup.GetWorld();
-        TerrainDiscardChangeSink sink;
-        TerrainSettings settings(TerrainAllocator());
-        auto layer =
-            CreateTerrainEditLayer(world, setup.spawned.owner, ObjectTypeIdOf<TerrainPatchLayer>(),
-                                   Name{}, settings, sink);
-        SpawnParams params;
-        params.level = setup.level.levels->Level();
-        auto actor = world.SpawnActor<Actor>(params);
-        auto owner = world.MakeEntityRef(TerrainAllocator(), setup.spawned.owner);
-        auto added = actor ? world.AddComponent<TerrainTexturePatch>(actor.Value())
-                           : Result<ObjectHandle>::Failure(actor.Error());
-        const auto frame = setup.Subsystem().TerrainToWorld(OpsTerrainGuid());
-        if (!layer || !owner || !added || !frame) {
-            return false;
-        }
-
-        patch = added.Value();
-        return world
-            .With<TerrainTexturePatch>(
-                patch,
-                [&](TerrainTexturePatch& value) noexcept {
-                    CHECK(value.SetRelativeLocation(
-                        frame->TransformPoint(Vec3d(PatchCenter, PatchCenter, 0.0))));
-                    CHECK(value.SetUnscaledCoverage(
-                        Vec2d(PatchImageSpan * frame->scale.x, PatchImageSpan * frame->scale.y)));
-                    UsePatchHeights(value, PatchTextureId);
-                    CHECK(value.SetHeightEncoding(TerrainPatchHeightEncoding::ZeroToOne));
-                    CHECK(value.SetZeroHeightMeaning(TerrainPatchZeroHeight::TerrainZ));
-                    CHECK(value.SetTerrain(owner.Value()));
-                    CHECK(value.SetEditLayer(layer.Value()));
-                })
-            .IsOk();
-    }
-
-    // 패치 가운데 정점의 병합 높이다.
-    int32 Height() noexcept {
-        int32 height = -1;
-        CHECK(setup.GetWorld().With<TerrainComponent>(
-            setup.spawned.component, [&](TerrainComponent& value) noexcept {
-                REQUIRE(value.EditData() != nullptr);
-                const Array<uint16>& heights = value.EditData()->merged.heights;
-                REQUIRE(heights.Size() == OpsVertices);
-                height = heights[static_cast<usize>(PatchCenter) * OpsSide + PatchCenter];
-            }));
-        return height;
-    }
-
-    // 텍스처의 값 value가 뜻하는 높이다.
-    int32 Wanted(uint8 value) noexcept {
-        const auto frame = setup.Subsystem().TerrainToWorld(OpsTerrainGuid());
-        CHECK(frame);
-        const double height = (value / 255.0 - TerrainTexturePatch::DefaultZeroToOneZero) *
-                              TerrainTexturePatch::DefaultZeroToOneScale;
-        return frame ? math::RoundToInt32(TerrainHeightCodec::DefaultHeight +
-                                          height / frame->scale.z *
-                                              TerrainHeightCodec::InverseHeightScale)
-                     : -1;
-    }
-
-    bool HasHeight(uint8 value) noexcept {
-        return math::Abs(Height() - Wanted(value)) <= 1;
-    }
-
-    ServiceTerrainScene setup;
-    ObjectHandle patch{};
-};
-
-} // namespace
+using namespace texture_patch_support;
 
 // channel마다 선형 값을 준다. 회색은 세 색이 같고 없는 alpha는 1이다. 내용이 그대로면 쥔 값을 다시
 // 주고, 바뀌면 해시가 달라져 다시 푼다. 텍스처가 아니거나 없는 에셋은 오류다.
@@ -230,8 +118,8 @@ TEST(TerrainEditor_PatchImagesReadAssets) {
     CHECK(setup.EditorErrors() == 0);
 }
 
-// 한도를 넘으면 오래 쓰지 않은 것부터 놓고, 넘겨준 값은 그대로 산다. 풀지 못한 것은 에셋이 바뀔
-// 때까지 기억하고 한 번만 알린다.
+// 한도를 넘으면 오래 쓰지 않은 것부터 놓고, 넘겨준 값은 그대로 산다. 풀지 못한 것은 한 번만
+// 알리고, 내용이 바뀌면 다시 푼다.
 TEST(TerrainEditor_PatchImagesForgetTheOldest) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -273,10 +161,20 @@ TEST(TerrainEditor_PatchImagesForgetTheOldest) {
     CHECK(images.ShouldReport(OpsRock));
     REQUIRE(
         setup.WriteTexture(PatchTextureId, PatchTextureSize, texels, TextureSourceFormat::RGBA8));
-    CHECK(packed().Error() == ErrorCode::Unsupported);
-    images.PackagesChanged();
     CHECK(packed());
+    CHECK(images.ShouldReport(PatchTextureId) && !images.ShouldReport(PatchTextureId));
+    images.PackagesChanged();
     CHECK(images.ShouldReport(PatchTextureId));
+
+    // 다른 내용도 같은 까닭으로 풀지 못하면 다시 알리지 않는다. 다른 channel이 풀려도 그렇다.
+    const uint8 others[] = {1, 2};
+    for (const Span<const uint8> values : {Span<const uint8>(grays), Span<const uint8>(others)}) {
+        REQUIRE(
+            setup.WriteTexture(PatchTextureId, PatchTextureSize, values, TextureSourceFormat::G8));
+        CHECK(find(TerrainPatchImageChannel::Red));
+        CHECK(packed().Error() == ErrorCode::Unsupported);
+        CHECK(images.ShouldReport(PatchTextureId) == (values.Data() == grays));
+    }
 }
 
 // 서비스가 패치의 텍스처를 읽어 병합하고, 텍스처를 다시 가져오면 다음 Tick에 다시 병합한다. 저장할

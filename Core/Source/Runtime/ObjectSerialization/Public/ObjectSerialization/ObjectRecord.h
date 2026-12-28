@@ -489,6 +489,35 @@ ROCKS_OBJECTSERIALIZATION_API Result<WireTextRewrite>
 RewriteWireTextIds(Allocator& scratch, uint32 wireType, Span<uint8> payload, WireTextRemap remap,
                    void* user) noexcept;
 
+// RewriteWireRecords가 찾은 Record 하나를 받는 콜백이다. type은 Record 머리의 스키마 ID이고
+// record는 그 Record 전체의 쓸 수 있는 byte다(콜백 동안만 유효). 값을 바꿀 수 있지만 byte 수와 필드
+// 배치는 그대로여야 한다. 실패를 돌려주면 걷기가 그 오류로 끝난다.
+using WireRecordVisit = Result<void> (*)(void* user, Guid type, Span<uint8> record) noexcept;
+
+// RewriteWireRecords의 결과다.
+struct WireRecordRewrite {
+    // visit에 넘긴 Record 수다.
+    usize visited = 0;
+    // 걸을 수 없는 자리 수다(ScanWireNumbers와 같은 뜻 — 그 안의 Record는 넘기지 못했다).
+    usize opaque = 0;
+};
+
+// 스키마 없이 wireType 값 하나(Record wire면 그 Record도)에 든 struct Record를 모두 visit에
+// 넘긴다. 바깥 Record가 먼저고 그 안이 다음이다. 내려가는 곳은 ScanWireNumbers와 같다(Set 원소와
+// Map 키는 struct가 될 수 없어 보지 않는다). 프리팹 배치 쿠킹이 override payload 안의 플랫폼별
+// 값을 대상 프로파일의 값으로 바꿀 때 쓴다(Docs/Design/VirtualTexture 5.4절).
+//
+// 사용 예:
+//   auto rewritten = RewriteWireRecords(allocator, value.wireType, value.payload.View(),
+//                                       &ResolveRecord, &state);
+//
+// 오류: visit null InvalidArgument, Record·컨테이너 손상 CorruptData, 중첩 깊이가 MaxStructDepth를
+// 넘음 CapacityExceeded, visit의 오류, 할당 실패. 실패하면 payload는 앞에서 바꾼 값까지 바뀐
+// 채다(부르는 쪽이 사본에 부른다).
+ROCKS_OBJECTSERIALIZATION_API Result<WireRecordRewrite>
+RewriteWireRecords(Allocator& scratch, uint32 wireType, Span<uint8> payload, WireRecordVisit visit,
+                   void* user) noexcept;
+
 // ScanWireTexts가 찾은 에셋 문구(Localized)·코드 문구(CodeLiteral) Text 값 하나를 받는 콜백이다.
 // value의 원문·키는 payload를 가리키는 view라 콜백 동안만 유효하다(id는 값이다). 실패를 돌려주면
 // 걷기가 그 오류로 끝난다. 값을 읽으려면 부르는 쪽이 <Serialization/TextWire.h>를 include한다(이

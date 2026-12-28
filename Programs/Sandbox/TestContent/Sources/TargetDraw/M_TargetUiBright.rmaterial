@@ -1,0 +1,80 @@
+// Render target draw test (make_target_draw.py): User Interface: red is above the largest 16 bit float.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh",
+    "traits.domain": "UserInterface"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "511776b5-7f0e-5669-9515-9bb6988b1284",
+    "graphs": [
+      {
+        "id": "511776b5-7f0e-5669-9515-9bb6988b1284",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "ea0384e3-abb3-5880-b027-945b309b0641",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "bff023ce-71fd-5316-a355-b4060d51e5bb",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 1000000.0,
+                  "g": 1.0,
+                  "b": 0.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "d0ccbe4d-bd11-5691-a527-3b9c802aff35",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.0
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "bff023ce-71fd-5316-a355-b4060d51e5bb",
+              "Result"
+            ],
+            "to": [
+              "ea0384e3-abb3-5880-b027-945b309b0641",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "d0ccbe4d-bd11-5691-a527-3b9c802aff35",
+              "Result"
+            ],
+            "to": [
+              "ea0384e3-abb3-5880-b027-945b309b0641",
+              "Opacity"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

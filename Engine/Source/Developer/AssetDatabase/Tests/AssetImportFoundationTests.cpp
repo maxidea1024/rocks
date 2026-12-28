@@ -514,6 +514,71 @@ TEST(ImportRecord_SourceLocations) {
     }
 }
 
+// 빈 에셋을 채우는 임포터와 읽을 수 있는 확장자다(7.1절 32): 출력 타입마다 하나, 정확한 타입으로
+// 찾기, 확장자는 다른 임포터의 기본과 겹쳐도 됨, 규칙 위반.
+TEST(AssetImporterTable_FillsExistingAsset) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    AssetImporterTable table(env.allocator, env.types);
+    InfoImporter usual(ValidInfo());
+    auto usualToken = table.Register(usual);
+    REQUIRE(usualToken);
+    CHECK(table.FindFiller(IdOf<TestAsset>()) == nullptr);
+
+    // 다른 임포터의 기본 확장자(png)를 읽을 수 있다고 해도 기본 임포터는 그대로다.
+    constexpr StringView Readable[] = {"png", "bmp"};
+    AssetImporterInfo info = ValidInfo();
+    info.id = Guid{0x494d50, 20};
+    info.name = "Filler";
+    info.extensions = {};
+    info.readableExtensions = Readable;
+    info.fillsExistingAsset = true;
+    InfoImporter filler(info);
+    {
+        auto token = table.Register(filler);
+        REQUIRE(token);
+        CHECK(table.FindFiller(IdOf<TestAsset>()) == &filler &&
+              table.FindFiller(GeneratedType<Asset>::Id()) == nullptr &&
+              table.FindByExtension("png") == &usual && table.FindByExtension("bmp") == nullptr);
+
+        AssetImporterInfo again = info;
+        again.id = Guid{0x494d50, 21};
+        again.name = "SecondFiller";
+        InfoImporter second(again);
+        CHECK(table.Register(second).Error() == ErrorCode::AlreadyExists && table.Count() == 2);
+    }
+
+    CHECK(table.FindFiller(IdOf<TestAsset>()) == nullptr);
+
+    const auto rejects = [&](const AssetImporterInfo& bad) noexcept {
+        InfoImporter importer(bad);
+        auto registered = table.Register(importer);
+        return !registered && registered.Error() == ErrorCode::InvalidArgument &&
+               table.Count() == 1;
+    };
+    // 원본이 둘인 임포터와 가변 원본만 받는 임포터는 채울 수 없다.
+    AssetImporterInfo bad = info;
+    bad.roles = CubeRoles;
+    CHECK(rejects(bad));
+    constexpr StringView Prefixes[] = {"slice:"};
+    bad = info;
+    bad.rolePrefixes = Prefixes;
+    bad.variableSourcesOnly = true;
+    CHECK(rejects(bad));
+    // 확장자의 글자, 중복, 기본 확장자와 겹침.
+    constexpr StringView Upper[] = {"BMP"};
+    constexpr StringView Twice[] = {"bmp", "bmp"};
+    constexpr StringView Own[] = {"bmp"};
+    bad = info;
+    bad.readableExtensions = Upper;
+    CHECK(rejects(bad));
+    bad.readableExtensions = Twice;
+    CHECK(rejects(bad));
+    bad.readableExtensions = Own;
+    bad.extensions = Own;
+    CHECK(rejects(bad));
+}
+
 // 임포터 표: 등록·찾기(id·이름 대소문자 무시·확장자 대소문자 무시), 같은 id·이름·기본 확장자
 // AlreadyExists, 기본 확장자 없는 임포터, 해제(토큰 소멸·Release·이동), 규칙 위반 InvalidArgument,
 // 타입 조회(없음 NotFound·종류·추상), 옵션 이름 충돌(속성 — 대소문자만 다름·예약 이름), 할당 실패.

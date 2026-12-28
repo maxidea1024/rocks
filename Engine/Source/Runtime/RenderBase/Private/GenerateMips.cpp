@@ -2,7 +2,10 @@
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/GenerateMips.h>
+#include <RenderBase/MipGenerationRecord.h>
 #include <RenderBase/UtilityShaderTypes.h>
+
+#include "MipTransition.h"
 
 // 밉 생성 도우미다(Docs/Design/EngineShaders 14.4절 5항·14.5절 2항).
 namespace rocks::render {
@@ -71,14 +74,6 @@ bool ComputeFormatOf(const graphics::Device& device, graphics::PixelFormat forma
     return true;
 }
 
-// mip 하나의 Read view 설정이다(모든 slice).
-graphics::TextureViewDesc SourceView(uint32 mip) noexcept {
-    graphics::TextureViewDesc view;
-    view.firstMip = mip;
-    view.mipCount = 1;
-    return view;
-}
-
 // view들을 모두 Retire한다.
 void RetireViews(graphics::Device& device, graphics::TextureHandle* views, uint32 count) noexcept {
     for (uint32 index = 0; index < count; ++index) {
@@ -89,55 +84,9 @@ void RetireViews(graphics::Device& device, graphics::TextureHandle* views, uint3
     }
 }
 
-// 원본 mip·대상 mip의 상수다.
-GenerateMipsConstants MipConstants(const graphics::Device& device,
-                                   const graphics::TextureDesc& desc, uint32 destinationMip,
-                                   uint32 slice) noexcept {
-    const uint32 sourceMip = destinationMip - 1;
-    const bool volume = desc.dimension == TextureDimension::Texture3D;
-    GenerateMipsConstants constants;
-    constants.source.x = graphics::MipExtent(desc.width, sourceMip);
-    constants.source.y = graphics::MipExtent(desc.height, sourceMip);
-    constants.source.z = volume ? graphics::MipExtent(desc.depth, sourceMip) : 1u;
-    constants.source.w =
-        graphics::TextureViewBaseMip(device.Caps().features, SourceView(sourceMip));
-    constants.destination.x = graphics::MipExtent(desc.width, destinationMip);
-    constants.destination.y = graphics::MipExtent(desc.height, destinationMip);
-    constants.destination.z = volume ? graphics::MipExtent(desc.depth, destinationMip) : 1u;
-    constants.destination.w = slice;
-    return constants;
-}
-
-Result<void> GenerateCompute(graphics::Device& device, ShaderSet& set, PipelineCache& cache,
+Result<void> GenerateCompute(graphics::Device& device, const MipGenerationPipeline& pipeline,
                              graphics::TextureHandle texture,
                              const graphics::TextureDesc& desc) noexcept {
-    GenerateMipsComputeDimension dimension = GenerateMipsComputeDimension::Texture2D;
-    StorageImageFormat format = StorageImageFormat::Rgba8;
-    (void)ComputeDimensionOf(desc.dimension, dimension);
-    (void)ComputeFormatOf(device, desc.format, format);
-    auto entry = set.FindEntry(GenerateMipsComputeType.hash, shader::NoVertexInputType,
-                               GenerateMipsComputePermutation(dimension, format));
-    if (!entry) {
-        return Result<void>::Failure(entry.Error());
-    }
-
-    const shader::ShaderBindingLayout* layout = set.BindingLayout(entry.Value());
-    auto sourceSlot = layout != nullptr ? graphics::FindTextureSlot(*layout, MipSourceName)
-                                        : Result<uint32>::Failure(ErrorCode::NotFound);
-    if (!sourceSlot) {
-        return Result<void>::Failure(sourceSlot.Error());
-    }
-
-    ComputePipelineRequest request;
-    request.set = &set;
-    request.computeEntry = entry.Value();
-    request.state.drawConstantBytes = sizeof(GenerateMipsConstants);
-    request.state.bindings.writableTextures[0] = MipTargetName;
-    auto pipeline = cache.FindOrCreate(request);
-    if (!pipeline) {
-        return Result<void>::Failure(pipeline.Error());
-    }
-
     graphics::TextureHandle views[MaxGeneratedMips * 2] = {};
     uint32 viewCount = 0;
     auto frame = device.BeginPass(graphics::PassDesc{});
@@ -145,16 +94,10 @@ Result<void> GenerateCompute(graphics::Device& device, ShaderSet& set, PipelineC
         return Result<void>::Failure(frame.Error());
     }
 
-    graphics::CommandContext& commands = *frame.Value();
-    commands.SetPipeline(pipeline.Value());
     Result<void> result = Result<void>::Success();
     for (uint32 mip = 1; mip < desc.mipLevels && result; ++mip) {
-        graphics::TextureViewDesc target;
-        target.firstMip = mip;
-        target.mipCount = 1;
-        target.access = graphics::ViewAccess::ReadWrite;
-        auto read = device.CreateTextureView(texture, SourceView(mip - 1));
-        auto write = device.CreateTextureView(texture, target);
+        auto read = device.CreateTextureView(texture, MipGenerationSourceView(mip));
+        auto write = device.CreateTextureView(texture, MipGenerationTargetView(mip));
         if (read) {
             views[viewCount++] = read.Value();
         }
@@ -168,22 +111,19 @@ Result<void> GenerateCompute(graphics::Device& device, ShaderSet& set, PipelineC
             break;
         }
 
-        const GenerateMipsConstants constants = MipConstants(device, desc, mip, 0);
-        commands.SetTexture(graphics::ShaderStage::Compute, sourceSlot.Value(), read.Value());
-        commands.SetWritableTexture(0, write.Value());
-        result = commands.SetDrawConstants(graphics::DrawConstantBytes(constants));
-        const bool volume = desc.dimension == TextureDimension::Texture3D;
-        const ComputeGroupCount groups =
-            volume ? GroupCountFor(constants.destination.x, constants.destination.y,
-                                   constants.destination.z, ComputeGroupSide3D, ComputeGroupSide3D,
-                                   ComputeGroupSide3D)
-                   : GroupCountFor(constants.destination.x, constants.destination.y, desc.arraySize,
-                                   ComputeGroupSide2D, ComputeGroupSide2D, 1);
-        if (result && !groups.IsEmpty()) {
-            commands.Dispatch(groups.x, groups.y, groups.z);
-        }
+        const graphics::ResourceTransition transitions[2] = {
+            MipTransition(texture, mip - 1, graphics::ResourceAccess::SrvCompute),
+            MipTransition(texture, mip, graphics::ResourceAccess::UavCompute)};
+        frame.Value()->Transition(Span<const graphics::ResourceTransition>(transitions, 2));
+        result = RecordMipGeneration(*frame.Value(), pipeline,
+                                     MipGenerationConstants(device, desc, mip, 0, pipeline.filter),
+                                     read.Value(), write.Value());
     }
 
+    graphics::ResourceTransition readable;
+    readable.texture = texture;
+    readable.after = graphics::ResourceAccess::SrvGraphics;
+    frame.Value()->Transition(Span<const graphics::ResourceTransition>(&readable, 1));
     auto ended = device.EndFrame();
     RetireViews(device, views, viewCount);
     if (!result) {
@@ -193,61 +133,20 @@ Result<void> GenerateCompute(graphics::Device& device, ShaderSet& set, PipelineC
     return ended ? Result<void>::Success() : Result<void>::Failure(ended.Error());
 }
 
-Result<void> GenerateRaster(graphics::Device& device, ShaderSet& set, PipelineCache& cache,
+Result<void> GenerateRaster(graphics::Device& device, const MipGenerationPipeline& pipeline,
                             graphics::TextureHandle texture,
                             const graphics::TextureDesc& desc) noexcept {
-    GenerateMipsPixelDimension dimension = GenerateMipsPixelDimension::Texture2D;
-    (void)PixelDimensionOf(desc.dimension, dimension);
-    auto entry = set.FindEntry(GenerateMipsPixelType.hash, shader::NoVertexInputType,
-                               GenerateMipsPixelPermutation(dimension));
-    if (!entry) {
-        return Result<void>::Failure(entry.Error());
-    }
-
-    const shader::ShaderBindingLayout* layout = set.BindingLayout(entry.Value());
-    auto sourceSlot = layout != nullptr ? graphics::FindTextureSlot(*layout, MipSourceName)
-                                        : Result<uint32>::Failure(ErrorCode::NotFound);
-    if (!sourceSlot) {
-        return Result<void>::Failure(sourceSlot.Error());
-    }
-
-    const bool cube = desc.dimension == TextureDimension::TextureCube;
-    uint32 samplerSlot = 0;
-    if (cube) {
-        auto found = graphics::FindSamplerSlot(*layout, "MipSourceSampler");
-        if (!found) {
-            return Result<void>::Failure(found.Error());
+    for (uint32 mip = 1; mip < desc.mipLevels; ++mip) {
+        if (auto readable = MakeMipReadable(device, texture, mip - 1); !readable) {
+            return readable;
         }
 
-        samplerSlot = found.Value();
-    }
-
-    auto request = FullscreenPipelineRequest(set, entry.Value(), desc.format);
-    if (!request) {
-        return Result<void>::Failure(request.Error());
-    }
-
-    request.Value().state.drawConstantBytes = sizeof(GenerateMipsConstants);
-    auto pipeline = cache.FindOrCreate(request.Value());
-    if (!pipeline) {
-        return Result<void>::Failure(pipeline.Error());
-    }
-
-    // cube 원본은 texel 중심 방향을 point로 표본한다(그 texel 하나를 고른다).
-    graphics::SamplerDesc point;
-    point.filter = graphics::Filter::Point;
-    point.addressU = graphics::AddressMode::Clamp;
-    point.addressV = graphics::AddressMode::Clamp;
-    point.addressW = graphics::AddressMode::Clamp;
-    for (uint32 mip = 1; mip < desc.mipLevels; ++mip) {
-        auto read = device.CreateTextureView(texture, SourceView(mip - 1));
+        auto read = device.CreateTextureView(texture, MipGenerationSourceView(mip));
         if (!read) {
             return Result<void>::Failure(read.Error());
         }
 
-        const uint32 slices = desc.dimension == TextureDimension::Texture3D
-                                  ? graphics::MipExtent(desc.depth, mip)
-                                  : graphics::TextureSliceCount(desc);
+        const uint32 slices = MipGenerationSlices(desc, mip);
         Result<void> result = Result<void>::Success();
         for (uint32 slice = 0; slice < slices && result; ++slice) {
             graphics::PassDesc pass;
@@ -262,22 +161,10 @@ Result<void> GenerateRaster(graphics::Device& device, ShaderSet& set, PipelineCa
                 break;
             }
 
-            graphics::CommandContext& commands = *frame.Value();
-            const GenerateMipsConstants constants = MipConstants(device, desc, mip, slice);
-            commands.SetPipeline(pipeline.Value());
-            commands.SetTexture(graphics::ShaderStage::Pixel, sourceSlot.Value(), read.Value());
-            if (cube) {
-                result = commands.SetSampler(graphics::ShaderStage::Pixel, samplerSlot, &point);
-            }
-
-            if (result) {
-                result = commands.SetDrawConstants(graphics::DrawConstantBytes(constants));
-            }
-
-            if (result) {
-                DrawFullscreenTriangle(commands);
-            }
-
+            result = RecordMipGeneration(
+                *frame.Value(), pipeline,
+                MipGenerationConstants(device, desc, mip, slice, pipeline.filter), read.Value(),
+                {});
             auto ended = device.EndFrame();
             if (result && !ended) {
                 result = Result<void>::Failure(ended.Error());
@@ -290,7 +177,7 @@ Result<void> GenerateRaster(graphics::Device& device, ShaderSet& set, PipelineCa
         }
     }
 
-    return Result<void>::Success();
+    return MakeMipReadable(device, texture, desc.mipLevels - 1);
 }
 
 } // namespace
@@ -336,30 +223,202 @@ Result<MipGenerationPath> SelectMipGenerationPath(const graphics::Device& device
     return Result<MipGenerationPath>::Failure(ErrorCode::Unsupported);
 }
 
+graphics::TextureViewDesc MipGenerationSourceView(uint32 destinationMip) noexcept {
+    graphics::TextureViewDesc view;
+    view.firstMip = destinationMip - 1;
+    view.mipCount = 1;
+    return view;
+}
+
+graphics::TextureViewDesc MipGenerationTargetView(uint32 destinationMip) noexcept {
+    graphics::TextureViewDesc view;
+    view.firstMip = destinationMip;
+    view.mipCount = 1;
+    view.access = graphics::ViewAccess::ReadWrite;
+    return view;
+}
+
+uint32 MipGenerationSlices(const graphics::TextureDesc& desc, uint32 destinationMip) noexcept {
+    return desc.dimension == TextureDimension::Texture3D
+               ? graphics::MipExtent(desc.depth, destinationMip)
+               : graphics::TextureSliceCount(desc);
+}
+
+GenerateMipsConstants MipGenerationConstants(const graphics::Device& device,
+                                             const graphics::TextureDesc& desc,
+                                             uint32 destinationMip, uint32 slice,
+                                             MipGenerationFilter filter) noexcept {
+    const uint32 sourceMip = destinationMip - 1;
+    const bool volume = desc.dimension == TextureDimension::Texture3D;
+    GenerateMipsConstants constants;
+    constants.source.x = graphics::MipExtent(desc.width, sourceMip);
+    constants.source.y = graphics::MipExtent(desc.height, sourceMip);
+    constants.source.z = volume ? graphics::MipExtent(desc.depth, sourceMip) : 1u;
+    constants.source.w = graphics::TextureViewBaseMip(device.Caps().features,
+                                                      MipGenerationSourceView(destinationMip));
+    constants.destination.x = graphics::MipExtent(desc.width, destinationMip);
+    constants.destination.y = graphics::MipExtent(desc.height, destinationMip);
+    constants.destination.z = volume ? graphics::MipExtent(desc.depth, destinationMip) : 1u;
+    constants.destination.w = slice;
+    constants.options.x = static_cast<uint32>(filter);
+    return constants;
+}
+
+Result<MipGenerationPipeline> PrepareMipGeneration(const graphics::Device& device, ShaderSet& set,
+                                                   PipelineCache& cache,
+                                                   const graphics::TextureDesc& desc,
+                                                   MipGenerationFilter filter,
+                                                   MipGenerationPath path) noexcept {
+    using Out = Result<MipGenerationPipeline>;
+    if (!CanGenerateMips(device, desc, path)) {
+        return Out::Failure(ErrorCode::Unsupported);
+    }
+
+    MipGenerationPipeline out;
+    out.path = path;
+    out.filter = filter;
+    out.cube = desc.dimension == TextureDimension::TextureCube;
+    out.volume = desc.dimension == TextureDimension::Texture3D;
+    out.layers = out.volume ? 1u : graphics::TextureSliceCount(desc);
+    const bool compute = path == MipGenerationPath::Compute;
+    GenerateMipsComputeDimension computeDimension = GenerateMipsComputeDimension::Texture2D;
+    GenerateMipsPixelDimension pixelDimension = GenerateMipsPixelDimension::Texture2D;
+    StorageImageFormat format = StorageImageFormat::Rgba8;
+    if (compute) {
+        (void)ComputeDimensionOf(desc.dimension, computeDimension);
+        (void)ComputeFormatOf(device, desc.format, format);
+    } else {
+        (void)PixelDimensionOf(desc.dimension, pixelDimension);
+    }
+
+    auto entry = set.FindEntry(compute ? GenerateMipsComputeType.hash : GenerateMipsPixelType.hash,
+                               shader::NoVertexInputType,
+                               compute ? GenerateMipsComputePermutation(computeDimension, format)
+                                       : GenerateMipsPixelPermutation(pixelDimension));
+    if (!entry) {
+        return Out::Failure(entry.Error());
+    }
+
+    const shader::ShaderBindingLayout* layout = set.BindingLayout(entry.Value());
+    auto sourceSlot = layout != nullptr ? graphics::FindTextureSlot(*layout, MipSourceName)
+                                        : Result<uint32>::Failure(ErrorCode::NotFound);
+    if (!sourceSlot) {
+        return Out::Failure(sourceSlot.Error());
+    }
+
+    out.sourceSlot = sourceSlot.Value();
+    if (compute) {
+        ComputePipelineRequest request;
+        request.set = &set;
+        request.computeEntry = entry.Value();
+        request.state.drawConstantBytes = sizeof(GenerateMipsConstants);
+        request.state.bindings.writableTextures[0] = MipTargetName;
+        auto pipeline = cache.FindOrCreate(request);
+        if (!pipeline) {
+            return Out::Failure(pipeline.Error());
+        }
+
+        out.pipeline = pipeline.Value();
+        return Out::Success(out);
+    }
+
+    if (out.cube) {
+        auto samplerSlot = graphics::FindSamplerSlot(*layout, "MipSourceSampler");
+        if (!samplerSlot) {
+            return Out::Failure(samplerSlot.Error());
+        }
+
+        out.samplerSlot = samplerSlot.Value();
+    }
+
+    auto request = FullscreenPipelineRequest(set, entry.Value(), desc.format);
+    if (!request) {
+        return Out::Failure(request.Error());
+    }
+
+    request.Value().state.drawConstantBytes = sizeof(GenerateMipsConstants);
+    auto pipeline = cache.FindOrCreate(request.Value());
+    if (!pipeline) {
+        return Out::Failure(pipeline.Error());
+    }
+
+    out.pipeline = pipeline.Value();
+    return Out::Success(out);
+}
+
+Result<void> RecordMipGeneration(graphics::CommandContext& commands,
+                                 const MipGenerationPipeline& pipeline,
+                                 const GenerateMipsConstants& constants,
+                                 graphics::TextureHandle source,
+                                 graphics::TextureHandle target) noexcept {
+    const bool compute = pipeline.path == MipGenerationPath::Compute;
+    commands.SetPipeline(pipeline.pipeline);
+    commands.SetTexture(compute ? graphics::ShaderStage::Compute : graphics::ShaderStage::Pixel,
+                        pipeline.sourceSlot, source);
+    if (compute) {
+        commands.SetWritableTexture(0, target);
+    } else if (pipeline.cube) {
+        // texel 중심 방향을 점으로 읽어 그 texel 하나를 고른다.
+        graphics::SamplerDesc point;
+        point.filter = graphics::Filter::Point;
+        point.addressU = graphics::AddressMode::Clamp;
+        point.addressV = graphics::AddressMode::Clamp;
+        point.addressW = graphics::AddressMode::Clamp;
+        if (auto bound =
+                commands.SetSampler(graphics::ShaderStage::Pixel, pipeline.samplerSlot, &point);
+            !bound) {
+            return bound;
+        }
+    }
+
+    if (auto bound = commands.SetDrawConstants(graphics::DrawConstantBytes(constants)); !bound) {
+        return bound;
+    }
+
+    if (!compute) {
+        DrawFullscreenTriangle(commands);
+        return Result<void>::Success();
+    }
+
+    const ComputeGroupCount groups =
+        pipeline.volume ? GroupCountFor(constants.destination.x, constants.destination.y,
+                                        constants.destination.z, ComputeGroupSide3D,
+                                        ComputeGroupSide3D, ComputeGroupSide3D)
+                        : GroupCountFor(constants.destination.x, constants.destination.y,
+                                        pipeline.layers, ComputeGroupSide2D, ComputeGroupSide2D, 1);
+    if (!groups.IsEmpty()) {
+        commands.Dispatch(groups.x, groups.y, groups.z);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> GenerateMips(graphics::Device& device, ShaderSet& set, PipelineCache& cache,
                           graphics::TextureHandle texture, const graphics::TextureDesc& desc,
-                          MipGenerationPath path) noexcept {
+                          MipGenerationFilter filter, MipGenerationPath path) noexcept {
     if (desc.mipLevels < 2) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!CanGenerateMips(device, desc, path)) {
-        return Result<void>::Failure(ErrorCode::Unsupported);
+    auto pipeline = PrepareMipGeneration(device, set, cache, desc, filter, path);
+    if (!pipeline) {
+        return Result<void>::Failure(pipeline.Error());
     }
 
-    return path == MipGenerationPath::Compute ? GenerateCompute(device, set, cache, texture, desc)
-                                              : GenerateRaster(device, set, cache, texture, desc);
+    return path == MipGenerationPath::Compute
+               ? GenerateCompute(device, pipeline.Value(), texture, desc)
+               : GenerateRaster(device, pipeline.Value(), texture, desc);
 }
 
 Result<void> GenerateMips(graphics::Device& device, ShaderSet& set, PipelineCache& cache,
-                          graphics::TextureHandle texture,
-                          const graphics::TextureDesc& desc) noexcept {
+                          graphics::TextureHandle texture, const graphics::TextureDesc& desc,
+                          MipGenerationFilter filter) noexcept {
     auto path = SelectMipGenerationPath(device, desc);
     if (!path) {
         return Result<void>::Failure(path.Error());
     }
 
-    return GenerateMips(device, set, cache, texture, desc, path.Value());
+    return GenerateMips(device, set, cache, texture, desc, filter, path.Value());
 }
 
 } // namespace rocks::render

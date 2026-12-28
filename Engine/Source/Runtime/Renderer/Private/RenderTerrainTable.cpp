@@ -6,6 +6,7 @@
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/TerrainSharedGeometry.h>
+#include <Renderer/VirtualTexturePrimitives.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
 namespace rocks::render {
@@ -28,6 +29,8 @@ GpuSceneExternalEntry TerrainGpuEntry(const TerrainRenderDesc& desc) noexcept {
     entry.localToWorld = desc.localToWorld;
     entry.actorWorldPosition = desc.actorWorldPosition;
     entry.localBounds = desc.localBounds;
+    // 지형은 정적이고 라이트맵이 없어(Ignis IG10 전) CSM 밖의 정적 그림자를 받을 다른 길이 없다.
+    entry.singleSampleStationaryShadow = true;
     entry.editorFlags = desc.editorFlags;
     return entry;
 }
@@ -77,6 +80,14 @@ const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noex
         local.sphereRadius < 0.0 || world.boxExtent.x < 0.0 || world.boxExtent.y < 0.0 ||
         world.boxExtent.z < 0.0 || world.sphereRadius < 0.0) {
         return "terrain bounds have a negative size";
+    }
+
+    if (static_cast<uint32>(desc.customDepthStencilMask) >= RenderStencilMaskCount) {
+        return "terrain custom depth stencil mask is out of range";
+    }
+
+    if (desc.holeChannel > 3) {
+        return "terrain hole channel is not one of the four weightmap channels";
     }
 
     const uint32 subsection = desc.subsectionSizeQuads;
@@ -131,6 +142,23 @@ const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noex
         if (index >= desc.materials.Size()) {
             return "terrain LOD material index is outside the material list";
         }
+    }
+
+    if (const char* reason = VirtualTexturePrimitives::Violation(desc.virtualTexture)) {
+        return reason;
+    }
+
+    if (desc.virtualTextureNumLods > TerrainMaxVirtualTextureLods ||
+        static_cast<uint8>(desc.virtualTextureHeight) >
+            static_cast<uint8>(RenderTerrainVirtualTextureHeight::PixelTriangle)) {
+        return "a terrain virtual texture setting is out of range";
+    }
+
+    const RenderTerrainVirtualTextureEdit& edit = desc.virtualTextureEdit;
+    const int32 lastVertex = static_cast<int32>(desc.componentSizeQuads);
+    if (!edit.IsEmpty() &&
+        (edit.min.x < 0 || edit.min.y < 0 || edit.max.x > lastVertex || edit.max.y > lastVertex)) {
+        return "the edited terrain vertices are outside the component";
     }
 
     return nullptr;
@@ -225,6 +253,11 @@ Result<void> RenderTerrainTable::CopyDesc(Row& row, const TerrainRenderDesc& des
         return reserved;
     }
 
+    const Span<const RenderVirtualTextureId> virtualTextures = desc.virtualTexture.textures;
+    if (auto reserved = row.virtualTextures.TryEnsureCapacity(virtualTextures.Size()); !reserved) {
+        return reserved;
+    }
+
     // 머티리얼 목록 번호마다 고르기 칸 하나다. 목록이 바뀔 때만 처음부터 고른다(45.2.9 — heightmap
     // 갱신 같은 값 교체가 로그를 다시 내지 않는다). add는 칸을 비우고 들어오므로 늘 처음부터다.
     const usize choiceCount = desc.materials.Size();
@@ -253,11 +286,17 @@ Result<void> RenderTerrainTable::CopyDesc(Row& row, const TerrainRenderDesc& des
     (void)row.lodToMaterial.TryAppend(desc.lodToMaterial);
     (void)row.mipToMipMaxDeltas.TryAppend(desc.mipToMipMaxDeltas);
     (void)row.heightBlocks.TryAppend(desc.heightBlocks);
+    row.virtualTextures.Clear();
+    (void)row.virtualTextures.TryAppend(virtualTextures);
     row.desc = desc;
     row.desc.materials = row.materials.View();
     row.desc.lodToMaterial = row.lodToMaterial.View();
     row.desc.mipToMipMaxDeltas = row.mipToMipMaxDeltas.View();
     row.desc.heightBlocks = row.heightBlocks.View();
+    row.desc.virtualTexture.textures = row.virtualTextures.View();
+    row.desc.weightmaps = {};
+    row.sentFlags = (desc.visibleInMainPass ? RenderInstanceVisible : 0u) |
+                    (desc.castShadow ? RenderInstanceCastShadow : 0u);
     row.negativeDeterminant = row.desc.localToWorld.Determinant() < 0.0;
     return Result<void>::Success();
 }
@@ -283,6 +322,7 @@ void RenderTerrainTable::SyncGpuRow(Row& row, GpuScene& gpuScene) noexcept {
 
 void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTable& materials,
                                GpuScene& gpuScene) noexcept {
+    bool changed = false;
     for (const RenderTerrainId id : changes.terrainRemoves) {
         if (!IsLive(id)) {
             Violation("remove", id, "terrain id is not live");
@@ -300,6 +340,7 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         row.alive = false;
         --liveCount_;
         lodGroupsDirty_ = true;
+        changed = true;
     }
 
     for (const RenderTerrainAdd& add : changes.terrainAdds) {
@@ -347,6 +388,7 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         AddUsers(row.desc, materials);
         ++liveCount_;
         lodGroupsDirty_ = true;
+        changed = true;
         SyncGpuRow(row, gpuScene);
     }
 
@@ -371,6 +413,9 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         Row& row = rows_[update.id.slot.index];
         const bool regrouped = row.desc.lodGroupKey != update.desc.lodGroupKey ||
                                !(row.desc.gridCoord == update.desc.gridCoord);
+        const uint32 sentFlags = row.sentFlags;
+        const bool wasVisible = row.desc.visibleInMainPass;
+        const bool castShadow = row.desc.castShadow;
         TerrainRenderDesc released;
         Array<RenderMaterialId> oldMaterials(*allocator_);
         Result<void> copied = oldMaterials.TryAppend(row.materials.View());
@@ -387,7 +432,15 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         }
 
         lodGroupsDirty_ = lodGroupsDirty_ || regrouped;
-        row.revision = ++revisionCounter_;
+        changed = true;
+        if (!update.onlyVirtualTextureEdit) {
+            row.revision = ++revisionCounter_;
+        } else if (row.sentFlags == sentFlags) {
+            // SetMainPass가 정한 값을 잃으면 다시 정할 때 revision이 오른다.
+            row.desc.visibleInMainPass = wasVisible;
+            row.desc.castShadow = castShadow;
+        }
+
         AddUsers(row.desc, materials);
         released.materials = oldMaterials.View();
         RemoveUsers(released, materials);
@@ -445,9 +498,23 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
 
     reportedWaitingCount_ = stuck;
 
+    // 격자를 만들지 못했으면 다음 적용이 다시 만들고, 그때 칸이 바뀐다.
+    changeCount_ += changed || lodGroupsDirty_ ? 1u : 0u;
     if (lodGroupsDirty_) {
         RebuildLodGroups();
     }
+}
+
+bool RenderTerrainTable::SetMainPass(uint32 row, bool visible, bool castShadow) noexcept {
+    Row& entry = rows_[row];
+    if (entry.desc.visibleInMainPass == visible && entry.desc.castShadow == castShadow) {
+        return false;
+    }
+
+    entry.desc.visibleInMainPass = visible;
+    entry.desc.castShadow = castShadow;
+    entry.revision = ++revisionCounter_;
+    return true;
 }
 
 void RenderTerrainTable::ApplyEditorDisplay(const RenderTerrainEditorDisplayUpdate& update,
@@ -692,6 +759,7 @@ RenderTerrainTable::ChooseMaterial(uint32 row, uint32 lod,
         previous = state;
     }
 
+    pick.reason = state.reason;
     if (state.choice == SectionMaterialChoice::Wait) {
         pick.outcome = TerrainMaterialOutcome::Wait;
         return pick;

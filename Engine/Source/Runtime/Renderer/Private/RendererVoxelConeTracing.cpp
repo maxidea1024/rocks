@@ -849,7 +849,7 @@ Result<void> RendererGpu::AddVoxelViewPasses(
         VoxelRowPose pose;
         (void)MakeVoxelRowPose(scene, row, materialTable, pose);
         if (const RenderMesh* mesh = meshes.Find(pose.mesh); mesh != nullptr) {
-            pose.local = mesh->bounds;
+            FillVoxelRowMesh(scene, row, *mesh, pose);
         }
 
         if (auto tracked = state.rows.Track(row, &pose, state.clipmap); !tracked) {

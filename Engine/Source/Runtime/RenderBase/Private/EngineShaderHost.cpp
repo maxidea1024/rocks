@@ -4,6 +4,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <RenderBase/CookedShaderFormat.h>
+#include <RenderBase/PipelineCache.h>
 #include <ModuleLoader/HostServices.h>
 #include <ShaderCore/ShaderVirtualPath.h>
 #include <stdio.h>
@@ -214,10 +215,13 @@ StringView EngineShaderFormat(graphics::Backend backend) noexcept {
 }
 
 EngineRenderResources::EngineRenderResources(Allocator& allocator) noexcept
-    : allocator_(allocator), slot_(allocator), projectSlot_(allocator) {
+    : allocator_(allocator), slot_(allocator), projectSlot_(allocator),
+      utilityFailures_(allocator) {
 }
 
 EngineRenderResources::~EngineRenderResources() noexcept {
+    // 파이프라인이 셰이더 집합을 빌리므로 먼저 놓는다(보통은 Retire가 이미 비웠다).
+    utilityPipelines_.Reset();
     projectSlot_.Abandon();
     slot_.Abandon();
 }
@@ -470,6 +474,12 @@ bool EngineRenderResources::ApplyShaderUpdates(PipelineCache* cache) noexcept {
     const uint64 rejections = slot_.Rejections();
     const bool swapped = slot_.ApplyPending(cache);
     if (swapped) {
+        // 도우미 파이프라인이 옛 집합의 lease를 쥐고 있다.
+        if (utilityPipelines_) {
+            utilityPipelines_->Clear();
+        }
+
+        utilityFailures_.Clear();
         revision_ = pendingRevision_;
         if (auto adopted = builtins_.AdoptShaders(*slot_.Current()); !adopted) {
             Log::Error(LogEngineShaderHost,
@@ -539,6 +549,54 @@ bool EngineRenderResources::ApplyShaderUpdates(PipelineCache* cache) noexcept {
     return swapped;
 }
 
+Result<PipelineCache*> EngineRenderResources::UtilityPipelines() noexcept {
+    if (!ready_) {
+        return Result<PipelineCache*>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!utilityPipelines_) {
+        auto made = UniquePtr<PipelineCache>::TryMake(allocator_, allocator_, *device_);
+        if (!made) {
+            return Result<PipelineCache*>::Failure(made.Error());
+        }
+
+        utilityPipelines_ = Move(made.Value());
+    }
+
+    return Result<PipelineCache*>::Success(utilityPipelines_.Get());
+}
+
+bool EngineRenderResources::NoteUtilityResult(EngineUtilityWork work, RenderHandle target,
+                                              ErrorCode error) noexcept {
+    for (usize index = 0; index < utilityFailures_.Size(); ++index) {
+        UtilityFailure& known = utilityFailures_[index];
+        if (known.work != work || !(known.target == target)) {
+            continue;
+        }
+
+        if (error == ErrorCode::None) {
+            (void)utilityFailures_.TryRemoveAt(index);
+            return false;
+        }
+
+        const bool changed = known.error != error;
+        known.error = error;
+        return changed;
+    }
+
+    if (error == ErrorCode::None) {
+        return false;
+    }
+
+    if (utilityFailures_.Size() >= UtilityFailureLimit) {
+        (void)utilityFailures_.TryRemoveAt(0);
+    }
+
+    // 적지 못하면 다음에 한 번 더 알릴 뿐이다.
+    (void)utilityFailures_.TryPushBack(UtilityFailure{work, target, error});
+    return true;
+}
+
 void EngineRenderResources::PublishProjectBundles() noexcept {
     if (host_ == nullptr) {
         return;
@@ -576,6 +634,12 @@ void EngineRenderResources::Retire(graphics::Device& device) noexcept {
         return;
     }
 
+    if (utilityPipelines_) {
+        utilityPipelines_->Clear();
+        utilityPipelines_.Reset();
+    }
+
+    utilityFailures_.Clear();
     builtins_.Retire(device);
     // Project 집합도 같은 규칙이다(lease가 남으면 다음 Open·파괴자에 맡긴다).
     (void)projectSlot_.Shutdown(nullptr);

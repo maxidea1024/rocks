@@ -31,6 +31,8 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     names.bufferViews[RadiaTranslucencyProbeCellsSlot] = "forwardLight_radiaWorldProbeCells";
     names.bufferViews[InstanceGroupsSlot] = "sceneResources_instanceGroups";
     names.bufferViews[InstanceCustomDataSlot] = "sceneResources_instanceCustomData";
+    names.writableTextures[VirtualTextureFeedbackSlot] = VirtualTextureFeedbackBoardName;
+    names.bufferViews[LightmapTexelMarksSlot] = "lightmapTexelMarks";
     return names;
 }
 
@@ -41,6 +43,8 @@ graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept {
     names.bufferViews[PolyteBinStateSlot] = "polyteBinStateRead";
     names.bufferViews[PolyteTileListSlot] = "polyteTileListRead";
     names.bufferViews[PolyteSectionsSlot] = PolyteSectionsName;
+    names.bufferViews[PolyteTessellationReadSlot] = PolyteTessellationReadName;
+    names.bufferViews[PolyteDisplacementSlot] = PolyteDisplacementName;
     // 다층 저장의 base pass는 이 자리를 자기 이미지로 바꾼다.
     names.writableTextures[0] = PolyteVisibilityName;
     return names;
@@ -68,7 +72,14 @@ bool IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) n
 
 bool IsStaticLightingResource(const shader::ShaderBindingResource& resource) noexcept {
     const StringView name = resource.name;
-    return name == StaticLightingCoefficientsName || name == StaticLightingCoefficientsSamplerName;
+    for (uint32 index = 0; index < StaticLightingTextureCount; ++index) {
+        if (name == StaticLightingTextureNames[index] ||
+            name == StaticLightingSamplerNames[index]) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool IsPolyteMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept {
@@ -129,12 +140,18 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
         }
     }
 
-    if (material.lightmapSamplerSlot != NoMaterialBindingSlot) {
-        const graphics::SamplerDesc lightmap = LightmapSamplerDesc();
-        if (!commands.SetSampler(graphics::ShaderStage::Pixel, material.lightmapSamplerSlot,
-                                 &lightmap)) {
+    for (const uint32 slot : material.staticLightingSlots.samplers) {
+        const graphics::SamplerDesc sampler = StaticLightingSamplerDesc();
+        if (slot != NoMaterialBindingSlot &&
+            !commands.SetSampler(graphics::ShaderStage::Pixel, slot, &sampler)) {
             return false;
         }
+    }
+
+    if (material.feedbackConstantsSlot != NoMaterialBindingSlot) {
+        commands.SetWritableTexture(VirtualTextureFeedbackSlot, pass.View(material.feedbackBoard));
+        commands.SetConstantBuffer(graphics::ShaderStage::Pixel, material.feedbackConstantsSlot,
+                                   pass.Constants(material.feedbackConstants));
     }
 
     for (uint32 index = 0; index < material.textureCount; ++index) {
@@ -143,8 +160,8 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
     }
 
     const graphics::SamplerDesc tile = SparseVolumeTileSamplerDesc();
-    for (uint32 index = 0; index < material.sparseVolumeCount; ++index) {
-        const MaterialSparseVolumeBinding& binding = material.sparseVolumes[index];
+    for (uint32 index = 0; index < material.pagedTextureCount; ++index) {
+        const MaterialPagedTextureBinding& binding = material.pagedTextures[index];
         if (binding.tileASamplerSlot != NoMaterialBindingSlot &&
             !commands.SetSampler(binding.stage, binding.tileASamplerSlot, &tile)) {
             return false;
@@ -181,6 +198,23 @@ void FindMaterialSparseVolumeSlots(const shader::ShaderBindingLayout& layout, ui
         layout, material::MaterialTextureName(slot, material::SparseVolumeUniformsSuffix, name)));
 }
 
+void FindMaterialVirtualTextureSlots(const shader::ShaderBindingLayout& layout, uint32 slot,
+                                     uint32* out) noexcept {
+    static_assert(sizeof(material::VirtualTextureLayerSuffixes) /
+                          sizeof(material::VirtualTextureLayerSuffixes[0]) ==
+                      VirtualTextureMaxLayers,
+                  "the material source names every layer of a pool");
+    char name[material::MaterialTextureNameBytes];
+    for (uint32 layer = 0; layer < VirtualTextureMaxLayers; ++layer) {
+        out[layer] = SlotOrNone(graphics::FindTextureSlot(
+            layout, material::MaterialTextureName(
+                        slot, material::VirtualTextureLayerSuffixes[layer], name)));
+    }
+
+    out[MaterialVirtualTextureConstantsSlot] = SlotOrNone(graphics::FindConstantBufferSlot(
+        layout, material::MaterialTextureName(slot, material::VirtualTextureUniformsSuffix, name)));
+}
+
 graphics::SamplerDesc SparseVolumeTileSamplerDesc() noexcept {
     graphics::SamplerDesc desc;
     desc.filter = graphics::Filter::Bilinear;
@@ -190,7 +224,7 @@ graphics::SamplerDesc SparseVolumeTileSamplerDesc() noexcept {
     return desc;
 }
 
-graphics::SamplerDesc LightmapSamplerDesc() noexcept {
+graphics::SamplerDesc StaticLightingSamplerDesc() noexcept {
     graphics::SamplerDesc desc;
     desc.filter = graphics::Filter::Trilinear;
     desc.addressU = graphics::AddressMode::Clamp;

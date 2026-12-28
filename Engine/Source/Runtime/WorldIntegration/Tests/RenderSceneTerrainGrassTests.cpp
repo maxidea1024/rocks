@@ -117,7 +117,7 @@ struct GrassRig {
             return false;
         }
 
-        rig.connection->DeliverTerrainGrassMaps(notices.View());
+        rig.connection->DeliverResults(notices.View());
         return true;
     }
 

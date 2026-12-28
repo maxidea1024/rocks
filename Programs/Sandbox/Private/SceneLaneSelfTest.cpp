@@ -76,6 +76,10 @@ public:
         resources_.Retire(context.Device());
     }
 
+    rocks::render::EngineRenderResources* EngineResources() noexcept override {
+        return &resources_;
+    }
+
     rocks::render::SceneLaneRenderer& Scenes() noexcept {
         return scenes_;
     }

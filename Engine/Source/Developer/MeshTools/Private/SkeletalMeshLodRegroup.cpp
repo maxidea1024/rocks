@@ -166,10 +166,17 @@ void SkeletalMeshLodRegroup::RemoveLods(uint32 lod, usize count) noexcept {
     (void)stored_.TryRemoveAt(lod, count);
 }
 
-Result<void> SkeletalMeshLodRegroup::CopyMaterialMap(SkeletalMesh& mesh,
-                                                     uint32 lod) const noexcept {
+Result<void> SkeletalMeshLodRegroup::CopySectionValues(SkeletalMesh& mesh,
+                                                       uint32 lod) const noexcept {
     using namespace skeletal_mesh_lod_regroup;
     const uint32 from = lod - 1;
+    Array<int32>& priorities = mesh.sourceLods[lod].sectionsToPrioritize;
+    priorities.Clear();
+    if (auto copied = priorities.TryAppend(mesh.sourceLods[from].sectionsToPrioritize.View());
+        !copied) {
+        return copied;
+    }
+
     const SkeletalLodBuildChoice before = ChooseSkeletalLodBuild(mesh, from);
     const SkeletalLodBuildChoice after = ChooseSkeletalLodBuild(mesh, lod);
     Span<const StringView> beforeNames;
@@ -189,6 +196,7 @@ Result<void> SkeletalMeshLodRegroup::CopyMaterialMap(SkeletalMesh& mesh,
         return paired;
     }
 
+    mesh_sections::RenumberSections(priorities, previousOf.View());
     return RemapMaterials(mesh, from, lod, after.reduceFrom, previousOf.View());
 }
 
@@ -271,6 +279,7 @@ Result<void> SkeletalMeshLodRegroup::WriteLod(SkeletalMesh& mesh, uint32 lod, bo
         return mapped;
     }
 
+    mesh_sections::RenumberSections(mesh.sourceLods[lod].sectionsToPrioritize, previousOf.View());
     Array<SkeletalMeshClothBinding> bindings(allocator);
     if (auto detached = cloth_section_move::DetachCloth(mesh, lod, bindings); !detached) {
         return detached;

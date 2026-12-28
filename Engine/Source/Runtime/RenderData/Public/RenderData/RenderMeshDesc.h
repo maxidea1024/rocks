@@ -126,6 +126,10 @@ struct RenderMeshDesc {
     uint32 morphTargetCount = 0;
     RenderMorphBufferDesc morphOffsets;
     RenderMorphBufferDesc morphEntries;
+    // 메시를 더한 뒤에도 정점 버퍼의 내용이 바뀐다(Docs/Design/DynamicMesh 4.4절). 이 메시의
+    // 인스턴스는 RenderInstanceBoundsUpdate를 받는다. 정적 메시만 되고, 미리 구운
+    // 모양(clusters, distanceField, cards, polyte)을 함께 가질 수 없다.
+    bool hasDynamicVertices = false;
     // 천 섹션이다(Renderer 38.5e절 RS12e — skinned 메시만, section 번호 엄격 증가, dataIndex
     // 중복 없음). 그 section은 SkinnedMeshCloth 정점 입력으로 그린다(morph는 적용하지 않는다 — UE).
     Span<const RenderMeshClothSection> clothSections;
@@ -135,8 +139,9 @@ struct RenderMeshDesc {
     // Radia 카드다(Renderer 37.5f절 RD3b — 거리장이 있는 메시만, 없으면 null). 가리키는 값은 추가를
     // 적용할 때 복사한다.
     const RenderMeshCardsDesc* cards = nullptr;
-    // Polyte다(Docs/Design/Polyte 4.1절 — 정적 메시만, 없으면 null). 있으면 위의 stream과 section은
-    // Polyte를 쓰지 않는 경로가 그리는 대체 메시다. 가리키는 값은 추가를 적용할 때 복사한다.
+    // Polyte다(Docs/Design/Polyte 4.1절, 없으면 null). 있으면 위의 stream과 section은 Polyte를 쓰지
+    // 않는 경로가 그리는 대체 메시다. 스킨 메시는 morph와 천 섹션이 없을 때만 가진다(8.1절).
+    // 가리키는 값은 추가를 적용할 때 복사한다.
     const RenderMeshPolyteDesc* polyte = nullptr;
 };
 

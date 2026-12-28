@@ -22,11 +22,11 @@ namespace rocks::editor {
 // FPlacementModeModule의 분류 항목). 분류마다 UE 항목 순서의 Rocks 타입 이름 표를 갖고, 열 때 타입
 // 등록부에서 찾는다. 고를 수 없는 이름(등록되지 않음·Actor 파생이 아님·Abstract·Deprecated·
 // NotPlaceable)은 빼고 남긴 이름 집합(자기 것 또는 받은 것) 수명 동안 이름마다 한 번 Info를 남긴다.
-// Volumes는 `Volume` 파생, All은 Actor 파생 가운데 고를 수 있고 HiddenInPicker가 아닌 것이다(표시
-// 이름 순). Shapes는 기본 도형 다섯(StaticMeshActor + `/Engine/BasicShapes/<이름>` — 36.3절 24
-// STD230, 에셋은 놓을 때 찾는다)이고, Recent의 `/`로 시작하는 이름은 그 도형 경로, `asset:`으로
-// 시작하는 이름은 끌어 놓은 에셋이다(36.3절 25). 메뉴(PA3)와 Place Actors 패널(PA5)이 같은 목록을
-// 쓴다.
+// Volumes는 `Volume` 파생과 VirtualTextureVolume(36.3절 26), All은 Actor 파생 가운데 고를 수 있고
+// HiddenInPicker가 아닌 것이다(표시 이름 순). Shapes는 기본 도형 다섯(StaticMeshActor +
+// `/Engine/BasicShapes/<이름>` — 36.3절 24 STD230, 에셋은 놓을 때 찾는다)이고, Recent의 `/`로
+// 시작하는 이름은 그 도형 경로, `asset:`으로 시작하는 이름은 끌어 놓은 에셋이다(36.3절 25).
+// 메뉴(PA3)와 Place Actors 패널(PA5)이 같은 목록을 쓴다.
 //
 // 사용 예(메뉴 하위 묶음):
 //   PlacementCatalog catalog(allocator, types);
@@ -71,7 +71,8 @@ private:
     // name(`asset:<id>`)의 에셋 항목을 out 끝에 더한다(36.3절 25 — 지워졌거나 놓을 수 없는 에셋은
     // Info 한 번 뒤 빠짐).
     Result<void> AppendAsset(StringView name, Array<PlacementItem>& out) noexcept;
-    // base 파생 가운데 고를 수 있고 HiddenInPicker가 아닌 타입을 표시 이름 순으로 더한다.
+    // base 파생 가운데 고를 수 있고 HiddenInPicker가 아닌 타입을 더하고, out 전체를 표시 이름
+    // 순으로 줄 세운다.
     Result<void> AppendDerived(TypeId base, Array<PlacementItem>& out) noexcept;
     Result<void> Append(const TypeLease& lease, Array<PlacementItem>& out) noexcept;
     // name을 처음 빼는지다(처음이면 기록한다 — 할당 실패면 참으로 본다).

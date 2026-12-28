@@ -165,12 +165,12 @@ struct SimpleSpriteDeclared {
 };
 
 // sprite run 텍스처를 푼다(39.5c절 RS13c). Ready면 import하고 declared에 없으면 pass 읽기로 선언해
-// 참이다. 아직 Ready가 아니면 거짓(이번 프레임 그리지 않음)이고, 실패한 텍스처는 Warning 한 번 뒤
-// 거짓이다. 오류: import·할당 실패.
+// 참이다. 아직 Ready가 아니면 거짓(이번 프레임 그리지 않음)이고, 실패한 텍스처와 이 pass가 그리는
+// 대상(output) 자신은 Warning 한 번 뒤 거짓이다. 오류: import·할당 실패.
 Result<bool> ResolveSimpleSpriteTexture(RenderGraph& graph,
                                         const SimpleElementTextureSource& source,
-                                        RenderTextureRef texture, GraphPassAccesses& accesses,
-                                        SimpleSpriteDeclared& declared,
+                                        RenderTextureRef texture, GraphTexture output,
+                                        GraphPassAccesses& accesses, SimpleSpriteDeclared& declared,
                                         GraphTexture& out) noexcept {
     const RenderHandle handle{texture.slot};
     auto state = source.handles->State(handle);
@@ -195,6 +195,19 @@ Result<bool> ResolveSimpleSpriteTexture(RenderGraph& graph,
         ImportTextureOnce(*source.device, *source.handles, graph, *source.imported, handle);
     if (!imported) {
         return Result<bool>::Failure(imported.Error());
+    }
+
+    if (imported.Value() == output) {
+        for (const RenderTextureRef& reported : *source.failedReported) {
+            if (reported == texture) {
+                return Result<bool>::Success(false);
+            }
+        }
+
+        (void)source.failedReported->TryPushBack(texture);
+        Log::Warning(LogRenderer, "A simple element sprite texture is the render target that its "
+                                  "view is drawn to; its sprites are not drawn there");
+        return Result<bool>::Success(false);
     }
 
     bool seen = false;
@@ -534,8 +547,9 @@ Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, Shad
 
         for (const SimpleSpriteRun& run : batch.spriteRuns) {
             GraphTexture texture{};
-            auto resolved = ResolveSimpleSpriteTexture(graph, inputs.textures, run.texture,
-                                                       accesses, declared, texture);
+            auto resolved =
+                ResolveSimpleSpriteTexture(graph, inputs.textures, run.texture, inputs.sceneColor,
+                                           accesses, declared, texture);
             if (!resolved) {
                 return Result<void>::Failure(resolved.Error());
             }
@@ -855,8 +869,9 @@ AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
         // sprite run마다 그리기 하나다(텍스처가 Ready가 아니면 그리지 않는다 — 39.5c절 RS13c).
         for (const SimpleSpriteRun& run : batch.spriteRuns) {
             GraphTexture texture{};
-            auto resolved = ResolveSimpleSpriteTexture(graph, inputs.textures, run.texture,
-                                                       accesses, declared, texture);
+            auto resolved =
+                ResolveSimpleSpriteTexture(graph, inputs.textures, run.texture,
+                                           inputs.outputTexture, accesses, declared, texture);
             if (!resolved) {
                 return ResultType::Failure(resolved.Error());
             }

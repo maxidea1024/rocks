@@ -462,6 +462,7 @@ void TransactionHistory::MarkPackages(Span<const ObjectHandle> objects) noexcept
         }
 
         TrackerSetDirty(package, true);
+        MarkRecordsDirty(package);
         bool listed = false;
         for (const AssetId& existing : unrecordedPackages_) {
             listed = listed || existing == package;
@@ -520,6 +521,24 @@ void TransactionHistory::NotePackage(Transaction* transaction, ObjectHandle obje
     }
 
     TrackerSetDirty(package, true);
+    if (transaction == nullptr) {
+        MarkRecordsDirty(package);
+    }
+}
+
+void TransactionHistory::MarkRecordsDirty(AssetId package) noexcept {
+    const Array<UniquePtr<Transaction>>* lists[] = {&transactions_, &removedOld_, &removedRedo_};
+    for (const Array<UniquePtr<Transaction>>* list : lists) {
+        for (const UniquePtr<Transaction>& transaction : *list) {
+            if (!transaction) {
+                continue;
+            }
+
+            for (TransactionPackage& record : transaction->packages_) {
+                record.wasDirty = record.wasDirty || record.package == package;
+            }
+        }
+    }
 }
 
 bool TransactionHistory::HasPackage(const Transaction& transaction, AssetId package) noexcept {

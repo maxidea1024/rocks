@@ -86,7 +86,8 @@ struct PrefabGraphPeers {
 // Import 정책이 hook에 묻지 않으므로 omitted.handles 대상 weak import는 PrefabGraphImportNone이다
 // (16.38.1절 E7 — 그래프 하나일 때 null로 쓰는 것과 같은 결과). softUses가 있으면 들어올 때 비우고
 // 그래프마다 나온 Soft 쓰임을 MergeWorldBodySoftUses로 합친다(실패하면 빈다). classUses(본문 값이
-// 고른 클래스)도 같다(TypeId 순·중복 없음).
+// 고른 클래스)도 같다(TypeId 순·중복 없음). profileId(쿠킹 — 대상 프로파일 id)를 주면 플랫폼별 값을
+// 그 프로파일의 값으로 쓴다(WorldBodyEncodeOptions::profileId).
 //
 // 사용 예(펼치기 — 노드 순서를 그래프 순으로 놓은 뒤):
 //   Array<PrefabArchetypeGraph> graphs(allocator);
@@ -100,12 +101,14 @@ struct PrefabGraphPeers {
 // 할당 실패.
 //
 // 시험이 직접 부르므로 내보낸다(공개 헤더에는 없다).
-ROCKS_PREFAB_API Result<void> EncodePrefabGraphs(
-    Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
-    const ObjectAccessContext& access, ClassDefaultsConfiguration configuration,
-    Span<const ObjectHandle> nodes, Span<const PrefabNodeInfo> nodeInfo,
-    Span<const Guid> nodeEntities, Span<const uint32> graphStarts, Array<PrefabArchetypeGraph>& out,
-    AssetDiagnostic* failure, const PrefabOmittedNodes* omitted = nullptr,
-    Array<WorldBodySoftUse>* softUses = nullptr, Array<TypeId>* classUses = nullptr) noexcept;
+ROCKS_PREFAB_API Result<void>
+EncodePrefabGraphs(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+                   const ObjectAccessContext& access, ClassDefaultsConfiguration configuration,
+                   Span<const ObjectHandle> nodes, Span<const PrefabNodeInfo> nodeInfo,
+                   Span<const Guid> nodeEntities, Span<const uint32> graphStarts,
+                   Array<PrefabArchetypeGraph>& out, AssetDiagnostic* failure,
+                   const PrefabOmittedNodes* omitted = nullptr,
+                   Array<WorldBodySoftUse>* softUses = nullptr, Array<TypeId>* classUses = nullptr,
+                   StringView profileId = {}) noexcept;
 
 } // namespace rocks

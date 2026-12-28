@@ -73,6 +73,10 @@ struct DeviceLimits {
     // color attachment(MRT) 수다(D3D 8, Vulkan maxColorAttachments, OpenGL ES GL_MAX_DRAW_BUFFERS와
     // GL_MAX_COLOR_ATTACHMENTS의 작은 값).
     uint32 colorAttachments = 0;
+    // pass 하나의 색 대상과 픽셀 단계의 storage buffer·image를 합한 한도다(Vulkan
+    // maxFragmentCombinedOutputResources, OpenGL ES GL_MAX_COMBINED_SHADER_OUTPUT_RESOURCES). 둘 다
+    // 넷까지만 보장한다. D3D와 Metal은 나눠 갖지 않으므로 NotApplicableLimit다.
+    uint32 pixelOutputs = 0;
     // 한 그리기가 고를 수 있는 viewport 수다(D3D 16, Vulkan은 multiViewport를 켰으면 maxViewports·
     // 아니면 1, OpenGL ES 1). SV_ViewportArrayIndex 출력은 이 안의 번호만 쓴다.
     uint32 viewports = 0;
@@ -185,6 +189,11 @@ struct DeviceFeatures {
     bool multiDrawIndirect = false;
     // cube array 텍스처(Vulkan imageCubeArray, D3D·OpenGL ES 3.2 늘 참).
     bool textureCubeArray = false;
+    // 텍스처 사이 사각형 복사(CommandContext::CopyTextureRegion)가 정수 texel 하나를 같은 byte의
+    // 압축 블록 하나로 옮길 수 있다(IsBlockReinterpretCopy — GPU에서 압축한 결과를 블록 형식
+    // 텍스처에 넣는 길). D3D11·D3D12·Vulkan·OpenGL ES 3.2는 API가 바로 받고 Metal은 버퍼를 거친다.
+    // 거짓이면 그 복사는 Unsupported다.
+    bool textureRegionCopyReinterpret = false;
     // 텍스처 view swizzle(TextureDesc·TextureViewDesc::swizzle, AssetSystem A0-G)이다. D3D12
     // Shader4ComponentMapping, Vulkan VkComponentMapping, OpenGL ES TEXTURE_SWIZZLE_R/G/B/A는 늘
     // 참이고 D3D11은 view swizzle이 없어 거짓이다(항등이 아닌 swizzle은 Unsupported).

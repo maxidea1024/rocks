@@ -9,21 +9,27 @@
 #include <Object/AssetId.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderData/RenderMaterialDesc.h>
+#include <World/Textures/RenderTargetRef.h>
 
 // 런타임 머티리얼(RuntimeMaterialStore)이 갖는 값이다(Docs/Design/Terrain 14.4.1절 TNR1c1).
 namespace rocks {
 
-// 런타임 머티리얼 텍스처 값이다: 텍스처 에셋, 렌더 lane에 직접 만든 텍스처(삽입 텍스처 — 지형
-// weightmap 등), 또는 없음(둘 다 null — 렌더러의 기본 텍스처).
+// 런타임 머티리얼 텍스처 값이다: 텍스처 에셋, 실행 중에 만든 render target, 렌더 lane에 직접 만든
+// 텍스처(삽입 텍스처 — 지형 weightmap 등) 가운데 하나, 또는 없음(모두 null — 렌더러의 기본 텍스처).
 struct RuntimeMaterialTexture {
     AssetId asset;
+    RuntimeRenderTargetId renderTarget;
     render::RenderHandle lane;
-    // 삽입 텍스처의 크기다(에셋은 캐시가 알므로 비워 둔다). 머티리얼의 텍스처 크기 노드가 읽는다.
+    // 삽입 텍스처의 크기다(나머지 둘은 캐시가 알므로 비워 둔다). 머티리얼의 텍스처 크기 노드가
+    // 읽는다.
     render::RenderTextureExtent laneExtent;
 
     RuntimeMaterialTexture() noexcept = default;
 
     explicit RuntimeMaterialTexture(AssetId value) noexcept : asset(value) {
+    }
+
+    explicit RuntimeMaterialTexture(RuntimeRenderTargetId value) noexcept : renderTarget(value) {
     }
 
     RuntimeMaterialTexture(render::RenderHandle value,
@@ -32,7 +38,12 @@ struct RuntimeMaterialTexture {
     }
 
     bool IsNull() const noexcept {
-        return asset.IsNull() && lane.IsNull();
+        return asset.IsNull() && renderTarget.IsNull() && lane.IsNull();
+    }
+
+    // 텍스처 캐시가 아는 텍스처다(삽입 텍스처와 없음이면 null).
+    RenderTargetRef Cached() const noexcept {
+        return renderTarget.IsNull() ? RenderTargetRef(asset) : RenderTargetRef(renderTarget);
     }
 
     bool operator==(const RuntimeMaterialTexture&) const noexcept = default;
@@ -63,6 +74,7 @@ struct RuntimeMaterialValue {
     bool byKey = false;
     material::MaterialParameterType type = material::MaterialParameterType::Scalar;
     double numbers[material::MaterialParameterComponents] = {0.0, 0.0, 0.0, 0.0};
+    // 가상 텍스처 값(RuntimeVirtualTexture)이면 asset만 쓴다.
     RuntimeMaterialTexture texture;
     // 이 머티리얼 안에서 겹치지 않는 번호다(종류가 바뀌면 새 번호 — 같은 문제를 한 번만 알릴 때
     // 쓴다).

@@ -1,0 +1,167 @@
+// 경로가 지나는 볼륨 구름의 머티리얼 CS 셋이다(머티리얼 셰이더 타입 — Docs/Design/RayScene 13.9절, UE
+// PathTracingBuildCloudAccelerationMap.usf와 PathTracingVolumetricCloudMaterialShader.usf).
+//
+//   PathTracingCloudMapCompute     구름 맵의 칸마다 가장 큰 소멸과 구름이 있는 높이를 잰다. 누적을 시작할 때 한 번이다.
+//   PathTracingCloudWalkCompute    추적하는 CS 뒤에서, 구름을 보는 경로가 히트까지의 볼륨을 모두 걷는다.
+//   PathTracingCloudShadowCompute  비추는 CS 뒤에서, 구름에 가릴 수 있는 빛의 기록에 구름을 지난 비율을 곱해 더한다.
+//
+// 머티리얼 CS의 root 상수는 MeshDraw라서, 경로 추적의 상수는 PathTracingCloud 상수 블록으로 받아 PathTracingRoot에 옮긴다.
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 1
+
+#define MATERIAL_SUPPLY_VIEW 1
+#define MATERIAL_SUPPLY_VERTEX 1
+#define MATERIAL_SUPPLY_VOLUME 1
+
+// 루프 안에서 머티리얼을 여러 번 부르므로 기울기가 없다. 텍스처는 mip 0으로 읽는다(Fog/VolumetricCloudTrace.rsf와 같다).
+#define MATERIAL_FORCE_TEXTURE_MIP 1
+#define ddx(value) ((value) * 0.0)
+#define ddy(value) ((value) * 0.0)
+#define ddx_fine(value) ((value) * 0.0)
+#define ddy_fine(value) ((value) * 0.0)
+#define ddx_coarse(value) ((value) * 0.0)
+#define ddy_coarse(value) ((value) * 0.0)
+#define fwidth(value) ((value) * 0.0)
+
+#include "/Engine/Private/Material/MaterialContext.rsh"
+#include "/Engine/Private/BasePass/MaterialPassSupply.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingCloudConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VolumetricCloudConstants.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/Fog/VolumetricCloudMaterialSupply.rsh"
+
+// 광선마다의 히트, 자리, 경로, 빛이다. 뒤의 하나는 맵을 만드는 CS만 쓴다.
+RWByteAddressBuffer rayHitsOutput;
+RWByteAddressBuffer rayHitPlacesOutput;
+RWByteAddressBuffer rayPathsOutput;
+RWByteAddressBuffer pathTracingLightsOutput;
+RWByteAddressBuffer pathTracingCloudMapOutput;
+
+// 경로 추적의 root 상수 가운데 볼륨을 걷는 데 읽는 것이다(PathTracing/PathTracingCommon.rsh).
+struct PathTracingCloudRoot {
+    uint4 pathTracingControl;
+    uint4 pathTracingState;
+    float4 pathTracingScale;
+    uint4 pathTracingSky;
+    float4 pathTracingAdaptive;
+};
+
+static PathTracingCloudRoot PathTracingRoot;
+
+#if defined(MATERIAL_VOLUMETRIC_ADVANCED) && MATERIAL_VOLUMETRIC_ADVANCED
+#define PATH_TRACING_CLOUDS (1 + MATERIAL_VOLUMETRIC_ADVANCED_MULTISCATTERING_OCTAVE_COUNT)
+#else
+#define PATH_TRACING_CLOUDS 1
+#endif
+#define PATH_TRACING_GRID_MEDIUM 1
+#include "/Engine/Private/PathTracing/PathTracingCloudRay.rsh"
+#include "/Engine/Private/PathTracing/PathTracingCrossing.rsh"
+#include "/Engine/Private/PathTracing/PathTracingWalkEntry.rsh"
+
+void BeginPathTracingRoot() {
+    PathTracingRoot.pathTracingControl = pathTracingCloudControl;
+    PathTracingRoot.pathTracingState = pathTracingCloudState;
+    PathTracingRoot.pathTracingScale = pathTracingCloudScale;
+    PathTracingRoot.pathTracingSky = pathTracingCloudSky;
+    PathTracingRoot.pathTracingAdaptive = pathTracingCloudAdaptive;
+    PathCloudOctaves = pathTracingCloudMapping.y;
+}
+
+// 머티리얼의 계수는 1/m이다(UE CloudsGetDensity). 경로 추적은 1/cm로 센다.
+PathCloudMedium PathCloudMediumAt(float3 position) {
+    PathCloudMedium cloud = (PathCloudMedium)0;
+    const float density = VolumetricCloudUpdate(position, 0.0, 0.0);
+    [branch]
+    if (density > 0.0 && VolumetricCloudPassNormAltitude > 0.0 && VolumetricCloudPassNormAltitude < 1.0) {
+        const SurfaceAttributes surface = EvaluateMaterialSurface(VolumetricCloudInputs);
+        cloud.extinction = clamp(surface.subsurfaceColor, 0.0, VolumetricCloudMaxCoefficient) *
+                           VolumetricCloudCentimetersToMeters;
+        cloud.scattering = saturate(surface.baseColor) * cloud.extinction;
+        cloud.emission = clamp(surface.emissive, 0.0, VolumetricCloudMaxCoefficient) *
+                         VolumetricCloudCentimetersToMeters;
+        cloud.phaseShape = VolumetricCloudPhaseShape();
+        cloud.factors = VolumetricCloudMultiScatteringFactors();
+    }
+
+    return cloud;
+}
+
+[numthreads(64, 1, 1)]
+void PathTracingCloudMapCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint number = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    const PathClouds clouds = LoadPathClouds(pathTracingVolumes);
+    if (number < uint(clouds.cells * clouds.cells)) {
+        VolumetricCloudBeginInputs(float4(0.0, 0.0, 0.0, 1.0), float3(0.0, 0.0, 0.0), clouds.up);
+        const PathCloudCell cell = MeasurePathCloudCell(clouds, number, pathTracingCloudMapping.x);
+        pathTracingCloudMapOutput.Store3(number * PathCloudMapBytes,
+                                         asuint(float3(cell.densest, cell.lowest, cell.highest)));
+    }
+}
+
+void AddPathLight(uint slot, float3 light) {
+    const uint address = slot * PathTracingLightBytes;
+    pathTracingLightsOutput.Store3(address, asuint(asfloat(pathTracingLightsOutput.Load3(address)) + light));
+}
+
+float4 PathCloudPixel(uint slot) {
+    return float4(float2(PathTracingPixelOf(slot)) + 0.5 + viewRectMin, 0.0, 1.0);
+}
+
+void WalkPathThroughClouds(uint slot, RayPath path) {
+    RayHitRecord record = LoadRayHitRecord(rayHitsOutput, slot);
+    RayHitPlace place = LoadRayHitPlace(rayHitPlacesOutput, slot);
+    VolumetricCloudBeginInputs(PathCloudPixel(slot), path.start, path.direction);
+    CrossPathVolumes(slot, path, true, record, place);
+    if (record.medium || record.ground) {
+        StoreRayHitRecord(rayHitsOutput, slot, record);
+        StoreRayHitPlace(rayHitPlacesOutput, slot, place);
+        if (path.straight) {
+            // 추적하는 CS가 적은 불투명한 면은 볼륨에 가렸다.
+            pathTracingLightsOutput.Store(slot * PathTracingLightBytes + 12u, 0u);
+        }
+    } else if (!record.found && path.straight) {
+        AddPathLight(slot, path.weight * PathSunDiscs(path));
+    }
+}
+
+[numthreads(64, 1, 1)]
+void PathTracingCloudWalkCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    BeginPathTracingRoot();
+    if (slot < PathTracingRoot.pathTracingState.y) {
+        const RayPath path = LoadRayPath(rayPathsOutput, slot);
+        if (path.alive && !IsWalkingRayPath(path) &&
+            PathSeesClouds(LoadPathMedium(rayPathsOutput, PathMediumAddress(slot)), path.roughness)) {
+            WalkPathThroughClouds(slot, path);
+        }
+    }
+}
+
+[numthreads(64, 1, 1)]
+void PathTracingCloudShadowCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    BeginPathTracingRoot();
+    if (slot < PathTracingRoot.pathTracingState.y) {
+        const PathClouds clouds = LoadPathClouds(pathTracingVolumes);
+        const PathAtmosphere air = LoadPathAtmosphere(pathTracingVolumes);
+        const uint mostSteps = PathTracingRoot.pathTracingSky.w + PathCloudSteps(clouds);
+        float3 light = float3(0.0, 0.0, 0.0);
+        [loop]
+        for (uint number = 0u; number < PathCloudRays; ++number) {
+            const PathCloudLight ray = LoadPathCloudRay(pathTracingLightsOutput, slot, number);
+            if (any(ray.light > 0.0)) {
+                const float3 start = LoadRayHitPlace(rayHitPlacesOutput, slot).position;
+                VolumetricCloudBeginInputs(PathCloudPixel(slot), start, ray.direction);
+                uint4 seed = PathVolumeSeed(slot, PathVolumeCloudShadow);
+                seed.w = number * PathCloudWalkSeed;
+                const float3 passed = PathCloudPassed(clouds, MakePathCloudRay(clouds, air, start, ray.direction),
+                                                      ray.reach, ray.factor, mostSteps, seed);
+                light += ray.limited ? LimitPathLight(ray.light * passed) : ray.light * passed;
+            }
+        }
+
+        if (any(light > 0.0)) {
+            AddPathLight(slot, light);
+        }
+    }
+}

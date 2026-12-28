@@ -1,0 +1,81 @@
+// Render target draw test (make_target_draw.py): User Interface: AlphaHoldout blend.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh",
+    "traits.domain": "UserInterface",
+    "traits.blendMode": "AlphaHoldout"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "169f7a58-3767-59f9-9403-99b6ab259b79",
+    "graphs": [
+      {
+        "id": "169f7a58-3767-59f9-9403-99b6ab259b79",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "c6704888-5c9e-5d54-b30d-6d63d2c7a4ee",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "dc5ad33c-36f3-57e5-8074-f2416226c187",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.6,
+                  "g": 0.3,
+                  "b": 0.1,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "7b9d41c1-cf71-5d21-b9ae-98428b0e010e",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.25
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "dc5ad33c-36f3-57e5-8074-f2416226c187",
+              "Result"
+            ],
+            "to": [
+              "c6704888-5c9e-5d54-b30d-6d63d2c7a4ee",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "7b9d41c1-cf71-5d21-b9ae-98428b0e010e",
+              "Result"
+            ],
+            "to": [
+              "c6704888-5c9e-5d54-b30d-6d63d2c7a4ee",
+              "Opacity"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

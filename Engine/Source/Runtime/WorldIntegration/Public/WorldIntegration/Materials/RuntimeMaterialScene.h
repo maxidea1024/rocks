@@ -43,6 +43,11 @@ public:
     Result<void> SetInsertedTexture(RuntimeMaterialId id, Name parameter, SlotHandle texture,
                                     RuntimeMaterialMissing missing) noexcept override;
 
+    Result<void> SetRenderTarget(RuntimeMaterialId id, Name parameter, RuntimeRenderTargetId target,
+                                 RuntimeMaterialMissing missing) noexcept override;
+    Result<void> SetVirtualTexture(RuntimeMaterialId id, Name parameter, AssetId texture,
+                                   RuntimeMaterialMissing missing) noexcept override;
+
     Result<void> ClearValue(RuntimeMaterialId id, Name parameter) noexcept override;
     Result<void> ClearValues(RuntimeMaterialId id) noexcept override;
     Result<void> CopyValues(RuntimeMaterialId from, RuntimeMaterialId to) noexcept override;
@@ -50,6 +55,9 @@ public:
     Result<float> GetScalar(RuntimeMaterialId id, Name parameter) const noexcept override;
     Result<LinearColor> GetVector(RuntimeMaterialId id, Name parameter) const noexcept override;
     Result<AssetId> GetTexture(RuntimeMaterialId id, Name parameter) const noexcept override;
+    Result<RuntimeRenderTargetId> GetRenderTarget(RuntimeMaterialId id,
+                                                  Name parameter) const noexcept override;
+    Result<AssetId> GetVirtualTexture(RuntimeMaterialId id, Name parameter) const noexcept override;
 
     RuntimeMaterialParameterState
     FindParameter(const SceneMaterialRef& material, Name parameter,

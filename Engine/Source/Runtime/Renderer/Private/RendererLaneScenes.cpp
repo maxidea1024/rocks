@@ -18,7 +18,7 @@ RendererLaneScenes::RendererLaneScenes(Allocator& allocator, const RendererDesc&
                                        const RendererGpuDesc& gpuDesc) noexcept
     : allocator_(allocator), temporalUpscalers_(gpuDesc.temporalUpscalers),
       pathTracingDenoisers_(gpuDesc.pathTracingDenoisers), renderer_(allocator, desc),
-      gpu_(allocator, renderer_, gpuDesc) {
+      gpu_(allocator, renderer_, gpuDesc), unsettledViews_(allocator), viewsToRedraw_(allocator) {
 }
 
 Result<void> RendererLaneScenes::Open(graphics::Device& device, RenderHandleTable& handles,
@@ -122,6 +122,7 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
 
     // 아래 루프는 packet마다 ApplyFrame을 부른다(소스 수명은 ApplyFrame이 맡는다 — 48.9절 1).
     packetsApplied_ = true;
+    frameNumber_ = frameNumber;
     // 공급자 묶음 상태가 바뀌었으면 다시 판정한다(MaterialSystem 11.6절 MDS-3 세부).
     gpu_.RefreshBundleProvision();
     for (const RenderSceneId scene : removedScenes) {
@@ -145,8 +146,11 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         renderer_.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
         // 입자 자료 버퍼도 같다(53.13절).
         renderer_.SetMaxParticleDataElements(device.Caps().limits.texelBufferElements);
+        // 라이트맵 texel 상태 버퍼도 같다(42.5g절).
+        renderer_.SetMaxLightmapTexelElements(device.Caps().limits.texelBufferElements);
         // 방식 능력은 이 장치의 것이다(36.4a절 — 낮춤 판단이 적용 안에서 쓴다).
         renderer_.SetIndirectLightingCaps(gpu_.IndirectLightingCapsFor(device));
+        renderer_.SetStaticShadowCaps(gpu_.StaticShadowCapsFor(device));
         // 거리장 능력과 atlas 크기 상한도 이 장치의 것이다(37.5b절 RDD16).
         renderer_.SetDistanceFieldCaps(gpu_.DistanceFieldCapsFor(device));
         // Polyte 능력과 page 버퍼 상한도 이 장치의 것이다(Docs/Design/Polyte 1.3절).
@@ -154,8 +158,11 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         polyteCaps.deferredShaders = gpu_.HasDeferredShaders();
         renderer_.SetPolyteCaps(polyteCaps);
         renderer_.SetRaySceneCaps(gpu_.RaySceneCapsFor(device));
+        renderer_.SetVirtualTextureSupport(gpu_.SupportsVirtualTextures(device));
         // Wireframe 보기 모드 능력도 이 장치의 것이다(42.5c절 RN6c).
         renderer_.SetWireframeFill(device.Caps().features.wireframeFill);
+        renderer_.SetLightmapDensityShaders(gpu_.HasLightmapDensityShaders());
+        renderer_.SetStationaryLightOverlapShaders(gpu_.HasStationaryLightOverlapShaders());
         // 노출 readback 회수는 BuildViews(ApplyFrame) 앞이다(51.4.1절 — UE 지연 2프레임).
         gpu_.CollectSceneReadbacks(device, packet.scene);
         if (auto applied = renderer_.ApplyFrame(packet, frameNumber); !applied) {
@@ -171,6 +178,7 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         }
 
         if (error != ErrorCode::None) {
+            gpu_.FailVirtualTextures(packet.scene);
             Log::Error(LogRenderer, "Render scene {Scene} frame {Frame} failed at {Stage}: {Error}",
                        static_cast<uint64>(packet.scene.index), frameNumber, stage,
                        ErrorCodeName(error));
@@ -189,12 +197,36 @@ void RendererLaneScenes::FinishFrame(RenderLane& lane, bool executed,
     if (!packetsApplied_) {
         for (const RendererFramePacket& packet : packets) {
             ReleaseUnappliedStreamSources(packet);
+            RejectUnappliedVolumeLightmaps(packet);
         }
     }
 
+    const bool isDrawn = packetsApplied_ && executed;
     packetsApplied_ = false;
+    gpu_.FinishVolumeLightmaps(executed, retired);
+    gpu_.CompleteVirtualTextures(executed);
+    viewsToRedraw_.Clear();
+    if (isDrawn) {
+        CollectViewsToRedraw(packets);
+    }
+
     gpu_.PostEditorPickReadbacks(lane, executed, packets, retired);
     gpu_.PostTerrainGrassReadbacks(lane, executed, packets, retired);
+    gpu_.PostTargetDrawResults(lane, executed, packets);
+}
+
+void RendererLaneScenes::CollectViewsToRedraw(Span<const RendererFramePacket> packets) noexcept {
+    for (const RendererFramePacket& packet : packets) {
+        const RuntimeVirtualTextureProgress progress =
+            gpu_.VirtualTextures().Progress(packet.scene);
+        const bool hasChanges = HasSceneChanges(packet.changes);
+        for (const ViewDesc& view : packet.views) {
+            // 적지 못한 view는 흐린 채로 남을 뿐이다.
+            if (unsettledViews_.Note(view, hasChanges, progress, frameNumber_)) {
+                (void)viewsToRedraw_.TryPushBack(view.id);
+            }
+        }
+    }
 }
 
 void RendererLaneScenes::RegisterPluginUpscalers(graphics::Device& device) noexcept {
@@ -256,6 +288,9 @@ void RendererLaneScenes::RegisterPathTracingDenoiser(graphics::Device& device) n
 
 void RendererLaneScenes::Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept {
     gpu_.Close(device, retired);
+    // 다시 열면 가상 텍스처도 처음부터 채운다. 닫기 전에 센 바퀴를 잇지 않는다.
+    unsettledViews_.Clear();
+    viewsToRedraw_.Clear();
     open_ = false;
 }
 

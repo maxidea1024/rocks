@@ -7,7 +7,8 @@
 // 텍스처 검사(Docs/Design/Ignis 14.9.4절)가 같은 표를 쓴다.
 namespace rocks {
 
-// type(텍스처 에셋의 타입)의 IR 종류를 out에 쓴다(UE 텍스처 클래스 — 2D 파생인 atlas도 Texture2D).
+// type(텍스처 에셋의 타입)의 IR 종류를 out에 쓴다(UE 텍스처 클래스 — 2D 파생인 atlas도 Texture2D,
+// render target은 차원이 같은 종류).
 // 머티리얼 slot에 넣을 수 없는 타입이면 거짓이고 out은 그대로다.
 //
 // 사용 예:

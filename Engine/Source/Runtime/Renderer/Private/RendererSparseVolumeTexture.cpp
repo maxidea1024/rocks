@@ -327,7 +327,7 @@ Result<void> RendererGpu::AppendMaterialSparseVolumeBindings(
     RenderGraph& graph, GraphPassAccesses& accesses, graphics::ResourceAccess access,
     const MaterialGpu& material, const MaterialPassShaders& shaders, uint32 frame,
     MaterialTextureBinding* textures, uint32& textureCount,
-    MaterialSparseVolumeBinding* sparseVolumes, uint32& sparseVolumeCount,
+    MaterialPagedTextureBinding* pagedTextures, uint32& pagedTextureCount,
     Array<GraphTexture>* declared) noexcept {
     const uint32 firstTexture = textureCount;
     // 접근은 그래프 텍스처마다 한 번 선언한다(page table·tile이 slot 사이·없음 binding에서 겹친다).
@@ -370,8 +370,8 @@ Result<void> RendererGpu::AppendMaterialSparseVolumeBindings(
             return fallback;
         }
 
-        const GraphTexture resources[MaterialTextureBindingsPerSlot] = {
-            binding.pageTable, binding.tileA, binding.tileB};
+        const GraphTexture resources[MaterialSparseVolumeTextures] = {binding.pageTable,
+                                                                      binding.tileA, binding.tileB};
         for (const GraphTexture& texture : resources) {
             if (auto declaredOnce = declare(texture); !declaredOnce) {
                 return declaredOnce;
@@ -387,11 +387,11 @@ Result<void> RendererGpu::AppendMaterialSparseVolumeBindings(
             }
 
             const graphics::ShaderStage bindStage = MaterialBindStage(shaders.compute, stage);
-            const uint32 textureSlots[MaterialTextureBindingsPerSlot] = {
+            const uint32 textureSlots[MaterialSparseVolumeTextures] = {
                 shaders.textureSlots[place],
                 shaders.sparseVolumeSlots[first + MaterialSparseVolumeTileASlot],
                 shaders.sparseVolumeSlots[first + MaterialSparseVolumeTileBSlot]};
-            for (uint32 index = 0; index < MaterialTextureBindingsPerSlot; ++index) {
+            for (uint32 index = 0; index < MaterialSparseVolumeTextures; ++index) {
                 if (textureSlots[index] != NoMaterialBindingSlot) {
                     textures[textureCount++] =
                         MaterialTextureBinding{bindStage, textureSlots[index], resources[index]};
@@ -407,7 +407,7 @@ Result<void> RendererGpu::AppendMaterialSparseVolumeBindings(
             if (tileASamplerSlot != NoMaterialBindingSlot ||
                 tileBSamplerSlot != NoMaterialBindingSlot ||
                 uniformsSlot != NoMaterialBindingSlot) {
-                sparseVolumes[sparseVolumeCount++] = MaterialSparseVolumeBinding{
+                pagedTextures[pagedTextureCount++] = MaterialPagedTextureBinding{
                     bindStage, tileASamplerSlot, tileBSamplerSlot, uniformsSlot, uniforms};
             }
         }

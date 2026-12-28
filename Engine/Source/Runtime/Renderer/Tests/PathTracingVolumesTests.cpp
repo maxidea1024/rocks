@@ -3,10 +3,12 @@
 #include <Platform/PlatformMath.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/SceneChangeList.h>
+#include <Renderer/HeterogeneousVolumeVoxelGrid.h>
 #include <Renderer/PathTracing.h>
 #include <Renderer/PathTracingVolumes.h>
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/SkyAtmosphere.h>
+#include <Renderer/VolumetricCloud.h>
 #include <Shared/RaySceneLayout.h>
 #include <TestSupport/Test.h>
 
@@ -39,6 +41,7 @@ struct VolumeLights {
         sun.color = Vec3d(10.0, 8.0, 6.0);
         sun.atmosphereSunLightIndex = 0;
         sun.sourceRadius = 0.6f;
+        sun.castCloudShadows = castCloudShadows;
         const render::RenderLightAdd adds[] = {
             {render::RenderLightId{SlotHandle{0, generation}}, sun}};
         const render::RenderLightId removes[] = {
@@ -67,6 +70,7 @@ struct VolumeLights {
     render::RenderHeightFogDesc fog;
     render::RenderSkyAtmosphereDesc air;
     uint32 generation = 1;
+    bool castCloudShadows = false;
 };
 
 bool Near(double value, double expected, double tolerance) noexcept {
@@ -194,6 +198,105 @@ TEST(PathTracingVolumes_ShowsTheAtmosphereLights) {
     const double solidAngle = 2.0 * math::Pi<double> * 0.2;
     CHECK(Near(rows[1].x, 10.0 / solidAngle, 1.0e-5) && Near(rows[1].z, 6.0 / solidAngle, 1.0e-5));
     CHECK(rows[2].w == 2.0f && rows[3].x == 0.0f);
+}
+
+// 격자의 자리는 카메라에서 잰다. 빈 격자는 없는 것과 같다.
+TEST(PathTracingVolumes_DescribesTheVoxelGrid) {
+    SystemAllocator allocator;
+    render::HeterogeneousVolumeVoxelGrid grid(allocator);
+    PathTracingVolumes volumes;
+    volumes.heterogeneous = true;
+    render::SetPathTracingVoxelGrid(grid, Vec3d::Zero(), volumes);
+    CHECK(!volumes.heterogeneous);
+
+    grid.boundsMin = Vec3d(1.0e7 + 100.0, -50.0, 0.0);
+    grid.boundsMax = Vec3d(1.0e7 + 400.0, 50.0, 60.0);
+    grid.topResolution = IntVec3(6, 2, 3);
+    grid.options.indirection = true;
+    render::SetPathTracingVoxelGrid(grid, Vec3d(1.0e7, 0.0, 10.0), volumes);
+    CHECK(volumes.heterogeneous);
+    const shader::ShaderFloat4* const rows = &volumes.rows[render::PathVolumeGridRow];
+    CHECK(rows[0].x == 100.0f && rows[0].y == -50.0f && rows[0].z == -10.0f && rows[0].w == 1.0f);
+    CHECK(rows[1].x == 300.0f && rows[1].y == 100.0f && rows[1].z == 60.0f);
+    CHECK(rows[2].x == 6.0f && rows[2].y == 2.0f && rows[2].z == 3.0f);
+    grid.options.indirection = false;
+    render::SetPathTracingVoxelGrid(grid, Vec3d::Zero(), volumes);
+    CHECK(volumes.heterogeneous && rows[0].w == 0.0f);
+}
+
+// 구름 맵은 카메라를 가운데에 두고 위쪽에 맞춘다. 층의 반지름은 카메라까지의 거리와의 제곱 차로
+// 배정밀도에서 뺀 값이다(13.9절).
+TEST(PathTracingVolumes_DescribesTheClouds) {
+    VolumeLights lights;
+    lights.air.present = true;
+    lights.castCloudShadows = true;
+    REQUIRE(lights.Apply());
+    render::RenderVolumetricCloudDesc cloud;
+    cloud.present = true;
+    const render::VolumetricCloudLayer layer =
+        render::VolumetricCloudLayerOf(cloud, lights.table.SkyAtmosphere());
+    PathTracingSettings settings;
+    settings.referenceAtmosphere = true;
+    settings.cloudMapResolution = 64;
+    settings.cloudRoughnessCutoff = 0.25f;
+    const int32 directional[2] = {3, 1};
+    const Vec3d camera(3.0e8, -2.0e8, 5.0e7);
+    PathTracingVolumes volumes = render::MakePathTracingVolumes(lights.table, camera, settings);
+    render::SetPathTracingClouds(lights.table, layer, camera, directional, settings, volumes);
+    REQUIRE(volumes.clouds);
+    const shader::ShaderFloat4* const rows = &volumes.rows[render::PathVolumeCloudRow];
+    const Vec3d axisX(rows[0].x, rows[0].y, rows[0].z);
+    const Vec3d axisY(rows[1].x, rows[1].y, rows[1].z);
+    const Vec3d up(rows[2].x, rows[2].y, rows[2].z);
+    CHECK(Near(axisX.Length(), 1.0, 1.0e-6) && math::Abs(Dot(axisX, axisY)) < 1.0e-6);
+    CHECK((Cross(axisX, axisY) - up).Length() < 1.0e-6);
+    const Vec3d fromCenter = camera * 1.0e-5 - layer.centerKm;
+    CHECK((up - fromCenter * (1.0 / fromCenter.Length())).Length() < 1.0e-6);
+    // 층에 들어선 자리에서 재는 방식은 시작 거리 350km가 맵의 반 변이고, 걷는 길이는 50km다.
+    CHECK(Near(rows[0].w, 350.0, 1.0e-6) && Near(rows[2].w, 50.0, 1.0e-6));
+    CHECK(Near(rows[1].w, fromCenter.Length(), 1.0e-6));
+    const double height = fromCenter.Length();
+    CHECK(
+        Near(rows[3].x, (layer.bottomRadiusKm - height) * (layer.bottomRadiusKm + height), 1.0e-6));
+    CHECK(Near(rows[3].y, (layer.topRadiusKm - height) * (layer.topRadiusKm + height), 1.0e-6));
+    CHECK(rows[3].z == 0.25f && rows[3].w == 64.0f);
+    // 둘째 대기 광원은 없다.
+    CHECK(rows[4].x == 3.0f && rows[4].y == -1.0f);
+}
+
+// 카메라에서 재는 방식은 짧은 쪽이 맵의 크기이고, 구름을 지나는 대기가 없거나 두께나 거리가 없으면
+// 구름도 없다.
+TEST(PathTracingVolumes_LimitsTheClouds) {
+    VolumeLights lights;
+    lights.air.present = true;
+    REQUIRE(lights.Apply());
+    render::RenderVolumetricCloudDesc cloud;
+    cloud.present = true;
+    cloud.tracingMaxDistanceMode =
+        render::RenderVolumetricCloudTracingMaxDistanceMode::DistanceFromPointOfView;
+    PathTracingSettings settings;
+    const int32 directional[2] = {0, -1};
+    const auto cloudsOf = [&](bool atmosphere) noexcept {
+        PathTracingVolumes volumes;
+        volumes.atmosphere = atmosphere;
+        render::SetPathTracingClouds(
+            lights.table, render::VolumetricCloudLayerOf(cloud, lights.table.SkyAtmosphere()),
+            Vec3d(), directional, settings, volumes);
+        return volumes;
+    };
+    const PathTracingVolumes volumes = cloudsOf(true);
+    REQUIRE(volumes.clouds);
+    const shader::ShaderFloat4* const rows = &volumes.rows[render::PathVolumeCloudRow];
+    CHECK(Near(rows[0].w, 50.0, 1.0e-6) && Near(rows[2].w, 100.0, 1.0e-6));
+    // 구름 그림자를 드리우지 않는 광원이다.
+    CHECK(rows[4].x == -1.0f && rows[4].y == -1.0f);
+
+    CHECK(!cloudsOf(false).clouds);
+    cloud.tracingMaxDistanceKm = 0.0f;
+    CHECK(!cloudsOf(true).clouds);
+    cloud.tracingMaxDistanceKm = 50.0f;
+    cloud.layerHeightKm = 0.0f;
+    CHECK(!cloudsOf(true).clouds);
 }
 
 } // namespace path_tracing_volumes_tests_file

@@ -135,6 +135,16 @@ public:
     void SetSmoothInterpRollScale(bool smooth,
                                   SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
 
+    float VirtualTextureMainPassMaxDrawDistance() const noexcept {
+        return virtualTextureMainPassMaxDrawDistance_;
+    }
+
+    // 가상 텍스처에 그리는 메시를 화면에 직접 그리는 최대 거리(cm)다(UE
+    // VirtualTextureMainPassMaxDrawDistance). 그보다 멀면 가상 텍스처의 그림만 남는다. 0이면 따로
+    // 제한하지 않는다. VirtualTextures()의 가상 텍스처가 장면에 하나도 없으면 뜻이 없다. 오류:
+    // 음수·비유한.
+    Result<void> SetVirtualTextureMainPassMaxDrawDistance(float distance) noexcept;
+
     bool NeverNeedsCookedCollisionData() const noexcept {
         return neverNeedsCookedCollisionData_;
     }
@@ -213,6 +223,9 @@ private:
     Result<bool> UseCookedShapes(const SplineMeshCurve& curve) const noexcept;
     // 메시의 형상을 실행 중에 휜다(만들지 못하는 구성은 빼고 알린다). 오류: 할당 실패.
     Result<void> BendShapes(const SplineMeshCurve& curve) const noexcept;
+    // 휜 소스 삼각형의 모서리 UV를 만든다.
+    Result<void> BendSourceUvs(const SplineMeshCurve& curve,
+                               const StaticMeshLoadInfo& mesh) const noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "splineParams", Edit, Category = "Spline Mesh",
                    Apply = "OnSplineAssigned", FlattenStruct)
@@ -249,6 +262,15 @@ private:
         Help = "Ease roll, scale and offset in and out instead of blending them linearly.")
     bool smoothInterpRollScale_ = false;
     ROCKS_SETTER(AssignSmoothInterpRollScale, smoothInterpRollScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "virtualTextureMainPassMaxDrawDistance", Edit, Advanced,
+                   Category = "Virtual Texture", Units = "Centimeters", Min = 0,
+                   DisplayName = "Max Draw Distance In Main Pass",
+                   Help = "Farther than this, the mesh is only seen through the virtual textures "
+                          "it draws into. 0 means no limit.")
+    float virtualTextureMainPassMaxDrawDistance_ = 0.0f;
+    ROCKS_SETTER(AssignVirtualTextureMainPassMaxDrawDistance,
+                 virtualTextureMainPassMaxDrawDistance_)
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "neverNeedsCookedCollisionData", Edit, Advanced,
                    Category = "Collision",
                    Help = "Do not cook collision for the bent mesh. Turn on when nothing collides "
@@ -266,6 +288,7 @@ private:
     ROCKS_NATIVE() mutable Array<BodyShapeElement> bentElements_;
     ROCKS_NATIVE() mutable SharedPtr<TriangleMeshData> bentTriangles_;
     ROCKS_NATIVE() mutable SharedPtr<CookedShape> bentCookedTriangles_;
+    ROCKS_NATIVE() mutable SharedPtr<const TriangleUvData> bentTriangleUvs_;
     ROCKS_NATIVE() mutable SharedPtr<ClothEnvironmentGeometry> bentCloth_;
     // 레벨 쿠킹이 구운 충돌이다. 곡선을 바꿔도 쥐고 있다가 값이 다시 맞으면 쓴다.
     ROCKS_NATIVE() SharedPtr<SplineMeshCookedCollision> cookedCollision_;

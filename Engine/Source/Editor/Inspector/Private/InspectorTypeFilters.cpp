@@ -4,10 +4,6 @@
 
 namespace rocks::editor {
 
-namespace {
-
-// candidate가 필터 타입 filter를 만족하는지다(그 타입이나 파생, 클래스면 interface 구현도 —
-// EditorMetadata 2.6절).
 bool MatchesTypeFilter(const TypeLease& candidate, TypeId filter) noexcept {
     if (candidate.IsA(filter)) {
         return true;
@@ -15,8 +11,6 @@ bool MatchesTypeFilter(const TypeLease& candidate, TypeId filter) noexcept {
 
     return candidate.Kind() == TypeKind::Class && candidate.Implements(filter);
 }
-
-} // namespace
 
 bool PassesTypeFilters(const FieldEditorMeta* meta, const TypeLease& candidate) noexcept {
     if (meta == nullptr) {

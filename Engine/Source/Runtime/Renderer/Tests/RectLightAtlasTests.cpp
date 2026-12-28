@@ -10,12 +10,14 @@ namespace rect_light_atlas_tests_file {
 
 namespace {
 
-render::RectLightAtlasSource Source(uint32 slot, uint32 width, uint32 height) noexcept {
+render::RectLightAtlasSource Source(uint32 slot, uint32 width, uint32 height,
+                                    uint64 contentRevision = 0) noexcept {
     render::RectLightAtlasSource source;
     source.texture = render::RenderTextureRef{SlotHandle{slot, 1}};
     source.width = width;
     source.height = height;
     source.mips = 1;
+    source.contentRevision = contentRevision;
     return source;
 }
 
@@ -45,6 +47,10 @@ TEST(RectLightAtlas_SourcesShareSlots) {
     offset.scaleOffset[2] = 0.25f;
     CHECK(render::AddRectLightAtlasSource(sources, offset).Value() == 2);
     CHECK(sources.Size() == 3);
+    // 내용의 번호가 달라도 슬롯은 하나고, 새 번호가 남는다.
+    CHECK(render::AddRectLightAtlasSource(sources, Source(2, 64, 64, 7)).Value() == 1);
+    CHECK(render::AddRectLightAtlasSource(sources, Source(2, 64, 64, 5)).Value() == 1);
+    CHECK(sources.Size() == 3 && sources[1].contentRevision == 7);
 }
 
 TEST(RectLightAtlas_LayoutAndMipBias) {
@@ -76,6 +82,11 @@ TEST(RectLightAtlas_LayoutAndMipBias) {
     REQUIRE(render::BuildRectLightAtlasLayout(sources, render::RectLightAtlasMaxResolution, again));
     CHECK(render::SameRectLightAtlasLayout(layout, again));
     CHECK(!render::SameRectLightAtlasLayout(layout, biased));
+    // 배치가 같아도 내용(render target)이 바뀌면 다시 채운다.
+    const render::RectLightAtlasSource written[] = {Source(1, 128, 128), Source(2, 256, 256, 1)};
+    REQUIRE(render::BuildRectLightAtlasLayout(written, render::RectLightAtlasMaxResolution, again));
+    CHECK(again.slots[1].origin == layout.slots[1].origin);
+    CHECK(!render::SameRectLightAtlasLayout(layout, again));
     render::RectLightAtlasLayout empty(allocator);
     REQUIRE(render::BuildRectLightAtlasLayout(Span<const render::RectLightAtlasSource>(),
                                               render::RectLightAtlasMaxResolution, empty));

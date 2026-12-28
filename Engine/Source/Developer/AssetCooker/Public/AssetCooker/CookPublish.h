@@ -62,7 +62,9 @@ struct CookPublishConfig {
     Span<const CookedManifestBackend> backends{};
     // 하드 의존 예산(byte — TargetProfile hardDependencyBudgetKb × 1024, 0이면 끔)과, 예산을 보는
     // 타입을 답하는 처리기 표(빌림 — null이면 PrimaryAsset만)다. Finish가 병합까지 끝낸 항목 전부를
-    // 본다. 넘은 에셋이 있으면 오류 HardDependencyBudgetExceeded이고 게시하지 않는다.
+    // 본다. 넘은 에셋이 있으면 오류 HardDependencyBudgetExceeded이고 게시하지 않는다. 처리기 표는
+    // 항목의 콘텐츠 해시가 처리기의 답(CookProcessor::HasContentHash)과 같은지도 가린다. null이면
+    // 이 검사를 하지 않으므로, 게임이 쓸 결과를 게시할 때는 늘 준다.
     uint64 hardDependencyBudgetBytes = 0;
     const CookProcessorTable* processors = nullptr;
 };

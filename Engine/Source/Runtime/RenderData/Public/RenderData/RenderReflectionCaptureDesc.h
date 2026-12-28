@@ -49,6 +49,8 @@ struct RenderReflectionCaptureDesc {
     // 지정 cube GPU 텍스처의 mip 수(렌더 그래프 import 선언 — 쿠킹 mip 수 − 건너뛴 선택 mip 수,
     // 30.3절 RS7b5b)다. cubemap이 null이면 0이다.
     uint32 cubemapMips = 0;
+    // 지정 cube가 render target이면 그 내용의 번호다(RenderSkyLightDesc와 같다).
+    uint64 cubemapContentRevision = 0;
     double sourceCubemapAngle = 0.0;
     // 실행 중 capture 값이다(Renderer 53.9절 — UE bRuntimeCapture). 켜면 아래 셋을 capture view에
     // 쓰고 render.reflection_capture.runtime_mode 0에서 계속 다시 찍는다.

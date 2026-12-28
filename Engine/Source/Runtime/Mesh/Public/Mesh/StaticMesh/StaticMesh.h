@@ -12,10 +12,11 @@
 #include <Mesh/Common/MeshSocket.h>
 #include <Mesh/Common/VirtualGeometrySettings.h>
 #include <PhysicsAssets/SimpleCollision.h>
+#include <Mesh/StaticMesh/MeshDisplacementMap.h>
 #include <Mesh/StaticMesh/StaticMeshCookedCollision.h>
 #include <Mesh/StaticMesh/StaticMeshCards.h>
 #include <Mesh/StaticMesh/StaticMeshDistanceField.h>
-#include <Mesh/StaticMesh/StaticMeshPolyte.h>
+#include <Mesh/Common/MeshPolyte.h>
 #include <Mesh/StaticMesh/StaticMeshRenderData.h>
 #include <Mesh/StaticMesh/StaticMeshSourceLod.h>
 #include <Object/ObjectRefs.h>
@@ -56,7 +57,7 @@ public:
     explicit StaticMesh(Allocator& allocator) noexcept
         :
 #if ROCKS_WITH_EDITOR_DATA
-          sourceLods(allocator), sectionInfo(allocator),
+          sourceLods(allocator), sectionInfo(allocator), displacementMaps(allocator),
 #endif
           materialSlots(allocator), sockets(allocator), simpleCollision(allocator),
           defaultCollision(allocator), minLod(allocator), numStreamedLods(allocator),
@@ -76,12 +77,18 @@ public:
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings",
                    DisplayName = "Auto Compute LOD Distances")
     bool autoComputeLodScreenSize = true;
-    // 메시 LOD 그룹 이름이다(None = 그룹 없음, 표는 TargetProfile 메시 LOD 그룹 — 보존).
+    // 메시 LOD 그룹 이름이다(None = 그룹 없음). 표는 TargetProfile::meshLodGroups이고,
+    // 고를 때 기본값을 메시에 복사하는 것은 MeshTools SetStaticMeshLodGroup이다.
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LOD Group")
     Name lodGroup;
     // 가상 기하 설정이다(UE NaniteSettings — 보존).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte Settings", FlattenStruct)
     VirtualGeometrySettings virtualGeometry;
+    // 슬롯 번호마다 LOD 0을 나누고 미는 높이 그림이다(UE NaniteSettings.DisplacementMaps — Build
+    // 의존, Docs/Design/Polyte 9.8절). virtualGeometry가 켜져 있고 trimRelativeError가 0보다 커야
+    // 쓴다. 슬롯보다 짧아도 된다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte Settings")
+    StructRefArray<MeshDisplacementMap> displacementMaps;
     // 복잡 충돌에 쓸 다른 메시다(UE ComplexCollisionMesh — 보존, 물리 쿠킹 단계에서 Build 의존).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Collision")
     ObjectRef<StaticMesh> complexCollisionMesh;
@@ -122,6 +129,13 @@ public:
     int32 lightMapResolution = StaticMeshDefaultLightMapResolution;
     ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced, SliderMin = 0, SliderMax = 3)
     int32 lightMapCoordinateIndex = 0;
+    // 복잡 충돌의 삼각형마다 UV를 둔다(UE bSupportPhysicalMaterialMasks — PhysicsModule 14.6절).
+    // 켜야 이 메시에서 머티리얼의 물리 재질 마스크를 쓴다. 충돌 데이터가 커진다.
+    ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced,
+                   DisplayName = "Support Physical Material Masks",
+                   Help = "Stores UVs with the complex collision so that physical material masks "
+                          "work on this mesh. Increases collision memory.")
+    bool supportPhysicalMaterialMasks = false;
     // bounds 확장이다(cm — 확장 bounds는 StaticMeshExtendedBounds가 계산한다).
     ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced) Vec3d positiveBoundsExtension {};
     ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced) Vec3d negativeBoundsExtension {};
@@ -147,7 +161,7 @@ public:
     ROCKS_PROPERTY() StaticMeshCards cards;
     // 작은 삼각형 묶음의 계층이다(쿠킹 처리기가 채운다 — Docs/Design/Polyte 3장). 있으면
     // renderData의 LOD 0이 대체 메시다.
-    ROCKS_PROPERTY() StaticMeshPolyte polyte;
+    ROCKS_PROPERTY() MeshPolyte polyte;
 };
 
 // Mesh 모듈 리플렉션 타입 등록은 RegisterMeshTypes(Mesh/MeshBuildSettings.h)다.

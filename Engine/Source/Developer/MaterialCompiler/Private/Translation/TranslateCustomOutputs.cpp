@@ -7,6 +7,7 @@
 #include <MaterialCompiler/MaterialLoweringTable.h>
 #include <MaterialSchema/MaterialPrerequisite.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
+#include <MaterialSchema/MaterialVirtualTextureOutput.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <RenderData/MaterialEnums.h>
 
@@ -25,13 +26,17 @@ constexpr StringView CustomOutputNeuralInput = "NeuralInput";
 // UE ENeuralIndexType::NIT_TextureIndex의 batch 번호(−1)와 BufferIndex(0)다.
 constexpr float CustomOutputTextureBatch = -1.0f;
 constexpr int64 CustomOutputTextureIndexType = 0;
-// RVT 출력 입력
-// 순서(BaseColor·Specular·Roughness·Normal·WorldHeight·Opacity·Mask·Displacement·Mask4)의 UE
-// ERuntimeVirtualTextureAttributeType 비트다(Opacity는 비트가 없다 —
-// RuntimeVirtualTextureEnum.h:15–27).
-constexpr uint8 CustomOutputNoVirtualTextureBit = 0xFF;
-constexpr uint8 CustomOutputVirtualTextureBits[] = {0, 3, 2, 1, 6, CustomOutputNoVirtualTextureBit,
-                                                    4, 7, 5};
+// RVT 출력 노드의 입력 순서로 늘어놓은 비트다. Opacity는 비트가 없다.
+constexpr uint8 CustomOutputVirtualTextureBits[] = {
+    VirtualTextureOutputBit(MaterialVirtualTextureOutput::BaseColor),
+    VirtualTextureOutputBit(MaterialVirtualTextureOutput::Specular),
+    VirtualTextureOutputBit(MaterialVirtualTextureOutput::Roughness),
+    VirtualTextureOutputBit(MaterialVirtualTextureOutput::Normal),
+    VirtualTextureOutputBit(MaterialVirtualTextureOutput::WorldHeight),
+    0,
+    VirtualTextureOutputBit(MaterialVirtualTextureOutput::Mask),
+    VirtualTextureOutputBit(MaterialVirtualTextureOutput::Displacement),
+    VirtualTextureOutputBit(MaterialVirtualTextureOutput::Mask4)};
 
 // kind의 결과 진입점이다.
 IrEntry CustomOutputEntry(const MaterialCustomOutputKind& kind,
@@ -428,10 +433,8 @@ Result<void> Translator::TranslateStaticOutputs(LoweringContext& context,
             // MaterialExpressions.cpp: 3054–3115).
             if (connected.Value() && kind.name == CustomOutputVirtualTexture &&
                 index < sizeof(CustomOutputVirtualTextureBits) /
-                            sizeof(CustomOutputVirtualTextureBits[0]) &&
-                CustomOutputVirtualTextureBits[index] != CustomOutputNoVirtualTextureBit) {
-                out_.virtualTextureOutputMask |=
-                    static_cast<uint8>(1u << CustomOutputVirtualTextureBits[index]);
+                            sizeof(CustomOutputVirtualTextureBits[0])) {
+                out_.virtualTextureOutputMask |= CustomOutputVirtualTextureBits[index];
             }
         }
 

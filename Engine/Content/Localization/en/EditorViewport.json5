@@ -65,6 +65,18 @@
     "EditorViewport.Commands.LightingOnlyModeToolTip": {
       "source": "Renders the scene with lights only, no textures"
     },
+    "EditorViewport.Commands.LightmapDensityMode": {
+      "source": "Lightmap Density View Mode"
+    },
+    "EditorViewport.Commands.LightmapDensityModeToolTip": {
+      "source": "Renders the scene with lightmap density visualization"
+    },
+    "EditorViewport.Commands.LightmapTexelsMode": {
+      "source": "Lightmap Texel State View Mode"
+    },
+    "EditorViewport.Commands.LightmapTexelsModeToolTip": {
+      "source": "Shows which texels of the built lightmaps are valid, invalid or empty"
+    },
     "EditorViewport.Commands.LitMode": {
       "source": "Lit View Mode"
     },
@@ -137,6 +149,12 @@
     "EditorViewport.Commands.SelectModeToolTip": {
       "source": "Select objects"
     },
+    "EditorViewport.Commands.StationaryLightOverlapMode": {
+      "source": "Stationary Light Overlap View Mode"
+    },
+    "EditorViewport.Commands.StationaryLightOverlapModeToolTip": {
+      "source": "Visualizes overlap of stationary lights"
+    },
     "EditorViewport.Commands.ToggleEnvironment": {
       "source": "Toggle Environment"
     },
@@ -173,6 +191,18 @@
     "EditorViewport.Commands.ToggleRealTimeToolTip": {
       "source": "Toggles real time rendering in this viewport"
     },
+    "EditorViewport.Commands.ToggleVirtualTexturePrimitives": {
+      "source": "Virtual Texture Primitives"
+    },
+    "EditorViewport.Commands.ToggleVirtualTexturePrimitivesToolTip": {
+      "source": "Also shows the primitives that are drawn only into runtime virtual textures"
+    },
+    "EditorViewport.Commands.ToggleVolumeLightmapSamples": {
+      "source": "Volumetric Lightmap"
+    },
+    "EditorViewport.Commands.ToggleVolumeLightmapSamplesToolTip": {
+      "source": "Shows the samples of the built volumetric lightmap as spheres"
+    },
     "EditorViewport.Commands.Top": {
       "source": "Top"
     },
@@ -196,6 +226,18 @@
     },
     "EditorViewport.Commands.UseDefaultShowFlagsToolTip": {
       "source": "Resets all show flags to default"
+    },
+    "EditorViewport.Commands.VirtualTexturePagesMode": {
+      "source": "Virtual Texture Pages View Mode"
+    },
+    "EditorViewport.Commands.VirtualTexturePagesModeToolTip": {
+      "source": "Shows the pages of the runtime virtual textures and the mip level of each page"
+    },
+    "EditorViewport.Commands.VirtualTextureResidencyMode": {
+      "source": "Virtual Texture Residency View Mode"
+    },
+    "EditorViewport.Commands.VirtualTextureResidencyModeToolTip": {
+      "source": "Shows how much detail of the runtime virtual textures is still missing"
     },
     "EditorViewport.Commands.WireframeMode": {
       "source": "Wireframe View Mode"
@@ -317,6 +359,9 @@
     "EditorViewport.Toolbar.CommonShowFlagsHeading": {
       "source": "Common Show Flags"
     },
+    "EditorViewport.Toolbar.Developer": {
+      "source": "Developer"
+    },
     "EditorViewport.Toolbar.ExposureHeading": {
       "source": "Exposure"
     },
@@ -334,6 +379,12 @@
     },
     "EditorViewport.Toolbar.MovementHeading": {
       "source": "Movement"
+    },
+    "EditorViewport.Toolbar.OptimizationViewmodes": {
+      "source": "Optimization Viewmodes"
+    },
+    "EditorViewport.Toolbar.OptimizationViewmodesToolTip": {
+      "source": "Select optimization visualizer"
     },
     "EditorViewport.Toolbar.OrthographicHeading": {
       "source": "Orthographic"
@@ -374,11 +425,20 @@
     "EditorViewport.Toolbar.VisualizationHeading": {
       "source": "Visualization"
     },
+    "EditorViewport.Toolbar.Visualize": {
+      "source": "Visualize"
+    },
     "EditorViewport.ViewMode.DetailLighting": {
       "source": "Detail Lighting"
     },
     "EditorViewport.ViewMode.LightingOnly": {
       "source": "Lighting Only"
+    },
+    "EditorViewport.ViewMode.LightmapDensity": {
+      "source": "Lightmap Density"
+    },
+    "EditorViewport.ViewMode.LightmapTexels": {
+      "source": "Lightmap Texel State"
     },
     "EditorViewport.ViewMode.Lit": {
       "source": "Lit"
@@ -386,8 +446,17 @@
     "EditorViewport.ViewMode.Reflections": {
       "source": "Reflections"
     },
+    "EditorViewport.ViewMode.StationaryLightOverlap": {
+      "source": "Stationary Light Overlap"
+    },
     "EditorViewport.ViewMode.Unlit": {
       "source": "Unlit"
+    },
+    "EditorViewport.ViewMode.VirtualTexturePages": {
+      "source": "Virtual Texture Pages"
+    },
+    "EditorViewport.ViewMode.VirtualTextureResidency": {
+      "source": "Virtual Texture Residency"
     },
     "EditorViewport.ViewMode.Wireframe": {
       "source": "Wireframe"

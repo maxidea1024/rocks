@@ -452,6 +452,7 @@ TEST(MeshLodImport_SkeletalKeepsClothByName) {
         REQUIRE(BindCloth(mesh, clothContext, 1, 1, 0, 0));
         mesh.sourceLods[1].lodMaterialMap[1] = 0;
         mesh.sourceLods[1].screenSize.defaultValue = 0.3f;
+        REQUIRE(mesh.sourceLods[1].sectionsToPrioritize.TryPushBack(1));
         const StringView swapped[] = {"Skirt", "Body"};
         REQUIRE(ImportSkeletalMeshLod(mesh, context, 1, scene.Input(shared, swapped, first), lost));
         const SkeletalMeshSourceLod& lod = mesh.sourceLods[1];
@@ -460,12 +461,14 @@ TEST(MeshLodImport_SkeletalKeepsClothByName) {
               mesh.clothing[0].lodMap[1] == 0 && lod.lodMaterialMap[0] == 0 &&
               lod.lodMaterialMap[1] == SkeletalMeshNoMaterialRemap &&
               lod.screenSize.defaultValue == 0.3f && lost.IsEmpty());
+        CHECK(lod.sectionsToPrioritize.Size() == 1 && lod.sectionsToPrioritize[0] == 0);
 
         const StringView bare[] = {"Body", "Hat"};
         REQUIRE(ImportSkeletalMeshLod(mesh, context, 1, scene.Input(shared, bare, swapped), lost));
         REQUIRE(lost.Size() == 1);
         CHECK(lost[0].lod == 1 && lost[0].cloth == 0 &&
               mesh.sourceLods[1].clothBindings.IsEmpty() &&
+              mesh.sourceLods[1].sectionsToPrioritize.IsEmpty() &&
               mesh.clothing[0].lodMap[1] == ClothNoLod && mesh.clothing.Size() == 1);
     }));
 }
@@ -501,7 +504,9 @@ TEST(MeshLodImport_ReducedLodsFollowBase) {
         }
 
         REQUIRE(mesh.sourceLods[2].lodMaterialMap.TryPushBack(SkeletalMeshNoMaterialRemap) &&
-                mesh.sourceLods[2].lodMaterialMap.TryPushBack(0));
+                mesh.sourceLods[2].lodMaterialMap.TryPushBack(0) &&
+                mesh.sourceLods[2].sectionsToPrioritize.TryPushBack(0) &&
+                mesh.sourceLods[4].sectionsToPrioritize.TryPushBack(0));
         REQUIRE(scene.registry->AddElement(scene.access, scene.mesh, mesh.clothing));
         ClothingLod clothLod(scene.allocator);
         REQUIRE(mesh.clothing[0].lods.TryPushBack(Move(clothLod)));
@@ -543,6 +548,9 @@ TEST(MeshLodImport_ReducedLodsFollowBase) {
               reduced.lodMaterialMap[1] == SkeletalMeshNoMaterialRemap &&
               reduced.clothBindings[0].section == 0 && mesh.clothing[0].lodMap[2] == 0);
         CHECK(mesh.sourceLods[3].lodMaterialMap.IsEmpty());
+        const Array<int32>& kept = mesh.sourceLods[4].sectionsToPrioritize;
+        CHECK(reduced.sectionsToPrioritize.Size() == 1 && reduced.sectionsToPrioritize[0] == 1 &&
+              kept.Size() == 1 && kept[0] == 0);
     }));
 }
 

@@ -13,6 +13,7 @@
 //   8  얇은 판의 뚫고 나온 빛 − 기준값, 이끌며 걷는다
 //   9  7을 이끌지 않고 걷는다
 //   10 8을 이끌지 않고 걷는다
+//   11 4의 평균 자유 경로를 0.02배로 줄인다. 되비춤은 길이에 따르지 않으므로 답이 4와 같다
 // 기준값은 채널마다 따로 200만 번 걸은 보통의 몬테카를로로 구했다(무게를 다시 고르지 않는 다른 구현, 오차 0.0005).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
@@ -44,8 +45,8 @@ PathWalkHit TracePathWalk(float3 start, float3 direction, float reach, inout int
 RWStructuredBuffer<uint4> ProbeRecords;
 
 #define WalkLaneCount 64
-#define WalkCaseCount 9
-#define WalkThreadCount 576
+#define WalkCaseCount 10
+#define WalkThreadCount 640
 static const uint WalkSamplesPerLane = 1024u;
 static const uint WalkMaxSteps = 1024u;
 
@@ -55,7 +56,10 @@ groupshared float4 ProbeOtherSums[WalkThreadCount];
 PathWalkMedium ProbeMedium(uint number, float one) {
     const float phaseG = number == 3u ? 0.5 : (number == 6u ? 0.1 : 0.0);
     const bool plain = number == 5u || number == 8u;
-    return MakePathWalkMedium(float3(0.6, 0.35, 0.15) * one, float3(1.0, 0.5, 0.25), phaseG, plain ? 0.0 : 0.5);
+    // 경로 추적이 걷는 가장 짧은 거리(PathSubsurfaceSmallestRadius)까지 본다.
+    const float scale = number == 9u ? 0.02 : 1.0;
+    return MakePathWalkMedium(float3(0.6, 0.35, 0.15) * one, float3(1.0, 0.5, 0.25) * scale, phaseG,
+                              plain ? 0.0 : 0.5);
 }
 
 static const float3 ProbeChannels = float3(0.5, 0.3, 0.2);
@@ -88,9 +92,9 @@ void ProbeStep(uint number, PathWalkMedium medium, uint index, inout float4 sum)
 
 void ProbeWalk(PathWalkMedium medium, uint index, inout float4 front, inout float4 rear) {
     PathWalkEntry entry;
-    // 기준값처럼 면 바로 아래에서 시작한다.
     entry.position = float3(0.0, 0.0, 0.0);
     entry.normal = float3(0.0, 0.0, 1.0);
+    entry.inset = float3(0.0, 0.0, -PathWalkBias);
     entry.frontFace = true;
     const float total = float(WalkLaneCount) * float(WalkSamplesPerLane);
     const float2 random = float2((float(index) + 0.5) / total, float(reversebits(index)) * 2.3283064365e-10);
@@ -115,7 +119,7 @@ void PathTracingWalkProbe(uint3 thread : SV_GroupThreadID) {
     const uint number = thread.y;
     const uint slot = number * WalkLaneCount + thread.x;
     const PathWalkMedium medium = ProbeMedium(number, one);
-    ProbeDepth = number < 7u ? 1.0e6 : 0.5;
+    ProbeDepth = number < 7u || number == 9u ? 1.0e6 : 0.5;
     float4 sum = float4(0.0, 0.0, 0.0, 0.0);
     float4 other = float4(0.0, 0.0, 0.0, 0.0);
     [loop]
@@ -153,8 +157,8 @@ void PathTracingWalkProbe(uint3 thread : SV_GroupThreadID) {
         StoreProbe(1u, float4(mean.xyz - exp(-medium.extinction * ProbeReach), 0.0));
     } else if (number < 4u) {
         StoreProbe(number, mean - float4(1.0, medium.phaseG * ProbeDirection()));
-    } else if (number < 6u) {
-        StoreProbe(number, float4(mean.xyz - float3(0.61248, 0.35778, 0.15531), 0.0));
+    } else if (number < 6u || number == 9u) {
+        StoreProbe(number == 9u ? 11u : number, float4(mean.xyz - float3(0.61248, 0.35778, 0.15531), 0.0));
     } else if (number == 6u) {
         StoreProbe(6u, float4(mean.xyz - float3(0.61247, 0.35681, 0.15343), 0.0));
     } else {

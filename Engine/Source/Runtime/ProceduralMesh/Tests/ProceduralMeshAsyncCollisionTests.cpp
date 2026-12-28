@@ -1,6 +1,6 @@
 // 절차 메시 컴포넌트의 비동기 충돌 시험이다(Docs/Design/DynamicMesh 4.6·4.8절).
-#include "../Private/ProceduralMeshCookSubsystem.h"
-#include "../Private/ProceduralMeshCookTestHooks.h"
+#include "../Private/RuntimeCollisionCookSubsystem.h"
+#include "../Private/RuntimeCollisionCookTestHooks.h"
 #include "ProceduralMeshComponentTestSupport.h"
 
 #include <Base/Compiler.h>
@@ -70,7 +70,7 @@ private:
 
 class HooksScope {
 public:
-    explicit HooksScope(const detail::ProceduralMeshCookTestHooks& hooks) noexcept {
+    explicit HooksScope(const detail::RuntimeCollisionCookTestHooks& hooks) noexcept {
         detail::SetCookHooksForTesting(&hooks);
     }
 
@@ -114,7 +114,7 @@ enum class Gated : uint8 {
 //   REQUIRE(async.FinishCook());  // 결과가 들어갔다
 struct AsyncBench {
     explicit AsyncBench(Gated gated = Gated::No, WorldKind kind = WorldKind::Game) noexcept
-        : hooksScope(hooks), type(ProceduralMeshCookSubsystem::Type()),
+        : hooksScope(hooks), type(RuntimeCollisionCookSubsystem::Type()),
           bench(kind, Span<const WorldSubsystemType>(&type, 1), &worker.scheduler) {
         if (gated == Gated::Yes) {
             hooks.beforeCook = &CookGate::Pass;
@@ -174,7 +174,7 @@ struct AsyncBench {
     }
 
     CookGate gate;
-    detail::ProceduralMeshCookTestHooks hooks;
+    detail::RuntimeCollisionCookTestHooks hooks;
     HooksScope hooksScope;
     Worker worker;
     WorldSubsystemType type;
@@ -569,7 +569,7 @@ TEST(ProceduralMeshAsyncCollision_ManyComponentsTakeTurns) {
 }
 
 TEST(ProceduralMeshAsyncCollision_BuildsAtOnceWithoutAWorker) {
-    const WorldSubsystemType type = ProceduralMeshCookSubsystem::Type();
+    const WorldSubsystemType type = RuntimeCollisionCookSubsystem::Type();
     const auto buildsAtOnce = [](MeshBench& bench) noexcept {
         CHECK(bench.Edit([](ProceduralMeshComponent& mesh) noexcept {
             mesh.SetUseAsyncCooking(true);
@@ -726,6 +726,38 @@ TEST(ProceduralMeshAsyncCollision_UndoBuildsAtOnce) {
     CHECK(!async.IsPending());
     REQUIRE(async.FinishCook());
     CHECK(bench.HitsAt(50.0, Side, 10.0));
+}
+
+// 도는 동안 옵션을 되돌려 끄면 기다리지 않고 바로 만든다.
+TEST(ProceduralMeshAsyncCollision_UndoOfTheOptionWhileCooking) {
+    AsyncBench async(Gated::Yes);
+    MeshBench& bench = async.bench;
+    REQUIRE(async.ready);
+    async.SetAsync(false);
+    REQUIRE(bench.CreateQuad(0, Quad(0.0f, 10.0f)));
+    PropertyPathBuffer path;
+    {
+        auto lease = bench.types.Acquire(ObjectTypeIdOf<ProceduralMeshComponent>());
+        REQUIRE(lease && ParsePropertyPath(lease.Value(), "useAsyncCooking", path));
+    }
+
+    const Guid fields[] = {path.View().steps[0].fieldId};
+    DetachedValue before(bench.world->Objects().ObjectAllocator());
+    REQUIRE(CaptureUndoValue(bench.world->Objects(), bench.world->Access(), bench.component,
+                             fields[0], before));
+    async.SetAsync(true);
+    REQUIRE(bench.CreateQuad(0, Quad(0.0f, 70.0f)) && async.StartCook());
+    CHECK(bench.HitsAt(50.0, Side, 10.0));
+    DetachedValue* const boxes[] = {&before};
+    const UndoTarget targets[] = {
+        {bench.component, Span<const Guid>(fields), Span<DetachedValue* const>(boxes)}};
+    REQUIRE(
+        ApplyUndo(bench.world->Objects(), bench.world->Access(), Span<const UndoTarget>(targets)));
+    // World가 다음 갱신에서 편집 효과를 적용한다. 작업은 아직 멈춰 있다.
+    REQUIRE(bench.Step(1));
+    CHECK(!async.IsPending() && bench.HitsAt(50.0, Side, 70.0));
+    REQUIRE(async.FinishCook());
+    CHECK(!async.IsPending() && bench.HitsAt(50.0, Side, 70.0));
 }
 
 // 옵션을 켠 알림을 받은 코드가 구간을 되돌려도 그 편집의 충돌과 경계를 다시 만든다.

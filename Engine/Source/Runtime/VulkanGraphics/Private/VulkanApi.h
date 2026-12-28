@@ -133,6 +133,7 @@ namespace rocks::graphics::vulkan {
     X(vkCmdDispatchIndirect)                                                                       \
     X(vkCmdFillBuffer)                                                                             \
     X(vkCmdCopyBuffer)                                                                             \
+    X(vkCmdClearColorImage)                                                                        \
     X(vkCmdCopyBufferToImage)                                                                      \
     X(vkCmdCopyImageToBuffer)                                                                      \
     X(vkCmdCopyImage)                                                                              \

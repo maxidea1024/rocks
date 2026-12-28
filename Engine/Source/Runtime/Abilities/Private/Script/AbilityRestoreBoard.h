@@ -23,7 +23,7 @@ namespace rocks::detail {
 // 스크립트가 부른 복구의 목록이다(Docs/Design/Abilities 10.3절). World마다 하나고
 // AbilityWorldSystem이 갖는다. 에셋을 읽는 동안 기다렸다가 스크립트 단계의 재개 앞에서 복구하고
 // 끝을 알린다.
-class AbilityRestoreBoard {
+class ROCKS_ABILITIES_API AbilityRestoreBoard {
 public:
     explicit AbilityRestoreBoard(Allocator& allocator) noexcept;
 

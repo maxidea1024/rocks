@@ -16,6 +16,11 @@ struct CookSources {
     CookContext* context = nullptr;
 };
 
+// 쿠킹 대상 프로파일 id다(문맥에 프로파일이 없으면 빈 글 — 플랫폼별 값을 풀지 않는다).
+inline StringView ProfileIdOf(const CookContext& context) noexcept {
+    return context.profile != nullptr ? context.profile->id.View() : StringView();
+}
+
 // context의 쿠커 공급이다(user는 공급을 쓰는 동안 산다).
 PrefabResolveSources MakeCookSources(CookSources& user, ObjectRegistry& registry) noexcept;
 

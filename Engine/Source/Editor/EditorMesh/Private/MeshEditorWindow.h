@@ -334,6 +334,8 @@ private:
     UniquePtr<MeshSkeletonTools> skeleton_;
     // 미리보기의 메시를 받고 그 컴포넌트에 가중치를 쓴다(Release가 먼저 푼다).
     UniquePtr<MeshMorphTools> morphs_;
+    // 자가 검사가 morphs_에 자기 메시를 보이는 중인지다. 미리보기의 메시를 넘기지 않는다.
+    bool holdsMorphMesh_ = false;
     AssetDetailsContent details_{};
     // Details 상태와 그 인스턴스 배치다(세부 내용이 빌린다 — release까지 산다). 행 요소는 상태를
     // 약하게 잡는다.

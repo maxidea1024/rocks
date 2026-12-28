@@ -27,7 +27,8 @@ uint64 SceneLoadCount(const RenderSceneConnection& connection, RenderSceneCaches
     // 다시 저장한 에셋의 새 판을 준비하고 있다(49장).
     count += caches.Materials().NextCount();
     count += caches.SparseVolumeTextures().NextCount();
-    count += textures.NextCount();
+    // 실행 중에 render target의 모양을 바꾸는 것은 읽기가 아니다.
+    count += textures.RefreshingCount();
     return count;
 }
 

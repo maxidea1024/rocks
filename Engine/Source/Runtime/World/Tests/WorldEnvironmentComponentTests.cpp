@@ -342,6 +342,7 @@ TEST(Environment_DefaultsMatchUe) {
     CHECK(post.lensFlareIntensity == 1.0f && post.vignetteIntensity == 0.4f &&
           post.filmGrainIntensity == 0.0f);
     CHECK(post.ambientOcclusionIntensity == 0.5f && post.ambientOcclusionRadius == 200.0f);
+    CHECK(post.ambientOcclusionStaticFraction == 1.0f);
     CHECK(post.depthOfFieldFocalDistance == 0.0f && post.depthOfFieldFstop == 4.0f &&
           post.depthOfFieldSensorWidth == 24.576f);
     CHECK(post.motionBlurAmount == 0.5f && post.motionBlurMax == 5.0f &&
@@ -510,6 +511,7 @@ TEST(Environment_SettersRejectOutOfRange) {
             CHECK(c.Settings() == PostProcessSettings{});
         };
         rejects([](PostProcessSettings& s) noexcept { s.ambientOcclusionIntensity = 1.5f; });
+        rejects([](PostProcessSettings& s) noexcept { s.ambientOcclusionStaticFraction = -0.5f; });
         rejects([](PostProcessSettings& s) noexcept { s.bloomThreshold = -2.0f; });
         rejects([](PostProcessSettings& s) noexcept { s.autoExposureLowPercent = 101.0f; });
         rejects([](PostProcessSettings& s) noexcept { s.autoExposureSpeedUp = 0.01f; });
@@ -1167,12 +1169,12 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
         CHECK(schema.fields.Size() == entry.fields);
     }
 
-    // 설정 구조체 필드 수(후처리는 값 192 + override 플래그 192).
+    // 설정 구조체 필드 수(후처리는 값 194 + override 플래그 194).
     CHECK(GeneratedType<SkyAtmosphereSettings>::Schema().fields.Size() == 26);
     CHECK(GeneratedType<SkyAtmosphereTentDistribution>::Schema().fields.Size() == 3);
     CHECK(GeneratedType<HeightFogSettings>::Schema().fields.Size() == 32);
     CHECK(GeneratedType<HeightFogData>::Schema().fields.Size() == 3);
-    CHECK(GeneratedType<PostProcessSettings>::Schema().fields.Size() == 386);
+    CHECK(GeneratedType<PostProcessSettings>::Schema().fields.Size() == 388);
 
     World& world = *fixture.world;
     REQUIRE(world.Initialize());

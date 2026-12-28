@@ -1,6 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <MaterialCompiler/MaterialIrBuilder.h>
 #include <MaterialCompiler/MaterialIrModule.h>
+#include <MaterialCompiler/MaterialIrVirtualTexture.h>
 #include <Platform/Memory.h>
 #include <TestSupport/Test.h>
 
@@ -427,6 +428,85 @@ TEST(MaterialIr_SparseVolumeOperandRules) {
     CHECK(builder.SparseVolumeCombine(data.Value(), x4, x1).IsOk());
     CHECK(builder.SparseVolumeCombine(data.Value(), x3, x1).Error() == ErrorCode::InvalidArgument);
     CHECK(builder.SparseVolumeCombine(data.Value(), x4, x4).Error() == ErrorCode::InvalidArgument);
+}
+
+// 가상 텍스처 연산 넷은 정해진 형만 받는다(Docs/Design/VirtualTexture 7.6절). TextureSample은 가상
+// 텍스처를 받지 않는다.
+TEST(MaterialIr_VirtualTextureOperandRules) {
+    SystemAllocator allocator;
+    IrBuilder builder(allocator);
+    IrTexture ground;
+    ground.id = Guid{0x54, 1};
+    ground.kind = IrTextureKind::RuntimeVirtualTexture;
+    ground.defaultAsset = ground.id;
+    IrTexture flatTexture;
+    flatTexture.id = Guid{0x54, 2};
+    flatTexture.defaultAsset = flatTexture.id;
+    auto virtualTexture = builder.Texture(ground, 0);
+    auto flat = builder.Texture(flatTexture, 0);
+    REQUIRE(virtualTexture && flat);
+    const float zeros[MaxIrComponents] = {};
+    const double origin[] = {0.0, 0.0, 0.0};
+    auto one = builder.FloatConstant(Span<const float>(zeros, 1));
+    auto two = builder.FloatConstant(Span<const float>(zeros, 2));
+    auto three = builder.FloatConstant(Span<const float>(zeros, 3));
+    auto four = builder.FloatConstant(Span<const float>(zeros, 4));
+    auto world = builder.DoubleConstant(origin);
+    REQUIRE(one && two && three && four && world);
+    const IrValueId v = virtualTexture.Value();
+    const IrValueId x1 = one.Value();
+    const IrValueId x2 = two.Value();
+    const IrValueId x3 = three.Value();
+    const IrValueId x4 = four.Value();
+    constexpr ErrorCode Invalid = ErrorCode::InvalidArgument;
+
+    // 위치는 Double3, 방향은 Float3이다.
+    auto position = builder.VirtualTextureUv(v, world.Value(), false);
+    auto direction = builder.VirtualTextureUv(v, x3, true);
+    REQUIRE(position && direction);
+    CHECK(builder.Value(position.Value()).type == IrFloat(2));
+    CHECK(builder.Value(direction.Value()).type == IrFloat(2));
+    CHECK(builder.VirtualTextureUv(v, x3, false).Error() == Invalid);
+    CHECK(builder.VirtualTextureUv(v, world.Value(), true).Error() == Invalid);
+    CHECK(builder.VirtualTextureUv(flat.Value(), world.Value(), false).Error() == Invalid);
+
+    auto load = builder.VirtualTextureLoad(v, x2, x4, x1, IrVirtualTextureClamp, false, true);
+    auto silent = builder.VirtualTextureLoad(v, x2, x4, x1, IrVirtualTextureClamp, false, false);
+    REQUIRE(load && silent);
+    // 피드백이 다르면 다른 읽기다.
+    CHECK(load.Value() != silent.Value());
+    CHECK(builder.Value(load.Value()).type == IrFloatMatrix(4, 4));
+    CHECK(builder.VirtualTextureLoad(v, x3, x4, x1, 0, false, true).Error() == Invalid);
+    CHECK(builder.VirtualTextureLoad(v, x2, x2, x1, 0, false, true).Error() == Invalid);
+    CHECK(builder.VirtualTextureLoad(v, x2, x4, x2, 0, false, true).Error() == Invalid);
+    CHECK(
+        builder.VirtualTextureLoad(v, x2, x4, x1, IrVirtualTextureWrap + 1, false, true).Error() ==
+        Invalid);
+    CHECK(builder.VirtualTextureLoad(flat.Value(), x2, x4, x1, 0, false, true).Error() == Invalid);
+
+    auto layer = builder.VirtualTextureSample(v, load.Value(), 0);
+    REQUIRE(layer);
+    CHECK(builder.Value(layer.Value()).type == IrFloat(4));
+    CHECK(builder.VirtualTextureSample(v, x4, 0).Error() == Invalid);
+    CHECK(builder.VirtualTextureSample(v, load.Value(), IrVirtualTextureMaxLayers).Error() ==
+          Invalid);
+
+    // 종류에 없는 속성은 풀지 않는다.
+    using Property = IrVirtualTextureProperty;
+    auto color = builder.VirtualTextureUnpack(
+        v, load.Value(), layer.Value(), x4, Property::BaseColor, VirtualTextureContent::BaseColor);
+    REQUIRE(color);
+    CHECK(builder.Value(color.Value()).type == IrFloat(3));
+    CHECK(builder
+              .VirtualTextureUnpack(v, load.Value(), layer.Value(), x4, Property::Mask,
+                                    VirtualTextureContent::BaseColor)
+              .Error() == Invalid);
+    CHECK(builder
+              .VirtualTextureUnpack(v, load.Value(), x3, x4, Property::BaseColor,
+                                    VirtualTextureContent::BaseColor)
+              .Error() == Invalid);
+
+    CHECK(builder.TextureSample({}, v, x2, NoIrValue, NoIrValue).Error() == Invalid);
 }
 
 } // namespace material_ir_tests_file

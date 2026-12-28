@@ -7,7 +7,7 @@ using Rocks.Build.Rules;
 // lookup, the kind importer table and the asset-import-unreal command (section 10.5). Stage UX2b adds the common kind import frame
 // (section 10.6: the reflected import options struct, asset document re-reading, settings translation) and the texture import (section
 // 4.6). Stage UX3b adds the static mesh record loading, the conversion to the static mesh import spec and the unreal_static_mesh
-// importer (section 5.5); stage UX7b adds the skeleton and skeletal mesh conversion and importers (section 6.4); stage UX8b adds the animation clip conversion and importer (section 7.2); stage UX9b adds the physical material importer (section 19.2); stage UX13b adds the terrain grass type importer (section 24.2); stage ACM9 adds the float curve and AnimMontage importers (section 21); stage AB7c adds the blend space importer (section 23). Plugin modules may depend on engine modules, never the reverse (Docs/Design/BuildTargets BD39). Generated headers are
+// importer (section 5.5); stage UX7b adds the skeleton and skeletal mesh conversion and importers (section 6.4); stage UX8b adds the animation clip conversion and importer (section 7.2); stage UX9b adds the physical material importer (section 19.2); stage UX13b adds the terrain grass type importer (section 24.2); stage ACM9 adds the float curve and AnimMontage importers (section 21); stage AB7c adds the blend space importer (section 23); stage IK7b adds the IK rig importer (section 25); stage RTG9 adds the retargeter importer (section 26). Plugin modules may depend on engine modules, never the reverse (Docs/Design/BuildTargets BD39). Generated headers are
 // <UnrealExchange/<Header>.generated.h>, module registration is rocks::generated::UnrealExchange::RegisterModuleTypes (called by
 // RegisterUnrealExchangeTypes), and the identity spec is UnrealExchange.rocksids.json.
 public sealed class UnrealExchange : PluginModuleRules
@@ -22,10 +22,11 @@ public sealed class UnrealExchange : PluginModuleRules
     // import service specs (sections 6.4, 7.2). Curves: TangentCurve for clip curves (section 7.2). MaterialSchema, Material: the material
     // traits, usage and preview settings the material settings translation fills (section 8.7 item 7). NodeGraph: the material graph document
     // the graph translation builds (section 8.7 item 14).
+    // IkRig, PoseRetarget: the solver and step settings the IK rig and retargeter conversions fill (sections 25.5, 26.4).
     // MaterialCompiler: MaterialTranslationTarget in the public graph input and FindReachingUnknownNodes (section 8.7 item 14, UX4b1b4b).
     protected override string[] PublicDependencies =>
         ["Core", "ObjectRuntime", "ReflectionText", "AssetRuntime", "MeshSource", "AssetDatabase", "AssetCommandlets", "Texture", "Mesh",
-         "MeshTools", "Animation", "AnimationTools", "Curves", "MaterialSchema", "Material", "NodeGraph", "MaterialCompiler"];
+         "MeshTools", "Animation", "AnimationTools", "Curves", "IkRig", "PoseRetarget", "MaterialSchema", "Material", "NodeGraph", "MaterialCompiler"];
 
     // ImageCodec: the source size limits shared with file imports (ImageDecodeLimits defaults — section 4.6 item 2).
     // ObjectSerialization: material graph node property records (section 8.7 item 14).

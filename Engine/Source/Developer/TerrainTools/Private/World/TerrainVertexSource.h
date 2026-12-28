@@ -27,7 +27,7 @@ namespace rocks {
 //   heights[at] = data[place.component].layers[0].heights[place.index];
 //
 // 수명: 칸 목록은 복사한다. 이동만 된다.
-class TerrainVertexSource {
+class ROCKS_TERRAINTOOLS_API TerrainVertexSource {
 public:
     // keys는 component의 칸 키(sectionBase / componentSizeQuads)다. 오류: 빈 목록과 1보다 작은
     // componentSizeQuads InvalidArgument, 할당 실패 OutOfMemory. 같은 칸이 두 번 있으면 안 된다.

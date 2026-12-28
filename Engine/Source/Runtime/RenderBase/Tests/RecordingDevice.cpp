@@ -15,12 +15,13 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       textureUses_(allocator), bufferUses_(allocator), heaps_(allocator),
       placedTextures_(allocator), placedBuffers_(allocator), buffers_(allocator),
       bufferStrides_(allocator), allocator_(allocator), textures_(allocator),
-      transitions_(allocator), structureBuilds_(allocator), bufferUpdates_(allocator),
-      splits_(allocator), pendingSplits_(allocator), pipelines_(allocator),
-      pipelineFormats_(allocator), boundPipelineFormats_(allocator), copyTargetFormats_(allocator),
-      drawDepthStates_(allocator), passDepthTargets_(allocator), swapChains_(allocator),
-      shaders_(allocator), bufferViews_(allocator), constantBuffers_(allocator),
-      retired_(allocator), readbacks_(allocator),
+      transitions_(allocator), structureBuilds_(allocator), textureRegionCopies_(allocator),
+      bufferUpdates_(allocator), splits_(allocator), pendingSplits_(allocator),
+      pipelines_(allocator), pipelineFormats_(allocator), boundPipelineFormats_(allocator),
+      copyTargetFormats_(allocator), drawDepthStates_(allocator), drawInputs_(allocator),
+      passDepthTargets_(allocator), swapChains_(allocator), shaders_(allocator),
+      bufferViews_(allocator), constantBuffers_(allocator), retired_(allocator),
+      readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
       timestamps_(allocator), timestampPool_(allocator) {
     stagingSource_.allocator = &allocator;
@@ -132,6 +133,63 @@ Result<void> RecordingDevice::UpdateTextureRegion(TextureHandle texture, uint32 
     return Result<void>::Success();
 }
 
+Result<void> RecordingDevice::ClearRenderTexture(TextureHandle texture,
+                                                 const graphics::ClearColor& color) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    const TextureState* state = textures_.Find(texture.slot);
+    if (state == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (state->view || state->sampleCount > 1 ||
+        !graphics::HasTextureUsage(state->usage, graphics::TextureUsage::RenderTarget)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (clearRenderTextureError_ != ErrorCode::None) {
+        return Result<void>::Failure(clearRenderTextureError_);
+    }
+
+    pendingUpload_ = true;
+    lastClear_ = color;
+    Record(Op::ClearRenderTexture, 0);
+    return Result<void>::Success();
+}
+
+Result<void> RecordingDevice::SetTextureSampler(TextureHandle texture,
+                                                const graphics::SamplerDesc& sampler) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    const TextureState* state = textures_.Find(texture.slot);
+    if (state == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (state->view || !graphics::IsValidSamplerDesc(sampler) ||
+        sampler.comparison != state->comparison) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    lastSampler_ = sampler;
+    Record(Op::SetTextureSampler, 0);
+    return Result<void>::Success();
+}
+
 Result<GpuFencePoint> RecordingDevice::SubmitUploads() noexcept {
     if (!pendingUpload_) {
         return Result<GpuFencePoint>::Success(GpuFencePoint{});
@@ -187,7 +245,16 @@ StagingStats RecordingDevice::StagingStatistics() const noexcept {
     return staging_.Stats();
 }
 
-Result<ReadbackRequest> RecordingDevice::RequestReadback(TextureHandle target) noexcept {
+uint64 RecordingDevice::ReadbackBytes(TextureHandle target, uint32 mipLevel) const noexcept {
+    const TextureState* state = textures_.Find(target.slot);
+    return state == nullptr
+               ? 0
+               : PixelFormatImageBytes(state->format, MipExtent(state->width, mipLevel),
+                                       MipExtent(state->height, mipLevel));
+}
+
+Result<ReadbackRequest> RecordingDevice::RequestReadback(TextureHandle target, uint32 mipLevel,
+                                                         uint32 layer) noexcept {
     auto owner = ownership_.Check();
     if (!owner) {
         return Result<ReadbackRequest>::Failure(owner.Error());
@@ -198,13 +265,19 @@ Result<ReadbackRequest> RecordingDevice::RequestReadback(TextureHandle target) n
                                                            : ErrorCode::StaleHandle);
     }
 
+    if (readbackError_ != ErrorCode::None) {
+        return Result<ReadbackRequest>::Failure(readbackError_);
+    }
+
     // 앞서 기록한 staging 업로드도 이 제출의 fence 뒤에 돌아간다.
     Record(Op::RequestReadback);
+    lastReadbackMip_ = mipLevel;
+    lastReadbackLayer_ = layer;
     const uint64 value = SubmitInternal();
     staging_.AssignPending(value);
     Readback readback;
     readback.fenceValue = value;
-    readback.bytes = 16;
+    readback.bytes = ReadbackBytes(target, mipLevel);
     auto added = readbacks_.TryAdd(readback);
     if (!added) {
         return Result<ReadbackRequest>::Failure(added.Error());
@@ -225,6 +298,10 @@ Result<bool> RecordingDevice::TryReadback(ReadbackHandle readback, Span<uint8> o
 
     if (out.Size() != record->bytes) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (readbackWaitError_ != ErrorCode::None) {
+        return Result<bool>::Failure(readbackWaitError_);
     }
 
     auto complete = timeline_.IsComplete(timeline_.Point(record->fenceValue));
@@ -417,7 +494,9 @@ RecordingDevice::GetTexturePlacement(const TextureDesc& desc) const noexcept {
         return Result<TransientPlacement>::Failure(ErrorCode::Unsupported);
     }
 
-    if (desc.usage == TextureUsage::Sampled || !ValidateTextureDesc(desc)) {
+    if (!HasTextureUsage(desc.usage, TextureUsage::RenderTarget | TextureUsage::DepthStencil |
+                                         TextureUsage::Storage) ||
+        !ValidateTextureDesc(desc)) {
         return Result<TransientPlacement>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -734,6 +813,7 @@ Result<TextureHandle> RecordingDevice::CreateTexture(const TextureDesc& desc,
     state.format = desc.format;
     state.sampleCount = desc.sampleCount;
     state.comparison = desc.sampler.comparison;
+    state.usage = desc.usage;
     auto reset = state.states.Reset(allocator_, mipLevels, slices, ResourceAccess::SrvGraphics);
     if (!reset) {
         return Result<TextureHandle>::Failure(reset.Error());
@@ -745,6 +825,7 @@ Result<TextureHandle> RecordingDevice::CreateTexture(const TextureDesc& desc,
     }
 
     pendingUpload_ |= !pixels.IsEmpty();
+    lastTextureDesc_ = desc;
     Record(Op::CreateTexture, (static_cast<uint64>(desc.width) << 32) | desc.height);
     return Result<TextureHandle>::Success(TextureHandle{added.Value()});
 }
@@ -865,6 +946,10 @@ Result<PipelineHandle> RecordingDevice::CreatePipeline(const PipelineDesc& desc)
         return Result<PipelineHandle>::Failure(owner.Error());
     }
 
+    if (failsPipelines_) {
+        return Result<PipelineHandle>::Failure(ErrorCode::DependencyFailed);
+    }
+
     if (!graphics::IsValidDrawConstantBytes(desc.drawConstantBytes)) {
         return Result<PipelineHandle>::Failure(ErrorCode::InvalidArgument);
     }
@@ -921,6 +1006,7 @@ Result<CommandContext*> RecordingDevice::BeginFrame(const SwapChainPassDesc& des
     state.frameOpen = true;
     frameSwapChain_ = desc.swapChain;
     presentOnEnd_ = desc.present;
+    passAttachmentCount_ = 0;
     recording_ = true;
     recordingQueue_ = QueueKind::Graphics;
     NotePassDepthTarget({true, graphics::PixelFormat::Unknown, LoadAction::DontCare, 0});
@@ -956,6 +1042,7 @@ Result<CommandContext*> RecordingDevice::BeginPass(const PassDesc& pass) noexcep
         recording_ = true;
         recordingQueue_ = QueueKind::AsyncCompute;
         resolveCount_ = 0;
+        passAttachmentCount_ = 0;
         Record(Op::BeginCompute);
         return Result<CommandContext*>::Success(this);
     }
@@ -1007,6 +1094,15 @@ Result<CommandContext*> RecordingDevice::BeginPass(const PassDesc& pass) noexcep
         attach(pass.depth.texture, pass.depth.mipLevel, pass.depth.slice, depthState);
     }
 
+    passAttachmentCount_ = 0;
+    for (uint32 index = 0; index < pass.colorCount; ++index) {
+        passAttachments_[passAttachmentCount_++] = pass.colors[index].texture;
+    }
+
+    if (!pass.depth.texture.IsNull()) {
+        passAttachments_[passAttachmentCount_++] = pass.depth.texture;
+    }
+
     recording_ = true;
     recordingQueue_ = QueueKind::Graphics;
     // placed attachment의 획득(GX12)이 attachment 사용보다 먼저다.
@@ -1036,6 +1132,14 @@ Result<CommandContext*> RecordingDevice::BeginPass(const PassDesc& pass) noexcep
     NotePassDepthTarget(
         {false, depthTexture != nullptr ? depthTexture->format : graphics::PixelFormat::Unknown,
          pass.depth.stencilLoad, pass.depth.clearStencil});
+    if (pass.colorCount > 0) {
+        const ColorAttachment& color = pass.colors[0];
+        drawInput_.target = color.texture;
+        drawInput_.slice = color.slice;
+        drawInput_.cleared = color.load == LoadAction::Clear;
+        drawInput_.clear = color.clear;
+    }
+
     Record(Op::BeginOffscreen);
     return Result<CommandContext*>::Success(this);
 }
@@ -1051,6 +1155,7 @@ Result<GpuFencePoint> RecordingDevice::EndFrame() noexcept {
     }
 
     recording_ = false;
+    drawInput_ = DrawInput{};
     if (recordingQueue_ == QueueKind::AsyncCompute) {
         recordingQueue_ = QueueKind::Graphics;
         validationErrors_ += splits_.Close();
@@ -1352,6 +1457,10 @@ RecordingDevice::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept
         return Result<PipelineHandle>::Failure(owner.Error());
     }
 
+    if (failsPipelines_) {
+        return Result<PipelineHandle>::Failure(ErrorCode::DependencyFailed);
+    }
+
     if (!graphics::ValidateComputePipelineDesc(desc)) {
         return Result<PipelineHandle>::Failure(ErrorCode::InvalidArgument);
     }
@@ -1452,7 +1561,7 @@ void RecordingDevice::SetViewport(const Viewport& viewport) noexcept {
 }
 
 void RecordingDevice::SetScissor(const ScissorRect& scissor) noexcept {
-    (void)scissor;
+    drawInput_.scissor = scissor;
 }
 
 void RecordingDevice::SetStencilReference(uint32 reference) noexcept {
@@ -1542,6 +1651,52 @@ Result<void> RecordingDevice::CopyTexture(TextureHandle destination,
     (void)destination;
     (void)source;
     return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+Result<void> RecordingDevice::CopyTextureRegion(TextureHandle destination, TextureHandle source,
+                                                const TextureCopyRegion& region) noexcept {
+    const TextureState* to = textures_.Find(destination.slot);
+    const TextureState* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const auto describe = [](const TextureState& state) noexcept {
+        TextureDesc desc;
+        desc.dimension = state.dimension;
+        desc.width = state.width;
+        desc.height = state.height;
+        desc.arraySize = TextureArraySizeFromSlices(state.dimension, state.states.Slices());
+        desc.format = state.format;
+        desc.mipLevels = state.states.MipLevels();
+        desc.sampleCount = state.sampleCount;
+        return desc;
+    };
+    // graphics 기록 안이어야 하고, 지금 pass의 attachment는 mip이 달라도 받지 않는다.
+    bool attached = false;
+    for (uint32 index = 0; index < passAttachmentCount_; ++index) {
+        attached =
+            attached || passAttachments_[index] == destination || passAttachments_[index] == source;
+    }
+
+    if (!recording_ || recordingQueue_ != QueueKind::Graphics || attached ||
+        destination == source || to->view || from->view) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto layout = CheckTextureCopyRegion(Caps(), describe(*to), describe(*from), region);
+    if (!layout) {
+        return Result<void>::Failure(layout.Error());
+    }
+
+    if (auto pushed =
+            textureRegionCopies_.TryPushBack(TextureRegionCopy{destination, source, region});
+        !pushed) {
+        return pushed;
+    }
+
+    Record(Op::CopyTextureRegion, textureRegionCopies_.Size() - 1);
+    return Result<void>::Success();
 }
 
 Result<void> RecordingDevice::ClearWritableBufferView(BufferViewHandle view,
@@ -2048,10 +2203,14 @@ void RecordingDevice::SetIndexBuffer(BufferHandle buffer, IndexFormat format,
 void RecordingDevice::SetTexture(ShaderStage stage, uint32 slot, TextureHandle texture) noexcept {
     const TextureState* state = textures_.Find(texture.slot);
     TouchTexture(texture.slot);
-    // async compute 기록은 compute 읽기 상태여야 한다.
-    const ResourceAccess wholeRead = recordingQueue_ == QueueKind::AsyncCompute
-                                         ? ResourceAccess::SrvCompute
-                                         : ResourceAccess::SrvGraphics;
+    // async compute 기록은 compute 읽기 상태여야 한다. graphics 기록의 compute 단계는 둘 다 읽는다.
+    ResourceAccess wholeRead = ResourceAccess::SrvGraphics;
+    if (recordingQueue_ == QueueKind::AsyncCompute) {
+        wholeRead = ResourceAccess::SrvCompute;
+    } else if (stage == ShaderStage::Compute) {
+        wholeRead = ResourceAccess::SrvGraphics | ResourceAccess::SrvCompute;
+    }
+
     // view는 그 범위만 셰이더 읽기(그래픽·compute) 상태여야 한다.
     if (state != nullptr && state->view) {
         if (state->access != ViewAccess::Read) {
@@ -2071,6 +2230,10 @@ void RecordingDevice::SetTexture(ShaderStage stage, uint32 slot, TextureHandle t
     // 실제 장치처럼 흰 텍스처로 대신 묶는 경우(null·stale·ReadWrite view)를 센다.
     if (state == nullptr || (state->view && state->access != ViewAccess::Read)) {
         ++nullTextureBindings_;
+    }
+
+    if (stage == ShaderStage::Pixel && slot < DrawInput::MaxTextures) {
+        drawInput_.textures[slot] = texture;
     }
 
     Record(Op::SetTexture, ResourceValue(stage, slot, state != nullptr ? 1u : 0u));
@@ -2115,11 +2278,20 @@ Result<void> RecordingDevice::SetDrawConstants(Span<const uint8> bytes) noexcept
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (failsDrawConstants_ && drawConstantSuccesses_-- == 0) {
+        failsDrawConstants_ = false;
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     float first = 0.0f;
     if (bytes.Size() >= sizeof(first)) {
         platform::MemoryCopy(&first, bytes.Data(), sizeof(first));
     }
 
+    drawInput_.constantBytes = static_cast<uint32>(bytes.Size());
+    const usize kept =
+        bytes.Size() < DrawInput::MaxConstantBytes ? bytes.Size() : DrawInput::MaxConstantBytes;
+    platform::MemoryCopy(drawInput_.constants, bytes.Data(), kept);
     Record(Op::SetDrawConstants,
            (static_cast<uint64>(bytes.Size()) << 32) | static_cast<uint32>(first * 255.0f));
     return Result<void>::Success();
@@ -2131,6 +2303,10 @@ void RecordingDevice::Draw(uint32 vertexCount, uint32 instanceCount, uint32 firs
     }
 
     NoteDrawDepthState();
+    if (keepsDrawInputs_ && !drawInputs_.TryPushBack(drawInput_)) {
+        ++validationErrors_;
+    }
+
     Record(Op::Draw, (static_cast<uint64>(vertexCount) << 40) |
                          (static_cast<uint64>(instanceCount) << 20) | firstVertex);
 }

@@ -138,6 +138,8 @@ TEST(PolyteCullCounters_DecodesThePlaces) {
     CHECK(counters.softwareClusters == 0x01000000u + polyte_layout::PolyteStateSoftware);
     CHECK(counters.hardwareClusters == 0x01000000u + polyte_layout::PolyteStateHardware);
     CHECK(counters.materialClusters == 0x01000000u + polyte_layout::PolyteStateMaterialClusters);
+    CHECK(counters.patches == 0x01000000u + polyte_layout::PolyteStatePatches);
+    CHECK(counters.microTriangles == 0x01000000u + polyte_layout::PolyteStateMicroTriangles);
     CHECK(counters.softwareTriangles == 0x01000000u + polyte_layout::PolyteStateSoftwareTriangles);
     CHECK(counters.hardwareTriangles == 0x01000000u + polyte_layout::PolyteStateHardwareTriangles);
     CHECK(counters.instances == 0x01000000u + polyte_layout::PolyteStateInstances);
@@ -150,16 +152,21 @@ TEST(PolyteCullCounters_GrowsUntilTheListsFit) {
     settings.maxCandidateClusters = 4096;
     settings.maxVisibleClusters = 4096;
     settings.maxMaterialClusters = 400;
-    PolyteCullCapacity capacity{100, 100, 100, 100};
+    settings.maxPatches = 4096;
+    settings.maxMicroTriangles = 1u << 20;
+    PolyteCullCapacity capacity{100, 100, 100, 100, 100, 1000};
     PolyteCullCounters counters;
     counters.nodes = 100;
     counters.clusters = 101;
     counters.visible = 1601;
     counters.materialClusters = 300;
+    counters.patches = 201;
+    counters.microTriangles = 2000;
     PolyteCullGrowth grown = GrowPolyteCullCapacity(capacity, counters, settings);
     CHECK(!grown.overflow);
     CHECK(grown.capacity.nodes == 100 && grown.capacity.clusters == 200 &&
           grown.capacity.visible == 3200 && grown.capacity.material == 400);
+    CHECK(grown.capacity.patches == 400 && grown.capacity.microTriangles == 2000);
 
     // 상한에서 멈추고 넘침을 알린다.
     counters.nodes = 1001;

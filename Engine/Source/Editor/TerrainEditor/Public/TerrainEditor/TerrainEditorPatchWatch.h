@@ -88,6 +88,14 @@ private:
         TerrainMergeKind kinds = TerrainMergeKind::None;
     };
 
+    // 상태를 모르는 패치의 컴포넌트다.
+    struct Unanswered {
+        // 텍스처를 읽지 못했다.
+        Array<ObjectHandle> unknown{TerrainAllocator()};
+        // 위의 것과, 아직 읽는 중인 것이다.
+        Array<ObjectHandle> waiting{TerrainAllocator()};
+    };
+
     // 로드된 레벨을 차례로 준다. 없애는 중인 레벨은 뺀다.
     template <class Visit>
     void ForEachLoadedLevel(Visit&& visit) const noexcept;
@@ -102,10 +110,16 @@ private:
     // 지금의 상태를 기억한다. 실패는 할당 오류다.
     Result<void> Remember(TerrainWorldSubsystem& subsystem) noexcept;
 
-    // 텍스처를 읽지 못한 패치의 컴포넌트를 unknown에 더한다. reports면 처음 보는 패치를 알린다.
+    // 상태를 모르는 패치의 컴포넌트를 unanswered에 더한다. reports면 처음 보는 패치를 알린다.
     // 실패는 할당 오류다.
     Result<void> NoteUnknown(const Guid& terrainGuid, const TerrainPatchSet& patches, bool reports,
-                             Array<ObjectHandle>& unknown) const noexcept;
+                             Unanswered& unanswered) const noexcept;
+
+    // 앞의 견주기에서 기다리던 패치가 now에는 없는지다.
+    bool HasAnswered(const Unanswered& now) const noexcept;
+
+    // 병합이 예약된 지형이 있는지다.
+    static bool HasRequests(const TerrainWorldSubsystem& subsystem) noexcept;
 
     // 행이 patches와 다른 component를 out에 모은다(먼저 비운다).
     Result<void> CollectChanged(const TerrainInfo& info, const TerrainPatchSet& patches,
@@ -117,13 +131,15 @@ private:
     // 지형의 component를 모두 견준다. 예약했으면 requested를 참으로 한다(실패해도 앞의 예약은
     // 남는다).
     Result<void> CheckTerrain(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
-                              Array<ObjectHandle>& unknown, bool& requested) noexcept;
+                              Unanswered& unanswered, bool& requested) noexcept;
 
     World& world_;
     Array<Member> members_{TerrainAllocator()};
     Array<Level> levels_{TerrainAllocator()};
     // 텍스처를 읽지 못한 패치의 컴포넌트다.
     Array<ObjectHandle> unknownPatches_{TerrainAllocator()};
+    // 위의 것과, 읽는 중이던 패치의 컴포넌트다.
+    Array<ObjectHandle> waitingPatches_{TerrainAllocator()};
     uint64 patchSerial_ = 0;
     uint64 imageSerial_ = 0;
     bool hasChecked_ = false;

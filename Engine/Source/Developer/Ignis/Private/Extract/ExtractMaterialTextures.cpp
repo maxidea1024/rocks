@@ -5,6 +5,7 @@
 #include <MaterialCompiler/MaterialIrModule.h>
 #include <MaterialCook/MaterialTextureKind.h>
 #include <Object/ObjectRegistry.h>
+#include <Texture/RenderTargetTexture.h>
 
 // 머티리얼 텍스처 검사다(Docs/Design/Ignis 14.9.4절 "검사와 빌드를 나눈다" — 결정 IGD58): 조합마다
 // 굽기가 닿는 slot(BakeMaterialScan::textures)의 텍스처를 한 번씩 검사하고, slot의 검사 결과 번호와
@@ -97,6 +98,12 @@ Result<SlotCheck> CheckSlot(TexturePass& pass, const MaterialRecord& record,
     material::IrTextureKind kind = material::IrTextureKind::None;
     if (!MaterialTextureKindOf(type.Value(), kind) || kind != slot.kind) {
         check.reason = MaterialTextureWrongClass;
+        return Result<SlotCheck>::Success(check);
+    }
+
+    if (TextureDimension dimension = TextureDimension::Texture2D;
+        RenderTargetDimensionOf(type.Value(), dimension)) {
+        check.reason = MaterialTextureRenderTarget;
         return Result<SlotCheck>::Success(check);
     }
 

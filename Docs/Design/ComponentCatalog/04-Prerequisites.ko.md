@@ -37,7 +37,7 @@
 | CR13 | 렌더러 단계 RS0(정적 메시·Unlit)·RS1(광원)·RS3(그림자)·RS5(투명·하늘·안개)·RS6(후처리)·RS7(capture·decal·bake 표본)·RS9(rect)·RS10(screen-space)·RS12(skinned) | 설계만(화면 마일스톤 뒤) | RN 17절 | RN |
 | CR14 | 머티리얼 런타임: section별 머티리얼 `RenderHandle`, 인스턴스 파라미터 override, 실행 중 머티리얼 인스턴스(UE `UMaterialInstanceDynamic` 대응) | MS3a 골격만 | 메모리 mesh-unreal-exchange-spec | [머티리얼 시스템](../MaterialSystem/README.ko.md) |
 | CR14a | 텍스처 스트리밍 입력: 컴포넌트가 내는 텍스처 사용 기록(UV 밀도·화면 크기 — UE `FRenderAssetOwnerStreamingState`) | 설계만 | TextureStreaming 4.1절 | TextureStreaming |
-| CR15a | render target 에셋(2D·배열·cube·volume, 실행 중 만들기) | 설계만(지형 세션 담당) | — | [Render target 텍스처](../RenderTargetTexture.ko.md) |
+| CR15a | render target 에셋(2D·배열·cube·volume, 실행 중 만들기) | 설계만(지형 세션 담당) | — | [Render target 텍스처](../RenderTargetTexture/README.ko.md) |
 | CR15b | 추가 view(scene capture·planar reflection) | 없음 | — | RN 5절 |
 | CR23 | 디버그·편집 표시: 선·도형·아이콘 billboard(EditorOnly 시각화 포함) | 결정(CD12), 설계 RN RS13 — 코드 없음 | `Sandbox` 샘플 렌더러뿐(ER 3절). UE는 line batch proxy가 프레임마다 동적 메시 요소를 내는 렌더러 경로다(`Engine/Private/Components/LineBatchComponent.cpp:60`) | RN 4.2절 "디버그·편집 표시", 11.2절 PC9a·PC9b, 17절 RS13 |
 | CR18 | 글꼴 에셋·글리프 atlas(`TextRenderComponent`) | 없음 | — | [글꼴 설계](../Font/07-Consumers.ko.md) 7.3절(미리 구운 글꼴만 — UE와 같다), 단계 FT5(미리 구운 글꼴)·FT7(사용처) |
@@ -76,7 +76,7 @@
 | CM7 skinned 계열 | CM1a, CR19, RN RS12, CR16(`SkeletalMeshComponent`의 ragdoll·physics asset — 없으면 그 기능만 후속) |
 | CM8 대기·후처리·decal·rect | CM1b, RN RS5·RS6·RS7·RS9, CR17 |
 | CM9 반사·캡처 | CM1b, CR15a, CR15b, RN RS7·RS10 |
-| CM10 정적 조명·가상 텍스처 | CM1b, 라이트맵 bake, 가상 텍스처 문서 |
+| CM10 정적 조명·가상 텍스처 | CM1b, 라이트맵 bake, [가상 텍스처](../VirtualTexture/README.ko.md) |
 | CM11 큰 월드·후속 | 컴포넌트별: `StreamingSourceComponent`는 CR22, `InstancedSkinnedMeshComponent`는 CM7·CR19·애니메이션 bank, 볼륨 안개·구름 두 개는 볼륨 렌더 스펙, 나머지는 각 기능 문서 |
 
 ### 4.7 셰이더 선행(SL 단계)

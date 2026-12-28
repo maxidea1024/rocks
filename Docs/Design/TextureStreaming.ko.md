@@ -237,7 +237,7 @@ UE가 하위 호환으로 남긴 옛 지표 경로와 deprecated 경로는 보�
 ### 4.6 pin
 
 - pin은 (owner, 텍스처, 목표 mip, 기한(프레임 번호 또는 무기한), 이유)다. 승인할 때 pin 예약에 목표 크기를 더한다. 예약이 넘치면 승인이 실패하고, 호출자는 명시 품질 조정이나 실패를 고른다(계획 9.5절).
-- 영구 pin: 전역 강제 상주 설정, Skybox 그룹. 기한 pin: 시네마틱·capture 준비.
+- 영구 pin: 전역 강제 상주 설정, Skybox 그룹. 기한 pin: 시네마틱·capture 준비, 가상 텍스처의 타일 그리기([가상 텍스처](VirtualTexture/06-PageRendering.ko.md) 6.6절).
 - 상주 꼬리는 pin 없이 늘 상주한다. 꼬리를 올리지 못하면(IO·hash 실패) 그 텍스처는 typed builtin fallback을 표시하고 오류를 보존한다. 이 상태는 `TargetReady`와 구분한다.
 - 시네마틱 look-ahead(TS4):
   - 다음 shot의 관찰 지점을 미리 등록하고, 필요한 텍스처를 기한 pin으로 요청한다.

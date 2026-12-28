@@ -27,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 22;
+inline constexpr uint32 MaterialShaderTraitsVersion = 26;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -138,6 +138,19 @@ struct MaterialShaderTraits {
     // 지형 grass map이 읽을 것이 있다(GrassWeight나 PhysicalMaterial 결과, World Position Offset —
     // Renderer 55.7절, 버전 22). 에디터가 component마다 grass map을 그리는 셰이더를 컴파일한다.
     bool usesTerrainGrass = false;
+    // Polyte가 표면을 밀어낸다(Docs/Design/Polyte 9장 — 생성 정의 MATERIAL_USES_DISPLACEMENT, 버전
+    // 23). tessellation이 켜졌고 Displacement에 값이 이어진 Surface 영역의 Opaque·Masked만 참이다.
+    bool usesDisplacement = false;
+    // 광선으로 구하는 그림자(광선 추적 그림자와 경로 추적)를 드리운다(Docs/Design/RayScene 1.4절 —
+    // UE bCastRayTracedShadows, 버전 24). 반투명도 기본이 참이다. castsShadow는 그림자 맵의 것이라
+    // 반투명이면 거의 거짓이다. Surface 밖의 영역은 늘 참이다.
+    bool castsRayTracedShadow = true;
+    // RuntimeVirtualTextureOutput 노드에 연결한 출력의 bit다(MaterialVirtualTextureOutput —
+    // Docs/Design/VirtualTexture 6.3절, 버전 25). 0이면 가상 텍스처에 그리지 않는다.
+    uint8 virtualTextureOutputs = 0;
+    // 런타임 가상 텍스처를 읽는다(Docs/Design/VirtualTexture 7.6절 — 생성 정의
+    // MATERIAL_USES_VIRTUAL_TEXTURE, 버전 26). 읽을 수 없는 형식의 번역에서는 false다.
+    bool usesVirtualTexture = false;
 };
 
 // traits의 정규 바이트를 out 끝에 덧붙인다(8.3절 배치 — little-endian). 오류: 이름이 u32 길이를

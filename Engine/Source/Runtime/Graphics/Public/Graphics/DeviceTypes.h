@@ -2,6 +2,7 @@
 
 #include <Core/Containers/SlotArray.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Graphics/DeviceCaps.h>
@@ -380,7 +381,7 @@ ROCKS_GRAPHICS_API Result<void> CheckBufferViewLimits(const DeviceLimits& limits
 // 그리기에 묶는 버퍼 view slot 수다(GX6 파라미터 바인딩 전의 개발 경로 고정 slot, PipelineDesc
 // 주석). slot과 셰이더 자원은 이름 테이블(PipelineBindingNames)로 잇고 backend 위치는 셰이더
 // layout이 정한다.
-inline constexpr uint32 MaxDrawBufferViews = 16;
+inline constexpr uint32 MaxDrawBufferViews = 24;
 static_assert(MaxDrawBufferViews == MaxPipelineNamedSlots,
               "named pipeline slots must cover every draw buffer view slot");
 
@@ -456,10 +457,11 @@ struct BufferViewInfo {
 };
 
 // 텍스처 용도 비트 묶음이다(UE ETextureCreateFlags의 ShaderResource·RenderTargetable·
-// DepthStencilTargetable·UAV 대응, RenderBase 4.4절 텍스처 GX2 나머지 A부). 받는 조합은 다섯이다:
-// Sampled, RenderTarget, DepthStencil, Storage, RenderTarget | Storage. 그 밖은 InvalidArgument다
-// (ValidateTextureDesc). GPU가 쓰는 텍스처(RenderTarget·DepthStencil·Storage 비트)는 초기 픽셀이
-// 없고 처음 내용은 정해지지 않으며 늘 샘플할 수 있다. 판정은 HasTextureUsage로 비트를 본다.
+// DepthStencilTargetable·UAV 대응, RenderBase 4.4절 텍스처 GX2 나머지 A부). 받는 조합은 여섯이다:
+// Sampled, RenderTarget, DepthStencil, Storage, RenderTarget | Storage, CopyDestination. 그 밖은
+// InvalidArgument다(ValidateTextureDesc). 초기 픽셀은 Sampled만 받는다(TakesInitialPixels).
+// 나머지는 초기 픽셀이 없고 처음 내용은 정해지지 않으며 늘 샘플할 수 있다. 판정은 HasTextureUsage로
+// 비트를 본다.
 //
 // 사용 예(후처리 compute가 쓰는 렌더 타깃):
 //   desc.usage = TextureUsage::RenderTarget | TextureUsage::Storage;
@@ -476,7 +478,14 @@ enum class TextureUsage : uint8 {
     // 셰이더가 읽고(SRV) 쓰는(UAV, 쓰기 view) 텍스처다. 차원은 2D·2D 배열·3D·cube·cube 배열이고
     // cube 계열의 쓰기 view는 면 단위 2D 배열이다. 형식 능력 Sampled·StorageWrite가 필요하다
     // (RenderBase 4.4절 텍스처 GX2 A부, HZB·compute 후처리). MSAA와 묶지 않는다.
-    Storage = 1u << 3
+    Storage = 1u << 3,
+    // 셰이더가 읽고 내용은 복사(CommandContext::CopyTexture·CopyTextureRegion)와
+    // 업데이트(Device::UpdateTexture 계열)로만 채운다. 초기 픽셀이 없어 큰 텍스처를 0으로 채워
+    // 올리지 않아도 되고, 렌더 타깃도 Storage도 될 수 없는 블록 압축 형식도 된다. 다른 비트와 묶지
+    // 않고, 색과 블록 압축 형식만 받는다. 형식 능력은 Sampled와 같다. 아직 채우지 않은 자리의 값은
+    // 정해지지 않으므로 읽는 쪽이 피한다(예: 가상 텍스처 풀 — 페이지 테이블이 가리키는 타일만
+    // 읽는다).
+    CopyDestination = 1u << 4
 };
 
 constexpr TextureUsage operator|(TextureUsage left, TextureUsage right) noexcept {
@@ -492,11 +501,17 @@ constexpr bool HasTextureUsage(TextureUsage usage, TextureUsage flags) noexcept 
     return (usage & flags) != TextureUsage::None;
 }
 
-// 받는 용도 조합인지다(위 다섯).
+// 받는 용도 조합인지다(위 여섯).
 constexpr bool IsValidTextureUsage(TextureUsage usage) noexcept {
     return usage == TextureUsage::Sampled || usage == TextureUsage::RenderTarget ||
            usage == TextureUsage::DepthStencil || usage == TextureUsage::Storage ||
-           usage == (TextureUsage::RenderTarget | TextureUsage::Storage);
+           usage == (TextureUsage::RenderTarget | TextureUsage::Storage) ||
+           usage == TextureUsage::CopyDestination;
+}
+
+// 만들 때 초기 픽셀(TextureDataBytes 크기)을 받는 용도인지다. 거짓인 용도에는 빈 Span을 준다.
+constexpr bool TakesInitialPixels(TextureUsage usage) noexcept {
+    return usage == TextureUsage::Sampled;
 }
 
 // 텍스처 설정이다(AssetSystem A0-G 차원·swizzle·샘플러).
@@ -560,6 +575,16 @@ ROCKS_GRAPHICS_API bool IsValidSampleCount(uint32 sampleCount) noexcept;
 // 무효 차원은 0이다.
 ROCKS_GRAPHICS_API uint32 TextureSliceCount(const TextureDesc& desc) noexcept;
 
+// slice 수에서 TextureDesc::arraySize를 되찾는다(TextureSliceCount의 역). backend 기록은 slice 수만
+// 갖고 있어 설정을 다시 만들 때 쓴다.
+constexpr uint32 TextureArraySizeFromSlices(TextureDimension dimension, uint32 slices) noexcept {
+    if (dimension == TextureDimension::TextureCube) {
+        return 1;
+    }
+
+    return dimension == TextureDimension::TextureCubeArray ? slices / CubeFaceCount : slices;
+}
+
 // desc 크기의 전체 mip 수다(3D는 깊이도 본다).
 ROCKS_GRAPHICS_API uint32 TextureFullMipCount(const TextureDesc& desc) noexcept;
 
@@ -578,14 +603,16 @@ ROCKS_GRAPHICS_API uint64 TextureMipPlaneBytes(const TextureDesc& desc, uint32 l
 // 0이다.
 ROCKS_GRAPHICS_API uint64 TextureDataBytes(const TextureDesc& desc) noexcept;
 
-// 텍스처 mip 하나 안의 사각형이다(texel — Device::UpdateTextureRegion, UE FUpdateTextureRegion2D의
-// 대상 쪽 DestX·DestY·Width·Height). 원본 시작점은 두지 않는다 — 원본은 사각형 왼쪽 위에서
-// 시작한다.
+// 텍스처 mip 하나의 이미지 한 장 안의 사각형이다(texel — Device::UpdateTextureRegion, UE
+// FUpdateTextureRegion2D의 대상 쪽 DestX·DestY·Width·Height). 원본 시작점은 두지 않는다 — 원본은
+// 사각형 왼쪽 위에서 시작한다.
 struct TextureRegion2D {
     uint32 x = 0;
     uint32 y = 0;
     uint32 width = 0;
     uint32 height = 0;
+    // 이미지 번호다: 배열의 층, cube의 면(cube 배열은 cube × 6 + 면), 3D의 깊이 면. 2D는 0이다.
+    uint32 layer = 0;
 
     bool operator==(const TextureRegion2D&) const noexcept = default;
 };
@@ -606,8 +633,9 @@ struct TextureRegionLayout {
 // 사각형 업로드 규칙이다(RenderBase 6.2절 개정 85 — 모든 backend가 같은 검사를 쓴다). desc는 대상
 // 텍스처, sourceRowPitch는 원본 블록 행 사이 byte, pixelBytes는 원본 크기다.
 // 실패는 모두 InvalidArgument다:
-// - 2D 텍스처 하나가 아님(차원 Texture2D, arraySize 1, depth 1, sampleCount 1, 색·블록 압축 형식)
-// - mip 범위 밖, 빈 사각형, mip 크기를 넘는 사각형
+// - MSAA(sampleCount > 1)이거나 색·블록 압축 형식이 아님(깊이, 비디오)
+// - mip 범위 밖, 그 mip의 이미지 수(TextureMipImageCount)를 넘는 layer
+// - 빈 사각형, mip 크기를 넘는 사각형
 // - 블록 압축 형식인데 x·y가 블록 크기의 배수가 아니거나, width·height가 블록 크기의 배수도 아니고
 //   mip 끝에 닿지도 않음(D3D12·Vulkan 복사 규칙)
 // - sourceRowPitch < 행 byte, pixelBytes < sourceRowPitch × (행 수 − 1) + 행 byte
@@ -625,6 +653,62 @@ ROCKS_GRAPHICS_API void CopyTextureRegionRows(const TextureRegionLayout& layout,
                                               const uint8* source, uint64 sourceRowPitch,
                                               uint8* destination,
                                               uint64 destinationRowPitch) noexcept;
+
+// 텍스처에서 텍스처로 옮기는 사각형 하나다(CommandContext::CopyTextureRegion, UE
+// FRHICopyTextureInfo 대응). slice는 배열의 층이고 cube 계열은 cube × 6 + 면이다. 좌표와 크기는
+// texel이다. size는 원본 texel 수이고, 대상에서 덮는 크기는 CheckTextureCopyRegion이 정한다.
+//
+// 사용 예(128 × 128 정수 텍스처의 압축한 블록을 BC 풀의 512 × 512 타일 자리에 넣는다):
+//   TextureCopyRegion region;
+//   region.destinationOffset = IntVec2(tileX * 512, tileY * 512);
+//   region.size = IntVec2(128, 128);
+struct TextureCopyRegion {
+    uint32 sourceMip = 0;
+    uint32 sourceSlice = 0;
+    IntVec2 sourceOffset;
+    uint32 destinationMip = 0;
+    uint32 destinationSlice = 0;
+    IntVec2 destinationOffset;
+    IntVec2 size;
+
+    bool operator==(const TextureCopyRegion&) const noexcept = default;
+};
+
+// CheckTextureCopyRegion이 확인한 복사의 배치다.
+struct TextureCopyLayout {
+    // 옮기는 블록 열·행 수와 블록 하나의 byte다(비압축은 texel 하나가 블록이다). 원본과 대상이
+    // 같은 값이다.
+    uint32 blockColumns = 0;
+    uint32 blockRows = 0;
+    uint32 blockBytes = 0;
+    // 대상에서 덮는 크기다(texel).
+    uint32 destinationWidth = 0;
+    uint32 destinationHeight = 0;
+    // 원본의 정수 texel 하나가 대상의 압축 블록 하나가 되는 복사다.
+    bool reinterprets = false;
+};
+
+// 비압축 정수 형식 source의 texel 하나를 블록 압축 형식 destination의 블록 하나로 옮길 수 있는지다.
+// RG32Uint·RGBA16Uint는 8 byte 블록(BC1·BC4·ETC2 RGB·EAC R11 등), RGBA32Uint는 16 byte
+// 블록(BC3·BC5·BC7·ETC2 RGBA·EAC RG11·ASTC 등)이다. 장치가 되는지는
+// DeviceFeatures::textureRegionCopyReinterpret다.
+ROCKS_GRAPHICS_API bool IsBlockReinterpretCopy(PixelFormat destination,
+                                               PixelFormat source) noexcept;
+
+// 텍스처 사이 사각형 복사의 규칙이다(Docs/Design/VirtualTexture 4.1절 — 모든 backend가 같은 검사를
+// 쓴다). destination·source는 두 텍스처의 설정이다.
+// InvalidArgument:
+// - 3D, MSAA, 색·블록 압축이 아닌 형식(깊이, 비디오)
+// - 두 형식이 같지도, sRGB 짝도, IsBlockReinterpretCopy도 아님
+// - mip·slice가 범위 밖, 음수 위치, 빈 크기, 원본이나 대상의 mip을 넘는 사각형
+// - 블록 압축 형식의 위치가 블록 크기의 배수가 아님. 크기는 블록 크기의 배수이거나 원본과 대상 모두
+//   mip 끝에 닿아야 한다
+// - 정수 texel을 블록으로 옮기는데 대상 블록이 mip 안에 온전히 들어가지 않음(블록보다 작은 mip은
+//   대상이 될 수 없다)
+// Unsupported: 정수 texel을 블록으로 옮기는데 장치에 textureRegionCopyReinterpret가 없음
+ROCKS_GRAPHICS_API Result<TextureCopyLayout>
+CheckTextureCopyRegion(const DeviceCaps& caps, const TextureDesc& destination,
+                       const TextureDesc& source, const TextureCopyRegion& region) noexcept;
 
 // 장치와 무관한 텍스처 설정 규칙이다(backend가 생성 전에 부른다).
 // InvalidArgument:
@@ -982,9 +1066,19 @@ struct ClearColor {
     float a = 1.0f;
 };
 
+// format의 clear에 실제로 쓰는 값이다. 정수 형식이면 채널마다 0 쪽으로 버린 정수로 바꾸고 그 형식의
+// 범위로 자른다(NaN은 0). 32 bit의 위 끝은 float이 나타내는 그 아래의 가장 큰 정수다(uint
+// 4294967040, int 2147483520). 정수가 아닌 형식은 color 그대로다. 백엔드가 장치에 넘기기 전에
+// 부르므로 모든 백엔드의 결과가 같다.
+//
+// 사용 예:
+//   ResolveClearColor(PixelFormat::R8Uint, {300.7f, 0.0f, 0.0f, 0.0f}).r   // 255
+ROCKS_GRAPHICS_API ClearColor ResolveClearColor(PixelFormat format,
+                                                const ClearColor& color) noexcept;
+
 // 패스의 색 attachment 하나다(RenderTarget 텍스처의 mipLevel·slice 하나). 정수 형식의 clear는 값을
-// 그 형식으로 바꿔 쓴다. slice는 subresource slice(배열 층, cube 면 = cube × 6 + 면)이고 3D는 그
-// mip의 깊이 면 z다(IsAttachmentInRange, 텍스처 GX2 C부).
+// 그 형식으로 바꿔 쓴다(ResolveClearColor). slice는 subresource slice(배열 층, cube 면 = cube × 6 +
+// 면)이고 3D는 그 mip의 깊이 면 z다(IsAttachmentInRange, 텍스처 GX2 C부).
 //
 // resolveTarget이 null이 아니면 패스 끝(EndFrame)에 이 MSAA attachment를 표본 박스 평균으로 그
 // 텍스처의 resolveMipLevel·resolveSlice에 resolve한다(결정 R17의 attachment resolve). 대상은 1표본

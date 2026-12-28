@@ -34,6 +34,8 @@ struct Draw {
     const ShaderResourceMap* polyteMap = nullptr;
     MeshDrawConstants constants;
     uint64 argumentOffset = 0;
+    // cluster 목록 대신 나눈 작은 삼각형의 목록을 그린다(9.4절). 줄의 자리는 같다.
+    bool displaced = false;
 };
 
 // 그리기가 읽는 cluster 목록의 줄을 정한다. 메인 view는 줄 번호가 bin 번호다.
@@ -47,6 +49,8 @@ struct PassRecord {
     const MeshPassParameters* parameters = nullptr;
     const Parameters* polyte = nullptr;
     GraphBuffer arguments{};
+    // displaced인 그리기의 것이다. null이면 그 그리기를 건너뛴다(이번 단계에 나눈 것이 없다).
+    GraphBuffer displacedArguments{};
     // 다층 저장 base pass의 저장 이미지다(없으면 null).
     GraphTextureView layeredStorage{};
     graphics::Viewport viewport{};
@@ -62,6 +66,10 @@ void Execute(GraphPassContext& pass, const PassRecord<Parameters>& record) noexc
     commands.SetScissor(record.scissor);
     bool reported = false;
     for (const Draw& draw : record.draws) {
+        if (draw.displaced && record.displacedArguments.IsNull()) {
+            continue;
+        }
+
         commands.SetPipeline(draw.pipeline);
         const MaterialDraw& material = *draw.material;
         if (!record.bindings.Apply(commands, material.slotMap) ||
@@ -83,7 +91,9 @@ void Execute(GraphPassContext& pass, const PassRecord<Parameters>& record) noexc
         }
 
         (void)commands.SetDrawConstants(graphics::DrawConstantBytes(draw.constants));
-        commands.DrawIndirect(pass.Buffer(record.arguments), draw.argumentOffset);
+        commands.DrawIndirect(
+            pass.Buffer(draw.displaced ? record.displacedArguments : record.arguments),
+            draw.argumentOffset);
     }
 }
 

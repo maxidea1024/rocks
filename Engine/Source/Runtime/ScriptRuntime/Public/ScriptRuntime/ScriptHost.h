@@ -116,6 +116,8 @@ inline constexpr uint64 ScriptHostValueIndexMask = (uint64(1) << ScriptHostValue
 // 52장).
 // AudioLoop은 `World.Audio.StartLoop`이 얻은 loop 재생(유지 자원 `LoopHandle` — 26장 30.1절
 // f-D5)다.
+// RenderTarget은 `World.Rendering`이 만들거나 연 render target의 사용자, DynamicMaterial은 그가
+// 만든 머티리얼의 사용자다(둘 다 유지 자원 — RenderTargetTexture 13장).
 enum class ScriptHostValueKind : uint8 {
     None,
     InputAction,
@@ -127,6 +129,8 @@ enum class ScriptHostValueKind : uint8 {
     SaveRequest,
     StreamingRequest,
     StreamingHold,
+    RenderTarget,
+    DynamicMaterial,
     Count
 };
 

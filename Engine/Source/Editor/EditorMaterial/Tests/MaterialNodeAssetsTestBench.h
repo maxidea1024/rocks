@@ -44,6 +44,8 @@
 #include <NodeGraph/NodePropertyWriter.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
 #include <TestSupport/Test.h>
+#include <Texture/RenderTargetTexture.generated.h>
+#include <Texture/RenderTargetTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 
@@ -76,6 +78,10 @@ inline constexpr uint64 BrokenFunctionId = 4306;
 inline constexpr uint64 LooseInstanceId = 4307;
 inline constexpr uint64 ClashFunctionId = 4308;
 inline constexpr uint64 TwinFunctionId = 4309;
+// 기본 형식(RGBA16f)과 sRGB 형식의 2D render target이다.
+inline constexpr uint64 RenderTargetId = 4310;
+inline constexpr uint64 SrgbRenderTargetId = 4311;
+inline constexpr uint64 GroundTextureId = 4312;
 inline constexpr uint64 AbsentAssetId = 4399;
 
 inline constexpr Guid NodeAssetsGraph{0x4e41, 1};
@@ -160,6 +166,8 @@ struct NodeAssetsBench {
         if (!MakeAsset<Texture2D>("T_Normal", NormalTextureId) ||
             !MakeAsset<Texture2D>("T_Mask", MaskTextureId) ||
             !MakeAsset<TextureCube>("T_Sky", CubeTextureId) ||
+            !MakeAsset<RenderTargetTexture2D>("RT_Linear", RenderTargetId) ||
+            !MakeAsset<RenderTargetTexture2D>("RT_Srgb", SrgbRenderTargetId) ||
             !MakeAsset<MaterialFunction>("MF_First", FirstFunctionId) ||
             !MakeAsset<MaterialFunction>("MF_Second", SecondFunctionId) ||
             !MakeAsset<MaterialFunctionInstance>("MFI_Second", FunctionInstanceId) ||
@@ -209,6 +217,12 @@ struct NodeAssetsBench {
         };
         return compress(NormalTextureId, TextureCompressionSettings::Normalmap) &&
                compress(MaskTextureId, TextureCompressionSettings::Masks) &&
+               WithBorrow<RenderTargetTexture2D>(
+                   objects, RepresentativeOf(*set, SrgbRenderTargetId),
+                   [](RenderTargetTexture2D& target) noexcept {
+                       target.targetFormat = RenderTargetTextureFormat::RGBA8Srgb;
+                       return true;
+                   }) &&
                FillFunction(FirstFunctionId, {{FirstA, "A"}, {FirstB, "B"}},
                             {{FirstResult, "Result"}, {}}) &&
                FillFunction(SecondFunctionId, {{SecondA, "A"}, {SecondC, "C"}},
@@ -588,6 +602,8 @@ struct NodeAssetsBench {
         AssetId asset;
         bool classIsTexture2D = false;
         int64 sampler = -1;
+        // 가상 텍스처 노드의 내용 종류다.
+        int64 content = -1;
     };
 
     Seen Look(StringView type, StringView field, Span<const uint8> properties) noexcept {
@@ -610,6 +626,8 @@ struct NodeAssetsBench {
         seen.classIsTexture2D = reference.Value().ReadText("expectedClass").Value() == "Texture2D";
         auto sampler = reader.Value().ReadInteger("samplerType", -1);
         seen.sampler = sampler ? sampler.Value() : -1;
+        auto content = reader.Value().ReadInteger("materialType", -1);
+        seen.content = content ? content.Value() : -1;
         return seen;
     }
 

@@ -28,7 +28,7 @@ public sealed class EditorMaterial : EngineModuleRules
     // NodeGraphTools: the fragment JSON context of the canvas clipboard.
     // ToolElements, UiFramework, UiCore: the dock area and the tab labels. Localization: the tab and kind names.
     // EditorViewport, World, WorldIntegration, EngineAssets, AssetRuntime and Mesh: the material preview (sections 6 and 12.5). RenderData: the material domain.
-    // Inspector, CurveAssets, CurveAtlas, Texture, PhysicsAssets: the asset cell of material asset references and the classes it accepts.
+    // Inspector, CurveAssets, CurveAtlas, Texture, VirtualTextureTypes, PhysicsAssets: the asset cell of material asset references and the classes it accepts.
     // TargetProfiles, ShaderCore: the shader format the diagnosis translates for (section 11). PlatformWindow: copying diagnostics.
     // ShaderCompiler: the compile failures of material shaders (section 11.6). ContentHashing: telling edits the translation key leaves out.
     // RenderBase, MaterialRuntime: the pictures inside the nodes (section 12.5b): the shader host, the texture handles and the slots.
@@ -42,6 +42,6 @@ public sealed class EditorMaterial : EngineModuleRules
         "Localization", "EditorViewport", "World", "WorldIntegration", "EngineAssets", "AssetRuntime", "Mesh", "Config", "PlatformBase",
         "Inspector", "CurveAssets", "CurveAtlas", "Texture", "PhysicsAssets", "TargetProfiles", "ShaderCore", "PlatformWindow",
         "ShaderCompiler", "ContentHashing", "RenderBase", "MaterialRuntime", "RendererShaders", "UiRender",
-        "SettingsEditor"
+        "SettingsEditor", "VirtualTextureTypes"
     ];
 }

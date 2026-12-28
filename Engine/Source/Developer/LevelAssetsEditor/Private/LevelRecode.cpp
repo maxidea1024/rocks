@@ -125,10 +125,10 @@ Result<void> CheckRecodedNodes(Allocator& allocator, ObjectRegistry& registry,
 Result<void> EncodeRecodedLevel(Allocator& allocator, ObjectRegistry& registry,
                                 const ObjectAccessContext& access, ObjectHandle level,
                                 AssetId asset, StringView use, LevelSaveConfig config,
-                                const LevelRecodePlacements* placements,
+                                const LevelRecodePlacements* placements, StringView profileId,
                                 LevelBodyEncodeResult& out) noexcept {
-    if (auto encoded =
-            EncodeLevelBody(allocator, registry, registry.Types(), access, level, config, out);
+    if (auto encoded = EncodeLevelBody(allocator, registry, registry.Types(), access, level, config,
+                                       out, {}, nullptr, profileId);
         !encoded) {
         return encoded;
     }
@@ -183,7 +183,8 @@ Result<void> CheckRecodedPart(ObjectRegistry& registry, const ObjectAccessContex
 Result<void> EncodeRecodedCell(Allocator& allocator, ObjectRegistry& registry,
                                const ObjectAccessContext& access, ObjectHandle cell, AssetId asset,
                                StringView use, const LevelRecodePlacements* placements,
-                               LevelRecodeReport& report, LevelRecodePart& part) noexcept {
+                               StringView profileId, LevelRecodeReport& report,
+                               LevelRecodePart& part) noexcept {
     Array<LevelDiagnostic> found(allocator);
     if (auto valid = ValidateLevelForSave(registry, registry.Types(), access, cell,
                                           LevelCheckPoint::CookedCell, found);
@@ -205,9 +206,9 @@ Result<void> EncodeRecodedCell(Allocator& allocator, ObjectRegistry& registry,
         own.classTypes = placements->classTypes != nullptr ? &part.placementTypes : nullptr;
     }
 
-    if (auto encoded = EncodeRecodedLevel(allocator, registry, access, cell, asset, use,
-                                          LevelSaveConfig::Cooked,
-                                          placements != nullptr ? &own : nullptr, part.body);
+    if (auto encoded = EncodeRecodedLevel(
+            allocator, registry, access, cell, asset, use, LevelSaveConfig::Cooked,
+            placements != nullptr ? &own : nullptr, profileId, part.body);
         !encoded) {
         return encoded;
     }
@@ -229,7 +230,7 @@ Result<void> VisitRecodedNodes(ObjectRegistry& registry, const ObjectAccessConte
 Result<void> EncodeRecodedCells(Allocator& allocator, ObjectRegistry& registry,
                                 const ObjectAccessContext& access,
                                 const Array<RootRef<Level>>& cells, AssetId asset, StringView use,
-                                const LevelRecodePlacements* placements,
+                                const LevelRecodePlacements* placements, StringView profileId,
                                 const LevelRecodeCells& options, const LevelBodyEncodeResult& main,
                                 LevelRecodeReport& report, Array<ObjectHandle>& nodes) noexcept {
     Array<LevelRecodePart>& parts = *options.parts;
@@ -248,7 +249,7 @@ Result<void> EncodeRecodedCells(Allocator& allocator, ObjectRegistry& registry,
     for (const RootRef<Level>& cell : cells) {
         LevelRecodePart part(allocator);
         if (auto encoded = EncodeRecodedCell(allocator, registry, access, cell.Handle(), asset, use,
-                                             placements, report, part);
+                                             placements, profileId, report, part);
             !encoded) {
             return encoded;
         }
@@ -300,7 +301,7 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                                    const LevelRecodePlacements* placements,
                                    const LevelRecodeNodeCheck* nodeCheck,
                                    const LevelRecodeComponentData* componentData,
-                                   const LevelRecodeCells* cells) noexcept {
+                                   const LevelRecodeCells* cells, StringView profileId) noexcept {
     report = LevelRecodeReport{};
     RegistryOptions options;
     options.names = registry.Names();
@@ -413,8 +414,9 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                 if (error == ErrorCode::None && encodes) {
                     const LevelSaveConfig config =
                         cells != nullptr ? cells->config : LevelSaveConfig::Cooked;
-                    if (auto encoded = EncodeRecodedLevel(allocator, temporary, access, level,
-                                                          asset, use, config, placements, out);
+                    if (auto encoded =
+                            EncodeRecodedLevel(allocator, temporary, access, level, asset, use,
+                                               config, placements, profileId, out);
                         !encoded) {
                         error = encoded.Error();
                     }
@@ -427,9 +429,9 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                     }
 
                     if (error == ErrorCode::None && !cellLevels.IsEmpty()) {
-                        if (auto encoded =
-                                EncodeRecodedCells(allocator, temporary, access, cellLevels, asset,
-                                                   use, placements, *cells, out, report, allNodes);
+                        if (auto encoded = EncodeRecodedCells(
+                                allocator, temporary, access, cellLevels, asset, use, placements,
+                                profileId, *cells, out, report, allNodes);
                             !encoded) {
                             error = encoded.Error();
                         }

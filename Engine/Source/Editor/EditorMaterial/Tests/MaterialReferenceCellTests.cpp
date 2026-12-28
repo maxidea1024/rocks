@@ -40,6 +40,8 @@
 #include <TestSupport/Test.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 #include <ToolElements/PropertyGrid/PropertyGridValueWidth.h>
 
 // 머티리얼 에셋 참조 칸의 형식 표와 등록 시험이다(Docs/Design/MaterialEditor MED24). 칸의
@@ -84,9 +86,8 @@ TEST(MaterialReferenceCell_Types) {
 
     // 편집할 수 있는 참조 필드(배열 원소 포함) 가운데 형식이 없는 것은 대상 에셋이 아직 없는
     // 것뿐이다. 다른 이름이 나오면 그 칸은 이유 없이 잠긴 것이다.
-    const StringView waiting[] = {
-        "enumeration",   "font", "tag", "textureCollection", "textureCollectionObject",
-        "virtualTexture"};
+    const StringView waiting[] = {"enumeration", "font", "tag", "textureCollection",
+                                  "textureCollectionObject"};
     const TypeId reference = GeneratedType<material::MaterialAssetReference>::Id();
     usize typed = 0;
     for (const Span<const material::MaterialNodeDefinition> group :
@@ -124,8 +125,8 @@ TEST(MaterialReferenceCell_Types) {
     CHECK(filters->allowedTypes[0] == GeneratedType<StaticMesh>::Id());
     CHECK(filters->allowedTypes[1] == GeneratedType<SkeletalMesh>::Id());
     CHECK(editor::MaterialReferenceFilters(Guid{}) == nullptr);
-    CHECK(
-        !MaterialReferenceType(FieldId(GeneratedType<Material>::Schema(), "physicalMaterialMask")));
+    CHECK(!MaterialReferenceType(
+        FieldId(GeneratedType<Material>::Schema(), "renderTracePhysicalMaterials")));
     CHECK(!MaterialReferenceType(Guid{}));
 }
 
@@ -144,7 +145,10 @@ TEST(MaterialReferenceCell_InstanceTypes) {
         }
     }
 
-    CHECK(count == 10);
+    CHECK(count == 11);
+    const Optional<TypeId> ground = MaterialReferenceType(
+        FieldId(GeneratedType<editor::MaterialParameterObject>::Schema(), "virtualTexture"));
+    CHECK(ground && ground.Value() == GeneratedType<RuntimeVirtualTexture>::Id());
     const Optional<TypeId> function = MaterialReferenceType(
         FieldId(GeneratedType<editor::MaterialInstanceObject>::Schema(), "functionParent"));
     CHECK(function && function.Value() == GeneratedType<MaterialFunctionBase>::Id());

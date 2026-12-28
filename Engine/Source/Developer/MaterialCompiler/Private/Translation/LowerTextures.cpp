@@ -8,6 +8,7 @@
 #include "LoweringTable.h"
 #include "ParameterValues.h"
 #include "PreviewColor.h"
+#include "TextureInputs.h"
 #include "Translator.h"
 
 // 텍스처 노드 lowering이다(Docs/Design/MaterialSystem 6.10절 MS2c3a). 텍스처는 IR Texture 값(slot —
@@ -141,6 +142,30 @@ Result<bool> ReadSampleSettings(LoweringContext& context, SampleSettings& out) n
     return Result<bool>::Success(true);
 }
 
+// 머티리얼이 읽지 못하는 정수 형식의 텍스처면 진단하고 true다(Docs/Design/RenderTargetTexture
+// 4.4절).
+Result<bool> RejectsIntegerTexture(LoweringContext& context,
+                                   const MaterialTextureFacts& facts) noexcept {
+    if (!facts.integerFormat) {
+        return Result<bool>::Success(false);
+    }
+
+    SystemAllocator scratch;
+    StringBuilder<> message(scratch);
+    message << "Materials cannot sample an integer render target: ";
+    if (auto appended = AppendAsset(message, facts.asset); !appended) {
+        return Result<bool>::Failure(appended.Error());
+    }
+
+    if (auto reported =
+            context.Error(MaterialDiagnosticCode::InvalidProperty, StringView(), message.View());
+        !reported) {
+        return Result<bool>::Failure(reported.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
 // 참조 텍스처 값이다. 사실이 없으면 UE 문구로 진단하고 NoIrValue다.
 Result<IrValueId> AssetTexture(LoweringContext& context, Guid asset, uint8 samplerType) noexcept {
     const MaterialTextureFacts* facts = context.FindTexture(asset);
@@ -164,6 +189,12 @@ Result<IrValueId> AssetTexture(LoweringContext& context, Guid asset, uint8 sampl
         }
 
         return Result<IrValueId>::Success(NoIrValue);
+    }
+
+    auto rejected = RejectsIntegerTexture(context, *facts);
+    if (!rejected || rejected.Value()) {
+        return rejected ? Result<IrValueId>::Success(NoIrValue)
+                        : Result<IrValueId>::Failure(rejected.Error());
     }
 
     IrTexture texture;
@@ -209,6 +240,12 @@ Result<IrValueId> ParameterTexture(LoweringContext& context, Guid parameter, Gui
         return AssetTexture(context, asset, samplerType);
     }
 
+    auto rejected = RejectsIntegerTexture(context, *facts);
+    if (!rejected || rejected.Value()) {
+        return rejected ? Result<IrValueId>::Success(NoIrValue)
+                        : Result<IrValueId>::Failure(rejected.Error());
+    }
+
     MaterialParameterMetadata metadata;
     auto read = context.ParameterMetadata(metadata);
     if (!read || !read.Value()) {
@@ -251,8 +288,9 @@ const MaterialTextureFacts* FactsOf(LoweringContext& context, IrValueId texture,
     return context.FindTexture(slot.defaultAsset);
 }
 
-// value를 Float width 폭으로 맞춘다(UE ForceCast — 스칼라 복제, 짧으면 0, 길면 앞). Double은
-// addressModes로 낮춘다(UE WSApplyAddressMode — 좌표만, 그 밖 Double은 그냥 낮춘다).
+} // namespace
+
+// Double 좌표를 낮추는 식은 UE WSApplyAddressMode다.
 Result<IrValueId> FitFloat(LoweringContext& context, IrValueId value, uint8 width,
                            uint32 addressModes, StringView pin, StringView invalid,
                            bool coordinate) noexcept {
@@ -306,6 +344,8 @@ Result<IrValueId> FitFloat(LoweringContext& context, IrValueId value, uint8 widt
 
     return context.Append(current, padding.Value());
 }
+
+namespace {
 
 uint32 AddressModeOf(TextureAddress address) noexcept {
     switch (address) {
@@ -749,10 +789,14 @@ Result<void> LowerTextureSample(LoweringContext& context) noexcept {
                                  "Tex input requires a texture value");
         }
 
-        // UE TextureSample — SVT는 MCT_Texture가 아니다(HT:7020–7024).
-        if (value.type.texture == IrTextureKind::SparseVolumeTexture) {
-            return context.Error(MaterialDiagnosticCode::TypeMismatch, "TextureObject",
-                                 "Sampling unknown texture type: SparseVolumeTexture");
+        // UE TextureSample — SVT는 MCT_Texture가 아니다(HT:7020–7024). 가상 텍스처를 내는 노드는
+        // 없다.
+        if (IsBundledIrTexture(value.type.texture)) {
+            return context.Error(
+                MaterialDiagnosticCode::TypeMismatch, "TextureObject",
+                value.type.texture == IrTextureKind::RuntimeVirtualTexture
+                    ? StringView("Sampling unknown texture type: RuntimeVirtualTexture")
+                    : StringView("Sampling unknown texture type: SparseVolumeTexture"));
         }
 
         texture = input.Value();
@@ -1101,7 +1145,7 @@ Result<IrValueId> TextureInput(LoweringContext& context, StringView message,
         return input;
     }
 
-    if (value.op != IrOp::Texture || value.type.texture == IrTextureKind::SparseVolumeTexture) {
+    if (value.op != IrOp::Texture || IsBundledIrTexture(value.type.texture)) {
         if (auto reported =
                 context.Error(MaterialDiagnosticCode::TypeMismatch, "TextureObject", message);
             !reported) {

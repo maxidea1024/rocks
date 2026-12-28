@@ -1,0 +1,123 @@
+// 그린 페이지를 BC나 ETC2 블록으로 압축한다(엔진 셰이더 타입 RuntimeVirtualTextureCompressCompute —
+// Docs/Design/VirtualTexture 6.5절, UE VirtualTextureCompress.usf). 격자 전체를 한 번에 하고, 정수 texel 하나가 블록
+// 하나다. 8 byte 블록인 layer는 종류마다 많아야 하나라 smallBlocks 하나에, 16 byte 블록은 layer 번호의 largeBlocks에
+// 적는다. 퍼뮤테이션이 쓰지 않는 텍스처는 묶지 않는다.
+//
+// 차원: VIRTUAL_TEXTURE_CONTENT(WorldHeight는 압축하지 않는다), VIRTUAL_TEXTURE_ETC(D3D에는 없다).
+#include "/Engine/Private/Compute/BlockCompressionBc.rsh"
+#include "/Engine/Private/Compute/BlockCompressionEtc.rsh"
+#include "/Engine/Generated/RendererShaders/RuntimeVirtualTextureCompressParameters.rsh"
+#include "/Engine/Private/VirtualTexture/RuntimeVirtualTextureTargets.rsh"
+
+uint4 CompressSmallColorBlock(float3 colors[16]) {
+#if VIRTUAL_TEXTURE_ETC
+    return SplitBlockWords(CompressEtc2RgbBlock(colors));
+#else
+    return SplitBlockWords(CompressBc1Block(colors));
+#endif
+}
+
+uint4 CompressColorAlphaBlock(float3 colors[16], float alphas[16]) {
+#if VIRTUAL_TEXTURE_ETC
+    return CompressEtc2RgbaBlock(colors, alphas);
+#else
+    return CompressBc3Block(colors, alphas);
+#endif
+}
+
+uint4 CompressYCoCgBlock(float3 colors[16]) {
+#if VIRTUAL_TEXTURE_ETC
+    return CompressEtc2YCoCgBlock(colors);
+#else
+    return CompressBc3YCoCgBlock(colors);
+#endif
+}
+
+uint4 CompressTwoChannelBlock(float first[16], float second[16]) {
+#if VIRTUAL_TEXTURE_ETC
+    return CompressEacRg11Block(first, second);
+#else
+    return CompressBc5Block(first, second);
+#endif
+}
+
+uint4 CompressOneChannelBlock(float values[16]) {
+#if VIRTUAL_TEXTURE_ETC
+    return SplitBlockWords(CompressEacR11Block(values));
+#else
+    return SplitBlockWords(CompressBc4Block(values));
+#endif
+}
+
+int2 BlockTexelPosition(uint2 block, uint texel) {
+    return int2(block * BlockSide + uint2(texel & 3u, texel >> 2u));
+}
+
+// 블록마다 임시 배열이 커서 스레드를 32개로 묶는다. 64개면 FXC가 레지스터 총량을 경고한다. C++
+// RuntimeVirtualTextureCompressGroupWidth·Height와 같다.
+[numthreads(8, 4, 1)]
+void RuntimeVirtualTextureCompressCompute(uint3 id : SV_DispatchThreadID) {
+    float3 colors[16];
+    float alphas[16];
+    uint texel;
+    [unroll] for (texel = 0u; texel < BlockTexels; ++texel) {
+        const float4 value = LoadRuntimeVirtualTextureLayer0(BlockTexelPosition(id.xy, texel));
+        colors[texel] = value.rgb;
+        alphas[texel] = value.a;
+    }
+
+#if VIRTUAL_TEXTURE_CONTENT == VIRTUAL_TEXTURE_CONTENT_BASE_COLOR || \
+    VIRTUAL_TEXTURE_CONTENT == VIRTUAL_TEXTURE_CONTENT_BASE_COLOR_NORMAL_ROUGHNESS
+    runtimeVirtualTextureSmallBlocks[id.xy] = CompressSmallColorBlock(colors);
+#elif VIRTUAL_TEXTURE_CONTENT == VIRTUAL_TEXTURE_CONTENT_DISPLACEMENT
+    float values[16];
+    [unroll] for (texel = 0u; texel < BlockTexels; ++texel) {
+        values[texel] = colors[texel].r;
+    }
+
+    runtimeVirtualTextureSmallBlocks[id.xy] = CompressOneChannelBlock(values);
+#elif VIRTUAL_TEXTURE_CONTENT == VIRTUAL_TEXTURE_CONTENT_MASK4 || \
+    VIRTUAL_TEXTURE_CONTENT == VIRTUAL_TEXTURE_CONTENT_BASE_COLOR_NORMAL_SPECULAR
+    runtimeVirtualTextureLargeBlocks0[id.xy] = CompressColorAlphaBlock(colors, alphas);
+#elif VIRTUAL_TEXTURE_CONTENT == VIRTUAL_TEXTURE_CONTENT_BASE_COLOR_NORMAL_SPECULAR_YCOCG || \
+    VIRTUAL_TEXTURE_CONTENT == VIRTUAL_TEXTURE_CONTENT_BASE_COLOR_NORMAL_SPECULAR_MASK_YCOCG
+    runtimeVirtualTextureLargeBlocks0[id.xy] = CompressYCoCgBlock(colors);
+#else
+#error "VIRTUAL_TEXTURE_CONTENT is not compressed"
+#endif
+
+#if VIRTUAL_TEXTURE_CONTENT == VIRTUAL_TEXTURE_CONTENT_BASE_COLOR_NORMAL_ROUGHNESS || \
+    VIRTUAL_TEXTURE_CONTENT == VIRTUAL_TEXTURE_CONTENT_BASE_COLOR_NORMAL_SPECULAR
+    [unroll] for (texel = 0u; texel < BlockTexels; ++texel) {
+        const float4 value = LoadRuntimeVirtualTextureLayer1(BlockTexelPosition(id.xy, texel));
+        colors[texel] = value.rgb;
+        alphas[texel] = value.a;
+    }
+
+    runtimeVirtualTextureLargeBlocks1[id.xy] = CompressColorAlphaBlock(colors, alphas);
+#endif
+
+#if VIRTUAL_TEXTURE_CONTENT == VIRTUAL_TEXTURE_CONTENT_BASE_COLOR_NORMAL_SPECULAR_YCOCG || \
+    VIRTUAL_TEXTURE_CONTENT == VIRTUAL_TEXTURE_CONTENT_BASE_COLOR_NORMAL_SPECULAR_MASK_YCOCG
+    float normalX[16];
+    float normalY[16];
+    [unroll] for (texel = 0u; texel < BlockTexels; ++texel) {
+        const float2 value = LoadRuntimeVirtualTextureLayer1(BlockTexelPosition(id.xy, texel)).rg;
+        normalX[texel] = value.x;
+        normalY[texel] = value.y;
+    }
+
+    runtimeVirtualTextureLargeBlocks1[id.xy] = CompressTwoChannelBlock(normalX, normalY);
+    [unroll] for (texel = 0u; texel < BlockTexels; ++texel) {
+        const float4 value = LoadRuntimeVirtualTextureLayer2(BlockTexelPosition(id.xy, texel));
+        colors[texel] = value.rgb;
+        alphas[texel] = value.a;
+    }
+
+#if VIRTUAL_TEXTURE_CONTENT == VIRTUAL_TEXTURE_CONTENT_BASE_COLOR_NORMAL_SPECULAR_MASK_YCOCG
+    runtimeVirtualTextureLargeBlocks2[id.xy] = CompressColorAlphaBlock(colors, alphas);
+#else
+    runtimeVirtualTextureSmallBlocks[id.xy] = CompressSmallColorBlock(colors);
+#endif
+#endif
+}

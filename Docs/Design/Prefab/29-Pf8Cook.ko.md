@@ -145,7 +145,7 @@ PF8a만 있을 때의 한계(PF8b가 푼다):
    - W의 입력은 각 prefab의 contentRevision, 기준·중첩 키, 본문 타입의 (TypeId, 스키마 버전, Cooked 클래스 레코드·subobject 지문, EditorOnly 클래스 표지)다(3.5절).
    - 추가 노드 타입도 입력이다. override 집합이 더한 Object 노드(`overrides.added`와 `nested[i].overrides.added`의 Object 종류)의 타입은 그 prefab 본문 표에 없지만, 펼친 Cooked 본문 표에는 들어간다. 그래서 그 타입의 지금 지문 행(TypeId, 스키마 버전, 클래스 기본값·subobject 지문, EditorOnly 표지)을 TypeId 순·중복 하나로 키에 섞는다(`PrefabResolveKeyInput::addedTypes`, 모든 구성). 안 섞으면 variant가 더한 Component 타입의 기본값만 바뀌었을 때 키가 그대로라 다시 쿠킹되지 않고, 게임 Cooked 해석이 지문 다름으로 거부한다. 저장 스키마 버전은 override 해시(contentRevision)에 이미 있다.
      - EditorOnly 클래스 표지는 새로 더한다. `WorldTypeFingerprint`에 `editorOnly`를 더하고 `ComputePrefabResolvedRevision`이 키에 섞는다(모든 구성). 클래스가 EditorOnly로 바뀌면 빠지는 노드가 달라지는데 스키마 버전·기본값 지문은 그대로일 수 있어서다. 레벨 유도 키(LevelCook `WriteDerivedKey`)도 같은 칸을 쓴다(레벨 빼기도 같은 구멍이다).
-   - `PrefabCookFlattenVersion`은 이름 있는 상수다. C5 규칙(빼기·별칭·경로 행)을 바꾸면 이 상수와 처리기 버전 Guid를 함께 올린다. 그래서 같은 원천에서 쿠킹 출력 의미가 바뀌면 키도 바뀐다(PF8b 배치 대조가 낡은 배치를 잡는다, 캐시 키 (AssetId, revision)에 다른 원형이 오지 않는다).
+   - `PrefabCookFlattenVersion`은 이름 있는 상수다(지금 3 — 플랫폼별 값을 대상 프로파일의 값으로 쓴다, [가상 텍스처 5.4절](../VirtualTexture/05-RuntimeAssetVolume.ko.md)). C5 규칙(빼기·별칭·경로 행)을 바꾸면 이 상수와 처리기 버전 Guid를 함께 올린다. 그래서 같은 원천에서 쿠킹 출력 의미가 바뀌면 키도 바뀐다(PF8b 배치 대조가 낡은 배치를 잡는다, 캐시 키 (AssetId, revision)에 다른 원형이 오지 않는다).
    - 도메인 표지가 있으므로 편집기 패키지를 Cooked 구성으로 해석한 원형의 키(W 그대로)와 쿠킹 원형의 키는 갈린다.
    - 편집기 원천과 코드 기본값이 같으면 같은 값이다. PF8b의 레벨 쿠커가 같은 함수로 같은 값을 얻는다. 쿠킹 결과 byte를 읽지 않는다.
 7. 결과(`PrefabCookedArchetype`): 쿠킹 원형, Soft 쓰임(인코딩 결과 `softUses`), 뺀 노드 수다.

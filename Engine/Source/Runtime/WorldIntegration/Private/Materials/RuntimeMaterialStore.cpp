@@ -3,6 +3,7 @@
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
 #include <Platform/Memory.h>
+#include <WorldIntegration/Textures/RuntimeRenderTargetStore.h>
 
 namespace rocks {
 
@@ -51,10 +52,17 @@ void NoteRuntimeValueChange(RuntimeMaterialStore::Record& record, bool texture) 
 
 } // namespace
 
-RuntimeMaterialStore::RuntimeMaterialStore(Allocator& allocator) noexcept
-    : allocator_(allocator),
+RuntimeMaterialStore::RuntimeMaterialStore(Allocator& allocator,
+                                           RuntimeRenderTargetStore* renderTargets) noexcept
+    : allocator_(allocator), renderTargets_(renderTargets),
       storeId_(nextRuntimeMaterialStore.FetchAdd<platform::MemoryOrder::Relaxed>(1)),
       records_(allocator), laneUses_(allocator) {
+}
+
+RuntimeMaterialStore::~RuntimeMaterialStore() noexcept {
+    for (const Record& record : records_) {
+        DropTextureUses(record.values);
+    }
 }
 
 Result<RuntimeMaterialId> RuntimeMaterialStore::Create(AssetId parent) noexcept {
@@ -92,11 +100,16 @@ Result<void> RuntimeMaterialStore::Release(RuntimeMaterialId id) noexcept {
         return Result<void>::Success();
     }
 
-    DropLaneUses(record->values);
+    DropTextureUses(record->values);
     return records_.TryRemove(id.slot);
 }
 
-Result<void> RuntimeMaterialStore::AddLaneUse(const RuntimeMaterialTexture& texture) noexcept {
+Result<void> RuntimeMaterialStore::AddTextureUse(const RuntimeMaterialTexture& texture) noexcept {
+    if (!texture.renderTarget.IsNull()) {
+        return renderTargets_ != nullptr ? renderTargets_->AddUser(texture.renderTarget)
+                                         : Result<void>::Failure(ErrorCode::NotFound);
+    }
+
     if (texture.lane.IsNull()) {
         return Result<void>::Success();
     }
@@ -110,16 +123,22 @@ Result<void> RuntimeMaterialStore::AddLaneUse(const RuntimeMaterialTexture& text
     return Result<void>::Success();
 }
 
-void RuntimeMaterialStore::DropLaneUse(const RuntimeMaterialTexture& texture) noexcept {
+void RuntimeMaterialStore::DropTextureUse(const RuntimeMaterialTexture& texture) noexcept {
+    if (!texture.renderTarget.IsNull()) {
+        // 값이 있으면 저장소도 있고 번호도 살아 있다.
+        (void)renderTargets_->Release(texture.renderTarget);
+        return;
+    }
+
     uint32* uses = texture.lane.IsNull() ? nullptr : laneUses_.Find(texture.lane.slot);
     if (uses != nullptr && --*uses == 0) {
         (void)laneUses_.Erase(texture.lane.slot);
     }
 }
 
-void RuntimeMaterialStore::DropLaneUses(const Array<RuntimeMaterialValue>& values) noexcept {
+void RuntimeMaterialStore::DropTextureUses(const Array<RuntimeMaterialValue>& values) noexcept {
     for (const RuntimeMaterialValue& value : values) {
-        DropLaneUse(value.texture);
+        DropTextureUse(value.texture);
     }
 }
 
@@ -161,6 +180,13 @@ Result<void> RuntimeMaterialStore::SetTexture(RuntimeMaterialId id,
                  optional);
 }
 
+Result<void> RuntimeMaterialStore::SetVirtualTexture(RuntimeMaterialId id,
+                                                     const RuntimeMaterialParameter& parameter,
+                                                     AssetId value, bool optional) noexcept {
+    return Store(id, parameter, material::MaterialParameterType::RuntimeVirtualTexture, nullptr, 0,
+                 RuntimeMaterialTexture(value), optional);
+}
+
 Result<void> RuntimeMaterialStore::Store(RuntimeMaterialId id,
                                          const RuntimeMaterialParameter& parameter,
                                          material::MaterialParameterType type,
@@ -197,11 +223,11 @@ Result<void> RuntimeMaterialStore::Store(RuntimeMaterialId id,
             return Result<void>::Success();
         }
 
-        if (auto used = AddLaneUse(texture); !used) {
+        if (auto used = AddTextureUse(texture); !used) {
             return used;
         }
 
-        DropLaneUse(value.texture);
+        DropTextureUse(value.texture);
         const bool texturesChange =
             isTexture || value.type == material::MaterialParameterType::Texture;
         if (value.type != type) {
@@ -237,12 +263,12 @@ Result<void> RuntimeMaterialStore::Store(RuntimeMaterialId id,
     value.texture = texture;
     value.optional = optional;
     value.serial = record->nextSerial;
-    if (auto used = AddLaneUse(texture); !used) {
+    if (auto used = AddTextureUse(texture); !used) {
         return used;
     }
 
     if (auto pushed = record->values.TryPushBack(Move(value)); !pushed) {
-        DropLaneUse(texture);
+        DropTextureUse(texture);
         return Result<void>::Failure(pushed.Error());
     }
 
@@ -262,7 +288,7 @@ Result<void> RuntimeMaterialStore::Clear(RuntimeMaterialId id,
         if (RuntimeValueIs(record->values[index], parameter)) {
             const bool texture =
                 record->values[index].type == material::MaterialParameterType::Texture;
-            DropLaneUse(record->values[index].texture);
+            DropTextureUse(record->values[index].texture);
             (void)record->values.TryRemoveAt(index);
             NoteRuntimeValueChange(*record, texture);
             break;
@@ -279,7 +305,7 @@ Result<void> RuntimeMaterialStore::ClearAll(RuntimeMaterialId id) noexcept {
     }
 
     if (!record->values.IsEmpty()) {
-        DropLaneUses(record->values);
+        DropTextureUses(record->values);
         record->values.Clear();
         NoteRuntimeValueChange(*record, true);
     }
@@ -295,17 +321,64 @@ Result<void> RuntimeMaterialStore::CopyValues(RuntimeMaterialId from,
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (source == target) {
-        return Result<void>::Success();
+    return source == target ? Result<void>::Success() : ReplaceValues(*source, *target, false);
+}
+
+Result<void> RuntimeMaterialStore::CaptureValues(RuntimeMaterialId from,
+                                                 RuntimeMaterialId to) noexcept {
+    const Record* source = Find(from);
+    Record* target = FindRecord(to);
+    if (source == nullptr || target == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    if (source == target) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto replaced = ReplaceValues(*source, *target, true); !replaced) {
+        return replaced;
+    }
+
+    // 원본의 원본을 따라간다. 사본을 다시 담아도 알림은 한 자리에 모인다.
+    const RuntimeMaterialId origin = source->source.IsNull() ? from : source->source;
+    if (target->source != origin) {
+        target->source = origin;
+        target->reported.Clear();
+    }
+
+    return Result<void>::Success();
+}
+
+bool RuntimeMaterialStore::NoteReported(RuntimeMaterialId id, uint64 problem) const noexcept {
+    const Record* record = Find(id);
+    if (record == nullptr) {
+        return true;
+    }
+
+    if (const Record* origin = Find(record->source)) {
+        record = origin;
+    }
+
+    for (const uint64 known : record->reported) {
+        if (known == problem) {
+            return false;
+        }
+    }
+
+    (void)record->reported.TryPushBack(problem);
+    return true;
+}
+
+Result<void> RuntimeMaterialStore::ReplaceValues(const Record& source, Record& target,
+                                                 bool keepsSerials) noexcept {
     Array<RuntimeMaterialValue> values(allocator_);
-    if (auto reserved = values.TryEnsureCapacity(source->values.Size()); !reserved) {
+    if (auto reserved = values.TryEnsureCapacity(source.values.Size()); !reserved) {
         return reserved;
     }
 
-    uint32 serial = target->nextSerial;
-    for (const RuntimeMaterialValue& value : source->values) {
+    uint32 serial = target.nextSerial;
+    for (const RuntimeMaterialValue& value : source.values) {
         RuntimeMaterialValue copy(allocator_);
         if (auto copied = CopyRuntimeParameterKey(value.key, copy.key); !copied) {
             return copied;
@@ -317,24 +390,24 @@ Result<void> RuntimeMaterialStore::CopyValues(RuntimeMaterialId from,
         platform::MemoryCopy(copy.numbers, value.numbers, sizeof(copy.numbers));
         copy.texture = value.texture;
         copy.optional = value.optional;
-        copy.serial = serial++;
+        copy.serial = keepsSerials ? value.serial : serial++;
         (void)values.TryPushBack(Move(copy));
     }
 
     for (usize index = 0; index < values.Size(); ++index) {
-        if (auto used = AddLaneUse(values[index].texture); !used) {
+        if (auto used = AddTextureUse(values[index].texture); !used) {
             while (index-- > 0) {
-                DropLaneUse(values[index].texture);
+                DropTextureUse(values[index].texture);
             }
 
             return used;
         }
     }
 
-    DropLaneUses(target->values);
-    target->values = Move(values);
-    target->nextSerial = serial;
-    NoteRuntimeValueChange(*target, true);
+    DropTextureUses(target.values);
+    target.values = Move(values);
+    target.nextSerial = keepsSerials ? source.nextSerial : serial;
+    NoteRuntimeValueChange(target, true);
     return Result<void>::Success();
 }
 

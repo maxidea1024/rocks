@@ -25,8 +25,8 @@ bool SameTerrainVoxelSurface(const TerrainVoxelRow& a, const TerrainVoxelRow& b)
            a.componentSizeQuads == b.componentSizeQuads &&
            a.subsectionSizeQuads == b.subsectionSizeQuads && a.numSubsections == b.numSubsections &&
            a.heightmap == b.heightmap && a.heightmapScaleBias == b.heightmapScaleBias &&
-           a.heightmapRevision == b.heightmapRevision && a.lodBias == b.lodBias &&
-           a.weightmapScaleBias == b.weightmapScaleBias &&
+           a.heightmapRevision == b.heightmapRevision && a.holeRevision == b.holeRevision &&
+           a.lodBias == b.lodBias && a.weightmapScaleBias == b.weightmapScaleBias &&
            a.weightmapSubsectionOffset == b.weightmapSubsectionOffset;
 }
 
@@ -167,6 +167,7 @@ Result<void> TerrainVoxelTracker::UpdateRows(const RenderTerrainTable& table,
             current.heightmap = desc.heightmap;
             current.heightmapScaleBias = desc.heightmapScaleBias;
             current.heightmapRevision = desc.heightmapRevision;
+            current.holeRevision = desc.holeRevision;
             current.lodBias = desc.lodBias;
             current.weightmapScaleBias = desc.weightmapScaleBias;
             current.weightmapSubsectionOffset = desc.weightmapSubsectionOffset;

@@ -235,6 +235,8 @@ private:
     void AddMissingServices(World& world) noexcept;
     // `World.Audio` 객체를 만들어 문맥 `audio`에 넣는다(26장 30.1절 f-D1).
     Result<void> PlaceAudio(World& world) noexcept;
+    // `World.Rendering` 객체를 만들어 문맥 `rendering`에 넣는다(RenderTargetTexture 13장).
+    Result<void> PlaceRendering(World& world) noexcept;
     // `World.Physics` 객체를 만들어 world를 채우고 문맥 `physics`에 넣는다(27장 31.1절 i-D1).
     Result<void> PlacePhysics(World& world) noexcept;
     // object(클래스 type)를 문맥 `services`·`serviceTypes`에 넣는다(19.7절 f2c-D5).

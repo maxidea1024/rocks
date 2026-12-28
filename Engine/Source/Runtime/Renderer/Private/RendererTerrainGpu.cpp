@@ -7,6 +7,7 @@
 #include "RendererMaterialPassState.h"
 #include "RendererMeshDraw.h"
 
+#include <Core/Assert.h>
 #include <Core/Containers/BitArray.h>
 #include <Core/Diagnostics/Log.h>
 #include <Graphics/Device.h>
@@ -17,6 +18,7 @@
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/RuntimeVirtualTexturePageTargets.h>
 #include <Renderer/TerrainFrame.h>
 #include <Renderer/TerrainSharedGeometry.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -116,6 +118,26 @@ RendererGpu::TerrainMaterialPasses RendererGpu::TerrainPassesOf(graphics::Device
     return out;
 }
 
+bool RendererGpu::TerrainDensityUsesEngineShaders(graphics::Device& device,
+                                                  const TerrainDrawItem& item) noexcept {
+    if (item.pass != MeshPass::LightmapDensity || item.material.IsNull()) {
+        return false;
+    }
+
+    // 프로젝트 셰이더 집합이 없어도 밀도는 보인다(메시와 같다).
+    if (project_ == nullptr) {
+        return true;
+    }
+
+    const TerrainMaterialPasses chosen = TerrainPassesOf(device, item.material);
+    if (chosen.passes == nullptr || chosen.passes->hasLightmapDensity) {
+        return false;
+    }
+
+    ReportLightmapDensityMissing(*chosen.owner);
+    return true;
+}
+
 void RendererGpu::ReportTerrainHeightmapState(SceneBuffers& buffers, uint32 row,
                                               RenderHandle heightmap,
                                               RenderResourceState state) noexcept {
@@ -171,7 +193,8 @@ Result<GraphTexture> RendererGpu::TerrainFallbackHeightmap(TerrainDrawFrame& fra
 Result<graphics::PipelineHandle> RendererGpu::TerrainMaterialPipelineFor(
     PipelineCache& cache, const TerrainDrawItem& item, const MaterialGpu& owner,
     const MaterialGpu& passes, const MaterialPassShaders& shaders,
-    const TerrainDrawRequest& request, bool writesGBufferD, uint32& targetSamples) noexcept {
+    const TerrainDrawRequest& request, GBufferOptionalTargets written,
+    uint32& targetSamples) noexcept {
     MaterialVertexLayout layout;
     BuildTerrainVertexLayout(layout);
     GraphicsPipelineRequest pipeline;
@@ -190,8 +213,8 @@ Result<graphics::PipelineHandle> RendererGpu::TerrainMaterialPipelineFor(
     passState.material = renderer_->Materials().Find(owner.id);
     passState.hasDepth = passes.hasDepth;
     passState.gbuffer = request.gbuffer;
-    passState.gbufferD = request.gbufferD;
-    passState.writesGBufferD = writesGBufferD;
+    passState.attached = request.attached;
+    passState.written = written;
     passState.prepass = request.prepass;
     passState.withoutDepth = request.withoutDepth;
     passState.layered = request.layered;
@@ -199,8 +222,10 @@ Result<graphics::PipelineHandle> RendererGpu::TerrainMaterialPipelineFor(
     passState.roughDistortion = request.roughDistortion;
     passState.translucentBlend = request.translucentBlend;
     passState.dualSourceBlending = project_->Library().Facts().dualSourceBlending;
+    passState.pageTargets = request.pageTargets;
     passState.viewSamples = request.sampleCount;
     passState.sceneDepthFormat = sceneDepthFormat_;
+    passState.customDepthStencil = request.customStencil;
     SetMaterialPassState(pipeline.state, passState);
     targetSamples = pipeline.state.sampleCount;
     return cache.FindOrCreate(pipeline);
@@ -248,7 +273,8 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
 
     const TerrainRenderDesc& desc = table.Desc(item.row);
     // 위치 전용 항목에는 머티리얼이 없다.
-    const bool materialPass = !item.material.IsNull();
+    const bool materialPass =
+        !item.material.IsNull() && !TerrainDensityUsesEngineShaders(device, item);
     // 프로젝트 셰이더 집합이 없으면 머티리얼 그리기가 없다(메시 머티리얼 pass와 같다).
     if (materialPass && project_ == nullptr) {
         return Result<bool>::Success(false);
@@ -258,13 +284,20 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     const PassShaders* positionShaders = nullptr;
     TerrainMaterialPasses chosen;
     const MaterialPassShaders* materialShaders = nullptr;
-    bool writesGBufferD = false;
+    MaterialPassShaderChoice choice;
     if (!materialPass) {
         const bool wireframe = item.pass == MeshPass::Wireframe;
+        const bool density = item.pass == MeshPass::LightmapDensity;
         const bool editor = IsEditorMeshPass(item.pass);
-        const bool open = editor      ? EditorPassOpen(item.pass, EditorTerrainInput)
-                          : wireframe ? wireframeTerrainOpen_
-                                      : terrainPositionOpen_;
+        // Lightmap Density 셰이더가 없는 집합이면 렌더러가 view를 Lit으로 바꾸므로 알리지 않는다.
+        if (density && !lightmapDensityOpen_[EditorTerrainInput]) {
+            outcome.incomplete = true;
+            return Result<bool>::Success(false);
+        }
+
+        const bool open = density || (editor      ? EditorPassOpen(item.pass, EditorTerrainInput)
+                                      : wireframe ? wireframeTerrainOpen_
+                                                  : terrainPositionOpen_);
         if (!open) {
             bool& reported = editor      ? hitProxyTerrainMissingReported_
                              : wireframe ? terrainWireframeMissingReported_
@@ -283,17 +316,29 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
             return Result<bool>::Success(false);
         }
 
-        positionShaders = editor      ? &EditorPassShaders(item.pass, EditorTerrainInput)
+        positionShaders = density     ? &lightmapDensityShaders_[EditorTerrainInput]
+                          : editor    ? &EditorPassShaders(item.pass, EditorTerrainInput)
                           : wireframe ? &wireframeTerrainShaders_
                           : item.pass == MeshPass::ShadowDepth ? &shadowTerrainShaders_
                                                                : &depthTerrainShaders_;
     } else {
         chosen = TerrainPassesOf(device, item.material);
-        MaterialPassShaderChoice choice;
         if (chosen.passes != nullptr) {
-            choice = ChooseMaterialPassShaders(features, *chosen.owner, *chosen.passes,
-                                               {item.pass, request.gbuffer, request.gbufferD,
-                                                request.translucentVolumeView, request.layered});
+            // 지형에는 라이트맵이 없어 볼륨 정책만 있다(30.7.7절).
+            MaterialPassSelection selection;
+            selection.pass = item.pass;
+            selection.gbuffer = request.gbuffer;
+            selection.attached = request.attached;
+            selection.translucentVolumeView = request.translucentVolumeView;
+            selection.translucentBlend = request.translucentBlend;
+            selection.layered = request.layered;
+            selection.volumeLightmap = frame.volumeLightmap;
+            if (item.pass == MeshPass::RuntimeVirtualTexture) {
+                ROCKS_ASSERT(request.pageTargets != nullptr);
+                selection.virtualTextureOutput = request.pageTargets->output;
+            }
+
+            choice = ChooseMaterialPassShaders(features, *chosen.owner, *chosen.passes, selection);
         }
 
         outcome.translucencyVolumeMarkMissing =
@@ -304,7 +349,6 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
         }
 
         materialShaders = choice.shaders;
-        writesGBufferD = choice.writesGBufferD;
         outcome.translucentVolume = outcome.translucentVolume || choice.translucentVolume;
     }
 
@@ -405,15 +449,17 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     if (materialPass) {
         pipeline =
             TerrainMaterialPipelineFor(*frame.cache, item, *chosen.owner, *chosen.passes,
-                                       *materialShaders, request, writesGBufferD, targetSamples);
+                                       *materialShaders, request, choice.written, targetSamples);
     } else {
         MaterialVertexLayout layout;
         BuildTerrainVertexLayout(layout);
         pipeline = VertexInputPositionPipelineFor(
             *frame.cache, item.pass, item.cull, layout,
-            item.pass == MeshPass::ShadowDepth || IsEditorMeshPass(item.pass) ? 1u
-                                                                              : request.sampleCount,
-            *positionShaders, StringView());
+            item.pass == MeshPass::ShadowDepth || item.pass == MeshPass::CustomDepth ||
+                    IsEditorMeshPass(item.pass)
+                ? 1u
+                : request.sampleCount,
+            *positionShaders, StringView(), request.customStencil);
     }
 
     if (!pipeline) {
@@ -439,8 +485,15 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     const MaterialDraw* bound = nullptr;
     if (materialPass) {
         const char* step = "frame arena";
-        auto made = BuildMaterialDraw(device, *frame.handles, *frame.graph, *frame.importedTextures,
-                                      declared, accesses, *chosen.owner, *materialShaders, step);
+        MaterialDrawOverrides overrides;
+        if (choice.volumeLightmap) {
+            overrides.staticLighting.volume = {frame.buffers->volumeLightmap.GraphStack(),
+                                               frame.buffers->volumeLightmap.GraphAmbient()};
+        }
+
+        auto made =
+            BuildMaterialDraw(device, *frame.handles, *frame.graph, *frame.importedTextures,
+                              declared, accesses, *chosen.owner, *materialShaders, step, overrides);
         if (!made) {
             ReportTerrainRecordFailure(*frame.buffers, item.row, TerrainRecordStep::Material, step,
                                        made.Error(), StringView());
@@ -470,8 +523,9 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     draw.material = bound;
     draw.stencilReference = item.pass == MeshPass::BasePass && desc.receivesDecals
                                 ? RendererStencilReceiveDecal
-                            : request.responsiveStencil ? RendererStencilResponsiveAA
-                                                        : 0u;
+                            : item.pass == MeshPass::CustomDepth ? request.customStencilValue
+                            : request.responsiveStencil          ? RendererStencilResponsiveAA
+                                                                 : 0u;
     draw.castContactShadow = item.pass == MeshPass::BasePass && desc.castContactShadow;
     const bool translucent = item.pass == MeshPass::Translucent;
     draw.alphaHoldout = (item.pass == MeshPass::BasePass || translucent ||
@@ -529,6 +583,8 @@ RendererGpu::RecordTerrainDraws(TerrainDrawFrame& frame, const TerrainDrawReques
             return pass == MeshPass::ShadowDepth || pass == MeshPass::ShadowMaterial;
         case TerrainPassGroup::Wireframe:
             return pass == MeshPass::Wireframe;
+        case TerrainPassGroup::LightmapDensity:
+            return pass == MeshPass::LightmapDensity;
         }
 
         return false;

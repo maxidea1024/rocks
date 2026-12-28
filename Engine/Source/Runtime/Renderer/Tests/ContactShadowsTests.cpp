@@ -81,6 +81,7 @@ render::ContactShadowLight ShadowedLight() noexcept {
     light.nonCastingIntensity = 0.3f;
     light.eligible = true;
     light.castsShadows = true;
+    light.castsDynamicShadows = true;
     light.directional = true;
     light.direction = Vec3d(1.0, 0.0, 0.0);
     return light;
@@ -106,9 +107,14 @@ TEST(ContactShadows_LightFromPackedData) {
     CHECK(light.castingIntensity == 0.7f);
     CHECK(light.nonCastingIntensity == 0.2f);
     CHECK(light.eligible);
-    CHECK(light.castsShadows);
+    CHECK(light.castsShadows && light.castsDynamicShadows);
     CHECK(light.directional);
     CHECK(Near(light.direction.y, 0.6) && Near(light.direction.z, 0.8));
+
+    // 구운 mask만 읽는 광원은 그림자는 있고 동적 그림자는 없다.
+    packed[5].z += static_cast<float>(render::ForwardLightFlagMaskOnly);
+    light = render::ContactShadowLightFromPacked(packed);
+    CHECK(light.castsShadows && !light.castsDynamicShadows);
 
     render::RenderLightDesc point;
     point.kind = render::RenderLightKind::Point;
@@ -118,7 +124,7 @@ TEST(ContactShadows_LightFromPackedData) {
     render::PackForwardLightData(point, Vec3d(10.0, 0.0, 0.0), pointPacked);
     light = render::ContactShadowLightFromPacked(pointPacked);
     CHECK(!light.eligible);
-    CHECK(!light.castsShadows);
+    CHECK(!light.castsShadows && !light.castsDynamicShadows);
     CHECK(!light.directional);
     CHECK(Near(light.position.x, 100.0) && Near(light.position.y, 20.0) &&
           Near(light.position.z, 30.0));
@@ -191,6 +197,7 @@ TEST(ContactShadows_ReferenceLengthRules) {
 
     light = ShadowedLight();
     light.castsShadows = false;
+    light.castsDynamicShadows = false;
     CHECK(data.Run(light));
     CHECK(data.occlusion[5] == 0.0f);
     data.surfaces[6].shadingModel = static_cast<uint32>(ShadingModel::Eye);
@@ -199,6 +206,12 @@ TEST(ContactShadows_ReferenceLengthRules) {
     CHECK(Near(data.occlusion[6], 0.8));
 
     data.surfaces[6].shadingModel = static_cast<uint32>(ShadingModel::DefaultLit);
+    // 구운 mask만 읽는 광원도 자기 길이를 버린다.
+    light = ShadowedLight();
+    light.castsDynamicShadows = false;
+    CHECK(data.Run(light));
+    CHECK(data.occlusion[5] == 0.0f);
+
     light = ShadowedLight();
     light.length = 0.75f;
     CHECK(data.Run(light));
@@ -228,6 +241,7 @@ TEST(ContactShadows_ReferenceMaterialRule) {
     render::ContactShadowLight light = ShadowedLight();
     light.eligible = false;
     light.castsShadows = false;
+    light.castsDynamicShadows = false;
     light.length = 0.0f;
     render::ContactShadowReferenceInputs inputs = data.Inputs();
     inputs.positions = positions.View();

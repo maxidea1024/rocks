@@ -134,6 +134,65 @@ TEST(WorldIntegration_RuntimeMaterialSceneValues) {
     CHECK(rig.scene->RuntimeMaterials().Count() == 0);
 }
 
+// 가상 텍스처 값은 바꾼 것, 없으면 부모의 것이 읽히고, 값만 보내는 갱신에 실린다.
+TEST(WorldIntegration_RuntimeMaterialSceneVirtualTexture) {
+    SceneRig rig;
+    ParentMaterial parent(rig.allocator);
+    REQUIRE((parent.ready &&
+             parent.Add(material::MaterialParameterType::RuntimeVirtualTexture, "Ground", 0)));
+    const render::RenderVirtualTextureId base{AssetId{Guid{0x5254, 1}}};
+    const AssetId chosen{Guid{0x5254, 2}};
+    parent.Install(rig.resources);
+    rig.resources.materialDesc.virtualTextures =
+        Span<const render::RenderVirtualTextureId>(&base, 1);
+    rig.resources.Ensure(ParentAsset).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Begin());
+    const ScenePointers scenes(rig);
+    REQUIRE(scenes.materials != nullptr);
+    RenderMaterialScene& materials = *scenes.materials;
+    const Name ground = parent.Named("Ground").name;
+    auto made = materials.CreateRuntimeMaterial(ParentAsset);
+    REQUIRE(made);
+    const RuntimeMaterialId id = made.Value();
+    auto used = rig.connection->UseMaterial(id);
+    REQUIRE(used);
+    CHECK(materials.FindParameter(id, ground, RuntimeMaterialValueKind::VirtualTexture) ==
+          RuntimeMaterialParameterState::Found);
+    CHECK(materials.FindParameter(id, ground, RuntimeMaterialValueKind::Texture) ==
+          RuntimeMaterialParameterState::Missing);
+    auto value = materials.GetVirtualTexture(id, ground);
+    REQUIRE(value);
+    CHECK(value.Value() == base.asset);
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    const render::RenderMaterialAdd* add = FindAdd(frame, used.Value());
+    REQUIRE(add != nullptr);
+    CHECK((add->desc.virtualTextures.Size() == 2 && add->desc.virtualTextures[0] == base));
+    rig.connection->Commit(true);
+
+    CHECK(materials.SetVirtualTexture(id, parent.Named("Detail").name, chosen).Error() ==
+          ErrorCode::TypeMismatch);
+    CHECK(materials.SetTexture(id, ground, chosen).Error() == ErrorCode::TypeMismatch);
+    REQUIRE(materials.SetVirtualTexture(id, ground, chosen));
+    value = materials.GetVirtualTexture(id, ground);
+    REQUIRE(value);
+    CHECK(value.Value() == chosen);
+    REQUIRE(rig.Frame(frame));
+    REQUIRE((frame.packets.Size() == 1 && frame.packets[0].changes.materialUpdates.Size() == 1));
+    const render::RenderMaterialUpdate& update = frame.packets[0].changes.materialUpdates[0];
+    REQUIRE(update.virtualTextures.Size() == 2);
+    CHECK(update.virtualTextures[1].asset == chosen);
+    CHECK(update.parameters[ParentParameterCount].texture == 1);
+    rig.connection->Commit(true);
+
+    REQUIRE(materials.ClearValue(id, ground));
+    value = materials.GetVirtualTexture(id, ground);
+    REQUIRE(value);
+    CHECK(value.Value() == base.asset);
+    rig.connection->UnuseMaterial(id);
+    materials.ReleaseRuntimeMaterial(id);
+}
+
 // 이름과 키로 같은 파라미터에 적으면 마지막에 적은 값이 읽힌다. 종류가 달라 그리지 않는 값은 읽히지
 // 않는다.
 TEST(WorldIntegration_RuntimeMaterialSceneReadsAppliedValue) {

@@ -17,13 +17,14 @@
 static const float PathMinimumViewCosine = 1.0e-3;
 
 // 표면의 식이다: 보통 표면, 속이 찬 유리와 물, 두께가 없는 유리판, 매질 안의 한 자리, 머리카락, 표면 아래를 걸은 빛이 나가는
-// 자리와 행성의 땅.
+// 자리와 행성의 땅, 볼륨 조명을 받는 반투명.
 static const uint PathModelSurface = 0u;
 static const uint PathModelSolidGlass = 1u;
 static const uint PathModelThinGlass = 2u;
 static const uint PathModelMedium = 3u;
 static const uint PathModelHair = 4u;
 static const uint PathModelExit = 5u;
+static const uint PathModelVolumetric = 6u;
 
 // 광선이 표면에 닿은 모습이다.
 struct PathView {
@@ -63,6 +64,12 @@ struct PathSurface {
     bool transmits;
     // 그림자 광선이 안개와 대기를 지난다(유리나 물 안이 아니다). 비추는 pass가 채운다.
     bool seesVolumes;
+    // 이 자리에 닿은 경로가 구름을 본다(13.9절). 비추는 pass가 채운다.
+    bool seesClouds;
+    // 볼륨의 자리이고, 국소 광원의 빛을 광선 위에서 이미 더했다(13.10절). 비추는 pass가 채운다.
+    bool segmentLit;
+    // 볼륨 조명을 받는 반투명이 법선 쪽의 빛을 더 받는 정도다. 0이면 모든 방향에서 고르게, 2면 확산면처럼 받는다(13.11절).
+    float directionality;
     // Raster의 직접광 식이 읽는 값이다. 보통 표면과 머리카락만 채운다.
     ShadingParameters shading;
     SubsurfaceProfileLobes profileLobes;

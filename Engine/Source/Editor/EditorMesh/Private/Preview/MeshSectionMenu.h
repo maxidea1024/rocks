@@ -11,6 +11,12 @@
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 
+namespace rocks {
+
+class EditorPackageSet;
+
+} // namespace rocks
+
 namespace rocks::config {
 
 class ConfigContext;
@@ -50,8 +56,8 @@ struct EditorViewportClick;
 // 소유 스레드 전용이다.
 class MeshSectionMenu final {
 public:
-    // 모두 Release까지 산다. window는 없어도 된다(알림이 뜨지 않는다). settings는 천 정점 예산을
-    // 읽는 곳이고 없어도 된다.
+    // 모두 Release까지 산다. window는 없어도 된다(알림이 뜨지 않는다). packages는 천을 만들 때 굽는
+    // pose의 클립을 여는 곳이고, settings는 천 정점 예산을 읽는 곳이다. 둘 다 없어도 된다.
     struct StartArgs {
         EditDocument* document = nullptr;
         EditCommands* commands = nullptr;
@@ -60,6 +66,7 @@ public:
         MeshDetailsLayout* layout = nullptr;
         MeshPreviewState* state = nullptr;
         EditorPreviewViewport* viewport = nullptr;
+        EditorPackageSet* packages = nullptr;
         const config::ConfigContext* settings = nullptr;
     };
 
@@ -69,7 +76,7 @@ public:
     MeshSectionMenu(const MeshSectionMenu&) = delete;
     MeshSectionMenu& operator=(const MeshSectionMenu&) = delete;
 
-    // 오류: window·settings 말고 빠진 재료가 있음 InvalidArgument, 두 번 AlreadyExists.
+    // 오류: window·packages·settings 말고 빠진 재료가 있음 InvalidArgument, 두 번 AlreadyExists.
     Result<void> Start(const StartArgs& args) noexcept;
     // 열린 메뉴를 닫고 재료를 놓는다.
     void Release() noexcept;

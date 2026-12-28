@@ -455,10 +455,10 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
     PipelineCache& cache, Array<ImportedTexture>& importedTextures, const RenderViewResult& view,
     const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
-    GraphTexture blueNoise, HeterogeneousVolumeVoxelGridResources& out) noexcept {
+    GraphTexture blueNoise, const HeterogeneousVolumeVoxelGrid& grid, uint32 jitterFrame,
+    HeterogeneousVolumeVoxelGridResources& out) noexcept {
     out = HeterogeneousVolumeVoxelGridResources{};
     out.built = true;
-    const HeterogeneousVolumeVoxelGrid& grid = renderer_->GetHeterogeneousVolumeVoxelGrid();
     if (grid.IsEmpty() || grid.views.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -467,9 +467,10 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
         if (!heterogeneousVolumeVoxelGridMissingReported_) {
             heterogeneousVolumeVoxelGridMissingReported_ = true;
             Log::Warning(LogRenderer,
-                         "Renderer heterogeneous volume voxel grid shadows need the voxel grid "
-                         "compute shaders (recook the engine shaders); heterogeneous volumes cast "
-                         "no shadows with the voxel grid shadow pipeline (reported once)");
+                         "Renderer heterogeneous volume voxel grids need the voxel grid compute "
+                         "shaders (recook the engine shaders); heterogeneous volumes cast no "
+                         "voxel grid shadows and are missing from path traced views (reported "
+                         "once)");
         }
 
         return Result<void>::Success();
@@ -487,9 +488,8 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
         if (cells != lastHeterogeneousVolumeVoxelGridTooLarge_) {
             Log::Warning(LogRenderer,
                          "Renderer heterogeneous volume voxel grid of {Cells} top cells needs "
-                         "buffers larger than the device typed buffer of {Limit} elements; "
-                         "heterogeneous volumes cast no voxel grid shadows (raise the minimum "
-                         "voxel sizes)",
+                         "buffers larger than the device typed buffer of {Limit} elements; the "
+                         "grid is left empty (raise the minimum voxel sizes)",
                          cells, elementLimit);
         }
 
@@ -715,12 +715,12 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
         auto pipeline = cache.FindOrCreate(request);
         auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
         auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-            material->textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1);
-        auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
-            material->sparseVolumeSlots.Size() * MaterialStageCount + 1);
+            MaterialTextureBindingCapacity(material->textures.Size()));
+        auto pagedBindings = graph.Arena().TryNewArray<MaterialPagedTextureBinding>(
+            MaterialPagedTextureBindingCapacity(material->textures.Size()));
         auto* parameters = graph.AllocateParameters<MeshPassParameters>();
         auto failures = graph.Arena().TryNew<uint32>(0u);
-        if (!drawMaterial || !textureBindings || !sparseBindings || parameters == nullptr ||
+        if (!drawMaterial || !textureBindings || !pagedBindings || parameters == nullptr ||
             !failures) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -729,7 +729,8 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
         bool recorded = static_cast<bool>(pipeline);
         uint32 textureCount = 0;
         for (usize slot = 0; recorded && slot < material->textures.Size(); ++slot) {
-            // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
+            // 페이지로 나뉜 텍스처의 slot은 아래 AppendMaterialPagedTextureBindings가
+            // 묶는다(48.10절 4).
             if (material->textures[slot].IsNull()) {
                 continue;
             }
@@ -752,12 +753,12 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
         }
 
         // SVT는 desc 프레임이다(47.5g절 1 — 음수는 uint32로 범위 밖이라 없음 binding).
-        uint32 sparseVolumeCount = 0;
+        uint32 pagedTextureCount = 0;
         const uint32 svtFrame = static_cast<uint32>(item.desc.sparseVolumeTextureFrame);
-        recorded = recorded && AppendMaterialSparseVolumeBindings(
+        recorded = recorded && AppendMaterialPagedTextureBindings(
                                    graph, accesses, srv, *material, rasterize, svtFrame,
                                    textureBindings.Value().Data(), textureCount,
-                                   sparseBindings.Value().Data(), sparseVolumeCount, nullptr)
+                                   pagedBindings.Value().Data(), pagedTextureCount, nullptr)
                                    .IsOk();
         if (!recorded) {
             if (!material->recordFailureReported) {
@@ -811,8 +812,8 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
 
         bound.textures = textureBindings.Value().Data();
         bound.textureCount = textureCount;
-        bound.sparseVolumes = sparseBindings.Value().Data();
-        bound.sparseVolumeCount = sparseVolumeCount;
+        bound.pagedTextures = pagedBindings.Value().Data();
+        bound.pagedTextureCount = pagedTextureCount;
         // 볼륨 상수(47.5f절 — 광원 목록·안개는 쓰지 않는다)와 hvGrid*(이 view translated)다.
         HeterogeneousVolumeConstants volumeConstants = MakeHeterogeneousVolumeConstants(
             item, settings, view.view, HeterogeneousVolumeLightingCache::Off,
@@ -825,9 +826,9 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
         volumeConstants.hvGridTop = {
             static_cast<uint32>(grid.topResolution.x), static_cast<uint32>(grid.topResolution.y),
             static_cast<uint32>(grid.topResolution.z), static_cast<uint32>(voxels)};
-        volumeConstants.hvGridControl = {static_cast<uint32>(options.bottomLevelResolution),
-                                         options.indirection ? 1u : 0u, options.jitter ? 1u : 0u,
-                                         options.homogeneousAggregation ? 1u : 0u};
+        volumeConstants.hvGridControl = {
+            static_cast<uint32>(options.bottomLevelResolution), options.indirection ? 1u : 0u,
+            options.jitter ? jitterFrame + 1u : 0u, options.homogeneousAggregation ? 1u : 0u};
         const HeterogeneousVolumeBounds& bounds = item.worldBounds;
         volumeConstants.hvGridVolumeMin =
             HeterogeneousVolumeGridFloat4(bounds.origin - bounds.extent - camera, 0.0f);
@@ -1053,7 +1054,8 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridDebug(
     if (!voxelGrid.built) {
         if (auto built = AddHeterogeneousVolumeVoxelGridPasses(
                 device, handles, graph, cache, importedTextures, view, sceneParameters, bindings,
-                blueNoise, voxelGrid);
+                blueNoise, renderer_->GetHeterogeneousVolumeVoxelGrid(),
+                view.constants.stateFrameIndex, voxelGrid);
             !built) {
             return built;
         }

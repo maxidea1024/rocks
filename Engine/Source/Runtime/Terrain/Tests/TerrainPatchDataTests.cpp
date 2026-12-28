@@ -161,8 +161,8 @@ struct DataScene {
                         EditChangeKind::Committed, EditOrigin::User));
     }
 
-    SoftObjectRef<Texture2D> Texture(const AssetId& id) noexcept {
-        SoftObjectRef<Texture2D> made(TerrainAllocator());
+    SoftObjectRef<rocks::Texture> Texture(const AssetId& id) noexcept {
+        SoftObjectRef<rocks::Texture> made(TerrainAllocator());
         CHECK(made.TryAssign(id, StringView()));
         return made;
     }

@@ -177,6 +177,37 @@ bool RegionIs(Device& device, TextureHandle texture, uint32 mip, const TextureRe
     return true;
 }
 
+// 이미지 layers장(배열의 층이나 깊이 면)을 한꺼번에 읽어, region.layer의 사각형 안만 inside이고
+// 나머지는 모두 outside 색인지 본다(mip 0).
+bool LayerRegionIs(Device& device, TextureHandle texture, const TextureRegion2D& region,
+                   uint32 layers, Color inside, Color outside, Allocator& allocator) noexcept {
+    Array<uint8> read(allocator);
+    const usize image = static_cast<usize>(RegionTextureSize) * RegionTextureSize;
+    if (!read.TryResize(image * layers * RegionTexelBytes) ||
+        !device.ReadTexture(texture, 0, 0, read.View())) {
+        return false;
+    }
+
+    for (usize texel = 0; texel < image * layers; ++texel) {
+        const usize x = texel % RegionTextureSize;
+        const usize y = texel / RegionTextureSize % RegionTextureSize;
+        const bool in = texel / image == region.layer && x >= region.x &&
+                        x < region.x + region.width && y >= region.y &&
+                        y < region.y + region.height;
+        const Color expected = in ? inside : outside;
+        const uint8* value = read.Data() + texel * RegionTexelBytes;
+        if (value[0] != expected.r || value[1] != expected.g || value[2] != expected.b) {
+            printf("    layer %llu texel (%llu, %llu) is (%u, %u, %u)\n",
+                   static_cast<unsigned long long>(texel / image),
+                   static_cast<unsigned long long>(x), static_cast<unsigned long long>(y), value[0],
+                   value[1], value[2]);
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 사각형 갱신(RenderBase 6.2절 개정 85 — 지형 TNR2): 같은 프레임의 전체 갱신 뒤 사각형 갱신 순서,
 // 행 간격이 행 byte보다 큰 원본, mip 1 사각형, 거부 묶음(거부 뒤 내용 그대로).
 void RunTextureRegion(Bench& bench) noexcept {
@@ -261,17 +292,15 @@ void RunTextureRegion(Bench& bench) noexcept {
                      ? device.CreateTexture(arrayDesc, layers.View())
                      : Result<TextureHandle>::Failure(ErrorCode::OutOfMemory);
     if (array) {
-        Check(device.UpdateTextureRegion(array.Value(), 0, corner,
+        TextureRegion2D second = corner;
+        second.layer = 1;
+        Check(device.UpdateTextureRegion(array.Value(), 0, second,
                                          uint64{corner.width} * RegionTexelBytes, small.View())
-                      .Error() == ErrorCode::InvalidArgument,
-              "texture region update rejects an array texture");
+                      .IsOk() &&
+                  LayerRegionIs(device, array.Value(), second, 2, Blue, Red, allocator),
+              "texture region update changes one layer of an array texture");
         device.Retire(array.Value());
     }
-
-    Check(device.UpdateTextureRegion(bench.target, 0, corner,
-                                     uint64{corner.width} * RegionTexelBytes, small.View())
-                  .Error() == ErrorCode::InvalidArgument,
-          "texture region update rejects a render target");
 
     TextureDesc volumeDesc = desc;
     volumeDesc.dimension = TextureDimension::Texture3D;
@@ -282,10 +311,13 @@ void RunTextureRegion(Bench& bench) noexcept {
                       ? device.CreateTexture(volumeDesc, slices.View())
                       : Result<TextureHandle>::Failure(ErrorCode::OutOfMemory);
     if (volume) {
-        Check(device.UpdateTextureRegion(volume.Value(), 0, corner,
+        TextureRegion2D second = corner;
+        second.layer = 1;
+        Check(device.UpdateTextureRegion(volume.Value(), 0, second,
                                          uint64{corner.width} * RegionTexelBytes, small.View())
-                      .Error() == ErrorCode::InvalidArgument,
-              "texture region update rejects a 3D texture");
+                      .IsOk() &&
+                  LayerRegionIs(device, volume.Value(), second, 2, Blue, Red, allocator),
+              "texture region update changes one depth slice of a 3D texture");
         device.Retire(volume.Value());
     }
 

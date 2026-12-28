@@ -14,6 +14,9 @@ struct UiFrameTexture {
     UiTextureSampling sampling = UiTextureSampling::Image;
     // 부호화된 값을 담은 감마 렌더 타깃이다(53.8절 4항 — UI_SOURCE_GAMMA 셰이더로 읽는다).
     bool gammaSource = false;
+    // UI 밖에서 만든 텍스처다(LaneUiRenderer::RegisterExternalTexture). 같은 그래프의 앞 pass가
+    // 썼을 수 있다.
+    bool external = false;
 };
 
 // 프레임 arena에 복사한 그리기 묶음 하나다(UiCore DrawBatch의 복사본). textures는 commands와 같은

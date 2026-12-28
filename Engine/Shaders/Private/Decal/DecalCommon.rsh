@@ -17,6 +17,8 @@
 #endif
 
 #define MATERIAL_SUPPLY_SCENE 1
+// 가상 텍스처의 피드백을 덧그리는 칸에 적는다(Docs/Design/VirtualTexture 7.8절). 깊이를 쓰지 않는 pass다.
+#define MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK 2
 #include "/Engine/Private/Decal/DecalSupply.rsh"
 #include "/Engine/Private/Common/DeviceDepth.rsh"
 #include "/Engine/Private/Decal/DecalSceneDepth.rsh"
@@ -51,6 +53,7 @@ float DecalMipmapLevel(float2 textureSize) {
 #define MaterialPassDecalDerivativeY(c) DecalUvDerivative(float4(0.0, 1.0, 0.0, 0.0))
 
 #include "/Engine/Private/Material/MaterialCommon.rsh"
+#include "/Engine/Private/VirtualTexture/VirtualTextureFeedbackPass.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
 
 #include "/Engine/Private/Decal/DecalMaterial.rsh"
@@ -129,11 +132,13 @@ DecalPixelOutput DecalPixelMain(float4 svPosition) {
     const float3 swizzle = (local * 0.5 + 0.5).zyx;
     DecalPassUv = swizzle.xy;
     DecalPassSvPosition = svPosition;
+    BeginMaterialVirtualTexture(svPosition.xy);
     MaterialInputs inputs = DecalMaterialInputs(swizzle, translated, svPosition);
     FinishDecalMaterialInputs(inputs);
 
     const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
     const float opacity = DecalMaterialOpacity(inputs, swizzle);
+    WriteMaterialVirtualTextureFeedback(uint(decalParams.z));
 
     // UE DecalCommonOutput(DC:89–168).
 #if DECAL_RENDERSTAGE == DECAL_RENDERSTAGE_AO
@@ -149,6 +154,14 @@ DecalPixelOutput DecalPixelMain(float4 svPosition) {
 
     DecalPixelOutput output = (DecalPixelOutput)0;
     output.mrt0 = float4(color, opacity);
+#if DECAL_RENDERTARGETMODE == DECAL_RENDERTARGETMODE_SCENECOLOR ||                                      \
+    DECAL_RENDERTARGETMODE == DECAL_RENDERTARGETMODE_GBUFFER ||                                         \
+    DECAL_RENDERTARGETMODE == DECAL_RENDERTARGETMODE_GBUFFER_NONORMAL
+    // 가상 텍스처 보기 모드(Docs/Design/VirtualTexture 9.1.5절)는 아래 면의 색을 그대로 둔다.
+    if (IsVirtualTextureViewMode()) {
+        output.mrt0 = float4(0.0, 0.0, 0.0, 0.0);
+    }
+#endif
 #if DECAL_RENDERTARGETMODE == DECAL_RENDERTARGETMODE_DBUFFER
     // UE EncodeDBufferData(DBS:400–414): B는 128/255가 0이다.
     output.mrt0 = float4(surface.baseColor, opacity);
@@ -157,17 +170,19 @@ DecalPixelOutput DecalPixelMain(float4 svPosition) {
 #elif DECAL_RENDERTARGETMODE == DECAL_RENDERTARGETMODE_GBUFFER ||                                       \
     DECAL_RENDERTARGETMODE == DECAL_RENDERTARGETMODE_GBUFFER_NONORMAL
     GBufferData data;
-    data.staticLighting = false;
+    data.staticLightingMarks = 0u;
     data.normal = inputs.pixelNormal;
     data.baseColor = surface.baseColor;
     data.metallic = surface.metallic;
     data.specular = surface.specular;
     data.roughness = surface.roughness;
     data.ambientOcclusion = surface.ambientOcclusion;
+    data.indirectIrradiance = 0.0;
     // UE는 decal을 늘 DefaultLit으로 쓴다(B.a는 블렌드가 RGB만 써서 남는다).
     data.shadingModel = ShadingModelDefaultLit;
     data.perObjectData = 1.0;
-    const GBufferTargets targets = EncodeGBuffer(data);
+    // C는 rgb만 쓰므로 알파의 규칙은 상관없다.
+    const GBufferTargets targets = EncodeGBuffer(data, PlainGBufferOcclusion());
 #if DECAL_RENDERTARGETMODE == DECAL_RENDERTARGETMODE_GBUFFER
     output.mrt1 = float4(targets.a.rgb, opacity);
     output.mrt2 = float4(targets.b.rgb, opacity);

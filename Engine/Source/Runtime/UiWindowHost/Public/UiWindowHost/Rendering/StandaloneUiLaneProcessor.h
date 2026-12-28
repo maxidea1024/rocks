@@ -25,6 +25,10 @@ public:
     Result<void> OnLaneStart(render::RenderLaneContext& context) noexcept override;
     void OnLaneStop(render::RenderLaneContext& context) noexcept override;
 
+    render::EngineRenderResources* EngineResources() noexcept override {
+        return &resources_;
+    }
+
     UiLaneRenderer& Ui() noexcept {
         return ui_;
     }

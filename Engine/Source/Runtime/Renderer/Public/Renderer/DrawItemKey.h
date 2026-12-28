@@ -79,14 +79,25 @@ enum class MeshPass : uint8 {
     // 그리고 velocity와 offset 텍스처를 함께 쓴다. 서 있어도 그린다.
     MotionVectorOffset = 21,
     // Radia 카드 캡처(37.5g절 — 항목이 없는 그리기 전용 pass: 카드 주인 행의 BasePass 항목을 카드
-    // 카메라마다 RadiaCardCaptureVertex·RadiaCardCapturePixel로 그린다, UE LumenCardCapture)다.
+    // 카메라마다 RadiaCardCaptureVertex·RadiaCardCapturePixel로 그린다. 지형은 LOD 0의 격자를
+    // 그린다, UE LumenCardCapture)다.
     RadiaCardCapture = 22,
     // 앞층 반사의 표면(37.5r절 RD9c — 표면 조명을 받는 반투명 section만, UE
     // EMeshPass::LumenFrontLayerTranslucencyGBuffer)이다. 깊이를 쓰며 맨 앞의 표면만 남긴다.
-    RadiaFrontLayer = 23
+    RadiaFrontLayer = 23,
+    // 편집 보기 모드 Lightmap Density(Ignis 14.19.3절 — 항목이 없는 그리기 전용 pass: view의
+    // BasePass 항목을 그린다)다. 마스크나 WPO section은 section
+    // 머티리얼(LightmapDensityMaterialVertex· LightmapDensityMaterialPixel), 나머지는 엔진
+    // 셰이더(LightmapDensityVertex·LightmapDensityPixel)로 그린다.
+    LightmapDensity = 24,
+    // 런타임 가상 텍스처의 페이지다(Docs/Design/VirtualTexture 6장, UE EMeshPass::VirtualTexture).
+    // 행에 항목이 없는 그리기 전용 pass다. 페이지마다 물체와 LOD를 따로 골라
+    // (AppendRuntimeVirtualTextureDraws) RuntimeVirtualTextureVertex·RuntimeVirtualTexturePixel로
+    // 그린다.
+    RuntimeVirtualTexture = 25
 };
 
-inline constexpr uint32 MeshPassCount = 24;
+inline constexpr uint32 MeshPassCount = 26;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;
@@ -100,10 +111,11 @@ struct DrawItemKey {
     // 메시 section 번호다. Particles 행의 항목(메시가 null)은 입자 그리기 번호(ParticleDrawTable —
     // 53.13절 FU13)다.
     uint32 section = 0;
-    // 라이트맵으로 그리는 BasePass 항목의 atlas(30.6.3절 RS7e1 — 없으면 null)다. 텍스처 묶음이
-    // atlas마다 다르다.
+    // 라이트맵으로 그리는 BasePass·Translucent·SingleLayerWater 항목의 atlas(30.6.3절 — 없으면
+    // null)다. 텍스처 묶음이 atlas마다 다르다.
     RenderLightmapAtlasId lightmapAtlas = {};
-    // 메시 라이트맵 UV 채널이 든 UV 쌍 번호(채널 ÷ 2, 라이트맵이 없으면 0)다. 정점 배치가 읽는다.
+    // 메시 라이트맵 UV 채널이 든 UV 쌍 번호(채널 ÷ 2, 라이트맵을 받지 않으면 0)다. 정점 배치가
+    // 읽는다. 굽지 않은 물체의 BasePass 항목도 갖는다(밀도 보기 — Ignis 14.19.3절).
     uint32 lightmapTexCoordPair = 0;
 
     bool operator==(const DrawItemKey&) const noexcept = default;

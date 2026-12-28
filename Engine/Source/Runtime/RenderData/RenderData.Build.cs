@@ -5,6 +5,8 @@ using Rocks.Build.Rules;
 // (section 14.2, decision RN5): MaterialDomain, BlendMode and ShadingModel. Material stage MS3b created the module early because the
 // material asset fields need these enums (Docs/Design/MaterialSystem section 4.6, request MRD15). Renderer RS0a2 adds the scene
 // description value types (section 22.2): ids, the id allocator, the scene change list, view and mesh descriptions and the frame packet.
+// The runtime virtual texture enums, values and size functions live here because the renderer and the material schema both need them
+// (Docs/Design/VirtualTexture decision VTD17).
 // GraphicsTypes provides the vertex and index formats and MetaSchema the lane transfer mark. Reflected enums need ObjectRuntime for the
 // generated code. Generated header <RenderData/MaterialEnums.generated.h>, module registration
 // rocks::generated::RenderData::RegisterModuleTypes (called by RegisterRenderDataTypes), identity spec RenderData.rocksids.json.

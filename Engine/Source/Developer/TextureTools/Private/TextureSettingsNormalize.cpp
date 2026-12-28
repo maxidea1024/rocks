@@ -4,6 +4,7 @@
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Texture/Texture.generated.h>
+#include <TextureTools/RenderTargetTextureCook.h>
 #include <TextureTools/TextureImport.h>
 
 // 텍스처 설정 정규화다(Docs/Design/AssetSystem 12.12절 — UE Texture.cpp PostEditChangeProperty
@@ -210,6 +211,10 @@ Result<void> RegisterTextureTypeHooks(void* state, AssetTypeHookTable& table,
     }
 
     (void)tokens.TryPushBack(rocks::Move(registered.Value()));
+    if (auto targets = RegisterRenderTargetTextureTypeHooks(table, tokens); !targets) {
+        return targets;
+    }
+
     // 원본 묶음 재구성(12.14절 A5j2).
     return texture_import::RegisterTextureSourceRebuildHooks(table, tokens);
 }

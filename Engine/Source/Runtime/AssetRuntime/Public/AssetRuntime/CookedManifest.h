@@ -33,7 +33,9 @@ inline constexpr uint8 CookedManifestMagic[4] = {'R', 'M', 'A', 'N'};
 // 8: 헤더의 프로젝트 셰이더 설정 비트(Renderer 32.4절 RS9a2 — CookedManifestShaderSetting*).
 // 9: 언어별 에셋 판 짝 테이블(Localization 6.5절 LZ5d2a — CookedManifest::localizedVariants).
 // 10: 쿠킹한 문구 파일 테이블(Localization 7.6절 LZ5b2c3a — CookedManifest::texts).
-inline constexpr uint32 CookedManifestFormatVersion = 10;
+// 11: 항목마다의 콘텐츠 해시와 헤더의 전체 콘텐츠 해시(GameNetworking 6.69절 —
+//     CookedManifest::contentHash).
+inline constexpr uint32 CookedManifestFormatVersion = 11;
 
 // 파일 byte 상한이다.
 inline constexpr uint64 CookedManifestMaxFileBytes = uint64{1} * 1024 * 1024 * 1024;
@@ -208,7 +210,11 @@ enum class CookedManifestField : uint32 {
     TextCulture,
     TextBytes,
     TextHash,
-    TextOrder
+    TextOrder,
+    // v11 콘텐츠 해시(GameNetworking 6.69절)다: 헤더의 전체 해시(reader 잘림, 항목에서 다시 구한
+    // 값과 다름)와 항목의 해시(reader 잘림)다.
+    TotalContentHash,
+    EntryContentHash
 };
 
 // 헤더 칸 진단의 detail 값이다(항목 번호가 없다).
@@ -265,6 +271,9 @@ struct CookedManifestEntry {
     uint64 optionalSidecarBytes = 0;
     ContentHash optionalSidecarHash{};
     ContentHash cookKey{};
+    // 서버와 클라이언트가 같아야 하는 저장 내용의 해시다(v11 — GameNetworking 6.69절). 레벨과
+    // prefab만 갖고 나머지는 0이다. 쿠킹 대상과 압축이 달라도 같다.
+    ContentHash contentHash{};
     // CookedManifestFlags 비트 합이다.
     uint32 flags = 0;
     // PrimaryAsset bundle이다(이름 byte 엄격 오름차순).
@@ -391,6 +400,9 @@ struct ROCKS_ASSETRUNTIME_API CookedManifest {
     ContentHash cookSettings{};
     // 엔진 콘텐츠 설정(`Engine/Config/EngineContent.json5`)의 SHA-256이다(AS 10.4절 결정 4).
     ContentHash engineContentSettings{};
+    // 모든 항목의 contentHash를 묶은 값이다(v11 — ComputeCookedContentHash). 게임 서버와
+    // 클라이언트가 접속할 때 견준다. 0이면 값이 없다(에디터 원천 모드).
+    ContentHash contentHash{};
     // 프로젝트 셰이더 설정 비트다(v8 — CookedManifestShaderSetting*, 프로필 shaderSettings).
     uint32 shaderSettings = 0;
     uint32 cookerVersion = 0;
@@ -443,13 +455,22 @@ struct ROCKS_ASSETRUNTIME_API CookedManifest {
 ROCKS_ASSETRUNTIME_API Result<void> CopyCookedManifestEntry(const CookedManifestEntry& from,
                                                             CookedManifestEntry& out) noexcept;
 
-// 두 항목의 모든 칸(id·타입·경로 힌트·크기·SHA·cookKey·flags·bundle·의존)이 같은지다(AS 22.4절 1
-// — 같은 항목은 로더 표를 바꾸지 않는다).
+// 두 항목의 모든 칸(id·타입·경로 힌트·크기·SHA·cookKey·콘텐츠 해시·flags·bundle·의존)이
+// 같은지다(AS 22.4절 1 — 같은 항목은 로더 표를 바꾸지 않는다).
 ROCKS_ASSETRUNTIME_API bool SameCookedManifestEntry(const CookedManifestEntry& left,
                                                     const CookedManifestEntry& right) noexcept;
 
+// contentHash가 0이 아닌 항목의 (에셋 id, contentHash)를 entries 순서로 묶은 해시다. 항목 하나를
+// 더하거나 빼도 달라지고, 그런 항목이 없어도 0이 아니다. entries는 AssetId 순이어야 한다. 쿠커가
+// 병합까지 끝낸 항목으로 구해 헤더에 둔다. 예:
+//   manifest.contentHash = ComputeCookedContentHash(manifest);
+ROCKS_ASSETRUNTIME_API ContentHash
+ComputeCookedContentHash(const CookedManifest& manifest) noexcept;
+
 // 모델을 AS 10.1절·10.3절 4항 규칙(헤더 → backend 표 → 항목 칸 → 항목 사이 → artifact 표 → 판
-// 짝 테이블 — Localization 6.5절 LZ5d2a → 문구 테이블 — 7.6절 LZ5b2c3a)으로 검증한다. scratch는
+// 짝 테이블 — Localization 6.5절 LZ5d2a → 문구 테이블 — 7.6절 LZ5b2c3a → 전체 콘텐츠 해시)으로
+// 검증한다. 전체 콘텐츠 해시는 ComputeCookedContentHash와 같아야 하고, 0이면 해시를 가진 항목이
+// 없어야 한다. scratch는
 // 경로 힌트·bundle 비교 키와 판 짝 variant 정렬의 임시 저장소다(반환 전에 돌려준다).
 //
 // 오류: 위반은 CorruptPackage / InvalidArgument(section = CookedManifestField, detail = 항목·

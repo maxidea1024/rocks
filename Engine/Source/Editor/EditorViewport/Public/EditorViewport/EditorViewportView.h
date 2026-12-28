@@ -61,6 +61,7 @@ public:
     using RealtimeChangedHandler = Delegate<void(bool)>;
     using ViewChangedHandler = Delegate<void()>;
     using ExposureCommittedHandler = Delegate<void()>;
+    using ShowOptionChangedHandler = Delegate<void()>;
 
     // Realtime 초깃값은 UE 기본이다(원근 켬·직교 끔 — STD197).
     EditorViewportView(Allocator& allocator, ShellSceneRendering* scenes,
@@ -95,6 +96,28 @@ public:
 
     // 바닥 격자 보임을 바꾼다(같으면 아무 일도 없다). 바뀌면 다시 그리고 바뀜 처리기를 부른다.
     void SetGridVisible(bool visible) noexcept;
+
+    // 볼륨 라이트맵의 표본을 구로 보이는가다(Docs/Design/Ignis 14.19.5·14.19.7절 — UE Show >
+    // Visualize > Volumetric Lightmap, 기본 끔). 저장은 레벨 viewport가 한다.
+    bool IsVolumeLightmapSamplesVisible() const noexcept {
+        return volumeLightmapSamplesVisible_;
+    }
+
+    // 표본의 보임을 바꾼다(같으면 아무 일도 없다). 바뀌면 다시 그리고, 표시 설정 처리기와 바뀜
+    // 처리기를 부른다.
+    void SetVolumeLightmapSamplesVisible(bool visible) noexcept;
+
+    // 가상 텍스처에만 그리는 물체도 보이는가다(Docs/Design/VirtualTexture 9.1.5절 — UE Show >
+    // Developer > Virtual Texture Primitives, 기본 끔). 저장은 레벨 viewport가 한다.
+    bool IsVirtualTexturePrimitivesVisible() const noexcept {
+        return virtualTexturePrimitivesVisible_;
+    }
+
+    // 그 물체의 보임을 바꾼다. 알리는 것은 SetVolumeLightmapSamplesVisible과 같다.
+    void SetVirtualTexturePrimitivesVisible(bool visible) noexcept;
+
+    // 저장하는 표시 설정이 바뀌면 부른다(레벨 viewport가 저장한다). 빈 처리기는 뗀다.
+    void SetOnShowOptionChanged(ShowOptionChangedHandler&& handler) noexcept;
 
     EditorViewportType ViewportType() const noexcept {
         return navigation_.Camera().type;
@@ -330,6 +353,7 @@ private:
     RealtimeChangedHandler onRealtimeChanged_{};
     ExposureCommittedHandler onExposureCommitted_{};
     ViewChangedHandler onViewChanged_{};
+    ShowOptionChangedHandler onShowOptionChanged_{};
     ViewChangedHandler onCameraChanged_{};
     // 마지막으로 알린 카메라의 Revision이다.
     uint64 notifiedCamera_ = 0;
@@ -359,6 +383,8 @@ private:
     bool realtime_ = false;
     bool keepsDrawing_ = false;
     bool gridVisible_ = true;
+    bool volumeLightmapSamplesVisible_ = false;
+    bool virtualTexturePrimitivesVisible_ = false;
     // 이번 끌기에서 커서 잠금을 요청했는가다(처음 Move에 한 번 — capture가 풀리면 지운다).
     bool cursorLocked_ = false;
     // 입력 hook과 그것이 받은 누름이 진행 중인가다.

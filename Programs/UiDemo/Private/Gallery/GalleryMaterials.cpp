@@ -76,7 +76,8 @@ Result<void> MakeGalleryMaterialDesc(const Material& material, Array<UiTextureId
 }
 
 GalleryMaterials::GalleryMaterials(Allocator& allocator) noexcept
-    : allocator_(allocator), leases_(allocator), notices_(allocator), settledWaits_(allocator) {
+    : allocator_(allocator), leases_(allocator), notices_(allocator), changedTextures_(allocator),
+      changedTargets_(allocator), settledWaits_(allocator) {
 }
 
 GalleryMaterials::~GalleryMaterials() noexcept {
@@ -453,10 +454,18 @@ bool GalleryMaterials::Tick(GalleryAssetWait wait) noexcept {
 
     (void)textureCache_->HandleNotices(notices_.View());
     (void)textureCache_->Update();
+    // 장면 연결이 없어 새 판을 직접 바꾼다(Docs/Design/RenderTargetTexture 6.1절). 브러시가 새
+    // 텍스처를 이은 뒤에 옛 것을 놓는다 — 두 일이 lane의 줄에 이 순서로 서고, 옛 것을 실은 프레임은
+    // 그 앞에 있다.
+    changedTextures_.Clear();
+    changedTargets_.Clear();
+    const uint32 replaced = textureCache_->PublishNext(changedTextures_, changedTargets_);
     (void)materialCache_->Update();
     const bool loading = assetBrushes_->Update();
+    textureCache_->ReleaseRetired(replaced);
     RunSettledWaits();
-    return loading;
+    // 만들고 있는 새 판이 있으면 쉬지 않는다(통지를 받아야 바꾼다).
+    return loading || textureCache_->NextCount() != 0;
 }
 
 Result<void> GalleryMaterials::SettleAssets() noexcept {

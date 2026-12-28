@@ -4,9 +4,11 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <MaterialSchema/PolyteMaterialSupport.h>
 #include <MaterialSchema/SubsurfaceProfileSettings.h>
 #include <Object/AssetId.h>
 #include <RenderData/RenderMaterialDesc.h>
+#include <World/Textures/RenderTargetRef.h>
 #include <WorldIntegration/Materials/SpecularProfileRenderData.h>
 #include <WorldIntegration/Materials/ToonProfileRenderData.h>
 
@@ -46,6 +48,9 @@ struct MaterialRenderInfo {
     // 칸은 textureAssets가 null이고 여기 오류가 있다 — 장면은 그 텍스처 없이 그리고, UI 에셋
     // brush는 그 머티리얼을 Failed로 둔다(41.16절 6항). 수명은 textureAssets와 같다.
     Span<const ErrorCode> textureErrors;
+    // desc.textures 칸마다 실행 중 render target이다(아니면 null — 그 칸은 textureAssets에서
+    // null이다). 런타임 머티리얼만 갖고 나머지는 비어 있다. 수명은 textureAssets와 같다.
+    Span<const RuntimeRenderTargetId> renderTargets;
     // artifact 주인 번호 공간 순 subsurface profile 에셋과 그 값이다(ResolveMaterialReferenceTables
     // subsurfaceProfiles — Docs/Design/Renderer 32.6.12절). 렌더러 profile id는 장면 연결이 매긴다
     // (RenderSceneConnection): desc는 subsurfaceProfileCount만 채우고 subsurfaceProfiles는 비워
@@ -98,6 +103,9 @@ struct MaterialRenderInfo {
     // 47.5g절 6). 이종 볼륨이 해상도·프레임을 받고 스트리밍을 요청할 SVT다. 파라미터가 없거나 값이
     // null이면 null이다.
     AssetId firstSparseVolumeTexture;
+    // 이 머티리얼의 섹션을 Polyte로 그릴 수 있는지다(Docs/Design/Polyte 8.1.1절). desc가 있을 때만
+    // 뜻이 있다.
+    material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
 };
 
 // 준비가 끝난 머티리얼 새 판을 지금 보일지다(Docs/Design/RocksStrata 49.4절 2항).

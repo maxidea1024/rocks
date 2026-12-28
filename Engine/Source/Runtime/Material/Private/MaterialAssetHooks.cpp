@@ -167,7 +167,8 @@ Result<void> AddGraphReferences(const AssetTypeHookContext& context,
             reference.role == material::MaterialAssetReferenceRole::SubsurfaceProfile ||
             reference.role == material::MaterialAssetReferenceRole::ToonProfile ||
             reference.role == material::MaterialAssetReferenceRole::SpecularProfile ||
-            reference.role == material::MaterialAssetReferenceRole::SparseVolumeTexture;
+            reference.role == material::MaterialAssetReferenceRole::SparseVolumeTexture ||
+            reference.role == material::MaterialAssetReferenceRole::VirtualTexture;
         if ((hasReferenceTables && isInTable) || reference.asset == context.asset) {
             continue;
         }
@@ -316,6 +317,15 @@ Result<void> FunctionInstanceBuildDependencies(const AssetTypeHookContext& conte
     for (usize index = 0; index < instance.sparseVolumeTextureOverrides.Size(); ++index) {
         if (auto added = AddAssetOf(
                 context, instance.sparseVolumeTextureOverrides[index].value.Handle(), sink);
+            !added) {
+            return added;
+        }
+    }
+
+    // 부르는 머티리얼의 번역이 내용의 종류를 읽는다(VirtualTexture 7.5절).
+    for (usize index = 0; index < instance.virtualTextureOverrides.Size(); ++index) {
+        if (auto added =
+                AddAssetOf(context, instance.virtualTextureOverrides[index].value.Handle(), sink);
             !added) {
             return added;
         }

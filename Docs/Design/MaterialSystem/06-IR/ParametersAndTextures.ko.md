@@ -85,7 +85,7 @@ MS2c는 네 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
 | TextureSample | 위 순서 | ME:2770–2950 |
 | TextureSampleParameter2D·Cube·2DArray·CubeArray·Volume | 파라미터 Texture로 TextureSample과 같은 샘플. 기본 asset 종류가 노드 종류와 다르면 "Found <종류>, requires <노드 종류>"(null이면 "Found NULL, requires …"), Cube·2DArray·CubeArray·Volume은 Coordinates 필수(스키마 Required — UE "Cube sample needs UV input" 등 문구). parameterName이 있으면 gatherMode·AutomaticViewMipBias 입력은 UE처럼 쓰지 않는다(속성 automaticViewMipBias만). parameterName이 없으면 UE처럼 TextureSample 경로다(gather·입력 view mip bias를 쓴다 — ME:4022–4025) | ME TextureSampleParameter* |
 
-- **편차·한계.** 외부 텍스처(External 샘플 종류)는 TODO(MPQ-ExternalTexture — 그 샘플은 PrerequisiteMissing 늦은 진단). 가상 텍스처 샘플 종류는 TODO(MPQ-RuntimeVirtualTexture). 스트리밍 기록(MaterialStoreTexSample)은 UE도 보통 no-op이라 내지 않는다. 텍스처 슬롯 순서는 UE 첫 접근 순이 아니라 (출처, id, 샘플러 출처) 순 결정적 배치다. 한 텍스처를 두 샘플러 출처로 샘플링하면 slot이 둘이다(UE는 텍스처 하나를 두 샘플러로 샘플링 — Rocks 바인딩 규칙의 편차, 텍스처 상한은 slot 수로 센다).
+- **편차·한계.** 외부 텍스처(External 샘플 종류)는 TODO(MPQ-ExternalTexture — 그 샘플은 PrerequisiteMissing 늦은 진단). 가상 텍스처 샘플 종류는 TODO(MPQ-VirtualTexture). 스트리밍 기록(MaterialStoreTexSample)은 UE도 보통 no-op이라 내지 않는다. 텍스처 슬롯 순서는 UE 첫 접근 순이 아니라 (출처, id, 샘플러 출처) 순 결정적 배치다. 한 텍스처를 두 샘플러 출처로 샘플링하면 slot이 둘이다(UE는 텍스처 하나를 두 샘플러로 샘플링 — Rocks 바인딩 규칙의 편차, 텍스처 상한은 slot 수로 센다).
 
 **MS2c3b 나머지 텍스처 노드.**
 - **IR `TextureSize`(90).** 피연산자 텍스처, 즉시값 [0]은 0 크기·1 texel 크기(1/크기). 타입은 2DArray·Volume이 Float3(층·깊이 포함), 그 밖 Float2(UE `GetTexturePropertyValueType`). 빈도 `Uniform`이고 상수 식 프로그램 연산이다: 프로그램은 텍스처 값(`Texture` — slot 번호 leaf)과 `TextureSize`를 명령으로 담고, 실행기는 slot의 **논리 크기**(스트리밍과 상관없이 바뀌지 않는다 — 7.4절 스트리밍 규칙)를 읽는다. 그래서 크기는 늘 상수 블록 멤버이고 원문은 `materialFloats[k]`로 읽는다(UE `FMaterialUniformExpressionTextureProperty`와 같은 자리). 프로그램 형식 버전은 그대로 1이다(MS2c2와 함께 처음 내는 형식).

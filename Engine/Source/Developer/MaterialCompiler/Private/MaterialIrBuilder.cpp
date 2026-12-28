@@ -444,6 +444,14 @@ bool IrBuilder::IsNumeric(IrValueId id) const noexcept {
     return id < values_.Size() && !values_[id].type.IsOpaque();
 }
 
+bool IrBuilder::IsVirtualTexture(IrValueId id) const noexcept {
+    return IsValid(id) && values_[id].type == IrTextureType(IrTextureKind::RuntimeVirtualTexture);
+}
+
+bool IrBuilder::IsVirtualTextureLoad(IrValueId id) const noexcept {
+    return IsValid(id) && values_[id].op == IrOp::VirtualTextureLoad;
+}
+
 bool IrBuilder::IsConstant(IrValueId id) const noexcept {
     return IsValid(id) && values_[id].op == IrOp::Constant;
 }
@@ -1303,9 +1311,9 @@ Result<IrValueId> IrBuilder::SampledTexture(IrValueId texture, IrSamplerSource s
 Result<IrValueId> IrBuilder::TextureSample(const IrTextureSampleDesc& desc, IrValueId texture,
                                            IrValueId uv, IrValueId first,
                                            IrValueId second) noexcept {
-    // SVT는 SparseVolume* 연산으로만 표본한다.
+    // 자원 여럿을 묶은 slot은 자기 연산(SparseVolume*·VirtualTexture*)으로만 읽는다.
     if (!IsValid(texture) || !values_[texture].type.IsTexture() || !IsNumeric(uv) ||
-        values_[texture].type.texture == IrTextureKind::SparseVolumeTexture ||
+        IsBundledIrTexture(values_[texture].type.texture) ||
         static_cast<uint8>(desc.mipMode) > static_cast<uint8>(IrTextureMipMode::Gradient) ||
         static_cast<uint8>(desc.samplerSource) > static_cast<uint8>(IrSamplerSource::SharedClamp) ||
         static_cast<uint8>(desc.gather) > static_cast<uint8>(IrTextureGather::Alpha)) {
@@ -1645,6 +1653,88 @@ Result<IrValueId> IrBuilder::SparseVolumeCombine(IrValueId lower, IrValueId uppe
     value.operands[0] = lower;
     value.operands[1] = upper;
     value.operands[2] = fraction;
+    return Intern(value);
+}
+
+Result<IrValueId> IrBuilder::VirtualTextureUv(IrValueId texture, IrValueId world,
+                                              bool isDirection) noexcept {
+    const IrType expected = isDirection ? IrFloat(3) : IrDouble(3);
+    if (!IsVirtualTexture(texture) || !IsNumeric(world) || !(values_[world].type == expected)) {
+        return Result<IrValueId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    IrValue value;
+    value.type = IrFloat(2);
+    value.op = IrOp::VirtualTextureUv;
+    value.operandCount = 2;
+    value.operands[0] = texture;
+    value.operands[1] = world;
+    value.immediate[0] = isDirection ? 1 : 0;
+    return Intern(value);
+}
+
+Result<IrValueId> IrBuilder::VirtualTextureLoad(IrValueId texture, IrValueId uv,
+                                                IrValueId gradients, IrValueId mip,
+                                                uint64 addressMode, bool isLevel,
+                                                bool hasFeedback) noexcept {
+    if (!IsVirtualTexture(texture) || !IsNumeric(uv) || !IsNumeric(gradients) || !IsNumeric(mip) ||
+        !(values_[uv].type == IrFloat(2)) || !(values_[gradients].type == IrFloat(4)) ||
+        !(values_[mip].type == IrFloat(1)) || addressMode > IrVirtualTextureWrap) {
+        return Result<IrValueId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    IrValue value;
+    value.type = IrFloatMatrix(4, 4);
+    value.op = IrOp::VirtualTextureLoad;
+    value.operandCount = 4;
+    value.operands[0] = texture;
+    value.operands[1] = uv;
+    value.operands[2] = gradients;
+    value.operands[3] = mip;
+    value.immediate[0] = addressMode;
+    value.immediate[1] = isLevel ? 1 : 0;
+    value.immediate[2] = hasFeedback ? 1 : 0;
+    return Intern(value);
+}
+
+Result<IrValueId> IrBuilder::VirtualTextureSample(IrValueId texture, IrValueId load,
+                                                  uint32 layer) noexcept {
+    if (!IsVirtualTexture(texture) || !IsVirtualTextureLoad(load) ||
+        layer >= IrVirtualTextureMaxLayers) {
+        return Result<IrValueId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    IrValue value;
+    value.type = IrFloat(MaxIrComponents);
+    value.op = IrOp::VirtualTextureSample;
+    value.operandCount = 2;
+    value.operands[0] = texture;
+    value.operands[1] = load;
+    value.immediate[0] = layer;
+    return Intern(value);
+}
+
+Result<IrValueId> IrBuilder::VirtualTextureUnpack(IrValueId texture, IrValueId load,
+                                                  IrValueId first, IrValueId second,
+                                                  IrVirtualTextureProperty property,
+                                                  rocks::VirtualTextureContent content) noexcept {
+    if (!IsVirtualTexture(texture) || !IsVirtualTextureLoad(load) || !IsNumeric(first) ||
+        !IsNumeric(second) || !(values_[first].type == IrFloat(MaxIrComponents)) ||
+        !(values_[second].type == IrFloat(MaxIrComponents)) ||
+        VirtualTextureLayersOf(content, property).count == 0) {
+        return Result<IrValueId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    IrValue value;
+    value.type = VirtualTexturePropertyType(property);
+    value.op = IrOp::VirtualTextureUnpack;
+    value.operandCount = 4;
+    value.operands[0] = texture;
+    value.operands[1] = load;
+    value.operands[2] = first;
+    value.operands[3] = second;
+    value.immediate[0] = static_cast<uint64>(property);
+    value.immediate[1] = static_cast<uint64>(content);
     return Intern(value);
 }
 

@@ -26,6 +26,7 @@ enum class LinkTable : uint8 {
     Collections,
     SubsurfaceProfiles,
     SparseVolumeTextures,
+    VirtualTextures,
     ToonProfiles,
     SpecularProfiles
 };
@@ -44,6 +45,8 @@ bool InLinkTable(material::MaterialAssetReferenceRole role, LinkTable table) noe
         return role == material::MaterialAssetReferenceRole::SubsurfaceProfile;
     case LinkTable::SparseVolumeTextures:
         return role == material::MaterialAssetReferenceRole::SparseVolumeTexture;
+    case LinkTable::VirtualTextures:
+        return role == material::MaterialAssetReferenceRole::VirtualTexture;
     case LinkTable::ToonProfiles:
         return role == material::MaterialAssetReferenceRole::ToonProfile;
     case LinkTable::SpecularProfiles:
@@ -72,13 +75,36 @@ uint32 ReferenceIndex(const MaterialTranslationLinkInputs& inputs, Span<const Ob
     return material::NoMaterialReference;
 }
 
-// 텍스처 asset의 번호다. 번호 공간은 종류가 정한다(SVT는 SVT 표 — MaterialSystem 6.14절 2항).
-uint32 TextureReferenceIndex(const MaterialTranslationLinkInputs& inputs, bool sparseVolume,
+// 텍스처 slot 종류의 테이블이다.
+LinkTable TextureTable(material::IrTextureKind kind) noexcept {
+    if (kind == material::IrTextureKind::SparseVolumeTexture) {
+        return LinkTable::SparseVolumeTextures;
+    }
+
+    return kind == material::IrTextureKind::RuntimeVirtualTexture ? LinkTable::VirtualTextures
+                                                                  : LinkTable::Textures;
+}
+
+// 텍스처 파라미터 종류의 테이블이다.
+LinkTable TextureTable(material::MaterialParameterType type) noexcept {
+    if (type == material::MaterialParameterType::SparseVolumeTexture) {
+        return LinkTable::SparseVolumeTextures;
+    }
+
+    return type == material::MaterialParameterType::RuntimeVirtualTexture
+               ? LinkTable::VirtualTextures
+               : LinkTable::Textures;
+}
+
+// 텍스처 asset의 번호다. 번호 공간은 종류가 정한다(MaterialSystem 6.14절 2항).
+uint32 TextureReferenceIndex(const MaterialTranslationLinkInputs& inputs, LinkTable table,
                              Guid asset) noexcept {
-    return sparseVolume ? ReferenceIndex(inputs, inputs.references->sparseVolumeTextures.View(),
-                                         asset, LinkTable::SparseVolumeTextures)
-                        : ReferenceIndex(inputs, inputs.references->textures.View(), asset,
-                                         LinkTable::Textures);
+    const MaterialReferenceTables& references = *inputs.references;
+    const Array<ObjectHandle>& field =
+        table == LinkTable::SparseVolumeTextures ? references.sparseVolumeTextures
+        : table == LinkTable::VirtualTextures    ? references.virtualTextures
+                                                 : references.textures;
+    return ReferenceIndex(inputs, field.View(), asset, table);
 }
 
 // 정체의 출처다(정체 순 — 이진 탐색). 없으면 null이다.
@@ -226,8 +252,7 @@ MaterialTranslationLinker::Finish(NamePool& names,
     }
 
     const auto textureIndex = [this](material::MaterialParameterType type, Guid asset) noexcept {
-        return TextureReferenceIndex(
-            inputs_, type == material::MaterialParameterType::SparseVolumeTexture, asset);
+        return TextureReferenceIndex(inputs_, TextureTable(type), asset);
     };
     if (auto emitted = table_->Emit(names, textureIndex, parameters); !emitted) {
         return Result<bool>::Failure(emitted.Error());
@@ -286,14 +311,16 @@ MaterialTranslationLinker::LinkTextures(const MaterialTranslationLinkSource& sou
             textureAsset = table_->DefaultTexture(parameter);
         }
 
-        const bool sparseVolume = slot.kind == material::IrTextureKind::SparseVolumeTexture;
-        const uint32 texture = TextureReferenceIndex(inputs_, sparseVolume, textureAsset);
+        const LinkTable table = TextureTable(slot.kind);
+        const uint32 texture = TextureReferenceIndex(inputs_, table, textureAsset);
         if (texture == material::NoMaterialReference) {
             Log::Error(LogMaterialCook,
                        "Material {Asset}: texture {Texture} of slot {Slot} is not in the "
                        "material's referenced {Table}",
                        inputs_.asset, textureAsset, slot.id,
-                       sparseVolume ? "sparse volume textures" : "textures");
+                       table == LinkTable::SparseVolumeTextures ? "sparse volume textures"
+                       : table == LinkTable::VirtualTextures    ? "virtual textures"
+                                                                : "textures");
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 

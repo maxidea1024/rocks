@@ -210,13 +210,14 @@ UE 공유 속성 중 들이는 것(근거 `LandscapeProxy.h` 줄 번호, 기본�
 | `grassTypeOverrides` | `GrassTypesOverrides`(842) | 덮어쓰기 가능 | 비움 |
 | `enablePolyte` | `bEnableNanite`(491) | 상속 | 끔 |
 | `polyteLodIndex`, `polyteSkirtEnabled`, `polyteSkirtDepth`, `polytePositionPrecision`, `polyteMaxEdgeLengthFactor` | `NaniteLODIndex`, `bNaniteSkirtEnabled`, `NaniteSkirtDepth`, `NanitePositionPrecision`, `NaniteMaxEdgeLengthFactor`(500–512). 에디터 전용(16.3절) | 상속 | 0, 끔, 0.1, 0, 16 |
+| `virtualTextures`, `virtualTextureRenderWithQuad`, `virtualTextureQuadHighQuality`, `virtualTextureNumLods`, `virtualTextureLodBias`, `virtualTextureMainPass` | `RuntimeVirtualTextures`, `bVirtualTextureRenderWithQuad`, `bVirtualTextureRenderWithQuadHQ`, `VirtualTextureNumLods`, `VirtualTextureLodBias`, `VirtualTextureRenderPassType`(625–662). 뜻은 [가상 텍스처](../VirtualTexture/08-PrimitivesTerrain.ko.md) 8.1절 | 덮어쓰기 가능 | 비움, 끔, 켬, 6, 0, `Always` |
 | `streamingDistanceMultiplier` | (599) | 덮어쓰기 가능 | 1 |
 | `stripPhysicsWhenCookedClient/Server` | (986–998) | 덮어쓰기 가능 | 끔 |
 | `targetLayers` | `TargetLayers`(1682) | 상속 | 칠 layer 이름 → `TerrainLayerInfo` |
 
 component 단위 덮어쓰기(UE `ULandscapeComponent` — `LandscapeComponent.h`): `overrideMaterial`(456)·`overrideHoleMaterial`(459)·`perLodOverrideMaterials`(583)·`collisionMipLevel`(621)·`simpleCollisionMipLevel`(625)·`negative/positiveZBoundsExtension`(630·635)·`forcedLod`(643, −1)·`lodBias`(647)·`layerAllowList`(670).
 
-뒤로 미루는 공유 속성: Nanite 묶음(490–511 — TN15), RVT 묶음(625–662 — TN15), HLOD 묶음(953–974 — TN14), lightmap 묶음(587·738·838 — 1.3절), VSM 묶음(798–814 — `ShadowCacheInvalidationBehavior`(755) 포함)·`affectIndirectLightingWhileHidden`(783)(1.3절 — `PrimitiveComponent`와 렌더러에 그 기능이 생길 때).
+뒤로 미루는 공유 속성: Nanite 묶음(490–511 — TN15), HLOD 묶음(953–974 — TN14), lightmap 묶음(587·738·838 — 1.3절), VSM 묶음(798–814 — `ShadowCacheInvalidationBehavior`(755) 포함)·`affectIndirectLightingWhileHidden`(783)(1.3절 — `PrimitiveComponent`와 렌더러에 그 기능이 생길 때).
 
 ### 2.6 칠 layer 정의 `TerrainLayerInfo`
 

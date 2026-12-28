@@ -20,7 +20,7 @@
 | `LightBakeImportanceVolume` | 있으면 | 볼륨 라이트맵 범위, 장면 경계 | UE `ALightmassImportanceVolume`(brush volume). 형상은 ComponentCatalog CD1의 `VolumeShape`(상자·구·캡슐·볼록체)로, PostProcess 볼륨과 같은 구조(형상 컴포넌트 + 역할 컴포넌트)다 |
 | `VolumeLightmapDensityVolume` | 있으면 | 그 안의 볼륨 라이트맵 세분 단계 상한·하한 | UE `AVolumetricLightmapDensityVolume`. 형상은 위와 같다 |
 | `LightBakePortal` | 있으면 | 하늘 표본(7.4.2절) | |
-| Terrain·인스턴스 메시·Polyte 메시 | IG10 전까지는 가림·반사만(Polyte는 대체 메시), Info. Terrain은 조합 머티리얼 instance가 생기기 전(IG3e2 전)에는 가림에도 없고 Info만(14.8.4절) | | 1.3절 |
+| Terrain·인스턴스 메시 | IG10 전까지는 가림·반사만, Info. Terrain은 조합 머티리얼 instance가 생기기 전(IG3e2 전)에는 가림에도 없고 Info만(14.8.4절) | | 1.3절 |
 
 **LOD**는 UE와 같다(결정 IGD22).
 
@@ -62,7 +62,7 @@
 | `maxBounces` | 32 | 경로 최대 반사 수(GPU Lightmass는 셰이더 상수 32 — `LightmapPathTracing.usf:124`), 1–32 |
 | `environmentColor`·`environmentIntensity` | 검정·1 | 하늘이 없을 때 탈출 광선 색 |
 | `volumeLightmapDetailCellSize` | 200 cm | 9.5절 |
-| `volumeLightmapMaximumBrickMemoryMiB` | 30 | 넘으면 기하에서 먼 벽돌부터 거둠(10.5절) |
+| `volumeLightmapMaximumBrickMemoryMiB` | 30 | 넘으면 기하에서 먼 벽돌부터 거둠(10.5·14.18.4절) |
 | `packedLightAndShadowMapTextureSize` | 1024 | 9.2절 |
 | `compressLightmaps` | 참 | 10.4절 |
 | `denoise` | `OnCompletion` | `None`·`OnCompletion`·`DuringInteractivePreview`(10.3절) |
@@ -120,7 +120,7 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN007` Stationary 채널 넘침 | Warning | 9.3절 |
 | `IGN008` | — | 쓰지 않는다(개정 81에서 없앰). 번호는 비워 둔다 |
 | `IGN009` LOD 사이 라이트맵 UV 불일치 | Warning | LOD가 라이트맵을 공유하는데(4.1절) UV가 맞지 않음 |
-| `IGN010` 아직 굽지 않는 대상 | Info | Terrain·인스턴스 메시·Polyte(IG10 전) |
+| `IGN010` 아직 굽지 않는 대상 | Info | Terrain·인스턴스 메시(IG10 전) |
 | `IGN011` 광원 함수 무시 | Warning | 7.4.1절 |
 | `IGN012` 장면이 GPU 예산 초과 | Info(`Auto`)·Error(`Gpu`) | 8.4절 |
 | `IGN013` 무효 texel 많음 | Warning | 덮인 texel의 3/4 넘게 벽 안(10.1절) |
@@ -130,8 +130,8 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN017` worker 비정상 종료·시간 초과 | Error | 3.6절. 게시하지 않음 |
 | `IGN018` 결과 checksum 불일치 | Error | 3.6·12.4절. 게시하지 않음 |
 | `IGN019` CPU 메모리 예산 초과 | Error | 3.7절 |
-| `IGN020` 버린 표본 | Info·Warning | 7.4절 6단계. 할당별 수는 Info, 할당 표본의 1%를 넘으면 Warning |
-| `IGN021` 머티리얼 근사 연산 | Info | 6.5절. 머티리얼마다 한 번(연산·노드 위치) |
+| `IGN020` 버린 표본 | Info·Warning | 7.4절 6단계. 할당과 볼륨마다 따로 센다. 그 표본의 1%를 넘으면 Warning |
+| `IGN021` 머티리얼 근사 연산 | Info·Warning | 6.5절. 머티리얼마다 한 번(연산·노드 위치). 런타임 가상 텍스처를 상수로 구우면 Warning이다([VirtualTexture](../VirtualTexture/07-MaterialSampling.ko.md) 7.7절) |
 | `IGN022` 투과 층 초과 | Info | 8.1.1절. 8층을 넘어 막힘으로 친 광선 수 |
 | `IGN023` 텍스처 원본 없음 | Warning | 6.4절. 쿠킹 데이터(손실 압축)를 풀어 평가함(텍스처 경로) |
 | `IGN024` 볼륨 벽돌 거둠 | Warning | 10.5절. 메모리 상한으로 거둔 벽돌 수 |
@@ -144,7 +144,7 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN031` 라이트맵 설정 제약 적용 | Warning | 추출이 메시 라이트맵 좌표 번호·해상도를 제약으로 바꿈(14.7.3절 (3)항 `LightmapSettingAdjusted`). 메시 에셋마다 |
 | `IGN032` 메시 원본 없음 | Error | 컴포넌트가 쓰는 메시 패키지를 에디터 집합에서 열 수 없거나 원본 LOD 빌드가 실패함(14.8.4절 "원본 열기"). 메시 에셋마다 |
 | `IGN033` 머티리얼 번역 실패 | Error | detail 1 번역 대상 형식 사실 없음, 2 의존 누락, 3 평가기 계약 위반, 4 머티리얼을 열 수 없음·머티리얼 아님, 100 + 번역 오류 코드(14.9.1·14.9.8절). 조합마다 |
-| `IGN034` 머티리얼 텍스처 없음 | Error | detail 아래 32 bit: 1 빈 slot, 2 형 다름, 3 열기·빌드 실패, 4 원본·쿠킹 데이터 없음. 위 32 bit: 원인 코드(14.9.4절). (텍스처, 조합)마다 |
+| `IGN034` 머티리얼 텍스처 없음 | Error | detail 아래 32 bit: 1 빈 slot, 2 형 다름, 3 열기·빌드 실패, 4 원본·쿠킹 데이터 없음, 5 render target(내용이 실행 중에만 있음). 위 32 bit: 원인 코드(14.9.4절). (텍스처, 조합)마다 |
 | `IGN035` 하늘 capture가 비어 있음 | Warning | CapturedScene인데 대기·안개·먼 기하가 모두 없음. 하늘은 검다(하반구 색 제외 — 14.12.4절) |
 | `IGN036` 하늘 capture에서 뺀 대상 | Warning | detail 1 문턱 밖에 보이는 다른 종류(스키닝 메시 등), 2 하늘 전용 메시를 열거나 빌드할 수 없음(14.12.5절). 컴포넌트마다 |
 | `IGN037` 하늘 환경 여럿 | Warning | detail 1 대기, 2 안개, 3 구름. 굽기 키가 가장 작은 것만 씀. 쓰지 않은 쪽마다(14.12.4절) |
@@ -152,3 +152,6 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN039` 굽기를 시작하지 않음 | Error | 저장하지 않은 Level, 읽기 전용 Level(detail로 구분 — 14.16.1절). IG7e가 낸다 |
 | `IGN040` 게시 실패 | Error·Warning | Error: Level 하나를 저장하지 못함(asset = Level, detail = 오류 코드). Warning: 저장했지만 옛 텍스처를 지우지 못함(asset = 자료, values 0 = 남은 수 — 14.16.2절) |
 | `IGN041` 스트리밍 셀을 알아내지 못함 | Warning | 레벨을 셀로 나누지 못해 셀들이 라이트맵 텍스처를 나눠 쓴다(asset = 주 Level, detail = 오류 코드 — 14.17.3절). 결과의 값은 맞다. 원인은 로그에 있다 |
+| `IGN042` 볼륨의 셀을 키움 | Warning | 색인이나 거친 벽돌이 상한을 넘어 셀 크기를 두 배씩 키움. 까닭, 설정한 크기, 쓴 크기(14.18.3절) |
+| `IGN043` 주 Level의 볼륨과 맞지 않음 | Warning | detail 1 격자가 달라 게시하지 않음, 2 닿은 벽돌이 달라 이음매가 보일 수 있음, 3 주 Level을 다시 구워 그 Level의 옛 조각을 쓸 수 없음(14.18.8절). Level마다 |
+| `IGN044` texel 상태 파일을 쓰지 못함 | Warning | detail은 ErrorCode. 게시는 성공이다(14.19.6절). Level마다 |

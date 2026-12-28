@@ -1137,6 +1137,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainProxy::virtualTextureLodBias",
+      "id": "64cbfa19582e4b159ee5baa97bd175fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::virtualTextureMainPass",
+      "id": "b5eb2a4a84184c4f9a4797bdb29e2672",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::virtualTextureNumLods",
+      "id": "3c21fa112e4143e78807de41ac0b46ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::virtualTextureQuadHighQuality",
+      "id": "d960e99295cf4ff89b8db03d42d2c69d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::virtualTextureRenderWithQuad",
+      "id": "3134d849bc00422bb2a5d58fab217f18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::virtualTextures",
+      "id": "98ffcc7e94a14cbdb7ef9c41a14beebe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainQualityValue::quality",
       "id": "8b47653ac5aa488581b696312ac0fe59",
       "aliases": [],

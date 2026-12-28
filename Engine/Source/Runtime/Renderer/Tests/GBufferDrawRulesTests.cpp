@@ -91,13 +91,14 @@ TEST(RendererGBuffer_ForwardScreenSpaceReflectionsMismatch) {
 }
 
 TEST(RendererGBuffer_BasePassColorTargets) {
+    constexpr render::GBufferOptionalTargets CustomData{true, false};
     graphics::PipelineDesc forward;
-    render::SetBasePassColorTargets(forward, false, false, false);
+    render::SetBasePassColorTargets(forward, false, {}, {});
     CHECK(forward.colorTargetCount == 1);
     CHECK(forward.colorFormats[0] == render::RendererSceneColorFormat);
 
     graphics::PipelineDesc deferred;
-    render::SetBasePassColorTargets(deferred, true, false, true);
+    render::SetBasePassColorTargets(deferred, true, {}, CustomData);
     CHECK(deferred.colorTargetCount == 4);
     CHECK(deferred.colorFormats[0] == render::RendererSceneColorFormat);
     CHECK(deferred.colorFormats[1] == render::RendererGBufferAFormat);
@@ -107,19 +108,42 @@ TEST(RendererGBuffer_BasePassColorTargets) {
           graphics::ColorWriteMask::All);
 
     graphics::PipelineDesc writes;
-    render::SetBasePassColorTargets(writes, true, true, true);
+    render::SetBasePassColorTargets(writes, true, CustomData, CustomData);
     CHECK(writes.colorTargetCount == render::GBufferPassTargetsWithCustomData);
     CHECK(writes.colorFormats[render::RendererGBufferDTarget] == render::RendererGBufferDFormat);
     CHECK(writes.blend[render::RendererGBufferDTarget].writeMask == graphics::ColorWriteMask::All);
 
     graphics::PipelineDesc keeps;
-    render::SetBasePassColorTargets(keeps, true, true, false);
+    render::SetBasePassColorTargets(keeps, true, CustomData, {});
     CHECK(keeps.colorTargetCount == render::GBufferPassTargetsWithCustomData);
     CHECK(keeps.colorFormats[render::RendererGBufferDTarget] == render::RendererGBufferDFormat);
     CHECK(keeps.blend[render::RendererGBufferDTarget].writeMask == graphics::ColorWriteMask::None);
     for (uint32 target = 0; target < render::RendererGBufferDTarget; ++target) {
         CHECK(keeps.colorFormats[target] == writes.colorFormats[target]);
         CHECK(keeps.blend[target].writeMask == writes.blend[target].writeMask);
+    }
+}
+
+// 구운 그림자 mask(E)가 붙은 pass다(30.6.7절 RS7e2b): 번호는 D = 4, E = 5로 고정이고, 둘의 쓰기
+// mask는 따로 정한다.
+TEST(RendererGBuffer_StaticShadowTarget) {
+    constexpr render::GBufferOptionalTargets Attached{true, true};
+    constexpr bool Choices[] = {false, true};
+    for (const bool writesD : Choices) {
+        for (const bool writesE : Choices) {
+            graphics::PipelineDesc state;
+            render::SetBasePassColorTargets(state, true, Attached,
+                                            render::GBufferOptionalTargets{writesD, writesE});
+            CHECK(state.colorTargetCount == render::GBufferPassTargetsWithStaticShadow);
+            CHECK(state.colorFormats[render::RendererGBufferDTarget] ==
+                  render::RendererGBufferDFormat);
+            CHECK(state.colorFormats[render::RendererGBufferETarget] ==
+                  render::RendererGBufferDFormat);
+            CHECK(state.blend[render::RendererGBufferDTarget].writeMask ==
+                  (writesD ? graphics::ColorWriteMask::All : graphics::ColorWriteMask::None));
+            CHECK(state.blend[render::RendererGBufferETarget].writeMask ==
+                  (writesE ? graphics::ColorWriteMask::All : graphics::ColorWriteMask::None));
+        }
     }
 }
 

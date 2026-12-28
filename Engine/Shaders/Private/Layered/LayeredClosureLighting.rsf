@@ -60,13 +60,14 @@ LayeredClosureInput MakeLayeredClosureInput(DeferredPixel decoded, LayeredPixel 
     closure.lit.normal = normal;
     closure.lit.shading = LayeredSlabShadingParameters(slab, normal, tangent);
     closure.lit.shading.objectShadowReceiver = decoded.lit.shading.objectShadowReceiver;
+    closure.lit.shading.staticShadows = decoded.lit.shading.staticShadows;
+    ApplyStaticLightingMarks(closure.lit.shading, decoded.gbuffer.staticLightingMarks);
+    closure.lit.shading.indirectIrradiance = decoded.lit.shading.indirectIrradiance;
     closure.diffuseWeight = slab.weight;
     closure.specularWeight = slab.weight;
     closure.scatters = decoded.scattering && LayeredScattersOnScreen(slab);
     if (closure.scatters) {
-        // 재합성이 GBuffer base color를 곱하므로(LayeredApproximateSurface) 여기서는 그 색을 뺀 확산광을 낸다.
-        closure.lit.shading.diffuseColor =
-            saturate(slab.weight * slab.diffuseAlbedo / max(decoded.gbuffer.baseColor, 1.0 / 255.0));
+        closure.lit.shading.diffuseColor = LayeredScatterDiffuseColor(slab, decoded.gbuffer.baseColor);
         closure.diffuseWeight = float3(1.0, 1.0, 1.0);
     }
 

@@ -14,6 +14,7 @@
 #include <Renderer/RenderDecalTable.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
+#include <Shared/GpuSceneLayout.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -316,6 +317,62 @@ TEST(RenderMaterial_TerrainOnlyShaders) {
     CHECK(bench.materials.Find(Material(1))->reason == RenderMaterialReason::Incomplete);
     CHECK(StringView(render::RenderMaterialReasonName(RenderMaterialReason::NoMeshShaders)) ==
           StringView("NoMeshShaders"));
+}
+
+// render target에 그릴 셰이더만 가진 머티리얼은 그릴 수 있지만 메시 section은 엔진 기본 머티리얼로
+// 바꾼다(RenderTargetTexture 7.3절). UserInterface 머티리얼은 메시 셰이더를 묻지 않는다.
+TEST(RenderMaterial_TargetDrawOnlyShaders) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions fallbackOptions;
+    fallbackOptions.shaderSet = 0x5B;
+    renderer_test::TestMaterial fallback(bench.allocator, fallbackOptions);
+    REQUIRE(bench.AddMaterial(Material(0), fallback));
+    REQUIRE(bench.materials.SetEngineDefault(Material(0)));
+    renderer_test::TestMaterialOptions quadOptions;
+    quadOptions.shaderSet = 0x5C;
+    renderer_test::TestMaterial quad(bench.allocator, quadOptions);
+    REQUIRE(bench.AddMaterial(Material(1), quad));
+    renderer_test::TestMaterialOptions uiOptions;
+    uiOptions.shaderSet = 0x5D;
+    uiOptions.domain = MaterialDomain::UserInterface;
+    renderer_test::TestMaterial ui(bench.allocator, uiOptions);
+    REQUIRE(bench.AddMaterial(Material(2), ui));
+    renderer_test::TestMaterialOptions collectionOptions;
+    collectionOptions.shaderSet = 0x5C;
+    collectionOptions.usesCollection = true;
+    renderer_test::TestMaterial collection(bench.allocator, collectionOptions);
+    REQUIRE(bench.AddMaterial(Material(3), collection));
+    const render::RenderMaterial* const quadMaterial = bench.materials.Find(Material(1));
+    const render::RenderMaterial* const uiMaterial = bench.materials.Find(Material(2));
+    CHECK(quadMaterial->meshReady && !quadMaterial->quadReady);
+    // UI 셰이더가 없는 UserInterface 머티리얼은 불완전이다.
+    CHECK(uiMaterial->reason == RenderMaterialReason::Incomplete);
+    CHECK(!uiMaterial->meshReady && !uiMaterial->terrainReady && !uiMaterial->quadReady);
+
+    bench.context.targetDrawOnlyBundle = quadMaterial->bundleId;
+    REQUIRE(bench.context.targetDrawOnlyBundle != 0);
+    bench.materials.SetContext(&bench.context.context);
+    CHECK(quadMaterial->verdict == RenderMaterialVerdict::Draw && quadMaterial->quadReady);
+    CHECK(!quadMaterial->meshReady && !quadMaterial->terrainReady && !quadMaterial->polyteShaders);
+    // 컬렉션을 읽는 머티리얼은 셰이더가 있어도 그리지 않는다.
+    CHECK(bench.materials.Find(Material(3))->reason == RenderMaterialReason::Collections);
+    CHECK(!bench.materials.Find(Material(3))->quadReady);
+    const RenderMaterialId sections[] = {Material(1), Material(2)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::EngineDefault);
+    CHECK(bench.scene.SectionStates(0)[0].reason == RenderMaterialReason::NoMeshShaders);
+    CHECK(bench.scene.SectionStates(0)[1].choice == render::SectionMaterialChoice::EngineDefault);
+
+    bench.context.targetDrawOnlyBundle = uiMaterial->bundleId;
+    bench.materials.SetContext(&bench.context.context);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(uiMaterial->verdict == RenderMaterialVerdict::Draw && uiMaterial->quadReady);
+    CHECK(!uiMaterial->meshReady && !uiMaterial->terrainReady);
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::Own);
+    CHECK(bench.scene.SectionStates(0)[1].choice == render::SectionMaterialChoice::EngineDefault);
+    CHECK(bench.scene.SectionStates(0)[1].reason == RenderMaterialReason::NotSurfaceDomain);
 }
 
 // Polyte 셰이더만 가진 머티리얼(지형의 Polyte 조합)은 RenderInstancePolyteOnly 행만 그린다. 보통
@@ -833,6 +890,76 @@ TEST(RenderMaterial_WorldOffsetBoundsAndVelocity) {
     CHECK(bench.scene.DirtyRows().Size() == 2);
 }
 
+// 변위 머티리얼을 쓰는 행의 bounds는 미는 가장 긴 거리에 인스턴스의 가장 큰 배율을 곱한 만큼
+// 커진다. WPO처럼 velocity나 occlusion을 바꾸지는 않고, WPO를 자르는 한도도 그대로다. 값이 바뀌면
+// bounds와 그림자가 따라간다.
+TEST(RenderMaterial_DisplacementGrowsTheBounds) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions options;
+    options.usesDisplacement = true;
+    options.displacement.magnitude = 8.0f;
+    options.displacement.center = 0.25f;
+    renderer_test::TestMaterial displacing(bench.allocator, options);
+    renderer_test::TestMaterial plain(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), displacing));
+    REQUIRE(bench.AddMaterial(Material(1), plain));
+    const RenderMaterialId mixed[] = {Material(1), Material(0)};
+    render::RenderInstanceDesc scaled = InstanceWith(mixed);
+    scaled.localToWorld = Mat4d::Scale(Vec3d(1.0, 3.0, 2.0));
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(mixed)}, {Instance(1), scaled}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.scene.BoundsPad(0) == 6.0f);
+    CHECK(bench.scene.WorldBounds(0).boxExtent == Vec3d(56.0, 56.0, 56.0));
+    CHECK(math::Abs(bench.scene.BoundsPad(1) - 18.0f) < 1e-4f);
+    CHECK(bench.scene.WorldOffsetExtent(0) == 0.0f && !bench.scene.WorldOffsetActive(0));
+    CHECK(!render::HasInstanceVelocity(bench.scene, 0) && !bench.scene.OcclusionExempt(0));
+
+    // GPU Scene도 여유와 WPO 한도를 따로 갖는다. 한도 0은 자르지 않는다는 뜻이다.
+    // 올릴 자료에는 바뀐 행만 들어 있으므로, 행이 든 구간에서 자리를 찾는다. 없으면 nullptr다.
+    const auto entry = [&](uint32 row) noexcept -> const shader::ShaderFloat4* {
+        const uint32 gpuRow = bench.gpu.GpuRowOf(row);
+        for (const render::GpuSceneUploadRange& range : bench.gpu.UploadRanges()) {
+            if (gpuRow >= range.firstRow && gpuRow - range.firstRow < range.rowCount) {
+                return bench.gpu.UploadData().Data() + range.firstFloat4 +
+                       usize{gpuRow - range.firstRow} * render::GpuSceneInstanceFloat4Count;
+            }
+        }
+
+        return nullptr;
+    };
+    const shader::ShaderFloat4* displaced = entry(0);
+    REQUIRE(displaced != nullptr);
+    CHECK(displaced[render::GpuSceneBoundsPadFloat4].x == 6.0f);
+    CHECK(displaced[render::GpuSceneWorldOffsetFloat4].x == 0.0f);
+
+    const uint64 shadow = bench.materials.Find(Material(0))->shadowRevision;
+    const uint64 structure = bench.materials.Find(Material(0))->structureRevision;
+    render::RenderMaterialUpdate update;
+    update.id = Material(0);
+    update.displacement.magnitude = 8.0f;
+    update.displacement.center = 1.0f;
+    REQUIRE(bench.materials.Update(update));
+    CHECK(bench.materials.Find(Material(0))->shadowRevision != shadow);
+    CHECK(bench.materials.Find(Material(0))->structureRevision == structure);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(bench.scene.BoundsPad(0) == 8.0f && bench.scene.DirtyRows().Size() == 2);
+
+    // WPO에 한도가 있으면 여유는 둘의 합이고 한도는 그대로다.
+    options.usesWpo = true;
+    options.maxWorldPositionOffset = 5.0f;
+    renderer_test::TestMaterial moving(bench.allocator, options);
+    REQUIRE(bench.AddMaterial(Material(2), moving));
+    const RenderMaterialId both[] = {Material(2), Material(2)};
+    const RenderInstanceAdd more[] = {{Instance(2), InstanceWith(both)}};
+    REQUIRE(bench.Add(more));
+    CHECK(bench.scene.WorldOffsetExtent(2) == 5.0f && bench.scene.BoundsPad(2) == 11.0f);
+    const shader::ShaderFloat4* limited = entry(2);
+    REQUIRE(limited != nullptr);
+    CHECK(limited[render::GpuSceneWorldOffsetFloat4].x == 5.0f);
+    CHECK(limited[render::GpuSceneBoundsPadFloat4].x == 11.0f);
+}
+
 // 투명 section(28.3절 RS5b)은 Translucent 항목 하나다(depth·velocity·base·그림자 없음). 투명 묶음은
 // (행, section)마다 인스턴스 하나로 카메라에서 먼 것부터, 같은 거리면 행·section 순이다.
 TEST(RenderMaterial_TranslucentSectionsSortBackToFront) {
@@ -1025,6 +1152,64 @@ TEST(RenderMaterial_ContextAndTextureChangesRebuild) {
     }
 
     CHECK(scene->MissingDefaultSections() == 0);
+}
+
+// 가상 텍스처의 참조는 장면에 있는지 묻지 않는다. slot은 텍스처 상태에 들지 않는다. 같은 값의
+// 갱신은 revision이 그대로이고 바꾸면 오른다. 수가 다른 갱신은 거부하고, 표 밖을 가리키는 slot은
+// 손상이다 (VirtualTexture 7.7절).
+TEST(RenderMaterial_VirtualTextureReferences) {
+    using render::RenderMaterial;
+    using render::RenderMaterialDesc;
+    using render::RenderMaterialTable;
+    using render::RenderMaterialUpdate;
+    using render::RenderResourceState;
+    using render::RenderVirtualTextureId;
+    SystemAllocator allocator;
+    RenderMaterialTable materials(allocator);
+    renderer_test::TestMaterialContext context;
+    context.texture = RenderResourceState::Failed;
+    materials.SetContext(&context.context);
+    renderer_test::TestMaterial test(allocator, renderer_test::TestMaterialOptions{});
+    material::MaterialTextureSlot slot;
+    slot.kind = material::MaterialTextureKind::RuntimeVirtualTexture;
+    slot.texture = 0;
+    REQUIRE(test.ready);
+    REQUIRE(test.artifacts[0].textures.TryPushBack(slot));
+    const RenderVirtualTextureId ground{AssetId{Guid{0x5254, 1}}};
+    const RenderVirtualTextureId other{AssetId{Guid{0x5254, 2}}};
+    const RenderMaterialId first{SlotHandle{0, 1}};
+    const RenderMaterialId second{SlotHandle{1, 1}};
+    RenderMaterialDesc desc = test.Desc();
+    desc.virtualTextures = Span<const RenderVirtualTextureId>(&ground, 1);
+    REQUIRE(materials.Add(first, desc));
+    const RenderMaterial* material = materials.Find(first);
+    REQUIRE(material != nullptr);
+    CHECK(material->verdict == RenderMaterialVerdict::Draw);
+    REQUIRE(material->virtualTextures.Size() == 1);
+    CHECK(material->virtualTextures[0] == ground);
+    const uint64 revision = material->revision;
+
+    RenderMaterialUpdate update;
+    update.id = first;
+    update.parameters = test.parameters.View();
+    update.textures = test.textures.View();
+    update.textureExtents = test.textureExtents.View();
+    update.virtualTextures = desc.virtualTextures;
+    REQUIRE(materials.Update(update));
+    CHECK(material->revision == revision);
+    update.virtualTextures = Span<const RenderVirtualTextureId>(&other, 1);
+    REQUIRE(materials.Update(update));
+    CHECK(material->revision > revision && material->virtualTextures[0] == other);
+    update.virtualTextures = {};
+    CHECK(materials.Update(update).Error() == ErrorCode::InvalidArgument);
+    CHECK(material->virtualTextures[0] == other);
+
+    REQUIRE(materials.Add(second, test.Desc()));
+    const RenderMaterial* broken = materials.Find(second);
+    REQUIRE(broken != nullptr);
+    CHECK(broken->verdict == RenderMaterialVerdict::Skip);
+    CHECK(broken->reason == RenderMaterialReason::Failed);
+    REQUIRE(materials.Remove(first));
 }
 
 // 시험 11: 대체 판정 함수(23.6절) — 넷의 대체와 Wait 비대체, 기본 머티리얼 없음(문맥 있으면
@@ -1694,6 +1879,8 @@ TEST(RenderMaterial_ReplaceKeepsIdAndUsers) {
 
     REQUIRE(bench.materials.Replace(Material(0), first.Desc()));
     CHECK(row->verdict == RenderMaterialVerdict::Draw && row->textures.IsEmpty());
+    // 다시 받으면 검사도 돌아온다(first에는 텍스처가 없다).
+    CHECK(bench.materials.Update(late).Error() == ErrorCode::InvalidArgument);
     REQUIRE(bench.Apply(SceneChangeList{}));
     CHECK(!bench.Batches(MeshPass::BasePass).IsEmpty());
 }
