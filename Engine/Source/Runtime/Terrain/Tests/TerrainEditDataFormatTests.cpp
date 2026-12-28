@@ -706,8 +706,8 @@ TEST(Terrain_EditDataFormatPatches) {
     CHECK(SameEditData(data, old.Value()));
 }
 
-// brush 결과의 배치와 왕복이다. 입력 평면은 저장하지 않고, 낡은 까닭은 합쳐서 brush 쪽으로 읽는다.
-// 판 7에는 없으므로 빈 목록으로 읽는다.
+// brush 결과의 배치와 왕복이다. 입력 평면은 저장하지 않고, 낡은 까닭은 따로 돌아온다. 판 7에는
+// 없으므로 빈 목록으로 읽는다.
 TEST(Terrain_EditDataFormatBrushStages) {
     SystemAllocator allocator;
     TerrainComponentEditData data;
@@ -733,7 +733,7 @@ TEST(Terrain_EditDataFormatBrushStages) {
     CHECK(ReadU32At(bytes, StageCountOffset) == 2);
     CHECK(GuidAt(bytes, FirstStageOffset, 40, 1));
     constexpr usize FirstFlags = FirstStageOffset + GuidSize;
-    // 높이 평면이 있고 weight가 낡았다.
+    // 높이 평면이 있고 weight의 입력이 낡았다.
     CHECK(bytes[FirstFlags] == 6);
     CHECK(bytes[FirstFlags + 1] == 61);
     CHECK(bytes[FirstFlags + 1 + ContentHash::Bytes] == 62);
@@ -746,7 +746,7 @@ TEST(Terrain_EditDataFormatBrushStages) {
     CHECK(GuidAt(bytes, SecondPaint, 10, 1));
     CHECK(bytes[SecondPaint + GuidSize] == 0 && bytes[SecondPaint + GuidSize + 1] == 65);
     CHECK(GuidAt(bytes, SecondStage, 40, 2));
-    CHECK(bytes[SecondStage + GuidSize] == 1);
+    CHECK(bytes[SecondStage + GuidSize] == 8);
     CHECK(ReadU32At(bytes, SecondStage + StageHeightsOffset) == 0);
 
     auto read = TerrainEditDataFormat::TryRead(bytes.View());
@@ -755,8 +755,9 @@ TEST(Terrain_EditDataFormatBrushStages) {
     REQUIRE(SameBrushStages(data, read.Value()));
     const Array<TerrainBrushStageData>& stages = read.Value().merged.brushStages;
     CHECK(stages[0].inputHeights.IsEmpty() && stages[0].weights[0].inputWeights.IsEmpty());
-    CHECK(stages[0].staleInputs == TerrainMergeKind::None);
-    CHECK(stages[0].staleStates == TerrainMergeKind::Weightmap);
+    CHECK(stages[0].staleInputs == TerrainMergeKind::Weightmap);
+    CHECK(stages[0].staleStates == TerrainMergeKind::None);
+    CHECK(stages[1].staleInputs == TerrainMergeKind::None);
     CHECK(stages[1].staleStates == TerrainMergeKind::Heightmap);
     Array<uint8> again(allocator);
     REQUIRE(WriteBytes(read.Value(), again));
@@ -771,7 +772,8 @@ TEST(Terrain_EditDataFormatBrushStages) {
         changed[offset] = value;
         return ReadError(changed);
     };
-    CHECK(errorAfter(FirstFlags, 14) == ErrorCode::CorruptData);
+    CHECK(errorAfter(FirstFlags, 31) == ErrorCode::None);
+    CHECK(errorAfter(FirstFlags, 38) == ErrorCode::CorruptData);
     CHECK(errorAfter(FirstPaint + GuidSize, 3) == ErrorCode::CorruptData);
     // 둘째 행이 비었다, 두 행의 layer가 같다, 칠 layer가 겹친다. GUID의 낮은 쪽이 다르다.
     CHECK(errorAfter(SecondStage + GuidSize, 0) == ErrorCode::CorruptData);

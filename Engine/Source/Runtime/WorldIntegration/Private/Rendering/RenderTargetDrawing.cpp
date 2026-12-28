@@ -819,6 +819,11 @@ Result<void> RenderTargetDrawing::Build(FrameArena& arena,
             }
 
             RenderTargetDrawQueue::Fail(entry, prepared.Error());
+            if (entry.group != 0) {
+                // 아직 싣지 않은 뒤 요청은 이 결과를 읽는다.
+                FailGroup(entry.group, prepared.Error());
+            }
+
             continue;
         }
 

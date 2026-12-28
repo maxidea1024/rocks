@@ -245,6 +245,10 @@ public:
     // TerrainMergeKind::Weightmap)
     bool HasMergeRequests(const Guid& terrainGuid, TerrainMergeKind kinds) const noexcept;
 
+    // component에 남은 병합 예약이다(지형 전체 예약을 합친다). 색인에 없으면 None이다. 저장
+    // hook이 byte에 적고(5.4절 "남은 병합의 저장"), 거듭 예약하지 않으려는 쪽이 본다.
+    TerrainMergeKind PendingMergeOf(const TerrainComponent& component) const noexcept;
+
     // 지형의 재저장 목록(TerrainInfo::ModifiedProxyCount)을 비운다(5.7절 TN2d5 — UE
     // ULandscapeInfo::MarkModifiedPackagesAsDirty의 비우기). 에디터 병합 처리기가 목록 proxy의
     // 패키지를 dirty로 둔 뒤 부른다. 지형이 없으면 NotFound다. 그 지형의 TerrainInfo::
@@ -662,9 +666,6 @@ private:
     // 비운 테이블을 owner의 targetLayers로 채운다.
     void FillLayers(TerrainInfo& info, const TerrainProxy& owner) noexcept;
 
-    // component에 남은 병합 예약이다(지형 전체 예약을 합친다). 색인에 없으면 None이다. 저장
-    // hook이 byte에 적는다(5.4절 "남은 병합의 저장").
-    TerrainMergeKind PendingMergeOf(const TerrainComponent& component) const noexcept;
     // 편집 소스에 읽힌 남은 병합을 예약으로 옮긴다. component가 색인에 없으면 그대로 둔다.
     void TakeSavedPendingMerge(TerrainInfo& info, TerrainComponent& component) noexcept;
     // 색인에서 뺄 component의 예약을 편집 소스에 되돌린다.

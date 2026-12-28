@@ -54,11 +54,14 @@ constexpr uint8 EditPatchMissing = 1u << 0;
 constexpr uint8 EditPatchKnownFlags = EditPatchMissing;
 
 // brush 결과 행의 마커 bit다. 평면이 없으면 입력과 같은 결과다.
-constexpr uint8 EditStageStaleHeights = 1u << 0;
-constexpr uint8 EditStageStaleWeights = 1u << 1;
+constexpr uint8 EditStageOldHeightInput = 1u << 0;
+constexpr uint8 EditStageOldWeightInput = 1u << 1;
 constexpr uint8 EditStageHasHeights = 1u << 2;
-constexpr uint8 EditStageKnownFlags =
-    EditStageStaleHeights | EditStageStaleWeights | EditStageHasHeights;
+constexpr uint8 EditStageOldHeightState = 1u << 3;
+constexpr uint8 EditStageOldWeightState = 1u << 4;
+constexpr uint8 EditStageKnownFlags = EditStageOldHeightInput | EditStageOldWeightInput |
+                                      EditStageHasHeights | EditStageOldHeightState |
+                                      EditStageOldWeightState;
 constexpr uint8 EditStageHasWeights = 1u << 0;
 
 bool EditDataCountFits(usize count) noexcept {
@@ -442,18 +445,28 @@ ContentHash ReadEditDataHash(ByteReader& reader) noexcept {
     return hash;
 }
 
+// 낡은 종류를 비트 둘로 적는다.
+uint8 EditStageStaleFlags(TerrainMergeKind kinds, uint8 heights, uint8 weights) noexcept {
+    const uint8 first = HasTerrainMergeKind(kinds, TerrainMergeKind::Heightmap) ? heights : 0;
+    const uint8 second = HasTerrainMergeKind(kinds, TerrainMergeKind::Weightmap) ? weights : 0;
+    return static_cast<uint8>(first | second);
+}
+
+TerrainMergeKind EditStageStaleKinds(uint8 flags, uint8 heights, uint8 weights) noexcept {
+    const TerrainMergeKind first =
+        (flags & heights) != 0 ? TerrainMergeKind::Heightmap : TerrainMergeKind::None;
+    const TerrainMergeKind second =
+        (flags & weights) != 0 ? TerrainMergeKind::Weightmap : TerrainMergeKind::None;
+    return first | second;
+}
+
 uint8 EditStageFlags(const TerrainBrushStageData& stage) noexcept {
-    const TerrainMergeKind stale = stage.StaleKinds();
-    uint8 flags = stage.heights.IsEmpty() ? uint8{0} : EditStageHasHeights;
-    if (HasTerrainMergeKind(stale, TerrainMergeKind::Heightmap)) {
-        flags = static_cast<uint8>(flags | EditStageStaleHeights);
-    }
-
-    if (HasTerrainMergeKind(stale, TerrainMergeKind::Weightmap)) {
-        flags = static_cast<uint8>(flags | EditStageStaleWeights);
-    }
-
-    return flags;
+    const uint8 plane = stage.heights.IsEmpty() ? uint8{0} : EditStageHasHeights;
+    const uint8 inputs =
+        EditStageStaleFlags(stage.staleInputs, EditStageOldHeightInput, EditStageOldWeightInput);
+    const uint8 states =
+        EditStageStaleFlags(stage.staleStates, EditStageOldHeightState, EditStageOldWeightState);
+    return static_cast<uint8>(plane | inputs | states);
 }
 
 void WriteEditBrushStages(ByteWriter& writer, const Array<TerrainBrushStageData>& stages) noexcept {
@@ -515,14 +528,10 @@ Result<void> ReadEditBrushStages(ByteReader& reader, usize vertexCount,
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
-        if ((flags & EditStageStaleHeights) != 0) {
-            stage.staleStates = stage.staleStates | TerrainMergeKind::Heightmap;
-        }
-
-        if ((flags & EditStageStaleWeights) != 0) {
-            stage.staleStates = stage.staleStates | TerrainMergeKind::Weightmap;
-        }
-
+        stage.staleInputs =
+            EditStageStaleKinds(flags, EditStageOldHeightInput, EditStageOldWeightInput);
+        stage.staleStates =
+            EditStageStaleKinds(flags, EditStageOldHeightState, EditStageOldWeightState);
         if ((flags & EditStageHasHeights) != 0) {
             if (auto read = ReadEditPlane16(reader, vertexCount, stage.heights); !read) {
                 return read;

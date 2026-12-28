@@ -178,7 +178,11 @@ Result<bool> TerrainBrushStates::CheckRows(World& world, const Guid& terrainGuid
                 }
 
                 Array<TerrainBrushStageData>& rows = value.EditData()->merged.brushStages;
-                check.merges = stages_.CompareRows(rows.View());
+                // 이미 예약한 것은 다시 예약하지 않는다. 막히거나 실패한 병합의 예약은 남아 있고,
+                // 그것을 다시 해 볼 때는 병합하는 쪽이 정한다.
+                check.merges = static_cast<TerrainMergeKind>(
+                    static_cast<uint8>(stages_.CompareRows(rows.View())) &
+                    ~static_cast<uint8>(subsystem->PendingMergeOf(value)));
                 for (usize index = 0; index < states_.Size(); ++index) {
                     TerrainBrushStageData* const row =
                         FindBrushStatesRow(rows, Stages()[index].layer);

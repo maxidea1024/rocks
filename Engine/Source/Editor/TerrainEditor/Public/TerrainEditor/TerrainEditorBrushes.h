@@ -78,14 +78,15 @@ public:
         ++mergeCount_;
     }
 
-    // 모든 단을 다시 그리게 한다. 실패한 단도 다시 한다. 다음 Advance부터 돈다.
+    // 모든 단을 다시 그리게 한다. 실패한 단과, 상태를 읽지 못한 지형도 다시 한다. 다음 Advance부터
+    // 돈다.
     void RequestAll() noexcept;
 
     // 콘솔 명령 terrain.update_brushes를 불렀으면 RequestAll을 부른다. 프레임마다 부른다.
     void RunCommands() noexcept;
 
-    // 실패한 단을 다시 해 보게 한다. 결과가 맞는 단은 그대로 둔다. 프로그램을 다시 불러온 뒤
-    // 부른다.
+    // 실패한 단과, 상태를 읽지 못한 지형을 다시 해 보게 한다. 결과가 맞는 단은 그대로 둔다.
+    // 프로그램을 다시 불러온 뒤 부른다.
     void RetryFailed() noexcept;
 
     // 도는 단을 버리고 render target을 놓는다. 그 단은 다음 Advance가 처음부터 다시 한다. 편집
@@ -125,6 +126,8 @@ private:
         // 미룬 때의 값이다.
         TerrainBrushStageState holdState;
         uint64 holdSerial = 0;
+        // 실패해서 미뤘으면 그 오류다. 같은 까닭을 거듭 알리지 않는다.
+        ErrorCode holdError = ErrorCode::None;
     };
 
     // 지형과 병합의 번호다. 같으면 component의 행도 같다.
@@ -151,6 +154,8 @@ private:
         ErrorCode failure = ErrorCode::None;
         Seen failureSeen;
         uint64 failureBrushes = 0;
+        // 달라진 것이 없어도 다시 읽는다.
+        bool retriesFailure = false;
     };
 
     // brush에 Initialize를 부른 영역과, 그린 결과에 든 RequestUpdate의 횟수다.
@@ -205,6 +210,8 @@ private:
     void NoteBrushRequests(Member& member) noexcept;
     // 행이나 병합이 달라졌으면 견준다. 병합을 예약했으면 참이다.
     bool CheckRows(Member& member) noexcept;
+    // 되돌리기 등으로 더 돌릴 까닭이 없어진 단의 미룸과 실패를 거둔다.
+    void ClearOldHold(Member& member, usize index) noexcept;
     void NoteFailure(Member& member, ErrorCode error) noexcept;
     Seen ReadSeen(const TerrainInfo& info) const noexcept;
 
@@ -237,7 +244,8 @@ private:
     void DropRun(bool keepsRequest) noexcept;
     void HoldStage(const Guid& terrainGuid, const Guid& layer, Hold hold,
                    const TerrainBrushStageState& state) noexcept;
-    // 단을 실패로 두고 까닭을 한 번 알린다. hold가 다시 해 볼 때를 정한다.
+    // 단을 실패로 두고 까닭을 한 번 알린다. hold가 다시 해 볼 때를 정한다. 입력을 기다리는 단이
+    // 같은 까닭으로 또 실패하면 알리지 않는다.
     void Fail(const TerrainBrushFailure& failure, const TerrainBrushStageState& state,
               Hold hold = Hold::Failed) noexcept;
     // brush들의 지금 RequestUpdate 횟수를 그린 것으로 적는다.

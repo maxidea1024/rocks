@@ -257,6 +257,18 @@ TEST(WorldIntegration_RenderTargetCopyNeedsTheSameShape) {
         CHECK((rig.Users() == 1 && rig.Targets().Store().Find(source.Value()) == nullptr));
     }
 
+    // 묶음 안에서 실을 때 실패하면 뒤 요청도 싣지 않는다.
+    DoneLog done;
+    auto wrong = rig.Targets().Create(wide);
+    REQUIRE((wrong && rig.Targets().BeginGroup()));
+    REQUIRE(rig.Targets().Copy(rig.target, wrong.Value()));
+    REQUIRE(rig.Draw(MaterialAsset) != 0);
+    REQUIRE(rig.Targets().EndGroup(done.Watch(rig.rig.allocator)));
+    CHECK(rig.Send() == 0);
+    REQUIRE(rig.PassNotices());
+    CHECK(done.calls == 1 && done.error == ErrorCode::InvalidArgument);
+    CHECK(rig.Targets().Release(wrong.Value()));
+
     // 보낸 뒤 원본의 모양을 바꾸면 보내지 않은 복사만 실패한다.
     RenderTargetShape shape;
     shape.sizeX = TargetWidth;

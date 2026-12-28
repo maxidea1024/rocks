@@ -9,6 +9,7 @@
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <TerrainTools/ScriptBrush/TerrainBrushRunTarget.h>
 #include <TerrainTools/ScriptBrush/TerrainBrushStage.h>
+#include <TerrainTools/ScriptBrush/TerrainBrushStageResult.h>
 #include <TerrainTools/ScriptBrush/TerrainBrushStageRun.h>
 #include <TerrainTools/ScriptBrush/TerrainBrushStageState.h>
 #include <TerrainTools/ScriptBrush/TerrainBrushStates.h>
@@ -89,9 +90,15 @@ TEST(TerrainTools_BrushRunKeepsEveryHeight) {
         RunScaleTerrain(stages, scale);
         REQUIRE(!stages.Attach(OpsBase, true).IsNull());
         for (usize first = 0; first < ValueCount; first += OpsVertices) {
+            Array<uint16> expected(TerrainAllocator());
+            REQUIRE(expected.TryResize(OpsVertices));
+            for (usize vertex = 0; vertex < OpsVertices; ++vertex) {
+                expected[vertex] = static_cast<uint16>(first + vertex);
+            }
+
             stages.ChangeData(OpsBase, [&](TerrainEditLayerData& data) noexcept {
                 for (usize vertex = 0; vertex < OpsVertices; ++vertex) {
-                    data.heights[vertex] = static_cast<uint16>(first + vertex);
+                    data.heights[vertex] = expected[vertex];
                 }
             });
             const TerrainBrushStates states = RunStates(stages);
@@ -104,8 +111,7 @@ TEST(TerrainTools_BrushRunKeepsEveryHeight) {
                 REQUIRE(rows.Size() == 1);
                 CHECK(rows[0].heightState == states.States()[0].heights);
                 CHECK(rows[0].heights.IsEmpty());
-                REQUIRE(rows[0].inputHeights.Size() == OpsVertices);
-                CHECK(rows[0].inputHeights[0] == static_cast<uint16>(first));
+                CHECK(rows[0].heightInput == TerrainBrushPlaneHash(expected.View()));
             });
         }
     }

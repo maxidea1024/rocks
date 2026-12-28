@@ -177,6 +177,8 @@ TEST(TerrainTools_BrushStatesMarkRows) {
     };
     // 단이 생겨 병합해야 한다.
     check(true, TerrainMergeKind::Heightmap, false);
+    // 예약이 남은 동안 다시 예약하지 않는다.
+    check(false, TerrainMergeKind::Heightmap, false);
     stages.Process();
     check(false, TerrainMergeKind::Heightmap, false);
     // 지금 상태의 결과를 넣는다.
@@ -193,6 +195,17 @@ TEST(TerrainTools_BrushStatesMarkRows) {
                                        Move(output)));
     });
     check(false, TerrainMergeKind::None, false);
+    // 입력이 낡은 것은 상태가 같아도 풀지 않는다.
+    const auto setInputs = [&](TerrainMergeKind kinds) noexcept {
+        stages.Rows(stages.scene.component, [&](Array<TerrainBrushStageData>& rows) noexcept {
+            REQUIRE(rows.Size() == 1);
+            rows[0].staleInputs = kinds;
+        });
+    };
+    setInputs(TerrainMergeKind::Heightmap);
+    check(false, TerrainMergeKind::Heightmap, false);
+    CHECK(stages.HasOneRow(OpsBase, TerrainMergeKind::Heightmap));
+    setInputs(TerrainMergeKind::None);
     stages.Change(brush, [](TestTerrainBrush& value) noexcept {
         CHECK(value.SetActorLocation(Vec3d(10.0, 0.0, 0.0)));
     });

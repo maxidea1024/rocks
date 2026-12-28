@@ -34,8 +34,8 @@ struct TerrainBrushStageData {
     Array<TerrainBrushStageWeights> weights{TerrainAllocator()};
     // 입력이 달라져 낡은 종류다. 병합이 정한다.
     TerrainMergeKind staleInputs = TerrainMergeKind::None;
-    // brush가 달라져 낡은 종류다. brush를 그리는 에디터가 정한다. 저장하면 staleInputs도 여기에
-    // 합친다: 다시 열면 에디터가 그려야 풀린다.
+    // brush가 달라져 낡은 종류다. brush를 그리는 에디터가 정한다. 둘은 따로 저장한다: 다시 연 뒤
+    // 입력이 낡은 것을 brush의 상태만 보고 풀지 않는다.
     TerrainMergeKind staleStates = TerrainMergeKind::None;
 
     // 낡은 종류다. None이 아닌 component는 쿠킹하지 않는다.

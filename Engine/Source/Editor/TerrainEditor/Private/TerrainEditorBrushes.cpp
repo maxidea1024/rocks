@@ -137,7 +137,7 @@ void TerrainEditorBrushes::NoteFailure(Member& member, ErrorCode error) noexcept
         member.failureBrushes = subsystem->BrushSerial();
     }
 
-    if (member.failure != error) {
+    if (member.failure != error || member.retriesFailure) {
         Log::Warning(LogTerrainEditor,
                      "The script brushes of terrain {Terrain} could not be checked; their results "
                      "are not updated until the terrain changes: {Error}",
@@ -145,6 +145,7 @@ void TerrainEditorBrushes::NoteFailure(Member& member, ErrorCode error) noexcept
     }
 
     member.failure = error;
+    member.retriesFailure = false;
     member.hasRows = false;
 }
 
@@ -164,8 +165,8 @@ bool TerrainEditorBrushes::CheckTerrain(const TerrainInfo& info) noexcept {
     }
 
     // 읽지 못한 것을 프레임마다 되풀이하지 않는다.
-    if (member->failure != ErrorCode::None && member->failureSeen == ReadSeen(info) &&
-        member->failureBrushes == brushSerial_) {
+    if (member->failure != ErrorCode::None && !member->retriesFailure &&
+        member->failureSeen == ReadSeen(info) && member->failureBrushes == brushSerial_) {
         return false;
     }
 
@@ -264,13 +265,30 @@ bool TerrainEditorBrushes::CheckRows(Member& member) noexcept {
 
     for (usize index = 0; index < member.stages.Size(); ++index) {
         member.stages[index].stale = stale[index];
+        ClearOldHold(member, index);
     }
 
     member.rowsSeen = now;
     member.rowsKey = member.states.Key();
     member.hasRows = true;
     member.failure = ErrorCode::None;
+    member.retriesFailure = false;
     return requested.Value();
+}
+
+void TerrainEditorBrushes::ClearOldHold(Member& member, usize index) noexcept {
+    Stage& stage = member.stages[index];
+    // 맞는 결과를 다시 그리라는 요청이 실패한 것은 상태가 그대로인 동안 남긴다.
+    const bool isOld =
+        stage.hold == Hold::Input || member.states.States()[index] != stage.holdState;
+    if (stage.hold == Hold::None || stage.stale != TerrainMergeKind::None || stage.isRequested ||
+        !isOld) {
+        return;
+    }
+
+    stage.hold = Hold::None;
+    stage.holdError = ErrorCode::None;
+    ClearFailure(member.terrainGuid, stage.layer);
 }
 
 bool TerrainEditorBrushes::Advance() noexcept {
@@ -296,6 +314,11 @@ bool TerrainEditorBrushes::Advance() noexcept {
     const bool canStart = renderer_ != nullptr && renderer_->IsReady();
     if (!isRequested && canStart && run_.phase == Phase::Idle) {
         Start();
+    }
+
+    // 실패한 단이 쓰던 것도 여기서 놓는다. 예약한 병합은 다음 프레임에 단을 다시 돌릴 수 있다.
+    if (!isRequested && !IsBusy()) {
+        ReleaseTargets();
     }
 
     MarkModifiedTerrainProxies(world_, history_);
@@ -353,6 +376,7 @@ bool TerrainEditorBrushes::Pick(usize& member, usize& stage) const noexcept {
 }
 
 void TerrainEditorBrushes::RequestAll() noexcept {
+    RetryFailed();
     for (Member& member : members_) {
         for (Stage& stage : member.stages) {
             stage.isRequested = true;
@@ -369,6 +393,7 @@ void TerrainEditorBrushes::RunCommands() noexcept {
 
 void TerrainEditorBrushes::RetryFailed() noexcept {
     for (Member& member : members_) {
+        member.retriesFailure = member.failure != ErrorCode::None;
         for (Stage& stage : member.stages) {
             stage.hold = stage.hold == Hold::Device ? Hold::Device : Hold::None;
         }

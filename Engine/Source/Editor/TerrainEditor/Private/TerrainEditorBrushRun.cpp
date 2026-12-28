@@ -64,7 +64,6 @@ void TerrainEditorBrushes::Start() noexcept {
     usize memberIndex = 0;
     usize stageIndex = 0;
     if (!Pick(memberIndex, stageIndex)) {
-        ReleaseTargets();
         return;
     }
 
@@ -108,6 +107,15 @@ void TerrainEditorBrushes::Start() noexcept {
     auto after = info != nullptr ? ReadTerrainBrushStageState(world_, *info, source, code_)
                                  : Result<TerrainBrushStageState>::Failure(ErrorCode::NotFound);
     if (isDrawn && after) {
+        // brush가 이번에 그리지 않은 종류의 상태까지 바꿨으면 둘을 함께 다시 그린다. 따로 그리면 한
+        // 종류의 결과가 다른 종류를 번갈아 낡게 해 끝나지 않는다.
+        const TerrainMergeKind others = static_cast<TerrainMergeKind>(
+            static_cast<uint8>(BrushRunBothKinds) & ~static_cast<uint8>(run_.work.Kinds()));
+        Stage* const drawn = FindStage(member, failure.layer);
+        if (drawn != nullptr && !IsSameBrushState(before, after.Value(), others)) {
+            drawn->isRequested = true;
+        }
+
         run_.state = after.Value();
         run_.phase = Phase::Drawing;
         return;
@@ -429,11 +437,29 @@ void TerrainEditorBrushes::HoldStage(const Guid& terrainGuid, const Guid& layer,
     stage->hold = hold;
     stage->holdState = state;
     stage->holdSerial = HoldSerial(hold);
+    stage->holdError = ErrorCode::None;
 }
 
 void TerrainEditorBrushes::Fail(const TerrainBrushFailure& failure,
                                 const TerrainBrushStageState& state, Hold hold) noexcept {
+    Member* const member = FindMember(failure.terrainGuid);
+    Stage* const stage = member != nullptr ? FindStage(*member, failure.layer) : nullptr;
+    const bool isKnown = stage != nullptr && hold == Hold::Input && stage->hold == Hold::Input &&
+                         stage->holdError == failure.error && stage->holdState == state;
     HoldStage(failure.terrainGuid, failure.layer, hold, state);
+    if (stage != nullptr) {
+        stage->holdError = failure.error;
+    }
+
+    if (auto added = failures_.TryPushBack(failure); !added) {
+        Log::Error(LogTerrainEditor, "A terrain brush problem could not be kept: {Error}",
+                   ErrorCodeName(added.Error()));
+    }
+
+    if (isKnown) {
+        return;
+    }
+
     if (failure.brush != ObjectHandle{}) {
         Log::Warning(LogTerrainEditor,
                      "The terrain brush '{Brush}' could not be applied: {Reason}: {Error}. Its "
@@ -446,11 +472,6 @@ void TerrainEditorBrushes::Fail(const TerrainBrushFailure& failure,
                      "applied: {Reason}: {Error}. Their last good result stays in the terrain",
                      failure.terrainGuid, failure.layer, TerrainBrushFailureText(failure.reason),
                      ErrorCodeName(failure.error));
-    }
-
-    if (auto added = failures_.TryPushBack(failure); !added) {
-        Log::Error(LogTerrainEditor, "A terrain brush problem could not be kept: {Error}",
-                   ErrorCodeName(added.Error()));
     }
 }
 
