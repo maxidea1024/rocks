@@ -15,7 +15,7 @@ namespace rocks::editor::animation_composition_details_test_support {
 
 using namespace animation_composition_editor_test_support;
 using namespace inspector_rows_test_support;
-using Kind = AnimationCompositionItemKind;
+using Kind = AnimationTimelineItemKind;
 
 // 두 프로필 행의 꼬리표다.
 inline constexpr StringView BlendInTag = "blendIn.boneProfile";

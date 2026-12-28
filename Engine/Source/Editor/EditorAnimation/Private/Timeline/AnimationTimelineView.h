@@ -9,6 +9,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Time/FrameRate.h>
+#include <ToolElements/Time/TrackItem.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Application/Platform.h>
 
@@ -44,7 +45,7 @@ class AnimationTimelineTrackArea;
 // 사용 예(컴포지션 창):
 //   auto view = SharedPtr<AnimationTimelineView>::TryMake(allocator, allocator);
 //   view.Value()->SetOnOptionsChanged(...);    // 소스에 붙을 곳과 표시를 준다
-//   (void)view.Value()->Initialize({.source = &tracks, .listener = &tracks, .shaper = shaper,
+//   (void)view.Value()->Initialize({.source = &rows, .listener = &rows, .shaper = shaper,
 //                                   .platform = platform, .preferences = &preferences});
 //   view.Value()->SetTimeline(length, rate);   // 프레임마다. 바뀌지 않았으면 싸다
 //   view.Value()->Release();                   // 소스가 사라지기 전에
@@ -108,6 +109,13 @@ public:
     void RevealTime(double time) noexcept;
     // 가려진 줄이면 다 보이게 넘긴다. 줄이 화면보다 높으면 위를 맞춘다.
     void RevealLane(usize lane) noexcept;
+    // 마지막에 누른 이름의 줄이다. 그 뒤에 트랙을 눌렀거나 번호가 없는 줄이면 None이다.
+    ui::TrackItemId PressedRow() const noexcept;
+    // 그 줄이 지금 보이고 이름을 고칠 수 있는지다.
+    bool CanRenamePressedRow() const noexcept;
+    // 줄을 보이고 다음 Update에서 이름의 칸을 연다. 그 사이에 메뉴가 닫히고 새 줄이 생긴다. 고칠 수
+    // 없는 줄이면 줄만 보인다.
+    void RenameRow(ui::TrackItemId row, uint32 user = 0) noexcept;
     // 찾기 칸을 비우고 바로 거르기를 푼다.
     void ClearFilter() noexcept;
 
@@ -165,6 +173,7 @@ private:
     void OnTimeTyped(double value) noexcept;
     void MoveTime(double time) noexcept;
     void ShowTime() noexcept;
+    void OpenPendingName() noexcept;
     // 현재 시간 칸에 치거나 끄는 중인지다.
     bool IsUsingTimeBox() const noexcept;
 
@@ -194,6 +203,9 @@ private:
 
     AnimationTimelineOptions shownOptions_{};
     Optional<FrameRate> rate_{};
+    // 다음 Update에서 이름의 칸을 열 줄이다.
+    ui::TrackItemId renamedRow_ = ui::TrackItemId::None;
+    uint32 renameUser_ = 0;
     double length_ = 0.0;
     bool hasTimeline_ = false;
     // 칸에 보이는 시간이다.

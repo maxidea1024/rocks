@@ -4,7 +4,7 @@
 
 #include "../Private/Composition/AnimationCompositionCommands.h"
 #include "../Private/Composition/AnimationCompositionIssueTexts.h"
-#include "../Private/Composition/AnimationCompositionItem.h"
+#include "../Private/Timeline/AnimationTimelineItem.h"
 #include "../Private/Composition/Preview/AnimationCompositionSectionsPanel.h"
 #include "AnimationBlendWindowTestBench.h"
 #include "AnimationCompositionPreviewTestBench.h"
@@ -127,8 +127,7 @@ bool AddEnd(CompositionPreviewBench& bench) noexcept {
 }
 
 ui::TrackItemId SectionItem(CompositionPreviewBench& bench, uint32 section) noexcept {
-    return ToTrackItemId(AnimationCompositionItemKind::Section,
-                         bench.Edits().SectionNumber(section));
+    return ToTrackItemId(AnimationTimelineItemKind::Section, bench.Edits().SectionNumber(section));
 }
 
 // 타임라인에서 섹션의 이름 상자를 누르고 뗀다.

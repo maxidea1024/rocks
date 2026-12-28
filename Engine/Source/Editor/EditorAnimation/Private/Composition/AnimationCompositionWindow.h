@@ -2,7 +2,8 @@
 
 #include "../Details/AnimationCells.h"
 #include "AnimationCompositionEdits.h"
-#include "AnimationCompositionItem.h"
+#include "../Timeline/AnimationTimelineItem.h"
+#include "../Timeline/AnimationTimelineRowStack.h"
 #include "AnimationCompositionStatus.h"
 #include "AnimationCompositionTracks.h"
 
@@ -106,6 +107,10 @@ public:
 
     AnimationCompositionTracks& Tracks() noexcept {
         return tracks_;
+    }
+
+    AnimationTimelineRowStack& Rows() noexcept {
+        return rows_;
     }
 
     // Build가 성공한 뒤에만 부른다.
@@ -213,6 +218,8 @@ private:
     // 트랙과 화면이 빌린다. 먼저 선언해 나중에 부순다.
     AnimationCompositionEdits edits_;
     AnimationCompositionTracks tracks_;
+    // 화면이 보이는 소스다.
+    AnimationTimelineRowStack rows_;
     SharedPtr<AnimationTimelineView> timeline_;
     SharedPtr<AnimationCompositionPreview> preview_;
     SharedPtr<PreviewSceneTab> previewScene_;

@@ -61,28 +61,28 @@ bool IsInOrder(Span<const AnimationCompositionSection> sections, uint32 index) n
 }
 
 // 문제의 자리를 갖는 종류다. index가 그 자리다(세그먼트면 줄이고 related가 세그먼트다).
-AnimationCompositionItemKind KindOfIssue(AnimationCompositionIssue issue) noexcept {
+AnimationTimelineItemKind KindOfIssue(AnimationCompositionIssue issue) noexcept {
     switch (issue) {
     case AnimationCompositionIssue::UnknownSlot:
     case AnimationCompositionIssue::DuplicateSlot:
     case AnimationCompositionIssue::SlotGroup:
-        return AnimationCompositionItemKind::Track;
+        return AnimationTimelineItemKind::Track;
     case AnimationCompositionIssue::SegmentClip:
     case AnimationCompositionIssue::SegmentRange:
     case AnimationCompositionIssue::SegmentRate:
     case AnimationCompositionIssue::SegmentLoopCount:
     case AnimationCompositionIssue::SegmentAdditiveType:
-        return AnimationCompositionItemKind::Segment;
+        return AnimationTimelineItemKind::Segment;
     case AnimationCompositionIssue::SectionName:
     case AnimationCompositionIssue::SectionTime:
     case AnimationCompositionIssue::NextSection:
-        return AnimationCompositionItemKind::Section;
+        return AnimationTimelineItemKind::Section;
     case AnimationCompositionIssue::Event:
-        return AnimationCompositionItemKind::Event;
+        return AnimationTimelineItemKind::Event;
     case AnimationCompositionIssue::Curve:
-        return AnimationCompositionItemKind::Curve;
+        return AnimationTimelineItemKind::Curve;
     default:
-        return AnimationCompositionItemKind::None;
+        return AnimationTimelineItemKind::None;
     }
 }
 
@@ -248,24 +248,24 @@ AnimationCompositionEdits::ReadProblems(const AnimationComposition& composition)
         problem.diagnostic = issue;
         problem.kind = KindOfIssue(issue.issue);
         switch (problem.kind) {
-        case AnimationCompositionItemKind::Track:
+        case AnimationTimelineItemKind::Track:
             problem.number = TrackNumber(issue.index);
             break;
-        case AnimationCompositionItemKind::Segment:
+        case AnimationTimelineItemKind::Segment:
             problem.number = SegmentNumber(issue.index, issue.related);
             break;
-        case AnimationCompositionItemKind::Section:
+        case AnimationTimelineItemKind::Section:
             problem.number = SectionNumber(issue.index);
             break;
-        case AnimationCompositionItemKind::Event:
+        case AnimationTimelineItemKind::Event:
             problem.number = EventNumber(issue.index);
             break;
-        case AnimationCompositionItemKind::Curve:
+        case AnimationTimelineItemKind::Curve:
             problem.number = CurveNumber(issue.index);
             break;
         // 이벤트 트랙의 문제는 없다. 없는 트랙을 가리키는 것은 이벤트의 문제다.
-        case AnimationCompositionItemKind::EventTrack:
-        case AnimationCompositionItemKind::None:
+        case AnimationTimelineItemKind::EventTrack:
+        case AnimationTimelineItemKind::None:
             break;
         }
 
@@ -292,7 +292,7 @@ Result<void> AnimationCompositionEdits::ReadMissingTracks() noexcept {
                               .issue = AnimationCompositionIssue::Event,
                               .clipIssue = ClipIssue::EventTrack,
                               .index = index};
-        problem.kind = AnimationCompositionItemKind::Event;
+        problem.kind = AnimationTimelineItemKind::Event;
         problem.number = EventNumber(index);
         if (auto added = problems_.TryPushBack(problem); !added) {
             return added;

@@ -6,6 +6,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <UiCore/Element.h>
+#include <UiFramework/Application/Platform.h>
 
 namespace rocks::ui {
 
@@ -37,6 +38,8 @@ public:
         AnimationTimelineRowSource* source = nullptr;
         SharedPtr<ui::TrackLaneView> lanes{};
         SharedPtr<ui::TextShaper> shaper{};
+        // 이름 칸의 클립보드다.
+        ui::Platform platform{};
     };
 
     explicit AnimationTimelineRowList(Allocator& allocator) noexcept;
@@ -51,10 +54,27 @@ public:
     // 열린 메뉴를 닫고 줄을 비우고 소스를 놓는다. 여러 번 불러도 된다.
     void Release() noexcept;
 
+    // 마지막에 누른 이름의 줄이다. 트랙을 누르면 지운다(ForgetPressedRow). 없으면 None이다.
+    ui::TrackItemId PressedRow() const noexcept {
+        return pressedRow_;
+    }
+
+    void ForgetPressedRow() noexcept {
+        pressedRow_ = ui::TrackItemId::None;
+    }
+
     // ---- 줄이 부른다 ----
 
     void SetCollapsed(usize lane, bool collapsed) noexcept;
-    void FocusTracks(uint32 user) noexcept;
+    // 번호가 없는 줄이면 row가 None이다.
+    void PressRow(ui::TrackItemId row, uint32 user) noexcept;
+    Text RenameProblem(ui::TrackItemId row, StringView name) const noexcept;
+    void RenameRow(ui::TrackItemId row, StringView name) noexcept;
+
+    const ui::Platform& ClipboardPlatform() const noexcept {
+        return args_.platform;
+    }
+
     Result<SharedPtr<ui::Element>> MakeRowMenu(usize lane, ui::MenuAnchor& anchor) noexcept;
     // 누른 자리에 줄의 메뉴를 연다.
     void OpenRowMenu(usize lane, const ui::PointerEvent& event) noexcept;
@@ -78,8 +98,10 @@ public:
 
 private:
     Result<void> ReadTops() noexcept;
-    // [first, first + count) 줄의 요소를 짠다. 자리가 같고 소스가 그대로면 다시 묶지 않는다.
+    // [first, first + count) 줄의 요소를 짠다. 자리가 같고 소스가 그대로면 다시 묶지 않는다. 이름을
+    // 고치는 요소는 줄이 밀려도 그 줄을 따라가고, 줄이 보이지 않게 되면 쓰지 않고 닫는다.
     Result<void> ShowRows(usize first, usize count, bool rebind) noexcept;
+    Result<void> KeepRenamedCell(usize first, usize count) noexcept;
     Result<void> AddCell() noexcept;
     void RemoveCells(usize count) noexcept;
 
@@ -93,6 +115,7 @@ private:
     // 위에서부터 보이는 줄의 요소다.
     Array<SharedPtr<AnimationTimelineRowCell>> cells_;
     usize firstLane_ = 0;
+    ui::TrackItemId pressedRow_ = ui::TrackItemId::None;
     uint64 revision_ = 0;
     double offset_ = 0.0;
     float height_ = -1.0f;

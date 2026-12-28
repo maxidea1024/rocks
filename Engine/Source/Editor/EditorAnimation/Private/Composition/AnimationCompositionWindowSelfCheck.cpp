@@ -4,10 +4,10 @@
 
 #include "../EditorAnimationLog.h"
 #include "../SelfCheckAssets.h"
+#include "../Timeline/AnimationTimelineReveal.h"
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionWindow.h"
 #include "Preview/AnimationCompositionPreview.h"
-#include "AnimationCompositionSelection.h"
 #include "Preview/AnimationCompositionSectionsPanel.h"
 
 #include <Animation/Composition/AnimationComposition.generated.h>
@@ -209,8 +209,8 @@ bool AnimationCompositionWindow::SelfCheck(const PanelSelfCheckContext& context)
 
     Update();
     const auto segment =
-        ToTrackItemId(AnimationCompositionItemKind::Segment, edits_.SegmentNumber(0, 1));
-    SelectAnimationCompositionItems(*timeline_, tracks_, Span<const ui::TrackItemId>(&segment, 1));
+        ToTrackItemId(AnimationTimelineItemKind::Segment, edits_.SegmentNumber(0, 1));
+    SelectAnimationTimelineItems(*timeline_, rows_, Span<const ui::TrackItemId>(&segment, 1));
     timeline_->ZoomToFit();
     ExpectSelfCheck(context.capture.Execute(FilledCapture), EditorName,
                     "the filled composition is captured", passed);

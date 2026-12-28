@@ -8,7 +8,7 @@
 #include "../Timeline/AnimationTimelineTrackArea.h"
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionEdits.h"
-#include "AnimationCompositionItem.h"
+#include "../Timeline/AnimationTimelineItem.h"
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
@@ -182,9 +182,9 @@ Result<SharedPtr<ui::Element>> AnimationCompositionCommands::MakeMenu() noexcept
 
     ui::MenuBuilder menu(context.Value(), area.Menu());
     const uint32 number = NumberOfTrackItem(spot_.item);
-    if (KindOfTrackItem(spot_.item) == AnimationCompositionItemKind::Section) {
+    if (KindOfTrackItem(spot_.item) == AnimationTimelineItemKind::Section) {
         AddSectionItems(menu, number);
-    } else if (KindOfTrackItem(spot_.item) == AnimationCompositionItemKind::Segment) {
+    } else if (KindOfTrackItem(spot_.item) == AnimationTimelineItemKind::Segment) {
         AddSegmentItems(menu, number);
     } else {
         AddTrackItems(menu);

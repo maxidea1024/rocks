@@ -2,6 +2,8 @@
 
 #include "../EditorAnimationLog.h"
 #include "AnimationTimelinePreferences.h"
+#include "AnimationTimelineReveal.h"
+#include "AnimationTimelineRowCell.h"
 #include "AnimationTimelineRowList.h"
 #include "AnimationTimelineRowSource.h"
 #include "AnimationTimelineTrackArea.h"
@@ -219,6 +221,12 @@ Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeTracks() noexcept {
             rows_->Update();
         }
     }));
+    // 트랙의 항목을 누르면 F2는 줄이 아니라 고른 것의 이름이다.
+    area_->SetOnPressed(Delegate<void()>::CreateLambda([this]() noexcept {
+        if (rows_) {
+            rows_->ForgetPressedRow();
+        }
+    }));
     return Made::Success(SharedPtr<ui::Element>(stack.Value()));
 }
 
@@ -252,7 +260,10 @@ Result<SharedPtr<ui::Element>> AnimationTimelineView::MakeNames() noexcept {
                                              }
                                          })});
     if (done) {
-        done = rows_->Initialize({.source = args_.source, .lanes = lanes_, .shaper = args_.shaper});
+        done = rows_->Initialize({.source = args_.source,
+                                  .lanes = lanes_,
+                                  .shaper = args_.shaper,
+                                  .platform = args_.platform});
     }
 
     if (done) {
@@ -444,6 +455,7 @@ void AnimationTimelineView::Release() noexcept {
     }
 
     if (area_) {
+        area_->SetOnPressed({});
         area_->SetOnKey({});
         area_->SetDropHandler({});
         area_->SetMenuFactory({});
@@ -598,6 +610,39 @@ void AnimationTimelineView::RevealLane(usize lane) noexcept {
     rows_->Update();
 }
 
+ui::TrackItemId AnimationTimelineView::PressedRow() const noexcept {
+    return rows_->PressedRow();
+}
+
+bool AnimationTimelineView::CanRenamePressedRow() const noexcept {
+    const Optional<usize> lane = args_.source != nullptr
+                                     ? FindAnimationTimelineRow(*args_.source, PressedRow())
+                                     : Optional<usize>();
+    return lane && args_.source->RowAt(*lane).canRename;
+}
+
+void AnimationTimelineView::RenameRow(ui::TrackItemId row, uint32 user) noexcept {
+    if (args_.source == nullptr) {
+        return;
+    }
+
+    ShowAnimationTimelineRow(*this, *args_.source, row);
+    renamedRow_ = row;
+    renameUser_ = user;
+}
+
+void AnimationTimelineView::OpenPendingName() noexcept {
+    const ui::TrackItemId row = renamedRow_;
+    renamedRow_ = ui::TrackItemId::None;
+    const Optional<usize> lane =
+        args_.source != nullptr ? FindAnimationTimelineRow(*args_.source, row) : Optional<usize>();
+    // 줄 이름은 이번 Update에서 이미 짰다. 요소가 없으면 화면이 줄 하나보다 낮은 것이다.
+    AnimationTimelineRowCell* const cell = lane ? rows_->FindCell(*lane) : nullptr;
+    if (cell != nullptr) {
+        cell->StartRename(renameUser_);
+    }
+}
+
 void AnimationTimelineView::ClearFilter() noexcept {
     if (args_.source == nullptr || search_->GetText().IsEmpty()) {
         return;
@@ -734,6 +779,9 @@ void AnimationTimelineView::Update() noexcept {
     // 글자를 치는 동안 미룬 시간도 여기서 보인다.
     ShowTime();
     rows_->Update();
+    if (renamedRow_ != ui::TrackItemId::None) {
+        OpenPendingName();
+    }
 }
 
 void AnimationTimelineView::StartWatching() noexcept {

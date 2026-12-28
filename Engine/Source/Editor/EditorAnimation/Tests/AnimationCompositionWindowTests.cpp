@@ -29,7 +29,7 @@ namespace animation_composition_window_tests_file {
 using namespace rocks;
 using namespace rocks::editor;
 using namespace rocks::editor::animation_composition_editor_test_support;
-using Kind = AnimationCompositionItemKind;
+using Kind = AnimationTimelineItemKind;
 using State = AnimationCompositionState;
 
 namespace {

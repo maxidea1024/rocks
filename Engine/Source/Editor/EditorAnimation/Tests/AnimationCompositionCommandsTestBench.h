@@ -2,7 +2,9 @@
 
 #include "../Private/Composition/AnimationCompositionCommands.h"
 #include "../Private/Composition/AnimationCompositionDropTarget.h"
+#include "../Private/Composition/AnimationCompositionRows.h"
 #include "../Private/Composition/AnimationCompositionTracks.h"
+#include "../Private/Timeline/AnimationTimelineRowStack.h"
 #include "../Private/Timeline/AnimationTimelineTrackArea.h"
 #include "../Private/Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionEditorTestBench.h"
@@ -17,7 +19,7 @@
 namespace rocks::editor::animation_composition_commands_test_support {
 
 using namespace animation_composition_editor_test_support;
-using Kind = AnimationCompositionItemKind;
+using Kind = AnimationTimelineItemKind;
 
 // 줄의 번호다: 머리, DefaultSlot, UpperBody.
 inline constexpr usize Header = 0;
@@ -26,7 +28,8 @@ inline constexpr usize Upper = 2;
 
 struct CommandsBench {
     CommandsBench() noexcept
-        : ownSet(screen.allocator), shell(screen.allocator), tracks(assets.edits) {
+        : ownSet(screen.allocator), shell(screen.allocator), tracks(assets.edits),
+          rows(screen.allocator) {
         TestClipboard::Get().Reset();
         ready = assets.ready && shell.ready && Make();
     }
@@ -61,8 +64,9 @@ struct CommandsBench {
             [this](const AnimationTimelineOptions& options) noexcept {
                 tracks.SetTimeDisplay(options.display);
             }));
-        return view->Initialize({.source = &tracks,
-                                 .listener = &tracks,
+        return ConnectAnimationCompositionRows(rows, assets.edits, tracks) &&
+               view->Initialize({.source = &rows,
+                                 .listener = &rows,
                                  .shaper = screen.MakeShaper(),
                                  .platform = BlendWindowBench::Clipboard(),
                                  .preferences = &preferences}) &&
@@ -74,6 +78,7 @@ struct CommandsBench {
     AnimationCompositionWorkspace Workspace() noexcept {
         return {.edits = &assets.edits,
                 .tracks = &tracks,
+                .rows = &rows,
                 .packages = &assets.Packages(),
                 .timeline = view,
                 .shaper = screen.MakeShaper(),
@@ -300,6 +305,7 @@ public:
     TestShellCommands shell;
     CommandSetToken ownToken;
     AnimationCompositionTracks tracks;
+    AnimationTimelineRowStack rows;
     AnimationTimelinePreferences preferences;
     SharedPtr<RecordingModals> modals;
     SharedPtr<AnimationTimelineView> view;

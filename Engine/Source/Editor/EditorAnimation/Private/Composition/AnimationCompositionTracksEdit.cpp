@@ -4,7 +4,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 
-// 트랙 화면의 끌기와 지우기를 초안의 편집으로 바꾸는 곳이다(Docs/Design/AnimationComposition
+// 트랙 화면의 끌기를 초안의 편집으로 바꾸는 곳이다(Docs/Design/AnimationComposition
 // 13.14.4절).
 namespace rocks::editor {
 
@@ -15,11 +15,6 @@ constexpr StringView MoveSectionsTitle = "Move Sections";
 constexpr StringView MoveSegmentTitle = "Move Segment";
 constexpr StringView MoveSegmentsTitle = "Move Segments";
 constexpr StringView TrimSegmentTitle = "Trim Segment";
-constexpr StringView DeleteSectionTitle = "Delete Section";
-constexpr StringView DeleteSectionsTitle = "Delete Sections";
-constexpr StringView DeleteSegmentTitle = "Delete Segment";
-constexpr StringView DeleteSegmentsTitle = "Delete Segments";
-constexpr StringView DeleteItemsTitle = "Delete Items";
 
 // 이보다 적게 옮긴 끝(초)은 그대로인 것으로 본다. 화면이 시작에 길이를 더해 끝을 구하므로 옮기지
 // 않은 끝도 마지막 자리가 다를 수 있다.
@@ -27,16 +22,11 @@ constexpr double SameTime = 1.0e-9;
 
 } // namespace animation_composition_tracks_edit
 
-void AnimationCompositionTracks::BeginEdit(const Text& label) noexcept {
-    (void)label;
-    // 다른 화면이 연 묶음이면 끼어들지 않는다. 그동안의 쓰기는 모두 거절한다.
-    isOpen_ = edits_.BeginEdit();
-}
-
-void AnimationCompositionTracks::EndEdit(bool applied) noexcept {
-    if (isOpen_) {
-        isOpen_ = false;
-        edits_.EndEdit(applied);
+void AnimationCompositionTracks::SetEditing(bool isEditing) noexcept {
+    isOpen_ = isEditing;
+    if (isEditing) {
+        // 누른 항목은 묶음을 열기 전에 ReadSnapTimes로 받았다.
+        return;
     }
 
     pressed_ = ui::TrackItemId::None;
@@ -47,16 +37,16 @@ void AnimationCompositionTracks::EndEdit(bool applied) noexcept {
 
 bool AnimationCompositionTracks::CanMove(ui::TrackItemId pressed, ui::TrackItemId item,
                                          ui::TrackItemPart part) noexcept {
-    const AnimationCompositionItemKind kind = KindOfTrackItem(item);
+    const AnimationTimelineItemKind kind = KindOfTrackItem(item);
     const bool isBody = part == ui::TrackItemPart::Body || part == ui::TrackItemPart::Icon;
-    if (kind == AnimationCompositionItemKind::Section) {
+    if (kind == AnimationTimelineItemKind::Section) {
         const auto section = edits_.FindSection(NumberOfTrackItem(item));
         return isBody && section && *section != edits_.Draft().FirstSection() &&
                (pressed == ui::TrackItemId::None || KindOfTrackItem(pressed) == kind);
     }
 
     // 한 프레임으로는 순서가 바뀌지 않으므로 세그먼트는 키보드로 옮기지 않는다.
-    if (kind != AnimationCompositionItemKind::Segment || KindOfTrackItem(pressed) != kind) {
+    if (kind != AnimationTimelineItemKind::Segment || KindOfTrackItem(pressed) != kind) {
         return false;
     }
 
@@ -74,10 +64,10 @@ Result<void> AnimationCompositionTracks::ReadSnapTimes(ui::TrackItemId pressed,
     pressed_ = pressed;
     const AnimationCompositionDraft& draft = edits_.Draft();
     // 섹션끼리는 붙이지 않는다. 같은 시간의 두 섹션은 재생할 수 없다.
-    if (snapping_.sections && KindOfTrackItem(pressed) != AnimationCompositionItemKind::Section) {
+    if (snapping_.sections && KindOfTrackItem(pressed) != AnimationTimelineItemKind::Section) {
         for (uint32 section = 0; section < draft.Sections().Size(); ++section) {
             if (auto added = out.TryPushBack({draft.Sections()[section].startTime,
-                                              ToTrackItemId(AnimationCompositionItemKind::Section,
+                                              ToTrackItemId(AnimationTimelineItemKind::Section,
                                                             edits_.SectionNumber(section))});
                 !added) {
                 return added;
@@ -88,7 +78,7 @@ Result<void> AnimationCompositionTracks::ReadSnapTimes(ui::TrackItemId pressed,
     for (uint32 track = 0; snapping_.segments && track < draft.TrackCount(); ++track) {
         const uint32 count = draft.SegmentCount(track);
         for (uint32 segment = 0; segment < count; ++segment) {
-            const ui::TrackItemId id = ToTrackItemId(AnimationCompositionItemKind::Segment,
+            const ui::TrackItemId id = ToTrackItemId(AnimationTimelineItemKind::Segment,
                                                      edits_.SegmentNumber(track, segment));
             const double start = draft.SegmentStart(track, segment);
             auto added = out.TryPushBack({start, id});
@@ -105,12 +95,12 @@ Result<void> AnimationCompositionTracks::ReadSnapTimes(ui::TrackItemId pressed,
 
 void AnimationCompositionTracks::KeepRequired(Array<ui::TrackItemId>& items) noexcept {
     const AnimationCompositionDraft& draft = edits_.Draft();
-    const ui::TrackItemId first = ToTrackItemId(AnimationCompositionItemKind::Section,
+    const ui::TrackItemId first = ToTrackItemId(AnimationTimelineItemKind::Section,
                                                 edits_.SectionNumber(draft.FirstSection()));
     usize sections = 0;
     usize firstAt = items.Size();
     for (usize index = 0; index < items.Size(); ++index) {
-        sections += KindOfTrackItem(items[index]) == AnimationCompositionItemKind::Section ? 1 : 0;
+        sections += KindOfTrackItem(items[index]) == AnimationTimelineItemKind::Section ? 1 : 0;
         firstAt = items[index] == first ? index : firstAt;
     }
 
@@ -126,13 +116,13 @@ Result<void> AnimationCompositionTracks::CheckGroup() const noexcept {
 
 Result<void> AnimationCompositionTracks::Pick(ui::TrackItemId id, Picked& out) const noexcept {
     const uint32 number = NumberOfTrackItem(id);
-    if (KindOfTrackItem(id) == AnimationCompositionItemKind::Section) {
+    if (KindOfTrackItem(id) == AnimationTimelineItemKind::Section) {
         const auto section = edits_.FindStoredSection(number);
         return section ? out.sections.TryPushBack(*section)
                        : Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    const auto segment = KindOfTrackItem(id) == AnimationCompositionItemKind::Segment
+    const auto segment = KindOfTrackItem(id) == AnimationTimelineItemKind::Segment
                              ? edits_.FindStoredSegment(number)
                              : Optional<AnimationCompositionSegmentIndex>();
     return segment ? out.segments.TryPushBack(*segment)
@@ -274,34 +264,9 @@ Result<void> AnimationCompositionTracks::TrimSegment(AnimationCompositionSegment
 }
 
 Result<void> AnimationCompositionTracks::RemoveItems(Span<const ui::TrackItemId> items) noexcept {
-    using namespace animation_composition_tracks_edit;
-    auto done = CheckGroup();
-    Picked picked(GetAllocator());
-    for (const ui::TrackItemId id : items) {
-        done = done ? Pick(id, picked) : Move(done);
-    }
-
-    if (!done) {
-        return done;
-    }
-
-    const usize sections = picked.sections.Size();
-    const usize segments = picked.segments.Size();
-    const StringView title = sections > 0 && segments > 0 ? DeleteItemsTitle
-                             : sections > 0
-                                 ? (sections > 1 ? DeleteSectionsTitle : DeleteSectionTitle)
-                                 : (segments > 1 ? DeleteSegmentsTitle : DeleteSegmentTitle);
-    // 세그먼트를 지우면 연결된 섹션이 움직이므로 섹션을 먼저 지운다.
-    return edits_.Preview(title, AnimationCompositionDraftEdit::CreateLambda(
-                                     [&picked](AnimationCompositionDraft& draft) noexcept {
-                                         auto removed =
-                                             picked.sections.IsEmpty()
-                                                 ? Result<void>::Success()
-                                                 : draft.RemoveSections(picked.sections.View());
-                                         return removed && !picked.segments.IsEmpty()
-                                                    ? draft.RemoveSegments(picked.segments.View())
-                                                    : Move(removed);
-                                     }));
+    // 다른 소스의 것과 함께 지우도록 RemoveAnimationCompositionItems가 한다.
+    return items.IsEmpty() ? Result<void>::Success()
+                           : Result<void>::Failure(ErrorCode::Unsupported);
 }
 
 } // namespace rocks::editor

@@ -6,7 +6,8 @@
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionEdits.h"
 #include "AnimationCompositionIssueTexts.h"
-#include "AnimationCompositionItem.h"
+#include "../Timeline/AnimationTimelineItem.h"
+#include "../Timeline/AnimationTimelineReveal.h"
 #include "AnimationCompositionSegmentText.h"
 #include "AnimationCompositionTracks.h"
 
@@ -55,7 +56,7 @@ Result<void> AppendItems(const AnimationCompositionEdits& edits,
                          const AnimationCompositionInserted& inserted,
                          Array<ui::TrackItemId>& out) noexcept {
     for (const uint32 id : inserted.ids) {
-        if (auto added = out.TryPushBack(ToTrackItemId(AnimationCompositionItemKind::Segment,
+        if (auto added = out.TryPushBack(ToTrackItemId(AnimationTimelineItemKind::Segment,
                                                        edits.Numbers().SegmentNumber(id)));
             !added) {
             return added;
@@ -266,7 +267,7 @@ void AnimationCompositionSegmentCommands::Duplicate() noexcept {
             return Result<void>::Success();
         }));
     if (done && workspace_.IsReady()) {
-        SelectAnimationCompositionItems(*workspace_.timeline, *workspace_.tracks, items.View());
+        SelectAnimationTimelineItems(*workspace_.timeline, *workspace_.rows, items.View());
     }
 }
 
@@ -373,7 +374,7 @@ void AnimationCompositionSegmentCommands::Paste(
         AnimationCompositionDraftEdit::CreateLambda(
             [&](AnimationCompositionDraft& draft) noexcept { return paste(draft, items); }));
     if (done && workspace_.IsReady()) {
-        SelectAnimationCompositionItems(*workspace_.timeline, *workspace_.tracks, items.View());
+        SelectAnimationTimelineItems(*workspace_.timeline, *workspace_.rows, items.View());
     }
 }
 

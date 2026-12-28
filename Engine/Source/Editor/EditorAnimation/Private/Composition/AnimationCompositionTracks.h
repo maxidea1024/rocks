@@ -1,14 +1,13 @@
 #pragma once
 
 #include "../Timeline/AnimationTimelineRowSource.h"
-#include "AnimationCompositionItem.h"
+#include "../Timeline/AnimationTimelineItem.h"
 
 #include <AnimationTools/AnimationCompositionSegmentIndex.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
-#include <ToolElements/Editing/EditListener.h>
 #include <ToolElements/Time/TimeDisplay.h>
 
 namespace rocks::editor {
@@ -31,17 +30,11 @@ using AnimationCompositionRowMenu = Delegate<Result<void>(uint32 track, ui::Menu
 // 바꾼다(Docs/Design/AnimationComposition 13.14.4절). 맨 위의 머리 줄에 섹션이 표시(marker)로 있고,
 // 그 아래에 슬롯마다 한 줄이 있다.
 //
-// 화면의 listener로도 준다. 끄는 묶음이 AnimationCompositionEdits의 묶음이 된다. 에셋에는
-// EndEdit(true)에서 한 번 쓴다.
-//
-// 사용 예:
-//   AnimationCompositionTracks tracks(edits);
-//   auto view = ui::TrackLaneView... ({.scale = scale, .source = &tracks, .listener = &tracks,
-//   ...});
+// 화면에는 AnimationTimelineRowStack으로 이어 준다(ConnectAnimationCompositionRows). 묶음과
+// 지우기는 그것이 한다. 여기의 RemoveItems는 Unsupported다.
 //
 // edits가 이 객체보다 오래 산다. UI 스레드 전용이다.
-class AnimationCompositionTracks final : public AnimationTimelineRowSource,
-                                         public ui::EditListener {
+class AnimationCompositionTracks final : public AnimationTimelineRowSource {
 public:
     explicit AnimationCompositionTracks(AnimationCompositionEdits& edits) noexcept;
     ~AnimationCompositionTracks() noexcept override;
@@ -63,8 +56,6 @@ public:
     Optional<uint32> TrackAt(usize lane) const noexcept;
     // 접히거나 걸러져 보이지 않으면 비어 있다.
     Optional<usize> LaneOfTrack(uint32 track) const noexcept;
-    // 거르기를 풀고 접은 줄을 펼친다. 다음 Revision부터 보인다.
-    void ShowAllRows() noexcept;
     // 섹션이 있는 머리 줄이다. 걸러져 보이지 않으면 비어 있다.
     Optional<usize> HeaderLane() const noexcept;
 
@@ -72,8 +63,10 @@ public:
 
     AnimationTimelineRow RowAt(usize lane) const noexcept override;
     void SetCollapsed(usize lane, bool collapsed) noexcept override;
+    void ShowAllRows() noexcept override;
     Result<void> SetFilter(StringView text) noexcept override;
     Result<void> FillRowMenu(usize lane, ui::MenuBuilder& menu) noexcept override;
+    void SetEditing(bool isEditing) noexcept override;
 
     // ---- ui::TrackLaneSource ----
 
@@ -91,12 +84,6 @@ public:
     Result<void> ReadSnapTimes(ui::TrackItemId pressed,
                                Array<ui::TrackSnapTime>& out) noexcept override;
     void KeepRequired(Array<ui::TrackItemId>& items) noexcept override;
-
-    // ---- ui::EditListener ----
-
-    // label은 쓰지 않는다. 되돌리기의 이름은 옮긴 것의 종류와 수로 정한다.
-    void BeginEdit(const Text& label) noexcept override;
-    void EndEdit(bool applied) noexcept override;
 
 private:
     // 끄는 동안 막대를 초안의 자리가 아닌 곳에 보이는 방법이다.

@@ -9,10 +9,10 @@
 #include "../Preview/AnimationPreviewCommandList.h"
 #include "../Preview/AnimationPreviewPanel.h"
 #include "../Preview/AnimationPreviewSceneTab.h"
+#include "../Timeline/AnimationTimelineReveal.h"
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionCommands.h"
-#include "AnimationCompositionItem.h"
-#include "AnimationCompositionSelection.h"
+#include "../Timeline/AnimationTimelineItem.h"
 #include "Preview/AnimationCompositionPreview.h"
 #include "Preview/AnimationCompositionSectionsPanel.h"
 
@@ -89,7 +89,7 @@ AnimationCompositionWindow::BuildPreview(const AnimationCompositionWindowArgs& a
 
 void AnimationCompositionWindow::OnItemClicked(const ui::TrackHit& hit) noexcept {
     // 보던 길에 든 섹션이면 길은 그대로다.
-    if (KindOfTrackItem(hit.id) == AnimationCompositionItemKind::Section) {
+    if (KindOfTrackItem(hit.id) == AnimationTimelineItemKind::Section) {
         preview_->GoToSection(NumberOfTrackItem(hit.id));
     }
 }
@@ -107,10 +107,8 @@ Result<void> AnimationCompositionWindow::BuildSections() noexcept {
          .commands = &commands_->Sections(),
          .preview = preview_.Get(),
          .onPicked = Delegate<void(uint32)>::CreateLambda([this](uint32 number) noexcept {
-             const ui::TrackItemId item =
-                 ToTrackItemId(AnimationCompositionItemKind::Section, number);
-             SelectAnimationCompositionItems(*timeline_, tracks_,
-                                             Span<const ui::TrackItemId>(&item, 1));
+             const ui::TrackItemId item = ToTrackItemId(AnimationTimelineItemKind::Section, number);
+             SelectAnimationTimelineItems(*timeline_, rows_, Span<const ui::TrackItemId>(&item, 1));
          })});
 }
 

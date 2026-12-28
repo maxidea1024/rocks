@@ -61,6 +61,9 @@ public:
     void CancelQuestion() noexcept;
 
 private:
+    // 방금 더한 마지막 줄을 보인다.
+    void ShowLastTrack() noexcept;
+
     // 메뉴를 채울 때 떠 둔 슬롯 목록이다. 항목들이 함께 쥔다.
     struct Choices;
 

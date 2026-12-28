@@ -229,6 +229,7 @@ AnimationTimelineRow AnimationCompositionTracks::RowAt(usize lane) const noexcep
         name = Text(NoSlotText);
     }
 
+    row.id = ToTrackItemId(AnimationTimelineItemKind::Track, edits_.TrackNumber(track));
     row.depth = 1;
     row.name = group.IsEmpty() ? Move(name) : SlotText.Format({{"Group", group}, {"Slot", name}});
     row.toolTip = row.name.Clone();
@@ -321,7 +322,7 @@ AnimationCompositionTracks::SegmentPlace(uint32 track, uint32 segment) const noe
     }
 
     const uint32 number = edits_.SegmentNumber(track, segment);
-    const ui::TrackItemId id = ToTrackItemId(AnimationCompositionItemKind::Segment, number);
+    const ui::TrackItemId id = ToTrackItemId(AnimationTimelineItemKind::Segment, number);
     const bool isMoving = moving_.Contains(id);
     if (follow_ == Follow::Move) {
         const auto from = isMoving ? edits_.FindStoredSegment(number)
@@ -372,7 +373,7 @@ ui::TrackItem AnimationCompositionTracks::SegmentItem(uint32 track, uint32 segme
 
     const Place place = SegmentPlace(track, segment);
     item.id =
-        ToTrackItemId(AnimationCompositionItemKind::Segment, edits_.SegmentNumber(track, segment));
+        ToTrackItemId(AnimationTimelineItemKind::Segment, edits_.SegmentNumber(track, segment));
     item.kind = ui::TrackItemKind::Bar;
     item.start = place.start;
     item.end = place.end;
@@ -413,7 +414,7 @@ ui::TrackItem AnimationCompositionTracks::SectionItem(uint32 section) const noex
     }
 
     const AnimationCompositionSection& value = sections[section];
-    item.id = ToTrackItemId(AnimationCompositionItemKind::Section, edits_.SectionNumber(section));
+    item.id = ToTrackItemId(AnimationTimelineItemKind::Section, edits_.SectionNumber(section));
     item.kind = ui::TrackItemKind::Marker;
     item.start = SectionTime(section);
     item.end = item.start;
@@ -473,7 +474,7 @@ Result<void> AnimationCompositionTracks::ReadItems(usize lane, const Interval<do
     // 끄는 막대는 다른 막대의 위에 그린다.
     for (const bool isMovingTurn : {false, true}) {
         for (uint32 segment = 0; segment < edits_.Draft().SegmentCount(*track); ++segment) {
-            const ui::TrackItemId id = ToTrackItemId(AnimationCompositionItemKind::Segment,
+            const ui::TrackItemId id = ToTrackItemId(AnimationTimelineItemKind::Segment,
                                                      edits_.SegmentNumber(*track, segment));
             const Place place = SegmentPlace(*track, segment);
             if (moving_.Contains(id) != isMovingTurn || place.start > time.max ||
@@ -494,12 +495,12 @@ Result<usize> AnimationCompositionTracks::FindItem(ui::TrackItemId id,
                                                    ui::TrackItem& out) noexcept {
     const uint32 number = NumberOfTrackItem(id);
     Optional<usize> lane;
-    if (KindOfTrackItem(id) == AnimationCompositionItemKind::Section) {
+    if (KindOfTrackItem(id) == AnimationTimelineItemKind::Section) {
         if (const auto section = edits_.FindSection(number); section) {
             lane = HeaderLane();
             out = SectionItem(*section);
         }
-    } else if (KindOfTrackItem(id) == AnimationCompositionItemKind::Segment) {
+    } else if (KindOfTrackItem(id) == AnimationTimelineItemKind::Segment) {
         if (const auto segment = edits_.FindSegment(number); segment) {
             lane = LaneOfTrack(segment->track);
             out = SegmentItem(segment->track, segment->segment);

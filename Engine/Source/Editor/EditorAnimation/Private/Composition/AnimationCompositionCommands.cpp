@@ -11,8 +11,10 @@
 #include "../Timeline/AnimationTimelineTrackArea.h"
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionEdits.h"
-#include "AnimationCompositionItem.h"
+#include "../Timeline/AnimationTimelineItem.h"
+#include "AnimationCompositionRows.h"
 #include "AnimationCompositionTracks.h"
+#include "../Timeline/AnimationTimelineRowSource.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
@@ -118,6 +120,7 @@ void AnimationCompositionCommands::Release() noexcept {
     workspace_.shaper.Reset();
     workspace_.edits = nullptr;
     workspace_.tracks = nullptr;
+    workspace_.rows = nullptr;
     workspace_.packages = nullptr;
     workspace_.platform = {};
     browsing_ = nullptr;
@@ -271,7 +274,9 @@ bool AnimationCompositionCommands::CanRun(Guid command) const noexcept {
     }
 
     if (command == GenericRenameCommand) {
-        return workspace_.edits->CanEdit() && sections_.OnlySelected().HasValue();
+        // 줄의 이름은 화면이 칸을 연다. 고칠 수 있는지는 소스가 정한다.
+        return workspace_.timeline->CanRenamePressedRow() ||
+               (workspace_.edits->CanEdit() && sections_.OnlySelected().HasValue());
     }
 
     return command == AnimationCompositionZoomToFitCommand;
@@ -295,7 +300,11 @@ void AnimationCompositionCommands::Run(Guid command, bool fromMenu) noexcept {
     } else if (command == GenericDeleteCommand) {
         RemoveSelected();
     } else if (command == GenericRenameCommand) {
-        AskSectionName(fromMenu);
+        if (!fromMenu && workspace_.timeline->CanRenamePressedRow()) {
+            workspace_.timeline->RenameRow(workspace_.timeline->PressedRow());
+        } else {
+            AskSectionName(fromMenu);
+        }
     } else {
         ZoomToSelection();
     }
@@ -338,19 +347,18 @@ void AnimationCompositionCommands::OnRightClick(const ui::PointerEvent& event, d
         return;
     }
 
-    const AnimationCompositionEdits& edits = *workspace_.edits;
     const Optional<usize> lane = workspace_.timeline->Lanes().FindLane(event.position);
-    const Optional<uint32> track = lane ? workspace_.tracks->TrackAt(*lane) : Optional<uint32>();
     spot_ = {.position = event.position,
              .user = event.userId,
              .time = math::Max(time, 0.0),
              .item = hit.id,
-             .track = track ? Optional<uint32>(edits.TrackNumber(*track)) : Optional<uint32>()};
+             .track = lane ? FindAnimationCompositionTrack(*workspace_.rows, *lane)
+                           : Optional<uint32>()};
     OpenPopup(Popup::Menu, spot_.position, spot_.user);
 }
 
 void AnimationCompositionCommands::OnDoubleClick(const ui::TrackHit& hit) noexcept {
-    if (!workspace_.IsReady() || KindOfTrackItem(hit.id) != AnimationCompositionItemKind::Segment) {
+    if (!workspace_.IsReady() || KindOfTrackItem(hit.id) != AnimationTimelineItemKind::Segment) {
         return;
     }
 
@@ -385,7 +393,7 @@ void AnimationCompositionCommands::ZoomToSelection() noexcept {
     Optional<Interval<double>> range;
     ui::TrackItem item;
     workspace_.timeline->Lanes().ForEachSelected([&](ui::TrackItemId id) noexcept {
-        if (!workspace_.tracks->FindItem(id, item)) {
+        if (!workspace_.rows->FindItem(id, item)) {
             return;
         }
 
@@ -406,7 +414,7 @@ void AnimationCompositionCommands::ZoomToSelection() noexcept {
 
 Vec2 AnimationCompositionCommands::SectionPosition(uint32 number) const noexcept {
     const ui::TrackLaneView& lanes = workspace_.timeline->Lanes();
-    const auto box = lanes.NameBox(ToTrackItemId(AnimationCompositionItemKind::Section, number));
+    const auto box = lanes.NameBox(ToTrackItemId(AnimationTimelineItemKind::Section, number));
     // 이름이 화면 밖이면 트랙의 왼쪽 위다.
     return lanes.GetGeometry().render.Apply(box ? Vec2(box->min.x, box->max.y) : Vec2());
 }

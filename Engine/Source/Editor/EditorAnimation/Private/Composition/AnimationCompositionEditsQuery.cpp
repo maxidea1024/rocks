@@ -63,8 +63,8 @@ uint32 AnimationCompositionEdits::IssueClip(uint32 clip) const noexcept {
 
 bool AnimationCompositionEdits::IsSegmentProblem(const AnimationCompositionProblem& problem,
                                                  uint32 number, uint32 issueClip) const noexcept {
-    if (problem.kind != AnimationCompositionItemKind::None) {
-        return problem.kind == AnimationCompositionItemKind::Segment && problem.number == number;
+    if (problem.kind != AnimationTimelineItemKind::None) {
+        return problem.kind == AnimationTimelineItemKind::Segment && problem.number == number;
     }
 
     return animation_composition_edits_query::IsClipIssue(problem.diagnostic.issue) &&
@@ -72,8 +72,7 @@ bool AnimationCompositionEdits::IsSegmentProblem(const AnimationCompositionProbl
 }
 
 const AnimationCompositionDiagnostic*
-AnimationCompositionEdits::FindIssue(AnimationCompositionItemKind kind,
-                                     uint32 number) const noexcept {
+AnimationCompositionEdits::FindIssue(AnimationTimelineItemKind kind, uint32 number) const noexcept {
     for (const AnimationCompositionProblem& problem : problems_) {
         if (problem.kind == kind && problem.number == number) {
             return &problem.diagnostic;
@@ -85,22 +84,22 @@ AnimationCompositionEdits::FindIssue(AnimationCompositionItemKind kind,
 
 const AnimationCompositionDiagnostic*
 AnimationCompositionEdits::FindTrackIssue(uint32 track) const noexcept {
-    return FindIssue(AnimationCompositionItemKind::Track, TrackNumber(track));
+    return FindIssue(AnimationTimelineItemKind::Track, TrackNumber(track));
 }
 
 const AnimationCompositionDiagnostic*
 AnimationCompositionEdits::FindSectionIssue(uint32 section) const noexcept {
-    return FindIssue(AnimationCompositionItemKind::Section, SectionNumber(section));
+    return FindIssue(AnimationTimelineItemKind::Section, SectionNumber(section));
 }
 
 const AnimationCompositionDiagnostic*
 AnimationCompositionEdits::FindEventIssue(uint32 event) const noexcept {
-    return FindIssue(AnimationCompositionItemKind::Event, EventNumber(event));
+    return FindIssue(AnimationTimelineItemKind::Event, EventNumber(event));
 }
 
 const AnimationCompositionDiagnostic*
 AnimationCompositionEdits::FindCurveIssue(uint32 curve) const noexcept {
-    return FindIssue(AnimationCompositionItemKind::Curve, CurveNumber(curve));
+    return FindIssue(AnimationTimelineItemKind::Curve, CurveNumber(curve));
 }
 
 const AnimationCompositionDiagnostic*

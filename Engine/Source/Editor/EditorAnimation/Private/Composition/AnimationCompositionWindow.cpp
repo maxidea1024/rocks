@@ -5,6 +5,7 @@
 #include "AnimationCompositionWindow.h"
 
 #include "../EditorAnimationLog.h"
+#include "../Timeline/AnimationTimelineReveal.h"
 #include "../Timeline/AnimationTimelinePreferences.h"
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionCommands.h"
@@ -12,9 +13,9 @@
 #include "AnimationCompositionDropTarget.h"
 #include "AnimationCompositionIssueTexts.h"
 #include "AnimationCompositionItemDetails.h"
+#include "AnimationCompositionRows.h"
 #include "AnimationCompositionSectionCommands.h"
 #include "AnimationCompositionSegmentCommands.h"
-#include "AnimationCompositionSelection.h"
 #include "AnimationCompositionWorkspace.h"
 #include "Preview/AnimationCompositionPreview.h"
 #include "Preview/AnimationCompositionSectionsPanel.h"
@@ -150,7 +151,8 @@ bool IsFixedByEditing(AnimationCompositionIssue issue) noexcept {
 } // namespace animation_composition_window
 
 AnimationCompositionWindow::AnimationCompositionWindow(Allocator& allocator) noexcept
-    : allocator_(allocator), edits_(allocator), tracks_(edits_), cells_(allocator) {
+    : allocator_(allocator), edits_(allocator), tracks_(edits_), rows_(allocator),
+      cells_(allocator) {
 }
 
 AnimationCompositionWindow::~AnimationCompositionWindow() noexcept {
@@ -237,8 +239,12 @@ AnimationCompositionWindow::BuildTimeline(const AnimationCompositionWindowArgs& 
             tracks_.SetSnapping(
                 {.sections = options.snapsToSections, .segments = options.snapsToSegments});
         }));
-    return timeline_->Initialize({.source = &tracks_,
-                                  .listener = &tracks_,
+    if (auto connected = ConnectAnimationCompositionRows(rows_, edits_, tracks_); !connected) {
+        return connected;
+    }
+
+    return timeline_->Initialize({.source = &rows_,
+                                  .listener = &rows_,
                                   .shaper = shaper_,
                                   .platform = args.platform,
                                   .preferences = args.preferences});
@@ -248,6 +254,7 @@ AnimationCompositionWorkspace
 AnimationCompositionWindow::MakeWorkspace(const ui::Platform& platform) noexcept {
     return {.edits = &edits_,
             .tracks = &tracks_,
+            .rows = &rows_,
             .packages = &session_->Packages(),
             .timeline = timeline_,
             .preview = WeakPtr<AnimationCompositionPreview>(preview_),
@@ -608,7 +615,7 @@ Result<void> AnimationCompositionWindow::FillStatusMenu(ui::MenuBuilder& menu) n
             continue;
         }
 
-        const AnimationCompositionProblem at{.kind = AnimationCompositionItemKind::Track,
+        const AnimationCompositionProblem at{.kind = AnimationTimelineItemKind::Track,
                                              .number = edits_.TrackNumber(track)};
         menu.AddEntry(AnimationCompositionShortTrackText(),
                       {.execute = Delegate<void()>::CreateLambda([weak, at]() noexcept {
@@ -629,7 +636,7 @@ Result<void> AnimationCompositionWindow::FillStatusMenu(ui::MenuBuilder& menu) n
 Result<void>
 AnimationCompositionWindow::CollectProblemItems(const AnimationCompositionProblem& problem,
                                                 Array<ui::TrackItemId>& out) const noexcept {
-    if (problem.kind == AnimationCompositionItemKind::Section) {
+    if (problem.kind == AnimationTimelineItemKind::Section) {
         return edits_.FindSection(problem.number)
                    ? out.TryPushBack(ToTrackItemId(problem.kind, problem.number))
                    : Result<void>::Success();
@@ -642,7 +649,7 @@ AnimationCompositionWindow::CollectProblemItems(const AnimationCompositionProble
                 continue;
             }
 
-            if (auto added = out.TryPushBack(ToTrackItemId(AnimationCompositionItemKind::Segment,
+            if (auto added = out.TryPushBack(ToTrackItemId(AnimationTimelineItemKind::Segment,
                                                            edits_.SegmentNumber(track, segment)));
                 !added) {
                 return added;
@@ -660,11 +667,10 @@ void AnimationCompositionWindow::ShowProblem(const AnimationCompositionProblem& 
     }
 
     (void)edits_.Revision();
-    if (problem.kind == AnimationCompositionItemKind::Track) {
+    if (problem.kind == AnimationTimelineItemKind::Track) {
         ShowTab(AnimationCompositionTimelineTab);
-        if (const Optional<uint32> track = edits_.FindTrack(problem.number)) {
-            ShowAnimationCompositionTrack(*timeline_, tracks_, *track);
-        }
+        ShowAnimationTimelineRow(*timeline_, rows_,
+                                 ToTrackItemId(AnimationTimelineItemKind::Track, problem.number));
 
         return;
     }
@@ -678,9 +684,9 @@ void AnimationCompositionWindow::ShowProblem(const AnimationCompositionProblem& 
 
     if (!items.IsEmpty()) {
         ShowTab(AnimationCompositionTimelineTab);
-        SelectAnimationCompositionItems(*timeline_, tracks_, items.View());
-    } else if (problem.kind != AnimationCompositionItemKind::Section &&
-               problem.kind != AnimationCompositionItemKind::Segment) {
+        SelectAnimationTimelineItems(*timeline_, rows_, items.View());
+    } else if (problem.kind != AnimationTimelineItemKind::Section &&
+               problem.kind != AnimationTimelineItemKind::Segment) {
         ShowTab(AnimationCompositionAssetDetailsTab);
     }
 }

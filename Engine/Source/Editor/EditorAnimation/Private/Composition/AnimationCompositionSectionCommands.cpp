@@ -4,7 +4,8 @@
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionEdits.h"
 #include "AnimationCompositionIssueTexts.h"
-#include "AnimationCompositionItem.h"
+#include "../Timeline/AnimationTimelineItem.h"
+#include "../Timeline/AnimationTimelineReveal.h"
 
 #include <Animation/Composition/AnimationCompositionValidation.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -157,13 +158,13 @@ void AnimationCompositionSectionCommands::Add(StringView name, double time) noex
                 return Result<void>::Failure(section.Error());
             }
 
-            added = ToTrackItemId(AnimationCompositionItemKind::Section,
+            added = ToTrackItemId(AnimationTimelineItemKind::Section,
                                   edits.Numbers().SectionNumber(draft.SectionId(section.Value())));
             return Result<void>::Success();
         }));
     if (done && workspace_.IsReady()) {
-        SelectAnimationCompositionItems(*workspace_.timeline, *workspace_.tracks,
-                                        Span<const ui::TrackItemId>(&added, 1));
+        SelectAnimationTimelineItems(*workspace_.timeline, *workspace_.rows,
+                                     Span<const ui::TrackItemId>(&added, 1));
     }
 }
 

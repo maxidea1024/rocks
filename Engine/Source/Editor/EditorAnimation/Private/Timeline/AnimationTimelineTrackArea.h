@@ -34,6 +34,8 @@ public:
     // 메뉴의 자리를 만든다. 한 번만 부른다(AlreadyExists).
     Result<void> Initialize() noexcept;
 
+    // 트랙을 누를 때마다다. 안쪽이 받기 전이고 누름을 막지 않는다. 처리기는 자기를 떼지 않는다.
+    void SetOnPressed(Delegate<void()>&& handler) noexcept;
     // 두 처리기의 빈 것은 그 처리기가 실행되는 동안에도 뗄 수 있다(명령이나 끌어 놓기가 창을
     // 닫는다).
     void SetOnKey(KeyHandler&& handler) noexcept;
@@ -48,6 +50,7 @@ public:
 
     bool OnPreviewKeyChord(uint32 user, const input::InputEvent& event,
                            ui::KeyChord chord) noexcept override;
+    ui::PointerReply OnPreviewPointerDown(const ui::PointerEvent& event) noexcept override;
     ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
     bool OnDrop(const ui::DragEvent& event) noexcept override;
     void OnDragLeave(const ui::DragEvent& event) noexcept override;
@@ -55,6 +58,7 @@ public:
 private:
     Allocator& allocator_;
     SharedPtr<ui::MenuAnchor> menu_;
+    Delegate<void()> onPressed_{};
     KeyHandler onKey_{};
     AnimationTimelineDropHandler dropHandler_{};
 };

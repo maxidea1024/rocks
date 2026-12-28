@@ -285,7 +285,7 @@ private:
                                       uint32 number) const noexcept;
     Optional<uint32> FindCurveIn(const AnimationCompositionDraft& draft,
                                  uint32 number) const noexcept;
-    const AnimationCompositionDiagnostic* FindIssue(AnimationCompositionItemKind kind,
+    const AnimationCompositionDiagnostic* FindIssue(AnimationTimelineItemKind kind,
                                                     uint32 number) const noexcept;
 
     Allocator& allocator_;

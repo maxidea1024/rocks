@@ -2,9 +2,11 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Composition/AnimationCompositionRows.h"
 #include "../Private/Composition/AnimationCompositionTracks.h"
 #include "../Private/Timeline/AnimationTimelineRowCell.h"
 #include "../Private/Timeline/AnimationTimelineRowList.h"
+#include "../Private/Timeline/AnimationTimelineRowStack.h"
 #include "../Private/Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionEditorTestBench.h"
 
@@ -27,7 +29,7 @@ namespace animation_timeline_view_tests_file {
 using namespace rocks;
 using namespace rocks::editor;
 using namespace rocks::editor::animation_composition_editor_test_support;
-using Kind = AnimationCompositionItemKind;
+using Kind = AnimationTimelineItemKind;
 
 namespace {
 
@@ -36,7 +38,7 @@ constexpr usize Base = 1;
 constexpr usize Upper = 2;
 
 struct TimelineBench {
-    TimelineBench() noexcept : tracks(assets.edits) {
+    TimelineBench() noexcept : tracks(assets.edits), rows(screen.allocator) {
         ready = assets.ready && Make();
     }
 
@@ -64,8 +66,9 @@ struct TimelineBench {
                 lastTime = time;
                 evaluates = evaluate;
             }));
-        if (!view->Initialize({.source = &tracks,
-                               .listener = &tracks,
+        if (!ConnectAnimationCompositionRows(rows, assets.edits, tracks) ||
+            !view->Initialize({.source = &rows,
+                               .listener = &rows,
                                .shaper = screen.MakeShaper(),
                                .platform = BlendWindowBench::Clipboard(),
                                .preferences = &preferences})) {
@@ -115,6 +118,7 @@ struct TimelineBench {
     CompositionBench assets;
     GridBenchBase screen;
     AnimationCompositionTracks tracks;
+    AnimationTimelineRowStack rows;
     AnimationTimelinePreferences preferences;
     SharedPtr<AnimationTimelineView> view;
     AnimationTimelineOptions shown{};

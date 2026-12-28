@@ -6,11 +6,12 @@
 
 #include "../EditorAnimationLog.h"
 #include "../SkeletonSlots.h"
+#include "../Timeline/AnimationTimelineItem.h"
+#include "../Timeline/AnimationTimelineReveal.h"
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionCommands.h"
 #include "AnimationCompositionEdits.h"
 #include "AnimationCompositionIssueTexts.h"
-#include "AnimationCompositionSelection.h"
 #include "Preview/AnimationCompositionPreview.h"
 
 #include <Animation/Composition/AnimationComposition.h>
@@ -473,6 +474,13 @@ void AnimationCompositionSlotCommands::SetSlot(uint32 track, Name slot) noexcept
     }
 }
 
+void AnimationCompositionSlotCommands::ShowLastTrack() noexcept {
+    const AnimationCompositionEdits& edits = *workspace_.edits;
+    ShowAnimationTimelineRow(*workspace_.timeline, *workspace_.rows,
+                             ToTrackItemId(AnimationTimelineItemKind::Track,
+                                           edits.TrackNumber(edits.Draft().TrackCount() - 1)));
+}
+
 void AnimationCompositionSlotCommands::Add(Name slot) noexcept {
     if (!CanEdit()) {
         return;
@@ -485,8 +493,7 @@ void AnimationCompositionSlotCommands::Add(Name slot) noexcept {
             return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
         }));
     if (done && workspace_.IsReady()) {
-        ShowAnimationCompositionTrack(*workspace_.timeline, *workspace_.tracks,
-                                      workspace_.edits->Draft().TrackCount() - 1);
+        ShowLastTrack();
     }
 }
 
@@ -504,8 +511,7 @@ void AnimationCompositionSlotCommands::Duplicate(uint32 track) noexcept {
             return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
         }));
     if (done && workspace_.IsReady()) {
-        ShowAnimationCompositionTrack(*workspace_.timeline, *workspace_.tracks,
-                                      workspace_.edits->Draft().TrackCount() - 1);
+        ShowLastTrack();
     }
 }
 

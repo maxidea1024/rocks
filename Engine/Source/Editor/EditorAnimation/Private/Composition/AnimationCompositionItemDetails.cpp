@@ -133,11 +133,10 @@ Result<bool> AnimationCompositionItemDetails::SetItems(Span<const ui::TrackItemI
 
     Items& next = *made.Value();
     for (const ui::TrackItemId id : items) {
-        const AnimationCompositionItemKind kind = KindOfTrackItem(id);
-        Array<uint32>* const target = kind == AnimationCompositionItemKind::Section ? &next.sections
-                                      : kind == AnimationCompositionItemKind::Segment
-                                          ? &next.segments
-                                          : nullptr;
+        const AnimationTimelineItemKind kind = KindOfTrackItem(id);
+        Array<uint32>* const target = kind == AnimationTimelineItemKind::Section   ? &next.sections
+                                      : kind == AnimationTimelineItemKind::Segment ? &next.segments
+                                                                                   : nullptr;
         if (target == nullptr) {
             continue;
         }
