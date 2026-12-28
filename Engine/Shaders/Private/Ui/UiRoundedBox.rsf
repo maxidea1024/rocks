@@ -59,11 +59,13 @@ struct UiRoundedImageInput {
     float4 material : ATTRIBUTE3;
 };
 
+// float2 둘은 번호를 잇는다. FXC가 둘을 한 레지스터에 묶어, 떨어뜨리면 번호가 오름차순이 아니게
+// 된다(Docs/Design/ShaderSystem 7.2절 7항).
 struct UiRoundedImageOutput {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
-    float4 color : TEXCOORD1;
-    float2 shapeUv : TEXCOORD2;
+    float2 shapeUv : TEXCOORD1;
+    float4 color : TEXCOORD2;
 };
 
 Texture2D UiTexture;
@@ -73,8 +75,8 @@ UiRoundedImageOutput UiRoundedImageVertex(UiRoundedImageInput input) {
     UiRoundedImageOutput output;
     output.position = float4(input.position * Draw.screen.xy + Draw.screen.zw, 0.0, 1.0);
     output.uv = input.uv;
-    output.color = input.color;
     output.shapeUv = input.material.xy;
+    output.color = input.color;
     return output;
 }
 

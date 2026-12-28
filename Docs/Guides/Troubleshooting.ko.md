@@ -672,6 +672,14 @@
 - **원인:** `ExecuteConsoleLine`은 이름을 모르거나 값을 거절해도 오류를 내지 않는다. 이름을 모르면 돌려준 값이 `Queued`가 아닐 뿐이다. bool 변수는 `true`와 `false`만 받고 `0`과 `1`은 거절한다. 까닭은 콘솔 출력에만 나온다.
 - **고침:** 시험은 실행 뒤에 변수의 값을 읽어 확인한다.
 
+### 7.28 번호 순서대로 선언했는데 `declared after a higher TEXCOORD`로 쿠킹이 실패한다
+
+- **증상:** D3D11_SM5만 `shader binding rules: pixel input TEXCOORD1 is declared after a higher TEXCOORD`로 실패한다. struct에는 0, 1, 2 순서로 적혀 있다.
+- **원인:** FXC는 `float2` 둘을 한 레지스터에 묶고, 리플렉션은 묶인 순서로 준다. `float2`, `float4`, `float2` 순서로 선언하면 번호가 0, 2, 1로 읽힌다.
+- **확인한 방법:** `UiRoundedImageVertex`와 `UiRoundedImagePixel`이 엔진 쿠킹에서 실패했다.
+- **고침:** `float2` 둘을 이어서 선언하고 이어지는 번호를 준다. 그러면 묶여도 번호가 오름차순이다.
+- **스펙:** [ShaderSystem 7.2절 7항](../Design/ShaderSystem/07-BindingConventions.ko.md)
+
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
 - **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.
