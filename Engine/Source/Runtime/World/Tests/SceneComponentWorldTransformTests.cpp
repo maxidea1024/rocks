@@ -34,6 +34,16 @@ bool IsSameTransform(const Transform& left, const Transform& right) noexcept {
                   right.rotation.RotateVector(Vec3d::UnitZ()));
 }
 
+// 두 변환이 같은 자리로 옮기는지다. 크기가 0이거나 뒤집힌 축도 견준다.
+bool IsSameMatrix(const Mat4d& left, const Mat4d& right) noexcept {
+    bool isSame = IsNear(left.GetTranslation(), right.GetTranslation());
+    for (int axis = 0; axis < 3; ++axis) {
+        isSame = isSame && IsNear(left.GetScaledAxis(axis), right.GetScaledAxis(axis));
+    }
+
+    return isSame;
+}
+
 // 아는 에셋이 없다.
 class NoAssetBounds final : public ComponentAssetBoundsSource {
 public:
@@ -108,6 +118,13 @@ struct TransformWorld {
         return found;
     }
 
+    Mat4d ChildMatrix() noexcept {
+        Mat4d found = Mat4d::Identity();
+        CHECK(world->With<SceneComponent>(
+            child, [&](SceneComponent& scene) noexcept { found = scene.WorldMatrix(); }));
+        return found;
+    }
+
     SystemAllocator system;
     TypeRegistry types;
     ModuleRegistration modules;
@@ -144,7 +161,8 @@ TEST(SceneComponentWorldTransform_MatchesScale) {
         auto relative = scene.RelativeFor(row.wanted);
         REQUIRE(relative);
         REQUIRE(scene.Place(scene.child, relative.Value()));
-        CHECK(IsSameTransform(scene.ChildWorld(), row.wanted));
+        // WorldScale3D는 축마다 곱한 값이라 돌린 자식의 크기와 다르다. 행렬을 견준다.
+        CHECK(IsSameMatrix(scene.ChildMatrix(), row.wanted.ToMatrix()));
     }
 }
 
