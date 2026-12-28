@@ -9,6 +9,8 @@
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py cloth <path to SK_GoldenCloth.gltf>"
 # The blend space golden bundle (section 23.7) has its own step as well (the same glTF as the content step):
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py blend <path to SK_Column.gltf>"
+# The skeletal mesh LOD settings golden bundle (chapter 27) has its own step (the same glTF as the content step):
+#   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py lods <path to SK_Column.gltf>"
 # The glTF comes from make_column_gltf.py. The content step deletes /Game/RxGolden first, so the result does not depend
 # on earlier runs (expression and import GUIDs are new each time; the golden test does not compare them).
 #
@@ -51,6 +53,10 @@
 # - BS_GoldenLine, BS_GoldenPlane and BS_GoldenGrid, made by URocksExportGoldenLibrary (Python cannot write samples or axes).
 #   The step plays each at 60 Hz with changing input and logs "RXGOLDEN blend <name> <frame> <position> <sample weights>",
 #   which the Rocks golden test compares.
+#
+# LOD settings step (/Game/RxGoldenLods):
+# - SK_Column and its clip as in the main step. The mesh uses LS_GoldenLods and gets a second LOD that UE reduces with it.
+# - LS_GoldenLods: a USkeletalMeshLODSettings asset with two LODs. LOD 1 removes the bone Tip and bakes the clip's pose.
 import sys
 
 import unreal
@@ -368,6 +374,39 @@ def make_blends(clip_path):
         log("blend space %s/%s" % (BLEND_ROOT, name))
 
 
+LODS_ROOT = "/Game/RxGoldenLods"
+
+
+def make_lod_settings(paths):
+    clip_path = find_clip(paths)
+    meshes = [path.split(".")[0] for path in paths if isinstance(unreal.load_asset(path), unreal.SkeletalMesh)]
+    if len(meshes) != 1:
+        raise RuntimeError("expected one imported skeletal mesh, got %s" % meshes)
+
+    path = "%s/LS_GoldenLods" % LODS_ROOT
+    settings = tools.create_asset("LS_GoldenLods", LODS_ROOT, unreal.SkeletalMeshLODSettings, unreal.DataAssetFactory())
+    if settings is None:
+        raise RuntimeError("cannot create %s" % path)
+
+    clip = unreal.load_asset(clip_path).get_path_name()
+    configure(settings, MinLod="(Default=1)",
+              LODGroups='((ScreenSize=(Default=1.0),ReductionSettings=(NumOfTrianglesPercentage=1.0)),'
+                        '(ScreenSize=(Default=0.375),LODHysteresis=0.0625,WeightOfPrioritization=2.5,BoneFilterActionOption=Remove,'
+                        'BoneList=((bExcludeSelf=False,BoneName="Tip")),SectionsToPrioritize=(0),BakePose="%s",'
+                        'ReductionSettings=(NumOfTrianglesPercentage=0.5,BaseLOD=0)))' % clip)
+    save(path)
+    log("LOD settings %s" % path)
+
+    # The setter copies the values of the asset into the mesh, and UE does it again whenever it loads the mesh.
+    mesh = unreal.load_asset(meshes[0])
+    mesh.set_editor_property("lod_settings", settings)
+    if not unreal.get_editor_subsystem(unreal.SkeletalMeshEditorSubsystem).regenerate_lod(mesh, 2):
+        raise RuntimeError("cannot make LOD 1 of %s" % meshes[0])
+
+    save(meshes[0])
+    log("mesh %s uses %s" % (meshes[0], path))
+
+
 def redirect_soft_target():
     if not library.consolidate_assets(unreal.load_asset(SOFT_NEW), [unreal.load_asset(SOFT_OLD)]):
         raise RuntimeError("cannot consolidate %s into %s" % (SOFT_OLD, SOFT_NEW))
@@ -407,8 +446,14 @@ elif step == "blend" and len(sys.argv) > 2:
         library.delete_directory(BLEND_ROOT)
 
     make_blends(find_clip(import_column(sys.argv[2], BLEND_ROOT)))
+elif step == "lods" and len(sys.argv) > 2:
+    if library.does_directory_exist(LODS_ROOT):
+        library.delete_directory(LODS_ROOT)
+
+    make_lod_settings(import_column(sys.argv[2], LODS_ROOT))
 else:
     raise RuntimeError("usage: make_golden_content.py content <path to SK_Column.gltf> | redirect | substrate"
-                       " | cloth <path to SK_GoldenCloth.gltf> | blend <path to SK_Column.gltf>")
+                       " | cloth <path to SK_GoldenCloth.gltf> | blend <path to SK_Column.gltf>"
+                       " | lods <path to SK_Column.gltf>")
 
 log("done %s" % step)

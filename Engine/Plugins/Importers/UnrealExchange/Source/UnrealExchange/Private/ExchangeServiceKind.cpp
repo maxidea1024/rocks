@@ -11,6 +11,7 @@
 #include <UnrealExchange/UnrealBlendSpaceImporter.h>
 #include <UnrealExchange/UnrealCurveFloatImporter.h>
 #include <UnrealExchange/UnrealSkeletalMeshImporter.h>
+#include <UnrealExchange/UnrealSkeletalMeshLodSettingsImporter.h>
 #include <UnrealExchange/UnrealSkeletonImporter.h>
 #include <UnrealExchange/UnrealMaterialFunctionImporter.h>
 #include <UnrealExchange/UnrealMaterialFunctionInstanceImporter.h>
@@ -211,6 +212,8 @@ StringView ExchangeServiceImporterName(ExchangeClass type) noexcept {
     case ExchangeClass::AimOffsetBlendSpace:
     case ExchangeClass::AimOffsetBlendSpace1D:
         return UnrealBlendSpaceImporterName;
+    case ExchangeClass::SkeletalMeshLodSettings:
+        return UnrealSkeletalMeshLodSettingsImporterName;
     default:
         break;
     }

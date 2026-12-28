@@ -15,6 +15,8 @@
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRegistryOptions.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
 #include <PhysicsAssets/PhysicsAssetsTypes.h>
 #include <TestSupport/Test.h>
@@ -1501,6 +1503,55 @@ TEST(SkeletalMeshImport_PhysicsAsset) {
     CHECK(linked().IsNull());
     REQUIRE(import(PhysicsAssetId, true, true).ok);
     CHECK(linked() == scene.physics);
+}
+
+// LOD 설정 에셋(6.7.3절 5)도 물리 에셋과 같은 규칙이다. LOD 값은 명세의 것이고 에셋의 값을 여기서
+// 적용하지 않는다. 타입이 다르면 TypeMismatch(detail = 슬롯 수 × 2 + 2)다.
+TEST(SkeletalMeshImport_LodSettings) {
+    constexpr AssetId SettingsId{Guid{0x4c4f440000000000ull, 21}};
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    ObjectHandle settings;
+    RootRef<SkeletalMeshLodSettings> settingsRoot;
+    REQUIRE(scene.Make<SkeletalMeshLodSettings>(settings, settingsRoot));
+    SkeletalMeshLodPreset preset(scene.allocator);
+    preset.screenSize.defaultValue = 0.125f;
+    REQUIRE(scene.Get<SkeletalMeshLodSettings>(settings)->lods.TryPushBack(Move(preset)));
+    TestBoneList list;
+    SkeletalMeshImportLod lod;
+    lod.source = &scene.source;
+    lod.screenSize = 0.5f;
+    usize slots = 0;
+    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    uint64 detail = 0;
+    const auto import = [&](AssetId id, bool reimport, bool replace) noexcept {
+        SkeletalMeshImportSpec spec = Basic(lod, list);
+        spec.lodSettings = id;
+        spec.replaceSettingsOnReimport = replace;
+        slots = spec.slots.Size();
+        FakeContext context(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator,
+                            reimport);
+        scene.AddReferences(context);
+        context.Add(SettingsId, settings);
+        const bool done = ImportSkeletalMesh(context, scene.mesh, spec).IsOk();
+        code = context.failCode;
+        detail = context.failDetail;
+        return done;
+    };
+    const auto linked = [&]() noexcept {
+        const SkeletalMesh* mesh = scene.Mesh();
+        return mesh != nullptr ? mesh->lodSettings.Handle() : ObjectHandle{};
+    };
+
+    CHECK(!import(PhysicsAssetId, false, false) && code == AssetDiagnosticCode::TypeMismatch &&
+          detail == slots * 2 + 2);
+    CHECK(linked().IsNull());
+    REQUIRE(import(SettingsId, false, false));
+    CHECK(linked() == settings && scene.Mesh()->sourceLods[0].screenSize.defaultValue == 0.5f);
+    REQUIRE(import({}, true, false));
+    CHECK(linked() == settings);
+    REQUIRE(import({}, true, true));
+    CHECK(linked().IsNull());
 }
 
 } // namespace skeletal_mesh_import_tests_file

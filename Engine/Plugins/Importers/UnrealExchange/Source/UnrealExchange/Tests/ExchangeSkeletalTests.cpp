@@ -634,6 +634,7 @@ TEST(UnrealExchange_SkeletalMeshEdits) {
             {"settings.SourceModels.0.BakePose", R"({"objectPath": "/Game/A/Fist.Fist"})"},
             {"settings.SourceModels.0.BakePoseOverride", R"({"objectPath": "/Game/A/Open.Open"})"},
             {"settings.SourceModels.0.WeightOfPrioritization", "2"},
+            {"settings.LODSettings", R"({"objectPath": "/Game/A/Lods.Lods"})"},
             {"settings.SourceModels.0.SkinCacheUsage", R"("Enabled")"},
             {"settings.SkinWeightProfiles", Profiles},
             {"settings.Sockets", Sockets},
@@ -646,9 +647,13 @@ TEST(UnrealExchange_SkeletalMeshEdits) {
         OrderedMap<String, AssetId> references(allocator);
         String fistPath(allocator);
         String openPath(allocator);
+        const AssetId lodsId{Guid{0x4558534b00000000ull, 3}};
+        String lodsPath(allocator);
         REQUIRE(fistPath.TryAssign("/Game/A/Fist.Fist") && openPath.TryAssign("/Game/A/Open.Open"));
+        REQUIRE(lodsPath.TryAssign("/Game/A/Lods.Lods"));
         REQUIRE(references.Insert(Move(fistPath), fistId) &&
-                references.Insert(Move(openPath), openId));
+                references.Insert(Move(openPath), openId) &&
+                references.Insert(Move(lodsPath), lodsId));
         MeshAttempt attempt(allocator);
         RunMesh(env, allocator, golden, golden.column, edits, attempt, &references);
         REQUIRE(attempt.error == ErrorCode::None);
@@ -667,6 +672,7 @@ TEST(UnrealExchange_SkeletalMeshEdits) {
         // UE의 빈 섹션 참조(-1)는 빠진다.
         CHECK(lod.sectionsToPrioritize.Size() == 1 && lod.sectionsToPrioritize[0] == 1);
         CHECK(lod.bakePose == fistId && lod.bakePoseOverride == openId);
+        CHECK(spec.lodSettings == lodsId);
         REQUIRE(spec.skinWeightProfiles.Size() == 1 && spec.sockets.Size() == 1);
         CHECK(spec.skinWeightProfiles[0].name == "Alt" &&
               spec.skinWeightProfiles[0].defaultProfile &&
@@ -843,6 +849,10 @@ TEST(UnrealExchange_SkeletalSettingRows) {
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::SkinWeightProfiles)].ueKey ==
               "SkinWeightProfiles" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::Skeleton)].ueKey == "Skeleton" &&
+          mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::LODSettings)].ueKey ==
+              "LODSettings" &&
+          mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::PhysicsAsset)].ueKey ==
+              "PhysicsAsset" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::MeshClothingAssets)].ueKey ==
               "MeshClothingAssets" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::AssetUserData)].ueKey ==

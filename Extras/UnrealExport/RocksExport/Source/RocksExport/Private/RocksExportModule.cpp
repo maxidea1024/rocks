@@ -7,6 +7,7 @@
 #include "Curves/CurveFloat.h"
 #include "DesktopPlatformModule.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/SkeletalMeshLODSettings.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture.h"
 #include "Framework/Application/SlateApplication.h"
@@ -56,6 +57,7 @@ private:
 			UTexture::StaticClass(),
 			UStaticMesh::StaticClass(),
 			USkeletalMesh::StaticClass(),
+			USkeletalMeshLODSettings::StaticClass(),
 			USkeleton::StaticClass(),
 			UAnimSequence::StaticClass(),
 			UAnimMontage::StaticClass(),

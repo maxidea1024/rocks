@@ -43,7 +43,8 @@ Result<void> AddExchangeTags(AssetImportContext& context,
 
 // 10.6절 8번: asset.settings를 rows로 번역해(TranslateExchangeSettings) output에
 // ImportJson·게시하고 번역 경고를 context.Warn으로 남긴다(텍스처·물리 재질). 참조 텍스트는
-// options.references의 AssetId로 열어 Hard로 건다. 실패: 번역의 CorruptData와 진단을 남긴
+// options.references의 AssetId로 열어 Hard로 건다. 소프트 참조 필드에는 열지 않고 AssetId만
+// 적는다. 실패: 번역의 CorruptData와 진단을 남긴
 // ImportJson 거부는 덤프 내용이라 InvalidSource / CorruptData, 행 표 결함·writer·Publish 오류와
 // 할당 실패는 진단 없이 그 오류다.
 Result<void> ApplyExchangeSettings(AssetImportContext& context, const ExchangeAsset& asset,

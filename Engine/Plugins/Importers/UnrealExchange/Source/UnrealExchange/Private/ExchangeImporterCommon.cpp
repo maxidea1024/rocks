@@ -183,6 +183,18 @@ public:
 
     Result<void> Resolve(StringView text, TypeId expected, reflection_text::TextReferenceKind kind,
                          FieldValue& out) noexcept override {
+        // 소프트 참조는 대상을 열지 않고 에셋 id만 적는다(27.2절).
+        if (kind == reflection_text::TextReferenceKind::Soft) {
+            const AssetId* id = references_.Find(text);
+            if (id == nullptr) {
+                return Result<void>::Failure(ErrorCode::NotFound);
+            }
+
+            out.guid = id->value;
+            out.string.Clear();
+            return Result<void>::Success();
+        }
+
         if (kind != reflection_text::TextReferenceKind::Hard) {
             return Result<void>::Failure(ErrorCode::NotFound);
         }

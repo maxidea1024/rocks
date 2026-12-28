@@ -12,6 +12,7 @@
 #include <Mesh/SkeletalMesh/Clothing/ClothingDataCopy.h>
 #include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.generated.h>
 #include <MeshSource/MeshSourceValidation.h>
 #include <Object/ObjectRegistry.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
@@ -692,8 +693,9 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         }
     }
 
-    // 메시 물리 에셋이다(보존 재임포트면 옛 참조를 둔다).
+    // 메시 물리 에셋과 LOD 설정 에셋이다(보존 재임포트면 옛 참조를 둔다).
     ObjectHandle physics{};
+    ObjectHandle lodSettings{};
     if (!keepSettings) {
         auto opened = OpenTyped(context, spec.physicsAsset, TypeIdOf<PhysicsAsset>(),
                                 spec.slots.Size() * ReferencesPerSlot + 1);
@@ -702,6 +704,13 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         }
 
         physics = opened.Value();
+        auto settings = OpenTyped(context, spec.lodSettings, TypeIdOf<SkeletalMeshLodSettings>(),
+                                  spec.slots.Size() * ReferencesPerSlot + 2);
+        if (!settings) {
+            return Result<void>::Failure(settings.Error());
+        }
+
+        lodSettings = settings.Value();
     }
 
     // 2. 스켈레톤(보조 출력·참조·본 더하기).
@@ -1012,6 +1021,10 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
 
     if (step && !keepSettings) {
         step = registry.SetReference(access, output, mesh.physicsAsset, physics);
+    }
+
+    if (step && !keepSettings) {
+        step = registry.SetReference(access, output, mesh.lodSettings, lodSettings);
     }
 
     if (step && !keepSettings) {

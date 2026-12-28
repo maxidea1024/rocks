@@ -330,6 +330,12 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
             return read;
         }
 
+        if (auto read = TranslatedReference(Member(root, "LODSettings"), spec.lodSettings,
+                                            static_cast<uint64>(SettingRow::LODSettings));
+            !read) {
+            return read;
+        }
+
         return TranslatedReference(Member(root, "PhysicsAsset"), spec.physicsAsset,
                                    static_cast<uint64>(SettingRow::PhysicsAsset));
     }

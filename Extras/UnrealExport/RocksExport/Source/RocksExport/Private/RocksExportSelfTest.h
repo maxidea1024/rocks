@@ -62,6 +62,10 @@ namespace RocksExportSelfTest
 	// CollisionPairDropped, 추출 전후 덤프가 같은지, UPhysicsAsset 범위 안 분류를 본다.
 	void RunPhysicsAssetExtraction(TArray<FString>& Errors);
 
+	// 스킨 메시 LOD 설정 에셋 추출(27.1절): 임시 에셋에 LOD 둘을 넣어 추출하고 값, 본 이름, 굽는 클립의 참조, 범위 안
+	// 분류, 두 번 추출한 bytes가 같은지, 추출 전후 덤프가 같은지 본다.
+	void RunSkeletalMeshLodSettingsExtraction(TArray<FString>& Errors);
+
 	// 머티리얼 추출(8.6절): 엔진 머티리얼(함수 호출·이름 있는 reroute·파라미터)·인스턴스 사슬·컬렉션 참조 머티리얼을
 	// 내보내 노드 수·이름·연결(입력과 출력 핀)을 UE 그래프와 대조하고, settings에 노드·핀이 펼쳐지지 않았는지, 함수·
 	// 컬렉션·부모 참조가 dependencies에 있는지, resolved가 GetAllParametersOfType 결과와 같은지, 추출 전후 덤프가
