@@ -110,6 +110,9 @@
     "Ignis.Diagnostic.MaterialTextureNoData": {
       "source": "A texture of the material has no source or cooked data."
     },
+    "Ignis.Diagnostic.MaterialTextureRenderTarget": {
+      "source": "A texture of the material is a render target. Its contents exist only while the game runs, so they cannot be baked."
+    },
     "Ignis.Diagnostic.MaterialTextureType": {
       "source": "A texture of the material has the wrong type."
     },
