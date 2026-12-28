@@ -83,6 +83,8 @@ inline constexpr uint64 MeshOneQuad = 43;
 inline constexpr uint64 MeshNoVertices = 44;
 inline constexpr uint64 MeshPolyteOnly = 45;
 inline constexpr uint64 MeshMissing = 46;
+// UV 0이 단위 사각형인 사각형 하나 LOD다(UV 찾기 — 삼각형 0(0-2-1)이 대각선 아래, 1(0-3-2)이 위).
+inline constexpr uint64 MeshUvQuad = 47;
 // MeshNoVertices의 소켓 하나다(정점 창이 없어도 소켓 함수 값이 있다 — 9.20.13절 메시 검사).
 inline constexpr StringView NoVerticesSocketName = "Tip";
 inline constexpr double NoVerticesSocketX = 25.0;
@@ -107,8 +109,8 @@ struct StaticMeshWorldRig {
         ready = names.Initialize().IsOk() && RegisterWorldIntegrationTypes(modules).IsOk() &&
                 RegisterEnginePlumeTypes(modules).IsOk() && MakeSource() &&
                 AddMesh(MeshThreeLods) && AddMesh(MeshMinLod1) && AddMesh(MeshOneQuad) &&
-                AddMesh(MeshNoVertices) && AddMesh(MeshPolyteOnly) && StartManager() &&
-                StartWorld(kind, withLoader);
+                AddMesh(MeshNoVertices) && AddMesh(MeshPolyteOnly) && AddMesh(MeshUvQuad) &&
+                StartManager() && StartWorld(kind, withLoader);
         if (ready) {
             plume = world->GetSubsystem<PlumeWorldSubsystem>();
             data = source.Make();
@@ -153,6 +155,8 @@ struct StaticMeshWorldRig {
                    AddQuadLod(mesh, bulk, allocator, 1);
         case MeshOneQuad:
             return AddQuadLod(mesh, bulk, allocator, 1);
+        case MeshUvQuad:
+            return AddQuadLod(mesh, bulk, allocator, 1, true);
         case MeshNoVertices: {
             // 전용 서버 쿠킹처럼 정점 byte가 빠진 LOD다(섹션·정점 수는 남는다).
             auto lod = mesh.renderData.lods.TryEmplaceBack(mesh.renderData.lods.GetAllocator());

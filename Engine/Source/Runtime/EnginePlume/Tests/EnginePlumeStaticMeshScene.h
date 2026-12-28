@@ -354,10 +354,12 @@ struct SceneVmResult {
     bool ran = false;
 };
 
-// state의 name 함수를 rows 행으로 부른다. inputBits는 행 우선 입력 성분 bit다(행마다 서술 입력
-// 성분 수). 서술 flag에 UsesRandomCounter가 있으면 외부 함수 선언에 카운터 flag를 둔다.
-inline SceneVmResult RunSceneFunction(StaticMeshSceneState& scene, StringView name,
-                                      Span<const uint32> inputBits, int32 rows = 1) noexcept {
+// runtime으로 state를 결합한 name 함수를 rows 행으로 부른다. inputBits는 행 우선 입력 성분 bit다
+// (행마다 서술 입력 성분 수). 서술 flag에 UsesRandomCounter가 있으면 외부 함수 선언에 카운터 flag를
+// 둔다. World 시험은 효과 인스턴스에 붙인 실행 객체의 칸으로 부른다.
+inline SceneVmResult RunPortFunction(const StaticMeshPortRuntime& runtime,
+                                     StaticMeshPortInstanceData& state, StringView name,
+                                     Span<const uint32> inputBits, int32 rows = 1) noexcept {
     SceneVmResult result;
     const PlumePortFunction* function = SceneFunction(name);
     if (function == nullptr) {
@@ -380,7 +382,7 @@ inline SceneVmResult RunSceneFunction(StaticMeshSceneState& scene, StringView na
     info.functionVersion = static_mesh_port::FunctionVersion;
     info.inputCount = inputs;
     info.outputCount = outputs;
-    auto bound = scene.runtime.Bind(info, &scene.state);
+    auto bound = runtime.Bind(info, &state);
     if (!bound) {
         return result;
     }
@@ -537,6 +539,12 @@ inline SceneVmResult RunSceneFunction(StaticMeshSceneState& scene, StringView na
     result.outputs = outputs;
     result.ran = true;
     return result;
+}
+
+// 장면 칸의 name 함수를 rows 행으로 부른다(RunPortFunction).
+inline SceneVmResult RunSceneFunction(StaticMeshSceneState& scene, StringView name,
+                                      Span<const uint32> inputBits, int32 rows = 1) noexcept {
+    return RunPortFunction(scene.runtime, scene.state, name, inputBits, rows);
 }
 
 } // namespace rocks::engine_plume_static_mesh_test

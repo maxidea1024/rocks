@@ -33,9 +33,12 @@ inline constexpr uint32 QuadIndices = 6;
 inline constexpr uint32 MaxQuads = 3;
 inline constexpr float QuadSize = 10.0f;
 
-// 사각형 quads개(i번은 x = 2·크기·i에서 시작, 슬롯 0)인 LOD를 쓴다.
-inline bool AddQuadLod(StaticMesh& mesh, MemoryBulkSource& bulk, Allocator& allocator,
-                       uint32 quads) noexcept {
+// 사각형 quads개(i번은 x = 2·크기·i에서 시작, 슬롯 0)인 LOD를 쓴다. unitUvs면 사각형마다 UV 0이
+// 단위 사각형((0, 0)·(1, 0)·(1, 1)·(0, 1) — 꼭짓점 차례)이고, 아니면 UV가 모두 0이다.
+inline bool AddQuadLod(StaticMesh& mesh, MemoryBulkSource& bulk, Allocator& allocator, uint32 quads,
+                       bool unitUvs = false) noexcept {
+    constexpr float CornerUvs[QuadCorners][2] = {
+        {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}};
     constexpr uint32 Triangles[QuadIndices] = {0, 2, 1, 0, 3, 2};
     LodVertex vertices[MaxQuads * QuadCorners];
     uint32 indices[MaxQuads * QuadIndices];
@@ -50,6 +53,9 @@ inline bool AddQuadLod(StaticMesh& mesh, MemoryBulkSource& bulk, Allocator& allo
             vertex.normal = Vec3(0.0f, 0.0f, 1.0f);
             vertex.tangent = Vec3(1.0f, 0.0f, 0.0f);
             vertex.binormalSign = 1.0f;
+            if (unitUvs) {
+                vertex.uvs[0] = Vec2(CornerUvs[corner][0], CornerUvs[corner][1]);
+            }
         }
 
         for (uint32 index = 0; index < QuadIndices; ++index) {

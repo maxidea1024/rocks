@@ -89,8 +89,10 @@ void OpenUvMapping(StaticMeshPortInstanceData& state, const PlumePortInstanceCon
         return;
     }
 
+    // 음수(−1 밖 — −1은 요청 없음이라 여기 오지 않는다)와 채널 수 이상은 쓸 수 없는 UV 셋이다(UE는
+    // 음수를 채널 검사가 통과시켜 범위 밖을 읽는다 — PUD350).
     const uint32 channels = state.lod->TexCoordChannels();
-    if (static_cast<uint32>(state.uvMappingSet) >= channels) {
+    if (state.uvMappingSet < 0 || static_cast<uint32>(state.uvMappingSet) >= channels) {
         if (!state.warnedUvMappingSet) {
             state.warnedUvMappingSet = true;
             Log::Warning(LogEnginePlume,
@@ -355,7 +357,7 @@ bool StaticMeshPortRuntime::TickInstance(void* data, const PlumePortInstanceCont
         StaticMeshPortReadPhysicsVelocity(state, world.world);
     }
 
-    if (state.uvMappingSet >= 0 && !state.uvMapping) {
+    if (state.uvMappingSet != StaticMeshPortNoUvSet && !state.uvMapping) {
         OpenUvMapping(state, context, world.manager);
     }
 

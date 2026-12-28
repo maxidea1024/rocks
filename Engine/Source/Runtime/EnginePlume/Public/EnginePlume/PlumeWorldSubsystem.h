@@ -357,8 +357,9 @@ private:
     // 디버그 선 공급자다(9.19.8절). 호스트보다 먼저 선언한다: 호스트가 없어질 때 인스턴스가 이
     // 공급자에서 자기 선을 뺀다.
     UniquePtr<PlumeDebugLineSource> debugLines_;
-    // UV 매핑 캐시다(9.20.9절). 호스트보다 먼저 선언한다: 호스트가 없어질 때 인스턴스가 쥔 매핑을
-    // 놓아도 캐시가 살아 있다.
+    // UV 매핑 캐시다(9.20.9절). 매핑은 메시 lease를 쥐므로 AssetManager보다 먼저 놓여야 한다:
+    // 캐시는 정리(Cleanup)가 비우고, 인스턴스가 쥔 매핑은 호스트가 인스턴스를 없앨 때 놓인다(둘 다
+    // World가 AssetManager보다 먼저 끝나는 동안). 인스턴스는 매핑을 놓을 때 캐시에 닿지 않는다.
     UniquePtr<PlumeUvMappingCache> uvMappings_;
     // 호스트는 표 뒤에 선언한다: 먼저 없어져야 이미터가 놓는 추정 기록·공유 값이 살아 있다.
     UniquePtr<PlumeSimulationHost> host_;

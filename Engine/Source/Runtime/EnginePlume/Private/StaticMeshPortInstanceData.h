@@ -21,6 +21,10 @@
 
 namespace rocks {
 
+// BuildUvMapping 요청이 없다는 UV 셋 값이다(UE INDEX_NONE — 9.20.9절). VM이 −1을 넣어도 같은
+// 뜻이다.
+inline constexpr int32 StaticMeshPortNoUvSet = -1;
+
 class AssetManager;
 class PlumeSystemInstance;
 
@@ -100,7 +104,7 @@ struct StaticMeshPortInstanceData {
     // UV(9.20.9절): 결합된 UV 찾기 함수가 있는가(UE UvMappingUsage), BuildUvMapping이 둔 UV 셋(−1 —
     // 아직 없음), tick이 연 매핑(World 캐시와 같이 쥠 — VM 함수는 읽기만).
     bool uvMappingUsed = false;
-    int32 uvMappingSet = -1;
+    int32 uvMappingSet = StaticMeshPortNoUvSet;
     SharedPtr<const PlumeMeshUvMapping> uvMapping;
     bool warnedUvMappingRows = false;
     bool warnedUvMappingSet = false;

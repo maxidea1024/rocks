@@ -136,13 +136,14 @@ void InRow(uint32* bits, bool enabled, float minU, float minV, float maxU, float
     bits[4] = FloatBits(maxV);
 }
 
-// UV 찾기 함수를 부르는 컴파일 결과다(시스템 갱신 스크립트의 포트 0 — 근원 0).
+// UV 찾기 함수 function을 부르는 컴파일 결과다(시스템 갱신 스크립트의 포트 0 — 근원 0).
 struct UvLookupCompiled {
-    explicit UvLookupCompiled(Allocator& allocator) noexcept {
+    explicit UvLookupCompiled(
+        Allocator& allocator,
+        StringView function = static_mesh_port::GetTriangleCoordAtUV) noexcept {
         auto port = compiled.systemUpdate.ports.TryEmplaceBack(allocator);
         auto external = compiled.systemUpdate.externals.TryEmplaceBack(allocator);
-        ready = port && external &&
-                external.Value()->function.TryAssign(static_mesh_port::GetTriangleCoordAtUV);
+        ready = port && external && external.Value()->function.TryAssign(function);
         if (ready) {
             external.Value()->port = 0;
         }
@@ -313,11 +314,17 @@ TEST(EnginePlumeStaticMeshUv_TickSharesMapping) {
     MeshPortInstance second(rig.allocator, MeshSettings(rig, Mode::Default, MeshOneQuad), instance,
                             &lookup.compiled);
     MeshPortInstance plain(rig.allocator, MeshSettings(rig, Mode::Default, MeshOneQuad), instance);
+    UvLookupCompiled box(rig.allocator, static_mesh_port::GetTriangleCoordInAabb);
+    REQUIRE(box.ready);
+    MeshPortInstance boxed(rig.allocator, MeshSettings(rig, Mode::Default, MeshOneQuad), instance,
+                           &box.compiled);
     REQUIRE(Load(rig, first));
     REQUIRE(Load(rig, second));
     REQUIRE(Load(rig, plain));
+    REQUIRE(Load(rig, boxed));
     CHECK(first.State().uvMappingUsed);
     CHECK(!plain.State().uvMappingUsed);
+    CHECK(boxed.State().uvMappingUsed);
 
     // BuildUvMapping 전에는 열지 않는다.
     CHECK(!first.Tick());
@@ -333,6 +340,8 @@ TEST(EnginePlumeStaticMeshUv_TickSharesMapping) {
     REQUIRE(first.State().uvMapping);
     CHECK(first.State().uvMapping.Get() == second.State().uvMapping.Get());
     CHECK(first.State().uvMapping->UvSet() == 0);
+    // OneQuad의 UV는 모두 0이라 삼각형이 모두 퇴화다(찾기 값은 UvQuad 시험이 본다).
+    CHECK(first.State().uvMapping->Tree().ElementCount() == 0);
     CHECK(!plain.State().uvMapping);
     CHECK(cache->Size() == 1);
     CHECK(first.State().uvMapping.UseCount() == 3);
@@ -349,8 +358,9 @@ TEST(EnginePlumeStaticMeshUv_TickSharesMapping) {
     CHECK(cache->Size() == 0);
 }
 
-// UV 셋이 메시의 UV 채널 수 이상이면 Warning 한 번·매핑 없음이다(UE는 GetNumTexCoords 검사 없이
-// 범위 밖을 읽음 — PUD350).
+// UV 셋이 메시의 UV 채널 수 이상이거나 −1이 아닌 음수면 인스턴스마다 Warning 한 번·매핑 없음이다
+// (채널 수 이상은 UE도 경고 없이 매핑 없음, 음수는 UE가 범위 밖 채널을 읽음 — PUD350). −1은 요청
+// 없음이라 경고가 없다.
 TEST(EnginePlumeStaticMeshUv_UvSetOutOfRange) {
     PlumeCompilerTestLogs logs;
     LogInstallScope installed(logs.logs);
@@ -371,6 +381,83 @@ TEST(EnginePlumeStaticMeshUv_UvSetOutOfRange) {
     CHECK(!port.State().uvMapping);
     CHECK(logs.Count(LogLevel::Warning, UvSetWarning) == 1);
     CHECK(rig.plume->UvMappings()->Size() == 0);
+
+    MeshPortInstance negative(rig.allocator, MeshSettings(rig, Mode::Default, MeshOneQuad),
+                              instance, &lookup.compiled);
+    REQUIRE(Load(rig, negative));
+    negative.State().uvMappingSet = -5;
+    CHECK(!negative.Tick());
+    CHECK(!negative.Tick());
+    CHECK(!negative.State().uvMapping);
+    CHECK(logs.Count(LogLevel::Warning, UvSetWarning) == 2);
+
+    MeshPortInstance none(rig.allocator, MeshSettings(rig, Mode::Default, MeshOneQuad), instance,
+                          &lookup.compiled);
+    REQUIRE(Load(rig, none));
+    const uint32 noSet[] = {static_cast<uint32>(StaticMeshPortNoUvSet)};
+    REQUIRE(RunPortFunction(none.runtime, none.State(), static_mesh_port::BuildUvMapping,
+                            Span<const uint32>(noSet), 1)
+                .ran);
+    CHECK(none.State().uvMappingSet == StaticMeshPortNoUvSet);
+    CHECK(!none.Tick());
+    CHECK(!none.State().uvMapping);
+    CHECK(logs.Count(LogLevel::Warning, UvSetWarning) == 2);
+    CHECK(rig.plume->UvMappings()->Size() == 0);
+}
+
+// 끝에서 끝: VM BuildUvMapping → 다음 tick이 쿠킹 메시(UvQuad)의 매핑을 열고 → VM 찾기가 그
+// 삼각형과 좌표를 낸다(Enabled는 0이 아니면 참 — 1도). 인스턴스가 쥔 매핑은 World가 끝난 뒤에도
+// 읽히고, 놓으면 메시 lease도 놓인다(AssetManager는 아직 산다).
+TEST(EnginePlumeStaticMeshUv_EndToEnd) {
+    StaticMeshWorldRig rig;
+    REQUIRE(rig.ready);
+    PlumeSystemInstance* instance = rig.AddEffect(ObjectHandle{});
+    REQUIRE(instance != nullptr);
+    UvLookupCompiled lookup(rig.allocator);
+    REQUIRE(lookup.ready);
+    SharedPtr<const PlumeMeshUvMapping> kept;
+    {
+        MeshPortInstance port(rig.allocator, MeshSettings(rig, Mode::Default, MeshUvQuad), instance,
+                              &lookup.compiled);
+        REQUIRE(Load(rig, port));
+        const uint32 set[] = {0, 0};
+        REQUIRE(RunPortFunction(port.runtime, port.State(), static_mesh_port::BuildUvMapping,
+                                Span<const uint32>(set), 2)
+                    .ran);
+        CHECK(port.State().uvMappingSet == 0);
+        CHECK(!port.State().uvMapping);
+        CHECK(!port.Tick());
+        REQUIRE(port.State().uvMapping);
+        CHECK(port.State().uvMapping->Tree().ElementCount() == UvMeshElements);
+
+        constexpr int32 Rows = 3;
+        constexpr uint32 Inputs = 4;
+        uint32 bits[Rows * Inputs];
+        AtRow(bits + 0 * Inputs, true, 0.75f, 0.25f, UvTolerance);
+        AtRow(bits + 1 * Inputs, true, 0.25f, 0.75f, UvTolerance);
+        AtRow(bits + 2 * Inputs, true, 0.75f, 0.25f, UvTolerance);
+        bits[2 * Inputs] = 1;
+        SceneVmResult found =
+            RunPortFunction(port.runtime, port.State(), static_mesh_port::GetTriangleCoordAtUV,
+                            Span<const uint32>(bits), Rows);
+        REQUIRE(found.ran);
+        // 삼각형 0은 꼭짓점 0·2·1(UV (0, 0)·(1, 1)·(1, 0)), 1은 0·3·2(UV (0, 0)·(0, 1)·(1, 1))다.
+        CHECK(Lookup(found, 0, 0, Vec3(0.25f, 0.25f, 0.5f)));
+        CHECK(Lookup(found, 1, 1, Vec3(0.25f, 0.5f, 0.25f)));
+        CHECK(Lookup(found, 2, 0, Vec3(0.25f, 0.25f, 0.5f)));
+        kept = port.State().uvMapping;
+    }
+
+    CHECK(kept.UseCount() == 2);
+    REQUIRE(rig.world->Shutdown());
+    rig.world.Reset();
+    REQUIRE(kept);
+    CHECK(kept.UseCount() == 1);
+    CHECK(kept->Tree().ElementCount() == UvMeshElements);
+    Vec3d bary(7.0, 7.0, 7.0);
+    CHECK(kept->FindAt(Vec2d(0.75, 0.25), UvTolerance, bary) == 0);
+    kept = SharedPtr<const PlumeMeshUvMapping>();
+    CHECK(rig.Settle());
 }
 
 // 캐시: 같은 key는 할당 없이 같은 매핑이다. 할당 시도마다 하나를 실패시키면 OutOfMemory·캐시
