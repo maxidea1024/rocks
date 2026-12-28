@@ -114,7 +114,7 @@ PU3b는 NodeGraph 도메인 `Plume`의 정책 층만 만든다: 핀 타입 테�
 6. 대입 가능(아래)이면 연결. 손실 변환(UE `IsLossyConversion` — int↔float·bool↔float·position↔vec3, 대입 가능한 쌍 가운데는 int↔float뿐)이면 연결하되 사유 `LossyConversion`(경고 문구)을 단다.
 7. 대입 불가: 입력이 Object·DataPort 계열이거나 어느 쪽이든 정적이면 거부(`TypeMismatch`). 출력만 객체 계열인 쌍(예: texture → float)은 UE처럼 거부하지 않는다(변환 가능 여부는 PU4 컴파일러가 진단한다). 아니면 `Plume.AutoConvert` 노드를 끼워 잇는다(`MakeWithConversion` — UE `CONNECT_RESPONSE_MAKE_WITH_CONVERSION_NODE`). NodeGraph의 변환 노드는 속성이 없어야 하므로 UE의 한 클래스(`UNiagaraNodeConvert`)를 속성 없는 자동 변환과 속성 있는 `Plume.Convert` 둘로 나눈다. 자동 변환을 손으로 고치려면 편집기가 `Plume.Convert`로 바꾼다(PU17).
 
-입력 핀에 간선이 있으면 연결은 `MakeReplacingInput`이다(UE `BREAK_OTHERS`). 변환을 끼우는 연결(`MakeWithConversion`)은 입력의 기존 간선을 끊지 않는다: 입력 간선 한도가 찼으면 NodeGraph가 `EdgeLimit`로 거부한다(UE는 끊고 끼운다 — PUD52). 대입 가능 규칙(출력 → 입력):
+입력 핀에 간선이 있으면 연결은 `MakeReplacingInput`이다(UE `BREAK_OTHERS`). 변환을 끼우는 연결(`MakeWithConversion`)도 입력이 차 있으면 기존 간선을 끊고 끼운다(NodeGraph 개정 82 — UE와 같다). 대입 가능 규칙(출력 → 입력):
 - Object·DataPort 계열(`object`·`material`·`staticMesh`·`texture`·`renderTarget`·`dataPort`): 같은 타입끼리만.
 - enum 입력은 같은 enum 출력만. enum 출력은 같은 enum 또는 `int` 입력으로.
 - 정적: 정적 → 정적·비정적(같은 타입), 비정적 → 정적은 거부. 기반이 다르면 정적이 낀 쌍은 대입 불가다. 다만 정적 enum 출력 → 비정적 int 입력은 UE처럼 같은 기반(int)이라 대입 가능하다.

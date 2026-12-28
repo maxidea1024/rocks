@@ -140,7 +140,7 @@ hash는 **migration을 거친 문서**로 계산한다. 쿠커는 저장 바이�
 - `AddNode`: id가 0이 아니고 문서에 없음, 등록된 종류(자리 노드는 파일·붙여넣기로만 생긴다 — NG2·NG3), `typeSchemaVersion` = 서술 버전, 속성 Record schema가 서술과 같고 크기가 `MaxPropertyRecordBytes` 이하(`ValueTooLarge`), 입력 기본값·고아 핀 없음, `SinglePerDocument`면 문서에 같은 종류가 없음, 그래프 있음, 그래프 노드 수가 `MaxGraphNodes` 미만(`GraphFull`). 배치 항목을 함께 넣는다.
 - `RemoveNodes`: 노드 있음, 같은 id가 두 번 없음(`DuplicateNode`), 알려진 종류면 `CanDelete`. 닿은 간선(나가는·들어오는 — 자기 자신으로 가는 간선은 한 번)과 배치 항목을 함께 뺀다. 공통 층은 자기 자신으로 가는 간선을 막지 않는다(순환 금지는 도메인 판정 — 6.3절). 빠진 간선이 ordered 출력 핀의 것이면 남은 간선 순번을 0부터 다시 매긴다.
 - `Connect`: 양 끝 노드가 같은 그래프에 있고 알려진 종류, 끝 핀이 현재 핀 목록에 있음(고아 핀에는 연결하지 않는다 — 6.4절), 방향이 출력 → 입력, 같은 간선 없음. schema `CanConnect` 판정을 따른다: `Deny`면 위반, `MakeReplacingInput`·`MakeReplacingOutput`·`MakeReplacingBoth`면 해당 핀의 기존 간선을 같은 patch에서 뺀다, `MakeWithConversion`이면 변환 노드(id는 `GraphIdSource`)를 넣고 첫 입력·첫 출력으로 이어 붙인다. 그 뒤 입력 핀 간선 수가 `maxEdges`를 넘으면 위반이다. ordered 출력 핀이면 순번은 그 핀의 지금 간선 수(끝에 붙임)다.
-  - 변환 노드도 `AddNode` 규칙(`SinglePerDocument`·노드 수 상한)을 따르고, 핀은 그 노드의 현재 핀 목록(동적 핀 포함)의 첫 입력·첫 출력이다. 변환은 대상 입력의 기존 간선을 빼지 않으므로 대상 입력이 차 있으면 `EdgeLimit`이다.
+  - 변환 노드도 `AddNode` 규칙(`SinglePerDocument`·노드 수 상한)을 따르고, 핀은 그 노드의 현재 핀 목록(동적 핀 포함)의 첫 입력·첫 출력이다. 대상 입력이 `maxEdges`만큼 차 있으면 `MakeReplacingInput`처럼 그 핀의 기존 간선을 같은 patch에서 빼고 잇는다(개정 82 — UE `CreateAutomaticConversionNodeAndConnections`도 기존 연결을 끊는다). 자리가 있으면 기존 간선은 그대로다.
   - 재경유 노드끼리의 사슬이 순환이 되거나 재경유 자기 간선이면 `RerouteCycle`이다(GI10). 재경유가 아닌 노드를 거치는 순환은 도메인 판정이다.
   - 그래프 간선 수가 `MaxGraphEdges`에 이르렀으면 `GraphFull`이다.
 - `Disconnect`: 간선 있음. ordered 출력 핀이면 뒤 간선 순번을 하나씩 당긴다.

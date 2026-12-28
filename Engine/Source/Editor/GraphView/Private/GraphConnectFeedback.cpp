@@ -36,7 +36,8 @@ Optional<GraphConnectMessage> ConnectMessageFor(const nodegraph::ConnectCheck& c
     case nodegraph::ConnectAction::MakeReplacingBoth:
         return GraphConnectMessage::ReplaceBoth;
     case nodegraph::ConnectAction::MakeWithConversion:
-        return GraphConnectMessage::Conversion;
+        return check.replacesInput ? GraphConnectMessage::ConversionReplacing
+                                   : GraphConnectMessage::Conversion;
     case nodegraph::ConnectAction::Deny:
         break;
     }
@@ -57,6 +58,7 @@ GraphConnectIcon ConnectMessageIcon(GraphConnectMessage message) noexcept {
     case GraphConnectMessage::ReplaceBoth:
         return GraphConnectIcon::Allowed;
     case GraphConnectMessage::Conversion:
+    case GraphConnectMessage::ConversionReplacing:
         return GraphConnectIcon::Conversion;
     case GraphConnectMessage::PlaceNode:
         return GraphConnectIcon::PlaceNode;
@@ -92,6 +94,9 @@ Text ConnectMessageText(GraphConnectMessage message) noexcept {
     case GraphConnectMessage::Conversion:
         return Text(
             Loc("GraphView.ConnectFeedback.Conversion", "Connect through a conversion node"));
+    case GraphConnectMessage::ConversionReplacing:
+        return Text(Loc("GraphView.ConnectFeedback.ConversionReplacing",
+                        "Replace existing input connections through a conversion node"));
     case GraphConnectMessage::SameNode:
         return Text(Loc("GraphView.ConnectFeedback.SameNode", "Both pins are on the same node"));
     case GraphConnectMessage::Incompatible:

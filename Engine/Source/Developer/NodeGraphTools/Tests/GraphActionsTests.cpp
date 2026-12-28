@@ -1164,7 +1164,7 @@ TEST(GraphActions_BuildInsertOnWire) {
                                      ConnectEnd{PinRef{AddNode, menu.pinA}, PinDirection::Input},
                                      menu.env.allocator, &pack);
         REQUIRE(check);
-        CHECK(check.Value().block == ConnectBlock::EdgeLimit);
+        CHECK(check.Value().Allowed() && check.Value().replacesInput);
         CHECK(check.Value().verdict.action == ConnectAction::MakeWithConversion);
     }
 

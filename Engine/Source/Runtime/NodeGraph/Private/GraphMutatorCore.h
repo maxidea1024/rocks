@@ -21,6 +21,9 @@ namespace rocks::nodegraph::detail {
 // 기본 연결 판정이다(GraphSchema::CanConnect 기본 구현과 schema 없는 도메인이 쓴다).
 ConnectVerdict DefaultConnectVerdict(const ConnectQuery& query) noexcept;
 
+// 변환 노드로 이을 때 입력 핀 toPin의 기존 간선(edgeCount개)을 빼는지다: 핀이 maxEdges만큼 차 있다.
+bool ConversionReplacesInput(const PinDescriptor& toPin, uint32 edgeCount) noexcept;
+
 // 나가는 간선 색인 항목이다(메모리 전용 — 토큰 순이라 저장하지 않는다).
 struct OutgoingEdge {
     Guid graph;
@@ -142,6 +145,10 @@ private:
                                  const PinDescriptor& toPin, bool checkSchema,
                                  const uint32* keptOrder = nullptr,
                                  bool requireMake = false) noexcept;
+    // 새 간선 edge에 자리를 내주는 간선들을 뺀다(바꾸기 판정, 찬 입력의 변환 판정). edge와 같은
+    // 출력 핀의 순번은 맞추지 않는다 — 이어서 edge를 넣는 쪽이 맞춘다.
+    Result<void> EraseReplacedEdges(Graph& graph, Span<const GraphEdge> replaced,
+                                    const GraphEdge& edge) noexcept;
     // 목록의 InsertNode가 넣은 노드에 값도 간선도 없는 고아 핀이 남았는지 본다(목록 끝 GI7).
     Result<void> CheckInsertedRetainedPins(Span<const GraphCommand> list) noexcept;
     Result<void> InsertNode(const GraphCommand& command) noexcept;
@@ -153,6 +160,7 @@ private:
                                   bool& kept) noexcept;
     // 노드의 입력 기본값·고아 핀 목록을 정규 순서로 맞춘다. 키가 겹치면 거짓이다.
     Result<bool> SortNodeLists(GraphNode& node) noexcept;
+    // edge 사이에 변환 노드를 넣어 잇는다. 입력 핀이 차 있으면 그 핀의 기존 간선을 뺀다.
     Result<void> InsertConversion(Graph& graph, const GraphEdge& edge,
                                   Name conversionType) noexcept;
     Result<void> Disconnect(const GraphCommand& command) noexcept;

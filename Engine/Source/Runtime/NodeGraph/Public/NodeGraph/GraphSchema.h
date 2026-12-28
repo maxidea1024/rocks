@@ -40,7 +40,8 @@ enum class ConnectAction : uint8 {
     // 출력 핀의 기존 간선을 빼고 잇는다.
     MakeReplacingOutput,
     MakeReplacingBoth,
-    // conversionNodeType 노드를 사이에 넣어 잇는다(첫 입력 핀·첫 출력 핀).
+    // conversionNodeType 노드를 사이에 넣어 잇는다(첫 입력 핀·첫 출력 핀). 입력 핀이 maxEdges만큼
+    // 차 있으면 그 핀의 기존 간선을 빼고 잇는다.
     MakeWithConversion
 };
 

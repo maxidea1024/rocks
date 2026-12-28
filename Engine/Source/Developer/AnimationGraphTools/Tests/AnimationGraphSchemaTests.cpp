@@ -84,7 +84,13 @@ TEST(AnimationGraphSchema_ConvertsOnlyWithoutLoss) {
 
         CHECK(Allows(check, ConnectAction::MakeWithConversion));
         CHECK(check.verdict.conversionNodeType == env.N(each.conversion));
+        CHECK(!check.replacesInput);
     }
+
+    // 차 있는 입력은 변환 노드를 넣으며 바꿔 잇는다.
+    scene.Connect(scene.Add("Animation.Constant.Float"), "Value", floatSum, "A");
+    const nodegraph::ConnectCheck replacing = Check(scene, integer, "Value", floatSum, "A");
+    CHECK(Allows(replacing, ConnectAction::MakeWithConversion) && replacing.replacesInput);
 }
 
 TEST(AnimationGraphSchema_RejectsLoops) {

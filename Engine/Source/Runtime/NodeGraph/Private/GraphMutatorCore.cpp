@@ -183,6 +183,10 @@ ConnectVerdict DefaultConnectVerdict(const ConnectQuery& query) noexcept {
     return verdict;
 }
 
+bool ConversionReplacesInput(const PinDescriptor& toPin, uint32 edgeCount) noexcept {
+    return toPin.maxEdges != UnlimitedEdges && edgeCount >= toPin.maxEdges;
+}
+
 GraphMutatorCore::GraphMutatorCore(GraphDocument& document, GraphDocumentLayout& layout,
                                    const NodeTypeRegistry& registry, GraphIdSource& ids,
                                    Allocator& allocator) noexcept
