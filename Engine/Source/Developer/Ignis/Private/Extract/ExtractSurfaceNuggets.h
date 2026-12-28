@@ -27,12 +27,13 @@ namespace rocks::bake_extract {
 
 // key의 채널을 channels에 읽는다. 적중이 아니면 channels는 그대로다. 오류: 할당 실패, 필수 캐시의
 // backend 실패.
-Result<SurfaceNuggetRead> ReadSurfaceNugget(Allocator& allocator, NuggetCache& nuggets,
-                                            const ContentHash& key, const SurfaceNuggetShape& shape,
-                                            BakeSurfaceChannels& channels) noexcept;
+ROCKS_IGNIS_API Result<SurfaceNuggetRead>
+ReadSurfaceNugget(Allocator& allocator, NuggetCache& nuggets, const ContentHash& key,
+                  const SurfaceNuggetShape& shape, BakeSurfaceChannels& channels) noexcept;
 
 // channels를 key에 쓴다. 오류: 할당 실패, 필수 캐시의 backend 실패.
-Result<void> WriteSurfaceNugget(Allocator& allocator, NuggetCache& nuggets, const ContentHash& key,
-                                const BakeSurfaceChannels& channels) noexcept;
+ROCKS_IGNIS_API Result<void> WriteSurfaceNugget(Allocator& allocator, NuggetCache& nuggets,
+                                                const ContentHash& key,
+                                                const BakeSurfaceChannels& channels) noexcept;
 
 } // namespace rocks::bake_extract

@@ -146,6 +146,7 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
     view_->SetGridVisible(false);
     EditorViewportCamera camera = view_->Navigation().Camera();
     camera.perspective.rotation = Rotator<double>(args_.initialPitch, args_.initialYaw, 0.0);
+    camera.nearPlane = args_.nearPlane;
     Result<void> built = view_->Navigation().SetCamera(camera);
     EditorPreviewViewport* self = this;
     view_->SetInteraction(this);

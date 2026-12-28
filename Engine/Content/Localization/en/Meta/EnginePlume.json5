@@ -56,6 +56,10 @@
       "source": "Plume system the component simulates.",
       "context": "rocks::EffectComponent::system_ Help"
     },
+    "2418b74b-62c2-d178-0e55-cbbec25df54f": {
+      "source": "Debug Draw Port",
+      "context": "rocks::DebugDrawPort DisplayName"
+    },
     "28d719c7-6ec1-558a-9a13-07fbe7755e3c": {
       "source": "Require Current Frame Data",
       "context": "rocks::CameraPort::requireCurrentFrameData DisplayName"
@@ -172,10 +176,6 @@
       "source": "Snap to Target",
       "context": "rocks::EffectAttachLocation::SnapToTarget DisplayName"
     },
-    "6c7af65b-cebe-940f-753c-85702f0db365": {
-      "source": "Rendering",
-      "context": "Category Rendering"
-    },
     "6ee0b334-85c3-8352-e97d-f3cd1c538f00": {
       "source": "Always Enabled",
       "context": "rocks::EffectOcclusionQueryMode::AlwaysEnabled DisplayName"
@@ -203,6 +203,10 @@
     "8086cabf-fa25-2b4d-9edd-8eeea9a0db16": {
       "source": "Effect Occlusion Query Mode",
       "context": "rocks::EffectOcclusionQueryMode DisplayName"
+    },
+    "80e639db-94de-f692-f785-81cb6f62279e": {
+      "source": "Override Max Line Instances",
+      "context": "rocks::DebugDrawPort::overrideMaxLineInstances DisplayName"
     },
     "87468b2d-4b5e-fa4b-36f7-9e57a5ad6eb0": {
       "source": "Destroy the component when the effect completes.",

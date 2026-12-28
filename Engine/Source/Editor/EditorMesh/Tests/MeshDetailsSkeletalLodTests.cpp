@@ -2,7 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "MeshDetailsApplyTestSupport.h"
+#include "MeshDetailsSkeletalLodTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
@@ -17,121 +17,6 @@ using Scope = MeshDetailsLayout::ApplyScope;
 using SectionFlag = MeshDetailsLayout::SectionFlag;
 
 namespace {
-
-constexpr StringView SkeletalLodFields[] = {"sourceLods"};
-
-struct SkeletalLods : Sections {
-    explicit SkeletalLods(Scene& scene, bool reduction = true) noexcept
-        : Sections(scene, MeshEditorKind::Skeletal, true, reduction), scene(scene) {
-    }
-
-    uint64 ReductionKey(uint32 lod, StringView tag) noexcept {
-        StringBuilder<> path(allocator);
-        CHECK(path.TryAppendFormat("ReductionSettings/{}", tag));
-        return KeyOf(lod, path.View());
-    }
-
-    uint64 SettingsKey(StringView tag) noexcept {
-        StringBuilder<> persist(allocator);
-        CHECK(persist.TryAppendFormat("SkeletalMesh/LOD Settings/{}", tag));
-        return view->FindField(persist.View()).Key();
-    }
-
-    SharedPtr<ui::Element> Cell(uint64 key) noexcept {
-        ui::PropertyGridItem item;
-        if (!Source().Describe(key, item)) {
-            return {};
-        }
-
-        auto made = Source().MakeValueElement(item, allocator);
-        return made ? made.Value() : SharedPtr<ui::Element>{};
-    }
-
-    SharedPtr<ui::Element> Buttons(uint32 lod) noexcept {
-        return Cell(KeyOf(lod, "LODButtons"));
-    }
-
-    bool RowEnabled(uint64 key) noexcept {
-        ui::PropertyGridItem item;
-        CHECK(Source().Describe(key, item));
-        return item.enabled;
-    }
-
-    SkeletalMeshReductionSettings Stored(usize lod) noexcept {
-        SkeletalMeshReductionSettings value;
-        CHECK(scene.ReadBody([&](const SkeletalMesh& mesh) noexcept {
-            value = mesh.sourceLods[lod].reduction;
-            return true;
-        }));
-        return value;
-    }
-
-    usize LodsInMesh() noexcept {
-        usize count = 0;
-        CHECK(scene.ReadBody([&](const SkeletalMesh& mesh) noexcept {
-            count = mesh.sourceLods.Size();
-            return true;
-        }));
-        return count;
-    }
-
-    bool HasSource(usize lod) noexcept {
-        bool has = false;
-        CHECK(scene.ReadBody([&](const SkeletalMesh& mesh) noexcept {
-            has = mesh.sourceLods[lod].hasSource;
-            return true;
-        }));
-        return has;
-    }
-
-    // 섹션 정보에 적힌 LOD lod의 항목 수다.
-    usize OwnEntries(int32 lod) noexcept {
-        usize count = 0;
-        CHECK(scene.ReadBody([&](const SkeletalMesh& mesh) noexcept {
-            for (const MeshSectionInfoEntry& entry : mesh.sectionInfo) {
-                count += entry.lod == lod ? 1 : 0;
-            }
-
-            return true;
-        }));
-        return count;
-    }
-
-    bool StagePercent(uint32 lod, float percent) noexcept {
-        const SkeletalMeshReductionSettings* now = layout->FindSkeletalReduction(lod);
-        if (now == nullptr) {
-            return false;
-        }
-
-        SkeletalMeshReductionSettings next = *now;
-        next.percentTriangles = percent;
-        return layout->StageSkeletalReduction(lod, next);
-    }
-
-    bool Undo() noexcept {
-        const bool done = scene.commands.Undo(scene.Header(scene.bodyDoc)).IsSuccess();
-        view->FlushPending();
-        return done;
-    }
-
-    bool Redo() noexcept {
-        const bool done = scene.commands.Redo(scene.Header(scene.bodyDoc)).IsSuccess();
-        view->FlushPending();
-        return done;
-    }
-
-    editor::TransactionHistory& History() noexcept {
-        return scene.bodyDoc->History();
-    }
-
-    Scene& scene;
-};
-
-ui::Button* FindButton(const SharedPtr<ui::Element>& cell, StringView text) noexcept {
-    return FindPart<ui::Button>(cell.Get(), [text](ui::Button& button) noexcept {
-        return FindText(&button, text) != nullptr;
-    });
-}
 
 // cell의 단추 글이 차례대로 names인지다.
 bool ButtonsAre(const SharedPtr<ui::Element>& cell, Span<const StringView> names) noexcept {
@@ -287,7 +172,7 @@ TEST(MeshDetailsSkeletalLods_Buttons) {
     CHECK(!FindButton(cell, "Remove Geometry")->IsEnabled());
 }
 
-// LOD Settings: LOD Import, Number of LODs, Apply Changes가 다른 필드보다 앞이다.
+// LOD Settings의 행 차례다(UE CustomizeLODSettingsCategories).
 TEST(MeshDetailsSkeletalLods_SettingsRows) {
     Scene scene;
     REQUIRE(scene.ready);
@@ -296,7 +181,8 @@ TEST(MeshDetailsSkeletalLods_SettingsRows) {
     CHECK(SettingsIndex(details, "LODImport") == 0u);
     CHECK(SettingsIndex(details, "NumberOfLODs") == 1u);
     CHECK(SettingsIndex(details, "ApplyChanges") == 2u);
-    CHECK(details.Source().ChildCount(details.CategoryOf("LOD Settings")) > 3u);
+    CHECK(SettingsIndex(details, "LODSettingsAsset") == 3u);
+    CHECK(SettingsIndex(details, "MinLOD") == 4u);
     SharedPtr<ui::Element> cell = details.Cell(details.SettingsKey("NumberOfLODs"));
     ui::NumericEntryBox* count = FindNumber(cell.Get());
     REQUIRE(count != nullptr);

@@ -18,7 +18,10 @@ struct MaterialRenderState {
     bool usesOpacityMask = false;
     bool usesWpo = false;
     bool usesPdo = false;
+    // 그림자 맵에 그리는가다. 반투명은 마스크처럼 드리우는 설정을 켠 것만 참이다.
     bool castsShadow = true;
+    // 광선으로 구하는 그림자를 드리우는가다. 반투명도 기본이 참이다.
+    bool castsRayTracedShadow = true;
     bool engineDefaultMaterial = false;
     // 상수 블록 float4 수다(0이면 상수 블록이 없다).
     uint32 floatVectors = 0;

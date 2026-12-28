@@ -10,6 +10,7 @@
 #include <Renderer/RendererSystemSettings.h>
 #include <Renderer/SkyLightTimeSlice.h>
 #include <RendererShaders/RendererShaderParameters.h>
+#include <Shared/RaySceneLayout.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
@@ -340,6 +341,90 @@ TEST(SkyMesh_TracedVolumesReplaceTheRasterPasses) {
     const render::RenderViewResult& drawn = bench.renderer.Views()[0];
     CHECK(drawn.fogPass && drawn.volumetricFog.enabled && drawn.skyAtmosphereMainPass);
     CHECK(drawn.hasSkyMaterial && !dropsAerial(drawn) && !drawn.pathTracingVolumes.fog);
+}
+
+// 대기를 지나는 경로 추적 view는 구름도 경로가 걷고, Raster의 구름과 그림자 맵은 만들지 않는다
+// (RayScene 13.9절).
+TEST(SkyMesh_TracedCloudsReplaceTheRasterClouds) {
+    SkyBench bench;
+    REQUIRE(bench.ready);
+    render::RaySceneCaps caps;
+    caps.supported = caps.hitMaterials = caps.pathTracing = true;
+    bench.renderer.SetRaySceneCaps(caps);
+    bench.view.renderMode = render::RenderMode::PathTracing;
+    bench.view.post.pathTracing.referenceAtmosphere = true;
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = Vec3d(0.6, 0.0, 0.8);
+    sun.tangent = Vec3d(0.0, 1.0, 0.0);
+    sun.color = Vec3d(1.0, 1.0, 1.0);
+    sun.atmosphereSunLightIndex = 0;
+    sun.castCloudShadows = true;
+    const render::RenderLightAdd lightAdds[] = {{render::RenderLightId{SlotHandle{0, 1}}, sun}};
+    render::SceneChangeList changes = WithAtmosphere(true);
+    changes.lightAdds = lightAdds;
+    changes.volumetricCloudChanged = true;
+    changes.volumetricCloud.present = true;
+    changes.volumetricCloud.material = bench.surfaceId;
+    REQUIRE(bench.Start(changes, 0, 0));
+    REQUIRE(bench.renderer.Views().Size() == 1);
+    const render::RenderViewResult& traced = bench.renderer.Views()[0];
+    CHECK(traced.view.pathTraced && traced.pathTracingVolumes.clouds);
+    CHECK(!traced.volumetricCloud && !traced.volumetricCloudShadow);
+    // 구름의 상수는 경로의 구름 pass가 읽는다.
+    CHECK(traced.volumetricCloudMaterial == bench.surfaceId);
+    CHECK(traced.pathTracingVolumes.rows[render::PathVolumeCloudRow + 4].x == 0.0f);
+
+    render::RendererSystemSettings settings;
+    settings.pathTracing.referenceClouds = false;
+    bench.renderer.SetSystemSettings(settings);
+    REQUIRE(bench.Frame(render::SceneChangeList{}));
+    const render::RenderViewResult& layered = bench.renderer.Views()[0];
+    CHECK(layered.pathTracingVolumes.atmosphere && !layered.pathTracingVolumes.clouds);
+    CHECK(layered.volumetricCloud && layered.volumetricCloudShadow);
+
+    bench.renderer.SetSystemSettings(render::RendererSystemSettings{});
+    bench.view.renderMode = render::RenderMode::Raster;
+    REQUIRE(bench.Frame(render::SceneChangeList{}));
+    const render::RenderViewResult& drawn = bench.renderer.Views()[0];
+    CHECK(drawn.volumetricCloud && drawn.volumetricCloudShadow);
+    CHECK(!drawn.pathTracingVolumes.clouds);
+}
+
+// 경로 추적 view는 이질 볼륨을 격자에 담고 Raster의 볼륨 목록은 비운다(RayScene 13.8절).
+TEST(SkyMesh_TracedVoxelGridReplacesTheRasterVolumes) {
+    SkyBench bench;
+    REQUIRE(bench.ready);
+    render::RaySceneCaps caps;
+    caps.supported = caps.hitMaterials = caps.pathTracing = true;
+    bench.renderer.SetRaySceneCaps(caps);
+    bench.view.renderMode = render::RenderMode::PathTracing;
+    bench.view.renderPath = render::RenderPath::Deferred;
+    render::RenderHeterogeneousVolumeAdd volume;
+    volume.id = render::RenderHeterogeneousVolumeId{SlotHandle{0, 1}};
+    volume.desc.localToWorld = Mat4d::Translation(Vec3d(400.0, 0.0, 0.0));
+    volume.desc.localBoundsExtent = Vec3(50.0f, 50.0f, 50.0f);
+    volume.desc.material = bench.surfaceId;
+    render::SceneChangeList changes;
+    changes.heterogeneousVolumeAdds = Span<const render::RenderHeterogeneousVolumeAdd>(&volume, 1);
+    REQUIRE(bench.Start(changes, 0, 0));
+    REQUIRE(bench.renderer.Views().Size() == 1);
+    const render::RenderViewResult& traced = bench.renderer.Views()[0];
+    CHECK(traced.view.pathTraced && traced.pathTracingVolumes.heterogeneous);
+    CHECK(!traced.pathTracingGrid.IsEmpty() && traced.pathTracingGrid.volumes.Size() == 1);
+    CHECK(traced.heterogeneousVolumes.volumes.IsEmpty());
+
+    // view가 이질 볼륨을 끄면 격자도 없다.
+    bench.view.heterogeneousVolumes = false;
+    REQUIRE(bench.Frame(render::SceneChangeList{}));
+    const render::RenderViewResult& hidden = bench.renderer.Views()[0];
+    CHECK(hidden.pathTracingGrid.IsEmpty() && !hidden.pathTracingVolumes.heterogeneous);
+
+    bench.view.heterogeneousVolumes = true;
+    bench.view.renderMode = render::RenderMode::Raster;
+    REQUIRE(bench.Frame(render::SceneChangeList{}));
+    const render::RenderViewResult& drawn = bench.renderer.Views()[0];
+    CHECK(drawn.pathTracingGrid.IsEmpty() && drawn.heterogeneousVolumes.volumes.Size() == 1);
 }
 
 } // namespace sky_mesh_tests_file

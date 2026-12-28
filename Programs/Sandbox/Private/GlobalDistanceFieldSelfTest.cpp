@@ -2,6 +2,7 @@
 
 #include "CookedBenchShaders.h"
 #include "DistanceFieldTestMesh.h"
+#include "DistanceFieldTestTerrain.h"
 #include "DistanceFieldTraceProbe.h"
 #include "GlobalDistanceFieldComparer.h"
 #include "SandboxShaders.h"
@@ -73,8 +74,9 @@ public:
         : device_(device), allocator_(allocator), set_(set), backend_(backend), handles_(allocator),
           pool_(allocator, device), arena_(allocator), cache_(allocator, device),
           scheduler_(allocator), renderer_(allocator, Desc(scheduler_)), gpu_(allocator, renderer_),
-          material_(allocator), retired_(allocator), comparer_(allocator, meshes),
-          traces_(allocator), inputs_(allocator), results_(allocator) {
+          material_(allocator), retired_(allocator), textures_(allocator),
+          comparer_(allocator, meshes), traces_(allocator), inputs_(allocator),
+          results_(allocator) {
         view.id = render::ViewId{SlotHandle{0, 1}};
         SetViewSize(64);
         view.post.antiAliasing = render::AntiAliasingMethod::None;
@@ -96,6 +98,17 @@ public:
         return ok_;
     }
 
+    // 지형이 읽는 텍스처를 올린다. Close가 놓는다. 실패하면 null이다.
+    render::RenderTextureRef AddTexture(const graphics::TextureDesc& desc,
+                                        Span<const uint8> pixels) noexcept {
+        auto handle = handles_.Reserve(render::RenderResourceKind::Texture);
+        auto texture = device_.CreateTexture(desc, pixels);
+        ok_ = ok_ && handle && texture && handles_.BindTexture(handle.Value(), texture.Value()) &&
+              textures_.TryPushBack(handle.Value());
+        Check(ok_, "the terrain texture is created");
+        return ok_ ? render::RenderTextureRef{handle.Value().slot} : render::RenderTextureRef{};
+    }
+
     // 프레임들을 그린다. 변경 행은 첫 프레임에만 들어간다.
     bool Render(uint32 frames) noexcept {
         for (uint32 index = 0; ok_ && index < frames; ++index) {
@@ -115,6 +128,7 @@ public:
             return;
         }
 
+        comparer_.SetTerrains(terrainImages, settings.distanceFields.global.terrainThickness);
         const render::GlobalDistanceFieldViewState* state = State();
         const bool read = state != nullptr &&
                           comparer_.Read(device_, handles_, Handles(), state->clipmaps) &&
@@ -197,6 +211,10 @@ public:
             retire(handle);
         }
 
+        for (const render::RenderHandle handle : textures_) {
+            retire(handle);
+        }
+
         Array<render::RenderHandle> closed(allocator_);
         gpu_.Close(device_, closed);
         for (const render::RenderHandle handle : closed) {
@@ -217,6 +235,8 @@ public:
     render::ViewDesc view;
     render::RendererSystemSettings settings;
     render::SceneChangeList changes;
+    // AddTexture로 올린 지형 텍스처의 CPU 짝이다.
+    render::GlobalFieldTerrainImages terrainImages;
 
 private:
     static render::RendererDesc Desc(WorkerScheduler& scheduler) noexcept {
@@ -453,6 +473,7 @@ private:
     render::RendererGpu gpu_;
     SelfTestMaterial material_;
     Array<render::RenderHandle> retired_;
+    Array<render::RenderHandle> textures_;
     GlobalDistanceFieldComparer comparer_;
     DistanceFieldTraceProbe traces_;
     Array<ShaderFloat4> inputs_;
@@ -712,6 +733,114 @@ void RunSteps(GlobalFieldBench& bench, Span<const UniquePtr<FieldMesh>> meshes) 
     }
 }
 
+// 지형이 드는 장면이다(37.5s절 7). 지형만 있는 장면에서 시작해 메시, 이동, 구멍, 두께, 끄기를
+// 견준다. 카메라는 +X를 보고 지형은 그 뒤에 있다.
+void RunTerrainSteps(GlobalFieldBench& bench, const FieldTerrain& terrain,
+                     Span<const UniquePtr<FieldMesh>> meshes) noexcept {
+    constexpr uint32 MovingSphere = 2;
+    const auto at = [](double x, double y, double z) noexcept {
+        return Mat4d::Translation(Vec3d(x, y, z));
+    };
+    const auto terrainId = [](uint32 index) noexcept {
+        return render::RenderTerrainId{SlotHandle{index, 1}};
+    };
+    const render::RenderTextureRef heightmap =
+        bench.AddTexture(FieldTerrain::TextureDesc(), terrain.heights.View());
+    const render::RenderTextureRef holes =
+        bench.AddTexture(FieldTerrain::TextureDesc(), terrain.holes.View());
+    bench.terrainImages = terrain.Images();
+    render::GlobalDistanceFieldSettings& global = bench.settings.distanceFields.global;
+    SetFieldLayout(global);
+    global.keep = true;
+    const Mat4d placement = at(-600.0, -140.0, -60.0);
+    const render::RenderTerrainAdd adds[] = {
+        {terrainId(0), FieldTerrain::Component(0, placement, heightmap)},
+        {terrainId(1), FieldTerrain::Component(1, placement, heightmap)}};
+    const render::RenderMaterialAdd materialAdd = bench.MaterialAdd();
+    bench.changes.materialAdds = Span<const render::RenderMaterialAdd>(&materialAdd, 1);
+    bench.changes.terrainAdds = adds;
+    // 텍스처가 준비된 것은 다음 프레임이 안다.
+    bench.Step("terrain only", 2);
+    bench.Check(bench.Comparer().UsedPages() > 0, "terrain allocates pages without meshes");
+    global.keepObjectGrid = true;
+    bench.Step("terrain in the object grid", 1);
+
+    render::RenderMeshAdd meshAdds[2];
+    meshAdds[0].id = FieldMeshId(0);
+    meshAdds[0].desc = meshes[0]->desc;
+    meshAdds[1].id = FieldMeshId(GlobalFieldTwoSidedMesh);
+    meshAdds[1].desc = meshes[GlobalFieldTwoSidedMesh]->desc;
+    render::RenderInstanceAdd instanceAdds[] = {
+        FieldInstance(0, 0, at(-200.0, 20.0, -40.0)),
+        FieldInstance(1, GlobalFieldTwoSidedMesh, at(-300.0, 70.0, -10.0)),
+        FieldInstance(MovingSphere, 0, at(-430.0, -40.0, -30.0))};
+    instanceAdds[MovingSphere].desc.flags |= render::RenderInstanceMovable;
+    bench.changes.meshAdds = meshAdds;
+    bench.changes.adds = instanceAdds;
+    bench.Step("terrain and meshes", render::RenderMeshDistanceFieldMips + 2);
+
+    render::RenderInstanceTransform moved = MoveInstance(MovingSphere, at(-380.0, 30.0, -70.0));
+    bench.changes.transforms = Span<const render::RenderInstanceTransform>(&moved, 1);
+    bench.Step("moving object over terrain", 1);
+    bench.view.cameraLocation = Vec3d(60.0, -90.0, 40.0);
+    bench.Step("camera move over terrain", 1);
+
+    render::RenderTerrainUpdate updates[] = {{adds[0].id, adds[0].desc},
+                                             {adds[1].id, adds[1].desc}};
+    FieldTerrain::AddHoles(updates[0].desc, holes);
+    bench.changes.terrainUpdates = Span<const render::RenderTerrainUpdate>(updates, 1);
+    bench.Step("terrain holes", 2);
+
+    const Mat4d turned =
+        MakeRotation(Rotator<double>(0.0, 30.0, 0.0).ToQuaternion()) * at(-560.0, -300.0, -20.0);
+    updates[1].desc = FieldTerrain::Component(1, turned, heightmap);
+    bench.changes.terrainUpdates = Span<const render::RenderTerrainUpdate>(updates + 1, 1);
+    bench.Step("moved terrain", 1);
+
+    // 영향 반경보다 얇은 껍질과 두꺼운 껍질이다.
+    global.terrainThickness = 2.0f;
+    bench.Step("thin terrain", 1);
+    global.terrainThickness = 8.0f;
+    bench.Step("thick terrain", 1);
+    global.terrainThickness = render::GlobalDistanceFieldSettings{}.terrainThickness;
+    global.separateStatic = false;
+    bench.Step("terrain in one layer", 1);
+    global.separateStatic = true;
+    global.terrain = false;
+    bench.Step("terrain disabled", 1);
+    global.terrain = true;
+    bench.Step("terrain enabled again", 2);
+
+    const render::RenderInstanceId instances[] = {FieldInstanceId(0), FieldInstanceId(1),
+                                                  FieldInstanceId(MovingSphere)};
+    bench.changes.removes = instances;
+    bench.Step("meshes removed over terrain", 1);
+    bench.Check(bench.Comparer().UsedPages() > 0, "the terrain keeps its pages");
+    const render::RenderTerrainId terrains[] = {terrainId(0), terrainId(1)};
+    bench.changes.terrainRemoves = terrains;
+    bench.Step("terrain removed", 1);
+    bench.Check(bench.Comparer().UsedPages() == 0, "the terrain returns its pages");
+}
+
+uint32 RunTerrainChecks(const char* name, graphics::Device& device, Allocator& allocator,
+                        render::ShaderSet& set, Span<const UniquePtr<FieldMesh>> meshes) noexcept {
+    FieldTerrain terrain(allocator);
+    char label[64];
+    snprintf(label, sizeof(label), "%s terrain", name);
+    auto bench = UniquePtr<GlobalFieldBench>::TryMake(allocator, device, allocator, set, meshes,
+                                                      static_cast<const char*>(label));
+    if (!bench || !terrain.Build()) {
+        printf("  [FAIL] %s global distance field: out of memory\n", label);
+        return 1;
+    }
+
+    if (bench.Value()->Open(shaders::Host())) {
+        RunTerrainSteps(*bench.Value(), terrain, meshes);
+    }
+
+    return bench.Value()->Close();
+}
+
 uint32 RunVisualizationChecks(const char* name, graphics::Device& device, Allocator& allocator,
                               Span<const UniquePtr<FieldMesh>> meshes) noexcept {
     CookedBenchShaders cooked(allocator, device);
@@ -789,6 +918,7 @@ uint32 RunGlobalDistanceFieldChecks(const char* name, graphics::Device& device,
 
     uint32 failures = bench.Value()->Close();
     bench.Value().Reset();
+    failures += RunTerrainChecks(name, device, allocator, *set, meshSpan);
     failures += RunVisualizationChecks(name, device, allocator, meshSpan);
     if (device.ValidationErrorCount() != validationBefore) {
         ++failures;

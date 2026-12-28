@@ -133,6 +133,39 @@ bool R2SameEvents(const detail::ScriptClassRecord& left,
     return true;
 }
 
+// 자기 버튼 함수(55장 55.4절)의 순서·FunctionId·이름이 같은지다. 기록의 글은 등록 때의 모듈을
+// 가리키므로 지금 모듈의 표를 비교한다.
+bool R2SameButtons(const detail::ScriptClassRecord& left,
+                   const detail::ScriptClassRecord& right) noexcept {
+    const sparks::BytecodeModule& a = left.module->Module();
+    const sparks::BytecodeModule& b = right.module->Module();
+    const auto next = [](const sparks::BytecodeModule& module, uint32 classIndex,
+                         usize& at) noexcept -> const sparks::BytecodeEditorButton* {
+        while (at < module.editorButtons.Size()) {
+            const sparks::BytecodeEditorButton& button = module.editorButtons[at++];
+            if (button.classIndex == classIndex) {
+                return &button;
+            }
+        }
+
+        return nullptr;
+    };
+    usize leftAt = 0;
+    usize rightAt = 0;
+    while (true) {
+        const sparks::BytecodeEditorButton* x = next(a, left.classIndex, leftAt);
+        const sparks::BytecodeEditorButton* y = next(b, right.classIndex, rightAt);
+        if (x == nullptr || y == nullptr) {
+            return x == y;
+        }
+
+        if (x->id.high != y->id.high || x->id.low != y->id.low ||
+            a.String(a.functions[x->function].name) != b.String(b.functions[y->function].name)) {
+            return false;
+        }
+    }
+}
+
 // 준비한 기록이 지금 기록과 같은 등록인지다(32.7절 b-D2 — 같으면 R1: 기록의 module·classIndex만
 // 옮긴다).
 bool R2SameClass(const detail::ScriptClassRecord& left,
@@ -140,7 +173,7 @@ bool R2SameClass(const detail::ScriptClassRecord& left,
     if (left.chainFields != right.chainFields || left.fields.Size() != right.fields.Size() ||
         left.scriptFields.Size() != right.scriptFields.Size() || !R2SameHooks(left, right) ||
         !R2SameBase(left, right) || !R2SameInit(left, right) || !R2SameEvents(left, right) ||
-        left.owned.Size() != right.owned.Size() ||
+        !R2SameButtons(left, right) || left.owned.Size() != right.owned.Size() ||
         left.overrides.Size() != right.overrides.Size() ||
         left.overridePlans.Size() != right.overridePlans.Size() ||
         left.interfaces.Size() != right.interfaces.Size()) {

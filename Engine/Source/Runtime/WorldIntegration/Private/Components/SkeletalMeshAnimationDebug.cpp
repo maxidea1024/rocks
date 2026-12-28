@@ -39,6 +39,13 @@ SkeletalMeshComponent::FindRunning(SkeletalMeshGraphRole role) const noexcept {
     return IsPostProcessPlaying() && AllowsPostProcessLod() ? &postProcess_->playback : nullptr;
 }
 
+void SkeletalMeshComponent::VisitAnimationDebugViews(
+    SkeletalMeshGraphRole role, const AnimationDebugVisitor& visitor) const noexcept {
+    if (const SkeletalMeshGraphPlayback* const playback = FindRunning(role)) {
+        playback->Instance().VisitDebugViews(visitor);
+    }
+}
+
 Result<void> SkeletalMeshComponent::CollectAnimationTrace(SkeletalMeshGraphRole role,
                                                           AnimationGraphTrace& out) const noexcept {
     const SkeletalMeshGraphPlayback* const playback = FindRunning(role);

@@ -1669,6 +1669,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::MeshComponent::SetMaterial",
+      "id": "0e1532f0995c4a1b91561c34507aeb2e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::SkeletalMeshComponent::AnimationBlendInput",
       "id": "e007936b260640b586aeeebb3b30aa5d",
       "aliases": [],
@@ -2054,6 +2061,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::IAnimationInputSource",
+      "id": "d6a5489e03c04a61ad06656aac71d3de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::InstancedStaticMeshComponent",
       "id": "dc393c8952634b0daf16565c72c9e6f2",
       "aliases": [],
@@ -2245,13 +2259,6 @@
       "kind": "type",
       "name": "rocks::VisibilityBasedPoseTick",
       "id": "b44ecbecf4014879a6c4b553fdebf3e4",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "function",
-      "name": "rocks::MeshComponent::SetMaterial",
-      "id": "0e1532f0995c4a1b91561c34507aeb2e",
       "aliases": [],
       "retired": false
     }

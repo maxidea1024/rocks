@@ -7,6 +7,8 @@
 #include <Gameplay/Gameplay.module.generated.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceSubsystemCatalog.h>
+#include <Gameplay/GameState.generated.h>
+#include <Gameplay/GameState.h>
 #include <Gameplay/GameplayClassesSettings.generated.h>
 #include <Gameplay/GameplayClassesSettings.h>
 #include <Gameplay/LocalPlayer.generated.h>
@@ -198,6 +200,12 @@ PlayerJoinInfo Player::JoinInfo() const noexcept {
 }
 
 Result<void> Player::SetJoinInfo(const PlayerJoinInfo& info) noexcept {
+    // 넘으면 로그인이 PlayerState에 적지 못한다.
+    if (info.displayName.ByteCount() > PlayerState::MaxNameBytes ||
+        info.accountId.ByteCount() > PlayerState::MaxAccountIdBytes) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 모두 복사한 뒤에만 바꾼다(실패하면 값이 섞이지 않게).
     Allocator& allocator = accountId_.GetAllocator();
     String accountId(allocator);

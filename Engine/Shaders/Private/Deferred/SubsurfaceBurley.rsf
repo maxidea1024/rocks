@@ -188,7 +188,7 @@ float4 BurleyNormalizedScattering(int2 pos, float2 bufferUv) {
     const float3 original = center.rgb;
     const int2 centerTexel = BurleySceneTexel(bufferUv);
     const float3 centerNormal = BurleyWorldNormal(centerTexel);
-    const float4 centerData = gbufferD.Load(int3(centerTexel, 0));
+    const float4 centerData = gbufferD.Load(int4(centerTexel, GBufferCustomDataLayer, 0));
     const uint profile = BurleyProfileNumber(centerData.r);
     // GBuffer 판 UE GetBurleyParameters(번호의 atlas 행 — 행 보호)다.
     const SubsurfaceBurleyParameters burley =
@@ -259,7 +259,7 @@ float4 BurleyNormalizedScattering(int2 pos, float2 bufferUv) {
                 localProfile = burleyProfileIds.Load(int3(cacheTexel, 0));
             }
         } else if (BurleyIsProfileTexel(sampleTexel)) {
-            localProfile = BurleyProfileNumber(gbufferD.Load(int3(sampleTexel, 0)).r);
+            localProfile = BurleyProfileNumber(gbufferD.Load(int4(sampleTexel, GBufferCustomDataLayer, 0)).r);
         }
 
         const float3 sampleNormal =
@@ -319,7 +319,7 @@ void SubsurfaceBurleyVarianceCompute(uint3 groupId : SV_GroupID, uint groupIndex
     const float2 bufferUv = SubsurfaceBurley.outputExtents.xy * (float2(pos) + 0.5);
     const float2 rangeMin = SubsurfaceBurley.inputBilinear.xy;
     const float2 rangeMax = SubsurfaceBurley.inputBilinear.zw;
-    const uint profile = BurleyProfileNumber(gbufferD.Load(int3(BurleySceneTexel(clamp(bufferUv, rangeMin, rangeMax)), 0)).r);
+    const uint profile = BurleyProfileNumber(gbufferD.Load(int4(BurleySceneTexel(clamp(bufferUv, rangeMin, rangeMax)), GBufferCustomDataLayer, 0)).r);
     if (!SubsurfaceProfileUsesBurley(profile)) {
         return;
     }

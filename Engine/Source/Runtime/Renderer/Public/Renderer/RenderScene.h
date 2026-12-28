@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -21,16 +22,18 @@
 #include <Renderer/RenderInstanceGroup.h>
 #include <Renderer/RenderLocalFogVolumeTable.h>
 #include <Renderer/RenderTerrainTable.h>
+#include <Renderer/RenderLightmapTexelTable.h>
+#include <Renderer/RenderVolumeLightmapTable.h>
 #include <Renderer/RenderMaterialTable.h>
 
 // 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 테이블이고 행 =
 // RenderInstanceId.slot.index다(빈 행은 살아 있지 않음). 장면 id마다 하나다(결정 RA2).
 //
-// 적용(ApplyInstanceChanges)은 23.4절 순서의 인스턴스 부분이다: 제거 → 추가 → 변환 갱신 → 플래그
-// 갱신 → 섹션 상태(49.10절) → 머티리얼 배정, 각 목록은 순서대로. 메시·머티리얼 추가·제거는 렌더러가
-// 앞뒤에서 테이블에 한다. 계약 위반(없는 id·다른 generation, 살아 있는 index의 추가, 없는 메시,
-// 유한하지 않은 행렬, 잘못된 kind, section 머티리얼 수가 메시 section 수와 다름, 살아 있지 않은
-// 머티리얼, 범위 밖 section)은 그 명령만 무시하고 Log Error다.
+// 적용(ApplyInstanceChanges)은 23.4절 순서의 인스턴스 부분이다: 제거 → 추가 → 변환 갱신 → bounds
+// 갱신 → pose → 천 → 플래그 갱신 → 섹션 상태(49.10절) → 머티리얼 배정, 각 목록은 순서대로.
+// 메시·머티리얼 추가·제거는 렌더러가 앞뒤에서 테이블에 한다. 계약 위반(없는 id·다른 generation,
+// 살아 있는 index의 추가, 없는 메시, 유한하지 않은 행렬, 잘못된 kind, section 머티리얼 수가 메시
+// section 수와 다름, 살아 있지 않은 머티리얼, 범위 밖 section)은 그 명령만 무시하고 Log Error다.
 //
 // section 판정(23.4절): section마다 Draw(머티리얼 판정 Draw)·Skip(머티리얼 없음·머티리얼 Skip)·
 // Wait(머티리얼 Wait)다. Draw가 아닌 section은 모든 pass에서 빠진다. 상태가 바뀔 때 Warning(Skip)·
@@ -48,6 +51,9 @@ namespace rocks::render {
 
 class RenderLightmapAtlasTable;
 class RenderMeshTable;
+
+// skin 헤더 자리가 없는 행의 값이다.
+inline constexpr uint32 NoSkinSlot = NumericLimits<uint32>::Max();
 
 // 장면 capture sky light(실시간이 아닌 CapturedScene — Docs/Design/Renderer 30.3절 RS7b5c2)를
 // 마지막으로 찍게 한 값이다. Renderer가 다시 찍을지 정하는 데 쓴다(captured가 거짓이면 다음 준비된
@@ -165,6 +171,17 @@ public:
     // 인스턴스 종류다(38.5a절 RS12a).
     RenderInstanceKind Kind(uint32 row) const noexcept {
         return kind_[row];
+    }
+
+    // skin 레코드 머리의 자리다(SkinRecords.h). skinned 행은 추가할 때 받아 지울 때까지 바꾸지
+    // 않고, 다른 행은 NoSkinSlot이다. GPU Scene 항목이 이 번호를 담는다.
+    uint32 SkinSlot(uint32 row) const noexcept {
+        return skinSlot_[row];
+    }
+
+    // 지금까지 쓴 자리의 수다. 자리 번호는 이보다 작고, 빈 자리가 섞일 수 있다.
+    uint32 SkinSlotCount() const noexcept {
+        return skinSlotCount_;
     }
 
     // 묶음을 고칠 때 상자 계산을 나눠 할 scheduler다(없으면 호출 스레드가 모두 한다). 장면보다 오래
@@ -308,13 +325,30 @@ public:
         return staticLighting_[row];
     }
 
+    // 굽기 전 라이트맵 해상도다(Ignis 14.19.3절). 라이트맵을 가진 행에서는 쓰지 않는다.
+    const RenderUnbuiltLightmapDesc& UnbuiltLightmap(uint32 row) const noexcept {
+        return unbuiltLightmap_[row];
+    }
+
+    // 메시의 라이트맵 UV 채널이다(라이트맵을 받지 않으면 0).
+    uint32 LightmapTexCoordIndex(uint32 row) const noexcept {
+        return HasLightmap(row)                             ? staticLighting_[row].texCoordIndex
+               : unbuiltLightmap_[row].innerResolution != 0 ? unbuiltLightmap_[row].texCoordIndex
+                                                            : 0u;
+    }
+
     // 라이트맵을 가진 행인가다.
     bool HasLightmap(uint32 row) const noexcept {
         return !staticLighting_[row].atlas.IsNull();
     }
 
-    // 그 행의 라이트맵 atlas가 고품질(HQ) 인코딩인가다(라이트맵이 없으면 거짓).
-    bool IsLightmapHighQuality(uint32 row) const noexcept;
+    // 라이트맵을 가진 인스턴스가 하나라도 있는가다(View ViewFlagBakedLighting — 30.6.8절 RS7e3).
+    bool HasLightmapInstances() const noexcept {
+        return lightmapInstanceCount_ > 0;
+    }
+
+    // 그 행의 라이트맵 atlas다. 라이트맵을 가진 행에만 부른다.
+    const RenderLightmapAtlasDesc& LightmapAtlasOf(uint32 row) const noexcept;
 
     const DrawDistanceRange& DrawDistance(uint32 row) const noexcept {
         return drawDistance_[row];
@@ -333,6 +367,16 @@ public:
     // 켜진 WPO의 최대 변위(cm)다. WPO가 꺼져 있거나 제한이 없으면 0이다.
     float WorldOffsetExtent(uint32 row) const noexcept {
         return rows_[row].worldOffsetExtent;
+    }
+
+    // 모든 pass에서 뒷면도 그리는가다(RenderInstanceDesc::drawBackFaces — 53.3절).
+    bool DrawsBackFaces(uint32 row) const noexcept {
+        return drawsBackFaces_[row];
+    }
+
+    // bounds에 더한 길이(cm)다: WPO의 최대 변위와 Polyte가 표면을 미는 가장 긴 거리의 합이다.
+    float BoundsPad(uint32 row) const noexcept {
+        return rows_[row].boundsPad;
     }
 
     // 인스턴스가 WPO를 평가하는가다(RenderInstanceDesc::evaluateWorldPositionOffset).
@@ -398,9 +442,10 @@ public:
         return dirtyFrame_[row];
     }
 
-    // 그리는 모양(깊이)이 마지막으로 바뀐 프레임이다: 추가, 변환, skin pose, 플래그, section
-    // 머티리얼 배정 때 오른다. 직전 이동 행의 이전 = 현재 맞춤(velocity만 바뀐다)에는 오르지
-    // 않는다. 그림자 캐시의 정적 시전 서명이 쓴다(43.5c절 BW3a).
+    // 그리는 모양(깊이)이 마지막으로 바뀐 프레임이다: 추가, 변환, bounds(정점이 바뀌었다는
+    // 뜻이다), skin pose, 천, 플래그, section 머티리얼 배정, section 보이기 때 오른다. 직전 이동
+    // 행의 이전 = 현재 맞춤(velocity만 바뀐다)에는 오르지 않는다. 그림자 캐시의 정적 시전 서명이
+    // 쓴다(43.5c절 BW3a).
     uint64 ShapeFrame(uint32 row) const noexcept {
         return shapeFrame_[row];
     }
@@ -538,6 +583,24 @@ public:
         return captures_;
     }
 
+    // 볼륨 라이트맵 테이블이다(30.6.10절 RS7e4).
+    RenderVolumeLightmapTable& VolumeLightmaps() noexcept {
+        return volumeLightmaps_;
+    }
+
+    const RenderVolumeLightmapTable& VolumeLightmaps() const noexcept {
+        return volumeLightmaps_;
+    }
+
+    // 라이트맵 texel 상태다(42.5g절 — 편집기가 준 장면만 비어 있지 않다).
+    RenderLightmapTexelTable& LightmapTexels() noexcept {
+        return lightmapTexels_;
+    }
+
+    const RenderLightmapTexelTable& LightmapTexels() const noexcept {
+        return lightmapTexels_;
+    }
+
     // 장면 decal 테이블이다(30.5절 RS7d — 렌더러가 반사 capture 뒤에 Apply한다).
     RenderDecalTable& Decals() noexcept {
         return decals_;
@@ -602,6 +665,8 @@ private:
     // 항목과 bounds가 바뀐다 — 53.5절).
     bool RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept;
     void MarkSectionsChanged(uint32 row) noexcept;
+    // skinned 행에 skin 헤더 자리를 준다. 용량은 Reserve가 확보했다.
+    void TakeSkinSlot(uint32 row) noexcept;
     void RemoveRow(uint32 row, RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept;
 
     // 인스턴스 추가의 종류·메시·section 머티리얼 검사다(위반이면 이유 — 통과면 nullptr).
@@ -631,6 +696,9 @@ private:
         // 켜진 WPO 머티리얼이 있는가와 그 최대 변위(cm, 0이면 제한 없음 — 53.5절)다.
         bool worldOffsetActive = false;
         float worldOffsetExtent = 0.0f;
+        // 변위 머티리얼이 표면을 미는 가장 긴 거리(인스턴스 배율 1의 cm)와, bounds에 더한 길이다.
+        float displacementReach = 0.0f;
+        float boundsPad = 0.0f;
         // 화소 애니메이션 머티리얼의 불투명 section이 있는가다(54.1절 5).
         bool pixelAnimation = false;
         // 거리장에 넣을 수 있는 머티리얼 구성인가다(37.5b절 1).
@@ -732,8 +800,10 @@ private:
     Array<Vec3d> actorWorldPosition_;
     Array<uint32> flags_;
     Array<Color> wireframeColor_;
+    Array<bool> drawsBackFaces_;
     Array<RenderCustomDepthDesc> customDepth_;
     Array<RenderStaticLightingDesc> staticLighting_;
+    Array<RenderUnbuiltLightmapDesc> unbuiltLightmap_;
     Array<DrawDistanceRange> drawDistance_;
     Array<float> distanceFieldSelfShadowBias_;
     Array<bool> evaluateWorldOffset_;
@@ -759,6 +829,8 @@ private:
     Array<RowSections> rows_;
     Array<RenderInstanceKind> kind_;
     Array<RowSkin> skins_;
+    Array<uint32> skinSlot_;
+    Array<uint32> freeSkinSlots_;
     Array<RowCloth> cloths_;
     // InstancedStaticMesh 행의 자료다. 다른 행은 null이다.
     Array<UniquePtr<RenderInstanceGroup>> groups_;
@@ -787,9 +859,13 @@ private:
     RenderLocalFogVolumeTable localFogVolumes_;
     RenderHeterogeneousVolumeTable heterogeneousVolumes_;
     RenderTerrainTable terrains_;
+    RenderVolumeLightmapTable volumeLightmaps_;
+    RenderLightmapTexelTable lightmapTexels_;
     SkySceneCaptureState skySceneCapture_;
     RenderLightmapAtlasTable* lightmapAtlases_ = nullptr;
+    uint32 skinSlotCount_ = 0;
     uint32 liveCount_ = 0;
+    uint32 lightmapInstanceCount_ = 0;
     uint64 lastFrame_ = 0;
     uint64 clothChangeFrame_ = 0;
     uint64 applyCount_ = 0;

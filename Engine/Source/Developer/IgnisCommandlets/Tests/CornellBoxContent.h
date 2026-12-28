@@ -14,7 +14,6 @@
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
-#include <WorldIntegration/Components/StaticMeshLoadInfo.h>
 
 namespace rocks::bake_lighting_test {
 
@@ -198,12 +197,6 @@ private:
             return Result<void>::Failure(scene.Error());
         }
 
-        // 이 World는 메시를 읽지 않는다. 저장이 적는 스트리밍 행의 bounds가 맞게 육면체의 bounds를
-        // 넣는다.
-        StaticMeshLoadInfo cube(allocator_);
-        cube.bounds.boxExtent = Vec3d(0.5, 0.5, 0.5);
-        cube.bounds.sphereRadius = cube.bounds.boxExtent.Length();
-        cube.materialSlotCount = 1;
         for (usize part = 0; part < CornellPartCount; ++part) {
             const ObjectHandle mesh = scene.Value().meshes[part];
             if (mesh.IsNull()) {
@@ -216,11 +209,7 @@ private:
                     : options_.wallResolution;
             auto edited = world.With<StaticMeshComponent>(
                 mesh, [&](StaticMeshComponent& component) noexcept -> Result<void> {
-                    if (auto resized = component.SetOverriddenLightMapRes(resolution); !resized) {
-                        return resized;
-                    }
-
-                    return component.ApplyLoadedMeshInfo(mesh_, cube);
+                    return component.SetOverriddenLightMapRes(resolution);
                 });
             if (!edited) {
                 return edited;
@@ -235,7 +224,12 @@ private:
         }
 
         return world.WithWorldSettings<WorldSettings>([&](WorldSettings& settings) noexcept {
-            settings.lightBakeSettings.giSamples = options_.giSamples;
+            // 기본값으로는 상자에 볼륨 라이트맵의 표본이 축마다 셋뿐이다.
+            settings.lightBakeSettings.volumeLightmapDetailCellSize = 50.0f;
+            if (options_.giSamples != 0) {
+                settings.lightBakeSettings.giSamples = options_.giSamples;
+            }
+
             settings.lightBakeSettings.compressLightmaps = options_.compressLightmaps;
             if (source.streaming) {
                 settings.streaming.enabled = true;

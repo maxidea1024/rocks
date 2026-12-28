@@ -28,7 +28,8 @@ ROCKS_RADIA_SHADOW_CONSTANT RadiaShadowGridToLight = 2u;
 ROCKS_RADIA_SHADOW_CONSTANT RadiaShadowGridLight = 3u;
 ROCKS_RADIA_SHADOW_CONSTANT RadiaShadowGridFloat4Count = 4u;
 
-// ---- 묶음 목록: 묶음마다 uint 둘(객체 번호, 격자 << 16 | 묶음 y << 8 | 묶음 x) ----
+// ---- 묶음 목록: 묶음마다 uint 둘(목록 번호, 격자 << 16 | 묶음 y << 8 | 묶음 x) ----
+// 목록 번호는 거리장 객체의 번호이거나, 지형이면 RadiaHeightfieldEntry | 카드 번호(RadiaSceneLayout.h)다.
 ROCKS_RADIA_SHADOW_CONSTANT RadiaShadowBlockUints = 2u;
 ROCKS_RADIA_SHADOW_CONSTANT RadiaShadowBlockGridShift = 16u;
 ROCKS_RADIA_SHADOW_CONSTANT RadiaShadowBlockYShift = 8u;

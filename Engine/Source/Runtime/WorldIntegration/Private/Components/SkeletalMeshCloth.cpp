@@ -202,14 +202,14 @@ bool SkeletalMeshComponent::CanSimulateClothing() const noexcept {
     }
 
     const int32 threshold = skeletal_mesh_cloth_settings::LodThresholdVar.Get();
-    const int32 lod = PredictedLod();
+    const int32 lod = RenderLod();
     return threshold < 0 || (lod >= 0 && lod <= threshold);
 }
 
 bool SkeletalMeshComponent::ShouldRunClothTick() const noexcept {
     // UE ShouldRunClothTick(SMC:848–866).
     return !clothingSimulationSuspended_ && CanSimulateClothing() &&
-           HasActiveClothingForLod(PredictedLod());
+           HasActiveClothingForLod(RenderLod());
 }
 
 Mat4d SkeletalMeshComponent::RootBoneWorldMatrix() const noexcept {
@@ -420,7 +420,7 @@ void SkeletalMeshComponent::FillClothContext(float delta, bool initialization) n
     // 초기화 채우기는 LOD를 두지 않는다(UE CurrentOwnerLODIndex — 13.3.5절 8). 진행하지 않는 LOD면
     // 나머지를 채우지 않는다(UE bForceTeleportResetOnly).
     if (!initialization) {
-        context.lod = PredictedLod();
+        context.lod = RenderLod();
         if (!instance.ShouldSimulateLod(context.lod)) {
             return;
         }
@@ -446,7 +446,7 @@ void SkeletalMeshComponent::FillClothContext(float delta, bool initialization) n
         context.boneMatrices.Clear();
     }
 
-    const int32 lod = PredictedLod();
+    const int32 lod = RenderLod();
     const usize inverseBindBytes = bones.Size() * sizeof(Mat4);
     if (!initialization && !context.boneMatrices.IsEmpty() && lod >= 0 &&
         static_cast<usize>(lod) < mesh.lods.Size() &&

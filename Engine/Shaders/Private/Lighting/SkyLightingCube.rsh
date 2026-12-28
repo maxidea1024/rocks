@@ -20,14 +20,32 @@ bool SkyLightingPresent() {
 static const uint SkyLightingDiffuseDynamic = 0u;
 static const uint SkyLightingDiffuseBaked = 1u;
 static const uint SkyLightingDiffuseBakedInLightmap = 2u;
+static const uint SkyLightingDiffuseOccludedInLightmap = 3u;
 
-// 이 화소에 sky light 확산을 더하는가다. 확산을 모두 구웠으면(Static sky light) 어디에도 더하지 않고, 라이트맵에만
-// 구웠으면(LQ 라이트맵의 Stationary sky light) staticLighting(라이트맵으로 그린 화소)에 더하지 않는다. 반사는
-// SkyLightingPresent만 본다.
-bool SkyLightingDiffusePresent(bool staticLighting) {
+// 이 화소에 sky light 확산을 더하는가다. 확산을 모두 구웠으면(Static sky light) 어디에도 더하지 않는다. Stationary sky
+// light는 base pass가 이미 다룬 화소(hasBakedSkyDiffuse)에 더하지 않는다: 라이트맵에 구웠거나(LQ), 라이트맵·볼륨
+// 표본이 하늘 가림을 곱해 더했다. 반사는 SkyLightingPresent만 본다.
+bool SkyLightingDiffusePresent(bool hasBakedSkyDiffuse) {
     const uint mode = (uint)skyLightParameters.y;
-    const bool baked = mode == SkyLightingDiffuseBaked || (mode == SkyLightingDiffuseBakedInLightmap && staticLighting);
-    return SkyLightingPresent() && !baked;
+    const bool isStationary = mode == SkyLightingDiffuseBakedInLightmap || mode == SkyLightingDiffuseOccludedInLightmap;
+    return SkyLightingPresent() && mode != SkyLightingDiffuseBaked && !(isStationary && hasBakedSkyDiffuse);
+}
+
+// 라이트맵 화소의 sky 확산을 라이트맵 표본(StaticLighting/LightmapSample.rsh)이 더하는가다(30.6.9절 RS7e2d).
+bool SkyLightingOccludedInLightmap() {
+    return SkyLightingPresent() && (uint)skyLightParameters.y == SkyLightingDiffuseOccludedInLightmap;
+}
+
+// 볼륨 정책 화소의 sky 확산을 볼륨 표본(StaticLighting/VolumeLightmapSample.rsh)이 더하는가다(30.6.10절 RS7e4).
+bool SkyLightingAddedByVolumeLightmap() {
+    const uint mode = (uint)skyLightParameters.y;
+    return SkyLightingPresent() &&
+           (mode == SkyLightingDiffuseBakedInLightmap || mode == SkyLightingDiffuseOccludedInLightmap);
+}
+
+// 그 확산에 구운 하늘 가림을 곱하는가다(UE ShouldSkyLightApplyPrecomputedBentNormalShadowing).
+bool SkyLightingAppliesOcclusion() {
+    return skyLightParameters.z > 0.0;
 }
 
 // UE ComputeReflectionCaptureMipFromRoughness다(cubeMaxMip = skyLightParameters.x — log₂N).

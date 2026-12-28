@@ -9,6 +9,7 @@
 
 #include "PolyteClusterAppend.h"
 #include "PolyteGroupReduction.h"
+#include "PolyteSourceInput.h"
 #include "PolyteSphereMath.h"
 #include "PolyteWorkMesh.h"
 
@@ -29,95 +30,6 @@ constexpr uint32 NoOwner = NumericLimits<uint32>::Max();
 
 Result<void> OutOfMemory() noexcept {
     return Result<void>::Failure(ErrorCode::OutOfMemory);
-}
-
-template <class T>
-bool AllFinite(Span<const T> values) noexcept {
-    const auto* const numbers = reinterpret_cast<const float*>(values.Data());
-    for (usize index = 0; index < values.Size() * (sizeof(T) / sizeof(float)); ++index) {
-        if (!math::IsFinite(numbers[index])) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-bool ValidInput(const PolyteDagInput& input) noexcept {
-    const PolyteSourceVertices& source = input.vertices;
-    const usize vertices = source.positions.Size();
-    if (vertices >= NoOwner || !math::IsFinite(input.maxEdgeLengthFactor) ||
-        source.normals.Size() != vertices || source.texCoordChannels > PolyteMaxTexCoords ||
-        source.texCoords.Size() != vertices * source.texCoordChannels ||
-        (!source.colors.IsEmpty() && source.colors.Size() != vertices) ||
-        input.indices.Size() % 3 != 0 || input.indices.Size() >= NoOwner ||
-        input.triangleSections.Size() * 3 != input.indices.Size() ||
-        (input.explicitTangents &&
-         (source.tangents.Size() != vertices || source.binormalSigns.Size() != vertices))) {
-        return false;
-    }
-
-    for (const uint32 index : input.indices) {
-        if (index >= vertices) {
-            return false;
-        }
-    }
-
-    return AllFinite(source.positions) && AllFinite(source.normals) &&
-           AllFinite(source.texCoords) && AllFinite(source.colors) &&
-           (!input.explicitTangents ||
-            (AllFinite(source.tangents) && AllFinite(source.binormalSigns)));
-}
-
-PolyteVertexFormat ChooseFormat(const PolyteDagInput& input) noexcept {
-    PolyteVertexFormat format;
-    format.tangents = input.explicitTangents;
-    format.colors = !input.vertices.colors.IsEmpty();
-    format.texCoordChannels = input.vertices.texCoordChannels;
-    return format;
-}
-
-// 입력 속성을 정점마다 이어진 배열로 바꾼다.
-Result<void> GatherAttributes(const PolyteDagInput& input, const PolyteVertexFormat& format,
-                              Array<float>& out) noexcept {
-    const PolyteSourceVertices& source = input.vertices;
-    const usize vertices = source.positions.Size();
-    const usize stride = format.AttributeCount();
-    auto items = out.TryAppendUninitialized(vertices * stride);
-    if (!items) {
-        return Result<void>::Failure(items.Error());
-    }
-
-    for (usize vertex = 0; vertex < vertices; ++vertex) {
-        float* const values = items.Value().Data() + vertex * stride;
-        const Vec3& normal = source.normals[vertex];
-        values[PolyteVertexFormat::NormalAt] = normal.x;
-        values[PolyteVertexFormat::NormalAt + 1] = normal.y;
-        values[PolyteVertexFormat::NormalAt + 2] = normal.z;
-        if (format.tangents) {
-            const Vec3& tangent = source.tangents[vertex];
-            values[PolyteVertexFormat::TangentAt] = tangent.x;
-            values[PolyteVertexFormat::TangentAt + 1] = tangent.y;
-            values[PolyteVertexFormat::TangentAt + 2] = tangent.z;
-            values[PolyteVertexFormat::TangentAt + 3] = source.binormalSigns[vertex];
-        }
-
-        if (format.colors) {
-            const Vec4& color = source.colors[vertex];
-            values[format.ColorAt()] = color.x;
-            values[format.ColorAt() + 1] = color.y;
-            values[format.ColorAt() + 2] = color.z;
-            values[format.ColorAt() + 3] = color.w;
-        }
-
-        for (uint32 channel = 0; channel < format.texCoordChannels; ++channel) {
-            const Vec2& uv = source.texCoords[channel * vertices + vertex];
-            values[format.UvAt(channel)] = uv.x;
-            values[format.UvAt(channel) + 1] = uv.y;
-        }
-    }
-
-    return Result<void>::Success();
 }
 
 // 한 단계의 cluster를 이어 붙인 것이다. 묶기와 잠그기가 함께 쓴다.
@@ -173,8 +85,10 @@ public:
 private:
     Result<void> BuildLeaves() noexcept {
         Array<float> attributes(scratch_);
-        dag_.set.format = ChooseFormat(input_);
-        if (auto gathered = GatherAttributes(input_, dag_.set.format, attributes); !gathered) {
+        dag_.set.format = ChooseSourceFormat(input_.vertices, input_.explicitTangents);
+        dag_.boneCount = input_.vertices.boneCount;
+        if (auto gathered = GatherAttributes(input_.vertices, dag_.set.format, attributes);
+            !gathered) {
             return gathered;
         }
 
@@ -571,7 +485,9 @@ struct BuildJob {
 
 Result<void> BuildPolyteDag(const PolyteDagInput& input, PolyteDag& out,
                             PolyteDagIssue* issue) noexcept {
-    if (!polyte_dag_build::ValidInput(input)) {
+    if (!math::IsFinite(input.maxEdgeLengthFactor) ||
+        !polyte_build::ValidSource(input.vertices, input.indices, input.triangleSections,
+                                   input.explicitTangents)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

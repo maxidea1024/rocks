@@ -15,6 +15,7 @@
 #include <Renderer/RadiaSettings.h>
 #include <Renderer/RadiaSurfaceCache.h>
 #include <Renderer/RadiaSurfaceFeedback.h>
+#include <Renderer/RadiaTerrain.h>
 #include <Renderer/SceneInstance.h>
 #include <Renderer/SceneInstanceMap.h>
 
@@ -41,6 +42,8 @@ struct RadiaSceneView {
 struct RadiaSceneInput {
     // 비어 있으면 카드를 놓거나 빼지 않는다.
     Span<const RadiaSceneView> views;
+    // 카드를 둘 지형이다. 앞 갱신에 있던 지형이 빠지면 그 카드를 뺀다.
+    Span<const RadiaTerrain> terrains;
     RadiaSettings settings;
     // surface cache 해상도 배율이다(바뀌면 atlas를 다시 만든다).
     float resolution = 1.0f;
@@ -48,12 +51,18 @@ struct RadiaSceneInput {
     uint64 frame = 0;
 };
 
-// 인스턴스 하나에 놓은 카드 묶음이다. 카드 공간은 world에서 원점을 빼고 회전(뒤집힘 포함)을 되돌린
-// 공간이고 크기는 world와 같다.
+// 인스턴스나 지형 component 하나에 놓은 카드 묶음이다. 카드 공간은 world에서 원점을 빼고
+// 회전(뒤집힘 포함)을 되돌린 공간이고 크기는 world와 같다.
 struct RadiaMeshCards {
-    // 카드를 놓은 인스턴스다.
+    // 카드를 놓은 인스턴스다. terrain이면 row는 RenderTerrainTable의 행이고 slot은 0이다.
     SceneInstance instance;
     uint32 meshIndex = 0;
+    // 지형이다. 카드는 위(+Z)에서 내려다보는 한 장이고, 표본은 깊이를 견주지 않는다.
+    bool terrain = false;
+    // 지형의 GPU Scene 행이다(메시는 SceneInstanceGpuRow로 찾는다).
+    uint32 terrainGpuRow = 0;
+    // 지형이 surface cache의 directional 그림자를 드리우는가다(메시는 거리장 객체의 값을 쓴다).
+    bool terrainCastsShadow = false;
     Vec3d origin;
     // 메시 X·Y·Z축의 world 방향(단위)과 배율이다.
     Vec3d axes[3];
@@ -67,7 +76,7 @@ struct RadiaMeshCards {
     uint32 cardCount = 0;
     // 방향마다 그 방향 카드의 bit(구간 안의 번호)이다.
     uint32 directionMasks[RenderMeshCardDirections] = {};
-    // 마지막으로 본 RenderScene::MaterialStamp다.
+    // 마지막으로 본 RenderScene::MaterialStamp다(지형은 RadiaTerrain::contentStamp).
     uint64 materialStamp = 0;
     // 묶음 인스턴스의 머티리얼 입력(random, custom data, 세대)의 해시다. 낱개 행은 0이다.
     uint64 instanceValues = 0;
@@ -135,9 +144,17 @@ public:
 
     // 장면 인스턴스의 카드 묶음 번호다(없으면 NoRadiaMeshCards). 낱개 행의 자리는 0이다.
     uint32 MeshCardsOf(uint32 sceneRow, uint32 slot = 0) const noexcept {
-        const uint32 group = groupOf_.Get(SceneInstance{sceneRow, slot});
-        return group != NoGroup ? groups_[group].meshCards : NoRadiaMeshCards;
+        return MeshCardsIn(groupOf_.Get(SceneInstance{sceneRow, slot}));
     }
+
+    // 지형 행의 카드 묶음 번호다(없으면 NoRadiaMeshCards).
+    uint32 MeshCardsOfTerrain(uint32 terrainRow) const noexcept {
+        return MeshCardsIn(terrainRow < groupOfTerrain_.Size() ? groupOfTerrain_[terrainRow]
+                                                               : NoGroup);
+    }
+
+    // 이번 갱신에서 찍을 카드 가운데 지형의 것이 있는가다. 있으면 지형 자료에 LOD 0 블록이 든다.
+    bool CapturesTerrain() const noexcept;
 
     // 카드 묶음 번호의 끝과, 그 번호를 쓰는가와, 묶음이다.
     uint32 MeshCardsSlotCount() const noexcept {
@@ -163,7 +180,7 @@ public:
 
     // 카드를 놓은 인스턴스의 world 경계다. index는 쓰는 번호여야 한다.
     const Box<double>& MeshCardsBounds(uint32 index) const noexcept {
-        return groups_[groupOf_.Get(meshCards_[index].instance)].bounds;
+        return groups_[GroupOf(meshCards_[index])].bounds;
     }
 
     // MarkUploaded 뒤에 바뀐 카드 묶음이다. 바뀐 카드와 페이지는 SurfaceCache에 있다.
@@ -190,10 +207,14 @@ private:
     static constexpr uint32 NoGroup = SceneInstanceMap::None;
     static constexpr uint32 DistanceBins = 16;
 
-    // 카드를 둘 수 있는 인스턴스다.
+    // 카드를 둘 수 있는 인스턴스나 지형이다.
     struct Group {
+        // 후보인 인스턴스다. terrain이면 row는 지형 행이고 slot은 0이다.
         SceneInstance instance;
         uint32 meshIndex = 0;
+        bool terrain = false;
+        // 지형이면 이번 입력의 terrains 번호다(이번 입력에 없으면 NoGroup).
+        uint32 terrainIndex = NoGroup;
         uint32 meshCards = NoRadiaMeshCards;
         Box<double> bounds;
         double largestHalfExtent = 0.0;
@@ -217,10 +238,33 @@ private:
         uint32 bin = 0;
     };
 
+    uint32 MeshCardsIn(uint32 group) const noexcept {
+        return group != NoGroup ? groups_[group].meshCards : NoRadiaMeshCards;
+    }
+
+    // 놓은 카드 묶음의 무리 번호다.
+    uint32 GroupOf(const RadiaMeshCards& placed) const noexcept {
+        return placed.terrain ? groupOfTerrain_[placed.instance.row]
+                              : groupOf_.Get(placed.instance);
+    }
+
+    // group의 번호를 적는다.
+    void SetGroupNumber(const Group& group, uint32 number) noexcept {
+        if (group.terrain) {
+            groupOfTerrain_[group.instance.row] = number;
+        } else {
+            groupOf_.Set(group.instance, number);
+        }
+    }
+
     Result<void> Refresh(const RenderScene& scene, const RadiaMeshCardTable& meshes,
                          const RadiaSceneInput& input) noexcept;
     Result<void> UpdateRow(uint32 row, const RenderScene& scene, const RadiaMeshCardTable& meshes,
                            float minCardSize) noexcept;
+    // 지형의 무리를 이번 입력과 맞춘다.
+    Result<void> UpdateTerrains(const RadiaSceneInput& input) noexcept;
+    Result<void> UpdateTerrain(uint32 index, const RadiaTerrain& terrain,
+                               const RadiaSettings& settings) noexcept;
     // 인스턴스 하나를 후보에 넣거나 고친다. 너무 작으면 뺀다. instance의 자리는 열려 있고 비어 있지
     // 않다.
     Result<void> UpdateInstance(const SceneInstance& instance, const RadiaMeshCardSet& set,
@@ -242,7 +286,8 @@ private:
     Result<void> CullGroups(const RenderScene& scene, const RadiaMeshCardTable& meshes,
                             const RadiaSceneInput& input, const FrameValues& values) noexcept;
     Result<void> PlaceMeshCards(uint32 group, const RenderScene& scene,
-                                const RadiaMeshCardTable& meshes, float minCardSize) noexcept;
+                                const RadiaMeshCardTable& meshes,
+                                const RadiaSceneInput& input) noexcept;
     Result<void> RemoveMeshCards(uint32 group) noexcept;
     // 카드의 world 값을 다시 계산한다.
     Result<void> TransformCards(uint32 meshCards) noexcept;
@@ -261,6 +306,8 @@ private:
 
     Array<Group> groups_;
     SceneInstanceMap groupOf_;
+    // 지형 행마다의 무리다.
+    Array<uint32> groupOfTerrain_;
     // 후보를 둔 장면 행이다(중복 없음). 닫힌 행은 다음 CollectPlacements가 뺀다.
     Array<uint32> candidateRows_;
     // 장면 행마다, candidateRows_에 있는가다.
@@ -285,6 +332,7 @@ private:
     uint64 resetCount_ = 0;
     // 카드와 atlas의 내용을 정하는 값이다. 바뀌면 카드를 모두 다시 놓는다.
     float minCardSize_ = 0.0f;
+    float terrainMargin_ = 0.0f;
     float cachedExposure_ = 0.0f;
     RadiaDilation dilation_ = RadiaDilation::None;
     bool synced_ = false;

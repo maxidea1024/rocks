@@ -14,9 +14,10 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-// `@test` 실행기 시험이다(Docs/Design/SparksTools.ko.md 9.6절 — LC8d): 결과 종류마다(통과·Assert
-// 실패·다른 fault·`try` 실패·엔진 필요·끝나지 않음·하위 실행 fault), 프레임 수, 보고 형식, 시험
-// 사이 독립, 모듈 선택, 입력 거부, VM 최상위 진입(CallFunction·Delivery::child), 할당 실패 전수.
+// `@test` 실행기 시험이다(Docs/Design/SparksTools/05-TestRunner.ko.md 9.6절 — LC8d): 결과
+// 종류마다(통과·Assert 실패·다른 fault·`try` 실패·엔진 필요·끝나지 않음·하위 실행 fault), 프레임
+// 수, 보고 형식, 시험 사이 독립, 모듈 선택, 입력 거부, VM 최상위
+// 진입(CallFunction·Delivery::child), 할당 실패 전수.
 using namespace rocks;
 using namespace rocks::sparks;
 using namespace rocks::sparks::testing;

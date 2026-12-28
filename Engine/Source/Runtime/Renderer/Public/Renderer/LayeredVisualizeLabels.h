@@ -16,6 +16,10 @@ struct LayeredVisualizeStorage {
     uint32 bytesPerPixel = 0;
     // 화소 하나가 가질 수 있는 closure 수다(1–LayeredMaxClosures).
     uint32 closures = 1;
+    // 구운 조명이 있는 view의 노출 배율이다(없으면 0). 0보다 크면 AO 자리에 간접 조도가 있다.
+    float irradianceExposure = 0.0f;
+    // 구운 그림자 채널 넷을 담는 단어가 화소마다 더 있는가다.
+    bool staticShadow = false;
 };
 
 // 속성표의 closure 열과, 열이 화면 폭을 넘어 나눈 묶음의 수다.

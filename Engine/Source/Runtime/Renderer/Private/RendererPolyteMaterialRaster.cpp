@@ -7,6 +7,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/PolyteMaterialClusterGpu.h>
 #include <Renderer/PolyteViewGpu.h>
+#include <Renderer/Renderer.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <RendererShaders/PolyteShaderParameters.h>
 #include <RendererShaders/PolyteShaderParameters.shaderparams.h>
@@ -53,6 +54,22 @@ bool RendererGpu::NeedsPolyteMaterialRaster(graphics::Device& device,
     return false;
 }
 
+bool RendererGpu::IsPolyteDisplaced(RenderMaterialId id) const noexcept {
+    const RenderMaterial* const material = renderer_->Materials().Find(id);
+    return material != nullptr && material->traits.usesDisplacement;
+}
+
+Result<void>
+RendererGpu::AppendPolyteDisplacedColumn(RenderMaterialId id, uint32 column,
+                                         Array<PolyteDisplacedColumn>& out) const noexcept {
+    if (!IsPolyteDisplaced(id)) {
+        return Result<void>::Success();
+    }
+
+    return out.TryPushBack(
+        PolyteDisplacedColumn{column, renderer_->Materials().Find(id)->displacement});
+}
+
 Result<void> RendererGpu::AddPolyteMaterialRaster(
     const SceneGpuFrame& frame, const PolyteMaterialRasterInputs& inputs,
     const PolyteViewOutput& drawn, const PolyteMaterialClusterOutput& clusters,
@@ -77,6 +94,7 @@ Result<void> RendererGpu::AddPolyteMaterialRaster(
 
         if (RecordPolyteBinDraw(frame, bin, *material, material->polyte->depth, state, accesses,
                                 importedTextures, declared, draws.Value()[drawCount])) {
+            draws.Value()[drawCount].displaced = IsPolyteDisplaced(bin.key.material);
             ++drawCount;
         }
     }
@@ -91,6 +109,12 @@ Result<void> RendererGpu::AddPolyteMaterialRaster(
     polyte->polyteBinStateRead.view = views.Read(clusters.bins);
     polyte->polyteSections.view = inputs.view->sections;
     polyte->polyteVisibility.view = drawn.visibility.write;
+    if (!clusters.displaced.IsEmpty()) {
+        polyte->polyteTessellationRead.view = views.Read(clusters.displaced.tessellation);
+        polyte->polyteDisplacement.view = clusters.displaced.displacement;
+        accesses.Buffer(clusters.displaced.arguments, graphics::ResourceAccess::IndirectArgs);
+    }
+
     if (auto status = views.Status(); !status) {
         return status;
     }
@@ -112,6 +136,7 @@ Result<void> RendererGpu::AddPolyteMaterialRaster(
     record.parameters = inputs.parameters;
     record.polyte = polyte;
     record.arguments = clusters.arguments;
+    record.displacedArguments = clusters.displaced.arguments;
     record.viewport = inputs.viewport;
     record.scissor = inputs.scissor;
     record.passName = "material raster";

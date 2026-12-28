@@ -5,7 +5,8 @@
 // root 상수 RadiaVisualizeSceneRoot: visualizeControl = (폭, 높이, 객체 수, 종류 RadiaVisualize*), visualizeOptions =
 // (1이면 고운 페이지부터, 지금 프레임 번호, 시간 누적에 셀 수 있는 수, 0), visualizeTrace = (객체마다의 거리장을 추적하는 거리, 전역 거리장까지
 // 추적하는 거리, atlas 한 변의 texel 수, atlas의 빛에 곱할 배율), visualizeFeedback = 되먹임의 자리(Radia/RadiaSurfaceFeedback.rsh의
-// control), visualizeFeedbackScale = (원하는 단계에 더하는 값, 0, 0, 0)이다.
+// control), visualizeFeedbackScale = (원하는 단계에 더하는 값, 0, 0, 0), visualizeTerrain = (지형 수, 지형 카드를 추적하는 걸음 수,
+// 치우침(texel의 배수, float의 bit), 0)이다. 지형은 객체 뒤의 번호를 쓴다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/RadiaVisualizeSceneParameters.rsh"
 #include "/Engine/Generated/RendererShaders/RadiaVisualizeSceneConstants.rsh"
@@ -14,6 +15,7 @@
 #include "/Engine/Private/DistanceField/DistanceFieldObjectTrace.rsh"
 #include "/Engine/Private/DistanceField/DistanceFieldViewRay.rsh"
 #include "/Engine/Private/DistanceField/DistanceFieldVisualizeSky.rsh"
+#include "/Engine/Private/Radia/RadiaHeightfieldTrace.rsh"
 #include "/Engine/Private/Radia/RadiaHitLighting.rsh"
 #include "/Engine/Private/Radia/RadiaSurfaceFeedback.rsh"
 #include "/Engine/Shared/RadiaLightingLayout.h"
@@ -94,6 +96,90 @@ float3 RadiaVisualizeSurface(uint mode, RadiaSurfaceSum sum, float3 normal, floa
     return color;
 }
 
+uint RadiaVisualizeHeightfieldCard(uint heightfield) {
+    return radiaHeightfields.Load(heightfield * RadiaHeightfieldUints + RadiaHeightfieldCard) &
+           RadiaHeightfieldCardMask;
+}
+
+// 번호가 candidate인 객체나 지형을 묶음의 픽셀이 볼 수 있는가다.
+bool RadiaVisualizeTouches(DistanceFieldViewBeam beam, uint candidate, float meshRange) {
+    const uint objects = RadiaVisualizeSceneRoot.visualizeControl.z;
+    float3 center = float3(0.0, 0.0, 0.0);
+    float radius = 0.0;
+    bool visible = true;
+    [branch]
+    if (candidate < objects) {
+        const DistanceFieldObjectBounds bounds = LoadDistanceFieldObjectBounds(candidate);
+        precise const float3 relative =
+            (bounds.centerHigh - cameraPositionHigh) + (bounds.centerLow - cameraPositionLow);
+        center = relative;
+        radius = bounds.radius;
+        visible = (bounds.flags & DistanceFieldObjectVisible) != 0u;
+    } else {
+        const RadiaCardData card = LoadRadiaCard(RadiaVisualizeHeightfieldCard(candidate - objects));
+        precise const float3 relative =
+            (card.originHigh - cameraPositionHigh) + (card.originLow - cameraPositionLow);
+        center = relative;
+        radius = length(card.halfExtent);
+        visible = card.visible;
+    }
+
+    return visible && length(center - beam.start) - radius < meshRange + beam.startRadius &&
+           DistanceFieldViewBeamTouches(beam, center, radius);
+}
+
+struct RadiaVisualizeNearHit {
+    bool found;
+    float distanceAlong;
+    uint number;
+    bool frontFace;
+};
+
+// 묶음의 목록에서 가장 가까운 것이다.
+RadiaVisualizeNearHit FindRadiaVisualizeNearHit(DistanceFieldViewRay view, float meshRange,
+                                                RadiaHeightfieldTracing tracing) {
+    const uint objects = RadiaVisualizeSceneRoot.visualizeControl.z;
+    const uint count = min(groupObjectCount, RADIA_VISUALIZE_OBJECTS);
+    RadiaVisualizeNearHit nearest;
+    nearest.found = false;
+    nearest.distanceAlong = meshRange;
+    nearest.number = 0u;
+    nearest.frontFace = true;
+    [loop]
+    for (uint index = 0u; index < count; ++index) {
+        const uint number = groupObjects[index];
+        bool found = false;
+        bool frontFace = true;
+        float distanceAlong = nearest.distanceAlong;
+        [branch]
+        if (number < objects) {
+            const DistanceFieldObject object = LoadDistanceFieldObject(number);
+            const float3 start =
+                DistanceFieldRelativePosition(object, cameraPositionHigh, cameraPositionLow + view.start);
+            const DistanceFieldObjectHit hit =
+                TraceDistanceFieldObject(object, start, view.direction, nearest.distanceAlong);
+            found = hit.found;
+            distanceAlong = hit.distanceAlong;
+        } else {
+            const RadiaHeightfieldHit hit = TraceRadiaHeightfield(
+                LoadRadiaCard(RadiaVisualizeHeightfieldCard(number - objects)), cameraPositionHigh,
+                cameraPositionLow, view.start, view.direction, 0.0, nearest.distanceAlong, tracing);
+            found = hit.found;
+            frontFace = hit.frontFace;
+            distanceAlong = hit.distanceAlong;
+        }
+
+        if (found && distanceAlong < nearest.distanceAlong) {
+            nearest.found = true;
+            nearest.distanceAlong = distanceAlong;
+            nearest.number = number;
+            nearest.frontFace = frontFace;
+        }
+    }
+
+    return nearest;
+}
+
 [numthreads(8, 8, 1)]
 void RadiaVisualizeSceneCompute(uint3 groupId : SV_GroupID, uint3 threadId : SV_DispatchThreadID,
                                 uint threadIndex : SV_GroupIndex) {
@@ -107,15 +193,11 @@ void RadiaVisualizeSceneCompute(uint3 groupId : SV_GroupID, uint3 threadId : SV_
     const DistanceFieldViewBeam beam = MakeDistanceFieldViewBeam(
         float2(groupId.xy * RADIA_VISUALIZE_GROUP_SIDE), float(RADIA_VISUALIZE_GROUP_SIDE));
     // 객체마다의 거리장을 추적하지 않으면 고르지 않는다.
-    const uint objectCount = meshRange > 0.0 ? RadiaVisualizeSceneRoot.visualizeControl.z : 0u;
+    const uint objectCount =
+        meshRange > 0.0 ? RadiaVisualizeSceneRoot.visualizeControl.z + RadiaVisualizeSceneRoot.visualizeTerrain.x : 0u;
     [loop]
     for (uint candidate = threadIndex; candidate < objectCount; candidate += RADIA_VISUALIZE_GROUP_THREADS) {
-        const DistanceFieldObjectBounds bounds = LoadDistanceFieldObjectBounds(candidate);
-        precise const float3 center =
-            (bounds.centerHigh - cameraPositionHigh) + (bounds.centerLow - cameraPositionLow);
-        if ((bounds.flags & DistanceFieldObjectVisible) != 0u &&
-            length(center - beam.start) - bounds.radius < meshRange + beam.startRadius &&
-            DistanceFieldViewBeamTouches(beam, center, bounds.radius)) {
+        if (RadiaVisualizeTouches(beam, candidate, meshRange)) {
             uint slot = 0u;
             InterlockedAdd(groupObjectCount, 1u, slot);
             if (slot < RADIA_VISUALIZE_OBJECTS) {
@@ -128,24 +210,13 @@ void RadiaVisualizeSceneCompute(uint3 groupId : SV_GroupID, uint3 threadId : SV_
 
     if (all(threadId.xy < RadiaVisualizeSceneRoot.visualizeControl.xy)) {
         const DistanceFieldViewRay view = MakeDistanceFieldViewRay(float2(threadId.xy) + 0.5);
-        const uint count = min(groupObjectCount, RADIA_VISUALIZE_OBJECTS);
-        float nearest = meshRange;
-        uint nearestObject = 0u;
-        bool found = false;
-        [loop]
-        for (uint index = 0u; index < count; ++index) {
-            const uint number = groupObjects[index];
-            const DistanceFieldObject object = LoadDistanceFieldObject(number);
-            const float3 start =
-                DistanceFieldRelativePosition(object, cameraPositionHigh, cameraPositionLow + view.start);
-            const DistanceFieldObjectHit hit = TraceDistanceFieldObject(object, start, view.direction, nearest);
-            if (hit.found && hit.distanceAlong < nearest) {
-                nearest = hit.distanceAlong;
-                nearestObject = number;
-                found = true;
-            }
-        }
-
+        RadiaHeightfieldTracing tracing;
+        tracing.atlasSize = RadiaVisualizeSceneRoot.visualizeTrace.z;
+        tracing.steps = RadiaVisualizeSceneRoot.visualizeTerrain.y;
+        tracing.bias = asfloat(RadiaVisualizeSceneRoot.visualizeTerrain.z);
+        const RadiaVisualizeNearHit mesh = FindRadiaVisualizeNearHit(view, meshRange, tracing);
+        float nearest = mesh.distanceAlong;
+        bool found = mesh.found;
         const uint mode = RadiaVisualizeSceneRoot.visualizeControl.w;
         RadiaSurfaceSampling sampling;
         sampling.bias = RadiaMeshHitBias;
@@ -155,8 +226,20 @@ void RadiaVisualizeSceneCompute(uint3 groupId : SV_GroupID, uint3 threadId : SV_
         uint4 objects = GlobalDistanceFieldNoObject.xxxx;
         float3 normal = float3(0.0, 0.0, 1.0);
         float fade = 1.0;
-        if (found) {
-            const DistanceFieldObject object = LoadDistanceFieldObject(nearestObject);
+        const uint fieldObjects = RadiaVisualizeSceneRoot.visualizeControl.z;
+        [branch]
+        if (found && mesh.number >= fieldObjects) {
+            const uint heightfield = mesh.number - fieldObjects;
+            normal = RadiaHeightfieldNormal(LoadRadiaCard(RadiaVisualizeHeightfieldCard(heightfield)),
+                                            cameraPositionHigh, cameraPositionLow,
+                                            view.start + view.direction * nearest, tracing.atlasSize);
+            // 지형을 아래에서 맞히면 읽을 표면이 없다.
+            if (mesh.frontFace) {
+                objects = RadiaMeshHitObjects(
+                    int(radiaHeightfields.Load(heightfield * RadiaHeightfieldUints + RadiaHeightfieldRow)));
+            }
+        } else if (found) {
+            const DistanceFieldObject object = LoadDistanceFieldObject(mesh.number);
             const float3 start =
                 DistanceFieldRelativePosition(object, cameraPositionHigh, cameraPositionLow + view.start);
             normal = DistanceFieldObjectHitNormal(object, start + view.direction * nearest);

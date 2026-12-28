@@ -196,6 +196,7 @@ Result<SharedPtr<ui::Element>> PanelRegistry::Build(Entry& entry, Allocator& all
                                .mainFrameCommands = services_.mainFrameCommands,
                                .tryout = services_.tryout,
                                .lighting = services_.lighting,
+                               .lightingViews = services_.lightingViews,
                                .notifications = services_.notifications,
                                .assetBrowsing = services_.assetBrowsing,
                                .saving = services_.saving,

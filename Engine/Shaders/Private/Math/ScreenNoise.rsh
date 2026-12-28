@@ -27,6 +27,16 @@ float InterleavedGradientNoise(float2 pixel, uint frame) {
     return InterleavedGradientNoise(pixel + offset);
 }
 
+// 정수 자리에서 128 픽셀마다 되풀이하는 백색 잡음 [0, 1)이다(UE Random.ush PseudoRandom). 양자화 전에 더할 dither에 쓴다.
+static const float PseudoRandomPixelPeriod = 128.0;
+static const float2 PseudoRandomPixelOffset = float2(-64.340622, -72.465622);
+static const float3 PseudoRandomPixelWeights = float3(20.390625, 60.703125, 2.4281209);
+
+float PseudoRandomPixel(float2 pixel) {
+    const float2 position = frac(pixel / PseudoRandomPixelPeriod) * PseudoRandomPixelPeriod + PseudoRandomPixelOffset;
+    return frac(dot(position.xyx * position.xyy, PseudoRandomPixelWeights));
+}
+
 // 한 변이 2^log2Size인 타일 파란 잡음 텍스처에서 이 픽셀·프레임이 읽을 texel이다. 프레임마다 R2
 // 오프셋(LowDiscrepancy R2 증분)으로 타일을 옮겨 같은 잡음이 화면에 고정되지 않게 한다. log2Size는
 // 1–16이다.

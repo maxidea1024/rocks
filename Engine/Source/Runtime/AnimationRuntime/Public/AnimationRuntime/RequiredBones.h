@@ -15,7 +15,7 @@ class RequiredBones;
 //
 // 차례: 평가 목록 = LOD 필요 본 ∪ 가상 본과 그 원본·대상 ∪ extraBones → excludedBones를 뺀다 → 늘
 // 애니메이션하는 소켓 본과 extraAfterExclusion을 더한다 → 부모를 채운다. component 목록 = 평가 목록
-// ∪ 나머지 소켓 본 → 부모를 채운다.
+// ∪ 나머지 소켓 본 ∪ componentBones → 부모를 채운다.
 //
 // 사용 예:
 //   RequiredBonesInput input;
@@ -76,7 +76,7 @@ public:
         return evaluate_.View();
     }
 
-    // component 변환을 채울 본이다(Evaluate ∪ 나머지 소켓 본 + 부모).
+    // component 변환을 채울 본이다(Evaluate ∪ 나머지 소켓 본 ∪ componentBones + 부모).
     Span<const uint16> Component() const noexcept {
         return component_.View();
     }

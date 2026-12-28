@@ -20,8 +20,8 @@ struct LightValues;
 // 함수를 부른다. 0은 "굽기 대상이 아님"이고 계산한 지문은 0이 아니다.
 
 // 항목 지문의 정의 버전이다(LevelLightingData::fingerprintVersion). 아래 두 지문이나 메시 모양 키에
-// 드는 값을 바꾸면 올린다.
-inline constexpr uint32 BakeFingerprintVersion = 1;
+// 드는 값을 바꾸거나, 굽기가 자료에 새로 넣는 것이 생기면 올린다. 2: 볼륨 라이트맵.
+inline constexpr uint32 BakeFingerprintVersion = 2;
 
 // 인스턴스 LOD 하나의 지문 재료다.
 struct InstanceFingerprintInput {
@@ -35,7 +35,7 @@ struct InstanceFingerprintInput {
     ContentHash shapeKey{};
 };
 
-Result<uint64> InstanceFingerprint(const InstanceFingerprintInput& input) noexcept;
+ROCKS_IGNIS_API Result<uint64> InstanceFingerprint(const InstanceFingerprintInput& input) noexcept;
 
 // 컴포넌트가 굽는 모양의 키다: 메시 모양 키와 곡선 값(InstanceValues::bend)을 섞는다. bend가 0이면
 // shapeKey 그대로다. 추출과 편집기 판정이 함께 쓴다. 오류: 기록기 오류.
@@ -43,7 +43,7 @@ Result<ContentHash> BentMeshShapeKey(const ContentHash& shapeKey, const ContentH
 
 // 광원 지문이다. UE가 라이트맵을 떼는 값만 본다: Stationary의 세기·색과 광원 크기는 빼고,
 // Directional은 위치를 뺀다. 굽기 대상이 아니면(Movable, World에 닿지 않음, 세기 0인 Static) 0이다.
-Result<uint64> LightFingerprint(const LightValues& values) noexcept;
+ROCKS_IGNIS_API Result<uint64> LightFingerprint(const LightValues& values) noexcept;
 
 // 지문 종류다(값은 저장된 지문에 든다 — 바꾸지 않는다).
 enum class FingerprintKind : uint32 {

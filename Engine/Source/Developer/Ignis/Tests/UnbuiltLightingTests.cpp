@@ -3,9 +3,11 @@
 #include "../../../Runtime/StaticLightingWorld/Tests/LevelLightingRegistryFixture.h"
 #include "IgnisExtractFixture.h"
 
+#include <Ignis/FindBakedObjectTexelMark.h>
 #include <Ignis/IgnisValidityProvider.h>
 #include <Ignis/UnbuiltLighting.h>
 #include <Ignis/UnbuiltLightingCounter.h>
+#include <Ignis/UnbuiltLightmapResolution.h>
 #include <StaticLightingWorld/LightingValidityProvider.h>
 #include <WorldIntegration/Components/SplineMeshComponent.generated.h>
 #include <WorldIntegration/Components/SplineMeshComponent.h>
@@ -162,6 +164,99 @@ TEST(UnbuiltLighting_CountsNeverBakedLevel) {
     CHECK(scene.HasCount(0, 0) && counter.IsCounting());
     scene.Frame();
     CHECK(scene.HasCount(PartCount, 1));
+}
+
+// 밀도 보기의 해상도다(14.19.3절): 여백을 뺀 값이고, 굽지 않는 물체와 설정은 0이다. 메시를 읽기
+// 전에는 0으로 답하고 읽을 일로 적는다.
+TEST(UnbuiltLighting_FindsTheLightmapResolution) {
+    UnbuiltScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle floor = scene.lit.FindComponent(scene.floorKey);
+    const auto resolution = [&]() noexcept {
+        return FindUnbuiltLightmapResolution(scene.GetWorld(), scene.provider, floor);
+    };
+    const auto overrideWith = [&](int32 value) noexcept {
+        bool changed = false;
+        CHECK(scene.EditPart(CornellPart::Floor, [&](StaticMeshComponent& component) noexcept {
+            component.SetOverrideLightMapRes(true);
+            changed = component.SetOverriddenLightMapRes(value).IsOk();
+        }));
+        return changed;
+    };
+    CHECK(resolution() == 0u);
+    CHECK(scene.provider.PendingCount() > 0u);
+    REQUIRE(scene.Count());
+    CHECK(resolution() > 0u);
+    REQUIRE(overrideWith(64));
+    CHECK(resolution() == 62u);
+    REQUIRE(overrideWith(4));
+    CHECK(resolution() == 2u);
+
+    // 구운 결과가 있어도 같은 답이다(누가 묻는지는 런타임이 가린다).
+    REQUIRE(scene.LoadLighting(LitAId));
+    CHECK(resolution() == 2u);
+
+    REQUIRE(scene.EditSettings(
+        [](WorldSettings& settings) noexcept { settings.forceVolumeLightmapsOnly = true; }));
+    CHECK(resolution() == 0u);
+    REQUIRE(scene.EditSettings([](WorldSettings& settings) noexcept {
+        settings.forceVolumeLightmapsOnly = false;
+        settings.forceNoPrecomputedLighting = true;
+    }));
+    CHECK(resolution() == 0u);
+    REQUIRE(scene.EditSettings(
+        [](WorldSettings& settings) noexcept { settings.forceNoPrecomputedLighting = false; }));
+    CHECK(resolution() == 2u);
+
+    // Movable은 받지 않지만, 표면 라이트맵을 강제하면 굽기처럼 받는다.
+    REQUIRE(scene.EditPart(CornellPart::Floor, [](StaticMeshComponent& component) noexcept {
+        component.SetMobility(ComponentMobility::Movable);
+    }));
+    CHECK(resolution() == 0u);
+    REQUIRE(scene.EditPart(CornellPart::Floor, [](StaticMeshComponent& component) noexcept {
+        component.SetLightmapType(LightmapType::ForceSurface);
+    }));
+    CHECK(resolution() == 2u);
+
+    // 광원과 없는 컴포넌트는 받지 않는다.
+    CHECK(FindUnbuiltLightmapResolution(scene.GetWorld(), scene.provider, ObjectHandle{}) == 0u);
+}
+
+// texel 상태 보기에서 물체 전체를 칠할 상태다(14.19.6절). 목록에 있는 가장 앞 LOD의 것이고,
+// 목록에 없는 물체는 상태가 없다.
+TEST(UnbuiltLighting_FindsTheObjectTexelMark) {
+    UnbuiltScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const ObjectHandle floor = scene.lit.FindComponent(scene.floorKey);
+    ignis::LightmapTexelMarkSet marks(scene.fixture.env.allocator);
+    CHECK(FindBakedObjectTexelMark(world, marks, floor) == ignis::LightmapTexelMark::Outside);
+
+    // 앞뒤에 다른 물체를 두어 찾기를 확인한다.
+    LightBakeKey last = scene.floorKey;
+    last.high = NumericLimits<uint64>::Max();
+    LightBakeKey first;
+    ignis::LightmapTexelMarkObject lod0;
+    lod0.key = scene.floorKey;
+    lod0.invalidTexels = 4;
+    ignis::LightmapTexelMarkObject lod1 = lod0;
+    lod1.lod = 1;
+    lod1.validTexels = 9;
+    ignis::LightmapTexelMarkObject before = lod1;
+    before.key = first;
+    ignis::LightmapTexelMarkObject after = lod1;
+    after.key = last;
+    const ignis::LightmapTexelMarkObject objects[] = {before, lod0, lod1, after};
+    for (const ignis::LightmapTexelMarkObject& object : objects) {
+        REQUIRE(marks.objects.TryPushBack(object));
+    }
+
+    REQUIRE((LightBakeKeyLess(first, scene.floorKey) && LightBakeKeyLess(scene.floorKey, last)));
+    CHECK(FindBakedObjectTexelMark(world, marks, floor) == ignis::LightmapTexelMark::Invalid);
+    const ObjectHandle ceiling =
+        scene.lit.FindComponent(scene.fixture.PartKey(CornellPart::Ceiling));
+    CHECK(FindBakedObjectTexelMark(world, marks, ceiling) == ignis::LightmapTexelMark::Outside);
+    CHECK(FindBakedObjectTexelMark(world, marks, {}) == ignis::LightmapTexelMark::Outside);
 }
 
 // 올린 자료에 있는 바닥과 광원은 빠진다. 자료를 기다리는 동안에는 앞선 수가 그대로다. 자료를

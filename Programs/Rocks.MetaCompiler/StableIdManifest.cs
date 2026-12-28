@@ -369,7 +369,7 @@ internal sealed class StableIdManifest
         entry with { Name = name, Aliases = entry.Aliases.Append(entry.Name).ToArray() };
 
     // 저장 형식 byte다. Sparks 도구(`sparks ids`)가 같은 정규형을 쓰므로 시험이 두 쪽 출력을 같은 golden과 비교한다
-    // (Docs/Design/SparksTools.ko.md 7.2절).
+    // (Docs/Design/SparksTools/03-CheckBuildIds.ko.md 7.2절).
     internal byte[] Serialize()
     {
         var document = new

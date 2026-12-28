@@ -1,0 +1,32 @@
+// 마스크나 WPO 머티리얼의 편집 보기 모드 Lightmap Density pass다(머티리얼 셰이더 타입 LightmapDensityMaterialVertex·
+// LightmapDensityMaterialPixel — Docs/Design/Ignis 14.19.3절). UE도 이런 머티리얼은 원래 머티리얼로 그린다
+// (LightMapDensityRendering.cpp:266–290). 경로를 가리지 않는 pass라 렌더 경로 조건은 둘 다 거짓이다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+#define VERTEX_INPUT_LIGHTMAP_TEXEL 1
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/BasePass/LightmapDensityColor.rsh"
+
+VertexInputVaryings LightmapDensityMaterialVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    return MeshPassMaterialVertex(input, instanceId);
+}
+
+float4 LightmapDensityMaterialPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+    // 입자 정점 입력의 varyings에는 GPU Scene 행 번호가 없다. 정점 입력의 함수로 얻는다.
+    const uint instanceIndex = VertexInputGetInstanceIndex(varyings);
+#if VERTEX_INPUT_HAS_LIGHTMAP_TEXEL
+    const bool isMapped = LoadGpuSceneLightmapTexels(instanceIndex).present;
+    const float2 texel = VertexInputGetLightmapUv(varyings);
+#else
+    const bool isMapped = false;
+    const float2 texel = float2(0.0, 0.0);
+#endif
+    // 화면 미분은 화소를 버리기 전에 구한다.
+    const float3 color =
+        LightmapDensityColor(instanceIndex, isMapped, texel, varyings.translatedWorldPosition.xyz);
+#if MATERIAL_USES_OPACITY_MASK
+    MeshPassClipMask(MeshPassMaterialPixelInputs(varyings, isFrontFace));
+#endif
+    return float4(color, 1.0);
+}

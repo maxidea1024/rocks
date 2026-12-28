@@ -29,6 +29,8 @@ inline constexpr rocks::int32 TerrainSceneLastLod = 2;
 inline constexpr double TerrainSceneQuadSize = 50.0;
 // 산마루 heightmap(FillTerrainSceneRidgeHeightmap)의 가운데 높이(local 단위)다.
 inline constexpr double TerrainSceneRidgeHeight = 10.0;
+// 평평한 heightmap(FillTerrainSceneFlatHeightmap)의 높이(local 단위)다.
+inline constexpr double TerrainSceneFlatHeight = 2.0;
 // 지형 원점(격자 (0, 0) 꼭짓점의 높이 0)이다(카메라 앞 아래 — 화면 아래쪽).
 inline const rocks::Vec3d TerrainSceneOrigin(200.0, -700.0, -350.0);
 
@@ -49,12 +51,26 @@ bool FillTerrainSceneHeightmap(rocks::uint32 cx, rocks::uint32 cy,
 // 마루가 낮아지지 않는다. 실패: 할당 실패면 거짓이다.
 bool FillTerrainSceneRidgeHeightmap(rocks::Array<rocks::uint8>& out) noexcept;
 
+// 평평한 component heightmap의 mip 사슬이다(장면 GT·CD). 실패: 할당 실패면 거짓이다.
+bool FillTerrainSceneFlatHeightmap(rocks::Array<rocks::uint8>& out) noexcept;
+
 // component (cx, cy)의 렌더 값이다(component마다 제 heightmap). materials·lodToMaterial은 빌린다
 // (packet을 적용할 때까지 산다).
 rocks::render::TerrainRenderDesc
 TerrainSceneDesc(rocks::uint32 cx, rocks::uint32 cy, rocks::render::RenderHandle heightmap,
                  rocks::Span<const rocks::render::RenderMaterialId> materials,
                  rocks::Span<const rocks::uint8> lodToMaterial) noexcept;
+
+// 평평한 heightmap을 읽는 component 하나다. PlaceTerrainSceneFlat이나 PlaceTerrainSceneUpright로
+// 자리를 정한다.
+rocks::render::TerrainRenderDesc
+TerrainSceneFlatDesc(rocks::render::RenderHandle heightmap,
+                     rocks::Span<const rocks::render::RenderMaterialId> materials,
+                     rocks::Span<const rocks::uint8> lodToMaterial) noexcept;
+
+// desc의 component를 눕힌다. local 상자의 중심이 center이고 칸 하나와 높이 1 단위가 quad cm다.
+void PlaceTerrainSceneFlat(const rocks::Vec3d& center, double quad,
+                           rocks::render::TerrainRenderDesc& desc) noexcept;
 
 // desc의 component를 카메라(+X를 본다) 앞에 세운다: local X는 위(+Z), Y는 +Y, 높이는 카메라 쪽(−X)
 // 이다. 상자의 중심이 center이고 칸 하나와 높이 1 단위가 quad cm다. 변환과 world 경계만 바꾼다.

@@ -72,6 +72,16 @@ void WriteSplineElement(ByteWriter& writer, const BodyShapeElement& element) noe
     writer.WriteF64LE(element.halfHeight);
 }
 
+bool IsAscending(Span<const uint32> numbers) noexcept {
+    for (usize index = 1; index < numbers.Size(); ++index) {
+        if (numbers[index] <= numbers[index - 1]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 Result<void> WriteOptionalSplineShape(ByteWriter& writer,
                                       const SharedPtr<CookedShape>& shape) noexcept {
     writer.WriteU8(shape ? SplineCookedHasShape : SplineCookedNoShape);
@@ -149,7 +159,8 @@ ContentHash SplineMeshCookedCollision::KeyOf(const SplineMeshCurve& curve,
 }
 
 Result<void> SplineMeshCookedCollision::TryWrite(Array<uint8>& out) const noexcept {
-    if (elements.Size() > BodyGeometryMaxElements || (hasRefusedTriangles && triangles)) {
+    if (elements.Size() > BodyGeometryMaxElements || (hasRefusedTriangles && triangles) ||
+        (!mirroredTriangles.IsEmpty() && !triangles) || !IsAscending(mirroredTriangles.View())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -182,7 +193,16 @@ Result<void> SplineMeshCookedCollision::TryWrite(Array<uint8>& out) const noexce
         return writer.Status();
     }
 
-    return WriteOptionalSplineShape(writer, triangles);
+    if (auto written = WriteOptionalSplineShape(writer, triangles); !written || !triangles) {
+        return written;
+    }
+
+    writer.WriteU32LE(static_cast<uint32>(mirroredTriangles.Size()));
+    for (const uint32 triangle : mirroredTriangles) {
+        writer.WriteU32LE(triangle);
+    }
+
+    return writer.Status();
 }
 
 Result<SharedPtr<SplineMeshCookedCollision>>
@@ -229,6 +249,26 @@ SplineMeshCookedCollision::TryRead(Span<const uint8> bytes, Allocator& allocator
                                             &cooked.hasRefusedTriangles);
         !read) {
         return ReadResult::Failure(read.Error());
+    }
+
+    if (cooked.triangles) {
+        const uint32 mirrored = reader.ReadU32LE();
+        if (reader.Failed() || reader.Remaining() / sizeof(uint32) < mirrored) {
+            return ReadResult::Failure(ErrorCode::CorruptData);
+        }
+
+        if (auto reserved = cooked.mirroredTriangles.TryReserve(mirrored); !reserved) {
+            return ReadResult::Failure(reserved.Error());
+        }
+
+        for (uint32 index = 0; index < mirrored; ++index) {
+            // 용량을 앞에서 잡았으므로 실패하지 않는다.
+            (void)cooked.mirroredTriangles.TryPushBack(reader.ReadU32LE());
+        }
+
+        if (!IsAscending(cooked.mirroredTriangles.View())) {
+            return ReadResult::Failure(ErrorCode::CorruptData);
+        }
     }
 
     if (!reader.AtEnd()) {

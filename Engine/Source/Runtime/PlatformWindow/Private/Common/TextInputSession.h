@@ -39,7 +39,8 @@ public:
     // 활성 문맥을 client로 바꾼다. 앞 문맥은 끝내지 않는다(호출자가 Deactivate를 먼저 한다).
     void Activate(TextInputClient& client) noexcept;
     // client가 활성이면 남은 기록을 처리하고, 그래도 조합 중이면 미리보기를 그대로 확정한 뒤 끈다.
-    // 활성이었으면 true다.
+    // 껐으면 true다. 활성이 아니었거나, 확정의 처리기가 그사이 껐거나 다시 켰으면 false다(그때의
+    // 활성 문맥은 그대로 둔다).
     bool Deactivate(TextInputClient& client) noexcept;
     // client가 활성이면 남은 기록을 버리고 조합 추적을 끝낸다(문맥은 미리보기를 이미 버렸다).
     bool Cancel(TextInputClient& client) noexcept;
@@ -86,6 +87,8 @@ private:
     usize count_ = 0;
     usize textUsed_ = 0;
     uint32 nextSerial_ = 1;
+    // Activate를 부른 횟수다. 처리기 안에서 다시 켰는지 가린다.
+    uint32 activations_ = 0;
     bool composing_ = false;
     uint32 compositionBegin_ = 0;
     uint32 compositionLength_ = 0;

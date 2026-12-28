@@ -522,6 +522,10 @@ void Element::OnFocusWithinChanged(uint32, bool) noexcept {
 void Element::OnFocusHolderEnabledChanged(uint32, bool) noexcept {
 }
 
+bool Element::OnTextInputRecord(uint32, uint32) noexcept {
+    return false;
+}
+
 Result<void> Element::OnPaint(PaintList&, int32) const noexcept {
     return Result<void>::Success();
 }

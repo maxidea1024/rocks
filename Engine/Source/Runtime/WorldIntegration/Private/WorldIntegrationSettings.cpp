@@ -6,6 +6,7 @@
 #include "Physics/RagdollSettings.h"
 #include "RenderLodSettings.h"
 #include "Rendering/PostProcessDefaultSettings.h"
+#include "Rendering/ShadowSettings.h"
 #include "Rendering/SparseVolumeStreamingSettings.h"
 
 namespace rocks {
@@ -68,6 +69,16 @@ float SkeletalMeshRadiusScale() noexcept {
 }
 
 } // namespace render_lod_settings
+
+namespace shadow_settings {
+
+constinit CVar<bool> ForceSingleSampleStationaryVar =
+    cvar::Var("render.shadow.force_single_sample_stationary", DefaultForceSingleSampleStationary)
+        .Help("Objects without a lightmap read the baked shadow of the first stationary "
+              "directional light from one volume lightmap sample instead of a per-object shadow "
+              "map (UE r.Shadow.ForceSingleSampleShadowingFromStationary).");
+
+} // namespace shadow_settings
 
 namespace sparse_volume_streaming_settings {
 
@@ -271,6 +282,7 @@ Result<void> RegisterWorldIntegrationSettings(config::ConfigContext& context) no
         skinned_mesh_settings::LodBiasVar, skinned_mesh_settings::MorphTargetMaxBlendWeightVar,
         render_lod_settings::ForceLodVar, render_lod_settings::StaticMeshDistanceScaleVar,
         render_lod_settings::SkeletalMeshRadiusScaleVar,
+        shadow_settings::ForceSingleSampleStationaryVar,
         sparse_volume_streaming_settings::RequestMipBiasVar, ragdoll_settings::RagdollEnabledVar,
         skeletal_mesh_cloth_settings::ClothEnabledVar,
         skeletal_mesh_cloth_settings::LodThresholdVar,

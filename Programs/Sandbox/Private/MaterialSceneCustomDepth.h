@@ -9,9 +9,9 @@
 #include <RenderData/ViewDesc.h>
 
 // 장면 CD(custom depth·stencil — Docs/Design/Renderer 51.9.5절 PP6b)다. 원점 카메라가 +X를 본다.
-// custom depth를 켠 상자들은 화면을 다 덮는 불투명 벽 뒤에 있고, 벽 앞의 반투명 판이 머티리얼
-// SceneTexture CustomDepth·CustomStencil을 색으로 낸다. 그래서 읽은 장면 색이 곧 가려진 상자들의
-// 깊이와 스텐실 값이다.
+// custom depth를 켠 상자들과 지형은 화면을 다 덮는 불투명 벽 뒤에 있고, 벽 앞의 반투명 판이
+// 머티리얼 SceneTexture CustomDepth·CustomStencil을 색으로 낸다. 그래서 읽은 장면 색이 곧 가려진
+// 물체들의 깊이와 스텐실 값이다.
 namespace sandbox {
 
 inline constexpr rocks::IntVec2 CustomDepthSceneSize(192, 96);
@@ -59,6 +59,11 @@ struct CustomDepthSceneBox {
 };
 
 CustomDepthSceneBox CustomDepthSceneBoxOf(CustomDepthSceneObject object) noexcept;
+
+// 벽 뒤에 카메라를 보고 선 평평한 지형(37.5s절 6)의 가운데와 한 변(cm), stencil 값이다.
+inline const rocks::Vec3d CustomDepthSceneTerrainCenter(225.0, 75.0, 62.0);
+inline constexpr double CustomDepthSceneTerrainSize = 40.0;
+inline constexpr rocks::uint8 CustomDepthSceneTerrainStencil = 90;
 
 using CustomDepthSceneCheck = void (*)(bool, const char*) noexcept;
 

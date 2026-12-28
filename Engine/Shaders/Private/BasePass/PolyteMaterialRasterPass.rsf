@@ -31,13 +31,13 @@ PolyteMaterialRasterVaryings PolyteMaterialRasterVertex(uint vertexId : SV_Verte
 #if POLYTE_RASTER_PIXEL_READS_MATERIAL
     varyings.vertex.position = MeshPassPolyteNoPosition();
     if (corner.visible) {
-        varyings.vertex = MeshPassMaterialVertex(corner.input, corner.row);
+        varyings.vertex = MeshPassPolyteCornerVertex(corner);
         varyings.surface = corner.surface;
     }
 #else
     varyings.position = MeshPassPolyteNoPosition();
     if (corner.visible) {
-        varyings.position = MeshPassMaterialClipPosition(corner.input, corner.row);
+        varyings.position = MeshPassPolyteCornerClipPosition(corner);
         varyings.surface = corner.surface;
     }
 #endif

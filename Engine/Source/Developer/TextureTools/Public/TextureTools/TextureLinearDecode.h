@@ -43,6 +43,16 @@ ROCKS_TEXTURETOOLS_API Result<void> DecodeTextureSourceLinear(Allocator& allocat
                                                               Span<const uint8> bulk,
                                                               Array<LinearColor>& out) noexcept;
 
+// 원본 source의 mip 0(모든 slice)에서 첫 채널(G나 R)만 out에 쓴다(앞 내용은 지운다). 정수 형식은
+// 0–1로 나누고 감마는 풀지 않는다. 높이나 마스크처럼 값 하나만 읽을 때 쓴다: 네 채널을 float로 푸는
+// DecodeTextureSourceLinear보다 메모리를 훨씬 덜 쓴다. texel 순서와 bulk는 그 함수와 같다.
+//
+// 오류: 원본 형식 Invalid·크기 0·slice 0 InvalidArgument, bulk가 mip 0보다 짧음 CorruptData, 할당
+// 실패.
+ROCKS_TEXTURETOOLS_API Result<void> DecodeTextureSourceChannel(const TextureSource& source,
+                                                               Span<const uint8> bulk,
+                                                               Array<float>& out) noexcept;
+
 // 쿠킹 데이터 data의 mip 하나를 RGBA32F 선형으로 out에 쓴다(앞 내용은 지운다). bytes는 그 mip의
 // 모든 slice byte(TextureMipData::byteSize — 스트리밍 mip은 mip bulk, 상주 꼬리는 tailBulk의
 // tailOffset부터)다. texel 순서·수는 DecodeTextureSourceLinear와 같다(크기는 data.mips[mip],

@@ -59,6 +59,9 @@ namespace rocks {
 // 않음, 다듬기를 볼 때 key의 이미터 기록에 그 칸.
 // 25: 입자 스크립트(생성·갱신·이벤트 처리기)가 이벤트를 쓰는 이미터는 다듬지 않음(06.12.11절
 // 다듬기 5항 — 그동안 빠져 있던 규칙, UE TrimAttributes의 AdditionalDataSetWrites).
-inline constexpr uint32 PlumeCompilerVersion = 25;
+// 26: 태그 생성 포트 함수(09.19.3절 PU8g2 — 접두 → CompilerTagKey specifier, 입력마다 태그),
+// 계산 값 태그가 앞 태그를 지움(PUD338), 연결 없는 포트 입력의 타입 편집기 기본값(PUD340), 보간
+// 생성 link의 태그 합치기, 형식 판 10(CompileTags 구역), 메시지 code 하나 더함.
+inline constexpr uint32 PlumeCompilerVersion = 26;
 
 } // namespace rocks

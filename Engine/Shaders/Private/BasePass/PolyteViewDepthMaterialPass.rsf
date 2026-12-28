@@ -33,12 +33,12 @@ PolyteViewDepthMaterialVaryings PolyteViewDepthMaterialVertex(uint vertexId : SV
 #if POLYTE_VIEW_DEPTH_READS_MATERIAL
     varyings.vertex.position = MeshPassPolyteNoPosition();
     if (corner.visible) {
-        varyings.vertex = MeshPassMaterialVertex(corner.input, corner.row);
+        varyings.vertex = MeshPassPolyteCornerVertex(corner);
     }
 #else
     varyings.position = MeshPassPolyteNoPosition();
     if (corner.visible) {
-        varyings.position = MeshPassMaterialClipPosition(corner.input, corner.row);
+        varyings.position = MeshPassPolyteCornerClipPosition(corner);
     }
 #endif
     varyings.surface = uint4(corner.row, corner.surface.y, corner.section, corner.state);

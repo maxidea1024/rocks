@@ -128,8 +128,17 @@ public:
     // Application은 지금과 이후의 루트에 단다. 편집 요소가 찾아 Activate하고, 입력 adapter가 IME
     // 마커 이벤트에서 Process를 부른다. 빈 포인터면 뗀다(IME 문자는 Text 이벤트로만 온다).
     Result<void> SetTextInputService(SharedPtr<TextInputService> service) noexcept;
-    // IME 기록 마커(TextInputMethod)를 서비스에 넘긴다. 서비스가 없으면 false다.
+    // IME 기록 마커(TextInputMethod)를 서비스에 넘긴다. 초점 요소가 맡으면
+    // (Element::OnTextInputRecord) 서비스를 부르지 않는다. 서비스가 없으면 false다.
     bool ProcessTextInput(uint32 record) noexcept;
+    // 초점 요소를 모두 쥔 채 run을 바로 한 번 부른다. 입력 경로 밖에서 편집 칸의 조합을 확정시키는
+    // 호스트가 쓴다. 확정 알림(TextChanged)의 처리기가 편집 칸을 트리에서 떼고 마지막 참조를
+    // 놓아도, run이 끝난 뒤에 지워진다. 할당하지 않는다.
+    //
+    // 사용 예:
+    //   app.RunHoldingFocus(Delegate<void()>::CreateLambda(
+    //       [service, context]() noexcept { service->Deactivate(*context); }));
+    void RunHoldingFocus(const Delegate<void()>& run) noexcept;
 
     // 창의 커서 서비스다(Docs/Design/UiToolkit 23.5절). 잠근 capture(PointerReply::lockCursor)에
     // LockPointer, 풀릴 때 UnlockPointer를 부른다. 빈 포인터면 뗀다(잠금은 capture만 하고 delta는
@@ -704,11 +713,11 @@ private:
     // 테마 revision을 올리고 캐시와 호스트 서비스(보관 표면이 찾는 창 테마 — 45.7절 SH-F1)에
     // 넣는다.
     void ThemeChanged() noexcept;
-    // focus_의 index부터 끝까지 초점 요소를 쥔 채 IME 기록을 처리한다. 확정 알림(TextChanged)의
-    // 처리기가 편집 칸을 트리에서 떼고 마지막 참조를 놓아도, 실행 중인 알림이 끝난 뒤에 지워진다.
-    // 할당하지 않게 요소마다 한 단계씩 들어간다(깊이는 초점을 가진 사용자 수다).
-    void ProcessTextInputHoldingFocus(TextInputService& service, uint32 record,
-                                      usize index) noexcept;
+    // focus_의 index부터 끝까지 초점 요소를 쥔 채 run을 부른다. 할당하지 않게 요소마다 한 단계씩
+    // 들어간다(깊이는 초점을 가진 사용자 수다).
+    void RunHoldingFocusFrom(const Delegate<void()>& run, usize index) noexcept;
+    // 초점 요소에 먼저 묻고, 맡는 요소가 없으면 서비스에 기록을 준다.
+    void DispatchTextInput(TextInputService& service, uint32 record) noexcept;
 
     struct Focus {
         uint32 userId;

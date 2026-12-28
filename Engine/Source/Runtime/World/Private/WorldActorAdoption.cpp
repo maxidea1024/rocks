@@ -79,6 +79,10 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
                                                         : ErrorCode::ShuttingDown);
     }
 
+    if (auto allowed = CheckEditorButtonChange("Adding actors"); !allowed) {
+        return discardAll(allowed.Error());
+    }
+
     const ObjectHandle level = options.level.IsNull() ? persistentLevel_ : options.level;
     const LevelRecord* levelRecord = FindLevelRecord(level);
     if (levelRecord == nullptr) {

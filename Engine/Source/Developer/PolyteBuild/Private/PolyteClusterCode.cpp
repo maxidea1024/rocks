@@ -9,6 +9,7 @@
 #include <Shared/PolyteLayout.h>
 
 #include "PolyteBitWriter.h"
+#include "PolyteInfluenceCode.h"
 
 namespace rocks::polyte_build {
 
@@ -29,8 +30,7 @@ uint32 ColorByte(float value) noexcept {
     return static_cast<uint32>(clamped * 255.0f + 0.5f);
 }
 
-uint32 TangentAngle(const Vec3& tangent, const Vec3& normal, uint32 bits) noexcept {
-    const PolyteTangentFrame frame = PolyteTangentFrameOf(normal);
+uint32 TangentAngle(const Vec3& tangent, const PolyteTangentFrame& frame, uint32 bits) noexcept {
     const double x = Dot(tangent, frame.x);
     const double y = Dot(tangent, frame.y);
     if (!(x * x + y * y > 0.0)) {
@@ -65,6 +65,47 @@ uint32 ForSectionRanges(Span<const uint16> sections, const ClusterPiece& piece,
     return ranges;
 }
 
+// 조각의 정점이 쓰는 본과 영향의 모양을 잰다.
+void MeasureSkin(const PolyteClusterSet& set, const ClusterPiece& piece, uint32 weightBits,
+                 ClusterCode& out) noexcept {
+    const Span<const float> attributes = set.Attributes(set.clusters[piece.source]);
+    uint32 lastBone = 0;
+    for (uint32 index = 0; index < piece.vertexCount; ++index) {
+        const VertexInfluences influences = QuantizeInfluences(
+            attributes.Data() + static_cast<usize>(piece.vertices[index]) * set.format.Stride(),
+            set.format, weightBits);
+        out.influences = math::Max(out.influences, influences.count);
+        for (uint32 influence = 0; influence < influences.count; ++influence) {
+            const uint16 bone = influences.items[influence].bone;
+            lastBone = math::Max(lastBone, uint32{bone});
+            out.bones.Add(bone);
+        }
+    }
+
+    out.boneIndexBits = BitsForRange(lastBone);
+    out.boneWeightBits = out.influences > 1 ? weightBits : 0;
+    const uint32 vertexBits = out.influences * (out.boneIndexBits + out.boneWeightBits);
+    out.skinWords = BoneWords(out.bones) + WordsForBits(uint64{piece.vertexCount} * vertexBits);
+}
+
+void WriteSkin(const PolyteClusterSet& set, const ClusterPiece& piece, uint32 weightBits,
+               const ClusterCode& code, Span<uint32> words) noexcept {
+    WriteBones(code.bones, words);
+    const uint32 bones = BoneWords(code.bones);
+    const Span<const float> attributes = set.Attributes(set.clusters[piece.source]);
+    BitWriter bits(words.Slice(bones, words.Size() - bones));
+    for (uint32 index = 0; index < piece.vertexCount; ++index) {
+        const VertexInfluences influences = QuantizeInfluences(
+            attributes.Data() + static_cast<usize>(piece.vertices[index]) * set.format.Stride(),
+            set.format, weightBits);
+        for (uint32 influence = 0; influence < code.influences; ++influence) {
+            const InfluenceCode& item = influences.items[influence];
+            bits.Put(item.bone, code.boneIndexBits);
+            bits.Put(code.boneWeightBits != 0 ? item.weight : 0u, code.boneWeightBits);
+        }
+    }
+}
+
 float ExtentTo(double distance) noexcept {
     float extent = static_cast<float>(distance);
     if (static_cast<double>(extent) < distance) {
@@ -79,7 +120,19 @@ float ExtentTo(double distance) noexcept {
 } // namespace
 
 uint32 ClusterCode::Words() const noexcept {
-    return PolyteClusterWords + infoWords + triangleWords + positionWords + attributeWords;
+    return PolyteClusterWords + infoWords + triangleWords + positionWords + attributeWords +
+           skinWords;
+}
+
+uint32 BoneWords(const BoneSet& bones) noexcept {
+    return (bones.Count() + PolyteBonesPerWord - 1) / PolyteBonesPerWord;
+}
+
+void WriteBones(const BoneSet& bones, Span<uint32> words) noexcept {
+    for (uint32 index = 0; index < bones.Count(); ++index) {
+        words[index / PolyteBonesPerWord] |= uint32{bones[index]}
+                                             << (index % PolyteBonesPerWord * PolyteBoneListShift);
+    }
 }
 
 void MeasureCluster(const PolyteClusterSet& set, const ClusterPiece& piece,
@@ -91,7 +144,7 @@ void MeasureCluster(const PolyteClusterSet& set, const ClusterPiece& piece,
     const PolyteCluster& cluster = set.clusters[piece.source];
     const Span<const Vec3> positions = set.Positions(cluster);
     const Span<const float> attributes = set.Attributes(cluster);
-    const uint32 stride = set.format.AttributeCount();
+    const uint32 stride = set.format.Stride();
 
     GridCell last = format.grid.CellOf(positions[piece.vertices[0]]);
     out.positionMin = last;
@@ -172,6 +225,9 @@ void MeasureCluster(const PolyteClusterSet& set, const ClusterPiece& piece,
     out.triangleWords = WordsForBits(uint64{piece.triangleCount} * PolyteTriangleBits);
     out.positionWords = WordsForBits(uint64{piece.vertexCount} * positionStride);
     out.attributeWords = WordsForBits(uint64{piece.vertexCount} * out.attributeBits);
+    if (set.format.influences != 0) {
+        MeasureSkin(set, piece, format.boneWeightBits, out);
+    }
 }
 
 void WriteCluster(const PolyteClusterSet& set, const ClusterPiece& piece, const CodeFormat& format,
@@ -188,12 +244,20 @@ void WriteCluster(const PolyteClusterSet& set, const ClusterPiece& piece, const 
         (channels << PolyteUvChannelsShift) | (set.format.tangents ? PolyteHasTangents : 0u);
     header[PolyteClusterTriangleWord] =
         places.triangles | ((piece.triangleCount - 1) << PolyteTriangleCountShift) |
-        (math::Min(cluster.level, PolyteLevelMask) << PolyteLevelShift);
+        (math::Min(cluster.level, PolyteLevelMask) << PolyteLevelShift) |
+        (code.bones.Count() << PolyteBoneCountShift);
     header[PolyteClusterAttributeWord] =
         places.attributes | (code.attributeBits << PolyteAttributeBitsShift);
     header[PolyteClusterFlagsWord] =
         PolyteClusterStreamedLeaf |
         (cluster.generatingGroup == PolyteNoGroup ? PolyteClusterFinest : 0u);
+    if (code.influences != 0) {
+        header[PolyteClusterFlagsWord] |= places.skin << PolyteSkinPlaceShift |
+                                          code.influences << PolyteInfluenceCountShift |
+                                          code.boneIndexBits << PolyteBoneIndexBitsShift |
+                                          code.boneWeightBits << PolyteBoneWeightBitsShift;
+        WriteSkin(set, piece, format.boneWeightBits, code, page.Slice(places.skin, code.skinWords));
+    }
 
     uint32 precision =
         static_cast<uint32>(format.grid.Precision() + static_cast<int32>(PolytePrecisionBias))
@@ -289,8 +353,7 @@ void WriteCluster(const PolyteClusterSet& set, const ClusterPiece& piece, const 
                              code.positionBits[axis]);
         }
 
-        const float* values =
-            attributes.Data() + static_cast<usize>(vertex) * set.format.AttributeCount();
+        const float* values = attributes.Data() + static_cast<usize>(vertex) * set.format.Stride();
         const Vec3 normal(values[PolyteVertexFormat::NormalAt],
                           values[PolyteVertexFormat::NormalAt + 1],
                           values[PolyteVertexFormat::NormalAt + 2]);
@@ -299,7 +362,7 @@ void WriteCluster(const PolyteClusterSet& set, const ClusterPiece& piece, const 
         if (set.format.tangents) {
             const float* tangent = values + PolyteVertexFormat::TangentAt;
             attributeBits.Put(TangentAngle(Vec3(tangent[0], tangent[1], tangent[2]),
-                                           DecodePolyteNormal(normalCode, format.normalBits),
+                                           PolyteTangentFrameOf(normalCode, format.normalBits),
                                            format.tangentBits),
                               format.tangentBits);
             attributeBits.Put(tangent[3] < 0.0f ? 1u : 0u, 1);

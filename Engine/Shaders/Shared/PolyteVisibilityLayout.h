@@ -48,6 +48,11 @@ ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionPixelAnimation = 4u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionMaterialRaster = 8u;
 // 편집기의 선택 깊이가 뺀다(Docs/Design/Renderer 49.10절).
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionNotOutlined = 16u;
+// 머티리얼이 표면을 민다. PolyteSectionMaterialRaster도 함께 선다. cluster 목록 대신 작은 삼각형의 목록으로 그린다(9.4절).
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionDisplaced = 32u;
+// 섹션의 UV 밀도(cm ÷ UV 1, 채널 0–3의 half 넷)는 상태 앞에 word 둘씩 거꾸로 있다: 줄의 시작 − 1 − 2 × (섹션 + 1).
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionDensityWords = 2u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionDensityChannels = 4u;
 
 // ---- 내보내기 카메라(PolyteExportCamera): float4 행 ----
 // jitter를 포함한 현재, jitter 없는 현재와 이전의 카메라 상대 world → clip(네 행씩), 그리고 두 카메라 위치의

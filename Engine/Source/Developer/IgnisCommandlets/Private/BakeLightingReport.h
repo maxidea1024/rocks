@@ -20,8 +20,9 @@ namespace rocks::commandlet_host {
 //   bake-lighting: IGN013 warning: Wall (Mesh): 12 lightmap texels ...
 //   /Game/Maps/CornellBox: 8 objects, 1 atlases (largest 512x512, 83.1% used), 0 of 9216 texels
 //   invalid
+//   volume lightmap: 884 bricks, 120 samples invalid, 3 buried and 40 redundant bricks removed
 //   bake-lighting: succeeded in 12.3 s (scene 1.0 s, bake 10.2 s, save 1.1 s)
-struct BakeLightingReport {
+struct ROCKS_IGNISCOMMANDLETS_API BakeLightingReport {
     Allocator& allocator;
     CommandletOutput& output;
     CommandletStream results = CommandletStream::Output;
@@ -35,6 +36,8 @@ struct BakeLightingReport {
 private:
     Result<void> WriteDiagnostic(const BakeDiagnostic& diagnostic) noexcept;
     Result<void> WriteStatistics(const LightBakeLevelStatistics& level) noexcept;
+    // 볼륨 라이트맵이 없으면 쓰지 않는다.
+    Result<void> WriteVolume(const LightBakeVolumeStatistics& volume) noexcept;
     Result<void> WriteSummary(const LightBakeOutcome& outcome) noexcept;
     // 에셋의 논리 경로다. 색인에 없으면 id다.
     Result<void> AppendAsset(StringBuilderBase& line, AssetId asset) noexcept;

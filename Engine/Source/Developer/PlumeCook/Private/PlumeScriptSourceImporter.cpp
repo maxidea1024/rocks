@@ -464,22 +464,29 @@ Result<void> ScriptSourceTextFail(AssetImportContext& context, ErrorCode error,
 }
 
 // 의존 설명 키의 이름 조각을 쓴다. `\`·`#`·`]` 앞에 `\`를 붙여 이름에 든 `#n`·`]`가 다른 의존의
-// 키(같은 이름 n번째 `#n`)와 겹치지 않게 한다(UTF-8 다중 byte는 이 ASCII byte를 담지 않는다).
+// 키(같은 이름 n번째 `#n`)와 겹치지 않게 한다(UTF-8 다중 byte는 이 ASCII byte를 담지 않는다). 그
+// 사이의 구간은 통째로 붙인다(byte 하나씩 붙이면 여러 byte 글자가 잘못된 UTF-8로 거절된다).
 Result<void> ScriptSourceAppendDependencyId(StringBuilderBase& field, StringView id) noexcept {
+    usize start = 0;
     for (usize index = 0; index < id.ByteCount(); ++index) {
         const char symbol = id.Data()[index];
-        if (symbol == '\\' || symbol == '#' || symbol == ']') {
-            if (auto escaped = field.TryAppend(StringView("\\", 1)); !escaped) {
-                return escaped;
-            }
+        if (symbol != '\\' && symbol != '#' && symbol != ']') {
+            continue;
         }
 
-        if (auto appended = field.TryAppend(StringView(id.Data() + index, 1)); !appended) {
+        if (auto appended = field.TryAppend(id.SliceBytes(start, index - start)); !appended) {
             return appended;
         }
+
+        if (auto escaped = field.TryAppend("\\"); !escaped) {
+            return escaped;
+        }
+
+        // 이스케이프한 글자는 다음 구간의 첫 글자다.
+        start = index;
     }
 
-    return Result<void>::Success();
+    return field.TryAppend(id.SliceBytes(start, id.ByteCount() - start));
 }
 
 // 원본 Text 칸을 버전 값에 쓰고, 대입으로 Invariant가 된 안쪽

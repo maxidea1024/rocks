@@ -5,16 +5,16 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
-#include <Mesh/StaticMesh/StaticMeshPolyte.h>
+#include <Mesh/Common/MeshPolyte.h>
 #include <RenderData/RenderMeshPolyte.h>
 #include <WorldIntegration/Streaming/StreamedBulkRenderStreamSource.h>
 
 namespace rocks {
 
-// MakeMeshPolyteRenderDesc의 결과다. desc가 세 배열을 가리키므로 옮기거나 복사하지 않는다.
+// MakeMeshPolyteRenderDesc의 결과다. desc가 배열들을 가리키므로 옮기거나 복사하지 않는다.
 struct MeshPolyteRenderStorage {
     explicit MeshPolyteRenderStorage(Allocator& allocator) noexcept
-        : tables(allocator), pageBytes(allocator), rootPages(allocator) {
+        : tables(allocator), pageBytes(allocator), rootPages(allocator), uvDensities(allocator) {
     }
 
     MeshPolyteRenderStorage(const MeshPolyteRenderStorage&) = delete;
@@ -24,6 +24,8 @@ struct MeshPolyteRenderStorage {
     Array<uint8> tables;
     Array<uint32> pageBytes;
     Array<uint8> rootPages;
+    // 섹션마다의 UV 밀도다.
+    Array<float> uvDensities;
     render::RenderMeshPolyteDesc desc;
 };
 
@@ -40,7 +42,7 @@ struct MeshPolyteRenderStorage {
 //       mesh.desc.polyte = &storage.desc;
 //   }
 ROCKS_WORLDINTEGRATION_API Result<void>
-MakeMeshPolyteRenderDesc(const StaticMeshPolyte& polyte, Span<const uint8> tables,
+MakeMeshPolyteRenderDesc(const MeshPolyte& polyte, Span<const uint8> tables,
                          Span<const Span<const uint8>> rootPages, MeshPolyteRenderStorage& out,
                          Array<StreamedBulkRenderStreamSource::Part>& parts) noexcept;
 

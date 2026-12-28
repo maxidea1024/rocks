@@ -1,6 +1,3 @@
-#include "AnimationNodeLod.h"
-#include "AnimationNodeWeight.h"
-#include "AnimationPoseNodeTable.h"
 #include "BuiltInAnimationNodes.h"
 
 #include <AnimationGraph/AnimationEvaluateContext.h>
@@ -8,6 +5,9 @@
 #include <AnimationGraph/AnimationUpdateContext.h>
 #include <AnimationGraph/Nodes/AnimationApplyAdditiveProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationApplyAdditiveProperties.h>
+#include <AnimationGraph/Nodes/AnimationNodeLod.h>
+#include <AnimationGraph/Nodes/AnimationNodeWeight.h>
+#include <AnimationGraph/Nodes/AnimationPoseNodeTable.h>
 #include <AnimationRuntime/Blend/AnimationBlendWeight.h>
 #include <AnimationRuntime/CurveBlend.h>
 #include <AnimationRuntime/PoseAdditive.h>

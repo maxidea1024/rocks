@@ -11,9 +11,13 @@
 #include <Renderer/RenderView.h>
 #include <Renderer/RendererDistanceFields.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/TerrainFieldScene.h>
 #include <RendererShaders/DistanceFieldTraceShaderParameters.h>
 #include <RendererShaders/DistanceFieldTraceShaderParameters.shaderparams.h>
 #include <RendererShaders/DistanceFieldTraceShaderTypes.h>
+#include <RendererShaders/GlobalDistanceFieldTerrainShaderParameters.h>
+#include <RendererShaders/GlobalDistanceFieldTerrainShaderParameters.shaderparams.h>
+#include <RendererShaders/GlobalDistanceFieldTerrainShaderTypes.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -21,8 +25,10 @@
 
 #include "DistanceFieldBindings.h"
 #include "EngineComputeDispatch.h"
+#include "GlobalDistanceFieldTerrainPasses.h"
 #include "OwnedBuffer.h"
 #include "PostPassHelpers.h"
+#include "RendererMaterialDraw.h"
 
 // 전역 거리장의 GPU 기록이다(Docs/Design/Renderer 37.5c절 3.2–3.4, UE
 // UpdateGlobalDistanceFieldVolume).
@@ -87,6 +93,7 @@ graphics::PipelineBindingNames GlobalFieldPagesNames() noexcept {
     names.bufferViews[2] = DistanceFieldIndirectionName;
     names.bufferViews[3] = GlobalFieldPagesName;
     names.bufferViews[4] = GlobalFieldCellObjectsName;
+    names.bufferViews[5] = GlobalFieldTerrainPagesName;
     names.writableBuffers[0] = GlobalFieldPageTableOutputName;
     names.writableBuffers[1] = GlobalFieldFreePagesOutputName;
     names.writableBuffers[2] = GlobalFieldReturnedOutputName;
@@ -275,6 +282,13 @@ Vec3d GlobalFieldTexelScale(uint32 pageSize, const GlobalDistanceFieldLayout& la
 
 } // namespace
 
+struct GlobalDistanceFieldGpu::SceneInputs {
+    const DistanceFieldBinding& objects;
+    Span<const TerrainFieldEntry> terrains;
+    // 이 그래프에 둔 지형 텍스처다.
+    Array<ImportedTexture>& imported;
+};
+
 struct GlobalDistanceFieldGpu::LayerUpdate {
     const DistanceFieldBinding& scene;
     const GlobalDistanceFieldClipmap& placed;
@@ -283,6 +297,8 @@ struct GlobalDistanceFieldGpu::LayerUpdate {
     // GlobalDistanceFieldLayer* 셰이더 상수다.
     uint32 layer = GlobalDistanceFieldLayerAll;
     uint32 objectsPerCell = 1;
+    // 이 층에 드는 지형을 고른 것이다.
+    GlobalDistanceFieldTerrainPasses* terrains = nullptr;
 };
 
 Result<void> OpenGlobalDistanceFieldShaders(Allocator& allocator, ShaderSet& shaders,
@@ -331,6 +347,15 @@ Result<void> OpenGlobalDistanceFieldShaders(Allocator& allocator, ShaderSet& sha
     open(GlobalDistanceFieldPageObjectsComputeType,
          shader::ShaderParameterLayoutOf<GlobalDistanceFieldPageObjectsParameters>(),
          GlobalFieldPageObjectsNames(), opened.pageObjects);
+    open(GlobalDistanceFieldTerrainPagesComputeType,
+         shader::ShaderParameterLayoutOf<GlobalDistanceFieldTerrainPagesParameters>(),
+         GlobalFieldTerrainPagesNames(), opened.terrainPages);
+    open(GlobalDistanceFieldTerrainCompositeComputeType,
+         shader::ShaderParameterLayoutOf<GlobalDistanceFieldTerrainCompositeParameters>(),
+         GlobalFieldTerrainCompositeNames(), opened.terrainComposite);
+    open(GlobalDistanceFieldTerrainObjectsComputeType,
+         shader::ShaderParameterLayoutOf<GlobalDistanceFieldTerrainObjectsParameters>(),
+         GlobalFieldTerrainObjectsNames(), opened.terrainObjects);
     open(GlobalDistanceFieldMipComputeType,
          shader::ShaderParameterLayoutOf<GlobalDistanceFieldMipParameters>(), GlobalFieldMipNames(),
          opened.mip);
@@ -371,6 +396,13 @@ Result<void> GlobalDistanceFieldGpu::Prepare(const SceneGpuFrame& frame,
         }
     }
 
+    // 다음 갱신이 이번에 준비된 지형을 넣는다(37.5s절 3.1).
+    TerrainFieldScene* const terrains = fields.FindTerrains(scene);
+    if (terrains != nullptr) {
+        terrains->UpdateReadiness(frame.handles);
+    }
+
+    Array<ImportedTexture> imported(views_.GetAllocator());
     Result<void> result = Result<void>::Success();
     for (const UniquePtr<GlobalDistanceFieldViewState>& state : fields.GlobalViews()) {
         if (state->scene != scene) {
@@ -417,7 +449,10 @@ Result<void> GlobalDistanceFieldGpu::Prepare(const SceneGpuFrame& frame,
             entry = &views_.Last();
         }
 
-        if (auto prepared = PrepareView(frame, *state, fields.Settings().global, binding, *entry);
+        const SceneInputs inputs{
+            binding, terrains != nullptr ? terrains->Entries() : Span<const TerrainFieldEntry>(),
+            imported};
+        if (auto prepared = PrepareView(frame, *state, fields.Settings().global, inputs, *entry);
             !prepared) {
             // 일부만 만들었을 수 있다. 다음 갱신이 처음부터 만든다.
             state->clipmaps.Invalidate();
@@ -433,7 +468,7 @@ Result<void> GlobalDistanceFieldGpu::Prepare(const SceneGpuFrame& frame,
 Result<void> GlobalDistanceFieldGpu::PrepareView(const SceneGpuFrame& frame,
                                                  GlobalDistanceFieldViewState& state,
                                                  const GlobalDistanceFieldSettings& settings,
-                                                 const DistanceFieldBinding& objects,
+                                                 const SceneInputs& inputs,
                                                  ViewEntry& entry) noexcept {
     const GlobalDistanceFieldClipmaps& clipmaps = state.clipmaps;
     const GlobalDistanceFieldLayout& layout = clipmaps.Layout();
@@ -467,10 +502,23 @@ Result<void> GlobalDistanceFieldGpu::PrepareView(const SceneGpuFrame& frame,
     }
 
     for (uint32 clipmap = 0; clipmap < layout.clipmapCount; ++clipmap) {
-        LayerUpdate update{objects, clipmaps.Clipmap(clipmap), {}};
+        GlobalDistanceFieldTerrainPasses terrains(frame, shaders_, inputs.imported,
+                                                  views_.GetAllocator());
+        LayerUpdate update{inputs.objects, clipmaps.Clipmap(clipmap), {}};
         update.clipmap = clipmap;
         update.objectsPerCell =
             math::Clamp(settings.objectsPerCell, 1u, MaxGlobalFieldObjectsPerCell);
+        // 지형은 움직이지 않는 층에 든다. 층을 나누지 않으면 하나뿐인 층에 든다.
+        if (auto selected = terrains.Select(
+                inputs.terrains, update.placed, layout, clipmap,
+                clipmaps.Boxes(clipmap, layout.layers > 1 ? GlobalDistanceFieldLayer::Static
+                                                          : GlobalDistanceFieldLayer::Full),
+                settings.terrainThickness);
+            !selected) {
+            return selected;
+        }
+
+        update.terrains = &terrains;
         bool changed = false;
         if (layout.layers > 1) {
             update.layer = GlobalDistanceFieldLayerStatic;
@@ -485,6 +533,7 @@ Result<void> GlobalDistanceFieldGpu::PrepareView(const SceneGpuFrame& frame,
 
         update.layer =
             layout.layers > 1 ? GlobalDistanceFieldLayerMoving : GlobalDistanceFieldLayerAll;
+        update.terrains = layout.layers > 1 ? nullptr : &terrains;
         update.boxes = clipmaps.Boxes(clipmap, GlobalDistanceFieldLayer::Full);
         if (!update.boxes.IsEmpty()) {
             changed = true;
@@ -848,6 +897,22 @@ Result<void> GlobalDistanceFieldGpu::UpdateLayer(const SceneGpuFrame& frame,
         return added;
     }
 
+    // ---- 지형이 가까운 page ----
+    // 표시하지 않았으면 셰이더가 읽지 않으므로 page 목록을 대신 묶는다.
+    const bool hasTerrain = update.terrains != nullptr && !update.terrains->IsEmpty();
+    allocate->globalFieldTerrainPages.view = pageList.Value().read;
+    if (hasTerrain) {
+        auto marks = update.terrains->AddPageMarks(
+            constants, pageList.Value().read, pages,
+            {selectArguments.Value().buffer, GlobalDistanceFieldPageArguments});
+        if (!marks) {
+            return Result<void>::Failure(marks.Error());
+        }
+
+        allocate->globalFieldTerrainPages.view = marks.Value();
+        constants.terrains.z = 1u;
+    }
+
     // ---- page 잡기와 놓기 ----
     BindGlobalFieldScene(update.scene, *allocate);
     allocate->globalFieldPages.view = pageList.Value().read;
@@ -899,19 +964,39 @@ Result<void> GlobalDistanceFieldGpu::UpdateLayer(const SceneGpuFrame& frame,
             dispatch(shaders_.composite, GlobalFieldCompositeNames(), composite,
                      ComputeGroupCount{}, GlobalFieldCompositePassName,
                      {pageArguments.Value().buffer, GlobalDistanceFieldCompositeArguments});
-        !added || !layout.objectGrid) {
+        !added) {
         return added;
     }
 
-    // ---- 칸마다 가까운 객체 ----
     auto tableRead = GlobalFieldRawView(graph, entry.pageTable, graphics::ViewAccess::Read);
+    if (!tableRead) {
+        return Result<void>::Failure(tableRead.Error());
+    }
+
+    GlobalDistanceFieldTerrainPasses::Targets terrainTargets;
+    terrainTargets.compositePages = compositeList.Value().read;
+    terrainTargets.pageTable = tableRead.Value();
+    terrainTargets.pageAtlas = atlasWrite.Value();
+    terrainTargets.coverageAtlas = coverageWrite.Value();
+    if (hasTerrain) {
+        if (auto added = update.terrains->AddComposite(
+                constants, terrainTargets,
+                {pageArguments.Value().buffer, GlobalDistanceFieldCompositeArguments});
+            !added) {
+            return added;
+        }
+    }
+
+    if (!layout.objectGrid) {
+        return Result<void>::Success();
+    }
+
+    // ---- 칸마다 가까운 객체 ----
     auto objectsWrite =
         GlobalFieldRawView(graph, entry.pageObjects, graphics::ViewAccess::ReadWrite);
     auto* pageObjects = graph.AllocateParameters<GlobalDistanceFieldPageObjectsParameters>();
-    if (!tableRead || !objectsWrite || pageObjects == nullptr) {
-        return Result<void>::Failure(!tableRead      ? tableRead.Error()
-                                     : !objectsWrite ? objectsWrite.Error()
-                                                     : ErrorCode::OutOfMemory);
+    if (!objectsWrite || pageObjects == nullptr) {
+        return Result<void>::Failure(!objectsWrite ? objectsWrite.Error() : ErrorCode::OutOfMemory);
     }
 
     BindGlobalFieldScene(update.scene, *pageObjects);
@@ -919,9 +1004,18 @@ Result<void> GlobalDistanceFieldGpu::UpdateLayer(const SceneGpuFrame& frame,
     pageObjects->globalFieldCellObjects.view = cellObjectList.Value().read;
     pageObjects->globalDistanceFieldPageTable.view = tableRead.Value();
     pageObjects->globalFieldPageObjectsOutput.view = objectsWrite.Value();
-    return dispatch(shaders_.pageObjects, GlobalFieldPageObjectsNames(), pageObjects,
-                    ComputeGroupCount{}, GlobalFieldPageObjectsPassName,
-                    {pageArguments.Value().buffer, GlobalDistanceFieldPageObjectArguments});
+    if (auto added =
+            dispatch(shaders_.pageObjects, GlobalFieldPageObjectsNames(), pageObjects,
+                     ComputeGroupCount{}, GlobalFieldPageObjectsPassName,
+                     {pageArguments.Value().buffer, GlobalDistanceFieldPageObjectArguments});
+        !added || !hasTerrain) {
+        return added;
+    }
+
+    terrainTargets.pageObjects = objectsWrite.Value();
+    return update.terrains->AddObjects(
+        constants, terrainTargets,
+        {pageArguments.Value().buffer, GlobalDistanceFieldPageObjectArguments});
 }
 
 Result<void> GlobalDistanceFieldGpu::UpdateMip(const SceneGpuFrame& frame, uint32 clipmap,
@@ -1029,24 +1123,8 @@ Result<void> GlobalDistanceFieldGpu::BuildBinding(const SceneGpuFrame& frame,
             static_cast<float>(placed.scroll[2]), static_cast<float>(layout.VoxelSize(clipmap))};
     }
 
-    graphics::BufferDesc desc;
-    desc.size = sizeof(values);
-    desc.usage = graphics::BufferUsage::ShaderRead;
-    auto buffer = frame.graph.CreateBuffer(desc, "GlobalDistanceFieldClipmaps");
-    if (!buffer) {
-        return Result<void>::Failure(buffer.Error());
-    }
-
-    if (auto uploaded = frame.graph.UploadBuffer(
-            buffer.Value(),
-            Span<const uint8>(reinterpret_cast<const uint8*>(values), sizeof(values)));
-        !uploaded) {
-        return uploaded;
-    }
-
-    graphics::BufferViewDesc read;
-    read.format = graphics::PixelFormat::RGBA32Float;
-    auto clipmapView = frame.graph.CreateBufferView(buffer.Value(), read);
+    auto clipmapView =
+        engine_compute::UploadFloat4Table(frame.graph, values, "GlobalDistanceFieldClipmaps");
     auto table = GlobalFieldRawView(frame.graph, entry.pageTable, graphics::ViewAccess::Read);
     if (!clipmapView || !table) {
         return Result<void>::Failure(!clipmapView ? clipmapView.Error() : table.Error());

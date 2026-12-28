@@ -17,9 +17,9 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-// 언어 서버 시험의 공용 준비다(Docs/Design/SparksTools.ko.md 10.8절 — LC8e): 각본 입력을 주는
-// 채널, 메시지 각본, 출력 본문·발행 진단·의미 강조 요약, file URI·경로 비교 모양, 사용자 임시
-// 폴더 아래 공백·한글이 든 절대 경로의 시험 폴더.
+// 언어 서버 시험의 공용 준비다(Docs/Design/SparksTools/06-LanguageServer.ko.md 10.8절 — LC8e): 각본
+// 입력을 주는 채널, 메시지 각본, 출력 본문·발행 진단·의미 강조 요약, file URI·경로 비교 모양,
+// 사용자 임시 폴더 아래 공백·한글이 든 절대 경로의 시험 폴더.
 namespace rocks::test::sparks_lsp {
 
 using namespace rocks::sparks::tools;
@@ -311,10 +311,11 @@ struct LspRun {
 };
 
 inline LspRun LspRunScript(Allocator& allocator, Span<const StringView> arguments,
-                           StringView script, usize chunk = LspTestWholeChunk) noexcept {
+                           StringView script, usize chunk = LspTestWholeChunk,
+                           platform::FileSystem& files = platform::PhysicalFileSystem()) noexcept {
     LspScriptChannel channel(allocator, script, chunk);
     LspRun run(allocator);
-    run.code = RunLanguageServer(allocator, platform::PhysicalFileSystem(), arguments, channel);
+    run.code = RunLanguageServer(allocator, files, arguments, channel);
     CHECK(run.output.TryAssign(channel.output.View()));
     CHECK(run.log.TryAssign(channel.log.View()));
     return run;

@@ -39,8 +39,10 @@ struct ContactShadowLight {
     float castingIntensity = 1.0f;
     float nonCastingIntensity = 0.0f;
     bool eligible = false;
-    // 동적 그림자 광원인가(칸 5 z bit 0 — UE ShadowedBits > 1)다.
+    // 구운 그림자까지 포함해 그림자가 있는 광원인가(칸 5 z bit 0 — UE ShadowedBits != 0)다.
     bool castsShadows = false;
+    // 동적 그림자가 있는 광원인가(ForwardLightFlagMaskOnly가 없다 — UE ShadowedBits > 1)다.
+    bool castsDynamicShadows = false;
     // directional이면 direction(광원 쪽 단위 벡터), 아니면 position(translated world)으로 L을
     // 만든다.
     bool directional = true;

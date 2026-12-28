@@ -1,5 +1,5 @@
-// 거리장 객체가 걸치는 타일 묶음을 적는다(엔진 셰이더 타입 RadiaShadowObjectsCompute — Docs/Design/Renderer 37.5i절
-// 4, UE CullDistanceFieldObjectsForLightCS). 객체와 격자의 짝마다 thread 하나다.
+// 거리장 객체와 지형이 걸치는 타일 묶음을 적는다(엔진 셰이더 타입 RadiaShadowObjectsCompute — Docs/Design/Renderer 37.5i절
+// 4·37.5s절 5, UE CullDistanceFieldObjectsForLightCS). 객체와 격자의 짝마다 thread 하나다. 지형은 객체 뒤의 번호를 쓴다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Generated/RendererShaders/RadiaShadowGridParameters.rsh"
@@ -19,15 +19,32 @@ bool RadiaShadowCasts(uint object) {
            distanceSquared <= range.y;
 }
 
+// 순서가 index인 것의 목록 번호다. 그림자를 드리우지 않으면 거짓이다.
+bool FindRadiaShadowCaster(uint index, out uint caster) {
+    const uint objects = RadiaShadowRoot.shadowControl.x;
+    bool casts = false;
+    caster = index;
+    [branch]
+    if (index < objects) {
+        casts = RadiaShadowCasts(index);
+    } else if (index - objects < RadiaShadowRoot.shadowLimits.w) {
+        const uint card = radiaHeightfields.Load((index - objects) * RadiaHeightfieldUints + RadiaHeightfieldCard);
+        casts = (card & RadiaHeightfieldCastShadow) != 0u;
+        caster = card & (RadiaHeightfieldEntry | RadiaHeightfieldCardMask);
+    }
+
+    return casts;
+}
+
 [numthreads(64, 1, 1)]
 void RadiaShadowObjectsCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
     const uint4 control = RadiaShadowRoot.shadowControl;
     const uint pair = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
-    const uint object = pair / control.y;
     const uint gridIndex = pair % control.y;
-    if (object < control.x && RadiaShadowCasts(object)) {
+    uint caster = 0u;
+    if (FindRadiaShadowCaster(pair / control.y, caster)) {
         const RadiaShadowGrid grid = LoadRadiaShadowGrid(control.z, gridIndex);
-        const RadiaShadowBox box = LoadRadiaShadowBox(grid, object);
+        const RadiaShadowBox box = LoadRadiaShadowCasterBox(grid, caster);
         const float reach = grid.radius * (1.0 + RadiaShadowSlack);
         // 가장 낮은 표면보다 아래에 있는 객체는 아무것도 가리지 않는다. 광원 쪽으로는 끝이 없다.
         if (all(abs(box.center.xy) - box.halfSize.xy <= reach) && box.center.z + box.halfSize.z >= -reach) {
@@ -49,7 +66,7 @@ void RadiaShadowObjectsCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_
                     if (slot < control.w) {
                         const uint place =
                             (gridIndex << RadiaShadowBlockGridShift) | (block.y << RadiaShadowBlockYShift) | block.x;
-                        radiaShadowBlocks.Store2(slot * RadiaShadowBlockUints * 4u, uint2(object, place));
+                        radiaShadowBlocks.Store2(slot * RadiaShadowBlockUints * 4u, uint2(caster, place));
                     }
                 }
             }

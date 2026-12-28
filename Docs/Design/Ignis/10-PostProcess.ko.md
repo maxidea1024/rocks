@@ -62,4 +62,5 @@
 
 - 무효 표본점(벽 안)은 9.5.1절대로 이웃 유효 값으로 채운다. 벽돌 테두리(패딩 1)는 이웃 벽돌의 값으로 채운다(UE `CopyPaddingFromUniqueData`와 같은 뜻).
 - 인코딩은 9.5절 층 형식 그대로다. 압축·mip은 없다(UE와 같다).
-- `volumeLightmapMaximumBrickMemoryMiB`(4.2절, 기본 30)를 넘으면 가장 고운 단계 벽돌을 기하에서 먼 것부터(벽돌 표본점과 가장 가까운 기하 사이 평균 거리가 큰 것부터) 거둔다(UE `TrimBricksForMemoryLimit` — `ED/Lightmass/ImportVolumetricLightmap.cpp:899` `AverageClosestGeometryDistance`). 거둔 수는 IGN024(Warning)로 남긴다.
+- `volumeLightmapMaximumBrickMemoryMiB`(4.2절, 기본 30)를 넘으면 가장 고운 단계 벽돌을 기하에서 먼 것부터 거둔다. UE `TrimBricksForMemoryLimit`(`ED/Lightmass/ImportVolumetricLightmap.cpp:899`)와 같은 규칙이지만 표본을 뽑기 전에 한다(14.18.4절, IGD114). 거둔 수는 IGN024(Warning)로 남긴다.
+- 차례와 식은 14.18.7절이다.

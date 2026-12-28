@@ -39,6 +39,9 @@ public:
     // NetReplication의 경고와 Info다. 이쪽 코드의 쓰기, 오지 않는 참조, 적용 기록이 든다.
     uint32 replicationWarnings = 0;
     uint32 replicationNotes = 0;
+    // 비어 있지 않으면 이 글이 든 NetGame의 Info를 notes로 센다.
+    StringView noteText;
+    uint32 notes = 0;
     // 마지막 경고나 오류의 글이다. 길면 자른다.
     char last[320] = {};
 

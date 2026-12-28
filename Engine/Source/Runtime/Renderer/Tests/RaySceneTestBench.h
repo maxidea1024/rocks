@@ -43,7 +43,10 @@ enum : uint32 {
     SkyMaterial = 5,
     WavingMaterial = 6,
     WaterMaterial = 7,
-    SkinMaterial = 8
+    SkinMaterial = 8,
+    // 광선의 그림자를 끈 머티리얼이다.
+    UnshadowedMaterial = 9,
+    UnshadowedTranslucentMaterial = 10
 };
 
 // 지형이 없는 MainView다.
@@ -64,11 +67,14 @@ inline TestMaterialOptions OptionsOf(uint32 material) noexcept {
     case TwoSidedMaterial:
         options.twoSided = true;
         break;
+    // 쿠킹한 반투명은 그림자 맵에 그리지 않는다.
     case TranslucentMaterial:
         options.blendMode = BlendMode::Translucent;
+        options.castsShadow = false;
         break;
     case AdditiveMaterial:
         options.blendMode = BlendMode::Additive;
+        options.castsShadow = false;
         break;
     case SkyMaterial:
         options.isSky = true;
@@ -81,6 +87,14 @@ inline TestMaterialOptions OptionsOf(uint32 material) noexcept {
         break;
     case SkinMaterial:
         options.shadingModels = 1u << static_cast<uint32>(ShadingModel::Subsurface);
+        break;
+    case UnshadowedMaterial:
+        options.castsRayTracedShadow = false;
+        break;
+    case UnshadowedTranslucentMaterial:
+        options.blendMode = BlendMode::Translucent;
+        options.castsShadow = false;
+        options.castsRayTracedShadow = false;
         break;
     default:
         break;
@@ -123,9 +137,12 @@ struct Bench {
           translucent(allocator, OptionsOf(TranslucentMaterial)),
           additive(allocator, OptionsOf(AdditiveMaterial)), sky(allocator, OptionsOf(SkyMaterial)),
           waving(allocator, OptionsOf(WavingMaterial)), water(allocator, OptionsOf(WaterMaterial)),
-          skin(allocator, OptionsOf(SkinMaterial)), scene(allocator, Scene),
-          gpu(allocator, GpuSceneDesc{maxRows, 2, 0, growthRows}), geometries(allocator),
-          opacity(allocator, geometries), hits(allocator), instances(allocator) {
+          skin(allocator, OptionsOf(SkinMaterial)),
+          unshadowed(allocator, OptionsOf(UnshadowedMaterial)),
+          unshadowedTranslucent(allocator, OptionsOf(UnshadowedTranslucentMaterial)),
+          scene(allocator, Scene), gpu(allocator, GpuSceneDesc{maxRows, 2, 0, growthRows}),
+          geometries(allocator), opacity(allocator, geometries), hits(allocator),
+          instances(allocator) {
         split.desc.sections = splitSections;
         geometries.SetTriangleBudget(settings.buildTrianglesPerFrame);
         opacity.SetLimits(uint64{settings.opacityMemoryMegabytes} << 20,
@@ -139,6 +156,10 @@ struct Bench {
                 materials.table.Add(MaterialId(WavingMaterial), waving.Desc()).IsOk() &&
                 materials.table.Add(MaterialId(WaterMaterial), water.Desc()).IsOk() &&
                 materials.table.Add(MaterialId(SkinMaterial), skin.Desc()).IsOk() &&
+                materials.table.Add(MaterialId(UnshadowedMaterial), unshadowed.Desc()).IsOk() &&
+                materials.table
+                    .Add(MaterialId(UnshadowedTranslucentMaterial), unshadowedTranslucent.Desc())
+                    .IsOk() &&
                 meshes.Add(BoxMeshId(0), single.desc).IsOk() &&
                 meshes.Add(BoxMeshId(1), split.desc).IsOk() &&
                 meshes.Add(BoxMeshId(2), skinned.box.desc).IsOk();
@@ -210,6 +231,8 @@ struct Bench {
     TestMaterial waving;
     TestMaterial water;
     TestMaterial skin;
+    TestMaterial unshadowed;
+    TestMaterial unshadowedTranslucent;
     RenderScene scene;
     GpuScene gpu;
     RayGeometryCache geometries;

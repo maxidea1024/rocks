@@ -1006,6 +1006,23 @@ TEST(EditorPreviewViewport_FloorAndEnvironmentCommands) {
     CHECK(!commands->IsChecked(editor::EditorViewportToggleGridCommand));
 }
 
+// 구운 조명을 보는 명령은 미리보기에 없다(Docs/Design/Ignis 14.19.7절): 메뉴에서 빠지고 단축키도
+// 일하지 않는다.
+TEST(EditorPreviewViewport_HasNoLightingViews) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    bench.viewport->SetScene(bench.scene.Get());
+    const ui::CommandList* commands = bench.viewport->Commands();
+    REQUIRE(commands != nullptr);
+    CHECK(commands->IsMapped(editor::EditorViewportLitModeCommand));
+    CHECK(!commands->IsMapped(editor::EditorViewportLightmapDensityModeCommand));
+    CHECK(!commands->IsMapped(editor::EditorViewportStationaryLightOverlapModeCommand));
+    CHECK(!commands->IsMapped(editor::EditorViewportLightmapTexelsModeCommand));
+    CHECK(!commands->IsMapped(editor::EditorViewportToggleVolumeLightmapSamplesCommand));
+    CHECK(!commands->Process({.key = input::Key::Digit0, .alt = true}, false));
+    CHECK(bench.viewport->View().ViewMode() == render::RenderViewMode::Lit);
+}
+
 TEST(EditorPreviewViewport_RotatesSkyAndLight) {
     PreviewBench bench;
     REQUIRE(bench.ok);

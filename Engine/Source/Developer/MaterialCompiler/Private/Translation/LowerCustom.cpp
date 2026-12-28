@@ -18,9 +18,10 @@ namespace rocks::material::detail {
 
 namespace {
 
-// 문맥 인자 이름이다(생성 함수의 첫 인자 — 6.13절 MS2f5).
-constexpr StringView CustomContextName = "c";
-// 정의 이름으로 쓸 수 없는 생성 원문 식별자 접두다(맨 식별자 c·s·m<숫자>는 따로 본다).
+// 정의 이름으로 쓸 수 없는 이름이다. c와 s는 진입점 함수가 맨 식별자로 쓴다. 정의는 파일 끝까지
+// 남아 그 원문을 바꾼다.
+constexpr StringView CustomReservedNames[] = {"c", "s", IrCustomContextName};
+// 정의 이름으로 쓸 수 없는 생성 원문 식별자 접두다(m<숫자>는 따로 본다).
 constexpr StringView CustomReservedPrefixes[] = {"Material", "MATERIAL_"};
 
 // 허용 include 경로인가(/로 시작하는 가상 경로, ..·따옴표·역슬래시·제어 문자 없음).
@@ -50,10 +51,12 @@ bool HasLineBreak(StringView text) noexcept {
     return false;
 }
 
-// 정의 이름으로 예약된 생성 원문 식별자인가(c·s·m<숫자>…·Material·MATERIAL_ 접두).
+// 정의 이름으로 예약된 식별자인가(CustomReservedNames·m<숫자>…·Material·MATERIAL_ 접두).
 bool IsReservedDefineName(StringView name) noexcept {
-    if (name == CustomContextName || name == StringView("s")) {
-        return true;
+    for (StringView reserved : CustomReservedNames) {
+        if (name == reserved) {
+            return true;
+        }
     }
 
     if (name.ByteCount() >= 2 && name.Data()[0] == 'm' && name.Data()[1] >= '0' &&
@@ -180,13 +183,13 @@ Result<bool> ReservedCustomName(LoweringContext& context, StringView name) noexc
     return Result<bool>::Success(false);
 }
 
-// 함수 인자 이름 목록(입력·텍스처 샘플러·추가 출력)이 겹치지 않고 문맥 인자 c가 없는지 본다.
+// 함수 인자 이름 목록(입력·텍스처 샘플러·추가 출력)이 겹치지 않고 문맥 인자 이름이 없는지 본다.
 // 겹치는 이름마다 한 번 진단하고 어기면 false다.
 Result<bool> CheckCustomParameterNames(LoweringContext& context,
                                        Span<const StringView> names) noexcept {
     bool clean = true;
     for (usize index = 0; index < names.Size(); ++index) {
-        if (names[index] == CustomContextName) {
+        if (names[index] == IrCustomContextName) {
             auto reserved = ReservedCustomName(context, names[index]);
             if (!reserved) {
                 return reserved;
@@ -514,7 +517,8 @@ Result<void> LowerCustomHlsl(LoweringContext& context) noexcept {
         }
     }
 
-    // 함수 인자 이름(입력·텍스처 입력의 <이름>Sampler·추가 출력)이 겹치거나 c면 HLSL 재정의다.
+    // 함수 인자 이름(입력·텍스처 입력의 <이름>Sampler·추가 출력)이 겹치거나 문맥 인자와 같으면 HLSL
+    // 재정의다.
     Array<String> samplers(scratch);
     for (const CustomArgumentSlot& argument : arguments) {
         if (context.TypeOf(argument.value).scalar != IrScalar::Texture) {

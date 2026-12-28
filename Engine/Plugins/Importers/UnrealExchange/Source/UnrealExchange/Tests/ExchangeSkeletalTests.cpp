@@ -629,7 +629,12 @@ TEST(UnrealExchange_SkeletalMeshEdits) {
             {"settings.SourceModels.0.LODMaterialMap", "[0, -1]"},
             {"settings.SourceModels.0.BonesToRemove", R"([{"BoneName": "Tip"}])"},
             {"settings.SourceModels.0.BonesToPrioritize", R"([{"BoneName": "Root"}])"},
+            {"settings.SourceModels.0.SectionsToPrioritize",
+             R"([{"SectionIndex": 1}, {"SectionIndex": -1}])"},
+            {"settings.SourceModels.0.BakePose", R"({"objectPath": "/Game/A/Fist.Fist"})"},
+            {"settings.SourceModels.0.BakePoseOverride", R"({"objectPath": "/Game/A/Open.Open"})"},
             {"settings.SourceModels.0.WeightOfPrioritization", "2"},
+            {"settings.LODSettings", R"({"objectPath": "/Game/A/Lods.Lods"})"},
             {"settings.SourceModels.0.SkinCacheUsage", R"("Enabled")"},
             {"settings.SkinWeightProfiles", Profiles},
             {"settings.Sockets", Sockets},
@@ -637,8 +642,20 @@ TEST(UnrealExchange_SkeletalMeshEdits) {
             {"settings.PositiveBoundsExtension", R"({"X": 1, "Y": 2, "Z": 3})"},
             {"data.materials.0.Extra", "1"},
         };
+        const AssetId fistId{Guid{0x4558534b00000000ull, 1}};
+        const AssetId openId{Guid{0x4558534b00000000ull, 2}};
+        OrderedMap<String, AssetId> references(allocator);
+        String fistPath(allocator);
+        String openPath(allocator);
+        const AssetId lodsId{Guid{0x4558534b00000000ull, 3}};
+        String lodsPath(allocator);
+        REQUIRE(fistPath.TryAssign("/Game/A/Fist.Fist") && openPath.TryAssign("/Game/A/Open.Open"));
+        REQUIRE(lodsPath.TryAssign("/Game/A/Lods.Lods"));
+        REQUIRE(references.Insert(Move(fistPath), fistId) &&
+                references.Insert(Move(openPath), openId) &&
+                references.Insert(Move(lodsPath), lodsId));
         MeshAttempt attempt(allocator);
-        RunMesh(env, allocator, golden, golden.column, edits, attempt);
+        RunMesh(env, allocator, golden, golden.column, edits, attempt, &references);
         REQUIRE(attempt.error == ErrorCode::None);
         const SkeletalMeshImportSpec& spec = attempt.mesh.Spec();
         const SkeletalMeshImportLod& lod = spec.lods[0];
@@ -652,6 +669,10 @@ TEST(UnrealExchange_SkeletalMeshEdits) {
                 lod.bonesToPrioritize.Size() == 1);
         CHECK(lod.lodMaterialMap[1] == -1 && lod.bonesToRemove[0] == "Tip" &&
               lod.bonesToPrioritize[0] == "Root" && Near(lod.weightOfPrioritization, 2.0));
+        // UE의 빈 섹션 참조(-1)는 빠진다.
+        CHECK(lod.sectionsToPrioritize.Size() == 1 && lod.sectionsToPrioritize[0] == 1);
+        CHECK(lod.bakePose == fistId && lod.bakePoseOverride == openId);
+        CHECK(spec.lodSettings == lodsId);
         REQUIRE(spec.skinWeightProfiles.Size() == 1 && spec.sockets.Size() == 1);
         CHECK(spec.skinWeightProfiles[0].name == "Alt" &&
               spec.skinWeightProfiles[0].defaultProfile &&
@@ -828,6 +849,10 @@ TEST(UnrealExchange_SkeletalSettingRows) {
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::SkinWeightProfiles)].ueKey ==
               "SkinWeightProfiles" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::Skeleton)].ueKey == "Skeleton" &&
+          mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::LODSettings)].ueKey ==
+              "LODSettings" &&
+          mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::PhysicsAsset)].ueKey ==
+              "PhysicsAsset" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::MeshClothingAssets)].ueKey ==
               "MeshClothingAssets" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::AssetUserData)].ueKey ==

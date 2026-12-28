@@ -19,8 +19,8 @@ struct ReflectionCaptureJob {
 
 // 프레임 capture 계획의 입력이다(30.3절 찍는 시점·예산, 53.9절).
 struct ReflectionCapturePlanInputs {
-    // 장면 sky light가 있는가와 그 거리 문턱(cm)이다. 바뀌면 모두 다시 찍는다(capture α가
-    // 달라진다).
+    // 하늘을 sky light에 맡기는가(ReflectionCaptureExcludesSky)와 그 거리 문턱(cm)이다. 바뀌면 모두
+    // 다시 찍는다(capture α가 달라진다).
     bool skyLightPresent = false;
     double skyDistanceThreshold = 0.0;
     // 셰이딩하는 capture 수 한도다. slot 수도 이 안이다.

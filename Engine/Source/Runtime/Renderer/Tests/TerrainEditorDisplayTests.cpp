@@ -70,7 +70,8 @@ TEST(Renderer_TerrainEditorDisplayBase) {
         Array<TerrainDrawItem> batched(bench.allocator);
         if (!FillBlock(bench, lod, block) ||
             !render::AppendTerrainViewDraws(bench.table, bench.materials.table, rows, block.View(),
-                                            false, items, batched, editorView) ||
+                                            render::TerrainViewDrawMode::Surface, items, batched,
+                                            editorView) ||
             items.Size() != 4 || !batched.IsEmpty()) {
             return false;
         }
@@ -288,6 +289,7 @@ TEST(Renderer_TerrainEditorDisplayUsers) {
 }
 
 // 렌더러: editor view만 표시를 그린다. Wireframe view에서도 덧그리기는 투명 묶음으로 남는다.
+// Lightmap Density view에는 바탕도 덧그리기도 없다(Ignis 14.19.3절).
 // wireframe 채우기가 없는 장치에서는 그 덧그리기만 빠지고 Warning은 한 번이다.
 TEST(Renderer_TerrainEditorDisplayViews) {
     constexpr const char* NoWireframeTemplate =
@@ -312,8 +314,8 @@ TEST(Renderer_TerrainEditorDisplayViews) {
     const TerrainEditorOverlay overlays[] = {{TranslucentMaterialId},
                                              {TranslucentMaterialId, true}};
     const RenderTerrainEditorDisplayUpdate displays[] = {{Terrain(0), base, overlays}};
-    render::ViewDesc views[3];
-    for (uint32 index = 0; index < 3; ++index) {
+    render::ViewDesc views[4];
+    for (uint32 index = 0; index < 4; ++index) {
         views[index].id = render::ViewId{SlotHandle{index, 1}};
         views[index].horizontalFov = math::HalfPi<double>;
         views[index].nearPlane = 10.0;
@@ -323,7 +325,9 @@ TEST(Renderer_TerrainEditorDisplayViews) {
     }
 
     views[2].viewMode = render::RenderViewMode::Wireframe;
+    views[3].viewMode = render::RenderViewMode::LightmapDensity;
     renderer.SetWireframeFill(true);
+    renderer.SetLightmapDensityShaders(true);
     render::RendererFramePacket packet;
     packet.scene = Scene;
     packet.views = views;
@@ -331,7 +335,7 @@ TEST(Renderer_TerrainEditorDisplayViews) {
     packet.changes.terrainAdds = adds;
     packet.changes.terrainEditorDisplayUpdates = displays;
     REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
-    REQUIRE(renderer.Views().Size() == 3);
+    REQUIRE(renderer.Views().Size() == 4);
     const render::RenderViewResult& game = renderer.Views()[0];
     REQUIRE(game.terrainDraws.Size() == 2);
     CHECK(game.terrainDraws[1].material == renderer_test::DrawMaterialId &&
@@ -345,6 +349,11 @@ TEST(Renderer_TerrainEditorDisplayViews) {
     const render::RenderViewResult& wire = renderer.Views()[2];
     REQUIRE((wire.terrainDraws.Size() == 1 && wire.translucentBatches.Size() == 2));
     CHECK(wire.terrainDraws[0].pass == MeshPass::Wireframe);
+    const render::RenderViewResult& density = renderer.Views()[3];
+    REQUIRE((density.terrainDraws.Size() == 1 && density.translucentBatches.IsEmpty()));
+    CHECK(density.terrainDraws[0].pass == MeshPass::LightmapDensity &&
+          density.terrainDraws[0].material.IsNull() &&
+          density.terrainDraws[0].cull == graphics::CullMode::Back);
 
     renderer.SetWireframeFill(false);
     render::RendererFramePacket next;

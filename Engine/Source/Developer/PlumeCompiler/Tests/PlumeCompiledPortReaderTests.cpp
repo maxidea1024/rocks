@@ -932,6 +932,29 @@ TEST(PlumeCompiler_PortBindingsCorrupt) {
         CHECK(PortRejectsExternal(base, type, externals, "an external declaration appears twice"));
     }
 
+    // 태그 생성 함수(Mark): 끝 CompilerTagKey가 없음·key가 다름·값이 빔(9.19.3절 4).
+    const HandSpecifier markOnly[] = {{"Identifier", "Draw"}};
+    const HandSpecifier markWrongKey[] = {{"Identifier", "Draw"},
+                                          {"compilerTagKey", "Module.Draw"}};
+    const HandSpecifier markEmptyKey[] = {{"Identifier", "Draw"}, {"CompilerTagKey", ""}};
+    const struct {
+        Span<const HandSpecifier> specifiers;
+        StringView cause;
+    } markCases[] = {
+        {markOnly, "external specifiers do not match the function signature"},
+        {markWrongKey, "external specifier keys are not in signature order"},
+        {markEmptyKey, "a compiler tag key is empty"},
+    };
+    for (const auto& entry : markCases) {
+        const HandExternal externals[] = {HandExternal{.port = 0,
+                                                       .reserved = 0,
+                                                       .function = "Mark",
+                                                       .version = PortHandDescribed,
+                                                       .specifiers = entry.specifiers,
+                                                       .described = false}};
+        CHECK(PortRejectsExternal(base, type, externals, entry.cause));
+    }
+
     // 틀: 채움 byte·UTF-8·글 길이·스크립트 수(빈 스크립트 하나를 뺌).
     {
         Array<uint8> section = PortHandOneNode(type);

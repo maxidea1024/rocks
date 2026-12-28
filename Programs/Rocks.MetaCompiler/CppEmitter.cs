@@ -2283,13 +2283,14 @@ internal static partial class CppEmitter
         field.Spec.Category.Length != 0 || field.Spec.AssetBundles.Length != 0 || !field.Spec.Editor.IsEmpty;
 
     // 타입 편집 블록(TypeEditorMeta — 편집 데이터 조합만, EditorMetadata 2.9절)을 body에 내고 TypeSchema::editor 칸 식을 돌려준다. 병합한 값
-    // (EffectiveEditor)이 비고 이 타입이 선언한 편집 필드도 없으면 null이다. 칸 순서는 Meta/EditorMetadata.h 선언 순서다. fieldOrder는 이 타입이
+    // (EffectiveEditor)이 비고 이 타입이 선언한 편집 필드와 버튼 함수도 없으면 null이다. 칸 순서는 Meta/EditorMetadata.h 선언 순서다. fieldOrder는 이 타입이
     // 선언한(상속하지 않은) 편집 블록 필드의 ID를 선언 순서로 싣는다(필드 표는 안정 ID 순이라 표시 순서를 여기서 얻는다 — EditorMetadata 1.1절).
     private static string? EmitTypeEditor(ClassModel type, Action<string> body)
     {
         TypeEditorSpec editor = type.EffectiveEditor;
         string[] order = [.. type.OwnFields.Where(HasFieldEditorMeta).Select(field => GuidValue(field.Id))];
-        if (editor.IsEmpty && order.Length == 0)
+        FunctionModel[] buttons = [.. type.Functions.Where(function => function.Spec.Button is not null)];
+        if (editor.IsEmpty && order.Length == 0 && buttons.Length == 0)
         {
             return null;
         }
@@ -2318,9 +2319,27 @@ internal static partial class CppEmitter
 
         string hiddenFields = Ids("rocksTypeHiddenFields", editor.HiddenFieldIds);
         string multiLineFields = Ids("rocksTypeMultiLineFields", editor.MultiLineFieldIds);
+        // 버튼 함수(ScriptRuntime 55.4절)는 상속하지 않은 자기 것만 선언 순서로 싣는다. 끝 마커는 함수 배열과 같은 까닭이다(span이 뺀다).
+        string buttonSpan = "{}";
+        if (buttons.Length != 0)
+        {
+            body("static const EditorButtonMeta rocksTypeButtons[] = {");
+            foreach (FunctionModel function in buttons)
+            {
+                EditorButtonSpec button = function.Spec.Button!;
+                string priority = button.Priority == int.MinValue ? "(-2147483647 - 1)" : button.Priority.ToString(CultureInfo.InvariantCulture);
+                FunctionGuarded(function, body, () => body($"EditorButtonMeta{{{GuidValue(function.Id)}, {View(function.ButtonName)}, {View(button.DisplayName)}, " +
+                    $"{View(button.Category)}, {View(button.Help)}, {priority}}},"));
+            }
+
+            body("EditorButtonMeta{},");
+            body("};");
+            buttonSpan = "Span<const EditorButtonMeta>(rocksTypeButtons, sizeof(rocksTypeButtons) / sizeof(rocksTypeButtons[0]) - 1)";
+        }
+
         body($"static const TypeEditorMeta rocksTypeEditor{{{View(editor.DisplayName)}, {View(editor.Category)}, {View(editor.Help)}, " +
             $"{List(editor.HideCategories)}, {List(editor.ShowCategories)}, {List(editor.AutoExpandCategories)}, {List(editor.AutoCollapseCategories)}, " +
-            $"{List(editor.PrioritizeCategories)}, {flags}u, {fieldOrder}, {hiddenFields}, {multiLineFields}}};");
+            $"{List(editor.PrioritizeCategories)}, {flags}u, {fieldOrder}, {hiddenFields}, {multiLineFields}, {buttonSpan}}};");
         body("#endif");
         return "ROCKS_EDITOR_META(&rocksTypeEditor)";
     }

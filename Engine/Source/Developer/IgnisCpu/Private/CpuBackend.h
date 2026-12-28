@@ -27,6 +27,10 @@ public:
     Result<void> Accumulate(BakeRowRange rows, uint32 firstSample, uint32 sampleCount,
                             BakeUnitData& data, const CancelToken& cancel) noexcept override;
 
+    Result<void> AccumulateVolume(Span<const BakeVolumePoint> points, uint32 firstSample,
+                                  uint32 sampleCount, Span<BakeVolumeAccumulator> accumulators,
+                                  const CancelToken& cancel) noexcept override;
+
     const BakeTraceScene& TraceScene() const noexcept override {
         return trace_.Value();
     }
@@ -43,6 +47,10 @@ private:
     ErrorCode PrepareTables(const BakeScene& scene, const CancelToken& cancel) noexcept;
     ErrorCode AccumulateRows(BakeRowRange rows, uint32 firstSample, uint32 sampleCount,
                              BakeUnitData& data, const CancelToken& cancel) const noexcept;
+
+    ErrorCode AccumulatePoints(Span<const BakeVolumePoint> points, uint32 firstSample,
+                               uint32 sampleCount, Span<BakeVolumeAccumulator> accumulators,
+                               const CancelToken& cancel) const noexcept;
 
     CpuBackendOptions options_;
     Allocator* allocator_;

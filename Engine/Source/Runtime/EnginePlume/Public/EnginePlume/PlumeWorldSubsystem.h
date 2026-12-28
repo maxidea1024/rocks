@@ -25,6 +25,8 @@
 
 namespace rocks {
 
+class PlumeDebugLineSource;
+
 // Plume phase 수다(PrePhysics·PostPhysics·LateUpdate·PreRender — Docs/Design/Plume/08-Simulation/
 // 08.22-Pu5hWorldAndComponent.ko.md 8.22.3절).
 inline constexpr uint32 PlumePhaseCount = 4;
@@ -206,6 +208,11 @@ public:
         return world_;
     }
 
+    // 이 World의 Plume 디버그 선 공급자다(EnginePlume 내부 — DebugDrawPort가 뒤 tick 선을 등록한다,
+    // Docs/Design/Plume/09-DataPorts/09.19-Pu8g2DebugDrawPort.ko.md 9.19.8절). Initialize가 만들고
+    // subsystem이 없어질 때까지 산다(초기화 전 null). 정리는 LineBatchSubsystem에서 뗀다.
+    PlumeDebugLineSource* DebugLines() const noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
     // ---- 편집기 시점(Docs/Design/Plume/09-DataPorts/09.18-Pu8g1CameraPort.ko.md 9.18.7절) ----
     // 이 World를 보는 편집기 viewport의 시점을 둔다(Strata가 프레임마다 넣는다). player 카메라가
@@ -341,6 +348,9 @@ private:
     Array<BatchEntry> batches_;
     Array<UniquePtr<EstimateRecord>> estimates_;
     Array<PendingNotice> notices_;
+    // 디버그 선 공급자다(9.19.8절). 호스트보다 먼저 선언한다: 호스트가 없어질 때 인스턴스가 이
+    // 공급자에서 자기 선을 뺀다.
+    UniquePtr<PlumeDebugLineSource> debugLines_;
     // 호스트는 표 뒤에 선언한다: 먼저 없어져야 이미터가 놓는 추정 기록·공유 값이 살아 있다.
     UniquePtr<PlumeSimulationHost> host_;
     usize liveEffects_ = 0;

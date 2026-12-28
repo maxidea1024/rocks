@@ -206,6 +206,32 @@ TEST(EditorAssetSource_InitializeDropsDeletedAssets) {
     CHECK(scene.SourcePackageFiles() == packageFiles - 2);
 }
 
+// 뺀 항목의 해시는 전체 콘텐츠 해시에서도 빠진다(Docs/Design/GameNetworking 6.69절).
+TEST(EditorAssetSource_InitializeUpdatesTheContentHash) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SourceScene scene(env, "source-init-content");
+    REQUIRE(scene.ready);
+    CookedManifest header(env.allocator);
+    REQUIRE(SourceHeader(scene, header));
+    ContentHash seeded{};
+    REQUIRE(scene.SeedRecord(header, [&seeded](CookedManifest& record) noexcept {
+        for (CookedManifestEntry& entry : record.entries) {
+            entry.contentHash.bytes[0] = 1;
+        }
+
+        record.contentHash = ComputeCookedContentHash(record);
+        seeded = record.contentHash;
+    }));
+    scene.project.files.Remove("Content/Leaf.rasset");
+    REQUIRE(scene.Reindex());
+    EditorAssetSource source;
+    REQUIRE(source.Initialize(scene.Config()));
+    const CookedManifest& record = source.Record();
+    CHECK(record.entries.Size() == 6);
+    CHECK((record.contentHash != seeded && record.contentHash == ComputeCookedContentHash(record)));
+}
+
 // 기록의 Base 경로 힌트가 색인과 다르면(이름 바꾸기·경로 재사용) Base와 그것을 Hard로 가리키는
 // Hero· Villain(Hero 경유)·Hub를 뺀다. 경로 키는 대소문자를 보지 않는다(대소문자만 다른 것은 같다).
 TEST(EditorAssetSource_InitializeDropsMovedPaths) {

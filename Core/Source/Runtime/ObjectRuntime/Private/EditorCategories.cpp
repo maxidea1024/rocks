@@ -212,6 +212,8 @@ Result<void> MergeTypeCategories(const TypeEditorMeta* parent, const TypeEditorM
                      ((own.flags | base.flags) & static_cast<uint32>(TypeEditFlags::NotPlaceable));
     // 선언 순서 목록은 상속하지 않는다(own의 view를 빌린다).
     out.meta.fieldOrder = own.fieldOrder;
+    // 버튼도 상속하지 않는다(own의 view를 빌린다 — CollectEditorButtons가 사슬을 잇는다).
+    out.meta.buttons = own.buttons;
     // 필드 숨김·여러 줄은 Sparks가 지정자를 받지 않으므로 부모의 병합 값을 그대로 잇는다(base의
     // view를 빌린다 — EditorMetadata 2.12절 규칙 9).
     out.meta.hiddenFields = base.hiddenFields;

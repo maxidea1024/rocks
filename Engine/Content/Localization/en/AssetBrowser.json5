@@ -356,6 +356,9 @@
     "AssetBrowser.ImportFailures.Unsaved": {
       "source": "the asset is open with unsaved edits"
     },
+    "AssetBrowser.ImportIntoDialog.Title": {
+      "source": "Import into ''{Name}''"
+    },
     "AssetBrowser.ImportOptions.CancelToolTip": {
       "source": "Cancels importing this file and the remaining files"
     },
@@ -412,6 +415,9 @@
     },
     "AssetBrowser.Menu.FolderReferenceViewerToolTip": {
       "source": "Shows the references of all assets in the selected folders."
+    },
+    "AssetBrowser.Menu.ImportInto": {
+      "source": "Import..."
     },
     "AssetBrowser.Menu.ImportTo": {
       "source": "Import to ''{Folder}''..."

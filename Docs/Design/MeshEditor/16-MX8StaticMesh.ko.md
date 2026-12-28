@@ -15,11 +15,12 @@
 | MX8g | UV 채널 지우기(16.8절) | MX8e |
 | MX8h | Vert Colors·Physical Material Masks 보기(16.6절 1) | 렌더러의 보기 두 가지 |
 
-뒤로 미루는 것은 셋이다. 기반이 없어서다.
+뒤로 미루는 것은 둘이다. 기반이 없어서다.
 
 - Bake Out Materials: 머티리얼을 텍스처로 굽는 기능이 없다.
-- Save Generated LODs: 축소한 LOD를 원본 메시로 저장하는 도구가 없다. 정적 메시의 축소기(쿠킹)는 있다(18장).
 - Additional Data: 에셋에 붙는 사용자 자료가 없다.
+
+Save Generated LODs는 만들지 않는다. UE 5.8은 `r.StaticMesh.EnableSaveGeneratedLODsInPackage`가 0이 아닐 때만 이 메뉴를 보이는데(`StaticMeshEditor.cpp` 134·565행), 엔진이 그 CVar를 등록하지 않아 화면에 나오지 않는다. 생성 LOD는 쿠킹이 늘 같은 결과로 다시 만든다(18장).
 
 ## 16.2 MX8a — 충돌 함수
 
@@ -203,6 +204,7 @@ UE 근거는 `StaticMeshEditorViewportClient.cpp`(그리기 505–720행, 글 75
    - 맨 아래의 "Remove Selected"는 16.8절이다.
 9. **viewport 모듈에 더하는 것.** `EditorPreviewViewport::SetOverlay`(그림 위에 놓는, 마우스를 받지 않는 요소)와 `SetShowMenu`(Show 메뉴 앞에 자기 묶음을 채우는 함수)다.
 10. **도구.** 그리기와 입력은 `EditorPreviewViewportTool` 하나(`StaticMeshViewTool`)가 맡는다. 장면이 없는 창(셸 렌더 없음)에서도 명령과 메뉴는 그대로이고 그릴 것만 없다.
+11. **가까운 평면.** 정적 메시 미리보기는 1 cm다(UE `FStaticMeshEditorViewportClient`의 `OverrideNearClipPlane(1.0f)`). 작은 메시나 빈 메시는 맞추기 거리가 수십 cm라, 기본값 10 cm면 화면 아래쪽의 바닥이 잘려 어두운 띠가 보인다. 스킨 메시 편집기는 UE Persona와 같은 기본값이다. 머티리얼 편집기의 미리보기도 UE와 같이 1 cm다. 값은 `EditorPreviewViewportArgs::nearPlane`으로 준다.
 
 ### 시험
 

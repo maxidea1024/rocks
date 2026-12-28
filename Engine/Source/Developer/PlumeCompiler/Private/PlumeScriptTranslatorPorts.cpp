@@ -1,9 +1,12 @@
 #include "PlumeScriptTranslator.h"
+#include "PlumeTranslatorNames.h"
 
 #include <Core/Text/StringBuilder.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/NodePropertyReader.h>
+#include <Plume/PlumeCompileTagLookup.h>
 #include <Plume/PlumePortArgumentDefault.h>
+#include <Plume/PlumeTypeEditorDefault.h>
 #include <Plume/PlumePortLimits.h>
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumePortRoles.h>
@@ -716,25 +719,95 @@ uint32 PlumeScriptTranslator::PortArgumentValue(uint32 node, const PlumePortArgu
         return InputValue(node, key, pinType);
     }
 
-    // 연결 없는 입력: 노드 저장 값 → 서술 기본값 → 0(9.8.5절 11).
+    // 연결 없는 입력: 노드 저장 값 → 서술 기본값 → 타입 편집기 기본값(9.8.5절 11 — 공용 helper가
+    // 서술 기본값이 없으면 타입 편집기 기본값을 쓴다, 09.19.9절 PUD340).
     Span<const uint8> stored;
     bool valid = true;
     if (FindStoredValue(node, key, stored, valid)) {
         return valid ? BytesValue(pinType, stored, id, key) : ErrorValue();
     }
 
-    if (!argument.defaultFloats.IsEmpty() || !argument.defaultInts.IsEmpty()) {
-        Array<uint8> bytes(allocator_);
-        if (auto made = PlumePortArgumentDefaultBytes(argument, type, bytes); !made) {
-            outOfMemory_ = outOfMemory_ || made.Error() == ErrorCode::OutOfMemory;
-            Report(PlumeCompileMessageCode::InternalError, id, key, argument.name);
-            return ErrorValue();
-        }
-
-        return BytesValue(pinType, bytes.View(), id, key);
+    // 타입 편집기 기본값이 0인 타입(데이터셋이 아닌 타입 포함)은 지금처럼 0 값이다.
+    if (argument.defaultFloats.IsEmpty() && argument.defaultInts.IsEmpty() &&
+        PlumeTypeEditorDefaultIsZero(type)) {
+        return ZeroValue(pinType, id, key);
     }
 
-    return ZeroValue(pinType, id, key);
+    Array<uint8> bytes(allocator_);
+    if (auto made = PlumePortArgumentDefaultBytes(argument, type, bytes); !made) {
+        outOfMemory_ = outOfMemory_ || made.Error() == ErrorCode::OutOfMemory;
+        Report(PlumeCompileMessageCode::InternalError, id, key, argument.name);
+        return ErrorValue();
+    }
+
+    return BytesValue(pinType, bytes.View(), id, key);
+}
+
+bool PlumeScriptTranslator::PortCompileTags(uint32 node, const PlumePortFunction& function,
+                                            Span<const uint32> values,
+                                            Array<PlumePortSpecifierValue>& specifiers) noexcept {
+    const Guid id = GraphNodeOf(node).id;
+    // 1. 접두: 생성 함수의 specifier는 하나다(서술 검사 — UE GenerateCompilerTagPrefix). 값이 None
+    // (빈 글·"None")이면 접두가 없다. None의 글은 "None"이라 글이 아니라 Name으로 본다(UE IsNone).
+    NameLease prefixLease;
+    const bool named = specifiers.Size() == 1 && !specifiers[0].value.IsNone();
+    const StringView prefix = named ? NameText(specifiers[0].value, prefixLease) : StringView();
+    if (prefix.IsEmpty()) {
+        Report(PlumeCompileMessageCode::PortCompileTagPrefixMissing, id, Name(), function.name);
+        return false;
+    }
+
+    // 3. 시스템·이미터 단계의 이미터 별칭(UE와 다름 — 태그 이름과 같은 규칙, PUD333).
+    StringBuilder<> key(allocator_);
+    const StringView emitter = frames_[nodes_[node].frame].emitter;
+    if (instance_ && !emitter.IsEmpty() &&
+        (!key.TryAppend(emitter) || !key.TryAppend(TranslatorNameSeparator))) {
+        outOfMemory_ = true;
+        return false;
+    }
+
+    // 2. 맨 위 호출이면 Module.<접두>를 틀 별칭으로 푼다(UE InTopLevelFunctionCall·
+    // ResolveAliases — 모듈 틀이면 "<모듈 호출 이름>.<접두>", 단계 틀이면 "Module.<접두>").
+    bool appended = true;
+    if (DepthOf(node) <= 1) {
+        NameLease aliasLease;
+        const StringView alias = FrameAlias(node, aliasLease);
+        appended = key.TryAppend(alias.IsEmpty() ? TranslatorModuleNamespace : alias) &&
+                   key.TryAppend(TranslatorNameSeparator);
+    }
+
+    if (!appended || !key.TryAppend(prefix)) {
+        outOfMemory_ = true;
+        return false;
+    }
+
+    // 4. 외부 함수 선언의 specifier 끝에 CompilerTagKey(선언 열쇠에도 들어간다).
+    auto keyName = request_.registry.Names().TryIntern(PlumeCompilerTagKeySpecifier);
+    auto keyValue = request_.registry.Names().TryIntern(key.View());
+    if (!keyName || !keyValue) {
+        outOfMemory_ = true;
+        return false;
+    }
+
+    PlumePortSpecifierValue entry;
+    entry.key = keyName.Value();
+    entry.value = keyValue.Value();
+    if (!specifiers.TryPushBack(entry)) {
+        outOfMemory_ = true;
+        return false;
+    }
+
+    // 5. 서명 입력마다 태그 "<key>.<서명 입력 이름>"(메시지 없음 — UE bEmitMessageOnFailure false).
+    for (usize index = 0; index < function.inputs.Size() && index < values.Size(); ++index) {
+        auto pin = request_.registry.Names().TryFind(function.inputs[index].name);
+        if (!WriteCompileTag(node, key.View(), function.inputs[index].name,
+                             pin ? pin.Value() : Name(), values[index], false, false,
+                             PlumeCompileSeverity::Display)) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool PlumeScriptTranslator::LowerPortCall(uint32 node) noexcept {
@@ -853,6 +926,7 @@ bool PlumeScriptTranslator::LowerPortCall(uint32 node) noexcept {
     Array<PlumeIrValue> arguments(allocator_);
     Array<PlumeIrType> inputTypes(allocator_);
     Array<PlumeIrType> types(allocator_);
+    Array<uint32> argumentValues(allocator_);
     bool failed = false;
     for (const PlumePortArgument& argument : signature->inputs) {
         auto type = PlumeTypeRegistry::Find(argument.type);
@@ -866,7 +940,7 @@ bool PlumeScriptTranslator::LowerPortCall(uint32 node) noexcept {
         }
 
         if (!ComponentTypes(type.Value(), types) || !inputTypes.TryAppend(types.View()) ||
-            !arguments.TryAppend(Components(value))) {
+            !arguments.TryAppend(Components(value)) || !argumentValues.TryPushBack(value)) {
             outOfMemory_ = true;
             return FailOutputs(node);
         }
@@ -874,6 +948,12 @@ bool PlumeScriptTranslator::LowerPortCall(uint32 node) noexcept {
 
     if (failed) {
         return FailOutputs(node);
+    }
+
+    // 태그 생성 함수(9.19.3절): 접두 → CompilerTagKey specifier, 서명 입력마다 태그.
+    if (HasPlumePortFunctionFlag(signature->flags, PlumePortFunctionFlags::CompileTagGenerator) &&
+        !PortCompileTags(node, *signature, argumentValues.View(), specifierValues)) {
+        return outOfMemory_ ? false : FailOutputs(node);
     }
 
     Array<PlumeIrType> outputTypes(allocator_);

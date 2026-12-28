@@ -47,6 +47,11 @@ Result<void> NetReplicatedTypes::TryBuild(TypeRegistry& types) noexcept {
             return Result<void>::Failure(type.Error());
         }
 
+        // 게임 World에 붙지 않고 배포 빌드에는 모듈째 없을 수 있다. 넣으면 번호가 어긋난다.
+        if (HasFlag(type.Value().Schema().flags, TypeFlags::EditorOnly)) {
+            continue;
+        }
+
         const uint32 inherited = type.Value().IsA(component.Value().Id()) ? shared : 0;
         const bool listed =
             type.Value().Ops().construct != nullptr && type.Value().NetFieldCount() > inherited;

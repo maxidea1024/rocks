@@ -552,6 +552,53 @@ TEST(PackageDirty_UnrecordedEditMarksDirty) {
     history.RemoveListener(log);
 }
 
+// 기록한 뒤 저장한 패키지를 기록 없이 바꾸면, 앞의 기록을 되돌리거나 다시 실행해도 dirty다(그
+// 변경이 디스크에 없다). 다른 패키지의 기록은 그대로이고, 저장하면 다시 fence를 따른다.
+TEST(PackageDirty_UnrecordedAfterRecordStaysDirty) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    const AssetId hero = TestPackageId(1);
+    const AssetId other = TestPackageId(2);
+    REQUIRE(fixture.tracker.Open(hero) && fixture.tracker.Open(other));
+    const ObjectHandle objects[] = {fixture.Make(1, hero)};
+    const ObjectHandle others[] = {fixture.Make(1, other)};
+    TransactionHistory& history = fixture.History();
+    {
+        TransactionScope scope(history, "Hero");
+        REQUIRE(fixture.SetLevel(objects, 2));
+    }
+
+    {
+        TransactionScope scope(history, "Other");
+        REQUIRE(fixture.SetLevel(others, 2));
+    }
+
+    {
+        auto scope = history.BeginUnrecorded();
+        REQUIRE(scope);
+        REQUIRE(fixture.SetLevel(objects, 5));
+    }
+
+    REQUIRE(history.Undo());
+    CHECK(!fixture.tracker.Dirty(other));
+    REQUIRE(history.Undo());
+    CHECK(fixture.tracker.Dirty(hero));
+    REQUIRE(history.Redo());
+    CHECK(fixture.tracker.Dirty(hero));
+
+    fixture.tracker.Save(hero);
+    REQUIRE(history.Undo());
+    CHECK(fixture.tracker.Dirty(hero));
+    REQUIRE(history.Redo());
+    CHECK(!fixture.tracker.Dirty(hero));
+
+    // 구조 변경의 표시(MarkPackages)도 같다.
+    history.MarkPackages(objects);
+    REQUIRE(history.Undo());
+    CHECK(fixture.tracker.Dirty(hero));
+}
+
 // 열린 Transaction 안의 기록 밖 변경(MarkPackages)은 마커를 남긴다: 확정 기록 없이 버려도 dirty를
 // 되돌리지 않고, 확정 기록이 있으면 undo 뒤에도 dirty다(되돌리지 못한 변경이 남는다).
 TEST(PackageDirty_OutsideChangeKeepsDirty) {

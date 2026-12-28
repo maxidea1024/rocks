@@ -231,6 +231,7 @@ inline Array<uint8> EncodeManifest(Allocator& allocator, const CookedManifest& m
     ok = ok && out.WriteRaw(Span<const uint8>(manifest.profileSettings.bytes, 32)).IsOk();
     ok = ok && out.WriteRaw(Span<const uint8>(manifest.cookSettings.bytes, 32)).IsOk();
     ok = ok && out.WriteRaw(Span<const uint8>(manifest.engineContentSettings.bytes, 32)).IsOk();
+    ok = ok && out.WriteRaw(Span<const uint8>(manifest.contentHash.bytes, 32)).IsOk();
     ok = ok && out.WriteU32(manifest.shaderSettings).IsOk();
     ok = ok && out.WriteU32(manifest.cookerVersion).IsOk();
     const uint32 parts[3] = {manifest.cookedBy.majorVersion, manifest.cookedBy.minorVersion,
@@ -271,6 +272,7 @@ inline Array<uint8> EncodeManifest(Allocator& allocator, const CookedManifest& m
              out.WriteU64(entry.optionalSidecarBytes).IsOk() &&
              out.WriteRaw(Span<const uint8>(entry.optionalSidecarHash.bytes, 32)).IsOk() &&
              out.WriteRaw(Span<const uint8>(entry.cookKey.bytes, 32)).IsOk() &&
+             out.WriteRaw(Span<const uint8>(entry.contentHash.bytes, 32)).IsOk() &&
              out.WriteU32(entry.flags).IsOk();
         ok = ok && out.WriteU32(first && raw.overrideBundleCount
                                     ? raw.bundleCount

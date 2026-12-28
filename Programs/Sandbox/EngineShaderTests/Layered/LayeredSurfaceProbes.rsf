@@ -188,7 +188,7 @@ void LayeredSurfaceProbe(uint3 dispatchThreadId : SV_DispatchThreadID) {
     const uint form = min(c % 13u, 11u);
     LayeredHeader header;
     header.flags = ProbeBits(c, 201u) & LayeredFlagMask;
-    header.ambientOcclusion = ProbeUnit(c, 202u);
+    header.occlusionCode = ProbeUnit(c, 202u);
     header.closureCount = 1u;
     header.basisCount = 0u;
     header.basisTypes = 0u;
@@ -352,7 +352,7 @@ void LayeredSurfaceProbe(uint3 dispatchThreadId : SV_DispatchThreadID) {
         const uint shape = header.closureCount | (header.basisCount << 8) | (header.basisTypes << 16);
         ProbeRecords[firstRecord] = uint4(header.kind | (mode << 8), shape, words.count, words.values[0]);
         ProbeRecords[firstRecord + 1u] =
-            uint4(last.state, decoded.state, header.flags, asuint(header.ambientOcclusion));
+            uint4(last.state, decoded.state, header.flags, asuint(header.occlusionCode));
         ProbeRecords[firstRecord + 2u] = asuint(errors.slab);
         ProbeRecords[firstRecord + 3u] = asuint(errors.features);
         const float3 others = float3(CompareTopLayer(topLayer), CompareScatterData(c, first), custom);

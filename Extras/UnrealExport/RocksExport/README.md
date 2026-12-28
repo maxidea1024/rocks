@@ -3,11 +3,12 @@
 UE 에디터의 에셋을 Rocks가 읽는 **Unreal 교환 묶음**(`<이름>.rxbundle/`)으로 내보낸다. 설계는 Rocks 저장소
 `Docs/Design/UnrealExchange/`(3절 형식, 9절 식별·의존, 11절 플러그인)다. 지원 UE 버전은 5.8 하나다.
 
-현재 단계는 UX13a(지형 grass 종류 추출)다. 묶음 목록·에셋 JSON 공통부(objectPath·class·ueClass·dependencies·diagnostics)·의존 닫힘·
+현재 단계는 UX15a(물리 재질 마스크 추출)다. 묶음 목록·에셋 JSON 공통부(objectPath·class·ueClass·dependencies·diagnostics)·의존 닫힘·
 redirector, 텍스처 본문(설정 덤프, 원본 mip 사슬 blob — 설계 4.5절)과 정적 메시 본문(LOD별 원본·UE 준비 원본·생성 LOD,
 충돌 — 설계 5.4절), 스켈레톤·스킨 메시 본문(본 계층·커브, 스킨 가중치·morph, 생성 LOD, 머티리얼 슬롯 — 설계 6.3절; 천 데이터와 LOD별 섹션 바인딩 — 설계 20.1절), 애니메이션 클립 본문(본 트랙·커브·이벤트 — 설계 7.1절),
-머티리얼 계열 본문(그래프 노드·출력 핀·인스턴스 해석 값 — 설계 8.6절), 물리 재질과 물리 에셋 본문(설계 19.1절, 22.1절),
-지형 grass 종류 본문(설계 23.1절)을 쓴다.
+머티리얼 계열 본문(그래프 노드·출력 핀·인스턴스 해석 값 — 설계 8.6절), 물리 재질(19장), 물리 에셋(22장), 커브와 AnimMontage(21장),
+Blend Space(23장), 지형 grass 종류(24장), IK rig(25장), IK 리타기터(26장),
+스킨 메시 LOD 설정(27장), 물리 재질 마스크(19.4절) 본문을 쓴다.
 
 ## 빌드
 
@@ -52,7 +53,10 @@ Substrate golden(`GoldenSubstrate.rxbundle`)은 `r.Substrate=True` 프로젝트�
 만들고 `-nullrhi`로 내보낸다. 굽기 golden(`GoldenBaked.rxbundle`)은 `-AllowCommandletRendering -BakeMaterials`로
 렌더링되는 실행에서 내보낸다. 천 golden(`GoldenCloth.rxbundle`)은 `make_cloth_gltf.py`와 `make_golden_content.py cloth` 단계로
 만들고, 천을 만드는 도우미 `URocksExportGoldenLibrary`(플러그인)를 쓴다.
-지형 grass golden(`GoldenGrass.rxbundle`)은 `make_golden_content.py grass` 단계로 만든다. 모두 설계 12.3절에 명령이 있다.
+지형 grass golden(`GoldenGrass.rxbundle`)은 `make_golden_content.py grass` 단계로, 물리 재질 마스크
+golden(`GoldenMask.rxbundle`)은 `make_golden_content.py mask` 단계로 만든다.
+리타깃 golden(`GoldenRetarget.rxbundle`)은 `make_biped_gltf.py`와 `make_golden_content.py retarget` 단계로 만든다. 이 단계는 UE가 옮긴 자세도
+`GoldenRetargetPoses.txt`에 쓴다. 모두 설계 12.3절에 명령이 있다.
 
 ## 굽기
 

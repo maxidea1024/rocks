@@ -4,8 +4,17 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 207 | 2026-12-28 | 6.8절·6.11절 LS-G3: subsurface profile을 가진 slab에 SSS·SecondRoughness 표지를 켠다(UE MES:1239·1244). MFP를 잇지 않은 slab은 표지가 없어, 다층 closure로 내보낼 때 profile 산란이 사라졌다(장면 LS). 번역 규칙 버전 9. 버전 8과 개정 206은 머티리얼 묶음이 쓴다 |
+| 206 | 2026-12-28 | 6장 Surface(Terrain 보고): UI 영역의 Additive에서 고전 preset(`SurfaceFromShadingModel`, `SurfaceFromAttributes`, 속성 집합 변환)도 emissive에 saturate(opacity)를 곱한다. 전에는 opacity가 사라졌다. 번역 규칙 버전 10(버전 9를 쓴 개정 207이 먼저 트렁크에 올랐다). 199–201은 Rendering, 202·204·205는 Terrain, 203은 Physics가 쓴다 |
+| 203 | 2026-12-28 | 4장·19장(PhysicsModule PH15c): 물리 재질 마스크를 `ObjectRef<PhysicalMaterialMask>`, 색마다의 물리 재질을 색 이름의 필드를 가진 `MaskPhysicalMaterials`로 바꾸고 두 필드의 선행 검사를 없앰. 셰이더 번역 키는 그대로다. 198–202는 다른 브랜치의 몫이다 |
+| 201 | 2026-12-28 | 셰이더 특성 `castsRayTracedShadow`(판 24)와 렌더 상태의 같은 칸(8.3절, 9.4절). 머티리얼의 `castRayTracedShadows`가 광선 추적 그림자와 경로 추적에 닿는다(RayScene 1.4절). 생성 원문은 바뀌지 않는다 |
+| 200 | 2026-12-28 | 7.9절: 변위 함수만 차분 기울기로 여는 `MATERIAL_DISPLACEMENT_DERIVATIVES`(Polyte PY12c). 아직 배포하지 않은 번역 너겟 0x11 안의 변경이라 번호는 그대로다 |
+| 199 | 2026-12-27 | `Displacement` 핀을 번역한다(Polyte 9장, PY12a). 진입점 `Displacement`, tessellation이 켜졌고 값이 이어진 Surface 영역의 Opaque·Masked에만 나오는 정의 `MATERIAL_USES_DISPLACEMENT`와 함수 `EvaluateMaterialDisplacement`, 셰이더 특성 `usesDisplacement`(판 23). 인스턴스 사슬에서 크기·중립 높이·감쇠를 푸는 `ResolveMaterialDisplacement`. `traits.displacement`는 더는 선행 요구가 아니다. 다른 재질의 생성 원문은 바뀌지 않는다 |
+| 198 | 2026-12-28 | 6.8절: 번역 규칙 버전 7. 개정 195의 문맥 인자 이름이 Custom HLSL 노드가 있는 그래프의 생성 원문을 바꾼다. 개정 196·197이 버전 5·6을 먼저 써서 그다음 번호를 쓴다 |
 | 197 | 2026-12-28 | 6.8절: 번역 규칙 버전 6. 지형 레이어 가중치가 weightmap 좌표의 배율과 오프셋을 읽고 지형 출력 노드가 셰이더 특성을 바꿔 같은 그래프의 번역이 달라짐 |
 | 196 | 2026-12-28 | 6.8절: 번역 규칙 버전 5. 표면 lowering과 LayeredSurface(specular profile, 색 투과 블렌드)가 바뀌어 같은 그래프의 번역이 달라짐 |
+| 195 | 2026-12-27 | 6.13절 MS2f5(Showcase 보고): Custom HLSL 함수의 문맥 인자 이름을 `c`에서 UE와 같은 `Parameters`로 바꿔, 코드가 지역 변수나 입력 이름으로 `c`를 쓸 수 있다. 번역 규칙 버전은 개정 198에서 올린다 |
+| 194 | 2026-12-27 | 11.3절 EC4b(Strata 보고): 엔진 기본 머티리얼의 격자가 월드 위치를 법선 반대쪽으로 1cm 밀어 칸을 고른다. 칸 경계에 놓인 평평한 면의 줄무늬를 없앤다. 193은 비어 있다 |
 | 192 | 2026-12-27 | 19.4.3절: `Opaque` 참조 선언이 받는 클래스를 준다(`MaterialAssetReferenceField::assetType`). 전에는 에디터의 참조 칸이 클래스를 몰라 지형 grass 노드의 에셋을 고를 수 없었다 |
 | 191 | 2026-12-26 | 6.8절: 번역 규칙 버전 4. Convert의 적지 않은 기본값 알파(1)와 LayerStack 입력 핀의 이름이 바뀌어 같은 그래프의 번역이 달라짐 |
 | 190 | 2026-12-26 | 12.8절(MaterialEditor MED116): 쿠킹한 파라미터 표의 항목에 기본값을 정한 에셋(`MaterialParameterInfo::defaultOwner`)을 더함. `ResolveMaterialInstanceParameters`가 저장하지 않은 기본값(`MaterialDraftDefault`)을 받음 |

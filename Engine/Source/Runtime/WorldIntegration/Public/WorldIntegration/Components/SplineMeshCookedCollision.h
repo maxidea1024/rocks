@@ -26,9 +26,11 @@ namespace rocks {
 //   ...   // elements와 triangles를 채운다
 //   if (auto written = cooked.TryWrite(out); !written) { return written; }
 struct ROCKS_WORLDINTEGRATION_API SplineMeshCookedCollision {
-    static constexpr uint16 Version = 1;
+    // 2: 거울상 삼각형의 번호.
+    static constexpr uint16 Version = 2;
 
-    explicit SplineMeshCookedCollision(Allocator& allocator) noexcept : elements(allocator) {
+    explicit SplineMeshCookedCollision(Allocator& allocator) noexcept
+        : elements(allocator), mirroredTriangles(allocator) {
     }
 
     // 곡선이 점을 옮기는 값과 메시 에셋의 해시다. 단면 상자(meshBounds)와 Polyte cluster 배율은
@@ -36,8 +38,9 @@ struct ROCKS_WORLDINTEGRATION_API SplineMeshCookedCollision {
     static ContentHash KeyOf(const SplineMeshCurve& curve, const AssetId& mesh) noexcept;
 
     // 쿠킹 byte를 out 끝에 쓴다. 오류: 원소가 구·캡슐·테이퍼드 캡슐·convex가 아니거나 유한하지
-    // 않음, 원소가 BodyGeometryMaxElements보다 많음, 거부한 삼각형에 형상이 있음(InvalidArgument),
-    // 형상 byte의 오류(WriteCookedShape), 할당 실패. 실패하면 out에 일부가 남을 수 있다.
+    // 않음, 원소가 BodyGeometryMaxElements보다 많음, 거부한 삼각형에 형상이 있음, 거울상 번호가
+    // 커지지 않거나 형상 없이 있음(InvalidArgument), 형상 byte의 오류(WriteCookedShape), 할당 실패.
+    // 실패하면 out에 일부가 남을 수 있다.
     Result<void> TryWrite(Array<uint8>& out) const noexcept;
 
     // TryWrite가 쓴 byte를 읽어 allocator로 만든다. 오류: 손상된 byte CorruptData, 이 빌드보다 새
@@ -51,6 +54,9 @@ struct ROCKS_WORLDINTEGRATION_API SplineMeshCookedCollision {
     Array<BodyShapeElement> elements;
     // 휜 복잡 충돌 삼각형을 구운 형상이다. 메시에 없거나 물리가 거부했으면 비어 있다.
     SharedPtr<CookedShape> triangles;
+    // 휘면서 모서리의 차례를 바꾼 삼각형의 번호다(FindMirroredTriangles). 늘 커진다. 모서리 UV를
+    // 형상에 맞추는 데 쓴다. triangles가 비면 비어 있다.
+    Array<uint32> mirroredTriangles;
     // 물리가 휜 삼각형을 거부했는지다(triangles는 비어 있다). 쿠킹이 행을 다시 쓸 때 경고한다.
     bool hasRefusedTriangles = false;
     // 휜 값이 유한하지 않아 elements에서 빠진 원소 수다. 쓰임은 hasRefusedTriangles와 같다.

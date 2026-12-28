@@ -64,8 +64,32 @@ bool SameKey(const BatchEntry& left, const BatchEntry& right) noexcept {
 }
 
 bool Before(const BatchEntry& left, const BatchEntry& right) noexcept {
-    const uint32 leftKey[] = {left.meshIndex, left.meshGeneration, left.cull, left.materialIndex, left.materialGeneration, left.section, left.passKey, left.skinRow, left.splineMesh, left.lightmapIndex, left.lightmapGeneration, left.lightmapTexCoordPair, left.sceneRow};
-    const uint32 rightKey[] = {right.meshIndex, right.meshGeneration, right.cull, right.materialIndex, right.materialGeneration, right.section, right.passKey, right.skinRow, right.splineMesh, right.lightmapIndex, right.lightmapGeneration, right.lightmapTexCoordPair, right.sceneRow};
+    const uint32 leftKey[] = {left.meshIndex,
+                              left.meshGeneration,
+                              left.cull,
+                              left.materialIndex,
+                              left.materialGeneration,
+                              left.section,
+                              left.passKey,
+                              left.skinRow,
+                              left.splineMesh,
+                              left.lightmapIndex,
+                              left.lightmapGeneration,
+                              left.lightmapTexCoordPair,
+                              left.sceneRow};
+    const uint32 rightKey[] = {right.meshIndex,
+                               right.meshGeneration,
+                               right.cull,
+                               right.materialIndex,
+                               right.materialGeneration,
+                               right.section,
+                               right.passKey,
+                               right.skinRow,
+                               right.splineMesh,
+                               right.lightmapIndex,
+                               right.lightmapGeneration,
+                               right.lightmapTexCoordPair,
+                               right.sceneRow};
     for (usize index = 0; index < sizeof(leftKey) / sizeof(leftKey[0]); ++index) {
         if (leftKey[index] != rightKey[index]) {
             return leftKey[index] < rightKey[index];
@@ -87,6 +111,16 @@ void ApplyPassKey(MeshPass pass, uint32 passKey, InstanceBatch& batch) noexcept 
     batch.castContactShadow = (passKey & BatchFlagCastContactShadow) != 0;
     batch.alphaHoldout = (passKey & BatchFlagAlphaHoldout) != 0;
     batch.selfShadowOnly = (passKey & BatchFlagSelfShadowOnly) != 0;
+}
+
+// 인스턴스까지 본 컬 방향이다(53.3절). 뒷면을 그리는 인스턴스는 모든 pass에서, 양면으로 그림자를
+// 드리우는 인스턴스는 그림자 pass에서만 컬하지 않는다.
+graphics::CullMode DrawCullOf(const RenderScene& scene, uint32 row, MeshPass pass,
+                              graphics::CullMode cull) noexcept {
+    const bool isShadow = pass == MeshPass::ShadowDepth || pass == MeshPass::ShadowMaterial;
+    const bool bothSides = scene.DrawsBackFaces(row) ||
+                           (isShadow && (scene.Flags(row) & RenderInstanceCastShadowTwoSided) != 0);
+    return bothSides ? graphics::CullMode::None : cull;
 }
 
 // 입자 항목 하나의 묶음이다(53.13절 — 정렬·컬링 색인은 표가 view마다 한 번 만든다). 그릴 입자가
@@ -340,7 +374,7 @@ Result<uint32> AppendTranslucentBatches(
 
         const DrawItemKey& key = scene.DrawItems(entry.row)[entry.item];
         const RowInstances drawn(scene, gpuScene, rows.instances, entry.row, 0, false);
-        const FacingParts parts = SplitFacing(drawn, key.cull);
+        const FacingParts parts = SplitFacing(drawn, DrawCullOf(scene, entry.row, pass, key.cull));
         for (const FacingPart& part : parts.View()) {
             const uint32 count = math::Min(part.count, IndexRoom(indices, maxIndices));
             undrawn += part.count - count;
@@ -356,6 +390,8 @@ Result<uint32> AppendTranslucentBatches(
             batch.cull = part.cull;
             batch.material = key.material;
             batch.section = key.section;
+            batch.lightmapAtlas = key.lightmapAtlas;
+            batch.lightmapTexCoordPair = key.lightmapTexCoordPair;
             batch.cameraToBounds = scene.WorldBounds(entry.row).origin - cameraLocation;
             batch.skinRow =
                 scene.Kind(entry.row) == RenderInstanceKind::SkinnedMesh ? entry.row : NoSkinRow;
@@ -434,13 +470,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                 passKey |= state.selfShadowOnly ? BatchFlagSelfShadowOnly : 0u;
             }
 
-            // 양면 시전(53.3절)은 그림자 묶음의 cull만 끈다.
-            const bool shadowPass =
-                pass == MeshPass::ShadowDepth || pass == MeshPass::ShadowMaterial;
-            const graphics::CullMode cull =
-                shadowPass && (instanceFlags & RenderInstanceCastShadowTwoSided) != 0
-                    ? graphics::CullMode::None
-                    : key.cull;
+            const graphics::CullMode cull = DrawCullOf(scene, row, pass, key.cull);
 
             if (pass == MeshPass::BasePass || pass == MeshPass::Sky ||
                 pass == MeshPass::SingleLayerWater) {
@@ -483,13 +513,13 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             const uint32 splineMesh = scene.SplineMesh(row) != nullptr ? 1u : 0u;
             const FacingParts parts = SplitFacing(drawn, cull);
             for (const FacingPart& part : parts.View()) {
-                if (auto pushed = entries.TryPushBack(BatchEntry{
-                        key.mesh.slot.index, key.mesh.slot.generation,
-                        static_cast<uint32>(part.cull), key.material.slot.index,
-                        key.material.slot.generation, key.section, passKey, skinRow, splineMesh,
-                        key.lightmapAtlas.slot.index, key.lightmapAtlas.slot.generation,
-                        key.lightmapTexCoordPair, row, part.facing, part.count,
-                        static_cast<uint32>(item), candidate});
+                if (auto pushed = entries.TryPushBack(
+                        BatchEntry{key.mesh.slot.index, key.mesh.slot.generation,
+                                   static_cast<uint32>(part.cull), key.material.slot.index,
+                                   key.material.slot.generation, key.section, passKey, skinRow,
+                                   splineMesh, key.lightmapAtlas.slot.index,
+                                   key.lightmapAtlas.slot.generation, key.lightmapTexCoordPair, row,
+                                   part.facing, part.count, static_cast<uint32>(item), candidate});
                     !pushed) {
                     return Result<uint32>::Failure(pushed.Error());
                 }

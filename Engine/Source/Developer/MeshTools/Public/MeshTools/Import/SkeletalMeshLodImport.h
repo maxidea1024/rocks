@@ -57,8 +57,8 @@ PrepareSkeletalLodSource(const SkeletalMesh& mesh, Span<const SkeletonImportBone
 // 원본 LOD lod를 input으로 만들거나(lod == LOD 수) 바꾼다. ImportStaticMeshLod의 규칙에 더해:
 // - 새 LOD의 화면 크기는 앞 LOD의 절반이다. 모든 천의 lodMap을 한 칸 늘린다(쓰지 않음).
 // - 축소 설정은 늘 "줄이지 않음"이고 기준은 자기 번호다(UE — 정적 메시와 다르다).
-// - 있는 LOD의 화면 크기·hysteresis·뺄 본 목록은 그대로다. lodMaterialMap은 섹션과 같은 규칙으로
-//   옮긴다.
+// - 있는 LOD의 화면 크기·hysteresis·뺄 본 목록·굽는 pose는 그대로다. lodMaterialMap과 우선 섹션은
+//   섹션과 같은 규칙으로 옮긴다.
 // - 천 바인딩은 떼었다가 이름이 같은 묶음에 다시 붙인다. 붙이지 못한 천은 lost에 더한다
 //   (이 LOD를 줄여 만드는 LOD의 천도 그렇다).
 //

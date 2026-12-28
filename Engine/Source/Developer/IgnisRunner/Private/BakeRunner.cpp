@@ -11,6 +11,7 @@
 #include <IgnisCore/Backend/BakeUnitFile.h>
 #include <IgnisCore/Estimate/BakeSampleCounts.h>
 #include <IgnisCore/Scene/BakeSceneFile.h>
+#include <IgnisCore/Worker/BakeSampleSource.h>
 #include <IgnisCpu/MakeCpuBackend.h>
 #include <Platform/Thread.h>
 #include <Progress/ProgressBindingSuspend.h>
@@ -19,6 +20,7 @@
 #include <stdlib.h>
 
 #include "BakeFinisher.h"
+#include "BakeVolumeFinisher.h"
 
 namespace rocks::ignis {
 
@@ -123,6 +125,18 @@ ErrorCode BakeRunner::Execute() noexcept {
         return error;
     }
 
+    if (const ErrorCode error = MakeBackend(); error != ErrorCode::None) {
+        return error;
+    }
+
+    if (const ErrorCode error = PlanVolume(); error != ErrorCode::None) {
+        return error;
+    }
+
+    if (const ErrorCode error = ListUnits(); error != ErrorCode::None) {
+        return error;
+    }
+
     if (const ErrorCode error = FindFinishedUnits(); error != ErrorCode::None) {
         return error;
     }
@@ -136,6 +150,10 @@ ErrorCode BakeRunner::Execute() noexcept {
     }
 
     if (const ErrorCode error = FinishAllocations(); error != ErrorCode::None) {
+        return error;
+    }
+
+    if (const ErrorCode error = FinishVolume(); error != ErrorCode::None) {
         return error;
     }
 
@@ -205,7 +223,12 @@ ErrorCode BakeRunner::ReadScene() noexcept {
 
     targetSamples_ = BakeTargetSamples(scene_.settings);
     shadowSamples_ = BakeShadowSamples(scene_.settings);
-    auto units = ListBakeWorkUnits(scene_, allocator_);
+    volumeSamples_ = BakeVolumeSamples(scene_.settings);
+    return ErrorCode::None;
+}
+
+ErrorCode BakeRunner::ListUnits() noexcept {
+    auto units = ListBakeWorkUnits(scene_, static_cast<uint32>(volumeBricks_.Size()), allocator_);
     if (!units) {
         return units.Error();
     }
@@ -233,12 +256,17 @@ BakeUnitFileHeader BakeRunner::HeaderOf(const BakeWorkUnit& unit) const noexcept
     case BakeWorkUnitKind::ShadowDepthMap:
         out.targetSamples = 1;
         break;
+    case BakeWorkUnitKind::VolumeBricks:
+        out.hemispheres = BakeVolumeHemisphereCount;
+        out.targetSamples = volumeSamples_;
+        out.volumeTree = volumeHash_;
+        break;
     }
 
     return out;
 }
 
-ErrorCode BakeRunner::FindFinishedUnits() noexcept {
+ErrorCode BakeRunner::MakeBackend() noexcept {
     if (desc_.backend != BakeBackendKind::Cpu) {
         return ErrorCode::Unsupported;
     }
@@ -255,6 +283,23 @@ ErrorCode BakeRunner::FindFinishedUnits() noexcept {
     backend_ = static_cast<UniquePtr<BakeBackend>&&>(backend.Value());
     backendKind_ = backend_->Kind();
     backendVersion_ = backend_->Version();
+    return ErrorCode::None;
+}
+
+ErrorCode BakeRunner::PrepareBackend() noexcept {
+    if (isBackendPrepared_) {
+        return ErrorCode::None;
+    }
+
+    if (auto prepared = backend_->Prepare(scene_, desc_.cancel); !prepared) {
+        return prepared.Error();
+    }
+
+    isBackendPrepared_ = true;
+    return ErrorCode::None;
+}
+
+ErrorCode BakeRunner::FindFinishedUnits() noexcept {
     if (const ErrorCode error =
             store_.RemoveStale(static_cast<uint32>(units_.Size()),
                                static_cast<uint32>(scene_.allocations.Size()), system_);
@@ -267,9 +312,9 @@ ErrorCode BakeRunner::FindFinishedUnits() noexcept {
         return ErrorCode::OutOfMemory;
     }
 
-    constexpr BakeWorkUnitKind Kinds[] = {BakeWorkUnitKind::Lightmap,
-                                          BakeWorkUnitKind::StaticShadow,
-                                          BakeWorkUnitKind::ShadowDepthMap};
+    constexpr BakeWorkUnitKind Kinds[] = {
+        BakeWorkUnitKind::Lightmap, BakeWorkUnitKind::StaticShadow,
+        BakeWorkUnitKind::ShadowDepthMap, BakeWorkUnitKind::VolumeBricks};
     for (const BakeWorkUnitKind kind : Kinds) {
         if (const ErrorCode error = LoadUnits(kind); error != ErrorCode::None) {
             return error;
@@ -301,7 +346,7 @@ ErrorCode BakeRunner::LoadUnits(BakeWorkUnitKind kind) noexcept {
         CountWork();
         return error;
     };
-    if (kind == BakeWorkUnitKind::Lightmap) {
+    if (kind == BakeWorkUnitKind::Lightmap || kind == BakeWorkUnitKind::VolumeBricks) {
         return Split(units.Size(), load);
     }
 
@@ -325,6 +370,8 @@ uint64 BakeRunner::WorkOf(const BakeWorkUnit& unit) const noexcept {
         return unit.rect.TexelCount() * targetSamples_;
     case BakeWorkUnitKind::StaticShadow:
         return MeasureBakeShadowWork(scene_, unit);
+    case BakeWorkUnitKind::VolumeBricks:
+        return VolumeWorkOf(uint64{unit.brickCount} * BakeVolumeBrickPoints);
     case BakeWorkUnitKind::ShadowDepthMap:
         break;
     }
@@ -346,6 +393,7 @@ ErrorCode BakeRunner::StartProgress() noexcept {
         work += WholeBakeAllocation(allocation).TexelCount() * BakeFinishWorkPerTexel;
     }
 
+    work += BakeVolumeFinisher::WorkOf(volumeBricks_.Size());
     auto counter = ProgressCounter::ForTask(*desc_.task, work);
     if (!counter) {
         return counter.Error();
@@ -360,11 +408,11 @@ ErrorCode BakeRunner::ComputePending() noexcept {
         return ErrorCode::None;
     }
 
-    if (auto prepared = backend_->Prepare(scene_, desc_.cancel); !prepared) {
-        return prepared.Error();
+    if (const ErrorCode error = PrepareBackend(); error != ErrorCode::None) {
+        return error;
     }
 
-    // 번호가 종류 순서라 라이트맵 단위가 앞에 모여 있다.
+    // 번호가 종류 순서라 라이트맵 단위가 앞에, 볼륨 단위가 뒤에 모여 있다.
     usize lightmaps = 0;
     while (lightmaps < pending_.Size() &&
            units_[pending_[lightmaps]].kind == BakeWorkUnitKind::Lightmap) {
@@ -376,7 +424,13 @@ ErrorCode BakeRunner::ComputePending() noexcept {
         return error;
     }
 
-    for (usize index = lightmaps; index < pending_.Size(); ++index) {
+    usize volumes = pending_.Size();
+    while (volumes > lightmaps &&
+           units_[pending_[volumes - 1]].kind == BakeWorkUnitKind::VolumeBricks) {
+        --volumes;
+    }
+
+    for (usize index = lightmaps; index < volumes; ++index) {
         const uint32 unit = pending_[index];
         const ErrorCode error = units_[unit].kind == BakeWorkUnitKind::StaticShadow
                                     ? ComputeShadow(unit)
@@ -386,7 +440,7 @@ ErrorCode BakeRunner::ComputePending() noexcept {
         }
     }
 
-    return ErrorCode::None;
+    return ComputeVolume(pending_.View().Slice(volumes, pending_.Size() - volumes));
 }
 
 ErrorCode BakeRunner::ComputeLightmaps(Span<const uint32> units) noexcept {
@@ -639,11 +693,7 @@ ErrorCode BakeRunner::FinishAllocations() noexcept {
     while (!finisher.IsDone()) {
         const ErrorCode error = finisher.FinishBatch();
         if (error == ErrorCode::CorruptData) {
-            // 계산한 뒤에 단위 파일이 바뀌었다. 다음 실행이 그 단위를 다시 계산한다.
-            BakeRunDiagnostic out;
-            out.code = IgnisDiagnosticCode::ResultChecksumMismatch;
-            out.severity = IgnisDiagnosticSeverity::Error;
-            isFailureRecorded_ = static_cast<bool>(diagnostics_.TryPushBack(out));
+            RecordChangedUnit();
         }
 
         if (error != ErrorCode::None) {
@@ -659,6 +709,14 @@ ErrorCode BakeRunner::FinishAllocations() noexcept {
     return finished_.TryAppend(finisher.Allocations()) ? ErrorCode::None : ErrorCode::OutOfMemory;
 }
 
+void BakeRunner::RecordChangedUnit() noexcept {
+    // 다음 실행이 그 단위를 다시 계산한다.
+    BakeRunDiagnostic out;
+    out.code = IgnisDiagnosticCode::ResultChecksumMismatch;
+    out.severity = IgnisDiagnosticSeverity::Error;
+    isFailureRecorded_ = static_cast<bool>(diagnostics_.TryPushBack(out));
+}
+
 ErrorCode BakeRunner::WriteResult() noexcept {
     BakeResultFile result(system_);
     Array<ContentHash> hashes(system_);
@@ -670,9 +728,11 @@ ErrorCode BakeRunner::WriteResult() noexcept {
     }
 
     for (usize unit = 0; unit < stored_.Size(); ++unit) {
-        // 표본 수는 라이트맵 단위만 센다.
+        // 표본 수는 라이트맵과 볼륨 단위만 센다.
         if (units_[unit].kind == BakeWorkUnitKind::Lightmap) {
             result.allocations[units_[unit].allocation].samples.Add(stored_[unit].totals);
+        } else if (units_[unit].kind == BakeWorkUnitKind::VolumeBricks) {
+            result.volumeSamples.Add(stored_[unit].totals);
         }
 
         if (!hashes.TryPushBack(stored_[unit].hash)) {
@@ -692,9 +752,9 @@ ErrorCode BakeRunner::WriteResult() noexcept {
     result.unitCount = static_cast<uint32>(units_.Size());
     result.backend = backendKind_;
     result.backendVersion = backendVersion_;
-    result.checksum = HashBakeResult(hashes.View(), allocationHashes.View());
-    if (const ErrorCode error = RecordSamples(result.allocations.View());
-        error != ErrorCode::None) {
+    result.volume = bakedVolume_;
+    result.checksum = HashBakeResult(hashes.View(), allocationHashes.View(), result.volume);
+    if (const ErrorCode error = RecordSamples(result); error != ErrorCode::None) {
         return error;
     }
 
@@ -756,13 +816,12 @@ void BakeRunner::RecordFailure(ErrorCode error) noexcept {
 }
 
 ErrorCode BakeRunner::RecordMismatches() noexcept {
-    constexpr usize FieldCount = static_cast<usize>(BakeUnitFileField::Content) + 1;
-    uint64 counts[FieldCount] = {};
+    uint64 counts[BakeUnitFileFieldCount] = {};
     for (const StoredBakeUnit& stored : stored_) {
         ++counts[static_cast<usize>(stored.mismatch)];
     }
 
-    for (usize field = 1; field < FieldCount; ++field) {
+    for (usize field = 1; field < BakeUnitFileFieldCount; ++field) {
         if (counts[field] == 0) {
             continue;
         }
@@ -782,38 +841,44 @@ ErrorCode BakeRunner::RecordMismatches() noexcept {
     return ErrorCode::None;
 }
 
-ErrorCode BakeRunner::RecordSamples(Span<const BakeAllocationResult> allocations) noexcept {
-    for (usize index = 0; index < allocations.Size(); ++index) {
-        if (const ErrorCode error =
-                RecordInvalidTexels(static_cast<uint32>(index), allocations[index]);
-            error != ErrorCode::None) {
-            return error;
-        }
-
-        const BakeSampleTotals& totals = allocations[index].samples;
+ErrorCode BakeRunner::RecordSamples(const BakeResultFile& result) noexcept {
+    for (usize index = 0; index < result.allocations.Size(); ++index) {
+        const BakeAllocationResult& allocation = result.allocations[index];
         BakeRunDiagnostic out;
         out.allocation = static_cast<uint32>(index);
-        if (totals.rejectedSamples > 0) {
-            out.code = IgnisDiagnosticCode::SamplesDiscarded;
-            out.severity =
-                totals.rejectedSamples > totals.finishedSamples / BakeRejectedWarningDivisor
-                    ? IgnisDiagnosticSeverity::Warning
-                    : IgnisDiagnosticSeverity::Info;
-            out.detail = totals.rejectedSamples;
-            out.values[0] = totals.finishedSamples;
-            if (!diagnostics_.TryPushBack(out)) {
-                return ErrorCode::OutOfMemory;
-            }
+        out.values[1] = static_cast<uint64>(BakeSampleSource::Lightmap);
+        ErrorCode error = RecordInvalidTexels(out.allocation, allocation);
+        error = error == ErrorCode::None ? RecordTotals(allocation.samples, out) : error;
+        if (error != ErrorCode::None) {
+            return error;
         }
+    }
 
-        if (totals.overflowRays > 0) {
-            out.code = IgnisDiagnosticCode::TranslucentLayersExceeded;
-            out.severity = IgnisDiagnosticSeverity::Info;
-            out.detail = totals.overflowRays;
-            out.values[0] = 0;
-            if (!diagnostics_.TryPushBack(out)) {
-                return ErrorCode::OutOfMemory;
-            }
+    BakeRunDiagnostic out;
+    out.values[1] = static_cast<uint64>(BakeSampleSource::Volume);
+    return RecordTotals(result.volumeSamples, out);
+}
+
+ErrorCode BakeRunner::RecordTotals(const BakeSampleTotals& totals, BakeRunDiagnostic out) noexcept {
+    if (totals.rejectedSamples > 0) {
+        out.code = IgnisDiagnosticCode::SamplesDiscarded;
+        out.severity = totals.rejectedSamples > totals.finishedSamples / BakeRejectedWarningDivisor
+                           ? IgnisDiagnosticSeverity::Warning
+                           : IgnisDiagnosticSeverity::Info;
+        out.detail = totals.rejectedSamples;
+        out.values[0] = totals.finishedSamples;
+        if (!diagnostics_.TryPushBack(out)) {
+            return ErrorCode::OutOfMemory;
+        }
+    }
+
+    if (totals.overflowRays > 0) {
+        out.code = IgnisDiagnosticCode::TranslucentLayersExceeded;
+        out.severity = IgnisDiagnosticSeverity::Info;
+        out.detail = totals.overflowRays;
+        out.values[0] = 0;
+        if (!diagnostics_.TryPushBack(out)) {
+            return ErrorCode::OutOfMemory;
         }
     }
 

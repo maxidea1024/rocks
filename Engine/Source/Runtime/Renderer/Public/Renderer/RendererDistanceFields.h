@@ -12,6 +12,7 @@
 #include <Renderer/GlobalDistanceFieldClipmaps.h>
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/MeshDistanceFieldStreaming.h>
+#include <Renderer/TerrainFieldScene.h>
 
 namespace rocks::render {
 
@@ -104,22 +105,31 @@ public:
     DistanceFieldScene* FindScene(RenderSceneId scene) noexcept;
     const DistanceFieldScene* FindScene(RenderSceneId scene) const noexcept;
 
+    // 장면에서 전역 거리장에 넣는 지형이다(켜져 있지 않거나 모르는 장면이면 null).
+    TerrainFieldScene* FindTerrains(RenderSceneId scene) noexcept;
+    const TerrainFieldScene* FindTerrains(RenderSceneId scene) const noexcept;
+
+    // 어느 장면이든 넣을 지형이 있는가다. 있으면 메시가 없어도 빈 거리장 표를 만든다(37.5s절
+    // RDD160).
+    bool HasTerrains() const noexcept;
+
 private:
     struct SceneEntry {
         SceneEntry(Allocator& allocator, RenderSceneId sceneId) noexcept
-            : id(sceneId), objects(allocator) {
+            : id(sceneId), objects(allocator), terrains(allocator) {
         }
 
         RenderSceneId id;
         DistanceFieldScene objects;
+        TerrainFieldScene terrains;
     };
 
     void Release() noexcept;
     // view가 전역 거리장을 쓰는가와, view들이 장면 거리장을 쓰는가다(37.5d절 3.3).
     bool WantsGlobalField(const ViewDesc& view) const noexcept;
     bool WantsScene(Span<const ViewDesc> views) const noexcept;
-    Result<void> UpdateGlobalViews(const DistanceFieldScene& objects, RenderSceneId scene,
-                                   Span<const ViewDesc> views, uint64 frame) noexcept;
+    Result<void> UpdateGlobalViews(const SceneEntry& entry, Span<const ViewDesc> views,
+                                   uint64 frame) noexcept;
     Result<SceneEntry*> FindOrCreate(RenderSceneId scene) noexcept;
 
     Allocator* allocator_;

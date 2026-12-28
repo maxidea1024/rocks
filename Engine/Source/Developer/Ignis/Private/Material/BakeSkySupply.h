@@ -17,7 +17,7 @@
 // 스레드: 평가 작업마다 하나를 만든다.
 namespace rocks::bake_material {
 
-class BakeSkySupply final : public BakeMaterialInputs {
+class ROCKS_IGNIS_API BakeSkySupply final : public BakeMaterialInputs {
 public:
     // view.gridSide는 cube 한 변이다.
     BakeSkySupply(const BakeContextTable& table, const BakeMaterialValues& values,

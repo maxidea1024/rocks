@@ -7,6 +7,9 @@
 #include "MeshClothPaintWindowTestSupport.h"
 #include "MeshClothTestSupport.h"
 
+#include <Animation/AnimationClip.generated.h>
+#include <Animation/Skeleton.generated.h>
+#include <AssetDatabase/EditorPackageSet.h>
 #include <Base/InitializerList.h>
 #include <Core/Text/String.h>
 #include <Mesh/Common/MeshSectionInfoEntry.h>
@@ -76,6 +79,24 @@ struct EditBench {
     ClothEditing editing;
     bool ready = false;
 };
+
+// 뿌리 root와 그 자식 tip을 채운다. tip은 z로 10 떨어져 있다.
+bool FillBones(Scene& scene, BoneHierarchy& bones) noexcept {
+    const StringView labels[] = {"root", "tip"};
+    for (int32 index = 0; index < 2; ++index) {
+        BoneInfo bone(scene.allocator);
+        bone.name = scene.Intern(labels[index]);
+        bone.parentIndex = index == 0 ? NoParentBone : 0;
+        Transform pose;
+        pose.translation.z = 10.0 * index;
+        if (!bone.exportName.TryAssign(labels[index]) || !bones.bones.TryPushBack(Move(bone)) ||
+            !bones.referencePose.TryPushBack(pose)) {
+            return false;
+        }
+    }
+
+    return true;
+}
 
 // 판 하나를 창에 붙인 자리다. 받은 값을 적어 둔다.
 struct CreateBench {
@@ -333,7 +354,7 @@ TEST(MeshClothCreate_VertexBudget) {
     mesh_cloth_paint_window_test::PaintRig rig({});
     REQUIRE(bench.ready && rig.ready);
     bench.editing.Set(*bench.scene.bodyDoc, bench.scene.commands, bench.scene.body, &bench.window,
-                      rig.config.Get());
+                      nullptr, rig.config.Get());
     const auto budget = [&rig](StringView value) noexcept {
         return rig.config
                    ->AddAssignment(config::ConfigLayer::Project, "Test",
@@ -363,6 +384,75 @@ TEST(MeshClothCreate_VertexBudget) {
     CHECK(!bench.editing.CreateCloth({.lod = 0, .section = 0, .name = ""}).HasValue());
     CHECK(bench.window.notices == 3u);
     bench.editing.Reset();
+}
+
+// 본을 빼며 pose를 굽는 LOD의 천은 패키지를 받은 편집만 만든다. 클립은 만들 때 열고 다시 닫는다.
+// 패키지가 없거나 클립을 열 수 없으면 알리고 메시를 그대로 둔다. 굽지 않는 LOD는 그때도 된다.
+TEST(MeshClothCreate_BakePoseLod) {
+    constexpr uint64 SkeletonId = 7391;
+    constexpr uint64 ClipId = 7393;
+    constexpr uint64 AbsentId = 7399;
+    EditBench bench(false);
+    REQUIRE(bench.ready);
+    Scene& scene = bench.scene;
+    EditorPackageSet& packages = scene.assets.session.Packages();
+    REQUIRE(scene.Create("/Game/SK_Body", ObjectTypeIdOf<Skeleton>(), SkeletonId) &&
+            scene.Create("/Game/A_Pose", ObjectTypeIdOf<AnimationClip>(), ClipId));
+    const ObjectHandle skeleton = RepresentativeOf(packages, SkeletonId);
+    const ObjectHandle clip = RepresentativeOf(packages, ClipId);
+    const auto fillPackages = [&]() noexcept {
+        auto skeletonBorrow = scene.Registry().ResolveForWrite<Skeleton>(scene.Access(), skeleton);
+        auto clipBorrow = scene.Registry().ResolveForWrite<AnimationClip>(scene.Access(), clip);
+        if (!skeletonBorrow || !clipBorrow) {
+            return false;
+        }
+
+        auto bones = skeletonBorrow.Value().Get();
+        auto value = clipBorrow.Value().Get();
+        return bones && value && FillBones(scene, bones.Value()->bones) &&
+               bones.Value()->retargetModes.TryPushBack(BoneTranslationRetarget::Animation) &&
+               bones.Value()->retargetModes.TryPushBack(BoneTranslationRetarget::Animation) &&
+               scene.Registry().SetReference(scene.Access(), clip, value.Value()->skeleton,
+                                             skeleton);
+    };
+    REQUIRE(fillPackages());
+    // 저장하고 클립을 닫아 둔다. 스켈레톤은 메시가 가리키므로 열어 둔다.
+    const auto save = [&](uint64 id) noexcept {
+        auto writing = scene.assets.session.BeginWrite();
+        return writing && packages.MarkDirty(FixedId(id)) &&
+               packages.Save(FixedId(id), writing.Value().Lock(), EditorSaveOptions{});
+    };
+    REQUIRE(save(SkeletonId) && save(ClipId) && packages.Close(FixedId(ClipId)));
+    REQUIRE(scene.SetBodySkeleton(skeleton));
+    constexpr StringView Fields[] = {"sourceLods", "bones"};
+    const auto useClip = [&](uint64 id) noexcept {
+        return scene.EditBody(Fields, [&](SkeletalMesh& mesh) noexcept {
+            mesh.bones.bones.Clear();
+            mesh.bones.referencePose.Clear();
+            CHECK(FillBones(scene, mesh.bones));
+            SkeletalMeshSourceLod& lod = mesh.sourceLods[1];
+            lod.bonesToRemove.Clear();
+            CHECK(lod.bonesToRemove.TryPushBack(mesh.bones.bones[1].name) &&
+                  lod.bakePose.TryAssign(FixedId(id), ""));
+        });
+    };
+    REQUIRE(useClip(ClipId));
+    const usize before = bench.UndoCount();
+    const usize open = packages.Count();
+    // 패키지를 받지 않았다.
+    CHECK(!bench.editing.CreateCloth({.lod = 1, .section = 0, .name = "Closed"}).HasValue());
+    CHECK(bench.window.notices == 1u && bench.UndoCount() == before && bench.ClothCount() == 0u);
+
+    bench.editing.Set(*scene.bodyDoc, scene.commands, scene.body, &bench.window, &packages);
+    CHECK(bench.editing.CreateCloth({.lod = 1, .section = 0, .name = "Baked"}).HasValue());
+    CHECK(bench.window.notices == 1u && bench.ClothCount() == 1u);
+    CHECK(packages.Find(FixedId(ClipId)) == nullptr && packages.Count() == open);
+
+    REQUIRE(useClip(AbsentId));
+    CHECK(!bench.editing.CreateCloth({.lod = 1, .section = 0, .name = "Absent"}).HasValue());
+    CHECK(bench.window.notices == 2u && bench.ClothCount() == 1u);
+    CHECK(bench.editing.CreateCloth({.lod = 0, .section = 0, .name = "Full"}).HasValue());
+    CHECK(bench.window.notices == 2u && bench.ClothCount() == 2u);
 }
 
 // 새 천 판은 처음 이름을 보이고 Create가 켜져 있다. 누르면 칸의 값이 간다.

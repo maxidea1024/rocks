@@ -6,16 +6,16 @@
 #include <IgnisCore/Backend/BakeUnitFileHeader.h>
 
 // 작업 단위 파일의 겉(헤더·압축·해시)이다. 본문은 종류마다 다르다(BakeUnitFile·
-// BakeShadowUnitFile·BakeDepthMapUnitFile).
+// BakeShadowUnitFile·BakeDepthMapUnitFile·BakeVolumeUnitFile).
 namespace rocks::ignis {
 
 // 파일 헤더의 크기다.
-inline constexpr usize BakeUnitFrameHeaderBytes = 112;
+inline constexpr usize BakeUnitFrameHeaderBytes = 152;
 
 // 파일 앞의 헤더다. 압축 크기 말고는 모두 해시에 들어간다.
 struct BakeUnitPreamble {
     BakeUnitFileHeader header;
-    // 반투명 층이 넘친 광선 수다(라이트맵 단위만).
+    // 반투명 층이 넘친 광선 수다(라이트맵과 볼륨 단위만).
     uint64 overflowRays = 0;
     // 압축 전과 뒤의 본문 크기다. 쓸 때는 WriteBakeUnitFrame이 채운다.
     uint64 bodyBytes = 0;

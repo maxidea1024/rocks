@@ -125,6 +125,52 @@ constinit CVar<float> FogDensityClampVar =
               "steps through deep valleys (UE r.PathTracing.FogDensityClamp).")
         .Range(1.0f, 256.0f);
 
+constinit CVar<bool> VolumeLightSamplingVar =
+    cvar::Var("render.path_tracing.volume_light_sampling", Defaults.volumeLightSampling)
+        .Help("Pick a point light, spot light or rect light along every ray that goes through fog, "
+              "air or volumes. Changes only the noise and cost, not the result (UE "
+              "r.PathTracing.VolumeMISMode).");
+
+constinit CVar<float> HeterogeneousVoxelSizeVar =
+    cvar::Var("render.path_tracing.heterogeneous_voxel_size", Defaults.heterogeneousVoxelSize)
+        .Help("Size in centimeters of the smallest cell of the grid that holds heterogeneous "
+              "volumes. Smaller cells keep more detail and cost more memory and time (UE "
+              "r.HeterogeneousVolumes.OrthoGrid.ShadingRate).")
+        .Range(0.1f, 100.0f);
+
+constinit CVar<bool> ReferenceCloudsVar =
+    cvar::Var("render.path_tracing.reference_clouds", Defaults.referenceClouds)
+        .Help("Trace paths through volumetric clouds in views whose paths go through the "
+              "atmosphere. Without it the clouds of the raster renderer are drawn over the image "
+              "(UE r.PathTracing.EnableReferenceClouds).");
+
+constinit CVar<int32> CloudMapResolutionVar =
+    cvar::Var("render.path_tracing.cloud_map_resolution", Defaults.cloudMapResolution)
+        .Help("Cells along each side of the map that lets rays skip empty sky. More cells follow "
+              "the clouds more closely and cost more memory (UE "
+              "r.PathTracing.CloudAccelerationMap.Resolution).")
+        .Range(16, 2048);
+
+constinit CVar<int32> CloudMapSamplesVar =
+    cvar::Var("render.path_tracing.cloud_map_samples", Defaults.cloudMapSamples)
+        .Help("How many times the cloud material is measured in each cell of the map. Too few "
+              "samples miss thin or dense parts of the clouds (UE "
+              "r.PathTracing.CloudAccelerationMap.NumSamples).")
+        .Range(1, 1024);
+
+constinit CVar<int32> CloudMultipleScatteringVar =
+    cvar::Var("render.path_tracing.cloud_multiple_scattering", Defaults.cloudMultipleScattering)
+        .Help("How light bounces inside clouds. 0 scatters once. 1 approximates further bounces "
+              "with the multiple scattering settings of the material. 2 follows every bounce, "
+              "which is slow and needs many bounces (UE r.PathTracing.CloudMultipleScatterMode).")
+        .Range(0, 2);
+
+constinit CVar<float> CloudRoughnessCutoffVar =
+    cvar::Var("render.path_tracing.cloud_roughness_cutoff", Defaults.cloudRoughnessCutoff)
+        .Help("Paths that are rougher than this do not see clouds. 1 shows clouds to every path "
+              "(UE r.PathTracing.CloudRoughnessCutoff).")
+        .Range(0.0f, 1.0f);
+
 constinit CVar<bool> AdaptiveSamplingVar =
     cvar::Var("render.path_tracing.adaptive_sampling", Defaults.adaptiveSampling)
         .Help("Stop sampling pixels that are already smooth (UE r.PathTracing.AdaptiveSampling).");
@@ -153,7 +199,10 @@ Result<void> RegisterPathTracingCVars(config::ConfigContext& context) noexcept {
         cvars::MaxSubsurfaceBouncesVar, cvars::SubsurfaceGuidingRatioVar,
         cvars::EnergyConservationVar, cvars::DecalRoughnessCutoffVar, cvars::SkyLightSamplingVar,
         cvars::ReferenceAtmosphereVar, cvars::AtmosphereGroundVar, cvars::AnalyticTransmittanceVar,
-        cvars::MaxVolumeStepsVar, cvars::FogDensityClampVar, cvars::AdaptiveSamplingVar,
+        cvars::MaxVolumeStepsVar, cvars::FogDensityClampVar, cvars::VolumeLightSamplingVar,
+        cvars::HeterogeneousVoxelSizeVar, cvars::ReferenceCloudsVar, cvars::CloudMapResolutionVar,
+        cvars::CloudMapSamplesVar, cvars::CloudMultipleScatteringVar,
+        cvars::CloudRoughnessCutoffVar, cvars::AdaptiveSamplingVar,
         cvars::AdaptiveErrorThresholdVar, cvars::DenoiserVar);
 }
 
@@ -179,6 +228,13 @@ PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
     settings.analyticTransmittance = cvars::AnalyticTransmittanceVar.Get();
     settings.maxVolumeSteps = cvars::MaxVolumeStepsVar.Get();
     settings.fogDensityClamp = cvars::FogDensityClampVar.Get();
+    settings.volumeLightSampling = cvars::VolumeLightSamplingVar.Get();
+    settings.heterogeneousVoxelSize = cvars::HeterogeneousVoxelSizeVar.Get();
+    settings.referenceClouds = cvars::ReferenceCloudsVar.Get();
+    settings.cloudMapResolution = cvars::CloudMapResolutionVar.Get();
+    settings.cloudMapSamples = cvars::CloudMapSamplesVar.Get();
+    settings.cloudMultipleScattering = cvars::CloudMultipleScatteringVar.Get();
+    settings.cloudRoughnessCutoff = cvars::CloudRoughnessCutoffVar.Get();
     settings.adaptiveSampling = cvars::AdaptiveSamplingVar.Get();
     settings.adaptiveErrorThreshold = cvars::AdaptiveErrorThresholdVar.Get();
     settings.denoiser = cvars::DenoiserVar.Get();

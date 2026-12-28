@@ -92,7 +92,7 @@ internal static class MetaProbeIdentity
 
     // 선언 subobject 시험(MetaTests.Subobjects)의 타입·필드·subobject다. legacy는 field로 등록해 kind 변경 거부를 본다.
     // interface 시험(MetaTests.Interfaces — Docs/Design/InterfaceReflection.ko.md IF1a)의 타입이다.
-    private static readonly string[] InterfaceTypes = ["probe::IUse", "probe::IReuse", "probe::IMark", "probe::Impl", "probe::Holder2", "probe::Impl2", "probe::ITag", "probe::Partial", "probe::IEd", "probe::IScore", "probe::IScore2", "probe::IPong", "probe::IRank", "probe::INative", "probe::IPick", "probe::Concealed", "probe::Shown"];
+    private static readonly string[] InterfaceTypes = ["probe::IUse", "probe::IReuse", "probe::IMark", "probe::Impl", "probe::Holder2", "probe::Impl2", "probe::ITag", "probe::Partial", "probe::IEd", "probe::IScore", "probe::IScore2", "probe::IPong", "probe::IRank", "probe::INative", "probe::IPick", "probe::Concealed", "probe::Shown", "probe::IButton"];
 
     // native 편집 데이터 hook 짝 시험(MetaTests.EditHooks — CN-D30)과 쿠킹 레벨 데이터 hook 시험(MetaTests.CookedLevelData — TNR13b1)의 기반 타입이다.
     private static readonly string[] EditHookTypes = ["probe::NativeBase", "probe::CookedBase"];
@@ -124,6 +124,11 @@ internal static class MetaProbeIdentity
     private static readonly string[] CheatTypes = ["rocks::CheatSet", "probe::Cheats", "probe::Team", "probe::Spot", "probe::Bag"];
 
     private static readonly string[] CheatFields = ["probe::Spot::x", "probe::Spot::y", "probe::Bag::target"];
+
+    // 세부 패널 버튼 시험(MetaTests.EditorButtons)의 함수다.
+    private static readonly string[] EditorButtonFunctions =
+        ["probe::Value::Rebuild", "probe::Value::Check", "probe::Value::Plain", "probe::Value::Hidden", "probe::Value::TryRefresh", "probe::Value::Refresh",
+            "probe::Value::Go", "probe::IButton::Go"];
 
     private static readonly string[] CheatFunctions =
         ["probe::Cheats::God", "probe::Cheats::GiveItem", "probe::Cheats::Teleport", "probe::Cheats::Plain", "probe::Cheats::Count",
@@ -232,7 +237,7 @@ internal static class MetaProbeIdentity
                 manifest.Register("function", name);
             }
 
-            foreach (string name in FunctionNames.Concat(SetterFunctions).Concat(ComputedFunctions).Concat(OverrideFunctions).Concat(CheatFunctions))
+            foreach (string name in FunctionNames.Concat(SetterFunctions).Concat(ComputedFunctions).Concat(OverrideFunctions).Concat(CheatFunctions).Concat(EditorButtonFunctions))
             {
                 manifest.Register("function", name);
             }

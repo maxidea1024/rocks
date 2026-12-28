@@ -14,6 +14,7 @@ StaticMesh : StreamableRenderAsset
     virtualGeometry    : VirtualGeometrySettings                    // 보존(UE NaniteSettings, 5.5.1절 5)
     complexCollisionMesh : ObjectRef<StaticMesh>                    // 보존(물리 쿠킹 단계 — Build 의존 선언은 그때)
     distanceFieldReplacementMesh : ObjectRef<StaticMesh>            // Build 의존(거리장 — Renderer 37.5a절)
+    displacementMaps : StructRefArray<MeshDisplacementMap>          // 슬롯마다의 높이 그림. Build 의존(Polyte 9.8절)
     generateMeshDistanceField : bool = false                         // EditorOnly, UE bGenerateMeshDistanceField
   저장(쿠킹에도 남음):
     materialSlots      : StructRefArray<MeshMaterialSlot>
@@ -139,7 +140,7 @@ MA2b를 셋으로 나눈다. MA2b1 = 타입과 로드 검증, MA2b2 = 쿠킹 패
 6. **빌드 입력.** 슬롯 이름은 `materialSlots[*].importedSlotName`이다. 섹션 정보는 (원본 LOD, 섹션) 항목 → 없으면 (0, 섹션) 항목(UE `FMeshSectionInfoMap::Get`의 LOD 0 대체 — StaticMesh.cpp 6519~) → 없으면 슬롯 대응(materialIndex는 MA2a 5.4절 11, 나머지는 기본값)이다. LOD 0 항목을 대신 쓸 때 `disabled`는 거짓이다(4.4절 — 물려받지 않는다). UE의 마지막 대체는 `FMeshSectionInfo(섹션 번호)`라 materialIndex = 섹션 번호인데, Rocks는 이름 대응 결과를 쓴다(MA2a에서 정한 차이 — 이름이 맞으면 같다). bounds 확장은 넘기지 않는다(0 — 확장은 쿠킹 데이터 밖, 5.5.1절 9).
 7. **bounds.** `renderData` bounds는 쿠킹 LOD 0 빌드 결과(확장 없음)다(UE `RenderData->Bounds` — 확장은 `ExtendedBounds`에만, StaticMesh.cpp 7287–7310).
 8. **화면 크기.** `autoComputeLodScreenSize`면 UE `ResolveSectionInfo`(StaticMesh.cpp 3105~)의 식이다: 쿠킹 LOD 0은 2.0(`LOD0ScreenSize`), 줄인 LOD는 축소 오차가 `pixelError` 픽셀로 보이는 거리의 화면 크기(1920×1080, 시야각 90도), 그 밖은 0.75^i다. 앞 LOD보다 크면 앞 값의 절반이다. 함수는 `MeshTools/StaticMeshScreenSizes.h`의 `StaticMeshAutoScreenSizes`다. 아니면 그 LOD의 원본 LOD `screenSize`를 대상 프로파일로 푼 값이다. i는 쿠킹 LOD 번호다. UE는 축소 LOD(교환 경로 baked)를 MaxDeviation 투영식으로 계산하므로 교환 임포터(UX3b)는 UE가 푼 화면 크기를 값으로 가져오고 `autoComputeLodScreenSize`를 끈다. 화면 크기는 너겟 밖에서 계산한다(프로파일이 달라도 너겟을 함께 쓴다).
-9. **플랫폼 값과 LOD 번호 필드.** 쿠킹 패키지의 `minLod`·`numStreamedLods`의 `defaultValue`는 대상 프로파일로 푼 값이다(맵은 EditorOnly라 빠진다 — UE `FPerPlatformProperty` 쿠킹과 같다). `minLod`·`lodForCollision`은 원본 LOD 번호를 쿠킹 LOD 번호로 옮긴다(뺀 LOD면 그 다음 쿠킹 LOD, 없으면 마지막) 뒤 [0, 쿠킹 LOD 수 − 1]로 자른다(UE Clamp). `numStreamedLods`(개수, −1 = 그룹 기본)는 그대로다. 되돌리기가 원래 값을 복원한다.
+9. **플랫폼 값과 LOD 번호 필드.** 쿠킹 패키지의 `minLod`·`numStreamedLods`의 `defaultValue`는 대상 프로파일로 푼 값이다(맵은 EditorOnly라 빠진다 — UE `FPerPlatformProperty` 쿠킹과 같다). `minLod`·`lodForCollision`은 원본 LOD 번호를 쿠킹 LOD 번호로 옮긴다(뺀 LOD면 그 다음 쿠킹 LOD, 없으면 마지막) 뒤 [0, 쿠킹 LOD 수 − 1]로 자른다(UE Clamp). `numStreamedLods`는 5.8.3절 4로 푼 수다. 되돌리기가 원래 값을 복원한다.
 10. **너겟.** bucket은 새 `NuggetBucketMesh`(`"mesh"`)이고 SCC Record(구성원 하나)다. 지역 키는 머리·TypeId·`StaticMeshBuildVersion`(패킹·LOD 입력 규칙 버전 — 텍스처 `TextureBuildVersion`과 같은 역할)·`MeshMikkTSpacePatchVersion`·`MeshBuildThresholdVersion`·색 형식·장치 유무(3번)와 쿠킹 LOD마다 (원본 종류, 위상 SHA-256·크기, 요소 수, 속성 레코드(이름·요소·타입·채널·SHA-256·크기), 유효 빌드 설정(리플렉션 기록), 슬롯 이름 목록, 섹션마다 유효 섹션 정보 여섯 값)이다. 화면 크기·`pixelError`·minLod·bounds 확장은 키에 넣지 않는다(너겟 밖 값이다 — 9.3절을 고쳤다). 개정 45부터 `StaticMeshVertexOrderVersion`과 LOD마다의 축소 정보(기준 입력 번호, `StaticMeshReductionVersion`, 결과를 바꾸는 축소 설정)도 넣는다. 머리에는 LOD마다의 축소 오차가 든다(판 7). 값은 part 0 = 머리(형식 버전, LOD 수, LOD마다 정점 수·stream 형식과 구간·index 형식·섹션, bounds, 빌드 경고 목록), part i = 쿠킹 LOD i의 `data` byte다(서버 쿠킹이면 part 0만). 경고를 머리에 담는 까닭: 메시 경고(값 정리·슬롯 대체)는 원본에서 나와 적중이면 다시 계산할 수 없다(텍스처는 설정만으로 경고를 정한다). 적중을 받아들이는 조건: 머리를 읽을 수 있고, LOD 수가 이번 쿠킹 LOD 수와 같고, 값 수 = LOD 수 + 1(서버면 1), part i byte 수 = 머리의 LOD i 덩어리 크기, 머리로 만든 `renderData`가 `ValidateStaticMeshRenderData`와 LOD마다 `ValidateStaticMeshIndices`를 통과한다. 아니면 미적중으로 다루고 Record를 치운다(텍스처 12.14절 6번과 같다).
 11. **경고·실패.** 빌드 경고는 LOD 순서로 처리기 경고가 된다(`CookDiagnostic` code = `MeshDiagnostic` code). 빌드 실패는 그 진단 코드와 오류다. 원본 로드 실패는 `InvalidSource`다.
 
@@ -228,3 +229,76 @@ UE와 다른 점(이름 있는 차이):
 #### 5.7.4 시험
 
 `StaticMeshReduction_*`(목표, 섹션, 속성, 위치 합치기, 사본, 결정성, 오류), `StaticMeshVertexOrder_*`, `StaticMeshCookReduction_*`(차례로 줄이기, 화면 크기, 섹션 이어받기, 굽기 LOD와 같음, 너겟, 다른 메시의 LOD), `StaticMeshCook_LodInputs`, `StaticMeshCook_NuggetHeader`, `StaticMeshCook_HelpersAndRegistration`, `StaticMeshBakeLods_FollowCookLodSelection`, `StaticMeshBakeShapeKey_Values`.
+
+### 5.8 LOD 그룹(MA10a·MA10b — 개정 60)
+
+같은 종류의 메시가 LOD 수와 축소 설정을 함께 쓰게 하는 이름이다. UE의 `FStaticMeshLODGroup`(`E/Public/StaticMeshResources.h`)과 `[StaticMeshLODSettings]`에 해당한다. 메시는 이름(`lodGroup`)만 저장하고, 값은 TargetProfile의 테이블 `meshLodGroups`에 있다.
+
+값은 두 때에 쓰인다.
+
+- **고를 때**: 그룹의 기본값을 메시에 복사한다. 그 뒤에 테이블을 고쳐도 메시는 그대로다.
+- **쿠킹할 때**: 그 플랫폼의 보정(배수와 더하는 값)을 메시의 축소 설정에 적용한다. 한 메시를 플랫폼마다 다르게 줄이는 수단이다.
+
+#### 5.8.1 테이블 — `MeshLodGroup`
+
+TargetProfiles 모듈의 리플렉션 struct다(`TargetProfiles/MeshLodGroup.h`). 키는 그룹 이름(글)이고 견줄 때 대소문자를 가리지 않는다. JSON은 `textureLodGroups`처럼 키별로 병합한다.
+
+| 필드 | 기본 | 뜻(UE ini 키) |
+|---|---|---|
+| `displayName` | "" | 편집기에 보일 이름. 비면 키를 낱말로 나눠 쓴다(`Name`) |
+| `lodCount` | 1 | 만들 LOD 수, 1–8(`NumLODs`) |
+| `streamedLods` | 0 | 스트리밍할 LOD 수, 0–8(`MaxNumStreamedLODs`) |
+| `supportLodStreaming` | false | 거짓이면 `streamedLods`를 0으로 본다(`bSupportLODStreaming`) |
+| `lightMapResolution` | 64 | 0–4096, 4의 배수로 올려 쓴다(`LightMapResolution`) |
+| `terminationCriterion` | Triangles | 모든 LOD의 종료 기준 |
+| `basePercentTriangles`·`basePercentVertices` | 1 | LOD 0의 비율, 0–1 |
+| `lodPercentTriangles`·`lodPercentVertices` | 1 | LOD 하나마다 앞 LOD의 비율에 곱하는 값, 0–1 |
+| `maxTriangles`·`maxVertices` | [] | LOD마다의 최대 수(8개까지, 삼각형 2 이상·정점 4 이상). 없는 칸은 제한이 없다(`LOD{n}MaxNumOf…`) |
+| `maxDeviation`·`pixelError`·`weldingThreshold`·`hardAngleThreshold` | 0·8·0·80 | 모든 LOD의 값 |
+| `silhouetteImportance`·`textureImportance`·`shadingImportance` | Normal | 모든 LOD의 값 |
+| `basePercentTrianglesScale`·`basePercentVerticesScale` | 1 | 보정: LOD 0의 비율에 곱한다(`BasePercent…Mult`) |
+| `lodPercentTrianglesScale`·`lodPercentVerticesScale` | 1 | 보정: 뒤 LOD의 비율에 곱한다(`LODPercent…Mult`) |
+| `maxDeviationBias`·`pixelErrorBias`·`weldingThresholdBias`·`hardAngleThresholdBias` | 0 | 보정: 더한다 |
+| `silhouetteImportanceBias`·`textureImportanceBias`·`shadingImportanceBias` | 0 | 보정: 단계를 더한다, −5–5 |
+
+- 비율은 0–1이다. UE ini는 0–100이지만 메시의 축소 설정과 같은 단위로 맞춘다.
+- 범위는 UE `ReadEntry`가 자르는 범위다. Rocks는 자르지 않고 프로파일 읽기를 거부한다(`TargetProfileField::MeshLodGroup`, index는 테이블 차례). `lightMapResolution`의 상한 4096과 `streamedLods`의 상한 8은 Rocks에만 있다. 다른 점 하나: UE는 `PixelErrorBias`를 1–1000으로 잘라 낮출 수 없다. Rocks는 −1000–1000이다.
+- 이름이 비었거나 None이면 거부한다. 대소문자만 다른 이름이 둘이면 뒤의 것을 거부한다. JSON 병합은 글자를 그대로 견주므로, 프로젝트가 `smallprop`이라고 쓰면 엔진의 `SmallProp`을 고치지 못하고 항목이 둘이 되기 때문이다.
+- 종료 기준과 중요도 enum은 이 모듈에 따로 둔다(`MeshLodGroupTermination`, `MeshLodGroupImportance`). 프로파일은 셰이더 도구도 읽으므로 `Mesh`를 링크하지 않는다. 값 차례가 `Mesh`의 enum과 같은지는 MeshTools가 `static_assert`로 본다.
+- 엔진 프로파일 다섯은 UE BaseEngine.ini의 일곱 그룹을 담는다: LevelArchitecture, SmallProp, LargeProp, Deco, Vista, Foliage, HighDetail.
+- 선택 LOD(`MaxNumOptionalLODs`)는 두지 않는다. Rocks 메시에는 LOD를 따로 내려받는 패키지가 없다. 생기면 함께 더한다.
+
+#### 5.8.2 규칙 — MeshTools `StaticMeshLodGroup.h`
+
+1. **찾기.** `FindStaticMeshLodGroup(profile, names, 이름)`은 테이블에 없는 이름이면 null이다. 그러면 기본값도 보정도 없다(UE는 기본 그룹). 테이블에 없는 이름의 메시를 쿠킹하면 `UnsupportedSetting` 경고다. setting은 `StaticMeshUnknownLodGroupWarningSetting`이다. 이름을 잘못 쓴 것을 조용히 넘기지 않는다.
+2. **기본값.** `MeshLodGroupReduction(group, lod)`이 LOD의 축소 설정을 만든다. 비율은 `basePercent × lodPercent^lod`다. 최대 수는 앞 LOD의 것을 넘지 않는다. `baseLod`는 0이다.
+3. **보정.** `AdjustMeshReduction(group, settings, lod)`은 비율에 배수를 곱해 0–1로 자르고(LOD 0은 base 배수), 나머지에 값을 더해 `maxDeviation` ≥ 0, `pixelError` ≥ 1, `weldingThreshold` ≥ 0, `hardAngleThreshold` 0–180, 중요도 Off–Highest로 자른다(UE `GetSettings`).
+4. **고르기.** `SetStaticMeshLodGroup(mesh, 이름, group)`은 UE `SetLODGroup`이다. group이 null이면 이름만 쓴다. 아니면 차례로 한다.
+   - LOD 수를 `lodCount`로 맞춘다. 많으면 뒤 LOD를 지운다. 원본이 하나도 없는 메시는 수를 바꾸지 않는다.
+   - LOD마다 축소 설정을 기본값으로 바꾼다. baked 원본은 지운다.
+   - 새 설정이 줄이는 뒤 LOD는 제 원본과 원본 파일 기록을 지워 LOD 0에서 만들게 한다. 그룹 이름이 바뀌었으면 섹션 정보도 지운다. 같은 그룹을 다시 쓸 때는 지키고, 일부만 적힌 LOD는 모든 섹션을 적어 둔다(기준 LOD의 값으로 바뀌지 않게). 줄이지 않는 LOD는 원본과 섹션 정보가 남는다. 제 원본이 없는 사본 LOD도 같다.
+   - `lightMapResolution`을 쓰고 `autoComputeLodScreenSize`를 켠다.
+
+#### 5.8.3 쿠킹
+
+1. **축소 설정.** `FindStaticMeshLodAdjustment(profile, names, mesh)`가 메시의 보정(`StaticMeshLodAdjustment`)을 찾고, `SelectLodInputs`가 입력마다 `AdjustMeshReduction`을 적용한다. 자동 화면 크기도 보정한 `pixelError`를 쓴다. 어느 원본을 읽고 어느 LOD를 줄일지는 보정하기 전의 설정으로 정한다(5.7.2절).
+2. **보정만으로 줄게 된 LOD**는 제 원본을 빌드하고 줄인다. UE는 `BaseLODModel`(보통 0)을 줄이므로, 손으로 만든 LOD 1이 LOD 0을 줄인 것으로 바뀐다. Rocks는 만든 모양을 지킨다.
+3. **baked 원본**은 축소가 끝난 결과다. 메시의 비율은 이미 들어 있으므로 배수만 비율로 써서 줄인다. 배수가 1이면 그대로다. 최대 수도 이미 지켰다.
+4. **스트리밍 LOD 수.** 메시 값이 −1이면 그룹의 값이다(그룹이 없으면 0). 쿠킹 패키지에는 [0, 쿠킹 LOD 수 − 1]로 자른 수를 쓴다. 전에는 −1을 그대로 썼다. 메시에 0 이상을 적었으면 그 수를 쓰고 `supportLodStreaming`은 보지 않는다. UE는 플랫폼이 LOD 스트리밍을 켜지 않으면 적은 수도 버린다. Rocks에는 그 플랫폼 설정이 없고, 메시에 적은 수가 스트리밍을 켜는 뜻이다(다른 점).
+5. **키.** 보정한 설정이 너겟 키에 들어간다. 보정이 없는 메시의 키는 전과 같다. 프로파일 설정 hash는 쿠킹 키에 늘 들어 있다.
+6. **다른 메시의 LOD**(complex 충돌, 거리장 대체 메시)와 **굽기 LOD**, 굽기 모양 키도 같은 보정을 쓴다. 굽기는 호스트 프로파일의 것이다(UE 실행 중인 플랫폼). 그래서 `BuildStaticMeshBakeLods`와 `ComputeStaticMeshBakeShapeKey`가 보정을 받는다. 조명 유효성 판정(`IgnisValidityProvider`)은 호스트 프로파일을 주는 함수를 받고, LOD 그룹이 있는 메시를 처음 볼 때 부른다. 셸은 읽은 프로파일을 끝까지 쓴다. 화면의 메시도 편집기가 시작할 때의 프로파일로 쿠킹하므로 둘이 함께 바뀐다. 프로파일을 읽지 못하면 그 오류로 답한다(Ignis 14.9.10절).
+7. **Polyte 메시의 LOD 0**은 보정하지 않는다(`keepsBase` — 프로파일의 `polyte`와 메시의 `virtualGeometry.enabled`가 모두 참). 화면의 Polyte 표면은 원래 LOD 0이고, 굽기도 그 LOD 0을 쓴다(Polyte PYD12). UE도 Nanite를 만든 메시의 LOD 0에는 그룹 설정을 쓰지 않는다. 뒤 LOD는 보정한다. Polyte를 만들 수 없는 메시(경고)도 같다. UE는 그때 LOD 0을 보정한다(다른 점).
+8. 편집기의 LOD 수 어림, 삼각형 수, bounds 태그는 보정하지 않은 값이다. 메시 편집기의 미리보기는 호스트 프로파일로 쿠킹한 것이라 보정이 보인다.
+
+#### 5.8.4 편집기(MA10b)
+
+- LOD Settings 범주의 LOD Group은 콤보다([MeshEditor 9.4절](../MeshEditor/09-MX2cApplyChanges.ko.md)). 항목은 None과 테이블의 그룹(이름 차례)이다. 메시의 그룹이 테이블에 없으면 그 이름을 그대로 보인다. 글은 그룹 이름 그대로다(UE). `displayName`은 임포트 설정 창이 쓴다. 테이블은 창마다 처음 필요할 때 한 번 읽는다(`ShellHostProfile::ReadProfile`).
+- 그룹을 고르면 "Changing LOD group will overwrite the current settings with the defaults from LOD group '{Group}'. Do you wish to continue?"를 묻는다(Yes/No). None은 묻지 않고 이름만 지운다.
+- 모아 둔 LOD 설정은 덮어쓰는 것이므로 버린다.
+- LOD Import로 그룹의 `lodCount`보다 앞 LOD를 바꾸면 그룹을 떼는지 묻는다(OK/Cancel). 이미 있는 LOD일 때만이다. 테이블에 없는 그룹이거나 프로파일을 읽지 못했으면 그룹의 LOD 수를 모르므로 묻지 않고 그룹 이름을 남긴다. 읽지 못한 까닭은 테이블을 읽을 때 Warning으로 남는다. UE 문구는 "clear all existing LODs"라고 하지만 실제로는 이름만 지우므로, Rocks 문구는 하는 일만 적는다.
+- 재임포트는 그룹 이름과 LOD마다의 설정을 지킨다(MXD19). 그룹이 만든 뒤 LOD도 남는다.
+- 새로 임포트할 때 그룹을 고르는 칸은 없다. Rocks에는 메시 임포트 설정 창이 아직 없다. 창이 생기면 `SetStaticMeshLodGroup`을 부른다.
+
+#### 5.8.5 시험
+
+`TargetProfile_MeshLodGroups`(엔진 테이블, 키별 병합, 범위 거부), `StaticMeshLodGroup_*`(찾기, 기본값, 보정, 고르기), `StaticMeshCookLodGroup_*`(LOD 0 배수, 손으로 만든 LOD, baked, 연쇄, 화면 크기, 스트리밍 수, 너겟 키, 모르는 이름, 다른 메시의 LOD, 굽기 LOD와 같음, Polyte 메시의 LOD 0), `CookConfig_Hashes`(프로파일 설정 hash), `IgnisValidity_LodGroup`과 `ShellLightingValidity_HostProfile*`(호스트 프로파일을 읽지 못함, 다시 읽기), `MeshDetailsLodGroup_*`(항목, 물음, 실행 취소, None, 거절, 읽지 못한 프로파일), `MeshLodImportFlow_LodGroupQuestion`(LOD Import 물음).

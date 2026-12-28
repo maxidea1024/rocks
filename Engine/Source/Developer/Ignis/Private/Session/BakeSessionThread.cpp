@@ -4,6 +4,7 @@
 
 #include <Ignis/BakeExtractResult.h>
 #include <Ignis/ReadBakedDepthMaps.h>
+#include <Ignis/ReadBakedVolume.h>
 #include <Ignis/RunBakeWorker.h>
 
 namespace rocks::bake_session {
@@ -114,6 +115,12 @@ Result<void> BakeSessionThread::Build() noexcept {
     const StringView outDirectory = desc_.worker.outDirectory;
     if (auto read = ReadBakedDepthMaps(*desc_.extracted, run_.file, outDirectory, depthMaps_,
                                        run_.diagnostics);
+        !read) {
+        return read;
+    }
+
+    if (auto read =
+            ReadBakedVolume(*desc_.extracted, run_.file, outDirectory, volume_, run_.diagnostics);
         !read) {
         return read;
     }

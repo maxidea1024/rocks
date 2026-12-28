@@ -36,6 +36,7 @@ constexpr TextLiteral CopyReferenceMenuText =
 constexpr TextLiteral CopyReferenceToolTipText =
     Loc("AssetBrowser.Menu.CopyReferenceToolTip",
         "Copies reference paths for the selected assets to the clipboard.");
+constexpr TextLiteral ImportIntoMenuText = Loc("AssetBrowser.Menu.ImportInto", "Import...");
 constexpr TextLiteral ReimportMenuText = Loc("AssetBrowser.Menu.Reimport", "Reimport");
 // Add 단추·New Folder 문구다(33.12절 4 — UE SContentBrowser·NewAssetOrClassContextMenu).
 constexpr TextLiteral AddText = Loc("AssetBrowser.Add", "Add");
@@ -230,6 +231,14 @@ void AssetBrowserView::FillMenuSection(AssetBrowserMenuSection section,
     }
     case AssetBrowserMenuSection::Reimport: {
         const AssetBrowserMenuState state = MenuState();
+        // 빈 에셋에 원본을 넣는 항목은 쓸 수 있을 때만 있다(23.5절 7).
+        if (state.importInto) {
+            menu.AddEntry(ImportIntoMenuText,
+                          {.execute = Delegate<void()>::CreateLambda(
+                               [self]() noexcept { self->ImportIntoSelection(); }),
+                           .canExecute = AssetMenuEnabled(idle)});
+        }
+
         menu.AddEntry(ReimportMenuText, {.execute = Delegate<void()>::CreateLambda(
                                              [self]() noexcept { self->ReimportSelection(); }),
                                          .canExecute = AssetMenuEnabled(state.reimport)});

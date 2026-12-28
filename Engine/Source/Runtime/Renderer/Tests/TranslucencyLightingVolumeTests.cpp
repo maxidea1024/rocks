@@ -1284,6 +1284,35 @@ TEST(Renderer_TranslucencyLightingVolumeShadowVoxel) {
         CHECK(VolumeNear(sampleOuter(1, 2, IntVec3(4, 6, 4), dark).ambient.w, 1.0, 1e-9));
     }
 
+    // 구운 그림자(30.7.4절 RS7e5b): 채널 0 directional은 view 깊이가 멀어질수록 볼륨의 가림으로
+    // 넘어간다. 깊이 25에서 (25 × 0.02)² = 0.25다. 단이 없는 항목(0)도 받고, 다른 채널과 볼륨
+    // 없음은 그대로다.
+    {
+        constexpr double Baked = 0.4;
+        const float before[] = {data[5].z, data[7].x, data[7].y};
+        const auto setChannel = [&](uint32 channel) noexcept {
+            data[5].z =
+                static_cast<float>(render::ForwardLightFlagShadows |
+                                   (1u << (render::ForwardLightStaticShadowShift + channel)));
+        };
+        setChannel(0);
+        data[7].x = 0.02f;
+        data[7].y = 0.0f;
+        CHECK(VolumeNear(sample(1, 2, IntVec3(4, 4, 4), dark).ambient.w, 0.25, 1e-6));
+        options.samplers.sunVisibility = [](const void*, const Vec3d&) noexcept { return Baked; };
+        const render::TranslucencyVolumeInjectSample faded = sample(1, 2, IntVec3(4, 4, 4), dark);
+        CHECK(VolumeNear(faded.ambient.w, 0.25 * Baked, 1e-6));
+        CHECK(VolumeNear(sample(1, 2, IntVec3(4, 4, 4), lit).ambient.w, 0.75 + 0.25 * Baked, 1e-6));
+        CHECK(VolumeNear(sample(1, 2, IntVec3(5, 4, 4), dark).ambient.w, Baked, 1e-6));
+        CHECK(VolumeNear(sample(0, 1, IntVec3(5, 4, 4), lit).ambient.w, Baked, 1e-6));
+        setChannel(1);
+        CHECK(sample(1, 2, IntVec3(5, 4, 4), dark).ambient.w == 0.0);
+        options.samplers.sunVisibility = nullptr;
+        data[5].z = before[0];
+        data[7].x = before[1];
+        data[7].y = before[2];
+    }
+
     // spot(+x): voxel (5, 4, 4) 중심 (75, 25, 25), 조명 위치 x ≈ 97.6 — 깊이 ≈ 0.48: 저장 0.9면
     // 그림자 없는 값, 0.1이면 0.
     {

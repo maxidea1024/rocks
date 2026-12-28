@@ -17,7 +17,8 @@
   "activationEvents": [
     "onLanguage:sparks",
     "workspaceContains:**/SparksPackage.json5",
-    "onDebugResolve:sparks"
+    "onDebugResolve:sparks",
+    "onUri"
   ],
   "contributes": {
     "languages": [

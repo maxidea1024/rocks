@@ -109,6 +109,25 @@ constexpr ExchangeSettingRow SocketMembers[] = {
     StructRow("properties", Kind::Struct, SocketPropertyMembers),
 };
 
+// NaniteMembers에서 DisplacementMaps만 버리는 표다. 이 배열은 에셋 칸이라 ExchangeStaticMesh.cpp가
+// 덤프에서 따로 읽는다(5.5절 4번).
+struct StaticNaniteMembers {
+    ExchangeSettingRow rows[sizeof(NaniteMembers) / sizeof(NaniteMembers[0])];
+};
+
+constexpr StaticNaniteMembers MakeStaticNaniteMembers() noexcept {
+    StaticNaniteMembers members{};
+    usize index = 0;
+    for (const ExchangeSettingRow& row : NaniteMembers) {
+        members.rows[index] = row.ueKey == "DisplacementMaps" ? Row(row.ueKey, Kind::Ignore) : row;
+        ++index;
+    }
+
+    return members;
+}
+
+constexpr StaticNaniteMembers StaticNanite = MakeStaticNaniteMembers();
+
 // 5.5절 5번 표 순서다(행 번호 = 배열 번호 — ExchangeStaticMeshSettingRow).
 constexpr ExchangeSettingRow StaticMeshRows[] = {
     // 0–14: 명세로 옮김.
@@ -124,7 +143,7 @@ constexpr ExchangeSettingRow StaticMeshRows[] = {
     Row("LODGroup"),
     Row("MinLOD", Kind::PerPlatformFloat),
     Row("NumStreamedLODs", Kind::PerPlatformFloat),
-    StructRow("NaniteSettings", Kind::Struct, NaniteMembers),
+    StructRow("NaniteSettings", Kind::Struct, StaticNanite.rows),
     Row("LODForCollision"),
     Row("ComplexCollisionMesh", Kind::Reference),
     // 15–26: 설정이 아님(편집기·임포트 기록·캐시).
@@ -140,7 +159,7 @@ constexpr ExchangeSettingRow StaticMeshRows[] = {
     Row("EditorCameraPosition", Kind::Ignore),
     Row("bCustomizedCollision", Kind::Ignore),
     Row("ExtendedBounds", Kind::Ignore),
-    // 27–47: 32·33번을 빼고 Rocks 필드가 없다(UE 기본값 — UStaticMesh·UStreamableRenderAsset
+    // 27–47: 32·33·36번을 빼고 Rocks 필드가 없다(UE 기본값 — UStaticMesh·UStreamableRenderAsset
     // 생성자).
     UnsupportedRow("LODStreaming", R"("Default")"),
     UnsupportedRow("MinQualityLevelLOD", R"({"Default": 0, "PerQuality": []})"),
@@ -152,7 +171,8 @@ constexpr ExchangeSettingRow StaticMeshRows[] = {
     Row("bGenerateMeshDistanceField"),
     UnsupportedRow("bHasNavigationData", "true"),
     UnsupportedRow("bSupportUniformlyDistributedSampling", "false"),
-    UnsupportedRow("bSupportPhysicalMaterialMasks", "false"),
+    // 36: 명세로 옮김(19.6절 2번).
+    Row("bSupportPhysicalMaterialMasks"),
     UnsupportedRow("bUseLegacyTangentScaling", "false"),
     UnsupportedRow(
         "RayTracingProxySettings",

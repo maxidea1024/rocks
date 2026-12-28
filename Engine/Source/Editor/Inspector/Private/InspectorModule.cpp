@@ -186,6 +186,7 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
+        notifications_ = &shell->Notifications();
         auto registered = RegisterDefaultValueEditors(editors_);
         if (registered) {
             registered = editors_.SetPlatformNames(
@@ -389,6 +390,7 @@ private:
 
         panel.Value()->AttachSettings(context.settings);
         panel.Value()->SetMenus(context.menus);
+        panel.Value()->SetNotifications(context.notifications);
         if (auto ready = panel.Value()->Initialize(); !ready) {
             Log::Error(LogInspector, "The World Settings panel could not be built ({Error})",
                        ErrorCodeName(ready.Error()));
@@ -427,7 +429,8 @@ private:
         panel.Value()->AttachSettings(context.settings);
         panel.Value()->SetShell({.commands = context.commands,
                                  .tryout = context.tryout,
-                                 .levelKeys = context.levelKeys});
+                                 .levelKeys = context.levelKeys,
+                                 .notifications = context.notifications});
         if (auto ready = panel.Value()->Initialize(); !ready) {
             Log::Error(LogInspector, "The Inspector panel could not be built ({Error})",
                        ErrorCodeName(ready.Error()));
@@ -463,6 +466,7 @@ private:
                                            .state = &detailsState_,
                                            .layouts = &layouts_,
                                            .preferences = &preferences_,
+                                           .notifications = notifications_,
                                            .instanceLayouts = args.instanceLayouts,
                                            .emptyText = args.emptyText,
                                            .customFilter = args.customFilter});
@@ -541,6 +545,7 @@ private:
         }
 
         page.Value()->AttachSettings(context.settings);
+        page.Value()->SetNotifications(context.notifications);
         if (auto ready = page.Value()->Initialize(); !ready) {
             return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
         }
@@ -556,6 +561,8 @@ private:
     InspectorViewState viewStates_[InspectorTabCount];
     // Inspector 사용자 설정이다(배율 잠금 — 탭마다가 아니라 하나, 29장 ST6d2c2·31장 세부 12).
     InspectorPreferences preferences_;
+    // 셸 알림이다(셸 모듈 수명 — Startup이 둔다).
+    EditorNotifications* notifications_ = nullptr;
     // 일반 에셋 창 보기 기억이다(창마다 따로 두지 않는다 — 33.10절 3).
     InspectorViewState detailsState_;
     // World Settings 패널 보기 기억이다(41.3절 1).

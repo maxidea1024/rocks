@@ -65,6 +65,11 @@ public:
     // 문서를 고칠 수 있는지다(읽기 전용이 아니다).
     bool CanEdit() const noexcept;
 
+    // 메시의 LOD 0부터 몇 개를 LOD 설정 에셋이 정하는지다(MeshAnimationAssets 6.9.3절). 메시의 LOD
+    // 수보다 클 수 있다. 에셋이 없거나 정적 메시면 0이다. 그 LOD의 값은 고쳐도 에셋의 값으로
+    // 돌아가므로 편집을 막는 데 쓴다. 오류: Set 전 NotReady, 메시나 에셋 빌리기의 오류.
+    Result<usize> CountLockedLods() const noexcept;
+
     // 메시를 빌려 visit을 부르고 그 답을 준다(write면 쓰기 Borrow). 오류: Set 전 NotReady, 빌리기의
     // 오류, visit의 오류.
     Result<bool> Visit(bool write, const MeshVisitor& visit) const noexcept;
@@ -74,6 +79,12 @@ public:
     // 수가 MaxFields를 넘음 InvalidArgument, 필드 찾기·명령의 오류.
     Result<void> Edit(Span<const StringView> fields, StringView title,
                       const MeshVisitor& apply) noexcept;
+    // 실행 취소 기록 없이 쓰고 패키지를 dirty로만 둔다. 다른 에셋에서 다시 나오는 값을 옮길 때 쓴다
+    // — 실행 취소·다시 실행의 통지 안에서도 쓸 수 있고 그 목록을 건드리지 않는다. fields와 apply는
+    // Edit와 같다. 로그는 부른 쪽이 남긴다. 오류: Set 전 NotReady, 읽기 전용 문서 PermissionDenied,
+    // 필드 수가 MaxFields를 넘음 InvalidArgument, 열린 Transaction이나 편집이 있음 Busy(다음에 다시
+    // 한다), 필드 찾기·쓰기의 오류(쓰던 값의 일부는 남는다).
+    Result<void> EditUnrecorded(Span<const StringView> fields, const MeshVisitor& apply) noexcept;
     // 메시 패키지에서 원본 data를 out에 연다. 오류: Set 전이거나 에셋 문서가 아님 NotReady, 패키지
     // 읽기의 오류.
     Result<void> LoadSource(const MeshSourceData& data, MeshSource& out) const noexcept;

@@ -219,6 +219,12 @@ constexpr PlumeEnumValue InfiniteLoopDurationValues[] = {
     {"Infinite", 1},
 };
 
+constexpr PlumeEnumValue OrientationAxisValues[] = {
+    {"XAxis", 0},
+    {"YAxis", 1},
+    {"ZAxis", 2},
+};
+
 constexpr PlumeEnumValue SystemInactiveModeValues[] = {
     {"CompleteLetEmittersFinishThenKillTheSystem", 0},
     {"KillSystemAndEmittersDieImmediately", 1},
@@ -271,6 +277,7 @@ const PlumeEngineEnumEntry LibraryEnums[] = {
     {PlumeEmitterStateOptionsTypeName, Span<const PlumeEnumValue>(EmitterStateOptionsValues)},
     {PlumeInfiniteLoopDurationTypeName, Span<const PlumeEnumValue>(InfiniteLoopDurationValues)},
     {PlumeSystemInactiveModeTypeName, Span<const PlumeEnumValue>(SystemInactiveModeValues)},
+    {PlumeOrientationAxisTypeName, Span<const PlumeEnumValue>(OrientationAxisValues)},
 };
 
 } // namespace

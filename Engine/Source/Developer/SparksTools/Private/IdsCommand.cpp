@@ -5,8 +5,9 @@
 #include "IdManifest.h"
 #include "ToolFiles.h"
 
-// `sparks ids`다(Docs/Design/SparksTools.ko.md T8·7.2절): 발급 대기 ID를 패키지 ID manifest에 발급·
-// 이름 변경하고, 새 manifest로 다시 컴파일해 확인한 뒤 C# 도구와 같은 잠금·교체 규약으로 쓴다.
+// `sparks ids`다(Docs/Design/SparksTools/02-StagesStructure.ko.md T8·7.2절): 발급 대기 ID를 패키지
+// ID manifest에 발급· 이름 변경하고, 새 manifest로 다시 컴파일해 확인한 뒤 C# 도구와 같은 잠금·교체
+// 규약으로 쓴다.
 namespace rocks::sparks::tools::detail {
 
 namespace {

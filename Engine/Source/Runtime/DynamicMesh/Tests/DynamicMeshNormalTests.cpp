@@ -405,6 +405,37 @@ TEST(DynamicMeshTangents_SplitWhereTheUvIsMirrored) {
     }
 }
 
+// 길이가 0인 법선은 계산할 값이라 없는 것과 같다. −X를 보는 벽에 U = +Y, V = +Z면 거울상이다.
+TEST(DynamicMeshTangents_ZeroNormalsUseTheFace) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    BuildGrid(mesh, 1, 1);
+    const Vec3d corners[4] = {Vec3d(0, 0, 0), Vec3d(0, 0, 1), Vec3d(0, 1, 0), Vec3d(0, 1, 1)};
+    for (uint32 vertex = 0; vertex < 4; ++vertex) {
+        REQUIRE(mesh.SetPosition(vertex, corners[vertex]) == MeshEditStatus::Ok);
+    }
+
+    REQUIRE(Vec3(mesh.TriangleNormal(0)).Equals(Vec3(-1, 0, 0), Tolerance));
+    REQUIRE(mesh.Attributes().EnableNormals() && NormalsOf(mesh).CreatePerVertex());
+    (void)FillUv(mesh, [](const Vec3d& at) noexcept {
+        return Vec2(static_cast<float>(at.y), static_cast<float>(at.z));
+    });
+    REQUIRE(ComputeTangents(mesh));
+    // 두 삼각형은 면의 법선을 쓰므로 원소를 나눠 쓰지 않는다.
+    CHECK(TangentsOf(mesh).ElementCount() == 6);
+    for (const uint32 element : TangentsOf(mesh).Elements()) {
+        CHECK(TangentsOf(mesh).GetValue(element).Equals(Vec4(0, 1, 0, -1), Tolerance));
+    }
+
+    // 한 코너만 값이 있으면 그 코너만 제 원소를 쓴다.
+    const uint32 shared = mesh.TriangleVertices(0)[1];
+    REQUIRE(NormalsOf(mesh).SetValue(NormalsOf(mesh).ElementAt(0, shared), Vec3(-2, 0, 0)) ==
+            MeshEditStatus::Ok);
+    const bool isShared = mesh.VertexTriangleCount(shared) == 2;
+    REQUIRE(ComputeTangents(mesh));
+    CHECK(TangentsOf(mesh).ElementCount() == (isShared ? 5u : 6u));
+}
+
 TEST(DynamicMeshTangents_FollowOtherSeams) {
     SystemAllocator allocator;
     DynamicMesh mesh(allocator);

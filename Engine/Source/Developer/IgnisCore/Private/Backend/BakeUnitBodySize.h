@@ -1,6 +1,8 @@
 #pragma once
 
 #include <IgnisCore/Backend/BakeUnitFileHeader.h>
+#include <IgnisCore/Volume/BakeVolumeAccumulator.h>
+#include <IgnisCore/Volume/BakeVolumeGrid.h>
 #include <StaticLighting/Lightmap/LightmapConstants.h>
 
 // 단위 파일의 압축 전 본문 크기다.
@@ -16,6 +18,11 @@ inline constexpr usize BakeShadowCountBytes = 2 * sizeof(uint32);
 // 깊이 맵의 행렬이다.
 inline constexpr usize BakeDepthMatrixBytes = 16 * sizeof(double);
 
+// 볼륨 표본점 하나다: 반구마다 float 57개와 uint32 3개, 가림 수 uint32 2개.
+inline constexpr usize BakeVolumePointRecordBytes =
+    (BakeVolumeHemisphereCount * (2 * VolumeLightmapShCoefficientCount * 3 + 3 + 3) + 2) *
+    sizeof(uint32);
+
 // header의 단위에서 나올 수 있는 가장 큰 본문이다. lightCount는 장면의 광원 수다(정적 그림자만
 // 쓴다).
 constexpr uint64 MaxBakeUnitBodyBytes(const BakeUnitFileHeader& header,
@@ -27,6 +34,8 @@ constexpr uint64 MaxBakeUnitBodyBytes(const BakeUnitFileHeader& header,
     case BakeWorkUnitKind::StaticShadow:
         return BakeShadowCountBytes + uint64{lightCount} * BakeShadowLightRecordBytes +
                texels * StaticShadowChannelCount * sizeof(float);
+    case BakeWorkUnitKind::VolumeBricks:
+        return uint64{header.unit.brickCount} * BakeVolumeBrickPoints * BakeVolumePointRecordBytes;
     case BakeWorkUnitKind::ShadowDepthMap:
         break;
     }

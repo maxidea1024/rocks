@@ -38,6 +38,12 @@ void RendererPolyte::SetCaps(const PolyteCaps& caps) noexcept {
     ApplyCapacity();
 }
 
+RenderPolyteUse RendererPolyte::Use() const noexcept {
+    return RenderPolyteUse{settings_.enabled && settings_.allowSkinned && IsUsable() &&
+                               !unavailable_,
+                           settings_.allowMasked};
+}
+
 uint32 RendererPolyte::PageSlotLimit() const noexcept {
     return static_cast<uint32>(math::Min(caps_.maxBufferBytes, PolyteMaxPageBufferBytes) /
                                PolyteSlotBytes);
@@ -52,7 +58,7 @@ void RendererPolyte::ApplyCapacity() noexcept {
 Result<void> RendererPolyte::Update(uint64 frame) noexcept {
     streaming_.CollectReleased();
     const bool requested = settings_.enabled && streaming_.HasMeshes();
-    const bool usable = caps_.supported && caps_.deferredShaders;
+    const bool usable = IsUsable();
     if (requested && !usable && !unsupportedReported_) {
         unsupportedReported_ = true;
         Log::Info(LogRenderer, "Polyte {Reason}; its fallback meshes are drawn (reported once)",

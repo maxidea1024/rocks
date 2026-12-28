@@ -522,6 +522,8 @@ TEST(BakeSceneExtract_LightmapResolutionDiagnostics) {
             const BakeInstance* floor = FindInstance(result, fixture.PartKey(CornellPart::Floor));
             REQUIRE(floor != nullptr);
             CHECK((floor->allocation != BakeNoAllocation) == item.allocated);
+            CHECK(floor->lightmapResolution ==
+                  (item.allocated ? static_cast<uint32>(item.resolution) : 0u));
             CHECK(result.scene.allocations.Size() ==
                   (item.allocated ? CornellInstances : CornellInstances - 1));
         }
@@ -542,7 +544,7 @@ TEST(BakeSceneExtract_LightmapResolutionDiagnostics) {
     CHECK(result.scene.allocations.Size() == CornellInstances - 1);
     const BakeInstance* floor = FindInstance(result, fixture.PartKey(CornellPart::Floor));
     REQUIRE(floor != nullptr);
-    CHECK(floor->allocation == BakeNoAllocation);
+    CHECK((floor->allocation == BakeNoAllocation && floor->lightmapResolution == 0));
     CHECK(HasFlag(*floor, BakeInstanceFlags::ForceVolumetric));
 }
 
@@ -570,6 +572,9 @@ TEST(BakeSceneExtract_LightmapUvDiagnostics) {
         CHECK(missing->detail == 2);
         CHECK(result.scene.instances.Size() == CornellInstances);
         CHECK(result.scene.allocations.IsEmpty());
+        for (const BakeInstance& instance : result.scene.instances) {
+            CHECK(instance.lightmapResolution == 0);
+        }
     }
 
     {
@@ -680,6 +685,7 @@ TEST(BakeSceneExtract_SettingDiagnostics) {
     REQUIRE(result.scene.instances.Size() == CornellInstances);
     for (const BakeInstance& instance : result.scene.instances) {
         CHECK(HasFlag(instance, BakeInstanceFlags::ForceVolumetric));
+        CHECK(instance.lightmapResolution == 0);
     }
 }
 
@@ -983,6 +989,44 @@ TEST(BakeSceneExtract_PartialBuild) {
     CHECK(occluder->allocation == BakeNoAllocation);
     CHECK(result.scene.lights.Size() == 2);
     CHECK(result.lightLevels.Size() == 2);
+
+    // 볼륨 라이트맵의 벽돌을 정하는 값은 굽기 집합과 관계없이 같다. 받을 수 있는 해상도만 있고
+    // 할당이 없다.
+    BakeExtractResult whole;
+    REQUIRE(fixture.Extract(whole).IsOk());
+    REQUIRE(whole.scene.instances.Size() == result.scene.instances.Size());
+    for (usize index = 0; index < whole.scene.instances.Size(); ++index) {
+        const BakeInstance& instance = whole.scene.instances[index];
+        CHECK((instance.lightmapResolution > 0 && instance.allocation != BakeNoAllocation));
+        CHECK(result.scene.instances[index].lightmapResolution == instance.lightmapResolution);
+        CHECK(result.scene.instances[index].level == instance.level);
+    }
+
+    CHECK(whole.levels == result.levels);
+    // 굽기 집합 밖의 인스턴스도 받을 수 없으면 0이다.
+    const ObjectHandle outside = extra.meshes[static_cast<usize>(CornellPart::Divider)];
+    const auto setType = [&](LightmapType type) noexcept {
+        return fixture.Edit<StaticMeshComponent>(
+            outside,
+            [&](StaticMeshComponent& component) noexcept { component.SetLightmapType(type); });
+    };
+    REQUIRE(setType(LightmapType::ForceVolumetric));
+    BakeExtractResult volumetric;
+    REQUIRE(fixture.Extract(volumetric, levels).IsOk());
+    const BakeInstance* divider = FindInstance(volumetric, fixture.KeyOf(outside));
+    REQUIRE(divider != nullptr);
+    CHECK(divider->lightmapResolution == 0);
+    REQUIRE(setType(LightmapType::Default));
+
+    // 다른 Level만 골라도 같다.
+    const ObjectHandle others[] = {other.Value()};
+    BakeExtractResult rest;
+    REQUIRE(fixture.Extract(rest, others).IsOk());
+    REQUIRE(rest.scene.instances.Size() == whole.scene.instances.Size());
+    for (usize index = 0; index < whole.scene.instances.Size(); ++index) {
+        CHECK(rest.scene.instances[index].lightmapResolution ==
+              whole.scene.instances[index].lightmapResolution);
+    }
 }
 
 // 인스턴스마다 주인을 적는다(14.17.3절): 저장 Actor는 World 안 Entity Guid, 배치로 펼친 Actor는
@@ -2492,7 +2536,7 @@ TEST(BakeSceneExtract_IsmOccluders) {
         CHECK(HasFlag(*instance, BakeInstanceFlags::OccluderOnly));
         CHECK(HasFlag(*instance, BakeInstanceFlags::CastShadow));
         CHECK(!HasFlag(*instance, BakeInstanceFlags::ForceVolumetric));
-        CHECK(instance->allocation == BakeNoAllocation);
+        CHECK((instance->allocation == BakeNoAllocation && instance->lightmapResolution == 0));
         CHECK(instance->mesh == floor->mesh);
         CHECK(HasFlag(*instance, BakeInstanceFlags::NegativeDeterminant) ==
               (index == MirroredInstance));

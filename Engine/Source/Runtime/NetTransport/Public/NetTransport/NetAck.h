@@ -18,7 +18,7 @@ inline constexpr uint32 NetAckMaxLate = 15;
 struct ROCKS_NETTRANSPORT_API NetAckFrame {
     // 받은 가장 큰 번호의 하위 16 bit다.
     uint16 largest = 0;
-    // 지난 ACK 뒤에 늦게 와서 버린 수다(NetAckMaxLate에서 멈춘다).
+    // 지난 ACK 뒤에 늦게 와서 버린, ACK를 부르는 패킷의 수다(NetAckMaxLate에서 멈춘다).
     uint8 late = 0;
     uint8 maskWords = 1;
     // largest를 받고 이 ACK를 쓰기까지의 시간이다.
@@ -35,7 +35,10 @@ struct ROCKS_NETTRANSPORT_API NetAckFrame {
 // 있다.
 //
 // 사용 예:
-//   if (!history.TryBegin(number)) { stats.Add(StatPacketLate); continue; }   // 늦은 패킷
+//   if (!history.TryBegin(number)) {                 // 늦은 패킷
+//       if (eliciting) { history.CountLate(); }
+//       continue;
+//   }
 //   if (ReadFrames(...)) { history.Confirm(number, receiveTimeNs, eliciting); }
 //   ...
 //   if (history.IsAckDue(nowNs, delayNs)) {
@@ -46,8 +49,11 @@ struct ROCKS_NETTRANSPORT_API NetAckFrame {
 // 읽다 실패한 패킷은 Confirm하지 않는다(상대가 손실로 안다).
 class ROCKS_NETTRANSPORT_API NetReceiveHistory {
 public:
-    // 이 번호를 처리해도 되는지다. 이미 처리한 가장 큰 번호 이하면 거짓이고 늦은 수를 센다.
+    // 이 번호를 처리해도 되는지다. 이미 처리한 가장 큰 번호 이하면 거짓이다.
     bool TryBegin(uint64 number) noexcept;
+
+    // TryBegin이 거절한 패킷이 ACK를 부르는 것이었다. 다음 ACK가 상대에게 알린다.
+    void CountLate() noexcept;
 
     // TryBegin이 받은 번호의 처리가 끝났다.
     void Confirm(uint64 number, uint64 receiveTimeNs, bool eliciting) noexcept;

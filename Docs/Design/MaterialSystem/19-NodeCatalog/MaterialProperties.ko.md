@@ -20,16 +20,16 @@
 | UE `UMaterial` 속성 | 줄 | Rocks | 상태 | 비고 |
 |---|---|---|---|---|
 | `PhysMaterial` | 462 | `physicalMaterial : ObjectRef<PhysicalMaterial>`(Hard) | 구현(물리 PH7b1a — 개정 66) | — |
-| `PhysMaterialMask` | 466 | `physicalMaterialMask : MaterialAssetReference` | 필드 + TODO | MPQ-PhysicalMaterial |
-| `PhysicalMaterialMap` | 470 | `physicalMaterialMap : MaterialAssetReference[8]` | 필드 + TODO | MPQ-PhysicalMaterial |
+| `PhysMaterialMask` | 466 | `physicalMaterialMask : ObjectRef<PhysicalMaterialMask>` | 구현(물리 PH15c) | |
+| `PhysicalMaterialMap` | 470 | `physicalMaterialMap : MaskPhysicalMaterials` | 구현(물리 PH15c) | |
 | `RenderTracePhysicalMaterialOutputs` | 474 | `renderTracePhysicalMaterials` | 필드 + TODO | MPQ-PhysicalMaterial, RenderTrace 플러그인 출력 노드와 짝 |
 | `MaterialDomain` | 481 | `traits.domain` | 필드 | Renderer 14.2 영역 번호표 |
 | `BlendMode` | 485 | `traits.blendMode` | 필드 | TranslucentColoredTransmittance는 LayeredSurface 10장, AlphaHoldout은 Renderer 46.7절 HO4 |
 | `DecalBlendMode` | 488 | — | 제외 | deprecated |
 | `MaterialDecalResponse` | 495 | `traits.decalResponse` | 필드(효과는 Renderer) | Renderer RS7 |
 | `NaniteOverrideMaterial` | 499 | `virtualizedGeometryOverride` | 필드 + TODO | MPQ-VirtualizedGeometry |
-| `DisplacementScaling` | 502 | `traits.displacement.magnitude`·`center` | 필드 + TODO | MPQ-VirtualizedGeometry(displacement를 쓰는 pass) |
-| `DisplacementFadeRange` | 505 | `traits.displacement.fadeStartSizePixels`·`fadeEndSizePixels` | 필드 + TODO | MPQ-VirtualizedGeometry |
+| `DisplacementScaling` | 502 | `traits.displacement.magnitude`·`center` | 구현 | Polyte 9장 |
+| `DisplacementFadeRange` | 505 | `traits.displacement.fadeStartSizePixels`·`fadeEndSizePixels` | 구현 | Polyte 9장 |
 | `ShadingModel` | 510 | `traits.shadingModel` | 구현 | 고전 단일 shading model 값. Rocks는 Surface 그래프가 정하고(MD1, UE 변환은 SurfaceFromShadingModel로 옮긴다), 이 칸은 속성 집합 머티리얼 숨은 변환의 shading model이다(6.12절 개정 58 — UXR18) |
 | `bCastDynamicShadowAsMasked` | 515 | `traits.castDynamicShadowAsMasked` | 필드(효과는 Renderer) | Renderer 그림자 pass |
 | `ShadingModels` | 519 | — | 다른 곳 | 번역 결과(MATERIAL_SHADING_MODELS)로 계산 |
@@ -45,8 +45,8 @@
 | `DitherOpacityMask` | 572 | `traits.ditherOpacityMask` | 필드 | Masked + TAA dither |
 | `bAllowNegativeEmissiveColor` | 576 | `traits.allowNegativeEmissive` | 필드 | 번역이 emissive를 max(0)로 자르지 않는다. Unlit이 아니면 번역 오류(6.8절) |
 | `bHasPixelAnimation` | 582 | `traits.hasPixelAnimation` | 필드(효과는 Renderer) | Renderer velocity |
-| `bEnableTessellation` | 586 | `traits.displacement.enableTessellation` | 필드 + TODO | MPQ-VirtualizedGeometry |
-| `bEnableDisplacementFade` | 590 | `traits.displacement.enableFade` | 필드 + TODO | MPQ-VirtualizedGeometry |
+| `bEnableTessellation` | 586 | `traits.displacement.enableTessellation` | 구현 | Polyte 9장 |
+| `bEnableDisplacementFade` | 590 | `traits.displacement.enableFade` | 구현 | Polyte 9장 |
 | `TranslucencyPass` | 597 | `traits.translucency.pass` | 필드(효과는 Renderer) | Renderer RS5 |
 | `TranslucencyLightingMode` | 601 | `traits.translucency.lightingMode` | 필드(효과는 Renderer) | Renderer RS5 |
 | `bEnableMobileSeparateTranslucency` | 605 | `traits.translucency.mobileSeparateTranslucency` | 필드(효과는 Renderer) | Renderer RS5 |
@@ -101,7 +101,7 @@
 | `bUseMaterialAttributes` | 1065 | `traits.useMaterialAttributes` | 필드 | 출력 노드 Attributes 핀(5.6) |
 | `bEnableExecWire` | 1069 | — | 제외 | deprecated(UE 5.8 Material.h:1068–1070) |
 | `bEnableNewHLSLGenerator` | 1073 | — | 다른 곳 | UE 번역기 선택. Rocks 번역기는 하나(MD2) |
-| `bCastRayTracedShadows` | 1077 | `traits.castRayTracedShadows` | 필드(효과는 Renderer) | ray tracing(M8) |
+| `bCastRayTracedShadows` | 1077 | `traits.castRayTracedShadows` | 필드(효과는 RayScene 1.4절) | 광선 추적 그림자, 경로 추적 |
 | `bUseTranslucencyVertexFog` | 1081 | `traits.translucencyVertexFog` | 필드(효과는 Renderer) | Renderer 안개 |
 | `bApplyCloudFogging` | 1085 | `traits.applyCloudFogging` | 필드(효과는 Renderer) | Renderer 대기 |
 | `bIsSky` | 1089 | `traits.isSky` | 필드(효과는 Renderer) | Renderer 53.2절(끝남). Opaque·Masked와 Unlit이 아니면 번역 오류(6.8절) |
@@ -211,9 +211,9 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `BasePropertyOverrides` | `traitOverrides : MaterialTraitOverrides`(아래) | 필드 |
 | (UE `LightmassSettings`의 `bOverride*`) | `lightBakeOverrides : MaterialLightBakeOverrides` | 필드(정적 조명 굽기가 읽는다) |
 | (9.3절 Static Enum) | `staticEnumOverrides` | 필드 |
-| `PhysicalMaterialMap`(MIC) | `physicalMaterialMap : MaterialAssetReference[8]`(자기 값, 부모로 내려가지 않음 — UE `GetPhysicalMaterialFromMap`, 4.6.2절) | 필드 + TODO(MPQ-PhysicalMaterial) |
+| `PhysicalMaterialMap`(MIC) | `physicalMaterialMap : MaskPhysicalMaterials`(자기 값, 부모로 내려가지 않음 — UE `GetPhysicalMaterialFromMap`, 4.6.2절) | 구현(물리 PH15c) |
 | `PhysMaterial`·`bOverridePhysMaterial` | `overridePhysicalMaterial : bool`·`physicalMaterial : ObjectRef<PhysicalMaterial>`(거짓 = 부모, 참·null = 엔진 기본 — `ResolveMaterialPhysicalMaterial`) | 구현(물리 PH7b1a — 개정 66) |
-| MIC `PhysMaterialMask` | `physicalMaterialMask : MaterialAssetReference`(자기 값, 부모로 내려가지 않음, 4.6.2절) | 필드 + TODO(MPQ-PhysicalMaterial) |
+| MIC `PhysMaterialMask` | `physicalMaterialMask : ObjectRef<PhysicalMaterialMask>`(자기 값, 부모로 내려가지 않음, 4.6.2절) | 구현(물리 PH15c) |
 | `NaniteOverrideMaterial` | `virtualizedGeometryOverride` | 필드 + TODO(MPQ-VirtualizedGeometry) |
 | `bOverrideSubsurfaceProfile`·`SpecularProfileOverride`·`ToonProfileOverride`와 bool들 | `subsurfaceProfileOverride`·`specularProfileOverride`·`toonProfileOverride : Optional<MaterialAssetReference>` | 필드. 셋 모두 `override*` bool과 `ObjectRef` override로 구현했다(개정 94·158·181) |
 | `bOverrideBlendableLocation`·`BlendableLocationOverride`·`bOverrideBlendablePriority`·`BlendablePriorityOverride` | `traitOverrides.blendableLocation`·`blendablePriority` | 필드(효과는 Renderer) |

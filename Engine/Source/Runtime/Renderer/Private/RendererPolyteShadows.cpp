@@ -103,6 +103,7 @@ Result<void> RendererGpu::PreparePolyteShadows(const SceneGpuFrame& frame,
     PolyteListInputs inputs;
     inputs.meshes = polyte_.Binding();
     inputs.scene = scene.instances;
+    inputs.skin = scene.skin;
     inputs.instanceGroups = scene.instanceGroups;
     inputs.instanceCustomData = scene.instanceCustomData;
     inputs.sections = scene.sections;
@@ -110,6 +111,8 @@ Result<void> RendererGpu::PreparePolyteShadows(const SceneGpuFrame& frame,
     inputs.views = views.View();
     inputs.binColumns = plan.clusters.binColumns.View();
     inputs.columns = plan.clusters.columns;
+    inputs.displaced = plan.clusters.displaced.View();
+    inputs.isShadow = true;
     // 묶음 0만 캐시를 쓴다. 넘친 결과가 캐시에 남지 않게 그 카운터를 꼭 읽는다.
     inputs.mustCount = !modes.IsEmpty();
     auto lists = polyteShadowLists_.AddLists(

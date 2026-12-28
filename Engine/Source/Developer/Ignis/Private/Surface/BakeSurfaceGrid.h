@@ -45,7 +45,7 @@ constexpr uint64 BakeSurfaceGridBytes(uint32 side) noexcept {
 //   BakeSurfaceGrid grid(allocator);
 //   if (auto covered = CoverBakeSurfaceGrid(BakeCanvasGeometry(), 128, false, grid); !covered)
 //   {...}
-Result<void> CoverBakeSurfaceGrid(const BakeGridGeometry& geometry, uint32 side, bool conservative,
-                                  BakeSurfaceGrid& out) noexcept;
+ROCKS_IGNIS_API Result<void> CoverBakeSurfaceGrid(const BakeGridGeometry& geometry, uint32 side,
+                                                  bool conservative, BakeSurfaceGrid& out) noexcept;
 
 } // namespace rocks::bake_surface

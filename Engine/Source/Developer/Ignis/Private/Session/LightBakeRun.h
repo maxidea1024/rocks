@@ -80,6 +80,7 @@ private:
     bool isPublisherOpen = false;
     bool isKeepingIntermediate = false;
     String outputDirectory;
+    String intermediateDirectory;
     String workerPath;
     Array<String> workerArguments;
     Array<StringView> workerArgumentViews;

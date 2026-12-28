@@ -171,6 +171,6 @@ Engine Subsystem 가운데에는 호스트가 만든 재료를 붙여야 일하�
 
 | 결정 | 내용 | 이유 |
 | --- | --- | --- |
-| ERD254 | World를 만든 직후의 알림을 `EngineLoopHooks`에 둔다 | `OnWorldEnding`과 짝이다. UE의 `FWorldDelegates::OnPostWorldInitialization`과 같은 때다. `GameInstanceSubsystem::OnWorldOpening`은 게임이 고른 목록에서 만들어 호스트의 객체를 넘길 길이 없다 |
+| ERD255 | World를 만든 직후의 알림을 `EngineLoopHooks`에 둔다 | `OnWorldEnding`과 짝이다. UE의 `FWorldDelegates::OnPostWorldInitialization`과 같은 때다. `GameInstanceSubsystem::OnWorldOpening`은 게임이 고른 목록에서 만들어 호스트의 객체를 넘길 길이 없다 |
 
 시험: `Engine_WorldCreatedComesBeforeBeginPlay`(시작하기 전, World마다 한 번, 초기화 실패).

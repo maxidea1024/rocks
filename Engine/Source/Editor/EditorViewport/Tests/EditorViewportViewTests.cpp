@@ -191,6 +191,31 @@ TEST(EditorViewport_ViewExposure) {
     CHECK(view.RedrawChanges() == before + 1);
 }
 
+// 볼륨 표본 표시는 바뀔 때만 다시 그리고 알린다(Docs/Design/Ignis 14.19.7절).
+TEST(EditorViewport_ViewVolumeLightmapSamples) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    CHECK(!view.IsVolumeLightmapSamplesVisible());
+    int32 told = 0;
+    view.SetOnShowOptionChanged(
+        EditorViewportView::ShowOptionChangedHandler::CreateLambda([&told]() noexcept { ++told; }));
+    const uint64 before = view.RedrawChanges();
+    view.SetVolumeLightmapSamplesVisible(false);
+    CHECK(told == 0 && view.RedrawChanges() == before);
+    view.SetVolumeLightmapSamplesVisible(true);
+    CHECK(view.IsVolumeLightmapSamplesVisible());
+    CHECK(told == 1 && view.RedrawChanges() == before + 1);
+    view.SetOnShowOptionChanged({});
+    view.SetVolumeLightmapSamplesVisible(false);
+    CHECK(told == 1);
+
+    // Use Defaults는 이 표시도 끈다(UE — 모든 show flag를 되돌린다).
+    view.SetVolumeLightmapSamplesVisible(true);
+    view.UseDefaultShowFlags();
+    CHECK(!view.IsVolumeLightmapSamplesVisible());
+}
+
 TEST(EditorViewport_ViewArrangeAndRealtime) {
     ViewportBench bench(EditorViewportType::Perspective);
     REQUIRE(bench.ok);

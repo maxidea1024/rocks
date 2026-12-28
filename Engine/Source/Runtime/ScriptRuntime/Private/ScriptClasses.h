@@ -226,7 +226,7 @@ struct ScriptClassRecord {
           events(allocator), chainEvents(allocator), eventOps(allocator), initial(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
-          fieldEditors(allocator), editorOrder(allocator)
+          fieldEditors(allocator), editorOrder(allocator), editorButtons(allocator)
 #endif
     {
     }
@@ -299,6 +299,8 @@ struct ScriptClassRecord {
     // 자기 필드 수만큼 미리 잡는다), 그 선언 순서 ID(typeEditor.fieldOrder), 타입 블록이다.
     Array<FieldEditorMeta> fieldEditors;
     Array<Guid> editorOrder;
+    // 자기 `@editorButton` 함수다(typeEditor.buttons — 이름은 모듈 문자열).
+    Array<EditorButtonMeta> editorButtons;
     TypeEditorMeta typeEditor{};
 #endif
 };
@@ -331,6 +333,21 @@ sparks::VmFaultKind ResolveScriptVirtual(void* context, sparks::VmHostCall& call
 // ScriptVirtualCalls.cpp).
 ScriptClassRecord* FindScriptMethod(ScriptClassRecord& start, StringView member,
                                     uint32& function) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+// 함수 이름 `<Class>.<Method>`의 메서드 이름이다.
+StringView ScriptMethodName(StringView className, StringView function) noexcept;
+
+// start부터 Sparks 기반 쪽으로 function을 버튼으로 선언한 클래스를 찾아 그 메서드 이름을 돌려준다
+// (없으면 빈 글 — ScriptEditorBlocks.cpp).
+StringView FindScriptButton(const ScriptClassRecord& start, const Guid& function) noexcept;
+
+// bytecode의 클래스 classIndex가 선언한 `@editorButton` 함수를 out에 싣는다(범주는 필드와 같은
+// 기본 범주). 실패: 발급 대기(id 0) 함수는 reason과 InvalidArgument, 할당 실패.
+Result<void> MakeScriptEditorButtons(const sparks::BytecodeModule& bytecode, uint32 classIndex,
+                                     StringView className, Array<EditorButtonMeta>& out,
+                                     StringBuilderBase& reason) noexcept;
+#endif
 
 // classNatives의 Interface 항목마다(45장 33.11 e-D4) 구현 함수를 정하고(body가 NoIndex면 Sparks
 // 기반 사슬에서 member — FindScriptMethod) host 계획(ScriptHost::PlanInterface)으로 대조해

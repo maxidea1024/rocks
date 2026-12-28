@@ -72,6 +72,10 @@
       "source": "Contribute to Mass",
       "context": "rocks::CollisionTaperedCapsule::contributeToMass DisplayName"
     },
+    "1f4b6d9b-b076-864d-f7e4-7df2bdd9892f": {
+      "source": "Y-axis Tiling Method",
+      "context": "rocks::PhysicalMaterialMask::addressY DisplayName"
+    },
     "225438af-b6a0-bef0-f413-c5910341df45": {
       "source": "Physical Properties",
       "context": "Category Physical Properties"
@@ -168,6 +172,10 @@
       "source": "Collision Enabled",
       "context": "rocks::CollisionCapsule::collisionEnabled DisplayName"
     },
+    "470760e9-9239-a932-9dd4-76bc95c6faaf": {
+      "source": "UV Channel Index",
+      "context": "rocks::PhysicalMaterialMask::uvChannel DisplayName"
+    },
     "472c7d1c-aa52-e734-4ded-dd109bd71a67": {
       "source": "Position Strength",
       "context": "rocks::PhysicalAnimationData::positionStrength DisplayName"
@@ -220,6 +228,10 @@
       "source": "Static Friction",
       "context": "rocks::PhysicalMaterial::staticFriction DisplayName"
     },
+    "54fe651b-d4aa-4595-4521-3ca893044b08": {
+      "source": "Width",
+      "context": "rocks::PhysicalMaterialMask::width DisplayName"
+    },
     "55d64361-c506-1c05-d2c2-b19cc02cdf5c": {
       "source": "Profile Name",
       "context": "rocks::ConstraintProfile::profileName DisplayName"
@@ -239,6 +251,10 @@
     "5c6f4ee3-c24f-b046-86b4-82aec9f5de3d": {
       "source": "Name",
       "context": "rocks::CollisionTaperedCapsule::name DisplayName"
+    },
+    "5c82fab9-6924-8cfa-e46b-aa4915fabbd4": {
+      "source": "Physical Material Mask",
+      "context": "rocks::PhysicalMaterialMask DisplayName"
     },
     "5c9c1a31-74a8-bf5e-5fca-c81751b1bd5e": {
       "source": "Rest Offset",
@@ -267,6 +283,10 @@
     "60c2500c-c55d-9e56-b2f9-799844d327ec": {
       "source": "Whether the drive targets are in local space or world space.",
       "context": "rocks::PhysicalAnimationData::isLocalSimulation Help"
+    },
+    "625b3227-2d47-e33c-dca8-cb7bcae691ec": {
+      "source": "Texture Source",
+      "context": "Category Texture Source"
     },
     "62fb70da-65dc-bb69-f556-46c9eea3c3d1": {
       "source": "Strength used to correct linear position error. World space only.",
@@ -355,6 +375,10 @@
     "840f79e2-a8bb-5cca-18e1-5c46d7a4e8af": {
       "source": "Collision Sphere",
       "context": "rocks::CollisionSphere DisplayName"
+    },
+    "8725bc7c-6a80-a5a2-2299-54b54a07f289": {
+      "source": "X-axis Tiling Method",
+      "context": "rocks::PhysicalMaterialMask::addressX DisplayName"
     },
     "897cdf3b-4100-9f2d-0eea-2cad89264414": {
       "source": "Whether the body collides with other bodies.",
@@ -472,6 +496,10 @@
       "source": "Exponent applied to the solid mass so large objects weigh less.",
       "context": "rocks::PhysicalMaterial::raiseMassToPower Help"
     },
+    "bdd0c264-38cd-3b47-7e66-78e552280aa7": {
+      "source": "Cells",
+      "context": "rocks::PhysicalMaterialMask::cells DisplayName"
+    },
     "bdefce41-bb58-9bc4-307a-efc74375a1ed": {
       "source": "Contribute to Mass",
       "context": "rocks::CollisionConvex::contributeToMass DisplayName"
@@ -491,6 +519,10 @@
     "ca060d96-b6af-7a98-fef6-9e42c27487d6": {
       "source": "Boxes",
       "context": "rocks::SimpleCollision::boxes DisplayName"
+    },
+    "caa161f0-1aae-8948-9923-04021b278fd1": {
+      "source": "Mesh UV channel used to look up this mask.",
+      "context": "rocks::PhysicalMaterialMask::uvChannel Help"
     },
     "cb94448c-4b19-5cbd-7b88-32d82f44dc9e": {
       "source": "Collision Cylinder",
@@ -563,6 +595,10 @@
     "e67eee07-be10-157a-3593-b5518ffab1ed": {
       "source": "Data",
       "context": "rocks::PhysicalAnimationProfile::data DisplayName"
+    },
+    "e9e86f98-1a52-3d0d-4461-ee4ec63eca88": {
+      "source": "Height",
+      "context": "rocks::PhysicalMaterialMask::height DisplayName"
     },
     "ea679354-6f1e-e90f-7f08-5224d0fba6ad": {
       "source": "Radius",

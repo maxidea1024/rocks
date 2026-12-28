@@ -104,7 +104,8 @@ public:
              .readers = readers,
              .viewports = viewports,
              .materialParameters = materials != nullptr ? &materials->ParameterEditor() : nullptr,
-             .settingsServices = settingsServices},
+             .settingsServices = settingsServices,
+             .notifications = &shell->Notifications()},
             context.Lease());
     }
 

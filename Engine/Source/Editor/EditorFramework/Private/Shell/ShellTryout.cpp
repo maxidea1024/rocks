@@ -494,6 +494,8 @@ void ShellTryout::SetGameUi(const TryoutGameUiArgs& args,
 
 Result<void> ShellTryout::SetWindows(ui::UiWindowSet* windows) noexcept {
     if (windows_ != nullptr) {
+        // 창은 사라지며 만들던 글자를 확정한다. 게임의 처리기가 세션 밖에서 돌지 않게 먼저 뗀다.
+        players_.ReleaseInput();
         players_.DetachWindows();
         windows_->RemoveListener(*this);
     }

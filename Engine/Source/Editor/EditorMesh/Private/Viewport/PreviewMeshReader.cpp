@@ -49,7 +49,7 @@ uint32 CountTriangles(const StaticMeshRenderLod& lod) noexcept {
     return triangles;
 }
 
-Optional<MeshDrawPolyte> ReadPolyte(const StaticMeshPolyte& polyte) noexcept {
+Optional<MeshDrawPolyte> ReadPolyte(const MeshPolyte& polyte) noexcept {
     if (!polyte.IsPresent()) {
         return {};
     }

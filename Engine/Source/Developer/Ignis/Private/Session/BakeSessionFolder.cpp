@@ -1,6 +1,7 @@
 #include "BakeSessionFolder.h"
 
 #include "../IgnisAllocator.h"
+#include "../LevelBakeDirectory.h"
 
 #include <Core/Algorithms.h>
 #include <Core/AtomicFileWrite.h>
@@ -41,10 +42,6 @@ Result<void> MakeDirectory(StringView path) noexcept {
     return made ? Result<void>::Success() : Result<void>::Failure(FileErrorCode(made));
 }
 
-Result<String> LevelDirectory(StringView intermediateDirectory, AssetId level) noexcept {
-    return TryFormat(detail::IgnisAllocator(), "{}/Ignis/{}", intermediateDirectory, level.value);
-}
-
 } // namespace
 
 } // namespace BakeSessionFolder_cpp
@@ -68,7 +65,7 @@ Result<void> BakeSessionFolder::Lock(StringView intermediateDirectory, Span<cons
         return GuidLess(left.value, right.value);
     });
     for (const AssetId& level : sorted) {
-        auto directory = LevelDirectory(intermediateDirectory, level);
+        auto directory = detail::LevelBakeDirectory(intermediateDirectory, level);
         if (!directory) {
             return Result<void>::Failure(directory.Error());
         }

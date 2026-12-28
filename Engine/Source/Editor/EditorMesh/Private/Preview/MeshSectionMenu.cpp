@@ -100,7 +100,8 @@ Result<void> MeshSectionMenu::Start(const StartArgs& args) noexcept {
 
     args_ = args;
     target_.Set(MeshEditorKind::Skeletal, *args.document, *args.commands, args.mesh);
-    editing_.Set(*args.document, *args.commands, args.mesh, args.window, args.settings);
+    editing_.Set(*args.document, *args.commands, args.mesh, args.window, args.packages,
+                 args.settings);
     started_ = true;
     return Result<void>::Success();
 }

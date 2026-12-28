@@ -31,15 +31,14 @@ struct ReasonStyle {
 constexpr ReasonStyle Styles[] = {
     {PolyteFallbackReason::None, Color(0, 255, 0, 255), ""},
     {PolyteFallbackReason::Off, Color(128, 128, 128, 255), "Polyte is off in this view"},
-    {PolyteFallbackReason::NotStaticMesh, Color(0, 200, 200, 255), "Not a static mesh"},
+    {PolyteFallbackReason::Skinned, Color(0, 200, 200, 255), "Skinned meshes are off"},
     {PolyteFallbackReason::NoData, Color(230, 30, 30, 255), "The mesh has no Polyte data"},
     {PolyteFallbackReason::NotLoaded, Color(240, 220, 40, 255), "Pages are not loaded yet"},
     {PolyteFallbackReason::Component, Color(60, 110, 255, 255), "Turned off by the component"},
     {PolyteFallbackReason::Material, Color(230, 60, 230, 255),
      "A material is not supported or not ready"},
     {PolyteFallbackReason::Masked, Color(255, 140, 20, 255), "Masked materials are off"},
-    {PolyteFallbackReason::Shaders, Color(245, 245, 245, 255), "A material has no Polyte shaders"},
-    {PolyteFallbackReason::Lightmap, Color(140, 90, 40, 255), "The instance has a lightmap"}};
+    {PolyteFallbackReason::Shaders, Color(245, 245, 245, 255), "A material has no Polyte shaders"}};
 
 static_assert(sizeof(Styles) / sizeof(Styles[0]) == PolyteFallbackReasonCount);
 

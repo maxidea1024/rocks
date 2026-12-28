@@ -144,6 +144,73 @@ bool MakeScriptFieldEditor(const sparks::BytecodeModule& module, sparks::Bytecod
 }
 #endif
 
+#if ROCKS_WITH_EDITOR_DATA
+StringView ScriptMethodName(StringView className, StringView function) noexcept {
+    const usize prefix = className.ByteCount() + 1; // `<Class>.`
+    return function.ByteCount() > prefix
+               ? StringView(function.Data() + prefix, function.ByteCount() - prefix)
+               : StringView();
+}
+
+StringView FindScriptButton(const ScriptClassRecord& start, const Guid& function) noexcept {
+    for (const ScriptClassRecord* record = &start; record != nullptr; record = record->base) {
+        // 본문만 바뀐 reload는 기록을 그대로 두므로 지금 모듈의 표를 본다.
+        const sparks::BytecodeModule& module = record->module->Module();
+        for (const sparks::BytecodeEditorButton& button : module.editorButtons) {
+            if (button.classIndex == record->classIndex &&
+                Guid{button.id.high, button.id.low} == function) {
+                return ScriptMethodName(module.String(module.classes[button.classIndex].name),
+                                        module.String(module.functions[button.function].name));
+            }
+        }
+    }
+
+    return StringView();
+}
+
+Result<void> MakeScriptEditorButtons(const sparks::BytecodeModule& bytecode, uint32 classIndex,
+                                     StringView className, Array<EditorButtonMeta>& out,
+                                     StringBuilderBase& reason) noexcept {
+    for (const sparks::BytecodeEditorButton& button : bytecode.editorButtons) {
+        if (button.classIndex != classIndex) {
+            continue;
+        }
+
+        const StringView name =
+            ScriptMethodName(className, bytecode.String(bytecode.functions[button.function].name));
+        if (button.id.IsZero()) {
+            reason.AppendFormat("Sparks class '{}' editor button '{}' has no stable ID yet; build "
+                                "the package so that its ID is issued",
+                                className, name);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (out.Size() == MaxTypeEditorButtons) {
+            reason.AppendFormat("Sparks class '{}' has more than {} editor buttons", className,
+                                static_cast<uint64>(MaxTypeEditorButtons));
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (name.ByteCount() > MaxDisplayNameBytes) {
+            reason.AppendFormat("Sparks class '{}' editor button '{}' has a name longer than {} "
+                                "bytes",
+                                className, name, static_cast<uint64>(MaxDisplayNameBytes));
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        EditorButtonMeta meta;
+        meta.function = Guid{button.id.high, button.id.low};
+        meta.name = Span<const char>(name.Data(), name.ByteCount());
+        meta.category = Span<const char>(ScriptEditorCategory, sizeof(ScriptEditorCategory) - 1);
+        if (auto pushed = out.TryPushBack(meta); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+#endif
+
 bool SameScriptFieldEditor(const FieldEditorMeta* left, const FieldEditorMeta* right) noexcept {
     if (left == right) {
         return true;

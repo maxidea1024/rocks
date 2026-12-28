@@ -5,6 +5,7 @@
 
 #include <Core/Text/NameComponent.h>
 #include <Core/Text/StringBuilder.h>
+#include <Object/EditorScriptScope.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
@@ -906,6 +907,12 @@ Result<void> ObjectRegistry::Commit(const ObjectAccessContext& access, uint64 tr
 
     for (usize index = 0; index < roots.Size(); ++index) {
         out[index] = RootRef<Object>(this, roots[index]);
+    }
+
+    if (editorWriteObserver_ != nullptr) {
+        for (const ObjectHandle created : staged) {
+            EditorScriptScope::NoteCreated(*this, created);
+        }
     }
 
     return Result<void>::Success();

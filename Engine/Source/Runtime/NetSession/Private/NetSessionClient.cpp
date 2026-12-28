@@ -21,6 +21,8 @@ const char* NetSessionClientStateName(NetSessionClientState state) noexcept {
         return "syncing";
     case NetSessionClientState::Playing:
         return "playing";
+    case NetSessionClientState::Rejected:
+        return "rejected";
     case NetSessionClientState::Closed:
         return "closed";
     }
@@ -190,6 +192,8 @@ bool NetSessionClient::HandleSessionMessage(NetConnection& connection,
         return HandleAccepted(connection, message);
     case NetSessionMessageKind::PlayerStart:
         return HandlePlayerStart(message);
+    case NetSessionMessageKind::SchemaDiff:
+        return HandleSchemaDiff(connection, message);
     default:
         return false;
     }
@@ -202,10 +206,54 @@ bool NetSessionClient::HandleRejected(NetConnection& connection,
         return false;
     }
 
-    // 자세한 까닭을 받았으니 서버가 닫기를 기다리지 않는다. 서버도 자리를 바로 비운다.
     (void)rejectedBytes_.TryAppend(message);
+    if (rejected.asksForTypes && SendSchemaList(connection)) {
+        state_ = NetSessionClientState::Rejected;
+        return true;
+    }
+
+    // 자세한 까닭을 받았으니 서버가 닫기를 기다리지 않는다. 서버도 자리를 바로 비운다.
     connection.Close(rejected.reason);
     return true;
+}
+
+bool NetSessionClient::SendSchemaList(NetConnection& connection) noexcept {
+    Array<NetSchemaListType> types{NetAllocator()};
+    if (!handler_->ListSchemaTypes(types)) {
+        return false;
+    }
+
+    uint8 buffer[NetMaxSessionMessageBytes];
+    const uint32 parts = NetSchemaListPartCount(types.Size());
+    for (uint32 part = 0; part < parts; ++part) {
+        auto written = TryWriteSchemaListPart(types.View(), part, Span<uint8>(buffer));
+        if (!written || !connection.TrySendMessage(Span<const uint8>(buffer, written.Value()))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool NetSessionClient::HandleSchemaDiff(NetConnection& connection,
+                                        Span<const uint8> message) noexcept {
+    if (state_ != NetSessionClientState::Rejected) {
+        return false;
+    }
+
+    NetSchemaDiff diff;
+    auto read = TryReadSchemaDiff(message, diff);
+    if (read) {
+        handler_->OnSchemaDiff(diff);
+    } else {
+        Log::Warning(LogNetSession,
+                     "The answer of the server about the types that differ cannot be read: {Error}",
+                     ErrorCodeName(read.Error()));
+    }
+
+    // 답은 하나다. 거절된 까닭은 rejectedBytes_에 있다.
+    connection.Close(NetCloseReason::SchemaMismatch);
+    return read || read.Error() == ErrorCode::OutOfMemory;
 }
 
 bool NetSessionClient::HandleAccepted(NetConnection& connection,
@@ -230,15 +278,14 @@ bool NetSessionClient::HandleAccepted(NetConnection& connection,
 }
 
 bool NetSessionClient::HandlePlayerStart(Span<const uint8> message) noexcept {
-    uint32 worldNumber = 0;
-    if (state_ != NetSessionClientState::Syncing ||
-        !ReadWorldMessage(NetSessionMessageKind::PlayerStart, message, worldNumber) ||
-        worldNumber != accepted_.worldNumber) {
+    NetPlayerStart start;
+    if (state_ != NetSessionClientState::Syncing || !ReadPlayerStart(message, start) ||
+        start.worldNumber != accepted_.worldNumber) {
         return false;
     }
 
     state_ = NetSessionClientState::Playing;
-    handler_->OnPlayerStart();
+    handler_->OnPlayerStart(start);
     return true;
 }
 
@@ -248,8 +295,7 @@ Result<void> NetSessionClient::TryReportWorldReady() noexcept {
     }
 
     uint8 buffer[NetMaxSessionMessageBytes];
-    auto written = TryWriteWorldMessage(NetSessionMessageKind::WorldReady, accepted_.worldNumber,
-                                        Span<uint8>(buffer));
+    auto written = TryWriteWorldReady(accepted_.worldNumber, Span<uint8>(buffer));
     if (!written) {
         return Result<void>::Failure(written.Error());
     }

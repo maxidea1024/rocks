@@ -34,6 +34,12 @@ enum class UnbuiltKind : uint8 {
 Result<void> ListLiveComponents(World& world, ObjectHandle actor,
                                 Array<ObjectHandle>& out) noexcept;
 
+// actor에 속한 component가 구우면 받을 라이트맵 한 변의 texel 수(여백 포함)다. 받지 않거나
+// provider가 아직 메시를 읽지 않았으면 0이다. "다시 구워야 함"과 밀도 보기(14.19.3절)가 같이 쓴다.
+int32 FindReceivedLightmapResolution(World& world, IgnisValidityProvider& provider,
+                                     bool forceVolumeLightmapsOnly, ObjectHandle actor,
+                                     ObjectHandle component) noexcept;
+
 // actor에 속한 component를 가린다. 라이트맵을 받아야 하는 메시와 굽는 광원 가운데 유효한 항목이
 // 없는 것이다(Docs/Design/Ignis 14.16.7절).
 UnbuiltKind ClassifyUnbuilt(const UnbuiltQuery& query, ObjectHandle actor,

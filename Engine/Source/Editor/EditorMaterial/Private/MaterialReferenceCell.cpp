@@ -191,8 +191,6 @@ Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
          GeneratedType<MaterialFunctionBase>::Id()},
         {&GeneratedType<MaterialPreviewSettings>::Schema, PreviewMeshField,
          GeneratedType<Asset>::Id()},
-        {&GeneratedType<Material>::Schema, "physicalMaterialMap",
-         GeneratedType<PhysicalMaterial>::Id()},
         {&GeneratedType<Material>::Schema, "virtualizedGeometryOverride",
          GeneratedType<MaterialBase>::Id()},
         {&GeneratedType<MaterialInstance>::Schema, "virtualizedGeometryOverride",

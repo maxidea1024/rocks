@@ -1,7 +1,5 @@
-#include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
-#include <MeshReduction/MeshVertexOrder.h>
 #include <Platform/Memory.h>
 #include <PolyteBuild/PolyteCut.h>
 #include <PolyteBuild/PolyteFallback.h>
@@ -22,57 +20,6 @@ void BuildDag(const TestMesh& mesh, PolyteDag& dag, bool preserveArea = false,
     input.preserveArea = preserveArea;
     input.lerpUvs = lerpUvs;
     REQUIRE(BuildPolyteDag(input, dag));
-}
-
-// 배열의 크기와 번호, 섹션 구간이 맞는지 본다.
-void CheckShape(const PolyteFallbackMesh& mesh) {
-    CHECK(mesh.attributes.Size() == mesh.positions.Size() * mesh.format.AttributeCount());
-    uint32 next = 0;
-    for (usize index = 0; index < mesh.sections.Size(); ++index) {
-        const PolyteFallbackSection& section = mesh.sections[index];
-        CHECK(section.firstIndex == next);
-        CHECK(section.triangleCount > 0);
-        CHECK(index == 0 || section.section > mesh.sections[index - 1].section);
-        next += section.triangleCount * 3;
-    }
-
-    CHECK(next == mesh.indices.Size());
-    for (const uint32 index : mesh.indices) {
-        CHECK(index < mesh.positions.Size());
-    }
-}
-
-// 이웃이 없는 모서리의 수다.
-usize OpenEdges(const PolyteFallbackMesh& mesh, Allocator& allocator) {
-    Array<uint32> places(allocator);
-    CHECK(places.TryResize(mesh.positions.Size()));
-    CHECK(FindSharedPositions(mesh.positions.View(), places.View()));
-    Array<uint64> edges(allocator);
-    for (usize first = 0; first < mesh.indices.Size(); first += 3) {
-        for (usize corner = 0; corner < 3; ++corner) {
-            const uint32 from = places[mesh.indices[first + corner]];
-            const uint32 to = places[mesh.indices[first + (corner + 1) % 3]];
-            // 같은 두 점을 잇는 모서리는 방향을 버리고 끝 bit에 적는다.
-            const uint64 low = math::Min(from, to);
-            const uint64 high = math::Max(from, to);
-            CHECK(edges.TryPushBack(low << 33 | high << 1 | (from < to ? 1 : 0)));
-        }
-    }
-
-    algo::Sort(edges.View());
-    usize open = 0;
-    for (usize begin = 0; begin < edges.Size();) {
-        usize end = begin;
-        int32 balance = 0;
-        for (; end < edges.Size() && edges[end] >> 1 == edges[begin] >> 1; ++end) {
-            balance += (edges[end] & 1) != 0 ? 1 : -1;
-        }
-
-        open += balance != 0 ? 1 : 0;
-        begin = end;
-    }
-
-    return open;
 }
 
 double Area(const PolyteFallbackMesh& mesh) noexcept {

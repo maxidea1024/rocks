@@ -1,6 +1,7 @@
 #include "PolyteTestShape.h"
 
 #include <Core/Math/MathUtility.h>
+#include <RenderData/RenderMeshPolyte.h>
 
 namespace sandbox {
 
@@ -58,6 +59,165 @@ bool PolyteTestShape::MakeSphere(uint32 rings, uint32 slices) noexcept {
             const uint16 section = ring * 2 < rings ? 0 : 1;
             (void)sections.TryPushBack(section);
             (void)sections.TryPushBack(section);
+        }
+    }
+
+    return true;
+}
+
+bool PolyteTestShape::AddBones() noexcept {
+    const usize influences = positions.Size() * InfluencesPerVertex;
+    if (!bones.TryResize(influences) || !boneWeights.TryResize(influences)) {
+        return false;
+    }
+
+    constexpr uint32 Spans = BoneCount - (InfluencesPerVertex - 1);
+    constexpr uint16 WeightSum = 255;
+    for (usize vertex = 0; vertex < positions.Size(); ++vertex) {
+        const float place =
+            math::Clamp((normals[vertex].z * 0.5f + 0.5f) * Spans, 0.0f, static_cast<float>(Spans));
+        const uint32 span = math::Min(static_cast<uint32>(place), Spans - 1u);
+        const float t = place - static_cast<float>(span);
+        const float left = 1.0f - t;
+        // 3차 B-spline의 네 값이다. 합은 1이다.
+        const float weights[InfluencesPerVertex] = {
+            left * left * left / 6.0f, (3.0f * t * t * t - 6.0f * t * t + 4.0f) / 6.0f,
+            (3.0f * left * left * left - 6.0f * left * left + 4.0f) / 6.0f, t * t * t / 6.0f};
+        uint16 used = 0;
+        uint32 largest = 0;
+        for (uint32 index = 0; index < InfluencesPerVertex; ++index) {
+            const usize at = vertex * InfluencesPerVertex + index;
+            bones[at] = static_cast<uint16>(span + index);
+            boneWeights[at] = static_cast<uint16>(weights[index] * WeightSum);
+            used = static_cast<uint16>(used + boneWeights[at]);
+            largest = weights[index] > weights[largest] ? index : largest;
+        }
+
+        uint16& rest = boneWeights[vertex * InfluencesPerVertex + largest];
+        rest = static_cast<uint16>(rest + WeightSum - used);
+    }
+
+    return true;
+}
+
+float PolyteTestShape::DisplacementHeight(const Vec2& uv) noexcept {
+    constexpr float WavesAround = 6.0f;
+    constexpr float WavesDown = 2.0f;
+    const float turn = 2.0f * math::Pi<float>;
+    return 0.5f + 0.5f * math::Sin(uv.x * WavesAround * turn) * math::Sin(uv.y * WavesDown * turn);
+}
+
+bool PolyteTestShape::MakeDisplaced(const PolyteTestShape& coarse, uint32 parts) noexcept {
+    const usize triangles = coarse.sections.Size();
+    const usize pointsPerTriangle = usize{parts + 1} * (parts + 2) / 2;
+    const usize vertexCount = triangles * pointsPerTriangle;
+    const usize coarseCount = coarse.VertexCount();
+    if (!positions.TryResize(vertexCount) || !normals.TryResize(vertexCount) ||
+        !tangents.TryResize(vertexCount) || !binormalSigns.TryResize(vertexCount) ||
+        !texCoords.TryResize(vertexCount * TexCoordChannels) || !colors.TryResize(vertexCount) ||
+        !indices.TryReserve(triangles * parts * parts * 3) ||
+        !sections.TryReserve(triangles * parts * parts)) {
+        return false;
+    }
+
+    for (usize triangle = 0; triangle < triangles; ++triangle) {
+        const uint32 corners[3] = {coarse.indices[triangle * 3], coarse.indices[triangle * 3 + 1],
+                                   coarse.indices[triangle * 3 + 2]};
+        const uint16 section = coarse.sections[triangle];
+        const uint32 first = static_cast<uint32>(triangle * pointsPerTriangle);
+        // 줄 row에는 점이 parts − row + 1개 있다.
+        uint32 at = first;
+        for (uint32 row = 0; row <= parts; ++row) {
+            for (uint32 column = 0; column + row <= parts; ++column) {
+                const float weights[3] = {static_cast<float>(parts - row - column) /
+                                              static_cast<float>(parts),
+                                          static_cast<float>(column) / static_cast<float>(parts),
+                                          static_cast<float>(row) / static_cast<float>(parts)};
+                const auto mix = [&](const auto& values, usize offset) noexcept {
+                    return values[offset + corners[0]] * weights[0] +
+                           values[offset + corners[1]] * weights[1] +
+                           values[offset + corners[2]] * weights[2];
+                };
+                const Vec3 normal = mix(coarse.normals, 0);
+                Vec3 position = mix(coarse.positions, 0);
+                for (uint32 channel = 0; channel < TexCoordChannels; ++channel) {
+                    texCoords[channel * vertexCount + at] =
+                        mix(coarse.texCoords, channel * coarseCount);
+                }
+
+                if (section == 0) {
+                    const float height = DisplacementHeight(texCoords[at]);
+                    position += normal * ((height - DisplacementCenter) * DisplacementMagnitude);
+                }
+
+                positions[at] = position;
+                normals[at] = normal.TryNormalize().Value();
+                tangents[at] = mix(coarse.tangents, 0).TryNormalize().Value();
+                binormalSigns[at] = coarse.binormalSigns[corners[0]];
+                colors[at] = mix(coarse.colors, 0);
+                ++at;
+            }
+        }
+
+        uint32 start = first;
+        for (uint32 row = 0; row < parts; ++row) {
+            const uint32 next = start + parts - row + 1;
+            for (uint32 column = 0; column + row < parts; ++column) {
+                const uint32 point = start + column;
+                const uint32 above = next + column;
+                const uint32 pair[6] = {point, point + 1, above, point + 1, above + 1, above};
+                // 줄의 마지막 칸에는 삼각형이 하나다.
+                const uint32 count = column + row + 1 < parts ? 6 : 3;
+                for (uint32 corner = 0; corner < count; ++corner) {
+                    (void)indices.TryPushBack(pair[corner]);
+                }
+
+                for (uint32 made = 0; made < count / 3; ++made) {
+                    (void)sections.TryPushBack(section);
+                }
+            }
+
+            start = next;
+        }
+    }
+
+    return true;
+}
+
+bool PolyteTestShape::MeasureUvDensities(Array<float>& densities) const noexcept {
+    if (!densities.TryResize(usize{SectionCount} * render::RenderMeshPolyteUvChannels)) {
+        return false;
+    }
+
+    for (float& density : densities) {
+        density = 0.0f;
+    }
+
+    const usize count = VertexCount();
+    for (uint32 section = 0; section < SectionCount; ++section) {
+        for (uint32 channel = 0; channel < TexCoordChannels; ++channel) {
+            double area = 0.0;
+            double uvArea = 0.0;
+            for (usize triangle = 0; triangle < sections.Size(); ++triangle) {
+                if (sections[triangle] != section) {
+                    continue;
+                }
+
+                const uint32 a = indices[triangle * 3];
+                const uint32 b = indices[triangle * 3 + 1];
+                const uint32 c = indices[triangle * 3 + 2];
+                area += static_cast<double>(
+                    Cross(positions[b] - positions[a], positions[c] - positions[a]).Length());
+                const usize start = channel * count;
+                const Vec2 across = texCoords[start + b] - texCoords[start + a];
+                const Vec2 down = texCoords[start + c] - texCoords[start + a];
+                uvArea += static_cast<double>(math::Abs(across.x * down.y - across.y * down.x));
+            }
+
+            if (uvArea > 0.0) {
+                densities[usize{section} * render::RenderMeshPolyteUvChannels + channel] =
+                    static_cast<float>(math::Sqrt(area / uvArea));
+            }
         }
     }
 

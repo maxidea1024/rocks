@@ -76,6 +76,12 @@ struct VolumetricFogInputs {
     // 볼륨 머티리얼 voxel화 atlas(40.5i절 VF5 — 없으면 null, MaterialSetup이 1×1 검정을 읽고
     // 건너뛴다)다.
     VolumetricFogVoxelTargets voxels;
+    // 볼륨 라이트맵(30.7.3절 RS7e5a — PackGpuSceneVolumeLightmapRow를 올린 RGBA32Float view와 3D
+    // 텍스처 둘)이다. 필수다(볼륨이 없으면 0인 행과 빈 볼륨 — 셰이더가 행의 칸 수를 보고 읽지
+    // 않는다).
+    GraphBufferView volumeLightmapConstants;
+    GraphTexture volumeLightmapStack;
+    GraphTexture volumeLightmapAmbient;
 };
 
 // pass 결과다: 적분 볼륨, 이번 산란 볼륨(history로 export), 보수 깊이(켬일 때만 — 아니면 null).

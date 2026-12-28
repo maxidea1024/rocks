@@ -15,6 +15,7 @@
 #include "/Engine/Generated/RendererShaders/PolyteCullConstants.rsh"
 #include "/Engine/Generated/RendererShaders/PolyteCullParameters.rsh"
 #include "/Engine/Private/Polyte/PolyteCullBend.rsh"
+#include "/Engine/Private/Polyte/PolyteSkin.rsh"
 
 // 안쪽 칸을 비교할 때 투영 배율에 곱한다. 안쪽 칸의 구는 잎의 구를 감싸지만 반올림 때문에 잎만 통과하는 일이 없어야 한다.
 static const float PolyteInteriorScale = 1.0 - 1.0 / 1024.0;
@@ -128,14 +129,33 @@ float PolyteProjectedScale(PolyteView view, HzbObject object, HzbCamera camera, 
     return result;
 }
 
+// 움직이지 않는 상자다.
+PolyteSkinnedBox PolyteRigidBox(float3 center, float3 extent) {
+    PolyteSkinnedBox box;
+    box.center = center;
+    box.extent = extent;
+    box.stretch = 1.0;
+    box.spread = 0.0;
+    return box;
+}
+
+// 본 목록이 없는(16개를 넘은) 칸과 cluster가 쓰는 인스턴스의 상자다. 늘어난 길이를 알 수 없으므로 하드웨어 래스터로 보낸다.
+PolyteSkinnedBox PolyteWholeInstanceBox(uint row) {
+    const uint base = row * GpuSceneInstanceFloat4Count;
+    PolyteSkinnedBox box = PolyteRigidBox(polyteScene[base + GpuSceneBoundsCenterFloat4].xyz,
+                                          polyteScene[base + GpuSceneBoundsExtentFloat4].xyz);
+    box.spread = 1.0e30;
+    return box;
+}
+
 // 메시 local 상자를 bend로 휘어 현재 화면과 HZB로 본다(UE FBoxCull FrustumHZB). 이미 휜 상자는 NoPolyteCullBend를 준다.
 // item.row에 늘 보임 플래그가 있으면 늘 보인다.
 PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, HzbCamera camera,
                             PolyteCullBend bend, float3 boxCenter, float3 boxExtent) {
     const uint row = item.row & PolyteRowMask;
     const bool always = (item.row & PolyteAlwaysVisible) != 0u;
-    // 켜진 WPO의 최대 변위(cm)만큼 상자를 늘린다(Renderer 53.5절).
-    const float worldPad = polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4].x;
+    // WPO와 머티리얼 변위가 옮기는 길이(cm)만큼 상자를 늘린다(Renderer 53.5절, Polyte 9.5절).
+    const float worldPad = polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneBoundsPadFloat4].x;
     float3 center = boxCenter;
     float3 extent = boxExtent;
     BendPolyteBox(bend, center, extent);

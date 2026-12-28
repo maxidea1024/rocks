@@ -1,10 +1,13 @@
+#include <Base/Compiler.h>
 #include <ReflectionTestFixtures/FunctionFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <ReflectionTestFixtures/ScriptOverrideFixture.generated.h>
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Object/EditorButtons.h>
 #include <Object/EditorScriptScope.h>
+#include <Object/EditorWriteObserver.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
@@ -37,7 +40,8 @@ constexpr int32 LaunchStart = -1; // Brush.Score가 실행을 떼어 내는 인�
 
 constexpr StringView ScopeSchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
-{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
+{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true, "functions": [
+  { "name": "RequestDestroy", "id": @{Actor:RequestDestroy}, "deferred": true } ] },
 { "name": "Probe", "id": @{ScriptOverrideBase}, "kind": "object", "scriptExtensible": true, "functions": [
   { "name": "Score", "id": @{ScriptOverrideBase:Score}, "overridable": true, "parameters": [ { "name": "start", "type": "int32" } ], "returns": "int32" } ] }
 ] })";
@@ -74,17 +78,25 @@ class Marker : Actor {
     on Tick() {
         Ran += 100;
     }
+
+    @editorButton fn Remove() {
+        Ran = 5;
+        RequestDestroy();
+        Ran = 6;
+    }
 }
 )";
 
 constexpr TypeId BrushType{0, 0x1b01};
 constexpr TypeId MarkerType{0, 0x1b02};
 constexpr Guid RanId{0, 0x1b11};
+constexpr Guid RemoveId{0, 0x1b13};
 
 constexpr StringView ScopeManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Brush", "id": "00000000000000000000000000001b01", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Marker", "id": "00000000000000000000000000001b02", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Brush.Strokes", "id": "00000000000000000000000000001b12", "aliases": [], "retired": false },
+{ "kind": "function", "name": "Game/Main.Marker.Remove", "id": "00000000000000000000000000001b13", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Marker.Ran", "id": "00000000000000000000000000001b11", "aliases": [], "retired": false }
 ] })json";
 
@@ -287,5 +299,49 @@ TEST(ScriptWorldEditorScope_GameWorldRunsAgain) {
 
     CHECK(fixture.session.Runtime()->Session().Faults().IsEmpty());
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 실행 취소로 기록하는 버튼이 자기 Actor를 지우려 하면 그 자리의 EditRefused fault이고 Actor는
+// 남는다. 앞서 바꾼 필드는 바꾸기 전에 관찰자에게 알려졌다.
+TEST(ScriptWorldEditorScope_ButtonCannotDestroyItsActor) {
+    class Observer final : public EditorWriteObserver {
+    public:
+        Result<void> OnBeforeWrite(ObjectHandle object,
+                                   EditorWriteCertainty certainty) noexcept override {
+            if (certainty == EditorWriteCertainty::Writes) {
+                last = object;
+            }
+
+            return Result<void>::Success();
+        }
+
+        ObjectHandle last{};
+    };
+
+    Logs logs;
+    ScopeFixture fixture;
+    REQUIRE(fixture.Prepare());
+    REQUIRE(fixture.Open(WorldKind::Editor));
+    World& world = *fixture.world;
+    auto marker = world.SpawnActor(MarkerType);
+    REQUIRE(marker);
+    Observer observer;
+    {
+        EditorScriptScope scope(world.Objects(), observer);
+        ObjectAccessScope access(world.Access());
+        const EditorButtonOutcome pressed =
+            CallEditorButton(world.Objects(), world.Access(), marker.Value(), RemoveId);
+        CHECK(!pressed.finished && pressed.error == ErrorCode::Unsupported);
+    }
+
+    CHECK(observer.last == marker.Value());
+    CHECK(world.HasActor(marker.Value()));
+    CHECK(fixture.Ran(marker.Value()) == 5);
+    const auto faults = fixture.session.Runtime()->Session().Faults();
+    REQUIRE(faults.Size() == 1);
+    CHECK(faults[0].kind == sparks::VmFaultKind::EditRefused);
+    CHECK(logs.Contains("Destroying an actor was refused"));
+}
+#endif
 
 } // namespace script_world_editor_scope_tests_file

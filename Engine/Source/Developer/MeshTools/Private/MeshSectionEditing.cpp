@@ -296,6 +296,23 @@ Result<void> mesh_sections::ReplaceLodSections(Array<MeshSectionInfoEntry>& tabl
     return Result<void>::Success();
 }
 
+void mesh_sections::RenumberSections(Array<int32>& sections,
+                                     Span<const uint32> previousOf) noexcept {
+    usize kept = 0;
+    for (usize index = 0; index < sections.Size(); ++index) {
+        for (usize section = 0; section < previousOf.Size(); ++section) {
+            if (previousOf[section] != MeshNoIndex &&
+                static_cast<int32>(previousOf[section]) == sections[index]) {
+                sections[kept] = static_cast<int32>(section);
+                ++kept;
+                break;
+            }
+        }
+    }
+
+    (void)sections.TryRemoveAt(kept, sections.Size() - kept);
+}
+
 bool mesh_sections::DropSectionInfoFrom(Array<MeshSectionInfoEntry>& table, usize count) noexcept {
     // 표는 LOD 차례다.
     usize kept = 0;

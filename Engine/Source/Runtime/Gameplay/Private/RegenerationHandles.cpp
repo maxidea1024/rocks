@@ -41,15 +41,27 @@ uint32 RemapGameplayHandles(Array<ObjectHandle>& handles, ActorRegenerationRemap
 } // namespace
 
 uint32 Controller::RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept {
-    uint32 changed = RemapRegenerationHandle(pawn_, remap, user) +
-                     RemapRegenerationHandle(playerState_, remap, user);
+    // 리플렉션 필드라 참조 교체가 이미 옮겼을 수 있다. 그때는 바꿀 것이 없다.
+    uint32 changed = 0;
+    if (ObjectHandle pawn = PawnHandle(); RemapRegenerationHandle(pawn, remap, user) != 0) {
+        pawn_ = WeakObjectRef<Pawn>(pawn);
+        ROCKS_NET_DIRTY(pawn_);
+        ++changed;
+    }
+
+    if (ObjectHandle state = PlayerStateHandle();
+        RemapRegenerationHandle(state, remap, user) != 0) {
+        SetPlayerState(state);
+        ++changed;
+    }
+
     // 이동 component만 재생성되면 그 tick 간선은 옛 component와 함께 사라졌다 — 새 component에
     // 다시 건다(파생 간선 포함 — AiController의 경로 추종, 41.2절).
     ObjectHandle movement = tickMovement_;
     if (RemapRegenerationHandle(movement, remap, user) != 0) {
         tickMovement_ = {};
-        if (!pawn_.IsNull()) {
-            AddPawnTickDependency(pawn_);
+        if (!PawnHandle().IsNull()) {
+            AddPawnTickDependency(PawnHandle());
         }
 
         ++changed;
@@ -59,9 +71,14 @@ uint32 Controller::RemapRegenerationHandles(ActorRegenerationRemap remap, void* 
 }
 
 uint32 Pawn::RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept {
-    const uint32 changed = RemapRegenerationHandle(controller_, remap, user) +
-                           RemapRegenerationHandle(playerInputComponent_, remap, user) +
-                           RemapRegenerationHandle(playerState_, remap, user);
+    uint32 changed = RemapRegenerationHandle(controller_, remap, user) +
+                     RemapRegenerationHandle(playerInputComponent_, remap, user);
+    if (ObjectHandle state = PlayerStateHandle();
+        RemapRegenerationHandle(state, remap, user) != 0) {
+        SetPlayerState(state);
+        ++changed;
+    }
+
     return changed + Actor::RemapRegenerationHandles(remap, user);
 }
 
@@ -73,8 +90,9 @@ uint32 GameState::RemapRegenerationHandles(ActorRegenerationRemap remap, void* u
         detail::GameStateRecord& record = gameplay->regeneratedGameState_;
         ObjectHandle moved = record.object;
         if (RemapRegenerationHandle(moved, remap, user) != 0 && moved == Handle()) {
-            directorType_ = record.directorType;
+            SetDirectorType(record.directorType);
             hasBegunPlay_ = record.hasBegunPlay;
+            ROCKS_NET_DIRTY(hasBegunPlay_);
             matchStarted_ = record.matchStarted;
             record = {};
             ++changed;
@@ -101,6 +119,13 @@ uint32 PlayerState::RemapRegenerationHandles(ActorRegenerationRemap remap, void*
             isOnlySpectator_ = record.isOnlySpectator;
             isBot_ = record.isBot;
             inactive_ = record.inactive;
+            ROCKS_NET_DIRTY(playerName_);
+            ROCKS_NET_DIRTY(accountId_);
+            ROCKS_NET_DIRTY(playerId_);
+            ROCKS_NET_DIRTY(isSpectator_);
+            ROCKS_NET_DIRTY(isOnlySpectator_);
+            ROCKS_NET_DIRTY(isBot_);
+            ROCKS_NET_DIRTY(inactive_);
             record.object = {};
             ++changed;
             break;
@@ -130,6 +155,24 @@ uint32 PlayerController::RemapRegenerationHandles(ActorRegenerationRemap remap,
     for (PointerTarget& target : fingerTargets_) {
         changed += RemapRegenerationHandle(target.component, remap, user) +
                    RemapRegenerationHandle(target.actor, remap, user);
+    }
+
+    // 이 객체가 재생성된 것이면 옛 객체가 셀을 읽던 자리를 가져온다.
+    if (auto* gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>()) {
+        for (detail::PlayerControllerRecord& record : gameplay->regeneratedControllers_) {
+            ObjectHandle moved = record.object;
+            if (RemapRegenerationHandle(moved, remap, user) == 0 || moved != Handle()) {
+                continue;
+            }
+
+            hasStreamingOrigin_ = true;
+            ROCKS_NET_DIRTY(hasStreamingOrigin_);
+            streamingOrigin_ = record.streamingOrigin;
+            ROCKS_NET_DIRTY(streamingOrigin_);
+            record.object = {};
+            ++changed;
+            break;
+        }
     }
 
     return changed + Controller::RemapRegenerationHandles(remap, user);

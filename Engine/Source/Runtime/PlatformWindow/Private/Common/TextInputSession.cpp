@@ -26,6 +26,7 @@ void TextInputSession::Activate(TextInputClient& client) noexcept {
     composing_ = false;
     offset_ = 0;
     active_ = &client;
+    ++activations_;
 }
 
 bool TextInputSession::Deactivate(TextInputClient& client) noexcept {
@@ -33,10 +34,16 @@ bool TextInputSession::Deactivate(TextInputClient& client) noexcept {
         return false;
     }
 
+    // 확정의 처리기가 초점을 옮겨 이 세션을 끄거나 다시 켤 수 있다.
+    const uint32 activation = activations_;
     (void)Process(nextSerial_ - 1);
-    if (composing_) {
+    if (composing_ && activations_ == activation) {
         composing_ = false;
         client.EndComposition();
+    }
+
+    if (active_ == nullptr || activations_ != activation) {
+        return false;
     }
 
     active_ = nullptr;

@@ -186,6 +186,23 @@ public:
     virtual void StartSpectatorAt(ObjectHandle controller, const Vec3d& location,
                                   const Rotator<double>& rotation) noexcept;
 
+    // 플레이어가 화면을 보기 시작한다. 접속한 사람이면 레벨을 읽고 처음 상태를 모두 받은
+    // 때다(Docs/Design/GameNetworking 6.68절). PostLogin은 그보다 먼저라 Pawn은 로딩하는 동안
+    // 이미 World에 있다. 그동안 Pawn을 지키려면 PostLogin에서 켜고 여기서 끈다. 상대가 시한
+    // (net.session.start_timeout_ms)까지 이 때를 늦출 수 있으므로 지키는 동안 이득을 주지 않는다.
+    // 이 기기의 플레이어면 PostLogin 바로 뒤다. 맵을 여는 중이면 World가 시작하기 전이다. 로그인
+    // 한 번에 한 번이고, 그 전에 나간 플레이어에는 부르지 않는다. 기본은 아무것도 하지 않는다.
+    //
+    // 사용 예:
+    //   void PostLogin(ObjectHandle controller) noexcept override {
+    //       GameDirector::PostLogin(controller);
+    //       SetShielded(controller, true);
+    //   }
+    //   void OnPlayerStarted(ObjectHandle controller) noexcept override {
+    //       SetShielded(controller, false);
+    //   }
+    virtual void OnPlayerStarted(ObjectHandle playerController) noexcept;
+
     // 새 플레이어를 시작시킨다(UE HandleStartingNewPlayer): RestartPlayer. 구경만 할
     // 플레이어(MustSpectate)면 아무 일도 하지 않는다.
     virtual void HandleStartingNewPlayer(ObjectHandle playerController) noexcept;

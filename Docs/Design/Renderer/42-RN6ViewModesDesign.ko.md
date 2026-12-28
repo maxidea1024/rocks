@@ -37,6 +37,9 @@ Rocks Strata 요청 SP-RN6(ST9b3 뒤 View Modes 메뉴)이다. 에디터 viewpor
 | `DetailLighting` | VMI_Lit_DetailLighting |
 | `LightingOnly` | VMI_LightingOnly |
 | `Reflections` | VMI_ReflectionOverride |
+| `LightmapDensity`(개정 747) | VMI_LightmapDensity |
+| `StationaryLightOverlap`(개정 748) | VMI_StationaryLightOverlap |
+| `LightmapTexels`(개정 750) | 없음(Rocks가 더함) |
 
 - **VM1 ViewDesc.** `ViewDesc::viewMode`(기본 `Lit`)를 둔다. 렌더러가 view마다 파생값을 정한다: 조명 켬, 그림자·광원 함수·안개·대기 켬, 후처리 켬(아니면 gamma만), 재정의 넷(D·S·N·R), unlit 표지, 직접광 건너뜀, wireframe.
 - **VM2 재정의 상수.** View 상수에 `diffuseOverride`·`specularOverride`·`normalOverride`(float4)·`roughnessOverride`(float2)·`unlitViewModeMask`를 더한다. 머티리얼 셰이더(base pass·GBuffer 인코딩·Forward)와 Deferred 해독이 UE 식대로 쓴다. 기본값은 항등이라 Lit 결과는 지금과 byte가 같다. Shipping도 같은 셰이더다(UE는 dev 셰이더만 — Rocks는 permutation을 늘리지 않으려고 늘 둔다 — 상수 넷 읽기).
@@ -150,7 +153,7 @@ Rocks Strata 요청 SP-RN6(ST9b3 뒤 View Modes 메뉴)이다. 에디터 viewpor
 - **셰이더.**
   - 엔진 셰이더 `BasePass/WireframePass.rsf`: `WireframeVertex`는 위치 전용 depth와 같은 위치 식에 인스턴스 색을 nointerpolation으로 낸다. `WireframePixel`은 그 색을 쓴다. 정점 입력 종류는 `DepthPositionOnlyVertex`와 같다.
   - 머티리얼 셰이더 `BasePass/WireframeMaterialPass.rsf`: `WireframeMaterialVertex`·`WireframeMaterialPixel`은 WPO 머티리얼만 컴파일한다. VS는 머티리얼 정점(WPO)이고, PS는 마스크를 버린 뒤 인스턴스 색을 쓴다.
-  - 색 = 선형(wireframeColor) × 0.5^2.2이다. 선택·hover 세기(1.0·0.65^2.2)는 렌더러에 선택 상태가 생기는 단계로 미룬다(주의).
+  - 색 = 선형(wireframeColor) × 0.5^2.2이다. 선택·hover 세기(1.0·0.65^2.2)는 아직 넣지 않았다(개정 747 정정 — 선택 상태는 이제 인스턴스 플래그 `EditorSelectionMark`로 있고, `LightmapDensity` 보기는 그것을 쓴다).
 - **pass(Wireframe view).** 장치에 `wireframeFill`이 있으면 `RenderView::wireframe`이 참이다.
   - 이 view는 depth prepass·velocity·base pass·decal·투명·굴절·물·하늘 pass와 occlusion cull을 하지 않는다. 조명·후처리는 RN6a대로 꺼져 있다.
   - Wireframe pass가 장면 색을 `ViewDesc::wireframeBackground`(선형 `LinearColor`, 기본 검정 — UE `C_WireBackground`)로, 장면 깊이를 먼 값으로 지운다. 그다음 보이는 행의 Wireframe 항목을 Wireframe pipeline·깊이 시험·깊이 쓰기·블렌드 없음으로 그린다.
@@ -189,6 +192,43 @@ Rocks Strata 요청 SP-RN6(ST9b3 뒤 View Modes 메뉴)이다. 에디터 viewpor
     - 상자 1은 341 픽셀 (127, 0, 127)이고 경계 (138, 92)–(194, 143)이 WPO 위치와 같다(이동 10 픽셀).
     - 다른 색 픽셀은 0이고, Forward+와 Deferred가 byte 같다.
   - 형식 넷 PASS다. D3D11·GLES(데스크톱 context — glPolygonMode)는 D3D12와 같은 수다. Vulkan(lavapipe)은 상자 0이 649 픽셀이고 나머지는 같다.
+
+#### 42.5d Lightmap Density(개정 747 — Ignis IG7g1)
+
+라이트맵 texel 밀도를 색으로 보는 보기 모드다. 색, 물체의 갈래, 굽지 않은 물체의 해상도 규칙은 [Ignis 14.19.3절](../Ignis/14-Stages/14.19-IG7gVisualization.ko.md)이 정한다. 여기에는 렌더러가 지키는 것만 적는다.
+
+- **pass.** 렌더 경로와 상관없이 pass 하나가 장면 색(검정)과 깊이를 지우고 그린다. 조명과 후처리는 꺼진다. `RenderView::IsViewModePass()`가 Wireframe과 함께 이 길을 가른다.
+- **그리기 항목.** 새 항목을 만들지 않고 base pass의 항목(하늘과 물 제외)을 그대로 쓴다. cull은 원래 머티리얼의 것이다. `MeshPass::LightmapDensity`(20)는 파이프라인과 로그가 가르는 값이다.
+- **셰이더.** 마스크나 WPO가 있는 머티리얼은 `LightmapDensityMaterialPass.rsf`, 나머지는 엔진 셰이더 `LightmapDensityPass.rsf`로 그린다. 넷 모두 개발 전용이고 진단 버퍼를 쓰지 않는다(ShaderSystem 12.2.1절 `WithoutDebugBuffer`). 묶음 완결 검사는 요구하지 않는다.
+- **없을 때.** 엔진 셰이더가 없으면 Error를 한 번 내고 Lit으로 그린다. 머티리얼 하나의 셰이더만 없으면 Error를 한 번 내고 그 물체를 엔진 셰이더로 그린다.
+- **지형.** 아직 그리지 않는다. 지형 그리기(TNR1b3b2)가 들어온 뒤 받지 않는 물체로 넣는다.
+
+#### 42.5e Stationary Light Overlap(개정 748 — Ignis IG7g2)
+
+Stationary 광원이 겹친 수를 색으로 보는 보기 모드다. 광원 목록, 세는 범위, 색은 [Ignis 14.19.4절](../Ignis/14-Stages/14.19-IG7gVisualization.ko.md)이 정한다. 여기에는 렌더러가 지키는 것만 적는다.
+
+- **pass.** depth prepass와 전체 화면 pass `Renderer.StationaryLightOverlap` 하나다. `render.depth_prepass`가 꺼져 있어도 이 view는 prepass를 그린다. 표본은 1이다. `RenderView::IsViewModePass()`가 base pass의 색을 그리지 않게 한다.
+- **목록.** `SceneChangeList`의 `stationaryLightOverlapChanged`·`hasStationaryLightOverlap`·`stationaryLightOverlap`(`RenderOverlapLight`)으로 받아 `RenderLightTable`이 갖는다. 바뀐 프레임에만 통째로 넘긴다. 값이 틀린 목록은 위반으로 알리고 앞의 목록을 그대로 둔다. "없음"과 "광원 0개"는 다르다.
+- **셰이더.** `Lighting/StationaryLightOverlap.rsf`다. 위치는 올릴 때 카메라 기준으로 바꾸고, 채널을 받은 광원을 앞에 모은다. 장면 색에는 화면 색의 2.2 제곱 × 노출 전 배율을 쓴다.
+- **없을 때.** 엔진 셰이더가 없으면 Error를 한 번 내고 Lit으로 그린다. 목록이 없으면 장면마다 Warning을 한 번 내고 검정으로 둔다.
+
+#### 42.5f 볼륨 라이트맵 표본 구(개정 749 — Ignis IG7g3)
+
+볼륨 라이트맵의 표본을 구로 보이는 표시 설정 `ViewDesc::showVolumeLightmapSamples`다. 보기 모드가 아니다. 구의 크기와 색은 [Ignis 14.19.5절](../Ignis/14-Stages/14.19-IG7gVisualization.ko.md)이 정한다.
+
+- **켜지는 때.** `RenderView`가 `lighting`이 참인 보기 모드에서만 받는다. 켜진 볼륨 라이트맵이 있는 장면의 view에서만 그리고, 반사 capture의 view에서는 그리지 않는다.
+- **pass.** `Renderer.VolumeLightmapSamples` 하나다. 불투명 장면과 하늘 뒤, 단순 요소와 안개 앞이다. 표본 수는 view의 것이고, 장면 깊이를 시험하고 쓴다.
+- **셰이더.** `StaticLighting/VolumeLightmapSamples.rsf`의 VS와 PS이고 개발 전용이다. 없으면 Error를 한 번 내고 구를 그리지 않는다.
+- **설정.** `RendererSystemSettings::volumeLightmapSamples`다. CVar는 `render.volume_lightmap.sample_radius_scale`(0.01)과 `render.volume_lightmap.sample_min_screen_fraction`(0.001)이다.
+
+#### 42.5g Lightmap Texels(개정 750 — Ignis IG7g4)
+
+구운 라이트맵의 texel 상태(유효, 무효, 빈 자리)를 색으로 보는 보기 모드다. 색과 버퍼의 배치는 [Ignis 14.19.6절](../Ignis/14-Stages/14.19-IG7gVisualization.ko.md)이 정한다.
+
+- **pass.** Lightmap Density(42.5d절)의 pass, 항목, 셰이더를 그대로 쓴다. `RenderView::lightmapDensity`가 두 모드에서 모두 참이고, 셰이더는 `viewMode`로 색을 가른다. 셰이더가 없을 때의 처리도 같다.
+- **목록.** `SceneChangeList`의 `lightmapTexelMarksChanged`·`lightmapTexelMarks`(`RenderLightmapTexelMarks`)로 통째로 받아 장면이 갖는다(`RenderLightmapTexelTable`). 비면 모든 atlas가 "모름"이다. 값이 틀린 목록은 위반으로 알리고 앞의 목록을 그대로 둔다.
+- **버퍼.** 장면마다 typed 버퍼(R32_UINT) 하나이고 `LightmapTexelBuffer`가 갖는다. OpenGL ES의 PS는 raw 버퍼를 읽지 못한다. 크기는 `Renderer::SetMaxLightmapTexelElements`가 받은 장치의 원소 한도도 넘지 않는다. 이 모드의 view가 있고 목록의 판이 바뀐 프레임에만 만든다. 그 밖의 프레임과 밀도 보기는 낱말 하나(칸 수 0)인 버퍼를 묶는다.
+- **GPU Scene.** 라이트맵 행의 float4 7 y가 atlas의 번호다. 라이트맵 없는 물체의 float4 9 w(음수)에는 물체의 상태가 2^18 배로 더해진다.
 
 ### 42.6 후속 계획: Quad Overdraw와 Shader Complexity(개정 803)
 

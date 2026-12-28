@@ -51,9 +51,28 @@ struct PathTracingSystemSettings {
     // 볼륨을 지난 비율을 식으로 구한다. 거짓이면 걸으며 어림한다. 답은 같고 잡음과 비용이 다르다.
     bool analyticTransmittance = true;
     // 광선 하나가 볼륨에서 걷는 걸음의 상한이다(1 이상). 모자라면 뒤쪽의 볼륨이 산란하지 않는다.
+    // 이질 볼륨의 격자를 지나는 광선은 격자의 칸 수만큼 더 걷는다.
     int32 maxVolumeSteps = 768;
     // 안개의 높이 아래에서 밀도가 커지는 배수의 상한이다(1 이상).
     float fogDensityClamp = 8.0f;
+    // 볼륨을 지나는 광선 위에서 국소 광원을 따로 고른다(13.10절). 거짓이면 빛이 산란한 자리에서만
+    // 광원을 보므로 광원 가까이의 잡음이 는다. 답은 같다.
+    bool volumeLightSampling = true;
+    // 이질 볼륨을 담는 격자의 가장 작은 칸(cm, 0보다 큼)이다(13.8절). 볼륨의 minimumVoxelSize가 더
+    // 크면 그것을 쓴다.
+    float heterogeneousVoxelSize = 4.0f;
+    // 대기를 적분하는 view에서 볼륨 구름도 경로 안에서 적분한다(13.9절). 거짓이면 Raster의 구름을
+    // 합친다.
+    bool referenceClouds = true;
+    // 빈 하늘을 건너뛰는 구름 맵의 한 변의 칸 수와, 칸마다 머티리얼을 재는 횟수다(1 이상).
+    int32 cloudMapResolution = 512;
+    int32 cloudMapSamples = 64;
+    // 구름 안의 다중 산란이다. 0이면 한 번만 산란하고, 1이면 머티리얼의 옥타브로 어림하고, 2면
+    // 끝까지 튕긴다.
+    int32 cloudMultipleScattering = 1;
+    // 지나온 거칠기가 이보다 큰 경로는 구름을 보지 않는다(0–1). cloudMultipleScattering이 2면
+    // 언제나 본다.
+    float cloudRoughnessCutoff = 0.05f;
     // 이미 충분히 고른 픽셀은 더 쏘지 않는다(11.4절). 톤매핑 뒤의 오차가
     // adaptiveErrorThreshold(0보다 큼)보다 작으면 쉰다.
     bool adaptiveSampling = false;

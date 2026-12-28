@@ -28,11 +28,15 @@ constexpr StringView ContextHeader =
     "// (Docs/Design/MaterialSystem 7.9). Generated source then computes texture gradients from "
     "the\n"
     "// material inputs one pixel to the right and one pixel down, which the pass must fill.\n"
-    "#ifndef MATERIAL_ANALYTIC_DERIVATIVES\n#define MATERIAL_ANALYTIC_DERIVATIVES 0\n#endif\n";
+    "#ifndef MATERIAL_ANALYTIC_DERIVATIVES\n#define MATERIAL_ANALYTIC_DERIVATIVES 0\n#endif\n"
+    "// 1 when only EvaluateMaterialDisplacement does so: a vertex stage that has no hardware\n"
+    "// neighbors calls it.\n"
+    "#ifndef MATERIAL_DISPLACEMENT_DERIVATIVES\n#define MATERIAL_DISPLACEMENT_DERIVATIVES 0\n"
+    "#endif\n";
 
 // 이웃 자리의 문맥이다(7.9절).
 constexpr StringView NeighborInputs =
-    "\n#if MATERIAL_ANALYTIC_DERIVATIVES\n"
+    "\n#if MATERIAL_ANALYTIC_DERIVATIVES || MATERIAL_DISPLACEMENT_DERIVATIVES\n"
     "// Inputs of the same surface one pixel to the right and one pixel down.\n"
     "static MaterialInputs MaterialNeighborX;\n"
     "static MaterialInputs MaterialNeighborY;\n"
@@ -208,7 +212,8 @@ Result<void> AppendStruct(StringBuilder<>& out, StringView name, MaterialStageMa
         out << "    float4 interpolants[MATERIAL_MAX_INTERPOLANT_VECTORS];\n";
         // 0 이 픽셀, 1 오른쪽, 2 아래다. 문맥 구조체에 칸이 없는 값(TexCoord)을 자리마다
         // 고른다(7.9절).
-        out << "#if MATERIAL_ANALYTIC_DERIVATIVES\n    uint derivativeCorner;\n#endif\n";
+        out << "#if MATERIAL_ANALYTIC_DERIVATIVES || MATERIAL_DISPLACEMENT_DERIVATIVES\n"
+               "    uint derivativeCorner;\n#endif\n";
     }
 
     for (const MaterialContextValue& value : table) {

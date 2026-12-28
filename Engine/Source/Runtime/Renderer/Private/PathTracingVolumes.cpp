@@ -4,9 +4,11 @@
 #include <Platform/PlatformMath.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/HeightFog.h>
+#include <Renderer/HeterogeneousVolumeVoxelGrid.h>
 #include <Renderer/PathTracing.h>
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/SkyAtmosphere.h>
+#include <Renderer/VolumetricCloud.h>
 #include <Renderer/VolumetricFog.h>
 #include <Shared/RaySceneLayout.h>
 
@@ -14,6 +16,8 @@ namespace rocks::render {
 
 static_assert(PathTracingVolumeRowCount == PathVolumeRows);
 static_assert(RenderAtmosphereLightCount == PathVolumeDiscs);
+static_assert(RenderAtmosphereLightCount == 2,
+              "the last cloud row holds the lights whose shadows clouds cast");
 
 namespace {
 
@@ -121,6 +125,65 @@ PathTracingVolumes MakePathTracingVolumes(const RenderLightTable& lights,
     }
 
     return volumes;
+}
+
+void SetPathTracingVoxelGrid(const HeterogeneousVolumeVoxelGrid& grid, const Vec3d& cameraLocation,
+                             PathTracingVolumes& volumes) noexcept {
+    volumes.heterogeneous = !grid.IsEmpty();
+    if (!volumes.heterogeneous) {
+        return;
+    }
+
+    const IntVec3& cells = grid.topResolution;
+    shader::ShaderFloat4* const rows = &volumes.rows[PathVolumeGridRow];
+    rows[0] = RowOf(grid.boundsMin - cameraLocation, grid.options.indirection ? 1.0 : 0.0);
+    rows[1] = RowOf(grid.boundsMax - grid.boundsMin, 0.0);
+    rows[2] = RowOf(cells.x, cells.y, cells.z, 0.0);
+}
+
+void SetPathTracingClouds(const RenderLightTable& lights, const VolumetricCloudLayer& layer,
+                          const Vec3d& cameraLocation, const int32 (&directional)[2],
+                          const PathTracingSettings& settings,
+                          PathTracingVolumes& volumes) noexcept {
+    const Vec3d camera = cameraLocation * SkyKilometersPerCentimeter - layer.centerKm;
+    const double center = camera.Length();
+    const double start = layer.tracingStartMaxDistanceCm * SkyKilometersPerCentimeter;
+    const double longest = layer.tracingMaxDistanceCm * SkyKilometersPerCentimeter;
+    const bool fromLayer =
+        layer.tracingMaxDistanceMode ==
+        RenderVolumetricCloudTracingMaxDistanceMode::DistanceFromCloudLayerEntryPoint;
+    // 카메라에서 재는 거리의 상한은 맵의 크기가 대신한다(UE PrepareCloudParameters).
+    const double halfSide =
+        math::Min(fromLayer ? start : math::Min(start, longest), layer.topRadiusKm);
+    const double farthest = fromLayer ? longest : 2.0 * halfSide;
+    volumes.clouds = volumes.atmosphere && layer.topRadiusKm > layer.bottomRadiusKm &&
+                     halfSide > 0.0 && farthest > 0.0;
+    if (!volumes.clouds) {
+        return;
+    }
+
+    // 카메라가 돌아도 맵은 돌지 않는다. 위쪽만으로 축을 정한다.
+    const Vec3d up = center > 0.0 ? camera / center : Vec3d(0.0, 0.0, 1.0);
+    const Vec3d side = math::Abs(up.x) < 0.9 ? Vec3d(1.0, 0.0, 0.0) : Vec3d(0.0, 1.0, 0.0);
+    const Vec3d axisX = (side - up * Dot(side, up)).NormalizedOr(side);
+    const Vec3d axisY = Cross(up, axisX);
+    // float로는 반지름의 제곱끼리의 차가 뭉개진다.
+    const auto termOf = [center](double radius) noexcept {
+        return (radius - center) * (radius + center);
+    };
+    double casters[RenderAtmosphereLightCount] = {};
+    for (uint32 index = 0; index < RenderAtmosphereLightCount; ++index) {
+        const RenderLightDesc* const light = lights.AtmosphereLight(index);
+        casters[index] = light != nullptr && light->castCloudShadows ? directional[index] : -1;
+    }
+
+    shader::ShaderFloat4* const rows = &volumes.rows[PathVolumeCloudRow];
+    rows[0] = RowOf(axisX, halfSide);
+    rows[1] = RowOf(axisY, center);
+    rows[2] = RowOf(up, farthest);
+    rows[3] = RowOf(termOf(layer.bottomRadiusKm), termOf(layer.topRadiusKm),
+                    settings.cloudRoughnessCutoff, settings.cloudMapResolution);
+    rows[4] = RowOf(casters[0], casters[1], 0.0, 0.0);
 }
 
 } // namespace rocks::render

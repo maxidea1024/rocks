@@ -4,10 +4,10 @@
 #include <SparksCompiler/LanguageCatalog.h>
 #include "SparksToolsTestSupport.h"
 
-// VS Code 확장 문법의 키워드가 컴파일러 lexer 표와 같은지 본다(Docs/Design/SparksTools.ko.md 12.5절
-// — LC8g). 문법(TextMate JSON)은 어휘 강조를 위해 키워드를 다시 적으므로, 그 사본이 컴파일러와
-// 어긋나지 않게 이 시험이 대조한다(T13). manifest·의존·정규식 검사는 C# 도구
-// 시험(SparksVSCode.*)이다.
+// VS Code 확장 문법의 키워드가 컴파일러 lexer 표와 같은지
+// 본다(Docs/Design/SparksTools/08-VSCodeExtension.ko.md 12.5절 — LC8g). 문법(TextMate JSON)은 어휘
+// 강조를 위해 키워드를 다시 적으므로, 그 사본이 컴파일러와 어긋나지 않게 이 시험이 대조한다(T13).
+// manifest·의존·정규식 검사는 C# 도구 시험(SparksVSCode.*)이다.
 using namespace rocks;
 using namespace rocks::sparks;
 namespace sparks_tools_vscode_tests_file {

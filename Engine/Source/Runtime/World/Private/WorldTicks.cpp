@@ -686,6 +686,7 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
                 // 적용한다). Physics는 고정 스텝마다다.
                 {
                     ChangeWindow window(*this);
+                    RetrySkippedTickEdges();
                     auto ran = ticks_.RunPhase(phase, fixed, *this);
                     if (!ran && outcome) {
                         outcome = Move(ran);
@@ -762,6 +763,7 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
 
             {
                 ChangeWindow window(*this);
+                RetrySkippedTickEdges();
                 auto ran = ticks_.RunPhase(phase, frame, *this);
                 if (!ran && outcome) {
                     outcome = Move(ran);

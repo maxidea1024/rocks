@@ -73,6 +73,9 @@ struct PanelServices {
     SharedPtr<const ui::CommandList> mainFrameCommands{};
     const ShellTryoutState* tryout = nullptr;
     ShellLightingState* lighting = nullptr;
+    // 구운 조명을 보는 보기 모드의 자료를 만드는 셸이다(Docs/Design/Ignis 14.19.7절, 셸 수명). 없을
+    // 수 있다(시험).
+    ShellLightingViews* lightingViews = nullptr;
     EditorNotifications* notifications = nullptr;
     ShellAssetBrowsing* assetBrowsing = nullptr;
     ShellContentSaving* saving = nullptr;

@@ -131,8 +131,15 @@ bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcep
         }
 
         expect(viewport_->SetViewMode(mode).IsOk(), "the view mode is restored");
-        // Realtime·노출 토글은 사용자 설정에 쓴다 — 버려도 되는 프로젝트에서만 본다.
+        // Realtime·노출·볼륨 표본 토글은 사용자 설정에 쓴다 — 버려도 되는 프로젝트에서만 본다.
         if (context.scratchProject) {
+            const bool samples = viewport_->IsVolumeLightmapSamplesVisible();
+            expect(commands_->Execute(EditorViewportToggleVolumeLightmapSamplesCommand) &&
+                       viewport_->IsVolumeLightmapSamplesVisible() != samples,
+                   "the Volumetric Lightmap command toggles the samples");
+            expect(commands_->Execute(EditorViewportToggleVolumeLightmapSamplesCommand) &&
+                       viewport_->IsVolumeLightmapSamplesVisible() == samples,
+                   "the Volumetric Lightmap command toggles the samples back");
             const bool realtime = viewport_->IsRealtime();
             expect(commands_->Execute(EditorViewportToggleRealtimeCommand) &&
                        viewport_->IsRealtime() != realtime,

@@ -183,7 +183,8 @@ Result<void> RaySceneTerrain::AddView(const Input& input, const RaySceneViewDesc
         }
 
         const uint32 flags = RayGeometryFlagsOf(pick.material, view.pathTraced) |
-                             (desc.receivesDecals ? 0u : RayGeometryNoDecals);
+                             (desc.receivesDecals ? 0u : RayGeometryNoDecals) |
+                             (desc.holdout ? RayGeometryHoldout : 0u);
         RayInstanceTraits traits;
         uint32 firstFlags = 0;
         AddRaySection(flags, rowFlags, true, firstFlags, traits);

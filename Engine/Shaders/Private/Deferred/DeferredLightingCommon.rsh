@@ -30,13 +30,8 @@
 #define DIRECT_LIGHTING_RAY_SHADOWS 1
 #define DIRECT_LIGHTING_RAY_SHADOW_MASK rayShadowMask
 #endif
-// 물체별 반투명 그림자 받기(52.12절 TLV6c4 — UE TShadowProjectionFromTranslucencyPS)다. D3D11은 SRV 16장(결정
-// RN13 — 깊이·GBuffer 5·AO·조명 6·구름 그림자 2·HV 2)에 자리가 없어 받지 않는다(Forward+와 같은 차이).
-#if defined(ROCKS_BACKEND_D3D11)
-#define DIRECT_LIGHTING_TRANSLUCENT_SHADOWS 0
-#else
+// 물체별 반투명 그림자 받기(52.12절 TLV6c4 — UE TShadowProjectionFromTranslucencyPS)다.
 #define DIRECT_LIGHTING_TRANSLUCENT_SHADOWS 1
-#endif
 #define CONTACT_SHADOW_DEPTH sceneDepth
 #define CONTACT_SHADOW_GBUFFER_A gbufferA
 #define CONTACT_SHADOW_GBUFFER_B gbufferB
@@ -67,8 +62,13 @@ bool DeferredIsOrthographicView() {
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
 #include "/Engine/Private/Lighting/ScreenIndirectDiffuse.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Deferred/GBufferViewOcclusion.rsh"
 #include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
+#include "/Engine/Private/StaticLighting/StaticLightingMarks.rsh"
+#if LAYERED_SLAB_SHADING
+#include "/Engine/Private/Layered/LayeredStaticLightingState.rsh"
+#endif
 
 // 화면 AO(30.4절 RS7c1 — R, 장면 크기. 꺼지면 1×1 흰 텍스처라 좌표를 크기 안으로 자른다 — UE는 bilinear
 // BufferUV 표본이지만 같은 크기 1:1이라 Load와 같다)다.
@@ -84,16 +84,39 @@ float DeferredScreenAmbientOcclusion(int2 pixel) {
 float4 DeferredGBufferCustomData(uint shadingModel, int2 pixel) {
     float4 customData = float4(0.0, 0.0, 0.0, 0.0);
 #if !LAYERED_SLAB_SHADING
-    // closure 조명은 모델 값을 단어에서 읽는다(D3D11 SRV 16장 — D 자리를 단어 배열이 쓴다).
+    // closure 조명은 모델 값을 단어에서 읽는다(D 자리를 단어 배열이 쓴다).
     [branch] if (ShadingModelUsesCustomData(shadingModel)) {
         uint width = 0u;
         uint height = 0u;
-        gbufferD.GetDimensions(width, height);
-        customData = gbufferD.Load(int3(min(pixel, int2(width, height) - int2(1, 1)), 0));
+        uint layers = 0u;
+        gbufferD.GetDimensions(width, height, layers);
+        customData = gbufferD.Load(int4(min(pixel, int2(width, height) - int2(1, 1)), GBufferCustomDataLayer, 0));
     }
 #endif
 
     return customData;
+}
+
+// 정적 그림자 채널 넷(GBuffer E — 30.6.7절 RS7e2b)이다. 채널을 갖는 표지의 화소만 읽는다(표지가 없는 화소는 뒤에 그린 물체가
+// 남긴 값일 수 있다). E가 없는 형식의 view에서는 mask를 쓰는 광원이 없어 값이 쓰이지 않는다.
+float4 DeferredStaticShadows(uint marks, int2 pixel) {
+#if LAYERED_SLAB_SHADING
+    // closure 조명은 D와 E 자리를 단어 배열이 쓰므로 그 끝 장에서 읽는다.
+    return LoadLayeredStaticShadows(layeredSurface, marks, uint2(pixel));
+#else
+    float4 shadows = float4(1.0, 1.0, 1.0, 1.0);
+    [branch] if ((marks & (GBufferStaticLightingBit | GBufferSingleSampleShadowBit)) != 0u) {
+        uint width = 0u;
+        uint height = 0u;
+        uint layers = 0u;
+        gbufferD.GetDimensions(width, height, layers);
+        if (layers > GBufferStaticShadowLayer) {
+            shadows = gbufferD.Load(int4(pixel, GBufferStaticShadowLayer, 0));
+        }
+    }
+
+    return shadows;
+#endif
 }
 
 // 이 pass가 조명하지 않는 픽셀이다: 하늘, Unlit, 그리고 closure마다 평가하는 pass가 맡는 픽셀(LayeredSurface 8.7절 —
@@ -128,7 +151,8 @@ DeferredPixel DecodeDeferredPixel(float4 svPosition) {
     const float depth = sceneDepth.Load(pixel);
     const float4 encodedB = gbufferB.Load(pixel);
     const float4 customData = DeferredGBufferCustomData(DecodeGBufferShadingModel(encodedB.w), pixel.xy);
-    const GBufferData gbuffer = DecodeGBuffer(gbufferA.Load(pixel), encodedB, gbufferC.Load(pixel), customData);
+    const GBufferData gbuffer = DecodeGBuffer(gbufferA.Load(pixel), encodedB, gbufferC.Load(pixel), customData,
+                                              ViewGBufferOcclusion());
     // 픽셀 중심 → view 사각형 안 ndc(위가 +y) → clip → translated world.
     const float2 viewUv = (svPosition.xy - viewRectMin) * invRenderSize;
     const float4 clip = float4(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0, depth, 1.0);
@@ -148,7 +172,9 @@ DeferredPixel DecodeDeferredPixel(float4 svPosition) {
     lit.shading = MakeShadingParameters(surface);
     lit.shading.objectShadowReceiver =
         GBufferSelfShadowOnly(gbuffer.perObjectData) ? ObjectShadowReceiverSelf : ObjectShadowReceiverInset;
-    lit.shading.staticLighting = gbuffer.staticLighting;
+    lit.shading.staticShadows = DeferredStaticShadows(gbuffer.staticLightingMarks, pixel.xy);
+    ApplyStaticLightingMarks(lit.shading, gbuffer.staticLightingMarks);
+    lit.shading.indirectIrradiance = gbuffer.indirectIrradiance;
     // 산란 켬 view의 profile 픽셀은 base color 1이다(UE DeferredShadingCommon.ush:1151–1156 — F0는 위에서 실제 base
     // color로 만들었다, sky 확산 색·AO multi-bounce도 이 값).
     const bool scattering = ShadingModelUsesSubsurfaceProfile(gbuffer.shadingModel) &&

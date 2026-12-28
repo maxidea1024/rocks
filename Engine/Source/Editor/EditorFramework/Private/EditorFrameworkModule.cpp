@@ -41,6 +41,7 @@
 #include "Shell/ShellLightingResults.h"
 #include "Shell/ShellLightingSettingsNotice.h"
 #include "Shell/ShellLightingValidity.h"
+#include "Shell/ShellLightingViewFeed.h"
 #include "Shell/ShellMajorTabs.h"
 #include "Shell/ShellMenuBar.h"
 #include "Shell/ShellMenus.h"
@@ -284,8 +285,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     // 구운 조명 유효성 판정이다(Docs/Design/Ignis 14.9.10절): 편집 World·Tryout보다 나중에, 에셋
     // 세션보다 먼저 부순다. 에셋 소스가 시작하지 못해도 건다.
+    ShellHostProfile hostProfile(allocator, *args.modules, assets.Types(), assets.Session());
     ShellLightingValidity lightingValidity(allocator);
-    lightingValidity.Start(assets.Session());
+    lightingValidity.Start(assets.Session(), &hostProfile);
 
     // 셸 태그 사전 하나다(40.12절 SN1b): 모든 편집 World와 Tryout Engine이 빌리므로 레벨 재료보다
     // 먼저 만들어 나중에 부순다. 실패는 원인 Error 뒤 사전 없이 계속하고, 알림은 알림 목록이 창에
@@ -413,7 +415,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellLightingPreferences lightingPreferences(
         allocator, args.settings, headless ? nullptr : &platform::PhysicalFileSystem());
     ShellLightingResults lightingResults(allocator, levels.Session(), assets.Session(), kinds);
-    ShellHostProfile hostProfile(allocator, *args.modules, assets.Types(), assets.Session());
     ShellLightBake lightBake(allocator, {.hostProfile = &hostProfile,
                                          .assets = &assets.Session(),
                                          .levels = &levels.Session(),
@@ -424,6 +425,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                          .settings = args.settings});
     ShellUnbuiltLighting unbuiltLighting(allocator, levels.Session(), tryout, lightBake,
                                          lightingPreferences);
+    // 구운 조명을 보는 보기 모드의 자료다(Docs/Design/Ignis 14.19.7절). 패널보다 먼저 만든다.
+    ShellLightingViewFeed lightingViews(allocator, levels.Session(), assets.Session());
     ShellLightingSettingsNotice lightingSettingsNotice(allocator, levels.Session(), shaper.Value());
     ShellLightBake* shellLightBake = &lightBake;
     levels.SetCloseBlocker(Delegate<bool()>::CreateLambda(
@@ -469,7 +472,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     }
 
     ShellAssetKinds shellKinds(allocator);
-    if (auto registered = shellKinds.Register(kinds, assets.Types()); !registered) {
+    if (auto registered = shellKinds.Register(kinds, assets.Types(), &assetEditing); !registered) {
         Log::Error(LogEditorFramework,
                    "The engine asset kinds could not be registered ({Error}); their assets are "
                    "shown with the generic icon",
@@ -638,6 +641,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .mainFrameCommands = levels.MainFrameCommandList(),
                                        .tryout = &tryout,
                                        .lighting = &unbuiltLighting,
+                                       .lightingViews = &lightingViews,
                                        .notifications = &notifications,
                                        .assetBrowsing = &assetBrowsing,
                                        .saving = &folderSaving,
@@ -997,6 +1001,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         const ShellLightingValidity* lightingValidity;
         const ShellLightBake* lightBake;
         const ShellUnbuiltLighting* unbuiltLighting;
+        const ShellLightingViewFeed* lightingViews;
         const ShellSceneConnection* sceneConnection;
         const SourceCodeAccess* sourceCode;
         const ShellUnsavedEdits* unsavedEdits;
@@ -1013,6 +1018,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                         .lightingValidity = &lightingValidity,
                                         .lightBake = &lightBake,
                                         .unbuiltLighting = &unbuiltLighting,
+                                        .lightingViews = &lightingViews,
                                         .sceneConnection = &sceneConnection,
                                         .sourceCode = &sourceCode,
                                         .unsavedEdits = &unsavedEdits,
@@ -1098,8 +1104,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // 에셋 로드·업로드·연결 준비도 프레임이 거둔다(Rocks Strata 37.13절 4). Visual Studio 대기
         // 열기도 프레임이 와야 다시 해 본다(ScriptRuntime 36장 32.125절 d2-D4). 편집 World의 남은
         // 프레임 끝 갱신도 프레임이 한다(37.14절 4b STD232). 조명 유효성이 읽을 에셋도 프레임이
-        // 정한 수만큼 읽는다(Ignis 14.9.10절). 조명 굽기와 다시 구울 물체 세기도 프레임이
-        // 잇는다(Ignis 14.16.7절).
+        // 정한 수만큼 읽는다(Ignis 14.9.10절). 조명 굽기와 다시 구울 물체 세기, 구운
+        // 조명 보기의 자료도 프레임이 잇는다(Ignis 14.16.7·14.19.7절).
         return progressPending || background->tryout->NeedsFrames() ||
                background->unsavedEdits->HasPendingWork() ||
                background->thumbnails->HasPendingWork() ||
@@ -1108,6 +1114,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                background->lightingValidity->HasPendingWork() ||
                background->lightBake->IsBuilding() ||
                background->unbuiltLighting->HasPendingWork() ||
+               background->lightingViews->HasPendingWork() ||
                background->sceneConnection->HasPendingWork() ||
                background->levels->Session().HasPendingWorldFrame() ||
                background->sourceCode->HasPendingOpen() ||
@@ -1128,6 +1135,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellLightingValidity* lightingValidity;
         ShellLightBake* lightBake;
         ShellUnbuiltLighting* unbuiltLighting;
+        ShellLightingViewFeed* lightingViews;
         ShellLightingSettingsNotice* lightingSettingsNotice;
         ShellSceneConnection* sceneConnection;
         ShellTryout* tryout;
@@ -1159,6 +1167,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .lightingValidity = &lightingValidity,
                               .lightBake = &lightBake,
                               .unbuiltLighting = &unbuiltLighting,
+                              .lightingViews = &lightingViews,
                               .lightingSettingsNotice = &lightingSettingsNotice,
                               .sceneConnection = &sceneConnection,
                               .tryout = &tryout,
@@ -1231,6 +1240,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // 뒤라 이 프레임에 시작한 Tryout을 안다.
         frame->lightBake->Tick();
         frame->unbuiltLighting->Tick();
+        frame->lightingViews->Tick();
         frame->lightingSettingsNotice->Tick();
         // 기능 모듈의 프레임 일이다(사운드 미리듣기 등 — Docs/Design/AudioSystem 3.60.5절).
         frame->extensions->TickFrameExtensions();
@@ -1282,6 +1292,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         EditorLevelSession* levelSession;
         ShellLightingValidity* lightingValidity;
         ShellUnbuiltLighting* unbuiltLighting;
+        ShellLightingViewFeed* lightingViews;
         // 열린 에셋 미리보기 World도 같은 자리에서 갱신한다(48장 48.4절 2).
         ShellPreviewWorlds* previewWorlds;
         // 텍스처 미리보기는 장면 프레임 다음이다(TextureEditor 7.2절).
@@ -1293,6 +1304,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                   .levelSession = &levels.Session(),
                                   .lightingValidity = &lightingValidity,
                                   .unbuiltLighting = &unbuiltLighting,
+                                  .lightingViews = &lightingViews,
                                   .previewWorlds = &previewWorlds,
                                   .texturePreview = &textures};
     PreDrawTargets* preDraw = &preDrawTargets;
@@ -1307,6 +1319,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         preDraw->levelSession->UpdateWorldFrame(frameSeconds);
         preDraw->lightingValidity->UpdateWorld(preDraw->levelSession->GetWorld());
         preDraw->unbuiltLighting->Update(preDraw->lightingValidity->Provider());
+        preDraw->lightingViews->Update(preDraw->lightingValidity->Provider());
         preDraw->previewWorlds->UpdateFrames(frameSeconds);
         preDraw->sceneRendering->Frame();
         preDraw->texturePreview->Frame();

@@ -532,6 +532,7 @@ bool AssetEditing::State(AssetId package, PackageDirtyState& state) const noexce
     state.dirty = info->dirty;
     state.unsaved = info->unsaved;
     state.saves = info->saves;
+    state.readOnly = info->readOnly || info->writeProtected;
     return true;
 }
 

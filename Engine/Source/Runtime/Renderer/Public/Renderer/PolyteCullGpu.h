@@ -27,6 +27,8 @@ struct PolyteCullInputs {
     // GPU Scene 항목, 인스턴스 묶음의 값, InstanceCustomData(스플라인 메시의 값)다. 모두
     // RGBA32Float이고 있어야 한다. 묶음이나 스플라인 메시가 없는 장면도 0 하나를 준다.
     GraphBufferView scene;
+    // skin 자료(SkinRecords.h — RGBA32Float)다. 스킨 메시가 없으면 null이어도 된다.
+    GraphBufferView skin;
     GraphBufferView instanceGroups;
     GraphBufferView instanceCustomData;
     const PolyteBinding* meshes = nullptr;
@@ -42,8 +44,10 @@ struct PolyteCullOutput {
     // 카운터와 보이는 cluster 목록(raw)이다. 볼 인스턴스가 없으면 null이다.
     GraphBuffer state;
     GraphBuffer visible;
-    // culling이 읽은 GPU Scene 항목, InstanceCustomData, view 표다. 래스터가 같은 것을 읽는다.
+    // culling이 읽은 GPU Scene 항목, skin 자료, InstanceCustomData, view 표다. 래스터가 같은 것을
+    // 읽는다.
     GraphBufferView scene;
+    GraphBufferView skin;
     GraphBufferView instanceCustomData;
     GraphBufferView views;
     PolyteCullCapacity capacity;
@@ -138,6 +142,7 @@ private:
         GraphBuffer postInstances;
         GraphBuffer arguments;
         GraphBufferView scene;
+        GraphBufferView skin;
         GraphBufferView instanceGroups;
         GraphBufferView instanceCustomData;
         GraphBufferView candidates;

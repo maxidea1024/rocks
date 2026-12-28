@@ -1,5 +1,6 @@
 #pragma once
 
+#include <StaticLighting/Volume/VolumeLightmapFilteredTexel.h>
 #include <StaticLighting/Volume/VolumeLightmapSample.h>
 #include <StaticLighting/Volume/VolumeLightmapTexel.h>
 
@@ -22,5 +23,10 @@ ROCKS_STATICLIGHTING_API float VolumeLightmapShDenormalizationScale(uint32 coeff
 // 예: const VolumeLightmapSample sample = DecodeVolumeLightmapTexel(texel);
 ROCKS_STATICLIGHTING_API VolumeLightmapSample
 DecodeVolumeLightmapTexel(const VolumeLightmapTexel& texel) noexcept;
+
+// 거른 texel을 표본 값으로 되돌린다(식은 위와 같다). 삼선형으로 거른 값을 받을 때 쓴다.
+// 예: const VolumeLightmapSample sample = DecodeVolumeLightmapTexel(filtered);
+ROCKS_STATICLIGHTING_API VolumeLightmapSample
+DecodeVolumeLightmapTexel(const VolumeLightmapFilteredTexel& texel) noexcept;
 
 } // namespace rocks

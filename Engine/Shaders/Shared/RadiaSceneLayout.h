@@ -73,6 +73,16 @@ ROCKS_RADIA_CONSTANT RadiaCardPageUint4Count = 3u;
 // ---- 인스턴스 표: GPU Scene 행 → 메시 카드 번호 ----
 ROCKS_RADIA_CONSTANT RadiaNoMeshCards = ~0u;
 
+// ---- 지형 목록: 카드를 둔 지형마다 uint 둘 ----
+// 카드 번호와 bit 둘이다. 지형 bit는 언제나 켜져 있다: 객체 번호와 섞은 목록에서 지형의 카드를 가려낸다.
+ROCKS_RADIA_CONSTANT RadiaHeightfieldCard = 0u;
+// GPU Scene 행이다.
+ROCKS_RADIA_CONSTANT RadiaHeightfieldRow = 1u;
+ROCKS_RADIA_CONSTANT RadiaHeightfieldUints = 2u;
+ROCKS_RADIA_CONSTANT RadiaHeightfieldEntry = 1u << 31u;
+ROCKS_RADIA_CONSTANT RadiaHeightfieldCastShadow = 1u << 30u;
+ROCKS_RADIA_CONSTANT RadiaHeightfieldCardMask = (1u << 30u) - 1u;
+
 // ---- atlas로 옮기는 페이지(Radia/RadiaSurfaceUpdate.rsf)의 플래그 ----
 // 표면이 없는 texel을 이웃으로 채운다.
 ROCKS_RADIA_CONSTANT RadiaSurfacePageDilated = 1u;

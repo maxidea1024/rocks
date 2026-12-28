@@ -1,6 +1,7 @@
 #include <Renderer/VolumetricFog.h>
 #include <Renderer/LocalFogVolume.h>
 
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/PostUpscale.h>
@@ -110,9 +111,45 @@ void ApplyVolumetricFogConstants(const RenderHeightFogDesc& fog,
     constants.volumetricFogControls = shader::ShaderFloat4{1.0f, fog.volumetricFogStartDistance,
                                                            fog.volumetricFogNearFadeInDistanceInv,
                                                            skyVolumetricScatteringIntensity};
-    constants.volumetricFogLighting = shader::ShaderFloat4{
-        settings.inverseSquaredLightDistanceBiasScale,
-        fog.overrideLightColorsWithFogInscatteringColors ? 1.0f : 0.0f, 0.0f, 0.0f};
+    constants.volumetricFogLighting =
+        shader::ShaderFloat4{settings.inverseSquaredLightDistanceBiasScale,
+                             fog.overrideLightColorsWithFogInscatteringColors ? 1.0f : 0.0f,
+                             fog.volumetricFogStaticLightingScatteringIntensity, 0.0f};
+}
+
+void ApplyVolumetricFogVolumeLightmap(bool hasVolumeLightmap, RenderSkyLightDiffuse skyDiffuse,
+                                      bool skyCastsShadows,
+                                      HeightFogConstants& constants) noexcept {
+    if (!hasVolumeLightmap) {
+        constants.volumetricFogLighting.z = 0.0f;
+    }
+
+    const bool isStationarySky = skyDiffuse == RenderSkyLightDiffuse::BakedInLightmap ||
+                                 skyDiffuse == RenderSkyLightDiffuse::OccludedInLightmap;
+    constants.volumetricFogLighting.w =
+        hasVolumeLightmap && isStationarySky && skyCastsShadows ? 1.0f : 0.0f;
+}
+
+Vec4d VolumetricFogBakedPhase(double g, const Vec3d& direction) noexcept {
+    return Vec4d(1.0, -g * direction.y, g * direction.z, -g * direction.x);
+}
+
+Vec3d EvaluateVolumetricFogBakedLight(Span<const Vec3> shCoefficients, double g,
+                                      const Vec3d& direction, double intensity) noexcept {
+    ROCKS_ASSERT(shCoefficients.Size() >= VolumetricFogBakedCoefficientCount);
+    const Vec4d phase = VolumetricFogBakedPhase(g, direction);
+    const double weights[VolumetricFogBakedCoefficientCount] = {phase.x, phase.y, phase.z, phase.w};
+    Vec3d light;
+    for (uint32 index = 0; index < VolumetricFogBakedCoefficientCount; ++index) {
+        const Vec3& coefficient = shCoefficients[index];
+        light =
+            light + Vec3d(static_cast<double>(coefficient.x), static_cast<double>(coefficient.y),
+                          static_cast<double>(coefficient.z)) *
+                        weights[index];
+    }
+
+    return Vec3d(math::Max(light.x, 0.0), math::Max(light.y, 0.0), math::Max(light.z, 0.0)) *
+           (intensity / math::Pi<double>);
 }
 
 Vec3d VolumetricFogJitterOffset(uint32 frame, uint32 sampleIndex, bool jitter) noexcept {
@@ -336,8 +373,12 @@ Vec4d EvaluateVolumetricFogColumnAtDepth(const RenderHeightFogDesc& fog,
             }
         }
 
-        // 산란광 = 광원 색 × 위상 + sky(40.5b절 VF2r — 위상 없음)다.
-        const Vec3d lighting = inputs.lightColor * phase + inputs.skyLighting;
+        // 산란광 = 광원 색 × 위상 + sky(40.5b절 VF2r — 위상 없음) × 가림 + 구운 빛(30.7.3절)이다.
+        const usize cell = static_cast<usize>(slice);
+        const VolumetricFogBakedCell baked =
+            cell < inputs.bakedCells.Size() ? inputs.bakedCells[cell] : VolumetricFogBakedCell();
+        const Vec3d lighting = inputs.lightColor * (phase * baked.sunVisibility) +
+                               inputs.skyLighting * baked.skyVisibility + baked.light;
         const Vec3d source =
             Vec3d(lighting.x * scattering.x, lighting.y * scattering.y, lighting.z * scattering.z) +
             sliceEmissive;

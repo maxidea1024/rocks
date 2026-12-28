@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Graphics/DeviceTypes.h>
 #include <Graphics/PipelineState.h>
 #include <RenderData/MaterialEnums.h>
@@ -46,10 +47,14 @@ TEST(LayeredSurface_WordsAndSlices) {
     CHECK(render::LayeredSurfaceWords(Bit(ShadingModel::DefaultLit) | Bit(ShadingModel::Cloth)) ==
           4);
     // 단어 0–2, 산란 데이터 두 장, 단어 3부터다.
-    CHECK(render::LayeredSurfaceSlices(0) == 5);
-    CHECK(render::LayeredSurfaceSlices(3) == 5);
-    CHECK(render::LayeredSurfaceSlices(4) == 6);
-    CHECK(render::LayeredSurfaceSlices(20) == 22);
+    CHECK(render::LayeredSurfaceSlices(0, false) == 5);
+    CHECK(render::LayeredSurfaceSlices(3, false) == 5);
+    CHECK(render::LayeredSurfaceSlices(4, false) == 6);
+    CHECK(render::LayeredSurfaceSlices(20, false) == 22);
+    // 정적 그림자 채널의 장은 늘 끝에 하나 더 있다.
+    CHECK(render::LayeredSurfaceSlices(0, true) == 6);
+    CHECK(render::LayeredSurfaceSlices(3, true) == 6);
+    CHECK(render::LayeredSurfaceSlices(20, true) == 23);
 }
 
 TEST(LayeredSurface_StorageWriters) {
@@ -96,13 +101,28 @@ TEST(LayeredSurface_MaterialUse) {
 }
 
 TEST(LayeredSurface_BasePassColorTargets) {
+    using graphics::ColorWriteMask;
     graphics::PipelineDesc state;
-    render::SetLayeredBasePassColorTargets(state);
+    render::SetLayeredBasePassColorTargets(state, false, false);
     CHECK(state.colorTargetCount == render::LayeredBasePassTargets);
     CHECK(state.colorFormats[0] == render::RendererSceneColorFormat);
     for (uint32 target = 1; target < render::LayeredBasePassTargets; ++target) {
         CHECK(state.colorFormats[target] == render::LayeredSurfaceFormat);
-        CHECK(state.blend[target].writeMask == graphics::ColorWriteMask::All);
+        CHECK(state.blend[target].writeMask == ColorWriteMask::All);
+    }
+
+    // 정적 그림자 장이 붙은 view에서는 그 장을 쓰지 않는 파이프라인도 타깃 여섯이고 쓰기 mask만
+    // 끈다.
+    for (const bool written : {false, true}) {
+        graphics::PipelineDesc attached;
+        render::SetLayeredBasePassColorTargets(attached, true, written);
+        CHECK(attached.colorTargetCount == render::LayeredBasePassTargetsWithStaticShadow);
+        CHECK(attached.colorFormats[render::LayeredStaticShadowTarget] ==
+              render::LayeredSurfaceFormat);
+        CHECK(attached.blend[render::LayeredStaticShadowTarget].writeMask ==
+              (written ? ColorWriteMask::All : ColorWriteMask::None));
+        CHECK(attached.blend[render::LayeredStaticShadowTarget - 1].writeMask ==
+              ColorWriteMask::All);
     }
 }
 

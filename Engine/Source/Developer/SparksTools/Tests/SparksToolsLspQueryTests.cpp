@@ -1,7 +1,8 @@
 #include "SparksToolsLspTestSupport.h"
 
-// 언어 서버의 위치 질의 시험이다(Docs/Design/SparksTools.ko.md 11.2–11.5절·11.8절 — LC8f1): hover
-// golden(종류마다 — 문서 주석·추론 타입·엔진 schema 위치), 정의 이동, 서식, 위치 역변환, 할당 실패.
+// 언어 서버의 위치 질의 시험이다(Docs/Design/SparksTools/07-EditorFeatures.ko.md 11.2–11.5절·11.8절
+// — LC8f1): hover golden(종류마다 — 문서 주석·추론 타입·엔진 schema 위치), 정의 이동, 서식, 위치
+// 역변환, 할당 실패.
 using namespace rocks;
 namespace sparks_tools_lsp_query_tests_file {
 

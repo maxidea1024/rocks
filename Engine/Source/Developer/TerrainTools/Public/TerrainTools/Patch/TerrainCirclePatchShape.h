@@ -11,7 +11,7 @@ namespace rocks {
 // 사용 예:
 //   const TerrainCirclePatchShape shape{Vec2d(20.0, 30.0), 8.0, 4.0};
 //   const float edge = shape.AlphaAt(30, 30);   // 원에서 2칸 밖 → 0.5
-struct TerrainCirclePatchShape {
+struct ROCKS_TERRAINTOOLS_API TerrainCirclePatchShape {
     // UE CircleHeightPatchPS의 falloff 하한이다.
     static constexpr double MinimumFalloff = 1.0e-4;
 

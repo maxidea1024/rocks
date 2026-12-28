@@ -9,6 +9,7 @@
 #include <AnimationGraph/AnimationParameterState.h>
 #include <AnimationGraph/AnimationPlaybackRecord.h>
 #include <AnimationGraph/AnimationPoseBufferPool.h>
+#include <AnimationGraph/AnimationDebugVisitor.h>
 #include <AnimationGraph/AnimationStateChange.h>
 #include <AnimationGraph/AnimationStateWarning.h>
 #include <AnimationGraph/AnimationSyncPoint.h>
@@ -41,6 +42,7 @@ class AnimationSyncGroups;
 class AnimationTransitionStack;
 struct AnimationFoundState;
 struct AnimationGraphTrace;
+struct AnimationNodeType;
 struct AnimationPoseRecord;
 struct AnimationTransitionRequestOptions;
 struct AnimationUnitTotals;
@@ -187,6 +189,18 @@ public:
     // 참이면 그래프를 시작할 때부터 지난 pose를 기억한다.
     bool UsesComponentInertia() const noexcept;
 
+    // 평가할 때 컴포넌트가 준 값(AnimationGraphEvaluation::inputs)을 읽는 노드가 있는지다. 부르는
+    // 그래프와 지금 끼운 레이어도 본다.
+    bool UsesInputs() const noexcept;
+
+    // 본 몇 개의 자세만 물어도 모든 본을 계산해야 하는 노드(AnimationNodeType::needsEveryBone)가
+    // 있는지다. 보는 범위는 UsesInputs와 같다.
+    bool NeedsEveryBone() const noexcept;
+
+    // 커브에 따라 자세를 바꾸는 노드(AnimationNodeType::readsCurves)가 있는지다. 보는 범위는
+    // UsesInputs와 같다.
+    bool ReadsCurves() const noexcept;
+
     // 이 그래프나 부르는 그래프에 slot의 컴포지션을 보이는 노드가 있는지다.
     bool ShowsSlot(Name slot) const noexcept;
 
@@ -253,6 +267,21 @@ public:
     // 비어 있다. value는 도는 프로그램의 것이어야 뜻이 있다(AnimationGraphData::programHash).
     Optional<AnimationValueSlot> TracedValue(uint32 graph, AnimationValueRef value) const noexcept;
 
+    // 마지막 갱신에 돈 노드 가운데 상태를 View로 보이는 것마다 visitor(view)를 부른다(22.6절). 다른
+    // 모듈의 노드가 디버그 표시나 편집기에 자기 상태를 보이는 길이다. 불린 그래프와 지금 끼운
+    // 레이어도 본다. 갱신한 적이 없거나 마지막 갱신이 실패했으면 부르지 않는다. view는 부르는
+    // 동안만 유효하고, 그동안 그래프를 갱신하거나 평가하지 않는다.
+    //
+    //   instance.ForEachDebugView<PoseRetargetDebugView>(
+    //       [&](const PoseRetargetDebugView& view) noexcept { Draw(view); });
+    template <typename View, typename Visitor>
+    void ForEachDebugView(Visitor&& visitor) const noexcept {
+        VisitDebugViews(AnimationDebugVisitor::Of<View>(visitor));
+    }
+
+    // 위와 같다. 이 타입을 감춘 클래스가 자기 ForEachDebugView를 만들 때 쓴다.
+    void VisitDebugViews(const AnimationDebugVisitor& visitor) const noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
     // 편집기가 도는 그래프를 바꾸는 함수다(21.7.4절). 다음 갱신에만 듣는다. 그 갱신에 상태 기계나
     // 노드가 돌지 않거나, 그 전에 Reset하거나 레이어가 바뀌면 버린다.
@@ -283,6 +312,9 @@ public:
     }
 
 private:
+    // 부르는 그래프와 지금 끼운 레이어까지, flag가 참인 노드가 있는지다.
+    bool HasNodeWith(bool AnimationNodeType::* flag) const noexcept;
+
     friend class AnimationEvaluateContext;
     friend class AnimationGraphUnit;
     friend class AnimationStateMachineContext;

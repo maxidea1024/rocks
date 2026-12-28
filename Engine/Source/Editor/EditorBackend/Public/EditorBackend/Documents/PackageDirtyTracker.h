@@ -15,6 +15,9 @@ struct PackageDirtyState {
     // 바뀌었으면 그 기록으로 undo한 상태는 디스크와 다르다(UE
     // FTransactionPackageDirtyFenceCounter).
     uint64 saves = 0;
+    // 고칠 수 없는 패키지다(읽기 전용으로 열렸거나 저장이 막혔다). 기록부는 보지 않는다. 바꿀
+    // 객체를 미리 알 수 없는 편집(에디터 버튼)이 이것으로 쓰기를 막는다.
+    bool readOnly = false;
 };
 
 // 기록부가 패키지 dirty를 읽고 두는 통로다(19.3절 — dirty는 기록부만 켠다, UE UObject::Modify가

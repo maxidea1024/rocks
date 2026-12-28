@@ -65,7 +65,8 @@ graphics::PipelineBindingNames FixedBindingNames() noexcept {
     names.bufferViews[3] = PolyteVisibleReadName;
     names.bufferViews[4] = PolyteBinStateReadName;
     names.bufferViews[5] = PolyteBinRemapName;
-    names.bufferViews[6] = PolyteInstanceCustomDataName;
+    names.bufferViews[6] = PolyteSkinName;
+    names.bufferViews[7] = PolyteInstanceCustomDataName;
     return names;
 }
 
@@ -100,6 +101,8 @@ struct PassRecord {
     const PolyteClusterListParameters* lists = nullptr;
     const MeshPassParameters* parameters = nullptr;
     GraphBuffer arguments;
+    // 변위 머티리얼 칸의 것이다(없으면 null).
+    GraphBuffer displacedArguments;
     uint32* failures = nullptr;
 };
 
@@ -141,6 +144,7 @@ void Execute(GraphPassContext& pass, const PassRecord& record) noexcept {
         materials.parameters = record.parameters;
         materials.polyte = record.lists;
         materials.arguments = record.arguments;
+        materials.displacedArguments = record.displacedArguments;
         materials.viewport = tile.viewport;
         materials.scissor = tile.scissor;
         materials.passName = StringView(record.name);
@@ -248,6 +252,15 @@ Result<void> RendererGpu::AssignPolyteListColumns(graphics::Device& device, Poly
             plan.binColumns[bin.number] == 0 ? PrepareMaterial(device, bin.key.material) : nullptr;
         if (material != nullptr && material->polyte.Get() != nullptr &&
             PolyteListShadersOf(pass, *material->polyte).ready) {
+            // Radia 카드는 표면을 밀지 않는다(9.5절).
+            if (pass != PolyteListPass::RadiaCard) {
+                if (auto pushed =
+                        AppendPolyteDisplacedColumn(bin.key.material, plan.columns, plan.displaced);
+                    !pushed) {
+                    return pushed;
+                }
+            }
+
             plan.binColumns[bin.number] = plan.columns++;
         }
     }
@@ -281,6 +294,8 @@ Result<void> RendererGpu::RecordPolyteListBins(
                                 PolyteListShadersOf(inputs.pass, *material->polyte), state,
                                 accesses, importedTextures, declared, draw)) {
             polyte_bins::UseListRow(draw, plan.lists.RowOf(tile.listView, column));
+            draw.displaced =
+                inputs.pass != PolyteListPass::RadiaCard && IsPolyteDisplaced(bin.key.material);
             ++count;
         }
     }
@@ -355,12 +370,19 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
 
     radia_lighting::GraphViews views(graph);
     fixed->polyteScene.view = lists.culled.scene;
+    fixed->polyteSkin.view = lists.culled.skin;
     fixed->polyteInstanceCustomData.view = lists.culled.instanceCustomData;
     fixed->polytePages.view = polyte_.Binding()->pages;
     fixed->polyteSections.view = inputs.sections;
     fixed->polyteVisibleRead.view = views.Read(lists.culled.visible);
     fixed->polyteBinStateRead.view = views.Read(lists.clusters.bins);
     fixed->polyteBinRemap.view = lists.binRemap;
+    const PolyteTessellationOutput& displaced = lists.clusters.displaced;
+    if (!displaced.IsEmpty()) {
+        materials->polyteTessellationRead.view = views.Read(displaced.tessellation);
+        materials->polyteDisplacement.view = displaced.displacement;
+    }
+
     if (auto status = views.Status(); !status) {
         return status;
     }
@@ -369,12 +391,20 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
     materials->polyteVisibleRead.view = fixed->polyteVisibleRead.view;
     materials->polyteBinStateRead.view = fixed->polyteBinStateRead.view;
     materials->polyteSections.view = fixed->polyteSections.view;
-    // 고정 기능 칸의 자원이 머티리얼 칸의 자원을 모두 담는다.
+    // 고정 기능 칸의 자원이 변위 말고는 머티리얼 칸의 자원을 모두 담는다.
     if (auto collected = CollectGraphPassAccesses(
             accesses, GraphPassKind::Raster,
             shader::ShaderParameterLayoutOf<PolyteListDrawParameters>(), fixed, nullptr);
         !collected) {
         return collected;
+    }
+
+    if (!displaced.IsEmpty()) {
+        accesses
+            .BufferView(materials->polyteTessellationRead.view,
+                        graphics::ResourceAccess::SrvGraphics)
+            .BufferView(materials->polyteDisplacement.view, graphics::ResourceAccess::SrvGraphics)
+            .Buffer(displaced.arguments, graphics::ResourceAccess::IndirectArgs);
     }
 
     for (const GraphTexture target : inputs.colors) {
@@ -400,6 +430,7 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
     record.lists = materials;
     record.parameters = inputs.parameters;
     record.arguments = lists.clusters.arguments;
+    record.displacedArguments = displaced.arguments;
     record.failures = failures.Value();
     auto added =
         graph.AddPass(polyte_list_pass::PassNames[pass], GraphPassKind::Raster,

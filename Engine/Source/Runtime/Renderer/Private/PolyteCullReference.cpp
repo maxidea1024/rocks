@@ -1,6 +1,7 @@
 #include <Renderer/PolyteCullReference.h>
 
 #include "PolyteReferenceTransform.h"
+#include "PolyteSkinReference.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector3.h>
@@ -82,11 +83,6 @@ struct Object {
     double worldPad = 0.0;
 };
 
-struct Box {
-    Vec3d center;
-    Vec3d extent;
-};
-
 struct BoxAnswer {
     PolyteCullAnswer visible = PolyteCullAnswer::No;
     PolyteCullAnswer crossesNear = PolyteCullAnswer::No;
@@ -112,8 +108,15 @@ Object LoadObject(const shader::ShaderFloat4* entry) noexcept {
                   MinAxisScale);
     object.largestAxis =
         math::Max(object.axisScale.x, math::Max(object.axisScale.y, object.axisScale.z));
-    object.worldPad = entry[GpuSceneWorldOffsetFloat4].x;
+    object.worldPad = entry[GpuSceneBoundsPadFloat4].x;
     return object;
+}
+
+// 본 목록의 index번째 본이다. word마다 둘이다.
+uint32 ListedBone(const uint32* list, uint32 index) noexcept {
+    return list[index / layout::PolyteBonesPerWord] >>
+               (index % layout::PolyteBonesPerWord * layout::PolyteBoneListShift) &
+           layout::PolyteBoneListMask;
 }
 
 class Selector {
@@ -152,6 +155,8 @@ private:
     PolyteCullCandidate candidate_;
     const PolyteCullView* view_ = nullptr;
     Object object_;
+    SkinPose pose_;
+    Box whole_;
     SplineMeshReference bend_;
     bool always_ = false;
     bool ortho_ = false;
@@ -192,10 +197,15 @@ Result<void> Selector::Run(const PolyteCullCandidate& candidate) noexcept {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
+    auto pose = SkinPose::Open(row, inputs_.skin);
+    if (!pose) {
+        return Result<void>::Failure(pose.Error());
+    }
+
+    pose_ = pose.Value();
+    whole_ = Box{Load(row[GpuSceneBoundsCenterFloat4]), Load(row[GpuSceneBoundsExtentFloat4])};
     const shader::ShaderUint4& meshRow = inputs_.tables.meshes[mesh - 1];
-    const Vec3d boundsCenter = Load(row[GpuSceneBoundsCenterFloat4]);
-    PolyteCullAnswer rootAnswer =
-        TestBentBox(Box{boundsCenter, Load(row[GpuSceneBoundsExtentFloat4])}).visible;
+    PolyteCullAnswer rootAnswer = TestBentBox(whole_).visible;
     // 음수는 스플라인 메시의 값 자리다(Docs/Design/Renderer 56.3절). 묶음이 아니다.
     const uint32 group = static_cast<uint32>(math::Max(row[GpuSceneBoundsExtentFloat4].w, 0.0f));
     if (group != 0) {
@@ -206,7 +216,7 @@ Result<void> Selector::Run(const PolyteCullCandidate& candidate) noexcept {
 
         rootAnswer =
             Both(rootAnswer, InRange(inputs_.instanceGroups[values + InstanceGroupDistanceFloat4],
-                                     boundsCenter));
+                                     whole_.center));
     }
 
     if (meshRow.y == 0 || rootAnswer == PolyteCullAnswer::No) {
@@ -236,7 +246,8 @@ Result<void> Selector::VisitSlot(const Visit& visit, uint32 slot) noexcept {
     const uint32* sphere = words + layout::PolyteNodeLodSphere + usize{slot} * 4;
     const uint32* center = words + layout::PolyteNodeBoxCenter + usize{slot} * 4;
     const uint32* extent = words + layout::PolyteNodeBoxExtent + usize{slot} * 4;
-    const uint32 info = words[layout::PolyteNodeChildInfo + slot * 2 + 1];
+    const uint32 info =
+        words[layout::PolyteNodeChildInfo + slot * layout::PolyteNodeChildInfoWords + 1];
     const bool interior = (info & layout::PolyteNodeInterior) != 0;
     const bool loaded = interior || extent[3] != layout::PolyteNodeNotLoaded;
     if (info == 0 || (!loaded && requests_ == nullptr)) {
@@ -250,9 +261,26 @@ Result<void> Selector::VisitSlot(const Visit& visit, uint32 slot) noexcept {
         projected.scale * (interior ? InteriorScale : 1.0), threshold, inputs_.relativeTolerance);
     const PolyteCullAnswer detailed =
         projected.uncertain ? PolyteCullAnswer::Maybe : Opposite(coarse);
-    const BoxAnswer box =
-        TestBox(Box{Vec3d(FloatOf(center[0]), FloatOf(center[1]), FloatOf(center[2])),
-                    Vec3d(FloatOf(extent[0]), FloatOf(extent[1]), FloatOf(extent[2]))});
+    const uint32 bones =
+        words[layout::PolyteNodeChildInfo + slot * layout::PolyteNodeChildInfoWords + 2];
+    const uint32 boneCount = bones >> layout::PolyteNodeBoneCountShift;
+    const usize bonePlace = bones & layout::PolyteNodeBonePlaceMask;
+    if (bonePlace + (boneCount + layout::PolyteBonesPerWord - 1) / layout::PolyteBonesPerWord >
+        inputs_.tables.hierarchy.Size()) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    const auto posed =
+        pose_.Move(Box{Vec3d(FloatOf(center[0]), FloatOf(center[1]), FloatOf(center[2])),
+                       Vec3d(FloatOf(extent[0]), FloatOf(extent[1]), FloatOf(extent[2]))},
+                   whole_, boneCount, [&](uint32 index) noexcept {
+                       return ListedBone(inputs_.tables.hierarchy.Data() + bonePlace, index);
+                   });
+    if (!posed) {
+        return Result<void>::Failure(posed.Error());
+    }
+
+    const BoxAnswer box = TestBox(posed.Value().box);
     const PolyteCullAnswer answer = Both(visit.answer, Both(detailed, box.visible));
     if (answer == PolyteCullAnswer::No) {
         return Result<void>::Success();
@@ -263,7 +291,8 @@ Result<void> Selector::VisitSlot(const Visit& visit, uint32 slot) noexcept {
     }
 
     if (requests_ != nullptr) {
-        return RequestPages(words[layout::PolyteNodeChildInfo + slot * 2], answer);
+        return RequestPages(
+            words[layout::PolyteNodeChildInfo + slot * layout::PolyteNodeChildInfoWords], answer);
     }
 
     const uint32 count = info & layout::PolyteNodeClusterCountMask;
@@ -312,16 +341,38 @@ Result<void> Selector::VisitCluster(uint32 place, PolyteCullAnswer answer) noexc
     PolyteCullAnswer fine = GreaterScaled(projected.scale, threshold, inputs_.relativeTolerance);
     fine = projected.uncertain ? PolyteCullAnswer::Maybe : fine;
     fine = leaf ? PolyteCullAnswer::Yes : fine;
-    const BoxAnswer box =
-        TestBox(Box{Vec3d(FloatOf(center[0]), FloatOf(center[1]), FloatOf(center[2])),
-                    Vec3d(FloatOf(extent[0]), FloatOf(extent[1]), FloatOf(extent[2]))});
+    const uint32 skin = words[layout::PolyteClusterFlagsWord];
+    const bool influenced =
+        (skin >> layout::PolyteInfluenceCountShift & layout::PolyteInfluenceCountMask) != 0;
+    const uint32 boneCount =
+        words[layout::PolyteClusterTriangleWord] >> layout::PolyteBoneCountShift;
+    const usize list = usize{unit} * layout::PolyteRootPageWords +
+                       (skin >> layout::PolyteSkinPlaceShift & layout::PolyteOffsetMask);
+    if (influenced &&
+        list + (boneCount + layout::PolyteBonesPerWord - 1) / layout::PolyteBonesPerWord >
+            inputs_.tables.pages.Size()) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    const Box bind{Vec3d(FloatOf(center[0]), FloatOf(center[1]), FloatOf(center[2])),
+                   Vec3d(FloatOf(extent[0]), FloatOf(extent[1]), FloatOf(extent[2]))};
+    const auto posed =
+        (influenced ? pose_ : SkinPose{}).Move(bind, whole_, boneCount, [&](uint32 index) noexcept {
+            return ListedBone(inputs_.tables.pages.Data() + list, index);
+        });
+    if (!posed) {
+        return Result<void>::Failure(posed.Error());
+    }
+
+    const BoxAnswer box = TestBox(posed.Value().box);
     PolyteCullChoice choice;
     choice.row = candidate_.row;
     choice.view = candidate_.view;
     choice.cluster = place;
     choice.chosen = Both(answer, Both(fine, box.visible));
-    const double edge =
-        object_.largestAxis * bend_.MaxStretch() * HalfOf(center[3] >> 16) * hardwareScale_;
+    const double edge = object_.largestAxis * bend_.MaxStretch() *
+                        (HalfOf(center[3] >> 16) * posed.Value().stretch + posed.Value().spread) *
+                        hardwareScale_;
     PolyteCullAnswer large = GreaterScaled(edge, projected.scale, inputs_.relativeTolerance);
     large = projected.uncertain ? PolyteCullAnswer::Maybe : large;
     choice.hardware = Either(box.crossesNear, large);

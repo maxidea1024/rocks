@@ -83,11 +83,13 @@ inline constexpr uint32 AssetBrowserRevealMaxArranges = 3;
 
 // 항목 문맥 메뉴 항목의 켜짐이다(22.5절 ST8a5b 8 — 메뉴와 self-test가 같이 본다).
 // reimport·reimportWithFile은 23.5절 세부 4(고른 것이 모두 쓸 수 있는 콘텐츠의 소유 기록 에셋 —
-// 하나만이면 새 파일로도).
+// 하나만이면 새 파일로도). importInto는 23.5절 7(하나만 골랐고 임포트 기록이 없으며 채우는 임포터가
+// 있는 에셋 — 거짓이면 메뉴에 항목이 없다).
 struct AssetBrowserMenuState {
     bool rename = false;
     bool duplicate = false;
     bool remove = false;
+    bool importInto = false;
     bool reimport = false;
     bool reimportWithFile = false;
 };
@@ -338,6 +340,8 @@ public:
     // 맡긴다(창 호스트가 이번 프레임 뒤에 연다 — STD59). 켜지지 않았으면 아무것도 하지 않는다.
     bool CanImportHere() const noexcept;
     void OpenImportDialog() noexcept;
+    // 고른 에셋에 넣을 파일을 묻는다("Import..." — 23.5절 7).
+    void ImportIntoSelection() noexcept;
     void ReimportSelection() noexcept;
     void ReimportSelectionWithNewFile() noexcept;
     // 끌어 옮기기 놓을 곳 판정이다(22.5절 ST8a5c 2 — 폴더 트리 행·폴더 카드가 부른다, key는 그
@@ -632,6 +636,8 @@ private:
     void ResetAreaDropHints() noexcept;
     // path가 쓸 수 있는 콘텐츠의 에셋이고 색인 요약상 소유 기록인지다.
     bool IsImportOwned(StringView path) const noexcept;
+    // path의 에셋 타입이다(색인에 없으면 0).
+    TypeId AssetTypeAt(StringView path) const noexcept;
     void RequestFileDialog(AssetBrowserFileDialogPurpose purpose, StringView target) noexcept;
     void OnFilesPicked(const Result<bool>& chosen, Span<const String> files) noexcept;
     void ShowDialogFailure(AssetBrowserFileDialogPurpose purpose, ErrorCode error) noexcept;

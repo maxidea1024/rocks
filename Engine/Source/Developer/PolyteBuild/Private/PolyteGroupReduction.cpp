@@ -73,6 +73,7 @@ Result<void> ReduceAndSplit(const WorkMesh& work, const ReductionWeights& weight
         input.positions = out.positions.View();
         input.attributes = out.attributes.View();
         input.attributeWeights = Span<const float>(weights.values, work.format.AttributeCount());
+        input.attributeStride = work.format.Stride();
         input.vertexFlags = work.flags.View();
         input.indices = out.indices.View();
         input.targetTriangles = target;

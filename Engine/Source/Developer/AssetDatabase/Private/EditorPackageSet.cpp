@@ -1880,11 +1880,13 @@ Result<void> EditorPackageSet::Save(AssetId id, const AssetDatabaseLock& lock,
 }
 
 Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& target, AssetId newId,
-                                         Span<const PackageAssetRemap> remap,
+                                         const EditorDuplicateOptions& options,
                                          const AssetDatabaseLock& lock,
-                                         Array<EditorWarning>* warnings, AssetDiagnostic* failure,
-                                         AssetDuplicateGroup* group) noexcept {
+                                         Array<EditorWarning>* warnings,
+                                         AssetDiagnostic* failure) noexcept {
     Allocator& allocator = *allocator_;
+    const Span<const PackageAssetRemap> remap = options.remap;
+    AssetDuplicateGroup* const group = options.group;
     auto fail = [&](AssetDiagnosticCode code, ErrorCode error, AssetId related = {}) noexcept {
         AssetDiagnostic diagnostic = editor_package_detail::EditorDiagnostic(code, error, source);
         diagnostic.related = related;
@@ -1936,9 +1938,19 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
         return fail(AssetDiagnosticCode::None, ErrorCode::NotFound);
     }
 
-    // 새 id는 열려 있지도 색인에 있지도 않아야 한다.
+    if (options.overwrites && newId == source) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument, newId);
+    }
+
+    // 열려 있으면 메모리의 옛 내용이 다음 저장에서 사본을 덮는다.
+    if (options.overwrites && Find(newId) != nullptr) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::Busy, newId);
+    }
+
+    // 새 id는 열려 있지도 색인에 있지도 않아야 한다. 교체할 id는 PlanOverwrite가 본다.
     auto indexedId = config_.index->FindById(newId);
-    if (Find(newId) != nullptr || indexedId || indexedId.Error() == ErrorCode::AlreadyExists) {
+    if (!options.overwrites &&
+        (Find(newId) != nullptr || indexedId || indexedId.Error() == ErrorCode::AlreadyExists)) {
         return fail(AssetDiagnosticCode::DuplicateAssetId, ErrorCode::AlreadyExists, newId);
     }
 
@@ -1988,7 +2000,9 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
     SavePlan plan(allocator);
     AssetDiagnostic diagnostic;
     plan.startGeneration = info.generation;
-    if (auto planned = PlanNewTarget(target, source, plan, diagnostic); !planned) {
+    auto placed = options.overwrites ? PlanOverwrite(info, target, newId, plan, diagnostic)
+                                     : PlanNewTarget(target, source, plan, diagnostic);
+    if (!placed) {
         return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
 
@@ -1997,7 +2011,7 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
     // A2e3b 리뷰 필수), 참조 기록은 버린다(그대로 두면 소유자의 outputs에 없어 곧바로 고아다).
     Array<uint8> record(allocator);
     AssetId droppedOwner{};
-    if (!info.importRecord.IsEmpty()) {
+    if (!info.importRecord.IsEmpty() && !options.dropsImportRecord) {
         auto read = ReadImportRecord(allocator, source, info.importRecord.View());
         if (!read) {
             return fail(AssetDiagnosticCode::None, read.Error());
@@ -2566,6 +2580,59 @@ Result<void> EditorPackageSet::PlanNewTarget(const LogicalPath& path, AssetId id
     }
 
     return Result<void>::Success();
+}
+
+Result<void> EditorPackageSet::PlanOverwrite(const EditorPackageInfo& source,
+                                             const LogicalPath& path, AssetId id, SavePlan& plan,
+                                             AssetDiagnostic& diagnostic) noexcept {
+    auto fail = [&](AssetDiagnosticCode code, ErrorCode error) noexcept {
+        diagnostic = editor_package_detail::EditorDiagnostic(code, error, source.id);
+        diagnostic.related = id;
+        return Result<void>::Failure(error);
+    };
+    auto found = config_.index->FindById(id);
+    if (!found) {
+        return fail(found.Error() == ErrorCode::AlreadyExists
+                        ? AssetDiagnosticCode::DuplicateAssetId
+                        : AssetDiagnosticCode::None,
+                    found.Error());
+    }
+
+    const AssetIndexEntry& entry = *found.Value();
+    if (entry.key.View() != path.Key() || entry.duplicatePath) {
+        return fail(AssetDiagnosticCode::DuplicatePath, ErrorCode::AlreadyExists);
+    }
+
+    if (entry.readOnly) {
+        return fail(AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported);
+    }
+
+    auto representative = registry_->FindChild(Access(), source.package, "");
+    if (!representative) {
+        return fail(AssetDiagnosticCode::None, representative.Error());
+    }
+
+    auto type = registry_->AcquireType(Access(), representative.Value());
+    if (!type) {
+        return fail(AssetDiagnosticCode::None, type.Error());
+    }
+
+    if (type.Value().Id() != entry.type) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::TypeMismatch);
+    }
+
+    // 디스크의 이름을 그대로 쓴다(논리 경로와 대소문자가 다를 수 있다).
+    plan.mount = entry.mount;
+    auto named = plan.fileName.TryAssign(entry.fileName.View());
+    const StringView parts[] = {config_.layout->ContentDirectory(entry.mount), "/",
+                                entry.fileName.View()};
+    for (const StringView part : parts) {
+        if (named) {
+            named = plan.target.TryAppend(part);
+        }
+    }
+
+    return named ? Move(named) : fail(AssetDiagnosticCode::None, named.Error());
 }
 
 Result<AssetId> EditorPackageSet::FindPathOwner(const LogicalPath& path, AssetId self,

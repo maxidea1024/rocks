@@ -1,0 +1,2315 @@
+{
+  "objectPath": "/Game/RxGoldenRetarget/RTG_Golden.RTG_Golden",
+  "class": "IKRetargeter",
+  "ueClass": "/Script/IKRig.IKRetargeter",
+  "dependencies": [
+    {
+      "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort",
+      "class": "IKRigDefinition",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/RxGoldenRetarget/IK_GoldenTall.IK_GoldenTall",
+      "class": "IKRigDefinition",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/RxGoldenRetarget/SK_GoldenShort/SkeletalMeshes/SK_GoldenShort.SK_GoldenShort",
+      "class": "SkeletalMesh",
+      "kind": "soft"
+    },
+    {
+      "objectPath": "/Game/RxGoldenRetarget/SK_GoldenTall/SkeletalMeshes/SK_GoldenTall.SK_GoldenTall",
+      "class": "SkeletalMesh",
+      "kind": "soft"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "SourceIKRigAsset": {
+      "objectPath": "/Game/RxGoldenRetarget/IK_GoldenTall.IK_GoldenTall"
+    },
+    "SourcePreviewMesh": {
+      "objectPath": "/Game/RxGoldenRetarget/SK_GoldenTall/SkeletalMeshes/SK_GoldenTall.SK_GoldenTall"
+    },
+    "TargetIKRigAsset": {
+      "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort"
+    },
+    "TargetPreviewMesh": {
+      "objectPath": "/Game/RxGoldenRetarget/SK_GoldenShort/SkeletalMeshes/SK_GoldenShort.SK_GoldenShort"
+    },
+    "TargetMeshOffset": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "TargetMeshScale": 1,
+    "SourceMeshOffset": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "bShowSourceMesh": true,
+    "bShowTargetMesh": true,
+    "bShowSourceSkeleton": true,
+    "bShowTargetSkeleton": true,
+    "bOverrideSourceSkeletonColor": false,
+    "SourceOverideColor": {
+      "R": 0,
+      "G": 0,
+      "B": 1,
+      "A": 1
+    },
+    "bOverrideTargetSkeletonColor": false,
+    "TargetOverideColor": {
+      "R": 1,
+      "G": 0,
+      "B": 0,
+      "A": 1
+    },
+    "bIgnoreRootLockInPreview": true,
+    "bDebugDraw": true,
+    "bProfileOps": false,
+    "BoneDrawSize": 1
+  },
+  "data": {
+    "sourcePoses": [
+      {
+        "name": "Default Pose",
+        "RootTranslationOffset": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "bones": []
+      },
+      {
+        "name": "Bent",
+        "RootTranslationOffset": {
+          "X": 0,
+          "Y": 0,
+          "Z": -1
+        },
+        "bones": [
+          {
+            "name": "calf_l",
+            "rotation": {
+              "X": 0,
+              "Y": -0.13052619222005157,
+              "Z": 0,
+              "W": 0.99144486137381016
+            }
+          },
+          {
+            "name": "upperarm_l",
+            "rotation": {
+              "X": -0.25881904510252079,
+              "Y": -0,
+              "Z": 0,
+              "W": 0.96592582628906842
+            }
+          }
+        ]
+      }
+    ],
+    "targetPoses": [
+      {
+        "name": "Default Pose",
+        "RootTranslationOffset": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "bones": []
+      },
+      {
+        "name": "Lean",
+        "RootTranslationOffset": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "bones": [
+          {
+            "name": "spine_01",
+            "rotation": {
+              "X": 0,
+              "Y": -0,
+              "Z": 0.043619387365336,
+              "W": 0.99904822158185791
+            }
+          }
+        ]
+      }
+    ],
+    "sourcePose": "Default Pose",
+    "targetPose": "Default Pose",
+    "ops": [
+      {
+        "type": "/Script/IKRig.IKRetargetScaleSourceOp",
+        "properties": {
+          "Settings": {
+            "SourceScaleFactor": 1.25,
+            "ScalePivot": "Bone",
+            "ScalePivotBone": {
+              "BoneName": "pelvis"
+            },
+            "bProjectScalePivotToFloor": true,
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "Name": "SourceScale",
+          "ParentOpName": "None"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetPoseOp",
+        "properties": {
+          "Settings": {
+            "bOverrideSourcePose": true,
+            "SourcePoseToUse": "Bent",
+            "bOverrideTargetPose": false,
+            "TargetPoseToUse": "None",
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "Name": "Poses",
+          "ParentOpName": "None"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetPelvisMotionOp",
+        "properties": {
+          "Settings": {
+            "SourcePelvisBone": {
+              "BoneName": "pelvis"
+            },
+            "TargetPelvisBone": {
+              "BoneName": "pelvis"
+            },
+            "BlendToAbsoluteOffset": {
+              "X": 0,
+              "Y": 0,
+              "Z": 0
+            },
+            "FloorConstraintWeight": 0,
+            "SourceCrotchOffset": 0,
+            "TargetCrotchOffset": 0,
+            "bUseGroundFalloff": false,
+            "GroundFalloffHeightPercent": 0.89999997615814209,
+            "RotationAlpha": 0.75,
+            "RotationOffsetLocal": {
+              "Pitch": 0,
+              "Yaw": 10,
+              "Roll": 0
+            },
+            "RotationOffsetGlobal": {
+              "Pitch": 0,
+              "Yaw": 0,
+              "Roll": 0
+            },
+            "TranslationAlpha": 1,
+            "TranslationOffsetLocal": {
+              "X": 0,
+              "Y": 0,
+              "Z": 0
+            },
+            "TranslationOffsetGlobal": {
+              "X": 0,
+              "Y": 0,
+              "Z": 1.5
+            },
+            "BlendToSourceTranslation": 0,
+            "BlendToSourceTranslationWeights": {
+              "X": 1,
+              "Y": 1,
+              "Z": 1
+            },
+            "ScaleHorizontal": 1,
+            "ScaleVertical": 1,
+            "AffectIKHorizontal": 1,
+            "AffectIKVertical": 0,
+            "DebugDrawSize": 5,
+            "DebugDrawThickness": 5,
+            "bEnabled": true,
+            "LODThreshold": 2,
+            "bDebugDraw": true
+          },
+          "Name": "Pelvis",
+          "ParentOpName": "None"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetFKChainsOp",
+        "properties": {
+          "Settings": {
+            "IKRigAsset": {
+              "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort"
+            },
+            "ChainsToRetarget": [
+              {
+                "TargetChainName": "Spine",
+                "EnableFK": true,
+                "RotationMode": "Interpolated",
+                "RotationAlpha": 1,
+                "TranslationMode": "None",
+                "TranslationAlpha": 1
+              },
+              {
+                "TargetChainName": "Head",
+                "EnableFK": true,
+                "RotationMode": "Interpolated",
+                "RotationAlpha": 1,
+                "TranslationMode": "None",
+                "TranslationAlpha": 1
+              },
+              {
+                "TargetChainName": "LeftArm",
+                "EnableFK": true,
+                "RotationMode": "OneToOne",
+                "RotationAlpha": 1,
+                "TranslationMode": "StretchBoneLengthUniformly",
+                "TranslationAlpha": 0.5
+              },
+              {
+                "TargetChainName": "RightArm",
+                "EnableFK": true,
+                "RotationMode": "Interpolated",
+                "RotationAlpha": 1,
+                "TranslationMode": "None",
+                "TranslationAlpha": 1
+              },
+              {
+                "TargetChainName": "LeftLeg",
+                "EnableFK": true,
+                "RotationMode": "Interpolated",
+                "RotationAlpha": 1,
+                "TranslationMode": "None",
+                "TranslationAlpha": 1
+              },
+              {
+                "TargetChainName": "RightLeg",
+                "EnableFK": true,
+                "RotationMode": "Interpolated",
+                "RotationAlpha": 1,
+                "TranslationMode": "None",
+                "TranslationAlpha": 1
+              }
+            ],
+            "bDrawChainLines": true,
+            "bDrawSingleBoneChains": true,
+            "ChainDrawThickness": 1,
+            "ChainDrawSize": 1,
+            "ChainMapping": {
+              "ChainMap": [
+                {
+                  "TargetChainName": "Spine",
+                  "SourceChainName": "Spine"
+                },
+                {
+                  "TargetChainName": "Head",
+                  "SourceChainName": "Head"
+                },
+                {
+                  "TargetChainName": "LeftArm",
+                  "SourceChainName": "LeftArm"
+                },
+                {
+                  "TargetChainName": "RightArm",
+                  "SourceChainName": "RightArm"
+                },
+                {
+                  "TargetChainName": "LeftLeg",
+                  "SourceChainName": "LeftLeg"
+                },
+                {
+                  "TargetChainName": "RightLeg",
+                  "SourceChainName": "RightLeg"
+                }
+              ],
+              "SourceIKRig": {
+                "objectPath": "/Game/RxGoldenRetarget/IK_GoldenTall.IK_GoldenTall"
+              },
+              "TargetIKRig": {
+                "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort"
+              }
+            },
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "Name": "FK",
+          "ParentOpName": "None"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetIKChainsOp",
+        "properties": {
+          "Settings": {
+            "ChainsToRetarget": [
+              {
+                "TargetChainName": "LeftArm",
+                "EnableIK": false,
+                "BlendToSource": 0,
+                "BlendToSourceTranslation": 1,
+                "BlendToSourceRotation": 0,
+                "BlendToSourceWeights": {
+                  "X": 1,
+                  "Y": 1,
+                  "Z": 1
+                },
+                "ApplyPelvisOffsetToSourceGoals": false,
+                "StaticOffset": {
+                  "X": 0,
+                  "Y": 0,
+                  "Z": 0
+                },
+                "StaticLocalOffset": {
+                  "X": 0,
+                  "Y": 0,
+                  "Z": 0
+                },
+                "StaticRotationOffset": {
+                  "Pitch": 0,
+                  "Yaw": 0,
+                  "Roll": 0
+                },
+                "ScaleVertical": 1,
+                "Extension": 1
+              },
+              {
+                "TargetChainName": "LeftLeg",
+                "EnableIK": true,
+                "BlendToSource": 0.25,
+                "BlendToSourceTranslation": 1,
+                "BlendToSourceRotation": 0,
+                "BlendToSourceWeights": {
+                  "X": 1,
+                  "Y": 1,
+                  "Z": 1
+                },
+                "ApplyPelvisOffsetToSourceGoals": false,
+                "StaticOffset": {
+                  "X": 0,
+                  "Y": 0,
+                  "Z": 2
+                },
+                "StaticLocalOffset": {
+                  "X": 0,
+                  "Y": 0,
+                  "Z": 0
+                },
+                "StaticRotationOffset": {
+                  "Pitch": 5,
+                  "Yaw": 0,
+                  "Roll": 0
+                },
+                "ScaleVertical": 1,
+                "Extension": 1
+              }
+            ],
+            "bDrawFinalGoals": true,
+            "bDrawSourceLocations": true,
+            "GoalDrawSize": 5,
+            "GoalDrawThickness": 1,
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "Name": "Goals",
+          "ParentOpName": "IK"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetBlendToSourceOp",
+        "properties": {
+          "Settings": {
+            "Chains": [
+              {
+                "TargetChainName": "LeftArm",
+                "BlendToSource": 0,
+                "TranslationAlpha": 1,
+                "RotationAlpha": 0,
+                "TranslationPerAxisAlpha": {
+                  "X": 1,
+                  "Y": 1,
+                  "Z": 1
+                },
+                "ApplyPelvisOffset": 0
+              },
+              {
+                "TargetChainName": "LeftLeg",
+                "BlendToSource": 0.10000000000000001,
+                "TranslationAlpha": 1,
+                "RotationAlpha": 0,
+                "TranslationPerAxisAlpha": {
+                  "X": 1,
+                  "Y": 1,
+                  "Z": 1
+                },
+                "ApplyPelvisOffset": 0
+              }
+            ],
+            "Alpha": 1,
+            "DebugDrawSize": 5,
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "Name": "Blend",
+          "ParentOpName": "IK"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetOffsetGoalsOp",
+        "properties": {
+          "Settings": {
+            "Chains": [
+              {
+                "TargetChainName": "LeftArm",
+                "Alpha": 1,
+                "GlobalTranslationOffset": {
+                  "X": 0,
+                  "Y": 0,
+                  "Z": 0
+                },
+                "LocalTranslationOffset": {
+                  "X": 0,
+                  "Y": 0,
+                  "Z": 0
+                },
+                "GlobalRotationOffset": {
+                  "Pitch": 0,
+                  "Yaw": 0,
+                  "Roll": 0
+                },
+                "LocalRotationOffset": {
+                  "Pitch": 0,
+                  "Yaw": 0,
+                  "Roll": 0
+                }
+              },
+              {
+                "TargetChainName": "LeftLeg",
+                "Alpha": 1,
+                "GlobalTranslationOffset": {
+                  "X": 0,
+                  "Y": 0,
+                  "Z": 0
+                },
+                "LocalTranslationOffset": {
+                  "X": 1,
+                  "Y": 2,
+                  "Z": 3
+                },
+                "GlobalRotationOffset": {
+                  "Pitch": 0,
+                  "Yaw": 0,
+                  "Roll": 0
+                },
+                "LocalRotationOffset": {
+                  "Pitch": 0,
+                  "Yaw": 0,
+                  "Roll": 0
+                }
+              }
+            ],
+            "Alpha": 1,
+            "TranslationAlpha": 1,
+            "RotationAlpha": 1,
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "Name": "Offset",
+          "ParentOpName": "IK"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetScaleGoalsOp",
+        "properties": {
+          "Settings": {
+            "Chains": [
+              {
+                "TargetChainName": "LeftArm",
+                "ScaleVertical": 1,
+                "ScaleHorizontal": 1,
+                "ScaleAlongChain": 1
+              },
+              {
+                "TargetChainName": "LeftLeg",
+                "ScaleVertical": 1,
+                "ScaleHorizontal": 1.1000000000000001,
+                "ScaleAlongChain": 1
+              }
+            ],
+            "Alpha": 1,
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "Name": "Scale",
+          "ParentOpName": "IK"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetStrideWarpingOp",
+        "properties": {
+          "Settings": {
+            "ChainSettings": [
+              {
+                "TargetChainName": "LeftArm",
+                "EnableStrideWarping": true,
+                "Alpha": 1
+              },
+              {
+                "TargetChainName": "LeftLeg",
+                "EnableStrideWarping": true,
+                "Alpha": 1
+              }
+            ],
+            "Alpha": 1,
+            "DirectionSource": "Chain",
+            "ForwardDirection": "X",
+            "DirectionChain": "Spine",
+            "WarpForwards": 1.2,
+            "SidewaysOffset": 0,
+            "WarpSplay": 1,
+            "DebugDrawSize": 5,
+            "DebugDrawThickness": 5,
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "Name": "Stride",
+          "ParentOpName": "IK"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetSpeedPlantingOp",
+        "properties": {
+          "Settings": {
+            "ChainsToSpeedPlant": [
+              {
+                "TargetChainName": "LeftArm",
+                "Alpha": 1,
+                "SpeedCurveName": "None"
+              },
+              {
+                "TargetChainName": "LeftLeg",
+                "Alpha": 1,
+                "SpeedCurveName": "LeftFootSpeed"
+              }
+            ],
+            "Alpha": 1,
+            "SpeedThreshold": 15,
+            "BlendMethod": "MoveTowards",
+            "MaxBlendSpeed": 900,
+            "TimeToMaxSpeed": 0.40000000000000002,
+            "ArrivalSpeedGain": 10,
+            "SpringStrength": 2.5164605351974578,
+            "Stiffness": 250,
+            "DebugDrawSize": 5,
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "Name": "Plant",
+          "ParentOpName": "IK"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetFloorConstraintOp",
+        "properties": {
+          "Settings": {
+            "ChainsToAffect": [
+              {
+                "TargetChainName": "LeftArm",
+                "EnableFloorConstraint": false,
+                "Alpha": 1,
+                "MaintainHeightOffset": 0,
+                "bUseFoot": false,
+                "bUseToes": false,
+                "Foot": {
+                  "MedialOffset": 10,
+                  "LateralOffset": 10,
+                  "HeelOffset": 10,
+                  "ToeOffset": 10,
+                  "VerticalOffset": 0
+                },
+                "Toes": {
+                  "Alpha": 1,
+                  "Responsiveness": 0.0199999996,
+                  "CutoffFrequency": 8,
+                  "VelocityCutoffFrequency": 1,
+                  "AllToes": []
+                }
+              },
+              {
+                "TargetChainName": "LeftLeg",
+                "EnableFloorConstraint": true,
+                "Alpha": 1,
+                "MaintainHeightOffset": 0,
+                "bUseFoot": false,
+                "bUseToes": true,
+                "Foot": {
+                  "MedialOffset": 10,
+                  "LateralOffset": 10,
+                  "HeelOffset": 6,
+                  "ToeOffset": 10,
+                  "VerticalOffset": 0
+                },
+                "Toes": {
+                  "Alpha": 0.5,
+                  "Responsiveness": 0.0199999996,
+                  "CutoffFrequency": 8,
+                  "VelocityCutoffFrequency": 1,
+                  "AllToes": [
+                    {
+                      "ToeBone": {
+                        "BoneName": "ball_l"
+                      },
+                      "Length": 5,
+                      "YawOffset": -10,
+                      "VerticalOffset": 0
+                    }
+                  ]
+                }
+              }
+            ],
+            "Alpha": 1,
+            "HeightFalloffOffset": 8,
+            "HeightFalloffDistance": 20,
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "Name": "Floor",
+          "ParentOpName": "IK"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetWeaponGoalOp",
+        "properties": {
+          "Settings": {
+            "LeftWeaponBone": {
+              "BoneName": "weapon_l"
+            },
+            "RightWeaponBone": {
+              "BoneName": "weapon_r"
+            },
+            "LeftHandAttachBone": {
+              "BoneName": "hand_attach_l"
+            },
+            "RightHandAttachBone": {
+              "BoneName": "hand_attach_r"
+            },
+            "LeftHandBone": {
+              "BoneName": "hand_l"
+            },
+            "RightHandBone": {
+              "BoneName": "hand_r"
+            },
+            "IKHandLeftBone": {
+              "BoneName": "ik_hand_l"
+            },
+            "IKHandRightBone": {
+              "BoneName": "ik_hand_r"
+            },
+            "IKHandGun": {
+              "BoneName": "ik_hand_gun"
+            },
+            "Alpha": 1,
+            "bEnableWeaponScale": true,
+            "WeaponScale": 0.90000000000000002,
+            "bSnapIKHandGun": true,
+            "LeftRightHandIKAlpha": 1,
+            "LeftHandIKAlpha": 1,
+            "RightHandIKAlpha": 1,
+            "bSuppressMissingBoneWarnings": true,
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "Name": "Weapon",
+          "ParentOpName": "IK"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetRunIKRigOp",
+        "properties": {
+          "Settings": {
+            "Chains": [
+              {
+                "TargetChainName": "LeftArm",
+                "bEnableIK": true,
+                "ChainPositionAlpha": 0.5,
+                "ChainRotationAlpha": 1,
+                "bOverrideGoalAlpha": false,
+                "FinalPositionAlpha": 1,
+                "FinalRotationAlpha": 1
+              },
+              {
+                "TargetChainName": "LeftLeg",
+                "bEnableIK": true,
+                "ChainPositionAlpha": 1,
+                "ChainRotationAlpha": 1,
+                "bOverrideGoalAlpha": false,
+                "FinalPositionAlpha": 1,
+                "FinalRotationAlpha": 1
+              }
+            ],
+            "IKRigAsset": {
+              "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort"
+            },
+            "bDrawGoals": true,
+            "bDrawGoalBoneLocations": true,
+            "GoalDrawSize": 5,
+            "GoalDrawThickness": 1,
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "ChainMapping": {
+            "ChainMap": [
+              {
+                "TargetChainName": "Spine",
+                "SourceChainName": "Spine"
+              },
+              {
+                "TargetChainName": "Head",
+                "SourceChainName": "Head"
+              },
+              {
+                "TargetChainName": "LeftArm",
+                "SourceChainName": "LeftArm"
+              },
+              {
+                "TargetChainName": "RightArm",
+                "SourceChainName": "RightArm"
+              },
+              {
+                "TargetChainName": "LeftLeg",
+                "SourceChainName": "LeftLeg"
+              },
+              {
+                "TargetChainName": "RightLeg",
+                "SourceChainName": "RightLeg"
+              }
+            ],
+            "SourceIKRig": {
+              "objectPath": "/Game/RxGoldenRetarget/IK_GoldenTall.IK_GoldenTall"
+            },
+            "TargetIKRig": {
+              "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort"
+            }
+          },
+          "Name": "IK",
+          "ParentOpName": "None"
+        },
+        "goals": [
+          {
+            "chain": "LeftArm",
+            "PositionAlpha": 1,
+            "RotationAlpha": 1
+          },
+          {
+            "chain": "LeftLeg",
+            "PositionAlpha": 0.80000001192092896,
+            "RotationAlpha": 1
+          }
+        ]
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetStretchChainOp",
+        "properties": {
+          "Settings": {
+            "IKRigAsset": {
+              "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort"
+            },
+            "ChainsToStretch": [
+              {
+                "TargetChainName": "Spine",
+                "bEnabled": false,
+                "MatchSourceLength": 0,
+                "ScaleChainLength": 1
+              },
+              {
+                "TargetChainName": "Head",
+                "bEnabled": false,
+                "MatchSourceLength": 0,
+                "ScaleChainLength": 1
+              },
+              {
+                "TargetChainName": "LeftArm",
+                "bEnabled": true,
+                "MatchSourceLength": 0.5,
+                "ScaleChainLength": 1
+              },
+              {
+                "TargetChainName": "RightArm",
+                "bEnabled": false,
+                "MatchSourceLength": 0,
+                "ScaleChainLength": 1
+              },
+              {
+                "TargetChainName": "LeftLeg",
+                "bEnabled": false,
+                "MatchSourceLength": 0,
+                "ScaleChainLength": 1
+              },
+              {
+                "TargetChainName": "RightLeg",
+                "bEnabled": false,
+                "MatchSourceLength": 0,
+                "ScaleChainLength": 1
+              }
+            ],
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "ChainMapping": {
+            "ChainMap": [
+              {
+                "TargetChainName": "Spine",
+                "SourceChainName": "Spine"
+              },
+              {
+                "TargetChainName": "Head",
+                "SourceChainName": "Head"
+              },
+              {
+                "TargetChainName": "LeftArm",
+                "SourceChainName": "LeftArm"
+              },
+              {
+                "TargetChainName": "RightArm",
+                "SourceChainName": "RightArm"
+              },
+              {
+                "TargetChainName": "LeftLeg",
+                "SourceChainName": "LeftLeg"
+              },
+              {
+                "TargetChainName": "RightLeg",
+                "SourceChainName": "RightLeg"
+              }
+            ],
+            "SourceIKRig": {
+              "objectPath": "/Game/RxGoldenRetarget/IK_GoldenTall.IK_GoldenTall"
+            },
+            "TargetIKRig": {
+              "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort"
+            }
+          },
+          "Name": "Stretch",
+          "ParentOpName": "None"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetAlignPoleVectorOp",
+        "properties": {
+          "Settings": {
+            "IKRigAsset": {
+              "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort"
+            },
+            "ChainsToAlign": [
+              {
+                "TargetChainName": "Spine",
+                "bEnabled": false,
+                "AlignAlpha": 1,
+                "StaticAngularOffset": 0,
+                "MaintainOffset": false
+              },
+              {
+                "TargetChainName": "Head",
+                "bEnabled": false,
+                "AlignAlpha": 1,
+                "StaticAngularOffset": 0,
+                "MaintainOffset": false
+              },
+              {
+                "TargetChainName": "LeftArm",
+                "bEnabled": false,
+                "AlignAlpha": 1,
+                "StaticAngularOffset": 0,
+                "MaintainOffset": false
+              },
+              {
+                "TargetChainName": "RightArm",
+                "bEnabled": false,
+                "AlignAlpha": 1,
+                "StaticAngularOffset": 0,
+                "MaintainOffset": false
+              },
+              {
+                "TargetChainName": "LeftLeg",
+                "bEnabled": true,
+                "AlignAlpha": 1,
+                "StaticAngularOffset": 10,
+                "MaintainOffset": false
+              },
+              {
+                "TargetChainName": "RightLeg",
+                "bEnabled": false,
+                "AlignAlpha": 1,
+                "StaticAngularOffset": 0,
+                "MaintainOffset": false
+              }
+            ],
+            "Alpha": 1,
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "ChainMapping": {
+            "ChainMap": [
+              {
+                "TargetChainName": "Spine",
+                "SourceChainName": "Spine"
+              },
+              {
+                "TargetChainName": "Head",
+                "SourceChainName": "Head"
+              },
+              {
+                "TargetChainName": "LeftArm",
+                "SourceChainName": "LeftArm"
+              },
+              {
+                "TargetChainName": "RightArm",
+                "SourceChainName": "RightArm"
+              },
+              {
+                "TargetChainName": "LeftLeg",
+                "SourceChainName": "LeftLeg"
+              },
+              {
+                "TargetChainName": "RightLeg",
+                "SourceChainName": "RightLeg"
+              }
+            ],
+            "SourceIKRig": {
+              "objectPath": "/Game/RxGoldenRetarget/IK_GoldenTall.IK_GoldenTall"
+            },
+            "TargetIKRig": {
+              "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort"
+            }
+          },
+          "Name": "Pole",
+          "ParentOpName": "None"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetPinBoneOp",
+        "properties": {
+          "Settings": {
+            "BonesToPin": [
+              {
+                "BoneToCopyFrom": {
+                  "BoneName": "lowerarm_l"
+                },
+                "BoneToCopyTo": {
+                  "BoneName": "upperarm_twist_01_l"
+                }
+              }
+            ],
+            "SkeletonToCopyFrom": "Target",
+            "bCopyTranslation": true,
+            "TranslationMode": "CopyLocalPositionRelativeScaled",
+            "bCopyRotation": true,
+            "RotationMode": "MaintainOffsetFromBoneToCopyFrom",
+            "bCopyScale": true,
+            "bPropagateToChildren": false,
+            "GlobalOffset": {
+              "Rotation": {
+                "X": 0,
+                "Y": 0,
+                "Z": 0,
+                "W": 1
+              },
+              "Translation": {
+                "X": 0,
+                "Y": 0,
+                "Z": 0
+              },
+              "Scale3D": {
+                "X": 1,
+                "Y": 1,
+                "Z": 1
+              }
+            },
+            "LocalOffset": {
+              "Rotation": {
+                "X": -0.17364817766693036,
+                "Y": -0,
+                "Z": 0,
+                "W": 0.98480775301220802
+              },
+              "Translation": {
+                "X": 1,
+                "Y": 0,
+                "Z": 0
+              },
+              "Scale3D": {
+                "X": 1,
+                "Y": 1.5,
+                "Z": 1
+              }
+            },
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "Name": "Pin",
+          "ParentOpName": "None"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetCopyBasePoseOp",
+        "properties": {
+          "Settings": {
+            "bCopyBasePose": true,
+            "CopyFromStart": {
+              "BoneName": "neck_01"
+            },
+            "BonesToExclude": [
+              {
+                "BoneName": "head"
+              }
+            ],
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "Name": "Copy",
+          "ParentOpName": "None"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetFilterBoneOp",
+        "properties": {
+          "Settings": {
+            "BonesToFilter": [
+              {
+                "TargetBone": {
+                  "BoneName": "head"
+                }
+              }
+            ],
+            "Alpha": 1,
+            "FilterSettings": {
+              "Responsiveness": 0.5,
+              "CutoffFrequency": 2.5,
+              "VelocityCutoffFrequency": 20
+            },
+            "bResetPlayback": true,
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "Name": "Filter",
+          "ParentOpName": "None"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetAdditivePoseOp",
+        "properties": {
+          "Settings": {
+            "PoseToApply": "Lean",
+            "Alpha": 0.25,
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "Name": "Additive",
+          "ParentOpName": "None"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetRootMotionOp",
+        "properties": {
+          "Settings": {
+            "SourceRoot": {
+              "BoneName": "root"
+            },
+            "TargetRoot": {
+              "BoneName": "root"
+            },
+            "RootMotionSource": "GenerateFromTargetPelvis",
+            "TargetPelvis": {
+              "BoneName": "pelvis"
+            },
+            "bRotateWithPelvis": false,
+            "RootHeightSource": "SnapToGround",
+            "GlobalOffset": {
+              "Rotation": {
+                "X": 0,
+                "Y": 0,
+                "Z": 0,
+                "W": 1
+              },
+              "Translation": {
+                "X": 0,
+                "Y": 0,
+                "Z": 0.5
+              },
+              "Scale3D": {
+                "X": 1,
+                "Y": 1,
+                "Z": 1
+              }
+            },
+            "bMaintainOffsetFromPelvis": true,
+            "bPropagateToNonRetargetedChildren": true,
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "Name": "Root",
+          "ParentOpName": "None"
+        }
+      },
+      {
+        "type": "/Script/IKRig.IKRetargetCurveRemapOp",
+        "properties": {
+          "Settings": {
+            "bCopyAllSourceCurves": false,
+            "bRemapCurves": true,
+            "CurvesToRemap": [
+              {
+                "SourceCurve": "Smile",
+                "TargetCurve": "Grin"
+              }
+            ],
+            "bEnabled": true,
+            "LODThreshold": -1,
+            "bDebugDraw": true
+          },
+          "Name": "Curves",
+          "ParentOpName": "None"
+        }
+      }
+    ],
+    "profiles": [
+      {
+        "name": "Crouch",
+        "bApplyTargetRetargetPose": true,
+        "TargetRetargetPoseName": "Default Pose",
+        "bApplySourceRetargetPose": true,
+        "SourceRetargetPoseName": "Default Pose",
+        "bForceAllIKOff": false,
+        "ops": [
+          {
+            "op": "SourceScale",
+            "type": "/Script/IKRig.IKRetargetScaleSourceOpSettings",
+            "settings": {
+              "SourceScaleFactor": 1.25,
+              "ScalePivot": "Bone",
+              "ScalePivotBone": {
+                "BoneName": "pelvis"
+              },
+              "bProjectScalePivotToFloor": true,
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Poses",
+            "type": "/Script/IKRig.IKRetargetPoseOpSettings",
+            "settings": {
+              "bOverrideSourcePose": true,
+              "SourcePoseToUse": "Bent",
+              "bOverrideTargetPose": false,
+              "TargetPoseToUse": "None",
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Pelvis",
+            "type": "/Script/IKRig.IKRetargetPelvisMotionOpSettings",
+            "settings": {
+              "SourcePelvisBone": {
+                "BoneName": "pelvis"
+              },
+              "TargetPelvisBone": {
+                "BoneName": "pelvis"
+              },
+              "BlendToAbsoluteOffset": {
+                "X": 0,
+                "Y": 0,
+                "Z": 0
+              },
+              "FloorConstraintWeight": 0,
+              "SourceCrotchOffset": 0,
+              "TargetCrotchOffset": 0,
+              "bUseGroundFalloff": false,
+              "GroundFalloffHeightPercent": 0.89999997615814209,
+              "RotationAlpha": 0.75,
+              "RotationOffsetLocal": {
+                "Pitch": 0,
+                "Yaw": 10,
+                "Roll": 0
+              },
+              "RotationOffsetGlobal": {
+                "Pitch": 0,
+                "Yaw": 0,
+                "Roll": 0
+              },
+              "TranslationAlpha": 1,
+              "TranslationOffsetLocal": {
+                "X": 0,
+                "Y": 0,
+                "Z": 0
+              },
+              "TranslationOffsetGlobal": {
+                "X": 0,
+                "Y": 0,
+                "Z": -20
+              },
+              "BlendToSourceTranslation": 0,
+              "BlendToSourceTranslationWeights": {
+                "X": 1,
+                "Y": 1,
+                "Z": 1
+              },
+              "ScaleHorizontal": 1,
+              "ScaleVertical": 1,
+              "AffectIKHorizontal": 1,
+              "AffectIKVertical": 0,
+              "DebugDrawSize": 5,
+              "DebugDrawThickness": 5,
+              "bEnabled": true,
+              "LODThreshold": 2,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "FK",
+            "type": "/Script/IKRig.IKRetargetFKChainsOpSettings",
+            "settings": {
+              "IKRigAsset": {
+                "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort"
+              },
+              "ChainsToRetarget": [
+                {
+                  "TargetChainName": "Spine",
+                  "EnableFK": true,
+                  "RotationMode": "Interpolated",
+                  "RotationAlpha": 1,
+                  "TranslationMode": "None",
+                  "TranslationAlpha": 1
+                },
+                {
+                  "TargetChainName": "Head",
+                  "EnableFK": true,
+                  "RotationMode": "Interpolated",
+                  "RotationAlpha": 1,
+                  "TranslationMode": "None",
+                  "TranslationAlpha": 1
+                },
+                {
+                  "TargetChainName": "LeftArm",
+                  "EnableFK": true,
+                  "RotationMode": "OneToOne",
+                  "RotationAlpha": 0.5,
+                  "TranslationMode": "StretchBoneLengthUniformly",
+                  "TranslationAlpha": 0.5
+                },
+                {
+                  "TargetChainName": "RightArm",
+                  "EnableFK": true,
+                  "RotationMode": "Interpolated",
+                  "RotationAlpha": 1,
+                  "TranslationMode": "None",
+                  "TranslationAlpha": 1
+                },
+                {
+                  "TargetChainName": "LeftLeg",
+                  "EnableFK": true,
+                  "RotationMode": "Interpolated",
+                  "RotationAlpha": 1,
+                  "TranslationMode": "None",
+                  "TranslationAlpha": 1
+                },
+                {
+                  "TargetChainName": "RightLeg",
+                  "EnableFK": true,
+                  "RotationMode": "Interpolated",
+                  "RotationAlpha": 1,
+                  "TranslationMode": "None",
+                  "TranslationAlpha": 1
+                }
+              ],
+              "bDrawChainLines": true,
+              "bDrawSingleBoneChains": true,
+              "ChainDrawThickness": 1,
+              "ChainDrawSize": 1,
+              "ChainMapping": {
+                "ChainMap": [
+                  {
+                    "TargetChainName": "Spine",
+                    "SourceChainName": "Spine"
+                  },
+                  {
+                    "TargetChainName": "Head",
+                    "SourceChainName": "Head"
+                  },
+                  {
+                    "TargetChainName": "LeftArm",
+                    "SourceChainName": "LeftArm"
+                  },
+                  {
+                    "TargetChainName": "RightArm",
+                    "SourceChainName": "RightArm"
+                  },
+                  {
+                    "TargetChainName": "LeftLeg",
+                    "SourceChainName": "LeftLeg"
+                  },
+                  {
+                    "TargetChainName": "RightLeg",
+                    "SourceChainName": "RightLeg"
+                  }
+                ],
+                "SourceIKRig": {
+                  "objectPath": "/Game/RxGoldenRetarget/IK_GoldenTall.IK_GoldenTall"
+                },
+                "TargetIKRig": {
+                  "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort"
+                }
+              },
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Goals",
+            "type": "/Script/IKRig.IKRetargetIKChainsOpSettings",
+            "settings": {
+              "ChainsToRetarget": [
+                {
+                  "TargetChainName": "LeftArm",
+                  "EnableIK": false,
+                  "BlendToSource": 0,
+                  "BlendToSourceTranslation": 1,
+                  "BlendToSourceRotation": 0,
+                  "BlendToSourceWeights": {
+                    "X": 1,
+                    "Y": 1,
+                    "Z": 1
+                  },
+                  "ApplyPelvisOffsetToSourceGoals": false,
+                  "StaticOffset": {
+                    "X": 0,
+                    "Y": 0,
+                    "Z": 0
+                  },
+                  "StaticLocalOffset": {
+                    "X": 0,
+                    "Y": 0,
+                    "Z": 0
+                  },
+                  "StaticRotationOffset": {
+                    "Pitch": 0,
+                    "Yaw": 0,
+                    "Roll": 0
+                  },
+                  "ScaleVertical": 1,
+                  "Extension": 1
+                },
+                {
+                  "TargetChainName": "LeftLeg",
+                  "EnableIK": true,
+                  "BlendToSource": 0.25,
+                  "BlendToSourceTranslation": 1,
+                  "BlendToSourceRotation": 0,
+                  "BlendToSourceWeights": {
+                    "X": 1,
+                    "Y": 1,
+                    "Z": 1
+                  },
+                  "ApplyPelvisOffsetToSourceGoals": false,
+                  "StaticOffset": {
+                    "X": 0,
+                    "Y": 0,
+                    "Z": 2
+                  },
+                  "StaticLocalOffset": {
+                    "X": 0,
+                    "Y": 0,
+                    "Z": 0
+                  },
+                  "StaticRotationOffset": {
+                    "Pitch": 5,
+                    "Yaw": 0,
+                    "Roll": 0
+                  },
+                  "ScaleVertical": 1,
+                  "Extension": 1
+                }
+              ],
+              "bDrawFinalGoals": true,
+              "bDrawSourceLocations": true,
+              "GoalDrawSize": 5,
+              "GoalDrawThickness": 1,
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Blend",
+            "type": "/Script/IKRig.IKRetargetBlendToSourceOpSettings",
+            "settings": {
+              "Chains": [
+                {
+                  "TargetChainName": "LeftArm",
+                  "BlendToSource": 0,
+                  "TranslationAlpha": 1,
+                  "RotationAlpha": 0,
+                  "TranslationPerAxisAlpha": {
+                    "X": 1,
+                    "Y": 1,
+                    "Z": 1
+                  },
+                  "ApplyPelvisOffset": 0
+                },
+                {
+                  "TargetChainName": "LeftLeg",
+                  "BlendToSource": 0.10000000000000001,
+                  "TranslationAlpha": 1,
+                  "RotationAlpha": 0,
+                  "TranslationPerAxisAlpha": {
+                    "X": 1,
+                    "Y": 1,
+                    "Z": 1
+                  },
+                  "ApplyPelvisOffset": 0
+                }
+              ],
+              "Alpha": 1,
+              "DebugDrawSize": 5,
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Offset",
+            "type": "/Script/IKRig.IKRetargetOffsetGoalsOpSettings",
+            "settings": {
+              "Chains": [
+                {
+                  "TargetChainName": "LeftArm",
+                  "Alpha": 1,
+                  "GlobalTranslationOffset": {
+                    "X": 0,
+                    "Y": 0,
+                    "Z": 0
+                  },
+                  "LocalTranslationOffset": {
+                    "X": 0,
+                    "Y": 0,
+                    "Z": 0
+                  },
+                  "GlobalRotationOffset": {
+                    "Pitch": 0,
+                    "Yaw": 0,
+                    "Roll": 0
+                  },
+                  "LocalRotationOffset": {
+                    "Pitch": 0,
+                    "Yaw": 0,
+                    "Roll": 0
+                  }
+                },
+                {
+                  "TargetChainName": "LeftLeg",
+                  "Alpha": 1,
+                  "GlobalTranslationOffset": {
+                    "X": 0,
+                    "Y": 0,
+                    "Z": 0
+                  },
+                  "LocalTranslationOffset": {
+                    "X": 1,
+                    "Y": 2,
+                    "Z": 3
+                  },
+                  "GlobalRotationOffset": {
+                    "Pitch": 0,
+                    "Yaw": 0,
+                    "Roll": 0
+                  },
+                  "LocalRotationOffset": {
+                    "Pitch": 0,
+                    "Yaw": 0,
+                    "Roll": 0
+                  }
+                }
+              ],
+              "Alpha": 1,
+              "TranslationAlpha": 1,
+              "RotationAlpha": 1,
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Scale",
+            "type": "/Script/IKRig.IKRetargetScaleGoalsOpSettings",
+            "settings": {
+              "Chains": [
+                {
+                  "TargetChainName": "LeftArm",
+                  "ScaleVertical": 1,
+                  "ScaleHorizontal": 1,
+                  "ScaleAlongChain": 1
+                },
+                {
+                  "TargetChainName": "LeftLeg",
+                  "ScaleVertical": 1,
+                  "ScaleHorizontal": 1.1000000000000001,
+                  "ScaleAlongChain": 1
+                }
+              ],
+              "Alpha": 1,
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Stride",
+            "type": "/Script/IKRig.IKRetargetStrideWarpingOpSettings",
+            "settings": {
+              "ChainSettings": [
+                {
+                  "TargetChainName": "LeftArm",
+                  "EnableStrideWarping": true,
+                  "Alpha": 1
+                },
+                {
+                  "TargetChainName": "LeftLeg",
+                  "EnableStrideWarping": true,
+                  "Alpha": 1
+                }
+              ],
+              "Alpha": 1,
+              "DirectionSource": "Chain",
+              "ForwardDirection": "X",
+              "DirectionChain": "Spine",
+              "WarpForwards": 1.2,
+              "SidewaysOffset": 0,
+              "WarpSplay": 1,
+              "DebugDrawSize": 5,
+              "DebugDrawThickness": 5,
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Plant",
+            "type": "/Script/IKRig.IKRetargetSpeedPlantingOpSettings",
+            "settings": {
+              "ChainsToSpeedPlant": [
+                {
+                  "TargetChainName": "LeftArm",
+                  "Alpha": 1,
+                  "SpeedCurveName": "None"
+                },
+                {
+                  "TargetChainName": "LeftLeg",
+                  "Alpha": 1,
+                  "SpeedCurveName": "LeftFootSpeed"
+                }
+              ],
+              "Alpha": 1,
+              "SpeedThreshold": 15,
+              "BlendMethod": "MoveTowards",
+              "MaxBlendSpeed": 900,
+              "TimeToMaxSpeed": 0.40000000000000002,
+              "ArrivalSpeedGain": 10,
+              "SpringStrength": 3,
+              "Stiffness": 250,
+              "DebugDrawSize": 5,
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Floor",
+            "type": "/Script/IKRig.IKRetargetFloorConstraintOpSettings",
+            "settings": {
+              "ChainsToAffect": [
+                {
+                  "TargetChainName": "LeftArm",
+                  "EnableFloorConstraint": false,
+                  "Alpha": 1,
+                  "MaintainHeightOffset": 0,
+                  "bUseFoot": false,
+                  "bUseToes": false,
+                  "Foot": {
+                    "MedialOffset": 10,
+                    "LateralOffset": 10,
+                    "HeelOffset": 10,
+                    "ToeOffset": 10,
+                    "VerticalOffset": 0
+                  },
+                  "Toes": {
+                    "Alpha": 1,
+                    "Responsiveness": 0.0199999996,
+                    "CutoffFrequency": 8,
+                    "VelocityCutoffFrequency": 1,
+                    "AllToes": []
+                  }
+                },
+                {
+                  "TargetChainName": "LeftLeg",
+                  "EnableFloorConstraint": true,
+                  "Alpha": 1,
+                  "MaintainHeightOffset": 0,
+                  "bUseFoot": false,
+                  "bUseToes": true,
+                  "Foot": {
+                    "MedialOffset": 10,
+                    "LateralOffset": 10,
+                    "HeelOffset": 6,
+                    "ToeOffset": 10,
+                    "VerticalOffset": 0
+                  },
+                  "Toes": {
+                    "Alpha": 0.5,
+                    "Responsiveness": 0.0199999996,
+                    "CutoffFrequency": 8,
+                    "VelocityCutoffFrequency": 1,
+                    "AllToes": [
+                      {
+                        "ToeBone": {
+                          "BoneName": "ball_l"
+                        },
+                        "Length": 5,
+                        "YawOffset": -10,
+                        "VerticalOffset": 0
+                      }
+                    ]
+                  }
+                }
+              ],
+              "Alpha": 1,
+              "HeightFalloffOffset": 8,
+              "HeightFalloffDistance": 20,
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Weapon",
+            "type": "/Script/IKRig.IKRetargetWeaponGoalsOpSettings",
+            "settings": {
+              "LeftWeaponBone": {
+                "BoneName": "weapon_l"
+              },
+              "RightWeaponBone": {
+                "BoneName": "weapon_r"
+              },
+              "LeftHandAttachBone": {
+                "BoneName": "hand_attach_l"
+              },
+              "RightHandAttachBone": {
+                "BoneName": "hand_attach_r"
+              },
+              "LeftHandBone": {
+                "BoneName": "hand_l"
+              },
+              "RightHandBone": {
+                "BoneName": "hand_r"
+              },
+              "IKHandLeftBone": {
+                "BoneName": "ik_hand_l"
+              },
+              "IKHandRightBone": {
+                "BoneName": "ik_hand_r"
+              },
+              "IKHandGun": {
+                "BoneName": "ik_hand_gun"
+              },
+              "Alpha": 1,
+              "bEnableWeaponScale": true,
+              "WeaponScale": 0.90000000000000002,
+              "bSnapIKHandGun": true,
+              "LeftRightHandIKAlpha": 1,
+              "LeftHandIKAlpha": 1,
+              "RightHandIKAlpha": 1,
+              "bSuppressMissingBoneWarnings": true,
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "IK",
+            "type": "/Script/IKRig.IKRetargetRunIKRigOpSettings",
+            "settings": {
+              "Chains": [
+                {
+                  "TargetChainName": "LeftArm",
+                  "bEnableIK": true,
+                  "ChainPositionAlpha": 0.5,
+                  "ChainRotationAlpha": 1,
+                  "bOverrideGoalAlpha": false,
+                  "FinalPositionAlpha": 1,
+                  "FinalRotationAlpha": 1
+                },
+                {
+                  "TargetChainName": "LeftLeg",
+                  "bEnableIK": true,
+                  "ChainPositionAlpha": 1,
+                  "ChainRotationAlpha": 1,
+                  "bOverrideGoalAlpha": false,
+                  "FinalPositionAlpha": 1,
+                  "FinalRotationAlpha": 1
+                }
+              ],
+              "IKRigAsset": {
+                "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort"
+              },
+              "bDrawGoals": true,
+              "bDrawGoalBoneLocations": true,
+              "GoalDrawSize": 5,
+              "GoalDrawThickness": 1,
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Stretch",
+            "type": "/Script/IKRig.IKRetargetStretchChainOpSettings",
+            "settings": {
+              "IKRigAsset": {
+                "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort"
+              },
+              "ChainsToStretch": [
+                {
+                  "TargetChainName": "Spine",
+                  "bEnabled": false,
+                  "MatchSourceLength": 0,
+                  "ScaleChainLength": 1
+                },
+                {
+                  "TargetChainName": "Head",
+                  "bEnabled": false,
+                  "MatchSourceLength": 0,
+                  "ScaleChainLength": 1
+                },
+                {
+                  "TargetChainName": "LeftArm",
+                  "bEnabled": true,
+                  "MatchSourceLength": 0.5,
+                  "ScaleChainLength": 1
+                },
+                {
+                  "TargetChainName": "RightArm",
+                  "bEnabled": false,
+                  "MatchSourceLength": 0,
+                  "ScaleChainLength": 1
+                },
+                {
+                  "TargetChainName": "LeftLeg",
+                  "bEnabled": false,
+                  "MatchSourceLength": 0,
+                  "ScaleChainLength": 1
+                },
+                {
+                  "TargetChainName": "RightLeg",
+                  "bEnabled": false,
+                  "MatchSourceLength": 0,
+                  "ScaleChainLength": 1
+                }
+              ],
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Pole",
+            "type": "/Script/IKRig.IKRetargetAlignPoleVectorOpSettings",
+            "settings": {
+              "IKRigAsset": {
+                "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort"
+              },
+              "ChainsToAlign": [
+                {
+                  "TargetChainName": "Spine",
+                  "bEnabled": false,
+                  "AlignAlpha": 1,
+                  "StaticAngularOffset": 0,
+                  "MaintainOffset": false
+                },
+                {
+                  "TargetChainName": "Head",
+                  "bEnabled": false,
+                  "AlignAlpha": 1,
+                  "StaticAngularOffset": 0,
+                  "MaintainOffset": false
+                },
+                {
+                  "TargetChainName": "LeftArm",
+                  "bEnabled": false,
+                  "AlignAlpha": 1,
+                  "StaticAngularOffset": 0,
+                  "MaintainOffset": false
+                },
+                {
+                  "TargetChainName": "RightArm",
+                  "bEnabled": false,
+                  "AlignAlpha": 1,
+                  "StaticAngularOffset": 0,
+                  "MaintainOffset": false
+                },
+                {
+                  "TargetChainName": "LeftLeg",
+                  "bEnabled": true,
+                  "AlignAlpha": 1,
+                  "StaticAngularOffset": 10,
+                  "MaintainOffset": false
+                },
+                {
+                  "TargetChainName": "RightLeg",
+                  "bEnabled": false,
+                  "AlignAlpha": 1,
+                  "StaticAngularOffset": 0,
+                  "MaintainOffset": false
+                }
+              ],
+              "Alpha": 1,
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Pin",
+            "type": "/Script/IKRig.IKRetargetPinBoneOpSettings",
+            "settings": {
+              "BonesToPin": [
+                {
+                  "BoneToCopyFrom": {
+                    "BoneName": "lowerarm_l"
+                  },
+                  "BoneToCopyTo": {
+                    "BoneName": "upperarm_twist_01_l"
+                  }
+                }
+              ],
+              "SkeletonToCopyFrom": "Target",
+              "bCopyTranslation": true,
+              "TranslationMode": "CopyLocalPositionRelativeScaled",
+              "bCopyRotation": true,
+              "RotationMode": "MaintainOffsetFromBoneToCopyFrom",
+              "bCopyScale": true,
+              "bPropagateToChildren": false,
+              "GlobalOffset": {
+                "Rotation": {
+                  "X": 0,
+                  "Y": 0,
+                  "Z": 0,
+                  "W": 1
+                },
+                "Translation": {
+                  "X": 0,
+                  "Y": 0,
+                  "Z": 0
+                },
+                "Scale3D": {
+                  "X": 1,
+                  "Y": 1,
+                  "Z": 1
+                }
+              },
+              "LocalOffset": {
+                "Rotation": {
+                  "X": -0.17364817766693036,
+                  "Y": -0,
+                  "Z": 0,
+                  "W": 0.98480775301220802
+                },
+                "Translation": {
+                  "X": 1,
+                  "Y": 0,
+                  "Z": 0
+                },
+                "Scale3D": {
+                  "X": 1,
+                  "Y": 1.5,
+                  "Z": 1
+                }
+              },
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Copy",
+            "type": "/Script/IKRig.IKRetargetCopyBasePoseOpSettings",
+            "settings": {
+              "bCopyBasePose": true,
+              "CopyFromStart": {
+                "BoneName": "neck_01"
+              },
+              "BonesToExclude": [
+                {
+                  "BoneName": "head"
+                }
+              ],
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Filter",
+            "type": "/Script/IKRig.IKRetargetFilterBoneOpSettings",
+            "settings": {
+              "BonesToFilter": [
+                {
+                  "TargetBone": {
+                    "BoneName": "head"
+                  }
+                }
+              ],
+              "Alpha": 1,
+              "FilterSettings": {
+                "Responsiveness": 0.5,
+                "CutoffFrequency": 2.5,
+                "VelocityCutoffFrequency": 20
+              },
+              "bResetPlayback": true,
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Additive",
+            "type": "/Script/IKRig.IKRetargetAdditivePoseOpSettings",
+            "settings": {
+              "PoseToApply": "Lean",
+              "Alpha": 0.25,
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Root",
+            "type": "/Script/IKRig.IKRetargetRootMotionOpSettings",
+            "settings": {
+              "SourceRoot": {
+                "BoneName": "root"
+              },
+              "TargetRoot": {
+                "BoneName": "root"
+              },
+              "RootMotionSource": "GenerateFromTargetPelvis",
+              "TargetPelvis": {
+                "BoneName": "pelvis"
+              },
+              "bRotateWithPelvis": false,
+              "RootHeightSource": "SnapToGround",
+              "GlobalOffset": {
+                "Rotation": {
+                  "X": 0,
+                  "Y": 0,
+                  "Z": 0,
+                  "W": 1
+                },
+                "Translation": {
+                  "X": 0,
+                  "Y": 0,
+                  "Z": 0.5
+                },
+                "Scale3D": {
+                  "X": 1,
+                  "Y": 1,
+                  "Z": 1
+                }
+              },
+              "bMaintainOffsetFromPelvis": true,
+              "bPropagateToNonRetargetedChildren": true,
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          },
+          {
+            "op": "Curves",
+            "type": "/Script/IKRig.IKRetargetCurveRemapOpSettings",
+            "settings": {
+              "bCopyAllSourceCurves": false,
+              "bRemapCurves": true,
+              "CurvesToRemap": [
+                {
+                  "SourceCurve": "Smile",
+                  "TargetCurve": "Grin"
+                }
+              ],
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          }
+        ]
+      },
+      {
+        "name": "Stiff",
+        "bApplyTargetRetargetPose": true,
+        "TargetRetargetPoseName": "Lean",
+        "bApplySourceRetargetPose": false,
+        "SourceRetargetPoseName": "None",
+        "bForceAllIKOff": false,
+        "ops": [
+          {
+            "op": "None",
+            "type": "/Script/IKRig.IKRetargetFKChainsOpSettings",
+            "settings": {
+              "IKRigAsset": null,
+              "ChainsToRetarget": [
+                {
+                  "TargetChainName": "Spine",
+                  "EnableFK": true,
+                  "RotationMode": "MatchChain",
+                  "RotationAlpha": 1,
+                  "TranslationMode": "None",
+                  "TranslationAlpha": 1
+                }
+              ],
+              "bDrawChainLines": true,
+              "bDrawSingleBoneChains": true,
+              "ChainDrawThickness": 1,
+              "ChainDrawSize": 1,
+              "ChainMapping": {
+                "ChainMap": [
+                  {
+                    "TargetChainName": "Spine",
+                    "SourceChainName": "Spine"
+                  },
+                  {
+                    "TargetChainName": "Head",
+                    "SourceChainName": "Head"
+                  },
+                  {
+                    "TargetChainName": "LeftArm",
+                    "SourceChainName": "LeftArm"
+                  },
+                  {
+                    "TargetChainName": "RightArm",
+                    "SourceChainName": "RightArm"
+                  },
+                  {
+                    "TargetChainName": "LeftLeg",
+                    "SourceChainName": "LeftLeg"
+                  },
+                  {
+                    "TargetChainName": "RightLeg",
+                    "SourceChainName": "RightLeg"
+                  }
+                ],
+                "SourceIKRig": {
+                  "objectPath": "/Game/RxGoldenRetarget/IK_GoldenTall.IK_GoldenTall"
+                },
+                "TargetIKRig": {
+                  "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort"
+                }
+              },
+              "bEnabled": true,
+              "LODThreshold": -1,
+              "bDebugDraw": true
+            }
+          }
+        ]
+      }
+    ],
+    "currentProfile": "Stiff",
+    "overrideSets": [
+      {
+        "Name": "Armed",
+        "ParentName": "None",
+        "bActiveByDefault": true,
+        "ops": [
+          {
+            "op": "Pelvis",
+            "changes": [
+              {
+                "path": [
+                  {
+                    "name": "RotationAlpha"
+                  }
+                ],
+                "value": 1,
+                "curve": "None",
+                "variable": "Armor"
+              },
+              {
+                "path": [
+                  {
+                    "name": "TranslationOffsetGlobal"
+                  }
+                ],
+                "value": {
+                  "X": 0,
+                  "Y": 0,
+                  "Z": 0
+                },
+                "curve": "None",
+                "variable": "Lift"
+              },
+              {
+                "path": [
+                  {
+                    "name": "RotationOffsetLocal"
+                  }
+                ],
+                "value": {
+                  "Pitch": 0,
+                  "Yaw": 0,
+                  "Roll": 0
+                },
+                "curve": "None",
+                "variable": "Twist"
+              }
+            ]
+          },
+          {
+            "op": "FK",
+            "changes": [
+              {
+                "path": [
+                  {
+                    "name": "ChainsToRetarget",
+                    "index": 2
+                  },
+                  {
+                    "name": "RotationAlpha"
+                  }
+                ],
+                "value": 0.5,
+                "curve": "ArmCurve",
+                "variable": "None"
+              }
+            ]
+          },
+          {
+            "op": "Root",
+            "changes": [
+              {
+                "path": [
+                  {
+                    "name": "bEnabled"
+                  }
+                ],
+                "value": false,
+                "curve": "None",
+                "variable": "None"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "Name": "Aim",
+        "ParentName": "Armed",
+        "bActiveByDefault": false,
+        "ops": [
+          {
+            "op": "Poses",
+            "changes": [
+              {
+                "path": [
+                  {
+                    "name": "bOverrideTargetPose"
+                  }
+                ],
+                "value": true,
+                "curve": "None",
+                "variable": "None"
+              },
+              {
+                "path": [
+                  {
+                    "name": "TargetPoseToUse"
+                  }
+                ],
+                "value": "Lean",
+                "curve": "None",
+                "variable": "None"
+              }
+            ]
+          },
+          {
+            "op": "FK",
+            "changes": [
+              {
+                "path": [
+                  {
+                    "name": "ChainsToRetarget",
+                    "index": 2
+                  },
+                  {
+                    "name": "RotationMode"
+                  }
+                ],
+                "value": "CopyLocal",
+                "curve": "None",
+                "variable": "None"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "variables": [
+      {
+        "name": "Armor",
+        "type": "Float",
+        "struct": "",
+        "value": 0.25
+      },
+      {
+        "name": "Lift",
+        "type": "Struct",
+        "struct": "/Script/CoreUObject.Vector",
+        "value": {
+          "X": 1,
+          "Y": 2,
+          "Z": 3
+        }
+      },
+      {
+        "name": "Twist",
+        "type": "Struct",
+        "struct": "/Script/CoreUObject.Rotator",
+        "value": {
+          "Pitch": 0,
+          "Yaw": 90,
+          "Roll": 0
+        }
+      }
+    ]
+  }
+}

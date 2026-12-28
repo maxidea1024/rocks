@@ -27,7 +27,8 @@ namespace rocks::graphics {
 // 기다린다.
 // - 셰이더는 쿠킹된 DXIL(D3D12_SM6, CreateShader)이다. 정점 입력 시맨틱은 ATTRIBUTE{location},
 //   그리기 상수는 root 32-bit 상수(b0 space3)이고 root signature는 셰이더 layout으로 만든다.
-Result<UniquePtr<Device>> CreateD3D12Device(Allocator& allocator, const DeviceDesc& desc,
-                                            DeviceCreateReport* report = nullptr) noexcept;
+ROCKS_D3D12GRAPHICS_API Result<UniquePtr<Device>>
+CreateD3D12Device(Allocator& allocator, const DeviceDesc& desc,
+                  DeviceCreateReport* report = nullptr) noexcept;
 
 } // namespace rocks::graphics

@@ -6,6 +6,7 @@
 #include <Crypto/Channel.h>
 #include <NetBase/NetMemory.h>
 #include <NetSession/NetAuthProvider.h>
+#include <NetSession/NetSchemaExchange.h>
 #include <NetSession/NetSessionMessages.h>
 #include <NetTransport/NetEndpoint.h>
 
@@ -29,6 +30,8 @@ enum class NetSessionClientState : uint8 {
     Loading,    // 받아들여졌다. 월드를 로드하고 TryReportWorldReady를 부른다
     Syncing,    // 처음 상태를 받는다
     Playing,
+    // 타입이 달라 거절됐고, 어느 것이 다른지 서버의 답을 기다린다. 서버가 곧 닫는다.
+    Rejected,
     Closed,
 };
 
@@ -56,11 +59,22 @@ public:
     virtual void OnJoinAccepted(const NetJoinAccepted&) noexcept {
     }
 
-    // 처음 상태를 다 받았다.
-    virtual void OnPlayerStart() noexcept {
+    // 서버가 처음 상태를 다 보냈다. 플레이어를 시작해도 된다. 그 상태 가운데 에셋을 읽느라 아직
+    // 만들지 못한 것이 있을 수 있다.
+    virtual void OnPlayerStart(const NetPlayerStart&) noexcept {
     }
 
     virtual void OnSessionClosed(const NetSessionEnd&) noexcept {
+    }
+
+    // 타입이 달라 거절한 서버가 목록을 보내면 어느 것이 다른지 답하겠다고 한다. 이쪽이 복제하는
+    // 타입을 ID 순으로 채우고 참이면 보낸다. 거짓이면 바로 닫는다. 개발 빌드의 진단이다.
+    virtual bool ListSchemaTypes(Array<NetSchemaListType>&) noexcept {
+        return false;
+    }
+
+    // 위의 답이다. 이 함수가 끝나면 닫히고 OnSessionClosed가 온다. diff는 이 함수 동안만 유효하다.
+    virtual void OnSchemaDiff(const NetSchemaDiff&) noexcept {
     }
 
     // 아래는 Syncing과 Playing에서만 온다. WriteFrames는 서버가 WorldReady를 받은 것을 안 뒤부터다.
@@ -170,6 +184,9 @@ private:
     void SendJoinRequest(NetConnection& connection) noexcept;
     bool HandleSessionMessage(NetConnection& connection, Span<const uint8> message) noexcept;
     bool HandleRejected(NetConnection& connection, Span<const uint8> message) noexcept;
+    // 보내지 못했으면 거짓이다.
+    bool SendSchemaList(NetConnection& connection) noexcept;
+    bool HandleSchemaDiff(NetConnection& connection, Span<const uint8> message) noexcept;
     bool HandleAccepted(NetConnection& connection, Span<const uint8> message) noexcept;
     bool HandlePlayerStart(Span<const uint8> message) noexcept;
     void HandleClosed(NetConnection& connection) noexcept;

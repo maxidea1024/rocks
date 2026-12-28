@@ -333,10 +333,13 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
     // 마스크와 구획 기록을 정하는 flag다.
     constexpr uint32 RecordFlags = RenderInstanceVisible | RenderInstanceCastShadow |
                                    RenderInstanceIndirectWhileHidden | RenderInstanceNoMainPass |
-                                   RenderInstanceNoDynamicIndirect | RenderInstanceNoDecals;
+                                   RenderInstanceNoDynamicIndirect | RenderInstanceNoDecals |
+                                   RenderInstanceAlphaHoldout;
     Row& entry = rows_[row];
     const uint32 flags = scene.Flags(row) & RecordFlags;
-    const uint32 decalFlag = (flags & RenderInstanceNoDecals) != 0 ? RayGeometryNoDecals : 0u;
+    const uint32 instanceFlags =
+        ((flags & RenderInstanceNoDecals) != 0 ? RayGeometryNoDecals : 0u) |
+        ((flags & RenderInstanceAlphaHoldout) != 0 ? RayGeometryHoldout : 0u);
     const uint32 generation = scene.Generation(row);
     const uint64 stamp = scene.MaterialStamp(row);
     if (entry.records.count == geometry.sectionCount && entry.generation == generation &&
@@ -372,7 +375,7 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
         }
 
         const uint32 sectionFlags =
-            SectionFlagsOf(scene, materials, row, section, pathTraced_) | decalFlag;
+            SectionFlagsOf(scene, materials, row, section, pathTraced_) | instanceFlags;
         AddRaySection(sectionFlags, flags, record == entry.records.first, firstFlags, traits);
         records_.Set(record, shader::ShaderUint4{triangle, sectionFlags, section, 0});
         opacityRefs_[record] = RayOpacityRef{};
@@ -407,7 +410,9 @@ Result<void> RaySceneInstances::RequestOpacity(const RenderScene& scene,
     for (uint32 index = 0; index < entry.records.count; ++index) {
         const uint32 record = entry.records.first + index;
         const shader::ShaderUint4 value = records_.Values()[record];
-        const bool transmission = pathTraced_ && (value.y & RayGeometryTranslucent) != 0;
+        // 투과 테이블은 그림자 광선만 읽는다.
+        constexpr uint32 Shading = RayGeometryTranslucent | RayGeometryCastShadow;
+        const bool transmission = pathTraced_ && (value.y & Shading) == Shading;
         if ((value.y & RayGeometryMasked) == 0 && !transmission) {
             continue;
         }

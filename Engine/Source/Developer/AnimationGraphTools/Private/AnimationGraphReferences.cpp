@@ -15,6 +15,7 @@
 #include <CurveAssets/FloatCurveAsset.generated.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/TypeRegistry.h>
 
 namespace rocks {
 namespace animation_graph_references {
@@ -44,13 +45,14 @@ Result<bool> CollectNode(const nodegraph::GraphNode& node, const AnimationNodeTy
         return Result<bool>::Success(false);
     }
 
-    if (type.collectReferences == nullptr) {
+    if (!HasAnimationReferences(type)) {
         return Result<bool>::Success(true);
     }
 
     auto properties = OpenAnimationNodeProperties(type, node.properties.bytes.View(), allocator);
-    const Result<void> collected = properties ? type.collectReferences(properties.Value(), sink)
-                                              : Result<void>::Failure(properties.Error());
+    const Result<void> collected =
+        properties ? CollectAnimationNodeReferences(type, properties.Value(), sink)
+                   : Result<void>::Failure(properties.Error());
     return collected || collected.Error() != ErrorCode::OutOfMemory
                ? Result<bool>::Success(static_cast<bool>(collected))
                : Result<bool>::Failure(collected.Error());
@@ -58,7 +60,9 @@ Result<bool> CollectNode(const nodegraph::GraphNode& node, const AnimationNodeTy
 
 #if ROCKS_WITH_EDITOR_DATA
 
+// NodeAsset에는 정해진 타입이 없다.
 TypeId ReferenceType(AnimationReferenceKind kind) noexcept {
+    ROCKS_ASSERT(kind != AnimationReferenceKind::NodeAsset);
     switch (kind) {
     case AnimationReferenceKind::Clip:
         return TypeIdOf<AnimationClip>();
@@ -67,10 +71,24 @@ TypeId ReferenceType(AnimationReferenceKind kind) noexcept {
     case AnimationReferenceKind::Graph:
         return TypeIdOf<AnimationGraph>();
     case AnimationReferenceKind::Curve:
+    case AnimationReferenceKind::NodeAsset:
         break;
     }
 
     return TypeIdOf<FloatCurveAsset>();
+}
+
+// type인 에셋을 kind의 배열에 넣을 수 있는지다. 다른 모듈의 에셋은 어느 노드의 칸에도 맞지 않을
+// 때만 뺀다. 그 노드의 칸에 맞는지는 컴파일이 본다. 오류: 할당 실패.
+Result<bool> IsReferenceType(TypeRegistry& types, const AnimationNodeRegistry& nodes,
+                             AnimationReferenceKind kind, TypeId type) noexcept {
+    if (kind == AnimationReferenceKind::NodeAsset) {
+        return Result<bool>::Success(nodes.FindAssetField(type) != nullptr);
+    }
+
+    auto derived = types.IsA(type, ReferenceType(kind));
+    return derived || derived.Error() == ErrorCode::OutOfMemory ? Move(derived)
+                                                                : Result<bool>::Success(false);
 }
 
 struct HeldAsset {
@@ -91,6 +109,7 @@ Result<void> CollectHeld(ObjectRegistry& registry, const ObjectAccessContext& ac
         {AnimationReferenceKind::Blend, graph.blends.View()},
         {AnimationReferenceKind::Curve, graph.curves.View()},
         {AnimationReferenceKind::Graph, graph.graphs.View()},
+        {AnimationReferenceKind::NodeAsset, graph.nodeAssets.View()},
     };
     for (const Entry& entry : entries) {
         for (const ObjectHandle handle : entry.handles) {
@@ -153,8 +172,13 @@ Result<ObjectHandle> OpenAsset(const AnimationGraphReferenceContext& context,
         return Opened::Failure(type.Error());
     }
 
-    return Opened::Success(type.Value().IsA(ReferenceType(reference.kind)) ? asset.Value()
-                                                                           : ObjectHandle());
+    auto accepted = IsReferenceType(context.registry->Types(), context.catalog->Nodes(),
+                                    reference.kind, type.Value().Id());
+    if (!accepted) {
+        return Opened::Failure(accepted.Error());
+    }
+
+    return Opened::Success(accepted.Value() ? asset.Value() : ObjectHandle());
 }
 
 template <typename T>
@@ -317,6 +341,11 @@ Result<void> SyncAnimationGraphReferences(const AnimationGraphReferenceContext& 
                                changed);
     }
 
+    if (assigned) {
+        assigned = AssignArray(context, graph, target.nodeAssets, AnimationReferenceKind::NodeAsset,
+                               wanted, changed);
+    }
+
     if (changed) {
         target.program.Clear();
     }
@@ -352,14 +381,14 @@ Result<bool> AnimationGraphReferencesInSync(ObjectRegistry& registry,
 
         if (index != nullptr) {
             auto entry = index->FindById(AssetId{reference.asset});
-            auto derived =
-                entry ? registry.Types().IsA(entry.Value()->type, ReferenceType(reference.kind))
-                      : Result<bool>::Success(false);
-            if (!derived && derived.Error() == ErrorCode::OutOfMemory) {
-                return derived;
+            auto accepted = entry ? IsReferenceType(registry.Types(), catalog.Nodes(),
+                                                    reference.kind, entry.Value()->type)
+                                  : Result<bool>::Success(false);
+            if (!accepted) {
+                return accepted;
             }
 
-            if (!derived || !derived.Value()) {
+            if (!accepted.Value()) {
                 continue;
             }
         }

@@ -21,18 +21,20 @@ struct BakeGridTriangle {
 
 // geometry의 삼각형 triangle을 한 변 side인 격자에 놓는다. 넓이 0, 유한하지 않은 UV, 절댓값이 2^20
 // texel을 넘는 꼭짓점이면 거짓이다(아무 texel도 덮지 않는다). 꼭짓점 번호는 uvs 안이어야 한다.
-bool MakeBakeGridTriangle(const BakeGridGeometry& geometry, uint32 triangle, uint32 side,
-                          BakeGridTriangle& out) noexcept;
+ROCKS_IGNIS_API bool MakeBakeGridTriangle(const BakeGridGeometry& geometry, uint32 triangle,
+                                          uint32 side, BakeGridTriangle& out) noexcept;
 
 // 점 (px, py)(1/256 texel)의 변 edge 값이다. 넓이와 같은 부호면 변 안쪽이다.
 int64 BakeGridEdge(const BakeGridTriangle& triangle, uint32 edge, int64 px, int64 py) noexcept;
 
 // 점 position(texel)의 무게중심 (b1, b2)다. 삼각형 밖이면 외삽한 값이다. 결정적 부동소수 환경에서
 // 부른다.
-Vec2 BakeGridBarycentrics(const BakeGridTriangle& triangle, const Vec2d& position) noexcept;
+ROCKS_IGNIS_API Vec2 BakeGridBarycentrics(const BakeGridTriangle& triangle,
+                                          const Vec2d& position) noexcept;
 
 // position(texel)에서 가장 가까운 삼각형 위의 점(texel)이다. 안에 있으면 그대로다. 결정적 부동소수
 // 환경에서 부른다.
-Vec2d ClosestBakeGridPoint(const BakeGridTriangle& triangle, const Vec2d& position) noexcept;
+ROCKS_IGNIS_API Vec2d ClosestBakeGridPoint(const BakeGridTriangle& triangle,
+                                           const Vec2d& position) noexcept;
 
 } // namespace rocks::bake_surface

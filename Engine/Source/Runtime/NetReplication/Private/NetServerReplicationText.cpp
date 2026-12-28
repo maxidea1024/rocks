@@ -127,6 +127,7 @@ void NetServerReplication::DescribeConnection(uint32 number, uint32 index,
             notes.Next().Append("sent as ").Append(EndName(record->end));
         }
 
+        notes.AddIf(record->initial, "the player waits for it to start");
         notes.AddIf(record->held, "held until old packets are settled");
         notes.AddIf(record->large, "large");
         notes.AddIf(record->messageInFlight, "message in flight");

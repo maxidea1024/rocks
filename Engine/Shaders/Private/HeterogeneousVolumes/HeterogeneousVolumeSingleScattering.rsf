@@ -1251,10 +1251,11 @@ void HeterogeneousVolumeVoxelGridRasterizeCompute(uint3 groupId : SV_GroupID, ui
     const uint3 voxel = MortonDecode3D(offset) * 4u + groupThread;
     float3 jitter = float3(0.5, 0.5, 0.5);
     if (hvGridControl.z != 0u) {
+        const uint jitterFrame = hvGridControl.z - 1u;
         const uint2 noisePixel = uint2(voxel.y * resolution + voxel.x, voxel.z);
-        jitter.x = BlueNoiseScalar(systemTextures_blueNoise, noisePixel, stateFrameIndex);
-        jitter.y = BlueNoiseScalar(systemTextures_blueNoise, noisePixel + uint2(64u, 64u), stateFrameIndex);
-        jitter.z = BlueNoiseScalar(systemTextures_blueNoise, noisePixel, stateFrameIndex);
+        jitter.x = BlueNoiseScalar(systemTextures_blueNoise, noisePixel, jitterFrame);
+        jitter.y = BlueNoiseScalar(systemTextures_blueNoise, noisePixel + uint2(64u, 64u), jitterFrame);
+        jitter.z = BlueNoiseScalar(systemTextures_blueNoise, noisePixel, jitterFrame);
     }
 
     float3 extinction = float3(0.0, 0.0, 0.0);

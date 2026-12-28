@@ -16,6 +16,16 @@
 
 #define RAY_MATERIAL_TRANSLUCENT (!MATERIAL_BLEND_OPAQUE && !MATERIAL_BLEND_MASKED)
 
+// 볼륨 조명을 받는 반투명이다(13.11절): 불투명한 표면처럼 비추는 방식(SurfacePerPixelLighting)만 빼고 모두다. 모델을 보지 않고
+// 확산만 하며, 유리가 되지 않는다. 번역이 조명을 받는 반투명에만 TRANSLUCENCY_LIGHTING_MODE를 정의한다.
+#define RAY_MATERIAL_VOLUME_LIT 0
+#if RAY_MATERIAL_TRANSLUCENT && defined(TRANSLUCENCY_LIGHTING_MODE)
+#if TRANSLUCENCY_LIGHTING_MODE <= 4
+#undef RAY_MATERIAL_VOLUME_LIT
+#define RAY_MATERIAL_VOLUME_LIT 1
+#endif
+#endif
+
 // 위상 g의 한계다. 1이면 산란한 방향이 하나뿐이다.
 static const float RayWaterPhaseLimit = 0.99;
 // AbsorptionMedium의 투과색을 재는 두께(cm)다.
@@ -67,7 +77,7 @@ RayMaterialTransparency LayeredRayMaterialTransparency(MaterialInputs inputs, La
 #if MATERIAL_BLEND_MODULATE
     result.behind.coverage = 0.0;
     result.emission = 0.0;
-#else
+#elif !RAY_MATERIAL_VOLUME_LIT
     const float ior = LayeredRayMaterialIor(inputs, slab);
     const float longest = max(slab.meanFreePath.x, max(slab.meanFreePath.y, slab.meanFreePath.z));
     if (ior > 0.0 && longest > 0.0) {
@@ -128,7 +138,10 @@ RayMaterialTransparency EvaluateRayMaterialTransparency(MaterialInputs inputs, S
 #endif
     result.behind.coverage = 0.0;
     result.emission = 0.0;
-#else
+#elif MATERIAL_BLEND_ALPHA_HOLDOUT
+    // 가리기만 하고 빛을 내지 않는다(13.12절).
+    result.emission = 0.0;
+#elif !RAY_MATERIAL_VOLUME_LIT
     const float ior = RayMaterialIor(inputs, attributes);
     if (attributes.shadingModel == ShadingModelThinTranslucent) {
         float3 color;

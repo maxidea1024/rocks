@@ -34,8 +34,10 @@
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 #include <WorldIntegration/Rendering/PostProcessAssetCache.h>
 #include <WorldIntegration/Rendering/RenderSceneInstanceLighting.h>
+#include <WorldIntegration/Rendering/RenderSceneLightmapTexels.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
 #include <WorldIntegration/Rendering/RenderSceneStaticLighting.h>
+#include <WorldIntegration/Rendering/RenderUnbuiltLightmapQuery.h>
 #include <WorldIntegration/Rendering/SparseVolumeStreamingMip.h>
 #include <WorldIntegration/Textures/SparseVolumeTextureRenderInfo.h>
 
@@ -375,6 +377,58 @@ public:
         return static_cast<uint32>(terrainTextures_.Count());
     }
 
+    // 라이트맵이 없는 정적 메시가 구우면 받을 라이트맵의 크기를 답하는 함수를
+    // 건다(Docs/Design/Ignis 14.19.3절 — 편집 보기 모드 Lightmap Density가 보인다). 기본값이면 묻지
+    // 않고 모두 0이다(게임). 다음 Prepare가 모든 정적 메시를 다시 묻는다.
+    void SetUnbuiltLightmapQuery(const RenderUnbuiltLightmapQuery& query) noexcept;
+    // 다음 Prepare가 그 크기를 다시 묻게 한다. 답이 달라진 인스턴스만 다시 만든다. 메시 에셋이나
+    // WorldSettings처럼 컴포넌트를 다시 만들지 않고 답이 바뀌는 것이 있으면 부른다.
+    void InvalidateUnbuiltLightmaps() noexcept {
+        unbuiltLightmapsDirty_ = true;
+    }
+
+    // 질의가 걸려 있는지와, 다음 Prepare가 다시 물을지다(시험·진단).
+    bool HasUnbuiltLightmapQuery() const noexcept {
+        return unbuiltLightmapQuery_.find != nullptr;
+    }
+
+    bool WillAskUnbuiltLightmaps() const noexcept {
+        return unbuiltLightmapsDirty_;
+    }
+
+    // 보기 모드 Stationary Light Overlap이 셀 광원 목록을 통째로 바꾼다(Docs/Design/Ignis
+    // 14.19.4절 — 편집기가 굽기와 같은 배정으로 만든다). 같은 목록이면 아무것도 하지 않는다. 빈
+    // 목록은 "광원 0개"이고 "없음"(ClearStationaryLightOverlap, 처음 상태)과 다르다. 다음
+    // packet에 실리며, 연결을 다시 붙이면 다시 보낸다. 오류: 할당 실패(앞 목록이 남는다).
+    Result<void> SetStationaryLightOverlap(Span<const render::RenderOverlapLight> lights) noexcept;
+    void ClearStationaryLightOverlap() noexcept;
+    // 지금 목록이다. 없으면 HasStationaryLightOverlap이 거짓이고 비어 있다.
+    bool HasStationaryLightOverlap() const noexcept {
+        return hasStationaryLightOverlap_;
+    }
+
+    Span<const render::RenderOverlapLight> StationaryLightOverlap() const noexcept {
+        return stationaryLightOverlap_.View();
+    }
+
+    // 보기 모드 LightmapTexels가 보일 texel 상태를 통째로 바꾼다(Docs/Design/Ignis 14.19.6절).
+    // 상태를 복사하므로 sources는 부르는 동안만 살면 된다. 목록에 없는 atlas는 "모름"으로 보인다.
+    // 다음 packet에 실리며, 연결을 다시 붙이면 다시 보낸다. 모드를 끄면 ClearLightmapTexelMarks로
+    // 놓는다. 오류: InvalidArgument(RenderSceneLightmapTexels::Set), 할당 실패. 실패하면 앞 목록이
+    // 남는다.
+    Result<void> SetLightmapTexelMarks(Span<const RenderLightmapTexelSource> sources) noexcept {
+        return lightmapTexels_.Set(sources);
+    }
+
+    void ClearLightmapTexelMarks() noexcept {
+        (void)lightmapTexels_.Set({});
+    }
+
+    // 가진 atlas 수다(시험·진단).
+    usize LightmapTexelAtlasCount() const noexcept {
+        return lightmapTexels_.AtlasCount();
+    }
+
     // AddTexture가 돌려준 handle의 lane 텍스처다(놓았거나 모르는 handle이면 비어 있다).
     Optional<render::RenderHandle> FindTerrainTexture(SlotHandle texture) const noexcept;
     // 같은 텍스처의 크기다(놓았거나 모르는 handle이면 (0, 0, 0)).
@@ -510,6 +564,11 @@ private:
         SharedPtr<SceneMesh> sceneMesh;
         // 실행 중 메시를 올리지 못한 까닭을 알렸다(매 프레임 다시 하므로 한 번만).
         bool sceneMeshFailureReported = false;
+        // 렌더러가 받아들인 sceneMesh의 정점 판 번호와 이번 packet에 실은 것이다(DynamicMesh
+        // 4.4절).
+        uint64 vertexRevisionSent = 0;
+        uint64 vertexRevisionInFlight = 0;
+        bool sceneMeshInFlight = false;
         render::RenderMeshId meshId;
         // section 순 머티리얼과 렌더 id다(정해지면 채운다). 준비에 실패한 머티리얼은 사용자를
         // 쥔 채 id만 null이다(엔진 기본 머티리얼로 그린다) — 고쳐 저장하면 다시 그린다.
@@ -567,6 +626,15 @@ private:
         uint64 sectionRevisionSent = 0;
         uint64 sectionRevisionInFlight = 0;
         bool sectionUpdateInFlight = false;
+        // sceneMesh의 구간 보이기 판 번호다. 섹션 값과 함께 섹션 상태에 싣는다.
+        uint64 visibilityRevisionSent = 0;
+        uint64 visibilityRevisionInFlight = 0;
+
+        uint64 VisibilityRevision() const noexcept;
+        // 렌더러가 모르는 구간 보이기가 있는가다.
+        bool HasNewVisibility() const noexcept {
+            return VisibilityRevision() != visibilityRevisionSent;
+        }
 
         // 화면에 보이고 있는가다. 다시 시작하거나 놓을 때 대신할 것이 준비될 때까지 남겨야 한다.
         bool IsDrawn() const noexcept {
@@ -593,6 +661,10 @@ private:
         bool HasHighlight() const noexcept {
             return selectedSection >= 0 || selectedMaterial >= 0;
         }
+
+        // LOD meshLod를 그리는 메시에서 머티리얼 슬롯이 slot인 섹션 하나의 상태
+        // (RenderSectionStateFlag)다.
+        uint32 StateOf(uint32 meshLod, usize section, usize slot) const noexcept;
 
         int32 lod = -1;
         int32 isolatedSection = -1;
@@ -767,6 +839,30 @@ private:
         Array<SceneMaterialRef> materials;
     };
 
+    // LOD 0의 Polyte를 쓰지 못하게 하는 것이다(Docs/Design/Polyte 8.1.1절). 다른 LOD를 그리는
+    // 동안에도 기억해, LOD 0을 올렸다가 내리기를 되풀이하지 않는다.
+    struct SkinnedPolyteBlocker {
+        // LOD 0의 메시다. 새 판이 오면 다시 본다.
+        RenderMeshKey mesh{};
+        // 막은 머티리얼과 그 슬롯이다. 사용자를 하나 잡는다. null이면 메시를 올리지 못했거나
+        // 메시에 그릴 Polyte가 없다.
+        SceneMaterialRef material;
+        uint32 slot = 0;
+        // 마지막으로 필요했던 PrepareMeshLods다(lodSerial_).
+        uint32 serial = 0;
+    };
+
+    // LOD를 함께 바꾸는 메시 하나다. leader와, 그 LOD를 따르는 follower들이 한 묶음이다.
+    struct SkinnedLodMember {
+        ObjectHandle component;
+        // 그리고 있는 LOD, 앞서 알린 값으로 다음에 그릴 LOD, 이번에 고른 LOD다.
+        int32 current = 0;
+        int32 told = 0;
+        int32 wanted = 0;
+        // 이번에 고른 LOD를 Polyte로 그린다.
+        bool polyte = false;
+    };
+
     // LOD를 고를 view를 KeepLodView로 남긴 것과 views로 바꾼다. 오류: 할당 실패(앞 목록 그대로).
     Result<void> SetLodViews(Span<const render::ViewDesc> views) noexcept;
     void ClearLodViews() noexcept;
@@ -776,11 +872,28 @@ private:
     void RefreshStaticLod(uint32 index) noexcept;
     // 스킨 메시의 원하는 LOD를 고르고, 자기와 follower의 새 LOD가 모두 준비되면 컴포넌트에 알린다.
     void PrepareSkinnedLod(const Primitive& primitive) noexcept;
+    // leader가 앞서 알린 값으로 고를 평가 LOD(told)와 이번에 고른 평가 LOD(wanted)로 묶음의
+    // follower들을 lodMembers_에 더한다. 오류: 할당 실패.
+    Result<void> AppendLodFollowers(Span<const ObjectHandle> followers, int32 told,
+                                    int32 wanted) noexcept;
+    // component를 지금 Polyte로 그릴 수 있는지다. 아직 올라오지 않은 것은 그릴 수 있다고 본다.
+    // 막는 것을 찾으면 polyteBlockers_에 적는다.
+    bool DecideSkinnedPolyte(ObjectHandle component) noexcept;
+    // 적어 둔 것이 아직 막고 있는지다. 막지 않으면 지운다.
+    bool IsPolyteStillBlocked(ObjectHandle component, const RenderMeshKey& mesh,
+                              bool allowsMasked) noexcept;
+    // 막는 것을 적는다. material이 null이면 메시가 막는다. 메모리가 모자라면 알리고, 다음
+    // 프레임에 다시 찾는다.
+    void BlockSkinnedPolyte(ObjectHandle component, const RenderMeshKey& mesh,
+                            const SceneMaterialRef& material, uint32 slot) noexcept;
     RenderMeshKey SkinnedMeshKeyOf(ObjectHandle component, int32 lod) const noexcept;
     // 컴포넌트가 이미 lod로 바뀌었지만 아직 그리지 않으면 올린 자원을 계속 쥔다.
     void KeepPreload(const Primitive& primitive, int32 lod) noexcept;
     // 컴포넌트에 알렸지만 아직 쓰지 않은 lod를 올려 두었으면 계속 쥔다.
     void KeepToldPreload(ObjectHandle component, int32 lod) noexcept;
+    // leader와 follower 모두에 KeepToldPreload를 한다. renderLod는 leader가 그릴 LOD, told는
+    // leader가 평가할 LOD다. 할당하지 않는다.
+    void KeepToldPreloads(ObjectHandle leader, int32 renderLod, int32 told) noexcept;
     // component의 lod를 잡고 메시·머티리얼·셰이더가 모두 준비됐는지 본다.
     bool PreloadSkinnedLod(ObjectHandle component, int32 lod) noexcept;
     // section 머티리얼을 컴포넌트의 지금 값으로 맞춘다. 요청하지 못한 것이 있으면 거짓이다.
@@ -795,7 +908,7 @@ private:
     bool PrepareRuntimeMesh(MeshComponent& component, const SharedPtr<SceneMesh>& mesh,
                             Primitive& primitive) noexcept;
     // component의 section 머티리얼을 잡고 모두 준비됐는지 본다. slots는 section마다의 머티리얼
-    // 슬롯이고 비어 있으면 section 번호가 슬롯이다.
+    // 슬롯이다. 비어 있으면 실행 중 만든 메시이고 MeshComponent::SectionMaterial을 쓴다.
     bool PrepareSectionMaterials(MeshComponent& component, usize sections, Span<const uint32> slots,
                                  Primitive& primitive) noexcept;
     // 대신하려던 옛 인스턴스를 뺀다(그릴 메시가 없다).
@@ -885,6 +998,16 @@ private:
     void FillLightBaked(const Light& light, render::RenderLightDesc& desc) const noexcept;
     // sky light의 확산을 어떻게 더하는가다(30.6.9절).
     render::RenderSkyLightDiffuse FindSkyDiffuse(ObjectHandle component) const noexcept;
+    // 이번 packet에 싣는 실행 중 메시의 bounds다(DynamicMesh 4.4절).
+    struct SceneMeshChanges {
+        Span<render::RenderInstanceBoundsUpdate> bounds;
+        usize boundsCount = 0;
+    };
+
+    // 실을 수 있는 최대 수만큼 자리를 잡는다. 오류: arena 할당 실패.
+    Result<void> AllocateSceneMeshChanges(FrameArena& arena, SceneMeshChanges& out) const noexcept;
+    // 렌더러가 모르는 변경을 싣는다. primitive는 추가가 갔거나 이번에 실린다.
+    void AppendSceneMeshChanges(Primitive& primitive, SceneMeshChanges& out) const noexcept;
     // skinned 프리미티브의 새 skinning frame을 out에 arena 복사로 채운다(실었으면 참 — 같은
     // frame·다른 LOD 배치·본·가중치 수 불일치면 거짓). 오류: arena 할당 실패.
     Result<bool> BuildSkinPose(FrameArena& arena, Primitive& primitive,
@@ -904,8 +1027,9 @@ private:
                                   const EditorSections* sections = nullptr) const noexcept;
     // 렌더러가 받아들인 살아 있는 인스턴스의 프리미티브다(아니면 null).
     const Primitive* FindInstance(render::RenderInstanceId instance) const noexcept;
-    // sections를 프리미티브의 지금 메시 섹션 목록으로 푼 섹션 상태(RenderSectionStateFlag)다. 켜진
-    // bit가 없으면 비어 있다. 오류: arena 할당 실패.
+    // sections를 프리미티브의 지금 메시 섹션 목록으로 푼 섹션 상태(RenderSectionStateFlag)다. 실행
+    // 중 메시가 끈 구간도 숨긴다(DynamicMesh 4.4절). 켜진 bit가 없으면 비어 있다. 오류: arena 할당
+    // 실패.
     Result<Span<const uint8>> BuildSectionStates(FrameArena& arena, const Primitive& primitive,
                                                  const EditorSections* sections) const noexcept;
 
@@ -1017,6 +1141,9 @@ private:
     RuntimeMaterialScene runtimeMaterialScene_{*this};
     PostProcessAssetCache postProcessAssets_;
     RenderSceneStaticLighting staticLighting_;
+    // 굽지 않은 정적 메시의 라이트맵 크기 질의와 다음 Prepare가 다시 물을 것인가다.
+    RenderUnbuiltLightmapQuery unbuiltLightmapQuery_;
+    bool unbuiltLightmapsDirty_ = false;
     Array<Primitive> primitives_;
     // 천 렌더 갱신을 만들 때 컴포넌트 천 값을 받는 자리다(천 14.3절 — 결과 배열 재사용).
     ClothSimulationUpdate clothScratch_;
@@ -1045,8 +1172,13 @@ private:
     Array<MeshLodView> lodViews_;
     Array<render::ViewId> lodViewIds_;
     Array<bool> lodViewsKept_;
+    // lodViews_ 가운데 Polyte를 그리는 것이 있는지다. 아직 view가 없으면 그린다고 본다.
+    bool lodViewsDrawPolyte_ = true;
     MeshLodTable meshLods_;
     HashMap<ObjectHandle, SkinnedLodPreload> lodPreloads_;
+    HashMap<ObjectHandle, SkinnedPolyteBlocker> polyteBlockers_;
+    // PrepareSkinnedLod가 다시 쓰는 목록이다. 첫 칸이 leader다.
+    Array<SkinnedLodMember> lodMembers_;
     uint32 lodSerial_ = 0;
     int32 forcedLod_ = -1;
     // 이번 PrepareMeshLods에 메모리가 모자랐는지와 그것을 이미 알렸는지다.
@@ -1126,6 +1258,9 @@ private:
     uint64 selectionSerial_ = 0;
     uint64 selectionSerialInFlight_ = 0;
     uint64 selectionSerialSent_ = 0;
+    // 보낸 인스턴스 플래그가 따른 CVar render.shadow.force_single_sample_stationary 값이다.
+    bool forcesSingleSampleInFlight_ = false;
+    bool forcesSingleSampleSent_ = false;
     bool selectionAllocationReported_ = false;
     uint64 nextLightOrder_ = 0;
     // 장면 sky light를 다시 보내야 한다(sky 추가·제거·값 바뀜).
@@ -1149,6 +1284,13 @@ private:
     // 장면 볼륨 구름 다시 보내기(Renderer 44.5a절 VC1 — 대기와 같은 규칙)다.
     bool cloudDirty_ = false;
     bool cloudInFlight_ = false;
+    // Stationary Light Overlap 광원 목록(Ignis 14.19.4절 — 다시 보내기는 대기와 같은 규칙)이다.
+    Array<render::RenderOverlapLight> stationaryLightOverlap_;
+    bool hasStationaryLightOverlap_ = false;
+    bool stationaryLightOverlapDirty_ = false;
+    bool stationaryLightOverlapInFlight_ = false;
+    // 보기 모드 LightmapTexels의 texel 상태(Ignis 14.19.6절)다.
+    RenderSceneLightmapTexels lightmapTexels_;
     // 지형(Renderer 45.2.1절 TNR1): 삽입 텍스처(키 = handle slot index << 32 | generation), 회수할
     // 텍스처(다음 받아들여진 packet 뒤 — 앞 inFlight개가 이번 packet 전에 놓인 것), component
     // 항목과 렌더러 제거다.

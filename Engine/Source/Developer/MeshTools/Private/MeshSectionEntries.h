@@ -24,6 +24,11 @@ Result<void> ReplaceLodSections(Array<MeshSectionInfoEntry>& table, uint32 lod,
 // count번 이후 LOD의 항목을 지운다. 지운 것이 있으면 참이다.
 bool DropSectionInfoFrom(Array<MeshSectionInfoEntry>& table, usize count) noexcept;
 
+// 섹션 번호 목록(SkeletalMeshSourceLod::sectionsToPrioritize)을 새 섹션 차례로 고친다. previousOf는
+// 새 섹션마다의 옛 번호(없으면 MeshNoIndex)이고, 옛 번호 하나는 한 번만 나온다. 새 섹션이 없는
+// 번호는 뺀다. 목록의 차례는 그대로다.
+void RenumberSections(Array<int32>& sections, Span<const uint32> previousOf) noexcept;
+
 // LOD lod의 항목을 지우고 뒤 LOD의 번호를 하나 줄인다(LOD를 지운 뒤).
 void RemoveSectionInfoLod(Array<MeshSectionInfoEntry>& table, uint32 lod) noexcept;
 

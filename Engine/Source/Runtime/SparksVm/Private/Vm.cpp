@@ -48,6 +48,8 @@ const char* VmFaultKindName(VmFaultKind kind) noexcept {
         return "StrippedCode";
     case VmFaultKind::ClockStopped:
         return "ClockStopped";
+    case VmFaultKind::EditRefused:
+        return "EditRefused";
     }
 
     return "?";

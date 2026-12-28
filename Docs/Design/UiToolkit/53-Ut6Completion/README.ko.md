@@ -1,6 +1,6 @@
 ## 53. UT6 판정과 완성(UH)
 
-- 상태: 개정 78(2026-12-28) — 판정과 단계 계획, UH1 세부 설계(53.5절), UH1a1·UH1a2·UH1b1·UH1b2·UH1c1·UH1c2 구현, UH1c3 변환 함수 구현(UH1 끝), UH2 세부 설계(53.6절), UH2a 재생 틀·UH2b 트랙·UH2c 이벤트 트랙 구현(UH2 끝), UH3 세부 설계(53.7절), UH3a1 엔트리 계약·엔트리 클래스, UH3a2 트리 자식·펼침 구현(UH3a 끝), UH3b 항목 차이 반영 구현, UH3c 설계 정정과 나눔, UH3c1 엔트리 template 라이브러리 구현, UH3c2 엔트리 ViewModel 구현, UH3c3 도구 소스·validate 엔트리 검사 구현(UH3c 끝), UH3d 세부 설계, UH3d1 객체 배열 결합 구현, UH3d2 원소 타입·트리 childrenField 구현(UH3d 끝), UH3e 세부 설계와 UI 혼합 공간 결정(UHB), UH3e1 패드 경계 규칙·Sparks 엔트리 구현, UH3e2–UH3e4·UHB 구현(UH3·UHB 끝), UH4·UH5 구현, UH6 세부 설계(53.11절)와 UH6a–UH6e 구현(UH6f HDR은 Renderer PP5d3이 구현), UH7(53.12절)·UH8(53.13절)·UH9(53.14절) 설계와 구현, 목록 행 모양과 창 기본 전경색(53.16절) 구현. UH10 판정(53.15절)은 예산 측정과 Vulkan 확인 몇 가지가 남았다. 세부 설계는 단계마다 시작 때 이 장에 절로 더한다.
+- 상태: 개정 80(2026-12-28) — 판정과 단계 계획, UH1 세부 설계(53.5절), UH1a1·UH1a2·UH1b1·UH1b2·UH1c1·UH1c2 구현, UH1c3 변환 함수 구현(UH1 끝), UH2 세부 설계(53.6절), UH2a 재생 틀·UH2b 트랙·UH2c 이벤트 트랙 구현(UH2 끝), UH3 세부 설계(53.7절), UH3a1 엔트리 계약·엔트리 클래스, UH3a2 트리 자식·펼침 구현(UH3a 끝), UH3b 항목 차이 반영 구현, UH3c 설계 정정과 나눔, UH3c1 엔트리 template 라이브러리 구현, UH3c2 엔트리 ViewModel 구현, UH3c3 도구 소스·validate 엔트리 검사 구현(UH3c 끝), UH3d 세부 설계, UH3d1 객체 배열 결합 구현, UH3d2 원소 타입·트리 childrenField 구현(UH3d 끝), UH3e 세부 설계와 UI 혼합 공간 결정(UHB), UH3e1 패드 경계 규칙·Sparks 엔트리 구현, UH3e2–UH3e4·UHB 구현(UH3·UHB 끝), UH4·UH5 구현, UH6 세부 설계(53.11절)와 UH6a–UH6e 구현(UH6f HDR은 Renderer PP5d3이 구현), UH7(53.12절)·UH8(53.13절)·UH9(53.14절) 설계와 구현, 목록 행 모양과 창 기본 전경색(53.16절) 구현. UH10 판정(53.15절)은 예산 측정과 Vulkan 확인 몇 가지가 남았다. 세부 설계는 단계마다 시작 때 이 장에 절로 더한다.
   - 개정 1: UT5 구현(51장 UG1–UG6 — UG6c 측정은 다음 전체 빌드 멈춤 때)이 끝난 뒤 9장 UT6(완성)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. 바인딩·애니메이션·엔트리 목록·월드 Widget·cache는 기반이 있고 넓힐 것이 남았다. 서식 텍스트는 27장으로 대부분 통과다. 곡선·타임라인·코드 편집 Element와 접근성 OS 다리는 없다. 단계 UH1–UH10을 둔다. 전문 Designer는 Strata ST12로 넘긴다(53.3절 결정 1).
   - 개정 2(UH1 세부 설계 — 53.5절): 지금 단일 ViewModel·한 단계 결합을 UE MVVM 구조로 옮긴다 — 에셋 확장 자료 `ViewModelAssetData`와 인스턴스 확장 `WidgetViewModels`(UE `UMVVMViewClass`·`UMVVMView`), 정의 여럿과 생성 방식 6종(수동·인스턴스 생성·전역 모음·속성 경로·해석기·문맥), 방향 넷·실행 시점 넷(지연·매 프레임은 `Application` 배치 전 대기열 — 엔진 tick이 없는 UiWidget의 UE와 다른 점), 변환 함수·긴 경로·진단 코드. 통지 없는 소스는 UE와 달리 오류로 둔다(40.7절 규칙 유지, 5.5절 문장 고침). 컬렉션 → 목록은 UH3.
   - 개정 3(UH1a1 구현 — 53.5.1절 9항): UH1a를 UH1a1(확장 틀·수동·인스턴스 생성·위젯·자기 소스·옛 구조 이전)과 UH1a2(나머지 생성 방식 넷)로 나눈다. 확장 자료는 클래스마다 사슬을 모아 한 번 Compile해 값 자료(템플릿 확장)를 만들고, 수명 hook은 UE 순서(Destruct만 사용자 먼저), 결합은 Construct에서 실행한다(`Instantiate`의 외부 소스 인자를 없앤다). `Manual`만 늘 설정 가능하고 그 밖은 `settable`(UE `bCreateSetterFunction`)을 따른다.
@@ -79,6 +79,8 @@
   - 개정 76(53.12.3절): 편집 화면이 함께 쓰는 입력·그리기·글자 도우미(`ElementInput.h`, `EditPaint.h`, `LabelPool`)를 `ToolElements`의 공개 헤더로 옮긴다. 애니메이션 블렌드의 격자 화면(`EditorAnimation`)이 쓴다.
   - 개정 77(24.5절): `SpinBox::RevertText`를 더한다. `NumericEntryBox::RevertText`가 숨은 글자 칸만 되돌리고 보이는 스핀의 글은 그대로 두어, 초점을 잃을 때 옛 글이 밖에서 바뀐 값을 덮었다. 곡선 키의 칸도 함께 고쳐진다.
   - 개정 78(`CurveView`의 키 시간 한계·값 점선·가리킨 글 — 53.12.4절 규칙 14–20과 단위 없는 가로 눈금): 오디오 Patch 곡선 편집(AudioSystem 3.66절)이 쓴다. 숫자 칸 둘은 긴 쪽에 폭을 맞추고, 구석에서 겹치는 시간 글자는 뺀다.
+  - 개정 79(53.19절 — 화면 초점과 세션): 화면이 초점을 가진 동안만 창과 잇고, 세션이 바쁠 때 끊으면 확정을 다음 게임 프레임으로 미룬다. `Element::OnTextInputRecord`와 `Application::RunHoldingFocus`를 더한다.
+  - 개정 80(Tryout 화면의 IME 구현 — 53.19절): 화면이 초점을 잃으면 게임 편집 칸의 초점도 지워진다는 점과 창을 없앨 때의 확정을 고쳐 적었다. 조합 중에 눌러 확정한 처리기가 편집 칸을 버리면 다시 켜지 않는다. IME를 끄는 도중 켠 문맥을 지킨다(19.2절).
 
 | 절 | 내용 |
 |---|---|

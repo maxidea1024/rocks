@@ -177,6 +177,25 @@ inline bool MakeSlabInfo(Allocator& allocator, bool box, bool triangles,
     return filled;
 }
 
+// 삼각형 count개의 모서리 UV다. 채널 둘이고 모서리마다 값이 다르다. 실패하면 비어 있다.
+inline SharedPtr<const TriangleUvData> MakeCornerUvs(Allocator& allocator, uint32 count) noexcept {
+    constexpr uint32 Channels = 2;
+    auto made = SharedPtr<TriangleUvData>::TryMake(allocator, allocator);
+    if (!made) {
+        return {};
+    }
+
+    made.Value()->triangleCount = count;
+    made.Value()->channelCount = Channels;
+    for (uint32 index = 0; index < Channels * count * 3; ++index) {
+        if (!made.Value()->uvs.TryPushBack(Vec2(static_cast<float>(index), 0.5f))) {
+            return {};
+        }
+    }
+
+    return SharedPtr<const TriangleUvData>(Move(made.Value()));
+}
+
 // 메시를 정하고 사본을 넣는다(로드 통지가 하는 일).
 inline Result<void> ApplySlab(SplineMeshComponent& component, Allocator& allocator, bool box,
                               bool triangles, AssetId asset = SlabAsset) noexcept {

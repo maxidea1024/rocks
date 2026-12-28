@@ -60,6 +60,10 @@ Result<String> BakeAllocationFileName(uint32 allocation, Allocator& allocator) n
     return TryFormat(allocator, "{:08x}{}", allocation, BakeAllocationFileExtension);
 }
 
+Result<String> BakeTexelMarkFileName(uint32 allocation, Allocator& allocator) noexcept {
+    return TryFormat(allocator, "{:08x}{}", allocation, BakeTexelMarkFileExtension);
+}
+
 BakeNumberedFileMatch MatchBakeUnitFileName(StringView name) noexcept {
     return BakeWorkerFiles_cpp::MatchName(name, BakeUnitFileExtension);
 }
@@ -68,8 +72,12 @@ BakeNumberedFileMatch MatchBakeAllocationFileName(StringView name) noexcept {
     return BakeWorkerFiles_cpp::MatchName(name, BakeAllocationFileExtension);
 }
 
+BakeNumberedFileMatch MatchBakeTexelMarkFileName(StringView name) noexcept {
+    return BakeWorkerFiles_cpp::MatchName(name, BakeTexelMarkFileExtension);
+}
+
 bool IsBakeOutputTemporary(StringView name) noexcept {
-    const StringView outputs[] = {BakeResultFileName, BakeDiagnosticFileName};
+    const StringView outputs[] = {BakeVolumeFileName, BakeResultFileName, BakeDiagnosticFileName};
     for (const StringView output : outputs) {
         // 임시 파일은 "<이름>.<Guid>.tmp"다.
         if (name.StartsWith(output) && name.EndsWith(AtomicTempSuffix) &&

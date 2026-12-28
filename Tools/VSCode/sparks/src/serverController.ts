@@ -1,4 +1,4 @@
-// 언어 서버 수명(Docs/Design/SparksTools.ko.md 12.3절·12.3.1절): 원본 찾기 → 칸 복사 → 실행, 원본이 바뀌면 새 칸으로 교체.
+// 언어 서버 수명(Docs/Design/SparksTools/08-VSCodeExtension.ko.md 12.3절·12.3.1절): 원본 찾기 → 칸 복사 → 실행, 원본이 바뀌면 새 칸으로 교체.
 // 시작·교체·다시 시작은 한 줄로 이어 실행한다(동시에 둘이 돌지 않게).
 
 import * as path from "path";
@@ -48,12 +48,22 @@ export class ServerController implements vscode.Disposable {
 
     // 디버그 어댑터로 띄울 실행 파일이다. 없으면 까닭을 던진다.
     async debugAdapter(): Promise<string> {
-        await this.queue;
+        await this.settled();
         if (this.staged === undefined) {
             throw new Error(this.reportedError ?? "The Sparks language server is not ready yet.");
         }
 
         return this.staged.executable;
+    }
+
+    // 언어 서버에 요청을 보낸다. 진행 중인 시작·교체를 기다린다. 서버가 없으면 까닭을 던진다.
+    async request<Result>(method: string, parameters: unknown): Promise<Result> {
+        await this.settled();
+        if (this.client === undefined) {
+            throw new Error(this.reportedError ?? "The Sparks language server is not running.");
+        }
+
+        return this.client.sendRequest<Result>(method, parameters);
     }
 
     async dispose(): Promise<void> {
@@ -63,6 +73,15 @@ export class ServerController implements vscode.Disposable {
         await this.stopClient();
         await cleanSlots(this.storage, []);
         await removeOwnServerDirectory(this.storage);
+    }
+
+    // 작업 줄이 빌 때까지 기다린다(기다리는 동안 이어진 작업도).
+    private async settled(): Promise<void> {
+        let seen: Promise<void>;
+        do {
+            seen = this.queue;
+            await seen;
+        } while (seen !== this.queue);
     }
 
     private enqueue(work: () => Promise<void>): Promise<void> {

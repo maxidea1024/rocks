@@ -83,6 +83,23 @@ Result<void> AnimationGraphInstance::FillTrace(AnimationGraphTrace& out) const n
     return status_ == Status::Ready ? TracePlaybacks(out) : Result<void>::Success();
 }
 
+void AnimationGraphInstance::VisitDebugViews(const AnimationDebugVisitor& visitor) const noexcept {
+    if (status_ != Status::Ready) {
+        return;
+    }
+
+    for (const AnimationGraphUnit* const unit : units_) {
+        const Span<const AnimationPoseNode> poses = unit->Program().Poses();
+        for (uint32 node = 0; node < poses.Size(); ++node) {
+            const AnimationPoseFunctions& functions = unit->Program().PoseFunctions(poses[node]);
+            if (functions.describe != nullptr && functions.debugKey() == visitor.key &&
+                unit->Record(node).updated == succeeded_) {
+                functions.describe(unit->NodeState(node), visitor.user, visitor.receive);
+            }
+        }
+    }
+}
+
 uint32 AnimationGraphInstance::FindTracedGraph(const AnimationGraphTrace& out,
                                                const AnimationGraphUnit& unit) const noexcept {
     // units_와 순서가 같다.

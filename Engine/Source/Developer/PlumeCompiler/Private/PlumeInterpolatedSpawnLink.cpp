@@ -1013,6 +1013,49 @@ Result<void> LinkDeclareDataSet(LinkState& state, LinkSide& spawnSide,
     return Result<void>::Success();
 }
 
+// 태그 하나의 사본을 out에 넣는다(같은 이름·타입이 있으면 덮는다).
+bool LinkPutCompileTag(const PlumeCompileTag& tag, Array<PlumeCompileTag>& out) noexcept {
+    PlumeCompileTag copy(out.GetAllocator());
+    copy.type = tag.type;
+    if (!copy.name.TryAppend(tag.name.View()) || !copy.value.TryAppend(tag.value.View()) ||
+        !copy.source.TryAppend(tag.source.View())) {
+        return false;
+    }
+
+    for (PlumeCompileTag& earlier : out) {
+        if (earlier.type == copy.type && earlier.name.View() == copy.name.View()) {
+            earlier = Move(copy);
+            return true;
+        }
+    }
+
+    return static_cast<bool>(out.TryPushBack(Move(copy)));
+}
+
+// 생성 쪽 태그(갱신 쪽이 지운 이름·타입 뺌) 뒤에 갱신 쪽 태그를 넣는다. false는 할당 실패다.
+bool LinkMergeCompileTags(Span<const PlumeCompileTag> spawn, Span<const PlumeCompileTag> update,
+                          Span<const PlumeCompileTag> erased,
+                          Array<PlumeCompileTag>& out) noexcept {
+    for (const PlumeCompileTag& tag : spawn) {
+        bool gone = false;
+        for (const PlumeCompileTag& removed : erased) {
+            gone = gone || (removed.type == tag.type && removed.name.View() == tag.name.View());
+        }
+
+        if (!gone && !LinkPutCompileTag(tag, out)) {
+            return false;
+        }
+    }
+
+    for (const PlumeCompileTag& tag : update) {
+        if (!LinkPutCompileTag(tag, out)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 Result<void> PlumeLinkInterpolatedSpawn(PlumeCompiledScript& spawn,
@@ -1114,7 +1157,22 @@ Result<void> PlumeLinkInterpolatedSpawn(PlumeCompiledScript& spawn,
         }
     }
 
+    // 컴파일 태그: 생성 쪽에서 갱신 쪽이 지운 이름·타입을 빼고 갱신 쪽 태그로 덮는다(UE는 한
+    // 스크립트로 번역해 뒤에 쓴 값이 이긴다 — Docs/Design/Plume/09-DataPorts/
+    // 09.19-Pu8g2DebugDrawPort.ko.md 9.19.3절).
+    Array<PlumeCompileTag> tags(allocator);
+    Array<PlumeCompileTag> editorTags(allocator);
+    if (!LinkMergeCompileTags(spawn.compileTags.View(), update.compileTags.View(),
+                              update.compileTagsErased.View(), tags) ||
+        !LinkMergeCompileTags(spawn.compileTagsEditorOnly.View(),
+                              update.compileTagsEditorOnly.View(),
+                              update.compileTagsEditorOnlyErased.View(), editorTags)) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
     spawn.eventsWritten = Move(events);
+    spawn.compileTags = Move(tags);
+    spawn.compileTagsEditorOnly = Move(editorTags);
     // static 변수 기록은 생성 쪽 것 그대로다(갱신 쪽 기록은 입자 갱신 결과에 있다 — 시스템 구역은
     // 입자 기록을 쓰지 않는다, 10.17.2절).
     spawn.ir = Move(script.Value());

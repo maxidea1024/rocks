@@ -102,6 +102,7 @@ void CheckTexture(EditorPackageSet& packages, const PublishBake& bake, uint32 at
 void CheckHeader(const LevelLightingData& data, const PublishBake& bake, uint32 level) noexcept {
     CHECK(data.Validate());
     CHECK(data.bakeSceneRevision == bake.result.sceneRevision);
+    CHECK(!(data.publishId == Guid{}));
     CHECK(data.checksum == bake.result.checksum);
     CHECK(data.seed == bake.version);
     CHECK(data.levelFingerprint == bake.Value(700 + level));
@@ -116,7 +117,74 @@ void CheckHeader(const LevelLightingData& data, const PublishBake& bake, uint32 
     CHECK(data.bakedLevels[0] == FixedId(MainLevelId).value);
     CHECK(data.bakedLevelInstances.Size() == 1);
     CHECK(data.bakedLevelInstances[0] == Placement);
-    CHECK(data.volumes.IsEmpty());
+}
+
+// 볼륨의 층 하나가 expected 그대로 저장되었는지다.
+void CheckLayer(const EditorPackageInfo& info, const VolumeLightmapLayer& layer,
+                graphics::PixelFormat format, const Array<uint8>& expected) noexcept {
+    CHECK(layer.IsEmpty() == expected.IsEmpty());
+    if (layer.IsEmpty() || expected.IsEmpty()) {
+        return;
+    }
+
+    CHECK(layer.Format() == format);
+    auto bytes = info.store->ReadBulk(layer.data);
+    CHECK(bytes && SameBytes(bytes.Value(), expected.View()));
+}
+
+// 자료 id의 볼륨 전부가 bake에서 게시 번호 level인 몫인지다.
+void CheckVolumes(AssetService& service, AssetId id, const PublishBake& bake,
+                  uint32 level) noexcept {
+    using graphics::PixelFormat;
+    const LevelLightingData* data = OpenValue<LevelLightingData>(service, id);
+    const EditorPackageInfo* info = service.Packages().Find(id);
+    CHECK(data != nullptr && info != nullptr);
+    if (data == nullptr || info == nullptr) {
+        return;
+    }
+
+    usize count = 0;
+    for (const BakedVolumePart& part : bake.volume.parts) {
+        if (part.level != level) {
+            continue;
+        }
+
+        ++count;
+        const VolumeLightmapEntry* entry = data->FindVolume(part.levelInstance);
+        CHECK(entry != nullptr);
+        if (entry == nullptr) {
+            continue;
+        }
+
+        const VolumeLightmapData& value = entry->data;
+        CHECK((value.bounds.min == bake.volume.bounds.min &&
+               value.bounds.max == bake.volume.bounds.max));
+        CHECK(value.indirectionDimensions == bake.volume.indexCells);
+        CHECK(value.brickSize == 4);
+        CHECK(value.brickDataDimensions == part.atlasBricks * 5);
+        CHECK(value.subLevelBrickPositions == part.brickCells);
+        CHECK(value.indirection.IsEmpty() == !part.isMain);
+        if (part.isMain) {
+            CheckLayer(*info, value.indirection, PixelFormat::RGBA8Uint,
+                       bake.volume.mainIndirection);
+        }
+
+        CheckLayer(*info, value.ambientVector, PixelFormat::RG11B10Ufloat, part.ambientVector);
+        for (uint32 layer = 0; layer < VolumeLightmapShLayerCount; ++layer) {
+            CheckLayer(*info, value.shCoefficients[layer], PixelFormat::RGBA8Unorm,
+                       part.shCoefficients[layer]);
+        }
+
+        CheckLayer(*info, value.skyBentNormal, PixelFormat::RGBA8Unorm, part.skyBentNormal);
+        CheckLayer(*info, value.directionalLightShadowing, PixelFormat::R8Unorm,
+                   part.directionalLightShadowing);
+        // 장면의 Static 광원 전부다. 다른 Level의 것도 든다.
+        CHECK(value.includedStaticLights.Size() == 2);
+        CHECK(value.includedStaticLights.Contains(PublishBake::LightKey(0)));
+        CHECK(value.includedStaticLights.Contains(PublishBake::LightKey(2)));
+    }
+
+    CHECK(data->volumes.Size() == count);
 }
 
 void CheckInstance(const LevelLightingData& data, const PublishBake& bake, uint32 instance,
@@ -156,10 +224,23 @@ void CheckMain(AssetService& service, AssetId id, const PublishBake& bake) noexc
     }
 
     CheckHeader(*data, bake, MainIndex);
-    CHECK(data->instances.Size() == 3);
+    CheckVolumes(service, id, bake, MainIndex);
+    CHECK(data->instances.Size() == 4);
     CheckInstance(*data, bake, 0, 0, 0b0101);
     CheckInstance(*data, bake, 1, 1, 0);
     CheckInstance(*data, bake, 2, NoLightmapAtlas, 0);
+    // 가리기만 한 물체는 정체와 지문만 남는다.
+    const LightmapInstanceEntry* occluder =
+        data->FindInstance(PublishBake::InstanceKey(PublishBake::OccluderIndex), 0);
+    CHECK(occluder != nullptr);
+    if (occluder != nullptr) {
+        CHECK(occluder->atlas == NoLightmapAtlas && occluder->shadowChannelMask == 0);
+        CHECK(occluder->inputFingerprint == bake.Value(900 + PublishBake::OccluderIndex));
+        CHECK((BakeInstanceOwner{occluder->owner, occluder->ownerIsPlacement} ==
+               PublishBake::OwnerOf(PublishBake::OccluderIndex)));
+        CHECK(occluder->relevantStaticLights.IsEmpty() && occluder->irrelevantLights.IsEmpty());
+    }
+
     CHECK(data->lights.Size() == 2);
     const LightBakeLightEntry* fixed = data->FindLight(PublishBake::LightKey(0));
     const LightBakeLightEntry* stationary = data->FindLight(PublishBake::LightKey(1));
@@ -207,6 +288,7 @@ void CheckSub(AssetService& service, AssetId id, const PublishBake& bake) noexce
     }
 
     CheckHeader(*data, bake, SubIndex);
+    CheckVolumes(service, id, bake, SubIndex);
     CHECK(data->instances.Size() == 1);
     CheckInstance(*data, bake, 3, 0, 0b0001);
     CHECK(data->lights.Size() == 1);
@@ -951,6 +1033,259 @@ TEST(BakePublisher_ProtectedLevelFailsBeforeCommit) {
 
     CHECK(before.Matches(scene.files));
     CHECK(service.Packages().Count() == 1);
+}
+
+// 볼륨의 진단이 asset 하나의 detail 하나인지다. detail이 0이면 진단이 없어야 한다.
+bool HasVolumeMismatch(const BakePublisher& publisher, uint64 level, uint64 detail) noexcept {
+    const Span<const BakeDiagnostic> diagnostics = publisher.Diagnostics();
+    if (detail == 0) {
+        return diagnostics.IsEmpty();
+    }
+
+    return diagnostics.Size() == 1 &&
+           diagnostics[0].code == IgnisDiagnosticCode::VolumeDoesNotMatchMainLevel &&
+           diagnostics[0].severity == IgnisDiagnosticSeverity::Warning &&
+           diagnostics[0].asset == FixedId(level) && diagnostics[0].detail == detail;
+}
+
+// 주 Level을 빼고 구우면 저장된 주 Level의 볼륨과 견준다.
+TEST(BakePublisher_PartFollowsStoredMainVolume) {
+    enum class Stored : uint8 {
+        Same,
+        // 이번 볼륨의 범위나 색인 크기가 다르다.
+        OtherBounds,
+        OtherCells,
+        NoVolume,
+        // 자료 파일이 사라졌다.
+        NoFile
+    };
+    struct Case {
+        Stored stored;
+        uint64 detail;
+        bool isPublished;
+    };
+    const Case cases[] = {{Stored::Same, 0, true},
+                          {Stored::OtherBounds, 1, false},
+                          {Stored::OtherCells, 1, false},
+                          {Stored::NoVolume, 1, false},
+                          {Stored::NoFile, 1, false}};
+    for (const Case& test : cases) {
+        AssetEnv env;
+        PublishScene scene(env, "publish-volume-part");
+        REQUIRE(scene.ready);
+        AssetService service(env.allocator, scene.layout, scene.Config(env));
+        REQUIRE(service.Initialize());
+        PublishBake first(env.allocator, 1);
+        PublishBake second(env.allocator, 2);
+        second.KeepOnly(SubIndex);
+        switch (test.stored) {
+        case Stored::Same:
+            break;
+        case Stored::OtherBounds:
+            second.volume.bounds.min.x -= 100.0;
+            break;
+        case Stored::OtherCells:
+            second.volume.indexCells.z += PublishBake::VolumeCells.z;
+            REQUIRE(
+                second.volume.mainIndirection.TryResize(second.volume.mainIndirection.Size() * 2));
+            break;
+        case Stored::NoVolume:
+            first.volume = BakedVolumeParts();
+            break;
+        case Stored::NoFile:
+            break;
+        }
+
+        REQUIRE(PublishFirst(scene, service, first));
+        if (test.stored == Stored::NoFile) {
+            scene.files.Remove(MainDataFile);
+        }
+
+        BakePublisher publisher;
+        REQUIRE(second.Publish(service, scene.lock, publisher));
+        REQUIRE((publisher.Levels().Size() == 1 && AllPublished(publisher)));
+        CHECK(HasVolumeMismatch(publisher, SubLevelId, test.detail));
+        CHECK(service.Packages().Count() == 0);
+        if (!test.isPublished) {
+            second.volume.parts.Clear();
+        }
+
+        ReopenedProject reopened(env, scene);
+        REQUIRE(reopened.ready);
+        CheckVolumes(reopened.service, publisher.Levels()[0].data, second, 0);
+        // 뺀 몫이 있으면 최신으로 보이지 않는다.
+        const auto* data =
+            OpenValue<LevelLightingData>(reopened.service, publisher.Levels()[0].data);
+        REQUIRE(data != nullptr);
+        CHECK(data->bakeFingerprint == (test.isPublished ? second.Value(750) : 0));
+    }
+}
+
+// 몫의 벽돌이 있는 칸과 그 둘레 26칸만 견준다. 색인의 끝에 있는 벽돌은 안쪽만 본다.
+TEST(BakePublisher_PartChecksNeighborBricks) {
+    AssetEnv env;
+    PublishScene scene(env, "publish-volume-neighbor");
+    REQUIRE(scene.ready);
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    REQUIRE(PublishFirst(scene, service, PublishBake(env.allocator, 1)));
+    const IntVec3 bricks[] = {PublishBake::SubBrickCell, IntVec3(0, 0, 0),
+                              PublishBake::VolumeCells - IntVec3(1, 1, 1)};
+    uint32 version = 2;
+    for (const IntVec3& brick : bricks) {
+        for (int32 z = brick.z - 2; z <= brick.z + 2; ++z) {
+            for (int32 y = brick.y - 2; y <= brick.y + 2; ++y) {
+                for (int32 x = brick.x - 2; x <= brick.x + 2; ++x) {
+                    const IntVec3 cell(x, y, z);
+                    const IntVec3 cells = PublishBake::VolumeCells;
+                    const IntVec3 offset = cell - brick;
+                    const int32 far = math::Max(
+                        math::Abs(offset.x), math::Max(math::Abs(offset.y), math::Abs(offset.z)));
+                    // 두 칸 떨어진 자리는 축마다 하나만 본다.
+                    const int32 sum =
+                        math::Abs(offset.x) + math::Abs(offset.y) + math::Abs(offset.z);
+                    if (x < 0 || y < 0 || z < 0 || x >= cells.x || y >= cells.y || z >= cells.z ||
+                        (far == 2 && sum != 2)) {
+                        continue;
+                    }
+
+                    PublishBake bake(env.allocator, version++);
+                    bake.KeepOnly(SubIndex);
+                    bake.volume.parts[0].brickCells[0] = brick;
+                    // 저장된 색인에는 어디에도 없는 크기다.
+                    bake.SetCell(cell, 1, 2);
+                    BakePublisher publisher;
+                    REQUIRE(bake.Publish(service, scene.lock, publisher));
+                    REQUIRE(AllPublished(publisher));
+                    CHECK(HasVolumeMismatch(publisher, SubLevelId, far == 2 ? 0 : 2));
+                }
+            }
+        }
+    }
+}
+
+// 저장된 볼륨을 읽거나 낡은 몫을 찾다가 메모리가 모자라도 볼륨을 조용히 빼지 않는다.
+TEST(BakePublisher_VolumeCheckReportsAllocationFailure) {
+    for (const uint32 kept : {SubIndex, MainIndex}) {
+        uint32 failures = 0;
+        for (uint64 attempt = 1;; attempt += 1 + attempt / 12) {
+            AssetEnv env;
+            PublishScene scene(env, "publish-volume-memory");
+            REQUIRE(scene.ready);
+            {
+                AssetService service(env.allocator, scene.layout, scene.Config(env));
+                REQUIRE(service.Initialize());
+                REQUIRE(PublishFirst(scene, service, PublishBake(env.allocator, 1)));
+            }
+
+            PublishBake second(env.allocator, 2);
+            second.KeepOnly(kept);
+            if (kept == MainIndex) {
+                second.volume.bounds.max.z += 1600.0;
+            }
+
+            TaggedFailAllocator failing(env.allocator);
+            bool hasFailed = false;
+            {
+                AssetService service(failing, scene.layout, scene.Config(env));
+                REQUIRE(service.Initialize());
+                BakePublisher publisher;
+                failing.FailOnAttempt(attempt);
+                const bool isDone = second.Publish(service, scene.lock, publisher);
+                hasFailed = failing.Failed();
+                failing.DisableFailure();
+                CHECK(hasFailed || isDone);
+                // 끝까지 성공했으면 볼륨의 진단도 빠지지 않는다. 옛 텍스처를 지우다 실패하면
+                // Level은 게시되고 PublishFailed Warning만 남으므로 볼륨의 진단만 센다.
+                if (isDone && AllPublished(publisher)) {
+                    uint32 mismatches = 0;
+                    for (const BakeDiagnostic& diagnostic : publisher.Diagnostics()) {
+                        const bool isMismatch =
+                            diagnostic.code == IgnisDiagnosticCode::VolumeDoesNotMatchMainLevel;
+                        CHECK(
+                            (isMismatch ||
+                             (hasFailed && diagnostic.code == IgnisDiagnosticCode::PublishFailed &&
+                              diagnostic.severity == IgnisDiagnosticSeverity::Warning)));
+                        CHECK((!isMismatch || (diagnostic.asset == FixedId(SubLevelId) &&
+                                               diagnostic.detail == 3)));
+                        mismatches += isMismatch ? 1 : 0;
+                    }
+
+                    CHECK(mismatches == (kept == MainIndex ? 1u : 0u));
+                    ReopenedProject reopened(env, scene);
+                    REQUIRE(reopened.ready);
+                    CheckVolumes(reopened.service, publisher.Levels()[0].data, second, 0);
+                }
+            }
+
+            if (!hasFailed) {
+                break;
+            }
+
+            ++failures;
+        }
+
+        CHECK(failures > 0);
+    }
+}
+
+// 주 Level을 한 번도 굽지 않았으면 몫을 놓을 색인이 없다.
+TEST(BakePublisher_PartNeedsBakedMainLevel) {
+    AssetEnv env;
+    PublishScene scene(env, "publish-volume-alone");
+    REQUIRE(scene.ready);
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    PublishBake bake(env.allocator, 1);
+    bake.KeepOnly(SubIndex);
+    BakePublisher publisher;
+    REQUIRE(bake.Publish(service, scene.lock, publisher));
+    REQUIRE(AllPublished(publisher));
+    CHECK(HasVolumeMismatch(publisher, SubLevelId, 1));
+    const auto* data = OpenValue<LevelLightingData>(service, publisher.Levels()[0].data);
+    REQUIRE(data != nullptr);
+    CHECK((data->Validate() && data->volumes.IsEmpty() && data->instances.Size() == 1));
+}
+
+// 주 Level만 구워 격자가 바뀌면 다른 Level에 남은 몫을 쓰지 못한다.
+TEST(BakePublisher_NewMainVolumeMakesPartsStale) {
+    enum class Change : uint8 {
+        None,
+        Bounds,
+        Cells,
+        NoVolume
+    };
+    for (const Change change : {Change::None, Change::Bounds, Change::Cells, Change::NoVolume}) {
+        AssetEnv env;
+        PublishScene scene(env, "publish-volume-main");
+        REQUIRE(scene.ready);
+        AssetService service(env.allocator, scene.layout, scene.Config(env));
+        REQUIRE(service.Initialize());
+        const PublishBake first(env.allocator, 1);
+        REQUIRE(PublishFirst(scene, service, first));
+        PublishBake second(env.allocator, 2);
+        second.KeepOnly(MainIndex);
+        if (change == Change::Bounds) {
+            second.volume.bounds.max.z += 1600.0;
+        } else if (change == Change::Cells) {
+            second.volume.indexCells.z *= 2;
+            for (uint32 cell = 0; cell < 4 * 8 * 16 * 4; ++cell) {
+                REQUIRE(second.volume.mainIndirection.TryPushBack(uint8{0}));
+            }
+        } else if (change == Change::NoVolume) {
+            second.volume = BakedVolumeParts();
+        }
+
+        BakePublisher publisher;
+        REQUIRE(second.Publish(service, scene.lock, publisher));
+        REQUIRE(AllPublished(publisher));
+        CHECK(HasVolumeMismatch(publisher, SubLevelId,
+                                change == Change::Bounds || change == Change::Cells ? 3 : 0));
+        CHECK(service.Packages().Count() == 0);
+        ReopenedProject reopened(env, scene);
+        REQUIRE(reopened.ready);
+        CheckVolumes(reopened.service, publisher.Levels()[0].data, second, 0);
+    }
 }
 
 TEST(BakePublisher_RejectsWrongUse) {

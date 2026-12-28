@@ -50,6 +50,7 @@ Result<TickPhase> GetTickEffectivePhase(TickPoint point) const noexcept;
   - 한계(성능): 의존 수(`dependents`)가 단계를 넘는 의존도 세므로, 다른 단계에만 의존 항목이 있는 선행을 해제해도 자기 단계를 재구성한다. 늦춰진 항목이 하나라도 있으면 의존 항목이 있는 선행의 해제가 다음 프레임에 전체 재계산(O(항목 + 간선))을 부른다. 생성·파괴가 잦은 장면에서 비용이 보이면 단계별 의존 수와 늦춤 출처 추적으로 좁힌다.
   - hook별 실효 단계: Fixed는 Physics만, Update·Late는 Physics를 뺀 어느 단계든 될 수 있다(예: LateUpdate 선행을 가진 Update hook은 LateUpdate에서, PreRender 선행을 가진 Late hook은 PreRender에서 실행). `IsValidTickSettings`는 사용자가 정한 요청 단계만 검사한다.
 - **순환(ERD2).** 사용자 호출이 순환을 만들면 지금처럼 `CycleDetected`로 거부한다(UE는 실행 때 Warning 후 무시한다 — 원인 호출에서 실패하는 쪽이 진단이 쉽다). 엔진이 자동으로 거는 간선(부착·Controller→Pawn)이 순환을 만들면 그 간선만 걸지 않고 Warning을 남긴다(UE와 같은 결과).
+- **건너뛴 자동 간선(ERD254).** 순환이라 걸지 않은 자동 간선은 World가 기억한다. 의존을 떼거나 객체가 없어졌으면, 다음 단계를 시작하기 전에 이제 순환이 아닌 것을 건다. 그 단계의 순서부터 듣고, 단계를 넘는 간선이면 다음 프레임부터 듣는다. 떼는 자리에서 바로 걸지 않는 까닭은 다시 붙이는 도중이기 때문이다. 옛 부모를 떼고 새 부모를 걸기 전에 옛 간선이 먼저 걸리면 부착의 순서를 잃는다. 둘 가운데 하나만 걸 수 있으면 부착이 이긴다. 사용자 간선을 걸 때도 먼저 다시 건다. 걸다가 메모리가 모자라면 다음 단계에서 다시 건다. 부착이나 따라가는 대상을 한 프레임 안에서 뒤집으면 새 간선이 아직 남은 옛 간선과 잠깐 순환하는데, 그대로 버리면 순서가 영영 돌아오지 않는다. UE는 간선을 모두 갖고 있다가 프레임마다 순환을 보므로 저절로 풀린다. 기억한 것도 같은 출처로 떼면 없어진다. 경고는 기억할 때 한 번이다. 기억한 것이 없으면 비용이 없고, 있어도 간선이 없어진 단계에서만 기억한 수만큼 본다. 사용자 간선은 거부한 것이므로 기억하지 않는다.
 - **자동 간선(ERD1).** Component Tick이 소유 Actor Tick 뒤에 오는 지금의 자동 간선을 **없앤다**. 8절은 이것이 "UE의 기본 순서와 같다"고 적었으나 UE에는 그런 기본이 없다(15.2절). 대신 UE처럼 SceneComponent 부착 때 자식의 각 hook에 부모의 같은 hook 선행을 걸고 떼면 뺀다. 같은 단계의 Actor·Component 순서는 (priority, 등록 순서)를 따른다. 시작 처리가 Actor Tick을 Component Tick보다 먼저 등록하므로(`WorldStarts.cpp:128`·`:142`) 같은 priority면 간선이 없어도 지금처럼 Actor가 먼저다. 달라지는 것은 Component가 더 작은 priority로 Actor보다 앞설 수 있게 된다는 점이다.
 - **실행 중 변경(ERD6).** priority·interval 변경은 즉시 기록하고 그 단계의 다음 경계에서 반영한다(실행 중 배열을 바꾸지 않는 8절 규칙). 단계 변경은 단계를 넘는 간선과 같이 다음 프레임 시작에 반영한다. interval 변경은 누적을 0으로 되돌린다. Physics로 바꾸거나 Physics에서 다른 단계로 바꾸는 것은 `InvalidArgument`다(hook 종류가 바뀌는 것이라서).
 - **실행 중 새 등록.** 지금처럼 다음 단계 경계에서 반영한다(UE NewlySpawned와 같은 결과 — 현재 단계가 이미 지났으면 다음 프레임).
@@ -81,7 +82,7 @@ Result<TickPhase> GetTickEffectivePhase(TickPoint point) const noexcept;
 - hook 세 종류 × Actor·Component 조합의 의존 순서, 의존 제거 뒤 원래 순서 복귀(재구성 결과 = 처음부터 정렬한 결과).
 - 시작 전 선언: Spawn 직후 선언 → 시작 뒤 순서 보장, 한쪽 미등록이면 무효, 시작 전 선언끼리의 순환을 호출 시점에 거부.
 - 늦춤: PrePhysics 대상이 PostPhysics 선행을 가지면 다음 프레임부터 PostPhysics에서 그 뒤에 실행(같은 프레임에 두 번 실행·누락 없음), 선행 제거 뒤 다음 프레임에 PrePhysics로 복귀, 전이 늦춤, 늦춤 뒤 역방향 간선의 순환 거부(단계를 넘는 순환), Fixed↔Update 의존 거부, Update hook의 LateUpdate·Late hook의 PreRender 늦춤.
-- 순환: 사용자 호출 거부, 자동 간선은 Warning과 함께 생략.
+- 순환: 사용자 호출 거부, 자동 간선은 Warning과 함께 생략. 막던 간선을 떼거나 그 객체를 없애면 걸린다. 걸리기 전에 뗀 것은 걸리지 않는다.
 - 부착 의존: 부착·떼기·다시 붙이기, 부모 파괴 뒤 자식 실행.
 - 실행 중 변경: 단계·priority·interval 변경이 다음 경계에 반영, 실행 중 배열 불변.
 - 엔진 단계: 자리 순서, 중복 등록 거부, 실패 집계, pause 중 동작(Camera 생략, 단일 스텝 프레임은 실행). 고정 스텝마다 자리: 스텝 문맥(고정 스텝 길이·스텝 번호 = 그 스텝 Fixed hook과 같음), 0번 스텝 프레임·pause 중 없음, 단일 스텝 한 번, 스텝마다 실패 집계(첫 오류가 프레임 결과), 진단 시간 0(돌지 않은 프레임).

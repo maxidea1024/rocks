@@ -58,15 +58,26 @@ JPH::RefConst<JPH::Shape> FindPreparedHull(const BodyShapeElement& element,
 
 } // namespace physics
 
+bool CanPrepareBodyShape(const BodyShapeElement& element) noexcept {
+    if (element.cooked) {
+        return false;
+    }
+
+    if (element.kind == BodyGeometryKind::Convex) {
+        return element.runtimeSource && static_cast<bool>(element.convex);
+    }
+
+    return element.kind == BodyGeometryKind::TriangleMesh && element.deformable &&
+           static_cast<bool>(element.triangles);
+}
+
 Result<void> PrepareBodyShape(BodyShapeElement& element, const Vec3d& scale,
                               const PhysicsSettings& settings) noexcept {
-    const bool hull = element.kind == BodyGeometryKind::Convex && element.runtimeSource &&
-                      static_cast<bool>(element.convex);
-    const bool mesh = element.kind == BodyGeometryKind::TriangleMesh && element.deformable &&
-                      static_cast<bool>(element.triangles);
-    if ((!hull && !mesh) || element.cooked) {
+    if (!CanPrepareBodyShape(element)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
+    const bool hull = element.kind == BodyGeometryKind::Convex;
 
     auto runtime = physics::JoltRuntimeLease::Acquire();
     if (!runtime) {

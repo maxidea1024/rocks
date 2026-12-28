@@ -453,7 +453,7 @@ Vec3 SampleHeterogeneousVolumeReferenceCache(
 
 bool HeterogeneousVolumesWanted(const HeterogeneousVolumeSettings& settings, const RenderView& view,
                                 bool reflectionCapture) noexcept {
-    return settings.enabled && view.heterogeneousVolumes &&
+    return settings.enabled && view.heterogeneousVolumes && !view.pathTraced &&
            view.renderPath == RenderPath::Deferred && !reflectionCapture;
 }
 
@@ -868,6 +868,36 @@ Result<void> GatherHeterogeneousVolumeLights(const RenderLightTable& table,
     return Result<void>::Success();
 }
 
+Result<void> GatherHeterogeneousVolumes(const RenderHeterogeneousVolumeTable& table,
+                                        Array<HeterogeneousVolumeViewItem>& out) noexcept {
+    out.Clear();
+    for (uint32 row = 0; row < table.RowCount(); ++row) {
+        if (!table.IsRowAlive(row)) {
+            continue;
+        }
+
+        const RenderHeterogeneousVolumeDesc& desc = table.Desc(row);
+        if (!desc.visible || desc.material.IsNull()) {
+            continue;
+        }
+
+        const HeterogeneousVolumeBounds local{
+            Vec3d(desc.localBoundsOrigin.x, desc.localBoundsOrigin.y, desc.localBoundsOrigin.z),
+            Vec3d(desc.localBoundsExtent.x, desc.localBoundsExtent.y, desc.localBoundsExtent.z)};
+        HeterogeneousVolumeViewItem item;
+        item.row = row;
+        item.material = desc.material;
+        item.desc = desc;
+        item.worldBounds =
+            HeterogeneousVolumeWorldBounds(local, desc.instanceToLocal, desc.localToWorld);
+        if (auto added = out.TryPushBack(item); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> BuildHeterogeneousVolumeView(const RenderHeterogeneousVolumeTable& table,
                                           const RenderLightTable& lightTable,
                                           const ViewLights& lights, uint32 localCount,
@@ -882,36 +912,23 @@ Result<void> BuildHeterogeneousVolumeView(const RenderHeterogeneousVolumeTable& 
         return Result<void>::Success();
     }
 
-    for (uint32 row = 0; row < table.RowCount(); ++row) {
-        if (!table.IsRowAlive(row)) {
-            continue;
-        }
+    if (auto gathered = GatherHeterogeneousVolumes(table, out.volumes); !gathered) {
+        return gathered;
+    }
 
-        const RenderHeterogeneousVolumeDesc& desc = table.Desc(row);
-        if (!desc.visible || desc.material.IsNull()) {
-            continue;
-        }
-
-        const HeterogeneousVolumeBounds local{
-            Vec3d(desc.localBoundsOrigin.x, desc.localBoundsOrigin.y, desc.localBoundsOrigin.z),
-            Vec3d(desc.localBoundsExtent.x, desc.localBoundsExtent.y, desc.localBoundsExtent.z)};
-        const HeterogeneousVolumeBounds world =
-            HeterogeneousVolumeWorldBounds(local, desc.instanceToLocal, desc.localToWorld);
+    usize kept = 0;
+    for (usize index = 0; index < out.volumes.Size(); ++index) {
+        const HeterogeneousVolumeBounds world = out.volumes[index].worldBounds;
         const Box<double> box(world.origin - world.extent - view.cameraLocation,
                               world.origin + world.extent - view.cameraLocation);
         const Containment containment = ClassifyContainment(view.frustum, box);
-        if (containment != Containment::Inside && containment != Containment::Intersecting) {
-            continue;
+        if (containment == Containment::Inside || containment == Containment::Intersecting) {
+            out.volumes[kept++] = out.volumes[index];
         }
+    }
 
-        HeterogeneousVolumeViewItem item;
-        item.row = row;
-        item.material = desc.material;
-        item.desc = desc;
-        item.worldBounds = world;
-        if (auto added = out.volumes.TryPushBack(item); !added) {
-            return added;
-        }
+    if (auto trimmed = out.volumes.TryRemoveAt(kept, out.volumes.Size() - kept); !trimmed) {
+        return trimmed;
     }
 
     // 거리 제곱 오름차순, 같으면 행 순서다(삽입 정렬 — 볼륨 수는 작다). 깊이 정렬을 끄면 행

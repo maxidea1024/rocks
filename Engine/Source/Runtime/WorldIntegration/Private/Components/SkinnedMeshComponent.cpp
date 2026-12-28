@@ -204,6 +204,7 @@ Result<void> ReadSkinnedRenderData(const SkeletalMesh& mesh, const Package* pack
             SkinnedMeshLodThreshold{source.screenSize, source.lodHysteresis});
     }
 
+    out.hasPolyte = mesh.polyte.IsPresent();
     return Result<void>::Success();
 }
 
@@ -732,6 +733,7 @@ Result<void> SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
     // 예측 LOD 0에서 다시 고르고(UE PredictedLODLevel = 0 뒤 UpdateLODStatus), 이력은 비우고(옛
     // 메시 행렬을 남기지 않는다), morph는 새 LOD의 0, skinning은 다시 계산한다(38.5절 1·3).
     predictedLod_ = 0;
+    renderLod_ = 0;
     skinningHistory_.Clear();
     hasSkinningFrame_ = false;
     morphWeights_.Clear();
@@ -877,11 +879,16 @@ bool SkinnedMeshComponent::UpdateLodStatusInternal(int32 leaderLod,
     }
 
     const int32 old = predictedLod_;
+    const int32 oldRender = RenderLod();
     const int32 next = ChooseLod(desiredLodFromRender_, leaderLod);
     predictedLod_ = next;
-    bool changed = next != old;
+    renderLod_ = RenderLodFor(next, drawsPolyteFromRender_);
+    if (renderLod_ != oldRender) {
+        RemapMorphWeights(oldRender);
+    }
+
+    bool changed = next != old || renderLod_ != oldRender;
     if (changed) {
-        RemapMorphWeights(old);
         MarkSkinningDirty();
     }
 
@@ -956,8 +963,7 @@ void SkinnedMeshComponent::RemapMorphWeights(int32 fromLod) noexcept {
 
     // 지금 가중치가 fromLod 순서일 때만 옮긴다(아니면 모두 0 — 메시 교체).
     const Span<const SkinnedMorphTarget> to =
-        loaded_->lods[static_cast<usize>(ClampLodIndex(predictedLod_, 0, count - 1))]
-            .morphTargets.View();
+        loaded_->lods[static_cast<usize>(RenderLod())].morphTargets.View();
     Span<const SkinnedMorphTarget> from;
     if (fromLod >= 0 && fromLod < count) {
         const Span<const SkinnedMorphTarget> candidate =
@@ -996,7 +1002,24 @@ void SkinnedMeshComponent::RemapMorphWeights(int32 fromLod) noexcept {
 
 int32 SkinnedMeshComponent::RenderLod() const noexcept {
     const int32 count = NumLods();
-    return count == 0 ? 0 : ClampLodIndex(predictedLod_, 0, count - 1);
+    return count == 0 ? 0 : ClampLodIndex(renderLod_, 0, count - 1);
+}
+
+bool SkinnedMeshComponent::SupportsPolyteLod() const noexcept {
+    return HasPolyte() && forcedLodModel_ <= 0 && ComputeMinLod() == 0;
+}
+
+bool SkinnedMeshComponent::HasPolyte() const noexcept {
+    return loaded_ && loaded_->hasPolyte;
+}
+
+int32 SkinnedMeshComponent::RenderLodFor(int32 predicted, bool drawsPolyte) const noexcept {
+    const int32 count = NumLods();
+    if (count == 0 || (drawsPolyte && SupportsPolyteLod())) {
+        return 0;
+    }
+
+    return ClampLodIndex(predicted, 0, count - 1);
 }
 
 bool SkinnedMeshComponent::WantsSystemState(SystemStateKind kind) const noexcept {

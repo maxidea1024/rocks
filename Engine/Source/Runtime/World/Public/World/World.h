@@ -55,6 +55,7 @@ class TagDictionary;
 namespace rocks {
 
 class ConstructionContext;
+class StringBuilderBase;
 class ObjectSlotHold;
 class WorldCreationPermit;
 class PhysicsScene;
@@ -608,6 +609,11 @@ using WorldSettingsListener = void (*)(void* owner, World& world, ObjectHandle p
 // world가 바라는 스트리밍 셀 가운데 scope의 것이 들어올 때까지 기다리는 함수다
 // (World::SetStreamingBlocker). World Tick 밖에서 불린다.
 using StreamingBlocker = void (*)(void* owner, World& world, StreamingBlockScope scope) noexcept;
+
+// 지금 자리에서 읽어야 할 것을 모두 읽었는지 답한다(World::AddLoadQuery). 읽지 못해 포기한 것은
+// 끝난 것이다. waiting이 null이 아니면 거짓일 때 무엇을 기다리는지 한 구절로 덧붙인다. World 구조를
+// 바꾸지 않는다.
+using LoadQuery = bool (*)(void* owner, World& world, StringBuilderBase* waiting) noexcept;
 
 // Level이 World에 들어오거나 나간다는 알림이다(World::AddLevelListener — Docs/Design/Ignis
 // 14.6.6절).
@@ -1868,8 +1874,8 @@ public:
     // 출처·같은 hook 자신·Fixed hook과 다른 hook
     //   사이 의존은 InvalidArgument, 사용자 간선이 순환을 만들면 CycleDetected(상태 불변,
     //   World.Tick Warning — 시작 전 선언을 포함한 선언 전체에서 검사한다). 자동
-    //   출처(Attachment·Framework)는 순환이면 걸지 않고 Warning 뒤 성공이다. 이미 있는 의존은
-    //   성공(출처만 더한다)이다.
+    //   출처(Attachment·Framework)는 순환이면 걸지 않고 Warning 뒤 성공이다. World가 기억했다가
+    //   막던 의존이 없어지면 건다. 이미 있는 의존은 성공(출처만 더한다)이다.
     //
     // 사용 예:
     //   world.AddTickPrerequisite({turret}, {vehicle});                    // vehicle OnTick 먼저
@@ -2323,6 +2329,28 @@ public:
     // 부르고, 게임 코드는 RequestStreamingBlock을 쓴다. 오류: Tick이나 hook 안이면 Busy, World가
     // 끝나는 중이면 ShuttingDown.
     Result<void> BlockTillStreamed(StreamingBlockScope scope) noexcept;
+
+    // World에 레벨을 읽어 넣는 쪽이 IsLoadSettled에 답할 함수를 더한다·뺀다(Docs/Design/
+    // GameNetworking 6.67절). owner는 뺄 때까지 산다. 오류: null이면 InvalidArgument, 이미 있으면
+    // AlreadyExists, 뺄 것이 없으면 NotFound, 묻는 중이면 Busy, 할당 실패 OutOfMemory.
+    //
+    // 사용 예(WorldSubsystem::Initialize):
+    //   if (auto added = world.AddLoadQuery(&IsLoadSettled, this); !added) { return added; }
+    Result<void> AddLoadQuery(LoadQuery query, void* owner) noexcept;
+    Result<void> RemoveLoadQuery(LoadQuery query, void* owner) noexcept;
+
+    // 지금 등록된 스트리밍 소스 둘레의 셀과 그 안의 레벨 인스턴스를 모두 읽었는지다. 읽지 못해
+    // 포기한 것은 기다리지 않는다(오류는 읽는 쪽이 이미 남겼다). 답할 쪽이 없으면 참이다. 소스가
+    // 움직이면 다시 거짓이 될 수 있다. 매 프레임 부를 수 있지만 셀을 새로 고르는 만큼 든다.
+    //
+    // 사용 예(로딩 화면을 내릴 때):
+    //   if (GetWorld().IsLoadSettled()) { HideLoadingScreen(); }
+    bool IsLoadSettled() noexcept;
+
+    // IsLoadSettled가 거짓이면 무엇을 기다리는지 out에 덧붙인다("streaming cells Cell_3_1,
+    // Cell_3_2; 1 level instance"). 참이면 아무것도 쓰지 않는다. 로그와 콘솔에 쓴다. 오류: out의
+    // 것.
+    Result<void> DescribeUnsettledLoads(StringBuilderBase& out) noexcept;
 
     // 스트리밍 셀을 고르는 방식이다(Docs/Design/WorldStreaming 4.9절). 기본은 BySources다.
     // GameInstance가 NetMode에 맞춰 World를 만들 때 정한다(WorldDesc::streamingMode). 바꾸면 다음
@@ -4341,6 +4369,13 @@ private:
         uint32 mark = 0;
     };
 
+    // 순환이라 걸지 않은 자동 간선이다. 막던 간선이 없어지면 건다(15.3절 ERD254).
+    struct SkippedTickEdge {
+        TickPoint dependent;
+        TickPoint prerequisite;
+        uint8 sources = 0;
+    };
+
     struct EngineStageSlot {
         EngineStageFunction function = nullptr;
         void* user = nullptr;
@@ -4362,6 +4397,16 @@ private:
     Result<void> WriteTickSetting(ObjectHandle object, TickSettingField field,
                                   const TickSettings& source) noexcept;
     void PruneTickDeclarations(TickDeclarations& node) noexcept;
+    // 순환이라 걸지 않은 자동 간선을 기억한다. 처음이면 경고한다. 오류: 할당 실패.
+    Result<void> SkipTickPrerequisite(const TickPoint& dependent, const TickPoint& prerequisite,
+                                      TickEdgeSource source) noexcept;
+    // 기억한 간선에서 source를 뺀다. 기억하지 않았으면 거짓이다.
+    bool ForgetSkippedTickEdge(const TickPoint& dependent, const TickPoint& prerequisite,
+                               TickEdgeSource source) noexcept;
+    // 앞서 부른 뒤로 간선이 없어졌으면, 기억한 간선 가운데 이제 순환이 아닌 것을 건다. 단계를
+    // 시작하기 전에 부른다. 떼는 자리에서 바로 걸면, 다시 붙이는 도중에 옛 간선이 새 부착보다 먼저
+    // 걸린다.
+    void RetrySkippedTickEdges() noexcept;
     Result<bool> TickDeclarationReaches(const TickPoint& from, const TickPoint& to) noexcept;
     void WarnTickCycle(const TickPoint& before, const TickPoint& after, bool automatic) noexcept;
     // 막 등록한 지점 self(handle)에 선언된 의존(양방향)을 스케줄러에 건다. primary가 있으면 그
@@ -4439,6 +4484,10 @@ private:
     bool IsProtectedLevelScript(ObjectHandle actor) const noexcept;
     // 보호된 레벨 스크립트의 파괴 요청을 거부한다(instance마다 Warning 한 번 — InvalidArgument).
     Result<void> RejectLevelScriptDestroy(ObjectHandle actor) noexcept;
+    // 실행 취소로 기록하는 에디터 버튼 호출 안이면 객체 생성·파괴·편입을 거부한다(Docs/Design/
+    // ScriptRuntime/55-EI13.ko.md 13b-D10 — Error 로그 뒤 Unsupported, 그 호출 전체가 실패한다).
+    // 필드 기록으로는 되돌릴 수 없다. request는 로그에 쓸 요청 이름이다.
+    Result<void> CheckEditorButtonChange(StringView request) noexcept;
     // actor가 그 Level의 레벨 스크립트면 Level의 levelScript 간선과 레코드를 비운다(4.4절 — 파괴
     // 대기에 넣을 때, 강한 간선이 회수를 막지 않게).
     void CutLevelScriptEdge(ObjectHandle actor) noexcept;
@@ -4750,6 +4799,13 @@ private:
     bool notifyingLevels_ = false;
     Array<StreamingProviderEntry> streamingProviders_;
     bool collectingStreamingSources_ = false;
+    struct LoadQueryEntry {
+        LoadQuery query = nullptr;
+        void* owner = nullptr;
+    };
+    Array<LoadQueryEntry> loadQueries_;
+    // 묻는 중이다(더하기·빼기 Busy).
+    bool askingLoadQueries_ = false;
     // 맡아 둔 유효 WorldSettings 값(3.4.2절)과 비정상 값 Warning 기억(필드마다 마지막 값의
     // bit — 같은 값이 이어지는 동안 한 번)이다.
     WorldSettingsValues settingsValues_;
@@ -4866,6 +4922,9 @@ private:
     // (객체 slot × 4 + hook) → 선언이다. 순환 검사 방문 번호와 탐색 스택은 재사용한다.
     HashMap<uint64, TickDeclarations> tickDeclarations_{allocator_};
     uint32 tickDeclarationMark_ = 0;
+    Array<SkippedTickEdge> skippedTickEdges_{allocator_};
+    // 간선이 없어져 skippedTickEdges_를 다시 볼 것인지다.
+    bool retriesSkippedTickEdges_ = false;
     Array<TickPoint> tickDeclarationStack_{allocator_};
     EngineStageSlot engineStages_[EngineStageCount];
     uint32 engineStageFailures_ = 0;

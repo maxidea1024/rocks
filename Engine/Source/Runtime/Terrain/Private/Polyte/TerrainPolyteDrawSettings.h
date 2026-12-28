@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Result.h>
+#include <World/Primitives/PrimitiveTypes.h>
 
 namespace rocks {
 
@@ -15,9 +16,11 @@ struct TerrainPolyteDrawSettings {
     bool castShadow = true;
     bool castContactShadow = true;
     bool castVolumetricTranslucentShadow = false;
+    bool castShadowAsTwoSided = false;
     bool receivesDecals = true;
     bool holdout = false;
     bool renderCustomDepth = false;
+    RendererStencilMask customDepthStencilWriteMask = RendererStencilMask::Default;
     int32 customDepthStencilValue = 0;
     float maxDrawDistance = 0.0f;
 

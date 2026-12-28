@@ -37,7 +37,7 @@ bool SubsurfaceTileHasScatter(int2 texel) {
 
 // 산란 픽셀의 효과 있는 산란이다(UE IsEffectiveSSS — 선형 깊이·산란 텍스처 척도).
 bool SubsurfaceTileEffective(int2 texel) {
-    const float4 customData = gbufferD.Load(int3(texel, 0));
+    const float4 customData = gbufferD.Load(int4(texel, GBufferCustomDataLayer, 0));
     const SubsurfaceBurleyParameters parameters = SubsurfaceBurleyTexelParameters(customData, true);
     const float deviceZ = sceneDepth.Load(int3(texel, 0));
     const float depth = ConvertFromDeviceZ(deviceZ);

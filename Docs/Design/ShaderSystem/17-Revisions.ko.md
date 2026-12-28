@@ -164,3 +164,4 @@
 - 개정 103(2026-12-26): 7.2절 1항 — `ShaderImageR8`의 생성 HLSL 선언을 `RWTexture*<unorm float>`로 바꿨다. 전역 거리장의 합치기처럼 이 형식의 이미지를 읽기도 하는 셰이더는 D3D11에서 `float` 선언이면 디버그 계층 오류 2097372가 나고 읽은 값이 정해지지 않는다.
 - 개정 104(2026-12-26): 7.2절 14항 — 생성 HLSL이 가속 구조의 선언을 `#if ROCKS_FEATURE_RAY_QUERY`로 감싼다. 광선을 쏘는 CS와 쏘지 않는 CS가 파라미터 구조체 하나를 함께 쓴다(RayScene RT4b).
 - 개정 105(2026-12-26): 12.1절 — 대상 프로필 설정 `rayHitMaterials`와 형식 사실, 라이브러리 머리의 bit를 더했다(RayScene RT7b).
+- 개정 106(2026-12-25): 12.2.1절·7.2절 12항·16.1절 SSD34 — 셰이더 타입 표지 `WithoutDebugBuffer`(`ShaderTypeWithoutDebugBuffer`). 개발 전용이지만 진단 버퍼를 쓰지 않는 보기 pass(라이트맵 밀도, Ignis IG7g1)를 PS UAV가 없는 형식에서도 컴파일한다.

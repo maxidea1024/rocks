@@ -59,6 +59,15 @@ struct StaticMeshImportSocket {
     bool createdAtImport = true;
 };
 
+// 빌드할 때 메시를 미는 높이 그림이다(MeshDisplacementMap — Docs/Design/Polyte 9.8.1절). 배열의
+// 번호가 슬롯 번호다.
+struct StaticMeshImportDisplacementMap {
+    // Texture2D다. null이면 그 슬롯은 밀지 않는다.
+    AssetId texture{};
+    float magnitude = 0.0f;
+    float center = 0.0f;
+};
+
 // 정적 메시 임포트 명세다(5.5.3절 2). 기본값은 StaticMesh 기본값과 같다.
 //
 // 사용 예(임포터 Import 안):
@@ -86,6 +95,8 @@ struct StaticMeshImportSpec {
     const BodyCollisionDefaults* defaultCollision = nullptr;
     int32 lodForCollision = 0;
     bool doubleSidedGeometry = false;
+    // 복합 충돌과 함께 UV를 저장할지다(StaticMesh::supportPhysicalMaterialMasks).
+    bool supportPhysicalMaterialMasks = false;
     AssetId complexCollisionMesh{};
     AssetId distanceFieldReplacementMesh{};
     bool generateMeshDistanceField = false;
@@ -101,7 +112,8 @@ struct StaticMeshImportSpec {
     int32 numStreamedLods = StaticMeshGroupStreamedLods;
     Span<const StaticMeshImportInt> numStreamedLodsPerPlatform{};
     VirtualGeometrySettings virtualGeometry;
-    // 재임포트에서도 설정(LOD 빌드·축소·화면 크기, 에셋 설정·참조 둘)과 LOD 목록·슬롯 머티리얼·
+    Span<const StaticMeshImportDisplacementMap> displacementMaps{};
+    // 재임포트에서도 설정(LOD 빌드·축소·화면 크기, 에셋 설정·참조)과 LOD 목록·슬롯 머티리얼·
     // 단순 충돌을 명세 값으로 바꾼다(교환 경로처럼 원본 쪽이 설정의 정본일 때). 거짓이면
     // 재임포트가 옛 값을 보존한다(UE와 같다).
     bool replaceSettingsOnReimport = false;
@@ -126,7 +138,8 @@ struct StaticMeshImportSpec {
 // 키 (비었거나 겹침) InvalidSetting(detail = 위치), 원본 검증 실패는 ValidateMeshSource의
 // 코드(detail = LOD — meshFailure가 null이 아니면 세부 진단도 채운다), 충돌·볼록 형상 수
 // InvalidCollisionData(detail = 형상 번호), 참조 타입 TypeMismatch(detail = 슬롯 i의 material
-// 2i·overlay 2i+1, 그 뒤 complexCollisionMesh·distanceFieldReplacementMesh), 참조 열기 실패는
+// 2i·overlay 2i+1, 그 뒤 complexCollisionMesh·distanceFieldReplacementMesh·displacementMaps
+// 차례), 유한하지 않은 displacementMaps 값 InvalidSetting(detail = 슬롯), 참조 열기 실패는
 // OpenAsset의 오류(진단은 문맥 — 자기 자신은 InvalidArgument), output이 StaticMesh가 아님
 // TypeMismatch, 할당 실패. 실패하면 output은 부분적으로 바뀔 수 있다(서비스가 출력을 버린다 —
 // AssetImporter 계약).

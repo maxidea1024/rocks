@@ -4,8 +4,9 @@
 #include <SparksVm/VmSession.h>
 #include "FakeHost.h"
 
-// `@test` 실행기의 구현이다(Docs/Design/SparksTools.ko.md 9절). headless host는 FakeHost의 묶기·
-// 리터럴·이름 표기를 그대로 쓰고 엔진 객체를 만들거나 읽는 호출은 모두 거부한다(9.2절).
+// `@test` 실행기의 구현이다(Docs/Design/SparksTools/05-TestRunner.ko.md 9절). headless host는
+// FakeHost의 묶기· 리터럴·이름 표기를 그대로 쓰고 엔진 객체를 만들거나 읽는 호출은 모두
+// 거부한다(9.2절).
 
 namespace rocks::sparks::testing {
 

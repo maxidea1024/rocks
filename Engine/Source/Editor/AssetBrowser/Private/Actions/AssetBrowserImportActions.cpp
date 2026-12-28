@@ -828,7 +828,8 @@ AssetBrowserActions::HandleImportRefusal(ErrorCode error, StringView source,
                            mode_ = AssetDeleteMode::DiscardChanges;
                        }
 
-                       const bool reimport = action_ == AssetBrowserActionKind::Reimport;
+                       // paths_의 에셋을 고치는 동작이다(Import는 imports_의 파일이다).
+                       const bool reimport = action_ != AssetBrowserActionKind::Import;
                        if (!discard) {
                            const StringView declined =
                                reimport ? paths_[next_].View() : imports_[next_].source.View();
@@ -939,7 +940,17 @@ Result<void> AssetBrowserActions::Reimport(Span<const StringView> paths,
 
 Result<void> AssetBrowserActions::ReimportWithFile(StringView path, StringView file,
                                                    DoneCallback&& onDone) noexcept {
-    if (auto begun = Begin(AssetBrowserActionKind::Reimport, rocks::Move(onDone)); !begun) {
+    return ReadFileInto(AssetBrowserActionKind::Reimport, path, file, rocks::Move(onDone));
+}
+
+Result<void> AssetBrowserActions::ImportInto(StringView path, StringView file,
+                                             DoneCallback&& onDone) noexcept {
+    return ReadFileInto(AssetBrowserActionKind::ImportInto, path, file, rocks::Move(onDone));
+}
+
+Result<void> AssetBrowserActions::ReadFileInto(AssetBrowserActionKind action, StringView path,
+                                               StringView file, DoneCallback&& onDone) noexcept {
+    if (auto begun = Begin(action, rocks::Move(onDone)); !begun) {
         return begun;
     }
 
@@ -971,12 +982,16 @@ void AssetBrowserActions::RunReimports() noexcept {
         }
 
         const bool skipping = importCancelRequested_ && !importAnswered_;
-        ImportProgress progress(ImportProgressKind::Reimport, count, skipping ? count : next_,
-                                importProgressWarned_, cancellable);
+        ImportProgress progress(
+            action_ == AssetBrowserActionKind::ImportInto ? ImportProgressKind::Import
+                                                          : ImportProgressKind::Reimport,
+            count, skipping ? count : next_, importProgressWarned_, cancellable);
         const auto skipRest = [this, count, &progress]() noexcept {
             progress.MarkCancelled();
             Log::Info(LogAssetBrowser,
-                      "The reimport was canceled; {Count} remaining asset(s) were skipped",
+                      "The {Operation} was canceled; {Count} remaining asset(s) were skipped",
+                      action_ == AssetBrowserActionKind::ImportInto ? StringView("import")
+                                                                    : StringView("reimport"),
                       count - next_);
             next_ = count;
         };
@@ -1034,6 +1049,9 @@ AssetBrowserActions::ImportStep AssetBrowserActions::ReimportCurrent() noexcept 
         LogImportWarnings(reimportFile_.IsEmpty() ? path : reimportFile_.View());
         if (reimportFile_.IsEmpty()) {
             Log::Info(LogAssetBrowser, "Reimported '{Path}'", report_.path.View());
+        } else if (action_ == AssetBrowserActionKind::ImportInto) {
+            Log::Info(LogAssetBrowser, "Imported '{Source}' into '{Path}'", reimportFile_.View(),
+                      report_.path.View());
         } else {
             Log::Info(LogAssetBrowser, "Reimported '{Path}' from '{Source}'", report_.path.View(),
                       reimportFile_.View());

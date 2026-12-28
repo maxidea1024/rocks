@@ -196,9 +196,9 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       worldSettingsType_(desc.worldSettingsType != TypeId{} ? desc.worldSettingsType
                                                             : ObjectTypeIdOf<WorldSettings>()),
       worldSettingsListeners_(allocator), levelListeners_(allocator), levelReloaders_(allocator),
-      streamingProviders_(allocator), gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler),
-      settings_(desc.settings), tags_(desc.tags), collisionProfiles_(allocator),
-      gcSchedule_(desc.gcSchedule) {
+      streamingProviders_(allocator), loadQueries_(allocator), gcBudget_(desc.gcBudget),
+      gcScheduler_(desc.gcScheduler), settings_(desc.settings), tags_(desc.tags),
+      collisionProfiles_(allocator), gcSchedule_(desc.gcSchedule) {
     kind_ = desc.kind;
     hasAuthority_ = desc.hasAuthority;
     streamingMode_ = desc.streamingMode;

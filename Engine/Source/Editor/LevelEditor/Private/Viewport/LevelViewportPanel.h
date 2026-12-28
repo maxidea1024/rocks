@@ -59,6 +59,7 @@ class EditorCommands;
 class EditorNotifications;
 class EditorViewportGizmoGuideView;
 class LevelViewportKeys;
+class LevelViewportLegendView;
 class EditorLevelSession;
 class EditorWorldSource;
 class LevelModeCommands;
@@ -73,6 +74,7 @@ class SceneViewRegistry;
 class ShellMenuToolBar;
 class ShellSceneRendering;
 class ShellLightingState;
+class ShellLightingViews;
 class ShellTryoutState;
 struct PanelSelfCheckContext;
 
@@ -93,6 +95,9 @@ struct LevelViewportPanelArgs {
     TryoutViewports* tryoutViewports = nullptr;
     // 구운 조명 상태다(null이면 다시 구우라는 알림이 없다). 패널보다 오래 산다.
     ShellLightingState* lighting = nullptr;
+    // 구운 조명을 보는 보기 모드의 자료를 만드는 셸이다(null이면 그 모드에 자료가 오지 않는다).
+    // 패널보다 오래 산다.
+    ShellLightingViews* lightingViews = nullptr;
     // 지금 viewport를 아는 곳이다(null이면 배치가 이 패널을 모른다 — 원점).
     LevelViewportTracker* tracker = nullptr;
     // viewport 값 저장이다(Realtime·노출 — null이면 저장하지 않고 UE 기본값으로 시작한다).
@@ -210,6 +215,11 @@ public:
 
     // 보이는 다시 구우라는 알림이다(숨었으면 빈 글 — 시험).
     StringView LightingNoticeText() const noexcept;
+
+    // 보기 모드 범례다(Initialize 뒤 늘 있다 — 시험).
+    const LevelViewportLegendView* Legend() const noexcept {
+        return legend_.Get();
+    }
 
     // view를 쥐고 있는지다(시험).
     bool HasSceneView() const noexcept {
@@ -430,6 +440,9 @@ private:
     // 왼쪽 위의 "LIGHTING NEEDS TO BE REBUILT"를 맞춘다(Docs/Design/Ignis 14.16.7절).
     void UpdateLightingNotice() noexcept;
     void OnViewChanged() noexcept;
+    // 보기 모드를 셸에 알리고 범례를 맞춘다(Docs/Design/Ignis 14.19.7절).
+    void UpdateLightingView() noexcept;
+    void UpdateLegendNote() noexcept;
     // 저장된 viewport 값을 넣는다(처리기를 달기 전 — 시작 값을 다시 저장하지 않는다).
     void ApplySavedSettings() noexcept;
     // 조작 설정(LevelViewportControlSettings)을 조작에 넣는다(37.15절 2 — 시작·Sync마다). 문맥에
@@ -491,6 +504,7 @@ private:
     // 조명 알림 글과 그 바탕 상자다.
     SharedPtr<ui::TextLabel> lightingNotice_;
     SharedPtr<ui::Frame> lightingNoticeBox_;
+    SharedPtr<LevelViewportLegendView> legend_;
     UniquePtr<ShellMenuToolBar> toolBar_;
     SceneViewRegistration registration_;
     // 설정 Sync 알림 구독이다(args_.settings가 있을 때).
@@ -504,6 +518,8 @@ private:
     bool watchingModes_ = false;
     // 다시 구울 물체 수가 바뀐 알림 구독이다(args_.lighting이 있을 때).
     DelegateHandle unbuiltChanged_{};
+    // texel 상태가 있는지 바뀐 알림 구독이다(args_.lightingViews가 있을 때).
+    DelegateHandle texelStatesChanged_{};
     // 보이는 안내 글이다(null이면 숨음).
     const TextLiteral* hintShown_ = nullptr;
     bool initialized_ = false;

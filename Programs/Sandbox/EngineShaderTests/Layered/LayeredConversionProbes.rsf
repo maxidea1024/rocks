@@ -118,7 +118,7 @@ float4 ConversionGBufferValues(SurfaceAttributes original, LayeredSurfaceFrame f
 
     original.irisPlaneNormalCode = EncodeOctahedral(frame.irisPlaneNormal) * 0.5 + 0.5;
     const GBufferTargets targets = LayeredGBufferFromPixel(uint2(0u, 0u), topLayer, scatterWords);
-    const GBufferData decoded = DecodeGBuffer(targets.a, targets.b, targets.c, targets.d);
+    const GBufferData decoded = DecodeGBuffer(targets.a, targets.b, targets.c, targets.d, PlainGBufferOcclusion());
     const ShadingParameters expected = MakeShadingParameters(original);
     const ShadingParameters actual = MakeShadingParameters(GBufferSurfaceAttributes(decoded));
     const float4 customData = EncodeGBufferCustomData(original, frame.normal);
@@ -139,7 +139,7 @@ void LayeredConversionProbe(uint3 thread : SV_DispatchThreadID) {
     frame.irisNormal = float3(0.6, 0.0, 0.8);
     frame.irisPlaneNormal = float3(0.0, 0.6, 0.8);
     frame.flags = LayeredFlagContactShadow;
-    frame.ambientOcclusion = 0.6;
+    frame.occlusionCode = 0.6;
     frame.noise = 0.5;
     const SurfaceAttributes original = ConversionSurface(testCase, Probe.parameters.x);
     const LayeredPixelData data = LayeredPixelFromSurface(original, frame);
@@ -181,7 +181,7 @@ void LayeredConversionProbe(uint3 thread : SV_DispatchThreadID) {
     const LayeredScatter scatter = UnpackLayeredScatter(data.scatter);
     const uint first = testCase * ConversionRecordsPerCase;
     ProbeRecords[first] = asuint(
-        float4(float(surface.header.kind), words, float(surface.header.flags), surface.header.ambientOcclusion));
+        float4(float(surface.header.kind), words, float(surface.header.flags), surface.header.occlusionCode));
     ProbeRecords[first + 1u] = asuint(colors);
     ProbeRecords[first + 2u] = asuint(float4(reflectances, topLayer.roughness));
     ProbeRecords[first + 3u] = asuint(values);

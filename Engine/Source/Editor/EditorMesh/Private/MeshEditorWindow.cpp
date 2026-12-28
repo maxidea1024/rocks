@@ -7,6 +7,7 @@
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ShellHostProfile.h>
 #include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
@@ -373,6 +374,13 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
                                    .preview = &previewState_});
         !started) {
         return started;
+    }
+
+    if (editor.hostProfile != nullptr) {
+        layout.Value()->SetProfileReader(MeshDetailsLayout::ProfileReader::CreateLambda(
+            [host = editor.hostProfile](TargetProfile& profile) noexcept {
+                return host->ReadProfile(profile);
+            }));
     }
 
     released_ = false;
@@ -855,7 +863,7 @@ Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args
     preview_->SetSkinnedLodShown(MeshPreview::SkinnedLodShown::CreateLambda(
         [this](const SkinnedMeshShared& mesh, uint32 lod) noexcept {
             skeleton_->ShowLod(mesh, lod);
-            if (morphs_) {
+            if (morphs_ && !holdsMorphMesh_) {
                 morphs_->ShowMesh(mesh);
             }
         }));
@@ -922,6 +930,9 @@ Result<void> MeshEditorWindow::StartSectionMenu(const MeshEditorWindowArgs& args
                                             .layout = layout_.Get(),
                                             .state = &previewState_,
                                             .viewport = preview_->Viewport().Get(),
+                                            .packages = editor.details.assets != nullptr
+                                                            ? &editor.details.assets->Packages()
+                                                            : nullptr,
                                             .settings = editor.preview.settings});
         !started) {
         return started;
@@ -1270,6 +1281,13 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                              "the skeleton tree shows a blend profile", passed);
     }
 
+    // 아래 검사는 기하가 없는 원본 LOD와 본이 없는 천을 메시에 일부러 넣는다. 쿠킹이 이를 거부하는
+    // 것이 맞으므로, 로그를 읽는 사람이 결함으로 보지 않게 앞뒤로 알린다.
+    if (context.scratchProject) {
+        Log::Info(LogEditorMesh, "The self check edits a mesh without geometry; InvalidSource "
+                                 "errors of its source preparation are expected from here");
+    }
+
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {
         passed = SelfCheckBuildSettings(context) && passed;
         MeshEditorSelfExpect(collision_ && CheckMeshCollision(*docks_, *collision_, context),
@@ -1277,14 +1295,20 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         MeshEditorSelfExpect(sockets_ && CheckMeshSockets(*docks_, *sockets_, context),
                              "the socket manager edits the mesh", passed);
     } else if (context.scratchProject) {
-        MeshEditorSelfExpect(morphs_ && document_ != nullptr && assets_ != nullptr &&
+        // 검사가 만든 메시를 보이는 동안 새로 로드한 메시가 덮지 않게 한다. 로드가 끝나는 때는
+        // 프레임과 상관없다.
+        holdsMorphMesh_ = true;
+        const bool morphsShown = morphs_ && document_ != nullptr && assets_ != nullptr &&
                                  CheckMorphTargets({.docks = *docks_,
                                                     .tools = *morphs_,
                                                     .history = document_->History(),
                                                     .packages = assets_->Packages(),
                                                     .mesh = mesh_},
-                                                   context),
-                             "the morph target previewer shows the morph targets", passed);
+                                                   context);
+        holdsMorphMesh_ = false;
+        preview_->RepeatSkinnedLod();
+        MeshEditorSelfExpect(morphsShown, "the morph target previewer shows the morph targets",
+                             passed);
         passed = SelfCheckSkeletalLods(context) && passed;
         MeshEditorSelfExpect(curves_ && skeleton_ && document_ != nullptr &&
                                  CheckCurveInfos({.docks = *docks_,
@@ -1311,6 +1335,10 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         MeshEditorSelfExpect(SelfCheckContentSources() && contentImport_->ReadSources() &&
                                  contentImport_->ReadSources().Value().separate,
                              "the mesh records a separate geometry source", passed);
+    }
+
+    if (context.scratchProject) {
+        Log::Info(LogEditorMesh, "The self check finished editing the mesh without geometry");
     }
 
     return passed;

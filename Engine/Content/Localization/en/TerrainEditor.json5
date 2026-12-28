@@ -5,8 +5,1706 @@
   "domain": "TerrainEditor",
   "use": "tools",
   "texts": {
+    "TerrainEditor.Blocked.LayerHidden": {
+      "source": "Painting or sculpting in a hidden layer is not allowed."
+    },
+    "TerrainEditor.Blocked.LayerLocked": {
+      "source": "This layer is locked. You must unlock it before you can work on this layer."
+    },
+    "TerrainEditor.Blocked.LayerSplines": {
+      "source": "This layer is reserved for Terrain Splines."
+    },
+    "TerrainEditor.Blocked.LayerUnsupported": {
+      "source": "This layer's type doesn't support direct editing."
+    },
+    "TerrainEditor.Blocked.NoBrushImage": {
+      "source": "The brush has no usable texture. Choose a texture with source data in the brush settings."
+    },
+    "TerrainEditor.Blocked.NoCopiedRegion": {
+      "source": "There is no copied region to paste. Place the region gizmo and press \"Copy Data to Gizmo\", or select an area of the terrain and copy it."
+    },
+    "TerrainEditor.Blocked.NoHoleMaterial": {
+      "source": "Holes cannot be painted here because the component or terrain material under the brush has no Terrain Visibility Mask node."
+    },
+    "TerrainEditor.Blocked.NoLayer": {
+      "source": "No layer selected. You must first choose a layer to work on."
+    },
+    "TerrainEditor.Blocked.NoLayerInfo": {
+      "source": "This layer has no layer info assigned yet. You must create or assign a layer info before you can paint this layer."
+    },
+    "TerrainEditor.Blocked.NoLevel": {
+      "source": "Open a level to edit terrain."
+    },
+    "TerrainEditor.Blocked.NoMirrorLine": {
+      "source": "Cannot mirror because the mirror point is not inside the terrain. Press \"Recenter\" to move it to the center."
+    },
+    "TerrainEditor.Blocked.NoOwner": {
+      "source": "The Terrain actor that owns this terrain is not loaded, so the terrain cannot be changed. Load the level that contains it."
+    },
+    "TerrainEditor.Blocked.NoPaintLayer": {
+      "source": "This terrain has no target layers. You must create a target layer before you can paint."
+    },
+    "TerrainEditor.Blocked.NoRampPoints": {
+      "source": "Cannot apply ramp, make sure 2 control points are used."
+    },
+    "TerrainEditor.Blocked.NoTerrain": {
+      "source": "There is no terrain in the level. Create one first."
+    },
+    "TerrainEditor.Blocked.SplinesHidden": {
+      "source": "The Splines edit layer of this terrain is hidden. Show it to edit splines."
+    },
+    "TerrainEditor.Blocked.SplinesLocked": {
+      "source": "The Splines edit layer of this terrain is locked. Unlock it to edit splines."
+    },
+    "TerrainEditor.Blocked.Title": {
+      "source": "Terrain"
+    },
+    "TerrainEditor.Blocked.Tryout": {
+      "source": "Terrain cannot be edited during a Tryout."
+    },
+    "TerrainEditor.BuildMenu.GrassMaps": {
+      "source": "Build Grass Maps"
+    },
+    "TerrainEditor.BuildMenu.GrassMapsCount": {
+      "source": "Builds the terrain grass maps that are out of date ({Count}), with the physical materials and collision heights that come from the terrain material"
+    },
+    "TerrainEditor.BuildMenu.GrassMapsIncomplete": {
+      "source": "Some terrain grass maps could not be built. The log lists them."
+    },
+    "TerrainEditor.BuildMenu.GrassMapsMaterials": {
+      "source": "Save or repair the terrain materials to build their grass maps"
+    },
+    "TerrainEditor.BuildMenu.GrassMapsNoLevel": {
+      "source": "Open a level to build its grass maps"
+    },
+    "TerrainEditor.BuildMenu.GrassMapsNoRenderer": {
+      "source": "Show the level in a viewport to build grass maps"
+    },
+    "TerrainEditor.BuildMenu.GrassMapsReadOnly": {
+      "source": "The level is read-only, so its grass maps cannot be saved"
+    },
+    "TerrainEditor.BuildMenu.GrassMapsTip": {
+      "source": "Builds the terrain grass maps that are out of date, with the physical materials and collision heights that come from the terrain material"
+    },
+    "TerrainEditor.BuildMenu.GrassMapsTryout": {
+      "source": "Stop the tryout to build grass maps"
+    },
+    "TerrainEditor.BuildMenu.GrassMapsUpToDate": {
+      "source": "The grass maps are up to date"
+    },
+    "TerrainEditor.BuildMenu.Heading": {
+      "source": "Terrain"
+    },
+    "TerrainEditor.Commands": {
+      "source": "Terrain Editor"
+    },
+    "TerrainEditor.Commands.DecreaseBrushFalloff": {
+      "source": "Decrease Brush Falloff"
+    },
+    "TerrainEditor.Commands.DecreaseBrushFalloffToolTip": {
+      "source": "Decrease the falloff of the brush"
+    },
+    "TerrainEditor.Commands.DecreaseBrushRotation": {
+      "source": "Decrease Alpha Brush Rotation"
+    },
+    "TerrainEditor.Commands.DecreaseBrushRotationToolTip": {
+      "source": "Decrease the rotation of the brush texture by a fixed increment"
+    },
+    "TerrainEditor.Commands.DecreaseBrushSize": {
+      "source": "Decrease Brush Size"
+    },
+    "TerrainEditor.Commands.DecreaseBrushSizeToolTip": {
+      "source": "Decrease the size of the brush"
+    },
+    "TerrainEditor.Commands.DecreaseBrushStrength": {
+      "source": "Decrease Brush Strength"
+    },
+    "TerrainEditor.Commands.DecreaseBrushStrengthToolTip": {
+      "source": "Decrease the strength of the tool"
+    },
+    "TerrainEditor.Commands.IncreaseBrushFalloff": {
+      "source": "Increase Brush Falloff"
+    },
+    "TerrainEditor.Commands.IncreaseBrushFalloffToolTip": {
+      "source": "Increase the falloff of the brush"
+    },
+    "TerrainEditor.Commands.IncreaseBrushRotation": {
+      "source": "Increase Alpha Brush Rotation"
+    },
+    "TerrainEditor.Commands.IncreaseBrushRotationToolTip": {
+      "source": "Increase the rotation of the brush texture by a fixed increment"
+    },
+    "TerrainEditor.Commands.IncreaseBrushSize": {
+      "source": "Increase Brush Size"
+    },
+    "TerrainEditor.Commands.IncreaseBrushSizeToolTip": {
+      "source": "Increase the size of the brush"
+    },
+    "TerrainEditor.Commands.IncreaseBrushStrength": {
+      "source": "Increase Brush Strength"
+    },
+    "TerrainEditor.Commands.IncreaseBrushStrengthToolTip": {
+      "source": "Increase the strength of the tool"
+    },
+    "TerrainEditor.Commands.NextTool": {
+      "source": "Next Tool"
+    },
+    "TerrainEditor.Commands.NextToolToolTip": {
+      "source": "Switch to the next terrain tool in the tool bar"
+    },
+    "TerrainEditor.Commands.PreviousTool": {
+      "source": "Previous Tool"
+    },
+    "TerrainEditor.Commands.PreviousToolToolTip": {
+      "source": "Switch to the previous terrain tool in the tool bar"
+    },
+    "TerrainEditor.EditLayers": {
+      "source": "Layers"
+    },
+    "TerrainEditor.EditLayers.AllCannotBeCollapsedAway": {
+      "source": "Cannot collapse all layers onto layer ''{Base}''. The type of layer ''{Type}'' doesn't support being collapsed away"
+    },
+    "TerrainEditor.EditLayers.Alpha": {
+      "source": "Alpha"
+    },
+    "TerrainEditor.EditLayers.Alpha.ToolTip": {
+      "source": "Set the edit layer's alpha"
+    },
+    "TerrainEditor.EditLayers.AlphaLocked": {
+      "source": "Cannot change the alpha of a locked edit layer"
+    },
+    "TerrainEditor.EditLayers.AlphaUnsupported": {
+      "source": "Cannot change alpha : the type of layer {Layer} ({Type}) doesn't support alpha"
+    },
+    "TerrainEditor.EditLayers.AskClear": {
+      "source": "Edit layer {Layer}'s {Target} data will be completely cleared. Continue?"
+    },
+    "TerrainEditor.EditLayers.AskCollapse": {
+      "source": "The layer ''{Layer}'' will be collapsed into layer ''{Base}''. Continue?"
+    },
+    "TerrainEditor.EditLayers.AskCollapseAll": {
+      "source": "All edit layer data will be collapsed into layer ''{Base}''. Script brushes and hidden edit layer data will be removed. Continue?"
+    },
+    "TerrainEditor.EditLayers.AskDelete": {
+      "source": "The layer {Layer} will be deleted. Continue?"
+    },
+    "TerrainEditor.EditLayers.BottomLocked": {
+      "source": "Cannot collapse layer ''{Layer}'' onto layer ''{Base}''. Destination layer ''{Base}'' is currently locked"
+    },
+    "TerrainEditor.EditLayers.Busy": {
+      "source": "Another edit is still in progress. Finish it before changing the edit layers."
+    },
+    "TerrainEditor.EditLayers.CannotBeCollapsedAway": {
+      "source": "Cannot collapse layer ''{Layer}'' onto layer ''{Base}''. The type of layer ''{Base}'' ({Type}) doesn't support being collapsed away"
+    },
+    "TerrainEditor.EditLayers.CannotCollapseTo": {
+      "source": "Cannot collapse layer ''{Layer}'' onto layer ''{Base}''. The type of layer ''{Layer}'' ({Type}) doesn't support collapsing to another one"
+    },
+    "TerrainEditor.EditLayers.ClearHeights.ToolTip": {
+      "source": "Clears all sculpting heightmap data for this edit layer."
+    },
+    "TerrainEditor.EditLayers.ClearHoles.ToolTip": {
+      "source": "Removes all holes painted in visibility for this edit layer."
+    },
+    "TerrainEditor.EditLayers.ClearWeights.ToolTip": {
+      "source": "Clears all target layer weightmap data for this edit layer."
+    },
+    "TerrainEditor.EditLayers.Collapse.ToolTip": {
+      "source": "Collapse layer ''{Layer}'' onto layer ''{Base}''"
+    },
+    "TerrainEditor.EditLayers.CollapseAll.ToolTip": {
+      "source": "Collapse all layers into ''{Base}'', preserving data while removing all script brushes and hidden edit layer data."
+    },
+    "TerrainEditor.EditLayers.Count": {
+      "source": "{Count} Edit Layers"
+    },
+    "TerrainEditor.EditLayers.Create.ToolTip": {
+      "source": "Creates a new edit layer"
+    },
+    "TerrainEditor.EditLayers.Delete.ToolTip": {
+      "source": "Delete the edit layer"
+    },
+    "TerrainEditor.EditLayers.DeleteLocked": {
+      "source": "Cannot delete a locked edit layer"
+    },
+    "TerrainEditor.EditLayers.Failed": {
+      "source": "The edit layers could not be changed. The Output Log has the details."
+    },
+    "TerrainEditor.EditLayers.FirstLayer": {
+      "source": "Cannot collapse the first layer"
+    },
+    "TerrainEditor.EditLayers.Inspect.ToolTip": {
+      "source": "Inspect the edit layer in the Inspector panel"
+    },
+    "TerrainEditor.EditLayers.KindExists": {
+      "source": "Cannot create layer of type {Type} : {Count} layer of this type already exists and only 1 is allowed"
+    },
+    "TerrainEditor.EditLayers.KindsExist": {
+      "source": "Cannot create layer of type {Type} : {Count} layers of this type already exist and only 1 is allowed"
+    },
+    "TerrainEditor.EditLayers.LastLayer": {
+      "source": "The last layer cannot be deleted"
+    },
+    "TerrainEditor.EditLayers.List": {
+      "source": "Edit Layer List"
+    },
+    "TerrainEditor.EditLayers.Lock.ToolTip": {
+      "source": "Locks the current layer"
+    },
+    "TerrainEditor.EditLayers.ManyLocked": {
+      "source": "Cannot collapse all layers. ''{Layers}'' are included in the collapse but are locked."
+    },
+    "TerrainEditor.EditLayers.MaxReached": {
+      "source": "Currently disabled as the max number of layers has been reached. This can be adjusted in the terrain settings : maxNumberOfLayers"
+    },
+    "TerrainEditor.EditLayers.Menu.ClearHeight": {
+      "source": "Clear Sculpt Layer"
+    },
+    "TerrainEditor.EditLayers.Menu.ClearVisibility": {
+      "source": "Clear Visibility Layer"
+    },
+    "TerrainEditor.EditLayers.Menu.ClearWeight": {
+      "source": "Clear All Target Layers"
+    },
+    "TerrainEditor.EditLayers.Menu.Collapse": {
+      "source": "Collapse"
+    },
+    "TerrainEditor.EditLayers.Menu.CollapseAll": {
+      "source": "Collapse All Layers"
+    },
+    "TerrainEditor.EditLayers.Menu.Data": {
+      "source": "Data"
+    },
+    "TerrainEditor.EditLayers.Menu.Delete": {
+      "source": "Delete"
+    },
+    "TerrainEditor.EditLayers.Menu.DoubleClick": {
+      "source": "Dbl-Click"
+    },
+    "TerrainEditor.EditLayers.Menu.Hide": {
+      "source": "Hide Selected"
+    },
+    "TerrainEditor.EditLayers.Menu.Layers": {
+      "source": "Edit Layers"
+    },
+    "TerrainEditor.EditLayers.Menu.Rename": {
+      "source": "Rename"
+    },
+    "TerrainEditor.EditLayers.Menu.Show": {
+      "source": "Show Selected"
+    },
+    "TerrainEditor.EditLayers.Menu.ShowAll": {
+      "source": "Show All Layers"
+    },
+    "TerrainEditor.EditLayers.Menu.ShowOnly": {
+      "source": "Show Only Selected"
+    },
+    "TerrainEditor.EditLayers.Menu.ShowOnly.ToolTip": {
+      "source": "Show Only Selected Layer"
+    },
+    "TerrainEditor.EditLayers.Menu.Splines": {
+      "source": "Splines"
+    },
+    "TerrainEditor.EditLayers.Menu.ToggleSplines": {
+      "source": "Toggle Splines Tool"
+    },
+    "TerrainEditor.EditLayers.Menu.ToggleSplines.ToolTip": {
+      "source": "Toggles between the Splines tool and the last editing tool"
+    },
+    "TerrainEditor.EditLayers.Menu.Visibility": {
+      "source": "Visibility"
+    },
+    "TerrainEditor.EditLayers.NameEmpty": {
+      "source": "Edit layer name cannot be empty"
+    },
+    "TerrainEditor.EditLayers.NameExists": {
+      "source": "This edit layer name already exists"
+    },
+    "TerrainEditor.EditLayers.NameInvalid": {
+      "source": "This edit layer name cannot be used"
+    },
+    "TerrainEditor.EditLayers.NotEnough": {
+      "source": "Not enough layers to do collapse"
+    },
+    "TerrainEditor.EditLayers.One": {
+      "source": "1 Edit Layer"
+    },
+    "TerrainEditor.EditLayers.OneLocked": {
+      "source": "Cannot collapse all layers. ''{Layers}'' is included in the collapse but is locked."
+    },
+    "TerrainEditor.EditLayers.OtherKind": {
+      "source": "The edit layer ''{Layer}'' is of type {Type}, but this tool needs one of type {Wanted}. Rename or delete it, then try again."
+    },
+    "TerrainEditor.EditLayers.PickKind": {
+      "source": "Pick Terrain Edit Layer Class"
+    },
+    "TerrainEditor.EditLayers.Place.Complete": {
+      "source": "Complete"
+    },
+    "TerrainEditor.EditLayers.Place.Drag": {
+      "source": "Move {Layer}"
+    },
+    "TerrainEditor.EditLayers.Place.Help": {
+      "source": "Drag/drop the \"{Layer}\" layer in the list to choose where in the edit layer stack it should be inserted."
+    },
+    "TerrainEditor.EditLayers.Place.Title": {
+      "source": "Insert New Terrain Edit Layer"
+    },
+    "TerrainEditor.EditLayers.Rename.ToolTip": {
+      "source": "Rename the edit layer"
+    },
+    "TerrainEditor.EditLayers.RenameLocked": {
+      "source": "Cannot rename a locked edit layer"
+    },
+    "TerrainEditor.EditLayers.ReorderLocked": {
+      "source": "Cannot reorder a locked edit layer"
+    },
+    "TerrainEditor.EditLayers.Show.ToolTip": {
+      "source": "Toggle the visibility of the edit layer"
+    },
+    "TerrainEditor.EditLayers.ShowLocked": {
+      "source": "Cannot change the visibility of a locked edit layer"
+    },
+    "TerrainEditor.EditLayers.SplinesFailed": {
+      "source": "The layers were not collapsed because the splines could not be applied to the terrain first. The Output Log has the details."
+    },
+    "TerrainEditor.EditLayers.Target.Heightmap": {
+      "source": "Heightmap"
+    },
+    "TerrainEditor.EditLayers.Target.Visibility": {
+      "source": "Visibility"
+    },
+    "TerrainEditor.EditLayers.Target.Weightmap": {
+      "source": "Weightmap"
+    },
+    "TerrainEditor.EditLayers.TopLocked": {
+      "source": "Cannot collapse layer ''{Layer}'' onto layer ''{Base}''. Layer ''{Layer}'' will be deleted in the operation but it is currently locked"
+    },
+    "TerrainEditor.FileDialog.Layer.Title": {
+      "source": "Import Layer"
+    },
+    "TerrainEditor.FileDialog.Save.Title": {
+      "source": "Export Heightmap"
+    },
+    "TerrainEditor.FileDialog.SaveLayer.Title": {
+      "source": "Export Layer"
+    },
+    "TerrainEditor.FileDialog.SaveNamedLayer.Title": {
+      "source": "Export Layer {Name}"
+    },
+    "TerrainEditor.FileDialog.Tiled.Message": {
+      "source": "Use ''{Name}'' Tiled Image?"
+    },
+    "TerrainEditor.FileDialog.Tiled.Title": {
+      "source": "Terrain"
+    },
+    "TerrainEditor.FileDialog.Title": {
+      "source": "Import Heightmap"
+    },
+    "TerrainEditor.Grass.BuildProgress": {
+      "source": "Building Grass Maps"
+    },
+    "TerrainEditor.Grass.MapsLeft": {
+      "source": "Building grass maps ({Remaining} left)"
+    },
     "TerrainEditor.HolesNeedMaterial": {
       "source": "Assign a regular, non-engine material to the terrain to see holes created with the visibility tool."
+    },
+    "TerrainEditor.Layers": {
+      "source": "Layers"
+    },
+    "TerrainEditor.Layers.AutoFill": {
+      "source": "Auto-Fill Target Layer Assets"
+    },
+    "TerrainEditor.Layers.AutoFill.All": {
+      "source": "All Layers"
+    },
+    "TerrainEditor.Layers.AutoFill.Create": {
+      "source": "Create new assets in the default folder if none are found."
+    },
+    "TerrainEditor.Layers.AutoFill.Folder": {
+      "source": "This operation will assign the layer info assets found within the default asset folder {Folder} to the terrain's target layers."
+    },
+    "TerrainEditor.Layers.AutoFill.New": {
+      "source": "Do you want to auto-fill all target layers?"
+    },
+    "TerrainEditor.Layers.AutoFill.Title": {
+      "source": "Auto-Fill Target Layer Assets"
+    },
+    "TerrainEditor.Layers.AutoFill.Unassigned": {
+      "source": "Unassigned Layers Only"
+    },
+    "TerrainEditor.Layers.AutoFill.Which": {
+      "source": "Please specify which target layers should be set."
+    },
+    "TerrainEditor.Layers.AutoFillAssigned": {
+      "source": "Every target layer already has a layer info asset."
+    },
+    "TerrainEditor.Layers.AutoFillNothing": {
+      "source": "{Folder} has no other layer info assets for these target layers."
+    },
+    "TerrainEditor.Layers.AutoFillPartial": {
+      "source": "Some target layers could not be filled. The Output Log has the details."
+    },
+    "TerrainEditor.Layers.Blend.FinalWeight": {
+      "source": "Final Weight Blending"
+    },
+    "TerrainEditor.Layers.Blend.Grouped": {
+      "source": "{Method} ({Group})"
+    },
+    "TerrainEditor.Layers.Blend.None": {
+      "source": "None"
+    },
+    "TerrainEditor.Layers.Blend.PremultipliedAlpha": {
+      "source": "Premultiplied Alpha Blending"
+    },
+    "TerrainEditor.Layers.Blend.UnnamedGroup": {
+      "source": "(unnamed)"
+    },
+    "TerrainEditor.Layers.Busy": {
+      "source": "Another edit is still in progress. Finish it before changing the target layers."
+    },
+    "TerrainEditor.Layers.Channel.Blue": {
+      "source": "B"
+    },
+    "TerrainEditor.Layers.Channel.Green": {
+      "source": "G"
+    },
+    "TerrainEditor.Layers.Channel.None": {
+      "source": "None"
+    },
+    "TerrainEditor.Layers.Channel.Red": {
+      "source": "R"
+    },
+    "TerrainEditor.Layers.Count": {
+      "source": "{Count} Target Layers"
+    },
+    "TerrainEditor.Layers.Create": {
+      "source": "Create Layer"
+    },
+    "TerrainEditor.Layers.CreateInfo.Title": {
+      "source": "Create New Terrain Layer Info"
+    },
+    "TerrainEditor.Layers.CreateInfo.ToolTip": {
+      "source": "Create a new layer info asset for this layer."
+    },
+    "TerrainEditor.Layers.Failed": {
+      "source": "The target layers could not be changed. The Output Log has the details."
+    },
+    "TerrainEditor.Layers.Files": {
+      "source": "Layers"
+    },
+    "TerrainEditor.Layers.Files.Browse": {
+      "source": "Choose the file of this layer."
+    },
+    "TerrainEditor.Layers.Files.Select": {
+      "source": "Import or export this layer."
+    },
+    "TerrainEditor.Layers.Filter": {
+      "source": "Filter Target Layers"
+    },
+    "TerrainEditor.Layers.Folder.Browse": {
+      "source": "Choose the folder of the layer info assets."
+    },
+    "TerrainEditor.Layers.Folder.Hint": {
+      "source": "(Specify a default path)"
+    },
+    "TerrainEditor.Layers.Folder.Title": {
+      "source": "Set Target Layer Asset File Path"
+    },
+    "TerrainEditor.Layers.FromMaterials": {
+      "source": "Create Layers From Assigned Materials"
+    },
+    "TerrainEditor.Layers.Heightmap": {
+      "source": "Heightmap"
+    },
+    "TerrainEditor.Layers.InfoFailed": {
+      "source": "The layer info could not be created. The Output Log has the details."
+    },
+    "TerrainEditor.Layers.InfoInUse": {
+      "source": "Another target layer already uses this layer info"
+    },
+    "TerrainEditor.Layers.InfoMismatch": {
+      "source": "Can't use this layer info because the layer name does not match"
+    },
+    "TerrainEditor.Layers.InfoReserved": {
+      "source": "This layer info is reserved for internal usage"
+    },
+    "TerrainEditor.Layers.List": {
+      "source": "Target Layer List"
+    },
+    "TerrainEditor.Layers.Menu": {
+      "source": "Layer Actions"
+    },
+    "TerrainEditor.Layers.Menu.ClearHeight": {
+      "source": "Clear Heightmap Layer"
+    },
+    "TerrainEditor.Layers.Menu.ClearHeight.ToolTip": {
+      "source": "Clears all sculpting heightmap data for this edit layer."
+    },
+    "TerrainEditor.Layers.Menu.ClearVisibility": {
+      "source": "Clear Visibility Layer"
+    },
+    "TerrainEditor.Layers.Menu.ClearVisibility.ToolTip": {
+      "source": "Removes all holes painted in the visibility for this edit layer."
+    },
+    "TerrainEditor.Layers.Menu.ClearWeight": {
+      "source": "Clear Weightmap Layer"
+    },
+    "TerrainEditor.Layers.Menu.ClearWeight.ToolTip": {
+      "source": "Clears this target layer to 0% across the entire terrain on this edit layer."
+    },
+    "TerrainEditor.Layers.Menu.Fill": {
+      "source": "Fill Layer"
+    },
+    "TerrainEditor.Layers.Menu.Fill.ToolTip": {
+      "source": "Fills this layer to 100% across the entire terrain on this edit layer."
+    },
+    "TerrainEditor.Layers.Menu.Rename": {
+      "source": "Rename Layer"
+    },
+    "TerrainEditor.Layers.Menu.Rename.ToolTip": {
+      "source": "Rename this target layer."
+    },
+    "TerrainEditor.Layers.Menu.Transfer": {
+      "source": "Import From/Export To File..."
+    },
+    "TerrainEditor.Layers.Menu.Transfer.ToolTip": {
+      "source": "Opens the Terrain Import tool in order to import / export layers from / to external files."
+    },
+    "TerrainEditor.Layers.NameEmpty": {
+      "source": "Target layer name cannot be empty"
+    },
+    "TerrainEditor.Layers.NameExists": {
+      "source": "This target layer name already exists"
+    },
+    "TerrainEditor.Layers.NameReserved": {
+      "source": "This target layer name is reserved for internal usage"
+    },
+    "TerrainEditor.Layers.NoMaterialLayers": {
+      "source": "The materials of this terrain have no layers that are missing from the list."
+    },
+    "TerrainEditor.Layers.Notice.Empty": {
+      "source": "There are currently no target layers assigned to this terrain. Use the buttons above to add new ones or populate them from the material(s) currently assigned to the terrain."
+    },
+    "TerrainEditor.Layers.Notice.Filtered": {
+      "source": "All target layers assigned to this terrain are currently filtered. Use the buttons and/or the filter above to un-hide them."
+    },
+    "TerrainEditor.Layers.Notice.Missing": {
+      "source": "There are target layers with no layer info asset assigned. Create a new asset, select an existing one, or use the Auto-Fill button above to quickly set assets for all layers."
+    },
+    "TerrainEditor.Layers.One": {
+      "source": "1 Target Layer"
+    },
+    "TerrainEditor.Layers.Remove.Message": {
+      "source": "Are you sure you want to delete this layer?"
+    },
+    "TerrainEditor.Layers.Remove.Title": {
+      "source": "Delete Target Layer"
+    },
+    "TerrainEditor.Layers.Remove.ToolTip": {
+      "source": "Delete this layer."
+    },
+    "TerrainEditor.Layers.Sort.Alphabetical": {
+      "source": "Alphabetical"
+    },
+    "TerrainEditor.Layers.Sort.Alphabetical.ToolTip": {
+      "source": "Sort using alphabetical order."
+    },
+    "TerrainEditor.Layers.Sort.Ascending": {
+      "source": "Ascending"
+    },
+    "TerrainEditor.Layers.Sort.Ascending.ToolTip": {
+      "source": "Sort the items in ascending order."
+    },
+    "TerrainEditor.Layers.Sort.BlendMethod": {
+      "source": "By Blend Method"
+    },
+    "TerrainEditor.Layers.Sort.BlendMethod.ToolTip": {
+      "source": "Sort using the blending method."
+    },
+    "TerrainEditor.Layers.Sort.By": {
+      "source": "Sort By"
+    },
+    "TerrainEditor.Layers.Sort.Custom": {
+      "source": "Custom"
+    },
+    "TerrainEditor.Layers.Sort.Custom.ToolTip": {
+      "source": "Sort using your own order. Dragging a layer to another place also selects it."
+    },
+    "TerrainEditor.Layers.Sort.Default": {
+      "source": "Default"
+    },
+    "TerrainEditor.Layers.Sort.Default.ToolTip": {
+      "source": "Sort using the order in which the layers were added."
+    },
+    "TerrainEditor.Layers.Sort.Descending": {
+      "source": "Descending"
+    },
+    "TerrainEditor.Layers.Sort.Descending.ToolTip": {
+      "source": "Sort the items in descending order."
+    },
+    "TerrainEditor.Layers.Sort.ToolTip": {
+      "source": "Define how to sort the displayed layers."
+    },
+    "TerrainEditor.Layers.Sort.Type": {
+      "source": "Sort Type"
+    },
+    "TerrainEditor.Layers.Subtractive": {
+      "source": "Subtractive Blend"
+    },
+    "TerrainEditor.Layers.Subtractive.ToolTip": {
+      "source": "If enabled, this target layer's effect on this edit layer will be inverted, allowing a given edit layer to effectively decrease the target layer's weight from edit layers underneath."
+    },
+    "TerrainEditor.Layers.Thumbnail.GroupToolTip": {
+      "source": "{Name}\nBlend Method: {Method}\nBlend Group: {Group}"
+    },
+    "TerrainEditor.Layers.Thumbnail.ToolTip": {
+      "source": "{Name}\nBlend Method: {Method}"
+    },
+    "TerrainEditor.Layers.Unused.Heading": {
+      "source": "Layer Visibility"
+    },
+    "TerrainEditor.Layers.Unused.Hide": {
+      "source": "Hide unused layers"
+    },
+    "TerrainEditor.Layers.Unused.Hide.ToolTip": {
+      "source": "Only show the target layers that are painted on the terrain."
+    },
+    "TerrainEditor.Layers.Unused.Show": {
+      "source": "Show all layers"
+    },
+    "TerrainEditor.Layers.Unused.Show.ToolTip": {
+      "source": "Show every target layer of the terrain."
+    },
+    "TerrainEditor.Layers.Unused.ToolTip": {
+      "source": "Define whether to display unused layers."
+    },
+    "TerrainEditor.Layers.Visibility": {
+      "source": "Visibility"
+    },
+    "TerrainEditor.Mode.Name": {
+      "source": "Terrain"
+    },
+    "TerrainEditor.New.CreateFailed": {
+      "source": "The terrain could not be created. The Output Log has the details."
+    },
+    "TerrainEditor.New.FileSizeChanged": {
+      "source": "The heightmap file now has a different size, so the terrain size was chosen again. Check it and import again."
+    },
+    "TerrainEditor.New.LayerFileWithoutInfo": {
+      "source": "Can't import a layer file without a layer info"
+    },
+    "TerrainEditor.New.Layers": {
+      "source": "Layers"
+    },
+    "TerrainEditor.New.Layers.AutoFill": {
+      "source": "Find and assign the layer info assets of the layers of the material."
+    },
+    "TerrainEditor.New.Layers.Browse": {
+      "source": "Choose the weight file of this layer."
+    },
+    "TerrainEditor.New.Layers.CreateInfo": {
+      "source": "Create Layer Info"
+    },
+    "TerrainEditor.New.Layers.Hint": {
+      "source": "Hint: Assign a material to see the terrain layers it handles. Use Auto-Fill button to populate layer assets."
+    },
+    "TerrainEditor.Panel.Actions": {
+      "source": "Create or Import"
+    },
+    "TerrainEditor.Panel.BrushKind": {
+      "source": "Brush Type"
+    },
+    "TerrainEditor.Panel.BrushKind.Alpha": {
+      "source": "Alpha brush, orients a mask image with the brush stroke"
+    },
+    "TerrainEditor.Panel.BrushKind.Circle": {
+      "source": "Simple circular brush"
+    },
+    "TerrainEditor.Panel.BrushKind.Component": {
+      "source": "Work with entire terrain components"
+    },
+    "TerrainEditor.Panel.BrushKind.Pattern": {
+      "source": "Pattern brush, tiles a mask image across the terrain"
+    },
+    "TerrainEditor.Panel.BrushKind.Region": {
+      "source": "Paste into the entire region gizmo"
+    },
+    "TerrainEditor.Panel.BrushKind.ToolTip": {
+      "source": "Selects the type of brush to use."
+    },
+    "TerrainEditor.Panel.BrushRadius": {
+      "source": "Brush Size"
+    },
+    "TerrainEditor.Panel.BrushRadius.ToolTip": {
+      "source": "Radius of the brush. The maximum slider and input values can be set in the Terrain project settings."
+    },
+    "TerrainEditor.Panel.BrushShape": {
+      "source": "Brush Falloff"
+    },
+    "TerrainEditor.Panel.BrushShape.Linear": {
+      "source": "Sharp, linear falloff"
+    },
+    "TerrainEditor.Panel.BrushShape.Smooth": {
+      "source": "Smooth falloff"
+    },
+    "TerrainEditor.Panel.BrushShape.Spherical": {
+      "source": "Spherical falloff, smooth at the center and sharp at the edge"
+    },
+    "TerrainEditor.Panel.BrushShape.Tip": {
+      "source": "Tip falloff, sharp at the center and smooth at the edge"
+    },
+    "TerrainEditor.Panel.BrushShape.ToolTip": {
+      "source": "Selects the profile shape of the brush falloff."
+    },
+    "TerrainEditor.Panel.Category.Brush": {
+      "source": "Brush Settings"
+    },
+    "TerrainEditor.Panel.Category.EditLayers": {
+      "source": "Edit Layers"
+    },
+    "TerrainEditor.Panel.Category.Editor": {
+      "source": "Terrain Editor"
+    },
+    "TerrainEditor.Panel.Category.Layers": {
+      "source": "Target Layers"
+    },
+    "TerrainEditor.Panel.Category.Mask": {
+      "source": "Select Mask"
+    },
+    "TerrainEditor.Panel.Category.New": {
+      "source": "New Terrain"
+    },
+    "TerrainEditor.Panel.Category.Resize": {
+      "source": "Change Component Size"
+    },
+    "TerrainEditor.Panel.Category.Splines": {
+      "source": "Splines"
+    },
+    "TerrainEditor.Panel.Category.Tool": {
+      "source": "Tool Settings"
+    },
+    "TerrainEditor.Panel.Category.Transfer": {
+      "source": "Import / Export"
+    },
+    "TerrainEditor.Panel.ClearRegion": {
+      "source": "Clear Region Selection"
+    },
+    "TerrainEditor.Panel.ClearRegion.ToolTip": {
+      "source": "Removes all painted regions from the current selection"
+    },
+    "TerrainEditor.Panel.ClearSelection": {
+      "source": "Clear Component Selection"
+    },
+    "TerrainEditor.Panel.ClearSelection.ToolTip": {
+      "source": "Deselect all terrain components."
+    },
+    "TerrainEditor.Panel.Count": {
+      "source": "Number of Components"
+    },
+    "TerrainEditor.Panel.Count.ToolTip": {
+      "source": "The number of components in the X and Y direction, determining the overall size of the terrain."
+    },
+    "TerrainEditor.Panel.Create": {
+      "source": "Create"
+    },
+    "TerrainEditor.Panel.Create.ToolTip": {
+      "source": "Create a new terrain in the open level."
+    },
+    "TerrainEditor.Panel.Cropped": {
+      "source": "The heightmap file ({FileWidth}×{FileHeight}) is bigger than the terrain ({Width}×{Height}). Only the middle of the file is used."
+    },
+    "TerrainEditor.Panel.File": {
+      "source": "Heightmap File"
+    },
+    "TerrainEditor.Panel.File.Browse": {
+      "source": "Choose a heightmap file."
+    },
+    "TerrainEditor.Panel.File.Hint": {
+      "source": "(Please specify a file)"
+    },
+    "TerrainEditor.Panel.File.ToolTip": {
+      "source": "The heightmap file to import."
+    },
+    "TerrainEditor.Panel.FileSize": {
+      "source": "Heightmap Resolution"
+    },
+    "TerrainEditor.Panel.FileSize.Invalid": {
+      "source": "(invalid)"
+    },
+    "TerrainEditor.Panel.FileSize.Option": {
+      "source": "{Width}×{Height}"
+    },
+    "TerrainEditor.Panel.FileSize.ToolTip": {
+      "source": "Possible resolutions for the selected file."
+    },
+    "TerrainEditor.Panel.FillWorld": {
+      "source": "Fill World"
+    },
+    "TerrainEditor.Panel.FillWorld.ToolTip": {
+      "source": "Automatically set the component count such that the terrain fills the entire world (up to the maximum supported terrain resolution)."
+    },
+    "TerrainEditor.Panel.Fit": {
+      "source": "Fit To Data"
+    },
+    "TerrainEditor.Panel.Fit.ToolTip": {
+      "source": "Try to find a section size and number of sections that exactly matches the dimensions of the import data."
+    },
+    "TerrainEditor.Panel.HeightDropper.Escape": {
+      "source": "Esc"
+    },
+    "TerrainEditor.Panel.HeightDropper.Picking.ToolTip": {
+      "source": "Hit Escape key to stop the eye dropper"
+    },
+    "TerrainEditor.Panel.HeightDropper.ToolTip": {
+      "source": "Activates the eye dropper for selecting a terrain height."
+    },
+    "TerrainEditor.Panel.Holeless": {
+      "source": "Some areas cannot show holes because their component or terrain material has no Terrain Visibility Mask node."
+    },
+    "TerrainEditor.Panel.Holeless.Name": {
+      "source": "Terrain Visibility Mask"
+    },
+    "TerrainEditor.Panel.Import": {
+      "source": "Import"
+    },
+    "TerrainEditor.Panel.Import.ToolTip": {
+      "source": "Create a new terrain in the open level from the heightmap file."
+    },
+    "TerrainEditor.Panel.Mirror.Apply": {
+      "source": "Apply Mirror"
+    },
+    "TerrainEditor.Panel.Mirror.ApplyButton": {
+      "source": "Apply"
+    },
+    "TerrainEditor.Panel.Mirror.ApplyButton.ToolTip": {
+      "source": "Apply the mirror operation to the current terrain edit layer"
+    },
+    "TerrainEditor.Panel.Mirror.Recenter": {
+      "source": "Recenter"
+    },
+    "TerrainEditor.Panel.Mirror.Recenter.ToolTip": {
+      "source": "Center the mirror point on the current terrain"
+    },
+    "TerrainEditor.Panel.NoLayerLimit": {
+      "source": "This terrain has no layer limit. Set Max Painted Layers Per Component on the Terrain actor to limit the layers."
+    },
+    "TerrainEditor.Panel.NoLayerLimit.Name": {
+      "source": "Max Painted Layers Per Component"
+    },
+    "TerrainEditor.Panel.PaintFlatten.Both": {
+      "source": "Both"
+    },
+    "TerrainEditor.Panel.PaintFlatten.Both.ToolTip": {
+      "source": "Raise and lower the weights."
+    },
+    "TerrainEditor.Panel.PaintFlatten.Lower": {
+      "source": "Lower"
+    },
+    "TerrainEditor.Panel.PaintFlatten.Lower.ToolTip": {
+      "source": "Only lower higher weights."
+    },
+    "TerrainEditor.Panel.PaintFlatten.Raise": {
+      "source": "Raise"
+    },
+    "TerrainEditor.Panel.PaintFlatten.Raise.ToolTip": {
+      "source": "Only raise lower weights."
+    },
+    "TerrainEditor.Panel.Ramp": {
+      "source": "Ramp"
+    },
+    "TerrainEditor.Panel.Ramp.Add": {
+      "source": "Add Ramp"
+    },
+    "TerrainEditor.Panel.Ramp.Add.ToolTip": {
+      "source": "Applies the current ramp to the height map of the currently selected edit layer"
+    },
+    "TerrainEditor.Panel.Ramp.Apply": {
+      "source": "Apply Ramp"
+    },
+    "TerrainEditor.Panel.Ramp.Hint": {
+      "source": "Click to add ramp points, then press \"Add Ramp\"."
+    },
+    "TerrainEditor.Panel.Ramp.Reset": {
+      "source": "Reset"
+    },
+    "TerrainEditor.Panel.Ramp.Reset.ToolTip": {
+      "source": "Clear the added ramp points"
+    },
+    "TerrainEditor.Panel.Region.Clear": {
+      "source": "Clear Gizmo Data"
+    },
+    "TerrainEditor.Panel.Region.Clear.ToolTip": {
+      "source": "Clears the gizmo of any copied data."
+    },
+    "TerrainEditor.Panel.Region.Copy": {
+      "source": "Copy Data to Gizmo"
+    },
+    "TerrainEditor.Panel.Region.Copy.ToolTip": {
+      "source": "Copies the data within the gizmo bounds to the gizmo taking into account any masking from selected regions."
+    },
+    "TerrainEditor.Panel.Region.Export": {
+      "source": "Export"
+    },
+    "TerrainEditor.Panel.Region.Export.ToolTip": {
+      "source": "Exports the copied heights and painted layers from the gizmo. Each is written to its own file."
+    },
+    "TerrainEditor.Panel.Region.File": {
+      "source": "Gizmo Heightmap File"
+    },
+    "TerrainEditor.Panel.Region.File.Browse": {
+      "source": "Choose the heightmap file to import."
+    },
+    "TerrainEditor.Panel.Region.File.ToolTip": {
+      "source": "The heightmap file to import into the gizmo. It is fitted to the size of the gizmo."
+    },
+    "TerrainEditor.Panel.Region.FileActions": {
+      "source": "Import or Export Gizmo"
+    },
+    "TerrainEditor.Panel.Region.Files": {
+      "source": "Gizmo Import / Export"
+    },
+    "TerrainEditor.Panel.Region.Fit": {
+      "source": "Fit Gizmo to Selected Regions"
+    },
+    "TerrainEditor.Panel.Region.Fit.ToolTip": {
+      "source": "Positions and resizes the gizmo so that it completely encompasses all region selections, or the selected components when no region is selected."
+    },
+    "TerrainEditor.Panel.Region.FitHeights": {
+      "source": "Fit Height Values to Gizmo Size"
+    },
+    "TerrainEditor.Panel.Region.FitHeights.ToolTip": {
+      "source": "Scales the data in the gizmo to fit the gizmo's Z size"
+    },
+    "TerrainEditor.Panel.Region.Import": {
+      "source": "Import"
+    },
+    "TerrainEditor.Panel.Region.Import.ToolTip": {
+      "source": "Imports the heightmap file and the checked layer files into the gizmo. This replaces the copied data."
+    },
+    "TerrainEditor.Panel.Region.Snap.Component": {
+      "source": "Component"
+    },
+    "TerrainEditor.Panel.Region.Snap.None": {
+      "source": "None"
+    },
+    "TerrainEditor.Panel.Region.Snap.Vertex": {
+      "source": "Vertex"
+    },
+    "TerrainEditor.Panel.Resize.Apply": {
+      "source": "Apply"
+    },
+    "TerrainEditor.Panel.Resize.Apply.ToolTip": {
+      "source": "Replace the terrain with one that has the new component size. The heights, paint layers and edit layers are kept."
+    },
+    "TerrainEditor.Panel.Resize.Count": {
+      "source": "Number of Components"
+    },
+    "TerrainEditor.Panel.Resize.Count.ToolTip": {
+      "source": "Number of components in resulting terrain."
+    },
+    "TerrainEditor.Panel.Resize.Grid": {
+      "source": "Region Grid Size"
+    },
+    "TerrainEditor.Panel.Resize.Grid.ToolTip": {
+      "source": "Number of components per terrain region along each side. World streaming loads and unloads a region as a whole. 0 keeps the whole terrain in one actor."
+    },
+    "TerrainEditor.Panel.Resize.New": {
+      "source": "New"
+    },
+    "TerrainEditor.Panel.Resize.New.ToolTip": {
+      "source": "The properties the terrain will have after the resize operation is completed."
+    },
+    "TerrainEditor.Panel.Resize.NoGrid": {
+      "source": "None"
+    },
+    "TerrainEditor.Panel.Resize.Original": {
+      "source": "Original"
+    },
+    "TerrainEditor.Panel.Resize.Original.ToolTip": {
+      "source": "The properties of the terrain as it currently exists."
+    },
+    "TerrainEditor.Panel.Resize.Resolution": {
+      "source": "Overall Resolution"
+    },
+    "TerrainEditor.Panel.Resize.Resolution.ToolTip": {
+      "source": "Overall resolution of the entire terrain in vertices."
+    },
+    "TerrainEditor.Panel.Resize.SectionCount": {
+      "source": "Sections Per Component"
+    },
+    "TerrainEditor.Panel.Resize.SectionCount.ToolTip": {
+      "source": "Number of sections per terrain component."
+    },
+    "TerrainEditor.Panel.Resize.SectionSize": {
+      "source": "Section Size"
+    },
+    "TerrainEditor.Panel.Resize.SectionSize.ToolTip": {
+      "source": "Number of quads per terrain section."
+    },
+    "TerrainEditor.Panel.Resize.Size": {
+      "source": "{Width}×{Height}"
+    },
+    "TerrainEditor.Panel.Resize.Total": {
+      "source": "Total Components"
+    },
+    "TerrainEditor.Panel.Resize.Total.ToolTip": {
+      "source": "The total number of components in the terrain."
+    },
+    "TerrainEditor.Panel.Resolution": {
+      "source": "Overall Resolution"
+    },
+    "TerrainEditor.Panel.Resolution.ImportToolTip": {
+      "source": "Overall final resolution of the imported terrain in vertices."
+    },
+    "TerrainEditor.Panel.Resolution.ToolTip": {
+      "source": "Overall final resolution of the new terrain in vertices."
+    },
+    "TerrainEditor.Panel.Scale": {
+      "source": "Scale"
+    },
+    "TerrainEditor.Panel.Scale.ToolTip": {
+      "source": "The scale of the new terrain. This is the distance between each vertex on the terrain, defaulting to 100 units. X and Y are always the same."
+    },
+    "TerrainEditor.Panel.SectionCount": {
+      "source": "Sections Per Component"
+    },
+    "TerrainEditor.Panel.SectionCount.Four": {
+      "source": "2×2 Sections"
+    },
+    "TerrainEditor.Panel.SectionCount.One": {
+      "source": "1×1 Section"
+    },
+    "TerrainEditor.Panel.SectionCount.ToolTip": {
+      "source": "Number of sections per terrain component. A component is the unit of drawing and culling."
+    },
+    "TerrainEditor.Panel.SectionSize": {
+      "source": "Section Size"
+    },
+    "TerrainEditor.Panel.SectionSize.Option": {
+      "source": "{Quads}×{Quads} Quads"
+    },
+    "TerrainEditor.Panel.SectionSize.ToolTip": {
+      "source": "Number of quads per terrain section. A section is the unit of level of detail, so bigger sections use less CPU time and smaller sections blend in smaller steps."
+    },
+    "TerrainEditor.Panel.Selected": {
+      "source": "Selected Components"
+    },
+    "TerrainEditor.Panel.Selected.ToolTip": {
+      "source": "The number of selected components in the edited terrain."
+    },
+    "TerrainEditor.Panel.Source": {
+      "source": "Source"
+    },
+    "TerrainEditor.Panel.Source.Create": {
+      "source": "Create New"
+    },
+    "TerrainEditor.Panel.Source.Create.ToolTip": {
+      "source": "Create a new flat terrain."
+    },
+    "TerrainEditor.Panel.Source.Import": {
+      "source": "Import from File"
+    },
+    "TerrainEditor.Panel.Source.Import.ToolTip": {
+      "source": "Create a new terrain from a heightmap file."
+    },
+    "TerrainEditor.Panel.Splines.AutoRotate": {
+      "source": "Use Auto Rotate Point"
+    },
+    "TerrainEditor.Panel.Splines.AutoRotate.ToolTip": {
+      "source": "If enabled, the spline point auto-rotates to maintain a smooth spline after releasing the mouse button."
+    },
+    "TerrainEditor.Panel.Splines.AutoRotateForward": {
+      "source": "Auto-Rotate Always Forward"
+    },
+    "TerrainEditor.Panel.Splines.AutoRotateForward.ToolTip": {
+      "source": "If enabled, the spline point auto-rotates in a forward direction to maintain a consistent orientation after releasing the mouse button."
+    },
+    "TerrainEditor.Panel.Splines.CreateLayer": {
+      "source": "Create Splines Layer"
+    },
+    "TerrainEditor.Panel.Splines.CreateLayer.ToolTip": {
+      "source": "Add an edit layer that receives the heights and paint of the splines."
+    },
+    "TerrainEditor.Panel.Splines.Notice": {
+      "source": "Splines Layer"
+    },
+    "TerrainEditor.Panel.Splines.Points": {
+      "source": "Points"
+    },
+    "TerrainEditor.Panel.Splines.Points.ToolTip": {
+      "source": "Select all spline points of this terrain."
+    },
+    "TerrainEditor.Panel.Splines.Segments": {
+      "source": "Segments"
+    },
+    "TerrainEditor.Panel.Splines.Segments.ToolTip": {
+      "source": "Select all spline segments of this terrain."
+    },
+    "TerrainEditor.Panel.Splines.SelectAll": {
+      "source": "Select all"
+    },
+    "TerrainEditor.Panel.Target.ToolTip": {
+      "source": "The terrain that the tools edit."
+    },
+    "TerrainEditor.Panel.Target.Unnamed": {
+      "source": "(unnamed terrain)"
+    },
+    "TerrainEditor.Panel.Total": {
+      "source": "Total Components"
+    },
+    "TerrainEditor.Panel.Total.ToolTip": {
+      "source": "The total number of components that will be created for this terrain."
+    },
+    "TerrainEditor.Panel.Transfer.Action": {
+      "source": "Import or Export"
+    },
+    "TerrainEditor.Panel.Transfer.Export": {
+      "source": "Export"
+    },
+    "TerrainEditor.Panel.Transfer.Export.ToolTip": {
+      "source": "Export the checked heightmap and layers of the terrain to files."
+    },
+    "TerrainEditor.Panel.Transfer.ExportFile": {
+      "source": "Heightmap Export File"
+    },
+    "TerrainEditor.Panel.Transfer.ExportFile.Browse": {
+      "source": "Choose where to save the heightmap."
+    },
+    "TerrainEditor.Panel.Transfer.ExportFile.ToolTip": {
+      "source": "The file that the heights of the terrain are written to."
+    },
+    "TerrainEditor.Panel.Transfer.Heightmap.ToolTip": {
+      "source": "Import or export the heightmap."
+    },
+    "TerrainEditor.Panel.Transfer.Import": {
+      "source": "Import"
+    },
+    "TerrainEditor.Panel.Transfer.Import.ToolTip": {
+      "source": "Import the checked files into the selected edit layer of the terrain."
+    },
+    "TerrainEditor.Panel.Transfer.Mode": {
+      "source": "Mode"
+    },
+    "TerrainEditor.PatchDetails.Failed": {
+      "source": "{Action} failed. The patches were not changed."
+    },
+    "TerrainEditor.PatchDetails.LayerNotFound": {
+      "source": "Layer Not Found"
+    },
+    "TerrainEditor.PatchDetails.PartlyChanged": {
+      "source": "{Action} failed and could not be undone. Some patches may have changed."
+    },
+    "TerrainEditor.PatchDetails.RefusedDisabled": {
+      "source": "The patch is disabled."
+    },
+    "TerrainEditor.PatchDetails.RefusedMany": {
+      "source": "{Action} did not change {Refused} of {Total} patches. {Reason}"
+    },
+    "TerrainEditor.PatchDetails.RefusedNone": {
+      "source": "Nothing to do."
+    },
+    "TerrainEditor.PatchDetails.RefusedNotBound": {
+      "source": "The patch is not assigned to a terrain and a patch edit layer."
+    },
+    "TerrainEditor.PatchDetails.RefusedNothingToStore": {
+      "source": "The terrain has no paint layer whose weight patch uses internal data."
+    },
+    "TerrainEditor.PatchDetails.RefusedOne": {
+      "source": "{Action} did not change the patch. {Reason}"
+    },
+    "TerrainEditor.PatchDetails.RefusedTextureAsset": {
+      "source": "The heights come from a texture asset. Change the source mode first."
+    },
+    "TerrainEditor.PatchDetails.RefusedZeroSize": {
+      "source": "The size or scale of the patch or its terrain is zero."
+    },
+    "TerrainEditor.PatchDetails.ReinitializeHeight": {
+      "source": "Reinitialize Height"
+    },
+    "TerrainEditor.PatchDetails.ReinitializeHeightTip": {
+      "source": "Store the current height of the terrain below the patch in the patch. The source mode becomes Internal."
+    },
+    "TerrainEditor.PatchDetails.ReinitializeWeights": {
+      "source": "Reinitialize Weights"
+    },
+    "TerrainEditor.PatchDetails.ReinitializeWeightsTip": {
+      "source": "Store the current weights of every paint layer of the terrain in weight patches."
+    },
+    "TerrainEditor.PatchDetails.SnapToTerrain": {
+      "source": "Snap To Terrain"
+    },
+    "TerrainEditor.PatchDetails.SnapToTerrainTip": {
+      "source": "Align the location, rotation and size of the patch with the vertices of the terrain."
+    },
+    "TerrainEditor.Patches.Fix": {
+      "source": "Fix Patch Bindings"
+    },
+    "TerrainEditor.Patches.FixTip": {
+      "source": "Assign every such patch to a patch edit layer. A layer is created when the terrain has none."
+    },
+    "TerrainEditor.Patches.UnassignedMany": {
+      "source": "{Count} terrain patches are not assigned to an edit layer. They do not change the terrain."
+    },
+    "TerrainEditor.Patches.UnassignedOne": {
+      "source": "1 terrain patch is not assigned to an edit layer. It does not change the terrain."
+    },
+    "TerrainEditor.Patches.UnfixedMany": {
+      "source": "{Count} terrain patches could not be assigned to an edit layer. The Output Log has the details."
+    },
+    "TerrainEditor.Patches.UnfixedOne": {
+      "source": "1 terrain patch could not be assigned to an edit layer. The Output Log has the details."
+    },
+    "TerrainEditor.PolyteStatus.Checking": {
+      "source": "{Count} checking"
+    },
+    "TerrainEditor.PolyteStatus.DrawDistance": {
+      "source": "{Count} with a draw distance"
+    },
+    "TerrainEditor.PolyteStatus.Hidden": {
+      "source": "{Count} hidden"
+    },
+    "TerrainEditor.PolyteStatus.Join": {
+      "source": "{Status}, {Next}"
+    },
+    "TerrainEditor.PolyteStatus.Loading": {
+      "source": "{Count} loading"
+    },
+    "TerrainEditor.PolyteStatus.Missing": {
+      "source": "{Count} without a mesh"
+    },
+    "TerrainEditor.PolyteStatus.Mixed": {
+      "source": "{Count} with mixed draw settings"
+    },
+    "TerrainEditor.PolyteStatus.Ready": {
+      "source": "Ready {Count} of {Total}"
+    },
+    "TerrainEditor.PolyteStatus.Stale": {
+      "source": "{Count} need a save"
+    },
+    "TerrainEditor.PolyteStatus.ToolTip": {
+      "source": "The Polyte meshes of the selected terrain actors. Parts without a ready mesh are drawn as a heightmap.\nNeed a save: the terrain changed since the level was saved. Saving the level builds the meshes.\nLoading: the mesh is being built or loaded.\nChecking: the terrain is being compared with the saved mesh.\nWithout a mesh: the mesh or its material could not be made. See the log.\nMixed draw settings: the terrain components of one mesh use different draw settings, such as shadows.\nWith a draw distance: components with a maximum draw distance are always drawn as a heightmap."
+    },
+    "TerrainEditor.ProxyDetails.ComponentCount": {
+      "source": "Component Count"
+    },
+    "TerrainEditor.ProxyDetails.ComponentResolution": {
+      "source": "Component Resolution (Verts)"
+    },
+    "TerrainEditor.ProxyDetails.ComponentSubsections": {
+      "source": "Component Subsections"
+    },
+    "TerrainEditor.ProxyDetails.Count": {
+      "source": "{Count}"
+    },
+    "TerrainEditor.ProxyDetails.Information": {
+      "source": "Information"
+    },
+    "TerrainEditor.ProxyDetails.Inherited": {
+      "source": "This property is inherited from the parent terrain."
+    },
+    "TerrainEditor.ProxyDetails.OverallResolution": {
+      "source": "Overall Resolution (Verts)"
+    },
+    "TerrainEditor.ProxyDetails.Override": {
+      "source": "Check this box to override the parent terrain's property."
+    },
+    "TerrainEditor.ProxyDetails.PolyteStatus": {
+      "source": "Status"
+    },
+    "TerrainEditor.ProxyDetails.RegionCount": {
+      "source": "Region Count"
+    },
+    "TerrainEditor.ProxyDetails.Resolution": {
+      "source": "Resolution (Verts)"
+    },
+    "TerrainEditor.ProxyDetails.Size": {
+      "source": "{X} x {Y}"
+    },
+    "TerrainEditor.ProxyDetails.TotalComponentCount": {
+      "source": "Total Component Count"
+    },
+    "TerrainEditor.Region.ExportChanged": {
+      "source": "The copied data changed while the files were chosen. Export again."
+    },
+    "TerrainEditor.Region.MissingFile": {
+      "source": "Choose the gizmo heightmap file and a file for every checked layer."
+    },
+    "TerrainEditor.Resize.Empty": {
+      "source": "This terrain has no components."
+    },
+    "TerrainEditor.Resize.Failed": {
+      "source": "The new component size or region grid could not be applied. The Output Log has the details."
+    },
+    "TerrainEditor.Resize.InvalidGrid": {
+      "source": "Choose a region grid size of 0 to 256 components."
+    },
+    "TerrainEditor.Resize.InvalidSize": {
+      "source": "Choose a section size and a number of sections."
+    },
+    "TerrainEditor.Resize.NoRegions": {
+      "source": "This level uses world streaming, but the terrain has no regions, so all of it stays loaded."
+    },
+    "TerrainEditor.Resize.NothingLeft": {
+      "source": "No component of this terrain would be left after clipping it. Choose another resize mode."
+    },
+    "TerrainEditor.Resize.TooLarge": {
+      "source": "The terrain would be larger than the maximum supported terrain resolution. Choose a smaller component size, or another resize mode."
+    },
+    "TerrainEditor.SplineDetails.AddNextPoint": {
+      "source": "Add next point to current selection."
+    },
+    "TerrainEditor.SplineDetails.AddNextSegment": {
+      "source": "Add next segment to current selection."
+    },
+    "TerrainEditor.SplineDetails.AddPreviousPoint": {
+      "source": "Add previous point to current selection."
+    },
+    "TerrainEditor.SplineDetails.AddPreviousSegment": {
+      "source": "Add previous segment to current selection."
+    },
+    "TerrainEditor.SplineDetails.AllPoints": {
+      "source": "Select all points."
+    },
+    "TerrainEditor.SplineDetails.AllSegments": {
+      "source": "Select all segments."
+    },
+    "TerrainEditor.SplineDetails.Category": {
+      "source": "Terrain Spline"
+    },
+    "TerrainEditor.SplineDetails.FirstPoint": {
+      "source": "Select first spline point."
+    },
+    "TerrainEditor.SplineDetails.FirstSegment": {
+      "source": "Select first spline segment."
+    },
+    "TerrainEditor.SplineDetails.Flip": {
+      "source": "Flip Selected Segment(s)"
+    },
+    "TerrainEditor.SplineDetails.LastPoint": {
+      "source": "Select last spline point."
+    },
+    "TerrainEditor.SplineDetails.LastSegment": {
+      "source": "Select last spline segment."
+    },
+    "TerrainEditor.SplineDetails.NextPoint": {
+      "source": "Select next point."
+    },
+    "TerrainEditor.SplineDetails.NextSegment": {
+      "source": "Select next segment."
+    },
+    "TerrainEditor.SplineDetails.Owner": {
+      "source": "Owner: {Name}"
+    },
+    "TerrainEditor.SplineDetails.OwnerName": {
+      "source": "Owner"
+    },
+    "TerrainEditor.SplineDetails.PreviousPoint": {
+      "source": "Select previous point."
+    },
+    "TerrainEditor.SplineDetails.PreviousSegment": {
+      "source": "Select previous segment."
+    },
+    "TerrainEditor.SplineDetails.SelectPoints": {
+      "source": "Select Spline Points"
+    },
+    "TerrainEditor.SplineDetails.SelectSegments": {
+      "source": "Select Spline Segments"
+    },
+    "TerrainEditor.SplineDetails.SocketMissing": {
+      "source": "{Name} (missing)"
+    },
+    "TerrainEditor.SplineDetails.SocketNoMesh": {
+      "source": "{Name} (no mesh)"
+    },
+    "TerrainEditor.SplineDetails.SocketUnread": {
+      "source": "{Name} (mesh not loaded)"
+    },
+    "TerrainEditor.SplineDetails.ToPoints": {
+      "source": "Switch selected segments to points."
+    },
+    "TerrainEditor.SplineDetails.ToSegments": {
+      "source": "Switch selected points to segments."
+    },
+    "TerrainEditor.Splines.BadPlacement": {
+      "source": "A mesh of the splines could not be placed, because its placement is not finite. The Output Log has the details."
+    },
+    "TerrainEditor.Splines.BadTiling": {
+      "source": "The splines paint the layer \"{Layer}\" without its falloff modulation, because the tiling of the modulation is near zero."
+    },
+    "TerrainEditor.Splines.Failed": {
+      "source": "The splines could not be applied to this terrain. The Output Log has the details."
+    },
+    "TerrainEditor.Splines.FlatMesh": {
+      "source": "A mesh of the splines is not placed, because it has no size along its forward or side axis. The Output Log has the details."
+    },
+    "TerrainEditor.Splines.JoinNeighbors": {
+      "source": "Control point has two segments attached, do you want to join them?"
+    },
+    "TerrainEditor.Splines.MeshesFailed": {
+      "source": "The meshes of the splines could not be updated. The Output Log has the details."
+    },
+    "TerrainEditor.Splines.NoLayer": {
+      "source": "This terrain has no Splines edit layer, so splines do not change it."
+    },
+    "TerrainEditor.Splines.NoLayerInfo": {
+      "source": "The splines name the paint layer \"{Layer}\", but it has no layer info, so it is not painted."
+    },
+    "TerrainEditor.Splines.UnknownLayer": {
+      "source": "The splines name the paint layer \"{Layer}\", but this terrain has no such target layer, so it is not painted."
+    },
+    "TerrainEditor.Splines.UnreadableMesh": {
+      "source": "A mesh of the splines could not be read, so the segments that use it keep their old meshes. The Output Log has the details."
+    },
+    "TerrainEditor.Splines.UnreadableModulation": {
+      "source": "The splines could not paint the layer \"{Layer}\", so it keeps its old weights: its falloff modulation texture could not be read. The Output Log has the details."
+    },
+    "TerrainEditor.Tool.Add": {
+      "source": "Add"
+    },
+    "TerrainEditor.Tool.Add.Description": {
+      "source": "Add new components to the terrain. A green outline shows where they can be added."
+    },
+    "TerrainEditor.Tool.CopyPaste": {
+      "source": "Copy/Paste"
+    },
+    "TerrainEditor.Tool.CopyPaste.Description": {
+      "source": "Copy terrain data from one area to another, or to another terrain. Move the region gizmo over an area, copy the data to the gizmo, then move the gizmo and paste with the brush."
+    },
+    "TerrainEditor.Tool.Delete": {
+      "source": "Delete"
+    },
+    "TerrainEditor.Tool.Delete.Description": {
+      "source": "Delete the selected terrain components, or the ones under the brush."
+    },
+    "TerrainEditor.Tool.Erase": {
+      "source": "Erase"
+    },
+    "TerrainEditor.Tool.Erase.Description": {
+      "source": "Erase the height data of the edit layer."
+    },
+    "TerrainEditor.Tool.Erosion": {
+      "source": "Erosion"
+    },
+    "TerrainEditor.Tool.Erosion.Description": {
+      "source": "Thermal Erosion - Simulates erosion caused by the movement of soil from higher areas to lower areas."
+    },
+    "TerrainEditor.Tool.Flatten": {
+      "source": "Flatten"
+    },
+    "TerrainEditor.Tool.Flatten.Description": {
+      "source": "Flatten an area of height data to the height of the clicked point or a target height."
+    },
+    "TerrainEditor.Tool.HydroErosion": {
+      "source": "Hydro"
+    },
+    "TerrainEditor.Tool.HydroErosion.Description": {
+      "source": "Hydro Erosion - Simulates erosion caused by rainfall."
+    },
+    "TerrainEditor.Tool.ImportExport": {
+      "source": "Import Export"
+    },
+    "TerrainEditor.Tool.ImportExport.Description": {
+      "source": "Import or export the heightmap and the layers of the terrain."
+    },
+    "TerrainEditor.Tool.Mask": {
+      "source": "Region Selection"
+    },
+    "TerrainEditor.Tool.Mask.Description": {
+      "source": "Select a region of the terrain to use as a mask for other tools. Shift+Click to remove from the region."
+    },
+    "TerrainEditor.Tool.Mirror": {
+      "source": "Mirror"
+    },
+    "TerrainEditor.Tool.Mirror.Description": {
+      "source": "Copy one side of a terrain to the other side so that you can easily mirror or rotate the terrain geometry along the X or Y axis."
+    },
+    "TerrainEditor.Tool.New": {
+      "source": "New"
+    },
+    "TerrainEditor.Tool.New.Description": {
+      "source": "Create or import a new terrain."
+    },
+    "TerrainEditor.Tool.Noise": {
+      "source": "Noise"
+    },
+    "TerrainEditor.Tool.Noise.Description": {
+      "source": "Add noise to the height data."
+    },
+    "TerrainEditor.Tool.Paint": {
+      "source": "Paint"
+    },
+    "TerrainEditor.Tool.Paint.Description": {
+      "source": "Paint weight data. Click to paint, Shift+Click to erase."
+    },
+    "TerrainEditor.Tool.PaintFlatten.Description": {
+      "source": "Flatten the weights of the selected target layer to the weight of the clicked point."
+    },
+    "TerrainEditor.Tool.PaintNoise.Description": {
+      "source": "Add noise to the weights of the selected target layer."
+    },
+    "TerrainEditor.Tool.PaintSmooth.Description": {
+      "source": "Smooth the weights of the selected target layer under the brush."
+    },
+    "TerrainEditor.Tool.Ramp": {
+      "source": "Ramp"
+    },
+    "TerrainEditor.Tool.Ramp.Description": {
+      "source": "Creates a ramp between two points."
+    },
+    "TerrainEditor.Tool.Resize": {
+      "source": "Resize"
+    },
+    "TerrainEditor.Tool.Resize.Description": {
+      "source": "Change the component size of the terrain."
+    },
+    "TerrainEditor.Tool.Sculpt": {
+      "source": "Sculpt"
+    },
+    "TerrainEditor.Tool.Sculpt.Description": {
+      "source": "Sculpt height data. Click to raise, Shift+Click to lower."
+    },
+    "TerrainEditor.Tool.Select": {
+      "source": "Select"
+    },
+    "TerrainEditor.Tool.Select.Description": {
+      "source": "Select terrain components to limit later tools, or to edit their details."
+    },
+    "TerrainEditor.Tool.Smooth": {
+      "source": "Smooth"
+    },
+    "TerrainEditor.Tool.Smooth.Description": {
+      "source": "Smooth the height data under the brush."
+    },
+    "TerrainEditor.Tool.Splines": {
+      "source": "Splines"
+    },
+    "TerrainEditor.Tool.Splines.Description": {
+      "source": "Create a Terrain Spline to carve your terrain, modify blendmasks and deform meshes into roads and other linear features. The settings of the selected points and segments are in the Inspector."
+    },
+    "TerrainEditor.Tool.Visibility": {
+      "source": "Visibility"
+    },
+    "TerrainEditor.Tool.Visibility.Description": {
+      "source": "Mask out the visibility and collision of areas of the terrain. Click to cut holes, Shift+Click to fill them. The material needs a Terrain Visibility Mask node."
+    },
+    "TerrainEditor.ToolMode.Manage": {
+      "source": "Manage"
+    },
+    "TerrainEditor.ToolMode.Manage.Description": {
+      "source": "Create terrain, and select, add or delete its components."
+    },
+    "TerrainEditor.ToolMode.Paint": {
+      "source": "Paint"
+    },
+    "TerrainEditor.ToolMode.Paint.Description": {
+      "source": "Paint the target layers of the terrain."
+    },
+    "TerrainEditor.ToolMode.Sculpt": {
+      "source": "Sculpt"
+    },
+    "TerrainEditor.ToolMode.Sculpt.Description": {
+      "source": "Change the shape of the terrain."
+    },
+    "TerrainEditor.Transfer.ExportClash": {
+      "source": "Two exports write to the same file."
+    },
+    "TerrainEditor.Transfer.ExportFailed": {
+      "source": "The terrain could not be exported. The log has the reason."
+    },
+    "TerrainEditor.Transfer.ExportFormat": {
+      "source": "The terrain cannot be written to a file with this extension."
+    },
+    "TerrainEditor.Transfer.ExportLeftover": {
+      "source": "The terrain was exported, but the folder still has \"{File}\" from an earlier export that had more tiles. Delete the old tiles, or importing the tiles together will mix them."
+    },
+    "TerrainEditor.Transfer.Exported": {
+      "source": "Exported {File}."
+    },
+    "TerrainEditor.Transfer.ExportedFiles": {
+      "source": "Exported {Count} files."
+    },
+    "TerrainEditor.Transfer.Exporting": {
+      "source": "Exporting {File}…"
+    },
+    "TerrainEditor.Transfer.ExportingFiles": {
+      "source": "Exporting {Count} files…"
+    },
+    "TerrainEditor.Transfer.FileReason": {
+      "source": "{File}: {Reason}"
+    },
+    "TerrainEditor.Transfer.ImportChanged": {
+      "source": "The files or the target layers changed while the files were read. Import again."
+    },
+    "TerrainEditor.Transfer.ImportFailed": {
+      "source": "The files could not be imported. The log has the reason."
+    },
+    "TerrainEditor.Transfer.ImportFileSizeChanged": {
+      "source": "A file changed to another size. Check the placement, then import again."
+    },
+    "TerrainEditor.Transfer.ImportNotMerged": {
+      "source": "The files were imported, but the edit layers could not be merged. The log has the reason."
+    },
+    "TerrainEditor.Transfer.ImportOutside": {
+      "source": "The file does not cover any component of the terrain. Move the import position."
+    },
+    "TerrainEditor.Transfer.ImportSize.Message": {
+      "source": "The import size ({FileWidth}×{FileHeight}) does not match the current Terrain extent ({Width}×{Height}), if you continue it will be padded/clipped to fit"
+    },
+    "TerrainEditor.Transfer.ImportSizeMismatch": {
+      "source": "The size of this file ({FileWidth}×{FileHeight}) is not the same as the other files ({Width}×{Height})."
+    },
+    "TerrainEditor.Transfer.ImportUnchanged": {
+      "source": "The terrain already has the values of the file."
+    },
+    "TerrainEditor.Transfer.ImportUnchangedFiles": {
+      "source": "The terrain already has the values of the files."
+    },
+    "TerrainEditor.Transfer.Imported": {
+      "source": "Imported {File}."
+    },
+    "TerrainEditor.Transfer.ImportedFiles": {
+      "source": "Imported {Count} files."
+    },
+    "TerrainEditor.Transfer.LayerWithoutInfo": {
+      "source": "This layer doesn't have a valid Layer Info object assigned."
+    },
+    "TerrainEditor.Transfer.MissingFile": {
+      "source": "Choose a file for every checked row."
+    },
+    "TerrainEditor.Transfer.Reading": {
+      "source": "Reading files…"
+    },
+    "TerrainEditor.ViewMenu.Heading": {
+      "source": "Terrain Visualizers"
+    },
+    "TerrainEditor.ViewMenu.Label": {
+      "source": "Visualizers"
+    },
+    "TerrainEditor.ViewMenu.LayerContribution": {
+      "source": "Layer Contribution"
+    },
+    "TerrainEditor.ViewMenu.LayerDebug": {
+      "source": "Layer Debug"
+    },
+    "TerrainEditor.ViewMenu.LayerDensity": {
+      "source": "Layer Density"
+    },
+    "TerrainEditor.ViewMenu.LayerUsage": {
+      "source": "Layer Usage"
+    },
+    "TerrainEditor.ViewMenu.Lod": {
+      "source": "LOD"
+    },
+    "TerrainEditor.ViewMenu.Normal": {
+      "source": "Normal"
+    },
+    "TerrainEditor.ViewMenu.ToolTip": {
+      "source": "Select a terrain visualizer"
+    },
+    "TerrainEditor.ViewMenu.WireframeOnTop": {
+      "source": "Wireframe on Top"
     }
   }
 }

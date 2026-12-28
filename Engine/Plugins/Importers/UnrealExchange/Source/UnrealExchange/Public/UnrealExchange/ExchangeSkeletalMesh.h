@@ -89,6 +89,8 @@ private:
         usize removeCount = 0;
         usize prioritizeStart = 0;
         usize prioritizeCount = 0;
+        usize sectionStart = 0;
+        usize sectionCount = 0;
         usize bindingStart = 0;
         usize bindingCount = 0;
     };
@@ -105,6 +107,7 @@ private:
     Array<SkeletalMeshImportLod> lods_;
     Array<int32> materialMaps_;
     Array<StringView> boneNames_;
+    Array<int32> sections_;
     Array<SkeletonImportBone> bones_;
     Array<StaticMeshImportSlot> slots_;
     Array<SkeletonImportSocket> sockets_;

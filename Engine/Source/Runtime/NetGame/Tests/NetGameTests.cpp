@@ -277,11 +277,12 @@ TEST(NetGame_ClientOpensTheWorldOfTheServer) {
     table.Run(10);
     CHECK(world->State() == WorldState::Initialized);
     table.server.session.ForEachPlayer([&](NetSessionPlayer& player) noexcept {
-        CHECK(table.server.session.TryStartPlayer(player));
+        CHECK(table.server.session.TryStartPlayer(player, true));
     });
     REQUIRE(table.RunUntilState(NetHostState::Playing));
     table.Run(2);
-    CHECK(table.Current() == world && world->State() == WorldState::Playing);
+    // World는 서버의 GameState가 와야 시작하고, 플레이어는 그 뒤에 시작한다.
+    CHECK(table.Current() == world && world->State() == WorldState::Initialized);
     CHECK(table.log.Saw(NetHostState::Syncing));
     CHECK(table.log.states[table.log.count - 1] == NetHostState::Playing);
 
@@ -662,12 +663,14 @@ TEST(NetGame_ConnectsByNameWithAPassword) {
         desc.endpoint.socket.bindAddress = NetAddress::Ipv4Loopback(0);
         desc.endpoint.stats.role = NetStatRole::Server;
         desc.worldName = "Arena";
+        desc.contentHash = CookedContent();
         auto secret = NetSharedSecret::TryDerive("open sesame", desc.endpoint.serverKey.Id());
         REQUIRE(secret);
         NetAuthSharedSecret auth(Move(secret.Value()));
         desc.auth = &auth;
         PeerServer server;
         REQUIRE(server.session.TryInitialize(Move(desc), server));
+        table.ShareSchema(server.session);
         StringBuilder<64> address(NetAllocator());
         REQUIRE(address.TryAppendFormat("localhost:{}",
                                         server.session.Endpoint().LocalAddress().Port()));

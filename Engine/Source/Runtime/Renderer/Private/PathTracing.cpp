@@ -46,6 +46,14 @@ PathTracingSettings PathTracingSettingsOf(const PostSettings& post,
     settings.analyticTransmittance = system.analyticTransmittance;
     settings.maxVolumeSteps = static_cast<uint32>(math::Max(system.maxVolumeSteps, 1));
     settings.fogDensityClamp = system.fogDensityClamp;
+    settings.volumeLightSampling = system.volumeLightSampling;
+    settings.heterogeneousVoxelSize = system.heterogeneousVoxelSize;
+    settings.referenceClouds = system.referenceClouds;
+    settings.cloudMapResolution = static_cast<uint32>(math::Max(system.cloudMapResolution, 1));
+    settings.cloudMapSamples = static_cast<uint32>(math::Max(system.cloudMapSamples, 1));
+    settings.cloudOctaves = system.cloudMultipleScattering == 1;
+    settings.cloudRoughnessCutoff =
+        system.cloudMultipleScattering == 2 ? 1.0f : system.cloudRoughnessCutoff;
     settings.adaptiveErrorThreshold =
         system.adaptiveSampling ? system.adaptiveErrorThreshold : 0.0f;
     return settings;
@@ -73,6 +81,19 @@ PathTracingLens PathTracingLensOf(const RenderView& view) noexcept {
     lens.petzvalBoxExtents[1] = petzval.boxExtents[1];
     lens.petzvalBoxRadius = petzval.boxRadius;
     return lens;
+}
+
+PathTracingHoldoutSettings PathTracingHoldoutOf(uint32 viewFlags,
+                                                bool heterogeneousVolumeHoldout) noexcept {
+    const auto has = [viewFlags](uint32 flag) noexcept { return (viewFlags & flag) != 0; };
+    const bool primitives = has(ViewFlagPrimitiveAlphaHoldout);
+    PathTracingHoldoutSettings holdout;
+    holdout.active = has(ViewFlagPropagateAlpha);
+    holdout.fog = primitives && has(ViewFlagHeightFogHoldout);
+    holdout.atmosphere = primitives && has(ViewFlagSkyAtmosphereHoldout);
+    holdout.clouds = primitives && has(ViewFlagVolumetricCloudHoldout);
+    holdout.heterogeneous = primitives && heterogeneousVolumeHoldout;
+    return holdout;
 }
 
 ViewDesc PathTracingViewOf(const ViewDesc& view, const PathTracingSystemSettings& system) noexcept {

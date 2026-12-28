@@ -508,6 +508,7 @@ Result<void> MakeMaterialRenderState(const MaterialArtifact& artifact,
     out.usesWpo = traits.usesWpo;
     out.usesPdo = traits.usesPdo;
     out.castsShadow = traits.castsShadow;
+    out.castsRayTracedShadow = traits.castsRayTracedShadow;
     out.engineDefaultMaterial = traits.engineDefaultMaterial;
     out.floatVectors = artifact.floatVectors;
     out.textureSlots = static_cast<uint32>(artifact.textures.Size());

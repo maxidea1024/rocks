@@ -312,6 +312,12 @@ TEST(MeshComponent_MaterialSetters) {
         // null로 되돌리기.
         CHECK(component.SetMaterial(2, SoftObjectRef<MaterialBase>(allocator)));
         CHECK(component.OverrideMaterial(2)->IsNull());
+        // 뒤 슬롯 없애기. 늘리지는 않는다.
+        CHECK(component.TruncateOverrideMaterials(4) && component.NumOverrideMaterials() == 3);
+        CHECK(component.SetMaterial(0, red) && component.TruncateOverrideMaterials(1));
+        CHECK(component.NumOverrideMaterials() == 1 && *component.OverrideMaterial(0) == red);
+        CHECK(component.TruncateOverrideMaterials(0) && component.NumOverrideMaterials() == 0);
+        CHECK(component.SetMaterial(2, red) && component.NumOverrideMaterials() == 3);
 
         const SoftObjectRef<MaterialBase> glow = Soft<MaterialBase>(allocator, GlowAsset, "Glow");
         CHECK(component.SetOverlayMaterial(glow) && component.OverlayMaterial() == glow);

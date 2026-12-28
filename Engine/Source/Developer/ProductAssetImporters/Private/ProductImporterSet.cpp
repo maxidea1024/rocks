@@ -48,7 +48,11 @@ Result<void> RegisterProductImporters(void* state, AssetImporterTable& table,
         return plume;
     }
 
-    return RegisterBasicShapeImporter(&importers.shapes, table, tokens);
+    if (auto shapes = RegisterBasicShapeImporter(&importers.shapes, table, tokens); !shapes) {
+        return shapes;
+    }
+
+    return RegisterPhysicalMaterialMaskImporter(&importers.masks, table, tokens);
 }
 
 } // namespace rocks

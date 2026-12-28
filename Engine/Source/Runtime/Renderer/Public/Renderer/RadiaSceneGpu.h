@@ -29,14 +29,18 @@ struct RadiaSceneShaders {
 ROCKS_RENDERER_API Result<void> OpenRadiaSceneShaders(Allocator& allocator, ShaderSet& shaders,
                                                       RadiaSceneShaders& out) noexcept;
 
-// 소비 셰이더가 묶는 Radia 장면이다(Radia/RadiaSceneCommon.rsh의 버퍼 다섯). 그것을 준비한
-// 그래프의 pass를 넣는 동안만 쓴다.
+// 소비 셰이더가 묶는 Radia 장면이다(Radia/RadiaSceneCommon.rsh의 버퍼 다섯과 지형 목록). 그것을
+// 준비한 그래프의 pass를 넣는 동안만 쓴다.
 struct RadiaSceneBinding {
     GraphBufferView cards;
     GraphBufferView meshCards;
     GraphBufferView pages;
     GraphBufferView cardPages;
     GraphBufferView instances;
+    // 카드를 둔 지형의 목록(원소마다 uint 둘 — RadiaHeightfield*)과 그 수다. 비어 있어도 묶을 수
+    // 있다.
+    GraphBufferView heightfields;
+    uint32 heightfieldCount = 0;
     // 번호의 끝이다(빈 번호가 섞여 있다).
     uint32 cardCount = 0;
     uint32 meshCardsCount = 0;

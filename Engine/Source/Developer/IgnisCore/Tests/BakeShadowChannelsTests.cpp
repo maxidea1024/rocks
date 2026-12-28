@@ -57,6 +57,59 @@ TEST(BakeShadowChannels_SeparateLightsShareChannel) {
     CHECK(Assigns(scene, Span<const int32>(touching)));
 }
 
+// 월드에서 막 닿은 두 광원은 장면 원점이 어디든 겹치고, 1 cm 떨어지면 어디서든 겹치지 않는다.
+TEST(BakeShadowChannels_TouchDoesNotDependOnTheOrigin) {
+    constexpr double Base = 1000000.0;
+    constexpr double Touch = 2.0 * static_cast<double>(Radius);
+    const double origins[] = {0.0, 1.0 / 3.0, -123456.789, Base + 0.1};
+    const double gaps[] = {0.0, 1.0};
+    for (const double origin : origins) {
+        for (const double gap : gaps) {
+            SystemAllocator allocator;
+            BakeTraceTestScene scene(allocator);
+            const double places[] = {Base, Base + Touch + gap};
+            for (const double place : places) {
+                BakeLight& light = AddStationary(scene, BakeLightType::Point, Vec3());
+                const double relative = place - origin;
+                light.position.x = static_cast<float>(relative);
+                light.positionRemainder.x =
+                    static_cast<float>(relative - static_cast<double>(light.position.x));
+            }
+
+            const int32 expected[] = {0, gap == 0.0 ? 1 : 0};
+            CHECK(Assigns(scene, Span<const int32>(expected)));
+        }
+    }
+}
+
+// spot의 꼭짓점 바로 뒤에서 막 닿은 구도 그렇다. 이 판정은 거리가 아니라 원뿔 검사가 한다.
+TEST(BakeShadowChannels_ConeTouchDoesNotDependOnTheOrigin) {
+    constexpr double Base = 1000000.0;
+    const double origins[] = {0.0, 1.0 / 3.0, -123456.789, Base + 0.1};
+    const double gaps[] = {0.0, 1.0};
+    for (const double origin : origins) {
+        for (const double gap : gaps) {
+            SystemAllocator allocator;
+            BakeTraceTestScene scene(allocator);
+            BakeLight& spot = AddStationary(scene, BakeLightType::Spot, Vec3());
+            spot.direction = Vec3(1.0f, 0.0f, 0.0f);
+            spot.outerConeAngle = 20.0f;
+            (void)AddStationary(scene, BakeLightType::Point, Vec3());
+            const double places[] = {Base, Base - static_cast<double>(Radius) - gap};
+            for (usize index = 0; index < 2; ++index) {
+                BakeLight& light = scene.Scene().lights[index];
+                const double relative = places[index] - origin;
+                light.position.x = static_cast<float>(relative);
+                light.positionRemainder.x =
+                    static_cast<float>(relative - static_cast<double>(light.position.x));
+            }
+
+            const int32 expected[] = {0, gap == 0.0 ? 1 : 0};
+            CHECK(Assigns(scene, Span<const int32>(expected)));
+        }
+    }
+}
+
 // 다섯이 모두 겹치면 마지막 번호가 채널을 받지 못한다.
 TEST(BakeShadowChannels_FifthOverlappingLightHasNone) {
     SystemAllocator allocator;

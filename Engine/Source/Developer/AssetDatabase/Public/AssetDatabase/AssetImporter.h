@@ -64,6 +64,16 @@ struct AssetImporterInfo {
     // `[a-z0-9]`)다. 비면 `--importer=`나 다른 임포터의 미리 보기 답
     // (AssetImportInspection::importer)으로만 고른다.
     Span<const StringView> extensions{};
+    // 기본 임포터는 아니지만 읽을 수 있는 원본 확장자다(Docs/Design/AssetSystem 7.1절 32 A2q).
+    // 규칙과 수의 상한은 extensions와 같고 extensions와 겹치지 않는다(아니면 등록 InvalidArgument).
+    // 다른 임포터의 확장자와는 겹쳐도 된다. outputType 에셋에 넣을 파일을 고르는 대화상자만 쓴다.
+    Span<const StringView> readableExtensions{};
+    // 빈 채로 만든(임포트 기록이 없는) outputType 에셋을 이 임포터가 채울 수 있는지다(7.1절 32 —
+    // AssetService::Reimport·ReimportOpen이 새 원본으로 처음 임포트한다). 그때도
+    // AssetImportContext::IsReimport()가 참이므로 사용자가 고친 설정을 남긴다. 고정 역할이 정확히
+    // 하나여야 하고(아니면 등록 InvalidArgument) outputType마다 임포터 하나다(둘째는
+    // AlreadyExists).
+    bool fillsExistingAsset = false;
     // 원본 역할 목록(ImportRecord 역할 규칙, 유일)이다. 비면 원본 하나 DefaultImportSourceRole.
     // 고정 역할은 임포트마다 정확히 한 번씩이다.
     Span<const StringView> roles{};
@@ -437,7 +447,8 @@ public:
 
     // importer를 등록한다(importer는 토큰보다 오래 살아야 한다). 확인: Info 규칙(위), 같은 id·같은
     // 이름(대소문자 무시)·같은 기본 확장자가 이미 있으면 AlreadyExists(확장자마다 기본 하나 —
-    // 결정적, UE ImportPriority 경합 대신). 오류: 규칙 위반 InvalidArgument(옵션 필드 이름 충돌
+    // 결정적, UE ImportPriority 경합 대신). 같은 outputType을 채우는 임포터(fillsExistingAsset)가
+    // 이미 있어도 AlreadyExists다. 오류: 규칙 위반 InvalidArgument(옵션 필드 이름 충돌
     // 포함), outputType·optionsType 조회 오류(없으면 NotFound, 종류·추상이 맞지 않으면
     // InvalidArgument), AlreadyExists, 할당 실패.
     //
@@ -451,6 +462,12 @@ public:
     AssetImporter* FindById(Guid id) const noexcept;
     AssetImporter* FindByName(StringView name) const noexcept;
     AssetImporter* FindByExtension(StringView extension) const noexcept;
+    // 기록 없는 outputType 에셋을 채우는 임포터(fillsExistingAsset)다. 타입이 정확히 같아야
+    // 한다(파생은 보지 않는다). 없으면 null.
+    //
+    // 사용 예:
+    //   if (AssetImporter* filler = table.FindFiller(entry.type)) { /* Import... 를 켠다 */ }
+    AssetImporter* FindFiller(TypeId outputType) const noexcept;
 
     // 등록 importer의 주 출력·옵션 타입 lease다(등록 동안 쥔다 — 그 타입 등록이 풀리지 않는다).
     // 옵션이 없거나 등록되지 않은 importer면 null이다.

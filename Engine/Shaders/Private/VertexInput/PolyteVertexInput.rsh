@@ -10,6 +10,9 @@
 #if !defined(MESH_PASS_POLYTE_RASTER)
 #define MATERIAL_ANALYTIC_DERIVATIVES 1
 #define MESH_PASS_POLYTE 1
+#else
+// 정점 단계가 변위를 평가한다(Docs/Design/Polyte 9.2절).
+#define MATERIAL_DISPLACEMENT_DERIVATIVES 1
 #endif
 #else
 #pragma once

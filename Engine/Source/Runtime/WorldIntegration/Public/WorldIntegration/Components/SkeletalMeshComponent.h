@@ -3,6 +3,7 @@
 #include <Animation/AnimationClip.h>
 #include <Animation/Composition/AnimationCompositionHandle.h>
 #include <Animation/RootMotionMode.h>
+#include <AnimationGraph/AnimationDebugVisitor.h>
 #include <AnimationGraph/AnimationGraph.h>
 #include <AnimationGraph/AnimationStateChange.h>
 #include <AnimationGraph/AnimationTransitionRequestOptions.h>
@@ -48,6 +49,7 @@
 #include <WorldIntegration/Components/AnimationLayerChoice.h>
 #include <WorldIntegration/Components/AnimationSlotClipShared.h>
 #include <WorldIntegration/Components/AnimationMode.h>
+#include <WorldIntegration/Components/AnimationTickPrerequisites.h>
 #include <WorldIntegration/Components/AnimationSlotLayer.h>
 #include <WorldIntegration/Components/ClipEventPhase.h>
 #include <WorldIntegration/Components/ClipInSlotOptions.h>
@@ -67,6 +69,7 @@
 #include <World/Physics/PhysicsBodyHandle.h>
 #include <World/Physics/PhysicsConstraintHandle.h>
 #include <World/Physics/TeleportMode.h>
+#include <WorldIntegration/Components/SkeletalMeshPoseView.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
 
 namespace rocks {
@@ -516,12 +519,12 @@ public:
     bool HasActiveClothingForLod(int32 lod) const noexcept;
 
     // 천을 진행할 수 있다(UE CanSimulateClothing): 메시 사본 ∧ allowClothActors ∧ CVar
-    // physics.cloth.enabled ∧ LOD 문턱(physics.cloth.lod_threshold < 0 ∨ 0 ≤ 예측 LOD ≤ 문턱) ∧
+    // physics.cloth.enabled ∧ LOD 문턱(physics.cloth.lod_threshold < 0 ∨ 0 ≤ RenderLod ≤ 문턱) ∧
     // HasActiveClothing.
     bool CanSimulateClothing() const noexcept;
 
     // 이번 프레임 천 항목을 돌린다(UE ShouldRunClothTick): 멈추지 않음 ∧ CanSimulateClothing ∧
-    // HasActiveClothingForLod(예측 LOD).
+    // HasActiveClothingForLod(RenderLod).
     bool ShouldRunClothTick() const noexcept;
 
     // 앞 천 판정의 루트 본 월드 행렬이다(UE PrevRootBoneMatrix — 등록·래그돌 만들기·teleport 판정이
@@ -1106,6 +1109,14 @@ public:
     Result<void> CollectAnimationTrace(SkeletalMeshGraphRole role,
                                        AnimationGraphTrace& out) const noexcept;
 
+    // role의 그래프에서 마지막 갱신에 돈 노드 가운데 상태를 View로 보이는 것마다 visitor(view)를
+    // 부른다(AnimationGraphInstance::ForEachDebugView). 그 그래프가 돌지 않으면 부르지 않는다.
+    // view는 부르는 동안만 유효하고, 그동안 이 컴포넌트를 진행하거나 바꾸지 않는다.
+    template <typename View, typename Visitor>
+    void ForEachAnimationDebugView(SkeletalMeshGraphRole role, Visitor&& visitor) const noexcept {
+        VisitAnimationDebugViews(role, AnimationDebugVisitor::Of<View>(visitor));
+    }
+
     // 마지막 갱신에 그래프의 값이 가졌던 값이다(AnimationGraphInstance::TracedValue). graph는
     // CollectAnimationTrace가 준 graphs의 번호다. role의 그래프가 돌지 않거나, 그 갱신에 계산하지
     // 않은 값이면 비어 있다.
@@ -1379,7 +1390,10 @@ public:
 
     // 지금 시간의 애니메이션 pose에서 bones(BoneIndex의 번호)의 component 공간 변환을 out에
     // 계산한다(8.4절). 단일 클립 위에 컴포지션을 덮은 값이고 물리로 섞은 결과는 넣지 않는다. 그
-    // 본과 조상만 계산하므로, pose를 계산하지 않는 전용 서버에서 무기 판정 등에 쓴다. 컴포넌트의
+    // 본과 조상만 계산하므로, pose를 계산하지 않는 전용 서버에서 무기 판정 등에 쓴다. 그래프에
+    // IK나 리타깃 노드가 있으면 LOD에서 빠진 본까지 모두 계산한다. 리타깃 노드는 원본 메시가
+    // 마지막으로 계산한 pose를 옮긴다. 원본이 보이지 않아 pose를 계산하지 않으면 답이 틀리므로,
+    // 그런 원본은 visibilityBasedPoseTick을 AlwaysTickPoseAndRefreshBones로 둔다. 컴포넌트의
     // pose, 시간, 이벤트는 그대로다. 숨긴 본도 계산한다. 같은 bones로 다시 부르면 할당하지 않는다.
     //
     // 사용 예:
@@ -1919,6 +1933,14 @@ public:
     // 수(사본이 없으면 빈다). pose가 바뀌면 무효다.
     Span<const Transform3f> AnimationComponentPose() const noexcept;
 
+    // 지금 보이는 자세와 커브다. 다른 메시가 이 메시를 따라갈 때 읽는다(Docs/Design/PoseRetarget
+    // 5.3절). leader pose를 받는 메시면 받은 자세와 leader의 커브다. 물리와 섞었으면 섞은 뒤의
+    // 자세다. 자세를 다시 쓰거나 메시가 바뀌면 무효다.
+    //
+    //   const SkeletalMeshPoseView body = mesh.PoseView();
+    //   if (body.IsReady()) { Follow(body.mesh->bones, body.component); }
+    SkeletalMeshPoseView PoseView() const noexcept;
+
     // AnimationComponentPose의 부모 상대 local pose를 out에 쓴다(UE GetBoneSpaceTransforms). 오류:
     // out 길이가 뼈 수와 다름(InvalidArgument).
     Result<void> AnimationLocalPose(Span<Transform3f> out) const noexcept;
@@ -2065,6 +2087,8 @@ protected:
     bool CouplesTransformWithBody() const noexcept override;
     // 뼈 body마다 운동 종류를 다시 정한다. SetSimulatePhysics처럼 부모에서 떼지 않는다.
     void OnMovedByServerChanged() noexcept override;
+    // 그래프가 붙은 부모의 자세를 읽어서 건 Tick의 선행을 놓는다.
+    void OnDetachingFromParent() noexcept override;
 
 private:
     // 이벤트를 내고 로드 통지를 받는다(Docs/Design/AnimationComposition 6.9절).
@@ -2421,6 +2445,16 @@ private:
     Result<void> EvaluateAnimationGraph(const SkinnedMeshShared& mesh,
                                         const RequiredBones& required, bool isQuery,
                                         Span<Transform3f> local, CurveSet& curves) noexcept;
+    // 그래프가 inputs의 이번 프레임 상태를 읽으므로 그 Tick 뒤에 돌게 한다. 앞서 기다리던 것 가운데
+    // inputs에 없는 것은 놓는다. 이미 돌고 있는 이번 Tick의 순서는 바뀌지 않는다.
+    void WaitForAnimationInputs(const AnimationTickPrerequisites& inputs) noexcept;
+    // 지금 재생하는 그래프나 후처리 그래프가 컴포넌트의 값을 읽는지다.
+    bool ReadsAnimationInputs() const noexcept;
+    // 지금 재생하는 그래프나 후처리 그래프가 커브에 따라 자세를 바꾸는지다.
+    bool PoseReadsCurves() const noexcept;
+    // leader가 이번 LOD에서 계산한 leaderBones를 받아 값이 있는 이 메시의 본이다(오름차순). 다음에
+    // 부를 때까지 유효하다.
+    Span<const uint16> FollowedBones(Span<const uint16> leaderBones) const noexcept;
     // 그래프의 평가에 주는 이 컴포넌트의 설정과 위치다.
     AnimationGraphEvaluation MakeGraphEvaluation(const SkinnedMeshShared& mesh,
                                                  const RequiredBones& required,
@@ -2489,6 +2523,8 @@ private:
                                      const SkeletalMeshAnimationDescription& parts) const noexcept;
     // role의 재생이다. 돌고 있지 않으면 nullptr이다.
     const SkeletalMeshGraphPlayback* FindRunning(SkeletalMeshGraphRole role) const noexcept;
+    void VisitAnimationDebugViews(SkeletalMeshGraphRole role,
+                                  const AnimationDebugVisitor& visitor) const noexcept;
     // path의 상태 기계나 레이어가 있을 재생이다. 없으면 nullptr이다.
     SkeletalMeshGraphPlayback* FindPlayback(Name path) const noexcept;
     // 위와 같지만 재생 중일 때만 준다.
@@ -2661,9 +2697,12 @@ private:
     void EvaluateBaseCurves(CurveSet& curves) noexcept;
     // 예측 LOD의 필요 본과 local pose 버퍼를 맞춘다. 오류: 할당 실패.
     Result<void> EnsureClipRequiredBones() noexcept;
-    // LOD가 뺐어도 계산할 본을 clipExtraBones_에 모은다: physics asset body, 이 LOD의 천 충돌체,
-    // follower(Docs/Design/MeshAnimationAssets 6.8.6절). 오류: 할당 실패.
-    Result<void> CollectClipExtraBones(int32 lod) noexcept;
+    // LOD가 뺐어도 계산할 본을 clipExtraBones_에 모은다: physics asset body, 그리는 LOD의 천
+    // 충돌체, follower(Docs/Design/MeshAnimationAssets 6.8.6절). 오류: 할당 실패.
+    Result<void> CollectClipExtraBones() noexcept;
+    // 평가하는 LOD(lod)보다 자세한 LOD를 그리면 그 LOD의 skinning 본을 clipComponentBones_에
+    // 모은다. follower가 그리는 본도 넣는다. 오류: 할당 실패.
+    Result<void> CollectClipComponentBones(int32 lod) noexcept;
     // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).
     void RestoreReferencePose() noexcept;
     // 참조 pose가 아닌 pose를 계산할 까닭이 있는지다: 단일 클립, 그래프, 컴포지션, 남은 관성
@@ -2973,6 +3012,9 @@ private:
     // 필요 본을 만들 때의 FollowerRevision과, LOD 필요 본에 더한 본이다.
     ROCKS_NATIVE() uint32 clipRequiredFollowers_ = 0;
     ROCKS_NATIVE() Array<uint16> clipExtraBones_;
+    // 필요 본을 만들 때의 RenderLod와, 평가하지 않고 component 변환만 채울 본이다.
+    ROCKS_NATIVE() int32 clipRequiredRenderLod_ = 0;
+    ROCKS_NATIVE() Array<uint16> clipComponentBones_;
     // 단일 재생이 모은 구간과, 주 재생의 이벤트를 내는 상태다(38.10절 CM7e3).
     ROCKS_NATIVE() Array<ClipEventHit> clipEventHits_;
     ROCKS_NATIVE() Array<AnimationBlendEventHit> blendEventHits_;
@@ -3128,6 +3170,12 @@ private:
     // 천 충돌 원천 목록(처음 추가 때 만든다 — 13.4.3절)과 pose 확정 알림(13.4.2절)이다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshClothSources> clothSources_;
     ROCKS_NATIVE() MulticastDelegate<void()> boneTransformsFinalized_;
+    // Tick을 기다리는 컴포넌트들이다(WaitForAnimationInputs).
+    ROCKS_NATIVE() AnimationTickPrerequisites waitedInputs_;
+    // 자리가 모자라 기다리지 못하는 컴포넌트가 있다고 알렸다.
+    ROCKS_NATIVE() bool warnedTooManyInputs_ = false;
+    // PoseView가 준 본의 목록이다(FollowedBones).
+    ROCKS_NATIVE() mutable Array<uint16> followedBones_;
 };
 
 } // namespace rocks

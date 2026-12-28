@@ -124,8 +124,8 @@ TEST(MaterialReferenceCell_Types) {
     CHECK(filters->allowedTypes[0] == GeneratedType<StaticMesh>::Id());
     CHECK(filters->allowedTypes[1] == GeneratedType<SkeletalMesh>::Id());
     CHECK(editor::MaterialReferenceFilters(Guid{}) == nullptr);
-    CHECK(
-        !MaterialReferenceType(FieldId(GeneratedType<Material>::Schema(), "physicalMaterialMask")));
+    CHECK(!MaterialReferenceType(
+        FieldId(GeneratedType<Material>::Schema(), "renderTracePhysicalMaterials")));
     CHECK(!MaterialReferenceType(Guid{}));
 }
 

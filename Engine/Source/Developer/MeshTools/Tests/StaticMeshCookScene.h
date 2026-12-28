@@ -19,6 +19,7 @@
 #include <Object/ObjectRegistryOptions.h>
 #include <Physics/PhysicsShapeCook.h>
 #include <TestSupport/Test.h>
+#include <Texture/Texture.generated.h>
 
 // 정적 메시 쿠킹 처리기 시험이 함께 쓰는 장면이다: 에디터 패키지의 정적 메시 하나(와 다른 패키지의
 // 메시 하나)를 만들고 쿠킹한 뒤 다시 로드한다.
@@ -194,6 +195,81 @@ struct CookScene {
         });
     }
 
+    // 다른 에디터 패키지의 높이 텍스처다: R32F, width × height. heights가 비면 원본이 없다.
+    bool MakeHeightTexture(uint64 id, uint32 width, uint32 height,
+                           Span<const float> heights) noexcept {
+        otherPackage.Reset();
+        otherAsset = MeshId(id);
+        auto made = NewPackage(*editor, EditorAccess(), otherAsset, PackageKind::Editor);
+        if (!made) {
+            return false;
+        }
+
+        otherPackage = Move(made.Value());
+        auto created = editor->NewObject<Texture2D>(EditorAccess(), TypeIdOf<Texture2D>(),
+                                                    otherPackage.Handle(), "");
+        if (!created) {
+            return false;
+        }
+
+        otherTexture = created.Value().Handle();
+        return SetHeights(width, height, heights);
+    }
+
+    bool SetHeights(uint32 width, uint32 height, Span<const float> heights) noexcept {
+        return EditTexture([&](Texture2D& value) noexcept {
+            value.srgb = 0;
+            value.source = TextureSource{};
+            if (heights.IsEmpty()) {
+                return true;
+            }
+
+            auto bulk = otherBulk.AddCopy(Span<const uint8>(
+                reinterpret_cast<const uint8*>(heights.Data()), heights.Size() * sizeof(float)));
+            if (!bulk) {
+                return false;
+            }
+
+            value.source.format = TextureSourceFormat::R32F;
+            value.source.sizeX = width;
+            value.source.sizeY = height;
+            value.source.numSlices = 1;
+            value.source.bulk = bulk.Value();
+            return true;
+        });
+    }
+
+    template <class Fn>
+    bool EditTexture(Fn&& fn) noexcept {
+        auto borrowed = editor->ResolveForWrite<Texture2D>(EditorAccess(), otherTexture);
+        if (!borrowed) {
+            return false;
+        }
+
+        auto value = borrowed.Value().Get();
+        return value && fn(*value.Value());
+    }
+
+    // 메시의 displacementMaps[slot]을 둔다(모자란 앞자리는 빈 값으로 채운다).
+    bool SetDisplacement(uint32 slot, ObjectHandle texture, float magnitude,
+                         float center) noexcept {
+        return Edit([&](StaticMesh& value) noexcept {
+            while (value.displacementMaps.Size() <= slot) {
+                if (!editor->AddElement(EditorAccess(), mesh, value.displacementMaps)) {
+                    return false;
+                }
+            }
+
+            MeshDisplacementMap& map = value.displacementMaps[slot];
+            map.magnitude = magnitude;
+            map.center = center;
+            return editor
+                ->SetElementReference(EditorAccess(), mesh, value.displacementMaps, slot,
+                                      map.texture, texture)
+                .IsOk();
+        });
+    }
+
     // 같은 패키지의 다른 StaticMesh(대표 메시의 하위 객체 Collision — 패키지당 대표 에셋 하나)다:
     // 사각형 원본 LOD 하나, buildScale scale(균일).
     ObjectHandle MakeSibling(double scale) noexcept {
@@ -363,6 +439,7 @@ struct CookScene {
     MemoryBulkSource sourceBulk;
     RootRef<Package> otherPackage;
     ObjectHandle otherMesh{};
+    ObjectHandle otherTexture{};
     AssetId otherAsset{};
     MemoryBulkSource otherBulk{allocator};
     TargetProfile profile;

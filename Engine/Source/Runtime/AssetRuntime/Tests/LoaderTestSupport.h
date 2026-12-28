@@ -318,6 +318,7 @@ public:
             }
         }
 
+        manifest.contentHash = ComputeCookedContentHash(manifest);
         return ValidateCookedManifest(manifest, env_.allocator).IsOk();
     }
 

@@ -169,7 +169,7 @@ public:
     virtual void EndFrame(Engine&) noexcept {
     }
 
-    // world를 만든 직후다(Docs/Design/EngineRuntime 16.12절 ERD254 — UE
+    // world를 만든 직후다(Docs/Design/EngineRuntime 16.12절 ERD255 — UE
     // FWorldDelegates::OnPostWorldInitialization의 자리). World Subsystem이 모두 초기화되었고
     // BeginPlay를 부르기 전이며 Actor와 플레이어는 아직 없다. 맵을 옮겨 만드는 World에도 온다.
     // 호스트가 World마다 등록할 것을 여기서 등록한다. 초기화에 실패한 World에는 오지 않는다. 온 뒤

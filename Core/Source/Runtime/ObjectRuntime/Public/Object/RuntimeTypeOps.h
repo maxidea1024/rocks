@@ -1152,6 +1152,18 @@ struct ExternalInvokeOutcome {
     ErrorCode reason = ErrorCode::None;
 };
 
+// 버튼 함수 호출의 결과다(Object/EditorButtons.h의 CallEditorButton). finished면 함수가 끝까지
+// 돌았고 error는 그 함수가 돌려준 실패다(`Result<void>` — 성공은 None). 아니면 부르지 못했거나
+// fault로 멈췄고 error가 원인이다(fault는 DependencyFailed).
+struct EditorButtonOutcome {
+    bool finished = false;
+    ErrorCode error = ErrorCode::None;
+
+    bool Succeeded() const noexcept {
+        return finished && error == ErrorCode::None;
+    }
+};
+
 // host instance(객체 밖 필드 저장소·VM instance) 수명
 // hook이다(Docs/Design/ExternalFieldStorage.ko.md XF-D6). attach는 native 생성자 직후(선언
 // subobject·기본값·decode보다 먼저) host 저장소를 만들고 초기값을 채운다 — 실패하면 그 생성이
@@ -1173,6 +1185,10 @@ struct ExternalInvokeOutcome {
 // (할당 없음). invoke는 그 구현을 frame(그 함수의 FD7 호출 frame)의 인자로 부르고 결과를 frame에
 // 쓴다. 둘 다 소유 스레드에서 생성 대리·interface thunk가 부른다. 둘은 함께 두고, 두면 attach도
 // 있어야 한다(등록 InvalidArgument).
+//
+// pressButton은 이 타입의 버튼 함수(TypeEditorMeta::buttons — 기반 스크립트 타입의 것과, C++
+// 기반이 선언하고 스크립트가 재정의한 것(overrides가 참) 포함)를 부른다(55-EI13.ko.md 55.4절).
+// 부르는 쪽은 CallEditorButton뿐이다. 없으면 null이고, 두면 attach도 있어야 한다.
 struct RuntimeExternalInstanceOps {
     const void* context = nullptr;
     Result<void> (*attach)(const RuntimeExternalInstanceOps& self, ObjectHandle handle,
@@ -1188,6 +1204,8 @@ struct RuntimeExternalInstanceOps {
                       const Guid& functionId) noexcept = nullptr;
     ExternalInvokeOutcome (*invoke)(const RuntimeExternalInstanceOps& self, ObjectHandle handle,
                                     const Guid& functionId, void* frame) noexcept = nullptr;
+    EditorButtonOutcome (*pressButton)(const RuntimeExternalInstanceOps& self, ObjectHandle handle,
+                                       const Guid& functionId) noexcept = nullptr;
 };
 
 // 리플렉션 함수 하나의 생성 연산이다(UE 생성 exec thunk·Parms 대응 — Docs/Design/

@@ -46,7 +46,7 @@ LayeredPixel ReadLayeredHeader(inout LayeredReader reader) {
     surface.firstBasis = reader.next;
     surface.header.kind = word & LayeredKindMask;
     surface.header.flags = word & LayeredFlagMask;
-    surface.header.ambientOcclusion = DecodeUnorm(ExtractBits(word, LayeredOcclusionShift, 8u), 8u);
+    surface.header.occlusionCode = DecodeUnorm(ExtractBits(word, LayeredOcclusionShift, 8u), 8u);
     // 복합이 아니면 closure가 하나다(빈 화소는 없다).
     surface.header.closureCount = surface.header.kind == LayeredKindNone ? 0u : 1u;
     surface.header.basisCount = 0u;

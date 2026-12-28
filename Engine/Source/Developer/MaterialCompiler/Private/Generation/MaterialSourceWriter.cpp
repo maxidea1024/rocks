@@ -345,7 +345,9 @@ private:
     Result<void> Expression(const IrValue& value) noexcept;
     // roots에서 닿는 값을 낸다. 암묵 미분이 있으면(픽셀 함수만 — lowering이 정한다) 기울기를 직접
     // 계산하는 판을 전처리 분기로 함께 낸다(7.9절).
-    Result<void> Values(Span<const IrValueId> roots) noexcept;
+    // condition은 기울기를 직접 계산하는 판을 여는 줄이다. 그 판이 필요 없는 원문에는 쓰지 않는다.
+    Result<void> Values(Span<const IrValueId> roots,
+                        StringView condition = "#if MATERIAL_ANALYTIC_DERIVATIVES\n") noexcept;
     // reached_ 값들을 모듈 번호 순으로 낸다.
     Result<void> WriteValues() noexcept;
     Result<void> WriteValue(usize index, const IrValue& value) noexcept;
@@ -880,8 +882,9 @@ Result<void> SourceWriter::CustomFunctions() noexcept {
         step(Raw(" "));
         step(CustomName(static_cast<uint32>(index)));
         step(Raw(function.context == IrCustomContext::Vertex
-                     ? StringView("(in MaterialVertexInputs c")
-                     : StringView("(in MaterialInputs c")));
+                     ? StringView("(in MaterialVertexInputs ")
+                     : StringView("(in MaterialInputs ")));
+        step(Raw(IrCustomContextName));
         for (const IrCustomItem& argument : table.Arguments(function)) {
             const StringView name = table.Text(argument.name);
             step(Raw(", "));
@@ -1997,7 +2000,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
-Result<void> SourceWriter::Values(Span<const IrValueId> roots) noexcept {
+Result<void> SourceWriter::Values(Span<const IrValueId> roots, StringView condition) noexcept {
     // roots에서 닿는 값을 표시하고 모듈 번호 순(후위 — 피연산자가 먼저)으로 낸다.
     const Span<const IrValue> values = module_.Values();
     for (bool& item : reached_) {
@@ -2034,7 +2037,7 @@ Result<void> SourceWriter::Values(Span<const IrValueId> roots) noexcept {
         return WriteValues();
     }
 
-    if (auto open = Raw("#if MATERIAL_ANALYTIC_DERIVATIVES\n"); !open) {
+    if (auto open = Raw(condition); !open) {
         return open;
     }
 
@@ -2712,8 +2715,14 @@ Result<void> SourceWriter::ScalarFunction(StringView signature, IrEntry entry, S
     const IrResult* result = FindResult(entry, slot);
     if (result != nullptr) {
         const IrValueId roots[] = {result->value};
-        if (auto body = Values(roots); !body) {
-            return body;
+        // 변위는 VS가 읽으므로 머티리얼의 다른 값과 달리 화면 미분이 없는 pass가
+        // 있다(Polyte 9.4절).
+        const auto body = entry == IrEntry::Displacement
+                              ? Values(roots, "#if MATERIAL_ANALYTIC_DERIVATIVES || "
+                                              "MATERIAL_DISPLACEMENT_DERIVATIVES\n")
+                              : Values(roots);
+        if (!body) {
+            return Result<void>::Failure(body.Error());
         }
     }
 
@@ -2971,6 +2980,13 @@ Result<void> SourceWriter::Run() noexcept {
 
     if (auto defined = Flag("MATERIAL_USES_PIXEL_DEPTH_OFFSET", usesDepthOffset); !defined) {
         return defined;
+    }
+
+    // Polyte가 밀어내는 표면이다(Docs/Design/Polyte 9장). 쓰는 재질에만 정의한다.
+    if (FindResult(IrEntry::Displacement, "Displacement") != nullptr) {
+        if (auto defined = Flag("MATERIAL_USES_DISPLACEMENT", true); !defined) {
+            return defined;
+        }
     }
 
     if (auto defined = Flag("MATERIAL_USES_OPACITY_MASK", traits_.blendMode == BlendMode::Masked);
@@ -3288,6 +3304,15 @@ Result<void> SourceWriter::Run() noexcept {
                                     IrEntry::PixelDepthOffset, "PixelDepthOffset", "0.0");
         !depth) {
         return depth;
+    }
+
+    if (FindResult(IrEntry::Displacement, "Displacement") != nullptr) {
+        if (auto displacement =
+                ScalarFunction("float EvaluateMaterialDisplacement(in MaterialInputs c)",
+                               IrEntry::Displacement, "Displacement", "0.0");
+            !displacement) {
+            return displacement;
+        }
     }
 
     // 굴절 입력(Output Refraction 핀 — UE 기본 (1, 0, 0), Renderer 28.4절·32.13절 RS9d3b)이다.

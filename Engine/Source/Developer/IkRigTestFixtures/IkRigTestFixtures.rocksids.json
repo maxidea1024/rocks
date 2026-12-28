@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::ik_rig_fixture::TestLiftIkSolverDefinition::bone",
+      "id": "d8267cec8b6b42e2b31837b08ab6a2e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ik_rig_fixture::TestLiftIkSolverDefinition::creation",
+      "id": "bc7d1db1e218486891c90aaa6842706a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ik_rig_fixture::TestLiftIkSolverDefinition::height",
+      "id": "a4815dd8b57b44a1b93680131ae835e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ik_rig_fixture::TestIkCreation",
+      "id": "23a02d15a52b43a092c70a42647758d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ik_rig_fixture::TestLiftIkSolverDefinition",
+      "id": "8505a69d90df40f9ad367ca1277f9330",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

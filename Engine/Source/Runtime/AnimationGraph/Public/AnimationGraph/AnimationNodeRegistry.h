@@ -37,9 +37,10 @@ public:
     //
     // 오류: 서술이 규칙에 맞지 않음 InvalidArgument(키의 글자와 길이, 버전 0, 1보다 큰 버전인데
     // migrate가 없음, 핀의 key가 비었거나 겹침, 종류에 맞지 않는 핀이나 함수, 설정이나 상태의
-    // 크기와 함수가 어긋남, 정렬이나 크기가 상한을 넘음, 상태가 있는 값 노드를 조건에 둘 수 있음),
-    // 다른 종류 Unsupported, 같은 키가 이미 있음(대소문자 무시) AlreadyExists, 할당 실패. 실패하면
-    // 표는 그대로다.
+    // 크기와 함수가 어긋남, 에셋 칸이 속성에 없거나 덜 채워졌거나 같은
+    // 타입의 다른 칸과 read가 다름, 정렬이나 크기가 상한을 넘음, 상태가
+    // 있는 값 노드를 조건에 둘 수 있음), 다른 종류 Unsupported, 같은 키가 이미 있음(대소문자 무시)
+    // AlreadyExists, 할당 실패. 실패하면 표는 그대로다.
     Result<uint64> Register(const AnimationNodeType& type, ModuleLease lease) noexcept;
 
     // 등록을 푼다. 오류: 없는 번호 NotFound.
@@ -47,6 +48,10 @@ public:
 
     // 키가 같은 노드다(대소문자 구별). 없으면 nullptr이다. 다음 등록이나 해제까지 유효하다.
     const RegisteredAnimationNode* Find(StringView key) const noexcept;
+
+    // assetType을 고르는 칸이다. 에셋을 읽는 함수를 찾을 때 쓴다. 여러 칸이면 처음 것이고, read는
+    // 모두 같다. 없으면 nullptr이다. 다음 등록이나 해제까지 유효하다.
+    const AnimationNodeAssetField* FindAssetField(TypeId assetType) const noexcept;
 
     // 등록한 순서다. 다음 등록이나 해제까지 유효하다.
     Span<const RegisteredAnimationNode> Nodes() const noexcept {
@@ -86,6 +91,18 @@ ROCKS_ANIMATIONGRAPH_API Result<void> CollectAnimationNodePins(const AnimationNo
                                                                Span<const uint8> propertyBytes,
                                                                Allocator& allocator,
                                                                AnimationNodePinList& pins) noexcept;
+
+// type이 에셋을 가리킬 수 있는지다.
+constexpr bool HasAnimationReferences(const AnimationNodeType& type) noexcept {
+    return type.collectReferences != nullptr || !type.assetFields.IsEmpty();
+}
+
+// 속성이 가리키는 에셋을 references에 모두 알린다: collectReferences의 것, 그 뒤에 assetFields의
+// 것이다. properties는 type의 속성을 연 것이다. 오류: 필드를 읽지 못함, 할당 실패.
+ROCKS_ANIMATIONGRAPH_API Result<void>
+CollectAnimationNodeReferences(const AnimationNodeType& type,
+                               nodegraph::NodePropertyReader& properties,
+                               AnimationReferenceSink& references) noexcept;
 
 // 노드의 자세 규칙이다. Pose는 서술의 poseRule이고, 저장과 읽기와 상태 기계는 입력과 같고, 출력은
 // 보통 자세만 받는다. 다른 종류에는 뜻이 없다. 전이 그래프의 두 pose 노드는 입력이 없고 상태 기계의

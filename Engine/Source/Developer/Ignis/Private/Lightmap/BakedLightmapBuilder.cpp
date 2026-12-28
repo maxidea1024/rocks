@@ -1,6 +1,7 @@
 #include "../IgnisAllocator.h"
 #include "FindPublishLevel.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/FileRead.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
@@ -10,19 +11,35 @@
 #include <IgnisCore/Atlas/PackLightmapAtlases.h>
 #include <IgnisCore/Lightmap/BakePostProcessVersion.h>
 #include <IgnisCore/Lightmap/BakedAllocationFile.h>
+#include <IgnisCore/Lightmap/LightmapTexelMarkFile.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
 #include <Platform/File.h>
+#include <Platform/Memory.h>
 #include <Progress/ProgressBindingSuspend.h>
 #include <Task/ParallelFor.h>
 
 namespace rocks {
 
+namespace BakedLightmapBuilder_cpp {
+
+namespace {
+
+constexpr LogCategory LogIgnisLightmap{"Ignis"};
+
+} // namespace
+
+} // namespace BakedLightmapBuilder_cpp
+
 struct BakedLightmapBuilder::AtlasTask {
     AtlasTask(const ignis::LightmapAtlasSize& size, Allocator& allocator) noexcept
-        : builder(size, allocator) {
+        : builder(size, allocator), texelMarks(allocator) {
     }
 
     ignis::LightmapAtlasBuilder builder;
+    // BakedLightmapImages::texelMarks다.
+    Array<uint8> texelMarks;
+    // 상태를 읽지 못한 할당 수다.
+    uint32 unknownMarkCount = 0;
     // 결과와 맞지 않는 할당이다.
     uint32 brokenAllocation = ignis::BakeNoIndex;
 };
@@ -238,13 +255,22 @@ Result<void> BakedLightmapBuilder::BuildNext(Array<BakedLightmapImages>& out) no
 
     for (uint32 index = 0; index < count; ++index) {
         const uint32 atlas = first + index;
+        unknownMarkCount_ += tasks[index].unknownMarkCount;
         if (atlas < atlases_.Size() &&
-            !out.TryPushBack(BakedLightmapImages{atlas, Move(tasks[index].builder.Images())})) {
+            !out.TryPushBack(BakedLightmapImages{atlas, Move(tasks[index].builder.Images()),
+                                                 Move(tasks[index].texelMarks)})) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
     nextGroup_ += count;
+    if (IsDone() && unknownMarkCount_ != 0) {
+        Log::Warning(BakedLightmapBuilder_cpp::LogIgnisLightmap,
+                     "Lightmap texel states of {Count} baked objects are missing or damaged; the "
+                     "Lightmap Texel State view shows them as unknown",
+                     unknownMarkCount_);
+    }
+
     return Result<void>::Success();
 }
 
@@ -253,6 +279,12 @@ ErrorCode BakedLightmapBuilder::BuildGroup(uint32 group, AtlasTask& task) noexce
     if (hasImages) {
         if (const ErrorCode error = task.builder.Prepare(); error != ErrorCode::None) {
             return error;
+        }
+
+        // 0은 할당 밖이다.
+        const ignis::LightmapAtlasSize& size = atlases_[group].size;
+        if (!task.texelMarks.TryResize(usize{size.width} * size.height)) {
+            return ErrorCode::OutOfMemory;
         }
     }
 
@@ -324,12 +356,62 @@ ErrorCode BakedLightmapBuilder::ReadAllocation(uint32 allocation, Array<uint8>& 
             error != ErrorCode::None) {
             return error;
         }
+
+        if (const ErrorCode error = ReadTexelMarks(allocation, file.Value().hash, bytes, task);
+            error != ErrorCode::None) {
+            return error;
+        }
     }
 
     entry.quantization = baked.quantization;
     entry.invUniformPenumbraSize = baked.invUniformPenumbraSize;
     entry.relevantStaticLights = Move(baked.relevantStaticLights);
     entry.irrelevantLights = Move(baked.irrelevantLights);
+    return ErrorCode::None;
+}
+
+ErrorCode BakedLightmapBuilder::ReadTexelMarks(uint32 allocation, const ContentHash& hash,
+                                               Array<uint8>& bytes, AtlasTask& task) noexcept {
+    static_assert(static_cast<uint8>(ignis::LightmapTexelMark::Outside) == 0);
+    Allocator& allocator = detail::IgnisAllocator();
+    const uint32 side = desc_.extracted->scene.allocations[allocation].resolution;
+    auto name = ignis::BakeTexelMarkFileName(allocation, allocator);
+    if (!name) {
+        return name.Error();
+    }
+
+    auto path = TryFormat(allocator, "{}/{}/{}", desc_.outDirectory,
+                          ignis::BakeAllocationFolderName, name.Value().View());
+    if (!path) {
+        return path.Error();
+    }
+
+    bool isFound = false;
+    Array<uint8> marks(allocator);
+    auto read = ReadWholeFile(platform::PhysicalFileSystem(), path.Value().View(),
+                              ignis::MaxLightmapTexelMarkFileBytes(side, side), bytes, isFound);
+    if (read && isFound) {
+        read = ignis::ReadLightmapTexelMarkFile(bytes.View(), {hash, side, side}, marks);
+    }
+
+    if (!read && read.Error() == ErrorCode::OutOfMemory) {
+        return read.Error();
+    }
+
+    const ignis::LightmapAtlasPlacement& placement = placements_[allocation];
+    const uint32 width = atlases_[placement.atlas].size.width;
+    const bool isKnown = read && isFound;
+    for (uint32 row = 0; row < side; ++row) {
+        uint8* target = &task.texelMarks[usize{placement.y + row} * width + placement.x];
+        if (isKnown) {
+            platform::MemoryCopy(target, &marks[usize{row} * side], side);
+        } else {
+            platform::MemorySet(target, static_cast<uint8>(ignis::LightmapTexelMark::Unknown),
+                                side);
+        }
+    }
+
+    task.unknownMarkCount += isKnown ? 0 : 1;
     return ErrorCode::None;
 }
 

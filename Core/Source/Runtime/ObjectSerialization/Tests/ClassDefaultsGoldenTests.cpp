@@ -33,7 +33,7 @@ namespace {
 // ScriptScoreHolder·ScriptObjectProbe 추가 — Sparks EI10d·EI10e·S1–S3, 같은 날 ScriptNodeSpec
 // 추가 — Sparks EI10f, 2026-12-24 ReplicatedReferences 추가·ReplicatedLinks 필드 추가 —
 // NetReplication NW6c, 2026-12-26 ReplicatedPlace·ReplicatedLinksChild 추가 — NetReplication
-// NW6d5).
+// NW6d5, 2026-12-28 EditorButtonTarget·EditorButtonChild 추가 — Sparks EI13b).
 constexpr const char* GoldenLines[] = {
     "030270f0-1ebf-46a8-8fe9-b961b318b41b present "
     "6cf3a0dccaaa56dbb293b53edbfee752d2c550892e06609eef2c4cdfe2fadbe7 "
@@ -153,6 +153,9 @@ constexpr const char* GoldenLines[] = {
     "36cba160-4314-4952-ae95-c205cb841009 present "
     "828f67b3d0ab5be6fb9dbc918dd73246dacb313d0e810bcf79f2fd166d3b64a7 "
     "c24959d2670e92c919aa4d7106d40c4b7478e0a2927ba6f3ec526dd5e1ffd2b1",
+    "36eeaaa0-8bcd-42d7-a93c-5177bd2d89ba present "
+    "c6afb0c849e0f14e130d3d8f36e06d4768e42e80c2a1d9977b1ac9305281b682 "
+    "982a0e14a2b438c43d54d439585b0fa7cec180826f9d09cd94241f7228143269",
     "38f0c060-bc95-48fb-bd83-df3c7ed7c220 present "
     "171ae29982c521c638346d04397a947adf67269f08688b5880907723df404b6a "
     "cd4fdef06e2039b70582860315cbd14f8c947ef276d6208f17e754208bdd4702",
@@ -444,6 +447,9 @@ constexpr const char* GoldenLines[] = {
     "ca876232-0e15-4ad6-a5f3-7267d3a903fe present "
     "b9acaa3150e656d1ccbfda22ab350953af151c58044d5076de3f129265dd13d3 "
     "80ce3a775cca0189977fa9da0c2d118b4170de1a5af10f3bef6501ce78a1fae8",
+    "d196685d-d754-4ac8-b2a5-d83c75015674 present "
+    "e2e31d72b1290fd9fbe6cec697ca2ce12851fd09524eb707944189d6941e4013 "
+    "68bef69ee71873718e89912be7e19380888c5b82689844f290d6994852f58ae4",
     "d4f82027-e0d0-4ba5-ba78-ec48555a3b89 present "
     "d30bf2d1abf555be82c98348140e610012632e9c881dbfdd9ecb52f1ac3b7995 "
     "e24ad1056183f584327726c730c300f0d524765c9644fd8c5d1c51148535cf3e",

@@ -25,6 +25,7 @@
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Deferred/GBufferViewOcclusion.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
 
 // UE 물가 페이드 배율(saturate(DeltaDepth × 0.02))이다.
@@ -45,7 +46,8 @@ float4 SingleLayerWaterCompositePixel(float4 svPosition : SV_Position) : SV_Targ
     // 물 픽셀이 아니거나 물 뒤가 앞이면 그리지 않는다(UE Output.Clip = −1).
     clip(shadingModel == ShadingModelSingleLayerWater && depth > 0.0 && deltaDepth > 0.0 ? 1.0 : -1.0);
     const GBufferData gbuffer =
-        DecodeGBuffer(gbufferA.Load(pixel), encodedB, gbufferC.Load(pixel), float4(0.0, 0.0, 0.0, 0.0));
+        DecodeGBuffer(gbufferA.Load(pixel), encodedB, gbufferC.Load(pixel), float4(0.0, 0.0, 0.0, 0.0),
+                      ViewGBufferOcclusion());
     const SurfaceAttributes surface = GBufferSurfaceAttributes(gbuffer);
     // 보기 모드 재정의(42.5b절 RN6b)를 건 값이다.
     const ShadingParameters shading = MakeViewShadingParameters(surface);
@@ -62,8 +64,9 @@ float4 SingleLayerWaterCompositePixel(float4 svPosition : SV_Position) : SV_Targ
     const float3 R = SkyLightingOffSpecularPeak(N, mirror, roughness);
     const float viewDepth = mul(float4(position, 1.0), translatedWorldToView).z;
     const float3 skyReflection = SkyLightingPresent() ? SkyLightingReflection(R, roughness) : float3(0.0, 0.0, 0.0);
+    // 물은 간접 조도가 없다(UE SingleLayerWaterComposite.usf).
     const float3 reflection =
-        ReflectionCaptureComposite(position, R, roughness, 1.0, skyReflection, svPosition, viewDepth) * preExposure;
+        ReflectionCaptureComposite(position, R, roughness, 1.0, 0.0, skyReflection, svPosition, viewDepth) * preExposure;
     const float3 envBrdf = SkyLightingEnvBrdf(shading.f0, roughness, noV);
     const float shore = saturate(deltaDepth * WaterShoreFadeScale);
     return float4(reflection * envBrdf * shore, 1.0);

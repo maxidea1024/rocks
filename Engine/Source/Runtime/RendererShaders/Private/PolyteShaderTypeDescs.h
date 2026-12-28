@@ -22,6 +22,9 @@ inline constexpr shader::ShaderParameterLayout RasterLayouts[] = {
 inline constexpr shader::ShaderParameterLayout MaterialClusterLayouts[] = {
     shader::ShaderParameterLayoutOf<PolyteMaterialClusterParameters>(),
     shader::ShaderParameterLayoutOf<PolyteMaterialClusterConstants>()};
+inline constexpr shader::ShaderParameterLayout TessellateLayouts[] = {
+    shader::ShaderParameterLayoutOf<PolyteTessellateParameters>(),
+    shader::ShaderParameterLayoutOf<PolyteTessellateConstants>()};
 // 상수는 보통 메시의 그림자 pass와 같은 공유 slot에서 읽는다.
 inline constexpr shader::ShaderParameterLayout ShadowDepthLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -149,6 +152,24 @@ inline constexpr shader::ShaderTypeDesc MaterialClusterArgsComputeDesc =
 inline constexpr shader::ShaderTypeDesc MaterialClusterListComputeDesc =
     MakeComputeType(PolyteMaterialClusterListComputeType,
                     "/Engine/Private/Polyte/PolyteMaterialClusters.rsf", MaterialClusterLayouts);
+inline constexpr shader::ShaderTypeDesc TessellateClustersComputeDesc =
+    MakeComputeType(PolyteTessellateClustersComputeType,
+                    "/Engine/Private/Polyte/PolyteTessellate.rsf", TessellateLayouts);
+inline constexpr shader::ShaderTypeDesc TessellateArgsComputeDesc =
+    MakeComputeType(PolyteTessellateArgsComputeType, "/Engine/Private/Polyte/PolyteTessellate.rsf",
+                    TessellateLayouts);
+inline constexpr shader::ShaderTypeDesc TessellateTrianglesComputeDesc =
+    MakeComputeType(PolyteTessellateTrianglesComputeType,
+                    "/Engine/Private/Polyte/PolyteTessellate.rsf", TessellateLayouts);
+inline constexpr shader::ShaderTypeDesc TessellateSplitComputeDesc =
+    MakeComputeType(PolyteTessellateSplitComputeType, "/Engine/Private/Polyte/PolyteTessellate.rsf",
+                    TessellateLayouts);
+inline constexpr shader::ShaderTypeDesc TessellateRowsComputeDesc =
+    MakeComputeType(PolyteTessellateRowsComputeType, "/Engine/Private/Polyte/PolyteTessellate.rsf",
+                    TessellateLayouts);
+inline constexpr shader::ShaderTypeDesc TessellateListComputeDesc =
+    MakeComputeType(PolyteTessellateListComputeType, "/Engine/Private/Polyte/PolyteTessellate.rsf",
+                    TessellateLayouts);
 inline constexpr shader::ShaderTypeDesc ShadowDepthVertexDesc =
     MakeShadowDepthType(PolyteShadowDepthVertexType, shader::ShaderStageVertex);
 inline constexpr shader::ShaderTypeDesc ShadowDepthPixelDesc =

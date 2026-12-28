@@ -7,6 +7,7 @@
 #include <IgnisCore/Estimate/BakeReflectedSample.h>
 #include <IgnisCore/Estimate/BakeSequence.h>
 #include <IgnisCore/Estimate/BakeTraceScene.h>
+#include <IgnisCore/Estimate/BakeVolumePathSample.h>
 
 namespace rocks::ignis {
 
@@ -41,6 +42,12 @@ public:
                                                               float hitDistance,
                                                               const BakeSkyMedium& medium,
                                                               BakeSequence sequence) const noexcept;
+
+    // 공간의 한 점 position에서 위(isUp)나 아래 반구로 경로 하나를 쏜다(볼륨 라이트맵 — 14.18.5절).
+    // 첫 방향은 반구에서 고르고, 광원 표본도 그 반구 쪽에서 오는 빛만 받는다. 표면이 아니므로
+    // 광선의 시작점을 밀지 않는다. 둘째 정점부터는 Estimate와 같다.
+    ROCKS_IGNISCORE_API BakeVolumePathSample EstimateVolume(const Vec3& position, bool isUp,
+                                                            BakeSequence sequence) const noexcept;
 
 private:
     struct Path;

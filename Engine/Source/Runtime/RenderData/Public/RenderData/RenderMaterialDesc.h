@@ -58,6 +58,21 @@ struct RenderUserSceneTextureOverride {
     bool operator==(const RenderUserSceneTextureOverride&) const noexcept = default;
 };
 
+// Polyte가 표면을 밀어내는 값이다(Docs/Design/Polyte 9.2절, UE FDisplacementScaling과
+// FDisplacementFadeRange). 인스턴스가 바꾼 값은 이미 적용한 값이다(ResolveMaterialDisplacement).
+// 변위를 쓰지 않는 머티리얼의 값은 읽지 않는다.
+struct RenderMaterialDisplacement {
+    // 높이 1과 0 사이의 길이(cm)와, 밀지 않는 높이다.
+    float magnitude = 4.0f;
+    float center = 0.5f;
+    // 최대 변위가 화면에서 이 픽셀 수로 작아질 때 약해지기 시작하고, 0이 된다. 끝이 0이면 약해지지
+    // 않는다.
+    float fadeStartSizePixels = 0.0f;
+    float fadeEndSizePixels = 0.0f;
+
+    bool operator==(const RenderMaterialDisplacement&) const noexcept = default;
+};
+
 struct RenderMaterialDesc {
     // 파라미터 값 테이블이다(Material::parameters 순 — RS0b는 머티리얼 기본값, 인스턴스 재정의는
     // MS6).
@@ -114,6 +129,8 @@ struct RenderMaterialDesc {
     // 최대 WPO 변위(cm)다(Docs/Design/Renderer 53.5절 FU5). 0이면 제한이 없다. 인스턴스가 바꾼 값은
     // 이미 적용한 값이다(ResolveMaterialMaxWorldPositionOffset). 유한한 0 이상이어야 한다.
     float maxWorldPositionOffset = 0.0f;
+    // 모두 유한해야 하고, 픽셀 수는 0 이상이어야 한다.
+    RenderMaterialDisplacement displacement;
 };
 
 struct RenderMaterialAdd {
@@ -149,6 +166,8 @@ struct RenderMaterialUpdate {
     Name sceneColorTextureName;
     // 최대 WPO 변위 교체다(RenderMaterialDesc와 같은 규칙).
     float maxWorldPositionOffset = 0.0f;
+    // 변위 값 교체다(RenderMaterialDesc와 같은 규칙).
+    RenderMaterialDisplacement displacement;
 };
 
 // 인스턴스 section의 머티리얼 배정이다(null이면 머티리얼 없음 — section 판정 Skip).

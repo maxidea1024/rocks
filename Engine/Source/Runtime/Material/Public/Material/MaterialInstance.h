@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Optional.h>
+#include <Material/MaskPhysicalMaterials.h>
 #include <Material/MaterialBase.h>
 #include <Material/MaterialLayerEntry.h>
 #include <Material/MaterialLightBakeOverrides.h>
@@ -28,6 +29,7 @@
 #include <Object/ObjectRefs.h>
 #include <Object/StructRefArray.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
+#include <PhysicsAssets/PhysicalMaterialMask.h>
 
 // 머티리얼 인스턴스 에셋이다(Docs/Design/MaterialSystem 4.2·4.6·4.6.1·19.11절, UE
 // UMaterialInstanceConstant).
@@ -158,13 +160,12 @@ public:
     ROCKS_PROPERTY(Edit, Category = "General", EnableIf = "overridePhysicalMaterial",
                    DisplayName = "Phys Material")
     ObjectRef<PhysicalMaterial> physicalMaterial;
-    // TODO(MPQ-PhysicalMaterial): 물리 재질 마스크(텍셀 재질) 에셋이 생기면 대상 클래스를
-    // 검사한다. mask와 map은 UE MIC처럼 인스턴스 자기 값만 쓰고 부모로 내려가지 않는다(UE
-    // UMaterialInstanceConstant::GetPhysicalMaterialMask·UMaterialInstance::GetPhysicalMaterialFromMap
-    // — 4.6.1절).
-    ROCKS_PROPERTY() material::MaterialAssetReference physicalMaterialMask;
-    ROCKS_PROPERTY()
-    material::MaterialAssetReference physicalMaterialMap[MaterialPhysicalMaterialMapSize];
+    // 물리 재질 마스크와 색마다의 물리 재질이다(PhysicsModule 14.7절). UE처럼 인스턴스 자기 값만
+    // 쓰고 부모로 내려가지 않는다(UE UMaterialInstanceConstant::GetPhysicalMaterialMask·
+    // UMaterialInstance::GetPhysicalMaterialFromMap — ResolveMaterialPhysicalMask). UE처럼 인스턴스
+    // 창에는 없다.
+    ROCKS_PROPERTY() ObjectRef<PhysicalMaterialMask> physicalMaterialMask;
+    ROCKS_PROPERTY() MaskPhysicalMaterials physicalMaterialMap;
     // TODO(MPQ-VirtualizedGeometry): 가상화 geometry 대체 머티리얼 override.
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides",
                    DisplayName = "Polyte Override Material")

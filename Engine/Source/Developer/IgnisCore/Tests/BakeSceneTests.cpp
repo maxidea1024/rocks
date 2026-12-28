@@ -174,12 +174,15 @@ void MakeScene(BakeScene& scene, bool optional) noexcept {
     first.localToWorld = Shifted(1.0f, 2.0f, 3.0f);
     first.flags = BakeInstanceFlagBit(BakeInstanceFlags::CastShadow);
     first.allocation = 0;
+    first.lightmapResolution = 16;
     BakeInstance coarse = first;
     coarse.mesh = 1;
     coarse.lod = 1;
     coarse.firstMaterial = 2;
     coarse.flags = BakeInstanceFlagBit(BakeInstanceFlags::OccluderOnly);
     coarse.allocation = BakeNoAllocation;
+    coarse.level = 2;
+    coarse.lightmapResolution = 8;
     BakeInstance mirrored;
     mirrored.key = Key(2, 5);
     mirrored.subIndex = 3;
@@ -191,6 +194,7 @@ void MakeScene(BakeScene& scene, bool optional) noexcept {
     mirrored.diffuseBoost = 1.5f;
     mirrored.emissiveBoost = 2.5f;
     mirrored.allocation = 1;
+    mirrored.lightmapResolution = 4;
     CHECK(scene.instances.TryPushBack(first).IsOk());
     CHECK(scene.instances.TryPushBack(coarse).IsOk());
     CHECK(scene.instances.TryPushBack(mirrored).IsOk());
@@ -201,6 +205,7 @@ void MakeScene(BakeScene& scene, bool optional) noexcept {
 
     CHECK(scene.allocations.TryPushBack(BakeAllocation{0, 16, 1}).IsOk());
     CHECK(scene.allocations.TryPushBack(BakeAllocation{2, 4, 1}).IsOk());
+    CHECK((scene.bakedLevels.TryPushBack(0).IsOk() && scene.bakedLevels.TryPushBack(3).IsOk()));
     AddSurfaces(scene);
 
     BakeLight& rect = *scene.lights.TryEmplaceBack().Value();
@@ -235,6 +240,7 @@ void MakeScene(BakeScene& scene, bool optional) noexcept {
     sun.type = BakeLightType::Directional;
     sun.mobility = BakeLightMobility::Stationary;
     sun.uniformPenumbraSize = 0.05f;
+    sun.positionRemainder = Vec3(1.0e-5f, -2.0e-5f, 3.0e-5f);
     sun.lightSourceAngle = 0.5357f;
     // 그림자를 끄고 광원 함수만 있는 광원이다(채널을 받는다).
     sun.castShadow = false;
@@ -411,6 +417,11 @@ TEST(BakeScene_RoundTripIsExactAndDeterministic) {
         REQUIRE(loaded.meshes.Size() == 2 && loaded.instances.Size() == 3);
         CHECK(loaded.meshes[0].positions[3] == Vec3(3.0f, 6.0f, -3.0f));
         CHECK(loaded.meshes[0].sections[1] == (BakeMeshSection{3, 1}));
+        for (usize index = 0; index < scene.instances.Size(); ++index) {
+            CHECK(loaded.instances[index] == scene.instances[index]);
+        }
+
+        CHECK(loaded.bakedLevels == scene.bakedLevels);
         REQUIRE(loaded.instanceMaterials.Size() == 5);
         CHECK(loaded.instanceMaterials[3] == 1 && loaded.instanceMaterials[4] == 0);
         CHECK(loaded.meshes[1].lightmapUvs.Size() == 0 && loaded.meshes[1].colors.Size() == 0);
@@ -455,6 +466,7 @@ TEST(BakeScene_RoundTripIsExactAndDeterministic) {
         CHECK(loaded.lights[0].brightness == 16.0f);
         CHECK(loaded.lights[0].uniformPenumbraSize == scene.lights[0].uniformPenumbraSize);
         CHECK(loaded.lights[1].uniformPenumbraSize == 0.05f);
+        CHECK(loaded.lights[1].positionRemainder == scene.lights[1].positionRemainder);
         CHECK(loaded.lights[0].sourceTexture.HasValue() == optional);
         CHECK(!loaded.lights[1].sourceTexture.HasValue());
         CHECK(loaded.sky.HasValue() == optional);
@@ -515,6 +527,9 @@ TEST(BakeScene_RevisionFollowsContentOnly) {
     CHECK(changed([](BakeScene& value) noexcept { value.meshes[1].uv0[0].x = 9.0f; }));
     CHECK(changed([](BakeScene& value) noexcept { value.meshes[1].variant = 1; }));
     CHECK(changed([](BakeScene& value) noexcept { value.instances[0].diffuseBoost = 2.0f; }));
+    CHECK(changed([](BakeScene& value) noexcept { value.instances[0].level = 1; }));
+    CHECK(changed([](BakeScene& value) noexcept { value.instances[1].lightmapResolution = 9; }));
+    CHECK(changed([](BakeScene& value) noexcept { value.bakedLevels[1] = 4; }));
     CHECK(changed([](BakeScene& value) noexcept { value.allocations[0].lightmapUvChannel = 2; }));
     CHECK(
         changed([](BakeScene& value) noexcept { value.materialCombos[1].material = Asset(3, 0); }));
@@ -674,13 +689,13 @@ TEST(BakeScene_InvalidChunkContentIsCorruptData) {
     CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Portals, 0, swapped.View()) ==
           ErrorCode::CorruptData);
 
-    // Lights는 schema 5다(IG7a — uniformPenumbraSize). 옛 판은 읽지 않는다(IGD32).
+    // Lights는 schema 6이다(IG7g2 — positionRemainder). 옛 판은 읽지 않는다(IGD32).
     const uint8 lightsOld[] = {1, 0, 0, 0};
     CHECK(raw.Chunk(static_cast<uint32>(BakeSceneChunk::Lights) - 1)[0] ==
           BakeSceneLightsSchemaVersion);
     CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Lights, 0, Span<const uint8>(lightsOld)) ==
           ErrorCode::CorruptData);
-    const uint8 lightsPrevious[] = {4, 0, 0, 0};
+    const uint8 lightsPrevious[] = {5, 0, 0, 0};
     CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Lights, 0,
                       Span<const uint8>(lightsPrevious)) == ErrorCode::CorruptData);
 
@@ -821,6 +836,8 @@ TEST(BakeScene_WriteRejectsInvalidScene) {
     CHECK(rejected([](BakeScene& value) noexcept { value.instances[0].flags |= 1u << 8; }));
     CHECK(rejected([](BakeScene& value) noexcept { value.instances[1].allocation = 0; }));
     CHECK(rejected([](BakeScene& value) noexcept { value.allocations[1].instance = 1; }));
+    CHECK(rejected([](BakeScene& value) noexcept { value.instances[0].lightmapResolution = 8; }));
+    CHECK(rejected([](BakeScene& value) noexcept { value.bakedLevels[0] = 3; }));
     CHECK(rejected([](BakeScene& value) noexcept { value.meshes[0].indices[0] = 4; }));
     CHECK(rejected([](BakeScene& value) noexcept { value.instanceMaterials[1] = 2; }));
     CHECK(rejected([](BakeScene& value) noexcept { value.instances[2].firstMaterial = 2; }));
@@ -986,8 +1003,10 @@ TEST(BakeScene_WriteRejectsInvalidSurfaces) {
         value.instances[0].flags |= BakeInstanceFlagBit(BakeInstanceFlags::SkyCapture);
     }));
     // 하한으로 잘린 격자(할당 4 → 16)와 같은 크기가 되는 할당 8은 된다.
-    CHECK(errorAfter([](BakeScene& value) noexcept { value.allocations[1].resolution = 8; }) ==
-          ErrorCode::None);
+    CHECK(errorAfter([](BakeScene& value) noexcept {
+              value.allocations[1].resolution = 8;
+              value.instances[2].lightmapResolution = 8;
+          }) == ErrorCode::None);
 }
 
 // 진단 번호는 IGN 번호 그대로다(4.6절 테이블).
@@ -1002,10 +1021,11 @@ TEST(BakeScene_DiagnosticCodesMatchTable) {
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::SkyCaptureEmpty) == 35);
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::SkyCapturePrimitiveSkipped) == 36);
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::MultipleSkyMedia) == 37);
-    CHECK(static_cast<uint16>(IgnisDiagnosticCode::StreamingCellsUnavailable) ==
-          IgnisDiagnosticCodeMax);
-    CHECK(!IsKnownIgnisDiagnosticCode(0) && IsKnownIgnisDiagnosticCode(41) &&
-          !IsKnownIgnisDiagnosticCode(42));
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::VolumeCellSizeIncreased) == 42);
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::VolumeDoesNotMatchMainLevel) == 43);
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::TexelMarksNotWritten) == IgnisDiagnosticCodeMax);
+    CHECK(!IsKnownIgnisDiagnosticCode(0) && IsKnownIgnisDiagnosticCode(44) &&
+          !IsKnownIgnisDiagnosticCode(45));
     // 8은 비웠다(14.13.8절).
     CHECK(!IsKnownIgnisDiagnosticCode(IgnisRetiredDiagnosticCode));
 }

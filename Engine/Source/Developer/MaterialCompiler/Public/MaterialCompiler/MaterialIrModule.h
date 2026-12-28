@@ -48,11 +48,14 @@ enum class IrEntry : uint8 {
     LayeredSurface = 11,
     // 반투명 표면의 덮인 부분이 뒤의 빛을 통과시키는 비율(색)이다(LayeredSurface 10.3절 —
     // EvaluateMaterialTransmittance, 픽셀). closure를 내면 그쪽 뿌리 마디가 맡으므로 없다.
-    Transmittance = 12
+    Transmittance = 12,
+    // 표면을 밀어내는 높이다(Docs/Design/Polyte 9.2절 — EvaluateMaterialDisplacement). 픽셀 문맥의
+    // 값이지만 Polyte의 정점 셰이더가 부른다.
+    Displacement = 13
 };
 
 // 진입점 수다(마지막 값 + 1).
-inline constexpr uint32 IrEntryCount = 13;
+inline constexpr uint32 IrEntryCount = 14;
 
 // 진입점 결과 칸 하나다. slot은 출력 핀 키(예: "WorldPositionOffset")나 사용자 출력의
 // "<이름><번호>"다. 한 모듈 안에서 (entry, slot)은 유일하다. 모듈의 결과는 모듈이 갖는 글을

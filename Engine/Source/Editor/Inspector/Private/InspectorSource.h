@@ -30,6 +30,8 @@ class PropertyGrid;
 
 namespace rocks::editor {
 
+class EditorNotifications;
+struct InspectorButtonRow;
 struct InspectorElements;
 
 // quaternion 행의 멤버 수다(x·y·z·w — 29장 ST6d2b 회전 편집).
@@ -395,6 +397,16 @@ public:
         editGate_ = gate;
     }
 
+    // 버튼의 실패를 보일 셸 알림이다(Docs/Design/ScriptRuntime/55-EI13.ko.md b3-D7 — null이면
+    // Warning 로그만). 원본보다 오래 살아야 한다.
+    void SetNotifications(EditorNotifications* notifications) noexcept {
+        notifications_ = notifications;
+    }
+
+    // 버튼 줄의 index번째 버튼을 누른다(버튼 요소가 부른다). 대상은 그 줄의 객체 전부다. 실패와
+    // 거부는 알림과 Warning 로그다. 함수가 선택을 바꾸면 돌아올 때 이 원본이 없을 수 있다.
+    void PressButton(SharedPtr<InspectorButtonRow> row, usize index) noexcept;
+
     // 다름·되돌리기 hook이다(31장 STD132 — null이면 기준 객체 비교·ResetToDefault 명령). 원본보다
     // 오래 살아야 한다.
     void SetDefaultsProvider(InspectorDefaultsProvider* defaults) noexcept {
@@ -482,6 +494,13 @@ private:
     // base를 type과의 가장 깊은 공통 조상으로 올린다(없으면 base를 비우고 거짓). 오류는 조상 조회
     // 오류다.
     Result<bool> WidenBase(TypeLease& base, const TypeLease& type) const noexcept;
+    // type의 버튼을 보이는 대상인지다(b3-D8: 편집 명령이 없거나, World 밖의 Actor나 Component면
+    // 거짓).
+    bool ShowsButtons(const TypeLease& type) const noexcept;
+    // type의 버튼 줄을 layout에 범주마다 하나씩 적는다(배치 함수보다 먼저 — 버튼이 범주의 맨 앞이
+    // 된다). group은 누를 대상 묶음이다. 오류: 타입 조회, 할당 실패.
+    Result<void> AddButtonRows(InspectorLayoutBuilder& layout, const TypeLease& type,
+                               uint32 group) noexcept;
     // 객체 필드 묶음 하나의 배치다(47장 CT2 — 짓기 동안만 산다). layout이 type을 가리키므로 옮기지
     // 않는다(UniquePtr로 쥔다).
     struct ObjectLayout {
@@ -826,6 +845,7 @@ private:
     InspectorDefaultsProvider* defaults_ = nullptr;
     InspectorDefaultsProvider* targetDefaults_ = nullptr;
     InspectorEditGate* editGate_ = nullptr;
+    EditorNotifications* notifications_ = nullptr;
     const InspectorValueEditors* editors_ = nullptr;
     const InspectorClassLayouts* layouts_ = nullptr;
     Span<const InspectorInstanceLayout> instanceLayouts_{};

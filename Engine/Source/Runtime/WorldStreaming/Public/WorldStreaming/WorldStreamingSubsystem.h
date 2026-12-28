@@ -205,6 +205,14 @@ private:
     // World::RequestLevelReload의 부탁이다. 셀 Level이면 다음 판정이 내렸다 다시 올린다.
     static bool OnReload(void* owner, World& world, ObjectHandle level) noexcept;
 
+    // World::IsLoadSettled의 답이다.
+    static bool IsLoadSettled(void* owner, World& world, StringBuilderBase* waiting) noexcept;
+    // 지금 소스로 새로 고른 셀이 모두 바라는 상태에 이르렀거나 실패했는지다. 아니면
+    // waiting에(null이 아니면) 남은 셀의 이름을 셋까지 적는다.
+    Result<bool> HasSettled(StringBuilderBase* waiting) const noexcept;
+    // 지금 스트리밍 방식과 등록된 제공자의 소스로 셀을 새로 고른다. 잘못된 소스는 뺀다.
+    Result<void> ChooseNow(StreamingCellSelection& selection) const noexcept;
+
     // 주 Level이 셀로 나눠 스트리밍하는 레벨인지다. 오류: 설정을 읽지 못함.
     Result<bool> StreamsMainLevel(World& world) const noexcept;
     // World::BlockTillStreamed의 처리다.
@@ -239,8 +247,11 @@ private:
                         Span<const StreamingSource> sources) const noexcept;
     // 셀과 판정 결과를 비운다. 편입한 셀은 table_이 먼저 내린다.
     void Clear() noexcept;
-    // 지금 고른 셀 가운데 바라는 상태에 이르지 못한 것이 있는지다(Failed는 끝난 것이다).
-    bool HasUnfinishedCells() const noexcept;
+    // selection이 바라는 셀 가운데 그 상태에 이르지 못한 것이 있는지다(Failed는 끝난 것이다).
+    bool HasUnfinishedCells(const StreamingCellSelection& selection) const noexcept;
+    bool IsUnfinished(const StreamingCellSelection& selection, uint32 cell) const noexcept;
+    void AppendUnfinishedCells(const StreamingCellSelection& selection,
+                               StringBuilderBase& out) const noexcept;
     // mayReuse면 바뀐 것과 덜 끝난 셀이 없을 때 앞 판정을 그대로 쓴다.
     void SelectCells(World& world, bool mayReuse) noexcept;
     Result<void> CollectSources(World& world) noexcept;
@@ -259,6 +270,8 @@ private:
     bool selected_ = false;
     // 앞 판정이 실패했다. 되풀이되는 동안 경고는 한 번만 낸다.
     bool selectionFailed_ = false;
+    // IsLoadSettled가 판정하지 못했다. 되풀이되는 동안 경고는 한 번만 낸다.
+    bool settleFailed_ = false;
     // 앞 판정에서 뺀 소스 수다. 이보다 늘 때만 경고한다.
     uint32 rejectedSources_ = 0;
     // 이번 프레임에 쓸 수 있는 시간이다(0이면 한도 없음).

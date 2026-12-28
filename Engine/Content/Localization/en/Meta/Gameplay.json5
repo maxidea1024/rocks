@@ -364,6 +364,10 @@
       "source": "Ai Request Id",
       "context": "rocks::AiRequestId DisplayName"
     },
+    "35f2dd76-3bb5-219e-385f-abea61851ec1": {
+      "source": "Pawn",
+      "context": "rocks::Controller::pawn_ DisplayName"
+    },
     "36713de4-d163-c101-84c6-6b79b776f59c": {
       "source": "Impart Base Velocity X",
       "context": "rocks::CharacterMovementSettings::impartBaseVelocityX DisplayName"
@@ -512,6 +516,10 @@
       "source": "Max Simulation Iterations",
       "context": "rocks::CharacterMovementSettings::maxSimulationIterations DisplayName"
     },
+    "4ac0104b-be80-6f1c-76b8-7bbdc6b389f3": {
+      "source": "Player State",
+      "context": "rocks::Pawn::playerState_ DisplayName"
+    },
     "4acca1b3-764f-a92b-43ba-cc387bd9c9ce": {
       "source": "Default Aspect Ratio",
       "context": "rocks::CameraDirector::defaultAspectRatio_ DisplayName"
@@ -564,6 +572,10 @@
       "source": "Seconds between block detection samples.",
       "context": "rocks::PathFollowingComponent::blockDetectionInterval_ Help"
     },
+    "517fce8c-1ebb-2c98-5c97-cb811c480a5a": {
+      "source": "Player Id",
+      "context": "rocks::PlayerState::playerId_ DisplayName"
+    },
     "51871fd3-ef5a-0ec9-2e3e-a86f5716a510": {
       "source": "Max Swim Speed",
       "context": "rocks::CharacterMovementSettings::maxSwimSpeed DisplayName"
@@ -591,6 +603,10 @@
     "530de9d3-4e57-19e1-8fc9-aee32ac1b9da": {
       "source": "Start the camera shake when gameplay starts.",
       "context": "rocks::CameraShakeSourceComponent::autoStart_ Help"
+    },
+    "539c4725-e20b-f21c-159f-be3c5a7090d6": {
+      "source": "Player Serial",
+      "context": "rocks::PlayerController::playerSerial_ DisplayName"
     },
     "546b37c4-c711-d2a4-8ca4-ec79785d64a7": {
       "source": "Max Out Of Water Step Height",
@@ -716,6 +732,10 @@
       "source": "Block Detection Interval",
       "context": "rocks::PathFollowingComponent::blockDetectionInterval_ DisplayName"
     },
+    "6a66237a-ea43-a79d-9541-8f5c0e4112a3": {
+      "source": "Player Name",
+      "context": "rocks::PlayerState::playerName_ DisplayName"
+    },
     "6a8946b5-7bb9-0dc1-8ff8-52063a6afe00": {
       "source": "Jumps allowed before landing, counting the first one.",
       "context": "rocks::Character::jumpMaxCount_ Help"
@@ -804,9 +824,17 @@
       "source": "Streaming Source Should Activate",
       "context": "rocks::PlayerController::streamingSourceShouldActivate DisplayName"
     },
+    "760b3832-541c-4193-ef74-3a834526842e": {
+      "source": "Inactive",
+      "context": "rocks::PlayerState::inactive_ DisplayName"
+    },
     "7683c835-4402-f3a2-7062-30b1f964ce4a": {
       "source": "Slow down when approaching the goal.",
       "context": "rocks::CrowdFollowingComponent::slowdownAtGoal_ Help"
+    },
+    "76eeaf8d-ad7f-afec-2755-88df3e19e609": {
+      "source": "Is Bot",
+      "context": "rocks::PlayerState::isBot_ DisplayName"
     },
     "77393c90-7b56-9c11-675c-0a8c193f3f38": {
       "source": "Steer around other avoiding characters (reciprocal velocity obstacles).",
@@ -911,6 +939,10 @@
     "870fd891-86f9-da37-cca8-ba9830864771": {
       "source": "Use Rvo Avoidance",
       "context": "rocks::CharacterMovementSettings::useRvoAvoidance DisplayName"
+    },
+    "87ad48b1-7473-4ed7-33c8-f9c493ff80cc": {
+      "source": "Director Type",
+      "context": "rocks::GameState::directorType_ DisplayName"
     },
     "884522fd-f9bb-986c-2639-43b06486d34f": {
       "source": "Player State Component",
@@ -1132,9 +1164,17 @@
       "source": "Braking Deceleration Falling",
       "context": "rocks::CharacterMovementSettings::brakingDecelerationFalling DisplayName"
     },
+    "ae0f5954-e51f-0f39-4d52-089f14c1611f": {
+      "source": "Player State",
+      "context": "rocks::Controller::playerState_ DisplayName"
+    },
     "af056081-f3b9-7173-c03f-ce9f5da1c816": {
       "source": "View Yaw Max",
       "context": "rocks::CameraDirector::viewYawMax_ DisplayName"
+    },
+    "b0046142-a294-deb7-988e-2f9496709019": {
+      "source": "Streaming Origin",
+      "context": "rocks::PlayerController::streamingOrigin_ DisplayName"
     },
     "b053dfc7-5b7d-3c44-d0d7-10e3262200d1": {
       "source": "Restart the playing instance instead of starting another one.",
@@ -1191,6 +1231,10 @@
     "b703f142-fde8-8630-6fb7-be14351b82b7": {
       "source": "Game Framework Component",
       "context": "rocks::GameFrameworkComponent DisplayName"
+    },
+    "b7239219-14a5-372f-fe05-0821a3a6e77c": {
+      "source": "Is Only Spectator",
+      "context": "rocks::PlayerState::isOnlySpectator_ DisplayName"
     },
     "b98bf3fb-58c1-1bcf-2de1-34d1e8735b57": {
       "source": "View Roll Min",
@@ -1267,6 +1311,10 @@
     "c2e8d519-a832-56c6-74b5-a0525c1c3363": {
       "source": "View Pitch Max",
       "context": "rocks::CameraDirector::viewPitchMax_ DisplayName"
+    },
+    "c37db4c2-3542-e453-36cd-5025e38dccdc": {
+      "source": "Has Streaming Origin",
+      "context": "rocks::PlayerController::hasStreamingOrigin_ DisplayName"
     },
     "c40a76aa-4be7-be44-b82d-b5c5ea07073b": {
       "source": "Path Following Reach Mode",
@@ -1364,6 +1412,10 @@
       "source": "Nav Walking",
       "context": "rocks::MovementMode::NavWalking DisplayName"
     },
+    "cdd3c9b7-8f1e-3a2a-31b9-90a04d603a88": {
+      "source": "Has Begun Play",
+      "context": "rocks::GameState::hasBegunPlay_ DisplayName"
+    },
     "ce530078-3866-19d0-e4bc-ba220141d38e": {
       "source": "Field of view oscillation (degrees).",
       "context": "rocks::CameraShakePatternSettings::fov Help"
@@ -1403,6 +1455,10 @@
     "d2789c7f-c706-5fe5-98fb-3c64b0b1b4f7": {
       "source": "View Yaw Min",
       "context": "rocks::CameraDirector::viewYawMin_ DisplayName"
+    },
+    "d41c8e8b-ca80-634a-7d93-19c2bb0ffa2e": {
+      "source": "Possess Count",
+      "context": "rocks::Controller::possessCount_ DisplayName"
     },
     "d4210ca4-58c4-c42b-a98b-889b77497a98": {
       "source": "Amplitude multiplier for all rotation oscillators.",
@@ -1548,6 +1604,10 @@
       "source": "Input",
       "context": "rocks::InputComponent DisplayName"
     },
+    "ea2835b5-48d3-b6d7-c058-7cff57eb371c": {
+      "source": "Account Id",
+      "context": "rocks::PlayerState::accountId_ DisplayName"
+    },
     "eaf01fca-6451-f3fd-3dd0-db98e63db09f": {
       "source": "Default Water Movement Mode",
       "context": "rocks::CharacterMovementSettings::defaultWaterMovementMode DisplayName"
@@ -1651,6 +1711,10 @@
     "fab3a97b-0f6d-e963-2b08-97f98c1075c0": {
       "source": "Crowd Simulation State",
       "context": "rocks::CrowdSimulationState DisplayName"
+    },
+    "fb069545-980c-8849-cd08-850278cc18e6": {
+      "source": "Is Spectator",
+      "context": "rocks::PlayerState::isSpectator_ DisplayName"
     },
     "fdecb907-95aa-0032-0882-44530c92b6b6": {
       "source": "Skip Root Component Update",

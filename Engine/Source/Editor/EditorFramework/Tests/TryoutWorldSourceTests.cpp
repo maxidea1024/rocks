@@ -531,7 +531,9 @@ TEST(EditorWorldView_WaitsForTheNextGameWorld) {
     SourceFixture fixture;
     REQUIRE(fixture.ready);
     SourceWorld edit(fixture.allocator, fixture.types, 2, WorldKind::Editor);
-    REQUIRE(edit.Start());
+    // 놓은 World는 다시 열지 않으므로 다음 맵은 새 World다.
+    SourceWorld next(fixture.allocator, fixture.types, 3, WorldKind::Tryout);
+    REQUIRE(edit.Start() && next.Start());
     SourceGate editGate;
     TryoutWorldSource levels(fixture.allocator, editGate);
     levels.Follow(edit.world.Get());
@@ -549,8 +551,8 @@ TEST(EditorWorldView_WaitsForTheNextGameWorld) {
     CHECK(ears.releasing == 1 && ears.changed == 1);
     CHECK(view.ShowsTryout() && !view.IsOpen() && view.GetWorld() == nullptr);
     CHECK(view.Choice() == EditorWorldChoice::TryoutOnly);
-    fixture.source.Follow(fixture.game.world.Get());
-    CHECK(ears.changed == 2 && view.GetWorld() == fixture.game.world.Get());
+    fixture.source.Follow(next.world.Get());
+    CHECK(ears.changed == 2 && view.GetWorld() == next.world.Get());
 
     // World가 없을 때도 편집 World로 돌아갈 수 있다.
     fixture.source.Follow(nullptr);

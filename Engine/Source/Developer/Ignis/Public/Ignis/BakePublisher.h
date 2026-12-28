@@ -69,7 +69,9 @@ public:
 
     // Level마다의 IGN040이다. Error는 게시하지 못했다는 뜻이고(asset은 Level, detail은 ErrorCode),
     // Warning은 게시했지만 옛 텍스처를 지우지 못했다는 뜻이다(asset은 자료, detail은 ErrorCode,
-    // values[0]은 남은 수). 남은 텍스처는 다음 게시가 지운다.
+    // values[0]은 남은 수). 남은 텍스처는 다음 게시가 지운다. 볼륨이 맞지 않는 Level마다의
+    // IGN043과, 게시했지만 texel 상태 파일을 쓰지 못한 Level마다의 IGN044(Warning, asset은 Level,
+    // detail은 ErrorCode)도 여기에 있다.
     Span<const BakeDiagnostic> Diagnostics() const noexcept;
 
 private:

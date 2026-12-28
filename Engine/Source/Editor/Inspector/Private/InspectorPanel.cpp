@@ -68,7 +68,8 @@ Result<void> InspectorPanel::Initialize() noexcept {
                                     .layouts = &layouts_,
                                     .preferences = &preferences_,
                                     .lockable = true,
-                                    .customNameArea = true});
+                                    .customNameArea = true,
+                                    .notifications = shell_.notifications});
     view_->SetAssetContext(assets_);
     if (built) {
         built = BuildSplit();
