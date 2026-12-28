@@ -179,8 +179,9 @@ public:
     Result<render::RenderSceneId> AddWorld(RenderSceneSubsystem& world) noexcept;
     void RemoveWorld(RenderSceneSubsystem& world) noexcept;
 
-    // 렌더러가 world의 스킨 메시를 Polyte로 그리는지다(Docs/Design/Polyte 8.1.1절). 렌더러가 앞
-    // packet들을 적용하며 적은 답이다. 아직 답이 없으면 그린다고 본다.
+    // 렌더러가 world의 스킨 메시를 Polyte로 그릴 수 있는지다. view의 렌더 경로는 보지
+    // 않는다(Docs/Design/Polyte 8.1.1절). 렌더러가 앞 packet들을 적용하며 적은 답이다. 아직 답이
+    // 없으면 그린다고 본다.
     render::RenderPolyteUse PolyteUseOf(const RenderSceneSubsystem& world) const noexcept;
 
     // --- 전역 id(월드 프리미티브가 쓴다 — 사용자 수) ---

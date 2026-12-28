@@ -32,6 +32,12 @@ bool BlocksPolyte(const MaterialRenderInfo& info, bool allowsMasked) noexcept {
            (info.polyte == material::PolyteMaterialSupport::Masked && !allowsMasked);
 }
 
+// view가 스킨 메시를 Polyte로 그리는 경로인가다. 렌더러는 경로 추적 view를 Forward+로 다룬다.
+bool DrawsPolyteViews(const render::ViewDesc& view) noexcept {
+    return view.renderPath == render::RenderPath::Deferred &&
+           view.renderMode != render::RenderMode::PathTracing;
+}
+
 } // namespace
 
 void RenderSceneSubsystem::KeepLodView(render::ViewId view) noexcept {
@@ -81,9 +87,19 @@ Result<void> RenderSceneSubsystem::SetLodViews(Span<const render::ViewDesc> view
     (void)lodViewIds_.TryResize(kept);
     (void)lodViewsKept_.TryResize(kept);
     for (const render::ViewDesc& view : views) {
-        (void)lodViews_.TryPushBack(MeshLodViewOf(view));
+        MeshLodView made = MeshLodViewOf(view);
+        made.drawsPolyte = DrawsPolyteViews(view);
+        (void)lodViews_.TryPushBack(made);
         (void)lodViewIds_.TryPushBack(view.id);
         (void)lodViewsKept_.TryPushBack(false);
+    }
+
+    // view가 없으면 LOD를 고르지 않으므로 앞 값을 둔다.
+    if (!lodViews_.IsEmpty()) {
+        lodViewsDrawPolyte_ = false;
+        for (const MeshLodView& view : lodViews_) {
+            lodViewsDrawPolyte_ = lodViewsDrawPolyte_ || view.drawsPolyte;
+        }
     }
 
     return Result<void>::Success();
@@ -93,6 +109,7 @@ void RenderSceneSubsystem::ClearLodViews() noexcept {
     lodViews_.Clear();
     lodViewIds_.Clear();
     lodViewsKept_.Clear();
+    lodViewsDrawPolyte_ = true;
 }
 
 void RenderSceneSubsystem::PrepareMeshLods() noexcept {
@@ -256,6 +273,7 @@ void RenderSceneSubsystem::PrepareSkinnedLod(const Primitive& primitive) noexcep
             }
         });
     if (!collected) {
+        KeepToldPreloads(primitive.component, self.told, told);
         ReportLodFailure(primitive.component, collected.Error());
         return;
     }
@@ -368,14 +386,33 @@ Result<void> RenderSceneSubsystem::AppendLodFollowers(Span<const ObjectHandle> f
     return Result<void>::Success();
 }
 
+void RenderSceneSubsystem::KeepToldPreloads(ObjectHandle leader, int32 renderLod,
+                                            int32 told) noexcept {
+    KeepToldPreload(leader, renderLod);
+    (void)world_->With<SkinnedMeshComponent>(leader, [&](SkinnedMeshComponent& component) noexcept {
+        for (const ObjectHandle follower : component.FollowerPoseComponents()) {
+            const Result<int32> lod = world_->With<SkinnedMeshComponent>(
+                follower, [told](SkinnedMeshComponent& mesh) noexcept {
+                    return mesh.FollowsLeaderLod() ? mesh.RenderLodFor(mesh.LodForLeader(told),
+                                                                       mesh.DrawsPolyteFromRender())
+                                                   : NoMeshLod;
+                });
+            if (lod && lod.Value() != NoMeshLod) {
+                KeepToldPreload(follower, lod.Value());
+            }
+        }
+    });
+}
+
 bool RenderSceneSubsystem::DecideSkinnedPolyte(ObjectHandle component) noexcept {
     const render::RenderPolyteUse use = connection_->PolyteUseOf(*this);
     const Result<bool> supported =
         world_->With<SkinnedMeshComponent>(component, [](SkinnedMeshComponent& mesh) noexcept {
-            return mesh.SupportsPolyteLod() && !mesh.DisallowsNanite() &&
-                   !mesh.ForcesDisableNanite();
+            // 고정 LOD와 최소 LOD는 RenderLodFor가 본다. 여기서 함께 보면 고정을 풀 때 고른 LOD를
+            // 한 번 거쳐 LOD 0으로 돌아온다.
+            return mesh.HasPolyte() && !mesh.DisallowsNanite() && !mesh.ForcesDisableNanite();
         });
-    if (!use.drawsSkinned || !supported || !supported.Value()) {
+    if (!use.drawsSkinned || !lodViewsDrawPolyte_ || !supported || !supported.Value()) {
         return false;
     }
 

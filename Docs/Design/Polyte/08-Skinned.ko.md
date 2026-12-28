@@ -25,11 +25,11 @@ Polyte로 그리는 스킨 메시는 멀어져도 LOD 0을 그린다. cluster �
 
 컴포넌트가 LOD를 고정했거나(`forcedLodModel`) 최소 LOD가 0보다 크면 둘은 같다. Polyte는 LOD 0에만 있기 때문이다.
 
-**평가하지 않은 본.** 평가하는 LOD에 없는 본은 옛 애니메이션 자세에 멈춰 있다. LOD 0의 가중치는 그 본도 쓰므로, 그리는 LOD의 `boneMap`에 있는 본은 component 변환만 채운다: local은 기준 pose이고 부모를 따른다(UE `UpdateBonesRemovedByLOD`). leader를 따르는 메시가 LOD 0을 그리면 leader가 그 본들을 채운다. UE는 렌더링할 때 이 계산을 하고 컴포넌트의 pose에는 남기지 않는다. Rocks는 pose에 남긴다. 그래서 그 본에 붙은 것도 그림을 따라간다(이름 있는 차이).
+**평가하지 않은 본.** 평가하는 LOD에 없는 본은 옛 애니메이션 자세에 멈춰 있다. LOD 0의 가중치는 그 본도 쓰므로, 그리는 LOD의 `boneMap`에 있는 본은 component 변환만 채운다: local은 기준 pose이고 부모를 따른다(UE `UpdateBonesRemovedByLOD`). leader를 따르는 메시의 본은 leader가 채운다. LOD 번호가 같아도 메시마다 뺀 본이 다르므로, leader는 follower가 그리는 LOD의 `boneMap`을 늘 더한다. follower가 Polyte가 아니어도 같다(LOD가 하나뿐인 옷이 여기 든다). UE는 렌더링할 때 이 계산을 하고 컴포넌트의 pose에는 남기지 않는다. Rocks는 pose에 남긴다. 그래서 그 본에 붙은 것도 그림을 따라간다(이름 있는 차이).
 
 **누가 Polyte로 그릴 수 있는가.** 렌더 장면이 프레임마다 스킨 메시마다 정한다. 모두 참이어야 한다.
 
-1. 렌더러가 이 장면의 스킨 메시를 Polyte로 그린다(아래 "장면의 답").
+1. 렌더러가 이 장면의 스킨 메시를 Polyte로 그릴 수 있고(아래 "장면의 답"), LOD를 고르는 view 가운데 Deferred가 하나라도 있다. 경로 추적 view는 세지 않는다.
 2. 메시에 Polyte가 있고, 메시 캐시가 page 소스를 열었다.
 3. 컴포넌트가 Polyte를 끄지 않았다.
 4. LOD 0의 모든 섹션 머티리얼이 1.3절 5번에 맞는다. 규칙은 렌더러와 같은 함수(`material::PolyteMaterialSupportOf`)로 판정한다. 아직 올라오지 않은 머티리얼은 맞는다고 보고, 올라온 뒤에 다시 본다.
@@ -38,7 +38,13 @@ Polyte로 그리는 스킨 메시는 멀어져도 LOD 0을 그린다. cluster �
 
 **막은 까닭을 쥔다.** LOD 0의 머티리얼 때문에 Polyte를 쓰지 못하면 그 메시는 고른 LOD를 그린다. 그 LOD에 문제의 머티리얼이 없으면 장면은 그 머티리얼을 잊고, 다시 LOD 0을 올렸다가 내리기를 되풀이한다. 그래서 막은 머티리얼 하나를 계속 잡는다. 컴포넌트가 다른 머티리얼로 바꾸거나 그 머티리얼을 고쳐 저장하면 다시 본다. page 소스를 열지 못한 메시는 그 판을 적어 두고 새 판이 올 때까지 다시 하지 않는다.
 
-**장면의 답.** 장치, 설정, 셰이더, view의 렌더 경로는 렌더 lane만 안다. 렌더러가 packet을 적용할 때 장면마다 답(`RenderPolyteReport`)을 적고 게임 lane이 다음 프레임에 읽는다. 답은 "Deferred view가 하나라도 있고, 장치와 셰이더가 Polyte를 그릴 수 있고, `render.polyte.enabled`와 `render.polyte.skinned`가 켜졌다"와 "Masked를 허락한다" 둘이다. Polyte 메시가 있는지는 답에 넣지 않는다: LOD 0을 그리기 전에는 렌더러에 그 메시가 없을 수 있다. view가 없는 packet은 앞 답을 남긴다. 아직 답이 없으면 그릴 수 있다고 본다. 틀렸으면 첫 프레임 뒤에 고른 LOD로 바뀐다.
+정한 답은 메시를 바꾸거나 LOD를 고정해도 버리지 않는다. 버리면 고른 LOD를 한 번 거쳐 LOD 0으로 돌아온다. Polyte가 없는 메시와 고정 LOD에는 답을 쓰지 않는다.
+
+**장면의 답.** 장치, 설정, 셰이더는 렌더 lane만 안다. 렌더러가 packet을 적용할 때 장면마다 답(`RenderPolyteReport`)을 적고 게임 lane이 다음 프레임에 읽는다. 답은 "장치와 셰이더가 Polyte를 그릴 수 있고, `render.polyte.enabled`와 `render.polyte.skinned`가 켜졌다"와 "Masked를 허락한다" 둘이다. Polyte 메시가 있는지는 답에 넣지 않는다: LOD 0을 그리기 전에는 렌더러에 그 메시가 없을 수 있다. 아직 답이 없으면 그릴 수 있다고 본다. 틀렸으면 첫 프레임 뒤에 고른 LOD로 바뀐다.
+
+view의 렌더 경로는 답에 넣지 않는다. 게임 lane이 이미 알고, 렌더러는 이번 packet의 view만 본다: 다시 그리지 않고 앞 그림을 남긴 view를 모르므로, viewport 둘의 렌더 경로가 다르면 답이 오간다. 그래서 LOD를 고르는 view 목록(EngineRuntime 30.9절)에서 함께 정한다. view가 하나도 없는 프레임에는 LOD와 마찬가지로 바꾸지 않는다.
+
+**알지 못하는 것.** 머티리얼 하나의 Polyte 셰이더만 없거나 page를 읽지 못해 렌더러가 보통 경로로 내려가면 게임 lane은 모른다. 그 메시는 멀어져도 LOD 0을 보통 경로로 그린다. 그림은 맞고 느릴 뿐이며, 렌더러가 까닭을 센다(`PolyteFallbackReason`).
 
 답을 적는 자리는 장면 연결이 갖는다. lane이 packet을 끝낼 때까지 살아 있어야 하므로 연결이 사라질 때 놓고, 떠난 World의 자리는 다시 쓴다. 답에 장면 번호를 함께 적어, 늦게 온 옛 장면의 답을 새 World가 읽지 않는다.
 
@@ -132,8 +138,8 @@ LOD 판정은 bind pose의 구와 오차 그대로다. 구의 가운데가 pose�
 - 쿠킹: morph나 천이 있으면 Polyte가 없고 패키지는 정상이다. 설정을 바꾸면 Polyte만 다시 만들고 LOD 너겟은 적중한다. 두 번 쿠킹하면 bit까지 같다.
 - 화면 크기 LOD(PY12g, 렌더 장면과 컴포넌트):
   - 멀어지면 평가하는 LOD만 바뀌고 인스턴스는 그대로다. 올리는 것이 없고 필요 본이 줄어든다. velocity 이력이 이어진다.
-  - 평가하지 않은 본은 기준 local로 부모를 따른다. 평가가 끊긴 순간의 자세에 멈추지 않는다. follower가 LOD 0을 그리면 leader가 그 본을 채운다.
-  - 아래마다 고른 LOD를 그리고, 풀리면 LOD 0으로 돌아온다: 장면의 답(설정, Forward view), 컴포넌트가 끔, 반투명 섹션, Masked를 허락하지 않음. 막힌 채로는 올리고 내리기를 되풀이하지 않는다.
-  - 고정 LOD와 최소 LOD는 그대로 따른다. leader와 follower 가운데 하나만 Polyte여도 함께 바뀐다. Tick하지 않는 World에서도 바뀐다.
-  - 렌더러의 답: view가 없는 packet은 앞 답을 남기고, 다른 장면 번호의 답은 읽지 않는다.
+  - 평가하지 않은 본은 기준 local로 부모를 따른다. 평가가 끊긴 순간의 자세에 멈추지 않는다. follower가 LOD 0을 그리면 leader가 그 본을 채운다. LOD가 하나뿐인 follower와 뺀 본이 다른 follower도 같다.
+  - 아래마다 고른 LOD를 그리고, 풀리면 LOD 0으로 돌아온다: 장면의 답(설정), view의 렌더 경로(Forward+, 경로 추적), 컴포넌트가 끔, 반투명 섹션, Masked를 허락하지 않음. 막힌 채로는 올리고 내리기를 되풀이하지 않는다. LOD 0을 올린 뒤에야 막힌 것을 알아도 LOD 0을 그리지 않는다. 런타임 머티리얼은 부모를 따른다. 남긴 view가 Deferred면 Forward+ view만 다시 그려도 그대로다.
+  - 고정 LOD와 최소 LOD는 그대로 따른다. leader와 follower 가운데 하나만 Polyte여도 함께 바뀐다. Tick하지 않는 World에서도 바뀐다. 멀리서 메시를 바꾸거나 고정 LOD를 풀 때 고른 LOD를 거치지 않는다. 묶음 목록의 할당이 실패해도 알려 둔 LOD를 놓지 않는다.
+  - 렌더러의 답: view와 상관없고, 다른 장면 번호의 답은 읽지 않는다.
 - 화면(장면 PY의 스킨 그림): 장면 PY의 두 구를 본 여덟, 정점당 영향 넷인 스킨 메시로 바꿔 Polyte와 보통 경로로 그리고 같은 규칙으로 견준다. GBuffer, velocity, 그림자, custom depth, 집기, 선택을 본다. pose는 bind pose(서 있는 그림의 왼쪽 구), 위쪽 절반을 굽히고 들어 올린 것, 프레임마다 다른 것 셋이다. 가중치는 합이 꼭 255인 8 bit 값이라 두 경로가 같은 수를 읽는다. `minPixelsPerEdgeHardware`로 소프트웨어와 하드웨어 래스터를 각각 강제하고, 스킨이 아닌 그림에도 하드웨어를 강제한 것을 더한다. 화면이 요청한 page만 올리는 그림도 있어 굽힌 메시의 노드 상자가 page 요청을 놓치지 않는지 본다. 스킨 메시에는 카드가 없으므로 카드 그림은 없다. `M_Polyte*` 넷의 usage에 `SkinnedMesh`를 더한다.

@@ -193,11 +193,13 @@ Result<void> SkinnedMeshComponent::AppendFollowerDrawnBones(Array<uint16>& bones
         // 사라진 follower는 건너뛴다.
         (void)GetWorld().With<SkinnedMeshComponent>(
             follower, [&](SkinnedMeshComponent& component) noexcept {
-                const int32 lod = component.RenderLod();
-                if (component.NumLods() == 0 || lod >= component.predictedLod_) {
+                if (component.NumLods() == 0) {
                     return;
                 }
 
+                // LOD 번호를 leader와 견주지 않는다. 메시가 다르면 같은 번호의 LOD도 뺀 본이
+                // 다르다.
+                const int32 lod = component.RenderLod();
                 const Span<const int32> leaderBones = component.LeaderBoneMap();
                 for (const uint16 bone : component.loaded_->lods[static_cast<usize>(lod)].boneMap) {
                     const int32 mapped = bone < leaderBones.Size() ? leaderBones[bone] : -1;

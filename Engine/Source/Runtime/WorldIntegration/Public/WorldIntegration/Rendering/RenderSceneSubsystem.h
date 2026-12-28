@@ -783,6 +783,9 @@ private:
     void KeepPreload(const Primitive& primitive, int32 lod) noexcept;
     // 컴포넌트에 알렸지만 아직 쓰지 않은 lod를 올려 두었으면 계속 쥔다.
     void KeepToldPreload(ObjectHandle component, int32 lod) noexcept;
+    // leader와 follower 모두에 KeepToldPreload를 한다. renderLod는 leader가 그릴 LOD, told는
+    // leader가 평가할 LOD다. 할당하지 않는다.
+    void KeepToldPreloads(ObjectHandle leader, int32 renderLod, int32 told) noexcept;
     // component의 lod를 잡고 메시·머티리얼·셰이더가 모두 준비됐는지 본다.
     bool PreloadSkinnedLod(ObjectHandle component, int32 lod) noexcept;
     // section 머티리얼을 컴포넌트의 지금 값으로 맞춘다. 요청하지 못한 것이 있으면 거짓이다.
@@ -1014,6 +1017,8 @@ private:
     Array<MeshLodView> lodViews_;
     Array<render::ViewId> lodViewIds_;
     Array<bool> lodViewsKept_;
+    // lodViews_ 가운데 Polyte를 그리는 것이 있는지다. 아직 view가 없으면 그린다고 본다.
+    bool lodViewsDrawPolyte_ = true;
     MeshLodTable meshLods_;
     HashMap<ObjectHandle, SkinnedLodPreload> lodPreloads_;
     HashMap<ObjectHandle, SkinnedPolyteBlocker> polyteBlockers_;

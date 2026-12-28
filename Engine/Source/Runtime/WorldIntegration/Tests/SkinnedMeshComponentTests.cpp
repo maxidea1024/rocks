@@ -771,12 +771,20 @@ TEST(SkinnedMesh_PolyteLod) {
         c.SetDesiredLodFromRender(0);
         CHECK(!c.UpdateLodStatus());
         REQUIRE(c.RefreshSkinning(1));
+        const auto& history = c.SkinningHistory();
+        REQUIRE(history.Current().Size() == 2);
+        const rocks::SkinningMatrix shown = history.Current()[1];
+        REQUIRE(c.HideBone(1));
         c.SetDesiredLodFromRender(Far);
         CHECK(c.UpdateLodStatus() && c.PredictedLod() == Far && c.RenderLod() == 0);
         CHECK(c.MorphWeights().Size() == 1 && c.IsSkinningRefreshPending());
         CHECK(!c.UpdateLodStatus());
         REQUIRE(c.RefreshSkinning(2));
         CHECK(c.SkinningLod() == 0);
+        // 그리는 LOD가 그대로면 앞 프레임의 행렬을 이어서 velocity를 구한다.
+        REQUIRE(history.Previous().Size() == 2);
+        CHECK(SameMatrix(history.Previous()[1], shown) && !SameMatrix(history.Current()[1], shown));
+        REQUIRE(c.UnHideBone(1));
 
         // 알림만 바뀌어도 바뀐 것이다.
         c.SetDrawsPolyteFromRender(false);
@@ -801,11 +809,12 @@ TEST(SkinnedMesh_PolyteLod) {
         (void)c.UpdateLodStatus();
         CHECK(c.RenderLod() == 0);
 
-        // 메시가 바뀌면 알림을 버린다.
+        // 메시가 바뀌어도 알림은 남는다. Polyte가 없는 메시에는 쓰지 않는다.
         REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, plain));
-        CHECK(!c.DrawsPolyteFromRender() && c.PredictedLod() == Far && c.RenderLod() == Far);
-        c.SetDrawsPolyteFromRender(true);
+        CHECK(!c.HasPolyte() && c.PredictedLod() == Far && c.RenderLod() == Far);
         CHECK(!c.UpdateLodStatus() && c.RenderLod() == Far);
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, polyte));
+        CHECK(c.HasPolyte() && c.PredictedLod() == Far && c.RenderLod() == 0);
     }));
     REQUIRE(world.Shutdown());
 }

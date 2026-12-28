@@ -1,4 +1,5 @@
 #include "MeshLodTestSupport.h"
+#include "RuntimeMaterialTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
@@ -35,6 +36,10 @@ struct PolyteRig : SkinnedLodRig {
         if (lods) {
             // 방금 만든 사본이라 아직 아무도 읽지 않는다.
             const_cast<SkinnedMeshShared&>(*lods).hasPolyte = true;
+        }
+
+        for (render::RenderPath& path : renderPaths) {
+            path = render::RenderPath::Deferred;
         }
 
         resources.skinnedPolyte = &polyte;
@@ -89,7 +94,8 @@ struct PolyteRig : SkinnedLodRig {
                Users(HeroAsset) == 1;
     }
 
-    ObjectHandle AddFollower(bool hasPolyte) noexcept {
+    // component를 leader로 하는 메시를 붙인다. 프레임을 보내지 않는다.
+    ObjectHandle AttachFollower(bool hasPolyte) noexcept {
         const SharedPtr<const SkinnedMeshShared> kept = lods;
         lods = hasPolyte ? lods : plain;
         const ObjectHandle follower = AddSkinned(VillainAsset);
@@ -98,7 +104,40 @@ struct PolyteRig : SkinnedLodRig {
             !follower.IsNull() && Skinned(follower, [this](SkeletalMeshComponent& mesh) noexcept {
                 return mesh.SetLeaderPoseComponent(component).IsOk();
             });
-        return linked && Run(SettleFrames) ? follower : ObjectHandle{};
+        return linked ? follower : ObjectHandle{};
+    }
+
+    ObjectHandle AddFollower(bool hasPolyte) noexcept {
+        const ObjectHandle follower = AttachFollower(hasPolyte);
+        return Run(SettleFrames) ? follower : ObjectHandle{};
+    }
+
+    // 멀리서 LOD 0을 그리는 leader와, 같은 머티리얼을 쓰는 Polyte follower다.
+    ObjectHandle ShowFarWithFollower() noexcept {
+        const ObjectHandle follower = ShowFar() ? AddFollower(true) : ObjectHandle{};
+        return !follower.IsNull() && AssignNear(follower, NearMaterial) && Run(SettleFrames)
+                   ? follower
+                   : ObjectHandle{};
+    }
+
+    // component의 메시를 asset으로 바꾼다. 데이터는 같다.
+    bool UseMesh(AssetId asset) noexcept {
+        return Skinned(component, [&](SkeletalMeshComponent& mesh) noexcept {
+            SoftObjectRef<SkinnedAsset> next(allocator);
+            return next.TryAssign(asset, {}).IsOk() && mesh.SetSkinnedAsset(next).IsOk() &&
+                   mesh.ApplyLoadedSkinnedMesh(asset, lods).IsOk();
+        });
+    }
+
+    // 프레임마다 이 두 LOD인지다.
+    bool KeepsLods(int32 predicted, int32 drawn) noexcept {
+        for (int32 round = 0; round < SettleFrames; ++round) {
+            if (!Run(1) || !DrawsLods(predicted, drawn)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     render::RenderMeshPolyteDesc polyte;
@@ -121,8 +160,10 @@ TEST(WorldIntegration_PolyteLodKeepsDrawingLodZero) {
         CHECK(rig.resources.lastMeshKey.lod == 0 && rig.Users(HeroAsset) == 1);
     }
 
-    // 그리는 LOD가 그대로여서 새 자세를 이어서 보낸다.
+    // 그리는 LOD가 그대로여서 새 자세를 이어서 보낸다. 컴포넌트는 view가 바뀐 다음다음 프레임에
+    // 평가하는 LOD를 바꾼다.
     REQUIRE(rig.MoveCamera(SkinnedDistances[FarLod]));
+    REQUIRE(rig.StaysFor(1));
     RenderSceneFrame frame;
     REQUIRE(rig.ViewFrame(frame));
     CHECK(KeepsInstances(frame) && Changes(frame).skinPoses.Size() == 1);
@@ -161,6 +202,48 @@ TEST(WorldIntegration_PolyteLodFollowsTheRenderer) {
     REQUIRE(rig.Answer(Draws));
     CHECK(rig.SwitchesTo(0));
     CHECK(rig.Settles(FarLod, 0));
+}
+
+// Polyte를 그리는 view가 하나도 없으면 고른 LOD를 그린다. 이번에 다시 그리지 않은 view도 센다.
+// view가 없는 프레임에는 바꾸지 않는다.
+TEST(WorldIntegration_PolyteLodFollowsTheViews) {
+    PolyteRig rig;
+    REQUIRE(rig.ShowFar());
+    rig.renderPaths[0] = render::RenderPath::ForwardPlus;
+    CHECK(rig.StaysFor(1));
+    CHECK(rig.SwitchesTo(FarLod));
+    CHECK(rig.Settles(FarLod, FarLod));
+    rig.viewCount = 0;
+    CHECK(rig.StaysFor(3) && rig.DrawsLods(FarLod, FarLod));
+
+    rig.viewCount = 1;
+    rig.renderPaths[0] = render::RenderPath::Deferred;
+    CHECK(rig.StaysFor(1));
+    CHECK(rig.SwitchesTo(0));
+    CHECK(rig.Settles(FarLod, 0));
+    rig.viewCount = 0;
+    CHECK(rig.StaysFor(3) && rig.DrawsLods(FarLod, 0));
+    rig.viewCount = 1;
+
+    // 경로 추적 view는 Polyte를 그리지 않는다.
+    const render::RenderMode raster = rig.renderMode;
+    rig.renderMode = render::RenderMode::PathTracing;
+    CHECK(rig.StaysFor(1));
+    CHECK(rig.SwitchesTo(FarLod));
+    rig.renderMode = raster;
+    CHECK(rig.Settles(FarLod, 0));
+
+    // Deferred view는 앞 그림을 남기고 Forward+ view만 다시 그린다.
+    rig.cameras[1] = rig.cameras[0];
+    rig.renderPaths[1] = render::RenderPath::ForwardPlus;
+    rig.viewCount = 2;
+    CHECK(rig.StaysFor(2));
+    rig.keepsFirstView = true;
+    CHECK(rig.StaysFor(4) && rig.DrawsLods(FarLod, 0));
+    rig.keepsFirstView = false;
+    rig.renderPaths[0] = render::RenderPath::ForwardPlus;
+    CHECK(rig.StaysFor(1));
+    CHECK(rig.SwitchesTo(FarLod));
 }
 
 // 새로 그릴 LOD가 준비될 때까지 지금 LOD를 그린다. 그동안 평가하는 LOD도 그대로다.
@@ -202,8 +285,15 @@ TEST(WorldIntegration_PolyteLodFollowsTheComponent) {
         REQUIRE(rig.Skinned(rig.component, [&](SkeletalMeshComponent& mesh) noexcept {
             return mesh.SetForcedLodModel(model).IsOk();
         }));
+        // 고정을 풀면 고른 LOD를 거치지 않는다.
+        CHECK(model != 0 || rig.KeepsLods(FarLod, 0));
         CHECK(model == 0 ? rig.Settles(FarLod, 0) : rig.Settles(1, 1));
     }
+
+    // 멀리서 메시를 바꿔도 고른 LOD를 거치지 않는다.
+    REQUIRE(rig.UseMesh(VillainAsset));
+    CHECK(rig.KeepsLods(FarLod, 0));
+    CHECK(rig.Users(HeroAsset) == 0 && rig.Users(VillainAsset) == 1);
 }
 
 // 최소 LOD가 0이 아니면 LOD 0을 그리지 않는다.
@@ -220,8 +310,9 @@ TEST(WorldIntegration_PolyteLodRespectsMinLod) {
 
 // LOD 0의 머티리얼이 막으면 고른 LOD를 그린다. 그 LOD가 쓰지 않는 머티리얼이어도 계속 잡아, LOD
 // 0을 올렸다가 내리기를 되풀이하지 않는다.
-TEST(WorldIntegration_PolyteLodRemembersTheBlockingMaterial) {
+static void CheckBlockingMaterial(bool hidesUnused) noexcept {
     PolyteRig rig;
+    rig.resources.hidesUnused = hidesUnused;
     REQUIRE(rig.ShowFar());
     FakeResources::Entry& entry = rig.resources.Ensure(NearMaterial);
     entry.polyte = PolyteMaterialSupport::Unsupported;
@@ -241,10 +332,12 @@ TEST(WorldIntegration_PolyteLodRemembersTheBlockingMaterial) {
     CHECK(rig.Settles(FarLod, 0));
     CHECK(rig.Users(NearMaterial) == 0 && rig.Users(OtherNearMaterial) == 1);
 
-    // 새 머티리얼도 막으면 그것을 잡는다. 이번에는 LOD 0을 올린 뒤에야 막는지 안다.
+    // 새 머티리얼도 막으면 그것을 잡는다. hidesUnused면 LOD 0을 올린 뒤에야 막는지 안다. 그래도
+    // LOD 0을 그리지 않는다.
     rig.resources.Ensure(OtherNearMaterial).polyte = PolyteMaterialSupport::Unsupported;
     CHECK(rig.Settles(FarLod, FarLod));
     REQUIRE(rig.AssignNear(rig.component, NearMaterial));
+    CHECK(rig.KeepsLods(FarLod, FarLod));
     CHECK(rig.Settles(FarLod, FarLod));
     CHECK(rig.Users(NearMaterial) == 1 && rig.Users(OtherNearMaterial) == 0);
 
@@ -252,6 +345,32 @@ TEST(WorldIntegration_PolyteLodRemembersTheBlockingMaterial) {
     REQUIRE(rig.world->DestroyComponent(rig.component));
     REQUIRE(rig.Run(3));
     CHECK(rig.Users(NearMaterial) == 0 && rig.Users(HeroAsset) == 0);
+}
+
+TEST(WorldIntegration_PolyteLodRemembersTheBlockingMaterial) {
+    for (const bool hidesUnused : {false, true}) {
+        CheckBlockingMaterial(hidesUnused);
+    }
+}
+
+// 런타임 머티리얼은 부모가 막으면 막는다. 막은 것을 잡으므로 다른 LOD를 그리는 동안에도 남는다.
+TEST(WorldIntegration_PolyteLodRemembersARuntimeMaterial) {
+    PolyteRig rig;
+    runtime_material_test_support::ParentMaterial parent(rig.allocator);
+    parent.Install(rig.resources);
+    REQUIRE(parent.ready && rig.ShowFar());
+    RuntimeMaterialId made;
+    REQUIRE(rig.Skinned(rig.component, [&made](SkeletalMeshComponent& mesh) noexcept {
+        auto created = mesh.CreateRuntimeMaterial(1, NearMaterial);
+        made = created ? created.Value() : RuntimeMaterialId{};
+        return created.IsOk();
+    }));
+    CHECK(rig.Settles(FarLod, 0));
+    rig.resources.Ensure(NearMaterial).polyte = PolyteMaterialSupport::Unsupported;
+    CHECK(rig.Settles(FarLod, FarLod));
+    CHECK(rig.scene->RuntimeMaterials().Find(made) != nullptr);
+    rig.resources.Ensure(NearMaterial).polyte = PolyteMaterialSupport::Opaque;
+    CHECK(rig.Settles(FarLod, 0));
 }
 
 // 막는 머티리얼을 쓰는 메시가 처음부터 멀리 있어도 한 번만 정한다.
@@ -291,14 +410,7 @@ TEST(WorldIntegration_PolyteLodRemembersTheBrokenMesh) {
 
     // 다른 메시로 바꾸면 다시 본다.
     rig.resources.skinnedPolyte = &rig.polyte;
-    const auto use = [&](AssetId asset) noexcept {
-        return rig.Skinned(rig.component, [&](SkeletalMeshComponent& mesh) noexcept {
-            SoftObjectRef<SkinnedAsset> next(rig.allocator);
-            return next.TryAssign(asset, {}).IsOk() && mesh.SetSkinnedAsset(next).IsOk() &&
-                   mesh.ApplyLoadedSkinnedMesh(asset, rig.lods).IsOk();
-        });
-    };
-    REQUIRE(use(VillainAsset) && rig.Run(SettleFrames));
+    REQUIRE(rig.UseMesh(VillainAsset) && rig.Run(SettleFrames));
     CHECK(rig.StaysFor(SettleFrames) && rig.DrawsLods(FarLod, 0));
 
     // LOD 0을 올리지 못해도 멀어지고 가까워지는 LOD는 따라간다.
@@ -353,6 +465,22 @@ TEST(WorldIntegration_PolyteLodSwitchesWithFollowers) {
     }
 }
 
+// follower의 머티리얼이 막으면 그 follower만 고른 LOD를 그린다.
+TEST(WorldIntegration_PolyteLodBlocksOneFollower) {
+    PolyteRig rig;
+    const ObjectHandle follower = rig.ShowFarWithFollower();
+    REQUIRE(!follower.IsNull());
+    CHECK(rig.Lod(rig.component) == 0 && rig.Lod(follower) == 0);
+    rig.resources.Ensure(OtherNearMaterial).polyte = PolyteMaterialSupport::Unsupported;
+    REQUIRE(rig.AssignNear(follower, OtherNearMaterial) && rig.Run(SettleFrames));
+    CHECK(rig.StaysFor(2));
+    CHECK(rig.DrawsLods(FarLod, 0) && rig.Lod(follower) == FarLod);
+    CHECK(rig.Predicted(follower) == FarLod && rig.Users(OtherNearMaterial) == 1);
+    rig.resources.Ensure(OtherNearMaterial).polyte = PolyteMaterialSupport::Opaque;
+    REQUIRE(rig.Run(SettleFrames));
+    CHECK(rig.StaysFor(2) && rig.DrawsLods(FarLod, 0) && rig.Lod(follower) == 0);
+}
+
 // Tick하지 않는 World에서도 바뀐다.
 TEST(WorldIntegration_PolyteLodWithoutTicks) {
     PolyteRig rig;
@@ -380,6 +508,48 @@ TEST(WorldIntegration_PolyteLodWithdrawsBeforeTheTick) {
     CHECK(rig.Users(HeroAsset) == 1);
     rig.ticks = true;
     CHECK(rig.Settles(FarLod, 0));
+}
+
+// follower가 있어도 모두 거두고 놓는다.
+TEST(WorldIntegration_PolyteLodWithdrawsWithFollowers) {
+    PolyteRig rig;
+    const ObjectHandle follower = rig.ShowFarWithFollower();
+    REQUIRE(!follower.IsNull());
+    rig.ticks = false;
+    REQUIRE(rig.Answer(DrawsNothing));
+    CHECK(rig.StaysFor(3));
+    CHECK(rig.Users(HeroAsset) == 2 && rig.Users(VillainAsset) == 2);
+    REQUIRE(rig.Answer(Draws));
+    REQUIRE(rig.StaysFor(1) && Accept(rig));
+    CHECK(rig.Users(HeroAsset) == 1 && rig.Users(VillainAsset) == 1);
+    rig.ticks = true;
+    CHECK(rig.Settles(FarLod, 0) && rig.Lod(follower) == 0);
+}
+
+// 묶음의 목록을 늘리지 못한 프레임에도, 알렸지만 아직 바꾸지 않은 LOD는 계속 쥔다.
+TEST(WorldIntegration_PolyteLodKeepsToldLodWithoutMemory) {
+    // 목록의 첫 용량보다 많다.
+    constexpr int32 FollowerCount = 12;
+    constexpr uint64 MostAttempts = 256;
+    uint64 attempt = 1;
+    for (bool failed = true; failed && attempt < MostAttempts; ++attempt) {
+        PolyteRig rig;
+        REQUIRE(rig.ShowFar());
+        rig.ticks = false;
+        REQUIRE(rig.Answer(DrawsNothing));
+        REQUIRE(rig.StaysFor(3) && rig.Users(HeroAsset) == 2);
+        for (int32 index = 0; index < FollowerCount; ++index) {
+            REQUIRE(!rig.AttachFollower(false).IsNull());
+        }
+
+        failed = rig.FailingFrame(attempt);
+        CHECK(rig.Users(HeroAsset) == 2);
+        rig.ticks = true;
+        REQUIRE(rig.Run(RecoveryFrames));
+        CHECK(rig.Settles(FarLod, FarLod));
+    }
+
+    CHECK(attempt > 2 && attempt < MostAttempts);
 }
 
 // 막은 것을 적는 프레임의 어느 할당이 실패해도 다음 프레임들이 끝내고, 잡은 것을 남기지 않는다.

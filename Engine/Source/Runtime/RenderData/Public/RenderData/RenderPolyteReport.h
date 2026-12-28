@@ -5,9 +5,10 @@
 
 namespace rocks::render {
 
-// 렌더러가 한 장면의 스킨 메시를 Polyte로 그리는가다(Docs/Design/Polyte 8.1.1절).
+// 렌더러가 한 장면의 스킨 메시를 Polyte로 그릴 수 있는가다. view의 렌더 경로는 게임 lane이
+// 안다(Docs/Design/Polyte 8.1.1절).
 struct RenderPolyteUse {
-    // 장치, 설정, 셰이더, view의 렌더 경로가 모두 허락한다.
+    // 장치, 설정, 셰이더가 모두 허락한다.
     bool drawsSkinned = true;
     // Masked 머티리얼도 그린다.
     bool allowsMasked = true;

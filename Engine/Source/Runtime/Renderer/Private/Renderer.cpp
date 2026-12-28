@@ -211,20 +211,6 @@ void ReleaseUnappliedStreamSources(const RendererFramePacket& packet) noexcept {
     ReleaseStreamSources(packet.changes, 0, 0);
 }
 
-void Renderer::ReportPolyteUse(const RendererFramePacket& packet) const noexcept {
-    if (packet.polyteReport == nullptr || packet.views.IsEmpty()) {
-        return;
-    }
-
-    RenderPolyteUse use = polyte_.Use();
-    // 뒤에 덧붙은 하늘과 반사 capture view는 보지 않는다.
-    const Span<const RenderViewResult> views = Views();
-    const Span<const RenderViewResult> shown(views.Data(),
-                                             math::Min(views.Size(), packet.views.Size()));
-    use.drawsSkinned = use.drawsSkinned && AnyViewDrawsPolyte(shown);
-    packet.polyteReport->Write(packet.scene.index, use);
-}
-
 Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept {
     // 넘겨받은 스트리밍 소스(SVT·메시 거리장)는 추가를 거쳐 관리자가 갖거나 그 자리에서 놓는다.
     // 추가 전에 실패해 돌아가면 남은 추가의 소스를 놓는다(48.9절 1 수명 — 어느 길에서도 정확히 한
@@ -476,7 +462,10 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return built;
     }
 
-    ReportPolyteUse(packet);
+    if (packet.polyteReport != nullptr) {
+        packet.polyteReport->Write(packet.scene.index, polyte_.Use());
+    }
+
     if (auto lit = BuildRadiaLighting(scene); !lit) {
         viewCount_ = 0;
         return lit;

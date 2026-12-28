@@ -281,10 +281,7 @@ TEST(Renderer_ReportsPolyteUse) {
     constexpr RenderPolyteUse All{true, true};
     constexpr RenderPolyteUse Nothing{false, true};
     CHECK(report.Read(Scene.index) == All);
-    REQUIRE(frame());
-    CHECK(report.Read(Scene.index) == Nothing);
-    // Deferred view가 하나라도 있으면 그린다.
-    views[1].renderPath = RenderPath::Deferred;
+    // view의 렌더 경로는 게임 lane이 본다. 렌더러가 버린 view도 답을 바꾸지 않는다.
     REQUIRE(frame());
     CHECK(report.Read(Scene.index) == All);
 
@@ -298,11 +295,11 @@ TEST(Renderer_ReportsPolyteUse) {
     bench.renderer.Polyte().SetSettings(settings);
     REQUIRE(frame());
     CHECK(report.Read(Scene.index) == Nothing);
-    // view가 없는 packet은 앞 답을 남긴다.
+    // view가 없는 packet도 답을 적는다.
     bench.renderer.Polyte().SetSettings(PolyteSettings{});
     viewCount = 0;
     REQUIRE(frame());
-    CHECK(report.Read(Scene.index) == Nothing);
+    CHECK(report.Read(Scene.index) == All);
     viewCount = 2;
     REQUIRE(frame());
     CHECK(report.Read(Scene.index) == All);

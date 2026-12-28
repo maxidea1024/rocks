@@ -323,6 +323,25 @@ TEST(SkeletalMeshRequiredBones_PolyteFollower) {
     CHECK(rig.WithOther(follower, [&]() noexcept { return rig.HasLods(FarLod, FarLod); }));
 }
 
+// follower가 leader의 LOD에서 뺀 본을 쓰면, LOD 번호와 Polyte에 상관없이 leader가 그 본을 채운다.
+TEST(SkeletalMeshRequiredBones_FollowerKeepsMoreBones) {
+    for (const bool hasOneLod : {true, false}) {
+        BonesRig rig;
+        REQUIRE(rig.ready && rig.Use(HeroAsset, rig.Mesh()) && rig.PlayMoving());
+        // LOD가 하나뿐인 메시와, 마지막 LOD에서도 arm을 쓰는 메시다.
+        const ObjectHandle follower = rig.AddFollower(
+            hasOneLod ? rig.assets.ReadWithLods(rig.fixture.allocator, 1, 0, SkeletonAsset)
+                      : rig.Mesh(0, {}, false));
+        REQUIRE(!follower.IsNull() && rig.Select(0, false) && rig.Tick(StepSeconds));
+        CHECK(rig.IsPose(0.0f, ClipArm(Step)));
+
+        REQUIRE(rig.Select(FarLod, false) && rig.Tick(StepSeconds));
+        CHECK(rig.HasLods(FarLod, FarLod) && rig.IsReference());
+        const int32 lod = hasOneLod ? 0 : FarLod;
+        CHECK(rig.WithOther(follower, [&]() noexcept { return rig.HasLods(lod, lod); }));
+    }
+}
+
 // 숨긴 본은 body가 있어도 계산하지 않는다. 기본 옵션은 숨긴 본도 계산한다.
 TEST(SkeletalMeshRequiredBones_HiddenBone) {
     for (const bool always : {true, false}) {

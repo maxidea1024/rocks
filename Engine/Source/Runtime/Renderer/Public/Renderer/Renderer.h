@@ -1222,9 +1222,6 @@ private:
     Result<Span<const ViewDesc>> LowerPathTracedViews(Span<const ViewDesc> views) noexcept;
     // 경로 추적 view를 그릴 수 있는가다. 없으면 그 view를 세고 까닭을 한 번 알린다.
     bool AcceptPathTracedView(const ViewDesc& desc) noexcept;
-    // 스킨 메시를 Polyte로 그리는지를 packet의 자리에 적는다(Docs/Design/Polyte 8.1.1절). view가
-    // 없으면 앞 답을 남긴다.
-    void ReportPolyteUse(const RendererFramePacket& packet) const noexcept;
     // views는 LowerPathTracedViews가 준 것이다(packet.views와 같은 순서).
     Result<void> BuildViews(const RendererFramePacket& packet, Span<const ViewDesc> views,
                             const RenderScene& scene, const GpuScene& gpuScene,

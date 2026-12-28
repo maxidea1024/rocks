@@ -140,10 +140,18 @@ struct FakeResources final : public RenderSceneResources {
         }
 
         lastMeshKey = mesh;
+        if (mesh.kind == RenderMeshKind::Skinned && mesh.lod < MaxSkinnedLods) {
+            ++skinnedLodUsers[mesh.lod];
+        }
+
         return Acquire(mesh.asset);
     }
 
     void ReleaseMesh(const RenderMeshKey& mesh) noexcept override {
+        if (mesh.kind == RenderMeshKind::Skinned && mesh.lod < MaxSkinnedLods) {
+            --skinnedLodUsers[mesh.lod];
+        }
+
         Release(mesh.asset);
     }
 
@@ -157,6 +165,11 @@ struct FakeResources final : public RenderSceneResources {
 
     bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept override {
         const Entry* entry = Find(mesh.asset);
+        if (hidesUnused && mesh.kind == RenderMeshKind::Skinned && mesh.lod < MaxSkinnedLods &&
+            skinnedLodUsers[mesh.lod] <= 0) {
+            return false;
+        }
+
         const bool waits =
             mesh.lod == waitingLod && (waitingAsset.IsNull() || mesh.asset == waitingAsset);
         if (entry == nullptr || !meshReady || (waits && !waitingLodFailed && !waitingLodEmpty)) {
@@ -210,7 +223,8 @@ struct FakeResources final : public RenderSceneResources {
 
     bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept override {
         const Entry* entry = Find(material);
-        if (entry == nullptr) {
+        if (entry == nullptr ||
+            (hidesUnused && entry->users <= 0 && material != EngineDefaultSurfaceMaterialId)) {
             return false;
         }
 
@@ -467,6 +481,10 @@ struct FakeResources final : public RenderSceneResources {
     uint32 skinnedBoneCount = 2;
     mutable render::RenderMeshDesc skinnedDescs[MaxSkinnedLods];
     Span<const uint32> lodSectionSlots[MaxSkinnedLods];
+    // skinned 메시 LOD마다 잡은 수다(모든 메시 합).
+    int32 skinnedLodUsers[MaxSkinnedLods] = {};
+    // 참이면 캐시처럼 잡지 않은 skinned LOD와 머티리얼을 찾지 못한다.
+    bool hidesUnused = false;
     // skinned 메시 LOD 0의 Polyte다(null이면 없다).
     const render::RenderMeshPolyteDesc* skinnedPolyte = nullptr;
     RenderMeshKey lastMeshKey{};

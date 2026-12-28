@@ -67,6 +67,8 @@ struct LodRig : SceneRig {
         view.renderSize = IntVec2(1000, 1000);
         view.bufferSize = IntVec2(1000, 1000);
         view.outputSize = IntVec2(1000, 1000);
+        view.renderPath = renderPaths[camera];
+        view.renderMode = renderMode;
     }
 
     // 카메라 하나를 원점에서 distance만큼 뗀다. LOD는 다음 프레임부터 이 자리로 고른다.
@@ -205,6 +207,9 @@ struct LodRig : SceneRig {
 
     static constexpr uint32 MaxCameras = 2;
     Vec3d cameras[MaxCameras];
+    render::RenderPath renderPaths[MaxCameras] = {render::RenderPath::ForwardPlus,
+                                                  render::RenderPath::ForwardPlus};
+    render::RenderMode renderMode = render::RenderMode::Raster;
     uint32 viewCount = 0;
     // 첫 카메라는 앞 그림을 남기고 두 번째 카메라만 그린다.
     bool keepsFirstView = false;

@@ -734,7 +734,6 @@ Result<void> SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
     // 메시 행렬을 남기지 않는다), morph는 새 LOD의 0, skinning은 다시 계산한다(38.5절 1·3).
     predictedLod_ = 0;
     renderLod_ = 0;
-    drawsPolyteFromRender_ = false;
     skinningHistory_.Clear();
     hasSkinningFrame_ = false;
     morphWeights_.Clear();
@@ -1007,7 +1006,11 @@ int32 SkinnedMeshComponent::RenderLod() const noexcept {
 }
 
 bool SkinnedMeshComponent::SupportsPolyteLod() const noexcept {
-    return loaded_ && loaded_->hasPolyte && forcedLodModel_ <= 0 && ComputeMinLod() == 0;
+    return HasPolyte() && forcedLodModel_ <= 0 && ComputeMinLod() == 0;
+}
+
+bool SkinnedMeshComponent::HasPolyte() const noexcept {
+    return loaded_ && loaded_->hasPolyte;
 }
 
 int32 SkinnedMeshComponent::RenderLodFor(int32 predicted, bool drawsPolyte) const noexcept {

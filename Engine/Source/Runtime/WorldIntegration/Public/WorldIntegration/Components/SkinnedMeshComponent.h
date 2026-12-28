@@ -189,7 +189,7 @@ public:
     int32 RenderLod() const noexcept;
 
     // 렌더 장면이 이 메시를 Polyte로 그리는지 알린다. 다음 UpdateLodStatus가 RenderLod에 쓴다.
-    // 메시가 바뀌면 거짓으로 돌아간다.
+    // 메시가 바뀌어도 다음 알림까지 남는다. Polyte가 없는 메시와 고정 LOD에는 쓰지 않는다.
     void SetDrawsPolyteFromRender(bool draws) noexcept {
         drawsPolyteFromRender_ = draws;
     }
@@ -205,6 +205,9 @@ public:
     // PredictedLod가 predicted이고 SetDrawsPolyteFromRender가 drawsPolyte일 때의 RenderLod다.
     // 렌더 장면이 그 LOD를 먼저 올린다. 바꾸지 않는다.
     int32 RenderLodFor(int32 predicted, bool drawsPolyte) const noexcept;
+
+    // 지금 메시에 Polyte가 있는지다. 렌더 데이터가 없으면 거짓이다.
+    bool HasPolyte() const noexcept;
 
     // 최소 LOD다(UE ComputeMinLOD — override·메시 최소·데이터 있는 첫 LOD, 38.7절).
     int32 ComputeMinLod() const noexcept;
@@ -787,9 +790,9 @@ protected:
     // 이 컴포넌트를 따르는 모든 컴포넌트가 필요로 하는 본을 더한다. 오류: 할당 실패.
     Result<void> AppendFollowerRequiredBones(Array<uint16>& bones) const noexcept;
 
-    // PredictedLod보다 자세한 LOD를 그리는 follower의 skinning 본을 이 컴포넌트의 본 번호로
-    // 더한다. 평가하지 않아도 component 변환은 채워야 하는 본이다(Docs/Design/Polyte 8.1.1절).
-    // 오류: 할당 실패.
+    // follower들이 그리는 LOD의 skinning 본을 이 컴포넌트의 본 번호로 더한다. 이 컴포넌트가
+    // PredictedLod에서 평가하지 않아도 component 변환은 채워야 하는 본이다(Docs/Design/Polyte
+    // 8.1.1절). 오류: 할당 실패.
     Result<void> AppendFollowerDrawnBones(Array<uint16>& bones) const noexcept;
 
     // AppendFollowerRequiredBones와 AppendFollowerDrawnBones의 결과가 달라질 수 있을 때마다
