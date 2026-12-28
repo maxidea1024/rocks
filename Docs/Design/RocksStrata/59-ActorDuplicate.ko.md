@@ -137,7 +137,7 @@ undo는 부착을 떼고, 사본끼리의 강한 참조를 끊고, 스냅샷을 
 | 코드 | 내용 |
 |---|---|
 | AD2 | prefab 인스턴스의 복제(배치 기록을 새 `instanceGuid`로 만들고 펼친다) |
-| AD3 | `Terrain`의 복제(새 `terrainGuid`, region과 patch와 brush의 연결, 편집 데이터의 주인) |
+| AD3 | `Terrain`의 복제. 설계는 [Terrain 19장](../Terrain/19-Duplicate.ko.md)이다. 이 장의 함수에 일부(`AppendDuplicateParts`), 등록 전 hook(`OnDuplicated`), 구조 기록의 한도를 더한다 |
 | AD4 | 다른 Level에 만들기와 클립보드(문구 id 재발급 — LZ5c2c) |
 
 ### 59.9 시험
