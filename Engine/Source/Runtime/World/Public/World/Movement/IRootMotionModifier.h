@@ -9,7 +9,7 @@ namespace rocks {
 // 애니메이션이 준 움직임을 Actor에 쓰기 전에 고치는 컴포넌트다(Docs/Design/MotionWarping 4.1절 — UE
 // UCharacterMovementComponent::ProcessRootMotionPreConvertToWorld). 목표에 닿게 움직임을 바꾸는
 // 기능이 구현하고, Actor를 옮기는 쪽은 그 기능을 몰라도 된다. Actor의 컴포넌트 목록에서 가장 앞에
-// 있는 것 하나만 쓴다.
+// 있는 것 하나만 쓴다. 꺼진(SetEnabled(false)) 컴포넌트와 아직 등록되지 않은 컴포넌트는 건너뛴다.
 //
 // 사용 예(움직임을 절반으로 줄이는 컴포넌트):
 //   Transform3f HalfMotion::ModifyRootMotion(const RootMotionModifierContext& context,

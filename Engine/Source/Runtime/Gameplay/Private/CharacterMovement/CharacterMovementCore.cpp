@@ -1273,7 +1273,7 @@ void CharacterMovementComponent::PerformMovement(double deltaSeconds) noexcept {
     const Vec3d startLocation = UpdatedLocation();
     const bool teleportedSinceLastUpdate = !(startLocation == lastUpdateLocation_);
     // 움직일 수 없거나 물리가 움직이면 쌓인 힘과 root motion을 버린다. 애니메이션은 계속 흐른다.
-    if (movementMode_ == MovementMode::None || ShouldSkipUpdate() || IsUpdatedSimulatingPhysics()) {
+    if (IsImmobile()) {
         DiscardRootMotion(deltaSeconds);
         ClearAccumulatedForces();
         return;

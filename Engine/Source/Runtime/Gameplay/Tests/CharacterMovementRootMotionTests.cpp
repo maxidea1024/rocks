@@ -26,10 +26,37 @@ constexpr double Distance = static_cast<double>(Speed) * Seconds;
 constexpr double MotionTolerance = 1.0e-2;
 constexpr double HighAbove = 5000.0;
 
+// 파괴될 때의 자리와 속도를 적는다.
+class LastStateRecorder final : public Component {
+    ROCKS_NATIVE_TYPE(LastStateRecorder, Component, 0x2ad7c5f1e0934b68ull, 0xb3168e4f97dc2a05ull)
+
+public:
+    explicit LastStateRecorder(Allocator& allocator) noexcept : Component(allocator) {
+    }
+
+    void OnDestroy(EndPlayReason) noexcept override {
+        *location = LocationOf(GetWorld(), GetOwner());
+        *velocity = VelocityOf(GetWorld(), movement);
+    }
+
+    Vec3d* location = nullptr;
+    Vec3d* velocity = nullptr;
+    ObjectHandle movement;
+};
+
 struct Rig {
     explicit Rig(bool withPhysics) noexcept : fixture(withPhysics) {
         fixture.config.registerModuleTypes = [](ModuleRegistration& modules) noexcept {
             return generated::WorldTestFixtures::RegisterModuleTypes(modules);
+        };
+        fixture.config.registerTypes = [](TypeRegistry& types) noexcept {
+            auto registered = RegisterTestTypes(types);
+            if (!registered) {
+                return registered;
+            }
+
+            auto recorder = RegisterNativeClass<LastStateRecorder>(types);
+            return recorder ? Result<void>::Success() : Result<void>::Failure(recorder.Error());
         };
     }
 
@@ -599,6 +626,105 @@ TEST(CharacterMovementRootMotion_ModifierNotCalled) {
     rig.SetMode(MovementMode::Walking);
     rig.fixture.Frames(2);
     CHECK(calls() == 2);
+    auto root = rig.Current().With<Actor>(
+        rig.character, [](Actor& actor) noexcept { return actor.RootComponent(); });
+    REQUIRE(root && rig.Current().With<PrimitiveComponent>(root.Value(),
+                                                           [](PrimitiveComponent& value) noexcept {
+                                                               value.SetSimulatePhysics(true);
+                                                           }));
+    rig.fixture.Frames(2);
+    CHECK(calls() == 2);
+}
+
+// 헤엄칠 때와 게임이 정한 모드에서는 높이도 쓰고, 내비 위를 걸을 때는 쓰지 않는다.
+TEST(CharacterMovementRootMotion_ModifierOtherModes) {
+    struct Case {
+        MovementMode mode;
+        bool appliesHeight;
+    };
+    for (const Case& tested :
+         {Case{MovementMode::NavWalking, false}, Case{MovementMode::Swimming, true},
+          Case{MovementMode::Custom, true}}) {
+        const bool onFloor = tested.mode == MovementMode::NavWalking;
+        Rig rig(true);
+        REQUIRE(rig.Start(onFloor));
+        REQUIRE(!rig.AddMotion(Vec3(Speed, 0.0f, 0.0f)).IsNull());
+        const ObjectHandle modifier = rig.AddModifier();
+        REQUIRE(!modifier.IsNull());
+        if (tested.mode == MovementMode::Swimming) {
+            VolumeDesc pool;
+            pool.center = Vec3d(0.0, 0.0, HighAbove);
+            pool.halfExtent = Vec3d(1000.0, 1000.0, 1000.0);
+            pool.water = true;
+            REQUIRE(!SpawnVolume(rig.Current(), pool).IsNull());
+            rig.fixture.Frames(2);
+            REQUIRE(rig.Mode() == MovementMode::Swimming);
+        } else {
+            rig.SetMode(tested.mode);
+        }
+
+        rig.fixture.Frames(1);
+        CHECK(rig.Modifier(modifier, [&](RootMotionModifierFixture& value) noexcept {
+            CHECK(value.calls > 0 && value.lastContext.appliesHeight == tested.appliesHeight);
+        }));
+    }
+}
+
+// 진행하거나 고치는 동안 처리기가 이동을 멈추거나 물리에 넘기면 움직임을 버린다. 그 뒤의
+// 프레임에도 수정자를 부르지 않는다.
+TEST(CharacterMovementRootMotion_ImmobileInHandler) {
+    enum class Change : uint8 {
+        ModeNone,
+        Simulate
+    };
+    struct Target {
+        Rig* rig;
+        Change change;
+    };
+    const auto stop = [](void* user) noexcept {
+        const Target& own = *static_cast<Target*>(user);
+        World& world = own.rig->Current();
+        if (own.change == Change::ModeNone) {
+            own.rig->SetMode(MovementMode::None);
+            return;
+        }
+
+        auto root = world.With<Actor>(own.rig->character,
+                                      [](Actor& actor) noexcept { return actor.RootComponent(); });
+        CHECK(root &&
+              world.With<PrimitiveComponent>(root.Value(), [](PrimitiveComponent& value) noexcept {
+                  value.SetSimulatePhysics(true);
+              }));
+    };
+    for (const Change change : {Change::ModeNone, Change::Simulate}) {
+        for (const bool whileAdvancing : {true, false}) {
+            Rig rig(true);
+            REQUIRE(rig.Start(true));
+            const ObjectHandle motion = rig.AddMotion(Vec3(Speed, 0.0f, 0.0f));
+            const ObjectHandle modifier = rig.AddModifier();
+            Target target{&rig, change};
+            REQUIRE(!motion.IsNull() && !modifier.IsNull());
+            REQUIRE(rig.Motion(motion, [&](RootMotionFixture& value) noexcept {
+                value.turn = Quat::FromUnitAxisAngle(Vec3(0.0f, 0.0f, 1.0f), 0.5f);
+                value.hookUser = &target;
+                value.hook = whileAdvancing ? +stop : nullptr;
+            }));
+            REQUIRE(rig.Modifier(modifier, [&](RootMotionModifierFixture& value) noexcept {
+                value.hookUser = &target;
+                value.hook = whileAdvancing ? nullptr : +stop;
+            }));
+            rig.fixture.Frames(3);
+            CHECK(Near(rig.Moved().x, 0.0, 1.0));
+            CHECK(Near(YawOf(rig.Current(), rig.character), 0.0, 1.0));
+            if (change == Change::ModeNone) {
+                CHECK(NearVector(rig.Velocity(), Vec3d(), Tolerance));
+            }
+
+            CHECK(rig.Modifier(modifier, [&](RootMotionModifierFixture& value) noexcept {
+                CHECK(value.calls == (whileAdvancing ? 0u : 1u));
+            }));
+        }
+    }
 }
 
 // 고치는 동안 게임의 처리기가 Character를 파괴하면 이동은 거기서 멈춘다. 재생을 멈추면 이미 받은
@@ -629,9 +755,21 @@ TEST(CharacterMovementRootMotion_ModifierHandler) {
                         }));
                     };
                 }));
+        Vec3d lastLocation(-1.0, -1.0, -1.0);
+        Vec3d lastVelocity(-1.0, -1.0, -1.0);
+        World& world = rig.Current();
+        auto recorder = world.AddComponent<LastStateRecorder>(rig.character);
+        REQUIRE(recorder && world.With<LastStateRecorder>(recorder.Value(),
+                                                          [&](LastStateRecorder& value) noexcept {
+                                                              value.location = &lastLocation;
+                                                              value.velocity = &lastVelocity;
+                                                              value.movement = rig.movement;
+                                                          }));
         rig.fixture.Frames(3);
         if (destroys) {
-            CHECK(!rig.Current().With<Character>(rig.character, [](Character&) noexcept {}));
+            CHECK(!world.With<Character>(rig.character, [](Character&) noexcept {}));
+            CHECK(NearVector(lastLocation, rig.origin, Tolerance) &&
+                  NearVector(lastVelocity, Vec3d(), Tolerance));
             continue;
         }
 

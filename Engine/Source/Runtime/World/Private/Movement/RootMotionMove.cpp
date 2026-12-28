@@ -42,13 +42,17 @@ bool WithInterface(World& world, ObjectHandle component, Function&& function) no
     return true;
 }
 
-// 목록에서 가장 앞의 살아 있는 IRootMotionModifier다. 없으면 null이다.
+// 목록에서 가장 앞의 등록되고 켜진 IRootMotionModifier다. 없으면 null이다.
 ObjectHandle FindModifier(World& world, ObjectHandle actor) noexcept {
     ObjectHandle found;
     (void)world.With<Actor>(actor, [&](Actor& owner) noexcept {
         for (const ObjectHandle component : owner.Components()) {
-            if (WithInterface<IRootMotionModifier>(world, component,
-                                                   [](const IRootMotionModifier&) noexcept {})) {
+            bool isWorking = false;
+            (void)world.With<Component>(component, [&](const Component& value) noexcept {
+                isWorking = value.IsRegistered() && value.IsEnabled();
+            });
+            if (isWorking && WithInterface<IRootMotionModifier>(
+                                 world, component, [](const IRootMotionModifier&) noexcept {})) {
                 found = component;
                 return;
             }

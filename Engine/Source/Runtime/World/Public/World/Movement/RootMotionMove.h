@@ -30,7 +30,7 @@ ROCKS_WORLD_API Optional<Transform3f> AdvanceRootMotion(World& world, ObjectHand
                                                         double deltaSeconds) noexcept;
 
 // actor를 옮기기 전에 움직임을 고친다(Docs/Design/MotionWarping 4.1절). Actor의 컴포넌트 목록에서
-// 가장 앞의 살아 있는 IRootMotionModifier에 맡긴다. 없으면 이동에 context.translationScale만
+// 가장 앞의 켜진 IRootMotionModifier에 맡긴다. 없으면 이동에 context.translationScale만
 // 곱한다. 안에서 게임의 처리기를 부를 수 있으므로, 돌아온 뒤에 Actor와 컴포넌트가 남아 있는지 다시
 // 본다.
 ROCKS_WORLD_API Transform3f ModifyRootMotion(World& world, ObjectHandle actor,

@@ -796,6 +796,8 @@ protected:
     // 애니메이션의 시간을 진행하고 받은 움직임을 이번 이동의 속도와 회전으로 준비한다. 이벤트
     // 처리기가 갱신 대상이나 Character를 없앴으면 거짓이다.
     bool PrepareRootMotion(double deltaSeconds) noexcept;
+    // 이동 모드가 None이거나, 이동이 멈춰 있거나, 물리가 움직이는지다.
+    bool IsImmobile() const noexcept;
     // 움직일 수 없을 때다. 애니메이션의 시간만 진행하고 움직임은 버린다.
     void DiscardRootMotion(double deltaSeconds) noexcept;
     // 이번 단계의 속도를 root motion의 속도로 맞춘다(UE ApplyRootMotionToVelocity).

@@ -79,6 +79,11 @@ Result<void> WindowCollector::AddFromClip(const ClipEvent& event, float clipLeng
                                           uint32 loop) noexcept {
     // 이벤트를 뽑을 때처럼 끝은 클립의 길이를 넘지 않는다.
     const float clipEnd = math::Min(event.time + event.duration, clipLength);
+    // 검증은 클립의 길이를 허용 오차만큼 넘어 시작하는 이벤트도 받는다.
+    if (!(event.time < clipEnd)) {
+        return Result<void>::Success();
+    }
+
     const float first = FindAnimationCompositionSegmentPosition(segment, loop, event.time);
     const float second = FindAnimationCompositionSegmentPosition(segment, loop, clipEnd);
     const float start = math::Min(first, second);

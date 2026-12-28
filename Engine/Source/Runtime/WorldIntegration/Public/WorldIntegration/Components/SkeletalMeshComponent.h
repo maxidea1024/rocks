@@ -2289,6 +2289,8 @@ private:
     Optional<Transform3f> ClipRootMotion() const noexcept;
     // 스스로 진행한 Tick의 움직임을 Actor에 쓰거나, 직접 움직이는 Actor를 위해 갖고 있는다.
     void ApplyOwnRootMotion(double deltaSeconds) noexcept;
+    // 움직임을 Actor에 써도 되는지다. 떼였거나 파괴를 기다리면 거짓이다.
+    bool CanApplyRootMotion() const noexcept;
     // Actor의 root 컴포넌트로 function을 부른다. root가 없으면 부르지 않는다.
     template <class Function>
     void WithOwnerRoot(Function&& function) noexcept;

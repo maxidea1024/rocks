@@ -467,7 +467,7 @@ Optional<Transform3f> SkeletalMeshComponent::ClipRootMotion() const noexcept {
 void SkeletalMeshComponent::ApplyOwnRootMotion(double deltaSeconds) noexcept {
     const Optional<Transform3f> motion = animationAdvance_.motion;
     animationAdvance_.motion.Reset();
-    if (!motion || !HasWorld() || !IsRegistered()) {
+    if (!motion || !CanApplyRootMotion()) {
         ForgetRootMotionSources();
         return;
     }
@@ -500,8 +500,8 @@ void SkeletalMeshComponent::ApplyOwnRootMotion(double deltaSeconds) noexcept {
     context.provider = Handle();
     context.deltaSeconds = deltaSeconds;
     const Transform3f modified = ModifyRootMotion(world, GetOwner(), context, *motion);
-    // 게임의 처리기가 이 컴포넌트를 떼거나 Actor의 root를 바꿨을 수 있다.
-    if (!HasWorld() || !IsRegistered()) {
+    // 게임의 처리기가 이 컴포넌트나 Actor를 파괴하거나 Actor의 root를 바꿨을 수 있다.
+    if (!CanApplyRootMotion()) {
         return;
     }
 
@@ -510,6 +510,12 @@ void SkeletalMeshComponent::ApplyOwnRootMotion(double deltaSeconds) noexcept {
             MoveOwnerRoot(root, modified);
         }
     });
+}
+
+bool SkeletalMeshComponent::CanApplyRootMotion() const noexcept {
+    // 파괴를 요청해도 정리할 때까지는 등록되어 있다. 그 사이에 옮기면 붙어 있던 Actor가 함께
+    // 밀린다.
+    return HasWorld() && IsRegistered() && GetState() != ComponentState::PendingDestroy;
 }
 
 template <class Function>

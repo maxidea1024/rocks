@@ -220,6 +220,16 @@ TEST(MotionWarpWindows_ClipEventEndsWithClip) {
     CHECK(scene.IsWarp(0, 0.5f, 1.0f, "End"));
 }
 
+// 클립의 길이를 허용 오차만큼 넘어 시작하는 이벤트는 구간이 아니다. 끝을 길이로 자르면 시작보다
+// 앞선다.
+TEST(MotionWarpWindows_ClipEventStartsAfterClip) {
+    CollectScene scene;
+    REQUIRE(scene.ready && scene.AddClip(1.0f) && scene.AddTrack() &&
+            scene.AddSegment(0, 0.0f, 1.00005f, 1.0, 1) && scene.AddSection(0.0f) &&
+            scene.AddInClip(0, 1.00003f, 0.00001f, "Late"));
+    CHECK(scene.Collect(true) && scene.windows.IsEmpty());
+}
+
 // 할당하지 못하면 앞에 있던 것만 남는다.
 TEST(MotionWarpWindows_AllocationFailure) {
     CollectScene scene;

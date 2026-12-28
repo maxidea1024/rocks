@@ -65,7 +65,8 @@ bool CharacterMovementComponent::PrepareRootMotion(double deltaSeconds) noexcept
         return false;
     }
 
-    if (!motion) {
+    // 처리기가 이동을 멈췄거나 물리에 넘겼으면 움직임을 버린다.
+    if (!motion || IsImmobile()) {
         return true;
     }
 
@@ -79,6 +80,10 @@ bool CharacterMovementComponent::PrepareRootMotion(double deltaSeconds) noexcept
     motion = ModifyRootMotion(world, CharacterOwner(), context, *motion);
     if (!HasValidData()) {
         return false;
+    }
+
+    if (IsImmobile()) {
+        return true;
     }
 
     const Optional<Transform> component =
@@ -95,6 +100,11 @@ bool CharacterMovementComponent::PrepareRootMotion(double deltaSeconds) noexcept
     rootMotionRotation_ = move.rotation;
     ApplyRootMotionToVelocity();
     return true;
+}
+
+bool CharacterMovementComponent::IsImmobile() const noexcept {
+    return movementMode_ == MovementMode::None || ShouldSkipUpdate() ||
+           IsUpdatedSimulatingPhysics();
 }
 
 void CharacterMovementComponent::DiscardRootMotion(double deltaSeconds) noexcept {

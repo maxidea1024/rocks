@@ -224,6 +224,34 @@ TEST(WorldRootMotion_Modifier) {
           Vec3(30.0f, 0.0f, 0.0f));
 }
 
+// 꺼졌거나 아직 등록되지 않은 수정자는 건너뛰고 그 뒤의 것을 부른다.
+TEST(WorldRootMotion_ModifierNotWorking) {
+    Rig rig;
+    REQUIRE(rig.ready);
+    World& world = *rig.world;
+    auto unfinished = world.AddComponentDeferred<RootMotionModifierFixture>(rig.actor);
+    auto disabled = world.AddComponent<RootMotionModifierFixture>(rig.actor);
+    auto working = world.AddComponent<RootMotionModifierFixture>(rig.actor);
+    REQUIRE(unfinished && disabled && working);
+    REQUIRE(world.With<RootMotionModifierFixture>(
+        disabled.Value(),
+        [](RootMotionModifierFixture& value) noexcept { return value.SetEnabled(false); }));
+    const auto calls = [&](ObjectHandle component) noexcept {
+        uint32 count = 0;
+        CHECK(world.With<RootMotionModifierFixture>(
+            component,
+            [&](const RootMotionModifierFixture& value) noexcept { count = value.calls; }));
+        return count;
+    };
+    const Transform3f motion = Motion(Vec3(10.0f, 0.0f, 0.0f), 20.0f);
+    (void)ModifyRootMotion(world, rig.actor, {}, motion);
+    CHECK(calls(unfinished.Value()) == 0 && calls(disabled.Value()) == 0 &&
+          calls(working.Value()) == 1);
+    REQUIRE(world.FinishAddingComponent(unfinished.Value()));
+    (void)ModifyRootMotion(world, rig.actor, {}, motion);
+    CHECK(calls(unfinished.Value()) == 1 && calls(working.Value()) == 1);
+}
+
 // 손으로 구한 값과 비교한다.
 TEST(WorldRootMotion_ConvertsToWorld) {
     const Vec3d actorAt(100.0, 50.0, 0.0);
