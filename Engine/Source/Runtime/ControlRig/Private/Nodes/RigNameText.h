@@ -8,6 +8,9 @@
 // 이름의 글을 다루는 노드가 함께 쓰는 것이다(Docs/Design/ControlRig 9.7, 10.7절).
 namespace rocks::rig_nodes {
 
+// 이름 하나의 글을 얻거나 만들 때 명령으로 세는 양이다. 이름 풀의 잠금을 몇 번 지난다.
+inline constexpr uint64 NameWorkCost = 64;
+
 // 결과의 글을 모으는 자리다. 이름의 한도를 넘으면 한 바이트만 더 담아 두고, 그러면 이름을 만들 때
 // LimitExceeded가 된다.
 class RigNameText {

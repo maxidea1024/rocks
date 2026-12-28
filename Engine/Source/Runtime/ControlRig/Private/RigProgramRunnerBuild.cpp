@@ -180,7 +180,8 @@ Result<void> RigProgramRunner::BuildFlow(const RigProgram& program) noexcept {
         loop.ratio = source.hasRatio ? static_cast<double*>(MutableAddress(source.ratio)) : nullptr;
         loop.element = source.hasElement ? MutableAddress(source.element) : nullptr;
         loop.needsSlice = source.needsSlice;
-        if (source.needsSlice && source.isNested) {
+        loop.needsDebugSlice = source.needsDebugSlice;
+        if ((source.needsSlice || source.needsDebugSlice) && source.isNested) {
             loop.slices = static_cast<uint32>(slices_.Size());
             if (auto added = slices_.TryPushBack(SliceMap(allocator_)); !added) {
                 return added;

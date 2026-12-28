@@ -93,11 +93,16 @@ Result<void> DescribeNoisePins(nodegraph::NodePropertyReader& properties,
     return AddPins(pins, added);
 }
 
-// from에서 to로 ratio(0에서 1)만큼 간 수다. 둘의 차가 넘치는 범위에서도 유한하다.
+// from에서 to로 ratio(0에서 1)만큼 간 수다. 둘의 차가 넘치는 범위에서도 유한하다. 반올림해도 두
+// 수의 밖으로 나가지 않는다.
 double Between(double from, double to, double ratio) noexcept {
     const double fromPart = from * (1.0 - ratio);
     const double toPart = to * ratio;
-    return fromPart + toPart;
+    const double between = fromPart + toPart;
+    const double low = math::Min(from, to);
+    const double high = math::Max(from, to);
+    // 수가 아니면 그대로 나간다. 부르는 쪽이 알린다.
+    return between < low ? low : between > high ? high : between;
 }
 
 struct RandomMemory {
@@ -112,8 +117,8 @@ struct RandomMemory {
 
 // 반복의 차례를 섞은 씨앗이다. 이웃한 씨앗과 차례가 비슷한 수를 내지 않게 비트를 고루 흩는다
 // (splitmix64의 마무리).
-uint64 MixedSeed(int32 seed, uint32 iteration) noexcept {
-    uint64 mixed = (static_cast<uint64>(iteration) << 32) | static_cast<uint32>(seed);
+uint64 MixedSeed(int32 seed, uint64 iteration) noexcept {
+    uint64 mixed = ((iteration << 32) | (iteration >> 32)) ^ static_cast<uint32>(seed);
     mixed += 0x9e3779b97f4a7c15ull;
     mixed = (mixed ^ (mixed >> 30)) * 0xbf58476d1ce4e5b9ull;
     mixed = (mixed ^ (mixed >> 27)) * 0x94d049bb133111ebull;
@@ -165,7 +170,7 @@ void EvaluateRandom(RigNodeContext& context, const void* settings, Inputs inputs
     auto& memory = context.State<RandomMemory>();
     const int32 seed = inputs[0].Get<int32>();
     if (!memory.isSeeded || memory.seed != seed) {
-        memory.stream = RandomStream(MixedSeed(seed, context.Iteration())).GetState();
+        memory.stream = RandomStream(MixedSeed(seed, context.IterationKey())).GetState();
         memory.seed = seed;
         memory.isSeeded = true;
         memory.hasValue = false;

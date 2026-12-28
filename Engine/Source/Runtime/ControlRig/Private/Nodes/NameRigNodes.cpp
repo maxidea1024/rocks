@@ -20,9 +20,6 @@ constexpr uint32 MaxNameInputs = 3;
 constexpr uint32 MaxNumberInputs = 2;
 constexpr uint32 MaxNameResults = 2;
 
-// 기억한 결과를 쓰지 못할 때 명령으로 세는 양이다. 이름 풀의 잠금을 몇 번 지난다.
-constexpr uint64 NameWorkCost = 64;
-
 constexpr RigNodePin NamePin = RigInputPin("Name", Type::Name);
 constexpr RigNodePin ResultNamePin = RigOutputPin("Result", Type::Name);
 

@@ -466,9 +466,10 @@ Result<void> RigProgramLinker::LinkCall(RigInstruction& instruction) noexcept {
     node.inputCount = static_cast<uint32>(program_.inputs_.Size()) - node.firstInput;
     node.outputCount = static_cast<uint32>(program_.outputs_.Size()) - node.firstOutput;
     // 상태의 자리와 RigNodeContext::Iteration이 차례의 번호를 쓴다.
-    const bool usesIteration = type.stateSize != 0 || type.isDebug;
-    for (uint32 loop = 0; usesIteration && loop < openLoopCount_; ++loop) {
-        program_.loops_[openLoops_[loop].loop].needsSlice = true;
+    for (uint32 loop = 0; loop < openLoopCount_; ++loop) {
+        RigProgram::Loop& open = program_.loops_[openLoops_[loop].loop];
+        open.needsSlice = open.needsSlice || type.stateSize != 0;
+        open.needsDebugSlice = open.needsDebugSlice || type.isDebug;
     }
 
     if (type.stateSize == 0) {

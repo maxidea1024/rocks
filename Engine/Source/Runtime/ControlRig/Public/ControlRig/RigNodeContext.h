@@ -75,10 +75,17 @@ public:
         return node_;
     }
 
-    // 반복 안의 차례 번호다. 겹친 반복에서는 차례의 조합마다 다르다. 반복 밖이면 0이다. 상태를
-    // 갖거나 isDebug인 노드에서만 센다. 다른 노드에서는 0일 수 있다.
+    // 반복 안의 차례 번호다. 겹친 반복에서는 차례의 조합마다 다르다. 반복 밖이면 0이다. 상태를 갖는
+    // 노드와, 그릴 곳이 있을 때의 isDebug인 노드에서만 센다. 다른 노드에서는 0일 수 있다.
     uint32 Iteration() const noexcept {
         return iteration_;
+    }
+
+    // 바깥 반복부터의 차례를 섞은 수다. 반복 하나면 차례 그대로이고 반복 밖이면 0이다. Iteration과
+    // 달리 앞의 실행에서 몇 번 돌았는지와 상관없이 같은 차례면 같다. 차례마다 다른 씨앗을 만들 때
+    // 쓴다. Iteration을 세는 노드에서만 센다.
+    uint64 IterationKey() const noexcept {
+        return iterationKey_;
     }
 
     // rig의 원점이 World의 어디인지다. 총의 조준점이나 문손잡이처럼 World의 자리로 받은 것을 rig의
@@ -213,6 +220,7 @@ private:
     double deltaSeconds_ = 0.0;
     double worldSeconds_ = 0.0;
     Transform3d rigToWorld_;
+    uint64 iterationKey_ = 0;
     uint32 stateSize_ = 0;
     uint32 node_ = 0;
     uint32 iteration_ = 0;

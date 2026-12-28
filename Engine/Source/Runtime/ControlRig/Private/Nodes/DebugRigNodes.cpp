@@ -9,6 +9,7 @@
 #include <ControlRig/RigDebugOutput.h>
 #include <ControlRig/RigExecutionContext.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/Memory.h>
 
 // 화면에 그리고 적는 노드다(Docs/Design/ControlRig 9.11절). 계층과 값을 바꾸지 않는다. 그리는 곳이
 // 없으면 틀린 입력도 알리지 않고 바로 돌아간다.
@@ -24,6 +25,8 @@ constexpr RigNodePin RadiusPin = RigInputPin("Radius", Type::Float, 10.0);
 constexpr RigNodePin ScalePin = RigInputPin("Scale", Type::Float, 10.0);
 constexpr RigNodePin SegmentsPin = RigInputPin("Segments", Type::Int, 16);
 constexpr RigNodePin ColorPin = RigInputPin("Color", Type::Color, LinearColor::Red());
+// 부모를 잇는 선의 색이다. 축의 빨강과 구별한다.
+constexpr RigNodePin ParentColorPin = RigInputPin("Color", Type::Color, LinearColor::White());
 constexpr RigNodePin ThicknessPin = RigInputPin("Thickness", Type::Float);
 constexpr RigNodePin SizePin = RigInputPin("Size", Type::Float, 10.0);
 constexpr RigNodePin SpacePin = RigInputPin("Space", Type::Element);
@@ -91,7 +94,7 @@ constexpr RigNodePin HierarchyPins[] = {
     RigArrayPin(RigInputPin("Items", Type::Element)),
     ScalePin,
     RigInputPin("Initial", Type::Bool),
-    ColorPin,
+    ParentColorPin,
     ThicknessPin,
     SpacePin,
     EnabledPin,
@@ -344,6 +347,10 @@ void ExecuteSphere(RigExecutionContext& context, const void*, Inputs inputs, Out
 
     const double radius = inputs[1].Get<double>();
     const uint32 segments = ReadSegments(inputs[2]);
+    if (!context.Spend(3 * segments)) {
+        return;
+    }
+
     const Vec3d x(radius, 0.0, 0.0);
     const Vec3d y(0.0, radius, 0.0);
     const Vec3d z(0.0, 0.0, radius);
@@ -367,13 +374,18 @@ void ExecuteArc(RigExecutionContext& context, const void*, Inputs inputs, Output
         return;
     }
 
+    const uint32 segments = ReadSegments(inputs[2]);
+    if (!context.Spend(segments)) {
+        return;
+    }
+
     const double radius = inputs[1].Get<double>();
     // 한 바퀴를 넘으면 같은 선을 다시 그린다.
     const double sweep = math::Clamp(end - start, -360.0, 360.0);
     ShapeLines(context, style, place)
         .AddArc(Vec3d(radius, 0.0, 0.0), Vec3d(0.0, radius, 0.0),
                 math::DegreesToRadians(math::Fmod(start, 360.0)), math::DegreesToRadians(sweep),
-                ReadSegments(inputs[2]));
+                segments);
 }
 
 // All Items, Items, Scale, Initial의 순서다.
@@ -387,21 +399,28 @@ void ExecuteHierarchy(RigExecutionContext& context, const void*, Inputs inputs, 
     const RigPoseKind pose = ReadPose(inputs[3]);
     RigDebugLines parents(context, style.color, style.width, style.space);
     AxisLines axes(context, style, inputs[2].Get<double>());
-    // 채널은 자리가 없다.
-    const auto draw = [&](uint32 element) noexcept {
+    // isShown은 부모까지 선을 이을지다. 거짓을 주면 명령의 한도를 넘은 것이다.
+    const auto draw = [&](uint32 element, auto&& isShown) noexcept {
+        // 채널은 자리가 없다.
         if (hierarchy.IsChannel(element)) {
-            return;
+            return true;
+        }
+
+        if (!context.Spend(hierarchy.ParentCount(element))) {
+            return false;
         }
 
         const Transform3d place = hierarchy.Transform(element, RigSpace::Global, pose);
         axes.Add(place);
         for (uint32 index = 0; index < hierarchy.ParentCount(element); ++index) {
-            if (hierarchy.ParentWeight(element, index, pose).AffectsAny()) {
-                const uint32 parent = hierarchy.Parent(element, index);
+            const uint32 parent = hierarchy.Parent(element, index);
+            if (isShown(parent) && hierarchy.ParentWeight(element, index, pose).AffectsAny()) {
                 parents.Add(place.translation,
                             hierarchy.Transform(parent, RigSpace::Global, pose).translation);
             }
         }
+
+        return true;
     };
 
     if (inputs[0].Get<bool>()) {
@@ -411,8 +430,9 @@ void ExecuteHierarchy(RigExecutionContext& context, const void*, Inputs inputs, 
         }
 
         for (uint32 element = 0; element < count; ++element) {
-            if (HasRigTransform(hierarchy.Kind(element))) {
-                draw(element);
+            if (HasRigTransform(hierarchy.Kind(element)) &&
+                !draw(element, [](uint32) noexcept { return true; })) {
+                return;
             }
         }
 
@@ -420,14 +440,29 @@ void ExecuteHierarchy(RigExecutionContext& context, const void*, Inputs inputs, 
     }
 
     const Span<const RigElementRef> items = inputs[1].Values<RigElementRef>();
-    if (!context.Spend(items.Size())) {
+    const uint32 count = hierarchy.ElementCount();
+    if (items.IsEmpty() || !context.Spend(items.Size() + count / 32)) {
         return;
     }
 
+    // 고른 것끼리만 잇는다. 요소마다 한 번만 그린다.
+    const Span<uint8> isListed = context.Scratch<uint8>(count);
+    if (isListed.Size() != count) {
+        return;
+    }
+
+    platform::MemoryZero(isListed.Data(), count);
     for (const RigElementRef& item : items) {
         const uint32 element = FindPlacedElement(context, item);
         if (element != RigHierarchy::NoElement) {
-            draw(element);
+            isListed[element] = 1;
+        }
+    }
+
+    for (uint32 element = 0; element < count; ++element) {
+        if (isListed[element] != 0 &&
+            !draw(element, [&](uint32 parent) noexcept { return isListed[parent] != 0; })) {
+            return;
         }
     }
 }
@@ -492,9 +527,11 @@ constexpr RigNodeType Nodes[] = {
               "Circle Angle Limit Cone Primitive",
               "Draws a part of a circle on the XY plane of Transform. 0 degrees is the X axis and "
               "90 degrees is the Y axis."),
-    DebugNode("Rig.Debug.DrawHierarchy", "Draw Hierarchy", HierarchyPins, &ExecuteHierarchy,
-              "Bones Skeleton Controls Pose Items",
-              "Draws the axes of the elements and lines to the parents they follow."),
+    DebugNode(
+        "Rig.Debug.DrawHierarchy", "Draw Hierarchy", HierarchyPins, &ExecuteHierarchy,
+        "Bones Skeleton Controls Pose Items",
+        "Draws the axes of the elements and lines to the parents they follow. With Items, only "
+        "parents that are also in Items are linked."),
     PrintNode(),
 };
 

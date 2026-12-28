@@ -435,11 +435,14 @@ TEST(RigDebugNodes_HierarchyDrawsPlacedElements) {
     CHECK(probe.hierarchy.SetTransform(tip, At(0.0, 0.0, 9.0), RigSpace::Global));
     probe.Input(0).Get<bool>() = false;
     CHECK(probe.Draw().IsEmpty());
+    // 고른 것끼리만 잇는다. 두 번 고른 것도 한 번 그린다.
     probe.AimAll(1, tip);
-    CHECK(probe.Draw().lines.Size() == 4 &&
+    CHECK(probe.Draw().lines.Size() == 3);
+    probe.AimAll(1, tip, probe.bone, tip);
+    CHECK(probe.Draw().lines.Size() == 7 &&
           probe.recorder.HasLine(Vec3d(0.0, 0.0, 9.0), bonePlace));
     probe.Input(3).Get<bool>() = true;
-    CHECK(probe.Draw().lines.Size() == 4 && probe.recorder.HasLine(tipPlace, bonePlace));
+    CHECK(probe.Draw().lines.Size() == 7 && probe.recorder.HasLine(tipPlace, bonePlace));
 
     // 없는 요소는 알리고 나머지는 그린다.
     probe.AimAll(1, tip, grip);
@@ -447,7 +450,8 @@ TEST(RigDebugNodes_HierarchyDrawsPlacedElements) {
     probe.Input(1).Values<RigElementRef>()[0] = RigElementRef{missing};
     probe.recorder.Clear();
     CHECK(IsFailure(probe.Run(), RigNodeError::MissingElement, missing));
-    CHECK(probe.recorder.lines.Size() == 4 && probe.recorder.HasLine(gripPlace, tipPlace));
+    CHECK(probe.recorder.lines.Size() == 3 &&
+          probe.recorder.HasLine(gripPlace, gripPlace + Vec3d(0.0, 0.0, 10.0)));
 }
 
 TEST(RigDebugNodes_PrintShowsEveryType) {
@@ -470,7 +474,8 @@ TEST(RigDebugNodes_PrintShowsEveryType) {
         {Type::Vec2, {1, -2.5}, "(1, -2.5)"},
         {Type::Vec3, {1, 2, 3}, "(1, 2, 3)"},
         {Type::Rotator, {10, 20, 30}, "(10, 20, 30)"},
-        {Type::Quaternion, {0, 0, 0, 1}, "(0, 0, 0, 1)"},
+        {Type::Quaternion, {0, 0, 0, 1}, "(0, 0, 0)"},
+        {Type::Quaternion, {0, 0, 0, 0}, "Q (0, 0, 0, 0)"},
         {Type::Color, {1, 0.5, 0, 1}, "(1, 0.5, 0, 1)"},
         {Type::Element, {0, 1}, "Bone first"},
         {Type::Element, {1, 1}, "Pivot first"},
@@ -544,6 +549,89 @@ TEST(RigDebugNodes_PrintTellsIterationsApart) {
         CHECK(recorder.texts[4].text.View() == "1");
         CHECK(recorder.texts[6].node == single && recorder.texts[6].iteration == 0);
         CHECK(recorder.texts[6].text.View().StartsWith("after: "));
+    }
+}
+
+// 원과 요소와 이름도 일한 만큼 명령의 한도에 든다.
+TEST(RigDebugNodes_ShapesAndNamesCountAsWork) {
+    const auto completes = [](DebugProbe& probe, uint64 limit) noexcept {
+        probe.input.maxInstructions = limit;
+        return probe.Run().isComplete;
+    };
+    DebugProbe sphere("Rig.Debug.DrawSphere");
+    sphere.Input(2).Get<int32>() = 64;
+    CHECK(!completes(sphere, 150) && completes(sphere, 250));
+    DebugProbe arc("Rig.Debug.DrawArc");
+    arc.Input(2).Get<int32>() = 64;
+    CHECK(!completes(arc, 50) && completes(arc, 100));
+
+    DebugProbe chain("Rig.Debug.DrawHierarchy");
+    uint32 parent = chain.bone;
+    for (uint32 index = 0; index < 200; ++index) {
+        char name[16];
+        (void)snprintf(name, sizeof(name), "chain%c%c", static_cast<char>('a' + index / 26),
+                       static_cast<char>('a' + index % 26));
+        parent = chain.Bone(name, parent, At(1.0, 0.0, 0.0));
+    }
+
+    // 요소마다, 부모마다 하나다.
+    CHECK(!completes(chain, 350) && completes(chain, 600));
+
+    DebugProbe print("Rig.Debug.Print", Type::Name);
+    CHECK(completes(print, 40));
+    print.Input(1).Get<Name>() = print.Text("value");
+    CHECK(!completes(print, 40) && completes(print, 100));
+}
+
+// 가장 긴 이름 둘과 자세 하나는 잘리지 않는다.
+TEST(RigDebugNodes_PrintHoldsTheLongestValue) {
+    DebugProbe probe("Rig.Debug.Print", Type::PoseItem);
+    char longest[RigNodeContext::MaxNameBytes];
+    for (char& letter : longest) {
+        letter = 'n';
+    }
+
+    const Name name = probe.Text(StringView(longest, sizeof(longest)));
+    REQUIRE(!name.IsNone());
+    probe.Input(0).Get<Name>() = name;
+    auto& item = probe.Input(1).Get<RigPoseItem>();
+    item.element.key = RigElementKey{RigElementKind::Control, name};
+    constexpr double Wide = -1.23456e+100;
+    for (Transform3d* place : {&item.local, &item.global}) {
+        place->translation = Vec3d(Wide, Wide, Wide);
+        place->rotation = Quatd(Wide, Wide, Wide, Wide);
+        place->scale = Vec3d(Wide, Wide, Wide);
+    }
+
+    item.hasCurveValue = true;
+    item.curveValue = 0.5;
+    REQUIRE(probe.Draw().texts.Size() == 1);
+    const StringView text = probe.recorder.texts[0].text.View();
+    CHECK(text.ByteCount() > 700 && text.EndsWith(" Value 0.5"));
+}
+
+// 반복에서 부른 이벤트 안에서는 차례를 세지 않는다. 글의 자리가 하나다.
+TEST(RigDebugNodes_PrintInACalledEventHasOneLine) {
+    RigProgramScene scene;
+    CHECK(RegisterBuiltInRigNodes(scene.nodes));
+    RigTestTables& t = scene.tables;
+    t.Event(RigEvent::Named, scene.Text("step"));
+    (void)t.CallNode(t.Node("Rig.Debug.Print", Type::Int), t.NameConstant(Name()),
+                     t.Constant(Type::Int, 4), t.Constant(Type::Bool, 1));
+    (void)t.Emit(RigOpcode::End);
+    t.Event(RigEvent::Forward);
+    const uint32 loop = t.BeginLoop(t.Constant(Type::Int, 3));
+    (void)t.Emit(RigOpcode::CallEvent, 0);
+    t.EndLoop(loop);
+    (void)t.Emit(RigOpcode::End);
+    scene.Start();
+    Recorder recorder(scene.allocator);
+    RigExecuteInput input;
+    input.debug = &recorder;
+    CHECK(scene.runner.Execute(scene.program.FindEvent(RigEvent::Forward), input).isComplete);
+    REQUIRE(recorder.texts.Size() == 3);
+    for (const Recorder::Line& line : recorder.texts) {
+        CHECK(line.iteration == 0 && line.text.View() == "4");
     }
 }
 

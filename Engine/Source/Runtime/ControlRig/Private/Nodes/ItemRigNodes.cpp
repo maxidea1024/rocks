@@ -19,9 +19,6 @@ using Type = RigValueType;
 
 constexpr uint32 NoElement = RigHierarchy::NoElement;
 
-// 이름 하나의 글을 만들고 풀에서 찾는 만큼이다.
-constexpr uint64 NameWorkCost = 64;
-
 constexpr RigNodePin ItemsPin = RigArrayPin(RigInputPin("Items", Type::Element));
 
 constexpr RigNodePin ExistsPins[] = {RigInputPin("Item", Type::Element),

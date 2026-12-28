@@ -37,8 +37,8 @@ public:
         return ControlRigCookProcessorId;
     }
 
-    // 프로그램의 형식, 등록된 노드의 키와 버전, 노드의 핀이 쓰는 열거형을 적는다. 게임 모듈의
-    // 노드가 바뀌면 rig를 모두 다시 쿠킹한다.
+    // 프로그램의 형식, 등록된 노드의 키와 버전과 디버그 노드인지, 노드의 핀이 쓰는 열거형을 적는다.
+    // 게임 모듈의 노드가 바뀌면 rig를 모두 다시 쿠킹한다.
     void WriteSettingsKey(NuggetKeyWriter& writer,
                           const AssetIndexEntry& entry) const noexcept override;
 

@@ -79,7 +79,9 @@ Result<void> ControlRigCompilation::EnsureLiveInputs(uint32 node) noexcept {
         }
 
         const uint32 source = inputs[top.next++].source;
-        if (!IsValueNode(source) || IsVisible(source) || nodes_[source].removedFor == node) {
+        const uint32 walked = nodes_[source].removedIn;
+        if (!IsValueNode(source) || IsVisible(source) ||
+            (walked != None && blocks_[walked].isOpen)) {
             continue;
         }
 
@@ -92,7 +94,7 @@ Result<void> ControlRigCompilation::EnsureLiveInputs(uint32 node) noexcept {
             continue;
         }
 
-        nodes_[source].removedFor = node;
+        nodes_[source].removedIn = block_;
         if (auto pushed = pending_.TryPushBack(Pending{source, 0}); !pushed) {
             return pushed;
         }

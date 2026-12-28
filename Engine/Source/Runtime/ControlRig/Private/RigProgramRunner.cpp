@@ -26,6 +26,14 @@ constexpr uint32 ErrorBit(RigNodeError error) noexcept {
     return 1u << static_cast<uint32>(error);
 }
 
+// 바깥의 수에 안쪽의 차례를 섞는다(splitmix64의 마무리). 앞에 돈 횟수와 상관없이 같은 짝이면 같다.
+constexpr uint64 NestedKey(uint64 outer, uint32 iteration) noexcept {
+    uint64 mixed = (outer + 1) * 0x9e3779b97f4a7c15ull;
+    mixed = (mixed ^ (mixed >> 30)) * 0xbf58476d1ce4e5b9ull;
+    mixed = (mixed ^ (mixed >> 27)) * 0x94d049bb133111ebull;
+    return (mixed ^ (mixed >> 31)) + iteration;
+}
+
 template <typename T>
 const T& Read(const void* data) noexcept {
     return *static_cast<const T*>(data);
@@ -89,7 +97,7 @@ bool RigProgramRunner::RunEvent(uint32 index, Run& run) noexcept {
         case RigOpcode::End:
             return true;
         case RigOpcode::Call:
-            if (!CallNode(instruction.first, depth == 0 ? 0 : frames[depth - 1].slice, eventRun,
+            if (!CallNode(instruction.first, depth == 0 ? nullptr : &frames[depth - 1], eventRun,
                           run)) {
                 return false;
             }
@@ -120,7 +128,7 @@ bool RigProgramRunner::RunEvent(uint32 index, Run& run) noexcept {
             }
 
             Frame& frame = frames[depth];
-            frame = Frame{&loop, next - 1, instruction.second, 0, static_cast<uint32>(count), 0};
+            frame = Frame{&loop, next - 1, instruction.second, 0, static_cast<uint32>(count)};
             if (!StartIteration(frame, depth == 0 ? nullptr : &frames[depth - 1], run)) {
                 return false;
             }
@@ -182,7 +190,8 @@ bool RigProgramRunner::StartIteration(Frame& frame, const Frame* outer, Run& run
         platform::MemoryCopy(loop.element, loop.array->At(frame.iteration), loop.elementSize);
     }
 
-    if (loop.needsSlice) {
+    if (loop.needsSlice || (loop.needsDebugSlice && run.context.Debug() != nullptr)) {
+        frame.key = outer == nullptr ? frame.iteration : NestedKey(outer->key, frame.iteration);
         frame.slice = loop.slices == RigProgram::NoIndex
                           ? frame.iteration
                           : NestedSlice(slices_[loop.slices], outer->slice, frame.iteration);
@@ -254,7 +263,9 @@ bool RigProgramRunner::SelectState(uint32 index, uint32 slice, uint64 eventRun,
     return true;
 }
 
-bool RigProgramRunner::CallNode(uint32 index, uint32 slice, uint64 eventRun, Run& run) noexcept {
+bool RigProgramRunner::CallNode(uint32 index, const Frame* frame, uint64 eventRun,
+                                Run& run) noexcept {
+    const uint32 slice = frame != nullptr ? frame->slice : 0;
     const RigProgram::Node& node = program_->nodes_[index];
     const Span<const RigValueView> inputs(inputs_.Data() + node.firstInput, node.inputCount);
     const Span<const RigValueSlot> outputs(outputs_.Data() + node.firstOutput, node.outputCount);
@@ -277,6 +288,7 @@ bool RigProgramRunner::CallNode(uint32 index, uint32 slice, uint64 eventRun, Run
     context.stateSize_ = 0;
     context.node_ = index;
     context.iteration_ = slice;
+    context.iterationKey_ = frame != nullptr ? frame->key : 0;
     context.isFirstRun_ = false;
     if (node.state == RigProgram::NoIndex || SelectState(node.state, slice, eventRun, context)) {
         const RigNodeType& type = node.registered.type;

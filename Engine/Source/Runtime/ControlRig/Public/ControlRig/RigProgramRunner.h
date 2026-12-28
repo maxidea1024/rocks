@@ -111,6 +111,7 @@ private:
         void* element = nullptr;
         uint32 elementSize = 0;
         bool needsSlice = false;
+        bool needsDebugSlice = false;
         // 겹친 반복의 차례 번호 표다. 없으면 NoIndex다.
         uint32 slices = RigProgram::NoIndex;
     };
@@ -135,6 +136,8 @@ private:
         uint32 iteration = 0;
         uint32 count = 0;
         uint32 slice = 0;
+        // 바깥부터의 차례를 섞은 수다(RigNodeContext::IterationKey).
+        uint64 key = 0;
     };
 
     // Execute 한 번의 진행이다.
@@ -160,7 +163,8 @@ private:
     bool StartIteration(Frame& frame, const Frame* outer, Run& run) noexcept;
     uint32 NestedSlice(SliceMap& slices, uint32 outer, uint32 iteration) noexcept;
     // 거짓이면 명령의 한도를 넘었다.
-    bool CallNode(uint32 index, uint32 slice, uint64 eventRun, Run& run) noexcept;
+    // frame은 노드를 안에 둔 반복이다. 없으면 nullptr이다.
+    bool CallNode(uint32 index, const Frame* frame, uint64 eventRun, Run& run) noexcept;
     // 거짓이면 상태를 얻지 못해 노드를 부르지 않는다. 오류를 알렸다.
     bool SelectState(uint32 index, uint32 slice, uint64 eventRun,
                      RigExecutionContext& context) noexcept;

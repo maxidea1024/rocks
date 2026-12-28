@@ -1,5 +1,6 @@
 #include "RigDebugText.h"
 
+#include "RigNameText.h"
 #include "RigNumbers.h"
 
 #include <ControlRig/RigPoseItem.h>
@@ -30,15 +31,19 @@ void AppendPart(StringView label, const T& value, StringBuilderBase& out) noexce
     AppendNumbers(ReadNumbers(RigValueTraits<T>::Type, &value), out);
 }
 
+// 사원수는 눈으로 읽을 수 없어 도로 적는다. 회전이 아닌 사원수는 Q를 붙여 그대로 보인다.
+void AppendRotation(StringView label, const Quatd& value, StringBuilderBase& out) noexcept {
+    if (const auto angles = Rotator<double>::TryFromQuaternion(value)) {
+        AppendPart(label, angles.Value(), out);
+    } else {
+        AppendPart("Q ", value, out);
+    }
+}
+
 void AppendTransform(const Transform3d& value, StringBuilderBase& out) noexcept {
     AppendPart("T ", value.translation, out);
-    // 사원수는 눈으로 읽을 수 없다. 회전이 아닌 사원수는 그대로 보인다.
-    if (const auto angles = Rotator<double>::TryFromQuaternion(value.rotation)) {
-        AppendPart(" R ", angles.Value(), out);
-    } else {
-        AppendPart(" Q ", value.rotation, out);
-    }
-
+    (void)out.TryAppend(" ");
+    AppendRotation("R ", value.rotation, out);
     AppendPart(" S ", value.scale, out);
 }
 
@@ -55,6 +60,10 @@ void AppendElement(RigNodeContext& context, const RigElementKey& key,
 void AppendDebugName(RigNodeContext& context, Name name, StringBuilderBase& out) noexcept {
     if (name.IsNone()) {
         (void)out.TryAppend("None");
+        return;
+    }
+
+    if (!context.Spend(NameWorkCost)) {
         return;
     }
 
@@ -78,6 +87,9 @@ void AppendDebugValue(RigNodeContext& context, const RigValueView& value,
         break;
     case RigValueType::Name:
         AppendDebugName(context, value.Get<Name>(), out);
+        break;
+    case RigValueType::Quaternion:
+        AppendRotation("", value.Get<Quatd>(), out);
         break;
     case RigValueType::Transform:
         AppendTransform(value.Get<Transform3d>(), out);

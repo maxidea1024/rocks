@@ -84,6 +84,30 @@ struct RandomLoop : RigProgramScene {
     }
 };
 
+// 겹친 반복 안의 Random이다. 안쪽의 횟수는 변수 inner다.
+struct NestedRandomLoop : RigProgramScene {
+    explicit NestedRandomLoop(uint32 outerCount) noexcept {
+        CHECK(RegisterBuiltInRigNodes(nodes));
+        const RigOperand innerCount = tables.Variable(Text("inner"), tables.Constant(Type::Int, 1));
+        const RigOperand value = tables.Work(Type::Float);
+        tables.Event(RigEvent::Forward);
+        const uint32 outer =
+            tables.BeginLoop(tables.Constant(Type::Int, static_cast<double>(outerCount)));
+        const uint32 inner = tables.BeginLoop(innerCount);
+        (void)tables.Call("Rig.Math.Random", tables.Constant(Type::Int, 5), tables.Number(0.0),
+                          tables.Number(1.0), tables.Number(0.0), value);
+        Append(value);
+        tables.EndLoop(inner);
+        tables.EndLoop(outer);
+        (void)tables.Emit(RigOpcode::End);
+        Start();
+    }
+
+    Span<const double> Log() noexcept {
+        return runner.Variable(log.Index()).Values<double>();
+    }
+};
+
 } // namespace
 
 namespace rocks::rig_test {
@@ -212,7 +236,14 @@ TEST(RigRandomNodes_RangesOfNumbers) {
         CHECK(use(1.0, 1.0000000000000002) == 1.0);
     }
 
+    // 같은 두 수의 사이는 그 수다. 반올림으로 한 끗 벗어나지 않는다.
     CHECK(use(3.5, 3.5) == 3.5);
+    double place = -1.2512615939459824;
+    for (uint32 run = 0; run < 2000; ++run) {
+        CHECK(use(place, place) == place);
+        place = place * -1.0123456789 + 0.001;
+    }
+
     for (const double wrong : {NotNumber, static_cast<double>(__builtin_inf())}) {
         probe.Input(RandomMaximum).Get<double>() = wrong;
         CHECK(IsFailure(probe.Run(), NotFinite, RigElementKey()));
@@ -272,6 +303,40 @@ TEST(RigRandomNodes_IterationsHaveTheirOwnSequences) {
     }
 }
 
+// 겹친 반복에서도 수열은 바깥과 안쪽의 차례로만 정해진다. 안쪽을 몇 번 돌았는지와 상관없다.
+TEST(RigRandomNodes_NestedSequencesDoNotDependOnHistory) {
+    constexpr uint32 Outer = 3;
+    constexpr uint32 Inner = 4;
+    NestedRandomLoop full(Outer);
+    NestedRandomLoop grown(Outer);
+    full.Variable("inner").Get<int32>() = Inner;
+    CHECK(full.Run().failureCount == 0);
+    const Span<const double> expected = full.Log();
+    REQUIRE(expected.Size() == Outer * Inner);
+    for (uint32 first = 0; first < expected.Size(); ++first) {
+        for (uint32 second = 0; second < first; ++second) {
+            CHECK(expected[first] != expected[second]);
+        }
+    }
+
+    // 안쪽을 한 번씩만 돌면 바깥의 첫 차례들이다.
+    grown.Variable("inner").Get<int32>() = 1;
+    CHECK(grown.Run().failureCount == 0);
+    REQUIRE(grown.Log().Size() == Outer);
+    for (uint32 outer = 0; outer < Outer; ++outer) {
+        CHECK(grown.Log()[outer] == expected[outer * Inner]);
+    }
+
+    // 늘린 뒤 처음 도는 차례는 처음부터 다 돈 것과 같다.
+    grown.Variable("log").Clear();
+    grown.Variable("inner").Get<int32>() = Inner;
+    CHECK(grown.Run().failureCount == 0);
+    REQUIRE(grown.Log().Size() == Outer * Inner);
+    for (uint32 index = 0; index < Outer * Inner; ++index) {
+        CHECK((grown.Log()[index] == expected[index]) == (index % Inner != 0));
+    }
+}
+
 TEST(RigNoiseNodes_FollowTheNoiseOfTheEngine) {
     NoiseProbe probe;
     CHECK(probe.Input(Speed).Get<double>() == 0.1 && probe.Input(Frequency).Get<double>() == 1.0);
@@ -308,6 +373,22 @@ TEST(RigNoiseNodes_StayInTheRange) {
     }
 
     CHECK(lowest < 4.2 && highest > 5.8);
+    double place = -1.2512615939459824;
+    for (uint32 run = 0; run < 2000; ++run) {
+        probe.Input(NoiseMinimum).Get<double>() = place;
+        probe.Input(NoiseMaximum).Get<double>() = place;
+        CHECK(probe.Next() == place);
+        place = place * -1.0123456789 + 0.001;
+    }
+
+    // 최소가 더 크면 거꾸로다.
+    probe.Input(NoiseMinimum).Get<double>() = 7.0;
+    probe.Input(NoiseMaximum).Get<double>() = 3.0;
+    for (uint32 run = 0; run < 200; ++run) {
+        const double value = probe.Next();
+        CHECK(value >= 3.0 && value <= 7.0);
+    }
+
     probe.Input(NoiseMinimum).Get<double>() = -Huge;
     probe.Input(NoiseMaximum).Get<double>() = Huge;
     CHECK(math::IsFinite(probe.Next()));

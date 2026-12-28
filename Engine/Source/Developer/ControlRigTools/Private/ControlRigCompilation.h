@@ -95,8 +95,9 @@ private:
         Visit visit = Visit::New;
         // 남는 실행 노드가 바로나 다른 값 노드를 거쳐 읽는 값 노드다. 디버그 노드를 뺄 때만 정한다.
         bool isLive = false;
-        // 빼는 디버그 노드의 입력을 따라가다 마지막으로 들른 디버그 노드다.
-        uint32 removedFor = None;
+        // 빼는 디버그 노드의 입력을 따라가다 마지막으로 들른 블록이다. 그 블록이 열려 있는 동안은
+        // 이 노드가 읽는 남는 값이 모두 보인다.
+        uint32 removedIn = None;
         // 마지막으로 만든 명령의 자리다. places_의 첫 핀이고, block이 열려 있는 동안 다시 쓴다.
         uint32 firstPlace = None;
         uint32 block = None;

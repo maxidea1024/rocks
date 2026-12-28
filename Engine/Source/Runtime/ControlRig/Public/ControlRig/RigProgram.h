@@ -170,6 +170,8 @@ private:
         bool hasElement = false;
         // 상태를 갖는 노드가 안에 있어 차례 번호가 필요하다.
         bool needsSlice = false;
+        // 디버그 노드가 안에 있어, 그릴 곳이 있을 때만 차례 번호가 필요하다.
+        bool needsDebugSlice = false;
         // 반복 안의 반복이라 (바깥 차례, 이 차례)의 표가 필요하다.
         bool isNested = false;
     };
