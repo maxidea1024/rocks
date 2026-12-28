@@ -7,7 +7,8 @@
 #include <SparksVm/BytecodeFile.h>
 #include "SparksToolsTestSupport.h"
 
-// `sparks build --program`·`--issue-ids` 시험이다(Docs/Design/SparksTools.ko.md 7.5절,
+// `sparks build --program`·`--issue-ids`
+// 시험이다(Docs/Design/SparksTools/03-CheckBuildIds.ko.md 7.5절,
 // Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.83절 EI6d1): 프로그램 목록의 적재 순서(import SCC 위상
 // 순·순환 묶음)와 hash, 내용 주소 모듈 이름, 같은 내용은 다시 쓰지 않음, 두 세대 정리, 출력 잠금,
 // 진단이면 목록 그대로, 발급 대기 거부와 발급 뒤 쓰기.

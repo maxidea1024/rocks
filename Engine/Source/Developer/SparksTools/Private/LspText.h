@@ -5,7 +5,7 @@
 #include <Core/Text/StringView.h>
 #include <SparksCompiler/Source.h>
 
-// 언어 서버의 위치·URI 변환이다(Docs/Design/SparksTools.ko.md 10.6절).
+// 언어 서버의 위치·URI 변환이다(Docs/Design/SparksTools/06-LanguageServer.ko.md 10.6절).
 namespace rocks::sparks::tools::detail {
 
 // LSP 위치(0부터 센 줄, UTF-16 code unit 열)다.
@@ -22,20 +22,22 @@ uint32 LspUtf16Units(StringView bytes) noexcept;
 // BOM 뒤부터 센다.
 LspPosition LspPositionOf(const SourceFile& file, uint32 offset) noexcept;
 
-// LspPositionOf의 역이다(Docs/Design/SparksTools.ko.md 11.2절): 줄이 줄 수 이상이면 원문 끝, 열이
-// 줄 끝을 넘으면 줄 끝(LF 앞, CRLF면 CR 앞 — 외톨이 CR은 줄 안의 글자), 서로게이트 쌍 가운데면 그
-// 글자의 시작. 1줄은 BOM 뒤부터 센다.
+// LspPositionOf의 역이다(Docs/Design/SparksTools/07-EditorFeatures.ko.md 11.2절): 줄이 줄 수
+// 이상이면 원문 끝, 열이 줄 끝을 넘으면 줄 끝(LF 앞, CRLF면 CR 앞 — 외톨이 CR은 줄 안의 글자),
+// 서로게이트 쌍 가운데면 그 글자의 시작. 1줄은 BOM 뒤부터 센다.
 uint32 LspOffsetOf(const SourceFile& file, LspPosition position) noexcept;
 
-// `file` URI를 경로(`/` 구분, Windows 드라이브 `c:/…`)로 바꿔 path에 둔다. 값 false는 받지 않는
-// URI다(scheme이 file이 아님·authority 있음·잘못된 percent·UTF-8 아님). 실패: 할당 실패.
+// `file` URI를 경로(`/` 구분, Windows 드라이브 `c:/…`, 네트워크 경로 `//서버/공유/…`)로 바꿔 path에
+// 둔다. 값 false는 받지 않는 URI다(scheme이 file이 아님·authority가 서버 이름이 아님·공유 이름
+// 없음·장치 경로 `//./…`·잘못된 percent·UTF-8 아님). 실패: 할당 실패.
 Result<bool> LspPathFromUri(StringView uri, String& path) noexcept;
 
 // 경로를 `file` URI로 바꿔 uri에 둔다(segment마다 percent-encoding — 드라이브 `c:`는 `c%3A`, `\`는
-// `/`로). 실패: 할당 실패.
+// `/`로, `//서버/…`는 `file://서버/…`). 실패: 할당 실패.
 Result<void> LspUriFromPath(StringView path, String& uri) noexcept;
 
-// 경로 비교 key다: `\`를 `/`로, 끝 `/`를 떼고, Windows 드라이브 글자는 소문자로. 실패: 할당 실패.
+// 경로 비교 key다: `\`를 `/`로, 끝 `/`를 떼고, Windows 드라이브 글자와 네트워크 경로의 서버 이름은
+// 소문자(ASCII)로. 실패: 할당 실패.
 Result<void> LspPathKey(StringView path, String& key) noexcept;
 
 // 사람이 적은 폴더 path의 전체 경로다: 절대 경로는 그대로, 상대 경로는 base 아래(base가 비면 작업

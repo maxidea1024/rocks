@@ -103,7 +103,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level, ClassRef<LevelScr
 
 **언어 서버 채널**(SL 13절): `sparks-lsp`는 VS Code 확장이 표준 입출력으로 띄우는 자식 프로세스라 에디터가 직접 말할 길이 없다. 에디터가 서버를 따로 띄우면 VS Code의 저장하지 않은 내용을 모른다. 그래서 요청은 확장을 거친다.
 
-1. 에디터가 `vscode://rocks.sparks/levelScript/addReference?<JSON>` 또는 `…/addEvent?<JSON>`을 연다. query는 percent-encoding한 JSON 객체 하나다. 열기 전에 프로젝트 폴더를 연 VS Code 창을 앞으로 가져온다. URI를 마지막에 쓴 창이 받기 때문이다(LS4e에서 실제 VS Code로 확인한다).
+1. 에디터가 `vscode://rocks.sparks/levelScript/addReference?<JSON>` 또는 `…/addEvent?<JSON>`을 연다. query는 percent-encoding한 JSON 객체 하나다. URI는 마지막에 쓴 창이 받는다. 그 창이 프로젝트의 창이 아니면 확장이 맞는 창으로 넘긴다(아래 "창 고르기").
 2. 확장이 서버에 `sparks/levelScript/addReference`·`addEvent`를 요청한다. 서버는 편집·문서 버전·커서 위치 또는 오류 문구로 답하고, 파일을 쓰지 않는다. 적용·저장·커서 이동은 확장이 한다. 파일에 저장하지 않은 변경이 있었으면 저장하지 않고 알린다.
 3. 저장하면 일반 증분 컴파일 경로를 탄다.
 
@@ -114,6 +114,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level, ClassRef<LevelScr
 | `name` | addReference | 필드 이름. 에디터가 컴파일된 클래스를 보고 정한다 |
 | `type` | addReference | 타입 이름 |
 | `import` | addReference | 타입이 Sparks 클래스일 때 그 모듈 `<패키지>/<모듈 경로>`. 생략할 수 있다 |
+| `folder` | 둘 다 | 프로젝트 폴더의 file URI. 받은 창에 파일이 없을 때 넘길 창을 고르는 데만 쓴다. 생략하면 넘기지 않고 오류를 보인다 |
 | `field`, `event` | addEvent | 이벤트를 받을 필드와 이벤트 이름. 매개변수 목록은 서버가 이벤트 선언에서 짓는다 |
 | `reference` | addEvent | `{name, type, import}`. 필드가 없을 때 필드와 handler를 편집 하나로 넣는다. `name`은 `field`와 같다. 생략할 수 있다 |
 
@@ -121,6 +122,14 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level, ClassRef<LevelScr
 - 저장하지 않은 내용에 같은 이름의 멤버가 있으면 서버는 번호를 붙이지 않고 오류로 답한다. URI는 답을 돌려주지 못하므로 이름을 바꾸면 에디터가 어느 필드인지 알 수 없다.
 - 웹 페이지도 이 URI를 열 수 있다. 확장과 서버는 신뢰한 작업 공간 안의 `.spark` 파일이고, `class`가 LevelScript 파생이며, 이름과 타입이 식별자 규칙에 맞을 때만 편집한다.
 - VS Code가 아닌 편집기를 쓰면 에디터가 같은 편집 계산(SparksTools의 공개 함수)으로 디스크의 파일을 고친다.
+
+**창 고르기**(LS4d5): VS Code는 `--open-url`과 함께 준 폴더 인자를 쓰지 않는다(1.151.1 `LaunchMainService.start`). 폴더 창을 앞으로 가져오는 실행과 URI를 여는 실행은 프로세스가 둘이라 순서를 정할 수 없다. 그래서 에디터는 URI만 열고 확장이 창을 고른다.
+
+1. 받은 창의 작업 공간에 파일이 있으면 그 창이 처리한다.
+2. 아니면 글자만 보고 먼저 거른다: `uri`와 `folder`가 file URI이고, 파일이 `.spark`이며, `path.resolve`한 뒤 파일이 `folder` 안에 있다. 네트워크 경로면 서버 이름을 보이고 사용자가 허락한 뒤에만 디스크를 본다. 웹 페이지가 만든 주소로 그 서버에 로그인 정보가 나가지 않게 한다.
+3. 폴더와 파일이 있고 파일이 SparksPackage.json5가 있는 폴더 안에 있으면, 요청을 `globalStorageUri`의 전용 하위 폴더에 남기고 `vscode.openFolder`로 그 폴더의 창을 연다. 이미 열려 있으면 VS Code가 그 창을 앞으로 가져온다. 아무것도 열지 않은 창은 그 자리에서 폴더를 열고, 그 밖의 창은 그대로 둔다. 임시 이름으로 다 쓴 뒤 이름을 바꾼다. 창을 열지 못하면 요청을 거둔다.
+4. 창마다 확장이 시작할 때 감시를 먼저 등록하고 폴더를 한 번 읽는다. 작업 공간이 바로 그 `folder` 하나인 창만 요청을 가져간다. 상위 폴더를 연 창이 가져가면 앞에는 빈 창이 남는다. 가져가기는 표시 파일을 새로 만드는 것이고(이미 있으면 실패한다) 한 창만 성공한다. 이름 바꾸기로는 고를 수 없다. Windows에서는 여러 창이 같은 파일의 이름을 바꿔도 모두 성공할 수 있다(2026-12-28 시험으로 확인).
+5. 가져간 요청은 URI로 받은 요청과 같은 줄에서 같은 검사를 거치고, 다시 넘기지 않는다. 10분이 지난 요청은 처리하지 않고 지우며 출력 창에 한 줄 남긴다. 신뢰하지 않은 작업 공간에서는 확장이 시작하지 않으므로, 신뢰 창에 답할 여유를 둔 기한이다.
 
 **기다리기**: 에디터는 시간으로 기다리지 않는다. `ShellSparksEditScripts`가 프로그램이 바뀌었다고 알릴 때마다 그 클래스와 필드를 다시 찾고, 있으면 다음 단계로 간다. 알림은 객체 교체 구간이 닫힌 뒤에 오므로 값 지정은 새 transaction이다. 적용이 거부되면 컴파일 오류 때문에 기다린다고 보이고 계속 기다린다. 사용자는 언제든 취소할 수 있다. "레벨 스크립트 열기"가 새 클래스를 기다리는 방법도 같다.
 

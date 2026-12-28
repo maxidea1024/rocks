@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Rocks.MetaCompiler;
@@ -249,7 +250,14 @@ internal sealed record FunctionSpec(bool Pure, bool EditorOnly, string ToolName)
     public bool Authority { get; init; }
 
     public string Help { get; init; } = "";
+
+    // 세부 패널 버튼 지정자다(EditorButton·DisplayName·Category·Help·DisplayPriority — Docs/Design/ScriptRuntime/55-EI13.ko.md 55.4절). 버튼이 아니면
+    // null이다. 버튼은 선언한 클래스의 편집 블록에만 실리므로 descriptor에는 없다(import 함수는 늘 null).
+    public EditorButtonSpec? Button { get; init; }
 }
+
+// 세부 패널 버튼 함수의 표시 정보다(런타임 EditorButtonMeta — 쓰지 않은 글은 "").
+internal sealed record EditorButtonSpec(string DisplayName, string Category, string Help, int Priority);
 
 // ENUM 지정자 결과다. ToolPrefix는 도구 이름 조회가 앞에 붙어 있어도 받는 접두([A-Za-z0-9_]+, 없으면 "")이고,
 // Flags는 비트 플래그 enum(값은 선언 값의 OR)이다.
@@ -650,33 +658,39 @@ internal static class Specifiers
         };
     }
 
-    // ROCKS_FUNCTION 지정자다(Pure·EditorOnly·Name·Notify, Sparks 지정자, 치트 Cheat·Authority·Help(CVarSystem 24.2절) — DisplayName·Category와
-    // 치트가 아닌 함수의 Help는 FR2가 받는다, 지금은 모르는 지정자 RMC2000).
+    // ROCKS_FUNCTION 지정자다(Pure·EditorOnly·Name·Notify, Sparks 지정자, 치트 Cheat·Authority·Help(CVarSystem 24.2절), 세부 패널 버튼
+    // EditorButton·DisplayName·Category·Help·DisplayPriority(ScriptRuntime 55.4절)).
     public static FunctionSpec Function(string text, string symbol, string functionName)
     {
         Dictionary<string, Value?> values = Parse(text, symbol);
         foreach ((string key, Value? value) in values)
         {
             bool flag = key is "Pure" or "EditorOnly" or "ScriptCallable" or "ScriptOverridable" or "ScriptOneShot" or "ScriptStageDeferred" or "ScriptNonNull" or "Notify" or
-                "Cheat" or "Authority";
-            bool label = key is "Name" or "ScriptName" or "ScriptEffects" or "ScriptPerSecond" or "ScriptGetter" or "ScriptSetter" or "Help";
-            if ((!flag && !label) || (flag && value is not null) || (label && value?.Text is null))
+                "Cheat" or "Authority" or "EditorButton";
+            bool label = key is "Name" or "ScriptName" or "ScriptEffects" or "ScriptPerSecond" or "ScriptGetter" or "ScriptSetter" or "Help" or "DisplayName" or
+                "Category";
+            bool number = key is "DisplayPriority";
+            if ((!flag && !label && !number) || (flag && value is not null) || (label && value?.Text is null) || (number && value?.Literal is null))
             {
                 throw new MetadataException($"{symbol}: unsupported FUNCTION specifier/value {key}",
                     hint: "ROCKS_FUNCTION takes Pure, EditorOnly, Notify, Name=\"<tool name>\", the Sparks specifiers ScriptCallable, ScriptOverridable, ScriptName, " +
-                        "ScriptEffects, ScriptOneShot, ScriptStageDeferred, ScriptNonNull, ScriptPerSecond, ScriptGetter and ScriptSetter, and the cheat specifiers Cheat, " +
-                        "Authority and Help=\"<console help>\" (display metadata comes with a later stage).");
+                        "ScriptEffects, ScriptOneShot, ScriptStageDeferred, ScriptNonNull, ScriptPerSecond, ScriptGetter and ScriptSetter, the cheat specifiers Cheat, " +
+                        "Authority and Help=\"<console help>\", and the details panel button specifiers EditorButton, DisplayName, Category, Help and " +
+                        "DisplayPriority=<number>.");
             }
         }
 
-        // 치트 지정자(Docs/Design/CVarSystem/24-CheatSetDesign.ko.md 24.2절): Authority·Help는 Cheat와 함께만(RMC2708 — 치트가 아닌 함수의 Help는 FR2의
-        // 편집 메타다), 치트 함수는 Sparks 노출·재정의·계산 속성·Notify·Pure·EditorOnly와 함께 쓰지 않는다(RMC2707 — 콘솔에서 상태를 바꾸는 개발 빌드 함수다).
+        EditorButtonSpec? button = Button(values, symbol);
+
+        // 치트 지정자(Docs/Design/CVarSystem/24-CheatSetDesign.ko.md 24.2절): Authority·Help는 Cheat와 함께만(RMC2708 — Help는 버튼 함수도 받는다),
+        // 치트 함수는 Sparks 노출·재정의·계산 속성·Notify·Pure·EditorOnly와 함께 쓰지 않는다(RMC2707 — 콘솔에서 상태를 바꾸는 개발 빌드 함수다).
         bool cheat = values.ContainsKey("Cheat");
-        string? needsCheat = new[] { "Authority", "Help" }.FirstOrDefault(values.ContainsKey);
+        string? needsCheat = new[] { "Authority", "Help" }
+            .FirstOrDefault(key => values.ContainsKey(key) && !(key == "Help" && button is not null));
         if (needsCheat is not null && !cheat)
         {
-            throw new MetadataException($"{symbol}: {needsCheat} needs Cheat", "RMC2708",
-                needsCheat == "Help" ? "Help on a function is the console help of a cheat; add Cheat, or remove Help (editor help for functions comes with FR2)."
+            throw new MetadataException($"{symbol}: {needsCheat} needs Cheat{(needsCheat == "Help" ? " or EditorButton" : "")}", "RMC2708",
+                needsCheat == "Help" ? "Help on a function is the console help of a cheat or the tooltip of a details panel button; add Cheat or EditorButton, or remove Help."
                     : "Authority marks a cheat that needs server authority; add Cheat, or remove Authority.");
         }
 
@@ -795,8 +809,43 @@ internal static class Specifiers
             ScriptSetter = scriptSetter,
             Cheat = cheat,
             Authority = values.ContainsKey("Authority"),
-            Help = values.GetValueOrDefault("Help")?.Text ?? ""
+            Help = cheat ? values.GetValueOrDefault("Help")?.Text ?? "" : "",
+            Button = button
         };
+    }
+
+    // 세부 패널 버튼 지정자다(Docs/Design/ScriptRuntime/55-EI13.ko.md 55.4절): 부속 지정자는 EditorButton과 함께만(RMC2718), 치트·값을 돌려주는
+    // 함수의 지정자와는 함께 쓰지 않는다(RMC2719). 표시 글 규칙은 타입·필드와 같다(RMC3404·RMC3405). 함수 모양은 SchemaValidator가 본다.
+    private static EditorButtonSpec? Button(Dictionary<string, Value?> values, string symbol)
+    {
+        if (!values.ContainsKey("EditorButton"))
+        {
+            string? lone = new[] { "DisplayName", "Category", "DisplayPriority" }.FirstOrDefault(values.ContainsKey);
+            return lone is null ? null
+                : throw new MetadataException($"{symbol}: {lone} needs EditorButton", "RMC2718",
+                    $"{lone} on a function describes its details panel button; add EditorButton, or remove {lone}.");
+        }
+
+        string? conflict = new[] { "Cheat", "Pure", "Notify", "ScriptGetter", "ScriptSetter" }.FirstOrDefault(values.ContainsKey);
+        if (conflict is not null)
+        {
+            throw new MetadataException($"{symbol}: EditorButton cannot be combined with {conflict}", "RMC2719",
+                conflict == "Cheat" ? "A cheat is a console command of development game builds; declare a separate function for the details panel button."
+                    : $"A details panel button changes the selected object and returns no value; remove {conflict} or EditorButton.");
+        }
+
+        Dictionary<string, string?> texts = new[] { "DisplayName", "Category", "Help" }.Where(values.ContainsKey)
+            .ToDictionary(key => key, key => values[key]?.Text, StringComparer.Ordinal);
+        TypeEditorSpec display = EditorSpecifiers.ParseType(texts, new HashSet<string>(StringComparer.Ordinal), symbol);
+        int priority = 0;
+        if (values.TryGetValue("DisplayPriority", out Value? number) &&
+            !int.TryParse(number?.Literal, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out priority))
+        {
+            throw new MetadataException($"{symbol}: DisplayPriority must be a 32-bit integer: {number?.Literal}", "RMC2718",
+                "Use a whole number; buttons with a smaller number come first in their category (the default is 0).");
+        }
+
+        return new(display.DisplayName, display.Category, display.Help, priority);
     }
 
     // ROCKS_NATIVE 지정자는 WorldOnly 하나다(Docs/Design/ReflectionHeaderParser.ko.md 6.3절 — 비리플렉션 레코드를 거쳐 WorldOnly 소유자를 요구하는 멤버를

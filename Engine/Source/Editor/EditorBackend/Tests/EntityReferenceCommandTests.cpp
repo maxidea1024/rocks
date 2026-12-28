@@ -300,6 +300,64 @@ TEST(EntityReference_CommandAcrossLevelsAndMissing) {
     CHECK(fixture.PointsAt(inside, "target", ObjectHandle{}));
 }
 
+// 비우기는 화면에서 고칠 수 없는 필드도 받고 undo 하나로 돌아온다. 가리키던 Component가 없어져도
+// 값의 Actor를 읽는다. 참조가 아닌 필드와 지난 revision은 거부한다.
+TEST(EntityReference_ClearCommand) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe();
+    const ObjectHandle goal = fixture.MakeProbe();
+    const ObjectHandle goalActor = fixture.lastActor;
+    REQUIRE(!probe.IsNull() && !goal.IsNull());
+    auto made = fixture.world->MakeEntityRef(fixture.allocator, goal,
+                                             editor::LevelOfReferrer(*fixture.world, probe));
+    REQUIRE(made);
+    REQUIRE(fixture.world->With<EntityReferenceProbeComponent>(
+        probe, [&made](EntityReferenceProbeComponent& value) noexcept {
+            return value.shown.Assign(made.Value());
+        }));
+    REQUIRE(fixture.PointsAt(probe, "shown", goal));
+
+    const auto clear = [&](StringView text, uint64 revision) noexcept {
+        PropertyPathBuffer path;
+        CHECK(
+            ParsePropertyPath(fixture.world->Objects(), fixture.world->Access(), probe, text, path)
+                .IsOk());
+        return fixture.commands.ClearEntityReference(fixture.Header(revision), probe, path.View());
+    };
+    const usize records = fixture.History().UndoCount();
+    CHECK(clear("choice", AnyRevision).issue == CommandIssue::TypeMismatch);
+    CHECK(clear("shown", fixture.document->Revision() + 1).status == CommandStatus::Conflict);
+    CHECK(fixture.commands.ClearEntityReference(fixture.Header(), probe, PropertyPath{}).issue ==
+          CommandIssue::UnknownField);
+    CHECK(fixture.History().UndoCount() == records);
+
+    CHECK(clear("shown", AnyRevision).IsSuccess());
+    CHECK(fixture.PointsAt(probe, "shown", ObjectHandle{}));
+    CHECK(fixture.History().UndoCount() == records + 1);
+    CHECK(fixture.History().NextUndoTitle() == StringView("Clear Reference"));
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(fixture.PointsAt(probe, "shown", goal));
+    // 이미 빈 값은 기록하지 않는다.
+    CHECK(clear("target", AnyRevision).IsSuccess());
+    CHECK(fixture.History().UndoCount() == records);
+
+    PropertyPathBuffer shown;
+    REQUIRE(
+        ParsePropertyPath(fixture.world->Objects(), fixture.world->Access(), probe, "shown", shown)
+            .IsOk());
+    REQUIRE(fixture.world->DestroyComponent(goal).IsOk());
+    REQUIRE(fixture.world->Settle().IsOk());
+    CHECK(fixture.Read(probe, "shown").isMissing);
+    auto actor =
+        editor::ReadReferencedActor(*fixture.world, probe, shown.View(), fixture.allocator);
+    CHECK(actor && actor.Value() == goalActor);
+    REQUIRE(fixture.world->DestroyActor(goalActor).IsOk());
+    REQUIRE(fixture.world->Settle().IsOk());
+    actor = editor::ReadReferencedActor(*fixture.world, probe, shown.View(), fixture.allocator);
+    CHECK(actor && actor.Value().IsNull());
+}
+
 // 거부는 값과 기록을 그대로 둔다: 참조가 아닌 필드, 고칠 수 없는 필드, World 밖 객체, 지난
 // revision, 대상 없음.
 TEST(EntityReference_CommandRejections) {

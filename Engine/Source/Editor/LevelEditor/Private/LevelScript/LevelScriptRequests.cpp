@@ -10,6 +10,9 @@ namespace rocks::editor {
 
 namespace level_script_requests_file {
 
+using sparks::tools::LevelScriptEditRequest;
+using sparks::tools::LevelScriptReference;
+
 namespace {
 
 constexpr StringView AddReferenceUri = "vscode://rocks.sparks/levelScript/addReference?";
@@ -106,20 +109,49 @@ Result<void> WriteReference(JsonWriter& writer, const LevelScriptReference& refe
                                                   : Move(written);
 }
 
-// 두 요청이 함께 쓰는 앞부분이다: `{"uri":…,"class":…`.
-Result<void> BeginRequest(JsonWriter& writer, StringView file, StringView className,
+Result<void> WriteFileUri(JsonWriter& writer, StringView key, StringView path,
                           Allocator& allocator) noexcept {
     RequestText uri(allocator);
-    auto made = AppendFileUri(file, uri);
+    auto made = AppendFileUri(path, uri);
+    return made ? WriteText(writer, key, uri.View()) : Move(made);
+}
+
+// 두 요청이 함께 쓰는 앞부분이다: `{"uri":…,"folder":…,"class":…`.
+Result<void> BeginRequest(JsonWriter& writer, const LevelScriptEditFile& file, StringView className,
+                          Allocator& allocator) noexcept {
+    auto made = writer.BeginObject();
+    if (made) {
+        made = WriteFileUri(writer, "uri", file.path, allocator);
+    }
+
+    if (made && !file.folder.IsEmpty()) {
+        made = WriteFileUri(writer, "folder", file.folder, allocator);
+    }
+
+    return made ? WriteText(writer, "class", className) : Move(made);
+}
+
+// 이벤트 추가의 나머지다: `"field":…,"event":…,"reference":{…}`.
+Result<void> WriteEvent(JsonWriter& writer, const LevelScriptEditRequest& request) noexcept {
+    auto made = WriteText(writer, "field", request.field);
+    if (made) {
+        made = WriteText(writer, "event", request.event);
+    }
+
+    if (!made || request.reference.name.IsEmpty()) {
+        return made;
+    }
+
+    made = writer.Key("reference");
     if (made) {
         made = writer.BeginObject();
     }
 
     if (made) {
-        made = WriteText(writer, "uri", uri.View());
+        made = WriteReference(writer, request.reference);
     }
 
-    return made ? WriteText(writer, "class", className) : Move(made);
+    return made ? writer.EndObject() : Move(made);
 }
 
 Result<void> FinishRequest(StringView command, const RequestText& json, String& out) noexcept {
@@ -144,59 +176,25 @@ JsonWriterOptions CompactJson() noexcept {
 
 using namespace level_script_requests_file;
 
-Result<void> MakeAddReferenceUri(StringView file, StringView className,
-                                 const LevelScriptReference& reference, String& out) noexcept {
-    RequestText json(out.GetAllocator());
-    JsonWriter writer(json, CompactJson());
-    auto made = BeginRequest(writer, file, className, out.GetAllocator());
-    if (made) {
-        made = WriteReference(writer, reference);
-    }
-
-    if (made) {
-        made = writer.EndObject();
-    }
-
-    return made ? FinishRequest(AddReferenceUri, json, out) : Move(made);
-}
-
-Result<void> MakeAddEventUri(StringView file, StringView className, const LevelScriptEvent& event,
-                             String& out) noexcept {
-    if (event.reference != nullptr && event.reference->name != event.field) {
+Result<void> MakeLevelScriptEditUri(const LevelScriptEditFile& file,
+                                    const LevelScriptEditRequest& request, String& out) noexcept {
+    const bool handler = !request.event.IsEmpty();
+    if (handler && !request.reference.name.IsEmpty() && request.reference.name != request.field) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     RequestText json(out.GetAllocator());
     JsonWriter writer(json, CompactJson());
-    auto made = BeginRequest(writer, file, className, out.GetAllocator());
+    auto made = BeginRequest(writer, file, request.className, out.GetAllocator());
     if (made) {
-        made = WriteText(writer, "field", event.field);
-    }
-
-    if (made) {
-        made = WriteText(writer, "event", event.event);
-    }
-
-    if (made && event.reference != nullptr) {
-        made = writer.Key("reference");
-        if (made) {
-            made = writer.BeginObject();
-        }
-
-        if (made) {
-            made = WriteReference(writer, *event.reference);
-        }
-
-        if (made) {
-            made = writer.EndObject();
-        }
+        made = handler ? WriteEvent(writer, request) : WriteReference(writer, request.reference);
     }
 
     if (made) {
         made = writer.EndObject();
     }
 
-    return made ? FinishRequest(AddEventUri, json, out) : Move(made);
+    return made ? FinishRequest(handler ? AddEventUri : AddReferenceUri, json, out) : Move(made);
 }
 
 } // namespace rocks::editor

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
 
 namespace rocks {
@@ -14,13 +15,23 @@ class ConfigContext;
 
 } // namespace rocks::config
 
+namespace rocks::ui {
+
+class Element;
+class TextShaper;
+
+} // namespace rocks::ui
+
 namespace rocks::editor {
 
 class AssetKindRegistry;
 class EditorAssetSession;
 class EditorLevelSession;
+class EditorNotifications;
 class ShellAssetBrowsing;
 class ShellTryoutState;
+class SourceCodeAccess;
+class SparksProject;
 
 // 레벨 편집 메뉴 문맥 객체다(Docs/Design/RocksStrata 36장 36.3절 16 — UE ULevelEditorMenuContext).
 // 셸 주 툴바가 채우기 문맥(MenuFillContext::Add)에 넣고, 기능 모듈의 동적 묶음(배치 — PA3b)이
@@ -47,6 +58,17 @@ struct LevelEditorMenuContext {
     ShellAssetBrowsing* browsing = nullptr;
     // 에셋 종류 등록부다(Edit — 종류 아이콘·열기).
     AssetKindRegistry* kinds = nullptr;
+    // 연 프로젝트의 Sparks 원문과 저장 컴파일이다(레벨 스크립트 열기 — Docs/Design/LevelScript
+    // 11.10절).
+    SparksProject* sparks = nullptr;
+    // 셸 원천 열기 서비스다(레벨 스크립트 열기).
+    SourceCodeAccess* sourceCode = nullptr;
+    // 셸 알림 서비스다(레벨 스크립트를 기다리는 알림).
+    EditorNotifications* notifications = nullptr;
+    // 대화상자를 띄울 창의 요소다(셸 주 창의 내용).
+    const ui::Element* window = nullptr;
+    // 대화상자의 글자를 만드는 셰이퍼다.
+    SharedPtr<ui::TextShaper> shaper{};
 };
 
 } // namespace rocks::editor

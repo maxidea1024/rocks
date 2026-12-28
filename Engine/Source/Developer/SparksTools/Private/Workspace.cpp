@@ -464,7 +464,7 @@ Result<bool> Workspace::Load(platform::FileSystem& files, Span<const StringView>
         }
     }
 
-    if (roots_.IsEmpty()) {
+    if (roots_.IsEmpty() && !paths.IsEmpty()) {
         if (auto appended = problem.TryAppend("no package found (a package folder has a "
                                               "SparksPackage.json5)");
             !appended) {

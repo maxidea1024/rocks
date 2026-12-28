@@ -1,8 +1,8 @@
 #include "SparksToolsLspTestSupport.h"
 
-// 언어 서버의 틀·수명 시험이다(Docs/Design/SparksTools.ko.md 10.2절·10.3절·10.8절 — LC8e):
-// 각본 입력으로 RunLanguageServer를 같은 프로세스에서 돌려 출력 byte·종료 코드·기록을 대조하고,
-// 짧은 세션의 할당 실패 전수를 본다.
+// 언어 서버의 틀·수명 시험이다(Docs/Design/SparksTools/06-LanguageServer.ko.md 10.2절·10.3절·10.8절
+// — LC8e): 각본 입력으로 RunLanguageServer를 같은 프로세스에서 돌려 출력 byte·종료 코드·기록을
+// 대조하고, 짧은 세션의 할당 실패 전수를 본다.
 using namespace rocks;
 namespace sparks_tools_lsp_protocol_tests_file {
 

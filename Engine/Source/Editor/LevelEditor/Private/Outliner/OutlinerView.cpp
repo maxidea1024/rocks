@@ -75,8 +75,8 @@ OutlinerView::OutlinerView(Allocator& allocator, EditorLevelSession& session,
                            EditorAssetSession* assets) noexcept
     : Element(allocator), allocator_(allocator), session_(session), worldSource_(worldSource),
       assets_(assets), shaper_(Move(shaper)), model_(allocator), emptyButtons_(allocator),
-      classIcons_(allocator), syncedActors_(allocator), ownSelection_(allocator),
-      expandedBeforeFilter_(allocator) {
+      levelScriptEvents_(allocator), classIcons_(allocator), deletion_(allocator),
+      syncedActors_(allocator), ownSelection_(allocator), expandedBeforeFilter_(allocator) {
 }
 
 OutlinerView::~OutlinerView() noexcept {

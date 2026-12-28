@@ -361,11 +361,15 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
         Array<InspectorBuildSection> sections(allocator_);
         Array<InspectorBuildSectionRow> sectionRows(allocator_);
         Array<InspectorBuildCustom> customs(allocator_);
-        if (layouts_ != nullptr || !instanceLayouts_.IsEmpty()) {
-            // 등록부가 없으면 빈 등록부로 인스턴스 배치만 부른다.
+        if (layouts_ != nullptr || !instanceLayouts_.IsEmpty() || ShowsButtons(base_)) {
+            // 등록부가 없으면 빈 등록부로 버튼 줄과 인스턴스 배치만 둔다.
             InspectorClassLayouts none(allocator_);
             const InspectorClassLayouts& registry = layouts_ != nullptr ? *layouts_ : none;
-            auto applied = registry.Apply(layout, types, instanceLayouts_);
+            auto applied = AddButtonRows(layout, base_, 0);
+            if (applied) {
+                applied = registry.Apply(layout, types, instanceLayouts_);
+            }
+
             if (applied) {
                 applied = ResolveObjectFields(layout, registry, objectLayouts);
             }
