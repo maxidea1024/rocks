@@ -32,7 +32,8 @@ constexpr usize ClearChild = 2;
 
 // 텍스처 둘(닫아 둔다)이 있고 Box의 Polyte가 켜진 장면이다.
 struct MapsScene : Scene {
-    explicit MapsScene(bool polyte = true) noexcept {
+    explicit MapsScene(bool polyte = true, Allocator* sessionAllocator = nullptr) noexcept
+        : Scene(sessionAllocator) {
         ready = ready && Create("/Game/T_Brick", ObjectTypeIdOf<Texture2D>(), BrickId) &&
                 Create("/Game/T_Ash", ObjectTypeIdOf<Texture2D>(), AshId) && CloseTextures() &&
                 EditBox(PolyteFields, [polyte](StaticMesh& mesh) noexcept {
@@ -441,6 +442,92 @@ TEST(MeshDetailsDisplacement_TextureFailure) {
     const Entry good[] = {{.texture = FixedId(BrickId)}};
     REQUIRE(details.layout->StageDisplacementMaps(good));
     CHECK(details.layout->ApplyChanges() && details.StoredIs(good));
+}
+
+// 쓰는 도중 어느 할당이 실패해도 메시는 그대로고 모은 값이 남아 다시 적용할 수 있다.
+TEST(MeshDetailsDisplacement_WriteFailures) {
+    SystemAllocator system;
+    editor_session_test::TaggedFailAllocator failing(system);
+    MapsScene scene(true, &failing);
+    REQUIRE(scene.ready);
+    const Entry stored[] = {{.texture = FixedId(AshId), .magnitude = 1.0f}};
+    REQUIRE(scene.WriteMaps(stored));
+    Maps details(scene);
+    REQUIRE(details.ready);
+    const Entry next[] = {
+        {.texture = FixedId(BrickId), .magnitude = 3.0f}, stored[0], {.magnitude = 7.0f}};
+    REQUIRE(details.StagePercent(0, 0.5f) && details.layout->StageDisplacementMaps(next));
+    const usize undos = scene.boxDoc->History().UndoCount();
+    WarningCapture logs;
+    uint32 failures = 0;
+    for (uint64 attempt = 1; !details.StoredIs(next); ++attempt) {
+        REQUIRE(details.ShownIs(next) && details.layout->IsReductionStaged(0));
+        REQUIRE(details.StoredIs(stored) && scene.boxDoc->History().UndoCount() == undos);
+        failing.FailOnAttempt(attempt);
+        const bool applied = details.layout->ApplyChanges();
+        failing.DisableFailure();
+        failures += applied ? 0 : 1;
+        REQUIRE(applied == details.StoredIs(next));
+    }
+
+    CHECK(failures > 0u);
+    CHECK(!details.layout->HasUnapplied() && details.ShownIs(next));
+}
+
+// id를 모르는 참조가 텍스처가 아니거나 없어졌으면 쓰기 전에 안다.
+TEST(MeshDetailsDisplacement_UnknownTexture) {
+    MapsScene scene;
+    REQUIRE(scene.ready);
+    Maps details(scene);
+    REQUIRE(details.ready);
+    const usize before = scene.boxDoc->History().UndoCount();
+    for (const ObjectHandle unknown : {scene.red, ObjectHandle{1, 1u << 20, 1}}) {
+        const Entry broken[] = {{.unknown = unknown, .magnitude = 2.0f}};
+        REQUIRE(details.layout->StageDisplacementMaps(broken));
+        CHECK(!details.layout->ApplyChanges() && details.ShownIs(broken));
+        CHECK(details.StoredIs({}) && scene.boxDoc->History().UndoCount() == before);
+    }
+}
+
+// 슬롯을 지우면 그 슬롯의 높이 그림도 지워 뒤 그림이 제 슬롯을 따라간다. 모은 목록도 같다. 더하기는
+// 모은 값을 남기고, 까닭을 모르는 슬롯 수의 바뀜은 모은 목록만 버린다.
+TEST(MeshDetailsDisplacement_SlotEdits) {
+    MapsScene scene;
+    REQUIRE(scene.ready);
+    const Entry stored[] = {{.magnitude = 1.0f}, {.magnitude = 2.0f}, {.magnitude = 3.0f}};
+    REQUIRE(scene.WriteMaps(stored));
+    Maps details(scene);
+    REQUIRE(details.ready);
+    const Entry staged[] = {{.magnitude = 1.5f}, {.magnitude = 2.0f}, {.magnitude = 3.0f}, Entry{}};
+    REQUIRE(details.layout->StageDisplacementMaps(staged));
+    WarningCapture logs;
+    details.layout->DeleteSlot(1);
+    REQUIRE(details.layout->SlotCount() == 3u);
+    const Entry kept[] = {stored[0], stored[2]};
+    const Entry shifted[] = {staged[0], staged[2], staged[3]};
+    CHECK(details.StoredIs(kept) && details.ShownIs(shifted) && logs.Take() == 0u);
+    CHECK(details.layout->AreDisplacementMapsStaged());
+
+    // 지우기를 되돌리면 메시의 목록이 바뀌어 모은 것을 버린다.
+    REQUIRE(details.Undo());
+    CHECK(details.StoredIs(stored) && details.ShownIs(stored) && logs.Take() == 1u);
+
+    // 지운 원소만 달랐으면 남은 일이 없다.
+    const Entry second[] = {stored[0], {.magnitude = 9.0f}, stored[2]};
+    REQUIRE(details.layout->StageDisplacementMaps(second));
+    details.layout->DeleteSlot(1);
+    CHECK(details.StoredIs(kept) && !details.layout->IsPolyteStaged() && logs.Take() == 0u);
+
+    REQUIRE(details.layout->StageDisplacementMaps(shifted));
+    VirtualGeometrySettings polyte = *details.layout->FindPolyte();
+    polyte.trimRelativeError += 0.25f;
+    REQUIRE(details.layout->StagePolyte(polyte));
+    details.layout->AddSlot();
+    REQUIRE(details.layout->SlotCount() == 4u);
+    CHECK(details.ShownIs(shifted) && logs.Take() == 0u);
+    REQUIRE(details.Undo());
+    CHECK(details.ShownIs(kept) && logs.Take() == 1u);
+    CHECK(details.layout->IsPolyteStaged() && !details.layout->AreDisplacementMapsStaged());
 }
 
 // 메시가 밖에서 바뀌면 Polyte 설정과 목록을 함께 버리고 한 번 알린다. 같은 값이 됐으면 조용하다.

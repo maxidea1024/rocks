@@ -286,23 +286,18 @@ bool MeshDetailsLayout::IsApplyNeeded(ApplyScope scope) const noexcept {
     return (scope != ApplyScope::Polyte && lods) || (scope != ApplyScope::Lods && polyte);
 }
 
-void MeshDetailsLayout::DropStaleSettings(const Shape& next) noexcept {
-    const auto isApplying = [this](ApplyScope scope) noexcept {
-        return applying_.HasValue() &&
-               (applying_.Value() == ApplyScope::All || applying_.Value() == scope);
-    };
-    const auto warnLod = [&](StringView kind, uint32 lod) noexcept {
-        if (!isApplying(ApplyScope::Lods)) {
-            Log::Warning(LogEditorMesh,
-                         "The unapplied {Kind} settings of LOD {Lod} were dropped because the mesh "
-                         "changed",
-                         kind, lod);
-        }
+void MeshDetailsLayout::DropStaleSettings(Shape& before, const Shape& next,
+                                          const SlotEdit& slots) noexcept {
+    const auto warnLod = [](StringView kind, uint32 lod) noexcept {
+        Log::Warning(LogEditorMesh,
+                     "The unapplied {Kind} settings of LOD {Lod} were dropped because the mesh "
+                     "changed",
+                     kind, lod);
     };
 
-    // LOD 수가 바뀌면 번호가 다른 LOD일 수 있다. 메시가 모은 값이 됐으면(적용했거나 밖에서 같은
-    // 값으로 바꿨다) 남은 일이 없다.
-    const bool lodsChanged = next.lods.Size() != shape_.lods.Size();
+    // LOD 수가 바뀌면 번호가 다른 LOD일 수 있다. 밖에서 모은 값과 같은 값으로 바꿨으면 남은 일이
+    // 없다.
+    const bool lodsChanged = next.lods.Size() != before.lods.Size();
     for (usize index = stagedBuilds_.Size(); index-- > 0;) {
         const StagedBuild& staged = stagedBuilds_[index];
         const bool missing = lodsChanged || !next.lods[staged.lod].showsBuild;
@@ -322,7 +317,7 @@ void MeshDetailsLayout::DropStaleSettings(const Shape& next) noexcept {
         const int32 base = kind_ == MeshEditorKind::Skeletal
                                ? staged.value.skeletalReduction.baseLod
                                : staged.value.reduction.baseLod;
-        return shape_.lods[staged.target].hasSource && !next.lods[staged.target].hasSource &&
+        return before.lods[staged.target].hasSource && !next.lods[staged.target].hasSource &&
                base == static_cast<int32>(staged.target);
     };
     for (usize index = stagedSettings_.Size(); index-- > 0;) {
@@ -345,16 +340,19 @@ void MeshDetailsLayout::DropStaleSettings(const Shape& next) noexcept {
         (void)stagedSettings_.TryRemoveAt(index);
     }
 
-    // Polyte 설정과 높이 그림은 함께 적용하는 한 묶음이다. 모은 동안 shape_의 값이 모으기 시작할
+    // Polyte 설정과 높이 그림은 함께 적용하는 한 묶음이다. 모은 동안 before의 값이 모으기 시작할
     // 때의 메시 값이다(메시 값이 바뀌면 여기서 버린다).
     const auto samePolyte = [&next](const MeshSettingValues& values,
                                     Span<const DisplacementEntry> maps) noexcept {
         return AreMeshSettingsEqual(MeshSettingGroup::Polyte, next.polyte, values) &&
                AreDisplacementMapsEqual(next.displacement.View(), maps);
     };
-    if (IsPolyteStaged() && !samePolyte(shape_.polyte, shape_.displacement.View())) {
-        if (!samePolyte(*FindSettings(PolyteTarget), FindDisplacementMaps()) &&
-            !isApplying(ApplyScope::Polyte)) {
+    if (slots.removed.HasValue()) {
+        DropRemovedSlot(slots.removed.Value(), before.displacement);
+    }
+
+    if (IsPolyteStaged() && !samePolyte(before.polyte, before.displacement.View())) {
+        if (!samePolyte(*FindSettings(PolyteTarget), FindDisplacementMaps())) {
             Log::Warning(LogEditorMesh,
                          "The unapplied Polyte settings were dropped because the mesh changed");
         }
@@ -362,8 +360,15 @@ void MeshDetailsLayout::DropStaleSettings(const Shape& next) noexcept {
         ClearStagedPolyte();
     }
 
+    // 높이 그림의 번호는 머티리얼 슬롯 번호다. 무엇이 바뀌었는지 모르면 다른 슬롯에 붙을 수 있다.
+    if (displacementStaged_ && !slots.known && next.slots != before.slots) {
+        Log::Warning(LogEditorMesh, "The unapplied displacement maps were dropped because the "
+                                    "material slots of the mesh changed");
+        ClearStagedDisplacement();
+    }
+
     if (lodsChanged && stagedLodCount_.HasValue()) {
-        if (stagedLodCount_.Value().value != next.lods.Size() && !isApplying(ApplyScope::Lods)) {
+        if (stagedLodCount_.Value().value != next.lods.Size()) {
             Log::Warning(LogEditorMesh, "The unapplied number of LODs was dropped because the mesh "
                                         "changed");
         }
@@ -389,7 +394,7 @@ bool MeshDetailsLayout::ApplyChanges(ApplyScope scope) noexcept {
 
     const bool lods = scope != ApplyScope::Polyte && IsApplyNeeded(ApplyScope::Lods);
 
-    // 쓰는 동안 오는 문서 알림이 모은 값을 줄이므로(DropStaleSettings) 따로 복사해 쓴다.
+    // LOD마다 모은 값을 한 항목으로 합친다.
     Array<StaticMeshLodChange> changes(allocator_);
     const auto changeOf = [&changes](uint32 lod) noexcept -> StaticMeshLodChange* {
         for (StaticMeshLodChange& change : changes) {
@@ -487,9 +492,7 @@ bool MeshDetailsLayout::ApplyChanges(ApplyScope scope) noexcept {
         fields[fieldCount++] = "displacementMaps";
     }
 
-    applying_ = lods && polyte.write ? ApplyScope::All
-                : lods               ? ApplyScope::Lods
-                                     : ApplyScope::Polyte;
+    writing_ = true;
     const bool applied =
         Edit(Span<const StringView>(fields, fieldCount), "Apply Changes",
              MeshVisitor::CreateLambda([&](const MeshView& view) noexcept -> Result<bool> {
@@ -523,14 +526,25 @@ bool MeshDetailsLayout::ApplyChanges(ApplyScope scope) noexcept {
 
                  return Result<bool>::Success(changed);
              }));
-    applying_.Reset();
+    writing_ = false;
     if (!applied) {
+        // 편집이 메시를 되돌렸으므로 모은 값은 남는다.
+        ReadMesh(SlotEdit{});
         return false;
     }
 
-    // 문서 알림이 메시를 다시 읽지 못했어도 칸은 적용한 값을 보인다.
     if (lods) {
         ClearStagedLods();
+    }
+
+    if (polyte.write) {
+        ClearStagedPolyte();
+    }
+
+    ReadMesh(SlotEdit{});
+
+    // 메시를 다시 읽지 못했어도 칸은 적용한 값을 보인다.
+    if (lods) {
         for (const StaticMeshLodChange& change : changes) {
             if (change.lod >= shape_.lods.Size()) {
                 continue;
@@ -548,7 +562,6 @@ bool MeshDetailsLayout::ApplyChanges(ApplyScope scope) noexcept {
     }
 
     if (polyte.write) {
-        ClearStagedPolyte();
         shape_.polyte.polyte = polyte.settings;
         if (polyte.writeMaps) {
             shape_.displacement = Move(polyte.maps);

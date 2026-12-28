@@ -14,6 +14,7 @@
 #include <Inspector/InspectorLayoutBuilder.h>
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
@@ -120,6 +121,15 @@ using namespace mesh_details_displacement_file;
 
 // ---- 읽기와 쓰기 ----
 
+bool MeshDetailsLayout::DisplacementEntry::operator==(
+    const DisplacementEntry& other) const noexcept {
+    const auto same = [](float left, float right) noexcept {
+        return left == right || (left != left && right != right);
+    };
+    return texture == other.texture && unknown == other.unknown &&
+           same(magnitude, other.magnitude) && same(center, other.center);
+}
+
 bool MeshDetailsLayout::AreDisplacementMapsEqual(Span<const DisplacementEntry> left,
                                                  Span<const DisplacementEntry> right) noexcept {
     bool same = left.Size() == right.Size();
@@ -170,40 +180,41 @@ void MeshDetailsLayout::IdentifyDisplacementTextures(
 Result<void> MeshDetailsLayout::OpenDisplacementTextures(Span<const DisplacementEntry> maps,
                                                          Array<ObjectHandle>& out) const noexcept {
     out.Clear();
+    ObjectRegistry& registry = document_->History().Registry();
+    const ObjectAccessContext& access = document_->History().Access();
     for (const DisplacementEntry& map : maps) {
-        if (map.texture.IsNull()) {
-            if (auto added = out.TryPushBack(map.unknown); !added) {
-                return added;
+        ObjectHandle texture = map.unknown;
+        if (!map.texture.IsNull()) {
+            if (assets_.assets == nullptr) {
+                return Result<void>::Failure(ErrorCode::NotReady);
             }
 
-            continue;
+            auto package = assets_.assets->Packages().Open(map.texture);
+            if (!package) {
+                return Result<void>::Failure(package.Error());
+            }
+
+            auto opened = registry.FindChild(access, package.Value(), StringView());
+            if (!opened) {
+                return Result<void>::Failure(opened.Error());
+            }
+
+            texture = opened.Value();
         }
 
-        if (assets_.assets == nullptr) {
-            return Result<void>::Failure(ErrorCode::NotReady);
+        // id를 모르던 텍스처가 없어졌는지도 여기서 안다. 쓰는 도중에 실패하지 않는다.
+        if (!texture.IsNull()) {
+            auto type = registry.AcquireType(access, texture);
+            if (!type) {
+                return Result<void>::Failure(type.Error());
+            }
+
+            if (!type.Value().IsA(ObjectTypeIdOf<Texture2D>())) {
+                return Result<void>::Failure(ErrorCode::TypeMismatch);
+            }
         }
 
-        EditorPackageSet& set = assets_.assets->Packages();
-        auto package = set.Open(map.texture);
-        if (!package) {
-            return Result<void>::Failure(package.Error());
-        }
-
-        auto texture = set.Registry().FindChild(set.Access(), package.Value(), StringView());
-        if (!texture) {
-            return Result<void>::Failure(texture.Error());
-        }
-
-        auto type = set.Registry().AcquireType(set.Access(), texture.Value());
-        if (!type) {
-            return Result<void>::Failure(type.Error());
-        }
-
-        if (!type.Value().IsA(ObjectTypeIdOf<Texture2D>())) {
-            return Result<void>::Failure(ErrorCode::TypeMismatch);
-        }
-
-        if (auto added = out.TryPushBack(texture.Value()); !added) {
+        if (auto added = out.TryPushBack(texture); !added) {
             return added;
         }
     }
@@ -266,6 +277,18 @@ MeshDetailsLayout::FindDisplacementMaps() const noexcept {
 void MeshDetailsLayout::ClearStagedDisplacement() noexcept {
     displacementStaged_ = false;
     stagedDisplacement_.Clear();
+}
+
+void MeshDetailsLayout::DropRemovedSlot(uint32 slot, Array<DisplacementEntry>& stored) noexcept {
+    for (Array<DisplacementEntry>* maps : {&stored, &stagedDisplacement_}) {
+        if (slot < maps->Size()) {
+            (void)maps->TryRemoveAt(slot);
+        }
+    }
+
+    if (AreDisplacementMapsEqual(stagedDisplacement_.View(), stored.View())) {
+        ClearStagedDisplacement();
+    }
 }
 
 bool MeshDetailsLayout::StageDisplacementMaps(Span<const DisplacementEntry> maps) noexcept {
@@ -701,9 +724,13 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeDisplacementMenu(ui::MenuA
         Text(ui::PropertyGridInsertElementLabel),
         {.execute = DisplacementEdit(generation, index, &MeshDetailsLayout::InsertDisplacementMap),
          .canExecute = Delegate<bool()>::CreateLambda(canAdd)});
-    menu.AddEntry(Text(ui::CommonText::Delete),
-                  {.execute = DisplacementEdit(generation, index,
-                                               &MeshDetailsLayout::RemoveDisplacementMap)});
+    menu.AddEntry(
+        Text(ui::CommonText::Delete),
+        {.execute = DisplacementEdit(generation, index, &MeshDetailsLayout::RemoveDisplacementMap),
+         .canExecute = Delegate<bool()>::CreateLambda([weak = WeakFromThis()]() noexcept {
+             const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
+             return layout && layout->CanEditPolyte();
+         })});
     menu.AddEntry(Text(ui::CommonText::Duplicate),
                   {.execute = DisplacementEdit(generation, index,
                                                &MeshDetailsLayout::DuplicateDisplacementMap),

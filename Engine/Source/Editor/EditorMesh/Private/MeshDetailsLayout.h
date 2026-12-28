@@ -274,7 +274,8 @@ public:
 
     // 높이 그림 하나의 값이다(StaticMesh::displacementMaps의 원소 — 번호가 머티리얼 슬롯이다).
     struct DisplacementEntry {
-        bool operator==(const DisplacementEntry&) const noexcept = default;
+        // 손상된 에셋의 NaN도 바뀌지 않았으면 같다고 본다.
+        bool operator==(const DisplacementEntry& other) const noexcept;
 
         // 텍스처의 에셋 id다. 적용할 때 연다.
         AssetId texture{};
@@ -772,9 +773,20 @@ private:
     // 콤보의 index번 항목을 모은다(값에 맞춘 고름이면 아무 일도 없다).
     void CommitSettingChoice(uint32 target, usize row, int32 index) noexcept;
     void CommitLodCount(const WeakPtr<ui::NumericEntryBox>& box, double value) noexcept;
-    // 새 모양 next와 어긋난 모은 값을 버린다(9.6절 5·18.5절 2 — shape_를 바꾸기 전에 부른다). 지금
-    // 적용하는 갈래는 조용히 버린다.
-    void DropStaleSettings(const Shape& next) noexcept;
+    // 이 화면이 방금 슬롯에 한 일이다. 모은 높이 그림은 슬롯 번호로 짝지으므로, 모르는 까닭으로
+    // 슬롯 수가 바뀌면 버린다.
+    struct SlotEdit {
+        // 슬롯을 끝에 더했거나 removed를 지웠다.
+        bool known = false;
+        Optional<uint32> removed{};
+    };
+    // before에서 next로 바뀌어 어긋난 모은 값을 버린다(9.6절 5·18.5절 2). 지운 슬롯이 있으면
+    // before의 높이 그림도 맞춘다.
+    void DropStaleSettings(Shape& before, const Shape& next, const SlotEdit& slots) noexcept;
+    // 메시를 다시 읽어 모은 값, 행, 칸을 맞춘다.
+    void ReadMesh(const SlotEdit& slots) noexcept;
+    // 지운 슬롯의 높이 그림을 모은 목록과 앞 모양의 목록 stored에서 지운다.
+    void DropRemovedSlot(uint32 slot, Array<DisplacementEntry>& stored) noexcept;
     // LOD 머리의 글이다(보일 수가 없으면 빈 글).
     Text HeaderTrianglesText(uint32 lod) const noexcept;
     Text HeaderVerticesText(uint32 lod) const noexcept;
@@ -1163,8 +1175,11 @@ private:
     // 미리보기가 그리는 쿠킹 결과다(SetBuiltLods).
     Array<BuiltLod> builtLods_;
     BuiltLodsCurrent builtLodsCurrent_{};
-    // ApplyChanges가 쓰는 동안의 갈래다(이 갈래의 모은 값은 Warning 없이 버린다).
-    Optional<ApplyScope> applying_;
+    // 이 화면이 쓰는 동안 참이다. 그동안 오는 문서 알림은 다 쓴 뒤에 한 번에 처리한다. 쓰다
+    // 실패하면 반쯤 쓴 메시의 알림이 먼저 오므로, 그때 읽으면 되돌아올 값과 견줘 모은 값을 잃는다.
+    bool writing_ = false;
+    // 쓰는 동안 화면을 다시 지었으면 쓰기 전의 모양이다. 다 쓴 뒤 모은 값을 이것과 견준다.
+    Optional<Shape> beforeWrite_;
     // 고른 LOD를 가진 창의 미리보기 값이다.
     MeshPreviewState* preview_ = nullptr;
     DelegateHandle previewChanged_{};
