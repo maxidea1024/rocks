@@ -54,11 +54,32 @@ Result<void> TryoutGameView::Arrange(const ui::Geometry& geometry) noexcept {
         InvalidatePaint();
     }
 
+    if (input_ != nullptr) {
+        input_->OnViewArranged();
+    }
+
     return Result<void>::Success();
 }
 
 Vec2 TryoutGameView::WindowPointOf(Vec2 pixel) const noexcept {
     return pixelScale_ > 0.0f ? GetGeometry().render.Apply(pixel / pixelScale_) : Vec2();
+}
+
+Box2<float> TryoutGameView::WindowBoxOf(const Box2<float>& pixels) const noexcept {
+    const Vec2 from = WindowPointOf(pixels.min);
+    const Box2<float> corner(from, from);
+    return corner.ExpandedToInclude(WindowPointOf(pixels.max))
+        .ExpandedToInclude(WindowPointOf(Vec2(pixels.max.x, pixels.min.y)))
+        .ExpandedToInclude(WindowPointOf(Vec2(pixels.min.x, pixels.max.y)));
+}
+
+Optional<Vec2> TryoutGameView::PixelPointOf(Vec2 window) const noexcept {
+    ui::AffineTransform2D toLocal;
+    if (!GetGeometry().render.TryInverse(toLocal)) {
+        return {};
+    }
+
+    return toLocal.Apply(window) * pixelScale_;
 }
 
 ui::PointerReply TryoutGameView::OnPointerEvent(const ui::PointerEvent& event) noexcept {
@@ -97,6 +118,10 @@ void TryoutGameView::OnFocusLost(uint32 user) noexcept {
     if (input_ != nullptr) {
         input_->OnViewFocusChanged(false);
     }
+}
+
+bool TryoutGameView::OnTextInputRecord(uint32, uint32 record) noexcept {
+    return input_ != nullptr && input_->OnViewTextInput(record);
 }
 
 void TryoutGameView::OnMouseEnter(uint32 user) noexcept {

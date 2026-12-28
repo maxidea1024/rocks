@@ -5,6 +5,7 @@
 #include <Plume/PlumeCompiledParameterData.h>
 #include <Plume/PlumeCompiledPortData.h>
 #include <Plume/PlumeCompiledScriptStats.h>
+#include <Plume/PlumeCompiledTagData.h>
 #include <Plume/PlumeCompiledUniformData.h>
 #include <Plume/PlumeDataSetLayout.h>
 #include <Plume/PlumeScriptRole.h>
@@ -18,6 +19,8 @@
 //   다른 단계는 비어 있다.
 // - ports·externals: 포트 원소와 외부 함수 선언이다(Docs/Design/Plume/09-DataPorts/
 //   09.8-Pu8bPortCompile.ko.md 9.8.8절 — 형식 구역 PortBindings, 없으면 비어 있다).
+// - compileTags: 컴파일 태그다(Docs/Design/Plume/09-DataPorts/09.19-Pu8g2DebugDrawPort.ko.md
+//   9.19.4절 — 형식 구역 CompileTags, 없으면 비어 있다). 값은 PlumeFindCompileTag로 찾는다.
 //
 // 사용 예:
 //   PlumeVmProgram program;
@@ -42,6 +45,7 @@ struct ROCKS_PLUME_API PlumeCompiledScriptData {
     PlumeCompiledScriptStats stats;
     Array<PlumeCompiledPortData> ports;
     Array<PlumeCompiledExternalData> externals;
+    Array<PlumeCompiledTagData> compileTags;
 };
 
 } // namespace rocks

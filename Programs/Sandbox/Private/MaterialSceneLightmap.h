@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector3.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderLightmapTexelMark.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
@@ -118,7 +119,7 @@ rocks::render::RenderReflectionCaptureDesc LightmapSceneCapture(rocks::uint32 si
                                                                 LightmapSceneFrame frame) noexcept;
 // 원본 cube의 색이다. 두 벽의 반사 배율이 모두 1에서 멀어지는 밝기다.
 rocks::Vec3 LightmapSceneCaptureColor(rocks::uint32 side) noexcept;
-// 왼쪽 벽에서 카메라 쪽으로 나온 얇은 선반(cube 메시)이다.
+// 왼쪽 벽에서 카메라 쪽으로 나온 선반(cube 메시)이다.
 rocks::Mat4d LightmapSceneShelf() noexcept;
 // 하늘 프레임이 아니면 sky light가 없다.
 rocks::render::RenderSkyLightDesc LightmapSceneSky(LightmapSceneFrame frame) noexcept;
@@ -151,8 +152,7 @@ rocks::Mat4d LightmapSceneTurnedWall() noexcept;
 // frames는 프레임마다의 장면 색(RGBA16F, SpecifiedCaptureSceneSize)이다. readsMasks는 그 view가
 // 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows). 읽지 못하는 형식에서는 태양이 동적
 // 그림자로 벽을 모두 비춘다. readsSkyOcclusion은 그 형식·경로의 셰이더가 하늘 가림을 읽는가다.
-// layered는 다층 저장으로 그렸는가다. base color를 두 번 양자화해 GBuffer에서 되돌린 색이 덜
-// 정확하다.
+// layered는 다층 저장으로 그렸는가다. 저장한 확산색으로 비춘 빛은 LayeredStoredDiffuse로 되돌린다.
 void CheckLightmapScene(const rocks::Array<rocks::Array<rocks::uint8>>& frames, bool deferred,
                         bool layered, bool readsMasks, bool readsSkyOcclusion,
                         LightmapSceneVoxelGi voxelGi, DecalCheck check) noexcept;

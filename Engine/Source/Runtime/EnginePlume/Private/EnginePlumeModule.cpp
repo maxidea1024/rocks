@@ -11,6 +11,7 @@
 #include <World/WorldSubsystemCatalog.h>
 
 #include "EnginePlumeLog.h"
+#include "EnginePlumeVariables.h"
 
 // EnginePlume 모듈 수명 객체와 타입 등록이다(Docs/Design/Plume/08-Simulation/
 // 08.22-Pu5hWorldAndComponent.ko.md 8.22.3·8.22.12절). 리플렉션 타입(EffectComponent 등)은 엔진의
@@ -24,6 +25,12 @@ namespace {
 
 class EnginePlumeModule final : public ModuleImplementation {
 public:
+    // CVar(plume.debug_draw.enabled — 09.19-Pu8g2DebugDrawPort.ko.md 9.19.9절)는 HostSettings가
+    // 설정 파일을 읽기 전에 모든 모듈의 RegisterSettings를 부를 때 등록한다.
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return engine_plume_variables::Register(context);
+    }
+
     Result<void> Startup(ModuleStartContext& context) noexcept override {
         if (auto ports = RegisterEnginePlumePorts(); !ports) {
             Log::Error(LogEnginePlume, "EnginePlume could not register its Plume ports ({Error})",

@@ -2028,6 +2028,9 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
 
         SetPathTracingVoxelGrid(result.pathTracingGrid, result.view.cameraLocation,
                                 result.pathTracingVolumes);
+    } else {
+        // 앞 프레임의 격자가 남으면 끈 볼륨이 경로 추적에 계속 보인다.
+        result.pathTracingGrid.Clear();
     }
 
     const bool fogDrawn = fog.present && result.view.lighting && !result.pathTracingVolumes.fog &&

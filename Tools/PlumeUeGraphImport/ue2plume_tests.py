@@ -39,6 +39,7 @@ FLOAT = "/Script/Niagara.NiagaraFloat"
 SPAWN_INFO = "/Script/Niagara.NiagaraSpawnInfo"
 BOOL = "/Script/Niagara.NiagaraBool"
 INT = "/Script/Niagara.NiagaraInt32"
+VEC3 = "/Script/CoreUObject.Vector3f"
 MAP = "/Script/Niagara.NiagaraParameterMap"
 NUMERIC = "/Script/Niagara.NiagaraNumeric"
 STATE = "/Script/Niagara.ENiagaraExecutionState"
@@ -60,6 +61,7 @@ SPRITE_RENDERER_INFO_DI = f"/Script/Niagara.{SPRITE_RENDERER_INFO}"
 MESH_RENDERER_INFO_DI = f"/Script/Niagara.{MESH_RENDERER_INFO}"
 RENDERER_PATH = "NiagaraSystem_0.NiagaraSpriteRendererProperties_0"
 CURL_GOLDEN_HEADER = HERE.parent.parent / "Engine/Source/Runtime/Plume/Tests/PlumeCurlNoiseGoldens.h"
+DEBUG_DRAW_GOLDEN_HEADER = HERE.parent.parent / "Engine/Source/Runtime/EnginePlume/Tests/PlumeDebugDrawGoldens.h"
 UINT32_MAX = 0xFFFFFFFF
 # UE MAX_flt(FRealCurve 기본 DefaultValue)다.
 UE_MAX_FLT = struct.unpack("<f", struct.pack("<I", 0x7F7FFFFF))[0]
@@ -1111,6 +1113,69 @@ def test_split_screen_enum():
     return all(checks) and len(checks) == 3 + entry_count
 
 
+def test_debug_draw_port_mapping():
+    # DebugDraw DI(09.19.10 PU8g2): 칸 하나를 옮기고 생략된 태그는 UE 기본값 0이다. uint32 아닌 값·모르는 칸은
+    # ConvertError다. 지속 원기둥 축 enum은 UE 항목 차례가 Plume enum 테이블의 값과 같다.
+    cls = "NiagaraDataInterfaceDebugDraw"
+    ref = array_di(cls)
+    line_count = 4096
+
+    def read(props):
+        document, _, luts = curve_graph(props, cls, ref)
+        entry = document["version"]["portDefaults"][0]
+        return None if luts or entry["class"] != "DebugDrawPort" else entry["properties"]
+
+    rocks = load_rocks_enums(ENGINE)["PlumeOrientationAxis"]
+    names = ue2plume.NATIVE_ENUMS["ENiagaraOrientationAxis"]
+    enums = Enums(None, ENGINE)
+    axis = "/Script/Niagara.ENiagaraOrientationAxis"
+    checks = [
+        read({}) == {"overrideMaxLineInstances": 0},
+        read({"OverrideMaxLineInstances": line_count}) == {"overrideMaxLineInstances": line_count},
+        curve_fails({"OverrideMaxLineInstances": -1}, "is not a uint32", cls, ref),
+        curve_fails({"OverrideMaxLineInstances": 1 << 32}, "is not a uint32", cls, ref),
+        curve_fails({"OverrideMaxLineInstances": True}, "is not a uint32", cls, ref),
+        curve_fails({"Other": 1}, "unknown NiagaraDataInterfaceDebugDraw fields", cls, ref),
+        ue2plume.rocks_type(axis) == "PlumeOrientationAxis",
+        names == ["XAxis", "YAxis", "ZAxis"],
+        rocks == {index: name for index, name in enumerate(names)},
+    ]
+    checks.extend(enums.value(axis, name) == index for index, name in enumerate(names))
+    return all(checks)
+
+
+def test_debug_draw_specifiers():
+    # 지속 DebugDraw 호출(09.19.10 PU8g2): Identifier 값을 옮기고(None은 빈 글), 저장된 CompilerTagKey는 옮기지
+    # 않고 경고 하나를 남긴다(번역이 더하는 key — UE도 저장하지 않는다).
+    cls = "NiagaraDataInterfaceDebugDraw"
+    ref = array_di(cls)
+
+    def convert_call(specifiers):
+        call = node("NiagaraNodeFunctionCall", "Call",
+                    [pin("DebugDrawInterface", "in", ref, links=[f"{INPUT}.Draw"]), pin("Center", "in", VEC3)],
+                    {"Signature": {"Name": "DrawSpherePersistent", "FunctionVersion": 6}, "FunctionScript": {},
+                     "FunctionDisplayName": "Call", "FunctionSpecifiers": specifiers})
+        nodes = [curve_input(INPUT, "Di", ref, "Draw"), call]
+        graph = {"class": "NiagaraGraph", "name": "NiagaraGraph_0", "outer": SOURCE_OUTER,
+                 "props": {"Nodes": [{"ref": f"{GRAPH_OUTER}.{item['name']}"} for item in nodes]}}
+        warnings = []
+        text, _, _ = convert({"engine": ENGINE, "content": None,
+                              "ue_exports": [graph, *nodes, curve_di(INPUT, "Di", {}, cls)], "source": SOURCE,
+                              "path": PATH, "role": "Module", "asset_id": ZERO_GUID, "version_id": ZERO_GUID,
+                              "properties": {}, "header": [], "warnings": warnings})
+        document = json.loads("".join(line for line in text.splitlines(True) if not line.startswith("//")))
+        return find(document, "Call")["properties"]["value"], warnings
+
+    named, named_warnings = convert_call([["Identifier", "Ring"]])
+    empty, empty_warnings = convert_call([["Identifier", "None"]])
+    stored, stored_warnings = convert_call([["Identifier", "Ring"], ["CompilerTagKey", "Module.Ring"]])
+    return (named["specifiers"] == [{"key": "Identifier", "value": "Ring"}] and not named_warnings
+            and named["portType"] == "DebugDrawPort" and named["functionVersion"] == 6
+            and empty["specifiers"] == [{"key": "Identifier", "value": ""}] and not empty_warnings
+            and stored["specifiers"] == [{"key": "Identifier", "value": "Ring"}]
+            and len(stored_warnings) == 1 and "CompilerTagKey" in stored_warnings[0])
+
+
 def test_port_call_function_specifiers():
     # 포트 함수 호출 노드에 UE FunctionSpecifiers(TMap<FName, FName>)를 원본 차례로 쓴다(09.16.9 PU8f5). 칸이
     # 없거나 빈 map이면 쓰지 않고, None 값은 빈 글이다. 쌍이 아니거나 이름이 아니거나 키가 없으면 ConvertError다.
@@ -1157,7 +1222,18 @@ def test_curl_noise_golden_header():
             and counts.findall(written) == counts.findall(model))
 
 
-TESTS = [test_camera_port_mapping, test_split_screen_enum, test_export_port_mapping, test_port_call_map_pins, test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
+def test_debug_draw_golden_header():
+    # DebugDraw golden 헤더(09.19.11 PU8g2)의 비트·경우 표가 모의와 같다(clang-format 차이는 보지 않는다).
+    import port_goldens
+    literal = re.compile(r"0x[0-9A-F]{8}u")
+    rows = re.compile(r'\{"(\w+)", "(\w+)", ([\d, ]+)')
+    written = DEBUG_DRAW_GOLDEN_HEADER.read_text(encoding="utf-8")
+    model = port_goldens.debug_draw_header()
+    return (literal.findall(written) == literal.findall(model) and len(literal.findall(model)) > 0
+            and rows.findall(re.sub(r"\s+", " ", written)) == rows.findall(re.sub(r"\s+", " ", model)))
+
+
+TESTS = [test_camera_port_mapping, test_split_screen_enum, test_debug_draw_port_mapping, test_debug_draw_specifiers, test_export_port_mapping, test_port_call_map_pins, test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
          test_op_enum_numeric_input, test_static_switch_exposed_selector, test_text_dev_notes, test_int_default,
          test_usage_selector_struct, test_enum_value_redirect, test_function_output_pins, test_duplicate_call_names,
          test_nested_module_alias, test_rich_curve_key_read, test_curve_omitted_defaults, test_curve_written_fields,
@@ -1166,7 +1242,7 @@ TESTS = [test_camera_port_mapping, test_split_screen_enum, test_export_port_mapp
          test_renderer_info_port_mapping, test_renderer_info_enums,
          test_array_port_mapping, test_matrix_native_read, test_port_call_function_version,
          test_particle_read_port_mapping, test_port_call_function_specifiers,
-         test_curl_noise_golden_header]
+         test_curl_noise_golden_header, test_debug_draw_golden_header]
 
 
 def main():
