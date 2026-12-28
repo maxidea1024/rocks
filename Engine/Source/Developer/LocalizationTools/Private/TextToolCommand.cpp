@@ -890,7 +890,7 @@ Result<void> TextToolCommand::ReadIdsFile(StringView path, StringView shown,
     return metadataModules_[metadataModules_.Size() - 1].TryPushBack(Move(added));
 }
 
-// 소스 파일 하나를 읽어 Loc 문구를 domain에 더하고 lexer 오류를 알린다. shown은 출력할 경로다.
+// 파일 내용 text의 Format 호출과(헤더면) 상수를 모은다. scan은 같은 text의 문구다.
 Result<void> TextToolCommand::ScanFormats(StringView text, StringView shown, usize domain,
                                           const CodeTextScanResult& scan) noexcept {
     bool isHeader = false;
@@ -916,6 +916,7 @@ Result<void> TextToolCommand::ScanFormats(StringView text, StringView shown, usi
     return formats_.TryPushBack(Move(file));
 }
 
+// 소스 파일 하나를 읽어 Loc 문구를 domain에 더하고 lexer 오류를 알린다. shown은 출력할 경로다.
 Result<void> TextToolCommand::ScanFile(StringView path, StringView shown, usize domain) noexcept {
     bool existed = false;
     if (auto read = ReadWholeFile(files_, path, ToolMaxSourceBytes, bytes_, existed); !read) {

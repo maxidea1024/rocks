@@ -877,10 +877,15 @@ private:
         usize gaps = 0;
         for (const CodeFormatFile& file : files) {
             for (const CodeFormatCall& call : file.scan.calls) {
-                ++calls;
                 if (auto done = matcher.Resolve(file, call, resolved); !done) {
                     return done;
                 }
+
+                if (!resolved.isTextCall) {
+                    continue;
+                }
+
+                ++calls;
 
                 for (const CodeFormatPattern* pattern : resolved.patterns) {
                     if (auto checked = CheckFormat(file, call, *pattern, resolved.arguments.View());

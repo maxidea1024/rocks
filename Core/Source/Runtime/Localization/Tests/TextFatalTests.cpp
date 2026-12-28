@@ -49,6 +49,12 @@ int FatalProbe(int argc, const char* const* argv) noexcept {
                                        scenario.ByteCount() - ReportPrefix.ByteCount());
     }
 
+    if (scenario == "default-contract") {
+        // 구성의 기본 처리다(override 없음).
+        (void)Loc("FatalTest.Missing", "{Name}").Format({});
+        return 0;
+    }
+
     const ScopedTextContractOverride contract(reports ? TextContractMode::Report
                                                       : TextContractMode::Stop);
     Text pattern = Text::FromValue("{Name}");
@@ -103,6 +109,19 @@ int FatalProbe(int argc, const char* const* argv) noexcept {
         // 코드 pattern(FromValue)의 문법 오류는 계약 위반이다(데이터 pattern은 Error와 pattern
         // 그대로).
         (void)Text::Format(Text::FromValue("{Name"), {{"Name", value}});
+    } else if (scenario == "contract-scope-end") {
+        {
+            const ScopedTextContractOverride outer(TextContractMode::Stop);
+            {
+                const ScopedTextContractOverride inner(TextContractMode::Report);
+                (void)Loc("FatalTest.InnerScope", "{Name}").Format({});
+            }
+
+            // 안쪽 범위가 끝나 바깥의 Stop으로 돌아왔으므로 여기서 멈춘다.
+            (void)Loc("FatalTest.OuterScope", "{Name}").Format({});
+        }
+
+        (void)Loc("FatalTest.AfterScope", "{Name}").Format({});
     } else if (scenario == "format-code-missing") {
         (void)Loc("FatalTest.Missing", "{Count} {Name}").Format({{"Count", 1}});
     } else if (scenario == "format-code-unused") {
@@ -274,6 +293,7 @@ TEST(TextFormatContractViolationsAreReportedInReportMode) {
                   "Text::Format received a pattern that is not source text");
     CheckReported("report:format-metadata-pattern",
                   "Text::Format received a metadata text as its pattern");
+    CheckReported("report:format-code-syntax", "Text format arguments do not match");
     // 코드 문구는 키와 원인을 적는다.
     CheckReported("report:format-code-missing",
                   "do not match the source of 'FatalTest.Missing': missing Name");
@@ -281,6 +301,22 @@ TEST(TextFormatContractViolationsAreReportedInReportMode) {
                   "do not match the source of 'FatalTest.Unused': unused Extra");
     CheckReported("report:format-code-kind",
                   "do not match the source of 'FatalTest.Kind': a number is needed for Count");
+}
+
+// 범위가 끝나면 바깥 처리로 돌아가고, 멈추기 전에 Error 로그가 남는다.
+TEST(TextContractOverrideEndsWithItsScope) {
+    CheckFatal("report:contract-scope-end", "source of 'FatalTest.InnerScope': missing Name");
+    CheckFatal("report:contract-scope-end", "source of 'FatalTest.OuterScope': missing Name");
+}
+
+// override가 없으면 Release만 계속한다.
+TEST(TextContractDefaultFollowsTheConfiguration) {
+    constexpr const char* Message = "source of 'FatalTest.Missing': missing Name";
+    if (IsReleaseBuild) {
+        CheckReported("default-contract", Message);
+    } else {
+        CheckFatal("default-contract", Message);
+    }
 }
 
 TEST(LocInvalidUtf8IsFatalOnFirstConversion) {

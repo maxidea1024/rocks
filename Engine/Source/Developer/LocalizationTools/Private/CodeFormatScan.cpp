@@ -26,6 +26,13 @@ constexpr StringView FormatSpecifiers[] = {"const",  "constexpr", "constinit", "
 // 괄호 안의 선언이 그 문장에서만 보이는 문이다(나머지는 매개변수 목록이다).
 constexpr StringView FormatStatements[] = {"for", "if", "while", "switch"};
 
+// 변수를 그대로 넘겨도 값을 바꾸지 않는 호출이다(나머지는 참조로 받아 바꿀 수 있다고 본다).
+constexpr StringView FormatReadingCalls[] = {"Format", "Move", "Text", "TextLiteral"};
+
+// 조건부 컴파일의 갈래를 나누는 전처리 낱말이다.
+constexpr StringView FormatBranchBegins[] = {"if", "ifdef", "ifndef"};
+constexpr StringView FormatBranchNexts[] = {"elif", "elifdef", "elifndef", "else"};
+
 bool FormatIsOneOf(StringView word, Span<const StringView> words) noexcept {
     for (const StringView candidate : words) {
         if (word == candidate) {
@@ -50,14 +57,41 @@ struct FormatRange {
 struct FormatDeclaration {
     usize position = IndexNone;
     StringView type;
+    // 값이 바뀌지 않는다(포인터면 포인터 자신이).
     bool isConstant = false;
+    // `static`이나 `constexpr`다(클래스 안이면 객체의 멤버가 아니다).
+    bool isStatic = false;
     bool isPointer = false;
+
+    bool IsText() const noexcept {
+        return type == "TextLiteral" || type == "Text";
+    }
+};
+
+// 이름을 이 파일에서 찾은 결과다.
+enum class FormatLookup : uint8 {
+    Missing,
+    Found,
+    // 선언일 수 있지만 읽지 못하는 자리가 더 가깝거나, 어느 선언인지 가를 수 없다.
+    Unclear,
+    // 선언이 쓰는 자리를 감싸지 않는 전처리 갈래에 있다.
+    Split
+};
+
+// 이름 뒤의 첨자다. index가 IndexNone이면 어느 원소인지 모른다(모두 본다).
+struct FormatElement {
+    bool isUsed = false;
+    usize index = IndexNone;
 };
 
 // 따라간 결과를 담는 곳이다.
 struct FormatTarget {
     Array<CodeFormatPattern>& patterns;
     CodeFormatGap& gap;
+    // 배열 상수를 모으는 중이면 지금 원소의 자리다.
+    usize position = IndexNone;
+    // 따라가지 못했어도 문구 타입으로 선언한 이름을 만났다.
+    bool isText = false;
 
     void AddGap(CodeFormatGap reason) noexcept {
         gap = gap == CodeFormatGap::None ? reason : gap;
@@ -69,7 +103,7 @@ public:
     CodeFormatScanner(StringView text, Span<const ScannedCodeText> texts,
                       CodeFormatScanResult& out) noexcept
         : lexer_(text), texts_(texts), out_(out), tokens_(TextAllocator()), match_(TextAllocator()),
-          parent_(TextAllocator()) {
+          parent_(TextAllocator()), branch_(TextAllocator()), branchParent_(TextAllocator()) {
     }
 
     Result<void> Run(bool collectConstants) noexcept {
@@ -95,14 +129,24 @@ public:
 private:
     // ---- 토큰 ----
 
-    // 전처리 줄을 뺀 토큰과 괄호의 짝(match_)·둘러싼 여는 괄호(parent_)를 만든다.
+    // 전처리 줄을 뺀 토큰과 괄호의 짝(match_)·둘러싼 여는 괄호(parent_)·전처리 갈래(branch_)를
+    // 만든다.
     Result<void> ReadTokens() noexcept {
         Array<usize> open(TextAllocator());
+        // 갈래 0은 조건 밖이다.
+        usize branch = 0;
+        if (auto pushed = branchParent_.TryPushBack(IndexNone); !pushed) {
+            return pushed;
+        }
+
         CodeToken token;
         for (lexer_.Next(token); token.kind != CodeTokenKind::End; lexer_.Next(token)) {
             if (token.kind == CodeTokenKind::Punct && token.firstOnLine &&
                 lexer_.TextOf(token) == "#") {
-                SkipDirective();
+                if (auto read = ReadDirective(branch); !read) {
+                    return read;
+                }
+
                 continue;
             }
 
@@ -129,6 +173,10 @@ private:
                 return pushed;
             }
 
+            if (auto pushed = branch_.TryPushBack(branch); !pushed) {
+                return pushed;
+            }
+
             if (IsOpening(token)) {
                 if (auto pushed = open.TryPushBack(index); !pushed) {
                     return pushed;
@@ -139,14 +187,51 @@ private:
         return Result<void>::Success();
     }
 
-    void SkipDirective() noexcept {
+    // 전처리 줄 하나를 지나고, 조건이면 지금 갈래 branch를 바꾼다.
+    Result<void> ReadDirective(usize& branch) noexcept {
         lexer_.StopAtLineEnd(true);
         CodeToken token;
-        do {
+        lexer_.Next(token);
+        const StringView word =
+            token.kind == CodeTokenKind::Identifier ? lexer_.TextOf(token) : StringView();
+        while (token.kind != CodeTokenKind::DirectiveEnd && token.kind != CodeTokenKind::End) {
             lexer_.Next(token);
-        } while (token.kind != CodeTokenKind::DirectiveEnd && token.kind != CodeTokenKind::End);
+        }
 
         lexer_.StopAtLineEnd(false);
+        const bool begins = FormatIsOneOf(word, FormatBranchBegins);
+        if (begins || (branch != 0 && FormatIsOneOf(word, FormatBranchNexts))) {
+            const usize parent = begins ? branch : branchParent_[branch];
+            branch = branchParent_.Size();
+            return branchParent_.TryPushBack(parent);
+        }
+
+        if (word == "endif" && branch != 0) {
+            branch = branchParent_[branch];
+        }
+
+        return Result<void>::Success();
+    }
+
+    // [begin, end)의 토큰이 모두 같은 전처리 갈래에 있는지다.
+    bool IsInOneBranch(usize begin, usize end) const noexcept {
+        for (usize index = begin; index < end && index < tokens_.Size(); ++index) {
+            if (branch_[index] != branch_[begin]) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // name의 갈래가 use를 감싸는지다(name을 컴파일하면 use도 그 선언을 본다).
+    bool BranchEncloses(usize name, usize use) const noexcept {
+        usize branch = branch_[use];
+        while (branch != IndexNone && branch != branch_[name]) {
+            branch = branchParent_[branch];
+        }
+
+        return branch != IndexNone;
     }
 
     char PunctOf(const CodeToken& token) const noexcept {
@@ -283,48 +368,141 @@ private:
         return IsWord(index, "namespace");
     }
 
+    // 클래스 키워드와 이름 사이의 `ROCKS_X_API`·`alignas(16)`·`[[nodiscard]]`를 지난 이름이다. 뒤가
+    // 클래스 머리가 아니면(`template <class T>`의 T) IndexNone이다.
+    usize ClassNameAfter(usize keyword) const noexcept {
+        usize name = IndexNone;
+        usize index = keyword + 1;
+        while (index < tokens_.Size()) {
+            if (IsPunct(index, "[") || (IsPunct(index, "(") && name != IndexNone)) {
+                index = After(index);
+                continue;
+            }
+
+            if (!IsIdentifier(index) || IsWord(index, "final")) {
+                break;
+            }
+
+            name = index;
+            ++index;
+        }
+
+        const bool isHead = IsPunct(index, "{") || IsPunct(index, ":") || IsPunct(index, "<") ||
+                            IsWord(index, "final");
+        return isHead ? name : IndexNone;
+    }
+
     // brace가 클래스 본문의 여는 중괄호면 클래스 이름의 자리다(아니면 IndexNone).
     usize ClassName(usize brace) const noexcept {
-        usize keyword = IndexNone;
         usize index = Before(brace);
         while (index != IndexNone && !IsPunct(index, ";") && !IsPunct(index, "{") &&
-               !IsPunct(index, "}")) {
-            if (IsPunct(index, ")") || IsPunct(index, "=") || IsWord(index, "enum")) {
+               !IsPunct(index, "}") && !IsPunct(index, "(") && !IsPunct(index, "=")) {
+            if (IsWord(index, "class") || IsWord(index, "struct")) {
+                if (IsWord(Before(index), "enum")) {
+                    return IndexNone;
+                }
+
+                const usize name = ClassNameAfter(index);
+                if (name != IndexNone) {
+                    return name;
+                }
+            }
+
+            if (IsPunct(index, ")")) {
+                // `struct alignas(16) Row`와 `class ROCKS_X("…") Row`만 지난다. 나머지는 함수다.
+                const usize callee = match_[index] == IndexNone ? IndexNone : Before(match_[index]);
+                if (!IsWord(callee, "alignas") && !IsWord(Before(callee), "class") &&
+                    !IsWord(Before(callee), "struct")) {
+                    return IndexNone;
+                }
+
+                index = callee;
+                continue;
+            }
+
+            index = IsPunct(index, "]") && match_[index] != IndexNone ? Before(match_[index])
+                                                                      : Before(index);
+        }
+
+        return IndexNone;
+    }
+
+    // index에서 시작한 문장의 마지막 토큰이다(`if`의 `else`까지). 끝을 찾지 못하면 IndexNone이다.
+    usize StatementEnd(usize index) const noexcept {
+        while (index < tokens_.Size()) {
+            if (IsIdentifier(index) && FormatIsOneOf(TokenAt(index), FormatStatements)) {
+                ++index;
+                index = IsWord(index, "constexpr") ? index + 1 : index;
+                if (!IsPunct(index, "(")) {
+                    return IndexNone;
+                }
+
+                index = After(index);
+                continue;
+            }
+
+            if (IsPunct(index, "{")) {
+                index = match_[index];
+            } else {
+                while (index < tokens_.Size() && !IsPunct(index, ";")) {
+                    if (IsClosing(tokens_[index])) {
+                        return IndexNone;
+                    }
+
+                    index = After(index);
+                }
+            }
+
+            if (index == IndexNone || index >= tokens_.Size()) {
                 return IndexNone;
             }
 
-            // `template <class T> struct X`의 앞 class가 아니라 이름을 가진 뒤의 것이다.
-            if (keyword == IndexNone && (IsWord(index, "class") || IsWord(index, "struct"))) {
-                keyword = index;
+            if (!IsWord(index + 1, "else")) {
+                return index;
             }
 
-            index = Before(index);
+            constexpr usize ElseTokens = 2;
+            index += ElseTokens;
         }
 
-        if (keyword == IndexNone) {
-            return IndexNone;
-        }
-
-        // 내보내기 매크로(`class ROCKS_X_API Name`)를 지나 기반 목록·`final` 앞의 마지막 이름이다.
-        usize name = IndexNone;
-        for (usize at = keyword + 1; at < brace && IsIdentifier(at) && !IsWord(at, "final"); ++at) {
-            name = at;
-        }
-
-        return name;
+        return IndexNone;
     }
 
-    // 여는 괄호 open의 선언이 보이는 몸통 [begin, end]다(함수·람다 본문이나 문장 하나). 없으면
-    // 거짓이다.
+    // `requires requires (T t) { … }`의 다음 자리다(requires 식의 중괄호는 본문이 아니다). index가
+    // 그 꼴이 아니면 index다.
+    usize AfterRequires(usize index) const noexcept {
+        if (!IsWord(index, "requires") || !IsWord(index + 1, "requires")) {
+            return index;
+        }
+
+        constexpr usize RequiresTokens = 2;
+        index += RequiresTokens;
+        index = IsPunct(index, "(") ? After(index) : index;
+        return IsPunct(index, "{") ? After(index) : index;
+    }
+
+    // 여는 괄호 open의 선언이 보이는 구간 (닫는 괄호, 끝)이다(함수·람다의 초기화 목록과 본문이나
+    // 문장 하나). 없으면 거짓이다.
     bool BodyOf(usize open, FormatRange& body) const noexcept {
         const usize close = match_[open];
         if (close == IndexNone) {
             return false;
         }
 
+        if (IsStatementParen(open)) {
+            body = FormatRange{close, StatementEnd(close + 1)};
+            return body.end != IndexNone;
+        }
+
         bool initializers = false;
         usize index = close + 1;
         while (index < tokens_.Size()) {
+            const usize required = AfterRequires(index);
+            if (required != index) {
+                index = required;
+                continue;
+            }
+
             if (IsPunct(index, "{")) {
                 // 생성자 초기화 목록의 `b_{x}`는 본문이 아니다.
                 if (initializers && (IsIdentifier(index - 1) || IsPunct(index - 1, ">"))) {
@@ -332,7 +510,7 @@ private:
                     continue;
                 }
 
-                body = FormatRange{index, match_[index]};
+                body = FormatRange{close, match_[index]};
                 return match_[index] != IndexNone;
             }
 
@@ -341,11 +519,7 @@ private:
                 return true;
             }
 
-            if (IsPunct(index, ",") && !initializers) {
-                return false;
-            }
-
-            if (IsClosing(tokens_[index])) {
+            if ((IsPunct(index, ",") && !initializers) || IsClosing(tokens_[index])) {
                 return false;
             }
 
@@ -356,14 +530,22 @@ private:
         return false;
     }
 
+    // `for (`·`if (`·`if constexpr (`의 여는 괄호인지다.
     bool IsStatementParen(usize open) const noexcept {
-        const usize before = Before(open);
-        return IsIdentifier(before) && FormatIsOneOf(TokenAt(before), FormatStatements);
+        usize before = Before(open);
+        before = IsWord(before, "constexpr") ? Before(before) : before;
+        return IsPunct(open, "(") && IsIdentifier(before) &&
+               FormatIsOneOf(TokenAt(before), FormatStatements);
     }
 
-    // name 자리의 선언이 use에서 보이는지다. namespace 중괄호는 이름을 가리지 않는다.
-    bool IsVisible(usize name, usize use) const noexcept {
-        usize scope = parent_[name];
+    bool IsInBody(usize open, usize use) const noexcept {
+        FormatRange body;
+        return BodyOf(open, body) && body.begin < use && use < body.end;
+    }
+
+    // 여는 괄호 scope(IndexNone이면 파일) 바로 안의 선언이 use에서 보이는지다. namespace 중괄호는
+    // 이름을 가리지 않는다.
+    bool IsVisibleIn(usize scope, usize use) const noexcept {
         while (scope != IndexNone && IsPunct(scope, "{") && IsNamespaceBrace(scope)) {
             scope = parent_[scope];
         }
@@ -381,12 +563,7 @@ private:
             return false;
         }
 
-        if (close > use) {
-            return IsStatementParen(scope);
-        }
-
-        FormatRange body;
-        return BodyOf(scope, body) && body.begin < use && use < body.end;
+        return close > use ? IsStatementParen(scope) : IsInBody(scope, use);
     }
 
     // name 자리의 식별자가 선언하는 이름이면 그 선언이다(`<타입> [&*const] NAME`).
@@ -395,7 +572,9 @@ private:
         usize index = Before(name);
         while (IsPunct(index, "&") || IsPunct(index, "*") || IsWord(index, "const")) {
             declaration.isPointer = declaration.isPointer || IsPunct(index, "*");
-            declaration.isConstant = declaration.isConstant || IsWord(index, "const");
+            // `const char* NAME`의 const는 가리키는 값의 것이다.
+            declaration.isConstant =
+                declaration.isConstant || (!declaration.isPointer && IsWord(index, "const"));
             index = Before(index);
         }
 
@@ -417,8 +596,10 @@ private:
         }
 
         while (IsIdentifier(index) && FormatIsOneOf(TokenAt(index), FormatSpecifiers)) {
-            declaration.isConstant =
-                declaration.isConstant || IsWord(index, "const") || IsWord(index, "constexpr");
+            const bool isConstexpr = IsWord(index, "constexpr");
+            declaration.isConstant = declaration.isConstant || isConstexpr ||
+                                     (!declaration.isPointer && IsWord(index, "const"));
+            declaration.isStatic = declaration.isStatic || isConstexpr || IsWord(index, "static");
             index = Before(index);
         }
 
@@ -436,21 +617,255 @@ private:
                IsPunct(name + 1, ":");
     }
 
+    // name이 use에서 보이는 선언일 수 있지만 읽지 못하는 꼴인지다. 그러면 바깥의 같은 이름으로
+    // 가지 않는다: `Text x(…)`, `auto& [a, x]`, `[x = …]`, `T a = …, x = …`, `decltype(…) x`,
+    // `T (&x)[N]`.
+    bool IsUnreadDeclaration(usize name, usize use) const noexcept {
+        const usize scope = parent_[name];
+        const usize before = Before(name);
+        const bool hasInitializer =
+            IsAssigned(name) || IsPunct(name + 1, "{") || IsPunct(name + 1, "(");
+        FormatDeclaration declaration;
+        if (IsPunct(name + 1, "(") && ReadDeclaration(name, declaration)) {
+            return IsVisibleIn(scope, use);
+        }
+
+        if (scope != IndexNone && IsPunct(scope, "[")) {
+            usize head = Before(scope);
+            while (IsPunct(head, "&")) {
+                head = Before(head);
+            }
+
+            if (IsWord(head, "auto")) {
+                return IsVisibleIn(parent_[scope], use);
+            }
+
+            const bool isCapture = before == scope || IsPunct(before, ",") || IsPunct(before, "&");
+            return isCapture && hasInitializer && IsInBody(scope, use);
+        }
+
+        if (IsPunct(before, ",") && (hasInitializer || IsPunct(name + 1, ";")) &&
+            (scope == IndexNone || IsPunct(scope, "{") || IsStatementParen(scope))) {
+            return IsVisibleIn(scope, use);
+        }
+
+        if (IsPunct(before, ")") && match_[before] != IndexNone &&
+            IsWord(Before(match_[before]), "decltype") && EndsDeclaredName(name)) {
+            return IsVisibleIn(scope, use);
+        }
+
+        constexpr usize ArrayOffset = 2;
+        return (IsPunct(before, "&") || IsPunct(before, "*")) && Before(before) == scope &&
+               scope != IndexNone && IsPunct(name + 1, ")") && IsPunct(name + ArrayOffset, "[") &&
+               IsVisibleIn(parent_[scope], use);
+    }
+
     // 한정자 없는 이름 word의, use에서 보이는 가장 가까운 앞 선언이다.
-    bool FindNearest(StringView word, usize use, FormatDeclaration& declaration) const noexcept {
+    FormatLookup FindNearest(StringView word, usize use, FormatDeclaration& declaration) noexcept {
+        String context(TextAllocator());
+        if (!ClassContextOf(use, context)) {
+            return FormatLookup::Unclear;
+        }
+
+        // 다른 클래스에도 같은 이름이 있으면 상속한 것일 수 있다.
+        bool isHidden = false;
         for (usize index = use; index > 0; --index) {
             const usize name = index - 1;
-            if (IsWord(name, word) && EndsDeclaredName(name) && IsVisible(name, use) &&
-                ReadDeclaration(name, declaration)) {
-                return true;
+            if (!IsWord(name, word)) {
+                continue;
+            }
+
+            if (IsUnreadDeclaration(name, use)) {
+                return FormatLookup::Unclear;
+            }
+
+            if (!EndsDeclaredName(name) || !ReadDeclaration(name, declaration)) {
+                continue;
+            }
+
+            const usize scope = parent_[name];
+            const bool inClass =
+                scope != IndexNone && IsPunct(scope, "{") && ClassName(scope) != IndexNone;
+            if (!IsVisibleIn(scope, use)) {
+                if (!inClass || context.IsEmpty()) {
+                    continue;
+                }
+
+                // `Text Row::Make()`의 본문은 앞에서 닫힌 Row의 이름을 본다.
+                if (!IsMemberOf(name, context.View())) {
+                    isHidden = true;
+                    continue;
+                }
+            }
+
+            const bool inFile = !inClass && IsVisibleIn(scope, tokens_.Size());
+            if ((inFile && isHidden) || IsDeclaredLater(word, use, name)) {
+                return FormatLookup::Unclear;
+            }
+
+            return BranchEncloses(name, use) ? FormatLookup::Found : FormatLookup::Split;
+        }
+
+        return IsDeclaredLater(word, use, IndexNone) ? FormatLookup::Unclear
+                                                     : FormatLookup::Missing;
+    }
+
+    // use를 둘러싼 클래스가 use 뒤에서 word를 선언하는지다(메서드 본문은 뒤의 멤버도 본다). found가
+    // 그 클래스 안의 선언이면 거짓이다.
+    bool IsDeclaredLater(StringView word, usize use, usize found) const noexcept {
+        for (usize scope = parent_[use]; scope != IndexNone; scope = parent_[scope]) {
+            if (!IsPunct(scope, "{") || ClassName(scope) == IndexNone) {
+                continue;
+            }
+
+            if (found != IndexNone && found > scope) {
+                return false;
+            }
+
+            const usize close = match_[scope] == IndexNone ? tokens_.Size() : match_[scope];
+            FormatDeclaration later;
+            for (usize index = use; index < close; ++index) {
+                if (parent_[index] == scope && IsWord(index, word) && EndsDeclaredName(index) &&
+                    ReadDeclaration(index, later)) {
+                    return true;
+                }
             }
         }
 
         return false;
     }
 
-    // 범위까지 적은 이름을 out에 둔다. 함수 안의 이름이면 거짓이다.
-    bool QualifiedNameOf(usize name, String& out) noexcept {
+    // name(클래스 범위의 선언)의 클래스가 context의 코드에서 한정자 없이 보이는지다.
+    bool IsMemberOf(usize name, StringView context) noexcept {
+        String qualified(TextAllocator());
+        bool inClass = false;
+        return QualifiedNameOf(name, qualified, inClass) &&
+               CodeFormatIsMemberVisible(qualified.View(), context);
+    }
+
+    // ---- 클래스 문맥 ----
+
+    // use의 코드가 속한 클래스 이름을 out에 둔다(`Outer::Inner` — 클래스 본문이거나
+    // `Outer::Inner::F` 의 정의. 아니면 비운다). 할당 실패면 거짓이다.
+    bool ClassContextOf(usize use, String& out) noexcept {
+        out.Clear();
+        Array<usize> scopes(TextAllocator());
+        usize top = use;
+        for (usize scope = parent_[use];
+             scope != IndexNone && !(IsPunct(scope, "{") && IsNamespaceBrace(scope));
+             scope = parent_[scope]) {
+            top = scope;
+            if (!Keep(scopes.TryPushBack(scope))) {
+                return false;
+            }
+        }
+
+        const bool topIsClass = IsPunct(top, "{") && ClassName(top) != IndexNone;
+        if (!topIsClass && !AppendDefinitionClass(top, out)) {
+            return false;
+        }
+
+        for (usize index = scopes.Size(); index > 0; --index) {
+            const usize scope = scopes[index - 1];
+            const usize name = IsPunct(scope, "{") ? ClassName(scope) : IndexNone;
+            if (name != IndexNone && !AppendScope(TokenAt(name), out)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    bool AppendScope(StringView name, String& out) noexcept {
+        return (out.IsEmpty() || Keep(out.TryAppend("::"))) && Keep(out.TryAppend(name));
+    }
+
+    // top을 가진 namespace 범위의 문장이 `Outer::Inner::F(…)`의 정의면 `Outer::Inner`를 더한다.
+    bool AppendDefinitionClass(usize top, String& out) noexcept {
+        usize begin = top;
+        for (usize before = Before(begin); before != IndexNone; before = Before(begin)) {
+            const bool isInitializer =
+                IsPunct(before, "}") && (IsPunct(begin, ",") || IsPunct(begin, "{"));
+            if (IsPunct(before, ";") || IsPunct(before, "{") ||
+                (IsPunct(before, "}") && !isInitializer)) {
+                break;
+            }
+
+            begin =
+                IsClosing(tokens_[before]) && match_[before] != IndexNone ? match_[before] : before;
+        }
+
+        for (usize index = begin; index <= top; index = After(index)) {
+            if (!IsPunct(index, "(")) {
+                continue;
+            }
+
+            const usize separator = DefinitionSeparator(index);
+            if (separator != IndexNone) {
+                return AppendClassPath(separator, out);
+            }
+        }
+
+        return true;
+    }
+
+    // `…::F(`·`…::~F(`·`…::operator==(`·`…::operator Text(`의 여는 괄호 open에서 마지막 `::`다.
+    usize DefinitionSeparator(usize open) const noexcept {
+        usize index = Before(open);
+        if (IsIdentifier(index)) {
+            index = Before(index);
+        } else {
+            // 연산자의 구두점이다(`operator()`는 괄호 한 쌍이 먼저 온다).
+            constexpr usize MaxOperatorTokens = 3;
+            for (usize count = 0; count < MaxOperatorTokens && !IsIdentifier(index); ++count) {
+                index = Before(index);
+            }
+        }
+
+        index = IsWord(index, "operator") || IsPunct(index, "~") ? Before(index) : index;
+        return IsPunct(index, "::") ? index : IndexNone;
+    }
+
+    // separator(`::`) 앞의 `Outer::Inner`(템플릿 인자는 뺀다)를 더한다.
+    bool AppendClassPath(usize separator, String& out) noexcept {
+        Array<usize> names(TextAllocator());
+        while (IsPunct(separator, "::")) {
+            usize name = Before(separator);
+            usize depth = 0;
+            while (IsPunct(name, ">") || depth != 0) {
+                if (name == IndexNone) {
+                    return true;
+                }
+
+                depth += IsPunct(name, ">") ? 1 : 0;
+                depth -= IsPunct(name, "<") ? 1 : 0;
+                name = Before(name);
+            }
+
+            if (!IsIdentifier(name)) {
+                break;
+            }
+
+            if (!Keep(names.TryPushBack(name))) {
+                return false;
+            }
+
+            separator = Before(name);
+        }
+
+        for (usize index = names.Size(); index > 0; --index) {
+            if (!AppendScope(TokenAt(names[index - 1]), out)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // 범위까지 적은 이름을 out에 둔다. inClass는 클래스 바로 안인지다. 함수 안의 이름이면 거짓이다.
+    bool QualifiedNameOf(usize name, String& out, bool& inClass) noexcept {
+        const usize owner = parent_[name];
+        inClass = owner != IndexNone && ClassName(owner) != IndexNone;
         Array<usize> scopes(TextAllocator());
         for (usize scope = parent_[name]; scope != IndexNone; scope = parent_[scope]) {
             if (!IsPunct(scope, "{") ||
@@ -496,35 +911,48 @@ private:
     // 같다.
     bool Names(usize name, StringView written) noexcept {
         String qualified(TextAllocator());
-        if (!QualifiedNameOf(name, qualified)) {
-            return false;
-        }
-
-        return CodeFormatNameEndsWith(qualified.View(), written);
+        bool inClass = false;
+        return QualifiedNameOf(name, qualified, inClass) &&
+               CodeFormatNameEndsWith(qualified.View(), written);
     }
 
     // 구간의 이름이 가리키는 이 파일 안의 선언이다.
-    bool FindDeclaration(FormatRange range, usize last, usize use,
-                         FormatDeclaration& declaration) noexcept {
+    FormatLookup FindDeclaration(FormatRange range, usize last, usize use,
+                                 FormatDeclaration& declaration) noexcept {
         if (range.begin == last) {
             return FindNearest(TokenAt(last), use, declaration);
         }
 
         String written(TextAllocator());
         if (!AppendName(range, written)) {
-            return false;
+            return FormatLookup::Unclear;
         }
 
+        FormatLookup found = FormatLookup::Missing;
         for (usize index = use; index > 0; --index) {
             const usize name = index - 1;
-            if (IsWord(name, TokenAt(last)) && !IsPunct(Before(name), "::") &&
-                (IsAssigned(name) || IsPunct(name + 1, "{") || IsPunct(name + 1, "[")) &&
-                ReadDeclaration(name, declaration) && Names(name, written.View())) {
-                return true;
+            FormatDeclaration candidate;
+            if (!IsWord(name, TokenAt(last)) || IsPunct(Before(name), "::") ||
+                (!IsAssigned(name) && !IsPunct(name + 1, "{") && !IsPunct(name + 1, "[")) ||
+                !ReadDeclaration(name, candidate) || !Names(name, written.View())) {
+                continue;
             }
+
+            if (found != FormatLookup::Missing) {
+                // `a::Row::T`와 `b::Row::T`를 `Row::T`로 가를 수 없다.
+                return FormatLookup::Unclear;
+            }
+
+            declaration = candidate;
+            found = BranchEncloses(name, use) ? FormatLookup::Found : FormatLookup::Split;
         }
 
-        return false;
+        return found;
+    }
+
+    static CodeFormatGap GapOf(FormatLookup lookup) noexcept {
+        return lookup == FormatLookup::Split ? CodeFormatGap::Preprocessor
+                                             : CodeFormatGap::Declaration;
     }
 
     // 구간의 이름을 적은 그대로 out에 붙인다(맨 앞 `::`는 뺀다).
@@ -570,15 +998,48 @@ private:
                               open > range.begin &&
                               IsQualifiedName(FormatRange{range.begin, open}, last);
         if (enclosed && IsPunct(closer, "]")) {
-            ResolveName(FormatRange{range.begin, open}, last, use, true, depth, target);
+            const FormatElement element{true, ReadIndex(FormatRange{open + 1, closer})};
+            ResolveName(FormatRange{range.begin, open}, last, use, element, depth, target);
         } else if (enclosed) {
             ResolveCall(FormatRange{open + 1, closer}, last, use, depth, target);
         } else if (IsQualifiedName(range, last)) {
-            ResolveName(range, last, use, false, depth, target);
+            ResolveName(range, last, use, FormatElement{}, depth, target);
         } else {
             target.AddGap(HasMemberAccess(range) ? CodeFormatGap::Member
                                                  : CodeFormatGap::Expression);
         }
+    }
+
+    // 첨자가 십진 정수 리터럴 하나면 그 값이다(`Rows[0]`, `Rows[1u]`). 아니면 IndexNone이다.
+    usize ReadIndex(FormatRange range) const noexcept {
+        if (range.end != range.begin + 1 || tokens_[range.begin].kind != CodeTokenKind::Number) {
+            return IndexNone;
+        }
+
+        constexpr usize Decimal = 10;
+        // 원소가 이보다 많은 문구 표는 없다(넘침도 막는다).
+        constexpr usize MaxIndex = 1'000'000;
+        const StringView text = TokenAt(range.begin);
+        usize value = 0;
+        usize digits = 0;
+        while (digits < text.ByteCount() && text.Data()[digits] >= '0' &&
+               text.Data()[digits] <= '9') {
+            value = value * Decimal + static_cast<usize>(text.Data()[digits] - '0');
+            ++digits;
+            if (value > MaxIndex) {
+                return IndexNone;
+            }
+        }
+
+        const bool isOctal = digits > 1 && text.Data()[0] == '0';
+        for (usize index = digits; index < text.ByteCount(); ++index) {
+            const char c = text.Data()[index];
+            if (c != 'u' && c != 'U' && c != 'z' && c != 'Z' && c != 'l' && c != 'L') {
+                return IndexNone;
+            }
+        }
+
+        return digits == 0 || isOctal ? IndexNone : value;
     }
 
     // `a ? x : y`면 두 쪽을 모두 따라가고 참이다.
@@ -636,6 +1097,7 @@ private:
             }
 
             CodeFormatPattern pattern;
+            pattern.position = target.position;
             if (Keep(pattern.key.TryAssign(text.key.View())) &&
                 Keep(pattern.source.TryAssign(text.source.View()))) {
                 (void)Keep(target.patterns.TryPushBack(Move(pattern)));
@@ -647,13 +1109,16 @@ private:
         target.AddGap(CodeFormatGap::Expression);
     }
 
-    // 이름(isElement면 그 배열의 원소)을 따라간다. 이 파일에 없으면 다른 파일의 상수로 남긴다.
-    void ResolveName(FormatRange range, usize last, usize use, bool isElement, uint32 depth,
+    // 이름(element가 쓰이면 그 배열의 원소)을 따라간다. 이 파일에 없으면 다른 파일의 상수로 남긴다.
+    void ResolveName(FormatRange range, usize last, usize use, FormatElement element, uint32 depth,
                      FormatTarget& target) noexcept {
         FormatDeclaration declaration;
-        if (!FindDeclaration(range, last, use, declaration)) {
+        const FormatLookup lookup = FindDeclaration(range, last, use, declaration);
+        if (lookup == FormatLookup::Missing) {
             CodeFormatPattern pattern;
-            pattern.isElement = isElement;
+            pattern.isElement = element.isUsed;
+            pattern.element = element.index;
+            pattern.position = target.position;
             if (AppendName(range, pattern.name)) {
                 (void)Keep(target.patterns.TryPushBack(Move(pattern)));
             }
@@ -661,6 +1126,12 @@ private:
             return;
         }
 
+        if (lookup != FormatLookup::Found) {
+            target.AddGap(GapOf(lookup));
+            return;
+        }
+
+        target.isText = target.isText || declaration.IsText();
         const usize name = declaration.position;
         const usize scope = parent_[name];
         const bool inParens = scope != IndexNone && IsPunct(scope, "(");
@@ -674,42 +1145,42 @@ private:
             return;
         }
 
-        if (declaration.type != "TextLiteral" && declaration.type != "Text" &&
-            declaration.type != "auto") {
+        if (!declaration.IsText() && declaration.type != "auto") {
             target.AddGap(CodeFormatGap::Expression);
             return;
         }
 
-        if (!declaration.isConstant) {
-            if (scope != IndexNone && IsPunct(scope, "{") && ClassName(scope) != IndexNone) {
-                target.AddGap(CodeFormatGap::Member);
-                return;
-            }
+        if (!declaration.isStatic && scope != IndexNone && IsPunct(scope, "{") &&
+            ClassName(scope) != IndexNone) {
+            target.AddGap(CodeFormatGap::Member);
+            return;
+        }
 
-            if (IsReassigned(name)) {
-                target.AddGap(CodeFormatGap::Reassigned);
-                return;
-            }
+        if (!declaration.isConstant && MayChange(name, use)) {
+            target.AddGap(CodeFormatGap::Reassigned);
+            return;
         }
 
         if (inParens && IsPunct(name + 1, ":")) {
             // `for (const TextLiteral& text : Texts)`다.
             const FormatRange elements{name + 2, match_[scope]};
             usize elementsLast = IndexNone;
-            if (isElement || !IsQualifiedName(elements, elementsLast)) {
+            if (element.isUsed || !IsQualifiedName(elements, elementsLast)) {
                 target.AddGap(CodeFormatGap::Expression);
                 return;
             }
 
-            ResolveName(elements, elementsLast, name, true, depth + 1, target);
+            ResolveName(elements, elementsLast, name, FormatElement{true, IndexNone}, depth + 1,
+                        target);
             return;
         }
 
-        ResolveInitializer(name, isElement, depth, target);
+        ResolveInitializer(name, element, depth, target);
     }
 
-    // 선언한 뒤(그 선언이 보이는 끝까지) 값을 넣는 변수인지다.
-    bool IsReassigned(usize name) const noexcept {
+    // 상수가 아닌 변수 name의 값이 use에서 초깃값이 아닐 수 있는지다: 보이는 끝까지의
+    // 대입(되풀이하는 문장은 뒤의 대입도 본다), use 앞에서 원소에 대입하거나 주소·참조로 넘기는 것.
+    bool MayChange(usize name, usize use) const noexcept {
         const usize scope = parent_[name];
         usize end = scope == IndexNone ? tokens_.Size() : match_[scope];
         FormatRange body;
@@ -719,14 +1190,17 @@ private:
 
         for (usize index = name + 1; index < end && index < tokens_.Size(); ++index) {
             const usize before = Before(index);
-            if (!IsWord(index, TokenAt(name)) || !IsAssigned(index) || IsMemberAccess(before) ||
-                IsPunct(before, "::")) {
+            if (!IsWord(index, TokenAt(name)) || IsMemberAccess(before) || IsPunct(before, "::")) {
                 continue;
+            }
+
+            if (index < use && (IsElementAssigned(index) || IsPassedOn(index))) {
+                return true;
             }
 
             // 안쪽에서 새로 선언한 같은 이름은 다른 변수다.
             FormatDeclaration other;
-            if (!ReadDeclaration(index, other)) {
+            if (IsAssigned(index) && !ReadDeclaration(index, other)) {
                 return true;
             }
         }
@@ -734,8 +1208,39 @@ private:
         return false;
     }
 
-    // name의 초깃값을 따라간다(isElement면 배열의 원소 모두).
-    void ResolveInitializer(usize name, bool isElement, uint32 depth,
+    // `NAME[i] = …`·`NAME[i].value = …`인지다.
+    bool IsElementAssigned(usize name) const noexcept {
+        if (!IsPunct(name + 1, "[")) {
+            return false;
+        }
+
+        usize last = After(name + 1) - 1;
+        while (IsMemberAccess(last + 1) && IsIdentifier(last + 2)) {
+            last += 2;
+        }
+
+        return IsAssigned(last);
+    }
+
+    // `&NAME`이나 `F(…, NAME, …)`처럼 바꿀 수 있는 곳에 넘기는지다.
+    bool IsPassedOn(usize name) const noexcept {
+        const usize before = Before(name);
+        if (IsPunct(before, "&")) {
+            const usize head = Before(before);
+            return IsPunct(head, "(") || IsPunct(head, ",") || IsPunct(head, "=") ||
+                   IsPunct(head, "{") || IsWord(head, "return");
+        }
+
+        const usize scope = parent_[name];
+        const bool isArgument = scope != IndexNone && IsPunct(scope, "(") &&
+                                (before == scope || IsPunct(before, ",")) &&
+                                (IsPunct(name + 1, ",") || IsPunct(name + 1, ")"));
+        const usize callee = isArgument ? Before(scope) : IndexNone;
+        return IsName(callee) && !FormatIsOneOf(TokenAt(callee), FormatReadingCalls);
+    }
+
+    // name의 초깃값을 따라간다(element가 쓰이면 배열의 원소 — 자리를 모르면 모두).
+    void ResolveInitializer(usize name, FormatElement element, uint32 depth,
                             FormatTarget& target) noexcept {
         usize value = name + 1;
         const bool isArray = IsPunct(value, "[");
@@ -747,32 +1252,54 @@ private:
             return;
         }
 
-        if (isArray != isElement || (isArray && !IsPunct(value, "{"))) {
+        if (isArray != element.isUsed || (isArray && !IsPunct(value, "{"))) {
             target.AddGap(CodeFormatGap::Expression);
             return;
         }
 
-        if (!IsPunct(value, "{")) {
-            ResolvePattern(FormatRange{value, ExpressionEnd(value)}, name, depth + 1, target);
-            return;
-        }
-
-        const usize close = match_[value];
-        if (close == IndexNone) {
+        const bool isBraced = IsPunct(value, "{");
+        const usize end = isBraced ? match_[value] : ExpressionEnd(value);
+        if (end == IndexNone) {
             target.AddGap(CodeFormatGap::Unbalanced);
             return;
         }
 
-        if (!isArray) {
-            ResolvePattern(FormatRange{value + 1, close}, name, depth + 1, target);
+        if (!IsInOneBranch(name, end + 1)) {
+            target.AddGap(CodeFormatGap::Preprocessor);
             return;
         }
 
-        usize begin = value + 1;
-        while (begin < close && status_) {
-            const FormatRange element = NextPart(begin, close);
-            ResolvePattern(element, name, depth + 1, target);
+        const usize begin = isBraced ? value + 1 : value;
+        if (isArray) {
+            ResolveElements(FormatRange{begin, end}, name, element.index, depth, target);
+        } else {
+            ResolvePattern(FormatRange{begin, end}, name, depth + 1, target);
+        }
+    }
+
+    // name의 초깃값 목록에서 index번째(IndexNone이면 모든) 원소를 따라간다.
+    void ResolveElements(FormatRange list, usize name, usize index, uint32 depth,
+                         FormatTarget& target) noexcept {
+        // 배열 상수를 모을 때는 바깥 배열의 자리만 적는다.
+        const bool isOutermost = target.position == IndexNone;
+        bool isFound = false;
+        usize position = 0;
+        usize begin = list.begin;
+        while (begin < list.end && status_) {
+            const FormatRange element = NextPart(begin, list.end);
+            if (index == IndexNone || index == position) {
+                target.position = isOutermost ? position : target.position;
+                ResolvePattern(element, name, depth + 1, target);
+                isFound = true;
+            }
+
+            ++position;
             begin = element.end + 1;
+        }
+
+        target.position = isOutermost ? IndexNone : target.position;
+        if (!isFound) {
+            target.AddGap(CodeFormatGap::Expression);
         }
     }
 
@@ -788,12 +1315,13 @@ private:
 
     // ---- 인자 ----
 
-    // use 자리에서 넘긴 인자 식의 이름을 모두 out에 더한다. 따라가지 못하면 거짓이다.
-    bool ReadArguments(FormatRange range, usize use, Array<CodeFormatArgument>& out) noexcept {
+    // use 자리에서 넘긴 인자 식의 이름을 모두 out에 더한다. 따라가지 못하면 그 까닭이다.
+    CodeFormatGap ReadArguments(FormatRange range, usize use,
+                                Array<CodeFormatArgument>& out) noexcept {
         range = Unwrapped(range);
         if (range.IsEmpty()) {
             // `Span<const TextArgument>()`다.
-            return true;
+            return CodeFormatGap::None;
         }
 
         const usize closer = range.end - 1;
@@ -807,17 +1335,44 @@ private:
         }
 
         // `const TextArgument arguments[] = {…};`다.
-        FormatDeclaration declaration;
-        if (range.end - range.begin != 1 || !IsName(range.begin) ||
-            !FindNearest(TokenAt(range.begin), use, declaration) ||
-            declaration.type != "TextArgument" || !IsPunct(declaration.position + 1, "[")) {
-            return false;
+        if (range.end - range.begin != 1 || !IsName(range.begin)) {
+            return CodeFormatGap::Arguments;
         }
 
-        usize list = After(declaration.position + 1);
+        FormatDeclaration declaration;
+        const FormatLookup lookup = FindNearest(TokenAt(range.begin), use, declaration);
+        if (lookup == FormatLookup::Unclear || lookup == FormatLookup::Split) {
+            return GapOf(lookup);
+        }
+
+        const usize name = declaration.position;
+        if (lookup == FormatLookup::Missing || declaration.type != "TextArgument" ||
+            !IsPunct(name + 1, "[")) {
+            return CodeFormatGap::Arguments;
+        }
+
+        usize list = After(name + 1);
         list = IsPunct(list, "=") ? list + 1 : list;
-        return IsPunct(list, "{") && match_[list] != IndexNone &&
-               ReadArgumentList(FormatRange{list + 1, match_[list]}, declaration.position, out);
+        if (!IsPunct(list, "{") || match_[list] == IndexNone) {
+            return CodeFormatGap::Arguments;
+        }
+
+        if (!IsInOneBranch(name, match_[list] + 1)) {
+            return CodeFormatGap::Preprocessor;
+        }
+
+        if (!declaration.isConstant && MayChange(name, use)) {
+            return CodeFormatGap::Reassigned;
+        }
+
+        return ReadArgumentList(FormatRange{list + 1, match_[list]}, name, out);
+    }
+
+    // `{{…`·`{TextArgument{…`면 읽지 못해도 문구에 넘기는 인자다.
+    bool IsArgumentList(FormatRange range) const noexcept {
+        range = Unwrapped(range);
+        return IsPunct(range.begin, "{") &&
+               (IsPunct(range.begin + 1, "{") || IsWord(range.begin + 1, "TextArgument"));
     }
 
     bool IsSpanType(usize begin) const noexcept {
@@ -825,7 +1380,8 @@ private:
     }
 
     // `{이름, 값}, TextArgument{이름, 값}, …`다.
-    bool ReadArgumentList(FormatRange list, usize use, Array<CodeFormatArgument>& out) noexcept {
+    CodeFormatGap ReadArgumentList(FormatRange list, usize use,
+                                   Array<CodeFormatArgument>& out) noexcept {
         usize begin = list.begin;
         while (begin < list.end) {
             FormatRange element = NextPart(begin, list.end);
@@ -836,39 +1392,53 @@ private:
 
             if (element.IsEmpty() || !IsPunct(element.begin, "{") ||
                 match_[element.begin] != element.end - 1) {
-                return false;
+                return CodeFormatGap::Arguments;
             }
 
             const usize close = element.end - 1;
             const FormatRange name = NextPart(element.begin + 1, close);
-            if (name.end == close || !ReadArgumentName(name, use, out)) {
-                return false;
+            if (name.end == close) {
+                return CodeFormatGap::Arguments;
+            }
+
+            const CodeFormatGap gap = ReadArgumentName(name, use, out);
+            if (gap != CodeFormatGap::None) {
+                return gap;
             }
         }
 
-        return true;
+        return CodeFormatGap::None;
     }
 
-    bool ReadArgumentName(FormatRange range, usize use, Array<CodeFormatArgument>& out) noexcept {
+    CodeFormatGap ReadArgumentName(FormatRange range, usize use,
+                                   Array<CodeFormatArgument>& out) noexcept {
         CodeFormatArgument argument;
         StringView value;
-        if (range.end - range.begin == 1 && ReadPlainString(range.begin, value)) {
-            return Keep(argument.text.TryAssign(value)) && Keep(out.TryPushBack(Move(argument)));
-        }
-
         usize last = IndexNone;
-        if (!IsQualifiedName(range, last)) {
-            return false;
+        const bool isLiteral = range.end - range.begin == 1 && ReadPlainString(range.begin, value);
+        if (!isLiteral && !IsQualifiedName(range, last)) {
+            return CodeFormatGap::ArgumentName;
         }
 
-        FormatDeclaration declaration;
-        if (FindDeclaration(range, last, use, declaration)) {
-            return ReadStringConstant(declaration.position, value) &&
-                   Keep(argument.text.TryAssign(value)) && Keep(out.TryPushBack(Move(argument)));
+        if (!isLiteral) {
+            FormatDeclaration declaration;
+            const FormatLookup lookup = FindDeclaration(range, last, use, declaration);
+            if (lookup == FormatLookup::Unclear || lookup == FormatLookup::Split) {
+                return GapOf(lookup);
+            }
+
+            argument.isConstant = lookup == FormatLookup::Missing;
+            if (!argument.isConstant && !ReadStringConstant(declaration, value)) {
+                return CodeFormatGap::ArgumentName;
+            }
         }
 
-        argument.isConstant = true;
-        return AppendName(range, argument.text) && Keep(out.TryPushBack(Move(argument)));
+        if (argument.isConstant ? AppendName(range, argument.text)
+                                : Keep(argument.text.TryAssign(value))) {
+            (void)Keep(out.TryPushBack(Move(argument)));
+        }
+
+        return CodeFormatGap::None;
     }
 
     // 접두·접미·이스케이프가 없는 문자열 하나의 내용이다.
@@ -887,8 +1457,18 @@ private:
         return !value.Contains("\\", StringComparison::CaseSensitive);
     }
 
-    // `NAME = "x"`·`NAME{"x"}`·`NAME[] = "x"`의 x다.
-    bool ReadStringConstant(usize name, StringView& value) const noexcept {
+    // 바뀌지 않는 `NAME = "x"`·`NAME{"x"}`·`NAME[] = "x"`의 x다(매개변수의 기본값과 객체의 멤버는
+    // 아니다).
+    bool ReadStringConstant(const FormatDeclaration& declaration,
+                            StringView& value) const noexcept {
+        const usize name = declaration.position;
+        const usize scope = parent_[name];
+        if (!declaration.isConstant ||
+            (scope != IndexNone &&
+             (!IsPunct(scope, "{") || (ClassName(scope) != IndexNone && !declaration.isStatic)))) {
+            return false;
+        }
+
         usize index = name + 1;
         index = IsPunct(index, "[") ? After(index) : index;
         if (!IsPunct(index, "=") && !IsPunct(index, "{")) {
@@ -896,7 +1476,7 @@ private:
         }
 
         ++index;
-        return ReadPlainString(index, value) &&
+        return ReadPlainString(index, value) && IsInOneBranch(name, index + 2) &&
                (IsPunct(index + 1, ";") || IsPunct(index + 1, ",") || IsPunct(index + 1, "}"));
     }
 
@@ -919,18 +1499,17 @@ private:
         call.column = tokens_[format].column;
         const usize open = format + 1;
         const usize close = match_[open];
-        if (close == IndexNone) {
-            if (isStatic) {
-                call.gap = CodeFormatGap::Unbalanced;
-                (void)Keep(out_.calls.TryPushBack(Move(call)));
+        const bool isBalanced = close != IndexNone;
+        FormatRange pattern;
+        FormatRange arguments{open + 1, isBalanced ? close : open + 1};
+        if (!isStatic) {
+            if (isBalanced && arguments.IsEmpty()) {
+                // `settings.Format()`은 다른 타입의 함수다.
+                return;
             }
 
-            return;
-        }
-
-        FormatRange pattern;
-        FormatRange arguments{open + 1, close};
-        if (isStatic) {
+            pattern = FormatRange{PostfixBegin(before), before};
+        } else if (isBalanced) {
             // 패턴 식의 템플릿 인자에도 쉼표가 있을 수 있으므로 마지막 쉼표에서 나눈다.
             FormatRange part = NextPart(open + 1, close);
             while (part.end < close) {
@@ -938,15 +1517,9 @@ private:
                 arguments = FormatRange{part.end + 1, close};
                 part = NextPart(part.end + 1, close);
             }
-        } else if (arguments.IsEmpty()) {
-            // `settings.Format()`은 다른 타입의 함수다.
-            return;
-        } else {
-            pattern = FormatRange{PostfixBegin(before), before};
         }
 
         FormatTarget target{call.patterns, call.gap};
-        const bool argumentsRead = ReadArguments(arguments, format, call.arguments);
         if (IsPunct(Before(pattern.begin), ">")) {
             // `Pick<T>(x).Format(…)`의 `(x)`는 패턴이 아니다.
             target.AddGap(CodeFormatGap::CallResult);
@@ -954,18 +1527,31 @@ private:
             ResolvePattern(pattern, format, 0, target);
         }
 
-        const bool hasArguments = argumentsRead && !call.arguments.IsEmpty();
-        if (!isStatic && !hasArguments && !HasText(call.patterns)) {
+        CodeFormatGap argumentGap = isBalanced ? ReadArguments(arguments, format, call.arguments)
+                                               : CodeFormatGap::Unbalanced;
+        const bool isTextCall = isStatic || target.isText || HasText(call.patterns) ||
+                                !call.arguments.IsEmpty() ||
+                                (isBalanced && IsArgumentList(arguments));
+        if (!isTextCall && call.patterns.IsEmpty()) {
             // 인자도 패턴도 문구의 꼴이 아니다. 다른 타입의 Format이다.
             return;
         }
 
-        if (!argumentsRead) {
-            call.gap = CodeFormatGap::Arguments;
+        const usize begin = isStatic ? format : pattern.begin;
+        if (isBalanced && !IsInOneBranch(begin, close + 1)) {
+            argumentGap = CodeFormatGap::Preprocessor;
+        }
+
+        call.isUncertain = !isTextCall;
+        call.argumentsRead = argumentGap == CodeFormatGap::None;
+        if (!call.argumentsRead) {
+            call.gap = argumentGap;
             call.arguments.Clear();
         }
 
-        (void)Keep(out_.calls.TryPushBack(Move(call)));
+        if (ClassContextOf(format, call.classContext)) {
+            (void)Keep(out_.calls.TryPushBack(Move(call)));
+        }
     }
 
     static bool HasText(const Array<CodeFormatPattern>& patterns) noexcept {
@@ -1028,22 +1614,24 @@ private:
             return;
         }
 
-        const bool isText = declaration.type == "TextLiteral" || declaration.type == "Text";
+        const bool isText = declaration.IsText();
         StringView value;
         if (!isText && ((declaration.type != "StringView" && declaration.type != "char") ||
-                        !ReadStringConstant(name, value))) {
+                        !ReadStringConstant(declaration, value))) {
             return;
         }
 
         CodeFormatConstant constant;
-        if (!QualifiedNameOf(name, constant.name)) {
+        if (!QualifiedNameOf(name, constant.name, constant.inClass) ||
+            (constant.inClass && !declaration.isStatic)) {
             return;
         }
 
+        constant.isText = isText;
         constant.isArray = isText && isArray;
         if (isText) {
             FormatTarget target{constant.patterns, constant.gap};
-            ResolveInitializer(name, isArray, 0, target);
+            ResolveInitializer(name, FormatElement{isArray, IndexNone}, 0, target);
         } else if (!Keep(constant.value.TryAssign(value))) {
             return;
         }
@@ -1069,6 +1657,9 @@ private:
     Array<usize> match_;
     // 둘러싼 여는 괄호의 자리다(없으면 IndexNone).
     Array<usize> parent_;
+    // 토큰이 든 전처리 갈래와 갈래의 바깥 갈래다(0은 조건 밖).
+    Array<usize> branch_;
+    Array<usize> branchParent_;
     Result<void> status_ = Result<void>::Success();
 };
 
@@ -1081,7 +1672,8 @@ CodeFormatPattern::CodeFormatPattern() noexcept
 CodeFormatArgument::CodeFormatArgument() noexcept : text(TextAllocator()) {
 }
 
-CodeFormatCall::CodeFormatCall() noexcept : patterns(TextAllocator()), arguments(TextAllocator()) {
+CodeFormatCall::CodeFormatCall() noexcept
+    : classContext(TextAllocator()), patterns(TextAllocator()), arguments(TextAllocator()) {
 }
 
 CodeFormatConstant::CodeFormatConstant() noexcept
@@ -1109,9 +1701,15 @@ StringView CodeFormatGapText(CodeFormatGap gap) noexcept {
     case CodeFormatGap::Pointer:
         return "the pattern is behind a pointer";
     case CodeFormatGap::Reassigned:
-        return "the pattern variable is assigned after its declaration";
+        return "a variable may change after its declaration";
     case CodeFormatGap::UnknownName:
         return "a constant was not found or is ambiguous";
+    case CodeFormatGap::ArgumentName:
+        return "an argument name is not a string constant";
+    case CodeFormatGap::Declaration:
+        return "a declaration could not be read";
+    case CodeFormatGap::Preprocessor:
+        return "a preprocessor condition splits the call or a declaration";
     case CodeFormatGap::Expression:
         return "the pattern is not a text constant";
     }
@@ -1128,6 +1726,25 @@ bool CodeFormatNameEndsWith(StringView qualified, StringView written) noexcept {
     const usize rest = qualified.ByteCount() - written.ByteCount();
     return rest == 0 ||
            qualified.SliceBytes(0, rest).EndsWith(Separator, StringComparison::CaseSensitive);
+}
+
+bool CodeFormatIsMemberVisible(StringView qualified, StringView context) noexcept {
+    const auto parentOf = [](StringView name) noexcept {
+        constexpr StringView Separator = "::";
+        const usize at =
+            name.Find(Separator, StringComparison::CaseSensitive, StringSearchDirection::FromEnd);
+        return at == IndexNone ? StringView() : name.SliceBytes(0, at);
+    };
+    const StringView owner = parentOf(qualified);
+    while (!context.IsEmpty()) {
+        if (CodeFormatNameEndsWith(owner, context)) {
+            return true;
+        }
+
+        context = parentOf(context);
+    }
+
+    return false;
 }
 
 Result<void> ScanCodeFormats(StringView text, Span<const ScannedCodeText> texts,

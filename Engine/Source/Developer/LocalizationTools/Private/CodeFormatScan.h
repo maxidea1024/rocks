@@ -29,10 +29,16 @@ enum class CodeFormatGap : uint8 {
     CallResult,
     // 패턴을 포인터로 가리킨다.
     Pointer,
-    // 패턴 변수에 선언한 뒤 값을 넣는다.
+    // 패턴이나 인자의 변수에 선언한 뒤 값을 넣거나, 바꿀 수 있는 곳에 넘긴다.
     Reassigned,
     // 문구나 인자 이름의 상수를 찾지 못했거나 후보가 여럿이다.
     UnknownName,
+    // 인자의 이름이 문자열도, 그것을 값으로 가진 상수도 아니다(매개변수·바뀌는 변수·식).
+    ArgumentName,
+    // 쓰는 이름의 선언일 수 있는 자리를 읽지 못한다(`Text x(…)`, 구조화 바인딩, 초기 캡처 등).
+    Declaration,
+    // `#if` 갈래가 호출이나 초깃값을 나누거나, 선언이 다른 갈래에 있다.
+    Preprocessor,
     // 그 밖의 식이다.
     Expression
 };
@@ -46,8 +52,11 @@ struct CodeFormatPattern {
     CodeFormatPattern() noexcept;
 
     String name;
-    // name이 문구 배열이고 그 원소를 쓴다.
+    // name이 문구 배열이고 그 원소를 쓴다. element는 그 자리다(모르면 IndexNone — 모두 본다).
     bool isElement = false;
+    usize element = IndexNone;
+    // 문구 배열 상수(CodeFormatConstant)의 후보면 그 원소의 자리다.
+    usize position = IndexNone;
     String key;
     String source;
 };
@@ -66,9 +75,15 @@ struct CodeFormatCall {
 
     uint32 line = 0;
     uint32 column = 0;
-    // 처음 만난 까닭이다. None이 아니어도 patterns에는 따라간 후보가 있을 수 있다. arguments는
-    // gap이 Arguments·Unbalanced일 때만 비어 있고 뜻이 없다.
+    // 처음 만난 까닭이다. None이 아니어도 patterns에는 따라간 후보가 있을 수 있다.
     CodeFormatGap gap = CodeFormatGap::None;
+    // 넘긴 이름을 모두 읽었다. 아니면 arguments는 비어 있고 뜻이 없다.
+    bool argumentsRead = false;
+    // 문구의 Format인지 이 파일만으로는 모른다(`Title.Format(arguments)`). patterns의 이름이 문구
+    // 상수일 때만 호출이다.
+    bool isUncertain = false;
+    // 호출이 속한 클래스(`Outer::Inner`)다. 클래스 밖이면 비어 있다.
+    String classContext;
     Array<CodeFormatPattern> patterns;
     Array<CodeFormatArgument> arguments;
 };
@@ -79,6 +94,10 @@ struct CodeFormatConstant {
     CodeFormatConstant() noexcept;
 
     String name;
+    // 클래스 범위의 상수다(그 클래스 밖에서는 한정자를 적어야 한다).
+    bool inClass = false;
+    // 문구 상수다(아니면 글자 상수).
+    bool isText = false;
     // 문구 배열이다(patterns는 원소 모두).
     bool isArray = false;
     // 문구 상수면 후보, 글자 상수면 비어 있다.
@@ -99,6 +118,10 @@ struct CodeFormatScanResult {
 // 범위까지 적은 이름 qualified를 written으로 가리킬 수 있는지다(`rocks::ui::A`는 `A`·`ui::A`로
 // 가리킨다 — 이름의 경계에서 끝이 같다).
 bool CodeFormatNameEndsWith(StringView qualified, StringView written) noexcept;
+
+// 클래스 범위의 이름 qualified(`rocks::ui::Row::Title`)를 클래스 context(`Row`, `Row::Inner`)의
+// 코드가 한정자 없이 쓸 수 있는지다. 상속은 모르므로 거짓이다.
+bool CodeFormatIsMemberVisible(StringView qualified, StringView context) noexcept;
 
 // text(파일 하나)를 읽어 out을 채운다(out을 먼저 비운다). texts는 같은 text를 ScanCodeTexts로 읽은
 // 문구다(소스 순). collectConstants면 상수도 모은다(헤더). 오류: 할당 실패(그때 out은 부분

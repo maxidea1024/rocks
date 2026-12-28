@@ -200,10 +200,10 @@ public:
     // 않는다). id는 MetadataTextId·CategoryTextId(Localization/MetadataTextId.h)로 만들고,
     // sourceRevision은 CodeTextSourceRevision(source)다(원문이 바뀌면 번역이 낡음이 된다). 저장하지
     // 않고(TryGetPersistentForm은 Unsupported — 키 보기는 ReadTextKeyPart로 id를 읽는다), Format의
-    // pattern으로 쓰면 Fatal이다(Text 인자로는 된다). 보통 노드(참조 계수)다. 에디터 표시
-    // 조회(ObjectRuntime Object/EditorDisplayText.h)가 만든다. 오류: id가 0이거나 source가 비면
-    // InvalidArgument, MaxTextSourceBytes를 넘으면 CapacityExceeded, 잘못된 UTF-8은 그 검사 오류,
-    // 할당 실패(시험 override)는 그 오류다.
+    // pattern으로 쓰면 Format의 계약 위반이다(Text 인자로는 된다). 보통 노드(참조 계수)다. 에디터
+    // 표시 조회(ObjectRuntime Object/EditorDisplayText.h)가 만든다. 오류: id가 0이거나 source가
+    // 비면 InvalidArgument, MaxTextSourceBytes를 넘으면 CapacityExceeded, 잘못된 UTF-8은 그 검사
+    // 오류, 할당 실패(시험 override)는 그 오류다.
     //
     // 사용 예:
     //   auto help = Text::Metadata(MetadataTextId(owner, field.id, MetadataTextKind::FieldHelp),

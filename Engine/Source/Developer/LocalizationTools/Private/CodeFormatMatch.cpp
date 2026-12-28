@@ -41,34 +41,108 @@ ResolvedFormatCall::ResolvedFormatCall() noexcept
     : patterns(TextAllocator()), arguments(TextAllocator()) {
 }
 
-const CodeFormatConstant* CodeFormatMatcher::Find(const CodeFormatFile& file, StringView written,
-                                                  bool isText, bool isArray) const noexcept {
-    const CodeFormatConstant* anywhere = nullptr;
-    const CodeFormatConstant* inModule = nullptr;
-    usize anywhereCount = 0;
-    usize moduleCount = 0;
+CodeFormatMatcher::Found CodeFormatMatcher::Find(const CodeFormatFile& file, StringView context,
+                                                 StringView written, bool isText,
+                                                 bool isArray) const noexcept {
+    // 한 자리의 후보다. 둘 이상이면 어느 것인지 모른다.
+    struct Candidates {
+        const CodeFormatConstant* first = nullptr;
+        usize count = 0;
+
+        void Add(const CodeFormatConstant& constant) noexcept {
+            first = first ? first : &constant;
+            ++count;
+        }
+
+        Found Only() const noexcept {
+            return count == 1 ? Found{first, false} : Found{nullptr, count != 0};
+        }
+    };
+
+    Candidates members;
+    Candidates inModule;
+    Candidates anywhere;
+    const bool isQualified = written.Contains("::", StringComparison::CaseSensitive);
+    bool isOtherMember = false;
     for (const CodeFormatFile& candidate : files_) {
         const bool sameModule = candidate.root == file.root && candidate.domain == file.domain;
         for (const CodeFormatConstant& constant : candidate.scan.constants) {
-            if (constant.value.IsEmpty() != isText || (isText && constant.isArray != isArray) ||
+            if (constant.isText != isText || constant.isArray != isArray ||
                 !CodeFormatNameEndsWith(constant.name.View(), written)) {
                 continue;
             }
 
-            anywhere = &constant;
-            ++anywhereCount;
+            if (constant.inClass && !isQualified) {
+                if (CodeFormatIsMemberVisible(constant.name.View(), context)) {
+                    members.Add(constant);
+                } else {
+                    isOtherMember = true;
+                }
+
+                continue;
+            }
+
+            anywhere.Add(constant);
             if (sameModule) {
-                inModule = &constant;
-                ++moduleCount;
+                inModule.Add(constant);
             }
         }
     }
 
-    if (moduleCount != 0) {
-        return moduleCount == 1 ? inModule : nullptr;
+    if (members.count != 0) {
+        return members.Only();
     }
 
-    return anywhereCount == 1 ? anywhere : nullptr;
+    if (isOtherMember && !context.IsEmpty()) {
+        // 상속한 상수일 수 있다(기반 클래스는 읽지 않는다).
+        return Found{nullptr, true};
+    }
+
+    return inModule.count != 0 ? inModule.Only() : anywhere.Only();
+}
+
+Result<void> CodeFormatMatcher::AddPattern(const CodeFormatFile& file, const CodeFormatCall& call,
+                                           const CodeFormatPattern& pattern,
+                                           ResolvedFormatCall& out) const noexcept {
+    const auto addGap = [&out](CodeFormatGap gap) noexcept {
+        out.gap = out.gap == CodeFormatGap::None ? gap : out.gap;
+    };
+    if (pattern.name.IsEmpty()) {
+        return out.patterns.TryPushBack(&pattern);
+    }
+
+    const Found found =
+        Find(file, call.classContext.View(), pattern.name.View(), true, pattern.isElement);
+    out.isTextCall = out.isTextCall || found.constant || found.isAmbiguous;
+    if (!found.constant) {
+        addGap(CodeFormatGap::UnknownName);
+        return Result<void>::Success();
+    }
+
+    addGap(found.constant->gap);
+    bool isFound = false;
+    for (const CodeFormatPattern& inner : found.constant->patterns) {
+        if (pattern.element != IndexNone && inner.position != pattern.element) {
+            continue;
+        }
+
+        isFound = true;
+        // 다른 상수를 가리키는 상수는 더 따라가지 않는다.
+        if (!inner.name.IsEmpty()) {
+            addGap(CodeFormatGap::UnknownName);
+            continue;
+        }
+
+        if (auto pushed = out.patterns.TryPushBack(&inner); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (!isFound) {
+        addGap(CodeFormatGap::Expression);
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> CodeFormatMatcher::Resolve(const CodeFormatFile& file, const CodeFormatCall& call,
@@ -76,59 +150,35 @@ Result<void> CodeFormatMatcher::Resolve(const CodeFormatFile& file, const CodeFo
     out.patterns.Clear();
     out.arguments.Clear();
     out.gap = call.gap;
-    if (call.gap == CodeFormatGap::Arguments || call.gap == CodeFormatGap::Unbalanced) {
+    out.isTextCall = !call.isUncertain;
+    for (const CodeFormatPattern& pattern : call.patterns) {
+        if (auto added = AddPattern(file, call, pattern, out); !added) {
+            return added;
+        }
+    }
+
+    // 넘긴 이름을 다 알지 못하면 어느 후보와도 견줄 수 없다.
+    if (!call.argumentsRead) {
+        out.patterns.Clear();
         return Result<void>::Success();
     }
 
     for (const CodeFormatArgument& argument : call.arguments) {
         StringView name = argument.text.View();
         if (argument.isConstant) {
-            const CodeFormatConstant* constant = Find(file, name, false, false);
-            if (!constant) {
-                // 넘긴 이름을 다 알지 못하면 어느 후보와도 견줄 수 없다.
+            const Found found = Find(file, call.classContext.View(), name, false, false);
+            if (!found.constant) {
+                out.patterns.Clear();
                 out.arguments.Clear();
                 out.gap = CodeFormatGap::UnknownName;
                 return Result<void>::Success();
             }
 
-            name = constant->value.View();
+            name = found.constant->value.View();
         }
 
         if (auto pushed = out.arguments.TryPushBack(name); !pushed) {
             return pushed;
-        }
-    }
-
-    const auto addGap = [&out](CodeFormatGap gap) noexcept {
-        out.gap = out.gap == CodeFormatGap::None ? gap : out.gap;
-    };
-    for (const CodeFormatPattern& pattern : call.patterns) {
-        if (pattern.name.IsEmpty()) {
-            if (auto pushed = out.patterns.TryPushBack(&pattern); !pushed) {
-                return pushed;
-            }
-
-            continue;
-        }
-
-        const CodeFormatConstant* constant =
-            Find(file, pattern.name.View(), true, pattern.isElement);
-        if (!constant) {
-            addGap(CodeFormatGap::UnknownName);
-            continue;
-        }
-
-        addGap(constant->gap);
-        for (const CodeFormatPattern& inner : constant->patterns) {
-            // 다른 상수를 가리키는 상수는 더 따라가지 않는다.
-            if (!inner.name.IsEmpty()) {
-                addGap(CodeFormatGap::UnknownName);
-                continue;
-            }
-
-            if (auto pushed = out.patterns.TryPushBack(&inner); !pushed) {
-                return pushed;
-            }
         }
     }
 

@@ -75,8 +75,8 @@ bool Mismatch(const TextNode& pattern, StringView problem, StringView name) noex
 } // namespace
 
 void ReportTextContract(const char* message) noexcept {
-    StopOnTextContract(message);
     Log::Error(LogLocalization, "{Problem}", message);
+    StopOnTextContract(message);
 }
 
 bool FormatArgumentsMatchPattern(const TextNode& pattern, Span<const TextArgument> arguments,

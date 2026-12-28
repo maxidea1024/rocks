@@ -236,10 +236,10 @@ TEST(TextCheckFormats_ListsCallsItCannotFollow) {
          "", "the pattern is behind a pointer\n"},
         {"void F() { TextLiteral text = BothText; if (c) { text = NameText; }\n"
          "  Use(text.Format({{\"Name\", x}})); }\n",
-         "", "the pattern variable is assigned after its declaration\n"},
+         "", "a variable may change after its declaration\n"},
         {"void F() { TextLiteral text = BothText;\n"
          "  for (;;) { Use(text.Format({{\"Name\", x}})); text = NameText; } }\n",
-         "", "the pattern variable is assigned after its declaration\n"},
+         "", "a variable may change after its declaration\n"},
         {"auto a = MissingText.Format({{\"Name\", x}});\n", "",
          "a constant was not found or is ambiguous\n"},
         {"auto a = BothText.Format({{MissingArgument, x}});\n", "",
@@ -316,7 +316,9 @@ TEST(TextCheckFormats_FindsConstantsInHeaders) {
     CheckCase({"auto a = ui::SharedText::Title.Format({{\"Name\", x}});\n", missing, ""}, header);
     CheckCase({"auto a = Text::Format(SharedText::Title, {{\"Name\", x}});\n", missing, ""},
               header);
-    CheckCase({"auto a = Title.Format({{\"Name\", x}, {SharedText::KindArgument, y}});\n", "", ""},
+    CheckCase({"auto a = SharedText::Title.Format({{\"Name\", x}, "
+               "{SharedText::KindArgument, y}});\n",
+               "", ""},
               header);
     CheckCase({"auto a = ui::Rows[index].Format({{\"Name\", x}});\n",
                "match text 'Alpha.RowKind': missing 'Kind'\n", ""},
@@ -368,6 +370,209 @@ TEST(TextCheckFormats_ChecksInvariantPatterns) {
                "match the Invariant text \"\\\"{A}\\\"\\n{B}\": missing 'B'\n", ""});
     CheckCase({"auto a = Invariant(\"{A\").Format({{\"A\", x}});\n",
                "error: the Invariant text \"{A\" is not a valid format pattern\n", ""});
+}
+
+// 전처리 갈래가 호출·초깃값을 나누거나 선언이 다른 갈래에 있으면 대조하지 않는다(갈래마다 다른
+// 코드라 이어 붙이면 거짓 오류가 된다).
+TEST(TextCheckFormats_DoesNotJoinPreprocessorBranches) {
+    const StringView split = "a preprocessor condition splits the call or a declaration\n";
+    CheckCase({"auto a = BothText.Format({{\"Name\", x},\n#if A\n{\"Count\", 1},\n#else\n"
+               "{\"Count\", 2},\n#endif\n});\n",
+               "", split});
+    CheckCase({"void F() {\n#if A\n const Text text = NameText;\n#else\n"
+               " const Text text = BothText;\n#endif\n Use(text.Format({{\"Name\", x}})); }\n",
+               "", split});
+    CheckCase({"const TextLiteral text =\n#if A\n NameText;\n#else\n BothText;\n#endif\n"
+               "auto a = text.Format({{\"Name\", x}});\n",
+               "", split});
+    CheckCase({"void F() { const TextArgument arguments[] = {{\"Name\", x},\n#ifdef A\n"
+               " {\"Count\", 1},\n#endif\n };\n Use(BothText.Format(arguments)); }\n",
+               "", split});
+
+    // 같은 갈래 안이거나 선언이 바깥 갈래면 견준다.
+    CheckCase({"#ifndef GUARD\n#if A\nconst TextLiteral text = BothText;\n#ifdef B\n"
+               "auto a = text.Format({{\"Name\", x}});\n#endif\n#endif\n#endif\n",
+               MissingCount, ""});
+}
+
+// 인자 이름은 바뀌지 않는 문자열 상수만 읽는다.
+TEST(TextCheckFormats_ReadsOnlyConstantArgumentNames) {
+    const StringView forms[] = {
+        "void F() { StringView name = \"Name\"; if (c) { name = \"Count\"; }\n"
+        "  Use(NameText.Format({{name, x}})); }\n",
+        "Text F(StringView name = \"Count\", int n = 0) { return NameText.Format({{name, n}}); }\n",
+        "void F() { const char* name = \"Count\"; Use(NameText.Format({{name, x}})); }\n",
+        "struct A { const StringView name = \"Count\";\n"
+        "  Text F() { return NameText.Format({{name, x}}); } };\n",
+        "auto a = NameText.Format({{names[0], x}});\n"};
+    for (const StringView form : forms) {
+        CheckCase({form, "", "an argument name is not a string constant\n"});
+    }
+
+    CheckCase({"struct A { static constexpr StringView Name = \"Name\";\n"
+               "  Text F() { return BothText.Format({{Name, x}}); } };\n",
+               MissingCount, ""});
+}
+
+// 한정자 없는 이름은 그 클래스의 코드에서만 클래스 상수를 가리킨다.
+TEST(TextCheckFormats_KeepsClassConstantsInTheirClass) {
+    const StringView header =
+        "struct Other { static constexpr TextLiteral Title = Loc(\"Alpha.Other\", \"{Kind}\"); };\n"
+        "ROCKS_STRUCT()\nstruct Panel {\n"
+        "    static constexpr TextLiteral Head = Loc(\"Alpha.Head\", \"{Name} {Kind}\");\n"
+        "    Text Make();\n};\n"
+        "constexpr TextLiteral Foot = Loc(\"Alpha.Foot\", \"{Kind}\");\n"
+        "struct Base { static constexpr TextLiteral Foot = Loc(\"Alpha.Base\", \"{Name}\"); };\n";
+    // 앞에서 닫힌 클래스의 상수를 멤버 정의가 쓴다.
+    CheckCase({"struct Row { static constexpr TextLiteral Title = NameText; Text Make(); };\n"
+               "Text Row::Make() { return Title.Format({{\"Name\", x}}); }\n",
+               "", ""},
+              header);
+    CheckCase({"struct Row { static constexpr TextLiteral Title = BothText; ~Row(); };\n"
+               "Row::~Row() { Use(Title.Format({{\"Name\", x}})); }\n",
+               MissingCount, ""},
+              header);
+    CheckCase({"Text Panel::Make() { return Head.Format({{\"Name\", x}}); }\n",
+               "match text 'Alpha.Head': missing 'Kind'\n", ""},
+              header);
+    CheckCase({"Panel::Panel() : a_{1}, b_(Head.Format({{\"Name\", x}})) {}\n",
+               "match text 'Alpha.Head': missing 'Kind'\n", ""},
+              header);
+
+    // 다른 클래스의 것은 후보가 아니고, 상속했을 수 있으면 namespace의 것도 정하지 않는다.
+    const StringView unknown = "a constant was not found or is ambiguous\n";
+    CheckCase({"Text Row::Make() { return Title.Format({{\"Name\", x}}); }\n", "", unknown},
+              header);
+    CheckCase({"Text Make() { return Title.Format({{\"Name\", x}}); }\n", "", unknown}, header);
+    CheckCase({"Text Row::Make() { return Foot.Format({{\"Name\", x}}); }\n", "", unknown}, header);
+    CheckCase({"Text Make() { return Foot.Format({{\"Kind\", x}}); }\n", "", ""}, header);
+
+    // 메서드 본문은 클래스에서 뒤에 선언한 이름도 본다.
+    CheckCase({"constexpr TextLiteral text = BothText;\n"
+               "struct Row { Text Make() { return text.Format({{\"Name\", x}}); }\n"
+               "  static constexpr TextLiteral text = NameText; };\n",
+               "", "a declaration could not be read\n"});
+}
+
+// 매크로·템플릿·속성이 붙은 클래스도 클래스다: 객체의 멤버는 기본값이 있어도 따라가지 않는다.
+TEST(TextCheckFormats_RecognizesDecoratedClasses) {
+    const StringView heads[] = {"ROCKS_STRUCT()\nstruct Row",
+                                "template <typename T, usize N = 4> struct Row",
+                                "template <class T> class ROCKS_ALPHA_API Row final",
+                                "struct alignas(16) Row",
+                                "struct [[nodiscard]] Row : public Base<int>",
+                                "template <> struct Row<int>"};
+    for (const StringView head : heads) {
+        const String source =
+            Joined(head, " { Text title = NameText;\n  Text Make() const { return "
+                         "title.Format({{\"Name\", x}, {\"Count\", 1}}); } };\n");
+        CheckCase({source.View(), "", "the pattern is a member\n"});
+    }
+
+    // 클래스가 아닌 중괄호다.
+    CheckCase({"enum class Kind { A };\ntemplate <class T> void F() {\n"
+               "  Text text = BothText; Use(text.Format({{\"Name\", x}})); }\n",
+               MissingCount, ""});
+}
+
+// 더 가까운 선언을 읽지 못하면 바깥의 같은 이름으로 가지 않는다.
+TEST(TextCheckFormats_StopsAtDeclarationsItCannotRead) {
+    const StringView forms[] = {
+        "void F() { const Text text(NameText); Use(text.Format({{\"Name\", x}})); }\n",
+        "void F() { for (const auto& [id, text] : rows) { Use(text.Format({{\"Name\", x}})); } }\n",
+        "void F() { auto f = [text = NameText]() { return text.Format({{\"Name\", x}}); }; }\n",
+        "void F() { const TextLiteral a = NameText, text = NameText;\n"
+        "  Use(text.Format({{\"Name\", x}})); }\n",
+        "void F() { const decltype(NameText) text = NameText;\n"
+        "  Use(text.Format({{\"Name\", x}})); }\n"};
+    for (const StringView form : forms) {
+        const String source = Joined("constexpr TextLiteral text = BothText;\n", form);
+        CheckCase({source.View(), "", "a declaration could not be read\n"});
+    }
+
+    const StringView parameters[] = {
+        "struct A { A(TextLiteral text) : line_(text.Format({{\"Name\", x}})) {} };\n",
+        "Text F(const TextLiteral& text) requires requires { x; } {\n"
+        "  return text.Format({{\"Name\", x}}); }\n"};
+    for (const StringView form : parameters) {
+        const String source = Joined("constexpr TextLiteral text = BothText;\n", form);
+        CheckCase({source.View(), "", "the pattern is a function parameter\n"});
+    }
+
+    // 문장의 변수는 else까지 보인다.
+    CheckCase({"constexpr TextLiteral text = BothText;\n"
+               "constexpr TextLiteral Table[] = {NameText};\n"
+               "void F() { for (const TextLiteral& text : Table) if (c) { Use(1); } else {\n"
+               "  Use(text.Format({{\"Name\", x}})); }\n"
+               "  if (const TextLiteral& text = NameText; c) { Use(1); } else if (d) Use(2);\n"
+               "  else Use(text); }\n",
+               "", ""});
+    // 캡처한 이름은 바깥 변수다.
+    CheckCase({"void F() { const Text text = BothText;\n"
+               "  auto f = [&text] { return text.Format({{\"Name\", x}}); }; }\n",
+               MissingCount, ""});
+}
+
+// 바뀔 수 있는 변수는 초깃값으로 견주지 않는다. 읽기만 하는 호출은 상관없다.
+TEST(TextCheckFormats_DoesNotTrustVariablesThatMayChange) {
+    const StringView forms[] = {
+        "void F() { Text text = NameText; Pick(kind, text);\n"
+        "  Use(text.Format({{\"Name\", x}, {\"Count\", 1}})); }\n",
+        "void F() { Text text = NameText; Fill(&text);\n"
+        "  Use(text.Format({{\"Name\", x}, {\"Count\", 1}})); }\n",
+        "void F() { TextLiteral rows[] = {NameText}; rows[0] = BothText;\n"
+        "  Use(rows[0].Format({{\"Name\", x}, {\"Count\", 1}})); }\n",
+        "void F() { TextArgument arguments[] = {{\"Name\", x}, {\"Kind\", y}};\n"
+        "  arguments[1] = {\"Count\", 1}; Use(BothText.Format(arguments)); }\n"};
+    for (const StringView form : forms) {
+        CheckCase({form, "", "a variable may change after its declaration\n"});
+    }
+
+    CheckCase({"void F() { Text text = BothText; const bool same = a && text;\n"
+               "  Use(Text::Format(text, {{\"Name\", x}})); Pick(kind, text); }\n",
+               MissingCount, ""});
+}
+
+// 정수 첨자면 그 원소만 본다.
+TEST(TextCheckFormats_ChecksOnlyTheIndexedElement) {
+    const StringView table = "constexpr TextLiteral Table[] = {NameText, BothText};\n";
+    const String first = Joined(table, "auto a = Table[0].Format({{\"Name\", x}});\n");
+    CheckCase({first.View(), "", ""});
+    const String second = Joined(table, "auto a = Table[1u].Format({{\"Name\", x}});\n");
+    CheckCase({second.View(), MissingCount, ""});
+    const String outside = Joined(table, "auto a = Table[2].Format({{\"Name\", x}});\n");
+    CheckCase({outside.View(), "", "the pattern is not a text constant\n"});
+
+    const StringView header = "constexpr TextLiteral Rows[] = {Loc(\"Alpha.Row\", \"{Name}\"),\n"
+                              "    Loc(\"Alpha.RowKind\", \"{Name} {Kind}\")};\n";
+    CheckCase({"auto a = Rows[0].Format({{\"Name\", x}});\n", "", ""}, header);
+    CheckCase({"auto a = Rows[1].Format({{\"Name\", x}});\n",
+               "match text 'Alpha.RowKind': missing 'Kind'\n", ""},
+              header);
+}
+
+// 문구의 Format인데 인자나 괄호를 읽지 못하면 세어서 알린다. 문구인지 모르면 상수를 찾아 정한다.
+TEST(TextCheckFormats_CountsTextCallsItCannotRead) {
+    const StringView header = "struct Common { static constexpr TextLiteral Title = "
+                              "Loc(\"Alpha.Title\", \"{Name}\"); };\n"
+                              "constexpr StringView Empty = \"\";\n";
+    const StringView unread = "the arguments are not a braced list\n";
+    CheckCase(
+        {"auto a = Common::Title.Format({});\n", "match text 'Alpha.Title': missing 'Name'\n", ""},
+        header);
+    CheckCase({"auto a = Common::Title.Format(arguments.View());\n", "", unread}, header);
+    CheckCase({"Text F(const TextLiteral& text, Span<const TextArgument> arguments) {\n"
+               "  return text.Format(arguments); }\n",
+               "", unread});
+    CheckCase({"auto a = NameText.Format({{\"Name\", x}\n", "", "the brackets do not match\n"});
+
+    // 문구가 아닌 것을 알거나 끝내 모르면 세지 않는다.
+    const String source = Joined(Texts, "auto a = Empty.Format(arguments);\n"
+                                        "auto b = unknown_.Format(value);\n"
+                                        "auto c = Make().Format(value);\n");
+    CapturedOutput captured;
+    CHECK(RunFormats(source.View(), header, captured) == TextCheckCommandSuccess);
+    CHECK(captured.out.View().IsEmpty());
 }
 
 // --formats가 없으면 개수만 낸다. 두 번 주면 사용법 오류다.
