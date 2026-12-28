@@ -2231,7 +2231,8 @@ Result<bool> RenderSceneSubsystem::BuildSkinPose(FrameArena& arena, Primitive& p
             out.id = primitive.instance;
             out.bones =
                 Span<const render::RenderSkinBone>(copiedBones.Value().Data(), bones.Size());
-            out.teleport = false;
+            out.teleport =
+                primitive.poseSent && component.DiscardsMotionAfter(primitive.poseFrameSent);
             out.morphWeights = copiedWeights.Value();
             primitive.poseInFlight = true;
             primitive.poseFrameInFlight = component.SkinningFrame();

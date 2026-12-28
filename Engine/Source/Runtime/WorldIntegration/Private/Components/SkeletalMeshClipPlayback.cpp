@@ -184,6 +184,8 @@ Result<void> SkeletalMeshComponent::SetPosition(float seconds, bool fireEvents) 
     const float previous = clipTime_;
     clipTime_ = seconds;
     ClampClipTime();
+    // 건너뛴 시간을 보간하지 않는다.
+    needsFreshPose_ = true;
     Span<const AnimationBlendSamplePlayback> samples;
     if (LoadedAnimationBlend() != nullptr) {
         blendPlayback_->SetPosition(clipTime_);
@@ -310,18 +312,26 @@ ClipTravel SkeletalMeshComponent::AdvanceSingleNode(double deltaSeconds) noexcep
     return travel;
 }
 
-Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
-    const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
+int32 SkeletalMeshComponent::ClipRequiredLod() const noexcept {
     // 렌더 몫이 없는 메시는 모든 본이다(LOD 표지 0).
-    const int32 lodCount = static_cast<int32>(mesh->lods.Size());
-    int32 lod = PredictedLod();
-    lod = lodCount == 0 ? 0 : (lod < 0 ? 0 : (lod >= lodCount ? lodCount - 1 : lod));
-    if (lod == clipRequiredLod_ && BoneVisibilityVersion() == clipRequiredVisibility_ &&
-        VisibilityBasedPoseTick() == clipRequiredPoseTick_ &&
-        FollowerRevision() == clipRequiredFollowers_) {
+    const int32 lodCount = NumLods();
+    return lodCount == 0 ? 0 : math::Clamp(PredictedLod(), 0, lodCount - 1);
+}
+
+bool SkeletalMeshComponent::HasCurrentRequiredBones() const noexcept {
+    return ClipRequiredLod() == clipRequiredLod_ &&
+           BoneVisibilityVersion() == clipRequiredVisibility_ &&
+           VisibilityBasedPoseTick() == clipRequiredPoseTick_ &&
+           FollowerRevision() == clipRequiredFollowers_;
+}
+
+Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
+    if (HasCurrentRequiredBones()) {
         return Result<void>::Success();
     }
 
+    const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
+    const int32 lod = ClipRequiredLod();
     const usize boneCount = mesh->bones.BoneCount();
     if (clipLocal_.Size() != boneCount) {
         clipLocalShown_ = false;
@@ -361,7 +371,7 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
 
     RequiredBonesInput input;
     input.extraBones = clipExtraBones_.View();
-    input.lodRequiredBones = lodCount == 0
+    input.lodRequiredBones = mesh->lods.IsEmpty()
                                  ? clipAllBones_.View()
                                  : mesh->lods[static_cast<usize>(lod)].requiredBones.View();
     input.excludedBones = clipExcludedBones_.View();
@@ -429,11 +439,11 @@ SkeletalMeshComponent::AppendRequiredBonesForLeader(Array<uint16>& bones) const 
     return AppendClothCollisionBones(*mesh, lod, &leaderBones, bones);
 }
 
-void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
+bool SkeletalMeshComponent::ComputeAnimationPose() noexcept {
     const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
     const Span<Transform3f> component = MutableComponentSpace();
     if (mesh == nullptr || component.Size() != mesh->bones.BoneCount()) {
-        return;
+        return false;
     }
 
     // 평가는 필요 뼈만 쓰므로 섞기 결과를 먼저 애니메이션 pose로 되돌린다(Tick 밖 평가가 섞인 값을
@@ -451,10 +461,11 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
 
         clipCurves_.Clear();
         RestoreReferencePose();
-        return;
+        return false;
     }
 
-    // 관성 블렌드를 시작하면 지금 보이는 pose에서 잇는다. 필요 본이 바뀌면 clipLocal_이 기준 pose로
+    // 관성 블렌드를 시작하면 마지막으로 계산한 pose에서 잇는다. 보간하는 동안 보이는 pose는 그것을
+    // 따라가므로 함께 이어진다. 필요 본이 바뀌면 clipLocal_이 기준 pose로
     // 바뀌므로 그 전에 넣는다. 그래프를 재생하면 컴포지션의 요청은 갱신할 때 Slot 노드가 읽는다.
     const bool playsGraph = IsAnimationGraphPlaying();
     if (!playsGraph) {
@@ -473,7 +484,7 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
         Log::Warning(LogSkeletalMeshClipPlayback,
                      "Required bones of skinned mesh {Mesh} could not be built: {Error}",
                      GetSkinnedAsset().asset, ErrorCodeName(ensured.Error()));
-        return;
+        return false;
     }
 
     if (!hasLocalPose) {
@@ -491,7 +502,7 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
             Log::Warning(LogSkeletalMeshClipPlayback,
                          "Animation graph {Asset} could not be evaluated: {Error}",
                          animationGraph_.asset, ErrorCodeName(evaluated.Error()));
-            return;
+            return false;
         }
     } else if (auto evaluated = EvaluateLocalPose(*mesh, clipRequired_, clipLocal_.View(),
                                                   component, clipCurves_, UsesBaseCurves);
@@ -510,12 +521,7 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
     }
 
     ApplyPostProcess(*mesh);
-    FillAnimationPose(*mesh, component);
-    clipPoseApplied_ = true;
-    clipLocalShown_ = true;
-    // 새 애니메이션 pose라 섞기 결과는 없어졌다(PhysicsModule 9.5절 PH9d2).
-    poseBlended_ = false;
-    OnPoseWritten();
+    return true;
 }
 
 void SkeletalMeshComponent::FillAnimationPose(const SkinnedMeshShared& mesh,
@@ -524,7 +530,7 @@ void SkeletalMeshComponent::FillAnimationPose(const SkinnedMeshShared& mesh,
     if (previewPose_) {
         const Span<const uint16> bones =
             previewPose_->changed ? clipAllBones_.View() : clipRequired_.Component();
-        previewPose_->Fill(mesh.bones, bones, clipLocal_.View(), component);
+        previewPose_->Fill(mesh.bones, bones, ShownLocalPose(), component);
         previewPose_->changed = false;
         if (previewPose_->offsets.IsEmpty()) {
             previewPose_.Reset();
@@ -534,7 +540,7 @@ void SkeletalMeshComponent::FillAnimationPose(const SkinnedMeshShared& mesh,
     }
 #endif
 
-    FillComponentSpace(mesh.bones, clipLocal_.View(), clipRequired_.Component(), component);
+    FillComponentSpace(mesh.bones, ShownLocalPose(), clipRequired_.Component(), component);
 }
 
 Result<void> SkeletalMeshComponent::EvaluateLocalPose(const SkinnedMeshShared& mesh,
@@ -661,6 +667,7 @@ void SkeletalMeshComponent::EvaluateBaseCurves(CurveSet& curves) noexcept {
 
 void SkeletalMeshComponent::RestoreReferencePose() noexcept {
     clipLocalShown_ = false;
+    CatchUpShownPose();
     ForgetInertialPose();
 
     if (!clipPoseApplied_) {

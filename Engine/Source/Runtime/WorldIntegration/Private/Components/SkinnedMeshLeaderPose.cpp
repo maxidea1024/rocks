@@ -348,6 +348,22 @@ void SkinnedMeshComponent::CopyLeaderPose(const SkinnedMeshComponent& leader) no
                     : BoneVisibility::HiddenByParent;
         }
     }
+
+    copiedPoseRevision_ = leader.poseRevision_;
+}
+
+void SkinnedMeshComponent::FollowChangedPose(const SkinnedMeshComponent& leader) noexcept {
+    if (copiedPoseRevision_ == leader.poseRevision_) {
+        return;
+    }
+
+    // 마지막으로 복사한 뒤에 버린 움직임이 있으면 여기서도 버린다.
+    const bool discardsMotion = leader.discardedRevision_ > copiedPoseRevision_;
+    CopyLeaderPose(leader);
+    MarkSkinningDirty();
+    if (discardsMotion) {
+        DiscardPoseMotion();
+    }
 }
 
 bool SkinnedMeshComponent::RefreshesFollowerSkinning() const noexcept {
@@ -361,10 +377,10 @@ void SkinnedMeshComponent::RefreshFollowerPose() noexcept {
     }
 
     auto copied =
-        HasWorld()
-            ? GetWorld().With<SkinnedMeshComponent>(
-                  leader_, [&](SkinnedMeshComponent& leader) noexcept { CopyLeaderPose(leader); })
-            : Result<void>::Failure(ErrorCode::StaleHandle);
+        HasWorld() ? GetWorld().With<SkinnedMeshComponent>(
+                         leader_,
+                         [&](SkinnedMeshComponent& leader) noexcept { FollowChangedPose(leader); })
+                   : Result<void>::Failure(ErrorCode::StaleHandle);
     if (!copied) {
         DetachFromLeader(true);
     }

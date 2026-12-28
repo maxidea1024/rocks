@@ -387,7 +387,8 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
 }
 
 void SkeletalMeshComponent::DestroyArticulated() noexcept {
-    // 섞기 결과가 올라가 있으면 애니메이션 pose로 되돌린다(9.5절 PH9d2).
+    // 섞기 결과가 올라가 있으면 애니메이션 pose로 되돌린다(9.5절 PH9d2). 다음 Tick에 바로 계산한다.
+    needsFreshPose_ |= poseBlended_;
     RestoreAnimationPose();
     // constraint → body 순이다. 충돌 끔 쌍은 DestroyBody가 뺀다(9.4절).
     PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;

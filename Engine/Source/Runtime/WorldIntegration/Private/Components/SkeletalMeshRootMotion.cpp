@@ -215,20 +215,12 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
         WaitForAnimationInputs({});
     }
 
-    // UE ShouldUpdateTransform(:1880): 뼈대 갱신 건너뜀이면 평가하지 않는다. 끈 애니메이션도 내장
-    // 애니메이션을 돌리지 않는다(외부 체계가 pose를 쓴다 — 38.9절). 단일 클립이 없어도 그래프나
-    // 컴포지션을 재생했으면 평가한다. 마지막 재생이 끝나면 참조 pose로 돌아간다. 즉시 이벤트
-    // 처리기가 leader pose를 걸었으면 그 pose를 덮어쓰지 않는다. 일시정지면 지금 시간으로
-    // 평가한다.
-    if (evaluatesPose && CanAnimate() &&
-        (singleNodeActive_ || animationCompositions_ || graphPlayback_ || postProcess_ ||
-         HasPreviewPose())) {
-        EvaluateAnimationPose();
-    }
-
+    const bool updatesPose = UpdatePose(evaluatesPose);
+    // step이 계산을 건너뛰어 그대로인 Tick은 pose가 확정됐다고 알리지 않는다.
+    holdsPose_ = !updatesPose && !poseStep_.evaluatesPose;
     // 이벤트는 진행·평가 뒤다(UE TriggerAnimNotifies — 처리기가 이번 pose를 본다).
     SendAnimationEvents();
-    return evaluatesPose;
+    return updatesPose;
 }
 
 void SkeletalMeshComponent::OnLeaderPoseChanged() noexcept {

@@ -1,6 +1,6 @@
 # 애니메이션 예산
 
-기준일: 2026-12-27, 개정 3. 상태: BG1 구현.
+기준일: 2026-12-28, 개정 5. 상태: BG1·BG2 구현, BG3 구현 중.
 
 화면에 캐릭터가 많을 때 pose 계산에 쓰는 시간을 정한 값 안에 묶는다. 중요한 캐릭터는 매 프레임 계산하고, 덜 중요한 캐릭터는 몇 프레임에 한 번 계산하면서 그 사이를 보간하거나 그대로 둔다. UE `AnimationBudgetAllocator` 플러그인에 해당한다. [컴포넌트 카탈로그](ComponentCatalog/09-Plugins.ko.md)의 선행 CR44와 묶음 CM22의 `BudgetedSkeletalMeshComponent`를 정한다.
 
@@ -39,7 +39,7 @@
 | `AddExternalAnimationTimeSpentThisFrame` | `AddExternalTime` |
 | `EnableExternalTickRateControl`, `EnableExternalInterpolation`, `SetExternalInterpolationAlpha` 등 여섯 | `SkeletalMeshComponent::SetPoseUpdateStep`(2.4절) |
 | `a.Budget.*` | `animation_budget.*`(3.3절) |
-| `UAnimationBudgetBlueprintLibrary` | 하위 시스템의 Sparks 함수 |
+| `UAnimationBudgetBlueprintLibrary` | Sparks의 `World.System<AnimationBudgetSystem>()`(3.4절) |
 
 ### 1.3 결정
 
@@ -54,6 +54,7 @@
 | BGD7 | 함께 움직여야 하는 묶음은 leader pose로 정한다 | UE는 Tick 선행 관계를 거슬러 올라가 묶는다. 다른 까닭으로 건 선행까지 같은 묶음이 된다. pose를 나눠 쓰는 것은 leader pose뿐이다 |
 | BGD8 | 배분의 단위는 컴포넌트가 아니라 묶음이다. 따로 있는 컴포넌트는 혼자인 묶음이다 | UE는 컴포넌트마다 간격을 정한 뒤 묶음의 최솟값으로 맞춘다. 부품이 많은 캐릭터가 수를 여러 번 차지해 예산을 덜 쓰고, 어긋남도 부품이 나눠 가져 계산이 한 프레임에 몰린다 |
 | BGD9 | 일을 줄인 까닭과 상관없이, 화면에 돌아온 순간의 압박으로 되돌릴지 정한다 | 화면 밖이라 줄인 것과 압박으로 줄인 것을 나누면, 압박이 풀린 뒤 돌아온 캐릭터에 그림자가 한참 없다 |
+| BGD10 | 계산하라고 한 step을 컴포넌트가 쓰지 못했으면(Tick 간격을 둔 메시, 그 프레임에 꺼진 메시) 다음 step에 계산을 남긴다 | 0.1초마다 Tick하는 메시는 배분기가 고른 프레임과 자기 Tick이 거의 겹치지 않아 pose가 멈춘다. UE는 Tick을 통째로 다뤄서 이런 일이 없다 |
 
 ### 1.4 단계
 
@@ -143,7 +144,7 @@ maxRate = min(ceil(max(1, wait / max(left, 1)) × 2), maxSkipRate)
 
 ### 2.3 화면 밖
 
-컴포넌트마다 "화면에 있음"을 정한다: 로컬 플레이어의 시점 가운데 하나라도 상자를 볼 수 있었던 때가 1초 안이면 참이다(UE도 1초). 상자는 `visibilityMargin`만큼 키운다. 시점을 아직 받지 못한 World(첫 프레임, 화면 없는 시험)에서는 모두 화면에 있는 것으로 본다.
+컴포넌트마다 "화면에 있음"을 정한다: 로컬 플레이어의 시점 가운데 하나라도 상자를 볼 수 있었던 때가 1초 안이면 참이다(UE도 1초). 그리지 않는 컴포넌트(`IsVisible()`이 거짓)는 숨긴 채로 그림자만 드리우는 것(`castHiddenShadow`)이 아니면 화면 밖이다. 상자는 `visibilityMargin`만큼 키운다. 시점을 아직 받지 못한 World(첫 프레임, 화면 없는 시험)에서는 모두 화면에 있는 것으로 본다.
 
 | 상태 | 하는 일 |
 |---|---|
@@ -157,6 +158,7 @@ maxRate = min(ceil(max(1, wait / max(left, 1)) × 2), maxSkipRate)
 - 화면에 다시 들어온 프레임에는 간격과 상관없이 바로 계산하고, 보간하지 않는다. 숨어 있던 동안의 오래된 pose에서 움직이는 것이 보이면 안 된다. UE의 기본은 이 계산을 하지 않는다. 카메라가 바뀐 프레임에는 보이는 것을 모두 계산하므로 한 프레임이 길어진다.
 - 시점은 앞 프레임의 것이라, 카메라가 크게 바뀐 첫 프레임에는 오래된 pose가 한 번 보인다. 미리 아는 컷(컷신)에서는 바꾸기 전에 `RequestPoseNow()`를 부른다.
 - UE의 기본 `VisibilityBasedAnimTickOption`은 `AlwaysTickPose`이고 이때 그래프만 갱신한다. UE의 배분기는 `AlwaysTickPose`도 화면에 있는 것처럼 배분에 넣는다. Rocks는 이 값에서 pose를 계산하지 않으므로 넣지 않는다.
+- 1초는 게임의 시간 배율과 상관없는 시간이다. 느린 화면에서 화면 밖의 무리를 오래 계산하지 않는다.
 - `BudgetedSkeletalMeshComponent`의 `visibilityBasedPoseTick` 기본값은 `OnlyTickAnimationCompositionsWhenNotRendered`다. 상속한 기본값(`AlwaysTickPoseAndRefreshBones`)이면 화면 밖을 거르는 일이 아예 없다.
 
 ### 2.4 건너뛰기와 보간
@@ -191,14 +193,19 @@ void SetPoseUpdateStep(const PoseUpdateStep& step) noexcept;
 
 다음에 계산할 프레임까지 `r`프레임이 남았으면(계산한 프레임에는 간격과 같다) `blend = 1 / r`이다. 계산한 프레임부터 조금씩 옮겨서 다음 계산 바로 앞 프레임에 그 pose에 닿는다. 그래서 간격이 `N`이면 최대 `N − 1`프레임 늦게 보인다(UE와 같다).
 
+- 컴포넌트는 마지막으로 계산한 pose와 보이는 pose를 따로 갖는다. 둘이 다른 것은 보간하는 동안뿐이고, 따로 갖는 배열은 처음 보간할 때 만든다. 관성 블렌드와 후처리는 계산한 pose에서 이어진다. 화면, 소켓, 물리 body, morph와 `PoseView()`는 보이는 pose를 쓴다.
 - 보간은 본의 local 변환과 커브(morph)에 하고, component 공간은 다시 이어 구한다(UE와 같다). component 공간에서 바로 섞으면 관절이 호가 아니라 직선으로 움직여, 크게 휘두르는 팔다리가 도중에 짧아진다. 회전은 짧은 쪽으로 돈다.
-- `Interpolate`에서는 계산하지 않은 프레임에도 skinning을 갱신하고, 물리 body와 소켓에 붙은 자식을 옮기고, pose가 확정됐다고 알린다. `blend`가 1인 마지막 프레임도 마찬가지다. `Hold`에서 계산하지 않은 프레임에는 모두 하지 않는다.
-- `Hold`에서 계산한 프레임에는 이전 skinning 행렬도 지금 것으로 채운다. 다른 방식에서는 채우지 않는다. 몇 프레임 동안의 움직임이 한 프레임의 모션 벡터로 나오면 크게 번진다. UE도 그렇게 한다.
-- 다음에는 step과 상관없이 바로 계산하고 보간하지 않는다: 아직 pose가 없음, 메시나 필요한 본(LOD)이 바뀜, `SetPosition`처럼 Tick 밖에서 pose를 계산함, 화면에 다시 들어옴.
+- `Interpolate`에서는 계산하지 않은 프레임에도 skinning을 갱신하고, 물리 body와 소켓에 붙은 자식을 옮기고, pose가 확정됐다고 알린다. `blend`가 1인 마지막 프레임도 마찬가지다. `Hold`에서 계산하지 않은 프레임에는 모두 하지 않는다. `Interpolate`에서 이미 계산한 pose에 닿아 더 옮길 것이 없는 프레임도 같다. 앞 프레임의 움직임이 이전 skinning 행렬에 남아 있으면 그것을 한 번 정리하는 일과, 게임이 morph를 직접 바꾼 것을 보내는 일은 계산과 상관없이 한다. UE는 계산도 보간도 하지 않은 프레임에는 morph를 보내지 않는다.
+- `Hold`에서 계산한 프레임에는 이전 skinning 행렬도 지금 것으로 채운다. 따르는 컴포넌트도 같다. 다른 방식에서는 채우지 않는다. 렌더러에는 움직임이 아니라고 알린다(`RenderSkinPose::teleport`). 렌더러가 앞서 받은 pose를 이전 것으로 쓰기 때문이다. 보내지 못한 프레임이 있으면 보낼 때까지 남긴다. 몇 프레임 동안의 움직임이 한 프레임의 모션 벡터로 나오면 크게 번진다. UE도 그렇게 한다. 이때는 다음 프레임에 이전 행렬을 맞출 일도 없어 skinning을 한 번만 한다.
+- 다음에는 step과 상관없이 바로 계산하고 보간하지 않는다: 아직 pose가 없음, 메시나 필요한 본(LOD)이 바뀜, 앞 Tick 뒤에 `SetPosition`으로 시간을 옮기거나 `RefreshBoneTransforms`로 pose를 계산함, 물리로 섞기가 끝남, 화면 밖이라 계산하지 않다가 다시 계산하게 됨.
+- `skipKinematicUpdateWhenInterpolating`을 켜면 보간하는 동안 물리 body는 계산한 프레임에만, 보이는 pose가 아니라 계산한 pose로 옮긴다(UE와 같다. 기본은 꺼짐). `skipBoundsUpdateWhenInterpolating`은 UE 5.8에서도 읽는 곳이 없어 아무 일도 하지 않는다.
+- 보간하는 도중에 `enableAnimation`을 끄거나 `noSkeletonUpdate`를 켜면 그때 보이던 pose에 머문다. 그 뒤로는 바깥이 pose를 쓴다.
+- 재생하는 것이 없어지면 참조 pose로 바로 돌아간다. 보간하지 않는다. 매 프레임 계산할 때도 한 프레임에 돌아가고, 보통은 블렌드 아웃이 먼저 끝나 차이가 없다. UE는 참조 pose로도 보간한다.
 - 시간은 진행했지만 계산하지 않은 프레임에 마지막 컴포지션 재생이 끝났으면, 다음에 계산할 때 끝난 뒤의 pose가 된다. 계산이 필요했다는 것을 기억해 둔다.
 - 관성 블렌드는 앞의 두 pose에서 속도를 구한다. 그 사이의 시간은 한 프레임이 아니라 계산한 두 순간의 차이다.
-- 물리로 섞는 메시(래그돌)는 매 프레임 계산한다. 섞기의 입력이 멈추면 몸이 떨린다. 배분에서는 `neverSkip`으로 다룬다.
-- leader를 따르는 메시는 자기 pose를 계산하지 않는다. leader가 pose를 바꾼 프레임에만 복사한다.
+- 물리로 섞는 메시(래그돌)는 step과 상관없이 매 프레임 계산한다. 섞기의 입력이 멈추면 몸이 떨린다. 배분에서는 `neverSkip`으로 다룬다.
+- leader를 따르는 메시는 자기 pose를 계산하지 않고 받은 step도 버린다. leader가 pose를 바꾼 프레임에만 복사하고 skinning을 다시 쓴다. 이 규칙은 예산을 쓰지 않는 컴포넌트에도 적용된다. 예전에는 Tick마다 복사했다.
+- step은 다음 `Tick` 한 번에 쓴다. 에디터가 시간을 진행하는 `AdvanceInEditor`는 step을 쓰지 않고 늘 계산한다.
 
 ## 3. 컴포넌트와 하위 시스템
 
@@ -210,13 +217,13 @@ auto* budget = world.GetSubsystem<AnimationBudgetSubsystem>();
 budget->SetEnabled(true);
 
 // 시민마다: 거리로 중요도를 스스로 정하게 한다.
-citizenMesh.SetAutoCalculateSignificance(true);
+citizenMesh.autoCalculateSignificance = true;
 
 // 플레이어가 조종하는 캐릭터는 언제나 매 프레임 계산한다.
 AnimationBudgetPriority priority;
 priority.significance = 1.0f;
 priority.neverSkip = true;
-heroMesh.SetBudgetPriority(priority);
+(void)heroMesh.SetBudgetPriority(priority);
 
 // 시간이 모자라면 그림자를 끈다.
 (void)citizenMesh.workReductionChanged.TryAddLambda(
@@ -225,20 +232,23 @@ heroMesh.SetBudgetPriority(priority);
 
 ### 3.2 `BudgetedSkeletalMeshComponent`
 
-`SkeletalMeshComponent`를 상속한다. 예산이 꺼져 있으면 `SkeletalMeshComponent`와 똑같이 움직인다.
+`SkeletalMeshComponent`를 상속한다. 예산이 꺼져 있으면 `visibilityBasedPoseTick`의 기본값 말고는 `SkeletalMeshComponent`와 똑같이 움직인다.
 
 | 필드 | 기본값 | 뜻 | UE |
 |---|---|---|---|
-| `autoRegister` | 참 | 시작할 때 배분기에 등록한다 | `bAutoRegisterWithBudgetAllocator` |
+| `autoRegister` | 참 | 시작할 때(`OnStart`) 배분기에 등록한다. 거짓이면 `AnimationBudgetSubsystem::Register`로 등록한다 | `bAutoRegisterWithBudgetAllocator` |
 | `autoCalculateSignificance` | 거짓 | 중요도를 플레이어까지의 거리로 정한다 | `bAutoCalculateSignificance` |
 | `useOwnerVisibility` | 거짓 | 자기 상자가 아니라 소유 Actor의 상자로 화면에 있는지 정한다. 작은 부품이 몸보다 먼저 멈추지 않게 한다 | `bShouldUseActorRenderedFlag` |
 
 - 거리로 정하는 중요도는 `max(1 − (거리 / maxDistance)², 아주 작은 값)`이고, 플레이어가 여럿이면 가장 큰 값이다. 배분기가 매 프레임 구한다. UE는 컴포넌트의 Tick에서 구하므로 쉬는 컴포넌트가 가까워져도 중요도가 그대로다.
 - `SetSignificanceFunction`으로 이 식을 바꾼다. World마다 하나다. UE는 전역 하나다.
 - `RequestPoseNow()`는 다음 Tick에 간격과 상관없이 계산하게 한다. 예: 캐릭터를 순간 이동시킨 뒤.
+- 유한하지 않은 중요도는 `InvalidArgument`이고 앞의 값이 남는다. `SetSignificanceFunction`의 함수가 유한하지 않은 값을 주면 0으로 본다.
+- `autoCalculateSignificance`가 참이면 `significance`만 바꿔 쓰고 `SetBudgetPriority`의 나머지 값은 그대로 쓴다.
 - 등록하지 않은 컴포넌트에 `SetBudgetPriority`를 부르면 값을 적어 두었다가 등록할 때 쓴다. UE는 경고하고 버린다.
-- `workReductionChanged(reduced)`는 배분기의 갱신 안에서 불린다. 처리기에서 컴포넌트를 없애거나 등록을 풀어도 된다. 아무도 듣지 않는 컴포넌트는 줄일 후보로 세지 않는다. 등록을 풀 때 줄인 채면 되돌리라고 알린다. 묶음이 줄인 채일 때 처음 듣기 시작한 처리기에는 다음 배분에서 다시 정해 알린다.
-- Tick을 끄면(`SetTickEnabled(false)`) 배분에서 빠진다.
+- `workReductionChanged(reduced)`는 배분기의 갱신 안에서 불린다. 처리기에서 컴포넌트를 없애거나 등록을 풀어도 된다. 아무도 듣지 않는 컴포넌트는 줄일 후보로 세지 않는다. 등록을 풀 때 줄인 채면 되돌리라고 알린다. 묶음이 줄인 채일 때 처음 듣기 시작한 처리기에는 다음 배분에서 다시 정해 알린다. 지금 줄인 채인지는 `IsWorkReduced()`로 읽는다.
+- Tick을 끄거나(`SetTickEnabled(false)`) 컴포넌트나 Actor를 끄면(`SetEnabled(false)`) 배분에서 빠진다.
+- 비용은 `OnTick`과 물리 뒤의 마무리(`OnEndPhysics`)에 든 시간의 합이다. 천은 넣지 않는다. 천을 푸는 시간은 pose를 계산하는 간격과 상관없다.
 
 ### 3.3 `AnimationBudgetSubsystem`
 
@@ -250,7 +260,8 @@ heroMesh.SetBudgetPriority(priority);
 | `SetParameters(params)`, `ResetParameters()` | CVar 대신 이 값을 쓴다. 되돌리면 CVar를 다시 쓴다 |
 | `AddExternalTime(ms)` | 배분기 밖에서 쓴 애니메이션 시간을 다음 배분에서 뺀다 |
 | `SetSignificanceFunction(delegate)` | 중요도를 정하는 함수 |
-| `Stats()` | 마지막 배분의 결과: 묶음마다의 수, 평균 비용, 이번 프레임에 쓴 시간, 압박 |
+| `Register(component)`, `Unregister(component)` | 컴포넌트를 배분에 넣고 뺀다. 보통은 컴포넌트가 스스로 한다 |
+| `Stats()` | 마지막 배분의 결과: 묶음마다의 수, 평균 비용, 앞 프레임에 쓴 시간(`spentMs`), 압박 |
 
 CVar는 `AnimationBudgetParameters`의 필드와 하나씩 짝이다. `enabled`, `max_distance`, `visibility_margin`은 하위 시스템이 직접 쓰므로 구조체에 없다. 품질 묶음(CVarGroup)에서 바꿀 수 있다.
 
@@ -283,17 +294,37 @@ CVar는 `AnimationBudgetParameters`의 필드와 하나씩 짝이다. `enabled`,
 - `enabled`는 전체를 끄는 스위치다. UE는 이 값도 0이 기본이라 둘을 모두 켜야 하는데, 한쪽만 켜고 왜 안 되는지 찾는 일이 잦다. Rocks는 World에서 켜는 것 하나면 된다.
 - `reduced_work_max_frames`가 최솟값보다 작으면 최솟값으로 올린다.
 - UE의 `ComponentsWithZeroSigAreNonRendered`와 `MaintainReduceWorkWhenOffScreen`은 두지 않는다. 중요도가 0인 것도 화면에 있으면 배분에 넣고, 화면 밖에서는 언제나 줄인 채로 둔다.
-- 끄면 모든 컴포넌트가 다음 Tick에 바로 계산하고 매 프레임으로 돌아간다. 줄인 일도 되돌린다.
+- 켜고 끄는 것은 다음 프레임의 배분기 Tick에서 반영한다. 끄면 모든 컴포넌트가 그 프레임에 바로 계산하고 매 프레임으로 돌아간다. 줄인 일도 되돌린다.
+- 멈춘 World에서도 `SetEnabled`와 `Register`는 된다. 반영은 다시 움직일 때다.
 
 한 프레임은 이 차례다.
 
-1. 컴포넌트마다 화면에 있는지와 중요도를 정하고 묶음으로 모은다.
+1. 중요도 함수를 부른다. 그다음 컴포넌트마다 화면에 있는지를 정하고 묶음으로 모은다.
 2. 앞 프레임에 잰 시간으로 배분한다(2.2절).
 3. 묶음의 컴포넌트 모두에 같은 step을 넘긴다.
 4. 일을 줄이거나 되돌리라고 알린다.
 5. 컴포넌트가 Tick한다. 묶음이 pose를 계산하는 프레임이면 걸린 시간을 적는다. leader를 따르는 컴포넌트도 적는다. 자기 pose는 계산하지 않아도 복사하고 갱신하는 시간이 든다.
 
+중요도 함수와 `workReductionChanged` 처리기는 게임 코드다. 그 안에서 등록과 해제, `SetEnabled`, 컴포넌트를 없애는 일을 해도 된다. 배분기는 이 둘을 컴포넌트를 훑는 다른 일과 섞지 않는다.
+
 매 프레임 도는 배분기는 할당하지 않는다. 등록한 수가 늘 때만 배열이 커진다.
+
+### 3.4 Sparks
+
+```
+let budget = World.System<AnimationBudgetSystem>();
+budget.SetEnabled(true);
+CitizenMesh.AutoCalculateSignificance = true;
+CitizenMesh.RequestPoseNow();
+
+on CitizenMesh.WorkReductionChanged(reduced: bool) {
+    CitizenMesh.SetCastShadow(!reduced);
+}
+```
+
+- `AnimationBudgetSystem`: `SetEnabled`, `IsEnabled`, `SetParameters`, `ResetParameters`, `AddExternalTime`, `Stats`. 배분기가 없는 World(전용 서버)에서는 아무 일도 하지 않는다.
+- `BudgetedSkeletalMeshComponent`: 필드 셋, `SetBudgetPriority`, `RequestPoseNow`, `IsWorkReduced`, `WorkReductionChanged`.
+- 중요도 함수는 C++에만 있다. 매 프레임 컴포넌트마다 부르므로 스크립트로 두면 아끼는 시간보다 비싸다.
 
 ## 4. 디버그
 
@@ -318,6 +349,8 @@ Development 빌드에서 본 70개인 메시 300개와 1,000개로 잰다. 표�
 
 ## 변경 이력
 
+- 개정 5(2026-12-28): BG2 리뷰를 반영하고 BG3을 쓰면서 정했다. `Hold`의 움직임을 렌더러에서도 버리기, 시간을 옮긴 뒤와 래그돌을 끈 뒤 바로 계산하기, `skipKinematicUpdateWhenInterpolating`(2.4절). 쓰지 못한 step의 계산을 남기기(BGD10), 숨긴 컴포넌트, 비용에 물리 마무리를 넣기, 켜고 끄기를 반영하는 때, 게임 코드를 부르는 차례, Sparks API(3.4절).
+- 개정 4(2026-12-28): BG2를 쓰면서 정했다. 보이는 pose를 따로 갖는 곳, 옮길 것이 없는 프레임, 참조 pose로 돌아갈 때, 따르는 메시가 바뀐 프레임에만 복사하는 규칙, 에디터의 시간 진행(2.4절).
 - 개정 3(2026-12-27): BG1 리뷰를 반영했다. 배분의 단위를 묶음으로(BGD8), 돌아올 때 되돌리는 규칙을 하나로(BGD9), 중요해진 것 되돌리기, 급한 줄이기 끄기, 압박 설정의 상한. BG2의 step에 방식을 넣고 보간을 local 공간으로 바꿨다.
 - 개정 2(2026-12-27): BG1을 쓰면서 정했다. 보간 비율은 남은 프레임으로 정하고, 어긋남을 바꾸지 않고, 압박을 자르고, 급한 상태에 여유를 두고, 화면 밖이라 줄인 일은 돌아올 때 되돌린다.
 - 개정 1(2026-12-27): 처음 썼다. UE 5.8 `AnimationBudgetAllocator`와 스켈레탈 메시의 외부 갱신 제어를 대조했다.

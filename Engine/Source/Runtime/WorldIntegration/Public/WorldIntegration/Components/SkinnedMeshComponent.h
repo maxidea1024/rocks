@@ -282,6 +282,12 @@ public:
         return skinningFrame_;
     }
 
+    // frame 뒤의 skinning 갱신 가운데 움직임을 버린 것이 있는지다(DiscardPoseMotion). 렌더 장면이
+    // 마지막으로 보낸 frame을 주고, 참이면 이전 pose를 지금 것으로 채우게 한다.
+    bool DiscardsMotionAfter(uint64 frame) const noexcept {
+        return hasMotionDiscard_ && motionDiscardFrame_ > frame;
+    }
+
     int32 SkinningLod() const noexcept {
         return static_cast<int32>(skinningLayout_ & SkinningLayoutLodMask);
     }
@@ -653,9 +659,19 @@ protected:
         return morphWeights_.View();
     }
 
-    // skinning을 다시 계산하게 한다(다음 Tick 두 번).
+    // pose나 보이기 상태가 바뀐 뒤 부른다. skinning을 다시 계산하고(다음 Tick 두 번), 따르는
+    // 컴포넌트가 pose를 다시 복사하게 한다.
     void MarkSkinningDirty() noexcept {
         skinningRefreshes_ = SkinningRefreshesPerChange;
+        ++poseRevision_;
+    }
+
+    // OnPoseTick이 pose를 쓴 뒤 부르면 그 움직임을 모션 벡터에 넣지 않는다. 이번 Tick의 skinning은
+    // 이전 행렬도 지금 것으로 채우고, 렌더러에도 움직임이 아니라고 알린다. 따르는 컴포넌트도 그렇게
+    // 한다. 여러 프레임의 움직임을 한 프레임에 쓸 때 부른다.
+    void DiscardPoseMotion() noexcept {
+        skinningHistory_.InvalidatePrevious();
+        discardedRevision_ = poseRevision_;
     }
 
     // 로드 사본이 있으면 메시 슬롯 수, 없으면 메시 슬롯 상한(30.2절 ERD62).
@@ -862,6 +878,8 @@ private:
     void RecreateLeaderPhysics() noexcept;
     // 본 표와 follower visibility 배열을 다시 만든다(같은 공유 값이면 항등, 아니면 이름).
     void RebuildLeaderBoneMap(const SkinnedMeshComponent& leader) noexcept;
+    // leader의 pose가 앞의 복사 뒤로 바뀌었으면 CopyLeaderPose를 부르고 skinning을 다시 쓰게 한다.
+    void FollowChangedPose(const SkinnedMeshComponent& leader) noexcept;
     // leader의 component 공간·숨김을 본 표로 옮긴다(표 밖 본은 참조 local × 부모 결과).
     void CopyLeaderPose(const SkinnedMeshComponent& leader) noexcept;
     // leader를 읽어 pose를 옮긴다. leader가 사라졌으면 끊는다(Warning).
@@ -1070,6 +1088,15 @@ private:
     ROCKS_NATIVE() uint64 skinningLayout_ = 0;
     ROCKS_NATIVE() bool hasSkinningFrame_ = false;
     ROCKS_NATIVE() uint8 skinningRefreshes_ = 0;
+    // pose가 바뀔 때마다 느는 번호와, 마지막으로 복사한 leader pose의 번호다.
+    ROCKS_NATIVE() uint64 poseRevision_ = 1;
+    ROCKS_NATIVE() uint64 copiedPoseRevision_ = 0;
+    // DiscardPoseMotion을 마지막으로 부른 pose와, skinning을 마지막으로 갱신한 pose의 번호다.
+    ROCKS_NATIVE() uint64 discardedRevision_ = 0;
+    ROCKS_NATIVE() uint64 skinnedRevision_ = 0;
+    // 움직임을 버린 마지막 skinning frame이다.
+    ROCKS_NATIVE() uint64 motionDiscardFrame_ = 0;
+    ROCKS_NATIVE() bool hasMotionDiscard_ = false;
     // 예측 LOD morph 가중치다.
     ROCKS_NATIVE() Array<float> morphWeights_;
     // leader pose(38.8절): leader(가장 위), 이 컴포넌트를 따르는 것, 본 → leader 본 표, leader

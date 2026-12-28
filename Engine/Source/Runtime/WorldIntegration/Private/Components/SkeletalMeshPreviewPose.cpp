@@ -180,8 +180,8 @@ Optional<Transform> SkeletalMeshComponent::FindPreviewBoneBase(Name bone) const 
 
     const int32 parent = mesh->bones.ParentIndex(static_cast<uint32>(index));
     const Transform3f base =
-        parent < 0 ? clipLocal_[slot]
-                   : Transform3f::MultiplyDiscardShear(clipLocal_[slot],
+        parent < 0 ? ShownLocalPose()[slot]
+                   : Transform3f::MultiplyDiscardShear(ShownLocalPose()[slot],
                                                        component[static_cast<usize>(parent)]);
     return base.ToTransform();
 }

@@ -53,6 +53,7 @@
 #include <WorldIntegration/Components/AnimationSlotLayer.h>
 #include <WorldIntegration/Components/ClipEventPhase.h>
 #include <WorldIntegration/Components/ClipInSlotOptions.h>
+#include <WorldIntegration/Components/PoseUpdateStep.h>
 #include <WorldIntegration/Components/SkeletalMeshAnimationAdvance.h>
 #include <WorldIntegration/Components/SkeletalMeshAnimationDescription.h>
 #include <WorldIntegration/Components/SkeletalMeshAnimationLine.h>
@@ -83,6 +84,7 @@ class SkeletalMeshBlendPlayback;
 class SkeletalMeshClothInstance;
 class SkeletalMeshGraphPlayback;
 class SkeletalMeshInertialPose;
+class SkeletalMeshShownPose;
 struct AnimationGraphEvaluation;
 struct AnimationGraphTrace;
 struct AnimationBlendSamplePlayback;
@@ -2007,6 +2009,12 @@ protected:
     Result<void> SettleEditedField(Guid field) noexcept override;
 #endif
 
+    // 다음 Tick 한 번에 pose를 어떻게 할지 정한다(Docs/Design/AnimationBudget 2.4절). 부르지 않은
+    // Tick은 매번 계산한다. 시간, 이벤트, root motion은 늘 진행한다. 물리로 섞는 동안과 leader를
+    // 따르는 동안에는 쓰지 않고 버린다. 메시나 LOD가 바뀐 뒤처럼 이어 갈 pose가 없으면 step과
+    // 상관없이 바로 계산한다. 계약(ROCKS_ASSERT): step.IsValid(). 사용 예는 PoseUpdateStep에 있다.
+    void SetPoseUpdateStep(const PoseUpdateStep& step) noexcept;
+
     // OnTick 가운데 물리 섞기와 천을 뺀 것이다: LOD, 진행, 평가, 이벤트, skinning.
     // AdvanceInEditor도 쓴다.
     void TickSkeletalPose(const TickContext& context) noexcept;
@@ -2667,9 +2675,42 @@ private:
     // events를 phase로 clipEvent에 낸다(파괴 대기면 Ended만 낸다 — 정리 기회).
     void BroadcastClipEvents(ClipEventPhase phase, Span<const DispatchedClipEvent> events,
                              const SkeletalMeshAnimationSource& source) noexcept;
-    // 지금 시간의 pose와 커브를 평가한다. 애니메이션 그래프를 재생하면 그 결과이고, 아니면 단일
-    // 클립(없으면 참조 pose) 위에 컴포지션을 덮는다.
+    // 지금 시간의 pose와 커브를 clipLocal_과 clipCurves_에 계산한다. 애니메이션 그래프를 재생하면
+    // 그 결과이고, 아니면 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮는다. 보일 pose를 새로
+    // 계산했으면 참이다. 재생하는 것이 없으면 참조 pose로 돌아가고 거짓이다.
+    bool ComputeAnimationPose() noexcept;
+    // 계산한 pose를 component 공간에 쓴다. 보간하는 중이면 보이는 pose를 쓴다.
+    void ShowAnimationPose() noexcept;
+    // Tick 밖에서 pose를 계산해 바로 보인다. 다음 Tick도 보간하지 않고 바로 계산한다.
     void EvaluateAnimationPose() noexcept;
+
+    // SetPoseUpdateStep의 값을 이번 Tick의 것으로 가져온다.
+    void BeginPoseStep() noexcept;
+    // 이번 Tick의 pose를 계산하거나 보간한다. wantsPose는 보이는지에 따라 정한 값이다(8.4절).
+    // pose를 새로 썼거나, 계산할 재생이 없어 바깥이 쓰는 pose를 그대로 쓰면 참이다.
+    bool UpdatePose(bool wantsPose) noexcept;
+    // step과 상관없이 바로 계산해야 하는지다.
+    bool NeedsFreshPose() const noexcept;
+    // 새로 계산하기 전에 지금 보이는 pose를 기억한다. 이을 pose가 없거나 할당에 실패하면 거짓이다.
+    bool KeepShownPose() noexcept;
+    // 계산한 pose를 바로 보인다.
+    void CatchUpShownPose() noexcept;
+    // 보이는 pose를 계산한 pose 쪽으로 이번 step만큼 옮긴다. 계약: KeepShownPose가 참이었다.
+    void BlendShownPose() noexcept;
+    // 계산하지 않은 Tick의 보간이다. 옮길 것이 없으면 거짓이다.
+    bool MoveShownPose() noexcept;
+    // 보간을 시작하는 Tick에 물리 body를 방금 계산한 pose로 옮긴다
+    // (skipKinematicUpdateWhenInterpolating). clipLocal_을 계산한 바로 뒤에 부른다.
+    void PoseBodiesAsComputed() noexcept;
+    // component 공간의 pose로 kinematic body와 motor 목표를 옮긴다.
+    void MoveBodiesToPose() noexcept;
+    // 보이는 pose가 마지막으로 계산한 pose보다 뒤처져 있는지다.
+    bool ShowsEarlierPose() const noexcept;
+    // 화면에 보이는 local pose와 커브다.
+    Span<Transform3f> ShownLocalPose() noexcept;
+    Span<const Transform3f> ShownLocalPose() const noexcept;
+    const CurveSet& ShownCurves() const noexcept;
+    void WarnPoseNotInterpolated(ErrorCode error) const noexcept;
     // 편집 미리 보기가 옮긴 본이 있거나, 방금 모두 빼서 자세를 한 번 더 계산해야 하는지다.
     bool HasPreviewPose() const noexcept {
 #if ROCKS_WITH_EDITOR_DATA
@@ -2679,7 +2720,7 @@ private:
 #endif
     }
 
-    // clipLocal_로 component 공간을 채운다. 편집 미리 보기가 옮긴 본을 더한다.
+    // ShownLocalPose로 component 공간을 채운다. 편집 미리 보기가 옮긴 본을 더한다.
     void FillAnimationPose(const SkinnedMeshShared& mesh, Span<Transform3f> component) noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -2716,6 +2757,9 @@ private:
     void EvaluateBaseCurves(CurveSet& curves) noexcept;
     // 예측 LOD의 필요 본과 local pose 버퍼를 맞춘다. 오류: 할당 실패.
     Result<void> EnsureClipRequiredBones() noexcept;
+    // 필요 본을 만들 LOD와, 만들어 둔 것이 지금 LOD, 보이기 상태, follower에 맞는지다.
+    int32 ClipRequiredLod() const noexcept;
+    bool HasCurrentRequiredBones() const noexcept;
     // LOD가 뺐어도 계산할 본을 clipExtraBones_에 모은다: physics asset body, 이 LOD의 천 충돌체,
     // follower(Docs/Design/MeshAnimationAssets 6.8.6절). 오류: 할당 실패.
     Result<void> CollectClipExtraBones(int32 lod) noexcept;
@@ -3043,9 +3087,23 @@ private:
     ROCKS_NATIVE() CurveSet clipCurves_;
     // component 공간에 애니메이션 pose를 썼는지다(참조 pose로 되돌릴 때 본다).
     ROCKS_NATIVE() bool clipPoseApplied_ = false;
-    // component 공간의 pose가 clipLocal_과 clipRequired_로 만든 것인지다. 거짓이면 참조 pose에서
-    // 관성 블렌드를 시작한다(Docs/Design/AnimationComposition 7.4절).
+    // component 공간의 pose가 ShownLocalPose와 clipRequired_로 만든 것인지다. 거짓이면 참조
+    // pose에서 관성 블렌드를 시작한다(Docs/Design/AnimationComposition 7.4절).
     ROCKS_NATIVE() bool clipLocalShown_ = false;
+
+    // 다음 Tick과 지금 Tick의 step이다(Docs/Design/AnimationBudget 2.4절).
+    ROCKS_NATIVE() PoseUpdateStep nextPoseStep_;
+    ROCKS_NATIVE() PoseUpdateStep poseStep_;
+    // 보간하는 동안 보이는 pose다. 처음 보간할 때 만든다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshShownPose> shownPose_;
+    // 다음 계산은 step과 상관없이 바로 하고 보간하지 않는다.
+    ROCKS_NATIVE() bool needsFreshPose_ = false;
+    // step이 건너뛴 계산이 남아 있다.
+    ROCKS_NATIVE() bool posePending_ = false;
+    // 이번 Tick은 step이 계산을 건너뛰어 pose가 그대로다.
+    ROCKS_NATIVE() bool holdsPose_ = false;
+    // 이번 Tick의 보이는 pose로는 물리 body를 옮기지 않는다(skipKinematicUpdateWhenInterpolating).
+    ROCKS_NATIVE() bool keepsBodyPose_ = false;
 
     // 애니메이션 그래프 재생 상태다(처음 쓸 때 만든다 — Docs/Design/AnimationGraph 15.5절).
     ROCKS_NATIVE() UniquePtr<SkeletalMeshGraphPlayback> graphPlayback_;
