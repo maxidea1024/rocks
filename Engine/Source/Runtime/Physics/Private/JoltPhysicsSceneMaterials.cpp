@@ -7,9 +7,80 @@
 // clang-format off
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/Body.h>
+#include <Jolt/Physics/Collision/Shape/ScaleHelpers.h>
+#include <Jolt/Physics/Collision/Shape/Shape.h>
+#include <Jolt/Physics/Collision/TransformedShape.h>
 // clang-format on
 
 namespace rocks::physics {
+
+namespace {
+
+constexpr uint32 HitCorners = TriangleMeshIndicesPerTriangle;
+
+// 맞은 삼각형의 꼭짓점이다. origin(Jolt 월드 위치)에서 본 상대 위치(m)이고 차례는 원소 삼각형의
+// 모서리 차례다. 잎이 삼각형 메시가 아니면 거짓이다.
+bool HitTriangle(const JPH::Body& body, const JPH::SubShapeID& subShape, const JPH::RVec3& origin,
+                 Vec3d (&corners)[HitCorners]) noexcept {
+    // 잎까지 내려가며 배율을 모은다. 거울상 배율이면 Jolt가 뒤의 두 꼭짓점을 바꿔 준다.
+    JPH::TransformedShape leaf = body.GetTransformedShape();
+    JPH::SubShapeID path = subShape;
+    while (leaf.mShape->GetType() == JPH::EShapeType::Compound ||
+           leaf.mShape->GetType() == JPH::EShapeType::Decorated) {
+        JPH::SubShapeID rest;
+        leaf = leaf.GetSubShapeTransformedShape(path, rest);
+        path = rest;
+    }
+
+    if (leaf.mShape->GetSubType() != JPH::EShapeSubType::Mesh) {
+        return false;
+    }
+
+    JPH::Shape::SupportingFace face;
+    leaf.GetSupportingFace(path, JPH::Vec3::sAxisY(), origin, face);
+    if (face.size() != HitCorners) {
+        return false;
+    }
+
+    const bool swapped = JPH::ScaleHelpers::IsInsideOut(leaf.GetShapeScale());
+    const uint32 order[HitCorners] = {0, swapped ? 2u : 1u, swapped ? 1u : 2u};
+    for (uint32 corner = 0; corner < HitCorners; ++corner) {
+        const JPH::Vec3 position = face[order[corner]];
+        corners[corner] =
+            Vec3d(static_cast<double>(position.GetX()), static_cast<double>(position.GetY()),
+                  static_cast<double>(position.GetZ()));
+    }
+
+    return true;
+}
+
+// 원점의 무게중심 좌표다. 0 이상이고 합이 1이다(원점이 반올림으로 삼각형을 벗어나면 자른다).
+// 넓이가 없는 삼각형이면 거짓이다.
+bool OriginWeights(const Vec3d (&corners)[HitCorners], double (&weights)[HitCorners]) noexcept {
+    const Vec3d first = corners[1] - corners[0];
+    const Vec3d second = corners[2] - corners[0];
+    const Vec3d normal = Cross(first, second);
+    const double area = Dot(normal, normal);
+    if (!(area > 0.0) || !math::IsFinite(area)) {
+        return false;
+    }
+
+    weights[1] = math::Max(Dot(Cross(-corners[0], second), normal) / area, 0.0);
+    weights[2] = math::Max(Dot(Cross(first, -corners[0]), normal) / area, 0.0);
+    weights[0] = math::Max(1.0 - weights[1] - weights[2], 0.0);
+    const double sum = weights[0] + weights[1] + weights[2];
+    if (!(sum > 0.0) || !math::IsFinite(sum)) {
+        return false;
+    }
+
+    for (double& weight : weights) {
+        weight /= sum;
+    }
+
+    return true;
+}
+
+} // namespace
 
 const BodyMaterial*
 JoltPhysicsScene::ContactMaterial(const JPH::Body& body,
@@ -39,6 +110,56 @@ const BodyMaterial& JoltPhysicsScene::PartMaterialAt(const BodyPart& part, const
     return part.material;
 }
 
+const BodyMaterial* JoltPhysicsScene::MaskMaterialAt(const BodySlot& slot, const BodyPart& part,
+                                                     const JPH::Body& body,
+                                                     const JPH::SubShapeID& subShape,
+                                                     const Vec3d& point) noexcept {
+    if (!part.triangleMasks) {
+        return nullptr;
+    }
+
+    const JPH::Shape& root = *body.GetShape();
+    const Array<SharedPtr<const TriangleMaterialMask>>& slots = part.triangleMasks->slots;
+    uint16 triangleSlot = 0;
+    if (!TriangleSlotAt(root, subShape, triangleSlot) || triangleSlot >= slots.Size() ||
+        !slots[triangleSlot] || !slots[triangleSlot]->mask) {
+        return nullptr;
+    }
+
+    const TriangleMaterialMask& mask = *slots[triangleSlot];
+    ElementTag tag;
+    if (!UnpackElementUserData(ElementUserDataAt(root, subShape), tag) ||
+        tag.index >= slot.geometry.Size() || !slot.geometry[tag.index].triangleUvs) {
+        return nullptr;
+    }
+
+    const TriangleUvData& uvs = *slot.geometry[tag.index].triangleUvs;
+    const uint32 channel = mask.mask->uvChannel;
+    const int32 triangle = FaceIndexAt(root, subShape);
+    if (channel >= uvs.channelCount || triangle < 0 ||
+        static_cast<uint32>(triangle) >= uvs.triangleCount) {
+        return nullptr;
+    }
+
+    // 맞은 점을 원점으로 두어 큰 좌표에서도 정밀도가 남는다.
+    Vec3d corners[HitCorners];
+    double weights[HitCorners];
+    if (!HitTriangle(body, subShape, ToJoltPosition(point), corners) ||
+        !OriginWeights(corners, weights)) {
+        return nullptr;
+    }
+
+    double u = 0.0;
+    double v = 0.0;
+    for (uint32 corner = 0; corner < HitCorners; ++corner) {
+        const Vec2& uv = uvs.At(channel, static_cast<uint32>(triangle), corner);
+        u += weights[corner] * static_cast<double>(uv.x);
+        v += weights[corner] * static_cast<double>(uv.y);
+    }
+
+    return mask.MaterialAt(u, v);
+}
+
 Result<SharedPtr<const TriangleMaterialTable>>
 JoltPhysicsScene::MakeTriangleMaterials(Span<const BodyMaterial> materials) const noexcept {
     using TableResult = Result<SharedPtr<const TriangleMaterialTable>>;
@@ -63,6 +184,25 @@ JoltPhysicsScene::MakeTriangleMaterials(Span<const BodyMaterial> materials) cons
     }
 
     return TableResult::Success(SharedPtr<const TriangleMaterialTable>(Move(made.Value())));
+}
+
+Result<SharedPtr<const TriangleMaskTable>> JoltPhysicsScene::MakeTriangleMasks(
+    Span<const SharedPtr<const TriangleMaterialMask>> masks) const noexcept {
+    using TableResult = Result<SharedPtr<const TriangleMaskTable>>;
+    if (masks.IsEmpty()) {
+        return TableResult::Success(SharedPtr<const TriangleMaskTable>());
+    }
+
+    auto made = SharedPtr<TriangleMaskTable>::TryMake(slots_.GetAllocator(), slots_.GetAllocator());
+    if (!made) {
+        return TableResult::Failure(made.Error());
+    }
+
+    if (auto copied = made.Value()->slots.TryAppend(masks); !copied) {
+        return TableResult::Failure(copied.Error());
+    }
+
+    return TableResult::Success(SharedPtr<const TriangleMaskTable>(Move(made.Value())));
 }
 
 void JoltPhysicsScene::CombineContactMaterials(const BodyMaterial* first,
@@ -143,6 +283,47 @@ void JoltPhysicsScene::SetBodyTriangleMaterials(PhysicsBodyHandle body, ObjectHa
 
     // 접촉 값만이다(형상·질량은 그대로 — UE UpdatePhysicalMaterials).
     slot.parts[index].triangleMaterials = Move(table.Value());
+}
+
+void JoltPhysicsScene::SetBodyTriangleMasks(
+    PhysicsBodyHandle body, ObjectHandle part,
+    Span<const SharedPtr<const TriangleMaterialMask>> masks) noexcept {
+    AssertNotStepping();
+    if (FindSlot(body) == nullptr || part.IsNull()) {
+        return;
+    }
+
+    BodySlot& slot = slots_[body.index];
+    usize index = 0;
+    while (index < slot.parts.Size() && slot.parts[index].component != part) {
+        ++index;
+    }
+
+    if (index == slot.parts.Size()) {
+        return;
+    }
+
+    // 마스크는 만든 뒤 바뀌지 않으므로 포인터가 모두 같으면 같은 표다.
+    const SharedPtr<const TriangleMaskTable>& current = slot.parts[index].triangleMasks;
+    const usize currentCount = current ? current->slots.Size() : 0;
+    bool same = currentCount == masks.Size();
+    for (usize at = 0; at < currentCount && same; ++at) {
+        same = current->slots[at].Get() == masks[at].Get();
+    }
+
+    if (same) {
+        return;
+    }
+
+    auto table = MakeTriangleMasks(masks);
+    if (!table) {
+        Log::Warning(LogPhysics,
+                     "Physics body #{Slot} kept its previous physical material masks: {Error}",
+                     static_cast<uint64>(body.index), ErrorCodeName(table.Error()));
+        return;
+    }
+
+    slot.parts[index].triangleMasks = Move(table.Value());
 }
 
 void JoltPhysicsScene::SetBodyMaterial(PhysicsBodyHandle body, ObjectHandle part,

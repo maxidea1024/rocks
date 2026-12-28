@@ -148,6 +148,9 @@ public:
                          const BodyMaterial& material) noexcept override;
     void SetBodyTriangleMaterials(PhysicsBodyHandle body, ObjectHandle part,
                                   Span<const BodyMaterial> materials) noexcept override;
+    void
+    SetBodyTriangleMasks(PhysicsBodyHandle body, ObjectHandle part,
+                         Span<const SharedPtr<const TriangleMaterialMask>> masks) noexcept override;
     // 대상 body 질의다(JoltPhysicsSceneBodyQueries.cpp — 11.2절 PH12a).
     Result<bool> ComputePenetration(PhysicsBodyHandle body, ObjectHandle part,
                                     const CollisionShape& shape, const Vec3d& position,
@@ -629,10 +632,21 @@ private:
     Result<SharedPtr<const TriangleMaterialTable>>
     MakeTriangleMaterials(Span<const BodyMaterial> materials) const noexcept;
 
+    // 슬롯별 마스크 표를 만든다(비면 null — 14.8절). 오류: 할당 실패.
+    Result<SharedPtr<const TriangleMaskTable>>
+    MakeTriangleMasks(Span<const SharedPtr<const TriangleMaterialMask>> masks) const noexcept;
+
     // 부분 part에서 root 형상의 하위 형상 subShape가 쓰는 재질이다(삼각형이면 슬롯 재질, 아니면
     // 부분 재질 — 7.1.32절 PH7b2).
     static const BodyMaterial& PartMaterialAt(const BodyPart& part, const JPH::Shape& root,
                                               const JPH::SubShapeID& subShape) noexcept;
+
+    // 월드 point(cm)에서 맞은 삼각형의 마스크가 고른 재질이다(14.8절 2). 부분에 마스크 표가 없거나,
+    // 맞은 슬롯에 마스크가 없거나, 원소에 UV가 없거나, 색 칸이 비면 null이다(삼각형의 재질을 쓴다).
+    static const BodyMaterial* MaskMaterialAt(const BodySlot& slot, const BodyPart& part,
+                                              const JPH::Body& body,
+                                              const JPH::SubShapeID& subShape,
+                                              const Vec3d& point) noexcept;
 
     // 질의가 고른 값을 hit에 더 채운다: 맞은 표면의 물리 재질·표면 종류(returnPhysicalMaterial —
     // 7.1.32절 PH7b3)와 삼각형 번호(returnFaceIndex — 4.5절).

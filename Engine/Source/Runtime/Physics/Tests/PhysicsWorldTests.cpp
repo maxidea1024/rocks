@@ -154,6 +154,10 @@ struct NullScene final : PhysicsScene {
                                   Span<const BodyMaterial>) noexcept override {
     }
 
+    void SetBodyTriangleMasks(PhysicsBodyHandle, ObjectHandle,
+                              Span<const SharedPtr<const TriangleMaterialMask>>) noexcept override {
+    }
+
     Result<bool> ComputePenetration(PhysicsBodyHandle, ObjectHandle, const CollisionShape&,
                                     const Vec3d&, const Quatd&,
                                     MtdResult&) const noexcept override {

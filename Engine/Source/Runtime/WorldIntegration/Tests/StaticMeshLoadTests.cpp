@@ -30,6 +30,8 @@
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
+#include <PhysicsAssets/PhysicalMaterialMask.generated.h>
+#include <PhysicsAssets/PhysicalMaterialMask.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
@@ -47,6 +49,8 @@
 #include <World/Physics/WorldCollision.h>
 #include <World/Tests/ComponentEditTestSupport.h>
 #include <World/World.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
@@ -138,6 +142,17 @@ constexpr uint64 MeshCookedTriUvShort = 54;
 constexpr uint64 MeshCookedTriUvCount = 55;
 constexpr uint64 MeshCookedTriUvLod = 56;
 constexpr uint64 MeshCookedTriUvOther = 57;
+// 물리 재질 마스크 시험 패키지다(PhysicsModule 14.8절). MaskRed: 빨강 텍셀 하나(UV 채널 0).
+// MaskFar: 같고 메시에 없는 UV 채널을 읽는다. MaterialMasked·MaterialMaskedFar: 그 마스크와 빨강
+// 칸의 MaterialGrip을 가진 Material. MeshMasked: CookedTriUv에 삼각형 슬롯과 슬롯 0의
+// MaterialMasked를 더한 메시. MeshMaskedNoUv: 같고 마스크를 켜지 않아 UV가 없다.
+constexpr uint64 MaskRed = 58;
+constexpr uint64 MaskFar = 59;
+constexpr uint64 MaterialMasked = 60;
+constexpr uint64 MaterialMaskedFar = 61;
+constexpr uint64 MeshMasked = 62;
+constexpr uint64 MeshMaskedNoUv = 63;
+constexpr uint32 FarUvChannel = 5;
 constexpr uint32 CookedUvChannels = 2;
 constexpr float GripFriction = 1.0f;
 constexpr float IceFriction = 0.05f;
@@ -557,6 +572,14 @@ struct LoadRig {
     ~LoadRig() noexcept {
         Close();
         // 재질 패키지 root는 source Registry보다 먼저 놓는다.
+        for (RootRef<Package>& package : maskedPackages) {
+            package.Reset();
+        }
+
+        for (RootRef<Package>& package : maskPackages) {
+            package.Reset();
+        }
+
         for (RootRef<Package>& package : surfacePackages) {
             package.Reset();
         }
@@ -678,6 +701,76 @@ struct LoadRig {
                        Write(allocator, registry, surfacePackages[slot].Handle(), CookedOptions()));
     }
 
+    // 마스크 패키지와 그것을 쓰는 머티리얼 패키지를 쓴다(위 MaskRed 설명). 머티리얼이 마스크를,
+    // 메시가 머티리얼을 참조하도록 쥔다.
+    bool AddMaterialMask(uint64 id) noexcept {
+        ObjectRegistry& registry = *source;
+        const usize slot = id == MaskRed ? 0 : 1;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        // 폭이 홀수라 남는 4 bit는 모르는 색이다.
+        MemoryBulkSource bulk(allocator);
+        Array<uint8> cells(allocator);
+        if (!cells.TryPushBack(static_cast<uint8>(MaterialMaskNoColor << 4))) {
+            return false;
+        }
+
+        auto ref = bulk.Add(Move(cells));
+        const ObjectHandle mask = Make<PhysicalMaterialMask>(
+            registry, GeneratedType<PhysicalMaterialMask>::Id(), package.Value().Handle(), "");
+        if (!ref || mask.IsNull() ||
+            !WithBorrow<PhysicalMaterialMask>(registry, mask, [&](PhysicalMaterialMask& value) {
+                value.uvChannel = id == MaskRed ? 0 : FarUvChannel;
+                value.width = 1;
+                value.height = 1;
+                value.cells = ref.Value();
+                return value.Validate().IsOk();
+            })) {
+            return false;
+        }
+
+        masks[slot] = mask;
+        maskPackages[slot] = Move(package.Value());
+        PackageWriteOptions options = CookedOptions();
+        options.bulkSource = &bulk;
+        return AddFile(id, Write(allocator, registry, maskPackages[slot].Handle(), options));
+    }
+
+    bool AddMaskedMaterial(uint64 id) noexcept {
+        ObjectRegistry& registry = *source;
+        const usize slot = id == MaterialMasked ? 0 : 1;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle material = Make<rocks::Material>(
+            registry, GeneratedType<rocks::Material>::Id(), package.Value().Handle(), "");
+        if (material.IsNull() ||
+            !WithBorrow<rocks::Material>(registry, material, [&](rocks::Material& value) {
+                const auto access = registry.OwnerAccess();
+                return registry
+                           .SetReference(access, material, value.physicalMaterialMask, masks[slot])
+                           .IsOk() &&
+                       registry
+                           .SetReference(access, material, value.physicalMaterialMap.red,
+                                         gripMaterial)
+                           .IsOk();
+            })) {
+            return false;
+        }
+
+        maskedMaterials[slot] = material;
+        maskedPackages[slot] = Move(package.Value());
+        return AddFile(id,
+                       Write(allocator, registry, maskedPackages[slot].Handle(), CookedOptions()));
+    }
+
     // 메시 패키지 하나를 쿠킹 byte로 쓰고 매니페스트·IO에 더한다(렌더 bounds 상자 ±half, 슬롯
     // slots개). id 오름차순으로 부른다.
     bool AddMesh(uint64 id, usize slots, double half) noexcept {
@@ -735,6 +828,15 @@ struct LoadRig {
                     !registry
                          .SetElementReference(registry.OwnerAccess(), mesh, value.materialSlots, 0,
                                               value.materialSlots[0].material, surfaceIce)
+                         .IsOk()) {
+                    return false;
+                }
+
+                // 마스크가 있는 슬롯 0 머티리얼(14.8절)이다.
+                if (HasMaskedSlot(id) &&
+                    !registry
+                         .SetElementReference(registry.OwnerAccess(), mesh, value.materialSlots, 0,
+                                              value.materialSlots[0].material, maskedMaterials[0])
                          .IsOk()) {
                     return false;
                 }
@@ -827,13 +929,17 @@ struct LoadRig {
     }
 
     static bool IsMaskMesh(uint64 id) noexcept {
-        return id >= MeshTriUv && id <= MeshCookedTriUvOther;
+        return (id >= MeshTriUv && id <= MeshCookedTriUvOther) || id == MeshMasked;
+    }
+
+    static bool HasMaskedSlot(uint64 id) noexcept {
+        return id == MeshMasked || id == MeshMaskedNoUv;
     }
 
     // 삼각형 메시 시험 메시의 complexity·렌더 LOD다(MeshTri 위 — 위 상수 설명).
     bool AddTriangles(uint64 id, StaticMesh& mesh, MemoryBulkSource& bulk) noexcept {
-        const bool cookedTriangles =
-            id == MeshCookedTri || id == MeshCookedTriStale || id == MeshCookedSac;
+        const bool cookedTriangles = id == MeshCookedTri || id == MeshCookedTriStale ||
+                                     id == MeshCookedSac || id == MeshMaskedNoUv;
         if (id != MeshTriSlots && !IsMaskMesh(id) &&
             (id < MeshTri || (id > MeshTriBare && !cookedTriangles))) {
             return true;
@@ -855,7 +961,7 @@ struct LoadRig {
         Vec3d positions[2 * PlaneVertices];
         const uint32 sequence[2 * PlaneVertices] = {0, 1, 2, 3, 4, 5};
         if (id == MeshTriServer || id == MeshCookedTri || id == MeshCookedTriUv ||
-            id == MeshCookedTriUvShort) {
+            id == MeshCookedTriUvShort || HasMaskedSlot(id)) {
             // 장치 없는 프로파일 쿠킹: stream·bulk 없이 섹션 삼각형 수만 남는다.
             auto added = mesh.renderData.lods.TryEmplaceBack(mesh.renderData.lods.GetAllocator());
             if (!added) {
@@ -948,21 +1054,25 @@ struct LoadRig {
     // 실행 중 로드와 같은 원천으로 굽는다).
     bool AddCooked(uint64 id, double half, StaticMesh& mesh, MemoryBulkSource& bulk) noexcept {
         const bool cookedUvs = IsMaskMesh(id) && id != MeshTriUv;
-        if (!cookedUvs && (id < MeshCookedHull || id > MeshCookedSac)) {
+        if (!cookedUvs && !HasMaskedSlot(id) && (id < MeshCookedHull || id > MeshCookedSac)) {
             return true;
         }
 
         const PhysicsSettings settings;
         CookedShape shape(allocator);
         StaticMeshCookedCollision& cooked = mesh.cookedCollision;
-        if (id == MeshCookedTri || id == MeshCookedTriStale || id == MeshCookedSac || cookedUvs) {
+        if (id == MeshCookedTri || id == MeshCookedTriStale || id == MeshCookedSac || cookedUvs ||
+            HasMaskedSlot(id)) {
             Vec3d positions[PlaneVertices];
             PlaneTriangle(TriangleX, positions);
             // 기하 앞면 순서(렌더 v0·v1 교환 — 7.1.29절).
             const uint32 geometric[PlaneVertices] = {1, 0, 2};
-            if (!CookTriangleMeshShape(Span<const Vec3d>(positions, PlaneVertices),
-                                       Span<const uint32>(geometric, PlaneVertices), settings,
-                                       shape)) {
+            const uint16 slot = 0;
+            if (!CookTriangleMeshShape(
+                    Span<const Vec3d>(positions, PlaneVertices),
+                    Span<const uint32>(geometric, PlaneVertices), settings, shape,
+                    HasMaskedSlot(id) ? Span<const uint16>(&slot, 1) : Span<const uint16>()) ||
+                !cooked.triangleSlots.TryAppend(shape.materialSlots.View())) {
                 return false;
             }
 
@@ -1075,6 +1185,12 @@ struct LoadRig {
             if (!AddMesh(id, SlotsD, HalfTri)) {
                 return false;
             }
+        }
+
+        if (!AddMaterialMask(MaskRed) || !AddMaterialMask(MaskFar) ||
+            !AddMaskedMaterial(MaterialMasked) || !AddMaskedMaterial(MaterialMaskedFar) ||
+            !AddMesh(MeshMasked, 1, HalfTri) || !AddMesh(MeshMaskedNoUv, 1, HalfTri)) {
+            return false;
         }
 
         FillManifestHeader(manifest);
@@ -1412,6 +1528,11 @@ struct LoadRig {
     ObjectHandle gripMaterial;
     // 머티리얼 패키지와 그 대표 에셋이다(PH7b1b).
     RootRef<Package> surfacePackages[2];
+    // 마스크와 마스크를 쓰는 머티리얼이다(AddMaterialMask·AddMaskedMaterial).
+    RootRef<Package> maskPackages[2];
+    ObjectHandle masks[2];
+    RootRef<Package> maskedPackages[2];
+    ObjectHandle maskedMaterials[2];
     ObjectHandle surfaceIce;
     ObjectHandle surfacePlain;
     CookedManifest manifest;
@@ -3352,6 +3473,113 @@ TEST(MeshMaterial_SlotZeroMaterialPhysicalMaterial) {
     REQUIRE(rig.SetMesh(mesh, MeshA));
     REQUIRE(rig.Settle());
     CHECK(rig.Material(mesh).material == BodyMaterial{});
+}
+
+// PhysicsModule 14.8절: 슬롯 머티리얼의 마스크가 trace의 물리 재질을 고른다. override 머티리얼이
+// 있으면 그 마스크이고, 그 머티리얼에 마스크가 없으면 쓰지 않는다. body override가 있으면 마스크를
+// 쓰지 않는다. 마스크 에셋의 텍셀은 한 벌이다.
+TEST(MeshMask_SlotAndOverrideMaterial) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshMasked, actor, mesh));
+    const uint32 warnings = logs.Warnings();
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.HasBody(mesh));
+    CHECK(logs.Warnings() == warnings);
+    const auto traced = [&]() noexcept {
+        AssetId material;
+        CHECK(rig.TraceMaterialAlongX(material));
+        return material;
+    };
+    CHECK(traced() == FixedId(MaterialGrip));
+    // 단순 형상의 재질은 그대로다.
+    CHECK(rig.Material(mesh).material == BodyMaterial{});
+    CHECK(rig.Loader()->Stats().objectSharedValues == 1);
+
+    REQUIRE(rig.SetSurface(mesh, 0, MaterialSurfacePlain) && rig.Settle());
+    CHECK(traced().IsNull());
+    REQUIRE(rig.SetSurface(mesh, 0, MaterialSurfaceIce) && rig.Settle());
+    CHECK(traced() == FixedId(MaterialIce));
+    REQUIRE(rig.SetSurface(mesh, 0, MaterialMasked) && rig.Settle());
+    CHECK(traced() == FixedId(MaterialGrip));
+    CHECK(rig.Loader()->Stats().objectSharedValues == 1);
+    REQUIRE(rig.SetSurface(mesh, 0, 0));
+    CHECK(traced() == FixedId(MaterialGrip));
+
+    REQUIRE(rig.SetOverride(mesh, MaterialIce) && rig.Settle());
+    CHECK(traced() == FixedId(MaterialIce));
+    REQUIRE(rig.SetOverride(mesh, 0));
+    CHECK(traced() == FixedId(MaterialGrip));
+    CHECK(logs.Warnings() == warnings);
+
+    REQUIRE(rig.world->DestroyActor(actor));
+    REQUIRE(rig.world->Tick(FrameSeconds) && rig.Settle());
+    CHECK(rig.Loader()->Stats().objectSharedValues == 0);
+}
+
+// 인스턴스 메시의 body도 슬롯과 override 머티리얼의 마스크를 쓴다.
+TEST(MeshMask_InstancedBodies) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn<InstancedStaticMeshComponent>(MeshMasked, actor, mesh));
+    auto added = rig.world->With<InstancedStaticMeshComponent>(
+        mesh, [](InstancedStaticMeshComponent& target) noexcept {
+            return target.AddInstance(Transform()).IsOk();
+        });
+    REQUIRE(added && added.Value());
+    REQUIRE(rig.Settle());
+    AssetId material;
+    REQUIRE(rig.TraceMaterialAlongX(material));
+    CHECK(material == FixedId(MaterialGrip));
+    REQUIRE(rig.SetSurface(mesh, 0, MaterialSurfacePlain) && rig.Settle());
+    REQUIRE(rig.TraceMaterialAlongX(material));
+    CHECK(material.IsNull());
+    REQUIRE(rig.SetSurface(mesh, 0, 0));
+    REQUIRE(rig.TraceMaterialAlongX(material));
+    CHECK(material == FixedId(MaterialGrip));
+}
+
+// 메시에 마스크의 UV가 없으면 삼각형의 재질이고 Warning을 남긴다. 메시 슬롯은 메시를 로드할 때 한
+// 번, override 머티리얼은 컴포넌트마다 한 번이다.
+TEST(MeshMask_WarnsWithoutUvs) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    {
+        LoadRig rig;
+        REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+        ObjectHandle actors[2];
+        ObjectHandle meshes[2];
+        REQUIRE(rig.Spawn(MeshMaskedNoUv, actors[0], meshes[0]));
+        REQUIRE(rig.Spawn(MeshMaskedNoUv, actors[1], meshes[1]));
+        const uint32 warnings = logs.Warnings();
+        REQUIRE(rig.Settle());
+        REQUIRE(rig.HasBody(meshes[0]) && rig.HasBody(meshes[1]));
+        CHECK(logs.Warnings() == warnings + 1);
+        AssetId material;
+        REQUIRE(rig.TraceMaterialAlongX(material));
+        CHECK(material.IsNull());
+    }
+
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshMasked, actor, mesh) && rig.Settle());
+    const uint32 warnings = logs.Warnings();
+    REQUIRE(rig.SetSurface(mesh, 0, MaterialMaskedFar) && rig.Settle());
+    CHECK(logs.Warnings() == warnings + 1);
+    AssetId material;
+    REQUIRE(rig.TraceMaterialAlongX(material));
+    CHECK(material.IsNull());
+    REQUIRE(rig.SetSurface(mesh, 0, 0) && rig.SetSurface(mesh, 0, MaterialMaskedFar));
+    REQUIRE(rig.Settle());
+    CHECK(logs.Warnings() == warnings + 1);
 }
 
 // PhysicsModule 7.1.32절 PH7b1b override 머티리얼: 등록 때 요청이 대기면 시작을 미루고 body를

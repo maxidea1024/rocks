@@ -100,26 +100,30 @@ struct MaterialMaskData {
 
 ## 14.8 부분의 마스크 표와 찾기
 
-1. **표.** 삼각형 재질 표와 짝이다.
+1. **표.** 삼각형 재질 표와 짝이다. 머티리얼 슬롯마다 `SharedPtr<const TriangleMaterialMask>` 하나이고, null이면 마스크가 없는 슬롯이다.
 
    ```cpp
-   // 머티리얼 슬롯 하나의 마스크다. mask가 null이면 마스크가 없는 슬롯이다.
-   struct TriangleMaskSlot {
+   // 머티리얼 하나의 마스크와 색마다의 재질 값이다. 만든 뒤 바꾸지 않는다.
+   struct TriangleMaterialMask {
        SharedPtr<const MaterialMaskData> mask;
        BodyMaterial materials[MaterialMaskColorCount];
        uint8 present;   // 재질이 있는 색 칸의 bit
    };
    ```
 
-   `BuildTriangleMaterials`가 두 표를 함께 만든다. 재질 override가 있으면 둘 다 비므로 UE의 조건 4가 저절로 지켜진다. 어느 슬롯에도 마스크가 없으면 마스크 표는 빈다. 메시 슬롯의 값은 `StaticMeshLoadInfo`가, override 머티리얼의 값은 머티리얼 준비 통지가 준다.
+   - 컴포넌트는 `PrimitiveComponent::BuildTriangleMasks`로 표를 만든다. 정적 메시 계열만 채운다. body를 만들 때, weld할 때, 재질이 바뀔 때 삼각형 재질 표와 함께 보낸다(`BodyCreateDesc::triangleMasks`, `BodyWeldDesc::triangleMasks`, `PhysicsScene::SetBodyTriangleMasks`).
+   - 재질 override가 있으면 두 표가 모두 비므로 UE의 조건 4가 저절로 지켜진다. 어느 슬롯에도 마스크가 없으면 마스크 표는 빈다.
+   - 메시 슬롯의 값은 `StaticMeshLoadInfo::slotMasks`가, override 머티리얼의 값은 머티리얼 준비 통지가 준다.
+   - 텍셀은 마스크 에셋마다 한 벌이다. `ComponentAssetLoader`의 객체 공유 값으로 메시와 컴포넌트가 나눠 쥔다. 에셋의 필드나 bulk가 바뀌었으면 다시 읽는다.
+   - 색 칸의 물리 재질을 읽지 못하면 Warning을 남기고 그 칸을 빈 칸으로 둔다. 마스크를 읽지 못하면 Warning을 남기고 그 슬롯은 마스크 없이 쓴다.
 2. **찾기**(`FillHitDetails`). `returnPhysicalMaterial`이고, 맞은 부분에 마스크 표가 있고, 맞은 원소에 UV가 있을 때만 한다.
    1. 삼각형 슬롯과 삼각형 번호를 구한다. 그 슬롯에 마스크가 없으면 끝낸다.
    2. Jolt에서 맞은 점을 기준으로 한 월드 삼각형을 읽는다. 큰 좌표에서도 정밀도가 남는다.
-   3. 무게중심 좌표로 UV를 섞는다. 넓이가 없는 삼각형이면 끝낸다.
+   3. 무게중심 좌표로 UV를 섞는다. 넓이가 없는 삼각형이면 끝낸다. 맞은 점은 반올림으로 삼각형을 조금 벗어날 수 있으므로 좌표를 0 이상으로 자르고 합이 1이 되게 한다. 자르지 않으면 UV가 1인 가장자리에서 그림의 반대쪽 텍셀을 읽을 수 있다.
    4. 색 칸에 재질이 있으면 그 재질이 hit의 `physicalMaterial`과 `surfaceType`이다.
    - "끝낸다"는 삼각형의 재질을 쓴다는 뜻이다.
 3. sweep은 닿은 점(`impactPoint`)으로 찾는다. 시작부터 겹친 hit에는 닿은 점이 없어 삼각형의 재질이다.
-4. **경고.** 마스크를 쓰는 슬롯이 있는데 메시에 UV가 없거나, 마스크의 UV 채널이 메시에 없으면 메시마다 한 번 Warning을 남긴다. 무엇을 켜야 하는지 적는다. UE는 조용히 삼각형의 재질을 쓴다.
+4. **경고.** 삼각형 충돌이 있는 메시의 슬롯이 마스크를 쓰는데 메시에 UV가 없거나 마스크의 UV 채널이 없으면 Warning(`PhysicalMaterialMaskUnusable`)을 남긴다. 무엇을 켜야 하는지 적는다. 메시 슬롯은 메시를 로드할 때 한 번, override 머티리얼은 컴포넌트마다 한 번이다. UE는 조용히 삼각형의 재질을 쓴다.
 5. UE는 모르는 색(15)에 슬롯 번호 × 8을 더해 다음 슬롯의 칸을 읽을 수 있다(PI 151행). Rocks는 읽지 않는다.
 
 ## 14.9 단계

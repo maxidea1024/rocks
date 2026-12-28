@@ -562,8 +562,15 @@ void JoltPhysicsScene::FillHitDetails(const QueryHitRecord& record, const QueryP
 
     const JPH::Shape& shape = *lock.GetBody().GetShape();
     if (params.returnPhysicalMaterial) {
+        const BodySlot& slot = slots_[record.slot];
+        const BodyPart& part = PartOf(slot, record.part);
+        // 시작부터 겹친 hit에는 맞은 점이 없어 마스크를 찾지 않는다(14.8절 3).
+        const BodyMaterial* masked =
+            hit.startPenetrating
+                ? nullptr
+                : MaskMaterialAt(slot, part, lock.GetBody(), record.subShape, hit.impactPoint);
         const BodyMaterial& material =
-            PartMaterialAt(PartOf(slots_[record.slot], record.part), shape, record.subShape);
+            masked != nullptr ? *masked : PartMaterialAt(part, shape, record.subShape);
         hit.physicalMaterial = material.source;
         hit.surfaceType = material.surfaceType;
     }

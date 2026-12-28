@@ -376,6 +376,11 @@ Result<void> JoltPhysicsScene::WeldBody(PhysicsBodyHandle root,
         return Result<void>::Failure(childTriangles.Error());
     }
 
+    auto childMasks = MakeTriangleMasks(child.triangleMasks);
+    if (!childMasks) {
+        return Result<void>::Failure(childMasks.Error());
+    }
+
     // 부분 응답 묶음을 얻는다(실패하면 아무것도 바꾸지 않는다 — 7.1.24절).
     auto responseSet = responseSets_.Acquire(child.responses);
     if (!responseSet) {
@@ -404,6 +409,7 @@ Result<void> JoltPhysicsScene::WeldBody(PhysicsBodyHandle root,
     part.collisionEnabled = child.collisionEnabled;
     part.material = child.material;
     part.triangleMaterials = Move(childTriangles.Value());
+    part.triangleMasks = Move(childMasks.Value());
     WarnCookedTrianglesWithoutSlots(child.geometry, part.triangleMaterials);
     if (auto reserved = values.TryEnsureCapacity(values.Size() + child.geometry.Size());
         !reserved) {

@@ -7,6 +7,8 @@
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <WorldIntegration/Physics/ClothEnvironmentGeometry.h>
 #include <World/Physics/BodyShapeElement.h>
+#include <World/Physics/TriangleMaterialMask.h>
+#include <World/Physics/TriangleUvData.h>
 #include <World/SceneComponent.h>
 #include <WorldIntegration/Components/TriangleMeshDeferral.h>
 
@@ -33,7 +35,7 @@ class Package;
 struct StaticMeshLoadInfo {
     explicit StaticMeshLoadInfo(Allocator& allocator) noexcept
         : collisionElements(allocator), defaultCollision(allocator), slotMaterials(allocator),
-          renderSlotMaterials(allocator), lodScreenSizes(allocator) {
+          slotMasks(allocator), renderSlotMaterials(allocator), lodScreenSizes(allocator) {
     }
 
     // 값을 비운다(할당기는 그대로).
@@ -52,6 +54,7 @@ struct StaticMeshLoadInfo {
         defaultCollision.Reset();
         bodyMaterial = BodyMaterial{};
         slotMaterials.Clear();
+        slotMasks.Clear();
         renderSlotMaterials.Clear();
         distanceFieldSelfShadowBias = 0.0f;
         renderLodCount = 0;
@@ -101,6 +104,9 @@ struct StaticMeshLoadInfo {
     // 메시 슬롯마다 슬롯 머티리얼 사슬의 물리 재질 값이다(PhysicsModule 7.1.32절 PH7b1b — 머티리얼·
     // 물리 재질이 없거나 쓸 수 없으면 기본 재질). 길이는 materialSlotCount다.
     Array<BodyMaterial> slotMaterials;
+    // 메시 슬롯마다 슬롯 머티리얼의 물리 재질 마스크다(PhysicsModule 14.8절). 마스크가 없거나 이
+    // 메시의 UV로 쓸 수 없는 슬롯은 null이고, 모두 null이면 비어 있다.
+    Array<SharedPtr<const TriangleMaterialMask>> slotMasks;
 
     // ---- 렌더 몫(Docs/Design/Renderer 23.7절 RS0b4b) ----
     // 메시 슬롯마다 슬롯 머티리얼 에셋 id다(비면 null — 엔진 기본 머티리얼). 길이는

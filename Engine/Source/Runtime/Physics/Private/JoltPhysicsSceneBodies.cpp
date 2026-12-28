@@ -115,6 +115,12 @@ Result<void> JoltPhysicsScene::PrepareBody(const BodyCreateDesc& desc, PreparedB
     }
 
     root.triangleMaterials = Move(triangleMaterials.Value());
+    auto triangleMasks = MakeTriangleMasks(desc.triangleMasks);
+    if (!triangleMasks) {
+        return Result<void>::Failure(triangleMasks.Error());
+    }
+
+    root.triangleMasks = Move(triangleMasks.Value());
     WarnCookedTrianglesWithoutSlots(desc.geometry, root.triangleMaterials);
     if (auto pushed = prepared.parts.TryPushBack(root); !pushed) {
         return pushed;

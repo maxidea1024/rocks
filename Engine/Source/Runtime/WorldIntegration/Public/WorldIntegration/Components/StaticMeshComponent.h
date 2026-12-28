@@ -398,6 +398,16 @@ protected:
     // 메시 슬롯 머티리얼 값이다(BodySetup PhysMaterial은 건너뛴다). 사본에 삼각형이 없으면 비운다.
     Result<void> BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept override;
 
+    // 슬롯별 물리 재질 마스크 표다(PhysicsModule 14.8절): override 머티리얼이 있는 슬롯은 그
+    // 머티리얼의 것, 아니면 메시 슬롯 머티리얼의 것이다. body override가 있거나 삼각형이 없거나
+    // 메시 UV로 쓸 수 있는 마스크가 하나도 없으면 비운다.
+    Result<void>
+    BuildTriangleMasks(Array<SharedPtr<const TriangleMaterialMask>>& out) const noexcept override;
+
+    bool UsesMaterialMasks() const noexcept override {
+        return true;
+    }
+
     // 로드 정보가 있으면 메시 슬롯 수, 없으면 메시 슬롯 상한(30.2절 ERD62).
     usize SlotOverlayLimit() const noexcept override {
         return loadedMeshInfo_ ? loadedMesh_.materialSlotCount
@@ -646,6 +656,8 @@ private:
     // 로드 사본(저장하지 않는다 — 30.3절).
     ROCKS_NATIVE() bool loadedMeshInfo_ = false;
     ROCKS_NATIVE() StaticMeshLoadInfo loadedMesh_;
+    // override 머티리얼의 마스크를 메시 UV로 쓸 수 없음을 알렸는지다(컴포넌트마다 한 번).
+    ROCKS_NATIVE() mutable bool hasReportedMaskUvs_ = false;
     // 렌더 장면이 화면 크기로 고른 LOD다(30.9.3절).
     ROCKS_NATIVE() int32 desiredLodFromRender_ = 0;
 };
