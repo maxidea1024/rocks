@@ -45,7 +45,6 @@ const RigExecuteResult result = rig.Execute(RigEvent::Forward, input);
 | `For Loop` | `Count`번. `Index`와 `Ratio`(처음 0, 마지막 1)를 준다. 0 이하면 바로 `Completed` |
 | `For Each` | 배열의 원소마다. 시작할 때의 길이만큼 돌고, 도는 동안 줄면 거기서 끝난다 |
 | `Break`, `Continue` | 가장 안쪽 반복에만 |
-| `Return` | 이벤트나 함수를 끝낸다 |
 
 반복의 깊이는 16까지다. 조건만으로 도는 반복(`While`)은 두지 않는다(UE와 같다).
 
