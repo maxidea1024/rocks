@@ -125,18 +125,14 @@ internal static partial class SchemaValidator
 
         foreach ((FieldModel field, CompiledEditCondition condition) in enableIf)
         {
-            if (condition.SingleBool is not { } toggle || !toggle.Spec.Editor.HasFlag("InlineToggle"))
+            // NoInlineToggle 필드의 행에는 체크 상자가 없으므로 맞출 것도 없다.
+            if (condition.SingleBool is not { } toggle || !toggle.Spec.Editor.HasFlag("InlineToggle") ||
+                field.Spec.Editor.HasFlag("NoInlineToggle"))
             {
                 continue;
             }
 
             string where = $"{field.Owner}::{field.Name}";
-            if (field.Spec.Editor.HasFlag("NoInlineToggle"))
-            {
-                throw new MetadataException($"{where}: NoInlineToggle hides the only place to edit the InlineToggle bool {toggle.Name}", "RMC3413",
-                    "Remove NoInlineToggle here or InlineToggle on the bool (Docs/Design/EditorMetadata section 3.6).").At(field.Site);
-            }
-
             if (field.Spec.Editor.Scope != toggle.Spec.Editor.Scope)
             {
                 throw new MetadataException($"{where}: EditScope must match the InlineToggle bool {toggle.Name}", "RMC3413",
@@ -146,15 +142,17 @@ internal static partial class SchemaValidator
 
         foreach (FieldModel toggle in model.OwnFields.Where(field => field.Spec.Editor.HasFlag("InlineToggle")))
         {
-            bool used = model.Fields.Any(field => field != toggle && field.Spec.Editor.EnableIf.Length != 0 &&
+            // 체크 상자는 NoInlineToggle이 아닌 필드의 행에만 보인다.
+            bool shown = model.Fields.Any(field => field != toggle && field.Spec.Editor.EnableIf.Length != 0 &&
+                !field.Spec.Editor.HasFlag("NoInlineToggle") &&
                 (enableIf.TryGetValue(field, out CompiledEditCondition? own)
                     ? own
                     : EditConditionCompiler.Compile(model, field, "EnableIf", field.Spec.Editor.EnableIf, find, tryFind)).SingleBool == toggle);
-            if (!used)
+            if (!shown)
             {
-                throw new MetadataException($"{toggle.Owner}::{toggle.Name}: InlineToggle bool is used by no EnableIf that reads only this bool", "RMC3413",
+                throw new MetadataException($"{toggle.Owner}::{toggle.Name}: no field shows the InlineToggle bool: none without NoInlineToggle has an EnableIf that reads only this bool", "RMC3413",
                     "Its row is hidden, so it would not be editable anywhere; add EnableIf = \"" + (toggle.Spec.ToolName.Length != 0 ? toggle.Spec.ToolName : toggle.Name) +
-                    "\" to the field it toggles or remove InlineToggle (Docs/Design/EditorMetadata section 3.5).").At(toggle.Site);
+                    "\" to the field it toggles or remove InlineToggle (Docs/Design/EditorMetadata sections 3.5 and 3.6).").At(toggle.Site);
             }
         }
     }
@@ -415,6 +413,9 @@ internal static partial class SchemaValidator
             throw new MetadataException($"enum filter entry {name} is no longer an enumerator tool name of {type.Name}", "RMC3419",
                 "Regenerate the module that declares the field so its descriptor matches the enum.")).Value)];
 
+    // 저장되는 객체 참조 struct의 C++ 이름이다. 그 필드는 World 객체를 고르므로 참조 필드처럼 좁힌다(EditorMetadata 2.6절).
+    private const string EntityReferenceType = "rocks::SoftEntityId";
+
     // 객체·클래스 필터와 후보 함수(EditorMetadata 2.5·2.6절 — RMC3408·RMC3414·RMC3415).
     private static void ValidateEditorFilters(ClassModel model, FieldModel field, Func<string, ClassModel?> tryFind)
     {
@@ -422,7 +423,8 @@ internal static partial class SchemaValidator
         string where = $"{field.Owner}::{field.Name}";
         string? target = field.TargetKind;
         bool referenceTarget = target is "ObjectReference" or "WeakObjectReference" or "SoftObjectReference" or "ClassReference";
-        bool filterTarget = referenceTarget || target is "AssetId" or "InstancedStruct";
+        bool entityTarget = target == "Struct" && field.Reference == EntityReferenceType;
+        bool filterTarget = referenceTarget || entityTarget || target is "AssetId" or "InstancedStruct";
         bool hasFilters = editor.AllowedTypes.Count != 0 || editor.ExcludedTypes.Count != 0 || editor.MustImplement.Length != 0;
         if ((hasFilters || editor.Options.Length != 0) && editor.Exposure.Length == 0)
         {
@@ -431,7 +433,7 @@ internal static partial class SchemaValidator
 
         if (hasFilters && !filterTarget)
         {
-            throw new MetadataException($"{where}: AllowedTypes, ExcludedTypes and MustImplement apply only to object, class, soft and weak reference, AssetId and InstancedStruct fields", "RMC3415",
+            throw new MetadataException($"{where}: AllowedTypes, ExcludedTypes and MustImplement apply only to object, class, soft and weak reference, SoftEntityId, AssetId and InstancedStruct fields", "RMC3415",
                 "Docs/Design/EditorMetadata section 2.6.").At(field.Site);
         }
 
@@ -466,7 +468,7 @@ internal static partial class SchemaValidator
 
         if (editor.HasFlag("NoClear") && !filterTarget)
         {
-            throw new MetadataException($"{where}: NoClear applies only to reference, AssetId and InstancedStruct fields", "RMC3408").At(field.Site);
+            throw new MetadataException($"{where}: NoClear applies only to reference, SoftEntityId, AssetId and InstancedStruct fields", "RMC3408").At(field.Site);
         }
 
         if (editor.Options.Length == 0)

@@ -195,6 +195,10 @@ EditorViewportGizmoPart HitTestEditorViewportGizmo(const EditorViewportProjectio
     Part best = Part::None;
     double bestDistance = threshold;
     for (const Part part : detail::GizmoPartsOf(state.mode)) {
+        if ((state.hiddenParts & EditorViewportGizmoPartBit(part)) != 0) {
+            continue;
+        }
+
         const double distance = PartDistance(projection, space, part, pixel);
         // 같은 거리면 앞 순서가 이긴다(문턱과 같으면 잡는다).
         if (distance < bestDistance || (best == Part::None && distance <= bestDistance)) {
@@ -205,6 +209,7 @@ EditorViewportGizmoPart HitTestEditorViewportGizmo(const EditorViewportProjectio
 
     // arcball은 다른 부위가 없을 때만 고리 안쪽에서 잡힌다(UE HitPriority −10).
     if (best == Part::None && state.mode == EditorViewportGizmoMode::Rotate &&
+        (state.hiddenParts & EditorViewportGizmoPartBit(Part::RotateArcball)) == 0 &&
         (pixel - space.originPixel).Length() <= detail::GizmoRingRadius * space.unitPixels) {
         return Part::RotateArcball;
     }

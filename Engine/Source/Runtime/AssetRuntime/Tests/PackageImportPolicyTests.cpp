@@ -145,6 +145,11 @@ TEST(PackageImportPolicy_NullMissing) {
                                LoadOptions(PackageKind::Editor));
         REQUIRE(state.Prepare(Copy(env.allocator, file.View())));
         REQUIRE(state.Contents().imports.Size() == 3);
+        TypeId declared[3];
+        for (usize index = 0; index < 3; ++index) {
+            declared[index] = state.Contents().imports[index].type;
+        }
+
         Array<PackageUnresolvedImport> unresolved(env.allocator);
         PackageInstantiateOptions options;
         options.resolver = &resolver;
@@ -161,6 +166,7 @@ TEST(PackageImportPolicy_NullMissing) {
             CHECK(unresolved[index].package == FixedId(SourceId));
             CHECK(unresolved[index].target == FixedId(TargetId));
             CHECK(unresolved[index].import == one.imports[index]);
+            CHECK(unresolved[index].type == declared[one.imports[index]]);
             CHECK(unresolved[index].code == one.codes[index]);
         }
 

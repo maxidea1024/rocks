@@ -130,6 +130,8 @@ PolyteCullView MakeRadiaCardCullView(const RadiaCard& card, const RadiaCapture& 
                            IntVec2(capture.source.width, capture.source.height));
     // 대상에 바로 그린다.
     view.raster = PolyteRasterMode::Hardware;
+    // 카드는 카메라와 무관하게 찍는다.
+    view.cullCameraCount = 0;
     return view;
 }
 

@@ -32,6 +32,8 @@ struct RayHitBinKey {
     uint32 row = NoRayHitRow;
     // 지형만 채운다.
     ViewId view;
+    // 스플라인 메시의 정점 입력으로 평가한다(4.10절). 곡선은 히트의 GPU Scene 행이 준다.
+    bool splineMesh = false;
 
     bool operator==(const RayHitBinKey&) const noexcept = default;
 };

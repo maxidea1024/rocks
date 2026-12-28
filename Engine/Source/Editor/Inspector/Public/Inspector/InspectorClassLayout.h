@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Inspector/InspectorLayoutBuilder.h>
@@ -24,12 +25,19 @@ inline constexpr usize InspectorMaxLayoutDepth = 64;
 // 계속).
 using InspectorClassLayoutFunction = Result<void> (*)(InspectorLayoutBuilder& layout) noexcept;
 
+// 상태를 잡는 배치 함수다(29장 개정 62). 오류의 뜻은 InspectorClassLayoutFunction과 같다. 잡은
+// 상태는 UnregisterOwner까지 산다.
+using InspectorClassLayoutCall = Delegate<Result<void>(InspectorLayoutBuilder& layout)>;
+
 // 클래스 배치 등록부다(29장 ST6d 세부 2 — 모듈이 쥐고 보기에 준다). 같은 타입에 owner가 다른
 // 함수 여럿을 둘 수 있다(등록 순서로 부른다). 값 칸 등록부처럼 owner로 지운다. 소유 스레드
 // 전용이다.
 //
 // 사용 예:
 //   layouts.Register(TypeIdOf<LampComponent>(), "LampEditor", &LayoutLamp);
+//   // 모듈의 상태(켜진 편집 모드 등)를 보는 배치
+//   layouts.Register(TypeIdOf<LampPoint>(), "LampEditor",
+//                    InspectorClassLayoutCall::CreateRaw(&details_, &LampDetails::Customize));
 //   ...
 //   layouts.UnregisterOwner("LampEditor");   // 모듈이 내릴 때
 class ROCKS_INSPECTOR_API InspectorClassLayouts {
@@ -44,6 +52,9 @@ public:
     // 상한 CapacityExceeded, 할당 실패.
     Result<void> Register(TypeId type, StringView owner,
                           InspectorClassLayoutFunction function) noexcept;
+    // 상태를 잡는 call을 등록한다. 배치하는 동안 등록부를 바꾸지 않는다. 오류: 빈 call은
+    // InvalidArgument고 나머지는 위와 같다.
+    Result<void> Register(TypeId type, StringView owner, InspectorClassLayoutCall&& call) noexcept;
     // owner의 등록을 모두 지우고 지운 수를 돌려준다.
     usize UnregisterOwner(StringView owner) noexcept;
 
@@ -62,7 +73,7 @@ private:
     struct Entry {
         TypeId type{};
         String owner;
-        InspectorClassLayoutFunction function = nullptr;
+        InspectorClassLayoutCall call;
     };
 
     Allocator& allocator_;

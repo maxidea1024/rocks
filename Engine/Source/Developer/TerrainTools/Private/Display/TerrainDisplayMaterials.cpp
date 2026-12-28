@@ -22,6 +22,9 @@ constexpr StringView DisplayUsageScalarNames[] = {"StripeCount", "StripeQuads", 
 constexpr StringView DisplayHighlightNames[] = {"HighlightColor"};
 constexpr StringView DisplayMaskScalarNames[] = {"Inverted"};
 constexpr StringView DisplayBrushVectorNames[] = {"Center"};
+constexpr StringView DisplayImageBrushVectorNames[] = {"Center", "ImageCenter", "ImageAxes",
+                                                       "ImageClip"};
+constexpr StringView DisplayImageBrushTextureNames[] = {"BrushImage"};
 constexpr StringView DisplayBrushScalarNames[] = {"Radius", "Falloff", "Shape", "CanPaint"};
 
 // TerrainDisplayMaterial 순서다. id는 import_terrain_editor.sh의 값이다.
@@ -71,6 +74,9 @@ constexpr TerrainDisplayMaterialInfo DisplayMaterialInfos[] = {
      DisplayBrushVectorNames,
      DisplayBrushScalarNames,
      {}},
+    {AssetId{Guid{0xd3413b18136f53b2ull, 0x9bb9936d069d9981ull}},
+     "/Engine/Editor/Terrain/M_TerrainImageBrush", DisplayImageBrushVectorNames,
+     DisplayBrushScalarNames, DisplayImageBrushTextureNames},
 };
 static_assert(sizeof(DisplayMaterialInfos) / sizeof(DisplayMaterialInfos[0]) ==
               static_cast<usize>(TerrainDisplayMaterial::Count));
@@ -117,8 +123,8 @@ LinearColor TerrainDisplayMaterials::LodColor(usize lod, bool forced) noexcept {
     return LinearColor(color.r * scale, color.g * scale, color.b * scale, 1.0f);
 }
 
-LinearColor TerrainDisplayMaterials::ComponentBrushColor() noexcept {
-    return LinearColor(0.1f, 0.55f, 1.0f, 1.0f);
+LinearColor TerrainDisplayMaterials::ComponentBrushColor(bool canPaint) noexcept {
+    return canPaint ? LinearColor(0.1f, 0.55f, 1.0f, 1.0f) : LinearColor(1.0f, 0.05f, 0.02f, 1.0f);
 }
 
 } // namespace rocks

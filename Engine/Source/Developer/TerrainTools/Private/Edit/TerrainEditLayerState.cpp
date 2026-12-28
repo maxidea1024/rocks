@@ -12,7 +12,7 @@ Result<void> MakeTerrainEditLayerState(const TerrainEditLayer& layer,
         return valid;
     }
 
-    // guid가 없는 layer는 편집 원천 데이터와 이을 수 없다(만드는 조작 전의 layer).
+    // guid가 없는 layer는 편집 소스 데이터와 이을 수 없다(만드는 조작 전의 layer).
     if (layer.guid == Guid{}) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -23,6 +23,7 @@ Result<void> MakeTerrainEditLayerState(const TerrainEditLayer& layer,
     out.visible = layer.visible;
     out.locked = layer.locked;
     out.supportsEditingTools = layer.SupportsEditingTools();
+    out.storesData = layer.NeedsPersistentTextures();
     return Result<void>::Success();
 }
 #endif

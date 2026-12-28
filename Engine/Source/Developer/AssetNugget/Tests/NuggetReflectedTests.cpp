@@ -1,5 +1,6 @@
 #include "../../../Runtime/AssetRuntime/Tests/AssetTestSupport.h"
 
+#include <AssetNugget/NuggetReferenceWriter.h>
 #include <AssetNugget/NuggetReflected.h>
 #include <AssetTestFixtures/NuggetAssets.generated.h>
 #include <AssetTestFixtures/NuggetAssets.h>
@@ -9,7 +10,8 @@
 // 리플렉션 값의 너겟 키 기록 시험이다(Docs/Design/AssetSystem 9.1절 결정 2 — WriteReflected):
 // 모든 필드의 변이(값을 바꾸면 키가 바뀐다 — 필드 하나씩), Transient는 키 밖, Map·Set 저장 순서
 // 무관, NaN payload 무관·-0 구분, 필드 이름이 키에 들어감, Optional unset·set, InstancedStruct,
-// 추적 golden, 거부(Text·객체 참조·이미 실패한 기록기), 할당 실패.
+// 추적 golden, 거부(Text·객체 참조·이미 실패한 기록기), 뺄 필드와
+// 참조 기록기, 할당 실패.
 using namespace rocks;
 namespace nugget_reflected_tests_file {
 
@@ -27,7 +29,8 @@ namespace {
 // struct 값 T의 키다(Value 대상).
 template <class T>
 Result<ContentHash> KeyOf(AssetEnv& env, T& value, Allocator& allocator,
-                          NuggetKeyTrace* trace = nullptr) noexcept {
+                          NuggetKeyTrace* trace = nullptr,
+                          const NuggetReflectedOptions& options = {}) noexcept {
     auto lease = env.types.AcquireValueType(GeneratedType<T>::Id(), TypeKind::Struct);
     if (!lease) {
         return Result<ContentHash>::Failure(lease.Error());
@@ -37,7 +40,7 @@ Result<ContentHash> KeyOf(AssetEnv& env, T& value, Allocator& allocator,
     writer.SetTrace(trace);
     const AssignmentTarget target = AssignmentTarget::Value(*env.source, env.source->OwnerAccess(),
                                                             lease.Value(), &value, allocator);
-    if (auto written = WriteReflected(writer, target); !written) {
+    if (auto written = WriteReflected(writer, target, options); !written) {
         CHECK(writer.Finish().Error() == written.Error());
         return Result<ContentHash>::Failure(written.Error());
     }
@@ -299,6 +302,123 @@ TEST(NuggetReflected_Rejects) {
                   .Error() == ErrorCode::Busy);
         CHECK(trace.text.IsEmpty());
     }
+}
+
+// 뺄 필드는 이름도 값도 키에 들지 않는다. 그 안의 Set·Map·배열·struct·InstancedStruct도 함께
+// 빠지고 나머지 필드는 그대로 든다.
+TEST(NuggetReflected_SkipsListedFields) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    constexpr StringView Skipped[] = {"label",  "points",  "triple", "payload", "tags",
+                                      "scores", "byIndex", "anchor", "origin",  "boxed"};
+    const NuggetReflectedOptions options{Skipped, nullptr};
+    KeyedSettings base(env.allocator);
+    auto baseKey = KeyOf(env, base, env.allocator, nullptr, options);
+    auto wholeKey = KeyOf(env, base, env.allocator);
+    REQUIRE(baseKey && wholeKey);
+    CHECK(!(baseKey.Value() == wholeKey.Value()));
+
+    KeyedSettings changed(env.allocator);
+    String key(env.allocator);
+    REQUIRE(key.TryAssign("k") && changed.scores.Insert(Move(key), 1));
+    REQUIRE(changed.label.TryAssign("x") && changed.points.TryPushBack(KeyedPoint{}) &&
+            changed.payload.TryPushBack(1) && changed.tags.Add(Intern(env, "a")) &&
+            changed.byIndex.Insert(1, KeyedPoint{}) &&
+            changed.boxed.Emplace<KeyedPoint>(env.types, env.allocator));
+    changed.triple[1] = 2;
+    changed.anchor = KeyedPoint{};
+    changed.origin.x = 3;
+    LineTrace trace(env.allocator);
+    auto changedKey = KeyOf(env, changed, env.allocator, &trace, options);
+    REQUIRE(changedKey);
+    CHECK(changedKey.Value() == baseKey.Value());
+    CHECK(!StringView(trace.text.View()).Contains("field\nx\n"));
+
+    changed.limit = 0;
+    auto otherKey = KeyOf(env, changed, env.allocator, nullptr, options);
+    REQUIRE(otherKey);
+    CHECK(!(otherKey.Value() == baseKey.Value()));
+    changed.boxed.Reset();
+}
+
+// 하나뿐인 필드를 빼도 struct는 닫힌다. 대상에 없는 이름은 오류이고, 안쪽 struct의 필드 이름은
+// 최상위 필드가 아니다.
+TEST(NuggetReflected_SkippedFieldNames) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    constexpr StringView Only[] = {"alpha"};
+    KeyedAlpha alpha;
+    LineTrace trace(env.allocator);
+    REQUIRE(KeyOf(env, alpha, env.allocator, &trace, {Only, nullptr}));
+    CHECK(trace.text.View() == "struct\nend\n");
+
+    constexpr StringView Unknown[] = {"alpha", "beta"};
+    CHECK(KeyOf(env, alpha, env.allocator, nullptr, {Unknown, nullptr}).Error() ==
+          ErrorCode::InvalidArgument);
+    constexpr StringView Nested[] = {"x"};
+    KeyedSettings settings(env.allocator);
+    settings.anchor = KeyedPoint{};
+    CHECK(KeyOf(env, settings, env.allocator, nullptr, {Nested, nullptr}).Error() ==
+          ErrorCode::InvalidArgument);
+}
+
+// 참조 기록기가 있으면 객체 참조도 쓴다. null 참조는 기록기를 부르지 않고 None이며, 기록기의 오류는
+// 그대로 결과가 된다.
+TEST(NuggetReflected_WritesReferences) {
+    class CountingReferences final : public NuggetReferenceWriter {
+    public:
+        Result<void> Write(NuggetKeyWriter& writer, ObjectHandle object) noexcept override {
+            ++calls;
+            last = object;
+            writer.WriteString(text);
+            return failure == ErrorCode::None ? Result<void>::Success()
+                                              : Result<void>::Failure(failure);
+        }
+
+        usize calls = 0;
+        ObjectHandle last{};
+        StringView text = "target";
+        ErrorCode failure = ErrorCode::None;
+    };
+
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ObjectRegistry& registry = *env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    auto package = NewPackage(registry, access, FixedId(5), PackageKind::Editor);
+    auto targetPackage = NewPackage(registry, access, FixedId(6), PackageKind::Editor);
+    REQUIRE(package && targetPackage);
+    const ObjectHandle asset =
+        Make<TestAsset>(registry, TestAssetType(), package.Value().Handle(), "");
+    const ObjectHandle target =
+        Make<TestAsset>(registry, TestAssetType(), targetPackage.Value().Handle(), "");
+    REQUIRE(!asset.IsNull() && !target.IsNull());
+    CountingReferences references;
+    const auto keyed = [&]() noexcept {
+        NuggetKeyWriter writer;
+        auto written = WriteReflected(writer, AssignmentTarget::Live(registry, access, asset),
+                                      {{}, &references});
+        return written ? writer.Finish() : Result<ContentHash>::Failure(written.Error());
+    };
+    auto empty = keyed();
+    REQUIRE(empty);
+    CHECK(references.calls == 0);
+
+    REQUIRE(WithBorrow<TestAsset>(registry, asset, [&](TestAsset& value) noexcept {
+        return registry.SetReference(access, asset, value.hard, target).IsOk();
+    }));
+    auto set = keyed();
+    REQUIRE(set);
+    CHECK(references.calls == 1 && references.last == target);
+    CHECK(!(set.Value() == empty.Value()));
+
+    references.text = "other";
+    auto renamed = keyed();
+    REQUIRE(renamed);
+    CHECK(!(renamed.Value() == set.Value()));
+
+    references.failure = ErrorCode::NotFound;
+    CHECK(keyed().Error() == ErrorCode::NotFound);
 }
 
 // 할당 실패(순회의 경로·값·Map·Set 정렬 항목): 모두 OutOfMemory이고 실패 없는 키는 기준과 같다.

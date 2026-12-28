@@ -140,6 +140,24 @@
     "LevelEditor.MainMenu.Select.Hierarchy": {
       "source": "Hierarchy"
     },
+    "LevelEditor.Modes.ActivationFailed": {
+      "source": "The {Mode} mode could not be started"
+    },
+    "LevelEditor.Modes.Category": {
+      "source": "Editor Modes"
+    },
+    "LevelEditor.Modes.Combo": {
+      "source": "{Mode} Mode"
+    },
+    "LevelEditor.Modes.CommandToolTip": {
+      "source": "Activate Mode: {Mode}"
+    },
+    "LevelEditor.Modes.NoSettings": {
+      "source": "This mode has no settings."
+    },
+    "LevelEditor.Modes.PanelFailed": {
+      "source": "The settings of this mode could not be shown: {Reason}"
+    },
     "LevelEditor.Outliner.ActorOptions": {
       "source": "Actor Options"
     },
@@ -175,6 +193,9 @@
     },
     "LevelEditor.Outliner.VisibilityMenu.World": {
       "source": "World"
+    },
+    "LevelEditor.Panel.Modes": {
+      "source": "Modes"
     },
     "LevelEditor.Panel.Outliner": {
       "source": "Outliner"
@@ -383,6 +404,9 @@
     },
     "Outliner.Drop.Self": {
       "source": "Cannot attach to itself"
+    },
+    "Outliner.Drop.Stays": {
+      "source": "{Name} always stays under {Parent}"
     },
     "Outliner.Folder.AllDescendants": {
       "source": "All Descendants"

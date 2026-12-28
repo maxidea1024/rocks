@@ -12,6 +12,7 @@
 #include <UnrealExchange/UnrealCurveFloatImporter.h>
 #include <UnrealExchange/UnrealSkeletalMeshImporter.h>
 #include <UnrealExchange/UnrealSkeletonImporter.h>
+#include <UnrealExchange/UnrealGrassTypeImporter.h>
 #include <UnrealExchange/UnrealMaterialFunctionImporter.h>
 #include <UnrealExchange/UnrealMaterialFunctionInstanceImporter.h>
 #include <UnrealExchange/UnrealMaterialImporter.h>
@@ -194,6 +195,8 @@ StringView ExchangeServiceImporterName(ExchangeClass type) noexcept {
         return UnrealPhysicalMaterialImporterName;
     case ExchangeClass::PhysicsAsset:
         return UnrealPhysicsAssetImporterName;
+    case ExchangeClass::LandscapeGrassType:
+        return UnrealGrassTypeImporterName;
     case ExchangeClass::MaterialFunction:
         return UnrealMaterialFunctionImporterName;
     case ExchangeClass::MaterialParameterCollection:

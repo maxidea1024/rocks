@@ -96,8 +96,8 @@ TEST(PathTracingGlassEnergy_TableHoldsTheFunctions) {
     bool filled = true;
     for (uint32 index = 0; index < render::PathGlassEnergyTexels; ++index) {
         const bool glass = index < CellOf(0, 0, render::PathGlassEnergySide);
-        filled = filled && LowOf(table[index]) > Smallest &&
-                 (!glass || HighOf(table[index]) > Smallest);
+        filled =
+            filled && LowOf(table[index]) > Smallest && (!glass || HighOf(table[index]) > Smallest);
     }
 
     CHECK(filled);

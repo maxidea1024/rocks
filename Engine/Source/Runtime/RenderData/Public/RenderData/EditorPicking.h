@@ -5,6 +5,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Result.h>
+#include <RenderData/EditorPickInstanceSlot.h>
 #include <RenderData/RenderIds.h>
 
 // 편집 picking 요청과 결과다(Docs/Design/Renderer 49.4절 SP-RN2a — UE hit proxy). 호스트(에디터
@@ -32,7 +33,8 @@ namespace rocks::render {
 enum class EditorPickKind : uint8 {
     // 점 하나 — 결과는 점 ± EditorPickRadius 영역의 지도(행 순서)와 그 점의 장면 깊이다.
     Point = 0,
-    // 픽셀 사각형 — 결과는 사각형 안에 그려진 인스턴스 집합(중복 없음, 순서 없음)이다.
+    // 픽셀 사각형 — 결과는 사각형 안에 그려진 인스턴스의 집합(순서 없음)이다. 인스턴스 묶음은
+    // 보인 자리마다 하나다.
     Rect = 1
 };
 
@@ -83,7 +85,8 @@ ROCKS_RENDERDATA_API uint32 EditorPickResultHeight(uint32 capacity) noexcept;
 
 struct EditorPickResult {
     explicit EditorPickResult(Allocator& allocator) noexcept
-        : instances(allocator), elements(allocator), terrains(allocator), sections(allocator) {
+        : instances(allocator), instanceSlots(allocator), elements(allocator), terrains(allocator),
+          sections(allocator) {
     }
 
     uint64 request = 0;
@@ -96,10 +99,14 @@ struct EditorPickResult {
     // 자른 영역의 왼쪽 위와 크기다(출력 사각형 기준).
     IntVec2 origin;
     IntVec2 size;
-    // Point: 폭 × 높이 지도(행 순서, 빈 칸은 null id), Rect: 중복 없는 집합이다. 판정 프레임의
-    // 인스턴스라 그 뒤 지워졌으면 호스트 id 표와 generation이 맞지 않는다(호스트가 버린다). 점의
-    // 요소 칸은 null id다.
+    // Point: 폭 × 높이 지도(행 순서, 빈 칸은 null id), Rect: (인스턴스, 자리)의 중복 없는 집합이다.
+    // 인스턴스 묶음은 보인 자리마다 같은 id가 이어서 온다. 판정 프레임의 인스턴스라 그 뒤
+    // 지워졌으면 호스트의 id 테이블과 generation이 맞지 않는다(호스트가 버린다). 점의 요소 칸은
+    // null id다.
     Array<RenderInstanceId> instances;
+    // instances와 칸이 같고 맞은 묶음의 자리를 담는다(55.5절 RSI3a). 묶음이 아닌 인스턴스와 빈 칸은
+    // null이다. 쓸 때 비어 있으면 모두 null이다.
+    Array<EditorPickInstanceSlot> instanceSlots;
     // 편집 요소 hit proxy id(1–EditorPickMaxElementProxies — 49.8절)다. Point: instances와 같은 칸
     // 수의 지도(0 = 다른 종류이거나 빈 칸, 비면 요소 없음), Rect: 중복 없는 집합이다.
     Array<uint32> elements;
@@ -127,11 +134,13 @@ struct EditorPickResult {
 // 결과를 readback blob 배치(결과 텍스처 RGBA8 전체 — 높이 EditorPickResultHeight(항목 수))로
 // 쓴다. DecodeEditorPickResult의 역이다(시험·도구가 렌더러 없이 결과 blob을 만든다). out은 비우고
 // 다시 채운다. Point는 칸마다 값이 있는 종류(요소·지형·인스턴스)의 항목이고, Rect는 instances 뒤에
-// elements, terrains를 잇는다. 실패: 항목 수가 형식 상한(uint32 texel)을 넘거나, Point의
-// elements·terrains·sections가 비지 않았는데 instances와 칸 수가 다르거나, Point의 한 칸에 두
-// 종류가 있거나, 요소 id가 상한 밖(Rect는 0도)이거나, 지형 id가 null(Rect)·마커 비트와 겹치거나,
-// 인스턴스가 없는 칸에 섹션이 있거나 섹션 번호가 65534를 넘거나, Rect에 sections가 있으면
-// InvalidArgument, 할당 실패는 그 오류다.
+// elements, terrains를 잇는다. 다음이면 InvalidArgument다(할당 실패는 그 오류다):
+//   - 항목 수가 형식 상한(uint32 texel)을 넘는다.
+//   - instanceSlots가 비지 않았는데 instances와 칸 수가 다르거나, null 인스턴스에 자리가 있다.
+//   - Point의 elements·terrains·sections가 비지 않았는데 instances와 칸 수가 다르거나, 한 칸에 두
+//     종류가 있다.
+//   - 요소 id가 상한 밖(Rect는 0도)이거나, 지형 id가 null(Rect)이거나 마커 비트와 겹친다.
+//   - 인스턴스가 없는 칸에 섹션이 있거나 섹션 번호가 65534를 넘거나, Rect에 sections가 있다.
 //
 // 사용 예(호스트 시험 — 가짜 picking 결과):
 //   EditorPickResult fake(allocator);
@@ -142,11 +151,11 @@ struct EditorPickResult {
 ROCKS_RENDERDATA_API Result<void> EncodeEditorPickResult(const EditorPickResult& result,
                                                          Array<uint8>& out) noexcept;
 
-// readback blob(결과 텍스처 RGBA8 전체 — Docs/Design/Renderer 49.4·49.8·49.10·45.2.13절, 형식 4)을
-// 푼다. 요소 generation 항목은 elements로, 지형 마커가 선 항목은 terrains로 간다(Point는 네 지도를
-// 칸마다 채운다). 실패: magic·형식 번호(앞 형식 포함)·종류·상태·크기·항목 수·요소 id 범위·섹션
-// 값이 맞지 않거나 지형 항목의 generation이 0이면 CorruptData, 할당 실패는 그 오류다.
-// 실패하면 out은 바뀌었을 수 있다.
+// readback blob(결과 텍스처 RGBA8 전체 — Docs/Design/Renderer 49.4·49.8·49.10·45.2.13·55.5절, 형식
+// 5)을 푼다. 요소 generation 항목은 elements로, 지형 마커가 선 항목은 terrains로 간다(Point는 다섯
+// 지도를 칸마다 채운다). 실패: magic·형식 번호(앞 형식 포함)·종류·상태·크기·항목 수·요소 id
+// 범위·섹션 값이 맞지 않거나, 지형 항목의 generation이 0이거나, 인스턴스가 아닌 항목에 자리가
+// 있으면 CorruptData, 할당 실패는 그 오류다. 실패하면 out은 바뀌었을 수 있다.
 ROCKS_RENDERDATA_API Result<void> DecodeEditorPickResult(Span<const uint8> bytes,
                                                          EditorPickResult& out) noexcept;
 

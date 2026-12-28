@@ -165,6 +165,7 @@ Result<void> StoreMenuEntry(detail::MenuEntryRecord& record, uint64 owner,
     record.action = Move(desc.action);
     record.shortcut = desc.shortcut;
     record.command = desc.command;
+    record.showLabel = desc.showLabel;
     record.downArrow = desc.downArrow;
     record.settingsCombo = desc.settingsCombo;
     record.isShown = Move(desc.isShown);

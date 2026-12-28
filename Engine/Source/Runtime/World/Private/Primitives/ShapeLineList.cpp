@@ -28,7 +28,11 @@ int32 CircleSides(double radius) noexcept {
 
 void ShapeLineList::AddLine(const Vec3d& start, const Vec3d& end, Color color,
                             float thickness) noexcept {
-    failed_ = failed_ || !lines_.TryPushBack(ShapeLine{start, end, color, thickness});
+    Add({.start = start, .end = end, .color = color, .thickness = thickness});
+}
+
+void ShapeLineList::Add(const ShapeLine& line) noexcept {
+    failed_ = failed_ || !lines_.TryPushBack(line);
 }
 
 void ShapeLineList::AddArc(const Vec3d& center, const Vec3d& x, const Vec3d& y, double radius,

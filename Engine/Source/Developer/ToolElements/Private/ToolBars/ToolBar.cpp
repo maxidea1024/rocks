@@ -147,7 +147,8 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
                                                      bool joinsNext, BlockCell& cell) noexcept {
     using ElementResult = Result<SharedPtr<Element>>;
     const ToolBarStyle& style = CellStyle(cell);
-    const bool showLabel = ResolveToolBarLabelVisibility(labelVisibility_, style, block->label);
+    const bool showLabel = ResolveToolBarLabelVisibility(
+        block->labelVisibility ? block->labelVisibility : labelVisibility_, style, block->label);
     switch (block->kind) {
     case ToolBarBlockKind::Button:
     case ToolBarBlockKind::Toggle: {

@@ -89,7 +89,8 @@ Result<uint32> RayGeometryCache::Request(RenderMeshId id, const RenderMesh& mesh
 
 Result<uint32> RayGeometryCache::RequestDeformed(RayDeformedGeometryRef& ref, RenderMeshId id,
                                                  const RenderMesh& mesh, uint32 row, uint32 gpuRow,
-                                                 uint64 frame) noexcept {
+                                                 uint64 frame,
+                                                 const RayDeformShape& shape) noexcept {
     if (Holds(ref) && slots_[ref.slot].mesh != id) {
         Release(ref.slot);
     }
@@ -109,6 +110,9 @@ Result<uint32> RayGeometryCache::RequestDeformed(RayDeformedGeometryRef& ref, Re
         slots_[ref.slot].deformed = true;
     }
 
+    slots_[ref.slot].shape = shape.stamp;
+    slots_[ref.slot].worldOffset = shape.worldOffset;
+    slots_[ref.slot].mirrored = shape.mirrored;
     RequestDeformedSlot(ref.slot, row, gpuRow, frame);
     return Result<uint32>::Success(ref.slot);
 }

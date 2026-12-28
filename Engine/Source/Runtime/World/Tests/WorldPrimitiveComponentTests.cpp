@@ -181,6 +181,7 @@ TEST(Primitive_DefaultsMatchUe) {
         CHECK(!shape.AffectsIndirectLightingWhileHidden() && !shape.IsEmissiveLightSource());
         CHECK(shape.ReceivesDecals() && shape.RendersInMainPass() && shape.RendersInDepthPass());
         CHECK(shape.IsVisibleInReflectionCaptures() && shape.IsVisibleInRealTimeSkyCaptures());
+        CHECK(shape.IsVisibleInRayTracing());
         CHECK(!shape.IsVisibleInSceneCaptureOnly() && !shape.IsHiddenInSceneCapture());
         CHECK(!shape.IsOwnerNoSee() && !shape.IsOnlyOwnerSee() && !shape.IsHoldout());
         CHECK(!shape.TreatsAsBackgroundForOcclusion() && !shape.UsesAsOccluder());
@@ -670,9 +671,10 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
     // 관여 canEverAffectNavigation — Navigation 4.6절 NV2a 포함), 69(alwaysCreatePhysicsState —
     // PhysicsModule 9.9.10절), 71(접촉 쌍 시작·끝 — PhysicsModule 5.4.1절 PH10), 간접광 플래그
     // 둘(affectIndirectLightingWhileHidden·emissiveLightSource), 복제 마커
-    // 둘(replicated·replicateTransform), customPrimitiveData(24.3.11절), Shape가 4(동적 장애물 area
-    // — Navigation NV3c 포함), Box·Sphere 가 1, Capsule이 2를 더한다. Trigger Actor는 선언 root
-    // 1이다(Prefab 10.7절). 에디터 데이터 빌드는 Actor에 편집 전용 필드가 넷 더 있다(label —
+    // 둘(replicated·replicateTransform), customPrimitiveData(24.3.11절),
+    // selectable·fillCollisionUnderneathForNavigation·visibleInRayTracing 셋, Shape가 4(동적 장애물
+    // area — Navigation NV3c 포함), Box·Sphere 가 1, Capsule이 2를 더한다. Trigger Actor는 선언
+    // root 1이다(Prefab 10.7절). 에디터 데이터 빌드는 Actor에 편집 전용 필드가 넷 더 있다(label —
     // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 5 : 0;
     // Primitive 굽기 필드(Docs/Design/Ignis 14.8.1절 IG3a): lightmapType 하나와 에디터 데이터
@@ -683,15 +685,15 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<PrimitiveComponent>(), ObjectTypeIdOf<SceneComponent>(),
-         81 + PrimitiveBakeFields + ComponentEditorFields, true},
+         84 + PrimitiveBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<ShapeComponent>(), ObjectTypeIdOf<PrimitiveComponent>(),
-         85 + PrimitiveBakeFields + ComponentEditorFields, true},
+         88 + PrimitiveBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<BoxComponent>(), ObjectTypeIdOf<ShapeComponent>(),
-         86 + PrimitiveBakeFields + ComponentEditorFields, false},
+         89 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<SphereComponent>(), ObjectTypeIdOf<ShapeComponent>(),
-         86 + PrimitiveBakeFields + ComponentEditorFields, false},
+         89 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(),
-         87 + PrimitiveBakeFields + ComponentEditorFields, false},
+         90 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 20 + ActorEditorFields, true},
         {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 21 + ActorEditorFields,
          false},

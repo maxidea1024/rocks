@@ -16,6 +16,8 @@ struct RayInstanceTraits {
     bool twoSided = false;
     // 셰이더가 후보마다 구획을 본다.
     bool forceNonOpaque = false;
+    // 앞면이 시계 방향이다(RayDeformShape::mirrored).
+    bool mirrored = false;
 };
 
 // 주 view 하나의 지형 LOD다. lods는 RenderViewResult::terrainLods이고 block은 TerrainFrame의 LOD

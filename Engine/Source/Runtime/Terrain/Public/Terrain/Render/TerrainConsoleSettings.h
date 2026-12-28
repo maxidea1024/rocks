@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Base/Types.h>
 #include <Core/Result.h>
 #if ROCKS_WITH_EDITOR_DATA
 #include <Terrain/Render/TerrainViewMode.h>
@@ -11,6 +12,15 @@ namespace rocks::config {
 class ConfigContext;
 
 } // namespace rocks::config
+
+#if ROCKS_WITH_EDITOR_DATA
+namespace rocks::cvar {
+
+template <class T>
+class Watcher;
+
+} // namespace rocks::cvar
+#endif
 
 namespace rocks::terrain {
 
@@ -31,6 +41,37 @@ RegisterTerrainConsoleSettings(config::ConfigContext& context) noexcept;
 // World의 표시(TerrainWorldDisplay)만 따른다. 등록하지 않았으면 Fatal이다. 예:
 //   display.SetViewMode(terrain::ConsoleViewMode());
 ROCKS_TERRAIN_API TerrainViewMode ConsoleViewMode() noexcept;
+
+// 콘솔 변수 terrain.debug_view_mode를 바꾼다. 콘솔에 친 값과 같은 자리에 쓰므로 나중에 쓴 쪽이
+// 이긴다. 다음 설정 Sync에 바뀐다. 오류: CVar::Set의 것(치트가 막혔으면 InvalidArgument). 예:
+//   if (auto set = terrain::SetConsoleViewMode(TerrainViewMode::Lod); !set) { ... }
+ROCKS_TERRAIN_API Result<void> SetConsoleViewMode(TerrainViewMode mode) noexcept;
+
+// 콘솔 변수 terrain.debug_view_mode가 바뀌었는지 묻는 감시자를 만든다. SetConsoleViewMode로 쓴 값이
+// 적용됐는지 볼 때 쓴다. 쓰는 쪽은 <Config/CVarAccess.h>를 include한다. 예:
+//   auto watcher = terrain::WatchConsoleViewMode();
+//   (void)watcher.Changed();   // 지금부터 본다
+ROCKS_TERRAIN_API cvar::Watcher<TerrainViewMode> WatchConsoleViewMode() noexcept;
+
+// 콘솔 변수 terrain.spline_falloff_modulation의 값이다(8.12.3절 — UE
+// landscape.SplineFalloffModulation). 거짓이면 spline이 layer info의 변조 텍스처를 쓰지 않는다.
+// 등록하지 않았으면 기본값(참)이다. 예:
+//   if (!terrain::ConsoleSplineFalloffModulation()) { ... 변조 없이 칠한다 ... }
+ROCKS_TERRAIN_API bool ConsoleSplineFalloffModulation() noexcept;
+
+// 콘솔 변수 terrain.grass.map.max_rendering의 값이다(6.8.2절 — UE grass.GrassMap.
+// MaxComponentsRendering). 에디터가 한 번에 그리는 grass map의 수다. 등록하지 않았으면
+// 기본값(3)이다.
+ROCKS_TERRAIN_API int32 ConsoleGrassMapMaxRendering() noexcept;
+
+// 콘솔 명령 terrain.grass.map.rebuild를 부른 횟수다. 마지막으로 본 값과 다르면 모든 grass map을
+// 다시 만든다. 게임 스레드에서 읽는다.
+ROCKS_TERRAIN_API uint32 ConsoleGrassMapRebuildSerial() noexcept;
+
+// 콘솔 명령 terrain.fix_patch_bindings와 terrain.forget_missing_patches를 부른 횟수다(15.7절,
+// 15.8절). 쓰는 법은 위와 같다.
+ROCKS_TERRAIN_API uint32 ConsoleFixPatchBindingsSerial() noexcept;
+ROCKS_TERRAIN_API uint32 ConsoleForgetMissingPatchesSerial() noexcept;
 #endif
 
 } // namespace rocks::terrain

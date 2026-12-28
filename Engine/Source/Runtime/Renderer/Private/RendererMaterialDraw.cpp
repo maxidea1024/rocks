@@ -29,6 +29,8 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     names.bufferViews[RadiaTranslucencySlot] = "forwardLight_radiaTranslucency";
     names.bufferViews[RadiaTranslucencyProbeTableSlot] = "forwardLight_radiaWorldProbeTable";
     names.bufferViews[RadiaTranslucencyProbeCellsSlot] = "forwardLight_radiaWorldProbeCells";
+    names.bufferViews[InstanceGroupsSlot] = "sceneResources_instanceGroups";
+    names.bufferViews[InstanceCustomDataSlot] = "sceneResources_instanceCustomData";
     return names;
 }
 

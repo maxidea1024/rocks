@@ -17,6 +17,9 @@ class RenderTerrainScene;
 // 쓰는 component가 렌더 텍스처를 만들고 마지막 component가 놓는다. 한 텍스처는 한 proxy 안
 // component만 묶는다.
 //
+// 쿠킹한 지형은 사슬 대신 압축한 byte를 든다(CreatePacked — 9.7.2절). 렌더 텍스처를 새로 만들 때만
+// 풀고, 푼 사슬은 올린 뒤 버린다. 이런 텍스처는 값을 고칠 수 없다.
+//
 // 렌더 텍스처의 수명은 쓰는 수로 정한다. 렌더 연결이 바뀌면(RenderTerrainScene::ConnectionSerial)
 // 옛 렌더 텍스처는 이미 사라졌으므로 다음 Acquire가 새 연결에 다시 만든다.
 //
@@ -40,8 +43,15 @@ public:
     static Result<SharedPtr<TerrainRenderTexture>> Create(IntVec2 size, int32 mipCount,
                                                           Array<uint8>&& mipChain) noexcept;
 
-    // 직접 부르지 않는다(Create가 검사한 값으로 부른다).
-    TerrainRenderTexture(IntVec2 size, int32 mipCount, Array<uint8>&& mipChain) noexcept;
+    // 압축한 사슬(TerrainTextureCodec::TryPack의 출력)로 텍스처 값을 만든다. 여기서는 헤더만
+    // 읽는다. 내용이 손상됐으면 Acquire가 CorruptData를 낸다. 오류: ReadInfo의 CorruptData, 할당
+    // 실패 OutOfMemory(둘 다 packed는 그대로다).
+    static Result<SharedPtr<TerrainRenderTexture>> CreatePacked(Array<uint8>&& packed) noexcept;
+
+    // 직접 부르지 않는다(Create와 CreatePacked가 검사한 값으로 부른다). bytes는 isPacked면 압축한
+    // 사슬이고 아니면 사슬이다.
+    TerrainRenderTexture(IntVec2 size, int32 mipCount, Array<uint8>&& bytes,
+                         bool isPacked) noexcept;
 
     TerrainRenderTexture(const TerrainRenderTexture&) = delete;
     TerrainRenderTexture& operator=(const TerrainRenderTexture&) = delete;
@@ -57,13 +67,29 @@ public:
         return mipCount_;
     }
 
-    Span<const uint8> MipChain() const noexcept {
-        return mipChain_.View();
+    // 압축한 사슬을 드는 텍스처인지다.
+    bool IsPacked() const noexcept {
+        return isPacked_;
     }
+
+    // CPU mip 사슬이다. 압축한 텍스처면 비어 있다(CopyMipChain을 쓴다).
+    Span<const uint8> MipChain() const noexcept {
+        return isPacked_ ? Span<const uint8>() : bytes_.View();
+    }
+
+    // CPU에 쥔 byte 수다. 압축한 텍스처면 압축한 크기다.
+    usize StoredByteCount() const noexcept {
+        return bytes_.Size();
+    }
+
+    // mip 사슬 전체를 out에 넣는다(out의 앞 내용은 버린다). 압축한 텍스처면 푼다. 오류: 압축 byte
+    // 손상 CorruptData, 할당 실패 OutOfMemory. 실패하면 out은 비어 있다.
+    Result<void> CopyMipChain(Array<uint8>& out) const noexcept;
 
     // component 하나가 쓰기 시작한다. 지금 연결에 렌더 텍스처가 없으면 만들고 쓰는 수를 1로 두고,
     // 있으면 수만 늘린다. 부른 쪽은 그때의 scene.ConnectionSerial()을 기억했다가 Release에
-    // 넘긴다. 오류(쓰는 수는 그대로다): 렌더 연결 없음 NotReady, AddTexture의 오류.
+    // 넘긴다. 오류(쓰는 수는 그대로다): 렌더 연결 없음 NotReady, CopyMipChain의 오류(압축한
+    // 텍스처), AddTexture의 오류.
     Result<void> Acquire(RenderTerrainScene& scene) noexcept;
 
     // component 하나가 그만 쓴다. serial은 Acquire 때의 연결 번호다: 지금 렌더 텍스처를 만든 연결과
@@ -86,9 +112,9 @@ public:
     // 텍스처가 있으면 mip마다 값이 달라진 texel을 감싸는 사각형만 올린다(14.7.3절). 달라진 것이
     // 없으면 렌더 장면을 부르지 않는다.
     //
-    // 오류: 영역이 텍스처 밖·mip마다 나누어떨어지지 않음·byte 수가 다름 InvalidArgument(아무것도
-    // 바뀌지 않는다). 올리기 실패는 그 오류다. CPU 사슬은 새 값이고, 올리지 못한 사각형은 텍스처가
-    // 기억했다가 다음 UpdateRegion이 (같은 값이어도) 함께 올린다.
+    // 오류: 압축한 텍스처 Unsupported, 영역이 텍스처 밖·mip마다 나누어떨어지지 않음·byte 수가 다름
+    // InvalidArgument(아무것도 바뀌지 않는다). 올리기 실패는 그 오류다. CPU 사슬은 새 값이고,
+    // 올리지 못한 사각형은 텍스처가 기억했다가 다음 UpdateRegion이 (같은 값이어도) 함께 올린다.
     Result<void> UpdateRegion(RenderTerrainScene* scene, IntVec2 texelOffset, int32 texels,
                               Span<const uint8> mips) noexcept;
 
@@ -111,7 +137,9 @@ private:
 
     IntVec2 size_{};
     int32 mipCount_ = 0;
-    Array<uint8> mipChain_;
+    // mip 사슬이거나 압축한 사슬이다(isPacked_).
+    Array<uint8> bytes_;
+    bool isPacked_ = false;
     SlotHandle texture_{};
     // texture_를 만든 렌더 연결 번호다.
     uint64 serial_ = 0;

@@ -54,7 +54,7 @@ UE의 삼각형 법선·tangent(StaticMeshAttributes.h:36-38)는 transient라 �
 - 법선·tangent의 비유한값 또는 길이 0: 0 벡터로 둔다. 빌드가 그 코너만 다시 계산한다(UE `ComputeTangentsAndNormals`도 플래그가 없어도 잘못된 값은 다시 계산한다 — RT/StaticMeshDescription/Public/StaticMeshOperations.h:67-71).
 - UV 비유한값: 0으로 바꾸고 `NonFiniteAttribute` 경고(개수 포함). UE와 같다.
 - 색 비유한값: (1, 1, 1, 1)로 바꾸고 `NonFiniteAttribute` 경고. UE와 같다(:3112-3115).
-- UV 절댓값이 `MeshUvRangeWarning`(= 1024)을 넘으면 `UvOutOfRange` 경고(계획 13.1절 UV 범위 진단). 값은 바꾸지 않는다.
+- UV 절댓값이 `MeshUvRangeWarning`(= 1024)을 넘으면 `UvOutOfRange` 경고(계획 13.1절 UV 범위 진단). 값은 바꾸지 않는다. half로 저장하는 UV의 정밀도를 알리는 것이므로, 빌드 설정이 UV를 float로 두면(`useFullPrecisionUVs`) 빌드는 이 경고를 내지 않는다.
 - 퇴화 삼각형은 원본에서 지우지 않는다. 빌드 설정 `removeDegenerates`가 빌드 때 뺀다(5.2절).
 
 ### 3.4 저장 형식

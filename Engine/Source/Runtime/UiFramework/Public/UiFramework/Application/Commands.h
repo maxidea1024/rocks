@@ -69,9 +69,20 @@ public:
     // other가 같은 셋이거나 조상·자손이면 true다(충돌 범위).
     bool IsRelatedTo(const CommandSet& other) const noexcept;
 
+    // 기본 단축키가 실행 중에 바뀔 수 있는 셋이라고 적는다(편집 모드의 Shift+N처럼 목록의 자리에서
+    // 나오는 기본). 이런 셋은 다시 등록하거나 설정을 읽을 때, 지금 기본과 같은 사용자 단축키도
+    // 남긴다. 지우면 기본이 옮겨 간 뒤 사용자가 고른 키가 사라진다. Register 앞에 부른다.
+    void SetDefaultsMove(bool move) noexcept {
+        defaultsMove_ = move;
+    }
+    bool DefaultsMove() const noexcept {
+        return defaultsMove_;
+    }
+
 private:
     Array<CommandInfo> commands_;
     const CommandSet* parent_ = nullptr;
+    bool defaultsMove_ = false;
 };
 
 // 단축키가 든 명령 칸이다(FindByChord 결과).
@@ -100,7 +111,8 @@ public:
     explicit BindingManager(Allocator& allocator) noexcept;
 
     // 충돌 검사·설정 읽기에 쓸 명령 셋을 등록한다(셋은 등록하는 동안 살아야 한다). 같은 셋을 다시
-    // 등록하면 AlreadyExists다. 먼저 읽힌 덮어쓰기 가운데 이 셋 명령의 기본과 같은 항목은 지운다.
+    // 등록하면 AlreadyExists다. 먼저 읽힌 덮어쓰기 가운데 이 셋 명령의 기본과 같은 항목은 지운다
+    // (CommandSet::DefaultsMove인 셋은 남긴다).
     Result<void> Register(const CommandSet& set) noexcept;
     // 등록을 뗀다(등록되지 않은 셋이면 아무것도 하지 않는다). 덮어쓰기 항목은 그대로 둔다.
     void Unregister(const CommandSet& set) noexcept;
@@ -123,7 +135,7 @@ public:
     void RestoreAllDefaults() noexcept;
     // 지금 두 칸이다(덮어쓰기가 없으면 기본값).
     CommandChords Chords(const CommandInfo& command) const noexcept;
-    // 덮어쓰기 항목이 있으면 true다(항목은 기본과 다를 때만 남는다).
+    // 지금 단축키가 기본과 다르면 true다.
     bool DiffersFromDefault(const CommandInfo& command) const noexcept;
     // context와 같은·부모·자식 문맥(등록된 셋과 context 자신)에서 지금 chord가 든 칸이다(기본이
     // 아니라 현재 값 — UE bCheckDefaultChord=false). 빈 chord는 찾지 않는다.
@@ -144,7 +156,7 @@ public:
     // Unsupported, 실패 지점마다 Warning 로그). 항목은 primary·secondary 키가 둘 다 있어야
     // 한다(해제는 null). 등록되지 않은 명령의 항목도 쥐어(Info 로그) 나중에 그 셋이 등록되면
     // 적용하고 Serialize가 함께 쓴다(UE처럼 꺼진 모듈의 덮어쓰기를 잃지 않는다). 등록된 명령의
-    // 기본과 같은 항목은 버린다. 바뀜 알림 한 번.
+    // 기본과 같은 항목은 버린다(CommandSet::DefaultsMove인 셋은 남긴다). 바뀜 알림 한 번.
     Result<void> Deserialize(StringView text) noexcept;
 
 private:
@@ -157,6 +169,8 @@ private:
     // 부르는 쪽이 한다).
     Result<void> Store(const CommandInfo& command, CommandChords chords, bool& changed) noexcept;
     const CommandInfo* FindRegistered(Guid id) const noexcept;
+    // chords가 등록된 셋의 기본과 같아 덮어쓰기로 남길 까닭이 없는지다.
+    bool IsRedundant(Guid id, const CommandChords& chords) const noexcept;
     void NotifyChanged() noexcept;
 
     Array<Entry> entries_;

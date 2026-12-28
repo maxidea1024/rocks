@@ -4,8 +4,10 @@
 #include "MaterialRegisteredEnv.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <MaterialCompiler/MaterialStaticLayerWeight.h>
+#include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialCompiler/MaterialTranslator.h>
 #include <MaterialSchema/Nodes/Coordinates/TextureCoordinateProperties.generated.h>
 #include <MaterialSchema/Nodes/Coordinates/TextureCoordinateProperties.h>
@@ -41,6 +43,8 @@ struct WeightInput {
     bool preview = false;
     bool hasEmptyWeightmap = true;
     const MaterialSourceProvider* sources = nullptr;
+    // 정적 스위치 WeightmapUvScaleBiasParameterName의 값이다. 없으면 목록에 넣지 않는다.
+    Optional<bool> scalesWeightmapUv{};
 };
 
 inline bool FillWeights(Span<const TestWeight> weights,
@@ -67,6 +71,13 @@ inline bool TranslateWeights(RegisteredEnv& scene, GraphFixture& fixture,
     input.layerWeights = list.View();
     input.preview = weights.preview;
     input.sources = weights.sources;
+    MaterialStaticParameterValue scalesUv;
+    scalesUv.parameterId = GeneratedParameterId(WeightmapUvScaleBiasParameterName);
+    if (weights.scalesWeightmapUv.HasValue()) {
+        scalesUv.value = weights.scalesWeightmapUv.Value();
+        input.staticParameters = Span<const MaterialStaticParameterValue>(&scalesUv, 1);
+    }
+
     if (weights.hasEmptyWeightmap) {
         input.textures = facts;
     }
@@ -74,8 +85,47 @@ inline bool TranslateWeights(RegisteredEnv& scene, GraphFixture& fixture,
     return TranslateMaterial(scene.env.allocator, input, out).IsOk();
 }
 
-// weight 항 하나를 엔진 노드로 짠다: dot(Weightmap<i>(텍스처 좌표 3), LayerMask_<이름>).
-inline Guid AddWeightTerm(GraphFixture& fixture, uint32 weightmap, StringView layer) noexcept {
+// weightmap 좌표를 엔진 노드로 짠다: 텍스처 좌표 3. isScaled면 배치 파라미터의 xy를 곱하고 zw를
+// 더한다.
+inline Guid AddWeightmapUv(GraphFixture& fixture, bool isScaled) noexcept {
+    TranslatorEnv& env = fixture.env;
+    TextureCoordinateProperties coordinate;
+    coordinate.coordinateIndex = WeightmapCoordinate;
+    const Guid uv = fixture.Add("Material.TextureCoordinate", env.Save(coordinate));
+    if (!isScaled) {
+        return uv;
+    }
+
+    VectorParameterProperties layout(env.allocator);
+    layout.parameterName = env.Intern(WeightmapUvScaleBiasParameterName);
+    layout.parameterId = GeneratedParameterId(WeightmapUvScaleBiasParameterName);
+    layout.defaultValue.r = 1.0f;
+    layout.defaultValue.g = 1.0f;
+    layout.defaultValue.b = 0.0f;
+    layout.defaultValue.a = 0.0f;
+    const Guid parameter = fixture.Add("Material.VectorParameter", env.Save(layout));
+    ComponentMaskProperties scaleMask;
+    scaleMask.r = true;
+    scaleMask.g = true;
+    const Guid scale = fixture.Add("Material.ComponentMask", env.Save(scaleMask));
+    fixture.Connect(parameter, "RGBA", scale, "Input");
+    ComponentMaskProperties biasMask;
+    biasMask.b = true;
+    biasMask.a = true;
+    const Guid bias = fixture.Add("Material.ComponentMask", env.Save(biasMask));
+    fixture.Connect(parameter, "RGBA", bias, "Input");
+    const Guid scaled = fixture.Add("Material.Multiply");
+    fixture.Connect(uv, "Result", scaled, "A");
+    fixture.Connect(scale, "Result", scaled, "B");
+    const Guid placed = fixture.Add("Material.Add");
+    fixture.Connect(scaled, "Result", placed, "A");
+    fixture.Connect(bias, "Result", placed, "B");
+    return placed;
+}
+
+// weight 항 하나를 엔진 노드로 짠다: dot(Weightmap<i>(weightmap 좌표), LayerMask_<이름>).
+inline Guid AddWeightTerm(GraphFixture& fixture, uint32 weightmap, StringView layer,
+                          bool isUvScaled = false) noexcept {
     TranslatorEnv& env = fixture.env;
     String name(env.allocator);
     CHECK(MakeWeightmapParameterName(weightmap, name));
@@ -87,10 +137,7 @@ inline Guid AddWeightTerm(GraphFixture& fixture, uint32 weightmap, StringView la
     sample.parameterName = env.Intern(name.View());
     sample.parameterId = GeneratedParameterId(name.View());
     const Guid texture = fixture.Add("Material.TextureSampleParameter2D", env.Save(sample));
-    TextureCoordinateProperties coordinate;
-    coordinate.coordinateIndex = WeightmapCoordinate;
-    fixture.Connect(fixture.Add("Material.TextureCoordinate", env.Save(coordinate)), "Result",
-                    texture, "Coordinates");
+    fixture.Connect(AddWeightmapUv(fixture, isUvScaled), "Result", texture, "Coordinates");
 
     CHECK(MakeLayerMaskParameterName(layer, name));
     VectorParameterProperties mask(env.allocator);

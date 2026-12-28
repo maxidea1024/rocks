@@ -132,3 +132,14 @@ Engine Subsystem 가운데에는 호스트가 만든 재료를 붙여야 일하�
 | ERD251 | 호스트 준비는 `EngineLoopHooks`의 함수 하나로 둔다 | 호스트는 이미 이 객체를 넘긴다. client를 감싸는 방법은 `GameInstanceClient`가 상속을 막아 쓸 수 없고, Subsystem 형식마다 설정 값을 두면 Engine이 렌더를 알아야 한다 |
 
 시험: `Engine_HostSetupRunsBetweenSubsystemsAndClientStart`(차례, 실패하면 client를 시작하지 않고 정리).
+
+### 16.10 편집 World에서 도는 subsystem(지형 TN11c, 2026-12-25)
+
+편집 World는 Tick하지 않는다. `World::UpdateEditorFrame`이 프레임마다 시계와 시스템 상태만 맞춘다([Rocks Strata 37.18절](../RocksStrata/37-LevelViewport.ko.md)). 그래서 16.5절의 tickable subsystem은 에디터에서 한 번도 돌지 않았다. 카메라 둘레에 grass를 만드는 시스템과, 콘솔 변수가 바뀌면 지형의 렌더 값을 다시 보내는 처리가 에디터에서 빠졌다. UE는 `FTickableGameObject::IsTickableInEditor`가 참인 것을 편집 World의 Tick에서도 부른다.
+
+- 고르는 것은 16.5절의 `TickInEditor()`다(ERD202). `IsTickable()`과 함께 참이면 `UpdateEditorFrame`이 `OnTick`을 부른다. 초기화 순서이고, 자리는 미룬 편집 효과 → 넘긴 지연 변경 → **여기** → 넘긴 지연 변경 → 시스템 상태 다시 보내기다. 만든 component가 그 프레임의 장면에 실린다.
+- 게임플레이를 진행하는 subsystem은 켜지 않는다. 화면에 보일 것을 편집 결과에 맞추는 것만 켠다.
+- 같은 함수의 끝에서 대기 중인 파괴를 Tick과 같은 예산(`MaxFrameDestroyRounds`)으로 정리한다. 앞에서는 저장이 `Settle`할 때까지 지운 것이 장면에 남았다. `HasPendingFrameUpdates`도 파괴 대기를 센다.
+- 여러 프레임에 나눠 일하는 subsystem은 `WantsEditorFrame()`으로 남은 일을 알린다(16.5절, ERD250). `IsSettled`에는 들지 않으므로 저장을 막지 않는다.
+
+시험: `WorldSubsystem_EditorFrameTicksEditorSubsystems`(켠 것만 돎, 프레임 delta, 안팎에서 요청한 파괴의 정리, 남은 일 알리기).

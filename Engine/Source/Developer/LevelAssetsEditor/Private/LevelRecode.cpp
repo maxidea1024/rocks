@@ -215,14 +215,24 @@ Result<void> EncodeRecodedCell(Allocator& allocator, ObjectRegistry& registry,
     return CheckRecodedPart(registry, access, part.body, asset, use, report);
 }
 
-// 셀 본문을 모두 만들고 nodes에 모든 본문의 노드를 잇는다(main = 이미 인코딩한 주 본문).
+// 인코딩한 본문 하나의 노드를 cells의 콜백에 넘긴다.
+Result<void> VisitRecodedNodes(ObjectRegistry& registry, const ObjectAccessContext& access,
+                               const LevelRecodeCells& cells,
+                               const LevelBodyEncodeResult& body) noexcept {
+    return cells.visitNodes != nullptr
+               ? cells.visitNodes(registry, access, body.nodes.View(), cells.visitUser)
+               : Result<void>::Success();
+}
+
+// 셀 본문을 모두 만들어 options.parts에 두고 nodes에 모든 본문의 노드를 잇는다(main = 이미
+// 인코딩한 주 본문).
 Result<void> EncodeRecodedCells(Allocator& allocator, ObjectRegistry& registry,
                                 const ObjectAccessContext& access,
                                 const Array<RootRef<Level>>& cells, AssetId asset, StringView use,
                                 const LevelRecodePlacements* placements,
-                                const LevelBodyEncodeResult& main, LevelRecodeReport& report,
-                                Array<LevelRecodePart>& parts,
-                                Array<ObjectHandle>& nodes) noexcept {
+                                const LevelRecodeCells& options, const LevelBodyEncodeResult& main,
+                                LevelRecodeReport& report, Array<ObjectHandle>& nodes) noexcept {
+    Array<LevelRecodePart>& parts = *options.parts;
     if (auto checked = CheckRecodedPart(registry, access, main, asset, use, report); !checked) {
         return checked;
     }
@@ -245,6 +255,10 @@ Result<void> EncodeRecodedCells(Allocator& allocator, ObjectRegistry& registry,
 
         if (auto copied = nodes.TryAppend(part.body.nodes.View()); !copied) {
             return copied;
+        }
+
+        if (auto visited = VisitRecodedNodes(registry, access, options, part.body); !visited) {
+            return visited;
         }
 
         // 노드 handle은 임시 Registry와 함께 끝난다.
@@ -405,10 +419,17 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                         error = encoded.Error();
                     }
 
+                    if (error == ErrorCode::None && cells != nullptr) {
+                        if (auto visited = VisitRecodedNodes(temporary, access, *cells, out);
+                            !visited) {
+                            error = visited.Error();
+                        }
+                    }
+
                     if (error == ErrorCode::None && !cellLevels.IsEmpty()) {
-                        if (auto encoded = EncodeRecodedCells(allocator, temporary, access,
-                                                              cellLevels, asset, use, placements,
-                                                              out, report, *cells->parts, allNodes);
+                        if (auto encoded =
+                                EncodeRecodedCells(allocator, temporary, access, cellLevels, asset,
+                                                   use, placements, *cells, out, report, allNodes);
                             !encoded) {
                             error = encoded.Error();
                         }

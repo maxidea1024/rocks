@@ -29,6 +29,11 @@ constexpr Vec4 BackplateRightComboSeparatorPadding{8.0f, 0.0f, 8.0f, 0.0f};
 // RightCombo 화살표 여백·콤보 칸 여백이다(6273·6280행).
 constexpr Vec4 BackplateComboArrowPadding{1.0f, 0.0f, 2.0f, 0.0f};
 constexpr Vec4 BackplateComboSlotPadding{1.0f, 0.0f, 8.0f, 0.0f};
+// 편집 모드 콤보의 아이콘 크기, 아이콘과 글자 사이, 칸 좌우 여백이다(UE LevelEditorToolBar.cpp
+// 1427–1459행 — 고정값).
+constexpr float EditorModesIconSize = 16.0f;
+constexpr Vec4 EditorModesLabelPadding{6.0f, 0.0f, 0.0f, 0.0f};
+constexpr Vec4 EditorModesSlotPadding{10.0f, 0.0f, 10.0f, 0.0f};
 
 LinearColor SelectionColor() noexcept {
     return LinearColor::FromSRGB(Color::FromPackedRGBA(ToolBarSelectionRgba));
@@ -258,6 +263,17 @@ ToolBarStyle MakeBackplateToolBarStyle(const StyleMetrics& metrics,
         bar.comboButtonPadding = BackplateComboSlotPadding;
     }
 
+    return bar;
+}
+
+ToolBarStyle MakeEditorModesToolBarStyle(const StyleMetrics& metrics) noexcept {
+    ToolBarStyle bar = MakeSlimToolBarStyle(metrics);
+    bar.comboButton = MakeComboButtonStyle(metrics);
+    bar.comboButtonPadding = EditorModesSlotPadding;
+    bar.iconSize = EditorModesIconSize;
+    bar.iconPadding = {};
+    bar.iconPaddingWithVisibleLabel = Vec4{};
+    bar.labelPadding = EditorModesLabelPadding;
     return bar;
 }
 

@@ -64,8 +64,8 @@ struct RefreshScene {
         return scene.session.Service().Index();
     }
 
-    // id의 값을 level로 바꾸어 저장하고 색인 바뀜을 알린다.
-    bool Save(uint64 id, int32 level) noexcept {
+    // id의 값을 level로 바꾸어 저장하고, isPublished면 색인 바뀜을 알린다.
+    bool Save(uint64 id, int32 level, bool isPublished = true) noexcept {
         EditorPackageSet& set = scene.session.Packages();
         auto* asset = Pointer<EditableAsset>(set.Registry(), RepresentativeOf(set, id));
         auto scope = scene.session.BeginWrite();
@@ -76,7 +76,10 @@ struct RefreshScene {
         asset->level = level;
         const bool saved = set.MarkDirty(FixedId(id)) &&
                            set.Save(FixedId(id), scope.Value().Lock(), EditorSaveOptions{});
-        Publish();
+        if (isPublished) {
+            Publish();
+        }
+
         return saved;
     }
 
@@ -121,6 +124,40 @@ TEST(ShellAssetRefresh_SavedContentOnly) {
     CHECK(rig.recorder.calls == 2);
     REQUIRE(rig.recorder.ids.Size() == 1);
     CHECK(rig.recorder.ids[0] == FixedId(LateRefreshId));
+}
+
+// 이벤트가 오기 전의 바뀜도 Update가 알린다. 그때까지, 그리고 알리지 못한 동안은 남은 일이 있다.
+TEST(ShellAssetRefresh_UpdateBeforeTheEvent) {
+    RefreshScene rig;
+    REQUIRE(rig.Prepare());
+    ShellAssetRefresh refresh(rig.env.allocator, rig.Index(), rig.events, rig.recorder.Listener());
+    refresh.Update();
+    CHECK(!refresh.IsPending());
+    refresh.Start();
+    rig.Publish();
+    CHECK(!refresh.IsPending() && rig.recorder.calls == 0);
+
+    REQUIRE(rig.Save(HeroRefreshId, 5, false));
+    CHECK(refresh.IsPending() && rig.recorder.calls == 0);
+    refresh.Update();
+    CHECK(!refresh.IsPending() && rig.recorder.calls == 1);
+    REQUIRE(rig.recorder.ids.Size() == 1);
+    CHECK(rig.recorder.ids[0] == FixedId(HeroRefreshId));
+    refresh.Update();
+    rig.Publish();
+    CHECK(rig.recorder.calls == 1);
+
+    rig.recorder.error = ErrorCode::OutOfMemory;
+    REQUIRE(rig.Save(OtherRefreshId, 5, false));
+    refresh.Update();
+    CHECK(refresh.IsPending() && rig.recorder.calls == 2);
+    // 색인이 그대로면 되풀이하지 않는다.
+    refresh.Update();
+    CHECK(rig.recorder.calls == 2);
+    rig.recorder.error = ErrorCode::None;
+    REQUIRE(rig.Save(HeroRefreshId, 6, false));
+    refresh.Update();
+    CHECK(!refresh.IsPending() && rig.recorder.ids.Size() == 2);
 }
 
 // 지웠다 다른 내용으로 되살린 에셋은 바뀐 것이다(viewport가 아직 옛 판을 쥐고 있을 수 있다).

@@ -14,6 +14,8 @@
 //
 // - weightmap: 텍스처 파라미터 `Weightmap<번호>`. 기본값은 모두 0인 EmptyWeightmapTextureId다.
 // - layer mask: 벡터 파라미터 `LayerMask_<소문자 layer 이름>`. weight가 있는 채널만 1이다.
+// - weightmap 좌표의 배치: 벡터 파라미터 WeightmapUvScaleBiasParameterName. 같은 이름의 정적
+//   스위치를 켠 instance만 쓴다.
 //
 // 사용 예(컴포넌트 값 넣기):
 //   String name(allocator);
@@ -32,6 +34,17 @@ inline constexpr AssetId GeneratedMaterialParameterOwner{
 inline constexpr AssetId EmptyWeightmapTextureId{
     Guid{0x5c1e0b0f7d5a4a36ull, 0x9a41c2f36be07d18ull}};
 
+// 정규 좌표로 적힌 weightmap 좌표를 텍스처의 자리로 옮기는 파라미터의 이름이다(xy = scale, zw =
+// bias, 기본값 (1, 1, 0, 0)). 같은 이름의 정적 스위치가 켜진 instance의 셰이더에만 있다. Polyte
+// 지형 메시는 여러 component가 정규 좌표를 함께 쓰므로 필요하다(Docs/Design/Terrain 16.5절).
+//
+// 사용 예(instance에서 켜기):
+//   material::StaticSwitchOverride enabled(allocator);
+//   material::MakeGeneratedParameterKey(material::WeightmapUvScaleBiasParameterName, enabled.key);
+//   enabled.value = true;
+//   instance.staticSwitchOverrides.TryPushBack(Move(enabled));
+inline constexpr StringView WeightmapUvScaleBiasParameterName = "TerrainWeightmapUvScaleBias";
+
 // layer 이름을 비교용으로 접는다: ASCII 대문자를 소문자로 바꾼다(Name의 비교 규칙과 같다). 오류:
 // 할당 실패.
 ROCKS_MATERIALSCHEMA_API Result<void> FoldLayerName(StringView layerName, String& out) noexcept;
@@ -47,6 +60,9 @@ ROCKS_MATERIALSCHEMA_API Result<void> MakeLayerMaskParameterName(StringView laye
 
 // 만들어진 파라미터 이름의 고정 id다(같은 이름이면 언제나 같다).
 ROCKS_MATERIALSCHEMA_API Guid GeneratedParameterId(StringView parameterName) noexcept;
+
+// 그래프에 노드가 없는 정적 스위치의 id인지다. 노드가 없어도 번역이 읽는다.
+ROCKS_MATERIALSCHEMA_API bool IsGeneratedStaticSwitch(Guid parameterId) noexcept;
 
 // 만들어진 파라미터의 전역 키다.
 ROCKS_MATERIALSCHEMA_API void MakeGeneratedParameterKey(StringView parameterName,

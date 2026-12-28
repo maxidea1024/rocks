@@ -21,7 +21,7 @@ enum : rocks::uint32 {
 };
 
 // 벽 다음이 사각형들이다.
-inline constexpr rocks::uint32 RayHitSceneObjects = 6;
+inline constexpr rocks::uint32 RayHitSceneObjects = 7;
 
 enum class RayHitSceneObject : rocks::uint8 {
     // M_LitConstant다.
@@ -34,7 +34,9 @@ enum class RayHitSceneObject : rocks::uint8 {
     // 텍스처를 읽는 M_UnlitTexture다.
     Texture,
     // 정점을 옮기는 M_Wpo다.
-    Offset
+    Offset,
+    // 뒤에서 보는 M_LitTwoSided인데 크기가 음수라 뒤집혔다. 법선의 부호를 본다.
+    MirroredTwoSided
 };
 
 rocks::Mat4d RayHitSceneTransform(RayHitSceneObject object) noexcept;

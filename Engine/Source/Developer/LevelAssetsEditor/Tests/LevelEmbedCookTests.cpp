@@ -324,6 +324,38 @@ public:
     mutable uint32 found = 0;
 };
 
+// 편집 행 없이 쿠킹하는 쿠커다. 쿠킹 byte는 늘 CellPayload다.
+class SourcelessEmbedCooker final : public LevelComponentDataCooker {
+public:
+    bool CooksWithoutEditData() const noexcept override {
+        return true;
+    }
+
+    Result<void> WriteLevelKey(NuggetKeyWriter& writer, const AssetIndexEntry&,
+                               const AssetIndex&) const noexcept override {
+        writer.WriteU32(1);
+        return Result<void>::Success();
+    }
+
+    Result<void> WriteComponentKey(NuggetKeyWriter&,
+                                   const LevelComponentCookInput&) const noexcept override {
+        return Result<void>::Success();
+    }
+
+    Result<void> CookComponent(CookContext& context, const LevelComponentCookInput& input,
+                               Array<uint8>& out) const noexcept override {
+        const bool sourceless =
+            input.rowIndex == LevelComponentDataNoRow && input.row->bytes.IsEmpty();
+        // 행이 없는 노드는 안쪽 레벨에서 왔어도 쿠킹하는 레벨의 문맥이다.
+        main += sourceless && context.entry->id == FixedId(MainId) ? 1 : 0;
+        ++calls;
+        return out.TryAppend(Span<const uint8>(CellPayload));
+    }
+
+    mutable uint32 main = 0;
+    mutable uint32 calls = 0;
+};
+
 // 표의 entity 행이다(없으면 null).
 const LevelComponentData* DataRow(const Array<LevelComponentData>& rows,
                                   const Guid& entity) noexcept {
@@ -712,6 +744,52 @@ TEST(LevelEmbedCook_MovesComponentRows) {
     cooker.found = 0;
     check(6, 3);
     CHECK(cooker.main == 1 && cooker.inner == 4 && cooker.found == 5);
+}
+
+// 편집 행 없이 쿠킹하는 형은 레벨에 행이 없어도 안쪽 Actor마다 감싼 Entity ID의 행을 셀과 주
+// 본문에 하나씩 만든다.
+TEST(LevelEmbedCook_CooksRowsWithoutEditData) {
+    DescriptorScene scene("level-embed-cook-sourceless");
+    REQUIRE(scene.ready);
+    REQUIRE(EnableStreaming(scene));
+    World& world = *scene.world;
+    const InnerLevel inner = NewInner(scene, InnerId, "/Game/Maps/Inner");
+    REQUIRE(!inner.level.IsNull());
+    const ObjectHandle streamed = PointIn<Actor>(scene, inner.level, Vec3d(100.0, 100.0, 0.0));
+    const ObjectHandle always = SpawnIn<Actor>(scene, inner.level);
+    REQUIRE(!streamed.IsNull() && !always.IsNull());
+    REQUIRE(AddPayload(scene, streamed, CellPayload) && AddPayload(scene, always, OuterPayload) &&
+            SaveInner(scene, inner));
+    const ObjectHandle first = EmbedAt(scene, scene.level, InnerId, MoveTo(1000.0, 0.0));
+    const ObjectHandle second = EmbedAt(scene, scene.level, InnerId, MoveTo(3000.0, 0.0));
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    REQUIRE(scene.Save());
+    LevelAsset* saved = EditLevel(scene, InnerId);
+    REQUIRE(saved != nullptr && saved->componentData.Size() == 2);
+    saved->componentData.Clear();
+
+    SourcelessEmbedCooker cooker;
+    LevelCookProcessor processor(scene.env.allocator);
+    REQUIRE(processor.AddComponentDataCooker(GeneratedType<CookedPayloadComponent>::Id(), cooker));
+    CellCookOptions options;
+    options.processor = &processor;
+    EmbedCook cook(scene, 31, options);
+    REQUIRE(cook.error == ErrorCode::None && cook.ready);
+    CHECK(cooker.calls == 4 && cooker.main == 4);
+    REQUIRE(cook.level.asset->componentData.Size() == 2);
+    for (const ObjectHandle placed : {first, second}) {
+        const Guid instance = world.GetEntityId(placed);
+        const Guid streamedEntity = Wrapped(instance, world.GetEntityId(streamed));
+        const CookedActor* actor = cook.Find(streamedEntity);
+        REQUIRE(actor != nullptr && actor->cell != nullptr);
+        REQUIRE(actor->cell->componentData.Size() == 1);
+        const LevelComponentData* cellRow = DataRow(actor->cell->componentData, streamedEntity);
+        const LevelComponentData* mainRow =
+            DataRow(cook.level.asset->componentData, Wrapped(instance, world.GetEntityId(always)));
+        REQUIRE(cellRow != nullptr && mainRow != nullptr);
+        CHECK(cook.level.RowBytesAre(*cellRow, CellPayload));
+        CHECK(cook.level.RowBytesAre(*mainRow, CellPayload));
+    }
 }
 
 // 안쪽 레벨만 쓰는 에셋도 셀의 에셋과 바깥 레벨의 의존이 된다: 셀이 쓰면 Soft, 늘 읽는 Actor가 쓰면
