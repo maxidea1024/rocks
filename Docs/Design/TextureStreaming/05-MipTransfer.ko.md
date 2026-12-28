@@ -131,3 +131,128 @@ TS2는 다섯 단계로 나눈다. 앞의 것이 뒤의 것의 기반이다.
 **장치 할당 크기(GX1).** TS3으로 옮긴다. 예산을 강제하는 단계에서만 쓴다. TS2의 계획은 쿠킹 mip의 byte 합을 쓴다.
 
 **읽을 수 없는 텍스처.** 스트리밍 mip이 sidecar가 아니라 패키지 안에 있으면(`OpenStreamedBulk`가 `Unsupported`) 전체를 상주시킨다. 저장하지 않은 편집 중의 텍스처와 메모리로 만든 텍스처가 그렇다.
+
+### 5.7 TS2c 구현: World 연결
+
+TS2c는 텍스처 캐시, 상주 계획, 전송 큐를 잇고 장면에서 사용 기록과 관찰 지점을 모은다. 여섯 단계로 나눈다.
+
+| 단계 | 내용 |
+|---|---|
+| TS2c1 | 메시 쿠킹이 슬롯의 UV 밀도(`MeshUvDensity`)를 채운다. 지금은 칸만 있다 |
+| TS2c2 | `TextureStreamer`: 계획과 전송 큐를 갖고 프레임마다 진행한다 |
+| TS2c3 | `TextureRenderCache`가 상주 꼬리만 올리고 등록한다. 전체가 필요한 사용자를 나눈다 |
+| TS2c4 | 장면의 사용 기록과 관찰 지점 |
+| TS2c5 | CVar, 품질 등급, 선택 mip |
+| TS2c6 | 머티리얼의 표본 배율(`textureSamplingScales`)을 번역이 채운다. 지금은 칸만 있다 |
+
+**켜는 때.** CVar `r.textureStreaming.enable`의 기본값은 TS2d가 끝날 때까지 거짓이다. 명시 LOD 표본이 아직 물리 mip을 그대로 읽으므로, 그 전에 켜면 명시 LOD를 쓰는 머티리얼이 더 흐린 mip을 읽는다. 꺼져 있으면 모든 텍스처를 지금처럼 전체 올리고, 사용 기록도 만들지 않는다.
+
+#### 5.7.1 슬롯의 UV 밀도(TS2c1)
+
+밀도는 UV 1이 메시 공간에서 몇 cm인지다. 텍스처가 화면에서 필요로 하는 texel 수는 `밀도 × 화면 크기 ÷ 거리`다(4.2절).
+- 식은 UE `FUVDensityAccumulator`와 같다. 삼각형마다 √(넓이 ÷ UV 넓이)를 구해 정렬하고, 양 끝 10%를 버린 뒤 √넓이로 가중 평균한다. 넓이나 UV 넓이가 거의 0인 삼각형은 세지 않는다.
+- 슬롯 하나의 값은 그 슬롯을 쓰는 모든 LOD의 섹션을 합친 가중 평균이다. LOD의 가중치는 같다(UE와 같다).
+- `overrideDensities`가 참인 슬롯은 바꾸지 않는다. UV가 없는 채널은 0이다.
+- 결과는 쿠킹한 메시의 `materialSlots[].uvDensity`에 쓴다. 저장한 에셋은 바꾸지 않는다. 정적 메시와 스킨 메시의 쿠킹 버전을 하나씩 올린다.
+- Polyte의 섹션 밀도(`MeshPolyte::uvDensities`)는 그대로 둔다. 변위의 mip만 정하므로 넓이의 비로 충분하고, 바꾸면 화면이 달라진다.
+
+#### 5.7.2 `TextureStreamer`(TS2c2)
+
+WorldIntegration의 클래스다. `ResidencyPlanner`와 `MipTransferQueue`를 하나씩 갖는다. 렌더 lane 하나에 하나다. 모든 함수는 게임 lane에서 부른다.
+
+```cpp
+TextureStreamer streamer(allocator, scheduler, lane, device);
+auto id = streamer.Add({.handle = handle, .fullDesc = desc, .streaming = planned,
+                        .residentMips = tail, .source = source});
+auto use = streamer.AddUse(id.Value(), useDesc);
+streamer.Tick({.viewpoints = viewpoints, .frame = frame});   // 프레임마다 한 번
+streamer.Remove(id.Value());                                 // handle을 Retire하기 전에
+```
+
+**프레임 하나의 순서.** `Tick`은 이렇게 한다.
+1. 앞 프레임이 worker에 낸 계산 작업을 기다린다. 보통은 이미 끝나 있다. 끝나지 않았으면 부른 스레드가 거든다. 그래서 결과가 작업의 빠르기에 따라 달라지지 않는다.
+2. 전송 큐의 `Update`로 끝난 전송을 받아 계획에 적는다(`SetResidency`, `ReportFailure`).
+3. 계산이 끝났으면 취소, 내림, 올림의 순서로 전송을 시작한다.
+4. 모아 둔 변경(더하기, 빼기, 사용 기록)을 계획에 넣는다.
+5. 계산이 끝난 상태면 `Begin`을, 아니면 다음 조각을 worker 작업으로 낸다.
+
+계획은 worker 작업이 도는 동안 부를 수 없다. 그래서 `Add`, `AddUse`, `UpdateUse`, `RemoveUse`, `Remove`는 자기 테이블만 바꾸고, 바뀐 것을 4번에서 한꺼번에 넣는다. 같은 기록을 한 프레임에 여러 번 바꾸면 마지막 값만 넣는다.
+
+**`Remove`.** 그 텍스처의 전송을 취소하고 바로 돌아온다. handle은 부른 쪽이 이어서 회수해도 된다. 진행 중인 전송은 `StaleHandle`이나 `Cancelled`로 끝나고 결과는 버린다. 읽는 소스는 전송이 끝날 때까지 streamer가 쥔다.
+
+**staging이 모자랄 때.** 올림이 `CapacityExceeded`면 그 요청에서 멈춘다. 다음 `Tick`이 같은 자리부터 잇는다. 새 계산이 끝나면 남은 요청은 버린다.
+
+**진행 중인 전송의 표시.** 요청을 시작하면 계획에 목표를 적는다(`SetResidency(상주, 목표)`). 시작하지 못한 요청은 적지 않는다.
+
+**끝내기.** `Shutdown`은 5.6절의 순서(`CancelAll` → `WaitForReads` → `Update` → lane `Drain` → `Update`)로 끝낸다. 텍스처 캐시의 `Shutdown`이 handle을 회수하기 전에 부른다.
+
+#### 5.7.3 텍스처 캐시(TS2c3)
+
+**사용자의 두 종류.** GPU 텍스처의 크기나 mip 수를 값으로 적어 두는 쪽과, 지금 있는 mip으로 표본하면 되는 쪽이 있다. 앞의 것은 상주 mip이 바뀌면 틀린 값을 쥐게 된다. 그래서 `Acquire`가 사용자의 종류를 받는다.
+
+| `TextureUserKind` | 쓰는 곳 | 뜻 |
+|---|---|---|
+| `Full`(기본) | UI, 광원과 IES, 라이트맵, profile 텍스처, 도구 화면, 시험 | 모든 mip이 늘 상주한다 |
+| `Streamed` | 머티리얼의 텍스처 테이블 | 상주 mip이 프레임 사이에 바뀔 수 있다 |
+
+- `Full` 사용자가 하나라도 있는 텍스처는 스트리밍하지 않는다. 기본이 `Full`이므로, 이 규칙을 모르는 코드는 지금과 같은 텍스처를 받는다.
+- 처음부터 `Full` 사용자가 있으면 지금처럼 전체를 한 번에 올린다.
+- 꼬리만 있는 텍스처에 `Full` 사용자가 생기면, 전체를 올린 새 판을 옆에 만들어 바꾼다. 다시 저장한 에셋의 새 판과 같은 길이다(`next`, `PublishNext`). handle이 바뀌므로 쓰는 쪽은 이미 있는 "새 판" 처리로 새 값을 읽는다. 바꾸기 전까지 `Full` 사용자의 `Find`는 `Uploading`을 답한다. `Find`에도 종류를 넘긴다.
+- `Full` 사용자가 모두 떠나면 전체가 상주한 채로 등록한다. 그 뒤에는 계획이 내린다. handle은 바뀌지 않는다.
+
+**올리는 mip.** `Streamed` 사용자만 있고 `IsStreamingTexture`가 참이면 `max(상주 꼬리, 블록 하한)`개만 올린다. 블록 하한은 가장 큰 mip의 폭과 높이가 블록의 배수인 가장 작은 mip 수다. 5.6절의 블록 압축 규칙 때문이다. 꼬리보다 크면 desc의 `residentTailMips`도 이 값으로 올린다.
+- 다음은 전체를 올린다: 스트리밍할 수 없는 텍스처, 소스를 열 수 없는 텍스처(`OpenStreamedBulk`가 `Unsupported`), 계획이 받지 않는 텍스처(`CapacityExceeded`), streamer가 없는 캐시.
+- 올리는 동안의 등록은 `ResourceReady` 통지를 받은 뒤에 한다. 그 전에는 `ExchangeTexture`를 할 수 없다.
+
+**`TextureRenderInfo`.** `width`, `height`, `mips`는 논리 값이라 바뀌지 않는다. `baseMip`은 지금 상주한 가장 큰 mip이고, `Streamed` 텍스처에서는 프레임마다 다를 수 있다. 셰이더에 상수로 넘기지 않는다.
+
+**새 판.** 다시 저장한 텍스처의 새 판은 지금 상주한 mip 수만큼 올린다. 꼬리부터 올리면 저장할 때마다 흐려졌다 선명해진다. 바꿀 때 `ReplaceTexture`로 넘기므로 사용 기록은 그대로다. 새 판의 mip 수가 다르면 `min(지금 크기, 새 최대 크기)`에 맞춘다.
+
+**비스트리밍 텍스처의 크기.** 캐시가 전체 상주 텍스처의 바이트 합을 세어 계획의 `nonStreamingBytes`로 준다.
+
+#### 5.7.4 사용 기록과 관찰 지점(TS2c4)
+
+**기록 하나는 (컴포넌트, 텍스처)다.** 한 컴포넌트의 여러 섹션이 같은 텍스처를 쓰면 계수의 최댓값으로 합친다. bounds는 컴포넌트의 world bounds다. 섹션마다 나누지 않는 것은 UE의 동적 컴포넌트와 같다.
+- 계수 = max(슬롯 밀도[UV 채널] ÷ 표본 배율) × 컴포넌트 scale의 가장 큰 축이다. 배율을 모르면 UV 0의 밀도를 쓴다(UE와 같다). 밀도도 모르면(0) `FullMips`다. UE는 0을 넘겨 그 텍스처를 흐리게 두지만, 여기서는 조용히 흐려지지 않게 한다.
+- 인스턴스 메시와 스플라인 메시도 컴포넌트 하나가 기록 하나다. 인스턴스 scale의 최댓값을 곱한다.
+- 기록은 프리미티브를 렌더러에 보낼 때 만들고, 뺄 때 지운다. 머티리얼이나 메시가 바뀌면 다시 만든다. 움직이면 bounds만 바꾼다.
+- 머티리얼의 새 판으로 텍스처 테이블이 바뀌면 그 머티리얼을 쓰는 프리미티브의 기록을 다시 만든다.
+
+**기록을 만들지 않는 쓰임.** 데칼, 후처리, 광원 함수, 지형, Plume, UI 머티리얼처럼 크기를 재지 않는 사용자가 있다. 그런 사용자가 하나라도 있는 머티리얼의 텍스처에는 `FullMips` 기록을 하나 둔다. 이것이 없으면, 멀리 있는 메시와 가까운 데칼이 함께 쓰는 텍스처가 메시의 기록만 보고 흐려진다. `RenderSceneConnection::UseMaterial`이 사용자의 종류(잰다, 재지 않는다)를 받고, 기본은 "재지 않는다"다. 재는 쪽은 메시 프리미티브뿐이다. 데칼과 지형의 기록은 그쪽 단계에서 더한다.
+
+**관찰 지점.** `BuildFrame`이 모은 모든 World의 view에서 만든다. 다음 `Tick`이 쓴다.
+- `sampleWidth` = 출력 폭이다. temporal 경로는 mip bias로 출력 해상도 기준 표본을 고른다. Native와 Spatial 경로는 렌더 폭이다(4.1절).
+- `boost` = 1 ÷ clamp(tan(가로 FOV ÷ 2), 0.2, 1) × `r.textureStreaming.boost`다. FOV 90도가 1이다.
+- 직교 view는 거리로 크기가 정해지지 않는다. `orthoWidth`로 정한 등가 거리(`orthoWidth ÷ 2`)를 쓸 수 없으므로, 직교 view가 있으면 그 World의 기록을 모두 최대로 요구한다. 에디터의 평면 view가 그렇다. World마다 나누는 것은 TS4다.
+
+**보임 신호.** TS2d까지 `drawnFramesKnown`은 거짓이다. 모두 보이는 것으로 본다.
+
+#### 5.7.5 CVar와 품질 등급(TS2c5)
+
+| CVar | 기본 | 뜻 |
+|---|---|---|
+| `r.textureStreaming.enable` | false(TS2d 뒤 true) | 실행 중에 바꾸면 끌 때는 모두 전체로, 켤 때는 등록부터 다시 한다 |
+| `r.textureStreaming.pool_size_mb` | 1000 | 상주 풀 |
+| `r.textureStreaming.temporary_mb` | 50 | 진행 중인 전송의 상한 |
+| `r.textureStreaming.frames_per_update` | 5 | 계산 하나를 나눌 프레임 수 |
+| `r.textureStreaming.mip_bias` | 0 | 모든 스트리밍 텍스처의 최대 mip을 줄인다 |
+| `r.textureStreaming.boost` | 1 | 요구 크기에 곱한다 |
+| `r.textureStreaming.hidden_scale` | 0.5 | 숨은 것의 요구 |
+
+풀의 크기를 장치 메모리에서 정하는 것은 TS3이다. 선택 mip은 `Package::OptionalPayload()`가 `Available`일 때만 `optionalMipsAvailable`을 켠다.
+
+#### 5.7.6 머티리얼의 표본 배율(TS2c6)
+
+UE는 머티리얼을 GPU로 그려 배율을 잰다(에디터의 레벨 빌드). Rocks는 번역이 만든 IR에서 구한다. 쿠킹할 때 장치가 없어도 되고 결과가 늘 같다.
+- 텍스처를 표본하는 값의 좌표 식을 거슬러 올라간다. `UV 채널 × 상수 + 무엇이든`이면 배율은 상수다. 곱하기, 더하기, 성분 고르기와 묶기, 상수 회전 행렬만 따라간다.
+- 두 축의 배율이 다르면 작은 쪽을 쓴다. 필요한 크기는 밀도를 배율로 나눈 값이므로 작은 쪽이 더 높은 해상도를 요구한다.
+- 같은 텍스처를 여러 번 표본하면 표본마다 항목을 둔다. 쓰는 쪽이 최댓값을 고른다.
+- 파라미터로 곱한 배율은 기본값을 쓰지 않고 "모름"으로 둔다. 인스턴스가 바꿀 수 있기 때문이다. 모르는 표본은 UV 0의 밀도, 배율 1이다.
+- 스크린 좌표나 world 좌표로 표본하면 `FullMips`다. 메시의 UV와 상관이 없다.
+
+#### 5.7.7 시험
+
+- **`TextureStreamer`**: 기록 장치와 메모리 소스를 쓴다. 가까워지면 올리고 멀어지면 내림, 계산 중의 더하기와 빼기, 전송 중 `Remove`, staging 부족 뒤 이어서 시작, 실패한 mip을 다시 요구하지 않음, worker 수 0과 6의 결과가 같음, `Shutdown` 순서.
+- **캐시**: 꼬리만 올림, `Full` 사용자가 먼저일 때와 나중일 때, `Full` 사용자가 떠난 뒤, 소스를 열 수 없는 텍스처, 새 판의 상주 mip 수, streamer 없는 캐시가 전과 같음.
+- **장면**: 섹션이 텍스처를 나눠 쓰는 컴포넌트, 이동, 머티리얼 교체, 재지 않는 사용자와 함께 쓰는 텍스처, 직교 view.
+- **쿠킹**: UV 밀도의 기준값(UE 식을 손으로 푼 값), 덮어쓴 슬롯, UV 없는 채널. 표본 배율의 식마다 하나씩.
