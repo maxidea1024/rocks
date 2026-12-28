@@ -1,4 +1,5 @@
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
 #include <NetSocket/NetConditionSimulator.h>
 #include <NetTestFixtures/NetConnectionBed.h>
@@ -223,6 +224,44 @@ TEST(NetConnection_SurvivesABadNetwork) {
     CHECK(server->Rtt().SmoothedNs() > 400 * Millisecond);
 }
 
+// 열린 뒤에 지연이 손실 시한보다 길어진다(회선이 바뀌거나 대기열이 찼다). 모두 손실로 보는 것은
+// 잠깐이고 곧 새 지연에 맞춘다.
+#if ROCKS_WITH_NET_SIMULATION
+TEST(NetConnection_AdaptsWhenTheDelayGrows) {
+    for (const float delayMs : {60.0F, 150.0F, 400.0F}) {
+        Pair pair;
+        REQUIRE(pair.Open());
+        pair.bed.Run(3 * TicksPerSecond);
+        NetSimulationConditions conditions;
+        conditions.delayMs = delayMs;
+        pair.bed.Client(0).Simulator()->SetConditions(conditions);
+        pair.client.sendRemaining = 6 * TicksPerSecond;
+        pair.server.sendRemaining = 6 * TicksPerSecond;
+        // 표본 몇 개면 된다. 그 뒤에는 잃은 것이 없다.
+        pair.bed.Run(3 * TicksPerSecond);
+        const uint32 clientLost = pair.client.lost;
+        const uint32 serverLost = pair.server.lost;
+        pair.bed.Run(5 * TicksPerSecond);
+        CHECK((pair.client.written == 6 * TicksPerSecond &&
+               pair.client.delivered + pair.client.lost == pair.client.written));
+        CHECK((pair.client.lost == clientLost && pair.server.lost == serverLost));
+        // 왕복 하나와 표본 몇 개가 오는 동안 보낸 것까지다.
+        const uint32 round = static_cast<uint32>(delayMs * 2.0F * TicksPerSecond / 1000.0F);
+        CHECK((clientLost <= round + 15 && serverLost <= round + 15));
+        const uint64 rtt = pair.bed.ClientConnection(0)->Rtt().SmoothedNs();
+        CHECK(rtt > static_cast<uint64>(delayMs * 1.8F) * Millisecond);
+        // 두 쪽이 자기 tick에만 받고 보내므로 방향마다 tick 두 개까지 더 걸린다.
+        CHECK(rtt < static_cast<uint64>(delayMs * 2.0F + 70.0F) * Millisecond);
+
+        // 다시 짧아져도 잃지 않는다.
+        pair.bed.Client(0).Simulator()->SetConditions({});
+        pair.client.sendRemaining = TicksPerSecond;
+        pair.bed.Run(3 * TicksPerSecond);
+        CHECK((pair.client.lost <= clientLost + round && pair.client.closed == 0));
+    }
+}
+#endif
+
 TEST(NetConnection_SameSeedGivesTheSameResult) {
     uint32 frames[2] = {};
     uint32 lost[2] = {};
@@ -310,6 +349,76 @@ TEST(NetConnection_SlowServerTicksAreNotLoss) {
     CHECK(client->Stats().Total(StatPacketLost) <= 1);
     CHECK(client->LossPercent(pair.bed.NowNs()) == 0.0);
 }
+
+// 서버의 frame이 길면 그 앞에 온 패킷은 소켓에서 기다린다. 표본은 마지막 패킷에서만 나오므로
+// 기다린 시간이 드러나지 않는다.
+TEST(NetConnection_LongServerFramesAreNotLoss) {
+    for (const uint32 interval : {6U, 12U, 30U}) {
+        for (const float delayMs : {0.0F, 10.0F}) {
+            Pair pair;
+            NetConnectionBedDesc desc;
+            desc.serverInterval = interval; // 100, 200, 500 ms
+            desc.conditions.delayMs = delayMs;
+            REQUIRE(pair.Open(desc));
+            pair.client.sendRemaining = 40 * TicksPerSecond;
+            // 잰 것을 잊는 구간(10 s)을 여러 번 지난다.
+            pair.bed.Run(42 * TicksPerSecond);
+            CHECK((pair.client.lost == 0 && pair.client.written == 40 * TicksPerSecond));
+            CHECK(pair.client.delivered == 40 * TicksPerSecond);
+            CHECK(pair.bed.ClientConnection(0)->LossPercent(pair.bed.NowNs()) == 0.0);
+        }
+    }
+}
+
+// 받은 뒤 한참 있다가 보내는 서버다. ACK 지연의 상한(125 ms)보다 길다.
+TEST(NetConnection_SlowServerWorkIsNotLoss) {
+    constexpr uint32 Interval = 12;
+    constexpr uint32 WorkTicks = 9; // 150 ms
+    Pair pair;
+    NetConnectionBedDesc desc;
+    desc.serverInterval = 1'000'000; // 서버는 아래에서 직접 돌린다
+    desc.conditions.delayMs = 10.0F;
+    REQUIRE(pair.Start(desc));
+    const auto run = [&pair](uint32 ticks) noexcept {
+        for (uint32 count = 0; count < ticks; ++count) {
+            const NetTick tick = pair.bed.Tick();
+            if (tick.value % Interval == 0) {
+                (void)pair.bed.Server().Receive(tick);
+            } else if (tick.value % Interval == WorkTicks) {
+                (void)pair.bed.Server().Send(tick);
+            }
+
+            pair.bed.Step();
+        }
+    };
+    run(3 * TicksPerSecond);
+    REQUIRE((pair.client.opened == 1 && pair.server.opened == 1));
+    pair.client.sendRemaining = 40 * TicksPerSecond;
+    run(42 * TicksPerSecond);
+    CHECK((pair.client.lost == 0 && pair.client.delivered == 40 * TicksPerSecond));
+}
+
+#if ROCKS_WITH_NET_SIMULATION
+// 왕복 시간이 장부가 덮는 시간보다 길면 ACK가 왔을 때 보낸 때를 알 수 없다.
+TEST(NetConnection_AdaptsWhenTheLedgerIsShort) {
+    Pair pair;
+    NetConnectionBedDesc desc;
+    desc.connection.ledger.packetCapacity = 32; // 60 Hz로 0.53 s
+    REQUIRE(pair.Open(desc));
+    NetSimulationConditions conditions;
+    conditions.delayMs = 400.0F;
+    pair.bed.Client(0).Simulator()->SetConditions(conditions);
+    pair.client.sendRemaining = 1'000'000;
+    pair.server.sendRemaining = 1'000'000;
+    pair.bed.Run(10 * TicksPerSecond);
+    const uint32 clientLost = pair.client.lost;
+    const uint32 clientDelivered = pair.client.delivered;
+    pair.bed.Run(10 * TicksPerSecond);
+    CHECK((pair.client.lost == clientLost && pair.client.delivered > clientDelivered + 100));
+    CHECK(pair.bed.ClientConnection(0)->Rtt().SmoothedNs() > 700 * Millisecond);
+    CHECK(pair.client.closed == 0);
+}
+#endif
 
 TEST(NetConnection_CloseTextIsCutAtACharacter) {
     Pair pair;

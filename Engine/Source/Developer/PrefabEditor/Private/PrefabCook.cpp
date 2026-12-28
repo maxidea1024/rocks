@@ -18,6 +18,7 @@
 #include <WorldBodyEditor/WorldBodyClassUses.h>
 #include <WorldBodyEditor/WorldBodyReferences.h>
 
+#include "PrefabContentHash.h"
 #include "PrefabCookShared.h"
 
 // PrefabAsset 쿠킹 처리기다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절 C4–C8).
@@ -750,6 +751,12 @@ Result<void> PrefabCookProcessor::Cook(CookContext& context) const noexcept {
         return Fail(context, AssetDiagnosticCode::None, filled.Error());
     }
 
+    auto contentHash = prefab_cook::HashPrefabContent(values.fields);
+    if (!contentHash) {
+        return Fail(context, AssetDiagnosticCode::InvalidContentHash, contentHash.Error());
+    }
+
+    context.contentHash = contentHash.Value();
     CookChainedBulkSource bulk(allocator, context.bulkSource);
     // 본문은 부분 그래프 byte를 이은 것이다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절
     // E6 — 그래프 경계는 cookedGraphs).

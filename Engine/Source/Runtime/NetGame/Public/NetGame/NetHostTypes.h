@@ -26,8 +26,9 @@ enum class NetHostState : uint8 {
     Joining,    // 접속 요청의 답을 기다린다
     Loading,    // 받아들여졌다. 서버의 월드를 연다
     Syncing,    // 처음 상태를 받는다
-    Playing,
-    Closing, // 나가는 중이다. 서버에 알리고 있다
+    Playing,    // 서버가 시작해도 된다고 했다. PlayerController와 에셋을 기다린다
+    Started,    // 플레이어가 이어졌다. 로딩 화면을 내린다
+    Closing,    // 나가는 중이다. 서버에 알리고 있다
 };
 
 ROCKS_NETGAME_API const char* NetHostStateName(NetHostState state) noexcept;
@@ -107,6 +108,11 @@ struct NetReplicationSettings {
     uint32 assetWaitWarnMs = 5000;
 };
 
+// net.client.start_timeout_ms의 기본값이다.
+inline constexpr uint32 NetDefaultStartTimeoutMs = 30'000;
+// net.session.start_timeout_ms의 기본값이다.
+inline constexpr uint32 NetDefaultServerStartTimeoutMs = 120'000;
+
 // 게임이 정하는 값이다. 비워 두면 개발에 맞는 기본값으로 돈다.
 struct NetHostDesc {
     // 서버의 키다. 비었으면 듣기 시작할 때 새로 만든다. 그러면 클라이언트는 공개키를 미리 알 수
@@ -115,8 +121,8 @@ struct NetHostDesc {
     // 접속하는 사람을 확인한다. NetHost보다 오래 산다. 없으면 NetAuthNone이고
     // net.server.allow_unverified_players가 참이어야 서버가 열린다.
     NetAuthProvider* auth = nullptr;
-    // 양쪽이 같아야 붙는다.
-    NetSessionHash schemaHash;
+    // 양쪽이 같아야 붙는다. 0이면 쿠킹 manifest의 콘텐츠 해시를 쓰므로 대개 비워 둔다. 에셋을
+    // 다른 길로 읽는 게임만 채운다. 복제하는 타입의 해시는 엔진이 스스로 구해 견준다.
     NetSessionHash contentHash;
     // 서버 목록에 보이는 이름(비었으면 net.server.name)과, 양쪽의 로그에 남는 빌드다.
     // TryConfigure가 복사한다.
@@ -126,6 +132,14 @@ struct NetHostDesc {
     int32 port = -1;
     // 설정 문맥이 없는 엔진(시험)에서만 쓴다.
     NetReplicationSettings replication;
+    // 서버가 시작해도 된다고 한 뒤 이만큼(ms) 안에 시작하지 못하면 접속을 끝낸다. 에셋만 남았으면
+    // 그것 없이 시작한다. 0이면 끝내지 않는다. 설정 문맥이 없는 엔진에서만 쓰고, 있으면
+    // net.client.start_timeout_ms다.
+    uint32 startTimeoutMs = NetDefaultStartTimeoutMs;
+    // 서버의 월드에 들어온 사람이 이만큼(ms) 안에 레벨을 읽고 처음 상태를 다 받지 못하면
+    // 내보낸다. 0이면 내보내지 않는다. 배포 빌드는 0을 기본값으로 본다. 설정 문맥이 없는
+    // 엔진에서만 쓰고, 있으면 net.session.start_timeout_ms다.
+    uint32 serverStartTimeoutMs = NetDefaultServerStartTimeoutMs;
     // net.dump_state가 파일을 쓰는 폴더다. TryConfigure가 복사한다.
     StringView stateDirectory = "Saved/NetStates";
     // NetHost보다 오래 산다.

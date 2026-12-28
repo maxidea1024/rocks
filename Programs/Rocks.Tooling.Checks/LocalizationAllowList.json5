@@ -698,6 +698,8 @@
     {symbol: "ParameterChannelNames", name: "r", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "PhysicalSurfaceName", name: "name", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "PlayerMappingSettings", name: "name", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
+    {symbol: "PlayerState", name: "accountId_", reason: "account id the sign-in service gives (identifier), not shown as text"},
+    {symbol: "PlayerState", name: "playerName_", reason: "name the player typed (runtime value), wrapped with Text::FromValue where it is shown"},
     {symbol: "PlumeAttributeBinding", name: "rootName", reason: "particle attribute name and type name the compiler binds (identifier, UE FNiagaraVariableBase), not shown as translated text"},
     {symbol: "PlumeAttributeBinding", name: "type", reason: "particle attribute name and type name the compiler binds (identifier, UE FNiagaraVariableBase), not shown as translated text"},
     {symbol: "PlumeCustomCodeNodeProperties", name: "code", reason: "shader source the user writes and the compiler reads, not shown as translated text"},

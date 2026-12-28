@@ -110,6 +110,11 @@ public:
 
     Result<void> Spawn(const NetSpawnRequest& request, Span<ObjectHandle> parts) noexcept override;
     Result<NetFinishResult> FinishSpawn(NetObjectId id, ObjectHandle root) noexcept override;
+    void OnGivenUp(NetObjectId id, TypeId type, bool owned, ErrorCode error) noexcept override {
+        ++givenUp;
+        lastGivenUp = {id, type, owned, error};
+    }
+
     void Destroy(NetObjectId id, ObjectHandle root, NetDestroyReason reason) noexcept override;
     Result<ObjectHandle> SpawnSubobject(NetObjectId id, ObjectHandle root,
                                         TypeId type) noexcept override;
@@ -177,6 +182,15 @@ public:
     // 마지막 Spawn이 받은 출처다. 출처가 없었으면 null이다.
     UniquePtr<NetKeptOrigin> lastOrigin;
     uint32 spawnCalls = 0;
+    // OnGivenUp이 받은 것이다.
+    struct GivenUp {
+        NetObjectId id;
+        TypeId type{};
+        bool owned = false;
+        ErrorCode error = ErrorCode::None;
+    };
+    GivenUp lastGivenUp;
+    uint32 givenUp = 0;
     ErrorCode subobjectError = ErrorCode::None;
     // TakeSavedReference가 한 번 참이라고 할 자리다.
     ObjectHandle savedObject;

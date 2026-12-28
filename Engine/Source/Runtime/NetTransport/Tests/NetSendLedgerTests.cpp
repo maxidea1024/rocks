@@ -175,6 +175,86 @@ TEST(NetSendLedger_ReportsAConfirmedAck) {
     CHECK(!result.hasRttSample);
 }
 
+// 지연이 손실 시한보다 길어지면 모든 ACK가 이렇게 온다. 결말은 바뀌지 않지만 왕복 시간은 재야 한다.
+TEST(NetSendLedger_LateAcksBelongToTheirPath) {
+    NetSendLedger ledger;
+    FateRecorder fates;
+    REQUIRE(ledger.TryInitialize({.packetCapacity = 64, .itemCapacity = 64}));
+    for (uint64 number = 0; number < 6; ++number) {
+        if (number == 3) {
+            ledger.StartPath();
+        }
+
+        Send(ledger, number, 10 + number);
+    }
+
+    ledger.ExpireBefore(100, fates);
+    REQUIRE(fates.CountOf(false) == 6);
+    // 옛 경로의 0–2와 새 경로의 3–5가 함께 확인된다.
+    const NetAckResult late = ledger.ProcessAck(AckOf(5, 0b11111), 6, fates);
+    CHECK((late.unknownCount == 6 && late.lateCount == 3 && late.hasConfirmation &&
+           late.earliestSentNs == 13));
+    CHECK((late.hasRttSample && !late.isForgotten && fates.count == 6));
+}
+
+TEST(NetSendLedger_ReportsAcksOlderThanItsPlaces) {
+    NetSendLedger ledger;
+    FateRecorder fates;
+    REQUIRE(ledger.TryInitialize({.packetCapacity = 8, .itemCapacity = 8}));
+    for (uint64 number = 0; number < 20; ++number) {
+        Send(ledger, number);
+        ledger.ExpireBefore(number + 1, fates);
+    }
+
+    const NetAckResult old = ledger.ProcessAck(AckOf(3), 20, fates);
+    CHECK((old.isForgotten && !old.hasRttSample && old.lateCount == 0));
+    // 같은 ACK가 거듭 와도 한 번이다. 자리가 남은 것은 표본이 된다.
+    CHECK(!ledger.ProcessAck(AckOf(3), 20, fates).isForgotten);
+    const NetAckResult kept = ledger.ProcessAck(AckOf(12), 20, fates);
+    CHECK((!kept.isForgotten && kept.hasRttSample && kept.lateCount == 1));
+
+    // 경로를 옮기기 전의 것은 새 경로의 시한을 늘리지 않는다.
+    NetSendLedger moved;
+    REQUIRE(moved.TryInitialize({.packetCapacity = 8, .itemCapacity = 8}));
+    for (uint64 number = 0; number < 20; ++number) {
+        if (number == 5) {
+            moved.StartPath();
+        }
+
+        Send(moved, number);
+        moved.ExpireBefore(number + 1, fates);
+    }
+
+    CHECK(!moved.ProcessAck(AckOf(4), 20, fates).isForgotten);
+    CHECK(moved.ProcessAck(AckOf(5), 20, fates).isForgotten);
+}
+
+TEST(NetSendLedger_LateAcksStillMeasureTheRoundTrip) {
+    NetSendLedger ledger;
+    FateRecorder fates;
+    REQUIRE(ledger.TryInitialize({.packetCapacity = 64, .itemCapacity = 64}));
+    NetSendLedger::Packet packet;
+    packet.number = 0;
+    packet.sentNs = 5;
+    packet.eliciting = true;
+    packet.hasAck = true;
+    packet.ackLargest = 77;
+    ledger.Record(packet, {});
+    ledger.ExpireBefore(10, fates);
+    REQUIRE((fates.count == 1 && fates.CountOf(false) == 1));
+    const NetAckResult late = ledger.ProcessAck(AckOf(0), 1, fates);
+    CHECK((late.unknownCount == 1 && late.hasRttSample && late.largestSentNs == 5));
+    CHECK((late.hasConfirmedAck && late.confirmedAck == 77 && fates.count == 1));
+    const NetAckResult again = ledger.ProcessAck(AckOf(0), 1, fates);
+    CHECK((again.unknownCount == 0 && !again.hasRttSample && !again.hasConfirmedAck));
+
+    // ACK만 든 패킷은 손실로 센 적이 없다. 도착했다고 손실에서 빼면 진짜 손실이 가려진다.
+    Send(ledger, 1, 20, 0, false);
+    ledger.ExpireBefore(30, fates);
+    const NetAckResult quiet = ledger.ProcessAck(AckOf(1), 2, fates);
+    CHECK((quiet.unknownCount == 0 && !quiet.hasRttSample));
+}
+
 TEST(NetSendLedger_StopsWhenFullAndRecovers) {
     NetSendLedger ledger;
     FateRecorder fates;
