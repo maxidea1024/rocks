@@ -499,6 +499,10 @@ enum class AssetDiagnosticCode : uint16 {
     // 9.14.6절 — 오류): 포트 사본이 이 시스템 활성 slot 고른 판의 렌더러가 아닌 렌더러를 가리킨다
     // (detail = 포트 근원 번호, related = 시스템 에셋 id).
     PlumePortRendererOutsideSystem,
+    // 빌드할 때 굽는 변위의 경고다(Docs/Design/Polyte 9.8.4절): trimRelativeError가 0이라 밀지
+    // 않았다(setting 0), 높이 그림의 sRGB가 켜져 있어 머티리얼이 읽는 값과 다르다(1), 삼각형이
+    // 너무 많아 목표에 이르기 전에 멈췄다(2).
+    PolyteDisplacement,
     // 물리 재질 마스크 임포트의 경고다(Docs/Design/PhysicsModule 14.12절 — detail = 텍셀 수): 여덟
     // 색이 아닌 텍셀이 있다. 그 자리는 머티리얼의 물리 재질을 쓴다.
     UnknownMaskColors

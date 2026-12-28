@@ -14,8 +14,8 @@
 #include <stdio.h>
 
 // 렌더러 설정 시험이다(Docs/Design/Renderer 22.9.2절, 결정 RA4): render.gpu_scene.max_instances의
-// 기본값 2,097,152와 장치 typed buffer 원소 수 ÷ 12와의 작은 값, render.depth_prepass(23.5절 개정
-// 33)의 기본 켬과 끔.
+// 기본값 2,097,152와 장치 typed buffer 원소 수를 항목의 float4 수로 나눈 값과의 작은 값,
+// render.depth_prepass(23.5절 개정 33)의 기본 켬과 끔.
 using namespace rocks;
 
 namespace renderer_settings_tests_file {
@@ -29,8 +29,8 @@ TEST(RendererSettings_GpuSceneCapacityIsTheSmallerLimit) {
     CHECK(render::GpuSceneMaxInstancesSetting() == render::DefaultGpuSceneMaxInstances);
     // D3D 2^27 원소면 설정이, GLES 최소 보장 65536이면 장치가 작다.
     CHECK(render::GpuSceneCapacityFor(1u << 27) == render::DefaultGpuSceneMaxInstances);
-    // 인스턴스 하나가 float4 12개다.
-    CHECK(render::GpuSceneCapacityFor(65536) == 65536 / 12);
+    // 인스턴스 하나가 float4 13개다.
+    CHECK(render::GpuSceneCapacityFor(65536) == 65536 / 13);
     CHECK(render::GpuSceneCapacityFor(10) == 0);
 }
 
@@ -46,7 +46,7 @@ TEST(RendererSettings_AssignedGpuSceneLimitIsRead) {
     CHECK(render::GpuSceneMaxInstancesSetting() == 1000);
     CHECK(render::GpuSceneCapacityFor(1u << 27) == 1000);
     CHECK(render::GpuSceneCapacityFor(65536) == 1000);
-    CHECK(render::GpuSceneCapacityFor(1200) == 100);
+    CHECK(render::GpuSceneCapacityFor(1300) == 100);
 }
 
 // whole-scene 그림자 캐시(43.5c절 BW3a·43.5d절 BW3b)는 local 켬·150 MiB·CSM 끔이 기본(UE 기본)이고
@@ -792,6 +792,59 @@ TEST(RendererSettings_CustomDepthDefaultsAndRange) {
                                        {"render.custom_depth", "-1"},
                                        {"render.custom_depth.order", "3"},
                                        {"render.custom_depth.temporal_aa_jitter", "2"}};
+    for (const auto& assignment : rejected) {
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+}
+
+// 반사 섞기 설정 다섯은 ViewDesc 기본과 같고, 범위를 지킨다(30.6.8절 RS7e3).
+TEST(RendererSettings_ReflectionMixingDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewReflectionMixingSettings filled;
+        filled.enabled = false;
+        filled.largestWeight = 1.0f;
+        render::FillViewReflectionMixingSettings(filled);
+        CHECK(filled == render::ViewReflectionMixingSettings{});
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {
+            {"render.reflection_capture.lightmap_mixing", "0"},
+            {"render.reflection_capture.lightmap_mix_based_on_roughness", "0"},
+            {"render.reflection_capture.lightmap_begin_mixing_roughness", "0.25"},
+            {"render.reflection_capture.lightmap_end_mixing_roughness", "0.5"},
+            {"render.reflection_capture.lightmap_mix_largest_weight", "2"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewReflectionMixingSettings filled;
+        render::FillViewReflectionMixingSettings(filled);
+        CHECK((!filled.enabled && !filled.basedOnRoughness));
+        CHECK((filled.beginRoughness == 0.25f && filled.endRoughness == 0.5f));
+        CHECK(filled.largestWeight == 2.0f);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const rejected[][2] = {
+        {"render.reflection_capture.lightmap_mixing", "2"},
+        {"render.reflection_capture.lightmap_begin_mixing_roughness", "-0.5"},
+        {"render.reflection_capture.lightmap_end_mixing_roughness", "1.5"},
+        {"render.reflection_capture.lightmap_mix_largest_weight", "-1"}};
     for (const auto& assignment : rejected) {
         CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                      assignment[1]));

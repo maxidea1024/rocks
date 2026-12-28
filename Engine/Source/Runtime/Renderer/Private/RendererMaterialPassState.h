@@ -9,6 +9,7 @@
 #include <RenderBase/PipelineCache.h>
 #include <Renderer/CustomDepth.h>
 #include <Renderer/DrawItemKey.h>
+#include <Renderer/RendererGpu.h>
 #include <Renderer/TranslucencyComposition.h>
 
 namespace rocks::render {
@@ -26,10 +27,10 @@ struct MaterialPassStateDesc {
     const RenderMaterial* material = nullptr;
     // 머티리얼 depth pass 셰이더가 있는가다(prepass가 마스크를 이미 적용했는지 판정한다).
     bool hasDepth = false;
-    // Deferred view(GBuffer 타깃)인가, pass에 GBuffer D가 붙었는가, 셰이더가 D를 쓰는가다.
+    // Deferred view(GBuffer 타깃)인가, pass에 붙은 GBuffer D·E, 셰이더가 쓰는 D·E다.
     bool gbuffer = false;
-    bool gbufferD = false;
-    bool writesGBufferD = false;
+    GBufferOptionalTargets attached;
+    GBufferOptionalTargets written;
     // 다층 저장 Deferred view인가다(LayeredSurface 8.6절 — base pass가 다층 저장 대상에 쓴다).
     bool layered = false;
     // depth prepass가 깊이를 만들었는가다(base pass).

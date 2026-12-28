@@ -75,6 +75,32 @@ struct BonesRig : SlotRig {
                });
     }
 
+    // Polyte가 있는 메시다.
+    SharedPtr<const SkinnedMeshShared> PolyteMesh() noexcept {
+        auto mesh = Mesh();
+        if (mesh) {
+            // 방금 만든 사본이라 아직 아무도 읽지 않는다.
+            const_cast<SkinnedMeshShared&>(*mesh).hasPolyte = true;
+        }
+
+        return mesh;
+    }
+
+    // 렌더 장면이 고른 값이다. 고정 LOD와 달리 Polyte를 끄지 않는다.
+    bool Select(int32 lod, bool drawsPolyte) noexcept {
+        return With([&](SkeletalMeshComponent& c) noexcept {
+            c.SetDesiredLodFromRender(lod);
+            c.SetDrawsPolyteFromRender(drawsPolyte);
+            return true;
+        });
+    }
+
+    bool HasLods(int32 predicted, int32 drawn) noexcept {
+        return With([&](SkeletalMeshComponent& c) noexcept {
+            return c.PredictedLod() == predicted && c.RenderLod() == drawn;
+        });
+    }
+
     bool ForceLod(int32 lod) noexcept {
         return With(
             [&](SkeletalMeshComponent& c) noexcept { return c.SetForcedLodModel(lod + 1).IsOk(); });
@@ -252,6 +278,67 @@ TEST(SkeletalMeshRequiredBones_FollowerChanges) {
         REQUIRE(rig.fixture.world->DestroyComponent(follower) &&
                 rig.fixture.world->Tick(0.0).IsOk() && rig.Tick(StepSeconds));
         CHECK(rig.IsPose(0.0f, ClipArm(3.0f * Step)));
+    }
+}
+
+// Polyte로 LOD 0을 그리면 평가하지 않는 본도 기준 local로 부모를 따른다. 움직이던 자세에 멈추지
+// 않는다. 같은 LOD를 보통 메시로 그리면 멈춘다(Docs/Design/Polyte 8.1.1절).
+TEST(SkeletalMeshRequiredBones_PolyteDrawsRemovedBone) {
+    for (const bool drawsPolyte : {true, false}) {
+        BonesRig rig;
+        REQUIRE(rig.ready && rig.Use(HeroAsset, rig.PolyteMesh()) && rig.PlayMoving());
+        REQUIRE(rig.Select(0, drawsPolyte) && rig.Tick(StepSeconds));
+        CHECK(rig.IsPose(0.0f, ClipArm(Step)) && rig.HasLods(0, 0));
+
+        REQUIRE(rig.Select(FarLod, drawsPolyte) && rig.Tick(StepSeconds));
+        CHECK(rig.HasLods(FarLod, drawsPolyte ? 0 : FarLod));
+        CHECK(rig.IsPose(0.0f, drawsPolyte ? ReferenceArm : ClipArm(Step)));
+
+        // 그리는 LOD만 바뀌어도 다시 만든다. 가까워지면 다시 평가한다.
+        REQUIRE(rig.Select(FarLod, true) && rig.Tick(StepSeconds));
+        CHECK(rig.IsReference() && rig.HasLods(FarLod, 0));
+        REQUIRE(rig.Select(0, drawsPolyte) && rig.Tick(StepSeconds));
+        CHECK(rig.IsPose(0.0f, ClipArm(4.0f * Step)));
+    }
+}
+
+// 보통 메시인 leader를 따르는 follower가 Polyte로 LOD 0을 그리면 leader가 그 본을 채운다.
+TEST(SkeletalMeshRequiredBones_PolyteFollower) {
+    BonesRig rig;
+    REQUIRE(rig.ready && rig.Use(HeroAsset, rig.Mesh()) && rig.PlayMoving());
+    const ObjectHandle follower = rig.AddFollower(rig.PolyteMesh());
+    REQUIRE(!follower.IsNull() && rig.Select(0, false) && rig.Tick(StepSeconds));
+    CHECK(rig.IsPose(0.0f, ClipArm(Step)));
+
+    REQUIRE(rig.WithOther(follower, [&]() noexcept { return rig.Select(-1, true); }));
+    REQUIRE(rig.Select(FarLod, false) && rig.Tick(StepSeconds));
+    CHECK(rig.HasLods(FarLod, FarLod) && rig.IsReference());
+    CHECK(rig.WithOther(follower, [&]() noexcept { return rig.HasLods(FarLod, 0); }));
+
+    // follower가 보통 메시로 돌아가면 더하지 않는다.
+    REQUIRE(rig.WithOther(follower, [&]() noexcept { return rig.Select(-1, false); }));
+    REQUIRE(rig.Select(0, false) && rig.Tick(StepSeconds));
+    REQUIRE(rig.Select(FarLod, false) && rig.Tick(StepSeconds));
+    CHECK(rig.IsPose(0.0f, ClipArm(3.0f * Step)));
+    CHECK(rig.WithOther(follower, [&]() noexcept { return rig.HasLods(FarLod, FarLod); }));
+}
+
+// follower가 leader의 LOD에서 뺀 본을 쓰면, LOD 번호와 Polyte에 상관없이 leader가 그 본을 채운다.
+TEST(SkeletalMeshRequiredBones_FollowerKeepsMoreBones) {
+    for (const bool hasOneLod : {true, false}) {
+        BonesRig rig;
+        REQUIRE(rig.ready && rig.Use(HeroAsset, rig.Mesh()) && rig.PlayMoving());
+        // LOD가 하나뿐인 메시와, 마지막 LOD에서도 arm을 쓰는 메시다.
+        const ObjectHandle follower = rig.AddFollower(
+            hasOneLod ? rig.assets.ReadWithLods(rig.fixture.allocator, 1, 0, SkeletonAsset)
+                      : rig.Mesh(0, {}, false));
+        REQUIRE(!follower.IsNull() && rig.Select(0, false) && rig.Tick(StepSeconds));
+        CHECK(rig.IsPose(0.0f, ClipArm(Step)));
+
+        REQUIRE(rig.Select(FarLod, false) && rig.Tick(StepSeconds));
+        CHECK(rig.HasLods(FarLod, FarLod) && rig.IsReference());
+        const int32 lod = hasOneLod ? 0 : FarLod;
+        CHECK(rig.WithOther(follower, [&]() noexcept { return rig.HasLods(lod, lod); }));
     }
 }
 

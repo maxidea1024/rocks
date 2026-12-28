@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Span.h>
+#include <Core/Text/StringView.h>
 #include <Ignis/BakedLightmapAtlas.h>
 #include <Ignis/BakedLightmapEntry.h>
 #include <IgnisCore/Backend/BakeDepthMapUnitData.h>
@@ -10,6 +11,7 @@ namespace rocks {
 class AssetDatabaseLock;
 class AssetService;
 struct BakeExtractResult;
+struct BakedVolumeParts;
 
 namespace ignis {
 
@@ -32,6 +34,11 @@ struct BakePublishDesc {
     Span<const BakedLightmapEntry> entries;
     // ReadBakedDepthMaps가 읽은 것이다.
     Span<const ignis::BakeDepthMapUnitData> depthMaps;
+    // ReadBakedVolume이 읽은 것이다. 없으면 볼륨 라이트맵이 없는 결과다.
+    const BakedVolumeParts* volume = nullptr;
+    // texel 상태 파일을 둘 중간 폴더다(ProjectLayout::IntermediateDirectory). 비어 있으면 쓰지
+    // 않는다. 쓰면 result의 할당 통계가 차 있어야 한다.
+    StringView intermediateDirectory;
 };
 
 } // namespace rocks

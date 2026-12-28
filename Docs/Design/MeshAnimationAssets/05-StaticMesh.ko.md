@@ -14,6 +14,7 @@ StaticMesh : StreamableRenderAsset
     virtualGeometry    : VirtualGeometrySettings                    // 보존(UE NaniteSettings, 5.5.1절 5)
     complexCollisionMesh : ObjectRef<StaticMesh>                    // 보존(물리 쿠킹 단계 — Build 의존 선언은 그때)
     distanceFieldReplacementMesh : ObjectRef<StaticMesh>            // Build 의존(거리장 — Renderer 37.5a절)
+    displacementMaps : StructRefArray<MeshDisplacementMap>          // 슬롯마다의 높이 그림. Build 의존(Polyte 9.8절)
     generateMeshDistanceField : bool = false                         // EditorOnly, UE bGenerateMeshDistanceField
   저장(쿠킹에도 남음):
     materialSlots      : StructRefArray<MeshMaterialSlot>

@@ -1,0 +1,18 @@
+// 구운 조명에 화면 AO를 곱하는 전체 화면 PS다(엔진 셰이더 타입 StaticAmbientOcclusionPixel — Docs/Design/Renderer 30.6.8절
+// RS7e3, UE DiffuseIndirectComposite.usf의 AmbientOcclusionStaticFraction). Deferred base pass가 장면 색에 넣은 라이트맵과
+// 자체 발광에 lerp(1, 화면 AO, 비율)을 곱한다. 조명 pass 앞에 그리므로 직접광은 어두워지지 않는다. 파이프라인 블렌드가
+// 네 채널에 곱한다: 알파에는 산란 표면의 확산 휘도가 있다. Unlit 화소와 배경은 1이다.
+#include "/Engine/Generated/RendererShaders/StaticAmbientOcclusionConstants.rsh"
+#include "/Engine/Generated/RendererShaders/StaticAmbientOcclusionParameters.rsh"
+#include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
+#include "/Engine/Shared/ShadingModelDefinitions.h"
+
+float4 StaticAmbientOcclusionPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int3 pixel = int3(int2(svPosition.xy), 0);
+    float factor = 1.0;
+    if (DecodeGBufferShadingModel(gbufferB.Load(pixel).w) != SHADINGMODEL_UNLIT) {
+        factor = lerp(1.0, screenAmbientOcclusion.Load(pixel).r, StaticAmbientOcclusionRoot.fraction.x);
+    }
+
+    return float4(factor, factor, factor, factor);
+}

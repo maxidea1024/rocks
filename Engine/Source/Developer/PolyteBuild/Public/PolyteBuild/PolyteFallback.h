@@ -37,7 +37,7 @@ struct PolyteFallbackMesh {
         : positions(allocator), attributes(allocator), indices(allocator), sections(allocator) {
     }
 
-    // attributes는 정점마다 format.AttributeCount()개다. 두 섹션이 정점을 함께 쓰지 않는다.
+    // attributes는 정점마다 format.Stride()개다. 두 섹션이 정점을 함께 쓰지 않는다.
     PolyteVertexFormat format;
     Array<Vec3> positions;
     Array<float> attributes;

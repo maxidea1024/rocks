@@ -39,15 +39,6 @@ bool HasOverride(const Optional<MaterialAssetReference>& reference) noexcept {
     return reference.HasValue();
 }
 
-bool SameDisplacement(const material::MaterialDisplacementTraits& left,
-                      const material::MaterialDisplacementTraits& right) noexcept {
-    return left.enableTessellation == right.enableTessellation &&
-           left.magnitude == right.magnitude && left.center == right.center &&
-           left.enableFade == right.enableFade &&
-           left.fadeStartSizePixels == right.fadeStartSizePixels &&
-           left.fadeEndSizePixels == right.fadeEndSizePixels;
-}
-
 } // namespace
 
 Result<void> CollectUsedPrerequisites(const MaterialBase& base,
@@ -70,8 +61,6 @@ Result<void> CollectUsedPrerequisites(const Material& material,
          "renderTracePhysicalMaterials"},
         {!material.virtualizedGeometryOverride.IsNull(), MaterialPrerequisite::VirtualizedGeometry,
          "virtualizedGeometryOverride"},
-        {!SameDisplacement(material.traits.displacement, material::MaterialDisplacementTraits{}),
-         MaterialPrerequisite::VirtualizedGeometry, "traits.displacement"},
         {material.traits.relaxVirtualTextureRestrictions, MaterialPrerequisite::VirtualTexture,
          "traits.relaxVirtualTextureRestrictions"},
     };
@@ -85,12 +74,6 @@ Result<void> CollectUsedPrerequisites(const MaterialInstance& instance,
         return base;
     }
 
-    const material::MaterialTraitOverrides& traits = instance.traitOverrides;
-    const bool displacement =
-        traits.enableTessellation.HasValue() || traits.displacementMagnitude.HasValue() ||
-        traits.displacementCenter.HasValue() || traits.enableDisplacementFade.HasValue() ||
-        traits.displacementFadeStartSizePixels.HasValue() ||
-        traits.displacementFadeEndSizePixels.HasValue();
     const Use uses[] = {
         {!instance.textureCollectionOverrides.IsEmpty(), MaterialPrerequisite::TextureCollection,
          "textureCollectionOverrides"},
@@ -99,7 +82,6 @@ Result<void> CollectUsedPrerequisites(const MaterialInstance& instance,
         {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides"},
         {HasOverride(instance.virtualizedGeometryOverride),
          MaterialPrerequisite::VirtualizedGeometry, "virtualizedGeometryOverride"},
-        {displacement, MaterialPrerequisite::VirtualizedGeometry, "traitOverrides.displacement"},
     };
     return AddUses(out, uses);
 }

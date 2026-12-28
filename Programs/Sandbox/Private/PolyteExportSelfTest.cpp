@@ -400,10 +400,12 @@ bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const Export
         return false;
     }
 
-    if (drawn.second &&
-        !test_.Check(AddWall(graph, depth.Value()) &&
-                         views_.AddPost(frame, inputs, main.Value(), open.Value()).IsOk(),
-                     "the second pass is recorded")) {
+    if (drawn.second && !test_.Check(AddWall(graph, depth.Value()) &&
+                                         views_
+                                             .AddPost(frame, renderer_.Polyte().Settings(), inputs,
+                                                      main.Value(), open.Value())
+                                             .IsOk(),
+                                     "the second pass is recorded")) {
         return false;
     }
 

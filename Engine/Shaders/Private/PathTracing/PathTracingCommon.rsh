@@ -18,21 +18,31 @@
 
 // 추적 한 번에 쓰는 난수의 쓰임새다. 둘째 값까지 쓰는 것은 PathRandomChoice(광원, 끝내기), PathRandomLobe(lobe, 지나치기),
 // PathRandomMedium(매질에서 산란할 거리, 유리인지 보통 표면인지)이다. PathRandomSubsurface는 표면 아래로 걸을지를 고르고, 걷는
-// 추적에서는 들어가는 방향을 고른다.
+// 추적에서는 들어가는 방향을 고른다. PathRandomSegment 셋은 광선 위에서 고르는 국소 광원의 것이다(13.10절): 광원과 자리, 광원의 면,
+// 산란한 방향.
 static const uint PathRandomLight = 0u;
 static const uint PathRandomChoice = 1u;
 static const uint PathRandomDirection = 2u;
 static const uint PathRandomLobe = 3u;
 static const uint PathRandomMedium = 4u;
 static const uint PathRandomSubsurface = 5u;
-static const uint PathRandomCount = 6u;
+static const uint PathRandomSegment = 6u;
+static const uint PathRandomSegmentLight = 7u;
+static const uint PathRandomSegmentPhase = 8u;
+static const uint PathRandomCount = 9u;
 // 카메라 광선의 픽셀 안의 자리와 렌즈의 점이다. 추적의 번호와 겹치지 않는다.
 static const uint PathRandomCamera = 0x9E3779B9u;
 static const uint PathRandomLens = 0x7F4A7C15u;
-// 볼륨을 걷는 쓰임새다(PathVolumeSeed): 경로의 광선, 광원을 고른 그림자, 다음 방향의 그림자.
+// 볼륨을 걷는 쓰임새다(PathVolumeSeed): 경로의 광선, 광원을 고른 그림자, 다음 방향의 그림자, 구름의 그림자. 뒤의 셋은 광선 위에서 고른
+// 자리까지와, 그 자리의 그림자 둘이다.
 static const uint PathVolumeAlongRay = 0u;
 static const uint PathVolumeToLight = 1u;
 static const uint PathVolumeToNext = 2u;
+static const uint PathVolumeCloudShadow = 3u;
+static const uint PathVolumeToSegment = 4u;
+static const uint PathVolumeSegmentToLight = 5u;
+static const uint PathVolumeSegmentToNext = 6u;
+static const uint PathVolumeUses = 8u;
 
 bool PathTracingHas(uint flag) {
     return (PathTracingRoot.pathTracingState.z & flag) != 0u;
@@ -68,7 +78,7 @@ float2 PathTracingRandom(uint slot, uint use) {
 uint4 PathVolumeSeed(uint slot, uint use) {
     const uint2 pixel = PathTracingPixelOf(slot);
     const uint trace = PathTracingRoot.pathTracingControl.w;
-    return uint4(HashCombine(pixel.x, pixel.y), PathTracingSampleOf(pixel), trace * 4u + use, 0u);
+    return uint4(HashCombine(pixel.x, pixel.y), PathTracingSampleOf(pixel), trace * PathVolumeUses + use, 0u);
 }
 
 // 이 광선이 볼륨을 보는가다. 유리나 물 안에서는 보지 않는다.

@@ -35,6 +35,7 @@ public sealed class MeshTools : EngineModuleRules
     // MeshRepresentation: the static mesh distance field; Material: blend mode and sidedness of its sections (Docs/Design/Renderer 37.5a).
     // AnimationRuntime: first frame of the bake pose clip on the mesh bones (Docs/Design/MeshAnimationAssets 6.8.7).
     // ImageCodec: decoded pixels of physical material masks (Docs/Design/PhysicsModule section 14.5).
+    // Texture, TextureTools: height maps that displace a static mesh at build time (Docs/Design/Polyte section 9.8).
     // MeshReduction: static mesh LOD reduction and vertex cache order (Docs/Design/MeshAnimationAssets 5.7).
-    protected override string[] PrivateDependencies => ["ModuleLoader", "AnimationRuntime", "DeterministicMath", "MikkTSpace", "MaterialSchema", "Config", "Cloth", "ContentHashing", "SpatialIndex", "MeshRepresentation", "Material", "MeshReduction", "PolyteBuild", "Vhacd", "ImageCodec"];
+    protected override string[] PrivateDependencies => ["ModuleLoader", "AnimationRuntime", "DeterministicMath", "MikkTSpace", "MaterialSchema", "Config", "Cloth", "ContentHashing", "SpatialIndex", "MeshRepresentation", "Material", "MeshReduction", "PolyteBuild", "Texture", "TextureTools", "Vhacd", "ImageCodec"];
 }

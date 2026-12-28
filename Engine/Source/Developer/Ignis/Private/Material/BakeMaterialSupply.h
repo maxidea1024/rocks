@@ -26,7 +26,7 @@
 // 나눠 써도 된다.
 namespace rocks::bake_material {
 
-class BakeMaterialSupply final : public BakeMaterialInputs {
+class ROCKS_IGNIS_API BakeMaterialSupply final : public BakeMaterialInputs {
 public:
     // 재질 공간(캔버스) 공급이다.
     BakeMaterialSupply(const BakeContextTable& table, const BakeMaterialValues& values,

@@ -28,6 +28,8 @@ GpuSceneExternalEntry TerrainGpuEntry(const TerrainRenderDesc& desc) noexcept {
     entry.localToWorld = desc.localToWorld;
     entry.actorWorldPosition = desc.actorWorldPosition;
     entry.localBounds = desc.localBounds;
+    // 지형은 정적이고 라이트맵이 없어(Ignis IG10 전) CSM 밖의 정적 그림자를 받을 다른 길이 없다.
+    entry.singleSampleStationaryShadow = true;
     entry.editorFlags = desc.editorFlags;
     return entry;
 }
@@ -77,6 +79,14 @@ const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noex
         local.sphereRadius < 0.0 || world.boxExtent.x < 0.0 || world.boxExtent.y < 0.0 ||
         world.boxExtent.z < 0.0 || world.sphereRadius < 0.0) {
         return "terrain bounds have a negative size";
+    }
+
+    if (static_cast<uint32>(desc.customDepthStencilMask) >= RenderStencilMaskCount) {
+        return "terrain custom depth stencil mask is out of range";
+    }
+
+    if (desc.holeChannel > 3) {
+        return "terrain hole channel is not one of the four weightmap channels";
     }
 
     const uint32 subsection = desc.subsectionSizeQuads;

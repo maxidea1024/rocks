@@ -162,8 +162,8 @@ Result<void> SkeletalMeshTags(const AssetTypeHookContext& context, AssetTagSink&
                          : Result<void>::Success();
 }
 
-// 다른 에셋(메시의 EditorOnly 참조, 스켈레톤)의 패키지를 Build 의존으로 더한다. 비었거나 같은
-// 패키지(자기 참조 포함 — 쿠킹은 이 패키지 bulk로 읽는다)면 없다. 같은 패키지는 바깥 끝 객체로
+// 다른 에셋(메시의 EditorOnly 참조, 높이 그림, 스켈레톤)의 패키지를 Build 의존으로 더한다. 비었거나
+// 같은 패키지(자기 참조 포함 — 쿠킹은 이 패키지 bulk로 읽는다)면 없다. 같은 패키지는 바깥 끝 객체로
 // 판정한다(복제 사본의 context.asset은 사본 id다).
 Result<void> AddObjectBuildDependency(const AssetTypeHookContext& context, ObjectHandle other,
                                       AssetDependencySink& sink) noexcept {
@@ -191,7 +191,8 @@ Result<void> AddObjectBuildDependency(const AssetTypeHookContext& context, Objec
 }
 
 // 쿠킹이 삼각형을 읽는 다른 메시다: complex 충돌 메시(그 충돌 LOD를 굽는다 — UE
-// GetPhysicsTriMeshDataCheckComplex)와 거리장 대체 메시(Docs/Design/Renderer 37.5a절).
+// GetPhysicsTriMeshDataCheckComplex)와 거리장 대체 메시(Docs/Design/Renderer 37.5a절). 메시를 미는
+// 높이 그림도 원본을 읽는다(Docs/Design/Polyte 9.8.4절).
 Result<void> StaticMeshBuildDependencies(const AssetTypeHookContext& context,
                                          AssetDependencySink& sink) noexcept {
     if (auto base = context.CallBaseBuildDependencies(sink); !base) {
@@ -200,6 +201,7 @@ Result<void> StaticMeshBuildDependencies(const AssetTypeHookContext& context,
 
     ObjectHandle complex;
     ObjectHandle replacement;
+    Array<ObjectHandle> heightMaps(context.registry.ObjectAllocator());
     {
         auto borrowed = context.registry.Resolve<StaticMesh>(context.access, context.object);
         if (!borrowed) {
@@ -218,10 +220,24 @@ Result<void> StaticMeshBuildDependencies(const AssetTypeHookContext& context,
         }
 
         replacement = mesh.distanceFieldReplacementMesh.Handle();
+        if (mesh.virtualGeometry.enabled) {
+            for (usize slot = 0; slot < mesh.displacementMaps.Size(); ++slot) {
+                const ObjectHandle texture = mesh.displacementMaps[slot].texture.Handle();
+                if (auto pushed = heightMaps.TryPushBack(texture); !pushed) {
+                    return pushed;
+                }
+            }
+        }
     }
 
     if (auto added = AddObjectBuildDependency(context, complex, sink); !added) {
         return added;
+    }
+
+    for (const ObjectHandle heightMap : heightMaps) {
+        if (auto added = AddObjectBuildDependency(context, heightMap, sink); !added) {
+            return added;
+        }
     }
 
     return AddObjectBuildDependency(context, replacement, sink);

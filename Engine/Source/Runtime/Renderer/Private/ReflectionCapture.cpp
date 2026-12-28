@@ -64,6 +64,10 @@ Mat4d ReflectionCaptureFaceRotation(uint32 face) noexcept {
                            Vector4<double>(0.0, 0.0, 0.0, 1.0));
 }
 
+bool ReflectionCaptureExcludesSky(const RenderSkyLightDesc& sky) noexcept {
+    return sky.present && sky.diffuse != RenderSkyLightDiffuse::Baked;
+}
+
 double ReflectionCaptureSkyAlpha(double distance, double skyDistanceThreshold,
                                  bool skyLightPresent) noexcept {
     if (!skyLightPresent) {
@@ -105,6 +109,25 @@ ReflectionCaptureShading MakeReflectionCaptureShading(const RenderReflectionCapt
     shading.boxTransitionDistance = desc.boxTransitionDistance;
     shading.captureOffset = desc.captureOffset;
     return shading;
+}
+
+double ReflectionCaptureBlendedBrightness(const ReflectionCaptureShading& capture,
+                                          Span<const float> slotBrightness) noexcept {
+    // 범위 밖 slot은 내용이 없는 slot으로 본다.
+    const auto brightnessOf = [slotBrightness](uint32 slot) noexcept {
+        return slot < slotBrightness.Size() ? static_cast<double>(slotBrightness[slot]) : -1.0;
+    };
+    const double current = brightnessOf(capture.arraySlot);
+    if (capture.blendSlot == ReflectionCaptureNoSlot) {
+        return current;
+    }
+
+    const double old = brightnessOf(capture.blendSlot);
+    if (current < 0.0) {
+        return old;
+    }
+
+    return old < 0.0 ? current : old * (1.0 - capture.blend) + current * capture.blend;
 }
 
 double ReflectionCaptureBoxDistance(const Vec3d& mins, const Vec3d& maxs,

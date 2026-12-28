@@ -24,6 +24,17 @@ float3 PolyteBarycentrics(float4 clip0, float4 clip1, float4 clip2, float2 ndc) 
     return weights;
 }
 
+// 삼각형 안의 weights 자리에서 본 앞면인가(화면에서 정점이 반시계 방향으로 도는가)다. 그 자리는 카메라 앞에 있어야 한다.
+bool IsPolyteTriangleFront(float4 clip0, float4 clip1, float4 clip2, float3 weights) {
+    const float4 clip = clip0 * weights.x + clip1 * weights.y + clip2 * weights.z;
+    const float2 ndc = clip.xy / clip.w;
+    precise const float2 offset0 = clip0.xy - ndc * clip0.w;
+    precise const float2 offset1 = clip1.xy - ndc * clip1.w;
+    precise const float2 offset2 = clip2.xy - ndc * clip2.w;
+    return PolyteEdgeArea(offset1, offset2) + PolyteEdgeArea(offset2, offset0) + PolyteEdgeArea(offset0, offset1) >=
+           0.0;
+}
+
 struct PolyteWeights {
     // 이 픽셀, 오른쪽, 아래의 무게다. 이웃은 이 픽셀에서 편 1차식이라 늘 같은 평면 위에 있고, 삼각형이 지평선을 넘는
     // 자리에서도 값이 튀지 않는다. 합은 모두 1이다.

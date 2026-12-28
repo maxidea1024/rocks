@@ -20,9 +20,10 @@ using Kind = ExchangeSettingKind;
 constexpr uint8 Translucency = static_cast<uint8>(ExchangeMaterialSettingGroup::Translucency);
 constexpr uint8 Forward = static_cast<uint8>(ExchangeMaterialSettingGroup::Forward);
 constexpr uint8 PostProcess = static_cast<uint8>(ExchangeMaterialSettingGroup::PostProcess);
+constexpr uint8 Displacement = static_cast<uint8>(ExchangeMaterialSettingGroup::Displacement);
 
 // 묶음 출력 키(MaterialTraitsDesc의 하위 struct 필드 이름 — 묶음 번호 순)다.
-constexpr StringView GroupKeys[] = {"translucency", "forward", "postProcess"};
+constexpr StringView GroupKeys[] = {"translucency", "forward", "postProcess", "displacement"};
 
 // 설정 ShadingModel 키다(행과 Substrate 모드 되돌림 — 8.8절 8번 4).
 constexpr StringView ShadingModelKey = "ShadingModel";
@@ -143,6 +144,17 @@ constexpr ExchangeSettingRow UserTextureDivisorMembers[] = {
     Renamed("Y", "userTextureDivisorY"),
 };
 
+// UE FDisplacementScaling·FDisplacementFadeRange(EngineTypes.h) → displacement의 필드(Flatten).
+constexpr ExchangeSettingRow DisplacementScalingMembers[] = {
+    Renamed("Magnitude", "magnitude"),
+    Renamed("Center", "center"),
+};
+
+constexpr ExchangeSettingRow DisplacementFadeRangeMembers[] = {
+    Renamed("StartSizePixels", "fadeStartSizePixels"),
+    Renamed("EndSizePixels", "fadeEndSizePixels"),
+};
+
 // UMaterial 덤프 최상위 키(덤프 순서 — MaterialSystem 19.9–19.11절 대응).
 constexpr ExchangeSettingRow MaterialRows[] = {
     // UX9c(19.3절): 임포터가 physicalMaterial로 옮긴다(PreviewMesh와 같은 모양).
@@ -158,8 +170,10 @@ constexpr ExchangeSettingRow MaterialRows[] = {
     UnsupportedRow(
         "NaniteOverrideMaterial",
         R"({"bEnableOverride": true, "OverrideMaterialEditor": null, "OverrideMaterial": null, "OverrideMaterialRef": null})"),
-    UnsupportedRow("DisplacementScaling", R"({"Magnitude": 4, "Center": 0.5})"),
-    UnsupportedRow("DisplacementFadeRange", R"({"StartSizePixels": 4, "EndSizePixels": 1})"),
+    Grouped(StructRow("DisplacementScaling", Kind::Flatten, DisplacementScalingMembers),
+            Kind::Flatten, Displacement),
+    Grouped(StructRow("DisplacementFadeRange", Kind::Flatten, DisplacementFadeRangeMembers),
+            Kind::Flatten, Displacement),
     // UXR18(개정 38): 속성 집합 숨은 변환과 그래프 번역이 쓰는 shading model이다.
     Mapped(ShadingModelKey, ShadingModelValues, "shadingModel"),
     Row("bCastDynamicShadowAsMasked"),
@@ -174,8 +188,8 @@ constexpr ExchangeSettingRow MaterialRows[] = {
     Row("DitherOpacityMask"),
     Renamed("bAllowNegativeEmissiveColor", "allowNegativeEmissive"),
     Row("bHasPixelAnimation"),
-    UnsupportedRow("bEnableTessellation", "false"),
-    UnsupportedRow("bEnableDisplacementFade", "false"),
+    Grouped(Renamed("bEnableTessellation", "enableTessellation"), Kind::Same, Displacement),
+    Grouped(Renamed("bEnableDisplacementFade", "enableFade"), Kind::Same, Displacement),
     Grouped(StructRow("TranslucencyPass", Kind::EnumMap, TranslucencyPassValues), Kind::EnumMap,
             Translucency, "pass"),
     Grouped(Renamed("TranslucencyLightingMode", "lightingMode"), Kind::Enum, Translucency),

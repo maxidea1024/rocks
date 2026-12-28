@@ -64,8 +64,32 @@ bool SameKey(const BatchEntry& left, const BatchEntry& right) noexcept {
 }
 
 bool Before(const BatchEntry& left, const BatchEntry& right) noexcept {
-    const uint32 leftKey[] = {left.meshIndex, left.meshGeneration, left.cull, left.materialIndex, left.materialGeneration, left.section, left.passKey, left.skinRow, left.splineMesh, left.lightmapIndex, left.lightmapGeneration, left.lightmapTexCoordPair, left.sceneRow};
-    const uint32 rightKey[] = {right.meshIndex, right.meshGeneration, right.cull, right.materialIndex, right.materialGeneration, right.section, right.passKey, right.skinRow, right.splineMesh, right.lightmapIndex, right.lightmapGeneration, right.lightmapTexCoordPair, right.sceneRow};
+    const uint32 leftKey[] = {left.meshIndex,
+                              left.meshGeneration,
+                              left.cull,
+                              left.materialIndex,
+                              left.materialGeneration,
+                              left.section,
+                              left.passKey,
+                              left.skinRow,
+                              left.splineMesh,
+                              left.lightmapIndex,
+                              left.lightmapGeneration,
+                              left.lightmapTexCoordPair,
+                              left.sceneRow};
+    const uint32 rightKey[] = {right.meshIndex,
+                               right.meshGeneration,
+                               right.cull,
+                               right.materialIndex,
+                               right.materialGeneration,
+                               right.section,
+                               right.passKey,
+                               right.skinRow,
+                               right.splineMesh,
+                               right.lightmapIndex,
+                               right.lightmapGeneration,
+                               right.lightmapTexCoordPair,
+                               right.sceneRow};
     for (usize index = 0; index < sizeof(leftKey) / sizeof(leftKey[0]); ++index) {
         if (leftKey[index] != rightKey[index]) {
             return leftKey[index] < rightKey[index];
@@ -356,6 +380,8 @@ Result<uint32> AppendTranslucentBatches(
             batch.cull = part.cull;
             batch.material = key.material;
             batch.section = key.section;
+            batch.lightmapAtlas = key.lightmapAtlas;
+            batch.lightmapTexCoordPair = key.lightmapTexCoordPair;
             batch.cameraToBounds = scene.WorldBounds(entry.row).origin - cameraLocation;
             batch.skinRow =
                 scene.Kind(entry.row) == RenderInstanceKind::SkinnedMesh ? entry.row : NoSkinRow;
@@ -483,13 +509,13 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             const uint32 splineMesh = scene.SplineMesh(row) != nullptr ? 1u : 0u;
             const FacingParts parts = SplitFacing(drawn, cull);
             for (const FacingPart& part : parts.View()) {
-                if (auto pushed = entries.TryPushBack(BatchEntry{
-                        key.mesh.slot.index, key.mesh.slot.generation,
-                        static_cast<uint32>(part.cull), key.material.slot.index,
-                        key.material.slot.generation, key.section, passKey, skinRow, splineMesh,
-                        key.lightmapAtlas.slot.index, key.lightmapAtlas.slot.generation,
-                        key.lightmapTexCoordPair, row, part.facing, part.count,
-                        static_cast<uint32>(item), candidate});
+                if (auto pushed = entries.TryPushBack(
+                        BatchEntry{key.mesh.slot.index, key.mesh.slot.generation,
+                                   static_cast<uint32>(part.cull), key.material.slot.index,
+                                   key.material.slot.generation, key.section, passKey, skinRow,
+                                   splineMesh, key.lightmapAtlas.slot.index,
+                                   key.lightmapAtlas.slot.generation, key.lightmapTexCoordPair, row,
+                                   part.facing, part.count, static_cast<uint32>(item), candidate});
                     !pushed) {
                     return Result<uint32>::Failure(pushed.Error());
                 }

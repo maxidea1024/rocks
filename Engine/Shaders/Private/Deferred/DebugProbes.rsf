@@ -25,17 +25,19 @@ bool IlluminanceMeterStampCovers(float4 svPosition) {
 // UE WriteOutMaterial 값이다(법선은 dummy 대상에 가므로 쓰이지 않는다).
 GBufferTargets IlluminanceMeterStampTargets() {
     GBufferData data;
-    data.staticLighting = false;
+    data.staticLightingMarks = 0u;
     data.normal = float3(0.0, 0.0, 1.0);
     data.baseColor = float3(1.0, 1.0, 1.0);
     data.metallic = 0.0;
     data.specular = 0.0;
     data.roughness = 1.0;
     data.ambientOcclusion = 0.0;
+    data.indirectIrradiance = 0.0;
     data.shadingModel = ShadingModelDefaultLit;
     data.perObjectData = 0.0;
     data.customData = float4(0.0, 0.0, 0.0, 0.0);
-    return EncodeGBuffer(data);
+    // AO와 간접 조도가 모두 0이라 어느 view에서도 C 알파는 0이다.
+    return EncodeGBuffer(data, PlainGBufferOcclusion());
 }
 
 IlluminanceMeterStampOutput IlluminanceMeterStampPixel(float4 svPosition : SV_Position) {
