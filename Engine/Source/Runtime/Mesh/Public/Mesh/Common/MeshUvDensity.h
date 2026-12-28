@@ -11,9 +11,10 @@ namespace rocks {
 // 스트리밍 계산에 쓰지 않는다).
 ROCKS_CONSTANT inline constexpr uint32 MeshUvDensityChannels = 4;
 
-// 슬롯의 UV 채널 밀도다(UE FMeshUVChannelInfo). 텍스처 스트리밍이 표본 크기 입력으로 쓴다. 계산(UE
-// UpdateUVChannelData)은 소비자인 텍스처 스트리밍 단계에서 하고, 그때까지 빌드는 값을 바꾸지 않는다
-// (5.5.1절 4). 기본값은 UE 생성자처럼 모두 0·거짓이다.
+// 슬롯의 UV 채널 밀도다(UE FMeshUVChannelInfo). UV 1이 메시 공간에서 몇 cm인지이며, 텍스처
+// 스트리밍이 필요한 mip을 정할 때 쓴다. 쿠킹이 쿠킹 패키지에만 채운다
+// (Docs/Design/TextureStreaming 5.7.1절). 에디터 패키지와 장치 없는 프로파일의 패키지에는 저장한
+// 값이 그대로 있다. 기본값은 모두 0과 거짓이다.
 //
 // 스레드: 값 타입이다(동기화 없음).
 ROCKS_STRUCT()

@@ -20,6 +20,7 @@
 #include <Platform/Memory.h>
 
 #include "MeshCookCommon.h"
+#include "MeshUvDensityCook.h"
 #include "SkeletalMeshClothCook.h"
 #include "SkeletalMeshCookPolyte.h"
 #include "SkeletalMeshLodBuild.h"
@@ -582,7 +583,8 @@ void ReportClothRestoreLost(const ClothCookValues* swapped, ErrorCode error) noe
 // 맞바꾸면 제자리다). 천 칸을 되돌리지 못하면 원본 천 값(원본 LOD 번호의 lodMap·정규화 전
 // boneData 등)을 잃으므로 Error 로그로 알린다.
 Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access,
-                     ObjectHandle handle, int32 savedMinLod, ClothCookValues* swapped) noexcept {
+                     ObjectHandle handle, int32 savedMinLod, ClothCookValues* swapped,
+                     Span<MeshUvDensity> densities) noexcept {
     auto borrowed = registry.ResolveForWrite<SkeletalMesh>(access, handle);
     if (!borrowed) {
         ReportClothRestoreLost(swapped, borrowed.Error());
@@ -600,6 +602,7 @@ Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access
     mesh.renderData = Move(empty);
     mesh.polyte.Reset();
     mesh.minLod.defaultValue = savedMinLod;
+    mesh_cook::SwapSlotUvDensities(mesh.materialSlots, densities);
     if (swapped != nullptr) {
         if (auto restored = skeletal_mesh_cloth_cook::SwapClothValues(mesh, *swapped); !restored) {
             ReportClothRestoreLost(swapped, restored.Error());
@@ -1073,6 +1076,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
     // 크기는 LOD 정보 값이다(자동 계산 없음 — 6.7.2절 2). 천 칸은 맞바꾸고 되돌릴 때 다시
     // 맞바꾼다(ClothSimulation 8.9절 6).
     CookChainedBulkSource bulk(allocator, context.bulkSource);
+    Array<MeshUvDensity> densities(allocator);
     Result<void> filled = Result<void>::Success();
     ClothCookValues* swapped = nullptr;
     {
@@ -1092,12 +1096,29 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         }
 
         swapped = &cloth;
+        // 슬롯의 UV 밀도다(정적 메시와 같다 — Docs/Design/TextureStreaming 5.7.1절).
+        if (device) {
+            mesh_cook::UvDensityLod uvLods[SkeletalMeshMaxLods];
+            for (usize index = 0; index < cooked.lods.Size(); ++index) {
+                uvLods[index] = mesh_cook::UvDensityLod::Of(cooked.lods[index].lod,
+                                                            cooked.lods[index].bytes.View());
+            }
+
+            filled = mesh_cook::MeasureSlotUvDensities(
+                Span<const mesh_cook::UvDensityLod>(uvLods, cooked.lods.Size()), mesh.materialSlots,
+                densities);
+            mesh_cook::SwapSlotUvDensities(mesh.materialSlots, densities.View());
+        }
+
         mesh.minLod.defaultValue = mesh_cook::MapLod(inputs.View(), minLod);
         SkeletalMeshRenderData& data = mesh.renderData;
         data.lods.Clear();
         data.box = cooked.box;
         data.sphereRadius = cooked.sphereRadius;
-        filled = data.lods.TryReserve(cooked.lods.Size());
+        if (filled) {
+            filled = data.lods.TryReserve(cooked.lods.Size());
+        }
+
         for (usize index = 0; filled && index < cooked.lods.Size(); ++index) {
             CookedLod& source = cooked.lods[index];
             SkinnedRenderLod lod = Move(source.lod);
@@ -1142,7 +1163,8 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         written = CookFail(context, AssetDiagnosticCode::None, filled.Error());
     }
 
-    Result<void> restored = Restore(registry, access, asset.Value(), savedMinLod, swapped);
+    Result<void> restored =
+        Restore(registry, access, asset.Value(), savedMinLod, swapped, densities.View());
     if (!written) {
         return written;
     }
