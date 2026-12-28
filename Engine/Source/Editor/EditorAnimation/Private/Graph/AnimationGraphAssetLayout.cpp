@@ -4,7 +4,7 @@
 
 #include "AnimationGraphAssetLayout.h"
 
-#include "../Blend/AnimationBlendCells.h"
+#include "../Details/AnimationCells.h"
 #include "Members/AnimationGraphMemberNameCell.h"
 #include "Members/AnimationGraphMembersView.h"
 

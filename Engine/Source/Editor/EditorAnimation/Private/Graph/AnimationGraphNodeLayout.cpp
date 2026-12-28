@@ -5,7 +5,7 @@
 #include "AnimationGraphNodeLayout.h"
 
 #include "../AssetObject.h"
-#include "../Blend/AnimationBlendCells.h"
+#include "../Details/AnimationCells.h"
 #include "../EditorAnimationLog.h"
 #include "AnimationGraphAssetMatch.h"
 #include "AnimationGraphSignatures.h"

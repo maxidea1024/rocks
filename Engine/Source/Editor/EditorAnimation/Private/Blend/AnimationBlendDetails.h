@@ -21,7 +21,7 @@ class Element;
 namespace rocks::editor {
 
 class AnimationBlendAnalyzer;
-class AnimationBlendCells;
+class AnimationCells;
 class AnimationBlendEdits;
 class AnimationBlendSampleCells;
 
@@ -40,7 +40,7 @@ public:
     struct StartArgs {
         AnimationBlendEdits* edits = nullptr;
         AnimationBlendAnalyzer* analyzer = nullptr;
-        AnimationBlendCells* cells = nullptr;
+        AnimationCells* cells = nullptr;
         SharedPtr<AnimationBlendSampleCells> samples{};
         // 격자에서 고른 표본과, 격자에서 고르게 하는 함수다.
         Delegate<Optional<uint32>()> selected{};
@@ -62,7 +62,7 @@ public:
         return Span<const InspectorInstanceLayout>(layouts_, 1);
     }
 
-    // 행의 구성이 바뀌었으면 다시 짓게 한다. 값만 바뀐 것은 AnimationBlendCells가 맞춘다.
+    // 행의 구성이 바뀌었으면 다시 짓게 한다. 값만 바뀐 것은 AnimationCells가 맞춘다.
     void Refresh() noexcept;
 
 private:

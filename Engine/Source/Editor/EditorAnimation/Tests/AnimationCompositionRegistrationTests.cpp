@@ -117,7 +117,7 @@ TEST(EditorAnimation_CompositionRegistrationMakesWindows) {
     CHECK(blocks(true) == 1 && blocks(false) == 0);
 
     content.release.Execute();
-    CHECK(bench.detailsMade == 1 && bench.detailsReleased == 1);
+    CHECK(bench.detailsMade == 2 && bench.detailsReleased == 2);
     content.release = {};
     content.confirmSave = {};
     CHECK(!registration.FindWindow(content.docks.Get()) && blocks(true) == 0);

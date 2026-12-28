@@ -206,7 +206,7 @@ Asset Browser에서 메시를 viewport에 끌어 놓아도 바뀐다. 스켈레�
 **화면.** `AnimationGraphPreviewParameters`가 탭의 내용이고, 줄은 `PropertyGrid`로 보인다. UE의 Anim Preview Editor처럼 위에 검색 상자가 있다. 줄의 공급은 `AnimationGraphPreviewRows`(`PropertyGridSource`)가 한다. 이 그래프의 파라미터는 "Parameters" 범주다. 부르는 노드는 저마다 범주이고, 그 안의 것은 묶음이다.
 
 - 묶음, 이름, 타입, 핀 여부, 툴팁이 모두 앞과 같으면 줄을 다시 짓지 않고 칸의 값만 맞춘다. 값을 끄는 동안 칸이 사라지지 않는다. 줄이 사라지며 늦게 확정된 칸은 그 파라미터가 문서에 아직 있을 때만 쓴다. 다시 지어도 접고 편 것은 남는다. 키가 묶음의 번호이기 때문이다. 구조가 바뀌었어도 값을 끄는 동안에는 놓을 때까지 미룬다.
-- 칸은 `AnimationBlendCells`의 것을 쓴다. 더하는 것은 셋이다: 끄는 동안에도 쓰는 수 칸(`isLive`)과 그 하한, 고칠 수 있는 글 칸, `VectorInputBox`를 쓰는 벡터 칸. 바로 쓰는 칸은 끌기의 시작, 끝, 취소를 알린다(`AnimationBlendDrag`). 취소는 끌기 전의 값을 다시 쓴 뒤에 온다.
+- 칸은 `AnimationCells`의 것을 쓴다. 더하는 것은 셋이다: 끄는 동안에도 쓰는 수 칸(`isLive`)과 그 하한, 고칠 수 있는 글 칸, `VectorInputBox`를 쓰는 벡터 칸. 바로 쓰는 칸은 끌기의 시작, 끝, 취소를 알린다(`AnimationCellDrag`). 취소는 끌기 전의 값을 다시 쓴 뒤에 온다.
 - 핀이 정하는 값은 캐릭터가 진행할 때마다 바뀐다. 탭이 보이고 그런 줄이 있을 때만 진행한 횟수를 보고 칸을 맞춘다. 메시의 후처리로 보는 중이면 읽는 경로에도 `PostProcess/`를 붙인다.
 - 자리는 오른쪽 아래이고 높이는 기둥의 절반이다. UE의 Anim Preview Editor 자리다. 탭을 더하므로 `layoutVersion`을 올린다.
 

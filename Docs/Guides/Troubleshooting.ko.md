@@ -123,6 +123,7 @@
 | 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다 | 8.13 |
 | self-test에서 패널을 닫고 다시 여는 검사만 실패한다 | 8.14 |
 | 블렌드 격자에서 표본을 끄는 사이 실행 취소하면 다른 표본이 움직이거나, 읽지 못한 블렌드를 고친 뒤 내용이 사라진다 | 8.16 |
+| "Multiple Values"로 바뀐 숫자 칸에 새 값을 쳐도 그 값이 버려진다 | 8.17 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -810,6 +811,14 @@
 - **고침:** `AnimationBlendEdits`는 끄는 동안 다시 읽지 않는다. 놓을 때 에셋의 세대가 달라졌으면 끌던 것을 버리고 알린다. 마지막에 읽지 못한 에셋은 `CanEdit`이 거짓이다. 컴포지션의 `AnimationCompositionEdits`도 같다.
 - **확인한 방법:** 두 경우의 시험을 더했다(`AnimationBlendEditsTests.cpp`, `AnimationCompositionEditsTests.cpp`).
 - **스펙:** [AnimationBlend 10.6.1절](../Design/AnimationBlend/10-EditorDetail/10.06-DetailsSave.ko.md)
+
+### 8.17 "Multiple Values"로 바뀐 숫자 칸에 새 값을 쳐도 버려진다
+
+- **증상:** 숫자 칸에 초점이 있는 동안 고른 것들의 값이 서로 달라지고(실행 취소 등) 그대로 칸을 떠난다. 칸은 "Multiple Values"를 보이는데, 다음에 친 값이 쓰이지 않는다.
+- **원인:** `SpinBox`는 확정을 알린 뒤 바뀐 값을 한 번 더 알린다. 확정을 받은 쪽이 `NumericEntryBox`의 값을 비워도 뒤의 알림이 옛 값을 되살렸다. 화면은 미정이고 값은 있는 상태라, 칸이 친 글을 미정 확정으로 넘기지 않았다. 코드 리뷰에서 찾았다.
+- **고침:** 확정을 받은 쪽이 비운 값은 뒤의 알림이 되살리지 않는다.
+- **확인한 방법:** `UiFramework_NumericEntryBoxStaysUndeterminedWhenTheCommitClearsIt` 시험을 더했다.
+- **스펙:** [UiToolkit 24장](../Design/UiToolkit/24-NumericInput.ko.md)
 
 ## 3. 항목을 더하는 방법
 

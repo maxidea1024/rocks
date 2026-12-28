@@ -37,7 +37,7 @@ class Element;
 
 namespace rocks::editor {
 
-class AnimationBlendCells;
+class AnimationCells;
 class AnimationGraphMembersView;
 class AnimationGraphSignatures;
 class GraphNodeEditing;
@@ -52,7 +52,7 @@ struct AnimationGraphNodeLayoutArgs {
     // 보이는 노드의 대리 편집이다.
     const GraphNodeEditing* shown = nullptr;
     AnimationGraphNameLists* lists = nullptr;
-    AnimationBlendCells* cells = nullptr;
+    AnimationCells* cells = nullptr;
     SharedPtr<GraphViewModel> model{};
     SharedPtr<AnimationGraphMembersView> members{};
     AssetId asset{};

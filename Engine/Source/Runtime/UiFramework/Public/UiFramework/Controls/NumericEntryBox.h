@@ -154,6 +154,8 @@ private:
     Optional<Vec4> labelPaddingExplicit_{};
     Vec4 togglePadding_ = DefaultMetricValue(NumericEntryTogglePaddingMetric);
     Optional<double> value_{};
+    // 확정을 받은 쪽이 값을 비웠다. 스핀 칸은 확정 뒤에 바뀐 값을 한 번 더 알린다.
+    bool clearedOnCommit_ = false;
     Text undetermined_;
     Text toolTipPrefix_;
     NumericKind kind_ = NumericKind::Double;

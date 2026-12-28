@@ -1,7 +1,7 @@
 #pragma once
 
 #include "AnimationBlendAnalyzer.h"
-#include "AnimationBlendCells.h"
+#include "../Details/AnimationCells.h"
 #include "AnimationBlendEdits.h"
 #include "AnimationBlendMeasurements.h"
 #include "AnimationBlendStatus.h"
@@ -162,7 +162,7 @@ private:
     AnimationBlendEdits edits_;
     AnimationBlendMeasurements measurements_;
     AnimationBlendAnalyzer analyzer_;
-    AnimationBlendCells cells_;
+    AnimationCells cells_;
     SharedPtr<AnimationBlendSampleCells> samples_;
     SharedPtr<AnimationBlendDetails> layout_;
     SharedPtr<AnimationBlendGrid> grid_;

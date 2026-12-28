@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Private/Blend/AnimationBlendAnalyzer.h"
-#include "../Private/Blend/AnimationBlendCells.h"
+#include "../Private/Details/AnimationCells.h"
 #include "../Private/Blend/AnimationBlendDetails.h"
 #include "../Private/Blend/AnimationBlendSampleCells.h"
 #include "AnimationBlendWindowTestBench.h"
@@ -92,7 +92,7 @@ struct BlendCellsBench : BlendWindowBench {
         return assets.edits.Samples()[sample];
     }
 
-    AnimationBlendCells cells;
+    AnimationCells cells;
     AnimationBlendAnalyzer analyzer;
     SharedPtr<AnimationBlendSampleCells> samples;
     int32 refused = 0;

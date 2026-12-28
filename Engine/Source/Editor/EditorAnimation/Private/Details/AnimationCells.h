@@ -21,7 +21,7 @@ class Element;
 namespace rocks::editor {
 
 // 바로 쓰는 숫자를 끄는 일의 단계다.
-enum class AnimationBlendDrag : uint8 {
+enum class AnimationCellDrag : uint8 {
     Began,
     Ended,
     // 끌기 전의 값을 다시 쓴 뒤에 온다. Ended는 오지 않는다.
@@ -29,9 +29,12 @@ enum class AnimationBlendDrag : uint8 {
 };
 
 // 숫자 칸이다. 끄는 동안에는 칸의 수만 움직이고 놓을 때 한 번 쓴다. isLive면 끄는 동안에도 쓴다.
-struct AnimationBlendNumberCell {
+struct AnimationNumberCell {
     // 지금 값이다. 비어 있으면 칸이 비고 꺼진다.
     Delegate<Optional<double>()> read{};
+    // read가 비었을 때 묻는다. 참이면 고른 것들의 값이 서로 다른 것이다. "Multiple Values"를
+    // 보이고, 새로 친 값만 쓴다.
+    Delegate<bool()> mixed{};
     // 앞의 값과 다른 값만 온다. 받지 않으면 칸은 read의 값으로 돌아간다.
     Delegate<void(double)> write{};
     // 비어 있으면 늘 켜져 있다.
@@ -46,11 +49,11 @@ struct AnimationBlendNumberCell {
     // 끌기를 취소하면 끌기 전의 값을 쓴다. 실행 취소에 남지 않는 값에만 쓴다.
     bool isLive = false;
     // isLive일 때만 부른다. 비어 있어도 된다.
-    Delegate<void(AnimationBlendDrag)> drag{};
+    Delegate<void(AnimationCellDrag)> drag{};
 };
 
 // 축마다 수 하나가 있는 칸이다. 끄는 동안에도 쓴다.
-struct AnimationBlendVectorCell {
+struct AnimationVectorCell {
     // 2부터 ui::MaxVectorComponents까지다.
     uint32 componentCount = 2;
     // 축의 지금 값이다. 비어 있으면 그 축이 비고, 모두 비면 칸이 꺼진다.
@@ -59,11 +62,11 @@ struct AnimationBlendVectorCell {
     Delegate<void(uint32, double)> write{};
     Delegate<bool()> enabled{};
     // 비어 있어도 된다.
-    Delegate<void(AnimationBlendDrag)> drag{};
+    Delegate<void(AnimationCellDrag)> drag{};
 };
 
 // 고칠 수 있는 한 줄 글이다. Enter나 초점을 잃을 때 쓴다. Esc는 앞의 글로 돌아간다.
-struct AnimationBlendTextCell {
+struct AnimationTextCell {
     // 지금 글을 out에 쓴다. out은 비어 있다. 실패하면 앞의 글을 그대로 보인다.
     Delegate<Result<void>(String&)> read{};
     // 보이던 것과 다른 글만 온다. 받지 않으면 칸은 read의 글로 돌아간다.
@@ -72,23 +75,25 @@ struct AnimationBlendTextCell {
 };
 
 // 체크 상자다. read가 비어 있는 값을 돌려주면 꺼진다.
-struct AnimationBlendCheckCell {
+struct AnimationCheckCell {
     Delegate<Optional<bool>()> read{};
     Delegate<void(bool)> write{};
     Delegate<bool()> enabled{};
 };
 
 // 목록에서 하나를 고르는 칸이다. 항목은 만들 때 정해진다.
-struct AnimationBlendChoiceCell {
+struct AnimationChoiceCell {
     Span<const Text> options{};
     // 고른 항목의 번호다. 비어 있으면 아무것도 고르지 않은 모양이다.
     Delegate<Optional<uint32>()> read{};
+    // 아무것도 고르지 않았을 때 보일 글이다. 비어 있으면 빈칸이다.
+    Text emptyText{};
     Delegate<void(uint32)> write{};
     Delegate<bool()> enabled{};
 };
 
 // 글이나 그림, 또는 둘 다 있는 단추다.
-struct AnimationBlendButtonCell {
+struct AnimationButtonCell {
     Delegate<Text()> text{};
     Optional<ui::VectorImageKey> icon{};
     // 툴팁을 열 때마다 묻는다.
@@ -108,28 +113,28 @@ struct AnimationBlendButtonCell {
 //   auto cell = cells.MakeNumber(allocator, ui, {.read = ..., .write = ...});
 //   ...
 //   if (edits.Revision() != seen) { cells.Refresh(); }
-class AnimationBlendCells final {
+class AnimationCells final {
 public:
     using ElementResult = Result<SharedPtr<ui::Element>>;
 
-    explicit AnimationBlendCells(Allocator& allocator) noexcept;
-    ~AnimationBlendCells() noexcept;
+    explicit AnimationCells(Allocator& allocator) noexcept;
+    ~AnimationCells() noexcept;
 
-    AnimationBlendCells(const AnimationBlendCells&) = delete;
-    AnimationBlendCells& operator=(const AnimationBlendCells&) = delete;
+    AnimationCells(const AnimationCells&) = delete;
+    AnimationCells& operator=(const AnimationCells&) = delete;
 
     ElementResult MakeNumber(Allocator& allocator, const InspectorRowUi& ui,
-                             AnimationBlendNumberCell&& cell) noexcept;
+                             AnimationNumberCell&& cell) noexcept;
     ElementResult MakeVector(Allocator& allocator, const InspectorRowUi& ui,
-                             AnimationBlendVectorCell&& cell) noexcept;
+                             AnimationVectorCell&& cell) noexcept;
     ElementResult MakeTextBox(Allocator& allocator, const InspectorRowUi& ui,
-                              AnimationBlendTextCell&& cell) noexcept;
+                              AnimationTextCell&& cell) noexcept;
     ElementResult MakeCheck(Allocator& allocator, const InspectorRowUi& ui,
-                            AnimationBlendCheckCell&& cell) noexcept;
+                            AnimationCheckCell&& cell) noexcept;
     ElementResult MakeChoice(Allocator& allocator, const InspectorRowUi& ui,
-                             AnimationBlendChoiceCell&& cell) noexcept;
+                             AnimationChoiceCell&& cell) noexcept;
     ElementResult MakeButton(Allocator& allocator, const InspectorRowUi& ui,
-                             AnimationBlendButtonCell&& cell) noexcept;
+                             AnimationButtonCell&& cell) noexcept;
     // 한 줄 글이다. 넘치면 줄이고 툴팁에 모두 보인다.
     ElementResult MakeText(Allocator& allocator, const InspectorRowUi& ui,
                            Delegate<Text()>&& text) noexcept;

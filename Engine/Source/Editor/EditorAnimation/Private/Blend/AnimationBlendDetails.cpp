@@ -2,7 +2,7 @@
 
 #include "../EditorAnimationLog.h"
 #include "AnimationBlendAnalyzer.h"
-#include "AnimationBlendCells.h"
+#include "../Details/AnimationCells.h"
 #include "AnimationBlendEdits.h"
 #include "AnimationBlendSampleCells.h"
 
@@ -352,7 +352,7 @@ Result<SharedPtr<ui::Element>> AnimationBlendDetails::MakeAxisCell(uint32 axis, 
              .enabled = Move(enabled)});
     }
 
-    AnimationBlendNumberCell cell{
+    AnimationNumberCell cell{
         .read = Delegate<Optional<double>()>::CreateLambda(
             [weak, axis, value]() noexcept -> Optional<double> {
                 const SharedPtr<AnimationBlendDetails> self = weak.Lock();
@@ -784,7 +784,7 @@ AnimationBlendDetails::MakeSampleHeader(uint32 sample, Allocator& allocator) noe
     }
 
     if (made) {
-        made = AnimationBlendCells::SetToolTip(
+        made = AnimationCells::SetToolTip(
             *button.Value(), allocator, rowUi_,
             Delegate<Text()>::CreateLambda([weak, sample]() noexcept {
                 const SharedPtr<AnimationBlendDetails> self = weak.Lock();

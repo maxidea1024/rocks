@@ -20,6 +20,7 @@ struct CellsBench : GridBenchBase {
             allocator, ui,
             {.read =
                  Delegate<Optional<double>()>::CreateLambda([this]() noexcept { return number; }),
+             .mixed = Delegate<bool()>::CreateLambda([this]() noexcept { return isMixed; }),
              .write = Delegate<void(double)>::CreateLambda([this](double value) noexcept {
                  ++writes;
                  number = accepts ? Optional<double>(value) : number;
@@ -62,8 +63,8 @@ struct CellsBench : GridBenchBase {
                  number = value;
              }),
              .isLive = true,
-             .drag = Delegate<void(AnimationBlendDrag)>::CreateLambda(
-                 [this](AnimationBlendDrag step) noexcept { OnDrag(step); })});
+             .drag = Delegate<void(AnimationCellDrag)>::CreateLambda(
+                 [this](AnimationCellDrag step) noexcept { OnDrag(step); })});
         return made && Place(made.Value());
     }
 
@@ -80,15 +81,15 @@ struct CellsBench : GridBenchBase {
                      axes[axis] = value;
                  }),
              .enabled = Delegate<bool()>::CreateLambda([this]() noexcept { return isEnabled; }),
-             .drag = Delegate<void(AnimationBlendDrag)>::CreateLambda(
-                 [this](AnimationBlendDrag step) noexcept { OnDrag(step); })});
+             .drag = Delegate<void(AnimationCellDrag)>::CreateLambda(
+                 [this](AnimationCellDrag step) noexcept { OnDrag(step); })});
         return made && Place(made.Value());
     }
 
-    void OnDrag(AnimationBlendDrag step) noexcept {
-        began += step == AnimationBlendDrag::Began ? 1 : 0;
-        ended += step == AnimationBlendDrag::Ended ? 1 : 0;
-        canceled += step == AnimationBlendDrag::Canceled ? 1 : 0;
+    void OnDrag(AnimationCellDrag step) noexcept {
+        began += step == AnimationCellDrag::Began ? 1 : 0;
+        ended += step == AnimationCellDrag::Ended ? 1 : 0;
+        canceled += step == AnimationCellDrag::Canceled ? 1 : 0;
         writesAtEnd = writes;
     }
 
@@ -110,7 +111,7 @@ struct CellsBench : GridBenchBase {
         return app.SetFocus(0, SharedPtr<ui::Element>{}) && Paint();
     }
 
-    AnimationBlendCells cells;
+    AnimationCells cells;
     InspectorRowUi ui;
     SharedPtr<ui::Element> cell;
     Optional<double> number{2.0};
@@ -124,6 +125,25 @@ struct CellsBench : GridBenchBase {
     int32 writesAtEnd = 0;
     bool accepts = true;
     bool isEnabled = true;
+    bool isMixed = false;
+
+    // 값이 없는 숫자 칸을 눌러 text를 친다. 확정하지 않는다.
+    bool TypeOver(StringView text) noexcept {
+        const ui::Geometry& geometry = Part<ui::NumericEntryBox>(cell)->GetGeometry();
+        if (!Click(geometry.render.Apply(geometry.size * 0.5f)) || !Key(input::Key::LeftControl) ||
+            !Key(input::Key::A) || !Key(input::Key::A, false) ||
+            !Key(input::Key::LeftControl, false)) {
+            return false;
+        }
+
+        for (usize i = 0; i < text.ByteCount(); ++i) {
+            if (!app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(text.Data()[i])))) {
+                return false;
+            }
+        }
+
+        return Paint();
+    }
 };
 
 TEST(EditorAnimation_BlendCellsNumberFollowsTheValue) {
@@ -190,6 +210,33 @@ TEST(EditorAnimation_BlendCellsNumberKeepsTypedText) {
     bench.cells.Refresh();
     REQUIRE(bench.Leave());
     CHECK(bench.writes == 1);
+}
+
+// 고른 것들의 값이 다르면 비어 있어도 고칠 수 있다. 친 것만 쓴다.
+TEST(EditorAnimation_CellsNumberShowsMixedValues) {
+    CellsBench bench;
+    bench.number.Reset();
+    bench.isMixed = true;
+    REQUIRE(bench.MakeNumber());
+    ui::NumericEntryBox* const box = Part<ui::NumericEntryBox>(bench.cell);
+    CHECK(!box->Value() && box->IsEnabled());
+    // 치지 않고 지나가면 쓰지 않는다.
+    REQUIRE(bench.TypeOver("") && bench.Leave());
+    CHECK(bench.writes == 0);
+    // 초점을 잃는 확정도 친 것이면 쓴다.
+    REQUIRE(bench.TypeOver("5") && bench.Leave());
+    CHECK(bench.writes == 1 && bench.number == Optional<double>(5.0));
+    CHECK(Number(bench.cell.Get()) == Optional<double>(5.0));
+
+    // 수를 보이다가 섞이면, 칸을 떠나며 오는 앞의 수는 쓰지 않는다.
+    REQUIRE(bench.Type("7"));
+    bench.number.Reset();
+    bench.cells.Refresh();
+    REQUIRE(bench.Leave());
+    CHECK(bench.writes == 1 && !box->Value() && box->IsEnabled());
+    bench.isMixed = false;
+    bench.cells.Refresh();
+    CHECK(!box->IsEnabled());
 }
 
 // 바로 쓰는 칸은 끄는 동안 쓰고, 취소하면 끌기 전의 값을 쓴 뒤에 취소를 알린다.

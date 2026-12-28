@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Details/AnimationCells.h"
 #include "AnimationCompositionEdits.h"
 #include "AnimationCompositionItem.h"
 #include "AnimationCompositionStatus.h"
@@ -30,7 +31,9 @@ class UiTimer;
 namespace rocks::editor {
 
 class AnimationCompositionCommands;
+class AnimationCompositionDetails;
 class AnimationCompositionDropTarget;
+class AnimationCompositionItemDetails;
 struct AnimationCompositionWorkspace;
 class AnimationTimelinePreferences;
 class AnimationTimelineView;
@@ -53,8 +56,8 @@ struct AnimationCompositionWindowArgs {
 };
 
 // 컴포지션 편집기 창의 내용이다(Docs/Design/AnimationComposition 13.3, 13.14절 — UE
-// FAnimationEditor). 독 영역에 Asset Details, 타임라인, 놓을 수 있는 클립의 Asset Browser를 두고
-// 편집 클래스와 트랙을 잇는다. UI 스레드 전용이다.
+// FAnimationEditor). 독 영역에 Asset Details, 타임라인, 고른 것의 Details, 놓을 수 있는 클립의
+// Asset Browser를 두고 편집 클래스와 트랙을 잇는다. UI 스레드 전용이다.
 //
 // 수명: 독 영역과 탭 내용은 셸 창이 쥔다. 이 객체는 host가 부를 release가 쥐고, 그 뒤 부서진다.
 //
@@ -122,7 +125,13 @@ private:
     // 타임라인의 명령, 메뉴, 끌어 놓기다.
     Result<void> BuildCommands(const AnimationCompositionWindowArgs& args) noexcept;
     AnimationCompositionWorkspace MakeWorkspace(const ui::Platform& platform) noexcept;
+    // 에셋의 속성 화면과, 고른 섹션과 세그먼트의 속성 화면이다.
     Result<void> BuildDetails(const AnimationCompositionWindowArgs& args) noexcept;
+    // 고른 것과 바뀐 값을 두 속성 화면에 맞춘다.
+    void UpdateDetails(bool isChanged) noexcept;
+    // 앞에 읽은 것과 다르면 참이다.
+    bool ReadSelectedItems() noexcept;
+    void ReleaseDetails() noexcept;
     // 놓을 수 있는 클립만 보이는 에셋 선택기다.
     Result<void> BuildClips() noexcept;
     Result<void> BuildDocks() noexcept;
@@ -160,7 +169,16 @@ private:
     SharedPtr<AnimationTimelineView> timeline_;
     SharedPtr<AnimationCompositionCommands> commands_;
     SharedPtr<AnimationCompositionDropTarget> drops_;
+    // 두 속성 화면의 칸이다. 화면을 놓기 전에 비운다.
+    AnimationCells cells_;
+    SharedPtr<AnimationCompositionDetails> layout_;
+    SharedPtr<AnimationCompositionItemDetails> itemLayout_;
     AssetDetailsContent details_{};
+    AssetDetailsContent itemDetails_{};
+    EditDocument* document_ = nullptr;
+    EditCommands* editCommands_ = nullptr;
+    // 고른 것의 속성 화면이 대상을 보이는지다.
+    bool showsItems_ = false;
     SharedPtr<ui::Element> clips_;
     AssetPickerRefresh refreshClips_{};
     SharedPtr<ui::DockManager> docks_;

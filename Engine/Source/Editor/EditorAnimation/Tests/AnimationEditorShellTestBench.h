@@ -198,7 +198,13 @@ struct EditorShellBench {
         ++detailsMade;
         return Result<AssetDetailsContent>::Success(
             {.element = SharedPtr<ui::Element>(frame.Value()),
-             .release = Delegate<void()>::CreateLambda([this]() noexcept { ++detailsReleased; })});
+             .release = Delegate<void()>::CreateLambda([this]() noexcept { ++detailsReleased; }),
+             .retarget = Delegate<Result<void>(const AssetDetailsTargets&)>::CreateLambda(
+                 [this](const AssetDetailsTargets& targets) noexcept {
+                     ++retargets;
+                     shownObjects = targets.objects.Size();
+                     return Result<void>::Success();
+                 })});
     }
 
     Result<SharedPtr<ui::Element>> MakePicker(AssetPickerConfig&& config) noexcept {
@@ -253,6 +259,9 @@ struct EditorShellBench {
     int32 pickerRefreshes = 0;
     int32 detailsMade = 0;
     int32 detailsReleased = 0;
+    // 속성 화면의 대상을 바꾼 횟수와 마지막 대상의 수다.
+    int32 retargets = 0;
+    usize shownObjects = 0;
     bool picksSkeleton = false;
     // 속성 화면에 창의 배치를 걸었는지다.
     bool hasLayout = false;

@@ -13,6 +13,7 @@ inline constexpr StringView AnimationCompositionEditorName = "AnimationCompositi
 inline constexpr StringView AnimationCompositionTimelineTab = "AnimationCompositionEditor.Timeline";
 inline constexpr StringView AnimationCompositionAssetDetailsTab =
     "AnimationCompositionEditor.AssetDetails";
+inline constexpr StringView AnimationCompositionDetailsTab = "AnimationCompositionEditor.Details";
 inline constexpr StringView AnimationCompositionAssetBrowserTab =
     "AnimationCompositionEditor.AssetBrowser";
 

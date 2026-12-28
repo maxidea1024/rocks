@@ -146,15 +146,33 @@ TEST(EditorAnimation_CompositionWindowOpensTheTimelineAndDetails) {
           docks.IsTabWellHidden(AnimationCompositionTimelineTab));
     CHECK(docks.IsOpen(AnimationCompositionAssetDetailsTab) &&
           !docks.IsTabWellHidden(AnimationCompositionAssetDetailsTab));
-    CHECK(docks.IsOpen(AnimationCompositionAssetBrowserTab));
+    CHECK(docks.IsOpen(AnimationCompositionDetailsTab) &&
+          docks.IsOpen(AnimationCompositionAssetBrowserTab));
     CHECK(bench.Lanes().GetGeometry().size.x > 0.0f);
     CHECK(Near(bench.editor->Timeline().Length(), 2.5));
-    CHECK(bench.detailsMade == 1 && bench.detailsReleased == 0 && bench.pickers == 1);
+    CHECK(bench.detailsMade == 2 && bench.detailsReleased == 0 && bench.pickers == 1);
 
     bench.editor->Release();
     bench.editor->Release();
-    CHECK(bench.detailsReleased == 1 && bench.editor->Status().state == State::Empty);
+    CHECK(bench.detailsReleased == 2 && bench.editor->Status().state == State::Empty);
     CHECK(bench.screen.Paint());
+}
+
+// 고른 것이 생기거나 없어질 때만 Details의 대상을 바꾼다.
+TEST(EditorAnimation_CompositionWindowShowsTheSelection) {
+    WindowBench bench;
+    REQUIRE(bench.ready);
+    bench.editor->Update();
+    CHECK(bench.retargets == 0);
+    REQUIRE(bench.Lanes().Select(bench.Segment(0, 0), ui::SelectMode::Replace));
+    bench.editor->Update();
+    CHECK(bench.retargets == 1 && bench.shownObjects == 1);
+    REQUIRE(bench.Lanes().Select(bench.Segment(0, 1), ui::SelectMode::Replace));
+    bench.editor->Update();
+    CHECK(bench.retargets == 1);
+    bench.Lanes().ClearSelection();
+    bench.editor->Update();
+    CHECK(bench.retargets == 2 && bench.shownObjects == 0);
 }
 
 // 짧은 줄은 노란 알림이고, 문제가 생기면 수가 붉게 보인다.

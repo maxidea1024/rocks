@@ -87,13 +87,19 @@ Result<void> NumericEntryBox::Initialize(float fontSize, bool allowSpin) noexcep
         spin_ = Move(spin.Value());
 
         spin_->SetOnChanged(Delegate<void(double)>::CreateLambda([this](double value) noexcept {
-            value_ = value;
+            // 비운 값을 되살리면 화면은 미정인데 값은 있는 상태가 된다.
+            if (!clearedOnCommit_) {
+                value_ = value;
+            }
+
+            clearedOnCommit_ = false;
             changed_.ExecuteIfBound(value);
         }));
         spin_->SetOnCommitted(Delegate<void(double, SpinCommitReason)>::CreateLambda(
             [this](double value, SpinCommitReason reason) noexcept {
                 value_ = value;
                 committed_.ExecuteIfBound(value, reason);
+                clearedOnCommit_ = !value_;
             }));
         spin_->SetOnDragBegin(
             Delegate<void()>::CreateLambda([this]() noexcept { beginDrag_.ExecuteIfBound(); }));
@@ -149,6 +155,7 @@ Result<void> NumericEntryBox::SetValue(Optional<double> value) noexcept {
     }
 
     value_ = value;
+    clearedOnCommit_ = clearedOnCommit_ && !value_;
     if (spin_ && value_) {
         auto set = spin_->SetValue(value_.Value());
         if (!set) {

@@ -172,10 +172,11 @@ bool AnimationCompositionWindow::SelfCheck(const PanelSelfCheckContext& context)
     using namespace animation_composition_self_check;
     bool passed = true;
     ExpectSelfCheck(docks_->IsOpen(AnimationCompositionTimelineTab) &&
+                        docks_->IsOpen(AnimationCompositionDetailsTab) &&
                         docks_->IsOpen(AnimationCompositionAssetDetailsTab) &&
                         docks_->IsOpen(AnimationCompositionAssetBrowserTab),
-                    EditorName, "the timeline, Asset Details and Asset Browser tabs are open",
-                    passed);
+                    EditorName,
+                    "the timeline, Details, Asset Details and Asset Browser tabs are open", passed);
     ExpectSelfCheck(docks_->IsTabWellHidden(AnimationCompositionTimelineTab), EditorName,
                     "the tab well of the timeline is hidden", passed);
     if (!context.scratchProject || !context.capture.IsBound() || !context.drawFrames.IsBound()) {

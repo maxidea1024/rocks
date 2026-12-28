@@ -139,8 +139,8 @@ AnimationGraphPreviewRows::MakeScalar(const SharedPtr<Cell>& cell, Allocator& al
              Delegate<bool()>::CreateLambda([cell]() noexcept { return !cell->target.isPin; }),
          .isInteger = cell->target.type == AnimationValueType::Int,
          .isLive = true,
-         .drag = Delegate<void(AnimationBlendDrag)>::CreateLambda(
-             [weak, cell](AnimationBlendDrag step) noexcept {
+         .drag = Delegate<void(AnimationCellDrag)>::CreateLambda(
+             [weak, cell](AnimationCellDrag step) noexcept {
                  if (const SharedPtr<AnimationGraphPreviewRows> self = weak.Lock()) {
                      self->Drag(cell, step);
                  }
@@ -172,8 +172,8 @@ AnimationGraphPreviewRows::MakeAxes(const SharedPtr<Cell>& cell, Allocator& allo
              }),
          .enabled =
              Delegate<bool()>::CreateLambda([cell]() noexcept { return !cell->target.isPin; }),
-         .drag = Delegate<void(AnimationBlendDrag)>::CreateLambda(
-             [weak, cell](AnimationBlendDrag step) noexcept {
+         .drag = Delegate<void(AnimationCellDrag)>::CreateLambda(
+             [weak, cell](AnimationCellDrag step) noexcept {
                  if (const SharedPtr<AnimationGraphPreviewRows> self = weak.Lock()) {
                      self->Drag(cell, step);
                  }

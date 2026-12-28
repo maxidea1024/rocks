@@ -199,6 +199,26 @@ TEST(UiFramework_NumericEntryBoxRevertTextReachesTheSpinBox) {
     bench.app.Shutdown();
 }
 
+// 확정을 받은 쪽이 값을 비우면 뒤이은 변경 알림이 되살리지 않는다.
+TEST(UiFramework_NumericEntryBoxStaysUndeterminedWhenTheCommitClearsIt) {
+    SystemAllocator allocator;
+    EntryBench bench(allocator);
+    REQUIRE(bench.Build(allocator, true));
+    REQUIRE(bench.entry->SetValue(25.0) && bench.Layout());
+    bench.entry->SetOnValueCommitted(Delegate<void(double, SpinCommitReason)>::CreateLambda(
+        [&](double, SpinCommitReason) noexcept { CHECK(bench.entry->SetValue({})); }));
+    const PointerEvent down{.type = PointerEventType::Down, .position = {10, 12}};
+    const PointerEvent up{.type = PointerEventType::Up, .position = {10, 12}};
+    REQUIRE(bench.app.RoutePointer(down) && bench.app.RoutePointer(up) &&
+            bench.entry->Spin()->IsEditing());
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
+    CHECK(!bench.entry->Value() && bench.BoxText() == NumericUndeterminedText.Source());
+    // 다시 준 값은 그대로 보인다.
+    REQUIRE(bench.entry->SetValue(30.0));
+    CHECK(bench.entry->Value() == Optional<double>(30.0));
+    bench.app.Shutdown();
+}
+
 TEST(UiFramework_NumericEntryBoxUndeterminedChangesUseTheirOwnDelegate) {
     SystemAllocator allocator;
     EntryBench bench(allocator);

@@ -511,9 +511,8 @@ Result<void> AnimationGraphPreviewRows::ReadNameText(const Target& target,
     return name ? out.TryAssign(name.Value().View()) : Result<void>::Failure(name.Error());
 }
 
-void AnimationGraphPreviewRows::Drag(const SharedPtr<Cell>& cell,
-                                     AnimationBlendDrag step) noexcept {
-    if (step == AnimationBlendDrag::Began) {
+void AnimationGraphPreviewRows::Drag(const SharedPtr<Cell>& cell, AnimationCellDrag step) noexcept {
+    if (step == AnimationCellDrag::Began) {
         cell->wasGiven = IsGiven(cell->target);
         dragged_ = WeakPtr<Cell>(cell);
         return;
@@ -521,7 +520,7 @@ void AnimationGraphPreviewRows::Drag(const SharedPtr<Cell>& cell,
 
     dragged_ = {};
     // 준 적이 없던 값이면 취소한 뒤에도 기본값을 따라간다.
-    if (step == AnimationBlendDrag::Canceled && !cell->wasGiven && args_.preview) {
+    if (step == AnimationCellDrag::Canceled && !cell->wasGiven && args_.preview) {
         args_.preview->ResetValue(cell->target.scope, cell->target.name, cell->target.type);
     }
 }

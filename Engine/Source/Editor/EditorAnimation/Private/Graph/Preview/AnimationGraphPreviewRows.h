@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../Blend/AnimationBlendCells.h"
+#include "../../Details/AnimationCells.h"
 
 #include <AnimationGraph/AnimationGraphValue.h>
 #include <AnimationGraph/AnimationValueType.h>
@@ -193,7 +193,7 @@ private:
     void WriteBool(const Target& target, bool value) noexcept;
     void WriteName(const Target& target, StringView text) noexcept;
     Result<void> ReadNameText(const Target& target, String& out) const noexcept;
-    void Drag(const SharedPtr<Cell>& cell, AnimationBlendDrag step) noexcept;
+    void Drag(const SharedPtr<Cell>& cell, AnimationCellDrag step) noexcept;
 
     ElementResult MakeParameter(const Target& target, Allocator& allocator) noexcept;
     ElementResult MakeScalar(const SharedPtr<Cell>& cell, Allocator& allocator) noexcept;
@@ -211,7 +211,7 @@ private:
 
     Allocator& allocator_;
     Args args_;
-    AnimationBlendCells cells_;
+    AnimationCells cells_;
     Table table_;
     // 줄에 담은 트리의 구조다.
     Optional<uint64> shape_;

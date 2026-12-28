@@ -1,5 +1,5 @@
-#include "AnimationBlendCellParts.h"
-#include "AnimationBlendCells.h"
+#include "AnimationCellParts.h"
+#include "AnimationCells.h"
 
 #include <Core/Move.h>
 #include <UiFramework/Controls/EditableText.h>
@@ -11,17 +11,17 @@
 #include <UiFramework/Controls/VectorInputOptions.h>
 #include <UiFramework/Text/PlainLabel.h>
 
-// AnimationBlendCells의 벡터 칸과 글 칸이다. 수명은 다른 칸과 같다: 목록이 상태를 쥐고, 상태와
+// AnimationCells의 벡터 칸과 글 칸이다. 수명은 다른 칸과 같다: 목록이 상태를 쥐고, 상태와
 // 요소는 서로를 약하게 가리킨다.
 namespace rocks::editor {
 
 namespace animation_blend_value_cells {
 
-using namespace animation_blend_cells;
-using ElementResult = AnimationBlendCells::ElementResult;
+using namespace animation_cells;
+using ElementResult = AnimationCells::ElementResult;
 
 struct VectorState {
-    AnimationBlendVectorCell cell;
+    AnimationVectorCell cell;
     WeakPtr<ui::VectorInputBox> box;
     // 마지막으로 보인 값이다.
     Optional<double> shown[ui::MaxVectorComponents]{};
@@ -117,7 +117,7 @@ struct TextBoxState {
     }
 
     Allocator& allocator;
-    AnimationBlendTextCell cell;
+    AnimationTextCell cell;
     WeakPtr<ui::EditableTextBox> box;
     // 마지막으로 보인 글이다.
     String seen;
@@ -125,9 +125,9 @@ struct TextBoxState {
 
 } // namespace animation_blend_value_cells
 
-AnimationBlendCells::ElementResult
-AnimationBlendCells::MakeVector(Allocator& allocator, const InspectorRowUi& ui,
-                                AnimationBlendVectorCell&& cell) noexcept {
+AnimationCells::ElementResult AnimationCells::MakeVector(Allocator& allocator,
+                                                         const InspectorRowUi& ui,
+                                                         AnimationVectorCell&& cell) noexcept {
     using namespace animation_blend_value_cells;
     auto state = SharedPtr<VectorState>::TryMake(allocator_);
     auto box = SharedPtr<ui::VectorInputBox>::TryMake(allocator, allocator, ui.shaper, ui.platform);
@@ -201,9 +201,9 @@ AnimationBlendCells::MakeVector(Allocator& allocator, const InspectorRowUi& ui,
                     : ElementResult::Failure(followed.Error());
 }
 
-AnimationBlendCells::ElementResult
-AnimationBlendCells::MakeTextBox(Allocator& allocator, const InspectorRowUi& ui,
-                                 AnimationBlendTextCell&& cell) noexcept {
+AnimationCells::ElementResult AnimationCells::MakeTextBox(Allocator& allocator,
+                                                          const InspectorRowUi& ui,
+                                                          AnimationTextCell&& cell) noexcept {
     using namespace animation_blend_value_cells;
     auto state = SharedPtr<TextBoxState>::TryMake(allocator_, allocator_);
     auto box = SharedPtr<ui::EditableTextBox>::TryMake(allocator, allocator, ui.shaper, ui.platform,

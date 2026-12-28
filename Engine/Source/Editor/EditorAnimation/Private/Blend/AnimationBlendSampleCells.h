@@ -25,7 +25,7 @@ struct AnimationBlendSample;
 namespace rocks::editor {
 
 class AnimationBlendAnalyzer;
-class AnimationBlendCells;
+class AnimationCells;
 class AnimationBlendEdits;
 
 // 표본 하나의 값을 고치는 칸들이다(Docs/Design/AnimationBlend 10.6.2절 — UE FBlendSampleDetails).
@@ -47,7 +47,7 @@ public:
     struct StartArgs {
         AnimationBlendEdits* edits = nullptr;
         AnimationBlendAnalyzer* analyzer = nullptr;
-        AnimationBlendCells* cells = nullptr;
+        AnimationCells* cells = nullptr;
         // 숫자 칸으로 옮기지 못한 까닭이다(없어도 된다). 다른 실패는 edits가 알린다.
         Delegate<void(ErrorCode)> onRefused{};
         // Duplicate가 만든 표본의 번호다(없어도 된다).

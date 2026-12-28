@@ -1,9 +1,10 @@
-#include "AnimationBlendCells.h"
+#include "AnimationCells.h"
 
-#include "AnimationBlendCellParts.h"
+#include "AnimationCellParts.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <ToolElements/PropertyGrid/PropertyGridConstants.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/StyleBrush.h>
 #include <UiCore/ThemeColors.h>
@@ -21,9 +22,9 @@
 
 namespace rocks::editor {
 
-namespace animation_blend_cells {
+namespace animation_cells {
 
-using ElementResult = AnimationBlendCells::ElementResult;
+using ElementResult = AnimationCells::ElementResult;
 
 constexpr Vec2 IconSize{14.0f, 14.0f};
 constexpr float IconGap = 4.0f;
@@ -47,12 +48,19 @@ ElementResult MakeToolTipElement(Allocator& allocator, const SharedPtr<ui::TextS
 // 비우면 남은 요소는 아무 일도 하지 않는다.
 
 struct NumberState {
-    AnimationBlendNumberCell cell;
+    AnimationNumberCell cell;
     WeakPtr<ui::NumericEntryBox> box;
     // 마지막으로 보인 값이다.
     Optional<double> shown{};
     DragSteps steps{};
     bool hasShown = false;
+    bool showsMixed = false;
+    // 값이 없는 칸에 친 글이 확정되는 중이다.
+    bool isTyped = false;
+
+    bool IsMixed(const Optional<double>& value) const noexcept {
+        return !value && cell.mixed.IsBound() && cell.mixed.Execute();
+    }
 
     Optional<double> Read() const noexcept {
         Optional<double> value = cell.read.Execute();
@@ -71,7 +79,8 @@ struct NumberState {
         }
 
         const Optional<double> value = cell.read.Execute();
-        entry->SetEnabled(value.HasValue() && IsEnabled(cell.enabled));
+        const bool isMixed = IsMixed(value);
+        entry->SetEnabled((value.HasValue() || isMixed) && IsEnabled(cell.enabled));
         const Optional<double> next = Read();
         if (cell.slider.IsBound()) {
             const Optional<InspectorSliderRange> range = cell.slider.Execute();
@@ -80,11 +89,18 @@ struct NumberState {
         }
 
         // 칸의 수는 치거나 끄는 동안 에셋과 다르다. 에셋의 값이 그대로면 건드리지 않는다.
-        if (hasShown && !reverts && shown == next) {
+        if (hasShown && !reverts && shown == next && showsMixed == isMixed) {
             return;
         }
 
+        if (showsMixed != isMixed) {
+            WarnNotShown(entry->SetUndeterminedText(isMixed ? Text(ui::PropertyGridMultipleValues)
+                                                            : ui::BlankIfEmpty(Text())));
+        }
+
         hasShown = true;
+        showsMixed = isMixed;
+        isTyped = false;
         shown = next;
         auto done = entry->SetValue(next);
         WarnNotShown(done ? entry->RevertText() : Move(done));
@@ -102,7 +118,7 @@ struct NumberState {
     void Commit(double value, ui::SpinCommitReason reason) noexcept {
         // 보일 수 없는 값이면 칸이 비어 있다. 칸을 떠나며 오는 확정은 그 전에 보이던 수다.
         const Optional<double> now = Read();
-        const bool isStale = !now && reason == ui::SpinCommitReason::FocusLost;
+        const bool isStale = !now && !isTyped && reason == ui::SpinCommitReason::FocusLost;
         if (!isStale && IsEnabled(cell.enabled) && (!now || !IsSame(*now, value))) {
             cell.write.ExecuteIfBound(value);
         }
@@ -112,7 +128,7 @@ struct NumberState {
 };
 
 struct CheckCellState {
-    AnimationBlendCheckCell cell;
+    AnimationCheckCell cell;
     WeakPtr<ui::CheckBox> box;
 
     void Show() noexcept {
@@ -137,7 +153,7 @@ struct CheckCellState {
 };
 
 struct ChoiceState {
-    AnimationBlendChoiceCell cell;
+    AnimationChoiceCell cell;
     WeakPtr<ui::TextComboBox> box;
     Array<Text> labels;
     // 고른 것을 맞추는 중이다. 이때의 알림은 사용자가 고른 것이 아니다.
@@ -191,7 +207,7 @@ struct TextState {
 };
 
 struct ButtonState {
-    AnimationBlendButtonCell cell;
+    AnimationButtonCell cell;
     TextState text;
     WeakPtr<ui::Button> button;
 
@@ -268,17 +284,17 @@ ElementResult MakeButtonContent(Allocator& allocator, const Optional<ui::VectorI
                   : ElementResult::Failure(placed.Error());
 }
 
-} // namespace animation_blend_cells
+} // namespace animation_cells
 
-AnimationBlendCells::AnimationBlendCells(Allocator& allocator) noexcept
+AnimationCells::AnimationCells(Allocator& allocator) noexcept
     : allocator_(allocator), entries_(allocator) {
 }
 
-AnimationBlendCells::~AnimationBlendCells() noexcept = default;
+AnimationCells::~AnimationCells() noexcept = default;
 
-Result<void> AnimationBlendCells::Follow(const SharedPtr<ui::Element>& element,
-                                         Delegate<void()>&& refresh,
-                                         Delegate<void()>&& release) noexcept {
+Result<void> AnimationCells::Follow(const SharedPtr<ui::Element>& element,
+                                    Delegate<void()>&& refresh,
+                                    Delegate<void()>&& release) noexcept {
     // 사라진 칸을 여기서 뺀다. 화면을 다시 지을 때마다 불리므로 쌓이지 않는다.
     for (usize index = entries_.Size(); index-- > 0;) {
         if (entries_[index].element.IsExpired()) {
@@ -291,7 +307,7 @@ Result<void> AnimationBlendCells::Follow(const SharedPtr<ui::Element>& element,
         {.element = element, .refresh = Move(refresh), .release = Move(release)});
 }
 
-void AnimationBlendCells::Refresh() noexcept {
+void AnimationCells::Refresh() noexcept {
     for (const Entry& entry : entries_) {
         if (const SharedPtr<ui::Element> element = entry.element.Lock()) {
             entry.refresh.ExecuteIfBound();
@@ -299,7 +315,7 @@ void AnimationBlendCells::Refresh() noexcept {
     }
 }
 
-void AnimationBlendCells::Clear() noexcept {
+void AnimationCells::Clear() noexcept {
     // release가 이 목록을 다시 볼 수 있어 먼저 비운다.
     const Array<Entry> cleared = Move(entries_);
     for (const Entry& entry : cleared) {
@@ -309,10 +325,10 @@ void AnimationBlendCells::Clear() noexcept {
     }
 }
 
-AnimationBlendCells::ElementResult
-AnimationBlendCells::MakeNumber(Allocator& allocator, const InspectorRowUi& ui,
-                                AnimationBlendNumberCell&& cell) noexcept {
-    using namespace animation_blend_cells;
+AnimationCells::ElementResult AnimationCells::MakeNumber(Allocator& allocator,
+                                                         const InspectorRowUi& ui,
+                                                         AnimationNumberCell&& cell) noexcept {
+    using namespace animation_cells;
     auto state = SharedPtr<NumberState>::TryMake(allocator_);
     auto box =
         SharedPtr<ui::NumericEntryBox>::TryMake(allocator, allocator, ui.shaper, ui.platform);
@@ -361,6 +377,15 @@ AnimationBlendCells::MakeNumber(Allocator& allocator, const InspectorRowUi& ui,
                 self->Commit(value, reason);
             }
         }));
+    // 처리하지 않는다. 읽은 값은 위의 확정으로 온다.
+    entry.SetOnUndeterminedCommitted(Delegate<bool(StringView, ui::SpinCommitReason)>::CreateLambda(
+        [weak](StringView, ui::SpinCommitReason) noexcept {
+            if (const SharedPtr<NumberState> self = weak.Lock()) {
+                self->isTyped = self->IsMixed(self->Read());
+            }
+
+            return false;
+        }));
     if (cell.isLive) {
         entry.SetOnValueChanged(Delegate<void(double)>::CreateLambda([weak](double value) noexcept {
             if (const SharedPtr<NumberState> self = weak.Lock()) {
@@ -393,10 +418,10 @@ AnimationBlendCells::MakeNumber(Allocator& allocator, const InspectorRowUi& ui,
                     : ElementResult::Failure(followed.Error());
 }
 
-AnimationBlendCells::ElementResult
-AnimationBlendCells::MakeCheck(Allocator& allocator, const InspectorRowUi& ui,
-                               AnimationBlendCheckCell&& cell) noexcept {
-    using namespace animation_blend_cells;
+AnimationCells::ElementResult AnimationCells::MakeCheck(Allocator& allocator,
+                                                        const InspectorRowUi& ui,
+                                                        AnimationCheckCell&& cell) noexcept {
+    using namespace animation_cells;
     (void)ui;
     auto state = SharedPtr<CheckCellState>::TryMake(allocator_);
     auto box = SharedPtr<ui::CheckBox>::TryMake(allocator, allocator);
@@ -423,10 +448,10 @@ AnimationBlendCells::MakeCheck(Allocator& allocator, const InspectorRowUi& ui,
     return made ? ElementResult::Success(Move(line.Value())) : ElementResult::Failure(made.Error());
 }
 
-AnimationBlendCells::ElementResult
-AnimationBlendCells::MakeChoice(Allocator& allocator, const InspectorRowUi& ui,
-                                AnimationBlendChoiceCell&& cell) noexcept {
-    using namespace animation_blend_cells;
+AnimationCells::ElementResult AnimationCells::MakeChoice(Allocator& allocator,
+                                                         const InspectorRowUi& ui,
+                                                         AnimationChoiceCell&& cell) noexcept {
+    using namespace animation_cells;
     auto state = SharedPtr<ChoiceState>::TryMake(allocator_, allocator_);
     auto box = SharedPtr<ui::TextComboBox>::TryMake(allocator, allocator, ui.shaper);
     if (!state || !box) {
@@ -461,7 +486,8 @@ AnimationBlendCells::MakeChoice(Allocator& allocator, const InspectorRowUi& ui,
              const SharedPtr<ChoiceState> self = weak.Lock();
              return self && index < self->labels.Size() ? self->labels[index].Clone()
                                                         : Text::FromValue(StringView());
-         })});
+         }),
+         .emptyText = values.cell.emptyText.Clone()});
     if (made) {
         made = Follow(box.Value(), MakeRefresh(state.Value()));
     }
@@ -469,10 +495,10 @@ AnimationBlendCells::MakeChoice(Allocator& allocator, const InspectorRowUi& ui,
     return made ? ElementResult::Success(Move(box.Value())) : ElementResult::Failure(made.Error());
 }
 
-AnimationBlendCells::ElementResult
-AnimationBlendCells::MakeButton(Allocator& allocator, const InspectorRowUi& ui,
-                                AnimationBlendButtonCell&& cell) noexcept {
-    using namespace animation_blend_cells;
+AnimationCells::ElementResult AnimationCells::MakeButton(Allocator& allocator,
+                                                         const InspectorRowUi& ui,
+                                                         AnimationButtonCell&& cell) noexcept {
+    using namespace animation_cells;
     auto state = SharedPtr<ButtonState>::TryMake(allocator_);
     auto button = SharedPtr<ui::Button>::TryMake(allocator, allocator);
     auto label = cell.text.IsBound() ? MakeLabel(allocator, ui)
@@ -530,9 +556,9 @@ AnimationBlendCells::MakeButton(Allocator& allocator, const InspectorRowUi& ui,
                 : ElementResult::Failure(made.Error());
 }
 
-Result<void> AnimationBlendCells::SetToolTip(ui::Element& target, Allocator& allocator,
-                                             const InspectorRowUi& ui,
-                                             Delegate<Text()>&& text) noexcept {
+Result<void> AnimationCells::SetToolTip(ui::Element& target, Allocator& allocator,
+                                        const InspectorRowUi& ui,
+                                        Delegate<Text()>&& text) noexcept {
     const Text description = text.Execute();
     auto shared = SharedPtr<Delegate<Text()>>::TryMake(allocator, Move(text));
     if (!shared) {
@@ -541,18 +567,17 @@ Result<void> AnimationBlendCells::SetToolTip(ui::Element& target, Allocator& all
 
     // 툴팁은 target이 쥔다. target이 먼저 사라지지 않는다.
     return target.SetToolTipFactory(
-        ui::Element::ToolTipFactory::CreateLambda(
-            [text = shared.Value(), shaper = ui.shaper, target = &target, &allocator]() noexcept {
-                return animation_blend_cells::MakeToolTipElement(allocator, shaper, *target,
-                                                                 text->Execute());
-            }),
+        ui::Element::ToolTipFactory::CreateLambda([text = shared.Value(), shaper = ui.shaper,
+                                                   target = &target, &allocator]() noexcept {
+            return animation_cells::MakeToolTipElement(allocator, shaper, *target, text->Execute());
+        }),
         description);
 }
 
-AnimationBlendCells::ElementResult AnimationBlendCells::MakeText(Allocator& allocator,
-                                                                 const InspectorRowUi& ui,
-                                                                 Delegate<Text()>&& text) noexcept {
-    using namespace animation_blend_cells;
+AnimationCells::ElementResult AnimationCells::MakeText(Allocator& allocator,
+                                                       const InspectorRowUi& ui,
+                                                       Delegate<Text()>&& text) noexcept {
+    using namespace animation_cells;
     auto state = SharedPtr<TextState>::TryMake(allocator_);
     auto label = MakeLabel(allocator, ui);
     if (!state || !label) {

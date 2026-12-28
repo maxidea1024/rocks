@@ -1,15 +1,15 @@
 #pragma once
 
 #include "../EditorAnimationLog.h"
-#include "AnimationBlendCells.h"
+#include "AnimationCells.h"
 
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Result.h>
 
-// AnimationBlendCells의 구현 파일들이 함께 쓰는 것이다.
-namespace rocks::editor::animation_blend_cells {
+// AnimationCells의 구현 파일들이 함께 쓰는 것이다.
+namespace rocks::editor::animation_cells {
 
 // 보이는 소수 자릿수의 상한과, 그 자릿수에서 같은 값이다.
 inline constexpr int32 NumberDigits = 6;
@@ -37,15 +37,15 @@ inline void WarnNotShown(const Result<void>& shown) noexcept {
 struct DragSteps {
     bool isCanceled = false;
 
-    void Begin(const Delegate<void(AnimationBlendDrag)>& drag) noexcept {
+    void Begin(const Delegate<void(AnimationCellDrag)>& drag) noexcept {
         isCanceled = false;
-        drag.ExecuteIfBound(AnimationBlendDrag::Began);
+        drag.ExecuteIfBound(AnimationCellDrag::Began);
     }
 
-    void End(const Delegate<void(AnimationBlendDrag)>& drag) noexcept {
-        drag.ExecuteIfBound(isCanceled ? AnimationBlendDrag::Canceled : AnimationBlendDrag::Ended);
+    void End(const Delegate<void(AnimationCellDrag)>& drag) noexcept {
+        drag.ExecuteIfBound(isCanceled ? AnimationCellDrag::Canceled : AnimationCellDrag::Ended);
         isCanceled = false;
     }
 };
 
-} // namespace rocks::editor::animation_blend_cells
+} // namespace rocks::editor::animation_cells

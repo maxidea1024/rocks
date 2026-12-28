@@ -28,14 +28,14 @@ class Element;
 
 namespace rocks::editor {
 
-class AnimationBlendCells;
+class AnimationCells;
 class AnimationGraphMembersView;
 
 // 재료다. 포인터가 가리키는 것은 Release까지 산다.
 struct AnimationGraphAssetLayoutArgs {
     EditorPackageSet* packages = nullptr;
     NamePool* names = nullptr;
-    AnimationBlendCells* cells = nullptr;
+    AnimationCells* cells = nullptr;
     SharedPtr<AnimationGraphMembersView> members{};
     AssetId asset{};
     ObjectHandle object{};

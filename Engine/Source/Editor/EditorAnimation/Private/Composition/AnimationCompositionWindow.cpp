@@ -8,8 +8,12 @@
 #include "../Timeline/AnimationTimelinePreferences.h"
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionCommands.h"
+#include "AnimationCompositionDetails.h"
 #include "AnimationCompositionDropTarget.h"
 #include "AnimationCompositionIssueTexts.h"
+#include "AnimationCompositionItemDetails.h"
+#include "AnimationCompositionSectionCommands.h"
+#include "AnimationCompositionSegmentCommands.h"
 #include "AnimationCompositionSelection.h"
 #include "AnimationCompositionWorkspace.h"
 
@@ -44,12 +48,18 @@ namespace animation_composition_window {
 
 // 양옆 기둥의 몫이다(13.3절).
 constexpr float SideShare = 0.2f;
+// 오른쪽 기둥에서 Asset Browser의 몫이다.
+constexpr float BrowserShare = 0.4f;
 // 까닭을 읽을 만큼 알림을 둔다(초).
 constexpr float NoticeSeconds = 5.0f;
 
 constexpr TextLiteral TimelineText = Loc("AnimationCompositionEditor.Tab.Timeline", "Timeline");
-constexpr TextLiteral DetailsText =
+constexpr TextLiteral AssetDetailsText =
     Loc("AnimationCompositionEditor.Tab.AssetDetails", "Asset Details");
+constexpr TextLiteral DetailsText = Loc("AnimationCompositionEditor.Tab.Details", "Details");
+constexpr TextLiteral NothingSelectedText =
+    Loc("AnimationCompositionEditor.Details.NothingSelected",
+        "Select a section or a segment to see its details");
 constexpr TextLiteral ClipsText =
     Loc("AnimationCompositionEditor.Tab.AssetBrowser", "Asset Browser");
 
@@ -132,7 +142,7 @@ bool IsFixedByEditing(AnimationCompositionIssue issue) noexcept {
 } // namespace animation_composition_window
 
 AnimationCompositionWindow::AnimationCompositionWindow(Allocator& allocator) noexcept
-    : allocator_(allocator), edits_(allocator), tracks_(edits_) {
+    : allocator_(allocator), edits_(allocator), tracks_(edits_), cells_(allocator) {
 }
 
 AnimationCompositionWindow::~AnimationCompositionWindow() noexcept {
@@ -263,12 +273,48 @@ AnimationCompositionWindow::BuildDetails(const AnimationCompositionWindowArgs& a
     shown.kinds = details.kinds;
     shown.thumbnails = details.thumbnails;
     shown.shaper = details.shaper;
+    auto layout = SharedPtr<AnimationCompositionDetails>::TryMake(allocator_, allocator_);
+    auto itemLayout = SharedPtr<AnimationCompositionItemDetails>::TryMake(allocator_, allocator_);
+    if (!layout || !itemLayout) {
+        return Result<void>::Failure(!layout ? layout.Error() : itemLayout.Error());
+    }
+
+    document_ = details.document;
+    editCommands_ = details.commands;
+    layout_ = Move(layout.Value());
+    layout_->Start({.edits = &edits_, .packages = &session_->Packages(), .cells = &cells_});
+    itemLayout_ = Move(itemLayout.Value());
+    // 명령은 Release에서 이 배치보다 늦게 놓는다.
+    AnimationCompositionSectionCommands& sections = commands_->Sections();
+    AnimationCompositionSegmentCommands& segments = commands_->Segments();
+    itemLayout_->Start({.edits = &edits_,
+                        .cells = &cells_,
+                        .renameSection = Delegate<void(uint32, StringView)>::CreateRaw(
+                            &sections, &AnimationCompositionSectionCommands::Rename),
+                        .setSectionTime = Delegate<void(uint32, double)>::CreateRaw(
+                            &sections, &AnimationCompositionSectionCommands::SetTime),
+                        .replaceClip = Delegate<void(uint32, AssetId)>::CreateRaw(
+                            &segments, &AnimationCompositionSegmentCommands::ReplaceClip),
+                        .couldReplace = Delegate<bool(uint32, AssetId)>::CreateRaw(
+                            &segments, &AnimationCompositionSegmentCommands::CouldReplace)});
+
+    shown.instanceLayouts = layout_->Layouts();
     auto made = args.extensions->MakeAssetDetails(shown);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
 
     details_ = Move(made.Value());
+    // 고른 것이 생기면 대상을 준다.
+    shown.object = {};
+    shown.instanceLayouts = itemLayout_->Layouts();
+    shown.emptyText = animation_composition_window::NothingSelectedText;
+    auto items = args.extensions->MakeAssetDetails(shown);
+    if (!items) {
+        return Result<void>::Failure(items.Error());
+    }
+
+    itemDetails_ = Move(items.Value());
     return Result<void>::Success();
 }
 
@@ -326,18 +372,20 @@ Result<void> AnimationCompositionWindow::RegisterTabs(ui::DockManager& area) noe
         StringView id;
         TextLiteral text;
         SharedPtr<ui::Element> content;
-        Optional<ui::VectorImageKey> icon;
+        Optional<ui::VectorImageKey> icon{};
+        // 속성 화면은 모듈이 내려가지 않게 lease를 함께 쥔다.
+        ModuleLease lease{};
     };
     const Row rows[] = {
         {AnimationCompositionTimelineTab, TimelineText, SharedPtr<ui::Element>(timeline_), {}},
-        {AnimationCompositionAssetDetailsTab, DetailsText, details_.element, panel_icons::Details},
+        {AnimationCompositionAssetDetailsTab, AssetDetailsText, details_.element,
+         panel_icons::Details, details_.lease},
+        {AnimationCompositionDetailsTab, DetailsText, itemDetails_.element, panel_icons::Details,
+         itemDetails_.lease},
         {AnimationCompositionAssetBrowserTab, ClipsText, clips_, ui::icons::BrowseContent}};
     for (const Row& row : rows) {
-        // 속성 화면은 모듈이 내려가지 않게 lease를 함께 쥔다.
         auto spawner =
-            row.content == details_.element
-                ? ui::MakeDockTabSpawner(allocator_, shaper_, row.text, row.content, details_.lease)
-                : ui::MakeDockTabSpawner(allocator_, shaper_, row.text, row.content);
+            ui::MakeDockTabSpawner(allocator_, shaper_, row.text, row.content, row.lease);
         if (!spawner) {
             return Result<void>::Failure(spawner.Error());
         }
@@ -361,8 +409,13 @@ Result<void> AnimationCompositionWindow::PlaceTabs(ui::DockManager& area) noexce
     auto ready = area.OpenTab(AnimationCompositionTimelineTab);
     if (ready) {
         // 비율은 창 전체의 것이다. 그다음에 붙는 왼쪽 기둥이 줄이는 만큼 미리 키운다.
-        ready = area.DockAtEdge(AnimationCompositionAssetBrowserTab, ui::DockSide::Right,
+        ready = area.DockAtEdge(AnimationCompositionDetailsTab, ui::DockSide::Right,
                                 SideShare / (1.0f - SideShare));
+    }
+
+    if (ready) {
+        ready = area.Dock(AnimationCompositionAssetBrowserTab, AnimationCompositionDetailsTab,
+                          ui::DockSide::Bottom, BrowserShare);
     }
 
     if (ready) {
@@ -381,6 +434,7 @@ void AnimationCompositionWindow::Release() noexcept {
     watch_.Reset();
     refreshClips_.Unbind();
     clips_.Reset();
+    ReleaseDetails();
     // 열린 메뉴와 물음을 먼저 닫는다. 메뉴의 칸이 닫히며 확정할 수 있어 edits_가 있어야 한다.
     if (commands_) {
         commands_->Release();
@@ -398,15 +452,32 @@ void AnimationCompositionWindow::Release() noexcept {
     }
 
     edits_.Release();
-    if (details_.release.IsBound()) {
-        Delegate<void()> release = Move(details_.release);
-        release.Execute();
+    for (AssetDetailsContent* const content : {&itemDetails_, &details_}) {
+        content->retarget = {};
+        if (content->release.IsBound()) {
+            Delegate<void()> release = Move(content->release);
+            release.Execute();
+        }
     }
 
+    document_ = nullptr;
+    editCommands_ = nullptr;
     window_ = nullptr;
     browsing_ = nullptr;
     kinds_ = nullptr;
     session_ = nullptr;
+}
+
+void AnimationCompositionWindow::ReleaseDetails() noexcept {
+    // 닫을지 이미 물었다. 치던 칸이 이제 확정해 에셋을 바꾸지 않게 칸부터 비운다.
+    cells_.Clear();
+    if (itemLayout_) {
+        itemLayout_->Release();
+    }
+
+    if (layout_) {
+        layout_->Release();
+    }
 }
 
 // ---- 상태 ----
@@ -615,13 +686,68 @@ void AnimationCompositionWindow::Update() noexcept {
         refreshClips_.ExecuteIfBound();
     }
 
-    if (revision == watched_) {
+    const bool isChanged = revision != watched_;
+    UpdateDetails(isChanged);
+    if (!isChanged) {
         return;
     }
 
     watched_ = revision;
     if (window_ != nullptr && watch_ && Status() != shown_) {
         window_->RequestToolBarRebuild();
+    }
+}
+
+bool AnimationCompositionWindow::ReadSelectedItems() noexcept {
+    // 상자로 고르는 동안에는 프레임마다 바뀐다. 끄는 동안에는 고른 것이 그대로다.
+    if (edits_.IsEditing()) {
+        return false;
+    }
+
+    Array<ui::TrackItemId> items(allocator_);
+    auto read = Result<void>::Success();
+    timeline_->Lanes().ForEachSelected(
+        [&](ui::TrackItemId id) noexcept { read = read ? items.TryPushBack(id) : Move(read); });
+    const auto changed =
+        read ? itemLayout_->SetItems(items.View()) : Result<bool>::Failure(read.Error());
+    if (!changed) {
+        Log::Warning(LogEditorAnimation, "The selected items could not be read: {Error}",
+                     ErrorCodeName(changed.Error()));
+        return false;
+    }
+
+    return changed.Value();
+}
+
+void AnimationCompositionWindow::UpdateDetails(bool isChanged) noexcept {
+    // 화면을 짓다가 실패한 창은 여기 오지 않는다.
+    const bool isSelectionChanged = ReadSelectedItems();
+    const bool hasItems = itemLayout_->HasItems();
+    if (hasItems != showsItems_ && itemDetails_.retarget.IsBound()) {
+        const ObjectHandle objects[] = {composition_};
+        AssetDetailsTargets targets;
+        if (hasItems) {
+            targets.document = document_;
+            targets.commands = editCommands_;
+            targets.objects = objects;
+        }
+
+        // 실패하면 다음 프레임에 다시 해 본다.
+        const auto shown = itemDetails_.retarget.Execute(targets);
+        showsItems_ = shown ? hasItems : showsItems_;
+        if (!shown) {
+            Log::Warning(LogEditorAnimation,
+                         "The details of the selected items could not be shown: {Error}",
+                         ErrorCodeName(shown.Error()));
+        }
+    } else if (isChanged || isSelectionChanged) {
+        // 다른 것을 골랐으면 행을 다시 짓는다.
+        itemLayout_->Refresh();
+    }
+
+    if (isChanged) {
+        layout_->Refresh();
+        cells_.Refresh();
     }
 }
 

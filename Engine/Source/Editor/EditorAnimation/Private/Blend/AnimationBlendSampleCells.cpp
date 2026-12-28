@@ -1,7 +1,7 @@
 #include "AnimationBlendSampleCells.h"
 
 #include "AnimationBlendAnalyzer.h"
-#include "AnimationBlendCells.h"
+#include "../Details/AnimationCells.h"
 #include "AnimationBlendEdits.h"
 #include "AnimationBlendGridFields.h"
 #include "AnimationBlendGridIcons.h"
@@ -118,7 +118,7 @@ void AnimationBlendSampleCells::Start(StartArgs&& args) noexcept {
 }
 
 void AnimationBlendSampleCells::Release() noexcept {
-    AnimationBlendCells* const cells = args_.cells;
+    AnimationCells* const cells = args_.cells;
     // 이 처리기들 안에서 창을 닫을 수 있다. 실행 중인 것은 비울 수만 있다.
     args_.onRefused.Unbind();
     args_.onAdded.Unbind();

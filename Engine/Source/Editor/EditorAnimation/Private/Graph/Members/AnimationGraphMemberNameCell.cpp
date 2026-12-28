@@ -4,7 +4,7 @@
 
 #include "AnimationGraphMemberNameCell.h"
 
-#include "../../Blend/AnimationBlendCells.h"
+#include "../../Details/AnimationCells.h"
 #include "../../EditorAnimationLog.h"
 #include "AnimationGraphMembersView.h"
 
@@ -114,8 +114,7 @@ struct NameCell {
 } // namespace animation_graph_member_name_cell
 
 Result<SharedPtr<ui::Element>>
-MakeAnimationMemberNameCell(Allocator& allocator, const InspectorRowUi& ui,
-                            AnimationBlendCells& cells,
+MakeAnimationMemberNameCell(Allocator& allocator, const InspectorRowUi& ui, AnimationCells& cells,
                             const SharedPtr<AnimationGraphMembersView>& members,
                             const AnimationMemberNameTarget& target) noexcept {
     using animation_graph_member_name_cell::NameCell;

@@ -17,7 +17,7 @@ class Element;
 
 namespace rocks::editor {
 
-class AnimationBlendCells;
+class AnimationCells;
 class AnimationGraphMembersView;
 
 // 이름을 보일 멤버다. 둘 가운데 하나만 적는다.
@@ -37,8 +37,7 @@ struct AnimationMemberNameTarget {
 // 사용 예(행의 makeValue):
 //   return MakeAnimationMemberNameCell(allocator, rowUi, cells, members, {.key = key});
 Result<SharedPtr<ui::Element>>
-MakeAnimationMemberNameCell(Allocator& allocator, const InspectorRowUi& ui,
-                            AnimationBlendCells& cells,
+MakeAnimationMemberNameCell(Allocator& allocator, const InspectorRowUi& ui, AnimationCells& cells,
                             const SharedPtr<AnimationGraphMembersView>& members,
                             const AnimationMemberNameTarget& target) noexcept;
 

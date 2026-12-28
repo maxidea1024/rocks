@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Blend/AnimationBlendCells.h"
+#include "../Details/AnimationCells.h"
 #include "AnimationGraphNameLists.h"
 
 #include <Base/Types.h>
@@ -125,7 +125,7 @@ private:
     // AnimationGraph 객체다.
     ObjectHandle object_{};
     AnimationGraphNameLists lists_;
-    AnimationBlendCells cells_;
+    AnimationCells cells_;
     SharedPtr<AnimationGraphNodeLayout> nodeLayout_;
     SharedPtr<AnimationGraphAssetLayout> assetLayout_;
     InspectorInstanceLayout layouts_[LayoutCount];
