@@ -7,12 +7,16 @@
 #include "../AnimationCompositionEdits.h"
 
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 
 namespace rocks::editor {
 
 namespace animation_composition_preview_versions {
+
+// 문서와 재생 자료가 따로 계산한 길이의 차이다(초). 이보다 가까우면 같은 길이다.
+constexpr float LengthTolerance = 0.001f;
 
 // name의 글이 text와 같은지다. None은 빈 글이다.
 bool IsNamed(const Text& text, Name name, NamePool& names) noexcept {
@@ -46,9 +50,13 @@ bool IsVersionOf(const AnimationCompositionPreviewVersion& version,
     return true;
 }
 
-// 이름이 모두 같은 version이 data의 연결과 시작 시간까지 같은지다.
-bool HasSameSections(const AnimationCompositionPreviewVersion& version,
-                     const AnimationCompositionData& data, NamePool& names) noexcept {
+// 이름이 모두 같은 version이 data의 연결, 시작 시간, 길이까지 같은지다.
+bool HasSameLayout(const AnimationCompositionPreviewVersion& version,
+                   const AnimationCompositionData& data, NamePool& names) noexcept {
+    if (math::Abs(version.length - data.length) > LengthTolerance) {
+        return false;
+    }
+
     for (usize index = 0; index < data.sections.Size(); ++index) {
         const AnimationCompositionSection& section = data.sections[index];
         if (version.startTimes[index] != section.startTime ||
@@ -77,7 +85,8 @@ bool AreSameTexts(const Array<Text>& left, const Array<Text>& right) noexcept {
 bool IsSameVersion(const AnimationCompositionPreviewVersion& left,
                    const AnimationCompositionPreviewVersion& right) noexcept {
     return left.sections == right.sections && left.startTimes == right.startTimes &&
-           left.tracks == right.tracks && left.frameRate == right.frameRate &&
+           left.tracks == right.tracks && left.length == right.length &&
+           left.frameRate == right.frameRate &&
            AreSameTexts(left.sectionNames, right.sectionNames) &&
            AreSameTexts(left.nextNames, right.nextNames) &&
            AreSameTexts(left.slotNames, right.slotNames);
@@ -130,6 +139,7 @@ AnimationCompositionPreviewVersions::Add(const AnimationCompositionEdits& edits)
         }
     }
 
+    version.length = static_cast<float>(draft.Length());
     version.frameRate = edits.TimelineRate().AsDecimal();
     if (!versions_.IsEmpty() && IsSameVersion(versions_.Last(), version)) {
         return Result<void>::Success();
@@ -157,7 +167,7 @@ AnimationCompositionPreviewVersions::Match(const AnimationCompositionData& data,
             continue;
         }
 
-        if (HasSameSections(version, data, names)) {
+        if (HasSameLayout(version, data, names)) {
             isLatest_ = index == versions_.Size();
             return &version;
         }

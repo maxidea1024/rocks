@@ -56,7 +56,8 @@ AnimationCompositionPlayState::SetContent(const AnimationCompositionPlayContent&
     } else if (wantedTime_) {
         const float wanted = *wantedTime_;
         place_ = PlaceAt(wanted);
-        if (content.isLatest || wanted <= Length()) {
+        // 재생하면 이 자리에서 이어진다. 더 기다리면 멈출 때나 다음 판에서 눈금이 뛴다.
+        if (content.isLatest || wanted <= Length() || isPlaying_) {
             wantedTime_.Reset();
         }
     }
@@ -210,8 +211,11 @@ void AnimationCompositionPlayState::Play(AnimationPreviewDirection direction) no
     }
 
     const bool isForward = MovesForward();
-    if (!isPlaying_ && HasContent() && path_.IsAtEnd(place_, isForward)) {
-        RestartAt(isForward ? path_.Start() : path_.End());
+    if (HasContent()) {
+        wantedTime_.Reset();
+        if (!isPlaying_ && path_.IsAtEnd(place_, isForward)) {
+            RestartAt(isForward ? path_.Start() : path_.End());
+        }
     }
 
     isPlaying_ = true;

@@ -33,6 +33,8 @@ struct AnimationCompositionPreviewVersion {
     Array<uint32> sections;
     Array<Text> slotNames;
     Array<uint32> tracks;
+    // 컴포지션의 길이다(초). 세그먼트만 고친 판은 섹션이 앞의 것과 같다.
+    float length = 0.0f;
     // 눈금의 frame rate다.
     double frameRate = 0.0;
 };
@@ -55,12 +57,12 @@ public:
     }
 
     // 에셋에 있는 값을 적는다. 편집 묶음이 열려 있으면 번호가 아직 에셋에 없는 값의 것이라
-    // Busy다. 섹션과 줄이 마지막에 적은 것과 같으면 더하지 않고, MaxVersions를 넘으면 가장 오래된
-    // 것을 버린다. 오류: 할당 실패도 있다. 실패하면 그대로다.
+    // Busy다. 섹션, 줄, 길이가 마지막에 적은 것과 같으면 더하지 않고, MaxVersions를 넘으면 가장
+    // 오래된 것을 버린다. 오류: 할당 실패도 있다. 실패하면 그대로다.
     Result<void> Add(const AnimationCompositionEdits& edits) noexcept;
 
-    // data와 섹션(이름, 연결, 시작 시간)과 슬롯의 이름이 모두 같은, 가장 나중에 적은 판이다. 없으면
-    // 이름만 모두 같은 가장 나중 판이고, 그것도 없으면 null이다. 다음 호출까지 유효하다.
+    // data와 섹션(이름, 연결, 시작 시간), 슬롯의 이름, 길이가 모두 같은, 가장 나중에 적은 판이다.
+    // 없으면 이름만 모두 같은 가장 나중 판이고, 그것도 없으면 null이다. 다음 호출까지 유효하다.
     const AnimationCompositionPreviewVersion* Match(const AnimationCompositionData& data,
                                                     NamePool& names) noexcept;
 

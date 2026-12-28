@@ -365,6 +365,21 @@ TEST(EditorAnimation_CompositionPlayStateWaitsForALaterTime) {
     CHECK(bench.IsPlaced(2, 3.0f));
 }
 
+// 늘어난 구간을 긁은 뒤 재생하면 재생한 자리에 남는다. 멈추거나 새 판이 와도 긁은 시간으로 뛰지
+// 않는다.
+TEST(EditorAnimation_CompositionPlayStateForgetsTheLaterTimeWhenItPlays) {
+    StateBench bench;
+    REQUIRE(bench.GiveThree());
+    bench.state.Seek(3.5);
+    bench.state.Play(Forward);
+    (void)bench.TakeStart();
+    (void)bench.state.See({0, 0.7f});
+    bench.state.Pause();
+    CHECK(bench.state.ShownTime() == 0.7f);
+    REQUIRE(bench.Give({1, 2, 3, None}, {10, 11, 12, 13}));
+    CHECK(bench.IsPlaced(0, 0.7f) && bench.state.ShownTime() == 0.7f);
+}
+
 // 있던 자리로 옮긴 것도 센다. 재생이 간 것은 세지 않는다.
 TEST(EditorAnimation_CompositionPlayStateCountsMoves) {
     StateBench bench;

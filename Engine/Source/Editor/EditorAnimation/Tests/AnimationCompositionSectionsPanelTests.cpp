@@ -88,6 +88,14 @@ usize Played(CompositionPreviewBench& bench) noexcept {
     return count == 1 ? found : items.Size();
 }
 
+// 재생 중인 창에서 탭을 앞으로 꺼낸다. 처음에는 Asset Browser 뒤에 있고, 뒤에 있는 탭의 목록은
+// 열자마자 닫힌다.
+bool OpenSections(CompositionPreviewBench& bench) noexcept {
+    return bench.OpenPlaying() &&
+           bench.content.docks->ActivateTab(AnimationCompositionSectionsTab).IsOk() &&
+           bench.Frame();
+}
+
 // 상자의 다음 섹션 목록을 열고 text를 고른다.
 bool Choose(CompositionPreviewBench& bench, usize item, StringView text) noexcept {
     ui::ComboButton& next = *ItemAt(bench, item).next;
@@ -140,7 +148,7 @@ bool ClickSection(CompositionPreviewBench& bench, uint32 section) noexcept {
 // 사슬마다 한 줄이고, 두 사슬이 함께 쓰는 섹션은 두 줄에 있다.
 TEST(EditorAnimation_CompositionSectionsShowOneRowForEachChain) {
     CompositionPreviewBench bench;
-    REQUIRE(bench.OpenPlaying());
+    REQUIRE(OpenSections(bench));
     CHECK(Rows(bench, "Default,Loop") && PanelOf(bench).PlayButtons().Size() == 1);
     // Loop는 자기로 돌아간다. 돌아가는 이름이 줄 끝에 있다.
     CHECK(PanelOf(bench).Chains().LoopsTo(0) == 1);
@@ -160,7 +168,7 @@ TEST(EditorAnimation_CompositionSectionsShowOneRowForEachChain) {
 // 목록에서 고르면 실행 취소 한 단계다. 지금 것에 표시가 있다.
 TEST(EditorAnimation_CompositionSectionsChooseTheNextSection) {
     CompositionPreviewBench bench;
-    REQUIRE(bench.OpenPlaying());
+    REQUIRE(OpenSections(bench));
     TransactionHistory& history = bench.assets.History();
     const usize steps = history.UndoCount();
     REQUIRE(ItemAt(bench, 1).next->Open() && bench.screen.Paint());
@@ -180,7 +188,7 @@ TEST(EditorAnimation_CompositionSectionsChooseTheNextSection) {
 
 TEST(EditorAnimation_CompositionSectionsLinkAndClear) {
     CompositionPreviewBench bench;
-    REQUIRE(bench.OpenPlaying());
+    REQUIRE(OpenSections(bench));
     Panel& panel = PanelOf(bench);
     TransactionHistory& history = bench.assets.History();
     REQUIRE(Press(panel.CreateDefaultButton()) && bench.Settle());
@@ -201,7 +209,7 @@ TEST(EditorAnimation_CompositionSectionsLinkAndClear) {
 // 없는 이름은 이어지지 않은 것으로 보고 그 까닭을 단추에 보인다.
 TEST(EditorAnimation_CompositionSectionsWithAMissingName) {
     CompositionPreviewBench bench;
-    REQUIRE(bench.OpenPlaying());
+    REQUIRE(OpenSections(bench));
     const Name missing = bench.assets.N("Missing");
     REQUIRE(bench.assets.Modify([missing](AnimationComposition& composition) noexcept {
         composition.sections[0].nextSection = missing;
@@ -217,10 +225,24 @@ TEST(EditorAnimation_CompositionSectionsWithAMissingName) {
     CHECK(Rows(bench, "Default,Loop"));
 }
 
+// 대소문자만 바꿔도 보이는 이름이 바뀐다.
+TEST(EditorAnimation_CompositionSectionsShowTheNewCase) {
+    CompositionPreviewBench bench;
+    REQUIRE(OpenSections(bench));
+    const SharedPtr<ui::Button> before = ItemAt(bench, 1).box;
+    const Name loop = bench.assets.N("LOOP");
+    REQUIRE(bench.Change("Rename", [loop](AnimationCompositionDraft& draft) noexcept {
+        AnimationCompositionSection section = draft.Sections()[1];
+        section.name = loop;
+        return draft.SetSection(1, section);
+    }));
+    CHECK(Rows(bench, "Default,LOOP") && !(ItemAt(bench, 1).box == before));
+}
+
 // 진행 막대는 지금 미리 보는 줄의 지금 섹션에만 있다.
 TEST(EditorAnimation_CompositionSectionsShowTheProgress) {
     CompositionPreviewBench bench;
-    REQUIRE(bench.OpenPlaying() && AddEnd(bench) && Choose(bench, 2, "Loop") &&
+    REQUIRE(OpenSections(bench) && AddEnd(bench) && Choose(bench, 2, "Loop") &&
             bench.LoadComposition());
     REQUIRE(Rows(bench, "Default,Loop/End,Loop") && bench.SeekTo(0.25));
     CHECK(Played(bench) == 0 && Near(ItemAt(bench, 0).progress->GetValue(), 0.25));
@@ -240,7 +262,7 @@ TEST(EditorAnimation_CompositionSectionsShowTheProgress) {
 // 상자를 누르면 타임라인에서 고르고 그 처음으로 간다. 재생 상태는 그대로다.
 TEST(EditorAnimation_CompositionSectionsPreviewTheClickedSection) {
     CompositionPreviewBench bench;
-    REQUIRE(bench.OpenPlaying() && bench.SeekTo(0.5));
+    REQUIRE(OpenSections(bench) && bench.SeekTo(0.5));
     REQUIRE(Press(ItemAt(bench, 1).box.Get()) && bench.Step(0.0));
     CHECK(bench.IsAt(1.0) && !bench.Preview().IsPlaying());
     CHECK(bench.Timeline().Lanes().SelectedCount() == 1 &&
@@ -253,7 +275,7 @@ TEST(EditorAnimation_CompositionSectionsPreviewTheClickedSection) {
 // 타임라인의 섹션도 누르면 그 처음으로 간다. 보던 길에 있으면 길은 그대로다.
 TEST(EditorAnimation_CompositionSectionsPreviewFromTheTimeline) {
     CompositionPreviewBench bench;
-    REQUIRE(bench.OpenPlaying() && bench.SeekTo(0.5));
+    REQUIRE(OpenSections(bench) && bench.SeekTo(0.5));
     bench.Preview().PreviewAll();
     REQUIRE(bench.Step(0.0) && ClickSection(bench, 1));
     CHECK(bench.IsAt(1.0) && bench.Preview().State().IsPreviewingAll());
@@ -270,7 +292,7 @@ TEST(EditorAnimation_CompositionSectionsPreviewFromTheTimeline) {
 // 목록이 열린 동안 섹션이 바뀌면 닫힌 뒤에 다시 짓는다.
 TEST(EditorAnimation_CompositionSectionsWaitForTheOpenList) {
     CompositionPreviewBench bench;
-    REQUIRE(bench.OpenPlaying());
+    REQUIRE(OpenSections(bench));
     const SharedPtr<ui::ComboButton> next = ItemAt(bench, 1).next;
     REQUIRE(next->Open() && bench.screen.Paint() && AddEnd(bench));
     CHECK(next->IsOpen() && ItemAt(bench, 1).next == next && Rows(bench, "Default,Loop"));
@@ -295,7 +317,7 @@ TEST(EditorAnimation_CompositionSectionsWaitForTheOpenList) {
 // 고칠 수 없으면 연결만 꺼지고 미리 보기는 된다.
 TEST(EditorAnimation_CompositionSectionsOfAReadOnlyComposition) {
     CompositionPreviewBench bench;
-    REQUIRE(bench.OpenPlaying() && bench.SeekTo(0.5));
+    REQUIRE(OpenSections(bench) && bench.SeekTo(0.5));
     bench.assets.document->SetReadOnly(true);
     REQUIRE(bench.Settle());
     Panel& panel = PanelOf(bench);
@@ -308,7 +330,7 @@ TEST(EditorAnimation_CompositionSectionsOfAReadOnlyComposition) {
 // 줄의 메뉴에서 보일 슬롯을 고른다. 에셋은 그대로다.
 TEST(EditorAnimation_CompositionRowMenuPreviewsTheSlot) {
     CompositionPreviewBench bench;
-    REQUIRE(bench.OpenPlaying() && bench.SeekTo(0.5));
+    REQUIRE(OpenSections(bench) && bench.SeekTo(0.5));
     const usize steps = bench.assets.History().UndoCount();
     const uint32 base = bench.Edits().TrackNumber(0);
     const uint32 upper = bench.Edits().TrackNumber(1);
@@ -342,12 +364,12 @@ TEST(EditorAnimation_CompositionRowMenuPreviewsTheSlot) {
 // 창을 닫은 뒤에 남은 단추와 목록은 아무 일도 하지 않는다.
 TEST(EditorAnimation_CompositionSectionsAfterTheWindowCloses) {
     CompositionPreviewBench bench;
-    REQUIRE(bench.OpenPlaying());
+    REQUIRE(OpenSections(bench));
     const SharedPtr<AnimationCompositionSectionsPanel> panel = bench.window->Sections();
     const SharedPtr<ui::Button> box = ItemAt(bench, 1).box;
     const SharedPtr<ui::ComboButton> next = ItemAt(bench, 1).next;
     const usize steps = bench.assets.History().UndoCount();
-    REQUIRE(next->Open() && bench.screen.Paint());
+    REQUIRE(next->Open() && bench.screen.Paint() && next->IsOpen());
     bench.CloseContent();
     CHECK(!next->IsOpen());
     (void)Press(box.Get());

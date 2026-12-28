@@ -130,7 +130,13 @@ private:
         bool isLater = false;
         Optional<AnimationCompositionIssue> issue{};
 
-        friend bool operator==(const Shown&, const Shown&) noexcept = default;
+        // Name의 ==는 대소문자를 보지 않는다. 보이는 글이 바뀌었는지까지 견준다.
+        friend bool operator==(const Shown& left, const Shown& right) noexcept {
+            return left.number == right.number && left.name == right.name &&
+                   left.name.displayId == right.name.displayId && left.nextName == right.nextName &&
+                   left.nextName.displayId == right.nextName.displayId && left.next == right.next &&
+                   left.isLater == right.isLater && left.issue == right.issue;
+        }
     };
 
     Result<void> BuildButtons() noexcept;

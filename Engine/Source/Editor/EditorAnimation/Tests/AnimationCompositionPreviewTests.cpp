@@ -105,8 +105,9 @@ bool PlaysInGroup(CompositionPreviewBench& bench, StringView group) noexcept {
     });
 }
 
-// 에셋에 있는 이름만 든 재생 자료다.
+// 에셋에 있는 이름과 길이만 든 재생 자료다.
 bool FillNames(const AnimationCompositionDraft& draft, AnimationCompositionData& data) noexcept {
+    data.length = static_cast<float>(draft.Length());
     for (const AnimationCompositionSection& section : draft.Sections()) {
         if (!data.sections.TryPushBack(section)) {
             return false;
@@ -260,7 +261,12 @@ TEST(EditorAnimation_CompositionPreviewVersionsTellTheLatest) {
     REQUIRE(found != nullptr);
     CHECK(found->sections[1] == loop && !versions.IsLatest());
 
-    // 섹션이 그대로면 더하지 않고, 아무리 고쳐도 정한 수만 남는다.
+    // 세그먼트만 고쳐 길이가 다른 판이다.
+    linked.length += 0.5f;
+    REQUIRE(versions.Match(linked, bench.env.names) != nullptr);
+    CHECK(!versions.IsLatest());
+
+    // 그대로면 더하지 않고, 아무리 고쳐도 정한 수만 남는다.
     REQUIRE(versions.Add(bench.edits));
     CHECK(versions.Count() == 2);
     for (usize index = 0; index < AnimationCompositionPreviewVersions::MaxVersions; ++index) {
