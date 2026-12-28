@@ -291,7 +291,7 @@ void NetServerRpcs::CountDrop(NetRpcDrop why, uint32 connection, const NetRpcIte
     CountDrop(why, rpc,
               {.rpc = rpc != nullptr ? rpc->FullName() : StringView(),
                .object = {.object = item.object, .part = item.part},
-               .connection = connection,
+               .connection = replication_->LogNumberOf(connection),
                .hasSequence = item.reliable,
                .sequence = item.sequence});
 }
@@ -299,7 +299,7 @@ void NetServerRpcs::CountDrop(NetRpcDrop why, uint32 connection, const NetRpcIte
 NetRpcLogLine NetServerRpcs::LineOf(const Call& call) const noexcept {
     return {.rpc = call.Schema().FullName(),
             .object = call.target,
-            .connection = call.connection,
+            .connection = replication_->LogNumberOf(call.connection),
             .hasSequence = call.reliable,
             .sequence = call.sequence,
             .arguments = &call.arguments,
@@ -515,6 +515,7 @@ NetFrameOutcome NetServerRpcs::ReadItem(Connection& from, const NetRpcItem& item
     // 메시지는 받을 때까지 다시 온다. 그때마다 풀지 않게 자리부터 본다. 크기는 세지 않으므로 풀기
     // 전에 알 수 있다.
     if (item.large && !HasRoomForLarge(from, *stream)) {
+        // 큰 것 여럿이 한 프레임에 오는 것은 정상이다. 오래 돌지 못하면 막힘 경고가 알린다.
         count(StatRpcRetried);
         return NetFrameOutcome::Retry;
     }
@@ -683,7 +684,8 @@ NetServerRpcs::Judged NetServerRpcs::Judge(Connection& from, const NetRpcItem& i
     judged.noted = true;
     judged.flood = from.rates.NoteCall(judged.rate, nowNs);
     // 신뢰 RPC의 빈도는 돌릴 때 본다.
-    if (judged.flood || (!item.reliable && !from.rates.TryTake(judged.rate, judged.cost, nowNs))) {
+    if (judged.flood ||
+        (!item.reliable && !TryTakeRate(from, schema, judged.rate, judged.cost, nowNs))) {
         judged.Refuse(NetRpcDrop::Rate);
         return judged;
     }
@@ -856,7 +858,8 @@ void NetServerRpcs::WarnFull(Connection& from, StringView rpc) noexcept {
                  "Connection {Connection} sends RPCs faster than this server runs them: {Count} "
                  "wait and {Rpc} does not fit. Clients must not have higher net.rpc limits than "
                  "the server",
-                 from.id, from.queued, rpc.IsEmpty() ? StringView("another one") : rpc);
+                 replication_->LogNumberOf(from.id), from.queued,
+                 rpc.IsEmpty() ? StringView("another one") : rpc);
 }
 
 void NetServerRpcs::Enqueue(Connection& from, Stream* stream, UniquePtr<Call> call) noexcept {
@@ -889,7 +892,9 @@ void NetServerRpcs::Run(uint64 nowNs) noexcept {
     usize kept = 0;
     // 도는 동안에는 더해지지 않는다. 받는 것은 다음 수신 단계다.
     for (usize at = 0; at < queue_.Size(); ++at) {
-        Call& call = *queue_[at];
+        // 본문이 net.object나 net.rpcs를 물을 수 있다. 도는 것은 대기열에서 빠져 있다.
+        UniquePtr<Call> running = Move(queue_[at]);
+        Call& call = *running;
         Connection& from = *FindConnection(call.connection);
         if (Execute(from, call, nowNs)) {
             --from.queued;
@@ -899,22 +904,17 @@ void NetServerRpcs::Run(uint64 nowNs) noexcept {
                 --(*from.streams.Find(call.target.object.Index()))->queued;
             }
 
-            queue_[at].Reset();
             continue;
         }
 
         NoteStall(from, call, nowNs);
-        if (kept != at) {
-            queue_[kept] = Move(queue_[at]);
-        }
-
-        ++kept;
+        queue_[kept++] = Move(running);
     }
 
     (void)queue_.TryRemoveAt(kept, queue_.Size() - kept);
     for (const UniquePtr<Connection>& from : connections_) {
         if (uint64 quiet = 0; from && from->stalls.TryFlush(nowNs, quiet)) {
-            WarnNetRpcStalls(from->id, true, quiet);
+            WarnNetRpcStalls(replication_->LogNumberOf(from->id), true, quiet);
         }
     }
 
@@ -922,6 +922,13 @@ void NetServerRpcs::Run(uint64 nowNs) noexcept {
     running_ = false;
     EraseRemoved();
     PublishGauges();
+}
+
+bool NetServerRpcs::TryTakeRate(Connection& from, const NetRpcSchema& schema, uint32 rate,
+                                uint32 cost, uint64 nowNs) noexcept {
+    const bool taken = from.rates.TryTake(rate, cost, nowNs);
+    replication_->RpcMeter().NoteRate(schema.function->id, from.rates.UsedOf(rate));
+    return taken;
 }
 
 bool NetServerRpcs::Execute(Connection& from, Call& call, uint64 nowNs) noexcept {
@@ -952,10 +959,7 @@ bool NetServerRpcs::Execute(Connection& from, Call& call, uint64 nowNs) noexcept
     }
 
     if (stream != nullptr) {
-        const bool taken = from.rates.TryTake(call.rate, call.cost, nowNs);
-        replication_->RpcMeter().NoteRate(schema.function->id,
-                                          taken ? from.rates.UsedOf(call.rate) : 1.0);
-        if (!taken) {
+        if (!TryTakeRate(from, schema, call.rate, call.cost, nowNs)) {
             if (!call.deferred && stats_ != nullptr) {
                 stats_->Add(StatRpcDeferredRate);
             }
@@ -993,7 +997,7 @@ bool NetServerRpcs::Execute(Connection& from, Call& call, uint64 nowNs) noexcept
 void NetServerRpcs::NoteStall(Connection& from, Call& call, uint64 nowNs) noexcept {
     // 앞의 것이 막혀 있으면 그것이 알린다.
     uint64 quiet = 0;
-    if (call.wait == NetRpcWait::Behind || !call.watch.Note(0, nowNs) ||
+    if (call.wait == NetRpcWait::Behind || !call.watch.Note(call.sequence, nowNs) ||
         !from.stalls.TryTake(nowNs, quiet)) {
         return;
     }
@@ -1001,9 +1005,9 @@ void NetServerRpcs::NoteStall(Connection& from, Call& call, uint64 nowNs) noexce
     WarnNetRpcStall({.object = call.target.object,
                      .rpc = call.Schema().FullName(),
                      .wait = call.wait,
-                     .waitedNs = call.watch.WaitedNs(nowNs),
+                     .waitedNs = call.watch.WaitedNs(call.sequence, nowNs),
                      .count = (*from.streams.Find(call.target.object.Index()))->queued},
-                    from.id, true, quiet);
+                    replication_->LogNumberOf(from.id), true, quiet);
 }
 
 Result<void> NetServerRpcs::DescribeStream(NetObjectId object, const NetObjectTextOptions& options,
@@ -1019,15 +1023,13 @@ Result<void> NetServerRpcs::DescribeStream(NetObjectId object, const NetObjectTe
         out.AppendFormat("  RPCs from conn {}: epoch {}, expects {}, ",
                          ShownConnection(options, from->id), stream.epoch, stream.expected);
         NetRpcWaitList list(out);
-        // 대기열에 있는 것은 순번을 확인한 뒤라 앞의 것부터 센다.
-        auto sequence = static_cast<uint16>(stream.expected - stream.queued);
         for (const UniquePtr<Call>& call : queue_) {
-            if (call->connection != from->id || !(call->target.object == object)) {
-                continue;
+            if (!call || call->connection != from->id || !(call->target.object == object)) {
+                continue; // 도는 중이거나 이번 Run에서 끝났다
             }
 
             if (call->reliable) {
-                list.Add(sequence++, call->Schema().FullName(), call->wait);
+                list.Add(call->sequence, call->Schema().FullName(), call->wait);
             } else {
                 list.AddUnreliable(call->Schema().FullName());
             }
@@ -1056,7 +1058,7 @@ Result<void> NetServerRpcs::DescribeWaiting(const Guid& rpc, const NetObjectText
             usize count = 0;
             NetRpcWait first = NetRpcWait::Earlier;
             for (const UniquePtr<Call>& call : queue_) {
-                if (call->reliable && call->connection == from->id &&
+                if (call && call->reliable && call->connection == from->id &&
                     call->target.object == stream->object && call->Schema().function->id == rpc) {
                     first = count++ == 0 ? call->wait : first;
                 }
@@ -1116,8 +1118,15 @@ NetRpcDrop NetServerRpcs::Invoke(Connection& from, const Call& call, const NetRp
         return NetRpcDrop::ValidationFailed;
     }
 
+    if (!host_->CanRun(call.object)) {
+        return NetRpcDrop::NoObject; // 검증 함수가 없앴다
+    }
+
     // 본문이 부르는 것의 줄보다 앞에 온다.
-    replication_->RpcLog().Write("runs:", LineOf(call));
+    if (replication_->RpcLog().IsOn()) {
+        replication_->RpcLog().Write("runs:", LineOf(call));
+    }
+
     return frame.Invoke(*registry_, access_, call.object) ? NetRpcDrop::None : NetRpcDrop::NoObject;
 }
 

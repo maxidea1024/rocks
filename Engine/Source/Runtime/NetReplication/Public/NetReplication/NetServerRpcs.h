@@ -158,6 +158,9 @@ private:
     struct Judged;
 
     Connection* FindConnection(uint32 connection) const noexcept;
+    // 빈도 하나를 쓰고, 얼마나 썼는지 RPC마다의 수에 적는다.
+    bool TryTakeRate(Connection& from, const NetRpcSchema& schema, uint32 rate, uint32 cost,
+                     uint64 nowNs) noexcept;
     Result<void> TryPrepare() noexcept;
     // 머리를 읽은 뒤 항목을 읽을 준비를 한다. null이면 outcome이 답이다. 아니면 EndRead로 끝낸다.
     Connection* BeginRead(uint32 connection, const NetBitReader& reader, const NetRpcHeader& header,

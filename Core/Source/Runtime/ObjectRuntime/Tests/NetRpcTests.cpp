@@ -202,6 +202,9 @@ TEST(NetRpc_NumbersAndSpecifiersFollowTheDeclaration) {
         // 기반에서도 같은 번호이고 같은 서술이다.
         CHECK(base.Value().NetRpcIndex(function.id) == (number < 3 ? number : NetRpcIndexNone));
         CHECK((number == 3 || &base.Value().NetRpcAt(number) == &function));
+        // 파생에서 물어도 선언한 클래스다.
+        CHECK(child.Value().NetRpcOwner(number).id ==
+              (number < 3 ? TypeIdOf<RpcModel>() : TypeIdOf<RpcModelChild>()));
     }
 
     CHECK(child.Value().NetRpcIndex(Guid{1, 1}) == NetRpcIndexNone);

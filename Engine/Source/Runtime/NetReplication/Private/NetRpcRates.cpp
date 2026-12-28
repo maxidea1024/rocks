@@ -117,7 +117,7 @@ bool NetRpcRates::TryTake(uint32 rpc, uint32 cost, uint64 nowNs) noexcept {
 double NetRpcRates::UsedOf(uint32 rpc) const noexcept {
     const Entry& entry = entries_[rpc];
     const double burst = BurstOf(entry);
-    return burst > 0.0 ? (burst - entry.bucket.Level()) / burst : 1.0;
+    return entry.bucket.Level() < 1.0 ? 1.0 : (burst - entry.bucket.Level()) / burst;
 }
 
 void NetRpcRates::Return(uint32 rpc, uint32 cost) noexcept {

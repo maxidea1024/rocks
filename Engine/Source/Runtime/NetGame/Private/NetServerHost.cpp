@@ -887,6 +887,7 @@ Result<void> NetServerHost::LoginPlayer(NetSessionPlayer& player) noexcept {
     }
 
     players_.Last().link = link.Value();
+    replication_->Replication().SetLogNumber(link.Value(), player.Id());
     if (auto added = rpcs_->AddConnection(link.Value(), session_.Endpoint().NowNs()); !added) {
         RemoveEntry(handle);
         return added;

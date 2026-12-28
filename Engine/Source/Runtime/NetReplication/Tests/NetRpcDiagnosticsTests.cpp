@@ -12,49 +12,10 @@ using namespace reflection_fixture;
 using namespace rpc_text;
 
 constexpr uint64 MsNs = RpcEventBed::MsNs;
-constexpr StringView Stuck = "have not moved for";
-
-// text에 있는 word의 수다.
-usize CountOf(StringView text, StringView word) noexcept {
-    usize count = 0;
-    for (usize at = 0; at + word.ByteCount() <= text.ByteCount(); ++at) {
-        count += StringView(text.Data() + at, word.ByteCount()) == word ? 1 : 0;
-    }
-
-    return count;
-}
-
-// 로그를 모은다. 볼 때마다 비운다.
-struct Heard {
-    explicit Heard(ReplicationTypes& types) noexcept
-        : text(types.allocator), logs(types.allocator, &text) {
-    }
-
-    // 앞에 부른 뒤로 word가 나온 수다.
-    usize Take(StringView word) noexcept {
-        const usize count = CountOf(text.View(), word);
-        text.Clear();
-        return count;
-    }
-
-    String text;
-    LogCounter logs;
-};
-
-Text RpcText(const NetRpcMeter& meter, StringView name, usize maxLines = 40) noexcept {
-    Text text;
-    CHECK(meter.Describe(name, text.out, nullptr, nullptr, maxLines));
-    return text;
-}
 
 void Show(RpcEventBed& bed, const RpcEventBed::Object& object, ObjectHandle other) noexcept {
     const SoftObjectRef<> none(NetAllocator());
     bed.Server(object).SendShow(WeakObjectRef<Object>(other), Name(), {}, none);
-}
-
-// 이 설정이면 신뢰 RPC가 하나도 돌지 못한다. 받는 것은 막지 않는다.
-NetRpcSettings NeverRuns() noexcept {
-    return {.maxPerSecond = 0.001, .maxBytesPerSecond = 0.001};
 }
 
 TEST(NetRpcMeter_SaysWhereEachRpcWent) {

@@ -916,7 +916,7 @@ NetServerReplication::WriteMessage(uint32 number, Connection& connection, uint32
             Log::Error(LogNetRepl,
                        "Object {Index} of {Type} does not fit in one message and was not sent to "
                        "connection {Connection}",
-                       index, schema.Name(), number);
+                       index, schema.Name(), LogNumberOf(number));
         }
 
         SetBlocked(connection, index, true);

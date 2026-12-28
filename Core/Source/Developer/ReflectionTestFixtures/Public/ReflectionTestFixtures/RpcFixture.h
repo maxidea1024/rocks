@@ -27,6 +27,8 @@ public:
 
     // 본문이 끝나기 전에 불린다. 시험이 본문 안에서 일을 벌일 때 쓴다.
     using Hook = void (*)(RpcModel& model, void* user) noexcept;
+    // 검증 함수 안에서 불린다.
+    using CheckHook = void (*)(void* user) noexcept;
 
     ROCKS_FUNCTION(Rpc = "Server", Reliable, NetRateLimit = 10, NetBurst = 4, Validate = "CanAim")
     void RequestAim(ROCKS_PARAMETER(NetPrecision = 0.01) const Vec3& direction,
@@ -38,6 +40,10 @@ public:
     ROCKS_RPC_SENDER(SendRequestAim, RpcModel::RequestAim)
 
     bool CanAim(const Vec3& direction, int32 power) const noexcept {
+        if (checkHook != nullptr) {
+            checkHook(hookUser);
+        }
+
         return allowed && power <= 50 && direction.x >= 0.0F;
     }
 
@@ -76,6 +82,7 @@ public:
     ROCKS_NATIVE() bool allowed = true;
     ROCKS_NATIVE() bool failed = false;
     ROCKS_NATIVE() Hook hook = nullptr;
+    ROCKS_NATIVE() CheckHook checkHook = nullptr;
     ROCKS_NATIVE() void* hookUser = nullptr;
 
 protected:

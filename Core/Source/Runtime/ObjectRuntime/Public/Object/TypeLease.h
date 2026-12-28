@@ -353,6 +353,10 @@ public:
     const FunctionSchema& NetRpcAt(uint32 number) const& noexcept;
     const FunctionSchema& NetRpcAt(uint32 number) const&& = delete;
 
+    // 그 함수를 선언한 클래스의 서술이다. 이 타입이거나 그 기반이다. NetRpcAt과 같은 규칙이다.
+    const TypeSchema& NetRpcOwner(uint32 number) const& noexcept;
+    const TypeSchema& NetRpcOwner(uint32 number) const&& = delete;
+
     // 그 함수의 연산이다. NetRpcAt과 같은 규칙이다. 둘과 이 lease의 Clone으로 FunctionHandle을
     // 만들어 부른다.
     const RuntimeFunctionOps& NetRpcOps(uint32 number) const& noexcept;

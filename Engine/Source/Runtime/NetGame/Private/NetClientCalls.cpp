@@ -48,7 +48,9 @@ uint64 NetClientCalls::ServerTick() const noexcept {
 void NetClientCalls::LogCall(const TypeLease& type, ObjectHandle object, uint32 rpc,
                              NetRpcDrop drop) noexcept {
     const NetClientReplication& replication = receiver_.Replication();
-    LogRpcCall(replication.RpcLog(), type, rpc, object, replication.FindLive(object), drop);
+    if (replication.RpcLog().IsOn()) {
+        LogRpcCall(replication.RpcLog(), type, rpc, object, replication.FindLive(object), drop);
+    }
 }
 
 void NetClientCalls::BeginPass(const NetReplicationSettings& settings, bool silent) noexcept {

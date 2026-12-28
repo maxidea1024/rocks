@@ -268,8 +268,7 @@ NetRpcSubmit NetClientRpcs::Submit(ObjectHandle object, uint32 rpc,
 
     const uint32 cost = NetRpcCost(call.length);
     const bool taken = rates_->TryTake(rate.Value(), cost, nowNs);
-    replication_->RpcMeter().NoteRate(schema.function->id,
-                                      taken ? rates_->UsedOf(rate.Value()) : 1.0);
+    replication_->RpcMeter().NoteRate(schema.function->id, rates_->UsedOf(rate.Value()));
     if (!taken) {
         return {.drop = NetRpcDrop::Rate};
     }
@@ -402,6 +401,7 @@ void NetClientRpcs::DropCalls(Stream& stream, NetRpcDrop why, NetStatBlock* stat
 
     stream.reliable.Clear();
     stream.unreliable.Clear();
+    stream.watch.Reset(); // 다음 RPC가 같은 순번을 다시 쓸 수 있다
 }
 
 void NetClientRpcs::ReleaseBytes(Stream& stream, const Call& call) noexcept {
@@ -440,7 +440,6 @@ void NetClientRpcs::BeginPass(uint64 nowNs, NetStatBlock* stats) noexcept {
             DropCalls(stream, NetRpcDrop::StaleEpoch, stats);
             stream.epoch = epoch.Value();
             stream.next = 0;
-            stream.watch.Reset();
         }
 
         if (!stream.IsEmpty()) {
@@ -485,7 +484,7 @@ void NetClientRpcs::NoteStall(Stream& stream, uint64 nowNs) noexcept {
         WarnNetRpcStall({.object = stream.object,
                          .rpc = head.live ? head.Schema().FullName() : StringView(),
                          .wait = WaitOf(stream, 0),
-                         .waitedNs = stream.watch.WaitedNs(nowNs),
+                         .waitedNs = stream.watch.WaitedNs(head.sequence, nowNs),
                          .count = stream.reliable.Size()},
                         0, false, quiet);
     }
@@ -866,7 +865,10 @@ Result<void> NetClientRpcs::DescribeStream(NetObjectId object, uint64 nowNs,
         }
 
         list.Finish();
-        if (const uint64 waited = stream->watch.WaitedNs(nowNs); waited != 0) {
+        const uint64 waited = stream->reliable.IsEmpty()
+                                  ? 0
+                                  : stream->watch.WaitedNs(stream->reliable[0].sequence, nowNs);
+        if (waited != 0) {
             out.AppendFormat("; the first for {:.1f} s", static_cast<double>(waited) / 1e9);
         }
 

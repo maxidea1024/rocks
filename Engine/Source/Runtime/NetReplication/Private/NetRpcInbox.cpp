@@ -814,6 +814,10 @@ NetRpcWait NetRpcInbox::WaitOf(const Call& call, bool isFirst) const noexcept {
 }
 
 void NetRpcInbox::NoteStalls(uint64 nowNs) noexcept {
+    if (!owner_->host_->HasStarted()) {
+        return; // World를 시작할 때까지는 아무것도 돌지 않는다. 시작의 시간 초과가 알린다
+    }
+
     ++stallPasses_;
     for (const UniquePtr<Call>& call : queue_) {
         Flow& flow = *call->flow;
@@ -824,12 +828,12 @@ void NetRpcInbox::NoteStalls(uint64 nowNs) noexcept {
         flow.stallPass = stallPasses_;
         uint64 quiet = 0;
         const NetRpcWait wait = WaitOf(*call, true);
-        if (wait != NetRpcWait::Behind && call->watch.Note(0, nowNs) &&
+        if (wait != NetRpcWait::Behind && call->watch.Note(call->sequence, nowNs) &&
             stalls_.TryTake(nowNs, quiet)) {
             WarnNetRpcStall({.object = call->target.object,
                              .rpc = call->Schema().FullName(),
                              .wait = wait,
-                             .waitedNs = call->watch.WaitedNs(nowNs),
+                             .waitedNs = call->watch.WaitedNs(call->sequence, nowNs),
                              .count = flow.reliable},
                             0, true, quiet);
         }
@@ -846,12 +850,11 @@ void NetRpcInbox::DescribeStream(NetObjectId object, uint64 nowNs,
     const auto describe = [&](const Flow& flow) noexcept {
         out.AppendFormat("  RPCs from the server: expects {}, ", flow.expected);
         NetRpcWaitList list(out);
-        auto sequence = static_cast<uint16>(flow.expected - flow.reliable);
         uint64 waited = 0;
         bool first = true;
         for (const UniquePtr<Call>& call : queue_) {
-            if (call->flow != &flow) {
-                continue;
+            if (!call || call->flow != &flow) {
+                continue; // 도는 중이거나 이번 Run에서 끝났다
             }
 
             if (!call->reliable) {
@@ -859,8 +862,8 @@ void NetRpcInbox::DescribeStream(NetObjectId object, uint64 nowNs,
                 continue;
             }
 
-            list.Add(sequence++, call->Schema().FullName(), WaitOf(*call, first));
-            waited = first ? call->watch.WaitedNs(nowNs) : waited;
+            list.Add(call->sequence, call->Schema().FullName(), WaitOf(*call, first));
+            waited = first ? call->watch.WaitedNs(call->sequence, nowNs) : waited;
             first = false;
         }
 
@@ -895,7 +898,7 @@ void NetRpcInbox::DescribeWaiting(const Guid& rpc, StringBuilderBase& out) const
         NetRpcWait wait = NetRpcWait::Earlier;
         bool first = true;
         for (const UniquePtr<Call>& call : queue_) {
-            if (call->flow == &flow && call->reliable) {
+            if (call && call->flow == &flow && call->reliable) {
                 if (call->Schema().function->id == rpc) {
                     wait = count++ == 0 ? WaitOf(*call, first) : wait;
                 }
@@ -1051,7 +1054,10 @@ NetRpcDrop NetRpcInbox::Invoke(const Call& call, ObjectHandle object, bool& late
     }
 
     // 본문이 부르는 것의 줄보다 앞에 온다.
-    owner_->RpcLog().Write("runs:", LineOf(call));
+    if (owner_->RpcLog().IsOn()) {
+        owner_->RpcLog().Write("runs:", LineOf(call));
+    }
+
     owner_->NoteStep("ran", call.target.object, NetClientReplication::WholeObject,
                      call.Schema().FullName());
     const rocks::detail::RpcScope scope({.registry = owner_->registry_,

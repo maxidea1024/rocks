@@ -54,14 +54,14 @@ public:
         return stuck;
     }
 
-    // 비었거나 순번이 처음으로 돌아갔다.
+    // 비었거나 순번이 처음으로 돌아갔다. 버린 순번을 다시 쓸 때도 부른다.
     void Reset() noexcept {
         watching_ = false;
     }
 
-    // 맨 앞이 된 지 얼마나 되었는지다. Note가 한 번도 보지 않았으면 0이다.
-    uint64 WaitedNs(uint64 nowNs) const noexcept {
-        return watching_ && nowNs > sinceNs_ ? nowNs - sinceNs_ : 0;
+    // head가 맨 앞이 된 지 얼마나 되었는지다. 그 뒤로 Note가 보지 않았으면 0이다.
+    uint64 WaitedNs(uint16 head, uint64 nowNs) const noexcept {
+        return watching_ && head == head_ && nowNs > sinceNs_ ? nowNs - sinceNs_ : 0;
     }
 
 private:

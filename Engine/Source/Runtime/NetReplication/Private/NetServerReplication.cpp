@@ -1564,6 +1564,17 @@ Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept 
     return Result<uint32>::Success(number);
 }
 
+void NetServerReplication::SetLogNumber(uint32 connection, uint32 shown) noexcept {
+    if (Connection* known = ConnectionOf(connection); known != nullptr) {
+        known->shown = shown;
+    }
+}
+
+uint32 NetServerReplication::LogNumberOf(uint32 connection) const noexcept {
+    const Connection* known = ConnectionOf(connection);
+    return known != nullptr && known->shown != 0 ? known->shown : connection;
+}
+
 void NetServerReplication::RemoveConnection(uint32 connection) noexcept {
     RequireNotSending();
     Connection* removed = ConnectionOf(connection);

@@ -400,6 +400,12 @@ public:
     // InvalidArgument, OutOfMemory.
     ROCKS_NETREPLICATION_API Result<uint32> AddConnection(uint64 firstPacket) noexcept;
 
+    // 로그에 이 연결을 적을 번호다(net.conns의 것). connection은 뺀 뒤에 다시 쓰므로 로그에서 다른
+    // 접속자를 가리킬 수 있다. 정하지 않았거나 0이면 connection이다. 없는 연결이면 아무것도 하지
+    // 않는다.
+    ROCKS_NETREPLICATION_API void SetLogNumber(uint32 connection, uint32 shown) noexcept;
+    ROCKS_NETREPLICATION_API uint32 LogNumberOf(uint32 connection) const noexcept;
+
     // 소유하던 객체는 소유 연결이 없어진다. 없는 번호면 아무것도 하지 않는다. 그 뒤로는 이 연결의
     // 결말을 넣지 않는다(같은 번호를 다음 연결이 쓴다).
     ROCKS_NETREPLICATION_API void RemoveConnection(uint32 connection) noexcept;
@@ -824,6 +830,7 @@ private:
         // 이 복제에서 다시 쓰지 않는 번호다(NetTrafficMeter).
         uint32 serial = 0;
         uint32 number = 0; // AddConnection이 준 것이다
+        uint32 shown = 0;  // SetLogNumber가 준 것이다
         // 결말을 모르는 레코드의 수다.
         uint32 outstanding = 0;
         uint32 blocked = 0;

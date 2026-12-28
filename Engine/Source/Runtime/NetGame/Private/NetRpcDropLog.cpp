@@ -46,22 +46,12 @@ StringView WhyDropped(NetRpcDrop reason) noexcept {
     }
 }
 
-// NetRpcSchema::FullName과 같은 이름이다. 등록하지 않은 타입이라 표에 없을 수도 있다.
-void WriteRpcName(const TypeLease& type, uint32 rpc, StringBuilderBase& out) noexcept {
-    const FunctionSchema& function = type.NetRpcAt(rpc);
-    out.AppendFormat("{}::{}", NetTypeName(type), NetToolName(function.toolName, function.name));
-}
-
 } // namespace
 
 void LogRpcCall(NetRpcLog& log, const TypeLease& type, uint32 rpc, ObjectHandle object,
                 const NetObjectReference& reference, NetRpcDrop drop) noexcept {
-    if (!log.IsOn()) {
-        return;
-    }
-
     StringBuilder<128> name(NetAllocator());
-    WriteRpcName(type, rpc, name);
+    AppendNetRpcName(name, type, rpc); // 등록하지 않은 타입이라 표에 없을 수도 있다
     const NetRpcLogLine line{.rpc = name.View(), .object = reference, .handle = object};
     if (drop == NetRpcDrop::None) {
         log.Write("runs here:", line);
@@ -80,7 +70,7 @@ void NetRpcDropLog::Note(ObjectRegistry& registry, const ObjectAccessContext& ac
 
     const FunctionSchema& function = type.Value().NetRpcAt(rpc);
     StringBuilder<128> name(NetAllocator());
-    WriteRpcName(type.Value(), rpc, name);
+    AppendNetRpcName(name, type.Value(), rpc);
     Note(function.id, name.View(), drop, nowNs);
 }
 

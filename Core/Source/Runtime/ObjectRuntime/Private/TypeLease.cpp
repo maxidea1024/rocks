@@ -354,6 +354,20 @@ const RuntimeFunctionOps& TypeLease::NetRpcOps(uint32 number) const& noexcept {
     platform::Fatal("TypeLease::NetRpcOps found no type that declares the RPC");
 }
 
+const TypeSchema& TypeLease::NetRpcOwner(uint32 number) const& noexcept {
+    const FunctionSchema* wanted = &NetRpcAt(number);
+    for (const auto* record = static_cast<TypeRegistry::Record*>(record_); record != nullptr;
+         record = record->base) {
+        for (const FunctionSchema& function : record->schema.functions) {
+            if (&function == wanted) {
+                return record->schema;
+            }
+        }
+    }
+
+    platform::Fatal("TypeLease::NetRpcOwner found no type that declares the RPC");
+}
+
 Result<TypeLease> TypeLease::AcquireValueType(TypeId type, TypeKind kind) const noexcept {
     return owner_ != nullptr ? owner_->AcquireValueType(type, kind)
                              : Result<TypeLease>::Failure(ErrorCode::InvalidArgument);

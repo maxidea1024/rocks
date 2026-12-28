@@ -62,7 +62,7 @@ Result<void> AddRpc(const TypeLease& type, uint32 number, NetSchemaFailure& fail
             }
 
             StringBuilder<128> text(NetAllocator());
-            text.AppendFormat("{}::{}", NetTypeName(type), name);
+            AppendNetRpcName(text, type, number);
             String fullName(NetAllocator());
             auto named = text.Status();
             if (named) {

@@ -84,9 +84,9 @@ void NetRpcOutbox::NoteStall(Peer& peer, Stream& stream) noexcept {
         {.object = NetObjectId(stream.index, replication_->slots_[stream.index].generation),
          .rpc = head.IsLive() ? head.call->Name() : StringView(),
          .wait = WaitOf(peer, stream, 0),
-         .waitedNs = stream.watch.WaitedNs(nowNs_),
+         .waitedNs = stream.watch.WaitedNs(head.sequence, nowNs_),
          .count = stream.reliable.Size()},
-        peer.number, false, quiet);
+        replication_->LogNumberOf(peer.number), false, quiet);
 }
 
 void NetRpcOutbox::DescribeStream(uint32 connection, uint32 index,
@@ -110,7 +110,10 @@ void NetRpcOutbox::DescribeStream(uint32 connection, uint32 index,
     }
 
     list.Finish();
-    if (const uint64 waited = stream->watch.WaitedNs(nowNs_); waited != 0) {
+    const uint64 waited = stream->reliable.IsEmpty()
+                              ? 0
+                              : stream->watch.WaitedNs(stream->reliable[0].sequence, nowNs_);
+    if (waited != 0) {
         out.AppendFormat("; the first for {:.1f} s", static_cast<double>(waited) / 1e9);
     }
 

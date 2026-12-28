@@ -45,7 +45,10 @@ NetRpcMeter& NetServerCalls::Meter() noexcept {
 void NetServerCalls::LogCall(const TypeLease& type, ObjectHandle object, uint32 rpc,
                              NetRpcDrop drop) noexcept {
     const NetServerReplication& replication = replication_.Replication();
-    LogRpcCall(replication.RpcLog(), type, rpc, object, replication.FindReference(object), drop);
+    if (replication.RpcLog().IsOn()) {
+        LogRpcCall(replication.RpcLog(), type, rpc, object, replication.FindReference(object),
+                   drop);
+    }
 }
 
 uint64 NetServerCalls::ServerTick() const noexcept {
@@ -134,9 +137,12 @@ void NetServerCalls::OnHeldCall(ObjectHandle object, const NetRpcSchema& rpc,
     const NetRpcDrop drop = WithLevelOr(result.drop, object);
     Meter().AddDrop(rpc.function->id, NetRpcStage::Call, drop);
     const NetServerReplication& replication = replication_.Replication();
-    replication.RpcLog().WriteDrop(
-        "call dropped", drop,
-        {.rpc = rpc.FullName(), .object = replication.FindReference(object), .handle = object});
+    if (replication.RpcLog().IsOn()) {
+        replication.RpcLog().WriteDrop(
+            "call dropped", drop,
+            {.rpc = rpc.FullName(), .object = replication.FindReference(object), .handle = object});
+    }
+
     if (CountDrop(drop)) {
         log_.Note(rpc.function->id, rpc.FullName(), result, endpoint_.NowNs());
     }

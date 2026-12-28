@@ -110,7 +110,7 @@ void NetRpcOutbox::CountDrop(NetRpcDrop why, const Peer& peer, uint32 index, con
             {.rpc = call.Name(),
              .object = {.object = NetObjectId(index, replication_->slots_[index].generation),
                         .part = call.part},
-             .connection = peer.number,
+             .connection = replication_->LogNumberOf(peer.number),
              .hasSequence = sequence != nullptr,
              .sequence = sequence != nullptr ? *sequence : uint16{0}});
     }
@@ -140,7 +140,7 @@ void NetRpcOutbox::LogCall(const Target& target, const NetRpcSchema& schema, con
             continue;
         }
 
-        to.AppendFormat("{}{}", count == 1 ? "" : ", ", peer->number);
+        to.AppendFormat("{}{}", count == 1 ? "" : ", ", replication_->LogNumberOf(peer->number));
         if (call.reliable) {
             to.AppendFormat(" (number {})", uint32{entries.Last().sequence});
         }
@@ -473,7 +473,7 @@ void NetRpcOutbox::FailMemory(Peer& peer, StringView name) noexcept {
     Log::Error(LogNetRepl,
                "There is no memory to keep the reliable RPC {Rpc} for connection {Connection}, and "
                "the connection must close",
-               name, peer.number);
+               name, replication_->LogNumberOf(peer.number));
 }
 
 NetRpcOutbox::Stream* NetRpcOutbox::OpenStream(Peer& peer, uint32 index) noexcept {
@@ -544,7 +544,8 @@ NetRpcDrop NetRpcOutbox::AddReliable(Peer& peer, Stream& stream,
         Log::Error(LogNetRepl,
                    "Too many reliable RPCs wait for connection {Connection}. {Rpc} of object "
                    "{Object} does not fit and the connection must close. Waiting: {Rpcs}",
-                   peer.number, call->Name(), stream.index, pending.View());
+                   replication_->LogNumberOf(peer.number), call->Name(), stream.index,
+                   pending.View());
         return NetRpcDrop::Disconnected;
     }
 
@@ -567,7 +568,7 @@ NetRpcDrop NetRpcOutbox::AddReliable(Peer& peer, Stream& stream,
                      "Reliable RPCs of object {Object} waited for the objects in their arguments "
                      "and fill half of the limit. Connection {Connection} may get null for them. "
                      "The last one is {Rpc}",
-                     stream.index, peer.number, call->Name());
+                     stream.index, replication_->LogNumberOf(peer.number), call->Name());
     }
 
     WarnHalfFull(peer, stream, call->Name());
@@ -645,7 +646,8 @@ void NetRpcOutbox::WarnHalfFull(Peer& peer, Stream& stream, StringView name) noe
         "Reliable RPCs of {Scope} wait for connection {Connection} and fill more than half "
         "of the limit; the connection closes when it is full. The last one is {Rpc} of "
         "object {Object}. Waiting: {Rpcs}",
-        streamHalf ? "one object" : "all objects", peer.number, name, stream.index, pending.View());
+        streamHalf ? "one object" : "all objects", replication_->LogNumberOf(peer.number), name,
+        stream.index, pending.View());
 }
 
 void NetRpcOutbox::ReleaseBytes(Peer& peer, Stream& stream, const Entry& entry) noexcept {
@@ -696,6 +698,10 @@ void NetRpcOutbox::TrimTail(Stream& stream) noexcept {
            !stream.reliable.Last().sent && !stream.HasPassed(stream.reliable.Size() - 1)) {
         (void)stream.reliable.TryPopBack();
         --stream.next;
+    }
+
+    if (stream.reliable.IsEmpty()) {
+        stream.watch.Reset(); // 다음 RPC가 버린 순번을 다시 쓴다
     }
 }
 
@@ -826,7 +832,8 @@ void NetRpcOutbox::SealStream(Peer& peer, Stream& stream) noexcept {
             "cannot carry. Connection {Connection} may not get {Count} of them: {Rpcs}. "
             "{Arrived} later ones were confirmed and do not run either. {Quiet} "
             "others were lost this way since the last warning",
-            stream.index, peer.number, cut, text.View(), behind - dropped, quietCuts_);
+            stream.index, replication_->LogNumberOf(peer.number), cut, text.View(),
+            behind - dropped, quietCuts_);
         nextCutWarningNs_ = nowNs_ + CutWarningNs;
         quietCuts_ = 0;
     }
@@ -980,7 +987,7 @@ void NetRpcOutbox::BeginPass(uint64 nowNs) noexcept {
         }
 
         if (uint64 quiet = 0; peer.stalls.TryFlush(nowNs, quiet)) {
-            WarnNetRpcStalls(peer.number, false, quiet);
+            WarnNetRpcStalls(replication_->LogNumberOf(peer.number), false, quiet);
         }
     }
 
@@ -1113,7 +1120,8 @@ bool NetRpcOutbox::SendHead(Peer& peer, Stream& stream, NetMessageSender& sender
                    "The reliable RPC {Rpc} of object {Object} takes {Bytes} bytes and connection "
                    "{Connection} takes messages of at most {Largest}. It was not sent. Lower "
                    "net.rpc.max_large_bytes or raise net.reliable.max_message",
-                   head.call->Name(), stream.index, message.Size(), peer.number, room.largest);
+                   head.call->Name(), stream.index, message.Size(),
+                   replication_->LogNumberOf(peer.number), room.largest);
         CountDrop(NetRpcDrop::TooLarge, peer, stream, head);
         ReleaseBytes(peer, stream, head);
         head.call = {};

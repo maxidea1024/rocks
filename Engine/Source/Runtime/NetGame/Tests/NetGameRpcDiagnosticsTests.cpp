@@ -204,4 +204,96 @@ TEST(NetGameRpcDiagnostics_LostSessionsNameWhatWasNotConfirmed) {
     }
 }
 
+// 본문이 도는 동안 콘솔이 하는 것을 물어본다. 도는 것과 돈 것은 줄에 없고, 남은 것만 있다.
+TEST(NetGameRpcDiagnostics_BodiesCanAsk) {
+    struct Asker {
+        static void Ask(Object& object, void* user) noexcept {
+            Asker& self = *static_cast<Asker*>(user);
+            if (static_cast<RpcActor&>(object).lastAmount != 2) {
+                return;
+            }
+
+            for (NetHost* host : {&self.games->server.Host(), &self.games->client.Host()}) {
+                (void)self.answer.Rpcs(*host, {});
+                (void)self.answer.Rpcs(*host, self.rpc);
+                self.left += Has(self.answer.text.View(), ": 1, the first ") ? 1 : 0;
+                (void)self.answer.Object(*host, self.id);
+                self.shown += Has(self.answer.text.View(), self.expected) ? 1 : 0;
+            }
+        }
+
+        Games* games;
+        NetObjectId id{};
+        StringView rpc{};
+        StringView expected{};
+        uint32 left = 0;
+        uint32 shown = 0;
+        Answer answer{};
+    };
+
+    Notes notes;
+    BodyLog bodies;
+    Games games;
+    games.Join();
+    const ObjectHandle actor = games.SpawnOwned();
+    const ObjectHandle mine = games.Remote(actor);
+    Asker asker{.games = &games, .id = games.server.Host().ServerReplication()->Find(actor)};
+    bodies.react = &Asker::Ask;
+    bodies.user = &asker;
+    asker.rpc = "RpcActor::Use";
+    asker.expected = "expects 3, 2 RpcActor::Use (";
+    for (int32 value = 1; value <= 3; ++value) {
+        games.Use(mine, value);
+    }
+
+    // 서버가 돌릴 때 클라이언트의 줄에는 확정되지 않은 셋이 남아 있을 수 있다.
+    CHECK(games.RunUntil([&]() noexcept { return bodies.count == 3; }));
+    CHECK((asker.left >= 1 && asker.shown == 1));
+
+    asker.left = asker.shown = 0;
+    asker.rpc = "RpcActor::Shout";
+    asker.expected = "RPCs from the server: expects 3, 2 RpcActor::Shout (";
+    games.Tell(actor, [](RpcActor& value) noexcept {
+        for (int32 amount = 1; amount <= 3; ++amount) {
+            value.SendShout(amount);
+        }
+    });
+    CHECK(games.RunUntil([&]() noexcept { return bodies.count == 6; }));
+    CHECK((asker.left >= 1 && asker.shown == 1));
+    games.Run(20);
+    CHECK((games.MetersAgree() && games.IsBalanced() && notes.IsQuiet()));
+}
+
+// 나갔다가 다시 들어오면 복제의 번호는 같다. 로그에는 net.conns의 새 번호가 남는다.
+TEST(NetGameRpcDiagnostics_TheLogShowsTheNumberOfTheSession) {
+    Notes notes;
+    SettingsTable settings;
+    BodyLog bodies;
+    Games games(&settings.fixture.Context());
+    games.Join();
+    rules = &games.client.state;
+    games.client.Host().Disconnect();
+    games.ExpectClosed(NetCloseReason::Quit, false);
+    games.Connect();
+    REQUIRE(games.RunUntil([&]() noexcept {
+        return games.server.state.starts == 2 &&
+               games.client.Host().State() == NetHostState::Started &&
+               games.client.Current()->State() == WorldState::Playing;
+    }));
+    const ObjectHandle actor = games.SpawnOwned();
+    const ObjectHandle mine = games.Remote(actor);
+    settings.Set("net.debug.log_rpc", "true");
+    games.Run(2);
+    games.Use(mine, 7);
+    games.Run(10);
+    REQUIRE(bodies.count == 1);
+    const NetServerReplication& replication = *games.server.Host().ServerReplication();
+    const uint32 link = games.server.Host().ReplicationLinkOf(bodies.connection);
+    REQUIRE((link != 0 && link != bodies.connection));
+    CHECK(replication.LogNumberOf(link) == bodies.connection);
+    StringBuilder<64> expected(NetAllocator());
+    expected.AppendFormat(", connection {}, number 0, (amount: 7)", bodies.connection);
+    CHECK(notes.Has(expected.View()));
+}
+
 } // namespace rocks::net::test::net_game_rpc_diagnostics_tests_file
