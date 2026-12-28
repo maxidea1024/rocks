@@ -40,7 +40,7 @@ const char* Validate(const RenderLightmapTexelMarks& marks) noexcept {
     return nullptr;
 }
 
-Plan MakePlan(Span<const RenderLightmapTexelMarks> list) noexcept {
+Plan MakePlan(Span<const RenderLightmapTexelMarks> list, uint32 maxWords) noexcept {
     Plan plan;
     for (const RenderLightmapTexelMarks& marks : list) {
         plan.violation = Validate(marks);
@@ -55,15 +55,14 @@ Plan MakePlan(Span<const RenderLightmapTexelMarks> list) noexcept {
         return plan;
     }
 
-    constexpr uint64 MaxWords = RenderLightmapTexelTable::MaxBytes / sizeof(uint32);
     plan.words = HeaderWords + uint64{plan.entries} * EntryWords;
-    if (plan.words > MaxWords) {
+    if (plan.words > maxWords) {
         plan.violation = "an atlas index is too large for the texel mark table";
         return plan;
     }
 
     for (const RenderLightmapTexelMarks& marks : list) {
-        if (plan.words + marks.words.Size() > MaxWords) {
+        if (plan.words + marks.words.Size() > maxWords) {
             break;
         }
 
@@ -86,7 +85,7 @@ Result<void> RenderLightmapTexelTable::Reserve(const SceneChangeList& changes) n
         return Result<void>::Success();
     }
 
-    const Plan plan = MakePlan(changes.lightmapTexelMarks);
+    const Plan plan = MakePlan(changes.lightmapTexelMarks, maxElements_);
     return plan.violation != nullptr ? Result<void>::Success()
                                      : words_.TryEnsureCapacity(static_cast<usize>(plan.words));
 }
@@ -98,7 +97,7 @@ void RenderLightmapTexelTable::Apply(const SceneChangeList& changes) noexcept {
     }
 
     const Span<const RenderLightmapTexelMarks> list = changes.lightmapTexelMarks;
-    const Plan plan = MakePlan(list);
+    const Plan plan = MakePlan(list, maxElements_);
     if (plan.violation != nullptr) {
         ++contractViolations_;
         Log::Error(LogRenderer, "Render lightmap texel marks ignored: {Reason}", plan.violation);
@@ -120,7 +119,7 @@ void RenderLightmapTexelTable::Apply(const SceneChangeList& changes) noexcept {
     words_[0] = plan.entries;
     for (const RenderLightmapTexelMarks& marks : list.Left(plan.atlases)) {
         const usize entry = HeaderWords + usize{marks.atlas.slot.index} * EntryWords;
-        words_[entry] = static_cast<uint32>(words_.Size() * sizeof(uint32));
+        words_[entry] = static_cast<uint32>(words_.Size());
         words_[entry + 1] = marks.width | (marks.height << HeightShift);
         (void)words_.TryAppend(marks.words);
     }
@@ -128,9 +127,9 @@ void RenderLightmapTexelTable::Apply(const SceneChangeList& changes) noexcept {
     if (plan.atlases < list.Size() && !isOverflowReported_) {
         isOverflowReported_ = true;
         Log::Warning(LogRenderer,
-                     "Lightmap texel marks need more than {Limit} MiB; the last atlases are shown "
+                     "Lightmap texel marks need more than {Limit} KiB; the last atlases are shown "
                      "as unknown",
-                     MaxBytes / (uint64{1024} * 1024));
+                     uint64{maxElements_} * sizeof(uint32) / 1024);
     }
 }
 

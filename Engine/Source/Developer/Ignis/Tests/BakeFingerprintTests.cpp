@@ -766,8 +766,10 @@ TEST(BakeFingerprint_PartialBuild) {
     REQUIRE(ExtractBakeScene(fixture.GetWorld(), partialOptions, partial).IsOk());
     REQUIRE(partial.status == BakeExtractStatus::Ok);
     CHECK(SameLevels(whole, partial));
-    // 굽지 않는 Level의 인스턴스는 할당이 없어 항목 지문이 0이다.
-    CHECK(ChangedInstances(whole, partial) == 1);
+    // 굽지 않는 Level의 인스턴스는 할당이 없다. 직접광을 가리므로 항목 지문은 남고 전체를 구울 때와
+    // 같다(9.6절).
+    CHECK(partial.scene.allocations.Size() + 1 == whole.scene.allocations.Size());
+    CHECK(ChangedInstances(whole, partial) == 0);
 }
 
 // 막힌 추출에는 지문이 없다.

@@ -145,6 +145,8 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         renderer_.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
         // 입자 자료 버퍼도 같다(53.13절).
         renderer_.SetMaxParticleDataElements(device.Caps().limits.texelBufferElements);
+        // 라이트맵 texel 상태 버퍼도 같다(42.5g절).
+        renderer_.SetMaxLightmapTexelElements(device.Caps().limits.texelBufferElements);
         // 방식 능력은 이 장치의 것이다(36.4a절 — 낮춤 판단이 적용 안에서 쓴다).
         renderer_.SetIndirectLightingCaps(gpu_.IndirectLightingCapsFor(device));
         renderer_.SetStaticShadowCaps(gpu_.StaticShadowCapsFor(device));

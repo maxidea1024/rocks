@@ -1169,12 +1169,12 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
         CHECK(schema.fields.Size() == entry.fields);
     }
 
-    // 설정 구조체 필드 수(후처리는 값 192 + override 플래그 192).
+    // 설정 구조체 필드 수(후처리는 값 194 + override 플래그 194).
     CHECK(GeneratedType<SkyAtmosphereSettings>::Schema().fields.Size() == 26);
     CHECK(GeneratedType<SkyAtmosphereTentDistribution>::Schema().fields.Size() == 3);
     CHECK(GeneratedType<HeightFogSettings>::Schema().fields.Size() == 32);
     CHECK(GeneratedType<HeightFogData>::Schema().fields.Size() == 3);
-    CHECK(GeneratedType<PostProcessSettings>::Schema().fields.Size() == 386);
+    CHECK(GeneratedType<PostProcessSettings>::Schema().fields.Size() == 388);
 
     World& world = *fixture.world;
     REQUIRE(world.Initialize());

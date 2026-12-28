@@ -283,6 +283,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     GpuScene& gpuScene = *gpuScenes_[found.Value()];
     // 장면 행·메시 테이블 용량을 먼저 확보한다(할당 실패면 packet 전체가 바뀌지 않는다 — 22.3절
     // 개정 23).
+    scene.LightmapTexels().SetMaxElements(maxLightmapTexelElements_);
     if (auto reserved = scene.Reserve(packet.changes); !reserved) {
         return reserved;
     }

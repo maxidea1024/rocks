@@ -1149,7 +1149,7 @@ struct alignas(16) MeshPassParameters {
     PostMaterialResources postMaterial;
     // 구운 라이트맵의 texel 상태(Ignis 14.19.6절 — 보기 모드 Lightmap Density·LightmapTexels의
     // pass만 묶는다, RenderLightmapTexelTable의 배치)다.
-    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> lightmapTexelMarks;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> lightmapTexelMarks;
     // 광선 추적 장면의 움직이는 정점, 불투명도 테이블, 히트의 표면(Docs/Design/RayScene 4.7·8.2·
     // 8.3절)이다: 메시의 정점 버퍼(raw)와 dispatch 레코드(Shared/RaySceneLayout.h), index
     // 버퍼(raw), 히트 기록(raw)과 묶음 목록(raw). RayVertexDeformCompute, RayOpacityCompute,

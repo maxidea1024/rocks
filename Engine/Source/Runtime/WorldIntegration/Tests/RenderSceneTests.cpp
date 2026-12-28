@@ -611,9 +611,9 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     }));
     REQUIRE(addedFlags(flags));
     CHECK(flags ==
-          (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-           render::RenderInstanceNoDistanceField | render::RenderInstanceNoDynamicIndirect |
-           render::RenderInstanceIndirectWhileHidden | render::RenderInstanceEmissiveLightSource));
+          (StaticCaster | render::RenderInstanceNoDistanceField |
+           render::RenderInstanceNoDynamicIndirect | render::RenderInstanceIndirectWhileHidden |
+           render::RenderInstanceEmissiveLightSource));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetEmissiveLightSource(false);
         value.SetAffectDistanceFieldLighting(true);
@@ -630,16 +630,15 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
         value.SetForceNaniteForMasked(true);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-                    render::RenderInstanceNoPolyte | render::RenderInstancePolyteForceMasked));
+    CHECK(flags == (StaticCaster | render::RenderInstanceNoPolyte |
+                    render::RenderInstancePolyteForceMasked));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetDisallowNanite(false);
         value.SetForceNaniteForMasked(false);
         value.SetForceDisableNanite(true);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-                    render::RenderInstanceNoPolyte));
+    CHECK(flags == (StaticCaster | render::RenderInstanceNoPolyte));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetForceDisableNanite(false); }));
     REQUIRE(addedFlags(flags));
 
@@ -661,7 +660,8 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
         value.SetAffectIndirectLightingWhileHidden(true);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == render::RenderInstanceIndirectWhileHidden);
+    CHECK(flags == (render::RenderInstanceIndirectWhileHidden |
+                    render::RenderInstanceSingleSampleStationaryShadow));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetAffectDynamicIndirectLighting(false);
     }));
