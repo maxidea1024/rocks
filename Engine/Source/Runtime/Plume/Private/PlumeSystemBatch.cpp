@@ -539,6 +539,8 @@ PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings,
     instance.stream_ = &stream;
     instance.randomSeedOffset_ = instanceSettings.randomSeedOffset;
     instance.systemAsset_ = instanceSettings.systemAsset;
+    instance.owner_ = instanceSettings.owner;
+    instance.ownerTag_ = instanceSettings.ownerTag;
     if (auto users = InitializeUsers(instance); !users) {
         return InstanceResult::Failure(users.Error());
     }

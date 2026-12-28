@@ -21,6 +21,6 @@ public sealed class EnginePlume : EngineModuleRules
     // AssetRuntime: the package bulk bytes of the compiled system. ObjectRuntime: resolving the asset objects of a lease. ModuleLoader: the
     // module start context that finds the World subsystem catalog. Mesh: the StaticMesh render data bounds the mesh renderer bounds lookup
     // reads and the expected type of static mesh user object overrides. Material and Texture: the expected types of material and texture
-    // user object overrides.
-    protected override string[] PrivateDependencies => ["AssetRuntime", "ObjectRuntime", "ModuleLoader", "Mesh", "Material", "Texture"];
+    // user object overrides. Gameplay: the local player controllers and CameraDirector the CameraPort reads (PU8g1).
+    protected override string[] PrivateDependencies => ["AssetRuntime", "ObjectRuntime", "ModuleLoader", "Mesh", "Material", "Texture", "Gameplay"];
 }
