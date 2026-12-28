@@ -615,6 +615,8 @@ Result<SharedPtr<Element>> TrackLaneView::MakeHoverToolTip() noexcept {
     Text text;
     if (hovered_.part == TrackItemPart::Icon && !item.iconToolTip.IsEmpty()) {
         text = item.iconToolTip.Clone();
+    } else if (!item.toolTip.IsEmpty()) {
+        text = item.toolTip.Clone();
     } else if (item.kind == TrackItemKind::Bar) {
         text = TrackBarToolTipText.Format({{"Name", item.name},
                                            {"Start", Text::FromValue(start.View())},

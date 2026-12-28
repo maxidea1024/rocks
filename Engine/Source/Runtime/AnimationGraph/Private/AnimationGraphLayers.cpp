@@ -436,6 +436,15 @@ AnimationGraphInstance::FindParameter(AnimationGraphUnit* unit, Name name,
 
 Result<void> AnimationGraphInstance::SetParameter(Name path, AnimationValueType type,
                                                   AnimationValueSlot value) noexcept {
+    return WriteParameter(path, type, &value);
+}
+
+Result<void> AnimationGraphInstance::ResetParameter(Name path, AnimationValueType type) noexcept {
+    return WriteParameter(path, type, nullptr);
+}
+
+Result<void> AnimationGraphInstance::WriteParameter(Name path, AnimationValueType type,
+                                                    const AnimationValueSlot* value) noexcept {
     ROCKS_ASSERT(unit_);
     auto parts = SplitAnimationPath(unit_->Program().Names(), path);
     if (!parts) {
@@ -451,11 +460,17 @@ Result<void> AnimationGraphInstance::SetParameter(Name path, AnimationValueType 
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    place.Value().unit->Values().SetParameter(place.Value().index, value);
+    // 단위마다 프로그램이 달라 기본값도 다를 수 있다.
+    const auto write = [value](const ParameterPlace& target) noexcept {
+        target.unit->Values().SetParameter(
+            target.index,
+            value != nullptr ? *value : target.unit->Program().ParameterDefaults()[target.index]);
+    };
+    write(place.Value());
     // 끼우기를 기다리는 동안 보이는 것은 옛 단위다.
     auto shown = FindParameter(FindUnit(parts.Value().graph), parts.Value().name, type);
     if (shown && !shown.Value().unit->IsParameterGiven(shown.Value().index)) {
-        shown.Value().unit->Values().SetParameter(shown.Value().index, value);
+        write(shown.Value());
     }
 
     return Result<void>::Success();

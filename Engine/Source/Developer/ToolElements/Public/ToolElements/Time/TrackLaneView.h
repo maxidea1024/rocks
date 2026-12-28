@@ -196,7 +196,7 @@ private:
     struct MarkerLine {
         TrackItemId id = TrackItemId::None;
         double time = 0;
-        LinearColor color;
+        ColorRef color{};
         // 요소 로컬의 위쪽 끝이다. 줄이 화면 위로 넘어갔으면 0이다.
         float top = 0;
     };

@@ -23,10 +23,10 @@ inline constexpr Guid SyncBlend{3, 2};
 
 // 클립이나 블렌드를 쓰는 노드의 속성이다.
 template <typename T>
-Array<uint8> Synced(ToolsEnv& env, Guid T::* asset, Guid id, AnimationSyncMethod method,
+Array<uint8> Synced(ToolsEnv& env, AssetId T::* asset, Guid id, AnimationSyncMethod method,
                     StringView group, Role role) noexcept {
     T properties;
-    properties.*asset = id;
+    properties.*asset = {id};
     properties.syncMethod = method;
     properties.syncGroup = group.IsEmpty() ? Name() : env.N(group);
     properties.syncRole = role;

@@ -28,6 +28,10 @@ public:
     void SetVertical(bool vertical) noexcept;
     void SetSnapToStep(bool enabled) noexcept;
     void SetLocked(bool locked) noexcept;
+    // 키보드 초점을 받을지다(기본 참). 끄면 누른 뒤의 키가 슬라이더로 오지 않고 창의 단축키로 간다.
+    // 재생 막대처럼 마우스로만 쓰는 막대가 끈다. 접근성 동작은 그대로다. 이미 가진 초점은 옮기지
+    // 않는다.
+    void SetFocusable(bool enabled) noexcept;
     // 잠금 모드에서 South로 게임패드 조절을 시작하거나 마치고, 조절 중에는 화면 탐색보다 방향
     // 입력을 우선한다.
     void SetRequiresControllerLock(bool required) noexcept;
@@ -112,6 +116,7 @@ private:
     bool controllerCaptured_ = false;
     uint32 controllerUser_ = 0;
     bool locked_ = false;
+    bool focusable_ = true;
     bool indentHandle_ = true;
     Optional<LinearColor> handleTint_;
     Delegate<void()> captureBegin_, captureEnd_;

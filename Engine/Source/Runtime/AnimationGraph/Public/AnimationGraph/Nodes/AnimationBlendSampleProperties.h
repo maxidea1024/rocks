@@ -2,9 +2,9 @@
 
 #include <AnimationGraph/AnimationSyncMethod.h>
 #include <AnimationGraph/AnimationSyncRole.h>
-#include <Base/Guid.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 
@@ -14,7 +14,8 @@ struct AnimationBlendSampleProperties {
     ROCKS_GENERATED_BODY()
 
     // AnimationBlend의 id다.
-    ROCKS_PROPERTY() Guid blend;
+    ROCKS_PROPERTY(Edit, Category = "Sample", AllowedTypes = "rocks::AnimationBlend")
+    AssetId blend{};
     // AnimationClipSampleProperties와 같다.
     ROCKS_PROPERTY(Edit, Category = "Sample") bool loop = true;
     ROCKS_PROPERTY(Edit, Category = "Sample", DisplayName = "Advance To Position")

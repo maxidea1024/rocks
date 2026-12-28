@@ -605,11 +605,11 @@ TEST(AnimationMachineDiagnostics_TransitionProperties) {
     AnimationStateTransitionProperties properties;
     properties.easing = BlendEasing::Custom;
     CHECK(fails(Code::UnresolvedAsset, properties));
-    properties.customCurve = Guid{3, 1};
+    properties.customCurve = {Guid{3, 1}};
     CHECK(fails(Code::UnresolvedAsset, properties));
     {
         TwoStateDocument scene(env, properties);
-        scene.AddAsset(AnimationReferenceKind::Curve, properties.customCurve);
+        scene.AddAsset(AnimationReferenceKind::Curve, properties.customCurve.value);
         CHECK(scene.Compile());
         CHECK(scene.diagnostics.items.IsEmpty());
     }

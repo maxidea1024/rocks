@@ -57,6 +57,10 @@ inline constexpr usize InspectorMaxObjectFields = MaxClassSubobjects;
 inline constexpr usize InspectorMaxCustomRows = 2560;
 inline constexpr usize InspectorMaxCustomGroups = 320;
 
+// 짓기 한 번에 작성기 하나가 EditField로 꾸밀 수 있는 필드 수 상한이다(29장 ST6d19 — 넘으면
+// CapacityExceeded).
+inline constexpr usize InspectorMaxFieldEdits = 1024;
+
 // 사용자 정의 행 하나의 메뉴 항목 수 상한이다(29장 ST6d6 — 넘으면 CapacityExceeded).
 inline constexpr usize InspectorMaxRowMenuItems = 16;
 
@@ -175,6 +179,30 @@ struct InspectorCustomRow {
     bool nameWarningIsError = false;
     Delegate<bool(AssetId)> acceptsAsset{};
     bool hidesToggle = false;
+};
+
+// 필드의 보통 행을 제자리에서 꾸미는 것들이다(29장 ST6d19 — UE IDetailPropertyRow). 뜻은
+// InspectorCustomRow의 같은 이름과 같다. 비운 것은 필드의 것 그대로다. 이름을 바꾼 행은 필드 표시
+// 이름으로도 찾는다. enabled가 거짓이면 행과 자식이 꺼지고 쓰기를 거절한다. hidden이면 행과 자식을
+// 만들지 않고 나머지는 쓰지 않는다. HideField와 달리 struct 안의 필드도 숨긴다. 같은 필드의 경로
+// 행은 그대로 보인다. delegate는 보기가 놓일 때까지 불릴 수 있다.
+//
+// 사용 예(없는 이름의 경고):
+//   InspectorFieldEdit edit;
+//   edit.nameWarning = Loc("Lamp.Details.NoSocket", "The mesh has no socket with this name.");
+//   if (auto edited = layout.EditField("properties.socket", Move(edit)); !edited) { return edited;
+//   }
+struct InspectorFieldEdit {
+    Text name{};
+    Text toolTip{};
+    Text nameNote{};
+    Text nameWarning{};
+    bool nameWarningIsError = false;
+    bool subdued = false;
+    bool hidden = false;
+    Optional<InspectorSliderRange> slider{};
+    Delegate<bool()> enabled{};
+    Delegate<bool(AssetId)> acceptsAsset{};
 };
 
 // 사용자 정의 행 공장이 보기와 같은 모양으로 위젯을 만들 재료다(29장 ST6d5 — UE
@@ -407,6 +435,16 @@ public:
     // NotFound, 행·묶음 상한 CapacityExceeded, 할당 실패(실패하면 아무것도 기록하지 않는다 — 옮기기
     // 전에 검사한다).
     Result<void> AddCustomGroup(StringView category, InspectorCustomGroup&& group) noexcept;
+    // path(ParsePropertyPath 문법 — 기준 타입의 필드나 배열 원소)의 보통 행을 제자리에서
+    // 꾸민다(29장 ST6d19 — UE IDetailLayoutBuilder::EditDefaultProperty). 행의 자리·값
+    // 칸·되돌리기·메뉴는 그대로다. 행이 없으면(숨긴 필드, 없는 원소, 빈 InstancedStruct) 아무 일도
+    // 없고, 없는 이름이나 Set·Map 키를 지나는 경로는 짓기가 Warning이다. 오류: 빈 path
+    // InvalidArgument, 원소로 끝나는 path에 hidden InvalidArgument, 같은 path를 두 번
+    // AlreadyExists, 상한 CapacityExceeded, 할당 실패(실패하면 edit는 그대로다).
+    //
+    // 사용 예:
+    //   layout.EditField("properties.clip", Move(edit));
+    Result<void> EditField(StringView path, InspectorFieldEdit&& edit) noexcept;
     // 이 보기의 다시 짓기 요청이다(원본이 신호를 주지 않았으면 빈 요청 — Request가 아무것도 하지
     // 않는다).
     InspectorRefreshRequest RefreshRequest() const noexcept {
@@ -511,6 +549,10 @@ public:
         uint32 parent = NoCustomParent;
         bool group = false;
         bool initiallyCollapsed = false;
+        // 행을 만들지 않고 field의 보통 행을 꾸미는 기록이다(EditField — category·tag는 비어 있다).
+        bool inPlace = false;
+        // 그 행을 만들지 않는다(inPlace만 — InspectorFieldEdit::hidden).
+        bool hidden = false;
         InspectorCustomRow row{};
         // 행 메뉴 항목이다(row.menuItems에서 옮겼다 — 기록의 row.menuItems는 빈 Span).
         Array<InspectorRowMenuItem> menuItems;
@@ -609,6 +651,7 @@ private:
     uint32 FindCustomGroup(StringView category, StringView tag) const noexcept;
     // 묶음 parent의 자식에 tag가 있는지다.
     bool HasChildTag(uint32 parent, StringView tag) const noexcept;
+    // 기록 종류마다의 수다(제자리 기록은 행에 들지 않는다).
     usize CustomRowCount() const noexcept;
     usize CustomGroupCount() const noexcept;
 

@@ -785,6 +785,16 @@ TEST(ShellUnsavedEdits_UpdatesTheHeldPreviewOnRequest) {
     rig.host.previewError = ErrorCode::None;
     CHECK(updated());
 
+    // 편집 없이 바뀐 값은 세대가 같아도 다시 쓴다. 기다리는 규칙은 같다.
+    const uint32 beforeDerived = rig.host.previewCalls;
+    CHECK(updated() && rig.host.previewCalls == beforeDerived);
+    rig.host.isUpdating = true;
+    auto derived = edits.UpdatePreview(hero, editor::PreviewChange::Derived);
+    CHECK(derived && !derived.Value() && rig.host.previewCalls == beforeDerived);
+    rig.host.isUpdating = false;
+    derived = edits.UpdatePreview(hero, editor::PreviewChange::Derived);
+    CHECK(derived && derived.Value() && rig.host.previewCalls == beforeDerived + 1);
+
     // 적용만 하면 미리보기는 그대로다.
     REQUIRE(rig.Edit(HeroEditId, 8));
     const uint32 previewCalls = rig.host.previewCalls;
@@ -796,6 +806,34 @@ TEST(ShellUnsavedEdits_UpdatesTheHeldPreviewOnRequest) {
 
     REQUIRE(rig.Packages().MarkWriteProtected(hero));
     CHECK(edits.UpdatePreview(hero).Error() == ErrorCode::DependencyFailed);
+}
+
+// 창이 첫 미리보기도 맡으면 Tick이 스스로 쓰지 않는다. 다시 따라가게 하면 되돌아온다.
+TEST(ShellUnsavedEdits_FirstPreviewCanWaitForTheRequest) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    edits.UpdateOnRequestOnly(hero);
+    // 고치는 도중이라 붙잡을 때 쓰지 못한다.
+    rig.host.isEditing = true;
+    REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), false));
+    edits.UpdateOnRequestOnly(hero);
+    rig.host.isEditing = false;
+    CHECK(!edits.HasPendingWork());
+    edits.Tick();
+    CHECK(rig.host.previewCalls == 0 && !edits.HasPreview(hero));
+    auto updated = edits.UpdatePreview(hero, editor::PreviewChange::Derived);
+    CHECK(updated && updated.Value());
+    CHECK(rig.host.previewCalls == 1 && edits.HasPreview(hero));
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    edits.Tick();
+    CHECK(rig.host.previewCalls == 1);
+    edits.SetLive(hero, true);
+    edits.Tick();
+    CHECK(rig.host.previewCalls == 2);
 }
 
 // 저장할 때 맞추는 일이 세대를 올려도 적용하지 않은 변경으로 보지 않는다. 적용한 상태로 되돌렸다고

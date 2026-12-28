@@ -60,7 +60,7 @@ struct WalkDocument : TwoStateDocument {
         AddAsset(AnimationReferenceKind::Clip, WalkClip);
         walk = AddEmptyState(machine.graph, "Walk");
         AnimationClipNodeProperties clip;
-        clip.clip = WalkClip;
+        clip.clip = {WalkClip};
         if (joins != Joins::Never) {
             clip.syncMethod =
                 joins == Joins::ByClip ? AnimationSyncMethod::Group : AnimationSyncMethod::Graph;
@@ -160,7 +160,7 @@ TEST(AnimationSyncValueCompile_UnusedPlaybackDoesNotCount) {
     REQUIRE(env.ready);
     WalkDocument scene(env, Joins::Never, Requiring(env, Feet));
     AnimationClipNodeProperties clip;
-    clip.clip = WalkClip;
+    clip.clip = {WalkClip};
     clip.syncMethod = AnimationSyncMethod::Group;
     clip.syncGroup = env.N(Feet);
     (void)scene.Add(AnimationClipNodeKey, env.Save(clip));

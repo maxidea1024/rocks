@@ -68,8 +68,33 @@ Result<void> InvalidArgument() noexcept {
 } // namespace animation_composition_draft
 
 AnimationCompositionDraft::State::State(Allocator& allocator) noexcept
-    : clips(allocator), slots(allocator), segments(allocator), sections(allocator),
-      events(allocator), slotTracks(allocator) {
+    : clips(allocator), slots(allocator), trackIds(allocator), segments(allocator),
+      sections(allocator), sectionIds(allocator), events(allocator), slotTracks(allocator) {
+}
+
+Result<void> AnimationCompositionDraft::State::AddTrack(Name slot) noexcept {
+    if (auto reserved = trackIds.TryEnsureCapacity(trackIds.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    if (auto added = slots.TryPushBack(slot); !added) {
+        return added;
+    }
+
+    return trackIds.TryPushBack(nextTrackId++);
+}
+
+Result<void>
+AnimationCompositionDraft::State::AddSection(const AnimationCompositionSection& section) noexcept {
+    if (auto reserved = sectionIds.TryEnsureCapacity(sectionIds.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    if (auto added = sections.TryPushBack(section); !added) {
+        return added;
+    }
+
+    return sectionIds.TryPushBack(nextSectionId++);
 }
 
 Result<void> AnimationCompositionDraft::State::CopyFrom(const State& other) noexcept {
@@ -81,6 +106,10 @@ Result<void> AnimationCompositionDraft::State::CopyFrom(const State& other) noex
         return copied;
     }
 
+    if (auto copied = trackIds.TryAppend(other.trackIds.View()); !copied) {
+        return copied;
+    }
+
     if (auto copied = segments.TryAppend(other.segments.View()); !copied) {
         return copied;
     }
@@ -89,9 +118,15 @@ Result<void> AnimationCompositionDraft::State::CopyFrom(const State& other) noex
         return copied;
     }
 
+    if (auto copied = sectionIds.TryAppend(other.sectionIds.View()); !copied) {
+        return copied;
+    }
+
     // slotTracks는 Finish가 새로 만든다.
     syncSlot = other.syncSlot;
-    nextId = other.nextId;
+    nextTrackId = other.nextTrackId;
+    nextSegmentId = other.nextSegmentId;
+    nextSectionId = other.nextSectionId;
     return events.Read(other.events.Events(), other.events.Tracks());
 }
 
@@ -111,7 +146,7 @@ Result<void> AnimationCompositionDraft::Read(const AnimationCompositionDraftInpu
     }
 
     for (uint32 track = 0; track < input.slotTracks.Size(); ++track) {
-        if (auto added = next.slots.TryPushBack(input.slotTracks[track].slot); !added) {
+        if (auto added = next.AddTrack(input.slotTracks[track].slot); !added) {
             return added;
         }
 
@@ -124,15 +159,17 @@ Result<void> AnimationCompositionDraft::Read(const AnimationCompositionDraftInpu
             }
 
             segment.track = track;
-            segment.id = next.nextId++;
+            segment.id = next.nextSegmentId++;
             if (auto added = next.segments.TryPushBack(segment); !added) {
                 return added;
             }
         }
     }
 
-    if (auto copied = next.sections.TryAppend(input.sections); !copied) {
-        return copied;
+    for (const AnimationCompositionSection& section : input.sections) {
+        if (auto added = next.AddSection(section); !added) {
+            return added;
+        }
     }
 
     if (auto read = next.events.Read(input.events, input.eventTracks); !read) {
@@ -144,6 +181,18 @@ Result<void> AnimationCompositionDraft::Read(const AnimationCompositionDraftInpu
     state_ = Move(next);
     frame_ = input.frame;
     defaultSection_ = input.defaultSection;
+    return Result<void>::Success();
+}
+
+Result<void> AnimationCompositionDraft::CopyFrom(const AnimationCompositionDraft& other) noexcept {
+    State next(state_.clips.GetAllocator());
+    if (auto copied = next.CopyFrom(other.state_); !copied) {
+        return copied;
+    }
+
+    state_ = Move(next);
+    frame_ = other.frame_;
+    defaultSection_ = other.defaultSection_;
     return Result<void>::Success();
 }
 
@@ -301,7 +350,7 @@ AnimationCompositionDraft::InsertSegment(uint32 track, double time,
     segment.value = value;
     segment.value.clip = clipIndex.Value();
     segment.track = track;
-    segment.id = next.nextId++;
+    segment.id = next.nextSegmentId++;
     segment.start = time;
     // 그 트랙의 끝에 넣고 시작 순으로 합친다.
     usize at = 0;
@@ -370,6 +419,12 @@ Result<void> AnimationCompositionDraft::MoveSegments(uint32 track, Span<const ui
     return Result<void>::Success();
 }
 
+bool AnimationCompositionDraft::CanTrim(usize at) const noexcept {
+    const Segment& segment = state_.segments[at];
+    return segment.known &&
+           static_cast<double>(segment.value.clipStartTime) < ClipOf(state_, segment)->length;
+}
+
 Result<void> AnimationCompositionDraft::TrimSegment(uint32 track, uint32 segment,
                                                     AnimationCompositionSegmentEdge edge,
                                                     double offset) noexcept {
@@ -378,9 +433,7 @@ Result<void> AnimationCompositionDraft::TrimSegment(uint32 track, uint32 segment
         return animation_composition_draft::InvalidArgument();
     }
 
-    const Segment& current = state_.segments[at];
-    if (!current.known ||
-        static_cast<double>(current.value.clipStartTime) >= ClipOf(state_, current)->length) {
+    if (!CanTrim(at)) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
@@ -446,23 +499,36 @@ Result<void> AnimationCompositionDraft::ResetSegmentLength(uint32 track, uint32 
 Result<void>
 AnimationCompositionDraft::SetSegment(uint32 track, uint32 segment,
                                       const AnimationCompositionSegment& value) noexcept {
+    using namespace animation_composition_draft;
     const usize at = FindSegment(track, segment);
-    if (at >= state_.segments.Size() || !animation_composition_draft::IsUsablePlayback(value)) {
-        return animation_composition_draft::InvalidArgument();
+    if (at >= state_.segments.Size()) {
+        return InvalidArgument();
     }
 
-    // 구간을 그대로 두면 문제가 있어도 받는다. 구간이 잘못된 세그먼트의 배율도 고칠 수 있어야 한다.
-    const Segment& current = state_.segments[at];
-    if (value.clipStartTime != current.value.clipStartTime ||
-        value.clipEndTime != current.value.clipEndTime) {
-        const AnimationCompositionDraftClip* const clip = ClipOf(state_, current);
-        const bool isInside = clip == nullptr ||
-                              !animation_composition_draft::IsUsableClip(*clip) ||
-                              static_cast<double>(value.clipEndTime) <=
-                                  clip->length + AnimationCompositionTimeTolerance;
-        if (!animation_composition_draft::IsUsableRange(value) || !isInside) {
-            return animation_composition_draft::InvalidArgument();
-        }
+    // 바꾼 칸만 본다. 여러 칸이 틀린 세그먼트도 한 칸씩 고칠 수 있어야 한다.
+    const AnimationCompositionSegment& current = state_.segments[at].value;
+    const bool isRateUsable =
+        IsSameTime(value.playRate, current.playRate) || IsUsableRate(value.playRate);
+    const bool isLoopUsable = value.loopCount == current.loopCount || value.loopCount > 0;
+    if (!isRateUsable || !isLoopUsable) {
+        return InvalidArgument();
+    }
+
+    const bool movesStart = !IsSameTime(value.clipStartTime, current.clipStartTime);
+    const bool movesEnd = !IsSameTime(value.clipEndTime, current.clipEndTime);
+    const AnimationCompositionDraftClip* const clipOfSegment = ClipOf(state_, state_.segments[at]);
+    const double limit = clipOfSegment != nullptr && IsUsableClip(*clipOfSegment)
+                             ? clipOfSegment->length + AnimationCompositionTimeTolerance
+                             : NumericLimits<double>::Max();
+    const auto isInside = [&](float time) noexcept {
+        return math::IsFinite(time) && time >= 0.0f && static_cast<double>(time) <= limit;
+    };
+    // 이미 뒤집힌 구간은 한쪽씩 고치는 중일 수 있다.
+    const bool needsOrder = (movesStart && movesEnd) || IsUsableRange(current);
+    if ((movesStart && !isInside(value.clipStartTime)) ||
+        (movesEnd && !isInside(value.clipEndTime)) ||
+        ((movesStart || movesEnd) && needsOrder && !IsUsableRange(value))) {
+        return InvalidArgument();
     }
 
     State next(state_.clips.GetAllocator());
@@ -563,7 +629,7 @@ Result<uint32> AnimationCompositionDraft::AddTrack(Name slot) noexcept {
     }
 
     const uint32 track = static_cast<uint32>(state_.slots.Size());
-    if (auto added = state_.slots.TryPushBack(slot); !added) {
+    if (auto added = state_.AddTrack(slot); !added) {
         return Result<uint32>::Failure(added.Error());
     }
 
@@ -585,7 +651,7 @@ Result<uint32> AnimationCompositionDraft::DuplicateTrack(uint32 track, Name slot
     }
 
     const uint32 added = static_cast<uint32>(next.slots.Size());
-    if (auto pushed = next.slots.TryPushBack(slot); !pushed) {
+    if (auto pushed = next.AddTrack(slot); !pushed) {
         return Result<uint32>::Failure(pushed.Error());
     }
 
@@ -596,7 +662,7 @@ Result<uint32> AnimationCompositionDraft::DuplicateTrack(uint32 track, Name slot
 
         Segment copy = source;
         copy.track = added;
-        copy.id = next.nextId++;
+        copy.id = next.nextSegmentId++;
         if (auto pushed = next.segments.TryPushBack(copy); !pushed) {
             return Result<uint32>::Failure(pushed.Error());
         }
@@ -652,6 +718,7 @@ Result<void> AnimationCompositionDraft::RemoveTrack(uint32 track) noexcept {
     // 줄이는 것은 실패하지 않는다.
     (void)next.segments.TryRemoveAt(kept, next.segments.Size() - kept);
     (void)next.slots.TryRemoveAt(track);
+    (void)next.trackIds.TryRemoveAt(track);
     state_ = Move(next);
     return Result<void>::Success();
 }
@@ -704,9 +771,11 @@ Result<void> AnimationCompositionDraft::MoveTrackToFront(uint32 track) noexcept 
     NameFirstTrack(next);
     for (uint32 at = track; at > 0; --at) {
         next.slots[at] = state_.slots[at - 1];
+        next.trackIds[at] = state_.trackIds[at - 1];
     }
 
     next.slots[0] = state_.slots[track];
+    next.trackIds[0] = state_.trackIds[track];
     usize at = 0;
     for (const Segment& segment : state_.segments) {
         if (segment.track == track) {
@@ -758,7 +827,7 @@ Result<uint32> AnimationCompositionDraft::AddSection(Name name, double time) noe
     section.name = name;
     section.startTime = static_cast<float>(time);
     const uint32 index = static_cast<uint32>(state_.sections.Size());
-    if (auto added = state_.sections.TryPushBack(section); !added) {
+    if (auto added = state_.AddSection(section); !added) {
         return Result<uint32>::Failure(added.Error());
     }
 
@@ -782,12 +851,14 @@ Result<void> AnimationCompositionDraft::RemoveSections(Span<const uint32> sectio
     usize kept = 0;
     for (uint32 index = 0; index < state_.sections.Size(); ++index) {
         if (!animation_composition_draft::Contains(sections, index)) {
+            state_.sectionIds[kept] = state_.sectionIds[index];
             state_.sections[kept++] = state_.sections[index];
         }
     }
 
     // 줄이는 것은 실패하지 않는다.
     (void)state_.sections.TryRemoveAt(kept, state_.sections.Size() - kept);
+    (void)state_.sectionIds.TryRemoveAt(kept, state_.sectionIds.Size() - kept);
     // 지운 섹션을 가리키던 연결을 비운다.
     for (AnimationCompositionSection& section : state_.sections) {
         bool isFound = false;
@@ -924,6 +995,34 @@ void AnimationCompositionDraft::ClearSectionLinks() noexcept {
 }
 
 // ---- 읽기 ----
+
+uint32 AnimationCompositionDraft::TrackId(uint32 track) const noexcept {
+    return track < state_.trackIds.Size() ? state_.trackIds[track] : NoId;
+}
+
+uint32 AnimationCompositionDraft::SegmentId(uint32 track, uint32 segment) const noexcept {
+    const usize at = FindSegment(track, segment);
+    return at < state_.segments.Size() ? state_.segments[at].id : NoId;
+}
+
+uint32 AnimationCompositionDraft::SectionId(uint32 section) const noexcept {
+    return section < state_.sectionIds.Size() ? state_.sectionIds[section] : NoId;
+}
+
+Name AnimationCompositionDraft::TrackSlot(uint32 track) const noexcept {
+    return track < state_.slots.Size() ? state_.slots[track] : Name{};
+}
+
+const AnimationCompositionSegment*
+AnimationCompositionDraft::FindSegmentValue(uint32 track, uint32 segment) const noexcept {
+    const usize at = FindSegment(track, segment);
+    return at < state_.segments.Size() ? &state_.segments[at].value : nullptr;
+}
+
+bool AnimationCompositionDraft::CanTrimSegment(uint32 track, uint32 segment) const noexcept {
+    const usize at = FindSegment(track, segment);
+    return at < state_.segments.Size() && CanTrim(at);
+}
 
 uint32 AnimationCompositionDraft::SegmentCount(uint32 track) const noexcept {
     uint32 count = 0;

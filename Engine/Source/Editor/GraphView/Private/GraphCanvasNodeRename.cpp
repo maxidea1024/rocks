@@ -6,6 +6,7 @@
 #include <Core/Math/MathUtility.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphNodeElement.h>
+#include <GraphView/GraphNodeNameText.h>
 #include <Localization/Loc.h>
 #include <NodeGraph/GraphNodeName.h>
 #include <ToolElements/Controls/InlineEditableText.h>
@@ -22,38 +23,7 @@ namespace rocks::editor {
 
 namespace {
 
-using nodegraph::NodeNameIssue;
-
 constexpr TextLiteral RenameNodeTitle = Loc("GraphView.RenameNode", "Rename Node");
-constexpr TextLiteral EmptyNodeName = Loc("GraphView.NodeName.Empty", "The name cannot be empty.");
-constexpr TextLiteral TakenNodeName =
-    Loc("GraphView.NodeName.Taken", "Another node already uses this name.");
-constexpr TextLiteral InvalidNodeNameCharacter =
-    Loc("GraphView.NodeName.InvalidCharacter", "The name cannot contain ''{Character}''.");
-constexpr TextLiteral ReservedNodeName =
-    Loc("GraphView.NodeName.Reserved", "This name is reserved.");
-constexpr TextLiteral LongNodeName = Loc("GraphView.NodeName.TooLong", "The name is too long.");
-
-// 이름 칸의 오류로 보일 글이다. 문제가 없으면 비었다.
-Text NodeNameIssueText(const nodegraph::NodeNameCheck& check) noexcept {
-    switch (check.issue) {
-    case NodeNameIssue::None:
-        return {};
-    case NodeNameIssue::Empty:
-        return Text(EmptyNodeName);
-    case NodeNameIssue::Taken:
-        return Text(TakenNodeName);
-    case NodeNameIssue::InvalidCharacter:
-        return Text::Format(InvalidNodeNameCharacter,
-                            {{"Character", Text::FromValue(check.invalidCharacter)}});
-    case NodeNameIssue::Reserved:
-        return Text(ReservedNodeName);
-    case NodeNameIssue::TooLong:
-        return Text(LongNodeName);
-    }
-
-    return {};
-}
 
 } // namespace
 

@@ -123,6 +123,8 @@ Result<void> InspectorSource::TakeCustoms(Span<InspectorLayoutBuilder* const> la
                                                    .parent = custom.parent,
                                                    .group = custom.group,
                                                    .initiallyCollapsed = custom.initiallyCollapsed,
+                                                   .inPlace = custom.inPlace,
+                                                   .hidden = custom.hidden,
                                                    .shown = shown,
                                                    .row = &custom.row,
                                                    .childNames = custom.childNames.View()});
@@ -274,7 +276,9 @@ void InspectorSource::ReadPathRows() noexcept {
             continue;
         }
 
-        node.rowOff = node.pathCustom < customOff_.Size() && customOff_[node.pathCustom] != 0;
+        // 제자리에서 꾸민 행은 꺼진 행의 자식일 수 있다.
+        node.rowOff = node.rowOff ||
+                      (node.pathCustom < customOff_.Size() && customOff_[node.pathCustom] != 0);
         for (const InspectorPathArray& array : table_.pathArrays) {
             node.pathStale = node.pathStale || (array.custom == node.pathCustom && array.changed);
         }

@@ -119,7 +119,7 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
       menuPins_(allocator), menuEntries_(allocator), contextLinks_(allocator),
       contextLinkNodes_(allocator), contextBreakLabels_(allocator), contextJumpLabels_(allocator),
       contextStraightenLabels_(allocator), selectionScratch_(allocator),
-      platform_(GraphViewClipboard()), loggedPinValues_(allocator) {
+      platform_(GraphViewClipboard()), loggedPinValues_(allocator), pinValues_(allocator, this) {
     SetClipToBounds(true);
     // 주석 층이 맨 아래다(GD-V90 — 격자 위, 연결선 아래).
     auto comments = SharedPtr<GraphCommentLayer>::TryMake(allocator, allocator, shaper_);

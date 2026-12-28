@@ -599,7 +599,7 @@ bool TrackLaneView::BeginDrag(TrackItemPart part) noexcept {
 
 Result<void> TrackLaneView::ReadSnapTimes() noexcept {
     snapTimes_.Clear();
-    if (auto read = source_->ReadSnapTimes(snapTimes_); !read) {
+    if (auto read = source_->ReadSnapTimes(pressItem_, snapTimes_); !read) {
         return read;
     }
 

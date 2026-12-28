@@ -1991,6 +1991,39 @@ TEST(UiFramework_EditableTextKeyPreviewRunsFirst) {
     CHECK(editor.GetText() == "a" && previewed == 4);
 }
 
+// 확정을 받지 않은 쪽은 Escape가 돌아갈 글을 정한다. 정하지 않으면 Enter로 친 글에 머문다.
+TEST(UiFramework_EditableTextSetRevertTextAfterRejectedEnter) {
+    SystemAllocator allocator;
+    EditBench bench(allocator);
+    REQUIRE(MakeEditor(allocator, bench));
+    auto& editor = *bench.editor;
+    REQUIRE(editor.Initialize("ab", EditFontSize));
+    editor.SetRevertTextOnEscape(true);
+    // 초점이 없으면 하는 일이 없다.
+    editor.SetRevertText("zz");
+    editor.OnFocusReceived(EditUser);
+    bool rejects = false;
+    editor.SetOnTextCommitted(Delegate<void(StringView, TextCommitReason)>::CreateLambda(
+        [&](StringView, TextCommitReason reason) noexcept {
+            if (rejects && reason == TextCommitReason::Enter) {
+                editor.SetRevertText("ab");
+            }
+        }));
+    Press(editor, input::Key::Backspace);
+    REQUIRE(editor.GetText() == "a");
+    Press(editor, input::Key::Escape);
+    CHECK(editor.GetText() == "ab");
+    Press(editor, input::Key::Backspace);
+    Press(editor, input::Key::Enter);
+    Press(editor, input::Key::Escape);
+    CHECK(editor.GetText() == "a");
+    rejects = true;
+    Press(editor, input::Key::Enter);
+    CHECK(editor.GetText() == "a");
+    Press(editor, input::Key::Escape);
+    CHECK(editor.GetText() == "ab");
+}
+
 // 오류 reporter 주입: 내장 표지 대신 reporter에 알리고, 빈 포인터로 돌리면 지금 오류로 표지를 다시
 // 만든다.
 TEST(UiFramework_EditableTextBoxErrorReporterReplacesPopup) {

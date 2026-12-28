@@ -1,12 +1,13 @@
 #pragma once
 
+#include <AnimationGraph/AnimationProgramLimits.h>
 #include <Base/Types.h>
 #include <Core/Text/StringView.h>
 
 namespace rocks::animation_nodes {
 
 // 수가 변하는 입력의 상한이다.
-inline constexpr uint32 MaxIndexedPins = 64;
+inline constexpr uint32 MaxIndexedPins = AnimationMaxIndexedInputs;
 
 // "Pose0", "Pose1"처럼 번호를 붙인 핀 이름의 표다. 핀은 글자를 복사하지 않으므로 정적 자료로 둔다.
 //

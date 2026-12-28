@@ -261,4 +261,30 @@ TEST(UiFramework_VerticalSliderUsesTheSameTrackForPickingAndPaint) {
     CHECK(handle.render.Apply({4, 4}) == Vec2(6, 28));
 }
 
+// 초점을 끈 슬라이더를 누르면 값은 바뀌고 앞의 초점은 그대로다.
+TEST(UiFramework_SliderCanRefuseKeyboardFocus) {
+    SystemAllocator allocator;
+    Application app(allocator);
+    auto made = SharedPtr<Slider>::TryMake(allocator, allocator);
+    REQUIRE(made);
+    const SharedPtr<Slider> slider = made.Value();
+    CHECK(slider->SupportsKeyboardFocus());
+    slider->SetFocusable(false);
+    CHECK(!slider->SupportsKeyboardFocus());
+    app.SetRoot(slider);
+    const Geometry window = Geometry::Root({96, 12}, {});
+    REQUIRE(app.UpdatePaintCache(window, 1));
+    const auto click = [&app](Vec2 at) noexcept {
+        return app.RoutePointer({PointerEventType::Down, at}) &&
+               app.RoutePointer({PointerEventType::Up, at});
+    };
+    // 길이 96: 값 위치 = 8 + 비율 x 80. 48이 가운데다.
+    REQUIRE(click({48, 6}));
+    CHECK(slider->GetValue() == 0.5f && app.GetFocus(0).Get() != slider.Get());
+
+    slider->SetFocusable(true);
+    REQUIRE(app.UpdatePaintCache(window, 1) && click({48, 6}));
+    CHECK(app.GetFocus(0).Get() == slider.Get());
+}
+
 } // namespace rocks::ui

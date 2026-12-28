@@ -17,6 +17,9 @@ namespace rocks::ui::track_lane_test_support {
 using curve_test_support::EditLog;
 using curve_test_support::Near;
 
+// 아이콘이 있는 항목의 아이콘 색이다.
+constexpr LinearColor IconColor{0.9f, 0.1f, 0.2f, 1.0f};
+
 struct FakeItem {
     TrackItemId id;
     usize lane;
@@ -27,6 +30,7 @@ struct FakeItem {
     StringView name = "Bar";
     uint8 tier = 0;
     bool hasIcon = false;
+    StringView toolTip = "";
 };
 
 // 20 px 행 넷이다. 규칙 함수는 켠 것만 다르게 움직인다.
@@ -154,7 +158,8 @@ public:
         return Find(static_cast<uint64>(id)) != nullptr && lane < movableLanes;
     }
 
-    Result<void> ReadSnapTimes(Array<TrackSnapTime>& out) noexcept override {
+    Result<void> ReadSnapTimes(TrackItemId pressed, Array<TrackSnapTime>& out) noexcept override {
+        snapPressed = pressed;
         for (const FakeItem& item : items) {
             for (const double time : {item.start, item.end}) {
                 if (auto added = snaps ? out.TryPushBack({time, item.id}) : Result<void>::Success();
@@ -191,7 +196,12 @@ public:
         read.readOnly = item.readOnly;
         read.name = Text::FromValue(item.name);
         read.tier = item.tier;
+        if (!item.toolTip.IsEmpty()) {
+            read.toolTip = Text::FromValue(item.toolTip);
+        }
+
         if (item.hasIcon) {
+            read.iconColor = ColorRef::Specified(IconColor);
             read.icon = VectorImageKey::FromPath("Common/Warning");
         }
 
@@ -222,6 +232,8 @@ public:
     double latest = 1000;
     // 모든 항목의 처음과 끝에 붙는다.
     bool snaps = false;
+    // 마지막으로 붙을 시간을 물을 때 누른 항목이다.
+    TrackItemId snapPressed = TrackItemId::None;
     // 지울 수 없는 항목이다.
     TrackItemId required = TrackItemId::None;
     int32 paints = 0;

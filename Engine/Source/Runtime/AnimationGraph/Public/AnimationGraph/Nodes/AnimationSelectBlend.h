@@ -3,9 +3,9 @@
 #include <Animation/Composition/BlendEasing.h>
 #include <AnimationGraph/Nodes/AnimationSelectTransition.h>
 #include <AnimationGraph/Nodes/AnimationSelectUpdateMode.h>
-#include <Base/Guid.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 
@@ -21,7 +21,10 @@ struct AnimationSelectBlend {
     ROCKS_PROPERTY(Edit, Category = "Blend", DisplayName = "Blend Option")
     BlendEasing easing = BlendEasing::Hermite;
     // easing이 Custom일 때 쓰는 FloatCurveAsset의 id다.
-    ROCKS_PROPERTY() Guid customCurve;
+    ROCKS_PROPERTY(Edit, Category = "Blend", DisplayName = "Custom Blend Curve",
+                   AllowedTypes = "rocks::FloatCurveAsset",
+                   ShowIf = "easing == BlendEasing::Custom")
+    AssetId customCurve{};
     // 스켈레톤의 본별 블렌드 프로필이다. 본마다 섞는 속도나 가중이 달라진다. 비우면 모두 같다.
     ROCKS_PROPERTY(Edit, Category = "Blend", DisplayName = "Blend Profile") Name boneProfile;
     ROCKS_PROPERTY(Edit, Category = "Blend", DisplayName = "Input Update Mode")

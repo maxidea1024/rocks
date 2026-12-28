@@ -70,6 +70,10 @@ public:
     // 지금 글자를 Escape가 복원할 내용으로 바꾼다. 초점이 있는 동안 SetText로 새 값을 보인 뒤
     // 부른다. 부르지 않으면 Escape가 옛 값으로 되돌린다. 초점이 없으면 하는 일이 없다.
     void MarkRevertText() noexcept;
+    // Escape가 복원할 내용을 text로 정한다. 확정을 받지 않고 친 글을 남길 때 확정 콜백 안에서
+    // 부른다. Enter는 콜백을 부르기 전에 친 글을 복원할 내용으로 바꾸므로, 부르지 않으면 Escape가
+    // 받지 않은 글에 머문다. 화면의 글자는 그대로다. 초점이 없거나 비밀번호면 하는 일이 없다.
+    void SetRevertText(StringView text) noexcept;
     void SelectAllText() noexcept;
     // 비밀번호면 비어 있다.
     StringView SelectedText() const noexcept;

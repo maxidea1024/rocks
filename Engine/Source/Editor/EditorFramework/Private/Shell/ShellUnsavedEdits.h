@@ -87,9 +87,13 @@ public:
     void Release(AssetId asset) noexcept;
     // 미리보기 에셋을 변경마다 다시 쓸지 정한다. 켜면 다음 Tick이 지금 상태로 맞춘다.
     void SetLive(AssetId asset, bool live) noexcept;
+    // 첫 미리보기도 UpdatePreview만 쓴다(AppliedEditsHold::UpdateOnRequestOnly). 붙잡지 않았으면
+    // 무동작이다.
+    void UpdateOnRequestOnly(AssetId asset) noexcept;
     // 붙잡은 에셋의 미리보기를 지금 상태로 한 번 맞춘다(AppliedEditsHold::UpdatePreview). 오류:
     // 붙잡지 않았으면 NotFound, 쓸 수 없는 패키지면 DependencyFailed, 쓰기 실패.
-    Result<bool> UpdatePreview(AssetId asset) noexcept;
+    Result<bool> UpdatePreview(AssetId asset,
+                               PreviewChange change = PreviewChange::Edited) noexcept;
     // 미리보기 에셋을 어떻게 보이는지 정한다(머티리얼 창의 스킨 메시와 보는 노드). 바뀌면 같은
     // 사본을 다시 읽히므로 SetLive(false)여도 편집은 보이지 않는다. 다만 새로 볼 노드는 낡은 사본에
     // 없을 수 있어, 그때는 SetLive(false)여도 사본을 한 번 새로 쓴다(고치는 도중이면 끝난 뒤 Tick이
@@ -183,6 +187,8 @@ private:
         // 미리보기 에셋을 어떻게 보이는가다.
         AssetCopyUse use{};
         bool live = true;
+        // live가 아닐 때, 아직 쓰지 못한 첫 사본을 Tick이 쓰는가다.
+        bool writesFirst = true;
         // live가 아니어도 사본을 한 번 새로 쓴다(새로 볼 노드가 낡은 사본에 없을 수 있다).
         bool needsCopy = false;
         // 바탕과 미리보기를 만드는 데 쓴 다른 에셋이 바뀌었다. live가 아니어도 다시 쓴다.

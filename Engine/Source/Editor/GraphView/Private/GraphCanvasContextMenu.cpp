@@ -83,8 +83,6 @@ constexpr TextLiteral ContextBreakPinLinksTitle =
     Loc("GraphView.ContextMenu.BreakPinLinksTitle", "Break Pin Links");
 constexpr TextLiteral ContextBreakPinLinkTitle =
     Loc("GraphView.ContextMenu.BreakPinLinkTitle", "Break Pin Link");
-constexpr TextLiteral ContextResetPinTitle =
-    Loc("GraphView.ContextMenu.ResetPinValueTitle", "Reset Pin Value");
 constexpr TextLiteral ContextDeleteOrphanTitle =
     Loc("GraphView.ContextMenu.DeleteOrphanedPinTitle", "Delete Orphaned Pin");
 
@@ -964,7 +962,7 @@ bool GraphCanvas::ResetPinValue(const GraphPinRef& pin) noexcept {
         }
     }
 
-    return RunContextCommand(list, Text(ContextResetPinTitle));
+    return RunContextCommand(list, GraphPinValueWriter::ResetTitle());
 }
 
 bool GraphCanvas::DeleteOrphanedPin(const GraphPinRef& pin) noexcept {

@@ -75,9 +75,10 @@ public:
         return false;
     }
 
-    // 끌 때 붙을 시간들을 out 끝에 더한다. 끌기를 시작할 때 한 번 부른다. 옮기는 항목의 것은 화면이
-    // 뺀다. 오류: 할당 실패.
-    virtual Result<void> ReadSnapTimes(Array<TrackSnapTime>& out) noexcept {
+    // pressed를 끌 때 붙을 시간들을 out 끝에 더한다. 끌기를 시작할 때 BeginEdit보다 먼저 한 번
+    // 부른다. 옮기는 항목의 것은 화면이 뺀다. 오류: 할당 실패.
+    virtual Result<void> ReadSnapTimes(TrackItemId pressed, Array<TrackSnapTime>& out) noexcept {
+        (void)pressed;
         (void)out;
         return Result<void>::Success();
     }

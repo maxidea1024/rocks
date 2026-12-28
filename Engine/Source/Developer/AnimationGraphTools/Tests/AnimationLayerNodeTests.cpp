@@ -23,7 +23,7 @@ Array<uint8> LayerOf(ToolsEnv& env, Span<const StringView> inputs = {},
                      const LayerSettings& settings = {}) noexcept {
     AnimationLayerProperties properties(env.Memory());
     properties.name = settings.name.IsEmpty() ? Name() : env.N(settings.name);
-    properties.graph = settings.graph;
+    properties.graph = {settings.graph};
     properties.blendDuration = settings.blendDuration;
     properties.blendProfile = env.N("Arms");
     for (const StringView input : inputs) {

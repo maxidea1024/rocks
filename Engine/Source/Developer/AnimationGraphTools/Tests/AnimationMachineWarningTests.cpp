@@ -131,7 +131,7 @@ TEST(AnimationMachineWarnings_AutomaticWithoutPlayer) {
         TwoStateDocument scene(env);
         scene.AddAsset(AnimationReferenceKind::Clip, clip);
         AnimationClipNodeProperties properties;
-        properties.clip = clip;
+        properties.clip = {clip};
         properties.ignoreForAutomatic = ignored;
         const auto play = scene.AddEmptyState(scene.machine.graph, "Play");
         scene.ConnectIn(play.graph,

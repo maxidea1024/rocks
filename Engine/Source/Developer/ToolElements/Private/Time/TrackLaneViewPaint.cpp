@@ -51,14 +51,15 @@ Result<void> TrackLaneView::PaintBar(PaintList& list, const ShownLane& lane, con
         geometry.MakeChild(box.max - box.min, {1, 0, 0, 1, box.min.x, box.min.y}, {}, {});
     const bool selected = selection_.Contains(item.id);
     const float alpha = item.readOnly || lane.style.readOnly ? ReadOnlyAlpha : 1.0f;
-    LinearColor outline = item.color;
+    const LinearColor fill = item.color.Resolve(list.Theme(), list.ColorContext());
+    LinearColor outline = fill;
     if (selected || hovered_.id == item.id) {
         outline = list.Theme().Get(selected ? ThemeSlot::ForegroundHover : ThemeSlot::Foreground);
     }
 
     auto painted =
         list.TryAddBrush(bar,
-                         Brush::RoundedBox(WithAlpha(item.color, BarFillAlpha * alpha), BarRadius,
+                         Brush::RoundedBox(WithAlpha(fill, BarFillAlpha * alpha), BarRadius,
                                            WithAlpha(outline, selected ? 1.0f : alpha),
                                            selected ? BarSelectedOutline : BarOutline),
                          {1, 1, 1, 1}, layer);
@@ -74,7 +75,7 @@ Result<void> TrackLaneView::PaintName(PaintList& list, const ShownLane& lane,
         if (auto painted = list.TryAddBrush(
                 geometry.MakeChild(TrackItemIconSize, {1, 0, 0, 1, box.min.x, box.min.y}, {}, {}),
                 Brush::Vector(shown.item.icon, TrackItemIconSize),
-                list.Theme().Get(ThemeSlot::ForegroundHover), layer);
+                shown.item.iconColor.Resolve(list.Theme(), list.ColorContext()), layer);
             !painted) {
             return painted;
         }
@@ -134,7 +135,9 @@ Result<void> TrackLaneView::PaintKeys(PaintList& list, const ShownLane& lane,
         }
 
         return icon(center, extent, image,
-                    selection_.Contains(item.id) ? selectedInk : WithAlpha(item.color, alpha));
+                    selection_.Contains(item.id)
+                        ? selectedInk
+                        : WithAlpha(item.color.Resolve(list.Theme(), list.ColorContext()), alpha));
     };
     // 같은 픽셀에 몰린 키는 하나만 그린다. 가리킨 것, 고른 것, 맨 위(뒤)의 것 순서로 고른다.
     const auto rank = [&](TrackItemId id) noexcept {
@@ -189,7 +192,9 @@ Result<void> TrackLaneView::PaintMarkers(PaintList& list, int32 layer) const noe
     const float bottom = math::Min(static_cast<float>(total - scroll_), size.y);
     for (const MarkerLine& line : markerLines_) {
         const float x = math::Round(pixels.X(line.time));
-        const LinearColor color = selection_.Contains(line.id) ? selectedInk : line.color;
+        const LinearColor color = selection_.Contains(line.id)
+                                      ? selectedInk
+                                      : line.color.Resolve(list.Theme(), list.ColorContext());
         if (auto painted = PaintSolid(list, GetGeometry(),
                                       {{x, line.top}, {x + MarkerLineWidth, bottom}}, color, layer);
             !painted) {

@@ -1,11 +1,11 @@
 #pragma once
 
 #include <AnimationGraph/Nodes/AnimationCallParameter.h>
-#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 
@@ -22,7 +22,8 @@ struct AnimationCallGraphProperties {
     // 그래프 안에서 하나뿐인 이름이다. 불린 그래프의 상태 기계를 찾는 경로에 쓴다.
     ROCKS_PROPERTY(Edit, Category = "Call Graph") Name name;
     // 부를 AnimationGraph의 id다.
-    ROCKS_PROPERTY() Guid graph;
+    ROCKS_PROPERTY(Edit, Category = "Call Graph", AllowedTypes = "rocks::AnimationGraph")
+    AssetId graph{};
     // 불린 그래프의 입력 pose 이름이다. 빠진 것이 있으면 컴파일이 실패한다.
     ROCKS_PROPERTY(Edit, Category = "Call Graph", MaxElements = 64) Array<Name> inputs;
     // 핀으로 줄 파라미터다. 여기에 없는 것은 불린 그래프의 기본값이다.

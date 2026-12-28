@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -109,6 +110,13 @@ public:
 
     // 보이는 노드의 대리 객체다(Show 순서). 다음 Show까지 유효하다.
     Span<const ObjectHandle> Targets() const noexcept;
+
+    // 대리 객체 target이 나타내는 노드의 자리다(주석이면 node가 주석 id). 보이지 않는 객체면
+    // 비었다. 배치 함수가 고른 노드의 핀처럼 속성에 없는 것을 읽을 때 쓴다.
+    //
+    // 사용 예(배치 함수):
+    //   if (const auto place = nodes.FindPlace(layout.Targets()[0])) { ... place->node ... }
+    Optional<GraphNodePlace> FindPlace(ObjectHandle target) const noexcept;
 
     // 보이는 노드의 종류가 Show 없이 바뀐 횟수다(같은 id로 다시 만든 노드 — Flush가 센다). 바뀌면
     // 대상을 다시 준다: 종류마다 보이는 행이 다를 수 있다.

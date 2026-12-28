@@ -20,6 +20,7 @@
 #include <GraphView/GraphNodeTypeMenu.h>
 #include <GraphView/GraphInnerPinHost.h>
 #include <GraphView/GraphPinValueSink.h>
+#include <GraphView/GraphPinValueWriter.h>
 #include <GraphView/GraphNodeBodySource.h>
 #include <GraphView/GraphNodeButton.h>
 #include <GraphView/GraphNodeControls.h>
@@ -1475,10 +1476,6 @@ private:
                           uint32 user) noexcept override;
     // contextInnerPin_의 메뉴다.
     Result<SharedPtr<ui::Element>> MakeInnerPinMenu(ui::MenuBuilder& menu) noexcept;
-    // 지금 그래프 node의 입력 pin 값 명령을 list에 만든다(거부면 accepted 거짓과 사유 — 원인 로그).
-    GraphPinValueCommit BuildPinValueList(const SharedPtr<GraphViewModel>& model, Guid node,
-                                          Name pin, const nodegraph::GraphPinValue& value,
-                                          nodegraph::GraphCommandList& list) noexcept;
     // 읽지 못한 핀 값을 (노드, 핀)마다 Warning 한 번 남긴다.
     void LogPinValueIssues(const GraphNodeContent& content) noexcept;
 
@@ -2074,12 +2071,12 @@ private:
     FillMenuHandler popupFill_;
     Delegate<void()> popupClosed_;
     Array<Guid> selectionScratch_;
-    // 핀 값(NG5e2)이다: 글 칸 clipboard, 읽기 실패를 남긴 핀, 색 bracket을 연 모델(SetModel 뒤에도
-    // 그 모델에 닫는다).
+    // 핀 값(NG5e2)이다: 글 칸 clipboard, 읽기 실패를 남긴 핀, 값을 쓰는 것(색 bracket은
+    // SetModel 뒤에도 연 모델에 닫는다).
     ui::Platform platform_{};
     // 값을 읽지 못해 Warning을 남긴 핀이다(노드마다 핀 목록 — 같은 핀은 한 번).
     HashMap<Guid, Array<Name>> loggedPinValues_;
-    SharedPtr<GraphViewModel> pinValueModel_;
+    GraphPinValueWriter pinValues_;
     // 편집 명령(NG5f1)이다: 범위 명령 목록, 복사·붙여넣기 문맥, 붙이는 자리(그래프 좌표 — 비면
     // 패널 가운데), Paste 켜짐 질의가 마지막으로 남긴 클립보드 읽기 오류(같은 오류는 한 번만).
     SharedPtr<ui::CommandList> commands_;

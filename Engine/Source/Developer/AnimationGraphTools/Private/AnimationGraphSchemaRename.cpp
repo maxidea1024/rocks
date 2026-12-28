@@ -1,10 +1,8 @@
 #include "AnimationGraphPlacement.h"
+#include "AnimationNodeNames.h"
 #include "AnimationValueRecord.h"
 
-#include <AnimationGraph/AnimationNodeKeys.h>
-#include <AnimationGraph/AnimationNodeRegistry.h>
 #include <AnimationGraph/AnimationPathName.h>
-#include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
 #include <AnimationGraphTools/AnimationGraphSchema.h>
 #include <Core/Containers/Array.h>
@@ -12,8 +10,6 @@
 #include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphOwnership.h>
 #include <NodeGraph/GraphReadView.h>
-#include <NodeGraph/NodePropertyReader.h>
-#include <NodeGraph/NodePropertyWriter.h>
 
 // 화면에서 노드의 이름을 고친다(Docs/Design/AnimationGraph 16.3절). 이름의 규칙은 컴파일러와 같다.
 namespace rocks {
@@ -27,23 +23,12 @@ using nodegraph::GraphNode;
 using nodegraph::NodeNameCheck;
 using nodegraph::NodeNameIssue;
 
-constexpr StringView NameField = "name";
 constexpr StringView MachineField = "machine";
 constexpr StringView StateField = "state";
 
-// 상태 기계 그래프에서 이름을 함께 쓰는 종류다.
-constexpr bool IsMachinePart(AnimationNodeKind kind) noexcept {
-    return kind == AnimationNodeKind::State || kind == AnimationNodeKind::StateJunction ||
-           kind == AnimationNodeKind::StateAlias;
-}
-
 constexpr bool CanRename(AnimationNodeKind kind) noexcept {
-    return IsMachinePart(kind) || kind == AnimationNodeKind::StateMachine ||
+    return IsAnimationMachinePart(kind) || kind == AnimationNodeKind::StateMachine ||
            kind == AnimationNodeKind::SavePose || kind == AnimationNodeKind::CallGraph;
-}
-
-constexpr bool SharesNames(AnimationNodeKind left, AnimationNodeKind right) noexcept {
-    return left == right || (IsMachinePart(left) && IsMachinePart(right));
 }
 
 bool IsNoneText(StringView text) noexcept {
@@ -52,24 +37,12 @@ bool IsNoneText(StringView text) noexcept {
 
 // 이름만 보고 정하는 규칙이다.
 NodeNameCheck CheckText(AnimationNodeKind kind, StringView name) noexcept {
-    if (name.ByteCount() > AnimationMaxNameBytes) {
-        return {.issue = NodeNameIssue::TooLong};
-    }
-
-    if (IsNoneText(name)) {
-        return {.issue = NodeNameIssue::Reserved};
-    }
-
     const bool isInPath =
         kind == AnimationNodeKind::StateMachine || kind == AnimationNodeKind::CallGraph;
-    if (isInPath && HasAnimationPathSeparator(name)) {
-        return {.issue = NodeNameIssue::InvalidCharacter,
-                .invalidCharacter = AnimationPathSeparator};
-    }
-
+    const NodeNameCheck check = CheckAnimationNameText(name, isInPath);
     const bool isReserved =
         kind == AnimationNodeKind::CallGraph && NameTextEquals(name, AnimationPostProcessPathName);
-    return {.issue = isReserved ? NodeNameIssue::Reserved : NodeNameIssue::None};
+    return check.IsValid() && isReserved ? NodeNameCheck{.issue = NodeNameIssue::Reserved} : check;
 }
 
 // 이름 하나를 고치는 동안 쓰는 것이다.
@@ -85,7 +58,7 @@ public:
     Result<bool> HasOther(const Graph& graph, const GraphNode& node, const AnimationNodeType& type,
                           StringView name, bool onlyKind) noexcept {
         for (const Graph& each : document_.graphs) {
-            if (IsMachinePart(type.kind) && &each != &graph) {
+            if (IsAnimationMachinePart(type.kind) && &each != &graph) {
                 continue;
             }
 
@@ -93,11 +66,11 @@ public:
                 const AnimationNodeType* otherType = catalog_.Find(other.type);
                 if (otherType == nullptr || other.id == node.id ||
                     !(onlyKind ? otherType->kind == type.kind
-                               : SharesNames(otherType->kind, type.kind))) {
+                               : SharesAnimationName(otherType->kind, type.kind))) {
                     continue;
                 }
 
-                auto matches = TextIs(other, *otherType, NameField, name);
+                auto matches = TextIs(other, *otherType, AnimationNodeNameField, name);
                 if (!matches || matches.Value()) {
                     return matches;
                 }
@@ -110,24 +83,7 @@ public:
     // node의 field를 text로 바꾸는 명령을 더한다.
     Result<void> SetText(Guid graph, const GraphNode& node, const AnimationNodeType& type,
                          StringView field, StringView text) noexcept {
-        auto reader = OpenAnimationNodeProperties(type, node.properties.bytes.View(), allocator_);
-        if (!reader) {
-            return Result<void>::Failure(reader.Error());
-        }
-
-        nodegraph::NodePropertyWriter writer(allocator_, type.properties());
-        const StringView changed[] = {field};
-        if (auto copied = writer.CopyFieldsExcept(reader.Value(), changed); !copied) {
-            return copied;
-        }
-
-        if (auto written = writer.WriteText(field, text); !written) {
-            return written;
-        }
-
-        auto bytes = writer.Finish();
-        return bytes ? out_.SetNodeProperties(graph, node.id, bytes.Value().View())
-                     : Result<void>::Failure(bytes.Error());
+        return SetAnimationNodeText(graph, node, type, field, text, allocator_, out_);
     }
 
     // 저장한 pose old를 읽는 노드를 고친다.
@@ -139,7 +95,8 @@ public:
                     continue;
                 }
 
-                if (auto changed = ReplaceText(graph.id, node, *type, NameField, old, name);
+                if (auto changed =
+                        ReplaceText(graph.id, node, *type, AnimationNodeNameField, old, name);
                     !changed) {
                     return changed;
                 }
@@ -214,14 +171,7 @@ private:
     // field의 글이 같은 이름인지다. 읽을 수 없으면 거짓이다. 오류: 할당 실패.
     Result<bool> TextIs(const GraphNode& node, const AnimationNodeType& type, StringView field,
                         StringView text) noexcept {
-        auto reader = OpenAnimationNodeProperties(type, node.properties.bytes.View(), allocator_);
-        auto read =
-            reader ? reader.Value().ReadText(field) : Result<StringView>::Failure(reader.Error());
-        if (!read && read.Error() == ErrorCode::OutOfMemory) {
-            return Result<bool>::Failure(read.Error());
-        }
-
-        return Result<bool>::Success(read && NameTextEquals(read.Value(), text));
+        return IsAnimationNodeText(node, type, field, text, allocator_);
     }
 
     Result<void> ReplaceText(Guid graph, const GraphNode& node, const AnimationNodeType& type,
@@ -339,7 +289,7 @@ Result<nodegraph::NodeNameCheck> AnimationGraphSchema::BuildNodeRename(
         return Checked::Failure(isShared.Error());
     }
 
-    Result<void> built = renamer.SetText(graph.id, node, *type, NameField, name);
+    Result<void> built = renamer.SetText(graph.id, node, *type, AnimationNodeNameField, name);
     if (built && !isShared.Value() && !IsNoneText(old.Value())) {
         switch (type->kind) {
         case AnimationNodeKind::SavePose:

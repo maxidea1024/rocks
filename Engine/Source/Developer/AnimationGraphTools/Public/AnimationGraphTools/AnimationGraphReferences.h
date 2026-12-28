@@ -37,6 +37,24 @@ CollectAnimationGraphReferences(const nodegraph::GraphDocument& document,
                                 const nodegraph::NodeTypeRegistry& registry, Allocator& allocator,
                                 Array<AnimationReference>& out, bool& complete) noexcept;
 
+// node 하나가 가리키는 에셋을 out에 모은다. 순서와 겹침은 위와 같다. out은 먼저 비운다. 편집기가
+// 노드에서 에셋을 열 때 쓴다.
+//
+// 에셋을 알 수 없는 노드(모르는 종류, 다른 버전, 읽을 수 없는 속성)면 거짓이고 out은 비어 있다.
+// 재경유 같은 공용 노드는 이 카탈로그의 종류가 아니므로 역시 거짓이다.
+// 참이고 비어 있으면 에셋을 쓰지 않거나 아직 고르지 않은 노드다.
+//
+// 사용 예:
+//   Array<AnimationReference> assets(allocator);
+//   auto known = CollectAnimationNodeReferences(node, nodes.Catalog(), allocator, assets);
+//   if (known && known.Value() && assets.Size() == 1) { open(AssetId{assets[0].asset}); }
+//
+// 오류: 할당 실패.
+ROCKS_ANIMATIONGRAPHTOOLS_API Result<bool>
+CollectAnimationNodeReferences(const nodegraph::GraphNode& node,
+                               const AnimationGraphCatalog& catalog, Allocator& allocator,
+                               Array<AnimationReference>& out) noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
 
 // 맞춤이 쓰는 것이다.

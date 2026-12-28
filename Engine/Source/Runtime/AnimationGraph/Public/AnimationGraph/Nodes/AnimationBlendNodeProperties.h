@@ -2,9 +2,9 @@
 
 #include <AnimationGraph/AnimationSyncMethod.h>
 #include <AnimationGraph/AnimationSyncRole.h>
-#include <Base/Guid.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 
@@ -14,7 +14,8 @@ struct AnimationBlendNodeProperties {
     ROCKS_GENERATED_BODY()
 
     // AnimationBlend의 id다.
-    ROCKS_PROPERTY() Guid blend;
+    ROCKS_PROPERTY(Edit, Category = "Playback", AllowedTypes = "rocks::AnimationBlend")
+    AssetId blend{};
     // 거짓이면 끝에서 멈춘다.
     ROCKS_PROPERTY(Edit, Category = "Playback") bool loop = true;
     // 쓰이지 않다가 다시 쓰이면 처음부터 재생한다.

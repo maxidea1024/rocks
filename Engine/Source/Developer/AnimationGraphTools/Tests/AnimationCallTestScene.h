@@ -28,7 +28,7 @@ inline Array<uint8> CallOf(ToolsEnv& env, Guid graph, Span<const StringView> inp
                            Span<const CallPin> parameters = {}, StringView name = "Call") noexcept {
     AnimationCallGraphProperties properties(env.Memory());
     properties.name = name.IsEmpty() ? Name() : env.N(name);
-    properties.graph = graph;
+    properties.graph = {graph};
     for (const StringView input : inputs) {
         CHECK(properties.inputs.TryPushBack(env.N(input)));
     }

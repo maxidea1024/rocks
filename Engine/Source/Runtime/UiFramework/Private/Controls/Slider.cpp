@@ -128,6 +128,10 @@ void Slider::SetLocked(bool locked) noexcept {
     }
 }
 
+void Slider::SetFocusable(bool enabled) noexcept {
+    focusable_ = enabled;
+}
+
 void Slider::SetRequiresControllerLock(bool required) noexcept {
     requiresControllerLock_ = required;
     if (!required) {
@@ -228,7 +232,7 @@ bool Slider::IsInteractable() const noexcept {
 }
 
 bool Slider::SupportsKeyboardFocus() const noexcept {
-    return true;
+    return focusable_;
 }
 
 KeyReply Slider::OnKeyEvent(const KeyEvent& key) noexcept {

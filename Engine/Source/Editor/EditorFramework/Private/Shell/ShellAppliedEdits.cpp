@@ -53,6 +53,12 @@ void AppliedEditsHold::SetLive(bool live) noexcept {
     }
 }
 
+void AppliedEditsHold::UpdateOnRequestOnly() noexcept {
+    if (owner_ != nullptr) {
+        owner_->edits_.UpdateOnRequestOnly(asset_);
+    }
+}
+
 Result<void> AppliedEditsHold::SetUse(const AssetCopyUse& use) noexcept {
     return owner_ != nullptr ? owner_->edits_.SetUse(asset_, use)
                              : Result<void>::Failure(ErrorCode::NotReady);
@@ -68,8 +74,8 @@ bool AppliedEditsHold::IsUpdating() const noexcept {
     return owner_ != nullptr && owner_->edits_.IsUpdating();
 }
 
-Result<bool> AppliedEditsHold::UpdatePreview() noexcept {
-    return owner_ != nullptr ? owner_->edits_.UpdatePreview(asset_)
+Result<bool> AppliedEditsHold::UpdatePreview(PreviewChange change) noexcept {
+    return owner_ != nullptr ? owner_->edits_.UpdatePreview(asset_, change)
                              : Result<bool>::Failure(ErrorCode::NotReady);
 }
 
