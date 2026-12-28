@@ -1,5 +1,6 @@
 #include <ControlRigTools/ControlRigCook.h>
 
+#include "ControlRigCookFunctions.h"
 #include "ControlRigToolsLog.h"
 
 #include <AssetNugget/NuggetKey.h>
@@ -166,6 +167,12 @@ Result<void> ControlRigCookProcessor::Cook(CookContext& context) const noexcept 
         return CookFail(context, AssetDiagnosticCode::None, nodes.Error());
     }
 
+    // 패키지를 여는 동안 에셋을 빌리고 있지 않는다.
+    ControlRigCookFunctions functions(*context.allocator);
+    if (auto gathered = functions.Gather(context, asset.Value(), *nodes.Value()); !gathered) {
+        return CookFail(context, AssetDiagnosticCode::None, gathered.Error());
+    }
+
     Array<uint8> program(*context.allocator);
     {
         auto borrowed = registry.Resolve<ControlRig>(access, asset.Value());
@@ -181,7 +188,8 @@ Result<void> ControlRigCookProcessor::Cook(CookContext& context) const noexcept 
             context.profile == nullptr || context.profile->controlRigDebugNodes;
         auto compiled = CompileControlRigAsset(
             rig, *nodes.Value(), *context.allocator, diagnostics, program, nullptr,
-            keepsDebugNodes ? ControlRigDebugNodes::Keep : ControlRigDebugNodes::Remove);
+            keepsDebugNodes ? ControlRigDebugNodes::Keep : ControlRigDebugNodes::Remove,
+            &functions);
         const uint64 first = LogDiagnostics(diagnostics, rig.Id(), *registry.Names());
         if (!compiled) {
             return CookFail(context,

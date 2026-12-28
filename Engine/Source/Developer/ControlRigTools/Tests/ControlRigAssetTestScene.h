@@ -105,7 +105,11 @@ struct AssetScene {
     }
 
     ControlRig& Rig() noexcept {
-        ControlRig* const found = asset_test::Pointer<ControlRig>(Registry(), rig.object);
+        return RigOf(rig);
+    }
+
+    ControlRig& RigOf(const TestPackage& target) noexcept {
+        ControlRig* const found = asset_test::Pointer<ControlRig>(Registry(), target.object);
         if (found == nullptr) {
             platform::Fatal("Control rig test asset is missing");
         }
@@ -121,9 +125,13 @@ struct AssetScene {
 
     // content의 문서와 변수를 에셋에 옮긴다.
     void Put(CompileScene& content) noexcept {
+        PutInto(rig, content);
+    }
+
+    void PutInto(const TestPackage& target, CompileScene& content) noexcept {
         content.Canonicalize();
-        Rig().document = Move(content.document);
-        Rig().variables = Move(content.variables);
+        RigOf(target).document = Move(content.document);
+        RigOf(target).variables = Move(content.variables);
     }
 
     // hand 본의 자리를 옮기고 그 자리를 읽어 적는 그래프다. 처음 적는 값은 3이다.
@@ -148,7 +156,7 @@ struct AssetScene {
     Result<void> Cook(const TestPackage& target, uint64 id, CookedFile& out) noexcept {
         entry.id = asset_test::FixedId(id);
         CookContext context;
-        context.allocator = &env.allocator;
+        context.allocator = cookAllocator != nullptr ? cookAllocator : &env.allocator;
         context.registry = &Registry();
         context.access = Registry().OwnerAccess();
         context.package = target.package;
@@ -159,6 +167,7 @@ struct AssetScene {
         context.sink = &out.sink;
         context.failure = &out.failure;
         context.warnings = &out.warnings;
+        context.dependencies = dependencies;
         return processor.Cook(context);
     }
 
@@ -181,6 +190,9 @@ struct AssetScene {
     TargetProfile profile;
     AssetIndexEntry entry;
     ControlRigCookProcessor processor;
+    // 쿠킹이 다른 에셋을 여는 곳과 쓰는 할당자다. 비우면 열 수 없고, 장면의 것을 쓴다.
+    CookDependencyOpener* dependencies = nullptr;
+    Allocator* cookAllocator = nullptr;
     bool ready = false;
 };
 
