@@ -123,6 +123,12 @@ public:
     // done을 부르지 않게 하고 남은 요청과 읽기를 버린다. 이미 보낸 요청은 그려질 수 있다. 모르는
     // 번호는 무시한다.
     void CancelGroup(uint64 number) noexcept;
+    // 열린 묶음에서 곧바로 거절된 부르기의 첫 오류다. 없으면 None이다. 스크립트처럼 돌려주는 값을
+    // 볼 수 없는 쪽이 부른 뒤 누가 틀렸는지 가린다.
+    ErrorCode GroupError() const noexcept {
+        return drawing_.GroupError();
+    }
+
     // 다음에 부를 때까지 열린 묶음이 target에 쓰는 것을 거절한다(InvalidArgument와 Warning). 빈
     // 값을 주면 푼다. 읽기용으로 준 대상에 스크립트가 그리지 못하게 한다.
     void ProtectInGroup(const RenderTargetRef& target) noexcept;

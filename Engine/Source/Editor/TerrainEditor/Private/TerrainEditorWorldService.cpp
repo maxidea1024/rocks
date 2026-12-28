@@ -6,6 +6,7 @@
 #include "TerrainEditorAssetOpen.h"
 #include "TerrainEditorLog.h"
 #include "TerrainPolyteSaving.h"
+#include "TerrainSceneBrushRenderer.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -177,6 +178,14 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
         return Result<void>::Failure(made.Error());
     }
 
+    auto brushRenderer = UniquePtr<TerrainSceneBrushRenderer>::TryMake(TerrainAllocator(), world);
+    if (!brushRenderer) {
+        Log::Error(LogTerrainEditor,
+                   "The renderer of the terrain script brushes could not be made: {Error}",
+                   ErrorCodeName(brushRenderer.Error()));
+        return Result<void>::Failure(brushRenderer.Error());
+    }
+
     auto boxes = UniquePtr<TerrainSplineWorldMeshBoxes>::TryMake(TerrainAllocator(), world);
     auto meshes = boxes ? UniquePtr<TerrainEditorSplineMeshUpdate>::TryMake(
                               TerrainAllocator(), world, history, *boxes.Value())
@@ -220,9 +229,11 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
     }
 
     grass.Value()->SetRenderer(self.grassRenderer_);
+    made.Value()->Brushes().SetRenderer(brushRenderer.Value().Get());
     Entry entry;
     entry.world = &world;
     entry.history = &history;
+    entry.brushRenderer = Move(brushRenderer.Value());
     entry.merge = Move(made.Value());
     entry.splineMeshBoxes = Move(boxes.Value());
     entry.splineMeshes = Move(meshes.Value());
@@ -312,6 +323,7 @@ void TerrainEditorWorldService::Ended(void* context, World& world) noexcept {
     // 빼면서 부서지는 표시와 grass map 만들기가 스스로 걷는다.
     self.entries_[index].holes->Detach();
     self.entries_[index].merge->Detach();
+    self.entries_[index].merge->Brushes().SetRenderer(nullptr);
     if (auto removed = self.entries_.TryRemoveAtSwap(index); !removed) {
         platform::Fatal("A terrain merge processor entry could not be removed");
     }
@@ -418,6 +430,7 @@ void TerrainEditorWorldService::Ticked(void* context, World& world) noexcept {
 
     Entry& entry = self.entries_[index];
     entry.merge->PatchBindings().RunCommands();
+    entry.merge->Brushes().RunCommands();
     entry.merge->Tick();
     self.ReportMissingPatchLevels(*entry.merge);
     entry.splineMeshes->Tick();
@@ -442,6 +455,7 @@ void TerrainEditorWorldService::Suspended(void* context, World& world) noexcept 
     auto& self = *static_cast<TerrainEditorWorldService*>(context);
     const usize index = self.IndexOf(world);
     if (index != self.entries_.Size()) {
+        self.entries_[index].merge->Brushes().Cancel();
         self.entries_[index].grass->Suspend();
         self.entries_[index].grassProgress->Update(0);
     }

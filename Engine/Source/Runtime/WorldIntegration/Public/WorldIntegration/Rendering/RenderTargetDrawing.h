@@ -79,6 +79,9 @@ public:
         return openGroup_ != 0;
     }
 
+    // 열린 묶음의 첫 오류다. 열린 묶음이 없거나 오류가 없으면 None이다.
+    ErrorCode GroupError() const noexcept;
+
     // 끝나지 않은 묶음이 있는가다. 읽기만 남았어도 참이다.
     bool HasGroups() const noexcept {
         return !groups_.IsEmpty();

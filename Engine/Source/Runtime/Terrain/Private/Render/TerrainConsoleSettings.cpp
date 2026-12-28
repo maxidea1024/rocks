@@ -133,6 +133,19 @@ Result<void> ForgetMissingPatches(cvar::CommandContext&) noexcept {
     return Result<void>::Success();
 }
 
+// 규칙은 위와 같다.
+constinit uint32 UpdateBrushesSerial = 0;
+
+Result<void> UpdateBrushes(cvar::CommandContext&) noexcept {
+    ++UpdateBrushesSerial;
+    return Result<void>::Success();
+}
+
+constinit cvar::ConsoleCommand UpdateBrushesCommand =
+    cvar::Command<&UpdateBrushes>("terrain.update_brushes")
+        .Help("Runs every terrain script brush of the open level again, also those that are up to "
+              "date or failed. Use it after changing a material or a texture that a brush reads");
+
 constinit cvar::ConsoleCommand FixPatchBindingsCommand =
     cvar::Command<&FixPatchBindings>("terrain.fix_patch_bindings")
         .Help("Assigns every terrain patch of the open level that is not assigned correctly to a "
@@ -243,9 +256,10 @@ Result<void> RegisterTerrainConsoleSettings(config::ConfigContext& context) noex
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    if (auto registered = context.Register(DebugViewModeVar, SplineFalloffModulationVar,
-                                           GrassMapMaxRenderingVar, GrassMapRebuildCommand,
-                                           FixPatchBindingsCommand, ForgetMissingPatchesCommand);
+    if (auto registered =
+            context.Register(DebugViewModeVar, SplineFalloffModulationVar, GrassMapMaxRenderingVar,
+                             GrassMapRebuildCommand, FixPatchBindingsCommand,
+                             ForgetMissingPatchesCommand, UpdateBrushesCommand);
         !registered) {
         return registered;
     }
@@ -299,6 +313,10 @@ uint32 ConsoleFixPatchBindingsSerial() noexcept {
 
 uint32 ConsoleForgetMissingPatchesSerial() noexcept {
     return terrain_console_detail::ForgetMissingPatchesSerial;
+}
+
+uint32 ConsoleUpdateBrushesSerial() noexcept {
+    return terrain_console_detail::UpdateBrushesSerial;
 }
 #endif
 

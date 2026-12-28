@@ -442,6 +442,16 @@ void RenderTargetDrawing::NoteGroupError(ErrorCode error) noexcept {
     }
 }
 
+ErrorCode RenderTargetDrawing::GroupError() const noexcept {
+    for (const Group& group : groups_) {
+        if (group.number == openGroup_) {
+            return group.error;
+        }
+    }
+
+    return ErrorCode::None;
+}
+
 RenderTargetDrawing::Group* RenderTargetDrawing::FindGroup(uint64 number) noexcept {
     for (Group& group : groups_) {
         if (group.number == number) {

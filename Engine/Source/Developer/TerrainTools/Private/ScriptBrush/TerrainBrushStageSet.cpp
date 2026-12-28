@@ -3,11 +3,12 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainBrushPaintLayers.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Error.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Move.h>
-#include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <Object/ObjectRegistry.h>
 #include <Terrain/Brushes/TerrainBrush.generated.h>
@@ -27,19 +28,6 @@ namespace {
 bool BrushStageAccepts(TerrainScriptBrushProblem problem) noexcept {
     return problem == TerrainScriptBrushProblem::None ||
            problem == TerrainScriptBrushProblem::PaintLayerMissing;
-}
-
-// 이름이 name인 칠 layer의 정의 에셋이다. 지형에 없으면 null이다.
-AssetId BrushStagePaintLayer(World& world, const TerrainInfo& info, StringView text) noexcept {
-    const NamePool* const pool = world.Objects().Names();
-    if (pool == nullptr) {
-        return {};
-    }
-
-    auto name = pool->TryFind(text);
-    const TerrainInfoLayer* const layer =
-        name && !name.Value().IsNone() ? info.FindLayer(name.Value()) : nullptr;
-    return layer != nullptr ? layer->layerInfo : AssetId{};
 }
 
 Result<void> BrushStageAddPaintLayer(const AssetId& layerInfo, TerrainBrushStage& stage) noexcept {
@@ -76,7 +64,7 @@ Result<void> BrushStageAddBrush(World& world, const TerrainInfo& info,
 
         for (usize index = 0; changesWeights && index < value.AffectedLayers().Size(); ++index) {
             const AssetId paintLayer =
-                BrushStagePaintLayer(world, info, value.AffectedLayers()[index].View());
+                FindTerrainBrushPaintLayer(world, info, value.AffectedLayers()[index].View());
             isUsed = isUsed || !paintLayer.IsNull();
             if (auto added = BrushStageAddPaintLayer(paintLayer, stage); !added) {
                 return added;

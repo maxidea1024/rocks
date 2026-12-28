@@ -92,7 +92,7 @@ public:
     // 놓을 grass나 견줄 Polyte 묶음이 남았으면 화면이 가만히 있어도 편집 World의 프레임을 이어
     // 간다.
     bool WantsEditorFrame() const noexcept override {
-        return grass_.HasPendingWork() || HasGrassMapsPending() ||
+        return grass_.HasPendingWork() || HasGrassMapsPending() || HasBrushesPending() ||
                (world_ != nullptr && polyte_.HasPendingWork(*world_, renderInputSerial_));
     }
 
@@ -417,6 +417,12 @@ public:
         grassMapsPending_ = isPending;
     }
 
+    // 그릴 스크립트 brush나 기다리는 결과가 남았음을 알린다(에디터의 TerrainEditorBrushes).
+    // 프레임은 위와 같다.
+    void SetBrushesPending(bool isPending) noexcept {
+        brushesPending_ = isPending;
+    }
+
     // World 질의다(2.7절 TN2c2b·4.4절 — UE ULandscapeInfo·ALandscapeProxy 질의). 지금 높이 소스는
     // component 편집 소스의 병합 높이라 에디터 데이터 빌드에만 있다(쿠킹 소스와 게임 빌드는 TN3).
     // "지형 정점 공간"은 x·y가 지형 정점 좌표(quad 단위), z가 로컬 높이(cm, Actor scale 전)다
@@ -563,6 +569,14 @@ private:
                                        const TerrainMaterialParameterValue& value, bool canApply,
                                        uint64 previousRevision, uint64 revision) noexcept;
 
+    bool HasBrushesPending() const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        return brushesPending_;
+#else
+        return false;
+#endif
+    }
+
     bool HasGrassMapsPending() const noexcept {
 #if ROCKS_WITH_EDITOR_DATA
         return grassMapsPending_;
@@ -698,6 +712,7 @@ private:
     // 마지막으로 준 병합 번호다(TerrainInfo::MergedRevision).
     uint64 mergedRevision_ = 0;
     bool grassMapsPending_ = false;
+    bool brushesPending_ = false;
 #endif
     // GUID 순이다(GuidLess — 순회가 결정적).
     Array<UniquePtr<TerrainInfo>> infos_{TerrainAllocator()};

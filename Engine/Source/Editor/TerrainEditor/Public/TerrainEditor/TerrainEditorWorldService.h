@@ -40,6 +40,7 @@ class TerrainEditorSplineMeshUpdate;
 class TerrainGrassBuilder;
 class TerrainGrassMapRenderer;
 class TerrainGrassProgress;
+class TerrainSceneBrushRenderer;
 class TerrainWorldDisplay;
 class World;
 
@@ -238,6 +239,8 @@ private:
     struct Entry {
         World* world = nullptr;
         editor::TransactionHistory* history = nullptr;
+        // merge가 빌리므로 먼저 둔다.
+        UniquePtr<TerrainSceneBrushRenderer> brushRenderer;
         UniquePtr<TerrainEditorMerge> merge;
         // splineMeshes가 빌리므로 먼저 두어 나중에 부순다.
         UniquePtr<TerrainSplineWorldMeshBoxes> splineMeshBoxes;
@@ -257,7 +260,8 @@ private:
     static void Saving(void* context, World& world, AssetId level, bool copy) noexcept;
     static void PackagesChanged(void* context, World& world, Span<const AssetId> packages) noexcept;
     static void Ticked(void* context, World& world) noexcept;
-    // Tryout 동안 grass map 만들기의 프레임 요구와 배경 작업 표시를 거둔다.
+    // Tryout 동안 grass map 만들기의 프레임 요구와 배경 작업 표시를 거두고, 도는 스크립트 brush를
+    // 버린다.
     static void Suspended(void* context, World& world) noexcept;
 
     // 낡은 grass map을 조금 만들고 상태 표시줄의 작업을 맞춘다.
