@@ -263,6 +263,10 @@ public:
             Span<const render::RenderInstanceTransform>(transforms_, VirtualTextureKindCount);
     }
 
+    void SetViewMode(render::RenderViewMode mode) noexcept {
+        view_.viewMode = mode;
+    }
+
     void Disable() noexcept {
         settings_.virtualTexture.enabled = false;
     }
@@ -690,6 +694,9 @@ private:
         const int32 left = static_cast<int32>(cell % VirtualTextureColumns) * CellPixels;
         const int32 top = static_cast<int32>(cell / VirtualTextureColumns) * CellPixels;
         const double tolerance = VirtualTextureTolerance(stage, cell);
+        double border[3] = {};
+        const bool hasBorder = ExpectVirtualTextureBorder(stage, cell, border);
+        uint32 onBorder = 0;
         double worst = 0.0;
         uint32 compared = 0;
         uint32 wrong = 0;
@@ -706,6 +713,11 @@ private:
                 ++compared;
                 double actual[3] = {};
                 ReadTexel(bytes, left + x, top + y, actual);
+                if (hasBorder && IsSameColor(actual, border, tolerance)) {
+                    ++onBorder;
+                    continue;
+                }
+
                 bool same = true;
                 for (uint32 channel = 0; channel < 3; ++channel) {
                     const double difference = math::Abs(actual[channel] - wanted[channel]);
@@ -725,7 +737,25 @@ private:
 
         printf("    scene VT %s, %s, cell %u: largest difference %.4f, %u of %u pixels wrong\n",
                stage.name, pathName_, cell, worst, wrong, compared);
+        // 어느 판에나 페이지의 경계가 지나가고, 선은 가늘다.
+        if (hasBorder && (onBorder == 0 || onBorder * 4 > compared)) {
+            printf("    scene VT %s, %s, cell %u: %u of %u pixels are on page borders\n",
+                   stage.name, pathName_, cell, onBorder, compared);
+            return false;
+        }
+
         return wrong == 0 && compared != 0;
+    }
+
+    static bool IsSameColor(const double (&left)[3], const double (&right)[3],
+                            double tolerance) noexcept {
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            if (!(math::Abs(left[channel] - right[channel]) <= tolerance)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // 칸 안의 픽셀 가운데가 판의 가운데에서 얼마나 떨어졌는지다(판의 폭에 대한 비율).
@@ -847,6 +877,17 @@ bool RunStage(VirtualTextureSceneRunner& runner, const VirtualTextureStage& stag
            runner.CheckView(stage);
 }
 
+// 같은 장면을 보기 모드로 그린다(9.1.5절). stage의 나머지는 그대로다.
+bool RunView(VirtualTextureSceneRunner& runner, VirtualTextureStage stage, const char* name,
+             render::RenderViewMode mode) noexcept {
+    stage.name = name;
+    stage.viewMode = mode;
+    runner.SetViewMode(mode);
+    const bool ok = runner.Settle(stage.name) && runner.CheckView(stage);
+    runner.SetViewMode(render::RenderViewMode::Lit);
+    return ok;
+}
+
 void RunEnabledStages(VirtualTextureSceneRunner& runner, const char* name,
                       void (*check)(bool, const char*) noexcept) noexcept {
     // 앞 단계가 틀려도 뒤 단계의 결과를 본다.
@@ -854,6 +895,10 @@ void RunEnabledStages(VirtualTextureSceneRunner& runner, const char* name,
     stage.name = "uncompressed";
     check(RunStage(runner, stage),
           "every plate reads what was written to its virtual texture, at the expected mip level");
+    check(RunView(runner, stage, "residency view", render::RenderViewMode::VirtualTextureResidency),
+          "the residency view mode shows settled pages in green and other surfaces in gray");
+    check(RunView(runner, stage, "pages view", render::RenderViewMode::VirtualTexturePages),
+          "the pages view mode shows the color of the read mip level and thin page borders");
     runner.Compress();
     stage.name = "compressed";
     stage.isCompressed = true;
@@ -898,6 +943,9 @@ void RunPath(const VirtualTextureSceneInput& input, render::RenderPath path, con
         check(RunStage(runner, stage),
               "without virtual textures every plate reads the empty values and the primitives that "
               "only drew into them show up");
+        check(RunView(runner, stage, "disabled residency view",
+                      render::RenderViewMode::VirtualTextureResidency),
+              "without virtual textures the residency view mode shows every surface in gray");
     }
 
     runner.Close();

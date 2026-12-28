@@ -20,6 +20,8 @@ struct LevelViewportInstanceSettings {
     // 볼륨 라이트맵의 표본을 보이는가다(Docs/Design/Ignis 14.19.7절 — UE도 표시 설정을 viewport마다
     // 저장한다).
     ROCKS_PROPERTY() bool volumeLightmapSamples = false;
+    // 가상 텍스처에만 그리는 물체도 보이는가다(Docs/Design/VirtualTexture 9.1.5절).
+    ROCKS_PROPERTY() bool virtualTexturePrimitives = false;
 };
 
 } // namespace rocks::editor

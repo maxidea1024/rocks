@@ -4,6 +4,8 @@
 #include <Core/Math/Rotator.h>
 #include <Platform/PlatformMath.h>
 #include <RenderData/VirtualTextureEnums.h>
+#include <Renderer/VirtualTextureViewColors.h>
+#include <Shared/VirtualTextureViewColors.h>
 
 namespace sandbox {
 
@@ -207,6 +209,76 @@ void ExpectLevel(const VirtualTextureStage& stage, double level, double u,
     }
 }
 
+// 보기 모드에서 판이 읽는 level이다. 픽셀 셰이더가 가상 텍스처를 읽지 않으면 거짓이다. 데칼은 색을
+// 더하지 않아 아래의 판이 보인다.
+bool FindReadLevel(const VirtualTextureStage& stage, uint32 cell, uint32& level) noexcept {
+    if (!stage.isEnabled) {
+        return false;
+    }
+
+    level = static_cast<uint32>(AutomaticLevel);
+    if (cell < VirtualTextureKindCount) {
+        return true;
+    }
+
+    switch (static_cast<VirtualTextureCell>(cell)) {
+    case VirtualTextureCell::Masked:
+    case VirtualTextureCell::Translucent:
+    case VirtualTextureCell::VolumeLit:
+    case VirtualTextureCell::MipAutomatic:
+        return true;
+    case VirtualTextureCell::MipLevel:
+        level = static_cast<uint32>(GivenLevel);
+        return true;
+    case VirtualTextureCell::MipBias:
+        level = static_cast<uint32>(BiasedLevel);
+        return true;
+    case VirtualTextureCell::DerivativeUv:
+    case VirtualTextureCell::DerivativeWorld:
+        level = static_cast<uint32>(DerivativeLevel);
+        return true;
+    default:
+        return false;
+    }
+}
+
+// 칸에서 읽은 색 color가 화면에 남기는 색이다. 더하는 판 셋은 배경 위에 쌓인다.
+void SetViewColor(uint32 cell, const Vec3& color, double (&out)[3]) noexcept {
+    SetColor(out, color.x, color.y, color.z);
+    if (static_cast<VirtualTextureCell>(cell) == VirtualTextureCell::Translucent) {
+        const Vec3 background = render::VirtualTextureUnreadColor();
+        SetColor(out, background.x + 3.0 * color.x, background.y + 3.0 * color.y,
+                 background.z + 3.0 * color.z);
+    }
+}
+
+// 자리 잡은 뒤의 보기 모드다. 읽는 판은 요청한 level을 그대로 얻는다.
+bool ExpectView(const VirtualTextureStage& stage, uint32 cell, double u,
+                double (&out)[3]) noexcept {
+    uint32 level = 0;
+    const bool isMasked = static_cast<VirtualTextureCell>(cell) == VirtualTextureCell::Masked;
+    if (!FindReadLevel(stage, cell, level)) {
+        // 가상 텍스처를 끄면 더하는 판도 회색을 더하고, 잘리는 판은 모두 잘린다.
+        const bool drawsUnread = !isMasked;
+        SetViewColor(drawsUnread ? cell : 0, render::VirtualTextureUnreadColor(), out);
+        return true;
+    }
+
+    if (isMasked && IsNear(u, 0.5, EdgeMargin)) {
+        return false;
+    }
+
+    if (isMasked && u < 0.5) {
+        SetViewColor(cell, render::VirtualTextureUnreadColor(), out);
+    } else if (stage.viewMode == render::RenderViewMode::VirtualTextureResidency) {
+        SetViewColor(cell, render::VirtualTextureResidencyColor(0), out);
+    } else {
+        SetViewColor(cell, render::VirtualTextureLevelColor(level), out);
+    }
+
+    return true;
+}
+
 } // namespace
 
 Vec3d VirtualTextureCellCenter(uint32 cell) noexcept {
@@ -231,6 +303,10 @@ bool ExpectVirtualTexturePixel(const VirtualTextureStage& stage, uint32 cell, do
                                double (&out)[3]) noexcept {
     if (u < PlateMargin || u > 1.0 - PlateMargin || v < PlateMargin || v > 1.0 - PlateMargin) {
         return false;
+    }
+
+    if (stage.viewMode != render::RenderViewMode::Lit) {
+        return ExpectView(stage, cell, u, out);
     }
 
     if (cell < VirtualTextureKindCount) {
@@ -288,6 +364,19 @@ bool ExpectVirtualTexturePixel(const VirtualTextureStage& stage, uint32 cell, do
         SetColor(out, 0.0, 0.0, 0.0);
         return true;
     }
+}
+
+bool ExpectVirtualTextureBorder(const VirtualTextureStage& stage, uint32 cell,
+                                double (&out)[3]) noexcept {
+    uint32 level = 0;
+    if (stage.viewMode != render::RenderViewMode::VirtualTexturePages ||
+        !FindReadLevel(stage, cell, level)) {
+        return false;
+    }
+
+    constexpr float Scale = render::virtual_texture_view_colors::VirtualTexturePageBorderScale;
+    SetViewColor(cell, render::VirtualTextureLevelColor(level) * Scale, out);
+    return true;
 }
 
 double VirtualTextureTolerance(const VirtualTextureStage& stage, uint32 cell) noexcept {

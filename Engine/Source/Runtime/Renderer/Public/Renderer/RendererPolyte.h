@@ -116,8 +116,8 @@ private:
     };
 
     void ApplyCapacity() noexcept;
-    // 장치와 셰이더가 Polyte를 그릴 수 있다.
-    bool IsUsable() const noexcept {
+    // 장치와 셰이더가 Polyte를 그릴 수 있다. 설정과 열기의 실패는 보지 않는다.
+    bool HasDeviceSupport() const noexcept {
         return caps_.supported && caps_.deferredShaders;
     }
 

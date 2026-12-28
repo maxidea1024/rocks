@@ -79,7 +79,9 @@ constexpr TextLiteral EditorViewportOptimizationLabel =
     Loc("EditorViewport.Toolbar.OptimizationViewmodes", "Optimization Viewmodes");
 constexpr TextLiteral EditorViewportOptimizationToolTip =
     Loc("EditorViewport.Toolbar.OptimizationViewmodesToolTip", "Select optimization visualizer");
-// Show 메뉴의 하위 메뉴다(UE SFG_Visualize).
+// Show 메뉴의 하위 메뉴다(UE SFG_Developer·SFG_Visualize).
+constexpr TextLiteral EditorViewportDeveloperLabel =
+    Loc("EditorViewport.Toolbar.Developer", "Developer");
 constexpr TextLiteral EditorViewportVisualizeLabel =
     Loc("EditorViewport.Toolbar.Visualize", "Visualize");
 constexpr TextLiteral EditorViewportCommonShowFlagsHeading =
@@ -396,6 +398,24 @@ void AddAllShowFlags(ui::MenuBuilder& menu, EditorViewportDisplay& display) noex
                     Move(action));
 }
 
+// 토글 하나가 든 하위 메뉴다. 묶지 않은 명령이면 놓지 않는다(에셋 창의 viewport). label은 이 파일의
+// 상수라 메뉴보다 오래 산다.
+void AddShowFlagMenu(ui::MenuBuilder& menu, const EditorViewportToolbarTarget& target,
+                     const TextLiteral& label, const Guid& command) noexcept {
+    if (target.commands == nullptr || !target.commands->IsMapped(command)) {
+        return;
+    }
+
+    const EditorViewportToolbarTarget* shown = &target;
+    const TextLiteral* name = &label;
+    menu.AddSubMenu(Text(label), ui::MenuFill::CreateLambda([shown, name, command](
+                                                                ui::MenuBuilder& sub) noexcept {
+                        sub.BeginSection(Text(*name));
+                        AddViewportCommand(sub, *shown, command, ui::MenuCheckKind::Check);
+                        return Result<void>::Success();
+                    }));
+}
+
 Result<void> FillShow(ui::MenuBuilder& menu, Allocator&,
                       const EditorViewportToolbarTarget& target) noexcept {
     AddViewportCommand(menu, target, EditorViewportUseDefaultShowFlagsCommand,
@@ -417,21 +437,11 @@ Result<void> FillShow(ui::MenuBuilder& menu, Allocator&,
     }
 
     AddAllShowFlags(menu, *target.view);
-    // Visualize도 All Show Flags의 하위 메뉴다(UE FShowFlagMenuCommands).
-    if (target.commands == nullptr ||
-        !target.commands->IsMapped(EditorViewportToggleVolumeLightmapSamplesCommand)) {
-        return Result<void>::Success();
-    }
-
-    const EditorViewportToolbarTarget* shown = &target;
-    menu.AddSubMenu(Text(EditorViewportVisualizeLabel),
-                    ui::MenuFill::CreateLambda([shown](ui::MenuBuilder& sub) noexcept {
-                        sub.BeginSection(Text(EditorViewportVisualizeLabel));
-                        AddViewportCommand(sub, *shown,
-                                           EditorViewportToggleVolumeLightmapSamplesCommand,
-                                           ui::MenuCheckKind::Check);
-                        return Result<void>::Success();
-                    }));
+    // Developer와 Visualize도 All Show Flags의 하위 메뉴다(UE FShowFlagMenuCommands의 순서).
+    AddShowFlagMenu(menu, target, EditorViewportDeveloperLabel,
+                    EditorViewportToggleVirtualTexturePrimitivesCommand);
+    AddShowFlagMenu(menu, target, EditorViewportVisualizeLabel,
+                    EditorViewportToggleVolumeLightmapSamplesCommand);
     return Result<void>::Success();
 }
 

@@ -208,6 +208,12 @@ public:
         return system_;
     }
 
+    // 피드백 칸 하나가 맡는 화면 타일의 한 변이다. 한 바퀴는 이것의 제곱 프레임이다. 칸이 모자란
+    // 화면은 더 큰 타일을 쓴다.
+    uint32 FeedbackTileSize() const noexcept {
+        return settings_.feedbackTileSize;
+    }
+
     usize PoolCount() const noexcept {
         return pools_.Size();
     }

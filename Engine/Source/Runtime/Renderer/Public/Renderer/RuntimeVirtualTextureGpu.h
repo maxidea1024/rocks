@@ -23,6 +23,7 @@ class Device;
 
 namespace rocks::render {
 
+class PostCanvasText;
 class RenderMaterialTable;
 class RenderMeshTable;
 class RenderScene;
@@ -144,6 +145,16 @@ public:
         feedback.OpenScene(frame, scene, renderSizes, textures_);
     }
 
+    // 통계를 화면에 적는 설정(render.virtual_texture.stats)이 켜졌는지다.
+    bool ShowsStatistics() const noexcept {
+        return settings_.showStatistics;
+    }
+
+    // 장면의 통계를 크기가 size인 화면의 오른쪽 위에 적는다(9.1.5절). 이 장면의 Update 뒤, 다음
+    // 장면의 Update 앞에 부른다. 이 프레임에 페이지를 고르지 않은 장면이면 페이지의 수는 0이다.
+    void AddStatisticsText(const graphics::Device& device, const RenderSceneId& scene, IntVec2 size,
+                           PostCanvasText& canvas) const noexcept;
+
     const RuntimeVirtualTextures& Textures() const noexcept {
         return runtimeTextures_;
     }
@@ -202,6 +213,10 @@ private:
     uint32 drawFailures_ = 0;
     // BeginFrame을 부른 프레임이다.
     uint64 frame_ = 0;
+    // System().Statistics()가 어느 장면의 것인가다. 마지막 Update가 페이지를 고르지 않았으면
+    // 거짓이다.
+    RenderSceneId statisticsScene_;
+    bool hasStatistics_ = false;
     // BeginFrame 뒤 Complete를 기다린다.
     bool isPending_ = false;
     bool isOpen_ = false;

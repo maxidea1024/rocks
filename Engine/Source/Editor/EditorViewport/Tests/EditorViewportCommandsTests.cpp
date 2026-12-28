@@ -81,21 +81,26 @@ TEST(EditorViewport_CommandsDefine) {
     REQUIRE(set.Find(editor::EditorViewportToggleGameExposureCommand) != nullptr);
     CHECK(ChordOf(set, editor::EditorViewportToggleGameExposureCommand) == ui::KeyChord{});
 
-    // 정의 순서는 보기 종류 일곱 → 보기 모드 아홉 → Realtime → Frame Selected → Grid → 기본
-    // 보기 → 볼륨 표본 → 노출이다.
+    // 정의 순서는 보기 종류 일곱 → 보기 모드 열하나 → Realtime → Frame Selected → Grid → 기본
+    // 보기 → 볼륨 표본 → 가상 텍스처의 물체 → 노출이다.
     CHECK(set.Commands()[0].id == editor::EditorViewportPerspectiveCommand);
     CHECK(set.Commands()[7].id == editor::EditorViewportLitModeCommand);
     CHECK(set.Commands()[13].id == editor::EditorViewportLightmapDensityModeCommand);
     CHECK(set.Commands()[14].id == editor::EditorViewportStationaryLightOverlapModeCommand);
     CHECK(set.Commands()[15].id == editor::EditorViewportLightmapTexelsModeCommand);
-    CHECK(set.Commands()[16].id == editor::EditorViewportToggleRealtimeCommand);
-    CHECK(set.Commands()[17].id == editor::EditorViewportFrameSelectedCommand);
-    CHECK(set.Commands()[18].id == editor::EditorViewportToggleGridCommand);
-    CHECK(set.Commands()[19].id == editor::EditorViewportUseDefaultShowFlagsCommand);
-    CHECK(set.Commands()[20].id == editor::EditorViewportToggleVolumeLightmapSamplesCommand);
-    CHECK(set.Commands()[21].id == editor::EditorViewportToggleGameExposureCommand);
+    CHECK(set.Commands()[16].id == editor::EditorViewportVirtualTextureResidencyModeCommand);
+    CHECK(set.Commands()[17].id == editor::EditorViewportVirtualTexturePagesModeCommand);
+    CHECK(set.Commands()[18].id == editor::EditorViewportToggleRealtimeCommand);
+    CHECK(set.Commands()[19].id == editor::EditorViewportFrameSelectedCommand);
+    CHECK(set.Commands()[20].id == editor::EditorViewportToggleGridCommand);
+    CHECK(set.Commands()[21].id == editor::EditorViewportUseDefaultShowFlagsCommand);
+    CHECK(set.Commands()[22].id == editor::EditorViewportToggleVolumeLightmapSamplesCommand);
+    CHECK(set.Commands()[23].id == editor::EditorViewportToggleVirtualTexturePrimitivesCommand);
+    CHECK(set.Commands()[24].id == editor::EditorViewportToggleGameExposureCommand);
     // 볼륨 표본도 show flag라 단축키가 없다.
     CHECK(ChordOf(set, editor::EditorViewportToggleVolumeLightmapSamplesCommand) == ui::KeyChord{});
+    CHECK(ChordOf(set, editor::EditorViewportToggleVirtualTexturePrimitivesCommand) ==
+          ui::KeyChord{});
 
     // 다시 정의해도 그대로다(모듈 다시 시작).
     REQUIRE(DefineEditorViewportCommands(set));
@@ -113,7 +118,8 @@ TEST(EditorViewport_CommandsLookup) {
           editor::EditorViewportWireframeModeCommand);
 }
 
-// 구운 조명을 보는 모드는 최적화 무리다(Docs/Design/Ignis 14.19.7절) — 레벨 viewport만 잇는다.
+// 구운 조명과 가상 텍스처를 보는 모드는 최적화 무리다(Docs/Design/Ignis 14.19.7절, VirtualTexture
+// 9.1.5절) — 레벨 viewport만 잇는다.
 TEST(EditorViewport_ViewModeGroups) {
     using editor::EditorViewportViewModeGroup;
     const auto groupOf = [](render::RenderViewMode mode) noexcept {
@@ -127,6 +133,10 @@ TEST(EditorViewport_ViewModeGroups) {
     CHECK(groupOf(render::RenderViewMode::StationaryLightOverlap) ==
           EditorViewportViewModeGroup::Optimization);
     CHECK(groupOf(render::RenderViewMode::LightmapTexels) ==
+          EditorViewportViewModeGroup::Optimization);
+    CHECK(groupOf(render::RenderViewMode::VirtualTextureResidency) ==
+          EditorViewportViewModeGroup::Optimization);
+    CHECK(groupOf(render::RenderViewMode::VirtualTexturePages) ==
           EditorViewportViewModeGroup::Optimization);
 }
 

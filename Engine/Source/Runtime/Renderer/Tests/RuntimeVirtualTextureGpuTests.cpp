@@ -10,6 +10,7 @@
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Platform/Atomics.h>
+#include <Renderer/PostCanvasText.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
@@ -264,6 +265,38 @@ TEST(RuntimeVirtualTextureGpu_NeedsTheDeviceFeatures) {
     CHECK(!bench.Visible().IsNull());
     bench.textures.Release(bench.graphs.device, bench.retired);
     CHECK(!bench.textures.IsSupported(bench.graphs.device));
+}
+
+// 화면에 적는 페이지의 수는 그 장면의 마지막 Update의 것이다. 가상 텍스처의 수는 언제나 맞다.
+TEST(RuntimeVirtualTextureGpu_StatisticsTextFollowsTheScene) {
+    Bench bench;
+    CHECK(!bench.textures.ShowsStatistics());
+    REQUIRE((bench.isReady && Bench::AddVolume(bench.scene, VolumeOf()) && bench.Frame()));
+    PostCanvasText canvas;
+    const auto has = [&](const RenderSceneId& scene, StringView text) noexcept {
+        canvas.Clear();
+        bench.textures.AddStatisticsText(bench.graphs.device, scene, IntVec2(1280, 720), canvas);
+        for (const PostCanvasLine& line : canvas.Lines()) {
+            const Span<const uint8> chars = canvas.Chars().Slice(line.first, line.count);
+            const StringView written(reinterpret_cast<const char*>(chars.Data()), chars.Size());
+            if (written.StartsWith(text)) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    CHECK(has(OneScene, "Textures 1, updating (clean feedback 0 of 256 frames)"));
+    CHECK(has(OneScene, "Pages drawn 1, redrawn 0, continuous 0"));
+    CHECK(has(OneScene, "Pool 0: 64 px tiles, 1 of "));
+    CHECK(has(OtherScene, "Textures 0, "));
+    CHECK(has(OtherScene, "Pages drawn 0, redrawn 0, continuous 0"));
+    REQUIRE(bench.Frame());
+    CHECK(has(OneScene, "Pages drawn 0, redrawn 0, continuous 0"));
+
+    bench.graphs.device.MutableCaps().features.pixelStores = false;
+    CHECK(has(OneScene, "Not supported on this device"));
+    CHECK(canvas.Lines().Size() == 2);
 }
 
 // 압축 셰이더가 없는 옛 쿠킹이면 그 가상 텍스처만 만들지 못하고, 볼륨 표가 그것을 안다.

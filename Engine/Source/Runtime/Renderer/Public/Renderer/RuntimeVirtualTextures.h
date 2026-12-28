@@ -150,6 +150,9 @@ public:
         return entry != nullptr && (entry->visible || entry->preparing);
     }
 
+    // 이 장면의 가상 텍스처 수다. 만들지 못한 것은 세지 않는다.
+    uint32 Count(const RenderSceneId& scene) const noexcept;
+
     // 이 장면에서 texture를 담는 가상 텍스처(보이는 것과 준비 중인 것)마다 visit(id, surface)를
     // 부른다.
     template <typename Visitor>

@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
+#include <RenderData/ViewDesc.h>
 
 // 장면 VT의 배치와 기대값이다(Docs/Design/VirtualTexture 7.9절). 렌더러를 쓰지 않고
 // TestContent/Sources/VirtualTexture/make_virtual_texture.py의 식을 따로 계산한다.
@@ -52,6 +53,8 @@ struct VirtualTextureStage {
     bool isCompressed = false;
     // 얼룩의 가운데 u다. 0이면 얼룩이 없다.
     double stamp = 0.0;
+    // Lit이거나 가상 텍스처의 보기 모드다(9.1.5절).
+    rocks::render::RenderViewMode viewMode = rocks::render::RenderViewMode::Lit;
 };
 
 // 칸의 가운데(읽는 판의 자리)다. 행은 화면의 위에서, 열은 왼쪽에서 센다.
@@ -64,6 +67,10 @@ rocks::Quatd VirtualTextureVolumeRotation(rocks::uint32 kind) noexcept;
 // 값이 끊기는 자리라 견주지 않는다.
 bool ExpectVirtualTexturePixel(const VirtualTextureStage& stage, rocks::uint32 cell, double u,
                                double v, double (&out)[3]) noexcept;
+
+// Virtual Texture Pages에서 페이지의 경계선에 보여야 할 색이다. 이 칸에 선이 없으면 거짓이다.
+bool ExpectVirtualTextureBorder(const VirtualTextureStage& stage, rocks::uint32 cell,
+                                double (&out)[3]) noexcept;
 
 // 이 칸에서 허용하는 차이다.
 double VirtualTextureTolerance(const VirtualTextureStage& stage, rocks::uint32 cell) noexcept;

@@ -54,6 +54,7 @@
 #include <Renderer/Renderer.h>
 #include <Renderer/MsaaResolve.h>
 #include <Renderer/PolyteShadowView.h>
+#include <Renderer/PostCanvasText.h>
 #include <Renderer/PostDepthOfField.h>
 #include <Renderer/PostLocalExposure.h>
 #include <Renderer/PostVisualizeColorGrading.h>
@@ -8639,8 +8640,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             passState.cull = batch.cull;
             // 페이지는 실제로 그리는 머티리얼이 내는 채널만 연다. 기본 머티리얼로 바꿨으면 그것의
             // 출력이다.
-            passState.material =
-                renderer_->Materials().Find(drawsPage ? material->id : batch.material);
+            passState.material = renderer_->Materials().Find(
+                pass == MeshPass::RuntimeVirtualTexture ? material->id : batch.material);
             passState.pageTargets = pageTargets;
             passState.hasDepth = passes->hasDepth;
             passState.gbuffer = gbuffer;
@@ -19416,6 +19417,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 나머지 자리의 후처리 머티리얼(51.9.6절 PP6c)이다.
             if (drawsPostMaterials) {
                 post.materials = &postMaterials;
+            }
+
+            // 렌더 통계의 글자(Docs/Design/VirtualTexture 9.1.5절)다. 화면을 그리는 view에만
+            // 적는다.
+            PostCanvasText overlayText;
+            if (virtualTextures_.ShowsStatistics() && !view.skyLightCapture &&
+                !view.reflectionCapture) {
+                virtualTextures_.AddStatisticsText(device, scene, PostChainScreenSize(post),
+                                                   overlayText);
+                post.overlayText = &overlayText;
             }
 
             auto chain = AddPostChainPasses(graph, cache, post_, post);

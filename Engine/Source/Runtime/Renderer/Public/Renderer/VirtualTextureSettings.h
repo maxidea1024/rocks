@@ -33,6 +33,8 @@ struct VirtualTextureSettings {
 struct RuntimeVirtualTextureSettings {
     // 끄면 가상 텍스처를 만들지 않고, 있던 것은 놓는다.
     bool enabled = true;
+    // 화면을 그리는 view마다 통계를 글자로 적는다(9.1.5절).
+    bool showStatistics = false;
     // 볼륨의 scalabilityGroup마다 긴 축의 타일 수(log2)에 더하는 값이다.
     int32 tileCountBias[VirtualTextureScalabilityGroupCount] = {};
     VirtualTextureSettings textures;

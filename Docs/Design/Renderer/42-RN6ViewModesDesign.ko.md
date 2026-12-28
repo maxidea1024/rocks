@@ -40,6 +40,8 @@ Rocks Strata 요청 SP-RN6(ST9b3 뒤 View Modes 메뉴)이다. 에디터 viewpor
 | `LightmapDensity`(개정 747) | VMI_LightmapDensity |
 | `StationaryLightOverlap`(개정 748) | VMI_StationaryLightOverlap |
 | `LightmapTexels`(개정 750) | 없음(Rocks가 더함) |
+| `VirtualTextureResidency`(개정 910) | VMI_VisualizeVirtualTexture(기다리는 mip) |
+| `VirtualTexturePages`(개정 910) | 없음(Rocks가 더함) |
 
 - **VM1 ViewDesc.** `ViewDesc::viewMode`(기본 `Lit`)를 둔다. 렌더러가 view마다 파생값을 정한다: 조명 켬, 그림자·광원 함수·안개·대기 켬, 후처리 켬(아니면 gamma만), 재정의 넷(D·S·N·R), unlit 표지, 직접광 건너뜀, wireframe.
 - **VM2 재정의 상수.** View 상수에 `diffuseOverride`·`specularOverride`·`normalOverride`(float4)·`roughnessOverride`(float2)·`unlitViewModeMask`를 더한다. 머티리얼 셰이더(base pass·GBuffer 인코딩·Forward)와 Deferred 해독이 UE 식대로 쓴다. 기본값은 항등이라 Lit 결과는 지금과 byte가 같다. Shipping도 같은 셰이더다(UE는 dev 셰이더만 — Rocks는 permutation을 늘리지 않으려고 늘 둔다 — 상수 넷 읽기).
@@ -229,6 +231,15 @@ Stationary 광원이 겹친 수를 색으로 보는 보기 모드다. 광원 목
 - **목록.** `SceneChangeList`의 `lightmapTexelMarksChanged`·`lightmapTexelMarks`(`RenderLightmapTexelMarks`)로 통째로 받아 장면이 갖는다(`RenderLightmapTexelTable`). 비면 모든 atlas가 "모름"이다. 값이 틀린 목록은 위반으로 알리고 앞의 목록을 그대로 둔다.
 - **버퍼.** 장면마다 typed 버퍼(R32_UINT) 하나이고 `LightmapTexelBuffer`가 갖는다. OpenGL ES의 PS는 raw 버퍼를 읽지 못한다. 크기는 `Renderer::SetMaxLightmapTexelElements`가 받은 장치의 원소 한도도 넘지 않는다. 이 모드의 view가 있고 목록의 판이 바뀐 프레임에만 만든다. 그 밖의 프레임과 밀도 보기는 낱말 하나(칸 수 0)인 버퍼를 묶는다.
 - **GPU Scene.** 라이트맵 행의 float4 7 y가 atlas의 번호다. 라이트맵 없는 물체의 float4 9 w(음수)에는 물체의 상태가 2^18 배로 더해진다.
+
+#### 42.5h Virtual Texture Residency와 Pages(개정 910 — VirtualTexture VT7d)
+
+런타임 가상 텍스처가 읽은 level과 페이지를 색으로 보는 보기 모드 둘이다. 색과 세는 법은 [VirtualTexture 9.1.5절](../VirtualTexture/09-EditorAdaptiveStreaming.ko.md)이 정한다. 여기에는 렌더러가 지키는 것만 적는다.
+
+- **pass.** 새 pass가 없다. 조명과 후처리를 끄고(`Unlit`과 같다) 장면을 그대로 그린다. `RenderView::IsViewModePass()`는 거짓이다.
+- **자리.** 머티리얼을 모두 계산한 뒤 `IsVirtualTextureViewMode()`이면 장면 색을 바꾼다. Forward+ 불투명, GBuffer, LayeredGBuffer, 물의 두 pass, 반투명이 그 자리다. 물의 GBuffer는 shading model을 Unlit으로 적는다. 데칼은 장면 색에 더하지 않는다.
+- **분기.** permutation을 더하지 않는다. 가상 텍스처를 읽지 않는 머티리얼에는 색 하나를 고르는 분기만 들어간다.
+- **글자.** `render.virtual_texture.stats`의 글자는 사슬의 단 `PostChainStage::OverlayText`가 그린다. 순서는 VisualizeReprojection 뒤, Upscale 앞이다. 글자의 자리는 `PostChainScreenSize`로 잡는다. 시간 방식이 화면을 키우면 사슬의 크기가 `renderSize`가 아니기 때문이다. 반사와 하늘빛 capture의 view에는 적지 않는다.
 
 ### 42.6 후속 계획: Quad Overdraw와 Shader Complexity(개정 803)
 

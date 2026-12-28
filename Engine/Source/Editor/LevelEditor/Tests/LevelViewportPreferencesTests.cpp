@@ -242,6 +242,7 @@ TEST(LevelViewportPreferences_ExposureRoundTrips) {
     value.fixedExposure = true;
     value.fixedEv100 = -2.5f;
     value.volumeLightmapSamples = true;
+    value.virtualTexturePrimitives = true;
     REQUIRE(preferences.SetViewport(LevelViewportDefaultKey, value));
     // Realtime을 바꿔도 노출이 남는다.
     REQUIRE(SetRealtime(preferences, LevelViewportDefaultKey, true));
@@ -263,6 +264,7 @@ TEST(LevelViewportPreferences_ExposureRoundTrips) {
         CHECK(read.Value().fixedExposure);
         CHECK(read.Value().fixedEv100 == -2.5f);
         CHECK(read.Value().volumeLightmapSamples);
+        CHECK(read.Value().virtualTexturePrimitives);
         reloaded.Release();
     }
 

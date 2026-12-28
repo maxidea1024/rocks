@@ -22,6 +22,11 @@ constinit CVar<bool> EnabledVar =
         .Help("Draw runtime virtual textures. When off, materials that read them see the default "
               "values and primitives stay in the main pass (UE r.VirtualTextures).");
 
+constinit CVar<bool> StatisticsVar =
+    cvar::Var("render.virtual_texture.stats", Defaults.showStatistics)
+        .Help("Write the page counts and the use of the pools of runtime virtual textures at the "
+              "top right of every view (UE stat VirtualTexturing).");
+
 constinit CVar<int32> FeedbackTileSizeVar =
     cvar::Var("render.virtual_texture.feedback_tile_size",
               static_cast<int32>(Defaults.textures.feedbackTileSize))
@@ -112,10 +117,10 @@ constinit CVar<int32> TileCountBias2Var =
 Result<void> RegisterVirtualTextureCVars(config::ConfigContext& context) noexcept {
     namespace cvars = virtual_texture_cvars_detail;
     return context.Register(
-        cvars::EnabledVar, cvars::FeedbackTileSizeVar, cvars::PagesVar, cvars::EditorPagesVar,
-        cvars::LockedPagesVar, cvars::ContinuousUpdatesVar, cvars::EditorContinuousUpdatesVar,
-        cvars::PageFreeThresholdVar, cvars::DirtyKeepFramesVar, cvars::PoolSizeVar,
-        cvars::MipBiasVar, cvars::MaxAnisotropyVar, cvars::TileCountBias0Var,
+        cvars::EnabledVar, cvars::StatisticsVar, cvars::FeedbackTileSizeVar, cvars::PagesVar,
+        cvars::EditorPagesVar, cvars::LockedPagesVar, cvars::ContinuousUpdatesVar,
+        cvars::EditorContinuousUpdatesVar, cvars::PageFreeThresholdVar, cvars::DirtyKeepFramesVar,
+        cvars::PoolSizeVar, cvars::MipBiasVar, cvars::MaxAnisotropyVar, cvars::TileCountBias0Var,
         cvars::TileCountBias1Var, cvars::TileCountBias2Var);
 }
 
@@ -123,6 +128,7 @@ RuntimeVirtualTextureSettings VirtualTextureSettingsFromCVars() noexcept {
     namespace cvars = virtual_texture_cvars_detail;
     RuntimeVirtualTextureSettings settings;
     settings.enabled = cvars::EnabledVar.Get();
+    settings.showStatistics = cvars::StatisticsVar.Get();
     settings.tileCountBias[0] = cvars::TileCountBias0Var.Get();
     settings.tileCountBias[1] = cvars::TileCountBias1Var.Get();
     settings.tileCountBias[2] = cvars::TileCountBias2Var.Get();

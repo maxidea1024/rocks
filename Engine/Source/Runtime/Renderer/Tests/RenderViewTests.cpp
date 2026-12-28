@@ -1262,7 +1262,9 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
                         {render::RenderViewMode::Reflections, true, false, false},
                         {render::RenderViewMode::LightmapDensity, false, false, false},
                         {render::RenderViewMode::StationaryLightOverlap, false, false, false},
-                        {render::RenderViewMode::LightmapTexels, false, false, false}};
+                        {render::RenderViewMode::LightmapTexels, false, false, false},
+                        {render::RenderViewMode::VirtualTextureResidency, false, false, false},
+                        {render::RenderViewMode::VirtualTexturePages, false, false, false}};
     for (const Row& row : rows) {
         desc.viewMode = row.mode;
         REQUIRE(render::ValidateViewDesc(desc) == nullptr);

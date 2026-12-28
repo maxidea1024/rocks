@@ -11,3 +11,5 @@ static const uint ViewModeReflections = 5u;
 static const uint ViewModeLightmapDensity = 6u;
 static const uint ViewModeStationaryLightOverlap = 7u;
 static const uint ViewModeLightmapTexels = 8u;
+static const uint ViewModeVirtualTextureResidency = 9u;
+static const uint ViewModeVirtualTexturePages = 10u;

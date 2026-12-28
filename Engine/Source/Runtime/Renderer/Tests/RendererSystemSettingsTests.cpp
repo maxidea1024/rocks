@@ -762,6 +762,7 @@ TEST(RendererSystemSettings_VirtualTextureCVars) {
     const render::RuntimeVirtualTextureSettings defaults;
     render::RuntimeVirtualTextureSettings read = virtualTexture();
     CHECK(read.enabled && read.tileCountBias[0] == 0 && read.tileCountBias[2] == 0);
+    CHECK(!read.showStatistics);
     CHECK(read.textures.poolSizeMegabytes == defaults.textures.poolSizeMegabytes);
     CHECK(read.textures.budget.pages == 2 && read.textures.budget.continuousUpdates == 1);
     render::UseEditorVirtualTextureBudget(read);
@@ -769,6 +770,7 @@ TEST(RendererSystemSettings_VirtualTextureCVars) {
     CHECK(read.textures.budget.lockedPages == defaults.textures.budget.lockedPages);
 
     REQUIRE(Assign(context, "render.virtual_texture.enabled", "false"));
+    REQUIRE(Assign(context, "render.virtual_texture.stats", "true"));
     REQUIRE(Assign(context, "render.virtual_texture.feedback_tile_size", "8"));
     REQUIRE(Assign(context, "render.virtual_texture.max_pages_per_frame", "3"));
     REQUIRE(Assign(context, "render.virtual_texture.max_pages_per_frame_in_editor", "5"));
@@ -786,7 +788,7 @@ TEST(RendererSystemSettings_VirtualTextureCVars) {
     REQUIRE(Assign(context, "render.virtual_texture.tile_count_bias_2", "-3"));
     REQUIRE(context.Sync());
     read = virtualTexture();
-    CHECK(!read.enabled);
+    CHECK(!read.enabled && read.showStatistics);
     CHECK(read.textures.feedbackTileSize == 8 && read.textures.poolSizeMegabytes == 128);
     CHECK(read.textures.mipBias == 1.5f && read.textures.maxAnisotropy == 4);
     CHECK(read.textures.budget.pages == 3 && read.textures.budget.lockedPages == 7);

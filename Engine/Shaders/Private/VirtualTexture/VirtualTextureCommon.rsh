@@ -39,6 +39,8 @@ struct VirtualTexturePageSample {
     float2 uv;
     float2 dx;
     float2 dy;
+    // 찾은 페이지의 level이다. 요청한 level이 없으면 그보다 크다.
+    uint level;
     bool valid;
 };
 
@@ -117,6 +119,7 @@ VirtualTexturePageSample LoadVirtualTexturePage(Texture2D<uint> pageTable, Virtu
     result.uv = texel * lookup.poolTexelSize;
     result.dx = dx * lookup.poolTexelSize;
     result.dy = dy * lookup.poolTexelSize;
+    result.level = entryLevel;
     result.valid = entry != 0u;
     return result;
 }

@@ -22,6 +22,7 @@
 
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/VirtualTexture/VirtualTextureViewMode.rsh"
 #include "/Engine/Shared/ViewFlagDefinitions.h"
 
 #if MATERIAL_USES_VIRTUAL_TEXTURE && VIRTUAL_TEXTURE_FEEDBACK && MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK
@@ -56,6 +57,7 @@ void BeginMaterialVirtualTexture(float2 svPosition) {
 #if !MATERIAL_PASS_BLENDS_VIRTUAL_TEXTURE_LEVELS
     materialVirtualTextureState.usesNoise = (viewFlags & VIEW_FLAG_VIRTUAL_TEXTURE_NOISE) != 0u;
     materialVirtualTextureState.noise = InterleavedGradientNoise(svPosition, frameIndexMod8);
+    materialVirtualTextureState.showsReads = IsVirtualTextureViewMode();
 #endif
 #if MATERIAL_WRITES_VIRTUAL_TEXTURE_FEEDBACK
     materialVirtualTextureState.feedback =

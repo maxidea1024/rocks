@@ -606,6 +606,13 @@ float3 TranslucentSurfaceColor(MaterialInputs inputs, SurfaceAttributes surface,
 #endif
     }
 
+#if !MATERIAL_BLEND_MODULATE
+    // 가상 텍스처 보기 모드(Docs/Design/VirtualTexture 9.1.5절)다. 곱하는 블렌드는 자기 색이 없다.
+    if (IsVirtualTextureViewMode()) {
+        color = MaterialVirtualTextureViewColor();
+    }
+#endif
+
     return color;
 }
 #endif
@@ -668,6 +675,11 @@ TranslucentComposition ComposeTranslucentClosures(MaterialInputs inputs, Shading
     composition.coverage = opacity;
     composition.transmittance = float3(0.0, 0.0, 0.0);
 #endif
+    // 가상 텍스처 보기 모드(Docs/Design/VirtualTexture 9.1.5절)는 덮는 만큼의 색이다.
+    if (IsVirtualTextureViewMode()) {
+        composition.luminance = MaterialVirtualTextureViewColor() * composition.coverage;
+    }
+
     return composition;
 }
 #else
@@ -749,7 +761,10 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
         direct.diffuse + sky.diffuse + baked.diffuse + voxelDiffuse,
         direct.specular + sky.specular, surface.emissive, opacity, transmittanceColor, saturate(surfaceCoverage));
     // 안개를 coverage만큼 더하고 표면 휘도를 안개 투과로 줄인다(UE :2262–2264).
-    const float3 add = thin.coverage * fog.rgb + fog.a * thin.luminance * preExposure;
+    // 가상 텍스처 보기 모드(Docs/Design/VirtualTexture 9.1.5절)는 덮는 만큼의 색이다.
+    const float3 luminance =
+        IsVirtualTextureViewMode() ? MaterialVirtualTextureViewColor() * thin.coverage : thin.luminance;
+    const float3 add = thin.coverage * fog.rgb + fog.a * luminance * preExposure;
     const float3 mul = lerp(float3(1.0, 1.0, 1.0), fog.a * thin.transmittance, thin.coverage);
     holdoutCoverage = thin.coverage;
 #if TRANSLUCENT_DUAL_SOURCE

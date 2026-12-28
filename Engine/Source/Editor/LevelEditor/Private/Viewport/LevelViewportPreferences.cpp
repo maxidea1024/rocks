@@ -25,6 +25,7 @@ constexpr StringView LevelViewportRealtimeField = "realtime";
 constexpr StringView LevelViewportFixedExposureField = "fixedExposure";
 constexpr StringView LevelViewportFixedEv100Field = "fixedEv100";
 constexpr StringView LevelViewportVolumeLightmapSamplesField = "volumeLightmapSamples";
+constexpr StringView LevelViewportVirtualTexturePrimitivesField = "virtualTexturePrimitives";
 // 사용자 층 입력의 출처 이름이다(진단·출처 스택에 보인다).
 constexpr StringView LevelViewportPreferencesSourceName = "<LevelViewport>";
 // 입력 글 builder의 처음 칸이다(viewport 넷이면 넘지 않는다 — 넘으면 allocator로 자란다).
@@ -81,6 +82,14 @@ Result<void> WriteLevelViewportEntry(JsonWriter& writer, StringView key,
     }
 
     if (auto value = writer.Bool(settings.volumeLightmapSamples); !value) {
+        return value;
+    }
+
+    if (auto field = writer.Key(LevelViewportVirtualTexturePrimitivesField); !field) {
+        return field;
+    }
+
+    if (auto value = writer.Bool(settings.virtualTexturePrimitives); !value) {
         return value;
     }
 

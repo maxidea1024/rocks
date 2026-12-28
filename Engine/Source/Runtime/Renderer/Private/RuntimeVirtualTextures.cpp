@@ -189,6 +189,15 @@ VirtualTextureId RuntimeVirtualTextures::Preparing(const RenderSceneId& scene,
     return entry != nullptr && entry->preparing ? entry->preparing->id : VirtualTextureId{};
 }
 
+uint32 RuntimeVirtualTextures::Count(const RenderSceneId& scene) const noexcept {
+    uint32 count = 0;
+    for (const Entry& entry : entries_) {
+        count += entry.scene == scene && (entry.visible || entry.preparing) ? 1u : 0u;
+    }
+
+    return count;
+}
+
 void RuntimeVirtualTextures::Invalidate(const RenderSceneId& scene,
                                         const VirtualTextureDamage& damage,
                                         VirtualTextureGpu& textures, uint64 frame) const noexcept {

@@ -225,6 +225,11 @@ void LayeredGBufferPixel(MeshPassPixelInput varyings, bool isFrontFace : SV_IsFr
     staticShadows = 0xFFFFFFFFu;
 #endif
 #endif
+    // 가상 텍스처 보기 모드(Docs/Design/VirtualTexture 9.1.5절)는 조명 대신 읽은 페이지의 색이다.
+    if (IsVirtualTextureViewMode()) {
+        sceneColor = float4(MaterialVirtualTextureViewColor() * preExposure, 0.0);
+    }
+
     if (holdout) {
         sceneColor = float4(0.0, 0.0, 0.0, 1.0);
     }

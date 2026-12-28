@@ -1,13 +1,15 @@
 #include <Renderer/RuntimeVirtualTextureGpu.h>
 
-#include <Core/Diagnostics/Log.h>
 #include <Base/InitializerList.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Graphics/Device.h>
 #include <Platform/Atomics.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualTextureStatisticsText.h>
 
 // 렌더러가 쓰는 런타임 가상 텍스처의 한 프레임이다(Docs/Design/VirtualTexture 6.7절).
 namespace rocks::render {
@@ -53,6 +55,7 @@ Result<void> RuntimeVirtualTextureGpu::Update(const SceneGpuFrame& frame, Render
                                               const RenderMeshTable& meshes,
                                               bool canDraw) noexcept {
     paints_.Clear();
+    hasStatistics_ = false;
     BeginFrame(frame);
     RuntimeVirtualTextureSettings settings = settings_;
     settings.enabled = settings.enabled && IsSupported(frame.device);
@@ -87,6 +90,8 @@ Result<void> RuntimeVirtualTextureGpu::Update(const SceneGpuFrame& frame, Render
     }
 
     textures_.Update(id, frame.number);
+    statisticsScene_ = id;
+    hasStatistics_ = true;
     return textures_.AddPasses(frame, id);
 }
 
@@ -183,6 +188,33 @@ void RuntimeVirtualTextureGpu::Complete(bool executed) noexcept {
             failing.isRetried = false;
         }
     }
+}
+
+void RuntimeVirtualTextureGpu::AddStatisticsText(const graphics::Device& device,
+                                                 const RenderSceneId& scene, IntVec2 size,
+                                                 PostCanvasText& canvas) const noexcept {
+    const VirtualTextureSystem& system = textures_.System();
+    VirtualTexturePoolStatistics pools[VirtualTextureStatisticsMaxPools];
+    VirtualTextureStatisticsReport report;
+    report.poolCount = textures_.PoolCount();
+    const usize poolCount = math::Min(report.poolCount, VirtualTextureStatisticsMaxPools);
+    for (usize index = 0; index < poolCount; ++index) {
+        pools[index] = textures_.PoolStatistics(index);
+    }
+
+    report.pools = Span<const VirtualTexturePoolStatistics>(pools, poolCount);
+    report.isEnabled = settings_.enabled;
+    report.isSupported = IsSupported(device);
+    report.textures = runtimeTextures_.Count(scene);
+    if (hasStatistics_ && statisticsScene_ == scene) {
+        report.statistics = &system.Statistics();
+    }
+
+    report.unfinishedPages = static_cast<uint32>(waits_.Count(scene));
+    report.cleanFrames = system.CleanFeedbackCount(scene);
+    report.cleanFramesNeeded = textures_.FeedbackTileSize() * textures_.FeedbackTileSize();
+    report.isSettled = IsSettled(scene, report.cleanFramesNeeded);
+    (void)AddVirtualTextureStatisticsText(canvas, size, report);
 }
 
 void RuntimeVirtualTextureGpu::RemoveScene(graphics::Device& device, const RenderSceneId& scene,

@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 910(2026-12-28): 보기 모드 `VirtualTextureResidency`(9)와 `VirtualTexturePages`(10), 후처리 사슬의 글자 단 `PostChainStage::OverlayText`를 더한다(42.5h절). `PostChainScreenSize`가 사슬이 그리는 화면의 크기를 돌려준다.
 - 개정 909(2026-12-28): 지형의 구멍을 거리장과 Radia 카드에 넣는다(37.5s절 RDD161). 지형 모듈이 구멍 weightmap과 channel을 채우고, 구멍을 칠하면 `TerrainRenderDesc::holeRevision`이 올라 그 자리의 거리장과 카드와 voxel을 다시 만든다.
 - 개정 818(2026-12-28): 뒷면 그리기를 인스턴스 플래그에서 `RenderInstanceDesc::drawBackFaces`로 옮겼다(53.3절). 플래그의 비트 27이 지형의 `RenderInstancePolyteOnly`와 겹쳐, 뒷면을 그리는 메시가 Polyte로만 그리는 인스턴스로 읽혔다. 바꾸면 인스턴스를 다시 추가한다.
 - 개정 817(2026-12-27): 인스턴스 플래그 `RenderInstanceDrawBackFaces`를 더했다. 켜진 인스턴스는 모든 pass에서 뒷면도 그린다(53.3절).

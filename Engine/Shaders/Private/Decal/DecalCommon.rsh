@@ -154,6 +154,14 @@ DecalPixelOutput DecalPixelMain(float4 svPosition) {
 
     DecalPixelOutput output = (DecalPixelOutput)0;
     output.mrt0 = float4(color, opacity);
+#if DECAL_RENDERTARGETMODE == DECAL_RENDERTARGETMODE_SCENECOLOR ||                                      \
+    DECAL_RENDERTARGETMODE == DECAL_RENDERTARGETMODE_GBUFFER ||                                         \
+    DECAL_RENDERTARGETMODE == DECAL_RENDERTARGETMODE_GBUFFER_NONORMAL
+    // 가상 텍스처 보기 모드(Docs/Design/VirtualTexture 9.1.5절)는 아래 면의 색을 그대로 둔다.
+    if (IsVirtualTextureViewMode()) {
+        output.mrt0 = float4(0.0, 0.0, 0.0, 0.0);
+    }
+#endif
 #if DECAL_RENDERTARGETMODE == DECAL_RENDERTARGETMODE_DBUFFER
     // UE EncodeDBufferData(DBS:400–414): B는 128/255가 0이다.
     output.mrt0 = float4(surface.baseColor, opacity);
