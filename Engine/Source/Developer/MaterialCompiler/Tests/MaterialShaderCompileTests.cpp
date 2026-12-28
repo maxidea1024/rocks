@@ -366,7 +366,8 @@ public:
     // Custom sink를 더해 목록을 모두 잇고 결과를 AO(픽셀) 또는 WPO(정점)에 낸다.
     // pixelPin은 픽셀 단계의 값을 받을 출력 핀이다.
     Guid Connect(GraphFixture& fixture, StringView code, bool vertex,
-                 StringView pixelPin = StringView("AmbientOcclusion")) const noexcept {
+                 StringView pixelPin = StringView("AmbientOcclusion"),
+                 Guid pixelNode = OutputNodeId) const noexcept {
         CustomHlslProperties properties(fixture.env.allocator);
         (void)properties.code.TryAssign(code);
         (void)properties.description.TryAssign("Sink");
@@ -386,7 +387,7 @@ public:
             fixture.Connect(items_[index].node, items_[index].pin, sink, name.View());
         }
 
-        fixture.Connect(sink, "Result", OutputNodeId,
+        fixture.Connect(sink, "Result", vertex ? OutputNodeId : pixelNode,
                         vertex ? StringView("WorldPositionOffset") : pixelPin);
         return sink;
     }
@@ -929,11 +930,18 @@ bool BuildSparseVolume(GraphFixture& fixture, StringView code, Guid& sink, bool&
     return !outputs.Overflowed();
 }
 
+// 읽는 내용 종류의 구간이다. 모두 읽으면 텍스처가 스물둘이라 GLES의 열여섯을 넘는다.
+struct VirtualTextureRecipeState {
+    uint8 begin = 0;
+    uint8 end = 0;
+};
+
 // 런타임 가상 텍스처를 내용 종류마다 읽어 출력 전부를 모은다(Docs/Design/VirtualTexture 7.6절).
 // mip 방식 다섯, 좌표와 세계 위치, 주소 방식 둘, 피드백 켬과 끔이 섞인다. 마지막은 읽은 값으로 다른
-// 가상 텍스처의 좌표를 비튼다(이웃 자리에서도 읽는다).
+// 가상 텍스처의 좌표를 비튼다(이웃 자리에서도 읽는다). state는 VirtualTextureRecipeState다.
 bool BuildVirtualTextures(GraphFixture& fixture, StringView code, Guid& sink, bool& hasSink,
-                          const void*) noexcept {
+                          const void* state) noexcept {
+    const VirtualTextureRecipeState& range = *static_cast<const VirtualTextureRecipeState*>(state);
     using Mode = RuntimeVirtualTextureMipValueMode;
     constexpr Mode Modes[] = {Mode::None, Mode::MipLevel, Mode::MipBias, Mode::DerivativeUV,
                               Mode::DerivativeWorld};
@@ -943,9 +951,9 @@ bool BuildVirtualTextures(GraphFixture& fixture, StringView code, Guid& sink, bo
     ProbeSource probes(fixture, true);
     SinkList outputs;
     Guid previous{};
-    for (uint8 content = 0; content < CorpusGroundContents; ++content) {
+    for (uint8 content = range.begin; content < range.end; ++content) {
         const Mode mode = Modes[content % ModeCount];
-        const bool isLast = content + 1 == CorpusGroundContents;
+        const bool isLast = content + 1 == range.end;
         RuntimeVirtualTextureSampleProperties properties;
         properties.virtualTexture.assetId = AssetId{Guid{CorpusGroundIdHigh, content}};
         properties.materialType = static_cast<VirtualTextureContent>(content);
@@ -978,7 +986,7 @@ bool BuildVirtualTextures(GraphFixture& fixture, StringView code, Guid& sink, bo
             (void)outputs.Add(fixture, sample, output, MaterialPinType::Numeric);
         }
 
-        previous = content == 0 ? sample : previous;
+        previous = content == range.begin ? sample : previous;
     }
 
     sink = outputs.Connect(fixture, code, false);
@@ -1350,17 +1358,19 @@ bool BuildTargetQuad(GraphFixture& fixture, StringView code, Guid& sink, bool& h
 
     (void)outputs.Add(fixture, fixture.Add("Material.TextureCoordinate"), "Result",
                       MaterialPinType::Float2);
+    // Surface 핀을 이으면 출력 노드의 표면 핀은 쓰이지 않는다.
+    Guid surface = OutputNodeId;
     if (recipe.thinTranslucent) {
         SurfaceFromShadingModelProperties properties;
         properties.shadingModelOverride = ShadingModelPreset::ThinTranslucent;
-        const Guid preset = fixture.Add("Material.SurfaceFromShadingModel", env.Save(properties));
-        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        surface = fixture.Add("Material.SurfaceFromShadingModel", env.Save(properties));
+        fixture.Connect(surface, "Result", OutputNodeId, "Surface");
     }
 
     // 이 pass가 내보내는 값에 이어야 컴파일러가 읽기를 지우지 않는다.
-    sink = outputs.Connect(fixture, code, recipe.vertex, StringView("EmissiveColor"));
+    sink = outputs.Connect(fixture, code, recipe.vertex, StringView("EmissiveColor"), surface);
     if (recipe.opacity && !recipe.vertex) {
-        fixture.Connect(sink, "Result", OutputNodeId, "Opacity");
+        fixture.Connect(sink, "Result", surface, "Opacity");
     }
 
     hasSink = true;
@@ -1659,6 +1669,8 @@ TEST(MaterialShaders_CompileCorpus) {
     // 손 모음이다(두 엔트리).
     MaterialTraitsDesc customizedUv = Traits();
     customizedUv.customizedUvCount = 1;
+    const VirtualTextureRecipeState firstGrounds{0, CorpusGroundContents / 2};
+    const VirtualTextureRecipeState otherGrounds{CorpusGroundContents / 2, CorpusGroundContents};
     struct HandItem {
         StringView name;
         HandRecipe recipe;
@@ -1675,7 +1687,10 @@ TEST(MaterialShaders_CompileCorpus) {
         {"Noise", HandRecipe(&BuildNoise), Traits()},
         {"RampAndTextures", HandRecipe(&BuildRampAndTextures), Traits()},
         {"SparseVolume", HandRecipe(&BuildSparseVolume), Traits()},
-        {"VirtualTextures", HandRecipe(&BuildVirtualTextures), Traits(), false, true},
+        {"VirtualTextures", HandRecipe(&BuildVirtualTextures, &firstGrounds), Traits(), false,
+         true},
+        {"VirtualTexturesRest", HandRecipe(&BuildVirtualTextures, &otherGrounds), Traits(), false,
+         true},
         {"AdaptiveVirtualTextures", HandRecipe(&BuildAdaptiveVirtualTextures), Traits(), false,
          true},
         {"Operators", HandRecipe(&BuildOperators, &operators), Traits()},

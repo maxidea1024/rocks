@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <Core/Math/Vector3.h>
+#include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <TerrainTools/ScriptBrush/TerrainBrushCodeSource.h>
 #include <TerrainTools/ScriptBrush/TerrainBrushStage.h>
@@ -148,7 +149,7 @@ TEST(TerrainTools_BrushStateFollowsCode) {
     REQUIRE(!stages.Attach(OpsBase, true).IsNull());
     StatesCode code;
     const TerrainBrushStageState first = StatesFirst(stages, &code);
-    CHECK(code.lastType == TypeIdOf<TestTerrainBrush>());
+    CHECK(code.lastType == ObjectTypeIdOf<TestTerrainBrush>());
     CHECK(StatesFirst(stages, &code) == first);
     code.value = 2;
     CHECK(StatesFirst(stages, &code) != first);

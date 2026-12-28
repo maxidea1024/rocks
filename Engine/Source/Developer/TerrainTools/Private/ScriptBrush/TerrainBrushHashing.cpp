@@ -34,8 +34,9 @@ void AddTerrainBrushHash(ContentHasher& hasher, const Guid& value) noexcept {
 }
 
 void AddTerrainBrushHash(ContentHasher& hasher, StringView value) noexcept {
-    AddTerrainBrushHash(hasher, static_cast<uint64>(value.Size()));
-    hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(value.Data()), value.Size()));
+    AddTerrainBrushHash(hasher, static_cast<uint64>(value.ByteCount()));
+    hasher.Update(
+        Span<const uint8>(reinterpret_cast<const uint8*>(value.Data()), value.ByteCount()));
 }
 
 void AddTerrainBrushHash(ContentHasher& hasher, const ContentHash& value) noexcept {

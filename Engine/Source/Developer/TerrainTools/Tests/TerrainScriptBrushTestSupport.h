@@ -10,6 +10,7 @@
 #include <TerrainTools/ScriptBrush/TerrainScriptBrushOrder.h>
 #include <TerrainTools/ScriptBrush/TerrainScriptBrushPlacement.h>
 #include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
 
 #include "../../../Runtime/Terrain/Tests/TerrainBrushTestSupport.h"
 #include "TerrainEditLayerOpsTestSupport.h"

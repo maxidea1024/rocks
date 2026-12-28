@@ -1,5 +1,5 @@
 // Inspector의 "Edit Layer"에 고를 layer(Docs/Design/Terrain 15.11절, 18.10.3절).
-#include "TerrainEditLayerChoices.h"
+#include "TerrainEditLayerOptions.h"
 
 #include <Base/Compiler.h>
 
@@ -59,21 +59,21 @@ Result<void> ListScriptBrushLayers(World& world, ObjectHandle terrain,
 
 } // namespace
 
-TerrainEditLayerChoices::Source TerrainEditLayerChoices::ForPatches() noexcept {
+TerrainEditLayerOptions::Source TerrainEditLayerOptions::ForPatches() noexcept {
     return {.findTerrain = &TerrainPatchBinding::FindTerrain,
             .listLayers = &TerrainPatchBinding::ListLayers};
 }
 
-TerrainEditLayerChoices::Source TerrainEditLayerChoices::ForScriptBrushes() noexcept {
+TerrainEditLayerOptions::Source TerrainEditLayerOptions::ForScriptBrushes() noexcept {
     return {.findTerrain = &TerrainScriptBrushBinding::FindTerrain,
             .listLayers = &ListScriptBrushLayers};
 }
 
-Result<void> TerrainEditLayerChoices::Add(editor::InspectorLayoutBuilder& layout,
+Result<void> TerrainEditLayerOptions::Add(editor::InspectorLayoutBuilder& layout,
                                           Allocator& allocator, StringView field,
                                           const Source& source,
                                           Delegate<World*()>&& openWorld) noexcept {
-    auto made = SharedPtr<TerrainEditLayerChoices>::TryMake(allocator, source, Move(openWorld));
+    auto made = SharedPtr<TerrainEditLayerOptions>::TryMake(allocator, source, Move(openWorld));
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
@@ -93,7 +93,7 @@ Result<void> TerrainEditLayerChoices::Add(editor::InspectorLayoutBuilder& layout
     return layout.SetFieldOptions(field, Move(options));
 }
 
-Result<void> TerrainEditLayerChoices::Read(Array<String>& out) const noexcept {
+Result<void> TerrainEditLayerOptions::Read(Array<String>& out) const noexcept {
     World* const world = openWorld_.Execute();
     if (world == nullptr) {
         return Result<void>::Success();
@@ -138,7 +138,7 @@ Result<void> TerrainEditLayerChoices::Read(Array<String>& out) const noexcept {
     return Result<void>::Success();
 }
 
-Result<void> TerrainEditLayerChoices::Describe(StringView layer, String& out) const noexcept {
+Result<void> TerrainEditLayerOptions::Describe(StringView layer, String& out) const noexcept {
     World* const world = openWorld_.Execute();
     if (world == nullptr) {
         return out.TryAssign(layer);

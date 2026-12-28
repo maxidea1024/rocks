@@ -28,12 +28,13 @@
 #include <TerrainTools/Patch/TerrainPatchLayerEntry.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
 #include <TestSupport/Test.h>
+#include <ToolElements/Controls/NoticeBox.h>
 #include <ToolElements/Controls/SearchableComboBox.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/World.h>
 
-#include "../Private/Panel/Details/TerrainEditLayerChoices.h"
+#include "../Private/Panel/Details/TerrainEditLayerOptions.h"
 #include "../Private/Panel/Patch/TerrainPatchActions.h"
 #include "../Private/Panel/Patch/TerrainPatchDetails.h"
 #include "TerrainDetailsTestSupport.h"
@@ -294,8 +295,8 @@ TEST(TerrainPatchDetails_LayerChoices) {
     const ObjectHandle patches[] = {scene.AddPatch(scene.first, firstLayer),
                                     scene.AddPatch(scene.second, secondLayer)};
 
-    TerrainEditLayerChoices choices(
-        TerrainEditLayerChoices::ForPatches(),
+    TerrainEditLayerOptions choices(
+        TerrainEditLayerOptions::ForPatches(),
         Delegate<World*()>::CreateLambda([&scene]() noexcept { return &scene.GetWorld(); }));
     REQUIRE(choices.targets.TryPushBack(patches[0]));
     Array<String> options(TerrainAllocator());

@@ -291,16 +291,19 @@ private:
                    Help = "Set Bounds takes the rotation of this actor and covers all of its "
                           "primitives.")
     SoftEntityId boundsAlignActor_;
+    ROCKS_SETTER(AssignBoundsAlignActor, boundsAlignActor_)
     ROCKS_PROPERTY(EditorOnly, Edit, Advanced, Name = "snapBoundsToTerrain",
                    Category = "Transform From Bounds",
                    Help = "Set Bounds places the texels on the vertices of the terrain when the "
                           "bounds align actor is a terrain. Use it for virtual textures that "
                           "store height.")
     bool snapBoundsToTerrain_ = false;
+    ROCKS_SETTER(AssignSnapBoundsToTerrain, snapBoundsToTerrain_)
     ROCKS_PROPERTY(EditorOnly, Edit, Advanced, Name = "expandBounds",
                    Category = "Transform From Bounds", Min = 0, Units = "Centimeters",
                    Help = "Distance that Set Bounds adds on every side.")
     float expandBounds_ = 0.0f;
+    ROCKS_SETTER(AssignExpandBounds, expandBounds_)
 #endif
 
     // 요청한(또는 요청할) 에셋이다. 등록 순서와 values_가 이 에셋의 것이다.

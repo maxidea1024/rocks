@@ -576,7 +576,7 @@ public abstract class TestsModule : ModuleRules
         // The layer thumbnail tests check thumbnail images (the EditorFramework thumbnail test support). The script brush code tests (section 18.7)
         // compile Sparks sources and bind them to an edited World.
         ["TerrainEditor"] = ["ConfigTestFixtures", "AssetTestFixtures", "WorldTestFixtures", "ContentHashing", "ObjectSerialization", "LevelAssets",
-            "LevelAssetsEditor", "Tags", "AssetDatabase", "Material", "RasterCodec", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost",
+            "LevelAssetsEditor", "Tags", "AssetDatabase", "Material", "RasterCodec", "ScriptRuntime", "ScriptWorld", "SparksCompiler",
             "Texture", "TextureTools", "UiCore"],
         ["NodeGraph"] = ["ReflectionText"],
         ["NodeGraphTools"] = ["ReflectionTestFixtures"],

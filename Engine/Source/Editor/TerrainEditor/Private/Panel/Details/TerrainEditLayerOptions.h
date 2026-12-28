@@ -30,11 +30,11 @@ class InspectorLayoutBuilder;
 // layer의 이름이다.
 //
 // 사용 예(배치 안에서):
-//   (void)TerrainEditLayerChoices::Add(layout, allocator, "editLayer",
-//                                      TerrainEditLayerChoices::ForPatches(), Move(openWorld));
+//   (void)TerrainEditLayerOptions::Add(layout, allocator, "editLayer",
+//                                      TerrainEditLayerOptions::ForPatches(), Move(openWorld));
 //
 // 게임 스레드 전용이다. Read와 Describe를 부르는 동안 대상이나 지형을 빌리고 있지 않아야 한다.
-class TerrainEditLayerChoices final {
+class TerrainEditLayerOptions final {
 public:
     // 대상에서 지형을 찾고 그 지형에서 고를 layer를 읽는 법이다.
     struct Source {
@@ -51,7 +51,7 @@ public:
     static Source ForScriptBrushes() noexcept;
 
     // openWorld는 대상이 있는 편집 World를 준다. 없으면 null이고, 그때는 지금 값만 보인다.
-    TerrainEditLayerChoices(const Source& source, Delegate<World*()>&& openWorld) noexcept
+    TerrainEditLayerOptions(const Source& source, Delegate<World*()>&& openWorld) noexcept
         : source_(source), openWorld_(Move(openWorld)) {
     }
 

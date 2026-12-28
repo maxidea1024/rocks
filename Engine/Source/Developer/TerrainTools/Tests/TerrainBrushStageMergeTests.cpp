@@ -13,6 +13,8 @@
 #include <TerrainTools/Patch/TerrainPatch.h>
 #include <TerrainTools/Sculpt/TerrainLayerHeights.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
+#include <TerrainTools/World/TerrainResize.h>
+#include <TerrainTools/World/TerrainResizeMode.h>
 #include <TerrainTools/World/TerrainResizeOps.h>
 #include <TestSupport/Test.h>
 

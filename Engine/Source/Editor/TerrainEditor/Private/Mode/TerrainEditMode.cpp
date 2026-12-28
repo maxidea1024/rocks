@@ -14,6 +14,8 @@
 #include "../Layers/TerrainLayerList.h"
 #include "../Layers/TerrainNewLayerEditing.h"
 #include "../Layers/TerrainPaintLayerEditing.h"
+#include "../ScriptBrush/TerrainScriptBrushEditing.h"
+#include "../ScriptBrush/TerrainScriptBrushList.h"
 #include "../TerrainEditorLog.h"
 #include "../Panel/TerrainEditorPanel.h"
 #include "../Tools/Spline/TerrainSplineDrag.h"

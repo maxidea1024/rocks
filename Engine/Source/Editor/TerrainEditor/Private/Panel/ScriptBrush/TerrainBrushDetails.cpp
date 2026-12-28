@@ -7,7 +7,7 @@
 
 #include "../../TerrainEditorLog.h"
 #include "../Details/TerrainDetailsButton.h"
-#include "../Details/TerrainEditLayerChoices.h"
+#include "../Details/TerrainEditLayerOptions.h"
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
@@ -64,8 +64,8 @@ void TerrainBrushDetails::Unregister() noexcept {
 }
 
 Result<void> TerrainBrushDetails::Customize(editor::InspectorLayoutBuilder& layout) noexcept {
-    auto added = TerrainEditLayerChoices::Add(
-        layout, allocator_, "editLayer", TerrainEditLayerChoices::ForScriptBrushes(),
+    auto added = TerrainEditLayerOptions::Add(
+        layout, allocator_, "editLayer", TerrainEditLayerOptions::ForScriptBrushes(),
         Delegate<World*()>::CreateLambda([weak = WeakPtr<TerrainBrushDetails>(WeakFromThis()),
                                           registry = &layout.Registry()]() noexcept -> World* {
             const SharedPtr<TerrainBrushDetails> self = weak.Lock();

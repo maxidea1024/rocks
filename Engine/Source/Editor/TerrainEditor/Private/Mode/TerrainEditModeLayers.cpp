@@ -9,6 +9,8 @@
 #include "../EditLayers/TerrainEditLayerEditing.h"
 #include "../EditLayers/TerrainEditLayerList.h"
 #include "../EditLayers/TerrainEditLayerText.h"
+#include "../Layers/TerrainPaintLayerEditing.h"
+#include "../ScriptBrush/TerrainScriptBrushEditing.h"
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainToolTable.h"
 

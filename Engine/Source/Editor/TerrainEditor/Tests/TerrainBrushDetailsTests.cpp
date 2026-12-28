@@ -11,7 +11,7 @@
 #include <ToolElements/Controls/SearchableComboBox.h>
 
 #include "../Private/EditLayers/TerrainEditLayerEditing.h"
-#include "../Private/Panel/Details/TerrainEditLayerChoices.h"
+#include "../Private/Panel/Details/TerrainEditLayerOptions.h"
 #include "../Private/Panel/ScriptBrush/TerrainBrushDetails.h"
 #include "TerrainDetailsTestSupport.h"
 #include "TerrainMemoryBrushRenderer.h"
@@ -62,8 +62,8 @@ TEST(TerrainBrushDetails_LayerChoices) {
     (void)scene.AddLayer();
     REQUIRE((scene.Mode()->EditLayers().Create(ObjectTypeIdOf<TerrainSplineLayer>()) != Guid{}));
 
-    TerrainEditLayerChoices choices(
-        TerrainEditLayerChoices::ForScriptBrushes(),
+    TerrainEditLayerOptions choices(
+        TerrainEditLayerOptions::ForScriptBrushes(),
         Delegate<World*()>::CreateLambda([&scene]() noexcept { return &scene.GetWorld(); }));
     REQUIRE(choices.targets.TryPushBack(brush));
     Array<String> options(TerrainAllocator());

@@ -104,7 +104,8 @@ TEST(VirtualTextureStatisticsText_AdaptiveCells) {
     counts.cellsShrunk = 3;
     render::VirtualTextureStatisticsReport report;
     report.statistics = &counts;
-    for (uint32 refused : {0u, 2u}) {
+    const uint32 refusals[] = {0, 2};
+    for (const uint32 refused : refusals) {
         counts.cellsRefused = refused;
         render::PostCanvasText canvas;
         REQUIRE(render::AddVirtualTextureStatisticsText(canvas, Screen, report) == 7);

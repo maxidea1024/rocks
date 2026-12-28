@@ -10,6 +10,8 @@ using namespace rocks::test::render_target_draw_test_support;
 
 namespace render_target_group_tests_file {
 
+using render::testing::RecordingDevice;
+
 constexpr uint32 PixelBytes = 8;
 constexpr uint8 ReadFill = 0x3c;
 constexpr graphics::TextureRegion2D OnePixel{0, 0, 1, 1};

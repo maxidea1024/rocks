@@ -51,7 +51,8 @@ void TerrainEditorBrushBindings::PlaceCreated() noexcept {
         return;
     }
 
-    const TerrainScriptBrushPlace place = source_ ? source_() : TerrainScriptBrushPlace{};
+    const TerrainScriptBrushPlace place =
+        source_.IsBound() ? source_.Execute() : TerrainScriptBrushPlace{};
     // 실패는 까닭과 함께 이미 로그에 있다.
     (void)TerrainScriptBrushPlacement::PlaceCreated(world_, created.View(), place);
 }

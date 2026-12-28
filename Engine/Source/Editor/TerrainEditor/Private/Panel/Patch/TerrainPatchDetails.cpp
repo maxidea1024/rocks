@@ -6,7 +6,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Details/TerrainDetailsButton.h"
-#include "../Details/TerrainEditLayerChoices.h"
+#include "../Details/TerrainEditLayerOptions.h"
 #include "TerrainPatchActions.h"
 
 #include <Core/Delegate.h>
@@ -69,8 +69,8 @@ bool TerrainPatchDetails::IsOpen(const ObjectRegistry& registry) const noexcept 
 // --- 배치
 
 Result<void> TerrainPatchDetails::AddLayerChoices(editor::InspectorLayoutBuilder& layout) noexcept {
-    return TerrainEditLayerChoices::Add(
-        layout, allocator_, PatchDetailsLayerField, TerrainEditLayerChoices::ForPatches(),
+    return TerrainEditLayerOptions::Add(
+        layout, allocator_, PatchDetailsLayerField, TerrainEditLayerOptions::ForPatches(),
         Delegate<World*()>::CreateLambda([weak = WeakPtr<TerrainPatchDetails>(WeakFromThis()),
                                           registry = &layout.Registry()]() noexcept -> World* {
             const SharedPtr<TerrainPatchDetails> self = weak.Lock();
