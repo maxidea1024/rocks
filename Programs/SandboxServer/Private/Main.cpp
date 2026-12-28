@@ -24,6 +24,8 @@ Result<void> PopulateServerMap(World& world, PreparedLevel*, void*) noexcept {
 }
 
 Result<void> ConfigureServerGame(GameInstanceConfig& game, void*) noexcept {
+    // 설정이 고른 레벨 대신 코드로 만든 맵을 연다.
+    game.defaultMap = MapDesc{};
     game.defaultMap.name = "SandboxServer";
     game.defaultMap.populate = &PopulateServerMap;
     return Result<void>::Success();

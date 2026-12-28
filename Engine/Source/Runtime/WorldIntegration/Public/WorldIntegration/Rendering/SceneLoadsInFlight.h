@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Base/Types.h>
+
 namespace rocks {
 
 class RenderSceneCaches;
@@ -19,5 +21,11 @@ class TextureRenderCache;
 ROCKS_WORLDINTEGRATION_API bool SceneLoadsInFlight(const RenderSceneConnection& connection,
                                                    RenderSceneCaches& caches,
                                                    const TextureRenderCache& textures) noexcept;
+
+// 같은 로드와 업로드의 남은 수다. 0이면 SceneLoadsInFlight가 거짓이다. 기다리는 쪽이 이 수가
+// 바뀌는지로 로드가 나아가는지 본다. World component가 기다리는 에셋은 몇이든 하나로 센다.
+ROCKS_WORLDINTEGRATION_API uint64 SceneLoadCount(const RenderSceneConnection& connection,
+                                                 RenderSceneCaches& caches,
+                                                 const TextureRenderCache& textures) noexcept;
 
 } // namespace rocks

@@ -8,6 +8,7 @@
 #include <Material/EngineMaterialIds.h>
 #include <StaticLighting/Lightmap/LightmapConstants.h>
 #include <World/World.h>
+#include <string.h>
 
 // 조립 단계다(Docs/Design/Ignis 14.8.3·14.8.4절): 장면 원점을 정하고, 14.8.3절 순서로 정렬해
 // 번호를 다시 매기고, 대상 Level 테이블·IGN001·IGN006을 더하고, 진단을 정렬해 EntityRef로 바꾼다.
@@ -86,11 +87,28 @@ bool AssetLess(const AssetId& left, const AssetId& right) noexcept {
     return GuidLess(left.value, right.value);
 }
 
+// 장면 메시의 순서다: 에셋, 곧은 모양 먼저, 휜 모양끼리는 모양 키 순. 모양 키가 같은 휜 모양은
+// 하나뿐이라 World에 넣은 순서와 관계없다.
+bool MeshShapeLess(const MeshAsset& left, const MeshAsset& right) noexcept {
+    if (!(left.asset == right.asset)) {
+        return AssetLess(left.asset, right.asset);
+    }
+
+    const bool leftBent = left.straightMesh != MeshAsset::NotBent;
+    const bool rightBent = right.straightMesh != MeshAsset::NotBent;
+    if (leftBent != rightBent) {
+        return rightBent;
+    }
+
+    return memcmp(left.shapeKey.bytes, right.shapeKey.bytes, ContentHash::Bytes) < 0;
+}
+
 // 굽기 LOD 빌드 결과를 BakeMesh로 옮긴다(라이트맵 UV는 제약 뒤 좌표 번호 채널 — 없으면 빈다).
-Result<void> FillMesh(const MeshAsset& asset, uint32 lod, BakeMesh& out) noexcept {
+Result<void> FillMesh(const MeshAsset& asset, uint32 variant, uint32 lod, BakeMesh& out) noexcept {
     const StaticMeshBuildResult& built = asset.lods[lod];
     const usize vertices = built.VertexCount();
     out.asset = asset.asset;
+    out.variant = variant;
     out.lod = lod;
     const bool hasLightmapUvs = asset.lightmapChannel < built.texCoordChannels;
     if (!out.positions.TryReserve(vertices) || !out.normals.TryReserve(vertices) ||
@@ -186,7 +204,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         }
     }
 
-    // 쓰인 (메시 에셋, LOD)를 (AssetId, LOD) 순으로 번호 매긴다.
+    // 쓰인 (메시, LOD)를 (AssetId, 모양, LOD) 순으로 번호 매긴다.
     Array<usize> lodBase(allocator);
     usize lodTotal = 0;
     if (auto reserved = lodBase.TryReserve(state.meshes.Size()); !reserved) {
@@ -237,7 +255,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         const uint32 leftMesh = meshOfSlot(left);
         const uint32 rightMesh = meshOfSlot(right);
         if (leftMesh != rightMesh) {
-            return AssetLess(state.meshes[leftMesh].asset, state.meshes[rightMesh].asset);
+            return MeshShapeLess(state.meshes[leftMesh], state.meshes[rightMesh]);
         }
 
         return left < right;
@@ -246,13 +264,24 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         return reserved;
     }
 
+    // 앞 원소의 메시와 모양 번호다.
+    uint32 lastMesh = NoMesh;
+    uint32 variant = 0;
     for (uint32 number = 0; number < usedLods.Size(); ++number) {
         const uint32 slot = usedLods[number];
         const uint32 mesh = meshOfSlot(slot);
+        if (mesh != lastMesh) {
+            const bool isBent = state.meshes[mesh].straightMesh != MeshAsset::NotBent;
+            const bool sameAsset =
+                lastMesh != NoMesh && state.meshes[lastMesh].asset == state.meshes[mesh].asset;
+            variant = isBent ? (sameAsset ? variant + 1 : 1) : 0;
+            lastMesh = mesh;
+        }
+
         sceneMesh[slot] = number;
         BakeMesh& bakeMesh = *scene.meshes.TryEmplaceBack(scene.GetAllocator()).Value();
-        if (auto filled =
-                FillMesh(state.meshes[mesh], static_cast<uint32>(slot - lodBase[mesh]), bakeMesh);
+        if (auto filled = FillMesh(state.meshes[mesh], variant,
+                                   static_cast<uint32>(slot - lodBase[mesh]), bakeMesh);
             !filled) {
             return filled;
         }

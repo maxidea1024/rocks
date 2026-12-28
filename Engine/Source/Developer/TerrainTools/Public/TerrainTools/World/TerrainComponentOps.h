@@ -23,7 +23,8 @@ class World;
 // FLandscapeToolStrokeAddComponent·ULandscapeInfo::DeleteLandscapeComponents). 쓰기는 sink의 구조
 // 함수로 하므로 에디터 sink를 넘기면 undo할 수 있다.
 
-// 빈 칸 keys에 TerrainComponent와 충돌 짝을 만들어 주인 Actor에 붙인다. 이미 component가 있는 칸은
+// 빈 칸 keys에 TerrainComponent와 충돌 짝을 만든다. 격자가 있는 지형이면 칸의 region에
+// 붙이고(없으면 region을 만든다, 9.8.3절), 아니면 주인 Actor에 붙인다. 이미 component가 있는 칸은
 // 건너뛴다. 새 component는 주인의 edit layer마다 항목을 갖는다. 도구로 편집할 수 있는 layer의
 // 높이는 이웃에서 이어 받고(TerrainMissingHeights) 나머지는 32768이며, 칠한 weight는 없다. 끝에
 // 새 component의 높이와 weight 병합을 예약한다.
@@ -37,7 +38,8 @@ class World;
 // - 편집 소스를 만들다 난 오류(Error 로그, 아무것도 바꾸지 않는다): 이웃의 편집 소스가 없으면
 //   InvalidArgument, 할당 실패는 OutOfMemory.
 // - sink의 오류, 색인이 새 component를 받지 않음(InvalidArgument), 병합 예약의 오류. 모두 Error
-//   로그이고 앞에 만든 것은 남는다(added에 있다). 부르는 쪽이 Transaction을 취소한다.
+//   로그다. 실패한 sink 호출이 만든 것은 남지 않지만 앞 호출의 것은 남는다(added에 있다). 부르는
+//   쪽이 Transaction을 취소한다.
 //
 // 사용 예:
 //   TransactionScope scope(history, "Add Terrain Components");
@@ -50,7 +52,8 @@ ROCKS_TERRAINTOOLS_API Result<void> AddTerrainComponents(World& world, const Gui
                                                          Array<ObjectHandle>& added) noexcept;
 
 // components와 그 충돌 짝을 없애고, 남은 여덟 이웃의 높이 병합을 예약한다(경계 법선은 이웃 높이로
-// 계산한다). 마지막 component까지 지울 수 있고 주인 Actor는 남는다. 빈 목록은 아무것도 하지 않는다.
+// 계산한다). 마지막 component를 지운 region은 region Actor도 없앤다. 마지막 component까지 지울 수
+// 있고 주인 Actor는 남는다. 빈 목록은 아무것도 하지 않는다.
 // 지운 편집 소스가 sink의 기록 예산(SnapshotBudgetBytes)을 넘으면 되돌릴 수 없으므로 Warning을
 // 남긴다.
 //

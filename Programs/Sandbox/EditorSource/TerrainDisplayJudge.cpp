@@ -3,8 +3,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
-#include <Core/Math/Quaternion.h>
-#include <Core/Math/Vector3.h>
 #include <Platform/PlatformMath.h>
 #include <TerrainTools/Display/TerrainDisplayMaterials.h>
 
@@ -75,6 +73,10 @@ constexpr double DisplayWireMaximum = 0.7;
 constexpr double DisplayWireCoarseRatio = 0.5;
 constexpr int32 DisplayWireCoarseLod = 3;
 
+// LOD가 다른 component의 경계에서 비어도 되는 픽셀 수다. 정점의 격자 반올림이 만드는 틈은 1/512
+// 픽셀쯤이라 화면 전체에서 몇 개뿐이다(1920 × 1080에서 하나). 진짜 틈은 이보다 훨씬 많다.
+constexpr uint32 DisplayMaximumJunctionPixels = 8;
+
 // Error로 자세히 남기는 어긋난 픽셀 수의 상한이다.
 constexpr uint32 DisplayMaxReported = 6;
 
@@ -144,6 +146,10 @@ StringView TerrainDisplayJudge::NameOf(TerrainDisplayStage stage) noexcept {
         return "Brush";
     case TerrainDisplayStage::BrushHard:
         return "BrushHard";
+    case TerrainDisplayStage::BrushAlpha:
+        return "BrushAlpha";
+    case TerrainDisplayStage::BrushPattern:
+        return "BrushPattern";
     case TerrainDisplayStage::ComponentBrush:
         return "ComponentBrush";
     case TerrainDisplayStage::GameView:
@@ -161,39 +167,22 @@ Result<void> TerrainDisplayJudge::Gather(const CameraView& camera, const Transfo
                                          int32 width, int32 height) noexcept {
     probes_.Clear();
     pixelsPerQuad_ = 0.0;
-    const Quatd rotation = camera.rotation.ToQuaternion();
-    const Vec3d forward = rotation.GetAxisX();
-    const Vec3d right = rotation.GetAxisY();
-    const Vec3d up = rotation.GetAxisZ();
-    const double halfWidth = math::Tan(math::DegreesToRadians(camera.fov) * 0.5);
-    // 지형 공간의 길이 단위는 quad이고 평평한 지형은 z가 0이다.
-    const auto eye = terrainToWorld.TryInverseTransformPoint(camera.location);
-    if (!eye) {
-        return Result<void>::Failure(eye.Error());
+    auto map = TerrainDisplayScreenMap::Make(camera, terrainToWorld, width, height);
+    if (!map) {
+        return Result<void>::Failure(map.Error());
     }
 
+    map_ = map.Value();
     uint32 counts[TerrainDisplayFacts::ComponentCount] = {};
     for (int32 y = DisplayProbeStep / 2; y < height; y += DisplayProbeStep) {
         for (int32 x = DisplayProbeStep / 2; x < width; x += DisplayProbeStep) {
-            // 화면의 가로 절반이 1인 자리다. 세로도 같은 자로 잰다.
-            const double screenX = ((x + 0.5) * 2.0 - width) / width;
-            const double screenY = (height - (y + 0.5) * 2.0) / width;
-            const Vec3d ray = forward + right * (screenX * halfWidth) + up * (screenY * halfWidth);
-            const auto local = terrainToWorld.TryInverseTransformVector(ray);
-            if (!local) {
-                return Result<void>::Failure(local.Error());
-            }
-
-            const double along = -eye.Value().z / local.Value().z;
-            if (!math::IsFinite(along) || along <= 0.0) {
-                continue;
-            }
-
             TerrainDisplayProbe probe;
             probe.pixelX = x;
             probe.pixelY = y;
-            probe.vertexX = eye.Value().x + local.Value().x * along;
-            probe.vertexY = eye.Value().y + local.Value().y * along;
+            if (!map_.VertexAt(x, y, probe.vertexX, probe.vertexY)) {
+                continue;
+            }
+
             constexpr double Quads = TerrainDisplayFacts::ComponentQuads;
             if (probe.vertexX < 0.0 || probe.vertexY < 0.0 ||
                 probe.vertexX >= TerrainDisplayFacts::SideQuads ||
@@ -274,12 +263,29 @@ bool TerrainDisplayJudge::ExpectBrush(const TerrainBrushDisplay& brush,
         return false;
     }
 
-    // 8.1절의 Smooth 식이다. 안쪽 원 안은 1, 바깥 원 밖은 0이다.
+    // 8.1절의 Smooth 식이다. 안쪽 원 안은 1, 바깥 원 밖은 0이다. 그림이 있으면 곱한다.
     const double fade = double{brush.radius} * brush.falloff;
     double left = distance < brush.radius ? 1.0 : 0.0;
     if (fade > 0.0) {
         left = math::Clamp((brush.radius - distance) / fade, 0.0, 1.0);
         left = left * left * (3.0 - 2.0 * left);
+    }
+
+    if (brush.image) {
+        const TerrainImagePlacement& placed = brush.placement;
+        const Vec2d texel = placed.TexelAt(Vec2d(probe.vertexX, probe.vertexY));
+        // 한 번 찍는 그림은 끝 texel의 가운데에서 바로 0이 된다. 그 경계는 견주지 않는다.
+        const double margin = DisplayRingMargin * math::Sqrt(placed.axisX.x * placed.axisX.x +
+                                                             placed.axisX.y * placed.axisX.y);
+        const auto isNearEnd = [margin](double at, int32 size) noexcept {
+            return math::Abs(at) < margin || math::Abs(at - (size - 1)) < margin;
+        };
+        if (!placed.repeats &&
+            (isNearEnd(texel.x, placed.size.x) || isNearEnd(texel.y, placed.size.y))) {
+            return false;
+        }
+
+        left *= placed.Covers(texel) ? double{brush.image->Sample(texel)} : 0.0;
     }
 
     out = DisplayOver(base, brush.canPaint ? DisplayBrushColor : DisplayRefusedColor,
@@ -336,8 +342,12 @@ bool TerrainDisplayJudge::Expect(TerrainDisplayStage stage, const TerrainDisplay
         return ExpectBrush(facts_.softBrush, probe, base, out);
     case TerrainDisplayStage::BrushHard:
         return ExpectBrush(facts_.hardBrush, probe, base, out);
+    case TerrainDisplayStage::BrushAlpha:
+        return ExpectBrush(facts_.alphaBrush, probe, base, out);
+    case TerrainDisplayStage::BrushPattern:
+        return ExpectBrush(facts_.patternBrush, probe, base, out);
     case TerrainDisplayStage::ComponentBrush:
-        out = facts.pointed ? DisplayOver(base, TerrainDisplayMaterials::ComponentBrushColor(),
+        out = facts.pointed ? DisplayOver(base, TerrainDisplayMaterials::ComponentBrushColor(true),
                                           DisplayComponentOpacity)
                             : base;
         return true;
@@ -379,6 +389,82 @@ bool TerrainDisplayJudge::AcceptPlain(const ShowcasePicture& plain) const noexce
     }
 
     Log::Info(LogTerrainDisplayJudge, "Plain: {Compared} pixels match", probes_.Size());
+    return AcceptCoverage(plain);
+}
+
+bool TerrainDisplayJudge::IsLodBorder(double vertexX, double vertexY,
+                                      double margin) const noexcept {
+    constexpr double Quads = TerrainDisplayFacts::ComponentQuads;
+    int32 finest = 0;
+    int32 coarsest = 0;
+    bool found = false;
+    for (const TerrainDisplayComponentFacts& facts : facts_.components) {
+        const double x = vertexX - facts.key.x * Quads;
+        const double y = vertexY - facts.key.y * Quads;
+        if (math::Min(x, y) < -margin || math::Max(x, y) > Quads + margin) {
+            continue;
+        }
+
+        // 고정하지 않은 component는 이 카메라에서 LOD 0이다(Lod 화면이 확인한다).
+        const int32 lod = math::Max(facts.forcedLod, 0);
+        finest = found ? math::Min(finest, lod) : lod;
+        coarsest = found ? math::Max(coarsest, lod) : lod;
+        found = true;
+    }
+
+    return finest != coarsest;
+}
+
+bool TerrainDisplayJudge::AcceptCoverage(const ShowcasePicture& plain) const noexcept {
+    // 지형의 바깥 가장자리에서 한 픽셀은 배경과 섞이므로 뺀다.
+    const double margin = 1.0 / pixelsPerQuad_;
+    constexpr double Side = TerrainDisplayFacts::SideQuads;
+    uint32 compared = 0;
+    uint32 junctions = 0;
+    uint32 holes = 0;
+    for (int32 y = 0; y < map_.Height(); ++y) {
+        for (int32 x = 0; x < map_.Width(); ++x) {
+            TerrainDisplayProbe probe;
+            probe.pixelX = x;
+            probe.pixelY = y;
+            if (!map_.VertexAt(x, y, probe.vertexX, probe.vertexY) ||
+                math::Min(probe.vertexX, probe.vertexY) < margin ||
+                math::Max(probe.vertexX, probe.vertexY) > Side - margin) {
+                continue;
+            }
+
+            ++compared;
+            if (DisplayDistance(DisplayColorAt(plain, probe), DisplayPlainColor) <=
+                DisplayColorTolerance) {
+                continue;
+            }
+
+            if (IsLodBorder(probe.vertexX, probe.vertexY, margin)) {
+                ++junctions;
+                continue;
+            }
+
+            ++holes;
+            if (holes <= DisplayMaxReported) {
+                Log::Error(LogTerrainDisplayJudge,
+                           "The terrain has a hole at the pixel ({X}, {Y}), vertex ({VertexX}, "
+                           "{VertexY})",
+                           x, y, probe.vertexX, probe.vertexY);
+            }
+        }
+    }
+
+    if (holes != 0 || junctions > DisplayMaximumJunctionPixels) {
+        Log::Error(LogTerrainDisplayJudge,
+                   "The terrain does not cover {Holes} of {Compared} pixels, and {Junctions} more "
+                   "between forced LODs (at most {Maximum})",
+                   holes, compared, junctions, DisplayMaximumJunctionPixels);
+        return false;
+    }
+
+    Log::Info(LogTerrainDisplayJudge,
+              "Plain: the terrain covers {Compared} pixels, except {Junctions} between forced LODs",
+              compared, junctions);
     return true;
 }
 

@@ -134,16 +134,19 @@ Result<GraphResourcePool::Acquired> GraphResourcePool::Acquire(const Key& key,
         entry.device = created.Value().slot;
         entry.bytes = TextureBytes(key.textureDesc);
     } else {
-        // 장치 계약이 생성 때 초기 내용을 요구하므로 0으로 채워 만든다.
+        // 장치 계약이 생성 때 초기 내용을 요구하므로 0으로 채워 만든다. 가속 구조 저장소만 초기
+        // 내용을 받지 않는다(BufferUsage::AccelerationStructure).
         const usize size = static_cast<usize>(key.bufferDesc.size);
-        auto zeros = allocator_.Allocate(size, alignof(uint64));
+        const bool fills = graphics::AllowsBufferTransfer(key.bufferDesc.usage);
+        auto zeros = allocator_.Allocate(fills ? size : 1, alignof(uint64));
         if (!zeros) {
             return Result<Acquired>::Failure(zeros.Error());
         }
 
-        platform::MemoryZero(zeros.Value(), size);
+        platform::MemoryZero(zeros.Value(), fills ? size : 1);
         auto created = device_.CreateBuffer(
-            key.bufferDesc, Span<const uint8>(static_cast<const uint8*>(zeros.Value()), size));
+            key.bufferDesc,
+            Span<const uint8>(static_cast<const uint8*>(zeros.Value()), fills ? size : 0));
         (void)allocator_.Deallocate(zeros.Value());
         if (!created) {
             return Result<Acquired>::Failure(created.Error());

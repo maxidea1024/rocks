@@ -13,7 +13,6 @@
 #include <Core/Error.h>
 #include <Core/Guid.h>
 #include <Core/Move.h>
-#include <Platform/Memory.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
@@ -415,7 +414,10 @@ Result<void> WeightUpdateTexture(TerrainRenderProcess& state,
     TerrainRenderTexture& texture =
         *owner.weightmaps->textures[static_cast<usize>(uses[0].ownTexture)];
     // 묶음을 넣을 때 크기를 검사했다(TerrainComponent::ValidateWeightmaps).
-    platform::MemoryCopy(state.chain.Data(), texture.MipChain().Data(), state.chain.Size());
+    if (auto copied = texture.CopyMipChain(state.chain); !copied) {
+        return copied;
+    }
+
     for (const WeightTextureUse& use : uses) {
         const WeightContentEntry& entry = entries[use.member];
         if (auto written = state.world.With<TerrainComponent>(

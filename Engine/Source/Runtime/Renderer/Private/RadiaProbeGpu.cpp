@@ -11,6 +11,7 @@
 #include <RendererShaders/RadiaProbeShaderParameters.h>
 #include <RendererShaders/RadiaProbeShaderParameters.shaderparams.h>
 #include <RendererShaders/RadiaShaderTypes.h>
+#include <RendererShaders/RaySceneShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/RadiaLightingLayout.h>
 #include <Shared/RadiaProbeLayout.h>
@@ -21,6 +22,8 @@
 #include "PostPassHelpers.h"
 #include "RadiaLightingPasses.h"
 #include "RadiaProbePasses.h"
+#include "RadiaRayBindings.h"
+#include "RadiaHitLightingPasses.h"
 #include "RadiaTraceBindings.h"
 
 namespace rocks::render {
@@ -36,17 +39,24 @@ TraceScopeName RadiaProbeRaysPassName("Renderer.RadiaProbeRays");
 TraceScopeName RadiaProbeScreenTracePassName("Renderer.RadiaProbeScreenTrace");
 TraceScopeName RadiaProbeCompactPassName("Renderer.RadiaProbeCompact");
 TraceScopeName RadiaProbeFieldTracePassName("Renderer.RadiaProbeFieldTrace");
+TraceScopeName RadiaProbeRayTracePassName("Renderer.RadiaProbeRayTrace");
+TraceScopeName RadiaProbeRayRecordPassName("Renderer.RadiaProbeRayRecord");
+TraceScopeName RadiaProbeRayResolvePassName("Renderer.RadiaProbeRayResolve");
 TraceScopeName RadiaProbeCompositePassName("Renderer.RadiaProbeComposite");
 TraceScopeName RadiaProbeFilterPassName("Renderer.RadiaProbeFilter");
 TraceScopeName RadiaProbeIrradiancePassName("Renderer.RadiaProbeIrradiance");
 TraceScopeName RadiaProbeRoughPassName("Renderer.RadiaProbeRough");
 TraceScopeName RadiaProbeIntegratePassName("Renderer.RadiaProbeIntegrate");
 TraceScopeName RadiaShortRangeOcclusionPassName("Renderer.RadiaShortRangeOcclusion");
+TraceScopeName RadiaShortRangeRayOcclusionPassName("Renderer.RadiaShortRangeRayOcclusion");
 TraceScopeName RadiaGatherTemporalPassName("Renderer.RadiaGatherTemporal");
 
 // thread 하나가 probe나 광선 하나인 CS와, 타일 하나인 CS의 묶음 크기다.
 constexpr uint32 RadiaProbeLinearGroup = 64;
 constexpr uint32 RadiaProbeTileGroup = 8;
+// 짧은 거리 AO의 광선 수를 늘리는 모으기 품질이다(UE LumenShortRangeAOHardwareRayTracing.cpp).
+constexpr float RadiaOcclusionFineQuality = 2.0f;
+constexpr float RadiaOcclusionFinestQuality = 6.0f;
 using RadiaProbeRecorder = radia_probe::Recorder<RadiaProbeParameters, RadiaProbeConstants>;
 
 // 읽는 버퍼의 이름은 CS마다 열여섯, 쓰는 자원의 이름은 여덟까지다. 그래서 거리장을 추적하는 쪽과
@@ -85,6 +95,9 @@ graphics::PipelineBindingNames RadiaGatherNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[0] = RadiaProbeHeadersName;
     names.bufferViews[1] = RadiaProbePixelsName;
+    names.bufferViews[2] = RaySceneName;
+    names.bufferViews[3] = RayGeometriesName;
+    names.bufferViews[4] = RayTrianglesName;
     names.writableTextures[0] = RadiaGatherTargetName;
     names.writableTextures[1] = RadiaSceneDepthTargetName;
     names.writableTextures[2] = RadiaOcclusionTargetName;
@@ -96,7 +109,7 @@ struct RadiaProbeWork {
     RadiaProbeTargets targets;
     // 필터가 번갈아 쓴다.
     GraphTexture filtered[2];
-    // 시간 누적 전의 확산 간접광이다.
+    // 시간 누적 전의 확산 간접광이다. 이미 있으면 다시 구하지 않는다.
     GraphTexture integrated;
     // 시간 누적 전의 짧은 거리 AO다. 구하지 않으면 null이다.
     GraphTexture occlusion;
@@ -147,49 +160,31 @@ IntVec2 RadiaGatherSizeOf(IntVec2 renderSize, bool rough, bool occlusion) noexce
     return IntVec2{renderSize.x, renderSize.y * (2 + (rough ? 1 : 0) + (occlusion ? 1 : 0))};
 }
 
+// 짧은 거리 AO를 찾는 픽셀 하나의 광선 수다(UE
+// LumenShortRangeAOHardwareRayTracing.cpp와 같은 품질에서 는다).
+float RadiaOcclusionRaysOf(const RadiaProbeInputs& inputs) noexcept {
+    const float quality = inputs.quality.finalGatherQuality;
+    return quality >= RadiaOcclusionFinestQuality ? 16.0f
+           : quality >= RadiaOcclusionFineQuality ? 8.0f
+                                                  : 4.0f;
+}
+
 // 이웃과 섞는 횟수다.
 uint32 RadiaProbeFilterPassesOf(const RadiaProbeSettings& settings) noexcept {
     return settings.spatialFilter ? settings.spatialFilterPasses : 0;
 }
 
-Result<void> CreateRadiaProbeTextures(RenderGraph& graph, const RadiaProbeInputs& inputs,
-                                      RadiaProbeWork& work) noexcept {
-    struct Request {
-        GraphTexture* target;
-        IntVec2 size;
-        graphics::PixelFormat format;
-        const char* name;
-        bool wanted = true;
-    };
+struct RadiaProbeTextureRequest {
+    GraphTexture* target;
+    IntVec2 size;
+    graphics::PixelFormat format;
+    const char* name;
+    bool wanted = true;
+};
 
-    RadiaProbeTargets& out = work.targets;
-    const IntVec2 probes = inputs.layout.ProbeAtlasSize();
-    const IntVec2 rays = inputs.layout.RayAtlasSize();
-    const IntVec2 gather = RadiaGatherSizeOf(inputs.renderSize, out.roughReflection, out.occlusion);
-    const IntVec2 integrated = RadiaGatherSizeOf(inputs.renderSize, out.roughReflection, false);
-    const uint32 filterPasses = RadiaProbeFilterPassesOf(inputs.settings.probe);
-    const Request requests[] = {
-        {&out.position, probes, graphics::PixelFormat::RGBA32Float, "RadiaProbePosition"},
-        {&out.normal, probes, graphics::PixelFormat::RGBA8Unorm, "RadiaProbeNormal"},
-        {&out.rayInfo, rays, graphics::PixelFormat::R32Uint, "RadiaProbeRayInfo"},
-        {&out.traceRadiance, rays, graphics::PixelFormat::RGBA16Float, "RadiaProbeTraceRadiance"},
-        {&out.hits, rays, graphics::PixelFormat::R32Uint, "RadiaProbeHits"},
-        {&out.radiance, rays, graphics::PixelFormat::RGBA16Float, "RadiaProbeRadiance"},
-        {&out.moving, probes, graphics::PixelFormat::R16Float, "RadiaProbeMoving"},
-        {&out.irradiance, inputs.layout.IrradianceAtlasSize(), graphics::PixelFormat::RGBA16Float,
-         "RadiaProbeIrradiance"},
-        {&out.rough, inputs.layout.IrradianceAtlasSize(), graphics::PixelFormat::RGBA16Float,
-         "RadiaProbeRough", out.roughReflection},
-        {&out.gather, gather, graphics::PixelFormat::RGBA16Float, "RadiaGather"},
-        {&out.sceneDepth, inputs.renderSize, graphics::PixelFormat::R32Float, "RadiaSceneDepth"},
-        {&work.integrated, integrated, graphics::PixelFormat::RGBA16Float, "RadiaGatherIntegrated"},
-        {&work.occlusion, RadiaOcclusionSizeOf(inputs), graphics::PixelFormat::RGBA16Float,
-         "RadiaShortRangeOcclusion", out.occlusion},
-        {&work.filtered[0], rays, graphics::PixelFormat::RGBA16Float, "RadiaProbeFiltered0",
-         filterPasses > 0},
-        {&work.filtered[1], rays, graphics::PixelFormat::RGBA16Float, "RadiaProbeFiltered1",
-         filterPasses > 1}};
-    for (const Request& request : requests) {
+Result<void> CreateRequestedTextures(RenderGraph& graph,
+                                     Span<const RadiaProbeTextureRequest> requests) noexcept {
+    for (const RadiaProbeTextureRequest& request : requests) {
         if (!request.wanted) {
             continue;
         }
@@ -204,6 +199,51 @@ Result<void> CreateRadiaProbeTextures(RenderGraph& graph, const RadiaProbeInputs
     }
 
     return Result<void>::Success();
+}
+
+// 표면 하나의 간접광과, 그것을 만드는 동안만 쓰는 텍스처다. work.targets의 occlusion과
+// roughReflection을 먼저 정해 둔다.
+Result<void> CreateRadiaGatherTextures(RenderGraph& graph, const RadiaProbeInputs& inputs,
+                                       RadiaProbeWork& work) noexcept {
+    RadiaProbeTargets& out = work.targets;
+    const RadiaProbeTextureRequest requests[] = {
+        {&out.gather, RadiaGatherSizeOf(inputs.renderSize, out.roughReflection, out.occlusion),
+         graphics::PixelFormat::RGBA16Float, "RadiaGather"},
+        {&work.integrated, RadiaGatherSizeOf(inputs.renderSize, out.roughReflection, false),
+         graphics::PixelFormat::RGBA16Float, "RadiaGatherIntegrated", work.integrated.IsNull()},
+        {&work.occlusion, RadiaOcclusionSizeOf(inputs), graphics::PixelFormat::RGBA16Float,
+         "RadiaShortRangeOcclusion", out.occlusion}};
+    return CreateRequestedTextures(graph, requests);
+}
+
+Result<void> CreateRadiaProbeTextures(RenderGraph& graph, const RadiaProbeInputs& inputs,
+                                      RadiaProbeWork& work) noexcept {
+    RadiaProbeTargets& out = work.targets;
+    const IntVec2 probes = inputs.layout.ProbeAtlasSize();
+    const IntVec2 rays = inputs.layout.RayAtlasSize();
+    const uint32 filterPasses = RadiaProbeFilterPassesOf(inputs.settings.probe);
+    const RadiaProbeTextureRequest requests[] = {
+        {&out.position, probes, graphics::PixelFormat::RGBA32Float, "RadiaProbePosition"},
+        {&out.normal, probes, graphics::PixelFormat::RGBA8Unorm, "RadiaProbeNormal"},
+        {&out.rayInfo, rays, graphics::PixelFormat::R32Uint, "RadiaProbeRayInfo"},
+        {&out.traceRadiance, rays, graphics::PixelFormat::RGBA16Float, "RadiaProbeTraceRadiance"},
+        {&out.hits, rays, graphics::PixelFormat::R32Uint, "RadiaProbeHits"},
+        {&out.radiance, rays, graphics::PixelFormat::RGBA16Float, "RadiaProbeRadiance"},
+        {&out.moving, probes, graphics::PixelFormat::R16Float, "RadiaProbeMoving"},
+        {&out.irradiance, inputs.layout.IrradianceAtlasSize(), graphics::PixelFormat::RGBA16Float,
+         "RadiaProbeIrradiance"},
+        {&out.rough, inputs.layout.IrradianceAtlasSize(), graphics::PixelFormat::RGBA16Float,
+         "RadiaProbeRough", out.roughReflection},
+        {&out.sceneDepth, inputs.renderSize, graphics::PixelFormat::R32Float, "RadiaSceneDepth"},
+        {&work.filtered[0], rays, graphics::PixelFormat::RGBA16Float, "RadiaProbeFiltered0",
+         filterPasses > 0},
+        {&work.filtered[1], rays, graphics::PixelFormat::RGBA16Float, "RadiaProbeFiltered1",
+         filterPasses > 1}};
+    if (auto made = CreateRequestedTextures(graph, requests); !made) {
+        return made;
+    }
+
+    return CreateRadiaGatherTextures(graph, inputs, work);
 }
 
 Result<void> CreateRadiaProbeBuffers(RenderGraph& graph, const RadiaProbeLayout& layout,
@@ -450,15 +490,20 @@ Result<const RadiaProbeParameters*> MakeRadiaGatherParameters(RenderGraph& graph
     parameters->sceneVelocity.view = views.Read(orFallback(inputs.velocity));
     parameters->radiaFurthestHzb.view = views.Read(inputs.furthestHzb);
     parameters->radiaProbeNoise.view = views.Read(inputs.blueNoise);
-    parameters->radiaProbePosition.view = views.Read(targets.position);
-    parameters->radiaProbePixels.view = views.Read(targets.pixels);
-    parameters->radiaProbeMoving.view = views.Read(targets.moving);
-    parameters->radiaProbeHeaders.view = views.Read(targets.headers);
-    parameters->radiaProbeIrradiance.texture = targets.irradiance;
-    parameters->radiaProbeIrradiance.sampler =
-        post_pass::BilinearSampler(graphics::AddressMode::Clamp);
-    parameters->radiaProbeRough.texture = orFallback(targets.rough);
-    parameters->radiaProbeRough.sampler = post_pass::BilinearSampler(graphics::AddressMode::Clamp);
+    // probe는 픽셀마다 읽는 CS만 쓴다. 광선 추적 GI에는 없다.
+    if (!targets.position.IsNull()) {
+        parameters->radiaProbePosition.view = views.Read(targets.position);
+        parameters->radiaProbePixels.view = views.Read(targets.pixels);
+        parameters->radiaProbeMoving.view = views.Read(targets.moving);
+        parameters->radiaProbeHeaders.view = views.Read(targets.headers);
+        parameters->radiaProbeIrradiance.texture = targets.irradiance;
+        parameters->radiaProbeIrradiance.sampler =
+            post_pass::BilinearSampler(graphics::AddressMode::Clamp);
+        parameters->radiaProbeRough.texture = orFallback(targets.rough);
+        parameters->radiaProbeRough.sampler =
+            post_pass::BilinearSampler(graphics::AddressMode::Clamp);
+    }
+
     parameters->gbufferD.view = views.Read(orFallback(inputs.gbufferD));
     parameters->radiaGather.view = views.Read(work.integrated);
     parameters->radiaOcclusion.view = views.Read(orFallback(work.occlusion));
@@ -469,6 +514,7 @@ Result<const RadiaProbeParameters*> MakeRadiaGatherParameters(RenderGraph& graph
         views.Read(previous ? inputs.previous.sceneDepth : fallback.Value());
     parameters->radiaGatherTarget.view = views.Write(target);
     parameters->radiaSceneDepthTarget.view = views.Write(targets.sceneDepth);
+    radia_trace::FillRaySceneBinding(inputs.rayScene, *parameters);
     if (!work.occlusion.IsNull()) {
         parameters->radiaOcclusionTarget.view = views.Write(work.occlusion);
     }
@@ -493,18 +539,24 @@ Result<void> AddRadiaGatherPasses(const SceneGpuFrame& frame, const RadiaProbeSh
     const RadiaProbeSettings& settings = inputs.settings.probe;
     const RadiaOcclusionSettings& occlusion = inputs.settings.occlusion;
     const bool occludes = work.targets.occlusion;
+    // 닿는 거리(픽셀)는 probe 간격의 두 배다. probe가 나타내지 못하는 크기까지다.
+    const float reach = 2.0f * static_cast<float>(inputs.layout.tileSize);
+    const RadiaRayTracingSettings& rays = inputs.settings.rayTracing;
+    const bool tracesRays = radia_trace::TracesRays(
+        rays, inputs.rayScene, shaders.rayOcclusion.shader, rays.shortRangeOcclusion);
     const Step steps[] = {
         {shaders.integrate, RadiaProbeIntegratePassName, work.integrated,
          shader::ShaderFloat4{RadiaGatherJitterWidth(inputs.quality.finalGatherQuality), 0.0f, 0.0f,
                               0.0f},
-         inputs.renderSize},
-        // 닿는 거리는 probe 간격의 두 배다. probe가 나타내지 못하는 크기까지다.
+         inputs.renderSize, !work.targets.position.IsNull()},
         {shaders.occlusion, RadiaShortRangeOcclusionPassName, work.occlusion,
          shader::ShaderFloat4{static_cast<float>(occlusion.slices),
-                              static_cast<float>(occlusion.steps),
-                              2.0f * static_cast<float>(inputs.layout.tileSize),
+                              static_cast<float>(occlusion.steps), reach,
                               1.0f / math::Max(occlusion.foregroundFraction, 1.0e-3f)},
-         RadiaOcclusionSizeOf(inputs), occludes},
+         RadiaOcclusionSizeOf(inputs), occludes && !tracesRays},
+        {shaders.rayOcclusion, RadiaShortRangeRayOcclusionPassName, work.occlusion,
+         shader::ShaderFloat4{RadiaOcclusionRaysOf(inputs), rays.normalBias, reach, 0.0f},
+         RadiaOcclusionSizeOf(inputs), occludes && tracesRays},
         {shaders.temporal, RadiaGatherTemporalPassName, work.targets.gather,
          shader::ShaderFloat4{
              RadiaGatherFrameLimit(settings, inputs.quality.finalGatherLightingUpdateSpeed),
@@ -545,6 +597,32 @@ Result<void> AddRadiaGatherPasses(const SceneGpuFrame& frame, const RadiaProbeSh
     return Result<void>::Success();
 }
 
+// 화면에서 끝나지 않은 광선을 잇는다. 광선 추적 장면이 있으면 그것을, 없으면 거리장을 추적한다.
+Result<void> AddRadiaRemainingTrace(const SceneGpuFrame& frame, const RadiaProbeShaders& shaders,
+                                    const RadiaProbeInputs& inputs, const RadiaProbeWork& work,
+                                    const RadiaProbeParameters& parameters,
+                                    const RadiaProbeConstants& constants) noexcept {
+    const RadiaRayTracingSettings& rayTracing = inputs.settings.rayTracing;
+    if (radia_trace::ProbesTraceRays(inputs, shaders.rayTrace, rayTracing.probes)) {
+        const radia_trace::RayTraceRequest request{
+            shaders.rayTrace,
+            RadiaProbeRayTracePassName,
+            RadiaProbeRayRecordPassName,
+            RadiaProbeRayResolvePassName,
+            work.remainingArguments,
+            inputs.layout.MaxRays(),
+            ProbesShadeHits(RadiaRayLightingOf(rayTracing, inputs.quality)),
+            {}};
+        return radia_trace::AddRayTracePasses(frame, inputs, parameters, constants, request);
+    }
+
+    const graphics::PipelineBindingNames names = radia_trace::TraceNames(radia_trace::FieldNames());
+    RadiaProbeRecorder recorder(frame, &parameters, constants, *inputs.bindings);
+    recorder.Add(shaders.fieldTrace, names, RadiaProbeFieldTracePassName, ComputeGroupCount{},
+                 engine_compute::IndirectGroups{work.remainingArguments, 0});
+    return recorder.Status();
+}
+
 Result<void> AddRadiaProbeDispatches(const SceneGpuFrame& frame, const RadiaProbeShaders& shaders,
                                      const RadiaLightingShaders& lighting,
                                      const RadiaProbeInputs& inputs,
@@ -564,8 +642,6 @@ Result<void> AddRadiaProbeDispatches(const SceneGpuFrame& frame, const RadiaProb
     const graphics::PipelineBindingNames placeNames = RadiaProbePlaceNames();
     const graphics::PipelineBindingNames traceNames =
         radia_trace::TraceNames(RadiaProbeReadNames());
-    const graphics::PipelineBindingNames fieldNames =
-        radia_trace::TraceNames(radia_trace::FieldNames());
     const GraphBuffer arguments = work.targets.arguments;
     RadiaProbeRecorder recorder(frame, parameters.Value(), constants, *inputs.bindings);
     recorder.Add(shaders.place, placeNames, RadiaProbePlacePassName,
@@ -596,12 +672,12 @@ Result<void> AddRadiaProbeDispatches(const SceneGpuFrame& frame, const RadiaProb
             return Result<void>::Failure(updated.Error());
         }
 
-        auto reading = MakeRadiaProbeParameters(frame.graph, inputs, work, updated.Value());
-        if (!reading) {
-            return Result<void>::Failure(reading.Error());
+        parameters = MakeRadiaProbeParameters(frame.graph, inputs, work, updated.Value());
+        if (!parameters) {
+            return Result<void>::Failure(parameters.Error());
         }
 
-        recorder.SetParameters(reading.Value());
+        recorder.SetParameters(parameters.Value());
     }
 
     recorder.Add(shaders.rays, placeNames, RadiaProbeRaysPassName, ComputeGroupCount{},
@@ -623,9 +699,7 @@ Result<void> AddRadiaProbeDispatches(const SceneGpuFrame& frame, const RadiaProb
         return added;
     }
 
-    recorder.Add(shaders.fieldTrace, fieldNames, RadiaProbeFieldTracePassName, ComputeGroupCount{},
-                 engine_compute::IndirectGroups{work.remainingArguments, 0});
-    return recorder.Status();
+    return AddRadiaRemainingTrace(frame, shaders, inputs, work, *parameters.Value(), constants);
 }
 
 } // namespace
@@ -670,6 +744,20 @@ Result<void> OpenRadiaProbes(Allocator& allocator, ShaderSet& shaders,
         }
     }
 
+    if (auto rays = radia_trace::OpenRayTracePasses<RadiaProbeParameters>(
+            allocator, shaders, slots, RadiaProbeRayTraceComputeType, radia_trace::RayNames(),
+            opened.rayTrace);
+        !rays) {
+        return rays;
+    }
+
+    if (auto rays = radia_trace::OpenRayPass<RadiaProbeParameters>(
+            allocator, shaders, slots, RadiaShortRangeRayOcclusionComputeType, 0, screen,
+            opened.rayOcclusion);
+        !rays) {
+        return rays;
+    }
+
     out = Move(opened);
     return Result<void>::Success();
 }
@@ -705,6 +793,59 @@ Result<RadiaProbeTargets> AddRadiaProbePasses(const SceneGpuFrame& frame,
 
     if (auto gathered = AddRadiaProbeGatherPasses(frame, shaders, inputs, work); !gathered) {
         return Out::Failure(gathered.Error());
+    }
+
+    auto added = AddRadiaGatherPasses(frame, shaders, inputs, work);
+    return added ? Out::Success(work.targets) : Out::Failure(added.Error());
+}
+
+Result<GraphTexture> AddRadiaSurfaceGatherPasses(const SceneGpuFrame& frame,
+                                                 const RadiaProbeShaders& shaders,
+                                                 const RadiaProbeInputs& inputs,
+                                                 const RadiaProbeTargets& probes) noexcept {
+    using Out = Result<GraphTexture>;
+    if (!shaders.IsOpen() || !HasRadiaProbeInputs(inputs) || inputs.gbufferA.IsNull() ||
+        !probes.roughReflection || probes.position.IsNull()) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // probe의 텍스처를 그대로 읽고 간접광만 새로 만든다. 선형 깊이는 같은 값을 다시 쓴다.
+    RadiaProbeWork work;
+    work.targets = probes;
+    if (auto made = CreateRadiaGatherTextures(frame.graph, inputs, work); !made) {
+        return Out::Failure(made.Error());
+    }
+
+    auto added = AddRadiaGatherPasses(frame, shaders, inputs, work);
+    return added ? Out::Success(work.targets.gather) : Out::Failure(added.Error());
+}
+
+Result<RadiaProbeTargets> AddRadiaGatherTemporalPasses(const SceneGpuFrame& frame,
+                                                       const RadiaProbeShaders& shaders,
+                                                       const RadiaProbeInputs& inputs,
+                                                       GraphTexture integrated) noexcept {
+    using Out = Result<RadiaProbeTargets>;
+    if (!shaders.IsOpen() || integrated.IsNull() || inputs.layout.IsEmpty() ||
+        inputs.renderSize.x <= 0 || inputs.renderSize.y <= 0 || inputs.bindings == nullptr ||
+        inputs.sceneDepth.IsNull() || inputs.furthestHzb.IsNull() || inputs.blueNoise.IsNull() ||
+        inputs.gbufferA.IsNull() != inputs.gbufferB.IsNull()) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    RadiaProbeWork work;
+    work.integrated = integrated;
+    work.targets.occlusion = UsesRadiaOcclusion(inputs);
+    work.targets.roughReflection = !inputs.gbufferA.IsNull();
+    auto depth =
+        post_pass::CreateTexture(frame.graph, inputs.renderSize, 1, graphics::PixelFormat::R32Float,
+                                 "RadiaSceneDepth", false);
+    if (!depth) {
+        return Out::Failure(depth.Error());
+    }
+
+    work.targets.sceneDepth = depth.Value();
+    if (auto made = CreateRadiaGatherTextures(frame.graph, inputs, work); !made) {
+        return Out::Failure(made.Error());
     }
 
     auto added = AddRadiaGatherPasses(frame, shaders, inputs, work);

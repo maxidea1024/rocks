@@ -183,9 +183,13 @@ public:
 private:
     // 플러그인 업스케일러 공장을 칸마다 불러 등록한다(Open — 실패는 로그만).
     void RegisterPluginUpscalers(graphics::Device& device) noexcept;
+    // 플러그인의 잡음 제거기를 만들어 넣는다. 경로를 추적하지 못하는 장치면 만들지 않는다(Open —
+    // 실패는 로그만).
+    void RegisterPathTracingDenoiser(graphics::Device& device) noexcept;
 
     Allocator& allocator_;
     const TemporalUpscalerRegistry* temporalUpscalers_ = nullptr;
+    const PathTracingDenoiserRegistry* pathTracingDenoisers_ = nullptr;
     Renderer renderer_;
     RendererGpu gpu_;
     // Open의 handle 테이블과 hook이다(나중에 생긴 Project 집합의 판정 문맥 설치 — MDS-3 세부).

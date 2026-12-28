@@ -34,7 +34,8 @@ public:
 
     explicit AnimationEventDraft(Allocator& allocator) noexcept;
 
-    // 고칠 값을 떠 온다. 앞의 내용은 버린다. 오류: 할당 실패.
+    // 고칠 값을 떠 온다. 이벤트의 설정도 깊게 복사한다. 앞의 내용은 버린다. 오류: CopyClipEvents의
+    // 오류, 할당 실패.
     Result<void> Read(Span<const ClipEvent> events, Span<const Name> tracks) noexcept;
 
     // 트랙이 하나도 없으면 이벤트의 가장 큰 track에 1을 더한 수만큼 "1", "2", …를 만든다. 트랙이
@@ -45,9 +46,10 @@ public:
     Result<void> EnsureTracks(NamePool& names) noexcept;
 
     // event를 끝에 더하고 번호를 돌려준다. 오류: 유한하지 않거나 음수인 시간·길이, 없는 트랙
-    // InvalidArgument, 할당 실패.
+    // InvalidArgument, CloneClipEvent의 오류, 할당 실패.
     Result<uint32> AddEvent(const ClipEvent& event) noexcept;
-    // 오류: 없는 번호, AddEvent와 같은 값 InvalidArgument.
+    // 이벤트를 설정까지 value로 바꾼다. value는 이 초안의 것이어도 된다. 오류: 없는 번호,
+    // AddEvent와 같은 값 InvalidArgument, CloneClipEvent의 오류.
     Result<void> SetEvent(uint32 index, const ClipEvent& value) noexcept;
     // events를 모두 offset(초)과 trackOffset(줄)만큼 옮긴다. 서로의 간격을 지킨 채 0초와 있는
     // 트랙 안에 멈춘다. 끝을 넘은 것은 FitToLength가 맞춘다. 오류: 없는 번호, 비유한 offset

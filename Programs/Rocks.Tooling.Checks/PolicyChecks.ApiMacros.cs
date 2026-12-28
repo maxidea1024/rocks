@@ -196,6 +196,8 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/MeshTools/Private/StaticMeshPolyteBuild.h",
         // 시험이 라이트맵 UV 배치를 빌더 없이 직접 돌린다(Ignis IG2a — 14.7.5절).
         "Engine/Source/Developer/MeshTools/Private/LightmapUvLayout.h",
+        // 시험이 cluster 삼각형의 줄세우기를 부호화 없이 직접 본다(Docs/Design/Polyte 4장).
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteWindowOrder.h",
         // 시험이 Plume 컴파일러 내부 단계(보간 생성 link·즉시 상수 읽기·수 출력 타입·시스템 결합·컴파일 키 byte)를 직접 부른다
         // (Plume PU5g·PU4 — 공유 라이브러리 빌드에서도 시험이 링크되게, BD27).
         "Engine/Source/Developer/PlumeCompiler/Private/PlumeInterpolatedSpawnLink.h",
@@ -210,6 +212,8 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/PlumeCook/Private/PlumeNuggetCompileCache.h",
         // 시험이 ParticleRead 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8f5 — 9.16.11절, EngineModular 링크).
         "Engine/Source/Runtime/Plume/Private/PlumeParticleReadPortRuntime.h",
+        // 시험이 Camera 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8g1 — 9.18.10절, 위 ParticleRead와 같은 까닭).
+        "Engine/Source/Runtime/EnginePlume/Private/CameraPortRuntime.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",
@@ -232,6 +236,8 @@ public static partial class PolicyChecks
         // 시험이 객체 배열 필드 읽기와 접근성 형식 옮기기를 직접 부른다(UiToolkit 53.7.4·53.14.5절).
         "Engine/Source/Runtime/UiWidget/Private/Core/ObjectArrayField.h",
         "Engine/Source/Runtime/UiWindowHost/Private/Services/AccessibilityConversion.h",
+        // 시험이 지형 pass의 자원 자리 찾기를 장치 없이 직접 본다(Renderer 45.2.10절).
+        "Engine/Source/Runtime/Renderer/Private/RendererMaterialDraw.h",
         // 시험이 천 솔버의 단계와 볼록 껍질 셈을 하나씩 직접 부른다(Cloth — EngineModular 링크).
         "Engine/Source/Runtime/Cloth/Private/ClothCollisionCcd.h",
         "Engine/Source/Runtime/Cloth/Private/ClothConvexBuilder.h",

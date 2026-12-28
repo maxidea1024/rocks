@@ -28,6 +28,7 @@ using shader_test_fixtures::FixtureComposite;
 using shader_test_fixtures::FixtureMaterial;
 using shader_test_fixtures::FixtureReduce;
 using shader_test_fixtures::FixtureSceneTextures;
+using shader_test_fixtures::FixtureTrace;
 using Kind = ShaderParameterResourceKind;
 
 constexpr const ShaderParameterLayout& MaterialLayout = ShaderParameterLayoutOf<FixtureMaterial>();
@@ -121,6 +122,9 @@ TEST(ShaderParameterStructs_ResourceTablesMatchCpp) {
     CHECK(IsResource(ReduceLayout, "words", Kind::GraphBufferSrv,
                      ROCKS_OFFSET_OF(FixtureReduce, words), Shape::RawBuffer, Component::None, 0,
                      Pair::None));
+    CHECK(IsResource(ShaderParameterLayoutOf<FixtureTrace>(), "rayScene", Kind::GraphBufferSrv,
+                     ROCKS_OFFSET_OF(FixtureTrace, rayScene), Shape::AccelerationStructure,
+                     Component::None, 0, Pair::None));
     CHECK(IsResource(ReduceLayout, "counters", Kind::GraphBufferUav,
                      ROCKS_OFFSET_OF(FixtureReduce, counters), Shape::StructuredBuffer,
                      Component::None, 4, Pair::None));

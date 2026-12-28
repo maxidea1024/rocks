@@ -319,6 +319,19 @@ Result<void> CookComponentRow(LevelComponentCookState& state, ObjectRegistry& re
                                 index);
     }
 
+    if (!cooked.bytes.IsEmpty()) {
+        if (auto reported = cooker.ReportCooked(context, input, cooked.bytes.View()); !reported) {
+            Log::Error(LogLevelComponentCook,
+                       "Level {Level} component data of {Type} at entity {High}:{Low} path "
+                       "'{Path}' (row {Row}) could not report its cooked bytes: {Error}",
+                       label.level.value, typeName, row.entity.high, row.entity.low, row.subPath,
+                       index, ErrorCodeName(reported.Error()));
+            return CookerFailed(context, reported.Error(), index);
+        }
+
+        ClearFailure(context);
+    }
+
     // 미적중이면 쿠킹 패키지를 다 쓴 뒤 넣는다(StoreLevelComponentNuggets — byte를 옮긴다).
     const bool store = context.nuggets != nullptr && !hit;
     LevelComponentNuggetPut put{key, LevelComponentNoCooked, owner};
@@ -344,6 +357,115 @@ Result<void> CookComponentRow(LevelComponentCookState& state, ObjectRegistry& re
     }
 
     return Result<void>::Success();
+}
+
+// 노드 형 하나가 편집 행 없이 쿠킹하는 쿠커에 걸리는지다.
+struct SourcelessType {
+    TypeId type{};
+    bool cooks = false;
+};
+
+bool SourcelessTypeLess(const SourcelessType& left, const SourcelessType& right) noexcept {
+    return GuidLess(left.type, right.type);
+}
+
+// type이 편집 행 없이 쿠킹하는 쿠커에 걸리는지다. 찾은 답은 known(형 순)에 둔다.
+Result<bool> CooksWithoutRow(LevelComponentCookState& state, TypeRegistry& types, TypeId type,
+                             Array<SourcelessType>& known) noexcept {
+    const usize at = algo::LowerBound(known.View(), SourcelessType{type}, &SourcelessTypeLess);
+    if (at < known.Size() && known[at].type == type) {
+        return Result<bool>::Success(known[at].cooks);
+    }
+
+    TypeId cookerType{};
+    auto cooker = FindComponentCooker(types, state.cookers, type, cookerType);
+    if (!cooker) {
+        return Result<bool>::Failure(cooker.Error());
+    }
+
+    const bool cooks = cooker.Value() != nullptr && cooker.Value()->CooksWithoutEditData();
+    if (auto inserted = known.TryInsert(SourcelessType{type, cooks}, at); !inserted) {
+        return Result<bool>::Failure(inserted.Error());
+    }
+
+    return Result<bool>::Success(cooks);
+}
+
+// carried(handle 순) 가운데 편집 행 없이 쿠킹하는 노드마다 빈 행을 state에 더한다(7.4절). 그런
+// 쿠커가 없으면 노드를 훑지 않는다. 오류: 형·키 조회 오류, 할당 실패(진단은 부른 쪽이 둔다).
+Result<void> AddSourcelessRows(LevelComponentCookState& state, ObjectRegistry& registry,
+                               const ObjectAccessContext& access,
+                               Span<const ObjectHandle> carried) noexcept {
+    bool any = false;
+    for (const LevelComponentDataCookerRow& row : state.cookers) {
+        any = any || row.cooker->CooksWithoutEditData();
+    }
+
+    if (!any) {
+        return Result<void>::Success();
+    }
+
+    Allocator& allocator = *state.context->allocator;
+    Array<ObjectHandle> withRows(allocator);
+    if (auto copied = withRows.TryAppend(state.nodes.View()); !copied) {
+        return copied;
+    }
+
+    algo::Sort(withRows.View(), &ObjectHandleLess);
+    Array<SourcelessType> known(allocator);
+    Array<ObjectHandle> nodes(allocator);
+    Array<TypeId> nodeTypes(allocator);
+    for (const ObjectHandle node : carried) {
+        auto lease = registry.AcquireType(access, node);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        const TypeId type = lease.Value().Schema().id;
+        auto cooks = CooksWithoutRow(state, registry.Types(), type, known);
+        if (!cooks) {
+            return Result<void>::Failure(cooks.Error());
+        }
+
+        if (!cooks.Value()) {
+            continue;
+        }
+
+        const usize at = algo::LowerBound(withRows.View(), node, &ObjectHandleLess);
+        if (at < withRows.Size() && withRows[at] == node) {
+            continue;
+        }
+
+        auto key = MakeLevelEntityRef(allocator, registry, access, node);
+        if (!key) {
+            return Result<void>::Failure(key.Error());
+        }
+
+        if (!state.sourceless.TryPushBack(Move(key.Value())) || !nodes.TryPushBack(node) ||
+            !nodeTypes.TryPushBack(type)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 행이 경로를 빌리므로 키 배열을 다 채운 뒤에 더한다.
+    const usize count = state.rows.Size() + nodes.Size();
+    if (!state.rows.TryReserve(count) || !state.nodes.TryReserve(count) ||
+        !state.owners.TryReserve(count)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < nodes.Size(); ++index) {
+        LevelComponentCookRow row;
+        row.entity = state.sourceless[index].entity;
+        row.subPath = state.sourceless[index].subPath.View();
+        row.type = nodeTypes[index];
+        (void)state.rows.TryPushBack(row);
+        (void)state.nodes.TryPushBack(nodes[index]);
+        (void)state.owners.TryPushBack(
+            LevelComponentRowOwner{state.context, LevelComponentDataNoRow});
+    }
+
+    return nodes.IsEmpty() ? Result<void>::Success() : SortLevelComponentRows(state);
 }
 
 } // namespace
@@ -509,10 +631,6 @@ Result<void> CookLevelComponentRows(ObjectRegistry& registry, const ObjectAccess
                                     void* user) noexcept {
     LevelComponentCookState& state = *static_cast<LevelComponentCookState*>(user);
     CookContext& context = *state.context;
-    if (state.rows.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
     Allocator& allocator = *context.allocator;
     Array<ObjectHandle> carried(allocator);
     Array<TypeId> uncooked(allocator);
@@ -522,6 +640,18 @@ Result<void> CookLevelComponentRows(ObjectRegistry& registry, const ObjectAccess
     }
 
     algo::Sort(carried.View(), &ObjectHandleLess);
+    if (auto added = AddSourcelessRows(state, registry, access, carried.View()); !added) {
+        if (added.Error() != ErrorCode::OutOfMemory) {
+            Log::Error(LogLevelComponentCook,
+                       "Level {Level} objects that are cooked without edit data could not be "
+                       "listed: {Error}",
+                       CookedLevelId(context).value, ErrorCodeName(added.Error()));
+        }
+
+        return FailComponentRow(context, AssetDiagnosticCode::None, added.Error(),
+                                LevelComponentDataNoRow);
+    }
+
     TypeRegistry& types = registry.Types();
     uint64 dropped = 0;
     for (usize position = 0; position < state.rows.Size(); ++position) {

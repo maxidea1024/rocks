@@ -34,7 +34,7 @@ struct ListBench {
         return scene.Apply(changes);
     }
 
-    bool Append(Span<const uint32> sceneRows, PolyteListUse use) {
+    bool Append(const DrawRows& sceneRows, PolyteListUse use) {
         const PolyteRowSource source(scene.scene, scene.gpu, scene.meshes, scene.polyte);
         return AppendPolyteListRows(source, scene.scene, sceneRows, use, meshRows, rows).IsOk();
     }
@@ -62,7 +62,7 @@ TEST(PolyteListRows_CustomDepthGroupsByTheStencil) {
     REQUIRE(bench.AddCustom(5, 7, RenderStencilMask::Default, DrawMaterialId, 1));
     REQUIRE(bench.scene.Apply());
     const uint32 sceneRows[] = {0, 1, 2, 3, 4, 5};
-    REQUIRE(bench.Append(sceneRows, PolyteListUse::CustomDepth));
+    REQUIRE(bench.Append(Span<const uint32>(sceneRows), PolyteListUse::CustomDepth));
     REQUIRE(bench.meshRows.Size() == 2);
     CHECK(bench.meshRows[0] == 2 && bench.meshRows[1] == 5);
     REQUIRE(bench.rows.views.Size() == 3 && bench.rows.candidates.Size() == 4);
@@ -86,10 +86,10 @@ TEST(PolyteListRows_EditorViewsFollowTheOthers) {
     REQUIRE(bench.scene.Add(1, PolyteSceneBench::MaskedId));
     REQUIRE(bench.scene.Add(2, DrawMaterialId, PlainInstanceFlags, 1) && bench.scene.Apply());
     const uint32 sceneRows[] = {0, 1, 2};
-    REQUIRE(bench.Append(sceneRows, PolyteListUse::HitProxy));
+    REQUIRE(bench.Append(Span<const uint32>(sceneRows), PolyteListUse::HitProxy));
     REQUIRE(bench.meshRows.Size() == 1 && bench.meshRows[0] == 2);
     const uint32 selected[] = {1};
-    REQUIRE(bench.Append(selected, PolyteListUse::EditorSelection));
+    REQUIRE(bench.Append(Span<const uint32>(selected), PolyteListUse::EditorSelection));
     CHECK(bench.meshRows.IsEmpty());
     REQUIRE(bench.rows.views.Size() == 2 && bench.rows.candidates.Size() == 3);
     CHECK(bench.rows.views[0].use == PolyteListUse::HitProxy);
@@ -128,13 +128,56 @@ TEST(PolyteListRows_UnboundedOffsetsStayVisible) {
             bench.AddCustom(0, 1, RenderStencilMask::Default, PolyteSceneBench::WorldOffsetId));
     REQUIRE(bench.AddCustom(1, 1, RenderStencilMask::Default) && bench.scene.Apply());
     const uint32 sceneRows[] = {0, 1};
-    REQUIRE(bench.Append(sceneRows, PolyteListUse::CustomDepth));
+    REQUIRE(bench.Append(Span<const uint32>(sceneRows), PolyteListUse::CustomDepth));
     REQUIRE(bench.rows.candidates.Size() == 2);
     CHECK(bench.Is(0, 0, 0, polyte_layout::PolyteAlwaysVisible) && bench.Is(1, 1, 0));
-    REQUIRE(bench.Append(sceneRows, PolyteListUse::EditorSelection));
+    REQUIRE(bench.Append(Span<const uint32>(sceneRows), PolyteListUse::EditorSelection));
     REQUIRE(bench.rows.candidates.Size() == 4);
     CHECK(
         bench.Is(2, 0, 1, polyte_layout::PolyteAlwaysVisible | polyte_layout::PolyteDrawsTwoSided));
+}
+
+// 묶음은 그리는 인스턴스마다 후보 하나이고 view와 플래그는 묶음의 것이다.
+TEST(PolyteListRows_GroupsGiveACandidatePerInstance) {
+    ListBench bench;
+    REQUIRE(bench.scene.ready && bench.scene.Add(0, DrawMaterialId));
+    REQUIRE(bench.scene.AddGroup(1, PolyteSceneBench::MaskedId, 70, 100.0) && bench.scene.Apply());
+    const uint32 sceneRows[] = {0, 1};
+    REQUIRE(bench.Append(Span<const uint32>(sceneRows), PolyteListUse::HitProxy));
+    CHECK(bench.meshRows.IsEmpty());
+    REQUIRE(bench.rows.views.Size() == 1 && bench.rows.candidates.Size() == 71);
+    CHECK(bench.Is(0, 0, 0) && bench.rows.bins.Size() == 2);
+    for (uint32 slot = 0; slot < 70; ++slot) {
+        const PolyteCullCandidate& candidate = bench.rows.candidates[1 + slot];
+        CHECK(candidate.row == bench.scene.SlotRow(1, slot) && candidate.view == 0);
+    }
+
+    // 고른 인스턴스만 넣는다.
+    VisibleInstances only(bench.scene.allocator);
+    REQUIRE(only.SetOnly(1, 65).IsOk());
+    REQUIRE(bench.Append(DrawRows(Span<const uint32>(&sceneRows[1], 1), &only),
+                         PolyteListUse::EditorSelection));
+    REQUIRE(bench.rows.views.Size() == 2 && bench.rows.candidates.Size() == 72);
+    CHECK(bench.rows.candidates[71].view == 1);
+    CHECK(bench.rows.candidates[71].row ==
+          (bench.scene.SlotRow(1, 65) | polyte_layout::PolyteDrawsTwoSided));
+}
+
+// 그릴 인스턴스가 없는 묶음은 view를 만들지 않고 보통 메시로도 가지 않는다.
+TEST(PolyteListRows_GroupsOutOfViewMakeNoView) {
+    ListBench bench;
+    REQUIRE(bench.scene.ready && bench.scene.Add(0, DrawMaterialId));
+    REQUIRE(bench.scene.AddGroup(1, PolyteSceneBench::MaskedId, 3, 100.0) && bench.scene.Apply());
+    VisibleInstances none(bench.scene.allocator);
+    REQUIRE(none.groups.TryPushBack(VisibleInstanceGroup{1, 0, 0, 0}).IsOk());
+    const uint32 sceneRows[] = {0, 1};
+    REQUIRE(bench.Append(DrawRows(Span<const uint32>(&sceneRows[1], 1), &none),
+                         PolyteListUse::EditorSelection));
+    CHECK(bench.meshRows.IsEmpty() && bench.rows.views.IsEmpty() && bench.rows.bins.IsEmpty());
+    REQUIRE(bench.Append(DrawRows(Span<const uint32>(sceneRows), &none), PolyteListUse::HitProxy));
+    CHECK(bench.meshRows.IsEmpty() && bench.rows.bins.Size() == 1);
+    REQUIRE(bench.rows.views.Size() == 1 && bench.rows.candidates.Size() == 1);
+    CHECK(bench.Is(0, 0, 0));
 }
 
 // 그릴 Polyte 물체가 없으면 view도 없다.
@@ -143,7 +186,7 @@ TEST(PolyteListRows_OrdinaryMeshesMakeNoView) {
     REQUIRE(bench.scene.ready && bench.scene.Add(0, PolyteSceneBench::TranslucentId));
     REQUIRE(bench.scene.Add(1, DrawMaterialId, PlainInstanceFlags, 1) && bench.scene.Apply());
     const uint32 sceneRows[] = {0, 1};
-    REQUIRE(bench.Append(sceneRows, PolyteListUse::HitProxy));
+    REQUIRE(bench.Append(Span<const uint32>(sceneRows), PolyteListUse::HitProxy));
     CHECK(bench.meshRows.Size() == 2);
     CHECK(bench.rows.views.IsEmpty() && bench.rows.candidates.IsEmpty());
 }

@@ -975,6 +975,23 @@ TEST(TerrainTools_WorldMergeRequests) {
     CHECK(combined.Value().allocationComponents == 3u);
     CHECK(!subsystem->HasMergeRequests(guid));
 
+    // 예약하지 못해 편집 소스에 남은 병합은 그 지형의 다음 처리가 함께 한다.
+    MergeChangeData(world, components[1], [](TerrainComponentEditData& data) noexcept {
+        data.merged.pending = TerrainMergeKind::Heightmap;
+    });
+    REQUIRE(subsystem->ClearModifiedProxies(guid));
+    REQUIRE(subsystem->RequestMerge(guid, components[0], TerrainMergeKind::Heightmap));
+    auto retried =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
+    REQUIRE(retried);
+    CHECK(retried.Value().heightComponents == 2u);
+    CHECK(!subsystem->HasMergeRequests(guid));
+    // 병합한 결과가 저장되게 재저장 목록에 든다.
+    CHECK(subsystem->FindInfo(guid)->ModifiedProxyCount() == 1u);
+    MergeReadComponent(world, components[1], [](TerrainComponent& value) noexcept {
+        CHECK(value.EditData()->merged.pending == TerrainMergeKind::None);
+    });
+
     // World API 밖에서 파괴된 component의 예약은 버린다(정리 Warning 하나, 되돌리지 않는다).
     REQUIRE(subsystem->RequestMerge(guid, components[2], TerrainMergeKind::Heightmap));
     REQUIRE(world.Objects().RequestDestroy(world.Access(), components[2]));

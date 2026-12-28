@@ -24,6 +24,7 @@ struct LevelComponentData {
     ROCKS_PROPERTY() WorldBodyCodec codec = WorldBodyCodec::None;
     ROCKS_PROPERTY() uint64 rawBytes = 0;       // codec이 Zstd면 푼 byte 수, None이면 0
     ROCKS_PROPERTY() ContentHash hash;          // 푼 byte의 BLAKE3(저장 재사용·쿠킹 키 입력)
+    ROCKS_PROPERTY() Array<uint8> head;         // 푼 byte의 앞 64 byte 사본(에디터 행만)
 };
 
 // LevelAsset
@@ -43,6 +44,7 @@ ROCKS_PROPERTY(ReadOnly) Array<LevelComponentData> componentData;
   - 푸는 함수는 `DecodeWorldBodyBytes`다.
 - **0 byte 행**은 빈 ref(`BulkDataRef{}`, `rawBytes` 0, `hash` = 빈 byte의 BLAKE3)다. navigation의 "데이터 없음"과 같은 꼴이다. bulk를 staging하지 않는다.
 - **상한**: 행 수는 `MaxLevelObjects`다(본문 노드 수 상한 — 노드마다 행은 많아야 하나). 행 byte는 `MaxLevelBodyBytes`(1 GiB — 푼 크기)다. 넘으면 저장 `CapacityExceeded`, 열기·로드 `CorruptPackage`다.
+- **`head`**(개정 32)는 푼 byte의 앞 `MaxHeadBytes`(64)다. 짧으면 전체다. 행이 많고 저마다 큰 레벨에서, 필요한 행을 bulk를 풀지 않고 고르려는 도구가 읽는다(지형의 Polyte 메시 생성기 — Terrain 16.3절). 저장이 늘 채우고 복제가 옮긴다. 앞에 저장한 행과 쿠킹 행은 비어 있고, 빈 것은 "모름"이다. 상한이나 푼 byte 수보다 길면 `CorruptData`다.
 - **`hash`**는 저장 재사용과 쿠킹 키에만 쓴다. 열기·로드는 다시 계산해 대조하지 않는다. bulk 무결성은 패키지 bulk SHA-256과 sidecar 검사가 맡는다. GB 단위 지형에서 열기마다 해시 비용을 두 번 내지 않는다.
 - 새 필드·struct는 `ids add --field`·`ids add --type`(RMC2100)으로 등록한다.
 
@@ -117,7 +119,7 @@ ROCKS_PROPERTY(ReadOnly) Array<LevelComponentData> componentData;
 
 ## 7.4 쿠킹 — component 데이터 쿠커
 
-쿠킹 패키지는 편집 원천을 담지 않는다. 행마다 그 노드 타입의 쿠커가 에디터 byte에서 쿠킹 byte를 만든다(지형: 렌더 데이터·충돌·grass map — Terrain 9장).
+쿠킹 패키지는 편집 소스를 담지 않는다. 행마다 그 노드 타입의 쿠커가 에디터 byte에서 쿠킹 byte를 만든다(지형: 렌더 데이터·충돌·grass map — Terrain 9장).
 
 ```cpp
 // Developer 모듈 LevelAssetsEditor — LevelPlacementCooker와 같은 꼴이다.
@@ -127,15 +129,30 @@ public:
     // 레벨 cookKey 유도 입력(색인만 — 쿠커 설정·판). LevelCookProcessor::WriteDerivedKey가 부른다.
     virtual Result<void> WriteLevelKey(NuggetKeyWriter&, const AssetIndexEntry& level,
                                        const AssetIndex&) const noexcept = 0;
+    // 이 레벨에 굽는 다른 레벨의 추가 cookKey 입력. 의존 에셋의 내용을 읽는 쿠커가 그 지문을 쓴다. 기본은 없음.
+    virtual Result<void> WriteEmbeddedLevelKey(NuggetKeyWriter&, const AssetIndexEntry& embedded,
+                                               const AssetIndex&) const noexcept;
     // 행 하나의 너겟 키 입력(7.5절)을 쓴다. input으로 같은 레벨의 다른 행 byte와 의존 색인을 볼 수 있다.
     virtual Result<void> WriteComponentKey(NuggetKeyWriter&, const LevelComponentCookInput&) const noexcept = 0;
     // 행 하나를 쿠킹한다. out을 비워 두면 쿠킹 패키지에 그 행이 없다.
     virtual Result<void> CookComponent(CookContext&, const LevelComponentCookInput&,
                                        Array<uint8>& out) const noexcept = 0;
+    // 편집 행이 없는 노드도 쿠킹할지다. 기본은 거짓이다.
+    virtual bool CooksWithoutEditData() const noexcept { return false; }
+    // 정한 쿠킹 byte에서 사용자가 알아야 할 것을 읽어 context.warnings에 둔다. 기본은 하는 것이 없다.
+    virtual Result<void> ReportCooked(CookContext&, const LevelComponentCookInput&,
+                                      Span<const uint8> bytes) const noexcept;
 };
 ```
 
 - **등록**: `LevelCookProcessor::AddComponentDataCooker(TypeId, const LevelComponentDataCooker&)`. `AddPlacementCooker`와 같다(0 타입 `InvalidArgument`, 이미 건 타입 `AlreadyExists`). 지형은 `TerrainTools`가 건다.
+- **굽는 레벨의 의존.** 레벨의 cookKey는 자기 Hard 의존의 수정을 따르지만, 스트리밍 레벨에 굽는 안쪽 레벨의 의존은 따르지 않는다. 안쪽 레벨의 행을 의존 에셋의 내용으로 만들거나 거부하는 쿠커는 `WriteEmbeddedLevelKey`에 그 지문을 쓴다. `WriteDerivedKey`가 안쪽 레벨마다 `WriteLevelKey` 뒤에 부른다. 행 너겟 키에는 넣지 않는다(그쪽은 `WriteComponentKey`가 읽는 에셋만 쓴다). 지형은 grass 머티리얼의 지문 닫힘을 쓴다.
+- **쿠킹 경고**(개정 31). 행 너겟이 적중하면 `CookComponent`를 부르지 않으므로 그 안에서 남긴 경고는 다음 쿠킹에서 사라진다. 계속 알려야 하는 것(물리가 거부한 형상 등)은 쿠커가 byte에 적고 `ReportCooked`에서 읽어 알린다. 처리기는 byte가 있는 행마다 새로 구웠든 적중이든 한 번 부른다. 오류는 그 행 쿠킹 실패다. 지형의 경고는 아직 `CookComponent`에서 남긴다.
+- **편집 행이 없는 노드**(개정 30). 쿠킹 데이터는 필요하지만 저장할 편집 소스가 없는 타입이 있다. 리플렉션 값과 의존 에셋만으로 만드는 값이다(스플라인 메시의 휜 충돌 — [엔진 런타임 46.6절](../EngineRuntime/46-SplineMesh.ko.md)). 쿠커가 `CooksWithoutEditData`를 참으로 주면, 처리기는 행 처리 앞에서 Cooked 본문에 실린 노드를 훑어 그 쿠커(base 사슬 포함)에 걸리는 타입의 노드 가운데 행이 없는 것마다 빈 행을 만든다.
+  - 빈 행은 `entity`와 `subPath`가 저장 행과 같은 규칙의 키이고(`MakeLevelEntityRef` — `World::MakeEntityRef`를 장부 없이 Registry만 보고 한다), `type`은 노드 타입, `bytes`는 비고 `hash`는 0이다. `rowIndex`는 `LevelComponentDataNoRow`다.
+  - 쿠킹 문맥(진단의 레벨, 색인 항목)은 쿠킹하는 레벨이다. 셀과 굽는 안쪽 레벨의 노드도 같다. 쿠커는 의존 에셋을 `context.dependencies`로 연다.
+  - 그 뒤는 저장 행과 같다: 키 순으로 섞고, 너겟, hook 검사, 상한, 배치를 거친다. 쿠커가 `out`을 비우면 행이 없다. 편집 행이 있는 노드는 그 행으로 한 번만 쿠킹한다.
+  - 그런 쿠커가 없으면 노드를 훑지 않는다. 배치 prefab이 펼친 노드는 Cooked 본문에 없어 행도 없다(7.3절). Tryout은 쿠커 없이 돌아 해당하지 않는다.
 - **쿠커 찾기**는 노드 타입부터 base 사슬로 올라가며 처음 걸린 쿠커다. edit hook이 base에서 물려받듯(`TypeRegistryRegister.cpp` — 파생 지형 component·ScriptExtensible 하위 클래스) 쿠커도 물려받는다.
 - **입력** `LevelComponentCookInput`:
   - 행 키·노드 타입
@@ -153,7 +170,7 @@ public:
 - **오류**: 쿠커 오류는 레벨 쿠킹 실패다(진단은 `context.failure` — asset = 레벨, detail = 행 색인). 행 키 중복·정렬 위반은 `CorruptPackage`다.
 - **의존**: 쿠커가 읽는 에셋(머티리얼·`TerrainLayerInfo` 등)은 본문의 리플렉션 참조로 레벨의 Hard 의존이어야 한다(2.4절 — 지형은 `weightmapLayerAllocations`·머티리얼 필드).
   - 레벨 cookKey는 Hard 의존 전파로 그 에셋의 변경을 담는다. 그래서 의존 에셋만 바뀌어도 레벨이 다시 쿠킹된다.
-  - native byte 안의 `AssetId`(지형 `layerInfo`)는 의존을 만들지 않는다. 쿠커는 그 id로 에셋을 열지 않고 리플렉션 참조 쪽 값을 쓴다.
+  - native byte 안의 `AssetId`(지형 `layerInfo`)는 의존을 만들지 않는다. 쿠커는 리플렉션 참조로도 닿는 에셋(직접 또는 Hard 의존을 따라)만 연다. 에디터 에셋은 `context.dependencies`로 열고, 그것이 null인 호스트에서는 오류로 멈춘다.
 - 처리기 판(`LevelCookProcessorId` 버전 Guid 3 → 4)을 올린다. 쿠킹 출력 의미가 바뀌기 때문이다.
 - **세부(TNR13b2)**:
   - 헤더는 둘이다. `LevelAssetsEditor/LevelComponentCookInput.h`(행 `LevelComponentCookRow`·입력 `LevelComponentCookInput`)와 `LevelAssetsEditor/LevelComponentDataCooker.h`(쿠커·등록 행 `LevelComponentDataCookerRow`).
@@ -177,16 +194,16 @@ public:
 - **행 너겟 키** = BLAKE3(처리기 id·판, 노드 TypeId, 쿠커가 걸린 TypeId, 프로필 출력 설정 `context.profileSettings`, 쿠커가 쓴 `WriteComponentKey` byte)다. 쿠커는 쿠킹 결과가 기대는 입력을 모두 쓴다.
   - 지형(Terrain 9.3절 `TerrainCookKey`)은 다음을 쓴다.
     - 자기 에디터 byte `hash`
-    - 8방향 이웃(같은 레벨의 LOD 그룹 이웃 포함) 가장자리 해시. 이웃이 없음도 방향마다 표지로 쓴다(없던 이웃이 생기면 키가 바뀐다).
-    - 머티리얼·`TerrainLayerInfo`·설정 지문(의존 에셋의 cookKey 또는 콘텐츠 해시 — `input`이 주는 색인으로 얻는다)
+    - 이웃의 가장자리는 넣지 않는다. 가장자리 값은 에디터 병합이 맞춰 저장하고 쿠커는 이웃 행을 읽지 않는다(Terrain TND20).
+    - 읽는 에셋(`TerrainLayerInfo`, 물리 재질)과 설정의 지문(`input`이 주는 색인으로 얻는다). 머티리얼은 결과 byte에 들지 않아 넣지 않는다(Terrain 9.7절)
   - 의존 에셋이 바뀌면 레벨 cookKey가 바뀌어 레벨 쿠킹이 다시 돌고(7.4절 의존), 그 에셋을 키에 쓴 행만 너겟을 놓친다.
 - 적중이면 쿠커를 부르지 않고 저장된 쿠킹 byte를 쓴다. 놓치면 쿠킹하고 너겟에 넣는다. 넣기 실패는 Warning이고 결과는 같다.
 - `context.verifyNuggets`면 적중이어도 다시 쿠킹해 byte로 대조하고, 다르면 `NuggetMismatch`다(AS 10.2절 결정 12 — 처리기 공통 규칙).
 - 너겟이 없는 호스트(null)는 늘 쿠킹한다. 결과 byte는 같다.
 - **다른 레벨의 이웃**(LP-D24): 쿠커는 같은 레벨 행만 `Find`로 본다.
   - CR22 전에도 같은 LOD 그룹의 지형이 다른 레벨 패키지에 있을 수 있다. 그 이웃의 가장자리는 이번 범위 밖이다. 다른 레벨 쪽 이웃은 "없음"으로 키에 들어가고 쿠킹 가장자리도 이웃 없이 계산한다.
-  - 이것은 Terrain TN12의 한계다. Terrain 9.3절과 다르므로 Terrain 담당에 알린다.
-  - 레벨 사이 조회(다른 레벨 패키지의 행을 의존으로 열기)는 CR22 셀 경계와 함께 정한다(Terrain TN12b).
+  - 지형에는 이 한계가 없다. 다른 레벨의 이웃까지 에디터 병합이 맞춘 값을 저장한다(Terrain TND20, TN12a5).
+  - 레벨 사이 조회(다른 레벨 패키지의 행을 의존으로 열기)는 두지 않는다. 월드 스트리밍은 행을 레벨 전체에서 쿠킹한 뒤 셀로 옮기고(WorldStreaming 3.7절), 지형의 이웃도 저장한 병합 결과에 들어 있다(Terrain 9.8.4절).
 - **세부(TNR13c)**:
   - 입력에 `index`(`const AssetIndex*` — `CookContext::index`)를 더한다. 쿠커는 의존 에셋 지문을 `index->FindById(id)`의 `fingerprint`(패키지 헤더·섹션 표의 SHA-256 — 내용이 바뀌면 바뀐다)로 키에 쓴다. 너겟이 없어도 같은 값이 들어온다. null이 아니다(색인 없는 `Cook`은 `InvalidArgument`로 시작하지 않는다). 지문은 그 패키지만 담으므로, 쿠커는 간접으로 읽는 에셋(의존의 의존)도 지문을 따로 쓴다.
   - bucket은 `LevelComponentDataNuggetBucket`(`"level_component"` — `LevelCook.h`)이다.

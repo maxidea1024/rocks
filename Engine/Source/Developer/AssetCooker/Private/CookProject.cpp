@@ -795,6 +795,7 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
     keyRequest.types = request.types;
     keyRequest.processors = request.processors;
     keyRequest.targets = &targets;
+    keyRequest.profile = request.profile;
     keyRequest.profileSettings = request.profileSettings;
     keyRequest.projectGeneration = request.projectGeneration;
     keyRequest.cookerVersion = request.cookerVersion;

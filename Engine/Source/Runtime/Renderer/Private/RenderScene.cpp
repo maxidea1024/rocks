@@ -4,10 +4,12 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Renderer/BasePassDrawState.h>
+#include <Renderer/InstanceVisibility.h>
 #include <Renderer/MaterialVertexLayout.h>
 #include <Renderer/RenderLightmapAtlasTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/SplineMeshValues.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
 namespace rocks::render {
@@ -164,12 +166,13 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       worldBounds_(allocator), dirtyPending_(allocator), sectionsChanged_(allocator),
       negativeDeterminant_(allocator), dirtyFrame_(allocator), shapeFrame_(allocator),
       materialRevision_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
-      rows_(allocator), kind_(allocator), skins_(allocator), cloths_(allocator),
-      clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
-      removedRows_(allocator), changedSectionRows_(allocator), movedThisFrame_(allocator),
-      movedLastFrame_(allocator), particleDrawRows_(allocator), lights_(allocator),
-      captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
-      heterogeneousVolumes_(allocator), terrains_(allocator) {
+      rows_(allocator), kind_(allocator), skins_(allocator), cloths_(allocator), groups_(allocator),
+      groupsMovedThis_(allocator), groupsMovedLast_(allocator), splines_(allocator),
+      splinesMovedThis_(allocator), splinesMovedLast_(allocator), clothScratchEntries_(allocator),
+      clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
+      changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
+      particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
+      localFogVolumes_(allocator), heterogeneousVolumes_(allocator), terrains_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -245,6 +248,12 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(kind_, rows);
     ensure(skins_, rows);
     ensure(cloths_, rows);
+    ensure(groups_, rows);
+    ensure(groupsMovedThis_, rows);
+    ensure(groupsMovedLast_, rows);
+    ensure(splines_, rows);
+    ensure(splinesMovedThis_, rows);
+    ensure(splinesMovedLast_, rows);
     ensure(dirtyRows_, rows);
     ensure(removedRows_, rows);
     ensure(changedSectionRows_, rows);
@@ -283,6 +292,8 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(transformFrame_, rows);
     ResizeReserved(teleportFrame_, rows);
     ResizeReserved(kind_, rows);
+    ResizeReserved(groups_, rows);
+    ResizeReserved(splines_, rows);
     while (rows_.Size() < rows) {
         (void)rows_.TryEmplaceBack(*allocator_);
     }
@@ -317,6 +328,14 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
         if (auto grown = skin.previousWeights.TryEnsureCapacity(pose.morphWeights.Size()); !grown) {
             return grown;
         }
+    }
+
+    if (auto grown = ReserveInstanceGroups(changes); !grown) {
+        return grown;
+    }
+
+    if (auto grown = ReserveSplineMeshes(changes); !grown) {
+        return grown;
     }
 
     // 천 결과 복사 용량이다(38.5e절 RS12e — 갱신은 행의 천 자료 전체를 바꾸므로 갱신 하나의 크기면
@@ -456,7 +475,8 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         // 확인했다.
         const RenderMesh* const mesh = particles ? nullptr : meshes.Find(desc.mesh);
         mesh_[row] = desc.mesh;
-        localBounds_[row] = mesh == nullptr ? desc.localBounds : mesh->bounds;
+        const bool spline = desc.kind == RenderInstanceKind::SplineMesh;
+        localBounds_[row] = mesh == nullptr || spline ? desc.localBounds : mesh->bounds;
         localToWorld_[row] = desc.localToWorld;
         previousLocalToWorld_[row] = desc.localToWorld;
         actorWorldPosition_[row] = desc.actorWorldPosition;
@@ -481,6 +501,16 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         skins_[row].previousWeights.Clear();
         skins_[row].poseFrame = 0;
         ResetCloth(row);
+        if (desc.kind == RenderInstanceKind::InstancedStaticMesh) {
+            // 객체는 Reserve가 만들었다. 갱신이 오기 전에는 자리가 없다.
+            groups_[row]->Reset();
+        }
+
+        if (spline) {
+            // 새 인스턴스는 이 프레임에 갱신이 더 와도 이전 값이 없다(56.4절).
+            *splines_[row] = RowSplineMesh{desc.splineMesh, desc.splineMesh, frame, frame};
+        }
+
         RowSections& sections = rows_[row];
         sections.materials.Clear();
         (void)sections.materials.TryAppend(desc.sectionMaterials);
@@ -541,6 +571,10 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         // teleport는 그 프레임 동안 유지한다(뒤 갱신도 이전 = 현재 — velocity 0).
         if (teleportFrame_[row] == frame) {
             previousLocalToWorld_[row] = update.localToWorld;
+            if (IsSplineMesh(row)) {
+                splines_[row]->previous = splines_[row]->current;
+                splines_[row]->resetFrame = frame;
+            }
         }
 
         const bool wasNegative = negativeDeterminant_[row];
@@ -551,6 +585,9 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 
         MarkShapeDirty(row, frame);
     }
+
+    ApplyInstanceGroupUpdates(changes, frame);
+    ApplySplineMeshUpdates(changes, materials, frame);
 
     // Particles 행의 bounds(53.13절 — 추가·변환 뒤)다.
     for (const RenderInstanceBoundsUpdate& update : changes.boundsUpdates) {
@@ -666,7 +703,13 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             MarkSectionsChanged(row);
         }
 
+        const bool choiceChanged = ((flags_[row] ^ update.flags) & RenderInstancePolyteOnly) != 0;
         flags_[row] = update.flags;
+        // section 머티리얼을 고르는 셰이더가 바뀐다(지형 16.5절).
+        if (choiceChanged) {
+            (void)RebuildDrawItems(row, materials);
+        }
+
         MarkShapeDirty(row, frame);
     }
 
@@ -762,7 +805,11 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         }
     }
 
-    // 적용 밖에서 바뀐 행과, 배율이 바뀌었으면 WPO 끄기 거리가 있는 행이다(53.5절).
+    SettleInstanceGroups(frame);
+    SettleSplineMeshes(frame);
+
+    // 적용 밖에서 바뀐 행과, 배율이 바뀌었으면 WPO 끄기 거리가 있는 행(53.5절)과 거리로 자르는
+    // 묶음(55.4절)이다. 그런 묶음은 배율을 곱한 묶음 값만 바뀐다. 인스턴스 항목은 그대로다.
     if (anyDirtyPending_ || viewDistanceScaleChanged_) {
         for (uint32 row = 0; row < alive_.Size(); ++row) {
             if (!alive_[row]) {
@@ -773,6 +820,10 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
                 MarkShapeDirty(row, frame);
             } else if (viewDistanceScaleChanged_ && worldOffsetDisableDistance_[row] > 0.0) {
                 MarkShapeDirty(row, frame);
+            } else if (const RenderInstanceGroup* group =
+                           viewDistanceScaleChanged_ ? InstanceGroup(row) : nullptr;
+                       group != nullptr && DependsOnViewDistance(group->Values())) {
+                ListDirty(row, frame);
             }
 
             dirtyPending_[row] = false;
@@ -787,6 +838,13 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
     movedThisFrame_.Clear();
     dirtyRows_.Sort();
     removedRows_.Sort();
+    // 지운 묶음의 자료(자리 65536개면 3.4 MB)를 돌려준다.
+    for (const uint32 row : removedRows_) {
+        if (!alive_[row] || kind_[row] != RenderInstanceKind::InstancedStaticMesh) {
+            groups_[row].Reset();
+        }
+    }
+
     ++applyCount_;
     return Result<void>::Success();
 }
@@ -857,6 +915,18 @@ void RenderScene::Clear(RenderMeshTable& meshes, RenderMaterialTable& materials)
     // 지형 component도 머티리얼 사용자를 잡았다(45.2.3절 TNR1 — 같은 장면 제거의 머티리얼 제거가
     // Busy가 되지 않게 놓는다).
     terrains_.Clear(materials);
+    for (UniquePtr<RenderInstanceGroup>& group : groups_) {
+        group.Reset();
+    }
+
+    groupsMovedThis_.Clear();
+    groupsMovedLast_.Clear();
+    for (UniquePtr<RowSplineMesh>& spline : splines_) {
+        spline.Reset();
+    }
+
+    splinesMovedThis_.Clear();
+    splinesMovedLast_.Clear();
     dirtyRows_.Clear();
     movedThisFrame_.Clear();
     movedLastFrame_.Clear();
@@ -1077,6 +1147,169 @@ bool RenderScene::ApplyClothUpdate(const RenderClothUpdate& update, uint64 frame
     return changed;
 }
 
+Result<void> RenderScene::ReserveInstanceGroups(const SceneChangeList& changes) noexcept {
+    for (const RenderInstanceAdd& add : changes.adds) {
+        const uint32 row = add.id.slot.index;
+        if (add.desc.kind != RenderInstanceKind::InstancedStaticMesh || add.id.IsNull() ||
+            row >= groups_.Size() || groups_[row]) {
+            continue;
+        }
+
+        auto created = UniquePtr<RenderInstanceGroup>::TryMake(*allocator_, *allocator_);
+        if (!created) {
+            return Result<void>::Failure(created.Error());
+        }
+
+        groups_[row] = Move(created.Value());
+    }
+
+    for (const RenderInstanceGroupUpdate& update : changes.instanceGroupUpdates) {
+        const uint32 row = update.id.slot.index;
+        if (update.id.IsNull() || row >= groups_.Size() || !groups_[row]) {
+            continue;
+        }
+
+        if (auto reserved = groups_[row]->Reserve(update); !reserved) {
+            return reserved;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void RenderScene::ApplyInstanceGroupUpdates(const SceneChangeList& changes, uint64 frame) noexcept {
+    for (const RenderInstanceGroupUpdate& update : changes.instanceGroupUpdates) {
+        if (!CheckLive(update.id, "instance group update")) {
+            continue;
+        }
+
+        const uint32 row = update.id.slot.index;
+        if (kind_[row] != RenderInstanceKind::InstancedStaticMesh) {
+            Violation("instance group update", update.id, "the instance is not a group");
+            continue;
+        }
+
+        RenderInstanceGroup& group = *groups_[row];
+        if (const char* reason = group.Violation(update, frame); reason != nullptr) {
+            Violation("instance group update", update.id, reason);
+            continue;
+        }
+
+        const RenderInstanceGroup::Changes changed = group.Apply(update, frame);
+        UpdateWorldState(row);
+        if (changed.shape || (changed.materialInputs && DepthUsesMaterial(row))) {
+            shapeFrame_[row] = frame;
+        }
+
+        if (group.HasMoving()) {
+            PushReserved(groupsMovedThis_, row);
+        }
+
+        ListDirty(row, frame);
+    }
+}
+
+void RenderScene::SettleInstanceGroups(uint64 frame) noexcept {
+    // 직전 프레임에 움직였고 이번에 갱신이 없는 묶음은 이전 = 현재로 바꾸고 다시 올린다. 갱신이 온
+    // 묶음은 Apply가 이미 이전 행렬을 바꿨다.
+    for (const uint32 row : groupsMovedLast_) {
+        if (InstanceGroup(row) != nullptr && !groups_[row]->HasUpdate(frame) &&
+            groups_[row]->HasMoving()) {
+            groups_[row]->Settle(frame);
+            ListDirty(row, frame);
+        }
+    }
+
+    groupsMovedLast_.Clear();
+    (void)groupsMovedLast_.TryAppend(groupsMovedThis_.View());
+    groupsMovedThis_.Clear();
+}
+
+Result<void> RenderScene::ReserveSplineMeshes(const SceneChangeList& changes) noexcept {
+    for (const RenderInstanceAdd& add : changes.adds) {
+        const uint32 row = add.id.slot.index;
+        if (add.desc.kind != RenderInstanceKind::SplineMesh || add.id.IsNull() ||
+            row >= splines_.Size() || splines_[row]) {
+            continue;
+        }
+
+        auto created = UniquePtr<RowSplineMesh>::TryMake(*allocator_);
+        if (!created) {
+            return Result<void>::Failure(created.Error());
+        }
+
+        splines_[row] = Move(created.Value());
+    }
+
+    return Result<void>::Success();
+}
+
+void RenderScene::ApplySplineMeshUpdates(const SceneChangeList& changes,
+                                         const RenderMaterialTable& materials,
+                                         uint64 frame) noexcept {
+    for (const RenderSplineMeshUpdate& update : changes.splineMeshUpdates) {
+        if (!CheckLive(update.id, "spline mesh update")) {
+            continue;
+        }
+
+        const uint32 row = update.id.slot.index;
+        if (!IsSplineMesh(row)) {
+            Violation("spline mesh update", update.id, "the instance is not a spline mesh");
+            continue;
+        }
+
+        if (!IsFiniteSplineMesh(update.splineMesh) || !IsValidLocalBounds(update.localBounds)) {
+            Violation("spline mesh update", update.id, "the curve or its bounds are not finite");
+            continue;
+        }
+
+        RowSplineMesh& spline = *splines_[row];
+        const bool wasMirrored = IsSplineMeshStartMirrored(spline.current);
+        if (spline.updateFrame != frame) {
+            spline.updateFrame = frame;
+            spline.previous = spline.current;
+            PushReserved(splinesMovedThis_, row);
+        }
+
+        spline.current = update.splineMesh;
+        if (spline.resetFrame == frame) {
+            spline.previous = spline.current;
+        }
+
+        localBounds_[row] = update.localBounds;
+        UpdateWorldState(row);
+        if (IsSplineMeshStartMirrored(spline.current) != wasMirrored) {
+            (void)RebuildDrawItems(row, materials);
+        }
+
+        MarkShapeDirty(row, frame);
+    }
+}
+
+void RenderScene::SettleSplineMeshes(uint64 frame) noexcept {
+    for (const uint32 row : splinesMovedLast_) {
+        if (IsSplineMeshMoving(row) && splines_[row]->updateFrame != frame) {
+            splines_[row]->previous = splines_[row]->current;
+            MarkDirty(row, frame);
+        }
+    }
+
+    splinesMovedLast_.Clear();
+    (void)splinesMovedLast_.TryAppend(splinesMovedThis_.View());
+    splinesMovedThis_.Clear();
+}
+
+bool RenderScene::DepthUsesMaterial(uint32 row) const noexcept {
+    for (const DrawItemKey& item : rows_[row].items) {
+        if (item.pass == MeshPass::ShadowMaterial || item.pass == MeshPass::MaterialDepth ||
+            item.pass == MeshPass::Translucent) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void RenderScene::ResetCloth(uint32 row) noexcept {
     RowCloth& cloth = cloths_[row];
     cloth.current.Clear();
@@ -1106,6 +1339,14 @@ void RenderScene::Violation(const char* command, RenderInstanceId id, const char
 }
 
 void RenderScene::MarkDirty(uint32 row, uint64 frame) noexcept {
+    if (kind_[row] == RenderInstanceKind::InstancedStaticMesh) {
+        groups_[row]->MarkAllChanged(frame);
+    }
+
+    ListDirty(row, frame);
+}
+
+void RenderScene::ListDirty(uint32 row, uint64 frame) noexcept {
     if (dirtyFrame_[row] != frame) {
         dirtyFrame_[row] = frame;
         PushReserved(dirtyRows_, row);
@@ -1119,8 +1360,17 @@ void RenderScene::MarkShapeDirty(uint32 row, uint64 frame) noexcept {
 
 void RenderScene::UpdateWorldState(uint32 row) noexcept {
     const RenderLocalBounds& bounds = localBounds_[row];
-    const BoxSphereBounds<double> local{bounds.center, bounds.extent, bounds.sphereRadius};
-    meshBounds_[row] = TransformBoxSphereBounds(local, localToWorld_[row]);
+    if (kind_[row] == RenderInstanceKind::InstancedStaticMesh) {
+        // 묶음의 상자는 인스턴스 상자의 합이다(55.3절). localBounds_는 메시의 상자다.
+        RenderInstanceGroup& group = *groups_[row];
+        group.UpdateBounds(bounds, localToWorld_[row], scheduler_);
+        meshBounds_[row] = group.RelativeBounds();
+        meshBounds_[row].origin = meshBounds_[row].origin + localToWorld_[row].GetTranslation();
+    } else {
+        const BoxSphereBounds<double> local{bounds.center, bounds.extent, bounds.sphereRadius};
+        meshBounds_[row] = TransformBoxSphereBounds(local, localToWorld_[row]);
+    }
+
     UpdatePaddedBounds(row);
     negativeDeterminant_[row] = localToWorld_[row].Determinant() < 0.0;
 }
@@ -1162,8 +1412,8 @@ const char* RenderScene::AddStaticLightingViolation(const RenderInstanceDesc& de
         return nullptr;
     }
 
-    if (desc.kind != RenderInstanceKind::StaticMesh) {
-        return "only a static mesh instance can have a lightmap";
+    if (!CanHaveLightmap(desc.kind)) {
+        return "only a static mesh or a spline mesh can have a lightmap";
     }
 
     if (lightmapAtlases_ == nullptr || lightmapAtlases_->Find(lighting.atlas) == nullptr) {
@@ -1254,8 +1504,15 @@ const char* RenderScene::AddKindViolation(const RenderInstanceDesc& desc,
     }
 
     if (desc.kind != RenderInstanceKind::StaticMesh &&
-        desc.kind != RenderInstanceKind::SkinnedMesh) {
+        desc.kind != RenderInstanceKind::SkinnedMesh &&
+        desc.kind != RenderInstanceKind::InstancedStaticMesh &&
+        desc.kind != RenderInstanceKind::SplineMesh) {
         return "unknown instance kind";
+    }
+
+    if (desc.kind == RenderInstanceKind::SplineMesh &&
+        (!IsFiniteSplineMesh(desc.splineMesh) || !IsValidLocalBounds(desc.localBounds))) {
+        return "the spline mesh curve or its bounds are not finite";
     }
 
     const RenderMesh* mesh = meshes.Find(desc.mesh);
@@ -1305,8 +1562,13 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     float worldOffsetExtent = 0.0f;
     sections.items.Clear();
     const RenderMaterial* engineDefault = materials.FindEngineDefault();
+    // 거울상으로 시작하는 스플라인 메시는 한 번 더 뒤집힌다(56.5절).
+    const bool isMirrored =
+        negativeDeterminant_[row] !=
+        (IsSplineMesh(row) && IsSplineMeshStartMirrored(splines_[row]->current));
+    const bool isPolyteOnly = (flags_[row] & RenderInstancePolyteOnly) != 0;
     const graphics::CullMode objectCull =
-        negativeDeterminant_[row] ? graphics::CullMode::Front : graphics::CullMode::Back;
+        isMirrored ? graphics::CullMode::Front : graphics::CullMode::Back;
     for (uint32 section = 0; section < sections.materials.Size(); ++section) {
         // 숨겼거나 메시가 끈 섹션(49.10절 SP-RN2d)은 항목이 없어 모든 pass에서 빠지고, 대기·WPO
         // 변위에도 세지 않는다.
@@ -1334,10 +1596,13 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
 
         state.choice = ChooseSectionMaterial(ownMaterial, engineDefault, materials.HasContext());
         // 메시 셰이더가 없는 머티리얼(지형 조합)은 머티리얼 전체를 엔진 기본으로 바꾼다(지형
-        // 고르기의 NoTerrainShaders와 짝 — 45.2.12절 TNR1d2).
-        if (state.choice == SectionMaterialChoice::Own && !ownMaterial->meshReady) {
+        // 고르기의 NoTerrainShaders와 짝 — 45.2.12절 TNR1d2). Polyte로만 그리는 행은 Polyte
+        // 셰이더를 본다(지형 16.5절).
+        if (state.choice == SectionMaterialChoice::Own &&
+            !(isPolyteOnly ? ownMaterial->polyteShaders : ownMaterial->meshReady)) {
             state.verdict = RenderMaterialVerdict::Skip;
-            state.reason = RenderMaterialReason::NoMeshShaders;
+            state.reason = isPolyteOnly ? RenderMaterialReason::NoPolyteShaders
+                                        : RenderMaterialReason::NoMeshShaders;
             state.choice = ChooseSectionMaterial(nullptr, engineDefault, materials.HasContext());
         }
 
@@ -1356,6 +1621,15 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                     "but it is not in the material table or cannot be drawn",
                     row, generation_[row], section, RenderMaterialReasonName(state.reason),
                     own.slot.index, own.slot.generation);
+            } else if (substituted && isPolyteOnly &&
+                       state.reason != RenderMaterialReason::Compiling &&
+                       state.reason != RenderMaterialReason::CompileFailed) {
+                // 이 행은 기본 머티리얼로 그리지 않는다. 지형을 heightmap으로 그린다(지형 16.6절).
+                Log::Info(LogRenderer,
+                          "Render instance {Index}:{Generation} section {Section} is not drawn "
+                          "with Polyte: {Reason} (material {Material}:{MaterialGeneration})",
+                          row, generation_[row], section, RenderMaterialReasonName(state.reason),
+                          own.slot.index, own.slot.generation);
             } else if (substituted && state.reason != RenderMaterialReason::Compiling &&
                        state.reason != RenderMaterialReason::CompileFailed) {
                 // 컴파일 중은 로그가 없고 빠진 묶음은 머티리얼 판정이 Error를 한 번

@@ -11,8 +11,14 @@ namespace rocks {
 // UE EMaterialShadingModel → ShadingModelPreset.
 Span<const ExchangeSettingRow> ExchangeShadingModelValues() noexcept;
 
-// UE EBlendMode → BlendMode.
+// UE EBlendMode → BlendMode. BLEND_TranslucentColoredTransmittance는 Translucent로 옮기고,
+// Substrate 프로젝트면 부르는 쪽이 ExchangeColoredTransmittanceMode로 바꾼다(8.8절 3번).
 Span<const ExchangeSettingRow> ExchangeBlendModeValues() noexcept;
+
+// Substrate 프로젝트에서만 뜻이 있는 UE 블렌드 모드와 그 Rocks 이름이다.
+inline constexpr StringView ExchangeColoredTransmittanceBlend =
+    "BLEND_TranslucentColoredTransmittance";
+inline constexpr StringView ExchangeColoredTransmittanceMode = "TranslucentColoredTransmittance";
 
 // UE EBlendableLocation → BlendableLocation.
 Span<const ExchangeSettingRow> ExchangeBlendableLocationValues() noexcept;

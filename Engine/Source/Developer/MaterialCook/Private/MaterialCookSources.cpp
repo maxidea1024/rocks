@@ -21,6 +21,8 @@
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
 #include <Material/ParameterCollectionFlatten.h>
+#include <Material/SpecularProfile.generated.h>
+#include <Material/SpecularProfile.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
 #include <Material/ToonProfile.generated.h>
@@ -378,6 +380,17 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
 
         reference.object = object.Value();
         return Result<void>::Success();
+    case MaterialAssetReferenceRole::SpecularProfile:
+        // 규칙은 SubsurfaceProfile과 같다(LayeredSurface 12.3절).
+        if (!type.Value().IsA(TypeIdOf<SpecularProfile>())) {
+            Log::Warning(LogMaterialCook,
+                         "Specular profile reference {Asset} is not a SpecularProfile asset",
+                         reference.asset);
+            return Result<void>::Success();
+        }
+
+        reference.object = object.Value();
+        return Result<void>::Success();
     case MaterialAssetReferenceRole::SparseVolumeTexture:
         // SparseVolumeTexture 파생이 아니면 테이블에 넣지 않는다(Texture 역할과 같다 — 6.14절 1항).
         if (!type.Value().IsA(TypeIdOf<SparseVolumeTexture>())) {
@@ -395,6 +408,10 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
             return Result<void>::Success();
         }
 
+        reference.object = object.Value();
+        return Result<void>::Success();
+    case MaterialAssetReferenceRole::Opaque:
+        // 이 모듈이 모르는 클래스다. 읽는 쪽이 확인한다.
         reference.object = object.Value();
         return Result<void>::Success();
     }

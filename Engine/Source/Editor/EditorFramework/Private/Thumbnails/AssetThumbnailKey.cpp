@@ -9,7 +9,7 @@ namespace rocks::editor {
 
 namespace {
 
-// 열쇠를 만드는 규칙과 파일 형식의 판이다. 바꾸면 모든 그림을 다시 만든다.
+// 키를 만드는 규칙과 파일 형식의 판이다. 바꾸면 모든 그림을 다시 만든다.
 constexpr uint32 AssetThumbnailKeyVersion = 1;
 // 그림에 보이는 내용을 정하는 의존이다(편집기 전용 참조와 임포트 소유는 그림과 상관없다).
 constexpr uint32 AssetThumbnailDependencyKinds = DependencyKindBit(PackageDependencyKind::Hard) |
@@ -56,6 +56,11 @@ void HashAsset(ContentHasher& hasher, const AssetIndex& index, AssetId asset) no
     if (entry) {
         const ContentHash& digest = entry.Value()->fingerprint.digest;
         hasher.Update(Span<const uint8>(digest.bytes, ContentHash::Bytes));
+        if (entry.Value()->derived) {
+            // 파일이 없어 지문이 비어 있다. 내용은 레시피가 정한다.
+            const ContentHash& recipe = entry.Value()->contentHash;
+            hasher.Update(Span<const uint8>(recipe.bytes, ContentHash::Bytes));
+        }
     }
 }
 

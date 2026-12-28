@@ -11,8 +11,6 @@ namespace rocks::render {
 
 namespace {
 
-// height fog 밀도를 볼륨 안개 소멸에 맞추는 배율(UE MatchHeightFogFactor)이다.
-constexpr double VolumetricFogHeightFogMatchFactor = 0.5;
 // 적분의 σt 하한(UE max(σt, 1e-5))이다.
 constexpr double VolumetricFogMinExtinction = 1.0e-5;
 constexpr double VolumetricFogFourPi = 4.0 * 3.14159265358979323846;

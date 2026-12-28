@@ -4,6 +4,8 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <EditorFramework/Menus/MenuFillContext.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportDisplay.h>
 #include <EditorViewport/EditorViewportNavigation.h>
@@ -281,8 +283,10 @@ Result<void> FillVisualizations(ui::MenuBuilder& menu, EditorViewportDisplay& di
     return Result<void>::Success();
 }
 
+// extension이 있으면 그 viewModesMenu에 등록된 항목을 뒤에 붙인다.
 Result<void> FillViewModes(ui::MenuBuilder& menu, EditorViewportDisplay& display,
-                           const ui::CommandList* commands) noexcept {
+                           const ui::CommandList* commands,
+                           const EditorViewportToolbarTarget* extension) noexcept {
     menu.BeginSection(Text(EditorViewportViewModeHeading));
     for (const EditorViewportViewModeCommand& command : EditorViewportViewModeCommands) {
         AddDisplayCommand(menu, commands, command.id, ui::MenuCheckKind::Radio);
@@ -304,7 +308,11 @@ Result<void> FillViewModes(ui::MenuBuilder& menu, EditorViewportDisplay& display
                         Move(action));
     }
 
-    return Result<void>::Success();
+    if (extension == nullptr || extension->menus == nullptr || extension->viewModesMenu.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    return extension->menus->Fill(extension->viewModesMenu, menu, MenuFillContext{});
 }
 
 // View Modes 콤보의 글이다(UE GetViewModesSubmenuLabel — 시각화면 그 이름이다).
@@ -408,12 +416,13 @@ using ViewportMenuFill = Result<void> (*)(ui::MenuBuilder&, Allocator&,
 
 // View Modes와 Show 콤보다. 콤보 글과 아이콘은 두 툴바가 같다.
 void AddViewModesCombo(ui::ToolBarBuilder& bar, EditorViewportDisplay& display,
-                       const ui::CommandList* commands) noexcept {
+                       const ui::CommandList* commands,
+                       const EditorViewportToolbarTarget* extension) noexcept {
     EditorViewportDisplay* target = &display;
     bar.AddComboButton(
         ViewModeLabelOf(display), EditorViewportViewModeIcon,
-        ui::MenuFill::CreateLambda([target, commands](ui::MenuBuilder& menu) noexcept {
-            return FillViewModes(menu, *target, commands);
+        ui::MenuFill::CreateLambda([target, commands, extension](ui::MenuBuilder& menu) noexcept {
+            return FillViewModes(menu, *target, commands, extension);
         }),
         Text(EditorViewportViewModesToolTip));
 }
@@ -462,14 +471,14 @@ Result<void> AppendEditorViewportViewCombos(ui::ToolBarBuilder& bar, Allocator& 
     bar.AddComboButton(Text(EditorViewportTypeCommandOf(viewport.ViewportType()).label),
                        EditorViewportCameraIcon, MakeViewportMenu(allocator, target, &FillCamera),
                        Text(EditorViewportCameraToolTip));
-    AddViewModesCombo(bar, viewport, target.commands);
+    AddViewModesCombo(bar, viewport, target.commands, &target);
     AddShowCombo(bar, MakeViewportMenu(allocator, target, &FillShow));
     return Result<void>::Success();
 }
 
 void AppendEditorViewportDisplayCombos(ui::ToolBarBuilder& bar, EditorViewportDisplay& display,
                                        const ui::CommandList& commands) noexcept {
-    AddViewModesCombo(bar, display, &commands);
+    AddViewModesCombo(bar, display, &commands, nullptr);
     EditorViewportDisplay* target = &display;
     const ui::CommandList* list = &commands;
     AddShowCombo(bar, ui::MenuFill::CreateLambda([target, list](ui::MenuBuilder& menu) noexcept {

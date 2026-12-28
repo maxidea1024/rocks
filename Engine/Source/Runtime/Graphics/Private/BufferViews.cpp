@@ -7,7 +7,8 @@ namespace {
 
 constexpr BufferUsage KnownBufferUsage =
     BufferUsage::Vertex | BufferUsage::Index | BufferUsage::Constant | BufferUsage::Indirect |
-    BufferUsage::ShaderRead | BufferUsage::ShaderWrite | BufferUsage::Structured | BufferUsage::Raw;
+    BufferUsage::ShaderRead | BufferUsage::ShaderWrite | BufferUsage::Structured |
+    BufferUsage::Raw | BufferUsage::AccelerationStructure;
 
 constexpr BufferUsage ShaderAccessUsage = BufferUsage::ShaderRead | BufferUsage::ShaderWrite;
 
@@ -25,6 +26,12 @@ Result<void> ValidateBufferDesc(const BufferDesc& desc) noexcept {
 
     if (HasAnyBufferUsage(usage, BufferUsage::Constant) &&
         (usage != BufferUsage::Constant || desc.size % 16 != 0)) {
+        return Invalid();
+    }
+
+    if (HasAnyBufferUsage(usage, BufferUsage::AccelerationStructure) &&
+        (usage != BufferUsage::AccelerationStructure ||
+         desc.size % AccelerationStructureAlignment != 0)) {
         return Invalid();
     }
 
@@ -59,8 +66,11 @@ Result<void> ValidateBufferDesc(const BufferDesc& desc) noexcept {
 Result<ResolvedBufferView> ResolveBufferView(const BufferDesc& buffer,
                                              const BufferViewDesc& view) noexcept {
     using Resolved = Result<ResolvedBufferView>;
-    const BufferUsage required =
-        view.access == ViewAccess::Read ? BufferUsage::ShaderRead : BufferUsage::ShaderWrite;
+    // 가속 구조 버퍼는 그 view만, 그 view는 가속 구조 버퍼만 받는다.
+    const bool acceleration = view.kind == BufferViewKind::AccelerationStructure;
+    const BufferUsage required = acceleration ? BufferUsage::AccelerationStructure
+                                 : view.access == ViewAccess::Read ? BufferUsage::ShaderRead
+                                                                   : BufferUsage::ShaderWrite;
     if ((view.access != ViewAccess::Read && view.access != ViewAccess::ReadWrite) ||
         !HasAnyBufferUsage(buffer.usage, required)) {
         return Resolved::Failure(ErrorCode::InvalidArgument);
@@ -95,6 +105,18 @@ Result<ResolvedBufferView> ResolveBufferView(const BufferDesc& buffer,
         }
 
         elementBytes = 4;
+        break;
+
+    case BufferViewKind::AccelerationStructure:
+        if (view.access != ViewAccess::Read || view.format != PixelFormat::Unknown ||
+            (view.level != AccelerationStructureLevel::Bottom &&
+             view.level != AccelerationStructureLevel::Top) ||
+            view.offset % AccelerationStructureAlignment != 0 ||
+            view.elementCount % AccelerationStructureAlignment != 0) {
+            return Resolved::Failure(ErrorCode::InvalidArgument);
+        }
+
+        elementBytes = 1;
         break;
     default:
         return Resolved::Failure(ErrorCode::InvalidArgument);
@@ -136,6 +158,11 @@ Result<void> CheckBufferViewLimits(const DeviceLimits& limits, PixelFormatCaps f
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
+        return Result<void>::Success();
+    }
+
+    // 정렬은 ResolveBufferView가 보았고, storage buffer 한도는 셰이더가 읽는 범위의 것이다.
+    if (view.kind == BufferViewKind::AccelerationStructure) {
         return Result<void>::Success();
     }
 

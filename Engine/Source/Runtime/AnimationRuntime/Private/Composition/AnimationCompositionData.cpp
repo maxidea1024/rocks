@@ -1,5 +1,6 @@
 #include "AnimationCompositionReader.h"
 
+#include <Animation/ClipSource.h>
 #include <Animation/Composition/AnimationComposition.h>
 #include <Animation/Skeleton.generated.h>
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
@@ -52,7 +53,7 @@ Result<void> ReadTracks(const AnimationComposition& composition,
 // 멈춘다.
 Result<void> ReadEvents(Span<const ClipEvent> events, float length,
                         Array<ClipEvent>& out) noexcept {
-    if (auto copied = out.TryAppend(events); !copied) {
+    if (auto copied = CopyClipEvents(events, out); !copied) {
         return copied;
     }
 
@@ -204,6 +205,8 @@ Result<void> ReadRest(ObjectRegistry& registry, const ObjectAccessContext& acces
     if (auto read = ReadEvents(composition.events.View(), out.length, out.events); !read) {
         return read;
     }
+
+    out.hasEventSettings = HasClipEventSettings(out.events.View());
 
     if (auto copied = CopyClipCurves(composition.curves.View(), out.curves); !copied) {
         return copied;

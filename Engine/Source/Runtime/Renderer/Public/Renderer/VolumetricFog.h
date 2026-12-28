@@ -22,6 +22,9 @@ struct LocalFogVolumeView;
 
 struct RenderView;
 
+// height fog 밀도를 볼륨 안개 소멸에 맞추는 배율(UE MatchHeightFogFactor)이다.
+inline constexpr double VolumetricFogHeightFogMatchFactor = 0.5;
+
 // view의 볼륨 안개다. enabled가 거짓이면 다른 값은 읽지 않는다.
 struct VolumetricFogView {
     bool enabled = false;

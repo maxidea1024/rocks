@@ -4,6 +4,7 @@
 #include "SandboxShaders.h"
 #include <Platform/Memory.h>
 #include <RenderGraph/GraphPassAccesses.h>
+#include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/PolytePageStreaming.h>
 #include <Renderer/RenderView.h>
 #include <Shared/GpuSceneLayout.h>
@@ -115,6 +116,12 @@ bool AppendPolyteInstance(Array<ShaderFloat4>& scene, const Mat4d& linear, const
     entry[render::GpuSceneWorldOffsetFloat4] =
         ShaderFloat4{worldPad, 0.0f, static_cast<float>(meshRow), 0.0f};
     return true;
+}
+
+Result<render::GraphBufferView> UploadNoInstanceValues(render::RenderGraph& graph) noexcept {
+    const ShaderFloat4 zero{0.0f, 0.0f, 0.0f, 0.0f};
+    return render::UploadFloat4Buffer(graph, Span<const ShaderFloat4>(&zero, 1),
+                                      "PolyteTestNoValues");
 }
 
 Result<render::GraphTextureView> MakePolyteTestHzb(render::RenderGraph& graph,
@@ -286,21 +293,25 @@ bool PolyteTestRenderer::AddVisibilityRead(render::RenderGraph& graph,
     const render::GraphTextureView wordsView = write.Value();
     const render::GraphTexture visibility = target.texture;
     const graphics::PipelineHandle pipeline = readPipeline_;
+    // 텍스처 slot은 형식마다 다르다(Vulkan은 모든 자원이 한 번호를 나눠 쓴다).
+    const uint32 visibilitySlot =
+        ::sandbox::shaders::TextureSlot(::sandbox::shaders::ImageAtomic64ReadCS, "Written");
     render::GraphPassAccesses accesses(graph);
     accesses.Texture(visibility, graphics::ResourceAccess::SrvCompute)
         .TextureView(wordsView, graphics::ResourceAccess::UavCompute);
     const uint32 groups[2] = {(desc.width + PolyteReadGroupSide - 1) / PolyteReadGroupSide,
                               (desc.height + PolyteReadGroupSide - 1) / PolyteReadGroupSide};
-    auto added = graph.AddPass(
-        passName, render::GraphPassKind::Compute, render::GraphPassFlags::None, accesses,
-        [pipeline, visibility, wordsView, x = groups[0],
-         y = groups[1]](render::GraphPassContext& pass) noexcept {
-            graphics::CommandContext& commands = pass.Commands();
-            commands.SetPipeline(pipeline);
-            commands.SetTexture(graphics::ShaderStage::Compute, 0, pass.Texture(visibility));
-            commands.SetWritableTexture(0, pass.View(wordsView));
-            commands.Dispatch(x, y);
-        });
+    auto added = graph.AddPass(passName, render::GraphPassKind::Compute,
+                               render::GraphPassFlags::None, accesses,
+                               [pipeline, visibility, visibilitySlot, wordsView, x = groups[0],
+                                y = groups[1]](render::GraphPassContext& pass) noexcept {
+                                   graphics::CommandContext& commands = pass.Commands();
+                                   commands.SetPipeline(pipeline);
+                                   commands.SetTexture(graphics::ShaderStage::Compute,
+                                                       visibilitySlot, pass.Texture(visibility));
+                                   commands.SetWritableTexture(0, pass.View(wordsView));
+                                   commands.Dispatch(x, y);
+                               });
     auto exported = added ? graph.ExportTexture(words.Value())
                           : Result<render::RenderHandle>::Failure(added.Error());
     out = exported ? exported.Value() : render::RenderHandle{};

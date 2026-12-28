@@ -69,6 +69,8 @@ constexpr uint8 Payload2Edited[] = {2, 0, 0, 0x77};
 constexpr uint8 Payload9[] = {LateNeighbor, 0, 0};
 // 쿠커에 가는 행 수다(빈 payload 포함).
 constexpr uint32 CookerRows = 5;
+// 쿠킹 byte가 있는 행 수다.
+constexpr uint32 FilledRows = 4;
 // 쿠킹 byte가 있는 행 번호 집합(bit)이다.
 constexpr uint32 AllIds = (1u << 1) | (1u << 2) | (1u << 3) | (1u << 4);
 
@@ -190,9 +192,19 @@ public:
         return written ? Result<void>::Success() : Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    Result<void> ReportCooked(CookContext& context, const LevelComponentCookInput& input,
+                              Span<const uint8> bytes) const noexcept override {
+        ++reports;
+        CHECK(!bytes.IsEmpty() && bytes[0] == NuggetCookedTag && context.allocator != nullptr);
+        CHECK(!PayloadOf(*input.row).IsEmpty());
+        return reportError == ErrorCode::None ? Result<void>::Success()
+                                              : Result<void>::Failure(reportError);
+    }
+
     // 다음 쿠킹 전 기록을 비운다.
     void Reset() noexcept {
         calls = 0;
+        reports = 0;
         keyCalls = 0;
         cooked = 0;
     }
@@ -201,10 +213,12 @@ public:
     // WriteLevelKey에만 쓰는 쿠커 설정이다(행 키에는 처리기가 넣는다).
     uint32 levelSalt = 0;
     ErrorCode keyError = ErrorCode::None;
+    ErrorCode reportError = ErrorCode::None;
     bool unstable = false;
     // 빈 payload 행에도 byte 하나를 낸다(빈 byte 적중의 verify 불일치).
     bool fillEmpty = false;
     mutable uint32 calls = 0;
+    mutable uint32 reports = 0;
     mutable uint32 keyCalls = 0;
     mutable uint32 cooked = 0;
     mutable usize firstRowIndex = 0;
@@ -654,6 +668,7 @@ TEST(LevelComponentNugget_HitsUnchangedRows) {
     CHECK(fixture.cooker.calls == CookerRows);
     CHECK(fixture.cooker.keyCalls == CookerRows);
     CHECK(fixture.cooker.cooked == AllIds);
+    CHECK(fixture.cooker.reports == FilledRows);
     CHECK(fixture.scene.nuggets->Stats().stored == CookerRows);
 
     REQUIRE(fixture.scene.ReopenNuggets());
@@ -661,6 +676,8 @@ TEST(LevelComponentNugget_HitsUnchangedRows) {
     REQUIRE(fixture.Cook(second, fixture.scene.nuggets.Get(), false));
     CHECK(fixture.cooker.calls == 0u);
     CHECK(fixture.cooker.keyCalls == CookerRows);
+    // 적중한 행도 알린다.
+    CHECK(fixture.cooker.reports == FilledRows);
     CHECK(fixture.scene.nuggets->Stats().localHits == CookerRows);
     CHECK(SameCook(second, first));
 
@@ -796,6 +813,15 @@ TEST(LevelComponentNugget_VerifyAndFailures) {
     CHECK(keyed.failure.detail == fixture.cooker.keyRowIndex);
     CHECK(fixture.cooker.calls == 0u);
     fixture.cooker.keyError = ErrorCode::None;
+
+    // 알리기의 오류는 그 행 쿠킹 실패다(적중한 행도 같다).
+    fixture.cooker.reportError = KeyError;
+    NuggetCookOut reported(fixture.scene.env.allocator);
+    CHECK(!fixture.Cook(reported, cache, false));
+    CHECK(reported.failure.error == KeyError);
+    CHECK(reported.failure.code == AssetDiagnosticCode::None);
+    CHECK(fixture.cooker.calls == 0u && fixture.cooker.reports == 1u);
+    fixture.cooker.reportError = ErrorCode::None;
 
     // 빈 byte 적중인데 쿠커가 byte를 내면 verify 불일치다.
     fixture.cooker.fillEmpty = true;

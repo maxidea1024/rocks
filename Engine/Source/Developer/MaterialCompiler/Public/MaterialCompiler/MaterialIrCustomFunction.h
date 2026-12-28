@@ -2,6 +2,7 @@
 
 #include <Base/Guid.h>
 #include <Base/Types.h>
+#include <Core/Text/StringView.h>
 #include <MaterialCompiler/MaterialIrText.h>
 #include <MaterialCompiler/MaterialIrType.h>
 
@@ -15,6 +16,10 @@
 //       const StringView code = module.CustomFunctions().Text(function.code);
 //   }
 namespace rocks::material {
+
+// 생성 함수의 첫 인자(문맥) 이름이다(UE와 같다). Custom 코드는 이 이름으로 문맥 값을 읽는다
+// (예: MaterialContextTime(Parameters)). 입력·추가 출력·정의 이름으로는 쓸 수 없다.
+inline constexpr StringView IrCustomContextName = "Parameters";
 
 // 번역 문맥이다(생성 함수의 첫 인자 — 픽셀 MaterialInputs, 정점 MaterialVertexInputs).
 enum class IrCustomContext : uint8 {

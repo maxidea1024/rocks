@@ -9,6 +9,9 @@ namespace {
 constexpr float RadiaReflectionMinQuality = 0.25f;
 constexpr float RadiaReflectionMaxQuality = 20.0f;
 constexpr float RadiaReflectionMaxSamples = 64.0f;
+// view가 고를 수 있는 횟수와, CVar가 고를 수 있는 횟수의 상한이다.
+constexpr uint32 RadiaReflectionMaxViewBounces = 8;
+constexpr uint32 RadiaReflectionMaxBounces = 64;
 
 uint32 ScaledReflectionSamples(uint32 samples, float quality) noexcept {
     return static_cast<uint32>(
@@ -41,6 +44,10 @@ RadiaReflectionLayout MakeRadiaReflectionLayout(const RadiaReflectionSettings& s
     layout.maxRoughness = math::Clamp(
         settings.maxRoughness >= 0.0f ? settings.maxRoughness : quality.reflectionMaxRoughness,
         0.0f, 1.0f);
+    layout.bounces =
+        settings.maxBounces > 0
+            ? math::Min(settings.maxBounces, RadiaReflectionMaxBounces)
+            : math::Clamp(quality.reflectionMaxBounces, uint32{1}, RadiaReflectionMaxViewBounces);
     layout.gatherSamples = ScaledReflectionSamples(settings.reconstructionSamples, level);
     // 줄여 쏜 view는 광선 사이가 먼 만큼 넓게 모은다.
     layout.gatherRadius = settings.reconstruction

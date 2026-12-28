@@ -18,3 +18,5 @@ run asset-import /Engine/Editor/Terrain/M_TerrainSelectedComponent "$src/M_Terra
 run asset-import /Engine/Editor/Terrain/M_TerrainMask "$src/M_TerrainMask.rmaterial" --asset-id=96684c84-5e90-52ff-a2c1-3b7ab945dcbf
 run asset-import /Engine/Editor/Terrain/M_TerrainContribution "$src/M_TerrainContribution.rmaterial" --asset-id=054f1948-3a55-5297-9e03-b1a7eab3716b
 run asset-import /Engine/Editor/Terrain/M_TerrainBrush "$src/M_TerrainBrush.rmaterial" --asset-id=26e200cb-94e9-5937-8f13-61227ef9da80
+run asset-import /Engine/Editor/Terrain/M_TerrainImageBrush "$src/M_TerrainImageBrush.rmaterial" --asset-id=d3413b18-136f-53b2-9bb9-936d069d9981
+run asset-import /Engine/Editor/Terrain/T_TerrainBrush "$src/T_TerrainBrush.png" --compressionSettings=Grayscale --srgb=false --asset-id=bcd91565-6622-5ab0-8663-9f26710c7719

@@ -187,6 +187,21 @@ TEST(MaterialPlatformStatistics_SkinnedMaterialsAlsoUseStaticMesh) {
                                shader::ShaderTypeNameHash(material::PlumeSpriteVertexInputName)));
     REQUIRE(AddImpliedVertexInputs(inputs, false));
     CHECK(inputs.Size() == 2 && inputs[1] == fixed);
+
+    inputs.Clear();
+    REQUIRE(AddVertexInputOnce(inputs,
+                               shader::ShaderTypeNameHash(material::SplineMeshVertexInputName)));
+    REQUIRE(AddImpliedVertexInputs(inputs, false));
+    CHECK(inputs.Size() == 2 && inputs[1] == fixed);
+
+    // 직접 선언한 Polyte도 끈 대상에서는 빠진다.
+    inputs.Clear();
+    REQUIRE(
+        AddVertexInputOnce(inputs, shader::ShaderTypeNameHash(material::PolyteVertexInputName)));
+    REQUIRE(AddImpliedVertexInputs(inputs, true));
+    CHECK(inputs.Size() == 1);
+    REQUIRE(AddImpliedVertexInputs(inputs, false));
+    CHECK(inputs.IsEmpty());
 }
 
 } // namespace rocks::material_cook_test

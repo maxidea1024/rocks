@@ -16,6 +16,8 @@ enum class RenderVisualizerKind : uint8 {
     Box,
     Sphere,
     Capsule,
+    // 컴포넌트가 스스로 담는 선과 점이다(PrimitiveComponent::CollectVisualizerLines).
+    Lines,
     // 에디터 World의 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.4절). 컴포넌트는 SceneComponent면
     // 된다.
     EditorSprite

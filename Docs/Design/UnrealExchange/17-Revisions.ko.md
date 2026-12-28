@@ -83,3 +83,8 @@
 - 개정 83(2026-12-26): AnimMontage의 `SyncGroup`과 `SyncSlotIndex`를 컴포지션의 `syncGroup`과 `syncSlot`으로 옮긴다(21장). 경고하고 버리던 것을 바꾼다.
 - 개정 84(2026-12-26): AnimMontage의 섹션과 이벤트의 연결 방법과 슬롯을 옮긴다(21.4절). 키가 없는 묶음은 기본값으로 읽는다. 디스크에서 연 UE 에셋의 슬롯은 늘 첫 슬롯이다.
 - 개정 85(2026-12-26): Blend Space의 편집기 전용 값(미리 보기 메시, 바탕 클립, 축의 분석 설정, 표본의 `bIncludeInAnalyseAll`)을 옮긴다(23장). 추출의 `data`에 키 셋을 더했고, 없는 묶음은 기본값으로 읽는다. 임포터 `unreal_blend_space`의 판이 2다.
+- 개정 86(2026-12-26): Substrate 프로젝트의 `BLEND_TranslucentColoredTransmittance`를 같은 값으로 옮긴다(8.8절 3번). 렌더러가 색 투과를 그리게 되어 경고를 지웠다. 머티리얼과 인스턴스 임포터 버전을 올렸다.
+- 개정 87(2026-12-25): 지형 grass 종류(24장 — UX13a·b, 지형 TN11f). `LandscapeGrassType`이 범위 안이 된다. 밀도와 거리의 두 필드 가운데 UE가 쓰는 쪽을 `data.usesQualityLevels`로 싣는다. 설정 번역에 `PerQualityFloat`와 자리를 지키는 `ReferenceSlots`를 더하고, 공용 resolver가 Soft 참조를 받는다. 비워 둘 수 있는 대상의 판정은 참조하는 쪽도 본다(grass 종류의 메시). 문법 검사만 했고 빌드·golden·UE 자기 시험은 다음 묶음이다.
+- 개정 88(2026-12-25): grass 종류(24.2절 5번) 리뷰 반영. UE처럼 0과 음수 배율을 받는다. 시험의 기대값을 UE 규칙에 맞게 고쳤다. 문법 검사만 했다.
+- 개정 89(2026-12-25): 지형 grass 출력 노드의 `GrassType` 참조를 `TerrainGrassInput::grassType`으로 옮긴다(8.7절 15번 — 지형 TN11a). `ULandscapeGrassType` 추출과 임포터는 지형 TN11f다. 합치기 전에는 이 브랜치의 개정 66이었다.
+- 개정 90(2026-12-27): grass 종류의 `GrassVarieties` 행이 Rocks 필드 이름 `varieties`를 밝힌다(24.2절). 이름이 없어 variety의 설정이 옮겨지지 않았다.

@@ -62,7 +62,8 @@ struct LevelComponentCookState {
     LevelComponentCookState(Allocator& allocator, CookContext& cookContext,
                             Span<const LevelComponentDataCookerRow> cookerRows) noexcept
         : context(&cookContext), cookers(cookerRows), pending(allocator), rows(allocator),
-          nodes(allocator), owners(allocator), cooked(allocator), puts(allocator) {
+          nodes(allocator), owners(allocator), sourceless(allocator), cooked(allocator),
+          puts(allocator) {
     }
 
     CookContext* context = nullptr;
@@ -78,6 +79,8 @@ struct LevelComponentCookState {
     Array<ObjectHandle> nodes;
     // 행마다 온 곳이다(rows와 같은 순서).
     Array<LevelComponentRowOwner> owners;
+    // 편집 행이 없는 노드의 키다(CooksWithoutEditData — rows가 경로를 빌린다).
+    Array<EntityRef> sourceless;
     // 쿠킹한 행이다(키 순).
     Array<LevelComponentCooked> cooked;
     // 미적중 행 너겟이다(행 순).
@@ -106,7 +109,8 @@ Result<void> SortLevelComponentRows(LevelComponentCookState& state) noexcept;
 
 // LevelRecodeComponentData::cook이다(user = LevelComponentCookState*). Cooked 본문(nodes)에 실린
 // 노드의 행을 그 형의 쿠커로 쿠킹해 state.cooked에 둔다(실리지 않은 노드의 행은 형이 달라도
-// 버린다). 버린 행 수와 쿠커가 없는 형은 Info다. 오류: 노드 형 다름 CorruptData(진단
+// 버린다). 먼저 편집 행이 없는 노드의 빈 행을 더한다(CooksWithoutEditData를 준 쿠커의 형만 —
+// 7.4절). 버린 행 수와 쿠커가 없는 형은 Info다. 오류: 노드 형 다름 CorruptData(진단
 // CorruptPackage), 형 조회·base 사슬 조회 오류(사슬이 너무 길면 CorruptData), 쿠커 형에 런타임 hook
 // 없음 Unsupported, hook 유무 조회 오류, 쿠커 오류(쿠커 진단 유지 — 너겟 키 쓰기 포함), 쿠킹 byte
 // 상한 초과 CapacityExceeded, verify 불일치 NuggetMismatch(InvalidArgument), required 너겟의 조회·

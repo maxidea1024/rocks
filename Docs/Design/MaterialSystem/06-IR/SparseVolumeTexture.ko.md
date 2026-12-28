@@ -34,7 +34,7 @@ UE 근거:
   - 그래프와 함수·레이어 닫힘의 역할 SparseVolumeTexture 참조, 함수 인스턴스 SVT override 대상(3항)을 모은다.
   - AssetId 순이고 중복이 없다. `SyncMaterialReferences`가 채운다.
   - SparseVolumeTexture 파생이 아닌 에셋은 넣지 않는다(Texture 역할의 클래스 규칙과 같다 — 번역이 6항 진단을 낸다).
-- **쿠킹 대조.** 번역 결과의 SVT slot 에셋(Asset 출처의 id, Parameter 출처의 기본 에셋)이 주인 번호 공간 표에 없으면 `MaterialReferencesOutOfSync`다(텍스처와 같다).
+- **쿠킹의 표.** 쿠킹은 이 표를 그래프에서 다시 만든다(12.8절 개정 184 — 텍스처와 같다). 번역 결과의 SVT slot 에셋(Asset 출처의 id, Parameter 출처의 기본 에셋)은 다시 만든 표의 번호를 쓰므로, 저장된 표가 뒤처져도 쿠킹이 실패하지 않는다.
 - **레이어 표.** 레이어 스택 override 인스턴스는 `MaterialInstance::layerSparseVolumeTextures : ObjectRefArray<SparseVolumeTexture>`(Hard)를 둔다. `layerTextures`·`layerSubsurfaceProfiles`와 같은 규칙으로 `SyncMaterialInstanceReferences`가 채운다. `ResolveMaterialReferenceTables`에 `MaterialReferenceTables::sparseVolumeTextures`를 더한다. 이 표는 루트 표 ++ 사슬 레이어 표이고, **SVT 번호 공간은 늘 이 표다**: artifact slot·파라미터 번호·SVT 사실·render desc(8항) 모두 이 표를 쓴다(12.10절 MS7a 5항).
 - **stable ID.** 새 `ROCKS_PROPERTY`(Material·MaterialInstance 필드)는 `ids add --field`로, 새 struct `SparseVolumeTextureParameterOverride`는 `ids add --type`으로 등록한다.
 
@@ -192,7 +192,7 @@ Sample 순서(UE 그대로):
   - 쿠킹 모으기는 클래스가 생기기 전까지 이 참조를 표에 넣지 않는다(노드는 아직 PrerequisiteMissing이다).
 - MS12a2:
   - 동기화: 그래프·함수·FI override SVT가 표에 들고 AssetId 순이다. 클래스가 다른 에셋은 빠진다.
-  - 대조: 표에서 빠지면 OutOfSync다.
+  - 쿠킹: 저장된 표에서 빠져도 다시 만든 표로 쿠킹된다(개정 184).
   - 레이어 표 번호 공간
   - 해석: override, null override 건너뜀, 기본값, Warning 없음
   - 첫 SVT 파라미터: 없으면 null, 여럿이면 키 순 첫째, 인스턴스 override, null 기본값 항목, 사슬 끝 루트
@@ -224,7 +224,7 @@ Sample 순서(UE 그대로):
   - DynamicMaterialInstance SVT 설정·오류·없음
 - **값 대조.** 그린 값이 SVT voxel과 같은지는 렌더 SVT4b Sandbox GPU 시험(48.10절 6)과 11항의 장면 자체 시험이 본다.
 
-#### 11. 장면 자체 시험(MS12d, 개정 183 — 설계)
+#### 11. 장면 자체 시험(MS12d, 개정 183)
 
 `.vdb` 파일에서 시작해 화면 픽셀까지 한 번에 보는 시험이다: 임포트 → 쿠킹 → 로드 → 스트리밍 → 이 lowering이 만든 셰이더 → 이종 볼륨(HV) 그리기. 지금까지의 시험은 SVT 데이터(SVT4b — 시험이 만든 볼륨)와 셰이더 컴파일을 따로 봤고, 실제 에셋을 머티리얼로 그린 적은 없다.
 

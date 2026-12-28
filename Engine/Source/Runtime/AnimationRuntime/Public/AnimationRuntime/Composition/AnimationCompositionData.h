@@ -17,6 +17,7 @@ namespace rocks {
 //   BuildAnimationCompositionTimeline(data.sections.View(), data.length, links, timeline);
 //
 // 수명: 할당기는 이 값보다 오래 살아야 한다. 스레드: 만든 뒤에는 여러 스레드가 동시에 읽어도 된다.
+// 이벤트의 설정은 자기 타입의 등록을 붙잡으므로 이 값은 그 TypeRegistry보다 먼저 사라져야 한다.
 struct AnimationCompositionData {
     explicit AnimationCompositionData(Allocator& allocator) noexcept
         : clips(allocator), tracks(allocator), sections(allocator), events(allocator),
@@ -35,6 +36,8 @@ struct AnimationCompositionData {
     Array<AnimationCompositionSection> sections;
     // 자체 이벤트다. 시간은 타임라인 기준이고 time과 time + duration이 컴포지션 길이를 넘지 않는다.
     Array<ClipEvent> events;
+    // events에 설정이 있는 것이 있는지다(8.8절). 클립의 이벤트는 클립의 자료가 따로 안다.
+    bool hasEventSettings = false;
     Array<ClipCurve> curves;
     // 시간 늘이기 커브를 구운 것이다(5.5절). 쓰지 않으면 비어 있다.
     Array<AnimationCompositionStretchMarker> stretchMarkers;

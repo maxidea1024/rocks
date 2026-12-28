@@ -1,0 +1,169 @@
+// 경로 추적의 유리, 유리판, 매질의 식 probe다(Docs/Design/RayScene 10.14.8절). CPU(Sandbox LayeredTableSelfTest.cpp의 표)가
+// Snell의 법칙, 등비수열의 합, 지수 감쇠로 따로 푼 값과 대조한다.
+//
+// 기록:
+// 0–2: 매끈한 유리의 방향과 꺾였는가 — 들어갈 때(n = 1.5, N·V = 0.6), 나갈 때(N·V = 0.9), 나가지 못할 때(N·V = 0.6)
+// 3: Fresnel — 들어갈 때, 나갈 때, 나가지 못할 때, F0 = 0.01
+// 4–5: 거친 유리를 들어갈 때와 나갈 때, 확률을 온 방향에 적분한 값과 고른 방향의 평균의 차 — 전체, x, z, 되비춘 몫
+// 6–9: 유리판의 되비춤과 투과 — 똑바로(꺾이지 않음), 비스듬히(n = 1.5)
+// 10–11: 매질을 50 cm 지날 때 산란한 몫과 그대로 지난 몫의 평균
+// 12: Henyey-Greenstein의 평균 코사인(g = 0.6, −0.3), g = 0.6의 앞과 뒤의 값
+// 13: 거친 면(α = 0.4, N·V = 0.7)이 내보내는 빛의 비율 — 유리로 들어갈 때, 나갈 때, 모두 되비출 때(12.6절)
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+#include "/Engine/Private/Common/HenyeyGreenstein.rsh"
+#include "/Engine/Private/Math/SampleWarping.rsh"
+#include "/Engine/Private/PathTracing/PathTracingGlass.rsh"
+#include "/Engine/Private/PathTracing/PathTracingMedium.rsh"
+#include "/Engine/Private/Shading/ThinSlab.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+static const uint GlassSampleCount = 4096u;
+static const uint GlassCosineCells = 64u;
+static const uint GlassAngleCells = 64u;
+
+float2 ProbeSample(uint index) {
+    // 되풀이의 처음 몇 번을 FXC가 상수로 풀지 않게 한다.
+    return float2((float(index) + 0.5) / float(GlassSampleCount), float(reversebits(index)) * 2.3283064365e-10) *
+           Probe.parameters.x;
+}
+
+PathGlass ProbeGlass(float NoV, float alpha, float eta) {
+    // 상수로 미리 계산되지 않게 한다.
+    const float one = Probe.parameters.x;
+    return MakePathGlass(float3(0.0, 0.0, one), float3(sqrt(1.0 - NoV * NoV), 0.0, NoV), NoV, alpha * one, 0.04, eta);
+}
+
+float4 SmoothGlass(float NoV, float eta) {
+    const PathGlassDirection next =
+        SamplePathGlass(ProbeGlass(NoV, 1.0e-4, eta), float2(0.3, 0.7) * Probe.parameters.x, 0.999);
+    return float4(next.direction, next.refracted ? 1.0 : 0.0);
+}
+
+// 고른 방향의 평균과, 확률을 온 방향에 적분한 값의 차다. 확률이 0인 방향은 두 쪽에서 모두 빠진다.
+float4 RoughGlassDifference(float NoV, float eta) {
+    const PathGlass glass = ProbeGlass(NoV, 0.4, eta);
+    float4 picked = float4(0.0, 0.0, 0.0, 0.0);
+    [loop]
+    for (uint index = 0u; index < GlassSampleCount; ++index) {
+        const float reflectRandom = frac(float(index) * 0.61803398875);
+        const PathGlassDirection next = SamplePathGlass(glass, ProbeSample(index), reflectRandom);
+        if (next.direction.z * (next.refracted ? -1.0 : 1.0) > 0.0) {
+            picked += float4(1.0, next.direction.x, next.direction.z, next.refracted ? 0.0 : 1.0);
+        }
+    }
+
+    float4 integral = float4(0.0, 0.0, 0.0, 0.0);
+    [loop]
+    for (uint cell = 0u; cell < GlassCosineCells * GlassAngleCells; ++cell) {
+        const float z = 1.0 - 2.0 * (float(cell / GlassAngleCells) + 0.5) / float(GlassCosineCells);
+        const float angle = TwoPi * (float(cell % GlassAngleCells) + 0.5) / float(GlassAngleCells);
+        const float across = sqrt(1.0 - z * z);
+        const float3 direction = float3(across * cos(angle), across * sin(angle), z);
+        const float pdf = EvaluatePathGlass(glass, direction).pdf;
+        integral += pdf * float4(1.0, direction.x, direction.z, z > 0.0 ? 1.0 : 0.0);
+    }
+
+    return picked / float(GlassSampleCount) -
+           integral * (4.0 * Pi / float(GlassCosineCells * GlassAngleCells));
+}
+
+float ProbeGlassAlbedo(float NoV, float eta) {
+    const PathGlass glass = ProbeGlass(NoV, 0.4, eta);
+    float total = 0.0;
+    [loop]
+    for (uint index = 0u; index < GlassSampleCount; ++index) {
+        const PathGlassDirection next =
+            SamplePathGlass(glass, ProbeSample(index), frac(float(index) * 0.61803398875));
+        const bool leaves = next.direction.z * (next.refracted ? -1.0 : 1.0) > 0.0;
+        total += leaves ? EvaluatePathGlass(glass, next.direction).weight : 0.0;
+    }
+
+    return total / float(GlassSampleCount);
+}
+
+float ProbeMirrorAlbedo(float NoV) {
+    const PathGlass glass = ProbeGlass(NoV, 0.4, 1.5);
+    float total = 0.0;
+    [loop]
+    for (uint index = 0u; index < GlassSampleCount; ++index) {
+        const float3 halfway = SampleGgxVisibleNormal(glass.toViewer, glass.alpha.xx, ProbeSample(index));
+        const float NoL = ReflectDirection(-glass.toViewer, halfway).z;
+        total += NoL > 0.0 ? PathMaskingRatio(glass.alpha, NoV, NoL) : 0.0;
+    }
+
+    return total / float(GlassSampleCount);
+}
+
+void ProbeMedium(float one, out float3 scattered, out float3 passed) {
+    PathMedium medium;
+    medium.extinction = float3(0.01, 0.02, 0.05) * one;
+    medium.scattering = medium.extinction * float3(0.9, 0.5, 0.25);
+    medium.phaseG = 0.0;
+    const float distance = 50.0;
+    const float3 choice = PathMediumChoice(medium, float3(1.0, 1.0, 1.0));
+    scattered = float3(0.0, 0.0, 0.0);
+    passed = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint index = 0u; index < GlassSampleCount; ++index) {
+        const float along = ChoosePathMediumDistance(medium, choice, ProbeSample(index).x);
+        const bool scatters = along < distance;
+        const float3 weight = PathMediumTravel(medium, choice, min(along, distance), scatters);
+        scattered += scatters ? weight : float3(0.0, 0.0, 0.0);
+        passed += scatters ? float3(0.0, 0.0, 0.0) : weight;
+    }
+
+    scattered /= float(GlassSampleCount);
+    passed /= float(GlassSampleCount);
+}
+
+float ProbePhaseMean(float g) {
+    float total = 0.0;
+    [loop]
+    for (uint index = 0u; index < GlassSampleCount; ++index) {
+        total += HenyeyGreensteinDirection(ProbeSample(index), g).z;
+    }
+
+    return total / float(GlassSampleCount);
+}
+
+[numthreads(6, 1, 1)]
+void PathTracingGlassProbe(uint3 thread : SV_DispatchThreadID) {
+    const float one = Probe.parameters.x;
+    const float ior = 1.5 * one;
+    if (thread.x == 0u) {
+        ProbeRecords[0] = asuint(SmoothGlass(0.6 * one, ior));
+        ProbeRecords[1] = asuint(SmoothGlass(0.9 * one, 1.0 / ior));
+        ProbeRecords[2] = asuint(SmoothGlass(0.6 * one, 1.0 / ior));
+        ProbeRecords[3] =
+            asuint(float4(PathGlassFresnel(0.6 * one, ior, 0.04), PathGlassFresnel(0.9 * one, 1.0 / ior, 0.04),
+                          PathGlassFresnel(0.6 * one, 1.0 / ior, 0.04), PathGlassFresnel(0.5 * one, ior, 0.01)));
+    } else if (thread.x == 1u) {
+        ProbeRecords[4] = asuint(RoughGlassDifference(0.7 * one, ior));
+    } else if (thread.x == 2u) {
+        ProbeRecords[5] = asuint(RoughGlassDifference(0.7 * one, 1.0 / ior));
+    } else if (thread.x == 3u) {
+        const float3 color = float3(0.9, 0.5, 0.2) * one;
+        const float3 f0 = float3(0.04, 0.04, 0.04);
+        const ThinSlabWeights straight = ComputeThinSlab(color, f0, one, 0.0);
+        const ThinSlabWeights bent = ComputeThinSlab(color, f0, 0.5 * one, ior);
+        ProbeRecords[6] = asuint(float4(straight.reflected, 0.0));
+        ProbeRecords[7] = asuint(float4(straight.transmitted, 0.0));
+        ProbeRecords[8] = asuint(float4(bent.reflected, 0.0));
+        ProbeRecords[9] = asuint(float4(bent.transmitted, ThinSlabTransmittedRoughness(0.6 * one, ior)));
+    } else if (thread.x == 4u) {
+        ProbeRecords[13] = asuint(float4(ProbeGlassAlbedo(0.7 * one, ior), ProbeGlassAlbedo(0.7 * one, 1.0 / ior),
+                                         ProbeMirrorAlbedo(0.7 * one), 0.0));
+    } else {
+        float3 scattered;
+        float3 passed;
+        ProbeMedium(one, scattered, passed);
+        ProbeRecords[10] = asuint(float4(scattered, 0.0));
+        ProbeRecords[11] = asuint(float4(passed, 0.0));
+        ProbeRecords[12] = asuint(float4(ProbePhaseMean(0.6 * one), ProbePhaseMean(-0.3 * one),
+                                         HenyeyGreensteinPhase(0.6 * one, -1.0),
+                                         HenyeyGreensteinPhase(0.6 * one, 1.0)));
+    }
+}

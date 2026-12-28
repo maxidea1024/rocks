@@ -736,12 +736,15 @@ bool BuildVertexResults(GraphFixture& fixture, StringView, Guid&, bool&, const v
     return true;
 }
 
-// Custom HLSL(벡터·텍스처·Double 인자, 추가 출력, 정의 — WPO와 AO에서 정점·픽셀 두 판).
+// Custom HLSL(벡터·텍스처·Double 인자, 추가 출력, 정의 — WPO와 AO에서 정점·픽셀 두 판). 코드가
+// 지역 변수 c를 쓰고 문맥을 Parameters로 읽는다.
 bool BuildCustom(GraphFixture& fixture, StringView, Guid&, bool&, const void*) noexcept {
     TranslatorEnv& env = fixture.env;
     CustomHlslProperties properties(env.allocator);
     (void)properties.code.TryAssign("E = float2(A.x, T.SampleLevel(TSampler, A.xy, 0.0).r);\n"
-                                    "return A * CORPUS_SCALE + MaterialDoubleDemote(P);");
+                                    "float3 c = A * CORPUS_SCALE;\n"
+                                    "c += MaterialContextTime(Parameters);\n"
+                                    "return c + MaterialDoubleDemote(P);");
     (void)properties.description.TryAssign("Corpus");
     properties.outputType = CustomOutputType::Float3;
     const StringView inputs[] = {"A", "T", "P"};
@@ -1058,6 +1061,17 @@ bool BuildLayeredClosures(GraphFixture& fixture, StringView, Guid&, bool&, const
 bool BuildLayeredSlab(GraphFixture& fixture, StringView, Guid&, bool&, const void*) noexcept {
     ProbeSource probes(fixture, true);
     fixture.Connect(AddCorpusSlab(fixture, probes, false), "Result", OutputNodeId, "Surface");
+    return true;
+}
+
+// 투과 색을 내는 Unlit 표면이다(LayeredSurface 10.3절).
+bool BuildUnlitTransmittance(GraphFixture& fixture, StringView, Guid&, bool&,
+                             const void*) noexcept {
+    ProbeSource probes(fixture, true);
+    const Guid unlit = fixture.Add("Material.SurfaceUnlit");
+    fixture.Connect(probes.Add(3), "Result", unlit, "EmissiveColor");
+    fixture.Connect(probes.Add(3), "Result", unlit, "TransmittanceColor");
+    fixture.Connect(unlit, "Result", OutputNodeId, "Surface");
     return true;
 }
 
@@ -1474,7 +1488,11 @@ TEST(MaterialShaders_CompileCorpus) {
         {"CurveAtlasRow", HandRecipe(&BuildCurveAtlasRow), Traits()},
         {"BentNormal", HandRecipe(&BuildBentNormal), Traits()},
         {"LayeredClosures", HandRecipe(&BuildLayeredClosures), Traits(), true},
-        {"LayeredSlab", HandRecipe(&BuildLayeredSlab), Traits(), true}};
+        {"LayeredSlab", HandRecipe(&BuildLayeredSlab), Traits(), true},
+        {"LayeredTranslucent", HandRecipe(&BuildLayeredClosures), Traits(BlendMode::Translucent),
+         true},
+        {"UnlitTransmittance", HandRecipe(&BuildUnlitTransmittance),
+         Traits(BlendMode::TranslucentColoredTransmittance)}};
     for (const HandItem& item : hand) {
         corpus.target = MaterialTranslationTarget{};
         if (item.layered) {

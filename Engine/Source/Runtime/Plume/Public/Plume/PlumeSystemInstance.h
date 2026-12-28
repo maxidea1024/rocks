@@ -25,6 +25,7 @@
 
 namespace rocks {
 
+class IPlumeInstanceOwner;
 class PlumePortRuntime;
 class PlumeSystemBatch;
 class PlumeSystemInstance;
@@ -137,6 +138,12 @@ public:
 
     // 인스턴스 설정의 시스템 자산이다(PlumeInstanceSimSettings::systemAsset — 비면 null).
     AssetId SystemAsset() const noexcept;
+
+    // 인스턴스 설정의 소유자와 tag다(PlumeInstanceSimSettings::owner·ownerTag — Docs/Design/Plume/
+    // 09-DataPorts/09.17-Pu8gEngineObjectPorts.ko.md 9.17.2절). 엔진 객체 포트가 World·소유
+    // 컴포넌트에 닿는 길이다. 소유자가 없으면 null·0이다.
+    const IPlumeInstanceOwner* Owner() const noexcept;
+    uint64 OwnerTag() const noexcept;
 
     // 실행 중 이미터 고정 경계를 둔다(UE SetEmitterFixedBounds — 8.19.4절 우선순위 1). 무효
     // 경계를 주면 지운다. 값은 API 칸과 실행 칸에 함께 쓴다(Docs/Design/Plume/09-DataPorts/
@@ -315,6 +322,8 @@ private:
     int32 randomSeed_ = 0;
     int32 randomSeedOffset_ = 0;
     AssetId systemAsset_{};
+    const IPlumeInstanceOwner* owner_ = nullptr;
+    uint64 ownerTag_ = 0;
     int32 row_ = -1;
     // warmup override(8.20.3절 — 수 −1이면 시스템 값).
     int32 warmupTickCount_ = -1;

@@ -23,4 +23,9 @@ enum class TerrainViewMode : int32 {
     LayerContribution = 7,
 };
 
+// 지형 편집 모드에서만 보이는 보기인지다(UE IsLandscapeViewModeExclusiveToEditorMode).
+constexpr bool IsEditModeOnly(TerrainViewMode mode) noexcept {
+    return mode == TerrainViewMode::LayerDebug || mode == TerrainViewMode::LayerContribution;
+}
+
 } // namespace rocks

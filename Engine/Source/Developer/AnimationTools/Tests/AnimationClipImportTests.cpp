@@ -1,4 +1,5 @@
 #include <Animation/Tests/ClipTestSupport.h>
+#include <Animation/Tests/EventSettingsTestSupport.h>
 
 #include <AnimationTools/AnimationClipImport.h>
 #include <AssetRuntime/MemoryBulkSource.h>
@@ -443,6 +444,9 @@ TEST(AnimationClipImport_ReimportPreservesEdits) {
     clip->rateScale = 2.5f;
     clip->loop = false;
     clip->events[1].triggerChance = 0.25f;
+    REQUIRE(event_settings_test::RegisterSettings(scene.env.modules) &&
+            event_settings_test::AddAim(scene.env.types, scene.env.source->ObjectAllocator(),
+                                        clip->events[1], Intern(scene.env.names, "Door")));
     // 편집기에서 만든 커브(명세에 없는 이름)는 재임포트에서 남는다.
     ClipCurve authored(scene.env.allocator);
     REQUIRE(MakeCurve(scene.env.names, "Authored", authored));
@@ -473,6 +477,9 @@ TEST(AnimationClipImport_ReimportPreservesEdits) {
         clip->eventTracks.Size() == 2 && clip->retargetSource == Intern(scene.env.names, "TPose") &&
         clip->additive.basePoseClip.Handle() == scene.baseClip &&
         clip->targetFrameRate.overrides.Count() == 1 && clip->skeleton.Handle() == scene.skeleton);
+    // 이벤트의 설정도 다른 편집 값과 함께 남는다.
+    CHECK(clip->events[0].settings.IsEmpty() &&
+          event_settings_test::HasAim(clip->events[1].settings, Intern(scene.env.names, "Door")));
     // 커브: 명세 Blink와 편집기 Authored.
     REQUIRE(clip->source.curves.Size() == 2);
     CHECK(clip->source.curves[0].name == Intern(scene.env.names, "Blink") &&

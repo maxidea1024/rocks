@@ -231,6 +231,10 @@ Result<void> PoseSkeleton::Build(const BoneHierarchy& meshBones, Span<const Bone
                               : built.referenceLocal_[bone]);
     }
 
+    if (auto placed = built.PlaceVirtualBonesOnSkeleton(); !placed) {
+        return placed;
+    }
+
     auto addSocket = [&](const BoneSocket& socket) noexcept -> Result<void> {
         PoseSocket entry;
         entry.name = socket.name;
@@ -298,6 +302,37 @@ Result<void> PoseSkeleton::Build(const BoneHierarchy& meshBones, Span<const Bone
     }
 
     out = Move(built);
+    return Result<void>::Success();
+}
+
+Result<void> PoseSkeleton::PlaceVirtualBonesOnSkeleton() noexcept {
+    if (virtualBones_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Array<Transform3f> component(names_.GetAllocator());
+    if (auto reserved = component.TryReserve(names_.Size()); !reserved) {
+        return reserved;
+    }
+
+    const auto addComponent = [&](usize bone) noexcept {
+        const int32 parent = parents_[bone];
+        const Transform3f& local = skeletonReferenceLocal_[bone];
+        // 용량을 미리 잡았으므로 실패하지 않는다.
+        (void)component.TryPushBack(
+            parent < 0 ? local : Transform3f::MultiplyDiscardShear(local, component[parent]));
+    };
+    for (usize bone = 0; bone < rawBoneCount_; ++bone) {
+        addComponent(bone);
+    }
+
+    // 가상 본은 원본 본 뒤에 순서대로 있고, 앞의 가상 본을 원본이나 대상으로 가리킬 수 있다.
+    for (const PoseVirtualBone& virtualBone : virtualBones_) {
+        skeletonReferenceLocal_[virtualBone.bone] =
+            component[virtualBone.target].RelativeToDiscardShear(component[virtualBone.source]);
+        addComponent(virtualBone.bone);
+    }
+
     return Result<void>::Success();
 }
 

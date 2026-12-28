@@ -166,7 +166,22 @@ constexpr TextureRecipe ColorTextures[] = {{BuiltinTexture::White2D,
                                             TextureDimension::TextureCubeArray,
                                             PixelFormat::RGBA8Unorm,
                                             {0, 0, 0, 0},
-                                            "builtin black cube array texture"}};
+                                            "builtin black cube array texture"},
+                                           {BuiltinTexture::WhiteCube,
+                                            TextureDimension::TextureCube,
+                                            PixelFormat::RGBA8Unorm,
+                                            {255, 255, 255, 255},
+                                            "builtin white cube texture"},
+                                           {BuiltinTexture::Black2DArray,
+                                            TextureDimension::Texture2DArray,
+                                            PixelFormat::RGBA8Unorm,
+                                            {0, 0, 0, 0},
+                                            "builtin black 2D array texture"},
+                                           {BuiltinTexture::Black3D,
+                                            TextureDimension::Texture3D,
+                                            PixelFormat::RGBA8Unorm,
+                                            {0, 0, 0, 0},
+                                            "builtin black 3D texture"}};
 
 constexpr uint32 Index(BuiltinTexture texture) noexcept {
     return static_cast<uint32>(texture);

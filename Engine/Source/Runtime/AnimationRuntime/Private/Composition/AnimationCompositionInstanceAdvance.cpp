@@ -20,6 +20,8 @@ void AnimationCompositionInstance::BeginFrame(double now,
                                               AnimationCompositionRootMotionScope scope) noexcept {
     scope_ = scope;
     rootMotion_.Reset();
+    motionRanges_.Clear();
+    motionDropped_ = false;
     peakWeight_ = WeightAt(now);
     frameRanges_ = 0;
     frameMoves_ = 0;
@@ -606,9 +608,13 @@ Result<void> AnimationCompositionInstance::Commit(const AnimationCompositionRang
         scope_ == AnimationCompositionRootMotionScope::All ||
         (scope_ == AnimationCompositionRootMotionScope::ActiveOnly && IsActive());
     // 멈춰 있는 재생은 움직임을 내지 않는다. 그동안 캐릭터는 입력으로 움직인다(8.3.1절).
-    if (extractsMotion && Data().hasRootMotion && range.begin != range.end) {
-        rootMotion_.Accumulate(
-            ExtractAnimationCompositionRootMotion(Data(), *source_.binding, one));
+    if (extractsMotion && Data().hasRootMotion && range.begin != range.end && !motionDropped_) {
+        if (auto kept = motionRanges_.TryPushBack(range); kept) {
+            rootMotion_.Accumulate(
+                ExtractAnimationCompositionRootMotion(Data(), *source_.binding, one));
+        } else {
+            DropRootMotion(kept.Error());
+        }
     }
 
     // 끊긴 재생은 새 이벤트를 내지 않는다(8.1절).
@@ -781,6 +787,16 @@ bool AnimationCompositionInstance::PopEvent(AnimationCompositionEvent& out) noex
 
 Optional<Transform3f> AnimationCompositionInstance::RootMotion() const noexcept {
     return rootMotion_.HasRootMotion() ? Optional<Transform3f>(rootMotion_.Transform()) : NullOpt;
+}
+
+void AnimationCompositionInstance::DropRootMotion(ErrorCode error) noexcept {
+    rootMotion_.Reset();
+    motionRanges_.Clear();
+    motionDropped_ = true;
+    Log::Warning(LogAnimationCompositionAdvance,
+                 "Root motion of animation composition {Asset} was dropped this frame because its "
+                 "ranges could not be stored: {Error}",
+                 source_.asset, ErrorCodeName(error));
 }
 
 const ClipEvent& AnimationCompositionInstance::EventAt(uint32 clip,

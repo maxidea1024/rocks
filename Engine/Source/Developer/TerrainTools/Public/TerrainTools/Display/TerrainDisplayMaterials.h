@@ -46,8 +46,8 @@ struct ROCKS_TERRAINTOOLS_API TerrainDisplayMaterials {
     // LodColorCount보다 작아야 한다(계약).
     static LinearColor LodColor(usize lod, bool forced) noexcept;
 
-    // component 붓이 가리키는 component의 색이다.
-    static LinearColor ComponentBrushColor() noexcept;
+    // component 붓이 가리키는 component의 색이다. 칠할 수 없으면 빨간색이다.
+    static LinearColor ComponentBrushColor(bool canPaint) noexcept;
 };
 
 } // namespace rocks

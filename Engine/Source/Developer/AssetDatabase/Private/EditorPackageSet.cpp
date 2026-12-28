@@ -1009,7 +1009,8 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
                                                  const CopySource* copy,
                                                  AssetMount rootMount) noexcept {
     using Out = Result<ObjectHandle>;
-    if (const EditorPackageInfo* open = Find(id); open != nullptr) {
+    // 채우지 않은 파생 패키지는 아래에서 채운다.
+    if (const EditorPackageInfo* open = Find(id); open != nullptr && !open->unfilled) {
         return Out::Success(open->package);
     }
 
