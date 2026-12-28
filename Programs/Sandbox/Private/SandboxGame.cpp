@@ -468,8 +468,7 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
     // 반사 capture 위치(카메라 앞 cm, 바닥 위 높이 cm — 30.3절 RS7b4)다.
     constexpr double SandboxReflectionCaptureDistance = 200.0;
     constexpr double SandboxReflectionCaptureHeight = 40.0;
-    // 바닥은 cube 아래(cube −50 cm)에 두되 100 cm 격자 경계는 피한다(경계 위면 격자 parity가
-    // 부동소수 오차로 뒤집혀 줄이 생긴다).
+    // 바닥은 cube 아래(cube −50 cm)에 둔다.
     constexpr double FloorHeight = -60.0;
     constexpr double FloorScale = 6.0;
     Transform cube = Transform::Identity();

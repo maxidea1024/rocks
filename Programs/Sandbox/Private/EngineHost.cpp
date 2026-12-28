@@ -3468,6 +3468,20 @@ bool IsSingleColor(const raster::RasterImage& image) noexcept {
     return true;
 }
 
+// 크기가 같은 두 RGBA8 이미지의 픽셀 하나가 어긋났는지(RGB 채널 차이 > 허용)다.
+bool IsPixelMismatched(const raster::RasterImage& left, const raster::RasterImage& right,
+                       usize pixel) noexcept {
+    for (usize channel = 0; channel < 3; ++channel) {
+        const int32 a = left.pixels[pixel * 4 + channel];
+        const int32 b = right.pixels[pixel * 4 + channel];
+        if (static_cast<uint32>(a > b ? a - b : b - a) > WorldScreenChannelTolerance) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // 두 RGBA8 이미지의 어긋난 픽셀 비율(RGB 채널 차이 > 허용)이다. 크기가 다르면 1이다.
 double MismatchRatio(const raster::RasterImage& left, const raster::RasterImage& right) noexcept {
     if (left.width != right.width || left.height != right.height || left.width == 0) {
@@ -3477,14 +3491,7 @@ double MismatchRatio(const raster::RasterImage& left, const raster::RasterImage&
     usize mismatched = 0;
     const usize pixels = usize{left.width} * left.height;
     for (usize pixel = 0; pixel < pixels; ++pixel) {
-        for (usize channel = 0; channel < 3; ++channel) {
-            const int32 a = left.pixels[pixel * 4 + channel];
-            const int32 b = right.pixels[pixel * 4 + channel];
-            if (static_cast<uint32>(a > b ? a - b : b - a) > WorldScreenChannelTolerance) {
-                ++mismatched;
-                break;
-            }
-        }
+        mismatched += IsPixelMismatched(left, right, pixel) ? 1u : 0u;
     }
 
     return static_cast<double>(mismatched) / static_cast<double>(pixels);
@@ -4095,6 +4102,141 @@ uint32 CheckStreamedCornellBox() noexcept {
     }
 
     return 0;
+}
+
+// 묶은 메시 화면 시험의 값이다(Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md 16.43.10절). 자동 노출이
+// 가라앉을 만큼 기다린다.
+constexpr uint32 MeshBatchFrame = 240;
+// 빨강이나 초록 화소는 그 채널이 이 값을 넘고 나머지 둘의 1.5배보다 밝다. 노출이
+// 밝으면 톤 매핑이 채널 차이를 줄여, 초록 머티리얼은 두 배에 못 미친다.
+constexpr uint32 MeshBatchMinChannel = 24;
+constexpr double MeshBatchMinColorRatio = 0.01;
+constexpr uint32 MeshBatchTileSize = 16;
+
+// channel이 나머지 두 색보다 뚜렷이 밝은 화소의 비율이다.
+double DominantColorRatio(const raster::RasterImage& image, usize channel) noexcept {
+    const usize pixels = static_cast<usize>(image.width) * image.height;
+    usize count = 0;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        const uint8* color = image.pixels.Data() + pixel * 4;
+        const uint32 value = color[channel];
+        count += value > MeshBatchMinChannel && 2 * value > 3u * color[(channel + 1) % 3] &&
+                         2 * value > 3u * color[(channel + 2) % 3]
+                     ? 1u
+                     : 0u;
+    }
+
+    return pixels == 0 ? 0.0 : static_cast<double>(count) / static_cast<double>(pixels);
+}
+
+// 크기가 같은 두 이미지에서 화소의 절반 넘게 어긋난 칸의 수다. 물체 하나가 빠지거나 자리가 틀리면
+// 칸이 통째로 어긋난다. 경계에만 생기는 차이는 세지 않는다.
+uint32 CountMismatchedTiles(const raster::RasterImage& left,
+                            const raster::RasterImage& right) noexcept {
+    uint32 tiles = 0;
+    for (uint32 top = 0; top < left.height; top += MeshBatchTileSize) {
+        for (uint32 start = 0; start < left.width; start += MeshBatchTileSize) {
+            const uint32 bottom = math::Min(top + MeshBatchTileSize, left.height);
+            const uint32 end = math::Min(start + MeshBatchTileSize, left.width);
+            uint32 mismatched = 0;
+            for (uint32 y = top; y < bottom; ++y) {
+                for (uint32 x = start; x < end; ++x) {
+                    const usize pixel = static_cast<usize>(y) * left.width + x;
+                    mismatched += IsPixelMismatched(left, right, pixel) ? 1u : 0u;
+                }
+            }
+
+            tiles += mismatched * 2 > (bottom - top) * (end - start) ? 1u : 0u;
+        }
+    }
+
+    return tiles;
+}
+
+// 레벨의 정적 메시를 묶은 prefab이 원본 레벨과 같은 그림인지 본다. 두 레벨은 광원과 PlayerStart가
+// 같다. TestContent 쿠킹이 없으면 NOT RUN(2)이다. 통과 0, 실패 1이다.
+uint32 CheckMeshBatch() noexcept {
+    SystemAllocator allocator;
+    String root(allocator);
+    if (!FindTestContentCook(root)) {
+        printf("  [NOT RUN] engine host: mesh batch (no TestContent cook — asset-cook "
+               "--profile=Windows --project=Programs/Sandbox/TestContent)\n");
+        return 2;
+    }
+
+    struct Shot {
+        const char* name;
+        StringView level;
+    };
+
+    constexpr Shot Shots[] = {{"original", "--level=/Game/Maps/MeshBatchYard"},
+                              {"batched", "--level=/Game/Maps/MeshBatchYardBatched"}};
+    constexpr usize ShotCount = sizeof(Shots) / sizeof(Shots[0]);
+    String assignment(allocator);
+    char frames[24];
+    char captureFrames[24];
+    FixedStringBuilder framesText{Span<char>(frames)};
+    FixedStringBuilder captureFramesText{Span<char>(captureFrames)};
+    Array<raster::DecodeResult> images(allocator);
+    if (!assignment.TryAppend("--set=asset.cooked_root=") || !assignment.TryAppend(root.View()) ||
+        !framesText.TryAppendFormat("{}", WorldScreenFrameLimit) ||
+        !captureFramesText.TryAppendFormat("{}", MeshBatchFrame) || !images.TryReserve(ShotCount)) {
+        return 1;
+    }
+
+    for (const Shot& shot : Shots) {
+        String capture(allocator);
+        if (!capture.TryAppend(root.View()) || !capture.TryAppend("/../../MeshBatch-") ||
+            !capture.TryAppend(StringView(shot.name)) || !capture.TryAppend(".png") ||
+            !images.TryEmplaceBack(allocator)) {
+            return 1;
+        }
+
+        const platform::ProcessArgument arguments[] = {
+            {"--engine", 8},
+            {"--window", 8},
+            {"--fixed-frame-delta", 19},
+            {"--no-splash", 11},
+            {"--ignore-input", 14},
+            {"--frames", 8},
+            {frames, framesText.ByteCount()},
+            {"--graphics=d3d12", 16},
+            {shot.level.Data(), shot.level.ByteCount()},
+            {"--capture", 9},
+            {capture.CStr(), capture.View().ByteCount()},
+            {"--capture-after-scene-ready", 27},
+            {captureFrames, captureFramesText.ByteCount()},
+            {assignment.CStr(), assignment.View().ByteCount()}};
+        static char errorText[SelfTestOutputBytes];
+        const ChildRun child = RunChild(Span<const platform::ProcessArgument>(arguments), errorText,
+                                        sizeof(errorText));
+        raster::DecodeResult& decoded = images[images.Size() - 1];
+        if (!child.exited || child.code != 0 || !LoadPng(allocator, capture.CStr(), decoded) ||
+            decoded.image.width == 0) {
+            printf("  [FAIL] engine host: mesh batch %s capture (exit %u%s)\n%.*s\n", shot.name,
+                   child.code, child.isTruncated ? ", log truncated" : "",
+                   static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
+            return 1;
+        }
+    }
+
+    // 빈 화면끼리 같다고 통과하지 않게 원본에 상자들이 보이는지 먼저 본다.
+    const raster::RasterImage& original = images[0].image;
+    const raster::RasterImage& batched = images[1].image;
+    const double red = DominantColorRatio(original, 0);
+    const double green = DominantColorRatio(original, 1);
+    const bool isFilled = red >= MeshBatchMinColorRatio && green >= MeshBatchMinColorRatio;
+    printf("  [%s] engine host: the mesh batch source shows its blocks (%.2f%% red, %.2f%% green "
+           "pixels)\n",
+           isFilled ? "PASS" : "FAIL", red * 100.0, green * 100.0);
+    const double ratio = MismatchRatio(batched, original);
+    const bool isSameSize = batched.width == original.width && batched.height == original.height;
+    const uint32 tiles = isSameSize ? CountMismatchedTiles(batched, original) : 0;
+    const bool isSame = isSameSize && ratio <= WorldScreenMaxMismatchRatio && tiles == 0;
+    printf("  [%s] engine host: the batched level matches its source (%.4f%% differing pixels, %u "
+           "differing tiles)\n",
+           isSame ? "PASS" : "FAIL", ratio * 100.0, tiles);
+    return isFilled && isSame ? 0u : 1u;
 }
 
 // 머티리얼 쇼케이스 화면 시험(Docs/Design/MaterialSystem 20.6·20.24절)의 프레임 수다(쇼케이스
@@ -5784,6 +5926,7 @@ uint32 RunEngineHostSelfTest() noexcept {
                              : "FAIL");
     const uint32 worldScreen = CheckWorldScreen();
     const uint32 streamedCornell = CheckStreamedCornellBox();
+    const uint32 meshBatch = CheckMeshBatch();
     const uint32 showcase = CheckMaterialShowcase();
     const uint32 tunnel = CheckMaterialShowcaseTunnelExposure();
     const uint32 hdri = CheckHdriSky();
@@ -5794,7 +5937,8 @@ uint32 RunEngineHostSelfTest() noexcept {
            (configured ? 0u : 1u) + (traced ? 0u : 1u) + (traits ? 0u : 1u) +
            (terminated ? 0u : 1u) + (input ? 0u : 1u) + (shaderStep == 1 ? 1u : 0u) +
            (worldScreen == 1 ? 1u : 0u) + (streamedCornell == 1 ? 1u : 0u) +
-           (windowLifecycle == 1 ? 1u : 0u) + (levelMap == 1 ? 1u : 0u);
+           (meshBatch == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u) +
+           (levelMap == 1 ? 1u : 0u);
 }
 
 } // namespace sandbox
