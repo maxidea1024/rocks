@@ -18,7 +18,7 @@ namespace rocks {
 //   if (!applied) { before.Swap(mesh); }   // 메시는 부르기 전의 값이다
 //
 // 스레드: 메시를 빌린 스레드에서 쓴다.
-class SkeletalMeshLodPresetValues {
+class ROCKS_MESHTOOLS_API SkeletalMeshLodPresetValues {
 public:
     explicit SkeletalMeshLodPresetValues(Allocator& allocator) noexcept
         : allocator_(allocator), sourceLods_(allocator), sectionInfo_(allocator),

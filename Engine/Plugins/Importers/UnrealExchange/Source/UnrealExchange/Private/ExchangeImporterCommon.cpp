@@ -183,7 +183,8 @@ public:
 
     Result<void> Resolve(StringView text, TypeId expected, reflection_text::TextReferenceKind kind,
                          FieldValue& out) noexcept override {
-        // 소프트 참조는 대상을 열지 않고 에셋 id만 적는다(27.2절).
+        // 소프트 참조는 대상을 열지 않고 에셋 id만 적는다(27.2절). 이번 임포트의 자기
+        // 출력(locals_)은 자기 에셋 id가 없으므로 가리킬 수 없고 NotFound다.
         if (kind == reflection_text::TextReferenceKind::Soft) {
             const AssetId* id = references_.Find(text);
             if (id == nullptr) {

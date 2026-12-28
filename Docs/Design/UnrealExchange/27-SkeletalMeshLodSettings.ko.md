@@ -31,7 +31,9 @@ UE `USkeletalMeshLODSettings`(여러 스킨 메시가 함께 쓰는 LOD 값)를 
 ### 27.3 스킨 메시의 참조
 
 1. 스킨 메시 설정 행 `LODSettings`(31번)가 `Unsupported`에서 참조로 바뀌고, 명세 `SkeletalMeshImportSpec::lodSettings`로 간다(메시 에셋 6.7.3절 5).
-2. 메시의 LOD 값은 메시의 것을 그대로 옮긴다. UE는 메시를 읽을 때마다 에셋의 값을 메시에 쓰므로(`USkeletalMesh::PostLoad`) 두 값은 같다. 그 뒤 에셋의 값은 쿠킹과 메시 편집기가 적용한다(메시 에셋 6.9.3절).
+2. 메시의 LOD 값은 메시의 것을 그대로 옮긴다. 그 뒤 에셋의 값은 쿠킹과 메시 편집기가 적용한다(메시 에셋 6.9.3절). UE도 메시를 읽을 때마다 에셋의 값을 메시에 쓰므로(`USkeletalMesh::PostLoad`) 대부분의 칸은 처음부터 같고, 다른 것은 둘이다.
+   - 굽는 클립: UE는 보통 메시의 `BakePose`를 비운다(메시 에셋 6.9.2절 4). 메시에는 빈 값이 오고, Rocks가 적용할 때 에셋의 클립이 들어간다. 그래서 그 LOD의 pose가 UE의 결과와 다를 수 있다.
+   - 뺄 본: UE는 빠지는 본을 모두 적고 Rocks는 가장 위의 본만 적는다. 결과는 같다.
 3. 묶음과 기존 에셋에 없는 LOD 설정 에셋은 비워 둘 수 있는 대상이다. `MissingUnrealDependency` 경고만 내고 메시는 임포트한다. 메시의 LOD 값은 그대로 남는다.
 4. LOD 설정 에셋이 가리키는 굽는 클립은 비워 둘 수 없다(9.3절). 묶음과 기존 에셋에 없으면 그 에셋의 임포트가 `MissingDependency`로 실패하고, 그것을 쓰는 메시도 실패한다.
 
@@ -41,4 +43,4 @@ UE `USkeletalMeshLODSettings`(여러 스킨 메시가 함께 쓰는 LOD 값)를 
 - 계획(`UnrealExchange_PlanSkeletalMeshLodSettings`): 에셋이 메시보다 먼저이고, 없는 에셋은 경고다.
 - 변환(`UnrealExchangeSkeletal*`): 메시의 `LODSettings`가 명세로 간다.
 - 서비스(`SkeletalMeshImport_LodSettings`): 새 임포트, 보존, 교체, 다른 타입 거부.
-- golden `GoldenLods.rxbundle`: `make_golden_content.py lods`가 만든 메시와 에셋이다. 임포트한 값과 메시의 참조, 쿠킹 결과를 본다.
+- golden `GoldenLods.rxbundle`(`UnrealExchange_GoldenSkeletalMeshLodSettings`): `make_golden_content.py lods`가 만든 메시와 에셋이다. 임포트한 값과 메시의 참조, UE가 비운 메시의 굽는 클립, 쿠킹 결과를 본다.

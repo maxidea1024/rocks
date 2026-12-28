@@ -17,7 +17,7 @@ namespace RocksExportLodSettingsTestPrivate
 	static const TCHAR* const AssetPackage = TEXT("/Temp/RocksExportSelfTest/LS_Shared");
 	static const TCHAR* const ClipPath = TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/Tutorial_Walk_Fwd.Tutorial_Walk_Fwd");
 	// LOD 둘이다. LOD 1은 클립의 pose를 굽고 본 하나를 남긴다. 숫자는 float로 정확한 값이다.
-	static const TCHAR* const GroupsFormat = TEXT("((ScreenSize=(Default=1.0)),(ScreenSize=(Default=0.375),LODHysteresis=0.0625,BoneFilterActionOption=Keep,")
+	static constexpr TCHAR GroupsFormat[] = TEXT("((ScreenSize=(Default=1.0)),(ScreenSize=(Default=0.375),LODHysteresis=0.0625,BoneFilterActionOption=Keep,")
 		TEXT("BoneList=((bExcludeSelf=True,BoneName=\"hand_l\")),SectionsToPrioritize=(3),BakePose=\"%s\",ReductionSettings=(NumOfTrianglesPercentage=0.125)))");
 	static constexpr double LodScreenSize = 0.375;
 	static constexpr double LodHysteresis = 0.0625;

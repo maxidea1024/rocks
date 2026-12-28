@@ -971,6 +971,9 @@ private:
     void FollowLodSettings() noexcept;
     // 메시의 값이 에셋과 다르면 옮긴다. 실패하면 메시는 전의 값이다.
     Result<void> CopyFromLodSettings(ObjectHandle asset, FollowWrite how) noexcept;
+    // 옮기지 못한 까닭을 로그에 남긴다. 같은 까닭이 이어지면 한 번만이다. Busy는 다른 편집이 열려
+    // 있는 것이고 그 편집이 끝나면 다시 옮기므로 남기지 않는다.
+    void ReportFollowError(ErrorCode error) noexcept;
     // 에셋이 정하는 LOD의 수다. 메시의 LOD 수보다 클 수 있다.
     usize LockedLods() const noexcept;
     // 잠긴 LOD의 수가 바뀌었으면 그 LOD에 모아 둔 축소 설정을 버리고 행을 다시 짓는다.

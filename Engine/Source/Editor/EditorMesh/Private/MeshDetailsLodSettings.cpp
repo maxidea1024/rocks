@@ -170,10 +170,11 @@ void MeshDetailsLayout::OnTransactionClosing(TransactionHistory& history, uint64
         return;
     }
 
-    // 실패는 로그에 남았다. Transaction이 닫힌 뒤 FollowLodSettings가 다시 맞춘다.
+    // 실패하면 Transaction이 닫힌 뒤 FollowLodSettings가 다시 맞춘다.
     followingLodSettings_ = true;
-    (void)CopyFromLodSettings(asset, FollowWrite::Recorded);
+    const auto followed = CopyFromLodSettings(asset, FollowWrite::Recorded);
     followingLodSettings_ = false;
+    ReportFollowError(followed ? ErrorCode::None : followed.Error());
 }
 
 void MeshDetailsLayout::FollowLodSettings() noexcept {
@@ -195,16 +196,20 @@ void MeshDetailsLayout::FollowLodSettings() noexcept {
         }
     }
 
-    // Busy는 다른 편집이 열려 있는 것이다. 그 편집이 끝나면 다시 불린다.
-    if (error != ErrorCode::Busy) {
-        if (error != ErrorCode::None && error != followError_) {
-            Warn("copy the values of the LOD settings asset", error);
-        }
+    ReportFollowError(error);
+    SyncLockedLods();
+}
 
-        followError_ = error;
+void MeshDetailsLayout::ReportFollowError(ErrorCode error) noexcept {
+    if (error == ErrorCode::Busy) {
+        return;
     }
 
-    SyncLockedLods();
+    if (error != ErrorCode::None && error != followError_) {
+        Warn("copy the values of the LOD settings asset", error);
+    }
+
+    followError_ = error;
 }
 
 Result<void> MeshDetailsLayout::CopyFromLodSettings(ObjectHandle asset, FollowWrite how) noexcept {

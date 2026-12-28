@@ -397,12 +397,20 @@ def make_lod_settings(paths):
     save(path)
     log("LOD settings %s" % path)
 
-    # The setter copies the values of the asset into the mesh, and UE does it again whenever it loads the mesh.
+    # Assigning the attribute calls SetLODSettings, which copies the values of the asset into the LODs the mesh has
+    # (set_editor_property writes only the reference). LOD 1 does not exist before the first regeneration, so the
+    # values are copied and the LOD is reduced once more after it.
+    editor = unreal.get_editor_subsystem(unreal.SkeletalMeshEditorSubsystem)
     mesh = unreal.load_asset(meshes[0])
-    mesh.set_editor_property("lod_settings", settings)
-    if not unreal.get_editor_subsystem(unreal.SkeletalMeshEditorSubsystem).regenerate_lod(mesh, 2):
-        raise RuntimeError("cannot make LOD 1 of %s" % meshes[0])
+    for _ in range(2):
+        mesh.lod_settings = settings
+        if not editor.regenerate_lod(mesh, 2):
+            raise RuntimeError("cannot make LOD 1 of %s" % meshes[0])
 
+    if editor.get_lod_count(mesh) != 2 or mesh.lod_settings != settings:
+        raise RuntimeError("%s does not follow %s" % (meshes[0], path))
+
+    log("vertices %s" % [editor.get_num_verts(mesh, lod) for lod in range(2)])
     save(meshes[0])
     log("mesh %s uses %s" % (meshes[0], path))
 

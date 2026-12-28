@@ -16,8 +16,15 @@ namespace {
 
 constexpr StringView MiniBundle = "Mini.rxbundle";
 constexpr StringView MiniAsset = "/Game/Unreal/Game/L/Lods";
+// 굽는 클립이다. golden 묶음의 것을 먼저 임포트해 둔다.
+constexpr StringView ClipPath =
+    "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Anim.SK_Column_Anim";
+constexpr StringView ClipReference = R"({"objectPath": )"
+                                     R"("/Game/RxGolden/SK_Column/SkeletalMeshes/)"
+                                     R"(SK_Column_Anim.SK_Column_Anim", "class": "AnimSequence", )"
+                                     R"("kind": "hard"})";
 
-// LOD 둘이다. LOD 0은 UE 기본값이고 LOD 1은 모든 칸이 기본값과 다르다.
+// LOD 둘이다. LOD 0은 UE 기본값이고 LOD 1은 Rocks로 옮기는 칸마다 기본값과 다르다.
 constexpr StringView Groups = R"([
 {"ScreenSize": {"Default": 1, "PerPlatform": []}, "LODHysteresis": 0,
  "BoneFilterActionOption": "Remove", "BoneList": [], "BonesToPrioritize": [],
@@ -26,22 +33,24 @@ constexpr StringView Groups = R"([
 {"ScreenSize": {"Default": 0.375, "PerPlatform": []}, "LODHysteresis": 0.0625,
  "BoneFilterActionOption": "Keep", "BoneList": [{"bExcludeSelf": true, "BoneName": "Hand"}],
  "BonesToPrioritize": ["Head"], "SectionsToPrioritize": [3], "WeightOfPrioritization": 2.5,
- "BakePose": null, "ReductionSettings": {"TerminationCriterion": "SMTC_AbsNumOfVerts",
+ "BakePose": {"objectPath": "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Anim.SK_Column_Anim"},
+ "ReductionSettings": {"TerminationCriterion": "SMTC_AbsNumOfVerts",
  "NumOfTrianglesPercentage": 0.125, "MaxNumOfVerts": 77, "bLockColorBounaries": true,
  "BaseLOD": 1}, "bAllowMeshDeformer": true}])";
 
-// 묶음의 LOD 설정 문서 하나다. extra는 LODGroups 뒤에 더하는 칸이다(", "로 시작).
+// 묶음의 LOD 설정 문서 하나다. extra는 LODGroups 뒤에 더하는 칸이고(", "로 시작), dependencies는
+// 의존 목록의 원소들이다.
 bool WriteMini(Scene& scene, StringView groups, StringView minLod, StringView extra,
-               StringBuilderBase& path) noexcept {
+               StringBuilderBase& path, StringView dependencies = "") noexcept {
     StringBuilder<4096> asset(scene.allocator);
     StringBuilder<256> file(scene.allocator);
     StringBuilder<256> manifestFile(scene.allocator);
     return asset.TryAppendFormat(
                "{{\"objectPath\": \"/Game/L/Lods.Lods\", \"class\": \"SkeletalMeshLODSettings\", "
-               "\"ueClass\": \"/Script/Engine.SkeletalMeshLODSettings\", \"dependencies\": [], "
+               "\"ueClass\": \"/Script/Engine.SkeletalMeshLODSettings\", \"dependencies\": [{}], "
                "\"diagnostics\": [], \"settings\": {{\"MinLod\": {{\"Default\": {}, "
                "\"PerPlatform\": []}}, \"LODGroups\": {}{}}}, \"data\": {{}}}}\n",
-               minLod, groups, extra) &&
+               dependencies, minLod, groups, extra) &&
            file.TryAppendFormat("{}/assets/Game/L/Lods.json", MiniBundle) &&
            scene.WriteText(file.View(), asset.View()) &&
            manifestFile.TryAppendFormat("{}/bundle.json", MiniBundle) &&
@@ -76,10 +85,15 @@ TEST(UnrealExchangeSkeletalMeshLodSettings_Values) {
         Scene scene(allocator, "ux14-values");
         REQUIRE(scene.ready);
         Tool tool(allocator);
+        StringBuilder<256> only(allocator);
+        REQUIRE(only.TryAppendFormat("--only={}", ClipPath));
+        const StringView clip[] = {scene.bundle.View(), only.View(), scene.project.View()};
+        CHECK(tool.Unreal(clip) == 0 && tool.Out("2 created, 0 reimported, 0 failed"));
+
         StringBuilder<512> bundle(allocator);
         REQUIRE(WriteMini(scene, Groups, "1",
-                          R"(, "NoRefStreamingLODBias": {"Default": -1, "PerQuality": []})",
-                          bundle));
+                          R"(, "NoRefStreamingLODBias": {"Default": -1, "PerQuality": []})", bundle,
+                          ClipReference));
         const StringView run[] = {bundle.View(), scene.project.View()};
         const StringView info[] = {MiniAsset, scene.project.View()};
         CHECK(tool.Unreal(run) == 0);
@@ -88,7 +102,9 @@ TEST(UnrealExchangeSkeletalMeshLodSettings_Values) {
         CHECK(tool.Info(info) == 0);
         for (const StringView shown :
              {"defaultValue=0.375", "lodHysteresis=0.0625", "boneFilter=Keep", "bone=Hand",
-              "excludeSelf=true", "Head", "weightOfPrioritization=2.5",
+              "excludeSelf=true", "Head", "weightOfPrioritization=2.5", "minLod.defaultValue=1",
+              "lods[1].sectionsToPrioritize[0]=3", "lods[0].bakePose=none",
+              "lods[1].bakePose=/Game/Unreal/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Anim",
               "terminationCriterion=AbsoluteVertices", "percentTriangles=0.125", "maxVertices=77",
               "lockColorBoundaries=true", "baseLod=1"}) {
             CHECK(Shows(tool, shown));
@@ -104,6 +120,8 @@ TEST(UnrealExchangeSkeletalMeshLodSettings_Values) {
         CHECK(tool.Info(info) == 0);
         CHECK(Shows(tool, "defaultValue=0.75") && !tool.Out("boneFilter=Keep") &&
               !tool.Out("bone=Hand") && !tool.Out("maxVertices=77"));
+        CHECK(Shows(tool, "minLod.defaultValue=0") && Shows(tool, "lods[0].bakePose=none") &&
+              !tool.Out("lods[1]") && !tool.Out("SK_Column_Anim"));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
