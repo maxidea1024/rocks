@@ -116,7 +116,8 @@ private:
         return GatherRecord(lease.Value(), kind);
     }
 
-    // Class·Struct·Interface: 타입 항목, 자기 필드(기반 타입에 같은 FieldId가 없는 필드), 범주.
+    // Class·Struct·Interface: 타입 항목, 자기 버튼 함수, 자기 필드(기반 타입에 같은 FieldId가 없는
+    // 필드), 범주.
     Result<void> GatherRecord(const TypeLease& lease, TypeKind kind) noexcept {
         const TypeSchema& schema = lease.Schema();
         const StringView owner = GatherView(schema.name);
@@ -141,6 +142,12 @@ private:
         if (schema.editor != nullptr) {
             if (auto added = AddCategories(GatherView(schema.editor->category)); !added) {
                 return added;
+            }
+
+            for (const EditorButtonMeta& button : schema.editor->buttons) {
+                if (auto gathered = GatherButton(schema, button); !gathered) {
+                    return gathered;
+                }
             }
         }
 
@@ -168,6 +175,32 @@ private:
         }
 
         return Result<void>::Success();
+    }
+
+    // 세부 패널 버튼 함수다(ScriptRuntime 55.4절). 버튼 목록은 상속한 것을 담지 않는다.
+    Result<void> GatherButton(const TypeSchema& schema, const EditorButtonMeta& button) noexcept {
+        const StringView owner = GatherView(schema.name);
+        const StringView member = GatherView(button.name);
+        String source(TextAllocator());
+        if (auto built = EditorButtonDisplayNameSource(button, source); !built) {
+            return built;
+        }
+
+        if (auto added = AddText(
+                MetadataTextId(schema.id, button.function, MetadataTextKind::FunctionDisplayName),
+                source.View(), owner, member, GatherDisplayNameKind);
+            !added) {
+            return added;
+        }
+
+        if (auto added =
+                AddHelp(MetadataTextId(schema.id, button.function, MetadataTextKind::FunctionHelp),
+                        GatherView(button.help), owner, member);
+            !added) {
+            return added;
+        }
+
+        return AddCategories(GatherView(button.category));
     }
 
     Result<void> GatherField(const TypeSchema& schema, const FieldSchema& field) noexcept {

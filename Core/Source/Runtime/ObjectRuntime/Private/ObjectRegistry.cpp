@@ -1,6 +1,7 @@
 #include "ObjectRegistryInternal.h"
 
 #include <Base/Compiler.h>
+#include <Object/EditorScriptScope.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
@@ -242,11 +243,27 @@ Result<void> ObjectRegistry::AddRoot(const ObjectAccessContext& access, ObjectHa
     return Result<void>::Success();
 }
 
+void ObjectRegistry::NoteEditorBorrow(ObjectHandle handle, const void* nativeType) noexcept {
+    {
+        // 빌릴 수 없는 객체는 알리지 않는다. 관찰자가 객체를 빌리므로 잠금을 푼 뒤에 부른다.
+        platform::LockGuard lock(gate_);
+        if (closed_ || processing_ || !CheckLive(FindSlot(handle), nativeType)) {
+            return;
+        }
+    }
+
+    EditorScriptScope::NoteMayWrite(*this, handle);
+}
+
 Result<void> ObjectRegistry::AddBorrow(const ObjectAccessContext& access, ObjectHandle handle,
                                        const void* nativeType, bool rejectEncodePinned) noexcept {
     auto valid = CheckAccess(access);
     if (!valid) {
         return valid;
+    }
+
+    if (editorWriteObserver_ != nullptr) {
+        NoteEditorBorrow(handle, nativeType);
     }
 
     platform::LockGuard lock(gate_);

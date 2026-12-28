@@ -14,6 +14,7 @@
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Optional.h>
+#include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
@@ -30,8 +31,9 @@ namespace rocks::inspector_gallery {
 // 범주마다 Inspector 행 종류를 하나씩 둔다. Basic(기본 값·enum, 고급·ReadOnly·DisplayOnly 행
 // 하나씩), Math(Core 값 타입 미러), Containers(배열·Set·Map), Shapes(Optional·InstancedStruct),
 // References(객체· 클래스 참조 — 에셋 참조는 셸 에셋 세션과 Registry가 달라 두지 않는다),
-// Conditions(InlineToggle· EnableIf·ShowIf), Units(범위·끌기 범위·단위). 컨테이너·글자 기본값은
-// 갤러리 장면이 채운다.
+// Conditions(InlineToggle· EnableIf·ShowIf), Units(범위·끌기 범위·단위), Buttons(에디터 버튼 —
+// Docs/Design/ScriptRuntime/55-EI13.ko.md 55.4절, 하위 묶음 Batch는 줄바꿈이 생길 만큼 많다).
+// 컨테이너·글자 기본값은 갤러리 장면이 채운다.
 ROCKS_CLASS()
 class InspectorGalleryComponent final : public Component {
     ROCKS_GENERATED_BODY()
@@ -88,6 +90,49 @@ public:
                    Units = "Centimeters")
     float distance = 50.0f;
     ROCKS_PROPERTY(Edit, Category = "Units", Units = "Seconds") float duration = 2.0f;
+
+    ROCKS_PROPERTY(Edit, Category = "Buttons") int32 pressCount = 0;
+    ROCKS_PROPERTY(Edit, Category = "Buttons|Batch") int32 batchRuns = 0;
+
+    ROCKS_FUNCTION(EditorButton, Category = "Buttons", Help = "Raises Press Count by one.",
+                   DisplayPriority = 1)
+    void AddOne() noexcept {
+        pressCount += 1;
+    }
+
+    ROCKS_FUNCTION(EditorButton, Category = "Buttons", Help = "Sets Press Count to zero.",
+                   DisplayPriority = 2)
+    void ResetCount() noexcept {
+        pressCount = 0;
+    }
+
+    // 실패 알림을 보는 버튼이다. 바꾼 값은 되돌아온다.
+    ROCKS_FUNCTION(EditorButton, Category = "Buttons",
+                   Help = "Always fails. The value it changes is restored.", DisplayPriority = 3)
+    Result<void> AlwaysFail() noexcept {
+        pressCount = -1;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ROCKS_FUNCTION(EditorButton, Category = "Buttons|Batch") void BuildLighting() noexcept {
+        batchRuns += 1;
+    }
+
+    ROCKS_FUNCTION(EditorButton, Category = "Buttons|Batch") void CollectReferences() noexcept {
+        batchRuns += 1;
+    }
+
+    ROCKS_FUNCTION(EditorButton, Category = "Buttons|Batch") void ExportPreview() noexcept {
+        batchRuns += 1;
+    }
+
+    ROCKS_FUNCTION(EditorButton, Category = "Buttons|Batch") void RefreshThumbnails() noexcept {
+        batchRuns += 1;
+    }
+
+    ROCKS_FUNCTION(EditorButton, Category = "Buttons|Batch") void ValidateLinks() noexcept {
+        batchRuns += 1;
+    }
 };
 
 } // namespace rocks::inspector_gallery

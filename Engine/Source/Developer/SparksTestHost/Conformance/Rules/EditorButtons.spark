@@ -1,0 +1,46 @@
+open class Panel : ScriptableComponent {
+    var Count = 0;
+
+    @editorButton fn Reset() {
+        Count = 0;
+    }
+
+    @editorButton fn Check(): Result<void> {
+        return;
+    }
+
+    @editorButton open fn Refresh() {
+    }
+
+    @editorButton fn Take(value: int) {
+        Count = value;
+    }
+
+    @editorButton fn Total(): int {
+        return Count;
+    }
+
+    @editorButton fn Measure(): Result<int> {
+        return Count;
+    }
+
+    @editorButton async fn Later() {
+        await NextTick();
+    }
+
+    @editorButton @cheat fn Both() {
+    }
+}
+
+class Board : Panel {
+    override fn Refresh() {
+    }
+}
+
+@editorButton fn Loose() {
+}
+
+struct Pair {
+    @editorButton fn Swap() {
+    }
+}

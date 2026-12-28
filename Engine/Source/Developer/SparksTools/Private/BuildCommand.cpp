@@ -9,7 +9,8 @@
 #include "ProgramList.h"
 #include "ToolFiles.h"
 
-// `sparks build`다(Docs/Design/SparksTools.ko.md T7·7.1절·7.5절): 진단 없는 컴파일의 모듈마다
+// `sparks build`다(Docs/Design/SparksTools/02-StagesStructure.ko.md T7·7.1절·7.5절): 진단 없는
+// 컴파일의 모듈마다
 // `.sparkc`를 출력 폴더에 원자적으로 쓴다(내용이 같으면 쓰지 않는다). 발급 대기 ID가 있으면
 // 거부하거나(`--issue-ids`면) 먼저 발급한다. `--program`(관리 출력 모드)이면 모듈 이름을 내용
 // 주소로 하고, 끝에 프로그램 목록을 쓰고, 두 세대 목록 밖 `.sparkc`를 지운다

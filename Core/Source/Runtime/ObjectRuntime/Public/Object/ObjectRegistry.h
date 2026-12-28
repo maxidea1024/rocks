@@ -24,6 +24,7 @@ namespace rocks {
 
 class ObjectBatchPublish;
 class EditObservers;
+class EditorWriteObserver;
 class NotifySuppression;
 struct NetApplyContext;
 class PreparedReferenceArray;
@@ -1156,6 +1157,12 @@ public:
         return editorScriptScopes_ != 0;
     }
 
+    // 열린 편집 호출 구간이 바뀌는 객체를 관찰하는지다(실행 취소로 기록하는 버튼 호출). 되돌릴 수
+    // 없는 변경을 막는 자리가 읽는다. 소유 스레드에서만 부른다.
+    bool ObservesEditorWrites() const noexcept {
+        return editorWriteObserver_ != nullptr;
+    }
+
     ObjectStats Stats() const noexcept;
     // 잠금 안에서 호출자 버퍼에 스냅샷을 복사한다. 할당하지 않으며 용량 부족 시 부분 기록하지
     // 않는다.
@@ -1488,6 +1495,8 @@ private:
     Result<void> CheckSelfAccess() const noexcept;
     Result<void> AddRoot(const ObjectAccessContext&, ObjectHandle, const void*) noexcept;
     // rejectEncodePinned면 encode 고정 중인 객체를 Busy로 거부한다(ResolveForWrite).
+    // 편집 호출 구간의 관찰자에게 빌려줄 객체를 알린다(EditorWriteCertainty::MayWrite).
+    void NoteEditorBorrow(ObjectHandle handle, const void* nativeType) noexcept;
     Result<void> AddBorrow(const ObjectAccessContext&, ObjectHandle, const void*,
                            bool rejectEncodePinned = false) noexcept;
     // 참조 하나의 쓰기 단일 지점이다. transaction이 0이면 live(owner Alive), 아니면 그 생성
@@ -1930,6 +1939,11 @@ private:
     uint32 interactiveEdits_ = 0;
     // 열린 EditorScriptScope 수다(소유 스레드만).
     uint32 editorScriptScopes_ = 0;
+    // 그 구간이 단 관찰자와, 관찰하는 구간에서 처음 실패한 오류다(EditorScriptScope::Failure).
+    EditorWriteObserver* editorWriteObserver_ = nullptr;
+    ErrorCode editorScriptFailure_ = ErrorCode::None;
+    // 관찰자를 부르는 중이다(그 안에서 빌리는 것은 다시 알리지 않는다).
+    bool tellingEditorWrite_ = false;
     bool applyingUndo_ = false;
     // 마지막으로 낸 편집 일련번호다(NextEditSerial).
     uint64 editSerial_ = 0;
