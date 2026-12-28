@@ -667,6 +667,55 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::RigTwoBoneIkProperties::allowsStretch",
+      "id": "55165c3dc1754efb8f0bc149da77cbd6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigTwoBoneIkProperties::hasEnd",
+      "id": "911db1eda5f246e786af72034270b74c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigTwoBoneIkProperties::isPoleInSpace",
+      "id": "d886a1b4ceae44efa839b71aa2022cde",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigTwoBoneIkProperties::poleKind",
+      "id": "2351bb56f0574002b90e6305a7330358",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigTwoBoneMathProperties::allowsStretch",
+      "id": "4065298192194a548638dbb032a32471",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigTwoBoneMathProperties::isPoleInSpace",
+      "id": "1d633eb1ca164e249dc8bcaba127311a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigTwoBoneMathProperties::poleKind",
+      "id": "2e10bdd40812484b89d41db7ccc6a2d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::ControlRig",
       "id": "a854d77c5a2442cda00db35e0f3e410a",
@@ -899,6 +948,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigPoleKind",
+      "id": "e2d4979c570d498880088bb971322757",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigRandomProperties",
       "id": "f4af399af4bd4436bd8848f70c069622",
       "aliases": [],
@@ -971,6 +1027,20 @@
       "kind": "type",
       "name": "rocks::RigTextMatch",
       "id": "e987c6db6e8449c99e6bc1a6a8fdeac0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigTwoBoneIkProperties",
+      "id": "544828344bf848dfa7b7ee2c9d317f1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigTwoBoneMathProperties",
+      "id": "80eb82e9ad8a479b9598b22f4a6578c3",
       "aliases": [],
       "retired": false
     },

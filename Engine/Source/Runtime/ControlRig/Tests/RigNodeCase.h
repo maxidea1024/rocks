@@ -163,5 +163,7 @@ Span<const StringView> RandomNodeTests() noexcept;
 Span<const StringView> DebugNodeTests() noexcept;
 Span<const StringView> ConstraintNodeTests() noexcept;
 Span<const StringView> AimNodeTests() noexcept;
+Span<const StringView> TwoBoneNodeTests() noexcept;
+Span<const StringView> ChainNodeTests() noexcept;
 
 } // namespace rocks::rig_test

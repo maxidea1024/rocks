@@ -98,3 +98,16 @@
 | `bone`, `goal` | | |
 | `positionAlpha`, `rotationAlpha`, `alpha` | 1 | 위치, 회전, 전체의 정도 |
 | `movesChildren` | 참 | 자식이 따라 움직인다. 거짓이면 자식은 component 공간에서 제자리에 있다 |
+
+## 3.7 자리만 푸는 함수
+
+rig 에셋과 pose 없이 자리와 길이만 받아 푸는 공개 함수다. 할당하지 않고, 회전은 부르는 쪽이 정한다. Control Rig의 IK 노드가 쓰며 규칙은 [Control Rig 13.6, 13.7절](../ControlRig/13-SolverNodes.ko.md)이 정한다.
+
+| 함수 | 하는 일 |
+|---|---|
+| `SolveTwoBoneIk`(`IkRig/TwoBoneIk.h`) | 관절 셋을 식으로 푼다. 굽을 쪽과 늘이기를 받는다 |
+| `SolveChainIk`(`IkRig/ChainIk.h`) | 관절이 많은 사슬을 FABRIK으로 푼다 |
+| `SolveCcdIk`(`IkRig/CcdIk.h`) | 관절을 하나씩 돌려 푼다. 관절마다 돈 각의 한도를 받는다 |
+| `SolveBranchedIk`, `FitChildRotation`(`IkRig/BranchedIk.h`) | 갈라지는 사슬을 여러 목표로 끌고, 갈라지는 본의 회전을 자식들에 맞춘다 |
+
+`LimbIkSolver`는 이 함수들을 부르지 않고 안쪽의 같은 식(`TwoBoneMath`, `ReachChain`)을 쓴다.

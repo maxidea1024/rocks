@@ -124,7 +124,7 @@ UE와 다른 것:
 
 ## 13.6 두 마디
 
-`LimbIk`에 관절 셋을 바로 푸는 식이 이미 있다. 그 안쪽을 꺼내 굽는 쪽과 늘이기를 받는 공개 함수로 만들고, `LimbIk`도 그것을 부른다. `LimbIk`의 결과는 비트까지 같아야 한다.
+`IkRig`에 공개 함수로 둔다. `LimbIk`에 있던 관절 셋의 식을 안쪽 함수(`TwoBoneMath`)로 꺼내 둘이 함께 쓴다. 둘은 서로 부르지 않는다. `LimbIk`의 결과는 무작위 20만 번에서 꺼내기 전과 비트까지 같았다.
 
 ```cpp
 namespace rocks {
@@ -149,8 +149,12 @@ struct TwoBoneIkInput {
 struct TwoBoneIkResult {
     Vec3d joint;
     Vec3d end;
-    // 굽은 쪽의 방향이다(단위, 뿌리와 끝의 선에 수직). 다 펴도 있다.
+    // root에서 end로 가는 방향이다(단위). 둘이 겹쳐 있어도 있다.
+    Vec3d direction;
+    // 굽은 쪽의 방향이다(단위, direction에 수직). 다 펴도 있다.
     Vec3d bend;
+    // 받은 joint가 root와 goal의 선 위에 있었다.
+    bool isStraight = false;
 };
 
 // 두 본의 길이가 모두 0이면 거짓이다.
@@ -159,22 +163,23 @@ ROCKS_IKRIG_API bool SolveTwoBoneIk(const TwoBoneIkInput& input, TwoBoneIkResult
 } // namespace rocks
 ```
 
-- **굽는 쪽**은 `bend`, `joint`가 있던 쪽, `StraightLimbBend(선, rootRotation)`의 차례로 처음 쓸 수 있는 것이다. 선에서 벗어난 거리가 0.01cm보다 작으면 쓸 수 없는 것으로 본다(`LimbIk`과 같다).
+- **굽는 쪽**은 `bend`, `joint`가 있던 쪽, `StraightLimbBend(선, rootRotation)`의 차례로 처음 쓸 수 있는 것이다. `joint`는 선에서 벗어난 거리가 0.01cm보다 작으면 쓸 수 없는 것으로 본다(`LimbIk`과 같다). `bend`는 방향이므로 길이를 1로 맞춘 뒤 선에 수직인 몫이 1e-4보다 작으면 쓸 수 없다.
 - **목표가 뿌리에 있으면** 끝이 있던 쪽으로 접는다. UE는 X축으로 놓는다.
 - **닿지 않으면** 끝은 팔에서 떨어지지 않고 가장 가까운 곳에 머문다. 너무 가까워 접을 수 없을 때도 그렇다. UE는 너무 가까우면 끝을 목표에 놓아 아래팔이 늘어난다.
 - **늘이기.** `r = 거리 / (위 + 아래)`가 `stretchStart`를 넘으면 두 길이에 `1 + (maximumStretch − 1) × clamp((r − stretchStart) / (maximumStretch − stretchStart), 0, 1)`을 곱한다. `maximumStretch`가 1이나 `stretchStart`보다 크지 않으면 늘이지 않는다.
 
 | 노드 | 핀 |
 |---|---|
-| `Two Bone IK` | `Upper`, `Lower`, `End`, `Target`(Transform), `Primary Axis`(1,0,0), `Secondary Axis`(0,1,0), `Secondary Axis Weight` 1, `Upper Length` 0, `Lower Length` 0, `Weight`, `Move Children`. 속성 `Pole Kind`(`Current` 기본, `Position`, `Direction`)가 `Current`가 아니면 `Pole`, `Has End`(기본 참), `Allows Stretch`(거짓)가 참이면 `Stretch Start` 0.75, `Maximum Stretch` 1.25 |
-| `Two Bone IK Positions` | 값 노드. 자리 셋과 극과 길이 → `Joint`, `End` |
-| `Two Bone IK Transforms` | 값 노드. 변환 셋을 받아 푼 변환 셋을 준다 |
+| `Two Bone IK` | `Upper`, `Lower`, `End`, `Target`(Transform), `Primary Axis`(1,0,0), `Secondary Axis`(0,1,0), `Secondary Axis Weight` 1, `Upper Length` 0, `Lower Length` 0, `Weight`, `Move Children`. 속성 `Pole Kind`(`Current` 기본, `Position`, `Direction`)가 `Current`가 아니면 `Pole`, `Pole In Space`까지 참이면 `Pole Space`, `Has End`(기본 참), `Allows Stretch`(거짓)가 참이면 `Stretch Start` 0.75, `Maximum Stretch` 1.25 |
+| `Two Bone IK Positions` | 값 노드. `Root`, `Joint`, `End`, `Target`과 극과 길이 → `Solved Joint`, `Solved End` |
+| `Two Bone IK Transforms` | 값 노드. `Upper`, `Lower`, `End`, `Target`과 축과 극과 길이 → `Solved Upper`, `Solved Lower`, `Solved End` |
 | `Pole Position` | 값 노드. `Upper`, `Lower`, `End`, `Distance`(기본 1, 팔 길이의 배수), `Initial` → `Position`, `Is Straight` |
 
 - **극의 기본은 `Current`다.** 지금 굽은 쪽을 지킨다. UE의 기본인 `Direction` (0,0,1)은 다리에서 발이 골반 아래를 지날 때마다 무릎이 앞뒤로 뒤집힌다.
 - `Direction`은 위팔에서 본 방향이다. UE는 방향을 그대로 자리로 써서, 원점에서 먼 팔이 원점 쪽으로 굽는다.
-- 길이가 0이면 `Initial`의 거리에 지금의 크기를 `Initial`의 크기로 나눈 값을 곱한다(UE와 같다). 값 노드에는 `Initial`이 없으므로 0이면 받은 자리 사이의 거리다. `Has End`가 거짓이면 `Lower Length`가 있어야 하고, 없으면 `InvalidValue`다.
-- 첫째 축은 다음 마디를, 둘째 축은 굽은 쪽을 본다. `End`는 푼 자리에 놓이고 `Target`의 회전과 크기를 갖는다.
+- 값 노드의 출력 이름이 `Solved …`인 것은 한 노드에서 입력과 출력의 이름이 겹칠 수 없어서다. 풀지 못하면 받은 값을 그대로 낸다.
+- 길이가 0이면 `Initial`에서 부모 기준으로 본 다음 요소까지의 벡터에 지금의 크기를 곱해 잰다. 크기가 고르면 UE의 값과 같다. 값 노드에는 `Initial`이 없으므로 0이면 받은 자리 사이의 거리다. `Has End`가 거짓이면 `Lower Length`가 있어야 하고, 없으면 `InvalidValue`다.
+- 첫째 축은 다음 마디를, 둘째 축은 굽은 쪽을 본다. 둘째 축은 굽는 면 안에서 마디와 함께 돈다. 그래서 아래팔이 90도를 넘게 접혀도 뒤집히지 않는다. `End`는 푼 자리에 놓이고 `Target`의 회전과 크기를 갖는다.
 - `Pole Position`은 관절에서 굽은 쪽으로 `Distance × 팔 길이`만큼 나간 자리다. `Distance`는 0에서 자른다. 다 펴서 굽은 쪽이 없으면 `Initial`의 굽은 쪽을 위팔의 회전으로 옮겨 쓰고 `Is Straight`가 참이다. 이것을 `Pole Kind` `Position`으로 되먹이고 지금의 길이로 풀면 **관절의 자리**가 그대로 나온다. 본의 굴림은 둘째 축이 새로 정하므로 되돌아오지 않는다.
 
 ## 13.7 긴 사슬
@@ -184,15 +189,21 @@ ROCKS_IKRIG_API bool SolveTwoBoneIk(const TwoBoneIkInput& input, TwoBoneIkResult
 ```cpp
 struct ChainIkOptions { double precision = 1.0; int32 maxIterations = 10; };
 
-// 관절의 자리만 푼다. 첫 관절은 움직이지 않는다. lengths[i]는 관절 i-1에서 i까지다(0번은 쓰지 않는다). startRotation은 곧은
-// 사슬이 굽을 쪽을 정한다. work의 길이는 관절의 수다. 끝에서 목표까지 남은 거리를 돌려준다.
+// 관절의 자리만 푼다. 첫 관절은 움직이지 않는다. lengths[i]는 관절 i-1에서 i까지다(0번은 쓰지 않는다).
+// startRotation은 곧은 사슬이 굽을 쪽을 정한다. work의 길이는 관절의 수다. 끝에서 목표까지 남은 거리를 돌려준다.
 double SolveChainIk(Span<Vec3d> joints, Span<const double> lengths, const Vec3d& goal, const Quatd& startRotation, const ChainIkOptions& options, Span<Vec3d> work) noexcept;
 
-// 관절을 차례로 돌려 끝을 목표에 가져간다. joints의 자리와 회전을 바꾼다. turnLimits(라디안)는 비어 있어도 된다.
-double SolveCcdIk(Span<CcdIkJoint> joints, const Vec3d& goal, const CcdIkOptions& options, Span<const double> turnLimits) noexcept;
+// turned는 돈 각을 모두 더한 것이다(라디안).
+struct CcdIkJoint { Vec3d position; Quatd rotation; double turned = 0.0; };
+struct CcdIkOptions : ChainIkOptions { bool startsFromTail = true; double stepLimit = math::Pi<double> / 6.0; };
 
-// 갈라지는 사슬이다. parents[i]는 i보다 앞이고 0번이 뿌리다.
-double SolveBranchedIk(Span<Vec3d> joints, Span<const int32> parents, Span<const double> lengths, Span<const BranchIkGoal> goals, const Quatd& rootRotation, const ChainIkOptions& options, Span<Vec3d> work) noexcept;
+// 관절을 차례로 돌려 끝을 목표에 가져간다. turnLimits(라디안)는 비어 있어도 된다.
+double SolveCcdIk(Span<CcdIkJoint> joints, const Vec3d& goal, const CcdIkOptions& options, Span<const double> turnLimits = {}) noexcept;
+
+struct BranchIkGoal { uint32 joint; Vec3d position; };
+
+// 갈라지는 사슬이다. parents[i]는 i보다 앞이고 0번이 뿌리다. BranchIkWork는 관절마다 쓰는 작업 메모리다.
+double SolveBranchedIk(Span<Vec3d> joints, Span<const uint32> parents, Span<const double> lengths, Span<const BranchIkGoal> goals, const Quatd& rootRotation, const ChainIkOptions& options, Span<BranchIkWork> work) noexcept;
 
 // from의 점들이 to로 갈 때 fromCenter에 있던 본이 도는 회전이다. 점이 하나면 가장 짧은 회전이다.
 Quatd FitChildRotation(Span<const Vec3d> from, Span<const Vec3d> to, const Vec3d& fromCenter, const Vec3d& toCenter) noexcept;
@@ -204,17 +215,17 @@ Quatd FitChildRotation(Span<const Vec3d> from, Span<const Vec3d> to, const Vec3d
 | `CCDIK` | `Items[]`, `Target`, `Precision` 1, `Max Iterations` 10, `Start From Tail` 참, `Step Limit` 30°, `Turn Limits[]`(도), `Set End` 참, `Weight`, `Move Children` |
 | `Multi FABRIK` | `Root`, `Ends[]`, `Targets[]`(Vec3), `Precision` 1, `Max Iterations` 4, `Weight`, `Move Children` |
 
-- 요소가 둘보다 적으면 `InvalidValue`다. 되풀이하는 수와 요소 수의 곱을 `Spend`한다.
+- 요소가 둘보다 적으면 비어 있어도 `InvalidValue`다. 푸는 일의 양을 `Spend`한다. `FABRIK`과 `Multi FABRIK`은 요소 수와 되풀이하는 수의 곱, `CCDIK`는 `n(n + 1) / 2`와 되풀이하는 수의 곱이다.
 - **회전.** 요소마다 앞의 마디 방향에서 푼 마디 방향으로 가장 짧게 돈다. 첫 요소도 돈다. 자리만 그대로다. UE의 `CCDIK`는 첫 요소의 부모까지 사슬에 넣고 쓴다. 여기서는 받은 요소만 고친다.
 - **겹친 관절.** 길이가 1e-4보다 짧은 마디는 앞 관절에 붙어 간다. UE는 길이로 나눠 NaN이 된다.
-- **한 줄로 선 사슬.** 곧은 사슬은 FABRIK도 CCDIK도 줄 밖으로 나가지 못한다. 목표가 닿는 거리 안이고 사슬이 거의 곧으면, 목표가 그 선 위에 있는지와 상관없이 `IkChainBend`로 조금 굽히고 시작한다. 선 위일 때만 굽히면 목표가 조금 벗어났을 때 마지막 마디만 접힌다.
-- **닿지 않는 목표**에는 곧게 편다. `CCDIK`에서 `Turn Limits`가 있으면 한도까지다.
+- **한 줄로 선 사슬.** 곧은 사슬은 FABRIK도 CCDIK도 줄 밖으로 나가지 못한다. 목표가 닿는 거리 안이고 사슬이 거의 곧으면, 목표가 그 선 위에 있는지와 상관없이 `IkChainBend`로 조금 굽히고 시작한다. 얼마나 곧은지는 목표의 선이 아니라 사슬의 선에서 재고, 굽히는 크기는 사슬 길이의 1%까지다. 그래서 목표가 선을 지나가도 모양이 튀지 않는다. 끝 쪽 마디가 더 많이 접히는 모양은 UE의 FABRIK과 같다.
+- **닿지 않는 목표**에 `FABRIK`은 곧게 편다. 닿는 거리의 바로 밖에서 갑자기 펴면 가운데 관절이 몇 cm 튄다. 그래서 `Precision`만큼의 띠를 지나는 동안 되풀이한 모양에서 곧은 모양으로 이어지게 편다. `CCDIK`와 `Multi FABRIK`은 따로 펴지 않는다. 되풀이가 이끄는 만큼 펴지고, `CCDIK`에서 `Turn Limits`가 있으면 한도까지다.
 - **정밀도는 약속이 아니다.** 되풀이하는 수 안에서 가까이 간다. 거의 다 편 사슬과 관절이 많은 `CCDIK`는 기본 10번으로 1cm에 들지 못할 수 있다. 도움말에 적는다.
 - `Set End`가 참이면 끝 요소를 `Target`에 그대로 놓는다. 닿지 않으면 끝이 떨어진다(UE의 기본과 같다). 거짓이면 푼 자리에 두고 회전은 앞의 것이다. UE의 `CCDIK`는 늘 놓는다.
 - `CCDIK`의 `Step Limit`은 한 번에 도는 각이다. `Turn Limits`는 돈 각을 모두 더한 것의 한도이고 되돌아간 것도 더한다. UE는 값 하나를 둘로 쓰고, 요소마다의 한도를 하나라도 적어야 합한 각을 본다.
 - **`Multi FABRIK`.** `Root`에서 `Ends`까지의 요소로 나무를 만든다. 끝에서 뿌리로 당기고 뿌리에서 끝으로 잇기를 되풀이한다. 갈라지는 곳의 목표는 갈래들이 원하는 자리의 평균이다.
-  - 다른 끝의 조상인 끝도 자기 목표를 따른다. UE는 말없이 뺀다. `Root`의 아래가 아니거나 `Root` 자신이거나 앞에 나온 끝이면 `InvalidValue`이고 그것만 뺀다.
-  - 갈라지는 본의 회전은 자식들의 자리에 가장 잘 맞는 회전이다(`FitChildRotation`). UE는 자식마다 차례로 돌려 어느 자식에도 맞지 않는다. 자식들이 정확히 반대로 뒤집힌 경우에도 풀리도록 첫 자식의 가장 짧은 회전에서 시작한다.
+  - 다른 끝의 조상인 끝도 자기 목표를 따른다. 그 관절에서는 갈래의 평균을 쓰지 않는다. UE는 말없이 뺀다. `Root`의 아래가 아니거나 `Root` 자신이거나 앞에 나온 끝이면 `InvalidValue`이고 그것만 뺀다.
+  - 갈라지는 본의 회전은 자식들의 자리에 가장 잘 맞는 회전이다(`FitChildRotation`). UE는 자식마다 차례로 돌려 어느 자식에도 맞지 않는다. 첫 자식의 가장 짧은 회전으로 맞춘 뒤 그 축 둘레의 가장 좋은 각을 식으로 구해 거기서 시작한다. 그래서 자식들이 정확히 반대로 뒤집힌 경우에도 풀린다.
   - `Root`는 옮기지 않지만 돌린다. UE는 돌리지 않아 첫 마디가 뿌리에서 미끄러진다.
 
 ## 13.8 전신 IK

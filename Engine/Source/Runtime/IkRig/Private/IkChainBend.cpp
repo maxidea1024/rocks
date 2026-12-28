@@ -46,17 +46,24 @@ usize FarthestFromLine(Span<const Vec3d> joints, const Vec3d& end, double& dista
     return farthest;
 }
 
-void BendStraightChain(Span<Vec3d> joints, const Vec3d& direction, double offset,
-                       double chainLength) noexcept {
+double StraightChainPush(usize joint, usize count, double offset, double chainLength) noexcept {
     // 굽은 정도에 따라 이어지게 민다. 문턱을 넘나들어도 튀지 않는다.
     const double push = chainLength * StraightChainOffset - offset;
     if (push <= 0.0) {
-        return;
+        return 0.0;
     }
 
+    const double along = static_cast<double>(joint) / static_cast<double>(count - 1);
+    return push * 4.0 * along * (1.0 - along);
+}
+
+void BendStraightChain(Span<Vec3d> joints, const Vec3d& direction, double offset,
+                       double chainLength) noexcept {
     for (usize joint = 1; joint + 1 < joints.Size(); ++joint) {
-        const double along = static_cast<double>(joint) / static_cast<double>(joints.Size() - 1);
-        joints[joint] += direction * (push * 4.0 * along * (1.0 - along));
+        const double push = StraightChainPush(joint, joints.Size(), offset, chainLength);
+        if (push > 0.0) {
+            joints[joint] += direction * push;
+        }
     }
 }
 

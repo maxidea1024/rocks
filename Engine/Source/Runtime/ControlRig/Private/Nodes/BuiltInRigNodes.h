@@ -64,6 +64,10 @@ Span<const RigNodeType> RandomNodes() noexcept;
 Span<const RigNodeType> ConstraintNodes() noexcept;
 // 축을 목표로 돌리기다.
 Span<const RigNodeType> AimNodes() noexcept;
+// 두 마디 팔다리다.
+Span<const RigNodeType> TwoBoneNodes() noexcept;
+// 긴 사슬과 갈라지는 사슬이다.
+Span<const RigNodeType> ChainNodes() noexcept;
 // 화면에 그리고 적기다.
 Span<const RigNodeType> DebugNodes() noexcept;
 

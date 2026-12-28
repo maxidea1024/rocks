@@ -114,6 +114,16 @@ void WriteTransform(RigNodeContext& context, const Transform3d& value,
     target.Get<Transform3d>() = Transform3d(rotation.Value(), value.translation, value.scale);
 }
 
+bool ReadFinite(RigNodeContext& context, const RigValueView& value, double& out) noexcept {
+    out = value.Get<double>();
+    if (math::IsFinite(out)) {
+        return true;
+    }
+
+    context.Fail(RigNodeError::NotFinite);
+    return false;
+}
+
 double DotNumbers(const RigNumbers& left, const RigNumbers& right) noexcept {
     double sum = 0.0;
     for (uint32 index = 0; index < left.count; ++index) {

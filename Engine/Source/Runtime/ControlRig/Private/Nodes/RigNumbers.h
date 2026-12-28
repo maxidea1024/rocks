@@ -43,6 +43,9 @@ void WriteNumber(RigNodeContext& context, double number, bool isInvalid,
 void WriteTransform(RigNodeContext& context, const Transform3d& value,
                     const RigValueSlot& target) noexcept;
 
+// 유한한 수를 읽는다. 아니면 NotFinite를 알리고 거짓이다.
+bool ReadFinite(RigNodeContext& context, const RigValueView& value, double& out) noexcept;
+
 double DotNumbers(const RigNumbers& left, const RigNumbers& right) noexcept;
 
 // 제곱이 넘치는 큰 벡터의 길이도 구한다.

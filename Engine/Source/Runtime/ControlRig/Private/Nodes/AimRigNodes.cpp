@@ -4,6 +4,7 @@
 #include "RigConstraintWrite.h"
 #include "RigElementAccess.h"
 #include "RigElementWriter.h"
+#include "RigGoalPins.h"
 #include "RigNodeTable.h"
 #include "RigNumbers.h"
 #include "RigPropertyFields.h"
@@ -86,13 +87,6 @@ Result<void> ReadConstraint(RigSettingsReader& reader, RigAimConstraintPropertie
     return ReadConstraintProperties(reader.Properties(), out);
 }
 
-// value 핀과, isInSpace면 space 핀을 더한다.
-Result<void> AddGoalPins(RigNodePinList& pins, const RigNodePin& value, const RigNodePin& space,
-                         bool isInSpace) noexcept {
-    auto added = pins.Add(value);
-    return added && isInSpace ? pins.Add(space) : Move(added);
-}
-
 template <bool IsExecution>
 Result<void> DescribeAim(nodegraph::NodePropertyReader& properties, RigNodePinList& pins) noexcept {
     RigAimProperties chosen;
@@ -139,26 +133,6 @@ Result<void> DescribeConstraint(nodegraph::NodePropertyReader& properties,
     return AddPins(pins, last);
 }
 
-// 목표의 핀 하나나 둘을 읽고 next를 옮긴다. 거짓이면 오류를 알렸다.
-bool ReadGoal(RigNodeContext& context, Inputs inputs, uint32& next, RigTargetKind kind,
-              bool isInSpace, RigAimGoal& out) noexcept {
-    if (!ReadAimGoal(context, inputs[next++], kind, out)) {
-        return false;
-    }
-
-    if (!isInSpace) {
-        return true;
-    }
-
-    const uint32 space = FindPlacedElement(context, inputs[next++]);
-    if (space == RigHierarchy::NoElement) {
-        return false;
-    }
-
-    out = out.PlacedIn(context.Hierarchy().Transform(space, RigSpace::Global));
-    return true;
-}
-
 // Item이나 Value 다음의 핀을 읽어 value의 회전을 돌린다. 거짓이면 할 일이 없거나 오류를 알렸다.
 // next는 Weight 다음 핀의 번호가 된다.
 bool Aim(RigNodeContext& context, const RigAimProperties& chosen, Inputs inputs, uint32& next,
@@ -167,13 +141,13 @@ bool Aim(RigNodeContext& context, const RigAimProperties& chosen, Inputs inputs,
     RigAimGoal target;
     RigAimGoal up;
     const RigValueView& primaryAxis = inputs[next++];
-    if (!ReadGoal(context, inputs, next, chosen.targetKind, chosen.isTargetInSpace, target)) {
+    if (!ReadGoalPins(context, inputs, next, chosen.targetKind, chosen.isTargetInSpace, target)) {
         return false;
     }
 
     const RigValueView& primaryWeight = inputs[next++];
     const RigValueView& secondaryAxis = inputs[next++];
-    if (!ReadGoal(context, inputs, next, chosen.upKind, chosen.isUpInSpace, up)) {
+    if (!ReadGoalPins(context, inputs, next, chosen.upKind, chosen.isUpInSpace, up)) {
         return false;
     }
 
