@@ -236,7 +236,7 @@ part := added(1) (serial(16) | base(8))
 - **소유의 위반은 시간이 아니라 확정으로 가른다.** 소유가 바뀌면 서버는 그 기록을 처음부터 다시 보내고 확정 순번을 0으로 되돌린다(6.10절). 확정 순번이 0이 아닌데 소유자가 아니면, 그 연결은 소유가 아님을 안 뒤에 보낸 것이다. 패킷은 번호 순으로만 처리하므로 엇갈릴 수 없다. 큰 인자의 메시지는 예외다. 조각을 다시 보내는 동안 소유가 바뀔 수 있으므로 언제나 `not_owner`다. 멈춘 객체처럼 서버가 바뀐 역할을 보내지 않은 동안은 언제나 `not_owner`다. 시간으로 가르는 `net.rpc.owner_grace`는 두지 않는다.
 - 소유자가 아닌 연결은 7에서 끝나므로 인자를 읽지도 붙잡지도 않는다. 앞이 비어 붙잡는 것은 연결마다 128 KiB까지다. 넘으면 `Retry`다. 빈 순번은 흐름마다 32 bit의 표시로만 기억하고 메모리를 잡지 않는다. 보내는 데 몇 byte면 되는 것이 서버의 메모리를 쓰게 하면 안 된다. 차례인 항목은 이 한도에 걸리지 않는다. 그것이 와야 붙잡은 것이 풀린다. 보내는 쪽은 잃은 것을 순번 순서로 먼저 싣는다.
 - 빈도를 인자보다 먼저 보는 까닭은 읽는 비용도 한도 안에 두기 위해서다.
-- 차례가 된 것은 실행 대기열에, 앞이 빈 것은 흐름에 넣는다. 대기열은 서버 전체에 하나이고 받은 순서다. 연결마다 256개와 128 KiB까지다. 이 상한과 붙잡는 상한은 wire의 길이가 아니라 실제로 잡는 메모리(풀린 배열과 항목 자신까지)로 센다. null 200개는 몇 십 byte로 오지만 풀면 수 KiB다. 읽기 전에 한 번, 읽은 뒤에 한 번 본다. 넘으면 신뢰는 `Retry`다. ACK하지 않으므로 상대가 다시 보낸다. 비신뢰는 다시 오지 않으므로 버린다(`rate`). 비어 있으면 크기와 무관하게 하나는 받는다. 클라이언트의 bucket이 먼저 막으므로 정상에서는 닿지 않는다. 닿으면 연결마다 한 번 RPC의 이름과 함께 경고한다. `Retry`로 돌려보낸 항목이 쓴 빈도는 돌려준다.
+- 차례가 된 것은 실행 대기열에, 앞이 빈 것은 흐름에 넣는다. 대기열은 서버 전체에 하나이고 받은 순서다. 연결마다 256개와 128 KiB까지다. 이 상한과 붙잡는 상한은 wire의 길이가 아니라 실제로 잡는 메모리(풀린 배열과 항목 자신까지)로 센다. null 200개는 몇 십 byte로 오지만 풀면 수 KiB다. 읽기 전에 한 번, 읽은 뒤에 한 번 본다. 차례인 항목은 내용이 없어도(빈 순번, 없는 부분, 소유가 아님) 그것이 풀어 줄 붙잡은 것까지 더해서 본다. 그러지 않으면 몇 byte짜리 빈 순번으로 31개씩 상한을 지나 넣을 수 있다. 넘으면 신뢰는 `Retry`다. ACK하지 않으므로 상대가 다시 보낸다. 비신뢰는 다시 오지 않으므로 버린다(`rate`). 비어 있으면 크기와 무관하게 하나와 그것이 풀어 줄 것은 받는다. 클라이언트의 bucket이 먼저 막으므로 정상에서는 닿지 않는다. 닿으면 연결마다 한 번 RPC의 이름과 함께 경고한다. `Retry`로 돌려보낸 항목이 쓴 빈도는 돌려준다.
 - 모르는 이름과, 등록되지 않았거나 매개변수의 기반이 아닌 클래스는 풀리지 않은 참조로 친다. 에셋 ID는 값 그대로 넘긴다. 서버에 있는지는 본문이 읽을 때 안다. 받았다고 읽어 들이지 않는다.
 - **위반을 적는 법.** 연결의 이력과 통계는 모두 센다. 로그는 접속자마다 10 s에 한 번이고 그사이의 수를 적는다. 한도 아래로 계속 어기는 상대가 로그를 채우지 못한다. 위반을 알린 뒤 연결이 닫혔으면 같은 frame의 나머지를 읽지 않는다.
 - **흐름을 지우는 때.** 실행 때마다 연결 하나씩 훑어, 이 연결에 더는 없거나 회차가 지난 흐름이 붙잡은 것을 버리고 흐름을 지운다. 대기열에 그 객체의 신뢰 RPC가 남아 있으면 흐름은 두고 붙잡은 것만 버린다. 흐름을 먼저 지우면 앞의 것이 미뤄진 것을 잊어 뒤의 것이 먼저 돈다.
@@ -304,7 +304,7 @@ part := added(1) (serial(16) | base(8))
 | --- | --- |
 | 부르는 쪽 | `rpc.called` = `rpc.local` + `rpc.queued` + `rpc.dropped_calls.*`. 이것만 호출 단위이고, 받을 연결이 없는 호출은 `no_recipient`로 끝난다 |
 | 보내는 쪽 | `rpc.enqueued` = `rpc.confirmed` + `rpc.unreliable_sent` + `rpc.dropped.*` + 지금 흐름에 있는 것. 빈 순번으로 바뀐 것은 바뀐 때 `dropped`로 끝나고 뒤의 두 칸에는 들지 않는다. 흐름에서 빠질 때 한 번만 센다 |
-| 받는 쪽 | `rpc.received` = `rpc.executed` + `rpc.empty` + `rpc.received_dropped.*` + 지금 붙잡거나 대기열에 있는 것. 처음 온 항목만 센다. 중복은 `rpc.duplicate`, `Retry`로 돌려보낸 것은 `rpc.retried`다 |
+| 받는 쪽 | `rpc.received` = `rpc.executed` + `rpc.empty` + `rpc.received_dropped.*` + 지금 붙잡거나 대기열에 있는 것. 처음 온 항목만 센다. 순번을 적지 않는 항목(지난 회차, 없는 객체)은 뒤의 것 때문에 패킷이 `Retry`되면 다시 올 때 또 센다. `Retry` 뒤의 항목은 읽지 않으므로 그 패킷의 비신뢰 RPC는 잃은 패킷과 같다(보내는 쪽이 잃은 것으로 센다). 중복은 `rpc.duplicate`, `Retry`로 돌려보낸 것은 `rpc.retried`다 |
 
 - 까닭의 이름: 부르는 쪽은 `not_owner`·`no_owner`·`no_recipient`·`no_object`·`not_registered`·`not_started`·`rate`·`bad_argument`·`too_large`·`no_memory`·`disconnected`·`wrong_side`(그 쪽에서 부를 수 없는 방향)·`with_level`·`world_ended`, 보내는 쪽은 `unreliable_expired`·`out_of_scope`·`part_gone`·`not_owner`·`with_object`·`object_gone`(클라이언트에서 객체가 없어지거나 떨어짐)·`object_too_large`·`stale_epoch`·`no_memory`(그 연결의 흐름에 넣지 못함)·`disconnected`·`world_ended`, 받는 쪽은 `rate`·`not_owner`·`no_object`·`stale_epoch`·`arg_unresolved`·`caller_gone`·`not_started`·`validation_failed`·`violation`·`no_memory`(비신뢰만)·`disconnected`·`world_ended`다. 연결이 닫히거나 World가 끝날 때 남은 것도 센다.
 - 부르고 나서 객체에 쥐고 있는 것은 `rpc.queued`이고 `rpc.holding`으로 보인다. 나중에 버리면 `rpc.dropped_calls.not_registered`로 옮긴다.

@@ -519,7 +519,7 @@ void NetServerHost::OnFlood(uint32 link, StringView rpc) noexcept {
                      "Player {Player} keeps calling far more RPCs than allowed and is removed; the "
                      "last one was {Rpc}",
                      player->Id(),
-                     rpc.IsEmpty() ? StringView("of an object it does not have") : rpc);
+                     rpc.IsEmpty() ? StringView("empty or of an object it may not call") : rpc);
         player->Connection().Close(NetCloseReason::RpcFlood);
     }
 }

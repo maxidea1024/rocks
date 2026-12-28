@@ -439,6 +439,12 @@ NetFrameOutcome NetServerRpcs::ReadItem(Connection& from, const NetRpcItem& item
     }
 
     if (stream != nullptr) {
+        // 넘쳐서 끊을 연결이면 자리를 보지 않는다. 대기열도 곧 비운다.
+        if (ahead == 0 && !judged.flood && !HasRoomToRelease(from, *stream, judged.call.Get())) {
+            WarnFull(from, judged.rpc);
+            return postpone(judged);
+        }
+
         if (!TryAccept(from, *stream, ahead, judged.call)) {
             return postpone(judged);
         }
@@ -616,6 +622,27 @@ void NetServerRpcs::ReadCall(Connection& from, const NetRpcItem& item, const Net
     }
 }
 
+bool NetServerRpcs::HasRoomToRelease(const Connection& from, const Stream& stream,
+                                     const Call* call) const noexcept {
+    usize count = call != nullptr ? 1 : 0;
+    usize bytes = call != nullptr ? call->bytes : 0;
+    uint32 empty = stream.empty;
+    uint16 next = stream.expected;
+    for (bool known = true; known;) {
+        ++next;
+        known = (empty & 1) != 0;
+        empty >>= 1;
+        if (const usize at = stream.FindHeld(next); at < stream.held.Size()) {
+            ++count;
+            bytes += stream.held[at].call->bytes;
+            known = true;
+        }
+    }
+
+    return count == 0 || from.queued == 0 ||
+           (from.queued + count <= MaxQueuedCalls && from.queuedBytes + bytes <= MaxQueuedBytes);
+}
+
 bool NetServerRpcs::TryAccept(Connection& from, Stream& stream, uint32 ahead,
                               UniquePtr<Call>& call) noexcept {
     if (ahead != 0 && !call) {
@@ -682,7 +709,7 @@ void NetServerRpcs::WarnFull(Connection& from, StringView rpc) noexcept {
                  "Connection {Connection} sends RPCs faster than this server runs them: {Count} "
                  "wait and {Rpc} does not fit. Clients must not have higher net.rpc limits than "
                  "the server",
-                 from.id, from.queued, rpc);
+                 from.id, from.queued, rpc.IsEmpty() ? StringView("another one") : rpc);
 }
 
 void NetServerRpcs::Enqueue(Connection& from, Stream* stream, UniquePtr<Call> call) noexcept {

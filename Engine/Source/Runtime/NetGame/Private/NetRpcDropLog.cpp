@@ -65,6 +65,7 @@ void NetRpcDropLog::Note(ObjectRegistry& registry, const ObjectAccessContext& ac
     }
 
     if (place == nullptr) {
+        ++forgotten_;
         return;
     }
 

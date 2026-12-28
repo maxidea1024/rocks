@@ -782,6 +782,102 @@ TEST(NetServerRpcs_HeldBytesAreBounded) {
     CHECK(bed.ReceiveDrops(NetRpcDrop::NoObject) != 0);
 }
 
+// 붙잡은 것이 한꺼번에 풀려도 대기열은 상한 안이다. 풀어 주는 것의 내용이 있든 없든 같다.
+TEST(NetServerRpcs_ReleasedCallsStayInTheLimits) {
+    enum class Head : uint8 {
+        Empty,
+        Live,
+        NoPart
+    };
+    ReplicationTypes types;
+    for (const Head head : {Head::Empty, Head::Live, Head::NoPart}) {
+        RpcBed bed(types, {.settings = {.maxPerSecond = 1.0e6, .maxBytesPerSecond = 1.0e9}});
+        const auto object = bed.Add<RpcCommands>();
+        Forger forger(bed);
+        bed.On<RpcCommands>(object.id)->SendStep(1);
+        Forged step = forger.Take();
+        Forged first = step;
+        if (head == Head::Empty) {
+            first.item.live = false;
+            first.item.length = 0;
+        } else if (head == Head::NoPart) {
+            first.item.part = 200;
+        }
+
+        uint16 begin = 0;
+        const auto fill = [&]() noexcept {
+            for (uint16 offset = 1; offset < NetRpcWindow; ++offset) {
+                step.item.sequence = static_cast<uint16>(begin + offset);
+                CHECK(forger.Send(step) == NetFrameOutcome::Accepted);
+            }
+
+            first.item.sequence = begin;
+            return forger.Send(first);
+        };
+        uint32 turns = 0;
+        while (turns < 20 && fill() == NetFrameOutcome::Accepted) {
+            begin = static_cast<uint16>(begin + NetRpcWindow);
+            ++turns;
+            CHECK(bed.receiver.QueuedCount() <= NetServerRpcs::MaxQueuedCalls);
+        }
+
+        CHECK(turns == NetServerRpcs::MaxQueuedCalls / NetRpcWindow);
+        CHECK(bed.receiver.HeldCount() == NetRpcWindow - 1);
+        CHECK(forger.Send(first) == NetFrameOutcome::Retry);
+        // 대기열이 돌면 이어진다. 잃거나 두 번 도는 것이 없다.
+        bed.now += 1'000 * RpcBed::MsNs;
+        bed.Run();
+        CHECK(forger.Send(first) == NetFrameOutcome::Accepted);
+        bed.now += 1'000 * RpcBed::MsNs;
+        bed.Run();
+        const uint32 each = NetRpcWindow - (head == Head::Live ? 0 : 1);
+        for (uint32 turn = 0; turn < 40 && bed.receiver.QueuedCount() != 0; ++turn) {
+            bed.now += 1'000 * RpcBed::MsNs;
+            bed.Run();
+        }
+
+        CHECK((bed.receiver.QueuedCount() == 0 && bed.receiver.HeldCount() == 0));
+        CHECK(bed.server.Get(object.root).log.Size() == usize{turns + 1} * each);
+        CHECK((bed.floods == 0 && bed.violations == 0));
+    }
+}
+
+// 붙잡은 것의 byte도 함께 본다. 대기열이 비었으면 하나의 묶음은 받는다.
+TEST(NetServerRpcs_ReleasedBytesStayInTheLimits) {
+    ReplicationTypes types;
+    RpcBed bed(types, {.settings = {.maxPerSecond = 1.0e6, .maxBytesPerSecond = 1.0e9}});
+    const auto object = bed.Add<RpcCommands>();
+    Forger forger(bed);
+    Array<WeakObjectRef<Object>> none(types.allocator);
+    REQUIRE(none.TryResize(200));
+    bed.On<RpcCommands>(object.id)->SendGather(none);
+    Forged gather = forger.Take();
+    Forged empty = gather;
+    empty.item.live = false;
+    empty.item.length = 0;
+    uint16 begin = 0;
+    uint32 accepted = 0;
+    for (uint32 turn = 0; turn < 10; ++turn) {
+        for (uint16 offset = 1; offset < NetRpcWindow; ++offset) {
+            gather.item.sequence = static_cast<uint16>(begin + offset);
+            CHECK(forger.Send(gather) == NetFrameOutcome::Accepted);
+        }
+
+        empty.item.sequence = begin;
+        if (forger.Send(empty) != NetFrameOutcome::Accepted) {
+            break;
+        }
+
+        ++accepted;
+        begin = static_cast<uint16>(begin + NetRpcWindow);
+    }
+
+    // 묶음 하나가 50 KiB 남짓이다. 수로는 여덟 묶음이 들어간다.
+    CHECK((accepted >= 1 && accepted < 4));
+    bed.Run();
+    CHECK(bed.receiver.QueuedCount() < NetServerRpcs::MaxQueuedCalls);
+}
+
 // 내용이 없는 순번은 메모리를 쓰지 않고, 어떤 차례로 와도 뒤를 풀어 준다.
 TEST(NetServerRpcs_EmptySequencesOnlyMoveTheOrder) {
     ReplicationTypes types;

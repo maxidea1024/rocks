@@ -143,6 +143,10 @@ private:
     void ReadCall(Connection& from, const NetRpcItem& item, const NetRpcSchema& schema,
                   const NetBitReader& reader, Judged& judged) noexcept;
     Stream* OpenStream(Connection& from, NetObjectId id, uint8 epoch) noexcept;
+    // 차례인 것(내용이 없으면 null)과 그것이 풀어 줄 붙잡은 것까지 대기열에 들어가는지다. 대기열이
+    // 비었으면 언제나 들어간다.
+    bool HasRoomToRelease(const Connection& from, const Stream& stream,
+                          const Call* call) const noexcept;
     // 이 순번을 받은 것으로 적고, 차례가 된 것을 대기열에 넣는다. 메모리가 없으면 아무것도 바꾸지
     // 않고 거짓이다. call이 null이면 순번만 적는다.
     bool TryAccept(Connection& from, Stream& stream, uint32 ahead, UniquePtr<Call>& call) noexcept;

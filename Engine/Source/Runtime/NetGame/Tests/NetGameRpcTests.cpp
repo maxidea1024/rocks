@@ -487,6 +487,64 @@ TEST(NetGameRpc_LossyConnectionsKeepTheOrder) {
     }
 }
 
+// 회선이 멈췄다 풀려 밀린 것이 서버의 대기열보다 많아도, 지연이 손실 시한을 넘게 늘어도 정상
+// 플레이어는 끊기지 않는다. 객체마다 부른 순서로 한 번씩 돈다.
+TEST(NetGameRpc_BacklogsDrainWithoutLosingAnyone) {
+    for (const bool stall : {true, false}) {
+        SettingsTable settings;
+        GameLogCounter logs(NetAllocator());
+        BodyLog bodies;
+        Array<int32> values(NetAllocator());
+        bodies.values = &values;
+        Games games(&settings.fixture.Context());
+        games.Join();
+        constexpr int32 Actors = 4;
+        constexpr int32 Stride = 1'000;
+        ObjectHandle mine[Actors];
+        for (ObjectHandle& actor : mine) {
+            actor = games.Remote(games.SpawnOwned());
+        }
+
+        // 한도(초당 60번) 안에서 부른다. 멈춘 8 s 동안 480개가 밀린다.
+        int32 turns = 0;
+        const auto call = [&](uint32 seconds) noexcept {
+            for (uint32 turn = 0; turn < seconds * 15; ++turn, ++turns) {
+                for (int32 at = 0; at < Actors; ++at) {
+                    games.Use(mine[at], at * Stride + turns);
+                }
+
+                games.Run(Second / 15);
+            }
+        };
+        call(1);
+        settings.Set(stall ? "net.sim.loss" : "net.sim.delay", stall ? "100" : "400");
+        call(8);
+        settings.Set("net.sim.loss", "0");
+        call(3);
+        settings.Set("net.sim.delay", "0");
+        const usize total = static_cast<usize>(turns) * Actors;
+        CHECK(games.RunUntil([&]() noexcept { return values.Size() >= total; }, 20 * Second));
+        games.Run(2 * Second);
+        REQUIRE(values.Size() == total);
+        int32 next[Actors] = {};
+        bool ordered = true;
+        for (const int32 value : values) {
+            ordered = ordered && value % Stride == next[value / Stride]++;
+        }
+
+        CHECK(ordered);
+        const NetStatBlock& sent = games.ClientStats();
+        const NetStatBlock& got = games.ServerStats();
+        CHECK((sent.Total(StatRpcEnqueued) == total && sent.Total(StatRpcConfirmed) == total));
+        CHECK((got.Total(StatRpcReceived) == total && got.Total(StatRpcExecuted) == total));
+        CHECK(sent.Total(StatRpcResent) > 0);
+        // 늦은 ACK 때문에 다시 보낸 것은 서버가 걸러 낸다.
+        CHECK((stall ? got.Total(StatRpcRetried) : got.Total(StatRpcDuplicate)) > 0);
+        CHECK(games.client.Host().State() == NetHostState::Started);
+        CHECK(logs.errors == 0);
+    }
+}
+
 TEST(NetGameRpc_RefusedCallsRemoveThePlayer) {
     GameLogCounter logs(NetAllocator());
     logs.expectedText = "the validation function of RpcActor::Buy refused";

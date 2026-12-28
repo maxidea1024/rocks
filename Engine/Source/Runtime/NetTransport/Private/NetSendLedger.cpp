@@ -140,10 +140,18 @@ void NetSendLedger::Confirm(uint64 number, NetAckResult& result, NetPacketFateSi
         result.confirmedAck = slot->packet.ackLargest;
     }
 
+    const bool counts = slot->packet.eliciting && number >= pathFirst_;
+    if (counts && !result.hasConfirmation) {
+        // 번호 오름차순으로 부르므로 첫 것이 가장 먼저 보낸 것이다.
+        result.hasConfirmation = true;
+        result.earliestSentNs = slot->packet.sentNs;
+    }
+
     if (slot->state == SlotState::Lost) {
         // 손실로 보고 내용을 다시 보냈다. 한 번만 센다.
         slot->state = SlotState::Delivered;
         result.unknownCount += slot->packet.eliciting ? 1 : 0;
+        result.lateCount += counts ? 1 : 0;
     } else {
         Resolve(*slot, true, sink);
     }
@@ -169,6 +177,9 @@ NetAckResult NetSendLedger::ProcessAck(const NetAckFrame& frame, uint64 nextNumb
         largest -= LedgerAckNumberMask + 1;
     }
 
+    const Slot& place = slots_[largest & (slots_.Size() - 1)];
+    result.isForgotten = (!hasAcked_ || largest > largestAcked_) && largest >= pathFirst_ &&
+                         place.state != SlotState::Empty && place.packet.number > largest;
     const Slot* newest = Find(largest);
     if (newest != nullptr && newest->state != SlotState::Delivered && newest->packet.eliciting) {
         result.hasRttSample = true;
