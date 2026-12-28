@@ -15,10 +15,11 @@ inline constexpr usize VirtualTextureStatisticsMaxPools = 8;
 
 // 런타임 가상 텍스처의 통계를 화면에 적을 때 쓰는 값이다(Docs/Design/VirtualTexture 9.1.5절).
 struct VirtualTextureStatisticsReport {
-    // 설정(render.virtual_texture.enabled)과 장치가 허락하는가다. 하나라도 거짓이면 그 사실만
-    // 적는다.
+    // 설정(render.virtual_texture.enabled)과 장치가 허락하는가, 셰이더를 열었는가다. 하나라도
+    // 거짓이면 처음 거짓인 것만 적는다.
     bool isEnabled = true;
     bool isSupported = true;
+    bool hasShaders = true;
     // 이 장면의 가상 텍스처 수다.
     uint32 textures = 0;
     // 이 장면의 마지막 Update의 수다. null이면 0으로 적는다.

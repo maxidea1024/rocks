@@ -31,9 +31,13 @@ Result<void> RuntimeVirtualTextureGpu::Open(ShaderSet& shaders) noexcept {
     return Result<void>::Success();
 }
 
-bool RuntimeVirtualTextureGpu::IsSupported(const graphics::Device& device) const noexcept {
+bool RuntimeVirtualTextureGpu::IsDeviceSupported(const graphics::Device& device) noexcept {
     const graphics::DeviceFeatures& features = device.Caps().features;
-    return isOpen_ && features.pixelStores && features.independentBlend && features.computeShaders;
+    return features.pixelStores && features.independentBlend && features.computeShaders;
+}
+
+bool RuntimeVirtualTextureGpu::IsSupported(const graphics::Device& device) const noexcept {
+    return isOpen_ && IsDeviceSupported(device);
 }
 
 void RuntimeVirtualTextureGpu::BeginFrame(const SceneGpuFrame& frame) noexcept {
@@ -204,7 +208,8 @@ void RuntimeVirtualTextureGpu::AddStatisticsText(const graphics::Device& device,
 
     report.pools = Span<const VirtualTexturePoolStatistics>(pools, poolCount);
     report.isEnabled = settings_.enabled;
-    report.isSupported = IsSupported(device);
+    report.isSupported = IsDeviceSupported(device);
+    report.hasShaders = isOpen_;
     report.textures = runtimeTextures_.Count(scene);
     if (hasStatistics_ && statisticsScene_ == scene) {
         report.statistics = &system.Statistics();
@@ -212,9 +217,19 @@ void RuntimeVirtualTextureGpu::AddStatisticsText(const graphics::Device& device,
 
     report.unfinishedPages = static_cast<uint32>(waits_.Count(scene));
     report.cleanFrames = system.CleanFeedbackCount(scene);
-    report.cleanFramesNeeded = textures_.FeedbackTileSize() * textures_.FeedbackTileSize();
+    report.cleanFramesNeeded = textures_.FeedbackLap(scene);
     report.isSettled = IsSettled(scene, report.cleanFramesNeeded);
     (void)AddVirtualTextureStatisticsText(canvas, size, report);
+}
+
+RuntimeVirtualTextureProgress
+RuntimeVirtualTextureGpu::Progress(const RenderSceneId& scene) const noexcept {
+    RuntimeVirtualTextureProgress progress;
+    progress.textures = runtimeTextures_.Count(scene);
+    progress.drawnPages = textures_.System().DrawnPageCount(scene);
+    progress.feedbackLap = textures_.FeedbackLap(scene);
+    progress.isSettled = IsSettled(scene, progress.feedbackLap);
+    return progress;
 }
 
 void RuntimeVirtualTextureGpu::RemoveScene(graphics::Device& device, const RenderSceneId& scene,

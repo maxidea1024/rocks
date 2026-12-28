@@ -294,6 +294,12 @@ TEST(RuntimeVirtualTextureGpu_StatisticsTextFollowsTheScene) {
     REQUIRE(bench.Frame());
     CHECK(has(OneScene, "Pages drawn 0, redrawn 0, continuous 0"));
 
+    const RuntimeVirtualTextureProgress progress = bench.textures.Progress(OneScene);
+    CHECK(progress.textures == 1 && progress.drawnPages == 1);
+    CHECK(progress.feedbackLap == 256 && !progress.isSettled);
+    const RuntimeVirtualTextureProgress none = bench.textures.Progress(OtherScene);
+    CHECK(none.textures == 0 && none.drawnPages == 0);
+
     bench.graphs.device.MutableCaps().features.pixelStores = false;
     CHECK(has(OneScene, "Not supported on this device"));
     CHECK(canvas.Lines().Size() == 2);

@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 911(2026-12-28): 렌더 lane이 바뀔 때만 그리는 view(`ViewDesc::realtimeUpdate`가 거짓)를 더 그려 달라고 게임 lane에 알린다: `RendererLaneScenes::ViewsToRedraw`, `SceneLaneRenderer::TakeViewsToRedraw`, `LaneSceneRenderer::IsWaitingForViews`. 지금은 가상 텍스처만 쓴다(VirtualTexture 4.6절).
 - 개정 910(2026-12-28): 보기 모드 `VirtualTextureResidency`(9)와 `VirtualTexturePages`(10), 후처리 사슬의 글자 단 `PostChainStage::OverlayText`를 더한다(42.5h절). `PostChainScreenSize`가 사슬이 그리는 화면의 크기를 돌려준다.
 - 개정 909(2026-12-28): 지형의 구멍을 거리장과 Radia 카드에 넣는다(37.5s절 RDD161). 지형 모듈이 구멍 weightmap과 channel을 채우고, 구멍을 칠하면 `TerrainRenderDesc::holeRevision`이 올라 그 자리의 거리장과 카드와 voxel을 다시 만든다.
 - 개정 820(2026-12-28): Radia 지형 카드의 최소 크기는 여유(`terrain_margin`)만큼 넓히기 전의 상자로 잰다(37.5s절 4). 전에는 넓힌 상자로 재서 `mesh_cards.min_size`보다 작은 지형도 카드를 받았다.

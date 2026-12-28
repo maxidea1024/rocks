@@ -1131,6 +1131,14 @@ VirtualTextureFeedbackBinding VirtualTextureGpu::Feedback(const RenderSceneId& s
     return binding;
 }
 
+uint32 VirtualTextureGpu::FeedbackLap(const RenderSceneId& scene) const noexcept {
+    const SceneFeedback* feedback = FindFeedback(scene);
+    const uint32 tileSize = feedback != nullptr && feedback->tileSize != 0
+                                ? feedback->tileSize
+                                : settings_.feedbackTileSize;
+    return tileSize * tileSize;
+}
+
 VirtualTextureGpu::UpdatedScene*
 VirtualTextureGpu::FindUpdated(const RenderSceneId& scene) noexcept {
     for (UpdatedScene& updated : updatedScenes_) {

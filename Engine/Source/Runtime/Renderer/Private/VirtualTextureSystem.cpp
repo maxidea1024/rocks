@@ -1008,10 +1008,12 @@ Result<void> VirtualTextureSystem::Update(const RenderSceneId& scene,
     candidates_.Clear();
     candidateOfKey_.Clear();
     statistics_ = VirtualTextureStatistics{};
-    if (FindScene(scene) == nullptr) {
+    SceneState* state = FindScene(scene);
+    if (state == nullptr) {
         return Result<void>::Success();
     }
 
+    state->updatedPages = 0;
     // 앞부분에는 같은 그래프에서 먼저 Update한 다른 장면의 것이 있을 수 있다.
     const usize first = pending_.Size();
     Result<void> selected = Select(scene, budget, frame);
@@ -1028,6 +1030,7 @@ Result<void> VirtualTextureSystem::Update(const RenderSceneId& scene,
         return selected;
     }
 
+    state->updatedPages = statistics_.produced + statistics_.redrawn;
     for (usize index = first; index < pending_.Size(); ++index) {
         (void)targets.TryPushBack(pending_[index].target);
     }
@@ -1071,11 +1074,13 @@ void VirtualTextureSystem::Complete(const RenderSceneId& scene, bool succeeded) 
 
     // 줄이기만 하므로 실패하지 않는다.
     (void)pending_.TryResize(kept);
-    const SceneState* state = FindScene(scene);
+    SceneState* state = FindScene(scene);
     if (state == nullptr) {
         return;
     }
 
+    state->drawnPages += succeeded ? state->updatedPages : 0;
+    state->updatedPages = 0;
     for (const VirtualTextureId& id : state->spaces) {
         Texture* texture = textures_.Find(id.slot);
         if (texture == nullptr) {
@@ -1116,6 +1121,11 @@ void VirtualTextureSystem::RestartCleanFeedback(const RenderSceneId& scene, uint
 uint32 VirtualTextureSystem::CleanFeedbackCount(const RenderSceneId& scene) const noexcept {
     const SceneState* state = FindScene(scene);
     return state != nullptr ? state->cleanFeedback : 0;
+}
+
+uint64 VirtualTextureSystem::DrawnPageCount(const RenderSceneId& scene) const noexcept {
+    const SceneState* state = FindScene(scene);
+    return state != nullptr ? state->drawnPages : 0;
 }
 
 bool VirtualTextureSystem::IsSettled(const RenderSceneId& scene,

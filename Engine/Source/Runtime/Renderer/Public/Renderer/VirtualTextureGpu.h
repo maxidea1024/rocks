@@ -208,11 +208,9 @@ public:
         return system_;
     }
 
-    // 피드백 칸 하나가 맡는 화면 타일의 한 변이다. 한 바퀴는 이것의 제곱 프레임이다. 칸이 모자란
-    // 화면은 더 큰 타일을 쓴다.
-    uint32 FeedbackTileSize() const noexcept {
-        return settings_.feedbackTileSize;
-    }
+    // 피드백이 화면의 모든 픽셀을 한 번 보는 데 걸리는 프레임 수다. 화면이 커서 칸을 넓힌 장면은 더
+    // 길다(마지막 판의 것). 판이 없던 장면이면 설정의 것이다.
+    uint32 FeedbackLap(const RenderSceneId& scene) const noexcept;
 
     usize PoolCount() const noexcept {
         return pools_.Size();

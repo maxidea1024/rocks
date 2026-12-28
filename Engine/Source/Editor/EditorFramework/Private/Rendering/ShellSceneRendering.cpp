@@ -71,7 +71,7 @@ ShellSceneRendering::ShellSceneRendering(Allocator& allocator, render::RenderLan
                                          ui::LaneUiRenderer& ui) noexcept
     : lane_(lane), device_(device), scenes_(lane, laneRenderer), ui_(ui), notices_(allocator),
       heldPicks_(allocator), targets_(allocator), views_(allocator), viewElements_(allocator),
-      viewPicks_(allocator), pickResult_(allocator) {
+      unsettledViews_(allocator), viewPicks_(allocator), pickResult_(allocator) {
     // 레벨 내용이 처음 준비된 프레임에 view cut을 건다(37.16절 STD236).
     views_.SetContentLoadingQuery(&ShellSceneRendering::ContentLoading, this);
 }
@@ -464,6 +464,13 @@ void ShellSceneRendering::UpdateConnection() noexcept {
     }
 
     shadersWaiting_ = waiting;
+
+    // 가상 텍스처의 페이지는 화면을 그려야 정해진다. 자리 잡을 때까지 그 view를 다시 그린다.
+    unsettledViews_.Clear();
+    (void)scenes_.TakeViewsToRedraw(unsettledViews_);
+    for (const render::ViewId view : unsettledViews_) {
+        views_.NotifyViewUnsettled(view);
+    }
 
     // 시각화 항목(아이콘과 편집 선)도 packet의 바뀜이 아니다. 에셋을 늦게 읽어 생긴 선이 Realtime이
     // 꺼진 viewport에도 바로 나오게, 그 장면을 이번 프레임에 다시 그린다.

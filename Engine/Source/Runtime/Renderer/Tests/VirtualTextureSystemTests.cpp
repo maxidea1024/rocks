@@ -721,6 +721,26 @@ TEST(VirtualTextureSystemSettlesAfterCleanFeedback) {
     CHECK(!test.system.IsSettled(SceneA, 2));
 }
 
+// 실패한 프레임의 페이지는 세지 않는다.
+TEST(VirtualTextureSystemCountsDrawnPages) {
+    Fixture test;
+    CHECK(test.system.DrawnPageCount(SceneA) == 0);
+    const VirtualTextureId id = test.Add(DescOf(test.pool, 4, 4, 2));
+    test.Step();
+    const uint64 locked = test.system.DrawnPageCount(SceneA);
+    CHECK(locked == test.targets.Size() && locked != 0);
+    test.Step();
+    CHECK(test.system.DrawnPageCount(SceneA) == locked);
+
+    test.system.Invalidate(id, VirtualTextureRegion{}, VirtualTextureDirty::Normal, test.frame);
+    test.Select();
+    test.system.Complete(SceneA, false);
+    CHECK(test.system.DrawnPageCount(SceneA) == locked);
+    test.Step();
+    CHECK(test.system.DrawnPageCount(SceneA) == 2 * locked);
+    CHECK(test.system.DrawnPageCount(SceneB) == 0);
+}
+
 TEST(VirtualTextureSystemFinishesLocksAndPreloadsTogether) {
     // 미리 부르기가 풀을 거의 채운 뒤에 잠글 페이지가 많은 가상 텍스처를 더한다. 둘이 서로 자리를
     // 붙잡으면 어느 쪽도 끝나지 않는다.

@@ -119,14 +119,14 @@ region을 골랐으면 그 지형의 주 Actor와 그 목록으로 한다(UE와 
 - 머티리얼이 여럿을 읽으면 차이가 가장 큰 것을 보인다. 같으면 먼저 읽은 것이다. 두 level을 섞는 읽기는 자세한 쪽만 센다.
 - 요청한 level에는 풀이 모자라 더한 bias와 `render.virtual_texture.mip_bias`가 들어 있다. 이 모드는 아직 오지 않은 페이지를 보이는 것이고, 풀이 모자라 전체가 흐려진 것은 통계의 mip bias로 본다.
 - **넣는 자리.** 읽을 때마다 `MaterialVirtualTextureState`에 차이, 읽은 level, 경계에 있는지를 남긴다. 보기 모드일 때만 센다. 머티리얼을 모두 계산한 뒤 pass가 장면 색을 바꾼다: Forward+ 불투명, GBuffer, 표면 저장(LayeredGBuffer), 물 둘. holdout 앞이다. GBuffer의 나머지는 그대로 쓴다. 조명 pass가 없어 읽지 않기 때문이다. 물의 GBuffer는 shading model을 Unlit으로 적어 물의 합성을 건너뛴다.
-- **투명.** 표면의 색을 바꾸고 블렌드 모드, opacity, 투과는 그대로 둔다. 곱하는 블렌드(Modulate)는 자기 색이 없으므로 바꾸지 않는다.
+- **투명.** 표면의 색을 바꾸고 블렌드 모드, opacity, 투과는 그대로 둔다. 곱하는 블렌드(Modulate)는 자기 색이 없으므로 바꾸지 않는다. 색에 opacity를 미리 곱해 두는 블렌드(AlphaComposite)는 보기의 색에도 곱한다.
 - **데칼.** 장면 색에 더하는 발광을 빼서 아래 면의 색이 그대로 보인다. 데칼이 읽는 것은 보이지 않는다.
 - 색은 `Engine/Shaders/Shared/VirtualTextureViewColors.h` 한 곳에 둔다. 셰이더와 C++(`Renderer/VirtualTextureViewColors.h`)이 함께 쓰고, 레벨 viewport의 범례(Ignis 14.19.7절)가 같은 값을 보인다.
 - UE의 가상 텍스처 보기는 픽셀마다 겹친 수와 기다리는 mip 수를 버퍼에 적어 후처리에서 그린다. Rocks는 픽셀 셰이더가 이미 두 level을 알고 있으므로(7.3절) 버퍼와 pass를 더하지 않는다.
 
 **통계.** `render.virtual_texture.stats`(기본 끔, 4.6절)를 켜면 화면을 그리는 view마다 오른쪽 위에 글자로 적는다. 게임에서도 켤 수 있다.
 
-- 줄: 가상 텍스처의 수와 자리 잡았는지, 요청과 없던 페이지, 그린 것과 다시 그린 것과 이어 고친 것, 기다리는 다시 그리기와 덜 그린 페이지, 버린 것과 자리를 내준 것과 만들지 못한 것과 미룬 것, 풀마다 타일 크기와 쓰는 수와 잠근 수와 mip bias. 만들지 못한 것이 있거나 mip bias가 0보다 크면 그 줄은 주황이다. 기능이 꺼졌거나 장치가 지원하지 않으면 그 사실만 적는다.
+- 줄: 가상 텍스처의 수와 자리 잡았는지, 요청과 없던 페이지, 그린 것과 다시 그린 것과 이어 고친 것, 기다리는 다시 그리기와 덜 그린 페이지, 버린 것과 자리를 내준 것과 만들지 못한 것과 미룬 것, 풀마다 타일 크기와 쓰는 수와 잠근 수와 mip bias. 만들지 못한 것이 있거나 mip bias가 0보다 크면 그 줄은 주황이다. 기능이 꺼졌거나, 장치가 지원하지 않거나, 셰이더를 열지 못했으면 그 사실만 적는다.
 - 수는 그 장면의 마지막 `Update` 것이다. 장면 하나의 Update와 view를 모두 끝내고 다음 장면으로 가므로(4.5절) 섞이지 않는다.
 - 글자는 후처리 사슬의 새 단 `PostChainStage::OverlayText`가 그린다(`PostChainInputs::overlayText`). 가시화 단들의 뒤, upscale의 앞이고 gamma만 하는 사슬(위의 보기 모드)에도 있다. null이면 단이 없다. 자리는 시간 방식이 키운 뒤의 크기(`PostChainScreenSize`)로 잡는다. 다른 통계도 같은 글자 목록에 줄을 더할 수 있다.
 

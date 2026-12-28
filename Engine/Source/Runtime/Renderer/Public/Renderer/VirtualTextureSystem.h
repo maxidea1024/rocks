@@ -215,6 +215,11 @@ public:
     // 센다. 가상 텍스처가 없는 장면이면 0이다.
     uint32 CleanFeedbackCount(const RenderSceneId& scene) const noexcept;
 
+    // 이 장면에 지금까지 새로 그리거나 다시 그린 페이지의 수다. 늘 갱신하는 것과 실패한 프레임의
+    // 것은 세지 않는다. 이 수가 멈추면 자리 잡는 일이 나아가지 않는 것이다. 가상 텍스처를 모두 뺀
+    // 장면이면 0이다.
+    uint64 DrawnPageCount(const RenderSceneId& scene) const noexcept;
+
     // 장면의 모든 가상 텍스처가 준비되었고, 다시 그릴 것과 미리 부르기가 없고, 깨끗한 판이
     // cleanBoards번 이어졌는지다.
     bool IsSettled(const RenderSceneId& scene, uint32 cleanBoards) const noexcept;
@@ -238,6 +243,9 @@ private:
         // 이 프레임보다 앞의 판은 깨끗한 판으로 세지 않는다.
         uint64 cleanSince = 0;
         uint32 cleanFeedback = 0;
+        uint64 drawnPages = 0;
+        // 마지막 Update가 고른 것이다. Complete가 drawnPages에 더한다.
+        uint32 updatedPages = 0;
     };
 
     // level의 페이지 사각형이다. 끝은 넣지 않는다.

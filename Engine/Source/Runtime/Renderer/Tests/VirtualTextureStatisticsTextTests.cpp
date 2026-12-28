@@ -128,6 +128,15 @@ TEST(VirtualTextureStatisticsText_SaysWhyThereIsNothing) {
     render::PostCanvasText canvas;
     REQUIRE(render::AddVirtualTextureStatisticsText(canvas, Screen, report) == 2);
     CHECK(TextOf(canvas, 1) == "Not supported on this device");
+    // 셰이더를 열지 못한 것은 장치 탓이 아니다.
+    report.hasShaders = false;
+    canvas.Clear();
+    REQUIRE(render::AddVirtualTextureStatisticsText(canvas, Screen, report) == 2);
+    CHECK(TextOf(canvas, 1) == "Not supported on this device");
+    report.isSupported = true;
+    canvas.Clear();
+    REQUIRE(render::AddVirtualTextureStatisticsText(canvas, Screen, report) == 2);
+    CHECK(TextOf(canvas, 1) == "The shaders are not available (see the log)");
     // 끈 것을 먼저 적는다.
     report.isEnabled = false;
     canvas.Clear();

@@ -323,6 +323,29 @@ TEST(EditorFramework_SceneViewRegistryReleaseDuringNotify) {
     CHECK(first.drawn == 2);
 }
 
+// 자리 잡지 않은 view의 알림은 그 view의 공급자에만 간다. 그 사이 놓은 등록이면 아무 일도 없다.
+TEST(EditorFramework_SceneViewRegistryViewUnsettled) {
+    WorldPair worlds;
+    REQUIRE(worlds.ok);
+    SystemAllocator allocator;
+    SceneViewRegistry registry(allocator);
+    CountingProvider first(1.0);
+    CountingProvider second(2.0);
+    auto tokenFirst = registry.Add(*worlds.a, first);
+    auto tokenSecond = registry.Add(*worlds.a, second);
+    REQUIRE(tokenFirst && tokenSecond);
+    render::ViewDesc views[ViewSlots];
+    REQUIRE(registry.FillViews(*worlds.a, Span<render::ViewDesc>(views, ViewSlots)) == 2);
+    registry.NotifyDrawn();
+
+    registry.NotifyViewUnsettled(views[1].id);
+    CHECK(first.changed == 0 && second.changed == 1);
+    registry.NotifyViewUnsettled(render::ViewId{});
+    tokenSecond.Value().Reset();
+    registry.NotifyViewUnsettled(views[1].id);
+    CHECK(first.changed == 0 && second.changed == 1);
+}
+
 // 장면 바뀜 알림은 NoteScene으로 그 장면 id를 적은 공급자에만 간다. 적기 전·모르는 장면·놓은
 // 등록은 알림이 없다. 다시 적으면 새 id를 따른다.
 TEST(EditorFramework_SceneViewRegistrySceneChanged) {

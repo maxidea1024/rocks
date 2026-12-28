@@ -678,8 +678,11 @@ TEST(VirtualTextureGpu_FeedbackRowsFollowTheViews) {
     // 판이 장치의 한도를 넘으면 칸 하나가 맡는 화면이 넓어진다: 64 / 5 = 12칸.
     bench.graphs.device.MutableCaps().limits.textureSize2D = 64;
     const IntVec2 wide[] = {IntVec2(300, 200)};
+    CHECK(bench.textures.FeedbackLap(GpuScene) == 16 * 16);
     REQUIRE(bench.Frame(id, wide));
     CHECK(bench.feedback.constants.virtualTextureFeedbackSelection.x == 32);
+    CHECK(bench.textures.FeedbackLap(GpuScene) == 32 * 32);
+    CHECK(bench.textures.FeedbackLap(GpuOtherScene) == 16 * 16);
 }
 
 TEST(VirtualTextureGpu_ResizesThePool) {

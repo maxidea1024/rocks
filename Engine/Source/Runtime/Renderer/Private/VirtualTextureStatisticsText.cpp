@@ -95,6 +95,11 @@ uint32 AddVirtualTextureStatisticsText(PostCanvasText& canvas, IntVec2 size,
         return lines.Write(canvas, size);
     }
 
+    if (!report.hasShaders) {
+        lines.Add(TextColor, "The shaders are not available (see the log)");
+        return lines.Write(canvas, size);
+    }
+
     const VirtualTextureStatistics none;
     const VirtualTextureStatistics& counts =
         report.statistics != nullptr ? *report.statistics : none;

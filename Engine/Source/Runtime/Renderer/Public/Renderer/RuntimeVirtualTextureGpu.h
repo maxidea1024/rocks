@@ -11,6 +11,7 @@
 #include <Renderer/RuntimeVirtualTextureBindings.h>
 #include <Renderer/RuntimeVirtualTextureFeedback.h>
 #include <Renderer/RuntimeVirtualTexturePageGpu.h>
+#include <Renderer/RuntimeVirtualTextureProgress.h>
 #include <Renderer/RuntimeVirtualTextureWaits.h>
 #include <Renderer/RuntimeVirtualTextures.h>
 #include <Renderer/VirtualTextureGpu.h>
@@ -70,6 +71,9 @@ public:
     // 이 장치에서 쓸 수 있는가다. 셰이더가 닫혔거나, 픽셀 단계의 저장 이미지(피드백), target마다의
     // 블렌드, compute 가운데 하나라도 없으면 거짓이다.
     bool IsSupported(const graphics::Device& device) const noexcept;
+
+    // 셰이더와 상관없이 장치가 허락하는지다.
+    static bool IsDeviceSupported(const graphics::Device& device) noexcept;
 
     // 다음 Update부터 쓴다.
     void SetSettings(const RuntimeVirtualTextureSettings& settings) noexcept {
@@ -167,6 +171,9 @@ public:
     const RuntimeVirtualTextureWaits& Waits() const noexcept {
         return waits_;
     }
+
+    // 장면의 가상 텍스처가 자리 잡는 일이 어디까지 갔는지다. 그래프의 결과를 알린 뒤에 읽는다.
+    RuntimeVirtualTextureProgress Progress(const RenderSceneId& scene) const noexcept;
 
     // 장면의 가상 텍스처가 더 바뀔 일이 없는지다(4.6절). 덜 그린 페이지도 없어야 한다.
     bool IsSettled(const RenderSceneId& scene, uint32 cleanBoards) const noexcept {

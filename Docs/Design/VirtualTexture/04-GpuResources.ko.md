@@ -140,4 +140,10 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
 
 `VirtualTextureStatistics`(요청한 페이지와 없던 페이지, 만들고 다시 그리고 이어 고친 타일, 버린 것과 미룬 것)와 `VirtualTexturePoolStatistics`(풀마다 쓰는 타일과 잠근 타일과 mip bias)다. `render.virtual_texture.stats`를 켜면 화면에 글자로 보인다(9.1.5절).
 
-**자리 잡음**(`RuntimeVirtualTextureGpu::IsSettled`). 다시 그릴 것과 임시 타일(6.6절)이 없고, 피드백이 한 바퀴(칸² 프레임) 도는 동안 없는 페이지가 한 번도 나오지 않으면 자리 잡은 것이다. 한 프레임은 픽셀의 1/256만 보므로 한 번 깨끗한 것으로는 모자란다. 그 사이에 이 장면의 타일이 빠지면 처음부터 다시 센다. 카메라를 옮긴 쪽은 다시 세기를 직접 부른다(`RestartCleanFeedback`). 머티리얼이 n번 읽으면 n바퀴, 두 level을 섞는 view는 그 두 배가 필요하다. 화면 자체 시험과 캡처는 시간을 재지 않고 이 값을 기다린다. 시험은 `feedback_tile_size`를 4로 낮춰 한 바퀴를 16프레임으로 줄인다.
+**자리 잡음**(`RuntimeVirtualTextureGpu::IsSettled`). 다시 그릴 것과 임시 타일(6.6절)이 없고, 피드백이 한 바퀴(칸² 프레임) 도는 동안 없는 페이지가 한 번도 나오지 않으면 자리 잡은 것이다. 한 프레임은 픽셀의 1/256만 보므로 한 번 깨끗한 것으로는 모자란다. 그 사이에 이 장면의 타일이 빠지면 처음부터 다시 센다. 카메라를 옮긴 쪽은 다시 세기를 직접 부른다(`RestartCleanFeedback`). 머티리얼이 n번 읽으면 n바퀴, 두 level을 섞는 view는 그 두 배가 필요하다. 화면 자체 시험과 캡처는 시간을 재지 않고 이 값을 기다린다. 시험은 `feedback_tile_size`를 4로 낮춰 한 바퀴를 16프레임으로 줄인다. 화면이 커서 판이 장치의 한도를 넘으면 칸을 넓히므로 한 바퀴도 길어진다(`VirtualTextureGpu::FeedbackLap`).
+
+**바뀔 때만 그리는 화면.** Realtime을 끈 에디터 viewport는 바뀔 때 한 번만 그린다. 필요한 페이지는 그린 화면의 피드백으로만 알 수 있으므로, 그대로 두면 흐린 페이지가 남는다. 그래서 렌더 lane이 그런 view(`ViewDesc::realtimeUpdate`가 거짓)를 자리 잡을 때까지 더 그리게 한다.
+
+- `RuntimeVirtualTextureUnsettledViews`가 view마다 센다. 카메라나 장면이 바뀐 뒤 한 바퀴를 다 그렸고 장면이 자리 잡았으면 끝난다. 페이지가 하나도 그려지지 않은 채 두 바퀴가 지나면 그만둔다(풀이 모자라거나 머티리얼을 만들지 못한 장면). 다른 까닭으로 그 view를 다시 그리면 처음부터 센다.
+- 결과는 게임 lane으로 돌아간다: `RendererLaneScenes::ViewsToRedraw` → `SceneLaneRenderer::TakeViewsToRedraw` → 셸의 `SceneViewRegistry::NotifyViewUnsettled`(그 view의 공급자에 `OnSceneChanged`). 답을 기다리는 동안 셸은 오래 쉬지 않는다(`LaneSceneRenderer::IsWaitingForViews`).
+- 가상 텍스처가 없는 장면은 전과 같다. 게임 화면은 매 프레임 그리므로 상관없다.
