@@ -1,5 +1,5 @@
-// Polyte culling의 버퍼 배치다(Docs/Design/Polyte 5.4절). 채우는 쪽과 읽는 쪽은 Renderer/PolyteCullGpu와
-// Polyte/Polyte*Cull.rsf다.
+// Polyte culling의 버퍼 배치다(Docs/Design/Polyte 5.4절). 채우는 쪽과 읽는 쪽은
+// Renderer/PolyteCullGpu와 Polyte/Polyte*Cull.rsf다.
 #pragma once
 
 #include "ShaderStaticAssert.h"
@@ -20,7 +20,7 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteCullMain = 1u;
 // 보류한 것을 현재 HZB로 다시 본다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteCullPost = 2u;
 
-// ---- view 표(PolyteCullViews): view마다 float4 열일곱 ----
+// ---- view 표(PolyteCullViews): view마다 float4 스물하나 ----
 // 행렬 넷은 translated world → clip의 행이다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewClip = 0u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewPreviousClip = 4u;
@@ -37,9 +37,12 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteViewSizes = 13u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewPreviousSizes = 14u;
 // 투영의 M22·M32(xy)와 이전 프레임의 값(zw)이다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewProjection = 15u;
-// HZB의 mip 수와 이전 HZB의 mip 수다.
+// HZB의 mip 수, 이전 HZB의 mip 수, 그리기 거리를 재는 카메라 수(0이면 재지 않는다)다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewMips = 16u;
-ROCKS_POLYTE_CULL_CONSTANT PolyteViewFloat4Count = 17u;
+// 그 카메라들의 위치다(현재 카메라에 상대적인 world, xyz).
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewCullCameras = 17u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewCullCameraLimit = 4u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewFloat4Count = 21u;
 // 플래그: 직교 투영, 가까운 평면으로 자르지 않는다(직교만), 이전 HZB가 있다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewOrtho = 1u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewNoNearClip = 2u;
@@ -92,10 +95,15 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteStateLevelEnd = 13u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateInstances = 14u;
 // 머티리얼 래스터의 목록 하나에 넣으려 한 항목 수다(Main과 Post 가운데 큰 값). 용량을 넘을 수 있다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateMaterialClusters = 15u;
-// 보이는 목록에 든 cluster의 삼각형 수다(소프트웨어, 하드웨어 — 통계). 2^32를 넘으면 처음으로 돌아간다.
+// 보이는 목록에 든 cluster의 삼각형 수다(소프트웨어, 하드웨어 — 통계). 2^32를 넘으면 처음으로
+// 돌아간다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateSoftwareTriangles = 16u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateHardwareTriangles = 17u;
-ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 18u;
+// 변위 tessellation의 patch 목록(나눌 것과 완성한 것 가운데 큰 값)과 작은 삼각형 목록에 넣으려 한
+// 수다(Main과 Post 가운데 큰 값 — 9.4절). 용량을 넘을 수 있다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteStatePatches = 18u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateMicroTriangles = 19u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 20u;
 
 // ---- PolyteCullArgsCompute가 만드는 인자(root 상수 polyteControl.z) ----
 ROCKS_POLYTE_CULL_CONSTANT PolyteArgsPostInstances = 0u;
@@ -105,9 +113,10 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteArgsClusters = 2u;
 // CS 셋의 그룹 하나가 맡는 thread 수다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteCullGroupSize = 64u;
 
-ROCKS_SHADER_STATIC_ASSERT(PolyteViewFloat4Count == PolyteViewMips + 1u,
-                           "the mip counts are the last row of a view");
-ROCKS_SHADER_STATIC_ASSERT(PolyteStateHardwareTriangles < PolyteStateWords,
+ROCKS_SHADER_STATIC_ASSERT(PolyteViewFloat4Count ==
+                               PolyteViewCullCameras + PolyteViewCullCameraLimit,
+                           "the distance cameras are the last rows of a view");
+ROCKS_SHADER_STATIC_ASSERT(PolyteStateMicroTriangles < PolyteStateWords,
                            "every counter needs a place in the state buffer");
 
 #undef ROCKS_POLYTE_CULL_CONSTANT

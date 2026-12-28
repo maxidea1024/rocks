@@ -13,6 +13,9 @@ LayeredNode ProbeNode(float coverage, float3 throughput, float3 transmittance, f
     node.throughput = throughput;
     node.transmittance = transmittance;
     node.variance = variance;
+    node.thickness = 0.0;
+    node.topCoverage = 0.0;
+    node.topRoughness = 0.0;
     return node;
 }
 

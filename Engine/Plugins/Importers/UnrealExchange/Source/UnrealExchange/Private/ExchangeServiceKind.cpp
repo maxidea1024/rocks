@@ -10,14 +10,19 @@
 #include <UnrealExchange/UnrealAnimSequenceImporter.h>
 #include <UnrealExchange/UnrealBlendSpaceImporter.h>
 #include <UnrealExchange/UnrealCurveFloatImporter.h>
+#include <UnrealExchange/UnrealIkRetargeterImporter.h>
+#include <UnrealExchange/UnrealIkRigImporter.h>
 #include <UnrealExchange/UnrealSkeletalMeshImporter.h>
+#include <UnrealExchange/UnrealSkeletalMeshLodSettingsImporter.h>
 #include <UnrealExchange/UnrealSkeletonImporter.h>
+#include <UnrealExchange/UnrealGrassTypeImporter.h>
 #include <UnrealExchange/UnrealMaterialFunctionImporter.h>
 #include <UnrealExchange/UnrealMaterialFunctionInstanceImporter.h>
 #include <UnrealExchange/UnrealMaterialImporter.h>
 #include <UnrealExchange/UnrealMaterialInstanceImporter.h>
 #include <UnrealExchange/UnrealParameterCollectionImporter.h>
 #include <UnrealExchange/UnrealPhysicalMaterialImporter.h>
+#include <UnrealExchange/UnrealPhysicalMaterialMaskImporter.h>
 #include <UnrealExchange/UnrealPhysicsAssetImporter.h>
 #include <UnrealExchange/UnrealStaticMeshImporter.h>
 #include <UnrealExchange/UnrealTextureImporter.h>
@@ -130,7 +135,7 @@ Result<void> BuildOptions(const ExchangeKindRequest& request, const ExchangeAsse
         const ExchangeDependency& dependency = asset.dependencies[index];
         // 순서를 정하지 않는 대상은 아직 임포트하지 않았을 수 있다. 넣으면 저장한 기록이 순서에
         // 따라 달라진다.
-        if (!IsExchangeReferenceTarget(dependency.targetClass)) {
+        if (!IsExchangeReferenceTarget(asset.exchangeClass, dependency.targetClass)) {
             continue;
         }
 
@@ -194,6 +199,8 @@ StringView ExchangeServiceImporterName(ExchangeClass type) noexcept {
         return UnrealPhysicalMaterialImporterName;
     case ExchangeClass::PhysicsAsset:
         return UnrealPhysicsAssetImporterName;
+    case ExchangeClass::LandscapeGrassType:
+        return UnrealGrassTypeImporterName;
     case ExchangeClass::MaterialFunction:
         return UnrealMaterialFunctionImporterName;
     case ExchangeClass::MaterialParameterCollection:
@@ -211,6 +218,14 @@ StringView ExchangeServiceImporterName(ExchangeClass type) noexcept {
     case ExchangeClass::AimOffsetBlendSpace:
     case ExchangeClass::AimOffsetBlendSpace1D:
         return UnrealBlendSpaceImporterName;
+    case ExchangeClass::IKRigDefinition:
+        return UnrealIkRigImporterName;
+    case ExchangeClass::IKRetargeter:
+        return UnrealIkRetargeterImporterName;
+    case ExchangeClass::SkeletalMeshLodSettings:
+        return UnrealSkeletalMeshLodSettingsImporterName;
+    case ExchangeClass::PhysicalMaterialMask:
+        return UnrealPhysicalMaterialMaskImporterName;
     default:
         break;
     }

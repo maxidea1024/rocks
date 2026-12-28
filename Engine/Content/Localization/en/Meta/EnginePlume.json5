@@ -8,6 +8,10 @@
       "source": "Simulate the effect on its own instead of in a batch.",
       "context": "rocks::EffectComponent::forceSolo_ Help"
     },
+    "0aab1e2f-d00c-61eb-b677-a79cdd766751": {
+      "source": "Two Player Vertical",
+      "context": "rocks::PlumeSplitScreenType::TwoPlayerVertical DisplayName"
+    },
     "0d1e9100-69fe-945f-3177-5fbbf7ef3c18": {
       "source": "Occlusion query mode of the effect.",
       "context": "rocks::EffectComponent::occlusionQueryMode Help"
@@ -40,6 +44,10 @@
       "source": "Custom Time Dilation",
       "context": "rocks::EffectComponent::customTimeDilation_ DisplayName"
     },
+    "1e187e4e-fd6f-f892-0c30-48bb7c762d27": {
+      "source": "Four Player Grid",
+      "context": "rocks::PlumeSplitScreenType::FourPlayerGrid DisplayName"
+    },
     "1efceda2-722f-d2f4-3de0-d70de4666f2e": {
       "source": "System",
       "context": "rocks::EffectComponent::system_ DisplayName"
@@ -47,6 +55,14 @@
     "21d5725e-0995-9a16-b9ff-b9cb40fe30c3": {
       "source": "Plume system the component simulates.",
       "context": "rocks::EffectComponent::system_ Help"
+    },
+    "2418b74b-62c2-d178-0e55-cbbec25df54f": {
+      "source": "Debug Draw Port",
+      "context": "rocks::DebugDrawPort DisplayName"
+    },
+    "28d719c7-6ec1-558a-9a13-07fbe7755e3c": {
+      "source": "Require Current Frame Data",
+      "context": "rocks::CameraPort::requireCurrentFrameData DisplayName"
     },
     "28edb5a2-c4ac-9439-e4ac-7dde4ecc1c0b": {
       "source": "Parameter Overrides",
@@ -67,6 +83,10 @@
     "334553cb-0def-5a4f-5a1f-803c9f2aaec2": {
       "source": "Offset added to the deterministic random seed.",
       "context": "rocks::EffectComponent::randomSeedOffset Help"
+    },
+    "3390b6d0-98fc-2700-fd40-6e995c8a5e2a": {
+      "source": "None",
+      "context": "rocks::PlumeSplitScreenType::None DisplayName"
     },
     "3550d239-290c-adf8-bf46-12d1d731ad16": {
       "source": "Always Disabled",
@@ -95,6 +115,10 @@
     "43f7bb68-ee62-3e6a-6289-ed6dcdcaec7f": {
       "source": "Treat the effect as a local player effect.",
       "context": "rocks::EffectComponent::forceLocalPlayerEffect Help"
+    },
+    "45189ec7-9984-2784-73c0-449fa3ab3d9a": {
+      "source": "Two Player Horizontal",
+      "context": "rocks::PlumeSplitScreenType::TwoPlayerHorizontal DisplayName"
     },
     "4605d900-6550-b42b-9b77-e817c0572d77": {
       "source": "LOD distance used to preview the effect in the editor.",
@@ -152,13 +176,13 @@
       "source": "Snap to Target",
       "context": "rocks::EffectAttachLocation::SnapToTarget DisplayName"
     },
-    "6c7af65b-cebe-940f-753c-85702f0db365": {
-      "source": "Rendering",
-      "context": "Category Rendering"
-    },
     "6ee0b334-85c3-8352-e97d-f3cd1c538f00": {
       "source": "Always Enabled",
       "context": "rocks::EffectOcclusionQueryMode::AlwaysEnabled DisplayName"
+    },
+    "714e0199-a2ac-c1b3-aa8d-530ab0b61e42": {
+      "source": "Three Player Horizontal",
+      "context": "rocks::PlumeSplitScreenType::ThreePlayerHorizontal DisplayName"
     },
     "71bcafdd-ac5f-6961-a9a8-42f346813162": {
       "source": "Tick Count",
@@ -179,6 +203,10 @@
     "8086cabf-fa25-2b4d-9edd-8eeea9a0db16": {
       "source": "Effect Occlusion Query Mode",
       "context": "rocks::EffectOcclusionQueryMode DisplayName"
+    },
+    "80e639db-94de-f692-f785-81cb6f62279e": {
+      "source": "Override Max Line Instances",
+      "context": "rocks::DebugDrawPort::overrideMaxLineInstances DisplayName"
     },
     "87468b2d-4b5e-fa4b-36f7-9e57a5ad6eb0": {
       "source": "Destroy the component when the effect completes.",
@@ -212,6 +240,10 @@
       "source": "Tick Behavior",
       "context": "rocks::EffectComponent::tickBehavior_ DisplayName"
     },
+    "989058ee-9041-10ff-7047-17d0b1e0d96d": {
+      "source": "Four Player Vertical",
+      "context": "rocks::PlumeSplitScreenType::FourPlayerVertical DisplayName"
+    },
     "99a01c66-481a-430f-9ba3-16a0caeab0fb": {
       "source": "Allow Scalability",
       "context": "rocks::EffectComponent::allowScalability DisplayName"
@@ -220,13 +252,25 @@
       "source": "Effect Warmup Override",
       "context": "rocks::EffectWarmupOverride DisplayName"
     },
+    "9e006756-659a-26fd-f77d-7fa637278b64": {
+      "source": "Three Player Grid",
+      "context": "rocks::PlumeSplitScreenType::ThreePlayerGrid DisplayName"
+    },
     "a240e27e-267b-8478-bd56-4487b7f4937f": {
       "source": "Draw the effect while it seeks.",
       "context": "rocks::EffectComponent::canRenderWhileSeeking Help"
     },
+    "a3be00d0-2ccd-233f-6cba-2617e1de889e": {
+      "source": "Four Player Horizontal",
+      "context": "rocks::PlumeSplitScreenType::FourPlayerHorizontal DisplayName"
+    },
     "a75460f1-c3fe-e1f7-ce03-fb3e0550308f": {
       "source": "Effect",
       "context": "rocks::EffectComponent DisplayName"
+    },
+    "a8be0411-92c2-d68a-e8c7-2ea441033272": {
+      "source": "Three Player Favor Bottom",
+      "context": "rocks::PlumeSplitScreenType::ThreePlayerFavorBottom DisplayName"
     },
     "ac42d809-2ec9-a815-b005-bff7b11355be": {
       "source": "Most simulation time spent seeking in one frame. Zero or less seeks to the end.",
@@ -235,6 +279,10 @@
     "b500bf4f-de92-2bf8-4fc6-8286c8792764": {
       "source": "Always advance the desired age in seek delta steps.",
       "context": "rocks::EffectComponent::lockDesiredAgeToSeekDelta Help"
+    },
+    "b539e6a2-fd63-f4ae-ac93-ed4c8995fadc": {
+      "source": "Three Player Vertical",
+      "context": "rocks::PlumeSplitScreenType::ThreePlayerVertical DisplayName"
     },
     "b8ccb9bb-9496-1bcb-ea0a-a5844396305a": {
       "source": "Lock Desired Age to Seek Delta",
@@ -288,9 +336,17 @@
       "source": "Seek Delta",
       "context": "rocks::EffectComponent::seekDelta DisplayName"
     },
+    "dbe6e44e-4711-5905-d4d5-b67a42464575": {
+      "source": "Plume Split Screen Type",
+      "context": "rocks::PlumeSplitScreenType DisplayName"
+    },
     "df34967a-f5ca-d904-4651-2b86e58a9b3e": {
       "source": "Can Render While Seeking",
       "context": "rocks::EffectComponent::canRenderWhileSeeking DisplayName"
+    },
+    "e6e20e40-e19b-1758-cd2b-035b2bf16fb6": {
+      "source": "Player Controller Index",
+      "context": "rocks::CameraPort::playerControllerIndex DisplayName"
     },
     "e7585d98-345f-c51f-4958-0052c501b942": {
       "source": "Effect Tick Behavior",
@@ -307,6 +363,14 @@
     "ec69be22-b1d6-3e43-9885-c5098223d67e": {
       "source": "Use Component Tick Group",
       "context": "rocks::EffectTickBehavior::UseComponentTickGroup DisplayName"
+    },
+    "eea30cfe-865e-f4d5-148a-2328389b2231": {
+      "source": "Camera Port",
+      "context": "rocks::CameraPort DisplayName"
+    },
+    "ef9d03ac-3d4a-3da8-c437-c40fa3180871": {
+      "source": "Three Player Favor Top",
+      "context": "rocks::PlumeSplitScreenType::ThreePlayerFavorTop DisplayName"
     },
     "f33efafe-be91-be3b-93cc-03ccc0b125c6": {
       "source": "Force First",

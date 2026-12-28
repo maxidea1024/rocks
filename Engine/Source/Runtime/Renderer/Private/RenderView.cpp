@@ -13,6 +13,7 @@
 #include <Renderer/PostLens.h>
 #include <Renderer/PostMotionBlur.h>
 #include <Renderer/CustomDepth.h>
+#include <Renderer/ReflectionMixing.h>
 #include <Renderer/TemporalAA.h>
 #include <Renderer/TemporalSuperResolutionMath.h>
 #include <Renderer/ViewResolution.h>
@@ -228,6 +229,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return reason;
     }
 
+    if (const char* reason = ValidateReflectionMixingSettings(desc.reflectionMixingSettings)) {
+        return reason;
+    }
+
     // NaN도 거부한다(53.8절 FU8).
     // 엔진의 super resolution은 AA 방식이 고른다(54.0절 TSD2).
     if (desc.post.temporalUpscaler == TemporalUpscalerMethod::SuperResolution) {
@@ -296,6 +301,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "indirect lighting color or intensity is not finite";
     }
 
+    if (static_cast<uint8>(desc.post.radia.rayLighting) > LastRadiaRayLightingMode) {
+        return "unknown Radia ray lighting mode";
+    }
+
     if (!IsFiniteRadiaSettings(desc.post.radia)) {
         return "a Radia setting is not finite";
     }
@@ -314,12 +323,20 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "unknown distance field visualization";
     }
 
+    if (static_cast<uint8>(desc.raySceneVisualization) > LastRaySceneVisualization) {
+        return "unknown ray scene visualization";
+    }
+
     if (static_cast<uint8>(desc.radiaVisualization) > LastRadiaVisualization) {
         return "unknown Radia visualization";
     }
 
     if (static_cast<uint8>(desc.polyteVisualization) > LastPolyteVisualization) {
         return "unknown Polyte visualization";
+    }
+
+    if (static_cast<uint8>(desc.layeredVisualization) > LastLayeredVisualization) {
+        return "unknown layered surface visualization";
     }
 
     // Wireframe 배경(42.5c절 RN6c)이다.
@@ -349,8 +366,13 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "terrain forced LOD is below -1";
     }
 
-    if (desc.post.pathTracingSamplesPerPixel == 0) {
+    if (desc.post.pathTracing.samplesPerPixel == 0) {
         return "path tracing samples per pixel is zero";
+    }
+
+    if (!math::IsFinite(desc.post.pathTracing.maxPathIntensity) ||
+        desc.post.pathTracing.maxPathIntensity < 0.0f) {
+        return "path tracing max path intensity is not finite or is negative";
     }
 
     if (!math::IsFinite(desc.lodDistanceFactor) || desc.lodDistanceFactor < 0.0) {
@@ -393,12 +415,16 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.id = desc.id;
     view.projection = desc.projection;
     view.renderPath = desc.renderPath;
+    view.pathTraced = desc.renderMode == RenderMode::PathTracing;
     view.post = desc.post;
-    // 편집 보기 모드 파생값(42.5a절 RN6a — UE EngineShowFlagOverride: Unlit·Wireframe은 Lighting·
-    // PostProcessing 끔)이다.
+    // 편집 보기 모드 파생값(42.5a절 RN6a — UE EngineShowFlagOverride: Unlit·Wireframe·Lightmap
+    // Density·Lightmap Texels·Stationary Light Overlap은 Lighting·PostProcessing 끔)이다.
     view.viewMode = desc.viewMode;
-    view.lighting =
-        desc.viewMode != RenderViewMode::Unlit && desc.viewMode != RenderViewMode::Wireframe;
+    view.lighting = desc.viewMode != RenderViewMode::Unlit &&
+                    desc.viewMode != RenderViewMode::Wireframe &&
+                    desc.viewMode != RenderViewMode::LightmapDensity &&
+                    desc.viewMode != RenderViewMode::LightmapTexels &&
+                    desc.viewMode != RenderViewMode::StationaryLightOverlap;
     view.postProcessing = view.lighting;
     // 이어서 갱신하지 않는 view는 표본을 쌓을 프레임이 없다(UE
     // FSceneView::SetupAntiAliasingMethod).
@@ -409,6 +435,11 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.directLighting = view.lighting && desc.viewMode != RenderViewMode::Reflections;
     view.wireframe = desc.viewMode == RenderViewMode::Wireframe;
     view.wireframeBackground = desc.wireframeBackground;
+    // 두 모드는 pass가 같고 셰이더가 viewMode로 색을 가른다(42.5g절).
+    view.lightmapDensity = desc.viewMode == RenderViewMode::LightmapDensity ||
+                           desc.viewMode == RenderViewMode::LightmapTexels;
+    view.stationaryLightOverlap = desc.viewMode == RenderViewMode::StationaryLightOverlap;
+    view.showVolumeLightmapSamples = desc.showVolumeLightmapSamples && view.lighting;
     view.forcedLod = desc.forcedLod;
     if (!view.lighting) {
         view.post.ambientOcclusionIntensity = 0.0f;
@@ -435,11 +466,15 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.visualizeReprojection = desc.visualizeReprojection;
     view.visualizeSuperResolution = desc.visualizeSuperResolution;
     view.distanceFieldVisualization = desc.distanceFieldVisualization;
+    view.raySceneVisualization = desc.raySceneVisualization;
     view.radiaVisualization = desc.radiaVisualization;
     view.polyteVisualization = desc.polyteVisualization;
+    view.layeredVisualization = desc.layeredVisualization;
+    view.layeredVisualizationPixel = desc.layeredVisualizationPixel;
     view.cameraMotionBlur = desc.cameraMotionBlur;
     view.motionBlurSettings = desc.motionBlurSettings;
     view.customDepthSettings = desc.customDepthSettings;
+    view.reflectionMixingSettings = desc.reflectionMixingSettings;
     view.postMaterialSettings = desc.postMaterialSettings;
     view.post.motionBlur = ResolveMotionBlurSettings(desc.motionBlurSettings, desc.post.motionBlur);
     view.lensDistortion = desc.lensDistortion;
@@ -504,7 +539,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.offlineRender = desc.offlineRender;
     view.visualizeLocalExposure = desc.visualizeLocalExposure;
     // UE bVisualizeHDR = VisualizeHDR && !Wireframe(PostProcessing.cpp:492).
-    view.visualizeHdr = desc.visualizeHdr && !view.wireframe;
+    view.visualizeHdr = desc.visualizeHdr && !view.IsViewModePass();
     view.subsurfaceMode = !desc.subsurfaceScatteringPass ? SubsurfaceMode::Bypass
                           : desc.subsurfaceHalfRes       ? SubsurfaceMode::HalfRes
                                                          : SubsurfaceMode::FullRes;
@@ -764,7 +799,7 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
         (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular | ViewFlagDeferred
                                                     : 0u) |
         (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u) |
-        (current.indirectLighting.gi == DynamicGiMethod::Radia ? ViewFlagRadiaGather : 0u);
+        (GathersIndirectDiffuse(current.indirectLighting.gi) ? ViewFlagRadiaGather : 0u);
     out.viewMode = static_cast<uint32>(current.viewMode);
     // 간접광 배율 셋(35.2절 RS11a — UE
     // IndirectLightingColorScale·PrecomputedIndirect*ColorScale)이다.

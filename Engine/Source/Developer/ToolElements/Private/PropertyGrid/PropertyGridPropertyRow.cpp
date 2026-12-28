@@ -82,7 +82,7 @@ TextLiteral ContainerCountFormat(PropertyGridContainerKind kind) noexcept {
 }
 
 // 배열 원소 메뉴 글자다(UE PropertyEditorModule 원소 메뉴).
-constexpr TextLiteral GridElementInsert = Loc("ToolElements.PropertyGrid.Insert", "Insert");
+constexpr TextLiteral GridElementInsert = PropertyGridInsertElementLabel;
 constexpr TextLiteral GridElementDelete = ui::CommonText::Delete;
 constexpr TextLiteral GridElementDuplicate = ui::CommonText::Duplicate;
 // 원소 이름의 대괄호는 번역하지 않는다.
@@ -666,6 +666,14 @@ Result<void> PropertyGridPropertyRow::AddLead(PropertyGrid& grid, const Property
             // 섞임에서 누르면 켜짐이다(CheckBox가 미정 → Checked로 바꾼다 — 35.12절).
             source->OnEditConditionChanged(key, state == CheckState::Checked);
         }));
+    if (data.editConditionToolTip != nullptr && !data.editConditionToolTip->IsEmpty()) {
+        built = SetTextToolTip(*editCondition_, allocator, grid.SharedShaper(),
+                               *data.editConditionToolTip);
+        if (!built) {
+            return built;
+        }
+    }
+
     return target.TryAddSlot(editCondition_, {.before = grid.Spacing().expanderPadding,
                                               .alignment = StackAlignment::Center});
 }
@@ -811,21 +819,22 @@ Result<void> PropertyGridPropertyRow::ApplyState(const PropertyGridItem& data) n
     const bool conditionOn = condition != CheckState::Unchecked;
     const bool active = data.enabled && conditionOn;
     const bool editable = active && !data.readOnly;
+    const bool toggleable = !data.readOnly || data.editConditionWhenReadOnly;
     if (editCondition_) {
         // SetState는 OnChanged를 부르지 않는다(사용자 조작만 알린다).
         if (auto state = editCondition_->SetState(condition); !state) {
             return state;
         }
 
-        editCondition_->SetEnabled(data.enabled && !data.readOnly);
+        editCondition_->SetEnabled(data.enabled && toggleable);
     }
 
     if (reset_) {
         // 읽기 전용 행도 자리는 두되 보이지 않는다(UE 1157–1161행 — 자리 유지 모드라 다르지 않으면
         // 단추가 빈 아이콘·비활성이다). 다를 때도 편집할 수 없으면 끈다.
-        const bool differs = !data.readOnly && (data.differsFromDefault || data.customResetVisible);
+        const bool differs = toggleable && (data.differsFromDefault || data.customResetVisible);
         reset_->SetDiffers(differs);
-        reset_->SetEnabled(differs && editable);
+        reset_->SetEnabled(differs && active);
     }
 
     // 이름·값은 편집 조건이 꺼졌거나 비활성이면 흐리게(UE 436–453·548–557행) — 체크 상자만 남는다.

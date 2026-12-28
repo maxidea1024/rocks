@@ -36,6 +36,10 @@
       "source": "Color Track Updated",
       "context": "rocks::TimelineComponent::colorTrackUpdated DisplayName"
     },
+    "0359fd59-8023-ac58-c689-405efa3851e6": {
+      "source": "Spline Boundary Max",
+      "context": "rocks::SplineMeshComponent::splineBoundaryMax_ DisplayName"
+    },
     "03ac44c1-3cc6-87a0-8986-ecf85d937d20": {
       "source": "Polyte Pixel Programmable Distance",
       "context": "rocks::SkinnedMeshComponent::nanitePixelProgrammableDistance_ DisplayName"
@@ -128,6 +132,10 @@
       "source": "Animation State Changed",
       "context": "rocks::SkeletalMeshComponent::animationStateChanged DisplayName"
     },
+    "10443a55-e644-c280-c785-8630fc47c93c": {
+      "source": "Spline Boundary Min",
+      "context": "rocks::SplineMeshComponent::splineBoundaryMin_ DisplayName"
+    },
     "1150282e-522a-cb17-1c8d-f6684320c686": {
       "source": "Overridden Light Map Res",
       "context": "rocks::StaticMeshComponent::overriddenLightMapRes_ DisplayName"
@@ -184,6 +192,10 @@
       "source": "Finished",
       "context": "rocks::TimelineComponent::finished DisplayName"
     },
+    "19c12d1b-8466-82f1-72cf-b2faa9a44145": {
+      "source": "Z",
+      "context": "rocks::SplineMeshAxis::Z DisplayName"
+    },
     "1a2c5dac-8fea-c89e-9876-fba4f8525dfa": {
       "source": "Frustum Color",
       "context": "rocks::DrawFrustumComponent::frustumColor_ DisplayName"
@@ -235,6 +247,10 @@
     "20209bf0-a366-04b8-384d-3fe732e9d74b": {
       "source": "Always Tick Pose",
       "context": "rocks::VisibilityBasedPoseTick::AlwaysTickPose DisplayName"
+    },
+    "2024328f-3cf0-1fd4-3cb2-77c098de9f78": {
+      "source": "End Pos",
+      "context": "rocks::SplineMeshParams::endPos DisplayName"
     },
     "21546364-5546-cc69-1c5d-8d473b6081f7": {
       "source": "Disable Anim Dynamics Anim Node",
@@ -304,6 +320,14 @@
       "source": "Lod Sync Target",
       "context": "rocks::LodSyncTarget DisplayName"
     },
+    "3057095f-0598-0dd8-7aec-5d4eda062e48": {
+      "source": "Start Scale",
+      "context": "rocks::SplineMeshParams::startScale DisplayName"
+    },
+    "3176fac4-f757-a489-c3ef-0c140b8bc414": {
+      "source": "Position along the forward axis of the mesh that is placed at the end of the spline. When both boundaries are equal, the mesh bounds are used.",
+      "context": "rocks::SplineMeshComponent::splineBoundaryMax_ Help"
+    },
     "33184e11-5590-5ab7-3e7d-c150977b9254": {
       "source": "Is Screen Size Scaled",
       "context": "rocks::ArrowComponent::screenSizeScaled_ DisplayName"
@@ -344,6 +368,10 @@
       "source": "Draw Frustum",
       "context": "rocks::DrawFrustumComponent DisplayName"
     },
+    "39bf1d5b-f35d-4dfe-e60d-fe90a1e23c40": {
+      "source": "Spline Mesh",
+      "context": "rocks::SplineMeshComponent DisplayName"
+    },
     "3a5e2e61-8434-aa0c-01d2-9efae8f2cd9f": {
       "source": "Option",
       "context": "rocks::LodSyncTarget::option DisplayName"
@@ -367,6 +395,10 @@
     "3b945af2-9521-e05e-cf78-f91238e2c202": {
       "source": "Texels with alpha below this value are not drawn.",
       "context": "rocks::BillboardComponent::opacityMaskReference_ Help"
+    },
+    "3bb8475f-c6fc-c21a-ffcc-7bbfa437d43c": {
+      "source": "Do not cook collision for the bent mesh. Turn on when nothing collides with it.",
+      "context": "rocks::SplineMeshComponent::neverNeedsCookedCollisionData_ Help"
     },
     "3c0a092d-0070-734a-3c4e-93be80ea3eed": {
       "source": "Component Reset",
@@ -396,6 +428,10 @@
       "source": "Curve Asset",
       "context": "rocks::TimelineVectorTrack::curveAsset DisplayName"
     },
+    "3fb747da-95ce-9661-da32-800c89ed96a1": {
+      "source": "Spline Mesh",
+      "context": "Category Spline Mesh"
+    },
     "400e7d8e-f583-5345-e2a8-d3669e5f6902": {
       "source": "Enabled",
       "context": "rocks::SkinCacheUsage::Enabled DisplayName"
@@ -416,6 +452,10 @@
       "source": "Texture Streaming",
       "context": "Category Texture Streaming"
     },
+    "42c5dad4-a012-6f1d-f79d-ca44423a7229": {
+      "source": "Spline Params",
+      "context": "rocks::SplineMeshComponent::splineParams_ DisplayName"
+    },
     "43698394-360c-052c-fe25-9bfa9a06d6b2": {
       "source": "Render Static",
       "context": "rocks::SkinnedMeshComponent::renderStatic_ DisplayName"
@@ -428,6 +468,10 @@
       "source": "All Animation Compositions Ended",
       "context": "rocks::SkeletalMeshComponent::allAnimationCompositionsEnded DisplayName"
     },
+    "4571e5c2-8d57-fb0d-bb89-e547c19e3258": {
+      "source": "End Offset",
+      "context": "rocks::SplineMeshParams::endOffset DisplayName"
+    },
     "457cc27c-d607-bffe-3e1a-ae940da565ec": {
       "source": "Cloth Velocity Scale",
       "context": "rocks::SkeletalMeshComponent::clothVelocityScale_ DisplayName"
@@ -435,6 +479,10 @@
     "46610987-05b3-d85e-1a53-12941c08c867": {
       "source": "Position",
       "context": "rocks::TimelineComponent::position_ DisplayName"
+    },
+    "46a454fb-cd57-2860-db2b-b1b714710877": {
+      "source": "Axis of the mesh that follows the spline.",
+      "context": "rocks::SplineMeshComponent::forwardAxis_ Help"
     },
     "46c678ce-c142-58ff-d267-c44d3308f3ca": {
       "source": "Event Key Reached",
@@ -496,6 +544,14 @@
       "source": "Script Animation State Changed",
       "context": "rocks::SkeletalMeshComponent::scriptAnimationStateChanged DisplayName"
     },
+    "5332ba1e-a72b-51e4-58cb-549c5cef48b9": {
+      "source": "Polyte Cluster Bounds Scale",
+      "context": "rocks::SplineMeshParams::polyteClusterBoundsScale DisplayName"
+    },
+    "53b5a6d1-cde1-2c1e-8532-617161988c57": {
+      "source": "End Scale",
+      "context": "rocks::SplineMeshParams::endScale DisplayName"
+    },
     "53daa8c6-f2ca-054e-2792-e37878964551": {
       "source": "Animation Single Node",
       "context": "rocks::AnimationMode::AnimationSingleNode DisplayName"
@@ -528,6 +584,10 @@
       "source": "Skip Simulating Bones",
       "context": "rocks::KinematicBonesUpdateToPhysics::SkipSimulatingBones DisplayName"
     },
+    "58be389e-5e63-77d5-c3ee-054f823b32ec": {
+      "source": "Never Needs Cooked Collision Data",
+      "context": "rocks::SplineMeshComponent::neverNeedsCookedCollisionData_ DisplayName"
+    },
     "59264b14-ab40-edee-61ff-5e3c6c6aff99": {
       "source": "Post Process Graph",
       "context": "rocks::SkeletalMeshComponent::postProcessGraph_ DisplayName"
@@ -535,6 +595,10 @@
     "599c728e-70df-eeaa-60a8-47c8a5f54789": {
       "source": "Culling",
       "context": "Category Culling"
+    },
+    "59aa24a3-bb2c-cd07-23db-8524c614bdbe": {
+      "source": "Spline Mesh Axis",
+      "context": "rocks::SplineMeshAxis DisplayName"
     },
     "5c0c02ab-7fdb-1a4d-ed44-e213612936d5": {
       "source": "Ignore Leader Pose Component LOD",
@@ -551,6 +615,10 @@
     "5cc35eec-1089-055a-2c34-fcecdd6b8aa3": {
       "source": "Physical Animation",
       "context": "rocks::PhysicalAnimationComponent DisplayName"
+    },
+    "5cc40ffc-e208-92b2-0e14-2e56145149c5": {
+      "source": "Start Roll",
+      "context": "rocks::SplineMeshParams::startRoll DisplayName"
     },
     "5db0f7ca-c83e-0326-945b-6bb7932fa2d9": {
       "source": "Animation Composition Change Kind",
@@ -665,7 +733,7 @@
       "context": "rocks::LodSyncOption::Passive DisplayName"
     },
     "6c765ffb-8712-b66e-8d4b-cb5c095360e7": {
-      "source": "Seed of the per instance random value.",
+      "source": "Seed of the per instance random value. 0 derives a fixed seed from the actor and the component.",
       "context": "rocks::InstancedStaticMeshComponent::instancingRandomSeed_ Help"
     },
     "6ca2eada-45b7-52dd-2e77-e178a849c74c": {
@@ -708,6 +776,14 @@
       "source": "LOD to draw plus one. Zero picks the LOD by screen size.",
       "context": "rocks::SkinnedMeshComponent::forcedLodModel_ Help"
     },
+    "7413eb62-01f0-48d3-0d1e-652a78db8a8d": {
+      "source": "Ease roll, scale and offset in and out instead of blending them linearly.",
+      "context": "rocks::SplineMeshComponent::smoothInterpRollScale_ Help"
+    },
+    "7569455c-dddb-d8e1-6c53-22926f5b8b11": {
+      "source": "Direction that tells which way is up for the cross section. Must not run along the spline.",
+      "context": "rocks::SplineMeshComponent::splineUpDir_ Help"
+    },
     "75ae4167-b048-f2c7-3d58-fdca6aa880b8": {
       "source": "Color Tracks",
       "context": "rocks::TimelineComponent::colorTracks_ DisplayName"
@@ -731,6 +807,10 @@
     "76cc48bc-0966-2e74-7cf8-8aed87ee7674": {
       "source": "Section",
       "context": "rocks::AnimationCompositionChange::section DisplayName"
+    },
+    "76ccf5f5-8ea2-ba28-0787-df6a453d729b": {
+      "source": "Spline Mesh Params",
+      "context": "rocks::SplineMeshParams DisplayName"
     },
     "76e74162-eac0-0524-d7a9-859aa5f1658d": {
       "source": "GPU skin cache use per LOD. Missing entries mean Auto.",
@@ -756,6 +836,10 @@
       "source": "Float Track Updated",
       "context": "rocks::TimelineComponent::floatTrackUpdated DisplayName"
     },
+    "79bcaa86-0531-729f-b1ce-4fe774bf15f3": {
+      "source": "Position along the forward axis of the mesh that is placed at the start of the spline. When both boundaries are equal, the mesh bounds are used.",
+      "context": "rocks::SplineMeshComponent::splineBoundaryMin_ Help"
+    },
     "79fcf091-58b5-e3a1-41b1-76058ee45333": {
       "source": "Instance Min Draw Distance",
       "context": "rocks::InstancedStaticMeshComponent::instanceMinDrawDistance_ DisplayName"
@@ -772,6 +856,10 @@
       "source": "Weight",
       "context": "rocks::AnimationCompositionScriptStatus::weight DisplayName"
     },
+    "7b0da0bd-d7da-56ff-75c8-4a000936f6a3": {
+      "source": "X",
+      "context": "rocks::SplineMeshAxis::X DisplayName"
+    },
     "7b838515-ad37-8e98-c843-b25ee60be2be": {
       "source": "Invalid Options",
       "context": "rocks::AnimationCompositionNotStartedReason::InvalidOptions DisplayName"
@@ -779,6 +867,10 @@
     "7ba2e09c-9833-71bd-8088-8b982c26662d": {
       "source": "Force Ref Pose",
       "context": "rocks::SkeletalMeshComponent::forceRefPose_ DisplayName"
+    },
+    "7c3e62cb-52c3-3af8-5fc0-e18849d5d09f": {
+      "source": "Start Pos",
+      "context": "rocks::SplineMeshParams::startPos DisplayName"
     },
     "7d5ed593-3ae0-316d-5ae1-94848c75e35e": {
       "source": "Collides the cloth with nearby static geometry.",
@@ -799,6 +891,10 @@
     "800ad363-b3f4-197f-772f-b8e7bd014f5a": {
       "source": "Custom Lod Mapping",
       "context": "rocks::LodSyncComponent::customLodMapping_ DisplayName"
+    },
+    "807318bd-9972-3204-66ba-99b30ca439f5": {
+      "source": "Forward Axis",
+      "context": "rocks::SplineMeshComponent::forwardAxis_ DisplayName"
     },
     "807f5d0b-59a5-1d69-0290-193fda38d664": {
       "source": "Override Min LOD",
@@ -924,6 +1020,10 @@
       "source": "Strength Multiplier",
       "context": "rocks::PhysicalAnimationComponent::strengthMultiplier_ DisplayName"
     },
+    "989e3d29-7e6a-5771-7be3-d9de2d47f44d": {
+      "source": "Scale of the Polyte cluster bounds. Raise it when parts of a strongly bent mesh disappear.",
+      "context": "rocks::SplineMeshParams::polyteClusterBoundsScale Help"
+    },
     "9978042b-d464-f48f-d4ca-8ab5440c0333": {
       "source": "Physics Transform Update Mode",
       "context": "rocks::PhysicsTransformUpdateMode DisplayName"
@@ -931,6 +1031,10 @@
     "9acf7680-9199-34d2-f8ad-3e1830213478": {
       "source": "Left of the texture rectangle in texels.",
       "context": "rocks::BillboardComponent::u_ Help"
+    },
+    "9b0d1f30-a7ca-a043-ddce-a3804af03801": {
+      "source": "Spline Up Dir",
+      "context": "rocks::SplineMeshComponent::splineUpDir_ DisplayName"
     },
     "9b61cd49-f76a-035a-817b-94ee415ef258": {
       "source": "Lod Sync Option",
@@ -947,6 +1051,10 @@
     "9e3b9bf1-7f12-968d-11d4-2fa78c0f282b": {
       "source": "Skin Weight Profile on Render Thread",
       "context": "rocks::SkinnedMeshComponent::skinWeightProfileOnRenderThread_ DisplayName"
+    },
+    "9e7cbed2-d2c1-0cb4-60ec-22c4ef4b5470": {
+      "source": "Start Offset",
+      "context": "rocks::SplineMeshParams::startOffset DisplayName"
     },
     "9f298a2c-2981-0381-5492-6d67d01fe39f": {
       "source": "Propagate Curves to Followers",
@@ -1096,6 +1204,10 @@
       "source": "Billboard",
       "context": "rocks::BillboardComponent DisplayName"
     },
+    "ba913837-b543-0331-2cd2-ac1c5cb7abbe": {
+      "source": "End Tangent",
+      "context": "rocks::SplineMeshParams::endTangent DisplayName"
+    },
     "bb2912b8-04f8-4acb-8eee-cdee2c523c4d": {
       "source": "Physics Transform Update Mode",
       "context": "rocks::SkeletalMeshComponent::physicsTransformUpdateMode_ DisplayName"
@@ -1128,6 +1240,10 @@
       "source": "Track Name",
       "context": "rocks::TimelineVectorTrack::trackName DisplayName"
     },
+    "bfe2bee9-444e-57b7-0e95-d9c14d606000": {
+      "source": "Smooth Roll And Scale",
+      "context": "rocks::SplineMeshComponent::smoothInterpRollScale_ DisplayName"
+    },
     "c02612c1-9cb3-699b-72e2-a30db7d8f9d6": {
       "source": "Cloth Blend Weight",
       "context": "rocks::SkeletalMeshComponent::clothBlendWeight_ DisplayName"
@@ -1144,6 +1260,10 @@
       "source": "Animation Mode",
       "context": "rocks::AnimationMode DisplayName"
     },
+    "c1efa49c-ca06-eb9f-57c1-859764bbfb92": {
+      "source": "Start Tangent",
+      "context": "rocks::SplineMeshParams::startTangent DisplayName"
+    },
     "c1fb5dfc-537d-ba30-8b6f-dc3129760f3a": {
       "source": "Skeletal Mesh Component",
       "context": "rocks::SkeletalMeshActor::skeletalMeshComponent DisplayName"
@@ -1151,6 +1271,10 @@
     "c2ed57ad-bedb-eb27-e30c-8c6a1799908c": {
       "source": "Custom Data",
       "context": "rocks::InstancedStaticMeshComponent::perInstanceSmCustomData_ DisplayName"
+    },
+    "c413d414-8d55-4c81-3748-42fef86925fd": {
+      "source": "IAnimation Input Source",
+      "context": "rocks::IAnimationInputSource DisplayName"
     },
     "c4377766-edd0-e3dd-b998-4c02b8e3dfa0": {
       "source": "Animation Composition Status",
@@ -1235,6 +1359,10 @@
     "cd433c92-9409-616c-108b-824787f6a79d": {
       "source": "Force Disable Polyte",
       "context": "rocks::StaticMeshComponent::forceDisableNanite_ DisplayName"
+    },
+    "cd49d385-1861-c4e5-82c7-f474c0bcf721": {
+      "source": "Y",
+      "context": "rocks::SplineMeshAxis::Y DisplayName"
     },
     "cd9deb99-fd4e-d606-97de-c3e1aa50eb75": {
       "source": "Allow Cloth Actors",
@@ -1367,10 +1495,6 @@
     "e842cfe4-da47-906f-bc4c-ee50e28ebfe1": {
       "source": "Name",
       "context": "rocks::AnimationGraphParameterValue::name DisplayName"
-    },
-    "e8a7afd0-46a5-4fc4-4356-9fd3865e0104": {
-      "source": "Optimization",
-      "context": "Category Optimization"
     },
     "e9227470-78d9-5f5b-420a-30ca6d1bc103": {
       "source": "Disallow Polyte",
@@ -1520,13 +1644,13 @@
       "source": "Timeline Float Track",
       "context": "rocks::TimelineFloatTrack DisplayName"
     },
+    "fdd32a35-e510-586d-1d30-4f634dd9363e": {
+      "source": "End Roll",
+      "context": "rocks::SplineMeshParams::endRoll DisplayName"
+    },
     "fddf34af-0e25-f4bc-02dd-f375bc26e1f5": {
       "source": "Time",
       "context": "rocks::SkeletalMeshClipEvent::time DisplayName"
-    },
-    "ff06dffb-9a75-4dc0-7d88-7b057cc48475": {
-      "source": "Ray Tracing",
-      "context": "Category Ray Tracing"
     }
   }
 }

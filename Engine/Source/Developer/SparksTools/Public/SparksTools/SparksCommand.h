@@ -6,9 +6,9 @@
 #include <Core/Text/StringView.h>
 #include <Platform/File.h>
 
-// `sparks` CLI의 명령 실행이다(Docs/Design/SparksTools.ko.md 2절 — LC8). 프로그램 `sparks`는 표준
-// 스트림에 쓰는 출력 대상으로 이 함수를 부르고, 시험은 버퍼에 쓰는 출력 대상으로 같은 프로세스에서
-// 부른다.
+// `sparks` CLI의 명령 실행이다(Docs/Design/SparksTools/02-StagesStructure.ko.md 2절 — LC8).
+// 프로그램 `sparks`는 표준 스트림에 쓰는 출력 대상으로 이 함수를 부르고, 시험은 버퍼에 쓰는 출력
+// 대상으로 같은 프로세스에서 부른다.
 //
 // 사용 예:
 //   class Console final : public sparks::tools::CommandOutput { ... };

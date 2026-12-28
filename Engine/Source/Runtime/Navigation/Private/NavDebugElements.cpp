@@ -3,6 +3,7 @@
 #include "NavDebugCollection.h"
 #include "NavDynamicState.h"
 #include "NavElementCollection.h"
+#include "NavSampleRange.h"
 
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
@@ -61,6 +62,51 @@ bool IsCurrent(const NavDebugCollection& collection, const NavDynamicState& stat
                                        math::Square(fillDistance * CollectionMarginRatio));
 }
 
+// viewer의 면 거리(제곱) 안에 드는 삼각형을 그린다. 0이면 모두다. batcher가 가득 차 넣지 못했으면
+// 거짓이다.
+bool DrawInputTriangle(const Vec3d& a, const Vec3d& b, const Vec3d& c, const Vec3d& viewer,
+                       double limitSquared, LineBatcher& out) noexcept {
+    if (limitSquared != 0.0 &&
+        HorizontalDistanceSquared(TriangleBounds(a, b, c), viewer) > limitSquared) {
+        return true;
+    }
+
+    const usize count = out.Triangles().Size();
+    out.DrawTriangle(a, b, c, CollectedGeometryColor, DebugDepthGroup::World, InputLifeTime,
+                     LineBatcherNoBatchId);
+    return out.Triangles().Size() != count;
+}
+
+// heightfield에서 viewer 둘레의 칸을 그린다. 구멍 칸은 뺀다. 반환은 DrawInputTriangle과 같다.
+bool DrawInputHeightfield(const NavHeightfield& field, const Vec3d& viewer, double fillDistance,
+                          LineBatcher& out) noexcept {
+    NavSampleRange range;
+    if (!range.Find(field, BoxAround(viewer, fillDistance))) {
+        return true;
+    }
+
+    const double limitSquared = math::Square(fillDistance);
+    for (uint32 y = range.minY; y < range.maxY; ++y) {
+        for (uint32 x = range.minX; x < range.maxX; ++x) {
+            if (field.IsHole(x, y)) {
+                continue;
+            }
+
+            // 대각선은 tile을 짓는 삼각형과 같다(SliceHeightfield).
+            const Vec3d p0 = field.WorldSample(x, y);
+            const Vec3d p1 = field.WorldSample(x + 1, y);
+            const Vec3d p2 = field.WorldSample(x, y + 1);
+            const Vec3d p3 = field.WorldSample(x + 1, y + 1);
+            if (!DrawInputTriangle(p0, p1, p3, viewer, limitSquared, out) ||
+                !DrawInputTriangle(p0, p3, p2, viewer, limitSquared, out)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 Result<bool> UpdateDebugCollection(World& world, const PhysicsSettings& physics,
@@ -101,14 +147,17 @@ void DrawDebugCollection(const NavDebugCollection& collection, const Vec3d& view
     const Array<Vec3d>& vertices = collection.geometry.vertices;
     const Array<uint32>& indices = collection.geometry.indices;
     for (usize i = 0; i + 2 < indices.Size(); i += 3) {
-        const Vec3d& a = vertices[indices[i]];
-        const Vec3d& b = vertices[indices[i + 1]];
-        const Vec3d& c = vertices[indices[i + 2]];
-        if (collection.fillDistance == 0.0 ||
-            HorizontalDistanceSquared(TriangleBounds(a, b, c), viewer) <=
-                math::Square(collection.fillDistance)) {
-            out.DrawTriangle(a, b, c, CollectedGeometryColor, DebugDepthGroup::World, InputLifeTime,
-                             LineBatcherNoBatchId);
+        if (!DrawInputTriangle(vertices[indices[i]], vertices[indices[i + 1]],
+                               vertices[indices[i + 2]], viewer,
+                               math::Square(collection.fillDistance), out)) {
+            return;
+        }
+    }
+
+    // 큰 지형은 칸이 수천만이다. batcher가 차면 남은 칸을 보지 않는다.
+    for (const NavHeightfield& field : collection.geometry.heightfields) {
+        if (!DrawInputHeightfield(field, viewer, collection.fillDistance, out)) {
+            return;
         }
     }
 }

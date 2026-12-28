@@ -361,6 +361,11 @@ void NetConnection::ProcessPacket(const NetReceivedPacket& packet, NetTick tick)
     receiveAddress_ = packet.address;
     if (!history_.TryBegin(packet.number)) {
         stats_.Add(StatPacketLate);
+        // 상대는 ACK를 부르는 패킷만 손실로 센다. 나머지까지 알리면 진짜 손실이 가려진다.
+        if (IsBodyAckEliciting(Span<const uint8>(packet.body, packet.bodyBytes))) {
+            history_.CountLate();
+        }
+
         return;
     }
 
@@ -405,6 +410,18 @@ void NetConnection::ProcessPacket(const NetReceivedPacket& packet, NetTick tick)
         // 서버가 보낸 것은 내 receiverIndex를 알아야 만들 수 있다.
         peerConfirmed_ = true;
     }
+}
+
+bool NetConnection::IsBodyAckEliciting(Span<const uint8> body) noexcept {
+    NetFrameReader frames(body);
+    NetFrameView frame;
+    while (frames.Next(frame)) {
+        if (IsAckEliciting(frame.kind)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool NetConnection::ReadBody(Span<const uint8> body, uint64 receiveNs, bool& eliciting) noexcept {
@@ -495,7 +512,8 @@ void NetConnection::CountRetry() noexcept {
     // 상대에게는 손실로만 보이므로 여기서 알리지 않으면 까닭을 찾을 수 없다.
     if (++retryRun_ == RetriesBeforeWarning) {
         Log::Warning(LogNetConn,
-                     "Connection {Id} could not take {Count} packets in a row. Is memory short?",
+                     "Connection {Id} could not take {Count} packets in a row. Memory is short, or "
+                     "the queue of the layer that reads them stays full",
                      id_, retryRun_);
     }
 }
@@ -518,6 +536,7 @@ void NetConnection::MoveTo(const NetAddress& address) noexcept {
     remote_ = address;
     // 다른 길이므로 잰 값이 맞지 않는다. 옛 주소로 보낸 것의 결말도 새 길의 값에 넣지 않는다.
     pathStartNs_ = nowNs_;
+    ledger_.StartPath();
     lossRun_ = 0;
     rtt_.Reset();
     loss_.Reset();
@@ -574,9 +593,9 @@ bool NetConnection::HandleAck(const NetAckFrame& frame, uint64 receiveNs) noexce
     }
 
     if (result.unknownCount != 0) {
-        // 손실로 본 것이 도착했다. 손실률에서 뺀다.
+        // 손실로 본 것이 도착했다. 손실률에서 뺀다. 옛 경로로 보낸 것은 손실률에 없다(MoveTo).
         stats_.Add(StatPacketAckUnknown, result.unknownCount);
-        loss_.AddLate(receiveNs, result.unknownCount);
+        loss_.AddLate(receiveNs, result.lateCount);
     }
 
     if (result.hasConfirmedAck) {
@@ -601,6 +620,14 @@ bool NetConnection::HandleAck(const NetAckFrame& frame, uint64 receiveNs) noexce
 
         rtt_.AddSample(result.largestSentNs, receiveNs, delayNs);
         stats_.Set(StatConnAckDelayMs, ToMilliseconds(delayNs));
+    }
+
+    if (result.hasConfirmation && receiveNs > result.earliestSentNs) {
+        rtt_.AddConfirmation(receiveNs - result.earliestSentNs, receiveNs);
+    }
+
+    if (result.isForgotten) {
+        rtt_.AddForgottenArrival(receiveNs);
     }
 
     return true;
@@ -950,8 +977,9 @@ usize NetConnection::BuildPacket(uint64 nowNs, NetTick tick, NetStatBlock& lane,
         }
     }
 
+    // 다음 송신까지 두면 약속한 지연을 넘길 ACK는 지금 보낸다.
     if (packet.FrameCount() == optionalFrames &&
-        !history_.IsAckDue(nowNs, NetMsToNs(settings_.ackDelayMs))) {
+        !history_.IsAckDue(nowNs + budget_.IntervalNs(), NetMsToNs(settings_.ackDelayMs))) {
         more = false;
         return 0;
     }

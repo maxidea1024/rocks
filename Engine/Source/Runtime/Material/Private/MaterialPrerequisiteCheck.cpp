@@ -34,39 +34,9 @@ Result<void> AddUses(Array<MaterialPrerequisiteUse>& out, Span<const Use> uses) 
     return Result<void>::Success();
 }
 
-bool AnySet(Span<const MaterialAssetReference> references) noexcept {
-    for (const MaterialAssetReference& reference : references) {
-        if (!reference.IsNull()) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 // Optional override는 값이 있으면(없음으로 덮기 포함) 쓰인 것이다.
 bool HasOverride(const Optional<MaterialAssetReference>& reference) noexcept {
     return reference.HasValue();
-}
-
-bool SameDisplacement(const material::MaterialDisplacementTraits& left,
-                      const material::MaterialDisplacementTraits& right) noexcept {
-    return left.enableTessellation == right.enableTessellation &&
-           left.magnitude == right.magnitude && left.center == right.center &&
-           left.enableFade == right.enableFade &&
-           left.fadeStartSizePixels == right.fadeStartSizePixels &&
-           left.fadeEndSizePixels == right.fadeEndSizePixels;
-}
-
-// 블렌드 모드 값의 선행이다(Renderer 14.2절 후속 값 — AlphaHoldout은 46.7절 HO4부터 렌더러가
-// 그린다).
-MaterialPrerequisite BlendModePrerequisite(BlendMode mode) noexcept {
-    switch (mode) {
-    case BlendMode::TranslucentColoredTransmittance:
-        return MaterialPrerequisite::ColoredTransmittance;
-    default:
-        return MaterialPrerequisite::None;
-    }
 }
 
 } // namespace
@@ -74,8 +44,6 @@ MaterialPrerequisite BlendModePrerequisite(BlendMode mode) noexcept {
 Result<void> CollectUsedPrerequisites(const MaterialBase& base,
                                       Array<MaterialPrerequisiteUse>& out) noexcept {
     const Use uses[] = {
-        {!base.specularProfiles.IsEmpty(), MaterialPrerequisite::SpecularProfile,
-         "specularProfiles"},
         {!base.neuralProfile.IsNull(), MaterialPrerequisite::NeuralProfile, "neuralProfile"},
     };
     return AddUses(out, uses);
@@ -88,22 +56,13 @@ Result<void> CollectUsedPrerequisites(const Material& material,
         return base;
     }
 
-    const BlendMode blend = material.traits.blendMode;
-    const MaterialPrerequisite blendPrerequisite = BlendModePrerequisite(blend);
     const Use uses[] = {
-        {!material.physicalMaterialMask.IsNull(), MaterialPrerequisite::PhysicalMaterial,
-         "physicalMaterialMask"},
         {!material.renderTracePhysicalMaterials.IsEmpty(), MaterialPrerequisite::PhysicalMaterial,
          "renderTracePhysicalMaterials"},
-        {AnySet(material.physicalMaterialMap), MaterialPrerequisite::PhysicalMaterial,
-         "physicalMaterialMap"},
         {!material.virtualizedGeometryOverride.IsNull(), MaterialPrerequisite::VirtualizedGeometry,
          "virtualizedGeometryOverride"},
-        {!SameDisplacement(material.traits.displacement, material::MaterialDisplacementTraits{}),
-         MaterialPrerequisite::VirtualizedGeometry, "traits.displacement"},
         {material.traits.relaxVirtualTextureRestrictions, MaterialPrerequisite::VirtualTexture,
          "traits.relaxVirtualTextureRestrictions"},
-        {blendPrerequisite != MaterialPrerequisite::None, blendPrerequisite, "traits.blendMode"},
     };
     return AddUses(out, uses);
 }
@@ -115,32 +74,14 @@ Result<void> CollectUsedPrerequisites(const MaterialInstance& instance,
         return base;
     }
 
-    const material::MaterialTraitOverrides& traits = instance.traitOverrides;
-    const bool displacement =
-        traits.enableTessellation.HasValue() || traits.displacementMagnitude.HasValue() ||
-        traits.displacementCenter.HasValue() || traits.enableDisplacementFade.HasValue() ||
-        traits.displacementFadeStartSizePixels.HasValue() ||
-        traits.displacementFadeEndSizePixels.HasValue();
-    const MaterialPrerequisite blendPrerequisite =
-        traits.blendMode.HasValue() ? BlendModePrerequisite(traits.blendMode.Value())
-                                    : MaterialPrerequisite::None;
     const Use uses[] = {
         {!instance.textureCollectionOverrides.IsEmpty(), MaterialPrerequisite::TextureCollection,
          "textureCollectionOverrides"},
         {!instance.virtualTextureOverrides.IsEmpty(), MaterialPrerequisite::VirtualTexture,
          "virtualTextureOverrides"},
         {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides"},
-        {!instance.physicalMaterialMask.IsNull(), MaterialPrerequisite::PhysicalMaterial,
-         "physicalMaterialMask"},
-        {AnySet(instance.physicalMaterialMap), MaterialPrerequisite::PhysicalMaterial,
-         "physicalMaterialMap"},
         {HasOverride(instance.virtualizedGeometryOverride),
          MaterialPrerequisite::VirtualizedGeometry, "virtualizedGeometryOverride"},
-        {displacement, MaterialPrerequisite::VirtualizedGeometry, "traitOverrides.displacement"},
-        {HasOverride(instance.specularProfileOverride), MaterialPrerequisite::SpecularProfile,
-         "specularProfileOverride"},
-        {blendPrerequisite != MaterialPrerequisite::None, blendPrerequisite,
-         "traitOverrides.blendMode"},
     };
     return AddUses(out, uses);
 }

@@ -1,6 +1,8 @@
+#include "DistanceFieldSceneBench.h"
 #include "MeshDistanceFieldTestData.h"
 #include "RendererTestInstances.h"
 #include "RendererTestMaterials.h"
+#include "TerrainFieldTestDesc.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Math/Matrix4.h>
@@ -8,6 +10,7 @@
 #include <Core/Math/Quaternion.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <RenderBase/RenderHandle.h>
 #include <Renderer/DistanceFieldScene.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/MeshDistanceFieldStreaming.h>
@@ -26,6 +29,7 @@ using namespace rocks::render;
 
 namespace distance_field_scene_tests_file {
 
+using Bench = renderer_test::DistanceFieldBench;
 using distance_field_test::Field;
 using distance_field_test::FieldSource;
 using renderer_test::BoxMesh;
@@ -37,93 +41,6 @@ using renderer_test::TranslationOf;
 
 constexpr RenderSceneId Scene{11, 1, 0};
 constexpr uint32 FrameSlots = 2;
-// 반 크기 50 cm 구 메시 0(거리장 있음)과 메시 1(거리장 없음)이 있는 장면이다.
-struct Bench {
-    explicit Bench(uint32 capacity = 64) noexcept
-        : field(allocator), source(allocator, field), mesh(50.0), meshes(allocator),
-          materials(allocator), scene(allocator, Scene),
-          gpu(allocator, GpuSceneDesc{capacity, FrameSlots}), streaming(allocator),
-          objects(allocator) {
-        streaming.SetAtlasDepthLimit(32);
-        ready = materials.ready && field.BuildSphere(50.0, 0.8, 4, 3) &&
-                meshes.Add(BoxMeshId(), mesh.desc).IsOk() &&
-                meshes.Add(BoxMeshId(1), mesh.desc).IsOk() &&
-                streaming.Track(0, field.Desc(&source)).IsOk();
-    }
-
-    ~Bench() {
-        source.CompleteAll();
-        objects.Clear(streaming);
-        scene.Clear(meshes, materials);
-    }
-
-    // 장면만 적용한다.
-    bool ApplyScene(const SceneChangeList& changes) noexcept {
-        ++frame;
-        if (!scene.ApplyInstanceChanges(changes, meshes, materials, frame) ||
-            !gpu.Update(scene, meshes, frame)) {
-            return false;
-        }
-
-        gpu.MarkUploaded();
-        return true;
-    }
-
-    bool Apply(const SceneChangeList& changes) noexcept {
-        if (!ApplyScene(changes)) {
-            return false;
-        }
-
-        DistanceFieldSceneInput input;
-        input.views = views;
-        input.surfaceExpand = surfaceExpand;
-        return objects.Update(scene, gpu, streaming, input).IsOk();
-    }
-
-    bool Add(Span<const RenderInstanceAdd> adds) noexcept {
-        SceneChangeList changes;
-        changes.adds = adds;
-        return Apply(changes);
-    }
-
-    bool Remove(uint32 index) noexcept {
-        const RenderInstanceId id = InstanceId(index);
-        SceneChangeList changes;
-        changes.removes = Span<const RenderInstanceId>(&id, 1);
-        return Apply(changes);
-    }
-
-    bool Move(uint32 index, const Mat4d& localToWorld) noexcept {
-        RenderInstanceTransform transform;
-        transform.id = InstanceId(index);
-        transform.localToWorld = localToWorld;
-        transform.actorWorldPosition = localToWorld.GetTranslation();
-        SceneChangeList changes;
-        changes.transforms = Span<const RenderInstanceTransform>(&transform, 1);
-        return Apply(changes);
-    }
-
-    // 객체 하나의 칸이다.
-    Span<const shader::ShaderFloat4> RowOf(uint32 object) const noexcept {
-        return objects.Rows().Slice(usize{object} * DistanceFieldObjectFloat4Count,
-                                    DistanceFieldObjectFloat4Count);
-    }
-
-    SystemAllocator allocator;
-    Field field;
-    FieldSource source;
-    BoxMesh mesh;
-    RenderMeshTable meshes;
-    renderer_test::ReadyMaterials materials;
-    RenderScene scene;
-    GpuScene gpu;
-    MeshDistanceFieldStreaming streaming;
-    DistanceFieldScene objects;
-    Span<const DistanceFieldViewRange> views;
-    float surfaceExpand = 0.25f;
-    uint64 frame = 0;
-    bool ready = false;
-};
 
 // 넣는 조건 표다(37.5b절 1·3.2).
 TEST(DistanceFieldScene_IncludesContributingRows) {
@@ -773,6 +690,62 @@ TEST(RendererDistanceFields_GlobalViewsFollowTheRequests) {
     CHECK(fields.GlobalViews().Size() == 1);
     REQUIRE(bench.renderer.RemoveScene(Scene));
     CHECK(fields.GlobalViews().IsEmpty());
+}
+
+// 지형은 메시가 없어도 전역 거리장의 바뀐 자리를 낸다. 설정을 끄면 빠진다.
+TEST(RendererDistanceFields_TerrainsFollowTheScene) {
+    RendererBench bench;
+    REQUIRE(bench.ready);
+    const auto set = [&](bool terrain) noexcept {
+        RendererSystemSettings settings;
+        settings.distanceFields.global.keep = true;
+        settings.distanceFields.global.terrain = terrain;
+        bench.renderer.SetSystemSettings(settings);
+    };
+    set(true);
+    bench.renderer.SetDistanceFieldCaps(DistanceFieldCaps{true, 32, true});
+    RenderHandleTable handles(bench.allocator);
+    auto texture = handles.Reserve(RenderResourceKind::Texture);
+    REQUIRE(texture);
+    REQUIRE(handles.BindTexture(texture.Value(), graphics::TextureHandle{SlotHandle{1, 1}}));
+    const RenderMaterialAdd materialAdds[] = {
+        {renderer_test::DrawMaterialId, bench.material.Desc()}};
+    const RenderTerrainAdd adds[] = {
+        {terrain_field_test::TerrainId(0),
+         terrain_field_test::DescAt(0, RenderTextureRef{texture.Value().slot})}};
+    SceneChangeList changes;
+    changes.materialAdds = materialAdds;
+    changes.terrainAdds = adds;
+    ViewDesc view;
+    view.id = ViewId{SlotHandle{1, 1}};
+    view.renderSize = IntVec2(64, 64);
+    view.bufferSize = view.renderSize;
+    view.outputSize = view.renderSize;
+    view.nearPlane = 10.0f;
+    const auto frame = [&](const SceneChangeList& list) noexcept {
+        RendererFramePacket packet;
+        packet.scene = Scene;
+        packet.views = Span<const ViewDesc>(&view, 1);
+        packet.changes = list;
+        return bench.renderer.ApplyFrame(packet, bench.renderer.FrameNumber() + 1).IsOk();
+    };
+    REQUIRE(frame(changes));
+    RendererDistanceFields& fields = bench.renderer.DistanceFields();
+    TerrainFieldScene* terrains = fields.FindTerrains(Scene);
+    REQUIRE(terrains != nullptr);
+    CHECK(fields.HasTerrains() && terrains->WaitingCount() == 1);
+    terrains->UpdateReadiness(handles);
+    GlobalDistanceFieldViewState* state = fields.FindGlobalView(Scene, view.id);
+    REQUIRE(state != nullptr);
+    state->clipmaps.MarkBuilt();
+    REQUIRE(frame({}));
+    CHECK(terrains->Entries().Size() == 1 && terrains->ModifiedBounds().Size() == 1);
+
+    set(false);
+    REQUIRE(frame({}));
+    CHECK(!fields.HasTerrains() && terrains->ModifiedBounds().Size() == 1);
+    REQUIRE(bench.renderer.RemoveScene(Scene));
+    CHECK(fields.FindTerrains(Scene) == nullptr);
 }
 
 // 시각화를 켠 view가 필요한 거리장만 만들고, 끄면 놓는다.

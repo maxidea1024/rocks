@@ -105,6 +105,8 @@ struct InspectorBuildCustom {
     uint32 source = 0;
     StringView tag{};
     StringView field{};
+    // 하위 묶음까지의 범주 경로다(InspectorCustomRow::fieldGroup이 있는 행 — 아니면 빈 글자).
+    StringView groupPath{};
     uint32 parent = InspectorNoCustom;
     bool group = false;
     bool initiallyCollapsed = false;
@@ -213,6 +215,8 @@ public:
         bool displayOnly = false;
         bool flagReadOnly = false;
         bool topSetter = false;
+        // InstancedStruct 안인지다(경로 단계에는 표시가 없다). 배치의 후보는 그 안에 닿지 않는다.
+        bool insideInstanced = false;
         // 배치가 이 최상위 필드의 ClassReference 후보를 좁힌 클래스다(RestrictFieldClass — 없으면
         // 빈 TypeId, 아래 마디가 물려받는다).
         TypeId fieldClass{};
@@ -309,7 +313,7 @@ private:
     bool IsInitiallyCollapsed(StringView top) const noexcept;
     // source가 top 범주에 낼 행이 있는지다(있어도 짓지 못한 구획이면 빈 묶음이 될 수 있다).
     bool HasRows(uint32 source, StringView top, Span<const Entry> entries) const noexcept;
-    // 그 가운데 객체 구획이나 사용자 정의 행이 있는지다(숨긴 범주면 거짓).
+    // 그 가운데 객체 구획이나 사용자 정의 행이 있는지다(숨긴 범주의 것은 세지 않는다).
     bool HasLayoutRows(uint32 source, StringView top) const noexcept;
     Result<void> AddCategoryFields(StringView top, Span<const Entry> entries) noexcept;
     Result<void> FillCategory(uint32 category, StringView top, Span<const Entry> entries) noexcept;
@@ -323,6 +327,13 @@ private:
     Result<void> AddSections(StringView top, uint32 parent) noexcept;
     // 마디 parent에 지금 source의 top 범주 사용자 정의 행·묶음을 짓는다(기록 순서).
     Result<void> AddCustoms(StringView top, uint32 parent, bool afterFields) noexcept;
+    // 지금 source의 top 범주에서 하위 묶음에 드는 행을 그 묶음의 맨 앞에 짓는다(필드 행을 다 지은
+    // 뒤에 부른다 — 묶음의 차례는 필드가 정하고, 없는 묶음은 끝에 만든다).
+    Result<void> AddGroupedCustoms(StringView top, uint32 parent) noexcept;
+    // 행이 드는 범주의 경로다(하위 묶음에 들면 그 묶음까지).
+    StringView CustomCategory(uint32 custom) const noexcept;
+    // top 범주에 배치가 행으로 준 표시 이름이다(InspectorCustomRow::categoryName — 없으면 null).
+    const Text* CustomCategoryName(StringView top) const noexcept;
     // 지금 source의 범주 자리 이름 "{기준 타입}/{범주}[/{instance}]"를 out에 둔다.
     Result<void> AssignCategoryPath(String& out, StringView category) const noexcept;
     // 사용자 정의 기록 하나와 그 자식을 짓는다. 마디 상한에 닿았으면 거짓이다(그만 짓는다).
@@ -393,7 +404,9 @@ private:
                              uint64 seed, Frame& frame) noexcept;
     Result<void> FillElementNode(uint32 index, uint32 container, uint32 element,
                                  const Frame& frame) noexcept;
-    // 경로 단계·키를 표에 옮겨 node 경로로 둔다.
+    // 배치가 frame의 필드에 준 후보다(SetFieldOptions — 없거나 원소·InstancedStruct 안이면 null).
+    SharedPtr<InspectorFieldOptions> LayoutOptionsOf(const Frame& frame) const noexcept;
+    // 경로 단계·키를 테이블에 옮겨 node 경로로 둔다.
     Result<void> StorePath(InspectorNode& node, const Frame& frame) noexcept;
     // Set·Map 키(keyType 형식의 경로 키)의 표시 글자다(29장 ST6b3b 세부 4 — Map 원소 이름·Set 원소
     // 값 칸).

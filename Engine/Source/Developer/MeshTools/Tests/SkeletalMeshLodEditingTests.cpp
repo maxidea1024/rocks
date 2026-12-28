@@ -20,6 +20,8 @@ using rocks::test::skeletal_mesh_cook_test::Loaded;
 
 using Groups = Span<const SkeletalLodGroupNames>;
 
+constexpr AssetId ClipAsset{Guid{0x4c4f444500000000ull, 1}};
+constexpr AssetId OverrideAsset{Guid{0x4c4f444500000000ull, 2}};
 constexpr StringView BodyHat[] = {"Body", "Hat"};
 constexpr StringView HatBody[] = {"Hat", "Body"};
 constexpr StringView BodyCape[] = {"Body", "Cape"};
@@ -160,7 +162,9 @@ TEST(SkeletalMeshLodEditing_AddsLods) {
         base.weightOfPrioritization = 4.0f;
         REQUIRE(base.bonesToRemove.TryPushBack(mesh.bones.bones[3].name) &&
                 base.bonesToPrioritize.TryPushBack(mesh.bones.bones[2].name) &&
-                base.lodMaterialMap.TryPushBack(2) &&
+                base.lodMaterialMap.TryPushBack(2) && base.sectionsToPrioritize.TryPushBack(1) &&
+                base.bakePose.TryAssign(ClipAsset, "") &&
+                base.bakePoseOverride.TryAssign(OverrideAsset, "") &&
                 mesh.sectionInfo.TryPushBack(EntryFor(1, 0, 1)));
         auto grown = SetCount(mesh, 3, lost);
         REQUIRE(grown && grown.Value() && mesh.sourceLods.Size() == 3);
@@ -182,6 +186,8 @@ TEST(SkeletalMeshLodEditing_AddsLods) {
                   made.bonesToRemove[0] == mesh.bones.bones[3].name &&
                   made.bonesToPrioritize[0] == mesh.bones.bones[2].name &&
                   made.lodMaterialMap[0] == 2 && made.clothBindings.IsEmpty());
+            CHECK(made.sectionsToPrioritize.Size() == 1 && made.sectionsToPrioritize[0] == 1 &&
+                  made.bakePose.asset == ClipAsset && made.bakePoseOverride.asset == OverrideAsset);
         }
 
         const Array<int32>& map = mesh.clothing[0].lodMap;
@@ -207,6 +213,9 @@ TEST(SkeletalMeshLodEditing_AddedLodMapsMaterialsByName) {
                         mesh.sourceLods[0].lodMaterialMap.TryPushBack(1));
             }
 
+            // 섹션 0(Hat)이다. 새 LOD에서는 1이다.
+            REQUIRE(baked.sectionsToPrioritize.TryPushBack(0));
+
             const Span<const StringView> bakedNames =
                 paired ? Span<const StringView>(HatBody) : Span<const StringView>(HatCape);
             const SkeletalLodGroupNames names[] = {{.source = BodyHat, .bakedSource = {}},
@@ -217,6 +226,8 @@ TEST(SkeletalMeshLodEditing_AddedLodMapsMaterialsByName) {
                 const Array<int32>& map = mesh.sourceLods[lod].lodMaterialMap;
                 REQUIRE(map.Size() == 2 && mesh.sourceLods[lod].reduction.baseLod == 0);
                 CHECK(map[0] == (paired ? 0 : 1) && map[1] == 2);
+                const Array<int32>& priorities = mesh.sourceLods[lod].sectionsToPrioritize;
+                CHECK(priorities.Size() == 1 && priorities[0] == 1);
             }
         }));
     }
@@ -302,7 +313,10 @@ TEST(SkeletalMeshLodEditing_MovesSectionsByName) {
             REQUIRE(mesh.sectionInfo.TryPushBack(entry));
         }
 
-        REQUIRE(mesh.sourceLods[1].lodMaterialMap.TryPushBack(1));
+        REQUIRE(mesh.sourceLods[1].lodMaterialMap.TryPushBack(1) &&
+                mesh.sourceLods[1].sectionsToPrioritize.TryPushBack(0) &&
+                mesh.sourceLods[1].sectionsToPrioritize.TryPushBack(5) &&
+                mesh.sourceLods[2].sectionsToPrioritize.TryPushBack(1));
         CHECK(SkeletalMeshSectionLod(mesh, 2) == 2 && SkeletalMeshSectionLod(mesh, 3) == 2);
         // 마지막 LOD(3)의 천은 섹션 0(Hat)에 묶였다.
         REQUIRE(mesh.sourceLods[3].clothBindings.Size() == 1);
@@ -326,6 +340,10 @@ TEST(SkeletalMeshLodEditing_MovesSectionsByName) {
         const Array<int32>& map = mesh.sourceLods[1].lodMaterialMap;
         REQUIRE(map.Size() == 2);
         CHECK(map[0] == SkeletalMeshNoMaterialRemap && map[1] == 1);
+        // 우선 섹션도 이름을 따라가고, 없는 번호는 빠진다.
+        const Array<int32>& own = mesh.sourceLods[1].sectionsToPrioritize;
+        const Array<int32>& follower = mesh.sourceLods[2].sectionsToPrioritize;
+        CHECK(own.Size() == 1 && own[0] == 1 && follower.Size() == 1 && follower[0] == 0);
         REQUIRE(mesh.sourceLods[3].clothBindings.Size() == 1);
         CHECK(mesh.sourceLods[3].clothBindings[0].section == 1 && mesh.clothing[0].lodMap[3] == 1 &&
               mesh.sourceLods[0].clothBindings.Size() == 1);

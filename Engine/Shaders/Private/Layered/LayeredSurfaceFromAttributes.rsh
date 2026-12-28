@@ -25,9 +25,9 @@ struct LayeredSurfaceFrame {
     // Eye 홍채 법선과 홍채 평면 법선(world)이다. 다른 모델은 읽지 않는다.
     float3 irisNormal;
     float3 irisPlaneNormal;
-    // LayeredFlag* 표지(산란 표지는 이 파일이 더한다)와 AO다.
+    // LayeredFlag* 표지(산란 표지는 이 파일이 더한다)와 LayeredHeader::occlusionCode다.
     uint flags;
-    float ambientOcclusion;
+    float occlusionCode;
     // 색을 7:7:6 bit로 줄일 때 더하는 [0, 1) 화면 노이즈다.
     float noise;
 };
@@ -86,7 +86,7 @@ LayeredPixelData LayeredPixelFromSurface(SurfaceAttributes surface, LayeredSurfa
     LayeredHeader header;
     header.kind = LayeredKindNone;
     header.flags = frame.flags;
-    header.ambientOcclusion = frame.ambientOcclusion;
+    header.occlusionCode = frame.occlusionCode;
     header.closureCount = 1u;
     header.basisCount = 0u;
     header.basisTypes = 0u;

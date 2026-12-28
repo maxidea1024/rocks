@@ -33,8 +33,8 @@ struct MeshTrianglePoke;
 // 않은 원소는 남는다. 삼각형은 원소 셋을 모두 갖거나 하나도 갖지 않는다.
 //
 // 메시를 고치면 층도 함께 바뀐다(Docs/Design/DynamicMesh 5.5.1절).
-// 수명: 층은 MeshAttributes가 갖는다. 그 층을 없애거나 메시를 대입·CopyFrom·파괴할 때까지 포인터가
-// 유효하다.
+// 수명: 층은 MeshAttributes가 갖는다. 그 층을 없애거나 메시를 대입·CopyFrom·ReadDynamicMesh·파괴할
+// 때까지 포인터가 유효하다.
 class ROCKS_DYNAMICMESH_API MeshOverlayBase {
     struct Element {
         // 쓰는 삼각형이 없으면 InvalidMeshId다.

@@ -20,7 +20,7 @@ namespace unreal_material_instance_import {
 
 // 임포터 id·버전이다(UX4b2 1).
 constexpr Guid ImporterId{0x9d4e2b713c5a4f08ull, 0xb6e127a9c0d58f43ull};
-constexpr uint32 ImporterVersion = 1;
+constexpr uint32 ImporterVersion = 3;
 constexpr StringView AssetRoles[] = {UnrealExchangeAssetRole};
 constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
 constexpr StringView ParentKey = "Parent";
@@ -73,10 +73,6 @@ constexpr usize UserSceneTextureMemberCount =
     sizeof(UserSceneTextureMembers) / sizeof(UserSceneTextureMembers[0]);
 constexpr StringView LightmassKey = "LightmassSettings";
 constexpr StringView LightBakeField = "lightBakeOverrides";
-constexpr StringView BlendModeKey = "BlendMode";
-constexpr StringView BlendModeFlag = "bOverride_BlendMode";
-// Substrate 프로젝트에서 Rocks가 Translucent로 옮기는 UE 값이다(머티리얼 설정과 같은 경고).
-constexpr StringView ColoredTransmittanceName = "BLEND_TranslucentColoredTransmittance";
 constexpr StringView UsageValueKey = "UsageFlags";
 constexpr StringView TerrainLayersKey = "TerrainLayerWeightParameters";
 constexpr StringView EditorLayersKey = "MaterialLayers";
@@ -91,9 +87,10 @@ constexpr ExchangeSettingRow InstanceRows[] = {
     exchange_detail::Renamed("bOverridePhysMaterial", "overridePhysicalMaterial"),
     ExchangeSettingRow{"PhysMaterial", ExchangeSettingKind::Reference, 0, nullptr, 0, StringView(),
                        "physicalMaterial"},
-    exchange_detail::UnsupportedRow("PhysMaterialMask", "null"),
-    exchange_detail::UnsupportedRow("PhysicalMaterialMap",
-                                    "[null, null, null, null, null, null, null, null]"),
+    ExchangeSettingRow{"PhysMaterialMask", ExchangeSettingKind::Reference, 0, nullptr, 0,
+                       StringView(), "physicalMaterialMask"},
+    // 코드가 옮긴다(19.6절 1번).
+    exchange_detail::Row("PhysicalMaterialMap", ExchangeSettingKind::Ignore),
     exchange_detail::UnsupportedRow(
         "NaniteOverrideMaterial",
         R"({"bEnableOverride": true, "OverrideMaterialEditor": null, "OverrideMaterial": null,)"
@@ -282,8 +279,10 @@ StringView MapEnum(Span<const ExchangeSettingRow> values, StringView value) noex
 }
 
 // rows의 켜진 override를 writer의 열린 객체에 쓴다. 받지 못하는 값은 UnsupportedSetting이다.
-Result<void> WriteTraits(JsonValue source, Span<const TraitRow> rows, JsonWriter& writer,
-                         Array<ExchangeSettingWarning>& warnings) noexcept {
+// substrate는 프로젝트의 Substrate 설정이고, 색 투과 블렌드를 그대로 옮길지 정한다(머티리얼 설정과
+// 같다 — 8.8절 3번).
+Result<void> WriteTraits(JsonValue source, Span<const TraitRow> rows, bool substrate,
+                         JsonWriter& writer, Array<ExchangeSettingWarning>& warnings) noexcept {
     for (const TraitRow& row : rows) {
         const JsonValue flag = exchange_detail::Member(source, row.flag);
         if (!flag.IsBool() || !flag.GetBool()) {
@@ -313,6 +312,11 @@ Result<void> WriteTraits(JsonValue source, Span<const TraitRow> rows, JsonWriter
                 : row.kind == TraitKind::BlendMode  ? ExchangeBlendModeValues()
                                                     : ExchangeBlendableLocationValues();
             enumName = value.IsString() ? MapEnum(table, value.GetString()) : StringView();
+            if (substrate && row.kind == TraitKind::BlendMode && value.IsString() &&
+                value.GetString() == ExchangeColoredTransmittanceBlend) {
+                enumName = ExchangeColoredTransmittanceMode;
+            }
+
             valid = !enumName.IsEmpty();
             break;
         }
@@ -501,18 +505,6 @@ Result<void> UnrealMaterialInstanceImporter::Import(AssetImportContext& context)
         }
     }
 
-    // Substrate 프로젝트의 ColoredTransmittance는 Translucent로 바뀐다(머티리얼 설정과 같다).
-    const JsonValue blendFlag = exchange_detail::Member(basePropertyOverrides, BlendModeFlag);
-    const JsonValue blendValue = exchange_detail::Member(basePropertyOverrides, BlendModeKey);
-    if (options->substrate && blendFlag.IsBool() && blendFlag.GetBool() && blendValue.IsString() &&
-        blendValue.GetString() == ColoredTransmittanceName) {
-        if (auto pushed = warnings.TryPushBack(
-                Warning(AssetDiagnosticCode::UnsupportedSetting, 0, BlendModeKey));
-            !pushed) {
-            return pushed;
-        }
-    }
-
     StringBuilder<> text(allocator);
     JsonWriter writer(text);
     uint64 corruptDetail = 0;
@@ -592,13 +584,13 @@ Result<void> UnrealMaterialInstanceImporter::Import(AssetImportContext& context)
     }
 
     if (auto written = WriteTraits(basePropertyOverrides, Span<const TraitRow>(BaseTraitRows),
-                                   writer, warnings);
+                                   options->substrate, writer, warnings);
         !written) {
         return written;
     }
 
-    if (auto written =
-            WriteTraits(asset.settings, Span<const TraitRow>(InstanceTraitRows), writer, warnings);
+    if (auto written = WriteTraits(asset.settings, Span<const TraitRow>(InstanceTraitRows),
+                                   options->substrate, writer, warnings);
         !written) {
         return written;
     }
@@ -607,8 +599,8 @@ Result<void> UnrealMaterialInstanceImporter::Import(AssetImportContext& context)
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    if (auto written =
-            WriteTraits(lightmass, Span<const TraitRow>(LightmassRows), writer, warnings);
+    if (auto written = WriteTraits(lightmass, Span<const TraitRow>(LightmassRows),
+                                   options->substrate, writer, warnings);
         !written) {
         return written;
     }
@@ -636,6 +628,12 @@ Result<void> UnrealMaterialInstanceImporter::Import(AssetImportContext& context)
             allocator);
         !applied) {
         return applied;
+    }
+
+    if (auto linked = exchange_detail::ImportPhysicalMaterialMap(context, *options, asset.settings,
+                                                                 output.Value(), allocator);
+        !linked) {
+        return linked;
     }
 
     if (auto imported = exchange_detail::ImportExchangeJson(

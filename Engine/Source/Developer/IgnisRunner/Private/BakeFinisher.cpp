@@ -10,6 +10,7 @@
 #include <IgnisCore/Lightmap/BakedAllocationFile.h>
 #include <IgnisCore/Lightmap/LightmapEncode.h>
 #include <IgnisCore/Lightmap/LightmapQuantizer.h>
+#include <IgnisCore/Lightmap/LightmapTexelMarkFile.h>
 #include <IgnisCore/Lightmap/ListRelevantStaticLights.h>
 #include <IgnisCore/Lightmap/PadLightmapBorder.h>
 #include <IgnisCore/Lightmap/ResolveLightmapTexel.h>
@@ -27,6 +28,8 @@ constexpr uint64 MaxBatchTexels = 4194304;
 constexpr usize MinBatchAllocations = 16;
 constexpr usize BatchAllocationsPerThread = 2;
 constexpr usize ColorBytes = 4;
+// 한 변이 이 이하인 할당은 테두리가 없다(PadLightmapBorder).
+constexpr usize MaxSizeWithoutBorder = 2;
 // denoise하는 동안 할당의 texel 값 말고 texel마다 더 드는 메모리의 어림값이다(단위 파일·인코딩한
 // 층).
 constexpr uint64 ExtraBytesPerTexel = 64;
@@ -45,6 +48,37 @@ void StoreColor(Array<uint8>& layer, usize texel, const Color& color) noexcept {
 bool HasLight(const LightmapTexelValue& texel) noexcept {
     return texel.mapped && (texel.coefficients[LightmapHqCoefficientIndex] != Vec3() ||
                             texel.coefficients[LightmapLqCoefficientIndex] != Vec3());
+}
+
+LightmapTexelMark MarkOf(LightmapTexelState state) noexcept {
+    switch (state) {
+    case LightmapTexelState::Empty:
+        break;
+    case LightmapTexelState::Invalid:
+        return LightmapTexelMark::Invalid;
+    case LightmapTexelState::Valid:
+        return LightmapTexelMark::Valid;
+    }
+
+    return LightmapTexelMark::Empty;
+}
+
+// PadLightmapBorder가 채우는 바깥 한 줄을 표시한다.
+void MarkBorder(Span<uint8> marks, usize width, usize height) noexcept {
+    if (width <= MaxSizeWithoutBorder || height <= MaxSizeWithoutBorder) {
+        return;
+    }
+
+    constexpr auto Border = static_cast<uint8>(LightmapTexelMark::Border);
+    for (usize x = 0; x < width; ++x) {
+        marks[x] = Border;
+        marks[(height - 1) * width + x] = Border;
+    }
+
+    for (usize y = 0; y < height; ++y) {
+        marks[y * width] = Border;
+        marks[y * width + width - 1] = Border;
+    }
 }
 
 void SetChannel(Vec4& value, uint32 channel, float channelValue) noexcept {
@@ -235,7 +269,7 @@ LightmapLayers BakeFinisher::LayersOf() const noexcept {
 }
 
 ErrorCode BakeFinisher::Finish(uint32 allocation, BakeWorkSplitter& splitter) noexcept {
-    Work work{allocation, splitter, Array<LightmapTexelValue>(allocator_),
+    Work work{allocation, splitter, Array<LightmapTexelValue>(allocator_), Array<uint8>(allocator_),
               BakedAllocation(allocator_)};
     if (const ErrorCode error = MakeKey(allocation, work.baked.key); error != ErrorCode::None) {
         return error;
@@ -256,6 +290,12 @@ ErrorCode BakeFinisher::Finish(uint32 allocation, BakeWorkSplitter& splitter) no
     finished.coveredTexels = work.baked.coveredTexels;
     finished.invalidTexels = work.baked.invalidTexels;
     finished.layers = work.baked.layers;
+    // 할당 파일보다 먼저 쓴다. 할당 파일이 있으면 다시 만들지 않으므로, 사이에 멈추면 상태만 영영
+    // 없게 된다.
+    if (const ErrorCode error = WriteMarks(work, finished.hash); error != ErrorCode::None) {
+        return error;
+    }
+
     if (const ErrorCode error = input_.store.WriteAllocation(allocation, bytes.View(), allocator_);
         error != ErrorCode::None) {
         hasWriteFailed_.Store<platform::MemoryOrder::Relaxed>(true);
@@ -266,6 +306,24 @@ ErrorCode BakeFinisher::Finish(uint32 allocation, BakeWorkSplitter& splitter) no
     splitter.AddProgress(TexelCountOf(allocation) *
                          (BakeFinishWorkPerTexel - BakeFinisher_cpp::ResolveWorkPerTexel));
     return ErrorCode::None;
+}
+
+ErrorCode BakeFinisher::WriteMarks(Work& work, const ContentHash& allocation) noexcept {
+    const BakedAllocationKey& key = work.baked.key;
+    BakeFinisher_cpp::MarkBorder(work.marks.View(), key.width, key.height);
+    Array<uint8> bytes(allocator_);
+    if (auto packed = WriteLightmapTexelMarkFile({allocation, key.width, key.height},
+                                                 work.marks.View(), bytes);
+        !packed) {
+        return packed.Error();
+    }
+
+    const ErrorCode error = input_.store.WriteTexelMarks(work.allocation, bytes.View(), allocator_);
+    if (error != ErrorCode::None) {
+        hasWriteFailed_.Store<platform::MemoryOrder::Relaxed>(true);
+    }
+
+    return error;
 }
 
 ErrorCode BakeFinisher::Build(Work& work) noexcept {
@@ -334,6 +392,7 @@ ErrorCode BakeFinisher::Resolve(Work& work) noexcept {
     Array<uint32> covered(allocator_);
     Array<uint32> invalid(allocator_);
     if (!work.texels.TryResize(work.baked.TexelCount()) ||
+        !work.marks.TryResize(work.baked.TexelCount()) ||
         !covered.TryResize(sources.lightmapCount) || !invalid.TryResize(sources.lightmapCount)) {
         return ErrorCode::OutOfMemory;
     }
@@ -378,8 +437,9 @@ ErrorCode BakeFinisher::ResolveUnit(Work& work, uint32 unit, uint32& covered,
             const LightmapTexelState state = GetLightmapTexelState(values);
             covered += state != LightmapTexelState::Empty ? 1 : 0;
             invalid += state == LightmapTexelState::Invalid ? 1 : 0;
-            work.texels[static_cast<usize>(rect.y + y) * work.baked.key.width + rect.x + x] =
-                ConvertLightmapTexel(ResolveLightmapTexel(values));
+            const usize target = static_cast<usize>(rect.y + y) * work.baked.key.width + rect.x + x;
+            work.marks[target] = static_cast<uint8>(BakeFinisher_cpp::MarkOf(state));
+            work.texels[target] = ConvertLightmapTexel(ResolveLightmapTexel(values));
         }
     }
 

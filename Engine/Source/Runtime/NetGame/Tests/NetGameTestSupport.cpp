@@ -1,5 +1,7 @@
 #include "NetGameTestSupport.h"
 
+#include "../Private/NetSchemaDigest.h"
+
 #include <NetReplication/NetServerReplication.h>
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
@@ -8,6 +10,12 @@ namespace rocks::net::test::net_game {
 
 Result<void> RegisterTestModules(ModuleRegistration& modules) noexcept {
     return generated::WorldTestFixtures::RegisterModuleTypes(modules);
+}
+
+NetSessionHash SchemaHashOf(Engine& engine) noexcept {
+    NetSchemaDigest digest;
+    CHECK(digest.TryBuild(engine.Objects()));
+    return digest.Hash();
 }
 
 ObjectHandle SpawnReplicated(Table& table, ObjectHandle owner) noexcept {

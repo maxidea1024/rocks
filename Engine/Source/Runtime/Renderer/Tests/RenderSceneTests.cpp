@@ -1,3 +1,4 @@
+#include "CapturedLogs.h"
 #include "RendererTestMaterials.h"
 
 #include <Core/Diagnostics/LogSystem.h>
@@ -11,10 +12,12 @@
 #include <RenderData/RenderIdAllocator.h>
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/RenderMeshTable.h>
+#include <Renderer/GpuScene.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/SkinRecords.h>
+#include <Shared/GpuSceneLayout.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 #include <string.h>
@@ -54,72 +57,7 @@ using render::SkinRecordBoneElements;
 using render::SkinRecordElementFloats;
 using render::SkinRecordHeaderElements;
 
-// 로그 템플릿을 남기는 sink다(Manual 모드에서 Pump로 받는다).
-class TemplateCapture final : public RuntimeLogSink {
-public:
-    static constexpr uint32 MaxRecords = 64;
-    static constexpr usize TextBytes = 160;
-
-    Result<void> Write(const LogEvent& event) noexcept override {
-        if (count < MaxRecords) {
-            levels[count] = event.level;
-            const usize bytes = event.messageTemplate.ByteCount() < TextBytes - 1
-                                    ? event.messageTemplate.ByteCount()
-                                    : TextBytes - 1;
-            memcpy(templates[count], event.messageTemplate.Data(), bytes);
-            templates[count][bytes] = 0;
-            ++count;
-        }
-
-        return Result<void>::Success();
-    }
-
-    uint32 Count(LogLevel level, const char* text) const noexcept {
-        uint32 matches = 0;
-        for (uint32 index = 0; index < count; ++index) {
-            if (levels[index] == level && strcmp(templates[index], text) == 0) {
-                ++matches;
-            }
-        }
-
-        return matches;
-    }
-
-    LogLevel levels[MaxRecords]{};
-    char templates[MaxRecords][TextBytes]{};
-    uint32 count = 0;
-};
-
-// 시험 동안 Manual LogSystem에 capture를 붙여 설치한다.
-struct CapturedLogs {
-    CapturedLogs() noexcept : logs(allocator, MakeConfig()) {
-        {
-            LogSystem reset(allocator, LogSystemConfig::ForTool());
-            (void)reset.Start();
-            LogInstallScope drained(reset);
-        }
-
-        if (!logs.Start() || !logs.AddSink(capture)) {
-            platform::Fatal("Manual log system did not start");
-        }
-    }
-
-    static LogSystemConfig MakeConfig() noexcept {
-        LogSystemConfig config;
-        config.mode = LogMode::Manual;
-        config.globalMinimum = LogLevel::Debug;
-        return config;
-    }
-
-    uint32 Count(LogLevel level, const char* text) noexcept {
-        (void)logs.Pump();
-        return capture.Count(level, text);
-    }
-
-    SystemAllocator allocator;
-    TemplateCapture capture;
-    LogSystem logs;
-};
+using renderer_test::CapturedLogs;
 
 constexpr const char* SceneViolationTemplate =
     "Render scene {Command} ignored for instance {Index}:{Generation}: {Reason}";
@@ -513,6 +451,76 @@ TEST(RenderScene_SkinnedPosesAndRecords) {
           records.IsEmpty());
 }
 
+// skin 머리의 자리는 행이 살아 있는 동안 바뀌지 않고 지운 자리는 다시 쓴다. 레코드는 머리가 모두
+// 앞에 있고 빈 자리의 머리는 0이다. GPU Scene 항목이 자리 + 1을 담는다(Docs/Design/Polyte 8.5절).
+TEST(RenderScene_SkinHeadersKeepTheirSlots) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    TestMesh staticMesh;
+    SkinnedTestMesh skinnedMesh;
+    const Mat4d place = Mat4d::Translation(Vec3d(0.0, 0.0, 0.0));
+    const RenderMeshAdd meshAdds[] = {{MeshId(0), staticMesh.desc}, {MeshId(1), skinnedMesh.desc}};
+    render::RenderInstanceDesc skinned = InstanceDesc(MeshId(1), place);
+    skinned.kind = RenderInstanceKind::SkinnedMesh;
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceDesc(MeshId(0), place)},
+                                      {Instance(1), skinned},
+                                      {Instance(2), skinned},
+                                      {Instance(3), skinned}};
+    RendererFramePacket added = Packet(SceneA);
+    added.changes.meshAdds = meshAdds;
+    added.changes.adds = adds;
+    REQUIRE(renderer.ApplyFrame(added, renderer.FrameNumber() + 1));
+    const RenderScene* scene = renderer.FindScene(SceneA);
+    REQUIRE(scene != nullptr);
+    CHECK(scene->SkinSlot(0) == render::NoSkinSlot);
+    CHECK(scene->SkinSlot(1) == 0 && scene->SkinSlot(2) == 1 && scene->SkinSlot(3) == 2);
+
+    const render::RenderInstanceId removed[] = {Instance(2)};
+    RendererFramePacket gone = Packet(SceneA);
+    gone.changes.removes = removed;
+    REQUIRE(renderer.ApplyFrame(gone, renderer.FrameNumber() + 1));
+    CHECK(scene->SkinSlot(1) == 0 && scene->SkinSlot(2) == render::NoSkinSlot);
+    CHECK(scene->SkinSlot(3) == 2 && scene->SkinSlotCount() == 3);
+    Array<float> data(allocator);
+    Array<uint32> records(allocator);
+    render::MorphFrameData morph(allocator);
+    const auto build = [&](uint64 maxElements) noexcept {
+        return BuildSkinRecords(*scene, renderer.Meshes(), scene->LastFrame(), maxElements,
+                                1u << 16, data, records, morph)
+            .IsOk();
+    };
+    // 머리 셋과 두 행의 본 둘 × 현재·이전 × 열 셋이다.
+    constexpr uint32 Elements = 3 + 2 * 2 * 2 * SkinRecordBoneElements;
+    REQUIRE(build(Elements));
+    REQUIRE(data.Size() == Elements * SkinRecordElementFloats && records.Size() == 4);
+    CHECK(records[0] == render::NoSkinRecord && records[1] == 0);
+    CHECK(records[2] == render::NoSkinRecord && records[3] == 2);
+    CHECK(data[0] == 3.0f && data[1] == 9.0f && data[2] == 2.0f && data[3] == SkinNoMorph);
+    CHECK(data[4] == 0.0f && data[5] == 0.0f && data[6] == 0.0f && data[7] == 0.0f);
+    CHECK(data[8] == 15.0f && data[9] == 21.0f && data[10] == 2.0f);
+    CHECK(!build(Elements - 1));
+
+    REQUIRE(render::BuildEmptySkinRecords(scene->SkinSlotCount(), data));
+    REQUIRE(data.Size() == 3 * SkinRecordElementFloats);
+    for (const float value : data) {
+        CHECK(value == 0.0f);
+    }
+
+    shader::ShaderFloat4 entry[render::GpuSceneInstanceFloat4Count];
+    render::PackGpuSceneEntry(*scene, 3, renderer.Meshes(), entry);
+    CHECK(entry[render::GpuSceneBoundsPadFloat4].y == 3.0f);
+    render::PackGpuSceneEntry(*scene, 0, renderer.Meshes(), entry);
+    CHECK(entry[render::GpuSceneBoundsPadFloat4].y == 0.0f);
+
+    // 같은 번호의 새 인스턴스가 빈 자리를 받는다.
+    const RenderInstanceAdd again[] = {{Instance(2, 2), skinned}};
+    RendererFramePacket back = Packet(SceneA);
+    back.changes.adds = again;
+    REQUIRE(renderer.ApplyFrame(back, renderer.FrameNumber() + 1));
+    CHECK(scene->SkinSlot(2) == 1 && scene->SkinSlotCount() == 3);
+}
+
 // 시험 4c(38.5c절 RS12c): morph 메시 검사, 가중치 적용·거부, 가중치만 바뀐 움직임, 레코드 morph
 // 머리·gather 작업, 변화량 상한.
 TEST(RenderScene_MorphWeightsAndRecords) {
@@ -542,6 +550,10 @@ TEST(RenderScene_MorphWeightsAndRecords) {
     CHECK(!render::ValidateRenderMeshDesc(noBuffers.desc));
     CHECK(!render::ValidateRenderMeshDesc(misaligned.desc));
     REQUIRE(render::ValidateRenderMeshDesc(morphMesh.desc));
+    // skinned 메시의 정점은 만든 뒤에 바꾸지 못한다.
+    render::RenderMeshDesc dynamicSkin = morphMesh.desc;
+    dynamicSkin.hasDynamicVertices = true;
+    CHECK(!render::ValidateRenderMeshDesc(dynamicSkin));
 
     const Mat4d place = Mat4d::Translation(Vec3d(0.0, 0.0, 0.0));
     const RenderMeshAdd meshAdds[] = {{MeshId(0), morphMesh.desc}};

@@ -107,17 +107,17 @@
 
 **VC2b(2026-12-13, 개정 301).**
 
-- **셰이더**: `/Engine/Private/VoxelConeTracing/Voxelize.rsf` CS 둘(엔진 타입, 퍼뮤테이션 없음, 모든 형식) — `VoxelClearBrickCompute`(그룹 4³, brick 16³을 0으로), `VoxelizeOpacityCompute`(그룹 64, 스레드마다 삼각형 하나: raw index(16·32 bit)·위치(float3) 읽기, local → brick voxel 행렬 세 행, 삼각형 AABB를 brick 안으로 자른 voxel마다 13축 분리축 판정 — 닿음은 겹침, 겹치면 r = 1). 판정 함수는 `VoxelTriangle.rsh`에 있고 지형 voxel화(45.2.12절)와 같이 쓴다. 파라미터 `VoxelizePass`(루트 상수 96 byte — 행렬 세 행, 위치 offset·stride·index offset·크기, 첫 index·삼각형 수, brick 원점 texel)·`VoxelizeResources`(위치·index `ByteAddressBuffer`, brick atlas `RWTexture3D<float4>` rgba8).
+- **셰이더**: `/Engine/Private/VoxelConeTracing/Voxelize.rsf` CS 둘(엔진 타입, 퍼뮤테이션 없음, 모든 형식) — `VoxelClearBrickCompute`(그룹 4³, brick 16³을 0으로), `VoxelizeOpacityCompute`(그룹 64, 스레드마다 인스턴스 하나의 삼각형 하나: raw index(16·32 bit)·위치(float3) 읽기, 인스턴스마다 local → brick voxel 행렬 세 행(raw 버퍼 `voxelInstances` — 55.5절 RSI3a), 삼각형 AABB를 brick 안으로 자른 voxel마다 13축 분리축 판정 — 닿음은 겹침, 겹치면 r = 1). 판정 함수는 `VoxelTriangle.rsh`에 있고 지형 voxel화(45.2.12절)와 같이 쓴다. 파라미터 `VoxelizePass`(루트 상수 48 byte — 위치 offset·stride·index offset·크기, 첫 index·삼각형 수·첫 인스턴스·첫 삼각형, brick 원점 texel·짝 수)·`VoxelizeResources`(위치·index·인스턴스 `ByteAddressBuffer`, brick atlas `RWTexture3D<float4>` rgba8).
 - **CPU 짝**: `VoxelTriangleOverlapsBox`(같은 13축 — 축 간격이 margin × (1 + 상자 반지름) 안이면 ambiguous), `ComputeVoxelizeReference`(brick 하나 — AABB를 ±1 넓혀 경계 판정을 ambiguous로 남긴다), `ComputeVoxelLocalToVoxel`(double — world 변환을 페이지 최소 모서리 기준·voxel 크기 단위로 옮긴 세 행; GPU는 float로 반올림), `VoxelBrickOrigin`(brick 번호 → atlas texel — x 먼저), `VoxelClipmap::FillPageTable`(toroidal 칸마다 brick 또는 `VoxelNoBrick`)·`MarkPageDirty`.
 - **렌더러**: `RendererGpuDesc::voxelConeTracing`(설정 — 호스트가 `VoxelConeTracingSettingsFromCVars`로 채운다). view가 요청한 GI(`post.dynamicGlobalIlluminationMethod`)가 VoxelConeTracing이고 장치가 compute·RGBA8 storage 쓰기·표본·R32Uint 표본을 갖추면(`VoxelConeTracingDeviceSupported`) 장면·view마다 상태(clipmap, brick atlas handle, 페이지 표 handle, 행마다 기억한 상자·변환·메시·voxel화 section 해시)를 두고 프레임마다:
   1. atlas가 없거나 Ready가 아니거나 배치(최소 voxel·단계·페이지·pool)가 바뀌면 atlas를 새로 만들고(RGBA8 3D pool³, Storage — 읽기 포함, voxel화할 페이지가 없으면 만들지 않는다) clipmap을 다시 설정한다(점유 페이지가 모두 dirty — 정해지지 않은 atlas 내용은 voxel화 전에 읽히지 않는다).
-  2. depth pass 항목(PositionDepth·MaterialDepth — 불투명·마스크 section)이 있는 살아 있는 행의 world 상자로 `Update`(카메라 위치)한다.
-  3. 행이 voxel화 대상에서 빠지거나 들어왔거나, 지금 변환·메시·section 해시가 기억한 값과 다르면(`DirtyFrame`은 보지 않는다 — 섹션 숨김과 머티리얼 배정은 GPU 행을 바꾸지 않는다, 개정 688) 기억한 옛 상자와 새 상자를 `MarkDirty`한다(처음 보는 행은 새 상자만). 변환이 같으면 다시 만들지 않는다(이동 다음 프레임의 이전 변환 맞춤도 DirtyFrame을 올린다 — 22.3절).
-  4. `TakeUpdates(brickUpdatesPerFrame)` 페이지마다 brick clear CS 한 번(모두 한 pass), 페이지 상자(경계 포함)와 겹친 행의 voxel화 section마다 voxel화 CS 한 번(모두 한 pass — 같은 값만 쓰므로 순서 무관). 메시 버퍼가 Ready가 아닌 행이 겹친 페이지는 다시 dirty로 두어 다음 프레임에 다시 만든다.
+  2. depth pass 항목(PositionDepth·MaterialDepth — 불투명·마스크 section)이 있는 살아 있는 행의 world 상자로 `Update`(카메라 위치)한다. 인스턴스 묶음은 인스턴스마다 상자 하나이고, 닿는 페이지를 `VoxelGroupTracker`가 센다(55.5절 RSI3a). 입자와, `RenderInstanceNoDistanceField`나 `RenderInstanceNoDynamicIndirect`인 행은 넣지 않는다(MRD42).
+  3. 행이 voxel화 대상에서 빠지거나 들어왔거나, 기억한 변환·메시·상자·section 해시와 다르면 옛 상자와 새 상자가 닿는 페이지를 dirty로 둔다(처음 보는 행은 새 상자만). 섹션 숨김과 머티리얼 배정은 `DirtyFrame`을 올리지 않으므로 행의 값은 프레임마다 견준다(개정 688). 변환이 같으면 다시 만들지 않는다(이동 다음 프레임의 이전 변환 맞춤도 DirtyFrame을 올린다 — 22.3절). 묶음은 바뀐 인스턴스의 페이지만 표시한다.
+  4. `TakeUpdates(brickUpdatesPerFrame)` 페이지마다 brick clear CS 한 번(모두 한 pass), 페이지 상자(경계 포함)와 겹친 행의 voxel화 section마다 voxel화 CS 한 번(모두 한 pass — 같은 값만 쓰므로 순서 무관). 메시 버퍼가 Ready가 아닌 행이 겹친 페이지는 다시 dirty로 두어 다음 프레임에 다시 만든다. 묶음은 상자가 페이지에 닿는 인스턴스만 그린다. GPU 행을 아직 받지 못한 행은 적어 두었다가, 행을 받은 프레임에 그 행이 닿는 페이지를 dirty로 둔다.
   5. 페이지 표(R32Uint 3D P × P × (P × L) — 단계 k는 z [kP, (k+1)P))를 올리고 export한다(직전 handle은 retire).
   처음 만든 atlas는 export해 다음 프레임에 import해 이어 쓴다(import 자원에 쓰는 pass는 그래프가 지우지 않는다). 그 프레임에 VoxelConeTracing 요청이 없거나 view가 사라지면 상태를 버린다(handle retire). 장치가 능력이 없거나 셰이더가 없으면(옛 쿠킹) 렌더러마다 Warning·Error 한 번이고 voxel화하지 않는다.
 - **범위**: 결정 GI는 VC3까지 None이다(RS11a 낮춤 경고 그대로) — voxel 자원만 미리 만들고 추적·화면 변화는 없다. 마스크 section은 마스크 없이 불투명으로, WPO는 없이 voxel화한다(재질 결과는 VC4 slice 래스터). 메시 계약: `RenderMeshDesc` 버퍼는 `MeshBufferReadUsage`를 갖는다(VC2a — 없으면 raw view 생성이 그래프 실행 오류).
-- **시험 accessor**: `RendererGpu::LatestVoxelConeTracing(scene, view)` — atlas·페이지 표 handle, clipmap, 이번 프레임 update 페이지, voxel화 section 수(페이지 × section).
+- **시험 accessor**: `RendererGpu::LatestVoxelConeTracing(scene, view)` — atlas·페이지 표 handle, clipmap, 이번 프레임 update 페이지, voxel화 section 수(페이지 × section × 인스턴스).
 - **시험**: `VoxelConeTracingTests` 8(새 `GpuHelpers` — 큰 world 좌표의 local → voxel 행렬, brick 원점, 배치 비교, 페이지 표·`MarkPageDirty`), `RendererShaders` 12(타입 96)·`IndirectLighting` 5·`Renderer_` 101·`RenderMaterial` 18 그대로. 렌더러 self-test 5부(단계 둘 voxel 10·20 cm, 페이지 4³, 2^30 cm 카메라): 회전·비균일 cube, 세운 Plane, 페이지 경계를 걸친 작은 cube, 단계 1에만 드는 cube — 첫 프레임 점유 페이지 21개를 모두 만들고(section 25) brick opacity가 CPU 참조와 어긋남 0(경계 여유 1e-3 voxel 안 판정 제외), 페이지 표 = clipmap, 변화 없는 프레임은 다시 만드는 페이지 0, 작은 cube 이동은 옛·새 경계에 닿은 점유 페이지 3개만 다시 만들고 다시 어긋남 0. D3D12·D3D11·OpenGL ES·Vulkan software PASS(장면 U의 VoxelConeTracing 요청 판은 voxel화가 돌아도 화면이 None과 같다).
 
 **VC3a(2026-12-13, 개정 303).**
@@ -423,7 +423,7 @@ C11 9절은 최세밀 단계를 무방향으로 두고, 위 단계는 6 주방�
 
 #### 36.7.3 VC8c — 갱신할 페이지 고르기
 
-- **움직임 문턱.** 행은 단계마다 마지막으로 dirty로 둔 자세를 기억한다. 상자 꼭짓점이 그 자세에서 그 단계 voxel의 ¼ 넘게 움직였을 때만 그 단계의 옛·새 상자를 dirty로 둔다. 메시·머티리얼 배정·층이 바뀌면 바로 dirty다. 컴파일을 기다리던 머티리얼이 준비된 것도 배정이 바뀐 것으로 본다.
+- **움직임 문턱.** 행은 단계마다 마지막으로 dirty로 둔 자세를 기억한다. 상자 꼭짓점이 그 자세에서 그 단계 voxel의 ¼ 넘게 움직였을 때만 그 단계의 옛·새 상자를 dirty로 둔다. 메시·정점(`hasDynamicVertices`)·머티리얼 배정·층이 바뀌면 바로 dirty다. 컴파일을 기다리던 머티리얼이 준비된 것도 배정이 바뀐 것으로 본다.
 - **머티리얼 값.** 색·텍스처처럼 값만 바뀌면(`RenderMaterial::revision`) 16프레임에 한 번까지 다시 만든다. 미룬 변경은 간격이 차면 반영한다.
 - **순서.** 페이지가 dirty가 된 순번(`dirtySince`)을 기억한다. 이미 dirty인 페이지를 다시 dirty로 두어도 바뀌지 않는다.
   1. 아직 만들지 않은 페이지가 예산의 절반까지 먼저다. 먼 단계부터, 같은 단계는 카메라와 가까운 순이다.

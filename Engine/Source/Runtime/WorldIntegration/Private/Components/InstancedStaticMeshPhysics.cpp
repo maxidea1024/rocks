@@ -38,13 +38,28 @@ bool SameMaterials(Span<const BodyMaterial> left, Span<const BodyMaterial> right
     return true;
 }
 
+// 마스크는 만든 뒤 바뀌지 않으므로 포인터로 견준다.
+bool SameMasks(Span<const SharedPtr<const TriangleMaterialMask>> left,
+               Span<const SharedPtr<const TriangleMaterialMask>> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize at = 0; at < left.Size(); ++at) {
+        if (left[at].Get() != right[at].Get()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 bool InstancedStaticMeshComponent::WantsSystemState(SystemStateKind kind) const noexcept {
-    // 렌더는 CM6a4 전에는 만들지 않는다(ERD155 — 컴포넌트 위치에 메시 하나로 그리는 잘못을
-    // 막는다).
+    // 인스턴스가 없으면 장면에 넣지 않는다(UE CreateSceneProxy — ISM.cpp:2611–2624).
     if (kind == SystemStateKind::Render) {
-        return false;
+        return !perInstanceSmData_.IsEmpty() && StaticMeshComponent::WantsSystemState(kind);
     }
 
     if (kind != SystemStateKind::Physics) {
@@ -66,7 +81,12 @@ bool InstancedStaticMeshComponent::WantsSystemState(SystemStateKind kind) const 
 
 Result<void> InstancedStaticMeshComponent::CreateSystemState(SystemStateKind kind) noexcept {
     if (kind != SystemStateKind::Physics) {
-        return StaticMeshComponent::CreateSystemState(kind);
+        auto created = StaticMeshComponent::CreateSystemState(kind);
+        if (created && kind == SystemStateKind::Render && HasRenderPrimitive()) {
+            StartRenderChanges();
+        }
+
+        return created;
     }
 
     // 기반 자기 body·자동 weld는 부르지 않는다(UE USceneComponent::OnCreatePhysicsState —
@@ -76,6 +96,10 @@ Result<void> InstancedStaticMeshComponent::CreateSystemState(SystemStateKind kin
 
 void InstancedStaticMeshComponent::DestroySystemState(SystemStateKind kind) noexcept {
     if (kind != SystemStateKind::Physics) {
+        if (kind == SystemStateKind::Render && HasRenderPrimitive()) {
+            StopRenderChanges();
+        }
+
         StaticMeshComponent::DestroySystemState(kind);
         return;
     }
@@ -167,6 +191,10 @@ Result<void> InstancedStaticMeshComponent::CreateInstanceBodies() noexcept {
         made = BuildTriangleMaterials(instanceTriangleMaterials_);
     }
 
+    if (made) {
+        made = BuildTriangleMasks(instanceTriangleMasks_);
+    }
+
     const usize count = perInstanceSmData_.Size();
     if (made) {
         made = instanceBodies_.TryResize(count);
@@ -244,6 +272,7 @@ void InstancedStaticMeshComponent::DestroyInstanceBodies() noexcept {
     instanceBodies_.Clear();
     instanceGeometry_.Clear();
     instanceTriangleMaterials_.Clear();
+    instanceTriangleMasks_.Clear();
     instanceBodiesLost_ = false;
 }
 
@@ -450,6 +479,7 @@ BodyCreateDesc InstancedStaticMeshComponent::InstanceBodyDesc(const ResolvedColl
     desc.settings = &GetBodySettings();
     desc.material = instanceSceneMaterial_;
     desc.triangleMaterials = instanceTriangleMaterials_.View();
+    desc.triangleMasks = instanceTriangleMasks_.View();
     desc.multiBodyOverlap = MultiBodyOverlap();
     desc.motion =
         Mobility() == ComponentMobility::Movable ? BodyMotion::Kinematic : BodyMotion::Static;
@@ -497,7 +527,13 @@ void InstancedStaticMeshComponent::PushTriangleMaterials() noexcept {
     }
 
     Array<BodyMaterial> materials(instanceTriangleMaterials_.GetAllocator());
-    if (auto built = BuildTriangleMaterials(materials); !built) {
+    Array<SharedPtr<const TriangleMaterialMask>> masks(instanceTriangleMasks_.GetAllocator());
+    Result<void> built = BuildTriangleMaterials(materials);
+    if (built) {
+        built = BuildTriangleMasks(masks);
+    }
+
+    if (!built) {
         LogContextScope context("World", GetWorld().Name());
         Log::Warning(LogInstancedStaticMeshPhysics,
                      "Instanced static mesh component #{Slot} kept its previous triangle physical "
@@ -507,15 +543,18 @@ void InstancedStaticMeshComponent::PushTriangleMaterials() noexcept {
     }
 
     // 같은 표면 인스턴스 수만큼의 갱신을 건너뛴다(재질 이벤트마다 불린다).
-    if (SameMaterials(materials.View(), instanceTriangleMaterials_.View())) {
+    if (SameMaterials(materials.View(), instanceTriangleMaterials_.View()) &&
+        SameMasks(masks.View(), instanceTriangleMasks_.View())) {
         return;
     }
 
     // 뒤에 만드는 body도 새 표를 쓴다.
     instanceTriangleMaterials_ = Move(materials);
+    instanceTriangleMasks_ = Move(masks);
     for (const PhysicsBodyHandle body : instanceBodies_) {
         if (!body.IsNull()) {
             scene->SetBodyTriangleMaterials(body, Handle(), instanceTriangleMaterials_.View());
+            scene->SetBodyTriangleMasks(body, Handle(), instanceTriangleMasks_.View());
         }
     }
 }

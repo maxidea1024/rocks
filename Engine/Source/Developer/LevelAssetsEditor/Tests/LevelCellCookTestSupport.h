@@ -3,7 +3,9 @@
 #include "LevelStreamingTestSupport.h"
 
 #include <AssetCooker/CookProcessor.h>
+#include <AssetCooker/CookDerivedEdges.h>
 #include <AssetCooker/EditorDependencyOpener.h>
+#include <AssetDatabase/AssetIndex.h>
 #include <AssetNugget/NuggetKey.h>
 #include <LevelAssetsEditor/LevelCook.h>
 #include <TargetProfiles/TargetProfile.h>
@@ -39,6 +41,7 @@ struct CellCook {
     MemoryPackageSink sidecar;
     AssetDiagnostic failure;
     Array<CookDiagnostic> warnings;
+    ContentHash contentHash{};
 };
 
 struct CellCookOptions {
@@ -54,6 +57,8 @@ struct CellCookOptions {
     // 있으면 패키지와 의존 bulk를 이것으로 쓰고 읽는다(실패 시험).
     PackageSink* sink = nullptr;
     CookDependencyOpener* dependencies = nullptr;
+    // 있으면 파생 에셋의 선언을 이 테이블의 거르개로 거른다.
+    const CookProcessorTable* processors = nullptr;
     // null이면 쿠커를 더하지 않은 처리기다.
     const LevelCookProcessor* processor = nullptr;
 };
@@ -92,8 +97,21 @@ inline Result<void> CookMain(DescriptorScene& scene, CellCook& out,
     context.failure = &out.failure;
     context.dependencies = options.dependencies != nullptr ? options.dependencies : &opener;
     context.warnings = &out.warnings;
+    // 저장 태그로 선언한 파생 에셋이다(실행기가 채우는 값과 같다).
+    Array<AssetId> derived(scene.env.allocator);
+    auto collected =
+        CookDerivedEdges(scene.project.index, options.processors, &profile)
+            .ForEach(FixedId(MainId), [&](AssetId id) noexcept { return derived.TryPushBack(id); });
+    if (!collected) {
+        return collected;
+    }
+
+    context.derivedAssets = derived.View();
+    context.processors = options.processors;
     const LevelCookProcessor& processor = options.processor != nullptr ? *options.processor : plain;
-    return processor.Cook(context);
+    auto cooked = processor.Cook(context);
+    out.contentHash = context.contentHash;
+    return cooked;
 }
 
 // 시험 격자로 스트리밍을 켠다.
@@ -125,7 +143,7 @@ ObjectHandle PointActor(DescriptorScene& scene, const Vec3d& location) noexcept 
                : ObjectHandle{};
 }
 
-// 셀 Actor에 싣는 편집 원천 payload다.
+// 셀 Actor에 싣는 편집 소스 payload다.
 inline constexpr uint8 CellPayload[] = {0x11, 0x12};
 
 // 쿠킹 byte가 에디터 byte에서 판 byte를 뺀 payload인 쿠커다.

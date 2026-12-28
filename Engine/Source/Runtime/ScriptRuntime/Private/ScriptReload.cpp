@@ -321,6 +321,24 @@ Result<void> RegistrationSignature(const sparks::BytecodeModule& module,
             return body;
         }
 
+        // 버튼 함수 집합(55장 55.4절): 더하거나 지우거나 이름을 바꾸면 새 타입 revision이다. 본문만
+        // 바뀌면 아니다.
+        const uint32 classIndex = static_cast<uint32>(&entry - module.classes.Data());
+        for (const sparks::BytecodeEditorButton& button : module.editorButtons) {
+            if (button.classIndex != classIndex) {
+                continue;
+            }
+
+            if (auto id = ReloadAppendId(out, button.id); !id) {
+                return id;
+            }
+
+            if (auto name = ReloadAppendString(out, module, module.functions[button.function].name);
+                !name) {
+                return name;
+            }
+        }
+
         // 엔진 재정의·interface 구현 항목(44장 d-D10, 45장 e-D7): 집합·owner·서술자·구현 이름이
         // 바뀌면 R2다(표와 변환 계획은 새 기록이 만든다 — R1은 body 번호만 다시 잇는다).
         for (uint32 at = entry.firstNative; at < entry.firstNative + entry.nativeCount; ++at) {

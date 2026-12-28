@@ -269,6 +269,18 @@ bool FRocksTextureExtractor::DescribeSourceFormat(ETextureSourceFormat Format, F
 	return false;
 }
 
+bool FRocksTextureExtractor::WriteSourceValue(UTexture& Texture, FRocksBundleWriter& Bundle, FRocksJsonWriter& Writer, FRocksAssetBody& OutBody, FString& OutError)
+{
+	if (!Texture.Source.IsValid())
+	{
+		OutBody.Diagnostics.Add({TEXT("NoSourceData"), RocksExport::SeverityError, TEXT("the texture has no source data (dynamic or cooked-only texture)")});
+		Writer.Null();
+		return true;
+	}
+
+	return RocksTextureExtractorPrivate::WriteSource(Texture, Bundle, Writer, OutBody, OutError);
+}
+
 bool FRocksTextureExtractor::Extract(UTexture& Texture, FRocksBundleWriter& Bundle, FRocksAssetBody& OutBody, FString& OutError)
 {
 	// settings: 덤프(11.5절). 원본은 data에 쓰므로 Source 프로퍼티를 뺀다.
@@ -282,12 +294,7 @@ bool FRocksTextureExtractor::Extract(UTexture& Texture, FRocksBundleWriter& Bund
 	FRocksJsonWriter Data(FRocksJsonWriter::EStyle::Pretty, 1);
 	Data.BeginObject();
 	Data.Key(TEXT("source"));
-	if (!Texture.Source.IsValid())
-	{
-		OutBody.Diagnostics.Add({TEXT("NoSourceData"), RocksExport::SeverityError, TEXT("the texture has no source data (dynamic or cooked-only texture)")});
-		Data.Null();
-	}
-	else if (!RocksTextureExtractorPrivate::WriteSource(Texture, Bundle, Data, OutBody, OutError))
+	if (!WriteSourceValue(Texture, Bundle, Data, OutBody, OutError))
 	{
 		return false;
 	}

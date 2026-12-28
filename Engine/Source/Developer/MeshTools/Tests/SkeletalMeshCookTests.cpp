@@ -52,28 +52,6 @@ using namespace rocks::test::skeletal_mesh_cook_test;
 
 namespace {
 
-// 스킨 사각형에 가중치 프로필 Cloth(모든 정점 본 0), 위치 morph Smile(정점 1 z + 5), 법선만 있는
-// morph Blink(코너 2 법선 변화)를 더한다.
-bool BuildRiggedQuad(MeshSource& quad) noexcept {
-    if (!BuildSkinnedQuad(quad)) {
-        return false;
-    }
-
-    const uint32 cloth = AddWeights(quad, "SkinWeights-Cloth");
-    for (uint32 vertex = 0; cloth != MeshNoAttribute && vertex < 4; ++vertex) {
-        const BoneInfluence influence{0, BoneWeightTotal};
-        if (!SetWeights(quad, cloth, vertex, Span<const BoneInfluence>(&influence, 1))) {
-            return false;
-        }
-    }
-
-    const uint32 smile = AddSparse(quad, MeshElement::Vertex, "Morph-Smile");
-    const uint32 blink = AddSparse(quad, MeshElement::Corner, "MorphNormal-Blink");
-    return cloth != MeshNoAttribute && smile != MeshNoAttribute && blink != MeshNoAttribute &&
-           quad.SetSparseValue(smile, 1, Vec3(0.0f, 0.0f, 5.0f)).IsOk() &&
-           quad.SetSparseValue(blink, 2, Vec3(0.0f, 0.5f, 0.0f)).IsOk();
-}
-
 bool SameMappings(Span<const ClothRenderMapping> a, Span<const ClothRenderMapping> b) noexcept {
     if (a.Size() != b.Size()) {
         return false;

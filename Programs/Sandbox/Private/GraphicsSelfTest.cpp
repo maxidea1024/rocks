@@ -1,4 +1,5 @@
 #include "GraphicsSelfTest.h"
+#include "AccelerationStructureSelfTest.h"
 #include "AnisotropySelfTest.h"
 #include "BufferSelfTest.h"
 #include "CommandSelfTest.h"
@@ -28,6 +29,7 @@
 #include "DistanceFieldSelfTest.h"
 #include "GlobalDistanceFieldSelfTest.h"
 #include "RadiaSceneSelfTest.h"
+#include "RaySceneSelfTest.h"
 #include "HdrCompositeSelfTest.h"
 #include "ExposureIlluminanceSelfTest.h"
 #include "MotionBlurSelfTest.h"
@@ -44,6 +46,7 @@
 #include "SparseVolumeTextureSelfTest.h"
 #include "SubsurfaceScatterSelfTest.h"
 #include "MsaaResolveSelfTest.h"
+#include "MaterialSceneSelection.h"
 #include "MaterialSceneSelfTest.h"
 #include "RendererSelfTest.h"
 #include "ScreenSelfTest.h"
@@ -58,6 +61,8 @@
 #include "SliceAttachmentSelfTest.h"
 #include "StorageTargetSelfTest.h"
 #include "ImageAtomic64SelfTest.h"
+#include "LayeredRadiaSurfaceSelfTest.h"
+#include "LayeredVisualizeSelfTest.h"
 #include "PixelStorageSelfTest.h"
 #include "PolyteCullSelfTest.h"
 #include "PolyteExportSelfTest.h"
@@ -67,6 +72,7 @@
 #include "SwapChainColorSpaceSelfTest.h"
 #include "SwapChainShareSelfTest.h"
 #include "ViewDimensionSelfTest.h"
+#include "VolumeLightmapSelfTest.h"
 #include "TextureViewSelfTest.h"
 #include "ToonProfileAtlasSelfTest.h"
 #include "TransientHeapSelfTest.h"
@@ -90,6 +96,7 @@
 #include "SampleRenderer.h"
 #include "SandboxShaders.h"
 #include "SelfTestEnvironment.h"
+#include "SpecularProfileAtlasSelfTest.h"
 #include "VisualizeMotionSelfTest.h"
 #include <stdio.h>
 #include <Platform/Memory.h>
@@ -635,13 +642,23 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         return;
     }
 
+    if (rendererOnly && SelectsMaterialScenes()) {
+        failures +=
+            RunMaterialSceneChecks(name, device, result.triangle.GetAllocator(), *selfTestModules);
+        result.passed = failures == before;
+        printf("  [%s] %s: only the selected scenes\n", result.passed ? "PASS" : "FAIL", name);
+        return;
+    }
+
     if (rendererOnly) {
         failures += RunRendererChecks(name, device, result.triangle.GetAllocator());
         failures += RunLightGridChecks(name, device, result.triangle.GetAllocator());
         failures += RunSparseVolumeTextureChecks(name, device, result.triangle.GetAllocator());
+        failures += RunVolumeLightmapChecks(name, device, result.triangle.GetAllocator());
         failures += RunDistanceFieldChecks(name, device, result.triangle.GetAllocator());
         failures += RunGlobalDistanceFieldChecks(name, device, result.triangle.GetAllocator());
         failures += RunRadiaSceneChecks(name, device, result.triangle.GetAllocator());
+        failures += RunRaySceneChecks(name, device, result.triangle.GetAllocator());
         failures += RunPolyteCullChecks(name, device, result.triangle.GetAllocator());
         failures += RunPolyteRasterChecks(name, device, result.triangle.GetAllocator());
         failures += RunPolyteMaterialClusterChecks(name, device, result.triangle.GetAllocator());
@@ -655,6 +672,9 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunAmbientCubemapChecks(name, device, result.triangle.GetAllocator());
         failures += RunExposureIlluminanceChecks(name, device, result.triangle.GetAllocator());
         failures += RunToonProfileAtlasChecks(name, device, result.triangle.GetAllocator());
+        failures += RunSpecularProfileAtlasChecks(name, device, result.triangle.GetAllocator());
+        failures += RunLayeredVisualizeChecks(name, device, result.triangle.GetAllocator());
+        failures += RunLayeredRadiaSurfaceChecks(name, device, result.triangle.GetAllocator());
         failures += RunDepthOfFieldChecks(name, device, result.triangle.GetAllocator());
         failures += RunDepthOfFieldTemporalChecks(name, device, result.triangle.GetAllocator());
         failures += RunDepthOfFieldGatherChecks(name, device, result.triangle.GetAllocator());
@@ -962,6 +982,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     failures += RunCapsChecks(name, device);
     // 버퍼 용도·view(GX2): 생성·업로드·readback, typed view 능력 ⇔ 생성, VS·PS의 view 읽기.
     failures += RunBufferChecks(name, device, result.triangle.GetAllocator());
+    // 광선 추적 가속 구조(RayScene 2·3장): 크기·빌드·갱신·거절과 ray query의 히트.
+    failures += RunAccelerationStructureChecks(name, device, result.triangle.GetAllocator());
     // 파이프라인 완성·명령 기록 확장(GX3·GX4): compute·간접·MRT·깊이·스텐실·복사·UAV clear.
     failures += RunCommandChecks(name, device, result.triangle.GetAllocator());
     // native 접근(Renderer 50.7절 UP3a1): 장치·텍스처 native 객체, 외부 기록 짝과 그 뒤 기록.

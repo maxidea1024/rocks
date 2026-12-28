@@ -28,7 +28,7 @@
 ### 4.3 물리 머티리얼
 
 - 첫 판은 UE 4의 우세 layer 방식이다. `TerrainLayerInfo::physicalMaterial`, 없으면 `defaultPhysicalMaterial`.
-- `Terrain.PhysicalMaterialOutput` 노드(GPU 물리 머티리얼 렌더 — UE `LandscapePhysicalMaterial.cpp`)는 TN15다. 그때 칸 물리 머티리얼 번호의 소스가 "머티리얼 출력"으로 바뀐다(UE `PhysicalMaterialRenderData`).
+- `Terrain.PhysicalMaterialOutput` 노드가 있는 머티리얼이면 칸 물리 머티리얼은 그 출력에서 온다([4.7절](04-MaterialCollision.ko.md), TN15e — UE `PhysicalMaterialRenderData`).
 - 표면 종류 응답(발소리·효과)은 물리 질의 결과의 물리 머티리얼로 다른 시스템과 같은 길을 쓴다.
 
 ### 4.4 높이·표면 질의 API
@@ -42,7 +42,7 @@
 | `TerrainWorldSubsystem::SampleHeight(terrainGuid, vertex)` | 병합 높이 배열(에디터 — TN2c2b) 또는 쿠킹 충돌 높이(게임 — TN3) | 정수 격자 높이(cm, 로컬) |
 | `TerrainWorldSubsystem::SampleHeightAt(terrainGuid, x, y)`·`SampleNormalAt` | 같음, 칸 삼각형 보간(대각선 (x, y)–(x + 1, y + 1) — 물리 U3) | 로컬 높이·world 법선 |
 | `TerrainWorldSubsystem::HeightAtLocation(terrainGuid, worldLocation)` | 같음 | 표면 점의 world Z |
-| `TerrainWorldSubsystem::RayCast(terrainGuid, worldOrigin, worldDirection, maxDistance)` | `SampleHeight`와 같은 소스(7.4절 — TND14) | 맞은 위치·법선(world)·component |
+| `TerrainWorldSubsystem::RayCast(terrainGuid, worldOrigin, worldDirection, maxDistance, holes)`(구멍은 기본으로 지나가고, 편집 도구는 `TerrainRayHoles::Solid`로 막는다 — 8.9.6절) | `SampleHeight`와 같은 소스(7.4절 — TND14) | 맞은 위치·법선(world)·component |
 | `TerrainWorldSubsystem::GetLayerWeightAt(terrainGuid, layerInfo, x, y)` | 병합 weight — 에디터 전용(`#if ROCKS_WITH_EDITOR_DATA`) | 0–1 |
 
 - 게임에서는 칠 layer weight를 질의하지 않는다(UE `GetLayerWeightAtLocation`도 `WITH_EDITOR` — 1.3절). 게임에서 표면 종류가 필요하면 물리 머티리얼 질의를 쓴다. grass map에는 grass type별 밀도와 높이만 있고 칠 weight는 없다(6.6절).
@@ -72,11 +72,14 @@
 
 ### 4.5 내비게이션
 
-- `TerrainCollisionComponent`가 navmesh 수집 원소로 heightfield를 낸다. Navigation 수집은 지금 물리 원소(`BuildBodyGeometry`)를 삼각형으로 바꾼다([내비게이션](../Navigation/02-Generation.ko.md) 2.4절). heightfield 원소는 tile 범위 안 칸만 삼각형으로 바꾸고 구멍 칸을 뺀다(UE `FNavHeightfieldSamples`가 같은 몫). Navigation 세션 요청 TNR7.
-- `fillCollisionUnderTerrainForNavmesh`는 지형 아래 빈 공간을 채운다(UE와 같다 — navmesh가 지형 밑 동굴을 만들지 않게).
-- `navigationGeometryGatheringMode`(Default·Instant·Lazy)는 UE와 같은 뜻으로 Navigation 수집 시점에 넘긴다(TNR7).
-- 편집으로 높이가 바뀌면 그 영역을 dirty 영역으로 알린다(Navigation NV4 `NavigationSystem` 접점).
-- `usedForNavigation`이 꺼지면 내지 않는다.
+heightfield를 navmesh에 넣는 규칙은 [내비게이션 11장](../Navigation/11-Heightfields.ko.md)이다(TNR7 — 지형 세션이 구현한다). 이 절은 지형의 몫이다.
+
+- **공급.** `TerrainCollisionComponent::BuildNavigationGeometry`가 단순 형상(없으면 복잡 형상)의 샘플 하나를 낸다. 편집 지형은 충돌이 쓰는 샘플을 그대로 공유한다. 쿠킹한 지형은 형상과 따로 저장한 높이(9.7.4절)로 만든다. navmesh의 tile을 짓는 worker가 tile 안 칸만 삼각형으로 바꾸고 구멍 칸을 뺀다.
+- **갱신.** 충돌 데이터가 바뀌면 그 component의 상자 전체가 다시 짓는 영역이다(UE도 component 단위다). 높이가 바뀌지 않은 병합은 알리지 않는다.
+- **속성(`TerrainProxy`, 덮어쓰기 가능 공유 속성).** 충돌 component에 넣는 값(`TerrainSharedCollisionSettings`)으로 간다. component의 저장 값이 되므로 쿠킹한 레벨에서도 듣는다(UE `L/Private/LandscapeEdit.cpp:494–497`).
+  - `usedForNavigation`(기본 켬): `SetCanEverAffectNavigation`. 끄면 지형이 navmesh에 들지 않는다.
+  - `fillCollisionUnderTerrainForNavmesh`(기본 끔): `SetFillCollisionUnderneathForNavigation`. 켜면 지형 아래에 navmesh가 생기지 않는다. 동굴 자리는 `NavModifierVolume::maskFillCollisionUnderneath`로 뺀다.
+- **수집 방식.** UE `NavigationGeometryGatheringMode`(Default·Instant·Lazy)는 두지 않는다(TND21).
 
 ### 4.6 TN3 세부(개정 78·79)
 
@@ -97,7 +100,7 @@ TN3는 UE `ULandscapeHeightfieldCollisionComponent`(`L/Classes/LandscapeHeightfi
   - 검사(`InvalidArgument`, 값 그대로): `collisionSizeQuads` 1 이상이고 `collisionScale`이 양수 유한, `simpleCollisionSizeQuads`가 0이거나 `collisionSizeQuads`보다 작음, 배열 길이가 크기와 맞음, 우세 layer 값이 테이블 범위 안이거나 255, `componentLayerInfos` 254개 이하(255는 구멍 재질 번호로 예약되어 있다), `cellMaterials` 값이 `materials` 범위 안이거나 255, `materials` 255칸 이하.
   - 넣은 뒤 물리에 반영한다(3). `ResetCollisionData()`는 비우고 body를 지운다.
 - **편집 소스 hook 짝** `WriteNativeEditData`·`ReadNativeEditData`(에디터 데이터 빌드 — `TerrainComponent`와 같은 용도: Undo 스냅샷·Tryout·Duplicate·레벨 저장 행).
-  - 형식 `TerrainCollisionDataFormat`은 판 번호 1이다. 손상은 `CorruptData`, 새 판은 `Unsupported`이고, 어느 경우든 데이터를 비운다. 0 byte는 데이터 없음이다.
+  - 형식 `TerrainCollisionDataFormat`은 판 번호 2다. 판 1에는 지형 머티리얼이 정한 물리 머티리얼과 번호, map의 해시(4.7.4절)가 없고, 없음으로 읽는다. 손상은 `CorruptData`, 새 판은 `Unsupported`이고, 어느 경우든 데이터를 비운다. 0 byte는 데이터 없음이다.
   - UE도 이 데이터를 저장하므로 여는 데 다시 만들지 않는다(재질 값이 낡았으면 5의 재질 갱신이 고친다).
   - 게임 빌드는 TN12 쿠킹 데이터가 올 때까지 데이터가 없어 body가 없다.
 - **생성 기본**(UE 생성자 `LandscapeCollision.cpp:2496–2503`): profile `BlockAll`, overlap 사건 없음, 그림자 끔, Mobility Static, 내비 관여 켬, occluder 켬, cull distance volume 무시.
@@ -184,7 +187,7 @@ TN3는 UE `ULandscapeHeightfieldCollisionComponent`(`L/Classes/LandscapeHeightfi
     - proxy는 마지막으로 예약한 충돌 값(`collisionMipLevel`·`simpleCollisionMipLevel`·`defaultPhysicalMaterial` id)을 리플렉션 밖 편집 전용 값으로 기억한다. 등록(`OnFrameworkComponentsRegistered`) 때 지금 값으로 맞춘다(예약하지 않는다 — 열 때 데이터와 값이 어긋난 것은 TN3c3 열기 검사가 잡는다).
     - `AfterEdit`는 `Interactive`이고 취소가 아닌 편집을 건너뛴다(UE `ChangeType != Interactive` `:6101`). 취소는 값이 되돌아와 기억 값과 같으니 예약하지 않는다. `AfterUndo`는 늘 비교한다.
     - 지금 값이 기억 값과 다르면 그 proxy의 `TerrainComponents` 가운데 지형 색인 칸 테이블에 든 것마다 `RequestMerge(terrainGuid, component, Collision)`를 하고 기억 값을 지금 값으로 바꾼다. 예약이 하나라도 실패하면 나머지 component는 예약하고 Error 로그를 남긴 뒤 리플렉션 밖 실패 마커를 켠다. 일부만 예약됐으면 기억 값만으로는 어긋남을 알 수 없으므로, 마커가 켜진 동안 다음 편집·undo는 값과 상관없이 다시 예약한다(성공하면 기억 값을 맞추고 마커를 끈다). 지형 색인이 없는 World(게임 World)는 아무것도 하지 않는다. 색인에 그 지형이 없거나 칸 테이블 밖 component는 병합을 처리할 곳이 없어 건너뛴다(색인에 지형이 없으면 기억 값만 맞춘다 — 지형에 들 때 TN3c3 열기 검사가 데이터를 맞춘다).
-    - 처리기(`TerrainEditorMerge`) 관찰자는 proxy(주인·region — region은 새 분류 `Proxy`)의 편집(진행 중 미리보기 제외)·undo를 보면 예약이 남아 있을 때 새 예약 마커를 켠다(`NoticeProxyRequests`). 값이 그대로인(changed가 아닌) Commit도 쓰기가 있는 proxy면 같다(`NoticeProxyEdit` — 끌기를 놓는 Commit은 마지막 갱신과 같은 값이면 changed가 아니지만, proxy hook은 진행 중 미리보기에서 건너뛴 충돌 값 변경을 그때 예약한다). proxy hook이 관찰자보다 먼저 불려(편집 `AfterEdit`, undo `AfterUndo`) 예약이 이미 들어 있다. 이 마커가 없으면 Transaction 밖 편집과 region undo의 Collision 예약을 Tick·undo 처리 지점이 보지 못한다.
+    - 처리기(`TerrainEditorMerge`) 관찰자는 proxy(주인·region — region은 새 분류 `Proxy`)의 편집(진행 중 미리보기 제외)·undo를 보면 예약이 남아 있을 때 새 예약 마커를 켠다(`NoticeRequests`). 값이 그대로인(changed가 아닌) Commit도 쓰기가 있는 proxy면 같다(`NoticeProxyEdit` — 끌기를 놓는 Commit은 마지막 갱신과 같은 값이면 changed가 아니지만, proxy hook은 진행 중 미리보기에서 건너뛴 충돌 값 변경을 그때 예약한다). proxy hook이 관찰자보다 먼저 불려(편집 `AfterEdit`, undo `AfterUndo`) 예약이 이미 들어 있다. 이 마커가 없으면 Transaction 밖 편집과 region undo의 Collision 예약을 Tick·undo 처리 지점이 보지 못한다.
     - `TerrainEditorMerge::ReservePhysicalMaterialsChanged(packages)`: 지형마다 칸(`ComponentsInRowMajorOrder`)의 충돌 짝 데이터가 packages 중 하나를 쓰거나 요청했으면 `RequestFullMerge(guid, Collision)`를 하고 새 예약 마커를 켠다. "쓴다"는 재질 테이블(`materials[].source`, 빈 id 제외)이다. "요청했다"는 칸 proxy의 `defaultPhysicalMaterial`과 데이터 칠 layer info(`componentLayerInfos` — 충돌 소스 `FindLayer`)의 물리 재질이다. 읽지 못해 엔진 기본으로 대체된 재질은 재질 테이블 source가 비어 있어(hit 결과에 없는 에셋을 내지 않는다 — 메시 슬롯과 같다) 이것으로 잡는다(그 에셋을 나중에 만들거나 고친 경우 — UE는 빠진 에셋이 생겨도 충돌을 다시 만들지 않는다, Rocks가 더 한다). packages가 비면 "모름"이라 충돌 데이터가 있는 지형 모두다. layer info 읽기 실패와 예약 실패는 Warning이다. 편집 World 서비스의 `PackagesChanged`가 `ReservePaintLayersChanged` 다음에 부른다(알림 안에서는 예약만).
     - layer info의 물리 재질·최소 weight만 바뀐 경우는 새 코드 없이 `ReservePaintLayersChanged`의 weight 전체 병합이 충돌 단계로 이어진다(시험으로 확인한다).
 - **기록하지 않음.** 충돌 데이터는 Transaction이 기록하지 않는다(UE 데이터 갱신도 기록하지 않는다 — 1). undo·redo 뒤 병합 처리(TN2d4)가 다시 만든다. 기록되는 리플렉션 필드는 `sectionBase`뿐이라 어긋남이 없다.
@@ -201,7 +204,7 @@ TN3는 UE `ULandscapeHeightfieldCollisionComponent`(`L/Classes/LandscapeHeightfi
     - 저장·다시 열기(`TerrainEditorWorldServiceTests.cpp` — TN2e 시험 장치): painted 지형과 region을 병합하고 저장 → 닫기 → 다시 열기. 칸마다 충돌 데이터 byte(`TerrainCollisionDataFormat`)가 같고 병합 예약 없음·레벨 깨끗. proxy mip을 hook 없이 바꾸고 저장한 레벨은 다시 열면 열기 검사가 새 크기로 만들고 레벨이 dirty이며, 다시 저장 → 다시 열기는 깨끗하다.
     - Tryout(`TerrainTryoutCopyTests.cpp`): 칸마다 충돌 짝(데이터 있음)을 단 지형을 Tryout World(물리 subsystem 포함)에 복제하면 짝이 색인에 들고 데이터 byte가 같으며, 아래로 쏜 trace가 편집 World와 같은 높이에 맞는다.
 - **TND12(개정 78 정정).** Rocks에는 편집 중 형상이 따로 없다. 병합이 충돌을 다시 만들 때 쓰는 형상을 `ReplaceHeightfield`로 바꾼다(미룬 component는 미룬 처리 때). 붓 trace는 편집 높이와 직접 교차하므로(TND14) 형상 갱신을 기다리지 않는다. 획 중 갱신이 느린지는 TN7 도구에서 재고, 느리면 UE `Update_*_Editing_NoCollision`처럼 획 중 미루기 마커를 그때 더한다.
-- **들이지 않는 것.** `bBakeMaterialPositionOffsetIntoCollision`(머티리얼 WPO를 충돌에 굽기)과 렌더 물리 머티리얼(`PhysicalMaterialRenderData` — TN15)은 이 단계 밖이다.
+- **들이지 않는 것.** `bBakeMaterialPositionOffsetIntoCollision`(머티리얼 WPO를 충돌에 굽기)과 렌더 물리 머티리얼(`PhysicalMaterialRenderData`)은 이 단계 밖이다. TN15e가 더한다([4.7절](04-MaterialCollision.ko.md)).
 
 **6. 질의**(TN3d — 4.4절 테이블의 둘, UE `ALandscapeProxy::GetHeightAtLocation`·`GetPhysicalMaterialAtLocation` `:2714–2760`, `ULandscapeHeightfieldCollisionComponent::GetHeight`·`GetPhysicalMaterial` `:2528–2600`).
 

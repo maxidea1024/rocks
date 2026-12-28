@@ -6,6 +6,7 @@
 //     명시), 확산 몫 D = rgb × DF, 반사 몫 S = rgb × (1 − DF)다(UE ReconstructLighting 비-checkerboard 갈래).
 //   - 산란 SSS = SubpassTwo bilinear 표본 rgb ÷ max(a, 1e-5)이고(Bypass는 읽지 않는다), 섞기 비율은 Tint(atlas
 //     열 0) × LerpFactor(Bypass 0, FullRes 1, HalfRes UE ComputeFullResLerp)다.
+//   - 화소별 산란(번호 254)은 Tint 1, opacity 1이고 커널 반지름을 GBuffer D의 거리에서 구한다(LayeredSurface 11.1절).
 //   - 출력 = (D + (SSS − D) × Tint × LerpFactor) × 저장 base color + S, a = 0이다.
 // 모드는 draw 상수(UE 퍼뮤테이션 대신 uniform 분기)다. Bypass와 산란 모드가 같은 섞기 명령을 지나므로 Tint 0이면
 // Bypass와 bit 같다.
@@ -21,6 +22,7 @@
 #include "/Engine/Shared/SubsurfaceSeparableLayout.h"
 
 #define SUBSURFACE_PROFILE_ATLAS subsurfaceProfileAtlas
+#include "/Engine/Private/Shading/SubsurfacePerPixel.rsh"
 #include "/Engine/Private/Shading/SubsurfaceProfileShading.rsh"
 
 // 장면 texel의 선형 깊이다(UE CalcSceneDepth — ConvertFromDeviceZ).
@@ -41,9 +43,11 @@ float4 SubsurfaceRecombinePixel(float4 svPosition : SV_Position) : SV_Target0 {
     const float diffuseFactor = luminance > 0.0 ? saturate(color.a / luminance) : 0.0;
     const float3 diffuse = color.rgb * diffuseFactor;
     const float3 specular = color.rgb * (1.0 - diffuseFactor);
-    const float4 profileData = gbufferD.Load(pixel);
+    const float4 profileData = gbufferD.Load(int4(pixel.xy, GBufferCustomDataLayer, 0));
     const uint row = SubsurfaceProfileRow(profileData.r);
-    const float3 tint = SubsurfaceProfileTexel(SubsurfaceTintScaleColumn, row).rgb;
+    const bool perPixel = SubsurfaceIsPerPixel(uint(profileData.r * 255.0 + 0.5));
+    const float3 tint =
+        perPixel ? float3(1.0, 1.0, 1.0) : SubsurfaceProfileTexel(SubsurfaceTintScaleColumn, row).rgb;
     const uint mode = SubsurfaceRecombine.controls.x;
     float lerpFactor = 0.0;
     float3 scatterColor = float3(0.0, 0.0, 0.0);
@@ -52,14 +56,20 @@ float4 SubsurfaceRecombinePixel(float4 svPosition : SV_Position) : SV_Target0 {
         const float4 scatterExtent = SubsurfaceRecombine.scatterExtent;
         if (mode == SubsurfaceRecombineModeHalfRes) {
             // UE ComputeFullResLerp: 커널 반경(산란 텍스처 픽셀 × 2)이 4보다 작으면 섞지 않는다.
-            const float profileRadiusScale =
+            float profileRadiusScale =
                 SubsurfaceProfileTexel(SubsurfaceKernel2Column + SubsurfaceKernel2Size - 1u, row).a *
                 SubsurfaceKernelTableMaxA;
+            float opacity = profileData.a;
+            if (perPixel) {
+                profileRadiusScale = SubsurfacePerPixelRadiusScale(DecodeSubsurfaceScatterDistance(profileData.gba));
+                opacity = 1.0;
+            }
+
             const float finalStep =
                 scatterExtent.z / SubsurfaceRecombineLinearDepth(texel) * SubsurfaceRadiusScale * profileRadiusScale;
             const float pixelSizeRadius = finalStep / (scatterExtent.x * 0.5);
             lerpFactor = saturate(pixelSizeRadius - SubsurfaceFullResLerpPixelSize) *
-                         saturate(profileData.a * SubsurfaceFullResLerpOpacityScale);
+                         saturate(opacity * SubsurfaceFullResLerpOpacityScale);
         }
 
         // 장면 UV를 산란 텍스처에 그대로 쓴다(UE와 같다). viewport bilinear 범위 밖은 쓰레기라 자른다.

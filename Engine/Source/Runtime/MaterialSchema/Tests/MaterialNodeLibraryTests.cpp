@@ -308,6 +308,23 @@ TEST(MaterialNodeLibrary_AssetReferencePaths) {
         CHECK(library.Register(Group("References", lists)).Error() == ErrorCode::InvalidArgument);
     }
 
+    // 에셋 형식은 Opaque 역할만, 그리고 반드시 준다.
+    constexpr auto Declared = &GeneratedType<TextureSampleProperties>::Id;
+    constexpr MaterialAssetReferenceRole Opaque = MaterialAssetReferenceRole::Opaque;
+    const MaterialAssetReferenceField untyped[] = {
+        {"layers[].blend", Opaque, element},
+        {"layers[].blend", Role, element, Declared},
+        {"layers[].blend", Opaque, element, Declared},
+    };
+    for (const MaterialAssetReferenceField& field : untyped) {
+        const MaterialNodeDefinition nodes[] = {
+            LibraryNode("Test.References")
+                .Properties(&GeneratedType<LayerStackDefaults>::Schema)
+                .AssetReferences(Span<const MaterialAssetReferenceField>(&field, 1))};
+        const Span<const MaterialNodeDefinition> lists[] = {nodes};
+        CHECK(library.Register(Group("References", lists)).IsOk() == (&field == &untyped[2]));
+    }
+
     // 원소 schema는 배열 선언에만 준다.
     CHECK(!ResolveMaterialAssetReference(GeneratedType<TextureSampleProperties>::Schema(),
                                          MaterialAssetReferenceField{"texture", Role, element})

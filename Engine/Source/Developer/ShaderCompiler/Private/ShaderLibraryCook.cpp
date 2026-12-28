@@ -360,6 +360,8 @@ ContentHash LibraryCookKey(const ShaderLibraryCookDesc& desc, const ShaderFormat
     writer.U8(static_cast<uint8>(format.definition.renderPaths));
     // 정적 조명은 프로필 셰이더 설정이 정한다(Renderer 30.6.4절 RS7e1).
     writer.U8(format.definition.staticLighting ? 1 : 0);
+    // 히트에서 평가하는 머티리얼 셰이더도 그렇다(RayScene 8.3.4절).
+    writer.U8(format.definition.rayHitMaterials ? 1 : 0);
     writer.Digest(typeSet);
     writer.U32(static_cast<uint32>(entries.Size()));
     for (const ShaderLibraryBuildEntry& entry : entries) {

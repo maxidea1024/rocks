@@ -29,6 +29,8 @@
 #include <Material/MaterialPreviewSettings.h>
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
+#include <Material/SpecularProfile.generated.h>
+#include <Material/SpecularProfile.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
 #include <Material/ToonProfile.generated.h>
@@ -139,9 +141,19 @@ TypeId MaterialReferenceRoleType(MaterialAssetReferenceRole role) noexcept {
         return GeneratedType<ToonProfile>::Id();
     case MaterialAssetReferenceRole::PhysicalMaterial:
         return GeneratedType<PhysicalMaterial>::Id();
+    case MaterialAssetReferenceRole::SpecularProfile:
+        return GeneratedType<SpecularProfile>::Id();
+    case MaterialAssetReferenceRole::Opaque:
+        break;
     }
 
     return TypeId{};
+}
+
+TypeId MaterialReferenceAssetType(const MaterialAssetReferenceField& reference) noexcept {
+    return reference.role == MaterialAssetReferenceRole::Opaque
+               ? reference.assetType()
+               : MaterialReferenceRoleType(reference.role);
 }
 
 Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
@@ -163,7 +175,7 @@ Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
 
                 for (const MaterialAssetReferenceField& reference : definition.assetReferences) {
                     if (IsDeclaredField(definition.propertiesSchema(), reference, field)) {
-                        return Optional<TypeId>(MaterialReferenceRoleType(reference.role));
+                        return Optional<TypeId>(MaterialReferenceAssetType(reference));
                     }
                 }
             }
@@ -179,8 +191,6 @@ Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
          GeneratedType<MaterialFunctionBase>::Id()},
         {&GeneratedType<MaterialPreviewSettings>::Schema, PreviewMeshField,
          GeneratedType<Asset>::Id()},
-        {&GeneratedType<Material>::Schema, "physicalMaterialMap",
-         GeneratedType<PhysicalMaterial>::Id()},
         {&GeneratedType<Material>::Schema, "virtualizedGeometryOverride",
          GeneratedType<MaterialBase>::Id()},
         {&GeneratedType<MaterialInstance>::Schema, "virtualizedGeometryOverride",

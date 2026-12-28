@@ -463,10 +463,11 @@ void DescribeInspectorTexture(graphics::PixelFormat format, const graphics::Chan
 ScreenHost::ScreenHost(Allocator& allocator, graphics::Device& device,
                        const render::EngineShaderHost& host,
                        const render::RendererStartupSettings& startup,
-                       const render::TemporalUpscalerRegistry* upscalers) noexcept
-    : device_(device), renderer_(allocator, host, startup, upscalers), lane_(allocator, device),
-      ui_(allocator, lane_, renderer_.Ui()), allocator_(allocator), scenePostLayers_(allocator),
-      inspectors_(allocator), notices_(allocator) {
+                       const render::TemporalUpscalerRegistry* upscalers,
+                       const render::PathTracingDenoiserRegistry* denoisers) noexcept
+    : device_(device), renderer_(allocator, host, startup, upscalers, denoisers),
+      lane_(allocator, device), ui_(allocator, lane_, renderer_.Ui()), allocator_(allocator),
+      scenePostLayers_(allocator), inspectors_(allocator), notices_(allocator) {
     for (uint32& entry : engineEntries_) {
         entry = NoInspectorEntry;
     }
@@ -898,6 +899,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     // 게임 화면은 매 프레임 이어서 갱신되므로 motion blur를 그린다(51.6.2절 PP3).
     render::FillViewMotionBlurSettings(out.motionBlurSettings);
     render::FillViewCustomDepthSettings(out.customDepthSettings);
+    render::FillViewReflectionMixingSettings(out.reflectionMixingSettings);
     render::FillViewPostMaterialSettings(out.postMaterialSettings);
     out.realtimeUpdate = true;
     // 산란 해상도·passthrough 문턱은 설정
@@ -1036,6 +1038,10 @@ void ScreenHost::ProcessNotices() noexcept {
 
     if (sceneCaches_ != nullptr) {
         (void)sceneCaches_->HandleNotices(notices_.View());
+    }
+
+    if (scenes_ != nullptr) {
+        scenes_->DeliverTerrainGrassMaps(notices_.View());
     }
 
     for (const render::RenderNotice& notice : notices_) {

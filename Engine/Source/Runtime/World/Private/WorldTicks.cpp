@@ -560,7 +560,36 @@ Result<void> World::UpdateEditorFrame(double realDeltaSeconds) noexcept {
     FlushDeferredEditEffects();
     ApplyDeferredChangesAtBoundary();
     RunEditorTickableSubsystems();
+    // 방금 돈 subsystem이 미룬 변경도 이번 장면에 싣는다.
+    ApplyDeferredChangesAtBoundary();
     FlushSystemStateUpdates();
+    // Tick의 끝과 같은 정리다. 남기면 다음 저장이 Settle할 때까지 지운 것이 장면에 남는다.
+    if (destroyComponents_.Size() != 0 || destroyActors_.Size() != 0) {
+        uint32 rounds = MaxFrameDestroyRounds;
+        bool emptied = FlushDestroys(rounds);
+        if (RepairBypassedObjects()) {
+            emptied = FlushDestroys(rounds);
+        }
+
+        NoteCarriedDestroys(emptied);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> World::SetViewLocations(Span<const Vec3d> locations) noexcept {
+    viewLocations_.Clear();
+    for (const Vec3d& location : locations) {
+        if (!location.IsFinite()) {
+            continue;
+        }
+
+        if (auto added = viewLocations_.TryPushBack(location); !added) {
+            viewLocations_.Clear();
+            return added;
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -657,6 +686,7 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
                 // 적용한다). Physics는 고정 스텝마다다.
                 {
                     ChangeWindow window(*this);
+                    RetrySkippedTickEdges();
                     auto ran = ticks_.RunPhase(phase, fixed, *this);
                     if (!ran && outcome) {
                         outcome = Move(ran);
@@ -733,6 +763,7 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
 
             {
                 ChangeWindow window(*this);
+                RetrySkippedTickEdges();
                 auto ran = ticks_.RunPhase(phase, frame, *this);
                 if (!ran && outcome) {
                     outcome = Move(ran);

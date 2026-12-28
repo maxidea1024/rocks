@@ -1,6 +1,7 @@
-// 지형 텍스처의 CPU 사슬, 렌더 텍스처 수명(Docs/Design/Terrain 3.10.2절)과 바뀐 사각형
-// 올리기(14.7.3절).
+// 지형 텍스처의 CPU 사슬(또는 압축한 사슬), 렌더 텍스처 수명(Docs/Design/Terrain 3.10.2절)과 바뀐
+// 사각형 올리기(14.7.3절).
 #include <Terrain/Render/TerrainRenderTexture.h>
+#include <Terrain/Render/TerrainTextureCodec.h>
 #include <Terrain/TerrainAllocator.h>
 
 #include <Core/Error.h>
@@ -41,9 +42,9 @@ bool RenderTextureRowDifference(const uint8* left, const uint8* right, int32 tex
 
 } // namespace
 
-TerrainRenderTexture::TerrainRenderTexture(IntVec2 size, int32 mipCount,
-                                           Array<uint8>&& mipChain) noexcept
-    : size_(size), mipCount_(mipCount), mipChain_(Move(mipChain)) {
+TerrainRenderTexture::TerrainRenderTexture(IntVec2 size, int32 mipCount, Array<uint8>&& bytes,
+                                           bool isPacked) noexcept
+    : size_(size), mipCount_(mipCount), bytes_(Move(bytes)), isPacked_(isPacked) {
 }
 
 usize TerrainRenderTexture::MipChainByteSize(IntVec2 size, int32 mipCount) noexcept {
@@ -66,7 +67,27 @@ TerrainRenderTexture::Create(IntVec2 size, int32 mipCount, Array<uint8>&& mipCha
     }
 
     return SharedPtr<TerrainRenderTexture>::TryMake(TerrainAllocator(), size, mipCount,
-                                                    Move(mipChain));
+                                                    Move(mipChain), false);
+}
+
+Result<SharedPtr<TerrainRenderTexture>>
+TerrainRenderTexture::CreatePacked(Array<uint8>&& packed) noexcept {
+    auto info = TerrainTextureCodec::ReadInfo(packed.View());
+    if (!info) {
+        return Result<SharedPtr<TerrainRenderTexture>>::Failure(info.Error());
+    }
+
+    return SharedPtr<TerrainRenderTexture>::TryMake(TerrainAllocator(), info.Value().size,
+                                                    info.Value().mipCount, Move(packed), true);
+}
+
+Result<void> TerrainRenderTexture::CopyMipChain(Array<uint8>& out) const noexcept {
+    if (isPacked_) {
+        return TerrainTextureCodec::TryUnpack(bytes_.View(), out);
+    }
+
+    out.Clear();
+    return out.TryAppend(bytes_.View());
 }
 
 Result<void> TerrainRenderTexture::Acquire(RenderTerrainScene& scene) noexcept {
@@ -84,7 +105,15 @@ Result<void> TerrainRenderTexture::Acquire(RenderTerrainScene& scene) noexcept {
     desc.width = static_cast<uint32>(size_.x);
     desc.height = static_cast<uint32>(size_.y);
     desc.mipCount = static_cast<uint32>(mipCount_);
-    auto added = scene.AddTexture(desc, mipChain_.View());
+    // 압축한 사슬은 올리는 동안만 푼다(AddTexture가 복사한다).
+    Array<uint8> unpacked(TerrainAllocator());
+    if (isPacked_) {
+        if (auto copied = CopyMipChain(unpacked); !copied) {
+            return copied;
+        }
+    }
+
+    auto added = scene.AddTexture(desc, isPacked_ ? unpacked.View() : bytes_.View());
     if (!added) {
         return Result<void>::Failure(added.Error());
     }
@@ -124,6 +153,10 @@ void TerrainRenderTexture::Release(RenderTerrainScene* scene, uint64 serial) noe
 
 Result<void> TerrainRenderTexture::UpdateRegion(RenderTerrainScene* scene, IntVec2 texelOffset,
                                                 int32 texels, Span<const uint8> mips) noexcept {
+    if (isPacked_) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     // 마지막 mip에서도 오프셋과 크기가 온전한 texel이어야 한다(component 영역은 늘 그렇다).
     const int32 lastMipMask = (1 << (mipCount_ - 1)) - 1;
     if (texels < 1 || (texels & lastMipMask) != 0 || texelOffset.x < 0 || texelOffset.y < 0 ||
@@ -157,7 +190,7 @@ void TerrainRenderTexture::ReplaceMip(int32 mip, IntVec2 offset, int32 side, con
     const usize textureRowBytes = static_cast<usize>(size_.x >> mip) * BytesPerTexel;
     for (int32 row = 0; row < side; ++row) {
         const uint8* source = pixels + static_cast<usize>(row) * rowBytes;
-        uint8* target = mipChain_.Data() + mipStart +
+        uint8* target = bytes_.Data() + mipStart +
                         static_cast<usize>(offset.y + row) * textureRowBytes +
                         static_cast<usize>(offset.x) * BytesPerTexel;
         int32 first = 0;
@@ -204,7 +237,7 @@ Result<void> TerrainRenderTexture::UploadPending(RenderTerrainScene& scene) noex
         // 텍스처 폭 전체면 사슬의 행이 이미 이어져 있다.
         const usize rowBytes = static_cast<usize>(width) * BytesPerTexel;
         const usize bytes = rowBytes * static_cast<usize>(height);
-        Span<const uint8> pixels(mipChain_.Data() + start, bytes);
+        Span<const uint8> pixels(bytes_.Data() + start, bytes);
         if (rowBytes != textureRowBytes) {
             if (auto resized = packed.TryResize(bytes); !resized) {
                 return resized;
@@ -212,7 +245,7 @@ Result<void> TerrainRenderTexture::UploadPending(RenderTerrainScene& scene) noex
 
             for (usize row = 0; row < static_cast<usize>(height); ++row) {
                 platform::MemoryCopy(packed.Data() + row * rowBytes,
-                                     mipChain_.Data() + start + row * textureRowBytes, rowBytes);
+                                     bytes_.Data() + start + row * textureRowBytes, rowBytes);
             }
 
             pixels = packed.View();

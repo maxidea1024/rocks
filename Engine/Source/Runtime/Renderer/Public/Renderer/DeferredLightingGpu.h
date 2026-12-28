@@ -12,6 +12,7 @@
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/LayeredClosureLimit.h>
 #include <Renderer/VolumetricCloudShadow.h>
 
 // Deferred 조명 pass의 그래프 쪽이다(Docs/Design/Renderer 7.3절·25.4절 RS2b). 엔진 셰이더
@@ -25,6 +26,7 @@
 //       ErrorCode::NotFound) { /* Deferred를 쿠킹하지 않았다 — Deferred view는 그리지 않는다 */ }
 //   render::DeferredLightingInputs inputs{...};
 //   render::AddDeferredLightingPass(graph, cache, engineSet, shaders, inputs);
+
 namespace rocks::render {
 
 // 열린 조명 pass 셰이더다.
@@ -87,9 +89,25 @@ struct DeferredLightingInputs {
     // 물체별 반투명 그림자 atlas(52.12절 TLV6c4 — 직접광 pass만 읽는다, 그림자가 없는 프레임은 빈
     // atlas). 직접광 pass는 null을 거부한다.
     GraphTexture translucentShadowAtlas;
+    // 광선 추적 그림자 마스크(Docs/Design/RayScene 7.2절 — 직접광 pass만 읽는다, 없는 프레임은
+    // CreateRayShadowMaskEmpty의 1×1×1). 직접광 pass는 null을 거부한다.
+    GraphTexture rayShadowMask;
     // 다층 표면 화소 데이터의 단어 배열(LayeredSurface 8.7절)이다. closure 조명 PS를 연 pass만
     // 읽는다. GBuffer 조명 pass에서는 비운다.
     GraphTexture layeredSurface;
+    // specular profile atlas(LayeredSurface 12.3절)다. layeredSurface와 함께 준다.
+    GraphTexture specularProfileAtlas;
+    // closure 조명이 더하는 빛(LayeredLight* — Shared/LayeredSurfaceLayout.h, LayeredSurface
+    // 11.2절)이다. 다른 pass는 읽지 않는다.
+    uint32 layeredLight = 0;
+    // closure 조명 pass가 그리는 closure 번호의 구간 [처음, 끝)과, screenIndirectIrradiance와
+    // screenSpaceReflections가 그 closure의 것인가다(LayeredIndirect* — LayeredSurface 14.3절).
+    // 뒤의 것은 반사 pass만 읽고, 0이면 화면 전체의 값에서 어림한다.
+    uint32 layeredClosureFirst = 0;
+    uint32 layeredClosureEnd = LayeredClosureLimit;
+    uint32 layeredIndirect = 0;
+    // 참이면 더하기 전에 sceneColor를 0으로 지운다(거친 굴절의 최상층 빛 텍스처를 처음 쓸 때).
+    bool clearSceneColor = false;
     // toon profile atlas(ToonShading 5절)다. Toon 조명 PS를 연 pass만 읽는다. 다른 pass에서는
     // 비운다.
     GraphTexture toonProfileAtlas;
@@ -120,15 +138,16 @@ OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders, const SharedConst
 // view의 Deferred 직접광에 DefaultLit 전용 PS(DeferredDefaultLitPixelType — 43.5b절 BW2)를
 // 쓰는가다. shadingModelMask는 view base pass 묶음의 shading model 비트
 // OR(RendererSceneOutput::shadingModelMask — 비트 번호는 ShadingModel 값)이다. mask가 0이 아니고
-// DefaultLit·Unlit 비트만 있으며 GBuffer D가 없으면 참이다(UE 모바일 Deferred "DefaultLit만" 경로 —
-// ShadingModelMaskInView).
+// DefaultLit·Unlit 비트만 있으며 GBuffer D에 커스텀 데이터가 없으면 참이다(UE 모바일 Deferred
+// "DefaultLit만" 경로 — ShadingModelMaskInView).
 ROCKS_RENDERER_API bool DeferredLightingUsesDefaultLitPixel(uint32 shadingModelMask,
-                                                            bool hasGBufferD) noexcept;
+                                                            bool hasCustomData) noexcept;
 
 // view 하나의 조명 pass를 넣는다(SceneColor Load·가산, view 사각형 viewport·scissor). 실패: 그래프
 // arena·파이프라인 오류(그래프 오류로도 남는다).
 // reflection이 참이면 반사 합성 pass 이름으로 기록한다(34.2절 RS10a — 같은 가산 전체 화면 PS).
 // inputs.layeredSurface가 있으면 여러 겹 화소의 조명 pass다(opened가 closure 조명 PS여야 한다).
+// specularProfileAtlas도 있어야 한다.
 // inputs.toonProfileAtlas가 있으면 Toon 픽셀의 조명 pass다(opened가 Toon 조명 PS여야 한다). 둘을
 // 함께 주면 InvalidArgument다.
 ROCKS_RENDERER_API Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache,
@@ -137,8 +156,8 @@ ROCKS_RENDERER_API Result<void> AddDeferredLightingPass(RenderGraph& graph, Pipe
                                                         const DeferredLightingInputs& inputs,
                                                         bool reflection = false) noexcept;
 
-// GBuffer D가 없는 view의 조명 pass 입력인 1×1 RGBA8Unorm 0 텍스처를 그래프에 만든다(32.3절 RS9a1 —
-// 그래프 수명, 여러 view가 같이 쓴다). 실패: 그래프 텍스처 생성·업로드 오류.
+// GBuffer D가 없는 view의 조명 pass 입력인 1×1 RGBA8Unorm 0 배열 텍스처(층 하나)를 그래프에
+// 만든다(32.3절 RS9a1 — 그래프 수명, 여러 view가 같이 쓴다). 실패: 그래프 텍스처 생성·업로드 오류.
 ROCKS_RENDERER_API Result<GraphTexture> CreateGBufferDEmptyTexture(RenderGraph& graph) noexcept;
 
 } // namespace rocks::render

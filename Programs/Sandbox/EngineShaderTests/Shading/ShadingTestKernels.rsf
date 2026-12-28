@@ -113,6 +113,10 @@ float4 ShadingFloatProbePixel(float4 position : SV_Position) : SV_Target0 {
         const float3 v = ProbeUpperDirection(c, 5u);
         const float3 h = normalize(l + v);
         const float3 albedo = float3(ProbeUnit(c, 8u), 0.5, 1.0);
+        if (s == 1u) {
+            return float4(DiffuseRough(albedo, roughness, v.z, l.z, dot(v, h)), DiffuseRough(albedo, 0.0, v.z, l.z, mu).x);
+        }
+
         return float4(DiffuseLambert(albedo).x, DiffuseBurley(albedo, roughness, v.z, l.z, dot(l, h)).x,
                       DiffuseChan(albedo, roughness, v.z, l.z, dot(v, h), h.z).x, WrapLighting(ProbeSigned(c, 9u, 0), mu));
     }

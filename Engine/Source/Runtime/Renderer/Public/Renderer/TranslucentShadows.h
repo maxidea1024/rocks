@@ -62,8 +62,10 @@ struct TranslucentShadowSetup {
     uint32 instanceRow = 0;
     uint32 terrainRow = NoTerrainRow;
     // 인스턴스나 지형의 GPU Scene 행(셰이더 varyings.instanceIndex와 맞춘다 — self-shadow, 52.12절
-    // TLV6c3)이다. 없으면 NoGpuSceneRow다.
+    // TLV6c3)이다. 없으면 NoGpuSceneRow다. 인스턴스 묶음은 첫 행이고, 이어지는 gpuRowCount개가 이
+    // 그림자를 드리운 인스턴스다(55.5절 RSI3a).
     uint32 gpuRow = NoGpuSceneRow;
+    uint32 gpuRowCount = 1;
     // directional(직교)인가다.
     bool orthographic = true;
     // world 공간 투영 원점(directional: 경계 구 중심, local: 광원 위치 — 너무 가까우면 뒤로 민
@@ -147,7 +149,7 @@ ROCKS_RENDERER_API Result<uint32> PackTranslucentShadowAtlases(Allocator& alloca
 // 행.xyz) + 행.w), 3 선형 정규화 깊이 행, 4 atlas uv 사상(u 배율, u offset, v 배율, v offset — uv =
 // clip.xy/w·배율 + offset), 5 표본 uv 범위(안쪽 사각형 — u min, v min, u max, v max), 6 (광원
 // 진행 방향 — UE GetDirection = −RenderLightDesc::direction, directional이면 1 아니면 0), 7 (광원
-// 색 × fade ÷ π, fade), 8 (atlas 번호, 광원 행, 인스턴스 또는 지형 행, GPU Scene 행 — 없으면
+// 색 × fade ÷ π, fade), 8 (atlas 번호, 광원 행, GPU Scene 행 수, 첫 GPU Scene 행 — 없으면
 // −1)이다. 색은 부르는 쪽이 준 desc.color다(렌더러는 대기 태양 transmittance를 곱한 LightingColor를
 // 준다 — UE GetSunIlluminanceAccountingForSkyAtmospherePerPixelTransmittance).
 inline constexpr uint32 TranslucentShadowFloat4Count = 9;

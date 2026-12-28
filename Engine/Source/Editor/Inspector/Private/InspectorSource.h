@@ -29,6 +29,8 @@ class PropertyGrid;
 
 namespace rocks::editor {
 
+class EditorNotifications;
+struct InspectorButtonRow;
 struct InspectorElements;
 
 // quaternion 행의 멤버 수다(x·y·z·w — 29장 ST6d2b 회전 편집).
@@ -168,7 +170,8 @@ public:
     Result<void> ValueOptions(uint64 key, Array<String>& out) const noexcept;
     // 글 값 행의 필드에 문서가 제안하는 목록이다(없으면 null).
     const FieldSuggestions* SuggestionsOf(uint64 key) const noexcept;
-    // 마디가 후보 콤보 행인지다(String·Name 값 마디이고 필드에 후보 함수가 있음 — LZ5e3).
+    // 마디가 후보 콤보 행인지다(String·Name 값 마디이고 필드에 후보 함수가 있거나, 배치가 후보를 준
+    // String·Name·Guid 값 마디 — LZ5e3, ST6d16).
     static bool HasValueOptions(const InspectorNode& node) noexcept;
     // 원소 수·모양이 바뀌었으면 표를 다시 짓는다(실패는 Warning).
     void RebuildIfChanged() noexcept;
@@ -177,6 +180,10 @@ public:
     InspectorValueFactory FieldFactoryOf(const InspectorNode& node) const noexcept;
     // 마디의 값 칸 공장이다(필드 공장, 없으면 등록부의 값 형식 공장 — 없으면 null).
     InspectorValueFactory FactoryOf(const InspectorNode& node) const noexcept;
+    // 마디가 엔티티 참조(SoftEntityId) 행인지다(29장 ST6d16 — 필드, 원소, Map 값).
+    static bool IsEntityReference(const InspectorNode& node) noexcept;
+    Result<InspectorReferenceValue> ReadReference(uint64 key) const noexcept;
+    Result<CommandResult> WriteReference(uint64 key, ObjectHandle object) noexcept;
     // struct 공장이 멤버 행을 보이지 않게 등록했는지다(InspectorStructCellOptions).
     bool HidesMembers(const InspectorNode& node) const noexcept;
     Result<void> ObjectChoices(uint64 key, Array<InspectorObjectChoice>& out) const noexcept;
@@ -371,6 +378,16 @@ public:
         editGate_ = gate;
     }
 
+    // 버튼의 실패를 보일 셸 알림이다(Docs/Design/ScriptRuntime/55-EI13.ko.md b3-D7 — null이면
+    // Warning 로그만). 원본보다 오래 살아야 한다.
+    void SetNotifications(EditorNotifications* notifications) noexcept {
+        notifications_ = notifications;
+    }
+
+    // 버튼 줄의 index번째 버튼을 누른다(버튼 요소가 부른다). 대상은 그 줄의 객체 전부다. 실패와
+    // 거부는 알림과 Warning 로그다. 함수가 선택을 바꾸면 돌아올 때 이 원본이 없을 수 있다.
+    void PressButton(SharedPtr<InspectorButtonRow> row, usize index) noexcept;
+
     // 다름·되돌리기 hook이다(31장 STD132 — null이면 기준 객체 비교·ResetToDefault 명령). 원본보다
     // 오래 살아야 한다.
     void SetDefaultsProvider(InspectorDefaultsProvider* defaults) noexcept {
@@ -408,6 +425,8 @@ private:
     Result<void> ResolveRowTargets(Array<InspectorBuildCustom>& customs) noexcept;
     // 사용자 정의 행 항목 서술이다(Describe 뒤 — 이름·검색 글자·활성·값 폭).
     void DescribeCustom(const InspectorNode& node, ui::PropertyGridItem& out) const noexcept;
+    // 사용자 정의 행이 켜져 있는지다(editsTargets와 enabled). CustomCall 안에서 부른다.
+    bool IsRowOn(const InspectorCustomRow& row) const noexcept;
     // 공장을 불러 요소를 만든다(required면 빈 결과가 InvalidArgument).
     Result<SharedPtr<ui::Element>> MakeCustomElement(const InspectorRowFactory& factory,
                                                      Allocator& allocator,
@@ -456,6 +475,13 @@ private:
     // base를 type과의 가장 깊은 공통 조상으로 올린다(없으면 base를 비우고 거짓). 오류는 조상 조회
     // 오류다.
     Result<bool> WidenBase(TypeLease& base, const TypeLease& type) const noexcept;
+    // type의 버튼을 보이는 대상인지다(b3-D8: 편집 명령이 없거나, World 밖의 Actor나 Component면
+    // 거짓).
+    bool ShowsButtons(const TypeLease& type) const noexcept;
+    // type의 버튼 줄을 layout에 범주마다 하나씩 적는다(배치 함수보다 먼저 — 버튼이 범주의 맨 앞이
+    // 된다). group은 누를 대상 묶음이다. 오류: 타입 조회, 할당 실패.
+    Result<void> AddButtonRows(InspectorLayoutBuilder& layout, const TypeLease& type,
+                               uint32 group) noexcept;
     // 객체 필드 묶음 하나의 배치다(47장 CT2 — 짓기 동안만 산다). layout이 type을 가리키므로 옮기지
     // 않는다(UniquePtr로 쥔다).
     struct ObjectLayout {
@@ -521,6 +547,16 @@ private:
     void ReadDefaults() noexcept;
     // 행 hook 상태를 읽는다(31장 세부 14 c1 — ReadValues 끝, hook이 없으면 모두 지운다).
     void ReadEditGate() noexcept;
+    // 필드 마디마다 대상 타입의 CanEdit에 묻는다(29장 ST6d14 — ReadValues 끝). 빌리지 못한 대상은
+    // 건너뛴다(값 읽기가 알린다).
+    void ReadTypeLocks() noexcept;
+    // 배치의 체크 상자마다 상태를 묻는다(29장 ST6d14 — ReadConditions 앞).
+    void ReadLayoutToggles() noexcept;
+    // 배치의 체크 상자나 그 되돌리기를 지금 누를 수 있는지다: 편집 명령이 있고 필드 메타가 읽기
+    // 전용이 아니며 필드의 EnableIf와 바깥 행이 켜져 있다. 타입의 CanEdit는 보지 않는다.
+    bool CanUseLayoutToggle(const InspectorNode& node) const noexcept;
+    // 배치의 체크 상자(reset이면 되돌리기)를 부른다. 배치의 것이 아니면 거짓이다.
+    bool UseLayoutToggle(const InspectorNode& node, Optional<bool> enabled) noexcept;
     // 복사·붙여넣기를 받는 단일 값 행이다(세부 7 — 아니면 null).
     const InspectorNode* CopyNode(uint64 key) const noexcept;
     // 붙여넣기 범위 이름이다(구획 행 "Paste {이름}", 아니면 "Paste Property").
@@ -596,9 +632,9 @@ private:
     // kind(InstancedStruct·ClassReference) 행의 형 고르기 후보다(29장 ST6b3d 세부 3).
     Result<void> TypeChoices(uint64 key, ValueKind kind,
                              Array<InspectorTypeChoice>& out) const noexcept;
-    // 객체 참조 행 마디다(오류: 없는 키 NotFound, 객체 참조 행이 아님 Unsupported).
+    // 객체 참조나 엔티티 참조 행 마디다(오류: 없는 키 NotFound, 그런 행이 아님 Unsupported).
     Result<const InspectorNode*> ReferenceNode(uint64 key) const noexcept;
-    // 참조 행 node의 기대 형식 lease다(0이면 빈 lease).
+    // 참조 행 node의 기대 형식 lease다(0이거나 엔티티 참조면 빈 lease).
     Result<TypeLease> ExpectedReference(const InspectorNode& node) const noexcept;
     // 에셋 참조 행 마디다(AssetId·SoftObjectReference, 에셋 문서의 객체 참조 — 오류: 없는 키
     // NotFound, 다른 행 Unsupported, 에셋 문맥 없음 NotReady).
@@ -746,6 +782,7 @@ private:
     InspectorDefaultsProvider* defaults_ = nullptr;
     InspectorDefaultsProvider* targetDefaults_ = nullptr;
     InspectorEditGate* editGate_ = nullptr;
+    EditorNotifications* notifications_ = nullptr;
     const InspectorValueEditors* editors_ = nullptr;
     const InspectorClassLayouts* layouts_ = nullptr;
     Span<const InspectorInstanceLayout> instanceLayouts_{};

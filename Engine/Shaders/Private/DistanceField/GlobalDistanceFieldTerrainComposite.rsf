@@ -1,0 +1,35 @@
+// 합친 page의 voxel에 지형까지의 거리를 더하는 CS다(엔진 셰이더 타입 GlobalDistanceFieldTerrainCompositeCompute —
+// Docs/Design/Renderer 37.5s절 3.2, UE CompositeHeightfieldsIntoPagesCS). 간접 dispatch의 X가 page, Y가 page 안의 4³
+// voxel 묶음 여덟이다.
+//
+// 메시를 합친 값과 최솟값을 낸다(atlas를 쓰기 view로 읽는다). 지형은 꽉 찬 표면이므로 가까운 coverage texel을 1로
+// 바꾼다. page 표의 coverage bit는 남긴다(1보다 작은 곳이 있을 수 있다는 뜻이다).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldTerrainCompositeParameters.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldUpdateConstants.rsh"
+#include "/Engine/Private/DistanceField/GlobalDistanceFieldUpdate.rsh"
+#include "/Engine/Private/DistanceField/GlobalDistanceFieldTerrain.rsh"
+
+[numthreads(4, 4, 4)]
+void GlobalDistanceFieldTerrainCompositeCompute(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID) {
+    const uint3 page = UnpackGlobalFieldCoord(globalFieldComposite.Load(groupId.x * 4u));
+    const uint3 block = uint3(groupId.y & 1u, (groupId.y >> 1u) & 1u, groupId.y >> 2u);
+    const uint3 voxel = block * GlobalDistanceFieldVoxelGroupSize + threadId;
+    const float influence = GlobalFieldInfluenceRadius();
+    const float3 position = GlobalFieldPageCorner(page) + float3(voxel) * GlobalFieldVoxelLength();
+    const GlobalFieldTerrainHit hit = GlobalFieldDistanceToTerrains(position, influence);
+    if (hit.found && hit.distance < influence) {
+        const uint slot = GlobalFieldPageSlot(page);
+        const uint entry = globalDistanceFieldPageTable.Load((GlobalDistanceFieldUpdateRoot.pageTables.x + slot) * 4u);
+        const uint number = entry & GlobalDistanceFieldPageIndexMask;
+        const uint3 atlasPage = GlobalFieldAtlasPage(number);
+        const uint3 texel = atlasPage * GlobalDistanceFieldPageSize + voxel;
+        const float encoded = globalFieldPageAtlasOutput[texel];
+        globalFieldPageAtlasOutput[texel] = min(encoded, saturate(hit.distance / (2.0 * influence) + 0.5));
+        const uint3 coverageTexel = voxel / GlobalDistanceFieldCoverageStep;
+        if (all(voxel % GlobalDistanceFieldCoverageStep == 0u) &&
+            all(coverageTexel < GlobalDistanceFieldCoveragePageSize) && hit.distance > -influence) {
+            globalFieldCoverageAtlasOutput[atlasPage * GlobalDistanceFieldCoveragePageSize + coverageTexel] = 1.0;
+        }
+    }
+}

@@ -255,6 +255,25 @@ const void* AssetTypeHookTable::FindExtension(TypeId type, Guid kind) const noex
     return nullptr;
 }
 
+Result<const void*> AssetTypeHookTable::FindNearestExtension(TypeId type,
+                                                             Guid kind) const noexcept {
+    TypeId current = type;
+    while (current != TypeId{}) {
+        if (const void* found = FindExtension(current, kind)) {
+            return Result<const void*>::Success(found);
+        }
+
+        auto lease = types_->Acquire(current);
+        if (!lease) {
+            return Result<const void*>::Failure(lease.Error());
+        }
+
+        current = lease.Value().Schema().baseType;
+    }
+
+    return Result<const void*>::Success(nullptr);
+}
+
 void AssetTypeHookTable::Remove(TypeId type, Guid kind) noexcept {
     for (usize index = 0; index < entries_.Size(); ++index) {
         if (entries_[index].type == type && entries_[index].hooks.extensionKind == kind) {

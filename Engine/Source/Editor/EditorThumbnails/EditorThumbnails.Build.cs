@@ -2,8 +2,8 @@ using Rocks.Build;
 using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
-// Asset thumbnails of the asset kinds without an editor module of their own (Docs/Design/RocksStrata section 52.4 items 12 to 15): the
-// curves, the sound clips, the skeletons, the animation clips and the prefabs.
+// Asset thumbnails of the asset kinds without an editor module of their own (Docs/Design/RocksStrata section 52.4 items 12 to 15 and 17): the
+// curves, the sound clips, the skeletons, the animation clips, the prefabs and the physical material masks.
 // Loaded at run time by the RocksStrata host (StrataFeatureModules, DynamicModules).
 public sealed class EditorThumbnails : EngineModuleRules
 {
@@ -21,10 +21,11 @@ public sealed class EditorThumbnails : EngineModuleRules
     // AssetRuntime, ObjectRuntime, MetaSchema and Task: loading the asset. CurveAssets and Curves: the curves that are drawn. RasterCodec: the
     // image. UiCore: the texture id of the job interface. AssetDatabase, AudioAssets: the editor package that keeps the source samples of a sound
     // clip and their format. EditorViewport: the mesh thumbnail job. Animation and Mesh: the types of the skeletal kinds. Prefab, World and
-    // WorldIntegration: the prefab instance on the stage and its mesh components.
+    // WorldIntegration: the prefab instance on the stage and its mesh components. Collision and PhysicsAssets: the texels of a physical material mask.
     protected override string[] PrivateDependencies =>
     [
         "ModuleLoader", "EditorShellApi", "EditorFramework", "AssetRuntime", "ObjectRuntime", "MetaSchema", "Task", "CurveAssets", "Curves",
-        "RasterCodec", "UiCore", "AssetDatabase", "AudioAssets", "EditorViewport", "Animation", "Mesh", "Prefab", "World", "WorldIntegration"
+        "RasterCodec", "UiCore", "AssetDatabase", "AudioAssets", "EditorViewport", "Animation", "Mesh", "Prefab", "World", "WorldIntegration",
+        "Collision", "PhysicsAssets"
     ];
 }

@@ -243,9 +243,9 @@ TEST(RenderToonProfile_RendererApplyOrder) {
 // 폭은 64·128·256으로 올린다. ramp texel은 texel 가운데의 표본과 정확히 같고, 소멸 계수는 1/cm로
 // 바뀌며, 읽을 수 없는 패턴의 세기는 0이다. 음수·NaN은 0, 큰 값은 half 최댓값이다.
 TEST(RenderToonProfile_AtlasRows) {
-    CHECK(render::ResolveToonProfileResolution(0) == 64);
-    CHECK(render::ResolveToonProfileResolution(65) == 128);
-    CHECK(render::ResolveToonProfileResolution(1000) == 256);
+    CHECK(render::ResolveProfileAtlasResolution(0) == 64);
+    CHECK(render::ResolveProfileAtlasResolution(65) == 128);
+    CHECK(render::ResolveProfileAtlasResolution(1000) == 256);
     CHECK(render::ToonProfileAtlasHeight(64) == 133);
 
     SystemAllocator allocator;
@@ -302,7 +302,7 @@ TEST(RenderToonProfile_AtlasRows) {
 // 패턴 밉은 타일 폭(테두리 뺀 62)에 맞는 밉이다. 작은 texture와 밉이 하나인 texture는 0이고 마지막
 // 밉을 넘지 않는다.
 TEST(RenderToonProfile_PatternMip) {
-    render::RenderToonProfileTexture pattern;
+    render::RenderProfileTexture pattern;
     pattern.width = 64;
     pattern.height = 32;
     pattern.mips = 7;

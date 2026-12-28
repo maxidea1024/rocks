@@ -9,6 +9,7 @@
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 #include <Object/Event.h>
 #include <World/Lights/LightingChannels.h>
 #include <World/MovementOverlap.h>
@@ -27,6 +28,7 @@
 #include <World/Physics/QueryParams.h>
 #include <World/Pointer/PointerHit.h>
 #include <World/SceneComponent.h>
+#include <World/Physics/TriangleMaterialMask.h>
 #include <World/Primitives/PrimitiveTypes.h>
 #include <World/Primitives/LightBakePrimitiveSettings.h>
 #include <World/Primitives/LightmapType.h>
@@ -39,6 +41,7 @@ struct BodyKinematics;
 struct CollisionShape;
 
 class Actor;
+class RenderVisualizerLines;
 
 // 그리거나 충돌하는 Component의 기반이다(UE UPrimitiveComponent —
 // Docs/Design/EngineRuntime 24.3절). 데이터만 있다: 렌더 proxy(RS1)·충돌(CR16) 연결 전에는 아무것도
@@ -303,6 +306,16 @@ public:
         ChangeField(&PrimitiveComponent::AssignVisibleInRealTimeSkyCaptures, visible);
     }
 
+    // 광선 추적 장면에 있는지다(UE bVisibleInRayTracing). 끄면 광선 추적 반사와 그림자, 간접광,
+    // 경로 추적에 보이지 않는다.
+    bool IsVisibleInRayTracing() const noexcept {
+        return visibleInRayTracing_;
+    }
+
+    void SetVisibleInRayTracing(bool visible) noexcept {
+        ChangeField(&PrimitiveComponent::AssignVisibleInRayTracing, visible);
+    }
+
     bool IsVisibleInSceneCaptureOnly() const noexcept {
         return visibleInSceneCaptureOnly_;
     }
@@ -359,6 +372,16 @@ public:
 
     void SetUseAsOccluder(bool occluder) noexcept {
         ChangeField(&PrimitiveComponent::AssignUseAsOccluder, occluder);
+    }
+
+    // 에디터 viewport에서 골라지는지다(UE bSelectable, 기본 참). 거짓이면 picking이 이 컴포넌트를
+    // 지나쳐 뒤에 있는 것을 고른다.
+    bool IsSelectable() const noexcept {
+        return selectable_;
+    }
+
+    void SetSelectable(bool selectable) noexcept {
+        ChangeField(&PrimitiveComponent::AssignSelectable, selectable);
     }
 
     // --- custom depth·반투명 정렬·채널 ---
@@ -549,6 +572,22 @@ public:
         }
     }
 
+    // 표면 아래에 navmesh가 생기지 않게 채울지다(UE bFillCollisionUnderneathForNavmesh —
+    // Docs/Design/Navigation 11.3절). 지형처럼 속이 찬 것으로 볼 표면에 켠다. 기본 거짓. 뚫린
+    // 자리는 NavModifierVolume의 maskFillCollisionUnderneath로 뺀다.
+    bool FillsCollisionUnderneathForNavigation() const noexcept {
+        return fillCollisionUnderneathForNavigation_;
+    }
+
+    // 바뀌면 navigation system에 DataChanged를 알린다.
+    void SetFillCollisionUnderneathForNavigation(bool fill) noexcept {
+        if (fillCollisionUnderneathForNavigation_ != fill) {
+            ChangeFieldNow(EditEffect::Navigation,
+                           &PrimitiveComponent::AssignFillCollisionUnderneathForNavigation, fill);
+            NotifyNavigationDataChanged();
+        }
+    }
+
     // navigation system이 이 Primitive에 붙인 표지다(2.5절 NV4 — UE bNavigationRelevant의 등록 뒤
     // 값). 0이면 따라가지 않고, 0이 아니면 이동마다 NavElementChange::Moved를 받는다. 값의 뜻은
     // navigation system이 정한다(Rocks Navigation은 요소 종류 — 해제·값 바뀜 때 이전 종류를 본다).
@@ -587,6 +626,18 @@ public:
     // 거짓이다.
     virtual bool IsNavigationObstacle() const noexcept {
         return false;
+    }
+
+    // 화면에 그릴 시각화 선과 점을 out에 담는다(Docs/Design/Renderer 39.5e절 RS13d2d — UE proxy의
+    // GetDynamicMeshElements에서 PDI로 그리는 몫). RenderVisualizerKind::Lines로 렌더 장면에 들어간
+    // 컴포넌트만 보이는 프레임마다 불린다. 기본은 아무것도 담지 않는다. 오류: 할당 실패(그 프레임의
+    // 시각화 전체가 실패한다).
+    virtual Result<void> CollectVisualizerLines(RenderVisualizerLines& out) const noexcept;
+
+    // CollectVisualizerLines가 담는 그림(RenderVisualizerLines::AddSprite)의 텍스처다. 컴포넌트마다
+    // 하나다. 렌더 장면이 그 컴포넌트가 있는 동안 텍스처를 잡아 둔다. 기본은 null(그림 없음)이다.
+    virtual AssetId VisualizerSprite() const noexcept {
+        return {};
     }
 
     // 실효 충돌 profile 이름이다(저장 값이 비면 클래스 기본 — 24.3.4절).
@@ -662,6 +713,12 @@ public:
     // (Box·Sphere·Capsule)이 원소를 더한다. 기본은 형상 없음(원소 0개 — body를 만들지 않는다).
     // 오류: 할당 실패(geometry는 더하던 중일 수 있다).
     virtual Result<void> BuildBodyGeometry(BodyGeometry& geometry) const noexcept;
+
+    // navmesh에 넣을 형상을 geometry 끝에 더한다(UE DoCustomNavigableGeometryExport —
+    // Docs/Design/Navigation 11.2절). 기본은 BuildBodyGeometry다. 물리 body를 쿠킹한 byte로 만드는
+    // 파생이 샘플을 따로 낼 때 재정의한다. heightfield 원소의 샘플은 여러 스레드가 함께 읽으므로
+    // 넘긴 뒤 바꾸지 않는다. 오류: BuildBodyGeometry와 같다.
+    virtual Result<void> BuildNavigationGeometry(BodyGeometry& geometry) const noexcept;
 
     // 형상 크기가 0인지다(UE IsZeroExtent — 기본 거짓, Box·Sphere·Capsule이 재정의). 컴포넌트
     // sweep이 line trace로 바뀐다(UE ComponentSweepMultiByChannel).
@@ -1528,6 +1585,13 @@ protected:
     bool visibleInRealTimeSkyCaptures_ = true;
     ROCKS_SETTER(AssignVisibleInRealTimeSkyCaptures, visibleInRealTimeSkyCaptures_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "visibleInRayTracing", Edit, Advanced, Category = "Rendering",
+                   Help = "Visible in ray tracing effects. Turning it off removes the primitive "
+                          "from ray traced reflections, shadows and indirect lighting and from "
+                          "path tracing.")
+    bool visibleInRayTracing_ = true;
+    ROCKS_SETTER(AssignVisibleInRayTracing, visibleInRayTracing_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
                    Name = "visibleInSceneCaptureOnly", Edit, Advanced, Category = "Rendering",
                    Help = "Visible only in scene captures.")
     bool visibleInSceneCaptureOnly_ = false;
@@ -1562,6 +1626,9 @@ protected:
                    Help = "Use the primitive to occlude others.")
     bool useAsOccluder_ = false;
     ROCKS_SETTER(AssignUseAsOccluder, useAsOccluder_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "selectable")
+    bool selectable_ = true;
+    ROCKS_SETTER(AssignSelectable, selectable_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
                    Name = "renderCustomDepth", Edit, Advanced, Category = "Rendering",
                    DisplayName = "Render CustomDepth Pass",
@@ -1650,6 +1717,12 @@ protected:
                    Help = "Whether the primitive can ever affect navigation mesh generation.")
     bool canEverAffectNavigation_ = false;
     ROCKS_SETTER(AssignCanEverAffectNavigation, canEverAffectNavigation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnNavigationFieldAssigned",
+                   Name = "fillCollisionUnderneathForNavigation", Edit, Category = "Navigation",
+                   Help = "Prevent the navigation mesh from being generated under the surface of "
+                          "the primitive.")
+    bool fillCollisionUnderneathForNavigation_ = false;
+    ROCKS_SETTER(AssignFillCollisionUnderneathForNavigation, fillCollisionUnderneathForNavigation_)
 
 protected:
     // SetCollisionProfileName이 성공한 뒤 부른다(파생이 profile에 딸린 자기 상태를 고친다 — UE
@@ -1697,6 +1770,12 @@ protected:
     // body를 만들 때·weld할 때와 재질이 바뀔 때 부른다. 기본은 비움(삼각형이 없거나 슬롯 재질을
     // 모르는 컴포넌트 — 모든 삼각형이 부분 재질). 오류: 할당 실패.
     virtual Result<void> BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept;
+
+    // 슬롯별 물리 재질 마스크 표를 out 끝에 더한다(PhysicsModule 14.8절). 칸의 번호는
+    // BuildTriangleMaterials의 표와 같고 마스크가 없는 슬롯은 null이다. 어느 슬롯에도 없으면
+    // 비운다. 삼각형 재질 표와 같은 때에 부른다. 기본은 비움이다. 오류: 할당 실패.
+    virtual Result<void>
+    BuildTriangleMasks(Array<SharedPtr<const TriangleMaterialMask>>& out) const noexcept;
 
     // 물리 상태가 있거나 원하면 지금 값으로 body를 다시 만들고 풀린 자손을 합친다(편집 뒤 — 실패는
     // Warning SystemStateRecreateFailed).
@@ -1793,7 +1872,7 @@ protected:
     // 여러 body를 가진 파생은 모든 body를 바꾼다(PhysicsModule 9.5절 PH9d3b).
     virtual void PushBodyCollision() noexcept;
 
-    // body가 있으면 삼각형 슬롯별 재질 표를 장면에 보낸다(접촉 값만 — 할당 실패는 Warning).
+    // body가 있으면 삼각형 슬롯별 재질 표와 마스크 표를 장면에 보낸다(할당 실패는 Warning).
     // RefreshBodyMaterial·RefreshBodyContactMaterial이 슬롯 0 재질과 상관없이 부른다(슬롯 0이 아닌
     // 슬롯만 바뀌어도). 기본은 자기 body(weld면 루트 body)다. 여러 body가 같은 표를 쓰는 파생이
     // 모든 body에 보낸다(InstancedStaticMeshComponent — EngineRuntime 43.10절 ERD166).

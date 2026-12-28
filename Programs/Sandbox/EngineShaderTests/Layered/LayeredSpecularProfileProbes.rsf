@@ -1,0 +1,108 @@
+// specular profile probe다(Docs/Design/LayeredSurface 12.3·12.5절). CPU(Sandbox LayeredTableSelfTest.cpp)가 기대값과
+// 대조한다.
+//
+// LayeredSpecularProfilePackingProbe의 기록:
+// 0: 되읽은 profile × 255, 글린트 밀도, 읽은 단어 수, 0
+// 1: 첫 closure와 그다음 closure의 거칠기, 두 closure의 profile 표지
+//
+// LayeredSpecularProfileLookupProbe는 텍셀마다 (가로 자리, 표 안의 세로 자리, 표 번호)를 담은 가짜 atlas를 읽어
+// 어느 각도로 어느 표를 찾는지 본다. 홀수 slice는 half 벡터 방식이다. 기록:
+// 0: 직접광(NoV, NoL)  1: 직접광(VoH, NoH)  2: 환경광(NoV, 거칠기)  3: 표 끝을 넘는 자리
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+#define ROCKS_LAYERED_SURFACE_WORDS 16
+#define LAYERED_SURFACE_GLINT 1
+#define LAYERED_SURFACE_SPECULAR_PROFILE 1
+
+#include "/Engine/Private/Layered/LayeredSurfacePack.rsh"
+#include "/Engine/Shared/SpecularProfileLayout.h"
+
+static uint ProbeWords[ROCKS_LAYERED_SURFACE_WORDS];
+
+uint LoadLayeredWord(uint2 pixel, uint index) {
+    return ProbeWords[min(index + pixel.x, ROCKS_LAYERED_SURFACE_WORDS - 1u)];
+}
+
+#include "/Engine/Private/Layered/LayeredSurfaceUnpack.rsh"
+
+static const int ProbeAtlasResolution = 64;
+
+struct ProbeAtlas {
+    float4 Load(int4 texel) {
+        const int table = int(uint(texel.y) / uint(ProbeAtlasResolution));
+        const float column = (float(texel.x) + 0.5) / float(ProbeAtlasResolution);
+        const float row = (float(texel.y - table * ProbeAtlasResolution) + 0.5) / float(ProbeAtlasResolution);
+        return table < int(SpecularProfileTables) ? float4(column, row, float(table), 0.0)
+                                                  : float4(texel.x == 0 ? float(texel.z & 1) : 0.0, 0.0, 0.0, 0.0);
+    }
+
+    void GetDimensions(out uint width, out uint height, out uint slices) {
+        width = uint(ProbeAtlasResolution);
+        height = 2u * width + 1u;
+        slices = 4u;
+    }
+};
+
+static ProbeAtlas ProbeSpecularProfileAtlas;
+
+#define SPECULAR_PROFILE_ATLAS ProbeSpecularProfileAtlas
+#include "/Engine/Private/Shading/SpecularProfile.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+[numthreads(1, 1, 1)]
+void LayeredSpecularProfilePackingProbe(uint3 thread : SV_DispatchThreadID) {
+    const float one = Probe.parameters.x;
+    LayeredSlab tinted = DefaultLayeredSlab();
+    tinted.state |= LayeredStateGlint | LayeredStateSpecularProfile;
+    tinted.roughness = 0.6 * one;
+    tinted.glintDensity = 0.5 * one;
+    tinted.specularProfile = 37.0 / 255.0 * one;
+    LayeredSlab next = DefaultLayeredSlab();
+    next.roughness = 0.2 * one;
+
+    LayeredHeader header;
+    header.kind = LayeredKindComplex;
+    header.flags = 0u;
+    header.occlusionCode = 1.0;
+    header.closureCount = 2u;
+    header.basisCount = 1u;
+    header.basisTypes = 0u;
+    header.complexPath = LayeredComplexPathSpecialSlab;
+    LayeredBases bases;
+    [unroll]
+    for (uint basisIndex = 0u; basisIndex < LayeredMaxBases; ++basisIndex) {
+        bases.normals[basisIndex] = float3(0.0, 0.0, 1.0);
+        bases.tangents[basisIndex] = float3(1.0, 0.0, 0.0);
+    }
+
+    LayeredWords words = BeginLayeredWords();
+    PackLayeredComplexHeader(words, header, bases);
+    PackLayeredComplexSlab(words, tinted, 0.5);
+    PackLayeredComplexSlab(words, next, 0.5);
+    [unroll]
+    for (uint slot = 0u; slot < ROCKS_LAYERED_SURFACE_WORDS; ++slot) {
+        ProbeWords[slot] = words.values[slot];
+    }
+
+    LayeredReader reader = BeginLayeredReader(uint2(0u, 0u));
+    const LayeredPixel surface = ReadLayeredHeader(reader);
+    const LayeredSlab first = ReadLayeredSlab(reader, surface, 0.0);
+    const LayeredSlab second = ReadLayeredSlab(reader, surface, 0.0);
+    ProbeRecords[0] = asuint(float4(first.specularProfile * 255.0, first.glintDensity, float(reader.next), 0.0));
+    ProbeRecords[1] = asuint(float4(first.roughness, second.roughness,
+                                    HasLayeredState(first.state, LayeredStateSpecularProfile) ? 1.0 : 0.0,
+                                    HasLayeredState(second.state, LayeredStateSpecularProfile) ? 1.0 : 0.0));
+}
+
+[numthreads(1, 1, 1)]
+void LayeredSpecularProfileLookupProbe(uint3 thread : SV_DispatchThreadID) {
+    const float one = Probe.parameters.x;
+    const float viewLight = 2.0 / 255.0;
+    const float halfVector = 3.0 / 255.0;
+    ProbeRecords[0] = asuint(float4(SpecularProfileLight(viewLight, 0.25 * one, 0.75, 0.1, 0.9), 0.0));
+    ProbeRecords[1] = asuint(float4(SpecularProfileLight(halfVector, 0.25 * one, 0.75, 0.1, 0.9), 0.0));
+    ProbeRecords[2] = asuint(float4(SpecularProfileEnvironment(halfVector, 0.3 * one, 0.6), 0.0));
+    ProbeRecords[3] = asuint(float4(SpecularProfileLight(viewLight, 0.0, one, 0.5, 0.5), 0.0));
+}

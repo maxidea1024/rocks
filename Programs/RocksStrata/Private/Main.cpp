@@ -1,5 +1,7 @@
 #include "StrataCommand.h"
+#include "StrataGraphics.h"
 #include "StrataLog.h"
+#include "StrataModules.h"
 #include "StrataSettings.h"
 
 #include <Base/Compiler.h>
@@ -11,7 +13,6 @@
 #include <Core/Move.h>
 #include <Core/Optional.h>
 #include <Core/Text/StringBuilder.h>
-#include <Graphics/GraphicsBackendRegistry.h>
 #include <ModuleLoader/HostServices.h>
 #include <EditorShellApi/EditorShell.h>
 #include <HostConfig/HostSettings.h>
@@ -27,7 +28,6 @@
 #include <Progress/ProgressHub.h>
 #include <Progress/ProgressTypes.h>
 #include <SplashScreen/SplashScreen.h>
-#include <SplashScreen/StartupModuleLoads.h>
 #include <SplashScreen/StartupProgress.h>
 #include <TextCatalog/HostTextService.h>
 #include <UiWindowHost/Rendering/StandaloneShaderHost.h>
@@ -53,11 +53,6 @@ constexpr rocks::StringView AutoLoadSkipArguments[] = {
 // self-test가 Inspector에 보일지 볼 게임 타입 인자다(30.4절 9 ST7e2 — `--self-test-type=<도구
 // 이름>`).
 constexpr rocks::StringView SelfTestTypeArgument = "--self-test-type=";
-// 다시 빌드가 쓰는 이 Strata의 빌드 구성 이름이다(SDK 구성 — Asan·Coverage는 Debug, 30.4절 7
-// ST7d3).
-constexpr rocks::StringView StrataBuildConfiguration = ROCKS_BUILD_DEBUG         ? "Debug"
-                                                       : ROCKS_BUILD_DEVELOPMENT ? "Development"
-                                                                                 : "Release";
 // 시작 화면 제목·버전 칸이다(Docs/Design/SplashScreen 6.1절 — 프로젝트가 생기면 " — <프로젝트>").
 constexpr rocks::TextLiteral SplashTitle = rocks::Invariant("Rocks Strata");
 constexpr rocks::StringView SplashVersionPrefix = "Rocks Engine ";
@@ -75,79 +70,18 @@ constexpr rocks::splash::StartupStep StrataStartupSteps[] = {
 constexpr rocks::StringView StrataStartupProfileRelative = "Saved/Startup/StartupProfile.json";
 constexpr rocks::StringView StrataStartupProfileTarget = "RocksStrata";
 constexpr rocks::usize StrataStartupProfilePathBytes = EngineDirectoryBytes + 64;
-// 그래픽 backend 선택이다(`--graphics=D3D11` 등 — BackendName 철자,
-// Docs/Design/RocksStrata 16.12절).
-constexpr rocks::StringView GraphicsArgument = "--graphics=";
-// 플랫폼 기본 backend다(Windows D3D12, 그 밖 Vulkan — 전처리기 분기는 native backend 폴더만 쓴다).
-constexpr rocks::graphics::Backend DefaultGraphicsBackend =
-    ROCKS_PLATFORM_WINDOWS ? rocks::graphics::Backend::D3D12 : rocks::graphics::Backend::Vulkan;
-
 // Output Log 패널이 쥐는 최근 로그 건수다(Docs/Design/RocksStrata 21장 STD38 — 가장 오래된 것부터
 // 덮는다).
 constexpr rocks::usize StrataOutputLogCapacity = 10000;
 
 // 호스트 종료 코드다(셸 종료 코드는 그대로 돌려준다 — 이 값들은 셸에 닿기 전 실패).
 constexpr int ShaderHostFailed = 20;
-constexpr int ShellLoadFailed = 21;
 constexpr int ShellMissing = 22;
 constexpr int GraphicsBackendFailed = 23;
-constexpr int FeatureLoadFailed = 25;
 constexpr int SettingsFailed = 26;
 // 에디터 UI 언어의 TextService를 시작하지 못했다(Docs/Design/Localization 8.3절 — 원인은 Error
 // 로그).
 constexpr int TextServiceFailed = 27;
-
-// 셸과 함께 적재하는 기능 모듈이다(Docs/Design/RocksStrata 22장 STD46 — 각 모듈이 Startup에서 셸
-// 확장을 등록한다). 셸 뒤·Freeze 앞에 적재한다(동적 폐포 모듈의 셰이더 타입 등록 자리).
-constexpr rocks::StringView StrataFeatureModules[] = {
-    "AssetBrowser",    "LevelEditor",      "Inspector",        "SettingsEditor",
-    "GraphView",       "TerrainEditor",    "EditorMaterial",   "EditorMesh",
-    "EditorTexture",   "EditorAudio",      "EditorThumbnails", "EditorProceduralMesh",
-    "EditorAnimation", "TranslationEditor"};
-
-// 에디터가 싣는 엔진 런타임 리플렉션 모듈이다(40.14절 7 — UE 에디터가 엔진 런타임 모듈을 시작
-// 때 싣는 것과 같다). 셸 뒤·기능 모듈 앞에 시작해 Freeze 전에 타입·설정 절·셰이더 타입이
-// 갖춰진다. TerrainMaterial은 런타임 모듈이 아니지만 여기서 싣는다: 첫 머티리얼 창과 첫 쿠킹 전에
-// 지형 노드를 등록한다(Docs/Design/Terrain 14.6.3절).
-// 여러 작업이 함께 고치는 목록이라 한 줄에 하나씩 둔다.
-// clang-format off
-constexpr rocks::StringView StrataRuntimeModules[] = {
-    "Abilities",
-    "AbilityCues",
-    "AbilityFeatures",
-    "Ai",
-    "AnimationDebug",
-    "EngineAudio",
-    "EnginePlume",
-    "GameFeatures",
-    "GameplayAudio",
-    "GameplayDebugger",
-    "GameplayInteractions",
-    "GameplayStateTree",
-    "ModularGameplay",
-    "NetGame",
-    "Plume",
-    "PlumeSchema",
-    "ProceduralMesh",
-    "SaveGame",
-    "ScriptRuntime",
-    "ScriptWorld",
-    "SmartObjects",
-    "StateTree",
-    "StaticLighting",
-    "StaticLightingWorld",
-    "SubtitleUi",
-    "Terrain",
-    "TerrainMaterial",
-    "UiBudgetModels",
-    "UiScreens",
-    "UiWidget",
-    "UiWorld",
-    "WorldConditions",
-    "WorldIntegration",
-    "WorldStreaming",
-};
-// clang-format on
 
 // 붙인 프로젝트 게임 모듈이 엔진 모듈 묶음과 함께 시작했는지 모듈마다 기록한다(Docs/Design/
 // RocksStrata 30.4절 6 — 완료 확인 근거). 붙인 행은 로더 테이블의 마지막 AttachedModuleCount()개다.
@@ -195,90 +129,6 @@ rocks::StringView ArgumentValue(rocks::Span<const rocks::StringView> arguments,
     }
 
     return {};
-}
-
-// `--graphics=<이름>` 값이다(없으면 플랫폼 기본, 모르는 이름은 Error와 함께 실패).
-rocks::Result<rocks::graphics::Backend>
-SelectGraphicsBackend(rocks::Span<const rocks::StringView> arguments) noexcept {
-    for (const rocks::StringView argument : arguments) {
-        if (!argument.StartsWith(GraphicsArgument)) {
-            continue;
-        }
-
-        const rocks::StringView name = argument.SliceBytes(
-            GraphicsArgument.ByteCount(), argument.ByteCount() - GraphicsArgument.ByteCount());
-        auto parsed = rocks::graphics::ParseBackendName(name);
-        if (!parsed || rocks::graphics::BackendModuleName(parsed.Value()).IsEmpty()) {
-            rocks::Log::Error(rocks::editor::LogRocksStrata,
-                              "Unknown or unavailable graphics backend '{Backend}'", name);
-            return rocks::Result<rocks::graphics::Backend>::Failure(
-                rocks::ErrorCode::InvalidArgument);
-        }
-
-        return parsed;
-    }
-
-    return rocks::Result<rocks::graphics::Backend>::Success(DefaultGraphicsBackend);
-}
-
-// 그래픽 backend·셸·런타임·기능 모듈을 이름으로 싣는다(Docs/Design/RocksStrata 16.12절·22장 STD46·
-// 40.14절 7). 모듈마다 시작 진행 문구를 단다(SplashScreen 7.2a절 — 구간은 이 함수 안에서 닫혀 셸
-// 시작 전에 끝난다). 성공이면 0, 실패면 호스트 종료 코드다(원인은 Error 로그).
-int LoadStrataModules(rocks::ModuleLoader& modules, rocks::graphics::Backend backend,
-                      rocks::graphics::GraphicsBackendRegistry& registry) noexcept {
-    rocks::splash::StartupModuleLoads loads(
-        2 + rocks::Span<const rocks::StringView>(StrataRuntimeModules).Size() +
-        rocks::Span<const rocks::StringView>(StrataFeatureModules).Size());
-    const rocks::StringView backendModule = rocks::graphics::BackendModuleName(backend);
-    loads.Loading(backendModule);
-    const rocks::ModuleLoadReport backendLoaded = modules.Load(backendModule);
-    if (!backendLoaded.IsOk() || registry.Factory(backend) == nullptr) {
-        rocks::Log::Error(rocks::editor::LogRocksStrata,
-                          "The graphics backend module {Module} could not provide a device factory "
-                          "({Message})",
-                          backendModule, rocks::StringView(backendLoaded.message));
-        return GraphicsBackendFailed;
-    }
-
-    loads.Loading(rocks::editor::EditorShell::ModuleName);
-    const rocks::ModuleLoadReport loaded = modules.Load(rocks::editor::EditorShell::ModuleName);
-    if (!loaded.IsOk()) {
-        rocks::Log::Error(rocks::editor::LogRocksStrata,
-                          "The shell module could not load: {Module} at {Stage}: {Message}",
-                          rocks::StringView(loaded.failed), rocks::StringView(loaded.stage),
-                          rocks::StringView(loaded.message));
-        return ShellLoadFailed;
-    }
-
-    for (const rocks::StringView runtime : StrataRuntimeModules) {
-        loads.Loading(runtime);
-        const rocks::ModuleLoadReport runtimeLoaded = modules.Load(runtime);
-        if (!runtimeLoaded.IsOk()) {
-            rocks::Log::Error(rocks::editor::LogRocksStrata,
-                              "The runtime module {Runtime} could not load: {Module} at {Stage}: "
-                              "{Message}",
-                              runtime, rocks::StringView(runtimeLoaded.failed),
-                              rocks::StringView(runtimeLoaded.stage),
-                              rocks::StringView(runtimeLoaded.message));
-            return FeatureLoadFailed;
-        }
-    }
-
-    for (const rocks::StringView feature : StrataFeatureModules) {
-        loads.Loading(feature);
-        const rocks::ModuleLoadReport featureLoaded = modules.Load(feature);
-        if (!featureLoaded.IsOk()) {
-            rocks::Log::Error(rocks::editor::LogRocksStrata,
-                              "The feature module {Feature} could not load: {Module} at {Stage}: "
-                              "{Message}",
-                              feature, rocks::StringView(featureLoaded.failed),
-                              rocks::StringView(featureLoaded.stage),
-                              rocks::StringView(featureLoaded.message));
-            return FeatureLoadFailed;
-        }
-    }
-
-    return 0;
 }
 
 // 호스트 범위 진행 중계다(Docs/Design/RocksStrata 28장 STD98, ProgressReporting 7.1절). 켜지
@@ -691,7 +541,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.projectDirectory = project.directory;
     args.projectName = project.name;
     // Tryout이 프로젝트 Editor 타깃 출력의 Sparks 목록을 찾는다(ScriptRuntime 35장 32.93절 f-D1).
-    args.buildConfiguration = StrataBuildConfiguration;
+    args.buildConfiguration = rocks::editor::StrataBuildConfiguration();
     // 다시 띄우기(다시 빌드 뒤·다른 프로젝트로)가 쓰는 이 실행 파일과 원래 인자다(30.4절 7·8).
     args.executablePath = rocks::ProcessCommandLine::Get().ExecutablePath();
     args.launchArguments = arguments;
@@ -725,7 +575,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             .projectName = project.name,
             .reason = rocks::StringView(project.report.message),
             .expectedModules = project.expectedModules,
-            .configuration = StrataBuildConfiguration,
+            .configuration = rocks::editor::StrataBuildConfiguration(),
         };
     }
 
@@ -774,28 +624,17 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         args.hideSplash = &HideSplash;
     }
 
-    auto backend = SelectGraphicsBackend(arguments);
+    auto backend = rocks::editor::SelectStrataGraphicsBackend(arguments);
     if (!backend) {
         return GraphicsBackendFailed;
     }
 
     args.graphicsBackend = backend.Value();
-    // 그래픽 backend 등록부다(16.12절). backend 모듈 Shutdown이 프로세스 끝 로더 종료에서도 이
-    // 객체에 닿으므로 프로세스 수명이다. 서비스 등록은 셸이 끝나면 뗀다.
-    static rocks::graphics::GraphicsBackendRegistry graphicsBackends;
-    if (auto registered = context.Modules().Services().Register(graphicsBackends); !registered) {
-        rocks::Log::Error(rocks::editor::LogRocksStrata,
-                          "The graphics backend registry could not be registered ({Error})",
-                          rocks::ErrorCodeName(registered.Error()));
+    // 그래픽 backend 등록부다(16.12절). 서비스 등록은 셸이 끝나면 뗀다.
+    rocks::editor::StrataGraphicsBackends graphicsBackends(context.Modules());
+    if (!graphicsBackends.IsRegistered()) {
         return GraphicsBackendFailed;
     }
-
-    struct ServiceScope {
-        rocks::ModuleLoader& modules;
-        ~ServiceScope() {
-            (void)modules.Services().Unregister(graphicsBackends);
-        }
-    } serviceScope{context.Modules()};
 
     // 셰이더 호스트 시작은 셰이더 타입 등록만 한다(컴파일은 셸의 lane 시작 — HostServices에 둔다).
     rocks::ui::StandaloneShaderHost shaderHost(context.Modules());
@@ -820,8 +659,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     ReportProjectModules(project, context.Modules());
 
     splash.Enter(rocks::splash::StartupStep::Content);
-    if (const int failed =
-            LoadStrataModules(context.Modules(), args.graphicsBackend, graphicsBackends);
+    if (const int failed = rocks::editor::LoadStrataModules(context.Modules(), args.graphicsBackend,
+                                                            graphicsBackends.Registry());
         failed != 0) {
         return failed;
     }

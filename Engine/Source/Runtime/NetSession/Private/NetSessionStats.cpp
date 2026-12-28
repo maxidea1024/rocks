@@ -93,6 +93,8 @@ constinit NetStat RejectedStats[SessionReasonCount] = {
      NetStatAlways, NetStatUnit::Count, "Players rejected: internal error"},
     {"net.session.join.rejected.join_timeout", NetStatKind::Counter, NetStatScope::Host,
      NetStatAlways, NetStatUnit::Count, "Players rejected: join timeout"},
+    {"net.session.join.rejected.start_timeout", NetStatKind::Counter, NetStatScope::Host,
+     NetStatAlways, NetStatUnit::Count, "Players rejected: start timeout"},
 };
 
 constinit NetStat ClosedStats[SessionReasonCount] = {
@@ -140,6 +142,8 @@ constinit NetStat ClosedStats[SessionReasonCount] = {
      NetStatUnit::Count, "Connections closed: internal error"},
     {"net.session.close.join_timeout", NetStatKind::Counter, NetStatScope::Host, NetStatAlways,
      NetStatUnit::Count, "Connections closed: join timeout"},
+    {"net.session.close.start_timeout", NetStatKind::Counter, NetStatScope::Host, NetStatAlways,
+     NetStatUnit::Count, "Connections closed: start timeout"},
 };
 
 usize SessionReasonIndex(NetCloseReason reason) noexcept {

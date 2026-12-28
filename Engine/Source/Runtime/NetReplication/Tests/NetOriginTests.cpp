@@ -506,6 +506,20 @@ TEST(NetOrigin_WaitsForThePrefab) {
     (void)Deliver(server, client, connection);
     // 다른 객체는 기다리지 않는다.
     CHECK((client.host.spawned == 1 && !client.replication.Find(plain).IsNull()));
+    const auto waits = [&client](NetObjectId which) noexcept {
+        Array<NetObjectId> listed(NetAllocator());
+        CHECK(client.replication.ListWaitingForAsset(listed));
+        bool found = false;
+        for (const NetObjectId each : listed) {
+            CHECK(client.replication.IsWaitingForAsset(each));
+            found = found || each == which;
+        }
+
+        CHECK(found == client.replication.IsWaitingForAsset(which));
+        return found;
+    };
+    CHECK((waits(id) && !waits(plain) && !waits(NetObjectId{})));
+    CHECK(!waits(NetObjectId(id.Index(), id.Generation() + 1)));
     uint64 now = 1;
     for (int32 speed = 1; speed < 5; ++speed) {
         REQUIRE(server.Get(root).SetSpeed(speed));
@@ -528,6 +542,7 @@ TEST(NetOrigin_WaitsForThePrefab) {
     client.host.loadingPrefab = Guid{};
     CHECK(client.replication.ApplyPending(client.context, now) == 0);
     CHECK(client.stats.Value(StatReplAssetWaiting) == 0);
+    CHECK((!waits(id) && client.host.givenUp == 0));
     REQUIRE(client.Get<ReplicatedWriter>(id) != nullptr);
     CHECK(client.Get<ReplicatedWriter>(id)->speed == 4);
     const NetObjectId both[] = {id, plain};
@@ -535,17 +550,19 @@ TEST(NetOrigin_WaitsForThePrefab) {
 
     // 읽고 난 뒤에 만들지 못하면 그때부터 센다.
     auto late = server.Make<ReplicatedWriter>();
-    (void)Register(server, {.root = late.Handle(), .origin = Sound[1]});
+    const NetObjectId lateId = Register(server, {.root = late.Handle(), .origin = Sound[1]});
     client.host.loadingPrefab = House;
     server.Pass();
     (void)Deliver(server, client, connection);
     now += 60'000'000'000;
     CHECK(client.replication.ApplyPending(client.context, now) == 1);
+    CHECK(waits(lateId));
     client.host.loadingPrefab = Guid{};
     client.host.spawnError = ErrorCode::Busy;
     now += 60'000'000'000;
     CHECK(client.replication.ApplyPending(client.context, now) == 1);
     CHECK((logs.warnings == 0 && client.stats.Value(StatReplAssetWaiting) == 0));
+    CHECK(!waits(lateId)); // 에셋은 다 읽었다
     now += 5'000'000'000;
     CHECK(client.replication.ApplyPending(client.context, now) == 1);
     CHECK((logs.warnings == 1 && logs.errors == 0));
@@ -585,6 +602,8 @@ TEST(NetOrigin_EndsWhileThePrefabLoads) {
 
         CHECK(server.replication.AwaitingReuse() == 0);
         CHECK(client.replication.ObjectCount() == (end == End::Destroyed ? 0u : 1u));
+        // 떼어 낸 것도 만든 뒤에 놓으므로 아직 기다린다.
+        CHECK(client.replication.IsWaitingForAsset(id) == (end != End::Destroyed));
         String text(types.allocator);
         LogCounter logs(types.allocator, &text);
         auto next = server.Make<ReplicatedWriter>();
@@ -600,6 +619,7 @@ TEST(NetOrigin_EndsWhileThePrefabLoads) {
         }
 
         const bool lost = end == End::Cleared || end == End::Reused;
+        CHECK(client.replication.IsWaitingForAsset(id) == (end == End::Detached));
         CHECK((logs.errors == (lost ? 1u : 0u) && logs.warnings == 0));
         CHECK(text.View().Contains("was still loading", StringComparison::CaseSensitive) == lost);
         CHECK(client.stats.Total(StatReplDetachedUnfinished) == (lost ? 1.0 : 0.0));
@@ -661,11 +681,16 @@ TEST(NetOrigin_UnusablePrefabsAreReportedByTheHost) {
         LogCounter logs(types.allocator);
         const NetObjectId id =
             Register(server, {.root = root.Handle(),
+                              .owner = given.hasOrigin ? connection : 0,
                               .origin = given.hasOrigin ? Sound[1] : NetObjectOrigin{}});
         server.Pass();
         (void)Deliver(server, client, connection);
         CHECK((logs.errors == given.logged && logs.warnings == 0));
         CHECK(client.replication.HasTypeMismatch() == (given.error == ErrorCode::TypeMismatch));
+        const RegistryHost::GivenUp& gone = client.host.lastGivenUp;
+        CHECK((client.host.givenUp == 1 && gone.id == id && gone.error == given.error));
+        CHECK((gone.owned == given.hasOrigin && gone.type == TypeIdOf<ReplicatedWriter>()));
+        CHECK(!client.replication.IsWaitingForAsset(id));
 
         // 다시 만들려 하지 않는다. 그 뒤의 레코드는 읽어서 버린다.
         client.host.spawnError = ErrorCode::None;
@@ -678,6 +703,7 @@ TEST(NetOrigin_UnusablePrefabsAreReportedByTheHost) {
         server.Pass();
         (void)Deliver(server, client, connection);
         CHECK((client.replication.ObjectCount() == 0 && logs.errors == given.logged));
+        CHECK(client.host.givenUp == 1);
     }
 }
 

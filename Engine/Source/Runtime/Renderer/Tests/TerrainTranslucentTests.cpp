@@ -249,7 +249,7 @@ TEST(Renderer_TerrainTranslucentShadow) {
     shader::ShaderFloat4 rows[render::TranslucentShadowFloat4Count];
     render::PackTranslucentShadowData(setup, sun, Vec3d(), frame.atlasSize, rows);
     CHECK(setup.gpuRow != render::NoGpuSceneRow);
-    CHECK(rows[8].z == 0.0f && rows[8].w == static_cast<float>(setup.gpuRow));
+    CHECK(rows[8].z == 1.0f && rows[8].w == static_cast<float>(setup.gpuRow));
     // 깊이 pass는 드리우는 지형 하나를 그 view의 LOD로 그린다.
     REQUIRE(frame.ranges.Size() == 1 && frame.ranges[0].count == 1);
     const render::InstanceBatch& batch = frame.batches[frame.ranges[0].offset];

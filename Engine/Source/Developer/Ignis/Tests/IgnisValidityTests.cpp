@@ -3,6 +3,7 @@
 // 에셋의 Warning, 잠깐 읽을 수 없는 에셋, 조명 자료 패키지에서 읽는 판정 테이블.
 #include "../Private/Fingerprint/BakeFingerprints.h"
 #include "IgnisExtractFixture.h"
+#include "IgnisSplineMeshFixture.h"
 
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
@@ -205,6 +206,40 @@ TEST(IgnisValidity_ComparesWithExtraction) {
     CHECK(!provider.IsInstanceValid(world, floorMesh, floor));
 }
 
+// 휘는 메시: 곡선을 바꾸면 무효이고 되돌리면 유효하다. 추출과 같은 키를 만든다는 뜻이다.
+TEST(IgnisValidity_SplineMesh) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    const ObjectHandle spline = SpawnSplineMesh(fixture, fixture.scene, RampSpline(), 1);
+    REQUIRE(!spline.IsNull());
+    BakeExtractResult result;
+    REQUIRE(ExtractPrints(fixture, result));
+    const BakeInstance* instance = FindInstance(result, fixture.KeyOf(spline));
+    REQUIRE(instance != nullptr);
+    LightmapInstanceEntry entry(fixture.env.allocator);
+    entry.key = instance->key;
+    entry.inputFingerprint =
+        result.instanceFingerprints[static_cast<usize>(instance - result.scene.instances.Data())];
+    REQUIRE(entry.inputFingerprint != 0);
+
+    World& world = fixture.GetWorld();
+    IgnisValidityProvider provider(fixture.set);
+    CHECK(provider.IsInstanceValid(world, spline, entry));
+    provider.Update();
+    CHECK(provider.PendingCount() == 0u);
+    CHECK(provider.IsInstanceValid(world, spline, entry));
+
+    const auto setRoll = [&](double roll) noexcept {
+        return fixture.Edit<SplineMeshComponent>(
+            spline, [&](SplineMeshComponent& value) noexcept { return value.SetEndRoll(roll); });
+    };
+    REQUIRE(setRoll(1.0));
+    CHECK(!provider.IsInstanceValid(world, spline, entry));
+    REQUIRE(setRoll(RampSpline().endRoll));
+    CHECK(provider.IsInstanceValid(world, spline, entry));
+}
+
 // 닫힌 메시는 잠깐 열어 읽고 닫는다. 저장·열기·닫기만으로는 모양이 같으므로 답이 그대로이고, 열고
 // 닫기만 하면 다시 읽지도 않는다.
 TEST(IgnisValidity_SavedMesh) {
@@ -292,6 +327,90 @@ TEST(IgnisValidity_ReadsWithinBudget) {
     }
 
     CHECK(provider.Revision() == 2u && provider.ReadCount() == MeshCount + 1);
+}
+
+// 메시의 LOD 그룹은 호스트 프로필에서 찾는다. 굽기와 같은 프로필이면 유효하고, 보정이 다르면
+// 무효다. 그룹이 없는 메시는 프로필을 묻지 않는다.
+TEST(IgnisValidity_LodGroup) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    MeshLodGroup half(fixture.env.allocator);
+    half.basePercentTrianglesScale = 0.5f;
+    String key(fixture.env.allocator);
+    REQUIRE(key.TryAssign("Half"));
+    REQUIRE(fixture.profile.meshLodGroups.InsertOrAssign(Move(key), Move(half)).IsOk());
+    NamePool* names = fixture.set.Registry().Names();
+    REQUIRE(names != nullptr);
+    auto name = names->TryIntern("Half");
+    REQUIRE(name);
+    REQUIRE(fixture.Build());
+    World& world = fixture.GetWorld();
+    const ObjectHandle component = fixture.box.meshes[static_cast<usize>(CornellPart::Floor)];
+    uint32 asked = 0;
+    ErrorCode failure = ErrorCode::None;
+    const auto profile = [&asked, &failure, &fixture]() noexcept {
+        ++asked;
+        return failure == ErrorCode::None ? Result<const TargetProfile*>::Success(&fixture.profile)
+                                          : Result<const TargetProfile*>::Failure(failure);
+    };
+    using HostProfile = IgnisValidityProvider::HostProfile;
+
+    BakeExtractResult plain;
+    REQUIRE(ExtractPrints(fixture, plain));
+    const LightmapInstanceEntry before = EntryOf(fixture, plain, CornellPart::Floor);
+    {
+        IgnisValidityProvider provider(fixture.set, HostProfile::CreateLambda(profile));
+        CHECK(provider.IsInstanceValid(world, component, before));
+        provider.Update();
+        CHECK(asked == 0 && provider.IsInstanceValid(world, component, before));
+    }
+
+    REQUIRE(EditAsset<StaticMesh>(
+        fixture, fixture.mesh, [&](StaticMesh& mesh) noexcept { mesh.lodGroup = name.Value(); }));
+    REQUIRE(fixture.set.MarkDirty(fixture.mesh).IsOk());
+    BakeExtractResult grouped;
+    REQUIRE(ExtractPrints(fixture, grouped));
+    const LightmapInstanceEntry after = EntryOf(fixture, grouped, CornellPart::Floor);
+    CHECK(after.inputFingerprint != before.inputFingerprint);
+    {
+        IgnisValidityProvider provider(fixture.set, HostProfile::CreateLambda(profile));
+        CHECK(provider.IsInstanceValid(world, component, after));
+        provider.Update();
+        CHECK(asked == 1 && provider.IsInstanceValid(world, component, after));
+        CHECK(!provider.IsInstanceValid(world, component, before));
+    }
+
+    // 프로필을 주지 않으면 보정이 없는 것으로 본다.
+    {
+        IgnisValidityProvider provider(fixture.set);
+        CHECK(provider.IsInstanceValid(world, component, before));
+        provider.Update();
+        CHECK(provider.IsInstanceValid(world, component, before));
+        CHECK(!provider.IsInstanceValid(world, component, after));
+    }
+
+    // 설정이 잘못되어 프로필을 읽지 못하면 맞는지 알 수 없는 메시다.
+    failure = ErrorCode::InvalidArgument;
+    {
+        IgnisValidityProvider provider(fixture.set, HostProfile::CreateLambda(profile));
+        CHECK(provider.IsInstanceValid(world, component, after));
+        provider.Update();
+        CHECK(asked == 2 && !provider.IsInstanceValid(world, component, after));
+    }
+
+    // 잠깐의 실패면 무효로 보지 않고, 조금 뒤에 다시 읽어 판정한다.
+    failure = ErrorCode::OutOfMemory;
+    IgnisValidityProvider provider(fixture.set, HostProfile::CreateLambda(profile));
+    CHECK(provider.IsInstanceValid(world, component, before));
+    provider.Update();
+    CHECK(asked == 3 && provider.IsInstanceValid(world, component, before));
+    failure = ErrorCode::None;
+    for (uint32 update = 0; update < IgnisValidityProvider::RetryUpdates; ++update) {
+        provider.Update();
+    }
+
+    CHECK(asked == 4 && provider.IsInstanceValid(world, component, after));
+    CHECK(!provider.IsInstanceValid(world, component, before));
 }
 
 // 읽을 수 없는 메시를 쓰는 인스턴스는 무효이고 Warning은 한 번이다. 읽을 수 없는 조명 자료는

@@ -96,7 +96,7 @@ bool ShellThumbnails::CanPaint() noexcept {
         return false;
     }
 
-    // 바뀐 에셋의 새 판이 다 올라오기 전에 만들면 옛 판의 그림이 새 열쇠로 남는다.
+    // 바뀐 에셋의 새 판이 다 올라오기 전에 만들면 옛 판의 그림이 새 키로 남는다.
     const AssetManager* manager = sceneConnection_.Manager();
     if (manager == nullptr || manager->PendingRefreshes() > 0) {
         return false;

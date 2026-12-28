@@ -42,7 +42,11 @@
 // - linkSlots: link 문맥(요청 spawnLink Spawn·Update) 번역이 낸 link 자리 uniform(08.18.3절)이다.
 //   None 문맥과 link 결과는 비어 있다.
 // - compileTags·compileTagsEditorOnly: Plume.OutputTag가 남긴 컴파일 태그(editorOnly가 고른다 —
-//   06.12.20절 PUD118)다. 처음 남긴 차례이고 같은 이름·타입은 마지막 값이다.
+//   06.12.20절 PUD118)와 태그 생성 포트 함수가 남긴 태그(Docs/Design/Plume/09-DataPorts/
+//   09.19-Pu8g2DebugDrawPort.ko.md 9.19.3절)다. 처음 남긴 차례이고 같은 이름·타입은 마지막 값이다.
+//   계산 값은 앞의 같은 태그를 지운다(PUD338).
+// - compileTagsErased·compileTagsEditorOnlyErased: 계산 값이 지운 태그의 이름·타입(값·근원은
+//   빈다)이다. 보간 생성 link가 생성 쪽 태그에 적용한다.
 // - eventsWritten: 입자 생성·갱신 스크립트의 Plume.WriteEvent 이벤트(데이터셋 번호 차례 — 1부터,
 //   08.21.3절)다. 보간 생성 link 결과는 생성 쪽 뒤에 갱신 쪽을 다시 매긴 번호로 붙인다.
 // - eventsRead: 처리기 스크립트(ParticleEvent)의 Plume.ReadEvent 이벤트다(0개 또는 1개 — 있으면
@@ -87,6 +91,8 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledScript {
     Array<Name> attributesChainWritten;
     Array<PlumeCompileTag> compileTags;
     Array<PlumeCompileTag> compileTagsEditorOnly;
+    Array<PlumeCompileTag> compileTagsErased;
+    Array<PlumeCompileTag> compileTagsEditorOnlyErased;
     Array<PlumeCompileMessage> messages;
     Array<PlumeLinkSlotEntry> linkSlots;
     Array<PlumeCompiledScriptEvent> eventsWritten;

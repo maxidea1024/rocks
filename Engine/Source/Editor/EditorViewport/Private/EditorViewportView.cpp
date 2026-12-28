@@ -71,6 +71,21 @@ void EditorViewportView::SetGridVisible(bool visible) noexcept {
     onViewChanged_.ExecuteIfBound();
 }
 
+void EditorViewportView::SetVolumeLightmapSamplesVisible(bool visible) noexcept {
+    if (volumeLightmapSamplesVisible_ == visible) {
+        return;
+    }
+
+    volumeLightmapSamplesVisible_ = visible;
+    MarkChanged();
+    onShowOptionChanged_.ExecuteIfBound();
+    onViewChanged_.ExecuteIfBound();
+}
+
+void EditorViewportView::SetOnShowOptionChanged(ShowOptionChangedHandler&& handler) noexcept {
+    onShowOptionChanged_ = Move(handler);
+}
+
 void EditorViewportView::CommitExposure() noexcept {
     onExposureCommitted_.ExecuteIfBound();
 }
@@ -144,6 +159,7 @@ void EditorViewportView::SetShowFlags(const EditorViewportShowFlags& flags) noex
 void EditorViewportView::UseDefaultShowFlags() noexcept {
     SetShowFlags(EditorViewportShowFlags::EditorDefaults());
     SetGridVisible(true);
+    SetVolumeLightmapSamplesVisible(false);
 }
 
 Result<void> EditorViewportView::SetExposure(const EditorViewportExposure& exposure) noexcept {
@@ -211,6 +227,7 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
     FillEditorViewSettings(view);
     // 게임 view는 늘 이어서 갱신된다(Docs/Design/Renderer 51.6.2절 PP3).
     view.realtimeUpdate = realtime_ || !editorView;
+    view.showVolumeLightmapSamples = volumeLightmapSamplesVisible_ && editorView;
     if (editorView) {
         ApplyEditorViewportShowFlags(showFlags_, view);
     }
@@ -223,7 +240,8 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
                                         .cut = navigation_.TakeCut(),
                                         .editorView = editorView,
                                         .exposure = exposure_,
-                                        .visualization = Visualization()};
+                                        .visualization = Visualization(),
+                                        .pointerPixel = pointerPixel_};
     if (!FillEditorViewportView(navigation_.Camera(), input, view)) {
         return false;
     }
@@ -437,6 +455,7 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
             // 부르기 전에 표시한다.
             interactionPress_ = true;
             interactionButton_ = *button;
+            user_ = event.userId;
             const bool taken = interaction_->OnPress(*pointer);
             const bool kept = interactionPress_;
             if (taken) {
@@ -482,8 +501,10 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
 
     case ui::PointerEventType::Move: {
         if (!pressOpen_) {
+            const Optional<EditorViewportPointer> pointer = PointerOf(event.position, event.userId);
+            TrackPointer(pointer);
             if (interaction_ != nullptr) {
-                interaction_->OnHover(PointerOf(event.position, event.userId));
+                interaction_->OnHover(pointer);
             }
 
             return reply;
@@ -689,6 +710,7 @@ void EditorViewportView::OnFocusLost(uint32 user) noexcept {
 
 void EditorViewportView::OnMouseLeave(uint32 user) noexcept {
     Super::OnMouseLeave(user);
+    TrackPointer(Optional<EditorViewportPointer>());
     if (interaction_ != nullptr && !interactionPress_) {
         interaction_->OnHover(Optional<EditorViewportPointer>());
     }
@@ -715,6 +737,11 @@ void EditorViewportView::SetInteraction(EditorViewportInteraction* interaction) 
     LoseInteractionPress();
     ReleaseInteractionKeys(user_);
     interaction_ = interaction;
+}
+
+Optional<EditorViewportGizmoMode> EditorViewportView::GizmoMode() const noexcept {
+    return interaction_ != nullptr ? interaction_->GizmoMode()
+                                   : Optional<EditorViewportGizmoMode>();
 }
 
 bool EditorViewportView::GiveKeyToInteraction(const ui::KeyEvent& key) noexcept {
@@ -854,6 +881,23 @@ Optional<EditorViewportPointer> EditorViewportView::PointerOf(Vec2 position,
     return Optional<EditorViewportPointer>(pointer);
 }
 
+void EditorViewportView::TrackPointer(const Optional<EditorViewportPointer>& pointer) noexcept {
+    IntVec2 pixel(-1, -1);
+    if (pointer) {
+        const Vec2d inside = ClampToViewport(pointer->pixel);
+        pixel = IntVec2(static_cast<int32>(inside.x), static_cast<int32>(inside.y));
+    }
+
+    if (pixel == pointerPixel_) {
+        return;
+    }
+
+    pointerPixel_ = pixel;
+    if (Visualization().FollowsPointer()) {
+        MarkChanged();
+    }
+}
+
 Optional<IntVec2> EditorViewportView::PixelAt(Vec2 position) const noexcept {
     const Result<Box2<float>> bounds = GetGeometry().WindowBounds();
     if (!bounds) {
@@ -886,7 +930,7 @@ EditorViewportModifiers EditorViewportView::ModifiersOf(uint32 user) const noexc
     }
 
     return EditorViewportModifiers{app->IsControlDown(user), app->IsShiftDown(user),
-                                   app->IsAltDown(user)};
+                                   app->IsAltDown(user), app->IsSuperDown(user)};
 }
 
 void EditorViewportView::SetKeepsDrawing(bool keeps) noexcept {

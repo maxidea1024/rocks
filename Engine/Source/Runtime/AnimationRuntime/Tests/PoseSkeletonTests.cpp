@@ -542,6 +542,30 @@ TEST(RequiredBones_Exclusion) {
     CHECK(SameList(required.Evaluate(), {0, 1, 2, 3, 4, 5}));
 }
 
+// componentBones는 부모와 함께 component 목록에만 들어간다. 이미 평가하는 본은 그대로다.
+TEST(RequiredBones_ComponentOnlyBones) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    ChainAssets assets(fixture);
+    REQUIRE(assets.ready);
+    const uint16 lod[] = {0};
+    const uint16 componentBones[] = {2, 0, 2};
+    const uint16 excluded[] = {1};
+    RequiredBonesInput input;
+    input.lodRequiredBones = lod;
+    RequiredBones without(fixture.allocator);
+    REQUIRE(BuildRequiredBones(assets.bones, input, without));
+    CHECK(!without.Contains(1) && !without.Contains(2));
+
+    input.componentBones = componentBones;
+    // 숨긴 본도 component 변환은 채운다.
+    input.excludedBones = excluded;
+    RequiredBones required(fixture.allocator);
+    REQUIRE(BuildRequiredBones(assets.bones, input, required));
+    CHECK(SameList(required.Evaluate(), {0, 3, 4, 5}));
+    CHECK(SameList(required.Component(), {0, 1, 2, 3, 4, 5, 6}));
+}
+
 // 가상 본과 그 원본·대상이 평가 목록에 들어간다.
 TEST(RequiredBones_VirtualBoneSources) {
     Fixture fixture;
@@ -633,7 +657,7 @@ TEST(RequiredBones_Filter) {
     CHECK(allocator.Attempts() == before);
 }
 
-// 범위 밖 번호는 네 입력 어디서든 InvalidArgument이고 out은 그대로다.
+// 범위 밖 번호는 다섯 입력 어디서든 InvalidArgument이고 out은 그대로다.
 TEST(RequiredBones_OutOfRange) {
     Fixture fixture;
     REQUIRE(fixture.ready);
@@ -645,10 +669,11 @@ TEST(RequiredBones_OutOfRange) {
     RequiredBones required(fixture.allocator);
     REQUIRE(BuildRequiredBones(assets.bones, valid, required));
     const uint16 bad[] = {3, 7};
-    for (uint32 slot = 0; slot < 4; ++slot) {
+    for (uint32 slot = 0; slot < 5; ++slot) {
         RequiredBonesInput input = valid;
         Span<const uint16>* spans[] = {&input.lodRequiredBones, &input.extraBones,
-                                       &input.excludedBones, &input.extraAfterExclusion};
+                                       &input.excludedBones, &input.extraAfterExclusion,
+                                       &input.componentBones};
         *spans[slot] = bad;
         auto built = BuildRequiredBones(assets.bones, input, required);
         REQUIRE(!built);

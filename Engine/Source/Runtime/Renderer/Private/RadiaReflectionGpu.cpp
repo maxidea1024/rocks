@@ -15,6 +15,7 @@
 #include "PostPassHelpers.h"
 #include "RadiaLightingPasses.h"
 #include "RadiaProbePasses.h"
+#include "RadiaHitLightingPasses.h"
 #include "RadiaTraceBindings.h"
 
 namespace rocks::render {
@@ -27,15 +28,22 @@ TraceScopeName RadiaReflectionRaysPassName("Renderer.RadiaReflectionRays");
 TraceScopeName RadiaReflectionScreenTracePassName("Renderer.RadiaReflectionScreenTrace");
 TraceScopeName RadiaReflectionCompactPassName("Renderer.RadiaReflectionCompact");
 TraceScopeName RadiaReflectionFieldTracePassName("Renderer.RadiaReflectionFieldTrace");
+TraceScopeName RadiaReflectionRayTracePassName("Renderer.RadiaReflectionRayTrace");
+TraceScopeName RadiaReflectionRayRecordPassName("Renderer.RadiaReflectionRayRecord");
+TraceScopeName RadiaReflectionRayResolvePassName("Renderer.RadiaReflectionRayResolve");
 TraceScopeName RadiaReflectionResolvePassName("Renderer.RadiaReflectionResolve");
 TraceScopeName RadiaReflectionTemporalPassName("Renderer.RadiaReflectionTemporal");
 TraceScopeName RadiaReflectionSpatialPassName("Renderer.RadiaReflectionSpatial");
+TraceScopeName RadiaSceneDepthPassName("Renderer.RadiaSceneDepth");
 
 // 잡음의 프레임 번호가 되풀이하는 길이다.
 constexpr uint64 RadiaReflectionSequence = 1024;
 constexpr float RadiaReflectionMinFade = 1.0e-3f;
 // 모든 거칠기가 옅어짐 1이 되는 상한이다.
 constexpr float RadiaReflectionAnyRoughness = 2.0f;
+
+// RadiaSceneDepth.rsf의 묶음 한 변의 픽셀 수다.
+constexpr uint32 RadiaSceneDepthGroup = 8;
 
 using RadiaReflectionRecorder = radia_probe::Recorder<RadiaProbeParameters, RadiaProbeConstants>;
 
@@ -60,6 +68,12 @@ graphics::PipelineBindingNames RadiaReflectionScreenNames() noexcept {
     return names;
 }
 
+graphics::PipelineBindingNames RadiaSceneDepthNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.writableTextures[0] = RadiaSceneDepthTargetName;
+    return names;
+}
+
 // 결과와, 그것을 만드는 동안만 쓰는 자원이다.
 struct RadiaReflectionWork {
     RadiaReflectionTargets targets;
@@ -74,7 +88,20 @@ struct RadiaReflectionWork {
     GraphBuffer remainingArguments;
 };
 
-bool HasRadiaReflectionInputs(const RadiaReflectionInputs& inputs) noexcept {
+// 하드웨어 광선으로 추적하는가다. 아니면 거리장을 추적한다.
+bool ReflectionsTraceRays(const RadiaProbeInputs& trace,
+                          const RadiaReflectionShaders& shaders) noexcept {
+    return radia_trace::ProbesTraceRays(trace, shaders.rayTrace,
+                                        trace.settings.rayTracing.reflections);
+}
+
+bool HasReflectionFields(const RadiaProbeInputs& trace) noexcept {
+    return !trace.globalField.pageObjects.IsNull() && !trace.meshFields.objects.IsNull() &&
+           !trace.meshFields.gpuRowObjects.IsNull();
+}
+
+bool HasRadiaReflectionInputs(const RadiaReflectionInputs& inputs,
+                              const RadiaReflectionShaders& shaders) noexcept {
     if (inputs.trace == nullptr) {
         return false;
     }
@@ -85,13 +112,12 @@ bool HasRadiaReflectionInputs(const RadiaReflectionInputs& inputs) noexcept {
            inputs.previousReflection.IsNull() == inputs.previousFrames.IsNull() &&
            inputs.surface.gbufferA.IsNull() == inputs.surface.IsNull() &&
            inputs.surface.gbufferB.IsNull() == inputs.surface.IsNull() &&
-           !trace.globalField.pageObjects.IsNull() && !trace.meshFields.objects.IsNull() &&
-           !trace.meshFields.gpuRowObjects.IsNull() && !trace.scene.cards.IsNull() &&
-           !trace.surface.depth.IsNull() && trace.surface.size != 0 &&
-           !trace.lighting.final.IsNull() && !trace.feedback.board.IsNull() &&
-           trace.bindings != nullptr && !trace.skyCube.IsNull() && !trace.blueNoise.IsNull() &&
-           !trace.sceneDepth.IsNull() && !trace.closestHzb.IsNull() && !trace.gbufferA.IsNull() &&
-           !trace.gbufferB.IsNull();
+           (HasReflectionFields(trace) || ReflectionsTraceRays(trace, shaders)) &&
+           !trace.scene.cards.IsNull() && !trace.surface.depth.IsNull() &&
+           trace.surface.size != 0 && !trace.lighting.final.IsNull() &&
+           !trace.feedback.board.IsNull() && trace.bindings != nullptr && !trace.skyCube.IsNull() &&
+           !trace.blueNoise.IsNull() && !trace.sceneDepth.IsNull() && !trace.closestHzb.IsNull() &&
+           !trace.gbufferA.IsNull() && !trace.gbufferB.IsNull();
 }
 
 bool HasPreviousReflection(const RadiaReflectionInputs& inputs) noexcept {
@@ -168,7 +194,7 @@ struct RadiaReflectionParameterSets {
     const RadiaProbeParameters* surface = nullptr;
     // 받는 표면의 법선과, 광선이 지나는 장면의 깊이를 읽는다(화면 추적).
     const RadiaProbeParameters* screen = nullptr;
-    // 광선이 지나는 장면만 읽는다(거리장 추적).
+    // 광선이 지나는 장면만 읽는다(거리장 추적과 광선 추적).
     const RadiaProbeParameters* field = nullptr;
 };
 
@@ -234,7 +260,7 @@ MakeRadiaReflectionParameters(RenderGraph& graph, const RadiaReflectionInputs& i
         *surface = *screen;
         surface->sceneDepth.texture = inputs.surface.depth;
         surface->gbufferB.view = views.Read(inputs.surface.gbufferB);
-        surface->gbufferD.view = views.Read(missing.Value());
+        surface->gbufferD.view = views.ReadArray(missing.Value());
         surface->radiaPreviousSceneDepth.view =
             views.Read(previous ? inputs.previousDepth : missing.Value());
         sets.screen = screen;
@@ -301,6 +327,17 @@ RadiaProbeConstants MakeReflectionScreenConstants(const RadiaReflectionInputs& i
         static_cast<float>(math::Max(settings.temporalMaxFrames, 1u)), settings.temporalClampScale,
         settings.temporalDistanceThreshold, inputs.previousScale};
     return constants;
+}
+
+// 히트에서 다시 튕기는 규칙이다. 화면의 반사와 같은 값을 쓴다.
+radia_trace::HitPathSettings RadiaReflectionPaths(const RadiaReflectionSettings& settings,
+                                                  const RadiaReflectionLayout& layout) noexcept {
+    radia_trace::HitPathSettings paths;
+    paths.bounces = layout.bounces;
+    paths.maxRoughness = layout.maxRoughness;
+    paths.roughnessFade = math::Max(settings.roughnessFade, RadiaReflectionMinFade);
+    paths.samplingBias = math::Clamp(settings.samplingBias, 0.0f, 1.0f);
+    return paths;
 }
 
 Result<void> AddRadiaReflectionDispatches(const SceneGpuFrame& frame,
@@ -379,11 +416,30 @@ Result<void> AddRadiaReflectionDispatches(const SceneGpuFrame& frame,
         return added;
     }
 
-    trace.SetParameters(sets.field);
-    trace.Add(shaders.fieldTrace, fieldNames, RadiaReflectionFieldTracePassName,
-              ComputeGroupCount{}, engine_compute::IndirectGroups{work.remainingArguments, 0});
-    if (auto added = trace.Status(); !added) {
-        return added;
+    const RadiaProbeInputs& traceInputs = *inputs.trace;
+    if (ReflectionsTraceRays(traceInputs, shaders)) {
+        const radia_trace::RayTraceRequest request{
+            shaders.rayTrace,
+            RadiaReflectionRayTracePassName,
+            RadiaReflectionRayRecordPassName,
+            RadiaReflectionRayResolvePassName,
+            work.remainingArguments,
+            layout.RayCount(),
+            ReflectionsShadeHits(
+                RadiaRayLightingOf(traceInputs.settings.rayTracing, traceInputs.quality)),
+            RadiaReflectionPaths(traceInputs.settings.reflection, layout)};
+        auto added = radia_trace::AddRayTracePasses(frame, traceInputs, *sets.field, traceConstants,
+                                                    request);
+        if (!added) {
+            return added;
+        }
+    } else {
+        trace.SetParameters(sets.field);
+        trace.Add(shaders.fieldTrace, fieldNames, RadiaReflectionFieldTracePassName,
+                  ComputeGroupCount{}, engine_compute::IndirectGroups{work.remainingArguments, 0});
+        if (auto added = trace.Status(); !added) {
+            return added;
+        }
     }
 
     screen.Add(shaders.resolve, screenNames, RadiaReflectionResolvePassName, ComputeGroupCount{},
@@ -411,20 +467,29 @@ Result<void> OpenRadiaReflections(Allocator& allocator, ShaderSet& shaders,
     const graphics::PipelineBindingNames trace =
         radia_trace::TraceNames(RadiaReflectionReadNames());
     const graphics::PipelineBindingNames field = radia_trace::TraceNames(radia_trace::FieldNames());
-    const Request requests[] = {{RadiaReflectionTilesComputeType, screen, &opened.tiles},
-                                {RadiaReflectionRaysComputeType, screen, &opened.rays},
-                                {RadiaReflectionScreenTraceComputeType, trace, &opened.screenTrace},
-                                {RadiaReflectionCompactComputeType, trace, &opened.compact},
-                                {RadiaReflectionFieldTraceComputeType, field, &opened.fieldTrace},
-                                {RadiaReflectionResolveComputeType, screen, &opened.resolve},
-                                {RadiaReflectionTemporalComputeType, screen, &opened.temporal},
-                                {RadiaReflectionSpatialComputeType, screen, &opened.spatial}};
+    const Request requests[] = {
+        {RadiaReflectionTilesComputeType, screen, &opened.tiles},
+        {RadiaReflectionRaysComputeType, screen, &opened.rays},
+        {RadiaReflectionScreenTraceComputeType, trace, &opened.screenTrace},
+        {RadiaReflectionCompactComputeType, trace, &opened.compact},
+        {RadiaReflectionFieldTraceComputeType, field, &opened.fieldTrace},
+        {RadiaReflectionResolveComputeType, screen, &opened.resolve},
+        {RadiaReflectionTemporalComputeType, screen, &opened.temporal},
+        {RadiaReflectionSpatialComputeType, screen, &opened.spatial},
+        {RadiaSceneDepthComputeType, RadiaSceneDepthNames(), &opened.sceneDepth}};
     for (const Request& request : requests) {
         auto made = radia_probe::OpenPass<RadiaProbeParameters>(
             allocator, shaders, slots, request.type, 0, request.names, *request.target);
         if (!made) {
             return made;
         }
+    }
+
+    if (auto rays = radia_trace::OpenRayTracePasses<RadiaProbeParameters>(
+            allocator, shaders, slots, RadiaReflectionRayTraceComputeType, radia_trace::RayNames(),
+            opened.rayTrace);
+        !rays) {
+        return rays;
     }
 
     out = Move(opened);
@@ -436,7 +501,7 @@ AddRadiaReflectionPasses(const SceneGpuFrame& frame, const RadiaReflectionShader
                          const RadiaLightingShaders& lighting,
                          const RadiaReflectionInputs& inputs) noexcept {
     using Out = Result<RadiaReflectionTargets>;
-    if (!shaders.IsOpen() || !lighting.IsOpen() || !HasRadiaReflectionInputs(inputs)) {
+    if (!shaders.IsOpen() || !lighting.IsOpen() || !HasRadiaReflectionInputs(inputs, shaders)) {
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -449,6 +514,40 @@ AddRadiaReflectionPasses(const SceneGpuFrame& frame, const RadiaReflectionShader
 
     auto added = AddRadiaReflectionDispatches(frame, shaders, lighting, inputs, work);
     return added ? Out::Success(work.targets) : Out::Failure(added.Error());
+}
+
+Result<GraphTexture> AddRadiaSceneDepthPass(const SceneGpuFrame& frame,
+                                            const RadiaReflectionShaders& shaders,
+                                            const RadiaProbeInputs& inputs) noexcept {
+    using Out = Result<GraphTexture>;
+    if (!shaders.IsOpen() || inputs.bindings == nullptr || inputs.sceneDepth.IsNull() ||
+        inputs.renderSize.x <= 0 || inputs.renderSize.y <= 0) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto target =
+        post_pass::CreateTexture(frame.graph, inputs.renderSize, 1, graphics::PixelFormat::R32Float,
+                                 "RadiaSceneDepth", false);
+    auto* const parameters = frame.graph.AllocateParameters<RadiaProbeParameters>();
+    if (!target || parameters == nullptr) {
+        return Out::Failure(!target ? target.Error() : ErrorCode::OutOfMemory);
+    }
+
+    radia_lighting::GraphViews views(frame.graph);
+    parameters->sceneDepth.texture = inputs.sceneDepth;
+    parameters->sceneDepth.sampler = radia_lighting::TexelSampler();
+    parameters->radiaSceneDepthTarget.view = views.Write(target.Value());
+    if (auto made = views.Status(); !made) {
+        return Out::Failure(made.Error());
+    }
+
+    RadiaReflectionRecorder recorder(frame, parameters, RadiaProbeConstants{}, *inputs.bindings);
+    recorder.Add(shaders.sceneDepth, RadiaSceneDepthNames(), RadiaSceneDepthPassName,
+                 ComputeGroupCount{
+                     GroupsFor(static_cast<uint32>(inputs.renderSize.x), RadiaSceneDepthGroup),
+                     GroupsFor(static_cast<uint32>(inputs.renderSize.y), RadiaSceneDepthGroup), 1});
+    auto added = recorder.Status();
+    return added ? Out::Success(target.Value()) : Out::Failure(added.Error());
 }
 
 } // namespace rocks::render

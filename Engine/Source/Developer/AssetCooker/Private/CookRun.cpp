@@ -116,6 +116,11 @@ private:
             CookDiagnostic{code, false, asset, related, setting, error}));
     }
 
+    // 이 실행이 따라가는 파생 에셋 선언이다.
+    CookDerivedEdges DeclaredEdges() const noexcept {
+        return CookDerivedEdges(*request_.index, request_.processors, request_.profile);
+    }
+
     // 대상 번호다(대상은 AssetId 순 — 없으면 algo::NotFound).
     usize TargetIndex(AssetId id) const noexcept {
         return algo::BinarySearch(request_.targets->targets.View(), id, TargetOrder{});
@@ -127,6 +132,7 @@ private:
         const usize count = targets.Size();
         Array<uint32> first(allocator_);
         Array<uint32> edges(allocator_);
+        const CookDerivedEdges declared = DeclaredEdges();
         if (auto sized = first.TryResize(count + 1); !sized) {
             return sized;
         }
@@ -140,7 +146,7 @@ private:
             }
 
             auto added = ForEachHardCookEdge(
-                *request_.index, *entry.Value(), [&](AssetId dependency) noexcept -> Result<void> {
+                declared, *entry.Value(), [&](AssetId dependency) noexcept -> Result<void> {
                     const usize target = TargetIndex(dependency);
                     return target == algo::NotFound
                                ? Result<void>::Success()
@@ -196,7 +202,9 @@ private:
             return Result<void>::Success();
         }
 
-        if (packages.Find(target.id) == nullptr) {
+        // 앞의 대상이 참조만 하려고 연 파생 패키지는 비어 있으므로 여기서 채운다.
+        if (const EditorPackageInfo* before = packages.Find(target.id);
+            before == nullptr || before->unfilled) {
             ++result_.opens;
             AssetDiagnostic failure;
             auto opened = packages.Open(target.id, nullptr, &failure);
@@ -257,18 +265,15 @@ private:
         EditorDependencyOpener dependencies(packages, result_.opens);
         context.dependencies = &dependencies;
         derived_.Clear();
-        for (const DerivedAssetEdge& edge : request_.index->DerivedAssetsOf(target.id)) {
-            // 풀리지 않은 선언은 대상 계산이 이미 진단했다.
-            if (edge.problem != DerivedAssetProblem::None) {
-                continue;
-            }
-
-            if (auto pushed = derived_.TryPushBack(edge.derived); !pushed) {
-                return pushed;
-            }
+        // 풀리지 않은 선언은 대상 계산이 이미 진단했다.
+        auto collected = DeclaredEdges().ForEach(
+            target.id, [&](AssetId derived) noexcept { return derived_.TryPushBack(derived); });
+        if (!collected) {
+            return collected;
         }
 
         context.derivedAssets = derived_.View();
+        context.processors = request_.processors;
         // World 객체를 가리키는 Soft 참조 거부(LevelPackage 4.3절 — 색인과 hook 테이블이 있을 때).
         context.hooks = packages.Hooks();
         Optional<WorldObjectSoftReferenceCheck> softCheck;
@@ -306,6 +311,18 @@ private:
             return Release();
         }
 
+        const bool hasContentHash = !(context.contentHash == ContentHash{});
+        if (hasContentHash != processor.Value()->HasContentHash()) {
+            Log::Error(LogCookRun,
+                       "The cook processor of {Path} ({Id}) {Problem} a content hash; the server "
+                       "and its clients could not compare this asset",
+                       entry.path.View(), target.id,
+                       hasContentHash ? "is not expected to give" : "did not give");
+            Diagnose(AssetDiagnosticCode::InvalidContentHash, target.id, {},
+                     ErrorCode::InvalidArgument);
+            return Release();
+        }
+
         // 쓴 byte를 쿠킹 패키지로 다시 읽어 검증하고 의존·bulk 크기를 얻는다.
         PackageReadOptions read;
         read.expectedKind = PackageKind::Cooked;
@@ -334,9 +351,9 @@ private:
         }
 
         // 선언한 파생 에셋은 모두 쿠킹 패키지가 참조해야 한다. 빠지면 매니페스트에는 있지만 이
-        // 에셋과 함께 로드되지 않는다(24.5절).
+        // 에셋의 어느 부분과도 함께 로드되지 않는다(24.5절). 레벨의 셀은 자기 것을 Soft로 적는다.
         for (AssetId derived : derived_) {
-            if (HasHardDependency(contents.Value().dependencies.View(), derived)) {
+            if (HasLoadDependency(contents.Value().dependencies.View(), derived)) {
                 continue;
             }
 
@@ -399,6 +416,7 @@ private:
         package.optionalSidecar = optionalBytes;
         package.optionalSidecarHash = checkEntry_.optionalSidecarHash;
         package.cookKey = key.cookKey;
+        package.contentHash = context.contentHash;
         if (auto put = request_.output->Put(package); !put) {
             return put;
         }
@@ -447,10 +465,13 @@ private:
         return Result<void>::Success();
     }
 
-    static bool HasHardDependency(Span<const PackageDependencyEntry> dependencies,
+    // dependencies가 asset을 Hard나 Soft로 참조하는지다.
+    static bool HasLoadDependency(Span<const PackageDependencyEntry> dependencies,
                                   AssetId asset) noexcept {
         for (const PackageDependencyEntry& dependency : dependencies) {
-            if (dependency.kind == PackageDependencyKind::Hard && dependency.asset == asset) {
+            const bool loads = dependency.kind == PackageDependencyKind::Hard ||
+                               dependency.kind == PackageDependencyKind::Soft;
+            if (loads && dependency.asset == asset) {
                 return true;
             }
         }

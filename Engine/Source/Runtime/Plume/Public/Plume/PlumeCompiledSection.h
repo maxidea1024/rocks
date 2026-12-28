@@ -26,10 +26,13 @@ enum class PlumeCompiledSection : uint32 {
     StaticVariables = 13,
     // 포트 근원 테이블이다(형식 9 — PortBindings와 함께 있거나 함께 없다, Docs/Design/Plume/
     // 09-DataPorts/09.9-Pu8cPortCook.ko.md 9.9.4절).
-    PortSources = 14
+    PortSources = 14,
+    // 컴파일 태그다(형식 10 — 선택 구역, Docs/Design/Plume/09-DataPorts/
+    // 09.19-Pu8g2DebugDrawPort.ko.md 9.19.4절).
+    CompileTags = 15
 };
 
 // 구역 종류 수다(값 1..PlumeCompiledSectionCount).
-inline constexpr uint32 PlumeCompiledSectionCount = 14;
+inline constexpr uint32 PlumeCompiledSectionCount = 15;
 
 } // namespace rocks

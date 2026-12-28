@@ -205,6 +205,10 @@ World::AddComponentAt(ObjectHandle actor, TypeId type, usize position, bool adva
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
     }
 
+    if (auto allowed = CheckEditorButtonChange("Adding a component"); !allowed) {
+        return Result<ObjectHandle>::Failure(allowed.Error());
+    }
+
     // 스크립트 안에서 부른 생성이면 새 객체의 생성 hook이 그 조각 안에서 돈다(17.11절).
     const ScriptCreationScope creation(*this);
     if (creation.Refusal() != ErrorCode::None) {
@@ -587,6 +591,10 @@ bool World::AdvanceComponents(ObjectHandle actor) noexcept {
 }
 
 Result<void> World::DestroyComponent(ObjectHandle component) noexcept {
+    if (auto allowed = CheckEditorButtonChange("Destroying a component"); !allowed) {
+        return allowed;
+    }
+
     if (!DefersChanges()) {
         return MarkComponentDestroy(component);
     }
@@ -685,6 +693,10 @@ Result<void> World::MarkComponentDestroy(ObjectHandle component) noexcept {
 }
 
 Result<void> World::DestroyComponent(ObjectHandle component, ObjectSlotHold& hold) noexcept {
+    if (auto allowed = CheckEditorButtonChange("Destroying a component"); !allowed) {
+        return allowed;
+    }
+
     // DestroyActor(actor, hold)와 같다(스크립트 진입 안 WrongContext).
     if (scriptEntryDepth_ != 0) {
         return Result<void>::Failure(ErrorCode::WrongContext);
@@ -922,12 +934,16 @@ void World::FlushSystemStateUpdates() noexcept {
             for (uint32 index = 0; index < SystemStateKindCount; ++index) {
                 const auto kind = static_cast<SystemStateKind>(index);
                 const auto bit = static_cast<uint8>(1u << index);
-                if ((value.flushingSystemStates_ & bit) == 0 || !value.HasSystemState(kind)) {
+                if ((value.flushingSystemStates_ & bit) == 0) {
                     continue;
                 }
 
                 value.flushingSystemStates_ =
                     static_cast<uint8>(value.flushingSystemStates_ & ~bit);
+                if (!value.HasSystemState(kind)) {
+                    continue;
+                }
+
                 // 이 Destroy·Create 안의 같은 종류 즉시 다시 만들기는 Busy다(23.2절).
                 value.recreatingSystemStates_ =
                     static_cast<uint8>(value.recreatingSystemStates_ | bit);

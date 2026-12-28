@@ -81,7 +81,8 @@ inline constexpr MaterialPinDefinition TestLayerBlendPins[] = {
     MaterialInput("Layer", MaterialPinType::Numeric, "Layer", {}, MaterialPinFlags::HideValue),
     MaterialOutput("Result", MaterialPinType::Numeric, "Result"),
 };
-inline constexpr MaterialNodeDefinition TestLayerWeightNodes[] = {
+// constexpr가 아닌 까닭은 MaterialNodeTestSupport.h의 TestNodes와 같다.
+inline const MaterialNodeDefinition TestLayerWeightNodes[] = {
     MaterialNode(LayerWeightType)
         .Properties(&GeneratedType<Constant4Properties>::Schema)
         .Pins(TestCheckerPins)

@@ -244,7 +244,18 @@ public:
     Result<void> AddObjectShared(ObjectHandle object, const SharedPtr<T>& value) noexcept {
         static_assert(IsBaseOfV<ComponentAssetShared, T>,
                       "shared values derive from ComponentAssetShared");
-        return AddObjectSharedValue(object, TypeKeyOf<T>(), SharedPtr<ComponentAssetShared>(value));
+        return AddObjectSharedValue(object, TypeKeyOf<T>(), SharedPtr<ComponentAssetShared>(value),
+                                    false);
+    }
+
+    // AddObjectShared와 같되 같은 키에 살아 있는 값이 있으면 바꾼다. 객체의 내용이 바뀌어 앞의 값이
+    // 맞지 않을 때 쓴다. 앞의 값을 가진 쪽은 그것을 계속 쥔다.
+    template <class T>
+    Result<void> ReplaceObjectShared(ObjectHandle object, const SharedPtr<T>& value) noexcept {
+        static_assert(IsBaseOfV<ComponentAssetShared, T>,
+                      "shared values derive from ComponentAssetShared");
+        return AddObjectSharedValue(object, TypeKeyOf<T>(), SharedPtr<ComponentAssetShared>(value),
+                                    true);
     }
 
     // 준비 callback이 잡는 공유 통지 창이다(구현 세부 — loader가 사라진 뒤 온 callback이 확인한다).
@@ -345,7 +356,8 @@ private:
     SharedPtr<ComponentAssetShared> FindObjectSharedValue(ObjectHandle object,
                                                           const void* type) const noexcept;
     Result<void> AddObjectSharedValue(ObjectHandle object, const void* type,
-                                      const SharedPtr<ComponentAssetShared>& value) noexcept;
+                                      const SharedPtr<ComponentAssetShared>& value,
+                                      bool replaces) noexcept;
 
     Allocator& allocator_;
     World* world_ = nullptr;

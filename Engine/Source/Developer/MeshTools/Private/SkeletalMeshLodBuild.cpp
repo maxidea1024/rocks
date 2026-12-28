@@ -4,6 +4,9 @@
 #include <MeshTools/MeshSectionEditing.h>
 #include <MeshTools/SkinnedMeshBones.h>
 #include <MeshTools/SkinnedMeshReduction.h>
+#include <Platform/Memory.h>
+
+#include "SkinnedMeshCopy.h"
 
 // 스킨 메시 원본 LOD 하나 만들기(Docs/Design/MeshAnimationAssets 6.8.3절).
 namespace rocks::mesh_cook {
@@ -46,12 +49,29 @@ Result<void> Fail(ErrorCode error, MeshDiagnostic* failure) noexcept {
     return Result<void>::Failure(error);
 }
 
+// 본 빼기의 입력이다. 줄이는 LOD는 줄이기 전에 구우므로, 본을 뺄 때는 pose가 없다.
+SkinnedMeshBoneRemoval RemovalOf(const SkeletalLodBuildArgs& args, bool bakes) noexcept {
+    SkinnedMeshBoneRemoval removal;
+    removal.bonesToRemove = args.plan->bonesToRemove.View();
+    removal.requiredByOthers = args.plan->clothBones.View();
+    removal.bakePose = bakes ? args.plan->bakePose.View() : Span<const Transform>{};
+    removal.scratch = args.scratch;
+    return removal;
+}
+
+Result<void> Bake(const SkeletalLodBuildArgs& args, SkinnedMeshBuildResult& base,
+                  MeshDiagnostic* failure) noexcept {
+    auto baked = BakeSkinnedMeshBones(*args.bones, RemovalOf(args, true), base);
+    return baked ? Result<void>::Success() : Fail(baked.Error(), failure);
+}
+
 Result<void> Reduce(const SkeletalLodBuildArgs& args, const SkinnedMeshBuildResult& base,
                     SkinnedMeshBuildResult& out, MeshDiagnostic* failure) noexcept {
     SkinnedMeshReductionInput input;
     input.base = &base;
     input.settings = args.plan->reduction;
     input.priorityBones = args.plan->priorityBones.View();
+    input.prioritySections = args.plan->prioritySections.View();
     input.priorityWeight = args.plan->priorityWeight;
     input.droppedSections = args.plan->droppedSections.View();
     input.scratch = args.scratch;
@@ -67,7 +87,23 @@ Result<void> Build(const SkeletalLodBuildArgs& args, SkinnedMeshBuildResult& out
             return Fail(ErrorCode::InvalidArgument, failure);
         }
 
-        if (auto reduced = Reduce(args, *args.base, out, failure); !reduced) {
+        // 앞 LOD의 결과는 다른 LOD도 읽으므로 사본에 굽는다.
+        const SkinnedMeshBuildResult* base = args.base;
+        SkinnedMeshBuildResult posed(args.scratch != nullptr ? *args.scratch
+                                                             : out.influences.GetAllocator());
+        if (!plan.bakePose.IsEmpty()) {
+            if (auto copied = skin_copy::CopySkinnedMeshBuild(*args.base, posed); !copied) {
+                return Fail(copied.Error(), failure);
+            }
+
+            if (auto baked = Bake(args, posed, failure); !baked) {
+                return baked;
+            }
+
+            base = &posed;
+        }
+
+        if (auto reduced = Reduce(args, *base, out, failure); !reduced) {
             return reduced;
         }
 
@@ -109,6 +145,10 @@ Result<void> Build(const SkeletalLodBuildArgs& args, SkinnedMeshBuildResult& out
         return built;
     }
 
+    if (auto baked = Bake(args, full, failure); !baked) {
+        return baked;
+    }
+
     if (auto reduced = Reduce(args, full, out, failure); !reduced) {
         return reduced;
     }
@@ -142,8 +182,10 @@ Result<void> ReadSkeletalLodPlan(const SkeletalMesh& mesh, uint32 lod,
     out.priorityWeight = source.weightOfPrioritization;
     out.droppedSections.Clear();
     out.priorityBones.Clear();
+    out.prioritySections.Clear();
     out.bonesToRemove.Clear();
     out.clothBones.Clear();
+    out.bakePose.Clear();
     if (!out.choice.hasInput) {
         return Result<void>::Success();
     }
@@ -165,6 +207,17 @@ Result<void> ReadSkeletalLodPlan(const SkeletalMesh& mesh, uint32 lod,
                 return Result<void>::Failure(pushed.Error());
             }
         }
+
+        for (const int32 section : source.sectionsToPrioritize) {
+            if (section < 0 || static_cast<uint32>(section) >= out.choice.data->polygonGroupCount) {
+                continue;
+            }
+
+            if (auto pushed = out.prioritySections.TryPushBack(static_cast<uint32>(section));
+                !pushed) {
+                return Result<void>::Failure(pushed.Error());
+            }
+        }
     }
 
     for (const Name& name : source.bonesToRemove) {
@@ -178,6 +231,16 @@ Result<void> ReadSkeletalLodPlan(const SkeletalMesh& mesh, uint32 lod,
     }
 
     return Result<void>::Success();
+}
+
+void WriteTransformKey(NuggetKeyWriter& writer, const Transform& value) noexcept {
+    const double components[] = {value.rotation.x,    value.rotation.y,    value.rotation.z,
+                                 value.rotation.w,    value.translation.x, value.translation.y,
+                                 value.translation.z, value.scale.x,       value.scale.y,
+                                 value.scale.z};
+    for (const double component : components) {
+        writer.WriteU64(platform::BitCast<uint64>(component));
+    }
 }
 
 void WriteSkeletalLodKey(NuggetKeyWriter& writer, const SkeletalLodPlan& plan,
@@ -206,6 +269,11 @@ void WriteSkeletalLodKey(NuggetKeyWriter& writer, const SkeletalLodPlan& plan,
             writer.WriteU32(bone);
         }
 
+        writer.WriteList(plan.prioritySections.Size());
+        for (const uint32 section : plan.prioritySections) {
+            writer.WriteU32(section);
+        }
+
         writer.WriteList(plan.droppedSections.Size());
         for (const uint8 dropped : plan.droppedSections) {
             writer.WriteBool(dropped != 0);
@@ -224,6 +292,11 @@ void WriteSkeletalLodKey(NuggetKeyWriter& writer, const SkeletalLodPlan& plan,
         for (const uint16 bone : plan.clothBones) {
             writer.WriteU32(bone);
         }
+
+        writer.WriteList(plan.bakePose.Size());
+        for (const Transform& pose : plan.bakePose) {
+            WriteTransformKey(writer, pose);
+        }
     }
 }
 
@@ -235,9 +308,9 @@ Result<void> BuildSkeletalLod(const SkeletalLodBuildArgs& args, SkinnedMeshBuild
     }
 
     if (!args.plan->bonesToRemove.IsEmpty()) {
-        auto removed = RemoveSkinnedMeshBones(*args.bones, args.plan->bonesToRemove.View(),
-                                              args.plan->clothBones.View(), built, args.scratch);
-        if (!removed) {
+        const SkinnedMeshBoneRemoval removal =
+            skeletal_mesh_lod_build::RemovalOf(args, !args.plan->choice.reduces);
+        if (auto removed = RemoveSkinnedMeshBones(*args.bones, removal, built); !removed) {
             return skeletal_mesh_lod_build::Fail(removed.Error(), failure);
         }
     }

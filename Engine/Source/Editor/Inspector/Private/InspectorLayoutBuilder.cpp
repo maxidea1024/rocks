@@ -1,8 +1,41 @@
+#include <Base/InitializerList.h>
 #include <Inspector/InspectorLayoutBuilder.h>
 
 #include "InspectorFieldLookup.h"
 
 namespace rocks::editor {
+
+namespace {
+
+constexpr StringView LayoutCategorySeparator = "|";
+
+// 빈 조각이 없는 묶음 경로인지다(빈 조각은 범주 Text를 만들지 못해 짓기 전체가 실패한다).
+bool IsGroupPath(StringView path) noexcept {
+    return !path.IsEmpty() &&
+           !path.StartsWith(LayoutCategorySeparator, StringComparison::CaseSensitive) &&
+           !path.EndsWith(LayoutCategorySeparator, StringComparison::CaseSensitive) &&
+           !path.Contains("||", StringComparison::CaseSensitive);
+}
+
+// path가 tools를 점으로 이은 글인지다.
+bool IsPathOf(StringView path, Span<const StringView> tools) noexcept {
+    usize at = 0;
+    for (usize index = 0; index < tools.Size(); ++index) {
+        const StringView separator = index == 0 ? StringView() : StringView(".");
+        for (const StringView part : {separator, tools[index]}) {
+            if (path.ByteCount() - at < part.ByteCount() ||
+                path.SliceBytes(at, part.ByteCount()) != part) {
+                return false;
+            }
+
+            at += part.ByteCount();
+        }
+    }
+
+    return at == path.ByteCount();
+}
+
+} // namespace
 
 InspectorLayoutBuilder::InspectorLayoutBuilder(Allocator& allocator, const TypeLease& base,
                                                Span<const ObjectHandle> targets,
@@ -59,15 +92,8 @@ Result<void> InspectorLayoutBuilder::SetShowAdvanced(StringView category, bool e
 }
 
 Optional<bool> InspectorLayoutBuilder::ShowAdvancedOf(StringView category) const noexcept {
-    // 마지막 기록이 이긴다(파생 배치가 부모 뒤에 불린다).
-    for (usize index = edits_.Size(); index > 0; --index) {
-        const Edit& edit = edits_[index - 1];
-        if (edit.kind == EditKind::ShowAdvanced && edit.name.View() == category) {
-            return edit.expanded;
-        }
-    }
-
-    return {};
+    const Edit* const edit = LastEdit(EditKind::ShowAdvanced, category);
+    return edit != nullptr ? Optional<bool>(edit->expanded) : Optional<bool>();
 }
 
 Result<void> InspectorLayoutBuilder::SetInitiallyCollapsed(StringView category) noexcept {
@@ -131,6 +157,93 @@ Result<void> InspectorLayoutBuilder::RestrictFieldClass(StringView toolName, Typ
     return Record(EditKind::FieldClass, toolName, InspectorCategoryPriority::Default, Text(), base);
 }
 
+Result<void> InspectorLayoutBuilder::SetFieldToggle(StringView toolName,
+                                                    InspectorFieldToggle&& toggle) noexcept {
+    if (!toggle.state.IsBound() || !toggle.change.IsBound()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto kept = SharedPtr<InspectorFieldToggle>::TryMake(allocator_);
+    if (!kept) {
+        return Result<void>::Failure(kept.Error());
+    }
+
+    if (auto recorded =
+            Record(EditKind::FieldToggle, toolName, InspectorCategoryPriority::Default, Text());
+        !recorded) {
+        return recorded;
+    }
+
+    *kept.Value() = Move(toggle);
+    edits_[edits_.Size() - 1].toggle = Move(kept.Value());
+    return Result<void>::Success();
+}
+
+Result<void> InspectorLayoutBuilder::SetFieldNote(StringView toolName, Text note) noexcept {
+    if (note.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Record(EditKind::FieldNote, toolName, InspectorCategoryPriority::Default, Move(note));
+}
+
+Result<void> InspectorLayoutBuilder::SetFieldOptions(StringView path,
+                                                     InspectorFieldOptions&& options) noexcept {
+    if (!options.list.IsBound()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto kept = SharedPtr<InspectorFieldOptions>::TryMake(allocator_);
+    if (!kept) {
+        return Result<void>::Failure(kept.Error());
+    }
+
+    if (auto recorded =
+            Record(EditKind::FieldOptions, path, InspectorCategoryPriority::Default, Text());
+        !recorded) {
+        return recorded;
+    }
+
+    *kept.Value() = Move(options);
+    edits_[edits_.Size() - 1].options = Move(kept.Value());
+    return Result<void>::Success();
+}
+
+const InspectorLayoutBuilder::Edit*
+InspectorLayoutBuilder::LastEdit(EditKind kind, StringView name) const noexcept {
+    for (usize index = edits_.Size(); index > 0; --index) {
+        const Edit& edit = edits_[index - 1];
+        if (edit.kind == kind && edit.name.View() == name) {
+            return &edit;
+        }
+    }
+
+    return nullptr;
+}
+
+SharedPtr<InspectorFieldToggle>
+InspectorLayoutBuilder::FieldToggleOf(StringView toolName) const noexcept {
+    const Edit* const edit = LastEdit(EditKind::FieldToggle, toolName);
+    return edit != nullptr ? edit->toggle : SharedPtr<InspectorFieldToggle>();
+}
+
+SharedPtr<InspectorFieldOptions>
+InspectorLayoutBuilder::FieldOptionsOf(Span<const StringView> tools) const noexcept {
+    for (usize index = edits_.Size(); index > 0; --index) {
+        const Edit& edit = edits_[index - 1];
+        if (edit.kind == EditKind::FieldOptions && IsPathOf(edit.name.View(), tools)) {
+            return edit.options;
+        }
+    }
+
+    return {};
+}
+
+const Text* InspectorLayoutBuilder::FieldNoteOf(StringView toolName) const noexcept {
+    const Edit* const edit = LastEdit(EditKind::FieldNote, toolName);
+    return edit != nullptr ? &edit->displayName : nullptr;
+}
+
 Result<void> InspectorLayoutBuilder::Record(EditKind kind, StringView name,
                                             InspectorCategoryPriority priority, Text displayName,
                                             TypeId type) noexcept {
@@ -160,15 +273,9 @@ InspectorCategoryPriority InspectorLayoutBuilder::PriorityOf(StringView category
 
 Optional<InspectorCategoryPriority>
 InspectorLayoutBuilder::FindPriority(StringView category) const noexcept {
-    // 마지막 기록이 이긴다(파생 배치가 부모 뒤에 불린다).
-    for (usize index = edits_.Size(); index > 0; --index) {
-        const Edit& edit = edits_[index - 1];
-        if (edit.kind == EditKind::Category && edit.name.View() == category) {
-            return edit.priority;
-        }
-    }
-
-    return {};
+    const Edit* const edit = LastEdit(EditKind::Category, category);
+    return edit != nullptr ? Optional<InspectorCategoryPriority>(edit->priority)
+                           : Optional<InspectorCategoryPriority>();
 }
 
 const Text* InspectorLayoutBuilder::CategoryDisplayNameOf(StringView category) const noexcept {
@@ -206,15 +313,8 @@ bool InspectorLayoutBuilder::IsFieldHidden(StringView toolName) const noexcept {
 }
 
 TypeId InspectorLayoutBuilder::FieldClassOf(StringView toolName) const noexcept {
-    // 마지막 기록이 이긴다(파생 배치가 부모 뒤에 불린다).
-    for (usize index = edits_.Size(); index > 0; --index) {
-        const Edit& edit = edits_[index - 1];
-        if (edit.kind == EditKind::FieldClass && edit.name.View() == toolName) {
-            return edit.type;
-        }
-    }
-
-    return TypeId{};
+    const Edit* const edit = LastEdit(EditKind::FieldClass, toolName);
+    return edit != nullptr ? edit->type : TypeId{};
 }
 
 Result<void>
@@ -352,9 +452,9 @@ Result<void> InspectorLayoutBuilder::SortedCategories(Array<StringView>& out) co
 }
 
 Result<void> InspectorLayoutBuilder::CheckFieldRow(const InspectorCustomRow& row) noexcept {
-    // 필드 행이 이미 갖는 동작이라 함께 주면 어느 쪽인지 모호하다(29장 ST6d7).
-    const bool factories =
-        row.makeName.IsBound() || row.makeValue.IsBound() || row.makeWholeRow.IsBound();
+    // 필드 행이 이미 갖는 동작이라 함께 주면 어느 쪽인지 모호하다(29장 ST6d7). 값 칸만 바꿀 수
+    // 있다.
+    const bool factories = row.makeName.IsBound() || row.makeWholeRow.IsBound();
     const bool copies = row.copy.IsBound() || row.canCopy.IsBound();
     const bool pastes = row.paste.IsBound() || row.canPaste.IsBound();
     const bool resets = row.reset.IsBound() || row.resetVisible.IsBound();
@@ -387,6 +487,11 @@ Result<void> InspectorLayoutBuilder::CheckCustomRow(const InspectorCustomRow& ro
 
     if (row.objects.Size() > InspectorMaxTargets) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    if (!row.fieldGroup.IsEmpty() &&
+        (!row.field.IsEmpty() || row.afterFields || !IsGroupPath(row.fieldGroup))) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     // 필드 경로 행은 빈 이름이면 필드 표시 이름이다.
@@ -495,11 +600,12 @@ void InspectorLayoutBuilder::MoveRow(InspectorCustomRow&& from, Custom& to) noex
         (void)to.childNames.TryPushBack(Move(name));
     }
 
-    // tag·field는 기록의 String이, 객체와 메뉴 항목은 기록의 배열이 쥔다(호출자 저장소를 가리키지
-    // 않는다).
+    // tag·field·묶음 경로는 기록의 String이, 객체와 메뉴 항목은 기록의 배열이 쥔다(호출자 저장소를
+    // 가리키지 않는다).
     to.row = Move(from);
     to.row.tag = StringView{};
     to.row.field = StringView{};
+    to.row.fieldGroup = StringView{};
     to.row.objects = {};
     to.row.menuItems = {};
     to.row.childNames = {};
@@ -526,6 +632,7 @@ Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
     Custom custom{.category = String(allocator_),
                   .tag = String(allocator_),
                   .field = String(allocator_),
+                  .groupPath = String(allocator_),
                   .menuItems = Array<InspectorRowMenuItem>(allocator_),
                   .objects = Array<ObjectHandle>(allocator_),
                   .childNames = Array<Text>(allocator_)};
@@ -539,6 +646,15 @@ Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
 
     if (auto kept = custom.field.TryAssign(row.field); !kept) {
         return kept;
+    }
+
+    if (!row.fieldGroup.IsEmpty()) {
+        const StringView parts[] = {category, LayoutCategorySeparator, row.fieldGroup};
+        for (const StringView part : parts) {
+            if (auto kept = custom.groupPath.TryAppend(part); !kept) {
+                return kept;
+            }
+        }
     }
 
     if (auto reserved = custom.menuItems.TryReserve(row.menuItems.Size()); !reserved) {
@@ -590,7 +706,9 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
             return checked;
         }
 
-        if (group.rows[index].afterFields) {
+        // 자리와 범주는 묶음의 것이다.
+        const InspectorCustomRow& child = group.rows[index];
+        if (child.afterFields || !child.fieldGroup.IsEmpty() || !child.categoryName.IsEmpty()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -628,6 +746,7 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
         Custom custom{.category = String(allocator_),
                       .tag = String(allocator_),
                       .field = String(allocator_),
+                      .groupPath = String(allocator_),
                       .menuItems = Array<InspectorRowMenuItem>(allocator_),
                       .objects = Array<ObjectHandle>(allocator_),
                       .childNames = Array<Text>(allocator_)};

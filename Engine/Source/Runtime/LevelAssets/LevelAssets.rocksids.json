@@ -234,6 +234,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelComponentData::head",
+      "id": "92608a96fa564a4f9b6e4688083d2228",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelComponentData::rawBytes",
       "id": "124addcadf5d4e94af602d6357dbf39d",
       "aliases": [],

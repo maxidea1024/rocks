@@ -2,12 +2,14 @@
 
 #include "NetClientHost.h"
 #include "NetHostShared.h"
+#include "NetPlayerText.h"
 #include "NetRosterText.h"
 #include "NetServerHost.h"
 #include "NetWorldReceiver.h"
 
 #include <Base/Compiler.h>
 #include <Core/Text/NumberText.h>
+#include <Gameplay/GameplayWorldSubsystem.h>
 #include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
@@ -15,8 +17,8 @@
 #include <World/World.h>
 
 // 복제를 들여다보는 콘솔 명령의 본문이다(Docs/Design/GameNetworking 6.42–6.44절): net.object,
-// net.schemas, net.top, net.dump_state, net.levels(6.57절), net.assets(6.59절). 읽기만 하고 게임
-// 코드를 부르지 않는다.
+// net.schemas, net.top, net.dump_state, net.levels(6.57절), net.assets(6.59절), net.player(6.65절).
+// 읽기만 하고 게임 코드를 부르지 않는다.
 namespace rocks::net {
 namespace {
 
@@ -368,6 +370,66 @@ Result<void> NetHost::DescribeLevels(StringView target, uint32 connectionId,
 
     options.shownConnections = shown.View();
     return server->DescribeLevels(options, out);
+}
+
+Result<void> NetHost::DescribePlayers(uint32 connectionId, StringBuilderBase& out) noexcept {
+    NetWorldReplication* server = server_ ? server_->Replication() : nullptr;
+    if (world_ == nullptr || (server == nullptr && !receiver_)) {
+        return out.TryAppend(NoWorldText);
+    }
+
+    const NetRosterNumbers numbers{.server = server != nullptr ? &server->Replication() : nullptr,
+                                   .client = receiver_.Get()};
+    if (server == nullptr) {
+        if (connectionId != 0) {
+            return out.TryAppend("only the server knows about connections\n");
+        }
+
+        const auto* gameplay = world_->GetSubsystem<GameplayWorldSubsystem>();
+        out.Append("this player\n");
+        if (auto written = client_ ? client_->DescribeStart(out) : Result<void>::Success();
+            !written) {
+            return written;
+        }
+
+        if (auto written = DescribeNetPlayer(
+                *world_,
+                gameplay != nullptr ? gameplay->ReceivedPlayerController() : ObjectHandle{},
+                numbers, out);
+            !written) {
+            return written;
+        }
+
+        return DescribeNetGameState(*world_, numbers, out);
+    }
+
+    if (connectionId != 0 && server_->ReplicationLinkOf(connectionId) == 0) {
+        return out.TryAppendFormat("connection {} does not receive this world\n", connectionId);
+    }
+
+    Array<uint32> connections(NetAllocator());
+    if (auto listed = server_->ListConnectionIds(connections); !listed) {
+        return listed;
+    }
+
+    for (const uint32 connection : connections) {
+        if (connection == 0 || (connectionId != 0 && connection != connectionId)) {
+            continue;
+        }
+
+        out.AppendFormat("connection {}\n", connection);
+        if (auto written = server_->DescribeStart(connection, out); !written) {
+            return written;
+        }
+
+        if (auto written =
+                DescribeNetPlayer(*world_, server_->ControllerOf(connection), numbers, out);
+            !written) {
+            return written;
+        }
+    }
+
+    return DescribeNetGameState(*world_, numbers, out);
 }
 
 } // namespace rocks::net

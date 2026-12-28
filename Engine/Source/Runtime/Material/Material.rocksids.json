@@ -3,6 +3,62 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::MaskPhysicalMaterials::black",
+      "id": "456806bacd504b70ab973c36203aec3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaskPhysicalMaterials::blue",
+      "id": "6d6b78c282ce4d1b8e3c41934ec5ac6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaskPhysicalMaterials::cyan",
+      "id": "85e12de1d6234fb584989c1ef5dd7d00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaskPhysicalMaterials::green",
+      "id": "0ecf29d49ca14014920d467eefc06d62",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaskPhysicalMaterials::magenta",
+      "id": "10b871bf0fde43069e2968c46f6b3e1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaskPhysicalMaterials::red",
+      "id": "81407531af4847678eb6cddcb2f7db78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaskPhysicalMaterials::white",
+      "id": "60be323c354e4184881d100d2156c4da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaskPhysicalMaterials::yellow",
+      "id": "7e1c5a4987074441a193db531175a23d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Material::artifacts",
       "id": "c341bd654ff2487aa5e94e1ec93a542e",
       "aliases": [],
@@ -409,6 +465,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MaterialInstance::layerSpecularProfiles",
+      "id": "eaeef8407f264691b3cfd980c900d91e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MaterialInstance::layerStack",
       "id": "217c5eb9ea0f4d8f8cd2660e916f948f",
       "aliases": [],
@@ -453,6 +516,13 @@
       "kind": "field",
       "name": "rocks::MaterialInstance::overridePhysicalMaterial",
       "id": "ee82bdd2be0940499464053f1894a528",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialInstance::overrideSpecularProfile",
+      "id": "0c4ac097ab0a4fdcae43ac249f7c24f9",
       "aliases": [],
       "retired": false
     },
@@ -857,6 +927,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SpecularProfile::format",
+      "id": "44f749457add46ec8ca526cb37f012ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SpecularProfile::lightColor",
+      "id": "b622c615c1ae44758d3a991372e654d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SpecularProfile::texture",
+      "id": "539ac85997114d45a46aa331df1662c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SpecularProfile::viewColor",
+      "id": "5b27748178744f47933564cc941a4324",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SubsurfaceProfile::settings",
       "id": "02b3169ad91b40e0b0d4d1fbf167aaa4",
       "aliases": [],
@@ -1018,6 +1116,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::MaskPhysicalMaterials",
+      "id": "13ba44e305af491383c0883f258a5c86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::Material",
       "id": "76129e92dc294ea294ab42577cd231a8",
       "aliases": [],
@@ -1132,6 +1237,20 @@
       "kind": "type",
       "name": "rocks::SparseVolumeTextureParameterOverride",
       "id": "66bc6df02ee747e98cda5fac1e812555",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SpecularProfile",
+      "id": "f377dd8025b342acaf45c60612f94752",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SpecularProfileFormat",
+      "id": "ca27891e017c45399bd637ef6451bf72",
       "aliases": [],
       "retired": false
     },

@@ -11,6 +11,7 @@
 #include <RendererShaders/RadiaShaderTypes.h>
 #include <RendererShaders/RadiaTranslucencyShaderParameters.h>
 #include <RendererShaders/RadiaTranslucencyShaderParameters.shaderparams.h>
+#include <RendererShaders/RaySceneShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/RadiaTranslucencyLayout.h>
 
@@ -18,6 +19,7 @@
 #include "PostPassHelpers.h"
 #include "RadiaLightingPasses.h"
 #include "RadiaProbePasses.h"
+#include "RadiaRayBindings.h"
 #include "RadiaTraceBindings.h"
 
 namespace rocks::render {
@@ -26,6 +28,7 @@ namespace {
 
 TraceScopeName RadiaTranslucencyMarkPassName("Renderer.RadiaTranslucencyMark");
 TraceScopeName RadiaTranslucencyTracePassName("Renderer.RadiaTranslucencyTrace");
+TraceScopeName RadiaTranslucencyRayTracePassName("Renderer.RadiaTranslucencyRayTrace");
 TraceScopeName RadiaTranslucencyFilterPassName("Renderer.RadiaTranslucencyFilter");
 TraceScopeName RadiaTranslucencyTemporalPassName("Renderer.RadiaTranslucencyTemporal");
 TraceScopeName RadiaTranslucencyPackPassName("Renderer.RadiaTranslucencyPack");
@@ -51,6 +54,9 @@ graphics::PipelineBindingNames RadiaTranslucencyNames() noexcept {
     names.bufferViews[7] = RadiaPagesName;
     names.bufferViews[8] = RadiaCardPagesName;
     names.bufferViews[9] = RadiaInstancesName;
+    names.bufferViews[10] = RaySceneName;
+    names.bufferViews[11] = RayGeometriesName;
+    names.bufferViews[12] = RayTrianglesName;
     names.writableTextures[0] = RadiaTranslucencyTargetName;
     names.writableBuffers[1] = RadiaWorldProbeCellsTargetName;
     names.writableTextures[2] = RadiaFrontLayerDepthTargetName;
@@ -155,6 +161,7 @@ MakeRadiaTranslucencyParameters(RenderGraph& graph, const RadiaTranslucencyInput
     parameters->radiaPreviousTranslucency.sampler = linearClamp;
     FillGlobalDistanceFieldBinding(trace.globalField, *parameters);
     parameters->globalDistanceFieldPageObjects.view = trace.globalField.pageObjects;
+    radia_trace::FillRaySceneBinding(trace.rayScene, *parameters);
     parameters->radiaCards.view = trace.scene.cards;
     parameters->radiaMeshCards.view = trace.scene.meshCards;
     parameters->radiaPages.view = trace.scene.pages;
@@ -249,6 +256,26 @@ Result<void> AddRadiaTranslucencyStep(const SceneGpuFrame& frame, const RadiaPro
                                        *inputs.trace->bindings);
     recorder.Add(pass, RadiaTranslucencyNames(), name, groups);
     return recorder.Status();
+}
+
+// 볼륨의 광선을 추적한다. 광선 추적 장면이 있으면 그것을, 없으면 거리장을 추적한다.
+Result<void> AddRadiaTranslucencyTrace(const SceneGpuFrame& frame,
+                                       const RadiaTranslucencyShaders& shaders,
+                                       const RadiaTranslucencyInputs& inputs,
+                                       const RadiaTranslucencyConstants& constants,
+                                       const RadiaWorldProbeBinding& probes,
+                                       GraphTexture volume) noexcept {
+    const RadiaRayTracingSettings& rayTracing = inputs.trace->settings.rayTracing;
+    const bool rays = radia_trace::TracesRays(
+        rayTracing, inputs.trace->rayScene, shaders.rayTrace.shader, rayTracing.translucencyVolume);
+    // 광선은 translucencyFilter.x를 장면의 반지름으로 읽는다.
+    RadiaTranslucencyConstants traced = constants;
+    traced.translucencyFilter.x = inputs.trace->rayScene.radius;
+    return AddRadiaTranslucencyStep(frame, rays ? shaders.rayTrace : shaders.trace,
+                                    rays ? RadiaTranslucencyRayTracePassName
+                                         : RadiaTranslucencyTracePassName,
+                                    inputs, traced, RadiaTranslucencyStep{GraphTexture{}, volume},
+                                    &probes, RadiaTranslucencyCellGroups(inputs.layout));
 }
 
 // 세 축으로 섞는다. volume과 spare를 번갈아 쓰고, 끝나면 volume이 결과다.
@@ -372,6 +399,13 @@ Result<void> OpenRadiaTranslucency(Allocator& allocator, ShaderSet& shaders,
         }
     }
 
+    if (auto rays = radia_trace::OpenRayPass<RadiaTranslucencyParameters>(
+            allocator, shaders, slots, RadiaTranslucencyRayTraceComputeType, 0, names,
+            opened.rayTrace);
+        !rays) {
+        return rays;
+    }
+
     out = Move(opened);
     return Result<void>::Success();
 }
@@ -431,10 +465,8 @@ AddRadiaTranslucencyPasses(const SceneGpuFrame& frame, const RadiaTranslucencySh
     RadiaTranslucencyTargets targets;
     targets.layout = layout;
     targets.binding.volume = volume.Value();
-    if (auto added = AddRadiaTranslucencyStep(
-            frame, shaders.trace, RadiaTranslucencyTracePassName, inputs, constants,
-            RadiaTranslucencyStep{GraphTexture{}, targets.binding.volume}, &probes.Value(),
-            cellGroups);
+    if (auto added = AddRadiaTranslucencyTrace(frame, shaders, inputs, constants, probes.Value(),
+                                               targets.binding.volume);
         !added) {
         return Out::Failure(added.Error());
     }

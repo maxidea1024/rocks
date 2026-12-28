@@ -354,12 +354,22 @@ TEST(ComponentFoundation_MarkSystemStateDirtyRecreatesOncePerFrame) {
             return value.MarkSystemStateDirty(kind);
         });
     };
+    auto isDirty = [&](SystemStateKind kind) noexcept {
+        auto dirty = world.With<Component>(component.Value(), [kind](Component& value) noexcept {
+            return value.IsSystemStateDirty(kind);
+        });
+        return dirty && dirty.Value();
+    };
+    CHECK(!isDirty(SystemStateKind::Render));
     ResetEvents();
     REQUIRE(mark(SystemStateKind::Render));
     REQUIRE(mark(SystemStateKind::Render));
     REQUIRE(mark(SystemStateKind::Physics));
     CHECK(eventCount == 0);
+    CHECK(isDirty(SystemStateKind::Render) && !isDirty(SystemStateKind::Audio));
+    CHECK(!isDirty(SystemStateKind::Count));
     REQUIRE(fixture.Frame());
+    CHECK(!isDirty(SystemStateKind::Render));
     const char* const recreated[] = {"destroy:Render", "create:Render"};
     CHECK(EventsAre(recreated));
     CHECK(mark(SystemStateKind::Count).Error() == ErrorCode::InvalidArgument);

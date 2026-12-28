@@ -21,6 +21,12 @@ constexpr usize GuidTextBytes = 36;
 constexpr uint32 WordBits = 32;
 // PerPlatformFloat의 UE 멤버다.
 constexpr StringView PerPlatformKeys[] = {"Default", "PerPlatform"};
+// PerQualityFloat의 UE 멤버와 덤퍼가 map 항목에 쓰는 키다(11.5절).
+constexpr StringView PerQualityKeys[] = {"Default", "PerQuality"};
+constexpr StringView MapKeyKey = "key";
+constexpr StringView MapValueKey = "value";
+// 가장 높은 품질 수준이다(CVarGroup — 0 낮음 … 4 시네마틱, UE Scalability와 같다).
+constexpr int64 LastQualityLevel = 4;
 
 struct TranslateState {
     const ExchangeSettingInput& input;
@@ -197,7 +203,8 @@ Result<void> WriteReference(TranslateState& state, JsonValue value) noexcept {
     return found ? state.writer.String(path) : state.writer.Null();
 }
 
-Result<void> WriteReferenceArray(TranslateState& state, JsonValue value) noexcept {
+// keepsSlots이면 대상이 없는 원소를 빼지 않고 null로 쓴다.
+Result<void> WriteReferenceArray(TranslateState& state, JsonValue value, bool keepsSlots) noexcept {
     if (!value.IsArray()) {
         return Invalid();
     }
@@ -213,8 +220,8 @@ Result<void> WriteReferenceArray(TranslateState& state, JsonValue value) noexcep
             return read;
         }
 
-        if (found) {
-            if (auto written = state.writer.String(path); !written) {
+        if (found || keepsSlots) {
+            if (auto written = found ? state.writer.String(path) : state.writer.Null(); !written) {
                 return written;
             }
         }
@@ -258,6 +265,96 @@ Result<void> WritePerPlatform(TranslateState& state, JsonValue value, uint64 det
 
     if (auto written = state.writer.Value(fallback); !written) {
         return written;
+    }
+
+    return state.writer.EndObject();
+}
+
+// PerQuality map의 항목 하나다. 테이블의 수준이 아니면 경고하고 쓰지 않는다.
+Result<void> WriteQualityLevel(TranslateState& state, JsonValue item, uint64 detail,
+                               StringView key) noexcept {
+    const JsonValue level = item.Find(MapKeyKey);
+    const JsonValue value = item.Find(MapValueKey);
+    if (!item.IsObject() || item.Size() != 2 || !level.IsValid() || !level.IsNumber() ||
+        !value.IsValid() || !value.IsNumber()) {
+        return Invalid();
+    }
+
+    auto quality = level.TryGetInt64();
+    if (!quality) {
+        return Invalid();
+    }
+
+    if (quality.Value() < 0 || quality.Value() > LastQualityLevel) {
+        return Warn(state, detail, key);
+    }
+
+    if (auto begun = state.writer.BeginObject(); !begun) {
+        return begun;
+    }
+
+    if (auto keyed = state.writer.Key("quality"); !keyed) {
+        return keyed;
+    }
+
+    if (auto written = state.writer.Value(level); !written) {
+        return written;
+    }
+
+    if (auto keyed = state.writer.Key("value"); !keyed) {
+        return keyed;
+    }
+
+    if (auto written = state.writer.Value(value); !written) {
+        return written;
+    }
+
+    return state.writer.EndObject();
+}
+
+Result<void> WritePerQuality(TranslateState& state, JsonValue value, uint64 detail,
+                             StringView key) noexcept {
+    const JsonValue fallback = value.Find(PerQualityKeys[0]);
+    const JsonValue levels = value.Find(PerQualityKeys[1]);
+    if (!value.IsObject() || !fallback.IsValid() || !fallback.IsNumber() ||
+        (levels.IsValid() && !levels.IsArray())) {
+        return Invalid();
+    }
+
+    if (value.Size() > (levels.IsValid() ? 2u : 1u)) {
+        if (auto warned = Warn(state, detail, key); !warned) {
+            return warned;
+        }
+    }
+
+    if (auto begun = state.writer.BeginObject(); !begun) {
+        return begun;
+    }
+
+    if (auto keyed = state.writer.Key("defaultValue"); !keyed) {
+        return keyed;
+    }
+
+    if (auto written = state.writer.Value(fallback); !written) {
+        return written;
+    }
+
+    if (auto keyed = state.writer.Key("levels"); !keyed) {
+        return keyed;
+    }
+
+    if (auto begun = state.writer.BeginArray(); !begun) {
+        return begun;
+    }
+
+    for (usize index = 0; levels.IsValid() && index < levels.Size(); ++index) {
+        if (auto written = WriteQualityLevel(state, levels.At(index), detail, key); !written) {
+            return written;
+        }
+    }
+
+    if (auto ended = state.writer.EndArray(); !ended) {
+        return ended;
     }
 
     return state.writer.EndObject();
@@ -331,10 +428,14 @@ Result<void> WriteRowValue(TranslateState& state, const ExchangeSettingRow& row,
         return WriteGuid(state.writer, value, state.warnings.GetAllocator());
     case ExchangeSettingKind::PerPlatformFloat:
         return WritePerPlatform(state, value, detail, key);
+    case ExchangeSettingKind::PerQualityFloat:
+        return WritePerQuality(state, value, detail, key);
     case ExchangeSettingKind::Reference:
         return WriteReference(state, value);
     case ExchangeSettingKind::ReferenceArray:
-        return WriteReferenceArray(state, value);
+        return WriteReferenceArray(state, value, false);
+    case ExchangeSettingKind::ReferenceSlots:
+        return WriteReferenceArray(state, value, true);
     case ExchangeSettingKind::Struct:
         return TranslateObject(state, value, members, false, detail);
     case ExchangeSettingKind::StructArray: {

@@ -22,12 +22,15 @@
 #include <Renderer/TerrainVoxelDraw.h>
 #include <Renderer/TerrainVoxelPatch.h>
 #include <Renderer/TerrainVoxelTracker.h>
+#include <Renderer/VisibleInstances.h>
 #include <Renderer/VoxelClipmap.h>
 #include <Renderer/VoxelClusters.h>
 #include <Renderer/VoxelConeTracing.h>
+#include <Renderer/VoxelGroupTracker.h>
 #include <Renderer/VoxelRelightQueue.h>
 #include <Renderer/VoxelRowMotion.h>
 #include <Renderer/VoxelRowTracker.h>
+#include <ShaderCore/ShaderParameterTypes.h>
 
 namespace rocks::graphics {
 class Device;
@@ -42,10 +45,9 @@ class Device;
 //   render::VoxelizeShaders shaders;
 //   (void)render::OpenVoxelize(allocator, engineSet, shaders);
 //   render::AddVoxelClearBricksPass(graph, cache, engineSet, shaders, atlas, origins, &failures);
-//   render::AddVoxelizeOpacityPass(graph, cache, engineSet, shaders, atlas, sections, &failures);
+//   render::AddVoxelizeOpacityPass(graph, cache, engineSet, shaders, atlas, sections, instances,
+//                                  &failures);
 namespace rocks::render {
-
-class RenderScene;
 
 // brick atlas(r = opacity — 36.2절)와 페이지 표(brick 번호 또는 VoxelNoBrick)의 형식이다.
 inline constexpr graphics::PixelFormat VoxelBrickAtlasFormat = graphics::PixelFormat::RGBA8Unorm;
@@ -77,8 +79,14 @@ struct VoxelizeShaders {
     UniquePtr<ShaderResourceMap> resources[Count];
 };
 
+// 인스턴스 하나의 local → brick voxel 행렬 세 행이다(셰이더가 읽는 배치 —
+// ComputeVoxelLocalToVoxel을 float로 바꾼 값).
+struct VoxelizeInstance {
+    shader::ShaderFloat4 rows[3];
+};
+
 // voxel화할 메시 section 하나 × 페이지 하나다(그래프 버퍼는 같은 그래프의 import 메시 버퍼 —
-// MeshBufferReadUsage).
+// MeshBufferReadUsage). 그 페이지의 같은 장면 행 인스턴스를 모두 담는다.
 struct VoxelizeSection {
     GraphBuffer vertices;
     GraphBuffer indices;
@@ -90,8 +98,10 @@ struct VoxelizeSection {
     // section의 첫 index와 삼각형 수다.
     uint32 firstIndex = 0;
     uint32 triangleCount = 0;
-    // local → 그 페이지 brick voxel 행렬(ComputeVoxelLocalToVoxel)과 atlas 안 brick 원점이다.
-    VoxelLocalToVoxel localToVoxel;
+    // AddVoxelizeOpacityPass에 준 인스턴스 목록에서 이 section이 그리는 구간이다.
+    uint32 firstInstance = 0;
+    uint32 instanceCount = 0;
+    // atlas 안 brick 원점이다.
     IntVec3 brickOrigin;
 };
 
@@ -99,11 +109,13 @@ struct VoxelizeSection {
 // atlas·페이지 표는 export handle이다(다음 프레임에 import해 이어 쓴다).
 struct VoxelConeTracingViewState {
     explicit VoxelConeTracingViewState(Allocator& allocator) noexcept
-        : clipmap(allocator), rows(allocator), motion(allocator), updates(allocator),
-          occupants(allocator), pageRows(allocator), clusterHits(allocator), sections(allocator),
-          origins(allocator), injectedLights(allocator), injectedLightRows(allocator),
-          relight(allocator), terrain(allocator), terrainReady(allocator),
-          terrainPatches(allocator), terrainDraws(allocator) {
+        : clipmap(allocator), rows(allocator), motion(allocator), groups(allocator),
+          waitingRows(allocator), updates(allocator), occupants(allocator),
+          excludedGroups(allocator), pageRows(allocator), pageInstances(allocator),
+          clusterHits(allocator), sections(allocator), instances(allocator), origins(allocator),
+          injectedLights(allocator), injectedLightRows(allocator), relight(allocator),
+          terrain(allocator), terrainReady(allocator), terrainPatches(allocator),
+          terrainDraws(allocator) {
     }
 
     ViewId view;
@@ -140,12 +152,25 @@ struct VoxelConeTracingViewState {
     VoxelRowTracker rows;
     // 너무 빨라 voxel로 만들지 않는 행을 가른다(36.8절).
     VoxelRowMotion motion;
+    // 인스턴스 묶음의 점유·바뀜이다(55.5절 RSI3a).
+    VoxelGroupTracker groups;
     // 마지막으로 본 장면 적용 프레임(RenderScene::LastFrame)이다.
     uint64 seenSceneFrame = 0;
     // 마지막으로 본 머티리얼 표 revision(RenderMaterialTable::Revision)이다.
     uint64 seenMaterialRevision = 0;
-    // 이번 프레임에 voxel화한 페이지와 opacity voxel화 구간 수(페이지마다 겹친 삼각형 묶음 구간 —
-    // 36.7.2절 VC8b)다.
+    // GPU 행이 없어 재질 voxel에서 빠진 행이다. 행을 받으면 그 행이 닿는 페이지를 한 번 다시
+    // 만든다.
+    struct WaitingRow {
+        uint32 row = 0;
+        uint32 generation = 0;
+    };
+
+    Array<WaitingRow> waitingRows;
+    // 지난 프레임의 작업을 다 넣지 못했는가다(할당이나 그래프 실패). 고른 페이지를 만들지 못했을 수
+    // 있어 처음부터 다시 만든다.
+    bool incomplete = false;
+    // 이번 프레임에 voxel화한 페이지와 opacity voxel화 구간 수(페이지마다 겹친 삼각형 묶음 구간 ×
+    // 인스턴스 — 36.7.2절 VC8b)다.
     Array<VoxelPageUpdate> updates;
     uint64 sectionCount = 0;
     // 이번 그래프의 atlas·페이지 표다(voxel AO가 읽는다 — atlas는 점유가 없으면 null, 다른 그래프의
@@ -156,9 +181,13 @@ struct VoxelConeTracingViewState {
     GraphTexture frameRadiance;
     // 프레임마다 다시 쓰는 작업 목록이다.
     Array<VoxelOccupant> occupants;
+    // 너무 빨라 이번에 넣지 않는 인스턴스 묶음의 행이다(36.8절).
+    Array<uint32> excludedGroups;
     Array<uint32> pageRows;
+    VisibleInstances pageInstances;
     Array<VoxelClusterHit> clusterHits;
     Array<VoxelizeSection> sections;
+    Array<VoxelizeInstance> instances;
     Array<IntVec3> origins;
     // 직접 주입을 이어 쓰는 상태다(43.5a절 BW1): 마지막 주입의 광원 목록, radiance
     // atlas가 맞는 단계 비트, 마지막 프레임에 다시 주입한 단계 비트(시험·진단)다.
@@ -443,13 +472,15 @@ AddVoxelClearBricksPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& sha
                         const VoxelizeShaders& opened, GraphTexture atlas,
                         Span<const IntVec3> brickOrigins, uint32* bindFailures) noexcept;
 
-// section들을 voxel화하는 compute pass 하나를 넣는다(section마다 dispatch — 삼각형 64개씩 한 그룹,
-// 그룹 수가 축 한도를 넘으면 나눈다). 모두 같은 값(opacity 1)만 쓰므로 dispatch 순서와 겹침은
-// 결과를 바꾸지 않는다. 실패: 열리지 않음·빈 목록·index 크기 2·4 밖·위치 stride 12 미만
-// InvalidArgument, 그래프·파이프라인 오류.
+// section들을 voxel화하는 compute pass 하나를 넣는다. section마다 dispatch 하나가 그 인스턴스를
+// 모두 그린다(인스턴스 × 삼각형 64개씩 한 그룹, 그룹 수가 축 한도를 넘으면 나눈다). 모두 같은
+// 값(opacity 1)만 쓰므로 dispatch 순서와 겹침은 결과를 바꾸지 않는다. 실패: 열리지 않음·빈
+// 목록·index 크기 2·4 밖·위치 stride 12 미만·instances 밖을 가리키는 section InvalidArgument,
+// 그래프·파이프라인 오류.
 ROCKS_RENDERER_API Result<void>
 AddVoxelizeOpacityPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                        const VoxelizeShaders& opened, GraphTexture atlas,
-                       Span<const VoxelizeSection> sections, uint32* bindFailures) noexcept;
+                       Span<const VoxelizeSection> sections, Span<const VoxelizeInstance> instances,
+                       uint32* bindFailures) noexcept;
 
 } // namespace rocks::render

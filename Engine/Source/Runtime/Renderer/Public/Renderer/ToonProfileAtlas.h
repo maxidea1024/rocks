@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <GraphicsTypes/PixelFormat.h>
 #include <RenderData/RenderIds.h>
+#include <Renderer/ProfileAtlasResolution.h>
 #include <Renderer/RenderToonProfileTable.h>
 
 // toon profile atlas의 배치와 CPU 값이다(Docs/Design/ToonShading 5절). slice 하나가 profile 표 행
@@ -14,19 +15,15 @@
 // ToonProfileAtlasGpu.h다.
 //
 // 사용 예:
-//   const uint32 width = render::ResolveToonProfileResolution(desc.toonProfileResolution);
+//   const uint32 width = render::ResolveProfileAtlasResolution(desc.toonProfileResolution);
 //   render::ToonPatternAvailability patterns{diffuseReady, specularReady, hatchingReady};
 //   render::BuildToonProfileRows(table.Row(slice), patterns, width, rows);
 namespace rocks::render {
 
 inline constexpr graphics::PixelFormat ToonProfileAtlasFormat = graphics::PixelFormat::RGBA16Float;
 inline constexpr uint32 DefaultToonProfileResolution = 64;
-inline constexpr uint32 MaxToonProfileResolution = 256;
 // ramp 넷과 숫자 값 행 하나다.
 inline constexpr uint32 ToonProfileRowCount = 5;
-
-// atlas 폭으로 쓸 수 있는 값(64·128·256)으로 올린다. 범위 밖은 가까운 끝이다.
-ROCKS_RENDERER_API uint32 ResolveToonProfileResolution(uint32 requested) noexcept;
 
 // slice 하나의 높이(5 + 2N)다.
 constexpr uint32 ToonProfileAtlasHeight(uint32 resolution) noexcept {
@@ -58,7 +55,7 @@ ROCKS_RENDERER_API Result<void> BuildToonProfileRows(const RenderToonProfileRow&
 
 // 패턴 texture를 타일 폭(테두리 제외)으로 줄여 읽을 밉이다. 타일보다 작은 texture는 0이고 마지막
 // 밉을 넘지 않는다.
-ROCKS_RENDERER_API float ToonPatternMip(const RenderToonProfileTexture& pattern,
+ROCKS_RENDERER_API float ToonPatternMip(const RenderProfileTexture& pattern,
                                         uint32 resolution) noexcept;
 
 // slice 하나가 읽는 패턴 texture다(읽을 수 없으면 null).

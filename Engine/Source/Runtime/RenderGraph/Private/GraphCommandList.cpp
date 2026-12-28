@@ -267,6 +267,54 @@ Result<void> GraphCommandList::CopyPassTarget(TextureHandle destination) noexcep
     return Result<void>::Success();
 }
 
+Result<void>
+GraphCommandList::BuildBottomLevels(Span<const graphics::BottomLevelBuild> builds) noexcept {
+    Command command;
+    command.op = Op::BuildBottomLevels;
+    command.count = builds.Size();
+    if (!builds.IsEmpty()) {
+        // 빌드마다의 구획 목록도 복사하고, 복사한 빌드가 그것을 가리키게 한다.
+        auto memory = arena_.TryAllocate(builds.Size() * sizeof(graphics::BottomLevelBuild),
+                                         alignof(graphics::BottomLevelBuild));
+        if (!memory) {
+            Fail(memory.Error());
+            return Result<void>::Failure(memory.Error());
+        }
+
+        auto* copies = static_cast<graphics::BottomLevelBuild*>(memory.Value());
+        for (usize index = 0; index < builds.Size(); ++index) {
+            const graphics::BottomLevelBuild& source = builds[index];
+            auto* copy = new (&copies[index]) graphics::BottomLevelBuild(source);
+            copy->geometry = Span<const graphics::RayTriangleGeometry>(
+                static_cast<const graphics::RayTriangleGeometry*>(
+                    Copy(source.geometry.Data(),
+                         source.geometry.Size() * sizeof(graphics::RayTriangleGeometry),
+                         alignof(graphics::RayTriangleGeometry))),
+                source.geometry.Size());
+            if (copy->geometry.Data() == nullptr && !source.geometry.IsEmpty()) {
+                return Result<void>::Failure(error_);
+            }
+        }
+
+        command.data = copies;
+    }
+
+    Push(command);
+    return Result<void>::Success();
+}
+
+Result<void> GraphCommandList::BuildTopLevel(const graphics::TopLevelBuild& build) noexcept {
+    Command command;
+    command.op = Op::BuildTopLevel;
+    command.data = Copy(&build, sizeof(build), alignof(graphics::TopLevelBuild));
+    if (command.data == nullptr) {
+        return Result<void>::Failure(error_);
+    }
+
+    Push(command);
+    return Result<void>::Success();
+}
+
 void GraphCommandList::Transition(Span<const ResourceTransition> transitions) noexcept {
     Command command;
     command.op = Op::Transition;
@@ -405,6 +453,13 @@ Result<void> GraphCommandList::Replay(graphics::CommandContext& target) const no
             break;
         case Op::CopyPassTarget:
             keep(target.CopyPassTarget(TextureHandle{command.first}));
+            break;
+        case Op::BuildBottomLevels:
+            keep(target.BuildBottomLevels(Span<const graphics::BottomLevelBuild>(
+                static_cast<const graphics::BottomLevelBuild*>(command.data), command.count)));
+            break;
+        case Op::BuildTopLevel:
+            keep(target.BuildTopLevel(*static_cast<const graphics::TopLevelBuild*>(command.data)));
             break;
         case Op::Transition:
             target.Transition(Span<const ResourceTransition>(

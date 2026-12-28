@@ -38,6 +38,7 @@ struct LevelLightingValues {
     Result<void> Swap(ObjectRegistry& registry, const ObjectAccessContext& access,
                       ObjectHandle asset) noexcept;
 
+    Guid publishId;
     ContentHash bakeSceneRevision;
     ContentHash checksum;
     uint64 seed = 0;

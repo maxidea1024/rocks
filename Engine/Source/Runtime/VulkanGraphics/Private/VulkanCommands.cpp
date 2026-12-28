@@ -406,7 +406,7 @@ Result<GpuFencePoint> VulkanDevice::EndFrame() noexcept {
 
 bool VulkanDevice::StreamsBound() const noexcept {
     const PipelineRecord* pipeline = pipelines_.Find(boundPipeline_);
-    if (pipeline == nullptr || pipeline->compute || !insideRenderPass_) {
+    if (pipeline == nullptr || pipeline->compute) {
         return false;
     }
 
@@ -542,7 +542,6 @@ void VulkanDevice::SetTexture(ShaderStage stage, uint32 binding, TextureHandle h
 
     if (!readable && !OverlapsPassAttachment(slot, range)) {
         TrackTransition(*record, slot, range, readState, false);
-        ResumeRenderPass();
     }
 }
 
@@ -689,12 +688,9 @@ Result<void> VulkanDevice::CopyPassTarget(TextureHandle destination) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // render pass 안에서는 복사할 수 없으므로 닫고 복사한 뒤 LOAD render pass로 이어 연다. 묶인
+    // render pass 안에서는 복사할 수 없으므로 닫고 복사한다. 다음 그리기가 LOAD로 다시 연다. 묶인
     // 파이프라인·descriptor·push constant·동적 상태는 명령 버퍼 상태라 그대로 남는다.
-    if (insideRenderPass_) {
-        functions_.vkCmdEndRenderPass(frame_);
-        insideRenderPass_ = false;
-    }
+    SuspendRenderPass();
 
     // 원본(패스 대상)과 복사 대상은 지금(기록 중) 추적 상태에서 바꿨다가 되돌린다(상태 중립, GX5).
     // swapchain 중간 이미지는 추적 텍스처가 아니므로 attachment layout에서 바꾼다.
@@ -717,10 +713,6 @@ Result<void> VulkanDevice::CopyPassTarget(TextureHandle destination) noexcept {
                         false);
     (void)AccessBarrier(frame_, record->image, 0, 1, ResourceAccess::CopyDestination, resting,
                         false);
-    if (sourceState == ResourceAccess::RenderTarget && AttachmentsReady()) {
-        BeginRenderPass(true);
-    }
-
     return Result<void>::Success();
 }
 

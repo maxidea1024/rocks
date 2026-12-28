@@ -23,7 +23,6 @@
 #include <Engine/Engine.h>
 #include <EngineAudio/AudioComponent.generated.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
-#include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
 #include <EngineAudio/SubtitleWorldSubsystem.h>
 #include <Gameplay/Controller.generated.h>
@@ -33,19 +32,10 @@
 #include <Gameplay/Pawn.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
-#include <GameplayAudio/PlayerListenerSubsystem.h>
-#include <Navigation/NavigationWorldSubsystem.h>
-#include <Physics/PhysicsWorldSubsystem.h>
-#include <SubtitleUi/SubtitleDisplaySubsystem.h>
-#include <UiWorld/WorldWidgetSubsystem.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
-#include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
-#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <World/Debug/DebugDraw.h>
 #include <World/Debug/DebugText.h>
-#include <World/Debug/DebugTextSubsystem.h>
-#include <World/Debug/LineBatchSubsystem.h>
 #include <World/Actor.generated.h>
 #include <World/Lights/DirectionalLight.generated.h>
 #include <World/Lights/DirectionalLight.h>
@@ -478,8 +468,7 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
     // 반사 capture 위치(카메라 앞 cm, 바닥 위 높이 cm — 30.3절 RS7b4)다.
     constexpr double SandboxReflectionCaptureDistance = 200.0;
     constexpr double SandboxReflectionCaptureHeight = 40.0;
-    // 바닥은 cube 아래(cube −50 cm)에 두되 100 cm 격자 경계는 피한다(경계 위면 격자 parity가
-    // 부동소수 오차로 뒤집혀 줄이 생긴다).
+    // 바닥은 cube 아래(cube −50 cm)에 둔다.
     constexpr double FloorHeight = -60.0;
     constexpr double FloorScale = 6.0;
     Transform cube = Transform::Identity();
@@ -552,32 +541,7 @@ SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowca
                          double tourStart) noexcept
     : previewMesh(mesh), previewPlacement(placement), showcase(selected), showcaseTour(startTour),
       showcaseTourStart(tourStart), sky(selectedSky), showcaseFocus(focusExhibit) {
-    worldSubsystems[0] = rocks::PhysicsWorldSubsystem::Type();
-    worldSubsystems[1] = rocks::AudioWorldSubsystem::Type();
-    worldSubsystems[2] = rocks::ComponentAssetLoader::Type();
-    worldSubsystems[3] = rocks::BodyMaterialResolverSubsystem::Type();
-    // 게임 월드 렌더 장면(Docs/Design/Renderer 23.7절 RS0b4d — 호스트가 연결을 붙이면 정적 메시를
-    // 그린다).
-    worldSubsystems[4] = rocks::RenderSceneSubsystem::Type();
-    // 내비게이션(Docs/Design/Navigation 4.6절 NV2e — BeginPlay에 NavMeshBoundsVolume 안을 짓는다).
-    worldSubsystems[5] = rocks::NavigationWorldSubsystem::Type();
-    // World 디버그 그리기(Docs/Design/Renderer 39.5d절 RS13d1 — DrawDebug*)다.
-    worldSubsystems[6] = rocks::LineBatchSubsystem::Type();
-    // 디버그 글자(Docs/Design/EngineRuntime 45장 — DrawDebugString)다.
-    worldSubsystems[7] = rocks::DebugTextSubsystem::Type();
-    // World 자막 목록과 그것을 게임 화면에 그리는
-    // 화면(Docs/Design/AudioSystem 3.59.3·3.59.4절)이다. 둘 다 있어야 자막이 보인다.
-    worldSubsystems[8] = rocks::SubtitleWorldSubsystem::Type();
-    worldSubsystems[9] = rocks::SubtitleDisplaySubsystem::Type();
-    // 플레이어 시점을 받는다(Docs/Design/UiToolkit 53.11.4절). 디버그 글자도 이 시점으로 보인다.
-    worldSubsystems[10] = rocks::ui::WorldWidgetSubsystem::Type();
-    // 플레이어의 시점을 듣는 자리로 넣는다(Docs/Design/AudioSystem 3.64절).
-    worldSubsystems[11] = rocks::PlayerListenerSubsystem::Type();
-#if SANDBOX_EDITOR_SOURCE
-    // 지형 색인(Docs/Design/Terrain 2.7절)이다.
-    worldSubsystems[12] = SourceShowcaseWorldSubsystem();
-#endif
-    config.worldSubsystems = rocks::Span<const rocks::WorldSubsystemType>(worldSubsystems);
+    config.moduleSubsystems = true;
     config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();
     config.defaultMap.name = "Main";
     config.defaultMap.populate = &PopulateMain;

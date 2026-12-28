@@ -48,17 +48,13 @@ Result<Guid> ReadReference(nodegraph::NodePropertyReader& reader, StringView fie
     return reference.Value().ReadGuid("assetId", Guid{});
 }
 
-// 루트 주 그래프 레이어 노드의 defaultLayers다(노드가 없으면 false).
-Result<bool> ReadRootLayers(ObjectRegistry& registry, const Material& root,
-                            Array<MaterialLayerView>& out) noexcept {
-    const MaterialLayerNodePlace found = FindMaterialLayerNode(root.graph, *registry.Names());
-    if (found.node == nullptr) {
-        return Result<bool>::Success(false);
-    }
-
-    const nodegraph::GraphNode& node = *found.node;
+// 레이어 노드 하나의 defaultLayers를 out에 채운다. 0번 레이어의 혼합은 번역이 보지 않으므로
+// 비운다(인스턴스 결과와 같은 정규형 — 같은 스택을 다르다고 판정하지 않게). 오류: 할당 실패, 그
+// 밖에 읽지 못하면 InvalidArgument.
+Result<void> ReadLayerDefaults(const nodegraph::GraphNode& node, bool isStack,
+                               Array<MaterialLayerView>& out) noexcept {
     SystemAllocator scratch;
-    const TypeSchema& schema = found.isStack
+    const TypeSchema& schema = isStack
                                    ? GeneratedType<material::LayerStackProperties>::Schema()
                                    : GeneratedType<material::AttributeLayersProperties>::Schema();
     auto reader =
@@ -109,21 +105,31 @@ Result<bool> ReadRootLayers(ObjectRegistry& registry, const Material& root,
         }
     }
 
-    if (!read) {
-        if (read.Error() == ErrorCode::OutOfMemory) {
-            return Result<bool>::Failure(read.Error());
-        }
-
-        Log::Error(LogMaterialCook,
-                   "Material {Asset}: the layer node {Node} properties cannot be read", root.Id(),
-                   node.id);
-        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    if (read && !out.IsEmpty()) {
+        out[0].value.blend = Guid{};
     }
 
-    // 0번 레이어의 혼합은 번역이 보지 않으므로 비운다(인스턴스 결과와 같은 정규형 — 같은
-    // 스택을 다르다고 판정하지 않게).
-    if (!out.IsEmpty()) {
-        out[0].value.blend = Guid{};
+    return read || read.Error() == ErrorCode::OutOfMemory
+               ? Move(read)
+               : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+// 루트 주 그래프 레이어 노드의 defaultLayers다(노드가 없으면 false).
+Result<bool> ReadRootLayers(ObjectRegistry& registry, const Material& root,
+                            Array<MaterialLayerView>& out) noexcept {
+    const MaterialLayerNodePlace found = FindMaterialLayerNode(root.graph, *registry.Names());
+    if (found.node == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    if (auto read = ReadLayerDefaults(*found.node, found.isStack, out); !read) {
+        if (read.Error() != ErrorCode::OutOfMemory) {
+            Log::Error(LogMaterialCook,
+                       "Material {Asset}: the layer node {Node} properties cannot be read",
+                       root.Id(), found.node->id);
+        }
+
+        return Result<bool>::Failure(read.Error());
     }
 
     return Result<bool>::Success(true);
@@ -443,6 +449,37 @@ Result<void> ResolveMaterialLayers(const MaterialLayerStackView& parent,
 
     stack = Move(resolved);
     return Result<void>::Success();
+}
+
+Result<bool> ReadMaterialLayerNode(const NamePool& names, const nodegraph::GraphNode& node,
+                                   Array<material::MaterialLayerOverride>& out) noexcept {
+#if !ROCKS_WITH_EDITOR_DATA
+    (void)names;
+    (void)node;
+    (void)out;
+    return Result<bool>::Success(false);
+#else
+    // pool에 없는 이름의 노드는 없다.
+    const auto attributeLayers = names.TryFind("Material.AttributeLayers");
+    const auto layerStack = names.TryFind("Material.LayerStack");
+    const bool stack = layerStack && node.type == layerStack.Value();
+    if (!stack && !(attributeLayers && node.type == attributeLayers.Value())) {
+        return Result<bool>::Success(false);
+    }
+
+    Array<MaterialLayerView> layers(out.GetAllocator());
+    if (auto read = ReadLayerDefaults(node, stack, layers); !read) {
+        return Result<bool>::Failure(read.Error());
+    }
+
+    for (const MaterialLayerView& layer : layers) {
+        if (auto added = out.TryPushBack(layer.value); !added) {
+            return Result<bool>::Failure(added.Error());
+        }
+    }
+
+    return Result<bool>::Success(true);
+#endif
 }
 
 bool SameMaterialLayerStacks(Span<const material::MaterialLayerOverride> left,

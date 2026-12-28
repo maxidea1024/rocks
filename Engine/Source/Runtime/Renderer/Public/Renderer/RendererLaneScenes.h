@@ -79,7 +79,8 @@ public:
     // 프레임을 닫는다 — 그래프 실행 뒤(실행하지 않은 프레임이면 executed 거짓), retired 회수 전에
     // 프레임마다 한 번 부른다(Record를 부르지 않았거나 실패한 프레임도). (1) 이번 프레임 Record가
     // 렌더러에 넘기지 못한 packet의 SVT 스트리밍 소스를 놓는다(48.9절 1 —
-    // ReleaseUnappliedStreamSources), (2) 편집 picking 결과의 readback을 게시하고
+    // ReleaseUnappliedStreamSources), 볼륨 라이트맵 추가를 거부로 알린다(30.6.10절 —
+    // RejectUnappliedVolumeLightmaps), (2) 편집 picking 결과의 readback을 게시하고
     // 결과가 없는 요청은 거부 결과를 받는다(49.4절 SP-RN2a — RendererGpu::PostEditorPickReadbacks).
     //
     // 사용 예(렌더 lane 처리기):
@@ -183,9 +184,13 @@ public:
 private:
     // 플러그인 업스케일러 공장을 칸마다 불러 등록한다(Open — 실패는 로그만).
     void RegisterPluginUpscalers(graphics::Device& device) noexcept;
+    // 플러그인의 잡음 제거기를 만들어 넣는다. 경로를 추적하지 못하는 장치면 만들지 않는다(Open —
+    // 실패는 로그만).
+    void RegisterPathTracingDenoiser(graphics::Device& device) noexcept;
 
     Allocator& allocator_;
     const TemporalUpscalerRegistry* temporalUpscalers_ = nullptr;
+    const PathTracingDenoiserRegistry* pathTracingDenoisers_ = nullptr;
     Renderer renderer_;
     RendererGpu gpu_;
     // Open의 handle 테이블과 hook이다(나중에 생긴 Project 집합의 판정 문맥 설치 — MDS-3 세부).

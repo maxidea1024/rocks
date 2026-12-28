@@ -9,6 +9,8 @@
 
 namespace rocks {
 
+class StringBuilderBase;
+
 // LevelInstanceActor의 레벨 읽기·내리기를 맡는 World Subsystem이다(UE ULevelInstanceSubsystem —
 // Docs/Design/Prefab/34-Pf9LevelInstance.ko.md 16.42.3절 I2). 게임·Tryout World 전용이고
 // LevelLoader에 의존한다. Actor의 등록 hook은 Register로 읽기를, 정리 hook은 Unregister로 내리기를
@@ -134,6 +136,8 @@ private:
     static void OnLevelChanged(void* owner, World& world, ObjectHandle level,
                                LevelChange change) noexcept;
     static bool OnReload(void* owner, World& world, ObjectHandle level) noexcept;
+    // World::IsLoadSettled의 답이다.
+    static bool IsLoadSettled(void* owner, World& world, StringBuilderBase* waiting) noexcept;
 
     usize FindEntry(ObjectHandle actor) const noexcept;
     usize FindEntryByLevel(ObjectHandle level) const noexcept;

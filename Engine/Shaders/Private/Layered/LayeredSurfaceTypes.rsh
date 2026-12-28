@@ -21,6 +21,31 @@ static const uint LayeredF0LowMask = 0xFFFu;
 // 접선 각의 bit 수다.
 static const uint LayeredTangentAngleBits = 8u;
 
+// 이 셰이더의 slab에 글린트(12.2절)가 있을 수 있는가다. closure를 낸 머티리얼은 번역기가 알려 주고, 표면 하나를
+// 묶는 pass에는 없고, 화소 데이터를 읽는 pass는 늘 있을 수 있다.
+#if !defined(LAYERED_SURFACE_GLINT)
+#if defined(MATERIAL_LAYERED_CLOSURES)
+#define LAYERED_SURFACE_GLINT (MATERIAL_LAYERED_GLINT != 0)
+#elif defined(ROCKS_LAYERED_SURFACE_WORDS)
+#define LAYERED_SURFACE_GLINT 0
+#else
+#define LAYERED_SURFACE_GLINT 1
+#endif
+#endif
+// specular profile(12.3절)이 있을 수 있는가다. 규칙은 위와 같다.
+#if !defined(LAYERED_SURFACE_SPECULAR_PROFILE)
+#if defined(MATERIAL_LAYERED_CLOSURES)
+#define LAYERED_SURFACE_SPECULAR_PROFILE (MATERIAL_LAYERED_SPECULAR_PROFILE != 0)
+#elif defined(ROCKS_LAYERED_SURFACE_WORDS)
+#define LAYERED_SURFACE_SPECULAR_PROFILE 0
+#else
+#define LAYERED_SURFACE_SPECULAR_PROFILE 1
+#endif
+#endif
+// 글린트 UV를 저장하는 주기와 그 칸 수다.
+static const float LayeredGlintUvPeriod = 64.0;
+static const float LayeredGlintUvSteps = 16777216.0;
+
 // slab closure다. state의 기능 비트가 어느 값이 의미 있는지 정한다.
 struct LayeredSlab {
     uint state;
@@ -49,7 +74,13 @@ struct LayeredSlab {
     float3 fuzzColor;
     float fuzzAmount;
     float fuzzRoughness;
+    // specular profile(LayeredStateSpecularProfile)의 행 / 255다.
     float specularProfile;
+    // 글린트(LayeredStateGlint)다: 조각이 덮는 비율과, LayeredGlintUvPeriod로 나눈 나머지 UV, 화면 미분이다.
+    float glintDensity;
+    float2 glintUv;
+    float2 glintUvDx;
+    float2 glintUvDy;
 };
 
 struct LayeredEye {
@@ -93,7 +124,8 @@ struct LayeredWater {
 struct LayeredHeader {
     uint kind;
     uint flags;
-    float ambientOcclusion;
+    // GBuffer C 알파와 같은 부호의 값이다(EncodeGBufferOcclusion). AO로 바로 읽지 않는다.
+    float occlusionCode;
     uint closureCount;
     uint basisCount;
     // 기저마다 1 bit(LayeredBasisNormal·LayeredBasisTangent)다.
@@ -145,6 +177,10 @@ LayeredSlab DefaultLayeredSlab() {
     slab.fuzzAmount = 0.0;
     slab.fuzzRoughness = 0.0;
     slab.specularProfile = 0.0;
+    slab.glintDensity = 1.0;
+    slab.glintUv = float2(0.0, 0.0);
+    slab.glintUvDx = float2(0.0, 0.0);
+    slab.glintUvDy = float2(0.0, 0.0);
     return slab;
 }
 
@@ -155,6 +191,24 @@ uint LayeredWordSlice(uint index) {
 
 bool HasLayeredState(uint state, uint bit) {
     return (state & bit) != 0u;
+}
+
+// 글린트 반사의 평균 비율이다. 조각 하나하나가 보이지 않는 빛(환경, 화면 반사)이 F0와 F90에 곱한다.
+float LayeredGlintMean(LayeredSlab slab) {
+#if LAYERED_SURFACE_GLINT
+    return HasLayeredState(slab.state, LayeredStateGlint) ? slab.glintDensity : 1.0;
+#else
+    return 1.0;
+#endif
+}
+
+// 글린트 UV → 축마다 24 bit다.
+uint2 EncodeLayeredGlintUv(float2 uv) {
+    return uint2(min(frac(uv / LayeredGlintUvPeriod) * LayeredGlintUvSteps, LayeredGlintUvSteps - 1.0));
+}
+
+float2 DecodeLayeredGlintUv(uint2 code) {
+    return float2(code) * (LayeredGlintUvPeriod / LayeredGlintUvSteps);
 }
 
 uint LayeredScatterKind(uint state) {

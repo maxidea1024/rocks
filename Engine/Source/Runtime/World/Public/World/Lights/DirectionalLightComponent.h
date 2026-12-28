@@ -74,6 +74,15 @@ public:
 
     Result<void> SetLightSourceSoftAngle(float degrees) noexcept;
 
+    // 광선 추적 그림자를 구할 때만 LightSourceAngle에 곱하는 배율이다(UE ShadowSourceAngleFactor —
+    // 기본 1). 반사에 비치는 해의 크기를 바꾸지 않고 그림자의 번짐만 바꾼다.
+    float ShadowSourceAngleFactor() const noexcept {
+        return shadowSourceAngleFactor_;
+    }
+
+    // 오류: 음수·비유한, Mobility.
+    Result<void> SetShadowSourceAngleFactor(float factor) noexcept;
+
     float ShadowAmount() const noexcept {
         return shadowAmount_;
     }
@@ -143,6 +152,17 @@ public:
 
     // 오류: 음수·비유한, Mobility.
     Result<void> SetFarShadowDistance(float distance) noexcept;
+
+    // Stationary일 때 구운 그림자가 없는 물체마다 그림자를 따로 만든다(UE
+    // bUseInsetShadowsForMovableObjects — 기본 켬). 그래서 CSM 거리 밖에서도 움직이는 물체의
+    // 그림자가 있다. dynamicShadowDistanceStationaryLight가
+    // 크면(render.shadow.object.max_stationary_distance) 쓰지 않는다.
+    bool UsesInsetShadowsForMovableObjects() const noexcept {
+        return useInsetShadowsForMovableObjects_;
+    }
+
+    // 오류: Mobility.
+    Result<void> SetUseInsetShadowsForMovableObjects(bool use) noexcept;
 
     // Forward 경로에서 주 방향광을 고르는 우선순위다(큰 값 우선).
     int32 ForwardShadingPriority() const noexcept {
@@ -330,6 +350,13 @@ private:
                    DisplayName = "Source Soft Angle", Help = "Soft angle of the light source.")
     float lightSourceSoftAngle_ = 0.0f;
     ROCKS_SETTER(AssignLightSourceSoftAngle, lightSourceSoftAngle_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "shadowSourceAngleFactor", Edit, Advanced, Category = "Ray Tracing",
+                   Min = 0, SliderMax = 5,
+                   EnableIf = "castRayTracedShadows != RayTracedShadowMode::Disabled",
+                   Help = "Scale of the source angle used only for ray traced shadows.")
+    float shadowSourceAngleFactor_ = 1.0f;
+    ROCKS_SETTER(AssignShadowSourceAngleFactor, shadowSourceAngleFactor_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "shadowAmount", Edit,
                    Advanced, Category = "Light", Min = 0, Max = 1,
                    Help = "Amount of shadowing. Zero removes shadows.")
@@ -404,6 +431,15 @@ private:
                    Help = "Distance covered by far shadow cascades.")
     float farShadowDistance_ = DefaultFarShadowDistance;
     ROCKS_SETTER(AssignFarShadowDistance, farShadowDistance_)
+    ROCKS_PROPERTY(
+        ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "useInsetShadowsForMovableObjects",
+        Edit, Category = "Cascaded Shadow Maps",
+        EnableIf = "castShadows && castDynamicShadows && mobility == ComponentMobility::Stationary",
+        DisplayName = "Inset Shadows For Movable Objects",
+        Help = "Give each object without baked shadows its own shadow when the light is "
+               "stationary, so it keeps a shadow outside the cascades.")
+    bool useInsetShadowsForMovableObjects_ = true;
+    ROCKS_SETTER(AssignUseInsetShadowsForMovableObjects, useInsetShadowsForMovableObjects_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
                    Name = "forwardShadingPriority", Edit, Advanced, Category = "Light", Min = 0,
                    Help = "Priority for being the main directional light in forward shading.")

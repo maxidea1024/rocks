@@ -50,24 +50,26 @@ namespace config {
 class ConfigContext;
 } // namespace config
 
-// 처리기 id와 판이다. 판 2: EditorOnly Component를 Outer 사슬 규칙으로 뺀다(Docs/Design/Prefab/
-// 29-Pf8Cook.ko.md 16.37.2절 C5 3). 판 3: 배치 쿠커가 배치 원소를 고치고 payload Soft 값이 의존에
-// 든다(16.37.3절 B2 — 쿠킹 출력 의미가 바뀌면 판을 올린다). 판 4: componentData 행을 component
-// 쿠커로 쿠킹해 싣는다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). 판 5: 스트리밍
-// 레벨을 셀로 나눠 싣는다(Docs/Design/WorldStreaming 3장). 판 6: 스트리밍 레벨에 층 종류를 싣는다
-// (Docs/Design/WorldStreaming 3장 streamingLayerTypes). componentData 쿠킹 실패 진단의 detail 값
-// — 실패가 행 하나에 매이지 않을 때다(표 위반·Actor 표 만들기·할당 실패 등 —
-// Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). 행 실패의 detail은 그 행의 에디터 표
-// 색인이다.
+// componentData 쿠킹 실패 진단의 detail 값이다. 실패가 행 하나에 매이지 않을 때 쓴다(테이블 위반,
+// Actor 테이블 만들기, 할당 실패 등 — Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). 행
+// 실패의 detail은 그 행의 에디터 테이블 색인이다.
 inline constexpr uint64 LevelComponentDataNoRow = NumericLimits<uint64>::Max();
 
 // componentData 행 너겟의 bucket이다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.5절 — 키는
 // 처리기 머리·노드 형·쿠커 형·프로필 설정·쿠커의 WriteComponentKey, 값은 id 0 하나 = 쿠킹 byte).
 inline constexpr char LevelComponentDataNuggetBucket[] = "level_component";
 
+// 처리기 id와 판이다. 판 2: EditorOnly Component를 Outer 사슬 규칙으로 뺀다(Docs/Design/Prefab/
+// 29-Pf8Cook.ko.md 16.37.2절 C5 3). 판 3: 배치 쿠커가 배치 원소를 고치고 payload Soft 값이 의존에
+// 든다(16.37.3절 B2 — 쿠킹 출력 의미가 바뀌면 판을 올린다). 판 4: componentData 행을 component
+// 쿠커로 쿠킹해 싣는다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). 판 5: 스트리밍
+// 레벨을 셀로 나눠 싣는다(Docs/Design/WorldStreaming 3장). 판 6: 스트리밍 레벨에 층 종류를 싣는다
+// (Docs/Design/WorldStreaming 3장 streamingLayerTypes). 판 10: 셀의 노드만 쓰는 파생 에셋을 셀의
+// assets에 싣는다(3.6절 규칙 1). 판 11: 콘텐츠 해시를 준다(Docs/Design/GameNetworking 6.69절 —
+// 판을 올려야 재사용한 항목도 해시를 갖는다).
 inline constexpr NuggetProcessorId LevelCookProcessorId{
     Guid{0x524f434b4c455643ull, 0x0000000000000001ull},
-    Guid{0x524f434b4c455656ull, 0x0000000000000009ull}};
+    Guid{0x524f434b4c455656ull, 0x000000000000000bull}};
 
 // GeneratedType<LevelAsset>에 등록한다. 한 스레드에서 쓴다(쿠킹 실행기와 같다 — 지문 기억이
 // 바뀐다). 등록이 건 TypeRegistry는 처리기보다 오래 산다. Cook 오류(진단은 context.failure):
@@ -108,6 +110,11 @@ public:
                                  const AssetIndex& index) const noexcept override;
 
     Result<void> Cook(CookContext& context) const noexcept override;
+
+    // 서버와 클라이언트가 같은 레벨을 쿠킹했는지 접속할 때 견준다(GameNetworking 6.69절).
+    bool HasContentHash() const noexcept override {
+        return true;
+    }
 
     // 레벨은 언어별 에셋 판을 가질 수 없다(Docs/Design/Localization 6.5절 LZ5d2c — 배치·스크립트가
     // 레벨 id로 맞물린다).

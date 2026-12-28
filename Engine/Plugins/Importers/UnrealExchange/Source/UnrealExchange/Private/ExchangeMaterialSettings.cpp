@@ -20,14 +20,13 @@ using Kind = ExchangeSettingKind;
 constexpr uint8 Translucency = static_cast<uint8>(ExchangeMaterialSettingGroup::Translucency);
 constexpr uint8 Forward = static_cast<uint8>(ExchangeMaterialSettingGroup::Forward);
 constexpr uint8 PostProcess = static_cast<uint8>(ExchangeMaterialSettingGroup::PostProcess);
+constexpr uint8 Displacement = static_cast<uint8>(ExchangeMaterialSettingGroup::Displacement);
 
 // 묶음 출력 키(MaterialTraitsDesc의 하위 struct 필드 이름 — 묶음 번호 순)다.
-constexpr StringView GroupKeys[] = {"translucency", "forward", "postProcess"};
+constexpr StringView GroupKeys[] = {"translucency", "forward", "postProcess", "displacement"};
 
 // 설정 ShadingModel 키다(행과 Substrate 모드 되돌림 — 8.8절 8번 4).
 constexpr StringView ShadingModelKey = "ShadingModel";
-// BLEND_TranslucentColoredTransmittance의 덤프 이름이다(8.8절 3번 경고).
-constexpr StringView ColoredTransmittanceName = "BLEND_TranslucentColoredTransmittance";
 
 // row의 처리 종류·묶음(·출력 키)을 바꾼 행이다.
 constexpr ExchangeSettingRow Grouped(ExchangeSettingRow row, Kind kind, uint8 group,
@@ -84,7 +83,7 @@ constexpr ExchangeSettingRow DomainValues[] = {
 };
 
 // UE EBlendMode(EngineTypes.h — 별칭 값 이름 둘 포함) → BlendMode. ColoredTransmittance는
-// Translucent다(8.8절 3번).
+// Translucent이고, Substrate 프로젝트만 그대로 옮긴다(8.8절 3번 — Translate).
 constexpr ExchangeSettingRow BlendValues[] = {
     EnumValue("BLEND_Opaque", "Opaque"),
     EnumValue("BLEND_Masked", "Masked"),
@@ -93,7 +92,7 @@ constexpr ExchangeSettingRow BlendValues[] = {
     EnumValue("BLEND_Modulate", "Modulate"),
     EnumValue("BLEND_AlphaComposite", "AlphaComposite"),
     EnumValue("BLEND_AlphaHoldout", "AlphaHoldout"),
-    EnumValue(ColoredTransmittanceName, "Translucent"),
+    EnumValue(ExchangeColoredTransmittanceBlend, "Translucent"),
     EnumValue("BLEND_TranslucentGreyTransmittance", "Translucent"),
     EnumValue("BLEND_ColoredTransmittanceOnly", "Modulate"),
 };
@@ -145,12 +144,24 @@ constexpr ExchangeSettingRow UserTextureDivisorMembers[] = {
     Renamed("Y", "userTextureDivisorY"),
 };
 
+// UE FDisplacementScaling·FDisplacementFadeRange(EngineTypes.h) → displacement의 필드(Flatten).
+constexpr ExchangeSettingRow DisplacementScalingMembers[] = {
+    Renamed("Magnitude", "magnitude"),
+    Renamed("Center", "center"),
+};
+
+constexpr ExchangeSettingRow DisplacementFadeRangeMembers[] = {
+    Renamed("StartSizePixels", "fadeStartSizePixels"),
+    Renamed("EndSizePixels", "fadeEndSizePixels"),
+};
+
 // UMaterial 덤프 최상위 키(덤프 순서 — MaterialSystem 19.9–19.11절 대응).
 constexpr ExchangeSettingRow MaterialRows[] = {
     // UX9c(19.3절): 임포터가 physicalMaterial로 옮긴다(PreviewMesh와 같은 모양).
     Row("PhysMaterial", Kind::Ignore),
-    UnsupportedRow("PhysMaterialMask", "null"),
-    UnsupportedRow("PhysicalMaterialMap", "[null, null, null, null, null, null, null, null]"),
+    // UX15b(19.6절 1번): 임포터가 physicalMaterialMask와 physicalMaterialMap으로 옮긴다.
+    Row("PhysMaterialMask", Kind::Ignore),
+    Row("PhysicalMaterialMap", Kind::Ignore),
     UnsupportedRow("RenderTracePhysicalMaterialOutputs", "[]"),
     Mapped("MaterialDomain", DomainValues, "domain"),
     Mapped("BlendMode", BlendValues, "blendMode"),
@@ -159,8 +170,10 @@ constexpr ExchangeSettingRow MaterialRows[] = {
     UnsupportedRow(
         "NaniteOverrideMaterial",
         R"({"bEnableOverride": true, "OverrideMaterialEditor": null, "OverrideMaterial": null, "OverrideMaterialRef": null})"),
-    UnsupportedRow("DisplacementScaling", R"({"Magnitude": 4, "Center": 0.5})"),
-    UnsupportedRow("DisplacementFadeRange", R"({"StartSizePixels": 4, "EndSizePixels": 1})"),
+    Grouped(StructRow("DisplacementScaling", Kind::Flatten, DisplacementScalingMembers),
+            Kind::Flatten, Displacement),
+    Grouped(StructRow("DisplacementFadeRange", Kind::Flatten, DisplacementFadeRangeMembers),
+            Kind::Flatten, Displacement),
     // UXR18(개정 38): 속성 집합 숨은 변환과 그래프 번역이 쓰는 shading model이다.
     Mapped(ShadingModelKey, ShadingModelValues, "shadingModel"),
     Row("bCastDynamicShadowAsMasked"),
@@ -175,8 +188,8 @@ constexpr ExchangeSettingRow MaterialRows[] = {
     Row("DitherOpacityMask"),
     Renamed("bAllowNegativeEmissiveColor", "allowNegativeEmissive"),
     Row("bHasPixelAnimation"),
-    UnsupportedRow("bEnableTessellation", "false"),
-    UnsupportedRow("bEnableDisplacementFade", "false"),
+    Grouped(Renamed("bEnableTessellation", "enableTessellation"), Kind::Same, Displacement),
+    Grouped(Renamed("bEnableDisplacementFade", "enableFade"), Kind::Same, Displacement),
     Grouped(StructRow("TranslucencyPass", Kind::EnumMap, TranslucencyPassValues), Kind::EnumMap,
             Translucency, "pass"),
     Grouped(Renamed("TranslucencyLightingMode", "lightingMode"), Kind::Enum, Translucency),
@@ -342,7 +355,7 @@ constexpr uint64 RowDetail(ExchangeMaterialSettingRow row) noexcept {
     return static_cast<uint64>(row);
 }
 
-// 번역 → traits ImportJson → ColoredTransmittance 경고 → 사용 대상 → 미리보기 카메라.
+// 번역 → traits ImportJson → Substrate의 ColoredTransmittance → 사용 대상 → 미리보기 카메라.
 Result<void> Translate(ExchangeMeshContext& context, const ExchangeMaterialSettingsInput& input,
                        material::MaterialTraitsDesc& traits, material::VertexInputUsage& usage,
                        MaterialPreviewSettings& preview) noexcept {
@@ -361,13 +374,9 @@ Result<void> Translate(ExchangeMeshContext& context, const ExchangeMaterialSetti
     }
 
     const JsonValue blend = settings.Find("BlendMode");
-    if (input.substrate && blend.IsString() && blend.GetString() == ColoredTransmittanceName) {
-        if (auto warned =
-                context.Warn(AssetDiagnosticCode::UnsupportedSetting,
-                             RowDetail(ExchangeMaterialSettingRow::BlendMode), "BlendMode");
-            !warned) {
-            return warned;
-        }
+    if (input.substrate && blend.IsString() &&
+        blend.GetString() == ExchangeColoredTransmittanceBlend) {
+        traits.blendMode = BlendMode::TranslucentColoredTransmittance;
     }
 
     // 키가 없으면 UE 기본값(true — Material.cpp UMaterial 생성자)이다.

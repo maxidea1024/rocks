@@ -22,6 +22,10 @@ constexpr uint32 GBufferAlphaShift = 30;
 constexpr uint32 ToonPatternUvMax = 0xFFF;
 constexpr uint32 ToonPatternVShift = 12;
 constexpr uint32 ToonPatternProfileShift = 24;
+// 간접 조도의 로그 부호화 상수(셰이더 Deferred/GBufferOcclusion.rsh와 같다)다.
+constexpr float GBufferIrradianceLogBlackPoint = 0.00390625f;
+constexpr float GBufferIrradianceLogRange = 16.0f;
+constexpr float GBufferIrradianceLogBias = 0.5f;
 
 // [0, 1]로 자른 값을 max 단계의 가장 가까운 정수로 바꾼다(NaN·음수 0, 1 초과 max).
 uint32 QuantizeUnorm(float value, uint32 max) noexcept {
@@ -267,6 +271,20 @@ GBufferSurface ApplyShadingModelSurfaceRules(GBufferSurface surface) noexcept {
     return surface;
 }
 
+float EncodeGBufferIrradiance(float irradiance, float preExposure) noexcept {
+    return static_cast<float>(platform::PlatformMath::Log2(
+               static_cast<double>(irradiance * preExposure + GBufferIrradianceLogBlackPoint))) /
+               GBufferIrradianceLogRange +
+           GBufferIrradianceLogBias;
+}
+
+float DecodeGBufferIrradiance(float encoded, float preExposure) noexcept {
+    const float logValue = (encoded - GBufferIrradianceLogBias) * GBufferIrradianceLogRange;
+    const float value =
+        static_cast<float>(platform::PlatformMath::Pow(2.0, static_cast<double>(logValue)));
+    return math::Max(value - GBufferIrradianceLogBlackPoint, 0.0f) / preExposure;
+}
+
 GBufferTexels EncodeGBuffer(const GBufferSurface& surface,
                             const GBufferShaderSettings& settings) noexcept {
     const bool clearCoatBottomNormal = settings.clearCoatBottomNormal;
@@ -296,13 +314,19 @@ GBufferTexels EncodeGBuffer(const GBufferSurface& surface,
     texels.b[0] = material.r;
     texels.b[1] = material.g;
     texels.b[2] = material.b;
-    texels.b[3] = static_cast<uint8>(EncodeShadingModel(surface.shadingModel) |
-                                     (surface.staticLighting ? GBufferStaticLightingBit : 0u));
+    texels.b[3] =
+        static_cast<uint8>(EncodeShadingModel(surface.shadingModel) |
+                           (surface.staticLightingMarks & GBufferStaticLightingMarksMask));
 
     // sRGB 형식은 rgb를 sRGB로 인코딩하고 alpha는 선형이다(ToSRGB가 같은 규칙).
-    const Color color = LinearColor(surface.baseColor.x, surface.baseColor.y, surface.baseColor.z,
-                                    surface.ambientOcclusion)
-                            .ToSRGB();
+    const float occlusion =
+        settings.bakedLighting
+            ? EncodeGBufferIrradiance(surface.indirectIrradiance * surface.ambientOcclusion,
+                                      settings.preExposure)
+            : surface.ambientOcclusion;
+    const Color color =
+        LinearColor(surface.baseColor.x, surface.baseColor.y, surface.baseColor.z, occlusion)
+            .ToSRGB();
     texels.c[0] = color.r;
     texels.c[1] = color.g;
     texels.c[2] = color.b;
@@ -326,11 +350,13 @@ GBufferSurface DecodeGBuffer(const GBufferTexels& texels,
     surface.specular = static_cast<float>(texels.b[1]) / GBufferByteMax;
     surface.roughness = static_cast<float>(texels.b[2]) / GBufferByteMax;
     surface.shadingModel = static_cast<uint32>(texels.b[3]) & GBufferShadingModelMask;
-    surface.staticLighting = (texels.b[3] & GBufferStaticLightingBit) != 0;
+    surface.staticLightingMarks = texels.b[3] & GBufferStaticLightingMarksMask;
     const LinearColor color =
         LinearColor::FromSRGB(Color(texels.c[0], texels.c[1], texels.c[2], texels.c[3]));
     surface.baseColor = Vec3(color.r, color.g, color.b);
-    surface.ambientOcclusion = color.a;
+    surface.ambientOcclusion = settings.bakedLighting ? 1.0f : color.a;
+    surface.indirectIrradiance =
+        settings.bakedLighting ? DecodeGBufferIrradiance(color.a, settings.preExposure) : 1.0f;
     // D는 D 모델만 읽는다(UE HasCustomGBufferData ? D : 0 — 셰이더 DecodeGBuffer와 같다).
     if (ShadingModelUsesGBufferD(surface.shadingModel)) {
         DecodeCustomData(texels.d, clearCoatBottomNormal, surface);

@@ -600,6 +600,11 @@ public:
     // replaceSources(7.1절 19 A2f3b — 가변 원본)면 overrides가 새 원본 전체다(새 임포트와 같은 역할
     // 규칙: 고정 역할 정확히 한 번씩 + 접두 역할, 역할 없는 원본 하나는 유일한 고정 역할), 기록
     // 원본은 버린다. 비거나 규칙 위반이면 InvalidImportOption이다.
+    //
+    // 첫 임포트(7.1절 32 A2q): path에 임포트 기록이 없어도 overrides를 줬고 그 타입을 채우는
+    // 임포터(AssetImporterInfo::fillsExistingAsset)가 있으면 그 임포터로 넣는다. overrides가 새
+    // 원본 전체다(replaceSources와 같다). 판정한 뒤 파일에 기록이 생겼으면 ExternalModification /
+    // StaleHandle이다.
     Result<void> Reimport(const AssetDatabaseLock& lock, StringView path,
                           Span<const AssetImportSourceInput> overrides,
                           Span<const reflection_text::TextAssignment> assignments,
@@ -857,6 +862,16 @@ public:
                            AssetDuplicateResult& result, Array<EditorWarning>* warnings = nullptr,
                            AssetDiagnostic* failure = nullptr) noexcept;
 
+    // path의 색인 항목이다. 그 경로에 에셋이 없으면 별칭으로 찾으므로, 옮기거나 이름을 바꾼 에셋의
+    // 옛 경로도 된다. 설정에 적힌 경로를 읽을 때 쓴다. 패키지를 열지 않는다. 항목 포인터는 색인이
+    // 바뀌기 전까지 유효하다. 오류: 어느 쪽에도 없으면 NotFound, 색인의 그 밖의 오류
+    // (AssetIndex::FindByPath), 별칭을 읽지 못한 오류(Aliases).
+    //
+    // 사용 예:
+    //   auto path = ParseLogicalPath(allocator, settings.defaultLayerInfoObject.View());
+    //   auto entry = path ? service.FindEntry(path.Value()) : ...;
+    Result<const AssetIndexEntry*> FindEntry(const LogicalPath& path) noexcept;
+
     // mount의 별칭 표다(처음 부를 때 packages.files에서 읽는다 — 7.1절 17 A2e1, 실패하면 다음
     // 호출이 다시 읽는다). `/Game`은 프로젝트 Config, `/Engine`은 엔진 Config의
     // 표다(Docs/Design/AssetSystem 4.7절 5 "EC1b 구현 세부" 3). 오류(failure 진단): Initialize 전
@@ -907,7 +922,7 @@ private:
                                     AssetDiagnostic* failure) noexcept;
     // 묶음 임포트 본문이다(AssetServiceImport.cpp — 7.1절 19 A2f3d: 판정 → 새 주 출력 → 임포터 →
     // 저장·되돌리기). 단일 Import·Reimport는 구성원 하나(group 거짓 — 진단을 묶음 표기로 바꾸지
-    // 않는다)다. ImportRun은 구성원 하나의 상태다.
+    // 않는다)다. ImportRun은 구성원 하나의 상태다(AssetImportRun.h).
     struct ImportRun;
     // 열린 채 재임포트의 입력과 결과다(null이면 보통 임포트 — 저장하고 닫는다).
     struct OpenReimport {
@@ -957,8 +972,14 @@ private:
     Result<void> FindRecordedImporter(Guid importerId, uint32 version, AssetId mainId,
                                       AssetImporter*& importer, AssetDiagnostic* failure) noexcept;
     // 색인 요약으로 하는 재임포트 판정이다(소유 기록·임포터·기록 출력의 상태와 열림).
+    // hasSources는 새 원본을 받았는지다: 기록이 없으면 그 타입을 채우는 임포터를 고른다(7.1절 32).
     Result<void> JudgeIndexedReimport(const AssetIndexEntry& main, Span<const AssetId> before,
-                                      AssetImporter*& importer, AssetDiagnostic* failure) noexcept;
+                                      bool hasSources, AssetImporter*& importer,
+                                      AssetDiagnostic* failure) noexcept;
+    // 기록 없는 에셋 mainId의 첫 임포트에 쓸 기록을 run.recorded에 만든다(출력은 자신 하나, 원본
+    // 없음 — 7.1절 32).
+    Result<void> MakeFirstRecord(ImportRun& run, TypeId type, const AssetImporter& importer,
+                                 AssetDiagnostic* failure) noexcept;
     Result<void> PrepareReimport(ImportRun& run, Span<const AssetId> before, bool open,
                                  Array<EditorWarning>* warnings, AssetDiagnostic* failure) noexcept;
     // 임포터가 원하면 주 원본(run.ordered의 처음)을 읽어 보이고, 맡을 임포터와 외부 원본을 정해

@@ -424,6 +424,23 @@ TEST(ShaderSet_SampleRateShadingNeedsTheDeviceFeature) {
     CHECK(device.CreatedShaders() == 0);
 }
 
+// RayQuery를 쓰는 셰이더는 광선 추적이 없는 장치에서 Unsupported다(Docs/Design/RayScene 3장).
+TEST(ShaderSet_RayQueryNeedsTheDeviceFeature) {
+    Registry types;
+    REQUIRE(types.registered);
+    RecordingDevice device(Allocator_());
+    LibraryOptions options;
+    options.pixelRuntimeFeatures = ShaderFeatureRayQuery;
+    ShaderSet set(SetDesc(device, types));
+    REQUIRE(OpenWith(set, types, options));
+    REQUIRE(!device.Caps().features.rayQuery);
+    auto pixel = set.FindEntry(SetPixelName.hash);
+    REQUIRE(pixel);
+    CHECK(!set.EntryFeaturesSupported(pixel.Value()));
+    CHECK(set.DeviceShader(pixel.Value()).Error() == ErrorCode::Unsupported);
+    CHECK(device.CreatedShaders() == 0);
+}
+
 TEST(ShaderSet_ProviderPathWaitsThenChecks) {
     Registry types;
     REQUIRE(types.registered);

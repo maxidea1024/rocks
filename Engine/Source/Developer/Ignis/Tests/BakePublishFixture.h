@@ -6,13 +6,16 @@
 
 #include <AssetDatabase/AssetService.h>
 #include <AssetRuntime/FilePackageBulkStore.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringBuilder.h>
 #include <Ignis/BakeExtractResult.h>
 #include <Ignis/BakePublisher.h>
+#include <Ignis/BakedVolumeParts.h>
 #include <Ignis/BakedLightmapImages.h>
 #include <IgnisCore/Backend/BakeResultFile.h>
 #include <IgnisCore/Lightmap/BakedAllocationLayers.h>
+#include <IgnisCore/Lightmap/LightmapTexelMark.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAsset.h>
 #include <LevelAssets/LevelAssetsModule.h>
@@ -140,7 +143,10 @@ struct PublishScene {
 //
 // - Main: 인스턴스 0(atlas 0 — 텍스처 넷), 1(atlas 1 — 계수 둘), 2(라이트맵 없음, Level 인스턴스
 //   안), 광원 0(Static), 1(Stationary, 깊이 맵)
-// - Sub: 인스턴스 3(atlas 0 — HQ 계수와 채널 하나짜리 그림자), 광원 2(Static)
+//   인스턴스 4는 라이트맵 없이 가리기만 했다
+// - 볼륨: Main은 거친 벽돌 하나와 고운 벽돌 하나, 배치와 Sub는 고운 벽돌 하나씩이다
+// - Sub: 인스턴스 5는 자료에 남지 않는 것(지문 0 — ISM), 3(atlas 0 — HQ 계수와 채널 하나짜리
+// 그림자), 광원 2(Static)
 struct PublishBake {
     PublishBake(Allocator& allocator, uint32 version) noexcept
         : version(version), result(allocator), atlases(allocator), entries(allocator),
@@ -169,6 +175,8 @@ struct PublishBake {
         AddInstance({FixedId(MainLevelId), Guid{}}, 2, ColorLayers);
         AddInstance({FixedId(MainLevelId), Placement}, ignis::BakeNoIndex, 0);
         AddInstance({FixedId(SubLevelId), Guid{}}, 1, SubLayers);
+        AddOccluder({FixedId(MainLevelId), Guid{}}, Value(900 + OccluderIndex));
+        AddOccluder({FixedId(SubLevelId), Guid{}}, 0);
         ignis::BakeDepthMapUnitData map(allocator);
         map.unit.kind = ignis::BakeWorkUnitKind::ShadowDepthMap;
         map.unit.light = 1;
@@ -179,6 +187,92 @@ struct PublishBake {
         }
 
         CHECK(depthMaps.TryPushBack(Move(map)));
+        AddVolume();
+    }
+
+    void AddVolume() noexcept {
+        volume.bounds.min = Vec3d(-100.0, 0.0, 50.0);
+        volume.bounds.max = Vec3d(1500.0, 1600.0, 1650.0);
+        volume.indexCells = VolumeCells;
+        volume.statistics.bricks = 4;
+        for (int32 cell = 0; cell < VolumeCells.x * VolumeCells.y * VolumeCells.z; ++cell) {
+            for (const uint8 value : {uint8{0}, uint8{0}, uint8{0}, uint8{4}}) {
+                CHECK(volume.mainIndirection.TryPushBack(value));
+            }
+        }
+
+        SetCell(IntVec3(0, 0, 0), 1, 1);
+        AddPart(MainIndex, Guid{}, IntVec3(2, 1, 1), IntVec3());
+        AddPart(MainIndex, Placement, IntVec3(1, 1, 1), IntVec3(3, 3, 3));
+        AddPart(SubIndex, Guid{}, IntVec3(1, 1, 1), SubBrickCell);
+    }
+
+    // 주 Level의 색인 한 칸이다. 벽돌은 x축으로 한 줄에 있다.
+    void SetCell(const IntVec3& cell, uint8 brick, uint8 cells) noexcept {
+        const auto at =
+            static_cast<usize>((cell.z * VolumeCells.y + cell.y) * VolumeCells.x + cell.x) * 4;
+        volume.mainIndirection[at] = brick;
+        volume.mainIndirection[at + 3] = cells;
+    }
+
+    void AddPart(uint32 level, Guid instance, const IntVec3& atlas, const IntVec3& cell) noexcept {
+        const auto number = static_cast<uint32>(volume.parts.Size());
+        BakedVolumePart part;
+        part.level = level;
+        part.levelInstance = instance;
+        part.isMain = number == 0;
+        part.brickCount = static_cast<uint32>(atlas.x);
+        part.atlasBricks = atlas;
+        CHECK((part.isMain || part.brickCells.TryPushBack(cell)));
+        const usize texels = part.brickCount * 125;
+        const auto fill = [&](Array<uint8>& layer, usize bytes, uint32 salt) noexcept {
+            CHECK(layer.TryResize(bytes));
+            for (usize index = 0; index < bytes; ++index) {
+                layer[index] = static_cast<uint8>(index * 13 + number * 41 + salt * 3 + version);
+            }
+        };
+        fill(part.ambientVector, texels * 4, 1);
+        for (uint32 layer = 0; layer < VolumeLightmapShLayerCount; ++layer) {
+            fill(part.shCoefficients[layer], texels * 4, 2 + layer);
+        }
+
+        fill(part.skyBentNormal, texels * 4, 20);
+        fill(part.directionalLightShadowing, texels, 21);
+        CHECK(volume.parts.TryPushBack(Move(part)));
+    }
+
+    // Level 하나만 고른 굽기로 바꾼다. 그 뒤로 그 Level이 게시 번호 0이다.
+    void KeepOnly(uint32 level) noexcept {
+        const AssetId kept = extracted.publishLevels[level];
+        extracted.publishLevels.Clear();
+        CHECK(extracted.publishLevels.TryPushBack(kept));
+        Array<BakedLightmapAtlas> keptAtlases(*allocator_);
+        for (uint32 atlas = 0; atlas < atlases.Size(); ++atlas) {
+            const bool isKept = atlases[atlas].level == level;
+            for (BakedLightmapEntry& entry : entries) {
+                if (entry.atlas == atlas) {
+                    entry.atlas =
+                        isKept ? static_cast<uint32>(keptAtlases.Size()) : ignis::BakeNoIndex;
+                }
+            }
+
+            if (isKept) {
+                BakedLightmapAtlas moved = atlases[atlas];
+                moved.level = 0;
+                CHECK(keptAtlases.TryPushBack(moved));
+            }
+        }
+
+        atlases = Move(keptAtlases);
+        Array<BakedVolumePart> keptParts(*allocator_);
+        for (BakedVolumePart& part : volume.parts) {
+            if (part.level == level) {
+                part.level = 0;
+                CHECK(keptParts.TryPushBack(Move(part)));
+            }
+        }
+
+        volume.parts = Move(keptParts);
     }
 
     uint64 Value(uint64 base) const noexcept {
@@ -218,6 +312,12 @@ struct PublishBake {
         instance.allocation = index;
         BakeAllocation allocation;
         allocation.instance = index;
+        allocation.resolution = AllocationSide;
+        // 라이트맵이 없는 할당은 값이 모두 무효다.
+        ignis::BakeAllocationResult statistics;
+        statistics.coveredTexels = CoveredTexels;
+        statistics.invalidTexels = atlas == ignis::BakeNoIndex ? CoveredTexels : 0;
+        CHECK(result.allocations.TryPushBack(statistics));
         CHECK(scene.instances.TryPushBack(instance));
         CHECK(scene.allocations.TryPushBack(allocation));
         CHECK(extracted.instanceLevels.TryPushBack(level));
@@ -238,6 +338,17 @@ struct PublishBake {
         CHECK(entry.irrelevantLights.TryPushBack(1));
         CHECK(entry.irrelevantLights.TryPushBack(2));
         CHECK(entries.TryPushBack(Move(entry)));
+    }
+
+    // 할당이 없는 인스턴스다. 지문이 0이면 항목을 게시하지 않는다.
+    void AddOccluder(const BakeTargetLevel& level, uint64 fingerprint) noexcept {
+        const auto index = static_cast<uint32>(extracted.scene.instances.Size());
+        BakeInstance instance;
+        instance.key = InstanceKey(index);
+        CHECK(extracted.scene.instances.TryPushBack(instance));
+        CHECK(extracted.instanceLevels.TryPushBack(level));
+        CHECK(extracted.instanceOwners.TryPushBack(OwnerOf(index)));
+        CHECK(extracted.instanceFingerprints.TryPushBack(fingerprint));
     }
 
     float Number(uint32 base) const noexcept {
@@ -273,9 +384,15 @@ struct PublishBake {
     }
 
     BakedLightmapImages Images(uint32 atlas) const noexcept {
-        BakedLightmapImages out{atlas, ignis::LightmapAtlasImages(*allocator_)};
+        BakedLightmapImages out{atlas, ignis::LightmapAtlasImages(*allocator_),
+                                Array<uint8>(*allocator_)};
         const ignis::LightmapAtlasSize& size = atlases[atlas].size;
         out.images.size = size;
+        CHECK(out.texelMarks.TryResize(usize{size.width} * size.height));
+        for (usize index = 0; index < out.texelMarks.Size(); ++index) {
+            out.texelMarks[index] = Mark(atlas, index);
+        }
+
         if ((size.layers & ignis::BakedHighQualityLayer) != 0) {
             FillTexels(atlas, LightmapTextureKind::HqCoefficients, out.images.hqCoefficients);
         }
@@ -298,6 +415,10 @@ struct PublishBake {
         return out;
     }
 
+    static uint8 Mark(uint32 atlas, usize index) noexcept {
+        return static_cast<uint8>((index * 5 + atlas) % ignis::LightmapTexelMarkCount);
+    }
+
     BakePublishDesc Desc(AssetService& service, const AssetDatabaseLock& lock) const noexcept {
         BakePublishDesc desc;
         desc.assets = &service;
@@ -307,6 +428,7 @@ struct PublishBake {
         desc.atlases = atlases.View();
         desc.entries = entries.View();
         desc.depthMaps = depthMaps.View();
+        desc.volume = &volume;
         return desc;
     }
 
@@ -337,8 +459,13 @@ struct PublishBake {
     static constexpr uint32 AllLayers = ColorLayers | ignis::BakedSkyOcclusionLayer |
                                         ignis::BakedShadowLayer(0) | ignis::BakedShadowLayer(2);
     static constexpr uint32 SubLayers = ignis::BakedHighQualityLayer | ignis::BakedShadowLayer(0);
+    static constexpr uint32 OccluderIndex = 4;
+    static constexpr uint32 AllocationSide = 4;
+    static constexpr uint32 CoveredTexels = 10;
     static constexpr uint32 DepthWidth = 4;
     static constexpr uint32 DepthHeight = 3;
+    static constexpr IntVec3 VolumeCells{4, 8, 16};
+    static constexpr IntVec3 SubBrickCell{2, 3, 5};
 
     uint32 version;
     BakeExtractResult extracted;
@@ -346,6 +473,7 @@ struct PublishBake {
     Array<BakedLightmapAtlas> atlases;
     Array<BakedLightmapEntry> entries;
     Array<ignis::BakeDepthMapUnitData> depthMaps;
+    BakedVolumeParts volume;
 
 private:
     Allocator* allocator_;

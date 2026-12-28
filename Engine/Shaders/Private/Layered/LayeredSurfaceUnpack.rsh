@@ -46,7 +46,7 @@ LayeredPixel ReadLayeredHeader(inout LayeredReader reader) {
     surface.firstBasis = reader.next;
     surface.header.kind = word & LayeredKindMask;
     surface.header.flags = word & LayeredFlagMask;
-    surface.header.ambientOcclusion = DecodeUnorm(ExtractBits(word, LayeredOcclusionShift, 8u), 8u);
+    surface.header.occlusionCode = DecodeUnorm(ExtractBits(word, LayeredOcclusionShift, 8u), 8u);
     // 복합이 아니면 closure가 하나다(빈 화소는 없다).
     surface.header.closureCount = surface.header.kind == LayeredKindNone ? 0u : 1u;
     surface.header.basisCount = 0u;
@@ -134,6 +134,22 @@ void ReadSlabFeatures(inout LayeredReader reader, inout LayeredSlab slab) {
         slab.transmittanceAbove = above.rgb;
         slab.coverageAbove = above.a;
     }
+
+#if LAYERED_SURFACE_GLINT
+    if (HasLayeredState(slab.state, LayeredStateGlint)) {
+        const uint glintX = ReadLayeredWord(reader);
+        const uint glintY = ReadLayeredWord(reader);
+        slab.glintUv = DecodeLayeredGlintUv(uint2(glintX, glintY) & 0xFFFFFFu);
+        slab.glintDensity = DecodeUnorm((glintX >> 24) | ((glintY >> 24) << 8), 16u);
+        slab.glintUvDx = UnpackHalf2(ReadLayeredWord(reader));
+        slab.glintUvDy = UnpackHalf2(ReadLayeredWord(reader));
+    }
+#endif
+#if LAYERED_SURFACE_SPECULAR_PROFILE
+    if (HasLayeredState(slab.state, LayeredStateSpecularProfile)) {
+        slab.specularProfile = DecodeUnorm(ReadLayeredWord(reader) & 0xFFu, 8u);
+    }
+#endif
 }
 
 // 전용 배치의 셋째 단어다. slab.roughness는 부르는 쪽이 최상층 데이터의 값으로 채워 둔다.

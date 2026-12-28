@@ -1,9 +1,6 @@
 #include "AnimationIndexedPins.h"
-#include "AnimationNodeEasing.h"
 #include "AnimationNodeNames.h"
 #include "AnimationPoseMixer.h"
-#include "AnimationPoseNodeTable.h"
-#include "AnimationPropertyFields.h"
 #include "BuiltInAnimationNodes.h"
 
 #include <AnimationGraph/AnimationBindContext.h>
@@ -13,6 +10,9 @@
 #include <AnimationGraph/AnimationNodeKeys.h>
 #include <AnimationGraph/AnimationNodePinList.h>
 #include <AnimationGraph/AnimationUpdateContext.h>
+#include <AnimationGraph/Nodes/AnimationNodeEasing.h>
+#include <AnimationGraph/Nodes/AnimationPoseNodeTable.h>
+#include <AnimationGraph/Nodes/AnimationPropertyFields.h>
 #include <AnimationGraph/Nodes/AnimationSelectBlend.generated.h>
 #include <AnimationGraph/Nodes/AnimationSelectBlend.h>
 #include <AnimationGraph/Nodes/AnimationSelectByBoolProperties.generated.h>

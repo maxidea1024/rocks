@@ -6,9 +6,13 @@
 //
 // 같은 삼각형 위의 오른쪽·아래 픽셀도 함께 계산하므로 텍스처의 기울기는 생성 소스가 구한다(MaterialSystem 7.9절).
 #if defined(VERTEX_INPUT_DECLARE_SUPPLY)
+#define MATERIAL_SUPPLY_INSTANCE_GROUP 1
 #if !defined(MESH_PASS_POLYTE_RASTER)
 #define MATERIAL_ANALYTIC_DERIVATIVES 1
 #define MESH_PASS_POLYTE 1
+#else
+// 정점 단계가 변위를 평가한다(Docs/Design/Polyte 9.2절).
+#define MATERIAL_DISPLACEMENT_DERIVATIVES 1
 #endif
 #else
 #pragma once

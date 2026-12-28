@@ -18,6 +18,7 @@
 #include <World/Physics/PhysicsScene.h>
 #include <World/Physics/WorldCollision.h>
 #include <World/Primitives/PrimitiveComponent.h>
+#include <World/Primitives/RenderVisualizerLines.h>
 #include <World/SceneComponent.generated.h>
 #include <World/Physics/PhysicsVolume.generated.h>
 #include <World/Physics/PhysicsVolume.h>
@@ -893,6 +894,10 @@ Result<void> PrimitiveComponent::BuildBodyGeometry(BodyGeometry&) const noexcept
     return Result<void>::Success();
 }
 
+Result<void> PrimitiveComponent::BuildNavigationGeometry(BodyGeometry& geometry) const noexcept {
+    return BuildBodyGeometry(geometry);
+}
+
 bool PrimitiveComponent::IsZeroExtent() const noexcept {
     return false;
 }
@@ -938,16 +943,17 @@ bool PrimitiveComponent::WantsSystemState(SystemStateKind kind) const noexcept {
         return false;
     }
 
-    // 할당 실패면 상태를 원한다(만들기가 그 오류를 낸다 — 조용히 body 없이 두지 않는다).
-    BodyGeometry geometry(overlappingComponents_.GetAllocator());
-    if (auto built = BuildBodyGeometry(geometry); built && geometry.IsEmpty()) {
+    // body 구조는 자기 값으로 정한다 — Actor 충돌 마커는 필터만 바꾸고 body를 지우지 않는다
+    // (Docs/Design/WorldSettings 3.4.1절). 부딪히지 않는 컴포넌트가 형상을 만들지 않게 먼저 본다.
+    auto resolved = ResolveOwnCollision();
+    if (!resolved || !WantsBodyForCollision(resolved.Value().collisionEnabled)) {
         return false;
     }
 
-    // body 구조는 자기 값으로 정한다 — Actor 충돌 표지는 필터만 바꾸고 body를 지우지 않는다
-    // (Docs/Design/WorldSettings 3.4.1절).
-    auto resolved = ResolveOwnCollision();
-    return resolved && WantsBodyForCollision(resolved.Value().collisionEnabled);
+    // 할당 실패면 상태를 원한다(만들기가 그 오류를 낸다 — 조용히 body 없이 두지 않는다).
+    BodyGeometry geometry(overlappingComponents_.GetAllocator());
+    auto built = BuildBodyGeometry(geometry);
+    return !built || !geometry.IsEmpty();
 }
 
 void PrimitiveComponent::SetAlwaysCreatePhysicsState(bool always) noexcept {
@@ -1022,6 +1028,13 @@ Result<void> PrimitiveComponent::CreateOwnBody() noexcept {
     }
 
     desc.triangleMaterials = triangleMaterials.View();
+    Array<SharedPtr<const TriangleMaterialMask>> triangleMasks(
+        overlappingComponents_.GetAllocator());
+    if (auto built = BuildTriangleMasks(triangleMasks); !built) {
+        return built;
+    }
+
+    desc.triangleMasks = triangleMasks.View();
     desc.motion = PhysicsBodyMotion();
     if (desc.motion == BodyMotion::Static && bodySettings_.simulatePhysics) {
         LogContextScope context("World", GetWorld().Name());
@@ -1280,6 +1293,12 @@ Result<void> PrimitiveComponent::BuildTriangleMaterials(Array<BodyMaterial>& out
     return Result<void>::Success();
 }
 
+Result<void> PrimitiveComponent::BuildTriangleMasks(
+    Array<SharedPtr<const TriangleMaterialMask>>& out) const noexcept {
+    (void)out;
+    return Result<void>::Success();
+}
+
 void PrimitiveComponent::PushTriangleMaterials() noexcept {
     const PhysicsBodyHandle body = PhysicsBody();
     if (body.IsNull() || !HasWorld()) {
@@ -1292,7 +1311,13 @@ void PrimitiveComponent::PushTriangleMaterials() noexcept {
     }
 
     Array<BodyMaterial> materials(overlappingComponents_.GetAllocator());
-    if (auto built = BuildTriangleMaterials(materials); !built) {
+    Array<SharedPtr<const TriangleMaterialMask>> masks(overlappingComponents_.GetAllocator());
+    Result<void> built = BuildTriangleMaterials(materials);
+    if (built) {
+        built = BuildTriangleMasks(masks);
+    }
+
+    if (!built) {
         LogContextScope context("World", GetWorld().Name());
         Log::Warning(LogWorld,
                      "Primitive component #{Slot} kept its previous triangle physical materials: "
@@ -1302,6 +1327,7 @@ void PrimitiveComponent::PushTriangleMaterials() noexcept {
     }
 
     scene->SetBodyTriangleMaterials(body, Handle(), materials.View());
+    scene->SetBodyTriangleMasks(body, Handle(), masks.View());
 }
 
 void PrimitiveComponent::UpdateBodyMaterialValue() noexcept {
@@ -1550,6 +1576,11 @@ bool PrimitiveComponent::UpdateBodyGeometry() noexcept {
     UpdateOverlaps();
     NotifyNavigationDataChanged();
     return current;
+}
+
+Result<void> PrimitiveComponent::CollectVisualizerLines(RenderVisualizerLines& out) const noexcept {
+    (void)out;
+    return Result<void>::Success();
 }
 
 bool PrimitiveComponent::IsNavigationRelevant() const noexcept {

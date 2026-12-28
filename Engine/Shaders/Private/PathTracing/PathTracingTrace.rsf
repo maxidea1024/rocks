@@ -1,0 +1,119 @@
+// 살아 있는 경로의 광선을 쏘아 맞은 자리를 적는다(엔진 셰이더 타입 PathTracingTraceCompute — Docs/Design/RayScene 10.3절).
+// 첫 추적은 빛의 자리를 비운다. 카메라에서 곧게 온 광선은 처음 맞은 불투명한 면의 깊이를 적는다(반투명한 면은 지나간다).
+// 표면 아래를 걷는 경로는 PathTracingSubsurface.rsf가 히트를 적는다(12.5.2절).
+// 튕긴 광선이 빗나가면 하늘빛에 경로가 정해 둔 무게를 곱해 더한다(11.1.2절). 산란하는 매질 안에서는 표면보다 먼저 산란할 수 있다(10.14.4절).
+// 안개, 대기, 이질 볼륨을 적분하는 view에서는 히트까지 볼륨을 걸어 경로의 무게를 바꾸고, 산란하면 그 자리의 위상 함수를 적는다(13장).
+// 구름을 보는 경로는 히트만 적고, 볼륨과 하늘은 구름 머티리얼의 CS가 이어서 구한다(13.9절).
+// 국소 광원을 고를 광선의 구간은 볼륨을 걷기 전의 것으로 적는다. PathTracingSegmentLights.rsf가 이어서 읽는다(13.10절).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/AlphaHoldout.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingParameters.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingConstants.rsh"
+
+#define PATH_TRACING_GRID_MEDIUM 1
+#include "/Engine/Private/PathTracing/PathTracingCommon.rsh"
+// MakeRayHitRecord가 RaySceneCommon.rsh 뒤에서만 있으므로 먼저 include한다.
+#include "/Engine/Private/RayTracing/RaySceneCommon.rsh"
+#include "/Engine/Private/PathTracing/PathTracingCrossing.rsh"
+#include "/Engine/Private/PathTracing/PathTracingGuides.rsh"
+#include "/Engine/Private/PathTracing/PathTracingHoldout.rsh"
+#include "/Engine/Private/PathTracing/PathTracingSky.rsh"
+#include "/Engine/Private/PathTracing/PathTracingWalkEntry.rsh"
+#include "/Engine/Private/RayTracing/RayHitPlace.rsh"
+#include "/Engine/Private/RayTracing/RayPath.rsh"
+#include "/Engine/Private/RayTracing/RayHitRecord.rsh"
+
+RayHitPlace PathHitPlace(RayPath path, RaySceneHit hit) {
+    RayHitPlace place = NoRayHitPlace();
+    place.position = path.start + path.direction * hit.distanceAlong;
+    place.normal = hit.frontFace ? hit.normal : -hit.normal;
+    place.lit = hit.frontFace || (hit.flags & RayGeometryTwoSided) != 0u;
+    place.holdout = path.straight && (hit.flags & RayGeometryHoldout) != 0u && ViewPrimitiveAlphaHoldout();
+    return place;
+}
+
+float PathDeviceDepth(float3 position) {
+    const float4 clip = mul(float4(position, 1.0), translatedWorldToClip);
+    return saturate(clip.z / clip.w);
+}
+
+// 카메라에서 곧게 온 광선만 한 면짜리 구획의 뒷면을 지나친다(10.2절). 매질 안의 카메라는 그 매질의 뒷면으로 나가야 하므로
+// 지나치지 않는다.
+RaySceneHit TracePath(RayPath path, PathMedium medium) {
+    const bool passesBackFaces = path.straight && !any(medium.extinction > 0.0);
+    const RayDesc ray = MakeRay(path.start, 0.0, path.direction, PathTracingRoot.pathTracingScale.z);
+    return TraceRayScene(ray, passesBackFaces ? RAY_FLAG_CULL_BACK_FACING_TRIANGLES : RAY_FLAG_NONE,
+                         path.scatter != RayPathScatterNone ? RayMaskPathIndirect : RayMaskCamera);
+}
+
+[numthreads(64, 1, 1)]
+void PathTracingTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    if (slot < PathTracingRoot.pathTracingState.y) {
+        RayPath path = LoadRayPath(rayPathsOutput, slot);
+        PathSegment segment = NoPathSegment();
+        if (path.alive && !IsWalkingRayPath(path)) {
+            const PathMedium medium = LoadPathMedium(rayPathsOutput, PathMediumAddress(slot));
+            const RaySceneHit hit = TracePath(path, medium);
+            if (PathTracingHas(PathTracingPrimary)) {
+                pathTracingLightsOutput.Store4(slot * PathTracingLightBytes, uint4(0u, 0u, 0u, 0u));
+                if (PathTracingHas(PathTracingGuides)) {
+                    StorePathGuides(pathTracingLightsOutput, slot, (PathGuides)0);
+                }
+
+                ClearPathHoldout(pathTracingLightsOutput, slot);
+            }
+
+            const float3 choice = PathMediumChoiceOf(path, medium);
+            const bool seesClouds = PathSeesClouds(medium, path.roughness);
+            RayHitRecord record =
+                MakeRayHitRecord(hit, path.direction, path.width + path.spread * hit.distanceAlong);
+            RayHitPlace place = PathHitPlace(path, hit);
+            if (PathTracingHas(PathTracingSegments) && PathSeesVolumes(medium)) {
+                segment = PathSegmentOf(path, seesClouds, hit.distanceAlong);
+            }
+
+            if (any(choice > 0.0)) {
+                const float along =
+                    ChoosePathMediumDistance(medium, choice, PathTracingRandom(slot, PathRandomMedium).x);
+                if (along < hit.distanceAlong) {
+                    MoveHitAlong(path, along, record, place);
+                    record.medium = true;
+                }
+            } else if (PathSeesVolumes(medium) && !seesClouds) {
+                CrossPathVolumes(slot, path, false, record, place);
+            }
+
+            StoreRayHitRecord(rayHitsOutput, slot, record);
+            StoreRayHitPlace(rayHitPlacesOutput, slot, place);
+            if (path.straight) {
+                if (record.found && (hit.flags & RayGeometryTranslucent) == 0u) {
+                    pathTracingLightsOutput.Store(slot * PathTracingLightBytes + 12u,
+                                                  asuint(PathDeviceDepth(place.position)));
+                }
+            }
+
+            if (!record.found && !record.medium && !record.ground && !seesClouds) {
+                const float3 light = asfloat(pathTracingLightsOutput.Load3(slot * PathTracingLightBytes));
+                float3 sky = float3(0.0, 0.0, 0.0);
+                if (!path.straight) {
+                    const float3 weight =
+                        path.weight * PathMediumTravel(medium, choice, hit.distanceAlong, false) * path.skyWeight;
+                    sky = LimitPathLight(weight * PathSkyRadiance(path.direction));
+                } else if (PathTracingHas(PathTracingAtmosphere) && !any(medium.extinction > 0.0)) {
+                    sky = path.weight * PathSunDiscs(path);
+                }
+
+                pathTracingLightsOutput.Store3(slot * PathTracingLightBytes, asuint(light + sky));
+            }
+        } else if (!path.alive) {
+            rayHitsOutput.Store(slot * RayHitRecordBytes, RayHitNone);
+        }
+
+        if (PathTracingHas(PathTracingSegments)) {
+            StorePathSegment(pathTracingLightsOutput, slot, segment);
+        }
+    }
+}

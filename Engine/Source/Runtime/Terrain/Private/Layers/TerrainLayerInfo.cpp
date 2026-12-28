@@ -28,9 +28,11 @@ bool TerrainLayerUnitRange(float value) noexcept {
            value <= TerrainLayerUnitMaximum;
 }
 
+#if ROCKS_WITH_EDITOR_DATA
 bool TerrainLayerAtLeast(float value, float minimum) noexcept {
     return math::IsFinite(value) && value >= minimum;
 }
+#endif
 
 } // namespace
 

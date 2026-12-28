@@ -420,6 +420,30 @@ void TransactionHistory::TrackerSetDirty(AssetId package, bool dirty) noexcept {
     --trackerCalls_;
 }
 
+Result<void> TransactionHistory::AppendCreated(Array<ObjectHandle>& out) const noexcept {
+    if (depth_ == 0) {
+        return Result<void>::Success();
+    }
+
+    const Transaction& open = *transactions_[transactions_.Size() - 1];
+    for (const UniquePtr<TransactionStep>& step : open.steps_) {
+        if (!step->IsStructural()) {
+            continue;
+        }
+
+        if (auto added = out.TryAppend(step->structural->CreatedObjects()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool TransactionHistory::FindPackageState(ObjectHandle object, PackageDirtyState& state) noexcept {
+    AssetId package;
+    return tracker_ != nullptr && TrackerPackageOf(object, package) && TrackerState(package, state);
+}
+
 void TransactionHistory::MarkPackages(Span<const ObjectHandle> objects) noexcept {
     // 열린 Transaction 안의 기록 밖 변경이다 — 그 Transaction을 버려도 dirty를 되돌리지 않고
     // 적용 fence가 dirty로 둔다(19.3절).
@@ -438,6 +462,7 @@ void TransactionHistory::MarkPackages(Span<const ObjectHandle> objects) noexcept
         }
 
         TrackerSetDirty(package, true);
+        MarkRecordsDirty(package);
         bool listed = false;
         for (const AssetId& existing : unrecordedPackages_) {
             listed = listed || existing == package;
@@ -496,6 +521,24 @@ void TransactionHistory::NotePackage(Transaction* transaction, ObjectHandle obje
     }
 
     TrackerSetDirty(package, true);
+    if (transaction == nullptr) {
+        MarkRecordsDirty(package);
+    }
+}
+
+void TransactionHistory::MarkRecordsDirty(AssetId package) noexcept {
+    const Array<UniquePtr<Transaction>>* lists[] = {&transactions_, &removedOld_, &removedRedo_};
+    for (const Array<UniquePtr<Transaction>>* list : lists) {
+        for (const UniquePtr<Transaction>& transaction : *list) {
+            if (!transaction) {
+                continue;
+            }
+
+            for (TransactionPackage& record : transaction->packages_) {
+                record.wasDirty = record.wasDirty || record.package == package;
+            }
+        }
+    }
 }
 
 bool TransactionHistory::HasPackage(const Transaction& transaction, AssetId package) noexcept {
@@ -1261,7 +1304,7 @@ Result<void> TransactionHistory::RevertCut(CutReceipt& receipt) noexcept {
             continue;
         }
 
-        // 기록을 찍기 전에 읽는다(찍기는 표지를 올리지 않지만 순서에 기대지 않는다).
+        // 기록을 찍기 전에 읽는다(찍기는 변경 마커를 올리지 않지만 순서에 기대지 않는다).
         const auto stamp = registry_.MutationStamp(access_, entry.owner);
         UndoReferenceValue current(registry_.ObjectAllocator());
         if (!CaptureUndoReferences(registry_, access_, entry.owner, entry.field, current)) {
@@ -1276,7 +1319,7 @@ Result<void> TransactionHistory::RevertCut(CutReceipt& receipt) noexcept {
         } else if ((current.Shape() == UndoReferenceShape::StructArray ||
                     current.Shape() == UndoReferenceShape::Struct) &&
                    stamp && stamp.Value() != entry.stamp) {
-            // struct의 값 멤버는 handle에 드러나지 않고 표지는 객체 전체의 것이라 "바뀌었을 수
+            // struct의 값 멤버는 handle에 드러나지 않고 마커는 객체 전체의 것이라 "바뀌었을 수
             // 있다"까지만 안다.
             Log::Warning(
                 LogEditorBackend,
@@ -1667,6 +1710,11 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
                                        : Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (depth_ == 1 && held_) {
+        holdRefused_ = true;
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     if (depth_ == 1) {
         // 닫기 직전 통지 안에서 같은 Transaction을 다시 닫지 않는다(40.16절 1).
         if (closing_) {
@@ -1737,6 +1785,11 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
         return HasId(canceledIds_, id)
                    ? Result<TransactionOutcome>::Success(TransactionOutcome{})
                    : Result<TransactionOutcome>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (held_) {
+        holdRefused_ = true;
+        return Result<TransactionOutcome>::Failure(ErrorCode::Busy);
     }
 
     // 닫기 직전 통지 안·준비 구간 안의 취소는 Busy다(40장 40.15절 3·40.16절 1 — 이미 취소된 id는

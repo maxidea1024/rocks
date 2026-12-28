@@ -1,6 +1,7 @@
 #include "ShellSelfTestScenes.h"
 
 #include "ShellCapture.h"
+#include "ShellLayout.h"
 #include "ShellLevels.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -16,6 +17,8 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Platform/Clock.h>
+#include <ToolElements/Docking/DockManager.h>
+#include <UiCore/Element.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <World/Actor.generated.h>
 #include <World/Environment/HeightFog.generated.h>
@@ -229,6 +232,22 @@ bool StepUntilViewportShows(ui::UiWindowSet& windows, ShellSceneRendering& scene
     return false;
 }
 
+StringView LayoutTextOf(const Array<uint8>& layout) noexcept {
+    return {reinterpret_cast<const char*>(layout.Data()), layout.Size()};
+}
+
+// 레벨 viewport 패널이 든 독 영역의 배치를 JSON byte로 읽는다(닫혀 있으면 거짓).
+bool ReadViewportAreaLayout(PanelRegistry& panels, Array<uint8>& layout) noexcept {
+    const SharedPtr<ui::Element> viewport = panels.Content(ShellViewportPanelId);
+    for (const ui::Element* at = viewport.Get(); at != nullptr; at = at->Parent()) {
+        if (const auto* area = ui::ElementCast<ui::DockManager>(at)) {
+            return area->SaveLayout(ShellLayoutVersion, layout).IsOk();
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 bool RunSceneRenderingSelfTest(Allocator& allocator, ui::UiWindowSet& windows,
@@ -326,6 +345,12 @@ bool RunViewportSceneSelfTest(Allocator& allocator, ui::UiWindowSet& windows, Pa
     Array<uint8> rgba(allocator);
     auto fog = world->SpawnActor<HeightFog>();
     expect(fog && SetViewportSceneFog(*world, fog.Value(), 0), "a dense height fog is placed");
+    // 닫았다 연 패널은 제자리로 돌아온다(UiToolkit 33.19절 1). 닫기 바로 앞의 배치와 견준다: 앞의
+    // 패널 검사가 처음 연 탭(Modes 패널)은 닫힌 뒤에도 자리를 배치에 남긴다.
+    Array<uint8> layoutBefore(allocator);
+    Array<uint8> layoutAfter(allocator);
+    expect(ReadViewportAreaLayout(panels, layoutBefore),
+           "the panel layout is read before the level viewport closes");
     const usize targets = scenes.LiveRenderTargets();
     const bool closed = panels.Close(ShellViewportPanelId).IsOk() && windows.Step().IsOk();
     expect(closed && scenes.Views().ViewCount(*world) == 0,
@@ -334,6 +359,9 @@ bool RunViewportSceneSelfTest(Allocator& allocator, ui::UiWindowSet& windows, Pa
     expect(reopened && scenes.LiveRenderTargets() == targets &&
                scenes.Views().ViewCount(*world) == 1,
            "reopening the level viewport makes one target and one view again");
+    expect(ReadViewportAreaLayout(panels, layoutAfter) &&
+               LayoutTextOf(layoutBefore) == LayoutTextOf(layoutAfter),
+           "the reopened level viewport returns to its place in the panel layout");
     expect(StepUntilViewportShows(windows, scenes, rgba, 0),
            "the reopened level viewport shows the height fog color");
     // 안개 색을 바꾸면 viewport 타깃이 따라온다(Realtime은 다음 Step, 꺼져 있으면 바뀜 마커로 그

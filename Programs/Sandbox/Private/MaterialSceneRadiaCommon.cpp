@@ -135,6 +135,30 @@ Vec3d ProbeDirection(const Vec3d& direction, uint32& state) noexcept {
         .NormalizedOr(direction);
 }
 
+// 정반사의 D × V × F × π다. 조도에 곱하면 나가는 밝기 × π다. 셰이더처럼 F90은 1이다.
+Vec3d GlossyReflectance(const Vec3d& normal, const Vec3d& toViewer, const Vec3d& toLight,
+                        const Vec3d& f0, double roughness) noexcept {
+    const double lit = Dot(normal, toLight);
+    const double seen = Dot(normal, toViewer);
+    if (lit <= 0.0 || seen <= 0.0) {
+        return Vec3d::Zero();
+    }
+
+    const Vec3d half = (toViewer + toLight).NormalizedOr(normal);
+    const double alpha = roughness * roughness;
+    const double alpha2 = alpha * alpha;
+    const double facing = Dot(normal, half);
+    const double spread = facing * facing * (alpha2 - 1.0) + 1.0;
+    const double distribution = alpha2 / (math::Pi<double> * spread * spread);
+    const double viewerSide = lit * math::Sqrt(seen * seen * (1.0 - alpha2) + alpha2);
+    const double lightSide = seen * math::Sqrt(lit * lit * (1.0 - alpha2) + alpha2);
+    const double visibility = 0.5 / (viewerSide + lightSide);
+    const double grazing =
+        platform::PlatformMath::Pow(1.0 - math::Clamp(Dot(toViewer, half), 0.0, 1.0), 5.0);
+    return (f0 * (1.0 - grazing) + Vec3d::Splat(grazing)) *
+           (distribution * visibility * math::Pi<double>);
+}
+
 // start에서 direction 쪽으로 이어지는 경로 하나가 가져오는 빛 × π다.
 Vec3d PathLight(Vec3d start, Vec3d direction, uint32& state,
                 const RadiaSceneLight& light) noexcept {
@@ -154,9 +178,17 @@ Vec3d PathLight(Vec3d start, Vec3d direction, uint32& state,
         const Vec3d albedo =
             mirror ? Vec3d::Splat(MirrorColor * RoughSpecular) : LitConstantColor();
         const double emitted = mirror ? 0.0 : RadiaSceneEmissive * math::Pi<double>;
-        sum = sum + Vec3d(weight.x * (albedo.x * direct.x + emitted),
-                          weight.y * (albedo.y * direct.y + emitted),
-                          weight.z * (albedo.z * direct.z + emitted));
+        Vec3d lit = albedo;
+        if (bounce < light.glossyHits) {
+            const Vec3d diffuse = mirror ? Vec3d::Zero() : LitConstantDiffuse();
+            const Vec3d f0 = mirror ? Vec3d::Splat(MirrorColor) : LitConstantSpecular();
+            const double roughness = mirror ? RadiaSceneMirrorRoughness : RadiaSceneRoughness;
+            lit = diffuse + GlossyReflectance(hit.normal, direction * -1.0, ToSun, f0, roughness);
+        }
+
+        sum = sum + Vec3d(weight.x * (lit.x * direct.x + emitted),
+                          weight.y * (lit.y * direct.y + emitted),
+                          weight.z * (lit.z * direct.z + emitted));
         weight = Vec3d(weight.x * albedo.x, weight.y * albedo.y, weight.z * albedo.z);
         start = hit.position + hit.normal * 0.01;
         direction = CosineDirection(hit.normal, state);
@@ -170,6 +202,16 @@ Vec3d PathLight(Vec3d start, Vec3d direction, uint32& state,
 Mat4d RadiaSceneTransform(uint32 object) noexcept {
     return Mat4d::Scale(ObjectHalves[object] * (1.0 / CubeHalf)) *
            Mat4d::Translation(ObjectCenters[object]);
+}
+
+Vec3d RadiaSceneHalfSize(uint32 object) noexcept {
+    return ObjectHalves[object];
+}
+
+Vec3d RadiaLightTangent(const Vec3d& direction) noexcept {
+    // 방향과 가장 어긋난 축과의 외적이다.
+    const Vec3d axis = math::Abs(direction.z) < 0.9 ? Vec3d(0.0, 0.0, 1.0) : Vec3d(1.0, 0.0, 0.0);
+    return Cross(axis, direction).NormalizedOr(Vec3d(0.0, 1.0, 0.0));
 }
 
 render::RenderLightDesc RadiaSceneSun() noexcept {

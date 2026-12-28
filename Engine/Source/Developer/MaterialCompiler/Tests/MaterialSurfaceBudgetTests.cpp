@@ -101,6 +101,30 @@ TEST(MaterialSurfaceBudget_SlabFeatures) {
     }
 }
 
+// 글린트는 특수 복합이다: 머리 4 + 기저 4 + 상태 4 + 8 + 글린트 16 = 36(uint 9). Blendable은 F0에
+// 구우므로 기능 없는 slab과 같다(uint 2).
+TEST(MaterialSurfaceBudget_Glint) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const MaterialTranslationTarget targets[] = {MaterialTranslationTarget{},
+                                                 Adaptive(RoomyBytes, RoomyClosures)};
+    const uint8 uints[] = {2, 9};
+    const SurfaceComplexity complexities[] = {SurfaceComplexity::Simple,
+                                              SurfaceComplexity::ComplexSpecial};
+    constexpr StringView GlintKeys[] = {"GlintValue"};
+    for (usize at = 0; at < 2; ++at) {
+        GraphFixture fixture(env);
+        fixture.Connect(BudgetFeatureSlab(fixture, GlintKeys), "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out, targets[at]));
+        REQUIRE(out.succeeded);
+        CHECK(out.surfaceLayout.features == SurfaceFeatureBit(SurfaceFeature::Glint));
+        CHECK(out.surfaceLayout.complexity == complexities[at]);
+        CHECK(out.surfaceLayout.closureCount == 1);
+        CHECK(out.surfaceLayout.uintPerPixel == uints[at]);
+    }
+}
+
 // Adaptive에서 섞지 않는 Horizontal은 closure 둘(MultipleSlabs·Complex): 머리 4 + 공유 기저 8 +
 // slab마다 4 + 8 = 36(uint 9). Blendable은 closure 1로 섞어(단순화) Simple slab 8(uint 2)이다.
 TEST(MaterialSurfaceBudget_HorizontalClosures) {
@@ -176,6 +200,24 @@ TEST(MaterialSurfaceBudget_ByteBudgetSimplifies) {
     CHECK(out.surfaceLayout.uintPerPixel == 5);
     CHECK(out.surfaceLayout.complexity == SurfaceComplexity::Single);
     CHECK(out.surfaceLayout.features == EdgeAndFuzz);
+    CHECK(out.surfaceLayout.simplified);
+}
+
+// 접을 연산이 없는 slab 하나도 예산을 넘으면 기능을 끈다: 글린트 36(uint 9)이 20을 넘어 Simple
+// slab 8(uint 2)이 된다.
+TEST(MaterialSurfaceBudget_LoneSlabSimplifies) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    constexpr StringView GlintKeys[] = {"GlintValue"};
+    GraphFixture fixture(env);
+    fixture.Connect(BudgetFeatureSlab(fixture, GlintKeys), "Result", OutputNodeId, "Surface");
+    MaterialTranslation out(env.allocator);
+    REQUIRE(Translate(fixture, Traits(), out, Adaptive(20, RoomyClosures)));
+    REQUIRE(out.succeeded);
+    CHECK(out.surfaceLayout.closureCount == 1);
+    CHECK(out.surfaceLayout.uintPerPixel == 2);
+    CHECK(out.surfaceLayout.complexity == SurfaceComplexity::Simple);
+    CHECK(out.surfaceLayout.features == 0);
     CHECK(out.surfaceLayout.simplified);
 }
 

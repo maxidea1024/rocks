@@ -329,7 +329,8 @@ ComponentAssetLoader::FindObjectSharedValue(ObjectHandle object, const void* typ
 
 Result<void>
 ComponentAssetLoader::AddObjectSharedValue(ObjectHandle object, const void* type,
-                                           const SharedPtr<ComponentAssetShared>& value) noexcept {
+                                           const SharedPtr<ComponentAssetShared>& value,
+                                           bool replaces) noexcept {
     if (object.IsNull() || !value) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -341,8 +342,13 @@ ComponentAssetLoader::AddObjectSharedValue(ObjectHandle object, const void* type
         });
     (void)swept;
     const ObjectSharedKey key{object, type};
-    if (objectShared_.Find(key) != nullptr) {
-        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    if (WeakPtr<ComponentAssetShared>* found = objectShared_.Find(key)) {
+        if (!replaces) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+
+        *found = WeakPtr<ComponentAssetShared>(value);
+        return Result<void>::Success();
     }
 
     auto inserted = objectShared_.Insert(key, WeakPtr<ComponentAssetShared>(value));
