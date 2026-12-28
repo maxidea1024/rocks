@@ -4385,7 +4385,7 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
 void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                  const ShellContent& content, PanelRegistry& panels, ShellExtensions& extensions,
                  ShellAssets& assets, ShellAssetEditors* assetEditors, bool scratchProject,
-                 StringView selfTestType, const auto& expect) noexcept {
+                 StringView selfTestType, bool hasScripts, const auto& expect) noexcept {
     EditorAssetSession& session = assets.Session();
     expect(session.IsOpen() && !session.IsEngineOnly(), "the asset session is open with a project");
     expect(session.IsOpen() && !session.Layout().ContentDirectory(AssetMount::Engine).IsEmpty(),
@@ -4449,6 +4449,7 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
                 .capture = PanelSelfCheckCapture::CreateLambda(capture),
                 .captureModal = PanelSelfCheckCapture::CreateLambda(captureModal),
                 .selfTestType = selfTestType,
+                .hasScripts = hasScripts,
                 .assetEditorOpen = PanelSelfCheckAssetEditor::CreateLambda(editorOpen),
                 .closeAssetEditor = PanelSelfCheckAssetEditor::CreateLambda(closeEditor),
                 .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
@@ -4556,9 +4557,9 @@ int32 RunShellSelfTest(
     ShellFileNotices& fileNotices, ShellProgress& progress, const ShellElementTree& elementTree,
     RecentProjects& recent, ShellProjectSwitch& projectSwitch, ProjectsWindow& projectsWindow,
     config::ConfigContext* settings, const ShellAutosave* autosave, StringView selfTestType,
-    bool scratchProject, const SharedPtr<ui::TextShaper>& shaper, AssetKindRegistry& kinds,
-    ShellAssetEditors* assetEditors, ShellDrawers& drawers, ShellToolBar& toolBar,
-    const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
+    bool scratchProject, bool hasScripts, const SharedPtr<ui::TextShaper>& shaper,
+    AssetKindRegistry& kinds, ShellAssetEditors* assetEditors, ShellDrawers& drawers,
+    ShellToolBar& toolBar, const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
     const ShellAssetSource& assetSource, ModuleLoader& modules, ShellSceneRendering& scenes,
     const ShellLightingParts& lighting) noexcept {
@@ -4602,7 +4603,7 @@ int32 RunShellSelfTest(
     CheckSettingsMenu(allocator, windows, primary, panels, toolBar, expect);
     CheckSparksDictionary(allocator, sparksDictionary, settings, expect);
     CheckAssets(allocator, windows, primary, content, panels, extensions, assets, assetEditors,
-                scratchProject, selfTestType, expect);
+                scratchProject, selfTestType, hasScripts, expect);
     CheckMenuRegistry(windows, primary, menuBar, menus, allocator, expect);
     CheckCommands(commands, menuBar, menus, levels, allocator, expect);
     CheckKeyboardShortcuts(allocator, windows, primary, panels, commands, levels, shortcuts,

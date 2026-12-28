@@ -2,6 +2,7 @@
 
 #include "OutlinerDragOperation.h"
 #include "OutlinerRow.h"
+#include "OutlinerViewLevelScriptSelfTest.h"
 #include "OutlinerViewWarnings.h"
 
 #include <EditorBackend/Selection/SelectionSet.h>
@@ -36,10 +37,9 @@ constexpr StringView LevelScriptSelfTestMenuCapture = "OutlinerLevelScriptMenu.p
 constexpr StringView LevelScriptSelfTestActorCapture = "OutlinerLevelScriptActorMenu.ppm";
 constexpr StringView LevelScriptSelfTestEditRow = "Edit Level Script";
 constexpr StringView LevelScriptSelfTestRemoveRow = "Remove Level Script";
-constexpr StringView LevelScriptSelfTestReferenceRow = "Add Reference to Level Script";
-constexpr StringView LevelScriptSelfTestEventRow = "Add Level Script Event";
 
-// root 아래에서 글이 label인 메뉴 행을 찾는다(깊이 우선 — 없으면 null).
+} // namespace
+
 ui::MenuRow* FindLevelScriptSelfTestRow(ui::Element* root, StringView label) noexcept {
     if (root == nullptr) {
         return nullptr;
@@ -58,8 +58,6 @@ ui::MenuRow* FindLevelScriptSelfTestRow(ui::Element* root, StringView label) noe
 
     return nullptr;
 }
-
-} // namespace
 
 bool OutlinerView::CheckLevelScriptRow(ObjectHandle parent, ObjectHandle child,
                                        const PanelSelfCheckContext& context) noexcept {

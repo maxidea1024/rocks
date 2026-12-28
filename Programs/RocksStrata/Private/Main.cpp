@@ -53,6 +53,9 @@ constexpr rocks::StringView AutoLoadSkipArguments[] = {
 // self-test가 Inspector에 보일지 볼 게임 타입 인자다(30.4절 9 ST7e2 — `--self-test-type=<도구
 // 이름>`).
 constexpr rocks::StringView SelfTestTypeArgument = "--self-test-type=";
+// self-test가 함께 실을 컴파일된 Sparks 프로젝트의 기술자다(Docs/Design/LevelScript 11.10절 —
+// `--self-test-scripts=<.rocksproject 경로>`).
+constexpr rocks::StringView SelfTestScriptsArgument = "--self-test-scripts=";
 // 시작 화면 제목·버전 칸이다(Docs/Design/SplashScreen 6.1절 — 프로젝트가 생기면 " — <프로젝트>").
 constexpr rocks::TextLiteral SplashTitle = rocks::Invariant("Rocks Strata");
 constexpr rocks::StringView SplashVersionPrefix = "Rocks Engine ";
@@ -533,6 +536,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.graphicsValidation = HasArgument(arguments, GraphicsValidationArgument);
     args.gpuValidation = HasArgument(arguments, GpuValidationArgument);
     args.selfTestType = ArgumentValue(arguments, SelfTestTypeArgument);
+    args.selfTestScripts = ArgumentValue(arguments, SelfTestScriptsArgument);
     // 시작 레벨이다(38장 STD204 — UE 명령줄 맵 토큰).
     args.startupLevel = ArgumentValue(arguments, rocks::editor::StartupLevelArgument);
     // 프로젝트는 Launch가 풀었다(30.4절 6 — 위치 인자·기술자·게임 모듈 붙이기). 풀지 못한 인자는

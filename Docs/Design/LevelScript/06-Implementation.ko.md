@@ -137,7 +137,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 | LS4d4 | 명령과 화면: 필드 이름 정하기, 이름 창, 컴파일된 필드 기다리기와 값 지정, Outliner 메뉴 | 끝(2026-12-28, 병합 전 — 레벨을 여는 시험과 화면은 엔진 빌드 때 돌린다) |
 | LS4d5 | VS Code 확장이 요청을 맞는 창으로 넘기기(`folder` 키 — 4.8절 "창 고르기"). **구현함(2026-12-28)**: `Tools/VSCode/sparks`의 `levelScriptTarget.ts`·`levelScriptInbox.ts`, 시험은 `npm test`. 실제 VS Code에서 본 것은 [Sparks 쪽 문서](../SparksLevelScriptCommands.ko.md) 5절. Sparks 세션의 리뷰가 남았다 | Sparks EI13b push |
 | LS4d6 | 레벨 스크립트가 가리키는 Actor를 지울 때의 경고(11.8절 후속 (1)) | 끝(2026-12-28, 병합 전 — 시험은 엔진 빌드 때 돌린다. 실제 Sparks 필드로 뜬 창의 확인은 LS4e) |
-| LS4e | 창 self-test와 스냅숏 확인, 실제 VS Code 확인(별도 사용자 폴더와 별도 데스크톱) | LS4d2–LS4d6 |
+| LS4e | 창 self-test(11.10절 "창 검사")와 스냅숏 확인, 실제 VS Code 확인(별도 사용자 폴더와 별도 데스크톱) | LS4d2–LS4d6. self-test 코드는 씀(2026-12-28), 실행은 RocksStrata를 빌드한 뒤다. VS Code에서는 네트워크 서버를 묻는 창, 신뢰를 준 뒤의 진행, 저장하지 않은 변경이 있는 파일만 아직 보지 않았다 |
 
 - **되돌리기(LS4b1)**: 바꾸기 하나는 구조 기록 둘이다 — 옛것을 없앤 기록과 새것을 만든 기록. 액터의 기록(`SubtreeRecord` — [RocksStrata 17장](../RocksStrata/17-StructuralChanges.ko.md))을 그대로 쓰고 루트 종류 `LevelScript`만 더한다. 그래서 undo·redo가 같은 handle, 이름, Level 안의 자리, 값, 다른 객체가 가리키던 weak 참조를 되살린다.
   - `World::DestroyLevelScript(actor, hold)`: `DestroyActor(actor, hold)`와 같고 레벨 스크립트만 받는다. `levelScript` 간선을 끊고 파괴 대기에 넣는다. Level의 레벨 스크립트가 아닌 액터는 `InvalidArgument`다. 편집 World 전용이다. 실패하면 간선도 그대로다.
@@ -205,6 +205,12 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
   - `SoftEntityId`는 Actor만 본다. 가리키던 Component가 없어졌어도 레벨을 저장할 때는 Actor를 견주므로(LS2-D1), 이 값을 두고 Actor를 지우면 저장이 막힌다. 저장되지 않는 객체(Transient 클래스, Runtime 출처, 파괴 대기)와 그 아래는 보지 않는다.
   - 객체 참조는 Actor를 지우면 저절로 비고, 되돌리면 다시 이어진다. `SoftEntityId`는 값이 남아 레벨의 저장을 막으므로(LS2-D1) 지우기와 같은 실행 취소로 비운다. 비우기는 사용자가 필드를 고치는 것이 아니므로 화면에 내놓지 않은 필드, `EnableIf`로 꺼진 필드, `InstancedStruct`에 담긴 값도 비운다(`ClearEntityReference`, RocksStrata 18.6절). setter가 없는 ReadOnly 필드만 비우지 못한다. 그때는 Warning을 남기고 지운 것은 그대로 두며, 레벨을 저장할 때 그 필드를 다시 알린다.
   - prefab 배치를 지우면 펼친 Actor도 사라지지만, 펼친 Actor를 가리키는 참조는 묻지 않는다. 배치 자체를 가리키는 참조만 본다.
+- **창 검사(LS4e)**: 셸 self-test가 만든 프로젝트에는 Sparks 프로그램이 없다. 그래서 `--self-test-scripts=<.rocksproject 경로>`로 이미 컴파일한 Sparks 프로젝트를 함께 싣는다.
+  - 그 프로젝트의 Editor 타깃 출력(`Sparks/Program.sparkprogram.json`)을 편집 World와 Tryout이 읽는다. 그 프로젝트의 파일은 바꾸지 않는다. 콘텐츠를 바꾸는 검사는 그대로 self-test 프로젝트에서 돈다.
+  - 프로젝트 인자나 `--home-test`와 함께 주거나 `--self-test` 없이 주면 `InvalidArguments`로 끝낸다. 인자를 주지 않으면 이 검사를 하지 않는다. 주었는데 Actor를 받는 필드를 가진 Sparks 레벨 스크립트 클래스가 없으면 실패다.
+  - 보는 것: 고른 Actor를 넣는 두 항목이 켜짐, 이벤트 하위 메뉴가 열림, 가리키는 Actor를 지울 때 묻는 창, Cancel 뒤 그대로임, Delete 뒤 Actor와 참조가 함께 없어짐, 한 번의 undo로 둘 다 돌아옴.
+  - 캡처는 `OutlinerSparksLevelScriptMenu.ppm`과 `OutlinerDeleteReferencedActor.ppm`이다.
+  - self-test에서는 저장 컴파일이 꺼져 있어 이벤트 목록 자리에 까닭이 보인다. 이벤트 목록과 편집기로 보내기는 설치 SDK의 Strata에서 직접 본다.
 
 ### 11.11 시험(LS1)
 

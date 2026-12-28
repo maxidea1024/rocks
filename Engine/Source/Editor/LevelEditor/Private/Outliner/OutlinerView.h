@@ -556,6 +556,10 @@ private:
     // 상태다.
     bool CheckLevelScriptRow(ObjectHandle parent, ObjectHandle child,
                              const PanelSelfCheckContext& context) noexcept;
+    // Sparks로 쓴 레벨 스크립트의 self-test다(LevelScript 11.10절 "창 검사" —
+    // OutlinerViewSparksLevelScriptSelfTest.cpp). self-test가 Sparks 프로그램을 실었을 때만 부른다.
+    // child가 있고 레벨 스크립트가 없는 열린 레벨에서 부르고, 끝나면 같은 상태로 child를 고른다.
+    bool CheckSparksLevelScript(ObjectHandle child, const PanelSelfCheckContext& context) noexcept;
 
     // STD70 레벨 흐름 self-test다(self-test 프로젝트에서만 — OutlinerViewSelfTest.cpp). context의
     // capture로 메뉴 화면을 남긴다.

@@ -91,6 +91,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Core/ScopeExit.h>
+#include <Core/Text/Path.h>
 #include <AssetRuntime/AssetPrepareService.h>
 #include <AssetRuntime/CookedManifest.h>
 #include <Config/ConfigContext.h>
@@ -368,13 +369,28 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 셸 Tryout 재료다(35.13절 2 — 레벨 세션을 관찰하므로 레벨 재료 뒤에 만들어 먼저 부순다).
     // 소멸이 세션을 끝내고 엔진 묶음을 놓는다(창 집합보다 나중에 부서진다).
     // Tryout이 돌릴 Sparks 프로그램은 연 프로젝트의 Editor 타깃 출력이다(ScriptRuntime 35장 32.93절
-    // f-D1). self-test가 새로 만든 프로젝트·엔진 전용은 재료가 없다(스크립트 없음).
-    const ShellTryoutScripts tryoutScripts =
-        scratchProject || projectDirectory.IsEmpty()
-            ? ShellTryoutScripts{}
-            : ShellTryoutScripts{.projectDirectory = projectDirectory,
-                                 .projectName = args.projectName,
-                                 .configuration = args.buildConfiguration};
+    // f-D1). self-test가 새로 만든 프로젝트는 인자로 받은 프로젝트의 것을 쓴다(없으면 스크립트
+    // 없음). 엔진 전용은 재료가 없다.
+    ShellTryoutScripts tryoutScripts;
+    if (scratchProject && !args.selfTestScripts.IsEmpty()) {
+        const auto directory = Path::Directory(args.selfTestScripts);
+        const auto name = Path::BaseFileName(args.selfTestScripts);
+        if (!directory || !name || directory.Value().IsEmpty() || name.Value().IsEmpty()) {
+            Log::Error(LogEditorFramework,
+                       "--self-test-scripts needs the path of a .rocksproject file: {Path}",
+                       args.selfTestScripts);
+            return ExitCode(ShellExit::InvalidArguments);
+        }
+
+        tryoutScripts = {.projectDirectory = directory.Value(),
+                         .projectName = name.Value(),
+                         .configuration = args.buildConfiguration};
+    } else if (!scratchProject && !projectDirectory.IsEmpty()) {
+        tryoutScripts = {.projectDirectory = projectDirectory,
+                         .projectName = args.projectName,
+                         .configuration = args.buildConfiguration};
+    }
+
     // 게임 화면을 끼울 자리다(53.2절 STD380 — 패널과 Tryout이 함께 쓰므로 둘보다 먼저 만든다).
     TryoutViewports tryoutViewports(allocator);
 
@@ -1749,9 +1765,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             args.logs, menuBar, menus, extensions, assets, levels, commands, shortcuts,
             notifications, fileNotices, progress, elementTree, recent, projectSwitch,
             projectsWindow, args.settings, autosave.Get(), args.selfTestType, scratchProject,
-            shaper.Value(), kinds, assetEditing.IsStarted() ? &assetEditors : nullptr, drawers,
-            toolBar, statusToolBar, exits, assetEditing.IsStarted() ? &saveContent : nullptr,
-            sparksDictionary, tryout, assetSource, *args.modules, scenes,
+            scratchProject && !tryoutScripts.projectDirectory.IsEmpty(), shaper.Value(), kinds,
+            assetEditing.IsStarted() ? &assetEditors : nullptr, drawers, toolBar, statusToolBar,
+            exits, assetEditing.IsStarted() ? &saveContent : nullptr, sparksDictionary, tryout,
+            assetSource, *args.modules, scenes,
             {.menus = &menus,
              .bake = &lightBake,
              .results = &lightingResults,
@@ -1865,6 +1882,13 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
 
     if (args.homeTest && !args.selfTest) {
         Log::Error(LogEditorFramework, "--home-test needs --self-test");
+        return ExitCode(ShellExit::InvalidArguments);
+    }
+
+    if (!args.selfTestScripts.IsEmpty() &&
+        (!args.selfTest || args.homeTest || !args.projectDirectory.IsEmpty())) {
+        Log::Error(LogEditorFramework,
+                   "--self-test-scripts needs --self-test without a project or --home-test");
         return ExitCode(ShellExit::InvalidArguments);
     }
 
