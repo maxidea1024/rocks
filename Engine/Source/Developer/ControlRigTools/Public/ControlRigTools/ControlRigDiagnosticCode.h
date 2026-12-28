@@ -1,0 +1,51 @@
+#pragma once
+
+#include <Base/Types.h>
+
+namespace rocks {
+
+// rig 문서의 진단과 연결을 거절한 까닭의 번호다(Docs/Design/ControlRig 8장). 번호는 바꾸지 않고
+// 끝에만 더한다. 1000 아래는 NodeGraph의 것이다.
+enum class ControlRigDiagnosticCode : uint32 {
+    None = 0,
+    WrongDomain = 1000,
+    CollapsedInvalid,
+    UnknownNodeType,
+    NodeVersionMismatch,
+    InvalidProperties,
+    InvalidPinValue,
+    RetainedPinConnected,
+    Cycle,
+    // 실행 핀과 값 핀을 이었다.
+    ExecutionMismatch,
+    // 실행 출력 하나가 여러 곳으로 간다.
+    ExecutionForked,
+    TypeMismatch,
+    UnknownEnum,
+    // Any 핀의 타입을 정할 것이 없다.
+    AnyTypeUnknown,
+    AnyTypeConflict,
+    EmptyEventName,
+    DuplicateEvent,
+    UnknownEvent,
+    EventCycle,
+    InvalidVariable,
+    DuplicateVariable,
+    UnknownVariable,
+    VariableTypeMismatch,
+    OutsideLoop,
+    // 실행 노드의 출력을 그 노드보다 앞이나 다른 이벤트에서 읽는다.
+    ValueNotReady,
+    // 경고: 출력을 낸 노드가 돌지 않았을 수 있다.
+    ValueMaybeMissing,
+    // 경고: 실행 줄에 이어지지 않은 실행 노드다.
+    NodeNotExecuted,
+    // 경고: 계층에 없는 요소의 이름이다.
+    UnknownElement,
+    LoopTooDeep,
+    ProgramTooLarge,
+    InvalidHierarchy,
+    InternalError
+};
+
+} // namespace rocks

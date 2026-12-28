@@ -230,6 +230,9 @@ TEST(NodeGraph_PinValueWriterFieldKinds) {
     REQUIRE(node.WriteText("type", "Test.Add"));
     CHECK(node.WriteInteger("enableState", 1).Error() == ErrorCode::TypeMismatch);
     CHECK(node.WriteText("properties", "").Error() == ErrorCode::TypeMismatch);
+    const double numbers[] = {1.0};
+    CHECK(node.WriteDoubleArray("id", numbers).Error() == ErrorCode::TypeMismatch);
+    CHECK(node.WriteDoubleArray("inputDefaults", numbers).Error() == ErrorCode::TypeMismatch);
     CHECK(node.WriteGuid("inputDefaults", Id(1)).Error() == ErrorCode::TypeMismatch);
     auto bytes = node.Finish();
     REQUIRE(bytes);

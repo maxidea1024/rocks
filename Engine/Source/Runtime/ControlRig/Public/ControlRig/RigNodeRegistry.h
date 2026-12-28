@@ -10,6 +10,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <Meta/TypeSchema.h>
 #include <NodeGraph/NodePropertyReader.h>
 
 namespace rocks {
@@ -35,13 +36,13 @@ public:
     RigNodeRegistry(const RigNodeRegistry&) = delete;
     RigNodeRegistry& operator=(const RigNodeRegistry&) = delete;
 
-    // Pure나 Execution 노드를 등록한다. 돌려준 번호로 해제한다.
+    // 노드를 등록한다. 돌려준 번호로 해제한다.
     //
     // 오류: 서술이 규칙에 맞지 않음 InvalidArgument(키의 글자와 길이, 버전 0, 1보다 큰 버전인데
     // migrate가 없음, displayName이 비었음, 핀의 key가 비었거나 겹침, 기본값을 읽을 수 없음, 종류에
     // 맞지 않는 핀이나 함수, Any 핀과 anyTypes가 어긋남, 설정의 크기와 함수가 어긋남, 정렬이나
-    // 크기가 상한을 넘음), 다른 종류 Unsupported, 같은 키가 이미 있음(대소문자 무시) AlreadyExists,
-    // 할당 실패. 실패하면 표는 그대로다.
+    // 크기가 상한을 넘음, 문서에 보이는 핀이 너무 많음), 같은 키가 이미 있음(대소문자 무시)
+    // AlreadyExists, 할당 실패. 실패하면 표는 그대로다.
     Result<uint64> Register(const RigNodeType& type, ModuleLease lease) noexcept;
 
     // 등록을 푼다. 오류: 없는 번호 NotFound.
@@ -73,6 +74,11 @@ ROCKS_CONTROLRIG_API RigNodeRegistry& EngineRigNodes() noexcept;
 // 기본값이다. type.properties가 있어야 한다.
 ROCKS_CONTROLRIG_API Result<nodegraph::NodePropertyReader>
 OpenRigNodeProperties(const RigNodeType& type, Span<const uint8> bytes,
+                      Allocator& allocator) noexcept;
+
+// 위와 같다. 등록표에 없는 노드의 속성을 도구가 읽을 때 쓴다.
+ROCKS_CONTROLRIG_API Result<nodegraph::NodePropertyReader>
+OpenRigNodeProperties(const TypeSchema& schema, Span<const uint8> bytes,
                       Allocator& allocator) noexcept;
 
 // type의 핀을 모두 모은다: 고정 핀, 그 뒤에 propertyBytes(속성 Record, 비어 있으면 모두 기본값)에서

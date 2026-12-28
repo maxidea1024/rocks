@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigEventProperties::name",
+      "id": "77527122181b4228a7be7dd46c237bd0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigPinCountProperties::count",
+      "id": "724bae7867044fc9a67fccdfba2accfe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigSwitchProperties::count",
+      "id": "c6688638ec4d4594be285e303f380977",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigSwitchProperties::enumType",
+      "id": "d37aaf800b6a4cabb35f2543ef1578e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariableProperties::enumType",
+      "id": "c2981123f86a472a991a82c2bc7dad2f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariableProperties::isArray",
+      "id": "757427e0624b4bed9d42baa2bc8c9904",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariableProperties::name",
+      "id": "4b035a17498d4e86ab54866b4c84cc75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariableProperties::type",
+      "id": "f3a6ba1707d046b3b9bbfcfc6400c324",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigEventProperties",
+      "id": "0a021e5ae5f04e68a3ae00b93d6064da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigPinCountProperties",
+      "id": "52cbdce5665c4d5993afe7398ad3e268",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigSwitchProperties",
+      "id": "f2033a3a32ae46878cfa5cfb0ff352a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigVariableProperties",
+      "id": "22e91d7869c145f2b0db4b39252f099a",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

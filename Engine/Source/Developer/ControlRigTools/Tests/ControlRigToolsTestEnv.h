@@ -1,0 +1,248 @@
+#pragma once
+
+#include <ControlRig/Tests/RigTestNodes.h>
+
+#include <Base/InitializerList.h>
+#include <ControlRig/RigRotationOrder.generated.h>
+#include <ControlRig/RigRotationOrder.h>
+#include <ControlRig/RigValueType.generated.h>
+#include <ControlRigTools/ControlRigDiagnosticCode.h>
+#include <ControlRigTools/ControlRigDocumentNodeRegistry.h>
+#include <ControlRigTools/ControlRigEventProperties.generated.h>
+#include <ControlRigTools/ControlRigNodeKeys.h>
+#include <ControlRigTools/ControlRigPinCountProperties.generated.h>
+#include <ControlRigTools/ControlRigSwitchProperties.generated.h>
+#include <ControlRigTools/ControlRigValueRecord.h>
+#include <ControlRigTools/ControlRigVariableProperties.generated.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <NodeGraph/GraphConnectCheck.h>
+#include <NodeGraph/GraphReadView.h>
+#include <NodeGraph/GraphValidation.h>
+#include <NodeGraph/NodePropertyWriter.h>
+#include <Platform/Fatal.h>
+#include <TestSupport/Test.h>
+
+// ControlRigTools 시험이 함께 쓰는 환경이다(Docs/Design/ControlRig 8.11절): 시험 노드를 등록한
+// 등록표와 문서를 만드는 도우미.
+namespace rocks::rig_tools_test {
+
+using Code = ControlRigDiagnosticCode;
+using nodegraph::ConnectAction;
+
+inline constexpr Guid MainGraphId{0x5249474752415048ull, 1};
+inline constexpr uint64 NodeIdHigh = 0x5249474e4f444531ull;
+inline constexpr StringView OrderEnumName = "rocks::RigRotationOrder";
+
+// 타입마다 값 하나를 내는 노드의 핀이다. 이름은 타입의 이름이다.
+inline constexpr RigNodePin SourcePins[] = {
+    RigOutputPin("Bool", RigValueType::Bool),
+    RigOutputPin("Int", RigValueType::Int),
+    RigOutputPin("Float", RigValueType::Float),
+    RigOutputPin("Name", RigValueType::Name),
+    RigOutputPin("Vec2", RigValueType::Vec2),
+    RigOutputPin("Vec3", RigValueType::Vec3),
+    RigOutputPin("Rotator", RigValueType::Rotator),
+    RigOutputPin("Quaternion", RigValueType::Quaternion),
+    RigOutputPin("Transform", RigValueType::Transform),
+    RigOutputPin("Color", RigValueType::Color),
+    RigOutputPin("Element", RigValueType::Element),
+    RigEnumPin("Enum", RigRotationOrder::XYZ, RigPinDirection::Output),
+    RigArrayPin(RigOutputPin("Floats", RigValueType::Float)),
+    RigArrayPin(RigOutputPin("Ints", RigValueType::Int)),
+};
+
+// 타입마다 값 하나를 받는 노드의 핀이다.
+inline constexpr RigNodePin TargetPins[] = {
+    RigInputPin("Bool", RigValueType::Bool, true),
+    RigInputPin("Int", RigValueType::Int, 7),
+    RigInputPin("Float", RigValueType::Float, 1.5),
+    RigInputPin("Name", RigValueType::Name, "hand"),
+    RigInputPin("Vec2", RigValueType::Vec2, Vec2d(1.0, 2.0)),
+    RigInputPin("Vec3", RigValueType::Vec3, Vec3d(1.0, 2.0, 3.0)),
+    RigInputPin("Rotator", RigValueType::Rotator, Rotator<double>(10.0, 20.0, 30.0)),
+    RigInputPin("Quaternion", RigValueType::Quaternion),
+    RigInputPin("Transform", RigValueType::Transform),
+    RigInputPin("Color", RigValueType::Color),
+    RigInputPin("Element", RigValueType::Element),
+    RigEnumPin("Enum", RigRotationOrder::YZX),
+    RigArrayPin(RigInputPin("Floats", RigValueType::Float)),
+    RigArrayPin(RigInputPin("Ints", RigValueType::Int)),
+    RigOutputPin("Result", RigValueType::Float),
+};
+
+inline void EvaluateNothing(RigNodeContext&, const void*, Span<const RigValueView>,
+                            Span<const RigValueSlot>) noexcept {
+}
+
+struct ToolsEnv {
+    ToolsEnv() noexcept
+        : names(allocator), nodes(allocator), documentNodes(allocator, names, nodes) {
+        CHECK(names.Initialize());
+        rig_test::RegisterTestNodes(nodes);
+        CHECK(nodes.Register(rig_test::PureNode("Test.Source", SourcePins, &EvaluateNothing),
+                             ModuleLease()));
+        CHECK(nodes.Register(rig_test::PureNode("Test.Target", TargetPins, &EvaluateNothing),
+                             ModuleLease()));
+        ready = documentNodes.Update().IsOk();
+    }
+
+    Name N(StringView text) noexcept {
+        auto name = names.TryIntern(text);
+        return name ? name.Value() : Name();
+    }
+
+    const ControlRigCatalog& Catalog() const noexcept {
+        return documentNodes.Catalog();
+    }
+
+    // write가 적은 T의 속성 Record다.
+    template <typename T, typename Write>
+    Array<uint8> Properties(Write write) noexcept {
+        nodegraph::NodePropertyWriter writer(allocator, GeneratedType<T>::Schema());
+        write(writer);
+        auto bytes = writer.Finish();
+        if (!bytes) {
+            platform::Fatal("Control rig test properties were not written");
+        }
+
+        return Move(bytes.Value());
+    }
+
+    Array<uint8> EventName(StringView name) noexcept {
+        return Properties<ControlRigEventProperties>(
+            [&](auto& writer) noexcept { CHECK(writer.WriteText("name", name)); });
+    }
+
+    Array<uint8> PinCount(int64 count) noexcept {
+        return Properties<ControlRigPinCountProperties>(
+            [&](auto& writer) noexcept { CHECK(writer.WriteInteger("count", count)); });
+    }
+
+    Array<uint8> SwitchEnum(StringView name) noexcept {
+        return Properties<ControlRigSwitchProperties>(
+            [&](auto& writer) noexcept { CHECK(writer.WriteText("enumType", name)); });
+    }
+
+    Array<uint8> Variable(StringView name, RigValueType type, bool isArray = false,
+                          StringView enumType = StringView()) noexcept {
+        return Properties<ControlRigVariableProperties>([&](auto& writer) noexcept {
+            CHECK(writer.WriteText("name", name));
+            CHECK(writer.WriteEnum("type", type));
+            CHECK(writer.WriteBool("isArray", isArray));
+            CHECK(writer.WriteText("enumType", enumType));
+        });
+    }
+
+    SystemAllocator allocator;
+    NamePool names;
+    RigNodeRegistry nodes;
+    ControlRigDocumentNodeRegistry documentNodes;
+    bool ready = false;
+};
+
+// 주 그래프 하나인 문서다.
+struct GraphScene {
+    explicit GraphScene(ToolsEnv& environment) noexcept
+        : env(environment), document(environment.allocator) {
+        document.domain = env.N(ControlRigDomainName);
+        document.mainGraph = MainGraphId;
+        nodegraph::Graph main(env.allocator);
+        main.id = MainGraphId;
+        CHECK(document.graphs.TryPushBack(Move(main)));
+    }
+
+    nodegraph::Graph& Main() noexcept {
+        return document.graphs[0];
+    }
+
+    Guid Add(StringView type, const Array<uint8>& properties) noexcept {
+        nodegraph::GraphNode node(env.allocator);
+        node.id = Guid{NodeIdHigh, nextId++};
+        node.type = env.N(type);
+        const Guid id = node.id;
+        const ControlRigCatalogNode* const found = env.Catalog().Find(node.type);
+        node.typeSchemaVersion = found != nullptr ? found->Version() : 1;
+        CHECK(node.properties.bytes.TryAppend(properties.View()));
+        CHECK(Main().nodes.TryPushBack(Move(node)));
+        return id;
+    }
+
+    // 속성은 모두 기본값이다.
+    Guid Add(StringView type) noexcept {
+        const ControlRigCatalogNode* const found = env.Catalog().Find(env.N(type));
+        if (found == nullptr || found->Properties() == nullptr) {
+            return Add(type, Array<uint8>(env.allocator));
+        }
+
+        nodegraph::NodePropertyWriter writer(env.allocator, found->Properties()());
+        auto bytes = writer.Finish();
+        CHECK(bytes);
+        return Add(type, bytes.Value());
+    }
+
+    nodegraph::GraphNode& Node(Guid id) noexcept {
+        for (nodegraph::GraphNode& node : Main().nodes) {
+            if (node.id == id) {
+                return node;
+            }
+        }
+
+        platform::Fatal("Control rig test node is missing");
+    }
+
+    void Connect(Guid from, StringView fromPin, Guid to, StringView toPin) noexcept {
+        nodegraph::GraphEdge edge;
+        edge.fromNode = from;
+        edge.fromPin = env.N(fromPin);
+        edge.toNode = to;
+        edge.toPin = env.N(toPin);
+        CHECK(Main().edges.TryPushBack(edge));
+    }
+
+    void SetPin(Guid node, StringView pin, Span<const double> numbers,
+                Span<const StringView> texts = {}) noexcept {
+        auto record = WriteControlRigValueRecord(numbers, texts, env.allocator);
+        nodegraph::PinValueEntry entry(env.allocator);
+        entry.pin = env.N(pin);
+        CHECK(record && entry.value.bytes.TryAppend(record.Value().View()));
+        CHECK(Node(node).inputDefaults.TryPushBack(Move(entry)));
+    }
+
+    void Canonicalize() noexcept {
+        CHECK(nodegraph::CanonicalizeGraphDocument(document, nullptr, env.names, env.allocator));
+    }
+
+    // 두 핀을 이을 수 있는지 본다.
+    nodegraph::ConnectCheck Check(Guid from, StringView fromPin, Guid to,
+                                  StringView toPin) noexcept {
+        Canonicalize();
+        const nodegraph::GraphReadView view(document, env.documentNodes.Registry());
+        auto checked = nodegraph::CheckConnection(
+            view, MainGraphId, {{from, env.N(fromPin)}, nodegraph::PinDirection::Output},
+            {{to, env.N(toPin)}, nodegraph::PinDirection::Input}, env.allocator);
+        CHECK(checked);
+        return checked ? checked.Value() : nodegraph::ConnectCheck{};
+    }
+
+    bool Allows(Guid from, StringView fromPin, Guid to, StringView toPin,
+                ConnectAction action = ConnectAction::Make) noexcept {
+        const nodegraph::ConnectCheck check = Check(from, fromPin, to, toPin);
+        return check.Allowed() && check.verdict.action == action;
+    }
+
+    bool Denies(Guid from, StringView fromPin, Guid to, StringView toPin, Code reason) noexcept {
+        const nodegraph::ConnectCheck check = Check(from, fromPin, to, toPin);
+        return check.block == nodegraph::ConnectBlock::None &&
+               check.verdict.action == ConnectAction::Deny &&
+               check.verdict.reasonCode == static_cast<uint32>(reason) &&
+               !env.Catalog().Schema().ConnectReasonMessage(check.verdict.reasonCode).IsEmpty();
+    }
+
+    ToolsEnv& env;
+    nodegraph::GraphDocument document;
+    uint64 nextId = 1;
+};
+
+} // namespace rocks::rig_tools_test

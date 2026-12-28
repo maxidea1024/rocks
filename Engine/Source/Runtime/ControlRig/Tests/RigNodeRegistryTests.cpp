@@ -1,6 +1,7 @@
 #include "RigTestHierarchy.h"
 #include "RigTestNodes.h"
 
+#include <ControlRig/RigRotationOrder.generated.h>
 #include <NodeGraph/NodePropertyWriter.h>
 #include <TestSupport/NFailAllocator.h>
 
@@ -97,11 +98,7 @@ TEST(RigNodeRegistry_ChecksTheDescription) {
     CHECK(IsInvalid(add, [](RigNodeType& type) noexcept { type.displayName = ""; }));
     CHECK(IsInvalid(add, [](RigNodeType& type) noexcept { type.evaluate = nullptr; }));
     CHECK(IsInvalid(add, [](RigNodeType& type) noexcept { type.execute = &ExecuteAppend; }));
-    CHECK(RegisterChanged(add, [](RigNodeType& type) noexcept {
-              type.kind = RigNodeKind::Event;
-          }) == ErrorCode::Unsupported);
-    CHECK(RegisterChanged(add, [](RigNodeType& type) noexcept { type.kind = RigNodeKind::Flow; }) ==
-          ErrorCode::Unsupported);
+    CHECK(IsInvalid(add, [](RigNodeType& type) noexcept { type.kind = RigNodeKind(2); }));
     CHECK(IsInvalid(add, [](RigNodeType& type) noexcept {
         type.stateSize = RigNodeRegistry::MaxNodeDataBytes + 1;
     }));
@@ -120,6 +117,7 @@ TEST(RigNodeRegistry_ChecksPins) {
     CHECK(IsPinInvalid([](RigNodePin* pins) noexcept { pins[0].key = ""; }));
     CHECK(IsPinInvalid([](RigNodePin* pins) noexcept { pins[0].key = "none"; }));
     CHECK(IsPinInvalid([](RigNodePin* pins) noexcept { pins[0].key = "b"; }));
+    CHECK(IsPinInvalid([](RigNodePin* pins) noexcept { pins[0].key = "A.X"; }));
     CHECK(IsPinInvalid([](RigNodePin* pins) noexcept {
         pins[0].type = static_cast<RigValueType>(RigValueTypeCount);
     }));
@@ -162,6 +160,56 @@ TEST(RigNodeRegistry_ChecksPins) {
     CHECK(IsInvalid(pass, [](RigNodeType&) noexcept {}));
     CHECK(IsInvalid(pass, [](RigNodeType& type) noexcept { type.anyTypes = RepeatedTypes; }));
     CHECK(IsInvalid(AddNode(), [](RigNodeType& type) noexcept { type.anyTypes = PassTypes; }));
+}
+
+TEST(RigNodeRegistry_ChecksEnumPins) {
+    // 열거형 핀은 열거형을 알려 주고 기본값이 그 안에 있다.
+    CHECK(!IsPinInvalid([](RigNodePin* pins) noexcept {
+        pins[0] = RigEnumPin("A", RigRotationOrder::YZX);
+        CHECK(pins[0].type == RigValueType::Enum);
+        CHECK(pins[0].defaultValue.numbers[0] == static_cast<double>(RigRotationOrder::YZX));
+        CHECK(pins[0].enumType().id == GeneratedType<RigRotationOrder>::Id());
+    }));
+    CHECK(IsPinInvalid(
+        [](RigNodePin* pins) noexcept { pins[0] = RigEnumPin("A", RigRotationOrder(77)); }));
+    CHECK(IsPinInvalid(
+        [](RigNodePin* pins) noexcept { pins[0] = RigInputPin("A", RigValueType::Enum); }));
+    CHECK(IsPinInvalid([](RigNodePin* pins) noexcept {
+        pins[0].enumType = &GeneratedType<RigRotationOrder>::Schema;
+    }));
+    // 출력과 배열은 기본값을 보지 않는다.
+    CHECK(!IsPinInvalid([](RigNodePin* pins) noexcept {
+        pins[2] = RigEnumPin("Result", RigRotationOrder(77), RigPinDirection::Output);
+    }));
+    CHECK(!IsPinInvalid([](RigNodePin* pins) noexcept {
+        pins[0] = RigArrayPin(RigEnumPin("A", RigRotationOrder(77)));
+    }));
+}
+
+// 성분의 핀까지 센 수가 문서의 상한을 넘으면 더하지 못한다.
+TEST(RigNodeRegistry_CountsComponentPins) {
+    SystemAllocator allocator;
+    RigNodePinList pins(allocator);
+    constexpr usize PinsPerTransform = 10;
+    static_assert(RigNodePinList::MaxDocumentPins == 1024);
+    const auto add = [&pins](RigNodePin pin) noexcept {
+        auto key = pins.NumberedKey("Pin", static_cast<uint32>(pins.View().Size()));
+        CHECK(key);
+        pin.key = key ? key.Value() : StringView();
+        return pins.Add(pin).Error();
+    };
+    for (usize index = 0; index < RigNodePinList::MaxDocumentPins / PinsPerTransform; ++index) {
+        REQUIRE(add(RigInputPin("", RigValueType::Transform)) == ErrorCode::None);
+    }
+
+    // 넷이 남았다. Vec3은 넷이고 InOut은 둘씩이다.
+    CHECK(add(RigInputPin("", RigValueType::Quaternion)) == ErrorCode::InvalidArgument);
+    CHECK(add(RigInOutPin("", RigValueType::Vec2)) == ErrorCode::InvalidArgument);
+    CHECK(add(RigArrayPin(RigInOutPin("", RigValueType::Transform))) == ErrorCode::None);
+    CHECK(add(RigInOutPin("", RigValueType::Float)) == ErrorCode::None);
+    CHECK(add(RigInputPin("", RigValueType::Float)) == ErrorCode::InvalidArgument);
+    pins.Clear();
+    CHECK(add(RigInputPin("", RigValueType::Transform)) == ErrorCode::None);
 }
 
 TEST(RigNodeRegistry_CollectsPinsFromProperties) {

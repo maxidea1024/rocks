@@ -26,15 +26,13 @@ class RigNodeContext;
 class RigNodePinList;
 class RigSettingsReader;
 
-// 노드가 하는 일이다(Docs/Design/ControlRig 3.3절).
+// 노드가 하는 일이다(Docs/Design/ControlRig 3.3절). 이벤트와 분기와 반복은 여기에 없다. 컴파일러가
+// 명령으로 바꾼다(8.5절).
 enum class RigNodeKind : uint8 {
     // 값을 계산한다. 계층을 읽기만 한다.
     Pure,
     // 실행 차례에 따라 계층을 바꾸거나 밖으로 알린다.
-    Execution,
-    // 아래는 컴파일러가 명령으로 바꾸는 노드다. 엔진만 등록한다.
-    Event,
-    Flow
+    Execution
 };
 
 // 속성 struct의 schema를 주는 함수다. 예: &GeneratedType<MyProperties>::Schema

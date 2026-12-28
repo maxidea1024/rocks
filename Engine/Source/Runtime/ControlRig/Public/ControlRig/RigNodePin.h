@@ -4,6 +4,8 @@
 #include <ControlRig/RigPinDefault.h>
 #include <ControlRig/RigValueType.h>
 #include <Core/Text/StringView.h>
+#include <Meta/GeneratedType.h>
+#include <Meta/TypeSchema.h>
 
 namespace rocks {
 
@@ -24,10 +26,14 @@ enum class RigPinDirection : uint8 {
     InOut
 };
 
+// 열거형의 schema를 주는 함수다. 예: &GeneratedType<MyMode>::Schema
+using RigEnumSchemaFn = const EnumSchema& (*)() noexcept;
+
 // 노드의 핀 하나다(Docs/Design/ControlRig 3.3절). 잇지 않은 입력은 핀에 적은 값을, 적지 않았으면
 // defaultValue를 쓴다. 배열의 기본값은 빈 배열이다.
 struct RigNodePin {
     // 문서가 연결과 값을 적을 때 쓰는 이름이다. 노드 안에서 대소문자를 구별하지 않고 하나뿐이다.
+    // '.'은 성분을 가리키는 데 쓰므로 넣지 않는다.
     // 바꾸면 노드의 버전을 올리고 migrate에서 옮긴다.
     StringView key;
     // 화면에 보이는 영어 이름이다. 비어 있으면 key를 보인다.
@@ -39,6 +45,8 @@ struct RigNodePin {
     // 자주 쓰지 않는 핀이다. 화면이 접어 둔다.
     bool isAdvanced = false;
     RigPinDefault defaultValue;
+    // type이 Enum이면 꼭 있어야 하고, 아니면 없어야 한다. RigEnumPin이 채운다.
+    RigEnumSchemaFn enumType = nullptr;
 };
 
 // 실행 입력과 실행 출력이다. 실행 노드는 이 둘을 하나씩 갖는다.
@@ -79,6 +87,18 @@ constexpr RigNodePin RigOutputPin(StringView key, RigValueType type) noexcept {
 constexpr RigNodePin RigInOutPin(StringView key, RigValueType type) noexcept {
     RigNodePin pin = RigInputPin(key, type);
     pin.direction = RigPinDirection::InOut;
+    return pin;
+}
+
+// 열거형 핀이다. E는 ROCKS_ENUM이고 값이 int32 안에 있어야 한다.
+// 예: RigEnumPin("Mode", MyMode::Additive), RigEnumPin("Mode", MyMode::None,
+// RigPinDirection::Output)
+template <typename E>
+constexpr RigNodePin RigEnumPin(StringView key, E defaultValue,
+                                RigPinDirection direction = RigPinDirection::Input) noexcept {
+    RigNodePin pin = RigInputPin(key, RigValueType::Enum, static_cast<int32>(defaultValue));
+    pin.direction = direction;
+    pin.enumType = &GeneratedType<E>::Schema;
     return pin;
 }
 

@@ -352,6 +352,42 @@ Result<void> NodePropertyWriter::WriteGuidArray(StringView field,
     return Store(index.Value(), static_cast<uint32>(WireType::ValueArray), payload.View());
 }
 
+Result<void> NodePropertyWriter::WriteDoubleArray(StringView field,
+                                                  Span<const double> values) noexcept {
+    auto index = Prepare(field);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+
+    const FieldSchema& target = schema_->fields[index.Value()];
+    if (target.value.kind != ValueKind::Array || target.element.kind != ValueKind::Float64) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (values.Size() > target.maxElements) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    ArchiveWriter payload(*allocator_);
+    auto array = ValueArrayWriter::Begin(payload, WireType::F64, static_cast<uint32>(values.Size()),
+                                         ArchiveLimits{}.maxValueBytes, target.maxElements);
+    if (!array) {
+        return Result<void>::Failure(array.Error());
+    }
+
+    for (double value : values) {
+        if (auto written = payload.WriteF64(value); !written) {
+            return written;
+        }
+    }
+
+    if (auto ended = array.Value().End(); !ended) {
+        return ended;
+    }
+
+    return Store(index.Value(), static_cast<uint32>(WireType::ValueArray), payload.View());
+}
+
 Result<void> NodePropertyWriter::WriteRecordArray(StringView field, const TypeSchema& element,
                                                   Span<const Array<uint8>> items) noexcept {
     auto index = Prepare(field);

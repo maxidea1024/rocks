@@ -141,3 +141,4 @@
 - 개정 79(2026-12-26): 노드 몸통에 놓기 `GraphDropHandler::takesNodes`와 `GraphDropSpot::node`(11.4.3절). MaterialEditor 15.9절에서 나옴.
 - 개정 80(2026-12-26): 도메인이 노드에 두는 단추 `SetNodeControls`(11.4.18절 GD-V152). MaterialEditor 15.9절에서 나옴.
 - 개정 81(2026-12-26): 노드 안에서 성분을 잇는 안쪽 핀 `SetNodeInnerPins`(11.4.19절 GD-V153). MaterialEditor 15.9절에서 나옴.
+- 개정 82(2026-12-28): `double` 배열 속성의 읽기와 쓰기(11.4.13절). 핀 타입 표는 노드 종류를 등록하는 스레드에서, 그 종류를 등록하기 전에 끝에 더할 수 있다(7장). 이미 준 번호의 뜻은 바뀌지 않고, 더하면 앞서 받은 `Span`은 무효가 된다. [Control Rig](../ControlRig/08-AssetCompiler.ko.md) 8.4절에서 나옴.

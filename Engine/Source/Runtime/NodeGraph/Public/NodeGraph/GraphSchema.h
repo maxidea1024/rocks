@@ -101,7 +101,9 @@ public:
     // 도메인 식별이다. 등록 동안 바뀌지 않는다.
     virtual Name Domain() const noexcept = 0;
 
-    // 핀 타입 표다. 등록 동안 바뀌지 않는다.
+    // 핀 타입 표다. 등록 동안 이미 있는 번호의 뜻과 이름은 바뀌지 않는다. 사용자 타입이 있는
+    // 도메인은 노드 종류를 등록하는 스레드에서, 그 종류를 등록하기 전에 끝에 더할 수 있다. 그때
+    // 앞서 받은 Span은 무효가 된다.
     virtual const PinTypeTable& PinTypes() const noexcept = 0;
 
     // 노드 하나의 의미 바이트를 writer에 쓴다(8.4절). writer.WriteNode를 정확히 한 번 부른다.

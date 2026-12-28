@@ -1,4 +1,6 @@
 #include <Base/Checked.h>
+#include <Base/NumericLimits.h>
+#include <ControlRig/RigComponentPath.h>
 #include <ControlRig/RigNodeRegistry.h>
 #include <Core/Assert.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -64,13 +66,53 @@ bool IsPinDefaultValid(const RigNodePin& pin) noexcept {
                         Span<const Name>(&name, 1), storage);
 }
 
+bool IsPinKeyValid(StringView key) noexcept {
+    for (usize index = 0; index < key.ByteCount(); ++index) {
+        if (key.Data()[index] == '.') {
+            return false;
+        }
+    }
+
+    return !NameTextEquals(key, StringView());
+}
+
+// 열거형의 핀은 열거형을 알려 주고, 입력의 기본값은 그 열거형에 있는 값이다.
+bool IsPinEnumValid(const RigNodePin& pin) noexcept {
+    if (pin.kind != RigPinKind::Value || pin.type != RigValueType::Enum) {
+        return pin.enumType == nullptr;
+    }
+
+    if (pin.enumType == nullptr) {
+        return false;
+    }
+
+    bool isDefaultFound = pin.isArray || pin.direction == RigPinDirection::Output;
+    for (const EnumeratorSchema& item : pin.enumType().values) {
+        // 핀의 값은 int32다.
+        if (item.value < NumericLimits<int32>::Min() || item.value > NumericLimits<int32>::Max()) {
+            return false;
+        }
+
+        isDefaultFound =
+            isDefaultFound || static_cast<double>(item.value) == pin.defaultValue.numbers[0];
+    }
+
+    return isDefaultFound;
+}
+
+// 문서에 보이는 핀의 수다.
+usize DocumentPinCount(const RigNodePin& pin) noexcept {
+    const bool hasComponents = pin.kind == RigPinKind::Value && !pin.isArray;
+    const usize count = 1 + (hasComponents ? RigComponentPaths(pin.type).Size() : 0);
+    return pin.direction == RigPinDirection::InOut ? count * 2 : count;
+}
+
 bool IsPinValid(const RigNodePin& pin) noexcept {
-    return !NameTextEquals(pin.key, StringView()) &&
-           static_cast<uint32>(pin.type) < RigValueTypeCount && pin.kind <= RigPinKind::Any &&
-           pin.direction <= RigPinDirection::InOut &&
+    return IsPinKeyValid(pin.key) && static_cast<uint32>(pin.type) < RigValueTypeCount &&
+           pin.kind <= RigPinKind::Any && pin.direction <= RigPinDirection::InOut &&
            (pin.kind != RigPinKind::Execution ||
             (!pin.isArray && pin.direction != RigPinDirection::InOut)) &&
-           IsPinDefaultValid(pin);
+           IsPinDefaultValid(pin) && IsPinEnumValid(pin);
 }
 
 // 종류마다 가질 수 있는 핀이다. isFixedOnly면 속성에서 핀이 더 나올 수 있어 모자란 것은 보지
@@ -133,7 +175,7 @@ bool IsNodeTypeValid(const RigNodeType& type) noexcept {
     const bool hasProperties = type.properties != nullptr;
     const bool hasSettings = type.settingsSize != 0;
     const bool isPure = type.kind == RigNodeKind::Pure;
-    return IsNodeKeyValid(type.key) && type.version != 0 &&
+    return type.kind <= RigNodeKind::Execution && IsNodeKeyValid(type.key) && type.version != 0 &&
            (type.version == 1 || type.migrate != nullptr) && !type.displayName.IsEmpty() &&
            (hasProperties || (type.describePins == nullptr && type.readSettings == nullptr)) &&
            hasSettings == (type.readSettings != nullptr) &&
@@ -149,13 +191,23 @@ Result<void> RigNodePinList::Add(const RigNodePin& pin) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    const usize documentPins = documentPinCount_ + DocumentPinCount(pin);
+    if (documentPins > MaxDocumentPins) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     for (const RigNodePin& existing : pins_) {
         if (NameTextEquals(existing.key, pin.key)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    return pins_.TryPushBack(pin);
+    if (auto added = pins_.TryPushBack(pin); !added) {
+        return added;
+    }
+
+    documentPinCount_ = documentPins;
+    return Result<void>::Success();
 }
 
 Result<StringView> RigNodePinList::NumberedKey(StringView text, uint32 number) noexcept {
@@ -180,10 +232,6 @@ Result<StringView> RigNodePinList::NumberedKey(StringView text, uint32 number) n
 }
 
 Result<uint64> RigNodeRegistry::Register(const RigNodeType& type, ModuleLease lease) noexcept {
-    if (type.kind != RigNodeKind::Pure && type.kind != RigNodeKind::Execution) {
-        return Result<uint64>::Failure(ErrorCode::Unsupported);
-    }
-
     if (!IsNodeTypeValid(type)) {
         return Result<uint64>::Failure(ErrorCode::InvalidArgument);
     }
@@ -263,7 +311,12 @@ RigNodeRegistry& EngineRigNodes() noexcept {
 Result<nodegraph::NodePropertyReader> OpenRigNodeProperties(const RigNodeType& type,
                                                             Span<const uint8> bytes,
                                                             Allocator& allocator) noexcept {
-    const TypeSchema& schema = type.properties();
+    return OpenRigNodeProperties(type.properties(), bytes, allocator);
+}
+
+Result<nodegraph::NodePropertyReader> OpenRigNodeProperties(const TypeSchema& schema,
+                                                            Span<const uint8> bytes,
+                                                            Allocator& allocator) noexcept {
     if (!bytes.IsEmpty()) {
         auto header = ReadRecordHeader(bytes);
         if (!header) {

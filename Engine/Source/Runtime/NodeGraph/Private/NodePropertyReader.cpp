@@ -326,6 +326,36 @@ Result<void> NodePropertyReader::ReadGuidArray(StringView field, Array<Guid>& ou
     return array.Value().Finish();
 }
 
+Result<void> NodePropertyReader::ReadDoubleArray(StringView field, Array<double>& out) noexcept {
+    auto found = Find(field);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    if (!found.Value()) {
+        return Result<void>::Success();
+    }
+
+    auto array = ValueArrayReader::OpenField(*record_, *found.Value(), WireType::F64,
+                                             PropertyFieldMaxElements(*schema_, field));
+    if (!array) {
+        return Result<void>::Failure(array.Error());
+    }
+
+    for (uint32 index = 0; index < array.Value().Count(); ++index) {
+        auto value = array.Value().Elements().ReadF64();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        if (auto pushed = out.TryPushBack(value.Value()); !pushed) {
+            return pushed;
+        }
+    }
+
+    return array.Value().Finish();
+}
+
 Result<void> NodePropertyReader::ReadTextArray(StringView field, Array<StringView>& out) noexcept {
     auto found = Find(field);
     if (!found) {

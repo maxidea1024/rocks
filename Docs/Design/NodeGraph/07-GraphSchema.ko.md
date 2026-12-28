@@ -6,6 +6,7 @@
 class GraphSchema {   // 도메인이 구현. 상태 없음, 여러 스레드에서 읽기 가능
 public:
     virtual DomainId Domain() const = 0;
+    // 이미 준 번호의 뜻은 바뀌지 않는다. 노드 종류를 등록하는 스레드에서 끝에 더할 수 있다(개정 82).
     virtual const PinTypeTable& PinTypes() const = 0;
 
     // 연결 판정. 동기·빠름(화면 hover마다 호출). 문서는 읽기 전용 view로 받는다.

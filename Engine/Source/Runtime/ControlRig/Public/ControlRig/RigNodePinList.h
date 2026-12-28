@@ -7,6 +7,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <NodeGraph/NodeTypeDescriptor.h>
 
 namespace rocks {
 
@@ -24,6 +25,8 @@ class ROCKS_CONTROLRIG_API RigNodePinList {
 public:
     // 노드 하나의 핀 수의 상한이다.
     static constexpr usize MaxPins = 256;
+    // 문서에 보이는 핀 수의 상한이다. 성분의 핀도 세고 InOut은 둘로 센다.
+    static constexpr usize MaxDocumentPins = nodegraph::MaxPinsPerNode;
 
     explicit RigNodePinList(Allocator& allocator) noexcept : pins_(allocator), texts_(allocator) {
     }
@@ -40,11 +43,13 @@ public:
     }
 
     void Clear() noexcept {
+        documentPinCount_ = 0;
         pins_.Clear();
         texts_.Clear();
     }
 
 private:
+    usize documentPinCount_ = 0;
     Array<RigNodePin> pins_;
     // 글마다 따로 할당하므로 목록이 커져도 앞의 글이 옮겨지지 않는다.
     Array<Array<char>> texts_;
