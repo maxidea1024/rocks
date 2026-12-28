@@ -1,5 +1,6 @@
 // 디버그 표시와 억지로 정한 간격의 시험이다(Docs/Design/AnimationBudget 4장).
 #include "../Private/AnimationBudgetDebugText.h"
+#include "../Private/AnimationBudgetTrace.h"
 #include "AnimationBudgetScene.h"
 #include "AnimationBudgetTestCrowd.h"
 
@@ -37,7 +38,7 @@ TEST(AnimationBudgetDebug_ForcedRateReplacesThePlan) {
     crowd[4].priority.neverSkip = true;
     crowd[6].canReduceWork = true;
     crowd[4].canReduceWork = true;
-    crowd.Step(5);
+    crowd.Step(30);
     CHECK(crowd.stats.fullRate == 20);
 
     crowd.force.rate = 4;
@@ -63,6 +64,78 @@ TEST(AnimationBudgetDebug_ForcedRateReplacesThePlan) {
     crowd.force = {};
     crowd.Step();
     CHECK(crowd.stats.fullRate == 20 && crowd.stats.evaluated == 20);
+}
+
+// 예산이 모자라 드물게 계산하던 무리도, 긴 간격을 끄면 그 간격을 기다리지 않는다. 억지로 줄인
+// 일도 바로 되돌린다.
+TEST(AnimationBudgetDebug_ForcingLeavesNothingBehind) {
+    Crowd crowd;
+    crowd.parameters.budgetMs = 1.0f;
+    crowd.parameters.maxSkipRate = 4;
+    crowd.parameters.reducedWorkPressure = 100.0f;
+    crowd.parameters.allowEmergencyReduction = false;
+    crowd.AddMany(30, 0.1f);
+    for (AnimationBudgetEntry& entry : crowd.entries) {
+        entry.canReduceWork = true;
+    }
+
+    crowd.Step(60);
+    REQUIRE(crowd.stats.skipping > 0 && crowd.stats.reducedWork == 0);
+    crowd.force.rate = 255;
+    crowd.force.reducesWork = true;
+    crowd.Step(20);
+    CHECK(crowd.stats.skipping == 30 && crowd.stats.reducedWork == 30);
+
+    crowd.force = {};
+    crowd.Step();
+    CHECK(crowd.stats.reducedWork == 0);
+    bool wasEvaluated[30] = {};
+    for (int frame = 0; frame < 4; ++frame) {
+        for (uint32 index = 0; index < 30; ++index) {
+            CHECK(crowd[index].rate <= 4);
+            wasEvaluated[index] |= crowd[index].evaluatesPose;
+        }
+
+        crowd.Step();
+    }
+
+    for (const bool evaluated : wasEvaluated) {
+        CHECK(evaluated);
+    }
+}
+
+// 급한 상태라도 억지로 정한 동안에는 줄이지 않으므로 알리지 않는다.
+TEST(AnimationBudgetDebug_ForcingHidesTheEmergency) {
+    Crowd crowd;
+    crowd.parameters.budgetMs = 0.1f;
+    crowd.AddMany(100, 0.1f);
+    crowd.Step(200);
+    REQUIRE(crowd.stats.isEmergency);
+    crowd.force.rate = 2;
+    crowd.Step();
+    CHECK(!crowd.stats.isEmergency);
+    crowd.force = {};
+    crowd.Step();
+    CHECK(crowd.stats.isEmergency);
+}
+
+// 카운터는 프로세스에 하나라서, 예산을 끄거나 World가 내려가면 0으로 돌려놓는다.
+TEST(AnimationBudgetDebug_CountersEndWithTheBudget) {
+    BudgetScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(!scene.Add().IsNull() && !scene.Add().IsNull());
+    scene.Enable();
+    scene.Run();
+    CHECK(TracedPlannedCount() == 2);
+    scene.Budget().SetEnabled(false);
+    scene.Run();
+    CHECK(TracedPlannedCount() == 0);
+    scene.Enable();
+    scene.Run();
+    CHECK(TracedPlannedCount() == 2);
+    REQUIRE(scene.StartWorld([](WorldDesc&) noexcept {}));
+    scene.Run();
+    CHECK(TracedPlannedCount() == 0);
 }
 
 TEST(AnimationBudgetDebug_EntryTextShowsWhatTheMeshGets) {
@@ -106,6 +179,7 @@ TEST(AnimationBudgetDebug_SummaryWarnsOverTheBudget) {
     CHECK(batch.RunsOf(batch.Lines()[0])[0].color == Color::Red());
 }
 
+#if ROCKS_DEBUG_DRAWING
 // CVar로 켜면 묶음마다 한 번 적는다. 멈춘 World에서도 보인다.
 TEST(AnimationBudgetDebug_DrawsOneLabelForEveryGroup) {
     BudgetScene scene;
@@ -138,6 +212,9 @@ TEST(AnimationBudgetDebug_DrawsOneLabelForEveryGroup) {
     CHECK(texts->SourceBatch().Labels().Size() == 2);
 }
 
+#endif // ROCKS_DEBUG_DRAWING
+
+#if !ROCKS_BUILD_RELEASE
 // CVar의 간격이 World의 메시에 닿는다.
 TEST(AnimationBudgetDebug_ForcedRateComesFromTheConsole) {
     BudgetScene scene;
@@ -155,6 +232,28 @@ TEST(AnimationBudgetDebug_ForcedRateComesFromTheConsole) {
     scene.Run();
     CHECK(scene.CountFresh(mesh, 10) == 10);
 }
+
+// 세 변수가 저마다 자기 값을 정하고, 간격은 0부터 255까지다.
+TEST(AnimationBudgetDebug_ForceVariables) {
+    BudgetScene scene;
+    REQUIRE(scene.ready);
+    AnimationBudgetForce force = ReadAnimationBudgetForce();
+    CHECK(!force.IsActive() && !force.interpolates && !force.reducesWork);
+    REQUIRE(scene.settings.Assign("animation_budget.debug_force_rate", "255"));
+    CHECK(ReadAnimationBudgetForce().rate == 255);
+    (void)scene.settings.Assign("animation_budget.debug_force_rate", "256");
+    CHECK(ReadAnimationBudgetForce().rate == 255);
+    (void)scene.settings.Assign("animation_budget.debug_force_rate", "-1");
+    CHECK(ReadAnimationBudgetForce().rate >= 0);
+    REQUIRE(scene.settings.Assign("animation_budget.debug_force_interpolation", "true"));
+    force = ReadAnimationBudgetForce();
+    CHECK(force.interpolates && !force.reducesWork);
+    REQUIRE(scene.settings.Assign("animation_budget.debug_force_interpolation", "false") &&
+            scene.settings.Assign("animation_budget.debug_force_reduced_work", "true"));
+    force = ReadAnimationBudgetForce();
+    CHECK(!force.interpolates && force.reducesWork);
+}
+#endif // !ROCKS_BUILD_RELEASE
 
 } // namespace animation_budget_debug_tests_file
 } // namespace rocks::test

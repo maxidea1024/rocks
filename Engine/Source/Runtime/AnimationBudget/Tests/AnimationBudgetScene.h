@@ -14,6 +14,7 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <Gameplay/PlayerSceneView.h>
+#include <World/Debug/DebugTextSubsystem.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 
@@ -92,7 +93,8 @@ struct BudgetScene : StepRig<SlotRig> {
     bool StartWorld(Edit&& edit) noexcept {
         fixture.world.Reset();
         const WorldSubsystemType subsystems[] = {GameplayWorldSubsystem::Type(),
-                                                 AnimationBudgetSubsystem::Type()};
+                                                 AnimationBudgetSubsystem::Type(),
+                                                 DebugTextSubsystem::Type()};
         WorldDesc desc;
         desc.name = "AnimationBudget";
         desc.context = {0x42554447455431ull, 1};

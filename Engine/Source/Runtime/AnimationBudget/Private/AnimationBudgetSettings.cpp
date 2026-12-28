@@ -152,20 +152,20 @@ constinit CVar<bool> DebugDrawVar =
 constinit CVar<int32> DebugForceRateVar =
     cvar::Var("animation_budget.debug_force_rate", 0)
         .Help("Interval that every budgeted mesh uses instead of its own, in frames; 0 is off (UE "
-              "a.Budget.Debug.ForceRate).")
+              "a.Budget.Debug.Force.Rate).")
         .Range(0, MaxRate)
         .Cheat();
 
 constinit CVar<bool> DebugForceInterpolationVar =
     cvar::Var("animation_budget.debug_force_interpolation", false)
         .Help("Interpolates between the evaluations of animation_budget.debug_force_rate (UE "
-              "a.Budget.Debug.ForceInterpolation).")
+              "a.Budget.Debug.Force.Interp).")
         .Cheat();
 
 constinit CVar<bool> DebugForceReducedWorkVar =
     cvar::Var("animation_budget.debug_force_reduced_work", false)
         .Help("Reduces the work of every mesh while animation_budget.debug_force_rate is on (UE "
-              "a.Budget.Debug.ForceReducedWork).")
+              "a.Budget.Debug.Force.Reduced).")
         .Cheat();
 
 // 설정을 묶지 않은 스레드(도구와 시험)는 기본값을 쓴다.

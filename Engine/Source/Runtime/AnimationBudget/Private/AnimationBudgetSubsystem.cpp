@@ -118,6 +118,10 @@ void AnimationBudgetSubsystem::PostInitialize(World& world) noexcept {
 void AnimationBudgetSubsystem::PreDeinitialize(World& world) noexcept {
     static_cast<void>(world);
     state_->debugText.Detach();
+    if (isDistributing_) {
+        // 카운터는 프로세스에 하나라서, 예산을 켜지 않은 다음 World에 마지막 값이 남는다.
+        TraceAnimationBudget({});
+    }
 }
 
 void AnimationBudgetSubsystem::Deinitialize(World& world) noexcept {

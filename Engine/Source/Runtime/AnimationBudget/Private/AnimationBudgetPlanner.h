@@ -60,6 +60,9 @@ private:
     // frame.force가 정한 간격을 원하는 간격으로 한다. 바로 바뀐다.
     void ForceRates(Span<AnimationBudgetEntry> entries, const AnimationBudgetForce& force) noexcept;
 
+    // 억지로 정한 값을 끈 첫 프레임에 정한 간격으로 바로 돌아가고, 줄인 일을 모두 되돌린다.
+    void EndForcing(Span<AnimationBudgetEntry> entries) noexcept;
+
     // 일을 줄이거나 되돌린다.
     void UpdateReducedWork(Span<AnimationBudgetEntry> entries, const Frame& frame) noexcept;
 
@@ -86,6 +89,8 @@ private:
     float pressure_ = 0.0f;
     float framePressure_ = 0.0f;
     bool isEmergency_ = false;
+    // 앞 프레임에 간격을 억지로 정했다.
+    bool wasForced_ = false;
     int32 reducedWorkWait_ = 0;
 };
 

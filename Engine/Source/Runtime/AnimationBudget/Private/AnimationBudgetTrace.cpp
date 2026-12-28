@@ -28,4 +28,8 @@ void TraceAnimationBudget(const AnimationBudgetStats& stats) noexcept {
     BudgetPressureCounter.SetFloat(static_cast<double>(stats.pressure));
 }
 
+int64 TracedPlannedCount() noexcept {
+    return BudgetPlannedCounter.Value();
+}
+
 } // namespace rocks
