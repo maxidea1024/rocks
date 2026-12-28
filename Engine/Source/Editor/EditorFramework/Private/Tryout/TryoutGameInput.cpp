@@ -64,7 +64,16 @@ Result<void> TryoutGameInput::Attach(Engine& engine) noexcept {
         return Result<void>::Failure(made.Error());
     }
 
+    auto text = SharedPtr<TryoutTextInput>::TryMake(allocator_);
+    if (!text) {
+        return Result<void>::Failure(text.Error());
+    }
+
     auto created = made.Value()->Create();
+    if (created) {
+        created = made.Value()->App().SetTextInputService(text.Value());
+    }
+
     if (created) {
         created = viewports->Attach(*made.Value());
     }
@@ -74,6 +83,7 @@ Result<void> TryoutGameInput::Attach(Engine& engine) noexcept {
     }
 
     ui_ = Move(made.Value());
+    text_ = Move(text.Value());
     viewports_ = viewports;
     // 게임 화면은 초점 없이 시작한다(STD356).
     ui_->SetWindowFocused(false, false);
@@ -81,6 +91,13 @@ Result<void> TryoutGameInput::Attach(Engine& engine) noexcept {
 }
 
 void TryoutGameInput::Detach() noexcept {
+    if (text_) {
+        // 창과만 끊는다. 만들던 글자는 게임 UI를 지울 때 편집 칸이 초점을 잃으며 확정한다. 편집
+        // 칸이 text_를 더 오래 쥐어도 창에는 닿지 않는다.
+        text_->Disconnect(TryoutTextInput::Ending::Hold);
+        text_->SetView({});
+    }
+
     if (viewports_ != nullptr) {
         viewports_->Detach();
         viewports_ = nullptr;
@@ -88,6 +105,7 @@ void TryoutGameInput::Detach() noexcept {
 
     // 미룬 해체 대기열이 게임 화면 객체를 붙잡으므로 Engine보다 먼저 지운다.
     ui_.Reset();
+    text_.Reset();
     focusRequested_ = false;
 }
 
@@ -109,6 +127,10 @@ void TryoutGameInput::Open(GameInstanceClient& client,
     }
 
     if (view_) {
+        if (text_) {
+            text_->SetView(view_);
+        }
+
         view_->SetInput(this);
     }
 
@@ -124,9 +146,16 @@ void TryoutGameInput::Open(GameInstanceClient& client,
 }
 
 void TryoutGameInput::Close() noexcept {
+    ReleaseTextInput();
     if (view_) {
         // 초점과 잡기를 놓는 알림이 여기로 오지 않게 먼저 뗀다.
         view_->SetInput(nullptr);
+        if (text_) {
+            // 확정의 처리기가 초점을 되찾아 다시 이었을 수 있다.
+            text_->Disconnect(TryoutTextInput::Ending::Hold);
+            text_->SetView({});
+        }
+
         if (ui::Application* app = App(); app != nullptr) {
             app->ReleasePointerCaptures(*view_);
             if (focused_) {
@@ -170,6 +199,7 @@ void TryoutGameInput::Pump() noexcept {
         Array<input::InputEvent> events = Move(deferred_);
         deferred_ = Array<input::InputEvent>(allocator_);
         Filter(events.View());
+        CommitHeldText();
         SyncPlayers();
         UpdateMotors();
     }
@@ -558,11 +588,82 @@ void TryoutGameInput::OnViewFocusChanged(bool focused) noexcept {
             finger = {};
         }
 
+        ReleaseTextInput();
         Route(input::InputEvent::FocusLost());
         // 초점을 받을 다른 게임이 진동을 켜기 전에 끈다.
         if (!TakesGamepads()) {
             StopMotors();
         }
+    } else if (text_) {
+        text_->Connect();
+    }
+}
+
+bool TryoutGameInput::OnViewTextInput(uint32 record) noexcept {
+    if (!text_ || !text_->IsConnected()) {
+        return false;
+    }
+
+    // 다른 입력과 같은 차례로, 세션 안에서 처리한다.
+    Route(input::InputEvent::TextInputMethod(record));
+    return true;
+}
+
+void TryoutGameInput::OnViewArranged() noexcept {
+    if (text_) {
+        text_->NotifyViewArranged();
+    }
+}
+
+void TryoutGameInput::ReleaseTextInput() noexcept {
+    if (!text_) {
+        return;
+    }
+
+    // 미룬 입력보다 먼저 확정하면 차례가 어긋난다.
+    if (text_->IsConnected() && client_ != nullptr && !filtering_ && deferred_.IsEmpty()) {
+        const auto commit = [this]() noexcept {
+            // 처리기가 만든 입력은 미룬다.
+            filtering_ = true;
+            ui_->App().RunHoldingFocus(Delegate<void()>::CreateLambda(
+                [this]() noexcept { text_->Disconnect(TryoutTextInput::Ending::Commit); }));
+            filtering_ = false;
+        };
+        if (args_.session == nullptr) {
+            commit();
+            return;
+        }
+
+        const auto run = args_.session->RunInSession(
+            Delegate<void(Engine&)>::CreateLambda([&commit](Engine&) noexcept { commit(); }));
+        if (run) {
+            return;
+        }
+    }
+
+    text_->Disconnect(TryoutTextInput::Ending::Hold);
+}
+
+void TryoutGameInput::CommitHeldText() noexcept {
+    if (!text_ || !text_->HasHeld()) {
+        return;
+    }
+
+    const bool filtering = filtering_;
+    filtering_ = true;
+    ui_->App().RunHoldingFocus(
+        Delegate<void()>::CreateLambda([this]() noexcept { text_->CommitHeld(); }));
+    filtering_ = filtering;
+}
+
+void TryoutGameInput::SyncTextInput() noexcept {
+    if (!text_ || !text_->NeedsReconnect()) {
+        return;
+    }
+
+    ReleaseTextInput();
+    if (focused_) {
+        text_->Connect();
     }
 }
 
@@ -742,6 +843,8 @@ Result<void> TryoutGameInput::SetCursorPosition(float x, float y) noexcept {
 
 void TryoutGameInput::Sync() noexcept {
     ui::Application* app = App();
+    // 떼인 화면은 창에서 뗀다.
+    SyncTextInput();
     if (app == nullptr) {
         RestoreCursor();
         return;

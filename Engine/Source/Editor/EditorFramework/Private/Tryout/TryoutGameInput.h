@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TryoutGameView.h"
+#include "TryoutTextInput.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/Rect.h>
@@ -169,6 +170,8 @@ private:
     void OnViewFocusChanged(bool focused) noexcept override;
     void OnViewPointerCaptureLost(ui::PointerSource source, uint32 pointer) noexcept override;
     void OnViewHoverChanged(bool hovered) noexcept override;
+    bool OnViewTextInput(uint32 record) noexcept override;
+    void OnViewArranged() noexcept override;
 
     ui::Application* App() const noexcept;
     // 셸이 마우스를 잡아 주어야 하는지다. 단추를 누르고 있는 동안은 게임이 잡지 않았어도 놓음을
@@ -182,6 +185,13 @@ private:
     void Filter(Span<const input::InputEvent> events) noexcept;
     // 게임 UI로 거른다. 미룬 FocusLost 뒤에 초점을 되찾았으면 그 자리에서 게임 UI에 다시 알린다.
     Result<void> FilterThroughUi(Span<const input::InputEvent> events) noexcept;
+    // 게임의 편집 칸을 창의 IME에서 뗀다. 세션 안에서 돌 수 있으면 만들던 글자를 바로 확정하고,
+    // 바쁘면 확정만 미룬다(UiToolkit 53.19절). 이어져 있지 않아도 된다.
+    void ReleaseTextInput() noexcept;
+    // 미룬 확정을 한다. 세션 안에서 부른다.
+    void CommitHeldText() noexcept;
+    // 화면이 다른 창으로 옮겨 갔으면 그 창의 IME에 다시 잇는다.
+    void SyncTextInput() noexcept;
     // 플레이어의 화면 상태를 PlayerController에 맞춘다. 게임 프레임마다 한 번이다.
     void SyncPlayers() noexcept;
     // 초점을 막 얻은 누름 앞에 게임이 모르는 것을 채운다: 이미 눌린 수정키와 마우스 자리.
@@ -207,6 +217,8 @@ private:
     input::InputState state_;
     GameInputFilter filter_;
     UniquePtr<GameViewportUi> ui_;
+    // 게임 UI의 IME 서비스다. ui_와 함께 만들고 지운다.
+    SharedPtr<TryoutTextInput> text_;
     // ui_를 건 Subsystem이다(걸지 않았거나 뗐으면 null).
     GameViewportUiSubsystem* viewports_ = nullptr;
     GameInstanceClient* client_ = nullptr;

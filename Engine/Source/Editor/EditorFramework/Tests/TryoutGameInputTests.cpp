@@ -1,3 +1,4 @@
+#include "../../../Runtime/UiWorld/Tests/FixedTextShaper.h"
 #include "../../EditorBackend/Tests/TryoutSessionTestSupport.h"
 #include "../Private/Shell/ShellCommandSets.h"
 #include "../Private/Tryout/TryoutGameRunner.h"
@@ -5,19 +6,27 @@
 
 #include <Base/Compiler.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <Gameplay/GameInstance.generated.h>
+#include <Gameplay/GameInstance.h>
 #include <Gameplay/GameInstanceClient.h>
+#include <Gameplay/LocalPlayer.generated.h>
+#include <Gameplay/LocalPlayer.h>
 #include <PlatformWindow/Window.h>
 #include <TestSupport/Test.h>
 #include <UiCore/CursorService.h>
+#include <UiCore/TextInputService.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 #include <UiWorld/PlayerScreenUi.h>
 
 // Tryout 게임 화면 입력 시험이다(Docs/Design/RocksStrata 53.5절): 초점 없는 화면은 게임에 입력을
 // 주지 않음, 누름·이동·놓음·키가 다음 게임 프레임에 감, 마지막 단추를 놓을 때까지 잡음, 게임 UI의
 // 영구 capture가 커서를 잠그고 숨기고 가둠, Mouse Control이 모두 돌려줌, 게임 코드가 잡고 놓음을
-// Sync가 옮김, 셸이 capture를 잃음, 세션이 바쁘면 차례를 지켜 미룸, 닫으면 커서가 돌아옴.
+// Sync가 옮김, 셸이 capture를 잃음, 세션이 바쁘면 차례를 지켜 미룸, 닫으면 커서가 돌아옴. 게임의
+// 편집 칸은 화면이 초점을 가진 동안만 창의 IME와 이어진다(Docs/Design/UiToolkit 53.19절).
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace tryout_game_input_tests_file {
@@ -138,12 +147,16 @@ public:
             return Result<void>::Failure(busy ? ErrorCode::Busy : ErrorCode::NotReady);
         }
 
+        inside = true;
         run.Execute(*engine);
+        inside = false;
         return Result<void>::Success();
     }
 
     Engine* engine = nullptr;
     bool busy = false;
+    // RunInSession 안이다.
+    bool inside = false;
     uint32 calls = 0;
 };
 
@@ -685,6 +698,373 @@ TEST(TryoutGameInput_ClosingReturnsTheCursor) {
     REQUIRE(rig.Pointer(PointerEventType::Down, PressPoint));
     CHECK(!rig.HoldsMouse());
     rig.screen.Close();
+}
+
+// --- 게임 편집 칸의 IME ---
+
+namespace {
+
+constexpr float GameFontSize = 12.0f;
+// 창의 IME 기록이다. 하나는 글자를 만들기 시작하고, 하나는 글자를 확정한다.
+constexpr uint32 ComposeRecord = 1;
+constexpr uint32 CommitRecord = 2;
+constexpr char16_t ComposedCharacter = u'x';
+constexpr char16_t CommittedCharacter = u'k';
+
+// 셸 창의 IME 서비스를 대신한다. 창처럼 끄면 만들던 글자를 확정한다.
+class WindowTextProbe final : public ui::TextInputService {
+public:
+    void Activate(ui::TextInputContext& context) noexcept override {
+        active = &context;
+        ++activations;
+    }
+
+    void Deactivate(ui::TextInputContext& context) noexcept override {
+        if (active != &context) {
+            return;
+        }
+
+        if (context.IsComposing()) {
+            context.EndComposition();
+        }
+
+        active = nullptr;
+        ++deactivations;
+    }
+
+    void CancelComposition(ui::TextInputContext&) noexcept override {
+    }
+
+    void NotifyLayoutChanged(ui::TextInputContext&) noexcept override {
+        ++layoutChanges;
+    }
+
+    void Process(uint32 record) noexcept override {
+        ++processed;
+        if (active == nullptr) {
+            return;
+        }
+
+        ui::TextInputContext& context = *active;
+        uint32 begin = 0;
+        uint32 length = 0;
+        context.GetSelection(begin, length);
+        context.BeginComposition();
+        const char16_t* character =
+            record == ComposeRecord ? &ComposedCharacter : &CommittedCharacter;
+        context.SetText(begin, length, Span<const char16_t>(character, 1));
+        context.UpdateCompositionRange(begin, 1);
+        // 실제 창처럼 caret을 넣은 글자 뒤에 둔다.
+        context.SetSelection(begin + 1, 0);
+        if (record == CommitRecord) {
+            context.EndComposition();
+        }
+    }
+
+    ui::TextInputContext* active = nullptr;
+    uint32 activations = 0;
+    uint32 deactivations = 0;
+    uint32 layoutChanges = 0;
+    uint32 processed = 0;
+};
+
+// 게임 화면 전체를 덮는 편집 칸이 게임 UI의 초점을 쥔 Tryout이다. 셸 초점은 아직 없다.
+struct TextRig : InputRig {
+    explicit TextRig(const TryoutGameInputArgs& input = {}) noexcept : InputRig(input) {
+    }
+
+    ~TextRig() {
+        RemoveEditor();
+    }
+
+    bool StartText(StringView text = {}) noexcept {
+        if (!Start(true)) {
+            return false;
+        }
+
+        auto madeWindow = SharedPtr<WindowTextProbe>::TryMake(env.allocator);
+        auto madeShaper = SharedPtr<ui::FixedTextShaper>::TryMake(env.allocator, env.allocator);
+        if (!madeWindow || !madeShaper) {
+            return false;
+        }
+
+        window = madeWindow.Value();
+        auto made = SharedPtr<ui::EditableText>::TryMake(env.allocator, env.allocator,
+                                                         madeShaper.Value(), ui::Platform{}, false);
+        if (!app.SetTextInputService(window) || !made ||
+            !made.Value()->Initialize(text, GameFontSize)) {
+            return false;
+        }
+
+        editor = made.Value();
+        ui::CanvasSlot slot;
+        slot.offset = Vec4(0.0f, 0.0f, ViewSize.x, ViewSize.y);
+        GameViewportUi& game = *Input().Viewport();
+        if (!game.FullScreenLayer()->TryAddSlot(editor, slot) ||
+            !game.App().UpdatePaintCache(ui::Geometry::Root(ViewSize, {}), 1.0f)) {
+            return false;
+        }
+
+        return FocusEditor() && Frame();
+    }
+
+    // 게임이 편집 칸에 초점을 준다.
+    bool FocusEditor() noexcept {
+        GameViewportUi& game = *Input().Viewport();
+        ObjectHandle player;
+        const auto mode =
+            session.Client()->WithInstance([&player](GameInstance& instance) noexcept {
+                player = instance.LocalPlayerAt(0);
+                return instance.WithLocalPlayer(player, [](LocalPlayer& local) noexcept {
+                    return local.GetSubsystem<PlayerScreenUi>()->SetInputMode(InputModeGameAndUi{});
+                });
+            });
+        const auto user = game.PlayerUser(player);
+        return mode && user && game.App().SetFocus(user.Value(), editor).IsOk();
+    }
+
+    void RemoveEditor() noexcept {
+        if (editor && Input().Viewport() != nullptr) {
+            (void)Input().Viewport()->FullScreenLayer()->RemoveChild(*editor);
+        }
+
+        editor = {};
+    }
+
+    bool FocusView() noexcept {
+        return app.SetFocus(0, *view).IsOk();
+    }
+
+    bool LeaveView() noexcept {
+        return app.SetFocus(0, SharedPtr<ui::Element>{}).IsOk();
+    }
+
+    SharedPtr<WindowTextProbe> window;
+    SharedPtr<ui::EditableText> editor;
+};
+
+} // namespace
+
+// 게임의 편집 칸은 화면이 셸 초점을 가진 동안만 창과 이어진다. 화면이 초점을 잃으면 만들던 글자를
+// 확정한다.
+TEST(TryoutGameInput_TextFollowsTheFocusOfTheView) {
+    TextRig rig;
+    REQUIRE(rig.StartText());
+    // 게임이 먼저 초점을 주었다. 에디터의 글자가 게임에 들어가지 않는다.
+    CHECK(rig.window->activations == 0 && rig.window->active == nullptr);
+    REQUIRE(rig.app.ProcessTextInput(CommitRecord));
+    CHECK(rig.editor->GetText() == "" && rig.window->processed == 1);
+
+    REQUIRE(rig.FocusView());
+    CHECK(rig.window->activations == 1 && rig.window->active != nullptr);
+    CHECK(rig.window->active != rig.editor.Get());
+    REQUIRE(rig.app.ProcessTextInput(ComposeRecord));
+    CHECK(rig.editor->IsComposing() && rig.window->processed == 2);
+
+    REQUIRE(rig.LeaveView());
+    CHECK(!rig.editor->IsComposing() && rig.editor->GetText() == "x");
+    CHECK(rig.window->deactivations == 1 && rig.window->active == nullptr);
+
+    // 잃은 초점은 게임의 편집 칸도 놓는다. 되찾은 화면에서 게임이 다시 주면 잇는다.
+    REQUIRE(rig.FocusView());
+    CHECK(rig.window->activations == 1 && rig.window->active == nullptr);
+    REQUIRE(rig.FocusEditor());
+    CHECK(rig.window->activations == 2);
+    REQUIRE(rig.app.ProcessTextInput(CommitRecord));
+    CHECK(rig.editor->GetText() == "xk");
+
+    // 게임이 편집 칸의 초점을 놓으면 화면이 초점을 가졌어도 끊는다.
+    rig.RemoveEditor();
+    CHECK(rig.window->active == nullptr);
+}
+
+// 글자 자리는 게임 화면 픽셀에서 창 좌표로, 점은 거꾸로 옮긴다.
+TEST(TryoutGameInput_TextBoundsAreInWindowSpace) {
+    constexpr float LayoutScale = 2.0f;
+    constexpr Vec2 Offset{40.0f, 60.0f};
+    TextRig rig;
+    REQUIRE(rig.StartText("abc"));
+    REQUIRE(rig.FocusView());
+    REQUIRE(rig.window->active != nullptr);
+
+    // 화면 픽셀은 배치 단위의 두 배이고, 화면은 창의 Offset에 배치 단위 그대로 그려진다.
+    ui::Geometry area = ui::Geometry::Root(ViewSize, {});
+    area.layout.m00 = LayoutScale;
+    area.layout.m11 = LayoutScale;
+    area.render.tx = Offset.x;
+    area.render.ty = Offset.y;
+    const uint32 before = rig.window->layoutChanges;
+    REQUIRE(rig.view->Arrange(area));
+    CHECK(rig.window->layoutChanges > before);
+
+    Box2<float> pixels;
+    Box2<float> moved;
+    REQUIRE(rig.editor->GetTextBounds(1, 1, pixels));
+    REQUIRE(rig.window->active->GetTextBounds(1, 1, moved));
+    CHECK(moved.min.Equals(pixels.min / LayoutScale + Offset, 0.01f));
+    CHECK(moved.max.Equals(pixels.max / LayoutScale + Offset, 0.01f));
+    REQUIRE(rig.editor->GetScreenBounds(pixels));
+    REQUIRE(rig.window->active->GetScreenBounds(moved));
+    CHECK(moved.max.Equals(pixels.max / LayoutScale + Offset, 0.01f));
+
+    REQUIRE(rig.editor->GetTextBounds(2, 1, pixels));
+    const Vec2 inside = pixels.min + Vec2(1.0f, 1.0f);
+    const auto expected = rig.editor->GetCharacterIndexFromPoint(inside);
+    const auto found =
+        rig.window->active->GetCharacterIndexFromPoint(inside / LayoutScale + Offset);
+    REQUIRE(expected && found);
+    CHECK(found.Value() == expected.Value());
+}
+
+// 기록은 다른 입력과 같은 차례로 세션 안에서 처리된다.
+TEST(TryoutGameInput_TextKeepsOrderInsideTheSession) {
+    SessionProbe host;
+    uint32 changes = 0;
+    bool inSession = false;
+    TextRig rig({.session = &host});
+    REQUIRE(rig.StartText());
+    host.engine = rig.session.GetEngine();
+    REQUIRE(rig.FocusView());
+    rig.editor->SetOnTextChanged(Delegate<void(StringView)>::CreateLambda(
+        [&host, &changes, &inSession](StringView) noexcept {
+            ++changes;
+            inSession = host.inside;
+        }));
+    REQUIRE(rig.app.ProcessTextInput(CommitRecord));
+    CHECK(changes == 1 && inSession && rig.editor->GetText() == "k");
+
+    // 바쁘면 뒤따르는 키와 함께 미룬다. Left가 먼저 처리되면 caret이 1에서 끝난다.
+    host.busy = true;
+    REQUIRE(rig.app.ProcessTextInput(CommitRecord));
+    REQUIRE(rig.SendKey(InputEvent::KeyDown(Key::Left)));
+    CHECK(changes == 1 && rig.window->processed == 1);
+    host.busy = false;
+    REQUIRE(rig.Frame());
+    CHECK(changes == 2 && rig.window->processed == 2 && rig.editor->GetText() == "kk");
+    uint32 begin = 0;
+    uint32 length = 0;
+    rig.editor->GetSelection(begin, length);
+    CHECK(begin == 1 && length == 0);
+    rig.RemoveEditor();
+}
+
+// 세션이 바쁜 동안 초점을 잃으면 창과는 바로 끊고, 확정은 다음 게임 프레임에 한다.
+TEST(TryoutGameInput_TextCommitWaitsForABusySession) {
+    SessionProbe host;
+    uint32 changes = 0;
+    TextRig rig({.session = &host});
+    REQUIRE(rig.StartText());
+    host.engine = rig.session.GetEngine();
+    REQUIRE(rig.FocusView());
+    rig.editor->SetOnTextChanged(
+        Delegate<void(StringView)>::CreateLambda([&changes](StringView) noexcept { ++changes; }));
+    REQUIRE(rig.app.ProcessTextInput(ComposeRecord));
+    REQUIRE(rig.editor->IsComposing());
+
+    host.busy = true;
+    REQUIRE(rig.LeaveView());
+    CHECK(rig.window->active == nullptr && rig.window->deactivations == 1);
+    CHECK(changes == 0 && rig.editor->IsComposing());
+    // 그사이 되찾은 초점은 확정하기 전에 잇지 않는다.
+    REQUIRE(rig.FocusView());
+    CHECK(rig.window->active == nullptr && rig.window->activations == 1);
+    host.busy = false;
+    REQUIRE(rig.Frame());
+    CHECK(changes == 1 && !rig.editor->IsComposing() && rig.editor->GetText() == "x");
+    REQUIRE(rig.FocusEditor());
+    CHECK(rig.window->active != nullptr && rig.window->activations == 2);
+
+    // 되찾지 않으면 확정만 한다.
+    REQUIRE(rig.app.ProcessTextInput(ComposeRecord));
+    host.busy = true;
+    REQUIRE(rig.LeaveView());
+    host.busy = false;
+    REQUIRE(rig.Frame());
+    CHECK(changes == 2 && rig.editor->GetText() == "xx" && rig.window->active == nullptr);
+    rig.RemoveEditor();
+}
+
+// 초점을 잃으며 확정한 글자의 처리기가 편집 칸을 버려도 된다.
+TEST(TryoutGameInput_TextHandlerMayReleaseTheEditor) {
+    uint32 changes = 0;
+    bool alive = false;
+    TextRig rig;
+    REQUIRE(rig.StartText());
+    REQUIRE(rig.FocusView());
+    const WeakPtr<ui::EditableText> watched(rig.editor);
+    rig.editor->SetOnTextChanged(Delegate<void(StringView)>::CreateLambda(
+        [&rig, &watched, &changes, &alive](StringView) noexcept {
+            ++changes;
+            rig.RemoveEditor();
+            alive = static_cast<bool>(watched.Lock());
+        }));
+    REQUIRE(rig.app.ProcessTextInput(ComposeRecord));
+    REQUIRE(rig.LeaveView());
+    CHECK(changes == 1 && alive);
+    CHECK(!watched.Lock() && rig.window->active == nullptr);
+    REQUIRE(rig.FocusView());
+    CHECK(rig.window->activations == 1);
+}
+
+// 바쁜 동안 창의 서비스가 바뀌면 다음 게임 프레임에 확정하고 새 서비스와 잇는다. 편집 칸은 초점을
+// 그대로 쥔다.
+TEST(TryoutGameInput_TextReconnectWaitsForABusySession) {
+    SessionProbe host;
+    TextRig rig({.session = &host});
+    REQUIRE(rig.StartText());
+    host.engine = rig.session.GetEngine();
+    REQUIRE(rig.FocusView());
+    REQUIRE(rig.app.ProcessTextInput(ComposeRecord));
+    auto next = SharedPtr<WindowTextProbe>::TryMake(rig.env.allocator);
+    REQUIRE(next);
+    REQUIRE(rig.app.SetTextInputService(next.Value()));
+
+    host.busy = true;
+    rig.Input().Sync();
+    CHECK(rig.window->active == nullptr && next.Value()->active == nullptr);
+    CHECK(rig.editor->IsComposing());
+    REQUIRE(rig.Frame());
+    CHECK(!rig.editor->IsComposing() && rig.editor->GetText() == "x");
+    CHECK(next.Value()->active != nullptr && next.Value()->activations == 1);
+    host.busy = false;
+    rig.RemoveEditor();
+}
+
+// 화면이 다른 창으로 옮겨 가면 그 창과 잇고, 닫으면 끊는다.
+TEST(TryoutGameInput_TextFollowsTheWindowOfTheView) {
+    TextRig rig;
+    REQUIRE(rig.StartText());
+    REQUIRE(rig.FocusView());
+    REQUIRE(rig.app.ProcessTextInput(ComposeRecord));
+
+    // 화면이 초점을 쥔 채 창의 서비스가 바뀌었다.
+    auto next = SharedPtr<WindowTextProbe>::TryMake(rig.env.allocator);
+    REQUIRE(next);
+    REQUIRE(rig.app.SetTextInputService(next.Value()));
+    REQUIRE(rig.Frame());
+    CHECK(rig.window->active == nullptr && rig.window->deactivations == 1);
+    CHECK(rig.editor->GetText() == "x");
+    CHECK(next.Value()->active != nullptr && next.Value()->activations == 1);
+
+    // 화면을 새 창으로 옮긴다.
+    auto third = SharedPtr<WindowTextProbe>::TryMake(rig.env.allocator);
+    REQUIRE(third);
+    ui::Application other(rig.env.allocator);
+    REQUIRE(other.SetTextInputService(third.Value()));
+    rig.app.SetRoot({});
+    CHECK(next.Value()->active == nullptr);
+    other.SetRoot(rig.view);
+    REQUIRE(rig.view->Arrange(ui::Geometry::Root(ViewSize, {})));
+    REQUIRE(rig.Frame());
+    CHECK(third.Value()->active == nullptr);
+    REQUIRE(other.SetFocus(0, *rig.view));
+    REQUIRE(rig.FocusEditor());
+    CHECK(third.Value()->active != nullptr);
+    REQUIRE(other.ProcessTextInput(ComposeRecord));
+
+    rig.screen.Close();
+    CHECK(third.Value()->active == nullptr && rig.editor->GetText() == "xx");
+    other.SetRoot({});
 }
 
 } // namespace tryout_game_input_tests_file

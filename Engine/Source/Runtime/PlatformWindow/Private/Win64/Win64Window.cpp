@@ -1298,7 +1298,11 @@ public:
 
         inputMethodOverflowed_ = false;
         textServicesOverflowed_ = false;
-        (void)textInput_.Deactivate(client);
+        if (!textInput_.Deactivate(client)) {
+            // 확정의 처리기가 다른 칸을 켰다. 그 문맥의 IME를 건드리지 않는다.
+            return;
+        }
+
         AssociateInputMethod(true);
         RefreshInputMethodContext();
     }
