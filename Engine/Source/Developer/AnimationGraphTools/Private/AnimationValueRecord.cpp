@@ -1,6 +1,7 @@
 #include "AnimationValueRecord.h"
 
 #include <AnimationGraph/AnimationGraphValue.generated.h>
+#include <AnimationGraph/AnimationNodeKeys.h>
 #include <AnimationGraph/AnimationNodeRegistry.h>
 #include <Base/NumericLimits.h>
 #include <Meta/GeneratedType.h>
@@ -118,6 +119,16 @@ Result<StringView> ReadNodeText(const nodegraph::GraphNode& node, const Animatio
 }
 
 } // namespace
+
+bool ReadsAnimationStateMachine(StringView nodeKey) noexcept {
+    return nodeKey == AnimationStateSecondsNodeKey || ReadsAnimationState(nodeKey);
+}
+
+bool ReadsAnimationState(StringView nodeKey) noexcept {
+    return nodeKey == AnimationStateWeightNodeKey ||
+           nodeKey == AnimationStateRemainingSecondsNodeKey ||
+           nodeKey == AnimationStateRemainingFractionNodeKey;
+}
 
 Result<StringView> ReadAnimationNodeName(const nodegraph::GraphNode& node,
                                          const AnimationNodeType& type,

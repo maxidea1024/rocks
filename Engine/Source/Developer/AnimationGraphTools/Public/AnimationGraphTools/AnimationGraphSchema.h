@@ -50,6 +50,15 @@ public:
     Result<void> DescribeNodeTitle(const nodegraph::GraphReadView& view,
                                    const nodegraph::GraphNode& node, Allocator& allocator,
                                    nodegraph::GraphNodeTitle& out) const noexcept override;
+    // 상태 기계, 상태, 분기점, 별칭, 저장한 자세, 부르는 노드의 이름이다(16.3절).
+    Result<bool> ReadNodeName(const nodegraph::GraphReadView& view,
+                              const nodegraph::GraphNode& node, Allocator& allocator,
+                              String& out) const noexcept override;
+    // 이름을 고치면 저장한 자세를 읽는 노드와 상태를 읽는 값 노드도 새 이름을 가리킨다.
+    Result<nodegraph::NodeNameCheck>
+    BuildNodeRename(const nodegraph::GraphReadView& view, const nodegraph::Graph& graph,
+                    const nodegraph::GraphNode& node, StringView name, Allocator& allocator,
+                    nodegraph::GraphCommandList& out) const noexcept override;
     Result<void> DescribePinValue(const nodegraph::GraphPinValueQuery& query,
                                   nodegraph::GraphPinValueInfo& out) const noexcept override;
     Result<void> DecodePinValue(const nodegraph::GraphPinValueQuery& query,

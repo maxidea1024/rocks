@@ -34,6 +34,12 @@ Result<AnimationGraphValue> ReadAnimationGraphValue(AnimationValueType type,
                                                     Span<const uint8> record, NamePool& names,
                                                     Allocator& allocator) noexcept;
 
+// 속성 machine으로 상태 기계를 가리키는 값 노드인지다.
+bool ReadsAnimationStateMachine(StringView nodeKey) noexcept;
+
+// 그 가운데 속성 state로 상태도 가리키는 노드인지다.
+bool ReadsAnimationState(StringView nodeKey) noexcept;
+
 // 저장한 자세, 읽기, 파라미터 노드의 속성에 있는 이름이다. 노드의 바이트를 가리킨다.
 //
 // 오류: 속성을 읽을 수 없음, 할당 실패.

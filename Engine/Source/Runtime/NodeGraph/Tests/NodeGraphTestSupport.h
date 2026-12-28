@@ -382,8 +382,16 @@ public:
             return Result<void>::Failure(titleError);
         }
 
-        if (auto base = GraphSchema::DescribeNodeTitle(view, node, allocator, out); !base) {
+        auto base = extension != nullptr
+                        ? extension->DescribeNodeTitle(view, node, allocator, out)
+                        : GraphSchema::DescribeNodeTitle(view, node, allocator, out);
+        if (!base) {
             return base;
+        }
+
+        // extension이 정한 이름은 시험이 정한 제목이 없을 때 남는다.
+        if (nodeTitle.IsEmpty() && !out.name.IsEmpty()) {
+            return Result<void>::Success();
         }
 
         if (auto named = out.name.TryAssign(nodeTitle); !named) {
@@ -393,7 +401,24 @@ public:
         return out.details.TryAssign(nodeDetails);
     }
 
-    // 하위 그래프를 가진 노드 종류의 규칙이다(NodeGraphMachineTestSupport.h). null이면 기본이다.
+    // 이름 hook이다(NodeGraphNameTestSupport.h). extension이 있으면 그쪽에 맡긴다.
+    Result<bool> ReadNodeName(const GraphReadView& view, const GraphNode& node,
+                              Allocator& allocator, String& out) const noexcept override {
+        return extension != nullptr ? extension->ReadNodeName(view, node, allocator, out)
+                                    : GraphSchema::ReadNodeName(view, node, allocator, out);
+    }
+
+    Result<NodeNameCheck> BuildNodeRename(const GraphReadView& view, const Graph& graph,
+                                          const GraphNode& node, StringView name,
+                                          Allocator& allocator,
+                                          GraphCommandList& out) const noexcept override {
+        return extension != nullptr
+                   ? extension->BuildNodeRename(view, graph, node, name, allocator, out)
+                   : GraphSchema::BuildNodeRename(view, graph, node, name, allocator, out);
+    }
+
+    // 도메인마다 다른 노드 종류의 규칙이다(NodeGraphMachineTestSupport.h,
+    // NodeGraphNameTestSupport.h). null이면 기본이다.
     const GraphSchema* extension = nullptr;
     StringView nodeTitle;
     StringView nodeDetails;

@@ -27,12 +27,6 @@ StringView PoseSpaceMessage(AnimationPoseRule rule) noexcept {
     }
 }
 
-bool IsStateValueKey(StringView key) noexcept {
-    return key == AnimationStateSecondsNodeKey || key == AnimationStateWeightNodeKey ||
-           key == AnimationStateRemainingSecondsNodeKey ||
-           key == AnimationStateRemainingFractionNodeKey;
-}
-
 } // namespace
 
 Result<void> AnimationGraphCompilation::CheckNodes() noexcept {
@@ -105,7 +99,7 @@ Result<void> AnimationGraphCompilation::CheckNodes() noexcept {
             }
         }
 
-        if (IsStateValueKey(type.key)) {
+        if (ReadsAnimationStateMachine(type.key)) {
             if (auto checked = CheckStateValue(index); !checked) {
                 return checked;
             }

@@ -33,6 +33,14 @@ public:
     virtual Result<void> FitNewNodeToPin(const NodeTypeDescriptor&, const PinDescriptor& from,
                                          Allocator&, Array<uint8>& properties) const;
 
+    // 화면에서 고칠 수 있는 이름을 읽고(기본: 없음), 새 이름을 검사해 고치는 명령을 만든다
+    // (기본: Unsupported — 11.4.21절 GD-V160)
+    virtual Result<bool> ReadNodeName(const GraphReadView&, const GraphNode&, Allocator&,
+                                      String& out) const;
+    virtual Result<NodeNameCheck> BuildNodeRename(const GraphReadView&, const Graph&,
+                                                  const GraphNode&, StringView name, Allocator&,
+                                                  GraphCommandList& out) const;
+
     // 노드마다 따로 정하는 속성의 최상위 필드 도구 이름(파라미터 이름·id 등 — 개정 43). 세부 보기가
     // 이 필드에는 되돌리기 화살표를 내지 않는다. 기본: 없음
     virtual Span<const StringView> NodeIdentityFields(const NodeTypeDescriptor&) const;
@@ -63,7 +71,7 @@ public:
 // (CanConnect·Validate — NG1, CanPasteNode·AllowExternalEdgeReconnect — NG2, CreateDefaultNodes — NG1,
 // CollectMenuEntries·BuildDropCommands — NG5, FindPassThroughPins — NG5f2, WriteNewNodeProperties — 개정 40,
 // NodeIdentityFields — 개정 43, AdjustPastedNodes — 개정 74,
-// FitNewNodeToPin — 개정 76).
+// FitNewNodeToPin — 개정 76, ReadNodeName·BuildNodeRename — 개정 83).
 
 enum class ConnectAction : uint8 {
     Deny, Make, MakeReplacingInput, MakeReplacingOutput, MakeReplacingBoth,
