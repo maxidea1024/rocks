@@ -238,6 +238,36 @@ TEST(TerrainTools_CookedComponentRefusals) {
         CHECK(cookServer(input) == expected);
     }
 
+    // 스크립트 brush의 결과가 낡은 채 저장한 component다. 낡은 까닭이 무엇이든 쿠킹하지 않는다.
+    // 맞는 결과는 막지 않는다.
+    for (usize step = 0; step < 3; ++step) {
+        const bool isStale = step > 0;
+        CHECK(scene.data.GetWorld().With<TerrainComponent>(
+            scene.data.components[1], [&](TerrainComponent& component) noexcept {
+                TerrainBrushStageData stage;
+                stage.layer = Guid{62, 1};
+                stage.heightState.bytes[0] = 1;
+                stage.staleInputs =
+                    step == 1 ? TerrainMergeKind::Heightmap : TerrainMergeKind::None;
+                stage.staleStates =
+                    step == 2 ? TerrainMergeKind::Weightmap : TerrainMergeKind::None;
+                REQUIRE(component.EditData() != nullptr);
+                component.EditData()->merged.brushStages.Clear();
+                REQUIRE(component.EditData()->merged.brushStages.TryPushBack(Move(stage)));
+            }));
+        input = scene.Input(1);
+        const ErrorCode expected = isStale ? ErrorCode::NotReady : ErrorCode::None;
+        auto cooked = scene.Cook(input, out);
+        CHECK((cooked ? ErrorCode::None : cooked.Error()) == expected);
+        CHECK(cookServer(input) == expected);
+    }
+
+    CHECK(scene.data.GetWorld().With<TerrainComponent>(
+        scene.data.components[1], [](TerrainComponent& component) noexcept {
+            REQUIRE(component.EditData() != nullptr);
+            component.EditData()->merged.brushStages.Clear();
+        }));
+
     REQUIRE(scene.data.Subsystem().RequestFullMerge(DataGuid, TerrainMergeKind::Heightmap));
     input = scene.Input(1);
     CHECK(scene.Cook(input, out).Error() == ErrorCode::NotReady);

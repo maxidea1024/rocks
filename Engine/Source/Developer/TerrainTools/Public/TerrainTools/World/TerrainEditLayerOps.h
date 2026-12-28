@@ -123,12 +123,14 @@ CanSetTerrainEditLayerAlpha(World& world, ObjectHandle terrain, const Guid& laye
                             TerrainToolTargetType type) noexcept;
 
 // layer를 바로 아래 layer로 합치기 상태다(NotEnoughLayers·FirstLayer·CannotCollapseTo·
-// CannotBeCollapsedAway·TopLocked·BottomLocked 순 — UE CanCollapseLayer. brush 검사는 TN15).
+// CannotBeCollapsedAway·TopLocked·BottomLocked·TopHasBrushes·BottomHasBrushes 순 — UE
+// CanCollapseLayer).
 ROCKS_TERRAINTOOLS_API Result<TerrainEditLayerRefusal>
 CanCollapseTerrainEditLayer(World& world, ObjectHandle terrain, const Guid& layer) noexcept;
 
 // 모든 layer를 첫 layer로 합치기 상태다(NotEnoughLayers·첫 layer의 CannotBeCollapsedAway·잠긴
-// layer가 있으면 Locked — UE CanCollapseAllLayers).
+// layer가 있으면 Locked — UE CanCollapseAllLayers). 스크립트 brush의 결과가 없거나 낡았으면
+// BrushesUpdating이다(18.9절).
 ROCKS_TERRAINTOOLS_API Result<TerrainEditLayerRefusal>
 CanCollapseAllTerrainEditLayers(World& world, ObjectHandle terrain) noexcept;
 

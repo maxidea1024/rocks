@@ -282,7 +282,7 @@ TEST(TerrainResizeMode_RefusalTexts) {
     for (const TerrainResizeRefusal refusal :
          {TerrainResizeRefusal::Empty, TerrainResizeRefusal::InvalidGrid,
           TerrainResizeRefusal::InvalidSize, TerrainResizeRefusal::TooLarge,
-          TerrainResizeRefusal::NothingLeft}) {
+          TerrainResizeRefusal::NothingLeft, TerrainResizeRefusal::BrushesUpdating}) {
         CHECK(!TerrainResizeRefusalText(refusal).IsEmpty());
     }
 

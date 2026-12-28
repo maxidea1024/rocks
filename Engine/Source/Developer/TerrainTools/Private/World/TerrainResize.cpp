@@ -5,6 +5,7 @@
 
 #include "../Edit/TerrainObjectFields.h"
 #include "../Patch/TerrainUnloadedPatches.h"
+#include "../ScriptBrush/TerrainPendingBrushes.h"
 #include "../Spline/TerrainSplineCopy.h"
 #include "../TerrainToolsLog.h"
 #include "TerrainComponentPlacer.h"
@@ -171,6 +172,9 @@ StringView ResizeReason(TerrainResizeRefusal refusal) noexcept {
         return "it would have too many components per side";
     case TerrainResizeRefusal::NothingLeft:
         return "no component would be left";
+    case TerrainResizeRefusal::BrushesUpdating:
+        return "its script brushes have not finished updating; wait for them, or hide or detach "
+               "the ones that fail";
     }
 
     return "";
@@ -299,6 +303,15 @@ Result<TerrainResizeRefusal> CheckTerrainResize(World& world, const Guid& terrai
     const int32 limit = TerrainSizing::MaxComponentCount(next.ComponentSizeQuads());
     if (next.componentCountX > limit || next.componentCountY > limit) {
         return CheckResult::Success(TerrainResizeRefusal::TooLarge);
+    }
+
+    auto isPending = HasPendingTerrainBrushes(world, *info);
+    if (!isPending) {
+        return CheckResult::Failure(isPending.Error());
+    }
+
+    if (isPending.Value()) {
+        return CheckResult::Success(TerrainResizeRefusal::BrushesUpdating);
     }
 
     // 넓히거나 다시 샘플하면 옛 component가 모두 새 칸에 든다.

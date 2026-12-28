@@ -84,6 +84,10 @@ constexpr TextLiteral ResizeNoticeNothing =
     Loc("TerrainEditor.Resize.NothingLeft",
         "No component of this terrain would be left after clipping it. Choose another resize "
         "mode.");
+constexpr TextLiteral ResizeNoticeBrushes =
+    Loc("TerrainEditor.Resize.BrushesUpdating",
+        "The script brushes of this terrain have not finished updating. Wait for them, or hide or "
+        "remove the ones that fail.");
 constexpr TextLiteral ResizeNoticeNoRegions =
     Loc("TerrainEditor.Resize.NoRegions",
         "This level uses world streaming, but the terrain has no regions, so all of it stays "
@@ -472,6 +476,8 @@ Text TerrainResizeRefusalText(TerrainResizeRefusal refusal) noexcept {
         return Text(ResizeNoticeTooLarge);
     case TerrainResizeRefusal::NothingLeft:
         return Text(ResizeNoticeNothing);
+    case TerrainResizeRefusal::BrushesUpdating:
+        return Text(ResizeNoticeBrushes);
     case TerrainResizeRefusal::None:
     case TerrainResizeRefusal::SameSize:
         break;

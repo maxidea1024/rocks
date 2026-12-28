@@ -49,9 +49,9 @@ struct TerrainPatchBase {
 //
 // 오류: 지형의 묶음을 열지 못한 오류, place의 layer가 없거나 지형에 component가 없으면 NotFound,
 // 앞선 패치의 텍스처를 읽지 못한 오류, 칠 layer의 섞기 값을 찾지 못한 오류, 할당 실패.
-Result<TerrainPatchBase> ReadTerrainPatchBase(World& world, const Guid& terrainGuid,
-                                              const TerrainPatchBaseRequest& request,
-                                              TerrainPaintLayerSource& paintLayers) noexcept;
+ROCKS_TERRAINTOOLS_API Result<TerrainPatchBase>
+ReadTerrainPatchBase(World& world, const Guid& terrainGuid, const TerrainPatchBaseRequest& request,
+                     TerrainPaintLayerSource& paintLayers) noexcept;
 
 } // namespace rocks
 

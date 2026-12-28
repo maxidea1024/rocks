@@ -118,7 +118,8 @@ Result<IntRect> TerrainLayerHeights::Write(TerrainWorldEdit& edit) const noexcep
 
         if (layerIndex_ > 0) {
             const Guid& belowGuid = edit.LayerAt(layerIndex_ - 1).state.layerGuid;
-            if (auto read = edit.ReadCombinedHeights(belowGuid, vertices, below.heights.View());
+            if (auto read = edit.ReadCombinedHeights(belowGuid, vertices, below.heights.View(),
+                                                     TerrainCombinedEnd::LayerResult);
                 !read) {
                 return WriteResult::Failure(read.Error());
             }

@@ -6,6 +6,7 @@
 
 #include "../Edit/TerrainEditDataInternal.h"
 #include "../Patch/TerrainPatchInputs.h"
+#include "../ScriptBrush/TerrainBrushStageInputs.h"
 #include "../TerrainToolsLog.h"
 #include "TerrainWorldMergeInputs.h"
 #include "TerrainWorldMergeState.h"
@@ -254,6 +255,7 @@ void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept {
     TerrainWorldEdit& edit = state.edit;
     Array<TerrainHeightMergeLayer> layers(TerrainAllocator());
     TerrainPatchInputs patches(state.patches);
+    TerrainBrushStageInputs brushes(state.brushStages);
     // alpha 평면이 없는 비Additive layer가 읽는 alpha 0 평면이다(HeightAlphaInput — 처음 필요할 때
     // 만든다).
     Array<uint16> zeroAlpha(TerrainAllocator());
@@ -266,6 +268,7 @@ void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept {
         TerrainComponentEditData& data = edit.EditData(index);
         layers.Clear();
         patches.Begin(edit.ComponentKey(index), data.VertexCount());
+        brushes.Begin(data.merged.brushStages.View(), data.VertexCount());
         ErrorCode failure = ErrorCode::None;
         for (usize layerIndex = 0; layerIndex < edit.LayerCount(); ++layerIndex) {
             const TerrainWorldEditLayer& layer = edit.LayerAt(layerIndex);
@@ -290,7 +293,12 @@ void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept {
                 break;
             }
 
-            if (auto added = layers.TryPushBack(input.Value()); !added) {
+            auto added = layers.TryPushBack(input.Value());
+            if (added) {
+                added = brushes.AddHeights(layer.state.layerGuid, layers);
+            }
+
+            if (!added) {
                 failure = added.Error();
                 break;
             }
@@ -309,6 +317,15 @@ void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept {
         if (patches.IsTextureMissing()) {
             entry.isBlocked = true;
             continue;
+        }
+
+        // 높이와 단의 행은 함께 바꾼다. merged를 다 만들었으므로 행의 평면을 더 읽지 않는다.
+        if (failure == ErrorCode::None) {
+            if (auto updated = state.brushStages->UpdateRows(
+                    TerrainMergeKind::Heightmap, brushes.HeightUses(), data.merged.brushStages);
+                !updated) {
+                failure = updated.Error();
+            }
         }
 
         if (failure != ErrorCode::None) {
@@ -589,9 +606,12 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
     TerrainWorldEdit& edit = opened.Value();
     auto patches = edit.PatchesBelow(edit.LayerCount());
     auto appliedPatches = edit.AppliedPatches();
-    if (!patches || !appliedPatches) {
+    auto brushStages = edit.BrushStages();
+    if (!patches || !appliedPatches || !brushStages) {
         TerrainWorldRestoreBatch(*subsystem, terrainGuid, batch);
-        return ProcessResult::Failure(!patches ? patches.Error() : appliedPatches.Error());
+        return ProcessResult::Failure(!patches          ? patches.Error()
+                                      : !appliedPatches ? appliedPatches.Error()
+                                                        : brushStages.Error());
     }
 
     TerrainWorldMergeState state{
@@ -604,6 +624,7 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
         .group = group.Value(),
         .patches = patches.Value(),
         .appliedPatches = appliedPatches.Value(),
+        .brushStages = brushStages.Value(),
         .entries = Array<TerrainWorldMergeEntry>(TerrainAllocator()),
         .indices = HashMap<ObjectHandle, usize>(TerrainAllocator()),
         .firstError = ErrorCode::None,

@@ -12,7 +12,8 @@ namespace rocks {
 // - weights: 8 bit weight. 비어 있으면 이 edit layer는 그 칠 layer에 weight 0이다.
 // - alpha: alpha·섞기 표지 평면(TerrainAlphaCodec — UE PackWeightAlpha). 비어 있으면 alpha 1·표지
 //   Additive다. weights가 비어 있으면 alpha도 비어 있어야 한다.
-// - blendMode: 섞기 방식. 구멍 layer는 이 값과 상관없이 늘 Additive·edit layer alpha 1로 섞인다.
+// - blendMode: 섞기 방식. 구멍 layer는 늘 Additive·edit layer alpha 1로 섞인다. Excluded와
+//   Replace는 구멍에서도 그 뜻대로다. Replace는 weights가 있고 alpha가 없어야 한다.
 struct TerrainWeightMergePlane {
     Span<const uint8> weights;
     Span<const uint16> alpha;

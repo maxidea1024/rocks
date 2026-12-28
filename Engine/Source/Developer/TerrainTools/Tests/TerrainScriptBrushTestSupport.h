@@ -22,9 +22,11 @@ inline constexpr Guid ScriptBrushOtherTerrain{OpsTerrainHigh, 2};
 inline constexpr double ScriptBrushOtherX = 1.0e6;
 
 // brush가 없는 지형 하나와 brush의 형이다. edit layer는 Base(표준), Splines, Upper(표준)다.
+// painted와 withRegion은 OpsScene과 같다.
 struct ScriptBrushScene {
-    explicit ScriptBrushScene(Span<const OpsTargetLayer> targets = {}) noexcept
-        : scene(OpsLayerCount, false, false, true, nullptr, targets),
+    explicit ScriptBrushScene(Span<const OpsTargetLayer> targets = {}, bool painted = false,
+                              bool withRegion = false) noexcept
+        : scene(OpsLayerCount, painted, withRegion, true, nullptr, targets),
           types(scene.fixture.types, scene.fixture.world) {
     }
 

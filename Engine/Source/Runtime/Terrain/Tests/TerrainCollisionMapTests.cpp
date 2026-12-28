@@ -34,8 +34,9 @@ constexpr int32 MapQuads = 7;
 constexpr usize MapVertices = 64;
 constexpr AssetId MapRock{Guid{0x4d415031, 1}};
 constexpr AssetId MapMud{Guid{0x4d415031, 2}};
-// 편집 소스 형식의 자리다: 끝의 패치 수, 충돌 map의 byte 수.
-constexpr usize MapPatchCountBytes = 4;
+// 편집 소스 형식의 자리다: 충돌 map 뒤에 오는 패치 수와 brush 결과 수, 충돌 map의 byte 수.
+constexpr usize MapTailBytes = 8;
+constexpr usize MapStageCountBytes = 4;
 constexpr usize MapSizeBytes = 4;
 // 충돌 map을 적기 전의 판이다.
 constexpr uint8 MapEditVersionBefore = 5;
@@ -302,11 +303,11 @@ TEST(Terrain_CollisionMapStoredWithEditData) {
     REQUIRE(plain);
     CHECK(plain.Value().grass.map && !plain.Value().grass.collision);
 
-    // 앞 판에는 충돌 map의 byte 수가 없다.
+    // 앞 판에는 충돌 map의 byte 수와 brush 결과 수가 없다. 남는 0은 패치 수로 읽힌다.
     Array<uint8> older(TerrainAllocator());
-    REQUIRE(
-        MakeOlderTerrainEditData(Span<const uint8>(without.Data(), without.Size() - MapSizeBytes),
-                                 MapEditVersionBefore, older));
+    REQUIRE(MakeOlderTerrainEditData(
+        Span<const uint8>(without.Data(), without.Size() - MapSizeBytes - MapStageCountBytes),
+        MapEditVersionBefore, older));
     auto olderRead = TerrainEditDataFormat::TryRead(older.View());
     REQUIRE(olderRead);
     CHECK(olderRead.Value().grass.map && !olderRead.Value().grass.collision);
@@ -327,7 +328,7 @@ TEST(Terrain_CollisionMapDamageKeepsTheHeights) {
     // 마커 1, 차이 64 × 2, 수 4, 목록 2 × 16, 번호 64다.
     constexpr usize CollisionBytes = 1 + MapVertices * 2 + 4 + 2 * 16 + MapVertices;
     REQUIRE(bytes.Size() == without.Size() + CollisionBytes);
-    const usize start = without.Size() - MapPatchCountBytes;
+    const usize start = without.Size() - MapTailBytes;
     const usize count = start + 1 + MapVertices * 2;
     const usize numbers = start + CollisionBytes - MapVertices;
     uint32 warnings = 0;

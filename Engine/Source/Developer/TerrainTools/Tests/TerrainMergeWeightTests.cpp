@@ -615,6 +615,143 @@ TEST(TerrainTools_WeightExcludedPlanes) {
     CHECK(out[0] == 153 && out[1] == 102 && out[2] == 77 && out[3] == 255);
 }
 
+// 바꾸기: 8 bit로 같은 값이면 앞의 16 bit를 그대로 두고, 다르면 그 값이 된다. edit layer alpha와 칠
+// layer의 섞기 방식, 구멍을 보지 않는다.
+TEST(TerrainTools_WeightReplace) {
+    constexpr usize Count = 256;
+    constexpr float Alpha = 0.3f;
+    uint8 values[Count] = {};
+    for (usize index = 0; index < Count; ++index) {
+        values[index] = static_cast<uint8>(index);
+    }
+
+    const TerrainPaintLayerBlend kinds[] = {
+        MakeBlend(TerrainLayerBlendMethod::None),
+        MakeBlend(TerrainLayerBlendMethod::PremultipliedAlphaBlending, GroundGroup),
+        MakeBlend(TerrainLayerBlendMethod::None, NoGroup, true)};
+    for (const TerrainPaintLayerBlend& kind : kinds) {
+        const Span<const TerrainPaintLayerBlend> blends(&kind, 1);
+        TerrainWeightMergePlane source;
+        source.weights = Span<const uint8>(values);
+        TerrainWeightMergeLayer first;
+        first.planes = Span<const TerrainWeightMergePlane>(&source, 1);
+        first.alpha = Alpha;
+        uint8 rounded[Count] = {};
+        REQUIRE(TerrainMerge::MergeUnfinishedWeights(blends, {&first, 1}, Count, rounded));
+
+        TerrainWeightMergePlane kept;
+        kept.weights = Span<const uint8>(rounded);
+        kept.blendMode = TerrainWeightBlendMode::Replace;
+        TerrainWeightMergeLayer replace;
+        replace.planes = Span<const TerrainWeightMergePlane>(&kept, 1);
+        // alpha 0은 보통 이 edit layer를 끈다.
+        replace.alpha = 0.0f;
+        // 끝의 빼기가 아래 자리의 차이를 드러낸다.
+        TerrainWeightMergePlane top;
+        top.weights = Span<const uint8>(values);
+        top.blendMode =
+            kind.hole ? TerrainWeightBlendMode::Additive : TerrainWeightBlendMode::Subtractive;
+        TerrainWeightMergeLayer last;
+        last.planes = Span<const TerrainWeightMergePlane>(&top, 1);
+        last.alpha = 0.15f;
+        const TerrainWeightMergeLayer plain[] = {first, last};
+        const TerrainWeightMergeLayer replaced[] = {first, replace, last};
+        uint8 expected[Count] = {};
+        uint8 merged[Count] = {};
+        REQUIRE(TerrainMerge::MergeWeights(blends, Span<const TerrainWeightMergeLayer>(plain),
+                                           Count, expected));
+        REQUIRE(TerrainMerge::MergeWeights(blends, Span<const TerrainWeightMergeLayer>(replaced),
+                                           Count, merged));
+        bool isSame = true;
+        for (usize index = 0; index < Count; ++index) {
+            isSame = isSame && merged[index] == expected[index];
+        }
+
+        CHECK(isSame);
+
+        // 거꾸로 된 값으로 바꾼다. 같아지는 정점이 없어도 있어도 결과는 그 값이다.
+        uint8 other[Count] = {};
+        for (usize index = 0; index < Count; ++index) {
+            other[index] = static_cast<uint8>(Count - 1 - index);
+        }
+
+        kept.weights = Span<const uint8>(other);
+        REQUIRE(TerrainMerge::MergeWeights(blends, Span<const TerrainWeightMergeLayer>(replaced, 2),
+                                           Count, merged));
+        for (usize index = 0; index < Count; ++index) {
+            isSame = isSame && merged[index] == other[index];
+        }
+
+        CHECK(isSame);
+    }
+}
+
+// 8 bit로 반올림한 값을 다시 펴면 위 layer를 섞은 뒤 한 단계 어긋나는 정점이 있다: Replace가 앞의
+// 16 bit를 남겨야 하는 까닭이다.
+TEST(TerrainTools_WeightReplaceKeepsPrecision) {
+    const TerrainPaintLayerBlend blend = MakeBlend(TerrainLayerBlendMethod::None);
+    const Span<const TerrainPaintLayerBlend> blends(&blend, 1);
+    constexpr usize Count = 256;
+    uint8 values[Count] = {};
+    for (usize index = 0; index < Count; ++index) {
+        values[index] = static_cast<uint8>(index);
+    }
+
+    TerrainWeightMergePlane source;
+    source.weights = Span<const uint8>(values);
+    TerrainWeightMergeLayer first;
+    first.planes = Span<const TerrainWeightMergePlane>(&source, 1);
+    first.alpha = 0.3f;
+    uint8 rounded[Count] = {};
+    REQUIRE(TerrainMerge::MergeUnfinishedWeights(blends, {&first, 1}, Count, rounded));
+    TerrainWeightMergePlane spread;
+    spread.weights = Span<const uint8>(rounded);
+    const TerrainWeightMergeLayer precise[] = {first, first};
+    TerrainWeightMergeLayer coarse[] = {first, first};
+    coarse[0].planes = Span<const TerrainWeightMergePlane>(&spread, 1);
+    coarse[0].alpha = 1.0f;
+    uint8 expected[Count] = {};
+    uint8 merged[Count] = {};
+    REQUIRE(TerrainMerge::MergeWeights(blends, Span<const TerrainWeightMergeLayer>(precise), Count,
+                                       expected));
+    REQUIRE(TerrainMerge::MergeWeights(blends, Span<const TerrainWeightMergeLayer>(coarse), Count,
+                                       merged));
+    usize different = 0;
+    for (usize index = 0; index < Count; ++index) {
+        different += expected[index] != merged[index] ? 1 : 0;
+    }
+
+    CHECK(different > 0);
+}
+
+// 바꾸는 칠 layer는 Premultiplied 묶음에서 빠진다: 묶음의 다른 칠 layer가 줄지 않는다.
+TEST(TerrainTools_WeightReplaceLeavesGroup) {
+    const TerrainPaintLayerBlend blends[2] = {
+        MakeBlend(TerrainLayerBlendMethod::PremultipliedAlphaBlending, GroundGroup),
+        MakeBlend(TerrainLayerBlendMethod::PremultipliedAlphaBlending, GroundGroup)};
+    const uint8 baseWeights[2][1] = {{153}, {102}};
+    const uint8 replaced[1] = {240};
+    TerrainWeightMergePlane base[2];
+    base[0].weights = Span<const uint8>(baseWeights[0]);
+    base[1].weights = Span<const uint8>(baseWeights[1]);
+    TerrainWeightMergePlane top[2];
+    top[0].weights = Span<const uint8>(replaced);
+    top[0].blendMode = TerrainWeightBlendMode::Replace;
+    top[1].blendMode = TerrainWeightBlendMode::Excluded;
+    TerrainWeightMergeLayer layers[2];
+    layers[0].planes = Span<const TerrainWeightMergePlane>(base);
+    layers[1].planes = Span<const TerrainWeightMergePlane>(top);
+    uint8 out[2] = {};
+    REQUIRE(MergeSingleVertex(blends, layers, out));
+    CHECK(out[0] == 240 && out[1] == 102);
+    // 둘째를 더하기로 섞어도 첫째의 240은 묶음의 합에 들지 않는다.
+    const uint8 more[1] = {0};
+    top[1].weights = Span<const uint8>(more);
+    top[1].blendMode = TerrainWeightBlendMode::Additive;
+    REQUIRE(MergeSingleVertex(blends, layers, out));
+    CHECK(out[0] == 240 && out[1] == 102);
+}
+
 // 묶음 안 특이 섞기(둘째 단계 — UE usf:231–312). 앞 값 A 0.6·B 0.4(표준 layer). 절차 layer가
 // 두 칠 layer를 AlphaBlend로 다루고 A는 표지 AlphaBlend·alpha 1·weight 1, B는 weight 0·표지
 // Additive다. S = 0이므로 A = lerp(0.6, 1, 1) = 1, B = 0.4 · (1 − 0) + 0 = 0.4, 합 1.4로 나눠
@@ -876,8 +1013,16 @@ TEST(TerrainTools_WeightsRejectInvalidArguments) {
     expectRejected(shortAlpha, 1.0f, 6);
 
     TerrainWeightMergePlane badMode[2];
-    badMode[0].blendMode = static_cast<TerrainWeightBlendMode>(5);
+    badMode[0].blendMode = static_cast<TerrainWeightBlendMode>(6);
     expectRejected(badMode, 1.0f, 6);
+
+    // 바꾸기는 weights가 있고 alpha가 없어야 한다.
+    TerrainWeightMergePlane replace[2];
+    replace[0].blendMode = TerrainWeightBlendMode::Replace;
+    expectRejected(replace, 1.0f, 6);
+    replace[0].weights = Span<const uint8>(weights);
+    replace[0].alpha = Span<const uint16>(alpha);
+    expectRejected(replace, 1.0f, 6);
 
     // planes 수가 칠 layer 수와 다름.
     TerrainWeightMergeLayer oneOfTwo;

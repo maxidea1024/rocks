@@ -1,6 +1,6 @@
 # 지형 — 18. 스크립트 brush(TN15s)
 
-[지형 설계](README.ko.md)의 일부. 앞 장: [17. render target](17-RenderTargets.ko.md). Sparks로 render target에 그리는 함수는 [Render target 텍스처 13장](../RenderTargetTexture/07-Sparks.ko.md), 편집 World에서 스크립트를 부르는 구간은 [ScriptRuntime 55장](../ScriptRuntime/55-EI13.ko.md)이다. 상태: 설계 확정(교차 검증 반영 — 18.13절), 구현 전.
+[지형 설계](README.ko.md)의 일부. 앞 장: [17. render target](17-RenderTargets.ko.md). Sparks로 render target에 그리는 함수는 [Render target 텍스처 13장](../RenderTargetTexture/07-Sparks.ko.md), 편집 World에서 스크립트를 부르는 구간은 [ScriptRuntime 55장](../ScriptRuntime/55-EI13.ko.md)이다. 상태: 설계 확정(교차 검증 반영 — 18.13절), s1과 s2 작성(아직 빌드하지 않음).
 
 ## 18.1 하는 일
 
@@ -104,7 +104,8 @@ class RaiseBrush : TerrainBrush {
 | `heightInput` | 결과를 만든 이 component의 입력 높이의 해시 |
 | `heights` | 출력 높이. 입력과 모두 같으면 비운다 |
 | `weights` | 바꾸는 칠 layer마다 `layerInfo`, 입력의 해시, 출력 8 bit. 입력과 모두 같으면 평면을 비운다. 구멍도 여기에 든다 |
-| `staleKinds` | 저장할 때 낡아 있던 종류(18.6절) |
+| `staleInputs` | 입력이 달라져 낡은 종류. 병합이 적고 푼다 |
+| `staleStates` | brush가 달라져 낡은 종류. 에디터가 적고 푼다(18.7절). 저장하면 `staleInputs`도 여기에 합친다: 다시 열면 에디터가 그려야 풀린다 |
 
 **병합이 넣는 값.** 단은 그 layer 바로 뒤의 layer 하나다. 입력을 만들어 해시를 견준다.
 
@@ -112,14 +113,14 @@ class RaiseBrush : TerrainBrush {
 2. 다르면 **임시 값**이다: `자르기(출력 + 지금 입력 − 그때 입력)`. 그때 입력은 이번 세션에서 만든 단만 메모리에 있다. 없으면(레벨을 새로 열었다) 출력을 그대로 쓴다.
 3. 행이 없으면(한 번도 성공하지 못했다) 입력 그대로다.
 
-2와 3은 그 종류를 낡은 것으로 표시한다. 임시 값은 brush가 앞 결과에 더하는 모양이면 맞는 값과 같고, 그 밖에는 몇 프레임 뒤 맞는 값으로 바뀐다.
+2와 3은 그 종류를 낡은 것으로 표시한다(`staleInputs`). 병합은 단이 없어진 행의 그 종류를 지우고, 단의 행이 없으면 만든다. 단이 생기거나 없어진 것은 `TerrainBrushStageSet::CompareRows`가 알고, 그때의 병합은 `TerrainEditorBrushes`(s3)가 예약한다. 임시 값은 brush가 앞 결과에 더하는 모양이면 맞는 값과 같고, 그 밖에는 몇 프레임 뒤 맞는 값으로 바뀐다.
 
 - **높이**는 단의 값이 다음 layer의 앞 값이 된다. 정수 그대로다.
 - **weight**는 섞기 방식 `Replace`다. 앞 값 p(16 bit)를 8 bit로 반올림한 것과 출력 byte가 같으면 p를 그대로 두고, 다르면 출력 · 257이다. Premultiplied 묶음의 합에 들지 않는다. 이 단이 바꾸지 않는 칠 layer는 `Excluded`다. 구멍 평면은 지금 방식에 관계없이 더하기로 병합하는데, `Replace`와 `Excluded`는 구멍에서도 그 뜻대로 한다.
 - 단의 입력은 병합과 같은 코드로 만든다. 높이는 `MergeHeights`, weight는 `MergeUnfinishedWeights`다. 아래에 단이 있으면 그 단의 값이 들어 있다. brush가 받는 weight가 8 bit이므로 입력의 해시도 8 bit로 낸다.
 - 한 layer의 brush 여럿은 GPU에서 이어진다. CPU를 거치는 것은 단마다 한 번이다.
 
-**합성 읽기**는 끝을 둘로 나눈다. "layer L의 데이터까지"는 L의 단을 넣지 않고, "layer L까지"는 넣는다.
+**합성 읽기**는 끝을 둘로 나눈다(`TerrainCombinedEnd`). "layer L의 데이터까지"(`LayerData`)는 L의 단을 넣지 않고, "layer L까지"(`LayerResult`)는 넣는다.
 
 | 읽는 곳 | 끝 |
 | --- | --- |
@@ -155,8 +156,8 @@ class RaiseBrush : TerrainBrush {
 - **붓을 누르는 동안.** 병합은 임시 값으로 프레임마다 따라온다. 손을 떼면 단이 돌고 맞는 값이 된다.
 - **위의 단.** 아래 단의 값이 바뀌면 위 단의 입력 해시가 달라져 저절로 낡는다. 결과가 같으면 거기서 멈춘다.
 - **실패.** fault, 거절된 그리기, `Input()`에 그리기, NaN이나 무한대, 읽기 실패는 단의 실패다. 앞의 좋은 결과가 남고 낡음도 남는다. brush의 이름과 까닭을 한 번 알린다. brush의 상태가 바뀌거나, 갱신을 요청받거나, 프로그램을 다시 불러오면 다시 해 본다. 입력만 바뀐 것으로는 다시 하지 않는다. 장치를 잃었으면 돌아온 뒤 다시 한다.
-- **저장.** 낡은 종류를 `staleKinds`에 적는다. 다시 열면 이어서 돈다. 맞는 값이 되면 레벨이 바뀐 것으로 표시된다.
-- **쿠킹**은 `staleKinds`가 있는 지형을 남은 병합처럼 거절한다(`TerrainComponentDataCooker`). 까닭에 "에디터에서 레벨을 열어 brush가 끝난 뒤 저장하라"와 layer의 이름을 적는다. 쿠킹은 brush의 상태를 다시 계산하지 않는다. 스크립트가 돌아야 알 수 있는 값이 있어서다.
+- **저장.** 낡은 종류를 행에 적는다(18.5절 `staleStates`). 다시 열면 이어서 돈다. 맞는 값이 되면 레벨이 바뀐 것으로 표시된다.
+- **쿠킹**은 낡은 행이 있는 지형을 남은 병합처럼 거절한다(`TerrainComponentDataCooker`). 까닭에 "에디터에서 레벨을 열어 brush가 끝난 뒤 저장하라"와 layer의 GUID를 적는다. 쿠킹은 brush의 상태를 다시 계산하지 않는다. 스크립트가 돌아야 알 수 있는 값이 있어서다.
 - **GPU가 없으면**(명령줄, 셸이 떨어짐) 돌리지 않는다. 저장한 값과 임시 값으로 병합하고 낡음을 남긴다.
 - **높이의 형식.** 섞기를 받는 R32Float가 없는 장치에서는 단이 실패이고 까닭을 알린다. 지형의 한 변이 render target의 상한보다 커도 같다.
 - **render target의 메모리.** 8129² 높이 한 쌍은 529 MB다. 단이 도는 동안만 있다.
@@ -196,8 +197,8 @@ class RaiseBrush : TerrainBrush {
 - **차례를 바꾸면** 그 layer의 `order`를 0부터 다시 매긴다. `order`가 같으면 `BrushKey` 순이다. 잠긴 layer에서는 거절한다(UE의 끌기와 같다).
 - **늘 로드한다.** brush는 가까울 때만 로드하는 Actor가 될 수 없다(UE `bIsSpatiallyLoaded = false`, `CanChangeIsSpatiallyLoadedFlag`).
 - **Collapse.** 위나 아래 layer에 붙은 brush가 있으면 거절한다. 글은 UE와 같다. 조작 함수도 거절한다.
-- **Collapse All.** 단의 값까지 합쳐 바닥에 굽고, 그 지형의 brush를 모두 뗀다. 낡은 단이 있으면 거절하고 까닭을 보인다. 숨긴 brush가 있으면 굽지 않고 뗀다는 것을 확인 창에서 알린다.
-- **Resize, component 더하기와 빼기, region 바꾸기.** brush는 새 지형의 같은 layer에 다시 붙는다(15.3절의 패치와 같다). 옛 행은 옮기지 않는다. 새 component는 행이 없으므로 brush가 다시 돌 때까지 입력 그대로다. 낡은 단이나 실패한 단이 있는 채 Resize하면 brush가 만든 모양을 잃을 수 있어 거절한다.
+- **Collapse All.** 단의 값까지 합쳐 바닥에 굽고, 그 지형의 brush를 모두 뗀다. 낡은 단이 있으면 거절하고 까닭을 보인다(`BrushesUpdating`). 고친 뒤 아직 병합하지 않아 행이 모르는 낡음도 합치면서 찾아 거절한다. 실패하는 brush는 숨기거나 떼면 된다. 숨긴 brush가 있으면 굽지 않고 뗀다는 것을 확인 창에서 알린다.
+- **Resize, component 더하기와 빼기, region 바꾸기.** brush는 새 지형의 같은 layer에 다시 붙는다(15.3절의 패치와 같다). 옛 행은 옮기지 않는다. 새 component는 행이 없으므로 brush가 다시 돌 때까지 입력 그대로다. 낡은 단이나 실패한 단이 있는 채 Resize하면 brush가 만든 모양을 잃을 수 있어 거절한다(`TerrainResizeRefusal::BrushesUpdating`). 마지막 병합이 적은 낡음으로 본다. 그 뒤의 편집은 brush가 새 지형에서 다시 돌며 따라간다.
 - **레벨을 옮기거나 지형을 지우면** brush는 붙지 않은 것이 되고 알린다.
 
 | 문제 | 알림 |
@@ -233,7 +234,7 @@ class RaiseBrush : TerrainBrush {
 | TN15s5 | 18.10절 | TerrainEditor |
 | TN15s6 | 예제 brush와 머티리얼(TestContentTerrain), 측정, 화면 확인 | TestContentTerrain |
 
-GPU 접점은 가상 클래스 `TerrainBrushRenderer`다. s2와 s3의 시험은 메모리 구현으로 돈다.
+GPU 접점은 가상 클래스 `TerrainBrushRenderer`이고 s3에 둔다. s3의 시험은 메모리 구현으로 돈다. s2에는 그리는 쪽이 없다: 시험이 `StoreTerrainBrushHeights`와 `StoreTerrainBrushWeights`로 결과를 적는다. s2만 있으면 brush가 있는 지형은 Resize와 Collapse All을 할 수 없으므로 s3과 함께 push한다.
 
 측정(s6): 2017², 4033² 지형에서 brush 하나의 갱신 시간을 입력 만들기, 올리기, 그리기, 읽기, 병합으로 나눠 잰다. 레벨 파일이 커지는 크기도 잰다. 늦음이 눈에 띄면 바뀐 사각형만 그리는 길(UE의 `FInputWorldArea`처럼 brush가 읽는 여백을 스스로 밝힌다)을 더한다. `TerrainBrushArea`가 이미 영역을 받으므로 스크립트는 바뀌지 않는다.
 

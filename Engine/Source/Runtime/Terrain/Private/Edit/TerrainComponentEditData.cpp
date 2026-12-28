@@ -58,6 +58,44 @@ Result<bool> HasDuplicateComponentIds(const Array<Entry>& entries, GetId getId) 
     return Result<bool>::Success(false);
 }
 
+Result<void> CloneBrushStage(const TerrainBrushStageData& source,
+                             TerrainBrushStageData& target) noexcept {
+    target.layer = source.layer;
+    target.heightState = source.heightState;
+    target.weightState = source.weightState;
+    target.heightInput = source.heightInput;
+    target.staleInputs = source.staleInputs;
+    target.staleStates = source.staleStates;
+    if (auto copied = target.heights.TryAppend(source.heights.View()); !copied) {
+        return copied;
+    }
+
+    if (auto copied = target.inputHeights.TryAppend(source.inputHeights.View()); !copied) {
+        return copied;
+    }
+
+    if (auto reserved = target.weights.TryReserve(source.weights.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const TerrainBrushStageWeights& entry : source.weights) {
+        TerrainBrushStageWeights cloned;
+        cloned.layerInfo = entry.layerInfo;
+        cloned.input = entry.input;
+        if (auto copied = cloned.weights.TryAppend(entry.weights.View()); !copied) {
+            return copied;
+        }
+
+        if (auto copied = cloned.inputWeights.TryAppend(entry.inputWeights.View()); !copied) {
+            return copied;
+        }
+
+        (void)target.weights.TryPushBack(Move(cloned));
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> CloneComponentMerged(const TerrainMergedData& source,
                                   TerrainMergedData& target) noexcept {
     target.pending = source.pending;
@@ -85,6 +123,19 @@ Result<void> CloneComponentMerged(const TerrainMergedData& source,
         }
 
         (void)target.weights.TryPushBack(Move(cloned));
+    }
+
+    if (auto reserved = target.brushStages.TryReserve(source.brushStages.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const TerrainBrushStageData& stage : source.brushStages) {
+        TerrainBrushStageData cloned;
+        if (auto copied = CloneBrushStage(stage, cloned); !copied) {
+            return copied;
+        }
+
+        (void)target.brushStages.TryPushBack(Move(cloned));
     }
 
     return target.patches.TryAppend(source.patches.View());
@@ -124,12 +175,66 @@ bool AreAppliedPatchesValid(const Array<TerrainAppliedPatch>& patches) noexcept 
     return true;
 }
 
+// 높이와 weight만 낡을 수 있다.
+bool AreBrushStageKindsValid(TerrainMergeKind kinds) noexcept {
+    constexpr TerrainMergeKind Both = TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap;
+    return (kinds | Both) == Both;
+}
+
+// brush 단의 행은 layer 순서이고 겹치지 않으며, 결과가 없는 종류에는 값이 없다.
+Result<void> ValidateBrushStages(const Array<TerrainBrushStageData>& stages,
+                                 usize vertexCount) noexcept {
+    const auto fail = []() noexcept { return Result<void>::Failure(ErrorCode::InvalidArgument); };
+    for (usize index = 0; index < stages.Size(); ++index) {
+        const TerrainBrushStageData& stage = stages[index];
+        const bool hasHeights = stage.heightState != ContentHash{};
+        const bool hasWeights = stage.weightState != ContentHash{};
+        if (stage.layer == Guid{} || stage.IsEmpty() ||
+            !AreBrushStageKindsValid(stage.StaleKinds()) ||
+            (index > 0 && !TerrainBrushStageData::Less(stages[index - 1], stage))) {
+            return fail();
+        }
+
+        if (!IsComponentPlaneSize(stage.heights.Size(), vertexCount, true) ||
+            !IsComponentPlaneSize(stage.inputHeights.Size(), vertexCount, true) ||
+            (!hasHeights && (!stage.heights.IsEmpty() || stage.heightInput != ContentHash{})) ||
+            (!hasWeights && !stage.weights.IsEmpty())) {
+            return fail();
+        }
+
+        for (const TerrainBrushStageWeights& entry : stage.weights) {
+            if (entry.layerInfo.IsNull() ||
+                !IsComponentPlaneSize(entry.weights.Size(), vertexCount, true) ||
+                !IsComponentPlaneSize(entry.inputWeights.Size(), vertexCount, true)) {
+                return fail();
+            }
+        }
+
+        auto duplicate = HasDuplicateComponentIds(
+            stage.weights,
+            [](const TerrainBrushStageWeights& entry) noexcept { return entry.layerInfo.value; });
+        if (!duplicate) {
+            return Result<void>::Failure(duplicate.Error());
+        }
+
+        if (duplicate.Value()) {
+            return fail();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ValidateMergedData(const TerrainMergedData& merged, usize vertexCount) noexcept {
     if (!IsComponentPlaneSize(merged.heights.Size(), vertexCount, false) ||
         !IsComponentPlaneSize(merged.normalX.Size(), vertexCount, false) ||
         !IsComponentPlaneSize(merged.normalY.Size(), vertexCount, false) ||
         !AreAppliedPatchesValid(merged.patches)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto stages = ValidateBrushStages(merged.brushStages, vertexCount); !stages) {
+        return stages;
     }
 
     for (const TerrainMergedWeights& entry : merged.weights) {

@@ -16,9 +16,11 @@
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainMergeKind.h>
+#include <TerrainTools/Edit/TerrainCombinedEnd.h>
 #include <TerrainTools/Edit/TerrainEditData.h>
 #include <TerrainTools/Edit/TerrainVertexRect.h>
 #include <TerrainTools/Patch/TerrainPatchSet.h>
+#include <TerrainTools/ScriptBrush/TerrainBrushStageSet.h>
 #include <TerrainTools/World/TerrainWorldEditLayer.h>
 
 namespace rocks {
@@ -143,12 +145,18 @@ public:
     // 적힌 패치가 있으면 지형의 패치를, 아니면 null을 준다. 나머지는 PatchesBelow와 같다.
     Result<const TerrainPatchSet*> AppliedPatches() const noexcept;
 
-    // 0번 layer부터 layerGuid layer까지를 병합한 높이를 읽는다. 패치 layer의 패치까지 넣는다.
-    // 도구는 Data()의 것 대신 이것을 쓴다. 실패는 TerrainEditData::ReadCombinedHeights,
-    // PatchesBelow와 같다.
-    Result<TerrainEditAccess> ReadCombinedHeights(const Guid& layerGuid,
-                                                  const TerrainVertexRect& rect,
-                                                  Span<uint16> out) const noexcept;
+    // 지형의 스크립트 brush의 단이다(18.5절). 처음 필요할 때 World에서 한 번 모아 묶음이 사는 동안
+    // 쓴다. 성공하면 null이 아니다. 포인터는 묶음을 옮기거나 놓을 때까지 유효하다. 실패는
+    // TerrainBrushStageSet::Collect와 같다.
+    Result<const TerrainBrushStageSet*> BrushStages() const noexcept;
+
+    // 0번 layer부터 layerGuid layer까지를 병합한 높이를 읽는다. 패치 layer의 패치와 스크립트
+    // brush의 결과까지 넣는다. layerGuid layer의 brush까지 넣는지는 end가 정한다. 도구는 Data()의
+    // 것 대신 이것을 쓴다. 실패는 TerrainEditData::ReadCombinedHeights, PatchesBelow, BrushStages와
+    // 같다.
+    Result<TerrainEditAccess>
+    ReadCombinedHeights(const Guid& layerGuid, const TerrainVertexRect& rect, Span<uint16> out,
+                        TerrainCombinedEnd end = TerrainCombinedEnd::LayerData) const noexcept;
 
     // 지형 정점 공간 → world 변환이다(TerrainWorldSubsystem::TerrainToWorld — 법선 scale). 열 때
     // 구하지 못했으면 NotFound다(주인이 있으므로 생기지 않는다).
@@ -176,6 +184,7 @@ private:
     World* world_ = nullptr;
     Guid terrainGuid_;
     mutable Optional<TerrainPatchSet> patches_;
+    mutable Optional<TerrainBrushStageSet> stages_;
     int32 componentSizeQuads_ = 0;
 };
 

@@ -453,3 +453,8 @@
 - 개정 298(2026-12-28): 지형 component의 설정 가운데 렌더러에 가지 않던 셋을 잇는다. heightmap 경로는 양면 그림자(`castShadowTwoSided`)와 거리장 조명(`affectDistanceFieldLighting`)을 보내지 않아 늘 기본값이었다. Polyte 메시는 양면 그림자와 custom depth의 stencil 쓰기 마스크를 받지 않았다(16.7절).
 - 개정 299(2026-12-28): 지형을 런타임 가상 텍스처에 그린다(TN15의 가상 텍스처 항목, [가상 텍스처](../VirtualTexture/README.ko.md) VT6). 공유 속성 여섯을 더했다(2.5절). 렌더러가 기다리던 구멍 weightmap을 보낸다(3.10.2절). 전에는 거리장과 Radia 카드가 지형의 구멍을 막았다.
 - 개정 300(2026-12-28): TN15 스크립트 brush의 설계를 쓰고 교차 검증을 반영했다(18장, TND59–TND68 — 바뀐 것은 18.13절). 선행인 EI13a와 RT7이 끝났다.
+- 개정 301(2026-12-28): TN15s2 구현. 스크립트 brush의 결과를 저장하고 병합에 넣는다(18.5절).
+  - 편집 소스의 판 8: component마다 edit layer별 결과의 행(2.3절 7).
+  - 낡음을 둘로 나눴다: 병합이 아는 입력의 낡음과 에디터가 아는 brush의 낡음.
+  - weight 섞기 방식 `Replace`, 합성 읽기의 끝 `TerrainCombinedEnd`.
+  - 거절: brush가 붙은 layer의 Collapse, 결과가 낡은 지형의 Collapse All과 Resize와 쿠킹. Collapse All은 결과를 굽고 brush를 뗀다.

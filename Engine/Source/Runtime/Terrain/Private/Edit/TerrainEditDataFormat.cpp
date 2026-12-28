@@ -1,4 +1,4 @@
-// component 편집 소스의 byte 형식(Docs/Design/Terrain 2.3절 "byte 형식(판 7)").
+// component 편집 소스의 byte 형식(Docs/Design/Terrain 2.3절 "byte 형식(판 8)").
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -41,6 +41,9 @@ constexpr uint16 EditCollisionMapVersion = 6;
 // 앞에 주인(지형 GUID와 sectionBase)을 적기 시작한 판이다.
 constexpr uint16 EditOwnerVersion = 7;
 
+// 끝에 스크립트 brush의 결과를 적기 시작한 판이다.
+constexpr uint16 EditBrushStageVersion = 8;
+
 // 충돌 map의 마커 bit다.
 constexpr uint8 EditCollisionHasOffsets = 1u << 0;
 constexpr uint8 EditCollisionHasNumbers = 1u << 1;
@@ -49,6 +52,14 @@ constexpr uint8 EditCollisionKnownFlags = EditCollisionHasOffsets | EditCollisio
 // 패치 행 마커 bit다(로드되지 않은 레벨의 패치가 빠짐).
 constexpr uint8 EditPatchMissing = 1u << 0;
 constexpr uint8 EditPatchKnownFlags = EditPatchMissing;
+
+// brush 결과 행의 마커 bit다. 평면이 없으면 입력과 같은 결과다.
+constexpr uint8 EditStageStaleHeights = 1u << 0;
+constexpr uint8 EditStageStaleWeights = 1u << 1;
+constexpr uint8 EditStageHasHeights = 1u << 2;
+constexpr uint8 EditStageKnownFlags =
+    EditStageStaleHeights | EditStageStaleWeights | EditStageHasHeights;
+constexpr uint8 EditStageHasWeights = 1u << 0;
 
 bool EditDataCountFits(usize count) noexcept {
     return count <= static_cast<usize>(NumericLimits<uint32>::Max());
@@ -425,6 +436,111 @@ Result<void> ReadEditPatches(ByteReader& reader, Array<TerrainAppliedPatch>& pat
     return Result<void>::Success();
 }
 
+ContentHash ReadEditDataHash(ByteReader& reader) noexcept {
+    ContentHash hash;
+    reader.ReadInto(Span<uint8>(hash.bytes));
+    return hash;
+}
+
+uint8 EditStageFlags(const TerrainBrushStageData& stage) noexcept {
+    const TerrainMergeKind stale = stage.StaleKinds();
+    uint8 flags = stage.heights.IsEmpty() ? uint8{0} : EditStageHasHeights;
+    if (HasTerrainMergeKind(stale, TerrainMergeKind::Heightmap)) {
+        flags = static_cast<uint8>(flags | EditStageStaleHeights);
+    }
+
+    if (HasTerrainMergeKind(stale, TerrainMergeKind::Weightmap)) {
+        flags = static_cast<uint8>(flags | EditStageStaleWeights);
+    }
+
+    return flags;
+}
+
+void WriteEditBrushStages(ByteWriter& writer, const Array<TerrainBrushStageData>& stages) noexcept {
+    writer.WriteU32LE(static_cast<uint32>(stages.Size()));
+    for (const TerrainBrushStageData& stage : stages) {
+        WriteEditDataGuid(writer, stage.layer);
+        writer.WriteU8(EditStageFlags(stage));
+        writer.WriteBytes(Span<const uint8>(stage.heightState.bytes));
+        writer.WriteBytes(Span<const uint8>(stage.weightState.bytes));
+        writer.WriteBytes(Span<const uint8>(stage.heightInput.bytes));
+        WriteEditPlane16(writer, stage.heights);
+        writer.WriteU32LE(static_cast<uint32>(stage.weights.Size()));
+        for (const TerrainBrushStageWeights& entry : stage.weights) {
+            WriteEditDataGuid(writer, entry.layerInfo.value);
+            writer.WriteU8(entry.weights.IsEmpty() ? uint8{0} : EditStageHasWeights);
+            writer.WriteBytes(Span<const uint8>(entry.input.bytes));
+            WriteEditPlane8(writer, entry.weights);
+        }
+    }
+}
+
+Result<void> ReadEditStageWeights(ByteReader& reader, usize vertexCount,
+                                  TerrainBrushStageData& stage) noexcept {
+    const uint32 count = reader.ReadU32LE();
+    for (uint32 index = 0; index < count && !reader.Failed(); ++index) {
+        TerrainBrushStageWeights entry;
+        entry.layerInfo.value = ReadEditDataGuid(reader);
+        const uint8 flags = reader.ReadU8();
+        entry.input = ReadEditDataHash(reader);
+        if (reader.Failed() || flags > EditStageHasWeights) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        if (flags != 0) {
+            if (auto read = ReadEditPlane8(reader, vertexCount, entry.weights); !read) {
+                return read;
+            }
+        }
+
+        if (auto added = stage.weights.TryPushBack(Move(entry)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ReadEditBrushStages(ByteReader& reader, usize vertexCount,
+                                 Array<TerrainBrushStageData>& stages) noexcept {
+    const uint32 count = reader.ReadU32LE();
+    for (uint32 index = 0; index < count && !reader.Failed(); ++index) {
+        TerrainBrushStageData stage;
+        stage.layer = ReadEditDataGuid(reader);
+        const uint8 flags = reader.ReadU8();
+        stage.heightState = ReadEditDataHash(reader);
+        stage.weightState = ReadEditDataHash(reader);
+        stage.heightInput = ReadEditDataHash(reader);
+        if (reader.Failed() || (flags & ~EditStageKnownFlags) != 0) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        if ((flags & EditStageStaleHeights) != 0) {
+            stage.staleStates = stage.staleStates | TerrainMergeKind::Heightmap;
+        }
+
+        if ((flags & EditStageStaleWeights) != 0) {
+            stage.staleStates = stage.staleStates | TerrainMergeKind::Weightmap;
+        }
+
+        if ((flags & EditStageHasHeights) != 0) {
+            if (auto read = ReadEditPlane16(reader, vertexCount, stage.heights); !read) {
+                return read;
+            }
+        }
+
+        if (auto read = ReadEditStageWeights(reader, vertexCount, stage); !read) {
+            return read;
+        }
+
+        if (auto added = stages.TryPushBack(Move(stage)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 편집 소스의 앞부분이다.
 struct EditDataHeader {
     uint16 version = 0;
@@ -493,8 +609,15 @@ Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& dat
 
     // 모든 수를 쓰기 전에 검사해 실패해도 output이 그대로 남게 한다.
     if (!EditDataCountFits(data.layers.Size()) || !EditDataCountFits(data.merged.weights.Size()) ||
-        !EditDataCountFits(data.merged.patches.Size())) {
+        !EditDataCountFits(data.merged.patches.Size()) ||
+        !EditDataCountFits(data.merged.brushStages.Size())) {
         return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
+    for (const TerrainBrushStageData& stage : data.merged.brushStages) {
+        if (!EditDataCountFits(stage.weights.Size())) {
+            return Result<void>::Failure(ErrorCode::Overflow);
+        }
     }
 
     for (const TerrainEditLayerData& layer : data.layers) {
@@ -579,6 +702,7 @@ Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& dat
     }
 
     WriteEditPatches(writer, data.merged.patches);
+    WriteEditBrushStages(writer, data.merged.brushStages);
     return writer.Status();
 }
 
@@ -616,6 +740,12 @@ Result<TerrainComponentEditData> TerrainEditDataFormat::TryRead(Span<const uint8
 
     if (version >= EditAppliedPatchVersion) {
         if (auto read = ReadEditPatches(reader, data.merged.patches); !read) {
+            return ReadResult::Failure(read.Error());
+        }
+    }
+
+    if (version >= EditBrushStageVersion) {
+        if (auto read = ReadEditBrushStages(reader, vertexCount, data.merged.brushStages); !read) {
             return ReadResult::Failure(read.Error());
         }
     }

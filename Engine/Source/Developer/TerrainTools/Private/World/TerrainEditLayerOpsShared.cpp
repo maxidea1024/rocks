@@ -508,6 +508,14 @@ usize TerrainLayerOpsDataBytes(const TerrainComponentEditData& data) noexcept {
         bytes += data.grass.map->MemoryBytes();
     }
 
+    for (const TerrainBrushStageData& stage : merged.brushStages) {
+        bytes += sizeof(stage) +
+                 (stage.heights.Size() + stage.inputHeights.Size()) * sizeof(stage.heights[0]);
+        for (const TerrainBrushStageWeights& weights : stage.weights) {
+            bytes += sizeof(weights) + weights.weights.Size() + weights.inputWeights.Size();
+        }
+    }
+
     return bytes + merged.patches.Size() * sizeof(TerrainAppliedPatch);
 }
 

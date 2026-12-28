@@ -60,12 +60,12 @@ struct ROCKS_TERRAINTOOLS_API TerrainMerge {
     //
     // 실패: 알 수 없는 칠 layer 섞기 방식(blendMethod)·output 길이가 칠 layer 수 × vertexCount가
     // 아님(곱이 넘침 포함)은 InvalidArgument다. 보이는 edit layer만 더 본다: planes 수가 다름·
-    // 평면 길이가 0도 vertexCount도 아님·weights 없이 alpha만 있음·알 수 없는 평면 섞기 방식·
-    // alpha가 [0, 1] 밖(NaN 포함 — UE WeightmapAlpha 범위)·평면이 output과 겹침(제자리 병합)도
-    // InvalidArgument다. 작업 공간 할당 실패는 OutOfMemory다. 실패하면 output은 바뀌지 않는다.
-    // 작업 공간은 Terrain 모듈 할당기(TerrainAllocator)에서 칠 layer 수 × 512개의 16 bit 값(정점
-    // 256개 덩이의 앞 값·새 값)만큼 잡는다. 정점 덩이마다 칠 layer 평면 단위로 섞는다(결과는
-    // 정점마다 섞는 것과 같다).
+    // 평면 길이가 0도 vertexCount도 아님·weights 없이 alpha만 있음·Replace에 weights가 없거나
+    // alpha가 있음·알 수 없는 평면 섞기 방식·alpha가 [0, 1] 밖(NaN 포함 — UE WeightmapAlpha
+    // 범위)·평면이 output과 겹침(제자리 병합)도 InvalidArgument다. 작업 공간 할당 실패는
+    // OutOfMemory다. 실패하면 output은 바뀌지 않는다. 작업 공간은 Terrain 모듈
+    // 할당기(TerrainAllocator)에서 칠 layer 수 × 512개의 16 bit 값(정점 256개 덩이의 앞 값·새
+    // 값)만큼 잡는다. 정점 덩이마다 칠 layer 평면 단위로 섞는다(결과는 정점마다 섞는 것과 같다).
     static Result<void> MergeWeights(Span<const TerrainPaintLayerBlend> paintLayers,
                                      Span<const TerrainWeightMergeLayer> editLayers,
                                      usize vertexCount, Span<uint8> output) noexcept;

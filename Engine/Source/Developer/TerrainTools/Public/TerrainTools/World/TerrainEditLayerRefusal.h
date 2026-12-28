@@ -54,6 +54,12 @@ enum class TerrainEditLayerRefusal : uint8 {
     EditingUnsupported,
     // 칠 layer info가 없다(칠 layer 하나 Clear — UE CanEditTargetLayer).
     NoLayerInfo,
+    // 합칠 layer에 스크립트 brush가 붙었다(Collapse). 숨긴 것도 센다.
+    TopHasBrushes,
+    // 받는 layer에 스크립트 brush가 붙었다(Collapse).
+    BottomHasBrushes,
+    // 스크립트 brush의 결과가 아직 없거나 낡았다(Collapse All).
+    BrushesUpdating,
 };
 
 } // namespace rocks
