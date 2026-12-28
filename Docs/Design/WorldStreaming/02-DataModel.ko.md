@@ -204,12 +204,18 @@ public:
     virtual Result<void> AppendStreamingSources(Array<StreamingSource>& out) const noexcept = 0;
     // 진단 이름의 주인이다(World가 `StreamingSource::owner`에 적는다).
     virtual ObjectHandle StreamingSourceOwner() const noexcept = 0;
+    // 플레이어가 보는 자리를 내는 제공자인지다(PlayerController).
+    virtual bool IsPlayerView() const noexcept { return false; }
+    // 참인 동안 World는 플레이어 제공자를 부르지 않는다.
+    virtual bool ReplacesPlayerViews() const noexcept { return false; }
 protected:
     ~IStreamingSourceProvider() = default;
 };
 ```
 
 제공자는 리플렉션 interface다. 리플렉션 클래스인 PlayerController가 두 번째 base로 가질 수 있는 것은 리플렉션 interface뿐이다(UE도 UInterface).
+
+편집기가 도는 게임을 제 카메라로 볼 때(Simulate와 조종 놓기 — RocksStrata 54장 STD397)는 그 카메라가 플레이어를 대신한다. `ReplacesPlayerViews`가 참인 제공자가 하나라도 있으면 World는 `IsPlayerView`인 제공자를 부르지 않는다. 컴포넌트와 스크립트의 소스는 그대로 모은다(UE `WorldPartitionSubsystem.cpp:1016-1045`의 `bAllowPlayerControllerStreamingSources`). 두 값은 모을 때마다 다시 묻는다(WSD22).
 
 두 형은 World 모듈에 둔다(Gameplay·컴포넌트 모듈이 `WorldStreaming`에 의존하지 않게). 등록은 `World::AddStreamingSourceProvider`·`RemoveStreamingSourceProvider`다(4.2절). Game 스레드에서, 소스를 모으는 중(`AppendStreamingSources` 안)이 아닐 때 부른다.
 

@@ -61,6 +61,20 @@ void EditorViewportView::SetRealtime(bool realtime) noexcept {
     onViewChanged_.ExecuteIfBound();
 }
 
+void EditorViewportView::SetRealtimeOverride(Optional<bool> realtime) noexcept {
+    const bool was = IsRealtime();
+    const bool hadOverride = realtimeOverride_.HasValue();
+    realtimeOverride_ = realtime;
+    if (IsRealtime() != was) {
+        MarkChanged();
+        UpdateTimer();
+    } else if (hadOverride == realtimeOverride_.HasValue()) {
+        return;
+    }
+
+    onViewChanged_.ExecuteIfBound();
+}
+
 void EditorViewportView::SetGridVisible(bool visible) noexcept {
     if (gridVisible_ == visible) {
         return;
@@ -196,13 +210,36 @@ Result<void> EditorViewportView::FrameBox(const Vec3d& center, const Vec3d& exte
         return Result<void>::Failure(framed.Error());
     }
 
-    if (auto set = navigation_.SetCamera(framed.Value()); !set) {
+    return SetCamera(framed.Value());
+}
+
+Result<void> EditorViewportView::SetCamera(const EditorViewportCamera& camera) noexcept {
+    const EditorViewportType type = navigation_.Camera().type;
+    if (auto set = navigation_.SetCamera(camera); !set) {
         return set;
     }
 
     MarkChanged();
     UpdateTimer();
+    if (navigation_.Camera().type != type) {
+        onViewChanged_.ExecuteIfBound();
+    }
+
     return Result<void>::Success();
+}
+
+void EditorViewportView::StopInput() noexcept {
+    if (ui::Application* app = ui::Application::Find(*this); app != nullptr) {
+        app->ReleasePointerCaptures(*this);
+    }
+
+    LoseInteractionPress();
+    ReleaseInteractionKeys(user_);
+    ClosePress();
+    const uint64 revision = navigation_.Revision();
+    navigation_.StopFlight();
+    cursorLocked_ = false;
+    AfterInput(revision);
 }
 
 Result<void> EditorViewportView::SetFieldOfView(double degrees) noexcept {
@@ -238,7 +275,7 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
 
     FillEditorViewSettings(view);
     // 게임 view는 늘 이어서 갱신된다(Docs/Design/Renderer 51.6.2절 PP3).
-    view.realtimeUpdate = realtime_ || !editorView;
+    view.realtimeUpdate = IsRealtime() || !editorView;
     view.showVolumeLightmapSamples = volumeLightmapSamplesVisible_ && editorView;
     view.showVirtualTexturePrimitives = virtualTexturePrimitivesVisible_ && editorView;
     if (editorView) {
@@ -284,7 +321,12 @@ void EditorViewportView::RequestRedraw() noexcept {
 }
 
 bool EditorViewportView::NeedsRedraw() const noexcept {
-    return redraw_.Needs(realtime_, navigation_.Revision());
+    const ui::Application* app = ui::Application::Find(*this);
+    if (app != nullptr && app->GetRoot() && !IsInputPathActive(*app->GetRoot(), false, false)) {
+        return false;
+    }
+
+    return redraw_.Needs(IsRealtime(), navigation_.Revision());
 }
 
 Vec2 EditorViewportView::ComputeDesiredSize(float) const noexcept {
@@ -316,12 +358,13 @@ Result<void> EditorViewportView::OnPaint(ui::PaintList& list, int32 layer) const
 
     // 이번 배치 크기의 타깃만 그린다(리사이즈 실패로 크기가 다르면 늘이지 않는다 — STD198 1:1).
     // 지금 World의 장면이 없으면 배경만이다(STD299). 사각형은 이미지가 없어도 커서를 따른다.
-    if (!sceneImage_ || !target_.Fits(pixelSize_)) {
+    const ui::UiTextureId shown = ShownTarget();
+    if (shown == ui::NoUiTexture) {
         return PaintMarquee(list, layer);
     }
 
     ui::PaintBox image{GetGeometry(), ViewportImageTint, layer};
-    image.resource = target_.Texture();
+    image.resource = shown;
     if (auto painted = list.TryAddBox(image); !painted) {
         return painted;
     }
@@ -960,7 +1003,7 @@ void EditorViewportView::MarkChanged() noexcept {
 }
 
 void EditorViewportView::UpdateTimer() noexcept {
-    const bool wanted = realtime_ || keepsDrawing_ || navigation_.NeedsTick();
+    const bool wanted = IsRealtime() || keepsDrawing_ || navigation_.NeedsTick();
     if (!wanted) {
         timer_.Reset();
         return;
@@ -997,7 +1040,7 @@ void EditorViewportView::UpdateTimer() noexcept {
 
 void EditorViewportView::OnFrame(double delta) noexcept {
     const bool moved = navigation_.Tick(delta, ModifiersOf(user_));
-    if (moved || realtime_ || keepsDrawing_) {
+    if (moved || IsRealtime() || keepsDrawing_) {
         InvalidatePaint();
     }
 

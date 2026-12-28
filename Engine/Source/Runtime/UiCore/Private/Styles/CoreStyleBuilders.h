@@ -23,6 +23,7 @@ CheckBoxStyle MakeToggleButtonCheckBoxStyle(const StyleMetrics& metrics) noexcep
 CheckBoxStyle MakeToggleButtonCheckBoxAltStyle(const StyleMetrics& metrics) noexcept;
 CheckBoxStyle MakeRadioButtonStyle(const StyleMetrics& metrics) noexcept;
 DockTabStyle MakeDockTabStyle(const StyleMetrics& metrics) noexcept;
+DockTabStyle MakeMajorDockTabStyle(const StyleMetrics& metrics) noexcept;
 ComboButtonStyle MakeComboButtonStyle(const StyleMetrics& metrics) noexcept;
 ComboButtonStyle MakeSimpleComboButtonStyle(const StyleMetrics& metrics) noexcept;
 ComboBoxStyle MakeComboBoxStyle(const StyleMetrics& metrics) noexcept;

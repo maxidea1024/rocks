@@ -17,9 +17,23 @@ constexpr double TransitionSeconds = 1.5;
 constexpr float TransitionEasing = 3.0f;
 // UE의 테두리 그림은 5.8 콘텐츠에 없다. 그러데이션 없는 외곽선으로 그린다(STD359).
 constexpr float TransitionWidth = 4.0f;
-// UE StarshipStyle.cpp 5493행, 5496행의 색이다.
+// UE StarshipStyle.cpp 5493행, 5494행, 5496행의 색이다.
 constexpr LinearColor TransitionStartColor{0.1f, 1.0f, 0.1f, 1.0f};
+constexpr LinearColor TransitionEjectColor{1.0f, 1.0f, 0.1f, 1.0f};
 constexpr LinearColor TransitionReturnColor{0.1f, 0.1f, 1.0f, 1.0f};
+
+LinearColor TransitionColorOf(LevelViewportTransitionKind kind) noexcept {
+    switch (kind) {
+    case LevelViewportTransitionKind::StartingTryout:
+        return TransitionStartColor;
+    case LevelViewportTransitionKind::EjectingPlayer:
+        return TransitionEjectColor;
+    case LevelViewportTransitionKind::ReturningToEditor:
+        break;
+    }
+
+    return TransitionReturnColor;
+}
 
 } // namespace
 
@@ -53,9 +67,7 @@ void LevelViewportTransition::Step(float ratio) noexcept {
 }
 
 LinearColor LevelViewportTransition::Color() const noexcept {
-    LinearColor color = kind_ == LevelViewportTransitionKind::StartingTryout
-                            ? TransitionStartColor
-                            : TransitionReturnColor;
+    LinearColor color = TransitionColorOf(kind_);
     color.a = alpha_;
     return color;
 }

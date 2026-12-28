@@ -374,6 +374,11 @@ try
             ": " + broken.StdErr);
     }
 
+    // SDK 안에는 만들지 않는다.
+    var inside = await Cli("new-project", "--template", Path.Combine(root, "Templates", "Game", "Foundation"), "--name", "InsideGame",
+        "--destination", sdk, "--sdk", sdk, "--projectfiles", "off");
+    Require(inside.ExitCode != 0 && inside.StdErr.Contains("is inside the installed SDK", StringComparison.Ordinal) &&
+        !Directory.Exists(Path.Combine(sdk, "InsideGame")), "new-project wrote into the SDK: " + inside.StdErr);
     Pass("new-project-from-template", timer.Elapsed);
     var originalFiles = Directory.GetFiles(sdk, "*", SearchOption.AllDirectories)
         .ToDictionary(path => path, Hashing.Sha256File, StringComparer.Ordinal);

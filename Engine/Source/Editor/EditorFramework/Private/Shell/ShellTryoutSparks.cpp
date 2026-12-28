@@ -53,14 +53,14 @@ bool ShellTryoutSparks::Boot(ShellTryoutSettings& settings) noexcept {
     return true;
 }
 
-Result<void>
-ShellTryoutSparks::AddEngineSubsystems(Array<EngineSubsystemType>& subsystems) const noexcept {
+Result<void> ShellTryoutSparks::AddEngineSubsystems(Array<EngineSubsystemType>& subsystems,
+                                                    bool debugs) const noexcept {
     if (!scripts_) {
         return Result<void>::Success();
     }
 
     // 뒤의 것은 셸이 연 디버거 채널(ShellSparksDebug)에 세션의 스크립트를 묶는다.
-    if (auto added = subsystems.TryPushBack(ScriptGameSubsystem::Type()); !added) {
+    if (auto added = subsystems.TryPushBack(ScriptGameSubsystem::Type()); !added || !debugs) {
         return added;
     }
 

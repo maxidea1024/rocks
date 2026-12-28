@@ -351,8 +351,20 @@ bool OutlinerActions::IsLevelActor(World& world, ObjectHandle level, ObjectHandl
     }
 
     auto resolved = borrowed.Value().Get();
+    if (!resolved || IsHiddenActor(world, actor)) {
+        return false;
+    }
+
     const ObjectHandle owner = level.IsNull() ? world.PersistentLevel() : level;
-    return resolved && resolved.Value()->GetLevel() == owner && !IsHiddenActor(world, actor);
+    return ShowsAllLevels(world) || resolved.Value()->GetLevel() == owner;
+}
+
+bool OutlinerActions::ShowsAllLevels(const World& world) noexcept {
+    return world.Kind() == WorldKind::Tryout;
+}
+
+bool OutlinerEditTarget::AllowsStructure() const noexcept {
+    return IsValid() && document->Gate() == nullptr;
 }
 
 bool OutlinerActions::IsHiddenActor(World& world, ObjectHandle actor) noexcept {

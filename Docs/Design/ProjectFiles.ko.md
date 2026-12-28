@@ -1,6 +1,6 @@
 # Visual Studio 프로젝트 파일 생성 설계
 
-기준일: 2026-12-15, 개정 23. Rocks 저장소와 게임 프로젝트에서 Visual Studio 솔루션·프로젝트 파일을 만드는 방법을 정한다(UE 5.8 GenerateProjectFiles 대응).
+기준일: 2026-12-27, 개정 24. Rocks 저장소와 게임 프로젝트에서 Visual Studio 솔루션·프로젝트 파일을 만드는 방법을 정한다(UE 5.8 GenerateProjectFiles 대응).
 - **엔진 모드**: 저장소 루트에서 `projectfiles --root`로 엔진·Programs·C# 도구 솔루션을 만든다. 엔진에는 `.rocksproject`가 없다.
 - **IntelliSense**: 부작용 없는 IDE 계획 모드로 빌드 계획의 논리 compile 명령(`compile_commands.json`과 같은 원천)을 만들고, 파일별 설정으로 옮긴다.
 - **NMake 빌드**: 프로젝트의 빌드·다시 빌드·정리는 Rocks.Build를 부른다. Visual Studio가 직접 컴파일하지 않는다.
@@ -485,13 +485,18 @@ UE 설치 빌드도 여러 구성의 엔진 바이너리를 함께 싣는다. �
 {
   "fileVersion": 1,
   "templateName": "FoundationTemplate",
+  "displayName": "Foundation",
+  "category": "Games",
+  "sortKey": "1",
   "description": "Minimal C++ game that uses Object and Reflection",
-  "ignore": ["Template.json", "README.ko.md"],
+  "ignore": ["Template.json", "README.ko.md", "Media/"],
   "replaceInExtensions": [".cpp", ".h", ".cs", ".json", ".rocksproject"]
 }
 ```
 
 - 모르는 필드는 오류다(기술자 읽기와 같은 엄격함).
+- `displayName`·`category`·`sortKey`는 선택 필드다(개정 24 — 에디터의 New Project 창이 쓴다, [홈 화면](RocksStrata/43-HomePanel.ko.md) 43.4.3절). 있으면 비지 않은 문자열이어야 한다. 없으면 창은 `templateName`, "Games", 폴더 이름을 쓴다.
+- `Media/<templateName>.svg`와 `Media/<templateName>_Preview.svg`는 그 창이 보이는 타일 그림과 미리 보기 그림이다. 없어도 된다. `Media/`는 `ignore`에 넣어 새 프로젝트로 복사하지 않는다.
 - `templateName`은 C++ 식별자이고 대문자로 시작하며 길이 8 이상이다. 템플릿의 파일 이름과 `replaceInExtensions` 파일 내용에 치환되는 세 철자 밖의 대소문자 변형(예: `Foundationtemplate`)이 있으면 템플릿 검사 오류다. 철자가 섞여 일부만 바뀌는 것을 막는다.
 - `ignore`는 템플릿 루트 기준 경로다. 템플릿 README는 엔진 저장소용 설명이라 복사하지 않는다.
 
@@ -520,7 +525,7 @@ UE 설치 빌드도 여러 구성의 엔진 바이너리를 함께 싣는다. �
 
 `new-project --template <템플릿 디렉터리 이름|경로> --name <이름> --destination <부모 디렉터리> [--sdk <경로>] [--projectfiles on|off]`
 1. 템플릿을 찾는다. `--template`이 경로 구분자를 담으면 그 디렉터리, 아니면 SDK의 `Templates/Game/<값>`(디렉터리 이름, 예: `Foundation`)이다. SDK 내보내기가 `Templates/`를 싣는다. `templateName`(`FoundationTemplate`)은 치환에만 쓰는 내부 값이고 인자로 받지 않는다.
-2. `<부모>/<이름>/`에 `ignore`를 뺀 파일을 이름 치환하며 복사하고 내용을 치환한다. 중간에 실패하면 만든 디렉터리를 지운다(UE도 만든 파일 목록을 지운다).
+2. `<부모>/<이름>/`에 `ignore`를 뺀 파일을 이름 치환하며 복사하고 내용을 치환한다. 중간에 실패하면 만든 파일과 디렉터리를 지운다(UE도 만든 파일 목록을 지운다). 설치 SDK 안에는 만들지 않는다(게임 빌드와 생성기가 거부하는 자리다, 개정 24).
 3. 기술자를 고치고 `ids reissue`를 돈다.
 4. 결과 디렉터리 전체(경로·내용)에 템플릿 이름 세 철자가 남지 않았는지 확인한다. 남으면 오류다.
 5. Windows에서 `--projectfiles on`(기본)이면 게임 모드 생성을 돈다.
@@ -537,7 +542,7 @@ UE는 에디터 대화 상자에서 만든다. Rocks는 에디터 전에도 쓸 
 - **인코딩(개정 16).** 치환 대상 파일은 엄격한 UTF-8로 읽고(잘못된 바이트는 오류), BOM이 있으면 남기며, NUL 바이트가 있으면 텍스트가 아니라 거부한다.
 - **기술자 이름.** 게임 생성기는 `.rocksproject` 이름이 SDK 헤더 프로젝트 이름(`RocksSdk`, 대소문자 무시)이면 거부한다(손으로 만든 프로젝트, 개정 16).
 - **model-only 규칙 디렉터리(개정 16).** 규칙 어셈블리는 기본 load context에 올라 파일이 잠기므로 `rocks-game-rules-<pid>-<guid>` 임시 디렉터리를 지우기는 best-effort이고, 실패하면 남긴다. 다음 생성 때 프로세스가 없는 pid의 디렉터리를 지운다.
-- **실패.** 복사·기술자·재발급·남은 철자 검사 중 실패하면 만든 디렉터리를 지운다(있던 빈 디렉터리는 비우고 남긴다). 비어 있지 않은 대상은 아무것도 쓰기 전에 거부한다.
+- **실패.** 복사·기술자·재발급·남은 철자 검사 중 실패하면 이 명령이 만든 파일과 디렉터리만 지운다(개정 24 — `CreatedEntries`). 있던 빈 디렉터리와 그사이 다른 프로그램이 넣은 파일은 남긴다. 지우지 못한 것은 경고로 알리고 처음 오류로 끝난다. 비어 있지 않은 대상은 아무것도 쓰기 전에 거부한다.
 - **재발급.** 결과의 모든 `*.rocksids.json`에 SDK MetaCompiler `ids reissue --manifest`를 돈다(`StableIdManifest.Reissue` — `Register`와 같은 생성기, aliases 비움, 은퇴 항목 삭제).
 - **프로젝트 파일.** Windows에서 `--projectfiles on`(기본)이면 끝에 게임 모드 생성(10.4절)을 같은 SDK로 돈다(`--compiler`를 넘긴다).
 - **시험(V12).** IntegrationTests의 게임 fixture 셋(기본·리플렉션·드라이브 루트)을 `new-project --name SampleGame`으로 만든다 — 모듈·타깃·기술자 이름이 모두 `SampleGame`이 되고 namespace는 `samplegame`이다. 본 흐름이 남은 철자 0, `Template.json`·README 미복사, ID 전부 재발급(템플릿과 다름, 두 프로젝트끼리도 다름), 비어 있지 않은 대상 거부를 단언하고, 그 fixture로 빌드·실행·리플렉션 시험이 그대로 돈다. `GameProjectTests`가 이름 검사 거부 사례, 두 단계·대소문자 구분 치환, 섞인 철자·모르는 필드 거부를 시험한다.
@@ -790,3 +795,4 @@ Visual Studio 없이 결정적으로 검사한다. 시험은 `Rocks.Build.Tests`
 | 21 | 2026-11-22 | 최종 리뷰 반영. (1) 탐색기 메뉴는 `SystemFileAssociations` 동사, `.rocksproject` 기본값은 비었을 때만, `OpenWithProgids` 추가, 해제는 우리 값만(PJD44, UE와 다른 점). (2) `RPF0001`은 늘 `warning`이고 `Directory.Build.rsp`에 `-warnNotAsError:RPF0001`. (3) 메뉴는 cmd 없이 `pwsh -File <shim> -Project "%1"`, shim이 SDK의 `GenerateProjectFiles.ps1`을 IDE 잠금 안에서 부르고 SDK·dotnet 없음을 안내. (4) 손상된 manifest는 그 SDK만 버린다. (5) "UE도 SHChangeNotify" 문구 정정. (6) 게임 Ctrl+F7도 컴파일하는 타깃 안내, 안내 단계 catch를 넓힘. (7) 시험: `RemoveOrphans`, 대소문자가 다른 경로의 같은 object 이름, 실제 엔진의 안내 문구, 경로 표시와 `ROCKS_REQUIRE_VS_MSBUILD`, 남의 연결을 심은 등록·해제, shim 회귀(`%`·`!`·공백 경로, SDK·dotnet 없음) |
 | 22 | 2026-11-22 | 루트에 `GenerateProjectFiles.ps1`을 더했다(12절, PJD27). bat과 같은 진입점을 PowerShell에서 쓰도록 `Build/GenerateProjectFiles.ps1`에 인자를 그대로 넘기고 종료 코드를 돌려준다. 정책 `build-file-english` 루트 목록에 더했고, IntegrationTests가 인자 전달·종료 코드·5.1 거부를 확인한다 |
 | 23 | 2026-12-15 | 최상위 `Intermediate/`를 게임 입력에서 뺀다(10.6절, PJD19). 편집기가 실행 중에 그 아래 Sparks 사전·에셋 DB 잠금·색인 캐시를 써서, Strata를 연 채 `game`을 돌리면 끝 대조가 가짜로 실패할 수 있었다([ScriptRuntime](ScriptRuntime/33-EI6d.ko.md) 32.91절 f3r-D2). snapshot·규칙 탐색·Sparks 패키지 찾기·템플릿 복사가 같은 `GameProjectLayout.IsExcluded`를 쓴다 |
+| 24 | 2026-12-27 | `Template.json`에 선택 필드 `displayName`·`category`·`sortKey`와 `Media/` 그림(11.2절 — 에디터 New Project 창). `new-project`는 설치 SDK 안에 만들지 않고, 실패하면 제가 만든 파일과 디렉터리만 지운다(11.5절·11.6절). |

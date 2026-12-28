@@ -8,6 +8,7 @@
 #include "OutlinerPreferences.h"
 #include "OutlinerVisibilityPaint.h"
 
+#include <Core/Containers/HashSet.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <EditorBackend/Documents/DocumentListener.h>
@@ -47,7 +48,9 @@ class EditorAssetSession;
 class EditorCommands;
 class EditorLevelSession;
 class EditorModeManager;
+class EditorNotifications;
 class EditorWorldSource;
+class EditorWorldView;
 class LevelViewportTracker;
 class MenuRegistry;
 class OutlinerDragOperation;
@@ -78,6 +81,16 @@ inline constexpr TextLiteral OutlinerVisibilityCellToolTipText = Loc(
 // FWorldTreeItem GetWorldDescription·SWorldTreeLabel 툴팁·ClassIcon.World).
 inline constexpr TextLiteral OutlinerWorldLabelText =
     Loc("Outliner.World.Label", "{Level} (Editor)");
+// 도는 게임의 World다(54.4절 — UE "(Play In Editor)").
+inline constexpr TextLiteral OutlinerTryoutWorldLabelText =
+    Loc("Outliner.World.TryoutLabel", "{Level} (Tryout)");
+// 도는 게임이 둘 이상일 때다. 번호는 게임 창의 제목과 같이 0부터다(57.4절 10).
+inline constexpr TextLiteral OutlinerTryoutPlayerWorldLabelText =
+    Loc("Outliner.World.TryoutPlayerLabel", "{Level} (Tryout {Number})");
+
+// level에서 도는 player번 게임의 글이다. 함께 도는 플레이어(players)가 하나면 번호가 없다.
+Text MakeTryoutWorldLabel(usize players, usize player, const Text& level) noexcept;
+
 inline constexpr TextLiteral OutlinerWorldTypeText = Loc("Outliner.World.Type", "World");
 inline constexpr TextLiteral OutlinerWorldToolTipText =
     Loc("Outliner.World.ToolTip", "The {Level} level. Double-click to edit World Settings.");
@@ -113,9 +126,9 @@ inline constexpr TextLiteral OutlinerCurrentFolderToolTipText =
 // Outliner 본체다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD63·STD64·세부 11 — 견본
 // OutlinerView 이전, UE SSceneOutliner Actor 보기). 위 줄(검색 상자), 열 머리(눈·Item Label·Type),
 // 트리, 바닥 줄(Actor 수·고른 수)을 세로로 두고, 열린 레벨이 없으면 안내 글 "No level is open"만
-// 보인다. 레벨 세션 관찰(레벨 바뀜)과 레벨 문서 revision 관찰에서 다시 만들기를 한 번 미뤄 다음
-// 프레임 타이머에서 모델을 다시 만든다(같은 프레임 여러 변경을 합친다 — 화면 트리에 붙지 않았으면
-// 바로 한다). 키가 안정이라 펼침·스크롤은 트리가 이어 간다.
+// 보인다. World 소스 관찰(보는 World 바뀜)과 그 문서 revision 관찰에서 다시 만들기를 한 번 미뤄
+// 다음 프레임 타이머에서 모델을 다시 만든다(같은 프레임 여러 변경을 합친다 — 화면 트리에 붙지
+// 않았으면 바로 한다). 키가 안정이라 펼침·스크롤은 트리가 이어 간다.
 //
 // 편집(세부 11 화면): 트리 선택은 문서 선택 집합과 맞춘다(사용자가 바꾸면 Select, 집합이 바뀌면
 // 트리를 맞춘다). 이름 바꾸기(Rename 명령·다시 누름)·지우기(Delete 명령)·끌어 부모 바꾸기(행에
@@ -124,6 +137,9 @@ inline constexpr TextLiteral OutlinerCurrentFolderToolTipText =
 // OnKeyEvent가 목록에 Process, 사용자 재지정이 먹는다). 문맥 메뉴는 메뉴 등록부의
 // `LevelEditor.Outliner.ContextMenu`를 이 본체(문맥 객체)와 범위 목록(명령 항목)으로 채운다
 // (25장 STD82, 26장 STD89 — 동적 묶음은 FillMenuSection).
+//
+// Tryout이 도는 동안에는 게임 World를 보인다(54장 — SetWorldView). 게임이 Actor를 만들고 지우면
+// 모아서 다시 만들고, 구조를 바꾸는 동작(이름·폴더·부착·지우기·보이기)은 꺼진다.
 //
 // 수명: session과 worldSource는 이 본체보다 오래 산다(셸이 독 영역보다 먼저 만든다 —
 // PanelContext::levels). 소멸자가 구독을 푼다. UI 스레드 전용이다.
@@ -134,7 +150,7 @@ class OutlinerView final : public ui::Element,
     ROCKS_UI_ELEMENT(OutlinerView, ui::Element)
 
 public:
-    // 메뉴 채우기 문맥 객체 형식 표지다(MenuFillContext::Find<OutlinerView>).
+    // 메뉴 채우기 문맥 객체 형식 마커다(MenuFillContext::Find<OutlinerView>).
     static constexpr StringView MenuContextName = "OutlinerView";
 
     // assets는 STD70 self-test가 레벨을 만들 때만 쓴다(없어도 된다 — 그때 그 검사가 실패한다).
@@ -174,6 +190,25 @@ public:
     void SetMenuContext(const LevelEditorMenuContext& context) noexcept {
         menuContext_ = context;
     }
+
+    // 편집 World와 도는 게임의 World 가운데 고르는 것이다(54.4절 — 생성자의 worldSource와 같은
+    // 객체, 셸 수명). 설정 메뉴에 World 고르기가 나온다. null이면 worldSource만 보인다(셸 밖 시험).
+    void SetWorldView(EditorWorldView* view) noexcept {
+        worldView_ = view;
+    }
+
+    // 셸 알림이다(54.7절 — 값을 가져온 결과, 셸 모듈 수명). Initialize 전에 단다. null이면 로그에만
+    // 남긴다(셸 밖 시험).
+    void SetNotifications(EditorNotifications* notifications) noexcept {
+        notifications_ = notifications;
+    }
+
+    // 지금 도는 게임의 World를 보이는지다.
+    bool ShowsTryout() const noexcept;
+    // World 줄의 글이다: 편집 World, 게임 World, 도는 게임이 여럿이면 번호가 붙은 게임 World.
+    Text WorldLabelText() const noexcept;
+    // Actor와 폴더를 만들고 지우고 옮기고 이름을 바꿀 수 있는지다(행·메뉴·단추).
+    bool AllowsStructure() const noexcept;
 
     // 셸 확장이다(World 줄이 World Settings 패널을 연다 — 41장 41.4절 4, 셸 모듈 수명). null이면
     // 그 동작이 Warning 뒤 아무것도 하지 않는다(셸 밖 시험).
@@ -300,6 +335,7 @@ public:
 private:
     void OnWorldReleasing(EditorWorldSource& source) noexcept override;
     void OnWorldChanged(EditorWorldSource& source) noexcept override;
+    void OnWorldAdvanced(EditorWorldSource& source, bool structureChanged) noexcept override;
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
     // 임시 숨김이 바뀌었다(명령·undo·redo — 눈 칸과 보임 정렬을 다시 맞춘다).
     void OnVisibilityChanged(const EditDocument& document) noexcept override;
@@ -327,6 +363,13 @@ private:
     Result<void> StartFrameWork() noexcept;
     void RunFrameWork() noexcept;
     void ScheduleRebuild(bool levelChanged) noexcept;
+    // 게임이 바뀐 것을 다음에 쉴 때 다시 만들게 한다(간격은 OnWorldAdvanced와 같다).
+    void ScheduleGameRebuild() noexcept;
+    // 접힌 줄을 기억한다(편집 World와 게임 World를 오갈 때 — 두 World의 짝은 키가 같다). 게임
+    // World를 놓을 때는 거기 있던 줄만 고친다. 게임에 없던 줄은 편집 World에서 접힌 대로 남는다.
+    void RememberCollapsed() noexcept;
+    // 모두 펼친 뒤 기억한 줄을 다시 접는다.
+    void RestoreCollapsed() noexcept;
     void Rebuild() noexcept;
     void ApplyFilter(StringView query) noexcept;
     void ApplySort(usize column, ui::ColumnSortMode mode) noexcept;
@@ -357,7 +400,7 @@ private:
     void OnTreeSelectionChanged(ui::SelectionCause cause) noexcept;
     // 트리에서 고른 World 줄·폴더를 ownSelection_에 기억한다. 할당 실패면 Warning 뒤 남은 것만이다.
     void RememberOwnSelection() noexcept;
-    // 트리 선택을 문서 선택에 맞춘다(되부름 막는 표지 안에서).
+    // 트리 선택을 문서 선택에 맞춘다(되부름 막는 마커 안에서).
     void SyncTreeSelection() noexcept;
     // 문서에서 고른 Actor를 out에 쓴다(문서가 없으면 비운다). 읽지 못하면 거짓이다(Warning).
     bool DocumentActors(Array<ObjectHandle>& out) const noexcept;
@@ -464,6 +507,8 @@ private:
     // 도구 줄의 설정 단추와 그 메뉴다(46.6절 — OutlinerViewSettings.cpp).
     Result<SharedPtr<ui::MenuAnchor>> MakeSettingsButton() noexcept;
     Result<SharedPtr<ui::Element>> MakeSettingsMenu() noexcept;
+    // 설정 메뉴의 Worlds 묶음이다(54.4절 — worldView_가 있을 때만).
+    void FillWorldChoices(ui::MenuBuilder& menu) noexcept;
     // 사용자 설정을 붙이고 모델에 준다(Initialize).
     void AttachPreferences() noexcept;
     // Current Folder 묶음을 채운다(Make·Clear Current Folder).
@@ -487,8 +532,11 @@ private:
     uint32 StayingItem(World& world, const OutlinerDragOperation& operation) const noexcept;
     // folder(영이면 맨 위 — 트리 빈 자리·World 줄)로 옮기기 판정이다(장식 글을 정한다).
     ui::DragOverReply MoveVerdict(OutlinerDragOperation& operation, const Guid& folder) noexcept;
-    // 지금 레벨 경로의 마지막 이름이다(World 줄 이름 — 경로를 못 읽으면 Warning 뒤 경로 전체).
+    // World 줄 이름이다: 게임 World면 그 이름, 아니면 지금 레벨 경로의 마지막 이름(경로를 못 읽으면
+    // Warning 뒤 경로 전체).
     void LevelName(String& out) const noexcept;
+    // 편집 레벨의 이름이다(지금 보이는 World와 무관).
+    void EditLevelName(String& out) const noexcept;
     // World 줄 self-test다(41.4절 8 — OutlinerViewWorldSelfTest.cpp). parent에 child가 붙은 열린
     // 레벨(저장됨)에서 부르고 끝나면 같은 부착이다.
     bool CheckWorldRow(ObjectHandle parent, ObjectHandle child,
@@ -522,6 +570,7 @@ private:
     Allocator& allocator_;
     EditorLevelSession& session_;
     EditorWorldSource& worldSource_;
+    EditorWorldView* worldView_ = nullptr;
     EditorAssetSession* assets_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     OutlinerModel model_;
@@ -546,11 +595,12 @@ private:
     SharedPtr<ui::MenuAnchor> contextMenu_;
     // 여럿 열기 확인 대화상자다(열려 있을 때만 — self-check가 대답한다).
     SharedPtr<ui::MessageDialog> editConfirm_;
-    // 확인 대화상자 콜백의 수명 표지다(소멸자가 먼저 놓아 닫힘 처리가 이 본체를 부르지 않게 한다).
+    // 확인 대화상자 콜백의 수명 마커다(소멸자가 먼저 놓아 닫힘 처리가 이 본체를 부르지 않게 한다).
     struct EditConfirmToken {};
     SharedPtr<EditConfirmToken> editConfirmToken_;
     MenuRegistry* menus_ = nullptr;
     EditorCommands* shellCommands_ = nullptr;
+    EditorNotifications* notifications_ = nullptr;
     ShellExtensions* extensions_ = nullptr;
     LevelViewportTracker* viewports_ = nullptr;
     EditorModeManager* modes_ = nullptr;
@@ -571,6 +621,8 @@ private:
     // 트리에만 있는 고름(World 줄·폴더의 키)이다. 접히거나 검색에 걸러져 행이 없어도 기억했다가
     // 다시 보이면 고른다(46.5절).
     Array<uint64> ownSelection_;
+    // 편집 World와 게임 World에서 접은 줄이다. 다른 레벨을 열면 비운다.
+    HashSet<uint64> collapsed_;
     // 거르기 전 펼침 상태다(검색을 지우면 되돌린다).
     Array<uint64> expandedBeforeFilter_;
     // 미룬 일(다시 만들기·보이기·이름 편집 열기)의 프레임 타이머다(할 일이 없으면 놓는다).
@@ -593,6 +645,13 @@ private:
     OutlinerActorCounts footerCounts_{};
     uint32 footerSelected_ = 0;
     bool rebuildPending_ = false;
+    // 게임 도중 Actor가 생기거나 없어졌다. 이 시각(platform::MonotonicTicks)이 지나면 다시 만든다.
+    bool gameRebuildPending_ = false;
+    uint64 nextGameRebuild_ = 0;
+    // 앞 World를 놓을 때 게임 World를 보이고 있었는지다.
+    bool releasedTryout_ = false;
+    // 다음 다시 만들기가 편집 World와 게임 World를 오가거나 게임이 맵을 옮긴 것인지다.
+    bool worldSwitched_ = false;
     // 칠하는 동안 숨김이 바뀌어 놓을 때 보임 정렬을 다시 한다.
     bool visibilitySortPending_ = false;
     // 미룬 다시 만들기에 레벨 바뀜이 들었는지다(그러면 모두 펼친다 — UE 처음 펼침).

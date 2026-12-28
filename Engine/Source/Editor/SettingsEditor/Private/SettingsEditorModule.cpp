@@ -229,27 +229,29 @@ private:
             StringView menu;
             StringView section;
         } places[] = {{ShellEditMenuName, ShellEditConfigurationSection},
+                      {ShellHomeEditMenuName, ShellEditConfigurationSection},
                       {ShellToolBarSettingsMenuName, ShellToolBarSettingsMenuSection}};
-        for (usize index = 0; index < SettingsPanelCount * 2; ++index) {
-            const SettingsPanelInfo& info = SettingsPanelInfos[index % SettingsPanelCount];
-            const auto& place = places[index / SettingsPanelCount];
-            const StringView id = info.id;
-            auto added = shell_->Menus().AddEntry(
-                menus_, place.menu, place.section,
-                {.kind = MenuEntryKind::Action,
-                 .name = id,
-                 .label = info.menuLabel,
-                 .action = {.execute = Delegate<void()>::CreateLambda([extensions, id]() noexcept {
-                                if (auto opened = extensions->OpenPanel(id); !opened) {
-                                    Log::Warning(LogSettingsEditor,
-                                                 "The settings panel {Panel} could not be opened "
-                                                 "({Error})",
-                                                 id, ErrorCodeName(opened.Error()));
-                                }
-                            }),
-                            .toolTip = info.menuToolTip}});
-            if (!added) {
-                return added;
+        for (const auto& place : places) {
+            for (const SettingsPanelInfo& info : SettingsPanelInfos) {
+                const StringView id = info.id;
+                auto added = shell_->Menus().AddEntry(
+                    menus_, place.menu, place.section,
+                    {.kind = MenuEntryKind::Action,
+                     .name = id,
+                     .label = info.menuLabel,
+                     .action = {
+                         .execute = Delegate<void()>::CreateLambda([extensions, id]() noexcept {
+                             if (auto opened = extensions->OpenPanel(id); !opened) {
+                                 Log::Warning(LogSettingsEditor,
+                                              "The settings panel {Panel} could not be opened "
+                                              "({Error})",
+                                              id, ErrorCodeName(opened.Error()));
+                             }
+                         }),
+                         .toolTip = info.menuToolTip}});
+                if (!added) {
+                    return added;
+                }
             }
         }
 

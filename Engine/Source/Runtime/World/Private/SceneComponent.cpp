@@ -1310,6 +1310,7 @@ Result<void> SceneComponent::LinkParent(ObjectHandle parent, StringView socket) 
     MarkDirty();
     // 이미 dirty인 자손과 부모의 이동을 따로 적지 않는 것에는 위의 표시가 닿지 않는다.
     world.MarkAttachedMoved(self);
+    NoteParentChanged();
     return Result<void>::Success();
 }
 
@@ -1480,8 +1481,10 @@ void SceneComponent::DetachForDestroy() noexcept {
 
     // 루트가 되어 월드 Transform이 바뀌었다(23.3절 통지).
     for (const ObjectHandle child : orphans) {
-        (void)world.With<SceneComponent>(
-            child, [](SceneComponent& component) noexcept { component.NotifyTransformUpdated(); });
+        (void)world.With<SceneComponent>(child, [](SceneComponent& component) noexcept {
+            component.NoteParentChanged();
+            component.NotifyTransformUpdated();
+        });
     }
 }
 

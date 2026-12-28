@@ -509,6 +509,59 @@ TEST(TryoutLevelCopy_CopiesAcrossTypeRegistries) {
     REQUIRE(edit->Shutdown());
 }
 
+// 플레이어마다 본문 하나를 준다. 사본은 원본과 같고, 원본을 넘긴 뒤에도 그대로다.
+TEST(TryoutLevelCopy_CopiesTheBody) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    UniquePtr<World> edit = MakeCopyWorld(env.allocator, env.types, WorldKind::Editor, 1);
+    REQUIRE(edit.Get() != nullptr);
+    ObjectHandle level{};
+    Array<Guid> guids(env.allocator);
+    Guid cache{};
+    REQUIRE(BuildEditLevel(*edit, level, guids, cache));
+    REQUIRE(SyncLevelsForTryout(*edit));
+    TryoutLevelBody body(env.allocator);
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, body));
+    body.levelInstanceGuid = Guid{7, 9};
+    body.streaming.enabled = true;
+    StreamingActorDescriptor row(env.allocator);
+    row.entity = guids[0];
+    REQUIRE(row.runtimeGrid.TryAssign("Far") && row.references.TryPushBack(guids[1]));
+    REQUIRE(body.streaming.descriptors.TryPushBack(Move(row)));
+
+    TryoutLevelBody copy(env.allocator);
+    // 앞에 든 것은 남지 않는다.
+    REQUIRE(copy.classTypes.TryPushBack(TypeId{}) && copy.nativeData.TryEmplaceBack(env.allocator));
+    REQUIRE(CopyTryoutLevelBody(body, copy));
+    CHECK(copy.level == body.level && copy.levelInstanceGuid == body.levelInstanceGuid);
+    CHECK(copy.main == body.main && copy.actorCount == body.actorCount);
+    CHECK(copy.bytes == body.bytes && copy.classTypes == body.classTypes);
+    CHECK(copy.types.Size() == body.types.Size());
+    CHECK(copy.subobjects.Size() == body.subobjects.Size());
+    CHECK(copy.nativeData.Size() == body.nativeData.Size());
+    CHECK(copy.nativeNodes.Size() == body.nativeNodes.Size());
+    CHECK(copy.streaming.enabled && copy.streaming.hooks == body.streaming.hooks);
+    REQUIRE(copy.streaming.descriptors.Size() == 1);
+    body.streaming.descriptors.Clear();
+    const StreamingActorDescriptor& copied = copy.streaming.descriptors[0];
+    CHECK(copied.entity == guids[0] && copied.runtimeGrid.View() == "Far");
+    CHECK(copied.references.Size() == 1 && copied.references[0] == guids[1]);
+
+    // 시험이 지어낸 스트리밍 행은 레벨과 맞지 않으므로 빼고 편입한다.
+    copy.streaming.Clear();
+    TryoutTypes tryoutTypes(true);
+    REQUIRE(tryoutTypes.registered);
+    UniquePtr<World> tryout = MakeCopyWorld(env.allocator, tryoutTypes.types, WorldKind::Tryout, 2);
+    REQUIRE(tryout.Get() != nullptr);
+    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    CHECK(AdoptTryoutLevel(env.allocator, *tryout, copy, &code));
+    CHECK(tryout->Shutdown());
+    CHECK(edit->Shutdown());
+}
+
 // Docs/Design/Prefab/34-Pf9LevelInstance.ko.md 16.42.2절 T5a: 레벨 Transform으로 옮긴 편집 Level을
 // 복제하면 본문은 레벨 좌표로 쓰이고 body.levelTransform이 그 Transform을 담아, Tryout에서도 편집
 // World와 같은 자리에 놓인다(편집 World 값은 그대로다).
