@@ -147,6 +147,9 @@ TEST(WorldIntegration_RenderSceneTextureSettleBeforeTheAdd) {
     // 추가를 실은 프레임과 다음 프레임 사이에 올라온 것은 갱신이 싣는다.
     REQUIRE(Accept(rig));
     CHECK(rig.NextRevision(id) == 0);
+    // 다른 텍스처가 올라와 모든 머티리얼을 다시 견줄 때도, 추가가 이미 그린 것은 세지 않는다.
+    rig.resources.SettleTexture(UnusedTexture);
+    CHECK(rig.NextRevision(id) == 0);
     rig.resources.SettleTexture(ColorTexture);
     CHECK(rig.NextRevision(id) == 1);
 }

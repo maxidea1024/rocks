@@ -125,7 +125,8 @@ struct TextureStreamerStats {
     // 고정 목표에 아직 닿지 못한 등록과, 실패해서 멈춘 등록의 수다.
     usize fixedWaiting = 0;
     usize fixedFailed = 0;
-    // 고정 목표인 등록이 상주시킨 바이트다.
+    // 고정 목표인 등록이 쓰는 바이트다. 올리는 중이면 다 올린 뒤의 크기로 센다. 계획의 예산에서
+    // 이만큼을 뺀다.
     uint64 fixedBytes = 0;
     // 계획에 넣지 못하고 남은 변경의 수다.
     usize pendingChanges = 0;

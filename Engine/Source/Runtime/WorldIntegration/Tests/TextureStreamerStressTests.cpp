@@ -90,6 +90,7 @@ public:
         REQUIRE(planner.SetSettings(settings));
         usize planned = 0;
         usize measured = 0;
+        uint64 fixedBytes = 0;
         for (uint32 index = 0; index < TextureCount; ++index) {
             const StreamedTextureId id = textures_[index];
             if (id.IsNull()) {
@@ -101,6 +102,7 @@ public:
             auto actual = rig_.streamer.FindResidency(id);
             if (!actual) {
                 CHECK(actual.Error() == ErrorCode::NotFound);
+                fixedBytes += descs_[index].plan.BytesFor(resident);
                 continue;
             }
 
@@ -147,6 +149,7 @@ public:
 
         const TextureStreamerStats stats = rig_.streamer.Stats();
         CHECK(stats.plannedTextures == planned && stats.pendingChanges == 0);
+        CHECK(stats.fixedBytes == fixedBytes);
         CHECK(planned == 0 ||
               (stats.plan.textureCount == planned && stats.plan.useCount == measured));
     }

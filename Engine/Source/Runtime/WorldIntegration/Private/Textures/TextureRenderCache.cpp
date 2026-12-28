@@ -408,7 +408,7 @@ uint32 TextureRenderCache::PublishNext(Array<AssetId>& changed) noexcept {
     uint32 published = 0;
     entries_.ForEach([&](const AssetId& texture, Entry& entry) noexcept {
         const bool publishable = IsPublishable(entry);
-        if (!publishable && !entry.recovered) {
+        if (!publishable && !entry.grown) {
             return;
         }
 
@@ -420,7 +420,7 @@ uint32 TextureRenderCache::PublishNext(Array<AssetId>& changed) noexcept {
             return;
         }
 
-        entry.recovered = false;
+        entry.grown = false;
         if (!publishable) {
             return;
         }
@@ -464,7 +464,7 @@ uint32 TextureRenderCache::NextCount() const noexcept {
 bool TextureRenderCache::HasReadyNext() const noexcept {
     bool ready = false;
     entries_.ForEach([this, &ready](const AssetId&, const Entry& entry) noexcept {
-        ready = ready || entry.recovered || IsPublishable(entry);
+        ready = ready || entry.grown || IsPublishable(entry);
     });
     return ready;
 }

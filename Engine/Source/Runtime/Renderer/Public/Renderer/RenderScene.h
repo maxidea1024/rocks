@@ -60,6 +60,8 @@ inline constexpr uint32 NoSkinSlot = NumericLimits<uint32>::Max();
 // 프레임에 찍는다).
 struct SkySceneCaptureState {
     bool captured = false;
+    // 찍은 그림을 쓴 적이 있다. 그림이 모자라 다시 찍는 동안에도 참이다(captured는 거짓이다).
+    bool shown = false;
     RenderSkyLightDesc desc;
     uint32 resolution = 0;
     // 실시간 capture가 하늘 메시를 찍은 뒤 지난 프레임 수다(53.2절 FU2 — 시간 분할 주기).

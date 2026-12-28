@@ -197,7 +197,8 @@ private:
         UniquePtr<StreamedTextureDesc> pending;
         // streamer의 등록이다. 스트리밍하지 않으면 null이다.
         StreamedTextureId streamed;
-        // 다 올라왔다고 볼 mip 수다. 선택 mip은 세지 않는다. 스트리밍하는 판만 채운다.
+        // Streamed 사용자가 스트리밍을 끈 채로 기다릴 mip 수다. 선택 mip은 세지 않는다.
+        // 스트리밍하는 판만 채운다.
         uint32 requiredMips = 0;
         // streamer에 준 고정 목표다.
         uint32 fixedMips = 0;
@@ -205,7 +206,10 @@ private:
         ErrorCode streamError = ErrorCode::None;
         // 등록할 때의 TextureStreamer::EnabledChanges다.
         uint32 enabledChanges = 0;
-        // Full 사용자가 Failed를 볼 수 있었다. 뒤에 모두 올라오면 알린다(Entry::recovered).
+        // 읽을 수 있는 mip이 모두 올라온 마지막 때의 mip 수다. 0이면 없다. Full 사용자가 이것을
+        // 적어 두었을 수 있으므로, 뒤에 달라지면 알린다(Entry::grown).
+        uint32 readyMips = 0;
+        // Full 사용자가 Failed를 볼 수 있었다. 뒤에 모두 올라오면 알린다(Entry::grown).
         bool fullFailed = false;
         // Streamed 사용자에게 Ready를 준 적이 있다. 그 뒤로 Uploading으로 돌아가지 않는다.
         bool shownStreamed = false;
@@ -221,8 +225,8 @@ private:
         AssetVersionWatch watch;
         // 마지막으로 요청한 새 판이 실패해 버려졌다(다음 바꾸기가 끝나면 다시 요청한다).
         bool nextFailed = false;
-        // 실패했던 지금 판이 같은 handle로 다 올라왔다. PublishNext가 알리고 지운다.
-        bool recovered = false;
+        // 지금 판이 같은 handle로 전보다 많은 mip까지 다 올라왔다. PublishNext가 알리고 지운다.
+        bool grown = false;
         Version current;
         // 준비하는 새 판이다(없으면 null).
         UniquePtr<Version> next;

@@ -246,6 +246,81 @@ TEST(TextureStreamer_FirstArrivalWaitsForAViewpoint) {
     CHECK(RevisionOf(rig, 1) == 3);
 }
 
+// 관찰 지점이 없어도, 계산과 상관없이 더 올라오지 않는 것과 요구가 정해진 것은 기다리지 않는다.
+TEST(TextureStreamer_FirstArrivalWithoutAViewpointCanEnd) {
+    // 고정 목표가 실패했다.
+    {
+        StreamerRig rig;
+        rig.input.viewpoints = {};
+        rig.mips.source.failPart = 0;
+        const StreamedTextureId texture = rig.Add(AssetOf(1), 8, 4);
+        rig.streamer.SetFixedMips(texture, 8);
+        rig.Use(AssetOf(1), 1.0, 128.0f);
+        CHECK(Settling(rig) == 1);
+        rig.Tick(20);
+        CHECK(rig.streamer.HasFixedFailed(texture) && rig.streamer.ResidentMips(texture) == 4);
+        CHECK(Settling(rig) == 0 && RevisionOf(rig, 1) == 0);
+    }
+
+    // 고정 목표가 전체보다 작다.
+    {
+        StreamerRig rig;
+        rig.input.viewpoints = {};
+        const StreamedTextureId texture = rig.Add(AssetOf(1), 8, 4);
+        rig.streamer.SetFixedMips(texture, 6);
+        rig.Use(AssetOf(1), 1.0, 128.0f);
+        rig.Tick(20);
+        CHECK(rig.streamer.ResidentMips(texture) == 6 && Settling(rig) == 0);
+    }
+
+    // 모든 mip을 요구하지만 풀이 작다.
+    {
+        StreamerRig rig;
+        rig.input.viewpoints = {};
+        rig.settings.poolBytes = 1 * Mebibyte;
+        rig.settings.marginBytes = 0;
+        rig.Configure();
+        const StreamedTextureId texture = rig.Add(AssetOf(1), 11, 4);
+        REQUIRE(rig.streamer.AddUnmeasuredUser(AssetOf(1)));
+        CHECK(Settling(rig) == 1);
+        rig.Tick(20);
+        CHECK(rig.streamer.ResidentMips(texture) == 9 && Settling(rig) == 0);
+        CHECK(RevisionOf(rig, 1) != 0);
+    }
+
+    // 쓰던 물체가 떠났다.
+    StreamerRig rig;
+    rig.input.viewpoints = {};
+    rig.Add(AssetOf(1), 8, 4);
+    const TextureUserId user = rig.Use(AssetOf(1), 1.0, 128.0f);
+    rig.Tick(10);
+    CHECK(Settling(rig) == 1);
+    rig.streamer.RemoveUser(user);
+    rig.Tick(4);
+    CHECK(Settling(rig) == 0);
+}
+
+// 지켜보는 중에 등록이 바뀌면 처음부터 다시 보고, 텍스처 하나로 센다.
+TEST(TextureStreamer_FirstArrivalCountsATextureOnce) {
+    StreamerRig rig;
+    rig.mips.source.immediate = false;
+    const StreamedTextureId texture = rig.Add(AssetOf(1), 8, 4);
+    rig.Use(AssetOf(1), 1.0, 128.0f);
+    rig.Tick(3);
+    REQUIRE(Settling(rig) == 1);
+    StreamedTextureDesc next = rig.Describe(AssetOf(1), 8, 4);
+    next.primary = false;
+    const StreamedTextureId replacing = rig.Add(next);
+    rig.streamer.MakePrimary(replacing);
+    CHECK(Settling(rig) == 1);
+    rig.streamer.Remove(texture);
+    CHECK(Settling(rig) == 1);
+    rig.mips.source.CompleteAll();
+    rig.mips.source.immediate = true;
+    CHECK(TicksUntilReady(rig, NoEdit) < 30);
+    CHECK(RevisionOf(rig, 1) == 1 && rig.streamer.ResidentMips(replacing) == 8);
+}
+
 // 지켜보는 동안 또 쓰기 시작하면 지금 것이 끝난 뒤 한 번 더 본다. 그래서 매 프레임 새 물체가 와도
 // 앞의 것은 끝난다.
 TEST(TextureStreamer_FirstArrivalOfASecondUser) {

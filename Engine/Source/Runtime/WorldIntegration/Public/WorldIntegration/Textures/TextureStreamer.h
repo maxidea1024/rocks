@@ -126,6 +126,9 @@ public:
     // ResidentMips와 같다. "모두 올라왔다"를 이것으로 판단하면 곧 내려갈 mip을 세지 않는다. 죽은
     // id는 0이다.
     uint32 KeptMips(StreamedTextureId texture) const noexcept;
+    // 지금 읽을 수 있는 mip이 모두 있고, 진행 중인 전송이 끝나도 그대로인지다. 설치되지 않았거나
+    // 읽지 못한 선택 mip은 세지 않는다. 죽은 id는 거짓이다.
+    bool HasAllMips(StreamedTextureId texture) const noexcept;
     // 고정 목표에 닿았는지, 닿지 못하고 멈췄는지다. 고정 목표가 없거나 죽은 id면 둘 다 거짓이다.
     bool HasReachedFixedMips(StreamedTextureId texture) const noexcept;
     bool HasFixedFailed(StreamedTextureId texture) const noexcept;
@@ -243,6 +246,8 @@ private:
         bool dirty = false;
         // 등록한 뒤 desc(재지 않는 사용자 포함)가 바뀌었다.
         bool descChanged = false;
+        // fixedBytes_에 더해 둔 바이트다.
+        uint64 countedBytes = 0;
     };
 
     // 새로 쓰기 시작한 에셋이 다 올라올 때까지 지켜보는 값이다.
@@ -321,7 +326,10 @@ private:
     void CountUnsized(uint32 asset, TextureUseKind kind, bool add) noexcept;
     // 새 목록 first에, 옛 목록 previous도 쓰던 텍스처의 기다림을 옮긴다. 새 텍스처가 있으면 참이다.
     bool KeepWaits(uint32 first, uint32 previous) noexcept;
+    // 목표나 상주 mip 수, 전송이 바뀐 등록이다. 다음 계산에 넣고 바이트의 합을 고친다.
     void MarkTexture(uint32 index) noexcept;
+    // 등록이 계획의 예산에서 빼는 바이트다. 계획이 정하는 등록이면 0이다.
+    uint64 FixedBytesOf(const TextureRow& row) const noexcept;
     void MarkUse(uint32 index) noexcept;
     void MarkUsesOfAsset(uint32 asset) noexcept;
     uint32 IndexOf(StreamedTextureId texture) const noexcept;
@@ -450,6 +458,8 @@ private:
     streaming::ResidencyStats planStats_;
     // 계획에 등록된 텍스처의 수다.
     usize plannedTextures_ = 0;
+    // 고정 목표인 등록이 쓰는 바이트의 합이다. 계산할 때마다 등록을 모두 훑지 않게 바뀔 때 고친다.
+    uint64 fixedBytes_ = 0;
     // ActiveTransfer::fixedBytes의 합이다(지운 등록의 것도 끝날 때까지 센다).
     uint64 fixedTransferBytes_ = 0;
     // 메모리 부족으로 끝난 전송 뒤에 새 올림을 쉬는, 남은 Tick 수다.

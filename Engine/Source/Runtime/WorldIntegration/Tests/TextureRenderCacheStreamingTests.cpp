@@ -768,7 +768,8 @@ TEST(WorldIntegration_TextureCacheSkipsMissingOptionalMips) {
     CHECK(rig.cache->CountIn(TextureRenderState::Ready) == 1);
 }
 
-// 선택 파일이 있으면 필수 mip 다음에 올린다. 그것을 기다리지 않고 Ready다.
+// 선택 파일이 있으면 필수 mip 다음에 올린다. mip 수를 적어 두는 Full 사용자는 그것까지 기다리고,
+// Streamed 사용자는 기다리지 않는다.
 TEST(WorldIntegration_TextureCacheLoadsOptionalMipsLast) {
     for (const bool enabled : {false, true}) {
         const TextureNode node = OptionalNode(1, true);
@@ -782,7 +783,8 @@ TEST(WorldIntegration_TextureCacheLoadsOptionalMipsLast) {
         // 쌓인 읽기는 필수 mip의 것뿐이다. 선택 mip의 읽기는 그 뒤에 쌓인다.
         rig.streamed.Complete();
         rig.Stream(8);
-        CHECK(IsReadyWith(rig, Full, 1) && IsReadyWith(rig, Streamed, 1));
+        CHECK(StateOf(rig, Full) == TextureRenderState::Uploading);
+        CHECK(IsReadyWith(rig, Streamed, 1));
         CHECK(!rig.cache->Streamer().IsSettled() && !rig.streamed.held.IsEmpty());
         CHECK(!HasUploaded(rig, node, 0));
 
@@ -790,6 +792,8 @@ TEST(WorldIntegration_TextureCacheLoadsOptionalMipsLast) {
         rig.streamed.Complete();
         REQUIRE(rig.SettleStreaming());
         CHECK(IsReadyWith(rig, Full, 0) && rig.DeviceMips(TextureA) == LargeMips);
+        // 처음 올라온 것은 쓰는 쪽이 Ready를 기다리므로 따로 알리지 않는다.
+        CHECK(!rig.cache->HasReadyNext());
         for (uint32 level = 0; level < LargeStreamed; ++level) {
             CHECK(HasUploaded(rig, node, level));
         }
@@ -797,6 +801,7 @@ TEST(WorldIntegration_TextureCacheLoadsOptionalMipsLast) {
 }
 
 // 선택 파일을 읽지 못해도 텍스처는 실패가 아니다. 되풀이해 읽지 않고, 다시 하라고 하면 올린다.
+// 그동안 Ready를 거두지 않고, 다 올라오면 mip 수를 적어 둔 쪽에 알린다.
 TEST(WorldIntegration_TextureCacheKeepsGoingWithoutOptionalMips) {
     const TextureNode node = OptionalNode(1, true);
     TextureRenderCacheRig rig;
@@ -812,10 +817,26 @@ TEST(WorldIntegration_TextureCacheKeepsGoingWithoutOptionalMips) {
     rig.Stream(8);
     CHECK(rig.cache->Streamer().Stats().transfers.failed == failed);
 
-    REQUIRE(rig.streamed.files[1].path.TryAssign(path.View()));
+    // 다시 해도 안 되면 바뀐 것이 없다.
     rig.cache->Streamer().ClearFailures();
     REQUIRE(rig.SettleStreaming());
+    CHECK(rig.cache->Streamer().Stats().transfers.failed != failed);
+    CHECK(IsReadyWith(rig, Full, 1) && !rig.cache->HasReadyNext());
+
+    REQUIRE(rig.streamed.files[1].path.TryAssign(path.View()));
+    rig.streamed.hold = true;
+    rig.cache->Streamer().ClearFailures();
+    rig.Stream(4);
+    REQUIRE(!rig.streamed.held.IsEmpty());
+    CHECK(IsReadyWith(rig, Full, 1) && !rig.cache->HasReadyNext());
+    rig.streamed.hold = false;
+    rig.streamed.Complete();
+    REQUIRE(rig.SettleStreaming());
     CHECK(IsReadyWith(rig, Full, 0));
+    CHECK(rig.cache->HasReadyNext() && rig.cache->NextCount() == 0);
+    Array<AssetId> changed(rig.allocator);
+    CHECK(rig.cache->PublishNext(changed) == 0 && changed.Size() == 1);
+    CHECK(!rig.cache->HasReadyNext());
 }
 
 // 장치가 선택 mip의 크기를 만들 수 없으면 필수 mip까지만 쓴다.
@@ -827,7 +848,8 @@ TEST(WorldIntegration_TextureCacheLimitsOptionalMipsToTheDevice) {
     CHECK(IsReadyWith(rig, Full, 1) && rig.DeviceMips(TextureA) == LargeMips - 1);
 }
 
-// 꼬리 말고는 모두 선택인 텍스처다. 처음부터 Ready이고, 파일이 없으면 등록하지 않는다.
+// 꼬리 말고는 모두 선택인 텍스처다. 파일이 없으면 등록하지 않고 처음부터 Ready다. 있으면 Streamed
+// 사용자에게만 처음부터 Ready다.
 TEST(WorldIntegration_TextureCacheStreamsWhenOnlyOptionalMipsRemain) {
     for (const bool installed : {false, true}) {
         const TextureNode node = OptionalNode(LargeStreamed, installed);
@@ -836,7 +858,9 @@ TEST(WorldIntegration_TextureCacheStreamsWhenOnlyOptionalMipsRemain) {
         REQUIRE(rig.streamed.files.Size() == (installed ? 1u : 0u));
         rig.streamed.hold = true;
         REQUIRE(rig.RunFrame());
-        CHECK(IsReadyWith(rig, Full, LargeStreamed));
+        CHECK(IsReadyWith(rig, Streamed, LargeStreamed));
+        CHECK(StateOf(rig, Full) ==
+              (installed ? TextureRenderState::Uploading : TextureRenderState::Ready));
         CHECK(rig.cache->Streamer().Stats().textures == (installed ? 1u : 0u));
         rig.streamed.hold = false;
         rig.streamed.Complete();

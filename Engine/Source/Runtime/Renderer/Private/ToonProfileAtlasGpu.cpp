@@ -1,5 +1,7 @@
 #include <Renderer/ToonProfileAtlasGpu.h>
 
+#include "RecordedTextureImport.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -180,9 +182,16 @@ Result<GraphTexture> ImportToonPattern(RenderGraph& graph, const RenderTextureRe
         return Result<GraphTexture>::Success(black);
     }
 
-    GraphImportOptions options;
-    options.mipLevels = math::Max(mips, 1u);
-    return graph.ImportTexture(RenderHandle{pattern.slot}, "ToonPatternTexture", options);
+    return ImportRecordedTexture(graph, pattern, mips, 1, "ToonPatternTexture");
+}
+
+// 들인 패턴에서 읽을 밉이다(패턴이 없으면 0).
+float ImportedPatternMip(const RenderGraph& graph, const RenderTextureRef& pattern,
+                         const RenderProfileTexture& recorded, GraphTexture imported,
+                         uint32 resolution) noexcept {
+    return pattern.IsNull()
+               ? 0.0f
+               : ToonPatternMip(WithDeviceMips(recorded, graph.MipLevels(imported)), resolution);
 }
 
 } // namespace
@@ -335,11 +344,13 @@ Result<GraphTexture> AddToonProfileAtlas(RenderGraph& graph, PipelineCache& cach
         record.constants.atlas = shader::ShaderInt4{
             static_cast<int32>(resolution), static_cast<int32>(slice * ToonProfileRowCount), 0, 0};
         record.constants.patternMips = shader::ShaderFloat4{
-            source.diffuseOffset.IsNull() ? 0.0f
-                                          : ToonPatternMip(profile.diffuseOffset, resolution),
-            source.specularOffset.IsNull() ? 0.0f
-                                           : ToonPatternMip(profile.specularOffset, resolution),
-            source.hatching.IsNull() ? 0.0f : ToonPatternMip(profile.hatching, resolution), 0.0f};
+            ImportedPatternMip(graph, source.diffuseOffset, profile.diffuseOffset, diffuse.Value(),
+                               resolution),
+            ImportedPatternMip(graph, source.specularOffset, profile.specularOffset,
+                               specular.Value(), resolution),
+            ImportedPatternMip(graph, source.hatching, profile.hatching, hatching.Value(),
+                               resolution),
+            0.0f};
         record.resourceMap = opened->fillMap.Get();
         record.parameters = parameters;
         record.pipeline = pipeline.Value();

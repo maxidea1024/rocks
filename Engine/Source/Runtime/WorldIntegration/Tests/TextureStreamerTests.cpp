@@ -788,6 +788,71 @@ TEST(TextureStreamer_OptionalFailureKeepsTheRequiredMips) {
     CHECK(rig.streamer.ResidentMips(texture) == 4 && rig.streamer.HasFixedFailed(texture));
 }
 
+// 고정 목표로 올리다 실패한 mip을, 계획으로 돌아간 뒤에도 다시 읽는다. 앞의 실패를 계획에 넘기면
+// 카메라가 가까워도 그 mip이 끝내 올라오지 않는다.
+TEST(TextureStreamer_PlanRetriesWhatTheFixedTargetFailed) {
+    for (const bool turnsOn : {false, true}) {
+        for (const bool optional : {false, true}) {
+            StreamerRig rig;
+            StreamedTextureDesc desc = rig.Describe(AssetOf(1), 9, 4);
+            desc.plan.optionalMips = optional ? 2 : 0;
+            desc.plan.optionalMipsAvailable = optional;
+            rig.streamer.SetEnabled(!turnsOn);
+            const StreamedTextureId texture = rig.Add(desc);
+            rig.Use(AssetOf(1), 1.0, 256.0f);
+            rig.streamer.SetFixedMips(texture, turnsOn ? 0 : 9);
+            rig.mips.source.failPart = 0;
+            rig.Settle();
+            CHECK(rig.streamer.ResidentMips(texture) == (optional ? 7u : 4u));
+            CHECK(rig.streamer.HasFixedFailed(texture) == !optional);
+            CHECK(rig.streamer.HasAllMips(texture) == optional);
+
+            rig.mips.source.failPart = ~0u;
+            if (turnsOn) {
+                rig.streamer.SetEnabled(true);
+            } else {
+                rig.streamer.SetFixedMips(texture, 0);
+            }
+
+            CHECK(!rig.streamer.HasAllMips(texture));
+            rig.Settle();
+            CHECK(rig.streamer.ResidentMips(texture) == 9 && rig.streamer.HasAllMips(texture));
+        }
+    }
+}
+
+// 고정 목표인 등록의 바이트는 올리는 동안에도 다 올린 크기로 세고, 계획으로 돌아가거나 지우면 뺀다.
+TEST(TextureStreamer_CountsTheBytesOfFixedTargets) {
+    StreamerRig rig;
+    const StreamedTextureDesc desc = rig.Describe(AssetOf(1), 9, 4);
+    const StreamedTextureId texture = rig.Add(desc);
+    const auto fixedBytes = [&]() noexcept { return rig.streamer.Stats().fixedBytes; };
+    CHECK(fixedBytes() == 0);
+    rig.mips.source.immediate = false;
+    rig.streamer.SetFixedMips(texture, 9);
+    CHECK(fixedBytes() == desc.plan.BytesFor(4));
+    rig.Tick(2);
+    REQUIRE(!rig.mips.source.pending.IsEmpty());
+    CHECK(rig.streamer.ResidentMips(texture) == 4 && fixedBytes() == desc.plan.BytesFor(9));
+    rig.streamer.SetFixedMips(texture, 0);
+    CHECK(fixedBytes() == 0);
+    rig.streamer.SetFixedMips(texture, 9);
+    CHECK(fixedBytes() == desc.plan.BytesFor(9));
+    rig.mips.source.CompleteAll();
+    rig.mips.source.immediate = true;
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 9 && fixedBytes() == desc.plan.BytesFor(9));
+    const StreamedTextureDesc second = rig.Describe(AssetOf(2), 8, 4);
+    rig.Add(second);
+    rig.streamer.SetEnabled(false);
+    rig.Settle();
+    CHECK(fixedBytes() == desc.plan.BytesFor(9) + second.plan.BytesFor(8));
+    rig.streamer.Remove(texture);
+    CHECK(fixedBytes() == second.plan.BytesFor(8));
+    rig.streamer.Shutdown();
+    CHECK(fixedBytes() == 0);
+}
+
 // ---- 설정 ----
 
 // 전역 bias는 계획이 정하는 텍스처에서만 뺀다. 지형 맵, 합친 텍스처, 고정 목표는 그대로다.

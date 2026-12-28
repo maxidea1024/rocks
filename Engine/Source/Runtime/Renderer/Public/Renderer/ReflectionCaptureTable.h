@@ -29,8 +29,8 @@ struct ReflectionCapturePlanInputs {
     uint32 capturesPerFrame = DefaultReflectionCapturesPerFrame;
     // 거짓이면(장면이 아직 그릴 준비가 안 됐다 — RS7b4) 찍지 않고 셰이딩 목록만 만든다.
     bool allowCapture = true;
-    // 참이면(텍스처의 큰 mip이 아직 올라오는 중이다) 장면을 찍는 capture 가운데 한 번도 찍지 않은
-    // 것을 미룬다. 찍은 것은 그대로 다시 찍는다.
+    // 참이면(텍스처의 큰 mip이 아직 올라오는 중이다) 장면을 찍는 capture 가운데 아직 보인 적이
+    // 없는 것을 미룬다. 보이던 것은 그대로 다시 찍는다.
     bool texturesSettling = false;
     // 대기가 없으면 runtimeCapture를 켠 capture를 오래된 것부터 다시 찍는다.
     bool continuous = false;
@@ -204,6 +204,9 @@ private:
         bool smooth = false;
         // 이번 계획에서 섞기를 시작했다(MarkNotCaptured가 되돌린다).
         bool blendStarted = false;
+        // 셰이딩이 이 capture의 그림을 쓴 적이 있다. 그림이 모자라 다시 찍는 동안에도
+        // 참이다(찍은 판은 0이다). slot을 놓으면 보여 줄 그림이 없으므로 처음부터 다시 센다.
+        bool shown = false;
     };
 
     Array<uint32> generations_;

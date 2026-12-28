@@ -174,14 +174,17 @@ TextureRenderInfo TextureRenderCache::InfoOf(const Version& version,
     }
 
     info.baseMip = info.mips - streamer_.ResidentMips(version.streamed);
-    // 곧 내려갈 mip은 세지 않는다. 세면 새로 온 Full 사용자가 Ready를 받았다가 잃는다.
-    if (streamer_.KeptMips(version.streamed) >= version.requiredMips) {
-        return info;
-    }
-
     if (kind == TextureUserKind::Streamed) {
         info.state =
             IsStreamedReady(version) ? TextureRenderState::Ready : TextureRenderState::Uploading;
+        return info;
+    }
+
+    // Full 사용자는 mip 수를 적어 두므로, 더 올라올 것이 있는 동안에는 Ready를 주지 않는다. 읽을 수
+    // 있는 선택 mip도 기다린다. 전에 읽지 못한 것을 다시 올리는 동안에는 준 Ready를 거두지 않는다.
+    // 거두면 보이던 그림이 깜빡인다. 곧 내려갈 mip은 세지 않는다.
+    if (streamer_.HasAllMips(version.streamed) ||
+        (version.readyMips != 0 && streamer_.KeptMips(version.streamed) >= version.readyMips)) {
         return info;
     }
 
@@ -218,11 +221,14 @@ void TextureRenderCache::CollectChanges() noexcept {
         version.shownStreamed = IsStreamedReady(version);
         if (streamer_.HasFixedFailed(version.streamed)) {
             version.fullFailed = true;
-        } else if (version.fullFailed &&
-                   streamer_.KeptMips(version.streamed) >= version.requiredMips) {
-            // 실패했던 텍스처가 모두 올라왔다. handle이 그대로라 쓰는 쪽은 모르므로 알린다.
+        } else if (streamer_.HasAllMips(version.streamed)) {
+            // Failed나 더 적은 mip의 Ready를 보고 멈춘 Full 사용자에게 알린다. 실패를 잊고 다시
+            // 올린 때다. handle이 그대로라 쓰는 쪽은 모른다.
+            const uint32 resident = streamer_.ResidentMips(version.streamed);
+            entry->grown = entry->grown || version.fullFailed ||
+                           (version.readyMips != 0 && version.readyMips != resident);
             version.fullFailed = false;
-            entry->recovered = true;
+            version.readyMips = resident;
         }
 
         // 새 판을 채우는 동안 옛 판이 올라갔으면 새 판도 그만큼 채운 뒤 바꾼다.

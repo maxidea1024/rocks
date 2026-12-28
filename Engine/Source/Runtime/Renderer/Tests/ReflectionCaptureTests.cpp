@@ -913,6 +913,73 @@ TEST(Renderer_ReflectionCaptureWaitsForTextures) {
     CHECK(plan.recaptureAll && plan.captures.Size() == 3 && plan.waitingForTextures == 0);
 }
 
+// 다시 찍은 그림이 모자라 되돌린 capture(MarkNotCaptured)도 보이던 것이면 텍스처를 기다리지 않는다.
+// 기다리면 그동안 반사가 사라진다. 처음 찍은 그림이 바로 모자랐던 것은 보인 적이 없으므로 기다린다.
+TEST(Renderer_ReflectionCaptureRetriesWhileTexturesSettle) {
+    SystemAllocator allocator;
+    ReflectionCaptureTable table(allocator);
+    render::ReflectionCapturePlan plan(allocator);
+    const RenderReflectionCaptureAdd adds[] = {{Capture(0), SphereAt(0.0)}};
+    SceneChangeList first;
+    first.reflectionCaptureAdds = adds;
+    Apply(table, first);
+    render::ReflectionCapturePlanInputs inputs = AnimatedInputs(0.1f);
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    REQUIRE(plan.captures.Size() == 1);
+    table.MarkNotCaptured(0);
+    inputs.texturesSettling = true;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.IsEmpty() && plan.shadingRows.IsEmpty() && plan.waitingForTextures == 1);
+    inputs.texturesSettling = false;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    REQUIRE(plan.captures.Size() == 1);
+
+    // 다음 계획까지 남았으므로 보였다. 두 번 이어서 모자라도 바로 다시 찍는다.
+    inputs.texturesSettling = true;
+    const render::RenderReflectionCaptureRefresh requests[] = {{Capture(0)}};
+    RefreshCaptures(table, requests);
+    for (uint32 attempt = 0; attempt < 3; ++attempt) {
+        REQUIRE(table.PlanCaptures(inputs, plan));
+        CHECK(plan.captures.Size() == 1 && plan.shadingRows.Size() == 1);
+        CHECK(plan.waitingForTextures == 0);
+        table.MarkNotCaptured(0);
+    }
+
+    // 지우고 같은 자리에 넣은 것은 새것이다.
+    const render::RenderReflectionCaptureId removes[] = {Capture(0)};
+    RenderReflectionCaptureAdd again{Capture(0), SphereAt(0.0)};
+    again.id.slot.generation = 2;
+    SceneChangeList changes;
+    changes.reflectionCaptureRemoves = removes;
+    changes.reflectionCaptureAdds = Span<const RenderReflectionCaptureAdd>(&again, 1);
+    Apply(table, changes);
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.IsEmpty() && plan.waitingForTextures == 1);
+}
+
+// 한도 밖으로 밀려 slot을 놓은 capture는 보여 줄 그림이 없다. 돌아오면 새것처럼 텍스처를 기다린다.
+TEST(Renderer_ReflectionCaptureWaitsAgainAfterLosingItsSlot) {
+    SystemAllocator allocator;
+    ReflectionCaptureTable table(allocator);
+    render::ReflectionCapturePlan plan(allocator);
+    FillCapturedTable(table, plan, false);
+    render::ReflectionCapturePlanInputs inputs = AnimatedInputs(0.1f);
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    REQUIRE(plan.captures.IsEmpty() && plan.shadingRows.Size() == 3);
+    const uint32 limit = inputs.limit;
+    inputs.limit = 2;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    REQUIRE(plan.shadingRows.Size() == 2 && plan.dropped == 1);
+    inputs.limit = limit;
+    inputs.texturesSettling = true;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.IsEmpty() && plan.waitingForTextures == 1);
+    CHECK(plan.shadingRows.Size() == 2);
+    inputs.texturesSettling = false;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.Size() == 1 && plan.shadingRows.Size() == 3);
+}
+
 // 새 capture가 텍스처를 기다리는 동안에도 계속 찍기는 이미 찍은 것끼리 돈다.
 TEST(Renderer_ReflectionCaptureContinuesWhileTexturesSettle) {
     SystemAllocator allocator;
@@ -1151,8 +1218,8 @@ TEST(Renderer_SkyLightSceneCaptureViews) {
     REQUIRE(apply(render::SceneChangeList{}));
     CHECK(renderer.SkyLight().captureViews);
 
-    // 텍스처의 큰 mip이 올라오는 중이어도 이미 찍은 sky는 바뀌면 바로 찍는다. 처음 찍는 것만
-    // 기다린다(TextureStreaming 5.7.7절).
+    // 텍스처의 큰 mip이 올라오는 중이어도 보이던 sky는 바로 찍는다: 바뀌었을 때와, 찍은 것이 모자라
+    // 다시 찍을 때다(TextureStreaming 5.7.7절).
     render::SceneChangeList sharpening = withSky(brighter);
     sharpening.texturesSettling = true;
     REQUIRE(apply(sharpening));
@@ -1161,8 +1228,26 @@ TEST(Renderer_SkyLightSceneCaptureViews) {
     sharpening = render::SceneChangeList{};
     sharpening.texturesSettling = true;
     REQUIRE(apply(sharpening));
+    CHECK(renderer.SkyLight().captureViews);
+    renderer.RetrySkyLightCapture(scene, render::SkyLightCaptureRetry::CubeMissing);
+    REQUIRE(apply(sharpening));
+    CHECK(renderer.SkyLight().captureViews);
+
+    // 새 sky는 기다린다. 처음 찍은 것이 바로 모자랐으면 보인 적이 없으므로 또 기다린다.
+    REQUIRE(apply(withSky(render::RenderSkyLightDesc{})));
+    CHECK(!renderer.SkyLight().present);
+    sharpening = withSky(moved);
+    sharpening.texturesSettling = true;
+    REQUIRE(apply(sharpening));
     CHECK(renderer.SkyLight().sceneCapture && !renderer.SkyLight().captureViews);
-    REQUIRE(apply(withSky(moved)));
+    REQUIRE(apply(render::SceneChangeList{}));
+    CHECK(renderer.SkyLight().captureViews);
+    renderer.RetrySkyLightCapture(scene, render::SkyLightCaptureRetry::SkippedMeshes);
+    sharpening = render::SceneChangeList{};
+    sharpening.texturesSettling = true;
+    REQUIRE(apply(sharpening));
+    CHECK(!renderer.SkyLight().captureViews);
+    REQUIRE(apply(render::SceneChangeList{}));
     CHECK(renderer.SkyLight().captureViews);
 
     // 실시간·지정 cube는 view로 찍지 않고, 다시 장면 capture가 되면 찍는다.

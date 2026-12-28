@@ -378,6 +378,7 @@ void ReflectionCaptureTable::ReleaseUnshadedSlots(const ReflectionCapturePlan& o
         if (!kept) {
             ReleaseSlot(row);
             capturedVersions_[row] = 0;
+            refreshes_[row].shown = false;
         }
     }
 }
@@ -411,6 +412,11 @@ bool ReflectionCaptureTable::CapturesBefore(const ReflectionCapturePlanInputs& i
 
 void ReflectionCaptureTable::SelectCaptures(const ReflectionCapturePlanInputs& inputs,
                                             ReflectionCapturePlan& out) noexcept {
+    // 앞 계획에서 찍은 것이 모자랐으면 GPU 쪽이 이미 MarkNotCaptured를 불렀다. 남은 것은 보였다.
+    for (const uint32 row : out.shadingRows) {
+        refreshes_[row].shown = refreshes_[row].shown || capturedVersions_[row] != 0;
+    }
+
     // 찍기를 미루면 고르지 않는다. 요청은 남는다.
     if (!inputs.allowCapture) {
         return;
@@ -428,7 +434,7 @@ void ReflectionCaptureTable::SelectCaptures(const ReflectionCapturePlanInputs& i
             continue;
         }
 
-        if (inputs.texturesSettling && capturedVersions_[row] == 0 &&
+        if (inputs.texturesSettling && !refreshes_[row].shown &&
             descs_[row].source != RenderReflectionCaptureSource::SpecifiedCubemap) {
             ++out.waitingForTextures;
             continue;

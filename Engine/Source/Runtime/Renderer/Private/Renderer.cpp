@@ -1242,6 +1242,8 @@ bool SameSkyLightCapture(const RenderSkyLightDesc& left, const RenderSkyLightDes
 void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
     const RenderSkyLightDesc& sky = scene.Lights().SkyLight();
     SkySceneCaptureState& planned = scene.SkySceneCapture();
+    // 앞 프레임에 찍은 것이 모자랐으면 GPU 쪽이 captured를 이미 지웠다.
+    planned.shown = planned.shown || planned.captured;
     skyLight_ = SkyLightFrame{};
     if (!sky.present) {
         planned = SkySceneCaptureState{};
@@ -1316,8 +1318,8 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
         // capture와 같은 적재 대기 조건 — 30.3절 RS7b4) 이번 프레임에 face view 6개로 찍는다.
         const bool changed = !planned.captured || planned.resolution != skyLight_.resolution ||
                              !SameSkyLightCapture(planned.desc, skyLight_.desc);
-        // 처음 찍을 때는 텍스처의 큰 mip까지 기다린다.
-        const bool texturesReady = planned.captured || !scene.TexturesSettling();
+        // 보이던 그림이 없을 때만 텍스처의 큰 mip까지 기다린다.
+        const bool texturesReady = planned.shown || !scene.TexturesSettling();
         const bool sceneReady =
             scene.WaitingSections() == 0 && scene.PendingLoads() == 0 && texturesReady;
         if (changed && !sceneReady && !planned.deferredReported) {

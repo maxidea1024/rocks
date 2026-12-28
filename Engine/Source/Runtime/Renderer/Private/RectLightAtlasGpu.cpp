@@ -1,5 +1,7 @@
 #include <Renderer/RectLightAtlasGpu.h>
 
+#include "RecordedTextureImport.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Graphics/Device.h>
@@ -210,10 +212,8 @@ Result<void> AddRectLightAtlasPasses(RenderGraph& graph, PipelineCache& cache, S
         }
 
         if (source.IsNull()) {
-            GraphImportOptions options;
-            options.mipLevels = slot.source.mips;
-            auto texture = graph.ImportTexture(RenderHandle{slot.source.texture.slot},
-                                               "RectLightSourceTexture", options);
+            auto texture = ImportRecordedTexture(graph, slot.source.texture, slot.source.mips, 1,
+                                                 "RectLightSourceTexture");
             if (!texture) {
                 return Result<void>::Failure(texture.Error());
             }

@@ -195,14 +195,7 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
     plan.viewpoints = cycleViewpoints_.View();
     plan.confirmedFrame = input.confirmedFrame;
     plan.drawnFramesKnown = input.drawnFramesKnown;
-    plan.nonStreamingBytes = input.nonStreamingBytes;
-    for (const TextureRow& row : textures_) {
-        if (FixedTarget(row) != 0) {
-            const uint32 mips = row.transferring ? math::Max(row.residentMips, row.requestedMips)
-                                                 : row.residentMips;
-            plan.nonStreamingBytes += row.desc.plan.BytesFor(mips);
-        }
-    }
+    plan.nonStreamingBytes = input.nonStreamingBytes + fixedBytes_;
 
     // 작업 하나가 끝까지 계산하므로 계획 안에서는 나누지 않는다.
     streaming::ResidencySettings settings = settings_;
@@ -411,6 +404,7 @@ void TextureStreamer::Shutdown() noexcept {
     changes_.Clear();
     activeTransfers_.Clear();
     fixedTransferBytes_ = 0;
+    fixedBytes_ = 0;
     waitingFixed_.Clear();
     watchedUsers_.Clear();
     watchedAssets_.Clear();

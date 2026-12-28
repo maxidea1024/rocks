@@ -385,6 +385,16 @@ public:
                                        const GraphImportOptions& options = {}) noexcept;
     Result<GraphBuffer> ImportBuffer(RenderHandle handle, const char* name,
                                      const GraphImportOptions& options = {}) noexcept;
+    // 이 그래프의 텍스처가 가진 mip 수다(import한 것 포함). 모르는 handle이나 다른 그래프의 것이면
+    // 0이다.
+    //
+    // 사용 예(적어 둔 mip 수와 다를 수 있는 텍스처):
+    //   GraphImportOptions options;
+    //   options.mipLevels = recorded;
+    //   options.mipLevelsFromDevice = true;
+    //   auto source = graph.ImportTexture(handle, "Source", options);
+    //   const uint32 mips = graph.MipLevels(source.Value());
+    uint32 MipLevels(GraphTexture texture) const noexcept;
 
     // 자원을 그래프 밖으로 내보낸다(7.4절, history 경로). 그래프가 끝날 때 finalAccess로 바꾸고,
     // 만든 자원이면 그 풀 자원을 새 렌더 handle에 잇는다(돌려준 handle은 Execute가 성공하면 Ready,

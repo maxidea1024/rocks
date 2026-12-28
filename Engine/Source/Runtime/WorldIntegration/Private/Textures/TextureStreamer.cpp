@@ -238,6 +238,7 @@ void TextureStreamer::Remove(StreamedTextureId texture) noexcept {
         MarkUsesOfAsset(asset);
     }
 
+    fixedBytes_ -= row.countedBytes;
     // dirtyTextures_와 waitingFixed_의 옛 항목은 꺼낼 때 살아 있는지 보고 거른다.
     (void)textures_.TryRemove(texture.slot);
     --assetRow.textures;
@@ -297,6 +298,11 @@ uint32 TextureStreamer::KeptMips(StreamedTextureId texture) const noexcept {
     return row != nullptr ? KeptMipsOf(*row) : 0;
 }
 
+bool TextureStreamer::HasAllMips(StreamedTextureId texture) const noexcept {
+    const TextureRow* row = textures_.Find(texture.slot);
+    return row != nullptr && KeptMipsOf(*row) >= AvailableMips(*row);
+}
+
 bool TextureStreamer::HasReachedFixedMips(StreamedTextureId texture) const noexcept {
     const TextureRow* row = textures_.Find(texture.slot);
     const uint32 target = row != nullptr ? FixedTarget(*row) : 0;
@@ -315,7 +321,6 @@ void TextureStreamer::ClearFailures() noexcept {
     ++changeSerial_;
     for (usize index = 0; index < textures_.SlotCount(); ++index) {
         if (TextureRow* row = textures_.FindAt(index)) {
-            row->failedMips = 0;
             ForgetFixedFailures(*row);
             UpdateTarget(static_cast<uint32>(index));
         }
@@ -334,6 +339,8 @@ uint32 TextureStreamer::AvailableMips(const TextureRow& row) noexcept {
 void TextureStreamer::ForgetFixedFailures(TextureRow& row) noexcept {
     row.fixedFailed = false;
     row.optionalFailed = false;
+    // 고정 목표일 때의 실패를 계획에 넘기지 않는다. 넘기면 계획도 그 mip을 다시 올리지 않는다.
+    row.failedMips = 0;
 }
 
 uint32 TextureStreamer::KeptMipsOf(const TextureRow& row) noexcept {
@@ -676,10 +683,24 @@ uint32 TextureStreamer::UnmeasuredUsersOf(AssetId texture) const noexcept {
 void TextureStreamer::MarkTexture(uint32 index) noexcept {
     ++changeSerial_;
     TextureRow& row = textures_.ElementAt(index);
+    const uint64 bytes = FixedBytesOf(row);
+    fixedBytes_ += bytes;
+    fixedBytes_ -= row.countedBytes;
+    row.countedBytes = bytes;
     if (!row.dirty) {
         row.dirty = true;
         (void)dirtyTextures_.TryPushBack(index);
     }
+}
+
+uint64 TextureStreamer::FixedBytesOf(const TextureRow& row) const noexcept {
+    if (FixedTarget(row) == 0) {
+        return 0;
+    }
+
+    const uint32 mips =
+        row.transferring ? math::Max(row.residentMips, row.requestedMips) : row.residentMips;
+    return row.desc.plan.BytesFor(mips);
 }
 
 void TextureStreamer::MarkUse(uint32 index) noexcept {
@@ -711,12 +732,12 @@ TextureStreamerStats TextureStreamer::Stats() const noexcept {
         const uint32 target = FixedTarget(row);
         stats.plannedTextures += row.planned ? 1u : 0u;
         if (target != 0) {
-            stats.fixedBytes += row.desc.plan.BytesFor(row.residentMips);
             stats.fixedFailed += row.fixedFailed ? 1u : 0u;
             stats.fixedWaiting += !row.fixedFailed && row.residentMips < target ? 1u : 0u;
         }
     }
 
+    stats.fixedBytes = fixedBytes_;
     stats.pendingChanges =
         dirtyTextures_.Size() + dirtyUses_.Size() + removedTextures_.Size() + removedUses_.Size();
     // 계산 작업이 쓰는 중일 수 있으므로 거둘 때 적어 둔 값을 준다.

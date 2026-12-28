@@ -1,5 +1,6 @@
 #include "GraphTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
 
 // RG1 완료 기준 (a)–(d)의 기록 backend 시험이다(Docs/Design/RenderBase 8절).
@@ -680,5 +681,54 @@ TEST(RenderGraph_ImportRejectsSubresourceMismatch) {
     options.slices = 3;
     auto right = graph.ImportTexture(reserved.Value(), "Layers", options);
     CHECK(right.IsOk());
+}
+
+// mipLevelsFromDevice면 선언한 mip 수와 달라도 장치의 값으로 들인다. 그래서 전이도 장치가 가진
+// mip을 모두 덮는다. slice 수는 그대로 대조한다.
+TEST(RenderGraph_ImportTakesMipLevelsFromTheDevice) {
+    for (const uint32 declared : {1u, 3u, 5u}) {
+        GraphBench bench;
+        passLog.Reset();
+        graphics::TextureDesc desc;
+        desc.width = 4;
+        desc.height = 4;
+        desc.mipLevels = 3;
+        desc.format = graphics::PixelFormat::RGBA8Unorm;
+        auto created = bench.device.CreateTexture(desc, {});
+        auto reserved = bench.handles.Reserve(RenderResourceKind::Texture);
+        REQUIRE(created && reserved &&
+                bench.handles.BindTexture(reserved.Value(), created.Value()));
+
+        RenderGraph graph(bench.Next());
+        GraphImportOptions options;
+        options.mipLevels = declared;
+        options.mipLevelsFromDevice = true;
+        options.finalAccess = ResourceAccess::SrvGraphics;
+        auto source = graph.ImportTexture(reserved.Value(), "Source", options);
+        auto target = graph.CreateTexture(TargetDesc(), "Target");
+        REQUIRE(source && target);
+        CHECK(graph.MipLevels(source.Value()) == 3 && graph.MipLevels(target.Value()) == 1);
+        GraphTexture unknown = source.Value();
+        ++unknown.graph;
+        CHECK(graph.MipLevels(unknown) == 0 && graph.MipLevels(GraphTexture{}) == 0);
+
+        GraphPassAccesses accesses(graph);
+        accesses.Texture(source.Value(), ResourceAccess::SrvGraphics).RenderTarget(target.Value());
+        REQUIRE(graph.AddPass(PassNames[0], GraphPassKind::Raster, GraphPassFlags::HasSideEffects,
+                              accesses, Logged(0)));
+        REQUIRE(graph.Execute());
+        bool covered = false;
+        for (const GraphTransitionRecord& record : graph.Transitions()) {
+            covered = covered || (record.kind == GraphResourceKind::Texture &&
+                                  record.resource == source.Value().index && record.firstMip == 0 &&
+                                  record.mipCount == 3);
+        }
+
+        CHECK(covered);
+
+        RenderGraph sliced(bench.Next());
+        options.slices = 2;
+        CHECK(!sliced.ImportTexture(reserved.Value(), "Source", options));
+    }
 }
 } // namespace render_graph_tests_file
