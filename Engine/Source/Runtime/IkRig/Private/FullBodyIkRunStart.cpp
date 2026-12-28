@@ -24,16 +24,16 @@ double MissingBend(double preferred, double current) noexcept {
 
 } // namespace
 
-FullBodyIkRun::FullBodyIkRun(const FullBodyIkSettings& settings, Span<const FullBodyIkJoint> joints,
+FullBodyIkRun::FullBodyIkRun(const FullBodyIkTuning& tuning, Span<const FullBodyIkJoint> joints,
                              Span<const uint32> order, Span<const FullBodyIkTarget> targets,
                              Span<FullBodyIkBody> bodies, Span<FullBodyIkPin> pins) noexcept
-    : settings_(settings), joints_(joints), order_(order), targets_(targets), bodies_(bodies),
-      pins_(pins), maxAngle_(math::DegreesToRadians(static_cast<double>(settings.maxAngle))),
-      overRelaxation_(static_cast<double>(settings.overRelaxation)) {
+    : tuning_(tuning), joints_(joints), order_(order), targets_(targets), bodies_(bodies),
+      pins_(pins), maxAngle_(math::DegreesToRadians(static_cast<double>(tuning.maxAngle))),
+      overRelaxation_(static_cast<double>(tuning.overRelaxation)) {
 }
 
 void FullBodyIkRun::Solve(Span<Vec3d> points, Span<Vec3d> movedPoints) noexcept {
-    if (settings_.rootBehavior == FullBodyIkRootBehavior::PrePull) {
+    if (tuning_.rootBehavior == FullBodyIkRootBehavior::PrePull) {
         MoveWithGoals(points, movedPoints);
     }
 
@@ -52,18 +52,18 @@ void FullBodyIkRun::Solve(Span<Vec3d> points, Span<Vec3d> movedPoints) noexcept 
         }
     }
 
-    if (hasChainDepth && settings_.subIterations > 0) {
+    if (hasChainDepth && tuning_.subIterations > 0) {
         for (FullBodyIkBody& body : bodies_) {
             body.isHeld = !body.isInChain;
         }
 
-        SolvePasses(settings_.subIterations);
+        SolvePasses(tuning_.subIterations);
         for (FullBodyIkBody& body : bodies_) {
             body.isHeld = false;
         }
     }
 
-    SolvePasses(settings_.iterations);
+    SolvePasses(tuning_.iterations);
 }
 
 void FullBodyIkRun::MoveWithGoals(Span<Vec3d> points, Span<Vec3d> movedPoints) noexcept {
@@ -78,7 +78,7 @@ void FullBodyIkRun::MoveWithGoals(Span<Vec3d> points, Span<Vec3d> movedPoints) n
         }
     }
 
-    const FullBodyIkRootPrePull& pull = settings_.rootPrePull;
+    const FullBodyIkRootPrePull& pull = tuning_.rootPrePull;
     const Span<const Vec3d> from = points.Left(count);
     const Span<const Vec3d> to = movedPoints.Left(count);
     const Vec3d fromCenter = ik_detail::CenterOf(from);
@@ -144,8 +144,8 @@ void FullBodyIkRun::BendTowardPreferredAngles(const FullBodyIkTarget& target,
 }
 
 void FullBodyIkRun::PullChain(const FullBodyIkTarget& target, const FullBodyIkPin& pin) noexcept {
-    const double alpha = target.pullChainAlpha * target.strengthAlpha *
-                         static_cast<double>(settings_.pullChainAlpha);
+    const double alpha =
+        target.pullChainAlpha * target.strengthAlpha * static_cast<double>(tuning_.pullChainAlpha);
     if (pin.chainRoot < 0 || pin.chainReach < math::SmallNumber<double> ||
         alpha < math::SmallNumber<double>) {
         return;

@@ -16,9 +16,12 @@ struct FullBodyIkAxis {
 
 // 풀 본 하나에서 캐릭터마다 달라지지 않는 것이다. 본과 그 부모를 잇는 관절의 설정도 갖는다.
 struct FullBodyIkJoint {
-    uint32 bone = 0;
+    // 표의 노드 번호다(FullBodyIkModel.h).
+    uint32 node = 0;
     // 부모 막대의 번호다. 맨 위 본은 −1이다. 부모가 늘 앞이다.
     int32 parent = -1;
+    // 맨 위까지 거치는 막대의 수다.
+    uint32 depth = 0;
     double rotationStiffness = 0.0;
     double positionStiffness = 0.0;
     FullBodyIkAxis x;

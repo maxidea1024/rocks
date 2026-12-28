@@ -1,8 +1,12 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <NodeGraph/NodePropertyReader.h>
 
 namespace rocks::rig_nodes {
@@ -31,6 +35,69 @@ public:
                 value = read.Value();
             } else {
                 Stop(read.Error());
+            }
+        }
+
+        return *this;
+    }
+
+    // int32에 들지 않는 값은 InvalidArgument다.
+    RigPropertyFields& Int(StringView field, int32& value) noexcept {
+        if (isRight_) {
+            auto read = properties_.ReadInteger(field, value);
+            if (!read) {
+                Stop(read.Error());
+            } else if (read.Value() < NumericLimits<int32>::Lowest() ||
+                       read.Value() > NumericLimits<int32>::Max()) {
+                Stop(ErrorCode::InvalidArgument);
+            } else {
+                value = static_cast<int32>(read.Value());
+            }
+        }
+
+        return *this;
+    }
+
+    // 유한하지 않은 값은 InvalidArgument다.
+    RigPropertyFields& Float(StringView field, float& value) noexcept {
+        if (isRight_) {
+            auto read = properties_.ReadFloat(field, value);
+            if (!read) {
+                Stop(read.Error());
+            } else if (!math::IsFinite(read.Value())) {
+                Stop(ErrorCode::InvalidArgument);
+            } else {
+                value = read.Value();
+            }
+        }
+
+        return *this;
+    }
+
+    RigPropertyFields& Vector(StringView field, Vec3& value) noexcept {
+        return Struct(field, GeneratedType<Vec3>::Schema(), [&value](auto& fields) noexcept {
+            fields.Float("x", value.x).Float("y", value.y).Float("z", value.z);
+        });
+    }
+
+    // struct 필드의 안을 read가 읽는다. 적지 않은 필드면 안쪽도 모두 적지 않은 것이다.
+    //
+    // 사용 예:
+    //   fields.Struct("limitX", GeneratedType<Limit>::Schema(), [&](auto& limit) noexcept {
+    //       limit.Float("minimum", out.minimum);
+    //   });
+    template <typename Read>
+    RigPropertyFields& Struct(StringView field, const TypeSchema& schema, Read&& read) noexcept {
+        if (isRight_) {
+            auto opened = properties_.OpenStruct(field, schema);
+            if (opened) {
+                RigPropertyFields fields(opened.Value());
+                read(fields);
+                if (!fields.isRight_) {
+                    Stop(fields.error_);
+                }
+            } else {
+                Stop(opened.Error());
             }
         }
 

@@ -14,6 +14,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <NodeGraph/NodePropertyWriter.h>
+#include <Platform/Memory.h>
 #include <TestSupport/Test.h>
 
 namespace rocks::rig_test {
@@ -136,5 +137,24 @@ private:
 
     Array<uint8> bytes_ = Array<uint8>(SharedAllocator());
 };
+
+// 속성의 writer는 유한하지 않은 수를 적지 않는다. Marker를 적고 그 자리를 바꾼다.
+inline constexpr float Marker = 12345.75f;
+
+inline RigNodeSettings ReplaceMarker(const RigNodeSettings& settings, float value,
+                                     Allocator& allocator) noexcept {
+    Array<uint8> bytes(allocator);
+    CHECK(bytes.TryAppend(settings.View()));
+    usize found = 0;
+    for (usize index = 0; index + sizeof(float) <= bytes.Size(); ++index) {
+        if (platform::MemoryCompare(bytes.Data() + index, &Marker, sizeof(float)) == 0) {
+            platform::MemoryCopy(bytes.Data() + index, &value, sizeof(float));
+            ++found;
+        }
+    }
+
+    CHECK(found == 1);
+    return RigNodeSettings(Move(bytes));
+}
 
 } // namespace rocks::rig_test

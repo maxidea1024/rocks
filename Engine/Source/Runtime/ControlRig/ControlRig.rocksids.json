@@ -486,6 +486,90 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::allowsStretch",
+      "id": "c89607cdddd347f0bed0eb3845f5b8f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::bones",
+      "id": "38849633b69641d682073a77ea599080",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::excludedBones",
+      "id": "9c41d4d556e341be8b91942568a96140",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::goals",
+      "id": "104df731975c44fb80a16eb6c383c3a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::iterations",
+      "id": "2cb3e953dd434e238118c9caa5c3ca06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::massMultiplier",
+      "id": "00f1498a03b6467a800de9a408b0de04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::maxAngle",
+      "id": "878a336985504d15b5c26c413993afc2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::overRelaxation",
+      "id": "432439326fad4782be8a507f4f598235",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::pullChainAlpha",
+      "id": "21ec9389c9604451bfc8010a7e2ed4b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::rootBehavior",
+      "id": "bf7060e1e93c4a8a9ff25a40618a475a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::rootPrePull",
+      "id": "1658ded762a14b388fa0a87707c85d00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigFullBodyIkProperties::subIterations",
+      "id": "0338956265a0464b817e25cee9881e6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigMetadataProperties::type",
       "id": "87ab9aaebae046d091febd9041d3915b",
       "aliases": [],
@@ -873,6 +957,13 @@
       "kind": "type",
       "name": "rocks::RigElementKind",
       "id": "e5bc8d32a2c246858f3df7a58a1a2063",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigFullBodyIkProperties",
+      "id": "b0c7640249844c01b250b692921d6ba3",
       "aliases": [],
       "retired": false
     },

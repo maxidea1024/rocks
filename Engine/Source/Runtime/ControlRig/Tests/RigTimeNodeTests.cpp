@@ -166,25 +166,6 @@ struct RawCurve {
     Allocator& allocator;
 };
 
-// 속성의 writer는 유한하지 않은 수를 적지 않는다. Marker를 적고 그 자리를 바꾼다.
-constexpr float Marker = 12345.75f;
-
-RigNodeSettings ReplaceMarker(const RigNodeSettings& settings, float value,
-                              Allocator& allocator) noexcept {
-    Array<uint8> bytes(allocator);
-    CHECK(bytes.TryAppend(settings.View()));
-    usize found = 0;
-    for (usize index = 0; index + sizeof(float) <= bytes.Size(); ++index) {
-        if (platform::MemoryCompare(bytes.Data() + index, &Marker, sizeof(float)) == 0) {
-            platform::MemoryCopy(bytes.Data() + index, &value, sizeof(float));
-            ++found;
-        }
-    }
-
-    CHECK(found == 1);
-    return RigNodeSettings(Move(bytes));
-}
-
 // 노드의 결과가 곡선의 것과 같은지다.
 bool MatchesCurve(const TangentCurve& curve, const RigNodeSettings& settings) noexcept {
     RigNodeProbe probe("Rig.EvaluateCurve", Type::Float, settings);

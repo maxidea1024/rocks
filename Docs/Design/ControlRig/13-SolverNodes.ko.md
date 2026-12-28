@@ -237,23 +237,25 @@ Quatd FitChildRotation(Span<const Vec3d> from, Span<const Vec3d> to, const Vec3d
 | `Position Weights[]`, `Rotation Weights[]` | 지금 자리에서 목표로 간 정도. 비어 있으면 1 |
 | `Weight`, `Move Children` | |
 
-속성은 `IkRig`의 전신 솔버의 설정과 같고(IkRig 4.1절), 빼는 본의 목록을 더한다(IkRig에서는 연결할 때 준다). 목표마다의 설정과 본마다의 설정은 본의 이름으로 짝짓는다. 이름이 이 계층에 없으면 `MissingElement`이고 그 칸만 뺀다. 설정의 배열은 `RigSettingsReader::NewArray`로 옮긴다.
+속성(`RigFullBodyIkProperties`)은 `IkRig`의 전신 솔버의 설정과 같고(IkRig 4.1절), 빼는 본의 목록(`Excluded Bones`)을 더한다(IkRig에서는 연결할 때 준다). 뿌리는 핀이라 속성에 없다. 목표마다의 설정과 본마다의 설정은 본의 이름으로 짝짓는다. 이름이 이 계층에 없으면 `MissingElement`이고 그 칸만 뺀다. 풀 범위에 없는 본의 설정은 쓰지 않고 알리지도 않는다. 목표가 프레임마다 바뀔 수 있어서다. 유한하지 않은 수와 모르는 열거형 값은 rig를 연결할 때 거절한다.
 
-**풀이를 연결에서 뗀다.** 지금의 솔버는 메시에 연결할 때 관절의 표를 할당해 둔다. rig의 계층은 인스턴스마다 다르고 목표의 본도 핀으로 온다. 그래서 표를 만드는 일까지 임시 메모리 위에서 하는 함수를 둔다. 안쪽의 `FullBodyIkRun`은 이미 `Span`만 쓴다. 남은 것은 설정에서 배열을 뗀 `FullBodyIkTuning`을 만드는 일과, 자세 읽기, 목표 제한, 쉬는지 보기, 결과 쓰기를 솔버의 멤버에서 꺼내는 일이다.
+**풀이를 연결에서 뗀다.** 솔버는 메시에 연결할 때 관절의 표를 할당해 둔다. rig의 계층은 인스턴스마다 다르고 목표의 본도 핀으로 온다. 그래서 표를 만드는 일까지 임시 메모리 위에서 하는 공개 함수를 `IkRig`에 둔다(IkRig 4.6절).
 
 ```cpp
-struct FullBodyIkNode { int32 parent; Vec3d position; Quatd rotation; /* 뻣뻣함, 제한, 선호 각도 */ };
-struct FullBodyIkPull { uint32 node; Vec3d position; Quatd rotation; /* 힘, 끌기, 회전 고정, 사슬 깊이 */ };
+struct FullBodyIkNode { int32 parent = -1; Vec3d position; Quatd rotation; FullBodyIkBone settings; };
+struct FullBodyIkPull { uint32 node = 0; Vec3d position; Quatd rotation; FullBodyIkGoal settings; };
 
 usize FullBodyIkWorkspaceBytes(usize nodeCount, usize goalCount) noexcept;
-// nodes의 자리와 회전을 푼 것으로 바꾼다. 할당하지 않는다. workspace는 16바이트로 정렬한다.
+// nodes의 자리와 회전을 푼 것으로 바꾼다. 할당하지 않는다. workspace는 FullBodyIkWorkspaceAlignment(16바이트)로 정렬한다.
 IkSolveOutcome SolveFullBodyIk(const FullBodyIkTuning& tuning, Span<FullBodyIkNode> nodes, Span<const FullBodyIkPull> goals, Span<uint8> workspace) noexcept;
 ```
 
-- **노드**는 뿌리와 목표의 본과 그 사이의 본이다. 빼는 본은 넣지 않고 `parent`가 그것을 건너뛴다. 목표의 본은 아래에 다른 목표가 없어도 노드다. 어느 노드가 몸을 갖는지는 함수가 정한다(지금의 솔버처럼 맨 끝 목표의 본은 부모의 몸이 끈다).
+- **노드**는 뿌리와 목표의 본과 그 사이의 본이다. 빼는 본과 본이 아닌 요소(피벗, 컨트롤)는 넣지 않고 `parent`가 그것을 건너뛴다. 목표의 본은 아래에 다른 목표가 없어도 노드다. 어느 노드가 몸을 갖는지는 함수가 정한다(지금의 솔버처럼 맨 끝 목표의 본은 부모의 몸이 끈다).
 - **차례**는 깊이 우선이고 형제는 계층의 번호 순이다. 차례가 결과를 바꾸므로(IkRig 4.2절) 지금의 솔버와 같게 정한다.
-- `FullBodyIkSolver`도 이 함수를 부른다. 바꾸기 전과 결과의 비트가 같아야 한다.
+- `FullBodyIkSolver`와 이 함수는 안쪽의 같은 코드(`SolveFullBodyPose`)를 쓴다. 무작위 3,000번에서 솔버의 결과는 떼어 내기 전과 비트까지 같았고, 이 함수의 결과도 솔버와 비트까지 같다.
 - **각도 제한의 기준**은 풀기 전 자세의 local 회전이다. 푼 부모(빼는 본은 건너뛴다)를 기준으로 잰다. UE의 도움말은 기준 pose라고 하지만 코드는 들어온 자세에서 잰다(IkRig 4.3절). `Initial`에서 재면 목표가 조금만 움직여도 팔꿈치가 한도까지 튄다.
-- 같은 본의 목표가 둘이면 뒤의 것이 이긴다. `Root` 자신도 목표가 된다. `Root`의 아래가 아닌 목표는 `InvalidValue`이고 그 목표만 뺀다. 본이 아닌 요소는 `WrongElementKind`다.
+- 같은 본의 목표가 둘이면 뒤의 것이 이긴다. `Root` 자신도 목표가 된다. `Root`의 아래가 아닌 목표는 `InvalidValue`이고 그 목표만 뺀다. 본이 아닌 요소는 `WrongElementKind`다. 빼는 본의 목록에 `Root`가 있으면 `InvalidValue`이고 그 칸만 뺀다. 빼는 본 자신은 목표가 될 수 있다. 이때 부모의 몸이 그 본을 끈다.
+- **목표의 가중**은 0에서 1로 자른다. 0이면 지금 자리(회전)를 지키게 한다. 목표의 크기는 쓰지 않는다.
+- 일의 양은 `(되풀이하는 수 + 1) × (노드 + 목표)`를 `Spend`한다.
 - 노드가 아닌 본은 부모를 따라간다. `Move Children`이 거짓이면 제자리에 있다.
 - `Weight`는 13.3절대로 앞의 자세와 섞는다. 그래서 1보다 작으면 바닥에 둔 발이 바닥에서 벗어날 수 있다. 발을 지키며 세기만 바꾸려면 목표의 가중을 쓴다. 도움말에 적는다.
