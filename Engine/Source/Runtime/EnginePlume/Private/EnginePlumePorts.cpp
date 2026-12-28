@@ -2,6 +2,8 @@
 #include "CameraPortNames.h"
 #include "DebugDrawPortDesc.h"
 #include "DebugDrawPortNames.h"
+#include "StaticMeshPortDesc.h"
+#include "StaticMeshPortNames.h"
 
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
@@ -9,6 +11,7 @@
 #include <EnginePlume/DebugDrawPort.generated.h>
 #include <EnginePlume/EnginePlumePorts.h>
 #include <EnginePlume/PlumeSplitScreenType.h>
+#include <EnginePlume/StaticMeshPort.generated.h>
 #include <Plume/PlumeDataPort.generated.h>
 #include <Plume/PlumeEngineModulePorts.h>
 #include <Plume/PlumePortArgument.h>
@@ -220,6 +223,14 @@ Result<void> RegisterEnginePlumePorts() noexcept {
     // 타입 등록이 먼저 올렸다(9.19.9절).
     if (auto registered = RegisterPlumeEngineModulePort<DebugDrawPort>(DebugDrawPortDesc(),
                                                                        debug_draw_port::Type);
+        !registered) {
+        return Result<void>::Failure(registered.Error());
+    }
+
+    // 인자 struct(PlumeRandInfo·PlumeMeshTriCoordinate)는 Plume 엔진 struct라 먼저 올라
+    // 있다(9.20.8절).
+    if (auto registered = RegisterPlumeEngineModulePort<StaticMeshPort>(StaticMeshPortDesc(),
+                                                                        static_mesh_port::Type);
         !registered) {
         return Result<void>::Failure(registered.Error());
     }
