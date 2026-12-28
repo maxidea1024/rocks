@@ -56,7 +56,7 @@ Result<void> TextureRenderCache::DescribeStreaming(AssetId texture, const Textur
     streaming::StreamingTextureOptions options;
     options.revision = version.serial;
     options.optionalMipsAvailable =
-        optional != 0 && package.OptionalPayload() == OptionalPayloadState::Available &&
+        package.OptionalPayload() == OptionalPayloadState::Available &&
         graphics::CheckTextureLimits(device_.Caps(), describe(0)).IsOk();
     auto plan = streaming::MakeStreamingTextureDesc(asset, options);
     if (!plan) {

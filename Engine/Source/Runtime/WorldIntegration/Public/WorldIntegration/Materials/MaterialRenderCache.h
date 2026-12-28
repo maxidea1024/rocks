@@ -170,8 +170,8 @@ private:
         explicit Storage(Allocator& allocator) noexcept
             : parameters(allocator), textureAssets(allocator), textureErrors(allocator),
               textures(allocator), textureExtents(allocator), textureShapes(allocator),
-              profiles(allocator), userSceneTextures(allocator), baseValues(allocator),
-              sparseVolumeTextureAssets(allocator) {
+              textureScales(allocator), profiles(allocator), userSceneTextures(allocator),
+              baseValues(allocator), sparseVolumeTextureAssets(allocator) {
         }
 
         Array<material::MaterialParameterInfo> parameters;
@@ -184,6 +184,8 @@ private:
         // textures와 같은 순서의 쿠킹 mip 0 크기다(Renderer 53.4절).
         Array<render::RenderTextureExtent> textureExtents;
         Array<TextureShape> textureShapes;
+        // 지금 파라미터 값의 배율이다(MaterialRenderInfo::textureScales).
+        Array<MaterialTextureScale> textureScales;
         // subsurface·toon profile 칸과 override다(MaterialRenderInfo::subsurfaceProfileAssets).
         MaterialProfileTable profiles;
         // PostProcess 영역의 속성, 이름 바꾸기, 기반 값이다(그 밖의 영역은 hasPostProcess가 거짓).
@@ -248,8 +250,8 @@ private:
     // 저장하지 않은 기본값이 바뀐 판이면 desc의 수 값을 다시 푼다. 바뀐 값이 있으면 참이다. 놓기
     // 대기 줄에 넣은 수를 retired에 더한다.
     bool RefillDrafts(AssetId material, Version& version, uint32& retired) noexcept;
-    // storage의 파라미터를 parameters로 바꾸고 옛 배열을 놓기 대기 줄에 넣는다. 오류: 할당
-    // 실패(그대로다).
+    // storage의 파라미터를 parameters로 바꾸고 텍스처 배율을 다시 계산한다. 옛 배열은 놓기 대기
+    // 줄에 넣는다. 오류: 할당 실패(그대로다).
     Result<void> ReplaceParameters(Storage& storage,
                                    Array<material::MaterialParameterInfo>&& parameters) noexcept;
     void EraseDrafts(AssetId owner) noexcept;

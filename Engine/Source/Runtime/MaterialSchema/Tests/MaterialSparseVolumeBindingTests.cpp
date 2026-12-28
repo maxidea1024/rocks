@@ -15,18 +15,29 @@ using namespace rocks::material;
 
 namespace rocks::material_sparse_volume_binding_tests_file {
 
-// SVT slot 하나(texture 번호 reference)만 가진 artifact다.
+// 텍스처 slot 하나(texture 번호 reference)만 가진 artifact다. read는 그 slot의 표본 항목이다.
 bool ValidateOneSlot(Allocator& allocator, MaterialTextureKind kind, uint32 reference,
-                     const MaterialArtifactTables& tables) noexcept {
+                     const MaterialArtifactTables& tables,
+                     MaterialTextureSampleKind read) noexcept {
     MaterialArtifact artifact(allocator);
     MaterialTextureSlot slot;
     slot.kind = kind;
     slot.texture = reference;
-    if (!artifact.textures.TryPushBack(slot)) {
+    MaterialTextureSample sample;
+    sample.kind = read;
+    if (!artifact.textures.TryPushBack(slot) || !artifact.textureSamples.TryPushBack(sample)) {
         return false;
     }
 
     return ValidateMaterialArtifact(artifact, tables).IsOk();
+}
+
+bool ValidateOneSlot(Allocator& allocator, MaterialTextureKind kind, uint32 reference,
+                     const MaterialArtifactTables& tables) noexcept {
+    return ValidateOneSlot(allocator, kind, reference, tables,
+                           kind == MaterialTextureKind::SparseVolumeTexture
+                               ? MaterialTextureSampleKind::NotSampled
+                               : MaterialTextureSampleKind::Unmeasured);
 }
 
 } // namespace rocks::material_sparse_volume_binding_tests_file
@@ -67,6 +78,11 @@ TEST(MaterialSparseVolumeBinding_SlotValidation) {
     tables.sparseVolumeTextures = 2;
     // SVT slot은 sparseVolumeTextures 번호 공간이다(텍스처 표가 비어도 된다).
     CHECK(ValidateOneSlot(allocator, MaterialTextureKind::SparseVolumeTexture, 1, tables));
+    // SVT는 상주를 따로 관리하므로 텍스처 스트리밍이 세지 않는다.
+    CHECK(!ValidateOneSlot(allocator, MaterialTextureKind::SparseVolumeTexture, 1, tables,
+                           MaterialTextureSampleKind::Unmeasured));
+    CHECK(!ValidateOneSlot(allocator, MaterialTextureKind::SparseVolumeTexture, 1, tables,
+                           MaterialTextureSampleKind::Measured));
     CHECK(!ValidateOneSlot(allocator, MaterialTextureKind::SparseVolumeTexture, 2, tables));
     // 일반 텍스처 slot은 텍스처 표를 본다.
     CHECK(!ValidateOneSlot(allocator, MaterialTextureKind::Texture3D, 0, tables));

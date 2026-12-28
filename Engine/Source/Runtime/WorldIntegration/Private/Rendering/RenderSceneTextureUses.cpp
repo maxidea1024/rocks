@@ -27,16 +27,14 @@ namespace {
 
 constexpr LogCategory LogTextureUses{"WorldIntegration.TextureUses"};
 
-// 배율이 0이거나 매우 커도 기록할 수 있는 계수로 자른다. 배율이 0인 물체는 가장 작은 mip이면 된다.
+// 물체의 배율이 0이거나 매우 커도 기록할 수 있는 계수로 자른다. 배율이 0인 물체는 가장 작은 mip이면
+// 된다.
 constexpr double SmallestTexelFactor = 1.0e-6;
 constexpr double LargestTexelFactor = 1.0e12;
 
 // 옛 모습을 두고 새 텍스처를 기다리는 프레임 수의 상한이다. 읽기가 밀리거나, 매 프레임 새로 만들어
 // 기록이 자리 잡지 못하는 물체도 이만큼 뒤에는 바뀐다(초당 60프레임에서 2초).
 constexpr uint32 MaxTextureWaitFrames = 120;
-
-// 텍스처의 좌표를 모르므로 UV 0의 밀도를 쓴다(UE와 같다).
-constexpr uint32 AssumedUvChannel = 0;
 
 Box<double> BoxOf(const ComponentBounds& bounds) noexcept {
     return Box<double>(bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent);
@@ -57,6 +55,16 @@ Result<void> AddTextureUse(Array<TextureUse>& uses, const TextureUse& use) noexc
     }
 
     return uses.TryPushBack(use);
+}
+
+// 섹션의 메시가 잰 UV 채널의 밀도다. 재지 않은 채널은 0이다.
+double UvDensityOf(const MeshRenderInfo& mesh, usize section, uint8 channel) noexcept {
+    if (section >= mesh.sectionUvDensities.Size() || channel >= MeshUvDensityChannels) {
+        return 0.0;
+    }
+
+    const double density = mesh.sectionUvDensities[section].localUvDensities[channel];
+    return math::IsFinite(density) && density > 0.0 ? density : 0.0;
 }
 
 } // namespace
@@ -242,28 +250,26 @@ Result<void> RenderSceneSubsystem::CollectTextureUses(const TextureUserSections&
             continue;
         }
 
-        const double density =
-            section < mesh.sectionUvDensities.Size()
-                ? static_cast<double>(
-                      mesh.sectionUvDensities[section].localUvDensities[AssumedUvChannel])
-                : 0.0;
-        TextureUse use;
-        if (values.ignored) {
-            use.kind = TextureUseKind::Ignored;
-        } else if (math::IsFinite(density) && density > 0.0) {
-            use.kind = TextureUseKind::Measured;
-            use.texelFactor = static_cast<float>(
-                math::Clamp(density * values.scale, SmallestTexelFactor, LargestTexelFactor));
-        } else {
-            use.kind = TextureUseKind::FullMips;
-        }
-
-        for (const AssetId texture : info.textureAssets) {
+        for (const MaterialTextureScale& scale : info.textureScales) {
+            const AssetId texture = info.textureAssets[scale.texture];
             if (texture.IsNull()) {
                 continue;
             }
 
+            // 메시의 밀도나 머티리얼의 배율을 모르면 모든 mip이 필요하다.
+            const double density = UvDensityOf(mesh, section, scale.uvChannel);
+            TextureUse use;
             use.texture = texture;
+            if (values.ignored) {
+                use.kind = TextureUseKind::Ignored;
+            } else if (density > 0.0 && scale.scale > 0.0) {
+                use.kind = TextureUseKind::Measured;
+                use.texelFactor = static_cast<float>(math::Clamp(
+                    density * values.scale / scale.scale, SmallestTexelFactor, LargestTexelFactor));
+            } else {
+                use.kind = TextureUseKind::FullMips;
+            }
+
             if (auto added = AddTextureUse(textureUses_, use); !added) {
                 return added;
             }

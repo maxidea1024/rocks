@@ -1,6 +1,7 @@
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
 
 #include "MaterialTextureExtentOf.h"
+#include "MaterialTextureScales.h"
 #include "ResolvedAssetId.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -338,6 +339,7 @@ uint32 MaterialRenderCache::Advance(AssetId material, const Entry& entry,
         info.desc = &storage.desc;
         info.textureAssets = storage.textureAssets.View();
         info.textureErrors = storage.textureErrors.View();
+        info.textureScales = storage.textureScales.View();
         info.subsurfaceProfileAssets = profiles.assets.View();
         info.subsurfaceProfileSettings = profiles.settings.View();
         info.subsurfaceProfileOverride = profiles.overrideProfile;
@@ -551,6 +553,9 @@ bool MaterialRenderCache::RefillDrafts(AssetId material, Version& version,
                 return;
             }
 
+            version.info.textureScales = state == MaterialRenderState::Ready
+                                             ? storage.textureScales.View()
+                                             : Span<const MaterialTextureScale>{};
             ++retired;
             changed = true;
         }
@@ -604,12 +609,21 @@ Result<void> MaterialRenderCache::ReplaceParameters(
         return reserved;
     }
 
+    Array<MaterialTextureScale> scales(allocator_);
+    render::RenderMaterialDesc changed = storage.desc;
+    changed.parameters = parameters.View();
+    if (auto built = BuildMaterialTextureScales(changed, scales); !built) {
+        return built;
+    }
+
     kept.Value()->parameters = Move(storage.parameters);
+    kept.Value()->textureScales = Move(storage.textureScales);
     Version old;
     old.storage = Move(kept.Value());
     (void)retired_.TryPushBack(Move(old));
     storage.parameters = Move(parameters);
     storage.desc.parameters = storage.parameters.View();
+    storage.textureScales = Move(scales);
     return Result<void>::Success();
 }
 
@@ -849,6 +863,9 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         desc.parameterCollectionCount = static_cast<uint32>(owner.collections.Size());
         desc.referencedSparseVolumeTextureCount =
             static_cast<uint32>(storage.sparseVolumeTextureAssets.Size());
+        if (auto scales = BuildMaterialTextureScales(desc, storage.textureScales); !scales) {
+            error = scales.Error();
+        }
     });
     if (!opened) {
         error = opened.Error();
@@ -857,6 +874,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
     if (error != ErrorCode::None) {
         storage.textureAssets.Clear();
         storage.textureErrors.Clear();
+        storage.textureScales.Clear();
         storage.profiles.Clear();
         storage.sparseVolumeTextureAssets.Clear();
         storage.firstSparseVolumeTexture = AssetId{};

@@ -8,6 +8,8 @@
 #include <MaterialSchema/MaterialArtifact.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <MaterialSchema/MaterialTextureKind.h>
+#include <MaterialSchema/MaterialTextureSample.h>
+#include <MaterialSchema/MaterialTextureSampleFactor.h>
 
 // 런타임 머티리얼 시험의 부모 머티리얼이다(Docs/Design/Terrain 14.4.1절 TNR1c1): 파라미터 테이블과
 // 가짜 자원의 머티리얼 기술.
@@ -37,6 +39,16 @@ inline constexpr render::RenderTextureExtent ParentTextureExtent{32, 16, 1};
 // 렌더 lane 텍스처(지형 weightmap)의 시험 크기다.
 inline constexpr render::RenderTextureExtent LaneExtent{128, 64, 1};
 
+// 텍스처 slot 하나를 메시 UV 0 그대로 읽는 표본이다.
+inline material::MaterialTextureSample PlainSample(uint32 slot) noexcept {
+    material::MaterialTextureSample sample;
+    sample.texture = slot;
+    sample.kind = material::MaterialTextureSampleKind::Measured;
+    sample.slopes[0] = 1.0f;
+    sample.slopes[3] = 1.0f;
+    return sample;
+}
+
 struct ParentMaterial {
     explicit ParentMaterial(Allocator& allocator) noexcept
         : names(allocator), parameters(allocator), artifacts(allocator) {
@@ -61,7 +73,9 @@ struct ParentMaterial {
             slot.kind = material::MaterialTextureKind::Texture2D;
             slot.parameter = parameter;
             slot.texture = 0;
-            ready = ready && artifacts[0].textures.TryPushBack(slot).IsOk();
+            const uint32 number = static_cast<uint32>(artifacts[0].textures.Size());
+            ready = ready && artifacts[0].textures.TryPushBack(slot).IsOk() &&
+                    artifacts[0].textureSamples.TryPushBack(PlainSample(number)).IsOk();
         }
     }
 
@@ -84,6 +98,16 @@ struct ParentMaterial {
         }
 
         return true;
+    }
+
+    // Weights를 읽는 좌표에 Wetness를 곱한다: 배율이 Wetness의 값이 된다.
+    bool TileWeightsByWetness() noexcept {
+        material::MaterialArtifact& artifact = artifacts[0];
+        material::MaterialTextureSampleFactor factors[2];
+        factors[1].row = 1;
+        artifact.textureSamples[0].factorCount = 2;
+        return artifact.parameters.TryPushBack(WetnessParameter).IsOk() &&
+               artifact.textureSampleFactors.TryAppend(factors).IsOk();
     }
 
     // 이름이 text인 파라미터다.

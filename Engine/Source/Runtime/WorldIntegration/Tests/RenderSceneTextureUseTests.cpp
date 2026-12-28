@@ -177,6 +177,38 @@ TEST(WorldIntegration_TextureUsesWithoutDensity) {
     CHECK(rig.recorded.Live()->uses.Size() == 1 && rig.recorded.UseOf(DefaultTexture) != nullptr);
 }
 
+// 머티리얼이 읽는 UV 채널의 밀도를 배율로 나눈다: UV를 넷으로 늘여 읽으면 텍스처의 1/4만 있어도
+// 같은 선명도다. 읽지 않는 텍스처는 적지 않는다.
+TEST(WorldIntegration_TextureUsesMaterialScales) {
+    StaticUseRig rig;
+    const MaterialTextureScale scales[] = {{0, 0, 4.0}, {1, 2, 0.5}};
+    FakeResources::Entry& entry = rig.resources.Ensure(MaterialAsset);
+    entry.textureScales = Span<const MaterialTextureScale>(scales, 2);
+    REQUIRE(rig.Open());
+    rig.densities[0].localUvDensities[2] = 7.0f;
+    REQUIRE(rig.Reload(MaterialAsset) && rig.Step() && rig.Step());
+    CHECK(rig.recorded.Measures(SharedTexture, 2.5f) && rig.recorded.Measures(OwnTexture, 14.0f));
+
+    // 한 텍스처를 두 채널로 읽으면 큰 계수다. 나머지 텍스처는 읽지 않는다.
+    const MaterialTextureScale twice[] = {{0, 2, 1.0}, {0, 0, 1.0}};
+    rig.resources.Ensure(MaterialAsset).textureScales = Span<const MaterialTextureScale>(twice, 2);
+    REQUIRE(rig.Reload(MaterialAsset) && rig.Step() && rig.Step());
+    CHECK(rig.recorded.Measures(SharedTexture, 10.0f) && rig.recorded.UseOf(OwnTexture) == nullptr);
+
+    // 배율을 모르거나, 메시가 재지 않은 채널이나 없는 채널로 읽으면 모든 mip이 필요하다.
+    for (const MaterialTextureScale& unknown :
+         {MaterialTextureScale{0, 0, 0.0}, MaterialTextureScale{0, 1, 1.0},
+          MaterialTextureScale{0, MeshUvDensityChannels, 1.0}, MaterialTextureScale{0, 7, 1.0}}) {
+        const MaterialTextureScale both[] = {{0, 0, 1.0}, unknown};
+        rig.resources.Ensure(MaterialAsset).textureScales =
+            Span<const MaterialTextureScale>(both, 2);
+        REQUIRE(rig.Reload(MaterialAsset) && rig.Step() && rig.Step());
+        const TextureUse* use = rig.recorded.UseOf(SharedTexture);
+        REQUIRE(use != nullptr);
+        CHECK(use->kind == TextureUseKind::FullMips);
+    }
+}
+
 // 스트리밍 거리 배율을 곱한다. 크기를 정하는 데서 빼 둔 컴포넌트도 쓴다는 것은 적는다: 적지 않으면
 // 아무도 쓰지 않는 텍스처로 보여 가장 작은 mip으로 내려간다. 컴포넌트를 부수거나 연결을 떼면
 // 사용자도 사라진다.
@@ -283,7 +315,7 @@ TEST(WorldIntegration_TextureUsesFollowMaterialVersion) {
 }
 
 // 런타임 머티리얼의 텍스처를 바꾸면 프리미티브를 다시 보내지 않고 목록만 다시 적는다. 읽는 중인
-// 텍스처는 보일 때 든다. 숫자 값은 목록을 바꾸지 않는다.
+// 텍스처는 보일 때 든다. 텍스처의 배율과 무관한 숫자 값은 목록을 바꾸지 않는다.
 TEST(WorldIntegration_TextureUsesFollowRuntimeMaterial) {
     StaticUseRig rig;
     ParentMaterial parent(rig.allocator);
@@ -313,6 +345,14 @@ TEST(WorldIntegration_TextureUsesFollowRuntimeMaterial) {
     rig.recorded.ClearCounts();
     REQUIRE(store.SetScalar(id, parent.Named("Wetness"), 0.75f) && rig.Step());
     CHECK(rig.recorded.sets == 0);
+
+    // 좌표에 곱하는 값은 배율이다. 프리미티브를 다시 보내지 않고 목록만 다시 적는다.
+    REQUIRE(parent.TileWeightsByWetness());
+    REQUIRE(store.SetScalar(id, parent.Named("Wetness"), 2.0f) && rig.Step() && rig.Step());
+    CHECK(rig.recorded.sets == 1 && rig.recorded.Measures(FirstTexture, 5.0f));
+    REQUIRE(store.SetScalar(id, parent.Named("Wetness"), 1.0f) && rig.Step() && rig.Step());
+    CHECK(rig.recorded.Measures(FirstTexture, 10.0f));
+    rig.recorded.ClearCounts();
 
     rig.resources.Ensure(SecondTexture).textureState = TextureRenderState::Loading;
     REQUIRE(store.SetTexture(id, parent.Named("Weights"), RuntimeMaterialTexture(SecondTexture)));

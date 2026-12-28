@@ -6,6 +6,8 @@
 #include <MaterialCompiler/MaterialIrOp.h>
 #include <MaterialCook/MaterialTranslationNugget.h>
 #include <ContentHashing/ContentHasher.h>
+#include <MaterialCompiler/MaterialTextureSampleAnalysis.h>
+#include <MaterialSchema/MaterialTextureSampleScale.h>
 #include <MaterialSchema/StaticLayerWeightParameters.h>
 #include <Platform/Memory.h>
 
@@ -26,6 +28,7 @@ constexpr uint8 LastParameterType =
     static_cast<uint8>(material::MaterialParameterType::DynamicBool);
 constexpr uint8 LastTextureSource = static_cast<uint8>(material::IrTextureSource::Parameter);
 constexpr uint8 LastTextureSampler = static_cast<uint8>(material::IrTextureSampler::SharedClamp);
+constexpr uint8 LastSampleKind = static_cast<uint8>(material::MaterialTextureSampleKind::Measured);
 constexpr uint8 LastSeverity = static_cast<uint8>(nodegraph::GraphDiagnosticSeverity::Error);
 constexpr uint8 LastScope = static_cast<uint8>(material::ParameterScopeKind::LayerBlend);
 // 부호화한 Guid·원소 수의 byte 수다.
@@ -218,8 +221,33 @@ Result<void> WriteParts(const MaterialTranslationValue& value, uint32 index,
 
         break;
     case 6:
-        // sampling scale(12.5절) — TODO(MS3d): 테이블이 생기면 채운다.
-        writer.WriteLittleEndian<uint32>(0);
+        if (auto counted = WriteCount(writer, value.textureSamples.Size()); !counted) {
+            return counted;
+        }
+
+        for (const material::MaterialTextureSample& sample : value.textureSamples) {
+            writer.WriteLittleEndian<uint32>(sample.texture);
+            writer.WriteU8(static_cast<uint8>(sample.kind));
+            writer.WriteU8(sample.uvChannel);
+            for (const float slope : sample.slopes) {
+                writer.WriteLittleEndian<uint32>(platform::BitCast<uint32>(slope));
+            }
+
+            writer.WriteLittleEndian<uint32>(sample.firstFactor);
+            writer.WriteLittleEndian<uint32>(sample.factorCount);
+        }
+
+        if (auto counted = WriteCount(writer, value.textureSampleFactors.Size()); !counted) {
+            return counted;
+        }
+
+        for (const material::MaterialTextureSampleFactor& factor : value.textureSampleFactors) {
+            writer.WriteLittleEndian<uint32>(factor.parameter);
+            writer.WriteU8(factor.component);
+            writer.WriteU8(factor.row);
+            writer.WriteU8(factor.divides ? 1 : 0);
+        }
+
         break;
     case 7:
         if (auto counted = WriteCount(writer, value.locations.Size()); !counted) {
@@ -477,12 +505,62 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
         break;
     }
 
-    case 6:
-        if (reader.ReadLittleEndian<uint32>() != 0) {
+    case 6: {
+        uint32 count = 0;
+        constexpr usize SampleBytes = sizeof(uint32) + 2 +
+                                      sizeof(material::MaterialTextureSample::slopes) +
+                                      2 * sizeof(uint32);
+        if (!ReadCount(reader, SampleBytes, count)) {
             return false;
         }
 
+        for (uint32 at = 0; at < count; ++at) {
+            material::MaterialTextureSample sample;
+            sample.texture = reader.ReadLittleEndian<uint32>();
+            const uint8 kind = reader.ReadU8();
+            sample.uvChannel = reader.ReadU8();
+            for (float& slope : sample.slopes) {
+                slope = platform::BitCast<float>(reader.ReadLittleEndian<uint32>());
+            }
+
+            sample.firstFactor = reader.ReadLittleEndian<uint32>();
+            sample.factorCount = reader.ReadLittleEndian<uint32>();
+            if (reader.Failed() || kind > LastSampleKind) {
+                return false;
+            }
+
+            sample.kind = static_cast<material::MaterialTextureSampleKind>(kind);
+            if (!out.textureSamples.TryPushBack(sample)) {
+                outOfMemory = true;
+                return false;
+            }
+        }
+
+        constexpr usize FactorBytes = sizeof(uint32) + 3;
+        if (!ReadCount(reader, FactorBytes, count)) {
+            return false;
+        }
+
+        for (uint32 at = 0; at < count; ++at) {
+            material::MaterialTextureSampleFactor factor;
+            factor.parameter = reader.ReadLittleEndian<uint32>();
+            factor.component = reader.ReadU8();
+            factor.row = reader.ReadU8();
+            const uint8 divides = reader.ReadU8();
+            if (reader.Failed() || divides > 1) {
+                return false;
+            }
+
+            factor.divides = divides != 0;
+            if (!out.textureSampleFactors.TryPushBack(factor)) {
+                outOfMemory = true;
+                return false;
+            }
+        }
+
         break;
+    }
+
     case 7: {
         uint32 count = 0;
         constexpr usize LocationBytes = 4 + 16;
@@ -796,6 +874,19 @@ bool Consistent(const MaterialTranslationValue& value) noexcept {
         }
     }
 
+    if (!material::ValidateMaterialTextureSamples(value.textureSamples.View(),
+                                                  value.textureSampleFactors.View(),
+                                                  value.textures.Size(), value.parameters.Size())) {
+        return false;
+    }
+
+    for (const material::MaterialTextureSample& sample : value.textureSamples) {
+        if (value.textures[sample.texture].kind == material::IrTextureKind::SparseVolumeTexture &&
+            sample.kind != material::MaterialTextureSampleKind::NotSampled) {
+            return false;
+        }
+    }
+
     // 컬렉션은 asset 순(중복 없음)이고 null이 아니다(모듈 테이블과 같다).
     for (usize index = 0; index < value.collections.Size(); ++index) {
         const Guid asset = value.collections[index].asset;
@@ -881,6 +972,12 @@ Result<void> MakeMaterialTranslationValue(NamePool& names,
         if (auto pushed = out.textures.TryPushBack(stored); !pushed) {
             return pushed;
         }
+    }
+
+    if (auto found = material::FindMaterialTextureSamples(module, out.textureSamples,
+                                                          out.textureSampleFactors);
+        !found) {
+        return found;
     }
 
     out.traits.customOutputs.Clear();
@@ -1003,6 +1100,8 @@ Result<void> ReadMaterialTranslationNugget(Span<const NuggetValue> parts,
     out.userSceneTextures.Clear();
     out.origins.Clear();
     out.collections.Clear();
+    out.textureSamples.Clear();
+    out.textureSampleFactors.Clear();
     for (uint32 index = 1; index < MaterialTranslationValueParts; ++index) {
         bool outOfMemory = false;
         if (parts[index].id != index ||

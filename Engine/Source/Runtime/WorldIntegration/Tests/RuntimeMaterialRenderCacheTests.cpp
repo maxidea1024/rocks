@@ -390,6 +390,52 @@ TEST(WorldIntegration_RuntimeMaterialCacheTextureChanges) {
     CHECK(!bench.cache.HaveTexturesChanged(bench.id));
 }
 
+// 텍스처를 읽는 배율은 저장소의 값으로 계산한다. 값이 배율을 바꾸면 텍스처가 그대로여도 다시 적어야
+// 하고, 배율과 무관한 값은 그렇지 않다. 부모를 고쳐 저장해 배율이 바뀐 것도 같다.
+TEST(WorldIntegration_RuntimeMaterialCacheTextureScales) {
+    Bench bench;
+    REQUIRE((bench.ready && bench.parent.TileWeightsByWetness()));
+    bench.ParentReady();
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    REQUIRE(bench.store.SetTexture(bench.id, bench.parent.Named("Weights"),
+                                   RuntimeMaterialTexture(FirstTexture)));
+    REQUIRE(bench.cache.Acquire(bench.id));
+    const auto scaleOf = [&bench](uint32 parameter) noexcept {
+        const MaterialRenderInfo info = bench.Info();
+        for (const MaterialTextureScale& scale : info.textureScales) {
+            if (scale.texture == info.desc->parameters[parameter].texture) {
+                return scale.scale;
+            }
+        }
+
+        return -1.0;
+    };
+    // Weights는 자기 칸이고 Detail은 부모의 칸이다.
+    CHECK(bench.Info().textureScales.Size() == 2);
+    CHECK(scaleOf(WeightsParameter) == 0.25 && scaleOf(DetailParameter) == 1.0);
+    bench.cache.ClearTextureChanges();
+
+    REQUIRE(bench.store.SetVector(bench.id, bench.parent.Named("Tint"), LinearColor()));
+    bench.cache.Update();
+    CHECK(!bench.cache.HasTextureChanges() && scaleOf(WeightsParameter) == 0.25);
+
+    REQUIRE(bench.store.SetScalar(bench.id, bench.parent.Named("Wetness"), 4.0f));
+    bench.cache.Update();
+    CHECK(bench.cache.HaveTexturesChanged(bench.id) && scaleOf(WeightsParameter) == 4.0);
+    bench.cache.ClearTextureChanges();
+
+    // 부모의 새 판이 Detail을 다른 채널에서 읽는다.
+    bench.parent.artifacts[0].textureSamples[1].uvChannel = 2;
+    RenderResourceSwap swap(bench.allocator);
+    REQUIRE(swap.materials.TryPushBack(ParentAsset));
+    bench.cache.NoteRefreshed(swap);
+    bench.cache.Update();
+    CHECK(bench.cache.HaveTexturesChanged(bench.id) && scaleOf(WeightsParameter) == 4.0);
+    REQUIRE(bench.Info().textureScales.Size() == 2);
+    CHECK(bench.Info().textureScales[1].uvChannel == 2);
+    bench.cache.Release(bench.id);
+}
+
 // 쿠킹한 셰이더가 읽지 않는 텍스처 파라미터(접힌 분기의 것)는 종류를 모르므로 어떤 차원이든 받는다.
 TEST(WorldIntegration_RuntimeMaterialCacheUnreadTexture) {
     Bench bench;
@@ -625,6 +671,8 @@ TEST(WorldIntegration_RuntimeMaterialCacheRefreshed) {
         slot.parameter = parameter;
         slot.texture = 0;
         REQUIRE(artifacts[0].textures.TryPushBack(slot));
+        REQUIRE(artifacts[0].textureSamples.TryPushBack(
+            PlainSample(static_cast<uint32>(artifacts[0].textures.Size() - 1))));
     }
 
     render::RenderMaterialDesc next = bench.resources.materialDesc;

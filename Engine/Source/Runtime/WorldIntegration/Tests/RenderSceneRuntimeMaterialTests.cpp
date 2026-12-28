@@ -106,7 +106,8 @@ struct WaitingScene {
             Span<const render::RenderTextureRef>(parent.textures, ParentTextureCount);
         editedDesc.textureExtents =
             Span<const render::RenderTextureExtent>(parent.extents, ParentTextureCount);
-        return editedArtifacts[0].textures.TryPushBack(texture).IsOk();
+        return editedArtifacts[0].textures.TryPushBack(texture).IsOk() &&
+               editedArtifacts[0].textureSamples.TryPushBack(PlainSample(0)).IsOk();
     }
 
     bool SetSpecularProfile() noexcept {

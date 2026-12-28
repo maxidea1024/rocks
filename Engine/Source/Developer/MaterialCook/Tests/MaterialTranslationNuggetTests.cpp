@@ -664,6 +664,133 @@ TEST(MaterialCook_TranslationValueOriginsAndArtifact) {
           ErrorCode::InvalidArgument);
 }
 
+// 텍스처를 읽는 배율(part 6): 그래프에서 구한 값이 왕복하고, 범위를 벗어난 항목은 손상이다.
+TEST(MaterialCook_TranslationNuggetTextureSamples) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    MaterialTranslationValue value(env.allocator);
+    IrTexture texture;
+    texture.id = Guid{0x54455854ull, 1};
+    texture.kind = IrTextureKind::Texture2D;
+    texture.defaultAsset = texture.id;
+    IrTexture volume = texture;
+    volume.id = Guid{0x54455854ull, 2};
+    volume.defaultAsset = volume.id;
+    volume.kind = IrTextureKind::SparseVolumeTexture;
+    REQUIRE((value.textures.TryPushBack(texture) && value.textures.TryPushBack(volume)));
+    IrParameter tiling;
+    tiling.id = Guid{0x54494c45ull, 1};
+    tiling.kind = IrParameterKind::Vector;
+    tiling.type = IrFloat(MaxIrComponents);
+    REQUIRE(value.parameters.TryPushBack(tiling));
+    IrParameterOrigin origin(env.allocator);
+    origin.identity = tiling.id;
+    REQUIRE((origin.name.TryAssign("Tiling") && value.origins.TryPushBack(Move(origin))));
+
+    MaterialTextureSample measured;
+    measured.kind = MaterialTextureSampleKind::Measured;
+    measured.uvChannel = 3;
+    measured.slopes[0] = 2.5f;
+    measured.slopes[1] = -0.125f;
+    measured.slopes[3] = 7.0f;
+    measured.slopes[5] = 1.0f / 3.0f;
+    MaterialTextureSample factored = measured;
+    factored.uvChannel = 0;
+    factored.factorCount = 2;
+    MaterialTextureSample unread;
+    unread.texture = 1;
+    unread.kind = MaterialTextureSampleKind::NotSampled;
+    MaterialTextureSampleFactor factors[2];
+    factors[0].component = 3;
+    factors[1].row = 2;
+    factors[1].divides = true;
+    REQUIRE((
+        value.textureSamples.TryPushBack(measured) && value.textureSamples.TryPushBack(factored) &&
+        value.textureSamples.TryPushBack(unread) && value.textureSampleFactors.TryAppend(factors)));
+
+    Array<NuggetValue> parts(env.allocator);
+    MaterialTranslationValue read(env.allocator);
+    REQUIRE(WriteMaterialTranslationNugget(value, parts));
+    REQUIRE(ReadMaterialTranslationNugget(parts.View(), read));
+    REQUIRE((read.textureSamples.Size() == 3 && read.textureSampleFactors.Size() == 2));
+    for (usize index = 0; index < 3; ++index) {
+        const MaterialTextureSample& a = value.textureSamples[index];
+        const MaterialTextureSample& b = read.textureSamples[index];
+        CHECK(a.texture == b.texture && a.kind == b.kind && a.uvChannel == b.uvChannel);
+        CHECK(a.firstFactor == b.firstFactor && a.factorCount == b.factorCount);
+        for (uint32 slope = 0; slope < MaterialTextureSampleSlopes; ++slope) {
+            CHECK(a.slopes[slope] == b.slopes[slope]);
+        }
+    }
+
+    for (usize index = 0; index < 2; ++index) {
+        const MaterialTextureSampleFactor& a = value.textureSampleFactors[index];
+        const MaterialTextureSampleFactor& b = read.textureSampleFactors[index];
+        CHECK(a.parameter == b.parameter && a.component == b.component && a.row == b.row &&
+              a.divides == b.divides);
+    }
+
+    // 다시 읽으면 앞 내용은 남지 않는다.
+    REQUIRE(ReadMaterialTranslationNugget(parts.View(), read));
+    CHECK(read.textureSamples.Size() == 3 && read.textureSampleFactors.Size() == 2);
+
+    // 배율은 그래프에서 나온 정보이고 셰이더에 들지 않는다: 셰이더 집합 id는 그대로다.
+    auto shared = MaterialShaderSetId(value);
+    MaterialTranslationValue plain(env.allocator);
+    REQUIRE(ReadMaterialTranslationNugget(parts.View(), plain));
+    plain.textureSamples[0].slopes[0] = 9.0f;
+    auto changed = MaterialShaderSetId(plain);
+    REQUIRE((shared && changed));
+    CHECK(shared.Value() == changed.Value());
+
+    CHECK(ReadEdited(env, parts.View(), [](MaterialTranslationValue&) noexcept {}) ==
+          ErrorCode::None);
+    CHECK(ReadEdited(env, parts.View(), [](MaterialTranslationValue& probe) noexcept {
+              probe.textureSamples[1].kind = static_cast<MaterialTextureSampleKind>(3);
+          }) == ErrorCode::CorruptData);
+    CHECK(ReadEdited(env, parts.View(), [](MaterialTranslationValue& probe) noexcept {
+              probe.textureSampleFactors[0].parameter = 1;
+          }) == ErrorCode::CorruptData);
+    // slot의 항목이 없다. SVT를 읽는다고 적혀 있다.
+    CHECK(ReadEdited(env, parts.View(), [](MaterialTranslationValue& probe) noexcept {
+              CHECK(probe.textureSamples.TryResize(2));
+          }) == ErrorCode::CorruptData);
+    CHECK(ReadEdited(env, parts.View(), [](MaterialTranslationValue& probe) noexcept {
+              probe.textureSamples[2].kind = MaterialTextureSampleKind::Unmeasured;
+          }) == ErrorCode::CorruptData);
+
+    // 잘린 part와 참·거짓이 아닌 byte다.
+    constexpr usize SamplePart = 6;
+    REQUIRE(parts[SamplePart].id == SamplePart);
+    const Span<const uint8> whole = parts[SamplePart].bytes.View();
+    Array<uint8> broken(env.allocator);
+    REQUIRE(broken.TryAppend(whole));
+    broken[broken.Size() - 1] = 2;
+    const auto readDamaged = [&](Span<const uint8> bytes) noexcept {
+        Array<NuggetValue> copy(env.allocator);
+        for (const NuggetValue& part : parts) {
+            auto added = copy.TryEmplaceBack(env.allocator);
+            if (!added) {
+                return ErrorCode::OutOfMemory;
+            }
+
+            added.Value()->id = part.id;
+            if (!added.Value()->bytes.TryAppend(part.id == SamplePart ? bytes
+                                                                      : part.bytes.View())) {
+                return ErrorCode::OutOfMemory;
+            }
+        }
+
+        MaterialTranslationValue sink(env.allocator);
+        auto parsed = ReadMaterialTranslationNugget(copy.View(), sink);
+        return parsed ? ErrorCode::None : parsed.Error();
+    };
+    CHECK(readDamaged(whole) == ErrorCode::None);
+    CHECK(readDamaged(broken.View()) == ErrorCode::CorruptData);
+    CHECK(readDamaged(whole.Slice(0, whole.Size() - 1)) == ErrorCode::CorruptData);
+    CHECK(readDamaged(whole.Slice(0, sizeof(uint32) - 1)) == ErrorCode::CorruptData);
+}
+
 // 손으로 만든 값의 artifact 변환(12.8절 MS3d2): 파라미터 텍스처 slot(출처·종류·샘플러·번호)과
 // TextureSize의 logicalSize, Double 파라미터의 tile·offset 칸, 구조 검증의 손상 판정, IR 연산
 // 대응표의 완전성(상수 프로그램 연산이면 변환되고 아니면 InvalidArgument).
@@ -688,6 +815,13 @@ TEST(MaterialCook_ArtifactFromHandValue) {
     wide.kind = IrParameterKind::DoubleVector;
     wide.type = IrDouble(MaxIrComponents);
     REQUIRE(value.parameters.TryPushBack(wide));
+    MaterialTextureSample sample;
+    sample.kind = MaterialTextureSampleKind::Measured;
+    sample.slopes[0] = 3.0f;
+    sample.slopes[3] = 3.0f;
+    sample.factorCount = 1;
+    REQUIRE((value.textureSamples.TryPushBack(sample) &&
+             value.textureSampleFactors.TryPushBack(MaterialTextureSampleFactor{})));
 
     IrValue textureStep;
     textureStep.op = IrOp::Texture;
@@ -742,6 +876,11 @@ TEST(MaterialCook_ArtifactFromHandValue) {
     CHECK(slot.parameter == MaterialParameterIndex);
     CHECK(slot.texture == MaterialTextureIndex);
     CHECK(slot.logicalSize);
+    // 배율은 그대로 옮긴다. 인수의 파라미터는 artifact 번호다(머티리얼 표의 번호가 아니다).
+    REQUIRE((artifact.textureSamples.Size() == 1 && artifact.textureSampleFactors.Size() == 1));
+    CHECK(artifact.textureSamples[0].slopes[3] == 3.0f);
+    CHECK(artifact.textureSamples[0].kind == MaterialTextureSampleKind::Measured);
+    CHECK(artifact.textureSampleFactors[0].parameter == 0);
     REQUIRE(artifact.program.Size() == 3);
     CHECK(artifact.program[0].scalar == MaterialConstantScalar::Texture);
     CHECK(artifact.program[0].components == 0);
@@ -769,6 +908,7 @@ TEST(MaterialCook_ArtifactFromHandValue) {
     CHECK(constantPart.traits.Size() == 1 && constantPart.traits[0] == KeptByte);
     CHECK(constantPart.shaderSetId == ContentHash{});
     CHECK(constantPart.collections.IsEmpty() && constantPart.userSceneTextures.IsEmpty());
+    CHECK(constantPart.textureSamples.IsEmpty() && constantPart.textureSampleFactors.IsEmpty());
     MaterialArtifactLinks shortLinks = links;
     shortLinks.textures = {};
     CHECK(MakeMaterialArtifactConstants(constantSource, shortLinks, constantPart).Error() ==
@@ -784,6 +924,12 @@ TEST(MaterialCook_ArtifactFromHandValue) {
     artifact.program[1].op = MaterialConstantOp::Abs;
     CHECK(ValidateMaterialArtifact(artifact, tables).Error() == ErrorCode::CorruptData);
     artifact.program[1].op = MaterialConstantOp::TextureSize;
+    // 텍스처 slot에 표본 항목이 없다.
+    MaterialArtifact unsampled(env.allocator);
+    REQUIRE(MakeMaterialArtifact(value, env.names, links, unsampled));
+    REQUIRE(ValidateMaterialArtifact(unsampled, tables));
+    unsampled.textureSamples.Clear();
+    CHECK(ValidateMaterialArtifact(unsampled, tables).Error() == ErrorCode::CorruptData);
     CHECK(ValidateMaterialArtifact(artifact, MaterialArtifactTables{DoubleParameterIndex + 1,
                                                                     MaterialTextureIndex, 0, 0})
               .Error() == ErrorCode::CorruptData);

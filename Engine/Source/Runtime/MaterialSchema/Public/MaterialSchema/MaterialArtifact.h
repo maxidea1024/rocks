@@ -7,6 +7,8 @@
 #include <Core/Text/Name.h>
 #include <MaterialSchema/MaterialConstantInstruction.h>
 #include <MaterialSchema/MaterialConstantSlot.h>
+#include <MaterialSchema/MaterialTextureSample.h>
+#include <MaterialSchema/MaterialTextureSampleFactor.h>
 #include <MaterialSchema/MaterialTextureSlot.h>
 #include <Meta/Annotations.h>
 
@@ -27,7 +29,8 @@ struct MaterialArtifact {
 
     explicit MaterialArtifact(Allocator& allocator) noexcept
         : traits(allocator), constants(allocator), program(allocator), parameters(allocator),
-          textures(allocator), collections(allocator), userSceneTextures(allocator) {
+          textures(allocator), textureSamples(allocator), textureSampleFactors(allocator),
+          collections(allocator), userSceneTextures(allocator) {
     }
 
     // 셰이더 집합 id다(8.6절 — 라이브러리 묶음 id는 앞 8 byte).
@@ -45,6 +48,10 @@ struct MaterialArtifact {
     ROCKS_PROPERTY() Array<uint32> parameters;
     // 텍스처 slot이다(MaterialTexture<k> 순).
     ROCKS_PROPERTY() Array<MaterialTextureSlot> textures;
+    // 텍스처 slot마다 읽는 배율이다(slot 번호 순, slot마다 하나 이상 — 12.5절, 텍스처 스트리밍이
+    // 쓴다). 인수의 파라미터는 parameters 번호다. 배율은 MaterialTextureSampleScale로 구한다.
+    ROCKS_PROPERTY() Array<MaterialTextureSample> textureSamples;
+    ROCKS_PROPERTY() Array<MaterialTextureSampleFactor> textureSampleFactors;
     // 컬렉션 순(MaterialCollection<k>) → Material::parameterCollections 번호다.
     ROCKS_PROPERTY() Array<uint32> collections;
     // 사용자 장면 텍스처 이름이다(UE UserSceneTexture).

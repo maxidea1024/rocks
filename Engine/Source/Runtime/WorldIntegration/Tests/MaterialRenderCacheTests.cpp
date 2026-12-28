@@ -211,6 +211,45 @@ struct MaterialCacheRig {
         return linked && Publish(id, Move(package.Value()), material);
     }
 
+    // 메시 UV에 스칼라 파라미터 하나(값 tiling)를 곱해 texture를 읽는 머티리얼 패키지다.
+    bool AddTiledMaterial(uint64 id, uint64 texture, double tiling) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle material =
+            Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
+        const bool filled = WithBorrow<Material>(registry, material, [&](Material& value) {
+            material::MaterialParameterInfo parameter(value.parameters.GetAllocator());
+            parameter.key.parameterId = PostParameter;
+            parameter.defaultOwner = FixedId(id);
+            parameter.defaults[0] = tiling;
+            material::MaterialArtifact artifact(value.artifacts.GetAllocator());
+            material::MaterialTextureSlot slot;
+            slot.texture = 0;
+            material::MaterialTextureSample sample;
+            sample.kind = material::MaterialTextureSampleKind::Measured;
+            sample.slopes[0] = 1.0f;
+            sample.slopes[3] = 1.0f;
+            sample.factorCount = 2;
+            material::MaterialTextureSampleFactor factors[2];
+            factors[1].row = 1;
+            return registry
+                       .AddReference(access, material, value.referencedTextures, HandleOf(texture))
+                       .IsOk() &&
+                   artifact.parameters.TryPushBack(0).IsOk() &&
+                   artifact.textures.TryPushBack(slot).IsOk() &&
+                   artifact.textureSamples.TryPushBack(sample).IsOk() &&
+                   artifact.textureSampleFactors.TryAppend(factors).IsOk() &&
+                   value.parameters.TryPushBack(Move(parameter)).IsOk() &&
+                   value.artifacts.TryPushBack(Move(artifact)).IsOk();
+        });
+        return filled && Publish(id, Move(package.Value()), material);
+    }
+
     // pattern이 0이 아니면 확산 offset 패턴 텍스처다(먼저 넣은 텍스처).
     bool AddToonProfile(uint64 id, float extinction, uint64 pattern = 0) noexcept {
         ObjectRegistry& registry = *source;
@@ -1288,6 +1327,51 @@ TEST(WorldIntegration_MaterialRenderCacheRefreshTexture) {
     REQUIRE(cache.Release(FixedId(TexturedMaterial)));
     REQUIRE(cache.Release(FixedId(OtherMaterial)));
     CHECK(rig.textures->Count() == 0);
+}
+
+// 텍스처를 읽는 배율은 지금 보이는 파라미터 값으로 계산한다: 저장하지 않은 기본값과 새 판을
+// 따라가고, 옛 배열은 놓을 때까지 읽을 수 있다.
+TEST(WorldIntegration_MaterialRenderCacheTextureScales) {
+    constexpr double Saved = 2.0;
+    constexpr double Edited = 5.0;
+    constexpr double Next = 0.5;
+    MaterialCacheRig version;
+    REQUIRE(version.ready && version.AddTexture({TextureA}) &&
+            version.AddTiledMaterial(TexturedMaterial, TextureA, Next));
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready && rig.AddTexture({TextureA}) &&
+            rig.AddTiledMaterial(TexturedMaterial, TextureA, Saved) && rig.Start(true));
+    MaterialRenderCache& cache = *rig.materials;
+    const AssetId owner = FixedId(TexturedMaterial);
+    REQUIRE(cache.Acquire(owner) && rig.RunTexturedStart());
+    REQUIRE(rig.InfoOf(TexturedMaterial).state == MaterialRenderState::Ready);
+    const auto shows = [&rig](double scale) noexcept {
+        const Span<const MaterialTextureScale> scales = rig.InfoOf(TexturedMaterial).textureScales;
+        return scales.Size() == 1 && scales[0] == MaterialTextureScale{0, 0, scale};
+    };
+    CHECK(shows(Saved));
+
+    const MaterialDraftDefault edited{.owner = owner,
+                                      .parameterId = PostParameter,
+                                      .type = material::MaterialParameterType::Scalar,
+                                      .values = {Edited}};
+    const Span<const MaterialTextureScale> old = rig.InfoOf(TexturedMaterial).textureScales;
+    REQUIRE(cache.SetDraftDefaults(owner, Span<const MaterialDraftDefault>(&edited, 1)));
+    CHECK(shows(Saved));
+    CHECK(rig.PublishAll() == 1 && rig.refilled.Size() == 1 && shows(Edited));
+    CHECK(old.Size() == 1 && old[0].scale == Saved);
+    rig.ReleaseRetired();
+    REQUIRE(cache.SetDraftDefaults(owner, {}));
+    cache.ReleaseDraftDefaults(owner);
+    CHECK(rig.PublishAll() == 1 && shows(Saved));
+    rig.ReleaseRetired();
+
+    REQUIRE(rig.Save(version, {TexturedMaterial}) && rig.RunFrame());
+    (void)cache.Update();
+    REQUIRE(rig.RunFrame());
+    CHECK(shows(Saved));
+    CHECK(rig.PublishAll() == 1 && shows(Next));
+    REQUIRE(cache.Release(owner));
 }
 
 // toon 패턴 텍스처의 새 판은 그 텍스처를 쓰는 머티리얼의 패턴 handle을 제자리에서 바꾸고, 텍스처

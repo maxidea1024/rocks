@@ -5,7 +5,7 @@
 **사용 기록.** (bounds, texel 계수, 강제 여부, 사용자 handle, 소속 World)다. WorldIntegration이 렌더 컴포넌트를 등록할 때 만든다.
 - texel 계수 = 메시 UV 밀도 × 객체 scale ÷ 재질 sampling scale이다.
 - 메시 UV 밀도는 쿠킹 때 계산한다. 식은 UE와 같다(10% 절사 가중 평균).
-- 재질 sampling scale: 머티리얼 시스템이 생기기 전에는 명시 값 칸만 두고 기본 1(UV0)을 쓴다.
+- 재질 sampling scale은 머티리얼 번역이 구한다(5.7.6절). 구하지 못하면 크기를 재지 않고 모든 mip을 요구한다.
 - 동적 UV(애니메이션·world 좌표 UV)는 명시 scale·bias와 보수적 상한을 받는다(계획 9.5절. UE에는 없다).
 - 정적·동적 구분과 레벨 빌드 데이터는 후속이다. 1차는 모든 기록을 동적으로 다룬다.
 

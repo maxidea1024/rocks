@@ -57,6 +57,15 @@ public:
 };
 
 // 가짜 렌더 자원이다: 메시 하나(section 하나 → slot 0), 머티리얼은 id마다 상태를 시험이 정한다.
+// 텍스처 칸 count개를 모두 메시 UV 0 그대로 읽는 머티리얼의 배율이다.
+inline Span<const MaterialTextureScale> PlainScales(usize count) noexcept {
+    static constexpr MaterialTextureScale Scales[] = {{0, 0, 1.0}, {1, 0, 1.0}, {2, 0, 1.0},
+                                                      {3, 0, 1.0}, {4, 0, 1.0}, {5, 0, 1.0},
+                                                      {6, 0, 1.0}, {7, 0, 1.0}};
+    CHECK(count <= 8);
+    return Span<const MaterialTextureScale>(Scales, count);
+}
+
 struct FakeResources final : public RenderSceneResources {
     // 장면이 적은 텍스처 사용 기록이다. null이면 스트리밍하지 않는 자원이다.
     TextureUseRecorder* textureUses = nullptr;
@@ -135,6 +144,8 @@ struct FakeResources final : public RenderSceneResources {
         uint64 revision = 1;
         // Ready 머티리얼의 텍스처 칸이다(desc의 textures와 같은 순서).
         Span<const AssetId> textures;
+        // 텍스처 칸을 읽는 배율이다. 비어 있으면 모든 칸을 메시 UV 0 그대로 읽는다.
+        Span<const MaterialTextureScale> textureScales;
         // 텍스처의 새 판을 준비하고 있거나 마지막 새 판이 실패했다.
         bool textureRefreshing = false;
         bool textureRefreshFailed = false;
@@ -279,6 +290,9 @@ struct FakeResources final : public RenderSceneResources {
         out.refreshFailed = entry->refreshFailed;
         out.revision = entry->revision;
         out.textureAssets = ready ? entry->textures : Span<const AssetId>{};
+        out.textureScales = !ready                           ? Span<const MaterialTextureScale>{}
+                            : entry->textureScales.IsEmpty() ? PlainScales(entry->textures.Size())
+                                                             : entry->textureScales;
         out.subsurfaceProfileAssets =
             Span<const AssetId>(entry->profiles, ready ? entry->profileCount : 0);
         out.subsurfaceProfileSettings = Span<const material::SubsurfaceProfileSettings>(

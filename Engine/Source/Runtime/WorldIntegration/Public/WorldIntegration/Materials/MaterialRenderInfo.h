@@ -8,6 +8,7 @@
 #include <MaterialSchema/SubsurfaceProfileSettings.h>
 #include <Object/AssetId.h>
 #include <RenderData/RenderMaterialDesc.h>
+#include <WorldIntegration/Materials/MaterialTextureScale.h>
 #include <WorldIntegration/Materials/SpecularProfileRenderData.h>
 #include <WorldIntegration/Materials/ToonProfileRenderData.h>
 
@@ -57,6 +58,10 @@ struct MaterialRenderInfo {
     // 칸은 textureAssets가 null이고 여기 오류가 있다 — 장면은 그 텍스처 없이 그리고, UI 에셋
     // brush는 그 머티리얼을 Failed로 둔다(41.16절 6항). 수명은 textureAssets와 같다.
     Span<const ErrorCode> textureErrors;
+    // 텍스처를 메시 UV의 몇 배로 읽는지다(Docs/Design/TextureStreaming 5.7.6절). (텍스처, UV
+    // 채널)마다 하나이고, 어느 셰이더도 읽지 않는 텍스처는 없다. 파라미터 값에 따라 달라진다.
+    // 수명은 textureAssets와 같다.
+    Span<const MaterialTextureScale> textureScales;
     // artifact 주인 번호 공간 순 subsurface profile 에셋과 그 값이다(ResolveMaterialReferenceTables
     // subsurfaceProfiles — Docs/Design/Renderer 32.6.12절). 렌더러 profile id는 장면 연결이 매긴다
     // (RenderSceneConnection): desc는 subsurfaceProfileCount만 채우고 subsurfaceProfiles는 비워

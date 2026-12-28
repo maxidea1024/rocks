@@ -115,7 +115,8 @@ TEST(TextureStreamer_WaitSurvivesChangingUses) {
     }
 
     CHECK(ticks > 0 && ticks < 30);
-    const TextureUse uses[] = {{.texture = AssetOf(2), .texelFactor = 1024.0f},
+    // 500 texel이면 전부(1024)까지는 필요 없으므로 계획을 읽어야만 끝난 것을 안다.
+    const TextureUse uses[] = {{.texture = AssetOf(2), .texelFactor = 500.0f},
                                {.texture = AssetOf(1), .texelFactor = 1024.0f}};
     REQUIRE(rig.streamer.SetUses(user, uses));
     CHECK(!rig.streamer.IsUserSettled(user, NoUser));
@@ -136,6 +137,8 @@ TEST(TextureStreamer_WaitSurvivesChangingUses) {
 // 요구는 다시 늘지 않는다.
 TEST(TextureStreamer_ChangingUsesKeepsWhatWasWaited) {
     StreamerRig rig;
+    rig.settings.framesPerUpdate = 3;
+    rig.Configure();
     rig.mips.source.immediate = false;
     const auto use = [&rig](TextureUserId user, uint64 texture, float texelFactor) noexcept {
         const TextureUse changed{.texture = AssetOf(texture), .texelFactor = texelFactor};
@@ -146,8 +149,9 @@ TEST(TextureStreamer_ChangingUsesKeepsWhatWasWaited) {
     const TextureUserId done = rig.Use(AssetOf(1), 1.0, 8.0f);
     CHECK(TicksUntilSettled(rig, done) < 20);
     use(done, 1, 1024.0f);
-    CHECK(rig.streamer.IsUserSettled(done, NoUser));
-    rig.Tick(3);
+    // 계산이 도는 중이라 결정을 읽을 수 없을 때다.
+    rig.Tick();
+    CHECK(!rig.streamer.IsSettled());
     use(done, 1, 1000.0f);
     CHECK(rig.streamer.IsUserSettled(done, NoUser) && rig.streamer.ResidentMips(enough) == 4);
     rig.streamer.RemoveUser(done);
@@ -157,12 +161,16 @@ TEST(TextureStreamer_ChangingUsesKeepsWhatWasWaited) {
     const StreamedTextureId texture = rig.Add(AssetOf(2));
     const TextureUserId user = rig.Use(AssetOf(2), 1.0, 32.0f);
     CHECK(!rig.streamer.IsUserSettled(user, NoUser));
-    rig.Tick(6);
+    rig.Tick(12);
     REQUIRE(!rig.mips.source.pending.IsEmpty());
     CHECK(!rig.streamer.IsUserSettled(user, NoUser));
-    use(user, 2, 1024.0f);
-    rig.Tick(6);
-    CHECK(!rig.streamer.IsUserSettled(user, NoUser));
+    // 두 번째로 줄 때는 계획도 이미 전부를 요구한다.
+    for (const float texelFactor : {1024.0f, 1000.0f}) {
+        use(user, 2, texelFactor);
+        rig.Tick(12);
+        CHECK(!rig.streamer.IsUserSettled(user, NoUser));
+    }
+
     for (uint32 tick = 0; tick < 20 && rig.streamer.ResidentMips(texture) == 4; ++tick) {
         rig.mips.source.CompleteAll();
         rig.Tick();
@@ -240,6 +248,32 @@ TEST(TextureStreamer_WaitResumesAfterAShortage) {
         rig.streamer.Remove(starved);
         rig.mips.openError = ErrorCode::None;
         rig.Tick(30);
+        rig.Add(AssetOf(2), 8, 4);
+        const TextureUserId late = rig.Use(AssetOf(2), 1.0, 128.0f);
+        CHECK(!rig.streamer.IsUserSettled(late, NoUser));
+        CHECK(TicksUntilSettled(rig, late) < 20);
+    }
+}
+
+// 전송이 하나라도 성공하면 메모리가 돌아온 것이다. 30 Tick을 채우지 않고 바로 다시 기다린다.
+TEST(TextureStreamer_WaitResumesAfterASuccess) {
+    for (const bool enabled : {false, true}) {
+        StreamerRig rig;
+        rig.streamer.SetEnabled(enabled);
+        const StreamedTextureId starved = rig.Add(AssetOf(1), 8, 4);
+        const TextureUserId starvedUser = rig.Use(AssetOf(1), 1.0, 128.0f);
+        CHECK(!rig.streamer.IsUserSettled(starvedUser, NoUser));
+        rig.mips.openError = ErrorCode::OutOfMemory;
+        rig.Tick(4);
+        CHECK(rig.streamer.IsUserSettled(starvedUser, NoUser));
+
+        rig.mips.openError = ErrorCode::None;
+        uint32 ticks = 0;
+        for (; ticks < 20 && rig.streamer.ResidentMips(starved) != 8; ++ticks) {
+            rig.Tick();
+        }
+
+        REQUIRE(ticks < 20);
         rig.Add(AssetOf(2), 8, 4);
         const TextureUserId late = rig.Use(AssetOf(2), 1.0, 128.0f);
         CHECK(!rig.streamer.IsUserSettled(late, NoUser));

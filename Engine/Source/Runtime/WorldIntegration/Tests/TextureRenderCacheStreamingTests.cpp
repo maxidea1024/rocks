@@ -867,6 +867,41 @@ TEST(WorldIntegration_TextureCacheNextVersionFillsOptionalMips) {
     }
 }
 
+// 모든 mip을 요구하지 않는 사용자의 새 판도 옛 판이 보이던 선택 mip까지 채운 뒤에 바뀐다. 새 판은
+// 바뀔 때까지 사용 기록이 없으므로, 옛 판의 상주를 따라가지 않으면 바뀌는 순간 흐려진다.
+TEST(WorldIntegration_TextureCacheNextVersionFollowsStreamedOptionalMips) {
+    TextureNode saved = OptionalNode(1, true);
+    saved.seed = 7;
+    TextureRenderCacheRig version;
+    REQUIRE(version.ready && version.AddTexture(saved));
+    TextureRenderCacheRig rig;
+    REQUIRE(StartWith(rig, OptionalNode(1, true), Streamed, true));
+    streaming::ResidencySettings settings = TinyPool();
+    settings.poolBytes = uint64{64} << 20;
+    REQUIRE(rig.cache->Streamer().SetSettings(settings));
+    const TextureUse use{.texture = FixedId(TextureA), .kind = TextureUseKind::FullMips};
+    REQUIRE(rig.cache->Streamer().AddUser(
+        Box<double>(Vector3<double>(0.0, 0.0, 0.0), Vector3<double>(0.0, 0.0, 0.0)),
+        Span<const TextureUse>(&use, 1)));
+    REQUIRE(rig.SettleStreaming());
+    REQUIRE(IsReadyWith(rig, Streamed, 0));
+    const render::RenderHandle old = rig.InfoOf(TextureA, Streamed).handle;
+    REQUIRE(rig.Save(version, {TextureA}));
+
+    Array<AssetId> changed(rig.allocator);
+    bool published = false;
+    for (uint32 frame = 0; frame < 60 && !published; ++frame) {
+        REQUIRE(rig.Settle());
+        rig.Stream();
+        published = rig.cache->PublishNext(changed) != 0;
+    }
+
+    REQUIRE(published);
+    rig.cache->ReleaseRetired(rig.cache->RetiredCount());
+    CHECK(!(rig.InfoOf(TextureA, Streamed).handle == old));
+    CHECK(IsReadyWith(rig, Streamed, 0) && HasUploaded(rig, saved, 0));
+}
+
 // 쿠킹 데이터 방문은 sidecar의 mip도 읽어 준다. 읽지 못한 mip과 선택 mip은 reader가 오류를 준다.
 TEST(WorldIntegration_TextureCacheVisitsSidecarMips) {
     struct Visit {

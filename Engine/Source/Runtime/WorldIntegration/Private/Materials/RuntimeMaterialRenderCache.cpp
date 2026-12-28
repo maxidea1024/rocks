@@ -1,6 +1,7 @@
 #include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
 
 #include "MaterialTextureExtentOf.h"
+#include "MaterialTextureScales.h"
 
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
@@ -47,7 +48,8 @@ Result<uint32> FindRuntimeParameter(const MaterialRenderInfo& parent,
 struct RuntimeMaterialRenderCache::Snapshot {
     Snapshot(Allocator& allocator, material::DynamicMaterialInstance&& instance) noexcept
         : values(Move(instance)), textures(allocator), textureExtents(allocator),
-          textureAssets(allocator), textureErrors(allocator), held(allocator) {
+          textureAssets(allocator), textureErrors(allocator), textureScales(allocator),
+          held(allocator) {
     }
 
     material::DynamicMaterialInstance values;
@@ -55,6 +57,7 @@ struct RuntimeMaterialRenderCache::Snapshot {
     Array<render::RenderTextureExtent> textureExtents;
     Array<AssetId> textureAssets;
     Array<ErrorCode> textureErrors;
+    Array<MaterialTextureScale> textureScales;
     // 이 사본이 사용자를 잡은 텍스처다(부모 칸은 부모가 잡고 있다).
     Array<RuntimeMaterialTexture> held;
     render::RenderMaterialDesc desc;
@@ -1181,6 +1184,10 @@ RuntimeMaterialRenderCache::MakeSnapshot(Entry& entry, const Layout& layout,
     snapshot.desc.textureExtents = snapshot.textureExtents.View();
     snapshot.desc.referencedTextureCount = static_cast<uint32>(total);
     snapshot.desc.textureContentRevision = entry.textureContentRevision;
+    if (auto scales = BuildMaterialTextureScales(snapshot.desc, snapshot.textureScales); !scales) {
+        DropSnapshot(made.Value());
+        return Made::Failure(scales.Error());
+    }
 
     return made;
 }
@@ -1200,8 +1207,18 @@ RuntimeMaterialRenderCache::BuildCurrent(Entry& entry,
     }
 
     if (changed) {
-        NoteTextureChange(entry);
         entry.unmeasuredDirty = true;
+    }
+
+    // 텍스처가 그대로여도 배율이 바뀌면 필요한 크기가 달라진다.
+    const Array<MaterialTextureScale>& scales = made.Value()->textureScales;
+    changed = changed || entry.current->textureScales.Size() != scales.Size();
+    for (usize index = 0; !changed && index < scales.Size(); ++index) {
+        changed = !(entry.current->textureScales[index] == scales[index]);
+    }
+
+    if (changed) {
+        NoteTextureChange(entry);
     }
 
     // 받아들여진 사본은 새 것이 받아들여질 때까지 렌더러가 빌린다. 보낸 적 없는 사본은 바로 놓는다.
@@ -1221,6 +1238,7 @@ RuntimeMaterialRenderCache::BuildCurrent(Entry& entry,
     entry.info.desc = &entry.current->desc;
     entry.info.textureAssets = entry.current->textureAssets.View();
     entry.info.textureErrors = entry.current->textureErrors.View();
+    entry.info.textureScales = entry.current->textureScales.View();
     return Result<void>::Success();
 }
 

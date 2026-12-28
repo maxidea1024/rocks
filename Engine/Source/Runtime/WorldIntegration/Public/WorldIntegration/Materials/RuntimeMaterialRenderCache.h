@@ -84,9 +84,9 @@ public:
     // 무동작이다. kind는 Acquire에 준 것이다. 다른 사용자가 남아 있으면 바로 불러도 된다.
     void Release(RuntimeMaterialId id,
                  MaterialUserKind kind = MaterialUserKind::Unmeasured) noexcept;
-    // 마지막 ClearTextureChanges 뒤에 쓰는 텍스처(MaterialRenderInfo::textureAssets)가 바뀐
-    // 머티리얼이 있는지와, id가 그런지다. 처음 준비된 것도 바뀐 것이다. 장면이 텍스처의 사용 기록을
-    // 고치는 데 쓴다(Docs/Design/TextureStreaming 5.7.4절).
+    // 마지막 ClearTextureChanges 뒤에 쓰는 텍스처(MaterialRenderInfo::textureAssets)나 읽는
+    // 배율(textureScales)이 바뀐 머티리얼이 있는지와, id가 그런지다. 처음 준비된 것도 바뀐 것이다.
+    // 장면이 텍스처의 사용 기록을 고치는 데 쓴다(Docs/Design/TextureStreaming 5.7.4절).
     bool HasTextureChanges() const noexcept {
         return hasTextureChanges_;
     }
@@ -244,7 +244,7 @@ private:
     // 메모리가 모자라면 다음 Update에서 다시 한다.
     void SyncUnmeasured(Entry& entry) noexcept;
     Result<void> CountUnmeasured(Entry& entry) noexcept;
-    // entry가 쓰는 텍스처가 바뀌었다고 적는다.
+    // entry가 쓰는 텍스처나 읽는 배율이 바뀌었다고 적는다.
     void NoteTextureChange(Entry& entry) noexcept;
 
     Allocator& allocator_;
