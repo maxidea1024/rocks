@@ -5,5 +5,7 @@
     "D3D12": {"formats": ["D3D12_SM6"]}
   },
   // Radia traces the distance fields of the meshes.
-  "meshDistanceFields": {"generate": true}
+  "meshDistanceFields": {"generate": true},
+  // Ray traced lighting and path tracing evaluate materials where the rays hit (Docs/Design/RayScene 8.3.4).
+  "shaderSettings": {"rayHitMaterials": true}
 }
