@@ -293,7 +293,7 @@ PH3c는 둘로 나눈다(크기 — "순서대로").
 
 **결과 변환**:
 - 시작 겹침(UE `ConvertOverlappedShapeToImpactHit` — `CollisionConversions.cpp:582–671`): `time` 0, `distance` 0, `location` = 시작, `impactPoint` = 맞은 body 쪽 MTD 접촉점, `normal` = `impactNormal` = 형상을 밀어낼 방향(Jolt −penetration axis), `penetrationDepth` = MTD 깊이다. MTD 방향을 못 구하면 +Z·0이다.
-- 그 밖: `time` = fraction, `location` = 시작 + time·(끝 − 시작), `impactPoint` = 접촉점이다. `normal`은 쓸고 간 형상 쪽 법선(−penetration axis)이다. `impactNormal`은 UE `FindGeomOpposingNormal`(`CollisionConversions.cpp:115–140`)이다: 구·캡슐 질의가 상자 body를 맞히면 상자 로컬 축 가운데 `normal` 성분이 있는 면들 중 sweep 방향에 가장 맞서는 면의 법선(ChaosCore `AABB::FindGeometryOpposingNormal`), 그 밖(상자 질의, 구·캡슐 body)은 `normal` 그대로다.
+- 그 밖: `time` = fraction, `location` = 시작 + time·(끝 − 시작), `impactPoint` = 접촉점이다. `normal`은 쓸고 간 형상 쪽 법선(−penetration axis)이다. `impactNormal`은 UE `FindGeomOpposingNormal`(`CollisionConversions.cpp:115–140`)이다: 구·캡슐 질의가 상자 body를 맞히면 상자 로컬 축 가운데 `normal` 성분이 있는 면들 중 sweep 방향에 가장 맞서는 면의 법선(ChaosCore `AABB::FindGeometryOpposingNormal`), 메시·heightfield·볼록이면 고른 면의 법선(4.5.1절), 그 밖(상자 질의, 구·캡슐 body)은 `normal` 그대로다.
 
 **시험**(`PhysicsSweepTests.cpp`):
 - PA08 sweep: 구를 바닥으로 쓸면 `impactNormal`·`normal`이 +Z이고, `location.z`는 반경이다.

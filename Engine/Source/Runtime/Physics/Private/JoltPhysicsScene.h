@@ -733,11 +733,13 @@ private:
                                   const QueryExclusion& exclusion) const noexcept;
 
     // 모은 hit 하나를 HitResult로 바꾼다(UE ConvertQueryImpactHit — line, shape는 시작 겹침의
-    // ConvertOverlappedShapeToImpactHit 포함).
+    // ConvertOverlappedShapeToImpactHit 포함). shape hit는 맞은 면을 골라 record.subShape를 그
+    // 면으로 바꾼다(4.5.1절 — 뒤이은 FillHitDetails가 고른 삼각형의 번호·재질을 채운다).
+    // params에서는 그 값들이 필요한지만 본다.
     HitResult MakeLineHit(const Vec3d& start, const Vec3d& end,
                           const QueryHitRecord& record) const noexcept;
     HitResult MakeShapeHit(const Vec3d& start, const Vec3d& end, CollisionShapeKind queryKind,
-                           const QueryHitRecord& record) const noexcept;
+                           const QueryParams& params, QueryHitRecord& record) const noexcept;
 
     // All이 모은 queryHits_를 자르고 정렬해 all 끝에 덧붙이고 비운다(4.5절). queryKind가 Line이면
     // line hit로 바꾼다. params가 고른 값(재질·삼각형 번호)을 채운다. 반환 값은 보고된 막는

@@ -105,6 +105,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 140(2026-12-29): sweep hit가 가리키는 면을 UE처럼 고른다(4.5.1절). 그 전에는 구·캡슐 sweep이 메시·볼록의 모서리에 닿으면 `impactNormal`이 기울어져, 걸을 수 있는 바닥도 가파른 면으로 보였다.
 - 개정 134(2026-12-28): 물리 재질 마스크의 설계(14장, PH15). 머티리얼 하나의 표면을 그림의 색으로 나눠 질의 hit의 물리 재질을 고른다.
 - 개정 128(2026-12-26): 절차 메시 충돌([동적 메시](../DynamicMesh/02-Physics.ko.md) DM1) — `BodyShapeElement::runtimeSource`·`RuntimeConvex`(Release에서도 hull을 만든다, 7.1.27절), `ReplaceDeformableVertices`가 다른 원소와 함께 있는 deformable 하나를 받음(9.9.1절).
 - 개정 130(2026-12-26): 실행 중에 형상을 바꾸는 컴포넌트의 두 경우를 고쳤다. 재질 override를 기다리는 동안 형상을 바꿔도 이미 있는 body를 지우지 않는다. 물리 상태만 있고 body가 없으면(weld된 부분의 형상이 사라진 뒤) `RefreshBodyGeometry`가 body를 다시 만든다.

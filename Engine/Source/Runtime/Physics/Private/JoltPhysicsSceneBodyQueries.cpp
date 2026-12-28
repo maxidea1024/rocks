@@ -521,10 +521,10 @@ Result<bool> JoltPhysicsScene::TraceAgainstBody(PhysicsBodyHandle body, ObjectHa
                 return Result<bool>::Success(false);
             }
 
-            const QueryHitRecord converted = record(collector.best);
-            out = MakeShapeHit(start, end, shape.kind, converted);
             QueryParams details = params;
             details.returnPhysicalMaterial = false;
+            QueryHitRecord converted = record(collector.best);
+            out = MakeShapeHit(start, end, shape.kind, details, converted);
             FillHitDetails(converted, details, out);
             return Result<bool>::Success(true);
         };

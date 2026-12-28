@@ -298,7 +298,7 @@ UE 근거: 형상 질의 표지(`FBodyInstance::BuildBodyFilterData` — `BodyIn
 - 잎 user data bit 58 삼각형 메시, bit 59 양면(단면 거르기 = 삼각형이고 양면 아님, 양면 뒷면 ray hit는 법선 뒤집기 — 둘 다 필요하다).
 - Jolt 설정은 질의마다라 삼각형 뒷면은 늘 모으고(`mBackFaceModeTriangles`·`mBackFaceMode` = `CollideWithBackFaces`) 수집기가 거른다: ray는 수집기 문맥(`TransformedShape`)에서 잎 표지와 월드 앞면 법선을 읽어 뒷면이면 `cullsBackFaces` 잎을 버리고, 양면 잎은 hit 법선을 뒤집는다. sweep은 Jolt `ShapeCastResult::mIsBackFaceHit`가 참인 `cullsBackFaces` 잎을 버린다. 길이 0 sweep·overlap·MTD는 모두 모은다.
 - 시뮬레이션 접촉의 메시 뒷면은 Jolt 기본 그대로다(UE `p.Chaos.Collision.ConvexTriMeshBackFaceCull`에 대응하는 설정은 필요할 때).
-- 한계: UE sweep은 앞면 법선과 거의 나란한(|N̂·D| < 1e-4) 삼각형도 시작 겹침이 아니면 건너뛰지만(`TriangleMeshImplicitObject.cpp:1427–1491`) Jolt는 N·D > 0만 뒷면으로 본다. 구·캡슐 sweep이 메시에 맞을 때 UE `FindGeomOpposingNormal`은 삼각형 면 법선을 주지만(`:2027`) Rocks `MakeShapeHit`는 상자 규칙만 면 법선이고 메시는 −축이다(질의 normal 규칙 — 필요할 때 고친다).
+- 한계: UE sweep은 앞면 법선과 거의 나란한(|N̂·D| < 1e-4) 삼각형도 시작 겹침이 아니면 건너뛰지만(`TriangleMeshImplicitObject.cpp:1427–1491`) Jolt는 N·D > 0만 뒷면으로 본다. 구·캡슐 sweep이 메시에 맞을 때의 `impactNormal`은 개정 140에서 삼각형 면 법선으로 고쳤다(4.5.1절).
 
 **PH6d2 시험.** MTD(메시 앞쪽 — 뒷면 모드와 섞이지 않게): complex 전용 메시와 겹친 구는 MTD 없음, 단순 역할 메시와 겹친 구는 MTD 있음. 뒷면(단면·양면 × 거울 scale): 단면 메시는 뒤에서 쏜 ray(First·All)·sweep이 맞지 않고 그 뒤 다른 형상에 맞는다(가려지지 않음), 양면 메시는 뒤에서 맞고 ray 법선이 ray를 마주 본다(All도), 뒷면에 겹쳐 시작한 sweep은 단면이면 지나가고 양면이면 시작 겹침, 길이 0 sweep·overlap·MTD는 단면 메시 뒤쪽에서도 겹친다. StaticMesh `doubleSidedGeometry`가 원소로 옮겨진다.
 

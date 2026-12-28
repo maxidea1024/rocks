@@ -4,6 +4,7 @@
 #include "JoltConversions.h"
 #include "JoltPhysicsScene.h"
 #include "JoltStartContact.h"
+#include "JoltSweepFace.h"
 
 #include <Base/NumericLimits.h>
 #include <Base/TypeTraits.h>
@@ -179,9 +180,6 @@ template <class Record>
 uint64 HitKey(const Record& record) noexcept {
     return (static_cast<uint64>(record.slot) << HitPartBits) | record.part;
 }
-
-// Jolt 벡터 축 수다(x·y·z).
-constexpr int JoltAxisCount = 3;
 
 // shape 질의 결과의 fraction이다(겹침 결과는 시작 겹침 — 0).
 float CastFraction(const JPH::ShapeCastResult& result) noexcept {
@@ -640,8 +638,8 @@ bool JoltPhysicsScene::IsExcludedPart(const BodyPart& part, const QueryParams& p
 }
 
 HitResult JoltPhysicsScene::MakeShapeHit(const Vec3d& start, const Vec3d& end,
-                                         CollisionShapeKind queryKind,
-                                         const QueryHitRecord& record) const noexcept {
+                                         CollisionShapeKind queryKind, const QueryParams& params,
+                                         QueryHitRecord& record) const noexcept {
     const Vec3d delta = end - start;
     HitResult hit;
     hit.traceStart = start;
@@ -685,13 +683,15 @@ HitResult JoltPhysicsScene::MakeShapeHit(const Vec3d& start, const Vec3d& end,
     hit.time = static_cast<double>(record.fraction);
     hit.distance = hit.time * length;
     hit.location = start + delta * hit.time;
-    hit.normal = hasAxis ? FromJoltNormal(-record.axis / axisLength) : delta * (-1.0 / length);
+    // 길이 0은 겹침 판정이라 방향이 없다(허용 오차 안에서 떨어져 있는 결과만 여기로 온다).
+    const bool moves = length > math::SmallNumber<double>;
+    const Vec3d direction = moves ? delta * (1.0 / length) : -Vec3d::Up();
+    hit.normal = hasAxis ? FromJoltNormal(-record.axis / axisLength) : -direction;
     hit.impactNormal = hit.normal;
-    // UE FindGeomOpposingNormal(CollisionConversions.cpp:115-140): 구·캡슐 질의가 상자를 맞히면
-    // 상자 로컬 축 가운데 normal 성분이 있는 면들 중 sweep 방향에 가장 맞서는 면의
-    // 법선이다(ChaosCore AABB::FindGeometryOpposingNormal). 그 밖은 normal 그대로다.
-    if (!hasAxis ||
-        (queryKind != CollisionShapeKind::Sphere && queryKind != CollisionShapeKind::Capsule)) {
+    // 맞은 면은 구·캡슐 질의의 impactNormal과, 삼각형이 정하는 번호·재질에 쓴다(4.5.1절).
+    const bool faceNormal =
+        queryKind == CollisionShapeKind::Sphere || queryKind == CollisionShapeKind::Capsule;
+    if (!moves || (!faceNormal && !params.returnFaceIndex && !params.returnPhysicalMaterial)) {
         return hit;
     }
 
@@ -700,37 +700,19 @@ HitResult JoltPhysicsScene::MakeShapeHit(const Vec3d& start, const Vec3d& end,
         return hit;
     }
 
-    // 맞은 잎 형상(원소 — 7.1.21절)과 그 월드 회전이다(감싸기·compound를 지나 내려간다, UE는
-    // 원소 형상의 TImplicitObjectTransformed 안쪽을 본다). 상자 원소만 이 규칙이다.
-    JPH::SubShapeID remainder;
-    const JPH::TransformedShape leaf = lock.GetBody().GetShape()->GetSubShapeTransformedShape(
-        record.subShape, JPH::Vec3::sZero(), lock.GetBody().GetRotation(), JPH::Vec3::sOne(),
-        remainder);
-    if (leaf.mShape == nullptr || leaf.mShape->GetSubType() != JPH::EShapeSubType::Box) {
-        return hit;
-    }
-
-    const JPH::Quat leafRotation = leaf.mShapeRotation;
-    const JPH::Quat toLocal = leafRotation.Conjugated();
-    const JPH::Vec3 localNormal = toLocal * (-record.axis / axisLength);
-    const JPH::Vec3 localDirection = toLocal * ToJoltDisplacement(delta);
-    const float threshold = math::KindaSmallNumber<float>;
-    float bestOpposing = NumericLimits<float>::Max();
-    JPH::Vec3 best = localNormal;
-    for (int axis = 0; axis < JoltAxisCount; ++axis) {
-        const float component = localNormal[axis];
-        if (component > threshold || component < -threshold) {
-            const float sign = component > 0.0f ? 1.0f : -1.0f;
-            const float opposing = sign * localDirection[axis];
-            if (opposing < bestOpposing) {
-                bestOpposing = opposing;
-                best = JPH::Vec3::sZero();
-                best.SetComponent(axis, sign);
-            }
+    SweepContact contact;
+    contact.subShape = record.subShape;
+    contact.point = record.contact;
+    contact.direction = ToJoltNormal(direction);
+    contact.normal = hasAxis ? -record.axis / axisLength : JPH::Vec3::sZero();
+    SweepFace face;
+    if (FindSweepFace(lock.GetBody(), contact, face)) {
+        record.subShape = face.subShape;
+        if (faceNormal) {
+            hit.impactNormal = FromJoltNormal(face.normal);
         }
     }
 
-    hit.impactNormal = FromJoltNormal(leafRotation * best);
     return hit;
 }
 
@@ -779,10 +761,10 @@ Result<bool> JoltPhysicsScene::FlushAllHits(const Vec3d& start, const Vec3d& end
         return Result<bool>::Failure(reserved.Error());
     }
 
-    for (const QueryHitRecord& record : queryHits_) {
+    for (QueryHitRecord& record : queryHits_) {
         HitResult hit = queryKind == CollisionShapeKind::Line
                             ? MakeLineHit(start, end, record)
-                            : MakeShapeHit(start, end, queryKind, record);
+                            : MakeShapeHit(start, end, queryKind, params, record);
         FillHitDetails(record, params, hit);
         (void)all.TryPushBack(hit);
     }
@@ -852,7 +834,7 @@ Result<bool> JoltPhysicsScene::TraceJoltShape(
 
         if (mode == TraceMode::First) {
             if (collector.found) {
-                *first = MakeShapeHit(start, end, queryKind, collector.best);
+                *first = MakeShapeHit(start, end, queryKind, params, collector.best);
                 FillHitDetails(collector.best, params, *first);
             }
 

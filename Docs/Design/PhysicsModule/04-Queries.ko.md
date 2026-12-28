@@ -94,7 +94,7 @@ UE와 같은 규칙이다(`CH/Private/Chaos/CollisionFilterData.cpp:434–513`, 
 | `location` | 형상 중심이 닿은 위치 = 시작 + time·(끝 − 시작) |
 | `impactPoint` | 실제 접촉점. 시작 겹침이면 shape trace는 MTD 접촉점(UE `ConvertOverlappedShapeToImpactHit`), line trace는 시작점 |
 | `normal` | 쓸고 간 형상 쪽 법선(line은 `impactNormal`과 같다) |
-| `impactNormal` | 맞은 표면 법선(바깥 방향, 어댑터 경계 5절) |
+| `impactNormal` | 맞은 표면 법선(바깥 방향, 어댑터 경계 5절). 구·캡슐 sweep은 고른 면의 법선이다(4.5.1절) |
 | `traceStart`·`traceEnd` | 시작·시도한 끝 |
 | `penetrationDepth` | 시작 겹침의 MTD 깊이(`normal` 방향, cm). MTD를 못 구하면 법선 +Z·깊이 0(UE `CollisionConversions.cpp:617–628`) |
 | `blockingHit`·`startPenetrating` | 막음 여부·시작 겹침 여부. `IsValidBlockingHit` = 막음 && !시작 겹침 |
@@ -109,6 +109,33 @@ UE와 같은 규칙이다(`CH/Private/Chaos/CollisionFilterData.cpp:434–513`, 
 
 - **정렬**(`All`): `time` 오름차순, 같은 `time`이면 겹침이 막음보다 앞. 막는 hit가 있으면 가장 가까운 것 하나만 끝에 둔다(그 뒤 겹침은 버린다 — UE `World.h:2199–2201`, `CollisionConversions.cpp:526–527`·`929–939`). shape trace는 시작 겹침을 먼저 넣는다(UE `World.h:2313`).
 - 같은 time의 순서가 Jolt 결과 순서에 기대지 않도록, 같은 time·같은 막음 여부 안에서는 body handle 순으로 정렬한다(UE에 없는 결정성 규칙 — PMD10).
+
+### 4.5.1 sweep이 고르는 면
+
+형상이 모서리나 꼭짓점에 닿으면 접촉점에 여러 면이 모인다. 어느 면을 맞은 면으로 볼지는 UE `ConvertTraceResults`(`CollisionConversions.cpp:492–545`)와 `FindGeomOpposingNormal`(`:115–140`)을 따른다. 시작 겹침이 아닌 sweep hit에만 적용하고, 시작 겹침은 MTD 방향 그대로다(7.1.8절).
+
+| 맞은 원소 | 후보 | 고른 면이 정하는 값 |
+|---|---|---|
+| 삼각형 메시·heightfield | 접촉점에서 1 cm 안에 있는 같은 원소의 삼각형 | `faceIndex`·`triangleWeights`·물리 재질(슬롯·마스크). 구·캡슐 질의는 `impactNormal`도 |
+| 볼록 | 접촉점에서 평면까지 거리가 1 cm(큰 hull은 가장 긴 변의 1만분의 1) 안인 면 | 구·캡슐 질의의 `impactNormal` |
+| 상자 | `normal` 성분이 있는 면 | 구·캡슐 질의의 `impactNormal` |
+| 구·캡슐·원기둥 | 없음 | `impactNormal`은 `normal` 그대로 |
+
+- 후보 가운데 바깥 법선이 sweep 방향에 가장 맞서는(내적이 가장 작은) 면을 고른다. 그래서 캐릭터 캡슐이 계단 모서리에 위에서 닿으면 윗면이 맞은 면이다.
+- 상자·볼록·원기둥 질의의 `impactNormal`은 `normal` 그대로다. 삼각형을 고르는 것은 모든 질의 형상이 같다.
+- 볼록에서 후보 면이 없으면 `normal` 그대로다(UE도 원래 법선을 돌려준다).
+- line trace는 맞은 면이 하나라 바뀌지 않는다.
+
+UE와 다른 점:
+
+- 맞서는 정도가 같으면(내적 차이 1e-4 이내 — 한 평면을 이루는 삼각형들) 접촉점에 가까운 삼각형을 고르고, 맞은 삼각형을 가장 먼저 본다. UE는 BVH 순서에서 먼저 나온 것이라 접촉점이 밖에 있는 이웃 삼각형을 줄 수 있다. 그러면 접촉점의 UV가 틀린다.
+- 뒷면도 맞는 원소(양면 메시·heightfield)를 뒤에서 맞히면 sweep을 마주 보게 뒤집은 법선으로 견주고 그 법선을 준다(line trace와 같다 — 7.1.29절 PH6d2). 앞면이 sweep에 맞서는 후보가 하나도 없을 때만 뒤집는다. 하나라도 있으면 그 가운데서만 고르므로 UE와 같다. 함께 견주면 능선에 비스듬히 내려앉는 sweep이 반대편 비탈의 땅속 법선을 고른다. UE는 뒤집지 않아, 뒤에서 닿으면 가장 덜 맞서는 면을 고르고 법선이 sweep과 같은 쪽을 본다.
+- `triangleWeights`와 마스크의 자리는 고른 삼각형 위에서 접촉점에 가장 가까운 점이다. 접촉점이 고른 삼각형을 1 cm까지 벗어날 수 있어서다. UE는 삼각형 밖으로 외삽한다.
+- 볼록의 1 cm는 배율을 적용한 뒤의 거리다. UE는 배율의 최댓값을 곱하므로 크게 늘린 hull에서 접촉점에서 먼 면까지 후보가 된다(원본 주석도 어림이라고 적었다).
+
+구현은 `JoltSweepFace`다. 삼각형 후보는 접촉점에 놓은 반경 1 cm 구를 맞은 body와 충돌시켜 모은다. 장면 질의와 컴포넌트 대상 질의(11.2.3절)가 `MakeShapeHit`를 함께 쓰므로 같은 규칙이다. 구·캡슐 질의가 아니고 `returnFaceIndex`·`returnPhysicalMaterial`도 꺼져 있으면 찾지 않는다.
+
+확인할 것: 꺾인 각이 5도보다 작은 모서리(Jolt 비활성 모서리)에 닿으면 Jolt가 접촉 법선을 삼각형 법선으로 바꾼다. 양면 메시·heightfield에서 반대편 삼각형이 먼저 잡히면 `normal`이 표면 안쪽을 볼 수 있다. 코드로만 본 것이고 재현하지 않았다. `impactNormal`은 이 절의 규칙이라 영향이 없다.
 
 ## 4.6 단위·좌표
 
