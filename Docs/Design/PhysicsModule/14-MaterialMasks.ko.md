@@ -1,0 +1,141 @@
+# 14장. 물리 재질 마스크(PH15)
+
+상위: [물리 모듈](README.ko.md). 머티리얼 하나를 쓰는 표면을 그림의 색으로 나눠 물리 재질을 여러 개 주는 기능이다(UE `UPhysicalMaterialMask`). 삼각형별 재질은 [7.1.32절](07e-StageDetailsPH7.ko.md)이다.
+
+예: 벽 머티리얼 하나에 벽돌과 줄눈이 그려져 있다. 마스크에서 벽돌은 빨강, 줄눈은 초록이다. 총알의 line trace가 줄눈에 맞으면 hit의 물리 재질은 초록 칸의 재질이다.
+
+UE 근거의 약어: PM은 `Engine/Private/PhysicsEngine/PhysicalMaterialMask.cpp`, PI는 `Engine/Private/PhysicsEngine/Experimental/PhysInterface_Chaos.cpp`, BI는 `BodyInstance.cpp`, BS는 `BodySetup.cpp`, SM은 `StaticMesh.cpp`다.
+
+## 14.1 UE의 동작
+
+1. **에셋.** 마스크 그림, UV 채널, X·Y 주소 방식이다. 색 여덟 개(빨강, 초록, 파랑, 청록, 자홍, 노랑, 흰색, 검정)를 안다.
+2. **머티리얼.** `PhysMaterialMask` 하나와 색마다의 물리 재질 `PhysicalMaterialMap[8]`이다. 인스턴스는 부모로 내려가지 않고 자기 값만 쓴다.
+3. **질의에만 쓴다.** complex 삼각형에 맞은 질의의 hit 재질만 마스크로 고른다(PI 98–173행). 시뮬레이션 접촉의 마찰·반발은 삼각형의 재질 그대로다.
+4. **조건.** 메시의 `bSupportPhysicalMaterialMasks`가 켜져 있어야 충돌 데이터에 UV가 들어간다(SM 9310행). body나 컴포넌트에 물리 재질 override가 있으면 마스크를 쓰지 않는다(BI 3301–3315행).
+5. **찾기.** 맞은 점의 무게중심 좌표로 UV를 구하고, 그 텍셀의 색 칸에 있는 재질을 돌려준다. 색을 모르거나 칸이 비면 삼각형의 재질이다.
+
+## 14.2 결정
+
+- **PMD-M1 마스크는 텍셀마다의 색 번호로 저장한다.** 그림은 임포트할 때 한 번 읽는다. 에셋에는 텍스처가 없고, 다시 임포트할 파일의 기록만 남는다. 쿠킹 결과도 같은 데이터다. UE는 에디터에서만 색 번호를 만들어(PM `GenerateMaskData`의 `WITH_EDITOR`) 패키지한 게임에는 마스크가 비어 있다.
+- **PMD-M2 UV는 삼각형 모서리마다 저장한다.** Jolt가 맞은 삼각형의 꼭짓점을 처음 차례대로 돌려주므로 위치와 index를 따로 둘 필요가 없다. 거울상 배율이면 Jolt가 둘째와 셋째를 바꿔 주므로 UV도 바꿔 읽는다. 몸의 transform과 weld 상대 transform을 되짚지 않아도 된다.
+- **PMD-M3 장면이 읽는 것은 만든 뒤 바뀌지 않는 값이다.** 마스크, UV, 재질 표를 `SharedPtr<const …>`로 나눠 쥔다. 작업 스레드의 질의도 잠금 없이 읽는다.
+- **PMD-M4 시뮬레이션 접촉에는 쓰지 않는다**(UE와 같다). 접촉마다 텍셀을 읽으면 비용이 크고, 합친 manifold에는 대표 점 하나의 재질만 있다.
+
+## 14.3 값 타입(Collision)
+
+```cpp
+// 마스크의 색이다(UE EPhysicalMaterialMaskColor — 번호가 같다).
+enum class MaterialMaskColor : uint8 { Red, Green, Blue, Cyan, Magenta, Yellow, White, Black };
+inline constexpr usize MaterialMaskColorCount = 8;
+// 여덟 색이 아닌 텍셀이다.
+inline constexpr uint8 MaterialMaskNoColor = 0xF;
+
+// UV가 [0, 1] 밖일 때의 규칙이다(UE TextureAddress의 셋).
+enum class MaterialMaskAddress : uint8 { Wrap, Clamp, Mirror };
+
+// 텍셀마다 색 번호 4 bit다. 한 행은 (width + 1) / 2 byte이고 낮은 4 bit가 왼쪽 텍셀이다.
+struct MaterialMaskData {
+    uint32 width, height;
+    uint32 uvChannel;
+    MaterialMaskAddress addressX, addressY;
+    Array<uint8> cells;
+
+    uint8 ColorAt(double u, double v) const noexcept;
+};
+```
+
+`ColorAt`의 규칙이다. (0, 0)은 그림의 왼쪽 위 텍셀이다.
+
+- 유한하지 않은 좌표와 빈 마스크는 `MaterialMaskNoColor`다.
+- Clamp의 1.0과 반올림으로 폭에 닿은 좌표는 마지막 텍셀이다. UE는 다음 행의 첫 텍셀을 읽는다.
+- Mirror는 음수에서도 거울상이다. UE는 음수면 찾지 못한다.
+
+## 14.4 에셋(PhysicsAssets)
+
+`PhysicalMaterialMask`의 필드다.
+
+| 필드 | 뜻 |
+|---|---|
+| `uvChannel` | 읽을 메시 UV 채널이다. 0–7 |
+| `addressX`, `addressY` | 주소 방식이다. 기본 Wrap. 화면 이름은 "X-axis Tiling Method", "Y-axis Tiling Method" |
+| `width`, `height` | 그림의 크기다. 읽기 전용. 0이면 아직 그림이 없다 |
+| `cells` | 색 번호의 bulk다. 압축한다(색이 넓게 이어져 잘 준다) |
+| `importFile` | 읽은 파일의 기록이다. EditorOnly |
+
+- 한 변의 상한은 8192다. 넘으면 임포트가 실패한다.
+- `Validate`는 채널, 크기와 bulk 길이, 번호(0–7과 15)를 본다. 로드한 데이터가 어긋나면 CorruptData다.
+- `MakeMaskData`가 `SharedPtr<const MaterialMaskData>`를 만든다. 그림이 없으면 null이다.
+
+## 14.5 그림 읽기(MeshTools)
+
+`BuildMaterialMask(image, out)`가 디코딩한 그림을 색 번호로 바꾼다.
+
+- 파일은 PNG와 JPG다(UE와 같다). ImageCodec으로 읽는다. 알파는 보지 않는다.
+- 채널마다 차이가 10보다 작으면 그 색이다(UE `Tolerance`). 16 bit 채널은 8 bit로 줄여 견준다. UE는 낮은 byte만 남겨 16 bit 그림이 틀리게 읽힌다.
+- 폭은 8의 배수가 아니어도 된다. UE는 멈춘다.
+- 여덟 색이 아닌 텍셀의 수를 돌려준다. 있으면 임포트가 Warning으로 알린다. JPG의 경계나 필터를 거친 그림에서 생긴다.
+
+## 14.6 메시의 UV
+
+1. `StaticMesh::supportPhysicalMaterialMasks`(기본 거짓, General Settings의 고급 칸)를 둔다. 충돌 데이터가 커지므로 쓰는 메시만 켠다.
+2. `ExtractStaticMeshCollisionTriangles`에 선택 출력 `cornerUvs`를 더한다. 삼각형 순서와 모서리 순서는 `indices`와 같다(v0·v1을 바꾼 차례). 값은 채널마다 이어 둔다.
+
+   ```cpp
+   // 삼각형 메시 원소의 모서리 UV다. 채널 c, 삼각형 t, 모서리 k는 [(c × 삼각형 수 + t) × 3 + k]다.
+   struct TriangleUvData { uint32 triangleCount; uint32 channelCount; Array<Vec2f> uvs; };
+   ```
+3. **쿠킹**은 `StaticMeshCookedCollision::triangleUvs`(bulk)와 채널 수를 싣는다. 켠 메시만이다. `complexCollisionMesh`가 있으면 그 메시의 UV다. 너겟 머리와 처리기의 판을 올린다.
+4. **로드**는 `BodyShapeElement::triangleUvs`(`SharedPtr<const TriangleUvData>`)로 붙인다. 개발 구성의 원본 삼각형과 Release의 쿠킹 형상이 같은 값을 쓴다. 공유 형상 키에는 넣지 않는다. 형상이 아니라 부분이 쥔다.
+5. 스플라인 메시는 굽혀도 삼각형 차례가 같아 메시의 UV를 그대로 쓴다. 인스턴스 메시도 같다. 스킨 메시의 삼각형 충돌, 절차 메시, 지형에는 없다(UE도 마스크를 쓰지 않는다).
+
+## 14.7 머티리얼
+
+- `Material`과 `MaterialInstance`의 `physicalMaterialMask`를 `ObjectRef<PhysicalMaterialMask>`로, `physicalMaterialMap`을 `ObjectRef<PhysicalMaterial>[8]`로 바꾼다. hard 참조라 메시와 함께 올라온다(물리 재질과 같은 까닭 — 7.1.32절). 색 칸의 화면 이름은 색 이름이다.
+- `MaterialPrerequisiteCheck`에서 두 항목을 뺀다. `renderTracePhysicalMaterials`는 남는다.
+- `ResolveMaterialPhysicalMask(registry, access, material) → Result<MaterialPhysicalMask>`를 더한다. 결과는 마스크와 재질 여덟의 handle이다. 받은 머티리얼 하나만 보고 부모로 내려가지 않는다(UE).
+- 마스크만 있고 재질 칸이 모두 비면 마스크가 없는 것과 같다. 셰이더 번역 키에는 들어가지 않는다.
+
+## 14.8 부분의 마스크 표와 찾기
+
+1. **표.** 삼각형 재질 표와 짝이다.
+
+   ```cpp
+   // 머티리얼 슬롯 하나의 마스크다. mask가 null이면 마스크가 없는 슬롯이다.
+   struct TriangleMaskSlot {
+       SharedPtr<const MaterialMaskData> mask;
+       BodyMaterial materials[MaterialMaskColorCount];
+       uint8 present;   // 재질이 있는 색 칸의 bit
+   };
+   ```
+
+   `BuildTriangleMaterials`가 두 표를 함께 만든다. 재질 override가 있으면 둘 다 비므로 UE의 조건 4가 저절로 지켜진다. 어느 슬롯에도 마스크가 없으면 마스크 표는 빈다. 메시 슬롯의 값은 `StaticMeshLoadInfo`가, override 머티리얼의 값은 머티리얼 준비 통지가 준다.
+2. **찾기**(`FillHitDetails`). `returnPhysicalMaterial`이고, 맞은 부분에 마스크 표가 있고, 맞은 원소에 UV가 있을 때만 한다.
+   1. 삼각형 슬롯과 삼각형 번호를 구한다. 그 슬롯에 마스크가 없으면 끝낸다.
+   2. Jolt에서 맞은 점을 기준으로 한 월드 삼각형을 읽는다. 큰 좌표에서도 정밀도가 남는다.
+   3. 무게중심 좌표로 UV를 섞는다. 넓이가 없는 삼각형이면 끝낸다.
+   4. 색 칸에 재질이 있으면 그 재질이 hit의 `physicalMaterial`과 `surfaceType`이다.
+   - "끝낸다"는 삼각형의 재질을 쓴다는 뜻이다.
+3. sweep은 닿은 점(`impactPoint`)으로 찾는다. 시작부터 겹친 hit에는 닿은 점이 없어 삼각형의 재질이다.
+4. **경고.** 마스크를 쓰는 슬롯이 있는데 메시에 UV가 없거나, 마스크의 UV 채널이 메시에 없으면 메시마다 한 번 Warning을 남긴다. 무엇을 켜야 하는지 적는다. UE는 조용히 삼각형의 재질을 쓴다.
+5. UE는 모르는 색(15)에 슬롯 번호 × 8을 더해 다음 슬롯의 칸을 읽을 수 있다(PI 151행). Rocks는 읽지 않는다.
+
+## 14.9 단계
+
+| 단계 | 내용 | 선행 |
+|---|---|---|
+| PH15a | 값 타입과 `ColorAt`, 에셋과 검증, 그림 읽기(14.3–14.5절) | 없음 |
+| PH15b | 메시 필드, UV 꺼내기·쿠킹·로드(14.6절) | 없음 |
+| PH15c | 머티리얼 필드와 해석(14.7절) | PH15a. Materials 세션에 알린다 |
+| PH15d | 표와 찾기, 경고(14.8절) | PH15a–c |
+| PH15e | UV를 돌려주는 `FindCollisionUv`와 프로젝트 설정(UE `bSupportUVFromHitResults`, `UGameplayStatics::FindCollisionUV`) | PH15b |
+| PH15f | 에디터: 임포트·재임포트, 새 에셋 메뉴, 썸네일, 정적 메시 창의 Physical Material Masks 보기(MeshEditor MX8h) | PH15a. 보기는 렌더러가 먼저다 |
+| PH15g | Unreal 교환: 마스크 에셋과 머티리얼의 두 칸, 메시의 표지(UnrealExchange 19장) | PH15c |
+
+## 14.10 시험
+
+- **값**: 색마다의 텍셀, 홀수 폭, 주소 방식 셋의 안·밖·음수·1.0, NaN·무한, 빈 마스크.
+- **그림**: 여덟 색과 허용 차의 경계(9와 10), 16 bit, 모르는 색의 수, 8의 배수가 아닌 폭, 상한 넘음, 할당 실패.
+- **에셋**: 저장과 다시 읽기, 길이가 다른 bulk, 틀린 번호, 그림이 없는 에셋.
+- **메시**: UV의 차례가 삼각형의 차례와 같음, 충돌을 끈 섹션 빼기, 채널 여럿, 끈 메시에는 없음, 쿠킹과 원본의 값이 같음, 손상된 길이.
+- **머티리얼**: 마스크와 칸 읽기, 인스턴스는 부모를 보지 않음, 빈 칸.
+- **장면**: 사각형 하나에 색 넷을 칠하고 칸마다 line trace. 회전·균일하지 않은 배율·거울상 배율, 원점에서 먼 곳, weld 자식, compound, 인스턴스 메시. 모르는 색과 빈 칸은 삼각형의 재질. override가 있으면 마스크를 쓰지 않음. 접촉의 마찰은 그대로. `returnPhysicalMaterial`이 꺼지면 읽지 않음. 쿠킹 형상만 있는 원소도 같음. 경고는 한 번.
