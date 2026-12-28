@@ -100,6 +100,9 @@ public:
     // 대상의 값을 작업 사본에 옮긴다. 고치는 동안에는 하는 일이 없다. 오류는 Warning으로 남긴다.
     void Reload() noexcept;
 
+    // 외부 곡선의 에셋이 바뀌었거나 사라졌거나 돌아왔으면 따라간다. 칸이 프레임마다 부른다.
+    void PollAsset() noexcept;
+
     // 보이는 것(Display, Asset, 흐림, 읽기 전용)이나 작업 사본이 바뀔 때 부른다. 처리기는 읽기만
     // 한다. 오류는 MulticastDelegate::TryAdd와 같다.
     Result<DelegateHandle> AddOnChanged(ChangedHandler&& handler) noexcept;
@@ -121,7 +124,6 @@ private:
     Result<void> Follow(usize part, const TangentCurve& stored) noexcept;
     Result<void> FollowInside() noexcept;
     Result<void> FollowAsset(const CurveAsset& asset) noexcept;
-    void PollAsset() noexcept;
     // part번 작업 사본을 대상에 쓴다. 열린 편집이 없으면 쓰지 않는다.
     void Write(usize part) noexcept;
 

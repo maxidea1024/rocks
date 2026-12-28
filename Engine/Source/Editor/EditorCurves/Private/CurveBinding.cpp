@@ -50,8 +50,6 @@ Result<void> CurveBinding::Initialize() noexcept {
         (void)sources.TryPushBack(Move(source.Value()));
     }
 
-    // 화면이 새 값을 물을 때마다 한 번이면 되므로 첫 곡선에만 단다. 그라데이션도 첫 곡선을 묻는다.
-    sources[0]->onPoll = Delegate<void()>::CreateLambda([this]() noexcept { PollAsset(); });
     sources_ = Move(sources);
     // 색 원천의 칸은 그라데이션부터 보인다(UE FCurveColorCustomization).
     cellState.showsCurves = !IsColor();
@@ -259,15 +257,20 @@ Result<void> CurveBinding::FollowAsset(const CurveAsset& asset) noexcept {
 }
 
 void CurveBinding::PollAsset() noexcept {
-    if (display_ != CurveDisplay::External || !handle_.IsValid()) {
+    const bool external = display_ == CurveDisplay::External;
+    if ((!external && display_ != CurveDisplay::MissingAsset) || !handle_.IsValid()) {
         return;
     }
 
-    // 에셋은 다른 문서라 바뀌어도 이 행을 다시 보이지 않는다. 할당에 실패하면 앞 값이 남고 다음
-    // 프레임에 다시 한다.
-    if (const CurveAsset* asset = FindExternalCurve(handle_, asset_); asset != nullptr) {
-        (void)FollowAsset(*asset);
+    // 에셋은 다른 문서라 바뀌거나 사라지거나 돌아와도 이 행을 다시 보이지 않는다. 읽지 못하면 앞
+    // 값이 남고 다음 프레임에 다시 한다.
+    const CurveAsset* asset = external ? FindExternalCurve(handle_, asset_) : nullptr;
+    if (asset == nullptr) {
+        (void)ReadAndTell();
+        return;
     }
+
+    (void)FollowAsset(*asset);
 
     if (dirty_) {
         dirty_ = false;

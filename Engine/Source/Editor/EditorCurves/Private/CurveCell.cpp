@@ -12,6 +12,7 @@
 #include <Localization/Loc.h>
 #include <ToolElements/Curves/CurveView.h>
 #include <UiCore/Styles/StyleBrush.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -105,6 +106,36 @@ Result<void> CurveCell::Show(const InspectorValueArgs& args) noexcept {
     // 화면이 다음 타이머까지 앞 곡선의 키로 답하지 않게 한다. 바뀐 것이 없으면 하는 일이 없다.
     pane_->View()->Refresh();
     return shown;
+}
+
+Result<void> CurveCell::Arrange(const ui::Geometry& geometry) noexcept {
+    // 화면의 타이머보다 먼저 켠다. 따라간 값이 같은 프레임에 보인다.
+    StartPolling();
+    return Frame::Arrange(geometry);
+}
+
+void CurveCell::StartPolling() noexcept {
+    if (poll_) {
+        return;
+    }
+
+    ui::Application* app = ui::Application::Find(*this);
+    const SharedPtr<ui::Element> self =
+        Parent() ? Parent()->FindChild(this) : SharedPtr<ui::Element>{};
+    if (!app || !self) {
+        return;
+    }
+
+    auto timer = app->StartFrameTimer(
+        self,
+        Delegate<void(double)>::CreateLambda([this](double) noexcept { binding_->PollAsset(); }));
+    if (!timer) {
+        Log::Warning(LogEditorCurves, "The curve cell cannot follow its external curve ({Error})",
+                     ErrorCodeName(timer.Error()));
+        return;
+    }
+
+    poll_ = timer.Value();
 }
 
 void CurveCell::Follow() noexcept {

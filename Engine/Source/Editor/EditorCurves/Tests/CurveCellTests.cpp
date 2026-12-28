@@ -170,6 +170,39 @@ TEST(EditorCurves_CellTellsAMissingAsset) {
     CHECK(cell->Notice()->GetText() == StringView("External curve is not available"));
 }
 
+// 보던 외부 곡선을 읽지 못하게 되거나 다시 읽게 되면 행을 다시 읽지 않아도 따라간다.
+TEST(EditorCurves_CellFollowsAVanishingAsset) {
+    CurveCellScene scene("CurveCellVanish", "CurveCellVanishEngine");
+    REQUIRE(scene.ready && scene.SetMiddle(0.5f) && scene.SetRamp(4.0f) && scene.Open());
+    REQUIRE(scene.SetExternal(scene.ramp));
+    CurveCell* cell = scene.Cell(FloatCell);
+    REQUIRE(cell != nullptr && ShowsCurves(*cell));
+    scene.view->SetAssetContext({});
+    REQUIRE(scene.Step());
+    CHECK(!ShowsCurves(*cell));
+    CHECK(cell->Notice()->GetText() == StringView("External curve is not available"));
+    REQUIRE(scene.Step());
+    CHECK(!ShowsCurves(*cell));
+
+    scene.view->SetAssetContext({.assets = &scene.assets.session});
+    REQUIRE(scene.Step());
+    CHECK(ShowsCurves(*cell) && cell->SourceAt(0).IsReadOnly());
+    CHECK(cell->SourceAt(0).curve.Keys()[Middle].value == 4.0f);
+}
+
+// 처음부터 읽지 못한 외부 곡선도 읽을 수 있게 되면 보인다.
+TEST(EditorCurves_CellShowsAnAssetThatComesBack) {
+    CurveCellScene scene("CurveCellReturn", "CurveCellReturnEngine");
+    REQUIRE(scene.ready && scene.SetMiddle(0.5f) && scene.SetRamp(4.0f) && scene.Open());
+    REQUIRE(scene.SetExternal(scene.ramp));
+    REQUIRE(scene.Open({}, true, false));
+    CurveCell* cell = scene.Cell(FloatCell);
+    REQUIRE(cell != nullptr && !ShowsCurves(*cell));
+    scene.view->SetAssetContext({.assets = &scene.assets.session});
+    REQUIRE(scene.Step());
+    CHECK(ShowsCurves(*cell) && cell->SourceAt(0).curve.Keys()[Middle].value == 4.0f);
+}
+
 // 대상이 둘이면 곡선 대신 글이고, 다시 하나가 되면 곡선이다.
 TEST(EditorCurves_CellRefusesManyTargets) {
     CurveCellScene scene("CurveCellMany", "CurveCellManyEngine");

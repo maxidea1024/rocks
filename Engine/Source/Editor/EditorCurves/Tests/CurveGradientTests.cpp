@@ -5,6 +5,10 @@
 #include "CurveCellScene.h"
 
 #include <Base/InitializerList.h>
+#include <CurveAssets/ColorCurveAsset.generated.h>
+#include <CurveAssets/ColorCurveAsset.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <Localization/Loc.h>
 #include <ToolElements/Colors/ColorPicker.h>
 #include <ToolElements/Curves/GradientEditor.h>
 #include <UiFramework/Layout/Overlay.h>
@@ -18,6 +22,8 @@ using namespace rocks;
 using namespace rocks::curve_cell_test;
 
 namespace {
+
+constexpr uint64 TintId = 8311;
 
 bool FillColor(CurveCellScene& scene, Span<const float> times) noexcept {
     return scene.Edit<CurveSourceHolder>(scene.holder, [times](CurveSourceHolder& value) noexcept {
@@ -240,6 +246,51 @@ TEST(EditorCurves_GradientDoubleClick) {
     CHECK(scene.windows->opened == 1);
     CHECK(scene.Stored(scene.holder).colorSource.r.KeyCount() == 3);
     scene.app.SetRoot({});
+}
+
+// 고칠 수 없는 정지점에는 색 고르기가 없다. 두 번 누르면 막대와 같이 창이나 에셋 편집기를 연다.
+TEST(EditorCurves_GradientDoubleClickOnALockedStop) {
+    CurveCellScene scene("CurveGradientLocked", "CurveGradientLockedEngine");
+    const float times[] = {0.0f, 0.5f, 1.0f};
+    REQUIRE(scene.ready && FillColor(scene, times) &&
+            scene.Create("/Game/Tint", GeneratedType<ColorCurveAsset>::Id(), TintId));
+    const ObjectHandle tint = RepresentativeOf(scene.Packages(), TintId);
+    REQUIRE(scene.Edit<ColorCurveAsset>(tint, [](ColorCurveAsset& asset) noexcept {
+        return FillKeys(asset.MutableChannel(0), 0.5f) && FillKeys(asset.MutableChannel(1), 0.5f) &&
+               FillKeys(asset.MutableChannel(2), 0.5f);
+    }));
+    const auto press = [&scene]() noexcept {
+        CurveCell* cell = scene.Cell(ColorCell);
+        if (cell == nullptr) {
+            return false;
+        }
+
+        ui::GradientEditor& gradient = *cell->Pane()->Gradient();
+        const auto stops = gradient.Stops(ui::GradientStopKind::Color);
+        return stops.Size() == 3 && scene.DoubleClick(gradient.StopPosition(stops[Middle])) &&
+               gradient.Picker() == nullptr;
+    };
+    REQUIRE(scene.Open({}, false));
+    REQUIRE(press());
+    CHECK(scene.windows->opened == 1);
+
+    editor::AssetKindRegistry kinds(scene.allocator);
+    AssetId opened{};
+    auto token =
+        kinds.Register({.type = GeneratedType<ColorCurveAsset>::Id(),
+                        .displayName = Invariant("Curve Color"),
+                        .open = editor::AssetOpener::CreateLambda([&opened](AssetId id) noexcept {
+                            opened = id;
+                            return Result<void>::Success();
+                        })});
+    REQUIRE(token && scene.Open());
+    scene.view->SetAssetContext({.assets = &scene.assets.session, .kinds = &kinds});
+    auto set = scene.view->FindField(ColorRow).Child("asset").SetReference(tint);
+    REQUIRE(set && set.Value().IsSuccess() && scene.Step() && scene.Step());
+    REQUIRE(press());
+    CHECK(opened == FixedId(TintId) && scene.windows->opened == 1);
+    scene.app.SetRoot({});
+    scene.view.Reset();
 }
 
 } // namespace curve_gradient_tests_file

@@ -8,6 +8,7 @@
 namespace rocks::ui {
 
 class TextLabel;
+class UiTimer;
 
 } // namespace rocks::ui
 
@@ -41,6 +42,9 @@ public:
     // CurveBinding::Show와 같다.
     Result<void> Show(const InspectorValueArgs& args) noexcept;
 
+    // 화면에 처음 놓일 때 외부 곡선을 따라가는 프레임 타이머를 켠다.
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+
     // Initialize 뒤에만 null이 아니다.
     const SharedPtr<CurvePane>& Pane() const noexcept {
         return pane_;
@@ -67,6 +71,7 @@ public:
 private:
     // 곡선이나 글 가운데 하나를 보인다.
     void Follow() noexcept;
+    void StartPolling() noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
@@ -75,6 +80,8 @@ private:
     float fontSize_ = 0;
     SharedPtr<CurvePane> pane_;
     SharedPtr<ui::TextLabel> notice_;
+    // 곡선 화면은 숨으면 새 값을 묻지 않는다. 그래서 칸이 묻는다.
+    SharedPtr<ui::UiTimer> poll_;
     // 지금 글이 말하는 것이다.
     CurveDisplay told_ = CurveDisplay::Multiple;
 };

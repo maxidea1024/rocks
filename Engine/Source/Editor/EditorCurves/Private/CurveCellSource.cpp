@@ -26,14 +26,6 @@ LinearColor CurveCellSource::Color() const noexcept {
     return faded ? color.Desaturated(FadedDesaturation) : color;
 }
 
-uint64 CurveCellSource::Revision() noexcept {
-    if (onPoll.IsBound()) {
-        onPoll.Execute();
-    }
-
-    return TangentCurveSource::Revision();
-}
-
 void CurveCellSource::OnChanged(ui::EditChange) noexcept {
     if (onChanged.IsBound()) {
         onChanged.Execute();

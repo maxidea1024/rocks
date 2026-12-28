@@ -376,8 +376,12 @@ void CurvePane::ApplyGradientTime() noexcept {
 ui::PointerReply CurvePane::OnPreviewPointerDown(const ui::PointerEvent& event) noexcept {
     const bool opens = !isWindow_ && event.button == input::MouseButton::Left &&
                        event.clickCount == 2 && binding_->onOpen.IsBound();
-    // 정지점을 두 번 누르면 색 고르기가 먼저다.
-    if (!opens || (ShowsGradient() && gradient_->IsStopAt(event.position))) {
+    // 고칠 수 있는 정지점을 두 번 누르면 색 고르기가 먼저다.
+    const auto picksColor = [this, &event]() noexcept {
+        return ShowsGradient() && !binding_->SourceAt(0).IsReadOnly() &&
+               gradient_->IsStopAt(event.position);
+    };
+    if (!opens || picksColor()) {
         return StackPanel::OnPreviewPointerDown(event);
     }
 
@@ -393,7 +397,10 @@ void CurvePane::BeginEdit(const Text& label) noexcept {
         title.Clear();
     }
 
-    opened_ = binding_->BeginEdit(title.View());
+    // 이미 연 묶음이 있으면 거절된다. 그 묶음을 닫을 몫은 그대로 둔다.
+    if (binding_->BeginEdit(title.View())) {
+        opened_ = true;
+    }
 }
 
 void CurvePane::EndEdit(bool applied) noexcept {

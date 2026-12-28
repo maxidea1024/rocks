@@ -8,6 +8,7 @@
 namespace rocks::curve_cell_test {
 
 // 창 없이 자식 창 하나를 대신하는 서비스다. 내용은 따로 둔 Application에서 배치하고 입력을 받는다.
+// 진짜 창처럼 CloseChild는 다음 Step에서 내용을 놓고, 사용자가 닫으면 편집을 먼저 확정한다.
 class FakeChildWindows final : public ui::ChildWindowService {
 public:
     explicit FakeChildWindows(Allocator& allocator) noexcept : app(allocator) {
@@ -15,6 +16,7 @@ public:
 
     Result<ui::ChildWindowId> OpenChild(ui::ChildWindowRequest&& asked,
                                         const SharedPtr<ui::Element>& shown) noexcept override {
+        Drop();
         request = Move(asked);
         content = shown;
         app.SetRoot(shown);
@@ -28,7 +30,7 @@ public:
         }
 
         id = 0;
-        Drop();
+        dropPending_ = true;
         return Result<void>::Success();
     }
 
@@ -43,6 +45,8 @@ public:
 
     // 사용자가 닫기 단추를 눌렀다.
     void CloseByUser() noexcept {
+        app.DismissPopups();
+        (void)app.SetFocus(0, {});
         id = 0;
         Drop();
         Delegate<void()> closed = Move(request.onClosed);
@@ -56,6 +60,10 @@ public:
     }
 
     bool Step() noexcept {
+        if (dropPending_) {
+            Drop();
+        }
+
         app.BeginFrame();
         return app.UpdatePaintCache(ui::Geometry::Root(request.size, {}), 1.0f).IsOk();
     }
@@ -69,9 +77,12 @@ public:
 
 private:
     void Drop() noexcept {
+        dropPending_ = false;
         app.SetRoot({});
         content.Reset();
     }
+
+    bool dropPending_ = false;
 };
 
 } // namespace rocks::curve_cell_test
