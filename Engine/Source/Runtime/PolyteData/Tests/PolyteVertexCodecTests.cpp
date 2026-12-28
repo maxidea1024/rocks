@@ -130,8 +130,8 @@ TEST(PolyteVertexCodec_TangentAxesFollowTheGrid) {
                 // 바꾼 축은 x 성분이, 바꾸지 않은 축은 z 성분이 0이다.
                 const bool swapped = math::Abs(z) > x;
                 CHECK((swapped ? frame.x.x : frame.x.z) == 0.0f);
-                const Vec3 expected = swapped ? Vec3(0.0f, normal.z, -normal.y)
-                                              : Vec3(-normal.y, normal.x, 0.0f);
+                const Vec3 expected =
+                    swapped ? Vec3(0.0f, normal.z, -normal.y) : Vec3(-normal.y, normal.x, 0.0f);
                 CHECK((frame.x - expected * (1.0f / expected.Length())).Length() < 1.0e-6f);
                 swaps += swapped ? 1u : 0u;
                 if (x == math::Abs(z)) {

@@ -162,8 +162,7 @@ PolyteTangentFrame PolyteTangentFrameOf(uint32 normalCode, uint32 normalBits) no
                                         polyte_vertex_codec::SwapsAxes(normalCode, normalBits));
 }
 
-Vec3 DecodePolyteTangent(uint32 angle, uint32 normalCode, uint32 normalBits,
-                         uint32 bits) noexcept {
+Vec3 DecodePolyteTangent(uint32 angle, uint32 normalCode, uint32 normalBits, uint32 bits) noexcept {
     const PolyteTangentFrame frame = PolyteTangentFrameOf(normalCode, normalBits);
     const float radians =
         static_cast<float>(angle) * (2.0f * math::Pi<float> / static_cast<float>(1u << bits));

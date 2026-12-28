@@ -36,9 +36,9 @@ struct PolyteTangentFrame {
 // 단위 벡터 normal에 수직인 두 축이다. 저장한 tangent를 풀 때는 아래의 것을 쓴다.
 ROCKS_POLYTEDATA_API PolyteTangentFrame PolyteTangentFrameOf(const Vec3& normal) noexcept;
 
-// EncodePolyteNormal의 결과가 가리키는 법선에 수직인 두 축이다. 저장한 tangent는 이 축에서 잰 각이다.
-// 팔면체 격자에는 |x|와 |z|가 꼭 같은 법선이 많아 float로 견주면 CPU와 GPU가 다른 축을 고를 수
-// 있다. 그래서 축을 격자의 정수로 고른다(셰이더의 PolyteSwapsTangentAxes와 같은 식).
+// EncodePolyteNormal의 결과가 가리키는 법선에 수직인 두 축이다. 저장한 tangent는 이 축에서 잰
+// 각이다. 팔면체 격자에는 |x|와 |z|가 꼭 같은 법선이 많아 float로 견주면 CPU와 GPU가 다른 축을 고를
+// 수 있다. 그래서 축을 격자의 정수로 고른다(셰이더의 PolyteSwapsTangentAxes와 같은 식).
 //
 // 사용 예:
 //   const uint32 code = EncodePolyteNormal(normal, normalBits);
