@@ -1358,6 +1358,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AnimationAttributeBlendMode",
+      "id": "29a629255aa44bd2b519580cb9f6c776",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationAttributeType",
+      "id": "b5b75e998a0b452a9683ad5e3adf5f0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AnimationBlend",
       "id": "6d15b202fa98485a8c69bedb8fd1289d",
       "aliases": [],

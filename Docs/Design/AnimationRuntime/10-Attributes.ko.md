@@ -22,7 +22,7 @@
 - 글은 공유하는 문자열(`SharedPtr<const String>`)이다. 복사할 때 할당하지 않고, 클립을 내려도 보이는 pose의 글이 남는다. `Name`으로 두지 않는다. 대소문자만 다른 글이 같아지고, 빈 글과 `None`을 가리지 못하고, 프레임마다 다른 글이 든 클립 몇십 개가 이름 풀을 채운다.
 - 사용자가 만든 struct는 받지 않는다. 가져올 때 이름을 들어 경고한다.
 
-`AttributeSet`은 (본, 이름, 타입) 순으로 정렬한 배열이고 겹치지 않는다. 본은 메시의 본 번호다. 이름의 순서는 실행 중의 순서라 저장하지 않는다. 섞은 결과는 이 순서에 기대지 않는다.
+`AnimationAttributeSet`은 (본, 이름, 타입) 순으로 정렬한 배열이고 겹치지 않는다. 본은 메시의 본 번호다. 이름의 순서는 실행 중의 순서라 저장하지 않는다. 섞은 결과는 이 순서에 기대지 않는다. 섞는 규칙은 `AnimationAttributeAccumulator` 한 곳에 있고 두 pose의 섞기, 여러 pose의 섞기, 보간이 함께 쓴다.
 
 **커브와 함께 나른다.** `CurveSet&`를 받는 곳은 속성도 날라야 한다. 인자를 하나 더 두면 보관, 맞바꾸기, 비우기에서 빠뜨린다. 둘을 묶은 타입으로 바꾼다.
 
@@ -36,7 +36,7 @@ public:
     void ClearCurves() noexcept;
 
     CurveSet curves;
-    AttributeSet attributes;
+    AnimationAttributeSet attributes;
 };
 ```
 
@@ -78,10 +78,10 @@ struct ClipAttributeTrack {
 
 **여러 pose.** 속성마다 그 본의 가중 w를 쓴다. 가중이 1e-5 이하인 pose는 그 속성이 없는 것으로 본다. 가진 pose가 하나도 없으면 결과에도 없다.
 
-- `Blend`(기본): Σ 값 · w + 기본값 · (없는 pose들의 w의 합). 회전은 가까운 쪽으로 더하고 끝에 정규화한다. 정수는 `double`로 더해 끝에 한 번 반올림하고 `int32`의 범위로 자른다.
+- `Blend`(기본): Σ 값 · w + 기본값 · (없는 pose들의 w의 합). 회전은 가까운 쪽으로 더하고 끝에 정규화한다. 정수는 `double`로 더해 끝에 한 번 반올림하고 `int32`의 범위로 자른다. 가중의 합이 1과 1e-5 안에서 다르면 정수는 그 합으로 나눈다. `float` 가중의 오차 때문에 같은 큰 정수를 섞은 값이 달라지지 않게 한다.
 - `Override`와 `Text`: w가 가장 큰 pose의 값이다. 같으면 앞의 것이다. 하나만 가지면 그 값이다.
 
-두 pose도 가중 (1 − alpha, alpha)로 이 규칙을 쓴다. 상태 전이가 여기에 든다. 셋을 섞을 때는 둘씩 거푸 하지 않고 한 번에 한다. 블렌드 스페이스처럼 표본을 하나씩 더하는 곳을 위해 속성마다 가중의 합과 가장 큰 가중을 갖는 `AttributeBlender` 하나를 두고, 위의 모두가 이것을 쓴다.
+두 pose도 가중 (1 − alpha, alpha)로 이 규칙을 쓴다. 상태 전이가 여기에 든다. 셋을 섞을 때는 둘씩 거푸 하지 않고 한 번에 한다. 블렌드 스페이스처럼 표본을 하나씩 더하는 곳을 위해 속성마다 가중의 합과 가장 큰 가중을 갖는 `AnimationAttributeBlender` 하나를 두고, 위의 모두가 이것을 쓴다.
 
 **차이.** 크기의 차이는 비율 그대로 둔다(변화 없음 = 1). pose의 차이는 비율 − 1이지만, 속성은 기본값이 곧 "변화 없음"이 되어야 한다. 그래야 차이가 아닌 값과 없는 값이 섞여도 크기가 두 배나 0이 되지 않는다.
 
@@ -133,12 +133,12 @@ struct ClipAttributeTrack {
 ```cpp
 // 없으면 fallback이다.
 double GetFloatAttribute(Name bone, Name attribute, double fallback,
-                         AttributeLookup lookup = AttributeLookup::BoneOnly) const noexcept;
+                         AnimationAttributeLookup lookup = AnimationAttributeLookup::BoneOnly) const noexcept;
 bool HasAttribute(Name bone, Name attribute, AnimationAttributeType type,
-                  AttributeLookup lookup = AttributeLookup::BoneOnly) const noexcept;
+                  AnimationAttributeLookup lookup = AnimationAttributeLookup::BoneOnly) const noexcept;
 ```
 
-`AttributeLookup`은 그 본만, 없으면 바로 위 본까지, 없으면 뿌리까지 셋이다. leader의 pose를 따라가는 메시는 자기 속성이 없다. 게임이 leader에 묻는다. UE와 같다.
+`AnimationAttributeLookup`은 그 본만, 없으면 바로 위 본까지, 없으면 뿌리까지 셋이다. leader의 pose를 따라가는 메시는 자기 속성이 없다. 게임이 leader에 묻는다. UE와 같다.
 
 ## 10.6 가져오기
 
@@ -162,7 +162,7 @@ UE 교환 묶음에 타입, 본, 이름, 키의 시각과 값을 싣는다. 지�
 
 | 단계 | 내용 |
 |---|---|
-| AR7a | 타입, `AttributeSet`, `AttributeBlender`, 차이, 방식의 표 |
+| AR7a | (구현) 타입, `AnimationAttributeSet`, `AnimationAttributeBlender`, 차이, 보간, 방식의 표 |
 | AR7b | 클립의 원본, 검증, 쿠킹, 연결, 평가, 가산 클립, 재쿠킹 |
 | AR7c | `PoseChannels`로 바꾸고 10.4절의 모든 곳을 지나게 하기, 프로젝트 설정 |
 | AR7d | 컴포넌트의 읽는 함수와 Sparks, pose 복사의 옵션 |
